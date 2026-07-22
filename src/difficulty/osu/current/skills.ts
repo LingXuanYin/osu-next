@@ -1,0 +1,129 @@
+// Strain-accumulation base patterns shared across osu!standard's "current" skills
+// (docs/ALGORITHMS.md §5.1.2). Ported as generic, reusable helpers rather than per-skill code.
+//
+// SIMPLIFICATION (documented in the top-level task summary): Aim's real base class is
+// `VariableLengthStrainSkill`, which uses variable-length peak sections with a "backfill" step.
+// We approximate it with the classic fixed-400ms-section `StrainDecaySkill`/`StrainSkill`
+// mechanism instead. The doc itself notes the continuous-time formula "collapses to the exact
+// same value as the classic discrete 0.9ⁿ sum when every peak is exactly one 400ms section
+// long" — i.e. our simplification is exact in that regime and only diverges when a single very
+// hard object sits right before a much easier stretch (the specific case VariableLengthStrainSkill
+// was introduced to fix).
+
+import { clamp, logistic } from './mathUtils'
+
+const SECTION_LENGTH_MS = 400
+
+/**
+ * Classic `StrainDecaySkill` EMA + fixed-400ms-section peak tracking
+ * (docs/ALGORITHMS.md §5.1.2a): `currentStrain = currentStrain*decay(Δt) + value*skillMultiplier`.
+ *
+ * `normalized=true` switches to the *normalised* EMA form actually used by real `Aim.StrainValueAt`
+ * (verified against source): `currentStrain = currentStrain*decay(Δt) + value*skillMultiplier*(1-decay(Δt))`.
+ * Unlike the classic form, this keeps the steady-state strain bounded to roughly the recent
+ * per-object value instead of accumulating up to `value/(1-decay)` — Flashlight (the only other
+ * consumer of this helper) genuinely uses the classic unnormalised form, so this must stay opt-in.
+ */
+export function computeStrainPeaks(
+  startTimes: number[],
+  deltaTimesMs: number[],
+  strainValueOf: (index: number) => number,
+  decayBase: number,
+  skillMultiplier: number,
+  sectionLengthMs = SECTION_LENGTH_MS,
+  normalized = false,
+): number[] {
+  if (startTimes.length === 0) return []
+  const peaks: number[] = []
+  let currentStrain = 0
+  let sectionEnd = Math.ceil(startTimes[0] / sectionLengthMs) * sectionLengthMs
+  let sectionPeak = 0
+
+  for (let i = 0; i < startTimes.length; i++) {
+    while (startTimes[i] > sectionEnd) {
+      peaks.push(Math.max(sectionPeak, currentStrain))
+      sectionPeak = 0
+      sectionEnd += sectionLengthMs
+    }
+    const decay = Math.pow(decayBase, deltaTimesMs[i] / 1000)
+    const addend = strainValueOf(i) * skillMultiplier * (normalized ? 1 - decay : 1)
+    currentStrain = currentStrain * decay + addend
+    sectionPeak = Math.max(sectionPeak, currentStrain)
+  }
+  peaks.push(sectionPeak)
+  return peaks
+}
+
+/**
+ * "Reduce the hardest few seconds" nerf (docs/ALGORITHMS.md §5.1.2b): the highest-strain peaks
+ * within the first `reducedSectionTime`=4000ms of *accumulated sorted time* are scaled down by
+ * a log10-interpolated ramp from 0.727 to 1.0.
+ * GAP: the doc describes this operating "in 20ms sub-chunks"; we approximate with a continuous
+ * log10 ramp over each peak's 400ms-equivalent section instead of literally sub-chunking.
+ */
+export function applyReducedSectionNerf(sortedDescendingPeaks: number[], sectionLengthMs = SECTION_LENGTH_MS): number[] {
+  const reducedSectionTime = 4000
+  const baseline = 0.727
+  return sortedDescendingPeaks.map((p, i) => {
+    const startT = i * sectionLengthMs
+    if (startT >= reducedSectionTime) return p
+    const progress = clamp(startT / reducedSectionTime, 0, 1)
+    const scale = baseline + (1 - baseline) * Math.log10(1 + 9 * progress)
+    return p * scale
+  })
+}
+
+/** Classic weighted-sum-of-sorted-peaks: Σ peaks[i] * decayWeight^i. */
+export function weightedPeakSum(sortedDescendingPeaks: number[], decayWeight = 0.9): number {
+  let value = 0
+  for (let i = 0; i < sortedDescendingPeaks.length; i++) value += sortedDescendingPeaks[i] * Math.pow(decayWeight, i)
+  return value
+}
+
+/** Flashlight's flat (unweighted) sum with a short-map-length correction (§5.1.2a). */
+export function flatSumWithLengthCorrection(peaks: number[], totalObjects: number): number {
+  let sum = 0
+  for (const p of peaks) sum += p
+  sum *= 0.7 + 0.1 * Math.min(1, totalObjects / 200) + (totalObjects > 200 ? 0.2 * Math.min(1, (totalObjects - 200) / 200) : 0)
+  return sum
+}
+
+/** `HarmonicSkill` per-rank weight (§5.1.2c): weight_i = (1 + H/(1+i)) / (i^p + 1 + H/(1+i)). */
+export function harmonicWeight(i: number, harmonicScale: number, decayExponent: number): number {
+  const t = 1 + harmonicScale / (1 + i)
+  return t / (Math.pow(i, decayExponent) + t)
+}
+
+export interface HarmonicResult { value: number; weightSum: number }
+
+/** Sorts all per-object difficulties descending and sums with harmonic weighting (§5.1.2c). */
+export function harmonicDifficultyValue(objectDifficulties: number[], harmonicScale: number, decayExponent: number): HarmonicResult {
+  const sorted = [...objectDifficulties].sort((a, b) => b - a)
+  let value = 0
+  let weightSum = 0
+  for (let i = 0; i < sorted.length; i++) {
+    const w = harmonicWeight(i, harmonicScale, decayExponent)
+    value += sorted[i] * w
+    weightSum += w
+  }
+  return { value, weightSum }
+}
+
+/**
+ * "Count of top-weighted strains/objects" (§5.1.4): a smooth logistic count of how many values
+ * are close to the top strain, used later to scale the pp miss-penalty.
+ */
+export function countTopWeighted(values: number[], consistentTop: number): number {
+  const top = Math.max(1e-10, consistentTop)
+  let count = 0
+  for (const v of values) count += logistic(v / top, 0.88, 10, 1.1)
+  return count
+}
+
+export function consistentTopFromStrainSkill(difficultyValue: number, decayWeight = 0.9): number {
+  return difficultyValue * (1 - decayWeight)
+}
+
+export function consistentTopFromHarmonicSkill(difficultyValue: number, weightSum: number): number {
+  return difficultyValue / Math.max(1e-10, weightSum)
+}
