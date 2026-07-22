@@ -409,11 +409,21 @@ export class TaikoRuleset implements ModeRuleset {
 
   // Pools live for the ruleset instance's whole lifetime (reused across loadBeatmap calls, not
   // just within one song) and are only torn down in dispose() — see destroyVisualPool().
-  private readonly notePool = new ObjectPool<NoteVisual>(() => new NoteVisual(), resetNoteVisual)
-  private readonly drumrollPool = new ObjectPool<DrumrollVisual>(() => new DrumrollVisual(), resetDrumrollVisual)
+  //
+  // Pre-warmed with an `initialSize` (mirrors CatchRuleset.ts's own `pool`/`trailPool`/`burstPool`,
+  // and see osu/renderer.ts's pool fields for the same reasoning in more detail): left at the
+  // default 0, a pool only pays its `create()` cost the first time local concurrency exceeds
+  // whatever peak it has seen so far, which for a real chart is not necessarily near the start —
+  // a stream/roll section denser than anything earlier in the song can hit that cold path well into
+  // a play, and each `create()` builds a whole Container/Graphics/Sprite subtree synchronously on
+  // the main thread. That reads to the player as a sudden stutter with no obvious cause, exactly
+  // matching a real-machine report of one. `notePool` at SPAWN_LOOKAHEAD_MS=3000ms/objects can hold
+  // dozens of notes concurrently on a dense/high-BPM stream, hence the larger size below.
+  private readonly notePool = new ObjectPool<NoteVisual>(() => new NoteVisual(), resetNoteVisual, 32)
+  private readonly drumrollPool = new ObjectPool<DrumrollVisual>(() => new DrumrollVisual(), resetDrumrollVisual, 4)
   private readonly spinnerPool = new ObjectPool<SpinnerVisual>(() => new SpinnerVisual(), resetSpinnerVisual, 1)
-  private readonly barLinePool = new ObjectPool<BarLineVisual>(() => new BarLineVisual(), resetBarLineVisual)
-  private readonly explosionPool = new ObjectPool<HitExplosionVisual>(() => new HitExplosionVisual(), resetHitExplosionVisual)
+  private readonly barLinePool = new ObjectPool<BarLineVisual>(() => new BarLineVisual(), resetBarLineVisual, 8)
+  private readonly explosionPool = new ObjectPool<HitExplosionVisual>(() => new HitExplosionVisual(), resetHitExplosionVisual, 8)
 
   private objects: TaikoObject[] = []
   private spawnIndex = 0
@@ -967,13 +977,31 @@ export class TaikoRuleset implements ModeRuleset {
   // beatStateAt() documents (that file explicitly is NOT shared cross-module for import-boundary
   // reasons) — taiko doesn't need the beat-pulse half of that formula, only the kiai flag. --------
 
+  // PERF (real-machine report of fps dropping more on dense/complex beatmaps than the on-screen
+  // note count alone would explain): this used to be a plain linear scan of the ENTIRE
+  // `this.timingPoints` array every single frame (called unconditionally from update() via
+  // tickKiai() below) -- cheap for a handful of timing points, but real maps commonly carry
+  // hundreds to low thousands of green (SV-only) lines, and it's exactly the busier/denser maps
+  // that tend to have the most of them. Binary search (the array is ascending -- same guarantee
+  // the old scan's `break` already relied on) replaces it with an O(log n) lookup returning
+  // byte-for-byte the same result, ties included; see osu/gameplayObjects.ts's `beatStateAt` for
+  // the identical fix applied to that mode's own separate (P2-doc-mandated non-shared) copy of
+  // this lookup.
   private isKiaiActive(timeMs: number): boolean {
-    let kiai = false
-    for (const tp of this.timingPoints) {
-      if (tp.time > timeMs) break // parser guarantees ascending time order
-      kiai = tp.kiai
+    const points = this.timingPoints
+    let lo = 0
+    let hi = points.length - 1
+    let idx = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (points[mid].time <= timeMs) {
+        idx = mid
+        lo = mid + 1
+      } else {
+        hi = mid - 1
+      }
     }
-    return kiai
+    return idx >= 0 ? points[idx].kiai : false
   }
 
   private tickKiai(timeMs: number): void {

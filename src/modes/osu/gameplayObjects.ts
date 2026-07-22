@@ -112,6 +112,45 @@ export interface AccuracyToken {
   maxBaseScore: number
 }
 
+/** Index of the last element with `points[i].time <= t`, or -1 if none — binary search over an
+ *  array sorted ascending by `.time` (the beatmap parser's own guarantee, already relied on by
+ *  every linear "stop at the first tp.time > time" scan in this file and TaikoRuleset.ts's
+ *  equivalent). Ties (two points sharing the same `.time`) resolve to the LAST one in array order,
+ *  matching what a forward linear scan that only breaks on strictly-greater time would land on. */
+function lastAtOrBefore<T extends { time: number }>(points: readonly T[], t: number): number {
+  let lo = 0
+  let hi = points.length - 1
+  let result = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (points[mid].time <= t) {
+      result = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return result
+}
+
+/** `beatStateAt()`'s own uninherited-only view of `beatmap.timingPoints`, cached per beatmap
+ *  object (built once, on first use, rather than re-filtered on every call) so the binary search
+ *  below has a red-lines-only array to search without paying an O(n) filter every frame. Keyed by
+ *  the `Beatmap` object itself: a WeakMap needs no manual invalidation — a freshly loaded beatmap
+ *  (loadBeatmap() always constructs its own gameplay model from a new Beatmap reference) simply
+ *  misses the cache and repopulates, and an old one is reclaimed with its beatmap once nothing
+ *  else references it. */
+const uninheritedPointsCache = new WeakMap<Beatmap, TimingPoint[]>()
+
+function uninheritedPointsOf(beatmap: Beatmap): TimingPoint[] {
+  let points = uninheritedPointsCache.get(beatmap)
+  if (!points) {
+    points = beatmap.timingPoints.filter((tp) => tp.uninherited)
+    uninheritedPointsCache.set(beatmap, points)
+  }
+  return points
+}
+
 function timingAt(beatmap: Beatmap, time: number): { beatLength: number; svMultiplier: number } {
   let beatLength = beatmap.timingPoints.find((tp) => tp.uninherited)?.beatLength ?? 1000
   let svMultiplier = 1
@@ -147,18 +186,29 @@ export interface BeatState {
  * three must nonetheless trace the identical curve, or the Pixi canvas and the surrounding HTML HUD
  * would visibly disagree about where "the beat" is -- see GameplayScreen.svelte's updateBeat() for
  * the formula this mirrors line-for-line (red line lookup, phase, `Math.exp(-4.2 * phase)`).
+ *
+ * PERF (real-machine report of fps dropping more on dense/complex beatmaps than the on-screen
+ * object count alone would explain): OsuRuleset.update() calls this once every frame for the whole
+ * play, unconditionally. The two lookups below used to be a plain linear scan of the ENTIRE
+ * `beatmap.timingPoints` array on every single call -- cheap for a map with a handful of timing
+ * points, but real maps commonly carry hundreds to low thousands of green (SV-only) lines for
+ * slider-velocity effects, and it is exactly the busier/denser maps that tend to have the most of
+ * them. That made this function's own cost scale with beatmap timing-point count on top of the
+ * separately-scaling per-object rendering cost. `lastAtOrBefore` (binary search; the array is
+ * guaranteed ascending, see its own doc) replaces both scans with an O(log n) lookup and returns
+ * byte-for-byte the same result, ties included -- this is a drop-in algorithmic swap, not a
+ * behaviour change.
  */
 export function beatStateAt(beatmap: Beatmap, time: number): BeatState {
-  let redLine: TimingPoint | null = null
-  let kiai = false
-  for (const tp of beatmap.timingPoints) {
-    if (tp.time > time) break // parser guarantees ascending time order
-    if (tp.uninherited) redLine = tp
-    kiai = tp.kiai
-  }
+  const points = beatmap.timingPoints
+  const lastIdx = lastAtOrBefore(points, time)
+  const kiai = lastIdx >= 0 ? points[lastIdx].kiai : false
+
+  const uninherited = uninheritedPointsOf(beatmap)
+  const redIdx = lastAtOrBefore(uninherited, time)
   // Before the first timing point (AudioLeadIn etc.) fall back to the first red line's BPM rather
   // than not pulsing at all -- matches GameplayScreen.svelte's updateBeat().
-  redLine ??= beatmap.timingPoints.find((tp) => tp.uninherited) ?? null
+  const redLine: TimingPoint | null = redIdx >= 0 ? uninherited[redIdx] : (uninherited[0] ?? null)
   if (!redLine || redLine.beatLength <= 0) return { kiai: false, pulse: 0 }
   const beatMs = redLine.beatLength
   const phase = (((time - redLine.time) % beatMs) + beatMs) % beatMs / beatMs

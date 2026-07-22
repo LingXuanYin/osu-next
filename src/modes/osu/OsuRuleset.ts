@@ -31,7 +31,7 @@ import {
 import { canBeHit, computeHitWindows, judgeTiming, type OsuHitWindows } from './hitWindows'
 import { StandardisedScoring } from './scoring'
 import { OsuHealthProcessor, type HealthEventKind } from './health'
-import { OsuRenderer } from './renderer'
+import { OsuRenderer, type SliderRenderContext } from './renderer'
 import { CursorInput } from './CursorInput'
 import { modSelection } from '../../difficulty/modSelection.svelte'
 
@@ -159,6 +159,13 @@ export class OsuRuleset implements ModeRuleset {
    *  delta or a rAF timestamp (SPEC.md #3). */
   private prevUpdateTimeMs: number | null = null
 
+  /** Scratch object for the `update()` render loop below (SPEC.md #3: zero per-frame allocation in
+   *  the steady state) — reused and mutated in place across active sliders/frames instead of a
+   *  fresh `{ isTracking }` literal per active slider per frame. Safe because OsuRenderer.update()
+   *  only reads `ctx?.isTracking` synchronously before returning (renderer.ts) and never retains the
+   *  object past that call. */
+  private readonly sliderCtxScratch: SliderRenderContext = { isTracking: false }
+
   private scoreState: ScoreState = { score: 0, combo: 0, maxCombo: 0, health: 1, hitCounts: {}, accuracy: 1, hasFailed: false, hitEvents: [], hitWindowsMs: {} }
 
   constructor(options: OsuRulesetOptions) {
@@ -235,6 +242,14 @@ export class OsuRuleset implements ModeRuleset {
     const beat = beatStateAt(this.beatmap, timeMs)
     this.renderer.setBeat(beat.kiai, beat.pulse)
 
+    // Judgement-popup/hit-burst overlay layers (renderer.ts's tickOverlays doc has the full
+    // rationale): also unconditional, for the same "still visible/animating with zero active hit
+    // objects" reason as the beat wash above — a popup from the last object before a break keeps
+    // fading through the break, and this is also the single per-frame call site that replaced
+    // tickOverlays()'s own now-removed `requestAnimationFrame` self-pump (real-machine perf report:
+    // that was a second always-on, un-throttled-by-`maxFps` per-frame loop).
+    this.renderer.tickOverlays(timeMs)
+
     // Cursor + flashlight overlay: also purely presentational, and also unconditional for the same
     // reason the beat wash is — a player watching a replay/Autoplay, or sitting in a break with no
     // hit object active, must still see their own cursor move. getVisualPosition() is a dedicated,
@@ -287,7 +302,11 @@ export class OsuRuleset implements ModeRuleset {
     }
 
     for (const obj of this.active) {
-      const ctx = obj.kind === 'slider' ? { isTracking: this.isTrackingSlider(obj, timeMs) } : undefined
+      let ctx: SliderRenderContext | undefined
+      if (obj.kind === 'slider') {
+        this.sliderCtxScratch.isTracking = this.isTrackingSlider(obj, timeMs)
+        ctx = this.sliderCtxScratch
+      }
       this.renderer.update(obj, timeMs, ctx)
     }
 

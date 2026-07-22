@@ -687,6 +687,10 @@ class SpinnerVisual {
    *  bonus without itself deciding when one is earned. */
   lastBonusCount = 0
   bonusPopupBornAt: number | null = null
+  /** Last value written to `rpmLabel.text` -- see updateSpinnerVisual's own doc for why this
+   *  guard exists (PERF). -1 (never a real RPM) so a freshly configured/recycled visual always
+   *  writes its first frame. */
+  lastRpm = -1
   /** Hit/miss bounce start — same shape as CircleVisual.hitAnimStart, own field because a spinner
    *  is judged once as a whole (`obj.mainJudged`/`obj.mainResult`), not per-head/per-tail. */
   hitAnimStart: number | null = null
@@ -730,7 +734,7 @@ class JudgementVisual {
     resolution: TEXT_RESOLUTION,
   })
   /** Gameplay-clock time (AudioClock time, as handed to update()) at which this popup was spawned,
-   *  NOT performance.now(). See OsuRenderer.overlayNow(). */
+   *  NOT performance.now(). See OsuRenderer.tickOverlays(). */
   bornAt = 0
   isMiss = false
   peakAlpha = 1
@@ -929,12 +933,34 @@ export class OsuRenderer {
    *  at once. Rebuilding on re-entry (seek, retry) costs the same as the first entry did. */
   private readonly tubeGeometryCache = new Map<number, MeshGeometry>()
 
-  private readonly circlePool = new ObjectPool<CircleVisual>(() => new CircleVisual(), (v) => this.resetCircle(v))
-  private readonly sliderPool = new ObjectPool<SliderVisual>(() => new SliderVisual(), (v) => this.resetSlider(v))
-  private readonly spinnerPool = new ObjectPool<SpinnerVisual>(() => new SpinnerVisual(), (v) => this.resetSpinner(v))
-  private readonly judgementPool = new ObjectPool<JudgementVisual>(() => new JudgementVisual(), (v) => { v.container.alpha = 1; v.container.scale.set(1); v.container.rotation = 0; v.label.position.set(0, 0) })
-  private readonly burstPool = new ObjectPool<BurstVisual>(() => new BurstVisual(), (v) => { v.container.alpha = 1; v.container.scale.set(1) })
-  private readonly followPointPool = new ObjectPool<FollowConnectionVisual>(() => new FollowConnectionVisual(), (v) => this.resetFollowConnection(v))
+  // Pre-warmed to a generous steady-state size (see ObjectPool's own "SPEC.md #3: steady-state
+  // gameplay must allocate zero new pooled objects per frame" doc) rather than left at the default
+  // `initialSize = 0`: an un-warmed pool only pays its `create()` cost the first time local
+  // concurrency exceeds whatever peak it has seen so far, which for a real beatmap is not
+  // necessarily the very first object -- a stream or a stack that only gets denser than anything
+  // earlier in the song can hit that cold path mid-play, and each `create()` here builds a whole
+  // Container/Sprite/Graphics/Text subtree (CircleVisual alone is 7 display objects). That is a
+  // synchronous main-thread spike with no warning, i.e. exactly the "timing is fine but everything
+  // stutters for one frame" report a GC/allocation pause looks like from the player's seat. Moving
+  // that cost here (paid once, up front, while the loading screen is still showing) trades an
+  // imperceptible extra allocation at load time for removing the mid-play spike. Sizes are
+  // deliberately generous, not a proven upper bound -- a beatmap denser than these still degrades
+  // to the old lazy-`create()` behaviour rather than breaking, just for objects past this count.
+  private readonly circlePool = new ObjectPool<CircleVisual>(() => new CircleVisual(), (v) => this.resetCircle(v), 16)
+  private readonly sliderPool = new ObjectPool<SliderVisual>(() => new SliderVisual(), (v) => this.resetSlider(v), 8)
+  // Spinners never overlap (one hit object is a spinner for its whole duration, and osu! beatmaps
+  // don't nest them), so there is never more than one concurrently active -- matches taiko's own
+  // spinner pool, which already pins this at 1 for the same reason.
+  private readonly spinnerPool = new ObjectPool<SpinnerVisual>(() => new SpinnerVisual(), (v) => this.resetSpinner(v), 1)
+  // Judgement popups/hit bursts both live JUDGEMENT_MS/BURST_FADE_MS (800ms) past their spawn on
+  // their own overlay layer, so a fast burst of hits (a stream, or several near-simultaneous
+  // slider-tick judgements) can have well over the concurrently-*visible*-object count of these
+  // alive and fading at once.
+  private readonly judgementPool = new ObjectPool<JudgementVisual>(() => new JudgementVisual(), (v) => { v.container.alpha = 1; v.container.scale.set(1); v.container.rotation = 0; v.label.position.set(0, 0) }, 16)
+  private readonly burstPool = new ObjectPool<BurstVisual>(() => new BurstVisual(), (v) => { v.container.alpha = 1; v.container.scale.set(1) }, 16)
+  // Follow-point connections only ever span the gap between two adjacent, currently-visible
+  // objects, so their steady-state concurrency is much lower than the objects themselves.
+  private readonly followPointPool = new ObjectPool<FollowConnectionVisual>(() => new FollowConnectionVisual(), (v) => this.resetFollowConnection(v), 4)
 
   private readonly activeCircles = new Map<number, CircleVisual>()
   private readonly activeSliders = new Map<number, SliderVisual>()
@@ -957,15 +983,6 @@ export class OsuRenderer {
   private flashlightPosY = PLAYFIELD_HEIGHT / 2
   private flashlightLastMs: number | null = null
 
-  /** Most recent gameplay time handed to update(), and the wall time at which it arrived.
-   *  Together these are the overlay layers' clock -- see overlayNow(). */
-  private lastGameplayMs = 0
-  private lastGameplayWallMs = 0
-  private hasGameplayTime = false
-  /** rAF is the overlay layers' *pump*, not their clock: OsuRuleset only calls update() once per
-   *  live hit object, so once a popup outlives the object that spawned it nothing else would give
-   *  it a frame. What it advances by is gameplay time (SPEC.md #3), never this callback's delta. */
-  private overlayRaf = 0
   private disposed = false
   /** Last beat state pushed by setBeat() (from OsuRuleset.update(), the only place that has both
    *  the beatmap and the AudioClock time). Read by updateCircleVisual's kiai flash. */
@@ -1011,9 +1028,6 @@ export class OsuRenderer {
     )
     this.cursorLayer.addChild(this.cursorVisual.container)
     this.stage.addChild(this.root)
-
-    this.tickOverlays = this.tickOverlays.bind(this)
-    this.overlayRaf = requestAnimationFrame(this.tickOverlays)
   }
 
   // ---- texture plumbing ----------------------------------------------------------------------
@@ -1093,6 +1107,7 @@ export class OsuRenderer {
     v.bonusLabel.alpha = 0
     v.hitAnimStart = null
     v.hitResult = null
+    v.lastRpm = -1
   }
 
   private resetFollowConnection(v: FollowConnectionVisual): void {
@@ -1520,13 +1535,6 @@ export class OsuRenderer {
   }
 
   update(obj: GameplayObject, timeMs: number, ctx?: SliderRenderContext): void {
-    // The only place gameplay time enters this module. Everything that animates -- including the
-    // two overlay layers, which are pumped from rAF -- reads it from here, so there is exactly one
-    // clock in the renderer and it is AudioClock's.
-    this.lastGameplayMs = timeMs
-    this.lastGameplayWallMs = performance.now()
-    this.hasGameplayTime = true
-
     if (obj.kind === 'circle') {
       const v = this.activeCircles.get(obj.index)
       if (v) this.updateCircleVisual(v, { time: obj.time, judged: obj.judged, result: obj.result, position: obj.position, shakeStartMs: obj.shakeStartMs }, timeMs)
@@ -1614,9 +1622,9 @@ export class OsuRenderer {
       // `judged` can be set with a null result (see gameplayObjects.ts) -- that is "resolved, but
       // no tier", and the old `info.result ?? 'great'` turned it into a 300 on screen. A judgement
       // popup is a scoring claim: if there is no result there must be no popup.
-      if (info.result !== null) this.spawnJudgement(info.position, info.result)
+      if (info.result !== null) this.spawnJudgement(info.position, info.result, timeMs)
       if (info.result !== null && info.result !== 'miss') {
-        v.burstSpawned = this.spawnBurst(info.position, v.radius, v.comboColour)
+        v.burstSpawned = this.spawnBurst(info.position, v.radius, v.comboColour, timeMs)
       }
     }
     v.approach.visible = false
@@ -1845,7 +1853,18 @@ export class OsuRenderer {
     // RPM, computed from the spin rate the ruleset has actually accumulated.
     const elapsedSec = Math.max(0.001, (timeMs - obj.time) / 1000)
     const rpm = Math.max(0, Math.round((obj.rotations / elapsedSec) * 60))
-    v.rpmLabel.text = `${rpm} RPM`
+    // PERF (real-machine report: occasional ~1s freeze mid-play): `rpm` is a continuous ratio, so
+    // without this guard it comes out a different integer on virtually every frame a spinner is
+    // active, and reassigning Pixi `Text.text` isn't a cheap property write -- it re-lays-out and
+    // re-rasterises the glyphs onto a canvas and re-uploads that as a GPU texture. Writing only
+    // when the displayed number actually changed turns "every frame while any spinner is active"
+    // into "at most a few times a second", the same steady-state-allocation-avoidance SPEC.md #3
+    // already asks for everywhere else in this file, just applied to text glyphs instead of
+    // Sprite/Graphics.
+    if (rpm !== v.lastRpm) {
+      v.lastRpm = rpm
+      v.rpmLabel.text = `${rpm} RPM`
+    }
     v.hintLabel.text = complete ? '已完成' : '转圈'
 
     // Bonus-spin popup — DefaultSpinner.cs's `bonusCounter`: pops a number each time a bonus spin
@@ -1887,40 +1906,14 @@ export class OsuRenderer {
 
   // ---- overlay layers (judgement popups + hit bursts) -----------------------------------------
 
-  /**
-   * The clock both overlay layers run on.
-   *
-   * It is AudioClock's gameplay time, sampled in update(). Three things fall out of that which the
-   * old `performance.now()` version got wrong: popups **freeze when the game is paused** (they used
-   * to keep animating behind the pause screen and expire, which is why a paused screenshot showed
-   * no hit feedback at all and got misreported last round as "feedback missing"), they **scale with
-   * DT/HT** like every other transform, and the renderer stops having a second clock in it.
-   *
-   * The one wrinkle: OsuRuleset only calls update() while at least one hit object is live, so
-   * during a gap in the map (no object within its preempt window) no new sample arrives. Freezing
-   * there would strand a half-faded popup on screen for the length of the break, so while nothing
-   * is active the overlay clock free-runs on wall time from the last real sample. That branch is
-   * unreachable while any object is on screen -- which is the only state a player can pause in with
-   * feedback visible -- and it cannot affect judgement, which never reads this.
-   *
-   * KNOWN LIMIT (reported, not worked around): during a break the tail of an in-flight animation
-   * runs on wall time, so it does not pick up DT/HT rate. Fixing that needs one per-frame time feed
-   * from OsuRuleset (which owns the clock); that file belongs to another agent this round.
-   */
-  private overlayNow(): number {
-    if (!this.hasGameplayTime) return 0
-    if (this.activeCircles.size + this.activeSliders.size + this.activeSpinners.size > 0) return this.lastGameplayMs
-    return this.lastGameplayMs + Math.max(0, performance.now() - this.lastGameplayWallMs)
-  }
-
-  private spawnJudgement(position: { x: number; y: number }, result: WholeResult): void {
+  private spawnJudgement(position: { x: number; y: number }, result: WholeResult, timeMs: number): void {
     const v = this.judgementPool.acquire()
     const style = JUDGEMENT_STYLE[result]
     v.label.text = style.text
     v.label.style.fill = style.colour
     v.label.style.fontSize = style.size
     v.label.position.set(0, 0)
-    v.bornAt = this.overlayNow()
+    v.bornAt = timeMs
     v.isMiss = result === 'miss'
     v.peakAlpha = style.peak
     v.container.position.set(position.x, position.y)
@@ -1935,11 +1928,11 @@ export class OsuRenderer {
    *  of being cut to the hit object's 400ms pooled lifetime. Always spawns now: GLOW_GRADIENT is a
    *  module-scope Graphics fill, not a skin texture that can fail to resolve, so there is no longer
    *  a "no lighting texture" case to fall back from (see BurstVisual's own doc comment). */
-  private spawnBurst(position: { x: number; y: number }, radius: number, colour: number): boolean {
+  private spawnBurst(position: { x: number; y: number }, radius: number, colour: number, timeMs: number): boolean {
     const v = this.burstPool.acquire()
     v.lighting.clear().circle(0, 0, radius * HIT_LIGHTING_SCALE).fill(GLOW_GRADIENT)
     v.lighting.tint = colour
-    v.bornAt = this.overlayNow()
+    v.bornAt = timeMs
     v.container.position.set(position.x, position.y)
     v.container.alpha = BURST_PEAK_ALPHA
     v.container.scale.set(1)
@@ -1948,9 +1941,32 @@ export class OsuRenderer {
     return true
   }
 
-  private tickOverlays(): void {
+  /**
+   * Advances the two overlay layers (judgement popups, hit bursts) that live outside the pooled
+   * per-object visuals -- see BurstVisual's own doc for why they need their own clock/lifetime at
+   * all. Must be called exactly once per frame by the owner (OsuRuleset.update(), the only place
+   * that has both the beatmap and the live AudioClock time), unconditionally, regardless of how
+   * many hit objects happen to be active that frame -- a popup can easily outlive the object that
+   * spawned it (its own pool release, RETIRE_BUFFER_MS=400ms after endTime, is well inside
+   * JUDGEMENT_MS/BURST_FADE_MS=800ms), and the same frame's popup can still be fading during a gap
+   * in the map with zero active objects.
+   *
+   * PERF (real-machine report of dropped/uneven fps, especially on dense beatmaps): this used to
+   * self-pump via its own `requestAnimationFrame` loop, wired up once in the constructor and torn
+   * down in dispose() -- a second, always-on, never-throttled per-frame JS callback running
+   * alongside GameplayScreen's own tick() loop AND Pixi's `app.ticker` (which the `maxFps` setting
+   * only throttles the *render* half of, per PixiApp.ts's own doc), with a cost that scales with
+   * `activeJudgements.length + activeBursts.length` -- i.e. worst exactly when a dense stream is
+   * producing lots of hits at once. Folding it into the caller's own already-once-per-frame
+   * update() removes that whole extra scheduling chain, and using the real gameplay `timeMs`
+   * instead of the previous wall-clock-relative-to-last-sample approximation (`overlayNow()`, now
+   * deleted) also incidentally fixes that approximation's own disclosed gap: an in-flight popup
+   * fading out during a break used to run on wall time (ignoring DT/HT), and now advances by real
+   * beatmap time like everything else here.
+   */
+  tickOverlays(timeMs: number): void {
     if (this.disposed) return
-    const now = this.overlayNow()
+    const now = timeMs
 
     for (let i = this.activeJudgements.length - 1; i >= 0; i--) {
       const v = this.activeJudgements[i]
@@ -1992,8 +2008,6 @@ export class OsuRenderer {
       v.container.scale.set(1 + (EXPLODE_SCALE - 1) * outQuad(clamp01(elapsed / EXPLODE_MS)))
       v.container.alpha = BURST_PEAK_ALPHA * (1 - t)
     }
-
-    this.overlayRaf = requestAnimationFrame(this.tickOverlays)
   }
 
   exit(obj: GameplayObject): void {
@@ -2003,6 +2017,24 @@ export class OsuRenderer {
     } else if (obj.kind === 'slider') {
       const v = this.activeSliders.get(obj.index)
       if (v) { this.objectLayer.removeChild(v.container); this.sliderPool.release(v); this.activeSliders.delete(obj.index) }
+      // BUG FIX (real-machine report: occasional ~1s freeze mid-play on long/slider-heavy maps):
+      // tubeGeometryCache's own doc comment ("scoped to active objects... destroyed again in
+      // exit()") describes exactly this eviction, but it was never actually implemented here —
+      // every slider that ever became active stayed in the map, holding its MeshGeometry (GPU
+      // position/uv/index buffers) alive for the rest of the play no matter how long ago it
+      // retired. That is unbounded growth over a session's length (bounded only by "how many
+      // sliders does this beatmap have", not "how many are ever visible at once" as the comment
+      // claims), which inflates the heap over the course of a play and is exactly the shape of
+      // thing that ends in an unpredictable, mid-session major-GC-sized pause rather than a small
+      // per-frame cost. `configureSlider()` already handles a cache miss by rebuilding (needed
+      // for re-entry after a seek/retry), so deleting here is safe -- it only means re-entering
+      // the *same* slider after it has fully exited rebuilds its geometry once, matching what the
+      // doc comment already describes as the accepted cost.
+      const geo = this.tubeGeometryCache.get(obj.index)
+      if (geo) {
+        geo.destroy(true)
+        this.tubeGeometryCache.delete(obj.index)
+      }
     } else {
       const v = this.activeSpinners.get(obj.index)
       if (v) { this.objectLayer.removeChild(v.container); this.spinnerPool.release(v); this.activeSpinners.delete(obj.index) }
@@ -2017,7 +2049,6 @@ export class OsuRenderer {
    *  reclaimed by JS GC on their own) must be destroyed here, not just detached from the stage. */
   dispose(): void {
     this.disposed = true
-    cancelAnimationFrame(this.overlayRaf)
 
     for (const v of this.activeCircles.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
     for (const v of this.activeSliders.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
