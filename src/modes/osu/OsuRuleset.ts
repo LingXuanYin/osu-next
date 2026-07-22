@@ -214,7 +214,10 @@ export class OsuRuleset implements ModeRuleset {
     // SO/RX, unlike HD/FL, are read every update() frame below rather than only here.
     this.mods = this.explicitMods ?? modSelection.selected
     const hidden = this.mods.includes('HD')
-    const flashlight = this.mods.includes('FL')
+    // Flashlight is drawn by GameplayScreen's mode-agnostic DOM `.flashlight` overlay (shared by every
+    // mode); the renderer's own in-canvas flashlight mask is a leftover that would double up with it
+    // (two dimming layers, two mis-aligned cutouts). Kept disabled here so there's exactly one FL.
+    const flashlight = false
     this.renderer = new OsuRenderer(stage, beatmap, this.skin, { hidden, flashlight })
     this.cursorInput = new CursorInput(
       stage, this.clock,

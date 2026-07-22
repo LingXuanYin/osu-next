@@ -158,10 +158,12 @@
   // — App.svelte baked HR/EZ's CS/AR/OD/HP into its difficulty section before play (applyMods.ts).
   // The difficulty calculator's own resolveMods() re-applies HR/EZ to whatever difficulty it's
   // handed, so passing HR/EZ here on top of the already-baked map would double-scale them. It does
-  // NOT bake clock rate into the map, though, so the speed mods must still be passed through for the
-  // star rating (and thus pp) to reflect DT/HT. This mirrors what App feeds gameplay: HR/EZ in the
-  // map, DT/HT on the clock.
-  const speedMods = $derived(mods.filter((m) => m === 'DT' || m === 'NC' || m === 'HT' || m === 'DC'))
+  // NOT bake clock rate or the flag-style mods into the map, though, so EVERY mod except HR/EZ must
+  // still be passed through — the clock rate (DT/HT), and the flags the calculator reads (FL's
+  // flashlight-active, HD, TD): without them the star/pp silently ignore those mods. So we forward the
+  // full set minus HR/EZ. Mirrors what App feeds gameplay: HR/EZ in the map, everything else resolved
+  // by the calculator.
+  const modsForDifficulty = $derived(mods.filter((m) => m !== 'HR' && m !== 'EZ'))
   const rateMultiplier = $derived(clockRateForMods(mods))
 
   // Difficulty attributes computed once and reused for both the pp and star-rating displays
@@ -171,7 +173,7 @@
   // calculator throwing on some edge-case beatmap shouldn't ever break the results screen, just "—".
   const difficultyAttributes = $derived.by(() => {
     try {
-      return getDifficultyCalculator(beatmap.general.mode, 'current').calculate(beatmap, speedMods)
+      return getDifficultyCalculator(beatmap.general.mode, 'current').calculate(beatmap, modsForDifficulty)
     } catch (err) {
       console.warn('difficulty calculation failed:', err)
       return null
