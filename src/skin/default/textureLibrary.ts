@@ -274,30 +274,80 @@ export const MANIA_COLUMN_COLOURS = {
 export type ManiaNoteVariant = 'tap' | 'head' | 'body' | 'tail'
 
 export function maniaNoteTexture(colour: string, variant: ManiaNoteVariant): string {
+  // colour is accepted for resolveTexture signature compatibility but the fills below are authored
+  // ACHROMATIC-AROUND-#dfe7ff (the mania unity/NOTE_TEX_BASE) so noteTint()'s per-column tint reads
+  // true. Argon ArgonNotePiece: a solid rounded rect with a vertical luminance gradient (darker at
+  // the trailing edge, brightest #dfe7ff mid, lightest at the judgement-line-facing LEADING edge)
+  // plus a bright specular lip at the leading edge; the hold body is DARKER than the caps.
+  void colour
   if (variant === 'body') {
-    return svg(64, 32, roundedRect(2, 0, 60, 32, 0, { fill: colour, fillOpacity: 0.55 }))
+    // Hold middle: darker than the caps (Argon Darken ~0.6) with a HORIZONTAL sheen so a long body
+    // stretched vertically still reads as a rounded tube (a horizontal gradient survives vertical
+    // stretch; a vertical one or a corner radius does not, so rx stays 0 — the caps supply the
+    // rounded silhouette). Authored 2:1 so placePiece scaling stays distortion-free.
+    const body = `
+      <defs><linearGradient id="mania-body" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#565e7e"/>
+        <stop offset="50%" stop-color="#6f79a1"/>
+        <stop offset="100%" stop-color="#565e7e"/>
+      </linearGradient></defs>
+      ${roundedRect(2, 0, 60, 32, 0, { fill: 'url(#mania-body)', fillOpacity: 0.9 })}
+    `
+    return svg(64, 32, body)
   }
   if (variant === 'tail') {
-    const body = capsuleRect(2, 0, 60, 32, 10, { bottomLeft: true, bottomRight: true }, { fill: colour, fillOpacity: 0.9 })
+    // Far cap: dark at the rounded/outer end (bottom), bright toward the inner line-facing edge
+    // (top), with a specular lip on that inner edge (the ruleset flips this vertically at render).
+    const body = `
+      <defs><linearGradient id="mania-tail" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#eef2ff"/>
+        <stop offset="45%" stop-color="#dfe7ff"/>
+        <stop offset="100%" stop-color="#aeb9dd"/>
+      </linearGradient></defs>
+      ${capsuleRect(2, 0, 60, 32, 10, { bottomLeft: true, bottomRight: true }, { fill: 'url(#mania-tail)', fillOpacity: 0.98 })}
+      ${roundedRect(2, 0, 60, 6, 0, { fill: WHITE, fillOpacity: 0.6 })}
+    `
     return svg(64, 32, body)
   }
   // 'tap' and 'head' read identically — the head of a long note looks like a normal tap note.
-  const body = capsuleRect(2, 0, 60, 32, 10, { topLeft: true, topRight: true, bottomLeft: true, bottomRight: true }, { fill: colour, fillOpacity: 0.95 })
+  // Vertical luminance ramp: trailing-dark (top) -> #dfe7ff mid -> leading-light (bottom), plus a
+  // bright specular lip on the leading (judgement-line-facing, bottom) edge — mirrors Argon's lip.
+  const body = `
+    <defs><linearGradient id="mania-tap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#aeb9dd"/>
+      <stop offset="55%" stop-color="#dfe7ff"/>
+      <stop offset="100%" stop-color="#eef2ff"/>
+    </linearGradient></defs>
+    ${capsuleRect(2, 0, 60, 32, 10, { topLeft: true, topRight: true, bottomLeft: true, bottomRight: true }, { fill: 'url(#mania-tap)', fillOpacity: 0.98 })}
+    ${capsuleRect(2, 26, 60, 6, 6, { bottomLeft: true, bottomRight: true }, { fill: WHITE, fillOpacity: 0.6 })}
+  `
   return svg(64, 32, body)
 }
 
 export function maniaKeyTexture(colour: string, pressed: boolean): string {
-  const body = roundedRect(2, 2, 60, 36, 6, {
-    fill: colour,
-    fillOpacity: pressed ? 0.9 : 0.4,
-    stroke: WHITE,
-    strokeWidth: 1.5,
-  })
+  // Official Argon ArgonKeyArea is a FILLED, glowing key area with NO border stroke (the outlined
+  // box read as "不兼容"). Clean filled/rounded key at a readable opacity, plus a subtle bright
+  // bottom edge instead of a full border. Fill stays the tintable achromatic base colour.
+  const body = `
+    ${roundedRect(2, 2, 60, 36, 6, { fill: colour, fillOpacity: pressed ? 0.92 : 0.55 })}
+    ${capsuleRect(2, 32, 60, 6, 6, { bottomLeft: true, bottomRight: true }, { fill: WHITE, fillOpacity: pressed ? 0.5 : 0.28 })}
+  `
   return svg(64, 40, body)
 }
 
 export function maniaStageBarTexture(): string {
-  return svg(16, 256, roundedRect(0, 0, 16, 256, 0, { fill: WHITE, fillOpacity: 0.12 }))
+  // Was ~12% white and effectively invisible. Restyle as a subtle bright edge gradient (brighter
+  // down the middle of the frame bar) so the stage frame/separators read. Kept achromatic; the
+  // ManiaRuleset controls the Sprite alpha on top of this.
+  const body = `
+    <defs><linearGradient id="mania-stage-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.14"/>
+    </linearGradient></defs>
+    ${roundedRect(0, 0, 16, 256, 0, { fill: 'url(#mania-stage-bar)' })}
+  `
+  return svg(16, 256, body)
 }
 
 export function maniaStageHintTexture(): string {
@@ -319,16 +369,33 @@ export function maniaWarningArrowTexture(): string {
 // ---- osu!taiko ----------------------------------------------------------------------------------
 
 export function taikoDonTexture(): string {
+  // Taiko notes bake their colour directly (NOT tinted), so unlike the mania/osu bases these get a
+  // COLOURED radial luminance ramp + specular gloss (like the osu hitcircle / catch fruit) for
+  // dimensionality — keeping don's existing red hue, just no longer a flat fill.
   const body = `
-    ${circle(64, 64, 58, { fill: '#ff6b6b' })}
+    ${shadedDisc('taiko-don', 64, 64, 58, [
+      { offset: 0, colour: '#ff8a8a' },
+      { offset: 0.55, colour: '#f05a5a' },
+      { offset: 1, colour: '#e23b3b' },
+    ])}
+    ${discGloss('taiko-dong', 64, 64, 58, { x: 50, y: 46, r: 48, opacity: 0.36 })}
     ${ring(64, 64, 55, WHITE, 6, 0.9)}
   `
   return svg(128, 128, body)
 }
 
 export function taikoKatTexture(): string {
+  // Kat keeps its hollow-centre donut (distinct silhouette from don) but the ring gets a coloured
+  // radial ramp; donut() passes fill verbatim so a `url(#id)` gradient fill works. The gloss sits on
+  // the top of the ring (not the transparent hollow) for a subtle sheen.
   const body = `
-    ${donut(64, 64, 58, 30, '#54a0ff')}
+    <defs><radialGradient id="taiko-kat" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#8ab4ff"/>
+      <stop offset="55%" stop-color="#5a8bf0"/>
+      <stop offset="100%" stop-color="#3b6fe2"/>
+    </radialGradient></defs>
+    ${donut(64, 64, 58, 30, 'url(#taiko-kat)')}
+    ${discGloss('taiko-katg', 64, 64, 58, { x: 64, y: 26, r: 22, opacity: 0.32 })}
     ${ring(64, 64, 55, WHITE, 6, 0.9)}
   `
   return svg(128, 128, body)

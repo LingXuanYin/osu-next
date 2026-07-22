@@ -78,6 +78,36 @@
   let modeFilter = $state<RulesetId | 'all'>('all')
   let hovered = $state<string | null>(null)
 
+  // 键盘可达性：挂载即把焦点放到「返回」按钮，Esc 也返回主菜单，与其它屏一致。
+  let backBtnEl: HTMLButtonElement | undefined = $state()
+
+  function onHistoryKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && onBack && !e.defaultPrevented) {
+      e.preventDefault()
+      onBack()
+    }
+  }
+
+  /** 筛选/排序这类分组按钮的方向键漫游：左右（或上下）在组内移动焦点，Home/End 跳到首尾。
+   *  与 MainMenu 导航轨同一套做法 —— 所有按钮仍可 Tab 到达，方向键只是额外的组内快捷移动。 */
+  function onGroupKeydown(e: KeyboardEvent): void {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+    const group = e.currentTarget as HTMLElement
+    const btns = Array.from(group.querySelectorAll<HTMLButtonElement>('button'))
+    if (btns.length === 0) return
+    const idx = btns.indexOf(document.activeElement as HTMLButtonElement)
+    if (idx === -1) return
+    e.preventDefault()
+    let next: number
+    if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = btns.length - 1
+    else {
+      const dir = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1
+      next = (idx + dir + btns.length) % btns.length
+    }
+    btns[next].focus()
+  }
+
   const objectUrls: string[] = []
 
   function buildThumbnail(archive: BeatmapArchive): string | null {
@@ -123,6 +153,7 @@
   }
 
   onMount(() => {
+    backBtnEl?.focus()
     let cancelled = false
     void (async () => {
       const ids = await scores.listIds()
@@ -298,6 +329,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onHistoryKeydown} />
+
 <div
   class="history"
   class:idle={!beatSync.active}
@@ -315,7 +348,7 @@
 
   <header class="topbar">
     {#if onBack}
-      <button class="back" onclick={() => onBack?.()}>‹ 主菜单</button>
+      <button class="back" bind:this={backBtnEl} onclick={() => onBack?.()}>‹ 主菜单</button>
     {/if}
     <div class="titles">
       <h1>成绩记录</h1>
@@ -512,7 +545,8 @@
     <!-- 右：真正的成绩列表 -->
     <section class="main">
       <div class="controls rise-in" style="--i:1">
-        <div class="chips" role="group" aria-label="模式筛选">
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div class="chips" role="group" aria-label="模式筛选" onkeydown={onGroupKeydown}>
           <button
             class="chip shear"
             class:on={modeFilter === 'all'}
@@ -529,7 +563,8 @@
             {/if}
           {/each}
         </div>
-        <div class="sorts" role="group" aria-label="排序">
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div class="sorts" role="group" aria-label="排序" onkeydown={onGroupKeydown}>
           <span class="sort-label">排序</span>
           {#each SORTS as s (s.key)}
             <button

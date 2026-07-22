@@ -27,7 +27,7 @@
   //   本向导测出的 D 已经把设备输出延迟扣干净了，剩下的就是纯粹的个人/残余偏差，
   //   所以令 userOffset = D 即可把判定中心搬到玩家真正的击打中心上。
   // -------------------------------------------------------------------------------------------
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { audioManager } from '../audio/AudioManager'
 
   interface Props {
@@ -49,6 +49,14 @@
 
   type Phase = 'intro' | 'running' | 'done'
   let phase = $state<Phase>('intro')
+
+  // 模态的键盘可达性：挂载即把焦点放到主行动按钮；Tab 在模态内循环（下方 handleKeydown 的
+  // 焦点陷阱），Esc 关闭 —— 纯键盘用户既进得来也出得去，且不会 Tab 到模态背后的设置页。
+  let modalEl: HTMLElement | undefined = $state()
+  let introStartEl: HTMLButtonElement | undefined = $state()
+  onMount(() => {
+    introStartEl?.focus()
+  })
 
   let taps = $state<number[]>([])
   let beatIndex = $state(0)
@@ -303,6 +311,26 @@
       cancel()
       return
     }
+    // 焦点陷阱：非采样阶段用 Tab 在模态内的可聚焦控件间循环，不让焦点漏到模态背后的设置页。
+    // 采样阶段（running）下方已吃掉所有按键，Tab 自然出不去。
+    if (e.code === 'Tab' && (phase === 'intro' || phase === 'done') && modalEl) {
+      const focusables = Array.from(
+        modalEl.querySelectorAll<HTMLElement>('button:not([disabled]), input, select, [tabindex]:not([tabindex="-1"])'),
+      )
+      if (focusables.length > 0) {
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        const active = document.activeElement
+        if (e.shiftKey && active === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+      return
+    }
     if (phase === 'intro') {
       if (e.code === 'Space' || e.code === 'Enter') {
         e.preventDefault()
@@ -335,7 +363,7 @@
 
 <!-- 模态本体。遮罩点击 = 取消；键盘在 window 上监听（采样期间必须无视焦点在哪）。 -->
 <div class="ow-scrim" role="presentation" onclick={cancel}></div>
-<div class="ow-modal" role="dialog" aria-modal="true" aria-label="延迟校准向导">
+<div class="ow-modal" role="dialog" aria-modal="true" aria-label="延迟校准向导" bind:this={modalEl}>
   <header class="ow-head">
     <span class="ow-head-bar shear" aria-hidden="true"></span>
     <div class="ow-titles">
@@ -383,7 +411,7 @@
         <li><span class="ow-idx num">3</span><span class="ow-step-text">之后每听到一声就按一次空格（任意键都行），共采集 {TARGET_TAPS} 次。</span></li>
         <li><span class="ow-idx num">4</span><span class="ow-step-text">凭听觉敲，不要盯着屏幕上的圈 —— 校的是音频延迟，看着画面敲会把结果带偏。</span></li>
       </ol>
-      <button class="ow-primary shear" onclick={() => void start()}>
+      <button class="ow-primary shear" bind:this={introStartEl} onclick={() => void start()}>
         <span class="unshear">开始测量</span>
       </button>
     </div>

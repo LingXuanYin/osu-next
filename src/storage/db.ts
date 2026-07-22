@@ -1,8 +1,9 @@
 // IndexedDB-backed local storage for the beatmap library, scores, replays, and
 // user settings. Everything stays on-device — SPEC.md #0 (no backend, no upload).
 
-import { get, set, del, keys, createStore } from 'idb-keyval'
+import { get, set, del, keys, values, createStore } from 'idb-keyval'
 import type { UseStore } from 'idb-keyval'
+import type { RulesetId } from '../beatmap/types'
 
 /**
  * Local-primary-key ID generator. `crypto.randomUUID()` only exists in secure contexts
@@ -28,6 +29,14 @@ export function generateId(): string {
 }
 
 const libraryStore: UseStore = createStore('osu-web-library', 'beatmapsets')
+// Light, index-only metadata mirror of `libraryStore` (A2). One row per beatmapset, holding only
+// the small fields the song-select carousel/wedge need plus a pre-rendered cover thumbnail Blob —
+// NOT the multi-MB raw .osz. This is what SongSelect reads on mount so entering song-select never
+// has to unzipSync every archive (incl. video/storyboard assets) just to draw a list. Mirrors
+// osu!lazer's split between the light indexed BeatmapSetInfo/BeatmapInfo and the heavy realm file
+// store. Kept in its own IndexedDB database (separate object store) so it can be populated/backfilled
+// independently of the authoritative raw-bytes `libraryStore`.
+const libraryMetaStore: UseStore = createStore('osu-web-library-meta', 'meta')
 const scoreStore: UseStore = createStore('osu-web-scores', 'scores')
 const replayStore: UseStore = createStore('osu-web-replays', 'replays')
 const settingsStore: UseStore = createStore('osu-web-settings', 'kv')
@@ -58,6 +67,56 @@ export const library = {
   get: (id: string) => get<StoredBeatmapSet>(id, libraryStore),
   remove: (id: string) => del(id, libraryStore),
   listIds: () => keys(libraryStore) as Promise<string[]>,
+}
+
+/** Light per-difficulty metadata (A2). Everything the song-select list/wedge draws from without
+ *  needing the full parsed archive: identity + display strings + the four difficulty attributes +
+ *  BPM/length + a precomputed no-mod star rating (so sort-by-stars and the collapsed cards need no
+ *  archive) + whether the map ships heavy storyboard/video assets. `audioFilename`/`previewTime`
+ *  are kept so the jukebox can build a lazy preview track (resolving the archive only on play). */
+export interface StoredDifficultyMeta {
+  difficultyFilename: string
+  title: string
+  titleUnicode: string
+  artist: string
+  artistUnicode: string
+  creator: string
+  version: string
+  tags: string[]
+  mode: RulesetId
+  cs: number
+  ar: number
+  od: number
+  hp: number
+  bpmMin: number
+  bpmMax: number
+  lengthMs: number
+  /** Precomputed `current`-calculator, no-mod star rating. Recomputed live (with mods) only for
+   *  the expanded/selected difficulty once its archive is lazily loaded. */
+  starRating: number
+  hasStoryboard: boolean
+  hasVideo: boolean
+  audioFilename: string
+  previewTime: number
+}
+
+export interface StoredBeatmapSetMeta {
+  id: string
+  addedAt: number
+  filename: string
+  /** One entry per difficulty in the set (named `sets` to match the A2 spec's field name). */
+  sets: StoredDifficultyMeta[]
+  /** Pre-rendered cover thumbnail, stored as a Blob so song-select can create an object URL
+   *  directly instead of decompressing the archive to rebuild it every mount. */
+  thumbnail: Blob | null
+}
+
+export const libraryMeta = {
+  put: (entry: StoredBeatmapSetMeta) => set(entry.id, entry, libraryMetaStore),
+  get: (id: string) => get<StoredBeatmapSetMeta>(id, libraryMetaStore),
+  getAll: () => values(libraryMetaStore) as Promise<StoredBeatmapSetMeta[]>,
+  remove: (id: string) => del(id, libraryMetaStore),
+  listIds: () => keys(libraryMetaStore) as Promise<string[]>,
 }
 
 export const scores = {

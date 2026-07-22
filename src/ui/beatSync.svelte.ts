@@ -121,7 +121,7 @@ class BeatSyncStore {
 
   #tick = (): void => {
     const track = previewPlayer.current
-    const points = track?.beatmap.timingPoints
+    const points = track?.beatmap?.timingPoints
     if (track && points && points.length > 0 && previewPlayer.isPlaying) {
       const nowMs = this.#extrapolatedTrackMs()
       const tp = activeUninherited(points, nowMs)

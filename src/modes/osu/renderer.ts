@@ -350,6 +350,23 @@ const JUDGEMENT_STYLE: Record<WholeResult, { text: string; colour: number; size:
  *  constructor has no access to) trades a little unused raster resolution on small/unscaled windows
  *  for staying crisp up to a substantially larger canvas than the common case. */
 const TEXT_RESOLUTION = 4
+/** Ceiling on the dynamically-computed `Text.resolution` for osu gameplay numbers (see
+ *  textResolution()). Numbers are magnified on screen by `stage.scale * renderer.resolution *
+ *  animPeak` (up to ~9x at a 4K window with a popup at its animation peak); baking the raster at
+ *  that live magnification keeps them crisp where the old fixed TEXT_RESOLUTION=4 blurred. Capped so
+ *  a pathological window size can't request an absurd glyph texture. */
+const TEXT_RESOLUTION_CAP = 12
+
+// -- osu! playfield adjustment -------------------------------------------------------------------
+/** osu.Game.Rulesets.Osu/UI/OsuPlayfieldAdjustmentContainer.cs scales the 512x384 playfield to
+ *  ~0.8 of the fitted area (`Scale = new Vector2(0.8f)`) and re-centres it, leaving a ~10% margin so
+ *  edge hit objects / approach circles stay comfortably on-screen instead of touching the letterbox
+ *  edge. Applied osu-ONLY, on this renderer's own content root (see the constructor), so it never
+ *  affects taiko/mania/catch — and it is a purely VISUAL transform: judgement/cursor math in
+ *  OsuRuleset/CursorInput stays in the raw 512x384 osu!pixel space, and because the cursor visual
+ *  lives under this same root it scales in lockstep with the hit objects, so "cursor on object" still
+ *  reads true. */
+const PLAYFIELD_SCALE = 0.8
 
 interface Rgb { r: number; g: number; b: number }
 
@@ -1028,6 +1045,18 @@ export class OsuRenderer {
       this.cursorLayer,
     )
     this.cursorLayer.addChild(this.cursorVisual.container)
+
+    // osu! playfield adjustment (see PLAYFIELD_SCALE): shrink the whole osu content root to 0.8 and
+    // re-centre it inside the 512x384 box, so a scaled 512x384 sits centred with a ~10% margin
+    // (offset = (1 - PLAYFIELD_SCALE)/2 * dimension). Everything osu draws — hit objects, approach
+    // circles, follow points, judgement popups, the cursor + trail — lives under `root`, so all of
+    // it scales together and stays mutually aligned; the parent `stage` letterbox transform is left
+    // untouched, so other modes sharing that stage are unaffected.
+    this.root.scale.set(PLAYFIELD_SCALE)
+    this.root.position.set(
+      ((1 - PLAYFIELD_SCALE) / 2) * PLAYFIELD_WIDTH,
+      ((1 - PLAYFIELD_SCALE) / 2) * PLAYFIELD_HEIGHT,
+    )
     this.stage.addChild(this.root)
 
     this.preloadTextures()
@@ -1117,6 +1146,23 @@ export class OsuRenderer {
 
   private colourIndexFor(objectIndex: number): number {
     return this.colourIndexByObject[objectIndex] ?? 0
+  }
+
+  /**
+   * `Text.resolution` for an osu gameplay number, computed at (re)config/spawn time from the live
+   * letterbox scale rather than baked at a fixed multiplier (the old TEXT_RESOLUTION=4, kept as the
+   * Text constructors' initial value). A number is displayed at `stage.scale.x * renderer.resolution
+   * * animPeak` device px of its rasterised size, and stage.scale can reach ~4-4.5x at a 4K window,
+   * so a fixed 4 was a visible upscale of an already-rasterised bitmap; matching the raster to the
+   * live magnification keeps it crisp. `animPeak` is the largest scale THIS number's own animation
+   * ever reaches (1 for the combo number / rpm / hint, ~1.6 for judgement + bonus popups that swell
+   * before fading). devicePixelRatio is capped at 2 to match renderer.resolution's own cap
+   * (PixiApp.ts), and the whole thing is capped at TEXT_RESOLUTION_CAP. Reading stage.scale here is
+   * enough because these Texts are pooled/reconfigured per use — no resize listener needed. */
+  private textResolution(animPeak: number): number {
+    const dpr = Math.min(typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1, 2)
+    const scaleX = this.stage.scale.x || 1
+    return Math.min(TEXT_RESOLUTION_CAP, Math.max(1, Math.ceil(scaleX * dpr * animPeak)))
   }
 
   // ---- pooling -------------------------------------------------------------------------------
@@ -1339,6 +1385,9 @@ export class OsuRenderer {
     v.approach.visible = true
     v.approach.scale.set(1)
 
+    // Resolution matched to the live letterbox magnification (combo number never animates larger
+    // than 1x — see textResolution).
+    v.label.resolution = this.textResolution(1)
     v.label.text = String(comboNumber)
     v.label.style.fontSize = Math.max(9, radius * 0.78)
     v.label.visible = true
@@ -1412,13 +1461,24 @@ export class OsuRenderer {
     v.followAlpha = 0
   }
 
-  /** Direction a repeat arrow should point: the tangent of the path at the repeat, flipped for the
-   *  slides that travel backwards. */
+  /** Direction a repeat arrow should point: toward the slider interior it is about to send the
+   *  player down.
+   *
+   *  ONE-SIDED sample, mirroring lazer's DrawableSliderRepeat.updateRotation (which aims from the
+   *  repeat position toward a path point ~PathRadius further along the INTERIOR side, never across
+   *  the fold). Sampling both sides of the reverse instant (`atTime ± eps`) is wrong: at a repeat
+   *  the path folds back on itself, so `positionAt(atTime - eps)` and `positionAt(atTime + eps)`
+   *  resolve to the SAME interior point → dx=dy≈0 → the guard below fired and every arrow pointed
+   *  due east (multi-reverse sliders showed several overlapping/wrong chevrons). Anchoring `a` at
+   *  the repeat position itself and `b` one small step into the interior gives the true outgoing
+   *  direction. `obj.positionAt` already resolves which end each repeat sits at, so this single
+   *  outgoing formula is correct for both (a tail repeat points back west down the path, a head
+   *  repeat points east); `eps` is kept well under the remaining span so `b` never crosses the next
+   *  fold. */
   private repeatAngle(obj: SliderGameplayObject, atTime: number): number {
     const eps = Math.max(1, obj.singleSlideDuration * 0.02)
-    const a = obj.positionAt(atTime - eps)
+    const a = obj.positionAt(atTime)
     const b = obj.positionAt(atTime + eps)
-    // At a repeat the path reverses, so sample only the outgoing side.
     const dx = b.x - a.x
     const dy = b.y - a.y
     if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4) return 0
@@ -1430,6 +1490,11 @@ export class OsuRenderer {
     // Sprite loading 'lighting' (the shared white radial glow), tinted the spinner's electric blue.
     this.applySprite(v.glow, 'lighting', SPINNER_RADIUS * 2.4, 0x3d9dff)
     v.glow.alpha = 0.35
+    // Resolution matched to the live letterbox magnification (see textResolution). rpm/hint never
+    // animate larger than 1x; the bonus popup swells to ~1.6x before fading (SPINNER_BONUS_POPUP_GROW).
+    v.rpmLabel.resolution = this.textResolution(1)
+    v.hintLabel.resolution = this.textResolution(1)
+    v.bonusLabel.resolution = this.textResolution(1.6)
     v.rpmLabel.text = ''
     v.hintLabel.text = '转圈'
 
@@ -2014,6 +2079,9 @@ export class OsuRenderer {
   private spawnJudgement(position: { x: number; y: number }, result: WholeResult, timeMs: number): void {
     const v = this.judgementPool.acquire()
     const style = JUDGEMENT_STYLE[result]
+    // Resolution matched to the live letterbox magnification; a popup swells to ~1.6x (miss starts
+    // at JUDGEMENT_MISS_SCALE_FROM) before fading — see textResolution.
+    v.label.resolution = this.textResolution(1.6)
     v.label.text = style.text
     v.label.style.fill = style.colour
     v.label.style.fontSize = style.size

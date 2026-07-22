@@ -133,11 +133,14 @@ class ManiaNoteVisual {
   }
 }
 
-/** Hit explosion at the judgement line — official ArgonHitExplosion's mostly-white core (accent
- *  colour blended 80% toward white, additive) plus a coloured glow, faded out over
- *  PoolableHitExplosion's 200ms DURATION. Geometry is redrawn on every acquire (spawnExplosion) —
- *  not per frame — same "Graphics content is cheap to redraw at spawn time, only alpha/scale move
- *  in the steady-state path" shape as taiko's drawNoteGraphics/drawDrumrollGraphics. */
+/** Hit explosion at the judgement line — a port of Argon's ArgonHitExplosion as a DIRECTIONAL light
+ *  burst: a mostly-white core light column (accent colour blended 80% toward white, additive) plus a
+ *  wider accent glow and a few short particle streaks, all shooting AWAY from the judgement line (up
+ *  the column for down-scroll, down for up-scroll) and expanding as they fade out over
+ *  PoolableHitExplosion's 200ms DURATION. Geometry is redrawn on every acquire (spawnExplosion) — not
+ *  per frame — same "Graphics content is cheap to redraw at spawn time, only alpha/scale move in the
+ *  steady-state path" shape as taiko's drawNoteGraphics/drawDrumrollGraphics; the tick only fades and
+ *  expands the container transform. */
 class ManiaExplosionVisual {
   readonly container = new Container()
   readonly glow = new Graphics()
@@ -150,6 +153,15 @@ class ManiaExplosionVisual {
     this.container.addChild(this.glow, this.core)
   }
 }
+
+/** Judgement popup Text render resolution. Without an explicit resolution the popup bakes at the
+ *  renderer default (typically 1–2×) and blurs the instant the 512×384 playfield is letterbox-
+ *  magnified — the most severe of the mania number-blur cases. Officially this would be
+ *  Math.min(12, Math.ceil(stageScaleX * Math.min(devicePixelRatio, 2) * 1.2)), but this ruleset
+ *  renders in fixed playfield space and holds no live stage-scale handle (the parent container does
+ *  the letterbox scale), so we take the documented fallback: a fixed 6× — crisp at the magnifications
+ *  this stage is scaled to in practice, and capped well under Pixi's resolution cost cliff (12). */
+const TEXT_RESOLUTION = 6
 
 /** Judgement popup text at the judgement line — simplified port of modes/osu/renderer.ts's
  *  JudgementVisual (plain pooled Pixi Text, kept as crisp resolution-scaled vector text rather than a
@@ -172,6 +184,10 @@ class ManiaJudgementVisual {
 
   constructor() {
     this.label.anchor.set(0.5)
+    // Bake the popup at a fixed high resolution so the number stays crisp under playfield magnification
+    // (see TEXT_RESOLUTION). Set once at (re)config/spawn time — the value is constant, so the pooled
+    // instance keeps it across reuse.
+    this.label.resolution = TEXT_RESOLUTION
     this.container.addChild(this.label)
   }
 }
@@ -196,6 +212,13 @@ const MANIA_JUDGEMENT_STYLE: Record<JudgementResult, { text: string; colour: num
 // so the Sprite scales with minimal distortion (LegacyNotePiece scales the note image to the column
 // width; we keep a fixed pixel height instead of the square default so dense stacks stay readable).
 const NOTE_HEIGHT = 21
+/** Corner radius (px) baked into the head/tail cap textures, expressed in NOTE_HEIGHT units: the cap
+ *  SVG rounds its corners at radius 10 over a 32-tall viewBox, so a cap scaled to NOTE_HEIGHT rounds
+ *  at NOTE_HEIGHT*(10/32). Used to inset the stretched middle `body` sprite of a hold note by this
+ *  much at each end (positionVisual's hold branch) so the body's square rx=0 corners tuck UNDER the
+ *  caps' rounded notches instead of squaring off the hold silhouette behind them. The caps overlap
+ *  the inset body (spanLen >= NOTE_HEIGHT keeps the inset < half the span, so no gap/seam appears). */
+const CAP_CORNER_PX = NOTE_HEIGHT * (10 / 32)
 const COLUMN_PADDING = 2
 /** The `mania-note{col}` base texture's own baked fill colour (skin/default: MANIA_COLUMN_COLOURS.
  *  normalA, what `mania-note1` resolves to — this file always requests column "1" as the neutral base
@@ -336,7 +359,7 @@ const COLUMN_GLOW_PEAK_ALPHA = 0.6 // ArgonColumnBackground's brightColour = acc
 //     rect stands in for it. Kept procedural: a handful of static per-column shapes whose only
 //     per-frame change is `.alpha`, not the per-object draw-call hotspot the scrolling notes were.
 const RECEPTOR_HEIGHT = 26
-const RECEPTOR_PAD_BASE_ALPHA = 0.4
+const RECEPTOR_PAD_BASE_ALPHA = 0.7
 const RECEPTOR_PAD_PEAK_ALPHA = 0.9
 const HINT_LINE_HEIGHT = 3
 const HINT_LINE_BASE_ALPHA = 0.45
@@ -350,7 +373,7 @@ const HINT_GLOW_PEAK_ALPHA = 0.45
 const STAGE_BAR_WIDTH = 6
 /** Stage-frame side bars' own constant alpha — one flat value for the `mania-stage-left`/`-right`
  *  Sprites (loadStageTextures). */
-const STAGE_BAR_ALPHA = 0.5
+const STAGE_BAR_ALPHA = 0.85
 
 // --- Hit explosion (official: osu.Game.Rulesets.Mania/UI/PoolableHitExplosion.cs's
 // DURATION = 200, Skinning/Argon/ArgonHitExplosion.cs's colour/blend) ------------------------------
@@ -362,6 +385,14 @@ const EXPLOSION_GLOW_ALPHA = 0.35
  *  per visual-QA feedback (the *core* was always exactly column-width; only the soft outer glow
  *  overran it). */
 const EXPLOSION_GLOW_PAD = 2
+/** How far (px) past a note's own height the directional light column reaches away from the
+ *  judgement line — the Argon ArgonHitExplosion reads as a burst shooting UP the column (down-scroll)
+ *  / DOWN the column (up-scroll), not a note-sized centred pad. */
+const EXPLOSION_REACH = 20
+/** Starting y-scale of the light column at spawn; the tick eases it toward 1 as it fades, so the
+ *  burst visibly EXPANDS away from the line. Pure container-transform animation (no per-frame Graphics
+ *  rebuild) — geometry is baked once at acquire. */
+const EXPLOSION_EXPAND_FROM = 0.6
 
 // --- Judgement popup (mirrors modes/osu/renderer.ts's JudgementVisual; official Stage.cs's
 // `judgements` JudgementContainer<DrawableManiaJudgement>, simplified to plain pooled text — no
@@ -999,14 +1030,38 @@ export class ManiaRuleset implements ModeRuleset {
     const colW = this.columnVisualWidth[column]
     const accent = this.columnColours[column]
     const coreColour = mixColour(accent, 0xffffff, EXPLOSION_CORE_TO_WHITE)
-    const height = NOTE_HEIGHT + 8
+    // Directional burst: the light shoots AWAY from the judgement line — up the column for down-scroll
+    // (line at the bottom → negative y), down for up-scroll (line at the top → positive y). `dir` is
+    // the sign of that away-axis in screen space; the container origin sits on the line, so every piece
+    // is drawn from y=0 out to `dir * len`. All geometry is baked here at acquire — the steady-state
+    // tick only fades/expands the container transform (no per-frame Graphics rebuild).
+    const dir = this.scrollDirection === 'up' ? 1 : -1
+    const len = NOTE_HEIGHT + EXPLOSION_REACH
     const v = this.explosionPool.acquire()
-    v.core.clear().roundRect(0, -height / 2, colW, height, 4).fill({ color: coreColour, alpha: 1 })
+
+    // Bright near-white core: a slim column reaching `len` px away from the line.
+    const coreW = colW * 0.5
+    const coreX = (colW - coreW) / 2
+    v.core.clear()
+      .roundRect(coreX, dir < 0 ? -len : 0, coreW, len, coreW * 0.5)
+      .fill({ color: coreColour, alpha: 0.95 })
+    // A few short particle streaks scattered across the column, each shooting away from the line by a
+    // random fraction of the core length (baked once here, so the scatter is fixed for this burst).
+    for (let p = 0; p < 3; p++) {
+      const pw = colW * (0.05 + Math.random() * 0.05)
+      const px = colW * (0.12 + Math.random() * 0.76) - pw / 2
+      const plen = len * (0.45 + Math.random() * 0.55)
+      v.core.roundRect(px, dir < 0 ? -plen : 0, pw, plen, pw * 0.5).fill({ color: coreColour, alpha: 0.7 })
+    }
+    // Soft accent glow: wider, dimmer, reaching a touch past the column edges and slightly further out.
+    const glowLen = len + EXPLOSION_GLOW_PAD * 2
     v.glow.clear()
-      .roundRect(-EXPLOSION_GLOW_PAD, -height / 2 - EXPLOSION_GLOW_PAD, colW + EXPLOSION_GLOW_PAD * 2, height + EXPLOSION_GLOW_PAD * 2, 6)
+      .roundRect(-EXPLOSION_GLOW_PAD, dir < 0 ? -glowLen : 0, colW + EXPLOSION_GLOW_PAD * 2, glowLen, colW * 0.3)
       .fill({ color: accent, alpha: EXPLOSION_GLOW_ALPHA })
+
     v.container.position.set(this.columnEdgeLeft[column], this.judgementLineY)
     v.container.alpha = 1
+    v.container.scale.set(1, EXPLOSION_EXPAND_FROM)
     v.bornAt = timeMs
     this.explosionLayer.addChild(v.container)
     this.activeExplosions.push(v)
@@ -1048,6 +1103,9 @@ export class ManiaRuleset implements ModeRuleset {
       // helper set modes/osu/renderer.ts defines for its own, much larger, animation surface).
       const eased = 1 - t
       v.container.alpha = eased * eased
+      // Expand the directional light column away from the line as it fades (transform-only, geometry
+      // stays baked). Origin is on the judgement line, so growing y-scale pushes the far end outward.
+      v.container.scale.y = EXPLOSION_EXPAND_FROM + (1 - EXPLOSION_EXPAND_FROM) * t
     }
   }
 
@@ -1211,15 +1269,19 @@ export class ManiaRuleset implements ModeRuleset {
       // Minimum-length clamp so a zero/near-zero hold still reads as a bar rather than collapsing.
       const spanLen = Math.max(NOTE_HEIGHT, Math.abs(headEdge - tailEdge))
       if (up) {
-        // Near end = top (headEdge), far end = bottom (headEdge + spanLen).
-        placePiece(v.body, x, headEdge, w, spanLen, false)
+        // Near end = top (headEdge), far end = bottom (headEdge + spanLen). Body is inset by the cap
+        // corner radius at both ends so the caps' rounded ends — not the body's square corners —
+        // form the hold's outline (see CAP_CORNER_PX).
+        placePiece(v.body, x, headEdge + CAP_CORNER_PX, w, spanLen - 2 * CAP_CORNER_PX, false)
         placePiece(v.head, x, headEdge, w, NOTE_HEIGHT, false)
         placePiece(v.tail, x, headEdge + spanLen - NOTE_HEIGHT, w, NOTE_HEIGHT, false)
       } else {
         // Near end = bottom (headEdge), far end = top (headEdge - spanLen). Tail flipped so its
         // rounded cap points up, away from the judgement line below.
         const top = headEdge - spanLen
-        placePiece(v.body, x, top, w, spanLen, false)
+        // Body inset by the cap corner radius at both ends so the caps' rounded ends form the
+        // outline (see CAP_CORNER_PX).
+        placePiece(v.body, x, top + CAP_CORNER_PX, w, spanLen - 2 * CAP_CORNER_PX, false)
         placePiece(v.head, x, headEdge - NOTE_HEIGHT, w, NOTE_HEIGHT, false)
         placePiece(v.tail, x, top, w, NOTE_HEIGHT, true)
       }

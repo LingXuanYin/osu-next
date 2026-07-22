@@ -102,6 +102,15 @@ export class SamplePlayer {
   private samplePoints: SamplePoint[] = []
   private beatmapDefaultBank: SampleSetName = 'Normal'
   private beatmapFiles: ReadonlyMap<string, Uint8Array> | null = null
+
+  /** Mirrors official osu!'s `ISamplePlaybackDisabler` / `SamplePlaybackDisabler`: while a
+   *  (non-frame-stable) seek is re-simulating the replay from t=0, gameplay samples are DISABLED so
+   *  `PausableSkinnableSound` simply does not `Play()` — NO audio nodes are created at all. Here that
+   *  gate lives at the source: when true, `playHitSound()` and `playAsync()` return immediately,
+   *  creating and connecting nothing. GameplayScreen.seekReplayTo() flips this around its from-0
+   *  re-sim pump so the ~7331 queued sample plays never touch the live AudioContext graph. Music
+   *  (AudioClock) does not run through this player and is therefore never suppressed. */
+  private samplePlaybackDisabled = false
   /** Lowercased archive-relative path -> original key, so lookups are case-insensitive the way
    *  osu!'s own file matching is. Rebuilt only when `setBeatmapFiles` is called. */
   private beatmapFileIndex: Map<string, string> | null = null
@@ -123,6 +132,14 @@ export class SamplePlayer {
    *
    * Idempotent and safe to call on every reload/seek-rebuild.
    */
+  /** Toggles the `ISamplePlaybackDisabler`-style suppression gate (see `samplePlaybackDisabled`).
+   *  When true, every hit-sample play is a no-op that creates NO audio nodes — used to swallow the
+   *  burst of plays a replay-seek re-simulation fires without flooding the AudioContext graph. Must
+   *  be set back to false once the seek completes, or real play would stay silent. */
+  setSamplePlaybackDisabled(v: boolean): void {
+    this.samplePlaybackDisabled = v
+  }
+
   setBeatmap(beatmap: Beatmap | null): void {
     if (!beatmap) {
       this.samplePoints = []
@@ -201,6 +218,9 @@ export class SamplePlayer {
    * https://raw.githubusercontent.com/ppy/osu/master/osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs).
    */
   playHitSound(hitSound: HitSoundFlags, samples: HitSample | null, objectTimeMs: number): void {
+    // ISamplePlaybackDisabler gate: during a non-frame-stable seek the sample is simply not played,
+    // and (crucially) no lookup/decode/graph work happens at all — return before touching anything.
+    if (this.samplePlaybackDisabled) return
     const spec = samples ?? UNSPECIFIED_SAMPLE
     const point = this.samplePointAt(objectTimeMs + CONTROL_POINT_LENIENCY_MS)
 
@@ -320,7 +340,10 @@ export class SamplePlayer {
 
   private async playAsync(source: ResolvedSource, volume: number): Promise<void> {
     const buffer = await this.getBuffer(source)
-    if (!buffer || this.context.state === 'closed') return
+    // The suppression flag can flip true across the awaited decode (a seek starting mid-flight) —
+    // re-check here, at the very last moment before any node exists, so a play resolved just before
+    // the seek still creates and connects NOTHING once the gate is up.
+    if (this.samplePlaybackDisabled || !buffer || this.context.state === 'closed') return
     try {
       const node = this.context.createBufferSource()
       node.buffer = buffer
@@ -329,6 +352,11 @@ export class SamplePlayer {
       // same "every level multiplies" rule official osu! gets from AggregateBindable.
       gain.gain.value = volume
       node.connect(gain).connect(this.destination)
+      // Deterministic channel teardown (official osu!'s channel disposal when playback ends): a
+      // BufferSource fires exactly one 'ended' event when its buffer finishes, so disconnect both
+      // nodes then — otherwise every hit sound leaves a dead-but-connected node on the graph, and
+      // during normal dense play those accumulate until the audio render thread stalls.
+      node.onended = () => { try { node.disconnect(); gain.disconnect() } catch { /* already gone */ } }
       node.start(0)
     } catch {
       // Context closed mid-flight (e.g. player exited right as a late hit sound resolved) — not

@@ -60,19 +60,33 @@ import { audioManager } from './AudioManager'
 export interface PreviewTrack {
   entryId: string
   filename: string
-  beatmap: Beatmap
-  archive: BeatmapArchive
+  /** Audio file (archive-relative) and preview start offset (ms) — denormalized so the player can
+   *  decide sameAudio()/start position without holding the parsed beatmap or archive (A2). */
+  audioFilename: string
+  previewTime: number
   title: string
   artist: string
   creator: string
   version: string
   mode: RulesetId
   thumbnail: string | null
+  /** Eagerly-supplied archive, when the producer already has it in memory (menu queue / an
+   *  already-loaded set). Optional: lazy tracks leave this null and provide `resolveArchive`. */
+  archive?: BeatmapArchive | null
+  /** Lazily fetches this track's archive the moment it's actually played (A2). Keeps the jukebox
+   *  queue from holding every set's decompressed archive resident just to list them; the heavy
+   *  `library.get(id)` + decompress happens once, on play, for the one track that plays. */
+  resolveArchive?: () => Promise<BeatmapArchive | null>
+  /** @deprecated Kept only so existing `track.beatmap` reads (none remain in-tree) don't crash;
+   *  not populated by lazy tracks. Prefer `audioFilename`/`previewTime`. */
+  beatmap?: Beatmap
 }
 
-/** Builds a PreviewTrack from a beatmap/archive pair — the one place that decides which metadata
- *  fields get denormalized onto the track, so SongSelect (and any future producer of tracks)
- *  never has to duplicate this mapping. */
+/** Builds a PreviewTrack from a beatmap/archive pair the producer already holds in memory — the
+ *  one place that decides which metadata fields get denormalized onto the track. The archive is
+ *  attached eagerly (and also handed back by `resolveArchive`), so this stays the right builder
+ *  for callers that have already decompressed the set (e.g. audio/menuQueue.ts). Song-select's
+ *  browse queue uses `lazyTrackFor` instead so it never holds every archive resident. */
 export function trackFor(
   entryId: string,
   filename: string,
@@ -83,8 +97,11 @@ export function trackFor(
   return {
     entryId,
     filename,
+    audioFilename: beatmap.general.audioFilename,
+    previewTime: beatmap.general.previewTime,
     beatmap,
     archive,
+    resolveArchive: () => Promise.resolve(archive),
     title: beatmap.metadata.titleUnicode || beatmap.metadata.title,
     artist: beatmap.metadata.artistUnicode || beatmap.metadata.artist,
     creator: beatmap.metadata.creator,
@@ -92,6 +109,25 @@ export function trackFor(
     mode: beatmap.general.mode,
     thumbnail,
   }
+}
+
+/** Builds a PreviewTrack whose archive is resolved lazily, only when the track is played (A2). All
+ *  display/identity fields come from light metadata; `resolveArchive` is called once by
+ *  `#startPlayback` to fetch the audio bytes. */
+export function lazyTrackFor(fields: {
+  entryId: string
+  filename: string
+  audioFilename: string
+  previewTime: number
+  title: string
+  artist: string
+  creator: string
+  version: string
+  mode: RulesetId
+  thumbnail: string | null
+  resolveArchive: () => Promise<BeatmapArchive | null>
+}): PreviewTrack {
+  return { ...fields, archive: null }
 }
 
 function sameDifficulty(a: PreviewTrack | null, b: PreviewTrack | null): boolean {
@@ -102,7 +138,7 @@ function sameDifficulty(a: PreviewTrack | null, b: PreviewTrack | null): boolean
  *  difficulty (.osu file) within that set. Switching difficulties of one song must not restart the
  *  preview from 0:00; only genuinely changing song should. */
 function sameAudio(a: PreviewTrack | null, b: PreviewTrack | null): boolean {
-  return !!a && !!b && a.entryId === b.entryId && a.beatmap.general.audioFilename === b.beatmap.general.audioFilename
+  return !!a && !!b && a.entryId === b.entryId && a.audioFilename === b.audioFilename
 }
 
 function shuffledIndicesFor(length: number): number[] {
@@ -287,9 +323,25 @@ class PreviewPlayerStore {
     this.#currentTime = 0
     this.#duration = 0
 
-    const filename = track.beatmap.general.audioFilename
+    const filename = track.audioFilename
     if (!filename) return
-    const bytes = getArchiveFile(track.archive, filename)
+    // Resolve the archive lazily (A2): a lazy browse-queue track has no archive resident until this
+    // moment. `resolveArchive` does the one-time library.get()+decompress; an eager track just hands
+    // back the archive it already holds. Guard the token across the await — a newer play() may have
+    // superseded us while the archive was loading.
+    const archive = track.archive ?? (track.resolveArchive ? await track.resolveArchive() : null)
+    if (myToken !== this.#token) return
+    if (!archive) return
+    // Beat-sync (beatSync.svelte.ts) reads `current.beatmap.timingPoints`. A lazy browse-queue
+    // track (A2) carries no parsed beatmap so the queue never holds every set's beatmap resident;
+    // but the ONE track that actually plays has its archive resolved right here, and that archive
+    // already carries the parsed difficulties — so attach the playing difficulty's beatmap now.
+    // This keeps the audible preview beat-synced without resurrecting the eager-hold-everything
+    // memory cost. Eager tracks (trackFor) already set `beatmap`, so don't clobber them.
+    if (!track.beatmap) {
+      track.beatmap = archive.difficulties.get(track.filename) ?? archive.difficulties.values().next().value
+    }
+    const bytes = getArchiveFile(archive, filename)
     if (!bytes) return
     // Copy into a fresh ArrayBuffer-backed view: fflate's output type is technically
     // ArrayBufferLike, which Blob's constructor type doesn't accept directly.
@@ -297,7 +349,7 @@ class PreviewPlayerStore {
     if (myToken !== this.#token) { URL.revokeObjectURL(url); return }
     this.#objectUrl = url
 
-    const startSec = track.beatmap.general.previewTime >= 0 ? track.beatmap.general.previewTime / 1000 : 0
+    const startSec = track.previewTime >= 0 ? track.previewTime / 1000 : 0
     const el = new Audio(url)
     // Left at 1: loudness is the volume system's job now (this element's output feeds #gain →
     // musicGain → masterGain), not a magic constant buried here. The old hard-coded 0.5 was

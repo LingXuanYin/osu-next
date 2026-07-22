@@ -34,7 +34,7 @@
   // （用户自己导入的图，不是随包附带的官方素材），模糊+压暗作底。取不到就退回纯几何背景，不
   // 放任何占位假图。
 
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import type { Beatmap } from '../beatmap/types'
   import type { JudgementResult, ScoreState } from '../modes/shared/Ruleset'
   import { scores, library, type StoredScore } from '../storage/db'
@@ -93,6 +93,19 @@
   type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
   let saveStatus = $state<SaveStatus>('idle')
   let saveError = $state<string | null>(null)
+
+  // 结算页的键盘可达性：挂载即把焦点放到底部操作条的第一个按钮（Back，若无则 Retry/Save），
+  // 纯键盘用户不必先 Tab 穿过整屏演出。Esc = 返回，与其它屏一致。
+  let actionbarEl: HTMLElement | undefined = $state()
+  onMount(() => {
+    actionbarEl?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus()
+  })
+  function onResultsKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && onBack && !e.defaultPrevented) {
+      e.preventDefault()
+      onBack()
+    }
+  }
 
   const rank = $derived<Rank>(computeRank(beatmap.general.mode, scoreState.accuracy, scoreState.hitCounts))
 
@@ -343,6 +356,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onResultsKeydown} />
+
 <div
   class="results rank-{rank}"
   class:idle={!beatSync.active}
@@ -521,7 +536,7 @@
   </main>
 
   <!-- 底部操作条 -->
-  <footer class="actionbar rise-in" style="--i:5">
+  <footer class="actionbar rise-in" style="--i:5" bind:this={actionbarEl}>
     <div class="bar-pulse" aria-hidden="true"></div>
     {#if onBack}
       <button class="act back" onclick={onBack}>
