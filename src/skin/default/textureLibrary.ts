@@ -3,11 +3,13 @@
 // trivially unit-testable / reusable). Shapes are intentionally flat and geometric — this is the
 // always-available fallback skin, not a piece of fan art.
 //
-// Base elements (hitcircle, sliderb, approachcircle, cursor family, ...) are drawn in neutral
-// white so the mode renderer can multiply-tint them with the active combo colour at runtime,
-// exactly like a real legacy skin's hitcircle.png. Elements whose *colour itself* carries meaning
-// (taiko don/kat, mania columns, catch fruit/banana/droplet, judgement bursts) bake their colour
-// in directly.
+// Base elements (hitcircle, sliderb, approachcircle, cursor family, catch fruit/droplet/banana/
+// catcher, ...) are drawn in neutral white/greyscale so the mode renderer can multiply-tint them
+// with the active combo colour (catch bananas: their own 3-colour palette) at runtime, exactly like
+// a real legacy skin's hitcircle.png / LegacyCatchHitObjectPiece's colouredSprite. Sharing one
+// achromatic base per element is also what lets Pixi batch every fruit into a single draw call.
+// Elements whose *colour itself* carries meaning (taiko don/kat, mania columns, judgement bursts)
+// bake their colour in directly.
 
 import { capsuleRect, circle, discGloss, donut, path, polygon, radialGlow, ring, roundedRect, shadedDisc, svg, text } from './svgShapes'
 
@@ -359,51 +361,68 @@ export function taikoBalloonTexture(): string {
 
 // ---- osu!catch ----------------------------------------------------------------------------------
 
-const FRUIT_COLOURS: Record<string, string> = {
-  apple: '#ff6b6b',
-  orange: '#feca57',
-  grape: '#6c5ce7',
-  pear: '#1dd1a1',
-}
+// The catch fruit/droplet/banana bodies below are authored *achromatic* (white→grey shading only):
+// modes/catch/CatchRuleset.ts draws each object as a Sprite of the shared base texture and sets
+// Sprite.tint to the combo colour (bananas: Banana.getBananaColour's own palette), exactly like
+// osu!lazer's LegacyCatchHitObjectPiece (`colouredSprite.Colour = AccentColour` over a white base).
+// A baked hue here would multiply against that tint and read muddy, so every fill stays greyscale.
+// The white→grey ramp (rather than flat white) survives the tint as a lit-centre/darker-rim shaded
+// fruit instead of a flat plastic slab — the same reason osu!standard's hitcircle uses shadedDisc.
 
-export function fruitTexture(kind: string): string {
-  const colour = FRUIT_COLOURS[kind] ?? FRUIT_COLOURS.apple
+/** osu!catch fruit body. `kind` is accepted for call-site compatibility but no longer affects the
+ *  output — the fruit's colour is the runtime combo tint, not the fruit name, so every fruit
+ *  resolves ONE shared base texture and Pixi batches them into a single draw call. */
+export function fruitTexture(_kind?: string): string {
   const body = `
-    ${circle(32, 36, 26, { fill: colour })}
-    ${roundedRect(29, 4, 6, 14, 3, { fill: '#8a5a2b' })}
+    ${shadedDisc('fruit-body', 32, 36, 26, [
+      { offset: 0, colour: '#ffffff' },
+      { offset: 0.62, colour: '#e8e8e8' },
+      { offset: 1, colour: '#8f8f8f' },
+    ])}
+    ${roundedRect(29, 4, 6, 14, 3, { fill: '#cfcfcf' })}
     ${polygon(
       [
         [35, 8],
         [48, 4],
         [40, 16],
       ],
-      { fill: '#1dd1a1', fillOpacity: 0.9 },
+      { fill: '#e2e2e2', fillOpacity: 0.9 },
     )}
   `
   return svg(64, 64, body)
 }
 
 export function bananaTexture(): string {
-  const body = path(
-    'M 12 52 C 10 30, 24 10, 46 8 C 40 14, 30 26, 26 44 C 24 50, 18 54, 12 52 Z',
-    { fill: '#ffd93d', fillOpacity: 0.95 },
-  )
+  const body = `
+    <defs><linearGradient id="banana-shade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#9a9a9a"/>
+    </linearGradient></defs>
+    <path d="M 12 52 C 10 30, 24 10, 46 8 C 40 14, 30 26, 26 44 C 24 50, 18 54, 12 52 Z" fill="url(#banana-shade)"/>
+  `
   return svg(64, 64, body)
 }
 
 export function dropletTexture(): string {
-  const body = path('M 16 4 C 24 16, 30 24, 30 32 A 14 14 0 1 1 2 32 C 2 24, 8 16, 16 4 Z', {
-    fill: '#54a0ff',
-    fillOpacity: 0.9,
-  })
+  const body = `
+    <defs><radialGradient id="droplet-shade" cx="45%" cy="62%" r="60%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="60%" stop-color="#e6e6e6"/>
+      <stop offset="100%" stop-color="#8f8f8f"/>
+    </radialGradient></defs>
+    <path d="M 16 4 C 24 16, 30 24, 30 32 A 14 14 0 1 1 2 32 C 2 24, 8 16, 16 4 Z" fill="url(#droplet-shade)"/>
+  `
   return svg(32, 40, body)
 }
 
+/** osu!catch catcher plate. Achromatic so CatchRuleset's redrawCatcher can tint it with
+ *  CATCHER_BASE_COLOUR (near-white) normally and HYPER_DASH_COLOUR (red) on hyperdash — the same
+ *  colour its Graphics fallback fills the trapezoid with, so textured and fallback catchers match. */
 export function catcherTexture(): string {
   const body = `
-    ${roundedRect(4, 8, 152, 24, 10, { fill: '#c78a4b' })}
+    ${roundedRect(4, 8, 152, 24, 10, { fill: '#ffffff' })}
     ${roundedRect(4, 8, 152, 24, 10, { fill: 'none', stroke: 'rgba(0,0,0,0.25)', strokeWidth: 2 })}
-    ${roundedRect(70, 0, 20, 12, 4, { fill: '#8a5a2b' })}
+    ${roundedRect(70, 0, 20, 12, 4, { fill: '#d0d0d0' })}
   `
   return svg(160, 40, body)
 }
