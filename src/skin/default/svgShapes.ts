@@ -7,8 +7,19 @@ export function svgDataUri(svg: string): string {
   return `data:image/svg+xml;base64,${btoa(svg)}`
 }
 
+/** Every generated skin texture rasterizes at RASTER_SCALE× its authored (viewBox) size. The
+ *  playfield is letterboxed up to ~2.8× and the canvas runs at devicePixelRatio (capped 2), so an
+ *  element can land on ~5× its osu!pixel size on screen; rasterizing the *vector* source larger
+ *  keeps its edges crisp there instead of upscaling a too-small bitmap — the root of the "textures
+ *  look blurry when scaled" report. The viewBox (logical coordinate space every builder authors
+ *  against) is unchanged, so no shape math changes; only the output pixel resolution grows. Kept
+ *  moderate — texture memory grows with its square, and the user flagged VRAM. */
+const RASTER_SCALE = 2.5
+
 export function svg(width: number, height: number, body: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`
+  const rw = Math.round(width * RASTER_SCALE)
+  const rh = Math.round(height * RASTER_SCALE)
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${rw}" height="${rh}" viewBox="0 0 ${width} ${height}">${body}</svg>`
 }
 
 export interface CircleStyle {
