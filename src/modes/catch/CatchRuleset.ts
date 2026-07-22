@@ -3,21 +3,29 @@
 // centre X is within ±catchWidth/2 of the object's X at the instant it reaches the catch line.
 //
 // SPEC.md #3: judgement reads AudioClock time only (the `timeMs` passed into `update`), never a
-// rAF timestamp. Falling objects and the catcher are drawn as plain procedural Graphics, pooled via
-// engine/ObjectPool so steady-state play allocates zero new sprites per frame.
+// rAF timestamp. Falling objects/catcher/trails are pooled via engine/ObjectPool so steady-state
+// play allocates zero new sprites per frame.
 //
-// texture-audit pass (team lead 2026-07-22, "命中的数字不要有贴图" + global sweep): this used to also
-// load a skin-texture Sprite per falling object ('fruit-apple'/'-orange'/'-grape'/'-pear'/'banana'/
-// 'droplet') and for the catcher itself ('catcher'), swapped in OVER the Graphics body the moment
-// one resolved — which the default skin's resolveTexture.ts always does, so in practice the sprite
-// always won. Two real problems with that, not just "it's a raster": (1) a rasterised SVG gets
-// visibly soft once the playfield's letterbox scale stretches it further (engine/PixiApp.ts
-// resize()); (2) the fruit sprites bake a FIXED colour per kind name (skin/default/textureLibrary.ts's
-// FRUIT_COLOURS), completely ignoring this file's own colourFor() -- which correctly follows the
-// beatmap's/skin's actual combo-colour cycle (see colourFor's own doc). The sprite path was silently
-// overriding the correct combo-colour behaviour with a wrong fixed palette every single play. Both
-// are gone now: every visual below is Graphics only, coloured via colourFor().
-import { Container, Graphics } from 'pixi.js'
+// re-texture pass (team lead 2026-07-22, "改回用贴图 + 高效批处理"): the real-hardware bottleneck is
+// draw-call count, not JS. Each independent Graphics is its own draw call (Pixi v8 can't batch
+// across separate GraphicsContexts), so N falling fruit == N draw calls. The fix — exactly what
+// osu!lazer's legacy catch skin does (osu.Game.Rulesets.Catch/Skinning/Legacy/
+// LegacyCatchHitObjectPiece.cs) — is a Sprite per object drawn from a *shared white/greyscale base
+// texture* (skin.getTextureUrl('fruit'|'droplet'|'banana'|'catcher')), tinted at runtime with the
+// combo colour via Sprite.tint: all fruit share one base texture, so Pixi batches them into a
+// single draw call, and the tint reproduces the combo-colour cycle without a per-colour texture.
+// LegacyCatchHitObjectPiece does precisely this: `colouredSprite.Colour = AccentColour` over a
+// white base texture. The old texture path (removed in the de-texture checkpoint) had a real bug we
+// do NOT reintroduce: it ignored colourFor() and instead cycled 4 pre-baked fruit colours by kind
+// name — here the Sprite is tinted with colourFor()'s own combo colour, so it's byte-for-byte the
+// same colour the Graphics fallback would paint. Each object keeps a flat Graphics `body` as the
+// guaranteed fallback (drawn only until the async-loaded texture resolves, then hidden — zero draw
+// calls once the Sprite is up), so a skinless caller still sees correctly-coloured fruit.
+//
+// What stays procedural (matching osu!lazer's *default* skin, which draws these without a texture):
+// the HyperBorderPiece warning ring (Skinning/Default/HyperBorderPiece.cs — a plain Circle) and the
+// DefaultHitExplosion catch burst — both rare/transient, so their draw-call cost is negligible.
+import { Assets, Container, Graphics, Sprite, type Texture } from 'pixi.js'
 import type { Beatmap } from '../../beatmap/types'
 import type { AudioClock } from '../../engine/AudioClock'
 import { ObjectPool } from '../../engine/ObjectPool'
@@ -133,7 +141,14 @@ const HD_FADE_OUT_DURATION_MULTIPLIER = 0.44
 
 class CatchObjectVisual {
   readonly container = new Container()
+  /** Guaranteed fallback: a flat combo-coloured circle, drawn from spawn until `sprite`'s async
+   *  skin texture resolves (then hidden — see acquireVisual). Survives a skinless caller. */
   readonly body = new Graphics()
+  /** The real visual: a Sprite of the shared white/greyscale skin texture ('fruit'/'droplet'/
+   *  'banana'), tinted with colourFor()'s combo colour — the whole point of this file's re-texture
+   *  pass (shared base texture => Pixi batches every falling object into one draw call). Mirrors
+   *  LegacyCatchHitObjectPiece.cs's colouredSprite (`Colour = AccentColour`). */
+  readonly sprite = new Sprite()
   /** HyperBorderPiece-equivalent (Skinning/Default/HyperBorderPiece.cs): a static, non-animated
    *  additive red ring shown for the object's entire visible lifetime iff it's itself a hyperdash
    *  source (obj.hyperDashTarget != null) — warns the player, while it's still falling, that
@@ -150,9 +165,12 @@ class CatchObjectVisual {
    *  this base value each frame — see update()'s per-object interpolation loop. */
   tiltBaseRad = 0
   constructor() {
+    this.sprite.visible = false
+    this.sprite.anchor.set(0.5)
     this.hyperRing.visible = false
     this.hyperRing.blendMode = 'add'
-    this.container.addChild(this.body, this.hyperRing)
+    // body under sprite under hyperRing: fallback below the textured sprite, warning ring on top.
+    this.container.addChild(this.body, this.sprite, this.hyperRing)
   }
 }
 
@@ -165,6 +183,9 @@ function resetCatchVisual(v: CatchObjectVisual): void {
   v.missed = false
   v.tiltBaseRad = 0
   v.body.visible = true
+  v.sprite.visible = false
+  v.sprite.tint = 0xffffff
+  v.sprite.alpha = 1
   v.hyperRing.visible = false
   v.container.parent?.removeChild(v.container)
 }
@@ -183,21 +204,25 @@ function destroyVisualPool(pool: ObjectPool<CatchObjectVisual>): void {
  *  trail equivalent (audit finding: no trail at all). Additive-blended so overlapping trails read
  *  as glowing light rather than painting over each other. */
 class CatcherTrailVisual {
-  readonly graphic = new Graphics()
+  /** CatcherTrail.cs is literally a Sprite of the catcher body texture — so is this: a shared
+   *  'catcher' texture, additively blended, tinted white (dash) or red (hyperdash). Every trail
+   *  shares that one base texture, so the whole afterimage stream batches into one draw call. */
+  readonly sprite = new Sprite()
   bornMs = 0
   hyper = false
   constructor() {
-    this.graphic.blendMode = 'add'
-    this.graphic.visible = false
+    this.sprite.anchor.set(0.5, 1) // bottom-centre, matching the catcher's own anchor
+    this.sprite.blendMode = 'add'
+    this.sprite.visible = false
   }
 }
 
 function resetTrailVisual(v: CatcherTrailVisual): void {
-  v.graphic.clear()
-  v.graphic.alpha = 1
-  v.graphic.scale.set(1)
-  v.graphic.visible = false
-  v.graphic.parent?.removeChild(v.graphic)
+  v.sprite.alpha = 1
+  v.sprite.scale.set(1)
+  v.sprite.tint = 0xffffff
+  v.sprite.visible = false
+  v.sprite.parent?.removeChild(v.sprite)
 }
 
 /** DefaultHitExplosion-equivalent (audit finding: hit and miss looked identical) — a short additive
@@ -278,6 +303,22 @@ function visualRadius(kind: CatchObjectKind, fruitBaseRadius: number): number {
   }
 }
 
+/** Logical skin element name for a catch object's Sprite. Deliberately ONE base texture per kind
+ *  (not the old per-combo-colour 'fruit-apple'/'-orange'/... cycling): all fruit resolve the same
+ *  'fruit' element and are distinguished purely by Sprite.tint = colourFor(), so they share a single
+ *  base texture and batch into one draw call — that shared-texture batching is the entire point of
+ *  the re-texture pass (see file header). tinyDroplet reuses 'droplet' (no distinct element; smaller
+ *  sprite + lighter tint). The requested texture is expected to be white/greyscale so the combo
+ *  tint reads true — same authoring contract as osu!standard's tintable hitcircle. */
+function textureNameFor(kind: CatchObjectKind): string {
+  switch (kind) {
+    case 'fruit': return 'fruit'
+    case 'droplet': return 'droplet'
+    case 'tinyDroplet': return 'droplet'
+    case 'banana': return 'banana'
+  }
+}
+
 export interface CatchRulesetOptions {
   /** Required (unlike the other three modes, which only ever read time through update()'s timeMs
    *  argument) because CatcherInputController's arrow-key handlers are real async DOM listeners
@@ -285,10 +326,11 @@ export interface CatchRulesetOptions {
    *  same reason osu!'s CursorInput needs one. modes/registry.ts already threads this through from
    *  CreateRulesetOptions.clock; it just wasn't forwarded here before. */
   clock: AudioClock
-  /** Optional skin source (see modes/registry.ts). When present and the beatmap doesn't define
+  /** Optional skin source (see modes/registry.ts). Two uses: (1) when the beatmap doesn't define
    *  its own combo colours, fruit colours come from the skin's combo-colour slots instead of the
-   *  hardcoded DEFAULT_COMBO_COLOURS fallback below. No longer used for anything texture-related
-   *  (see this file's header note) — every visual here is Graphics only. */
+   *  hardcoded DEFAULT_COMBO_COLOURS fallback below; (2) getTextureUrl() resolves the shared
+   *  'fruit'/'droplet'/'banana'/'catcher' Sprite textures (see this file's header note). Absent skin
+   *  => every visual falls back to its flat Graphics, still combo-coloured via colourFor(). */
   skin?: SkinSource
   samplePlayer?: SamplePlayer
   /** Rebindable left/right/dash keymap (modes/catch/input.ts's DEFAULT_CATCH_KEYMAP, settingsKeys.ts's
@@ -319,6 +361,9 @@ export class CatchRuleset implements ModeRuleset {
    *  every other per-play field loadBeatmap() resets. Purely visual/plate-stacking: never read by
    *  judge()'s score/combo/health/hyperdash math below. */
   private hiddenMod = false
+  /** URL -> in-flight/resolved Assets.load promise, so the shared 'fruit'/'droplet'/'banana'/
+   *  'catcher' textures are each fetched exactly once and reused across every object and replay. */
+  private readonly textureCache = new Map<string, Promise<Texture>>()
   /** See ModeRuleset.setInputEventListener — mutable so GameplayScreen can attach/detach a
    *  ReplayRecorder after this ruleset (and its CatcherInputController) is already constructed. */
   private onInputEvent: ((event: InputEvent) => void) | null = null
@@ -327,6 +372,17 @@ export class CatchRuleset implements ModeRuleset {
   private input: CatcherInputController | null = null
   private pool: ObjectPool<CatchObjectVisual> | null = null
   private catcherGraphic: Graphics | null = null
+  /** The catcher's textured Sprite ('catcher' element), tinted white<->red on hyperdash exactly like
+   *  Catcher.cs's FadeColour. Swaps in over catcherGraphic once loaded (catcherGraphic then hidden). */
+  private catcherSprite: Sprite | null = null
+  /** The scale magnitude the 'catcher' texture resolved to for plateWidthPx (snapshotted once in the
+   *  load callback) so redrawCatcher can compose the VisualDirection flip + miss-flash squash onto
+   *  scale without re-deriving it every frame — and so trail sprites (same texture, same width)
+   *  reuse it directly instead of recomputing. */
+  private catcherSpriteBaseScale = 1
+  /** The resolved 'catcher' Texture, shared by both catcherSprite and every CatcherTrailVisual. Null
+   *  until loaded — spawnTrail skips until it's ready (trails can't precede the catcher anyway). */
+  private catcherTexture: Texture | null = null
   /** Caught fruit/droplet/tinyDroplet/banana pile on the plate — caughtObjectContainer-equivalent
    *  (audit finding: nothing ever piled up here at all). Reparented under this every frame at
    *  (catcherX, CATCHER_Y - PLATE_STACK_Y_OFFSET) so the whole pile rides along with the catcher,
@@ -485,6 +541,8 @@ export class CatchRuleset implements ModeRuleset {
     this.lastTrailSpawnMs = -Infinity
     this.lastMissFlashMs = -Infinity
     this.facing = 1
+    this.catcherSpriteBaseScale = 1
+    this.catcherTexture = null
     this.combo = 0
     this.maxCombo = 0
     this.comboPortion = 0
@@ -521,12 +579,50 @@ export class CatchRuleset implements ModeRuleset {
     stage.addChild(this.trailLayer, this.caughtStackContainer)
 
     this.catcherGraphic = new Graphics()
-    stage.addChild(this.catcherGraphic)
+    this.catcherSprite = new Sprite()
+    this.catcherSprite.visible = false
+    this.catcherSprite.anchor.set(0.5, 1) // bottom-centre, matching the fallback trapezoid's base at y=0
+    stage.addChild(this.catcherGraphic, this.catcherSprite)
+    // Catcher.cs's SkinnableCatcher body: a 'catcher' Sprite tinted white/red on hyperdash. Swaps in
+    // over the Graphics trapezoid once resolved; also stashes catcherTexture for the trail afterimages.
+    this.loadTexture('catcher', (tex) => {
+      if (!this.catcherSprite) return
+      this.catcherTexture = tex
+      this.catcherSprite.texture = tex
+      this.catcherSprite.width = this.plateWidthPx
+      this.catcherSprite.height = this.plateWidthPx * (tex.height / tex.width)
+      // Snapshot the magnitude .width/.height just established, so redrawCatcher/spawnTrail can
+      // compose the facing flip + miss-flash squash onto scale without re-deriving it.
+      this.catcherSpriteBaseScale = this.catcherSprite.scale.x
+      this.catcherSprite.visible = true
+      if (this.catcherGraphic) this.catcherGraphic.visible = false
+    })
 
     this.burstLayer = new Container()
     stage.addChild(this.burstLayer)
 
     this.redrawCatcher(this.currentBatchTimeMs)
+  }
+
+  /** Fire-and-forget skin-texture resolve + Assets.load, cached per URL so each shared texture loads
+   *  once. The optional token guard (a pooled visual's `token`, re-read via getToken at apply time)
+   *  drops a stale async result if the pooled object was recycled to a different object before the
+   *  texture arrived — same pattern osu!'s renderer uses. No skin / unresolved name => no-op, and the
+   *  Graphics fallback keeps showing. */
+  private loadTexture(name: string, apply: (tex: Texture) => void, token?: number, getToken?: () => number): void {
+    if (!this.skin) return
+    const url = this.skin.getTextureUrl(name)
+    if (!url) return
+    let promise = this.textureCache.get(url)
+    if (!promise) {
+      promise = Assets.load(url) as Promise<Texture>
+      this.textureCache.set(url, promise)
+    }
+    promise
+      .then((tex) => {
+        if (token === undefined || getToken?.() === token) apply(tex)
+      })
+      .catch(() => { /* fall back to the flat Graphics already on screen */ })
   }
 
   update(timeMs: number): void {
@@ -667,6 +763,13 @@ export class CatchRuleset implements ModeRuleset {
       this.catcherGraphic.destroy()
       this.catcherGraphic = null
     }
+    if (this.catcherSprite) {
+      this.stage?.removeChild(this.catcherSprite)
+      // default destroy() leaves the shared, Assets-managed 'catcher' texture intact for the next play
+      this.catcherSprite.destroy()
+      this.catcherSprite = null
+    }
+    this.catcherTexture = null
 
     for (const entry of this.active.values()) {
       this.stage?.removeChild(entry.container)
@@ -686,11 +789,11 @@ export class CatchRuleset implements ModeRuleset {
     }
     this.droppedStack = []
 
-    for (const v of this.activeTrails) v.graphic.destroy()
+    for (const v of this.activeTrails) v.sprite.destroy()
     this.activeTrails = []
     if (this.trailPool) {
       let remaining = this.trailPool.pooledCount
-      while (remaining-- > 0) this.trailPool.acquire().graphic.destroy()
+      while (remaining-- > 0) this.trailPool.acquire().sprite.destroy()
     }
     this.trailPool = null
 
@@ -913,9 +1016,25 @@ export class CatchRuleset implements ModeRuleset {
     v.container.scale.set(1)
     const radius = visualRadius(obj.kind, this.fruitBaseRadius)
     const color = this.colourFor(obj)
+    const bodyAlpha = obj.kind === 'fruit' ? 1 : 0.85
     v.body.clear()
-    v.body.circle(0, 0, radius).fill({ color, alpha: obj.kind === 'fruit' ? 1 : 0.85 })
+    v.body.circle(0, 0, radius).fill({ color, alpha: bodyAlpha })
     v.body.visible = true
+    // The textured Sprite swaps in over the Graphics fallback once resolved, tinted with the SAME
+    // colourFor() colour the fallback paints (LegacyCatchHitObjectPiece.cs: colouredSprite.Colour =
+    // AccentColour). All fruit share one 'fruit' base texture => Pixi batches them; the tint alone
+    // carries the combo colour. Sized to the gameplay radius, mirroring the fallback circle.
+    v.sprite.visible = false
+    v.sprite.tint = color
+    v.sprite.alpha = bodyAlpha
+    const spriteToken = v.token
+    this.loadTexture(textureNameFor(obj.kind), (tex) => {
+      v.sprite.texture = tex
+      v.sprite.width = radius * 2
+      v.sprite.height = radius * 2
+      v.sprite.visible = true
+      v.body.visible = false
+    }, spriteToken, () => v.token)
     v.hyperRing.clear()
     if (obj.hyperDashTarget) v.hyperRing.circle(0, 0, radius + 3).stroke({ width: 3, color: HYPER_DASH_COLOUR, alpha: 0.45 })
     v.hyperRing.visible = obj.hyperDashTarget != null
@@ -1123,21 +1242,27 @@ export class CatchRuleset implements ModeRuleset {
   }
 
   private spawnTrail(x: number, hyper: boolean, timeMs: number): void {
-    if (!this.trailPool || !this.trailLayer) return
+    // No textured trail before the catcher texture has resolved — a trail can't precede the catcher
+    // it's an afterimage of, and catcherSpriteBaseScale isn't valid until then.
+    if (!this.trailPool || !this.trailLayer || !this.catcherTexture) return
     const v = this.trailPool.acquire()
     v.bornMs = timeMs
     v.hyper = hyper
     const peak = hyper ? 0.55 : 0.4
-    drawCatcherShape(v.graphic, this.plateWidthPx / 2, hyper ? HYPER_DASH_COLOUR : CATCHER_BASE_COLOUR, peak)
-    v.graphic.position.set(x, CATCHER_Y)
-    v.graphic.scale.set(this.facing, 1)
-    v.graphic.alpha = peak
-    v.graphic.visible = true
-    if (!v.graphic.parent) this.trailLayer.addChild(v.graphic)
+    v.sprite.texture = this.catcherTexture
+    // CatcherTrail tinting: red afterimage while hyperdashing, plain catcher colour otherwise —
+    // the same white<->red the catcher body itself uses (Catcher.cs FadeColour).
+    v.sprite.tint = hyper ? HYPER_DASH_COLOUR : CATCHER_BASE_COLOUR
+    v.sprite.position.set(x, CATCHER_Y)
+    // Reuse the catcher's own resolved base scale (same texture, same plate width) + facing flip.
+    v.sprite.scale.set(this.catcherSpriteBaseScale * this.facing, this.catcherSpriteBaseScale)
+    v.sprite.alpha = peak
+    v.sprite.visible = true
+    if (!v.sprite.parent) this.trailLayer.addChild(v.sprite)
     this.activeTrails.push(v)
     if (this.activeTrails.length > MAX_TRAILS) {
       const oldest = this.activeTrails.shift()!
-      this.trailLayer.removeChild(oldest.graphic)
+      this.trailLayer.removeChild(oldest.sprite)
       this.trailPool.release(oldest)
     }
   }
@@ -1150,14 +1275,14 @@ export class CatchRuleset implements ModeRuleset {
       const fadeMs = v.hyper ? HYPER_TRAIL_FADE_MS : TRAIL_FADE_MS
       const t = (timeMs - v.bornMs) / fadeMs
       if (!(t < 1) || t < 0) {
-        this.trailLayer?.removeChild(v.graphic)
+        this.trailLayer?.removeChild(v.sprite)
         this.trailPool?.release(v)
         this.activeTrails[i] = this.activeTrails[this.activeTrails.length - 1]
         this.activeTrails.pop()
         continue
       }
       const peak = v.hyper ? 0.55 : 0.4
-      v.graphic.alpha = peak * (1 - outQuint(clamp01(t)))
+      v.sprite.alpha = peak * (1 - outQuint(clamp01(t)))
     }
   }
 
@@ -1173,7 +1298,15 @@ export class CatchRuleset implements ModeRuleset {
     }
     drawCatcherShape(g, halfWidth, colour)
     g.position.set(this.catcherX, CATCHER_Y)
-    // VisualDirection flip (audit finding) + miss-flash squash, composed onto scale together.
+    // VisualDirection flip (audit finding) + miss-flash squash, composed onto scale together —
+    // load-bearing on the (asymmetric) catcher texture, invisible on the symmetric Graphics fallback.
     g.scale.set(this.facing, squashY)
+    if (this.catcherSprite) {
+      // Same tint (Catcher.cs FadeColour white<->red, plus miss-flash) and same flip+squash as the
+      // fallback, composed onto the resolved base scale.
+      this.catcherSprite.position.set(this.catcherX, CATCHER_Y)
+      this.catcherSprite.tint = colour
+      this.catcherSprite.scale.set(this.catcherSpriteBaseScale * this.facing, this.catcherSpriteBaseScale * squashY)
+    }
   }
 }

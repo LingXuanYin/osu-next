@@ -17,7 +17,7 @@
 // player's only cue for *when* to click, so getting its curve and its scale wrong makes a map
 // unreadable no matter how good the art is.
 
-import { Container, FillGradient, Graphics, Mesh, MeshGeometry, Text, Texture } from 'pixi.js'
+import { Assets, Container, FillGradient, Graphics, Mesh, MeshGeometry, Sprite, Text, Texture } from 'pixi.js'
 import { ObjectPool } from '../../engine/ObjectPool'
 import type { SkinSource } from '../../skin/types'
 import type { Beatmap } from '../../beatmap/types'
@@ -318,23 +318,24 @@ const JUDGEMENT_STYLE: Record<WholeResult, { text: string; colour: number; size:
   miss: { text: '✕', colour: 0xff7676, size: 30, peak: 1 },
 }
 
-// -- procedural shading (replaces skin-texture Sprites with build-once Graphics/FillGradient) ---
-// Every hit-object visual in this file used to be a Sprite loading a skin texture (skin/default/
-// textureLibrary.ts's SVG shapes, rasterised once at a fixed pixel size by Assets.load). That raster
-// is fine at its own native size, but the playfield gets letterboxed up by engine/PixiApp.ts's
-// resize() -- commonly ~2-3x on a normal desktop window, more on a large/high-DPI one -- which
-// stretches the already-rasterised bitmap further and softens exactly the edges (ring strokes, a
-// disc's own silhouette, digit glyphs) that make an object read as crisp rather than blurry. A Pixi
-// Graphics fill is not pre-rasterised: it is real vector geometry, tessellated and rasterised fresh
-// by the GPU at whatever the final on-screen resolution actually is (`antialias: true`, PixiApp.ts),
-// so its edges stay sharp at any letterbox scale. A FillGradient's own interior shading is still a
-// baked ramp texture internally (Pixi has no analytic-gradient shader) -- but a smooth colour ramp
-// has no fine edge to lose in the first place, so magnifying one looks the same as redrawing it. Only
-// the SHAPE'S edge (Graphics geometry) needed to stop being a Sprite; the gradient mechanism itself
-// was never the problem. Every gradient below is built once at module scope (FillGradient's own docs:
-// "if you want to animate a gradient... modify and update an existing one" -- these never need to,
-// since their stops are fixed and everything that varies per object -- radius, combo colour -- is
-// applied via per-instance Graphics scale/tint, never by rebuilding the gradient itself).
+// -- skin-texture Sprites (draw-call batching) ---------------------------------------------------
+// Every hit-object visual here is a Sprite loading a skin element texture (skin/default/
+// textureLibrary.ts's SVG shapes, rasterised once by Assets.load -- now at 2.5x, so magnifying one
+// stays crisp; see svgShapes.ts's RASTER_SCALE). This is what osu!lazer's legacy-skin path does and
+// it is chosen for draw-call count, which real-machine profiling identified as the bottleneck (JS
+// was ~2.6% of frame time, rendering ~97%): every Sprite drawing the same base texture is folded by
+// PixiJS's batcher into ONE draw call, and different elements still batch together up to the
+// texture-unit limit. An earlier pass had made these per-object gradient Graphics for edge crispness
+// -- but each gradient fill is its own unbatchable draw call, so a screen full of them multiplied
+// the draw calls and tanked the frame rate. The 2.5x skin raster recovers the crispness without that
+// cost. Achromatic elements (hitcircle/lighting/sliderb) stay white/grey and carry their combo or
+// skin colour via Sprite.tint (a multiply), exactly like a real legacy skin.
+//
+// Two deliberate exceptions stay non-Sprite: the approach circle is stroked Graphics (an 8r textured
+// quad that is ~87% transparent is far more fill than a thin annulus -- see CircleVisual.approach),
+// and the slider body is a Mesh + baked 1-D ramp (sliderTube.ts -- the mechanism osu! itself uses
+// for the tube cross-section, not a raster-vs-vector choice). Hit-critical NUMBERS stay Pixi Text
+// (below) so they read as crisp vector glyphs, never a bitmap-font sprite.
 
 /** Fixed `Text.resolution` for every hit-critical number this file draws (judgement popups, the
  *  combo-number label on an unhit circle, the spinner bonus/rpm readouts). Text has no way to see
@@ -349,53 +350,6 @@ const JUDGEMENT_STYLE: Record<WholeResult, { text: string; colour: number; size:
  *  constructor has no access to) trades a little unused raster resolution on small/unscaled windows
  *  for staying crisp up to a substantially larger canvas than the common case. */
 const TEXT_RESOLUTION = 4
-
-/** Builds a white radial falloff as CSS `rgba()` stops -- shared shape behind every additive glow
- *  below (bright core, fading tail); actual colour is applied per instance via `Graphics.tint`,
- *  exactly like the achromatic ramp textures this replaces (see e.g. skin/default/textureLibrary.ts's
- *  own hitcircleTexture doc comment on why tintable elements stay achromatic here). */
-function buildRadialFalloffGradient(stops: { offset: number; alpha: number }[]): FillGradient {
-  return new FillGradient({
-    type: 'radial',
-    center: { x: 0.5, y: 0.5 },
-    innerRadius: 0,
-    outerCenter: { x: 0.5, y: 0.5 },
-    outerRadius: 0.5,
-    colorStops: stops.map((s) => ({ offset: s.offset, color: `rgba(255,255,255,${s.alpha})` })),
-  })
-}
-
-/** Mirrors skin/default/textureLibrary.ts's lightingTexture(): bright core, fast decay, long tail,
- *  sampled at the same 16 stops (a coarser list bands visibly at the ~3x this halo is drawn at) --
- *  just as a Graphics radial fill instead of an SVG raster. Shared by every glow user (CircleVisual.
- *  glow, SpinnerVisual.glow, BurstVisual.lighting): a FillGradient's own local-space stops don't
- *  depend on the shape's absolute size, so one instance covers every radius -- only `Graphics.tint`
- *  (per instance, per frame) ever changes which colour it glows. */
-const GLOW_GRADIENT = buildRadialFalloffGradient(
-  Array.from({ length: 17 }, (_, i) => {
-    const t = i / 16
-    return { offset: t, alpha: 0.62 * (1 - t) ** 2.2 }
-  }),
-)
-
-/** Mirrors skin/default/textureLibrary.ts's hitcircleTexture() achromatic ramp -- drawn white here
- *  and multiply-tinted with the combo colour via `Graphics.tint` at configure time (CircleVisual.
- *  disc), exactly like the Sprite version it replaces was tinted. Kept achromatic for the reason that
- *  file's own comment gives: a colour baked into the stops here would fight the tint instead of
- *  shading it. */
-const HITCIRCLE_SHADE_GRADIENT = new FillGradient({
-  type: 'radial',
-  center: { x: 0.5, y: 0.5 },
-  innerRadius: 0,
-  outerCenter: { x: 0.5, y: 0.5 },
-  outerRadius: 0.5,
-  colorStops: [
-    { offset: 0, color: '#ffffff' },
-    { offset: 0.5, color: '#f2f2f2' },
-    { offset: 0.82, color: '#c8c8c8' },
-    { offset: 1, color: '#9a9a9a' },
-  ],
-})
 
 interface Rgb { r: number; g: number; b: number }
 
@@ -518,9 +472,9 @@ function shakeOffsetX(shakeStartMs: number | null, timeMs: number): number {
 }
 
 /** Sets a layer's alpha and drops it out of the draw entirely once it is effectively invisible.
- *  Every caller here is a large overdrawing halo/flash shape that is transparent most of the time.
- *  Typed against `Container` (not `Graphics` specifically) since every current caller is a Graphics
- *  fill, but the contract only ever needed `.alpha`/`.visible`. */
+ *  Every caller here is a large overdrawing halo/flash shape (a glow/flash Sprite, or the kiai wash
+ *  Graphics) that is transparent most of the time. Typed against `Container` since callers are a mix
+ *  of Sprite and Graphics, but the contract only ever needed `.alpha`/`.visible`. */
 function setLayerAlpha(target: Container, alpha: number): void {
   target.alpha = alpha
   target.visible = alpha > ALPHA_CUTOFF
@@ -529,31 +483,38 @@ function setLayerAlpha(target: Container, alpha: number): void {
 /** A hit circle, or a slider's head (which is the same object visually).
  *
  *  Layer order mirrors osu!'s MainCirclePiece (glow, disc, number, ring, flash, explode). The split
- *  between a *tinted* disc and an *untinted* ring overlay is the load-bearing part: the combo
- *  colour has to multiply the disc without also tinting the white ring, so they stay two separate
- *  Graphics rather than one. Every one of these was a Sprite loading a skin texture until this pass
- *  (see this file's own "-- procedural shading --" section header for why); `disc`/`overlay`/`glow`/
- *  `flash` are now Graphics, redrawn only when the object is (re)configured (never per frame -- see
- *  configureCircleLike), with the shared HITCIRCLE_SHADE_GRADIENT/GLOW_GRADIENT doing the actual
- *  shading work so no per-object gradient gets rebuilt. */
+ *  between a *tinted* disc and an *untinted* ring overlay is the load-bearing part: the combo colour
+ *  has to multiply the disc without also tinting the white ring, so they stay two separate Sprites
+ *  (`disc` loading `hitcircle`, `overlay` loading `hitcircleoverlay`) rather than one. `disc`/
+ *  `overlay`/`glow`/`flash` are Sprites loading skin element textures so they share base textures
+ *  and batch (see this file's own "-- skin-texture Sprites --" section header); applySprite sizes/
+ *  tints them once when the object is (re)configured (never per frame -- see configureCircleLike). */
 class CircleVisual {
   readonly container = new Container()
-  /** Approach-halo + kiai flash backing, tinted to the combo colour. Was a Sprite loading the
-   *  skin's `lighting` element. */
-  readonly glow = new Graphics()
-  /** The tinted disc body. Was a Sprite loading the skin's `hitcircle` element. */
-  readonly disc = new Graphics()
-  /** The untinted white ring drawn over `disc`. Was a Sprite loading `hitcircleoverlay`. */
-  readonly overlay = new Graphics()
+  /** Approach-halo + kiai flash backing, tinted to the combo colour. Sprite loading the skin's
+   *  `lighting` element (a white radial falloff), so every glow on the playfield shares one base
+   *  texture and batches into a single draw call instead of each being its own gradient Graphics. */
+  readonly glow = new Sprite()
+  /** The tinted disc body. Sprite loading the skin's achromatic `hitcircle` element, multiply-tinted
+   *  to the combo colour via `.tint` exactly like a real legacy skin. Shares its base texture with
+   *  every other circle's disc -> auto-batched. */
+  readonly disc = new Sprite()
+  /** The untinted white ring drawn over `disc`. Sprite loading `hitcircleoverlay`. */
+  readonly overlay = new Sprite()
+  /** Graphics fallback (tinted disc + white ring in one shape), shown only while — or if — the
+   *  `hitcircle`/`hitcircleoverlay` sprites are unavailable (async load gap, or a user skin that
+   *  omits them). The default skin always resolves both, so in steady state this stays hidden and
+   *  costs no draw call; it exists so a missing texture degrades in look, not in readability. */
+  readonly fallback = new Graphics()
   readonly label = new Text({
     text: '',
     style: { fill: 0xffffff, fontSize: 20, fontWeight: '600', fontFamily: 'Inter, system-ui, sans-serif' },
     resolution: TEXT_RESOLUTION,
   })
-  /** The hit-impact flash -- a plain white disc. Was a Sprite re-using the `hitcircle` texture,
-   *  untinted (osu!'s FlashPiece is the hit circle's own solid shape, not the soft halo -- see
-   *  updateCircleVisual's hit branch). */
-  readonly flash = new Graphics()
+  /** The hit-impact flash -- a plain white disc. Sprite re-using the `hitcircle` texture, untinted
+   *  (osu!'s FlashPiece is the hit circle's own solid shape, not the soft halo -- see
+   *  updateCircleVisual's hit branch); re-using `hitcircle` keeps it in the same sprite batch. */
+  readonly flash = new Sprite()
   /**
    * The approach circle is drawn as stroked Graphics geometry, NOT as a sprite, and it is the one
    * element here that deliberately ignores the skin's `approachcircle` texture.
@@ -576,9 +537,10 @@ class CircleVisual {
    *  overlay layer can be tinted without the renderer having to re-derive it from an object index
    *  it no longer has in hand. */
   comboColour = 0xffffff
-  /** Whether this object managed to hand its explosion off to the overlay layer. Always true now
-   *  that the burst no longer depends on a skin texture being present (see spawnBurst) -- kept as a
-   *  field rather than inlined `true` so updateCircleVisual's hit branch reads the same either way. */
+  /** Whether this object managed to hand its explosion off to the overlay layer. True in the normal
+   *  case; false only if the `lighting` texture hasn't resolved when the hit lands (spawnBurst
+   *  returns false then), in which case updateCircleVisual's hit branch keeps the circle's own fade
+   *  so the hit still shows feedback. */
   burstSpawned = false
   token = 0
 
@@ -587,9 +549,16 @@ class CircleVisual {
     // they blend additively against whatever is behind them.
     this.glow.blendMode = 'add'
     this.flash.blendMode = 'add'
+    // Sprites are top-left-anchored by default; every hit-object element here is centred on the
+    // object position, so all of them pivot at their own middle.
+    this.glow.anchor.set(0.5)
+    this.disc.anchor.set(0.5)
+    this.overlay.anchor.set(0.5)
+    this.flash.anchor.set(0.5)
     this.label.anchor.set(0.5)
     this.container.addChild(
       this.glow,
+      this.fallback,
       this.disc,
       this.label,
       this.overlay,
@@ -606,17 +575,27 @@ class SliderVisual {
   readonly container = new Container()
   readonly body = new Mesh({ geometry: new MeshGeometry({ positions: new Float32Array(4), uvs: new Float32Array(4), indices: new Uint32Array(3) }), texture: undefined as unknown as Texture })
   readonly head = new CircleVisual()
-  /** The slider ball -- was a Sprite loading the skin's `sliderb` element; now Graphics, redrawn at
-   *  configure time (see configureSlider) to a ring + faint interior wash matching sliderBallTexture. */
-  readonly ball = new Graphics()
-  /** The follow circle -- was a Sprite loading `sliderfollowcircle`, same treatment as `ball`. */
-  readonly followCircle = new Graphics()
-  /** Slider-tick dots -- were Sprites loading `sliderscorepoint`, now small filled Graphics circles
-   *  built once per slider in configureSlider (never per frame). */
-  tickDots: Graphics[] = []
-  /** Repeat-arrow chevrons -- were Sprites loading `reversearrow`, now stroked Graphics chevrons
-   *  built once per slider in configureSlider (see drawReverseArrow). */
-  repeatArrows: Graphics[] = []
+  /** The slider ball -- Sprite loading the skin's `sliderb` element. */
+  readonly ball = new Sprite()
+  /** Graphics fallback for `ball` (a ring), shown only when the `sliderb` sprite is unavailable. */
+  readonly ballFallback = new Graphics()
+  /** The follow circle -- Sprite loading `sliderfollowcircle`, tinted to the combo colour. */
+  readonly followCircle = new Sprite()
+  /** Graphics fallback for `followCircle`, shown only when the sprite is unavailable. */
+  readonly followFallback = new Graphics()
+  /** Slider-tick dots -- Sprites loading `sliderscorepoint`, built once per slider in
+   *  configureSlider (never per frame) so they share one base texture and batch. */
+  tickDots: Sprite[] = []
+  /** Repeat-arrow chevrons -- Sprites loading `reversearrow`, built once per slider in
+   *  configureSlider. */
+  repeatArrows: Sprite[] = []
+  /** Base sprite scales (diameter / texture width) returned by applySprite, kept so per-frame
+   *  animations (ball hit-swell, follow-circle grow, reverse-arrow pulse) multiply the resting size
+   *  instead of overwriting it -- see applySprite's own doc comment on why assigning scale outright
+   *  would discard the sizing. */
+  ballBaseScale = 1
+  followBaseScale = 1
+  repeatBaseScale = 1
   /** Evaluated follow-circle scale/alpha for the current frame. Both are the value of an
    *  absolute-time transform (see transformAt and followState), never an accumulator. */
   followScale = 1
@@ -636,9 +615,13 @@ class SliderVisual {
   token = 0
 
   constructor() {
+    this.ball.anchor.set(0.5)
+    this.followCircle.anchor.set(0.5)
     this.ball.visible = false
+    this.ballFallback.visible = false
     this.followCircle.visible = false
-    this.container.addChild(this.body, this.head.container, this.followCircle, this.ball)
+    this.followFallback.visible = false
+    this.container.addChild(this.body, this.head.container, this.followFallback, this.followCircle, this.ballFallback, this.ball)
   }
 }
 
@@ -653,9 +636,9 @@ class SliderVisual {
  */
 class SpinnerVisual {
   readonly container = new Container()
-  /** Was a Sprite loading the skin's `lighting` element -- same GLOW_GRADIENT/tint treatment as
+  /** Sprite loading the skin's `lighting` element -- same shared-base-texture treatment as
    *  CircleVisual.glow, see that field's own doc comment. */
-  readonly glow = new Graphics()
+  readonly glow = new Sprite()
   readonly disc = new Graphics()
   readonly innerFill = new Graphics()
   readonly ticks = new Graphics()
@@ -698,6 +681,7 @@ class SpinnerVisual {
   token = 0
 
   constructor() {
+    this.glow.anchor.set(0.5)
     this.glow.visible = false
     this.rpmLabel.anchor.set(0.5)
     this.hintLabel.anchor.set(0.5)
@@ -761,14 +745,14 @@ class JudgementVisual {
  */
 class BurstVisual {
   readonly container = new Container()
-  /** Was a Sprite loading the skin's `lighting` element, gated off entirely when that texture
-   *  failed to resolve (spawnBurst used to `return false` and leave the hit with no burst at all).
-   *  Now GLOW_GRADIENT + tint, same as CircleVisual.glow/SpinnerVisual.glow -- always available, so
-   *  spawnBurst no longer has a "no lighting texture" branch to fall back from. */
-  readonly lighting = new Graphics()
+  /** Sprite loading the skin's `lighting` element (the same white radial glow every other halo in
+   *  this file uses), tinted to the combo colour and blended additively. Shares its base texture
+   *  with CircleVisual.glow/SpinnerVisual.glow so all the lighting on screen batches together. */
+  readonly lighting = new Sprite()
   bornAt = 0
 
   constructor() {
+    this.lighting.anchor.set(0.5)
     this.lighting.blendMode = 'add'
     this.container.addChild(this.lighting)
   }
@@ -779,9 +763,12 @@ class BurstVisual {
  *  (re)configure" shape as SliderVisual's tickDots/repeatArrows. */
 class FollowConnectionVisual {
   readonly container = new Container()
-  /** Were Sprites loading the skin's `followpoint` element (a diamond); now small filled Graphics
-   *  diamonds drawn once per dot in configureFollowConnection. */
-  dots: Graphics[] = []
+  /** Sprites loading the skin's `followpoint` element (a diamond), built once per dot in
+   *  configureFollowConnection so they share one base texture and batch. */
+  dots: Sprite[] = []
+  /** Graphics fallback diamonds, shown per-dot only while/if the `followpoint` sprite is
+   *  unavailable. */
+  fallbacks: Graphics[] = []
   token = 0
 }
 
@@ -794,18 +781,20 @@ class FollowConnectionVisual {
 class CursorVisual {
   readonly container = new Container()
   readonly trailContainer = new Container()
-  /** Were Sprites loading the skin's `cursortrail` element; now Graphics built once here (never
-   *  per spawn -- see spawnCursorTrailPart), GLOW_GRADIENT-filled the same way every other additive
-   *  halo in this file is. */
-  readonly trail: Graphics[] = []
+  /** Sprites loading the skin's `cursortrail` element; the fixed-size ring buffer means one base
+   *  texture is shared by every trail part, so the whole trail batches into a single draw call. */
+  readonly trail: Sprite[] = []
   readonly trailBornAt: number[] = []
   trailNext = 0
-  /** Small ring + crosshair + centre dot, echoing skin/default/textureLibrary.ts's own
-   *  cursorTexture() SVG. Was drawn only as a fallback until the skin's `cursor` sprite resolved;
-   *  now the sole cursor visual (see this class's own doc comment). */
-  readonly cursor = new Graphics()
-  /** Was a Sprite loading `cursormiddle`, same treatment as `cursor`. */
-  readonly middle = new Graphics()
+  /** The cursor sprite (skin's `cursor` element), the ExpandTarget that scales on press/spins. */
+  readonly cursor = new Sprite()
+  /** Graphics fallback for `cursor` -- a small ring + crosshair echoing textureLibrary.ts's
+   *  cursorTexture() SVG, shown only while/if the `cursor` sprite is unavailable. */
+  readonly cursorFallback = new Graphics()
+  /** The `cursormiddle` sprite (never scaled by the press-expand). */
+  readonly middle = new Sprite()
+  /** Graphics fallback for `middle` -- a centre dot, shown only while/if the sprite is unavailable. */
+  readonly middleFallback = new Graphics()
   hasLast = false
   lastX = 0
   lastY = 0
@@ -817,19 +806,21 @@ class CursorVisual {
   expandStart = 0
 
   constructor() {
-    const trailRadius = (CURSOR_DIAMETER * CURSOR_TRAIL_SCALE) / 2
     for (let i = 0; i < CURSOR_TRAIL_CAPACITY; i++) {
-      const g = new Graphics()
-      g.circle(0, 0, trailRadius).fill(GLOW_GRADIENT)
-      g.visible = false
-      g.blendMode = 'add' // LegacyCursorTrail.cs's non-disjoint branch: `Blending = BlendingParameters.Additive`
-      this.trail.push(g)
+      const s = new Sprite()
+      s.anchor.set(0.5)
+      s.visible = false
+      s.blendMode = 'add' // LegacyCursorTrail.cs's non-disjoint branch: `Blending = BlendingParameters.Additive`
+      this.trail.push(s)
       this.trailBornAt.push(-Infinity)
-      this.trailContainer.addChild(g)
+      this.trailContainer.addChild(s)
     }
 
+    this.cursor.anchor.set(0.5)
+    this.middle.anchor.set(0.5)
+
     const r = CURSOR_DIAMETER / 2
-    this.cursor
+    this.cursorFallback
       .circle(0, 0, r * 0.3)
       .fill({ color: 0xffffff, alpha: 0.95 })
       .moveTo(0, -r * 0.7).lineTo(0, -r * 0.35)
@@ -837,11 +828,14 @@ class CursorVisual {
       .moveTo(-r * 0.7, 0).lineTo(-r * 0.35, 0)
       .moveTo(r * 0.35, 0).lineTo(r * 0.7, 0)
       .stroke({ width: 2, color: 0xffffff, alpha: 0.8 })
-    this.middle.circle(0, 0, r * 0.22).fill({ color: 0xffffff, alpha: 0.95 })
+    this.cursorFallback.visible = false
+    this.middleFallback.circle(0, 0, r * 0.22).fill({ color: 0xffffff, alpha: 0.95 })
+    this.middleFallback.visible = false
 
     // Trail behind the cursor, cursormiddle drawn last (on top) — LegacyCursor.cs adds ExpandTarget
-    // ('cursor') then a plain 'cursormiddle' sprite as its next sibling.
-    this.container.addChild(this.trailContainer, this.cursor, this.middle)
+    // ('cursor') then a plain 'cursormiddle' sprite as its next sibling. Each sprite is paired with
+    // its Graphics fallback (drawn just under it) for the async-load / missing-texture case.
+    this.container.addChild(this.trailContainer, this.cursorFallback, this.cursor, this.middleFallback, this.middle)
   }
 }
 
@@ -854,12 +848,11 @@ class CursorVisual {
  * FLASHLIGHT_MASK_CANVAS_HALF's doc comment for why a fixed square can be uniformly scaled without
  * ever under-covering the playfield.
  *
- * Was a `Texture.from(canvas)` bake (a `CanvasRenderingContext2D.createRadialGradient` painted onto
- * an offscreen canvas, then wrapped as a Sprite texture) — replaced with a Graphics rect filled by a
- * pixi.js `FillGradient` (radial), per this file's own "-- procedural shading --" section: the mask
- * is pure gradient with no hard edge of its own to blur, so the switch buys nothing for the mask's
- * *interior*, but it does mean this Graphics obeys the same real-resolution rasterisation as every
- * other element in this file rather than being one further one-off canvas bake.
+ * A single full-screen Graphics rect filled by a pixi.js `FillGradient` (radial). It is one mod-only
+ * overlay, not a per-object element, so it is not a draw-call/batching concern (unlike the hit
+ * objects, which are Sprites — see the "-- skin-texture Sprites --" section header); a Graphics
+ * gradient is the simplest way to express a soft-edged hole that re-scales per frame with the
+ * combo-shrinking radius, and it obeys the canvas's real-resolution rasterisation.
  */
 function drawFlashlightMask(g: Graphics): FillGradient {
   const half = FLASHLIGHT_MASK_CANVAS_HALF
@@ -878,10 +871,9 @@ function drawFlashlightMask(g: Graphics): FillGradient {
     colorStops: [{ offset: 0, color: 'rgba(0,0,0,0)' }, { offset: 1, color: 'rgba(0,0,0,1)' }],
   })
   g.rect(-half, -half, side, side).fill(gradient)
-  // Returned so the caller can destroy() it in dispose() -- unlike GLOW_GRADIENT/
-  // HITCIRCLE_SHADE_GRADIENT (module-scope, shared, live for the process's whole lifetime), this one
-  // is built per OsuRenderer instance (only when the flashlight mod is active) and is nobody else's
-  // to keep alive once this renderer is torn down.
+  // Returned so the caller can destroy() it in dispose() -- this gradient is built per OsuRenderer
+  // instance (only when the flashlight mod is active) and is nobody else's to keep alive once this
+  // renderer is torn down.
   return gradient
 }
 
@@ -914,6 +906,7 @@ export class OsuRenderer {
    *  root field's own doc comment about why everything else stays inside one child container. */
   private readonly cursorLayer = new Container()
   private readonly stage: Container
+  private readonly skin?: SkinSource
   private readonly comboColours: Rgb[]
   /** Combo-colour index per gameplay-object index. See resolveColourIndices() for why this is not
    *  simply `obj.colourIndex`. */
@@ -925,6 +918,13 @@ export class OsuRenderer {
    *  visual: neither flag is read by anything judgement/scoring-related in this file. */
   private readonly hiddenMod: boolean
   private readonly flashlightMod: boolean
+  /** Skin element textures, resolved once by preloadTextures() and shared by every visual that
+   *  draws them. `textureCache` de-dupes the in-flight Assets.load promises by URL; `textures` holds
+   *  the resolved Texture ready for applySprite. Both are read-only skin art (shared via Pixi's own
+   *  Assets cache keyed by the data-URI), NOT this instance's private GPU resource, so dispose()
+   *  clears the maps but does not destroy the textures (see dispose()). */
+  private readonly textureCache = new Map<string, Promise<Texture>>()
+  private readonly textures = new Map<string, Texture>()
   private readonly rampTextures = new Map<number, Texture>()
   /** Tube geometry for the sliders that are on screen *right now*, keyed by object index, and
    *  destroyed again in exit(). Deliberately scoped to active objects rather than kept for the
@@ -991,6 +991,7 @@ export class OsuRenderer {
 
   constructor(stage: Container, beatmap: Beatmap, skin?: SkinSource, mods?: { hidden?: boolean; flashlight?: boolean }) {
     this.stage = stage
+    this.skin = skin
     this.comboColours = resolveComboColours(beatmap, skin)
     this.colourIndexByObject = resolveColourIndices(beatmap, this.comboColours.length)
     this.preemptMs = arToPreemptMs(beatmap.difficulty.approachRate)
@@ -1028,16 +1029,77 @@ export class OsuRenderer {
     )
     this.cursorLayer.addChild(this.cursorVisual.container)
     this.stage.addChild(this.root)
+
+    this.preloadTextures()
   }
 
   // ---- texture plumbing ----------------------------------------------------------------------
-  // Was a much longer section here: preloadTextures()/loadTexture()/applySprite() resolved and
-  // cached the skin's 'hitcircle'/'lighting'/'sliderb'/... elements and sized/tinted a Sprite to
-  // match. Removed entirely per this file's own "-- procedural shading --" section header — every
-  // consumer of it now draws Graphics directly at configure time instead. rampFor() below is the
-  // one texture this file still builds: a slider body's cross-section gradient genuinely can't be
-  // reproduced with flat Graphics fills (see sliderTube.ts's own header comment for why a Mesh +
-  // baked 1-D ramp is the actual mechanism osu! itself uses, not a raster-vs-vector concern).
+  // Hit-object visuals (circle disc/overlay/glow/flash, slider ball/follow-circle/ticks/reverse
+  // arrows, cursor + trail, judgement lighting) are Sprites loading the skin's generated element
+  // textures. This is what osu!lazer's legacy-skin path does and it is a deliberate performance
+  // decision: every Sprite drawing the same skin element shares one base texture, so PixiJS's
+  // batcher folds them all into a single draw call, and different elements still batch together up
+  // to the renderer's texture-unit limit. Per-object gradient Graphics (what this used to draw)
+  // cannot batch at all -- each is its own draw call -- which is why draw-call count, not JS time,
+  // was the measured bottleneck. Achromatic elements (hitcircle/lighting/sliderb) are multiply-
+  // tinted via Sprite.tint to carry the combo/skin colour, exactly as a real legacy skin does.
+  //
+  // The slider body (rampFor() below + sliderTube.ts's Mesh) stays a baked 1-D ramp on a Mesh --
+  // that is the mechanism osu! itself uses for the tube cross-section, not a draw-call concern.
+  // The approach circle stays stroked Graphics on purpose (see CircleVisual.approach's doc comment:
+  // an 8r textured quad that is ~87% transparent is far more fill than a thin annulus of geometry).
+  // Judgement/combo/rpm numbers stay Pixi Text (resolution:TEXT_RESOLUTION) -- crisp vector glyphs,
+  // no bitmap-font look.
+
+  /** Skin textures are opportunistic: everything has a Graphics fallback that is drawn immediately,
+   *  and sprites take over once their (data-URI, so effectively instant) texture resolves. Nothing
+   *  blocks on the skin system and gameplay is identical either way. Kicked off once in the
+   *  constructor so every element is resolved before the first hit object enters. */
+  private preloadTextures(): void {
+    for (const name of [
+      'hitcircle', 'hitcircleoverlay', 'lighting', 'sliderb', 'sliderfollowcircle',
+      'reversearrow', 'sliderscorepoint', 'followpoint', 'cursor', 'cursormiddle', 'cursortrail',
+    ]) {
+      this.loadTexture(name, (tex) => { this.textures.set(name, tex) })
+    }
+  }
+
+  private loadTexture(name: string, apply: (tex: Texture) => void): void {
+    if (!this.skin) return
+    const url = this.skin.getTextureUrl(name)
+    if (!url) return
+    let promise = this.textureCache.get(url)
+    if (!promise) {
+      promise = Assets.load(url) as Promise<Texture>
+      this.textureCache.set(url, promise)
+    }
+    promise.then((tex) => { if (!this.disposed) apply(tex) }).catch(() => { /* fall back to flat colour */ })
+  }
+
+  /**
+   * Applies a texture to a sprite and sizes it to `diameter`, returning the *base scale* that
+   * corresponds to that size (0 when the texture is not available yet, which also tells the caller
+   * to keep its Graphics fallback visible).
+   *
+   * Returning a scale rather than setting `sprite.width` is deliberate. In Pixi 8 `sprite.width` is
+   * a setter over `scale.x`, so any later `sprite.scale.set(k)` — which is exactly what an
+   * animating element like the follow circle or a reverse arrow needs to do every frame — silently
+   * discards the sizing and leaves the sprite at `texture.width * k` px. Animated sprites must
+   * therefore always multiply this base scale, never assign scale outright.
+   */
+  private applySprite(sprite: Sprite, name: string, diameter: number, tint?: number): number {
+    const tex = this.textures.get(name)
+    if (!tex) {
+      sprite.visible = false
+      return 0
+    }
+    sprite.texture = tex
+    const base = diameter / (tex.width || diameter)
+    sprite.scale.set(base)
+    sprite.tint = tint ?? 0xffffff
+    sprite.visible = true
+    return base
+  }
 
   private rampFor(colourIndex: number): Texture {
     const key = colourIndex % this.comboColours.length
@@ -1088,7 +1150,9 @@ export class OsuRenderer {
     v.followAlphaTo = 0
     v.followAlphaMs = 0
     v.followCircle.visible = false
+    v.followFallback.visible = false
     v.ball.visible = false
+    v.ballFallback.visible = false
     v.ball.scale.set(1)
     for (const dot of v.tickDots) { v.container.removeChild(dot); dot.destroy() }
     for (const arrow of v.repeatArrows) { v.container.removeChild(arrow); arrow.destroy() }
@@ -1113,7 +1177,9 @@ export class OsuRenderer {
   private resetFollowConnection(v: FollowConnectionVisual): void {
     v.token++
     for (const dot of v.dots) { v.container.removeChild(dot); dot.destroy() }
+    for (const fb of v.fallbacks) { v.container.removeChild(fb); fb.destroy() }
     v.dots = []
+    v.fallbacks = []
   }
 
   // ---- lifecycle -----------------------------------------------------------------------------
@@ -1164,11 +1230,13 @@ export class OsuRenderer {
     for (let i = 0; i < conn.points.length; i++) {
       const point = conn.points[i]
       const dot = v.dots[i]
-      if (!dot) continue
+      const fb = v.fallbacks[i]
+      if (!dot || !fb) continue
 
       const fadeInEnd = point.fadeInTime + conn.fadeMs
       if (timeMs < point.fadeInTime || timeMs >= point.fadeOutTime + conn.fadeMs) {
         dot.visible = false
+        fb.visible = false
         continue
       }
 
@@ -1197,10 +1265,15 @@ export class OsuRenderer {
         y = point.toY
       }
 
-      dot.visible = true
+      const base = this.applySprite(dot, 'followpoint', FOLLOW_POINT_DIAMETER)
+      dot.visible = base > 0
       dot.alpha = alpha
-      dot.scale.set(scale)
+      dot.scale.set(base * scale)
       dot.position.set(x, y)
+      fb.visible = base === 0
+      fb.alpha = alpha
+      fb.scale.set(scale)
+      fb.position.set(x, y)
     }
   }
 
@@ -1219,24 +1292,32 @@ export class OsuRenderer {
     v.comboColour = colour
     v.container.position.set(position.x, position.y)
 
-    // Disc + ring, redrawn at this exact radius/colour whenever the object is (re)configured — NOT
-    // per frame; update()'s hot path below only ever touches alpha/scale/visible on the results.
-    // HITCIRCLE_SHADE_GRADIENT is the achromatic ramp, tinted to the combo colour via Graphics.tint
-    // (see this class's own doc comment for why disc/overlay stay two separate Graphics).
+    // Fallback geometry, drawn only until (or if) the skin sprites resolve. Deliberately mirrors
+    // the sprite look -- tinted disc + white ring -- so a missing skin degrades in look, not in
+    // readability. Hidden (and so costs no draw call) whenever both sprites are present, which is
+    // the default-skin steady state. Configured once per (re)entry, never per frame.
     const ringWidth = radius * (9 / 64) // osu!'s own RingPiece(thickness: 9) / OBJECT_RADIUS(64) ratio
-    v.disc.clear().circle(0, 0, radius).fill(HITCIRCLE_SHADE_GRADIENT)
-    v.disc.tint = colour
-    v.disc.visible = true
-    v.overlay.clear().circle(0, 0, radius - ringWidth / 2).stroke({ width: ringWidth, color: 0xffffff, alpha: 0.95 })
-    v.overlay.visible = true
+    v.fallback
+      .clear()
+      .circle(0, 0, radius - ringWidth * 0.5)
+      .fill({ color: colour })
+      .circle(0, 0, radius - ringWidth * 0.5)
+      .stroke({ width: ringWidth, color: 0xffffff, alpha: 0.95 })
 
-    // These two start hidden, not merely transparent — see setLayerAlpha.
-    v.glow.clear().circle(0, 0, radius * GLOW_OVERDRAW).fill(GLOW_GRADIENT)
-    v.glow.tint = colour
+    // Disc (achromatic 'hitcircle' multiply-tinted to the combo colour, exactly like a legacy skin)
+    // + white 'hitcircleoverlay' ring, both Sprites sharing one base texture so every circle on
+    // screen batches into one draw call. Sized to the object diameter; the container's own scale
+    // drives the hit explosion, so these keep the base scale applySprite gives them.
+    const hasDisc = this.applySprite(v.disc, 'hitcircle', radius * 2, colour)
+    const hasOverlay = this.applySprite(v.overlay, 'hitcircleoverlay', radius * 2)
+    v.fallback.visible = !(hasDisc && hasOverlay)
+
+    // Glow + flash start hidden, not merely transparent — see setLayerAlpha.
+    this.applySprite(v.glow, 'lighting', radius * 2 * GLOW_OVERDRAW, colour)
     setLayerAlpha(v.glow, 0)
-    // The flash is the hit circle's own solid shape, not the soft halo: osu!'s FlashPiece is a
-    // filled disc, and a soft gradient at the same alpha barely registers as an impact.
-    v.flash.clear().circle(0, 0, radius).fill(0xffffff)
+    // The flash is the hit circle's own solid shape, not the soft halo: osu!'s FlashPiece re-uses
+    // the hit-circle art drawn white (untinted), which also keeps it in the disc's sprite batch.
+    this.applySprite(v.flash, 'hitcircle', radius * 2)
     setLayerAlpha(v.flash, 0)
 
     // Built once at 1x; update() animates it purely with scale (see the field's doc comment).
@@ -1288,25 +1369,21 @@ export class OsuRenderer {
 
     for (const part of obj.nested) {
       if (part.kind === 'tick') {
-        // Was a Sprite loading 'sliderscorepoint'; now a small filled dot matching that texture's
-        // own proportions (sliderScorePointTexture: a r=6 dot inside a 32-wide box, i.e. the visible
-        // dot is 6/32 of whatever diameter target it's sized to).
-        const dot = new Graphics()
-        dot.circle(0, 0, obj.radius * 0.34 * (6 / 32)).fill({ color: 0xffffff, alpha: 0.9 })
+        // Sprite loading 'sliderscorepoint'. Always resolves in the default skin; the visible-guard
+        // in updateSliderVisual covers a user skin that omits it (a plain hidden dot is the right
+        // degradation there).
+        const dot = new Sprite()
+        dot.anchor.set(0.5)
+        this.applySprite(dot, 'sliderscorepoint', obj.radius * 0.34)
         dot.position.set(part.position.x, part.position.y)
         v.tickDots.push(dot)
         v.container.addChildAt(dot, 1)
       } else {
-        // Was a Sprite loading 'reversearrow'; now a stroked chevron -- reverseArrowTexture()'s own
-        // path (`M 96 68 L 152 128 L 96 188`, stroke 20, in a 256 viewBox), scaled by `k` so it fills
-        // a box of side `obj.radius * 1.5`, exactly like the sprite used to be sized to.
-        const arrow = new Graphics()
-        const k = (obj.radius * 1.5) / 256
-        arrow
-          .moveTo(-32 * k, -60 * k)
-          .lineTo(24 * k, 0)
-          .lineTo(-32 * k, 60 * k)
-          .stroke({ width: 20 * k, color: 0xffffff, alpha: 0.95, cap: 'round', join: 'round' })
+        // Sprite loading 'reversearrow', sized to a box of side `obj.radius * 1.5`. The base scale
+        // is kept so the per-frame breathe pulse (updateSliderVisual) multiplies it.
+        const arrow = new Sprite()
+        arrow.anchor.set(0.5)
+        v.repeatBaseScale = this.applySprite(arrow, 'reversearrow', obj.radius * 1.5) || 1
         arrow.position.set(part.position.x, part.position.y)
         // Point the chevron back along the path it is about to send the player down.
         arrow.rotation = this.repeatAngle(obj, part.time)
@@ -1317,16 +1394,18 @@ export class OsuRenderer {
 
     this.configureCircleLike(v.head, obj.position, obj.radius, obj.index, obj.comboNumber)
 
-    // Slider ball -- was a Sprite loading 'sliderb'; ring geometry unchanged from this class's own
-    // former Graphics fallback (already visually reviewed/shipped), just no longer conditional on a
-    // skin sprite failing to resolve.
-    v.ball.clear().circle(0, 0, obj.radius * 0.86).stroke({ width: obj.radius * 0.3, color: 0xffffff, alpha: 0.95 })
+    // Slider ball -- Sprite loading 'sliderb'. The Graphics fallback (a ring) shows only if the
+    // sprite is unavailable; both start hidden and are revealed by updateSliderVisual while active.
+    v.ballBaseScale = this.applySprite(v.ball, 'sliderb', obj.radius * 2) || 1
+    v.ballFallback.clear().circle(0, 0, obj.radius * 0.86).stroke({ width: obj.radius * 0.3, color: 0xffffff, alpha: 0.95 })
+    v.ballFallback.visible = false
     v.ball.visible = false
 
-    // Follow circle -- was a Sprite loading 'sliderfollowcircle', tinted to the combo colour; same
-    // treatment as `ball` above (ring geometry unchanged, tint now baked in via Graphics.tint).
-    v.followCircle.clear().circle(0, 0, obj.radius).stroke({ width: obj.radius * 0.12, color: 0xffffff, alpha: 0.85 })
-    v.followCircle.tint = this.colourFor(obj.index)
+    // Follow circle -- Sprite loading 'sliderfollowcircle', tinted to the combo colour. Same
+    // fallback treatment as the ball above.
+    v.followBaseScale = this.applySprite(v.followCircle, 'sliderfollowcircle', obj.radius * 2, this.colourFor(obj.index)) || 1
+    v.followFallback.clear().circle(0, 0, obj.radius).stroke({ width: obj.radius * 0.12, color: 0xffffff, alpha: 0.85 })
+    v.followFallback.visible = false
     v.followCircle.visible = false
 
     v.followScale = 1
@@ -1348,9 +1427,8 @@ export class OsuRenderer {
 
   private configureSpinner(v: SpinnerVisual, obj: SpinnerGameplayObject): void {
     v.container.position.set(obj.position.x, obj.position.y)
-    v.glow.clear().circle(0, 0, SPINNER_RADIUS * 1.2).fill(GLOW_GRADIENT)
-    v.glow.tint = 0x3d9dff
-    v.glow.visible = true
+    // Sprite loading 'lighting' (the shared white radial glow), tinted the spinner's electric blue.
+    this.applySprite(v.glow, 'lighting', SPINNER_RADIUS * 2.4, 0x3d9dff)
     v.glow.alpha = 0.35
     v.rpmLabel.text = ''
     v.hintLabel.text = '转圈'
@@ -1393,17 +1471,22 @@ export class OsuRenderer {
    *  "own array of children, rebuilt on (re)configure" shape as configureSlider's tick dots. */
   private configureFollowConnection(v: FollowConnectionVisual, conn: FollowPointConnection): void {
     for (const point of conn.points) {
-      // Was a Sprite loading 'followpoint' (a diamond); now drawn directly at its final resting
-      // size, matching followPointTexture()'s own proportions (a diamond reaching 12px from centre
-      // inside a 32px box, i.e. 12/32 of FOLLOW_POINT_DIAMETER) — per-frame scale (see
-      // updateFollowConnection) multiplies this directly rather than a separate "base scale".
-      const half = FOLLOW_POINT_DIAMETER * (12 / 32)
-      const dot = new Graphics()
-      dot.moveTo(0, -half).lineTo(half, 0).lineTo(0, half).lineTo(-half, 0).closePath().fill({ color: 0xffffff, alpha: 0.75 })
+      // Sprite loading the skin's 'followpoint' element (a diamond), sized/scaled per frame in
+      // updateFollowConnection via applySprite's base scale. The Graphics fallback is a diamond
+      // matching followPointTexture()'s own proportions (reaching 12px from centre inside a 32px
+      // box, i.e. 12/32 of FOLLOW_POINT_DIAMETER), shown only if the sprite is unavailable.
+      const dot = new Sprite()
+      dot.anchor.set(0.5)
       dot.visible = false
       dot.rotation = point.rotation
+      const half = FOLLOW_POINT_DIAMETER * (12 / 32)
+      const fb = new Graphics()
+      fb.moveTo(0, -half).lineTo(half, 0).lineTo(0, half).lineTo(-half, 0).closePath().fill({ color: 0xffffff, alpha: 0.75 })
+      fb.visible = false
+      fb.rotation = point.rotation
       v.dots.push(dot)
-      v.container.addChild(dot)
+      v.fallbacks.push(fb)
+      v.container.addChild(fb, dot)
     }
   }
 
@@ -1476,21 +1559,33 @@ export class OsuRenderer {
     }
     const expandScale = transformAt(v.expandFrom, v.expandTo, v.expandStart, CURSOR_EXPAND_MS, timeMs, outQuad)
 
+    const cursorBase = this.applySprite(v.cursor, 'cursor', CURSOR_DIAMETER)
     v.cursor.rotation = spin
-    v.cursor.scale.set(expandScale)
+    v.cursor.scale.set(cursorBase * expandScale)
+    v.cursor.visible = cursorBase > 0
+    v.cursorFallback.visible = cursorBase === 0
+    v.cursorFallback.rotation = spin
+    v.cursorFallback.scale.set(expandScale)
 
-    // 'cursormiddle' is never scaled by the press-expand (LegacyCursor.cs only scales
-    // ExpandTarget, i.e. the 'cursor' element).
+    // 'cursormiddle' is never scaled by the press-expand (LegacyCursor.cs only scales ExpandTarget,
+    // i.e. the 'cursor' element) and is sized as a fraction of the cursor's own diameter.
+    const middleBase = this.applySprite(v.middle, 'cursormiddle', CURSOR_DIAMETER * 0.5)
+    v.middle.visible = middleBase > 0
+    v.middleFallback.visible = middleBase === 0
+
     v.cursor.position.set(pos.x, pos.y)
+    v.cursorFallback.position.set(pos.x, pos.y)
     v.middle.position.set(pos.x, pos.y)
+    v.middleFallback.position.set(pos.x, pos.y)
   }
 
   private spawnCursorTrailPart(v: CursorVisual, x: number, y: number, timeMs: number): void {
     const i = v.trailNext
-    const trail = v.trail[i]
-    trail.position.set(x, y)
-    trail.alpha = 1
-    trail.visible = true
+    const sprite = v.trail[i]
+    const base = this.applySprite(sprite, 'cursortrail', CURSOR_DIAMETER * CURSOR_TRAIL_SCALE)
+    sprite.position.set(x, y)
+    sprite.alpha = 1
+    sprite.visible = base > 0
     v.trailBornAt[i] = timeMs
     v.trailNext = (i + 1) % CURSOR_TRAIL_CAPACITY
   }
@@ -1655,11 +1750,13 @@ export class OsuRenderer {
       : FLASH_PEAK_ALPHA * (1 - clamp01((elapsed - FLASH_IN_MS) / FLASH_OUT_MS)))
 
     // The ring/disc/number are hidden right after the flash peaks so the burst is what remains,
-    // rather than a scaled-up copy of the circle drifting away.
+    // rather than a scaled-up copy of the circle drifting away. Each element only un-hides if it is
+    // actually the one being drawn (sprite when its texture is present, fallback otherwise).
     const revealed = v.burstSpawned ? elapsed <= FLASH_IN_MS : true
     v.label.visible = revealed
-    v.disc.visible = revealed
-    v.overlay.visible = revealed
+    v.disc.visible = revealed && this.textures.has('hitcircle')
+    v.overlay.visible = revealed && this.textures.has('hitcircleoverlay')
+    v.fallback.visible = revealed && !(this.textures.has('hitcircle') && this.textures.has('hitcircleoverlay'))
   }
 
   private updateSliderVisual(v: SliderVisual, obj: SliderGameplayObject, timeMs: number, isTracking: boolean): void {
@@ -1710,7 +1807,7 @@ export class OsuRenderer {
       if (part.kind === 'tick') {
         const dot = v.tickDots[tickI++]
         if (dot) {
-          dot.visible = !part.judged
+          dot.visible = !part.judged && this.textures.has('sliderscorepoint')
           // Approximates DrawableSliderTick.cs's own short pre-tick fade-out window under Hidden
           // by riding the body's fade-out curve instead of a separate per-tick timer — a
           // documented simplification, not a claim of exact parity with that class.
@@ -1727,19 +1824,23 @@ export class OsuRenderer {
           const pulse = loopT < REPEAT_PULSE_OUT_MS
             ? 1 + (REPEAT_PULSE_SCALE - 1) * outQuad(loopT / REPEAT_PULSE_OUT_MS)
             : REPEAT_PULSE_SCALE - (REPEAT_PULSE_SCALE - 1) * outQuad(clamp01((loopT - REPEAT_PULSE_OUT_MS) / REPEAT_PULSE_IN_MS))
-          arrow.scale.set(pulse)
+          arrow.scale.set(v.repeatBaseScale * pulse)
         }
       }
     }
 
-    v.ball.visible = active
+    const hasBall = this.textures.has('sliderb')
+    v.ball.visible = active && hasBall
+    v.ballFallback.visible = active && !hasBall
 
     if (active || past) {
       // Clamped so the follow circle's end transform plays out at the slider's end point rather
       // than wherever positionAt() extrapolates to past endTime.
       const pos = obj.positionAt(Math.min(timeMs, obj.endTime))
       v.ball.position.set(pos.x, pos.y)
+      v.ballFallback.position.set(pos.x, pos.y)
       v.followCircle.position.set(pos.x, pos.y)
+      v.followFallback.position.set(pos.x, pos.y)
       // The ball's core brightens while tracking (DefaultSliderBall's box fades 0.05 -> 0.3).
       if (active) v.ball.alpha = isTracking ? 1 : 0.82
     }
@@ -1774,15 +1875,19 @@ export class OsuRenderer {
     v.followAlpha = transformAt(v.followAlphaFrom, v.followAlphaTo, v.followAlphaStart, v.followAlphaMs, timeMs)
 
     const showFollow = v.followAlpha > 0.01
-    v.followCircle.visible = showFollow
-    v.followCircle.scale.set(v.followScale)
+    const hasFollow = this.textures.has('sliderfollowcircle')
+    v.followCircle.visible = showFollow && hasFollow
+    v.followFallback.visible = showFollow && !hasFollow
+    v.followCircle.scale.set(v.followBaseScale * v.followScale)
     v.followCircle.alpha = v.followAlpha
+    v.followFallback.scale.set(v.followScale)
+    v.followFallback.alpha = v.followAlpha
 
     if (past) {
       if (v.hitAnimStart === null) v.hitAnimStart = timeMs
       const t = clamp01((timeMs - v.hitAnimStart) / HIT_FADE_MS)
       // Ball swells as it is released (DefaultSliderBall ArmedState.Hit ScaleTo(1.4)).
-      v.ball.scale.set(1 + (SLIDER_BALL_HIT_SCALE - 1) * outQuint(t))
+      v.ball.scale.set(v.ballBaseScale * (1 + (SLIDER_BALL_HIT_SCALE - 1) * outQuint(t)))
       v.ball.alpha = 1 - t
       for (const dot of v.tickDots) dot.alpha = 1 - t
       for (const arrow of v.repeatArrows) arrow.alpha = 1 - t
@@ -1925,13 +2030,14 @@ export class OsuRenderer {
   }
 
   /** MainCirclePiece's explode layer, spawned into burstLayer so it can run its full 800ms instead
-   *  of being cut to the hit object's 400ms pooled lifetime. Always spawns now: GLOW_GRADIENT is a
-   *  module-scope Graphics fill, not a skin texture that can fail to resolve, so there is no longer
-   *  a "no lighting texture" case to fall back from (see BurstVisual's own doc comment). */
+   *  of being cut to the hit object's 400ms pooled lifetime. Uses the skin's `lighting` element
+   *  (the same white radial glow every halo here shares, so the burst batches with the rest), tinted
+   *  to the combo colour. Returns false — and spawns nothing — if that texture hasn't resolved, in
+   *  which case updateCircleVisual keeps the circle's own fade so the hit still has feedback. */
   private spawnBurst(position: { x: number; y: number }, radius: number, colour: number, timeMs: number): boolean {
+    if (!this.textures.has('lighting')) return false
     const v = this.burstPool.acquire()
-    v.lighting.clear().circle(0, 0, radius * HIT_LIGHTING_SCALE).fill(GLOW_GRADIENT)
-    v.lighting.tint = colour
+    this.applySprite(v.lighting, 'lighting', radius * 2 * HIT_LIGHTING_SCALE, colour)
     v.bornAt = timeMs
     v.container.position.set(position.x, position.y)
     v.container.alpha = BURST_PEAK_ALPHA
@@ -2076,6 +2182,13 @@ export class OsuRenderer {
     this.rampTextures.clear()
     for (const geo of this.tubeGeometryCache.values()) geo.destroy(true)
     this.tubeGeometryCache.clear()
+    // Skin element textures are shared, read-only skin art held in Pixi's own Assets cache (keyed by
+    // the data-URI other renderer instances/modes may also be using), NOT this instance's private
+    // GPU resource -- so the maps are cleared but the Textures are deliberately not destroyed. The
+    // pooled/active Sprites above were destroyed with `{ children: true }` (no `texture: true`), so
+    // they release their references without tearing down the shared base texture either.
+    this.textures.clear()
+    this.textureCache.clear()
     // This instance's own private gradient (only built when the flashlight mod is active — see
     // drawFlashlightMask's own doc comment for why it isn't one of the shared module-scope ones).
     this.flashlightGradient?.destroy()

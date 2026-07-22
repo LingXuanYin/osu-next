@@ -1,10 +1,16 @@
 // osu!taiko ModeRuleset implementation.
 //
-// Rendering: procedural PixiJS Graphics only (no ripped skin assets, per project rules) — don/kat
-// hit circles distinguished by fill colour, "big"/finisher notes drawn larger, drumrolls as a
-// scrolling bar you tap through, spinners as a shake-to-fill ring. All gameplay sprites are
-// acquired/released through ObjectPool (SPEC.md #3) and mutated in place per frame (position/
-// alpha/scale only) — no `new Graphics()` in the steady-state update() path.
+// Rendering: the numerous, per-object hit visuals (don/kat notes, drumroll bodies, the input drum)
+// are skin-texture `Sprite`s tinted at runtime, exactly like a real legacy skin — a white/achromatic
+// base texture multiplied by DON_COLOUR/KAT_COLOUR (see the texture-batching header note below for
+// why this replaced the previous flat-colour Graphics). "big"/finisher notes are the same sprite
+// scaled up; drumrolls are a tinted capsule you tap through. Elements whose look is a *live-computed
+// amount or a one-off* — the swell fill-progress ring, bar lines, hit explosions, kiai wash — stay
+// Graphics (no static texture can express a moving fill; the rest are singular/decoration, not the
+// per-object draw-call hot path). Countdown/readout numbers stay PIXI Text (crisp vector, not a
+// bitmap). All gameplay sprites are acquired/released through ObjectPool (SPEC.md #3) and mutated in
+// place per frame (texture/tint/position/alpha/scale only) — no `new Graphics()`/`new Sprite()` in
+// the steady-state update() path.
 //
 // Judgement/scoring/HP formulas are implemented in hitWindows.ts / scoring.ts / health.ts per
 // docs/ALGORITHMS.md Part 1.3 / 3.2 / 4.3; this file wires them to AudioClock time and input.
@@ -30,17 +36,24 @@
 //     at all in ppy/osu).
 //   - bar lines: convert.ts's generateBarLines() + this file's own spawn/scroll/cull layer, entirely
 //     separate from the judged-object pool (never touches judgement/scoring/health).
-//   - texture-audit pass (team lead 2026-07-22, "命中的数字不要有贴图" + global sweep): don/kat notes,
-//     drumrolls and the input drum used to load real skin textures ('taikohitcircle'/'taiko-drum-
-//     outer'/...) and swap them in OVER this file's own "always-drawn Graphics fallback" the moment
-//     one resolved -- which, since the default skin resolves every one of those names to a rasterised
-//     SVG (skin/default/resolveTexture.ts), it always did in practice. That silently contradicted
-//     this header's own "procedural PixiJS Graphics only" claim, and a rasterised texture gets
-//     visibly soft once the playfield's real letterbox scale stretches it further (engine/PixiApp.ts
-//     resize()). All skin-texture loading (loadTexture/Assets.load, every `sprite`/`outerSprite`/
-//     `innerSprite` field) is removed below; the Graphics body is now the only visual, same as it
-//     always claimed to be.
-import { Container, Graphics, Text } from 'pixi.js'
+//   - texture-batching pass (team lead 2026-07-22, "改回用贴图，参考官方、共享 base texture 自动批处理
+//     降 draw call"): the don/kat notes, drumroll bodies and the input drum are back to skin-texture
+//     Sprites. Real-machine profiling put 97% of frame cost in rendering (draw calls), and the
+//     interim "one flat-colour Graphics per hit object" scheme could not batch — every note was its
+//     own draw call, so a dense stream issued dozens per frame. Sprites that share a base texture
+//     batch into a single draw call automatically, which is exactly what osu!lazer's legacy taiko
+//     skinning does: LegacyHit tints a white `taikohitcircle` with the accent colour (don red / kat
+//     blue), and LegacyInputDrum builds each half from `taiko-drum-outer` (rim) + `taiko-drum-inner`
+//     (centre) sprites, the far half being the near half mirrored (ppy/osu Skinning/Legacy/*.cs,
+//     fetched 2026-07-22). This port reuses ONE shared base — the `taikohitcircle` disc — for all
+//     three: notes are the tinted whole disc, drumroll caps are the disc, and each drum quadrant is a
+//     left/right frame-half of it (the default skin's dedicated taiko-drum-inner/outer art carries
+//     interior padding that breaks size-to-radius; see the DrumVisual doc). Blur is a non-issue now:
+//     skin/default/svgShapes.ts rasterises every element at RASTER_SCALE=2.5x, so a note stays crisp
+//     even at the playfield's full letterbox stretch. The texture loads once per ruleset instance
+//     (ensureTextures, via a decoded <img> + Texture.from so it works without a global Assets.init)
+//     and every pooled Sprite reuses that one shared base — see the ObjectPool fields / configure*.
+import { Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
 import type { Beatmap, TimingPoint } from '../../beatmap/types'
 import { ObjectPool } from '../../engine/ObjectPool'
 import { attachTaikoStageTransform, PLAYFIELD_WIDTH } from '../../engine/PixiApp'
@@ -109,7 +122,6 @@ const SIMULTANEOUS_BIG_WINDOW_MS = 30
 
 const DRUM_FLASH_MS = 220
 const DRUM_IDLE_ALPHA = 0.72
-const DRUM_FLASH_SHRINK = 0.08
 
 const EXPLOSION_DURATION_MS = 600
 
@@ -128,27 +140,36 @@ function isDrumAction(action: string): action is DrumAction {
   return action === 'don1' || action === 'don2' || action === 'kat1' || action === 'kat2'
 }
 
-// Each pooled visual is a flat-colour Graphics "body" — the ONLY visual now (see this file's own
-// texture-audit header note: this used to also carry an initially-hidden Sprite that swapped in
-// once/if the skin resolved a real texture, which in practice was always, silently overriding this
-// comment's "flat-colour Graphics" claim). `container` is what gets positioned/added to the stage;
-// `token` is kept even though nothing async writes through it any more, matching every other pooled
-// visual's field shape in this file.
+// Each pooled note is a single skin-texture `Sprite` "body" tinted don/kat at configure time (see
+// the texture-batching header note): every note reuses the one shared `noteTexture` base, so the
+// whole active-note set batches into a single draw call. `container` is what gets positioned/added
+// to the stage (its own scale/alpha drives the hit-pop animation, independent of the body's own
+// width/height sizing); `token` is bumped on release so any late async writer can no-op.
 class NoteVisual {
   readonly container = new Container()
-  readonly body = new Graphics()
+  readonly body = new Sprite()
   token = 0
   constructor() {
+    this.body.anchor.set(0.5)
     this.container.addChild(this.body)
   }
 }
 
+// A drumroll body is a tinted capsule assembled from three sprites that all share batchable base
+// textures: a stretched `Texture.WHITE` middle plus two `noteTexture` (circle) end caps. Drawn as a
+// capsule rather than a bare rect so its rounded ends match the interim roundRect look; tinted as
+// one (idle/engaged colour, see tickDrumroll) via `.tint` on all three, never re-geometried.
 class DrumrollVisual {
   readonly container = new Container()
-  readonly body = new Graphics()
+  readonly body = new Sprite(Texture.WHITE)
+  readonly headCap = new Sprite()
+  readonly tailCap = new Sprite()
   token = 0
   constructor() {
-    this.container.addChild(this.body)
+    this.body.anchor.set(0, 0.5)
+    this.headCap.anchor.set(0.5)
+    this.tailCap.anchor.set(0.5)
+    this.container.addChild(this.body, this.headCap, this.tailCap)
   }
 }
 
@@ -193,19 +214,22 @@ class HitExplosionVisual {
   }
 }
 
-/** Always-visible left-edge drum icon (P0 audit finding: no drum was rendered at all) — two halves
- *  (left/right), each a rim (kat, outer) + centre (don, inner) Graphics half-disc, matching
- *  DefaultInputDrum.cs's "two TaikoHalfDrum, each an outer rim sprite + inner centre sprite" shape.
- *  Not pooled: one-shot per loadBeatmap, torn down with the rest of staticLayer, same as the old
- *  laneBg/receptor Graphics. Used to also carry outerSprite/innerSprite skin-texture Sprites layered
- *  *behind* these quadrants (so removing them changes nothing visible -- they were always fully
- *  hidden by the opaque Graphics drawn on top, see this file's texture-audit header note). */
+/** Always-visible left-edge input drum (P0 audit finding: no drum was rendered at all) — two halves
+ *  (left/right), each a rim (kat) + centre (don) Sprite, mirroring ppy/osu's LegacyInputDrum: each
+ *  `LegacyHalfDrum` is a rim + centre sprite and the right half is the left mirrored (`Scale =
+ *  (-1,1)`). Official uses taiko-drum-outer/inner; here every quadrant is instead a left/right *frame
+ *  half* of the shared `noteTexture` disc (splitHalves) — the default skin's dedicated drum textures
+ *  carry interior padding that breaks size-to-radius, whereas the note disc fills its box, so rim
+ *  halves size cleanly to a full DON/KAT-tinted blue disc (DRUM_RADIUS) with the red centre disc
+ *  (DRUM_INNER_RADIUS) on top, and all four batch with the notes. Not pooled: one-shot per
+ *  loadBeatmap, torn down with the rest of staticLayer. `outline` stays a thin Graphics ring for a
+ *  crisp rim edge over the textures. */
 class DrumVisual {
   readonly container = new Container()
-  readonly leftRim = new Graphics()
-  readonly rightRim = new Graphics()
-  readonly leftCentre = new Graphics()
-  readonly rightCentre = new Graphics()
+  readonly leftRim = new Sprite()
+  readonly rightRim = new Sprite()
+  readonly leftCentre = new Sprite()
+  readonly rightCentre = new Sprite()
   readonly outline = new Graphics()
   constructor() {
     this.container.addChild(this.leftRim, this.rightRim, this.leftCentre, this.rightCentre, this.outline)
@@ -239,22 +263,40 @@ interface ActiveExplosion {
   peakScale: number
 }
 
-// Flat, matte fill only — no rim-light stroke (team lead 2026-07-22: the previous white outline on
-// "big" notes read as a glossy/3D sphere in screenshots; ppy/osu's actual DrawableHit is a flat
-// solid-colour circle, distinguished as "big" purely by size, never by an added highlight ring).
-function drawNoteGraphics(gfx: Graphics, colour: number, big: boolean): void {
-  gfx.clear()
-  const radius = big ? BIG_NOTE_RADIUS : NOTE_RADIUS
-  gfx.circle(0, 0, radius).fill(colour)
+// A note's on-screen radius. "big"/finisher notes are the SAME texture at a larger radius — never a
+// different shape or an added ring (team lead 2026-07-22: a white outline read as a glossy 3D sphere;
+// ppy/osu's DrawableHit is a flat solid-colour circle, distinguished as "big" purely by size). The
+// don/kat colour is a `.tint` on the shared white texture (ppy/osu LegacyHit tints `taikohitcircle`
+// with the accent colour the same way), applied in configureNoteVisual, not baked into geometry.
+function noteRadius(big: boolean): number {
+  return big ? BIG_NOTE_RADIUS : NOTE_RADIUS
 }
 
-/** Draws the drumroll body once in flat white; the actual idle/engaged colour (see
- *  DRUMROLL_*_COLOUR / tickDrumroll's rolling-glow) is applied via `.tint`, never by re-clearing
- *  and redrawing this geometry — width/height don't change after a drumroll is configured, only
- *  its colour does, once per active frame. */
-function drawDrumrollGraphics(gfx: Graphics, widthPx: number, height: number): void {
-  gfx.clear()
-  gfx.roundRect(0, -height / 2, Math.max(4, widthPx), height, height / 2).fill({ color: 0xffffff, alpha: 0.85 })
+/** Sizes a sprite to `w`x`h`, but only once its texture has real dimensions — an unresolved
+ *  (Texture.EMPTY) sprite renders nothing anyway, and every configure* is re-run when textures
+ *  finish loading (applyLoadedTextures), so the size lands correctly then. */
+function sizeSprite(sprite: Sprite, w: number, h: number): void {
+  if (sprite.texture.width > 0 && sprite.texture.height > 0) {
+    sprite.width = w
+    sprite.height = h
+  }
+}
+
+/** Lays out a drumroll's three capsule sprites for a body of `widthPx` x `height`, centred on the
+ *  local y axis with the head (left) rounded end at local x=0 (matching the interim roundRect's
+ *  [0, widthPx] span). Geometry only — the idle/engaged colour is a separate `.tint`, see
+ *  configureDrumrollVisual / tickDrumroll's rolling-glow, never a redraw. */
+function layoutDrumrollSprites(v: DrumrollVisual, widthPx: number, height: number, capTexture: Texture): void {
+  const r = height / 2
+  v.headCap.texture = capTexture
+  v.tailCap.texture = capTexture
+  sizeSprite(v.headCap, height, height)
+  sizeSprite(v.tailCap, height, height)
+  v.body.height = height
+  v.body.width = Math.max(0, widthPx - height) // stretched middle rect, spans [r, widthPx - r]
+  v.body.position.set(r, 0)
+  v.headCap.position.set(r, 0)
+  v.tailCap.position.set(Math.max(r, widthPx - r), 0)
 }
 
 function drawSpinnerGraphics(gfx: Graphics, progress: number): void {
@@ -267,14 +309,17 @@ function drawSpinnerGraphics(gfx: Graphics, progress: number): void {
   }
 }
 
-/** Half-disc "pie" shape centred on the Graphics' own local (0,0) — used for both the drum's
- *  4 quadrants (see createDrumVisual) and nothing else. `side` picks which half of the circle
- *  (mirrors DefaultInputDrum.cs's left/right TaikoHalfDrum split). */
-function drawHalfDisc(gfx: Graphics, side: 'left' | 'right', radius: number, colour: number): void {
-  gfx.clear()
-  const start = side === 'left' ? Math.PI / 2 : -Math.PI / 2
-  const end = side === 'left' ? (3 * Math.PI) / 2 : Math.PI / 2
-  gfx.moveTo(0, 0).arc(0, 0, radius, start, end).lineTo(0, 0).fill({ color: colour, alpha: 1 })
+/** Splits a full-circle texture into its left/right frame halves (both sharing the same base
+ *  `source`, so sprites drawn from them still batch with each other and with any other sprite on that
+ *  base). Used to build the input drum's four quadrants from the shared `noteTexture` disc — the same
+ *  left/right half split ppy/osu's LegacyHalfDrum gets by mirroring, done here as a frame crop since
+ *  our source is a whole circle rather than a pre-cut half. */
+function splitHalves(tex: Texture): [Texture, Texture] {
+  const w = tex.source.width
+  const h = tex.source.height
+  const left = new Texture({ source: tex.source, frame: new Rectangle(0, 0, w / 2, h) })
+  const right = new Texture({ source: tex.source, frame: new Rectangle(w / 2, 0, w / 2, h) })
+  return [left, right]
 }
 
 /** Bar line geometry, centred on local (0,0) — thin white tick every measure, brighter/thicker
@@ -329,6 +374,8 @@ function resetDrumrollVisual(v: DrumrollVisual): void {
   v.container.scale.set(1)
   v.body.visible = true
   v.body.tint = 0xffffff
+  v.headCap.tint = 0xffffff
+  v.tailCap.tint = 0xffffff
   v.container.parent?.removeChild(v.container)
 }
 
@@ -357,13 +404,13 @@ function destroyVisualPool<T extends { container: Container }>(pool: ObjectPool<
 }
 
 export interface TaikoRulesetOptions {
-  /** Accepted for API symmetry with modes/registry.ts (which passes the same `skin` to every
-   *  ModeRuleset uniformly) but otherwise unused: don/kat colours are ALWAYS the fixed DON_COLOUR/
-   *  KAT_COLOUR constants regardless of skin (ppy/osu#29530: there is no supported skin.ini way to
-   *  customize these two colours in either stable or lazer — they are not read from the skin's
-   *  Combo colour slots, unlike this port's previous behaviour), and every note/drumroll/drum visual
-   *  is plain Graphics now — see this file's texture-audit header note for why the skin-texture-swap
-   *  machinery that used to read this option was removed. */
+  /** The active skin, used purely for its element *textures* (getTextureUrl → 'taikohitcircle' /
+   *  'taiko-drum-inner' / 'taiko-drum-outer'), loaded once per instance in ensureTextures(). don/kat
+   *  colours are still ALWAYS the fixed DON_COLOUR/KAT_COLOUR constants applied as a `.tint` on those
+   *  (achromatic) textures, never read from the skin (ppy/osu#29530: there is no supported skin.ini
+   *  way to customize these two colours in either stable or lazer — they are not the beatmap's Combo
+   *  colours). Omitting `skin` just leaves the sprites on Texture.EMPTY (nothing drawn) — every call
+   *  site in modes/registry.ts passes one. */
   skin?: SkinSource
   samplePlayer?: SamplePlayer
   /** Selected mod acronyms (osu.OsuRuleset.ts's OsuRulesetOptions.mods vocabulary — 'HD', ...).
@@ -377,9 +424,25 @@ export class TaikoRuleset implements ModeRuleset {
   readonly id = 'taiko' as const
 
   private readonly samplePlayer?: SamplePlayer
+  private readonly skin?: SkinSource
   private readonly mods: readonly string[]
   /** TaikoModHidden.cs — cached once from `mods` since it never changes mid-play. */
   private readonly hidden: boolean
+
+  // One shared base texture for every hit visual (see the texture-batching header note): notes are a
+  // tinted whole `noteTexture`, drumroll caps are `noteTexture`, and the input drum's four quadrants
+  // are left/right frame-splits of it — so notes, drumroll caps and the drum all batch off the one
+  // base. (The default skin's dedicated taiko-drum-inner/outer textures carry interior padding that
+  // makes frame-split sizing unreliable, whereas `taikohitcircle` is drawn edge-to-edge, so the drum
+  // reuses that disc tinted DON/KAT — the same don/kat art, matching the interim solid-disc drum.)
+  // Default Texture.EMPTY renders nothing until ensureTextures() resolves it; applyLoadedTextures()
+  // then re-applies to whatever was already spawned during the (sub-frame) load. Loaded once per
+  // instance and reused across loadBeatmap calls, so the base GPU source is never re-uploaded.
+  private noteTexture: Texture = Texture.EMPTY
+  private texturesLoaded = false
+  /** Set in dispose() so an in-flight ensureTextures() that resolves afterwards frees its texture
+   *  instead of stashing an orphaned GPU source (VRAM was a flagged concern). */
+  private disposed = false
 
   private root: Container | null = null
   private objectLayer: Container | null = null
@@ -456,13 +519,51 @@ export class TaikoRuleset implements ModeRuleset {
   private kiaiActive = false
 
   constructor(options: TaikoRulesetOptions = {}) {
-    // options.skin is accepted-but-unused: modes/registry.ts passes the same `skin` to every
-    // ModeRuleset uniformly, but taiko no longer loads any skin texture (see this file's texture-
-    // audit header note) and don/kat colours are fixed constants regardless of skin (see
-    // TaikoRulesetOptions.skin's own doc comment), so there is nothing left here to read it for.
     this.samplePlayer = options.samplePlayer
+    this.skin = options.skin
     this.mods = options.mods ?? []
     this.hidden = this.mods.includes('HD')
+    // Kick off the (async, sub-frame) texture decode now so the shared bases are almost always ready
+    // by the time the first note spawns; applyLoadedTextures() covers the race if not. Fire-and-
+    // forget — nothing downstream awaits it (sprites just stay on Texture.EMPTY until it lands).
+    void this.ensureTextures()
+  }
+
+  /** Loads the three shared taiko textures once per instance (see the texture-batching header note).
+   *  Uses a decoded <img> + Texture.from rather than Assets.load so it works without a global
+   *  Assets.init (engine/PixiApp.ts never calls one); the default skin returns rasterised-SVG data
+   *  URIs, which decode synchronously-fast. Re-entrant/idempotent via `texturesLoaded`. */
+  private async ensureTextures(): Promise<void> {
+    if (this.texturesLoaded || !this.skin) return
+    const url = this.skin.getTextureUrl('taikohitcircle')
+    if (url) {
+      try {
+        const image = new Image()
+        image.src = url
+        await image.decode()
+        const texture = Texture.from(image)
+        if (this.disposed) {
+          texture.destroy(true)
+          return
+        }
+        this.noteTexture = texture
+      } catch {
+        // leave noteTexture as Texture.EMPTY — sprites just draw nothing
+      }
+    }
+    this.texturesLoaded = true
+    this.applyLoadedTextures()
+  }
+
+  /** Re-applies the now-loaded shared textures to anything created before ensureTextures() resolved:
+   *  every live note/drumroll sprite (re-run its configure) and the input drum's four quadrants.
+   *  Runs at most once per instance, off the sub-frame load. */
+  private applyLoadedTextures(): void {
+    for (const item of this.active) {
+      if (item.obj.kind === 'hit') this.configureNoteVisual(item.visual as NoteVisual, item.obj)
+      else if (item.obj.kind === 'drumroll') this.configureDrumrollVisual(item.visual as DrumrollVisual, item.obj)
+    }
+    if (this.drum) this.applyDrumTextures(this.drum)
   }
 
   loadBeatmap(beatmap: Beatmap, stage: Container): void {
@@ -530,22 +631,49 @@ export class TaikoRuleset implements ModeRuleset {
     for (const bl of this.activeBarLines) drawBarLineGraphics(bl.visual.line, bl.major, this.bandHeight)
   }
 
-  /** Builds the always-visible left-edge drum icon: 4 flashable procedural half-discs (rim=kat
-   *  outer, centre=don inner, per side). Used to also load real skin textures layered behind these
-   *  quadrants — removed (see this file's texture-audit header note); the quadrants were always
-   *  fully opaque, so nothing behind them was ever visible either way. */
+  /** Builds the always-visible left-edge input drum: 4 flashable half-quadrant Sprites (rim=kat
+   *  outer, centre=don inner, per side), each a frame-half of the shared drum texture tinted its
+   *  colour — see the DrumVisual doc and ppy/osu LegacyInputDrum. Textures may not be resolved yet at
+   *  build time; applyDrumTextures is called both here and from applyLoadedTextures so it lands
+   *  whichever finishes first. Anchors put each half's flat (cut) edge on the drum centre so the two
+   *  halves meet cleanly and the flash shrink/idle-alpha animate about that centre. */
   private createDrumVisual(): DrumVisual {
     const v = new DrumVisual()
     v.outline.circle(0, 0, DRUM_RADIUS + 3).stroke({ width: 3, color: 0xffffff, alpha: 0.5 })
-    drawHalfDisc(v.leftRim, 'left', DRUM_RADIUS, KAT_COLOUR)
-    drawHalfDisc(v.rightRim, 'right', DRUM_RADIUS, KAT_COLOUR)
-    drawHalfDisc(v.leftCentre, 'left', DRUM_INNER_RADIUS, DON_COLOUR)
-    drawHalfDisc(v.rightCentre, 'right', DRUM_INNER_RADIUS, DON_COLOUR)
+    v.leftRim.anchor.set(1, 0.5)
+    v.leftCentre.anchor.set(1, 0.5)
+    v.rightRim.anchor.set(0, 0.5)
+    v.rightCentre.anchor.set(0, 0.5)
+    v.leftRim.tint = KAT_COLOUR
+    v.rightRim.tint = KAT_COLOUR
+    v.leftCentre.tint = DON_COLOUR
+    v.rightCentre.tint = DON_COLOUR
     v.leftRim.alpha = DRUM_IDLE_ALPHA
     v.rightRim.alpha = DRUM_IDLE_ALPHA
     v.leftCentre.alpha = DRUM_IDLE_ALPHA
     v.rightCentre.alpha = DRUM_IDLE_ALPHA
+    this.applyDrumTextures(v)
     return v
+  }
+
+  /** Assigns the frame-split half textures + on-screen sizes to a drum's four quadrant sprites, once
+   *  the shared note texture has resolved (no-op until then — the sprites stay on Texture.EMPTY and
+   *  only the white outline shows for the sub-frame it takes). Both rim and centre are halves of the
+   *  same `noteTexture` disc (which fills its box edge-to-edge, so a half sized to width=`radius`
+   *  reconstructs a full disc of exactly `radius`): rim halves → DRUM_RADIUS (the blue kat disc),
+   *  centre halves → DRUM_INNER_RADIUS (the red don disc drawn on top), matching the interim
+   *  solid-disc drum. */
+  private applyDrumTextures(v: DrumVisual): void {
+    if (this.noteTexture.width <= 0) return
+    const [left, right] = splitHalves(this.noteTexture)
+    v.leftRim.texture = left
+    v.leftCentre.texture = left
+    v.rightRim.texture = right
+    v.rightCentre.texture = right
+    sizeSprite(v.leftRim, DRUM_RADIUS, DRUM_RADIUS * 2)
+    sizeSprite(v.rightRim, DRUM_RADIUS, DRUM_RADIUS * 2)
+    sizeSprite(v.leftCentre, DRUM_INNER_RADIUS, DRUM_INNER_RADIUS * 2)
+    sizeSprite(v.rightCentre, DRUM_INNER_RADIUS, DRUM_INNER_RADIUS * 2)
   }
 
   update(timeMs: number): void {
@@ -610,18 +738,22 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   private configureNoteVisual(v: NoteVisual, obj: TaikoHit): void {
-    const colour = this.noteColour(obj.hitType)
-    drawNoteGraphics(v.body, colour, obj.big)
+    const radius = noteRadius(obj.big)
+    v.body.texture = this.noteTexture
+    sizeSprite(v.body, radius * 2, radius * 2)
+    v.body.tint = this.noteColour(obj.hitType)
     v.body.visible = true
   }
 
   private configureDrumrollVisual(v: DrumrollVisual, obj: TaikoDrumroll): void {
     const widthPx = Math.max(4, (obj.endTime - obj.time) * obj.pxPerMs * this.visualScale)
-    const height = (obj.big ? BIG_NOTE_RADIUS : NOTE_RADIUS) * 2
+    const height = noteRadius(obj.big) * 2
     const idleColour = obj.big ? DRUMROLL_IDLE_BIG_COLOUR : DRUMROLL_IDLE_COLOUR
-    drawDrumrollGraphics(v.body, widthPx, height)
+    layoutDrumrollSprites(v, widthPx, height, this.noteTexture)
     v.body.visible = true
     v.body.tint = idleColour
+    v.headCap.tint = idleColour
+    v.tailCap.tint = idleColour
   }
 
   private configureSpinnerVisual(v: SpinnerVisual, obj: TaikoSpinner): void {
@@ -695,7 +827,10 @@ export class TaikoRuleset implements ModeRuleset {
     const engaged = obj.big ? DRUMROLL_ENGAGED_BIG_COLOUR : DRUMROLL_ENGAGED_COLOUR
     const colour = lerpColour(idle, engaged, ratio)
     const v = item.visual as DrumrollVisual
+    // Tint the whole capsule as one — body + both rounded caps share the roll's current glow colour.
     v.body.tint = colour
+    v.headCap.tint = colour
+    v.tailCap.tint = colour
     return true
   }
 
@@ -945,8 +1080,8 @@ export class TaikoRuleset implements ModeRuleset {
     this.explosions.length = write
   }
 
-  // --- Input drum flash (P0 fix): judgement-independent per-quadrant press feedback. Values are
-  // mutated (alpha/scale only) every frame, never redrawn — see applyQuadrant's own doc. ------------
+  // --- Input drum flash (P0 fix): judgement-independent per-quadrant press feedback. Each quadrant
+  // sprite's alpha is mutated every frame, never redrawn — see applyQuadrant's own doc. -------------
 
   private flashDrum(action: DrumAction, timeMs: number): void {
     this.drumPressAtMs[action] = timeMs
@@ -961,14 +1096,14 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   /** Pure function of `timeMs` and the press's own captured timestamp (same "capture the instant,
-   *  animate as elapsed-since" shape as animateJudged above) — mutates alpha/scale only, never
-   *  redraws the quadrant's geometry, matching modes/mania/ManiaRuleset.ts's pressIntensity()
-   *  convention for continuous per-frame press feedback. */
-  private applyQuadrant(gfx: Graphics, action: DrumAction, timeMs: number): void {
+   *  animate as elapsed-since" shape as animateJudged above) — mutates ALPHA only (bright on press,
+   *  fading back to DRUM_IDLE_ALPHA), matching ppy/osu DefaultInputDrum's alpha-only FadeTo/FadeOut
+   *  flash. Scale is deliberately left untouched: each quadrant sprite's scale already encodes its
+   *  frame-half sizing (sizeSprite in applyDrumTextures), so writing scale here would resize it. */
+  private applyQuadrant(sprite: Sprite, action: DrumAction, timeMs: number): void {
     const pressedAt = this.drumPressAtMs[action]
     const t = pressedAt === null ? 1 : Math.min(1, Math.max(0, (timeMs - pressedAt) / DRUM_FLASH_MS))
-    gfx.alpha = DRUM_IDLE_ALPHA + (1 - DRUM_IDLE_ALPHA) * (1 - t)
-    gfx.scale.set(1 - DRUM_FLASH_SHRINK * (1 - t))
+    sprite.alpha = DRUM_IDLE_ALPHA + (1 - DRUM_IDLE_ALPHA) * (1 - t)
   }
 
   // --- Kiai wash (P2 fix): laneBg gets a soft additive glow during kiai sections, and hit
@@ -1056,12 +1191,21 @@ export class TaikoRuleset implements ModeRuleset {
 
   /** Full scene-exit teardown (SPEC.md #3): also drains + destroys pooled visuals so repeated enter/exit doesn't grow memory. */
   dispose(): void {
+    this.disposed = true
     this.resetGameplayState()
     destroyVisualPool(this.notePool)
     destroyVisualPool(this.drumrollPool)
     destroyVisualPool(this.spinnerPool)
     destroyVisualPool(this.barLinePool)
     destroyVisualPool(this.explosionPool)
+    // Free the shared base texture's GPU source (see the noteTexture field doc). Texture.EMPTY's
+    // destroy is a no-op singleton guard, so the branch is only real once a texture actually loaded.
+    // Safe here: resetGameplayState() above already destroyed the drum + released every sprite that
+    // referenced this source or its frame-split halves.
+    if (this.noteTexture !== Texture.EMPTY) {
+      this.noteTexture.destroy(true)
+      this.noteTexture = Texture.EMPTY
+    }
   }
 
   private noteColour(hitType: TaikoHitType): number {
