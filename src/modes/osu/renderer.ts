@@ -2312,12 +2312,13 @@ export class OsuRenderer {
   dispose(): void {
     this.disposed = true
 
-    // CRITICAL: Remove root from stage FIRST to disconnect from Pixi's render loop
-    // before destroying any children. Otherwise Pixi may try to render half-destroyed objects.
-    this.stage.removeChild(this.root)
-
     for (const v of this.activeCircles.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
-    for (const v of this.activeSliders.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
+    for (const v of this.activeSliders.values()) {
+      this.objectLayer.removeChild(v.container)
+      // Clear geometry reference before destroying to prevent Pixi from accessing destroyed geometry
+      v.body.geometry = new MeshGeometry({ positions: new Float32Array(4), uvs: new Float32Array(4), indices: new Uint32Array(3) })
+      v.container.destroy({ children: true })
+    }
     for (const v of this.activeSpinners.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
     for (const v of this.activeJudgements) { this.judgementLayer.removeChild(v.container); v.container.destroy({ children: true }) }
     for (const v of this.activeBursts) { this.burstLayer.removeChild(v.container); v.container.destroy({ children: true }) }
@@ -2354,6 +2355,7 @@ export class OsuRenderer {
     this.flashlightGradient?.destroy()
     this.flashlightGradient = null
 
+    this.stage.removeChild(this.root)
     this.root.destroy({ children: true })
   }
 }
@@ -2403,5 +2405,12 @@ function resolveColourIndices(beatmap: Beatmap, paletteSize: number): number[] {
 
 function destroyVisualPool<T extends { container: Container }>(pool: ObjectPool<T>): void {
   let remaining = pool.pooledCount
-  while (remaining-- > 0) pool.acquire().container.destroy({ children: true })
+  while (remaining-- > 0) {
+    const visual = pool.acquire()
+    // Special handling for SliderVisual: clear geometry reference before destroying
+    if ('body' in visual && visual.body instanceof Mesh) {
+      visual.body.geometry = new MeshGeometry({ positions: new Float32Array(4), uvs: new Float32Array(4), indices: new Uint32Array(3) })
+    }
+    visual.container.destroy({ children: true })
+  }
 }
