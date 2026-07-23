@@ -66,10 +66,20 @@ export interface HitDistribution {
 /** `HitEventTimingDistributionGraph.updateDisplay`'s binning: each event's `offsetMs / binSize`
  *  rounds to the nearest integer bin offset from centre; `index = CENTRE_BIN_INDEX + that`,
  *  dropped if it falls outside `[0, TOTAL_BINS)`. Exact `.5` midpoints alternate between rounding
- *  up and down — a local toggle, flipped every time a midpoint is hit, walked in judged order
- *  (the array's own push order) — rather than always resolving the same way, so that events
- *  sitting exactly on a bin boundary don't all pile onto the same side and visibly skew the
- *  histogram whenever `binSize` divides evenly into every offset. */
+ *  away-from-zero and towards-zero — a local toggle, flipped every time a midpoint is hit, walked
+ *  in judged order (the array's own push order) — rather than always resolving the same way, so
+ *  that events sitting exactly on a bin boundary don't all pile onto the same side and visibly skew
+ *  the histogram whenever `binSize` divides evenly into every offset.
+ *
+ *  Official (`(int)binOffset + Math.Sign(binOffset) * (roundUp ? 1 : 0)`) builds this adjustment on
+ *  top of C#'s `(int)` cast, which truncates *towards zero* — so `roundUp` always means "step one
+ *  further from zero" and the other branch always means "truncate towards zero", for either sign.
+ *  Building the same adjustment on top of JS's `Math.floor` (which rounds *towards negative
+ *  infinity*, not towards zero) instead of `Math.trunc` would flip that meaning for negative
+ *  offsets — `floor` is already the away-from-zero direction for negative numbers, so a naive
+ *  `floor`/`floor + 1` toggle ends up mirrored relative to official for early (negative) hits. Using
+ *  `Math.trunc` + `Math.sign` here keeps the away-from-zero/towards-zero meaning identical for both
+ *  signs, matching official exactly. */
 export function buildDistributionBins(events: readonly HitEvent[]): HitDistribution {
   const timed = timedNonMiss(events)
   const binSize = computeBinSize(timed.map((e) => e.offsetMs))
@@ -78,11 +88,11 @@ export function buildDistributionBins(events: readonly HitEvent[]): HitDistribut
   let roundUp = true
   for (const e of timed) {
     const raw = e.offsetMs / binSize
-    const floor = Math.floor(raw)
-    const frac = raw - floor
+    const trunc = Math.trunc(raw)
+    const fracAbs = Math.abs(raw - trunc)
     let rounded: number
-    if (Math.abs(frac - 0.5) < 1e-9) {
-      rounded = roundUp ? floor + 1 : floor
+    if (Math.abs(fracAbs - 0.5) < 1e-9) {
+      rounded = trunc + Math.sign(raw) * (roundUp ? 1 : 0)
       roundUp = !roundUp
     } else {
       // Never itself a .5 case past this point, so JS's own Math.round (nearest, no tie to break)
@@ -134,18 +144,26 @@ export function computeAverageHitError(events: readonly HitEvent[]): number | nu
  *  numerically equivalent for static data, and Welford's whole advantage (not revisiting the array
  *  on every new sample) doesn't apply to a one-shot batch calculation.
  *
+ *  `rate` mirrors official's per-event `e.TimeOffset / e.GameplayRate!.Value` division (see that
+ *  file's `CalculateUnstableRate`, line 45): `TimeOffset` scales with whatever clock rate the
+ *  object was actually hit under (DT/NC speed it up, HT/DC slow it down), so every offset has to be
+ *  un-scaled by that same rate *before* computing mean/variance, or a rate mod silently inflates or
+ *  deflates the displayed UR relative to what the player actually felt. Defaults to `1` (no-op) so
+ *  existing callers that don't yet thread through the active clock rate keep their prior behaviour
+ *  unchanged.
+ *
  *  Returns `null` (not the raw formula's `0`) when there's no participating sample — matching how
  *  the results screen actually presents this (official `UnstableRate.DisplayValue` shows
  *  "(not available)"; a bare `0` would misleadingly read as a suspiciously perfect play instead of
  *  "no data"). */
-export function computeUnstableRate(events: readonly HitEvent[]): number | null {
+export function computeUnstableRate(events: readonly HitEvent[], rate: number = 1): number | null {
   const timed = timedNonMiss(events)
   if (timed.length === 0) return null
   let sum = 0
-  for (const e of timed) sum += e.offsetMs
+  for (const e of timed) sum += e.offsetMs / rate
   const mean = sum / timed.length
   let sumSquares = 0
-  for (const e of timed) sumSquares += (e.offsetMs - mean) ** 2
+  for (const e of timed) sumSquares += (e.offsetMs / rate - mean) ** 2
   const variance = sumSquares / timed.length
   return 10 * Math.sqrt(variance)
 }

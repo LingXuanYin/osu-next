@@ -24,7 +24,13 @@ export function toScoreInput(mode: RulesetId, scoreState: ScoreState, mods: stri
     case 'taiko':
       return { ...base, countGreat: count(hc, 'great'), countOk: count(hc, 'ok'), countMeh: 0, countMiss: count(hc, 'miss') }
     case 'catch':
-      return { ...base, countGreat: count(hc, 'great'), countOk: 0, countMeh: 0, countMiss: count(hc, 'miss') }
+      // countOk == LargeTickHit (droplet catches) per CatchPerformanceCalculator/CatchJudgement —
+      // pulled from hitCounts.ok exactly like osu!/taiko above, not hardcoded to 0. NOTE: as of
+      // this writing CatchRuleset.judge() only ever populates hitCounts.great/miss (fruit) and
+      // never records a per-droplet hit/miss count into `ok`, so this still evaluates to 0 in
+      // practice until CatchRuleset gains its own droplet counter — this mapping is just no longer
+      // the thing actively throwing that count away once it exists.
+      return { ...base, countGreat: count(hc, 'great'), countOk: count(hc, 'ok'), countMeh: 0, countMiss: count(hc, 'miss') }
     case 'mania':
       return {
         ...base,

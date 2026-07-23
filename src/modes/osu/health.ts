@@ -47,7 +47,7 @@ function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x
 }
 
-interface DrainEvent { time: number; delta: number }
+export interface DrainEvent { time: number; delta: number }
 
 function nonBreakDurationMs(from: number, to: number, breaks: Beatmap['breaks']): number {
   let duration = Math.max(0, to - from)
@@ -68,17 +68,20 @@ function maxHealthKindFor(kind: AccuracyTokenKind): HealthEventKind {
   }
 }
 
-/** Events a flawless playthrough would generate: every object's max-result health gain, plus the
- *  "colour combo end" perfect-tier bonus (docs/ALGORITHMS.md Part 4.2) at every combo boundary. */
-function buildPerfectPlayEvents(model: GameplayModel, hp: number): DrainEvent[] {
+/** Events a flawless playthrough would generate: every object's max-result health gain.
+ *
+ *  Deliberately EXCLUDES the "colour combo end" bonus (+0.07/+0.05/+0.03, docs/ALGORITHMS.md Part
+ *  4.2): `OsuHealthProcessor.GetHealthIncreaseFor` (osu.Game.Rulesets.Osu/Scoring/
+ *  OsuHealthProcessor.cs) short-circuits to the plain `getHealthIncreaseFor(result)` -- no bonus --
+ *  whenever `IsSimulating` is true, and `DrainingHealthProcessor.ComputeDrainRate()` (the method
+ *  this function's caller reimplements) runs its whole fitting pass with `IsSimulating` set. Adding
+ *  the combo-end bonus here would fit a stricter (more punishing) drain rate than the official
+ *  processor ever does for the same beatmap.
+ *
+ *  Exported (only) so tests/osu-health-drain-fit.spec.ts can exercise this in isolation as a pure
+ *  function -- not part of the module's runtime-facing API surface. */
+export function buildPerfectPlayEvents(model: GameplayModel, hp: number): DrainEvent[] {
   const events: DrainEvent[] = model.accuracyTokens.map((t) => ({ time: t.time, delta: healthDelta(maxHealthKindFor(t.kind), hp) }))
-  let groupEndTime = -Infinity
-  for (let i = 0; i < model.objects.length; i++) {
-    const obj = model.objects[i]
-    if (obj.isFirstOfCombo && i > 0) events.push({ time: groupEndTime, delta: COMBO_END_BONUS.perfect })
-    groupEndTime = obj.endTime
-  }
-  if (model.objects.length > 0) events.push({ time: groupEndTime, delta: COMBO_END_BONUS.perfect })
   events.sort((a, b) => a.time - b.time)
   return events
 }
@@ -90,8 +93,11 @@ function buildPerfectPlayEvents(model: GameplayModel, hp: number): DrainEvent[] 
  * search over the rate value converging to the same fixed point, rather than transliterating
  * the reference's specific adjustment-doubling loop mechanics -- the fitted rate is what
  * matters, not the search's internal stepping shape.
+ *
+ * Exported (only) so tests/osu-health-drain-fit.spec.ts can exercise this in isolation as a pure
+ * function -- not part of the module's runtime-facing API surface.
  */
-function computeDrainRate(
+export function computeDrainRate(
   events: DrainEvent[],
   breaks: Beatmap['breaks'],
   drainStart: number,
@@ -104,17 +110,27 @@ function computeDrainRate(
     let health = 1
     let lowest = 1
     let last = drainStart
-    const step = (dt: number, delta: number): void => {
-      health = clamp01(health - rate * dt)
+    let breakIdx = 0
+    // DrainingHealthProcessor.ComputeDrainRate() (osu.Game/Rulesets/Scoring/
+    // DrainingHealthProcessor.cs): walking breaks forward in time order, ANY break whose EndTime
+    // falls at-or-before the current event's time zeroes out drain for the ENTIRE interval since
+    // the previous event -- not just the portion actually inside the break -- by snapping `last`
+    // (its `lastTime`) up to the current event's time. This is a deliberately cruder rule than
+    // "subtract the overlap": e.g. an object interval that merely CONTAINS a short break still
+    // loses its whole drain, not just the break's own duration.
+    const step = (currentTime: number, delta: number): void => {
+      while (breakIdx < breaks.length && breaks[breakIdx].end <= currentTime) {
+        last = currentTime
+        breakIdx++
+      }
+      health = clamp01(health - rate * Math.max(0, currentTime - last))
       if (health < lowest) lowest = health
       health = clamp01(health + delta)
       if (health < lowest) lowest = health
+      last = currentTime
     }
-    for (const ev of events) {
-      step(nonBreakDurationMs(last, ev.time, breaks), ev.delta)
-      last = ev.time
-    }
-    step(nonBreakDurationMs(last, drainEnd, breaks), 0)
+    for (const ev of events) step(ev.time, ev.delta)
+    step(drainEnd, 0)
     return lowest
   }
 

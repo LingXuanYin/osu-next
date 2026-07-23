@@ -71,8 +71,10 @@ export interface SkinCatchTheBeatConfig {
 }
 
 /** One [Mania] block (one per customized key-count). FORMATS.md §3.5 — full stage layout,
- *  per-column colours, and per-column/per-note-state image filenames. Arrays below are
- *  0-indexed by column even though the underlying keys (Colour1, KeyImage1, ...) are 1-indexed. */
+ *  per-column colours, and per-column/per-note-state image filenames. Arrays below are always
+ *  0-indexed by column (array[0] = column 1), but the underlying skin.ini keys they're read from
+ *  differ: Colour1/ColourLight1 (1-indexed) for colours, vs KeyImage0/NoteImage0 (0-indexed) for
+ *  images — see LegacySkin.cs GetManiaSkinConfig. */
 export interface SkinManiaConfig {
   keys: number
   columnStart?: number
@@ -289,9 +291,12 @@ function indexedColours(map: Map<string, string>, prefix: string, keys: number):
   return arr
 }
 
+/** Image-key lookups (NoteImage-N and KeyImage-N) are 0-indexed per column, unlike the 1-indexed
+ *  Colour-N / ColourLight-N keys — see LegacySkin.cs GetManiaSkinConfig (NoteImage/KeyImage use
+ *  `ColumnIndex` directly, while colours use `ColumnIndex + 1`). */
 function indexedStrings(map: Map<string, string>, prefix: string, keys: number, suffix = ''): Array<string | undefined> {
   const arr: Array<string | undefined> = []
-  for (let i = 1; i <= keys; i++) arr.push(map.get(`${prefix}${i}${suffix}`))
+  for (let i = 0; i < keys; i++) arr.push(map.get(`${prefix}${i}${suffix}`))
   return arr
 }
 

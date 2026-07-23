@@ -279,7 +279,8 @@ export class SamplePlayer {
   preloadDefaultSamples(): void {
     for (const set of SAMPLE_SETS) {
       for (const type of HIT_TYPES) {
-        const source = this.resolveSource([hitSoundSampleName(bankToken(set), type)], false)
+        const name = hitSoundSampleName(bankToken(set), type)
+        const source = this.resolveSource([name], [name], false)
         if (source) void this.getBuffer(source)
       }
     }
@@ -291,13 +292,18 @@ export class SamplePlayer {
     const token = bankToken(bank)
     // docs/AUDIO.md §1.7 LookupNames, in order. hitSoundSampleName() already drops the suffix for
     // index 0/1, so the first two entries collapse to one for the overwhelmingly common case.
-    const candidates = dedupe([
-      hitSoundSampleName(token, type, index),
-      hitSoundSampleName(token, type),
-      `hit${type}`,
-    ])
+    const suffixedName = hitSoundSampleName(token, type, index)
+    const unsuffixedName = hitSoundSampleName(token, type)
+    const universalName = `hit${type}`
+    const beatmapCandidates = dedupe([suffixedName, unsuffixedName, universalName])
+    // The custom-sample-bank suffix is only ever valid against the beatmap's own embedded skin
+    // (`LegacyBeatmapSkin.UseCustomSampleBanks = true`) — a regular imported/default skin
+    // (`LegacySkin.UseCustomSampleBanks = false`) must skip the suffixed candidate entirely and
+    // go straight to the unsuffixed name. See LegacySkin.cs `getLegacyLookupNames`'s
+    // `.Where(name => !name.EndsWith(hitSample.Suffix))` branch.
+    const skinCandidates = dedupe([unsuffixedName, universalName])
     // 谱面自带采样 gate: C = 0 完全不查谱面文件夹 (docs/AUDIO.md §1.7).
-    this.start(this.resolveSource(candidates, index >= 1), volume)
+    this.start(this.resolveSource(beatmapCandidates, skinCandidates, index >= 1), volume)
   }
 
   /** An object's explicit `HitSample.filename`: a direct reference to a file in the beatmap folder,
@@ -305,17 +311,22 @@ export class SamplePlayer {
    *  an arbitrary mapper-chosen filename). Silent no-op when the beatmap files aren't available. */
   private playFile(filename: string, volume: number): void {
     const bare = filename.replace(/\.[^./\\]+$/, '')
-    this.start(this.resolveSource(dedupe([filename, bare]), true), volume)
+    const candidates = dedupe([filename, bare])
+    this.start(this.resolveSource(candidates, candidates, true), volume)
   }
 
   /**
    * Walks the candidate names against the beatmap layer (when permitted) and then the skin layer,
    * mirroring official's "each skin source, all lookup names" ordering. Returns null when nothing
    * matches anywhere — the caller then does nothing at all, which is official behaviour.
+   *
+   * `beatmapCandidates` and `skinCandidates` are deliberately separate lists: the beatmap's own
+   * embedded skin is the only one allowed to use a custom-sample-bank-suffixed name, so callers
+   * with a suffix pass a shorter, unsuffixed list for the general skin layer (see `playType`).
    */
-  private resolveSource(candidates: readonly string[], allowBeatmapSamples: boolean): ResolvedSource | null {
+  private resolveSource(beatmapCandidates: readonly string[], skinCandidates: readonly string[], allowBeatmapSamples: boolean): ResolvedSource | null {
     if (allowBeatmapSamples && this.beatmapFiles && this.beatmapFileIndex) {
-      for (const name of candidates) {
+      for (const name of beatmapCandidates) {
         // A name that already carries an extension (HitSample.filename) is probed as-is first.
         const probes = /\.[a-z0-9]+$/i.test(name) ? [name] : AUDIO_EXTENSIONS.map((ext) => `${name}.${ext}`)
         for (const probe of probes) {
@@ -326,7 +337,7 @@ export class SamplePlayer {
         }
       }
     }
-    for (const name of candidates) {
+    for (const name of skinCandidates) {
       const url = this.skin.getSampleUrl(name)
       if (url) return { key: `skin:${name}`, url }
     }

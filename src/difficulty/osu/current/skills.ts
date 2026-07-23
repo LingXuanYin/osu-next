@@ -112,12 +112,33 @@ export function harmonicDifficultyValue(objectDifficulties: number[], harmonicSc
 /**
  * "Count of top-weighted strains/objects" (§5.1.4): a smooth logistic count of how many values
  * are close to the top strain, used later to scale the pp miss-penalty.
+ *
+ * Default constants (0.88, 10, 1.1) match the base `HarmonicSkill`/`StrainSkill`
+ * `CountTopWeightedObjectDifficulties`/`CountTopWeightedSliders`, used as-is by Aim/Speed.
+ * CONFIRMED BUG FIX: real `Reading.CountTopWeightedObjectDifficulties` *overrides* this with
+ * different constants (1.15, 5, 1.1) — callers for Reading must pass those explicitly instead of
+ * reusing Aim/Speed's base-class constants.
  */
-export function countTopWeighted(values: number[], consistentTop: number): number {
+export function countTopWeighted(values: number[], consistentTop: number, midpointOffset = 0.88, multiplier = 10, maxValue = 1.1): number {
   const top = Math.max(1e-10, consistentTop)
   let count = 0
-  for (const v of values) count += logistic(v / top, 0.88, 10, 1.1)
+  for (const v of values) count += logistic(v / top, midpointOffset, multiplier, maxValue)
   return count
+}
+
+/**
+ * "Relevant object count" (real `Speed.RelevantObjectCount`/`Aim.GetDifficultSliders`): a plain
+ * (non-`HarmonicSkill`) logistic sum of each raw per-object strain against the map's single
+ * hardest strain — `Σ 1/(1+e^-(v/max*12-6))`. Used by `calculateSpeedDeviation` to estimate how
+ * many of the map's notes are "speed-relevant" for the tap-deviation reallocation.
+ */
+export function relevantObjectCount(values: number[]): number {
+  if (values.length === 0) return 0
+  const maxValue = Math.max(...values)
+  if (maxValue === 0) return 0
+  let sum = 0
+  for (const v of values) sum += 1 / (1 + Math.exp(-((v / maxValue) * 12 - 6)))
+  return sum
 }
 
 export function consistentTopFromStrainSkill(difficultyValue: number, decayWeight = 0.9): number {

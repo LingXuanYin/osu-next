@@ -12,6 +12,8 @@
 import type { Beatmap, TimingPoint } from '../../beatmap/types'
 import { buildSliderPath, positionAtSlide } from '../../beatmap/sliderPath'
 import { csToScale, difficultyRange } from '../../beatmap/difficultyRanges'
+import { computeHyperDashTargets, type CatchObject as HyperDashCatchObject } from '../../modes/catch/convert'
+import { catcherPlateWidth } from '../../modes/catch/geometry'
 import type {
   CatchDifficultyAttributes,
   DifficultyAttributes,
@@ -58,8 +60,9 @@ function catchWidthPx(cs: number): number {
   return 106.75 * catcherScaleX * 0.8
 }
 
-/** §5.3.1: catcher width used by the Movement skill is further shrunk above CS 5.5. */
-function difficultyHalfCatcherWidth(cs: number): number {
+/** §5.3.1: catcher width used by the Movement skill is further shrunk above CS 5.5. Exported for
+ *  tests/catch-movement-difficulty.spec.ts's direct regression coverage of `buildMovementSteps`. */
+export function difficultyHalfCatcherWidth(cs: number): number {
   const width = catchWidthPx(cs) * (1 - Math.max(0, cs - 5.5) * 0.0625)
   return width / 2
 }
@@ -148,20 +151,50 @@ function extractCatchObjects(beatmap: Beatmap): CatchObject[] {
   return objects
 }
 
+/**
+ * `CatchBeatmapProcessor.initialiseHyperDash`'s HyperDash flag, per catch object (index-aligned
+ * with `objects`): whether that object is a hyperdash *source* to the very next one. Reuses
+ * `computeHyperDashTargets` (the verified port of that same algorithm already used by gameplay in
+ * modes/catch/convert.ts) against the *unshrunk* catcher half-width — matching official, where
+ * HyperDash is baked in once at beatmap-processing time using the full catch width, independently
+ * of the difficulty calculator's own further-shrunk-above-CS5.5 `halfCatcherWidth` (which only
+ * scales normalized positions for the Movement skill, see `difficultyHalfCatcherWidth`).
+ */
+export function computeHyperDashFlags(objects: CatchObject[], cs: number): boolean[] {
+  const asHyperDashObjects: HyperDashCatchObject[] = objects.map((o) => ({
+    kind: 'fruit',
+    time: o.time,
+    x: o.x,
+    affectsCombo: true,
+    comboColourIndex: 0,
+    hyperDashTarget: null,
+  }))
+  computeHyperDashTargets(asHyperDashObjects, catcherPlateWidth(cs) / 2)
+  return asHyperDashObjects.map((o) => o.hyperDashTarget !== null)
+}
+
 // ---------------------------------------------------------------------------------------------
-// Movement skill (docs/ALGORITHMS.md §5.3.1).
+// Movement skill (docs/ALGORITHMS.md §5.3.1, `CatchDifficultyHitObject.setMovementState` +
+// `MovementEvaluator.EvaluateDifficultyOf`).
 //
-// The exact catcher-width/hyperdash preprocessing geometry (`NORMALIZED_HALF_CATCHER_WIDTH`,
-// hyperdash-triggered damping of DistanceMoved vs. ExactDistanceMoved) is explicitly flagged
-// UNVERIFIED in ALGORITHMS.md's Open Questions. We approximate: DistanceMoved == ExactDistanceMoved
-// (no hyperdash damping) and the edge-dash bonus term is omitted entirely (always 0) since it's
-// purely a function of that unmodeled hyperdash-proximity geometry. All other evaluator terms
-// (core distance term, direction-change bonus, base streams bonus, linear spacing nerf, buzz
-// slider cancellation) are implemented exactly per the documented formulas.
+// `DistanceMoved` is the normalized distance the *player* (not the object) actually has to move:
+// each object's `PlayerPosition` is clamped to within `NORMALIZED_HALF_CATCHER_WIDTH -
+// absolute_player_positioning_error` of the object's own normalized X, starting from wherever the
+// player ended up catching the previous object — and forced exactly onto the object's X after a
+// hyperdash ("we ARE in the correct position. Always!"). `ExactDistanceMoved` (the *unclamped*
+// player-to-object distance) is tracked separately and used only for the buzz-slider cancellation
+// check below, matching official's separate use of the two quantities. The edge-dash bonus term is
+// still omitted entirely (always 0): it depends on `DistanceToHyperDash`, a continuous "how close
+// to needing a hyperdash" measure this port doesn't compute (only the boolean HyperDash flag
+// above). All other evaluator terms (core distance term, direction-change bonus, base streams
+// bonus, linear spacing nerf, buzz slider cancellation) are implemented per the documented
+// formulas.
 // ---------------------------------------------------------------------------------------------
 
 /** Best-effort normalization constant so raw pixel distances become CS-independent "catcher widths". */
-const NORMALIZED_HALF_CATCHER_WIDTH = 41
+export const NORMALIZED_HALF_CATCHER_WIDTH = 41
+/** `CatchDifficultyHitObject.absolute_player_positioning_error`. */
+export const ABSOLUTE_PLAYER_POSITIONING_ERROR = 16
 
 const MOVEMENT_SKILL_MULTIPLIER = 1
 const MOVEMENT_STRAIN_DECAY_BASE = 0.2
@@ -169,34 +202,59 @@ const MOVEMENT_SECTION_LENGTH_MS = 750
 const MOVEMENT_DECAY_WEIGHT = 0.94
 const STAR_RATING_MULTIPLIER = 4.59
 
-interface MovementStep {
+export interface MovementStep {
   /** Clock-rate-scaled time of the *current* (later) object in this movement pair. */
   time: number
   strainTime: number
   weightedStrainTime: number
-  /** Signed normalized horizontal distance travelled since the previous catchable object. */
+  /** DistanceMoved: signed normalized distance the *player* travels since the previous object,
+   *  after clamping to the reachable range around the previous player position (and snapping
+   *  fully onto the object after a hyperdash). */
   dist: number
+  /** ExactDistanceMoved: signed normalized distance from the previous *player* position straight
+   *  to this object's own normalized position, unclamped — used only for buzz-repeat detection. */
+  exactDist: number
 }
 
-function buildMovementSteps(objects: CatchObject[], clockRate: number, halfCatcherWidth: number): MovementStep[] {
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+export function buildMovementSteps(objects: CatchObject[], hyperDash: boolean[], clockRate: number, halfCatcherWidth: number): MovementStep[] {
   const normalize = (x: number) => x * (NORMALIZED_HALF_CATCHER_WIDTH / halfCatcherWidth)
   const steps: MovementStep[] = []
   if (objects.length < 2) return steps
 
   let prevScaledTime = objects[0].time / clockRate
-  let prevNormX = normalize(objects[0].x)
+  // setMovementState's Index==0 case: the very first movement step's "last player position" is
+  // simply the first object's own normalized position, unclamped (no earlier player position to
+  // carry forward from).
+  let playerPosition = normalize(objects[0].x)
+
+  const margin = NORMALIZED_HALF_CATCHER_WIDTH - ABSOLUTE_PLAYER_POSITIONING_ERROR
 
   for (let i = 1; i < objects.length; i++) {
     const scaledTime = objects[i].time / clockRate
-    const strainTime = Math.max(1, scaledTime - prevScaledTime)
+    // Every strain interval is hard capped at the equivalent of 375 BPM streaming speed.
+    const strainTime = Math.max(40, scaledTime - prevScaledTime)
     const weightedStrainTime = strainTime + 13 + 3 / clockRate
-    const normX = normalize(objects[i].x)
-    const dist = normX - prevNormX
 
-    steps.push({ time: scaledTime, strainTime, weightedStrainTime, dist })
+    const lastPlayerPosition = playerPosition
+    const normalizedPosition = normalize(objects[i].x)
+
+    let nextPlayerPosition = clamp(lastPlayerPosition, normalizedPosition - margin, normalizedPosition + margin)
+
+    const dist = nextPlayerPosition - lastPlayerPosition
+    const exactDist = normalizedPosition - lastPlayerPosition
+
+    // "After a hyperdash we ARE in the correct position. Always!" (setMovementState). `hyperDash[i
+    // - 1]` is whether the *previous* object (LastObject, in this pair) is a hyperdash source.
+    if (hyperDash[i - 1]) nextPlayerPosition = normalizedPosition
+
+    steps.push({ time: scaledTime, strainTime, weightedStrainTime, dist, exactDist })
 
     prevScaledTime = scaledTime
-    prevNormX = normX
+    playerPosition = nextPlayerPosition
   }
   return steps
 }
@@ -225,9 +283,13 @@ function isBuzzRepeat(steps: MovementStep[], i: number, catcherWidth: number): b
   const s0 = steps[i], s1 = steps[i - 1], s2 = steps[i - 2]
   const sameStrainTime = Math.abs(s0.strainTime - s1.strainTime) < 1e-6 && Math.abs(s1.strainTime - s2.strainTime) < 1e-6
   if (!sameStrainTime) return false
-  if (s0.dist === 0 || s1.dist === 0) return false
-  if (Math.sign(s0.dist) === Math.sign(s1.dist)) return false
-  return Math.abs(s0.dist) < catcherWidth && Math.abs(s1.dist) < catcherWidth
+  // Buzz-repeat cancellation reads ExactDistanceMoved (unclamped), not DistanceMoved — official
+  // explicitly tracks the "exact" distance for this exact check (MovementEvaluator's own comment:
+  // "we need to store the exact distances ... ignoring absolute_player_positioning_error and
+  // NORMALIZED_HALF_CATCHER_WIDTH offsets").
+  if (s0.exactDist === 0 || s1.exactDist === 0) return false
+  if (Math.sign(s0.exactDist) === Math.sign(s1.exactDist)) return false
+  return Math.abs(s0.exactDist) < catcherWidth && Math.abs(s1.exactDist) < catcherWidth
 }
 
 function evaluateMovementStrains(steps: MovementStep[], halfCatcherWidth: number): number[] {
@@ -323,7 +385,8 @@ class CatchDifficultyCalculatorImpl implements DifficultyCalculator {
     const halfCatcherWidth = difficultyHalfCatcherWidth(cs)
 
     const objects = extractCatchObjects(beatmap)
-    const steps = buildMovementSteps(objects, clockRate, halfCatcherWidth)
+    const hyperDash = computeHyperDashFlags(objects, cs)
+    const steps = buildMovementSteps(objects, hyperDash, clockRate, halfCatcherWidth)
     const values = evaluateMovementStrains(steps, halfCatcherWidth)
     const difficultyValue = movementDifficultyValue(steps, values)
     const starRating = Math.sqrt(Math.max(0, difficultyValue)) * STAR_RATING_MULTIPLIER

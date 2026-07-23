@@ -11,6 +11,10 @@ import { TaikoRuleset } from './taiko/TaikoRuleset'
 import { CatchRuleset } from './catch/CatchRuleset'
 import type { CatchActionName } from './catch/keymap'
 import { ManiaRuleset } from './mania/ManiaRuleset'
+// Pure catalogue import (not '../difficulty/modSelection.svelte') — see modCatalogue.ts's own header
+// doc for why: that file's singleton construction uses Svelte 5 runes and must never be reachable
+// from a module that could be imported by a plain-Node context.
+import { filterModsForMode } from '../difficulty/modCatalogue'
 
 export interface CreateRulesetOptions {
   /** Required by osu!standard's internal CursorInput and catch's CatcherInputController, which
@@ -41,15 +45,28 @@ export interface CreateRulesetOptions {
 }
 
 export function createRuleset(mode: RulesetId, options: CreateRulesetOptions): ModeRuleset {
+  // Defensive re-filter (modCatalogue.ts's `filterModsForMode` doc comment): App.svelte hands
+  // through its own snapshot of `modSelection.selected`/`.selectedForMode()` unfiltered by whichever
+  // mode `beatmap` actually turned out to be, so a mania-only acronym left selected from browsing a
+  // different mode earlier can't leak into e.g. `this.mods.includes('1K')` inside an osu! ruleset —
+  // every ruleset below keys its own `mods.includes(...)` checks purely on acronym string, with no
+  // other guard against a foreign one showing up. No-op when `options.mods` was already correctly
+  // scoped (the common case — every existing call site already filters via a mode-aware path).
+  // `options.mods === undefined` is left as `undefined` (not filtered to `[]`) rather than defaulted
+  // here — OsuRuleset/CatchRuleset's own `explicitMods ?? modSelection.selected` fallback (see either
+  // file's own `mods` field doc) only engages on a real `null`/`undefined`, and turning that into an
+  // always-defined-but-empty array would silently replace "read the live store" with "nomod" for
+  // every caller that intentionally omits this option.
+  const mods = options.mods !== undefined ? filterModsForMode(mode, options.mods) : undefined
   switch (mode) {
     case 'osu':
-      return new OsuRuleset({ clock: options.clock, skin: options.skin, samplePlayer: options.samplePlayer, mods: options.mods })
+      return new OsuRuleset({ clock: options.clock, skin: options.skin, samplePlayer: options.samplePlayer, mods })
     case 'taiko':
-      return new TaikoRuleset({ skin: options.skin, samplePlayer: options.samplePlayer, mods: options.mods })
+      return new TaikoRuleset({ skin: options.skin, samplePlayer: options.samplePlayer, mods })
     case 'catch':
       return new CatchRuleset({
         clock: options.clock, skin: options.skin, samplePlayer: options.samplePlayer, keymap: options.catchKeymap,
-        mods: options.mods,
+        mods,
       })
     case 'mania':
       return new ManiaRuleset({
@@ -57,7 +74,7 @@ export function createRuleset(mode: RulesetId, options: CreateRulesetOptions): M
         samplePlayer: options.samplePlayer,
         scrollSpeed: options.maniaScrollSpeed,
         scrollDirection: options.maniaScrollDirection,
-        mods: options.mods,
+        mods,
       })
   }
 }

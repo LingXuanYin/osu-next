@@ -1,24 +1,15 @@
 // FlashlightEvaluator (docs/ALGORITHMS.md §5.1.5 "Flashlight & Reading skill detail").
-// Implements the documented dominant terms; `stackNerf` has no concrete formula given in the
-// doc and is left as a no-op (1.0) — see final summary.
 
 import type { OsuDifficultyHitObject } from './difficultyHitObject'
-import { preemptFadeInMs } from './difficultyHitObject'
+import { opacityAt } from './difficultyHitObject'
 import { vDist } from './mathUtils'
 
-function opacityAt(obj: OsuDifficultyHitObject, atTime: number, hiddenActive: boolean): number {
-  const appearTime = obj.startTime - obj.preempt
-  const fadeInMs = preemptFadeInMs(obj.preempt)
-  const fullyVisibleTime = appearTime + fadeInMs
-  if (atTime <= appearTime) return 0
-  if (atTime < fullyVisibleTime) return (atTime - appearTime) / Math.max(1, fadeInMs)
-  if (!hiddenActive) return 1
-  // GAP: approximate HD fade-out over the remainder of the preempt window (exact osu! HD
-  // fade-out timing constants are not in the source doc excerpt available to this port).
-  const fadeOutEnd = obj.startTime
-  if (atTime >= fadeOutEnd) return 0
-  return 1 - (atTime - fullyVisibleTime) / Math.max(1, fadeOutEnd - fullyVisibleTime)
-}
+/**
+ * Flashlight's own scaling-factor radius constant. CONFIRMED BUG FIX: real
+ * `FlashlightEvaluator.EvaluateDifficultyOf` uses `52.0 / radius`, a Flashlight-specific
+ * constant distinct from the generic `NORMALISED_RADIUS` (50) used everywhere else.
+ */
+export const FLASHLIGHT_SCALING_RADIUS = 52.0
 
 export function flashlightDifficulty(
   objects: OsuDifficultyHitObject[],
@@ -36,9 +27,15 @@ export function flashlightDifficulty(
     const closer = objects[i - back + 1]
     cumulativeStrainTime += closer.adjustedDeltaTime
     const jumpDist = vDist(current.rawPosition, past.lazyEndPosition) * scalingFactor
-    const opacity = opacityAt(past, current.startTime, hidden)
+    // CONFIRMED BUG FIX: real source evaluates the *current* object's own opacity at each PAST
+    // object's start time (`osuCurrent.OpacityAt(currentHitObject.StartTime, ...)`), not the
+    // past object's opacity at the current object's time — the two are not interchangeable
+    // since each object's fade curve is keyed off its own StartTime/Preempt.
+    const opacity = opacityAt(current, past.startTime, hidden)
     const opacityBonus = 1 + 0.4 * (1 - opacity)
-    const stackNerf = 1 // GAP: not modelled, see module comment
+    // CONFIRMED BUG FIX: real source nerfs stacked objects using the PAST object's own
+    // LazyJumpDistance (undone by Flashlight's scaling factor), not a hardcoded no-op 1.0.
+    const stackNerf = Math.min(1, (past.lazyJumpDistance / scalingFactor) / 25)
     accumulated += (stackNerf * opacityBonus * jumpDist) / Math.max(1, cumulativeStrainTime)
   }
 
@@ -65,6 +62,10 @@ export function flashlightDifficulty(
     const pixelVelocity = current.travelDistance / current.travelTime
     value += Math.sqrt(Math.max(0, pixelVelocity - 0.5)) * current.travelDistance
   }
+
+  // CONFIRMED BUG FIX: real `Flashlight.calculateAdjustedDifficulty` applies a skill-level,
+  // OD-based difficulty multiplier on top of the evaluator's output; this was entirely absent.
+  value *= 0.985 + Math.pow(Math.max(0, current.overallDifficulty), 2) / 4000
 
   return Math.max(0, value)
 }

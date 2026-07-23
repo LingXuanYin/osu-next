@@ -12,10 +12,13 @@
 // single static centre-playfield Fruit this module used to fall back to — that fallback silently
 // dropped the entire "香蕉雨" visual on any std->catch or edited-in spinner (audit finding, P1).
 //
-// SIMPLIFICATION: the upstream tiny-droplet spacing algorithm (CatchBeatmapConverter) is not
-// captured in docs/ALGORITHMS.md or docs/FORMATS.md (the docs explicitly flag catch's juice-stream
-// geometry internals as unverified/out of scope). `TINY_DROPLET_TARGET_SPACING_MS` below is this
-// module's own reasonable approximation, not a source-verified constant.
+// Tiny droplets (`tinyDropletsBetween` below) are `JuiceStream.CreateNestedHitObjects`'s
+// tiny-droplet loop, ported verbatim: only generated between two consecutive real events (head/
+// tick/repeat/tail) at least 80ms apart (int-truncated), spaced by that gap halved-until-<=100ms,
+// and each nudged by `CatchBeatmapProcessor.ApplyPositionOffsets`'s ±20px `TinyDroplet.XOffset`
+// (clamped so the final X stays on the playfield). The XOffset roll itself reuses this module's
+// own mulberry32 stream (see that function's doc for why this isn't a bit-exact port of stable's
+// `LegacyRandom` sequence, just the same "uniform -20..20 jitter" shape and determinism).
 
 import type { Beatmap, Slider, Spinner } from '../../beatmap/types'
 import { buildSliderPath, positionAtSlide, type Vec2 } from '../../beatmap/sliderPath'
@@ -41,8 +44,6 @@ export interface CatchObject {
   hyperDashTarget: { x: number; time: number } | null
 }
 
-const TINY_DROPLET_TARGET_SPACING_MS = 40
-
 function governingTimingAt(beatmap: Beatmap, time: number): { beatLength: number; svMultiplier: number } {
   let beatLength = beatmap.timingPoints.find((tp) => tp.uninherited)?.beatLength ?? 1000
   let svMultiplier = 1
@@ -67,16 +68,43 @@ function sliderSpanTiming(beatmap: Beatmap, slider: Slider): { beatLength: numbe
   return { beatLength, timePerSpan: velocity > 0 ? slider.length / velocity : 0 }
 }
 
-function tinyDropletsBetween(a: CatchObject, b: CatchObject): CatchObject[] {
-  const gap = b.time - a.time
-  const count = Math.max(0, Math.floor(gap / TINY_DROPLET_TARGET_SPACING_MS) - 1)
+/** `LegacyRandom.Next(-20, 20)`'s shape (40 equally likely integers, -20..19 inclusive) reproduced
+ *  with this module's own mulberry32 stream — see mulberry32's doc for why this isn't a bit-exact
+ *  port of stable's RNG sequence, just the same "uniform -20..20 jitter" shape and determinism. */
+function tinyDropletOffsetRoll(rng: () => number): number {
+  return Math.floor(rng() * 40) - 20
+}
+
+/** `CatchBeatmapProcessor.ApplyPositionOffsets`'s TinyDroplet.XOffset clamp: keeps `baseX + offset`
+ *  on the playfield by clamping the *offset* to [-baseX, PLAYFIELD_WIDTH - baseX]. */
+function clampTinyDropletOffset(offset: number, baseX: number): number {
+  return Math.min(PLAYFIELD_WIDTH - baseX, Math.max(-baseX, offset))
+}
+
+/** `JuiceStream.CreateNestedHitObjects`'s tiny-droplet loop, ported verbatim: only fires between
+ *  two consecutive real events (`a`, `b` — head/tick/repeat/tail, already time-ordered) more than
+ *  80ms apart (int-truncated, matching `(int)e.Time - (int)lastEvent.Value.Time`), spaced by that
+ *  gap halved until <=100ms, placed at every multiple of that spacing strictly before `b`. Each
+ *  droplet's base position is linearly interpolated between `a`/`b` (this module's own approximation
+ *  of the source's along-curve `Path.PositionAt` interpolation — those coincide for straight slider
+ *  segments and differ only slightly for curved ones), then nudged by the same ±20px `XOffset` roll
+ *  official applies afterwards in `ApplyPositionOffsets`. */
+function tinyDropletsBetween(a: CatchObject, b: CatchObject, rng: () => number): CatchObject[] {
+  const sinceLastTick = Math.trunc(b.time) - Math.trunc(a.time)
+  if (sinceLastTick <= 80) return []
+
+  let timeBetweenTiny = sinceLastTick
+  while (timeBetweenTiny > 100) timeBetweenTiny /= 2
+
   const out: CatchObject[] = []
-  for (let i = 1; i <= count; i++) {
-    const frac = i / (count + 1)
+  for (let t = timeBetweenTiny; t < sinceLastTick; t += timeBetweenTiny) {
+    const frac = t / sinceLastTick
+    const baseX = a.x + (b.x - a.x) * frac
+    const offset = clampTinyDropletOffset(tinyDropletOffsetRoll(rng), baseX)
     out.push({
       kind: 'tinyDroplet',
-      time: a.time + gap * frac,
-      x: a.x + (b.x - a.x) * frac,
+      time: a.time + t,
+      x: baseX + offset,
       affectsCombo: false,
       comboColourIndex: a.comboColourIndex,
       hyperDashTarget: null,
@@ -85,7 +113,7 @@ function tinyDropletsBetween(a: CatchObject, b: CatchObject): CatchObject[] {
   return out
 }
 
-function convertSlider(beatmap: Beatmap, slider: Slider, sliderTickRate: number, comboColourIndex: number): CatchObject[] {
+function convertSlider(beatmap: Beatmap, slider: Slider, sliderTickRate: number, comboColourIndex: number, rng: () => number): CatchObject[] {
   const { beatLength, timePerSpan } = sliderSpanTiming(beatmap, slider)
   if (timePerSpan <= 0 || !Number.isFinite(timePerSpan)) {
     return [{ kind: 'fruit', time: slider.time, x: slider.x, affectsCombo: true, comboColourIndex, hyperDashTarget: null }]
@@ -119,7 +147,7 @@ function convertSlider(beatmap: Beatmap, slider: Slider, sliderTickRate: number,
   const withTiny: CatchObject[] = []
   for (let i = 0; i < events.length; i++) {
     withTiny.push(events[i])
-    if (i < events.length - 1) withTiny.push(...tinyDropletsBetween(events[i], events[i + 1]))
+    if (i < events.length - 1) withTiny.push(...tinyDropletsBetween(events[i], events[i + 1], rng))
   }
   return withTiny
 }
@@ -142,10 +170,12 @@ function mulberry32(seed: number): () => number {
   }
 }
 
-/** `CatchBeatmapProcessor.RNG_SEED` — reused here as this module's own PRNG seed (see
- *  mulberry32's doc for why this isn't a bit-exact port of osu!stable's `LegacyRandom` sequence,
- *  just a nod to the same fixed, non-wall-clock seed). */
-const BANANA_SHOWER_RNG_SEED = 1337
+/** `CatchBeatmapProcessor.RNG_SEED` — reused here as this module's own PRNG seed, shared (as one
+ *  stream, in beatmap order) between banana-shower X positions and tiny-droplet XOffset jitter,
+ *  the same way official's `ApplyPositionOffsets` walks every hit object with one `LegacyRandom`
+ *  (see mulberry32's doc for why this isn't a bit-exact port of osu!stable's `LegacyRandom`
+ *  sequence, just a nod to the same fixed, non-wall-clock seed). */
+const CATCH_CONVERT_RNG_SEED = 1337
 
 /**
  * `BananaShower.createBananas`, ported verbatim (including the "int truncation to match
@@ -177,7 +207,7 @@ function convertSpinner(spinner: Spinner, comboColourIndex: number, rng: () => n
 export function convertBeatmapToCatchObjects(beatmap: Beatmap): CatchObject[] {
   const out: CatchObject[] = []
   const sliderTickRate = beatmap.difficulty.sliderTickRate
-  const bananaRng = mulberry32(BANANA_SHOWER_RNG_SEED)
+  const rng = mulberry32(CATCH_CONVERT_RNG_SEED)
   let comboColourIndex = -1
 
   for (const ho of beatmap.hitObjects) {
@@ -188,9 +218,9 @@ export function convertBeatmapToCatchObjects(beatmap: Beatmap): CatchObject[] {
     if (ho.kind === 'circle') {
       out.push({ kind: 'fruit', time: ho.time, x: ho.x, affectsCombo: true, comboColourIndex, hyperDashTarget: null })
     } else if (ho.kind === 'slider') {
-      out.push(...convertSlider(beatmap, ho, sliderTickRate, comboColourIndex))
+      out.push(...convertSlider(beatmap, ho, sliderTickRate, comboColourIndex, rng))
     } else if (ho.kind === 'spinner') {
-      out.push(...convertSpinner(ho, comboColourIndex, bananaRng))
+      out.push(...convertSpinner(ho, comboColourIndex, rng))
     }
     // maniaHold is not a valid HitObject kind for mode:'catch' beatmaps; ignored defensively.
   }

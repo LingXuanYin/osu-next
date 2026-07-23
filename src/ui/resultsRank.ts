@@ -3,8 +3,11 @@
 // Formulas per docs/ALGORITHMS.md Part 3 §3.2 ("Rank cutoffs"):
 //   - Default cutoffs (osu!/taiko/mania): X=100%, S>=95%, A>=90%, B>=80%, C>=70%, else D.
 //   - osu!/taiko: a single Miss downgrades an S or X result down to A.
-//   - mania: X additionally requires every judged note to be Great or Perfect — reaching
-//     100% accuracy alone is not sufficient (see ManiaScoreProcessor.cs#L62-L78).
+//   - mania: X is base-S (accuracy in [0.95, 1)) upgraded to X when every judged note is Great or
+//     Perfect (no Good/Ok/Meh/Miss) — reaching that accuracy band is not itself sufficient, but
+//     accuracy need not be a literal 100% either, matching official's "all-Great-no-Perfect" SS
+//     (see ManiaScoreProcessor.cs#L62-L78: base rank passes through unchanged unless it's S, in
+//     which case S is upgraded to X iff there's no Good/Ok/Meh/Miss).
 //   - catch: its own, tighter cutoffs — X=100%, S>=98%, A>=94%, B>=90%, C>=85%, else D —
 //     and no Miss-downgrade rule.
 //
@@ -67,11 +70,13 @@ export function computeRank(
   }
 
   if (mode === 'mania') {
-    const nonPerfectOrGreatHits = (hitCounts.good ?? 0) + (hitCounts.ok ?? 0) + (hitCounts.meh ?? 0) + misses
-    if (accuracy >= 1 && nonPerfectOrGreatHits === 0) return 'X'
-    // Accuracy alone reaching 100% without an all-Great/Perfect run should not resolve to X;
-    // cap it just below the X cutoff so it falls through to S instead.
-    return rankFromCutoffs(Math.min(accuracy, 0.999999), DEFAULT_CUTOFFS)
+    const base = rankFromCutoffs(accuracy, DEFAULT_CUTOFFS)
+    // Official only special-cases the S bucket: X (accuracy===1 exactly) and A/B/C/D all pass
+    // through unchanged. Only when base lands on S does an all-Great/Perfect run (no
+    // Good/Ok/Meh/Miss) upgrade it to X — accuracy alone reaching the S band is not sufficient.
+    if (base !== 'S') return base
+    const anyImperfect = (hitCounts.good ?? 0) > 0 || (hitCounts.ok ?? 0) > 0 || (hitCounts.meh ?? 0) > 0 || misses > 0
+    return anyImperfect ? 'S' : 'X'
   }
 
   // osu! / taiko share the default cutoffs.

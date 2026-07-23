@@ -7,26 +7,33 @@
 // echo dampening, acceleration dampening, occurrence-based repetition dampener). See summary.
 
 import type { OsuDifficultyHitObject } from './difficultyHitObject'
-import { highBpmBonus } from './difficultyHitObject'
+import { NORMALISED_RADIUS, highBpmBonus } from './difficultyHitObject'
 import { bellCurve, clamp, reverseLerp } from './mathUtils'
 
+const NORMALISED_DIAMETER = NORMALISED_RADIUS * 2
+
 /**
- * Doubletap-cheese feasibility, in [0, ~0.9]: how plausible it is that a tight jump could be
- * "doubletapped" (hit twice with one key) instead of truly alternated.
- * GAP: docs/ALGORITHMS.md explicitly does not give a concrete formula for this (only a
- * qualitative description referencing delta-time ratio, hit-window tightness, and spacing) —
- * this is an original heuristic approximation, not verified against source.
+ * Doubletap-cheese feasibility (real `OsuDifficultyHitObject.CalculateDoubleTapFeasibility`,
+ * verified against source — despite the earlier GAP note claiming no concrete formula exists,
+ * it does): returns the fraction of "this could be a legitimate doubletap, not a cheese", i.e.
+ * callers use `1 - CalculateDoubleTapFeasibility(...)` as the actual difficulty multiplier.
  */
 export function doubleTapFeasibility(objects: OsuDifficultyHitObject[], i: number): number {
   const current = objects[i]
   const next = i + 1 < objects.length ? objects[i + 1] : null
   if (!next) return 0
 
-  const deltaSimilarity = 1 - clamp(Math.abs(current.deltaTime - next.deltaTime) / Math.max(1, current.deltaTime), 0, 1)
-  const windowTightness = clamp(current.hitWindowGreat / Math.max(1, current.deltaTime + next.deltaTime), 0, 1)
-  const spacingFactor = 1 - clamp(next.jumpDistance / 100, 0, 1) // close together (<1 diameter) => more cheesable
+  const currDeltaTime = Math.max(1, current.deltaTime)
+  const nextDeltaTime = Math.max(1, next.deltaTime)
 
-  return clamp(0.9 * deltaSimilarity * windowTightness * spacingFactor, 0, 0.9)
+  const deltaDifference = Math.abs(nextDeltaTime - currDeltaTime)
+  const speedRatio = currDeltaTime / Math.max(currDeltaTime, deltaDifference)
+  const windowRatio = Math.pow(Math.min(1, currDeltaTime / current.hitWindowGreat), 5)
+
+  // Can't doubletap if circles don't intersect.
+  const distanceFactor = Math.pow(reverseLerp(current.lazyJumpDistance, NORMALISED_DIAMETER, NORMALISED_RADIUS), 2)
+
+  return 1 - Math.pow(speedRatio, distanceFactor * (1 - windowRatio))
 }
 
 /** SpeedEvaluator (§5.1.5): raw tap speed + doubletap-cheese nerf. */
@@ -41,7 +48,9 @@ export function speedDifficulty(objects: OsuDifficultyHitObject[], i: number): n
   const speedBonus = bpm > 200 ? 0.75 * Math.pow((msAt200Bpm - strainTime) / 40, 2) : 0
 
   let value = (1 + speedBonus) * (1000 / Math.max(1e-6, strainTime))
-  value *= highBpmBonus(current.deltaTime, 0.3)
+  // Real source scales the high-BPM bonus by the MIN_DELTA_TIME-clamped `AdjustedDeltaTime`, not
+  // the raw (possibly sub-25ms, e.g. near-simultaneous) `DeltaTime`.
+  value *= highBpmBonus(current.adjustedDeltaTime, 0.3)
   value *= 1 - doubleTapFeasibility(objects, i)
   return Math.max(0, value)
 }

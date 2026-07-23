@@ -166,22 +166,29 @@ export interface AimBlendResult {
  */
 export function aimBlend(objects: OsuDifficultyHitObject[], i: number, includeSliders: boolean, mods: AppliedOsuMods): AimBlendResult {
   const current = objects[i]
-  let snap = snapAimDifficulty(objects, i, includeSliders) * 70.9
+  const snap = snapAimDifficulty(objects, i, includeSliders) * 70.9
   const agility = agilityDifficulty(objects, i) * 2.35
   let flow = flowAimDifficulty(objects, i, includeSliders) * 242.0
 
-  if (mods.touchDevice) snap = Math.pow(snap, 0.89)
-
+  // CONFIRMED BUG FIX: real `Aim.calculateTotalValue` computes pSnap from the *pre*-TouchDevice,
+  // pre-Relax combinedSnap/flow ratio; TouchDevice's `pow(snap, 0.89)` and Relax's `*0.75`/`*0.6`
+  // are only applied afterwards, to the values actually blended into `total` — not to the ratio
+  // that decides the blend weights.
   let combinedSnap = norm(1.2, snap, agility)
+
+  const ratio = flow / Math.max(1e-10, combinedSnap)
+  const pSnap = ratio <= 0 ? 0 : logisticFromExponent(-7.27 * Math.log(ratio))
+  const pFlow = 1 - pSnap
+
+  if (mods.touchDevice) {
+    // "we don't adjust agility here since agility represents TD difficulty in a decent enough way"
+    combinedSnap = norm(1.2, Math.pow(snap, 0.89), agility)
+  }
 
   if (mods.relax) {
     combinedSnap *= 0.75
     flow *= 0.6
   }
-
-  const ratio = flow / Math.max(1e-10, combinedSnap)
-  const pSnap = ratio <= 0 ? 0 : logisticFromExponent(-7.27 * Math.log(ratio))
-  const pFlow = 1 - pSnap
 
   let total = (combinedSnap * pSnap + flow * pFlow) * 1.12
   total *= 0.985 + Math.pow(Math.max(0, current.overallDifficulty), 2) / 4000

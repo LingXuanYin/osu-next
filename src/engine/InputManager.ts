@@ -37,6 +37,15 @@ const MAX_EVENT_AGE_MS = 250
  * Takes the raw `event.timeStamp` rather than the event, because not every input source has
  * one: Pixi normalises touch input into a `PixiTouch` that carries no timeStamp at all. A
  * missing/NaN value simply falls back to the uncorrected reading.
+ *
+ * `age` (the dispatch delay) is measured in *wall-clock* ms (`performance.now()` deltas always
+ * tick at real-time speed), but it is being subtracted from a *track*-time reading —
+ * AudioClock.getCurrentTimeMs() (src/engine/AudioClock.ts:155-160) advances `rate` track-ms per
+ * real ms while playing (`elapsedSeconds * 1000 * this.rate`), the same multiplicative-rate
+ * model osu-framework's StopwatchClock uses (Rate applied to elapsed time before folding it into
+ * CurrentTime). Those two units only coincide at the default 1.00x: under DT/NC (1.5x) or HT/DC
+ * (0.75x) `age` must first be scaled by the clock's current rate, or every corrected input event
+ * carries a systematic timing error of `age * (rate - 1)`.
  */
 export function eventTrackTimeMs(clock: AudioClock, eventTimeStampMs: number | undefined): number {
   const now = clock.getCurrentTimeMs()
@@ -45,7 +54,7 @@ export function eventTrackTimeMs(clock: AudioClock, eventTimeStampMs: number | u
   // !(age > 0) also catches NaN, and covers same-task synthetic events (tests dispatch
   // `new PointerEvent(...)` immediately, so age is ~0); > MAX rejects a bogus/zero timeStamp.
   if (!(age > 0) || age > MAX_EVENT_AGE_MS) return now
-  return now - age
+  return now - age * clock.currentRate
 }
 
 /**

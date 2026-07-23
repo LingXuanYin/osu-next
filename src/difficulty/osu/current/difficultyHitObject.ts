@@ -11,7 +11,7 @@ import { arToPreemptMs, csToRadius, difficultyRange, preemptToFadeInMs } from '.
 import { computeStacking, stackOffsetFor } from '../../../beatmap/stacking'
 import { buildSliderPath, positionAtSlide } from '../../../beatmap/sliderPath'
 import type { Vec2 } from '../../../beatmap/sliderPath'
-import { angleBetween, vDist } from './mathUtils'
+import { angleBetween, clamp, vDist } from './mathUtils'
 
 export const NORMALISED_RADIUS = 50
 export const MIN_DELTA_TIME = 25
@@ -77,6 +77,16 @@ export function rawGreatHitWindowMs(od: number): number {
   return Math.floor(difficultyRange(od, 80, 50, 20)) - 0.5
 }
 
+/** `OsuHitWindows.OK_WINDOW_RANGE` (140,100,60), same floor(...)-0.5 quirk. */
+export function rawOkHitWindowMs(od: number): number {
+  return Math.floor(difficultyRange(od, 140, 100, 60)) - 0.5
+}
+
+/** `OsuHitWindows.MEH_WINDOW_RANGE` (200,150,100), same floor(...)-0.5 quirk. */
+export function rawMehHitWindowMs(od: number): number {
+  return Math.floor(difficultyRange(od, 200, 150, 100)) - 0.5
+}
+
 export interface OsuDifficultyHitObject {
   index: number
   baseObject: HitObject
@@ -119,6 +129,9 @@ interface ResolvedObject {
   isSlider: boolean
   isSpinner: boolean
   slides: number
+  /** Second-to-last nested-object position (real `NestedHitObjects[^2]`), used only by the
+   * `sliderAngle` variant of angle computation when this object is a travelled-through slider. */
+  secondLastNestedPosition: Vec2
 }
 
 function governingTiming(beatmap: Beatmap, time: number): { beatLength: number; sliderVelocityMultiplier: number } {
@@ -138,8 +151,16 @@ function governingTiming(beatmap: Beatmap, time: number): { beatLength: number; 
 
 /**
  * Walks a slider's nested objects (ticks/repeats/tail) and only advances an assumed cursor
- * position when a nested object lands outside an assumed follow-circle radius (1.8x object
- * radius; 2.4x for the tail) — docs/ALGORITHMS.md §5.1.1 `computeSliderCursorPosition`.
+ * position when a nested object lands outside an assumed follow-circle radius —
+ * docs/ALGORITHMS.md §5.1.1 `computeSliderCursorPosition`.
+ *
+ * CONFIRMED (verified against real `OsuDifficultyHitObject.computeSliderCursorPosition`,
+ * `assumed_slider_radius`/`maximum_slider_radius` constants): the follow-circle radius is 1.8x
+ * object radius for every nested object *except* a slider-repeat midpoint, which uses a tighter
+ * 1.0x radius ("assume a tighter movement threshold to better assess repeat sliders"). The tail
+ * uses the *same* 1.8x radius as ticks (the 2.4x `maximum_slider_radius` constant is only used
+ * elsewhere, in `MinimumJumpDistance`'s tailJumpDistance calc — not here).
+ *
  * GAP: exact lazy-travel *time* isn't documented in detail; we approximate it as the full
  * slider duration (a reasonable stand-in given it's mostly used as a velocity divisor).
  */
@@ -149,6 +170,7 @@ function resolveSlider(beatmap: Beatmap, slider: Slider, radius: number, stackOf
   lazyEndPosition: Vec2
   lazyTravelDistance: number
   lazyTravelTime: number
+  secondLastNestedPosition: Vec2
 } {
   const { beatLength, sliderVelocityMultiplier } = governingTiming(beatmap, slider.time)
   const pixelsPerBeat = beatmap.difficulty.sliderMultiplier * 100 * sliderVelocityMultiplier
@@ -161,28 +183,28 @@ function resolveSlider(beatmap: Beatmap, slider: Slider, radius: number, stackOf
     ? pixelsPerBeat / beatmap.difficulty.sliderTickRate
     : pixelsPerBeat
 
-  interface Nested { fraction: number; isTail: boolean }
+  interface Nested { fraction: number; isTail: boolean; isRepeat: boolean }
   const nested: Nested[] = []
   if (path.totalLength > 0 && tickDistance > 1e-3) {
     for (let s = 0; s < slider.slides; s++) {
       for (let d = tickDistance; d < path.totalLength - 1e-3; d += tickDistance) {
-        nested.push({ fraction: (s + d / path.totalLength) / slider.slides, isTail: false })
+        nested.push({ fraction: (s + d / path.totalLength) / slider.slides, isTail: false, isRepeat: false })
       }
-      if (s < slider.slides - 1) nested.push({ fraction: (s + 1) / slider.slides, isTail: false })
+      if (s < slider.slides - 1) nested.push({ fraction: (s + 1) / slider.slides, isTail: false, isRepeat: true })
     }
   }
-  nested.push({ fraction: 1, isTail: true })
+  nested.push({ fraction: 1, isTail: true, isRepeat: false })
 
   const headRaw: Vec2 = { x: slider.x + stackOffset.x, y: slider.y + stackOffset.y }
-  const followRadius = 1.8 * radius
-  const followRadiusTail = 2.4 * radius
+  const followRadius = 1.8 * radius // assumed_slider_radius — ticks and the tail.
+  const followRadiusRepeat = radius // NORMALISED_RADIUS (pre-scale, i.e. 1.0x) — repeat midpoints only.
 
   let cursor = headRaw
   let lazyTravelDistance = 0
   for (const n of nested) {
     const p = positionAtSlide(path, slider.slides, n.fraction)
     const target: Vec2 = { x: p.x + stackOffset.x, y: p.y + stackOffset.y }
-    const fr = n.isTail ? followRadiusTail : followRadius
+    const fr = n.isRepeat ? followRadiusRepeat : followRadius
     const dx = target.x - cursor.x
     const dy = target.y - cursor.y
     const dist = Math.hypot(dx, dy)
@@ -193,12 +215,21 @@ function resolveSlider(beatmap: Beatmap, slider: Slider, radius: number, stackOf
     }
   }
 
+  const secondLast = nested.length >= 2 ? nested[nested.length - 2] : null
+  const secondLastNestedPosition: Vec2 = secondLast
+    ? (() => {
+        const p = positionAtSlide(path, slider.slides, secondLast.fraction)
+        return { x: p.x + stackOffset.x, y: p.y + stackOffset.y }
+      })()
+    : headRaw
+
   return {
     path,
     totalDurationMs,
     lazyEndPosition: cursor,
     lazyTravelDistance,
     lazyTravelTime: Math.max(1, totalDurationMs),
+    secondLastNestedPosition,
   }
 }
 
@@ -227,6 +258,7 @@ function resolveObjects(beatmap: Beatmap, cs: number): ResolvedObject[] {
         isSlider: true,
         isSpinner: false,
         slides: object.slides,
+        secondLastNestedPosition: resolved.secondLastNestedPosition,
       }
     }
 
@@ -244,6 +276,7 @@ function resolveObjects(beatmap: Beatmap, cs: number): ResolvedObject[] {
         isSlider: false,
         isSpinner: true,
         slides: 1,
+        secondLastNestedPosition: rawPosition,
       }
     }
 
@@ -262,6 +295,7 @@ function resolveObjects(beatmap: Beatmap, cs: number): ResolvedObject[] {
       isSlider: false,
       isSpinner: false,
       slides: 1,
+      secondLastNestedPosition: rawPosition,
     }
   })
 }
@@ -342,9 +376,24 @@ export function buildDifficultyHitObjects(beatmap: Beatmap, mods: AppliedOsuMods
     let angle: number | null = null
     let normalisedVectorAngle: number | null = null
     if (prevPrev && !current.isSpinner && !previous.isSpinner && !prevPrev.isSpinner) {
-      const vertex = previous.isSlider ? previous.lazyEndPosition : previous.rawPosition
+      // Ported exactly from real `setDistances`/`calculateSliderAngle` (verified against source):
+      // there are two angle variants and the *smaller* one is used, not just one of them.
+      const previousWasTravelled = previous.isSlider && previous.travelDistance > 0
       const prevPrevPos = prevPrev.isSlider ? prevPrev.lazyEndPosition : prevPrev.rawPosition
-      angle = angleBetween(prevPrevPos, vertex, current.rawPosition)
+
+      // "angle" variant: if the previous object is a slider the player actually travelled
+      // through, the natural approach point is its HEAD (cutting the slider short); otherwise
+      // its lazy end.
+      const vertexForAngle = previousWasTravelled ? previous.rawPosition : previous.lazyEndPosition
+      const angleVariant = angleBetween(prevPrevPos, vertexForAngle, current.rawPosition)
+
+      // "sliderAngle" variant: always approaches from the previous object's lazy end; if the
+      // previous object was itself a travelled-through slider, the vertex-before-last is that
+      // slider's second-to-last nested-object position instead of prevPrev's lazy end.
+      const lastLastForSlider = previousWasTravelled ? previous.secondLastNestedPosition : prevPrevPos
+      const sliderAngleVariant = angleBetween(lastLastForSlider, previous.lazyEndPosition, current.rawPosition)
+
+      angle = Math.min(angleVariant, sliderAngleVariant)
     }
     if (!current.isSpinner && !previous.isSpinner) {
       const dx = current.rawPosition.x - previous.rawPosition.x
@@ -393,4 +442,25 @@ export function highBpmBonus(deltaTimeMs: number, base: number): number {
 
 export function preemptFadeInMs(preemptMs: number): number {
   return preemptToFadeInMs(preemptMs)
+}
+
+const HIDDEN_FADE_IN_MULTIPLIER = 0.4
+const HIDDEN_FADE_OUT_MULTIPLIER = 0.3
+
+/**
+ * Ported exactly from real `OsuDifficultyHitObject.OpacityAt(time, hidden)`: how opaque `obj` is
+ * at the given absolute `time`. The fade-in ramp always uses the *unmodified* base fade-in
+ * duration (400*min(1,preempt/450)) regardless of Hidden; Hidden only layers a fade-out ramp on
+ * top, starting `preempt*0.4` after the object appears and lasting `preempt*0.3`.
+ */
+export function opacityAt(obj: OsuDifficultyHitObject, time: number, hidden: boolean): number {
+  if (time > obj.startTime) return 0
+  const fadeInStart = obj.startTime - obj.preempt
+  const fadeInDuration = preemptFadeInMs(obj.preempt)
+  const fadeInProgress = clamp((time - fadeInStart) / Math.max(1e-9, fadeInDuration), 0, 1)
+  if (!hidden) return fadeInProgress
+  const fadeOutStart = obj.startTime - obj.preempt + obj.preempt * HIDDEN_FADE_IN_MULTIPLIER
+  const fadeOutDuration = obj.preempt * HIDDEN_FADE_OUT_MULTIPLIER
+  const fadeOutProgress = clamp((time - fadeOutStart) / Math.max(1e-9, fadeOutDuration), 0, 1)
+  return Math.min(fadeInProgress, 1 - fadeOutProgress)
 }

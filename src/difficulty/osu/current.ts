@@ -20,14 +20,15 @@ import {
   countObjectKinds,
   estimateMaxCombo,
   rawGreatHitWindowMs,
-  NORMALISED_RADIUS,
+  rawOkHitWindowMs,
+  rawMehHitWindowMs,
 } from './current/difficultyHitObject'
 import type { AppliedOsuMods, OsuDifficultyHitObject } from './current/difficultyHitObject'
 import { csToRadius } from '../../beatmap/difficultyRanges'
 import { aimBlend } from './current/aimEvaluators'
 import { computeSpeedObjectDifficulties } from './current/speedEvaluators'
 import { computeReadingObjectDifficulties } from './current/readingEvaluator'
-import { flashlightDifficulty } from './current/flashlightEvaluator'
+import { flashlightDifficulty, FLASHLIGHT_SCALING_RADIUS } from './current/flashlightEvaluator'
 import {
   applyReducedSectionNerf,
   computeStrainPeaks,
@@ -36,9 +37,10 @@ import {
   countTopWeighted,
   flatSumWithLengthCorrection,
   harmonicDifficultyValue,
+  relevantObjectCount,
   weightedPeakSum,
 } from './current/skills'
-import { clamp, erf, erfInv, norm } from './current/mathUtils'
+import { clamp, erf, erfInv, lerp, norm, reverseLerp } from './current/mathUtils'
 
 export interface OsuCurrentDifficultyAttributes extends OsuDifficultyAttributes {
   mode: 'osu'
@@ -47,6 +49,8 @@ export interface OsuCurrentDifficultyAttributes extends OsuDifficultyAttributes 
   // shared DifficultyAttributes contract, but harmless extra properties on the returned object.
   overallDifficulty: number
   hitWindowGreatMs: number
+  hitWindowOkMs: number
+  hitWindowMehMs: number
   circleCount: number
   sliderCount: number
   spinnerCount: number
@@ -56,6 +60,7 @@ export interface OsuCurrentDifficultyAttributes extends OsuDifficultyAttributes 
   speedDifficultStrainCount: number
   readingDifficultNoteCount: number
   aimDifficultSliderCount: number
+  speedNoteCount: number
 }
 
 const AIM_STRAIN_DECAY_BASE = 0.2 // Verified against real `Aim.strainDecay`: `DiffUtils.Pow(0.2, ms/1000)`.
@@ -114,13 +119,15 @@ export class OsuCurrentDifficultyCalculator implements DifficultyCalculator {
     const speedObjectDifficulties = computeSpeedObjectDifficulties(objects)
     const speedHarmonic = harmonicDifficultyValue(speedObjectDifficulties, SPEED_HARMONIC_SCALE, HARMONIC_DECAY_EXPONENT)
 
-    const readingObjectDifficulties = computeReadingObjectDifficulties(objects, applied.hidden)
+    const readingObjectDifficulties = computeReadingObjectDifficulties(objects, applied.hidden, applied)
     const readingHarmonic = harmonicDifficultyValue(readingObjectDifficulties, READING_HARMONIC_SCALE, HARMONIC_DECAY_EXPONENT)
 
     let flashlightValue = 0
     if (applied.flashlight) {
       const radius = csToRadius(applied.cs)
-      const scalingFactor = NORMALISED_RADIUS / radius
+      // CONFIRMED BUG FIX: Flashlight has its own 52.0 scaling-factor radius, distinct from the
+      // generic NORMALISED_RADIUS (50) used by every other skill.
+      const scalingFactor = FLASHLIGHT_SCALING_RADIUS / radius
       const startTimes = objects.map((o) => o.startTime)
       const deltaTimes = objects.map((o) => o.deltaTime)
       const flPeaks = computeStrainPeaks(
@@ -151,14 +158,27 @@ export class OsuCurrentDifficultyCalculator implements DifficultyCalculator {
 
     const maxCombo = estimateMaxCombo(beatmap)
     const rawGreatWindow = rawGreatHitWindowMs(applied.od)
+    const rawOkWindow = rawOkHitWindowMs(applied.od)
+    const rawMehWindow = rawMehHitWindowMs(applied.od)
     const hitWindowGreatMs = (2 * rawGreatWindow) / applied.clockRate
+    const hitWindowOkMs = (2 * rawOkWindow) / applied.clockRate
+    const hitWindowMehMs = (2 * rawMehWindow) / applied.clockRate
 
     const aimDifficultStrainCount = countTopWeighted(aimWithSliders.peaks, consistentTopFromStrainSkill(aimWithSliders.value, PEAK_DECAY_WEIGHT))
     const speedDifficultStrainCount = countTopWeighted(speedObjectDifficulties, consistentTopFromHarmonicSkill(speedHarmonic.value, speedHarmonic.weightSum))
-    const readingDifficultNoteCount = countTopWeighted(readingObjectDifficulties, consistentTopFromHarmonicSkill(readingHarmonic.value, readingHarmonic.weightSum))
+    // CONFIRMED BUG FIX: real `Reading.CountTopWeightedObjectDifficulties` overrides the base
+    // HarmonicSkill logistic constants (0.88, 10, 1.1) with its own (1.15, 5, 1.1).
+    const readingDifficultNoteCount = countTopWeighted(
+      readingObjectDifficulties,
+      consistentTopFromHarmonicSkill(readingHarmonic.value, readingHarmonic.weightSum),
+      1.15,
+      5,
+      1.1,
+    )
     const aimDifficultSliderCount = counts.sliderCount > 0 && totalObjectCount > 0
       ? Math.min(counts.sliderCount, aimDifficultStrainCount * (counts.sliderCount / totalObjectCount))
       : 0
+    const speedNoteCount = relevantObjectCount(speedObjectDifficulties)
 
     return {
       mode: 'osu',
@@ -172,6 +192,8 @@ export class OsuCurrentDifficultyCalculator implements DifficultyCalculator {
       sliderFactor,
       overallDifficulty: applied.od,
       hitWindowGreatMs,
+      hitWindowOkMs,
+      hitWindowMehMs,
       circleCount: counts.circleCount,
       sliderCount: counts.sliderCount,
       spinnerCount: counts.spinnerCount,
@@ -181,6 +203,7 @@ export class OsuCurrentDifficultyCalculator implements DifficultyCalculator {
       speedDifficultStrainCount,
       readingDifficultNoteCount,
       aimDifficultSliderCount,
+      speedNoteCount,
     }
   }
 }
@@ -204,35 +227,115 @@ function computeEffectiveMissCount(attrs: OsuCurrentDifficultyAttributes, score:
 }
 
 /**
- * Tap-deviation estimate (§5.1.7 `calculateDeviation`), simplified: Wilson-score lower bound on
- * P(Great) from the Great/Ok/Meh split, inverted through the normal distribution via the hit
- * window. GAP: omits the Meh-uniform-distribution variance correction and the truncated-normal
- * boundary correction the real implementation applies.
+ * Tap-deviation estimate (§5.1.7 `calculateDeviation`), ported exactly from real
+ * `OsuPerformanceCalculator.calculateDeviation`: a 99% Wilson-score lower bound on P(Great|Ok)
+ * (z = 2.32634787404, NOT a generic ~99% z of 2.576), with the documented low-confidence
+ * fallback branch (`pLowerBound <= 0.01` -> `okHitWindow/sqrt(3)`), the truncated-normal
+ * ok-hit-window tail correction, and the final Meh-uniform-distribution variance blend.
+ * All three hit windows (great/ok/meh) are the true (undoubled) per-side windows.
  */
-function estimateDeviation(score: ScoreInput, hitWindowGreatMs: number): number {
-  const total = score.countGreat + score.countOk + score.countMeh
-  if (total <= 0) return Infinity
-  const n = total
-  const phat = score.countGreat / n
-  const z = 2.576 // ~99% one-sided
-  const denom = 1 + (z * z) / n
-  const center = phat + (z * z) / (2 * n)
-  const margin = z * Math.sqrt((phat * (1 - phat)) / n + (z * z) / (4 * n * n))
-  const pLower = clamp((center - margin) / denom, 1e-6, 0.999999)
-  const deviation = hitWindowGreatMs / 2 / (Math.SQRT2 * erfInv(pLower))
-  return Math.max(1, deviation)
+export function calculateDeviation(
+  relevantCountGreat: number,
+  relevantCountOk: number,
+  relevantCountMeh: number,
+  greatHitWindow: number,
+  okHitWindow: number,
+  mehHitWindow: number,
+): number | null {
+  if (relevantCountGreat + relevantCountOk + relevantCountMeh <= 0) return null
+
+  // The sample proportion of successful hits.
+  const n = Math.max(1, relevantCountGreat + relevantCountOk)
+  const p = relevantCountGreat / n
+
+  // 99% critical value for the normal distribution (one-tailed).
+  const z = 2.32634787404
+
+  // We can be 99% confident that the population proportion is at least this value.
+  const pLowerBound = Math.min(p, (n * p + (z * z) / 2) / (n + z * z) - (z / (n + z * z)) * Math.sqrt(n * p * (1 - p) + (z * z) / 4))
+
+  let deviation: number
+  if (pLowerBound > 0.01) {
+    // Compute deviation assuming greats and oks are normally distributed.
+    deviation = greatHitWindow / (Math.SQRT2 * erfInv(pLowerBound))
+
+    // Subtract the deviation provided by tails that land outside the ok hit window — equivalent
+    // to calculating the deviation of a normal distribution truncated at +-okHitWindow.
+    const okHitWindowTailAmount =
+      (Math.sqrt(2 / Math.PI) * okHitWindow * Math.exp(-0.5 * Math.pow(okHitWindow / deviation, 2))) /
+      (deviation * erf(okHitWindow / (Math.SQRT2 * deviation)))
+
+    deviation *= Math.sqrt(1 - okHitWindowTailAmount)
+  } else {
+    // A tested limit value for the case of a score only containing oks.
+    deviation = okHitWindow / Math.sqrt(3)
+  }
+
+  // Compute and add the variance for mehs, assuming that they are uniformly distributed.
+  const mehVariance = (mehHitWindow * mehHitWindow + okHitWindow * mehHitWindow + okHitWindow * okHitWindow) / 3
+
+  deviation = Math.sqrt(
+    ((relevantCountGreat + relevantCountOk) * Math.pow(deviation, 2) + relevantCountMeh * mehVariance) /
+      (relevantCountGreat + relevantCountOk + relevantCountMeh),
+  )
+
+  return deviation
 }
 
 /**
- * GAP: approximate compression shape for "speed pp implied by SR exceeds what the player's
- * actual deviation supports" — the doc describes the *purpose* of this term but not its exact
- * formula.
+ * Estimates the player's deviation on speed notes (real `calculateSpeedDeviation`), assuming the
+ * worst case (all mistakes landed on speed notes) and reallocating Great/Ok/Meh/Miss counts
+ * across an estimated `speedNoteCount` (real notes weighted 1.0, everything else weighted 0.1) —
+ * NOT the map's single overall deviation reused verbatim for speed.
  */
-function speedHighDeviationMultiplier(deviation: number): number {
-  const cutoff = 22
-  if (deviation <= cutoff) return 1
-  const excess = deviation - cutoff
-  return Math.max(0.5, 1 - Math.log(1 + excess) * 0.05)
+export function calculateSpeedDeviation(
+  attrs: OsuCurrentDifficultyAttributes,
+  score: ScoreInput,
+  totalHits: number,
+  greatHitWindow: number,
+  okHitWindow: number,
+  mehHitWindow: number,
+): number | null {
+  const totalSuccessfulHits = score.countGreat + score.countOk + score.countMeh
+  if (totalSuccessfulHits === 0) return null
+
+  let speedNoteCount = attrs.speedNoteCount
+  speedNoteCount += (totalHits - attrs.speedNoteCount) * 0.1
+
+  const relevantCountMiss = Math.min(score.countMiss, speedNoteCount)
+  const relevantCountMeh = Math.min(score.countMeh, speedNoteCount - relevantCountMiss)
+  const relevantCountOk = Math.min(score.countOk, speedNoteCount - relevantCountMiss - relevantCountMeh)
+  const relevantCountGreat = Math.max(0, speedNoteCount - relevantCountMiss - relevantCountMeh - relevantCountOk)
+
+  return calculateDeviation(relevantCountGreat, relevantCountOk, relevantCountMeh, greatHitWindow, okHitWindow, mehHitWindow)
+}
+
+/**
+ * Calculates the multiplier for speed to account for improper tapping, based on the deviation
+ * and speed difficulty (real `calculateSpeedHighDeviationNerf`): a cutoff PP value derived from
+ * the deviation, above which "excess" speed pp is compressed logarithmically — NOT a pure
+ * deviation-only log decay.
+ */
+export function calculateSpeedHighDeviationNerf(speedRating: number, speedDeviation: number | null): number {
+  if (speedDeviation === null) return 0
+
+  const speedValue = 4 * Math.pow(speedRating, 3)
+
+  // Point where the PP value achieved compared to the speed deviation is assumed to be tapped
+  // improperly. PP above this point is "excess" and scales logarithmically toward the original.
+  const excessSpeedDifficultyCutoff = 100 + 220 * Math.pow(22 / speedDeviation, 6.5)
+
+  if (speedValue <= excessSpeedDifficultyCutoff) return 1
+
+  const scale = 50
+  let adjustedSpeedValue = scale * (Math.log((speedValue - excessSpeedDifficultyCutoff) / scale + 1) + excessSpeedDifficultyCutoff / scale)
+
+  // 220 UR and less are considered tapped correctly to ensure normal scores are punished as
+  // little as possible.
+  const lerpT = 1 - reverseLerp(speedDeviation, 22, 27)
+  adjustedSpeedValue = lerp(adjustedSpeedValue, speedValue, lerpT)
+
+  return adjustedSpeedValue / speedValue
 }
 
 export class OsuCurrentPerformanceCalculator implements PerformanceCalculator {
@@ -269,14 +372,22 @@ export class OsuCurrentPerformanceCalculator implements PerformanceCalculator {
     if (autopilot) aimValue = 0
 
     // --- Speed ---
-    let speedValue = 4 * Math.pow(attrs.speedRating, 3)
-    if (effectiveMissCount > 0) speedValue *= missPenalty(effectiveMissCount, attrs.speedDifficultStrainCount)
-    const deviation = estimateDeviation(score, attrs.hitWindowGreatMs)
-    speedValue *= speedHighDeviationMultiplier(deviation)
-    const effectiveHitWindow = 20 * Math.pow(4 / Math.max(0.001, attrs.speedRating), 0.35)
-    const effectiveAccuracy = Number.isFinite(deviation) ? erf(effectiveHitWindow / Math.max(0.001, deviation)) : 0
-    speedValue *= effectiveAccuracy * effectiveAccuracy
-    if (relax) speedValue = 0
+    const greatHitWindow = attrs.hitWindowGreatMs / 2
+    const okHitWindow = attrs.hitWindowOkMs / 2
+    const mehHitWindow = attrs.hitWindowMehMs / 2
+    const speedDeviation = calculateSpeedDeviation(attrs, score, totalHits, greatHitWindow, okHitWindow, mehHitWindow)
+
+    let speedValue = 0
+    if (!relax && speedDeviation !== null) {
+      speedValue = 4 * Math.pow(attrs.speedRating, 3)
+      if (effectiveMissCount > 0) speedValue *= missPenalty(effectiveMissCount, attrs.speedDifficultStrainCount)
+      speedValue *= calculateSpeedHighDeviationNerf(attrs.speedRating, speedDeviation)
+      // An effective hit window is created based on the speed SR — the higher the speed
+      // difficulty, the shorter the hit window (e.g. speed SR 4.0 -> 20ms, i.e. OD 10).
+      const effectiveHitWindow = 20 * Math.pow(4 / Math.max(0.001, attrs.speedRating), 0.35)
+      const effectiveAccuracy = erf(effectiveHitWindow / speedDeviation)
+      speedValue *= effectiveAccuracy * effectiveAccuracy
+    }
 
     // --- Accuracy ---
     const relevantObjects = attrs.circleCount + attrs.sliderCount

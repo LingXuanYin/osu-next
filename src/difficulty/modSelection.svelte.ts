@@ -1,68 +1,60 @@
 // Shared "selected mods" state for single-player play (docs/SPEC.md §0 selectpage bullet: footer
 // = 返回 + mod 选择入口"必须实现" + 开始游玩). This module does NOT invent a new mods concept —
-// the acronym vocabulary below is exactly the subset difficulty/osu/classic.ts's resolveMods()
+// the acronym vocabulary is exactly the subset difficulty/osu/classic.ts's resolveMods()
 // already implements (see that function's own "A deliberately small subset of the full mod
 // matrix (EZ/HR/DT/NC/HT/DC/HD/FL/RX/NF/SO/TD)" comment), which every DifficultyCalculator.calculate
 // (beatmap, mods?: string[]) and PerformanceCalculator.calculate's ScoreInput.mods (difficulty/
-// types.ts) already accept. What was missing was purely UI-selectable *state* for that concept —
-// no screen exposed a control for it before this file + SongSelect.svelte's footer mod panel.
+// types.ts) already accept.
 //
 // `.svelte.ts` extension / singleton-class-instance shape mirrors audio/previewPlayer.svelte.ts
 // (see that file's own doc comment for why: Svelte 5 disallows exporting a reassigned
 // module-level `$state` binding, so a class instance with private `#selected` + a public getter/
 // methods is the standard way to share rune state across components here).
 //
-// Consumption status (2026-07-20, be honest about this — do not read more integration into it
-// than exists): SongSelect.svelte is currently the only writer (its footer's mod panel) AND the
-// only reader (it re-derives displayed star ratings through the selected mods, since
-// DifficultyCalculator.calculate already accepts a mods argument — so toggling a mod here has an
-// immediate, real, verifiable effect on this screen). Nothing past SongSelect reads it yet:
-// App.svelte's handleSongSelected, GameplayScreen.svelte (actual judgement/HP/scroll-speed
-// effects) and Results.svelte's toScoreInput()/pp calculation call sites were not touched by this
-// change and do not consult this store. Wiring "selected mods actually change live gameplay and
-// the saved score's mods" end-to-end is a separate integration task outside this file's scope —
-// this store exists so that future work has real shared state to read from, not fabricated inert
-// UI.
+// 2026-07-23 (mod-gameplay-wiring stage): the mod CATALOGUE (ModDef/AVAILABLE_MODS/modsForMode/
+// filterModsForMode/settingsForMode/sliderBoundsFor — everything that doesn't touch `$state`) moved
+// out to ./modCatalogue.ts, re-exported below (`export *`) so every existing import path stays
+// identical. See that file's own header doc for exactly why: difficulty/applyMods.ts needed to read
+// this catalogue (`filterModsForMode`) from a context that must stay importable by a plain-Node
+// Playwright test (tests/mod-difficulty-scaling.spec.ts) with zero Svelte compilation — which a
+// static `import` reaching this file's own `$state`-using singleton construction cannot survive.
+//
+// Consumption status (2026-07-23, be honest about this): SongSelect.svelte is the mod panel's only
+// writer. As of this stage, DA/MR/RD/mania-key-mods/taiko-CS/SW/RX are read at PLAY time too —
+// difficulty/applyMods.ts (DA's cs/ar/od/hp/scrollSpeed + MR's osu direction picker, via the lazy
+// `readModSetting` bridge documented in that file) and each ruleset's own loadBeatmap() (which
+// modes/registry.ts's `createRuleset` already threads the frozen mods array into, same as the
+// original 12). SR (taiko SimplifiedRhythm) and mania's DS/IN/HO remain selectable-only — see
+// applyMods.ts / TaikoRuleset.ts / ManiaRuleset.ts's own doc comments for the authoritative "done vs
+// not done" list, not this paragraph.
 
-export interface ModDef {
-  acronym: string
-  name: string
-  description: string
-  /** Mods that must be deselected when this one is selected — mirrors resolveMods()'s actual
-   *  branching (DT/NC are alternate takes on the same ×1.5 clock-rate change; HT/DC the same
-   *  ×0.75; EZ/HR scale CS/AR/OD/HP in opposite directions), not an invented rule. */
-  excludes: string[]
-}
+export * from './modCatalogue'
 
-// Exactly the acronym set difficulty/osu/classic.ts's resolveMods() understands — deliberately
-// not a superset invented here (adding an acronym the calculator doesn't branch on would make
-// selecting it a genuinely fake no-op, which is the one thing this file is meant to avoid).
-export const AVAILABLE_MODS: ModDef[] = [
-  { acronym: 'EZ', name: 'Easy', description: '降低 CS / AR / OD / HP', excludes: ['HR'] },
-  { acronym: 'HR', name: 'Hard Rock', description: '提高 CS / AR / OD / HP', excludes: ['EZ'] },
-  // Pitch honesty (docs/AUDIO.md 决策点 A): DT/HT are officially 变速不变调 (BASS Tempo), but this
-  // build has no time-stretch yet, so they currently shift pitch like NC/DC — labelled as such, not
-  // passed off as official. NC/DC are 变调 officially too (BASS Frequency), so those match.
-  { acronym: 'HT', name: 'Half Time', description: '播放速度 ×0.75（本作暂会降调；官方为变速不变调）', excludes: ['DT', 'NC', 'DC'] },
-  { acronym: 'DC', name: 'Daycore', description: '播放速度 ×0.75（降调，与官方一致）', excludes: ['DT', 'NC', 'HT'] },
-  { acronym: 'DT', name: 'Double Time', description: '播放速度 ×1.5（本作暂会升调；官方为变速不变调）', excludes: ['HT', 'DC', 'NC'] },
-  { acronym: 'NC', name: 'Nightcore', description: '播放速度 ×1.5（升调，与官方一致）', excludes: ['HT', 'DC', 'DT'] },
-  { acronym: 'HD', name: 'Hidden', description: '物件提前淡出', excludes: [] },
-  { acronym: 'FL', name: 'Flashlight', description: '限制可视范围，随连击缩小', excludes: [] },
-  { acronym: 'NF', name: 'No Fail', description: '血量归零也不会失败', excludes: [] },
-  { acronym: 'SO', name: 'Spun Out', description: '转盘自动完成', excludes: [] },
-  { acronym: 'RX', name: 'Relax', description: '按键判定自动处理', excludes: [] },
-  { acronym: 'TD', name: 'Touch Device', description: '按触屏设备规则计分', excludes: [] },
-]
+import type { RulesetId } from '../beatmap/types'
+import { AVAILABLE_MODS, filterModsForMode } from './modCatalogue'
 
 class ModSelectionStore {
   #selected = $state<string[]>([])
+  /** acronym -> (setting key -> value). Only mods with a `settings` list ever get an entry here.
+   *  A key missing from the inner record means "not customised" — callers should fall back to
+   *  whatever the setting's own semantics say the "no override" value is (the beatmap's own
+   *  CS/AR/OD/HP for DA's stat sliders; the setting's own `default` for e.g. DA's Scroll Speed or
+   *  MR's direction). */
+  #settings = $state<Record<string, Record<string, number | string>>>({})
 
   /** Read-only view — mutate via toggle()/clear() so every write funnels through the
    *  exclusion rule below. */
   get selected(): string[] { return this.#selected }
 
   isSelected(acronym: string): boolean { return this.#selected.includes(acronym) }
+
+  /** Same as `.selected`, filtered to acronyms `modsForMode(mode)` actually offers. Use this (not
+   *  the raw `.selected`) wherever a specific ruleset's mod list is what's meant — e.g. so a stray
+   *  mania-only acronym left selected from browsing a different mode earlier doesn't get treated as
+   *  meaningful for the mode being displayed/launched now. */
+  selectedForMode(mode: RulesetId): string[] {
+    return filterModsForMode(mode, this.#selected)
+  }
 
   toggle(acronym: string): void {
     if (this.#selected.includes(acronym)) {
@@ -73,8 +65,24 @@ class ModSelectionStore {
     this.#selected = [...this.#selected.filter((m) => !excludes.includes(m)), acronym]
   }
 
+  getSetting(acronym: string, key: string): number | string | undefined {
+    return this.#settings[acronym]?.[key]
+  }
+
+  setSetting(acronym: string, key: string, value: number | string): void {
+    this.#settings = { ...this.#settings, [acronym]: { ...this.#settings[acronym], [key]: value } }
+  }
+
+  /** Drops one setting back to "not customised" (e.g. a slider's own reset control). */
+  clearSetting(acronym: string, key: string): void {
+    if (!(acronym in this.#settings)) return
+    const { [key]: _dropped, ...rest } = this.#settings[acronym]
+    this.#settings = { ...this.#settings, [acronym]: rest }
+  }
+
   clear(): void {
     this.#selected = []
+    this.#settings = {}
   }
 }
 

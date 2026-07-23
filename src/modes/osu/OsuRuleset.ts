@@ -212,7 +212,7 @@ export class OsuRuleset implements ModeRuleset {
     // and nothing mutates the store again before GameplayScreen mounts, so reading it again here
     // agrees with that snapshot. Stored on `this.mods` (see that field's own doc comment) because
     // SO/RX, unlike HD/FL, are read every update() frame below rather than only here.
-    this.mods = this.explicitMods ?? modSelection.selected
+    this.mods = this.explicitMods ?? modSelection.selectedForMode('osu')
     const hidden = this.mods.includes('HD')
     // Flashlight is drawn by GameplayScreen's mode-agnostic DOM `.flashlight` overlay (shared by every
     // mode); the renderer's own in-canvas flashlight mask is a leftover that would double up with it

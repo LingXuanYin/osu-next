@@ -149,6 +149,18 @@ export class AudioClock {
   }
 
   /**
+   * The clock-rate multiplier currently applied by getCurrentTimeMs() (DT/NC 1.5x, HT/DC 0.75x,
+   * 1 otherwise) — same value `play()` was last given. Exists purely so callers translating a
+   * *wall-clock* duration into a *track-time* duration (see src/engine/InputManager.ts's
+   * eventTrackTimeMs, which back-dates an input event's track time by its real dispatch delay)
+   * can scale by the same multiplier getCurrentTimeMs() itself uses, instead of assuming 1.00x.
+   * Purely a read accessor — does not affect playback or getCurrentTimeMs() itself.
+   */
+  get currentRate(): number {
+    return this.rate
+  }
+
+  /**
    * Authoritative current track time in ms, corrected for output/user latency offset.
    * This is the ONLY value gameplay/rendering code may treat as "now".
    */

@@ -17,17 +17,25 @@
 //   lowestHpEnd  = DifficultyRange(HP, 0.99, 0.9, 0.4)    — health at the end must be >= this
 //   hpRecoveryAvailable = DifficultyRange(HP, 0.04, 0.02, 0) — avg uncapped per-object recovery >= this
 //
-// SIMPLIFICATION: docs/ALGORITHMS.md describes the source's search as a geometric ×0.94/×0.96
-// backoff over `testDrop` (starting at 0.00025) with `hpMultiplierNormal` growing ×1.01 "per
-// failed-iteration adjustment", but does not give the full loop structure (which of the three
-// conditions maps to which backoff factor, iteration ordering, etc.) — that level of detail
-// wasn't captured by the pinned research pass. This port instead uses a bisection search for
-// `testDrop` against `lowestHpEver` (mirroring the clearly-specified §4.2 `ComputeDrainRate`
-// bisection pattern, which the docs explicitly call the same shared "target a minimum, adjust a
-// scalar" idea), wrapped in an outer loop that grows `hpMultiplierNormal` by the documented ×1.01
-// per iteration until `lowestHpEnd` and `hpRecoveryAvailable` are also satisfied. Every constant
-// and threshold formula is exact; only the search's control flow is an original (converges to the
-// same fixed point) reimplementation rather than a transliteration of the C# loop.
+// `LegacyDrainingHealthProcessor.ComputeDrainRate`, ported faithfully for the search/convergence
+// algorithm itself: `testDrop` starts fixed at 0.00025 and `hpMultiplierNormal` at 1; each failed
+// iteration only ever backs `testDrop` off by a fixed geometric factor (×0.96 on a lowestHpEver
+// breach, ×0.94 on a lowestHpEnd breach, ×0.96 on an hpRecoveryAvailable breach) and, for the
+// latter two conditions only, grows `hpMultiplierNormal` ×1.01 — never the reverse (this port
+// previously used a bisection search that could push `testDrop` *up* to hug the lowestHpEver
+// threshold, which the source's one-directional backoff never does, and which converges to a
+// different drain rate whenever the very first 0.00025 attempt already clears lowestHpEver by a
+// margin). If the very first attempt (testDrop=0.00025, hpMultiplierNormal=1) already satisfies
+// all three thresholds, that pair is returned completely unmodified, exactly as source does.
+//
+// SIMPLIFICATION (unchanged from before, not part of this pass): the source iterates *top-level*
+// hit objects (draining once per object's own span, then applying all of its nested judgements'
+// increases in one shot) and treats break periods specially; docs/ALGORITHMS.md doesn't capture
+// that structure so this port instead flattens every judgement (fruit/droplet/tinyDroplet/banana)
+// into one time-ordered event list and drains linearly between consecutive events. `hpOverkill`
+// (long nested-tick runs overkilling HP faster at low drain than the source's capped-HP model
+// would) is likewise not modelled. Breaks are not modelled at all (no break data is threaded into
+// this module).
 
 import { difficultyRange } from '../../beatmap/difficultyRanges'
 import type { CatchObject, CatchObjectKind } from './convert'
@@ -84,24 +92,12 @@ function simulatePerfectPlay(events: readonly PerfectEvent[], testDrop: number, 
   return { minHp, endHp: hp, avgRecovery: events.length > 0 ? recoverySum / events.length : 0 }
 }
 
-/** Bisects `testDrop` so the simulated perfect play's lowest-ever health lands at `target`. */
-function findTestDropForTarget(events: readonly PerfectEvent[], hpMultiplierNormal: number, target: number): number {
-  let lo = 0
-  let hi = 0.01 // generous upper bound: far harsher than any realistic beatmap's fitted drain rate
-  for (let guard = 0; guard < 20 && simulatePerfectPlay(events, hi, hpMultiplierNormal).minHp > target; guard++) {
-    hi *= 2
-  }
-  for (let i = 0; i < 40; i++) {
-    const mid = (lo + hi) / 2
-    const { minHp } = simulatePerfectPlay(events, mid, hpMultiplierNormal)
-    if (minHp > target) lo = mid
-    else hi = mid
-  }
-  return (lo + hi) / 2
-}
+/** `ComputeDrainRate`'s zero-hitobject fast path: returns the untouched initial `testDrop` (source
+ *  never enters the loop body at all when there are no top-level hit objects). */
+const INITIAL_TEST_DROP = 0.00025
 
 export function computeCatchHealthParams(hp: number, objects: readonly CatchObject[]): CatchHealthParams {
-  if (objects.length === 0) return { testDrop: 0, hpMultiplierNormal: 1 }
+  if (objects.length === 0) return { testDrop: INITIAL_TEST_DROP, hpMultiplierNormal: 1 }
 
   const lowestHpEverTarget = difficultyRange(hp, 0.975, 0.8, 0.3)
   const lowestHpEndTarget = difficultyRange(hp, 0.99, 0.9, 0.4)
@@ -109,14 +105,41 @@ export function computeCatchHealthParams(hp: number, objects: readonly CatchObje
 
   const events: PerfectEvent[] = objects.map((o) => ({ time: o.time, delta: maxResultHealthDelta(o.kind) }))
 
+  let testDrop = INITIAL_TEST_DROP
   let hpMultiplierNormal = 1
-  let testDrop = findTestDropForTarget(events, hpMultiplierNormal, lowestHpEverTarget)
 
-  for (let iteration = 0; iteration < 200; iteration++) {
-    const { endHp, avgRecovery } = simulatePerfectPlay(events, testDrop, hpMultiplierNormal)
-    if (endHp >= lowestHpEndTarget && avgRecovery >= hpRecoveryTarget) break
-    hpMultiplierNormal *= 1.01 // documented growth factor (§4.4)
-    testDrop = findTestDropForTarget(events, hpMultiplierNormal, lowestHpEverTarget)
+  // Source loops `while (true)`; a very generous bound just guards against a genuinely divergent
+  // input hanging the tab (Number.isFinite(hpMultiplierNormal) below is the source's own guard and
+  // will fire long before this is ever reached for any real beatmap).
+  for (let iteration = 0; iteration < 100_000; iteration++) {
+    const { minHp, endHp, avgRecovery } = simulatePerfectPlay(events, testDrop, hpMultiplierNormal)
+
+    let fail = false
+
+    if (minHp <= lowestHpEverTarget) {
+      fail = true
+      testDrop *= 0.96
+    }
+
+    if (!fail && endHp < lowestHpEndTarget) {
+      fail = true
+      testDrop *= 0.94
+      hpMultiplierNormal *= 1.01
+    }
+
+    if (!fail && avgRecovery < hpRecoveryTarget) {
+      fail = true
+      testDrop *= 0.96
+      hpMultiplierNormal *= 1.01
+    }
+
+    if (!fail && !Number.isFinite(hpMultiplierNormal)) {
+      // "Drain computation algorithm diverged to infinity. PASSING with zero drop, resetting HP
+      // multiplier to 1." — ComputeDrainRate's own divergence guard.
+      return { testDrop: 0, hpMultiplierNormal: 1 }
+    }
+
+    if (!fail) return { testDrop, hpMultiplierNormal }
   }
 
   return { testDrop, hpMultiplierNormal }

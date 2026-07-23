@@ -59,6 +59,8 @@ import {
 } from './scoring'
 import { CatcherInputController, DEFAULT_CATCH_KEYMAP, type CatchActionName } from './input'
 import { modSelection } from '../../difficulty/modSelection.svelte'
+import { generateCatchAutoplayFrames } from './CatchAutoGenerator'
+import type { ReplayFrame } from '../../replay/types'
 
 const DEFAULT_COMBO_COLOURS = [0xff6b6b, 0x6bc7ff, 0x8ee68e, 0xffd76b, 0xd68eff]
 const DROPLET_COLOUR = 0x9fd8ff
@@ -258,6 +260,36 @@ function lerpRgb(from: Rgb, to: Rgb, t: number): Rgb {
   return { r: from.r + (to.r - from.r) * t, g: from.g + (to.g - from.g) * t, b: from.b + (to.b - from.b) * t }
 }
 
+/**
+ * RX (Relax) — linear interpolation between `frames` (precomputed once per loadBeatmap() by
+ * `generateCatchAutoplayFrames`, the exact same generator this project's Autoplay feature already
+ * uses), clamped to the first/last frame outside the recorded range. Deliberately a standalone copy
+ * of replay/player.ts's `ReplayPlayer.getCursorPosition` rather than an import of that class: RX only
+ * needs the pure interpolation half (never `applyInput`/key-bit dispatch, which catch's RX doesn't
+ * use at all — see `advanceCatcher`'s own doc on why `cursorSource` alone is a full "one-vote veto"
+ * over the walk/dash speed model, with nothing left for RX to drive through key events), so
+ * constructing a whole `ReplayPlayer` (which expects a full `ReplayData`, key bits, etc.) here would
+ * be more machinery than the one method this actually needs.
+ */
+function interpolateFrames(frames: readonly ReplayFrame[], timeMs: number): { x: number; y: number } {
+  const first = frames[0]
+  if (timeMs <= first.timeMs) return { x: first.x, y: first.y }
+  const last = frames[frames.length - 1]
+  if (timeMs >= last.timeMs) return { x: last.x, y: last.y }
+  let lo = 0
+  let hi = frames.length - 1
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (frames[mid].timeMs <= timeMs) lo = mid
+    else hi = mid
+  }
+  const a = frames[lo]
+  const b = frames[hi]
+  const span = b.timeMs - a.timeMs
+  const t = span > 0 ? (timeMs - a.timeMs) / span : 0
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
+
 /** osu-framework's `Easing.OutQuint` — mirror of modes/osu/renderer.ts's own local copy (see that
  *  file's header note on why every mode keeps its own tiny easing copies rather than sharing one). */
 function outQuint(t: number): number {
@@ -339,10 +371,13 @@ export interface CatchRulesetOptions {
    *  caller that hasn't been updated to read the user's saved override still gets the exact same
    *  keys as before this option existed. */
   keymap?: Record<string, CatchActionName>
-  /** Selected mod acronyms (difficulty/modSelection.svelte.ts's vocabulary — 'HD', ...). Optional,
-   *  mirroring modes/osu/OsuRuleset.ts's OsuRulesetOptions.mods: when omitted, loadBeatmap() reads
-   *  the shared modSelection store directly, so a caller that hasn't been updated to pass this
-   *  explicitly still gets a correctly-modded play instead of a silently-nomod one. */
+  /** Selected mod acronyms (difficulty/modSelection.svelte.ts's vocabulary — 'HD', 'RX', ...).
+   *  Optional, mirroring modes/osu/OsuRuleset.ts's OsuRulesetOptions.mods: when omitted, loadBeatmap()
+   *  reads the shared modSelection store directly, so a caller that hasn't been updated to pass this
+   *  explicitly still gets a correctly-modded play instead of a silently-nomod one. 'HD' and 'RX'
+   *  (Relax — see loadBeatmap's own `cursorSource` doc) have an effect below; every other value is
+   *  silently ignored (MR/RD's catch transforms already run one layer up, in
+   *  difficulty/applyMods.ts, before this ruleset ever sees the beatmap). */
   mods?: readonly string[]
 }
 
@@ -509,7 +544,8 @@ export class CatchRuleset implements ModeRuleset {
     this.hp = beatmap.difficulty.hpDrainRate
     // See CatchRulesetOptions.mods's doc comment for why this reads explicitMods ?? the shared store
     // rather than requiring every caller to already pass mods explicitly.
-    this.hiddenMod = (this.explicitMods ?? modSelection.selected).includes('HD')
+    const mods = this.explicitMods ?? modSelection.selectedForMode('catch')
+    this.hiddenMod = mods.includes('HD')
     // Replaces a cached `beatmap.general.sampleSet`: every caught fruit now resolves its bank /
     // sampleIndex / volume from the SampleControlPoint governing its own time (docs/AUDIO.md §1.7),
     // so a mapper's volume ramps and bank switches are audible instead of discarded (硬伤 #4).
@@ -554,7 +590,17 @@ export class CatchRuleset implements ModeRuleset {
     this.health = 1
     this._hasFailed = false
     this.catcherX = PLAYFIELD_WIDTH / 2
-    this.cursorSource = null
+    // RX (Relax) — a live play's `cursorSource` is otherwise only ever wired externally, by
+    // replay/player.ts's ReplayPlayer.attach() (watch mode) or GameplayScreen's Autoplay path,
+    // neither of which run for a genuine live play (see `advanceCatcher`'s own doc for why
+    // `cursorSource` is a full veto over the walk/dash speed model either way — RX needs nothing
+    // more than plugging its own generated position stream into that exact same seam). A later
+    // `setExternalCursorPosition` call (replay/Autoplay watch — see replay/player.ts's `attach()`,
+    // which always runs after `loadBeatmap()`) correctly overrides this: RX only ever engages here
+    // for the actual live-play path, exactly as intended (History.svelte's watch sessions never pass
+    // 'RX' in `mods` at all — session.mods is hardcoded to `[]` there).
+    const rxFrames = mods.includes('RX') ? generateCatchAutoplayFrames(beatmap) : []
+    this.cursorSource = rxFrames.length > 0 ? (t) => interpolateFrames(rxFrames, t) : null
     this.lastTimeMs = this.objects.length > 0 ? this.objects[0].time - this.preemptMs : 0
     this.hyperDashModifier = 1
     this.hyperDashDirection = 0

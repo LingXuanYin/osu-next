@@ -139,7 +139,7 @@ function resolveMods(mods: string[] | undefined): ModAdjustments {
 
 type HitType = 'don' | 'kat'
 
-interface TaikoDifficultyHitObject {
+export interface TaikoDifficultyHitObject {
   index: number
   startTime: number // ms, clock-rate adjusted
   hitType: HitType
@@ -171,7 +171,7 @@ class TimingLookup {
   }
 }
 
-function buildDifficultyHitObjects(beatmap: Beatmap, clockRate: number): TaikoDifficultyHitObject[] {
+export function buildDifficultyHitObjects(beatmap: Beatmap, clockRate: number): TaikoDifficultyHitObject[] {
   const circles = (beatmap.hitObjects as HitObject[])
     .filter((h): h is Extract<HitObject, { kind: 'circle' }> => h.kind === 'circle')
     .sort((a, b) => a.time - b.time)
@@ -416,43 +416,292 @@ function ratioDifficultyOf(ratio: number, terms = 8): number {
   return difficulty / Math.sqrt(terms)
 }
 
-/** RhythmEvaluator: penalizes interval ratios that don't align with simple fractions. */
-function evaluateRhythm(objects: TaikoDifficultyHitObject[], greatHitWindow: number, staminaRaw: number[]): number[] {
-  const values = new Array(objects.length).fill(0)
+// ---------------------------------------------------------------------------------------------
+// Rhythm grouping: `SameRhythmHitObjectGrouping` -> `SamePatternsGroupedHitObjects`
+// (ppy/osu `TaikoRhythmDifficultyPreprocessor` + `IntervalGroupingUtils` + `DeltaTimeNormaliser`).
+// ---------------------------------------------------------------------------------------------
 
-  for (let i = 2; i < objects.length; i++) {
-    const ratio = objects[i].rhythmRatio
+const GROUP_MARGIN_OF_ERROR = 5.0
 
-    let ratioDifficulty = ratioDifficultyOf(ratio)
+function almostEquals(a: number, b: number, margin = GROUP_MARGIN_OF_ERROR): boolean {
+  return Math.abs(a - b) <= margin
+}
 
-    // (a) repeated-interval penalty: the last few intervals having stayed near-constant is easy to read.
-    const lookback = 4
-    const from = Math.max(0, i - lookback + 1)
-    let sumSq = 0
-    let n = 0
-    for (let k = from; k <= i; k++) {
-      const d = objects[k].rhythmRatio - 1
-      sumSq += d * d
-      n++
+/**
+ * Direct port of `IntervalGroupingUtils.GroupByInterval`/`createNextGroup`: walks a sequence of
+ * `n` items (addressed only via `intervalOf(index)`) and splits it into contiguous runs of "same
+ * interval" items. Deliberately preserves the documented quirks: the first two items of a run are
+ * never compared against each other, an item whose interval *increased* past the tolerance is
+ * still absorbed into the outgoing run, and the trailing pair-of-the-whole-list check uses the
+ * absolute last two items (`n-1`/`n-2`), not ones relative to the current run.
+ */
+function groupByInterval(n: number, intervalOf: (index: number) => number): { start: number; end: number }[] {
+  const groups: { start: number; end: number }[] = []
+  let i = 0
+  while (i < n) {
+    const { end, next } = createNextGroup(n, i, intervalOf)
+    groups.push({ start: i, end })
+    i = next
+  }
+  return groups
+}
+
+/** One call of `createNextGroup`: returns the last index absorbed into the group and the index
+ * the next group should start at. Note the early-return paths (mismatch found, with or without
+ * absorbing the next element) must skip the trailing whole-list check entirely — only a loop that
+ * runs to completion without finding a mismatch reaches it. */
+function createNextGroup(
+  n: number,
+  start: number,
+  intervalOf: (index: number) => number,
+): { end: number; next: number } {
+  let last = start
+  let i = start + 1
+
+  for (; i < n - 1; i++) {
+    if (!almostEquals(intervalOf(i), intervalOf(i + 1))) {
+      if (intervalOf(i + 1) > intervalOf(i) + GROUP_MARGIN_OF_ERROR) {
+        last = i
+        i++
+      }
+      return { end: last, next: i }
     }
-    const repeatedIntervalPenalty = n > 0 ? 1 - 0.4 * (1 - clamp(Math.sqrt(sumSq / n) * 3, 0, 1)) : 1
+    last = i
+  }
 
-    // (b) duration-vs-hit-window logistic: patterns fast enough to fit inside one hit window are
-    // suppressed (the player doesn't need to actually read the rhythm to hit them).
-    const durationGate = smoothstep(objects[i].deltaTime, greatHitWindow * 0.5, greatHitWindow * 1.6)
+  if (n > 2 && i < n && almostEquals(intervalOf(n - 1), intervalOf(n - 2))) {
+    last = i
+    i++
+  }
 
-    // (c) long-gap penalty: dampen very large ratio jumps somewhat.
-    const longGapPenalty = 1 - 0.3 * smoothstep(ratio, 4, 8)
+  return { end: last, next: i }
+}
 
-    ratioDifficulty *= repeatedIntervalPenalty * durationGate * longGapPenalty
+interface RhythmGroup {
+  startIndex: number // first object index (into the flat `objects` array) in this group
+  endIndex: number // last object index (inclusive)
+  length: number
+  startTime: number
+  duration: number
+  hitObjectInterval: number | null // normalised modal delta between this group's objects
+  hitObjectIntervalRatio: number
+  interval: number // gap from the previous group's startTime; Infinity for the first group
+  previousGroupIndex: number // -1 if none
+}
+
+/** Port of `DeltaTimeNormaliser.Normalise`, scoped to one group's own delta-time values. */
+function normaliseDeltaTimes(deltaTimes: number[], marginOfError = GROUP_MARGIN_OF_ERROR): Map<number, number> {
+  const distinct = Array.from(new Set(deltaTimes)).sort((a, b) => a - b)
+  const sets: number[][] = []
+  let current: number[] | null = null
+  for (const value of distinct) {
+    if (current && Math.abs(value - current[0]) <= marginOfError) {
+      current.push(value)
+      continue
+    }
+    current = [value]
+    sets.push(current)
+  }
+
+  const medianLookup = new Map<number, number>()
+  for (const set of sets) {
+    set.sort((a, b) => a - b)
+    const mid = Math.floor(set.length / 2)
+    const median = set.length % 2 === 1 ? set[mid] : (set[mid - 1] + set[mid]) / 2
+    for (const v of set) medianLookup.set(v, median)
+  }
+  return medianLookup
+}
+
+function buildRhythmGroups(objects: TaikoDifficultyHitObject[]): RhythmGroup[] {
+  const ranges = groupByInterval(objects.length, (i) => objects[i].deltaTime)
+  const groups: RhythmGroup[] = []
+
+  for (const { start, end } of ranges) {
+    const length = end - start + 1
+    const startTime = objects[start].startTime
+    const duration = objects[end].startTime - startTime
+
+    const previousGroupIndex = groups.length - 1
+    const previous = previousGroupIndex >= 0 ? groups[previousGroupIndex] : null
+
+    const memberDeltaTimes: number[] = []
+    for (let k = start; k <= end; k++) memberDeltaTimes.push(objects[k].deltaTime)
+    const medianLookup = normaliseDeltaTimes(memberDeltaTimes)
+
+    let hitObjectInterval: number | null = null
+    if (length > 1) {
+      const firstNormalised = medianLookup.get(objects[start + 1].deltaTime) ?? objects[start + 1].deltaTime
+      const modalDelta = Math.round(firstNormalised)
+      hitObjectInterval =
+        previous?.hitObjectInterval != null && Math.abs(modalDelta - previous.hitObjectInterval) <= GROUP_MARGIN_OF_ERROR
+          ? previous.hitObjectInterval
+          : modalDelta
+    }
+
+    const hitObjectIntervalRatio =
+      previous?.hitObjectInterval != null && hitObjectInterval != null
+        ? hitObjectInterval / previous.hitObjectInterval
+        : 1.0
+
+    let interval: number
+    if (!previous) interval = Infinity
+    else interval = Math.abs(startTime - previous.startTime) <= GROUP_MARGIN_OF_ERROR ? 0 : startTime - previous.startTime
+
+    groups.push({
+      startIndex: start,
+      endIndex: end,
+      length,
+      startTime,
+      duration,
+      hitObjectInterval,
+      hitObjectIntervalRatio,
+      interval,
+      previousGroupIndex,
+    })
+  }
+
+  return groups
+}
+
+interface PatternGroup {
+  firstGroupIndex: number // first rhythm-group index (into `rhythmGroups`) belonging to this pattern
+  lastGroupIndex: number // last rhythm-group index (inclusive)
+  groupInterval: number
+  intervalRatio: number
+}
+
+function buildPatternGroups(rhythmGroups: RhythmGroup[]): PatternGroup[] {
+  const ranges = groupByInterval(rhythmGroups.length, (i) => rhythmGroups[i].interval)
+  const patterns: PatternGroup[] = []
+
+  for (const { start, end } of ranges) {
+    // `GroupInterval => Groups.Count > 1 ? Groups[1].Interval : Groups[0].Interval`
+    const secondGroupIndex = end > start ? start + 1 : start
+    const groupInterval = rhythmGroups[secondGroupIndex].interval
+    const previous = patterns[patterns.length - 1]
+    const intervalRatio = previous ? groupInterval / previous.groupInterval : 1.0
+    patterns.push({ firstGroupIndex: start, lastGroupIndex: end, groupInterval, intervalRatio })
+  }
+
+  return patterns
+}
+
+/** `RhythmEvaluator.repeatedIntervalPenalty`: penalises rhythm groups whose interval matches one
+ * from a fixed lookback window of previous groups (a "no surprises here" signal). */
+function repeatedIntervalPenalty(groups: RhythmGroup[], groupIndex: number, hitWindow: number, threshold = 0.1): number {
+  const group = groups[groupIndex]
+
+  const sameInterval = (intervalCount: number): number => {
+    const collected: (number | null)[] = []
+    let idx = groupIndex
+    for (let i = 0; i < intervalCount && idx >= 0; i++) {
+      collected.push(groups[idx].hitObjectInterval)
+      idx = groups[idx].previousGroupIndex
+    }
+    const intervals = collected.filter((v): v is number => v != null)
+    if (intervals.length < intervalCount) return 1.0
+
+    for (let a = 0; a < intervals.length; a++) {
+      for (let b = a + 1; b < intervals.length; b++) {
+        const ratio = intervals[a] / intervals[b]
+        if (Math.abs(1 - ratio) <= threshold) return 0.8
+      }
+    }
+    return 1.0
+  }
+
+  const longIntervalPenalty = sameInterval(3)
+  const shortIntervalPenalty = group.length < 6 ? sameInterval(4) : 1.0
+  const durationPenalty = Math.max(1 - (group.duration * 2) / hitWindow, 0.5)
+
+  return Math.min(longIntervalPenalty, shortIntervalPenalty) * durationPenalty
+}
+
+/** `RhythmEvaluator.longGapPenalty`. */
+function longGapPenalty(objects: TaikoDifficultyHitObject[], groups: RhythmGroup[], previousGroupIndex: number): number {
+  if (previousGroupIndex < 0) return 1.0
+
+  const previous = groups[previousGroupIndex]
+  const gapInterval = objects[previous.startIndex].deltaTime
+  const rhythmInterval = previous.hitObjectInterval ?? gapInterval
+  const rhythmLength = previous.length
+
+  const gapRatio = gapInterval / Math.max(rhythmInterval, 1)
+  const gapFactor = logistic(gapRatio, 1.75, 20)
+  const lengthFactor = reverseLerp(rhythmLength, 8, 2)
+
+  return 1.0 - 0.75 * gapFactor * lengthFactor
+}
+
+/** `RhythmEvaluator.evaluateDifficultyOf` (the `SameRhythmHitObjectGrouping` half). */
+function sameRhythmGroupDifficulty(groups: RhythmGroup[], groupIndex: number, hitWindow: number): number {
+  const group = groups[groupIndex]
+  let intervalDifficulty = ratioDifficultyOf(group.hitObjectIntervalRatio)
+  const previous = group.previousGroupIndex >= 0 ? groups[group.previousGroupIndex] : null
+
+  intervalDifficulty *= repeatedIntervalPenalty(groups, groupIndex, hitWindow)
+
+  if (previous?.hitObjectInterval != null && group.length > 1) {
+    const expectedDurationFromPrevious = previous.hitObjectInterval * group.length
+    const durationDifference = group.duration - expectedDurationFromPrevious
+    if (durationDifference > 0) {
+      intervalDifficulty *= logistic(durationDifference / hitWindow, 0.35, 2, 1)
+    }
+  }
+
+  // Penalise patterns that can be hit within a single hit window.
+  intervalDifficulty *= logistic(group.duration / hitWindow, 0.3, 2, 1)
+
+  return Math.pow(intervalDifficulty, 0.75)
+}
+
+/**
+ * `RhythmEvaluator.EvaluateDifficultyOf`, verified exact against source: only the *first* object of
+ * each `SameRhythmHitObjectGrouping` (a run of objects with no interval change) scores anything —
+ * every other object in the run gets 0. That first object's difficulty is
+ * `max(10x its group's own interval-ratio difficulty, 1.15x its enclosing same-interval-run-of-
+ * groups' ratio difficulty) * repeatedIntervalPenalty * longGapPenalty` (not the previous flat
+ * per-object heuristic that scored every note independently).
+ */
+export function evaluateRhythm(objects: TaikoDifficultyHitObject[], greatHitWindow: number, staminaRaw: number[]): number[] {
+  const values = new Array(objects.length).fill(0)
+  if (objects.length === 0) return values
+
+  const rhythmGroups = buildRhythmGroups(objects)
+  const patternGroups = buildPatternGroups(rhythmGroups)
+
+  const rhythmGroupOf = new Array<number>(objects.length).fill(-1)
+  rhythmGroups.forEach((g, gi) => {
+    for (let k = g.startIndex; k <= g.endIndex; k++) rhythmGroupOf[k] = gi
+  })
+
+  const patternGroupOf = new Array<number>(rhythmGroups.length).fill(-1)
+  patternGroups.forEach((pg, pi) => {
+    for (let gi = pg.firstGroupIndex; gi <= pg.lastGroupIndex; gi++) patternGroupOf[gi] = pi
+  })
+
+  for (let i = 0; i < objects.length; i++) {
+    const gi = rhythmGroupOf[i]
+    const group = rhythmGroups[gi]
+    if (group.startIndex !== i) continue // only the first object of a same-rhythm group scores
+
+    const sameRhythm = 10.0 * sameRhythmGroupDifficulty(rhythmGroups, gi, greatHitWindow)
+    const intervalPenalty = repeatedIntervalPenalty(rhythmGroups, gi, greatHitWindow)
+    const gapPenalty = longGapPenalty(objects, rhythmGroups, group.previousGroupIndex)
+
+    const pi = patternGroupOf[gi]
+    const pattern = patternGroups[pi]
+    const samePattern = pattern.firstGroupIndex === gi ? 1.15 * ratioDifficultyOf(pattern.intervalRatio) : 0
+
+    const difficulty = Math.max(sameRhythm, samePattern) * intervalPenalty * gapPenalty
 
     // Gated by a logistic function of "stamina difficulty minus 0.5" (per-object raw stamina value
     // used here as a stand-in for the doc's "stamina difficulty"). Constants verified exact against
-    // real `Rhythm.StrainValueOf`: `Logistic(staminaDifficulty, 1/15.0, 50.0)` — a much steeper gate
-    // (near-step-function around x≈0.067) than the previously-guessed midpoint=0, multiplier=4.
+    // real `Rhythm.StrainValueOf`: `Logistic(staminaDifficulty, 1/15.0, 50.0)`.
     const staminaGate = logistic(staminaRaw[i] - 0.5, 1 / 15, 50)
 
-    values[i] = ratioDifficulty * staminaGate
+    values[i] = difficulty * staminaGate
   }
 
   return values
@@ -570,7 +819,7 @@ function applyMonoStaminaDamping(values: number[], colour: ColourData): void {
 // StrainSkill: decaying strain accumulator with 400ms section peaks (docs/ALGORITHMS.md §5.0)
 // ---------------------------------------------------------------------------------------------
 
-class StrainSkill {
+export class StrainSkill {
   private static readonly SECTION_LENGTH = 400
   private static readonly DECAY_WEIGHT = 0.9
 
@@ -595,8 +844,7 @@ class StrainSkill {
     } else {
       while (startTime > this.currentSectionEnd) {
         this.peaks.push(this.currentSectionPeak)
-        this.currentStrain *= this.decay(this.currentSectionEnd - this.previousStartTime)
-        this.currentSectionPeak = this.currentStrain
+        this.currentSectionPeak = this.currentStrain * this.decay(this.currentSectionEnd - this.previousStartTime)
         this.currentSectionEnd += StrainSkill.SECTION_LENGTH
       }
     }

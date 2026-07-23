@@ -41,7 +41,24 @@ function sliderVelocityMultiplierAt(beatmap: Beatmap, time: number): number {
   return sv
 }
 
-function scrollPxPerMsAt(beatmap: Beatmap, time: number): number {
+/**
+ * `TaikoModConstantSpeed.cs`: `taikoRuleset.VisualisationMethod = ScrollVisualisationMethod.Constant`
+ * — a pure *rendering* switch (osu.Game.Rulesets.Taiko/Mods/TaikoModConstantSpeed.cs, `Type =>
+ * ModType.Conversion`, `IApplicableToDrawableRuleset`, no `IApplicableToDifficulty`/
+ * `IApplicableToBeatmap` at all), so it must NOT touch judgement-relevant timing — only the on-screen
+ * scroll speed each note is drawn with (`pxPerMs`, this function's return value), never
+ * `sliderDurationMs`/`drumrollTickCount` below (which stay real-SV-derived, unaffected). `constantSpeed`
+ * true collapses every note/drumroll/bar-line onto ONE reference velocity for the whole beatmap (its
+ * first uninherited timing point's own BPM, SV forced to 1) instead of each note's own local
+ * beatLength/SV — "no more tricky speed changes", matching the mod's own description.
+ */
+function scrollPxPerMsAt(beatmap: Beatmap, time: number, constantSpeed = false): number {
+  if (constantSpeed) {
+    const first = beatmap.timingPoints.find((tp) => tp.uninherited)
+    const beatLength = first && first.beatLength > 0 ? first.beatLength : 500
+    const pixelsPerBeat = beatmap.difficulty.sliderMultiplier * TAIKO_SCROLL_PIXELS_PER_BEAT_BASE
+    return pixelsPerBeat / beatLength
+  }
   const beatLength = beatLengthAt(beatmap, time)
   const sv = sliderVelocityMultiplierAt(beatmap, time)
   const pixelsPerBeat = beatmap.difficulty.sliderMultiplier * TAIKO_SCROLL_PIXELS_PER_BEAT_BASE * sv
@@ -104,7 +121,7 @@ function objectEndTime(obj: TaikoObject): number {
  * Runs until `endTime` (the last hit object's own end, +lookahead handled by the caller) for the
  * final section, or the next uninherited point's time for every earlier one.
  */
-function generateBarLines(beatmap: Beatmap, endTime: number): TaikoBarLine[] {
+function generateBarLines(beatmap: Beatmap, endTime: number, constantSpeed: boolean): TaikoBarLine[] {
   const lines: TaikoBarLine[] = []
   const uninherited = beatmap.timingPoints.filter((tp) => tp.uninherited).sort((a, b) => a.time - b.time)
   for (let i = 0; i < uninherited.length; i++) {
@@ -116,7 +133,7 @@ function generateBarLines(beatmap: Beatmap, endTime: number): TaikoBarLine[] {
     let barIndex = 0
     for (let t = tp.time; t < sectionEnd; t += barLength) {
       if (!(barIndex === 0 && tp.omitFirstBarLine)) {
-        lines.push({ time: t, major: barIndex % meter === 0, pxPerMs: scrollPxPerMsAt(beatmap, t) })
+        lines.push({ time: t, major: barIndex % meter === 0, pxPerMs: scrollPxPerMsAt(beatmap, t, constantSpeed) })
       }
       barIndex++
     }
@@ -124,16 +141,23 @@ function generateBarLines(beatmap: Beatmap, endTime: number): TaikoBarLine[] {
   return lines
 }
 
-export function convertTaikoBeatmap(beatmap: Beatmap): ConvertedTaikoBeatmap {
+/** `mods` — currently only consulted for `'CS'` (TaikoModConstantSpeed, see `scrollPxPerMsAt`'s own
+ *  doc for why it only touches the visual `pxPerMs` fields below, never judgement timing). `'SW'`
+ *  (Swap) and `'RD'` (Random) are NOT handled here: both are already baked into the beatmap's own
+ *  `hitObject.hitSound` bits one layer up (difficulty/applyMods.ts's `swapTaikoHitTypes`/
+ *  `randomizeTaikoHitTypes`), so `classifyHitType(ho.hitSound)` below already reflects them with zero
+ *  awareness needed in this file. */
+export function convertTaikoBeatmap(beatmap: Beatmap, mods: readonly string[] = []): ConvertedTaikoBeatmap {
   const objects: TaikoObject[] = []
   const overallDifficulty = beatmap.difficulty.overallDifficulty
+  const constantSpeed = mods.includes('CS')
 
   for (const ho of beatmap.hitObjects as HitObject[]) {
     if (ho.kind === 'circle') {
       const hit: TaikoHit = {
         kind: 'hit',
         time: ho.time,
-        pxPerMs: scrollPxPerMsAt(beatmap, ho.time),
+        pxPerMs: scrollPxPerMsAt(beatmap, ho.time, constantSpeed),
         hitType: classifyHitType(ho.hitSound),
         big: ho.hitSound.finish,
         judged: false,
@@ -147,7 +171,7 @@ export function convertTaikoBeatmap(beatmap: Beatmap): ConvertedTaikoBeatmap {
       const drumroll: TaikoDrumroll = {
         kind: 'drumroll',
         time: ho.time,
-        pxPerMs: scrollPxPerMsAt(beatmap, ho.time),
+        pxPerMs: scrollPxPerMsAt(beatmap, ho.time, constantSpeed),
         endTime,
         big: ho.hitSound.finish,
         totalTicks: drumrollTickCount(beatmap, ho.time, durationMs),
@@ -160,7 +184,7 @@ export function convertTaikoBeatmap(beatmap: Beatmap): ConvertedTaikoBeatmap {
       const spinner: TaikoSpinner = {
         kind: 'spinner',
         time: ho.time,
-        pxPerMs: scrollPxPerMsAt(beatmap, ho.time),
+        pxPerMs: scrollPxPerMsAt(beatmap, ho.time, constantSpeed),
         endTime: ho.endTime,
         requiredHits: computeSpinnerRequiredHits(durationMs, overallDifficulty),
         hitsSoFar: 0,
@@ -176,7 +200,7 @@ export function convertTaikoBeatmap(beatmap: Beatmap): ConvertedTaikoBeatmap {
 
   let endTime = 0
   for (const obj of objects) endTime = Math.max(endTime, objectEndTime(obj))
-  const barLines = generateBarLines(beatmap, endTime)
+  const barLines = generateBarLines(beatmap, endTime, constantSpeed)
 
   return { objects, hitObjectCount: objects.length, barLines }
 }

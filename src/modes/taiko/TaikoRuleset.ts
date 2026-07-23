@@ -65,6 +65,8 @@ import { AccumulatingHealthProcessor } from './health'
 import { computeTaikoHitWindows, judgeTaikoTiming, type TaikoHitWindows } from './hitWindows'
 import { getBaseScore, TaikoScoreProcessor } from './scoring'
 import type { TaikoBarLine, TaikoDrumroll, TaikoHit, TaikoHitType, TaikoObject, TaikoSpinner } from './types'
+import { generateTaikoAutoplayFrames } from './TaikoAutoGenerator'
+import { modSelection } from '../../difficulty/modSelection.svelte'
 
 // --- Layout: real full-bleed top bar (P0 fix — was a 512x384 letterbox small box) ----------------
 //
@@ -139,6 +141,19 @@ type DrumAction = 'don1' | 'don2' | 'kat1' | 'kat2'
 function isDrumAction(action: string): action is DrumAction {
   return action === 'don1' || action === 'don2' || action === 'kat1' || action === 'kat2'
 }
+
+/** RX (Relax) auto-drum — see `dispatchRelaxFrames`'s own doc for the full mechanism. Bit values
+ *  mirror App.svelte's `TAIKO_REPLAY_KEY_BITS` / TaikoAutoGenerator.ts's own (private) constants —
+ *  the exact bit assignment is this project's own replay convention (not an official one), so it
+ *  only needs to agree with itself, which it does by construction (both this map and
+ *  `generateTaikoAutoplayFrames`'s frames are read/written against the same `kat1/don1/don2/kat2 ->
+ *  1/2/4/8` convention). */
+const RX_BIT_ACTIONS: ReadonlyArray<{ action: DrumAction; bit: number }> = [
+  { action: 'kat1', bit: 1 },
+  { action: 'don1', bit: 2 },
+  { action: 'don2', bit: 4 },
+  { action: 'kat2', bit: 8 },
+]
 
 // Each pooled note is a single skin-texture `Sprite` "body" tinted don/kat at configure time (see
 // the texture-batching header note): every note reuses the one shared `noteTexture` base, so the
@@ -415,8 +430,12 @@ export interface TaikoRulesetOptions {
   samplePlayer?: SamplePlayer
   /** Selected mod acronyms (osu.OsuRuleset.ts's OsuRulesetOptions.mods vocabulary — 'HD', ...).
    *  Optional, defaults to `[]` (nomod) so existing call sites that haven't been updated to pass
-   *  this still build and play unmodded. Only 'HD' (TaikoModHidden) has any effect below; every
-   *  other value is silently ignored. */
+   *  this still build and play unmodded. 'HD' (TaikoModHidden), 'CS' (TaikoModConstantSpeed — see
+   *  convert.ts's `scrollPxPerMsAt` doc), 'RX' (Relax — see `dispatchRelaxFrames`'s doc) and DA's
+   *  Scroll Speed setting (see `layoutStatic`) have an effect below. 'SW' (Swap) and 'RD' (Random)
+   *  are already baked into the beatmap one layer up (difficulty/applyMods.ts) before this ruleset
+   *  ever sees it, so they need no branch here at all. 'SR' (SimplifiedRhythm) is still
+   *  selectable-only — no beatmap/ruleset transform exists for it yet. */
   mods?: readonly string[]
 }
 
@@ -469,6 +488,15 @@ export class TaikoRuleset implements ModeRuleset {
    *  slower now that this file's local space is real (unscaled) screen px instead of a letterboxed
    *  512-wide space that used to get stretched up to screen size for free. */
   private visualScale = 1
+  /** `TaikoModDifficultyAdjust.cs`'s Scroll Speed setting (DA's `scrollSpeed`, taiko-only —
+   *  modSelection.svelte.ts's DA settings doc: `ReadCurrentFromDifficulty => 1`, i.e. NOT derived
+   *  from the beatmap's own value like DA's other sliders, so `1` really does mean "no override" for
+   *  both the setting's own default and this field's pre-load fallback). Folded straight into
+   *  `visualScale` (layoutStatic) rather than into convert.ts's `pxPerMs`, since it's a pure display
+   *  multiplier with zero judgement effect — same "visual-only" scope as `'CS'` (see convert.ts's
+   *  `scrollPxPerMsAt` doc), just resolved here instead because it's a user-set number, not a
+   *  beatmap-content transform. Resolved once per loadBeatmap() (mods don't change mid-play). */
+  private daScrollMultiplier = 1
 
   // Pools live for the ruleset instance's whole lifetime (reused across loadBeatmap calls, not
   // just within one song) and are only torn down in dispose() — see destroyVisualPool().
@@ -506,6 +534,14 @@ export class TaikoRuleset implements ModeRuleset {
   private hitWindowsMs: Partial<Record<JudgementResult, number>> = {}
 
   private pendingBigHit: PendingBigHit | null = null
+
+  // --- RX (Relax) — see `dispatchRelaxFrame`'s own doc for the mechanism. Precomputed once per
+  // loadBeatmap() from the SAME generator Autoplay itself uses (TaikoAutoGenerator.ts), then replayed
+  // through the normal applyInput() path frame-by-frame as `update()` reaches each one — i.e. "always
+  // press the perfectly-correct key at the perfectly-correct time", not a judgement-window bypass. ---
+  private rxFrames: ReturnType<typeof generateTaikoAutoplayFrames> = []
+  private rxFrameIndex = 0
+  private rxHeldKeys = 0
 
   // --- Purely-visual layers: bar lines, hit explosions, drum flash, kiai wash. None of the state
   // below is ever read by judgement/scoring/health. ------------------------------------------------
@@ -573,13 +609,29 @@ export class TaikoRuleset implements ModeRuleset {
     // now come from the SampleControlPoint governing that note's own time (docs/AUDIO.md §1.7),
     // which is what makes a mapper's hitsound arrangement audible at all (硬伤 #4).
     this.samplePlayer?.setBeatmap(beatmap)
-    const converted = convertTaikoBeatmap(beatmap)
+    const converted = convertTaikoBeatmap(beatmap, this.mods)
     this.objects = converted.objects
     this.spawnIndex = 0
     this.allObjectsFinished = false
     this.hitCounts = {}
     this.hitEvents = []
     this.pendingBigHit = null
+
+    // RX (Relax) — see `dispatchRelaxFrame`'s own doc. Precomputed once here (not recomputed every
+    // frame) since it's a pure function of the beatmap alone, same "derive once at load, replay every
+    // frame" shape TaikoAutoGenerator.ts's own consumer (App.svelte's Autoplay path) already uses.
+    this.rxFrames = this.mods.includes('RX') ? generateTaikoAutoplayFrames(beatmap) : []
+    this.rxFrameIndex = 0
+    this.rxHeldKeys = 0
+
+    // DA's Scroll Speed setting — see `daScrollMultiplier`'s own doc for why `1` (not the beatmap's
+    // own anything) is the correct "not customised" fallback here.
+    if (this.mods.includes('DA')) {
+      const setting = modSelection.getSetting('DA', 'scrollSpeed')
+      this.daScrollMultiplier = typeof setting === 'number' && setting > 0 ? setting : 1
+    } else {
+      this.daScrollMultiplier = 1
+    }
 
     this.barLines = converted.barLines
     this.barLineSpawnIndex = 0
@@ -622,7 +674,7 @@ export class TaikoRuleset implements ModeRuleset {
     this.bandHeight = Math.min(BAND_HEIGHT_MAX, Math.max(BAND_HEIGHT_MIN, screenHeight * BAND_HEIGHT_FRACTION))
     this.bandTop = TOP_HUD_CLEARANCE
     this.laneY = this.bandTop + this.bandHeight / 2
-    this.visualScale = screenWidth / PLAYFIELD_WIDTH
+    this.visualScale = (screenWidth / PLAYFIELD_WIDTH) * this.daScrollMultiplier
 
     this.laneBg?.clear().rect(0, this.bandTop, screenWidth, this.bandHeight).fill({ color: 0x101018, alpha: 0.55 })
     this.kiaiWash?.clear().rect(0, this.bandTop, screenWidth, this.bandHeight).fill({ color: KIAI_WASH_COLOUR })
@@ -677,6 +729,11 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   update(timeMs: number): void {
+    // RX (Relax) — dispatched before spawnPending/tickActiveVisual below, same "synthesize input
+    // before this frame's judgement pass reads it" ordering OsuRuleset.update() uses for its own RX
+    // branch (see that file's own comment on why ordering matters there).
+    if (this.rxFrames.length > 0) this.dispatchRelaxFrames(timeMs)
+
     this.tickKiai(timeMs)
     this.tickDrumFlash(timeMs)
     this.spawnPending(timeMs)
@@ -908,6 +965,43 @@ export class TaikoRuleset implements ModeRuleset {
     if (result !== 'miss' && obj.big) {
       item.judgedComboValue = this.scoreProcessor.combo
       item.judgedBaseValue = getBaseScore(result)
+    }
+  }
+
+  /**
+   * RX (Relax) — replays `rxFrames` (precomputed in loadBeatmap() by `generateTaikoAutoplayFrames`,
+   * the exact same generator this project's Autoplay feature already uses) through the normal
+   * `applyInput()` path, frame-by-frame, as `timeMs` reaches each one. `applyInput` only ever reacts
+   * to a `down:true` transition (this file's own header note #7 on why releases carry no judgement
+   * meaning here), so only rising edges need dispatching — the XOR-against-`rxHeldKeys` shape mirrors
+   * replay/player.ts's `ReplayPlayer.dispatchFrame`, simplified to skip the release half entirely
+   * since nothing downstream reads it.
+   *
+   * KNOWN EDGE CASE: if a play combines Autoplay AND RX-taiko together (mods carrying both),
+   * GameplayScreen ALSO drives a separately-generated Autoplay frame stream through this exact same
+   * `applyInput()` path (`ReplayPlayer`, fed by App.svelte's own `generateAutoplayReplay`) — since
+   * both streams come from the identical `generateTaikoAutoplayFrames(beatmap)` call, hit-circle
+   * presses are byte-identical and idempotent (the second dispatch finds no un-judged note left, see
+   * `judgeNearestNote`'s own `obj.judged` guard), but a drumroll/swell TICK has no such guard
+   * (`tickDrumrollInput`/`tickSpinnerInput` only cap on `totalTicks`/`requiredHits`, never "was this
+   * exact tap already counted") — so that one double-selected combination can finish a roll/swell up
+   * to 2x faster than intended. Rare (selecting Autoplay and Relax together is an unusual combination
+   * even in official osu!) and low-severity (never a miss/incorrect judgement, only an early finish),
+   * flagged here rather than silently accepted.
+   */
+  private dispatchRelaxFrames(timeMs: number): void {
+    while (this.rxFrameIndex < this.rxFrames.length && this.rxFrames[this.rxFrameIndex].timeMs <= timeMs) {
+      const frame = this.rxFrames[this.rxFrameIndex]
+      const changed = frame.keys ^ this.rxHeldKeys
+      if (changed !== 0) {
+        for (const { action, bit } of RX_BIT_ACTIONS) {
+          if ((changed & bit) !== 0 && (frame.keys & bit) !== 0) {
+            this.applyInput({ timeMs: frame.timeMs, action, down: true })
+          }
+        }
+      }
+      this.rxHeldKeys = frame.keys
+      this.rxFrameIndex++
     }
   }
 
@@ -1173,6 +1267,12 @@ export class TaikoRuleset implements ModeRuleset {
     this.explosions = []
     this.taikoTransformDispose?.()
     this.taikoTransformDispose = null
+    // Destroy Graphics objects before destroying root to avoid "Cannot read properties of null" errors
+    // when Pixi's render system tries to update already-destroyed children.
+    this.laneBg?.destroy()
+    this.kiaiWash?.destroy()
+    this.receptor?.destroy()
+    this.drum?.container.destroy({ children: true })
     this.root?.parent?.removeChild(this.root)
     this.root?.destroy({ children: true })
     this.root = null
@@ -1187,6 +1287,9 @@ export class TaikoRuleset implements ModeRuleset {
     this.drumPressAtMs = { don1: null, don2: null, kat1: null, kat2: null }
     this.kiaiState = { active: false, changedAtMs: -Infinity }
     this.kiaiActive = false
+    this.rxFrames = []
+    this.rxFrameIndex = 0
+    this.rxHeldKeys = 0
   }
 
   /** Full scene-exit teardown (SPEC.md #3): also drains + destroys pooled visuals so repeated enter/exit doesn't grow memory. */
