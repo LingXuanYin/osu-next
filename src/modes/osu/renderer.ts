@@ -2273,9 +2273,9 @@ export class OsuRenderer {
       const v = this.activeSliders.get(obj.index)
       if (v) {
         this.objectLayer.removeChild(v.container)
-        // CRITICAL: Clear the body Mesh's geometry reference before destroying the geometry
-        // to prevent Pixi from accessing a destroyed geometry in the next frame
-        v.body.geometry = new MeshGeometry({ positions: new Float32Array(4), uvs: new Float32Array(4), indices: new Uint32Array(3) })
+        // CRITICAL: Prevent Pixi from accessing destroyed geometry by nulling the reference
+        // @ts-expect-error - Setting to null to break reference before geometry destruction
+        v.body.geometry = null
         this.sliderPool.release(v)
         this.activeSliders.delete(obj.index)
       }
@@ -2316,7 +2316,8 @@ export class OsuRenderer {
     for (const v of this.activeSliders.values()) {
       this.objectLayer.removeChild(v.container)
       // Clear geometry reference before destroying to prevent Pixi from accessing destroyed geometry
-      v.body.geometry = new MeshGeometry({ positions: new Float32Array(4), uvs: new Float32Array(4), indices: new Uint32Array(3) })
+      // @ts-expect-error - Setting to null to break reference before geometry destruction
+      v.body.geometry = null
       v.container.destroy({ children: true })
     }
     for (const v of this.activeSpinners.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
@@ -2409,7 +2410,8 @@ function destroyVisualPool<T extends { container: Container }>(pool: ObjectPool<
     const visual = pool.acquire()
     // Special handling for SliderVisual: clear geometry reference before destroying
     if ('body' in visual && visual.body instanceof Mesh) {
-      visual.body.geometry = new MeshGeometry({ positions: new Float32Array(4), uvs: new Float32Array(4), indices: new Uint32Array(3) })
+      // @ts-expect-error - Setting to null to break reference before destruction
+      visual.body.geometry = null
     }
     visual.container.destroy({ children: true })
   }
