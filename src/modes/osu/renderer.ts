@@ -2312,6 +2312,10 @@ export class OsuRenderer {
   dispose(): void {
     this.disposed = true
 
+    // CRITICAL: Remove root from stage FIRST to disconnect from Pixi's render loop
+    // before destroying any children. Otherwise Pixi may try to render half-destroyed objects.
+    this.stage.removeChild(this.root)
+
     for (const v of this.activeCircles.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
     for (const v of this.activeSliders.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
     for (const v of this.activeSpinners.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
@@ -2350,7 +2354,6 @@ export class OsuRenderer {
     this.flashlightGradient?.destroy()
     this.flashlightGradient = null
 
-    this.stage.removeChild(this.root)
     this.root.destroy({ children: true })
   }
 }
