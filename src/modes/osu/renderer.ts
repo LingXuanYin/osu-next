@@ -2271,7 +2271,14 @@ export class OsuRenderer {
       if (v) { this.objectLayer.removeChild(v.container); this.circlePool.release(v); this.activeCircles.delete(obj.index) }
     } else if (obj.kind === 'slider') {
       const v = this.activeSliders.get(obj.index)
-      if (v) { this.objectLayer.removeChild(v.container); this.sliderPool.release(v); this.activeSliders.delete(obj.index) }
+      if (v) {
+        this.objectLayer.removeChild(v.container)
+        // CRITICAL: Clear the body Mesh's geometry reference before destroying the geometry
+        // to prevent Pixi from accessing a destroyed geometry in the next frame
+        v.body.geometry = new MeshGeometry({ positions: new Float32Array(4), uvs: new Float32Array(4), indices: new Uint32Array(3) })
+        this.sliderPool.release(v)
+        this.activeSliders.delete(obj.index)
+      }
       // BUG FIX (real-machine report: occasional ~1s freeze mid-play on long/slider-heavy maps):
       // tubeGeometryCache's own doc comment ("scoped to active objects... destroyed again in
       // exit()") describes exactly this eviction, but it was never actually implemented here —
