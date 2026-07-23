@@ -203,7 +203,9 @@ function parseHitSound(flags: number): HitSoundFlags {
 // it to an actual playback gain is a downstream concern for whoever reads HitSample.volume,
 // same as SV resolution in beatmap/stacking.ts's governingTiming().
 function parseHitSample(raw: string | undefined): HitSample {
-  const parts = (raw ?? '0:0:0:0:').split(':')
+  // Defensive: coerce to string if caller passed a number (can happen with malformed .osu files)
+  const rawStr = raw == null ? undefined : String(raw)
+  const parts = (rawStr ?? '0:0:0:0:').split(':')
   return {
     normalSet: sampleSetFromIndex(Number(parts[0] ?? 0)),
     additionSet: sampleSetFromIndex(Number(parts[1] ?? 0)),
