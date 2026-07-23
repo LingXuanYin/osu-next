@@ -2273,9 +2273,8 @@ export class OsuRenderer {
       const v = this.activeSliders.get(obj.index)
       if (v) {
         this.objectLayer.removeChild(v.container)
-        // CRITICAL: Prevent Pixi from accessing destroyed geometry by nulling the reference
-        // @ts-expect-error - Setting to null to break reference before geometry destruction
-        v.body.geometry = null
+        // Do NOT clear geometry here - the visual is going back to the pool and will be reused.
+        // Geometry cleanup only happens in dispose() when the entire renderer is destroyed.
         this.sliderPool.release(v)
         this.activeSliders.delete(obj.index)
       }
