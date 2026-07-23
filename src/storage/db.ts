@@ -41,6 +41,7 @@ const scoreStore: UseStore = createStore('osu-web-scores', 'scores')
 const replayStore: UseStore = createStore('osu-web-replays', 'replays')
 const settingsStore: UseStore = createStore('osu-web-settings', 'kv')
 const skinStore: UseStore = createStore('osu-web-skins', 'skins')
+const favouritesStore: UseStore = createStore('osu-web-favourites', 'favourites')
 
 export interface StoredBeatmapSet {
   id: string
@@ -151,4 +152,19 @@ export const skins = {
 export const settings = {
   get: <T>(key: string, fallback: T) => get<T>(key, settingsStore).then((v) => v ?? fallback),
   set: <T>(key: string, value: T) => set(key, value, settingsStore),
+}
+
+export const favourites = {
+  async add(beatmapSetId: string): Promise<void> {
+    await set(beatmapSetId, true, favouritesStore)
+  },
+  async remove(beatmapSetId: string): Promise<void> {
+    await del(beatmapSetId, favouritesStore)
+  },
+  async isFavourite(beatmapSetId: string): Promise<boolean> {
+    return (await get<boolean>(beatmapSetId, favouritesStore)) ?? false
+  },
+  async listIds(): Promise<string[]> {
+    return (await keys(favouritesStore)) as string[]
+  }
 }

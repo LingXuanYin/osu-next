@@ -75,3 +75,29 @@ export const KEYMAP_CATCH_KEY = 'keymapCatch'
 export const SONG_SELECT_MODE_FILTER_KEY = 'songSelectModeFilter'
 /** 谱面集列表的排序方式，默认 'added'（导入时间新→旧，与筛选/排序功能加入前的隐式行为一致）。 */
 export const SONG_SELECT_SORT_KEY = 'songSelectSortKey'
+
+// --- osu! 游玩特效与光标设置（modes/osu/renderer.ts + OsuRuleset.ts）-----------------------------
+/** osu! 滑条淡入动画（boolean），默认 true */
+export const OSU_SNAKING_IN_KEY = 'osu.snaking.in'
+/** osu! 滑条淡出动画（boolean），默认 true */
+export const OSU_SNAKING_OUT_KEY = 'osu.snaking.out'
+/** osu! 光标拖尾（boolean），默认 true */
+export const OSU_CURSOR_TRAIL_KEY = 'osu.cursor.trail'
+/** osu! 光标涟漪（boolean），默认 false */
+export const OSU_CURSOR_RIPPLES_KEY = 'osu.cursor.ripples'
+/** osu! 游玩区边框样式（'none' | 'corners' | 'full'），默认 'none' */
+export const OSU_PLAYFIELD_BORDER_KEY = 'osu.playfield.border'
+export type OsuPlayfieldBorderStyle = 'none' | 'corners' | 'full'
+
+// --- 光标大小（跨模式）----------------------------------------------------------------------
+/** 游玩光标大小倍率（number 0.5-2.0），默认 1.0 */
+export const GAMEPLAY_CURSOR_SIZE_KEY = 'gameplay.cursor.size'
+/** 按谱面 CS 自动缩放光标（boolean），默认 false */
+export const AUTO_CURSOR_SIZE_KEY = 'gameplay.cursor.autoSize'
+
+// --- HUD 可见性 ----------------------------------------------------------------------------
+/** HUD 可见性模式（'always' | 'hideDuringGameplay' | 'never'），默认 'always' */
+export const HUD_VISIBILITY_MODE_KEY = 'hud.visibility'
+export type HudVisibilityMode = 'always' | 'hideDuringGameplay' | 'never'
+/** 始终显示按键覆盖层（boolean），默认 false */
+export const ALWAYS_SHOW_KEY_OVERLAY_KEY = 'gameplay.keyOverlay.alwaysShow'

@@ -75,6 +75,7 @@
     isReplayWatch?: boolean
     onRetry?: () => void
     onBack?: () => void
+    onWatchReplay?: (replayId: string, beatmap: Beatmap, archive: BeatmapArchive, beatmapSetId: string, difficultyFilename: string) => void
   }
 
   let {
@@ -88,6 +89,7 @@
     isReplayWatch = false,
     onRetry,
     onBack,
+    onWatchReplay,
   }: Props = $props()
 
   type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
@@ -329,6 +331,24 @@
     return `${beatmapSetId}:${difficultyFilename}:${playedAt ?? Date.now()}:${rand}`
   }
 
+  let watchReplayError = $state<string | null>(null)
+
+  async function watchReplay() {
+    if (!replayId || !onWatchReplay) return
+    watchReplayError = null
+    try {
+      const stored = await library.get(beatmapSetId)
+      if (!stored) {
+        watchReplayError = '找不到对应的谱面，可能已被删除'
+        return
+      }
+      const archive = await loadOsz(stored.data)
+      onWatchReplay(replayId, beatmap, archive, beatmapSetId, difficultyFilename)
+    } catch (err) {
+      watchReplayError = `加载谱面失败：${err instanceof Error ? err.message : String(err)}`
+    }
+  }
+
   async function saveScore(): Promise<void> {
     if (saveStatus === 'saving' || saveStatus === 'saved') return
     saveStatus = 'saving'
@@ -532,6 +552,9 @@
       {#if saveStatus === 'error'}
         <p class="err">保存失败：{saveError}</p>
       {/if}
+      {#if watchReplayError}
+        <p class="err">{watchReplayError}</p>
+      {/if}
     </section>
   </main>
 
@@ -548,6 +571,9 @@
     {/if}
     <div class="spacer"></div>
     {#if !isReplayWatch}
+      {#if replayId && onWatchReplay}
+        <button class="act" onclick={() => watchReplay()}>查看回放</button>
+      {/if}
       {#if onRetry}
         <button class="act retry" onclick={onRetry}>
           <span class="ico" aria-hidden="true">

@@ -19,7 +19,7 @@
   // an aligned CSS-grid leaderboard, over a blurred cover-art backdrop. Everything reacts to
   // beatSync so the screen is alive while the jukebox plays.
   import { onMount, onDestroy } from 'svelte'
-  import { scores, library, type StoredScore } from '../storage/db'
+  import { scores, library, replays, type StoredScore } from '../storage/db'
   import { loadOsz, getArchiveFile } from '../beatmap/osz'
   import { computeRank, RANK_LABEL, type Rank } from './resultsRank'
   import { beatSync } from './beatSync.svelte'
@@ -327,6 +327,40 @@
     if (!canWatch(entry) || !entry.beatmap || !entry.archive || !entry.score.replayId) return
     onWatchReplay?.(entry.score.replayId, entry.beatmap, entry.archive, entry.score.beatmapSetId, entry.score.difficultyFilename)
   }
+
+  let exportingId = $state<string | null>(null)
+  let exportError = $state<string | null>(null)
+
+  async function exportReplay(entry: HistoryEntry) {
+    if (!entry.score.replayId) return
+    exportingId = entry.score.id
+    exportError = null
+    try {
+      const replayBytes = await replays.get(entry.score.replayId)
+      if (!replayBytes) {
+        exportError = '回放数据不存在'
+        return
+      }
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+      const sanitized = entry.title.replace(/[\\/:*?"<>|]/g, '_')
+      const filename = `${sanitized} [${entry.version || 'replay'}] ${timestamp}.osr`
+
+      const blob = new Blob([replayBytes], { type: 'application/octet-stream' })
+      const url = URL.createObjectURL(blob)
+      try {
+        const a = document.createElement('a')
+        a.href = url
+        a.download = filename
+        a.click()
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    } catch (err) {
+      exportError = `导出失败：${err instanceof Error ? err.message : String(err)}`
+    } finally {
+      exportingId = null
+    }
+  }
 </script>
 
 <svelte:window onkeydown={onHistoryKeydown} />
@@ -581,6 +615,10 @@
         <span class="r">精度</span><span class="r">连击</span><span class="r">时间</span><span></span>
       </div>
 
+      {#if exportError}
+        <p class="err">{exportError}</p>
+      {/if}
+
       <div class="list">
         {#if loading}
           {#each [0, 1, 2, 3, 4] as i (i)}
@@ -646,6 +684,19 @@
                        showing means the beatmap itself is gone (removed from the library since this
                        score was saved), not a mode limitation. -->
                   <span class="no-watch" title="谱面已从谱面库移除，无法回放">谱面已丢失</span>
+                {/if}
+                {#if canWatch(entry)}
+                  <button
+                    class="icon-btn"
+                    aria-label="导出 .osr 回放文件"
+                    title="导出 .osr 回放文件"
+                    disabled={exportingId === entry.score.id}
+                    onclick={() => exportReplay(entry)}
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M8 2 L8 10 M5 7 L8 10 L11 7 M3 14 L13 14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
                 {/if}
               </span>
             </div>
@@ -1228,6 +1279,33 @@
     transform: translateY(-1px);
   }
   button.watch:active { transform: scale(0.97); }
+
+  button.icon-btn {
+    padding: 7px 9px;
+    border-radius: var(--r2);
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    color: var(--text-soft);
+    transition: all var(--t-fast) var(--ease-out);
+  }
+  button.icon-btn svg {
+    width: 16px;
+    height: 16px;
+    display: block;
+  }
+  button.icon-btn:hover {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+    transform: translateY(-1px);
+  }
+  button.icon-btn:active {
+    transform: scale(0.97);
+  }
+  button.icon-btn:disabled {
+    opacity: 0.4;
+    transform: none;
+  }
 
   .no-watch { font-size: 0.72rem; color: var(--faint); }
 

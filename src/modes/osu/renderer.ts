@@ -898,6 +898,87 @@ export interface SliderRenderContext {
   isTracking: boolean
 }
 
+/** 根据 CS 计算光标缩放倍率。移植自 osu.Game.Rulesets.Osu.UI.Cursor.OsuCursor.GetScaleForCircleSize。
+ *  中性点在 CS4（返回 1.0），CS 越大光标越小，CS 越小光标越大。
+ *  公式：1 - 0.7*(1+cs-5)/5，中性点在 CS4 而不是 CS5（这是官方公式的特性）。 */
+export function getScaleForCircleSize(cs: number): number {
+  return 1 - 0.7 * (1 + cs - 5) / 5
+}
+
+/** 计算最终的光标缩放倍率。如果启用了自动缩放，则在用户设置的基础上再乘以 CS 缩放因子。 */
+export function computeCursorScale(userSize: number, autoCursorSize: boolean, cs: number): number {
+  if (!autoCursorSize) return userSize
+  return userSize * getScaleForCircleSize(cs)
+}
+
+/** 计算滑条路径可见范围（snake-in/out）。移植自 osu.Game.Rulesets.Osu.Objects.Drawables.DrawableSlider 和
+ *  SnakingSliderBody.cs 的 UpdateProgress 逻辑。返回路径起止百分比 [p0, p1]，其中 0=起点 1=终点。
+ *
+ *  @param input.snakingIn - 启用淡入动画
+ *  @param input.snakingOut - 启用淡出动画
+ *  @param input.slides - 滑条滑动次数（1=不反弹，2=反弹一次）
+ *  @param input.finalSlideReversed - 最后一次滑动是否是反向的
+ *  @param input.preemptMs - preempt 时间（ms）
+ *  @param input.duration - 滑条持续时间（ms）
+ *  @param timeMs - 当前时间相对于滑条起始时间的偏移（ms）
+ */
+export function sliderSnakeRange(
+  input: { time: number; endTime: number; slides: number; preemptMs: number; snakingIn: boolean; snakingOut: boolean },
+  timeMs: number
+): { p0: number; p1: number } {
+  const { time, endTime, slides, preemptMs, snakingIn, snakingOut } = input
+
+  // 禁用淡入淡出时，始终显示完整路径
+  if (!snakingIn && !snakingOut) return { p0: 0, p1: 1 }
+
+  const duration = endTime - time
+  const spanDuration = duration / slides
+  const finalSlideIndex = slides - 1
+  const finalSlideReversed = finalSlideIndex % 2 === 1
+
+  // 淡入阶段：从物件出现时间（time - preemptMs）开始，持续 preemptMs/3
+  const appearTime = time - preemptMs
+  const snakeInDuration = preemptMs / 3
+  const snakeInEndTime = appearTime + snakeInDuration
+
+  if (timeMs < time) {
+    if (!snakingIn) return { p0: 0, p1: 1 }
+    if (timeMs <= appearTime) return { p0: 0, p1: 0 }
+    if (timeMs >= snakeInEndTime) return { p0: 0, p1: 1 }
+    const progress = (timeMs - appearTime) / snakeInDuration
+    return { p0: 0, p1: progress }
+  }
+
+  // 游玩阶段：显示完整路径，但 snake-out 在最后一次滑动时逐渐收缩
+  if (timeMs <= endTime) {
+    if (!snakingOut) return { p0: 0, p1: 1 }
+
+    // 计算当前在哪个 slide
+    const relativeTime = timeMs - time
+    const currentSlideIndex = Math.floor(relativeTime / spanDuration)
+
+    // 只在最后一个 slide 时才收缩
+    if (currentSlideIndex < finalSlideIndex) {
+      return { p0: 0, p1: 1 }
+    }
+
+    // 最后一个 slide：根据球的位置收缩
+    const finalSlideStart = time + finalSlideIndex * spanDuration
+    const progressInFinalSlide = Math.min(1, (timeMs - finalSlideStart) / spanDuration)
+
+    if (finalSlideReversed) {
+      // 反向滑动（奇数索引）：球从终点向起点，路径从 p1 侧收缩
+      return { p0: 0, p1: 1 - progressInFinalSlide }
+    } else {
+      // 正向滑动（偶数索引）：球从起点向终点，路径从 p0 侧收缩
+      return { p0: progressInFinalSlide, p1: 1 }
+    }
+  }
+
+  // 结束后：保持完整路径（如果启用了 snake-out，在游玩阶段已经处理完毕）
+  return { p0: 0, p1: 1 }
+}
+
 export class OsuRenderer {
   /** All content lives under one root added to the stage in the constructor, rather than each
    *  visual being parented to the stage directly. Two reasons: judgement popups need to sit above
