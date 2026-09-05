@@ -11,7 +11,7 @@
 // Elements whose *colour itself* carries meaning (taiko don/kat, mania columns, judgement bursts)
 // bake their colour in directly.
 
-import { capsuleRect, circle, discGloss, donut, path, polygon, radialGlow, ring, roundedRect, shadedDisc, svg, text } from './svgShapes'
+import { arc, capsuleEndOutline, capsuleRect, circle, donut, path, polygon, radialGlow, ring, roundedRect, svg, text, verticalGradientRect } from './svgShapes'
 
 const WHITE = '#ffffff'
 
@@ -34,28 +34,34 @@ const WHITE = '#ffffff'
  *  reads as a flat placeholder rather than a solid object. */
 const RING_RATIO = 9 / 64
 
+// BORDER_PORTION (std's slider-tube cross-section rim width, 0.128) used to be re-declared here so
+// osu!mania's hold body could measure its own rim against std's. Gone with that whole idea: official
+// ArgonHoldBodyPiece has no rim at all — it is one flat Box at accentColour.Darken(0.6f) — so there
+// is nothing left in this file to measure against std's tube. See the osu!mania section header.
+
 export function hitcircleTexture(): string {
-  // Achromatic ramp only — see shadedDisc(): this element is multiply-tinted with the combo
-  // colour at runtime, so any colour baked in here would fight the beatmap's [Colours].
+  // FLAT. Was a 4-stop white→grey radial ramp (shadedDisc) faking a lit dome; the ramp is gone and
+  // the disc is one solid achromatic fill, so the combo tint lands as exactly the beatmap's colour
+  // over the whole face (Argon's hit circle is a flat accent disc, not a shaded ball). Kept at a
+  // hair under pure white so hitcircleOverlayTexture's white edge highlight still reads *brighter*
+  // than the face after the multiply-tint — the flat-design stand-in for the old specular blob.
+  // Achromatic only: any hue baked in here would fight the beatmap's [Colours].
   const body = `
-    ${shadedDisc('hc', 128, 128, 127, [
-      { offset: 0, colour: '#ffffff' },
-      { offset: 0.5, colour: '#f2f2f2' },
-      { offset: 0.82, colour: '#c8c8c8' },
-      { offset: 1, colour: '#9a9a9a' },
-    ])}
+    ${circle(128, 128, 127, { fill: '#efefef' })}
   `
   return svg(256, 256, body)
 }
 
-/** Untinted layer drawn over the tinted disc: the white ring plus the specular gloss. Split from
- *  hitcircleTexture because both must survive the combo-colour tint as *white*. */
+/** Untinted layer drawn over the tinted disc: the white ring, a dark separation stroke and a thin
+ *  bright edge highlight. Split from hitcircleTexture because all of it must survive the
+ *  combo-colour tint as *white*. */
 export function hitcircleOverlayTexture(): string {
   const thickness = 128 * RING_RATIO
   const ringRadius = 128 - thickness / 2
+  const innerEdge = ringRadius - thickness / 2
   const body = `
-    ${discGloss('hcg', 128, 128, 128 - thickness, { x: 96, y: 88, r: 104, opacity: 0.34 })}
-    ${ring(128, 128, ringRadius - thickness / 2 - 1.5, 'rgba(0,0,0,0.22)', 3)}
+    ${ring(128, 128, innerEdge - 1.5, 'rgba(0,0,0,0.28)', 3)}
+    ${arc(128, 128, innerEdge - 4, 165, 340, WHITE, 3, 0.34)}
     ${ring(128, 128, ringRadius, WHITE, thickness, 0.96)}
   `
   return svg(256, 256, body)
@@ -81,8 +87,11 @@ export function sliderBallShadowTexture(): string {
   return svg(128, 128, circle(68, 70, 44, { fill: '#000000', fillOpacity: 0.18 }))
 }
 
+/** The legacy `sliderb-spec` specular pass. FLAT: was a radial white blob (a gloss highlight, the
+ *  same trick removed from the hit circle and the taiko heads); now a thin bright arc riding the
+ *  ball's upper-left edge. */
 export function sliderBallHighlightTexture(): string {
-  return svg(128, 128, radialGlow('sbspec', 46, 46, 26, WHITE, 0.75))
+  return svg(128, 128, arc(64, 64, 44, 175, 300, WHITE, 5, 0.6))
 }
 
 /** Ring + faint interior wash. The interior matters: while tracking, the follow circle should read
@@ -160,11 +169,14 @@ export function spinnerBackgroundTexture(): string {
 }
 
 export function spinnerMetreTexture(): string {
-  const body = `<defs><linearGradient id="metre" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#ff6b6b"/>
-      <stop offset="100%" stop-color="#ffd93d"/>
-    </linearGradient></defs>
-    ${roundedRect(4, 4, 24, 248, 6, { fill: 'url(#metre)' })}`
+  // FLAT. Was a red→yellow vertical linearGradient down the whole bar; now one solid amber fill
+  // with a dark keyline and a 2px bright inner lip on the left edge, so the metre still reads as a
+  // solid object against the spinner's dark disc without ramping through two hues.
+  const body = `
+    ${roundedRect(4, 4, 24, 248, 6, { fill: '#ffc93d' })}
+    ${roundedRect(4, 4, 24, 248, 6, { fill: 'none', stroke: 'rgba(0,0,0,0.35)', strokeWidth: 2 })}
+    ${roundedRect(7, 7, 3, 242, 1.5, { fill: WHITE, fillOpacity: 0.4 })}
+  `
   return svg(32, 256, body)
 }
 
@@ -264,94 +276,277 @@ export function cursorRippleTexture(): string {
 }
 
 // ---- osu!mania ----------------------------------------------------------------------------------
+//
+// Round six. Rounds one through three (an invented 45°-chamfer motif; a std-style circle/ring/
+// capsule pass; a verbatim port of osu!lazer's own "Argon" mania skin, corner radii and all) borrowed
+// a genre/skin's silhouette wholesale and are all gone. Round four tried to stop asking "what does a
+// mania skin look like" and ask instead "what does THIS project's own chrome look like, applied to a
+// falling rectangle", and round five chased an independent review's "reads as a flat printed sticker"
+// finding by ADDING two things: a per-note always-on additive backlight (ManiaRuleset.ts's since-
+// removed NOTE_GLOW_ALPHA/NOTE_GLOW_SCALE) and a two-stroke inset keyline — a near-opaque white ring a
+// few px inside the fill's own edge, PLUS a dark separation ring outside it. Direct user feedback on
+// round five's real screenshots: the notes, hold notes named specifically, "aren't right — redesign,
+// keep it simple, no decorative flourishes" (原话:"note,特别是长条的设计不太行,重新设计。保持简洁,
+// 不要加花里胡哨的东西"). Comparing the screenshots side by side with that ask: a note lit by a
+// permanent halo and traced by two concentric rings reads as a bordered badge sitting under a
+// nightlight, not a plain flat rectangle — exactly the kind of added-not-removed decoration the
+// feedback rules out. Round six is a pure SUBTRACTION pass, not another add-a-layer pass: the
+// backlight is deleted outright (a glow that never changes state carries no information — see
+// ManiaNoteVisual's own doc in ManiaRuleset.ts; ManiaExplosionVisual's own genuine hit-flash glow is
+// untouched, since that one IS a real feedback event) and the two-stroke ring collapses into ONE
+// stroke traced directly on the fill's own boundary — see maniaNoteOverlayTexture's own doc for why
+// that alone removes the "sticker" reading without needing a second colour or a second ring to do it.
+//
+// SHAPE. Every fill piece (note head, hold tail, receptor) is `roundedRect()` at MANIA_CORNER — a
+// small radius (see that constant's own doc), the same proportion app.css's own `--r1`/`--r2` panel
+// corners sit in, deliberately far from both a chamfer (0%) and a capsule/stadium (50%). A hold's body
+// is a square-cornered slab (unrounded — see maniaNoteTexture's own doc for why that one shape stays
+// square). No element on the mania stage carries a shear any more — round four's one exception (the
+// receptor) is gone, see svgShapes.ts's own retrospective comment for why.
+//
+// MATERIAL. Every FILL is one flat, single-value colour — no `verticalGradientRect`, no radial ramp,
+// nothing here fakes volume by shading a surface. What used to be a gradient (Argon's fade-into-the-
+// distance wash, its "Lighten(0.1)" front-edge step) is gone outright rather than replaced with a
+// flat approximation of the same idea — this design does not need a note to visually announce which
+// end is "the front"; the whole rectangle is what's timed, and its OWN motion already says so. The
+// only thing drawn over the flat fill is ONE thin, near-opaque white stroke traced on the fill's own
+// silhouette (see maniaNoteOverlayTexture's own doc) — a crisp printed edge, not a lit object. This
+// project's own reference for "flat fill + highlight, no permanent glow" is app.css's `.btn-primary`:
+// a flat `--accent` fill, `border-color: transparent`, depth from a `box-shadow` glow token that only
+// appears on `:hover` — never sitting there lit at rest. A mania note at rest gets the equivalent
+// treatment now; a glow is spent only on ManiaExplosionVisual's own genuine hit-flash, never on a
+// note for the whole of its fall.
+//
+// TINTING MODEL, unchanged in kind from every previous pass: every FILL piece is authored on a pure
+// white base so ManiaRuleset's per-column `.tint` IS the column colour with no correction factor, and
+// one shared base texture per part keeps every column's notes in a single pixi batch. OVERLAY pieces
+// (the edge stroke, the hold-body edge stroke) are left untinted so they read as a constant structural
+// white on every column, the same fill/overlay split std's own hitcircle uses.
+//
+// Round seven, HOLD NOTES ONLY. An independent review of round six's real screenshots: the tap note
+// passed ("clean, single stroke"), but a hold still reads as "三节拼接的胶囊管" (a tube glued from
+// three capsules) — the head cap, body ribbon and tail cap each traced their OWN full-rectangle stroke
+// (maniaNoteOverlayTexture's old `variant !== 'body'` branch stroked all four sides unconditionally),
+// so at the exact row where a cap meets the body two independently-drawn white lines sit one against
+// the other, and a hold's near-line cap was also a wider, taller, independently-shaped block than its
+// own body/tail (ManiaRuleset's old HOLD_SPINE_RATIO/TAIL_HEIGHT_RATIO), reading as a genuinely
+// separate coloured box rather than one rod's own end. Both are fixed here without touching the tap
+// note's own (already-approved) recipe at all:
+//   1. `capsuleEndOutline()` (svgShapes.ts) replaces the closed rect-stroke for a hold's head/tail
+//      overlay with an OPEN path that only traces the two straight sides plus the rounded corners at
+//      the note's own TRUE outer end (near-line for the head, far end for the tail) — the end that
+//      butts against the body is left entirely unstroked, because there is nothing to seam there any
+//      more: body's own fill is the same flat white base under the same column tint, so the two pieces
+//      already meet as one continuous colour with nothing drawn on top of the join.
+//   2. ManiaRuleset.ts drops HOLD_SPINE_RATIO/TAIL_HEIGHT_RATIO's shape difference: the whole hold —
+//      head, body, tail — now renders at the SAME width and the SAME cap height, so the note's own
+//      left/right edges run dead straight from end to end with no step to trace at all, and the ONLY
+//      lines a hold note draws are the two rounded ends (see capsuleEndOutline's own doc) plus the
+//      body's own straight left/right edge lines (maniaNoteOverlayTexture's `body` branch, unchanged) —
+//      together exactly one continuous outline around the note's own silhouette, no more. Those two
+//      rounded ends are also this design's answer to the review's own suggested minimum: "a thin line
+//      at the very top, a thin line at the very bottom" to mark a hold's start/end — that's already
+//      what a rounded-corner stroke at each true end reads as, so nothing further was added for it.
 
-export const MANIA_COLUMN_COLOURS = {
-  normalA: '#dfe7ff',
-  normalB: '#c9d4ff',
-  special: '#ffd93d',
-} as const
+/** The authoring height of a tap/hold-head cap. Width is chosen close to the on-screen aspect
+ *  ManiaRuleset actually stretches the sprite to (a roughly 2:1 note at this project's narrow
+ *  columns), which is what keeps the sprite's X/Y scale factors close enough to equal that
+ *  MANIA_CORNER survives as a near-circular corner instead of a visibly squashed ellipse. */
+const MANIA_NOTE_VIEW_W = 80
+const MANIA_NOTE_VIEW_H = 40
+/** A hold's stretched body/overlay used to author at a tiny, narrower 8×8/64×8 viewBox of its own —
+ *  round seven drops that separate size in favour of authoring the body at the exact same
+ *  MANIA_NOTE_VIEW_W as the head/tail caps it butts against. Two reasons, not just one:
+ *   - Resolution (the original reason this viewBox was ever widened past a literal 8×8): a real
+ *     column runs 100-160px wide, so a narrow source gets magnified several times over by Pixi's
+ *     linear texture filtering before it reaches the screen — round 3's independent review once read
+ *     that magnification blur as a lit "candy/water-pipe cylinder", the exact material language this
+ *     section's own MATERIAL doc argues against, even though the SOURCE markup is only a flat fill
+ *     plus two thin edge lines. Matching MANIA_NOTE_VIEW_W already comfortably out-resolves the
+ *     widest real column, same as before.
+ *   - Alignment (round seven's own reason): ManiaRuleset scales every piece's own source width to the
+ *     SAME on-screen note width, so two DIFFERENT source viewBox widths would scale the SAME nominal
+ *     MANIA_EDGE_WIDTH stroke to two DIFFERENT on-screen thicknesses — the body's own left/right edge
+ *     line would render measurably thinner (or thicker) than the exact same line running through the
+ *     head/tail caps directly above/below it, a visible step in stroke weight at the seam even after
+ *     everything else about the seam was unified. Sharing one viewBox width makes every piece's
+ *     MANIA_EDGE_WIDTH scale by the identical factor, so the note's own left/right edge lines are
+ *     pixel-exact continuations of each other across all three pieces, not just the same colour. */
+/** Corner radius as a fraction of a cap's height: ~10%, the same "de-sharpened, not de-cornered"
+ *  proportion app.css's own `--r1`(3px)/`--r2`(6px) panel radii sit in relative to the elements they
+ *  round — small enough to read as a crisp rectangle at a glance, not a capsule and not a chamfer. */
+const MANIA_CORNER = 4
+/** Edge-stroke width — traced directly on the fill's own boundary (SVG centres a stroke on the path
+ *  it draws, so half of this sits just inside the fill and half just outside it; there is no inset
+ *  gap to tune separately any more, see maniaNoteOverlayTexture's own doc for why round six collapsed
+ *  the old inset-keyline-plus-dark-ring pair into this one line). Thin enough to read as a printed
+ *  edge rather than a second border, thick enough to survive the raster's 2.5x scale and the note's
+ *  own on-screen minification. */
+const MANIA_EDGE_WIDTH = 1.6
+/** Stroke opacity for the white edge — near-opaque (std's own `hitcircleOverlayTexture` ring strokes
+ *  at 0.96) so it composites as genuinely WHITE over any column tint instead of a lighter shade of the
+ *  fill's own hue (round four's regression at 0.55: read as a same-hue "cartoon outline", not a
+ *  highlight — see maniaNoteOverlayTexture's own doc). */
+const MANIA_EDGE_OPACITY = 0.9
 
 export type ManiaNoteVariant = 'tap' | 'head' | 'body' | 'tail'
 
 export function maniaNoteTexture(colour: string, variant: ManiaNoteVariant): string {
-  // colour is accepted for resolveTexture signature compatibility but the fills below are authored
-  // ACHROMATIC-AROUND-#dfe7ff (the mania unity/NOTE_TEX_BASE) so noteTint()'s per-column tint reads
-  // true. Argon ArgonNotePiece: a solid rounded rect with a vertical luminance gradient (darker at
-  // the trailing edge, brightest #dfe7ff mid, lightest at the judgement-line-facing LEADING edge)
-  // plus a bright specular lip at the leading edge; the hold body is DARKER than the caps.
+  // `colour` is accepted only for resolveTexture's shared builder signature — every fill here is
+  // authored on a pure-white base (see this section's TINTING MODEL note) so the ruleset's per-column
+  // tint is applied verbatim.
   void colour
   if (variant === 'body') {
-    // Hold middle: darker than the caps (Argon Darken ~0.6) with a HORIZONTAL sheen so a long body
-    // stretched vertically still reads as a rounded tube (a horizontal gradient survives vertical
-    // stretch; a vertical one or a corner radius does not, so rx stays 0 — the caps supply the
-    // rounded silhouette). Authored 2:1 so placePiece scaling stays distortion-free.
-    const body = `
-      <defs><linearGradient id="mania-body" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="#565e7e"/>
-        <stop offset="50%" stop-color="#6f79a1"/>
-        <stop offset="100%" stop-color="#565e7e"/>
-      </linearGradient></defs>
-      ${roundedRect(2, 0, 60, 32, 0, { fill: 'url(#mania-body)', fillOpacity: 0.9 })}
-    `
-    return svg(64, 32, body)
+    // A hold's stretched middle. Authored as a plain SQUARE-CORNERED white slab, deliberately not
+    // sharing MANIA_CORNER: both its ends butt directly against a rounded cap (ManiaRuleset's
+    // placePiece stacks head/tail flush against it, same width — round seven, see this section's own
+    // header), so any corner radius here would only poke out past the caps' own straight sides, and a
+    // square-cornered single-value rect is the one shape that survives being stretched to an arbitrary
+    // hold length — any length, any aspect — with zero distortion. Same MANIA_NOTE_VIEW_W-wide viewBox
+    // as the head/tail caps (see that constant's own doc — resolution AND stroke-width alignment, not
+    // just resolution any more); a flat single-value fill would look identical at any width, so the
+    // fill itself is unaffected, only its overlay's stroke thickness depends on this.
+    return svg(MANIA_NOTE_VIEW_W, 8, roundedRect(0, 0, MANIA_NOTE_VIEW_W, 8, 0, { fill: WHITE }))
   }
+  // Head and tail are now the SAME size (MANIA_NOTE_VIEW_W × MANIA_NOTE_VIEW_H, matching a tap note —
+  // round seven dropped the old TAIL_HEIGHT_RATIO/HOLD_SPINE_RATIO size difference, see this section's
+  // own header) and differ ONLY in which end is rounded: a head's true outer end (the one that never
+  // touches the body — see placePiece's own doc for why this is always the texture's BOTTOM edge
+  // regardless of scroll direction) is rounded, its body-facing top edge stays square; a tail is the
+  // mirror image (its true outer end is the texture's TOP edge, its body-facing bottom stays square).
+  // `capsuleRect()` draws exactly that one-end-rounded silhouette; `tap` keeps the plain symmetric
+  // `roundedRect()` (all four corners, no adjoining piece to leave square for).
   if (variant === 'tail') {
-    // Far cap: dark at the rounded/outer end (bottom), bright toward the inner line-facing edge
-    // (top), with a specular lip on that inner edge (the ruleset flips this vertically at render).
-    const body = `
-      <defs><linearGradient id="mania-tail" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#eef2ff"/>
-        <stop offset="45%" stop-color="#dfe7ff"/>
-        <stop offset="100%" stop-color="#aeb9dd"/>
-      </linearGradient></defs>
-      ${capsuleRect(2, 0, 60, 32, 10, { bottomLeft: true, bottomRight: true }, { fill: 'url(#mania-tail)', fillOpacity: 0.98 })}
-      ${roundedRect(2, 0, 60, 6, 0, { fill: WHITE, fillOpacity: 0.6 })}
-    `
-    return svg(64, 32, body)
+    return svg(MANIA_NOTE_VIEW_W, MANIA_NOTE_VIEW_H, capsuleRect(0, 0, MANIA_NOTE_VIEW_W, MANIA_NOTE_VIEW_H, MANIA_CORNER, { topLeft: true, topRight: true }, { fill: WHITE }))
   }
-  // 'tap' and 'head' read identically — the head of a long note looks like a normal tap note.
-  // Vertical luminance ramp: trailing-dark (top) -> #dfe7ff mid -> leading-light (bottom), plus a
-  // bright specular lip on the leading (judgement-line-facing, bottom) edge — mirrors Argon's lip.
-  const body = `
-    <defs><linearGradient id="mania-tap" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#aeb9dd"/>
-      <stop offset="55%" stop-color="#dfe7ff"/>
-      <stop offset="100%" stop-color="#eef2ff"/>
-    </linearGradient></defs>
-    ${capsuleRect(2, 0, 60, 32, 10, { topLeft: true, topRight: true, bottomLeft: true, bottomRight: true }, { fill: 'url(#mania-tap)', fillOpacity: 0.98 })}
-    ${capsuleRect(2, 26, 60, 6, 6, { bottomLeft: true, bottomRight: true }, { fill: WHITE, fillOpacity: 0.6 })}
-  `
-  return svg(64, 32, body)
+  if (variant === 'head') {
+    return svg(MANIA_NOTE_VIEW_W, MANIA_NOTE_VIEW_H, capsuleRect(0, 0, MANIA_NOTE_VIEW_W, MANIA_NOTE_VIEW_H, MANIA_CORNER, { bottomLeft: true, bottomRight: true }, { fill: WHITE }))
+  }
+  return svg(MANIA_NOTE_VIEW_W, MANIA_NOTE_VIEW_H, roundedRect(0, 0, MANIA_NOTE_VIEW_W, MANIA_NOTE_VIEW_H, MANIA_CORNER, { fill: WHITE }))
 }
 
+/**
+ * The UNTINTED half of a note/hold-cap: ONE thin, near-opaque white stroke traced directly on the
+ * fill's own boundary — SAME rect, SAME corner radius (MANIA_CORNER) as maniaNoteTexture's fill, so
+ * this overlay is not a smaller shape sitting inside the fill, it IS the fill's own outline. Round
+ * five drew two concentric strokes here instead (a dark separation ring, then a white ring inset
+ * several px further in) — the same stack std's own `hitcircleOverlayTexture` draws over its tinted
+ * disc. That reads fine on a single lone hit circle; stacked dozens of times down a narrow mania
+ * column it reads as a badge/sticker border, not a flat rectangle, and was named directly in the
+ * user's round-five feedback (see this section's header). A single boundary stroke removes that
+ * "two concentric rings" impression outright: there is no dark ring because there is no longer a gap
+ * between the fill's own edge (which already contrasts against the dark playfield background) and the
+ * white line — they are the same edge now.
+ *
+ * Round four authored the white stroke at 0.55 opacity. Composited over a saturated tinted fill that
+ * reads as a BRIGHTER VERSION OF THE SAME HUE, not as white — exactly the "hard cartoon outline in the
+ * note's own colour" an independent design review called out (real screenshots showed a lighter-blue
+ * rim on blue notes, a lighter-violet rim on violet ones). std's own equivalent ring is stroked at 0.96
+ * — close enough to opaque that it reads as genuinely white on every combo colour it's tinted under.
+ * MANIA_EDGE_OPACITY below stays in that near-opaque range for the same reason.
+ *
+ * `variant === 'body'` CANNOT reuse that same "stroke the whole rect" trick, for a reason specific to
+ * how a hold's body is rendered: ManiaRuleset stretches this texture non-uniformly to an arbitrary
+ * on-screen length (`.height = spanLen`, any hold duration), scaling only the Y axis. A stroke drawn
+ * across the TOP/BOTTOM of the source rect would stretch right along with it — a hairline that reads
+ * fine at the tiny 8px source height balloons into a soft, tens-of-pixels-tall band the instant a real
+ * hold multiplies that axis by 20-50×, exactly the "candy/water-pipe cylinder" glow band round 3's
+ * independent review already flagged once (this section's own header). So `body` keeps its own
+ * treatment: two plain FILLED bars tracing only the LEFT/RIGHT edges (parallel to the stretch axis, so
+ * no amount of Y-stretch can widen them) at the same MANIA_EDGE_WIDTH/OPACITY as every other piece's
+ * boundary stroke, leaving the top/bottom edges bare — there is genuinely nothing to trace there any
+ * more (round seven: no head/tail overlay reaches its own body-facing edge either, see below), so no
+ * seam is possible in either direction. Same MANIA_NOTE_VIEW_W-wide viewBox as the fill (see that
+ * constant's own doc) — resolution AND, since round seven, exact stroke-width alignment with the
+ * head/tail caps' own left/right lines either side of it.
+ *
+ * `variant === 'head'`/`'tail'` (round seven): NOT a closed rect stroke any more. A hold's cap butts
+ * directly against its own body with no gap and no size difference (maniaNoteTexture's own doc), so
+ * stroking that shared boundary would draw a second line exactly on top of the one the neighbouring
+ * piece already sits on — the "two parallel white lines at the seam" an independent review's pixel-
+ * level inspection of round six caught directly. `capsuleEndOutline()` (svgShapes.ts) draws an OPEN
+ * path instead: the two straight sides plus the rounded corners at the note's own true outer end only
+ * (matching maniaNoteTexture's own fill shape exactly), stopping dead at the body-facing edge rather
+ * than closing the rectangle across it. There is nothing left to double up.
+ */
+export function maniaNoteOverlayTexture(variant: ManiaNoteVariant = 'tap'): string {
+  if (variant === 'body') {
+    const edgeStyle = { fill: WHITE, fillOpacity: MANIA_EDGE_OPACITY } as const
+    const body = `
+      ${roundedRect(0, 0, MANIA_EDGE_WIDTH, 8, 0, edgeStyle)}
+      ${roundedRect(MANIA_NOTE_VIEW_W - MANIA_EDGE_WIDTH, 0, MANIA_EDGE_WIDTH, 8, 0, edgeStyle)}
+    `
+    return svg(MANIA_NOTE_VIEW_W, 8, body)
+  }
+  const strokeStyle = { stroke: WHITE, strokeWidth: MANIA_EDGE_WIDTH, strokeOpacity: MANIA_EDGE_OPACITY } as const
+  const w = MANIA_NOTE_VIEW_W
+  const h = MANIA_NOTE_VIEW_H
+  if (variant === 'tail') return svg(w, h, capsuleEndOutline(0, 0, w, h, MANIA_CORNER, 'top', strokeStyle))
+  if (variant === 'head') return svg(w, h, capsuleEndOutline(0, 0, w, h, MANIA_CORNER, 'bottom', strokeStyle))
+  return svg(w, h, roundedRect(0, 0, w, h, MANIA_CORNER, { fill: 'none', ...strokeStyle }))
+}
+
+/** The receptor socket — the one FIXED piece of stage architecture a note lands on, as opposed to the
+ *  falling notes themselves. Same MANIA_CORNER radius, plain `roundedRect()` silhouette and flat-fill
+ *  material as a note (so a note visually "docks" into its receptor rather than two unrelated shapes
+ *  meeting) — no shear. Round four cut the receptor's outer edge at this project's global shear angle
+ *  on the theory that mania architecture deserved one callback to that signature; an independent
+ *  design review rejected it (see svgShapes.ts's own retrospective comment for the full argument: this
+ *  project's real shear is a barely-visible lean on small secondary chrome, never a big static coloured
+ *  block's own outline, and a cut top edge reads as a foreign rhythm-game "keycap", not this app's own
+ *  parallelogram accent). The receptor's own "this is where you press" cue is instead exactly what the
+ *  review's own suggestion #1 asked for: the judgement-line datum sitting on its near edge (already a
+ *  bright, ManiaRuleset-drawn bar) plus that line's own ambient glow (LINE_GLOW_* in ManiaRuleset.ts) —
+ *  a lighting/position cue, not a geometry cue, so the receptor itself can stay the same small-radius
+ *  rect every other mania element is. Idle is stroke-only (a hollow socket, ManiaRuleset's
+ *  `RECEPTOR_IDLE_ALPHA` applying the rest); pressed is the same silhouette solid-filled — an ink
+ *  change, not a brightness change, matching the press-feedback design already argued for in
+ *  ManiaRuleset.ts's constants block. Authored white/untinted at the fill level; ManiaRuleset applies
+ *  the column tint. */
 export function maniaKeyTexture(colour: string, pressed: boolean): string {
-  // Official Argon ArgonKeyArea is a FILLED, glowing key area with NO border stroke (the outlined
-  // box read as "不兼容"). Clean filled/rounded key at a readable opacity, plus a subtle bright
-  // bottom edge instead of a full border. Fill stays the tintable achromatic base colour.
-  const body = `
-    ${roundedRect(2, 2, 60, 36, 6, { fill: colour, fillOpacity: pressed ? 0.92 : 0.55 })}
-    ${capsuleRect(2, 32, 60, 6, 6, { bottomLeft: true, bottomRight: true }, { fill: WHITE, fillOpacity: pressed ? 0.5 : 0.28 })}
-  `
-  return svg(64, 40, body)
+  void colour
+  const w = MANIA_NOTE_VIEW_W
+  const h = 48
+  if (!pressed) return svg(w, h, roundedRect(0, 0, w, h, MANIA_CORNER, { fill: 'none', stroke: WHITE, strokeWidth: 3, strokeOpacity: 0.9 }))
+  return svg(w, h, roundedRect(0, 0, w, h, MANIA_CORNER, { fill: WHITE }))
+}
+
+/** Additive hit-target wash for an imported skin's own `mania-stage-bottom`/`-hint` lookup (unused by
+ *  this project's own default-skin render path — ManiaRuleset draws its landing zone as flat Graphics
+ *  fills instead, see that file's own LANDING_ZONE_* constants). Kept flat/untinted for consistency
+ *  with every other element in this section. */
+export function maniaHitTargetTexture(): string {
+  const w = MANIA_NOTE_VIEW_W
+  const h = MANIA_NOTE_VIEW_H
+  return svg(w, h, roundedRect(0, 0, w, h, MANIA_CORNER, { fill: WHITE, fillOpacity: 0.3 }))
+}
+
+/** Per-column key-press wash for an imported skin's own `mania-stage-light` lookup (unused by this
+ *  project's own default-skin render path — see maniaHitTargetTexture's own doc for why). A flat
+ *  translucent slab rather than a gradient ramp, matching this section's no-gradient-fills rule. */
+export function maniaColumnLightTexture(): string {
+  return svg(8, 256, roundedRect(0, 0, 8, 256, 0, { fill: WHITE, fillOpacity: 0.35 }))
+}
+
+/** Hit-target-edge accent line for an imported skin's own `mania-key-line` lookup (unused by this
+ *  project's own default-skin render path — ManiaRuleset's judgement-line datum is drawn directly as
+ *  a Sprite, see that file's own JUDGEMENT_LINE_* constants). */
+export function maniaKeyLineTexture(): string {
+  const w = MANIA_NOTE_VIEW_W
+  const h = MANIA_CORNER
+  return svg(w, h, roundedRect(0, 0, w, h, h / 2, { fill: WHITE }))
+}
+
+/** Small paired dots for an imported skin's own `mania-key-icon` lookup (unused by this project's own
+ *  default-skin render path). One shared disc texture, drawn twice per column by a real skin. */
+export function maniaKeyIconTexture(): string {
+  return svg(8, 8, circle(4, 4, 4, { fill: WHITE }))
 }
 
 export function maniaStageBarTexture(): string {
-  // Was ~12% white and effectively invisible. Restyle as a subtle bright edge gradient (brighter
-  // down the middle of the frame bar) so the stage frame/separators read. Kept achromatic; the
-  // ManiaRuleset controls the Sprite alpha on top of this.
-  const body = `
-    <defs><linearGradient id="mania-stage-bar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.42"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.14"/>
-    </linearGradient></defs>
-    ${roundedRect(0, 0, 16, 256, 0, { fill: 'url(#mania-stage-bar)' })}
-  `
-  return svg(16, 256, body)
-}
-
-export function maniaStageHintTexture(): string {
-  return svg(256, 16, roundedRect(0, 6, 256, 4, 2, { fill: WHITE, fillOpacity: 0.8 }))
+  // Flat solid hairline — the stage panel's own edge, drawn at low alpha with NORMAL blending by
+  // ManiaRuleset. Not a light source.
+  return svg(8, 256, roundedRect(0, 0, 8, 256, 0, { fill: WHITE, fillOpacity: 0.9 }))
 }
 
 export function maniaWarningArrowTexture(): string {
@@ -369,33 +564,27 @@ export function maniaWarningArrowTexture(): string {
 // ---- osu!taiko ----------------------------------------------------------------------------------
 
 export function taikoDonTexture(): string {
-  // Taiko notes bake their colour directly (NOT tinted), so unlike the mania/osu bases these get a
-  // COLOURED radial luminance ramp + specular gloss (like the osu hitcircle / catch fruit) for
-  // dimensionality — keeping don's existing red hue, just no longer a flat fill.
+  // FLAT. Was a 3-stop coloured radial ramp + an off-centre specular gloss (a shiny ball). Now one
+  // solid red disc, its existing white rim ring, a dark separation stroke just inside that ring so
+  // the rim still pops against a bright background, and a thin bright arc along the upper inner
+  // edge — Argon-style border+edge-light instead of ramped shading.
   const body = `
-    ${shadedDisc('taiko-don', 64, 64, 58, [
-      { offset: 0, colour: '#ff8a8a' },
-      { offset: 0.55, colour: '#f05a5a' },
-      { offset: 1, colour: '#e23b3b' },
-    ])}
-    ${discGloss('taiko-dong', 64, 64, 58, { x: 50, y: 46, r: 48, opacity: 0.36 })}
+    ${circle(64, 64, 58, { fill: '#ea4d4d' })}
+    ${ring(64, 64, 51, 'rgba(0,0,0,0.22)', 2)}
+    ${arc(64, 64, 47, 170, 335, WHITE, 3, 0.3)}
     ${ring(64, 64, 55, WHITE, 6, 0.9)}
   `
   return svg(128, 128, body)
 }
 
 export function taikoKatTexture(): string {
-  // Kat keeps its hollow-centre donut (distinct silhouette from don) but the ring gets a coloured
-  // radial ramp; donut() passes fill verbatim so a `url(#id)` gradient fill works. The gloss sits on
-  // the top of the ring (not the transparent hollow) for a subtle sheen.
+  // FLAT. Kat keeps its hollow-centre donut (distinct silhouette from don); the ring's coloured
+  // radial ramp and its gloss are replaced by a solid blue fill plus the same dark separation
+  // stroke + thin upper-edge highlight arc as don, so the two heads stay siblings visually.
   const body = `
-    <defs><radialGradient id="taiko-kat" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#8ab4ff"/>
-      <stop offset="55%" stop-color="#5a8bf0"/>
-      <stop offset="100%" stop-color="#3b6fe2"/>
-    </radialGradient></defs>
-    ${donut(64, 64, 58, 30, 'url(#taiko-kat)')}
-    ${discGloss('taiko-katg', 64, 64, 58, { x: 64, y: 26, r: 22, opacity: 0.32 })}
+    ${donut(64, 64, 58, 30, '#4a7ee8')}
+    ${ring(64, 64, 51, 'rgba(0,0,0,0.22)', 2)}
+    ${arc(64, 64, 47, 190, 320, WHITE, 3, 0.28)}
     ${ring(64, 64, 55, WHITE, 6, 0.9)}
   `
   return svg(128, 128, body)
@@ -433,19 +622,19 @@ export function taikoBalloonTexture(): string {
 // Sprite.tint to the combo colour (bananas: Banana.getBananaColour's own palette), exactly like
 // osu!lazer's LegacyCatchHitObjectPiece (`colouredSprite.Colour = AccentColour` over a white base).
 // A baked hue here would multiply against that tint and read muddy, so every fill stays greyscale.
-// The white→grey ramp (rather than flat white) survives the tint as a lit-centre/darker-rim shaded
-// fruit instead of a flat plastic slab — the same reason osu!standard's hitcircle uses shadedDisc.
+// FLAT: the white→grey ramps these used to carry are gone. Each body is one solid off-white fill
+// with a dark keyline (black survives any multiply-tint, so the outline reads on every combo
+// colour) and a thin pure-white edge highlight (brighter than the body fill, so it survives the
+// tint as a lit edge) — the same border+edge-light language as osu!standard's hit circle.
 
 /** osu!catch fruit body. `kind` is accepted for call-site compatibility but no longer affects the
  *  output — the fruit's colour is the runtime combo tint, not the fruit name, so every fruit
  *  resolves ONE shared base texture and Pixi batches them into a single draw call. */
 export function fruitTexture(_kind?: string): string {
   const body = `
-    ${shadedDisc('fruit-body', 32, 36, 26, [
-      { offset: 0, colour: '#ffffff' },
-      { offset: 0.62, colour: '#e8e8e8' },
-      { offset: 1, colour: '#8f8f8f' },
-    ])}
+    ${circle(32, 36, 26, { fill: '#e6e6e6' })}
+    ${circle(32, 36, 25, { fill: 'none', stroke: 'rgba(0,0,0,0.35)', strokeWidth: 2 })}
+    ${arc(32, 36, 20, 165, 340, '#ffffff', 3, 0.85)}
     ${roundedRect(29, 4, 6, 14, 3, { fill: '#cfcfcf' })}
     ${polygon(
       [
@@ -460,24 +649,25 @@ export function fruitTexture(_kind?: string): string {
 }
 
 export function bananaTexture(): string {
+  // FLAT. Was a corner-to-corner white→grey linearGradient. Solid fill + dark keyline + a bright
+  // inner rule along the crescent's outer curve.
+  const d = 'M 12 52 C 10 30, 24 10, 46 8 C 40 14, 30 26, 26 44 C 24 50, 18 54, 12 52 Z'
   const body = `
-    <defs><linearGradient id="banana-shade" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#9a9a9a"/>
-    </linearGradient></defs>
-    <path d="M 12 52 C 10 30, 24 10, 46 8 C 40 14, 30 26, 26 44 C 24 50, 18 54, 12 52 Z" fill="url(#banana-shade)"/>
+    ${path(d, { fill: '#e6e6e6' })}
+    ${path(d, { fill: 'none', stroke: 'rgba(0,0,0,0.35)', strokeWidth: 2 })}
+    <path d="M 15 46 C 14 30, 26 15, 42 11" fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="2.5" stroke-linecap="round"/>
   `
   return svg(64, 64, body)
 }
 
 export function dropletTexture(): string {
+  // FLAT. Was an off-centre radialGradient. Solid fill + dark keyline + a short bright arc on the
+  // bulb's upper-left edge.
+  const d = 'M 16 4 C 24 16, 30 24, 30 32 A 14 14 0 1 1 2 32 C 2 24, 8 16, 16 4 Z'
   const body = `
-    <defs><radialGradient id="droplet-shade" cx="45%" cy="62%" r="60%">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="60%" stop-color="#e6e6e6"/>
-      <stop offset="100%" stop-color="#8f8f8f"/>
-    </radialGradient></defs>
-    <path d="M 16 4 C 24 16, 30 24, 30 32 A 14 14 0 1 1 2 32 C 2 24, 8 16, 16 4 Z" fill="url(#droplet-shade)"/>
+    ${path(d, { fill: '#e6e6e6' })}
+    ${path(d, { fill: 'none', stroke: 'rgba(0,0,0,0.35)', strokeWidth: 1.6 })}
+    ${arc(16, 32, 9, 170, 265, '#ffffff', 2.2, 0.85)}
   `
   return svg(32, 40, body)
 }

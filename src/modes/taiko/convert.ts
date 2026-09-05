@@ -96,8 +96,12 @@ function computeSpinnerRequiredHits(durationMs: number, overallDifficulty: numbe
 
 export interface ConvertedTaikoBeatmap {
   objects: TaikoObject[]
-  /** Total hit-object count (notes + drumrolls + spinners), used by AccumulatingHealthProcessor. */
-  hitObjectCount: number
+  /**
+   * Count of plain don/kat hit notes ONLY (excludes drumrolls and spinners/swells) — this is the
+   * exact `beatmap.HitObjects.OfType<Hit>().Count()` denominator TaikoHealthProcessor.ApplyBeatmap
+   * feeds into `hpMultiplier` (see health.ts's AccumulatingHealthProcessor constructor doc).
+   */
+  hitNoteCount: number
   /** Purely-visual bar line markers -- see generateBarLines() below and types.ts's TaikoBarLine doc. */
   barLines: TaikoBarLine[]
 }
@@ -202,5 +206,7 @@ export function convertTaikoBeatmap(beatmap: Beatmap, mods: readonly string[] = 
   for (const obj of objects) endTime = Math.max(endTime, objectEndTime(obj))
   const barLines = generateBarLines(beatmap, endTime, constantSpeed)
 
-  return { objects, hitObjectCount: objects.length, barLines }
+  const hitNoteCount = objects.reduce((count, obj) => count + (obj.kind === 'hit' ? 1 : 0), 0)
+
+  return { objects, hitNoteCount, barLines }
 }

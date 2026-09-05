@@ -9,6 +9,61 @@ export interface PlayfieldApp {
 export const PLAYFIELD_WIDTH = 512
 export const PLAYFIELD_HEIGHT = 384
 
+/**
+ * Fraction of the canvas height reserved as blank margin at the top AND at the bottom when
+ * letterboxing the playfield (see `letterboxTransform`). 0.12 each side, i.e. the play box is the
+ * middle 76% of the canvas height.
+ *
+ * This used to be CSS on `.stage-host` (`top: 12%; bottom: 12%`), which made the *canvas itself*
+ * only 76% of the screen tall. That was a real visual defect, not just an implementation detail:
+ * a canvas is a hard clip boundary, so everything osu! draws which legitimately overflows the
+ * 512x384 box — most obviously approach circles, which start at 4x the object radius and so reach
+ * ~250px beyond an object sitting near the playfield edge, plus hit lighting and slider body
+ * glow — was guillotined along a dead-straight horizontal line at 12%/88% of the window height.
+ * Measured on a real storyboarded beatmap (2478873 Imperial Circus, AT, 1600x900): a step of
+ * +9.05 mean luminance from row 107 to row 108 spanning ~450px of width, sitting on top of the
+ * storyboard art — the same "hard axis-aligned seam over the background" complaint the kiai wash
+ * already had to be rewritten (drawKiaiWash, modes/osu/renderer.ts) to get rid of.
+ *
+ * Official osu! never does this: the playfield adjustment containers scale/position content, they
+ * do not mask it, so overflow just draws over the rest of the screen. So the canvas is now
+ * full-bleed (`.stage-host { inset: 0 }`) and the inset moved *into the letterbox maths* here —
+ * which keeps the play box at exactly the same on-screen size and position as before while giving
+ * that overflow somewhere to go.
+ */
+export const GAMEPLAY_LETTERBOX_INSET_Y = 0.12
+
+export interface LetterboxTransform {
+  scale: number
+  x: number
+  y: number
+}
+
+/**
+ * The one source of truth for "where does playfield coordinate (0,0) land on this canvas, and how
+ * big is a playfield pixel". `insetY` is the per-side fraction of `canvasHeight` excluded from the
+ * fit (see GAMEPLAY_LETTERBOX_INSET_Y); the resulting box stays centred in the *full* canvas, so
+ * with a symmetric inset the centring maths is unchanged.
+ *
+ * Anything that needs to convert between playfield px and canvas px — `createPlayfieldApp`'s own
+ * resize below, `.stage-host`'s consumers in GameplayScreen.svelte, and the synthetic-pointer
+ * judgement tests — must go through this rather than re-deriving `min(w/512, h/384)`, which is now
+ * only correct when `insetY` is 0.
+ */
+export function letterboxTransform(
+  canvasWidth: number,
+  canvasHeight: number,
+  insetY = 0,
+): LetterboxTransform {
+  const fitHeight = canvasHeight * (1 - 2 * insetY)
+  const scale = Math.min(canvasWidth / PLAYFIELD_WIDTH, fitHeight / PLAYFIELD_HEIGHT)
+  return {
+    scale,
+    x: (canvasWidth - PLAYFIELD_WIDTH * scale) / 2,
+    y: (canvasHeight - PLAYFIELD_HEIGHT * scale) / 2,
+  }
+}
+
 // --- taiko 专属横条变换 ------------------------------------------------------------------------
 //
 // 上面那套 512x384 letterbox 是给 osu!/mania/catch 用的：resize()（下面）把 app.stage 整体按
@@ -24,7 +79,17 @@ export const PLAYFIELD_HEIGHT = 384
 // `screenX = localX` —— taiko root 的本地坐标系因此精确等于真实 canvas 的 CSS 像素坐标（原点在左上
 // 角），且这个抵消只作用在这一个子节点上：stage 本身的 scale/position 完全不动，osu!/mania/catch
 // 挂在同一个 stage 下的其它子节点（这几个模式各自的 root）不会受到任何影响。
-const stageApps = new WeakMap<Container, Application>()
+const stageApps = new WeakMap<Container, { app: Application; insetY: number }>()
+
+/** The blank-margin-excluded band of the canvas that the playfield is fitted into — see
+ *  GAMEPLAY_LETTERBOX_INSET_Y. In canvas CSS px, i.e. exactly the coordinate space taiko's root
+ *  lives in once attachTaikoStageTransform has cancelled the parent letterbox. */
+export interface PlayfieldSafeArea {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 /**
  * taiko 专属 stage 变换（见上）。`root` 必须是 `stage`（loadBeatmap 收到的那个 Container，也就是
@@ -36,19 +101,32 @@ const stageApps = new WeakMap<Container, Application>()
  *
  * 返回 dispose()：调用方（TaikoRuleset.loadBeatmap）每次重建/dispose() 时必须调用它解除监听，否则旧
  * root 会残留一个指向已销毁 Container 的 resize 监听。
+ *
+ * `onResize` 收到的是 **safe area**（见 GAMEPLAY_LETTERBOX_INSET_Y），不是裸的 canvas 尺寸：canvas
+ * 现在是整屏全出血的（`.stage-host { inset: 0 }`），上下 12% 的留白已经从 CSS 挪进 letterbox 数学里，
+ * 所以"给 HUD 留边的那块区域"必须由这里显式交出去，否则 taiko 的横条会按整屏高度重新算高度、并贴到
+ * 屏幕最顶上盖住左上角 HUD（TOP_HUD_CLEARANCE 的注释里描述的正是那个已修过的问题）。taiko root 的
+ * 本地坐标系仍然精确等于 canvas CSS 像素，safe area 只是这套坐标里的一个矩形。
  */
 export function attachTaikoStageTransform(
   stage: Container,
   root: Container,
-  onResize: (screenWidth: number, screenHeight: number) => void,
+  onResize: (area: PlayfieldSafeArea) => void,
 ): () => void {
-  const app = stageApps.get(stage)
-  if (!app) return () => {} // 理论上不会发生：createPlayfieldApp 总是先注册好 stage 才把它交出去
+  const entry = stageApps.get(stage)
+  if (!entry) return () => {} // 理论上不会发生：createPlayfieldApp 总是先注册好 stage 才把它交出去
+  const { app, insetY } = entry
   const apply = (): void => {
     const s = app.stage.scale.x || 1
     root.scale.set(1 / s)
     root.position.set(-app.stage.position.x / s, -app.stage.position.y / s)
-    onResize(app.screen.width, app.screen.height)
+    const marginY = app.screen.height * insetY
+    onResize({
+      x: 0,
+      y: marginY,
+      width: app.screen.width,
+      height: app.screen.height - marginY * 2,
+    })
   }
   app.renderer.on('resize', apply)
   apply()
@@ -136,7 +214,10 @@ export interface RenderPrefs {
   showFpsMeter: boolean
 }
 
-const DEFAULT_RENDER_PREFS: RenderPrefs = { maxFps: 0, showFpsMeter: false }
+// showFpsMeter 默认 true：帧率问题是这个项目当前最需要真机数据才能继续排查的一类 bug（开发机没有
+// 独显，测不出真实帧率），读数默认可见能让用户不必先摸清 Ctrl+Shift+F/设置页开关在哪，一进游戏就能
+// 报出真实数字。
+const DEFAULT_RENDER_PREFS: RenderPrefs = { maxFps: 0, showFpsMeter: true }
 
 let renderPrefs: RenderPrefs = { ...DEFAULT_RENDER_PREFS }
 
@@ -450,7 +531,18 @@ function handleMeterHotkeys(e: KeyboardEvent): void {
   }
 }
 
-export async function createPlayfieldApp(container: HTMLElement): Promise<PlayfieldApp> {
+export interface PlayfieldAppOptions {
+  /** Per-side fraction of the canvas height kept clear of the letterboxed play box — see
+   *  GAMEPLAY_LETTERBOX_INSET_Y. Defaults to 0 (fit the whole canvas), which is what the editor
+   *  wants: its canvas host is already sized to exactly the area the playfield should occupy. */
+  insetY?: number
+}
+
+export async function createPlayfieldApp(
+  container: HTMLElement,
+  options: PlayfieldAppOptions = {},
+): Promise<PlayfieldApp> {
+  const insetY = options.insetY ?? 0
   const app = new Application()
   await app.init({
     resizeTo: container,
@@ -482,7 +574,7 @@ export async function createPlayfieldApp(container: HTMLElement): Promise<Playfi
   // Ruleset.ts) 只交出裸的 `stage: Container`，这是它找回真实 canvas 尺寸/renderer resize 事件的唯一
   // 途径，而不必为了 taiko 一家去加宽那个所有模式共用的接口。WeakMap 键是 Container 本身，stage 被
   // destroy() 后随它一起被回收，不需要手动清理。
-  stageApps.set(app.stage, app)
+  stageApps.set(app.stage, { app, insetY })
   container.appendChild(app.canvas)
 
   // FPS 读数是 position:absolute，需要容器本身是定位上下文。.stage-host 已经是 absolute；
@@ -524,12 +616,9 @@ export async function createPlayfieldApp(container: HTMLElement): Promise<Playfi
   window.addEventListener('keydown', handleMeterHotkeys)
 
   const resize = () => {
-    const scale = Math.min(app.screen.width / PLAYFIELD_WIDTH, app.screen.height / PLAYFIELD_HEIGHT)
-    app.stage.scale.set(scale)
-    app.stage.position.set(
-      (app.screen.width - PLAYFIELD_WIDTH * scale) / 2,
-      (app.screen.height - PLAYFIELD_HEIGHT * scale) / 2,
-    )
+    const t = letterboxTransform(app.screen.width, app.screen.height, insetY)
+    app.stage.scale.set(t.scale)
+    app.stage.position.set(t.x, t.y)
   }
   app.renderer.on('resize', resize)
   resize()

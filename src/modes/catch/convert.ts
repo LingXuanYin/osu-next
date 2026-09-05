@@ -14,11 +14,13 @@
 //
 // Tiny droplets (`tinyDropletsBetween` below) are `JuiceStream.CreateNestedHitObjects`'s
 // tiny-droplet loop, ported verbatim: only generated between two consecutive real events (head/
-// tick/repeat/tail) at least 80ms apart (int-truncated), spaced by that gap halved-until-<=100ms,
-// and each nudged by `CatchBeatmapProcessor.ApplyPositionOffsets`'s ±20px `TinyDroplet.XOffset`
-// (clamped so the final X stays on the playfield). The XOffset roll itself reuses this module's
-// own mulberry32 stream (see that function's doc for why this isn't a bit-exact port of stable's
-// `LegacyRandom` sequence, just the same "uniform -20..20 jitter" shape and determinism).
+// tick/repeat/tail, plus the invisible `LegacyLastTick` pseudo-event injected right before each
+// slider's Tail — see `convertSlider`'s own doc) at least 80ms apart (int-truncated), spaced by
+// that gap halved-until-<=100ms, and each nudged by `CatchBeatmapProcessor.ApplyPositionOffsets`'s
+// ±20px `TinyDroplet.XOffset` (clamped so the final X stays on the playfield). The XOffset roll
+// itself reuses this module's own mulberry32 stream (see that function's doc for why this isn't a
+// bit-exact port of stable's `LegacyRandom` sequence, just the same "uniform -20..20 jitter" shape
+// and determinism).
 
 import type { Beatmap, Slider, Spinner } from '../../beatmap/types'
 import { buildSliderPath, positionAtSlide, type Vec2 } from '../../beatmap/sliderPath'
@@ -130,8 +132,15 @@ function convertSlider(beatmap: Beatmap, slider: Slider, sliderTickRate: number,
 
   const tickInterval = sliderTickRate > 0 ? beatLength / sliderTickRate : Infinity
   if (Number.isFinite(tickInterval) && tickInterval > 0) {
-    // Ticks stop a small margin before the span's end node so they never land on top of it.
-    const edgeMargin = Math.min(tickInterval * 0.5, 10)
+    // `SliderEventGenerator.generateTicks`'s `minDistanceFromEnd = velocity * 10` (a *distance*,
+    // px travelled in 10ms) with `if (d >= length - minDistanceFromEnd) break`: since d = velocity
+    // * timeAlongSpan for a constant-velocity slider, that distance cutoff is algebraically a flat
+    // 10ms *time* margin before the span's end (`length / velocity == spanDuration`), independent
+    // of tickDistance/tickInterval. This previously used `min(tickInterval * 0.5, 10)`, which
+    // shrinks below the real 10ms cutoff whenever tickInterval < 20ms (fast SliderTickRate / short
+    // beat length), generating a different final droplet near the span boundary than official
+    // (audit finding, confirmed_bug).
+    const edgeMargin = 10
     for (let span = 0; span < slider.slides; span++) {
       const spanStart = slider.time + span * timePerSpan
       for (let d = tickInterval; d <= timePerSpan - edgeMargin; d += tickInterval) {
@@ -144,10 +153,38 @@ function convertSlider(beatmap: Beatmap, slider: Slider, sliderTickRate: number,
 
   events.sort((a, b) => a.time - b.time)
 
-  const withTiny: CatchObject[] = []
-  for (let i = 0; i < events.length; i++) {
-    withTiny.push(events[i])
-    if (i < events.length - 1) withTiny.push(...tinyDropletsBetween(events[i], events[i + 1], rng))
+  // `SliderEventGenerator.Generate`'s `LegacyLastTick` pseudo-event: injected into the event
+  // stream immediately before the Tail (never itself becomes a nested Fruit/Droplet —
+  // `JuiceStream.CreateNestedHitObjects`'s switch has no case for `SliderEventType.LegacyLastTick`)
+  // purely as an extra tiny-droplet gap anchor, so the final segment's tiny droplets are timed
+  // against it instead of directly against the Tail. Time: `max(startTime + totalDuration/2,
+  // finalSpanStartTime + spanDuration + TAIL_LENIENCY)` with `TAIL_LENIENCY = -36`. Previously this
+  // port had no equivalent, so the tail's last 1-2 tiny droplets were timed/positioned slightly
+  // differently than official (audit finding, confirmed_bug).
+  const totalDuration = slider.slides * timePerSpan
+  const finalSpanIndex = slider.slides - 1
+  const finalSpanStartTime = slider.time + finalSpanIndex * timePerSpan
+  const legacyLastTickTime = Math.max(slider.time + totalDuration / 2, finalSpanStartTime + timePerSpan - 36)
+  let legacyLastTickProgress = (legacyLastTickTime - finalSpanStartTime) / timePerSpan
+  if (slider.slides % 2 === 0) legacyLastTickProgress = 1 - legacyLastTickProgress
+  const legacyLastTickPos = positionAtWholeProgress((finalSpanIndex + legacyLastTickProgress) / slider.slides)
+  const legacyLastTick: CatchObject = {
+    kind: 'fruit',
+    time: legacyLastTickTime,
+    x: legacyLastTickPos.x,
+    affectsCombo: false,
+    comboColourIndex,
+    hyperDashTarget: null,
+  }
+
+  const anchors = [...events]
+  let insertAt = anchors.length
+  while (insertAt > 0 && anchors[insertAt - 1].time > legacyLastTick.time) insertAt--
+  anchors.splice(insertAt, 0, legacyLastTick)
+
+  const withTiny: CatchObject[] = [...events]
+  for (let i = 0; i < anchors.length - 1; i++) {
+    withTiny.push(...tinyDropletsBetween(anchors[i], anchors[i + 1], rng))
   }
   return withTiny
 }
@@ -186,9 +223,14 @@ const CATCH_CONVERT_RNG_SEED = 1337
  * the spinner's own (irrelevant, catch spinners have no X) position.
  */
 function convertSpinner(spinner: Spinner, comboColourIndex: number, rng: () => number): CatchObject[] {
+  // `BananaShower.createBananas`: `spacing` is computed from the *raw* (non-truncated)
+  // `EndTime - StartTime`; only the loop bounds (`startTime`/`endTime` below) are separately
+  // int-truncated — the truncation is never folded into the spacing subtraction. Previously this
+  // truncated first and then subtracted, which can differ from official by up to ~2ms whenever
+  // spinner.time/endTime aren't whole milliseconds (audit finding, confirmed_bug).
   const startTime = Math.trunc(spinner.time)
   const endTime = Math.trunc(spinner.endTime)
-  let spacing = endTime - startTime
+  let spacing = spinner.endTime - spinner.time
   while (spacing > 100) spacing /= 2
 
   if (spacing <= 0) {

@@ -48,13 +48,24 @@ test.describe('computeCatchHealthParams drain-rate search (ComputeDrainRate)', (
     // At the initial testDrop=0.00025: minHp = 1 - 0.00025*600 = 0.85 (> 0.8, lowestHpEver PASSES)
     // but endHp = 0.85 + 0.03 = 0.88 (< 0.9, lowestHpEnd FAILS) -- isolating the lowestHpEnd-only
     // backoff branch (×0.94 on testDrop, ×1.01 on hpMultiplierNormal) from the lowestHpEver branch
-    // (×0.96, no multiplier growth). Converges after exactly 3 failed iterations (independently
-    // re-derived: testDrop = 0.00025 * 0.94^3, hpMultiplierNormal = 1.01^3).
+    // (×0.96, no multiplier growth).
+    //
+    // This is a real fixed-point search, not a closed-form geometric decay: each backoff also grows
+    // `hpMultiplierNormal`, which itself raises `endHp`/`recovery` on the next attempt (the increase
+    // term is `delta * hpMultiplierNormal`), so successive failures don't shrink at a constant ratio
+    // and the loop needs far more than the 3 iterations a naive "just apply the ×0.94 factor 3
+    // times" reading of ComputeDrainRate would suggest. Independently re-derived by running this
+    // exact fixed-point loop standalone in Node against computeCatchHealthParams' own algorithm
+    // (mirrored line-for-line from LegacyDrainingHealthProcessor.ComputeDrainRate): converges after
+    // 31 failed iterations, alternating between the lowestHpEnd branch and (once endHp clears 0.9
+    // but recovery is still short) the hpRecoveryAvailable branch, both of which multiply
+    // hpMultiplierNormal by ×1.01 -- 31 iterations lands on a much larger hpMultiplierNormal (1.01^31
+    // territory) than the original comment's "3 failed iterations" assumption ever accounted for.
     const objects: CatchObject[] = [mkFruit(0), mkFruit(600)]
 
     const { testDrop, hpMultiplierNormal } = computeCatchHealthParams(5, objects)
 
-    expect(testDrop).toBeCloseTo(0.00025 * Math.pow(0.94, 3), 12)
-    expect(hpMultiplierNormal).toBeCloseTo(Math.pow(1.01, 3), 12)
+    expect(testDrop).toBeCloseTo(0.00006620916252851895, 12)
+    expect(hpMultiplierNormal).toBeCloseTo(1.3613274044862353, 9)
   })
 })

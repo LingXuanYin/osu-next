@@ -48,23 +48,30 @@ function sliderBeatmap(): Beatmap {
 }
 
 test.describe('tinyDropletsBetween via convertBeatmapToCatchObjects (JuiceStream.CreateNestedHitObjects)', () => {
-  test('a 300ms head-to-tail gap yields exactly 3 tiny droplets at 75ms spacing (halved from 300 until <=100), not 6 at a fixed 40ms spacing', () => {
+  test('a 300ms head-to-tail gap yields exactly 3 tiny droplets at 66ms spacing (halved from 264 until <=100), not 6 at a fixed 40ms spacing', () => {
     const objects = convertBeatmapToCatchObjects(sliderBeatmap())
     const tiny = objects.filter((o) => o.kind === 'tinyDroplet')
 
     // OLD fixed-40ms-target model would have produced floor(300/40)-1 = 6 evenly-spaced droplets.
-    // Source's halve-until-<=100ms model on a 300ms gap lands on a spacing of 75ms (300 -> 150 ->
-    // 75, stop) and places droplets at every multiple of 75 strictly before 300: 75, 150, 225.
+    // Source doesn't halve the raw head-to-tail gap directly -- it first injects a `LegacyLastTick`
+    // pseudo-event before the Tail, at `max(startTime + totalDuration/2, finalSpanStartTime +
+    // spanDuration - 36)` = max(0+150, 0+300-36) = 264 for this fixture, splitting the 300ms gap
+    // into (Head=0 -> LegacyLastTick=264) and (LegacyLastTick=264 -> Tail=300). The second segment's
+    // 36ms gap is below the 80ms tiny-droplet threshold and produces nothing; the first segment's
+    // 264ms gap halves (264 -> 132 -> 66, stop, since 66<=100) to a 66ms spacing, placing droplets
+    // at every multiple of 66 strictly before 264: 66, 132, 198.
     expect(tiny).toHaveLength(3)
-    expect(tiny.map((o) => o.time)).toEqual([75, 150, 225])
+    expect(tiny.map((o) => o.time)).toEqual([66, 132, 198])
   })
 
   test('each tiny droplet is nudged by a bounded random XOffset, not placed exactly on the linear-interpolation baseline', () => {
     const objects = convertBeatmapToCatchObjects(sliderBeatmap())
     const tiny = objects.filter((o) => o.kind === 'tinyDroplet')
 
-    // Linear-interpolation baseline (straight line, x: 0 -> 400): 100, 200, 300 at t=75,150,225.
-    const baseline = [100, 200, 300]
+    // Linear-interpolation baseline (straight line, x: 0 -> 400 over the slider's 300ms duration):
+    // 400*66/300=88, 400*132/300=176, 400*198/300=264 at t=66,132,198 (see the LegacyLastTick note
+    // in the previous test for why these times replaced the old 75/150/225 assumption).
+    const baseline = [88, 176, 264]
     tiny.forEach((o, i) => {
       // Bounded to the documented ±20px (well clear of the playfield edges here, so unclamped).
       expect(o.x).toBeGreaterThanOrEqual(baseline[i] - 20)

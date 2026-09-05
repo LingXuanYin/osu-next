@@ -42,6 +42,12 @@ export interface CreateRulesetOptions {
    *  carrying the rate) and are deliberately not the ruleset's concern. Optional/defaulted so any
    *  caller that omits it (or a test) gets a plain nomod ruleset. */
   mods?: readonly string[]
+  /** osu!-only: slider snaking (grow-in / retract-out) toggles — settingsKeys.ts's
+   *  OSU_SNAKING_IN_KEY / OSU_SNAKING_OUT_KEY, both default `true`. Ignored by every other mode;
+   *  harmless to pass unconditionally, same as maniaScrollSpeed above. Omitting them leaves
+   *  OsuRuleset on osu!'s own default (snaking on). */
+  osuSnakingIn?: boolean
+  osuSnakingOut?: boolean
 }
 
 export function createRuleset(mode: RulesetId, options: CreateRulesetOptions): ModeRuleset {
@@ -60,7 +66,10 @@ export function createRuleset(mode: RulesetId, options: CreateRulesetOptions): M
   const mods = options.mods !== undefined ? filterModsForMode(mode, options.mods) : undefined
   switch (mode) {
     case 'osu':
-      return new OsuRuleset({ clock: options.clock, skin: options.skin, samplePlayer: options.samplePlayer, mods })
+      return new OsuRuleset({
+        clock: options.clock, skin: options.skin, samplePlayer: options.samplePlayer, mods,
+        snakingIn: options.osuSnakingIn, snakingOut: options.osuSnakingOut,
+      })
     case 'taiko':
       return new TaikoRuleset({ skin: options.skin, samplePlayer: options.samplePlayer, mods })
     case 'catch':

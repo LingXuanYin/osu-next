@@ -53,7 +53,7 @@
 //     even at the playfield's full letterbox stretch. The texture loads once per ruleset instance
 //     (ensureTextures, via a decoded <img> + Texture.from so it works without a global Assets.init)
 //     and every pooled Sprite reuses that one shared base — see the ObjectPool fields / configure*.
-import { Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
+import { Container, FillGradient, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
 import type { Beatmap, TimingPoint } from '../../beatmap/types'
 import { ObjectPool } from '../../engine/ObjectPool'
 import { attachTaikoStageTransform, PLAYFIELD_WIDTH } from '../../engine/PixiApp'
@@ -63,7 +63,7 @@ import type { HitEvent, InputEvent, JudgementResult, ModeRuleset, ScoreState } f
 import { convertTaikoBeatmap } from './convert'
 import { AccumulatingHealthProcessor } from './health'
 import { computeTaikoHitWindows, judgeTaikoTiming, type TaikoHitWindows } from './hitWindows'
-import { getBaseScore, TaikoScoreProcessor } from './scoring'
+import { TaikoScoreProcessor } from './scoring'
 import type { TaikoBarLine, TaikoDrumroll, TaikoHit, TaikoHitType, TaikoObject, TaikoSpinner } from './types'
 import { generateTaikoAutoplayFrames } from './TaikoAutoGenerator'
 import { modSelection } from '../../difficulty/modSelection.svelte'
@@ -135,6 +135,11 @@ const DRUMROLL_ENGAGED_BIG_COLOUR = 0xffd59a
 const KIAI_WASH_COLOUR = 0xffd54f
 const KIAI_WASH_PEAK_ALPHA = 0.25
 const KIAI_TRANSITION_MS = 400
+/** How far into the band (as a fraction of its height) the kiai wash takes to reach full strength
+ *  from each edge — see buildKiaiWashGradient's own doc for why this exists at all. 0.35 leaves a
+ *  30%-of-band fully-lit core in the middle (0.35..0.65) while both edges resolve to fully
+ *  transparent, so the additive tint never terminates on a straight line. */
+const KIAI_WASH_EDGE_FADE = 0.35
 
 type DrumAction = 'don1' | 'don2' | 'kat1' | 'kat2'
 
@@ -255,8 +260,6 @@ interface ActiveVisual {
   obj: TaikoObject
   visual: TaikoVisual
   judgedAtMs: number | null
-  judgedComboValue: number
-  judgedBaseValue: number
 }
 
 interface PendingBigHit {
@@ -350,6 +353,54 @@ function drawBarLineGraphics(gfx: Graphics, major: boolean, bandHeight: number):
     gfx.poly([0, -halfHeight - 2, -s, -halfHeight - 2 - s, s, -halfHeight - 2 - s]).fill({ color: 0xffffff, alpha: 1 })
     gfx.poly([0, halfHeight + 2, -s, halfHeight + 2 + s, s, halfHeight + 2 + s]).fill({ color: 0xffffff, alpha: 1 })
   }
+}
+
+/** `rgba(r,g,b,a)` CSS colour string for a 0xRRGGBB colour — FillGradient's colorStops take CSS
+ *  colour strings, not the packed-int + separate-alpha pixi.js accepts elsewhere in this file.
+ *  Same helper (and same reason) as modes/osu/renderer.ts's hexToRgbaString and
+ *  modes/mania/ManiaRuleset.ts's rgbaString. */
+function taikoRgba(hex: number, alpha: number): string {
+  return `rgba(${(hex >> 16) & 0xff},${(hex >> 8) & 0xff},${hex & 0xff},${alpha})`
+}
+
+/**
+ * Vertical falloff for the kiai wash: fully transparent at the band's top/bottom edges, full
+ * KIAI_WASH_COLOUR across the middle (KIAI_WASH_EDGE_FADE..1-KIAI_WASH_EDGE_FADE).
+ *
+ * Why this isn't the flat single-colour fill it used to be. The wash is drawn `blendMode:'add'`
+ * over a rect that spans the ENTIRE canvas width, so its only two boundaries are the band's own
+ * top and bottom — two dead-straight, full-width horizontal lines. During kiai it additively
+ * brightened everything inside them by up to KIAI_WASH_PEAK_ALPHA and nothing one pixel outside,
+ * which on a beatmap with real background art or a storyboard reads exactly like "a solid bar has
+ * been laid over the playfield and is cutting the picture into three brightness bands" — the
+ * identical defect that forced modes/osu/renderer.ts's own kiai wash to be rewritten from a flat
+ * fill to a radial FillGradient (see drawKiaiWash there for the full write-up and the real-machine
+ * report behind it). taiko's copy was never revisited at the time, and is in fact the worse of the
+ * two: osu!'s box was confined to the 512x384 playfield, this one is full-bleed horizontally, and
+ * its peak alpha is 0.25 against osu!'s 0.14.
+ *
+ * Reproduced on a real beatmap before fixing (Mothtek - Hope & Fate [Destiny], taiko, AT autoplay,
+ * 1600x900): a hard-edged yellow rectangle spanning x=0..1600 with knife-edge seams at y=235 and
+ * y=383 straight across the background art.
+ *
+ * A linear gradient rather than osu!'s radial one because the shape is a full-width band, not a
+ * box: there is no left/right boundary to soften (those are the window edges), only the two
+ * horizontal ones. `textureSpace` is left at its 'local' default so the 0..1 stops map onto
+ * whatever rect layoutStatic() last filled, which is what lets one gradient instance survive every
+ * resize instead of being rebuilt per layout.
+ */
+function buildKiaiWashGradient(): FillGradient {
+  return new FillGradient({
+    type: 'linear',
+    start: { x: 0, y: 0 },
+    end: { x: 0, y: 1 },
+    colorStops: [
+      { offset: 0, color: taikoRgba(KIAI_WASH_COLOUR, 0) },
+      { offset: KIAI_WASH_EDGE_FADE, color: taikoRgba(KIAI_WASH_COLOUR, 1) },
+      { offset: 1 - KIAI_WASH_EDGE_FADE, color: taikoRgba(KIAI_WASH_COLOUR, 1) },
+      { offset: 1, color: taikoRgba(KIAI_WASH_COLOUR, 0) },
+    ],
+  })
 }
 
 function drawHitExplosionGraphics(gfx: Graphics, colour: number, radius: number): void {
@@ -470,6 +521,11 @@ export class TaikoRuleset implements ModeRuleset {
   private explosionLayer: Container | null = null
   private laneBg: Graphics | null = null
   private kiaiWash: Graphics | null = null
+  /** Vertical falloff kiaiWash is filled with — see buildKiaiWashGradient's own doc. Built once per
+   *  loaded beatmap and re-used by every layoutStatic() (its 0..1 stops are in 'local' texture
+   *  space, so they re-map onto each new band rect for free); owned here, so resetGameplayState()
+   *  has to destroy() it explicitly the way modes/osu/renderer.ts destroys its own kiaiGradient. */
+  private kiaiGradient: FillGradient | null = null
   private receptor: Graphics | null = null
   private drum: DrumVisual | null = null
   /** Unhooks engine/PixiApp.ts's attachTaikoStageTransform resize listener — see resetGameplayState. */
@@ -642,7 +698,7 @@ export class TaikoRuleset implements ModeRuleset {
     // excluded, see ScoreState.hitWindowsMs's own doc.
     this.hitWindowsMs = { great: this.hitWindows.great, ok: this.hitWindows.ok }
     this.scoreProcessor = new TaikoScoreProcessor(this.objects)
-    this.healthProcessor = new AccumulatingHealthProcessor(beatmap.difficulty.hpDrainRate, converted.hitObjectCount)
+    this.healthProcessor = new AccumulatingHealthProcessor(beatmap.difficulty.hpDrainRate, converted.hitNoteCount)
 
     this.root = new Container()
     this.staticLayer = new Container()
@@ -656,6 +712,7 @@ export class TaikoRuleset implements ModeRuleset {
     this.kiaiWash = new Graphics()
     this.kiaiWash.blendMode = 'add'
     this.kiaiWash.alpha = 0
+    this.kiaiGradient = buildKiaiWashGradient()
     this.receptor = new Graphics().circle(0, 0, BIG_NOTE_RADIUS + 6).stroke({ width: 3, color: 0xffffff, alpha: 0.8 })
     this.drum = this.createDrumVisual()
     this.staticLayer.addChild(this.laneBg, this.kiaiWash, this.receptor, this.drum.container)
@@ -665,19 +722,32 @@ export class TaikoRuleset implements ModeRuleset {
     // transform on `this.root` and synchronously runs layoutStatic() once with the real current
     // canvas size, finishing the width/height-dependent half of the setup above (full-width lane
     // background, receptor/drum position, scroll-speed calibration).
-    this.taikoTransformDispose = attachTaikoStageTransform(stage, this.root, (w, h) => this.layoutStatic(w, h))
+    this.taikoTransformDispose = attachTaikoStageTransform(stage, this.root, (area) => this.layoutStatic(area))
   }
 
   /** Real-px layout, recomputed on every canvas resize — see attachTaikoStageTransform's call site
-   *  above and this file's header note on the real-screen-px coordinate space. */
-  private layoutStatic(screenWidth: number, screenHeight: number): void {
-    this.bandHeight = Math.min(BAND_HEIGHT_MAX, Math.max(BAND_HEIGHT_MIN, screenHeight * BAND_HEIGHT_FRACTION))
-    this.bandTop = TOP_HUD_CLEARANCE
+   *  above and this file's header note on the real-screen-px coordinate space.
+   *
+   *  `area` is the playfield SAFE AREA, not the raw canvas: the canvas is full-bleed now (the old
+   *  `.stage-host { top: 12%; bottom: 12% }` inset moved into engine/PixiApp.ts's letterbox maths,
+   *  see GAMEPLAY_LETTERBOX_INSET_Y) so the band must be laid out against the same inset box it
+   *  always was, not against the whole window — otherwise it would both grow (BAND_HEIGHT_FRACTION
+   *  of a taller box) and slide up to the very top of the screen, straight back into the top-left
+   *  HUD cluster that TOP_HUD_CLEARANCE exists to avoid. The lane still spans the full canvas width
+   *  (`area.x`/`area.width` are the whole canvas horizontally — only the vertical axis is inset). */
+  private layoutStatic(area: { x: number; y: number; width: number; height: number }): void {
+    const screenWidth = area.width
+    this.bandHeight = Math.min(BAND_HEIGHT_MAX, Math.max(BAND_HEIGHT_MIN, area.height * BAND_HEIGHT_FRACTION))
+    this.bandTop = area.y + TOP_HUD_CLEARANCE
     this.laneY = this.bandTop + this.bandHeight / 2
     this.visualScale = (screenWidth / PLAYFIELD_WIDTH) * this.daScrollMultiplier
 
-    this.laneBg?.clear().rect(0, this.bandTop, screenWidth, this.bandHeight).fill({ color: 0x101018, alpha: 0.55 })
-    this.kiaiWash?.clear().rect(0, this.bandTop, screenWidth, this.bandHeight).fill({ color: KIAI_WASH_COLOUR })
+    this.laneBg?.clear().rect(area.x, this.bandTop, screenWidth, this.bandHeight).fill({ color: 0x101018, alpha: 0.55 })
+    // Gradient fill, NOT a flat `{ color: KIAI_WASH_COLOUR }` — see buildKiaiWashGradient's doc for
+    // the hard-edged-rectangle-over-the-storyboard defect that fill produced.
+    if (this.kiaiWash && this.kiaiGradient) {
+      this.kiaiWash.clear().rect(area.x, this.bandTop, screenWidth, this.bandHeight).fill(this.kiaiGradient)
+    }
     this.receptor?.position.set(HIT_X, this.laneY)
     this.drum?.container.position.set(DRUM_CENTER_X, this.laneY)
     for (const bl of this.activeBarLines) drawBarLineGraphics(bl.visual.line, bl.major, this.bandHeight)
@@ -778,20 +848,20 @@ export class TaikoRuleset implements ModeRuleset {
       this.configureNoteVisual(v, obj)
       v.container.visible = true
       this.objectLayer?.addChild(v.container)
-      return { obj, visual: v, judgedAtMs: null, judgedComboValue: 0, judgedBaseValue: 0 }
+      return { obj, visual: v, judgedAtMs: null }
     }
     if (obj.kind === 'drumroll') {
       const v = this.drumrollPool.acquire()
       this.configureDrumrollVisual(v, obj)
       v.container.visible = true
       this.objectLayer?.addChild(v.container)
-      return { obj, visual: v, judgedAtMs: null, judgedComboValue: 0, judgedBaseValue: 0 }
+      return { obj, visual: v, judgedAtMs: null }
     }
     const v = this.spinnerPool.acquire()
     this.configureSpinnerVisual(v, obj)
     v.container.visible = true
     this.objectLayer?.addChild(v.container)
-    return { obj, visual: v, judgedAtMs: null, judgedComboValue: 0, judgedBaseValue: 0 }
+    return { obj, visual: v, judgedAtMs: null }
   }
 
   private configureNoteVisual(v: NoteVisual, obj: TaikoHit): void {
@@ -892,8 +962,17 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   private tickSpinner(item: ActiveVisual, obj: TaikoSpinner, timeMs: number): boolean {
+    // Already resolved this frame (or an earlier one) by tickSpinnerInput reaching requiredHits
+    // early — DrawableSwell.CheckForResult's user-triggered branch applies ApplyMaxResult() as soon
+    // as RequiredHits is hit, which can be well before endTime; nothing further to do here.
+    if (obj.finalized) return false
     if (timeMs > obj.endTime) {
       obj.finalized = true
+      // Byte-verified: DrawableSwell.CheckForResult's non-user-triggered (endTime) branch applies
+      // ApplyMinResult() when numHits < RequiredHits at endTime -> TaikoSwellJudgement.HealthIncreaseFor
+      // returns -0.65 for that HitResult.IgnoreMiss case (health.ts's 'swellFail'; 0 score, matching
+      // SwellTick/TaikoSwellJudgement's bonus-only, no-combo/-accuracy shape — see scoring.ts header).
+      this.healthProcessor.applyResult('swellFail')
       return false
     }
     const x = timeMs < obj.time ? HIT_X + (obj.time - timeMs) * obj.pxPerMs * this.visualScale : HIT_X
@@ -961,11 +1040,6 @@ export class TaikoRuleset implements ModeRuleset {
     this.scoreProcessor.recordHit(result, false)
     this.healthProcessor.applyResult(result)
     this.hitCounts[result] = (this.hitCounts[result] ?? 0) + 1
-
-    if (result !== 'miss' && obj.big) {
-      item.judgedComboValue = this.scoreProcessor.combo
-      item.judgedBaseValue = getBaseScore(result)
-    }
   }
 
   /**
@@ -1029,6 +1103,18 @@ export class TaikoRuleset implements ModeRuleset {
    * note that was just hit to a "strong"/big judgement. The first key press always judges
    * immediately (SPEC.md #3: no delay may sit between input and judgement) — only this second,
    * closely-following press retroactively adds the strong-hit score bonus.
+   *
+   * Investigated against DrawableHit.StrongNestedHit.OnPressed (ppy/osu master): official's own
+   * gate is `HitActions.Contains(e.Action) && HitAction != null` — no explicit `e.Action !=
+   * HitAction` check. But official's `HitAction` is nulled the instant the first key is *released*
+   * (`OnReleased`), so a real "press-release-press-the-same-key" sequence already fails there
+   * regardless; official's true requirement is closer to "second key still held/chorded", not just
+   * "close in time". This engine only ever sees `down:true` transitions (releases carry no
+   * judgement meaning anywhere in this file — see the header note on `applyInput`), so it has no
+   * hold-state to reproduce that semantic; the `pending.action === action` guard below is this
+   * architecture's substitute signal for "a genuinely different physical key", not a byte-ported
+   * rule — removing it without also adding hold-tracking would let a single key double-tapped fast
+   * enough grant a strong bonus, which is further from official than keeping it.
    */
   private tryUpgradeToStrong(hitType: TaikoHitType, action: string, timeMs: number): boolean {
     const pending = this.pendingBigHit
@@ -1038,7 +1124,7 @@ export class TaikoRuleset implements ModeRuleset {
     if (obj.kind !== 'hit' || !obj.big || obj.strong || obj.result === 'miss' || obj.hitType !== hitType) return false
 
     obj.strong = true
-    this.scoreProcessor.upgradeToStrong(pending.item.judgedBaseValue, pending.item.judgedComboValue)
+    this.scoreProcessor.upgradeToStrong()
     setNoteTint(pending.item.visual as NoteVisual, STRONG_RING_COLOUR)
     this.pendingBigHit = null
     return true
@@ -1075,7 +1161,7 @@ export class TaikoRuleset implements ModeRuleset {
       if (obj.ticksHit >= obj.totalTicks) continue
       obj.ticksHit++
       this.scoreProcessor.recordDrumrollTick(obj.big)
-      this.healthProcessor.applyResult(obj.big ? 'bigTick' : 'tick')
+      // No healthProcessor call: TaikoDrumRollTickJudgement.HealthIncreaseFor => 0 (health.ts header).
       // P0 fix: drumroll ticks were completely silent before this pass — every successful tick now
       // plays the same don/kat hit sample a normal note would. Resolved at the tick's own timeMs
       // (not obj.time, which only marks the roll's *start*) since the gameplay object model has no
@@ -1094,8 +1180,16 @@ export class TaikoRuleset implements ModeRuleset {
       if (obj.lastHitType === hitType) continue // must alternate don/kat to shake the spinner
       obj.lastHitType = hitType
       obj.hitsSoFar++
-      this.scoreProcessor.recordSpinnerTick()
-      this.healthProcessor.applyResult('spinnerTick')
+      // No scoreProcessor/healthProcessor call for the shake itself: SwellTick.CreateJudgement() is
+      // an IgnoreJudgement (0 score, 0 health — see scoring.ts/health.ts headers). DrawableSwell's
+      // own CheckForResult applies its ONE judgement (TaikoSwellJudgement, flat LargeBonus) the
+      // instant RequiredHits is reached — which may be well before endTime — so mirror that here:
+      // finalize the swell now rather than waiting for tickSpinner()'s endTime sweep to do it as a
+      // (wrong, 0-value) timeout.
+      if (obj.hitsSoFar >= obj.requiredHits) {
+        obj.finalized = true
+        this.scoreProcessor.recordSwellComplete()
+      }
       this.configureSpinnerVisual(item.visual as SpinnerVisual, obj)
       // P0 fix: swell alternate-taps were completely silent — same treatment as drumroll ticks above.
       this.samplePlayer?.playHitSound({ normal: true, whistle: hitType === 'kat', finish: false, clap: false }, null, timeMs)
@@ -1271,6 +1365,9 @@ export class TaikoRuleset implements ModeRuleset {
     // when Pixi's render system tries to update already-destroyed children.
     this.laneBg?.destroy()
     this.kiaiWash?.destroy()
+    // The gradient owns its own GPU texture and is not a display-list child, so destroying
+    // kiaiWash/root does not reach it — mirrors modes/osu/renderer.ts's own kiaiGradient.destroy().
+    this.kiaiGradient?.destroy()
     this.receptor?.destroy()
     this.drum?.container.destroy({ children: true })
     this.root?.parent?.removeChild(this.root)
@@ -1282,6 +1379,7 @@ export class TaikoRuleset implements ModeRuleset {
     this.explosionLayer = null
     this.laneBg = null
     this.kiaiWash = null
+    this.kiaiGradient = null
     this.receptor = null
     this.drum = null
     this.drumPressAtMs = { don1: null, don2: null, kat1: null, kat2: null }

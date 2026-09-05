@@ -26,13 +26,12 @@ test.describe('osu!web smoke', () => {
 
     await expect(page.getByRole('heading', { name: /osu!web/i })).toBeVisible()
     // MainMenu now opens showing only the idle logo (Initial -> TopLevel, matching real
-    // osu!lazer main-menu behaviour) — Play/Edit/History only appear after clicking it. Settings
-    // is not gated by this, but click the logo anyway so all three assertions below are exercised
-    // the same way a real user reaches them.
+    // osu!lazer main-menu behaviour) — "开始游玩" only appears after clicking it. Settings is not
+    // gated by this, but click the logo anyway so both assertions below are exercised the same way
+    // a real user reaches them.
     await expect(page.getByRole('button', { name: '开始游玩' })).not.toBeVisible()
     await page.getByRole('button', { name: '展开菜单' }).click()
     await expect(page.getByRole('button', { name: '开始游玩' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '谱面编辑器' })).toBeVisible()
     await expect(page.getByRole('button', { name: '设置' })).toBeVisible()
 
     expect(errors, errors.join('\n')).toEqual([])

@@ -142,27 +142,33 @@ test.describe('StrainSkill section-boundary decay (StrainSkill.cs / StrainDecayS
 })
 
 test.describe('evaluateRhythm grouping (RhythmEvaluator.cs parity)', () => {
-  test('only the first object of a same-rhythm group scores; a speed-up attributes it to the outgoing run\'s last object', () => {
+  test('only the first object of a same-rhythm group scores; a speed-up attributes it to the outgoing run\'s last object', async () => {
     // Preamble: 5 notes at a constant 500ms interval (one SameRhythmHitObjectGrouping).
     // Then a speed-up to a constant 350ms interval for 6 more notes (a second grouping).
     // Per ppy/osu's IntervalGroupingUtils quirk, a *decreasing* interval change is NOT absorbed into
-    // the outgoing group, so object index 4 (last of the 500ms run) becomes the anchor/first object
-    // of the *new* 350ms grouping, and index 5 (first note actually run at 350ms) scores 0.
+    // the outgoing group, so the anchor/first object of the *new* 350ms grouping is the last object
+    // of the 500ms run, and the first note actually run at 350ms scores 0.
+    //
+    // buildDifficultyHitObjects mirrors TaikoDifficultyCalculator.CreateDifficultyHitObjects's real
+    // `for (int i = 2; ...)` loop start (a P0 parity fix — this project's own code used to start at
+    // i=0, generating 2 extra difficulty objects per beatmap), so the 11 raw hit objects below
+    // produce a 9-element difficulty-object array (raw indices 2..10 map to array indices 0..8) —
+    // every index below is expressed in that trimmed array's own indexing, not the raw time list's.
     const times = [0, 500, 1000, 1500, 2000, 2350, 2700, 3050, 3400, 3750, 4100]
     const beatmap = beatmapFromTimes(times)
     const objects = buildDifficultyHitObjects(beatmap, 1)
     const staminaRaw = objects.map(() => 1.0) // saturate the stamina gate so it's a no-op multiplier
     const greatHitWindow = 50
 
-    const values = evaluateRhythm(objects, greatHitWindow, staminaRaw)
+    const values = await evaluateRhythm(objects, greatHitWindow, staminaRaw)
 
     // Structural invariant from the grouped evaluator: exactly one object scores.
     const nonZero = values.map((v, i) => [i, v] as const).filter(([, v]) => v > 0)
     expect(nonZero.length).toBe(1)
-    expect(nonZero[0][0]).toBe(4)
+    expect(nonZero[0][0]).toBe(2)
     expect(nonZero[0][1]).toBeGreaterThan(0)
 
-    for (const i of [0, 1, 2, 3, 5, 6, 7, 8, 9, 10]) expect(values[i]).toBe(0)
+    for (const i of [0, 1, 3, 4, 5, 6, 7, 8]) expect(values[i]).toBe(0)
 
     // Verbatim copy of the pre-fix (flat, per-object) evaluateRhythm heuristic, run over the same
     // objects, to prove this is a real A/B: the old code scores index 5 (the object whose own
@@ -212,10 +218,10 @@ test.describe('evaluateRhythm grouping (RhythmEvaluator.cs parity)', () => {
 
     const oldValues = oldFlatEvaluateRhythm()
 
-    // Real A/B: the old flat heuristic scores the wrong object (5, not 4) for this speed-up, and its
-    // whole output array disagrees with the grouped evaluator's.
-    expect(oldValues[5]).toBeGreaterThan(0)
-    expect(oldValues[4]).toBe(0)
+    // Real A/B: the old flat heuristic scores the wrong object (3, not 2, in this trimmed array's own
+    // indexing) for this speed-up, and its whole output array disagrees with the grouped evaluator's.
+    expect(oldValues[3]).toBeGreaterThan(0)
+    expect(oldValues[2]).toBe(0)
     expect(oldValues).not.toEqual(values)
   })
 })

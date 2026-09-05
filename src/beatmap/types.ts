@@ -145,9 +145,65 @@ export interface Beatmap {
   hasStoryboard?: boolean
 }
 
+/** Cheap, always-resident summary of one difficulty — every field song-select/menu-queue/history
+ *  need to list, sort, filter and render a row WITHOUT the difficulty's (potentially huge)
+ *  `hitObjects` array in memory. Mirrors storage/db.ts's `StoredDifficultyMeta` (kept as a subset
+ *  of this shape — see that type's own doc) plus two fields that only this in-memory, per-session
+ *  shape needs: `backgroundFile` (thumbnail/background extraction) and `beatmapId` (
+ *  GameplayBackground's storyboard-events lookup). */
+export interface DifficultyMeta {
+  difficultyFilename: string
+  title: string
+  titleUnicode: string
+  artist: string
+  artistUnicode: string
+  creator: string
+  version: string
+  tags: string[]
+  mode: RulesetId
+  cs: number
+  ar: number
+  od: number
+  hp: number
+  bpmMin: number
+  bpmMax: number
+  lengthMs: number
+  /** Precomputed `current`-calculator, no-mod star rating — computed once at import/browse time
+   *  while the full beatmap was briefly in scope, so browsing/sorting never needs a parse. */
+  starRating: number
+  hasStoryboard: boolean
+  hasVideo: boolean
+  audioFilename: string
+  previewTime: number
+  backgroundFile: string | null
+  beatmapId: number | null
+}
+
+/** A lazy handle to one archive difficulty: its cheap `meta` is always resident, its full
+ *  `Beatmap` (incl. `hitObjects`) is only parsed on demand via `load()`.
+ *
+ *  2026-07 OOM fix: `BeatmapArchive.difficulties` used to map straight to fully-parsed `Beatmap`s,
+ *  so opening/browsing an archive kept EVERY difficulty's `hitObjects` resident at once — for a
+ *  set whose difficulties are each tens of thousands of objects (the reported worst case: a single
+ *  61,909-object difficulty, 7 such difficulties in one set) that summed to an OOM. `load()` lets a
+ *  caller that only needs list/sort/filter fields read `meta` for free, and pay the parse cost only
+ *  for the ONE difficulty it's actually about to show/play — see osz.ts's `buildDifficultyMeta`/
+ *  `reparseOne` for how handles are built.
+ *
+ *  Deliberately NOT memoized here: every `load()` call re-parses from the archive's already-resident
+ *  raw bytes. A caller that needs the result to outlive one interaction (the focused difficulty,
+ *  gameplay, the editor, jukebox playback) holds onto the returned `Beatmap` itself in its own
+ *  state, exactly like it already holds any other loaded value — see SongSelect.svelte's `focused`
+ *  state for the pattern. */
+export interface DifficultyHandle {
+  meta: DifficultyMeta
+  load(): Promise<Beatmap>
+}
+
 /** A loaded .osz: every file's raw bytes, keyed by archive-relative filename. */
 export interface BeatmapArchive {
   files: Map<string, Uint8Array>
-  /** Parsed .osu difficulties found in the archive, filename -> parsed beatmap. */
-  difficulties: Map<string, Beatmap>
+  /** Difficulties found in the archive, filename -> lazy handle (see `DifficultyHandle`). Every
+   *  handle's `meta` is parsed already; call `.load()` to get the full `Beatmap`. */
+  difficulties: Map<string, DifficultyHandle>
 }

@@ -53,6 +53,7 @@ export interface RectStyle {
   fillOpacity?: number
   stroke?: string
   strokeWidth?: number
+  strokeOpacity?: number
 }
 
 export function roundedRect(
@@ -97,6 +98,58 @@ export function capsuleRect(
   return `<path d="${d}" ${attrs}/>`
 }
 
+/** The stroke-only counterpart to `capsuleRect()`'s one-end-rounded shape: an OPEN path (no closing
+ *  segment) tracing just the two straight sides plus the rounded corners at ONE end — `roundedEnd`
+ *  picks top or bottom — and deliberately leaving the opposite (square) end unstroked. Used for a
+ *  hold note's head/tail cap keyline (osu!mania): that end butts directly against the stretched body
+ *  piece with no gap, so a closed rect stroke would trace a second line right on top of the seam the
+ *  body's own edge already sits on. An open path can't do that — there is nothing to stroke there. */
+export function capsuleEndOutline(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  roundedEnd: 'top' | 'bottom',
+  style: Pick<RectStyle, 'stroke' | 'strokeWidth' | 'strokeOpacity'> = {},
+): string {
+  const d = roundedEnd === 'bottom'
+    ? `M ${x} ${y}
+       L ${x} ${y + h - r}
+       A ${r} ${r} 0 0 0 ${x + r} ${y + h}
+       L ${x + w - r} ${y + h}
+       A ${r} ${r} 0 0 0 ${x + w} ${y + h - r}
+       L ${x + w} ${y}`
+    : `M ${x} ${y + h}
+       L ${x} ${y + r}
+       A ${r} ${r} 0 0 1 ${x + r} ${y}
+       L ${x + w - r} ${y}
+       A ${r} ${r} 0 0 1 ${x + w} ${y + r}
+       L ${x + w} ${y + h}`
+  const attrs = styleAttrs(style)
+  return `<path d="${d}" fill="none" ${attrs}/>`
+}
+
+// chamferRect() (a rect with 45°-cut corners), a full-stadium capsule shape and skewTopRect() (a rect
+// with a sheared top edge) used to live here — osu!mania's first three redesign passes, in order: an
+// invented 45°-chamfer motif; a rect fully rounded on its short axis to speak osu!std's own
+// circle/capsule language; osu!lazer's own "Argon" skin's rectangle-plus-vertical-gradient system
+// ported verbatim. All three are gone, for the same underlying reason each time: borrowing an official
+// skin's specific silhouette (down to its exact corner-radius ratio) is still borrowing, whichever
+// official skin it is. Round four's own receptor additionally reached for `skewTopRect()` — this
+// project's own global "shear" signature (app.css's `--shear: -6deg`) cut across the receptor's top
+// edge, on the theory that *some* callback to that signature belonged on the one piece of mania stage
+// architecture. An independent design review rejected that piece specifically: app.css's shear is
+// authored as a barely-visible ~6° lean on small, secondary interactive chrome (SongSelect.svelte's
+// filter chips, its one sheared CTA button per screen) — never as a large, permanently-visible
+// coloured block's own silhouette. A receptor is exactly that: a big, static, saturated shape sitting
+// at the bottom of the stage for the entire play. Cut at an angle, it reads not as "this app's
+// parallelogram accent" but as a keycap/trapezoid borrowed from another rhythm game's own skin
+// vocabulary — a fourth unrelated genre reference, just like the three it replaced. `skewTopRect()`
+// is gone with it; see textureLibrary.ts's osu!mania section header for the shape language that
+// replaced it (small-radius `roundedRect()` fills, no shear, on every mania element without
+// exception) and maniaKeyTexture()'s own doc for the receptor specifically.
+
 export function polygon(points: Array<[number, number]>, style: RectStyle = {}): string {
   const pts = points.map(([x, y]) => `${x},${y}`).join(' ')
   const attrs = styleAttrs(style)
@@ -112,7 +165,42 @@ export function text(x: number, y: number, size: number, content: string, fill: 
   return `<text x="${x}" y="${y}" font-family="Arial, sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="middle" dominant-baseline="middle">${escapeXml(content)}</text>`
 }
 
-/** Simple radial-gradient glow used for lighting/particle/cursor-trail elements. Each caller gets its own <defs> id. */
+/**
+ * Circular arc, stroked only — the flat-design replacement for a specular gloss blob. A 1–3px
+ * bright arc hugging the inside of a disc's rim reads as "this edge catches light" without any
+ * ramped fill, which is how osu!lazer's Argon pieces imply volume (border + edge highlight, never
+ * a radial ramp). Angles are degrees, 0 = +x axis, growing clockwise in SVG's y-down space.
+ */
+export function arc(
+  cx: number,
+  cy: number,
+  r: number,
+  startDeg: number,
+  endDeg: number,
+  stroke: string,
+  strokeWidth: number,
+  strokeOpacity = 1,
+): string {
+  const a0 = (startDeg * Math.PI) / 180
+  const a1 = (endDeg * Math.PI) / 180
+  const x0 = (cx + Math.cos(a0) * r).toFixed(2)
+  const y0 = (cy + Math.sin(a0) * r).toFixed(2)
+  const x1 = (cx + Math.cos(a1) * r).toFixed(2)
+  const y1 = (cy + Math.sin(a1) * r).toFixed(2)
+  const large = Math.abs(endDeg - startDeg) > 180 ? 1 : 0
+  const sweep = endDeg > startDeg ? 1 : 0
+  return `<path d="M ${x0} ${y0} A ${r} ${r} 0 ${large} ${sweep} ${x1} ${y1}" fill="none" stroke="${stroke}"
+    stroke-width="${strokeWidth}" stroke-opacity="${strokeOpacity}" stroke-linecap="round"/>`
+}
+
+/**
+ * Radial *glow* (light bloom), the one soft falloff this skin still uses. It is not a shading
+ * gradient: nothing here is trying to fake a lit surface — it is the flat-design "glow"/box-shadow
+ * primitive (lighting bursts, particles, cursor trail, spinner bloom), which stays legal under the
+ * no-gradients style rule exactly the way `box-shadow` does in CSS. Every filled *surface* in this
+ * skin is a flat colour with a stroke and, where volume is wanted, a thin `arc()` edge highlight.
+ * Each caller gets its own <defs> id.
+ */
 export function radialGlow(id: string, cx: number, cy: number, r: number, colour: string, opacity = 0.9): string {
   return `<defs><radialGradient id="${id}" cx="50%" cy="50%" r="50%">
       <stop offset="0%" stop-color="${colour}" stop-opacity="${opacity}"/>
@@ -122,57 +210,53 @@ export function radialGlow(id: string, cx: number, cy: number, r: number, colour
 }
 
 export interface GradientStop {
-  /** 0..1 along the gradient. */
+  /** 0..1 along the gradient axis (top → bottom). */
   offset: number
-  /** Any CSS colour string. */
-  colour: string
-  opacity?: number
+  /** Stop colour. Defaults to the rect's `colour` argument when omitted. */
+  colour?: string
+  opacity: number
 }
 
 /**
- * Radial gradient disc whose stops are *greyscale luminance*, not colour. Consumers that get
- * multiply-tinted at runtime (osu!standard's hit circle, taiko's don/kat bodies) must be drawn
- * this way: a flat white disc tints to a flat, plasticky slab of the combo colour, whereas a
- * white→grey radial ramp tints to the same hue with a lit centre and a darker rim, which is what
- * gives a hit circle its readable "raised disc" shading. Keep every stop achromatic.
+ * A rect filled with a strictly VERTICAL (top→bottom) linear ramp, optionally rounded.
+ *
+ * This is the one gradient primitive osu!lazer's Argon osu!mania skin actually uses, and it uses it
+ * three times, always on the same axis — the scroll axis:
+ *   * `ArgonNotePiece`'s bottom Box: `ColourInfo.GradientVertical(Black.Opacity(0), Black)`, the dark
+ *     "fades in from a distance" wash behind every note/hold-tail cap;
+ *   * the same piece's accent Box: `GradientVertical(accent.Lighten(0.1f), accent)`, a deliberately
+ *     tiny value step across the coloured block;
+ *   * `ArgonColumnBackground`'s `backgroundOverlay`: `GradientVertical(accent.Opacity(0.6f),
+ *     accent.Opacity(0f))` (flipped per scroll direction so the bright end always hugs the hit
+ *     target), drawn ADDITIVE — the key-press light wash.
+ * All three are linear ramps along the playfield's vertical axis, never radial, and none of them is
+ * shading a surface to fake volume — which is what keeps them inside this skin's flat-design rule
+ * (see textureLibrary.ts's osu!mania section header).
+ *
+ * Each caller supplies its own `<defs>` id.
  */
-export function shadedDisc(id: string, cx: number, cy: number, r: number, stops: GradientStop[]): string {
-  return `<defs><radialGradient id="${id}" cx="50%" cy="50%" r="50%">
-      ${gradientStops(stops)}
-    </radialGradient></defs>
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#${id})"/>`
-}
-
-/**
- * Off-centre radial highlight clipped to a circle — the specular "gloss" pass. Drawn as a separate
- * element from the disc it sits on because it must stay *untinted* white: baking it into a
- * tintable disc would turn the highlight the combo colour too and cancel the whole effect.
- */
-export function discGloss(
+export function verticalGradientRect(
   id: string,
-  cx: number,
-  cy: number,
-  clipR: number,
-  highlight: { x: number; y: number; r: number; opacity: number },
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rx: number,
+  colour: string,
+  stops: GradientStop[],
 ): string {
-  return `<defs>
-      <radialGradient id="${id}-g" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stop-color="#ffffff" stop-opacity="${highlight.opacity}"/>
-        <stop offset="55%" stop-color="#ffffff" stop-opacity="${highlight.opacity * 0.35}"/>
-        <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-      </radialGradient>
-      <clipPath id="${id}-c"><circle cx="${cx}" cy="${cy}" r="${clipR}"/></clipPath>
-    </defs>
-    <g clip-path="url(#${id}-c)">
-      <circle cx="${highlight.x}" cy="${highlight.y}" r="${highlight.r}" fill="url(#${id}-g)"/>
-    </g>`
+  const stopEls = stops
+    .map((s) => `<stop offset="${(s.offset * 100).toFixed(2)}%" stop-color="${s.colour ?? colour}" stop-opacity="${s.opacity}"/>`)
+    .join('')
+  return `<defs><linearGradient id="${id}" x1="0%" y1="0%" x2="0%" y2="100%">${stopEls}</linearGradient></defs>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="url(#${id})"/>`
 }
 
-function gradientStops(stops: GradientStop[]): string {
-  return stops
-    .map((s) => `<stop offset="${s.offset * 100}%" stop-color="${s.colour}" stop-opacity="${s.opacity ?? 1}"/>`)
-    .join('')
-}
+// shadedDisc()/discGloss() (a greyscale radial luminance ramp + an off-centre specular blob) used to
+// live here and were how the hit circle / taiko heads / catch fruit faked volume. Both are gone:
+// the skin's style rule is now flat fill + stroke + a thin `arc()` edge highlight, so there is no
+// gradient primitive left to reach for. Anything that needs to read as "raised" gets a dark
+// separation stroke on the outside and a bright arc on the inside instead.
 
 function styleAttrs(style: CircleStyle & RectStyle): string {
   const parts: string[] = []

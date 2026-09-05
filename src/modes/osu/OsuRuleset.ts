@@ -100,6 +100,12 @@ export interface OsuRulesetOptions {
    *  field's own doc comment) so a caller that hasn't been updated to pass this explicitly still
    *  gets a correctly-modded play, rather than a silently-nomod one. */
   mods?: readonly string[]
+  /** osu!'s `SnakingInSliders` / `SnakingOutSliders` (settingsKeys.ts's OSU_SNAKING_IN_KEY /
+   *  OSU_SNAKING_OUT_KEY, both default `true`). Passed straight through to OsuRenderer; purely
+   *  visual, nothing judgement-related reads them. Omitting either gives osu!'s own default (on),
+   *  so a caller that hasn't been taught to read the settings still snakes. */
+  snakingIn?: boolean
+  snakingOut?: boolean
 }
 
 export class OsuRuleset implements ModeRuleset {
@@ -111,6 +117,10 @@ export class OsuRuleset implements ModeRuleset {
   /** Explicit mods passed via OsuRulesetOptions, or null to fall back to the shared modSelection
    *  store at each loadBeatmap() — see OsuRulesetOptions.mods's own doc comment. */
   private readonly explicitMods: readonly string[] | null
+  /** See OsuRulesetOptions.snakingIn/snakingOut — held here only to hand to each OsuRenderer that
+   *  loadBeatmap() builds. */
+  private readonly snakingIn: boolean
+  private readonly snakingOut: boolean
   /** Resolved mod acronyms for the beatmap currently loaded — `explicitMods` if given, else
    *  whatever loadBeatmap() read from the shared modSelection store at that moment. Set once per
    *  loadBeatmap() call and read every update() frame by SO/RX below (HD/FL are resolved into
@@ -152,7 +162,6 @@ export class OsuRuleset implements ModeRuleset {
   private hitEvents: HitEvent[] = []
   private hitWindowsMs: Partial<Record<JudgementResult, number>> = {}
   private currentGroupIndex = -1
-  private mapFinalized = false
   /** `timeMs` of the previous update() call, or null before the first one / after a reload. The
    *  only consumer is spinner rotation accounting, which needs the interval it must subdivide —
    *  it is a *clock* interval taken from the AudioClock time update() is handed, never a frame
@@ -173,6 +182,8 @@ export class OsuRuleset implements ModeRuleset {
     this.skin = options.skin
     this.samplePlayer = options.samplePlayer
     this.explicitMods = options.mods ?? null
+    this.snakingIn = options.snakingIn ?? true
+    this.snakingOut = options.snakingOut ?? true
   }
 
   loadBeatmap(beatmap: Beatmap, stage: Container): void {
@@ -195,7 +206,6 @@ export class OsuRuleset implements ModeRuleset {
     this.hitCounts = {}
     this.hitEvents = []
     this.currentGroupIndex = -1
-    this.mapFinalized = false
     this.prevUpdateTimeMs = null
 
     this.hitWindows = computeHitWindows(beatmap.difficulty.overallDifficulty)
@@ -218,7 +228,11 @@ export class OsuRuleset implements ModeRuleset {
     // mode); the renderer's own in-canvas flashlight mask is a leftover that would double up with it
     // (two dimming layers, two mis-aligned cutouts). Kept disabled here so there's exactly one FL.
     const flashlight = false
-    this.renderer = new OsuRenderer(stage, beatmap, this.skin, { hidden, flashlight })
+    this.renderer = new OsuRenderer(
+      stage, beatmap, this.skin,
+      { hidden, flashlight },
+      { snakingIn: this.snakingIn, snakingOut: this.snakingOut },
+    )
     this.cursorInput = new CursorInput(
       stage, this.clock,
       (t, a, d) => this.handleClick(t, a, d),
@@ -323,11 +337,6 @@ export class OsuRuleset implements ModeRuleset {
         this.active[i] = this.active[this.active.length - 1]
         this.active.pop()
       }
-    }
-
-    if (!this.mapFinalized && this.entryCursor >= this.objects.length && this.active.length === 0 && this.objects.length > 0) {
-      this.health.finalizeComboGroup()
-      this.mapFinalized = true
     }
 
     this.refreshScoreState()
@@ -582,6 +591,11 @@ export class OsuRuleset implements ModeRuleset {
       this.samplePlayer?.playHitSound(target.hitObject.hitSound, target.hitObject.samples, target.hitObject.time)
     }
     this.onWholeResultJudged(target.kind === 'circle' ? 'circleHead' : 'sliderHead', result, target, timeMs)
+    // `DrawableSliderHead.CheckForResult`'s unconditional post-judgement call to
+    // `PostProcessHeadJudgement` — see resolveDeferredSliderHead's own doc comment for why this only
+    // fires on a genuine hit, never on a miss (forceFinalize/handleHitPolicyForceMiss's miss paths
+    // already force-judge every nested part directly, so there's nothing left to resolve there).
+    if (target.kind === 'slider' && result !== 'miss') this.resolveDeferredSliderHead(target, timeMs)
   }
 
   /** The not-user-triggered half of `DrawableHitCircle.CheckForResult`: an object that is no
@@ -703,17 +717,80 @@ export class OsuRuleset implements ModeRuleset {
 
   private updateSlider(obj: SliderGameplayObject, timeMs: number): void {
     const tracking = this.isTrackingSlider(obj, timeMs)
-    for (const part of obj.nested) {
-      if (!part.judged && timeMs >= part.time) {
-        part.judged = true
-        part.hit = tracking
-        this.onNestedResult(obj, part)
+    // `SliderInputManager.TryJudgeNestedObject`'s `if (!slider.HeadCircle.Judged) return;` gates
+    // ALL nested-object judging (ticks, repeats — the tail has its own copy of this same gate, see
+    // tryJudgeSliderTail) behind the head having been judged first: a tick/repeat whose own time has
+    // already elapsed is left DEFERRED, not judged off live tracking, for as long as the head itself
+    // remains unjudged (i.e. still inside its own hit window, not yet clicked). Once the head is
+    // judged, resolveDeferredSliderHead (called from judgeHead/forceFinalize, mirroring
+    // `PostProcessHeadJudgement`) resolves every tick/repeat whose time already passed in one batch;
+    // any that haven't reached their own time yet still fall through to this per-frame loop as
+    // normal on a later call.
+    if (obj.headJudged) {
+      for (const part of obj.nested) {
+        if (!part.judged && timeMs >= part.time) {
+          part.judged = true
+          part.hit = tracking
+          this.onNestedResult(obj, part)
+        }
       }
     }
     if (!obj.tailJudged) this.tryJudgeSliderTail(obj, timeMs)
     // Recorded last so the tail-judgement branch above reads the PREVIOUS frame's value, not this
     // one's — see tryJudgeSliderTail for why that ordering matters.
     obj.lastLiveTracking = tracking
+  }
+
+  /**
+   * `SliderInputManager.PostProcessHeadJudgement`, called once from judgeHead right when a slider's
+   * head is judged as a genuine HIT (mirroring `DrawableSliderHead.CheckForResult`'s unconditional
+   * `DrawableSlider.SliderInputManager.PostProcessHeadJudgement(this)` call, which itself no-ops
+   * unless `head.Judged && head.Result.IsHit`). Resolves every tick/repeat whose own time has
+   * already elapsed but was deferred by updateSlider's `obj.headJudged` gate above, in one batch:
+   * a single spatial check (cursor vs. each pending tick/repeat's own path position, all against the
+   * mouse position AT THE MOMENT THE HEAD WAS HIT) decides whether ALL of them are hit, or ALL of
+   * them are missed together — not each independently off its own historical tracking state.
+   *
+   *     bool allTicksInRange = true;
+   *     foreach (nested not yet judged, StartTime <= Time.Current):
+   *         if ((objectPosition - mousePositionInSlider).LengthSquared > radius * radius)
+   *         { allTicksInRange = false; break; }
+   *     foreach (nested not yet judged, StartTime <= Time.Current):
+   *         if (allTicksInRange) nested.HitForcefully(); else nested.MissForcefully();
+   *
+   * Only reachable for a head hit LATE enough that one or more of the slider's own ticks/repeats
+   * already elapsed while the head was still unjudged — e.g. a high tick-rate slider whose head is
+   * clicked deep into its own (generous) hit window. The tail is deliberately NOT included here: it
+   * has its own leniency-gated per-frame resolution in tryJudgeSliderTail, which was already
+   * correctly gated on obj.headJudged before this fix and needs no forceful catch-up of its own.
+   *
+   * The follow-up `updateTracking(allTicksInRange || IsMouseInFollowArea(false))` call official makes
+   * afterwards (forcing `Tracking` true for the remainder of the slider when every pending tick was
+   * in range) has no equivalent here: this project recomputes tracking fresh every frame from live
+   * cursor state (isTrackingSlider), rather than caching a persistent Tracking flag, so there is no
+   * carried-over boolean for that call to seed — the next frame's own isTrackingSlider() call already
+   * reads the same live cursor/held-button state this check just used.
+   */
+  private resolveDeferredSliderHead(obj: SliderGameplayObject, timeMs: number): void {
+    if (!this.cursorInput) return
+    const cursor = this.cursorInput.getPositionForJudgement(timeMs)
+    const radius = obj.radius * SLIDER_FOLLOW_AREA
+    let allInRange = true
+    for (const part of obj.nested) {
+      if (part.judged) continue
+      if (part.time > timeMs) break
+      const pos = obj.positionAt(part.time)
+      const dx = cursor.x - pos.x
+      const dy = cursor.y - pos.y
+      if (dx * dx + dy * dy > radius * radius) { allInRange = false; break }
+    }
+    for (const part of obj.nested) {
+      if (part.judged) continue
+      if (part.time > timeMs) break
+      part.judged = true
+      part.hit = allInRange
+      this.onNestedResult(obj, part)
+    }
   }
 
   /**
@@ -929,9 +1006,19 @@ export class OsuRuleset implements ModeRuleset {
 
   // ---- judgement -> combo/score/HP bookkeeping ----
 
+  /**
+   * `OsuHealthProcessor.getHealthIncreaseFor`'s `if (combo.NewCombo) currentComboResult =
+   * ComboResult.Perfect;` — resets the running colour-combo-quality tier the instant the FIRST
+   * judgement of a new combo group is recorded (obj.comboIndex having just changed), so it precedes
+   * (and cannot be clobbered by) that same event's own tier-adjusting switch in recordToken below.
+   * No longer awards the *previous* group's bonus here — that is now applied synchronously, at the
+   * exact judgement of the object that carries `isLastOfCombo` (see onWholeResultJudged/
+   * onTailResult), matching official's `combo.LastInCombo && result.Type.IsHit()` timing instead of
+   * deferring it to whenever the next group happens to start (or the map happens to end).
+   */
   private ensureGroup(obj: GameplayObject): void {
     if (obj.comboIndex === this.currentGroupIndex) return
-    if (this.currentGroupIndex !== -1) this.health?.finalizeComboGroup()
+    this.health?.resetComboQuality()
     this.currentGroupIndex = obj.comboIndex
   }
 
@@ -953,6 +1040,11 @@ export class OsuRuleset implements ModeRuleset {
   private onWholeResultJudged(kind: Extract<AccuracyTokenKind, 'circleHead' | 'sliderHead' | 'spinnerMain'>, result: WholeResult, parent: GameplayObject, timeMs: number): void {
     this.ensureGroup(parent)
     this.recordToken(MAX_BASE_SCORE[kind], this.baseScoreFor(result), result !== 'miss', this.healthKindFor(result))
+    // A slider's HEAD never carries `IHasComboInformation.LastInCombo` — only the slider's own
+    // container object does, via `Slider.CreateJudgement()`, and that container is only ever judged
+    // once the TAIL is (`DrawableSlider.CheckForResult`'s `!TailCircle.Judged` guard) — so the
+    // colour-combo-end bonus for a group ending in a slider is applied from onTailResult, not here.
+    if (kind === 'circleHead' || kind === 'spinnerMain') this.health?.applyComboEndBonus(parent.isLastOfCombo && result !== 'miss')
     this.hitCounts[result] = (this.hitCounts[result] ?? 0) + 1
     if (kind === 'circleHead' || kind === 'sliderHead') {
       // Mirrors ScoreProcessor.HitEvents: recorded unconditionally (hit *or* miss) — filtering for
@@ -977,10 +1069,35 @@ export class OsuRuleset implements ModeRuleset {
   private onTailResult(obj: SliderGameplayObject, hit: boolean): void {
     this.ensureGroup(obj)
     const maxBase = MAX_BASE_SCORE.sliderTail
-    // No distinct "slider tail miss" health delta is documented; reusing LargeTickMiss's range
-    // (docs/ALGORITHMS.md Part 4.2 groups SmallTickMiss/LargeTickMiss under one DifficultyRange
-    // formula, and SliderTailHit is that same "large tick" family) -- flagged approximation.
-    this.recordToken(maxBase, hit ? maxBase : 0, hit, hit ? 'sliderTailHit' : 'largeTickMiss')
+    if (hit) {
+      this.recordToken(maxBase, maxBase, true, 'sliderTailHit')
+    } else {
+      // `SliderTailCircle.TailJudgement`'s MinResult is `HitResult.IgnoreMiss`, not the generic
+      // Miss/LargeTickMiss default a plain tick/repeat gets (Judgement.cs's MinResult switch has an
+      // explicit `case HitResult.SliderTailHit: return HitResult.IgnoreMiss;`). IgnoreMiss is
+      // deliberately inert: `AffectsCombo(IgnoreMiss)` and `IsScorable(IgnoreMiss)` both fall to
+      // `default: return false` in osu.Game/Rulesets/Scoring/HitResult.cs, so
+      // `ScoreProcessor.ApplyResultInternal` neither breaks nor increments the running combo, and
+      // skips the combo-portion score credit entirely — recordToken()'s unconditional `combo =
+      // hit ? combo+1 : 0` + applyToken() would be wrong here (it would break the run combo and,
+      // once that break was itself fixed, would start crediting `150 * currentCombo^0.5` into the
+      // combo portion from nothing). Health is unaffected too (see healthDelta's 'sliderTailMiss'
+      // case) — the only real consequences are accuracy bookkeeping (applyIgnoredToken, since
+      // `Judgement.MaxResult.AffectsAccuracy()` is always true for SliderTailHit, hit or miss) and
+      // downgrading the colour-combo-end tier toward 'good' (below).
+      this.scoring.applyIgnoredToken(maxBase)
+      this.health?.applyResult('sliderTailMiss')
+    }
+    // `Slider.CreateJudgement()`'s container result (`r.Type = NestedHitObjects.Any(h =>
+    // h.Result.IsHit) ? MaxResult : MinResult`, fired once the tail is judged — see
+    // `DrawableSlider.CheckForResult`) is what actually carries `LastInCombo` for a slider-ending
+    // group, and "any nested hit" spans the head, every tick/repeat, AND the tail itself.
+    if (obj.isLastOfCombo) {
+      // obj.headResult is always non-null here: tryJudgeSliderTail requires obj.headJudged first,
+      // and forceFinalize sets headJudged+headResult together before ever reaching onTailResult.
+      const anyHit = obj.headResult !== 'miss' || obj.nested.some((p) => p.hit) || hit
+      this.health?.applyComboEndBonus(anyHit)
+    }
   }
 
   private forceFinalize(obj: GameplayObject, timeMs: number): void {

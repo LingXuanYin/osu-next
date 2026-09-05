@@ -22,6 +22,7 @@ import type {
   PerformanceCalculator,
   ScoreInput,
 } from '../types'
+import { createChunkGate } from '../chunkYield'
 
 // ---------------------------------------------------------------------------------------------
 // Mod handling (minimal, local — no shared mods module exists yet at time of writing).
@@ -99,14 +100,22 @@ function effectiveTimingAt(points: TimingPoint[], time: number): { beatLength: n
   return { beatLength, sliderVelocityMultiplier }
 }
 
-function extractCatchObjects(beatmap: Beatmap): CatchObject[] {
+async function extractCatchObjects(beatmap: Beatmap): Promise<CatchObject[]> {
   const points = sortedTimingPoints(beatmap)
   const objects: CatchObject[] = []
   const sortedHitObjects = [...beatmap.hitObjects].sort((a, b) => a.time - b.time)
 
+  // 2026-07 main-thread-freeze fix (difficulty/chunkYield.ts): a single slider-heavy hit object can
+  // expand into thousands of ticks (see MAX_TOTAL_TICKS below), each costing a `positionAtSlide`
+  // call — a slider-heavy map can make THIS expansion, not the movement-strain evaluation further
+  // down, the actual expensive part of catch's calculate(). One gate shared across every hit
+  // object in this function (not a fresh one per slider) so the tick budget is spent against the
+  // real per-offset cost regardless of how many objects it's spread across.
+  const gate = createChunkGate()
   for (const hitObject of sortedHitObjects) {
     if (hitObject.kind === 'circle') {
       objects.push({ x: hitObject.x, time: hitObject.time })
+      await gate.tick()
       continue
     }
 
@@ -123,20 +132,37 @@ function extractCatchObjects(beatmap: Beatmap): CatchObject[] {
     if (!(slideDuration > 0) || !Number.isFinite(slideDuration)) {
       // Degenerate slider (zero length/velocity): treat as a single fruit at the head.
       objects.push({ x: hitObject.x, time: hitObject.time })
+      await gate.tick()
       continue
     }
 
     const tickIntervalMs = beatmap.difficulty.sliderTickRate > 0 ? beatLength / beatmap.difficulty.sliderTickRate : Infinity
     const offsetsMs: number[] = [0] // head
-    for (let slide = 0; slide < hitObject.slides; slide++) {
+    // 2026-07 OOM fix: `slideDuration` is finite-but-huge (not caught by the `Number.isFinite`
+    // degenerate check just above) whenever a slider's effective velocity is a tiny-but-nonzero
+    // number — a real, unmodified community beatmap (DubstepGutter) was found to have exactly this
+    // for one slider once converted to catch. With a normal `tickIntervalMs`, the inner `while`
+    // used to run tens of billions of iterations trying to fill that duration with ticks (and, for
+    // a slider whose parsed `slides`/repeat count is itself corrupt/pathologically large, the OUTER
+    // `for` could independently run just as far), allocating a multi-GB `offsetsMs` array before
+    // ever reaching either loop's own exit condition — an OOM crash from a SINGLE difficulty's
+    // star-rating calculation, independent of (and not fixed by) the lazy multi-difficulty-parse
+    // rework elsewhere. No real, non-degenerate slider ever approaches this many total ticks (osu!'s
+    // own tick generation implicitly bounds this the same way, since a slider that long/slow/repeat-
+    // heavy is never actually playable) — this caps the TOTAL across every slide of one hit object
+    // (not just per-slide) so a huge `slides` count can't bypass a per-slide-only cap either.
+    const MAX_TOTAL_TICKS = 10_000
+    outer: for (let slide = 0; slide < hitObject.slides; slide++) {
       const slideStart = slide * slideDuration
       if (Number.isFinite(tickIntervalMs) && tickIntervalMs > 0) {
         let k = 1
         while (slideStart + k * tickIntervalMs < slideStart + slideDuration - 1) {
+          if (offsetsMs.length >= MAX_TOTAL_TICKS) break outer
           offsetsMs.push(slideStart + k * tickIntervalMs)
           k++
         }
       }
+      if (offsetsMs.length >= MAX_TOTAL_TICKS) break
       offsetsMs.push((slide + 1) * slideDuration) // repeat point, or tail on the final slide
     }
 
@@ -144,6 +170,7 @@ function extractCatchObjects(beatmap: Beatmap): CatchObject[] {
       const progress = totalDuration > 0 ? offset / totalDuration : 0
       const pos = positionAtSlide(path, hitObject.slides, progress)
       objects.push({ x: pos.x, time: hitObject.time + offset })
+      await gate.tick()
     }
   }
 
@@ -292,10 +319,11 @@ function isBuzzRepeat(steps: MovementStep[], i: number, catcherWidth: number): b
   return Math.abs(s0.exactDist) < catcherWidth && Math.abs(s1.exactDist) < catcherWidth
 }
 
-function evaluateMovementStrains(steps: MovementStep[], halfCatcherWidth: number): number[] {
+async function evaluateMovementStrains(steps: MovementStep[], halfCatcherWidth: number): Promise<number[]> {
   const catcherWidth = 2 * halfCatcherWidth
   const values: number[] = []
 
+  const gate = createChunkGate()
   for (let i = 0; i < steps.length; i++) {
     const { dist, weightedStrainTime } = steps[i]
     let distanceAddition = Math.pow(Math.abs(dist), 1.3) / 510
@@ -323,13 +351,14 @@ function evaluateMovementStrains(steps: MovementStep[], halfCatcherWidth: number
     if (isBuzzRepeat(steps, i, catcherWidth)) distanceAddition = 0
 
     values.push(distanceAddition / weightedStrainTime)
+    await gate.tick()
   }
 
   return values
 }
 
 /** Generic `StrainSkill`/`StrainDecaySkill` peak-bucketing-and-weighted-sum (ALGORITHMS.md §5.0/§5.3.1). */
-function movementDifficultyValue(steps: MovementStep[], values: number[]): number {
+async function movementDifficultyValue(steps: MovementStep[], values: number[]): Promise<number> {
   const peaks: number[] = []
   let currentStrain = 0
   let sectionPeak = 0
@@ -337,6 +366,7 @@ function movementDifficultyValue(steps: MovementStep[], values: number[]): numbe
   let prevTime = 0
   let started = false
 
+  const gate = createChunkGate()
   for (let i = 0; i < steps.length; i++) {
     const t = steps[i].time
     if (!started) {
@@ -356,6 +386,7 @@ function movementDifficultyValue(steps: MovementStep[], values: number[]): numbe
     currentStrain = currentStrain * Math.pow(MOVEMENT_STRAIN_DECAY_BASE, steps[i].strainTime / 1000) + values[i] * MOVEMENT_SKILL_MULTIPLIER
     sectionPeak = Math.max(sectionPeak, currentStrain)
     prevTime = t
+    await gate.tick()
   }
   if (started) peaks.push(sectionPeak)
 
@@ -378,17 +409,26 @@ class CatchDifficultyCalculatorImpl implements DifficultyCalculator {
 
   constructor(public readonly version: DifficultyCalculatorVersion) {}
 
-  calculate(beatmap: Beatmap, mods: string[] = []): CatchDifficultyAttributes {
+  async calculate(beatmap: Beatmap, mods: string[] = []): Promise<CatchDifficultyAttributes> {
     const clockRate = clockRateFromMods(mods)
     const cs = applyHrEzToCs(beatmap.difficulty.circleSize, mods)
     const ar = applyHrEzToAr(beatmap.difficulty.approachRate, mods)
     const halfCatcherWidth = difficultyHalfCatcherWidth(cs)
 
-    const objects = extractCatchObjects(beatmap)
+    // 2026-07 main-thread-freeze fix (difficulty/chunkYield.ts): `extractCatchObjects` (the
+    // slider-tick expansion — the actual hot spot for a slider-heavy map, see its own doc) and
+    // `evaluateMovementStrains`/`movementDifficultyValue` (the per-step strain evaluation) yield
+    // internally. `computeHyperDashFlags`/`buildMovementSteps` are deliberately left synchronous:
+    // both are simple single-pass arithmetic (no Math.pow/trig per iteration) AND both are directly
+    // unit-tested with synchronous call sites (tests/catch-movement-difficulty.spec.ts) — chunking
+    // them would force every one of those tests to go async for a loop that isn't the actual cost
+    // driver here, so this is a deliberate, disclosed scope trim vs. treating every "expensive
+    // loop" candidate identically.
+    const objects = await extractCatchObjects(beatmap)
     const hyperDash = computeHyperDashFlags(objects, cs)
     const steps = buildMovementSteps(objects, hyperDash, clockRate, halfCatcherWidth)
-    const values = evaluateMovementStrains(steps, halfCatcherWidth)
-    const difficultyValue = movementDifficultyValue(steps, values)
+    const values = await evaluateMovementStrains(steps, halfCatcherWidth)
+    const difficultyValue = await movementDifficultyValue(steps, values)
     const starRating = Math.sqrt(Math.max(0, difficultyValue)) * STAR_RATING_MULTIPLIER
 
     return {

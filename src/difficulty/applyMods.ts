@@ -426,7 +426,7 @@ export function applyModsToBeatmap(beatmap: Beatmap, rawMods: readonly string[])
   // Defaulting to 'osu' is safe there specifically because EZ/HR/DA/DT/HT/… are ALL_MODES anyway
   // (modSelection.svelte.ts), so `filterModsForMode` can't drop them regardless of which mode this
   // guess lands on; a beatmap that legitimately needs MR/RD/key-mod scoping always has a real
-  // `general.mode` in practice (every parser/editor-produced Beatmap does).
+  // `general.mode` in practice (every parsed Beatmap does).
   const mode: RulesetId = beatmap.general?.mode ?? 'osu'
   const mods = filterModsForMode(mode, rawMods)
 

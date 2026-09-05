@@ -306,25 +306,25 @@ test('FLASHLIGHT_SCALING_RADIUS is 52.0, distinct from the generic NORMALISED_RA
   expect(NORMALISED_RADIUS).toBe(50)
 })
 
-test('OsuCurrentDifficultyCalculator wires Flashlight\'s scalingFactor from 52.0, not NORMALISED_RADIUS (50)', () => {
+test('OsuCurrentDifficultyCalculator wires Flashlight\'s scalingFactor from 52.0, not NORMALISED_RADIUS (50)', async () => {
   const bm = baseBeatmap([circleAt(0, 0, 0), circleAt(200, 0, 400), circleAt(0, 200, 800)])
-  const attrs = new OsuCurrentDifficultyCalculator().calculate(bm, ['FL'])
+  const attrs = await new OsuCurrentDifficultyCalculator().calculate(bm, ['FL'])
 
   const applied = applyOsuMods(bm.difficulty, ['FL'])
   const objects = buildDifficultyHitObjects(bm, applied)
   const radius = csToRadius(applied.cs)
   const totalObjectCount = bm.hitObjects.length
 
-  function ratingFor(scalingFactor: number): number {
+  async function ratingFor(scalingFactor: number): Promise<number> {
     const startTimes = objects.map((o) => o.startTime)
     const deltaTimes = objects.map((o) => o.deltaTime)
-    const peaks = computeStrainPeaks(startTimes, deltaTimes, (i) => flashlightDifficulty(objects, i, applied.hidden, scalingFactor), 0.15, 0.058)
+    const peaks = await computeStrainPeaks(startTimes, deltaTimes, (i) => flashlightDifficulty(objects, i, applied.hidden, scalingFactor), 0.15, 0.058)
     const value = flatSumWithLengthCorrection(peaks, totalObjectCount)
     return Math.sqrt(Math.max(0, value)) * 0.0675
   }
 
-  const expectedCorrect = ratingFor(FLASHLIGHT_SCALING_RADIUS / radius)
-  const expectedBuggy = ratingFor(NORMALISED_RADIUS / radius)
+  const expectedCorrect = await ratingFor(FLASHLIGHT_SCALING_RADIUS / radius)
+  const expectedBuggy = await ratingFor(NORMALISED_RADIUS / radius)
 
   expect(attrs.flashlightRating).toBeGreaterThan(0)
   expect(attrs.flashlightRating).toBeCloseTo(expectedCorrect, 8)
@@ -346,13 +346,13 @@ test('countTopWeighted uses Reading-specific logistic constants (1.15, 5, 1.1) w
   expect(readingResult).toBeCloseTo(expectedReading, 8)
 })
 
-test('OsuCurrentDifficultyCalculator.readingDifficultNoteCount uses Reading-specific logistic constants end-to-end', () => {
+test('OsuCurrentDifficultyCalculator.readingDifficultNoteCount uses Reading-specific logistic constants end-to-end', async () => {
   const bm = baseBeatmap([circleAt(0, 0, 0), circleAt(200, 0, 300), circleAt(0, 200, 600), circleAt(200, 200, 900)])
-  const attrs = new OsuCurrentDifficultyCalculator().calculate(bm, [])
+  const attrs = await new OsuCurrentDifficultyCalculator().calculate(bm, [])
 
   const applied = applyOsuMods(bm.difficulty, [])
   const objects = buildDifficultyHitObjects(bm, applied)
-  const readingObjectDifficulties = computeReadingObjectDifficulties(objects, applied.hidden, applied)
+  const readingObjectDifficulties = await computeReadingObjectDifficulties(objects, applied.hidden, applied)
   const readingHarmonic = harmonicDifficultyValue(readingObjectDifficulties, 1, 0.9)
   const consistentTop = consistentTopFromHarmonicSkill(readingHarmonic.value, readingHarmonic.weightSum)
 

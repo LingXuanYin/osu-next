@@ -22,6 +22,7 @@ import type {
   PerformanceCalculator,
   ScoreInput,
 } from '../types'
+import { createChunkGate } from '../chunkYield'
 
 // ---------------------------------------------------------------------------
 // Shared constants (§5.0 / §5.4.1 / §5.4.2)
@@ -40,9 +41,9 @@ const INDIVIDUAL_OVERLAP_MULTIPLIER = 1.25
 
 /** Track-wide accumulator: decays much more slowly (chord/density-focused). */
 const OVERALL_DECAY_BASE = 0.3
-const OVERALL_BASE_VALUE = 1.0
-/** Bonus when a still-held earlier hold note overlaps this note's body. */
-const OVERALL_OVERLAP_MULTIPLIER = 1.25
+/** `holdFactor`: applied as `(1 + holdAddition) * holdFactor` when a still-held earlier hold note
+ * fully covers this note's whole span (real base value is the literal `1.0`, not a named const). */
+const OVERALL_HOLD_FACTOR_MULTIPLIER = 1.25
 
 /** `Logistic(closestEndTime, midpointOffset=30, multiplier=0.27)` for near-simultaneous releases. */
 const HOLD_RELEASE_MIDPOINT_MS = 30
@@ -186,21 +187,44 @@ function evaluateNote(
   )
   const individualValue = INDIVIDUAL_BASE_VALUE * (heldByOtherColumn ? INDIVIDUAL_OVERLAP_MULTIPLIER : 1)
 
-  // OverallStrainEvaluator: any earlier hold whose body overlaps this note at all.
-  const heldByAnyColumn = candidates.some((h) => h !== note && h.time < thisEnd && h.endTime > note.time)
-
-  // OverallStrainEvaluator holdAddition: how close is the nearest other release to this one's end.
-  let holdAddition = 0
-  let closestEndDistance = Infinity
+  // OverallStrainEvaluator, ported from real `OverallStrainEvaluator.EvaluateDifficultyOf`.
+  // `isOverlapping` (gates whether `holdAddition` applies at all) and `holdFactor` (the 1 / 1.25
+  // multiplier) are two DIFFERENT conditions over the same previous-object loop, not one shared
+  // "any temporal overlap" flag:
+  //   isOverlapping |= DefinitelyBigger(previous.EndTime, startTime, 1)
+  //                  && DefinitelyBigger(endTime, previous.EndTime, 1)
+  //                  && DefinitelyBigger(startTime, previous.StartTime, 1)
+  //   if (DefinitelyBigger(previous.EndTime, endTime, 1) && DefinitelyBigger(startTime, previous.StartTime, 1))
+  //       holdFactor = 1.25
+  //   closestEndTime = Math.Min(closestEndTime, Math.Abs(endTime - previous.EndTime))   // over ALL previous
+  // `closestEndTime`'s floor is `Math.Abs(endTime - startTime)` (this note's own length), not
+  // +Infinity, and `holdAddition` is only computed (via the Logistic) when `isOverlapping` is true.
+  // The final value is `(1 + holdAddition) * holdFactor` — a PRODUCT — not
+  // `base * multiplier + holdAddition` as previously implemented, which silently conflated the two
+  // conditions into a single "heldByAnyColumn" flag (giving `holdAddition` whenever there was any
+  // overlap at all, including full coverage, and giving the 1.25 multiplier for partial overlaps
+  // that real source's `holdFactor` condition would never trigger for) and produced a different
+  // number whenever both a nonzero `holdAddition` and `holdFactor = 1.25` applied simultaneously.
+  const DEFINITELY_BIGGER_EPS = 1
+  let isOverlapping = false
+  let holdFactor = 1
+  let closestEndDistance = Math.abs(thisEnd - note.time)
   for (const h of candidates) {
     if (h === note) continue
+    if (
+      h.endTime > note.time + DEFINITELY_BIGGER_EPS &&
+      thisEnd > h.endTime + DEFINITELY_BIGGER_EPS &&
+      note.time > h.time + DEFINITELY_BIGGER_EPS
+    ) {
+      isOverlapping = true
+    }
+    if (h.endTime > thisEnd + DEFINITELY_BIGGER_EPS && note.time > h.time + DEFINITELY_BIGGER_EPS) {
+      holdFactor = OVERALL_HOLD_FACTOR_MULTIPLIER
+    }
     closestEndDistance = Math.min(closestEndDistance, Math.abs(h.endTime - thisEnd))
   }
-  if (closestEndDistance !== Infinity) {
-    holdAddition = logistic(closestEndDistance, HOLD_RELEASE_MIDPOINT_MS, HOLD_RELEASE_STEEPNESS)
-  }
-
-  const overallValue = OVERALL_BASE_VALUE * (heldByAnyColumn ? OVERALL_OVERLAP_MULTIPLIER : 1) + holdAddition
+  const holdAddition = isOverlapping ? logistic(closestEndDistance, HOLD_RELEASE_MIDPOINT_MS, HOLD_RELEASE_STEEPNESS) : 0
+  const overallValue = (1 + holdAddition) * holdFactor
 
   return { individualValue, overallValue }
 }
@@ -213,7 +237,7 @@ function evaluateNote(
  * The first hit object never produces a `DifficultyHitObject` (no predecessor to diff
  * against), matching the shared pattern used by every ruleset's calculator (§5.1.1).
  */
-function computeStrainDifficultyValue(notes: readonly ManiaNote[], columnCount: number, clockRate: number): number {
+async function computeStrainDifficultyValue(notes: readonly ManiaNote[], columnCount: number, clockRate: number): Promise<number> {
   if (notes.length < 2) return 0
 
   const individualStrains = new Array<number>(columnCount).fill(0)
@@ -226,6 +250,10 @@ function computeStrainDifficultyValue(notes: readonly ManiaNote[], columnCount: 
   let currentSectionPeak = 0
   let currentSectionEnd = Math.ceil(notes[1].time / SECTION_LENGTH_MS) * SECTION_LENGTH_MS
 
+  // 2026-07 main-thread-freeze fix (difficulty/chunkYield.ts): mania has only this one O(N) driving
+  // loop (no per-skill multi-pass structure like osu/taiko), so a single gate covers the whole
+  // `calculate()` call.
+  const gate = createChunkGate()
   for (let i = 1; i < notes.length; i++) {
     const previous = notes[i - 1]
     const note = notes[i]
@@ -255,6 +283,7 @@ function computeStrainDifficultyValue(notes: readonly ManiaNote[], columnCount: 
     // base StrainDecaySkill's own (identity, since StrainDecayBase=1) decay+add is folded in.
     currentStrain = highestIndividual + overallStrain
     currentSectionPeak = Math.max(currentSectionPeak, currentStrain)
+    await gate.tick()
   }
   strainPeaks.push(currentSectionPeak)
 
@@ -277,7 +306,7 @@ export class ManiaDifficultyCalculator implements DifficultyCalculator {
 
   constructor(readonly version: DifficultyCalculatorVersion) {}
 
-  calculate(beatmap: Beatmap, mods?: string[]): ManiaDifficultyAttributes {
+  async calculate(beatmap: Beatmap, mods?: string[]): Promise<ManiaDifficultyAttributes> {
     if (beatmap.general.mode !== 'mania') {
       throw new Error(`ManiaDifficultyCalculator received a non-mania beatmap (mode=${beatmap.general.mode})`)
     }
@@ -286,7 +315,7 @@ export class ManiaDifficultyCalculator implements DifficultyCalculator {
     const clockRate = clockRateFromMods(mods)
     const notes = buildNotes(beatmap.hitObjects, columnCount)
 
-    const strainValue = computeStrainDifficultyValue(notes, columnCount, clockRate)
+    const strainValue = await computeStrainDifficultyValue(notes, columnCount, clockRate)
     const starRating = strainValue * STRAIN_TO_STAR_RATING
 
     return {

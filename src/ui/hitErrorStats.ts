@@ -148,9 +148,11 @@ export function computeAverageHitError(events: readonly HitEvent[]): number | nu
  *  file's `CalculateUnstableRate`, line 45): `TimeOffset` scales with whatever clock rate the
  *  object was actually hit under (DT/NC speed it up, HT/DC slow it down), so every offset has to be
  *  un-scaled by that same rate *before* computing mean/variance, or a rate mod silently inflates or
- *  deflates the displayed UR relative to what the player actually felt. Defaults to `1` (no-op) so
- *  existing callers that don't yet thread through the active clock rate keep their prior behaviour
- *  unchanged.
+ *  deflates the displayed UR relative to what the player actually felt. Defaults to `1` (no-op) for
+ *  callers with no notion of clock rate (e.g. hand-computed expectations in
+ *  tests/gameplay-hiterror.spec.ts); Results.svelte — the one real rendering call site — always
+ *  threads its actual `rateMultiplier` (DT/NC ×1.5, HT/DC ×0.75) through instead of relying on
+ *  this default.
  *
  *  Returns `null` (not the raw formula's `0`) when there's no participating sample — matching how
  *  the results screen actually presents this (official `UnstableRate.DisplayValue` shows

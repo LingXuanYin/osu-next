@@ -35,12 +35,14 @@
   // 放任何占位假图。
 
   import { onDestroy, onMount } from 'svelte'
-  import type { Beatmap } from '../beatmap/types'
+  import type { Beatmap, BeatmapArchive } from '../beatmap/types'
   import type { JudgementResult, ScoreState } from '../modes/shared/Ruleset'
   import { scores, library, type StoredScore } from '../storage/db'
   import { loadOsz, getArchiveFile } from '../beatmap/osz'
   import { computeRank, RANK_LABEL, MODE_JUDGEMENTS, JUDGEMENT_LABEL, type Rank } from './resultsRank'
-  import { getDifficultyCalculator, getPerformanceCalculator } from '../difficulty/registry'
+  import { getPerformanceCalculator } from '../difficulty/registry'
+  import { calculateDifficulty } from '../difficulty/workerClient'
+  import type { DifficultyAttributes } from '../difficulty/types'
   import { toScoreInput } from '../difficulty/scoreInput'
   import { clockRateForMods } from '../difficulty/applyMods'
   import { AVAILABLE_MODS } from '../difficulty/modSelection.svelte'
@@ -140,7 +142,15 @@
   // 面板（CatchRuleset.CreateStatisticsForScore 只返回 PerformanceBreakdownChart 一项）——下面
   // 显式排除 catch 不是我们自己的取舍，是照抄官方的"没有"；unstableRate === null 时同样隐藏
   // （没有可统计样本，两个条件在实践中总是一起成立，双重保险不会互相矛盾）。
-  const unstableRate = $derived(computeUnstableRate(scoreState.hitEvents))
+  // Rate-change mods only (DT/NC ×1.5, HT/DC ×0.75) — this play's real clock-rate multiplier.
+  // Declared up here (rather than alongside modsForDifficulty below) because computeUnstableRate
+  // needs it immediately: official CalculateUnstableRate divides every offset by `e.GameplayRate`
+  // before accumulating mean/variance (osu.Game/Rulesets/Scoring/HitEventExtensions.cs), so a
+  // DT/NC (x1.5) or HT/DC (x0.75) play must un-scale by that same factor here or the displayed UR
+  // is off by exactly that multiplier. `computeAverageHitError` deliberately doesn't take a rate
+  // (official's CalculateAverageHitError has no such division either).
+  const rateMultiplier = $derived(clockRateForMods(mods))
+  const unstableRate = $derived(computeUnstableRate(scoreState.hitEvents, rateMultiplier))
   const avgHitError = $derived(computeAverageHitError(scoreState.hitEvents))
   const distribution = $derived(buildDistributionBins(scoreState.hitEvents))
   const showHitError = $derived(beatmap.general.mode !== 'catch' && unstableRate !== null)
@@ -169,8 +179,9 @@
   // blank chip. `[]` (nomod / replay watch) simply renders nothing.
   const modBadges = $derived(AVAILABLE_MODS.filter((m) => mods.includes(m.acronym)))
 
-  // Rate-change mods only (DT/NC ×1.5, HT/DC ×0.75). The `beatmap` prop is already the *modded* map
-  // — App.svelte baked HR/EZ's CS/AR/OD/HP into its difficulty section before play (applyMods.ts).
+  // Mods for the difficulty calculator (rateMultiplier is declared above, alongside unstableRate).
+  // The `beatmap` prop is already the *modded* map — App.svelte baked HR/EZ's CS/AR/OD/HP into its
+  // difficulty section before play (applyMods.ts).
   // The difficulty calculator's own resolveMods() re-applies HR/EZ to whatever difficulty it's
   // handed, so passing HR/EZ here on top of the already-baked map would double-scale them. It does
   // NOT bake clock rate or the flag-style mods into the map, though, so EVERY mod except HR/EZ must
@@ -179,20 +190,46 @@
   // full set minus HR/EZ. Mirrors what App feeds gameplay: HR/EZ in the map, everything else resolved
   // by the calculator.
   const modsForDifficulty = $derived(mods.filter((m) => m !== 'HR' && m !== 'EZ'))
-  const rateMultiplier = $derived(clockRateForMods(mods))
 
   // Difficulty attributes computed once and reused for both the pp and star-rating displays
   // ('current' version, matching SongSelect's default — it's the one that tracks the live official
   // client's algorithm, so the star/pp here read as they do in real osu! rather than the frozen
   // 'classic' baseline; see SongSelect's own comment). Wrapped defensively: a difficulty/performance
   // calculator throwing on some edge-case beatmap shouldn't ever break the results screen, just "—".
-  const difficultyAttributes = $derived.by(() => {
-    try {
-      return getDifficultyCalculator(beatmap.general.mode, 'current').calculate(beatmap, modsForDifficulty)
-    } catch (err) {
+  //
+  // 2026-07 main-thread-freeze fix: `DifficultyCalculator.calculate()` is async now
+  // (difficulty/chunkYield.ts) — a `$derived.by` can't await, so this is a `$state` written from an
+  // `$effect` instead. `beatmap`/`modsForDifficulty` are read at the top of the effect (establishing
+  // the reactive dependency) even though in practice this screen's beatmap is fixed for its whole
+  // lifetime (one completed play = one Results instance) — the `cancelled` guard just protects
+  // against the it's-actually-still-mounted-but-props-changed edge case rather than assuming that
+  // can never happen. Until the first calculation resolves, `difficultyAttributes` stays `null` and
+  // starRating/pp render as the existing "—" placeholder (formatStarRating/formatPp below already
+  // handle `null` — no new UI state needed).
+  //
+  // 2026-07 worker-offload follow-up: `beatmap` here is `App.svelte`'s `session.beatmap`, itself
+  // nested inside `session = $state<GameplaySession | null>(null)` — so it arrives as a Svelte
+  // reactivity Proxy, deeply, all the way down. The structured-clone algorithm `postMessage` uses to
+  // hand data to `worker.ts` (see `workerClient.ts`) explicitly cannot clone a Proxy (MDN: "Proxy
+  // objects" are unsupported by structured clone) and throws `DataCloneError` synchronously inside
+  // the returned promise — caught by the `.catch()` below same as any other calculator failure, but
+  // silently, every single time, for every real play: real-machine verification confirmed pp/star
+  // rating on this screen were permanently stuck at the "—" placeholder after the worker-offload
+  // change, for exactly this reason. `$state.snapshot()` (same tool `Settings.svelte` already uses
+  // before handing keymap state to IndexedDB — see its own comment) strips the reactivity Proxy into
+  // a plain, structured-clone-safe deep copy before it ever reaches `postMessage`.
+  let difficultyAttributes = $state<DifficultyAttributes | null>(null)
+  $effect(() => {
+    const bm = $state.snapshot(beatmap)
+    const modsSnapshot = modsForDifficulty
+    let cancelled = false
+    calculateDifficulty(bm, bm.general.mode, 'current', modsSnapshot).then((attrs) => {
+      if (!cancelled) difficultyAttributes = attrs
+    }).catch((err) => {
       console.warn('difficulty calculation failed:', err)
-      return null
-    }
+      if (!cancelled) difficultyAttributes = null
+    })
+    return () => { cancelled = true }
   })
 
   const starRating = $derived(difficultyAttributes?.starRating ?? null)
@@ -272,9 +309,10 @@
 
   // --- 节拍同步 -------------------------------------------------------------------------------
   // 进入本屏时点唱机一定是停着的：上一屏是 gameplay，而 App.svelte 的跨屏策略会在进入
-  // gameplay/editor 时 stop() 掉预览音轨（避免和游戏内音频叠音）。所以这里主动把它接回来 ——
+  // gameplay 时 stop() 掉预览音轨（避免和游戏内音频叠音）。所以这里主动把它接回来 ——
   // 官方结算页同样是带着曲子的。有音乐 -> 评级牌/光晕/底部操作条跟着拍子呼吸；没音乐
-  // （比如从成绩记录直接看回放，点唱机里没有 current）-> 退回 CSS 静息呼吸，界面不会彻底定住。
+  // （比如"查看回放"重新看完一局回到本屏，点唱机里没有 current）-> 退回 CSS 静息呼吸，界面不会
+  // 彻底定住。
   $effect(() => beatSync.attach())
 
   $effect(() => {
@@ -658,26 +696,29 @@
     to   { opacity: 0.55; transform: scale(1.06); }
   }
 
+  /* 扁平化（P1 去渐变）：原来是两层斜向/纵向的暗化渐变，现在换成一层均匀压暗的纱。封面依旧被压到
+     足以读清前景文字的亮度，但屏幕上不再有一块"从左上往右下越来越亮"的过渡带。 */
   .bg-scrim {
     position: absolute;
     inset: 0;
-    background:
-      linear-gradient(103deg, var(--bg-deep) 0%, color-mix(in srgb, var(--bg-deep) 82%, transparent) 38%, transparent 72%),
-      linear-gradient(0deg, var(--bg-deep) 2%, color-mix(in srgb, var(--bg) 55%, transparent) 34%, transparent 70%);
+    background: color-mix(in srgb, var(--bg-deep) 78%, transparent);
   }
 
-  /* 评级色的大面积辉光落在左侧评级牌后面，给画面一个明确的重心。 */
+  /* 评级色的重心落在左侧评级牌后面。扁平化后不再用 radial-gradient 画一团光，而是一块纯评级色的
+     圆形色块 + blur —— blur 属于"发光"手法（同 box-shadow glow），填充本身是纯色。 */
   .bg-rankglow {
     position: absolute;
-    width: 46vw;
-    height: 46vw;
-    left: 6%;
+    /* 尺寸/alpha 比渐变版收得更紧：实心圆到边缘才开始 blur，直接沿用原来的 46vw/0.13 会在左半屏
+       糊出一团比原来更重的色云（第 3 轮截图实测），所以缩到 32vw 并压低 alpha。 */
+    width: 32vw;
+    height: 32vw;
+    left: 8%;
     top: 50%;
     transform: translateY(-50%) scale(calc(1 + var(--beat) * 0.06));
     border-radius: 50%;
-    background: radial-gradient(circle, var(--rank-colour) 0%, transparent 66%);
-    opacity: calc(0.13 + var(--beat) * 0.09);
-    filter: blur(70px);
+    background: var(--rank-colour);
+    opacity: calc(0.06 + var(--beat) * 0.05);
+    filter: blur(80px);
     transition: opacity 90ms linear, transform 90ms linear;
   }
 
@@ -691,25 +732,24 @@
     left: -8%;
     width: 44%;
     transform: skewX(var(--shear));
-    background: linear-gradient(
-      100deg,
-      color-mix(in srgb, var(--surface-2) 95%, transparent) 0%,
-      color-mix(in srgb, var(--surface-1) 78%, transparent) 55%,
-      color-mix(in srgb, var(--surface-1) 20%, transparent) 88%,
-      transparent 100%
-    );
+    /* 扁平化：楔形本身改成一块纯 surface 色块。构图装置的作用来自"它有明确的斜切边界"，不来自
+       内部的明暗过渡 —— 去掉四段 color-stop 之后边界反而更清楚。 */
+    background: color-mix(in srgb, var(--surface-1) 72%, transparent);
   }
-  /* 楔形右缘：上一轮做成一条 2px 硬线，在截图里是一道横贯全屏的红划痕，像渲染瑕疵不像设计。
-     改成一条有宽度的柔性辉光带，分界感还在，但不再是"划痕"。 */
+  /* 楔形右缘：扁平化后回到一条描边。第一轮试过 3px 纯评级色实线，截图里立刻复现了注释里记载的
+     "横贯全屏的红划痕"问题（评级色饱和度太高，一条满高实线读起来像渲染瑕疵），所以改成中性的
+     1px 白色系 hairline —— 分界靠楔形本身的纯色色阶 + 这条细边，颜色情绪交给一层同评级色的
+     glow（box-shadow，不是渐变填充）去带。 */
   .bg-wedge::after {
     content: '';
     position: absolute;
     top: 0;
     bottom: 0;
     right: -1px;
-    width: 26px;
-    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rank-colour) 55%, transparent));
-    opacity: calc(0.1 + var(--beat) * 0.22);
+    width: 1px;
+    background: var(--line-strong);
+    box-shadow: 0 0 26px color-mix(in srgb, var(--rank-colour) 30%, transparent);
+    opacity: calc(0.5 + var(--beat) * 0.4);
     transition: opacity 90ms linear;
   }
   .results.idle .bg-wedge::after { animation: restEdge 3.4s var(--ease-in-out) infinite; }
@@ -722,14 +762,18 @@
     left: 78%;
     width: 240px;
     transform: skewX(var(--shear));
-    background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--cyan) 9%, transparent), transparent);
+    /* 扁平化：纯色斜切光柱（原本是纵向 transparent->cyan->transparent 渐变）。 */
+    background: color-mix(in srgb, var(--cyan) 6%, transparent);
     opacity: 0.5;
   }
 
+  /* 扁平化：原来是一圈 radial-gradient 暗角。暗角是典型的"用渐变堆纵深"，直接删掉填充，改成一圈
+     内描边把画面收边 —— 边界感保留，画面中心不再被一层渐渐变暗的圆环压住。 */
   .bg-vignette {
     position: absolute;
     inset: 0;
-    background: radial-gradient(120% 90% at 50% 45%, transparent 42%, rgba(3, 6, 12, 0.72) 100%);
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--line);
   }
 
   /* =========================================================================================
@@ -742,7 +786,8 @@
     align-items: center;
     gap: var(--s5);
     padding: var(--s4) var(--s7);
-    background: linear-gradient(90deg, color-mix(in srgb, var(--surface-1) 92%, transparent), color-mix(in srgb, var(--surface-1) 30%, transparent) 70%, transparent);
+    /* 扁平化：纯色条（原本从左到右淡出）。 */
+    background: color-mix(in srgb, var(--surface-1) 82%, transparent);
     border-bottom: 1px solid var(--line);
   }
   /* 顶部一条跟着拍子亮起来的强调线 —— 全屏最上缘的节奏指示。 */
@@ -753,7 +798,8 @@
     right: 0;
     bottom: -1px;
     height: 2px;
-    background: linear-gradient(90deg, var(--rank-colour), var(--accent) 45%, transparent 88%);
+    /* 扁平化：一条纯评级色的实线（原本是 rank->accent->transparent 三段渐变）。 */
+    background: var(--rank-colour);
     opacity: calc(0.35 + var(--beat) * 0.65);
     transition: opacity 90ms linear;
   }
@@ -846,11 +892,12 @@
 
   .halo {
     position: absolute;
-    inset: -22%;
+    /* 同 .bg-rankglow：实心圆 + blur 取代 radial-gradient，范围相应收紧。 */
+    inset: -6%;
     border-radius: 50%;
-    background: radial-gradient(circle, var(--rank-colour) 0%, transparent 62%);
-    opacity: calc(0.18 + var(--beat) * 0.3);
-    filter: blur(26px);
+    background: var(--rank-colour);
+    opacity: calc(0.1 + var(--beat) * 0.18);
+    filter: blur(46px);
     transform: scale(calc(1 + var(--beat) * 0.11));
     transition: opacity 90ms linear, transform 90ms linear;
   }
@@ -893,15 +940,15 @@
     display: grid;
     place-items: center;
     border-radius: var(--r2);
-    background:
-      linear-gradient(155deg,
-        color-mix(in srgb, var(--rank-colour) 26%, var(--surface-2)) 0%,
-        color-mix(in srgb, var(--rank-colour) 8%, var(--bg)) 58%,
-        var(--bg-deep) 100%);
-    border: 1px solid color-mix(in srgb, var(--rank-colour) 55%, transparent);
+    /* 扁平化（这一屏最大面积的渐变，优先级最高）：原来是一整块 155° 的三段斜向渐变，从评级色一路
+       压到 bg-deep，视觉上是"打了光的金属牌"。现在改成单一纯色底（评级色只掺 16% 进 surface-1，
+       保证 D/C 这种暗色评级也不会糊成黑块）+ 2px 评级色描边 + 一条内侧细边高光；立体感全部由
+       描边/高光/外发光承担，填充本身彻底平。 */
+    background: color-mix(in srgb, var(--rank-colour) 16%, var(--surface-1));
+    border: 2px solid color-mix(in srgb, var(--rank-colour) 62%, transparent);
     box-shadow:
       0 0 0 1px rgba(0, 0, 0, 0.5),
-      inset 0 1px 0 color-mix(in srgb, var(--rank-colour) 40%, transparent),
+      inset 0 1px 0 color-mix(in srgb, var(--rank-colour) 55%, transparent),
       0 calc(14px + var(--beat) * 6px) calc(46px + var(--beat) * 34px)
         color-mix(in srgb, var(--rank-colour) calc((22 + var(--beat) * 30) * 1%), transparent),
       var(--shadow-3);
@@ -909,7 +956,8 @@
     transition: box-shadow 90ms linear, transform 90ms linear;
     animation: plateIn 0.8s var(--ease-spring) 260ms backwards;
   }
-  /* 牌子上下缘的厚重色条 —— 建立"这是一块金属牌"的实体感。 */
+  /* 牌子上下缘的厚重色条 —— 建立"这是一块牌子"的实体感。扁平化：两条都是纯评级色实心条
+     （原本各自从评级色淡出到透明）。 */
   .rank-block::before {
     content: '';
     position: absolute;
@@ -917,7 +965,7 @@
     right: 0;
     top: 0;
     height: 6px;
-    background: linear-gradient(90deg, var(--rank-colour), color-mix(in srgb, var(--rank-colour) 25%, transparent));
+    background: var(--rank-colour);
     border-radius: var(--r2) var(--r2) 0 0;
   }
   .rank-block::after {
@@ -927,7 +975,7 @@
     right: 30%;
     bottom: 0;
     height: 3px;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--rank-colour) 70%, transparent), transparent);
+    background: color-mix(in srgb, var(--rank-colour) 55%, transparent);
   }
   @keyframes plateIn {
     from { opacity: 0; transform: skewX(var(--shear)) scale(0.72) translateY(26px); }
@@ -993,7 +1041,8 @@
     display: block;
     height: 100%;
     width: calc(var(--frac) * 100%);
-    background: linear-gradient(90deg, color-mix(in srgb, var(--rank-colour) 45%, transparent), var(--rank-colour));
+    /* 扁平化：纯评级色填充（原本从 45% 淡入到实色），发光交给 box-shadow。 */
+    background: var(--rank-colour);
     box-shadow: 0 0 14px color-mix(in srgb, var(--rank-colour) 60%, transparent);
     transform-origin: left center;
     animation: growX 0.9s var(--ease-out) 640ms backwards;
@@ -1114,9 +1163,12 @@
     min-height: 118px;
     display: flex;
     align-items: center;
-    background: linear-gradient(160deg, var(--surface-2), color-mix(in srgb, var(--surface-1) 88%, transparent));
+    /* 扁平化：统计卡片是这一屏第二显眼的渐变（三张并排的斜向渐变块）。改成纯 surface-2 底 +
+       原有描边 + 一条内侧细边高光，卡片之间的层级靠 border/hover 抬色区分，不靠明暗过渡。 */
+    background: var(--surface-2);
     border: 1px solid var(--line);
     border-left: 3px solid var(--line-strong);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     border-radius: var(--r1);
     box-shadow: var(--shadow-1);
     transition: transform var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out),
@@ -1126,10 +1178,11 @@
     transform: skewX(var(--shear)) translateY(-3px);
     border-color: var(--line-accent);
     border-left-color: var(--accent);
-    background: linear-gradient(160deg, var(--surface-3), var(--surface-2));
-    box-shadow: var(--shadow-2), var(--glow-soft);
+    background: var(--surface-3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), var(--shadow-2), var(--glow-soft);
   }
-  .stat.primary { border-left-color: var(--accent); background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 15%, var(--surface-2)), var(--surface-1)); }
+  /* 主统计卡：纯色底掺一点 accent（原本是 accent->surface-1 的斜向渐变）。 */
+  .stat.primary { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
   .stat-inner { display: flex; flex-direction: column; gap: 1px; }
   .stat-value {
     font-family: var(--font-num);
@@ -1210,11 +1263,12 @@
     flex: 0 0 auto;
     min-height: 42px;
     padding: 0 var(--s3);
-    background: linear-gradient(90deg, color-mix(in srgb, var(--j-colour) 7%, transparent), transparent 62%);
+    /* 扁平化：纯色行底（原本是判定色向右淡出）。 */
+    background: color-mix(in srgb, var(--j-colour) 5%, transparent);
     border-radius: 0 var(--r1) var(--r1) 0;
     transition: background var(--t-fast) var(--ease-out);
   }
-  .j-row:hover { background: linear-gradient(90deg, color-mix(in srgb, var(--j-colour) 14%, transparent), transparent 70%); }
+  .j-row:hover { background: color-mix(in srgb, var(--j-colour) 11%, transparent); }
   .j-great, .j-perfect { --j-colour: var(--accent); }
   .j-perfect { --j-colour: var(--accent-bright); }
   .j-good, .j-ok { --j-colour: var(--mint); }
@@ -1247,7 +1301,8 @@
     position: absolute;
     inset: 0;
     width: calc(var(--frac, 0) * 100%);
-    background: linear-gradient(90deg, color-mix(in srgb, var(--j-colour) 30%, transparent), var(--j-colour));
+    /* 扁平化：判定明细的条改成纯判定色实心条（原本从 30% 淡入到实色）。 */
+    background: var(--j-colour);
     box-shadow: 0 0 16px color-mix(in srgb, var(--j-colour) 45%, transparent);
     transform-origin: left center;
     animation: growX 0.75s var(--ease-out) backwards;
@@ -1380,7 +1435,8 @@
     align-items: center;
     gap: var(--s3);
     padding: var(--s4) var(--s7);
-    background: linear-gradient(0deg, var(--bg-deep), color-mix(in srgb, var(--surface-1) 55%, transparent));
+    /* 扁平化：纯色底栏（原本从 bg-deep 竖向淡到 surface-1）。 */
+    background: color-mix(in srgb, var(--surface-1) 88%, transparent);
     border-top: 1px solid var(--line);
   }
   .bar-pulse {
@@ -1389,7 +1445,8 @@
     right: 0;
     top: -1px;
     height: 2px;
-    background: linear-gradient(90deg, transparent, var(--accent) 30%, var(--rank-colour) 70%, transparent);
+    /* 扁平化：一条纯 accent 实线（原本是 transparent->accent->rank->transparent 四段渐变）。 */
+    background: var(--accent);
     opacity: calc(0.28 + var(--beat) * 0.6);
     transition: opacity 90ms linear;
   }
@@ -1419,21 +1476,22 @@
 
   .act.save {
     padding: 11px 30px;
-    background: linear-gradient(135deg, var(--accent-bright), var(--accent-deep));
+    /* 扁平化：纯 accent 底 + 内侧细边高光（原本是 bright->deep 的 135° 渐变）。 */
+    background: var(--accent);
     border-color: transparent;
     color: var(--accent-ink);
-    box-shadow: var(--glow-soft);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), var(--glow-soft);
   }
   .act.save .act-inner { display: inline-flex; align-items: center; gap: var(--s2); }
   .act.save:hover:not(:disabled) {
-    background: linear-gradient(135deg, #9ad4ff, var(--accent));
+    background: var(--accent-bright);
     color: var(--accent-ink);
-    box-shadow: var(--glow);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), var(--glow);
     transform: skewX(var(--shear)) translateY(-2px);
   }
   .act.save:disabled { cursor: default; }
   .act.save.done {
-    background: linear-gradient(135deg, var(--mint), color-mix(in srgb, var(--mint) 50%, var(--bg)));
+    background: var(--mint);
     color: var(--accent-ink);
     box-shadow: 0 0 22px color-mix(in srgb, var(--mint) 35%, transparent);
   }

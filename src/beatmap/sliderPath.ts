@@ -4,7 +4,7 @@
 // segment splitting, centripetal Catmull-Rom, linear, perfect-circle arc), reimplemented
 // from scratch against docs/research/beatmap-format.md rather than transliterated.
 
-import type { SliderControlPoint, SliderCurveType } from './types'
+import type { Slider, SliderControlPoint, SliderCurveType } from './types'
 
 export interface Vec2 { x: number; y: number }
 
@@ -214,6 +214,45 @@ export function buildSliderPath(curveType: SliderCurveType, controlPoints: Slide
       return add(points[idx - 1], scale(subtract(points[idx], points[idx - 1]), segT))
     },
   }
+}
+
+// -------------------------------------------------------------------------------------------
+// Gameplay-only memoization
+// -------------------------------------------------------------------------------------------
+//
+// `buildSliderPath` does adaptive Bezier/Catmull-Rom subdivision (`approximateBezierSegment`'s
+// `steps = max(16, controlPoints.length * 8)` De Casteljau evaluations) — real CPU cost per
+// slider, not a cheap struct copy. Two call sites (`gameplayObjects.buildGameplayObjects` and
+// `stacking.computeStacking`'s `resolve()`) each independently call it once per slider, so a
+// single `OsuRuleset.loadBeatmap()` already pays for it TWICE per slider. Worse, `loadBeatmap()`
+// runs from scratch on every replay-watch seek (GameplayScreen.seekReplayTo()'s doc: "rebuild at
+// 0, then re-simulate forward") — a real 534-slider map (seq 2478873, the map this cache was
+// profiled against) redoes 1068 full path recomputations, synchronously, on EVERY seek, even
+// though a slider's curve is fully determined by its (curveType, controlPoints, length) triple,
+// which never changes for the lifetime of one play session: GameplayScreen holds one frozen
+// `beatmap` prop (App.svelte snapshots `moddedBeatmap` once at play start — see OsuRuleset.
+// loadBeatmap's own comment) and passes the exact same object through every seek/restart, so the
+// same `Slider` HitObject instances keep their identity across every loadBeatmap() call in a
+// session — a `WeakMap` keyed on that identity is exactly the right cache: an O(1) hit for every
+// seek after the first, no manual invalidation (a genuinely new play/beatmap gets fresh Slider
+// objects from the parser, and the WeakMap drops the old ones once nothing else references them),
+// and zero risk of ever returning stale geometry for a beatmap that hasn't changed.
+//
+// Deliberately NOT folded into `buildSliderPath` itself: the editor (OsuEditorCanvas.svelte)
+// mutates a slider's existing `controlPoints` *array in place* while dragging an anchor (same
+// array reference, new point values) — caching there by object identity would serve stale paths
+// mid-drag. Only the two gameplay read paths above call this memoized wrapper; the editor and the
+// difficulty calculator keep calling `buildSliderPath` directly, unaffected.
+const sliderPathCache = new WeakMap<Slider, SliderPath>()
+
+/** Memoized `buildSliderPath(slider.curveType, slider.controlPoints, slider.length)` for the
+ *  gameplay-only read paths described above. */
+export function buildSliderPathForGameplay(slider: Slider): SliderPath {
+  const cached = sliderPathCache.get(slider)
+  if (cached) return cached
+  const path = buildSliderPath(slider.curveType, slider.controlPoints, slider.length)
+  sliderPathCache.set(slider, path)
+  return path
 }
 
 /** Position along the slider accounting for back-and-forth `slides` repeats. */

@@ -542,8 +542,10 @@
     padding: var(--s5) var(--s5) var(--s5);
     border: 1px solid var(--line-strong);
     border-radius: var(--r3);
-    background: linear-gradient(165deg, var(--surface-2), var(--surface-1) 70%);
-    box-shadow: var(--shadow-2), 0 0 60px rgba(61, 157, 255, 0.10);
+    /* 扁平化（P1 去渐变）：纯 surface-1 卡（原本是 surface-2 -> surface-1 的斜向渐变），
+       层级靠已有的 --line-strong 描边 + 一条内侧细边高光。 */
+    background: var(--surface-1);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), var(--shadow-2), 0 0 60px rgba(61, 157, 255, 0.10);
     animation: owRise 260ms var(--ease-spring) backwards;
   }
 
@@ -563,7 +565,8 @@
     width: 8px;
     height: 34px;
     border-radius: 1px;
-    background: linear-gradient(180deg, var(--accent-bright), var(--accent-deep));
+    /* 扁平化：纯 accent 竖条（原本上亮下暗）。 */
+    background: var(--accent);
     box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 55%, transparent);
   }
 
@@ -692,7 +695,9 @@
     padding: 11px 30px;
     border: none;
     border-radius: var(--r1);
-    background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+    /* 扁平化：纯 accent 底 + 内侧细边高光。 */
+    background: var(--accent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
     color: var(--accent-ink);
     font-size: 0.9rem;
     font-weight: 800;
@@ -748,7 +753,10 @@
     width: 40px;
     height: 40px;
     border-radius: 50%;
-    background: radial-gradient(circle at 38% 34%, var(--accent-bright), var(--accent-deep));
+    /* 扁平化：节拍球从"打了高光的球体"改成纯色圆盘 + 2px 亮边（与 GameplayTransition 的 .core
+       同一处理），立体感交给描边与外发光。 */
+    background: var(--accent);
+    border: 2px solid var(--accent-bright);
     animation: owCore 300ms var(--ease-out);
   }
 
@@ -779,7 +787,8 @@
     height: 100%;
     width: calc(var(--p) * 100%);
     border-radius: 3px;
-    background: linear-gradient(90deg, var(--accent-deep), var(--accent-bright));
+    /* 扁平化：纯 accent 填充。 */
+    background: var(--accent);
     transition: width var(--t-base) var(--ease-out);
   }
 
@@ -905,12 +914,13 @@
     height: 62px;
     border-radius: var(--r2);
     border: 1px solid var(--line);
+    /* 扁平化（P1 去渐变）："偏早 / 偏晚"两侧的语义染色改成两块硬边色块（hard-stop，纯色，不再是
+       向中间淡出的渐变），中间 42%~58% 留空作中性区，读起来是两个区间而不是一条色带。 */
     background:
       linear-gradient(90deg,
-        color-mix(in srgb, var(--mint) 7%, transparent),
-        transparent 42%,
-        transparent 58%,
-        color-mix(in srgb, var(--amber) 7%, transparent)),
+        color-mix(in srgb, var(--mint) 6%, transparent) 0 42%,
+        transparent 42% 58%,
+        color-mix(in srgb, var(--amber) 6%, transparent) 58% 100%),
       var(--bg-deep);
     overflow: hidden;
   }

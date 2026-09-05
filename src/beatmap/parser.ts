@@ -95,15 +95,23 @@ function parseMetadata(lines: string[] | undefined): MetadataSection {
   }
 }
 
-function parseDifficulty(lines: string[] | undefined): DifficultySection {
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v))
+}
+
+// osu.Game/Beatmaps/Formats/LegacyBeatmapDecoder.cs applyDifficultyRestrictions: every difficulty
+// setting is clamped to a fixed range after parsing, with mania's CircleSize (repurposed as key
+// count) using [1, 18] instead of the usual [0, 10].
+function parseDifficulty(lines: string[] | undefined, mode: RulesetId): DifficultySection {
   const map = parseKeyValue(lines ?? [])
+  const [csMin, csMax] = mode === 'mania' ? [1, 18] : [0, 10]
   return {
-    hpDrainRate: num(map, 'HPDrainRate', 5),
-    circleSize: num(map, 'CircleSize', 5),
-    overallDifficulty: num(map, 'OverallDifficulty', 5),
-    approachRate: num(map, 'ApproachRate', num(map, 'OverallDifficulty', 5)),
-    sliderMultiplier: num(map, 'SliderMultiplier', 1.4),
-    sliderTickRate: num(map, 'SliderTickRate', 1),
+    hpDrainRate: clamp(num(map, 'HPDrainRate', 5), 0, 10),
+    circleSize: clamp(num(map, 'CircleSize', 5), csMin, csMax),
+    overallDifficulty: clamp(num(map, 'OverallDifficulty', 5), 0, 10),
+    approachRate: clamp(num(map, 'ApproachRate', num(map, 'OverallDifficulty', 5)), 0, 10),
+    sliderMultiplier: clamp(num(map, 'SliderMultiplier', 1.4), 0.4, 3.6),
+    sliderTickRate: clamp(num(map, 'SliderTickRate', 1), 0.5, 8),
   }
 }
 
@@ -268,8 +276,12 @@ function parseHitObjects(lines: string[] | undefined): HitObject[] {
       const spinner: Spinner = { ...base, kind: 'spinner', endTime, samples: parseHitSample(parts[6]) }
       objects.push(spinner)
     } else if (isManiaHold) {
-      const [endTimeStr, sampleStr] = (parts[5] ?? '').split(':', 2)
-      const hold: ManiaHold = { ...base, kind: 'maniaHold', endTime: Number(endTimeStr), samples: parseHitSample(sampleStr) }
+      // Official ConvertHitObjectParser.cs splits on EVERY ':' then rejoins everything past the
+      // first piece back with ':' as the sample spec (`ss[0]` is endTime, `Join(':', ss.Skip(1))` is
+      // the rest) — NOT a 2-limit split, which in JS just drops the 3rd+ colon-delimited fields
+      // instead of rejoining them.
+      const [endTimeStr, ...sampleParts] = (parts[5] ?? '').split(':')
+      const hold: ManiaHold = { ...base, kind: 'maniaHold', endTime: Number(endTimeStr), samples: parseHitSample(sampleParts.join(':')) }
       objects.push(hold)
     } else {
       const circle: HitCircle = { ...base, kind: 'circle', samples: parseHitSample(parts[5]) }
@@ -277,6 +289,16 @@ function parseHitObjects(lines: string[] | undefined): HitObject[] {
     }
   }
   return objects
+}
+
+// osu.Game/Beatmaps/Formats/LegacyBeatmapDecoder.cs postProcessBreaks: the first hit object whose
+// start time is strictly after a break's end time has NewCombo forced on, regardless of its own
+// combo bit in the file (a new combo always starts right after resuming from a break).
+function postProcessBreaks(hitObjects: HitObject[], breaks: Array<{ start: number; end: number }>): void {
+  for (const b of breaks) {
+    const next = hitObjects.find((h) => h.time > b.end)
+    if (next) next.newCombo = true
+  }
 }
 
 export function parseBeatmap(text: string): Beatmap {
@@ -293,14 +315,18 @@ export function parseBeatmap(text: string): Beatmap {
     comboColours.push({ r, g, b })
   }
 
+  const general = parseGeneral(sections.get('General'))
+  const hitObjects = parseHitObjects(sections.get('HitObjects'))
+  postProcessBreaks(hitObjects, breaks)
+
   return {
     formatVersion,
-    general: parseGeneral(sections.get('General')),
+    general,
     editor: parseEditor(sections.get('Editor')),
     metadata: parseMetadata(sections.get('Metadata')),
-    difficulty: parseDifficulty(sections.get('Difficulty')),
+    difficulty: parseDifficulty(sections.get('Difficulty'), general.mode),
     timingPoints: parseTimingPoints(sections.get('TimingPoints')),
-    hitObjects: parseHitObjects(sections.get('HitObjects')),
+    hitObjects,
     backgroundFile,
     breaks,
     comboColours,

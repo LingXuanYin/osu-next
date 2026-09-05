@@ -28,20 +28,41 @@
 // margin). If the very first attempt (testDrop=0.00025, hpMultiplierNormal=1) already satisfies
 // all three thresholds, that pair is returned completely unmodified, exactly as source does.
 //
-// SIMPLIFICATION (unchanged from before, not part of this pass): the source iterates *top-level*
-// hit objects (draining once per object's own span, then applying all of its nested judgements'
-// increases in one shot) and treats break periods specially; docs/ALGORITHMS.md doesn't capture
-// that structure so this port instead flattens every judgement (fruit/droplet/tinyDroplet/banana)
-// into one time-ordered event list and drains linearly between consecutive events. `hpOverkill`
-// (long nested-tick runs overkilling HP faster at low drain than the source's capped-HP model
-// would) is likewise not modelled. Breaks are not modelled at all (no break data is threaded into
-// this module).
+// `CatchHealthProcessor.EnumerateTopLevelHitObjects` => `h is Fruit || h is Droplet || h is
+// Banana` — tiny droplets are *not* top-level, and `EnumerateNestedHitObjects` is overridden to
+// always return empty for catch, so tiny droplets never enter this fitting simulation at all (they
+// still drain/recover HP during real gameplay via `judgementHealthDelta` below — this only affects
+// which objects the drain-*rate* search itself iterates over). Previously every judged object
+// (including every tiny droplet) was folded into one flat event list here, which both change the
+// per-event population `recovery`/`topLevelObjectCount` is divided by and drags the simulated
+// per-object gaps closer together than official on any juice-stream-heavy beatmap (audit finding,
+// high_suspicion — confirmed against source).
+//
+// `recovery = (currentHpUncapped - 1) / Math.Max(1, topLevelObjectCount)`: `currentHpUncapped` is
+// a single running total, reduced (floored at 0, never capped above) and increased (uncapped, no
+// ceiling) across the *entire* simulated play, then compared once at the very end — not an average
+// of each event's own positive delta. A long low-drain stretch can push the uncapped total's net
+// change for the whole play far below what a naive per-event positive-only average would give.
+// Previously this port used exactly that naive average (`recoverySum += max(0, increase)` per
+// event, divided by event count) instead (audit finding, high_suspicion — confirmed against
+// source, ScoreProcessor's `reduceHp`/`increaseHp` locals).
+//
+// Breaks (`while (currentBreak < Beatmap.Breaks.Count && Beatmap.Breaks[currentBreak].EndTime <=
+// h.StartTime) { lastTime = h.StartTime; currentBreak++; }`): no drain accrues for the gap between
+// two objects separated by a break — `lastTime` jumps straight to the object's own StartTime
+// instead of draining across the break. Previously not modelled at all (no break data was threaded
+// into this module); now threaded through from CatchRuleset.ts's `beatmap.breaks`.
 
 import { difficultyRange } from '../../beatmap/difficultyRanges'
 import type { CatchObject, CatchObjectKind } from './convert'
 
 export function clamp01(x: number): number {
   return Math.min(1, Math.max(0, x))
+}
+
+export interface CatchBreakPeriod {
+  start: number
+  end: number
 }
 
 function maxResultHealthDelta(kind: CatchObjectKind): number {
@@ -65,45 +86,68 @@ export interface CatchHealthParams {
   hpMultiplierNormal: number
 }
 
-interface PerfectEvent {
+interface TopLevelEvent {
   time: number
   delta: number
 }
 
-function simulatePerfectPlay(events: readonly PerfectEvent[], testDrop: number, hpMultiplierNormal: number) {
+/**
+ * `ComputeDrainRate`'s per-iteration simulation body: drains `testDrop` per elapsed ms between
+ * consecutive top-level events (skipping break spans), then applies each event's own max-result
+ * increase scaled by `hpMultiplierNormal`. `currentHpUncapped` mirrors the source's local of the
+ * same name — floored at 0 on drain, never capped above 1 on increase — so `recovery` (computed by
+ * the caller from the *final* value) can reflect a long net-negative stretch the same way official
+ * does, unlike a naive per-event average of positive deltas.
+ */
+function simulatePerfectPlay(events: readonly TopLevelEvent[], testDrop: number, hpMultiplierNormal: number, breaks: readonly CatchBreakPeriod[]) {
   let hp = 1
+  let hpUncapped = 1
   let minHp = 1
-  let prevTime = events.length > 0 ? events[0].time : 0
-  let recoverySum = 0
+  let lastTime = events.length > 0 ? events[0].time : 0
+  let breakIndex = 0
 
   for (const ev of events) {
-    const dt = Math.max(0, ev.time - prevTime)
-    hp = clamp01(hp - testDrop * dt)
-    minHp = Math.min(minHp, hp)
+    while (breakIndex < breaks.length && breaks[breakIndex].end <= ev.time) {
+      lastTime = ev.time
+      breakIndex++
+    }
+
+    const dt = Math.max(0, ev.time - lastTime)
+    hpUncapped = Math.max(0, hpUncapped - testDrop * dt)
+    hp = Math.max(0, hp - testDrop * dt)
+    if (hp < minHp) minHp = hp
 
     const increase = ev.delta * hpMultiplierNormal
-    recoverySum += Math.max(0, increase)
+    hpUncapped += increase
     hp = clamp01(hp + increase)
-    minHp = Math.min(minHp, hp)
 
-    prevTime = ev.time
+    lastTime = ev.time
   }
 
-  return { minHp, endHp: hp, avgRecovery: events.length > 0 ? recoverySum / events.length : 0 }
+  const recovery = events.length > 0 ? (hpUncapped - 1) / Math.max(1, events.length) : 0
+  return { minHp, endHp: hp, recovery }
 }
 
 /** `ComputeDrainRate`'s zero-hitobject fast path: returns the untouched initial `testDrop` (source
  *  never enters the loop body at all when there are no top-level hit objects). */
 const INITIAL_TEST_DROP = 0.00025
 
-export function computeCatchHealthParams(hp: number, objects: readonly CatchObject[]): CatchHealthParams {
-  if (objects.length === 0) return { testDrop: INITIAL_TEST_DROP, hpMultiplierNormal: 1 }
+export function computeCatchHealthParams(
+  hp: number,
+  objects: readonly CatchObject[],
+  breaks: readonly CatchBreakPeriod[] = [],
+): CatchHealthParams {
+  // `EnumerateTopLevelHitObjects` => Fruit/Droplet/Banana only; tiny droplets are excluded from the
+  // fitting simulation entirely (see this file's header doc).
+  const topLevel = objects.filter((o) => o.kind !== 'tinyDroplet')
+  if (topLevel.length === 0) return { testDrop: INITIAL_TEST_DROP, hpMultiplierNormal: 1 }
 
   const lowestHpEverTarget = difficultyRange(hp, 0.975, 0.8, 0.3)
   const lowestHpEndTarget = difficultyRange(hp, 0.99, 0.9, 0.4)
   const hpRecoveryTarget = difficultyRange(hp, 0.04, 0.02, 0)
 
-  const events: PerfectEvent[] = objects.map((o) => ({ time: o.time, delta: maxResultHealthDelta(o.kind) }))
+  const events: TopLevelEvent[] = topLevel.map((o) => ({ time: o.time, delta: maxResultHealthDelta(o.kind) }))
+  const sortedBreaks = [...breaks].sort((a, b) => a.start - b.start)
 
   let testDrop = INITIAL_TEST_DROP
   let hpMultiplierNormal = 1
@@ -112,7 +156,7 @@ export function computeCatchHealthParams(hp: number, objects: readonly CatchObje
   // input hanging the tab (Number.isFinite(hpMultiplierNormal) below is the source's own guard and
   // will fire long before this is ever reached for any real beatmap).
   for (let iteration = 0; iteration < 100_000; iteration++) {
-    const { minHp, endHp, avgRecovery } = simulatePerfectPlay(events, testDrop, hpMultiplierNormal)
+    const { minHp, endHp, recovery } = simulatePerfectPlay(events, testDrop, hpMultiplierNormal, sortedBreaks)
 
     let fail = false
 
@@ -127,7 +171,7 @@ export function computeCatchHealthParams(hp: number, objects: readonly CatchObje
       hpMultiplierNormal *= 1.01
     }
 
-    if (!fail && avgRecovery < hpRecoveryTarget) {
+    if (!fail && recovery < hpRecoveryTarget) {
       fail = true
       testDrop *= 0.96
       hpMultiplierNormal *= 1.01

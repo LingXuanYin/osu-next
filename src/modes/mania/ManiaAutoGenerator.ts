@@ -64,24 +64,33 @@ export function generateManiaAutoplayFrames(beatmap: Beatmap): ReplayFrame[] {
       const next = colNotes[i + 1]
       events.push({ time: n.startTime, bit, down: true })
 
-      // Release time: a real hold (Duration > 0) must be timed EXACTLY at its own endTime —
+      // Release time: a real hold (Duration > 0) must be timed EXACTLY at its own endTime, full
+      // stop — official calculateReleaseTime returns `endTime` unconditionally for this case
+      // ("hold note releases must be timed exactly") and explicitly does NOT run the
+      // next-note-overlap shortening below against it, even if that leaves the release
+      // overlapping/coinciding with the next same-column note's press
+      // (https://raw.githubusercontent.com/ppy/osu/master/osu.Game.Rulesets.Mania/Replays/ManiaAutoGenerator.cs).
       // ManiaRuleset.handleKeyUp judges the tail against `timeMs - note.endTime`, so releasing
       // early/late here directly costs accuracy the way it wouldn't for a tap (ManiaRuleset's
       // resolveTap judges — and resolves — entirely on the press, see that method's own doc: a
-      // tap's release is never even inspected). A zero-duration hold (endTime === startTime, a
-      // degenerate authoring case) gets a minimal 1ms pulse instead so the down/up transition still
-      // exists. A plain tap gets RELEASE_DELAY_MS — timing-irrelevant, just needs to clear the bit
-      // before this column's next note.
-      let releaseTime: number
-      if (n.isHold && n.endTime > n.startTime) releaseTime = n.endTime
-      else if (n.isHold) releaseTime = n.startTime + 1
-      else releaseTime = n.startTime + RELEASE_DELAY_MS
+      // tap's release is never even inspected).
+      if (n.isHold && n.endTime > n.startTime) {
+        events.push({ time: n.endTime, bit, down: false })
+        continue
+      }
+
+      // A zero-duration hold (endTime === startTime, a degenerate authoring case) gets a minimal
+      // 1ms pulse instead so the down/up transition still exists. A plain tap gets
+      // RELEASE_DELAY_MS — timing-irrelevant, just needs to clear the bit before this column's next
+      // note. Both of these ARE subject to official's next-note-overlap shortening (its
+      // `releaseDelay`-based `canDelayKeyUpFully` branch), unlike the real-hold case above.
+      let releaseTime: number = n.isHold ? n.startTime + 1 : n.startTime + RELEASE_DELAY_MS
 
       if (next && releaseTime > next.startTime) {
         // Shortened so the release always clears the bit before the next same-column press needs
         // it again — officialBehaviour's own "shortened … if that would overlap the next note in
-        // the same column" rule, generalised to cover both the tap and hold cases this project's
-        // tap/hold split has (see file header).
+        // the same column" rule, generalised to cover both the tap and zero-duration-hold cases
+        // this project's tap/hold split has (see file header).
         releaseTime = Math.max(n.startTime + 0.1, n.endTime + Math.max(0.1, (next.startTime - n.endTime) * 0.9))
       }
       events.push({ time: releaseTime, bit, down: false })

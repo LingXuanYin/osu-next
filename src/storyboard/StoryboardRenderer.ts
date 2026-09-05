@@ -206,60 +206,75 @@ interface ParamKey {
 }
 
 /**
+ * 二分定位 keys(已按 startTime 升序)里 startTime <= t 的最后一个下标，没有则返回 -1。
+ *
+ * 为什么这能替代原来的线性扫描：原扫描对 [keys[0]..最后一个 startTime<=t 的元素] 这段前缀逐个
+ * `value = ...` 覆盖式赋值(从不累加)，所以前缀里只有**最后一个**元素真正决定最终结果 —— 更早的
+ * 元素全部被覆盖、白算。前缀之外的元素（startTime > t）从未被原代码碰过。也就是说"扫描前缀找最后
+ * 一个"和"二分找最后一个 startTime<=t 的下标、只算这一个"在数学上是同一个函数，区别只是前者
+ * O(该 sprite 到当前时间为止的命令数)、后者 O(log 命令数)。这正是命令密集 storyboard 播到后段
+ * 时单帧耗时随播放进度线性膨胀（"整个网页卡住不动"报告）的根因 —— 每帧对每个 sprite 的每条属性
+ * 时间线都要重新线性扫过全部已经过去的命令。
+ */
+function lastKeyIndexAtOrBefore(keys: readonly { startTime: number }[], t: number): number {
+  let lo = 0
+  let hi = keys.length - 1
+  let result = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (keys[mid].startTime <= t) {
+      result = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return result
+}
+
+/**
  * 求标量属性在时间 t 的值。语义对齐 osu 的 `ApplyTransforms`:
  *   - 无命令 → 默认值 `def`；
  *   - t 在首命令开始前 → 首命令的 startValue(= ApplyInitialValue)；
  *   - 落在某命令区间内 → 按 easing 插值；命令间的空档保持上一条 endValue；
- *   - 重叠命令“后开始者胜”(按 startTime 升序扫描、不提前 break)。
+ *   - 重叠命令“后开始者胜”(按 startTime 升序、取最后一个 startTime<=t 的命令)。
  * keys 必须已按 startTime 升序。
  */
 function evalScalar(keys: ScalarKey[], t: number, def: number): number {
   if (keys.length === 0) return def
-  let value = keys[0].startValue
-  for (const k of keys) {
-    if (t < k.startTime) break // 后续命令开始更晚，无需再看
-    if (t >= k.endTime) {
-      value = k.endValue
-      continue
-    }
-    const dur = k.endTime - k.startTime
-    const p = dur > 0 ? clamp01((t - k.startTime) / dur) : 1
-    value = k.startValue + (k.endValue - k.startValue) * applyEasing(k.easing, p)
-  }
-  return value
+  const i = lastKeyIndexAtOrBefore(keys, t)
+  if (i < 0) return keys[0].startValue
+  const k = keys[i]
+  if (t >= k.endTime) return k.endValue
+  const dur = k.endTime - k.startTime
+  const p = dur > 0 ? clamp01((t - k.startTime) / dur) : 1
+  return k.startValue + (k.endValue - k.startValue) * applyEasing(k.easing, p)
 }
 
 /** 颜色版 evalScalar；无命令返回 null(= 白色/不着色)。 */
 function evalColour(keys: ColourKey[], t: number): Colour | null {
   if (keys.length === 0) return null
-  let value = keys[0].startValue
-  for (const k of keys) {
-    if (t < k.startTime) break
-    if (t >= k.endTime) {
-      value = k.endValue
-      continue
-    }
-    const dur = k.endTime - k.startTime
-    const p = dur > 0 ? clamp01((t - k.startTime) / dur) : 1
-    const e = applyEasing(k.easing, p)
-    value = {
-      r: k.startValue.r + (k.endValue.r - k.startValue.r) * e,
-      g: k.startValue.g + (k.endValue.g - k.startValue.g) * e,
-      b: k.startValue.b + (k.endValue.b - k.startValue.b) * e,
-    }
+  const i = lastKeyIndexAtOrBefore(keys, t)
+  if (i < 0) return keys[0].startValue
+  const k = keys[i]
+  if (t >= k.endTime) return k.endValue
+  const dur = k.endTime - k.startTime
+  const p = dur > 0 ? clamp01((t - k.startTime) / dur) : 1
+  const e = applyEasing(k.easing, p)
+  return {
+    r: k.startValue.r + (k.endValue.r - k.startValue.r) * e,
+    g: k.startValue.g + (k.endValue.g - k.startValue.g) * e,
+    b: k.startValue.b + (k.endValue.b - k.startValue.b) * e,
   }
-  return value
 }
 
 /** 离散参数(additive/flipH/flipV)在时间 t 是否生效。区间内为 startValue(=true)，区间后回到
  *  endValue(瞬时命令为 true 表示永久，否则 false)。 */
 function evalParam(keys: ParamKey[], t: number): boolean {
-  let active = false
-  for (const k of keys) {
-    if (t < k.startTime) break
-    active = t >= k.endTime ? k.endValue : k.startValue
-  }
-  return active
+  const i = lastKeyIndexAtOrBefore(keys, t)
+  if (i < 0) return false
+  const k = keys[i]
+  return t >= k.endTime ? k.endValue : k.startValue
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -287,6 +302,18 @@ const VISIBLE_LAYERS = new Set<StoryboardLayer>([
   StoryboardLayer.Foreground,
   StoryboardLayer.Overlay,
 ])
+
+/** 便宜地估算一个元素最早可能出现的时间——只扫 `commands`/`loops` 各自的 `startTime`（loop 内命令的
+ *  时间是相对 loop.startTime 的，见 model.ts 的 `StoryboardLoop.startTime` 文档，所以直接用 loop 自身
+ *  的 startTime 做估算已经足够，不需要展开 loop 内命令）。不建 DOM/blobURL，只用于 prepare() 的分片
+ *  建造顺序（见其头注释），不是真正的 EarliestTransformTime（`prepareElement` 展开 loop 后算的那个才
+ *  是准确值）——这里只需要一个便宜、单调的排序 key。 */
+function estimateEarliestTime(element: StoryboardElement): number {
+  let min = Infinity
+  for (const cmd of element.commands) if (cmd.startTime < min) min = cmd.startTime
+  for (const loop of element.loops) if (loop.startTime < min) min = loop.startTime
+  return min
+}
 
 // ---------------------------------------------------------------------------------------------
 // 每个 sprite 预创建的渲染态
@@ -369,6 +396,12 @@ export interface StoryboardRendererOptions {
  * 即 480 故事板单位铺满 root 高度、整体水平居中于故事板 x=320，宽屏内容自然溢出到两侧(由容器
  * overflow 裁剪)。图片按其原始像素当作故事板单位(1:1)，再由 transform 里的 scale 乘上全局 scale。
  */
+/** 每个分片里最多花在 prepareElement()(建 blobURL + DOM)上的墙钟时间(ms)——GameplayScreen.svelte
+ *  的 SEEK_CHUNK_BUDGET_MS 同款"按时间预算切片、超预算就让出主线程"手法。远小于一帧(16.7ms)，给同一
+ *  帧里其它渲染工作(playfield/HUD/过渡动画)留够余量，避免大故事板一次性建几千个元素的 blobURL/DOM
+ *  独占某一帧导致的"选歌确认后卡住"（见 prepare() 头注释的真实测量数据）。 */
+const PREPARE_CHUNK_BUDGET_MS = 6
+
 export class StoryboardRenderer {
   private readonly root: HTMLElement
   private readonly resolveUrl: (filename: string) => string | null
@@ -379,6 +412,9 @@ export class StoryboardRenderer {
   private prepared: Prepared[] = []
   private viewWidth = 0
   private viewHeight = 0
+  /** 分片建造的 rAF 句柄；disposed 后置 0 表示"不再继续"，dispose() 用它 cancel 掉尚未跑完的分片。 */
+  private prepareRaf = 0
+  private disposed = false
 
   constructor(options: StoryboardRendererOptions) {
     this.root = options.root
@@ -444,6 +480,22 @@ export class StoryboardRenderer {
     return url
   }
 
+  /**
+   * "URL 创建风暴"分片修复 —— 真实测量（`2478873 ...osz`，585 张故事板贴图共 33MB、6201 个
+   * sprite/动画实例）显示这里原来是一个同步 for 循环，把 585 次 `getArchiveFile`(线性扫 Map) +
+   * `new Blob()` + `URL.createObjectURL()`，以及 6201 次 `document.createElement('img')` + 挂样式，
+   * 全部挤在 `new StoryboardRenderer(...)` 这一次调用里，实测**阻塞主线程 428~570ms**——恰好发生在
+   * 玩家点开始游玩→进游玩过渡动画那个当口，是"选歌确认后卡住"的真实根因之一（另一个是
+   * `beatmap/osz.ts` 的整包同步解压，见其头注释）。而这里建的 6201 个实例里，任意时刻真正可见的只是
+   * 其中很小一部分（`update()` 按生命周期挂/卸 DOM）——没有必要在挂载的第一帧就把全部实例都建好。
+   *
+   * 修复：仍然全部建（不做"只建可见的"那种真正惰性加载——故事板早期贴图必须在歌曲播到那一刻前就
+   * 绪，否则会有可感知的"贴图迟到闪现"），但把这 6201 次 prepareElement() 拆成按 `PREPARE_CHUNK_BUDGET_MS`
+   * 计时的小分片，用 rAF 串起来逐帧只做一小口、让出主线程给同一时间段里的过渡动画/游玩渲染。处理顺序按
+   * 每个 sprite 的"最早出现时间"升序（`estimateEarliestTime`，只读 commands/loops 的 startTime，不
+   * 建 DOM，很便宜）——离当前播放位置越近的贴图越先建好，越靠后的可以在后台慢慢补，不会有肉眼可见的
+   * 迟到闪现。z-index 仍然按原始 (layer, 插入序) 分配，与这个"建造优先级"完全独立，不影响叠放顺序。
+   */
   private prepare(storyboard: Storyboard): void {
     // 按 (layer, 插入序) 排序决定 z 叠放；用 z-index 而非 DOM 顺序，这样可自由挂/卸活跃元素而不乱序。
     const ordered = storyboard.elements
@@ -451,10 +503,35 @@ export class StoryboardRenderer {
       .filter((e) => VISIBLE_LAYERS.has(e.element.layer))
       .sort((a, b) => a.element.layer - b.element.layer || a.index - b.index)
 
-    ordered.forEach((entry, zIndex) => {
-      const p = this.prepareElement(entry.element, zIndex)
-      if (p) this.prepared.push(p)
-    })
+    // zIndex 就是这份 (layer,插入序) 顺序里的下标——建一份 element→zIndex 映射，好让下面按"最早出现
+    // 时间"重排的建造顺序不影响最终叠放层级。
+    const zIndexOf = new Map<StoryboardElement, number>()
+    ordered.forEach((entry, zIndex) => zIndexOf.set(entry.element, zIndex))
+
+    // 建造优先级：按预计最早出现时间升序（只读 startTime，不做任何 DOM/blobURL 工作，对 6201 个元素
+    // 也只是几毫秒）。同一时间点内保持原 (layer,插入序)，让 tie-break 稳定、可复现。
+    const queue = ordered
+      .slice()
+      .sort((a, b) => estimateEarliestTime(a.element) - estimateEarliestTime(b.element) || a.index - b.index)
+      .map((entry) => entry.element)
+
+    let i = 0
+    const runChunk = (): void => {
+      if (this.disposed) return
+      const deadline = performance.now() + PREPARE_CHUNK_BUDGET_MS
+      while (i < queue.length && performance.now() < deadline) {
+        const element = queue[i++]
+        const zIndex = zIndexOf.get(element) ?? 0
+        const p = this.prepareElement(element, zIndex)
+        if (p) this.prepared.push(p)
+      }
+      if (i < queue.length) {
+        this.prepareRaf = requestAnimationFrame(runChunk)
+      } else {
+        this.prepareRaf = 0
+      }
+    }
+    runChunk()
   }
 
   private prepareElement(element: StoryboardElement, zIndex: number): Prepared | null {
@@ -763,9 +840,14 @@ export class StoryboardRenderer {
     }
   }
 
-  /** 卸载：断开观察器、移除容器。不 revoke blobURL(归属调用方/归档生命周期)。 */
+  /** 卸载：断开观察器、移除容器、停掉尚未跑完的分片建造。不 revoke blobURL(归属调用方/归档生命周期)。 */
   dispose(): void {
     this.resizeObserver.disconnect()
+    this.disposed = true
+    if (this.prepareRaf) {
+      cancelAnimationFrame(this.prepareRaf)
+      this.prepareRaf = 0
+    }
     if (this.container.parentNode) this.container.parentNode.removeChild(this.container)
     this.prepared = []
     this.urlCache.clear()

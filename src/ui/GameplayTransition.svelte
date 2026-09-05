@@ -268,11 +268,11 @@
     inset: 0;
     pointer-events: none;
   }
+  /* Flat pass (P1 去渐变): was an accent radial glow over a vertical ramp; now one flat base
+     colour. The visualizer + emblem already carry all the energy this screen needs. */
   .bg-fallback {
     z-index: 0;
-    background:
-      radial-gradient(90% 70% at 50% 30%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 62%),
-      linear-gradient(180deg, var(--bg) 0%, var(--bg-deep) 74%);
+    background: var(--bg-deep);
   }
   .bg-cover {
     z-index: 0;
@@ -282,9 +282,11 @@
     opacity: 0.55;
     transform: scale(1.18);
   }
+  /* Flat pass: the bottom-anchored vignette becomes a uniform scrim — same legibility floor for
+     the info card over a bright cover, no visible darkening halo. */
   .bg-veil {
     z-index: 1;
-    background: radial-gradient(120% 90% at 50% 100%, rgba(7, 10, 18, 0.7), transparent 60%);
+    background: rgba(7, 10, 18, 0.42);
   }
   .viz-layer {
     z-index: 2;
@@ -329,7 +331,8 @@
     height: 6px;
     margin: -3px 0 0 -48px;
     border-radius: var(--r1);
-    background: linear-gradient(90deg, transparent, var(--accent-bright), transparent);
+    /* Flat pass: solid accent bar (was a transparent->bright->transparent fade). */
+    background: var(--accent-bright);
     opacity: calc(0.35 + var(--energy, 0) * 0.5 + var(--kiai, 0) * 0.15);
   }
   .bar-a { transform: rotate(0deg); }
@@ -342,7 +345,10 @@
     height: 46px;
     margin: -23px 0 0 -23px;
     border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, var(--accent-bright), var(--accent) 55%, var(--accent-deep) 100%);
+    /* Flat pass: the shaded "sphere" (radial highlight -> deep rim) becomes a flat accent disc
+       with a bright 2px ring; the sense of a lit core now comes from the ring + the outer glow. */
+    background: var(--accent);
+    border: 2px solid var(--accent-bright);
     box-shadow: 0 0 calc(18px + var(--pulse, 0) * 20px + var(--energy, 0) * 26px) rgba(61, 157, 255, calc(0.5 + var(--energy, 0) * 0.3));
     transform: scale(calc(1 + var(--pulse, 0) * 0.12 + var(--energy, 0) * 0.16));
     transition: transform 60ms linear, box-shadow 60ms linear;
@@ -465,7 +471,8 @@
     display: block;
     height: 100%;
     width: 0%;
-    background: linear-gradient(90deg, var(--accent), var(--accent-bright));
+    /* Flat pass: solid accent. */
+    background: var(--accent);
     animation: skip-fill-grow linear forwards;
   }
   @keyframes skip-fill-grow {

@@ -46,7 +46,7 @@
 // methods below, so this file stays the single source of truth for preview playback.
 
 import { getArchiveFile } from '../beatmap/osz'
-import type { Beatmap, BeatmapArchive, RulesetId } from '../beatmap/types'
+import type { Beatmap, BeatmapArchive, DifficultyMeta, RulesetId } from '../beatmap/types'
 import { audioManager } from './AudioManager'
 
 /** One "track" in the jukebox: a specific difficulty's audio, plus enough denormalized metadata
@@ -107,6 +107,33 @@ export function trackFor(
     creator: beatmap.metadata.creator,
     version: beatmap.metadata.version,
     mode: beatmap.general.mode,
+    thumbnail,
+  }
+}
+
+/** Same as `trackFor` above, but from a difficulty's cheap `DifficultyMeta` (beatmap/types.ts)
+ *  instead of a fully-parsed `Beatmap` — for a producer that already holds the archive (so no
+ *  `resolveArchive` needed) but deliberately never wants to `.load()` a difficulty just to list it
+ *  in the jukebox (2026-07 OOM fix; see audio/menuQueue.ts's own use of this). */
+export function trackForMeta(
+  entryId: string,
+  filename: string,
+  meta: DifficultyMeta,
+  archive: BeatmapArchive,
+  thumbnail: string | null,
+): PreviewTrack {
+  return {
+    entryId,
+    filename,
+    audioFilename: meta.audioFilename,
+    previewTime: meta.previewTime,
+    archive,
+    resolveArchive: () => Promise.resolve(archive),
+    title: meta.titleUnicode || meta.title,
+    artist: meta.artistUnicode || meta.artist,
+    creator: meta.creator,
+    version: meta.version,
+    mode: meta.mode,
     thumbnail,
   }
 }
@@ -306,7 +333,7 @@ class PreviewPlayerStore {
    *  (SongSelect calls this right before handing off to gameplay, and on unmount) — as opposed
    *  to `pause()`, which keeps `current` and position intact for `resume()`.
    *  The shared audio graph (and the AudioContext behind it) deliberately survives this: it is
-   *  owned by AudioManager and reused by gameplay/editor/hit sounds. */
+   *  owned by AudioManager and reused by gameplay/hit sounds. */
   stop(): void {
     this.#token++
     this.#detachAudio()
@@ -339,7 +366,12 @@ class PreviewPlayerStore {
     // This keeps the audible preview beat-synced without resurrecting the eager-hold-everything
     // memory cost. Eager tracks (trackFor) already set `beatmap`, so don't clobber them.
     if (!track.beatmap) {
-      track.beatmap = archive.difficulties.get(track.filename) ?? archive.difficulties.values().next().value
+      const handle = archive.difficulties.get(track.filename) ?? archive.difficulties.values().next().value
+      // handle.load() re-parses just this ONE difficulty from the archive's already-resident raw
+      // bytes (see beatmap/types.ts DifficultyHandle) — cheap relative to the unzip/audio-decode
+      // work this method already does, and keeps every OTHER difficulty of this archive un-parsed.
+      track.beatmap = await handle?.load()
+      if (myToken !== this.#token) return
     }
     const bytes = getArchiveFile(archive, filename)
     if (!bytes) return

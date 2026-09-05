@@ -40,6 +40,30 @@ export class StandardisedScoring {
     this.currentComboPortion += maxBaseScore * Math.pow(comboAfterJudgement, COMBO_EXPONENT)
   }
 
+  /**
+   * Records a judgement whose HitResult is `IgnoreMiss` -- currently only a missed slider tail
+   * (`SliderTailCircle.TailJudgement`'s MinResult is `HitResult.IgnoreMiss`, not the generic
+   * Miss/LargeTickMiss default -- see Judgement.cs's MinResult switch). Per
+   * osu.Game/Rulesets/Scoring/HitResult.cs's `HitResultExtensions`:
+   *   - `result.Judgement.MaxResult.AffectsAccuracy()` is always true for `SliderTailHit`
+   *     (`IsScorable(SliderTailHit)` has an explicit `case ... return true;`, and it's not a bonus
+   *     type), so `ScoreProcessor.ApplyResultInternal` ALWAYS counts this judgement's max value
+   *     toward `currentMaximumBaseScore`/`currentAccuracyJudgementCount`, hit or miss.
+   *   - `result.Type.AffectsAccuracy()` is false for `IgnoreMiss` (`IsScorable(IgnoreMiss)` falls to
+   *     `default: result >= Miss && result < IgnoreMiss`, which excludes IgnoreMiss itself), so
+   *     `currentBaseScore` is left alone (equivalent to +0).
+   *   - `result.Type.IsScorable()` is false for `IgnoreMiss`, so the `currentComboPortion +=
+   *     GetComboScoreChange(result)` branch in `ApplyResultInternal` is skipped ENTIRELY -- unlike
+   *     applyToken() above, nothing is added here even as a "times zero" no-op. This matters because
+   *     OsuRuleset.onTailResult leaves the running combo untouched on a missed tail (AffectsCombo is
+   *     also false for IgnoreMiss), so a non-zero combo^0.5 factor would otherwise wrongly inflate
+   *     this to a nonzero credit if this used applyToken() instead.
+   */
+  applyIgnoredToken(maxBaseScore: number): void {
+    this.currentAccuracyJudgementCount++
+    this.currentMaximumBaseScore += maxBaseScore
+  }
+
   /** Spinner bonus ticks (SmallBonus/LargeBonus) -- additive, outside combo/accuracy progress. */
   addBonus(points: number): void {
     this.bonus += points

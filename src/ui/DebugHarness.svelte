@@ -18,9 +18,31 @@
   let playfield: PlayfieldApp | null = null
   let audioClock: AudioClock | null = null
 
-  const selectedBeatmap = $derived<Beatmap | null>(
-    archive && selectedName ? archive.difficulties.get(selectedName) ?? null : null,
-  )
+  // Dev-only tool, no LRU/perf stakes (see design doc) — a plain $state populated by an $effect
+  // that awaits the selected difficulty's lazy handle instead of a synchronous $derived, since
+  // archive.difficulties now holds cheap DifficultyHandles (meta only) rather than parsed Beatmaps.
+  let selectedBeatmap = $state<Beatmap | null>(null)
+
+  $effect(() => {
+    const arch = archive
+    const name = selectedName
+    if (!arch || !name) {
+      selectedBeatmap = null
+      return
+    }
+    const handle = arch.difficulties.get(name)
+    if (!handle) {
+      selectedBeatmap = null
+      return
+    }
+    let cancelled = false
+    void handle.load().then((b) => {
+      if (!cancelled) selectedBeatmap = b
+    }).catch((err) => {
+      if (!cancelled) error = String(err)
+    })
+    return () => { cancelled = true }
+  })
 
   onMount(() => {
     createPlayfieldApp(canvasHost).then((p) => { playfield = p })

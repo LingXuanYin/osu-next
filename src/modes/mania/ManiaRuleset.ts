@@ -20,7 +20,7 @@
 
 import { Assets, Container, FillGradient, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import type { DestroyOptions } from 'pixi.js'
-import type { Beatmap, HitObject, HitSample, HitSoundFlags } from '../../beatmap/types'
+import type { Beatmap, HitObject, HitSample, HitSoundFlags, TimingPoint } from '../../beatmap/types'
 import type { SkinSource } from '../../skin/types'
 import type { SamplePlayer } from '../../audio/SamplePlayer'
 import type { HitEvent, InputEvent, JudgementResult, ModeRuleset, ScoreState } from '../shared/Ruleset'
@@ -54,8 +54,8 @@ export interface ManiaRulesetOptions {
    *  Graphics (each independent gradient fill was its own un-batchable draw call — a 97%-render CPU
    *  profile on real hardware). The default skin now rasterises its SVG sources at 2.5× (svgShapes.ts
    *  RASTER_SCALE), so a note magnified by the playfield letterbox stays crisp. Column colour is still
-   *  never read from `skin.getComboColour()` — see argonColumnColour()'s own doc for why (mania column
-   *  colour is its own official concept, and columnColours[] is the tint source here). */
+   *  never read from `skin.getComboColour()` — see maniaColumnColour()'s own doc for why (mania column
+   *  colour is its own concept, and columnColours[] is the tint source here). */
   skin?: SkinSource
   samplePlayer?: SamplePlayer
   /** Scroll speed (official ManiaRulesetSetting.ScrollSpeed). 1.0–40.0, default 8.0 (official
@@ -94,63 +94,111 @@ interface ManiaNoteState {
   headJudged: boolean
   /** True once the note has no further judgement to produce (immediately alongside headJudged for taps). */
   tailJudged: boolean
-  /** Hold notes only: head was hit (non-miss) and the key is expected to still be held down. */
+  /** Hold notes only: head was hit (non-miss) and the key is expected to still be held down.
+   *  Toggles false→true→false as the note is dropped/resumed (see handleKeyDown/handleKeyUp) — it
+   *  is a live "is the key down right now for this note" flag, NOT a one-shot latch. */
   holding: boolean
+  /** Hold notes only: the head's own result was non-miss (DrawableHoldNote.Head.IsHit). Set once at
+   *  resolveHoldHead and never touched again — unlike `holding`, this is the one-shot latch
+   *  GetCappedResult needs (official reads `HoldNote.Head.IsHit`, which never changes after the
+   *  head's judgement is applied). */
+  headHit: boolean
+  /** Hold notes only: true once the hold has been dropped early at least once (a release whose
+   *  scaled offset fell outside every hit window — handleKeyUp's null branch). Official's
+   *  equivalent is `DrawableHoldNoteBody.HasHoldBreak`; this project has no body-tick model, so a
+   *  premature release is the only source of a hold-break it can detect. Sticky for the note's
+   *  lifetime — resuming the hold afterwards does not clear it, matching official (a break is a
+   *  break, GetCappedResult keeps reading `HasHoldBreak` for the whole rest of the note). */
+  holdBroken: boolean
   visual: ManiaNoteVisual | null
   hitSound: HitSoundFlags
   samples: HitSample
 }
 
-/** A note's on-screen visual — skin-texture Sprites, following official legacy mania's three-piece
- *  layout (osu.Game.Rulesets.Mania/Skinning/Legacy/LegacyNotePiece + LegacyBodyPiece):
+/** A note's on-screen visual — skin-texture Sprites using the same tinted-fill / untinted-overlay
+ *  split every hit object in this skin uses (see textureLibrary.ts's osu!mania section header for the
+ *  shape/material language: a small-radius flat-fill rounded rect plus a single boundary edge stroke):
  *    - `head`  — the tap note (`mania-note{col}`), or a hold's near-the-judgement-line cap
  *      (`mania-note{col}H`, its own distinct request — see noteHoldHeadTex's doc) — both resolve to
- *      the same rounded base texture in the default skin, so every tap head still shares one base
- *      texture across all columns and batches into a single draw call.
+ *      the same base texture in the default skin, so every tap head still shares one base texture
+ *      across all columns and batches into a single draw call.
+ *    - `headOverlay` — the untinted white edge stroke drawn on top of `head` (never tinted — see
+ *      maniaNoteOverlayTexture's doc). With anchor/placement identical to `head`, its own leading edge
+ *      sits flush on the judgement line at the instant of a hit — the alignment cue an older design's
+ *      separate `rail` sprite used to provide, now folded into this piece instead of fighting it for
+ *      the same job.
  *    - `body`  — a hold's stretched middle, `mania-note{col}L`, sized to span head→tail every frame.
- *    - `tail`  — a hold's far cap, `mania-note{col}T`, vertically flipped so its rounded end faces
- *      away from the judgement line for the current scroll direction.
- *  `body`/`tail` stay `visible = false` for tap notes (invisible children are skipped by pixi's
- *  batcher, so a tap-heavy section still batches into one draw call). All three share ONE base
- *  texture per part across every column — the per-column Argon colour is applied as `.tint`
- *  (noteTint()), exactly like a real legacy skin tints a near-white note image with its ColumnColours,
- *  which is what keeps every note batchable (shared base texture) instead of one draw call each. No
- *  per-note Graphics/FillGradient redraw any more (that was the pre-texture procedural approach and
- *  the source of the draw-call blow-up the texture pass fixes); the steady-state path only ever
- *  nudges Sprite transform/tint/alpha. */
+ *    - `tail`/`tailOverlay` — a hold's far cap and its own keyline overlay, the SAME size as the head
+ *      now (round seven — see textureLibrary.ts's osu!mania section header) and differing from it only
+ *      in which end its own rounded corners sit on.
+ *  `body`/`tail`/`tailOverlay` stay `visible = false` for tap notes (invisible children are skipped
+ *  by pixi's batcher, so a tap-heavy section still batches into one draw call). Every *Overlay piece
+ *  shares ONE base texture across all columns AND all notes (never tinted, so there is nothing
+ *  column-specific to break batching); head/body/tail's own base textures are likewise one-per-part
+ *  and only ever `.tint`ed, never redrawn — the steady-state path only ever nudges Sprite
+ *  transform/tint/alpha, no per-note Graphics/geometry rebuild. */
 class ManiaNoteVisual {
   readonly container = new Container()
+  // Round six DELETES the per-note additive backlight round four added here (an always-on halo
+  // behind every falling/idle note, tuned via since-removed NOTE_GLOW_ALPHA/NOTE_GLOW_SCALE
+  // constants — see this file's header for the full round-by-round history). Direct user feedback
+  // on round five's screenshots:
+  // "note, especially the hold note, isn't right — redesign it, keep it simple, no decorative
+  // flourishes". A halo that is lit 100% of the time regardless of what's happening is decoration,
+  // not information — it does not tell the player which key, where the line is, or that they just
+  // hit something, the same "is this cue carrying gameplay information?" test this file already
+  // applies to shape/colour. The ONE place a glow legitimately belongs is a genuine feedback event
+  // — ManiaExplosionVisual's own `glow`, which fires briefly at the instant of a real hit and is
+  // untouched by this change — so this class now carries no lighting layer of its own at all.
   readonly body = new Sprite()
+  /** Untinted white rim over `body`'s stretched middle — round-2 addition, see
+   *  maniaHoldBodyOverlayTexture's own doc for why the body needed one after all (it was the one
+   *  mania fill piece still faking a bright rim by tinting its own edge, instead of borrowing a real
+   *  untinted white rim the way head/tail already do). */
+  readonly bodyOverlay = new Sprite()
   readonly tail = new Sprite()
+  readonly tailOverlay = new Sprite()
   readonly head = new Sprite()
+  readonly headOverlay = new Sprite()
 
   constructor() {
     this.body.anchor.set(0, 0)
+    this.bodyOverlay.anchor.set(0, 0)
     this.tail.anchor.set(0, 0)
+    this.tailOverlay.anchor.set(0, 0)
     this.head.anchor.set(0, 0)
-    // body behind, tail next, head on top — the near-line cap always reads as the crisp foreground.
-    this.container.addChild(this.body, this.tail, this.head)
+    this.headOverlay.anchor.set(0, 0)
+    // body + its overlay, tail + its overlay next, head + its overlay on top — the near-line cap
+    // always reads as the crisp foreground, and each piece's own overlay always sits directly above
+    // its fill.
+    this.container.addChild(this.body, this.bodyOverlay, this.tail, this.tailOverlay, this.head, this.headOverlay)
   }
 }
 
-/** Hit explosion at the judgement line — a port of Argon's ArgonHitExplosion as a DIRECTIONAL light
- *  burst: a mostly-white core light column (accent colour blended 80% toward white, additive) plus a
- *  wider accent glow and a few short particle streaks, all shooting AWAY from the judgement line (up
- *  the column for down-scroll, down for up-scroll) and expanding as they fade out over
- *  PoolableHitExplosion's 200ms DURATION. Geometry is redrawn on every acquire (spawnExplosion) — not
- *  per frame — same "Graphics content is cheap to redraw at spawn time, only alpha/scale move in the
- *  steady-state path" shape as taiko's drawNoteGraphics/drawDrumrollGraphics; the tick only fades and
- *  expands the container transform. */
+/** Hit explosion at the judgement line — see the EXPLOSION_ / GLOW_ constants block for the full
+ *  design argument. `glow` is an ADDITIVE, column-tinted burst reusing std's own `lighting` texture
+ *  (the same asset this project's own std hit-lighting/approach-glow uses); `frame` is the
+ *  receptor's own small-radius silhouette drawn stroke-only and scaled outward; `bar` is a hard white
+ *  slab on the line itself
+ *  that stretches sideways and snaps out. `frame`/`bar` stay NORMAL-blended (they are edges/contact
+ *  marks, not light); only `glow` blends additively, and only briefly (GLOW_FADE_MS) and dimly
+ *  (GLOW_PEAK_ALPHA) — see that constant's own doc for why it is deliberately much more restrained
+ *  than std's version of the same effect. `glow` drawn first (bottom of the stack) so the crisp
+ *  frame/bar edges always read on top of it. Graphics geometry is baked once per acquire
+ *  (spawnExplosion) — same "cheap to redraw at spawn time, only alpha/scale move in the steady-state
+ *  path" shape as taiko's drawNoteGraphics; the tick only moves scale/alpha. */
 class ManiaExplosionVisual {
   readonly container = new Container()
-  readonly glow = new Graphics()
-  readonly core = new Graphics()
+  readonly glow = new Sprite()
+  readonly frame = new Graphics()
+  readonly bar = new Graphics()
   bornAt = 0
 
   constructor() {
+    this.glow.anchor.set(0.5)
     this.glow.blendMode = 'add'
-    this.core.blendMode = 'add'
-    this.container.addChild(this.glow, this.core)
+    this.glow.visible = false
+    this.container.addChild(this.glow, this.frame, this.bar)
   }
 }
 
@@ -165,22 +213,43 @@ const TEXT_RESOLUTION = 6
 
 /** Judgement popup text at the judgement line — simplified port of modes/osu/renderer.ts's
  *  JudgementVisual (plain pooled Pixi Text, kept as crisp resolution-scaled vector text rather than a
- *  bitmap judgement-piece: the user asked judgement numbers specifically NOT read as a pixel texture). */
+ *  bitmap judgement-piece: the user asked judgement numbers specifically NOT read as a pixel texture).
+ *  `peakAlpha`/`driftPx`/`spin` are set per spawn (see spawnJudgementPopup) so one pooled instance can
+ *  carry a different tier's std-aligned size/opacity/drift each time it's reused — see
+ *  MANIA_JUDGEMENT_STYLE's own doc for the "worse judgement reads bigger and more insistent" rule. */
 class ManiaJudgementVisual {
   readonly container = new Container()
   readonly label = new Text({
     text: '',
     style: {
       fill: 0xffffff,
-      fontSize: 18,
+      fontSize: 10,
       fontWeight: '800',
       fontFamily: 'Inter, system-ui, sans-serif',
-      stroke: { color: 0x05101c, width: 3, join: 'round' },
+      // Heavier outline than the size alone would suggest: this number is small AND it lands on top of
+      // whatever is in the landing strip, which at any real density is a note at 100% of a saturated
+      // accent. A hard dark keyline is the only thing that keeps it legible over both near-black column
+      // and full-brightness note without resorting to a plate behind it — the same "must survive
+      // landing on any combo colour" requirement std's own judgement popups have (renderer.ts's own
+      // stroke: { color: 0x05101c, ... }).
+      stroke: { color: 0x03060d, width: 2.6, join: 'round' },
     },
   })
   bornAt = 0
-  /** Y position at spawn — the popup drifts upward from here as it fades, see tickJudgementPopups(). */
+  /** Y position at spawn — the popup drifts away from here as it fades, see tickJudgementPopups(). */
   baseY = 0
+  /** This spawn's alpha ceiling — MANIA_JUDGEMENT_STYLE's peakAlpha for whichever tier is currently
+   *  showing (worse tiers peak more opaque, mirroring std's own 300/100/50/miss alpha table). */
+  peakAlpha = 1
+  /** This spawn's drift distance in px — wider for miss (see spawnJudgementPopup). */
+  driftPx = 10
+  /** This spawn's target end-of-life rotation in radians — 0 for every tier except miss, which is
+   *  std's own "miss is the one judgement that rotates/displaces, every other tier only scales" rule
+   *  (docs: DrawableOsuJudgement's miss-only InQuint rotate+displace). */
+  spin = 0
+  /** Scale at spawn, before the pop-in settles to 1 — bigger for miss (std's own rebound-from-1.6x
+   *  miss animation, docs section 4.3) than every other tier's 1.2. */
+  popFrom = 1.2
 
   constructor() {
     this.label.anchor.set(0.5)
@@ -192,40 +261,65 @@ class ManiaJudgementVisual {
   }
 }
 
-/** Text + colour per tier — matches GameplayScreen.svelte's own mania judgement-tally labels
- *  (320/300/200/100/50/MISS) and skin/default/textureLibrary.ts's JUDGEMENT_COLOURS (mania tiers
- *  0/50/100/200/300/300g), so the popup reads as the same judgement system as the rest of the UI. */
-const MANIA_JUDGEMENT_STYLE: Record<JudgementResult, { text: string; colour: number }> = {
-  perfect: { text: '320', colour: 0xfff4c2 },
-  great: { text: '300', colour: 0xffd93d },
-  good: { text: '200', colour: 0x4ecdc4 },
-  ok: { text: '100', colour: 0x1dd1a1 },
-  meh: { text: '50', colour: 0x54a0ff },
-  miss: { text: 'MISS', colour: 0xff6b6b },
+/** Text/colour/size/peak-alpha per tier. The "worse judgement reads bigger and more opaque" rule is
+ *  shared with modes/osu/renderer.ts's own judgement table (this project's cross-mode convention, not
+ *  an official one) — a worse hit should be harder to miss in peripheral vision, not easier.
+ *
+ *  `colour` walks this project's own accent→mint→amber→rose feedback chain (app.css's own tokens,
+ *  the same four anchors every other mode's judgement/health/status colour already answers to) rather
+ *  than inventing a mania-specific palette: `accent-bright` for the best tier, sliding down through
+ *  `accent` → `cyan` → `mint` → `amber` to `rose` at the worst. `text` keeps the score values
+ *  (320/300/200/100/50) rather than words — matches GameplayScreen.svelte's own mania judgement-tally
+ *  labels — except `miss`, which uses a ✕ glyph instead of the word "MISS" so it never reads as a
+ *  language mismatch in a localised UI (the same reasoning renderer.ts's own miss popup already
+ *  applies, applied here independently rather than copied). */
+const MANIA_JUDGEMENT_STYLE: Record<JudgementResult, { text: string; colour: number; size: number; peakAlpha: number }> = {
+  perfect: { text: '320', colour: 0x6fc0ff, size: 8, peakAlpha: 0.6 }, // --accent-bright
+  great: { text: '300', colour: 0x3d9dff, size: 9, peakAlpha: 0.72 }, // --accent
+  good: { text: '200', colour: 0x22d3ee, size: 10, peakAlpha: 0.8 }, // --cyan
+  ok: { text: '100', colour: 0x34d9a4, size: 11, peakAlpha: 0.87 }, // --mint
+  meh: { text: '50', colour: 0xf5b544, size: 12, peakAlpha: 0.93 }, // --amber
+  // A plain Latin 'X', not the ✕ (U+2715 MULTIPLICATION X) dingbat round four used: an independent
+  // design review flagged the old glyph as reading "like a thin pale placeholder", inconsistent with
+  // the bold numeral popups beside it, even though both share this exact Text style (same fontWeight
+  // 800 / stroke). Confirmed as a font-rendering gap, not a styling one: 'fontWeight' only reliably
+  // fattens a font's actual alphabetic/numeral glyphs — most sans fonts (this skin's own stack
+  // included) ship symbol/dingbat glyphs like ✕ as fixed-width strokes with little to no bold variant,
+  // so requesting weight 800 on it silently no-ops while the same request visibly fattens '320' right
+  // next to it. A capital 'X' is an ordinary alphabetic glyph, so it inherits the same bold weight the
+  // numerals already get, and it is exactly as legible cross-culturally as a plain cross mark.
+  miss: { text: 'X', colour: 0xef4d68, size: 15, peakAlpha: 1 }, // --rose
 }
 
-// osu.Game.Rulesets.Mania/Skinning/Argon/ArgonNotePiece.cs: NOTE_HEIGHT=42, in the same 1024x768
-// reference columns.ts's own VISUAL_COLUMN_WIDTH cites — halved (×0.5) for this project's 512x384
-// playfield the same way. This is the height of a tap note and of each cap (head/tail) of a hold;
-// a hold's stretched middle (`body` sprite) fills whatever remains between the two caps. Roughly
-// matches the note base texture's own 2:1 (64×32 authored) aspect against a typical column width,
-// so the Sprite scales with minimal distortion (LegacyNotePiece scales the note image to the column
-// width; we keep a fixed pixel height instead of the square default so dense stacks stay readable).
+// This project's own value: roughly 5.5% of the 384px playfield height, tall enough that the edge
+// stroke overlay (textureLibrary.ts's MANIA_EDGE_WIDTH) stays legible at typical playfield
+// magnification, short enough that a dense stream still leaves visible gaps between consecutive notes
+// in one column. This is the height of a tap note and of each cap (head/tail) of a hold; a hold's
+// stretched middle (`body` sprite) fills whatever remains between the two caps. The Sprite is scaled
+// non-uniformly to the column's own width (fixed pixel height, not the base texture's own aspect) so
+// dense stacks stay readable regardless of key count.
 const NOTE_HEIGHT = 21
-/** Corner radius (px) baked into the head/tail cap textures, expressed in NOTE_HEIGHT units: the cap
- *  SVG rounds its corners at radius 10 over a 32-tall viewBox, so a cap scaled to NOTE_HEIGHT rounds
- *  at NOTE_HEIGHT*(10/32). Used to inset the stretched middle `body` sprite of a hold note by this
- *  much at each end (positionVisual's hold branch) so the body's square rx=0 corners tuck UNDER the
- *  caps' rounded notches instead of squaring off the hold silhouette behind them. The caps overlap
- *  the inset body (spanLen >= NOTE_HEIGHT keeps the inset < half the span, so no gap/seam appears). */
-const CAP_CORNER_PX = NOTE_HEIGHT * (10 / 32)
-const COLUMN_PADDING = 2
-/** The `mania-note{col}` base texture's own baked fill colour (skin/default: MANIA_COLUMN_COLOURS.
- *  normalA, what `mania-note1` resolves to — this file always requests column "1" as the neutral base
- *  and tints per column). noteTint() divides the desired Argon colour by this so the tinted result
- *  reads as the true Argon colour rather than a blue-shifted version of it (the base is near-white but
- *  not pure white). */
-const NOTE_TEX_BASE = 0xdfe7ff
+
+// A hold's head/body/tail used to render as three visibly different-sized blocks — a wider/taller
+// head, a narrower ribbon body (since-removed HOLD_SPINE_RATIO), an even-shorter tail (since-removed
+// TAIL_HEIGHT_RATIO) — which was exactly what an independent pixel-level review of that design read
+// as "three glued capsules" rather than one rod (see textureLibrary.ts's osu!mania section header,
+// round seven, for the full writeup). Both ratios are gone: a hold now renders at ONE constant width
+// (its own note width, same as a tap) and ONE cap height (NOTE_HEIGHT above, covering head/body/tail
+// alike) end to end, so its own left/right edges run dead straight for the whole note length with no
+// step to read as a joint. The two caps still exist as separate pieces (still needed for the rounded-
+// corner art at each true end — see maniaNoteTexture's own doc), they are just no longer sized or
+// widened differently from the body they sit on.
+
+/** TailNote.RELEASE_WINDOW_LENIENCE — a hold's tail (release) judgement is looser than every other
+ *  judgement in the game by this factor: DrawableHoldNoteTail.CheckForResult divides the raw
+ *  `timeMs - note.endTime` offset by this before running it through the normal hit windows, and
+ *  TailNote.MaximumJudgementOffset multiplies the Miss window by it too (so the tail's own
+ *  auto-miss deadline is pushed out by the same factor — see applyAutoMiss's hold-tail branch).
+ *  https://raw.githubusercontent.com/ppy/osu/master/osu.Game.Rulesets.Mania/Objects/TailNote.cs */
+const TAIL_RELEASE_LENIENCE = 1.5
+
+const COLUMN_PADDING = 3
 /** Post-judgement visual lingering window — MISS only. A hit note's visual is released immediately
  *  at resolve time (resolveTap/resolveHoldTail's hideVisual() call, see its own doc: a real hit has
  *  no reason to keep scrolling toward/through the judgement line and off the visible stage). A
@@ -253,160 +347,312 @@ export const MANIA_SCROLL_SPEED_DEFAULT = 8.0
 // visible time) at a later stage of the pipeline.
 const MIN_VISIBLE_MS = 1
 const MAX_VISIBLE_MS = MANIA_MAX_TIME_RANGE_MS
-// Not an official constant — our own gap between the judgement line and whichever playfield edge
-// it sits against (bottom for 'down', top for 'up'). Extracted so both directions share one
-// number instead of two independent magic-20s.
-const JUDGEMENT_LINE_MARGIN = 20
+// Gap between the judgement line and whichever playfield edge it sits against (bottom for 'down',
+// top for 'up'). This IS an official constant after all: osu.Game.Rulesets.Mania/UI/Stage.cs's
+// `HIT_TARGET_POSITION = 110`, applied by Components/HitPositionPaddedContainer.UpdateHitPosition()
+// as `Padding = Direction == Up ? { Top = hitPosition } : { Bottom = hitPosition }` — i.e. exactly
+// this "distance from the edge the notes scroll towards". It is expressed in official's own
+// 1024x768 reference playfield (ManiaPlayfieldAdjustmentContainer's `TargetDrawSize = (1024, 768)`),
+// so it is halved to our 512x384 playfield the same way every other 768-ref constant in this file
+// is (see NOTE_HEIGHT / the ManiaModHidden block): 110 * 0.5 = 55.
+//
+// The previous self-invented 20 put the judgement line at 364/384 = 94.8% of the playfield height
+// instead of official's 658/768 = 85.7%. On every aspect ratio wider than 4:3 the mania stage is
+// height-limited, so the playfield is exactly the window height and that 94.8% landed the receptor
+// row *underneath* the bottom-centre HUD band — measured at 1600x900: judgement line y=853 with
+// HitErrorBar.svelte's strip at y=834..848 and .progress-dock at y=871..888 painted straight across
+// the receptors and the last stretch of note travel. At 55 the line lands at y=771, clear of both.
+// (It also restores the official scroll travel distance: 329/384 = 85.7%, matching 658/768.)
+const JUDGEMENT_LINE_MARGIN = 55
 
-// --- Column colours (official osu.Game.Rulesets.Mania/Skinning/Argon/ManiaArgonSkinTransformer.cs's
-// `getColourForLayout`) ------------------------------------------------------------------------
-// Unconditionally the column colour source (see loadBeatmap()'s columnColours) — deliberately NOT
-// gated on `options.skin` the way every other per-column tint in this file historically was. Mania
-// column colour is its own official concept (LegacyManiaSkinConfiguration's ColumnColours / Argon's
-// per-layout table below), entirely separate from `SkinSource.getComboColour()` — that's osu!std's
-// hit-circle combo-colour cycle, which official mania never uses for its stage at all. Routing
-// mania columns through `skin.getComboColour(column)` (this file's previous behaviour whenever
-// `options.skin` was set — i.e. always, in the live app: App.svelte's resolveActiveSkin() never
-// actually returns undefined) was the real reason columns read "dead": every column got some
-// arbitrary slice of a generic 8-hue combo cycle with zero mania-specific structure (no special-
-// column distinction, no per-key-count layout), not official's deliberately-designed six-hue-plus-
-// special palette below. Known simplification, called out honestly: `SkinSource` doesn't expose a
-// per-column mania colour lookup (no ColumnColours-equivalent), so a real loaded .osk skin's own
-// custom mania colours still can't be read — every play uses this Argon table regardless of skin,
-// which for the built-in default skin is strictly more accurate to official mania than the combo-
-// colour cycle it replaces. Ported verbatim for columnCount 1..10 (every key count
-// docs/ALGORITHMS.md §2.7's csToColumnCount realistically produces); an out-of-table count falls
-// back to official's own fallback shape (IsSpecialColumn wins outright, else cycle the six hues by
-// column%6 — argonColumnColour below).
-const ARGON_YELLOW = 0xffc528
-const ARGON_ORANGE = 0xfc6d01
-const ARGON_PINK = 0xd5235a
-const ARGON_PURPLE = 0xcb3cec
-const ARGON_CYAN = 0x48c6ff
-const ARGON_GREEN = 0x64c05c
-const ARGON_SPECIAL = 0xa96aff
+// --- Column colours ------------------------------------------------------------------------------
+// DUOTONE + ACCENT — kept from the previous pass because the underlying interaction argument is
+// sound regardless of which hues fill it in:
+//
+//  * A column's colour is the only channel that can tell a player *which finger* a note belongs to,
+//    and that information is strictly alternating (index/middle/ring across the hand, mirrored
+//    around the centre). A strict A/B alternation with one distinct accent for the special (centre/
+//    "scratch") column encodes the layout exactly and is instantly parseable in peripheral vision.
+//  * Two hues also means the whole stage can be one high-contrast pair on near-black, which is what
+//    makes a flat (gradient-free) design read as designed rather than as unfinished — six
+//    mid-saturation hues at 100% fill do not sit together as a system; two do.
+//
+// Hue SOURCE, round 3 revision — the round-2 table (still describing the DUOTONE+ACCENT structure
+// above, which stays) picked `--accent` for the A columns and `--violet` for the B columns on the
+// theory that a token with "no other semantic claim on it elsewhere in the app" was a safe borrow.
+// An independent review disagreed with the RESULT even though it agreed with the reasoning: violet
+// next to electric blue, filling most of the playfield at full saturation, is a hue PAIRING that
+// still doesn't exist anywhere else on screen (violet appears elsewhere, e.g. the editor, but never
+// paired with blue like this), so the stage still read as its own disconnected colour language rather
+// than a part of app.css's own cool blue-black system. This table now stays inside ONE hue instead of
+// pairing two: `--accent` for the A columns, `--accent-deep` (app.css's own darker step of the exact
+// same blue, already used for pressed/active chrome elsewhere) for the B columns — the two read as
+// bright/dim variants of one signature colour, not as two different colours, so "which finger" is
+// still legible (brightness alternates) without introducing a hue no other screen pairs with blue.
+// The single special/scratch column keeps a colour distinct from the regular columns (it needs one —
+// it is a structurally different key), but that colour is now `--amber`, this project's own existing
+// warning/edit-action semantic accent, used the way the review's own suggestion #4 asks for: "a small
+// amount of an existing semantic colour as a garnish", not a new saturated hue invented for mania.
+// One column out of 4-10 being amber reads as exactly that — a garnish — not a colour field.
+//
+// Still deliberately NOT routed through `skin.getComboColour()`: that cycles through all 8 of std's
+// colours per-object in beatmap order, which has no mania structure (which finger plays which
+// column) to encode against. `SkinSource` also exposes no per-column mania colour lookup (no
+// ColumnColours equivalent) — a known simplification — so an imported .osk's own mania colours still
+// can't be read and every play uses this palette.
+const COLUMN_ACCENT = 0x3d9dff // app.css --accent
+const COLUMN_ACCENT_DEEP = 0x1c6fd0 // app.css --accent-deep
+const COLUMN_SPECIAL = 0xf5b544 // app.css --amber
 
-/** Index 0 = columnCount 1, index 9 = columnCount 10 — `getColourForLayout`'s `switch (stage.Columns)`
- *  cases 1-10, each inner array the official per-column-index colour list verbatim. */
-const ARGON_COLUMN_LAYOUTS: readonly (readonly number[])[] = [
-  [ARGON_YELLOW],
-  [ARGON_GREEN, ARGON_CYAN],
-  [ARGON_GREEN, ARGON_SPECIAL, ARGON_CYAN],
-  [ARGON_YELLOW, ARGON_ORANGE, ARGON_PINK, ARGON_PURPLE],
-  [ARGON_PINK, ARGON_ORANGE, ARGON_YELLOW, ARGON_GREEN, ARGON_CYAN],
-  [ARGON_PINK, ARGON_ORANGE, ARGON_GREEN, ARGON_CYAN, ARGON_ORANGE, ARGON_PINK],
-  [ARGON_PINK, ARGON_ORANGE, ARGON_PINK, ARGON_SPECIAL, ARGON_PINK, ARGON_ORANGE, ARGON_PINK],
-  [ARGON_PURPLE, ARGON_PINK, ARGON_ORANGE, ARGON_GREEN, ARGON_CYAN, ARGON_ORANGE, ARGON_PINK, ARGON_PURPLE],
-  [ARGON_PURPLE, ARGON_PINK, ARGON_ORANGE, ARGON_YELLOW, ARGON_SPECIAL, ARGON_YELLOW, ARGON_ORANGE, ARGON_PINK, ARGON_PURPLE],
-  [ARGON_PURPLE, ARGON_PINK, ARGON_ORANGE, ARGON_YELLOW, ARGON_GREEN, ARGON_CYAN, ARGON_YELLOW, ARGON_ORANGE, ARGON_PINK, ARGON_PURPLE],
-]
-
-function argonColumnColour(column: number, columnCount: number, isSpecial: boolean): number {
-  const layout = ARGON_COLUMN_LAYOUTS[columnCount - 1]
-  if (layout) return layout[column]
-  // Official fallback for >10 columns: IsSpecialColumn wins outright, else cycle six hues by index%6.
-  if (isSpecial) return ARGON_SPECIAL
-  const cycle = [ARGON_YELLOW, ARGON_ORANGE, ARGON_PINK, ARGON_PURPLE, ARGON_CYAN, ARGON_GREEN]
-  return cycle[column % cycle.length]
+function maniaColumnColour(column: number, isSpecial: boolean): number {
+  if (isSpecial) return COLUMN_SPECIAL
+  return column % 2 === 0 ? COLUMN_ACCENT : COLUMN_ACCENT_DEEP
 }
 
-/** Official ArgonColumnBackground: `background.Colour = colour.Darken(3).Opacity(0.8f)` — the
- *  column background is a darkened version of the column's OWN accent colour, not a neutral grey
- *  with a faint colour wash on top (this file's previous approach — two flat fills, a near-black
- *  grey plus a barely-visible 0.14-alpha tint — actively produced the "muddy/lifeless" look: low-
- *  alpha colour blended over neutral grey desaturates toward grey by construction). One fill,
- *  straight from columnColours, reads as genuinely coloured *and* stays dark/legible, and gives
- *  odd/even columns (and the special column) clearly distinct hues instead of shades of the same
- *  grey. Values aren't osu!framework's exact Darken/Opacity curve (not ported 1:1, just the same
- *  shape) — darkenColour()/rgbaString() below are this file's own simple RGB-multiply darken. */
-const COLUMN_BG_DARKEN = 0.8
-const COLUMN_BG_ALPHA = 0.92
-/** Own addition, not an official value: background is a vertical gradient spanning COLUMN_BG_DARKEN
- *  ± this spread, rather than one flat fill at COLUMN_BG_DARKEN itself — darker at the spawn edge,
- *  slightly lighter at the judgement-line edge, for a small sense of depth without competing with
- *  the note/receptor layers above it for attention (kept small, see buildStaticStage()). */
-const COLUMN_BG_DARKEN_SPREAD = 0.06
+// --- Stage surface -------------------------------------------------------------------------------
+// The stage is a dark PANEL, not a set of translucent column washes over whatever the beatmap
+// background happens to be. That single change does more for note contrast than any note-shape
+// tweak: notes are drawn at 100% of a saturated accent, so they only read as bold if the surface
+// under them is genuinely near-black rather than an unpredictable photograph.
+//
+// Round-3 revision — the panel is no longer a single flat-alpha rect. An independent review of
+// round 2 called it out correctly: a hard-edged, fully opaque rectangle sitting on top of
+// GameplayScreen's own shared `.backdrop` (the deep-blue-gradient + drifting-band texture every
+// other ruleset's playfield floats directly over, background fully visible through the whole
+// canvas) reads as a boxed-in iframe widget rather than as gameplay content belonging to the same
+// screen. std/taiko/catch never draw a background rect at all — their hit objects sit directly on
+// the shared backdrop. Mania still needs *some* controlled-contrast surface (a saturated note tint
+// over a busy photographic background reads as noise, and unlike std's circles a mania note has no
+// std-style approach-circle/combo-colour redundancy to fall back on), so the panel stays, but its
+// edges now FADE rather than cut: a vertical FillGradient fades the panel in from the spawn-side
+// edge (PANEL_FADE_IN_FRAC of its own height) instead of starting fully opaque at row 0, and a
+// PANEL_FEATHER_PX-wide horizontal gradient strip on each side bleeds the panel's own colour back
+// out to fully transparent past stageLeft/stageLeft+stageWidth — the backdrop's own gradient+bands
+// show straight through that feather, so the stage's left/right boundary (by far the most visible
+// edge during normal letterboxed play, per the review's own screenshots) reads as a soft glow the
+// columns sit inside rather than a ruled boundary. Peak alpha is also down from the previous 0.9
+// (see STAGE_PANEL_ALPHA) — the backdrop is already near-black, so a slightly translucent panel
+// still gives notes their contrast floor while letting a trace of the backdrop's own blue-black
+// hue and band texture tint through even at the panel's darkest point, instead of being a
+// perfectly flat, disconnected black distinct from anything else on screen.
+const STAGE_PANEL_COLOUR = 0x04060b
+const STAGE_PANEL_ALPHA = 0.7
+/** Fraction of the panel's own height (measured from its spawn-side edge) the vertical fade-in
+ *  gradient spans before reaching full STAGE_PANEL_ALPHA. Kept low — this is a brief "the surface
+ *  emerges from the backdrop" cue at the one edge of the panel that sits farthest from the
+ *  judgement line, not a wash across the whole column (notes still need a near-black floor for
+ *  most of their fall). */
+const PANEL_FADE_IN_FRAC = 0.1
+/** Width (px) of the soft horizontal feather bled out past each side of the stage panel — replaces
+ *  what used to be a hard vertical edge with a gradient back to fully transparent, so the shared
+ *  backdrop (deep-blue gradient + drifting bands, see this section's own doc) shows through
+ *  smoothly right up to where the columns themselves begin, instead of stopping dead at a ruled
+ *  line. */
+const PANEL_FEATHER_PX = 34
+// A per-column hue wash used to live here (COLUMN_TINT_DARKEN/COLUMN_TINT_ALPHA, a translucent fill
+// of the column's own accent across the FULL panel height) — gone, see buildStaticStage()'s own doc
+// for why: colour belongs to the notes/landing-zone/receptor/feedback, not to 384px of empty scrolling
+// space, and COLUMN_GAP's hairline already separates adjacent columns without it.
+/** Hard hairline gap between adjacent columns, showing the black panel through. Structure via
+ *  NEGATIVE SPACE rather than via drawn separator lines — mania readability advice is explicitly
+ *  "no useless stage lines", and a gap costs nothing to look at while still cutting the stage into
+ *  countable columns. */
+const COLUMN_GAP = 1
+/** Height of the "landing zone" — a flat, hard-edged band of the column's own colour sitting against
+ *  the judgement line. It gives the composition a floor (without it, columns just run off the edge
+ *  of the screen) and it is the surface the press feedback lights up, so the brightening stays local
+ *  to where the player is looking instead of washing the whole column. */
+const LANDING_ZONE_HEIGHT = 48
+const LANDING_ZONE_DARKEN = 0.66
+const LANDING_ZONE_ALPHA = 0.5
+/** The same band, pre-drawn at a much lighter value and revealed by alpha on press (see update()).
+ *  Two stacked flat fills rather than one animated colour: Graphics geometry stays baked, only
+ *  `.alpha` moves per frame. */
+const LANDING_ZONE_ACTIVE_DARKEN = 0.3
+const LANDING_ZONE_ACTIVE_ALPHA = 0.92
 
-// --- Key-press visual feedback (official: osu.Game.Rulesets.Mania/Skinning/Argon/
-// ArgonColumnBackground.cs + ArgonKeyArea.cs) -----------------------------------------------------
-// Timings below are ported 1:1 from ArgonColumnBackground's OnPressed/OnReleased transforms. The
-// glow itself is a real vertical gradient (pixi.js v8's FillGradient, 'local' texture space — see
-// buildStaticStage()) — bright at the judgement-line edge, fading to fully transparent at the far
-// edge, matching ArgonColumnBackground.backgroundOverlay's own GradientVertical. An earlier pass
-// here used a flat uniform-alpha fill instead, reasoning Pixi Graphics had no cheap gradient fill —
-// that reasoning was wrong (FillGradient exists, is cheap: built once, not per frame). A flat wash
-// across half the column's *height* is a large, uniformly-bright additive area, and reads as a
-// glary smear rather than light concentrated at the receptor — a real contributor to the "the whole
-// thing looks blurry" visual-QA feedback this pass fixes.
-const PRESS_FLASH_MS = 50 // backgroundOverlay.FadeTo(1, 50, OutQuint)
-const PRESS_SETTLE_MS = 250 // .Then().FadeTo(0.5, 250, OutQuint)
+// --- Key-press visual feedback -------------------------------------------------------------------
+// A press is expressed the way flat interfaces express a button press — an ink/geometry change, not
+// "more light": no additive wash anywhere in this cluster. Three simultaneous, non-luminous cues:
+//   1. the receptor SOCKET switches from hollow outline to solid fill (an ink change, not a
+//      brightness change — visible in peripheral vision and over a bright background);
+//   2. the socket TRAVELS, compressing into the judgement line by RECEPTOR_TRAVEL px, so the key
+//      physically moves the way a key does;
+//   3. the judgement line THICKENS locally over that column, and the landing-zone band steps up to
+//      its lighter pre-baked value.
+// None of the three is a fade-to-white, so none of them can bloom. Timings: a fast attack (snappy,
+// reads as an immediate response to the keystroke) followed by a slower settle back toward a resting
+// mid-value — the general "quick in, slow out" shape most tactile UI feedback uses, tuned by feel.
+const PRESS_FLASH_MS = 50
+const PRESS_SETTLE_MS = 250
 const PRESS_SETTLE_ALPHA = 0.5
 const RELEASE_FADE_MS = 250 // backgroundOverlay.FadeTo(0, 250, OutQuint)
-const COLUMN_GLOW_PEAK_ALPHA = 0.6 // ArgonColumnBackground's brightColour = accent.Opacity(0.6f)
 
-// --- Judgement-key visuals — three layers per column, driven every frame by the same
-// pressIntensity(c, timeMs) curve above (update()'s key-press loop):
-//  1. `keySprites` — the receptor KEY, a `mania-key{col}` (idle) / `mania-key{col}D` (pressed) skin
-//     texture spanning the column width at the judgement line, tinted this column's Argon colour.
-//     update() swaps its idle/pressed texture on press (official LegacyKeyArea/ArgonKeyArea swap the
-//     same KeyImage/KeyImageDown pair) and lifts its alpha between RECEPTOR_PAD_BASE/PEAK_ALPHA.
-//  2. `hintLine` — the sharp, thin (HINT_LINE_HEIGHT) bright line sitting exactly at the judgement
-//     line, tinted a whitened version of the column colour (not plain white) so it still reads as
-//     "this column" at a glance. A Texture.WHITE Sprite (all columns share that base → they batch).
-//  3. `hintLineGlow` — a soft, wider (HINT_GLOW_HEIGHT), low-alpha halo centred on the same line,
-//     this column's raw colour, additive — the "hint line has its own small bloom" ArgonHitTarget
-//     itself renders as a blurred sprite; this file has no blur filter, so a soft-edged Graphics
-//     rect stands in for it. Kept procedural: a handful of static per-column shapes whose only
-//     per-frame change is `.alpha`, not the per-object draw-call hotspot the scrolling notes were.
-const RECEPTOR_HEIGHT = 26
-const RECEPTOR_PAD_BASE_ALPHA = 0.7
-const RECEPTOR_PAD_PEAK_ALPHA = 0.9
-const HINT_LINE_HEIGHT = 3
-const HINT_LINE_BASE_ALPHA = 0.45
-const HINT_LINE_PEAK_ALPHA = 1
-/** Whitened fraction for `hintLine`'s own tint (lightenColour) — bright enough to read as "the
- *  line", not so bright it washes out which column's colour it's carrying. */
-const HINT_LINE_LIGHTEN = 0.55
-const HINT_GLOW_HEIGHT = 16
-const HINT_GLOW_BASE_ALPHA = 0.12
-const HINT_GLOW_PEAK_ALPHA = 0.45
-const STAGE_BAR_WIDTH = 6
-/** Stage-frame side bars' own constant alpha — one flat value for the `mania-stage-left`/`-right`
- *  Sprites (loadStageTextures). */
-const STAGE_BAR_ALPHA = 0.85
+/** Receptor socket height at rest. */
+const RECEPTOR_HEIGHT = 24
+/** How far (px) the socket compresses into the judgement line at full press intensity. Its
+ *  line-facing edge stays pinned — only the outer edge moves — so the socket's mouth never leaves
+ *  the line the notes are being judged against. */
+const RECEPTOR_TRAVEL = 4
+const RECEPTOR_IDLE_ALPHA = 0.8
+const RECEPTOR_PRESSED_ALPHA = 1
+/** The judgement line: one continuous, flat, near-white bar spanning the whole stage, drawn as a
+ *  single Sprite rather than per column. It is the stage's architectural datum — the one horizontal
+ *  every note edge and every socket mouth is measured against — and breaking it into per-column
+ *  segments (as before) made it read as decoration on each column instead. */
+const JUDGEMENT_LINE_HEIGHT = 2
+const JUDGEMENT_LINE_COLOUR = 0xeef3ff
+const JUDGEMENT_LINE_ALPHA = 0.9
+/** Per-column segment stacked on the datum, revealed on press: the line locally grows to this
+ *  thickness. Pure geometry — a thicker bar, not a brighter one. */
+const JUDGEMENT_LINE_ACTIVE_HEIGHT = 6
+/** Width (px) tapered to fully transparent at each end of the judgement-line datum (see its own doc
+ *  a few lines up) — round 2 drew it edge-to-edge with hard square ends flush against the stage
+ *  panel's own former hard corners, which an independent review read as a "thick white bar sealing
+ *  the bottom" of a boxed-in playfield. Small relative to a column's own width (columns.ts's layout
+ *  puts every column comfortably above 100px even at the max 10-key count), so it only softens the
+ *  line under the outer few px of the leftmost/rightmost column's own receptor rather than
+ *  meaningfully dimming the datum where a real hit is judged. */
+const JUDGEMENT_LINE_TAPER_PX = 16
 
-// --- Hit explosion (official: osu.Game.Rulesets.Mania/UI/PoolableHitExplosion.cs's
-// DURATION = 200, Skinning/Argon/ArgonHitExplosion.cs's colour/blend) ------------------------------
+// --- Judgement-line ambient glow — the mania stage's own share of this project's site-wide "the UI
+// breathes with the music" rule (ui/beatSync.svelte.ts's doc comment: "节奏游戏的静态界面等同于失败的
+// 界面"), the same rule modes/osu/renderer.ts's kiai wash and modes/taiko/TaikoRuleset.ts's kiai wash
+// already answer to. This is a THIRD independent local re-derivation of that beat-phase math (see
+// maniaBeatStateAt()'s own doc for why it's a local copy rather than a shared import — same reasoning
+// osu/gameplayObjects.ts's beatStateAt() already documents for its own copy), driven off this
+// gameplay session's actual beatmap timing points rather than a fixed idle period. Reuses the same
+// `lighting` texture/asset the hit-explosion glow already shares with std (see ManiaExplosionVisual's
+// own doc) — one big, additive, near-imperceptible radial wash straddling the judgement line, scaled
+// non-uniformly to a wide, short band that fits a mania stage's own narrow/short shape (std's kiai
+// wash is a full-playfield circle; a literal same-size circle here would blow past the stage edges —
+// the shape follows this mode's own playfield geometry, the colour/curve/ceiling stay shared). Kept
+// at the same "you have to go looking for it" alpha ceiling std/taiko's own kiai washes use: nearly
+// invisible in a normal play, and that's by design, not a bug — this doesn't turn it up "so it's
+// actually visible".
+const LINE_GLOW_BASE_ALPHA = 0.04
+const LINE_GLOW_PULSE_ALPHA = 0.06
+/** Kiai amplitude multiplier — the same "kiai sections pulse harder" behaviour beatSync.svelte.ts's
+ *  own `scale()` helper applies (×1.6 there) and std/taiko's own kiai washes apply by fading a
+ *  same-shaped wash fully in rather than leaving it at idle amplitude. */
+const LINE_GLOW_KIAI_MULT = 1.8
+/** Colour: this project's own signature accent blue, the same hex every mode's kiai/ambient wash
+ *  already answers to (see this section's own header) — not a new mania-specific hue. */
+const LINE_GLOW_COLOUR = 0x3d9dff
+/** Band size as a multiple of the stage width / NOTE_HEIGHT — wide enough to cover the stage, short
+ *  enough to stay a "line" glow rather than washing the whole playfield the way std's own kiai wash
+ *  covers its whole circular playfield. */
+const LINE_GLOW_WIDTH_SCALE = 1.15
+const LINE_GLOW_HEIGHT_SCALE = 5.5
+
+/** Beat-pulse decay curve — `Math.exp(-4.2 * phase)`, byte-for-byte the same shape ui/beatSync.svelte.ts,
+ *  GameplayScreen.svelte's updateBeat() and osu/gameplayObjects.ts's beatStateAt() all use, so every
+ *  mode's UI and every mode's own playfield agree on "where the beat is" even though (per this
+ *  project's own established convention — see beatStateAt()'s doc comment) each context re-derives it
+ *  locally rather than importing a shared function across a mode/UI boundary. */
+function maniaBeatPulse(phase: number): number {
+  return Math.exp(-4.2 * phase)
+}
+
+const STAGE_BAR_WIDTH = 2
+/** Stage-frame side bars — a flat, NORMAL-blended hairline sitting INSIDE the panel's own
+ *  PANEL_FEATHER_PX soft edge (not a second, separately hard boundary drawn on top of it) rather
+ *  than the additive glowing gradient strip they used to be. Low: at 0.22 on a 4:3/square window
+ *  (where the stage is letterboxed up the most) the two bars read as bright grey rails flanking the
+ *  stage, which is one more thing competing with the judgement line for "brightest fixed element".
+ *  Dropped further for round 3 — now that the panel edge itself is a soft feather rather than a
+ *  hard cut (see this file's "Stage surface" section), a bar at the old 0.14 sat inside that glow
+ *  as its own small hard-edged line, reinstating exactly the "ruled boundary" look the feather was
+ *  added to remove; 0.08 keeps it as a barely-there inner accent instead. */
+const STAGE_BAR_ALPHA = 0.08
+/** How far the stage panel (and every column band on it) is allowed to overshoot PAST the judgement
+ *  line, i.e. the thickness of the "lip" under the line. The panel deliberately does NOT run to the
+ *  playfield edge: JUDGEMENT_LINE_MARGIN keeps the line 55px clear of that edge so the receptors
+ *  aren't buried under the HUD, and filling those 55px with near-black panel just produced a wide
+ *  dead shelf below the line that made the stage look unfinished (the whole judgement cluster —
+ *  landing zone, socket, shockwave — lives on the *approach* side of the line, so there is nothing
+ *  down there to host). Ending the panel a few px past the line instead gives the stage a deliberate
+ *  bottom edge and lets the HUD strip below it read as separate furniture. */
+const STAGE_SKIRT = 6
+
+// --- Hit explosion -------------------------------------------------------------------------------
+// A restrained two-part hit reaction: a crisp outline shockwave (`frame` + `bar`, both NORMAL-blended)
+// plus exactly ONE additive glow (`glow`), never a large/long/saturated additive wash — that was
+// specifically what an earlier pass's glow was pulled for. `glow` reuses this project's own shared
+// `lighting` sprite/texture (also used by std's own hit-lighting) at a much shorter duration and
+// lower ceiling than std's own burst (see GLOW_FADE_MS/GLOW_PEAK_ALPHA/GLOW_SCALE below) — cross-mode
+// asset reuse for batching/consistency, not a copy of any official effect.
+//
+// SHOCKWAVE FRAME (`frame`): the receptor's own small-radius rounded-rect silhouette (EXPLOSION_
+// FRAME_RADIUS — same corner language as the note/receptor fills, see textureLibrary.ts's osu!mania
+// section), drawn as an outline only, scaling outward from the judgement line and fading; plus a hard
+// white bar (`bar`) on the line that stretches sideways and snaps out. Outlines expanding into empty
+// space are how flat design shows impact — the eye reads the *motion* of a crisp edge, and because
+// the shape is hollow it never obscures the notes still falling behind it.
 const EXPLOSION_MS = 200
-const EXPLOSION_CORE_TO_WHITE = 0.8 // Interpolation.ValueAt(0.8, accentColour, Color4.White)
-const EXPLOSION_GLOW_ALPHA = 0.35
-/** How far the glow halo is allowed to bleed past the column's own edges — was 6px, tightened to
- *  keep the explosion visibly "confined to the column width" rather than spilling into neighbours,
- *  per visual-QA feedback (the *core* was always exactly column-width; only the soft outer glow
- *  overran it). */
-const EXPLOSION_GLOW_PAD = 2
-/** How far (px) past a note's own height the directional light column reaches away from the
- *  judgement line — the Argon ArgonHitExplosion reads as a burst shooting UP the column (down-scroll)
- *  / DOWN the column (up-scroll), not a note-sized centred pad. */
-const EXPLOSION_REACH = 20
-/** Starting y-scale of the light column at spawn; the tick eases it toward 1 as it fades, so the
- *  burst visibly EXPANDS away from the line. Pure container-transform animation (no per-frame Graphics
- *  rebuild) — geometry is baked once at acquire. */
-const EXPLOSION_EXPAND_FROM = 0.6
+/** Outline colour: the column accent pushed most of the way to white so the shockwave reads as
+ *  energy rather than as another note. */
+const EXPLOSION_FRAME_TO_WHITE = 0.55
+const EXPLOSION_FRAME_STROKE = 2
+/** Corner radius of the shockwave outline — matches MANIA_CORNER's small-rounded-rect proportion in
+ *  textureLibrary.ts (not a stadium/pill radius): the shockwave is the receptor's own silhouette
+ *  scaling outward, so it needs to actually look like the receptor rather than degrade into a plain
+ *  rounded pill the moment it's redrawn as Graphics instead of a Sprite. */
+const EXPLOSION_FRAME_RADIUS = 5
+/** How much bigger the frame gets over its lifetime (1.0 = the receptor's own size at spawn). Kept
+ *  modest so the shockwave stays legibly INSIDE its own column: a burst that visibly overruns into
+ *  the neighbouring columns reads as an error at high note density. */
+const EXPLOSION_FRAME_GROWTH = 0.3
+const EXPLOSION_BAR_HEIGHT = 4
+const EXPLOSION_BAR_GROWTH = 0.2
+/** Additive glow (`ManiaExplosionVisual.glow`) fade duration — much shorter than a single std hit's
+ *  own burst because mania judges notes far more often than std hits circles: a dense stream can fire
+ *  several explosions per second in one column, and a slower fade would visibly stack into a
+ *  continuous glowing wash rather than read as discrete hits. Shortening the *duration* (not the
+ *  falloff shape — that stays the shared `lighting` texture's own steep radial curve) is what keeps
+ *  the glow restrained at mania's event rate. */
+const GLOW_FADE_MS = 220
+/** Peak additive alpha — kept low because this fires far more often than std's own equivalent burst;
+ *  overlapping bursts at mania stream density sum their alpha, so a lower ceiling keeps that sum from
+ *  reading as sustained bloom. */
+const GLOW_PEAK_ALPHA = 0.5
+/** Glow sprite diameter as a multiple of the column's own on-screen width — deliberately small so the
+ *  glow stays legible INSIDE its own column instead of washing into its neighbours, same constraint
+ *  EXPLOSION_FRAME_GROWTH already had to respect. */
+const GLOW_SCALE = 1.7
 
 // --- Judgement popup (mirrors modes/osu/renderer.ts's JudgementVisual; official Stage.cs's
 // `judgements` JudgementContainer<DrawableManiaJudgement>, simplified to plain pooled text — no
 // skin texture backs a full mania judgement-piece animation here) ----------------------------------
-const JUDGEMENT_POPUP_MS = 500
+// Shortened from 500ms: on a 4K stage at any real density four numbers are on screen at once for most
+// of a map, and at half a second each they never clear. A judgement is a confirmation you catch in
+// peripheral vision — it only has to survive long enough to be caught.
+const JUDGEMENT_POPUP_MS = 340
 const JUDGEMENT_POPUP_POP_MS = 80
+/** Base drift distance — miss spawns at 1.6× this (see spawnJudgementPopup), std's own
+ *  "miss is the one judgement that visibly displaces" rule (docs section 4.3). */
 const JUDGEMENT_POPUP_DRIFT_PX = 10
+/** Per-tier alpha ceiling now lives in MANIA_JUDGEMENT_STYLE's own peakAlpha (std's "worse judgement
+ *  reads more opaque" rule) rather than one flat constant for every tier. */
+/** Gap between the judgement line and where a judgement number pops — clear of the ENTIRE landing
+ *  zone, not just of the receptor socket. The landing zone, the socket and the line are the cues the
+ *  player is actually reading in that strip; a number dropped on top of them buries all three. */
+const JUDGEMENT_POPUP_CLEARANCE = LANDING_ZONE_HEIGHT + 10
 
-// --- Hold-note "being held" pulse (official: Skinning/Default/DefaultBodyPiece.cs FadeColour-Loops
-// while IsHitting is bound true; Skinning/Argon/ArgonHoldNoteHittingLayer.cs pulses the same way).
-// Not a real tween loop — this file has none — just a per-frame sine sampled off timeMs directly,
-// see positionVisual()'s note.holding branch. ---------------------------------------------------------
+// --- Hold-note "being held" pulse. A held note gets a brightness pulse; this is now the ONLY
+// "you're holding this" cue a hold note carries. It used to sit on top of a form change (the ribbon
+// widening to the full cap width, since-removed HOLD_SPINE_RATIO) that did most of the work, but that
+// width difference between "holding" and "not holding" was also part of what made a hold read as
+// stitched-together blocks rather than one rod (textureLibrary.ts's osu!mania section header, round
+// seven) — a hold's width is now constant regardless of holding state, so the pulse alone had to pick
+// up the full signalling job, hence the deeper range below. Not a real tween loop — this file has
+// none — just a per-frame sine sampled off timeMs directly, see positionVisual()'s note.holding
+// branch. -------------------------------------------------------------------------------------------
 const HOLD_PULSE_PERIOD_MS = 440
-const HOLD_PULSE_MIN_ALPHA = 0.55
+/** How dark the pulse's trough gets. Deepened from round six's 0.85 (back when this was a secondary
+ *  cue riding on top of a width change) now that it is the note's only "currently held" signal — needs
+ *  to read clearly on its own, not just as a faint liveliness flicker. */
+const HOLD_PULSE_MIN_ALPHA = 0.6
 
 // --- Hidden mod (official: osu.Game.Rulesets.Mania/Mods/ManiaModHidden.cs's Coverage bindable +
 // UI/PlayfieldCoveringWrapper.cs's cover geometry). Official masks each column's hit-object
@@ -432,9 +678,30 @@ function clamp(x: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, x))
 }
 
-/** Quintic ease-out, 0..1 in, 0..1 out — the curve every ArgonColumnBackground/ArgonKeyArea
- *  transform above uses (`Easing.OutQuint`). Clamps its own input so a backwards time jump (replay
- *  seek) can't produce a NaN/negative alpha. */
+/** Index of the last point in an ascending-by-`.time` array at or before `timeMs`, or -1 if none —
+ *  shared shape by maniaBeatStateAt()'s two lookups (own local copy of the same binary search
+ *  taiko's isKiaiActive()/osu's beatStateAt() each carry, per this project's established
+ *  "each context re-derives it locally" convention across a mode-module boundary). */
+function lastTimingPointAtOrBefore(points: readonly TimingPoint[], timeMs: number): number {
+  let lo = 0
+  let hi = points.length - 1
+  let idx = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (points[mid].time <= timeMs) {
+      idx = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return idx
+}
+
+/** Quintic ease-out, 0..1 in, 0..1 out — this file's own choice of curve for every press/release
+ *  transform above (a fast attack that tapers hard near the end, matching PRESS_FLASH_MS's "snappy
+ *  attack, slow settle" description). Clamps its own input so a backwards time jump (replay seek)
+ *  can't produce a NaN/negative alpha. */
 function outQuint(t: number): number {
   const c = t < 0 ? 0 : t > 1 ? 1 : t
   return 1 - Math.pow(1 - c, 5)
@@ -445,7 +712,7 @@ function channelsOf(colour: number): { r: number; g: number; b: number } {
 }
 
 /** Linear RGB interpolation between two 0xRRGGBB colours — used for the hit explosion's
- *  accent-toward-white blend (official Interpolation.ValueAt). */
+ *  accent-toward-white blend. */
 function mixColour(a: number, b: number, t: number): number {
   const ca = channelsOf(a)
   const cb = channelsOf(b)
@@ -455,55 +722,45 @@ function mixColour(a: number, b: number, t: number): number {
   return (r << 16) | (g << 8) | bl
 }
 
-/** Multiplies each channel toward black — official ArgonColumnBackground's Colour4.Darken() shape
- *  (not its exact curve). `amount` 0..1: 0 = unchanged, 1 = black. */
+/** Multiplies each channel toward black. `amount` 0..1: 0 = unchanged, 1 = black. */
 function darkenColour(colour: number, amount: number): number {
   const { r, g, b } = channelsOf(colour)
   const k = 1 - clamp(amount, 0, 1)
   return (Math.round(r * k) << 16) | (Math.round(g * k) << 8) | Math.round(b * k)
 }
 
-/** Interpolates each channel toward white — used for the note bar's bright leading-edge strip. */
-function lightenColour(colour: number, amount: number): number {
-  const { r, g, b } = channelsOf(colour)
-  const t = clamp(amount, 0, 1)
-  const nr = Math.round(r + (255 - r) * t)
-  const ng = Math.round(g + (255 - g) * t)
-  const nb = Math.round(b + (255 - b) * t)
-  return (nr << 16) | (ng << 8) | nb
+/** RGBA CSS colour string for `hex` at `alpha` (0-1) — FillGradient's colorStops take CSS colour
+ *  strings, not the packed-int + separate-alpha pixi.js normally accepts elsewhere in this file.
+ *  Local copy of the same helper modes/osu/renderer.ts and modes/taiko/TaikoRuleset.ts each already
+ *  carry their own — this project's established convention of re-deriving small cross-mode-file
+ *  utilities locally rather than importing across a mode boundary (see maniaBeatPulse's own doc). */
+function hexToRgbaString(hex: number, alpha: number): string {
+  return `rgba(${(hex >> 16) & 0xff},${(hex >> 8) & 0xff},${hex & 0xff},${alpha})`
 }
 
-/** `rgba(r,g,b,alpha)` CSS colour string for a 0xRRGGBB colour — FillGradient's colorStops take CSS
- *  colour strings, not Pixi's numeric ColorSource, so the column-glow gradient's per-stop alpha
- *  (baked into the stop itself, not the Graphics object's alpha — see buildStaticStage()'s doc)
- *  needs this rather than a plain hex int. */
-function rgbaString(colour: number, alpha: number): string {
-  const { r, g, b } = channelsOf(colour)
-  return `rgba(${r},${g},${b},${alpha})`
-}
-
-/** The `.tint` a note/receptor Sprite needs so a near-white base texture (NOTE_TEX_BASE) displays as
- *  `colour`. pixi multiplies texture pixels by the tint, so a base that isn't pure white would shift
- *  every column's Argon colour (blue-ward, here); dividing the desired colour by the base's own
- *  channels (clamped to 0xff) cancels that shift, so the on-screen note reads as the true Argon
- *  colour. This is the same idea as a legacy skin tinting a white note image with its ColumnColours,
- *  just corrected for the default skin's base not being pure white. */
-function noteTint(colour: number): number {
-  const c = channelsOf(colour)
-  const base = channelsOf(NOTE_TEX_BASE)
-  const r = base.r ? Math.min(255, Math.round((c.r * 255) / base.r)) : 255
-  const g = base.g ? Math.min(255, Math.round((c.g * 255) / base.g)) : 255
-  const b = base.b ? Math.min(255, Math.round((c.b * 255) / base.b)) : 255
-  return (r << 16) | (g << 8) | b
-}
+// NOTE — the note/receptor `.tint` correction factor that used to live here (`noteTint()`, dividing
+// the desired colour by the base texture's own near-white 0xdfe7ff) is gone, and deliberately so.
+// Every mania FILL piece in the default skin is authored on a PURE WHITE base (see
+// skin/default/textureLibrary.ts's mania header), which makes `tint = the column colour` exact, and
+// — more importantly — makes any opacity authored inside a fill texture an exact, predictable value
+// step of that same colour (the hold body's cross-section ramp is always the same fraction of the
+// accent at the same point across its width, on every column). With a near-white-but-not-white base
+// neither of those held: the correction had to clamp per channel, so a saturated colour came out
+// hue-shifted, and an in-texture value came out unpredictable. OVERLAY pieces (the ring/keyline/
+// highlight layered on top of a fill — see ManiaNoteVisual's own doc) are also authored white but
+// left deliberately UNtinted, the same way std's hitcircleOverlayTexture is. A tinted Sprite still
+// shares one base texture per part across all columns, so batching is unchanged. `lightenColour`/
+// `rgbaString` went with the old correction factor — nothing on the stage needs a whitened-per-column
+// tint or a CSS-string fill any more, every fill is `{ color, alpha }`.
 
 /** Positions a top-left-anchored (anchor 0,0) note-piece Sprite so it occupies the pixel rect
  *  [x, topY]–[x+w, topY+h], scaling the shared base texture to that size (never touching its
  *  aspect-preserving batch-ability — every column's piece is the same base texture at a different
- *  scale/tint). `flipV` mirrors the sprite vertically in place (used for a hold's far `tail` cap so
- *  its rounded end always faces away from the judgement line): with anchor (0,0) a negative y-scale
- *  draws upward from the anchor, so the anchor is moved to the rect's bottom edge to keep the
- *  occupied rect unchanged. Only ever nudges transform — no per-frame geometry rebuild. */
+ *  scale/tint). `flipV` mirrors the sprite vertically in place (used so a cap's overlay highlight —
+ *  authored hugging one edge, see maniaPillOverlayMarkup's doc — keeps facing the same physical side
+ *  of the note across both scroll directions): with anchor (0,0) a negative y-scale draws upward from
+ *  the anchor, so the anchor is moved to the rect's bottom edge to keep the occupied rect unchanged.
+ *  Only ever nudges transform — no per-frame geometry rebuild. */
 function placePiece(spr: Sprite, x: number, topY: number, w: number, h: number, flipV: boolean): void {
   const orig = spr.texture.orig
   const fw = orig.width || 1
@@ -523,6 +780,13 @@ export class ManiaRuleset implements ModeRuleset {
   private columnCount = 0
   private windows: ManiaHitWindows | null = null
   private hitEvents: HitEvent[] = []
+  /** The loaded beatmap's own timing points, kept only for the judgement-line ambient glow's
+   *  kiai/beat-pulse lookup (maniaBeatStateAt()) — nothing judgement-related reads this. */
+  private timingPoints: TimingPoint[] = []
+  /** Uninherited (red-line) points only, filtered once per loadBeatmap so maniaBeatStateAt()'s
+   *  binary search over it every frame doesn't re-filter `timingPoints` each time — same perf
+   *  reasoning osu/gameplayObjects.ts's own uninheritedPointsOf() cache documents. */
+  private uninheritedPoints: TimingPoint[] = []
   private hitWindowsMs: Partial<Record<JudgementResult, number>> = {}
 
   /** Green-line SV integral for the loaded beatmap (scrollSegments.ts — PARITY.md #9); rebuilt
@@ -575,37 +839,62 @@ export class ManiaRuleset implements ModeRuleset {
   private lastPressTime: number[] = []
   private lastReleaseTime: number[] = []
   private releaseStartIntensity: number[] = []
-  /** Receptor key per column — `mania-key{col}` (idle) / `mania-key{col}D` (pressed) texture, tinted
-   *  per Argon column. update()'s key-press loop swaps its texture on press; replaces the old
-   *  procedural landing-glow pad. */
+  /** Receptor socket per column — `mania-key{col}` (idle outline) / `mania-key{col}D` (pressed solid)
+   *  texture, tinted this column's colour. update()'s key-press loop swaps its texture AND drives its
+   *  travel/compression (see the key-press constants block). */
   private keySprites: Sprite[] = []
-  private columnGlow: Graphics[] = []
+  /** Landing-zone band per column, pre-drawn at its lighter "active" value; `.alpha` rides
+   *  pressIntensity(). The dimmer resting band underneath it is static and not kept in a field. */
+  private landingZoneActive: Graphics[] = []
+  /** Per-column thickening segment stacked on the continuous judgement-line datum. */
   private hintLine: Sprite[] = []
-  private hintLineGlow: Graphics[] = []
+  /** Ambient "breathing" glow straddling the judgement line — see the LINE_GLOW_* constants' own doc. */
+  private lineGlow: Sprite | null = null
   /** Stage left/right frame bars — `mania-stage-left`/`-right` Sprites, index 0/1 respectively (each
    *  requests its own element name — see loadStageTextures()'s doc — though both resolve to the same
    *  base texture in the default skin, so the two bars still batch together there). Textures land
    *  asynchronously (loadStageTextures). */
   private stageBarSprites: Sprite[] = []
+  /** GPU-backed gradient fills built once in buildStaticStage() for the stage panel's vertical
+   *  fade-in and its two horizontal edge feathers (see the "Stage surface" section's own doc) —
+   *  tracked so dispose() can explicitly `.destroy()` them, same as every other FillGradient this
+   *  project builds (osu/renderer.ts's kiaiGradient/flashlightGradient): a FillGradient owns a GPU
+   *  texture that outlives its own Graphics fill unless freed explicitly. */
+  private stageGradients: FillGradient[] = []
 
   // --- Shared gameplay-object base textures (loadStageTextures) — ONE per note/key part across every
-  // column; the per-column Argon colour is applied as Sprite.tint, so all notes/keys stay batchable.
+  // column; the per-column colour is applied as Sprite.tint, so all notes/keys stay batchable.
   // Start EMPTY and are swapped in when Assets.load resolves; positionVisual()/update() re-assign the
   // shared texture every frame (a same-reference no-op once loaded) so a note spawned before its
   // texture arrived heals automatically. `textureGen` guards a late Assets.load resolution from
   // writing into a since-disposed/reloaded stage.
   private noteHeadTex: Texture = Texture.EMPTY
-  /** A hold's head cap specifically (`mania-note{col}H`, LegacyNotePiece's HoldNoteHeadImage lookup)
-   *  — requested separately from noteHeadTex (the no-suffix NoteImage lookup a tap note uses) so a
+  /** A hold's head cap specifically (`mania-note{col}H`) — requested separately from noteHeadTex (the
+   *  no-suffix lookup a tap note uses) so a
    *  real imported skin with genuinely distinct tap/hold-head art renders correctly; the default skin
    *  happens to resolve both to the same bytes (see loadStageTextures()'s doc), so this costs nothing
    *  extra there. Falls back to noteHeadTex if unset (skin/element absent) via positionVisual()'s own
    *  `|| this.noteHeadTex`. */
   private noteHoldHeadTex: Texture = Texture.EMPTY
   private noteBodyTex: Texture = Texture.EMPTY
+  /** Untinted rim overlay for a hold's stretched body (`mania-note{col}L-overlay`) — round-2 addition,
+   *  see ManiaNoteVisual's bodyOverlay field / maniaHoldBodyOverlayTexture's own doc. */
+  private noteBodyOverlayTex: Texture = Texture.EMPTY
   private noteTailTex: Texture = Texture.EMPTY
+  /** Untinted ring/keyline/highlight overlay for a head/tap cap (`mania-note{col}-overlay`) — see
+   *  ManiaNoteVisual's own doc for the std-aligned fill/overlay split. Shared by tap and hold heads
+   *  the same way noteHeadTex itself is (both request the SAME base note shape). */
+  private noteHeadOverlayTex: Texture = Texture.EMPTY
+  /** Untinted overlay for a hold's tail cap (`mania-note{col}T-overlay`). Requested separately from
+   *  noteHeadOverlayTex for the same reason noteHoldHeadTex is requested separately from noteHeadTex
+   *  — a real imported skin could supply genuinely distinct art per role even though this default
+   *  skin's own generator returns identical bytes for both. */
+  private noteTailOverlayTex: Texture = Texture.EMPTY
   private keyUpTex: Texture = Texture.EMPTY
   private keyDownTex: Texture = Texture.EMPTY
+  /** std's own hit-lighting texture (`lighting`, textureLibrary.ts's lightingTexture), reused
+   *  verbatim for the hit-explosion glow — see ManiaExplosionVisual's own doc. */
+  private lightingTex: Texture = Texture.EMPTY
   private textureGen = 0
 
   private playfield: Container | null = null
@@ -632,6 +921,8 @@ export class ManiaRuleset implements ModeRuleset {
     // with beatmap.general.sampleSet as the last fallback inside it. Caching a single bank at load
     // time is exactly the bug that made every mapper's hitsound arrangement inert (硬伤 #4).
     this.options.samplePlayer?.setBeatmap(beatmap)
+    this.timingPoints = beatmap.timingPoints
+    this.uninheritedPoints = beatmap.timingPoints.filter((p) => p.uninherited)
     this.columnCount = csToColumnCount(beatmap.difficulty.circleSize)
     this.windows = computeManiaHitWindows(beatmap.difficulty.overallDifficulty, {
       classic: this.options.classicHitWindows ?? false,
@@ -661,9 +952,10 @@ export class ManiaRuleset implements ModeRuleset {
     this.stageWidth = layout.stageWidth
     this.columnLeft = layout.left.map((x) => x + COLUMN_PADDING)
     this.noteWidths = layout.width.map((w) => Math.max(1, w - COLUMN_PADDING * 2))
-    // Always the Argon per-layout table, regardless of options.skin — see that constants block's
-    // own doc for why mania column colour deliberately never routes through skin.getComboColour().
-    this.columnColours = Array.from({ length: this.columnCount }, (_, c) => argonColumnColour(c, this.columnCount, this.isSpecial[c]))
+    // Always this file's own duotone+accent palette, regardless of options.skin — see that constants
+    // block's own doc for the design argument, and for why mania column colour deliberately never
+    // routes through skin.getComboColour().
+    this.columnColours = Array.from({ length: this.columnCount }, (_, c) => maniaColumnColour(c, this.isSpecial[c]))
 
     // Key-press visual state — see the field block's doc comment. Rebuilt fresh per column count
     // (columnCount can change beatmap to beatmap); lastPressTime/lastReleaseTime start at -Infinity
@@ -733,20 +1025,26 @@ export class ManiaRuleset implements ModeRuleset {
         v.head.tint = 0xffffff
         v.body.tint = 0xffffff
         v.tail.tint = 0xffffff
-        v.tail.scale.y = Math.abs(v.tail.scale.y) // undo the down-scroll tail flip
+        v.bodyOverlay.visible = false
+        // Undo the up-scroll cap flips. The overlay Sprites are never tinted (see ManiaNoteVisual's
+        // own doc) so only their flip needs undoing here, same as their fill counterparts.
+        v.head.scale.y = Math.abs(v.head.scale.y)
+        v.tail.scale.y = Math.abs(v.tail.scale.y)
+        v.headOverlay.scale.y = Math.abs(v.headOverlay.scale.y)
+        v.tailOverlay.scale.y = Math.abs(v.tailOverlay.scale.y)
         v.container.parent?.removeChild(v.container)
       },
     )
 
     this.explosionPool = new ObjectPool<ManiaExplosionVisual>(
       () => new ManiaExplosionVisual(),
-      (v) => { v.container.alpha = 1 },
+      (v) => { v.container.alpha = 1; v.frame.scale.set(1); v.bar.scale.set(1); v.glow.alpha = 0; v.glow.visible = false },
     )
     this.activeExplosions = []
 
     this.judgementPool = new ObjectPool<ManiaJudgementVisual>(
       () => new ManiaJudgementVisual(),
-      (v) => { v.container.alpha = 1; v.container.scale.set(1) },
+      (v) => { v.container.alpha = 1; v.container.scale.set(1); v.container.rotation = 0 },
     )
     this.activeJudgements = []
 
@@ -768,6 +1066,8 @@ export class ManiaRuleset implements ModeRuleset {
           headJudged: false,
           tailJudged: false,
           holding: false,
+          headHit: false,
+          holdBroken: false,
           visual: null,
           hitSound: obj.hitSound,
           samples: obj.samples,
@@ -783,6 +1083,8 @@ export class ManiaRuleset implements ModeRuleset {
           headJudged: false,
           tailJudged: false,
           holding: false,
+          headHit: false,
+          holdBroken: false,
           visual: null,
           hitSound: obj.hitSound,
           samples: obj.samples,
@@ -794,148 +1096,240 @@ export class ManiaRuleset implements ModeRuleset {
     return notes
   }
 
-  /** Bottom-to-top: dark per-column-tinted base (subtle depth gradient), additive press-glow (real
-   *  gradient), stage left/right border Sprites, the judgement-key cluster (receptor-key sprite →
-   *  line halo → sharp judgement line, back-to-front), note layer, then the two event-driven overlay
-   *  layers (explosions above notes, judgement popups above everything — official Column.cs proxies
-   *  its hit explosions into TopLevelContainer for exactly this reason: a burst has to read as
-   *  sitting *on* the note it just consumed). Every element is built once here; the skin-texture
-   *  Sprites (keys, stage bars) are created EMPTY and filled asynchronously by loadStageTextures(),
-   *  while the column background / press-glow / hint halo stay procedural (few, static, alpha-only). */
+  /** Bottom-to-top: the solid stage panel, per-column hue wash, landing-zone band (resting + the
+   *  alpha-driven active copy), stage edge hairlines, the receptor sockets, the judgement-line datum
+   *  and its per-column thickening segments, the note layer, then the two event-driven overlay layers
+   *  (explosions above notes, judgement popups above everything — official Column.cs proxies its hit
+   *  explosions into TopLevelContainer for exactly this reason: a burst has to read as sitting *on*
+   *  the note it just consumed). Everything is built once here; the skin-texture Sprites (sockets,
+   *  stage bars) are created EMPTY and filled asynchronously by loadStageTextures().
+   *
+   *  Every fill in this method is NORMAL-blended (no additive layer anywhere in the stage's static
+   *  geometry) and every one of them but the stage panel itself is still a FLAT, single-value fill —
+   *  depth mostly comes from stacking discrete values of one hue (panel → landing zone → note) and
+   *  from hard gaps between them, not from ramps. The one exception is the panel's own edges (see
+   *  the "Stage surface" section's own doc): those went from a flat fill to a small set of
+   *  FillGradients specifically to remove the hard-cut "boxed-in iframe" look an independent review
+   *  called out, not as a reversal of the flat-fill philosophy generally. */
+  /** Top edge (px) of the stage panel and of every column band drawn on it. For down-scroll the panel
+   *  starts at the spawn edge (y=0) and ends STAGE_SKIRT px below the judgement line; for up-scroll it
+   *  is mirrored, starting STAGE_SKIRT px above the line. See STAGE_SKIRT's own doc. */
+  private stagePanelTop(): number {
+    return this.scrollDirection === 'up' ? Math.max(0, this.judgementLineY - STAGE_SKIRT) : 0
+  }
+
+  private stagePanelHeight(): number {
+    return this.scrollDirection === 'up'
+      ? PLAYFIELD_HEIGHT - this.stagePanelTop()
+      : Math.min(PLAYFIELD_HEIGHT, this.judgementLineY + STAGE_SKIRT)
+  }
+
   private buildStaticStage(): void {
     if (!this.playfield) return
     const up = this.scrollDirection === 'up'
 
-    // Column background — official formula (see COLUMN_BG_DARKEN's doc) as a subtle vertical
-    // gradient (COLUMN_BG_DARKEN_FAR/NEAR's own doc) rather than one flat fill: darker at the spawn
-    // edge, a little lighter at the judgement-line edge, for a faint sense of depth. One Graphics per
-    // column (not a single shared one) since each needs its own 'local' FillGradient bounds — same
-    // reason columnGlow below is per-column. Positions/widths come from columnEdgeLeft/
-    // columnVisualWidth (the narrow official-ratio layout, columns.ts's computeManiaColumnLayout) —
-    // NOT a uniform PLAYFIELD_WIDTH/columnCount split, which used to stretch every column to fill the
-    // whole 512-wide playfield.
+    // 1. The stage panel: a near-black slab behind every column. Notes are drawn at 100% of a
+    // saturated accent, and that only reads as bold over a surface we control — over a raw beatmap
+    // background it reads as whatever that photo happens to be.
+    // It spans from the spawn edge to STAGE_SKIRT px past the judgement line, not the whole playfield
+    // — see STAGE_SKIRT's own doc.
+    //
+    // Round 3: no longer a single flat-alpha rect. See this file's "Stage surface" section for the
+    // full argument — in short, a hard-edged opaque rectangle sitting on top of GameplayScreen's own
+    // shared `.backdrop` (every other ruleset's playfield floats directly over it, fully visible)
+    // read as a boxed-in widget rather than as this screen's own content. Three FillGradients replace
+    // the flat fill: a vertical one fades the panel in from its spawn-side edge instead of starting
+    // opaque at row 0, and two horizontal ones (`leftFeather`/`rightFeather`) bleed the same colour
+    // back out to fully transparent PANEL_FEATHER_PX past each side of the stage, so the backdrop's
+    // own gradient+bands show through smoothly right up to the columns instead of stopping at a
+    // ruled line. All three gradients are tracked in `stageGradients` for explicit disposal.
+    const panelTop = this.stagePanelTop()
+    const panelHeight = this.stagePanelHeight()
+    const opaque = hexToRgbaString(STAGE_PANEL_COLOUR, STAGE_PANEL_ALPHA)
+    const clear = hexToRgbaString(STAGE_PANEL_COLOUR, 0)
+
+    const panelGradient = new FillGradient({
+      type: 'linear',
+      start: { x: 0, y: 0 },
+      end: { x: 0, y: 1 },
+      // Local coordinates run top(0)->bottom(1) of the filled rect regardless of scroll direction, so
+      // which end is the "spawn" edge (the one that fades in) flips with `up` — see stagePanelTop()'s
+      // own doc for which physical edge that is in each direction.
+      colorStops: up
+        ? [
+            { offset: 0, color: opaque },
+            { offset: 1 - PANEL_FADE_IN_FRAC, color: opaque },
+            { offset: 1, color: clear },
+          ]
+        : [
+            { offset: 0, color: clear },
+            { offset: PANEL_FADE_IN_FRAC, color: opaque },
+            { offset: 1, color: opaque },
+          ],
+    })
+    const panel = new Graphics()
+    panel.rect(this.stageLeft, panelTop, this.stageWidth, panelHeight).fill(panelGradient)
+    this.playfield.addChild(panel)
+
+    const leftFeatherGradient = new FillGradient({
+      type: 'linear',
+      start: { x: 0, y: 0 },
+      end: { x: 1, y: 0 },
+      colorStops: [
+        { offset: 0, color: clear },
+        { offset: 1, color: opaque },
+      ],
+    })
+    const leftFeather = new Graphics()
+    leftFeather.rect(this.stageLeft - PANEL_FEATHER_PX, panelTop, PANEL_FEATHER_PX, panelHeight).fill(leftFeatherGradient)
+    this.playfield.addChild(leftFeather)
+
+    const rightFeatherGradient = new FillGradient({
+      type: 'linear',
+      start: { x: 0, y: 0 },
+      end: { x: 1, y: 0 },
+      colorStops: [
+        { offset: 0, color: opaque },
+        { offset: 1, color: clear },
+      ],
+    })
+    const rightFeather = new Graphics()
+    rightFeather.rect(this.stageLeft + this.stageWidth, panelTop, PANEL_FEATHER_PX, panelHeight).fill(rightFeatherGradient)
+    this.playfield.addChild(rightFeather)
+
+    this.stageGradients = [panelGradient, leftFeatherGradient, rightFeatherGradient]
+
+    // 2. Landing zone. Each column is inset by COLUMN_GAP so the panel shows through as a hairline
+    // between neighbours (negative-space separators — see COLUMN_GAP's doc). Positions/widths come
+    // from columnEdgeLeft/columnVisualWidth (the narrow official-ratio layout, columns.ts's
+    // computeManiaColumnLayout) — NOT a uniform PLAYFIELD_WIDTH/columnCount split. The landing zone is
+    // the flat band against the judgement line; its lighter "active" copy is stacked directly on top
+    // at alpha 0 and revealed by pressIntensity() in update().
+    //
+    // Round four also painted a per-column hue wash across the FULL panel height here (top of the
+    // stage to the judgement line) — a permanent, saturated colour stripe running the whole column,
+    // every frame, at rest. An independent design review flagged it as the single biggest thing
+    // fighting the app's own "near-black surfaces, colour only where it's meaningful" identity (no
+    // other screen in this app — main menu, song select, std/taiko's own playfield — paints a large
+    // static saturated colour field; even std's own combo colours only ever appear ON an object, glowing,
+    // never as a background fill) and, functionally, redundant: COLUMN_GAP's hairline already separates
+    // adjacent columns via negative space, so the wash bought no legibility a plain near-black panel
+    // didn't already have. Removed outright rather than merely dimmed — colour on this stage now lives
+    // exactly where the review's own suggestion #3 says it should: the notes themselves, the landing
+    // zone (LOCAL to the 48px against the line, not the whole column), the receptor tint and the
+    // press/hit feedback, every one of which is inherently transient or spatially small, never a
+    // permanent full-height field.
+    const zoneY = up ? this.judgementLineY : this.judgementLineY - LANDING_ZONE_HEIGHT
+    this.landingZoneActive = []
     for (let c = 0; c < this.columnCount; c++) {
-      const x = this.columnEdgeLeft[c]
-      const w = this.columnVisualWidth[c]
+      const x = this.columnEdgeLeft[c] + COLUMN_GAP
+      const w = Math.max(1, this.columnVisualWidth[c] - COLUMN_GAP * 2)
       const colour = this.columnColours[c]
-      const far = rgbaString(darkenColour(colour, COLUMN_BG_DARKEN + COLUMN_BG_DARKEN_SPREAD), COLUMN_BG_ALPHA)
-      const near = rgbaString(darkenColour(colour, COLUMN_BG_DARKEN - COLUMN_BG_DARKEN_SPREAD), COLUMN_BG_ALPHA)
-      const gradient = new FillGradient({
-        type: 'linear',
-        start: { x: 0, y: 0 },
-        end: { x: 0, y: 1 },
-        colorStops: up ? [{ offset: 0, color: near }, { offset: 1, color: far }] : [{ offset: 0, color: far }, { offset: 1, color: near }],
-      })
-      const bg = new Graphics()
-      bg.rect(x, 0, w, PLAYFIELD_HEIGHT).fill(gradient)
-      this.playfield.addChild(bg)
+
+      const zone = new Graphics()
+      zone.rect(x, zoneY, w, LANDING_ZONE_HEIGHT).fill({ color: darkenColour(colour, LANDING_ZONE_DARKEN), alpha: LANDING_ZONE_ALPHA })
+      this.playfield.addChild(zone)
+
+      const zoneActive = new Graphics()
+      zoneActive.rect(x, zoneY, w, LANDING_ZONE_HEIGHT).fill({ color: darkenColour(colour, LANDING_ZONE_ACTIVE_DARKEN), alpha: LANDING_ZONE_ACTIVE_ALPHA })
+      zoneActive.alpha = 0
+      this.playfield.addChild(zoneActive)
+      this.landingZoneActive.push(zoneActive)
     }
 
-    // Column press-glow overlay — official ArgonColumnBackground.backgroundOverlay: a real vertical
-    // gradient now (pixi.js v8 FillGradient, 'local' texture space so its 0..1 stops map exactly
-    // onto this rect's own bounds regardless of where it sits) — full alpha at the judgement-line
-    // edge, fading to zero at the far edge, one Graphics per column, built once here. The per-frame
-    // part is only ever the Graphics object's own .alpha (pressIntensity() in update()), same as
-    // before — the gradient texture itself is never rebuilt per frame.
-    const glowHeight = PLAYFIELD_HEIGHT / 2
-    const glowY = up ? 0 : PLAYFIELD_HEIGHT - glowHeight
-    this.columnGlow = []
-    for (let c = 0; c < this.columnCount; c++) {
-      const colour = this.columnColours[c]
-      const bright = rgbaString(colour, 1)
-      const dim = rgbaString(colour, 0)
-      const gradient = new FillGradient({
-        type: 'linear',
-        start: { x: 0, y: 0 },
-        end: { x: 0, y: 1 },
-        // 'down': judgement line is at the bottom of this rect (glowY..glowY+glowHeight sits in the
-        // playfield's bottom half) — bright stop at the local-space bottom (offset 1). 'up': line is
-        // at the top — bright stop at the local-space top (offset 0).
-        colorStops: up ? [{ offset: 0, color: bright }, { offset: 1, color: dim }] : [{ offset: 0, color: dim }, { offset: 1, color: bright }],
-      })
-      const g = new Graphics()
-      g.rect(this.columnEdgeLeft[c], glowY, this.columnVisualWidth[c], glowHeight).fill(gradient)
-      g.blendMode = 'add'
-      g.alpha = 0
-      this.playfield.addChild(g)
-      this.columnGlow.push(g)
-    }
-
-    // Stage borders — official Stage's left/right frame (`mania-stage-left`/`-right`), hugging the
-    // narrow centred stage (stageLeft/stageWidth) rather than the full 512-wide playfield edges, so
-    // they read as framing "this narrow strip is the mania stage". Each side requests its own element
-    // name (loadStageTextures) rather than sharing one lookup — the default skin happens to resolve
-    // both to the same bar image (so they still batch together there), but a real imported skin
-    // supplying genuinely distinct left/right art renders correctly too. Created EMPTY here,
-    // sized/assigned once Assets.load resolves.
-    // Additive blend so the (deliberately low-opacity, 12% white) bar texture reads as a subtle
-    // glowing frame edge against the dark stage rather than a near-invisible grey strip.
+    // 3. Stage edge hairlines — official Stage's left/right frame (`mania-stage-left`/`-right`),
+    // hugging the narrow centred stage (stageLeft/stageWidth) rather than the full 512-wide playfield
+    // edges. Each side requests its own element name (loadStageTextures) rather than sharing one
+    // lookup — the default skin resolves both to the same bar image (so they still batch together
+    // there), but an imported skin supplying genuinely distinct left/right art renders correctly too.
+    // NORMAL blend at a low alpha: these delineate the panel's edge, they are not a light source
+    // (they used to be additive, i.e. glow). Created EMPTY here, sized once Assets.load resolves.
     this.stageBarSprites = []
     const leftBar = new Sprite()
-    leftBar.position.set(this.stageLeft - STAGE_BAR_WIDTH, 0)
+    leftBar.position.set(this.stageLeft - STAGE_BAR_WIDTH, panelTop)
     leftBar.alpha = STAGE_BAR_ALPHA
-    leftBar.blendMode = 'add'
     this.playfield.addChild(leftBar)
     this.stageBarSprites.push(leftBar)
 
     const rightBar = new Sprite()
-    rightBar.position.set(this.stageLeft + this.stageWidth, 0)
+    rightBar.position.set(this.stageLeft + this.stageWidth, panelTop)
     rightBar.alpha = STAGE_BAR_ALPHA
-    rightBar.blendMode = 'add'
     this.playfield.addChild(rightBar)
     this.stageBarSprites.push(rightBar)
 
-    // Judgement-key cluster, one per column, back-to-front: the receptor KEY (skin texture), a soft
-    // halo, and a sharp judgement line. The key uses `mania-key{col}` (idle) / `mania-key{col}D`
-    // (pressed) — one shared base texture across every column, tinted per Argon column; update()'s
-    // key-press loop swaps its texture and lifts its alpha on press (official LegacyKeyArea/
-    // ArgonKeyArea swap the same KeyImage/KeyImageDown pair). The halo and line stay procedural (a
-    // handful of static per-column Graphics whose only per-frame change is `.alpha` — not a draw-call
-    // hotspot the way the scrolling notes were).
-    const receptorY = up ? this.judgementLineY : this.judgementLineY - RECEPTOR_HEIGHT
-    const hintY = up ? this.judgementLineY : this.judgementLineY - HINT_LINE_HEIGHT
-    const glowLineY = up ? this.judgementLineY : this.judgementLineY - HINT_GLOW_HEIGHT
-    this.keySprites = []
-    this.hintLineGlow = []
-    this.hintLine = []
-    for (let c = 0; c < this.columnCount; c++) {
-      const colour = this.columnColours[c]
+    // 3.5. Ambient judgement-line glow — see the LINE_GLOW_* constants' own doc. Drawn before (i.e.
+    // visually beneath) the receptors/datum/notes so their own crisp edges always read on top of it,
+    // the same "glow at the bottom of the stack" rule ManiaExplosionVisual's own doc already argues
+    // for. EMPTY texture until loadStageTextures()'s 'lighting' load resolves — invisible, not an
+    // error, until then (same pattern as the receptor/note textures beside it).
+    // Sized in loadStageTextures()'s 'lighting' callback, not here: Sprite width/height setters divide
+    // by the texture's own pixel size, and this Sprite starts on Texture.EMPTY (0×0) until that async
+    // load resolves — same reason the stage-bar Sprites just above defer their own width/height to
+    // their load callbacks instead of setting them at creation time.
+    const glowY = up ? this.judgementLineY : this.judgementLineY - JUDGEMENT_LINE_HEIGHT
+    const lineGlow = new Sprite()
+    lineGlow.anchor.set(0.5)
+    lineGlow.blendMode = 'add'
+    lineGlow.tint = LINE_GLOW_COLOUR
+    lineGlow.alpha = LINE_GLOW_BASE_ALPHA
+    lineGlow.position.set(this.stageLeft + this.stageWidth / 2, glowY)
+    this.playfield.addChild(lineGlow)
+    this.lineGlow = lineGlow
 
-      // 1. Receptor key — skin texture spanning the full column width at the judgement line, tinted
-      // this column's Argon colour. Texture (idle/pressed) is assigned + sized in update() once
-      // Assets.load resolves; here it's just positioned/tinted/parented.
+    // 4. Receptor sockets — `mania-key{col}` (hollow outline) / `mania-key{col}D` (solid), swapped on
+    // press, tinted this column's colour. Texture assignment/sizing happens in update() once Assets.load resolves (and
+    // every frame after, since the socket also travels); here it's just tinted and parented.
+    this.keySprites = []
+    for (let c = 0; c < this.columnCount; c++) {
       const key = new Sprite()
       key.anchor.set(0, 0)
-      // Same base-corrected tint as the notes (the key texture shares the notes' near-white base),
-      // so a column's key reads as the exact same Argon colour as the notes falling into it.
-      key.tint = noteTint(colour)
-      key.alpha = RECEPTOR_PAD_BASE_ALPHA
-      key.position.set(this.columnEdgeLeft[c], receptorY)
+      // Base textures are authored pure white now, so the tint IS the column colour, uncorrected.
+      key.tint = this.columnColours[c]
+      key.alpha = RECEPTOR_IDLE_ALPHA
       this.playfield.addChild(key)
       this.keySprites.push(key)
+    }
 
-      // 2. Line halo — a soft, wider, low-alpha backing centred on the judgement line, giving the
-      // sharp line below its own small bloom (official ArgonHitTarget renders as a blurred sprite;
-      // this file has no blur filter, so a second, softer-edged Graphics rect stands in for it).
-      const glow = new Graphics()
-      glow.roundRect(0, 0, this.columnVisualWidth[c], HINT_GLOW_HEIGHT, HINT_GLOW_HEIGHT / 2).fill(colour)
-      glow.position.set(this.columnEdgeLeft[c], glowLineY)
-      glow.blendMode = 'add'
-      glow.alpha = HINT_GLOW_BASE_ALPHA
-      this.playfield.addChild(glow)
-      this.hintLineGlow.push(glow)
+    // 5. The judgement-line datum — ONE continuous bar across the whole stage, not per column, so it
+    // reads as the single horizontal everything on the stage is measured against. Deliberately the
+    // same untinted near-white as the notes' leading rails: at the moment of a hit the two coincide
+    // and become one line. Drawn as a Graphics + horizontal FillGradient (not a flat Sprite fill any
+    // more) so its two ends taper to transparent over JUDGEMENT_LINE_TAPER_PX instead of terminating
+    // in a hard square corner flush with the stage panel's own edge — see that constant's own doc.
+    const hintY = up ? this.judgementLineY : this.judgementLineY - JUDGEMENT_LINE_HEIGHT
+    const lineColour = hexToRgbaString(JUDGEMENT_LINE_COLOUR, JUDGEMENT_LINE_ALPHA)
+    const lineClear = hexToRgbaString(JUDGEMENT_LINE_COLOUR, 0)
+    const taperFrac = Math.min(0.45, JUDGEMENT_LINE_TAPER_PX / this.stageWidth)
+    const datumGradient = new FillGradient({
+      type: 'linear',
+      start: { x: 0, y: 0 },
+      end: { x: 1, y: 0 },
+      colorStops: [
+        { offset: 0, color: lineClear },
+        { offset: taperFrac, color: lineColour },
+        { offset: 1 - taperFrac, color: lineColour },
+        { offset: 1, color: lineClear },
+      ],
+    })
+    const datum = new Graphics()
+    datum.rect(this.stageLeft, hintY, this.stageWidth, JUDGEMENT_LINE_HEIGHT).fill(datumGradient)
+    this.playfield.addChild(datum)
+    this.stageGradients.push(datumGradient)
 
-      // 3. The judgement line itself — sharp, thin, whitened per-column tint (HINT_LINE_LIGHTEN),
-      // sitting on top of both glows above so it always reads as the crisp foreground anchor.
-      const line = new Sprite(Texture.WHITE)
-      line.tint = lightenColour(colour, HINT_LINE_LIGHTEN)
-      line.blendMode = 'add'
-      line.alpha = HINT_LINE_BASE_ALPHA
-      line.position.set(this.columnEdgeLeft[c], hintY)
-      line.width = this.columnVisualWidth[c]
-      line.height = HINT_LINE_HEIGHT
-      this.playfield.addChild(line)
-      this.hintLine.push(line)
+    // 6. Per-column thickening segments stacked on the datum — alpha 0 at rest, revealed on press so
+    // the line grows locally from JUDGEMENT_LINE_HEIGHT to JUDGEMENT_LINE_ACTIVE_HEIGHT under the key
+    // being held. A geometry change, not a brightness change.
+    const activeY = up ? this.judgementLineY : this.judgementLineY - JUDGEMENT_LINE_ACTIVE_HEIGHT
+    this.hintLine = []
+    for (let c = 0; c < this.columnCount; c++) {
+      const seg = new Sprite(Texture.WHITE)
+      seg.tint = JUDGEMENT_LINE_COLOUR
+      seg.alpha = 0
+      seg.position.set(this.columnEdgeLeft[c] + COLUMN_GAP, activeY)
+      seg.width = Math.max(1, this.columnVisualWidth[c] - COLUMN_GAP * 2)
+      seg.height = JUDGEMENT_LINE_ACTIVE_HEIGHT
+      this.playfield.addChild(seg)
+      this.hintLine.push(seg)
     }
 
     this.notesLayer = new Container()
@@ -964,15 +1358,15 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   /** Kicks off the async `Assets.load()` for every gameplay-object base texture this stage needs —
-   *  ONE per note/key part (column "1" is requested as the neutral base; the per-column Argon colour
-   *  is applied as `.tint`, so all notes/keys share these base textures and batch). Results land into
+   *  ONE per note/key part (column "1" is requested as the neutral base; the per-column colour is
+   *  applied as `.tint`, so all notes/keys share these base textures and batch). Results land into
    *  the shared-texture fields (positionVisual()/update() re-read them every frame, so a note spawned
    *  before its texture arrived heals as soon as it does). `textureGen` (bumped by every dispose())
    *  discards a resolution that arrives after this stage was torn down or reloaded. All names go
    *  through the skin's own forgiving matcher (resolveTexture.ts); a null URL (skin absent / element
    *  unmatched) simply leaves that field EMPTY — the corresponding Sprites render nothing rather than
    *  crashing. Tap notes and a hold's head cap, and the left/right stage bars, each request their own
-   *  official element name (NoteImage vs HoldNoteHeadImage; 'mania-stage-left' vs '-right') rather
+   *  element name ('mania-note{col}' vs '-{col}H'; 'mania-stage-left' vs '-right') rather
    *  than sharing one lookup — the *default* skin happens to resolve every one of those pairs to
    *  identical bytes (resolveTexture.ts's matchMania/matchStage), so this costs nothing extra here,
    *  but a real imported skin (LoadedSkin.ts) can supply genuinely distinct art per name and this
@@ -991,21 +1385,32 @@ export class ManiaRuleset implements ModeRuleset {
     load('mania-note1H', (t) => { this.noteHoldHeadTex = t })
     load('mania-note1L', (t) => { this.noteBodyTex = t })
     load('mania-note1T', (t) => { this.noteTailTex = t })
+    load('mania-note1-overlay', (t) => { this.noteHeadOverlayTex = t })
+    load('mania-note1L-overlay', (t) => { this.noteBodyOverlayTex = t })
+    load('mania-note1T-overlay', (t) => { this.noteTailOverlayTex = t })
     load('mania-key1', (t) => { this.keyUpTex = t })
     load('mania-key1D', (t) => { this.keyDownTex = t })
+    load('lighting', (t) => {
+      this.lightingTex = t
+      if (this.lineGlow) {
+        this.lineGlow.texture = t
+        this.lineGlow.width = this.stageWidth * LINE_GLOW_WIDTH_SCALE
+        this.lineGlow.height = NOTE_HEIGHT * LINE_GLOW_HEIGHT_SCALE
+      }
+    })
     load('mania-stage-left', (t) => {
       const left = this.stageBarSprites[0]
-      if (left) { left.texture = t; left.width = STAGE_BAR_WIDTH; left.height = PLAYFIELD_HEIGHT }
+      if (left) { left.texture = t; left.width = STAGE_BAR_WIDTH; left.height = this.stagePanelHeight() }
     })
     load('mania-stage-right', (t) => {
       const right = this.stageBarSprites[1]
-      if (right) { right.texture = t; right.width = STAGE_BAR_WIDTH; right.height = PLAYFIELD_HEIGHT }
+      if (right) { right.texture = t; right.width = STAGE_BAR_WIDTH; right.height = this.stagePanelHeight() }
     })
   }
 
   /** 0..1 "how lit up is this column right now" — drives the column glow's alpha and the hint
-   *  line's brightening. Ported timings: PRESS_FLASH_MS/PRESS_SETTLE_MS/RELEASE_FADE_MS (see the
-   *  constants block's ArgonColumnBackground citation). Runs on the same real-timeMs domain
+   *  line's brightening (PRESS_FLASH_MS/PRESS_SETTLE_MS/RELEASE_FADE_MS — see the constants block's
+   *  own doc). Runs on the same real-timeMs domain
    *  lastPressTime/lastReleaseTime are recorded in (applyInput's event.timeMs) — this is pure
    *  cosmetics, not judgement, so which time axis it uses doesn't matter, but reusing the domain
    *  it's already recorded in avoids introducing a third clock for no reason. */
@@ -1027,41 +1432,55 @@ export class ManiaRuleset implements ModeRuleset {
    *  which already guard on `result !== 'miss'`. */
   private spawnExplosion(column: number, timeMs: number): void {
     if (!this.explosionLayer || !this.explosionPool) return
-    const colW = this.columnVisualWidth[column]
+    const colW = Math.max(1, this.columnVisualWidth[column] - COLUMN_GAP * 2)
     const accent = this.columnColours[column]
-    const coreColour = mixColour(accent, 0xffffff, EXPLOSION_CORE_TO_WHITE)
-    // Directional burst: the light shoots AWAY from the judgement line — up the column for down-scroll
-    // (line at the bottom → negative y), down for up-scroll (line at the top → positive y). `dir` is
-    // the sign of that away-axis in screen space; the container origin sits on the line, so every piece
-    // is drawn from y=0 out to `dir * len`. All geometry is baked here at acquire — the steady-state
-    // tick only fades/expands the container transform (no per-frame Graphics rebuild).
+    const frameColour = mixColour(accent, 0xffffff, EXPLOSION_FRAME_TO_WHITE)
+    // `dir` is the sign of the "away from the judgement line" axis in screen space (up the column for
+    // down-scroll, down for up-scroll). The container's origin sits on the line at the column's
+    // CENTRE — not its left edge — so scaling a child expands it symmetrically outward from the exact
+    // point of impact, which is what makes the shockwave read as radiating rather than sliding. All
+    // geometry is baked here at acquire; the steady-state tick only moves scale/alpha.
     const dir = this.scrollDirection === 'up' ? 1 : -1
-    const len = NOTE_HEIGHT + EXPLOSION_REACH
     const v = this.explosionPool.acquire()
 
-    // Bright near-white core: a slim column reaching `len` px away from the line.
-    const coreW = colW * 0.5
-    const coreX = (colW - coreW) / 2
-    v.core.clear()
-      .roundRect(coreX, dir < 0 ? -len : 0, coreW, len, coreW * 0.5)
-      .fill({ color: coreColour, alpha: 0.95 })
-    // A few short particle streaks scattered across the column, each shooting away from the line by a
-    // random fraction of the core length (baked once here, so the scatter is fixed for this burst).
-    for (let p = 0; p < 3; p++) {
-      const pw = colW * (0.05 + Math.random() * 0.05)
-      const px = colW * (0.12 + Math.random() * 0.76) - pw / 2
-      const plen = len * (0.45 + Math.random() * 0.55)
-      v.core.roundRect(px, dir < 0 ? -plen : 0, pw, plen, pw * 0.5).fill({ color: coreColour, alpha: 0.7 })
-    }
-    // Soft accent glow: wider, dimmer, reaching a touch past the column edges and slightly further out.
-    const glowLen = len + EXPLOSION_GLOW_PAD * 2
-    v.glow.clear()
-      .roundRect(-EXPLOSION_GLOW_PAD, dir < 0 ? -glowLen : 0, colW + EXPLOSION_GLOW_PAD * 2, glowLen, colW * 0.3)
-      .fill({ color: accent, alpha: EXPLOSION_GLOW_ALPHA })
+    // Outline of the receptor's own small-radius silhouette, stroke only, rescaled to this column's
+    // actual receptor rect so the shockwave leaves the socket's exact outline behind (a rounded rect
+    // at EXPLOSION_FRAME_RADIUS, same corner language as the receptor/note fills — not a stadium: see
+    // that constant's own doc).
+    const h = RECEPTOR_HEIGHT
+    const halfW = colW / 2
+    const r = Math.min(EXPLOSION_FRAME_RADIUS, halfW, h / 2)
+    v.frame.clear()
+      .roundRect(-halfW, Math.min(0, dir * h), colW, h, r)
+      .stroke({ width: EXPLOSION_FRAME_STROKE, color: frameColour, alpha: 0.95 })
 
-    v.container.position.set(this.columnEdgeLeft[column], this.judgementLineY)
+    // Hard white slab on the line itself — the "contact" mark. Stretches sideways past the column as
+    // it snaps out, so a hit briefly punches through the column grid.
+    v.bar.clear()
+      .rect(-halfW, dir < 0 ? -EXPLOSION_BAR_HEIGHT : 0, colW, EXPLOSION_BAR_HEIGHT)
+      .fill({ color: 0xffffff, alpha: 0.95 })
+
+    // Additive glow — std's own `lighting` texture, column-tinted, sized off this column's own width
+    // rather than the receptor height (see GLOW_SCALE's own doc). Skipped harmlessly if the texture
+    // hasn't resolved yet (loadStageTextures is async).
+    if (this.lightingTex !== Texture.EMPTY) {
+      v.glow.texture = this.lightingTex
+      v.glow.tint = accent
+      const size = colW * GLOW_SCALE
+      v.glow.width = size
+      v.glow.height = size
+      v.glow.visible = true
+    } else {
+      v.glow.visible = false
+    }
+
+    v.container.position.set(this.columnEdgeLeft[column] + this.columnVisualWidth[column] / 2, this.judgementLineY)
     v.container.alpha = 1
-    v.container.scale.set(1, EXPLOSION_EXPAND_FROM)
+    v.frame.scale.set(1)
+    v.frame.alpha = 1
+    v.bar.scale.set(1)
+    v.bar.alpha = 1
+    v.glow.alpha = GLOW_PEAK_ALPHA
     v.bornAt = timeMs
     this.explosionLayer.addChild(v.container)
     this.activeExplosions.push(v)
@@ -1073,14 +1492,29 @@ export class ManiaRuleset implements ModeRuleset {
     const v = this.judgementPool.acquire()
     v.label.text = style.text
     v.label.style.fill = style.colour
-    v.baseY = this.judgementLineY
+    v.label.style.fontSize = style.size
+    v.peakAlpha = style.peakAlpha
+    // Miss drifts further and spins — std's own "miss is the one judgement that visibly displaces and
+    // rotates, every other tier only scales" rule (docs section 4.3). Sign randomised so a run of
+    // consecutive misses doesn't all kick the same way.
+    const isMiss = result === 'miss'
+    v.driftPx = isMiss ? JUDGEMENT_POPUP_DRIFT_PX * 1.6 : JUDGEMENT_POPUP_DRIFT_PX
+    v.spin = isMiss ? (Math.random() < 0.5 ? -1 : 1) * 0.35 : 0
+    // Clear of the whole judgement cluster, not sitting on it. Popping the number up right where the
+    // receptor and the landing zone meet buries both cues the player is actually reading; parking it
+    // just beyond the landing zone keeps that strip clean and still puts the number in the same glance.
+    v.baseY = this.scrollDirection === 'up'
+      ? this.judgementLineY + JUDGEMENT_POPUP_CLEARANCE
+      : this.judgementLineY - JUDGEMENT_POPUP_CLEARANCE
     // Visual column centre (columnEdgeLeft/columnVisualWidth), not columns.ts's columnCenterX() —
     // that's the FORMAT x-encoding's centre, valid in the old uniform-width space, not the narrow
     // centred on-screen layout this popup actually renders in.
     const centreX = this.columnEdgeLeft[column] + this.columnVisualWidth[column] / 2
     v.container.position.set(centreX, v.baseY)
-    v.container.alpha = 1
-    v.container.scale.set(1.2)
+    v.popFrom = isMiss ? 1.6 : 1.2
+    v.container.rotation = 0
+    v.container.alpha = v.peakAlpha
+    v.container.scale.set(v.popFrom)
     v.bornAt = timeMs
     this.judgementLayer.addChild(v.container)
     this.activeJudgements.push(v)
@@ -1090,22 +1524,48 @@ export class ManiaRuleset implements ModeRuleset {
     if (!this.explosionLayer || !this.explosionPool) return
     for (let i = this.activeExplosions.length - 1; i >= 0; i--) {
       const v = this.activeExplosions[i]
-      const t = (timeMs - v.bornAt) / EXPLOSION_MS
-      if (!(t < 1) || t < 0) {
+      const elapsed = timeMs - v.bornAt
+      const lifespan = Math.max(EXPLOSION_MS, GLOW_FADE_MS)
+      if (!(elapsed < lifespan) || elapsed < 0) {
         this.explosionLayer.removeChild(v.container)
         this.explosionPool.release(v)
         this.activeExplosions[i] = this.activeExplosions[this.activeExplosions.length - 1]
         this.activeExplosions.pop()
         continue
       }
-      // FadeOutFromOne(DURATION, Easing.Out), approximated as a quadratic ease-out fade (fast at
-      // first, tapering — the same shape OutQuad gives a fade, without pulling in the full easing
-      // helper set modes/osu/renderer.ts defines for its own, much larger, animation surface).
-      const eased = 1 - t
-      v.container.alpha = eased * eased
-      // Expand the directional light column away from the line as it fades (transform-only, geometry
-      // stays baked). Origin is on the judgement line, so growing y-scale pushes the far end outward.
-      v.container.scale.y = EXPLOSION_EXPAND_FROM + (1 - EXPLOSION_EXPAND_FROM) * t
+      const t = clamp(elapsed / EXPLOSION_MS, 0, 1)
+      // The frame expands outward from the impact point over the full 200ms while fading on a
+      // quadratic ease-out (fast at first, tapering — the shape FadeOutFromOne(DURATION, Easing.Out)
+      // gives). A crisp edge travelling through empty space IS the whole effect, so it has to stay
+      // legible for most of its life rather than vanishing instantly.
+      //
+      // Round-3 fix: this used to be `v.frame.scale.set(...)`, a UNIFORM scale — but the frame's
+      // resting width already equals the column's own rendering width (spawnExplosion's `colW`), so
+      // any uniform growth necessarily pushes the frame's left/right edges past the column gap into
+      // both neighbours (confirmed visually: a real screenshot at PRESS_FLASH-era timing showed the
+      // "shockwave" reading as a soft grey ellipse straddling two columns, not a receptor-shaped
+      // outline — exactly the "overruns into neighbouring columns reads as an error" failure
+      // EXPLOSION_FRAME_GROWTH's own doc already says was rejected once on the pre-this-file additive
+      // version, just reintroduced here by an isotropic scale instead of an oversized glow). X stays
+      // pinned at 1 (the frame's outline never leaves its own column); only Y grows, reading as the
+      // rounded-rect outline stretching away from the point of impact along the note's own direction of travel —
+      // still "an edge expanding into empty space", just anisotropic to respect the column's hard
+      // width budget the way std's own hit circle (which has empty playfield on every side) never had
+      // to.
+      const remaining = 1 - t
+      v.frame.scale.x = 1
+      v.frame.scale.y = 1 + EXPLOSION_FRAME_GROWTH * outQuint(t)
+      v.frame.alpha = remaining * remaining
+      // The contact slab is the opposite: a hard snap. It stretches only sideways (the line it sits on
+      // must not thicken) and is gone in the first third, so it reads as an instantaneous strike.
+      v.bar.scale.x = 1 + EXPLOSION_BAR_GROWTH * outQuint(t)
+      v.bar.alpha = Math.max(0, 1 - t * 3)
+
+      // Additive glow fades on its own, longer-than-frame/bar timer (GLOW_FADE_MS) with a plain
+      // linear ramp — the same shape std's own hit-lighting burst fades on (renderer.ts's
+      // `BURST_PEAK_ALPHA * (1 - t)`), just over a shorter window (see GLOW_FADE_MS's own doc).
+      const gt = clamp(elapsed / GLOW_FADE_MS, 0, 1)
+      v.glow.alpha = GLOW_PEAK_ALPHA * (1 - gt)
     }
   }
 
@@ -1122,11 +1582,33 @@ export class ManiaRuleset implements ModeRuleset {
         this.activeJudgements.pop()
         continue
       }
-      v.container.alpha = 1 - t
-      v.container.position.y = v.baseY - JUDGEMENT_POPUP_DRIFT_PX * t
+      v.container.alpha = v.peakAlpha * (1 - t)
+      // Drift away from the judgement line, whichever side of the stage it is on; miss additionally
+      // rotates toward its spawn-time spin target (see spawnJudgementPopup's own doc).
+      v.container.position.y = v.baseY + (this.scrollDirection === 'up' ? 1 : -1) * v.driftPx * t
+      if (v.spin !== 0) v.container.rotation = v.spin * t
       const pop = clamp(elapsed / JUDGEMENT_POPUP_POP_MS, 0, 1)
-      v.container.scale.set(1.2 - 0.2 * pop)
+      v.container.scale.set(v.popFrom - (v.popFrom - 1) * pop)
     }
+  }
+
+  /** Current kiai flag and beat pulse for the judgement-line ambient glow — see the LINE_GLOW_*
+   *  constants' own doc for why this exists as a third independent local copy of the same formula
+   *  ui/beatSync.svelte.ts / GameplayScreen.svelte / osu/gameplayObjects.ts's beatStateAt() each carry
+   *  their own copy of, rather than a shared import. Binary search (this.timingPoints/
+   *  this.uninheritedPoints are both ascending by construction — the beatmap parser's own guarantee)
+   *  so a map with hundreds of green lines doesn't cost this a linear scan every frame, same fix
+   *  taiko's own isKiaiActive()/osu's own beatStateAt() already apply to this identical lookup. */
+  private maniaBeatStateAt(timeMs: number): { kiai: boolean; pulse: number } {
+    const kiaiIdx = lastTimingPointAtOrBefore(this.timingPoints, timeMs)
+    const kiai = kiaiIdx >= 0 ? this.timingPoints[kiaiIdx].kiai : false
+
+    const redIdx = lastTimingPointAtOrBefore(this.uninheritedPoints, timeMs)
+    const redLine = redIdx >= 0 ? this.uninheritedPoints[redIdx] : (this.uninheritedPoints[0] ?? null)
+    if (!redLine || redLine.beatLength <= 0) return { kiai: false, pulse: 0 }
+    const beatMs = redLine.beatLength
+    const phase = (((timeMs - redLine.time) % beatMs) + beatMs) % beatMs / beatMs
+    return { kiai, pulse: maniaBeatPulse(phase) }
   }
 
   update(timeMs: number): void {
@@ -1145,10 +1627,12 @@ export class ManiaRuleset implements ModeRuleset {
       const note = this.notes[this.spawnIndex]
       const v = this.visualPool.acquire()
       v.container.visible = true
-      // Per-column Argon colour as a shared-base-texture tint (noteTint's own doc) — set once at
-      // spawn, not per frame; positionVisual() assigns the shared textures + geometry below in this
-      // same update() call. All three pieces carry the same tint so head/body/tail read as one note.
-      const tint = noteTint(this.columnColours[note.column])
+      // Per-column colour as a shared-base-texture tint — set once at spawn, not per frame;
+      // positionVisual() assigns the shared textures + geometry below in this same update() call. The
+      // three FILL pieces all carry the same tint so head/body/tail read as one note; the two OVERLAY
+      // pieces are pointedly left untinted (Pixi's default 0xffffff tint) — see ManiaNoteVisual's own
+      // doc for why that's the std-aligned "coloured fill + untinted white structural ring" split.
+      const tint = this.columnColours[note.column]
       v.head.tint = tint
       v.body.tint = tint
       v.tail.tint = tint
@@ -1190,27 +1674,45 @@ export class ManiaRuleset implements ModeRuleset {
       }
     }
 
-    // Key-press visual feedback — the receptor key swaps its idle/pressed skin texture (like official
-    // LegacyKeyArea/ArgonKeyArea) and lifts alpha on press; the column glow, line halo and judgement
-    // line ride the same continuous pressIntensity() decay curve, ticked per frame.
+    // Key-press visual feedback — three simultaneous non-luminous cues per column, all riding the
+    // same continuous pressIntensity() curve (see that constants block for the design argument): the
+    // socket switches hollow→solid and compresses into the line, the landing-zone band steps up to its
+    // lighter value, and the judgement line thickens locally.
+    const upScroll = this.scrollDirection === 'up'
     for (let c = 0; c < this.columnCount; c++) {
       const intensity = this.pressIntensity(c, timeMs)
-      if (this.columnGlow[c]) this.columnGlow[c].alpha = intensity * COLUMN_GLOW_PEAK_ALPHA
+
       const key = this.keySprites[c]
       if (key) {
-        // Swap idle↔pressed skin texture (same base dims, so scale stays valid across the swap) and
-        // size to the column the first frame a non-EMPTY texture is available. EMPTY (pre-load) is
-        // skipped so the key simply isn't drawn until its texture arrives.
+        // Idle↔pressed texture swap (hollow-outline vs solid-fill receptor, see maniaKeyTexture's own
+        // doc). Both are authored on the same viewBox, so the placement below is valid across the
+        // swap. EMPTY (pre-load) is skipped, so the socket simply isn't drawn until its texture
+        // arrives rather than rendering at a bogus size.
         const tex = this.pressed[c] ? this.keyDownTex : this.keyUpTex
         if (tex !== Texture.EMPTY) {
           key.texture = tex
-          key.width = this.columnVisualWidth[c]
-          key.height = RECEPTOR_HEIGHT
+          // Travel: the socket's line-facing edge stays pinned to the judgement line while its outer
+          // edge is pulled in by up to RECEPTOR_TRAVEL px, i.e. the key visibly depresses. Flipped for
+          // up-scroll for the same reason a note cap flips (placePiece's own doc).
+          const h = RECEPTOR_HEIGHT - RECEPTOR_TRAVEL * intensity
+          const x = this.columnEdgeLeft[c] + COLUMN_GAP
+          const w = Math.max(1, this.columnVisualWidth[c] - COLUMN_GAP * 2)
+          placePiece(key, x, upScroll ? this.judgementLineY : this.judgementLineY - h, w, h, upScroll)
         }
-        key.alpha = RECEPTOR_PAD_BASE_ALPHA + intensity * (RECEPTOR_PAD_PEAK_ALPHA - RECEPTOR_PAD_BASE_ALPHA)
+        key.alpha = RECEPTOR_IDLE_ALPHA + intensity * (RECEPTOR_PRESSED_ALPHA - RECEPTOR_IDLE_ALPHA)
       }
-      if (this.hintLineGlow[c]) this.hintLineGlow[c].alpha = HINT_GLOW_BASE_ALPHA + intensity * (HINT_GLOW_PEAK_ALPHA - HINT_GLOW_BASE_ALPHA)
-      if (this.hintLine[c]) this.hintLine[c].alpha = HINT_LINE_BASE_ALPHA + intensity * (HINT_LINE_PEAK_ALPHA - HINT_LINE_BASE_ALPHA)
+
+      if (this.landingZoneActive[c]) this.landingZoneActive[c].alpha = intensity
+      if (this.hintLine[c]) this.hintLine[c].alpha = intensity
+    }
+
+    // Ambient judgement-line glow — real beat pulse against the beatmap's own timing points (see
+    // maniaBeatStateAt()'s own doc), amplified during kiai the same way beatSync.svelte.ts's own
+    // scale() helper and std/taiko's own kiai washes react to it.
+    if (this.lineGlow) {
+      const beat = this.maniaBeatStateAt(timeMs)
+      const mult = beat.kiai ? LINE_GLOW_KIAI_MULT : 1
+      this.lineGlow.alpha = LINE_GLOW_BASE_ALPHA + LINE_GLOW_PULSE_ALPHA * beat.pulse * mult
     }
 
     this.tickExplosions(timeMs)
@@ -1223,9 +1725,9 @@ export class ManiaRuleset implements ModeRuleset {
    *  `this.pixelsPerMs` scalar and the up/down sign flip below are both untouched — the y/height
    *  algebra that decides a note's leading/trailing edge is byte-for-byte the same as before the
    *  texture pass; only *what it positions* changed (three shared-texture Sprites instead of a
-   *  Graphics bar). Taps show only the `head` cap; holds show `head` (near-line cap) + `body`
-   *  (stretched middle) + `tail` (far cap, vertically flipped for 'down' so its rounded end faces
-   *  outward), following official legacy mania's three-piece layout. Also owns the visual's alpha
+   *  Graphics bar). Taps show only the `head` cap + its `rail`; holds show `head` (near-line cap) +
+   *  `body` (the stretched narrower ribbon) + `tail` (far wedge) + `rail`, following official legacy
+   *  mania's three-piece layout. Also owns the visual's alpha
    *  (hold-pulse × Hidden-fade, see the method's tail); `timeMs` (real, not `virtualNow`) is only
    *  ever used for the pulse's sine. */
   private positionVisual(note: ManiaNoteState, virtualNow: number, timeMs: number): void {
@@ -1247,52 +1749,86 @@ export class ManiaRuleset implements ModeRuleset {
     // it does — no per-note load token needed. A hold's head cap prefers its own HoldNoteHeadImage
     // texture (noteHoldHeadTex) but falls back to the tap NoteImage one (noteHeadTex) until/unless
     // the skin actually supplies a distinct 'mania-note{col}H' (see noteHoldHeadTex's own doc) —
-    // never shows nothing just because the more specific request hasn't resolved yet.
+    // never shows nothing just because the more specific request hasn't resolved yet. The overlay
+    // has no such per-role variant to prefer (see noteHeadOverlayTex's own doc) — one texture for
+    // both tap and hold heads.
     v.head.visible = true
     v.head.texture = note.kind === 'tap' ? this.noteHeadTex : (this.noteHoldHeadTex !== Texture.EMPTY ? this.noteHoldHeadTex : this.noteHeadTex)
+    v.headOverlay.visible = this.noteHeadOverlayTex !== Texture.EMPTY
+    v.headOverlay.texture = this.noteHeadOverlayTex
+
+    // Head/tail fills are each rounded on only their own true outer end (asymmetric — see
+    // maniaNoteTexture's own doc) and their overlay traces that same single end (capsuleEndOutline);
+    // both are still symmetric LEFT-RIGHT, so this default skin's own art has no "this side is the
+    // front" cue left to flip at all on that axis, and `capFlip` stays a no-op for it exactly like
+    // before. Kept (rather than deleted) purely so a real imported skin supplying genuinely
+    // directional head/tail art via the same element names still orients correctly for both scroll
+    // directions.
+    const capFlip = up
+    // A hold's body/tail render at the SAME width as its head (round seven — see this file's own
+    // header comment above NOTE_HEIGHT and textureLibrary.ts's osu!mania section for the full
+    // writeup), so there is no ribbon/spine to size separately any more; `spineW`/`spineX` are kept as
+    // named locals only because every placePiece() call below already expects an (x, w) pair, not
+    // because they still differ from the note's own (x, w).
+    const spineW = w
+    const spineX = x
 
     let headEdge: number
     if (note.kind === 'tap') {
       v.body.visible = false
+      v.bodyOverlay.visible = false
       v.tail.visible = false
+      v.tailOverlay.visible = false
       headEdge = leadingEdge(note.virtualStartMs)
       // 'down': headEdge is the bottom (leading) edge, cap occupies [headEdge-NOTE_HEIGHT, headEdge].
       // 'up': headEdge is the top edge, cap occupies [headEdge, headEdge+NOTE_HEIGHT].
-      placePiece(v.head, x, up ? headEdge : headEdge - NOTE_HEIGHT, w, NOTE_HEIGHT, false)
+      placePiece(v.head, x, up ? headEdge : headEdge - NOTE_HEIGHT, w, NOTE_HEIGHT, capFlip)
+      placePiece(v.headOverlay, x, up ? headEdge : headEdge - NOTE_HEIGHT, w, NOTE_HEIGHT, capFlip)
     } else {
       v.body.visible = true
+      v.bodyOverlay.visible = this.noteBodyOverlayTex !== Texture.EMPTY
       v.tail.visible = true
+      v.tailOverlay.visible = this.noteTailOverlayTex !== Texture.EMPTY
       v.body.texture = this.noteBodyTex
+      v.bodyOverlay.texture = this.noteBodyOverlayTex
       v.tail.texture = this.noteTailTex
+      v.tailOverlay.texture = this.noteTailOverlayTex
       headEdge = note.holding ? this.judgementLineY : leadingEdge(note.virtualStartMs)
       const tailEdge = leadingEdge(note.virtualEndMs)
       // Minimum-length clamp so a zero/near-zero hold still reads as a bar rather than collapsing.
       const spanLen = Math.max(NOTE_HEIGHT, Math.abs(headEdge - tailEdge))
+      // The body spans the hold end to end at the note's own full width and the caps are simply drawn
+      // over it, flush at the same width/X (round seven — see this file's own header above
+      // NOTE_HEIGHT): the body's fill is the same flat colour as the caps and its own left/right edge
+      // lines share their exact on-screen X and thickness with the caps' (textureLibrary.ts's own
+      // MANIA_NOTE_VIEW_W doc), so wherever a cap covers it there is nothing visually different
+      // underneath, and where it doesn't (the true body-only stretch) the note simply continues as the
+      // same rod. `bodyOverlay` (its own untinted white rim, see ManiaNoteVisual's own doc) always
+      // tracks `body`'s exact rect one-for-one.
+      const top = up ? headEdge : headEdge - spanLen
+      placePiece(v.body, spineX, top, spineW, spanLen, false)
+      placePiece(v.bodyOverlay, spineX, top, spineW, spanLen, false)
       if (up) {
-        // Near end = top (headEdge), far end = bottom (headEdge + spanLen). Body is inset by the cap
-        // corner radius at both ends so the caps' rounded ends — not the body's square corners —
-        // form the hold's outline (see CAP_CORNER_PX).
-        placePiece(v.body, x, headEdge + CAP_CORNER_PX, w, spanLen - 2 * CAP_CORNER_PX, false)
-        placePiece(v.head, x, headEdge, w, NOTE_HEIGHT, false)
-        placePiece(v.tail, x, headEdge + spanLen - NOTE_HEIGHT, w, NOTE_HEIGHT, false)
+        // Near end = top (headEdge), far end = bottom (headEdge + spanLen).
+        placePiece(v.head, x, headEdge, w, NOTE_HEIGHT, capFlip)
+        placePiece(v.headOverlay, x, headEdge, w, NOTE_HEIGHT, capFlip)
+        placePiece(v.tail, spineX, headEdge + spanLen - NOTE_HEIGHT, spineW, NOTE_HEIGHT, capFlip)
+        placePiece(v.tailOverlay, spineX, headEdge + spanLen - NOTE_HEIGHT, spineW, NOTE_HEIGHT, capFlip)
       } else {
-        // Near end = bottom (headEdge), far end = top (headEdge - spanLen). Tail flipped so its
-        // rounded cap points up, away from the judgement line below.
-        const top = headEdge - spanLen
-        // Body inset by the cap corner radius at both ends so the caps' rounded ends form the
-        // outline (see CAP_CORNER_PX).
-        placePiece(v.body, x, top + CAP_CORNER_PX, w, spanLen - 2 * CAP_CORNER_PX, false)
-        placePiece(v.head, x, headEdge - NOTE_HEIGHT, w, NOTE_HEIGHT, false)
-        placePiece(v.tail, x, top, w, NOTE_HEIGHT, true)
+        // Near end = bottom (headEdge), far end = top (headEdge - spanLen).
+        placePiece(v.head, x, headEdge - NOTE_HEIGHT, w, NOTE_HEIGHT, capFlip)
+        placePiece(v.headOverlay, x, headEdge - NOTE_HEIGHT, w, NOTE_HEIGHT, capFlip)
+        placePiece(v.tail, spineX, top, spineW, NOTE_HEIGHT, capFlip)
+        placePiece(v.tailOverlay, spineX, top, spineW, NOTE_HEIGHT, capFlip)
       }
     }
 
-    // Hold-note "being held" pulse — official DefaultBodyPiece/ArgonHoldNoteHittingLayer loop a
-    // brightness pulse for as long as IsHitting stays bound true; this file has no tween loop, so
-    // it's sampled directly off timeMs with a sine (see HOLD_PULSE_PERIOD_MS's doc comment). Reset
-    // to full alpha as soon as the note stops being an actively-held hold (covers both "never was a
-    // hold" and "was released/judged") rather than only touching it conditionally, so a note can
-    // never get stuck at a mid-pulse alpha.
+    // Hold-note "being held" pulse — a brightness pulse for as long as the note is actively held;
+    // this file has no tween loop, so it's sampled directly off timeMs with a sine (see
+    // HOLD_PULSE_PERIOD_MS's doc comment — it's the note's ONLY "you're holding this" cue now, hence
+    // HOLD_PULSE_MIN_ALPHA's deeper range). Reset to full alpha as soon as the note stops being an
+    // actively-held hold (covers both "never was a hold" and "was released/judged") rather than only
+    // touching it conditionally, so a note can never get stuck at a mid-pulse alpha.
     const pulse = note.holding
       ? HOLD_PULSE_MIN_ALPHA + (1 - HOLD_PULSE_MIN_ALPHA) * (0.5 + 0.5 * Math.sin((timeMs / HOLD_PULSE_PERIOD_MS) * Math.PI * 2))
       : 1
@@ -1352,7 +1888,12 @@ export class ManiaRuleset implements ModeRuleset {
       return
     }
 
-    if (note.kind === 'hold' && note.holding && !note.tailJudged && timeMs > note.endTime + windows.miss) {
+    // Note: deliberately keyed on `note.headJudged`, NOT `note.holding` — a dropped-then-not-yet-
+    // resumed hold (handleKeyUp's null branch below) still needs to auto-miss once the (lenience-
+    // widened) deadline passes, exactly like a hold the player never released at all. Deadline is
+    // `endTime + windows.miss * TAIL_RELEASE_LENIENCE` — TailNote.MaximumJudgementOffset, see that
+    // constant's own doc.
+    if (note.kind === 'hold' && note.headJudged && !note.tailJudged && timeMs > note.endTime + windows.miss * TAIL_RELEASE_LENIENCE) {
       this.resolveHoldTail(note, 'miss', timeMs)
     }
   }
@@ -1388,7 +1929,16 @@ export class ManiaRuleset implements ModeRuleset {
     const windows = this.windows
     if (!windows) return
     const note = this.columnNotes[column][this.columnCursor[column]]
-    if (!note || note.headJudged) return
+    if (!note) return
+    if (note.headJudged) {
+      // Head already judged: the only thing a press can still do here is resume a dropped hold.
+      // Official DrawableHoldNote.OnPressed's beginHoldAt has no upper bound on this either — any
+      // press before the note is AllJudged just flips IsHolding back on
+      // (https://raw.githubusercontent.com/ppy/osu/master/osu.Game.Rulesets.Mania/Objects/Drawables/DrawableHoldNote.cs).
+      // No-op for a tap (already fully judged) or a hold whose cursor has already advanced past it.
+      if (note.kind === 'hold' && !note.tailJudged && !note.holding) note.holding = true
+      return
+    }
     const result = judgeOffset(timeMs - note.startTime, windows)
     if (result === null) return // outside even the Miss window — ignore the keystroke, don't consume the note
     if (note.kind === 'tap') this.resolveTap(note, result, timeMs)
@@ -1400,9 +1950,20 @@ export class ManiaRuleset implements ModeRuleset {
     if (!windows) return
     const note = this.columnNotes[column][this.columnCursor[column]]
     if (!note || note.kind !== 'hold' || !note.holding || note.tailJudged) return
-    // Release outside every tolerance (e.g. letting go immediately after pressing) still ends
-    // the hold — it just can't be judged by tier, so it forces a Miss on the tail.
-    const result = judgeOffset(timeMs - note.endTime, windows) ?? 'miss'
+    // Tail release lenience: official DrawableHoldNoteTail.CheckForResult divides the raw offset by
+    // TAIL_RELEASE_LENIENCE before the normal hit-window lookup — see that constant's own doc.
+    const result = judgeOffset((timeMs - note.endTime) / TAIL_RELEASE_LENIENCE, windows)
+    if (result === null) {
+      // Released far outside even the lenient Miss window (e.g. let go right after pressing, long
+      // before the tail arrives). Official's UpdateResult(userTriggered: true) -> HitWindows.ResultFor
+      // returns HitResult.None here, so CheckForResult does nothing at all: the note is NOT forced to
+      // Miss, it's simply left unjudged — a hold-break. The player can still press the column again
+      // before the tail's own auto-miss deadline to resume holding (see handleKeyDown above); if they
+      // never do, applyAutoMiss eventually forces the Miss once the deadline passes.
+      note.holding = false
+      note.holdBroken = true
+      return
+    }
     this.resolveHoldTail(note, result, timeMs)
   }
 
@@ -1463,6 +2024,7 @@ export class ManiaRuleset implements ModeRuleset {
 
   private resolveHoldHead(note: ManiaNoteState, result: JudgementResult, timeMs: number): void {
     note.headJudged = true
+    note.headHit = result !== 'miss'
     note.holding = result !== 'miss'
     this.playNoteHitSound(note, result)
     this.registerJudgement(result, 'headOrTail')
@@ -1475,6 +2037,14 @@ export class ManiaRuleset implements ModeRuleset {
   private resolveHoldTail(note: ManiaNoteState, result: JudgementResult, timeMs: number): void {
     note.tailJudged = true
     note.holding = false
+    // DrawableHoldNoteTail.GetCappedResult: once the head was missed or the hold broke at least once
+    // (dropped early — handleKeyUp's null branch above), any tail result better than Meh is capped
+    // down to Meh. A fully-redeemed (Great/Perfect) tail requires the hold to have stayed pressed,
+    // unbroken, the whole way through.
+    // https://raw.githubusercontent.com/ppy/osu/master/osu.Game.Rulesets.Mania/Objects/Drawables/DrawableHoldNoteTail.cs
+    if (result !== 'miss' && result !== 'meh' && (!note.headHit || note.holdBroken)) {
+      result = 'meh'
+    }
     // No playNoteHitSound() here — see that method's doc: official plays no sample at all on a
     // hold's tail (release), only on its head. Judgement/scoring below is unaffected either way.
     this.registerJudgement(result, 'headOrTail')
@@ -1532,9 +2102,13 @@ export class ManiaRuleset implements ModeRuleset {
     this.noteHeadTex = Texture.EMPTY
     this.noteHoldHeadTex = Texture.EMPTY
     this.noteBodyTex = Texture.EMPTY
+    this.noteBodyOverlayTex = Texture.EMPTY
     this.noteTailTex = Texture.EMPTY
+    this.noteHeadOverlayTex = Texture.EMPTY
+    this.noteTailOverlayTex = Texture.EMPTY
     this.keyUpTex = Texture.EMPTY
     this.keyDownTex = Texture.EMPTY
+    this.lightingTex = Texture.EMPTY
 
     if (this.playfield) {
       this.playfield.parent?.removeChild(this.playfield)
@@ -1571,11 +2145,17 @@ export class ManiaRuleset implements ModeRuleset {
     this.judgementPool = null
     this.activeJudgements = []
 
+    // See stageGradients' own doc — playfield.destroy({children:true}) above frees the Graphics that
+    // hold these fills but not the FillGradients' own GPU textures, same as osu/renderer.ts's
+    // kiaiGradient/flashlightGradient.
+    for (const g of this.stageGradients) g.destroy()
+    this.stageGradients = []
+
     this.keySprites = []
     this.stageBarSprites = []
-    this.columnGlow = []
+    this.landingZoneActive = []
     this.hintLine = []
-    this.hintLineGlow = []
+    this.lineGlow = null
     this.pressed = []
     this.lastPressTime = []
     this.lastReleaseTime = []
@@ -1584,6 +2164,8 @@ export class ManiaRuleset implements ModeRuleset {
 
     this.loaded = false
     this.windows = null
+    this.timingPoints = []
+    this.uninheritedPoints = []
     this.scrollSegments = []
     this.notes = []
     this.columnNotes = []

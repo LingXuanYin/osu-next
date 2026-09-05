@@ -11,6 +11,7 @@
 // was introduced to fix).
 
 import { clamp, logistic } from './mathUtils'
+import { createChunkGate } from '../../chunkYield'
 
 const SECTION_LENGTH_MS = 400
 
@@ -24,7 +25,7 @@ const SECTION_LENGTH_MS = 400
  * per-object value instead of accumulating up to `value/(1-decay)` — Flashlight (the only other
  * consumer of this helper) genuinely uses the classic unnormalised form, so this must stay opt-in.
  */
-export function computeStrainPeaks(
+export async function computeStrainPeaks(
   startTimes: number[],
   deltaTimesMs: number[],
   strainValueOf: (index: number) => number,
@@ -32,23 +33,44 @@ export function computeStrainPeaks(
   skillMultiplier: number,
   sectionLengthMs = SECTION_LENGTH_MS,
   normalized = false,
-): number[] {
+): Promise<number[]> {
   if (startTimes.length === 0) return []
   const peaks: number[] = []
   let currentStrain = 0
   let sectionEnd = Math.ceil(startTimes[0] / sectionLengthMs) * sectionLengthMs
   let sectionPeak = 0
 
+  // 2026-07 OOM fix: a real, unmodified community beatmap (DubstepGutter) was found to have a hit
+  // object with a pathologically distant `time` from its predecessor (a joke/troll map field, not a
+  // realistic multi-minute break) — the `while` below used to walk one 400ms section at a time
+  // across that entire gap, pushing millions/billions of near-duplicate low-value peaks and
+  // allocating a multi-GB array before finishing. Once a gap has run past this many sections,
+  // `currentStrain`/`sectionPeak` have long since stopped changing (nothing updates them until the
+  // next real object), so every further section would just repeat the same value already pushed —
+  // fast-forward straight to the section containing the next object instead of enumerating each one.
+  const MAX_EMPTY_SECTIONS_PER_GAP = 10_000
+  // 2026-07 main-thread-freeze fix: one gate for this whole call — see difficulty/chunkYield.ts's
+  // doc. `tick()` is awaited once per outer-loop iteration (never inside `strainValueOf`, which is
+  // the per-skill evaluator callback — this keeps the yield point at exactly the same granularity
+  // for every skill that reuses this shared helper: Aim ×2 and Flashlight).
+  const gate = createChunkGate()
   for (let i = 0; i < startTimes.length; i++) {
+    let emptySections = 0
     while (startTimes[i] > sectionEnd) {
       peaks.push(Math.max(sectionPeak, currentStrain))
       sectionPeak = 0
       sectionEnd += sectionLengthMs
+      emptySections++
+      if (emptySections >= MAX_EMPTY_SECTIONS_PER_GAP) {
+        sectionEnd = Math.ceil(startTimes[i] / sectionLengthMs) * sectionLengthMs
+        break
+      }
     }
     const decay = Math.pow(decayBase, deltaTimesMs[i] / 1000)
     const addend = strainValueOf(i) * skillMultiplier * (normalized ? 1 - decay : 1)
     currentStrain = currentStrain * decay + addend
     sectionPeak = Math.max(sectionPeak, currentStrain)
+    await gate.tick()
   }
   peaks.push(sectionPeak)
   return peaks

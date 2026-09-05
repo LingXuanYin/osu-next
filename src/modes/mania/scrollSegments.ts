@@ -52,17 +52,36 @@ function clamp(x: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, x))
 }
 
+/** Beatmap.GetLastObjectTime()-equivalent: the last playable time in the map, i.e. the latest
+ *  hit-object end time (a mania hold's `endTime`; a tap's own `time`), or — for an (unusual) empty
+ *  beatmap — the last timing point's own time, or 0 if there's neither. Only `circle`/`maniaHold`
+ *  are expected in a mania beatmap (see buildNotes' own defensive skip of anything else). */
+function lastObjectTime(beatmap: Beatmap): number {
+  let last = 0
+  let any = false
+  for (const ho of beatmap.hitObjects) {
+    const end = ho.kind === 'maniaHold' ? ho.endTime : ho.time
+    if (!any || end > last) last = end
+    any = true
+  }
+  if (any) return last
+  const points = beatmap.timingPoints
+  return points.length > 0 ? points[points.length - 1].time : 0
+}
+
 /** Port of Beatmap.GetMostCommonBeatLength(): weight each red line's beatLength by how long it
- *  governs (real ms until the next red line — the last red line, having no "next", contributes a
- *  weight of 0, same simplification as this project's other beatmap-wide timing helpers, e.g.
- *  beatmap/stacking.ts's governingTiming() has no "extends to end of map" special case either),
+ *  governs (real ms until the next red line — the LAST red line, having no "next", extends to the
+ *  beatmap's last playable time (`lastObjectTime`), NOT a weight of 0 — a common real-world shape is
+ *  a short intro red line followed by one red line covering the entire rest of the map, and giving
+ *  that final, dominant line zero weight would let the short intro line win the vote instead),
  *  round to 1e-3ms buckets (`Math.round(beatLength * 1000) / 1000`) so beat lengths that are
  *  extremely close but not bit-identical still merge, then take the bucket with the largest total
  *  weight (ties broken by the smaller beatLength, matching official's `.ThenBy(beatLength)`).
  *  Finally clamp that result to the full [min, max] range of every red line's own beatLength in the
  *  map, so a single stray red line can never pull the result outside the map's actual BPM range.
  *  Only uninherited (red) points participate — green lines don't have a beatLength of their own.
- *  Falls back to DEFAULT_BEAT_LENGTH (1000) when the map has no red lines at all. */
+ *  Falls back to DEFAULT_BEAT_LENGTH (1000) when the map has no red lines at all.
+ *  https://raw.githubusercontent.com/ppy/osu/master/osu.Game/Beatmaps/Beatmap.cs */
 function mostCommonBeatLength(beatmap: Beatmap): number {
   const redLines = beatmap.timingPoints
     .filter((tp) => tp.uninherited)
@@ -70,13 +89,20 @@ function mostCommonBeatLength(beatmap: Beatmap): number {
     .sort((a, b) => a.time - b.time)
   if (redLines.length === 0) return DEFAULT_BEAT_LENGTH
 
+  const lastTime = lastObjectTime(beatmap)
   const weightByBucket = new Map<number, number>()
   for (let i = 0; i < redLines.length; i++) {
+    const bucket = Math.round(redLines[i].beatLength * 1000) / 1000
+    // A red line that starts after the beatmap's last playable time contributes nothing (official:
+    // `if (t.Time > lastTime) return (beatLength, 0)`) — it never actually governs any real note.
+    if (redLines[i].time > lastTime) {
+      weightByBucket.set(bucket, weightByBucket.get(bucket) ?? 0)
+      continue
+    }
     // Stable-compat: the first red line is treated as governing from t=0, not its own `time`.
     const start = i === 0 ? 0 : redLines[i].time
-    const end = i + 1 < redLines.length ? redLines[i + 1].time : start
+    const end = i + 1 < redLines.length ? redLines[i + 1].time : lastTime
     const weight = Math.max(0, end - start)
-    const bucket = Math.round(redLines[i].beatLength * 1000) / 1000
     weightByBucket.set(bucket, (weightByBucket.get(bucket) ?? 0) + weight)
   }
 

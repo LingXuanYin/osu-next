@@ -14,9 +14,10 @@ import { BASE_DASH_SPEED, BASE_WALK_SPEED, CATCHER_Y, catchWidth, clampCatcherX 
 // BASE_WALK_SPEED/BASE_DASH_SPEED come from geometry.ts (the single source PARITY #7's live dash +
 // hyperdash model in CatchRuleset.ts also reads). This autoplay generator drives the catcher's
 // position directly via setExternalCursorPosition, which vetoes the walk/dash/hyperdash physics
-// outright — so it keeps the simpler teleport-on-impossible-jump trajectory below rather than
-// reproducing the live hyperdash trajectory; both land the catcher at h.X at h.StartTime, which is
-// all judgement ever reads.
+// outright — so the actual in-game hyperdash speed ramp/overshoot correction is never reproduced
+// here; only CatchAutoGenerator.cs's own frame-generation shape (impossibleJump / HyperDash /
+// dashRequired / plain glide, see the branches below) is. Every branch still lands the catcher at
+// h.X at h.StartTime, which is all judgement ever reads.
 
 export function generateCatchAutoplayFrames(beatmap: Beatmap): ReplayFrame[] {
   const objects = convertBeatmapToCatchObjects(beatmap)
@@ -52,12 +53,23 @@ export function generateCatchAutoplayFrames(beatmap: Beatmap): ReplayFrame[] {
     } else {
       const speedRequired = dist / dt
       if (speedRequired > BASE_DASH_SPEED) {
-        // impossibleJump — a single teleport frame at h.X, matching officialBehaviour's own
-        // impossibleJump shape. Objects that would officially take the HyperDash branch also land
-        // here: convert.ts now does carry a hyperDashTarget (PARITY #7, consumed by CatchRuleset's
-        // live dash physics), but this generator drives position directly via
-        // setExternalCursorPosition, so a teleport to h.X reaches the fruit on time without needing
-        // to reproduce the hyperdash arc.
+        // impossibleJump — a single teleport frame at h.X, matching official's own impossibleJump
+        // shape (CatchAutoGenerator.cs: `if (impossibleJump) addFrame(h.StartTime, h.EffectiveX);`).
+        push(obj.time, obj.x)
+      } else if (obj.hyperDashTarget) {
+        // `else if (h.HyperDash)` — triggered off the precomputed hyperDashTarget flag (this
+        // object itself is a hyperdash *source* for whatever comes next, matching
+        // CatchBeatmapProcessor.initialiseHyperDash setting `HyperDashTarget` on the current
+        // object), not off this frame's own speedRequired: `addFrame(h.StartTime - timeAvailable,
+        // lastPosition); addFrame(h.StartTime, h.EffectiveX);` — pins at lastPosition for the whole
+        // available window then snaps straight to h.EffectiveX, i.e. a full-window linear
+        // interpolation identical in shape to the impossibleJump branch above (not the
+        // dash-then-walk split used below). Previously this branch was omitted entirely, so a
+        // hyperdash-source object reachable within walk/dash speed took the dashRequired/walk split
+        // trajectory instead — a different (but landing-identical, since judgement only ever reads
+        // obj.x at obj.time) autoplay/RX visual path than official (audit finding, high_suspicion —
+        // confirmed against source).
+        push(lastTime, lastX)
         push(obj.time, obj.x)
       } else if (speedRequired > BASE_WALK_SPEED) {
         // dashRequired: split `dt` into a dash portion and a walk portion whose combined distance

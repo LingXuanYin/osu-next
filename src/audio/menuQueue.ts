@@ -14,57 +14,52 @@
 // 两边独立维护是刻意的：previewPlayer.svelte.ts 自己的注释里说得很清楚，它没有 IndexedDB
 // 访问权，"library 行 -> track"的转换只应该出现在少数几个明确的生产者里，这里就是第二个。
 
-import { loadOsz, getArchiveFile } from '../beatmap/osz'
-import type { Beatmap, BeatmapArchive } from '../beatmap/types'
-import { library } from '../storage/db'
-import { trackFor, type PreviewTrack } from './previewPlayer.svelte'
+import { loadOsz } from '../beatmap/osz'
+import { library, libraryMeta } from '../storage/db'
+import { lazyTrackFor, type PreviewTrack } from './previewPlayer.svelte'
 
-/** 与 SongSelect.svelte 的 buildThumbnail 同一套做法：取第一个带 backgroundFile 的难度，
- *  抠出封面字节转成 blob URL。失败（缺帧/损坏/找不到文件）时静默返回 null——封面纯装饰，
- *  菜单背景有 procedural 渐变兜底（MainMenu.svelte 的 .bloom/.bands），不值得为它打断
- *  整条队列的构建。 */
-async function buildThumbnail(archive: BeatmapArchive): Promise<string | null> {
-  try {
-    for (const beatmap of archive.difficulties.values()) {
-      if (!beatmap.backgroundFile) continue
-      const bytes = getArchiveFile(archive, beatmap.backgroundFile)
-      if (!bytes) continue
-      // 同 SongSelect：拷贝成新的 ArrayBuffer 视图，fflate 的输出类型是 ArrayBufferLike，
-      // Blob 构造函数不直接收。
-      return URL.createObjectURL(new Blob([new Uint8Array(bytes)]))
-    }
-  } catch {
-    // 同 SongSelect：封面纯装饰，坏封面不该打断队列构建。
-  }
-  return null
-}
-
-/** 取一个谱面集的代表难度——同 SongSelect.representativeDifficulty，archive 里的第一个
- *  难度，没有模式/星级偏向，只是"随便给点唱机一个可放的音频源"。 */
-function representativeDifficulty(archive: BeatmapArchive): [string, Beatmap] | null {
-  return archive.difficulties.entries().next().value ?? null
-}
-
-/** 把 storage/db.ts 里整份谱面库转成菜单点唱机队列。库为空则返回空数组——调用方
- *  （MainMenu）据此保持静默，绝不报错、绝不崩溃。单条 library 记录解析失败（损坏的
- *  .osz、压缩包内没有可解析的难度、IndexedDB 读取异常等）直接跳过而不是让整个构建
- *  失败：宁可少一首歌，也不能因为库里一条坏数据让全新启动的主菜单继续静音。 */
+/** 把 storage/db.ts 里整份谱面库转成菜单点唱机队列。
+ *
+ *  2026-07 OOM 复查修复：这里以前对每个谱面集都 `await loadOsz(stored.data)`——完整解压 +
+ *  逐难度重新算一遍星级，在 MainMenu **每次 mount**（含用户刷新页面）都跑一遍，覆盖库里
+ *  *全部* 谱面集，不只是刚导入的那个。这正是"导入阶段"OOM/卡死 fix（osz.ts/SongSelect.svelte
+ *  的惰性难度解析、有界 LRU 缓存）刻意要避免的同一个模式，只是搬到了菜单这里、且每次都对
+ *  整个库重放一遍——单个物件数极端的谱面集（如社区里真实存在的、单难度六万+物件的
+ *  troll/marathon 谱）留在库里之后，会让*每一次*刷新页面都重新触发一次那次导入同等量级的
+ *  阻塞，而不只是导入的那一刻。
+ *
+ *  改用 libraryMeta（导入时已经算好、随谱面集一起持久化的轻量元数据：标题/艺术家/BPM/
+ *  audioFilename/previewTime/星级，外加预渲染好的封面 Blob）——不解压、不重算难度，纯粹
+ *  读一份已经在 IndexedDB 里的小对象。真正需要完整 archive（audio 字节本身）的时刻只有
+ *  "这首歌真的被点唱机播放"那一下，用 `lazyTrackFor` 的 `resolveArchive` 推迟到那时才
+ *  `library.get()`+`loadOsz()`一次——参见 previewPlayer.svelte.ts 自己的文档。
+ *  库为空则返回空数组——调用方（MainMenu）据此保持静默，绝不报错、绝不崩溃。单条记录
+ *  没有难度（sets 为空，理论上不会发生，防御性处理）直接跳过，不拖垮整条队列构建。 */
 export async function buildMenuQueue(): Promise<PreviewTrack[]> {
-  const ids = await library.listIds()
+  const metas = await libraryMeta.getAll()
   const tracks: PreviewTrack[] = []
-  for (const id of ids) {
-    try {
-      const stored = await library.get(id)
-      if (!stored) continue
-      const archive = await loadOsz(stored.data)
-      const rep = representativeDifficulty(archive)
-      if (!rep) continue
-      const [filename, beatmap] = rep
-      const thumbnail = await buildThumbnail(archive)
-      tracks.push(trackFor(id, filename, beatmap, archive, thumbnail))
-    } catch {
-      // 见上：单个谱面集解析失败不该拖垮整条队列，跳过它，继续处理库里的其它条目。
-    }
+  for (const meta of metas) {
+    const rep = meta.sets[0]
+    if (!rep) continue
+    const thumbnail = meta.thumbnail ? URL.createObjectURL(meta.thumbnail) : null
+    tracks.push(
+      lazyTrackFor({
+        entryId: meta.id,
+        filename: rep.difficultyFilename,
+        audioFilename: rep.audioFilename,
+        previewTime: rep.previewTime,
+        title: rep.titleUnicode || rep.title,
+        artist: rep.artistUnicode || rep.artist,
+        creator: rep.creator,
+        version: rep.version,
+        mode: rep.mode,
+        thumbnail,
+        resolveArchive: async () => {
+          const stored = await library.get(meta.id)
+          return stored ? loadOsz(stored.data) : null
+        },
+      }),
+    )
   }
   return tracks
 }

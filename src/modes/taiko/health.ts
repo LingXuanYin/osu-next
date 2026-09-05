@@ -9,23 +9,27 @@
 // been dispatched and none remain active — see that file's own comment at the call site. Until
 // finalize() runs, `hasFailed` stays false no matter how low health has dipped.
 //
-// NOTE (honesty flag): ALGORITHMS.md explicitly says the base `Judgement.HealthIncrease` values
-// feeding this formula were "not independently re-verified against TaikoJudgement.cs" (Open
-// Questions). The BASE_HEALTH table below is a reasonable reconstruction (great > ok > tick >
-// spinner-tick, miss negative) consistent with the documented formula shape, not a byte-verified
-// port of exact constants.
+// Base health-increase constants byte-verified against ppy/osu master
+// (osu.Game.Rulesets.Taiko/Judgements/TaikoJudgement.cs.HealthIncreaseFor):
+//   Miss => -1.0, Ok => 1.1, Great => 3.0.
+// Drumroll/big-drumroll ticks and spinner (swell) shakes carry ZERO health effect of their own —
+// TaikoDrumRollTickJudgement.HealthIncreaseFor and TaikoStrongJudgement.HealthIncreaseFor both
+// `=> 0`, and SwellTick.CreateJudgement() is an IgnoreJudgement (never even reaches
+// HealthIncreaseFor) — so this file's callers simply never invoke applyResult() for those events.
+// The one swell-specific health effect is `swellFail`: TaikoSwellJudgement.HealthIncreaseFor
+// returns -0.65 for the HitResult.IgnoreMiss case (an incomplete swell at its endTime), 0 on a
+// completed swell (default branch) — see TaikoRuleset.ts's tickSpinner() for where that -0.65 is
+// applied, once, only when a swell's endTime passes without reaching requiredHits.
 
 import { difficultyRange } from '../../beatmap/difficultyRanges'
 
-export type TaikoHealthResult = 'great' | 'ok' | 'miss' | 'tick' | 'bigTick' | 'spinnerTick'
+export type TaikoHealthResult = 'great' | 'ok' | 'miss' | 'swellFail'
 
 const BASE_HEALTH: Record<TaikoHealthResult, number> = {
-  great: 1,
-  ok: 0.5,
-  miss: -1,
-  tick: 0.15,
-  bigTick: 0.3,
-  spinnerTick: 0.15,
+  great: 3.0,
+  ok: 1.1,
+  miss: -1.0,
+  swellFail: -0.65,
 }
 
 export class AccumulatingHealthProcessor {
@@ -35,9 +39,18 @@ export class AccumulatingHealthProcessor {
   private _hasFailed = false
   readonly requiredHealth = 0.5
 
-  constructor(hpDrainRate: number, hitObjectCount: number) {
+  /**
+   * `hitNoteCount` must be ONLY the count of plain don/kat hit circles (`Hit` objects) — NOT
+   * drumrolls or spinners/swells. Byte-verified against ppy/osu master
+   * (osu.Game.Rulesets.Taiko/Scoring/TaikoHealthProcessor.cs.ApplyBeatmap):
+   * `hpMultiplier = 1 / (object_count_factor[=3] * Math.Max(1, beatmap.HitObjects.OfType<Hit>().Count())
+   * * DifficultyRange(DrainRate, 0.5, 0.75, 0.98))` — the `OfType<Hit>()` filter explicitly excludes
+   * DrumRoll/Swell from the denominator; passing the full object count (as this used to) inflates the
+   * denominator on any beatmap containing drumrolls/spinners, shrinking every hit's health gain.
+   */
+  constructor(hpDrainRate: number, hitNoteCount: number) {
     const target = difficultyRange(hpDrainRate, 0.5, 0.75, 0.98)
-    this.hpMultiplier = 1 / (3 * Math.max(1, hitObjectCount) * target)
+    this.hpMultiplier = 1 / (3 * Math.max(1, hitNoteCount) * target)
     this.hpMissMultiplier = difficultyRange(hpDrainRate, 0.0018, 0.0075, 0.012)
   }
 

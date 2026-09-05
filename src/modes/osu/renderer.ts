@@ -17,13 +17,20 @@
 // player's only cue for *when* to click, so getting its curve and its scale wrong makes a map
 // unreadable no matter how good the art is.
 
-import { Assets, Container, FillGradient, Graphics, Mesh, MeshGeometry, Sprite, Text, Texture } from 'pixi.js'
+import { Assets, Container, FillGradient, Geometry, Graphics, Mesh, Sprite, Text, Texture } from 'pixi.js'
 import { ObjectPool } from '../../engine/ObjectPool'
 import type { SkinSource } from '../../skin/types'
 import type { Beatmap } from '../../beatmap/types'
 import { PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH } from '../../engine/PixiApp'
 import { arToPreemptMs, preemptToFadeInMs } from '../../beatmap/difficultyRanges'
-import { buildSliderRampTexture, buildTubeGeometry } from './sliderTube'
+import {
+  SliderBodyFilter,
+  buildTubeGeometry,
+  createSliderDistanceShader,
+  createTubeGeometry,
+  setSliderSnakeRange,
+  type TubeGeometryData,
+} from './sliderTube'
 import {
   SLIDER_FOLLOW_AREA,
   type FollowPointConnection,
@@ -202,9 +209,16 @@ const FLASHLIGHT_MASK_HOLE_RADIUS_TEXELS = 64
 const FLASHLIGHT_MASK_CANVAS_HALF = 512
 /** Fraction of the hole radius the mask's edge is softened across. Approximates
  *  ModFlashlight.cs's `FlashlightSmoothness` (1.4 for osu!, default 1.1) — Pixi's Graphics/Sprite
- *  pipeline has no equivalent shader uniform to port the exact falloff curve into, so this is a
- *  baked radial-gradient stand-in for the same "soft-edged hole" read. */
-const FLASHLIGHT_MASK_FEATHER = 0.4
+ *  pipeline has no equivalent shader uniform to port the exact falloff curve into.
+ *
+ *  This is the ONE soft edge left in osu!standard's rendering, and it is deliberate: it is an
+ *  occlusion mask (which part of the playfield is hidden), not surface shading — the same category
+ *  as a glow/box-shadow, which the flat-design pass explicitly keeps. A hard-edged black hole would
+ *  alias into a visibly polygonal ring and would change what the mod actually occludes. It IS
+ *  tightened though, 0.4 -> 0.16: the old value smeared the transition across ±40% of the radius,
+ *  which read as a soft vignette (exactly the "everything is a gradient" look being removed) rather
+ *  than a defined aperture with an antialiased rim. */
+const FLASHLIGHT_MASK_FEATHER = 0.16
 
 // -- cursor ----------------------------------------------------------------------------------
 // Ported from osu.Game.Rulesets.Osu/Skinning/Legacy/{LegacyCursor,LegacyCursorTrail}.cs, not the
@@ -588,9 +602,38 @@ class CircleVisual {
 /** The four DefaultFollowCircle states: never grabbed, grabbed, dropped mid-slider, slider over. */
 type FollowState = 'idle' | 'tracking' | 'released' | 'ended'
 
+/** Placeholder for a SliderVisual that has not been configured yet. Shared and never drawn (the
+ *  visual is invisible until configureSlider swaps in a real one), so one instance is enough. */
+const EMPTY_TUBE_GEOMETRY = new Geometry({
+  attributes: {
+    aPosition: { buffer: new Float32Array(8), format: 'float32x2' },
+    aSegment: { buffer: new Float32Array(16), format: 'float32x4' },
+    aProgress: { buffer: new Float32Array(8), format: 'float32x2' },
+    // Non-zero: the distance shader divides by it, and a NaN slipping into a vertex position is a
+    // far worse failure than a stray degenerate triangle.
+    aRadius: { buffer: new Float32Array([1, 1, 1, 1]), format: 'float32' },
+  },
+  indexBuffer: new Uint32Array([0, 1, 2]),
+})
+
 class SliderVisual {
   readonly container = new Container()
-  readonly body = new Mesh({ geometry: new MeshGeometry({ positions: new Float32Array(4), uvs: new Float32Array(4), indices: new Uint32Array(3) }), texture: undefined as unknown as Texture })
+  /** Pass 2 of the slider body (sliderTube.ts): resolves the max-blended distance buffer through
+   *  osu!'s cross-section ramp. Per-visual because the accent colour and the fade alpha are its
+   *  uniforms; `body.filters` is what actually runs it. */
+  readonly bodyFilter = new SliderBodyFilter()
+  /** Pass 1's shader. Per-visual (not the app-wide singleton it used to be) because the snaking
+   *  window `uRange`/`uEnds` is this slider's own and moves every frame — see
+   *  createSliderDistanceShader's own doc for why that costs nothing but a UniformGroup. */
+  readonly bodyShader = createSliderDistanceShader()
+  /** Pass 1 of the slider body: the tube's distance field, MAX-blended so a path that overlaps
+   *  itself unions instead of double-blending. The geometry is swapped in per slider by
+   *  configureSlider; this placeholder only has to be a valid, empty Geometry. */
+  readonly body = new Mesh({ geometry: EMPTY_TUBE_GEOMETRY, shader: this.bodyShader })
+  /** The `TubeGeometryData` behind `body.geometry`, kept so the snake head/tail points can be
+   *  looked up on the same polyline the quads were built from (sliderTube's progressPoint). Owned
+   *  by OsuRenderer.tubeGeometryCache, not by this visual — see that field's doc. */
+  tube: TubeGeometryData | null = null
   readonly head = new CircleVisual()
   /** The slider ball -- Sprite loading the skin's `sliderb` element. */
   readonly ball = new Sprite()
@@ -638,6 +681,11 @@ class SliderVisual {
     this.ballFallback.visible = false
     this.followCircle.visible = false
     this.followFallback.visible = false
+    // 'max' here is the whole point of the two-pass body: it is exactly osu!framework's
+    // `Source=One, Dest=One, RGBEquation=Max` (Path.DrawNode.Draw), and it only makes sense because
+    // bodyFilter renders this mesh into its own offscreen buffer first.
+    this.body.blendMode = 'max'
+    this.body.filters = [this.bodyFilter]
     this.container.addChild(this.body, this.head.container, this.followFallback, this.followCircle, this.ballFallback, this.ball)
   }
 }
@@ -861,7 +909,7 @@ class CursorVisual {
  * of centre, opaque black beyond it, feathered across FLASHLIGHT_MASK_FEATHER's fraction of the hole
  * radius in between. Built once (only when the mod is selected — see OsuRenderer's constructor) and
  * re-scaled per frame to track the combo-shrinking radius, the same "build once, animate with scale"
- * idiom sliderTube.ts's buildSliderRampTexture and this file's approach circle both use — see
+ * idiom this file's approach circle also uses — see
  * FLASHLIGHT_MASK_CANVAS_HALF's doc comment for why a fixed square can be uniformly scaled without
  * ever under-covering the playfield.
  *
@@ -894,6 +942,52 @@ function drawFlashlightMask(g: Graphics): FillGradient {
   return gradient
 }
 
+/** RGBA CSS colour string for `hex` at `alpha` (0-1) -- FillGradient's colorStops take CSS colour
+ *  strings, not the packed-int + separate-alpha pixi.js normally accepts elsewhere in this file. */
+function hexToRgbaString(hex: number, alpha: number): string {
+  return `rgba(${(hex >> 16) & 0xff},${(hex >> 8) & 0xff},${hex & 0xff},${alpha})`
+}
+
+/**
+ * Draws the kiai wash into `g`: KIAI_WASH_COLOUR at the centre, fading to fully transparent at the
+ * playfield edges -- a radial `FillGradient`, same idiom as drawFlashlightMask above, rather than
+ * the flat single-colour rect this used to be.
+ *
+ * Real-machine report: with a storyboard whose art extends past the 4:3 playfield (routine for a
+ * widescreen storyboard -- see WidescreenStoryboard's own doc in storyboard/model.ts), the old flat
+ * fill's straight playfield-sized edge became a sharp, axis-aligned seam sitting right on top of the
+ * storyboard art: everything *inside* the 512x384 box got the additive blue tint, everything just
+ * outside it (still storyboard, still visible, on the very same frame) did not, so the boundary read
+ * as "a rectangle blocking/dimming the storyboard" even though nothing was actually being clipped —
+ * confirmed by reproducing with a real storyboarded beatmap and bisecting: forcing setBeat()'s alpha
+ * to 0 makes the box disappear at the exact same playback instant, and no clip-path/overflow/z-index
+ * anywhere in the storyboard or HUD stack accounts for the rectangle's bounds (which match this
+ * layer's PLAYFIELD_SCALE-transformed extent to the pixel). A radial falloff keeps the "faint
+ * ambience" this wash was designed for (see KIAI_WASH_COLOUR's doc comment) while removing the hard
+ * edge that made it read as a discrete, out-of-place box against detailed background art. Built once
+ * (like the flat fill it replaces) and re-used every frame; only the per-frame `alpha` set by
+ * setBeat() changes.
+ */
+function drawKiaiWash(g: Graphics): FillGradient {
+  const gradient = new FillGradient({
+    type: 'radial',
+    center: { x: 0.5, y: 0.5 },
+    innerRadius: 0,
+    outerCenter: { x: 0.5, y: 0.5 },
+    outerRadius: 0.5,
+    // Filling the whole rect (not just the inscribed circle at outerRadius) lets clamp-to-edge
+    // extend the fully-transparent last stop out to the corners, so there is no dimension at which
+    // this ever hard-cuts -- same corner-coverage trick drawFlashlightMask's own doc comment
+    // describes, just fading OUT instead of IN.
+    colorStops: [
+      { offset: 0, color: hexToRgbaString(KIAI_WASH_COLOUR, 1) },
+      { offset: 1, color: hexToRgbaString(KIAI_WASH_COLOUR, 0) },
+    ],
+  })
+  g.rect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT).fill(gradient)
+  return gradient
+}
+
 export interface SliderRenderContext {
   isTracking: boolean
 }
@@ -911,6 +1005,18 @@ export function computeCursorScale(userSize: number, autoCursorSize: boolean, cs
   return userSize * getScaleForCircleSize(cs)
 }
 
+export interface SnakeRange { p0: number; p1: number }
+
+/** sliderSnakeRange's single exit. Module scope, NOT a closure created per call: the whole point of
+ *  the `out` parameter is that the render loop's per-frame call allocates nothing, which a fresh
+ *  arrow function per invocation would immediately undo. */
+function snakeRange(out: SnakeRange | undefined, p0: number, p1: number): SnakeRange {
+  if (!out) return { p0, p1 }
+  out.p0 = p0
+  out.p1 = p1
+  return out
+}
+
 /** 计算滑条路径可见范围（snake-in/out）。移植自 osu.Game.Rulesets.Osu.Objects.Drawables.DrawableSlider 和
  *  SnakingSliderBody.cs 的 UpdateProgress 逻辑。返回路径起止百分比 [p0, p1]，其中 0=起点 1=终点。
  *
@@ -921,15 +1027,17 @@ export function computeCursorScale(userSize: number, autoCursorSize: boolean, cs
  *  @param input.preemptMs - preempt 时间（ms）
  *  @param input.duration - 滑条持续时间（ms）
  *  @param timeMs - 当前时间相对于滑条起始时间的偏移（ms）
+ *  @param out - 可选的复用对象。渲染循环每帧对每条可见滑条都要调用一次，用它避免每帧分配
+ *               （SPEC.md #3：稳态游玩不应有每帧新分配）。省略时照旧返回新对象。
  */
 export function sliderSnakeRange(
   input: { time: number; endTime: number; slides: number; preemptMs: number; snakingIn: boolean; snakingOut: boolean },
-  timeMs: number
-): { p0: number; p1: number } {
+  timeMs: number,
+  out?: SnakeRange,
+): SnakeRange {
   const { time, endTime, slides, preemptMs, snakingIn, snakingOut } = input
-
   // 禁用淡入淡出时，始终显示完整路径
-  if (!snakingIn && !snakingOut) return { p0: 0, p1: 1 }
+  if (!snakingIn && !snakingOut) return snakeRange(out, 0, 1)
 
   const duration = endTime - time
   const spanDuration = duration / slides
@@ -942,16 +1050,16 @@ export function sliderSnakeRange(
   const snakeInEndTime = appearTime + snakeInDuration
 
   if (timeMs < time) {
-    if (!snakingIn) return { p0: 0, p1: 1 }
-    if (timeMs <= appearTime) return { p0: 0, p1: 0 }
-    if (timeMs >= snakeInEndTime) return { p0: 0, p1: 1 }
+    if (!snakingIn) return snakeRange(out, 0, 1)
+    if (timeMs <= appearTime) return snakeRange(out, 0, 0)
+    if (timeMs >= snakeInEndTime) return snakeRange(out, 0, 1)
     const progress = (timeMs - appearTime) / snakeInDuration
-    return { p0: 0, p1: progress }
+    return snakeRange(out, 0, progress)
   }
 
   // 游玩阶段：显示完整路径，但 snake-out 在最后一次滑动时逐渐收缩
   if (timeMs <= endTime) {
-    if (!snakingOut) return { p0: 0, p1: 1 }
+    if (!snakingOut) return snakeRange(out, 0, 1)
 
     // 计算当前在哪个 slide
     const relativeTime = timeMs - time
@@ -959,7 +1067,7 @@ export function sliderSnakeRange(
 
     // 只在最后一个 slide 时才收缩
     if (currentSlideIndex < finalSlideIndex) {
-      return { p0: 0, p1: 1 }
+      return snakeRange(out, 0, 1)
     }
 
     // 最后一个 slide：根据球的位置收缩
@@ -968,15 +1076,17 @@ export function sliderSnakeRange(
 
     if (finalSlideReversed) {
       // 反向滑动（奇数索引）：球从终点向起点，路径从 p1 侧收缩
-      return { p0: 0, p1: 1 - progressInFinalSlide }
+      return snakeRange(out, 0, 1 - progressInFinalSlide)
     } else {
       // 正向滑动（偶数索引）：球从起点向终点，路径从 p0 侧收缩
-      return { p0: progressInFinalSlide, p1: 1 }
+      return snakeRange(out, progressInFinalSlide, 1)
     }
   }
 
-  // 结束后：保持完整路径（如果启用了 snake-out，在游玩阶段已经处理完毕）
-  return { p0: 0, p1: 1 }
+  // 结束后：保持完整路径。注意调用方（updateSliderVisual）会把 timeMs 钳到 endTime 再调用，
+  // 所以真正的"滑条结束后"走的是上面那个分支并停在收缩完的状态——官方 UpdateProgress 拿到的
+  // completionProgress 同样在 1 处饱和，不会让已经收completely回去的滑条在淡出期间弹回全长。
+  return snakeRange(out, 0, 1)
 }
 
 export class OsuRenderer {
@@ -990,6 +1100,9 @@ export class OsuRenderer {
    *  `root` (added before burstLayer/objectLayer/judgementLayer) so it never occludes a hit
    *  explosion, an object or a judgement popup; it is pure ambient light underneath everything. */
   private readonly kiaiLayer = new Graphics()
+  /** Radial falloff for kiaiLayer — see drawKiaiWash's own doc comment. Built once per instance
+   *  (unconditionally, unlike flashlightGradient), so it needs the same explicit dispose(). */
+  private readonly kiaiGradient: FillGradient
   /** Hit explosions, drawn UNDER the objects — see BurstVisual's doc comment for why. */
   private readonly burstLayer = new Container()
   /** Follow-point guide dots — drawn under the objects, same reasoning as burstLayer: a dashed
@@ -1016,6 +1129,16 @@ export class OsuRenderer {
    *  visual: neither flag is read by anything judgement/scoring-related in this file. */
   private readonly hiddenMod: boolean
   private readonly flashlightMod: boolean
+  /** osu!'s `SnakingInSliders`/`SnakingOutSliders` (OsuRulesetConfigManager), both `true` by
+   *  default. Purely visual: they only move the arc-length window the slider BODY is drawn over —
+   *  the hit object's own path, its ball position, its ticks and every judgement are computed from
+   *  the untruncated path exactly as before. */
+  private readonly snakingIn: boolean
+  private readonly snakingOut: boolean
+  /** Scratch operands for the per-frame sliderSnakeRange() call, so a screen full of sliders does
+   *  not allocate two short-lived objects per slider per frame (SPEC.md #3). */
+  private readonly snakeInput = { time: 0, endTime: 0, slides: 1, preemptMs: 0, snakingIn: true, snakingOut: true }
+  private readonly snakeOut = { p0: 0, p1: 1 }
   /** Skin element textures, resolved once by preloadTextures() and shared by every visual that
    *  draws them. `textureCache` de-dupes the in-flight Assets.load promises by URL; `textures` holds
    *  the resolved Texture ready for applySprite. Both are read-only skin art (shared via Pixi's own
@@ -1023,13 +1146,17 @@ export class OsuRenderer {
    *  clears the maps but does not destroy the textures (see dispose()). */
   private readonly textureCache = new Map<string, Promise<Texture>>()
   private readonly textures = new Map<string, Texture>()
-  private readonly rampTextures = new Map<number, Texture>()
   /** Tube geometry for the sliders that are on screen *right now*, keyed by object index, and
    *  destroyed again in exit(). Deliberately scoped to active objects rather than kept for the
    *  whole beatmap: each entry owns GPU buffers, and a map with several hundred sliders would
    *  accumulate all of them for the length of the play even though only a handful are ever visible
-   *  at once. Rebuilding on re-entry (seek, retry) costs the same as the first entry did. */
-  private readonly tubeGeometryCache = new Map<number, MeshGeometry>()
+   *  at once. Rebuilding on re-entry (seek, retry) costs the same as the first entry did.
+   *
+   *  Snaking deliberately did NOT change this: the window is a shader uniform, not a different set
+   *  of vertices (see sliderTube.ts's SNAKING header), so one immutable geometry per slider still
+   *  serves every frame of its growth and retraction. `data` rides along only because the head/tail
+   *  cap points have to be looked up on the same merged polyline the quads came from. */
+  private readonly tubeGeometryCache = new Map<number, { geometry: Geometry; data: TubeGeometryData }>()
 
   // Pre-warmed to a generous steady-state size (see ObjectPool's own "SPEC.md #3: steady-state
   // gameplay must allocate zero new pooled objects per frame" doc) rather than left at the default
@@ -1087,7 +1214,13 @@ export class OsuRenderer {
   private kiaiActive = false
   private kiaiPulse = 0
 
-  constructor(stage: Container, beatmap: Beatmap, skin?: SkinSource, mods?: { hidden?: boolean; flashlight?: boolean }) {
+  constructor(
+    stage: Container,
+    beatmap: Beatmap,
+    skin?: SkinSource,
+    mods?: { hidden?: boolean; flashlight?: boolean },
+    visual?: { snakingIn?: boolean; snakingOut?: boolean },
+  ) {
     this.stage = stage
     this.skin = skin
     this.comboColours = resolveComboColours(beatmap, skin)
@@ -1096,11 +1229,19 @@ export class OsuRenderer {
     this.fadeInMs = preemptToFadeInMs(this.preemptMs)
     this.hiddenMod = mods?.hidden ?? false
     this.flashlightMod = mods?.flashlight ?? false
+    // Default TRUE, matching OsuRulesetConfigManager's own defaults. A caller that has not been
+    // taught to read the settings yet therefore gets the same behaviour osu! ships with.
+    this.snakingIn = visual?.snakingIn ?? true
+    this.snakingOut = visual?.snakingOut ?? true
+    this.snakeInput.preemptMs = this.preemptMs
+    this.snakeInput.snakingIn = this.snakingIn
+    this.snakeInput.snakingOut = this.snakingOut
 
-    // Built once at load: a flat rect covering the whole 512x384 playfield, alpha-driven per frame
-    // by setBeat() rather than rebuilt. Starts invisible so a beatmap with no kiai spans never pays
-    // for an extra draw call.
-    this.kiaiLayer.rect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT).fill({ color: KIAI_WASH_COLOUR })
+    // Built once at load: a radial-gradient rect covering the whole 512x384 playfield, alpha-driven
+    // per frame by setBeat() rather than rebuilt (see drawKiaiWash's own doc comment for why this is
+    // a gradient and not the flat-colour fill it used to be). Starts invisible so a beatmap with no
+    // kiai spans never pays for an extra draw call.
+    this.kiaiGradient = drawKiaiWash(this.kiaiLayer)
     this.kiaiLayer.blendMode = 'add'
     this.kiaiLayer.alpha = 0
     this.kiaiLayer.visible = false
@@ -1154,8 +1295,10 @@ export class OsuRenderer {
   // was the measured bottleneck. Achromatic elements (hitcircle/lighting/sliderb) are multiply-
   // tinted via Sprite.tint to carry the combo/skin colour, exactly as a real legacy skin does.
   //
-  // The slider body (rampFor() below + sliderTube.ts's Mesh) stays a baked 1-D ramp on a Mesh --
-  // that is the mechanism osu! itself uses for the tube cross-section, not a draw-call concern.
+  // The slider body is the one thing that is not a Sprite and not batched: it is sliderTube.ts's
+  // two-pass distance-field mesh (a MAX-blended pass into a filter buffer, then the cross-section
+  // ramp), because that is the only way to make a self-overlapping tube union instead of
+  // double-blending. That is the mechanism osu! itself uses, not a draw-call concern.
   // The approach circle stays stroked Graphics on purpose (see CircleVisual.approach's doc comment:
   // an 8r textured quad that is ~87% transparent is far more fill than a thin annulus of geometry).
   // Judgement/combo/rpm numbers stay Pixi Text (resolution:TEXT_RESOLUTION) -- crisp vector glyphs,
@@ -1211,16 +1354,6 @@ export class OsuRenderer {
     return base
   }
 
-  private rampFor(colourIndex: number): Texture {
-    const key = colourIndex % this.comboColours.length
-    let tex = this.rampTextures.get(key)
-    if (!tex) {
-      tex = buildSliderRampTexture(this.comboColours[key])
-      this.rampTextures.set(key, tex)
-    }
-    return tex
-  }
-
   private colourFor(objectIndex: number): number {
     return colourHex(this.comboColours[this.colourIndexByObject[objectIndex] ?? 0])
   }
@@ -1265,6 +1398,21 @@ export class OsuRenderer {
 
   private resetSlider(v: SliderVisual): void {
     v.token++
+    // Detach `.body`'s geometry from whatever real slider it just finished drawing BEFORE exit()
+    // destroys that geometry's GPU buffers below (tubeGeometryCache is evicted per-object on exit
+    // to bound its size — see that map's own doc). ObjectPool.release() runs this reset
+    // synchronously ahead of pushing `v` onto the free list, so by the time exit() gets to
+    // `geo.destroy(true)` this Mesh is already pointed elsewhere; leaving it on the about-to-be-
+    // destroyed geometry instead left a pooled (idle, but still fully wired into a Mesh) Mesh
+    // dangling a reference to freed GPU buffers, which crashed the next time that Mesh's *current*
+    // slider (any slider, reusing this pooled instance) got rendered: "Geometry.setResource ...
+    // reading '0'" — the exact freeze/crash signature this file's dispose()/exit() comments already
+    // warned about, from the opposite direction (there it was an explicit `= null`; here it was an
+    // implicit dangling reference to a `.destroy()`d object).
+    v.body.geometry = EMPTY_TUBE_GEOMETRY
+    // Same reason, one level up: `tube` points at the CPU-side arrays of the geometry exit() is
+    // about to destroy, and progressPoint() would read them on the pooled visual's next frame.
+    v.tube = null
     v.hitAnimStart = null
     v.container.alpha = 1
     v.followState = 'idle'
@@ -1483,19 +1631,25 @@ export class OsuRenderer {
     // Geometry is per-slider and immutable, so it is built once and cached against the object
     // index: re-entering an object after a seek/retry reuses the same buffers instead of
     // reallocating mid-play.
-    let geometry = this.tubeGeometryCache.get(obj.index)
-    if (!geometry) {
+    let tube = this.tubeGeometryCache.get(obj.index)
+    if (!tube) {
       const data = buildTubeGeometry(
         obj.path.points,
         bodyRadius,
         obj.position.x - obj.hitObject.x,
         obj.position.y - obj.hitObject.y,
       )
-      geometry = new MeshGeometry({ positions: data.positions, uvs: data.uvs, indices: data.indices })
-      this.tubeGeometryCache.set(obj.index, geometry)
+      tube = { geometry: createTubeGeometry(data), data }
+      this.tubeGeometryCache.set(obj.index, tube)
     }
-    v.body.geometry = geometry
-    v.body.texture = this.rampFor(colourIndex)
+    v.body.geometry = tube.geometry
+    v.tube = tube.data
+    // Start closed rather than at [0, 1]: enter() runs before this object's first updateSliderVisual,
+    // and a slider entering mid-snake-in must not flash its whole body for one frame first.
+    setSliderSnakeRange(v.bodyShader, tube.data, 0, 0)
+    v.body.visible = false
+    const accent = this.comboColours[colourIndex % this.comboColours.length]
+    v.bodyFilter.setAccent(accent.r, accent.g, accent.b)
 
     for (const part of obj.nested) {
       if (part.kind === 'tick') {
@@ -1564,6 +1718,17 @@ export class OsuRenderer {
     const dy = b.y - a.y
     if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4) return 0
     return Math.atan2(dy, dx)
+  }
+
+  /** The snaking window for `obj` at `atMs`, written into this renderer's single reusable
+   *  SnakeRange. The returned object is overwritten by the next call — read it before calling
+   *  again. Only `time`/`endTime`/`slides` vary per object; the three settings-derived fields were
+   *  filled in once by the constructor. */
+  private snakeRangeFor(obj: SliderGameplayObject, atMs: number): SnakeRange {
+    this.snakeInput.time = obj.time
+    this.snakeInput.endTime = obj.endTime
+    this.snakeInput.slides = obj.slides
+    return sliderSnakeRange(this.snakeInput, atMs, this.snakeOut)
   }
 
   private configureSpinner(v: SpinnerVisual, obj: SpinnerGameplayObject): void {
@@ -1945,7 +2110,28 @@ export class OsuRenderer {
     } else {
       bodyAlpha = bodyFade
     }
-    v.body.alpha = bodyAlpha
+    // Not `v.body.alpha`: the body is drawn through a filter, and Pixi renders a filtered child
+    // into the filter's own buffer *before* compositing, so a mesh alpha would scale the distance
+    // field rather than the resolved colour. The fade belongs to pass 2. Hiding the mesh outright
+    // at zero also skips the whole two-pass render for a body that is not on screen yet.
+    v.bodyFilter.bodyAlpha = bodyAlpha
+
+    // --- snaking -------------------------------------------------------------------------------
+    // `SnakingSliderBody.UpdateProgress`: the body is drawn over an arc-length window that grows
+    // from nothing over the first third of the preempt and then, on the final span only, retracts
+    // behind the ball. sliderSnakeRange() is that computation (it has its own unit tests in
+    // tests/osu-gameplay-settings.spec.ts); all this does is feed it and hand the result to the
+    // pass-1 shader, which clips the tube to it — no geometry is rebuilt, see sliderTube.ts.
+    //
+    // timeMs is clamped to endTime because osu! keeps calling UpdateProgress with a completion
+    // progress that saturates at 1: past the end the window stays wherever it finished (collapsed,
+    // if snaking out) while the body fades. Without the clamp the fully-retracted body would snap
+    // back to its full length for the duration of the fade-out.
+    const snake = this.snakeRangeFor(obj, Math.min(timeMs, obj.endTime))
+    if (v.tube) setSliderSnakeRange(v.bodyShader, v.tube, snake.p0, snake.p1)
+    // Hiding the mesh outright skips the whole two-pass render for a body that is not on screen yet
+    // — which, with snaking in, is now also every frame before the window opens at all.
+    v.body.visible = bodyAlpha > 0.001 && snake.p1 - snake.p0 > 1e-5
 
     let tickI = 0
     let repeatI = 0
@@ -2273,8 +2459,9 @@ export class OsuRenderer {
       const v = this.activeSliders.get(obj.index)
       if (v) {
         this.objectLayer.removeChild(v.container)
-        // Do NOT clear geometry here - the visual is going back to the pool and will be reused.
-        // Geometry cleanup only happens in dispose() when the entire renderer is destroyed.
+        // sliderPool.release() runs resetSlider() synchronously, which points v.body.geometry at
+        // the shared placeholder before this function destroys the real geometry below — see
+        // resetSlider's own doc for why that ordering matters.
         this.sliderPool.release(v)
         this.activeSliders.delete(obj.index)
       }
@@ -2291,9 +2478,9 @@ export class OsuRenderer {
       // for re-entry after a seek/retry), so deleting here is safe -- it only means re-entering
       // the *same* slider after it has fully exited rebuilds its geometry once, matching what the
       // doc comment already describes as the accepted cost.
-      const geo = this.tubeGeometryCache.get(obj.index)
-      if (geo) {
-        geo.destroy(true)
+      const tube = this.tubeGeometryCache.get(obj.index)
+      if (tube) {
+        tube.geometry.destroy(true)
         this.tubeGeometryCache.delete(obj.index)
       }
     } else {
@@ -2314,9 +2501,7 @@ export class OsuRenderer {
     for (const v of this.activeCircles.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
     for (const v of this.activeSliders.values()) {
       this.objectLayer.removeChild(v.container)
-      // Clear geometry reference before destroying to prevent Pixi from accessing destroyed geometry
-      // @ts-expect-error - Setting to null to break reference before geometry destruction
-      v.body.geometry = null
+      releaseSliderBody(v)
       v.container.destroy({ children: true })
     }
     for (const v of this.activeSpinners.values()) { this.objectLayer.removeChild(v.container); v.container.destroy({ children: true }) }
@@ -2337,11 +2522,17 @@ export class OsuRenderer {
     destroyVisualPool(this.burstPool)
     destroyVisualPool(this.followPointPool)
 
-    // Baked ramps and tube geometry are this instance's own GPU resources; nothing else references
-    // them once the renderer is gone.
-    for (const tex of this.rampTextures.values()) tex.destroy(true)
-    this.rampTextures.clear()
-    for (const geo of this.tubeGeometryCache.values()) geo.destroy(true)
+    // Tube geometry is this instance's own GPU resource; nothing else references it once the
+    // renderer is gone. (The distance shader's compiled GlProgram is a process-wide singleton and is
+    // deliberately NOT destroyed here -- another OsuRenderer may still be using it; the per-visual
+    // Shader wrappers around it hold nothing but a UniformGroup. Historical note: this renderer
+    // used to also bake a per-colour ramp *texture* here, and destroying those on dispose() -- every
+    // seek/retry, since loadBeatmap() disposes the outgoing renderer -- turned out to permanently
+    // poison PixiJS's shared default-mesh-shader BindGroup for the rest of the session; seq
+    // 2478873's slider-render crash reports trace back to that. The rewrite below no longer bakes
+    // ramp textures at all -- the cross-section is resolved in SliderBodyFilter's shader uniforms
+    // instead -- so that whole hazard class no longer exists.)
+    for (const tube of this.tubeGeometryCache.values()) tube.geometry.destroy(true)
     this.tubeGeometryCache.clear()
     // Skin element textures are shared, read-only skin art held in Pixi's own Assets cache (keyed by
     // the data-URI other renderer instances/modes may also be using), NOT this instance's private
@@ -2354,6 +2545,9 @@ export class OsuRenderer {
     // drawFlashlightMask's own doc comment for why it isn't one of the shared module-scope ones).
     this.flashlightGradient?.destroy()
     this.flashlightGradient = null
+    // kiaiGradient is unconditional (every instance has one — see drawKiaiWash's own doc comment)
+    // but is exactly as much this instance's private GPU resource as flashlightGradient is.
+    this.kiaiGradient.destroy()
 
     this.stage.removeChild(this.root)
     this.root.destroy({ children: true })
@@ -2403,15 +2597,30 @@ function resolveColourIndices(beatmap: Beatmap, paletteSize: number): number[] {
   return out
 }
 
+/**
+ * Detaches a slider body's GPU-side attachments before its container is destroyed.
+ *
+ * The geometry is owned by `tubeGeometryCache`, which destroys it on eviction, so the reference is
+ * pointed back at the shared empty one rather than left dangling. It is *not* set to null: Pixi's
+ * `Mesh.geometry` setter subscribes to the incoming geometry unconditionally, so assigning null
+ * throws — and this used to run inside `dispose()`, where the throw aborted the rest of the
+ * teardown and leaked every visual after the first slider.
+ *
+ * The pass-2 filter is per-visual and dies with it, but `destroy()` is called without arguments on
+ * purpose: `GlProgram.from` caches by source, so every SliderBodyFilter shares one program object
+ * and destroying that would break every other slider still on screen.
+ */
+function releaseSliderBody(v: SliderVisual): void {
+  v.body.geometry = EMPTY_TUBE_GEOMETRY
+  v.body.filters = []
+  v.bodyFilter.destroy()
+}
+
 function destroyVisualPool<T extends { container: Container }>(pool: ObjectPool<T>): void {
   let remaining = pool.pooledCount
   while (remaining-- > 0) {
     const visual = pool.acquire()
-    // Special handling for SliderVisual: clear geometry reference before destroying
-    if ('body' in visual && visual.body instanceof Mesh) {
-      // @ts-expect-error - Setting to null to break reference before destruction
-      visual.body.geometry = null
-    }
+    if (visual instanceof SliderVisual) releaseSliderBody(visual)
     visual.container.destroy({ children: true })
   }
 }

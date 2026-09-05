@@ -58,16 +58,24 @@ export function computeMaximumComboPortion(objects: readonly CatchObject[]): num
   return total > 0 ? total : 1
 }
 
-/** Fraction of all non-bonus scoring objects that are tiny droplets — sizes comboPortion vs dropletsPortion. */
+/**
+ * `CatchScoreProcessor.Reset`'s `fruitTinyScale`: `SmallTickHit_max / (SmallTickHit_max +
+ * Great_max)` — the denominator is tiny droplets + fruit *only*; droplets (LargeTickHit) are
+ * "*purposefully* not counted to match stable" (source's own comment). Sizes comboPortion vs
+ * dropletsPortion (§3.2). Previously this counted every non-banana object (fruit + droplet + tiny
+ * droplet) in the denominator, which shrinks the ratio on any beatmap with juice-stream droplets
+ * and shifts the comboPortion/dropletsPortion 600000/400000 split away from official (audit
+ * finding, confirmed_bug).
+ */
 export function computeTinyDropletRatio(objects: readonly CatchObject[]): number {
   let tiny = 0
-  let scoring = 0
+  let fruit = 0
   for (const obj of objects) {
-    if (obj.kind === 'banana') continue
-    scoring++
     if (obj.kind === 'tinyDroplet') tiny++
+    else if (obj.kind === 'fruit') fruit++
   }
-  return scoring > 0 ? tiny / scoring : 0
+  const divisor = tiny + fruit
+  return divisor > 0 ? tiny / divisor : 0
 }
 
 export interface CatchScoreInputs {

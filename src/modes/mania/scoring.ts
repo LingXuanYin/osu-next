@@ -50,11 +50,16 @@ function computeMaximumComboPortion(totalJudgements: number): number {
 
 export type ManiaRank = 'X' | 'S' | 'A' | 'B' | 'C' | 'D'
 
-/** docs Part 3.2 rank cutoffs; mania additionally requires an all-Great/Perfect run for X even at 100% accuracy. */
+/** docs Part 3.2 rank cutoffs. ManiaScoreProcessor.RankFromScore: base.RankFromScore's X cutoff is
+ *  `accuracy == 1` exactly, but mania upgrades ANY S-rank (accuracy >= 0.95) to X as long as every
+ *  judgement was Great/Perfect (no Good/Ok/Meh/Miss at all) — it does NOT require accuracy to be
+ *  exactly 1. A perfect all-Great run (no Perfects) sits at accuracy ~0.9836 (300/305) and must
+ *  still rank X.
+ *  https://raw.githubusercontent.com/ppy/osu/master/osu.Game.Rulesets.Mania/Scoring/ManiaScoreProcessor.cs */
 export function computeManiaRank(accuracy: number, hitCounts: Partial<Record<JudgementResult, number>>): ManiaRank {
   const belowGreatCount =
     (hitCounts.good ?? 0) + (hitCounts.ok ?? 0) + (hitCounts.meh ?? 0) + (hitCounts.miss ?? 0)
-  if (accuracy >= 1 && belowGreatCount === 0) return 'X'
+  if (accuracy >= 0.95 && belowGreatCount === 0) return 'X'
   if (accuracy >= 0.95) return 'S'
   if (accuracy >= 0.9) return 'A'
   if (accuracy >= 0.8) return 'B'
@@ -111,9 +116,14 @@ export class ManiaScoreProcessor {
   }
 
   /**
-   * docs Part 3.2: `TotalScore = round(ComputeTotalScore(comboProgress, accuracyProgress, bonus) x scoreMultiplier)`.
+   * docs Part 3.2 / ScoreProcessor.updateScore(): TWO independent roundings, not one —
+   * `TotalScoreWithoutMods = round(ComputeTotalScore(comboProgress, accuracyProgress, bonus))`,
+   * THEN `TotalScore = round(TotalScoreWithoutMods * scoreMultiplier)`. Collapsing this into a
+   * single `round(withoutMods * scoreMultiplier)` is wrong whenever scoreMultiplier != 1 (matches
+   * by coincidence only at the default multiplier of 1).
    * mania row: `150000*comboProgress + 850000*Acc^(2+2*Acc)*accuracyProgress + bonus`, bonus always 0 here.
    * `scoreMultiplier` is the product of active mods' score multipliers (1.0 with no mods).
+   * https://raw.githubusercontent.com/ppy/osu/master/osu.Game/Rulesets/Scoring/ScoreProcessor.cs
    */
   totalScore(scoreMultiplier = 1): number {
     if (this.totalJudgements <= 0) return 0
@@ -121,7 +131,8 @@ export class ManiaScoreProcessor {
     const accuracyProgress = this.judgedCount / this.totalJudgements
     const acc = this.accuracy
     const withoutMods = 150_000 * comboProgress + 850_000 * Math.pow(acc, 2 + 2 * acc) * accuracyProgress
-    return Math.round(withoutMods * scoreMultiplier)
+    const totalScoreWithoutMods = Math.round(withoutMods)
+    return Math.round(totalScoreWithoutMods * scoreMultiplier)
   }
 
   rank(): ManiaRank {

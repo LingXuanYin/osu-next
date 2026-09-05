@@ -9,7 +9,6 @@
 
 import { svgDataUri } from './svgShapes'
 import {
-  MANIA_COLUMN_COLOURS,
   approachCircleTexture,
   bananaTexture,
   catcherTexture,
@@ -25,10 +24,14 @@ import {
   hitcircleTexture,
   judgementBurstTexture,
   lightingTexture,
+  maniaColumnLightTexture,
+  maniaHitTargetTexture,
+  maniaKeyIconTexture,
+  maniaKeyLineTexture,
   maniaKeyTexture,
+  maniaNoteOverlayTexture,
   maniaNoteTexture,
   maniaStageBarTexture,
-  maniaStageHintTexture,
   maniaWarningArrowTexture,
   particleTexture,
   reverseArrowTexture,
@@ -160,25 +163,45 @@ function matchCursor(lower: string): string | null {
 
 // ---- osu!mania ----------------------------------------------------------------------------------
 
-function maniaColumnColour(col: string): string {
-  if (col === 's') return MANIA_COLUMN_COLOURS.special
-  const n = Number.parseInt(col, 10)
-  return n % 2 === 0 ? MANIA_COLUMN_COLOURS.normalB : MANIA_COLUMN_COLOURS.normalA
-}
+// Every mania fill texture is authored on a pure-white base (see textureLibrary.ts's osu!mania
+// section header) so ManiaRuleset's own per-column `.tint` is what actually colours a note/receptor —
+// the `colour` argument the builders below accept only exists to satisfy this file's shared
+// (name, colour) → texture matcher signature, and is ignored (`void colour`) by every one of them.
+const MANIA_WHITE_BASE = '#ffffff'
 
 function matchMania(lower: string): string | null {
+  // The UNTINTED half of a note/hold cap — an inset keyline for a head/tail, edge hairlines for a
+  // body (see maniaNoteOverlayTexture's own doc). A synthetic logical name, not an official osu! skin
+  // element: an imported real skin has no matching file for it, so `getTextureUrl` returns null and
+  // ManiaRuleset's overlay Sprite simply never gets a texture there — correct, since a real skin's
+  // own note image already bakes its own markings into the art. Checked before the plain note match
+  // below since '-overlay' would otherwise fail that regex's own end anchor.
+  const overlay = lower.match(/^mania-note(\d+|s)([hlt])?-overlay(-\d+)?$/)
+  if (overlay) return maniaNoteOverlayTexture(overlay[2] === 'l' ? 'body' : overlay[2] === 't' ? 'tail' : 'head')
+
   const note = lower.match(/^mania-note(\d+|s)([hlt])?(-\d+)?$/)
   if (note) {
-    const colour = maniaColumnColour(note[1])
     const variant = note[2] === 'h' ? 'head' : note[2] === 'l' ? 'body' : note[2] === 't' ? 'tail' : 'tap'
-    return maniaNoteTexture(colour, variant)
+    return maniaNoteTexture(MANIA_WHITE_BASE, variant)
   }
 
   const key = lower.match(/^mania-key(\d+|s)(d)?(-\d+)?$/)
-  if (key) return maniaKeyTexture(maniaColumnColour(key[1]), Boolean(key[2]))
+  if (key) return maniaKeyTexture(MANIA_WHITE_BASE, Boolean(key[2]))
+
+  // A receptor's own two sub-pieces (hit-target-edge line + paired dots) for an imported skin's own
+  // lookup — synthetic names, same deal as '-overlay' above: an imported skin has no file for them
+  // and simply renders its own `mania-key*` art instead.
+  if (/^mania-key-line$/.test(lower)) return maniaKeyLineTexture()
+  if (/^mania-key-icon$/.test(lower)) return maniaKeyIconTexture()
 
   if (/^mania-stage-(left|right)(-\d+)?$/.test(lower)) return maniaStageBarTexture()
-  if (/^mania-stage-(bottom|hint|light)(-\d+)?$/.test(lower)) return maniaStageHintTexture()
+  // Conventional osu! skin element names: '-hint'/'-bottom' is the hit-target bar notes land on,
+  // '-light' is the per-column key-press wash. Neither is used by this project's own default-skin
+  // render path (ManiaRuleset draws both as flat Graphics — see its LANDING_ZONE_*/JUDGEMENT_LINE_*
+  // constants); these exist only so an imported real skin's own request for either name resolves to
+  // *something* instead of silently rendering nothing.
+  if (/^mania-stage-(bottom|hint)(-\d+)?$/.test(lower)) return maniaHitTargetTexture()
+  if (/^mania-stage-light(-\d+)?$/.test(lower)) return maniaColumnLightTexture()
   if (/^mania-warningarrow$/.test(lower)) return maniaWarningArrowTexture()
 
   return null

@@ -1,30 +1,64 @@
-// docs/ALGORITHMS.md Part 3.2 — standardised scoring (lazer's current default), taiko row:
+// docs/ALGORITHMS.md Part 3.2 — standardised scoring (lazer's current default), taiko row.
+// Constants/formula shapes below are byte-verified against ppy/osu master:
 //
-//   ComputeTotalScore = 250000×comboProgress + 750000×Acc^3.6×accuracyProgress + bonus
-//   comboProgress    = currentComboPortion / maximumComboPortion
-//   accuracyProgress = currentAccuracyJudgementCount / maximumAccuracyJudgementCount
-//   Accuracy         = currentBaseScore / currentMaximumBaseScore   (running)
-//   GetComboScoreChange (taiko override) =
-//       GetBaseScoreForResult(type) × clamp(log4(comboAfterJudgement), 0.5, log4(400)) × strongScale
-//       strongScale = 3 (drumroll strong tick) | 7 (other strong/big hit) | 1 (otherwise)
+//   osu.Game/Rulesets/Scoring/ScoreProcessor.cs — ComputeTotalScore, ApplyResultInternal:
+//     ComputeTotalScore = 250000×comboProgress + 750000×Acc^3.6×accuracyProgress + bonusPortion
+//     comboProgress    = currentComboPortion / maximumComboPortion
+//     accuracyProgress = currentAccuracyJudgementCount / maximumAccuracyJudgementCount
+//     Accuracy         = currentBaseScore / currentMaximumBaseScore   (running)
+//     if (result.Type.IsBonus()) currentBonusPortion += GetBonusScoreChange(result)
+//     else if (result.Type.IsScorable()) currentComboPortion += GetComboScoreChange(result)
+//     currentMaximumBaseScore/currentAccuracyJudgementCount only advance when
+//       result.Judgement.MaxResult.AffectsAccuracy() — false for SmallBonus/LargeBonus (osu.Game/
+//       Rulesets/Scoring/HitResult.cs: AffectsAccuracy = IsScorable && !IsBonus), so bonus-type
+//       judgements (drumroll ticks, swell completion, strong-hit finishers) never touch accuracy%.
 //
-// Base score table (Part 3.2): Great 300, taiko-overridden Ok 150, Miss 0, SmallTickHit 10,
-// LargeTickHit 30 (used here for a "big"/strong drumroll's individual ticks), SmallBonus 10
-// (spinner shake ticks — bonus-only, does not touch combo/accuracy).
+//   osu.Game.Rulesets.Taiko/Scoring/TaikoScoreProcessor.cs:
+//     GetComboScoreChange(result) = GetBaseScoreForResult(result.Type)
+//         × clamp(log4(result.ComboAfterJudgement), 0.5, log4(400)) × strongScaleValue(result)
+//     GetBonusScoreChange(result) = base.GetBonusScoreChange(result) × strongScaleValue(result)
+//         (base.GetBonusScoreChange = GetBaseScoreForResult(result.Type), i.e. a FLAT value — the
+//         bonus path never applies the log4-combo curve)
+//     strongScaleValue(result) = result.HitObject is StrongNestedHitObject
+//         ? (strong.Parent is DrumRollTick ? 3 : 7) : 1
+//     GetBaseScoreForResult override: Ok => 150 (else falls through to the base table)
+//
+//   osu.Game/Rulesets/Scoring/ScoreProcessor.cs — GetBaseScoreForResult base table: Great/Perfect
+//     300, Ok 100 (taiko overrides to 150 above), Miss 0, SmallTickHit 10, SmallBonus 10, LargeBonus 50.
+//
+// Judgement routing (each MaxResult, byte-verified against the individual Taiko Judgements/*.cs
+// files, all `: TaikoJudgement`, base MaxResult = Great unless overridden below):
+//   - Hit note (don/kat circle)         -> TaikoJudgement,           MaxResult Great   (combo path)
+//   - DrumRollTick (drumroll tick)      -> TaikoDrumRollTickJudgement, MaxResult SmallBonus (bonus path,
+//       flat 10, no combo/accuracy contribution at all — DrumRoll.CreateJudgement() itself is an
+//       IgnoreJudgement, so the parent roll is never separately scored)
+//   - StrongNestedHitObject (2nd key
+//       press on a finisher note/tick)  -> TaikoStrongJudgement,      MaxResult LargeBonus (bonus path,
+//       flat 50 × strongScale — 7 for a finisher hit note, 3 for a strong drumroll tick's own 2nd
+//       press; HealthIncreaseFor => 0, comment "MainObject already changes HP")
+//   - Swell (the whole shake-to-fill object) -> TaikoSwellJudgement, MaxResult LargeBonus (bonus path,
+//       flat 50, awarded once when RequiredHits is reached — SwellTick itself is an IgnoreJudgement,
+//       0 score/health per shake)
 //
 // No mods are modelled in this pass (scoreMultiplier is always 1) — see gap list in the final summary.
 
 import type { TaikoObject } from './types'
 
-export type TaikoScoreJudgement = 'great' | 'ok' | 'miss' | 'tick' | 'bigTick'
+export type TaikoScoreJudgement = 'great' | 'ok' | 'miss'
 
 const BASE_SCORE: Record<TaikoScoreJudgement, number> = {
   great: 300,
   ok: 150,
   miss: 0,
-  tick: 10,
-  bigTick: 30,
 }
+
+/** SmallBonus/LargeBonus base score values (ScoreProcessor.cs's GetBaseScoreForResult table). */
+const SMALL_BONUS = 10 // drumroll tick (TaikoDrumRollTickJudgement.MaxResult)
+const LARGE_BONUS = 50 // strong-hit finisher / completed swell (TaikoStrongJudgement / TaikoSwellJudgement.MaxResult)
+
+/** strongScaleValue(result): 7 for a finisher hit note's strong nested hit, 3 for a strong drumroll tick's. */
+const STRONG_SCALE_HIT = 7
+const STRONG_SCALE_DRUMROLL_TICK = 3
 
 const LOG4_400 = Math.log(400) / Math.log(4)
 
@@ -34,27 +68,25 @@ function comboScoreChange(baseValue: number, comboAfter: number, strongScale: nu
   return baseValue * clamped * strongScale
 }
 
-/** Base score value for a hit-note judgement tier — exposed so callers can stash it for a later upgradeToStrong(). */
-export function getBaseScore(result: 'great' | 'ok' | 'miss'): number {
-  return BASE_SCORE[result]
-}
-
 interface ComboSlot {
   maxBase: number
   strongScale: number
 }
 
-/** Walks the converted object list once (load time) to build the "perfect play" combo/accuracy denominators. */
+/**
+ * Walks the converted object list once (load time) to build the "perfect play" combo/accuracy
+ * denominators. Only plain hit notes contribute — drumroll ticks (SmallBonus) and swells
+ * (LargeBonus) are bonus-type judgements, which AffectsAccuracy()/AffectsCombo() both classify as
+ * false (see file header), so official excludes them from maximumComboPortion and
+ * maximumAccuracyJudgementCount entirely.
+ */
 function buildMaxComboSequence(objects: TaikoObject[]): ComboSlot[] {
   const slots: ComboSlot[] = []
   for (const obj of objects) {
     if (obj.kind === 'hit') {
-      slots.push({ maxBase: BASE_SCORE.great, strongScale: obj.big ? 7 : 1 })
-    } else if (obj.kind === 'drumroll') {
-      const slot: ComboSlot = { maxBase: obj.big ? BASE_SCORE.bigTick : BASE_SCORE.tick, strongScale: obj.big ? 3 : 1 }
-      for (let i = 0; i < obj.totalTicks; i++) slots.push(slot)
+      slots.push({ maxBase: BASE_SCORE.great, strongScale: obj.big ? STRONG_SCALE_HIT : 1 })
     }
-    // spinners contribute bonus only, excluded from combo/accuracy denominators.
+    // drumrolls/spinners contribute bonus only, excluded from combo/accuracy denominators.
   }
   return slots
 }
@@ -115,33 +147,37 @@ export class TaikoScoreProcessor {
     this.currentAccuracyJudgementCount++
   }
 
-  /** Records one successful drumroll tick (never a miss — un-tapped ticks are simply skipped, no penalty). */
+  /**
+   * Records one successful drumroll tick (never a miss — un-tapped ticks are simply skipped, no
+   * penalty). Bonus-only, flat (no log4-combo scaling), and does NOT touch combo/base-score/
+   * accuracy — TaikoDrumRollTickJudgement.MaxResult is SmallBonus, which AffectsCombo()/
+   * AffectsAccuracy() both classify as false (see file header). `big` grants the strong-tick's own
+   * nested-hit bonus (flat LargeBonus×3) automatically alongside the tick, since this engine has no
+   * separate per-tick dual-key input state to gate a real second press on (unlike hit notes' own
+   * tryUpgradeToStrong, which does require one) — a documented simplification, not a magnitude error.
+   */
   recordDrumrollTick(big: boolean): void {
-    this.comboValue++
-    this.maxComboValue = Math.max(this.maxComboValue, this.comboValue)
-    const base = big ? BASE_SCORE.bigTick : BASE_SCORE.tick
-    const strongScale = big ? 3 : 1
-    this.currentComboPortion += comboScoreChange(base, this.comboValue, strongScale)
-    this.currentBaseScore += base
-    this.currentMaximumBaseScore += base
-    this.currentAccuracyJudgementCount++
-  }
-
-  /** Records one successful spinner shake — bonus-only, does not touch combo/accuracy (matches real taiko). */
-  recordSpinnerTick(): void {
-    this.bonusScore += 10 // SmallBonus
+    this.bonusScore += SMALL_BONUS + (big ? LARGE_BONUS * STRONG_SCALE_DRUMROLL_TICK : 0)
   }
 
   /**
-   * Retroactively applies the strong-hit (double-key) bonus to a hit note that was already judged
-   * as a normal (strongScale=1) hit — see TaikoRuleset's tryUpgradeToStrong. Only the combo-score
-   * portion changes; base score / accuracy are unaffected (matches the documented formula shape,
-   * where strongScale only appears inside GetComboScoreChange).
+   * Records the swell (spinner) being completed — i.e. RequiredHits reached. Bonus-only, flat,
+   * awarded once (TaikoSwellJudgement.MaxResult is LargeBonus; the per-shake SwellTick itself is an
+   * IgnoreJudgement worth 0, so individual shakes never call this or touch score at all).
    */
-  upgradeToStrong(baseValue: number, comboAtJudgement: number): void {
-    const before = comboScoreChange(baseValue, comboAtJudgement, 1)
-    const after = comboScoreChange(baseValue, comboAtJudgement, 7)
-    this.currentComboPortion += after - before
+  recordSwellComplete(): void {
+    this.bonusScore += LARGE_BONUS
+  }
+
+  /**
+   * Applies the strong-hit (double-key) finisher bonus once the second key lands within the window
+   * — see TaikoRuleset's tryUpgradeToStrong. Bonus-only, flat, and independent of the parent note's
+   * own base value/combo: official judges this as a wholly separate StrongNestedHitObject result
+   * (TaikoStrongJudgement, MaxResult LargeBonus) routed through GetBonusScoreChange = LargeBonus ×
+   * strongScaleValue(7) — never GetComboScoreChange, so it never touches currentComboPortion.
+   */
+  upgradeToStrong(): void {
+    this.bonusScore += LARGE_BONUS * STRONG_SCALE_HIT
   }
 
   get accuracy(): number {

@@ -30,6 +30,7 @@ import type {
   ScoreInput,
   TaikoDifficultyAttributes,
 } from '../types'
+import { createChunkGate } from '../chunkYield'
 
 // ---------------------------------------------------------------------------------------------
 // Shared math primitives (docs/ALGORITHMS.md §5.0 `DiffUtils`)
@@ -83,21 +84,31 @@ function erf(x: number): number {
   return sign * y
 }
 
-/** Winitzki closed-form approximation of erf^-1, refined by two Newton-Raphson steps against `erf`. */
+/**
+ * Winitzki closed-form approximation of erf^-1, ported exactly from real `DiffUtils.ErfInv`:
+ * a rational (a=0.147) approximation plus a correction term for x>=0.85 ("reduces max error from
+ * -0.005 to -0.00045", per the source comment) — NOT refined by any Newton-Raphson iteration.
+ * The previous implementation added two Newton steps against our local `erf()` (converging toward
+ * the mathematically exact inverse) and omitted the x>=0.85 correction term entirely; since taiko
+ * pp leans on `erfInv` throughout the deviation/UR pipeline, that made results diverge from real
+ * source's specific (slightly-off-from-exact) approximation rather than reproducing it bit-for-bit.
+ */
 function erfInv(x: number): number {
-  const xc = clamp(x, -1 + 1e-15, 1 - 1e-15)
+  if (x <= -1) return -Infinity
+  if (x >= 1) return Infinity
+  if (x === 0) return 0
+
   const a = 0.147
-  const ln1mx2 = Math.log(1 - xc * xc)
-  const part1 = 2 / (Math.PI * a) + ln1mx2 / 2
-  let result = Math.sign(xc) * Math.sqrt(Math.sqrt(part1 * part1 - ln1mx2 / a) - part1)
-  if (!Number.isFinite(result)) return result
-  for (let i = 0; i < 2; i++) {
-    const err = erf(result) - xc
-    const derivative = (2 / Math.sqrt(Math.PI)) * Math.exp(-result * result)
-    if (derivative <= 0 || !Number.isFinite(derivative)) break
-    result -= err / derivative
-  }
-  return result
+  const sgn = Math.sign(x)
+  const ax = Math.abs(x)
+
+  const ln = Math.log(1 - ax * ax)
+  const t1 = 2 / (Math.PI * a) + ln / 2
+  const t2 = ln / a
+  const baseApprox = Math.sqrt(t1 * t1 - t2) - t1
+
+  const c = ax >= 0.85 ? Math.pow((ax - 0.85) / 0.293, 8) : 0
+  return sgn * (Math.sqrt(baseApprox) + c)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -182,15 +193,21 @@ export function buildDifficultyHitObjects(beatmap: Beatmap, clockRate: number): 
   const result: TaikoDifficultyHitObject[] = []
   let previousDeltaTime = 0
 
-  for (let i = 0; i < circles.length; i++) {
+  // Verified against real `TaikoDifficultyCalculator.CreateDifficultyHitObjects`: the loop is
+  // `for (int i = 2; i < beatmap.HitObjects.Count; i++)` — the first two hit objects of the whole
+  // beatmap never get a `TaikoDifficultyHitObject` and don't participate in any skill evaluation.
+  // `circles[i-1]` is still used as the DeltaTime reference for the first produced object (i=2),
+  // exactly as real `TaikoDifficultyHitObject`'s base-class DeltaTime is derived from `lastObject`
+  // (`beatmap.HitObjects[i-1]`) regardless of whether that earlier object itself got an entry.
+  for (let i = 2; i < circles.length; i++) {
     const circle = circles[i]
     const startTime = circle.time / clockRate
     const hitType: HitType = circle.hitSound.whistle || circle.hitSound.clap ? 'kat' : 'don'
 
-    const rawDeltaTime = i === 0 ? 0 : (circle.time - circles[i - 1].time) / clockRate
+    const rawDeltaTime = (circle.time - circles[i - 1].time) / clockRate
     const deltaTime = Math.max(rawDeltaTime, 1)
 
-    const rhythmRatio = i < 2 || previousDeltaTime <= 0 ? 1 : clamp(deltaTime / previousDeltaTime, 0.1, 10)
+    const rhythmRatio = previousDeltaTime <= 0 ? 1 : clamp(deltaTime / previousDeltaTime, 0.1, 10)
 
     // APPROX: EffectiveBPM = underlying BPM * current SV multiplier * beatmap slider multiplier.
     // The doc names this quantity but does not spell out the exact composition; this reproduces
@@ -207,7 +224,7 @@ export function buildDifficultyHitObjects(beatmap: Beatmap, clockRate: number): 
     const density = expectedDeltaTime / Math.max(1, deltaTime)
 
     result.push({
-      index: i,
+      index: result.length,
       startTime,
       hitType,
       deltaTime,
@@ -253,11 +270,12 @@ interface ColourData {
   repetitionInterval: number[]
 }
 
-function buildColourData(objects: TaikoDifficultyHitObject[]): ColourData {
+async function buildColourData(objects: TaikoDifficultyHitObject[]): Promise<ColourData> {
   const monoStreaks: MonoStreak[] = []
   const streakOf: number[] = new Array(objects.length).fill(-1)
   const localMonoIndex: number[] = new Array(objects.length).fill(0)
 
+  const gate = createChunkGate()
   for (let i = 0; i < objects.length; i++) {
     const prev = monoStreaks[monoStreaks.length - 1]
     if (!prev || prev.hitType !== objects[i].hitType) {
@@ -267,6 +285,7 @@ function buildColourData(objects: TaikoDifficultyHitObject[]): ColourData {
     }
     streakOf[i] = monoStreaks.length - 1
     localMonoIndex[i] = monoStreaks[monoStreaks.length - 1].length - 1
+    await gate.tick()
   }
 
   // AlternatingMonoPattern: consecutive mono streaks of equal length (e.g. d-d-k-k-d-d all length 2).
@@ -362,9 +381,10 @@ function consistentRatioPenalty(objects: TaikoDifficultyHitObject[], index: numb
  * * repeatingValue), which is preserved here even though only the *sum* of applicable levels is
  * stored per object.
  */
-function evaluateColourDifficulty(objects: TaikoDifficultyHitObject[], colour: ColourData): number[] {
+async function evaluateColourDifficulty(objects: TaikoDifficultyHitObject[], colour: ColourData): Promise<number[]> {
   const values = new Array(objects.length).fill(0)
 
+  const gate = createChunkGate()
   for (let streakIdx = 0; streakIdx < colour.monoStreaks.length; streakIdx++) {
     const streak = colour.monoStreaks[streakIdx]
     const firstObjectIndex = streak.startIndex
@@ -389,6 +409,7 @@ function evaluateColourDifficulty(objects: TaikoDifficultyHitObject[], colour: C
     if (monoDepth === 0 && altDepth === 0) difficulty += repeatingValue // ...and its repeating pattern
 
     values[firstObjectIndex] = difficulty * consistentRatioPenalty(objects, firstObjectIndex)
+    await gate.tick()
   }
 
   return values
@@ -664,7 +685,7 @@ function sameRhythmGroupDifficulty(groups: RhythmGroup[], groupIndex: number, hi
  * groups' ratio difficulty) * repeatedIntervalPenalty * longGapPenalty` (not the previous flat
  * per-object heuristic that scored every note independently).
  */
-export function evaluateRhythm(objects: TaikoDifficultyHitObject[], greatHitWindow: number, staminaRaw: number[]): number[] {
+export async function evaluateRhythm(objects: TaikoDifficultyHitObject[], greatHitWindow: number, staminaRaw: number[]): Promise<number[]> {
   const values = new Array(objects.length).fill(0)
   if (objects.length === 0) return values
 
@@ -681,10 +702,11 @@ export function evaluateRhythm(objects: TaikoDifficultyHitObject[], greatHitWind
     for (let gi = pg.firstGroupIndex; gi <= pg.lastGroupIndex; gi++) patternGroupOf[gi] = pi
   })
 
+  const gate = createChunkGate()
   for (let i = 0; i < objects.length; i++) {
     const gi = rhythmGroupOf[i]
     const group = rhythmGroups[gi]
-    if (group.startIndex !== i) continue // only the first object of a same-rhythm group scores
+    if (group.startIndex !== i) { await gate.tick(); continue } // only the first object of a same-rhythm group scores
 
     const sameRhythm = 10.0 * sameRhythmGroupDifficulty(rhythmGroups, gi, greatHitWindow)
     const intervalPenalty = repeatedIntervalPenalty(rhythmGroups, gi, greatHitWindow)
@@ -702,6 +724,7 @@ export function evaluateRhythm(objects: TaikoDifficultyHitObject[], greatHitWind
     const staminaGate = logistic(staminaRaw[i] - 0.5, 1 / 15, 50)
 
     values[i] = difficulty * staminaGate
+    await gate.tick()
   }
 
   return values
@@ -713,12 +736,13 @@ export function evaluateRhythm(objects: TaikoDifficultyHitObject[], greatHitWind
  * 560 but shifted/dampened by a density penalty), replacing the previously-guessed logistic
  * widths (0.02) and high-centre dampening (600 - 40*density) with the real ranges/constants.
  */
-function evaluateReading(objects: TaikoDifficultyHitObject[], colour: ColourData): number[] {
+async function evaluateReading(objects: TaikoDifficultyHitObject[], colour: ColourData): Promise<number[]> {
   const values = new Array(objects.length).fill(0)
 
   const midCentre = 420, midRange = 120 // VelocityRange(360, 480)
   const highCentreBase = 560, highRange = 160 // VelocityRange(480, 640)
 
+  const gate = createChunkGate()
   for (let i = 0; i < objects.length; i++) {
     const effectiveBPM = Math.max(1, objects[i].effectiveBPM)
     const objectDensity = objects[i].density
@@ -740,6 +764,7 @@ function evaluateReading(objects: TaikoDifficultyHitObject[], colour: ColourData
     value *= monoAttenuation
 
     values[i] = value
+    await gate.tick()
   }
 
   return values
@@ -751,12 +776,13 @@ interface StaminaContext {
   availableFingers: number[]
 }
 
-function buildStaminaContext(objects: TaikoDifficultyHitObject[], colour: ColourData): StaminaContext {
+async function buildStaminaContext(objects: TaikoDifficultyHitObject[], colour: ColourData): Promise<StaminaContext> {
   const prevMonoDelta: (number | null)[] = new Array(objects.length).fill(null)
   const prevAnyDelta: (number | null)[] = new Array(objects.length).fill(null)
   const availableFingers: number[] = new Array(objects.length).fill(8)
   const lastOfType: Partial<Record<HitType, number>> = {}
 
+  const gate = createChunkGate()
   for (let i = 0; i < objects.length; i++) {
     const obj = objects[i]
     const lastSame = lastOfType[obj.hitType]
@@ -770,6 +796,7 @@ function buildStaminaContext(objects: TaikoDifficultyHitObject[], colour: Colour
     const streak = colour.monoStreaks[colour.streakOf[i]]
     const timeSinceStreakStart = obj.startTime - objects[streak.startIndex].startTime
     availableFingers[i] = timeSinceStreakStart < 300 ? 2 : 8
+    await gate.tick()
   }
 
   return { prevMonoDelta, prevAnyDelta, availableFingers }
@@ -779,13 +806,15 @@ function speedBonus(interval: number): number {
   return 20 / Math.max(interval, 1)
 }
 
-function evaluateStamina(objects: TaikoDifficultyHitObject[], ctx: StaminaContext, singleColour: boolean): number[] {
+async function evaluateStamina(objects: TaikoDifficultyHitObject[], ctx: StaminaContext, singleColour: boolean): Promise<number[]> {
   const values = new Array(objects.length).fill(0)
 
+  const gate = createChunkGate()
   for (let i = 0; i < objects.length; i++) {
     const mono = ctx.prevMonoDelta[i]
     if (mono === null) {
       values[i] = 0
+      await gate.tick()
       continue
     }
 
@@ -802,6 +831,7 @@ function evaluateStamina(objects: TaikoDifficultyHitObject[], ctx: StaminaContex
     // afterwards in applyMonoStaminaDamping (needs colour grouping, not available in this loop).
 
     values[i] = value
+    await gate.tick()
   }
 
   return values
@@ -946,7 +976,7 @@ export class TaikoDifficultyCalculatorCurrent implements DifficultyCalculator {
   readonly version: DifficultyCalculatorVersion = 'current'
   readonly mode = 'taiko' as const
 
-  calculate(beatmap: Beatmap, mods?: string[]): TaikoDifficultyAttributesCurrent {
+  async calculate(beatmap: Beatmap, mods?: string[]): Promise<TaikoDifficultyAttributesCurrent> {
     const modAdjust = resolveMods(mods)
     const od = clamp(beatmap.difficulty.overallDifficulty * modAdjust.odMultiplier, 0, 10)
 
@@ -973,16 +1003,19 @@ export class TaikoDifficultyCalculatorCurrent implements DifficultyCalculator {
       }
     }
 
-    const colour = buildColourData(objects)
-    const staminaCtx = buildStaminaContext(objects, colour)
+    // 2026-07 main-thread-freeze fix (difficulty/chunkYield.ts): every one of these pre-processing
+    // passes and the unified per-object skill loop below now yields internally/at this call site —
+    // same sequential order as before, just each `await`ed in turn.
+    const colour = await buildColourData(objects)
+    const staminaCtx = await buildStaminaContext(objects, colour)
 
-    const staminaRaw = evaluateStamina(objects, staminaCtx, false)
-    const monoStaminaRaw = evaluateStamina(objects, staminaCtx, true)
+    const staminaRaw = await evaluateStamina(objects, staminaCtx, false)
+    const monoStaminaRaw = await evaluateStamina(objects, staminaCtx, true)
     applyMonoStaminaDamping(monoStaminaRaw, colour)
 
-    const rhythmRaw = evaluateRhythm(objects, greatHitWindow, staminaRaw)
-    const readingRaw = evaluateReading(objects, colour)
-    const colourRaw = evaluateColourDifficulty(objects, colour)
+    const rhythmRaw = await evaluateRhythm(objects, greatHitWindow, staminaRaw)
+    const readingRaw = await evaluateReading(objects, colour)
+    const colourRaw = await evaluateColourDifficulty(objects, colour)
 
     const rhythmSkill = new StrainSkill(RHYTHM_DECAY, RHYTHM_SKILL_MULTIPLIER)
     const readingSkill = new StrainSkill(READING_DECAY, READING_SKILL_MULTIPLIER)
@@ -990,6 +1023,7 @@ export class TaikoDifficultyCalculatorCurrent implements DifficultyCalculator {
     const staminaSkill = new StrainSkill(STAMINA_DECAY, STAMINA_SKILL_MULTIPLIER)
     const monoStaminaSkill = new StrainSkill(STAMINA_DECAY, STAMINA_SKILL_MULTIPLIER)
 
+    const skillLoopGate = createChunkGate()
     for (let i = 0; i < objects.length; i++) {
       const { startTime, deltaTime } = objects[i]
       rhythmSkill.process(startTime, deltaTime, rhythmRaw[i])
@@ -997,6 +1031,7 @@ export class TaikoDifficultyCalculatorCurrent implements DifficultyCalculator {
       colourSkill.process(startTime, deltaTime, colourRaw[i])
       staminaSkill.process(startTime, deltaTime, staminaRaw[i])
       monoStaminaSkill.process(startTime, deltaTime, monoStaminaRaw[i])
+      await skillLoopGate.tick()
     }
     rhythmSkill.finish()
     readingSkill.finish()
@@ -1012,10 +1047,14 @@ export class TaikoDifficultyCalculatorCurrent implements DifficultyCalculator {
     // orders of magnitude larger and skewed `patternMultiplier` well above its real range.
     const staminaSkillScaled = staminaSkill.difficultyValue() * X_STAMINA * DIFFICULTY_MULTIPLIER
     const colourSkillScaled = colourSkill.difficultyValue() * X_COLOUR * DIFFICULTY_MULTIPLIER
-    const patternMultiplier = Math.pow(
-      Math.max(staminaSkillScaled, 1e-9) * Math.max(colourSkillScaled, 1e-9),
-      0.1,
-    )
+    // Verified against real `TaikoDifficultyCalculator.CreateDifficultyAttributes`:
+    // `patternMultiplier = DiffUtils.Pow(staminaSkill * colourSkill, 0.10)` with no epsilon guard —
+    // `DiffUtils.Pow(double,double)` is plain `Math.Pow`, and `Math.Pow(0, 0.1) == 0` (not NaN,
+    // since the exponent is positive), so a zero stamina/colour skill is meant to zero this out.
+    // The previous `Math.max(x, 1e-9)` floor on each factor was an unnecessary guard against a
+    // NaN risk that doesn't exist here, and it corrupted this value (and the `rhythmP` peaks that
+    // depend on it) whenever either skill was genuinely 0.
+    const patternMultiplier = Math.pow(staminaSkillScaled * colourSkillScaled, 0.1)
     const staminaDifficultStrains = staminaSkill.countTopWeightedStrains()
     const strainLengthBonus = 1 + 0.15 * reverseLerp(staminaDifficultStrains, 1000, 1555)
 
@@ -1065,6 +1104,7 @@ export class TaikoDifficultyCalculatorCurrent implements DifficultyCalculator {
     // are combined, take the top-5%-average, and measure how much of the map's difficulty is
     // consistently present vs. concentrated in a few hard spots.
     const perObjectCombined: number[] = new Array(objects.length)
+    const combineGate = createChunkGate()
     for (let i = 0; i < objects.length; i++) {
       const rhythmP = rhythmRaw[i] * RHYTHM_SKILL_MULTIPLIER * X_RHYTHM * DIFFICULTY_MULTIPLIER * patternMultiplier
       const readingP = readingRaw[i] * READING_SKILL_MULTIPLIER * X_READING * DIFFICULTY_MULTIPLIER
@@ -1073,9 +1113,15 @@ export class TaikoDifficultyCalculatorCurrent implements DifficultyCalculator {
         staminaRaw[i] * STAMINA_SKILL_MULTIPLIER * X_STAMINA * DIFFICULTY_MULTIPLIER * strainLengthBonus
       const mechanical = pnorm(1.5, colourP, staminaP)
       perObjectCombined[i] = pnorm(2, mechanical, rhythmP, readingP)
+      await combineGate.tick()
     }
     const sortedObjDiff = [...perObjectCombined].sort((a, b) => b - a)
-    const topCount = Math.max(1, Math.ceil(sortedObjDiff.length * 0.05))
+    // Verified against real `combinedDifficultyValue`:
+    // `hitObjectStrainPeaks.OrderDescending().Take(1 + hitObjectStrainPeaks.Count / 20).Average()`
+    // — integer (floor) division, then +1, NOT `ceil(count * 0.05)`. These only coincide when
+    // `count` isn't a multiple of 20; at multiples of 20 (a common object count) real source takes
+    // one more object than `ceil(count/20)` does.
+    const topCount = 1 + Math.floor(sortedObjDiff.length / 20)
     const topAverage = sortedObjDiff.slice(0, topCount).reduce((s, v) => s + v, 0) / topCount
     const totalObjDiff = perObjectCombined.reduce((s, v) => s + v, 0)
     const consistencyFactor = topAverage > 0 ? totalObjDiff / (topAverage * perObjectCombined.length) : 0
@@ -1083,7 +1129,11 @@ export class TaikoDifficultyCalculatorCurrent implements DifficultyCalculator {
     // MonoStaminaFactor (§5.2.3 step 9)
     const staminaOverall = staminaSkill.difficultyValue()
     const monoStaminaOverall = monoStaminaSkill.difficultyValue()
-    const monoStaminaFactor = staminaOverall > 0 ? Math.pow(monoStaminaOverall / staminaOverall, 5) : 0
+    // Verified against real `CreateDifficultyAttributes`:
+    // `monoStaminaFactor = staminaSkill == 0 ? 1 : DiffUtils.Pow(monoStaminaSkill / staminaSkill, 5)`
+    // — the zero-stamina fallback is 1, not 0 (this feeds an exponent/shift in the pp curve where
+    // 0 vs 1 are qualitatively different, not just "small vs zero").
+    const monoStaminaFactor = staminaOverall > 0 ? Math.pow(monoStaminaOverall / staminaOverall, 5) : 1
 
     // monoStaminaRating: not a literal exposed SR-scale field in the doc (only the *Factor* used
     // for pp is named there) — derived here as staminaRating scaled by the same skill-value ratio
@@ -1160,7 +1210,15 @@ export class TaikoPerformanceCalculatorCurrent implements PerformanceCalculator 
     const ur = computeDeviationUpperBound(attrs.greatHitWindow, score.countGreat, totalHits) * 10
     const totalDifficultHits = totalHits * attrs.consistencyFactor
 
-    const difficultyValue = computeDifficultyValue(attrs, ur, totalDifficultHits, score.countMiss, hidden, flashlight)
+    const difficultyValue = computeDifficultyValue(
+      attrs,
+      ur,
+      totalHits,
+      totalDifficultHits,
+      score.countMiss,
+      hidden,
+      flashlight,
+    )
     const accuracyValue = computeAccuracyValue(attrs, ur, totalDifficultHits, totalHits, hidden, flashlight)
 
     return difficultyValue + accuracyValue
@@ -1191,12 +1249,23 @@ function computeRhythmPenalty(attrs: TaikoDifficultyAttributesCurrent, ur: numbe
 function computeDifficultyValue(
   attrs: TaikoDifficultyAttributesCurrent,
   ur: number,
+  totalHits: number,
   totalDifficultHits: number,
   countMiss: number,
   hidden: boolean,
   flashlight: boolean,
 ): number {
-  const rhythmPenalty = computeRhythmPenalty(attrs, ur, totalDifficultHits > 0 ? totalDifficultHits : 1)
+  // Verified against real `computeDifficultyValue`:
+  //   if (estimatedUnstableRate == null || totalDifficultHits == 0) return 0;
+  if (!Number.isFinite(ur) || totalDifficultHits === 0) return 0
+
+  // `computeDeviationUpperBound`'s sample size `n` is always the class field `totalHits` (the raw
+  // great+ok+meh+miss count), for BOTH the rhythmExpectedUnstableRate(1.0) and
+  // rhythmMaximumUnstableRate(0.8) calls — never the ConsistencyFactor-scaled `totalDifficultHits`.
+  // Previously this function was passed `totalDifficultHits` (a decimal, scaled-down value) under
+  // the parameter name `totalHits`, systematically narrowing the Wilson confidence interval used
+  // to derive the rhythm penalty's logistic midpoint/slope.
+  const rhythmPenalty = computeRhythmPenalty(attrs, ur, totalHits)
 
   const baseDifficulty = 5 * Math.max(1, (attrs.starRating * rhythmPenalty) / 0.11) - 4
   let difficultyValue = Math.min(
@@ -1213,11 +1282,18 @@ function computeDifficultyValue(
 
   // Mod bonuses, verified against real `computeDifficultyValue`. isConvert is always false in this
   // project (no cross-mode conversion pipeline); the "Classic" mod isn't modelled either, so
-  // `isClassic` is always false too — which, per real source, means the HD bonus's `!isClassic`
-  // branch (a further ×0.2 reduction) always applies here. Previously this used a flat `×1.1`,
-  // ~5x too generous (real non-convert/non-classic HD bonus is `0.1 * 0.2 = 0.02`, i.e. `×1.02`).
+  // `isClassic` is always false too. Real source:
+  //   if (HD) { hiddenBonus = isConvert ? 0.025 : 0.1;
+  //             if (!FL) { if (!isClassic) hiddenBonus *= 0.2; if (EZ && isClassic) hiddenBonus *= 0.5; }
+  //             difficultyValue *= 1 + hiddenBonus; }
+  // The `!isClassic` ×0.2 reduction is nested INSIDE a `!FL` check — when Hidden+Flashlight are
+  // both active, hiddenBonus stays at the full 0.1 (`×1.10`). Previously this project applied the
+  // ×0.2 reduction unconditionally regardless of Flashlight, giving only `×1.02` for HD+FL instead
+  // of the real `×1.10` (Flashlight's own separate multiplier, applied further below, is unaffected
+  // by this).
   if (hidden) {
-    const hiddenBonus = 0.1 * 0.2
+    let hiddenBonus = 0.1
+    if (!flashlight) hiddenBonus *= 0.2
     difficultyValue *= 1 + hiddenBonus
   }
   if (flashlight) {

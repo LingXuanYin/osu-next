@@ -38,6 +38,7 @@ import { difficultyRange, csToRadius } from '../../beatmap/difficultyRanges'
 import { buildSliderPath, positionAtSlide } from '../../beatmap/sliderPath'
 import type { SliderPath, Vec2 } from '../../beatmap/sliderPath'
 import { computeStacking, stackOffsetFor } from '../../beatmap/stacking'
+import { createChunkGate } from '../chunkYield'
 
 // ---------------------------------------------------------------------------------------------
 // Small vector helpers (local — sliderPath.ts only exports the Vec2 type, not the arithmetic).
@@ -147,6 +148,28 @@ const MIN_DELTA_TIME = 25
 const ASSUMED_SLIDER_RADIUS = NORMALIZED_RADIUS * 1.8
 const MAXIMUM_SLIDER_RADIUS = NORMALIZED_RADIUS * 2.4
 
+/** Mirrors `difficulty/osu/current/difficultyHitObject.ts`'s own `MAX_NESTED_PER_SLIDER`: a
+ *  pathological slider velocity/tick-rate combination (an extremely small but nonzero
+ *  `tickDistance`) can make `computeSliderLazyCursor`'s tick-placement loop below run for
+ *  effectively unbounded iterations per span, which — unlike the `current` calculator, which
+ *  already has this cap on its own nested-object generation — this classic implementation had no
+ *  protection against at all, and was confirmed (2026-07) to OOM-crash the process outright on a
+ *  real community beatmap once the `current`-path crash was fixed and this parallel path became
+ *  reachable in its place (switching "难度版本" to classic on the same set). 10,000 ticks in a
+ *  single span is already far beyond anything a real playable slider ever needs. */
+const MAX_TICKS_PER_SPAN = 10_000
+
+/** Companion to `MAX_TICKS_PER_SPAN`, bounding the *other* axis: `slides` (repeat count) itself
+ *  can independently be pathological (a slider with hundreds of thousands of repeats), and unlike
+ *  `current`'s single `nested.length >= MAX_NESTED_PER_SLIDER` check — which sits inside the outer
+ *  per-span loop and `break outer`s it too — `MAX_TICKS_PER_SPAN` alone only bounds ticks *within*
+ *  a span; the outer `for (span < slides)` loop below still ran the full `slides` times regardless,
+ *  pushing at least one repeat/tail point per iteration. Confirmed (2026-07) to still OOM-crash the
+ *  classic calculator on a real community beatmap even after the per-span cap above landed. Total
+ *  nested points (ticks + repeats + tail) across the *whole* slider is capped here, matching
+ *  `current`'s total-not-per-span semantics. */
+const MAX_TOTAL_NESTED_POINTS = 10_000
+
 function scalingFactorFor(radius: number): number {
   let factor = NORMALIZED_RADIUS / radius
   if (radius < 30) factor *= 1 + Math.min(30 - radius, 5) / 50
@@ -175,12 +198,16 @@ function computeSliderLazyCursor(
   if (spanLength <= 0 || slides <= 0) return { lazyEndPos: stackedHeadPos, travelDistance: 0, comboCount: 1 }
 
   const points: Array<{ spanProgress: number; isRepeat: boolean }> = []
-  for (let span = 0; span < slides; span++) {
+  outer: for (let span = 0; span < slides; span++) {
     if (Number.isFinite(tickDistance) && tickDistance > 0) {
-      for (let d = tickDistance; d < spanLength - 1; d += tickDistance) {
+      let ticksThisSpan = 0
+      for (let d = tickDistance; d < spanLength - 1 && ticksThisSpan < MAX_TICKS_PER_SPAN; d += tickDistance) {
+        if (points.length >= MAX_TOTAL_NESTED_POINTS) break outer
         points.push({ spanProgress: span + d / spanLength, isRepeat: false })
+        ticksThisSpan++
       }
     }
+    if (points.length >= MAX_TOTAL_NESTED_POINTS) break outer
     const isTail = span === slides - 1
     points.push({ spanProgress: span + 1, isRepeat: !isTail })
   }
@@ -521,7 +548,7 @@ export class OsuClassicDifficultyCalculator implements DifficultyCalculator {
   readonly version = 'classic' as const
   readonly mode = 'osu' as const
 
-  calculate(beatmap: Beatmap, mods: string[] = []): OsuClassicDifficultyAttributes {
+  async calculate(beatmap: Beatmap, mods: string[] = []): Promise<OsuClassicDifficultyAttributes> {
     const modded = resolveMods(beatmap.difficulty, mods)
     const radius = csToRadius(modded.cs)
     const scalingFactor = scalingFactorFor(radius)
@@ -535,6 +562,10 @@ export class OsuClassicDifficultyCalculator implements DifficultyCalculator {
     const speed = new SpeedSkill(hitWindowGreatMs)
     const flashlight = new FlashlightSkill()
 
+    // 2026-07 main-thread-freeze fix (difficulty/chunkYield.ts): one shared outer loop drives all
+    // 4 skills at once, so a single gate covers all of them — same insertion point the design doc
+    // calls out for this file (a single unified `for` over `diffObjects`).
+    const gate = createChunkGate()
     let prev: DiffObject | null = null
     for (const obj of diffObjects) {
       aimWithSliders.process(obj, prev)
@@ -542,6 +573,7 @@ export class OsuClassicDifficultyCalculator implements DifficultyCalculator {
       speed.process(obj, prev)
       flashlight.process(obj, prev)
       prev = obj
+      await gate.tick()
     }
 
     const aimRating = Math.sqrt(aimWithSliders.difficultyValue()) * RATING_SCALE

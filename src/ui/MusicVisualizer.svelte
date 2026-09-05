@@ -18,8 +18,9 @@
   //   · progress 是一颗沿着这条绽放轮廓公转的彗星（带回溯拖尾），把"现在放到哪儿"钉在唯一的这条
   //     轮廓上。
   //
-  // 配色：绽放体本体用中心→边缘的径向渐变（--accent-bright → --accent → --cyan），是这团光自己的
-  // 材质；--violet 只留给粒子/彗星这些"实时能量事件"作高光——全图一套色彩语法。
+  // 配色：绽放体本体是一块**纯色**（--accent 半透明色块），不用任何渐变堆立体感——体积感全部交给
+  // 「描边 + 内嵌细边高光 + shadow 发光(glow)」这三样扁平手法（与 osu!lazer Argon 的界面语言一致）；
+  // --violet 只留给粒子/彗星这些"实时能量事件"作高光——全图一套色彩语法。
   //
   // 只用 Canvas2D，不开第二个 WebGL 上下文（PixiJS 游玩渲染已占一个，浏览器对同时存活的 WebGL
   // 上下文有硬上限）。无 analyser（没有实时音频）时优雅退化：频谱项平滑衰减到 0，只剩密度外形本身 +
@@ -297,18 +298,29 @@
   }
 
   // --- 绘制 --------------------------------------------------------------------------------------
-  /** 中心随总能量呼吸的辉光。 */
+  /** 中心随总能量呼吸的核心。扁平版：一块纯色圆盘 + 一圈 1px 细边高光环，外扩的光由 shadowBlur
+   *  负责（等价于 CSS box-shadow glow，不是渐变填充）。原来这里是"中心亮→外围透明"的径向渐变
+   *  光晕，那种气泡/喷枪质感正是要去掉的东西。 */
   function drawCentralGlow(ctx: CanvasRenderingContext2D, scene: Scene, t: number, energy: number): void {
     const breathe = 0.45 + energy * 0.9 + (reducedMotion ? 0 : 0.05 * Math.sin(t / 1400))
-    const r = scene.baseR * (1.5 + energy * 0.7)
-    const g = ctx.createRadialGradient(scene.cx, scene.cy, 0, scene.cx, scene.cy, r)
-    g.addColorStop(0, rgba(palette.accentBright, 0.22 * breathe))
-    g.addColorStop(0.6, rgba(palette.accent, 0.10 * breathe))
-    g.addColorStop(1, 'rgba(0,0,0,0)')
-    ctx.fillStyle = g
+    const coreR = scene.baseR * (0.34 + energy * 0.18)
+
+    // glow 半径不跟画布线性放大（否则大画布上那圈软光又会糊成渐变），钳到一个"永远只是一层薄发光"的量。
+    ctx.save()
+    ctx.shadowBlur = Math.min(26, scene.baseR * 0.45) + energy * 16
+    ctx.shadowColor = rgba(palette.accent, Math.min(0.6, 0.4 * breathe))
+    ctx.fillStyle = rgba(palette.accent, Math.min(0.4, 0.26 * breathe))
     ctx.beginPath()
-    ctx.arc(scene.cx, scene.cy, r, 0, TAU)
+    ctx.arc(scene.cx, scene.cy, coreR, 0, TAU)
     ctx.fill()
+    ctx.restore()
+
+    // 细边高光：把核心的边界钉死成一条硬边，代替渐变承担"这里是中心"的层次交代。永远保持发丝级。
+    ctx.beginPath()
+    ctx.arc(scene.cx, scene.cy, coreR, 0, TAU)
+    ctx.strokeStyle = rgba(palette.accentBright, Math.min(0.7, 0.5 * breathe))
+    ctx.lineWidth = Math.max(1, Math.min(2, scene.baseR * 0.02))
+    ctx.stroke()
   }
 
   /** 回声环：同一条轮廓在最近几次频谱采样上的样子，略微放大、渐隐地套在外面，像声波往外扩散的余韵。
@@ -324,15 +336,20 @@
     }
   }
 
-  /** 主绽放体：中心→边缘的径向渐变填充 + 描边辉光。 */
+  /** 主绽放体（扁平）：一块纯色填充 + 内嵌细边高光 + 外描边辉光。原来是中心→边缘的径向渐变，
+   *  读起来像喷枪画的气泡；现在整团是一个均匀色块，边界感全部由两条描边给出——
+   *  内侧一条低亮度宽边（clip 进轮廓内画，等价于 CSS inset highlight），外侧一条 2px 亮边 + glow。 */
   function drawBloom(ctx: CanvasRenderingContext2D, scene: Scene, path: Path2D): void {
-    const outer = scene.baseR + scene.densityAmp + scene.specAmp
-    const grad = ctx.createRadialGradient(scene.cx, scene.cy, scene.baseR * 0.15, scene.cx, scene.cy, outer)
-    grad.addColorStop(0, rgba(palette.accentBright, 0.30))
-    grad.addColorStop(0.55, rgba(palette.accent, 0.20))
-    grad.addColorStop(1, rgba(palette.cyan, 0.05))
-    ctx.fillStyle = grad
+    ctx.fillStyle = rgba(palette.accent, 0.22)
     ctx.fill(path)
+
+    // 内嵌高光带的宽度跟着绽放体尺寸走，这样小挂件和全屏过渡上"扁平色块 + 内边"的比例读起来一致。
+    ctx.save()
+    ctx.clip(path)
+    ctx.strokeStyle = rgba(palette.accentBright, 0.22)
+    ctx.lineWidth = Math.max(6, scene.baseR * 0.34)
+    ctx.stroke(path)
+    ctx.restore()
 
     ctx.strokeStyle = rgb(palette.accentBright)
     ctx.lineWidth = 2

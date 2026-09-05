@@ -51,7 +51,12 @@ export interface ScoreInput {
 export interface DifficultyCalculator {
   readonly version: DifficultyCalculatorVersion
   readonly mode: RulesetId
-  calculate(beatmap: Beatmap, mods?: string[]): DifficultyAttributes
+  // Async (2026-07 main-thread-freeze fix): computing this synchronously used to be able to block
+  // the main thread for anywhere from tens of ms to multiple seconds on a dense real beatmap (see
+  // `difficulty/chunkYield.ts`'s doc). Every implementation now yields to the event loop from
+  // inside its own outer per-object loops via that shared gate — same single code path, same
+  // numeric result, just spread over more than one task/microtask turn for large beatmaps.
+  calculate(beatmap: Beatmap, mods?: string[]): Promise<DifficultyAttributes>
 }
 
 export interface PerformanceCalculator {

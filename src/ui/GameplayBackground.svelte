@@ -139,6 +139,18 @@
       return
     }
 
+    // 视频已放完（谱面通常远比一段片头视频长，参见 showVideo 的同一判断）：暂停并隐藏，不再
+    // 每帧重新 seek/play。此前这里没有这个提前 return，于是曲目剩余的全部时长里，每一帧都会把
+    // v.currentTime 拉向已超出 duration 的 targetSec —— 浏览器把它钳到 duration、视频随即触发
+    // ended 自己 pause()，下面的 `else if (v.paused) v.play()` 分支又立刻把它播回去，形成
+    // seeking→waiting→(ended→pause)→play 的逐帧死循环（真实谱面上实测：跳到视频放完之后的位置，
+    // 每帧都能观察到一轮 seeking/waiting/seeked，持续到曲目结束），对应用户反馈的"自动播放跳转
+    // 还是会卡"——不只是跳转瞬间卡，是跳转落点之后剩下的整首曲子每帧都在做无意义的 video seek。
+    if (videoDuration > 0 && targetSec > videoDuration) {
+      if (!v.paused) v.pause()
+      return
+    }
+
     if (isPaused) {
       if (!v.paused) v.pause()
     } else if (v.paused) {
@@ -249,22 +261,18 @@
     return null
   }
 
-  /** 定位本难度对应的 .osu，取其 [Events] 段（保留前导空白，供故事板深度解析）。先按引用相等匹配
-   *  archive.difficulties 的解析结果，退化再按 version+beatmapId 匹配（应对上游传入克隆对象）。 */
+  /** 定位本难度对应的 .osu，取其 [Events] 段（保留前导空白，供故事板深度解析）。
+   *
+   *  2026-07 惰性难度解析改造：`archive.difficulties` 的值从"已解析的 Beatmap"变成了"惰性句柄
+   *  （DifficultyHandle，见 beatmap/types.ts）"，原先"按对象引用相等匹配"的主路径因此永远不可能
+   *  命中（`bm` 是调用方持有的、句柄 `load()` 出来的独立对象，跟句柄本身不是同一个引用）——按
+   *  version+beatmapId 匹配这条本来的兜底路径改成唯一路径，直接读句柄的 `meta`（不需要解析）。 */
   function findOsuEvents(arch: BeatmapArchive, bm: Beatmap): string[] | null {
     let match: string | null = null
-    for (const [name, diff] of arch.difficulties) {
-      if (diff === bm) {
+    for (const [name, handle] of arch.difficulties) {
+      if (handle.meta.version === bm.metadata.version && handle.meta.beatmapId === bm.metadata.beatmapId) {
         match = name
         break
-      }
-    }
-    if (match === null) {
-      for (const [name, diff] of arch.difficulties) {
-        if (diff.metadata.version === bm.metadata.version && diff.metadata.beatmapId === bm.metadata.beatmapId) {
-          match = name
-          break
-        }
       }
     }
     if (match === null) return null

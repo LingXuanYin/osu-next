@@ -287,7 +287,10 @@
   }
 
   /* Only the loosest (outermost) band feathers its own extremities — every tighter tier stacked
-     on top of it stays a flat, fully-opaque block (BarHitErrorMeter.createColourBars). */
+     on top of it stays a flat, fully-opaque block (BarHitErrorMeter.createColourBars).
+     P1 去渐变复核：这一处**刻意保留**为渐变。它不是装饰性的明暗过渡，而是官方 createColourBars
+     的 `gradient_start` 本身（判定窗口最外圈的语义羽化），换成硬边会偏离 parity；实际渲染宽度只有
+     JUDGEMENT_LINE_COLUMN_PX=14px，视觉上也读不出"渐变感"。 */
   .band.outermost {
     background: linear-gradient(
       to right,

@@ -10,12 +10,26 @@
 // "newest owner is responsible" rule already used for the sample-playback-disabled gate).
 //
 // The bundled 48s demo beatmap is deliberately NOT used here: it is short/sparse enough that a whole
-// from-0 re-sim finishes inside a single SEEK_CHUNK_BUDGET_MS(=6ms) chunk, so seekGeneration's
+// from-0 re-sim finishes inside a single SEEK_CHUNK_BUDGET_MS chunk, so seekGeneration's
 // "superseded by a newer seek" branch never actually fires — the exact concurrency window this test
 // (and the fix) cares about would go completely unexercised. This file instead builds a synthetic,
 // denser/longer osu!std fixture at test-run time so a seek's re-sim genuinely spans several rAF
-// frames (confirmed with temporary instrumentation while writing the fix: 5-8 chunks per completed
-// seek at these parameters), making repeated rapid seeks actually race a still-in-flight pump.
+// frames, making repeated rapid seeks actually race a still-in-flight pump.
+//
+// TRACK_MS/OBJECT_STEP_MS were 4min/250 (~940 objects) back when SEEK_CHUNK_BUDGET_MS was 16ms. Once
+// that budget was raised to 100ms (a from-0 re-sim no longer competes with rendering for the whole
+// seek — see SEEK_CHUNK_BUDGET_MS's own doc in GameplayScreen.svelte — so the old render-frame-sized
+// budget was needlessly throttling every seek), the old fixture finished its walk inside a single
+// ~100ms chunk: same wall-clock work, ~6x fewer chunks to fit it in, no longer "several".
+//
+// Densifying (smaller OBJECT_STEP_MS) to compensate does NOT work past a few thousand objects: this
+// project's difficulty calculator/import pipeline has a steep (looks worse than linear) cost cliff
+// somewhere around ~2500-3000 objects that blew the 20s import timeout well before the re-sim itself
+// got denser enough to matter. Instead this lengthens TRACK_MS (more total simulated ms for the walk
+// to cross, i.e. more SEEK_SIM_STEP_MS-sized loop iterations) while keeping OBJECT_STEP_MS scaled up
+// in step so the object COUNT stays fixed at a known-import-safe ~2000 — total re-sim iteration count
+// is what the chunked pump's `while` loop bounds on, independent of how sparse the objects within it
+// are.
 import { test, expect, type Page } from '@playwright/test'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,8 +38,8 @@ import { zipSync } from 'fflate'
 
 const BPM = 180
 const BEAT_MS = 60000 / BPM
-const TRACK_MS = 4 * 60_000
-const OBJECT_STEP_MS = 250
+const TRACK_MS = 12 * 60_000
+const OBJECT_STEP_MS = 360
 
 function synthBeatWav(durationMs: number): Uint8Array {
   const sampleRate = 22050
@@ -54,8 +68,8 @@ function synthBeatWav(durationMs: number): Uint8Array {
   return new Uint8Array(out)
 }
 
-/** A 4-minute, ~940-object osu!std map (circles + linear sliders) — dense/long enough that a seek to
- *  a far target genuinely takes several chunked rAF frames to re-simulate (see file header). */
+/** A 12-minute, ~1990-object osu!std map (circles + linear sliders) — long enough that a seek to a
+ *  far target genuinely takes several chunked rAF frames to re-simulate (see file header). */
 function buildSeekStressOsz(dir: string): string {
   const lines = [
     'osu file format v14', '',

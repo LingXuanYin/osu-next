@@ -4,9 +4,9 @@
 // difficulty calculator's DifficultyHitObject (which we don't build here at all).
 
 import type { Beatmap, HitObject, TimingPoint } from '../../beatmap/types'
-import { computeStacking, stackOffsetFor } from '../../beatmap/stacking'
+import { computeStacking, stackOffsetFor, type StackedObject } from '../../beatmap/stacking'
 import { arToPreemptMs, csToRadius, difficultyRange, preemptToFadeInMs } from '../../beatmap/difficultyRanges'
-import { buildSliderPath, positionAtSlide, type SliderPath, type Vec2 } from '../../beatmap/sliderPath'
+import { buildSliderPathForGameplay, positionAtSlide, type SliderPath, type Vec2 } from '../../beatmap/sliderPath'
 
 /** Real gameplay follow-circle radius factor while tracking a slider (public osu!-stable constant;
  *  distinct from the 1.8x/2.4x "lazy cursor" assumptions docs/ALGORITHMS.md documents for the
@@ -26,6 +26,18 @@ export interface BaseGameplayObject {
   comboIndex: number
   colourIndex: number
   isFirstOfCombo: boolean
+  /**
+   * `IHasComboInformation.LastInCombo` (osu.Game/Rulesets/Objects/Types/IHasComboInformation.cs):
+   * true for the last top-level object of a combo group (the one immediately before the next
+   * `NewCombo`-flagged object, or the beatmap's last object). Computed via lookahead once the full
+   * `objects` array is built (see buildGameplayObjects' final pass) since it depends on the NEXT
+   * object, unlike isFirstOfCombo which only needs the current one.
+   *
+   * Consumed by OsuRuleset for the "colour combo end" health bonus
+   * (OsuHealthProcessor.GetHealthIncreaseFor's `if (combo.LastInCombo && result.Type.IsHit())`
+   * branch) -- see health.ts's applyComboEndBonus.
+   */
+  isLastOfCombo: boolean
   /** 1-based position within its own combo group, for the on-circle number label. */
   comboNumber: number
 }
@@ -274,8 +286,31 @@ export interface GameplayModel {
   accuracyTokens: AccuracyToken[] // time-sorted, fixed set (excludes dynamic spinner bonus ticks)
 }
 
-export function buildGameplayObjects(beatmap: Beatmap): GameplayModel {
+// `computeStacking()` is a pure function of `beatmap` alone, but it (and, doubled, its own
+// internal per-slider `buildSliderPath` calls — see `buildSliderPathForGameplay`'s doc in
+// sliderPath.ts) is real CPU work: real-machine profiling of a replay-watch seek on a
+// slider-heavy real beatmap (seq 2478873, 534 sliders) traced a multi-second main-thread stall to
+// `loadBeatmap()`, and `GameplayScreen.seekReplayTo()`'s own doc explains why loadBeatmap() runs
+// from scratch on *every* seek ("rebuild at 0, then re-simulate forward"). Within one gameplay
+// session `beatmap` is a single frozen object (App.svelte snapshots `moddedBeatmap` once at play
+// start — see `OsuRuleset.loadBeatmap`'s own comment), so every seek/restart after the first
+// re-runs this on an identical input. A `WeakMap` keyed on that stable `beatmap` identity turns
+// every seek after the first into an O(1) hit, with no manual invalidation (a genuinely different
+// beatmap — a different difficulty, or a fresh import — is a different object) and no risk of
+// ever serving stale stacking for a beatmap that hasn't changed. Scoped to this gameplay-only call
+// site (not folded into `computeStacking` itself, which the editor's difficulty-preview path and
+// the difficulty calculator also call) so it can never observe an editor's in-place slider edit.
+const stackingCache = new WeakMap<Beatmap, StackedObject[]>()
+function computeStackingForGameplay(beatmap: Beatmap): StackedObject[] {
+  const cached = stackingCache.get(beatmap)
+  if (cached) return cached
   const stacked = computeStacking(beatmap)
+  stackingCache.set(beatmap, stacked)
+  return stacked
+}
+
+export function buildGameplayObjects(beatmap: Beatmap): GameplayModel {
+  const stacked = computeStackingForGameplay(beatmap)
   const sorted = [...beatmap.hitObjects].sort((a, b) => a.time - b.time)
   const stackByObject = new Map(stacked.map((s) => [s.object, s.stackHeight]))
   const numColours = Math.max(1, beatmap.comboColours.length)
@@ -298,7 +333,9 @@ export function buildGameplayObjects(beatmap: Beatmap): GameplayModel {
     const stackHeight = stackByObject.get(hitObject) ?? 0
     const offset = stackOffsetFor(stackHeight, beatmap.difficulty.circleSize)
     const position: Vec2 = { x: hitObject.x + offset.x, y: hitObject.y + offset.y }
-    const base = { index, hitObject, comboIndex, colourIndex, isFirstOfCombo, comboNumber }
+    // isLastOfCombo is a placeholder here (needs a lookahead at the NEXT object) -- overwritten in
+    // the lookahead pass below, once every object has been pushed.
+    const base = { index, hitObject, comboIndex, colourIndex, isFirstOfCombo, isLastOfCombo: false, comboNumber }
 
     if (hitObject.kind === 'circle') {
       const obj: CircleGameplayObject = {
@@ -317,7 +354,7 @@ export function buildGameplayObjects(beatmap: Beatmap): GameplayModel {
     } else if (hitObject.kind === 'slider') {
       const { beatLength, svMultiplier } = timingAt(beatmap, hitObject.time)
       const pixelsPerBeat = beatmap.difficulty.sliderMultiplier * 100 * svMultiplier
-      const path = buildSliderPath(hitObject.curveType, hitObject.controlPoints, hitObject.length)
+      const path = buildSliderPathForGameplay(hitObject)
       const singleSlideDuration = pixelsPerBeat > 0 && beatLength > 0
         ? (path.totalLength * beatLength) / pixelsPerBeat
         : 0
@@ -425,6 +462,13 @@ export function buildGameplayObjects(beatmap: Beatmap): GameplayModel {
   })
 
   accuracyTokens.sort((a, b) => a.time - b.time)
+
+  // Lookahead pass for isLastOfCombo (mirrors IHasComboInformation.UpdateComboInformation's
+  // `lastObj.LastInCombo = true` write, which can only happen once the NEXT object is known).
+  for (let i = 0; i < objects.length; i++) {
+    objects[i].isLastOfCombo = i === objects.length - 1 || objects[i + 1].comboIndex !== objects[i].comboIndex
+  }
+
   return { objects, accuracyTokens }
 }
 

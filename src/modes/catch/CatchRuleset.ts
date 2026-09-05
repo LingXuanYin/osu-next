@@ -565,7 +565,7 @@ export class CatchRuleset implements ModeRuleset {
     this.totalTinyDroplets = this.objects.filter((o) => o.kind === 'tinyDroplet').length
     this.tinyDropletRatio = computeTinyDropletRatio(this.objects)
     this.maximumComboPortion = computeMaximumComboPortion(this.objects)
-    this.healthParams = computeCatchHealthParams(this.hp, this.objects)
+    this.healthParams = computeCatchHealthParams(this.hp, this.objects, this.breaks)
 
     this.judgeCursor = 0
     this.spawnCursor = 0
@@ -597,7 +597,7 @@ export class CatchRuleset implements ModeRuleset {
     // more than plugging its own generated position stream into that exact same seam). A later
     // `setExternalCursorPosition` call (replay/Autoplay watch — see replay/player.ts's `attach()`,
     // which always runs after `loadBeatmap()`) correctly overrides this: RX only ever engages here
-    // for the actual live-play path, exactly as intended (History.svelte's watch sessions never pass
+    // for the actual live-play path, exactly as intended (App.svelte's startReplayWatch never passes
     // 'RX' in `mods` at all — session.mods is hardcoded to `[]` there).
     const rxFrames = mods.includes('RX') ? generateCatchAutoplayFrames(beatmap) : []
     this.cursorSource = rxFrames.length > 0 ? (t) => interpolateFrames(rxFrames, t) : null
@@ -614,7 +614,7 @@ export class CatchRuleset implements ModeRuleset {
     this.pool = new ObjectPool<CatchObjectVisual>(() => new CatchObjectVisual(), resetCatchVisual, 32)
     this.trailPool = new ObjectPool<CatcherTrailVisual>(() => new CatcherTrailVisual(), resetTrailVisual, 8)
     this.burstPool = new ObjectPool<HitBurstVisual>(() => new HitBurstVisual(), resetBurstVisual, 8)
-    this.input = new CatcherInputController(stage, this.clock, this.keymap, (event) => this.onInputEvent?.(event))
+    this.input = new CatcherInputController(this.clock, this.keymap, (event) => this.onInputEvent?.(event))
 
     // Layer order (back to front): dash/hyperdash trails, the plate pile, the catcher itself, then
     // hit-explosion bursts on top — mirrors Catcher.cs's own InternalChildren ordering. Falling
@@ -863,12 +863,21 @@ export class CatchRuleset implements ModeRuleset {
 
   /**
    * `CatcherArea.Update()`: `SetCatcherPosition(replayState?.CatcherX ?? Catcher.X +
-   * Catcher.Speed*direction*elapsed)` — a replay/Autoplay position is a one-vote veto, not a
+   * Catcher.Speed*direction*elapsed)` — a replay/Autoplay/RX position is a one-vote veto, not a
    * suggestion blended with the walk/dash speed model: when `cursorSource` is wired, the entire
-   * keyboardDirection/pointerX branch below is skipped, exactly matching official's `??` (only
-   * falls back to speed integration when no replay position exists at all). This is why
-   * `cursorSource` is checked first and returns early, rather than being folded into the
-   * `pointerX` branch as just another position source.
+   * keyboardDirection branch below is skipped, exactly matching official's `??` (only falls back
+   * to speed integration when no replay position exists at all). This is why `cursorSource` is
+   * checked first and returns early.
+   *
+   * Without `cursorSource` (i.e. ordinary, non-RX play), official's default path is keyboard-only:
+   * mouse control of the catcher is exclusively a Relax-mod feature
+   * (`CatchModRelax.MouseInputHelper.OnMouseMove` is the only code path that ever feeds mouse X
+   * into `CatcherArea.SetCatcherPosition`) — `CatcherArea.Update()` itself never reads a live
+   * pointer position. This port previously also snapped the catcher straight to the raw pointer X
+   * whenever no left/right key was held, in *every* normal (non-RX) play — an always-on,
+   * unlimited-precision Relax mod that trivialised dash/hyperdash timing (audit finding,
+   * confirmed_bug) — so when no key is held the catcher below now simply holds its current X,
+   * exactly like official's `currentDirection == 0` case.
    */
   private advanceCatcher(dtMs: number, timeMs: number): void {
     if (!this.input) return
@@ -880,12 +889,9 @@ export class CatchRuleset implements ModeRuleset {
     if (dir !== 0) {
       const speed = (this.input.dashHeld ? BASE_DASH_SPEED : BASE_WALK_SPEED) * this.hyperDashModifier
       this.catcherX = clampCatcherX(this.catcherX + dir * speed * dtMs)
-    } else {
-      const pointerX = this.input.lastPointerX
-      if (pointerX !== null) this.catcherX = clampCatcherX(pointerX)
     }
     // Catcher.cs Update()'s overshoot snap runs every frame regardless of input source; the
-    // cursorSource branch above returns early instead (a replay/Autoplay position is a one-vote
+    // cursorSource branch above returns early instead (a replay/Autoplay/RX position is a one-vote
     // veto with nothing of "ours" left to overshoot-correct — see this method's header doc).
     this.correctHyperDashOvershoot()
   }
@@ -1008,8 +1014,16 @@ export class CatchRuleset implements ModeRuleset {
       }
     }
 
-    this.currentBaseScore += hit ? maxBaseScoreForKind(obj.kind) : 0
-    this.currentMaxBaseScore += maxBaseScoreForKind(obj.kind)
+    // ScoreProcessor.ApplyResultInternal: only accumulates into currentBaseScore/
+    // currentMaximumBaseScore when `result.Type(.MaxResult).AffectsAccuracy()`, and
+    // `AffectsAccuracy` is `IsScorable(result) && !IsBonus(result)` — `IsBonus` is true for
+    // LargeBonus (banana), so bananas never move accuracy in official, only the flat bonus score
+    // (`this.bonus` above). Previously this let missed/caught bananas move computed accuracy,
+    // which official never does (audit finding, confirmed_bug).
+    if (obj.kind !== 'banana') {
+      this.currentBaseScore += hit ? maxBaseScoreForKind(obj.kind) : 0
+      this.currentMaxBaseScore += maxBaseScoreForKind(obj.kind)
+    }
 
     this.health = clamp01(this.health + judgementHealthDelta(this.hp, obj.kind, hit, this.healthParams.hpMultiplierNormal))
     if (this.health <= 0) this._hasFailed = true

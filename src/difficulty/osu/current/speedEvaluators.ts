@@ -9,6 +9,7 @@
 import type { OsuDifficultyHitObject } from './difficultyHitObject'
 import { NORMALISED_RADIUS, highBpmBonus } from './difficultyHitObject'
 import { bellCurve, clamp, reverseLerp } from './mathUtils'
+import { createChunkGate } from '../../chunkYield'
 
 const NORMALISED_DIAMETER = NORMALISED_RADIUS * 2
 
@@ -128,14 +129,18 @@ export function rhythmMultiplier(objects: OsuDifficultyHitObject[], i: number): 
   return Math.sqrt(4 + rhythmComplexitySum * 0.95) / 2
 }
 
-/** Speed skill EMA (§5.1.5): currentStrain = currentStrain*decay + SpeedEvaluator*(1-decay)*1.16, × rhythm multiplier. */
-export function computeSpeedObjectDifficulties(objects: OsuDifficultyHitObject[]): number[] {
+/** Speed skill EMA (§5.1.5): currentStrain = currentStrain*decay + SpeedEvaluator*(1-decay)*1.16, × rhythm multiplier.
+ *  2026-07 main-thread-freeze fix: yields via the shared chunk gate (difficulty/chunkYield.ts) once
+ *  per object — see that module's doc for why a time budget, not a fixed object count. */
+export async function computeSpeedObjectDifficulties(objects: OsuDifficultyHitObject[]): Promise<number[]> {
   let currentStrain = 0
   const out: number[] = []
+  const gate = createChunkGate()
   for (let i = 0; i < objects.length; i++) {
     const decay = Math.pow(0.3, objects[i].adjustedDeltaTime / 1000)
     currentStrain = currentStrain * decay + speedDifficulty(objects, i) * (1 - decay) * 1.16
     out.push(currentStrain * rhythmMultiplier(objects, i))
+    await gate.tick()
   }
   return out
 }

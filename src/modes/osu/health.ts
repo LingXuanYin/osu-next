@@ -12,6 +12,17 @@ export type HealthEventKind =
   | 'meh' | 'ok' | 'great'
   | 'smallTickHit' | 'largeTickHit' | 'sliderTailHit'
   | 'smallBonus' | 'largeBonus'
+  /**
+   * A missed slider tail specifically -- NOT the same as 'largeTickMiss'. Per
+   * osu.Game.Rulesets.Osu.Objects.SliderTailCircle's `TailJudgement : SliderEndJudgement { MaxResult
+   * => HitResult.SliderTailHit }`, the *default* MinResult for MaxResult==SliderTailHit is
+   * `HitResult.IgnoreMiss` (osu.Game/Rulesets/Judgements/Judgement.cs's MinResult switch has an
+   * explicit `case HitResult.SliderTailHit: return HitResult.IgnoreMiss;`, NOT the generic
+   * `default: return HitResult.Miss`/LargeTickMiss a plain tick/repeat gets). OsuHealthProcessor's
+   * getHealthIncreaseFor switch has no IgnoreMiss case, so a missed tail falls through to
+   * `base.GetHealthIncreaseFor` which defaults to 0 -- see healthDelta below.
+   */
+  | 'sliderTailMiss'
 
 /**
  * Per-judgement health delta, docs/ALGORITHMS.md Part 4.2 (OsuHealthProcessor.getHealthIncreaseFor).
@@ -35,6 +46,8 @@ export function healthDelta(kind: HealthEventKind, hp: number): number {
     case 'smallTickHit': return 0.015
     case 'largeTickHit': return 0.02
     case 'sliderTailHit': return 0.02
+    // IgnoreMiss is deliberately inert -- see the HealthEventKind doc comment above.
+    case 'sliderTailMiss': return 0
     case 'smallBonus': return 0.0085
     case 'largeBonus': return 0.01
   }
@@ -191,18 +204,59 @@ export class OsuHealthProcessor {
     if (this._health <= 0) this._failed = true
   }
 
-  /** Applies a judgement's health delta and updates the running combo-quality tier used by
-   *  the colour-combo-end bonus (docs/ALGORITHMS.md Part 4.2). */
+  /**
+   * Applies a judgement's health delta and updates the running combo-quality tier used by the
+   * colour-combo-end bonus. Mirrors `OsuHealthProcessor.getHealthIncreaseFor`'s tier-degrading
+   * switch (docs/ALGORITHMS.md Part 4.2):
+   * ```
+   * case HitResult.LargeTickMiss:
+   * case HitResult.Ok: setComboResult(ComboResult.Good); break;
+   * case HitResult.Meh:
+   * case HitResult.Miss: setComboResult(ComboResult.None); break;
+   * ...
+   * if (result.HitObject is SliderTailCircle && !result.IsHit) setComboResult(ComboResult.Good);
+   * ```
+   * `setComboResult` is `Math.Min(current, new)` against the `None(0) < Good(1) < Perfect(2)`
+   * enum ordering, i.e. downgrade-only -- which is exactly what the `... === 'perfect'` guard below
+   * implements (an 'ok'/'largeTickMiss'/'sliderTailMiss' event can only ever move the tier from
+   * 'perfect' to 'good'; it can never raise a 'none' back up to 'good', nor a 'good' back to
+   * 'perfect').
+   */
   applyResult(kind: HealthEventKind): void {
     this.applyDelta(healthDelta(kind, this.hp))
     if (kind === 'miss' || kind === 'meh') this.comboQuality = 'none'
-    else if ((kind === 'ok' || kind === 'largeTickMiss') && this.comboQuality === 'perfect') this.comboQuality = 'good'
+    else if ((kind === 'ok' || kind === 'largeTickMiss' || kind === 'sliderTailMiss') && this.comboQuality === 'perfect') this.comboQuality = 'good'
   }
 
-  /** Call when a new combo group starts (or the beatmap ends) to award the previous group's
-   *  colour-combo-end bonus and reset quality tracking for the next group. */
-  finalizeComboGroup(): void {
-    this.applyDelta(COMBO_END_BONUS[this.comboQuality])
+  /**
+   * Call right before recording the FIRST judgement of a new combo group (i.e. resets whenever
+   * `obj.isFirstOfCombo`) -- `OsuHealthProcessor.getHealthIncreaseFor`: `if (combo.NewCombo)
+   * currentComboResult = ComboResult.Perfect;`, evaluated before that same event's own tier-adjusting
+   * switch (see applyResult above) and before any bonus check. Call this BEFORE this event's own
+   * applyResult() so the reset precedes (and doesn't clobber) this event's own tier adjustment,
+   * exactly mirroring official's evaluation order within one GetHealthIncreaseFor call.
+   */
+  resetComboQuality(): void {
     this.comboQuality = 'perfect'
+  }
+
+  /**
+   * Call for the object that carries `IHasComboInformation.LastInCombo == true` for its group --
+   * i.e. only ever a plain circle's own judgement, a spinner's main judgement, or a slider's TAIL
+   * completion (never a slider's head: `Slider.CreateJudgement()` gives the *container* the
+   * LastInCombo flag, and that container is only ever judged once its tail is, per
+   * `DrawableSlider.CheckForResult`'s `!TailCircle.Judged` guard -- see OsuRuleset.onTailResult).
+   *
+   * `OsuHealthProcessor.getHealthIncreaseFor`: `if (combo.LastInCombo && result.Type.IsHit()) { ...
+   * return getHealthIncreaseFor(result) + (0.07 | 0.05 | 0.03 depending on currentComboResult); }`.
+   * The bonus is credited SYNCHRONOUSLY as part of the very same health delta as the triggering
+   * judgement (not deferred to whenever the next group's first object happens to be judged, nor to
+   * a special "map end" step) -- call this immediately after this event's own applyResult(). Applies
+   * nothing at all (not even the worst 0.03 tier) when `isHit` is false: an entirely missed group
+   * ender earns no colour-combo-end credit.
+   */
+  applyComboEndBonus(isHit: boolean): void {
+    if (!isHit) return
+    this.applyDelta(COMBO_END_BONUS[this.comboQuality])
   }
 }

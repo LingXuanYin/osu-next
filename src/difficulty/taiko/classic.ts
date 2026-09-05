@@ -51,6 +51,7 @@ import type {
   ScoreInput,
   TaikoDifficultyAttributes,
 } from '../types'
+import { createChunkGate } from '../chunkYield'
 
 // ---------------------------------------------------------------------------------------
 // Private attribute extension
@@ -158,15 +159,18 @@ function ratioDifficulty(ratio: number): number {
   return clamp01(1 - bestCloseness)
 }
 
-function computeRhythmDifficulties(hits: readonly TaikoHit[], greatHitWindow: number): number[] {
+async function computeRhythmDifficulties(hits: readonly TaikoHit[], greatHitWindow: number): Promise<number[]> {
   const diffs = new Array<number>(hits.length).fill(0)
+  const gate = createChunkGate()
   for (let i = 2; i < hits.length; i++) {
     const dt = hits[i].time - hits[i - 1].time
     const prevDt = hits[i - 1].time - hits[i - 2].time
-    if (dt <= 0 || prevDt <= 0) continue
-    const base = ratioDifficulty(dt / prevDt)
-    const readableGate = smoothstep(dt, greatHitWindow, greatHitWindow * 2)
-    diffs[i] = base * readableGate
+    if (dt > 0 && prevDt > 0) {
+      const base = ratioDifficulty(dt / prevDt)
+      const readableGate = smoothstep(dt, greatHitWindow, greatHitWindow * 2)
+      diffs[i] = base * readableGate
+    }
+    await gate.tick()
   }
   return diffs
 }
@@ -199,12 +203,14 @@ function buildMonoStreaks(hits: readonly TaikoHit[]): MonoStreak[] {
   return streaks
 }
 
-function computeColourDifficulties(hits: readonly TaikoHit[], streaks: readonly MonoStreak[]): number[] {
+async function computeColourDifficulties(hits: readonly TaikoHit[], streaks: readonly MonoStreak[]): Promise<number[]> {
   const diffs = new Array<number>(hits.length).fill(0)
+  const gate = createChunkGate()
   for (let k = 0; k < streaks.length; k++) {
     const streak = streaks[k]
     if (k === 0) {
       diffs[streak.startIndex] = 0.5 // no history yet: neutral baseline
+      await gate.tick()
       continue
     }
     const prevLength = streaks[k - 1].length
@@ -214,6 +220,7 @@ function computeColourDifficulties(hits: readonly TaikoHit[], streaks: readonly 
       difficulty *= 0.5 // same streak length as two cycles ago -> predictable alternation
     }
     diffs[streak.startIndex] = difficulty
+    await gate.tick()
   }
   return diffs
 }
@@ -244,7 +251,7 @@ function computeColourDifficulties(hits: readonly TaikoHit[], streaks: readonly 
 // this file approximates it as a per-object multiplicative attenuation instead (consistent with
 // how this codebase treats the analogous "current"-calculator Reading-skill case).
 // ---------------------------------------------------------------------------------------
-function computeStaminaDifficulties(hits: readonly TaikoHit[], streaks: readonly MonoStreak[], singleColour: boolean): number[] {
+async function computeStaminaDifficulties(hits: readonly TaikoHit[], streaks: readonly MonoStreak[], singleColour: boolean): Promise<number[]> {
   const diffs = new Array<number>(hits.length).fill(0)
   const streakOfHit = new Array<number>(hits.length)
   for (let k = 0; k < streaks.length; k++) {
@@ -253,6 +260,7 @@ function computeStaminaDifficulties(hits: readonly TaikoHit[], streaks: readonly
 
   const sameColourHistory: Record<'centre' | 'rim', number[]> = { centre: [], rim: [] }
 
+  const gate = createChunkGate()
   for (let i = 0; i < hits.length; i++) {
     const hit = hits[i]
     const streakIdx = streakOfHit[i]
@@ -276,6 +284,7 @@ function computeStaminaDifficulties(hits: readonly TaikoHit[], streaks: readonly
 
     diffs[i] = value
     history.push(i)
+    await gate.tick()
   }
   return diffs
 }
@@ -290,7 +299,7 @@ function computeStaminaDifficulties(hits: readonly TaikoHit[], streaks: readonly
 const SECTION_LENGTH_MS = 400
 const DECAY_WEIGHT = 0.9
 
-function computeStrainPeaks(times: readonly number[], difficulties: readonly number[], decayBase: number): number[] {
+async function computeStrainPeaks(times: readonly number[], difficulties: readonly number[], decayBase: number): Promise<number[]> {
   if (times.length === 0) return []
   const peaks: number[] = []
   let currentStrain = 0
@@ -298,6 +307,7 @@ function computeStrainPeaks(times: readonly number[], difficulties: readonly num
   let sectionEnd = Math.ceil(times[0] / SECTION_LENGTH_MS) * SECTION_LENGTH_MS
   let prevTime = times[0]
 
+  const gate = createChunkGate()
   for (let i = 0; i < times.length; i++) {
     const time = times[i]
     while (time > sectionEnd) {
@@ -312,6 +322,7 @@ function computeStrainPeaks(times: readonly number[], difficulties: readonly num
     currentStrain = currentStrain * Math.pow(decayBase, (time - prevTime) / 1000) + difficulties[i]
     sectionPeak = Math.max(sectionPeak, currentStrain)
     prevTime = time
+    await gate.tick()
   }
   peaks.push(sectionPeak)
   return peaks
@@ -372,7 +383,7 @@ export class TaikoClassicDifficultyCalculator implements DifficultyCalculator {
   readonly version = 'classic' as const
   readonly mode = 'taiko' as const
 
-  calculate(beatmap: Beatmap, mods: string[] = []): TaikoClassicDifficultyAttributes {
+  async calculate(beatmap: Beatmap, mods: string[] = []): Promise<TaikoClassicDifficultyAttributes> {
     const modSet = normalizeMods(mods)
     const clockRate = clockRateFromMods(modSet)
     const greatHitWindow = rawGreatHitWindow(beatmap.difficulty.overallDifficulty) / clockRate
@@ -398,15 +409,17 @@ export class TaikoClassicDifficultyCalculator implements DifficultyCalculator {
 
     const times = hits.map((h) => h.time)
     const streaks = buildMonoStreaks(hits)
-    const rhythmDiffs = computeRhythmDifficulties(hits, greatHitWindow)
-    const colourDiffs = computeColourDifficulties(hits, streaks)
-    const staminaDiffs = computeStaminaDifficulties(hits, streaks, false)
-    const monoStaminaDiffs = computeStaminaDifficulties(hits, streaks, true)
+    // 2026-07 main-thread-freeze fix (difficulty/chunkYield.ts): each of these 8 passes now yields
+    // internally; sequential `await`s here preserve the exact original ordering/dependencies.
+    const rhythmDiffs = await computeRhythmDifficulties(hits, greatHitWindow)
+    const colourDiffs = await computeColourDifficulties(hits, streaks)
+    const staminaDiffs = await computeStaminaDifficulties(hits, streaks, false)
+    const monoStaminaDiffs = await computeStaminaDifficulties(hits, streaks, true)
 
-    const rhythmPeaks = computeStrainPeaks(times, rhythmDiffs, RHYTHM_DECAY_BASE)
-    const colourPeaks = computeStrainPeaks(times, colourDiffs, COLOUR_DECAY_BASE)
-    const staminaPeaks = computeStrainPeaks(times, staminaDiffs, STAMINA_DECAY_BASE)
-    const monoStaminaPeaks = computeStrainPeaks(times, monoStaminaDiffs, STAMINA_DECAY_BASE)
+    const rhythmPeaks = await computeStrainPeaks(times, rhythmDiffs, RHYTHM_DECAY_BASE)
+    const colourPeaks = await computeStrainPeaks(times, colourDiffs, COLOUR_DECAY_BASE)
+    const staminaPeaks = await computeStrainPeaks(times, staminaDiffs, STAMINA_DECAY_BASE)
+    const monoStaminaPeaks = await computeStrainPeaks(times, monoStaminaDiffs, STAMINA_DECAY_BASE)
 
     const rhythmRating = weightedPeakSum(rhythmPeaks) * RHYTHM_SKILL_MULTIPLIER
     const colourRating = weightedPeakSum(colourPeaks) * COLOUR_SKILL_MULTIPLIER

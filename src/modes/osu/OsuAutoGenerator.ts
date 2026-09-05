@@ -94,6 +94,16 @@ class FrameBuilder {
 
   release(bit: number, timeMs: number, pos: Vec2): void {
     this.heldKeys &= ~bit
+    // `AutoGenerator<TFrame>`'s own frame insertion (`if (Frames[^1].Time <= endFrame.Time)
+    // AddFrameToReplay(endFrame)`): a delayed key-up frame is DROPPED, not clamped forward, when a
+    // later object's own frame has already been added within KEY_UP_DELAY_MS. Clamping it forward
+    // (what a naive `push()` call would do here) instead pushes the release's timestamp past that
+    // next object's own StartTime — which then clamps THAT object's press frame forward too,
+    // registering the click late on any pair of objects packed within 50ms of each other (fast
+    // streams/triplets/close slider ticks). The key-state change above still applies regardless —
+    // whatever frame gets pushed next correctly carries the already-released bit — only the
+    // frame that would have marked this exact release instant is skipped, matching official.
+    if (timeMs < this.lastTimeMs) return
     this.push(timeMs, pos)
   }
 

@@ -16,6 +16,13 @@ import { angleBetween, clamp, vDist } from './mathUtils'
 export const NORMALISED_RADIUS = 50
 export const MIN_DELTA_TIME = 25
 
+// 2026-07 OOM fix: a real, unmodified community beatmap (DubstepGutter) was found to have a slider
+// whose length/tick-rate/repeat-count combination — all unclamped .osu fields — pushes total nested
+// tick count into the tens of millions. Both `resolveSlider`'s nested-object array and
+// `estimateMaxCombo`'s ticksPerSlide counter loop over this same quantity, so the cap is shared here
+// rather than duplicated. No real, playable slider approaches this many nested objects.
+const MAX_NESTED_PER_SLIDER = 10_000
+
 export interface AppliedOsuMods {
   clockRate: number
   cs: number
@@ -185,11 +192,16 @@ function resolveSlider(beatmap: Beatmap, slider: Slider, radius: number, stackOf
 
   interface Nested { fraction: number; isTail: boolean; isRepeat: boolean }
   const nested: Nested[] = []
+  // See `MAX_NESTED_PER_SLIDER`'s module-level doc: without this cap, a pathological slider's
+  // nested-object array can grow into the tens of millions of entries before this loop would
+  // otherwise finish — an OOM crash from a SINGLE difficulty's star-rating calculation.
   if (path.totalLength > 0 && tickDistance > 1e-3) {
-    for (let s = 0; s < slider.slides; s++) {
+    outer: for (let s = 0; s < slider.slides; s++) {
       for (let d = tickDistance; d < path.totalLength - 1e-3; d += tickDistance) {
+        if (nested.length >= MAX_NESTED_PER_SLIDER) break outer
         nested.push({ fraction: (s + d / path.totalLength) / slider.slides, isTail: false, isRepeat: false })
       }
+      if (nested.length >= MAX_NESTED_PER_SLIDER) break
       if (s < slider.slides - 1) nested.push({ fraction: (s + 1) / slider.slides, isTail: false, isRepeat: true })
     }
   }
@@ -333,8 +345,11 @@ export function estimateMaxCombo(beatmap: Beatmap): number {
     const tickDistance = beatmap.difficulty.sliderTickRate > 0 ? pixelsPerBeat / beatmap.difficulty.sliderTickRate : pixelsPerBeat
     const path = buildSliderPath(slider.curveType, slider.controlPoints, slider.length)
     let ticksPerSlide = 0
+    // Same defensive cap as `resolveSlider` above — without it, this becomes an unbounded
+    // (CPU-hanging, not memory-allocating, since it's just a counter, but still effectively
+    // never-finishing on the same pathological real-world slider) loop.
     if (path.totalLength > 0 && tickDistance > 1e-3) {
-      for (let d = tickDistance; d < path.totalLength - 1e-3; d += tickDistance) ticksPerSlide++
+      for (let d = tickDistance; d < path.totalLength - 1e-3 && ticksPerSlide < MAX_NESTED_PER_SLIDER; d += tickDistance) ticksPerSlide++
     }
     combo += 1 + slider.slides * ticksPerSlide + Math.max(0, slider.slides - 1) + 1
   }

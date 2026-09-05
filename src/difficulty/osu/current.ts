@@ -86,10 +86,10 @@ function sumCognitionDifficulty(reading: number, flashlight: number): number {
   return norm(1.1, reading, flashlight * clamp(flashlight / reading, 0.25, 1.0))
 }
 
-function aimDifficultyValue(objects: OsuDifficultyHitObject[], includeSliders: boolean, mods: AppliedOsuMods): { value: number; peaks: number[] } {
+async function aimDifficultyValue(objects: OsuDifficultyHitObject[], includeSliders: boolean, mods: AppliedOsuMods): Promise<{ value: number; peaks: number[] }> {
   const startTimes = objects.map((o) => o.startTime)
   const deltaTimes = objects.map((o) => o.deltaTime)
-  const peaks = computeStrainPeaks(
+  const peaks = await computeStrainPeaks(
     startTimes,
     deltaTimes,
     (i) => aimBlend(objects, i, includeSliders, mods).total,
@@ -107,19 +107,25 @@ export class OsuCurrentDifficultyCalculator implements DifficultyCalculator {
   readonly version: DifficultyCalculatorVersion = 'current'
   readonly mode: RulesetId = 'osu'
 
-  calculate(beatmap: Beatmap, mods: string[] = []): OsuCurrentDifficultyAttributes {
+  async calculate(beatmap: Beatmap, mods: string[] = []): Promise<OsuCurrentDifficultyAttributes> {
     const applied = applyOsuMods(beatmap.difficulty, mods)
     const objects = buildDifficultyHitObjects(beatmap, applied)
     const counts = countObjectKinds(beatmap)
     const totalObjectCount = beatmap.hitObjects.length
 
-    const aimWithSliders = aimDifficultyValue(objects, true, applied)
-    const aimWithoutSliders = aimDifficultyValue(objects, false, applied)
+    // 2026-07 main-thread-freeze fix: every one of these was a fully synchronous, unbroken O(N)
+    // (or several-times-O(N)) pass over `objects` — see difficulty/chunkYield.ts's doc for why each
+    // now yields internally via a shared time-budget gate instead of a fixed object-count interval.
+    // Sequential (not Promise.all'd): the original code ran these one after another too, and
+    // Promise.all here would offer no real parallelism (this is still single-threaded JS) while
+    // making the "same order of operations as before" argument harder to see at a glance.
+    const aimWithSliders = await aimDifficultyValue(objects, true, applied)
+    const aimWithoutSliders = await aimDifficultyValue(objects, false, applied)
 
-    const speedObjectDifficulties = computeSpeedObjectDifficulties(objects)
+    const speedObjectDifficulties = await computeSpeedObjectDifficulties(objects)
     const speedHarmonic = harmonicDifficultyValue(speedObjectDifficulties, SPEED_HARMONIC_SCALE, HARMONIC_DECAY_EXPONENT)
 
-    const readingObjectDifficulties = computeReadingObjectDifficulties(objects, applied.hidden, applied)
+    const readingObjectDifficulties = await computeReadingObjectDifficulties(objects, applied.hidden, applied)
     const readingHarmonic = harmonicDifficultyValue(readingObjectDifficulties, READING_HARMONIC_SCALE, HARMONIC_DECAY_EXPONENT)
 
     let flashlightValue = 0
@@ -130,7 +136,7 @@ export class OsuCurrentDifficultyCalculator implements DifficultyCalculator {
       const scalingFactor = FLASHLIGHT_SCALING_RADIUS / radius
       const startTimes = objects.map((o) => o.startTime)
       const deltaTimes = objects.map((o) => o.deltaTime)
-      const flPeaks = computeStrainPeaks(
+      const flPeaks = await computeStrainPeaks(
         startTimes,
         deltaTimes,
         (i) => flashlightDifficulty(objects, i, applied.hidden, scalingFactor),
@@ -216,13 +222,32 @@ function missPenalty(missCount: number, difficultStrainCount: number): number {
   return 0.93 / (missCount / (4 * Math.log(Math.max(1, difficultStrainCount))) + 1)
 }
 
+/**
+ * Verified against real `OsuPerformanceCalculator.calculateComboBasedEstimatedMissCount`
+ * (non-classic-slider-accuracy branch, which is the only one relevant here — this project doesn't
+ * model the `ScoreInfo.IsLegacyScore`/`OsuScoreV1Processor` classic slider-accuracy path):
+ *   double fullComboThreshold = attributes.MaxCombo - countSliderEndsDropped;
+ *   if (scoreMaxCombo < fullComboThreshold) missCount = fullComboThreshold / Math.Max(1.0, scoreMaxCombo);
+ *   missCount = Math.Min(missCount, countSliderTickMiss + countMiss);
+ * This project's `ScoreInput` only carries aggregate great/ok/meh/miss counts (see
+ * `difficulty/types.ts`) — it has no per-slider-end/tick-miss tracking, so `countSliderEndsDropped`
+ * and `countSliderTickMiss` can't be sourced and are treated as 0 (their neutral/unknown value)
+ * here. Previously this used an invented `0.1 * sliderCount` stand-in for `countSliderEndsDropped`
+ * (not derived from any real source constant) and, critically, omitted real source's final
+ * `Math.Min(missCount, countSliderTickMiss + countMiss)` clamp entirely — without that clamp the
+ * combo-based estimate could exceed the actual known miss count by an arbitrary amount whenever
+ * combo broke without a registered Miss judgement (e.g. an untracked slider break), which is
+ * exactly the safety net real source's clamp exists to prevent. With `countSliderTickMiss`
+ * unavailable (treated as 0), the clamp reduces to `Math.min(missCount, score.countMiss)`, which
+ * is the closest faithful behaviour achievable with the data this project actually tracks.
+ */
 function computeEffectiveMissCount(attrs: OsuCurrentDifficultyAttributes, score: ScoreInput, totalHits: number): number {
   let comboBasedMissCount = 0
   if (attrs.sliderCount > 0) {
-    const fullComboThreshold = attrs.maxCombo - 0.1 * attrs.sliderCount
+    const fullComboThreshold = attrs.maxCombo
     if (score.maxCombo < fullComboThreshold) comboBasedMissCount = fullComboThreshold / Math.max(1, score.maxCombo)
+    comboBasedMissCount = Math.min(comboBasedMissCount, score.countMiss)
   }
-  comboBasedMissCount = Math.min(comboBasedMissCount, totalHits)
   return clamp(Math.max(score.countMiss, comboBasedMissCount), 0, totalHits)
 }
 

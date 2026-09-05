@@ -59,11 +59,17 @@ export class ManiaHealthProcessor {
   }
 
   applyJudgement(result: JudgementResult, kind: ManiaNoteHealthKind): void {
+    // HealthProcessor.ApplyResultInternal (osu.Game/Rulesets/Scoring/HealthProcessor.cs) checks
+    // `if (HasFailed) return;` BEFORE applying any health delta at all — once failed, Health.Value
+    // is frozen forever at whatever it was the instant failure triggered; no later judgement (even
+    // a string of Perfects) may ever move it again.
+    // https://raw.githubusercontent.com/ppy/osu/master/osu.Game/Rulesets/Scoring/HealthProcessor.cs
+    if (this._hasFailed) return
     this.currentHealth = clamp01(this.currentHealth + healthDelta(result, kind, this.hp))
-    // HealthProcessor.HasFailed (osu.Game/Rulesets/Scoring/HealthProcessor.cs): a one-shot latch —
-    // mania doesn't override CheckDefaultFailCondition, so the base `Health<=0` check applies at
-    // any judgement, but once true it must never flip back even if a later judgement recovers
-    // health above 0. Only ever set here, never cleared except by reset().
+    // HealthProcessor.HasFailed: a one-shot latch — mania doesn't override CheckDefaultFailCondition,
+    // so the base `Health<=0` check applies at any judgement, but once true it must never flip back
+    // even if a later judgement recovers health above 0. Only ever set here, never cleared except by
+    // reset().
     if (this.currentHealth <= 0) this._hasFailed = true
   }
 
