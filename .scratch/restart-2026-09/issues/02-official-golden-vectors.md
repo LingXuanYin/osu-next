@@ -1,7 +1,7 @@
 # 官方自带 golden 测试向量的全貌
 
 Type: research
-Status: open
+Status: claimed
 
 ## Question
 已知官方**自带**可直接当验收线的测试向量：
