@@ -20,6 +20,9 @@
 - 承载结构：`ManiaBeatmap.Stages : List<StageDefinition>`；`ManiaPlayfield` 用 `GridContainer` 并排；
   `Stage` 的 `columnStartAction` 以 `ref` 跨 stage 连续递增；`ManiaAction` 枚举定义到 `Key20`；
   `DrawableManiaRuleset.Variant` / `CreatePlayfield` 直接读 `Beatmap.Stages.Count`，**不读任何 mod 状态**。
+  （核实者的更正：同文件的 `RequiresPortraitOrientation` 是 `Stages.Count == 1 && mobileLayout.Value == ManiaMobileLayout.Portrait`，
+  另受 `mobileLayout` 设置门控——「不读 mod 状态」成立，但「均直接读 `Stages.Count`」的绝对表述不准确。
+  该设置属 Q1 已裁定不存在的移动端一组，本项目无此分支。）
   `ManiaFilterCriteria` 用 `2 * MAX_STAGE_KEYS = 20` 而非 18 作搜索上限（注释：20K 只能靠 Dual Stages + 10K 叠加达成）。
 - `DualStageVariantGenerator` 把 QWERTY 拆成上排与家排两组供单人双手打两个舞台，**全程无联机概念**。
 
@@ -112,7 +115,8 @@ Hidden/FadeIn/Cover 三者两两互斥，且整族与任意 `ModFlashlight<Mania
 - **背景 dim / blur**：`DimLevel` 默认 **0.7**、`BlurLevel` 默认 **0**；`PlayerLoader.BACKGROUND_BLUR = 15`；
   `BackgroundScreenBeatmap.USER_BLUR_FACTOR = 25`。dim 的实现是灰阶 `FadeColour`。
 - **过渡屏停留**：`PlayerLoader.PlayerPushDelay => 1800 + disclaimers.Count * 500`；`CONTENT_OUT_DURATION = 300`；
-  `quick_restart_initial_delay = 500`。（归档那个 3300ms 正好是 `1800 + 3×500`。）
+  `quick_restart_initial_delay = 500`。（归档 `GameplayTransition.svelte:60` 的 `durationMs = 3300` 与 `1800 + 3×500` 数值相等——归档实值已核对，
+  但**是否由官方推导而来无从证实**，只是算术上的相等，不作为归档「对着官方改」的证据。）
 - **静息脉动**：`BeatSyncedContainer` 在 `BeatSyncSource.Clock` 未运行时用 `TimingControlPoint.DEFAULT`
   （私有常量 `default_beat_length = 60000.0 / 60.0`，即 60 BPM）继续触发 `OnNewBeat`；类注释明写此行为。
 - **kiai 视觉**：`MenuSideFlashes`、`KiaiMenuFountains`、`KiaiGameplayFountains`（受 `OsuSetting.StarFountains` 门控）、
