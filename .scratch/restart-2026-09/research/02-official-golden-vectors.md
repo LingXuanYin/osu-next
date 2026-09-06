@@ -19,7 +19,7 @@ Status: 完成
 | 验收面 | 官方路径 | gold 形式 | 向量数(约) | 容差 | 夹具版权 | 移植风险 |
 |---|---|---|---|---|---|---|
 | 难度计算（四模式 + DT + Timed 逐时刻）| `osu.Game.Rulesets.*.Tests/*DifficultyCalculatorTest.cs` | inline `[TestCase]` 字面量 | 4 模式基础用例 ×2~5 + DT 变体 + osu! `TestTimedExtended` 13 个时刻点 | `CHECK_PRECISION=0.00001` | 见下方细分：`diffcalc-test`/`zero-length-sliders`/`very-fast-slider`/`nan-slider`/`diffcalc-test-strong` 是 ppy 合成夹具（MIT）；osu! 用例里的 `801165`（"// real world test" 官方原文标注）是真实社区谱面 | 低（纯数值公式 + 平台浮点误差，JS 同样受益于 1e-5 容差）|
-| 跨模式转谱（catch/mania/taiko/osu 四个方向）| `osu.Game.Rulesets.*.Tests/*BeatmapConversionTest.cs` + `Resources/Testing/Beatmaps/*-expected-conversion.json`（taiko 的实际落在 `osu.Game.Rulesets.Taiko/Resources/...`，不在 `.Tests` 目录）| 一对一 `.osu` 源 + JSON 期望输出文件 | 88 个 JSON（catch 37 / mania 30 / osu 14 / taiko 7）| 逐字段相等 + `conversion_lenience`（taiko 用 2ms 类整数容忍）| 混合：taiko 全部 7 个纯合成；osu! 17 个中 4 个为真实谱面（`801165`/`1124896`/`1341554`/`2593923`）；catch 37 个中约 23 个是纯数字 beatmapset ID（真实谱面）；mania 30 个中约 5 个数字 ID 真实谱面，其余含 `1K`~`18K`/`7K+1` 键位合成谱 | 中：JSON 期望值本身可搬，但对应的真实 `.osu` 源不可提交 |
+| 跨模式转谱（catch/mania/taiko/osu 四个方向）| `osu.Game.Rulesets.*.Tests/*BeatmapConversionTest.cs` + `Resources/Testing/Beatmaps/*-expected-conversion.json`（taiko 的实际落在 `osu.Game.Rulesets.Taiko/Resources/...`，不在 `.Tests` 目录）| 一对一 `.osu` 源 + JSON 期望输出文件 | 88 个 JSON（catch 37 / mania 30 / osu 14 / taiko 7）| 逐字段相等 + `conversion_lenience`（taiko 用 2ms 类整数容忍）| 混合：taiko 全部 7 个纯合成；osu! 14 个中 4 个为真实谱面（`801165`/`1124896`/`1341554`/`2593923`）；catch 37 个中约 23 个是纯数字 beatmapset ID（真实谱面）；mania 30 个中约 5 个数字 ID 真实谱面，其余含 `1K`~`18K`/`7K+1` 键位合成谱 | 中：JSON 期望值本身可搬，但对应的真实 `.osu` 源不可提交 |
 | 判定语义（`HitResult` 的 combo/accuracy/bonus/hit/scorable 布尔矩阵）| `osu.Game.Tests/Rulesets/Scoring/ScoreProcessorTest.cs`（`TestMinResults`/`TestAffectsCombo`/`TestAffectsAccuracy`/`TestIsBonus`/`TestIsHit`/`TestIsScorable`）| inline `[TestCase]` 枚举对布尔值 | 16 枚举值 × 6 张真值表 ≈ 96 条 | 精确布尔匹配 | 纯代码，无夹具，MIT | 低——但这是"语义表"不是"数值"，port 时要照抄枚举→布尔的映射关系而非公式 |
 | 判定窗字面 ms 值（OD→窗口的具体数字）| 无对应 golden 测试 | 无 | 0 | 无 | — | 不适用（没有） |
 | 计分 Standardised + Classic（单物件/多物件/mod 加成/连击/精度/rank）| `osu.Game.Tests/Rulesets/Scoring/ScoreProcessorTest.cs` | inline `[TestCase]` 字面量整数分数 | `TestSingleOsuHit` 6 条 + `TestFourVariousResultsOneMiss` 22 条 + `TestScoreMultiplier`/`TestNormalGrades`/`TestSilverGrades`/`TestComboAccounting` 等结构测试 | `.Within(0.5d)`（分数取整误差）| 纯代码，MIT | 低 |
@@ -86,10 +86,12 @@ Status: 完成
   - **taiko**（7 个）：`basic`/`slider-generating-drumroll`/`slider-generating-drumroll-2`/
     `sample-to-type-conversions`/`slider-conversion-v6`/`slider-conversion-v14`/`file-hitsamples`——
     全部描述性命名，**零真实谱面**，MIT。
-  - **osu!**（17 个）：`basic`/`colinear-perfect-curve`/`slider-ticks`/`slider-ticks-edge-case`/
+  - **osu!**（14 个）：`basic`/`colinear-perfect-curve`/`slider-ticks`/`slider-ticks-edge-case`/
     `slider-paths-edge-case`/`repeat-slider`/`uneven-repeat-slider`/`old-stacking`/
-    `multi-segment-slider`/`nan-slider`/`diffcalc-test`/`very-fast-slider`/`zero-length-sliders`
-    共 13 个合成；`1124896`/`1341554`/`2593923`/`801165` 共 4 个真实谱面（`OsuBeatmapConversionTest.cs:19-32`）。
+    `multi-segment-slider`/`nan-slider` 共 10 个合成；
+    `1124896`/`1341554`/`2593923`/`801165` 共 4 个真实谱面（`OsuBeatmapConversionTest.cs`，14 个 `[TestCase]`）。
+    **订正**：本文初稿把 `diffcalc-test`/`very-fast-slider`/`zero-length-sliders` 列进了这里并算成 17/13——
+    那三个是**难度**测试夹具，没有对应的 `-expected-conversion.json`，不属于转谱验收面。已独立复核。
   - **catch**（37 个）：`basic`/`basic-hyperdash`/`spinner`/`spinner-and-circles`/`slider`/
     `hardrock-stream`/`hardrock-repeat-slider`/`hardrock-spinner`/`right-bound-hr-offset`/
     `pixel-jump`/`tiny-ticks`/`v8-tick-distance`/`spinner-precision`/`diffcalc-test`/
