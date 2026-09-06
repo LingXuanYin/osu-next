@@ -1,7 +1,7 @@
 # 功能盘点：主菜单 / 导航 / 其他屏幕
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question

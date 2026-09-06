@@ -1,7 +1,7 @@
 # 功能盘点：回放 / autoplay / 观战
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question

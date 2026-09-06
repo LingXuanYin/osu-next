@@ -1,7 +1,7 @@
 # 功能盘点：设置
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question

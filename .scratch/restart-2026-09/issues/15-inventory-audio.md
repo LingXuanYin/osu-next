@@ -1,7 +1,7 @@
 # 功能盘点：音频 / 打击音 / offset
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question

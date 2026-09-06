@@ -1,7 +1,7 @@
 # 功能盘点：谱面导入 / 谱面库 / 选歌
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question

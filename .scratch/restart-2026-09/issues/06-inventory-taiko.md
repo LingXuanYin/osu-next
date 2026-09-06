@@ -1,7 +1,7 @@
 # 功能盘点：taiko 游玩
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question

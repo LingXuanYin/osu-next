@@ -1,7 +1,7 @@
 # 功能盘点：storyboard / 视频 / 背景 / 跨模式转谱
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question

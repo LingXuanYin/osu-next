@@ -1,7 +1,7 @@
 # 反向盘点：归档里有而官方没有的东西
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question

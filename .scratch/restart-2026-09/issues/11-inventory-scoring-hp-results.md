@@ -1,7 +1,7 @@
 # 功能盘点：计分 / HP / 判定 / 结算 / pp
 
 Type: research
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question
