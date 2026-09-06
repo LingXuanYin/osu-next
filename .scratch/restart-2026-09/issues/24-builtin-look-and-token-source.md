@@ -1,7 +1,7 @@
 # 内置外观对齐官方哪一套,token 怎么在版权边界内导出
 
 Type: grilling
-Status: open
+Status: claimed
 
 ## Question
 [走决策表 · 高杠杆(Q1–Q8)](20-walk-decisions-high.md) 的 Q8 已经定了两件事:
