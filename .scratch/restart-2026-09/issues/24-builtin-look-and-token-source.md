@@ -149,13 +149,19 @@ Triangles 下**字节级相同**——都是 `new DefaultSkinComponentsContainer
 派生依据：Q1=(A) 之后没有任何规则拦结构性数值；Q8 的设计阶段默认立场是「官方有的先做到」；Q4=(c) 把配色单独
 划出去。**具体数值本身不属于本地图**（所有者 Round 2 裁定）。
 
+**这一步不要读漏**：所有者的「这不需要我决定」是**高度**裁定（这些不是他该决定的东西），**不是选项裁定**——
+Round 2 的问句里确实有一个「(c) 不定，交设计阶段的静态稿定」的选项，但他**没有选它**，他否定的是这批问题
+被摆到他面前这件事本身。所以「不属于本地图」不等于「不设默认值」：默认值由 Q8 已裁的立场机械派生，
+设计阶段可以偏离、但要写一行理由。这正是 Notes 第 3 条「设计系统先行、静态稿先行」所需要的**起点**——
+交一张没有起点的白纸给设计阶段，才是把这次裁定读反了。
+
 | token 类 | 官方有没有 | 来源与默认值 | 谁定 |
 | --- | --- | --- | --- |
 | 色板 · 功能色（星级光谱 / rank 字母 / 判定色） | 有（`OsuColour`，纯 MIT 数值） | **自定**（Q4=c）。三套表由设计系统交付：星级光谱 13 档、rank 9 档、判定色 5 档 | 设计阶段 |
 | 色板 · chrome 层次 | 有（机制） | **机制照搬** `OverlayColourProvider`，25 色槽公式逐字；**色相自选**，逐屏换相结构保留 | 本票已定机制；色相值设计阶段 |
 | 色板 · 品牌强调色 | 有，但是招牌（`OsuLogo` 的 `ff66ab→b6346f`） | **自定**，维持蓝色系（SPEC §0，所有者已确认方向）。注：`#3d9dff` 这个具体值是会话挑的，**无所有者原话**，设计阶段可改 | 设计阶段 |
 | 字阶 | **有** | **照抄** `OsuFont.Style`：Title 32 / Subtitle 28 / Heading1 22(Bold) / Heading2 18(SemiBold) / Body 16 / Caption1 14 / Caption2 12，`DEFAULT_FONT_SIZE=16`。**上游文档漂移，以代码为准**：`Title`/`Subtitle` 的 XML 注释写 semi-bold，代码是 `Regular` | 默认已定 |
-| 字面（字族） | 有，**不可用** | **必须自选**。Torus / Torus-Alternate / Venera 的 `LICENCE` 写明「requires a commercial licence for distribution」，**无非商业档位**；Inter 是 OFL 1.1、可独立取得，港口现行栈已含它。**新增约束**：[21 号票](21-walk-decisions-medium.md) 的 Q29 已裁多语言四种（en / zh / ja / ko），字族栈**必须覆盖 ja / ko**——Inter 不含 CJK，港口现行栈只有 `PingFang SC` / `Microsoft YaHei`（无日韩）。官方自己的 CJK 兜底是 **Noto（Apache 2.0，可独立取得）** | 硬约束 |
+| 字面（字族） | 有，**不可用** | **必须自选**。Torus / Torus-Alternate / Venera 的 `LICENCE` 写明「requires a commercial licence for distribution」，**无非商业档位**；Inter 是 OFL 1.1、可独立取得，港口现行栈已含它。**连带约束（源自 [21 号票](21-walk-decisions-medium.md) 的 Q29，非本票裁定）**：Q29 已裁多语言四种（en / zh / ja / ko），字族栈**必须覆盖 ja / ko**——Inter 不含 CJK，港口现行栈只有 `PingFang SC` / `Microsoft YaHei`（无日韩）。官方自己的 CJK 兜底是 **Noto（Apache 2.0，可独立取得）** | 硬约束 |
 | 数字字形（得分 / 连击 / 正确率） | 有，是位图 | **必须独立设计**（见第一节） | 设计阶段 |
 | 缓动 | **有，压倒性** | **默认取 `OutQuint`**（1919 处 `Easing.X` 里占 1335 ≈ 69.6%）。`OutQuint` = `1-(1-t)^5`；CSS 用 `linear()` 逐点逼近，或近似 `cubic-bezier(0.22, 1, 0.36, 1)`。港口现行 `cubic-bezier(0.16,0.84,0.32,1)` 不是它 | 默认已定 |
 | 动效时长 | 无中心常量，**有密集惯例** | **默认取官方惯例**：hover 500（`OsuHoverContainer.FADE_DURATION`，in/out **对称**）、点击闪光 800（在两个血缘无关的类里各写一遍）、面板显隐 600、`Toolbar`/确认弹窗 500、卡片 360、菜单 280、logo 淡出 300。港口现行 120/220/380 **整体比官方快约一倍**，且无书面依据 | 默认已定，设计阶段可整组缩放（写理由） |
@@ -269,6 +275,10 @@ GPU 侧是否再做一次转换未核实。）
    第三类外部资产（FontAwesome Free 走 CC-BY 4.0 + SIL OFL，与本项目相容，但版本与署名义务本票未查）。
 3. **重建后到底有哪些「自绘且会被 accent / combo 色乘算的贴图 / 网格」**。这是第四节条件裁定的触发条件；
    归档里的 `textureLibrary.ts` 与 mania 批处理路径是候选，但归档形状不自动延续到重建。
+4. **`CLAUDE.md:10` 本身要不要改、何时改、由谁改。** 那一段是「三条实操推论」连写的，本票之后三条状态各不相同：
+   **「照搬官方皮肤的轮廓也算照搬」已作废**（Q1=A）、`svgDataUri()` 用 `btoa()` 故 SVG 须纯 ASCII **不受影响**
+   （工程事实）、「可 tint 元素必须画成无彩色」**已条件化**（本票第四节）。地图只装决策，本票因此不动 CLAUDE.md；
+   但 CLAUDE.md 是每个 session 的第一读物，**一条已作废的硬约束留在那里会被后来的 session 一直当真读进去**。
 
 **顺带记录的一条 Q4=c 后果**（已当面告知，所有者未改答案）：星级光谱自定意味着我们的星级**数值**与官方对齐到
 1e-5，但**颜色**与官方不同——同一张谱面在本项目与官方客户端里星级显示的颜色不一样。
