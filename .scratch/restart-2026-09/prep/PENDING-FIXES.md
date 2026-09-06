@@ -55,3 +55,31 @@
 
 **核对结果**：中杠杆解票方采用的是分节追加而非整文件回写，Not yet specified 第一条仍是
 「逐屏静态稿的画面内容本身」，改写完好。三条全部结清，本文件当前无待办。
+
+---
+
+## 4. `21-walk-decisions-medium.md` 的 Q38 裁定 — 标签指错了对象
+
+**现文**（裁定表）：`| Q38 光标对齐 | lazer 现代默认（`UI/Cursor/*`） | 同 |`
+
+**应为**：分支选对了，但 `UI/Cursor/*` 这个标签**不指一套光标观感**。建议改成
+「**裁掉 legacy 兼容支（`Skinning/Legacy/{LegacyCursor,LegacyCursorTrail}`），走现代皮肤支；具体渲染出来的
+那一件由内置外观决定** —— [24 号票](../issues/24-builtin-look-and-token-source.md) 已定 Argon ⇒
+`ArgonCursor` + `ArgonCursorTrail`」。
+
+**依据**（`$OW_REF_ROOT/osu`，`b11b274d`，只读）：
+
+- `UI/Cursor/OsuCursor.cs` 是**宿主**不是观感：`OsuCursor : SkinReloadableDrawable`，`CreateCursorContent()` 里
+  `Child = cursorSprite = new SkinnableDrawable(new OsuSkinComponentLookup(OsuSkinComponents.Cursor), _ => new DefaultCursor(), confineMode: ConfineMode.NoScaling)`
+  —— 它向皮肤查询光标，查不到才落到自己的私有嵌套类 `DefaultCursor : SkinnableCursor`。
+  `UI/Cursor/CursorTrail.cs` 同理是拖尾基类，`ArgonCursorTrail` 与 `LegacyCursorTrail` 都是它的子类。
+- `OsuArgonSkinTransformer` 有 `case OsuSkinComponents.Cursor: return new ArgonCursor();` 与
+  `case OsuSkinComponents.CursorTrail: return new ArgonCursorTrail();`。
+- `ArgonCursor : SkinnableCursor` 是程序化的（`Circle` + `EdgeEffectType.Glow`）；`ArgonCursorTrail` 用
+  `textures.Get("Cursor/cursortrail")`，**必须自绘**。
+
+**风险**：按字面读「对齐 `UI/Cursor/*`」，实现方会去照 `DefaultCursor`（那是**兜底**，且它的阴影是
+`Color4.Pink.Opacity(0.5f)`、正是被 SPEC §0 换掉的那个粉），而不是内置外观真正会渲染的 `ArgonCursor`。
+两票的结论本身相容，只是标签会把人导向兜底实现。
+
+**出处**：24 号票解票时核对到，参照树只读复核。**改别人已 `resolved` 的票是 leader 的活**，故只记不改。
