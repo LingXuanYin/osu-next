@@ -41,3 +41,14 @@
 
 两处都在 `## 补录说明（Q38–Q40 的来历）` 一节，由 `<pruned>` 引入 —— **是 leader 自己那一轮合并的笔误**，
 不是任何工作会话造成的。恢复复核见 [recovered-empty-records.md](recovered-empty-records.md)。
+
+---
+
+## 3. `map.md` 的 Not yet specified 改写可能被覆盖（**看守项，非待改项**）
+
+走中杠杆的会话解票时会写 `map.md` 的 Decisions so far。若它采用整文件回写，
+本轮对 **Not yet specified 第一条**的改写（设计系统内容那块雾 → 已切成两张票）会被冲掉。
+
+**中杠杆解完之后核对一次**：Not yet specified 的第一条应当是
+「逐屏静态稿的画面内容本身」，而**不是**旧的「设计系统的具体内容（色板 / 间距 / …）」。
+若变回旧文，从本次提交重新施加即可。
