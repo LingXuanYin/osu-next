@@ -1,0 +1,300 @@
+{
+  "areaId": "TAIKO",
+  "area": "osu!taiko 游玩",
+  "coverageNote": "官方侧通读 $OW_REF_ROOT/osu 的 osu.Game.Rulesets.Taiko（177 个 .cs，已按票据要求排除 Edit/）：Objects/ 与 Objects/Drawables/ 全部（Hit/DrumRoll/Swell/StrongNestedHitObject 及各自 Drawable）、Judgements/ 四个文件、Scoring/（TaikoHealthProcessor、TaikoScoreProcessor、TaikoHitWindows）、UI/ 全部（TaikoPlayfield、DrawableTaikoMascot、DrumTouchInputArea、DrawableTaikoJudgement、HitExplosion*、InputDrum、PlayfieldBackground*）、Beatmaps/TaikoBeatmapConverter.cs、Configuration/、Skinning/Default 与 Argon 的判定/摇铃/爆炸/输入鼓文件（仅用于确认『玩家能改什么』，未逐像素比对，皮肤系统本身归 13 号票）。按 map.md 指示核对了 pinned-b11b274d 与 fetched-fc819e0 的 taiko 差异（git diff pinned-b11b274d fetched-fc819e0 -- osu.Game.Rulesets.Taiko）：新增一个独立的 `HitAnimations` 设置（区别于既有 `RateAdjustedHitAnimation`），已作为 F-TAIKO-024 补入。归档侧逐符号核对 src/modes/taiko/TaikoRuleset.ts（全文 1427 行通读）、convert.ts、hitWindows.ts、health.ts、scoring.ts、TaikoAutoGenerator.ts（仅确认其存在与调用关系，未展开——AutoGenerator/回放属于 12 号票范围）。**按票据范围排除**：Mods/ 目录全部 20 个 TaikoMod*.cs（含 taiko 专属的 CS/SR/SW/SG 与通用 HD/FL/NF/RX 等，全部交给 9 号票）、RulesetConfigManager 的其余设置项与皮肤可配置项（14/13 号票），仅例外是 map.md 明确点名要我核对补漏的 HitAnimations 设置本身；ScoreProcessor 的跨模式通用部分（standardised scoring 框架本身、评级计算、pp）交给 11 号票，仅保留 taiko 专属的 log4 连击曲线/strongScale/bonus 分流数值形状，因为这是票据范围原文明确点名的『combo/bonus 分流』。未覆盖：Skinning/Legacy 与 Argon 目录下的逐皮肤视觉差异（13 号票）、TaikoAutoGenerator.ts 与 TaikoReplayRecorder.ts 的帧生成细节（12 号票）、Difficulty/ 目录五个技能评估器与 pp 曲线（数值参数已属既定『只做 current』决策与 19 号票的黄金向量验收，非本票的 keep/drop 决策面）、TaikoBeatmapConverter.cs 里 isForCurrentRuleset 分支之外（谱面已经是原生 taiko 时）的具体转换分支细节。",
+  "features": [
+    {
+      "id": "F-TAIKO-001",
+      "name": "咚(don)/咔(kat) 音符判定",
+      "whatItDoes": "谱面里每个圆圈音符按其打击音效自动归类为『咚』(普通/中心键)或『咔』(边缘键)，玩家敲对应类型的键才能判中；类型不对不会判给它，只会去找下一个同类型音符",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Objects/Hit.cs（HitType.Centre/Rim）、Objects/Drawables/DrawableHit.cs、TaikoBeatmapConverter.cs 的 HitType 转换分支",
+      "archiveReference": "src/modes/taiko/convert.ts classifyHitType()（第20行）按 hitSound.whistle/clap 归类；src/modes/taiko/TaikoRuleset.ts judgeNearestNote()（第1133-1154行）按 hitType 过滤候选音符、noteColour()（第1412行）区分红蓝配色",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "taiko 之所以是 taiko 的最基本机制，没有它就不是这个模式，任何人都不会主张删除。",
+      "group": "taiko-core-objects"
+    },
+    {
+      "id": "F-TAIKO-002",
+      "name": "强击/finisher 音符（双键同时按升级为大音符）",
+      "whatItDoes": "先按下一个键正常判中音符后，若同类型的另一个键也在短时间内跟着按下，这个音符会追加升级为『大音符』并获得额外加分；音符本身在谱面上就以更大的尺寸标出",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Objects/TaikoStrongableHitObject.cs、Objects/StrongNestedHitObject.cs、Objects/Drawables/DrawableStrongNestedHit.cs 的双键同时窗口判定",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts tryUpgradeToStrong()（第1119-1131行，30ms 同时窗口 SIMULTANEOUS_BIG_WINDOW_MS）+ noteRadius()（第289-291行，仅放大尺寸不换形状/颜色，与官方默认皮肤一致）",
+      "status": "归档有部分实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "官方 taiko 最具辨识度的机制之一（俗称『大音符』），核心玩法必需；归档已有基本实现，双键判定的边缘情形（按-放-再按算不算同一次）是实现细节而非去留决策。",
+      "group": "taiko-core-objects"
+    },
+    {
+      "id": "F-TAIKO-003",
+      "name": "鼓卷（drumroll）持续敲击",
+      "whatItDoes": "长条形音符，玩家在其经过判定线的整段时间里持续快速敲键，每次成功敲击都单独计一次分（不判 miss，敲多少算多少）",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Objects/DrumRoll.cs、DrumRollTick.cs、Objects/Drawables/DrawableDrumRoll.cs/DrawableDrumRollTick.cs",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts tickDrumrollInput()（第1156-1173行，逐 tick 计数上限 totalTicks）+ convert.ts drumrollTickCount()（第81行，按 SliderTickRate 换算 tick 密度，非官方精确公式，文件头已自陈是近似）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "taiko 三大判定物件类型之一，核心玩法必需。",
+      "group": "taiko-core-objects"
+    },
+    {
+      "id": "F-TAIKO-004",
+      "name": "鼓卷敲击进度的『跟手感』视觉反馈",
+      "whatItDoes": "鼓卷在被敲击时会根据『当前敲击速度是否跟得上应有节奏』在暗色和亮色之间实时过渡——敲得够快会变亮，跟不上会保持暗淡",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Objects/Drawables/DrawableDrumRoll.cs 的 rollingHits 计数驱动亮度变化",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts tickDrumroll()（第937-962行）：每帧从『已敲 tick 数 / 按线性进度推算的期望 tick 数』重算比率再插值配色，与官方逐 tick 增减计数器的实现方式不同但视觉效果等价（该文件注释里说明是为兼容 seek/回放而改用重算而非累加）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "玩家打鼓卷时依赖这个反馈判断自己敲得够不够快，官方有此机制，成本低且已有可用实现。",
+      "group": "taiko-core-objects"
+    },
+    {
+      "id": "F-TAIKO-005",
+      "name": "大鼓卷（finisher drumroll）",
+      "whatItDoes": "带有『大』标记的鼓卷，比普通鼓卷更粗更长，每次成功敲击的额外加分也更高",
+      "officialEvidence": "TaikoBeatmapConverter.cs 对 finish 打击音的 DrumRoll 转换、TaikoScoreMultiplierCalculator.cs 与 TaikoStrongJudgement.cs 里鼓卷专属的强击加成倍率",
+      "archiveReference": "src/modes/taiko/scoring.ts STRONG_SCALE_DRUMROLL_TICK 常量（大鼓卷 tick 加成倍率 3 倍）+ TaikoRuleset.ts DRUMROLL_IDLE_BIG_COLOUR/DRUMROLL_ENGAGED_BIG_COLOUR（第131/133行，不同配色区分大小鼓卷）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "是普通鼓卷机制的直接延伸，成本低，官方谱面里大量存在。",
+      "group": "taiko-core-objects"
+    },
+    {
+      "id": "F-TAIKO-006",
+      "name": "摇铃（swell）交替敲击",
+      "whatItDoes": "圆形物件，玩家必须在其持续时间内『咚』『咔』交替敲击（同一类型连续敲不算数），达到所需次数即可提前完成并获得奖励分；若到时间还没敲够次数则视为不完整",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Objects/Swell.cs、SwellTick.cs、Objects/Drawables/DrawableSwell.cs 的交替校验（lastHitType 逻辑）+ TaikoSwellJudgement.cs",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts tickSpinnerInput()（第1175-1198行，obj.lastHitType 强制交替）+ convert.ts computeSpinnerRequiredHits()（第92行，按 OD 换算所需次数，非官方精确公式，文件头自陈是近似）",
+      "status": "归档有部分实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "taiko 三大判定物件类型之一，核心玩法必需；所需次数的具体数值公式是数值细节而非去留决策。",
+      "group": "taiko-core-objects"
+    },
+    {
+      "id": "F-TAIKO-007",
+      "name": "三档命中判定（Great/Ok/Miss，无 Meh）",
+      "whatItDoes": "taiko 只有三档判定，比其他模式少一档：命中越准是 Great，稍偏是 Ok，偏差很大但仍在『能被判定』的范围内会明确判成 Miss（而不是完全不理会这次按键）",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Scoring/TaikoHitWindows.cs（ResultFor 三级判定）+ HitResult.cs 里 taiko 专属命中结果集合",
+      "archiveReference": "src/modes/taiko/hitWindows.ts computeTaikoHitWindows()/judgeTaikoTiming()（全文件，随 OD 变化的三档窗口）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "决定 taiko 手感的基础判定结构，官方独有于其他模式，是模式身份的一部分。",
+      "group": "taiko-core-objects"
+    },
+    {
+      "id": "F-TAIKO-008",
+      "name": "通栏（全屏宽顶部条）playfield 布局",
+      "whatItDoes": "游玩区域是横跨整个屏幕宽度的一条顶部横条（音符从右往左划过），而不是像其他模式那样嵌在屏幕中央一个固定比例的方框里",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/UI/TaikoPlayfield.cs + TaikoPlayfieldAdjustmentContainer.cs 的 BASE_HEIGHT 通栏布局",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts 文件头 P0 说明（第22-30行）+ layoutStatic()（第738-754行，随 real screen px 动态计算通栏高度/位置）；engine/PixiApp.ts 的 attachTaikoStageTransform 是配套的坐标反解机制（CLAUDE.md 已记录『只有 taiko 用这条路径』）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "这是本项目自己定义的『观感 parity = 照结构不照像素』标准中的结构层面，官方明确是通栏而非方框，且归档已完整实现并有专门的坐标系基础设施支撑。",
+      "group": "taiko-playfield"
+    },
+    {
+      "id": "F-TAIKO-009",
+      "name": "常驻输入鼓视觉",
+      "whatItDoes": "屏幕左侧固定显示一个鼓面图形（分咚/咔两圈两半），作为『你正在打这面鼓』的持续视觉锚点，不受谱面内容影响，游玩全程可见",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/UI/InputDrum.cs、Skinning/Default/DefaultInputDrum.cs、Skinning/Legacy/LegacyInputDrum.cs",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts DrumVisual 类（第247-257行）+ createDrumVisual()/applyDrumTextures()（第762-799行，四象限贴图+配色）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "官方审计发现的 P0 缺陷类别之一（『完全没有渲染鼓』），是 taiko 视觉身份的核心组成部分，归档已修复。",
+      "group": "taiko-playfield"
+    },
+    {
+      "id": "F-TAIKO-010",
+      "name": "输入鼓按键即时闪光反馈",
+      "whatItDoes": "无论这次敲击是否命中任何音符，对应的鼓面象限都会立刻短暂变亮再回落，让玩家清楚感受到『我的按键被听到了』",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Skinning/Default/DefaultInputDrum.cs 的 OnPressed 无判定门槛闪光",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts flashDrum()/tickDrumFlash()/applyQuadrant()（第1274-1295行，纯 alpha 动画、与判定完全解耦）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "基础输入反馈，成本低，缺失会让『空敲』毫无手感，官方本身就是无判定门槛的裸反馈。",
+      "group": "taiko-playfield"
+    },
+    {
+      "id": "F-TAIKO-011",
+      "name": "小节线（bar line）滚动显示",
+      "whatItDoes": "谱面轨道上会有随节奏滚动的竖直分隔线，标出每个小节的边界，大节（每隔几拍）的线更粗更亮并带三角标记，帮助玩家读谱找节奏",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Objects/BarLine.cs、Objects/Drawables/DrawableBarLine.cs、Skinning/Default/DefaultBarLine.cs（major 线 alpha=1 vs 非 major 0.75 + 三角标记）",
+      "archiveReference": "src/modes/taiko/convert.ts generateBarLines()（第128行起，按 meter/omitFirstBarLine 生成）+ TaikoRuleset.ts spawnBarLines()/tickBarLines()（第1203-1229行，独立于判定物件池）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "读谱辅助的基础设施，官方谱面制作与玩家读谱习惯都依赖它，归档已实现且与判定完全解耦（改动风险低）。",
+      "group": "taiko-playfield"
+    },
+    {
+      "id": "F-TAIKO-012",
+      "name": "触屏敲鼓输入区 + 按键排列方案（KDDK/KKDD）",
+      "whatItDoes": "在触屏设备上，屏幕本身会变成一个可点击的虚拟鼓面（分成四个可点击区域），玩家可以选择两种不同的左右手按键排列习惯",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/UI/DrumTouchInputArea.cs（分段触控区域）+ Configuration/TaikoTouchControlScheme.cs（KDDK/KKDD 两种排列）",
+      "archiveReference": "无——归档只有桌面键盘绑定（DEFAULT_TAIKO_KEYMAP 系的四个键位），未搜到任何触屏专属输入层或排列方案设置",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要为触屏/平板访客单独实现一套虚拟鼓面点击区（含左右手排列偏好），还是这类设备继续只能用（如果有的话）屏幕外接键盘游玩？",
+      "decisionRationale": "项目是纯前端静态站，理论上手机/平板浏览器都能访问，但官方这套触屏输入是专为移动客户端设计的一整套交互，是否值得为网页版单独投入是一个真实的范围取舍，而非显然应该做或不做。",
+      "group": "taiko-touch"
+    },
+    {
+      "id": "F-TAIKO-013",
+      "name": "累积式 HP：从 0 起、无被动掉血、只在最后判完时检查一次失败",
+      "whatItDoes": "taiko 的血量条不会随时间自动下降（不打字也不会掉血），只在每次命中/miss 时才变化；而且『打太差会不会 fail』这件事只在整首歌最后一个音符判完的瞬间才决定一次，中途血量再低也不会立刻失败",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Scoring/TaikoHealthProcessor.cs（ComputeDrainRate 恒返回 0、CheckDefaultFailCondition 只在 JudgedHits == MaxHits 时检查）",
+      "archiveReference": "src/modes/taiko/health.ts AccumulatingHealthProcessor 类全文件（第35行起）：健康值起点 0（第37-40行附近）、finalize()（第75行）一次性判定 hasFailed",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "这是 taiko 区别于 osu!/catch 掉血模型的标志性机制（官方独有），直接决定『会不会中途暴毙』的游戏感受，没有理由改成别的模式的掉血方式。",
+      "group": "taiko-scoring-hp"
+    },
+    {
+      "id": "F-TAIKO-014",
+      "name": "命中结果对应的血量增减幅度",
+      "whatItDoes": "Great 加血最多，Ok 加血较少，Miss 扣血；扣血/加血的具体幅度还会随谱面的 HP 值缩放，谱面里打鼓卷的敲击本身和摇铃的每次交替不会单独影响血量",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Judgements/TaikoJudgement.cs（HealthIncreaseFor: Miss -1.0/Ok 1.1/Great 3.0）+ TaikoDrumRollTickJudgement.cs/TaikoStrongJudgement.cs（=> 0）+ TaikoSwellJudgement.cs（不完整摇铃 => -0.65）",
+      "archiveReference": "src/modes/taiko/health.ts BASE_HEALTH 表（第28行）+ hpMultiplier/hpMissMultiplier 按 DifficultyRange 缩放（第51-55行）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "血量增减的具体规则是 HP 系统能正确工作的必要部分，官方数值已被归档如实复刻。",
+      "group": "taiko-scoring-hp"
+    },
+    {
+      "id": "F-TAIKO-015",
+      "name": "标准化计分公式（连击进度 + 准确度进度混合，taiko 专用对数连击曲线）",
+      "whatItDoes": "总分由『连击打得好不好』和『准确率高不高』两部分按比例混合算出，其中连击部分会随着连击数用对数曲线增长（连击越高单次命中加分越多，但增长逐渐放缓，到 400 连封顶）",
+      "officialEvidence": "osu.Game/Rulesets/Scoring/ScoreProcessor.cs（ComputeTotalScore 通用框架）+ osu.Game.Rulesets.Taiko/Scoring/TaikoScoreProcessor.cs（GetComboScoreChange 的 log4(combo) 曲线，clamp 到 log4(400)）",
+      "archiveReference": "src/modes/taiko/scoring.ts comboScoreChange()（第65行）+ TaikoScoreProcessor 类（第94行起）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "决定分数高低是否『合理』的核心公式，官方数值已被归档精确复刻，通用计分框架部分归 11 号票，这里仅保留 taiko 专属的对数连击曲线形状。",
+      "group": "taiko-scoring-hp"
+    },
+    {
+      "id": "F-TAIKO-016",
+      "name": "强击 / 鼓卷 tick / 摇铃完成的独立 bonus 分（不计入连击与准确率）",
+      "whatItDoes": "双键升级成的强击加分、鼓卷每次敲击的加分、摇铃完成的加分，这三类分数是『纯奖励』——拿了它们不会让准确率数字变得更高或更低，也不会影响连击数",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Judgements/TaikoStrongJudgement.cs/TaikoDrumRollTickJudgement.cs/TaikoSwellJudgement.cs 的 MaxResult 均为 SmallBonus/LargeBonus（AffectsCombo/AffectsAccuracy 均为 false）",
+      "archiveReference": "src/modes/taiko/scoring.ts recordDrumrollTick()（第159行）/recordSwellComplete()（第168行）/upgradeToStrong()（第179行）均只写 bonusScore，不touch comboValue/currentAccuracyJudgementCount",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "票据范围原文明确点名的『combo/bonus 分流』机制，直接影响结算页显示的准确率数字是否『看起来对』，归档已精确复刻分流规则。",
+      "group": "taiko-scoring-hp"
+    },
+    {
+      "id": "F-TAIKO-017",
+      "name": "Miss 立即清空连击，鼓卷/摇铃判定不影响连击",
+      "whatItDoes": "打 miss 会让连击数瞬间归零；但鼓卷敲漏几下、摇铃没摇够，这些本身都不会打断正在进行的连击（因为它们走的是奖励分路径，不是连击路径）",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Judgements/TaikoJudgement.cs（AffectsCombo 语义随 HitResult 是否为 Miss/Great/Ok 而定）",
+      "archiveReference": "src/modes/taiko/scoring.ts recordHit()（第134行起，miss 分支 comboValue=0，其余分支 comboValue++）；recordDrumrollTick/recordSwellComplete 均不touch comboValue",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "连击清零规则是准确率/连击显示是否符合玩家预期的基础，官方行为已被精确复刻，无争议空间。",
+      "group": "taiko-scoring-hp"
+    },
+    {
+      "id": "F-TAIKO-018",
+      "name": "命中判定线打击特效",
+      "whatItDoes": "音符被成功命中的瞬间，判定线位置会有一个短暂的彩色光环爆开效果（miss 没有这个效果）",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/UI/HitExplosion.cs、HitExplosionPool.cs、Skinning/Default/DefaultHitExplosion.cs",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts HitExplosionVisual 类（第228-235行）+ spawnHitExplosion()/tickExplosions()（第1234-1269行）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "标准的命中反馈层，官方本身就有，缺失会让打击感明显变弱。",
+      "group": "taiko-feedback-fx"
+    },
+    {
+      "id": "F-TAIKO-019",
+      "name": "飘字判定反馈（GREAT/OK/MISS 文字弹出）",
+      "whatItDoes": "命中或 miss 时，判定线附近会弹出对应文字/图形（不只是一个颜色光环），向上飘一段再淡出，让玩家能确认『刚才具体是哪一档判定』而不只是感觉到『有反应』",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/UI/DrawableTaikoJudgement.cs + Skinning/Default/DefaultJudgementPiece.cs（PlayAnimation：非 miss 时文字上移+弹性缩放+淡出）",
+      "archiveReference": "无——归档只有 F-TAIKO-018 的颜色光环特效，未搜到任何独立于该光环的文字/图形判定弹出层",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要在现有的光环特效之外，额外补一层『GREAT/OK/MISS』飘字反馈，还是认为光环反馈已经足够、不需要文字判定层？",
+      "decisionRationale": "官方在四个模式里都有这层反馈，玩家（尤其是高阶玩家）习惯靠它精确判断具体档位而不只是『有没有打中』；但它是在已有光环反馈之上的第二层反馈，缺了不影响游戏可玩，是否值得再加一层是可议的。",
+      "group": "taiko-feedback-fx"
+    },
+    {
+      "id": "F-TAIKO-020",
+      "name": "命中动画与 miss 动画的视觉区别",
+      "whatItDoes": "命中的音符会有一个小幅度的向上弹跳+缩小+淡出动画；miss 的音符则完全不弹跳，就地淡出，让玩家一眼就能分清『这个音符是被打中了还是被漏掉了』",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Objects/Drawables/DrawableHit.cs UpdateHitStateTransforms（ArmedState.Hit 有位移/缩放序列，ArmedState.Miss 只有 FadeOut(100)）",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts animateJudged()（第984-1008行，isMiss 分支只淡出不弹跳）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "低成本的视觉区分，帮助玩家快速识别自己的表现，官方行为已被复刻。",
+      "group": "taiko-feedback-fx"
+    },
+    {
+      "id": "F-TAIKO-021",
+      "name": "Kiai 时段的场地视觉高亮",
+      "whatItDoes": "谱面进入高潮（Kiai）段落时，整条通栏轨道会泛起柔和的暖色光晕，随歌曲节奏段落自动开关，无需玩家操作",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Skinning/Legacy/LegacyKiaiGlow.cs + 通用 Kiai 时段渲染约定（沿用 timing point 的 kiai 标记）",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts buildKiaiWashGradient()（第392-404行，纵向渐变避免生硬色带）+ tickKiai()（第1330-1338行，按 timing point 的 kiai 标记淡入淡出）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "官方谱面普遍使用 Kiai 标记，是歌曲高潮感的重要氛围反馈，归档已实现且做过真机问题修复（避免了生硬矩形光带）。",
+      "group": "taiko-feedback-fx"
+    },
+    {
+      "id": "F-TAIKO-022",
+      "name": "Don-chan 吉祥物动画",
+      "whatItDoes": "屏幕角落显示一个会随游玩状态变化表情/动作的鼓精灵吉祥物：平时待机，打得好/连击高时开心舞动，Kiai 时特别兴奋，血量归零失败时表现沮丧",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/UI/DrawableTaikoMascot.cs、TaikoMascotAnimation.cs、TaikoMascotAnimationState.cs（Idle/Kiai/Clear/Fail 四态）",
+      "archiveReference": "无——未搜到任何吉祥物相关代码或美术资源引用",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要新增一个会随游玩状态变化表情的鼓精灵吉祥物角色，还是保持现状（无吉祥物，靠光效/HUD 反馈游玩状态）？",
+      "decisionRationale": "官方 taiko 的标志性视觉元素之一，玩家熟悉且会主动提起，但纯粹是氛围装饰、不影响判定/计分/可玩性，且需要额外设计四态动画资产（项目已锁定官方素材不可用、需自绘），是一个真实的、双方都站得住脚的取舍点。",
+      "group": "taiko-mascot"
+    },
+    {
+      "id": "F-TAIKO-023",
+      "name": "命中动画独立开关（Hit Animations）",
+      "whatItDoes": "一个独立设置项，关闭后命中/miss 的动画都变成更快速的简单淡出（miss 淡出从 100ms 缩到 60ms，命中直接隐藏但保留必要的强击后续判定窗口），用于追求更快反馈或降低视觉负担",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Configuration/TaikoRulesetConfigManager.cs 的 `HitAnimations` 设置（fetched-fc819e0 相对 pinned-b11b274d 新增，与既有的 `RateAdjustedHitAnimation` 是两个独立开关）+ Objects/Drawables/DrawableHit.cs 关闭后的分支、TaikoSettingsSubsection.cs 里两个开关的联动（关闭 HitAnimations 会连带禁用 RateAdjustedHitAnimation 的选项）",
+      "archiveReference": "无——归档钉在 pinned-b11b274d，完全没有这个设置，也没有任何等价的『关闭命中动画』开关（只有 RateAdjustedHitAnimation 这一个不同语义的设置，且该设置本身也不在本票范围内的归档搜索命中）",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要补上这个独立于『随倍速调整动画』之外的『命中动画开关』设置项，还是认为现有（如果实现了的话）单一动画速度开关已经够用？",
+      "decisionRationale": "这是 map.md 明确点名要求本票核对补漏的一个真实官方设置项（参照实现钉在较早的 pinned-b11b274d，比 fetched-fc819e0 晚 5 天，漏掉了这一个变更）；是否要为一个较新引入、纯粹的『减少动画』可访问性选项单独建一条设置，属于范围可议、非显然必须的项。",
+      "group": "taiko-settings-gap"
+    },
+    {
+      "id": "F-TAIKO-024",
+      "name": "跨模式谱面转换到 taiko",
+      "whatItDoes": "任意一张 osu!std/catch/mania 谱面都可以直接切到 taiko 模式游玩：官方会自动把圆圈/滑条/转盘转换成咚咔音符/鼓卷/摇铃（含 taiko 专属的整体加速倍率、摇铃命中量换算等转换规则），而不要求谱面本身就是为 taiko 制作的",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Beatmaps/TaikoBeatmapConverter.cs（VELOCITY_MULTIPLIER=1.4f 全局加速、swell_hit_multiplier=1.65f 摇铃命中量换算、isForCurrentRuleset 分支处理原生谱面与转换谱面的差异）",
+      "archiveReference": "无——src/modes/taiko/convert.ts 的 convertTaikoBeatmap() 只处理『谱面本身已经是原生 taiko 格式』的圆圈/滑条/转盘，没有任何跨模式判空/转换入口，非 taiko 谱面无法用 taiko 键位游玩",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要实现『任意其他模式的谱面都能用 taiko 键位游玩』这一官方跨模式转换能力，还是认为本项目谱面库以用户自导入的原生谱面为主、taiko 谱面本就应该是原生 .osu，不需要这层转换？",
+      "decisionRationale": "官方确实存在且是一个真实可用的功能面，但需要一整套独立的转换公式（专属加速倍率、命中量换算等），工作量与谱面覆盖范围的取舍是真实存在的，不该默认排除也不该默认必做（与 mania 侧同类缺口是同一类决策，但两边各自谱面库覆盖场景不同，需分别决定）。",
+      "group": "taiko-convert"
+    }
+  ],
+  "reverseFindings": [
+    {
+      "id": "R-TAIKO-001",
+      "name": "命中判定线特效按 Great/Ok 与是否大音符做亮度/尺寸区分",
+      "whatItDoes": "归档里命中特效的爆开尺寸/初始亮度会因为判定档位是 Great 还是 Ok、以及是否为大音符而有区别，读起来比官方默认皮肤更容易分辨判定档位",
+      "officialEvidence": "官方 Skinning/Default/DefaultHitExplosion.cs 只按 don/kat（isRim）区分颜色，不按 Great/Ok 区分亮度或尺寸",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts spawnHitExplosion()（第1234-1253行，resultBoost/bigBoost/kiaiBoost 三个乘数），代码注释里自陈『这是可读性增强，不是复刻官方行为』",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "属于纯粹的可读性加成，不影响判定/计分，且代码里已如实标注为自创而非官方行为，风险低，没有理由要求去掉。",
+      "group": "taiko-reverse-fx"
+    },
+    {
+      "id": "R-TAIKO-002",
+      "name": "摇铃剩余次数的数字倒计时显示",
+      "whatItDoes": "归档在摇铃物件上除了官方本就有的填充进度环之外，还额外显示一个『还差几次』的数字倒计时文字",
+      "officialEvidence": "官方 Skinning/Default/DefaultSwell.cs 与 Argon/ArgonSwell.cs 都只画填充进度（completion = numHits/RequiredHits 驱动的环形填充），未搜到任何数字倒计时文本",
+      "archiveReference": "src/modes/taiko/TaikoRuleset.ts SpinnerVisual 类的 label 字段（第202-206行）+ configureSpinnerVisual()（第886-890行，String(requiredHits - hitsSoFar)）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "是在官方进度环之上的额外可读性信息，不改变判定/计分，多数玩家会觉得比纯进度环更直观，没有与官方行为冲突。",
+      "group": "taiko-reverse-fx"
+    }
+  ]
+}

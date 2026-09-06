@@ -1,7 +1,7 @@
 # 功能盘点：谱面导入 / 谱面库 / 选歌
 
 Type: research
-Status: claimed
+Status: resolved
 Blocked by: 01
 
 ## Question
@@ -23,3 +23,26 @@ Blocked by: 01
 （估出来的数会带偏所有者的判断）；不提方案；**不在条目之间互相引用 ID**（试点里引错过）。
 
 粒度：一个功能点是**玩家能注意到或会主动要求**的东西，不是一个类或一个方法。
+
+## Answer
+
+**产出：[inventory/10-inventory-import-library-songselect.json](../inventory/10-inventory-import-library-songselect.json)**
+
+盘点 **38 条功能点**（针对 `pinned-b11b274d`）：**25 默认保留 / 4 默认不做 / 9 需要拍板**，
+另有 3 条反向发现（本项目自创、官方无对应物）。
+
+待拍板项自报的分组：
+
+- `export`
+- `import-sources`
+- `import-update`
+- `local-score-contingent`
+- `per-difficulty-mgmt`
+- `quick-actions`
+- `random-select`
+- `touch-platform`
+
+**注意**：这 9 条**不是**你要回答的问题数。十四个盘点 agent 彼此隔离，跨区域重复严重
+（触屏支持被 7 个区域各自升级过一次、跨模式转谱 5 次、Classic 兼容 4 次）。全部 212 条待拍板与
+反向发现已交给一次合并裁决，产出 [decision-sheet.md](../decision-sheet.md)——**那份才是给所有者
+过目的清单**，本文件是它的底稿与证据来源。

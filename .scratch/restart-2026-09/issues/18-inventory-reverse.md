@@ -1,7 +1,7 @@
 # 反向盘点：归档里有而官方没有的东西
 
 Type: research
-Status: claimed
+Status: resolved
 Blocked by: 01
 
 ## Question
@@ -19,3 +19,23 @@ Blocked by: 01
 扫描归档 `bd291d0` 的 `src/`，找出全部此类自创物，按与盘点票相同的格式产出
 （ID 用 `R-<AREA>-NNN`），每条判定 `默认保留` / `默认不做` / `需要拍板` 并给理由。
 特别注意区分：**版权边界逼出来的必要自创**（必须保留）与**纯粹的自由发挥**（可议）。
+
+## Answer
+
+**产出：[inventory/18-inventory-reverse.json](../inventory/18-inventory-reverse.json)**
+
+盘点 **24 条功能点**（针对 `pinned-b11b274d`）：**10 默认保留 / 3 默认不做 / 11 需要拍板**，
+另有 0 条反向发现（本项目自创、官方无对应物）。
+
+待拍板项自报的分组：
+
+- `gameplay-ambient-fx`
+- `mania-visual-departure`
+- `music-visualizer`
+- `product-defaults`
+- `visual-identity`
+
+**注意**：这 11 条**不是**你要回答的问题数。十四个盘点 agent 彼此隔离，跨区域重复严重
+（触屏支持被 7 个区域各自升级过一次、跨模式转谱 5 次、Classic 兼容 4 次）。全部 212 条待拍板与
+反向发现已交给一次合并裁决，产出 [decision-sheet.md](../decision-sheet.md)——**那份才是给所有者
+过目的清单**，本文件是它的底稿与证据来源。

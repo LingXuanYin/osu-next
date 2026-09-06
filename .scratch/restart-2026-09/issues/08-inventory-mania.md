@@ -1,7 +1,7 @@
 # 功能盘点：mania 游玩
 
 Type: research
-Status: claimed
+Status: resolved
 Blocked by: 01
 
 ## Question
@@ -23,3 +23,27 @@ Blocked by: 01
 （估出来的数会带偏所有者的判断）；不提方案；**不在条目之间互相引用 ID**（试点里引错过）。
 
 粒度：一个功能点是**玩家能注意到或会主动要求**的东西，不是一个类或一个方法。
+
+## Answer
+
+**产出：[inventory/08-inventory-mania.json](../inventory/08-inventory-mania.json)**
+
+盘点 **38 条功能点**（针对 `pinned-b11b274d`）：**18 默认保留 / 0 默认不做 / 20 需要拍板**，
+另有 2 条反向发现（本项目自创、官方无对应物）。
+
+待拍板项自报的分组：
+
+- `mania 专属 Constant Speed 模组`
+- `mania 专属视觉限制模组（Cover/Fade In/Flashlight）`
+- `mania 专属谱面变换模组（Dual Stages/Invert/Hold Off）`
+- `mania 皮肤驱动版面（列配色/贴图/布局）`
+- `mania 缺失模组是否新增（No Release / Muted / Classic 判定窗）`
+- `触屏支持`
+- `读谱辅助可视元素（节拍分数染色 + 小节线）`
+- `谱面搜索按键数过滤语法`
+- `跨模式转谱与超大键位支持（ManiaBeatmapConverter / 11K+ 双组自动拆分）`
+
+**注意**：这 20 条**不是**你要回答的问题数。十四个盘点 agent 彼此隔离，跨区域重复严重
+（触屏支持被 7 个区域各自升级过一次、跨模式转谱 5 次、Classic 兼容 4 次）。全部 212 条待拍板与
+反向发现已交给一次合并裁决，产出 [decision-sheet.md](../decision-sheet.md)——**那份才是给所有者
+过目的清单**，本文件是它的底稿与证据来源。
