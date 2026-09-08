@@ -129,18 +129,20 @@
        * 簇的右侧，与 Accuracy 那个"真右上角"是两套不同的锚点语义，故意不对齐到同一条右边线
        * ——这条锚点关系核实无误。
        *
-       * round 3 批次末抽查纠正：**垂直位置此前读反了**。官方原文自己写着注释
-       * `elements default to beneath the health bar`，Y 基准是
-       * `wedgePieces.Last().Y + 30`——分数是叠在血条**下方**，不是叠在血条上盖住它。
-       * 之前 top:47px 把分数顶到了 health 药丸（top:20 + height:30 = 局部 y:50，
-       * 加上 --hud-health-glow 的 inset:-5px 辉光晕染实际到 y:55）的中段，数字顶部
-       * 被血条实体遮住了一截。现在把 top 下移到血条 + 辉光晕染完全结束之后，留一点
-       * 呼吸间距，不再有任何不透明元素压在数字上。 */
+       * round 3 批次末抽查纠正：垂直位置官方原文自己写着注释
+       * `elements default to beneath the health bar`——分数叠在血条**下方**，不是盖住血条。
+       * 逐位算官方数值：两个 wedge 都 `+= (-50,15)`，`wedgePieces.Last().Y = 20`；
+       * `score.Position.Y = wedgePieces.Last().Y + 30 = 50`；`health.Position.Y = 20`、
+       * `BarHeight = 30` ⇒ 血条占 20..50。**官方 score 顶边恰好等于血条底边，齐平、零间隙**
+       * ——不是留出额外呼吸间距（第一次改到 58px 是我自己多加的安全边距，官方并没有这一步，
+       * 现在按官方的算术改回精确值 50px）。`--hud-health-glow` 是叠加混合的软光晕，官方自己
+       * 用的是同类型的加法混合发光，也没有为了不碰到相邻元素而额外挪位置，所以这里不必再为
+       * 光晕预留空间。 */
       .pos-score {
         position: absolute;
         left: 0;
         width: 250px;
-        top: 58px;
+        top: 50px;
         text-align: right;
         padding-right: 4px;
       }
@@ -232,10 +234,13 @@
       锚点与相对顺序摆放（故事 496）；本页额外核实了一条反直觉细节：<b>Score 的右边缘钉在容器本地坐标
       x=250，Anchor 仍是默认 TopLeft</b>，水平位置贴着左上角的 wedge/health 簇而不是屏幕真正的右上角
       ——那个位置是 Accuracy 的（<code>Anchor.TopRight, Position(-20,20)</code>）。<b>垂直位置是「叠在
-      血条下方」（官方注释原文 "elements default to beneath the health bar"），不是叠在血条上</b>——
-      这处批次末抽查发现稿子曾经把分数放得太高、顶部被血条压住一截，已改正（见 <code>.pos-score</code>
-      注释）。像素坐标本身来自官方 1920×1080 参照分辨率下的字面量，本页舞台是 960×540，采用同一批数值
-      做近似复用而非按比例重新换算（见页脚"已知不确定项"）。
+      血条下方」（官方注释原文 "elements default to beneath the health bar"），且逐位算下来是恰好
+      齐平、零间隙</b>（<code>score.Y = wedgePieces.Last().Y + 30 = 50</code> = 血条底边）——这处经过
+      两轮批次末抽查才收敛到精确值：第一轮发现稿子曾把分数放得太高、顶部被血条压住一截；第二轮发现
+      "压住"其实是数字自身的幽灵线框层被误读、真实没有遮挡，但顺带量出当时留的安全边距比官方多了
+      8px，现已按官方算术改回精确齐平（见 <code>.pos-score</code> 注释）。像素坐标本身来自官方
+      1920×1080 参照分辨率下的字面量，本页舞台是 960×540，采用同一批数值做近似复用而非按比例重新
+      换算（见页脚"已知不确定项"）。
     </p>
     <p class="note">
       游玩内排行榜（ruleset 专属容器，<code>Anchor.TopLeft, Position(36,115)</code>，紧贴 health 下方）
