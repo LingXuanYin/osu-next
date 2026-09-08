@@ -67,7 +67,17 @@ export type SampleSetName = 'None' | 'Normal' | 'Soft' | 'Drum'
 /** 已解析完毕、'None' 已按官方规则回退掉之后的最终音色组名。 */
 export type SampleBankName = 'normal' | 'soft' | 'drum'
 
+/**
+ * 对应官方 `HitSampleInfo.Name` 的四个常量（`osu.Game/Audio/HitSampleInfo.cs`）。
+ * **这不是装饰性字段**：官方多处逻辑按名字而不是按位掩码分派，最典型的是 taiko
+ * `Hit.getRimSamples()` —— `Samples.Where(s => s.Name == HIT_CLAP || s.Name == HIT_WHISTLE)`
+ * 决定一个 Hit 是 rim 还是 centre，直接进 colour skill、直接影响星级。
+ */
+export type HitSampleName = 'hitnormal' | 'hitwhistle' | 'hitfinish' | 'hitclap'
+
 export interface HitSample {
+  /** 官方 `HitSampleInfo.Name`。带自带文件名的采样官方同样取 `hitnormal`（`FileHitSampleInfo` 的基类构造参数）。 */
+  name: HitSampleName
   normalSet: SampleBankName
   additionSet: SampleBankName
   /** 自定义采样组下标；0 = 不使用自定义采样，>=1 才会在皮肤查找里加后缀。 */

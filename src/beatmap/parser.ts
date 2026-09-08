@@ -783,14 +783,19 @@ function buildHitSamples(soundType: number, bank: RawSampleBankInfo, controlPoin
   const index = bank.customSampleBank > 0 ? bank.customSampleBank : samplePoint.customSampleBank
   const filename = bank.filename ?? ''
 
-  // 有自带文件名时，所有条件音效（finish/whistle/clap）都不再生成——官方 FileHitSampleInfo
-  // 只覆盖 hitnormal 那一路，但既然是单独一个文件替代整套打击音，这里遵循同样的语义。
-  if (filename.length > 0) return [{ normalSet, additionSet, index, volume, filename }]
+  // 逐行对应官方 `ConvertHitObjectParser.convertSoundType`：**if/else 只管第一条采样**
+  // （有自带文件名走 FileHitSampleInfo、否则走 hitnormal），finish/whistle/clap 三条是
+  // **无条件追加**的，不在 else 里。此前这里写成「有文件名就早退」，会把带自带文件名、
+  // 同时又置了 whistle/clap 位的物件的条件音效整组丢掉——对 taiko 而言那等于把一个 rim
+  // 误判成 centre（`Hit.getRimSamples()` 按名字找 hitclap/hitwhistle），直接错星级。
+  const samples: HitSample[] =
+    filename.length > 0
+      ? [{ name: 'hitnormal', normalSet, additionSet, index, volume, filename }]
+      : [{ name: 'hitnormal', normalSet, additionSet, index, volume, filename: '' }]
 
-  const samples: HitSample[] = [{ normalSet, additionSet, index, volume, filename: '' }]
-  if ((soundType & SOUND_FINISH) !== 0) samples.push({ normalSet: additionSet, additionSet, index, volume, filename: '' })
-  if ((soundType & SOUND_WHISTLE) !== 0) samples.push({ normalSet: additionSet, additionSet, index, volume, filename: '' })
-  if ((soundType & SOUND_CLAP) !== 0) samples.push({ normalSet: additionSet, additionSet, index, volume, filename: '' })
+  if ((soundType & SOUND_FINISH) !== 0) samples.push({ name: 'hitfinish', normalSet: additionSet, additionSet, index, volume, filename: '' })
+  if ((soundType & SOUND_WHISTLE) !== 0) samples.push({ name: 'hitwhistle', normalSet: additionSet, additionSet, index, volume, filename: '' })
+  if ((soundType & SOUND_CLAP) !== 0) samples.push({ name: 'hitclap', normalSet: additionSet, additionSet, index, volume, filename: '' })
   return samples
 }
 

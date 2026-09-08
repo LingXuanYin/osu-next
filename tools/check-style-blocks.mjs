@@ -51,9 +51,20 @@ for (const file of files) {
 
   const problems = []
 
+  // ⚠️ 这条计数检查看起来「不如下面那条剥离检查精确」，**但绝不能删**（2026-09-09 实测证伪过一次）。
+  // 两条是互补的，不是冗余的：注释里写一个 `Menu/*.cs` 这样的路径通配会多出一个 `/*`，
+  // 它会**同时**(a) 让本条计数报错，(b) **使下面那条剥离检查失效**——因为那个多出来的 `/*`
+  // 会和真 bug 造成的多余 `*/` 配对掉，剥离后什么都不残留。
+  // ⇒ 一旦注释里出现 `/*`，本条就是**唯一**还能抓到「散文里的 `*/` 提前终止注释」的检查。
+  // 实测：在含 `Menu/*.cs` 的注释里注入 `--accent-*/散文`，`vite build` 确实失败（exit 1），
+  // 而剥离检查放行、只有本条能抓到。**正确的修法是别在样式注释里写 `/*`，不是放宽本检查。**
   const opens = (style.match(/\/\*/g) ?? []).length
   const closes = (style.match(/\*\//g) ?? []).length
-  if (opens !== closes) problems.push(`unbalanced block comments: ${opens} "/*" vs ${closes} "*/"`)
+  if (opens !== closes)
+    problems.push(
+      `unbalanced block comments: ${opens} "/*" vs ${closes} "*/"` +
+        ` — 若是注释里写了路径通配（如 \`Menu/*.cs\`），请改写掉那个 "/*"：它会让另一条检查失效`
+    )
 
   // With comments removed, no comment delimiter may survive — a leftover one means prose escaped
   // its comment (the exact bug described above).
