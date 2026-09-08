@@ -25,12 +25,17 @@ function walk(dir) {
   for (const entry of readdirSync(dir)) {
     const p = join(dir, entry)
     if (statSync(p).isDirectory()) out.push(...walk(p))
-    else if (p.endsWith('.svelte') || p.endsWith('.css')) out.push(p)
+    else if (p.endsWith('.svelte') || p.endsWith('.css') || p.endsWith('.html')) out.push(p)
   }
   return out
 }
 
-const files = process.argv.length > 2 ? process.argv.slice(2) : walk('src')
+// 默认同时扫 `src` 与 `design`。**`design` 是 2026-09-09 补的**：此前默认只扫 `src`，
+// 于是 `design/` 下 20 个带样式的文件从来没被这条门禁看过一眼——`design/_tokens.css` 里的
+// 一处 `Menu/*.cs` 路径通配就是这么潜伏下来的，而它的同步副本 `src/app.css` 早已修掉，
+// 两份「必须逐字同步」的令牌文件因此**实际上不同步、且没有任何东西会发现**。
+const ROOTS = ['src', 'design']
+const files = process.argv.length > 2 ? process.argv.slice(2) : ROOTS.flatMap(walk)
 let bad = 0
 
 for (const file of files) {
@@ -87,5 +92,5 @@ for (const file of files) {
 }
 
 console.log(bad ? `
-${bad} 个文件的样式结构有问题` : `ok  ${files.length} 个文件（.svelte <style> 与 .css）的样式结构正常`)
+${bad} 个文件的样式结构有问题` : `ok  ${files.length} 个文件（.svelte / .html 的 <style> 与 .css）的样式结构正常`)
 process.exit(bad ? 1 : 0)
