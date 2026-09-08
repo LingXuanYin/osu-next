@@ -138,3 +138,60 @@ test('TestSliderLengthExtensionEdgeCase: 末两点重合时不按 ExpectedDistan
   const geometry = computeSliderGeometry(controlPoints, 2)
   assert.equal(geometry.distance, 1)
 })
+
+// ---------------------------------------------------------------------------
+// 下面三条是曲线求值（calculateSubPath 及其调用的一组函数，逐字对应 osu-framework
+// PathApproximator.cs / CircularArcProperties.cs）落地后新增的——不追求把 golden 值测穿，那是
+// 12 号票 `difficulty/osu/calculator.test.mts` 的职责（diffcalc-test/zero-length-sliders/801165
+// 现在全部落在官方 1e-5 容差内，zero-length-sliders 的 maxCombo 从折线近似年代错误的 63 变成
+// 精确的 54，这是曲线求值正确性最强的间接证据）。这里只验证几条不依赖任何 golden 数字、纯几何
+// 事实就能核实的性质，抓的是"曲线求值本身有没有明显翻车"这类问题。
+// ---------------------------------------------------------------------------
+
+test('PERFECT_CURVE：三点构成的半圆——弧长精确为 πr，采样点数匹配 PathApproximator 的 amountPoints 公式', () => {
+  // 头位置 (0,0)，三个相对控制点 (0,0)/(100,100)/(200,0) 构成一个圆心在 (100,0)、半径 100 的
+  // 半圆（验算见本文件开发过程：以 (100,0) 为圆心到三点距离都是 100，thetaRange=π）。
+  const controlPoints = parseSliderPath('P|100:100|200:0', pos(0, 0), 128)
+  const geometry = computeSliderGeometry(controlPoints, null)
+
+  const radius = 100
+  const expectedLength = Math.PI * radius
+  // geometry.distance 是内接折线的弦长之和，对凸弧而言恒 <= 真实弧长（每一段弦都短于它对应的弧），
+  // 差值量级由 CIRCULAR_ARC_TOLERANCE=0.1（每段的下陷容差）决定，不是任意宽容的数字。
+  assert.ok(geometry.distance <= expectedLength, `内接折线弦长和 ${geometry.distance} 不应超过真实弧长 ${expectedLength}`)
+  assert.ok(geometry.distance > expectedLength - 1, `折线近似弧长 ${geometry.distance} 与真实弧长 ${expectedLength} 相差过大，说明采样密度不对`)
+
+  // PathApproximator.CircularArcToPiecewiseLinear 的采样点数公式，CIRCULAR_ARC_TOLERANCE=0.1。
+  const CIRCULAR_ARC_TOLERANCE = 0.1
+  const thetaRange = Math.PI
+  const expectedPoints = Math.max(2, Math.ceil(thetaRange / (2 * Math.acos(1 - CIRCULAR_ARC_TOLERANCE / radius))))
+
+  // +1 是 calculatePath() 分段拼接的真实副作用，不是本实现的误差：这个滑条只有一个显式分段，
+  // 但 controlPoints[0] 的 type 恒非 null，所以 calculatePath() 的分段循环总会先把它当成独立的
+  // 单点"伪分段"精确 push 一次（原始坐标 (0,0)），随后才轮到这整段真正的 3 点 PERFECT_CURVE
+  // 分段。圆弧折线的第一个点不是原始控制点的字面拷贝，而是 centre + (cos θStart, sin θStart)*r
+  // 重新算出来的——θStart 来自 atan2，即使数学上应该精确回到 (0,0)，浮点舍入也做不到位级相等
+  // （这里差 1.2e-14），于是"首点与上一段末点相同就跳过"这条去重判据不触发，两个几乎重合的点都
+  // 被保留。这不是 8 号/12 号票范围内可修的 bug：官方 SliderPath.calculatePath 是完全相同的结构
+  // （同样的分段循环 + 同样的"Last() == subPath[0]"位级比较 + 同样非字面拷贝的圆弧首点公式），
+  // 用 float32 而不是 float64 反而会有更大的舍入误差，同一现象必然也存在于官方实现，只是量级不同。
+  assert.equal(geometry.calculatedPath.length, expectedPoints + 1)
+})
+
+test('CATMULL：n 个控制点的单一分段产出恰好 (n-1)×100 个折线点（CATMULL_DETAIL=50，每相邻一对采样 2×50 个点）', () => {
+  const controlPoints = parseSliderPath('C|100:0|100:100|0:100', pos(0, 0), 128)
+  const geometry = computeSliderGeometry(controlPoints, null)
+  // 4 个控制点：隐式的 (0,0) 加上 3 个显式点。
+  assert.equal(geometry.calculatedPath.length, (4 - 1) * 100)
+})
+
+test('BEZIER：曲线弧长严格介于首尾弦长与控制多边形周长之间——贝塞尔曲线的通用几何性质，任何正确的细分实现都必须满足', () => {
+  const controlPoints = parseSliderPath('B|0:100|100:100|100:0', pos(0, 0), 128)
+  const geometry = computeSliderGeometry(controlPoints, null)
+
+  // 控制点 (0,0)/(0,100)/(100,100)/(100,0)：首尾弦长 100，控制多边形周长 100+100+100=300。
+  const chordLength = 100
+  const controlPolygonPerimeter = 300
+  assert.ok(geometry.distance > chordLength, `弧长 ${geometry.distance} 应大于弦长 ${chordLength}`)
+  assert.ok(geometry.distance < controlPolygonPerimeter, `弧长 ${geometry.distance} 应小于控制多边形周长 ${controlPolygonPerimeter}`)
+})

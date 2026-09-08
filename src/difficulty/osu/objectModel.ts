@@ -11,11 +11,11 @@
 // 不含采样/音效/判定语义。哪怕将来 17 号票建正式的 osu! 物件模型，这里的 combo/lazy 轨迹计算逻辑
 // 也是难度计算专属的既有事实（官方本身也是在 `OsuDifficultyHitObject` 里独立算的，不复用渲染层）。
 //
-// **滑条曲线精度已知缺口**：`positionAtProgress` 来自 `../../beatmap/sliderPath.ts`，该文件对 3+
-// 控制点的 Bezier/Catmull/PerfectCurve 分段只做折线近似（08 号票范围声明），不是真正的贝塞尔细分/
-// 圆弧拟合。这会让含真曲线滑条的谱面的 Lazy 轨迹距离/终点与官方产生可观测差异，进而影响星级——已作为
-// 阻塞项汇报给 leader（见 12 号票 PR 描述），本文件先接入现有近似，曲线求值实现替换后不需要改这里
-// 的调用方式（`positionAtProgress(geometry, progress)` 这个接口形状不变）。
+// **滑条曲线精度**：`positionAtProgress`/`computeSliderGeometry` 来自 `../../beatmap/sliderPath.ts`，
+// 该文件现已对 Bezier（自适应 De Casteljau 细分）/ Catmull-Rom / PerfectCurve（圆弧拟合）做真正的
+// 曲线求值，逐字对齐 osu-framework 的 `PathApproximator.cs`（原先只把 3+ 控制点的分段当折线连的
+// 简化已随之移除；本文件当初上报给 leader 的那条阻塞项已解决）。本文件的调用方式未受影响——
+// `positionAtProgress(geometry, progress)` 接口形状不变，曲线求值实现替换是纯粹的下游透明升级。
 
 import type { Beatmap, HitObject } from '../../beatmap/types.ts'
 import { computeStacking } from '../../beatmap/stacking.ts'
@@ -242,11 +242,13 @@ function buildSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'sl
   const pathDistance = geometry.distance
 
   // 官方 `ConvertHitObjectParser.createSlider`：零长度滑条的 repeatCount 重置为 0（`Precision
-  // .AlmostEquals(path.Distance, 0)`，osu.Framework 默认 epsilon 1e-3）——防止 stable 上的连击刷分
-  // 漏洞在 lazer"每个 nested object 都要判定"的模型下被放大。这一步理论上属于"解析/转换"而非难度
-  // 计算本身，但 08 号票的 `Slider.slides` 是未经这一步调整的原始值，本票在这里补上，供 MaxCombo 与
-  // Aim 的 RepeatCount 相关计算共用同一个 repeatCount。
-  const isZeroLength = Math.abs(pathDistance) < 1e-3
+  // .AlmostEquals(path.Distance, 0)`——`path.Distance` 是 `double`，这个重载的默认 epsilon 是
+  // `Precision.DOUBLE_EPSILON = 1e-7`，不是 float 重载的 1e-3；两个重载按参数类型分派，这里的
+  // 两个参数都是 double）——防止 stable 上的连击刷分漏洞在 lazer"每个 nested object 都要判定"的
+  // 模型下被放大。这一步理论上属于"解析/转换"而非难度计算本身，但 08 号票的 `Slider.slides` 是
+  // 未经这一步调整的原始值，本票在这里补上，供 MaxCombo 与 Aim 的 RepeatCount 相关计算共用同一个
+  // repeatCount。
+  const isZeroLength = Math.abs(pathDistance) < 1e-7
   const repeatCount = isZeroLength ? 0 : Math.max(0, sliderObj.slides - 1)
   const spanCount = repeatCount + 1
 

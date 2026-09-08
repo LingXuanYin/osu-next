@@ -2,15 +2,26 @@
 // osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs（convertPathString / convertPoints /
 // mergeControlPointsLists / convertPathType）与 osu.Game/Rulesets/Objects/SliderPath.cs。
 //
-// **范围边界（08 号票明确划定，见 issues/08-osu-parser.md）**：本文件只负责"控制点怎么切成
-// 一段一段、每段是什么类型"，不负责"曲线怎么画"。calculatePath() 对 LINEAR 分段、以及任意退化成
-// 两个控制点的分段（不论声明的类型是什么）是**精确**的——两点之间无论用哪种样条插值都是同一条
-// 直线，这是几何事实，不是简化。但对 3 个及以上控制点的 BEZIER / CATMULL / PERFECT_CURVE 分段，
-// 这里直接把控制点当折线连（不做真正的贝塞尔/Catmull-Rom 细分或圆弧拟合）——真正的曲线求值属于
-// 渲染层（17 号票），官方对此也没有可比对的 golden 坐标（CLAUDE.md："曲线几何走自洽性回归"）。
-// 08 号票的全部验收断言（分段解析出的控制点位置/类型、以及唯一一处需要弧长的官方用例
-// duplicate-last-position-slider）都只经过两点退化路径，因此这个简化不影响任何验收结果；
-// stacking.ts 用到的滑条端点位置同理全部来自线性(L)滑条。
+// **范围**：本文件既负责"控制点怎么切成一段一段、每段是什么类型"（parseSliderPath /
+// convertPoints），也负责"每段曲线具体怎么求值"（calculateSubPath 及以下的一组函数）。曲线求值
+// 逐字对应 osu-framework 的 osu.Framework/Utils/PathApproximator.cs 与 CircularArcProperties.cs
+// （均钉在 pinned-framework-2026.629.0，commit a0b031e，即 osu.Game.csproj 锁定的版本）：
+// - LINEAR 分段直接返回控制点本身——折线就是精确曲线，这是几何事实。
+// - BEZIER（含没有显式 P|/C| 前缀的隐式贝塞尔）与显式 bSpline 都走同一条路径：先用 Boehm 算法
+//   在节点处拆成若干段普通贝塞尔（BEZIER 因为 Degree 恒为 null、clamp 后等价于整段不拆），
+//   再对每段做自适应中点细分（De Casteljau），用二阶有限差分近似曲率、容差 BEZIER_TOLERANCE=0.25
+//   作为"足够平"的终止判据——容差与终止判据都照抄参照实现，不自定义步长。
+// - CATMULL 每相邻四个控制点一组（首尾各自用线性外推补一个虚拟点），每组用 catmullFindPoint
+//   均匀采样 CATMULL_DETAIL=50 段；这里的 catmull-rom 实际是 uniform 参数化，不是 centripetal——
+//   继承自上游的措辞（"centripetalCatmullRom"是误名，见 CLAUDE.md），照官方实现走，不要"修正"。
+// - PERFECT_CURVE 只在恰好 3 个控制点、且三点不(近似)共线时拟合外接圆弧，容差
+//   CIRCULAR_ARC_TOLERANCE=0.1；其余情况（点数不为 3、三点共线、拟合出的采样点数达到病态量级）
+//   一律回退到 BEZIER 路径，逐字对应 SliderPath.calculateSubPath 里的这条回退分支。
+//
+// calculatePath() 对 LINEAR 分段、以及任意退化成两个控制点的分段（不论声明的类型是什么）依旧是
+// **精确**的——两点之间无论用哪种样条插值都收敛到同一条直线，这只是上面通用算法在两点输入下的
+// 特例，不再是本文件单独维护的简化路径。stacking.ts 用到的滑条端点位置全部来自线性(L)滑条，
+// 不受本文件曲线求值实现的影响。
 
 export interface Vec2 {
   x: number
@@ -54,9 +65,13 @@ function vecEquals(a: Vec2, b: Vec2): boolean {
 }
 
 function isLinear(p0: Vec2, p1: Vec2, p2: Vec2): boolean {
-  // 对齐官方 Precision.AlmostEquals(0, cross) 的默认容差；未被任何验收用例覆盖到（见文件头），
-  // 这里的 epsilon 只是合理默认值。
-  return Math.abs((p1.y - p0.y) * (p2.x - p0.x) - (p1.x - p0.x) * (p2.y - p0.y)) < 1e-7
+  // 对齐官方 ConvertHitObjectParser.isLinear：`Precision.AlmostEquals(0, cross)`，cross 在官方是
+  // Vector2（float）分量算出来的，走 float 重载、默认 epsilon 是 `Precision.FLOAT_EPSILON = 1e-3`
+  // （不是 double 重载的 1e-7）。这条分支只在 v14 以前的旧格式坐标（parseSliderPath 的 readPoint
+  // 已经把它们截断成整数）下触发，整数坐标算出的 cross 恒为整数，0 与 ≥1 之间没有中间地带，因此
+  // 1e-3/1e-7 两个候选阈值在本仓库实际不可能产生不同的判定结果——但既然官方走的是 float 重载，
+  // 这里就按 float 重载的默认值写，不留一个数值上凑巧对但依据错误的常量。
+  return Math.abs((p1.y - p0.y) * (p2.x - p0.x) - (p1.x - p0.x) * (p2.y - p0.y)) < 1e-3
 }
 
 function convertPathType(token: string): PathType {
@@ -175,6 +190,261 @@ export function parseSliderPath(pointString: string, headPosition: Vec2, formatV
   return merged
 }
 
+// ---- 曲线求值：逐字对应 osu-framework PathApproximator.cs / CircularArcProperties.cs ----
+
+const BEZIER_TOLERANCE = 0.25
+const CATMULL_DETAIL = 50
+const CIRCULAR_ARC_TOLERANCE = 0.1
+
+/** LinearToPiecewiseLinear：LINEAR 分段本来就是精确曲线，原样返回一份拷贝。 */
+function linearToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
+  return controlPoints.slice()
+}
+
+/** bezierIsFlatEnough：二阶有限差分近似曲率，判断这段贝塞尔控制点是否已经足够"平"。 */
+function bezierIsFlatEnough(controlPoints: readonly Vec2[]): boolean {
+  for (let i = 1; i < controlPoints.length - 1; i++) {
+    const dx = controlPoints[i - 1].x - 2 * controlPoints[i].x + controlPoints[i + 1].x
+    const dy = controlPoints[i - 1].y - 2 * controlPoints[i].y + controlPoints[i + 1].y
+    if (dx * dx + dy * dy > BEZIER_TOLERANCE * BEZIER_TOLERANCE * 4) return false
+  }
+  return true
+}
+
+/** bezierSubdivide：De Casteljau 中点细分，把一段贝塞尔控制点一分为二（左右各自等价于原曲线的一半）。 */
+function bezierSubdivide(controlPoints: readonly Vec2[]): { left: Vec2[]; right: Vec2[] } {
+  const count = controlPoints.length
+  const midpoints = controlPoints.slice()
+  const left: Vec2[] = new Array(count)
+  const right: Vec2[] = new Array(count)
+
+  for (let i = 0; i < count; i++) {
+    left[i] = midpoints[0]
+    right[count - i - 1] = midpoints[count - i - 1]
+    for (let j = 0; j < count - i - 1; j++) {
+      midpoints[j] = { x: (midpoints[j].x + midpoints[j + 1].x) / 2, y: (midpoints[j].y + midpoints[j + 1].y) / 2 }
+    }
+  }
+
+  return { left, right }
+}
+
+/** bezierApproximate：对已经"足够平"的一段贝塞尔，用一次细分取中点得到折线近似。 */
+function bezierApproximate(controlPoints: readonly Vec2[], output: Vec2[]): void {
+  const count = controlPoints.length
+  const { left, right } = bezierSubdivide(controlPoints)
+  const l = left.slice()
+  for (let i = 0; i < count - 1; i++) l[count + i] = right[i + 1]
+
+  output.push(controlPoints[0])
+  for (let i = 1; i < count - 1; i++) {
+    const index = 2 * i
+    output.push({
+      x: 0.25 * (l[index - 1].x + 2 * l[index].x + l[index + 1].x),
+      y: 0.25 * (l[index - 1].y + 2 * l[index].y + l[index + 1].y),
+    })
+  }
+}
+
+/**
+ * bSplineToBezierInternal：Boehm 算法把一条 B-spline 在其节点处拆成若干段普通贝塞尔，按从左到右
+ * 的顺序返回每一段的控制点数组。degree === 控制点数-1（BEZIER 类型恒如此，Degree 为 null）时
+ * 不需要拆分，整段就是一条贝塞尔。
+ */
+function bSplineToBezierSegments(controlPoints: readonly Vec2[], degreeIn: number): Vec2[][] {
+  const degree = Math.min(degreeIn, controlPoints.length - 1)
+  const pointCount = controlPoints.length - 1
+  const points = controlPoints.slice()
+
+  if (degree === pointCount) return [points]
+
+  const segments: Vec2[][] = []
+  for (let i = 0; i < pointCount - degree; i++) {
+    const subBezier: Vec2[] = new Array(degree + 1)
+    subBezier[0] = points[i]
+
+    for (let j = 0; j < degree - 1; j++) {
+      subBezier[j + 1] = points[i + 1]
+      for (let k = 1; k < degree - j; k++) {
+        const l = Math.min(k, pointCount - degree - i)
+        points[i + k] = {
+          x: (l * points[i + k].x + points[i + k + 1].x) / (l + 1),
+          y: (l * points[i + k].y + points[i + k + 1].y) / (l + 1),
+        }
+      }
+    }
+
+    subBezier[degree] = points[i + 1]
+    segments.push(subBezier)
+  }
+
+  segments.push(points.slice(pointCount - degree))
+  return segments
+}
+
+/**
+ * BSplineToPiecewiseLinear：先按节点把 B-spline 拆成贝塞尔子段，再对每段做自适应中点细分直到
+ * 满足平坦度容差。BEZIER 类型（含 PERFECT_CURVE 的回退路径）也走这里——官方把普通贝塞尔实现成
+ * degree = 控制点数的 B-spline 特例，clamp 后等价于整段一次性贝塞尔，不再按节点拆分。
+ */
+function bSplineToPiecewiseLinear(controlPoints: readonly Vec2[], degreeIn: number): Vec2[] {
+  if (controlPoints.length < 2) return controlPoints.length === 0 ? [] : [controlPoints[0]]
+
+  const pointCount = controlPoints.length - 1
+  const output: Vec2[] = []
+
+  // 待拍平的栈：bSplineToBezierSegments 已经按从左到右顺序返回，这里反转数组使得
+  // pop() 先取到最左边一段——等价于官方 Stack<Vector2[]> 经过两次反转后的出栈顺序。
+  const stack = bSplineToBezierSegments(controlPoints, degreeIn).reverse()
+
+  while (stack.length > 0) {
+    const parent = stack.pop()!
+
+    if (bezierIsFlatEnough(parent)) {
+      bezierApproximate(parent, output)
+      continue
+    }
+
+    const { left, right } = bezierSubdivide(parent)
+    stack.push(right)
+    stack.push(left)
+  }
+
+  output.push(controlPoints[pointCount])
+  return output
+}
+
+/** BezierToPiecewiseLinear：无节点的普通贝塞尔，等价于 degree = 控制点数-1 的 B-spline。 */
+function bezierToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
+  return bSplineToPiecewiseLinear(controlPoints, Math.max(1, controlPoints.length - 1))
+}
+
+/** catmullFindPoint：uniform Catmull-Rom 样条在参数 t∈[0,1] 处的取值（不是 centripetal，见文件头）。 */
+function catmullFindPoint(v1: Vec2, v2: Vec2, v3: Vec2, v4: Vec2, t: number): Vec2 {
+  const t2 = t * t
+  const t3 = t * t2
+  return {
+    x: 0.5 * (2 * v2.x + (-v1.x + v3.x) * t + (2 * v1.x - 5 * v2.x + 4 * v3.x - v4.x) * t2 + (-v1.x + 3 * v2.x - 3 * v3.x + v4.x) * t3),
+    y: 0.5 * (2 * v2.y + (-v1.y + v3.y) * t + (2 * v1.y - 5 * v2.y + 4 * v3.y - v4.y) * t2 + (-v1.y + 3 * v2.y - 3 * v3.y + v4.y) * t3),
+  }
+}
+
+/** CatmullToPiecewiseLinear：每相邻四个控制点一组（首尾各自线性外推补一个虚拟点），每组均匀采样 50 段。 */
+function catmullToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
+  const result: Vec2[] = []
+
+  for (let i = 0; i < controlPoints.length - 1; i++) {
+    const v1 = i > 0 ? controlPoints[i - 1] : controlPoints[i]
+    const v2 = controlPoints[i]
+    const v3 = i < controlPoints.length - 1 ? controlPoints[i + 1] : { x: 2 * v2.x - v1.x, y: 2 * v2.y - v1.y }
+    const v4 = i < controlPoints.length - 2 ? controlPoints[i + 2] : { x: 2 * v3.x - v2.x, y: 2 * v3.y - v2.y }
+
+    for (let c = 0; c < CATMULL_DETAIL; c++) {
+      result.push(catmullFindPoint(v1, v2, v3, v4, c / CATMULL_DETAIL))
+      result.push(catmullFindPoint(v1, v2, v3, v4, (c + 1) / CATMULL_DETAIL))
+    }
+  }
+
+  return result
+}
+
+interface CircularArcProperties {
+  isValid: boolean
+  thetaStart: number
+  thetaRange: number
+  direction: number
+  radius: number
+  centre: Vec2
+}
+
+/**
+ * 逐字对应 CircularArcProperties(ReadOnlySpan<Vector2>) 构造函数：给定弧上三个不同的点，解出外接
+ * 圆心/半径与起始角/张角/方向。三点(近似)共线时 isValid=false（阈值对齐 Precision.AlmostEquals
+ * 的 float 重载默认容差 1e-3，是官方对这个退化检测实际使用的容差，跟 convertPoints 里那个不共享）。
+ */
+function computeCircularArcProperties(a: Vec2, b: Vec2, c: Vec2): CircularArcProperties {
+  const cross = (b.y - a.y) * (c.x - a.x) - (b.x - a.x) * (c.y - a.y)
+  if (Math.abs(cross) <= 1e-3) {
+    return { isValid: false, thetaStart: 0, thetaRange: 0, direction: 0, radius: 0, centre: { x: 0, y: 0 } }
+  }
+
+  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y))
+  const aSq = a.x * a.x + a.y * a.y
+  const bSq = b.x * b.x + b.y * b.y
+  const cSq = c.x * c.x + c.y * c.y
+
+  const centre: Vec2 = {
+    x: (aSq * (b.y - c.y) + bSq * (c.y - a.y) + cSq * (a.y - b.y)) / d,
+    y: (aSq * (c.x - b.x) + bSq * (a.x - c.x) + cSq * (b.x - a.x)) / d,
+  }
+
+  const dA = { x: a.x - centre.x, y: a.y - centre.y }
+  const dC = { x: c.x - centre.x, y: c.y - centre.y }
+  const radius = Math.hypot(dA.x, dA.y)
+
+  const thetaStart = Math.atan2(dA.y, dA.x)
+  let thetaEnd = Math.atan2(dC.y, dC.x)
+  while (thetaEnd < thetaStart) thetaEnd += 2 * Math.PI
+
+  let direction = 1
+  let thetaRange = thetaEnd - thetaStart
+
+  // b 落在弦 AC 的哪一侧决定画弧的方向（走劣弧还是优弧）。
+  const orthoX = c.y - a.y
+  const orthoY = -(c.x - a.x)
+  if (orthoX * (b.x - a.x) + orthoY * (b.y - a.y) < 0) {
+    direction = -direction
+    thetaRange = 2 * Math.PI - thetaRange
+  }
+
+  return { isValid: true, thetaStart, thetaRange, direction, radius, centre }
+}
+
+/** amountPoints 的选取公式：discrete curvature 小于 CIRCULAR_ARC_TOLERANCE 所需的采样密度。 */
+function circularArcAmountPoints(pr: CircularArcProperties): number {
+  if (2 * pr.radius <= CIRCULAR_ARC_TOLERANCE) return 2
+  return Math.max(2, Math.ceil(pr.thetaRange / (2 * Math.acos(1 - CIRCULAR_ARC_TOLERANCE / pr.radius))))
+}
+
+/** CircularArcToPiecewiseLinear：圆弧无法拟合时回退到 BezierToPiecewiseLinear。 */
+function circularArcToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
+  const pr = computeCircularArcProperties(controlPoints[0], controlPoints[1], controlPoints[2])
+  if (!pr.isValid) return bezierToPiecewiseLinear(controlPoints)
+
+  const amountPoints = circularArcAmountPoints(pr)
+  const output: Vec2[] = []
+  for (let i = 0; i < amountPoints; i++) {
+    const fract = i / (amountPoints - 1)
+    const theta = pr.thetaStart + pr.direction * fract * pr.thetaRange
+    output.push({ x: pr.centre.x + Math.cos(theta) * pr.radius, y: pr.centre.y + Math.sin(theta) * pr.radius })
+  }
+  return output
+}
+
+/**
+ * 逐字对应 SliderPath.calculateSubPath：按分段类型分派到具体的曲线求值。PERFECT_CURVE 只在
+ * 恰好 3 个控制点、三点不共线、且预计采样点数低于 1000（官方对病态超长圆弧的保护性上限）时才
+ * 真正拟合圆弧，其余一律回退到 BEZIER 路径（degree = 控制点数，clamp 后等价于整段贝塞尔）。
+ */
+function calculateSubPath(segmentVertices: readonly Vec2[], type: PathType): Vec2[] {
+  if (type.kind === 'linear') return linearToPiecewiseLinear(segmentVertices)
+  if (type.kind === 'catmull') return catmullToPiecewiseLinear(segmentVertices)
+
+  if (type.kind === 'perfectCurve' && segmentVertices.length === 3) {
+    const pr = computeCircularArcProperties(segmentVertices[0], segmentVertices[1], segmentVertices[2])
+    if (pr.isValid) {
+      const amountPoints = circularArcAmountPoints(pr)
+      if (amountPoints < 1000) {
+        const subPath = circularArcToPiecewiseLinear(segmentVertices)
+        if (subPath.length > 0) return subPath
+      }
+    }
+  }
+
+  const degree = type.kind === 'bSpline' ? type.degree : undefined
+  return bSplineToPiecewiseLinear(segmentVertices, degree ?? segmentVertices.length)
+}
+
 export interface SliderGeometry {
   /** 折线化后的路径点（按 ExpectedDistance 延伸/截断之后的最终版本）。 */
   calculatedPath: Vec2[]
@@ -186,8 +456,7 @@ export interface SliderGeometry {
 
 /**
  * 计算滑条路径的折线化结果与弧长，含 ExpectedDistance 的延伸/截断规则。
- * 逐字对应 SliderPath.calculatePath() + calculateLength()，但 calculateSubPath() 只精确处理
- * LINEAR 与两点退化分段——见文件头的范围边界说明。
+ * 逐字对应 SliderPath.calculatePath() + calculateLength()。
  */
 export function computeSliderGeometry(controlPoints: readonly PathControlPoint[], expectedDistance: number | null): SliderGeometry {
   if (controlPoints.length === 0) return { calculatedPath: [], cumulativeLength: [0], distance: 0 }
@@ -203,9 +472,8 @@ export function computeSliderGeometry(controlPoints: readonly PathControlPoint[]
     if (segmentVertices.length === 1) {
       calculatedPath.push(segmentVertices[0])
     } else if (segmentVertices.length > 1) {
-      // LINEAR、以及任意退化成两点的分段：折线就是精确曲线本身。3+ 点的非 LINEAR 分段
-      // 在这里被当成折线连——已知简化，见文件头。
-      const subPath = segmentVertices
+      const segmentType = controlPoints[start].type ?? PathType.LINEAR
+      const subPath = calculateSubPath(segmentVertices, segmentType)
       const skipFirst = calculatedPath.length > 0 && subPath.length > 0 && vecEquals(calculatedPath[calculatedPath.length - 1], subPath[0])
       for (let j = skipFirst ? 1 : 0; j < subPath.length; j++) calculatedPath.push(subPath[j])
     }
