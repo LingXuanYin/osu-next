@@ -1,0 +1,495 @@
+<!-- @dsCard group="Components" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Dialog · 对话框（确认 / 危险操作 两态）</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1200px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      h3 {
+        font-size: var(--font-size-heading2);
+        font-weight: var(--font-weight-heading2);
+        margin: 0 0 var(--space-xs);
+        color: var(--text-secondary);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 72ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      .variant-row {
+        display: grid;
+        gap: var(--space-sm);
+      }
+      .state-grid {
+        display: flex;
+        gap: var(--space-xl);
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .state-cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-sm);
+        width: 300px;
+      }
+      .state-stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: var(--space-lg);
+        background: var(--surface-1);
+        border-radius: var(--radius-sm);
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .state-label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+        line-height: var(--line-height-tight);
+      }
+      .na-callout {
+        border: 1px dashed var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-md);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .na-callout b {
+        color: var(--text-primary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      /* ============ 组件本身 ============ */
+      .dialog {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--surface-3);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-lg);
+        /* 纵向取 --space-3xl(64)：官方 PopupDialog 是 Padding = 60，间距刻度上最近的一档就是 64
+         * （差 4px 是刻度量化，不是设计取舍）。横向维持 --space-lg。
+         * 之前这里取 24，理由写的是「预览卡视口比 实机弹窗窄」——那个理由方向反了：
+         * 稿子本身就是规格，卡片装不下是卡片的问题，照 24 出稿会让实现照 24 建。 */
+        padding: var(--space-3xl) var(--space-lg);
+        display: grid;
+        gap: var(--space-sm);
+        text-align: center;
+      }
+      .dialog .ring {
+        width: 40px;
+        height: 40px;
+        margin: 0 auto;
+        border-radius: var(--radius-pill);
+        border: 3px solid var(--border-strong);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption1);
+        color: var(--text-secondary);
+      }
+      .dialog.is-error .ring {
+        border-color: var(--danger);
+        color: var(--danger-subtle);
+      }
+      .dialog h4 {
+        margin: 0;
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        color: var(--text-primary);
+      }
+      .dialog p {
+        margin: 0;
+        font-size: var(--font-size-caption1);
+        color: var(--text-secondary);
+        line-height: var(--line-height-normal);
+      }
+      .dialog .error-row {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--space-2xs);
+        color: var(--danger-subtle);
+        font-size: var(--font-size-caption2);
+        font-family: var(--font-family-mono);
+      }
+      .dialog .buttons {
+        display: grid;
+        gap: var(--space-xs);
+        margin-top: var(--space-xs);
+      }
+      .dialog .dbtn {
+        position: relative;
+        overflow: hidden;
+        border: none;
+        border-radius: var(--radius-md);
+        padding: var(--space-sm) var(--space-lg);
+        font-family: var(--font-family-base);
+        font-size: var(--font-size-body);
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
+      }
+      .dialog .dbtn::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: white;
+        opacity: 0;
+        transition: opacity var(--duration-hover) var(--ease-out-quint);
+      }
+      .dialog .dbtn:hover::after,
+      .dialog .dbtn.is-hover::after {
+        opacity: 0.1;
+      }
+      .dialog .dbtn:active,
+      .dialog .dbtn.is-active {
+        transform: scale(0.97);
+      }
+      .dialog .dbtn.is-disabled {
+        opacity: 0.3;
+        cursor: default;
+      }
+      .dialog .dbtn.is-disabled::after {
+        opacity: 0 !important;
+      }
+      .dbtn-cancel {
+        background: var(--surface-5);
+        color: var(--text-primary);
+      }
+      .dbtn-ok {
+        background: var(--accent);
+        color: var(--surface-1);
+      }
+      /* 危险按钮：底层是 danger 底色，上面叠一层进度条表示按住确认的填充进度
+         （对齐官方 PopupDialogDangerousButton 的 progressBox，Additive 混合）。 */
+      .dbtn-danger {
+        background: var(--danger-strong);
+        color: var(--surface-1);
+      }
+      .dbtn-danger .progress {
+        position: absolute;
+        inset: 0;
+        background: var(--danger-subtle);
+        mix-blend-mode: screen;
+        opacity: 0.5;
+        width: 0%;
+        pointer-events: none;
+      }
+      .dbtn-danger .progress-label {
+        position: relative;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>对话框 Dialog（确认 / 危险操作 两态）</h1>
+    <p class="note">
+      参照 <code>osu.Game/Overlays/Dialog/PopupDialog.cs</code>：进入/退出 500ms
+      （<code>ENTER_DURATION</code>/<code>EXIT_DURATION</code>），圆角 20（<code>CornerRadius = 20</code>）。
+      两态共用同一套外壳结构，差异只在按钮组：<b>确认对话框</b>是取消（中性）+ 确定（accent）两个立即点击按钮
+      （对齐 <code>PopupDialogCancelButton</code>/<code>PopupDialogOkButton</code>）；<b>危险操作对话框</b>
+      把确定换成需要按住 500ms 才生效的危险按钮（对齐 <code>PopupDialogDangerousButton</code> +
+      <code>HoldToConfirmContainer.DANGEROUS_HOLD_ACTIVATION_DELAY</code>），防止误触发不可逆操作。
+    </p>
+    <p class="note" style="margin: 0">
+      图标环里的 <code>?</code>/<code>!</code> 是文字占位符，代表官方 <code>PopupDialog.Icon</code>
+      （<code>SpriteIcon</code>，FontAwesome 字形，例如 <code>TimesCircle</code>）——本项目不引入
+      FontAwesome 字体文件（版权边界之外的字体资源、且不属于本批范围），实现阶段应换成运行期绘制的
+      SVG 图标，本稿只标出"这里有一个语义图标"的位置与尺寸。
+    </p>
+
+    <section>
+      <h2>确认对话框 Confirm</h2>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">?</div>
+              <h4>放弃未保存的更改？</h4>
+              <p>切换分区会丢失当前未保存的改键设置。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-ok">确定</button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">default</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">?</div>
+              <h4>放弃未保存的更改？</h4>
+              <p>切换分区会丢失当前未保存的改键设置。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel is-hover">取消</button>
+                <button class="dbtn dbtn-ok">确定</button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">hover<br />（取消按钮）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">?</div>
+              <h4>放弃未保存的更改？</h4>
+              <p>切换分区会丢失当前未保存的改键设置。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-ok is-active">确定</button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">active<br />（确定按钮按下）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">?</div>
+              <h4>重命名收藏分组</h4>
+              <p>名称不能为空。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-ok is-disabled">确定</button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">disabled<br />（确定按钮，前置条件未满足）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog is-error">
+              <div class="ring">!</div>
+              <h4>重命名收藏分组</h4>
+              <div class="error-row">名称已被占用，请换一个</div>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-ok">确定</button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">错误态<br />（图标环 + 内联错误行切换成 --danger 系）</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>危险操作对话框 Dangerous</h2>
+      <p class="note" style="margin: 0">
+        危险按钮的填充进度条在这里定格展示（截图截不到真实拖拽/按住过程），实现阶段对应
+        <code>HoldToConfirmContainer.Progress</code> 从 0 到 1 的 500ms 过渡。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">!</div>
+              <h4>删除这个谱面集？</h4>
+              <p>包含 4 个难度，删除后无法恢复。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-danger"><span class="progress-label">按住删除</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">default</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">!</div>
+              <h4>删除这个谱面集？</h4>
+              <p>包含 4 个难度，删除后无法恢复。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-danger is-hover"><span class="progress-label">按住删除</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">hover<br />（危险按钮）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">!</div>
+              <h4>删除这个谱面集？</h4>
+              <p>包含 4 个难度，删除后无法恢复。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-danger">
+                  <span class="progress" style="width: 60%"></span>
+                  <span class="progress-label">按住删除…</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">active<br />（按住中，进度定格 60%，对应 --duration-hold-dangerous 中段）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">!</div>
+              <h4>删除这个谱面集？</h4>
+              <p>该谱面集正在游玩中，无法删除。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-danger is-disabled"><span class="progress-label">按住删除</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">disabled<br />（前置条件未满足，按住无效）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dialog is-error">
+              <div class="ring">!</div>
+              <h4>删除这个谱面集？</h4>
+              <div class="error-row">删除失败：文件被占用，请重试</div>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-danger"><span class="progress-label">按住删除</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">错误态<br />（操作已执行但失败，回落到对话框内联报错）</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>空态：本组件无此态</h2>
+      <div class="na-callout">
+        <div><b>空态 不适用</b> — 对话框结构性要求至少有标题与一组按钮才能弹出（没有内容的对话框没有
+        意义，等价于一个 bug）；正文（<code>BodyText</code>）官方本就是可选的（见
+        <code>PopupDialog.BodyText</code> 允许为空字符串），但那只是"更短"，不构成独立的空视觉状态，
+        不单列。</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>属性</th>
+            <th>取值</th>
+            <th>令牌 / 出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>圆角</td>
+            <td>20px</td>
+            <td><code>--radius-lg</code>（= 官方 <code>PopupDialog</code> <code>CornerRadius = 20</code>，逐字相同）</td>
+          </tr>
+          <tr>
+            <td>阴影</td>
+            <td>0 0 20px black/.20</td>
+            <td><code>--shadow-lg</code>（量级对齐官方 EdgeEffect Radius 14 / Opacity 0.2，取最接近的既有档位）</td>
+          </tr>
+          <tr>
+            <td>底色</td>
+            <td>--surface-3</td>
+            <td><code>--surface-3</code>（官方是写死的 <code>#221a21</code> + 三角纹理背景，配色一律自定，不照抄具体 hex）</td>
+          </tr>
+          <tr>
+            <td>内边距</td>
+            <td>64px / 24px</td>
+            <td>纵向 <code>--space-3xl</code>=64 / 横向 <code>--space-lg</code>=24。官方 <code>PopupDialog</code> 是 <code>Padding = 60</code>，64 是间距刻度上最近的一档，<strong>差 4px 属刻度量化，不是设计取舍</strong>。（初稿曾取 24，理由是「预览卡比实机弹窗窄」——已退回：稿子本身就是规格，卡片装不下是卡片的问题。）</td>
+          </tr>
+          <tr>
+            <td>确定按钮底色</td>
+            <td>--accent</td>
+            <td><code>--accent</code>（官方 <code>PopupDialogOkButton</code> 用 <code>colours.Pink</code>，配色一律自定）</td>
+          </tr>
+          <tr>
+            <td>取消按钮底色</td>
+            <td>--surface-5</td>
+            <td><code>--surface-5</code>（官方 <code>PopupDialogCancelButton</code> 用 <code>colours.Blue</code>；我们把"取消"处理成中性次要动作而非蓝色强调，理由：本项目的语义色表里没有单独的"信息蓝"档位，中性灰更贴合"次要/可安全忽略"的语义，也不需要为它新开一个色阶）</td>
+          </tr>
+          <tr>
+            <td>危险按钮底色</td>
+            <td>--danger-strong</td>
+            <td><code>--danger-strong</code>（官方 <code>PopupDialogDangerousButton</code> 用 <code>colours.Red3</code>）</td>
+          </tr>
+          <tr>
+            <td>按钮圆角</td>
+            <td>10px</td>
+            <td><code>--radius-md</code>（与 <code>component-button.html</code> 一致，对话框按钮复用通用按钮圆角而非官方 <code>DialogButton</code> 自己的斜切造型——那一套需要 <code>clip-path</code> 才能还原，本批未做，见 03 号票关于 <code>CornerExponent</code> 的既有偏离记录）</td>
+          </tr>
+          <tr>
+            <td>进入/退出动效</td>
+            <td>500ms</td>
+            <td><code>--duration-hover</code>（= 官方 <code>ENTER_DURATION</code>/<code>EXIT_DURATION</code> 数值相同，复用而非新开一档，见 <code>src/app.css</code> 里 <code>--duration-hold-dangerous</code> 注释对这条巧合的说明）</td>
+          </tr>
+          <tr>
+            <td>按住确认时长</td>
+            <td>500ms</td>
+            <td><code>--duration-hold-dangerous</code>（04 号票新增，= 官方 <code>HoldToConfirmContainer.DANGEROUS_HOLD_ACTIVATION_DELAY</code> 逐字相同）</td>
+          </tr>
+          <tr>
+            <td>禁用不透明度</td>
+            <td>0.3</td>
+            <td>同 <code>component-button.html</code> 的统一口径</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </body>
+</html>

@@ -1,0 +1,278 @@
+<!-- @dsCard group="Components" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Toast · 提示条 / OSD</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1100px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 72ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      .state-grid {
+        display: flex;
+        gap: var(--space-xl);
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .state-cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-sm);
+        width: 220px;
+      }
+      .state-stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 120px;
+        padding: var(--space-md);
+        background: var(--surface-1);
+        border-radius: var(--radius-sm);
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .state-label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+        line-height: var(--line-height-tight);
+      }
+      .na-callout {
+        border: 1px dashed var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-md);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .na-callout b {
+        color: var(--text-primary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      /* ============ 组件本身 ============ */
+      .toast {
+        min-width: 200px;
+        box-sizing: border-box;
+        background: var(--surface-2);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-lg);
+        padding: var(--space-sm) var(--space-md);
+        display: grid;
+        gap: var(--space-3xs);
+        text-align: center;
+      }
+      .toast .desc {
+        font-size: var(--font-size-caption2);
+        font-weight: var(--font-weight-bold);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text-secondary);
+      }
+      .toast .value {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-light);
+        color: var(--text-primary);
+      }
+      .toast .extra {
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        opacity: 0.6;
+      }
+      .toast.is-error .desc {
+        color: var(--danger-subtle);
+      }
+      .toast.is-error .value {
+        color: var(--danger-subtle);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>提示条 Toast / OSD</h1>
+    <p class="note">
+      参照 <code>osu.Game/Overlays/OSD/Toast.cs</code> + <code>OnScreenDisplay.cs</code>：三段式内容
+      （描述/数值/额外提示，如快捷键），最小宽度 240（<code>toast_minimum_width</code>），淡入 500ms、
+      停留 500ms、淡出 1500ms（<code>DisplayTemporarily</code> 的 <code>FadeIn</code>/延时/
+      <code>FadeOutFromOne</code>）。这是纯展示型 OSD，全程不接收输入。
+    </p>
+
+    <section>
+      <h2>状态矩阵</h2>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="toast">
+              <div class="desc">音乐音量</div>
+              <div class="value">80%</div>
+              <div class="extra">MOUSEWHEEL</div>
+            </div>
+          </div>
+          <div class="state-label">default<br />（三段式：描述/数值/快捷键提示）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="toast">
+              <div class="value">已复制到剪贴板</div>
+            </div>
+          </div>
+          <div class="state-label">空态<br />（只有单行文案，无数值/快捷键，对齐官方 CopiedToClipboardToast 这一类无 value 的简化用法）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="toast is-error">
+              <div class="desc">谱面导入</div>
+              <div class="value">失败</div>
+              <div class="extra">已跳过 1 个损坏文件</div>
+            </div>
+          </div>
+          <div class="state-label">错误态<br />（描述/数值换成 --danger 系配色）</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>hover / active / disabled：本组件无此态</h2>
+      <div class="na-callout">
+        <div><b>hover / active / disabled 均不适用</b> — 官方 <code>Toast</code> 没有任何点击/悬停处理，
+        是纯展示型 OSD，由 <code>OnScreenDisplay</code> 单向控制淡入/停留/淡出，不接收鼠标事件，
+        也没有 enabled/disabled 这种可绑定字段。若要表达"触发该提示条的设置项当前不可用"，
+        应该由那个设置项自身的 disabled 态负责（例如一个被禁用的滑块本就不会触发音量 toast），
+        不在 toast 组件上重复表达一份。</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>属性</th>
+            <th>取值</th>
+            <th>令牌 / 出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>圆角</td>
+            <td>20px</td>
+            <td><code>--radius-lg</code>（= 官方 <code>OnScreenDisplay</code> 的 <code>box.CornerRadius = 20</code> 逐字相同）</td>
+          </tr>
+          <tr>
+            <td>阴影</td>
+            <td>0 0 20px black/.20</td>
+            <td><code>--shadow-lg</code>（悬浮层级对齐大容器阴影档位）</td>
+          </tr>
+          <tr>
+            <td>底色</td>
+            <td>--surface-2</td>
+            <td><code>--surface-2</code>（偏离：官方是 <code>Color4.Black</code> + <code>Alpha 0.7</code> 的半透明黑；
+            令牌系统没有为容器背景单独定义带透明度的变体，且半透明黑在浅色调背景下会显得脏，
+            改用不透明的 <code>--surface-2</code> 实心底色，理由是与本批其余组件的容器底色规则保持一致）</td>
+          </tr>
+          <tr>
+            <td>内边距</td>
+            <td>12px 16px</td>
+            <td><code>--space-sm</code> / <code>--space-md</code></td>
+          </tr>
+          <tr>
+            <td>最小宽度</td>
+            <td>200px</td>
+            <td>无对应令牌，直接取接近官方 <code>toast_minimum_width = 240</code> 的整数（间距刻度管的是元素之间/内部的距离，不覆盖这种"组件固有最小尺寸"，偏离在于用 200 而非 240 以贴合本卡片的演示舞台宽度，实现阶段应取回官方的 240）</td>
+          </tr>
+          <tr>
+            <td>描述行字号</td>
+            <td>12px</td>
+            <td><code>--font-size-caption2</code>（官方 14/Bold，量级最接近的既有字阶）</td>
+          </tr>
+          <tr>
+            <td>数值行字号</td>
+            <td>22px</td>
+            <td><code>--font-size-heading1</code>（偏离：官方 24/Light，字阶表里没有 24 这一档，
+            <code>heading1</code>=22 与 <code>subtitle</code>=28 相邻，取更接近的 22，不为它单开新字阶）</td>
+          </tr>
+          <tr>
+            <td>数值行字重</td>
+            <td>300</td>
+            <td><code>--font-weight-light</code>（= 官方 <code>FontWeight.Light</code> 逐字相同）</td>
+          </tr>
+          <tr>
+            <td>额外提示行字号</td>
+            <td>12px</td>
+            <td><code>--font-size-caption2</code>（= 官方 12 逐字相同）</td>
+          </tr>
+          <tr>
+            <td>淡入</td>
+            <td>500ms</td>
+            <td><code>--duration-hover</code>（= 官方 <code>FadeIn(500, OutQuint)</code> 数值相同，复用不新开档）</td>
+          </tr>
+          <tr>
+            <td>停留</td>
+            <td>500ms</td>
+            <td><code>--duration-hover</code>（= 官方 <code>Scheduler.AddDelayed(..., 500)</code> 数值相同）</td>
+          </tr>
+          <tr>
+            <td>淡出</td>
+            <td>1500ms</td>
+            <td><code>--duration-toast-exit</code>（04 号票新增，= 官方 <code>FadeOutFromOne(1500, InQuint)</code> 逐字相同）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </body>
+</html>

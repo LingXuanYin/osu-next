@@ -1,0 +1,290 @@
+<!-- @dsCard group="Components" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Slider · 滑块</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1100px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 72ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      .state-grid {
+        display: flex;
+        gap: var(--space-xl);
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .state-cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-sm);
+        width: 220px;
+      }
+      .state-stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 64px;
+        padding: var(--space-md);
+        background: var(--surface-2);
+        border-radius: var(--radius-sm);
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .state-label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+        line-height: var(--line-height-tight);
+      }
+      .na-callout {
+        border: 1px dashed var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-md);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .na-callout b {
+        color: var(--text-primary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      /* ============ 组件本身 ============ */
+      /* 尺寸说明：Nub 的高/边框宽度取官方 Nub.HEIGHT=15 / border_width=3 逐字照抄——
+         这是控件的固有尺寸，不是元素之间的间距，不套用 --space-* 刻度（该刻度管的是
+         gap/margin/padding，见 src/app.css 顶部分类）。 */
+      .slider-wrap {
+        width: 200px;
+        height: 15px;
+        position: relative;
+        padding: 0 7.5px;
+        box-sizing: border-box;
+      }
+      .slider-wrap.is-disabled {
+        opacity: 0.3;
+      }
+      .track {
+        position: relative;
+        height: 5px;
+        top: 5px;
+        border-radius: var(--radius-pill);
+        background: var(--surface-5);
+        overflow: hidden;
+      }
+      .track .fill {
+        position: absolute;
+        inset: 0;
+        width: 45%;
+        background: var(--accent);
+        border-radius: var(--radius-pill);
+      }
+      .nub {
+        position: absolute;
+        top: 0;
+        left: 45%;
+        transform: translateX(-50%);
+        width: 15px;
+        height: 15px;
+        border-radius: var(--radius-pill);
+        background: var(--accent);
+        border: 3px solid var(--surface-1);
+        box-sizing: border-box;
+        transition:
+          box-shadow var(--duration-click-flash) var(--ease-out-quint),
+          left var(--duration-fast) var(--ease-out-quint);
+      }
+      .nub.is-glow {
+        box-shadow: 0 0 8px 2px hsl(var(--accent-h) 75% 62% / 0.6);
+      }
+      .slider-wrap.is-active .fill,
+      .slider-wrap.is-active .nub {
+        left: 70%;
+      }
+      .slider-wrap.is-active .fill {
+        width: 70%;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>滑块 Slider</h1>
+    <p class="note">
+      参照 <code>osu.Game/Graphics/UserInterface/RoundedSliderBar.cs</code> +
+      <code>Nub.cs</code>：轨道由两段 <code>Box</code>（已填充/未填充）拼成，两端圆角
+      （<code>CornerRadius = 5</code>），圆形 Nub（<code>HEIGHT = 15</code>，
+      <code>border_width = 3</code>）悬停/拖拽时发光（<code>EdgeEffectType.Glow</code>）。
+      用于设置页音量/变速、选歌页星级筛选等场景。
+    </p>
+
+    <section>
+      <h2>状态矩阵</h2>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="slider-wrap">
+              <div class="track"><div class="fill"></div></div>
+              <div class="nub"></div>
+            </div>
+          </div>
+          <div class="state-label">default</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="slider-wrap">
+              <div class="track"><div class="fill"></div></div>
+              <div class="nub is-glow"></div>
+            </div>
+          </div>
+          <div class="state-label">hover<br />（Nub 发光）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="slider-wrap is-active">
+              <div class="track"><div class="fill"></div></div>
+              <div class="nub is-glow"></div>
+            </div>
+          </div>
+          <div class="state-label">active<br />（拖拽中，值已改变到 70%）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="slider-wrap is-disabled">
+              <div class="track"><div class="fill" style="width: 30%"></div></div>
+              <div class="nub" style="left: 30%"></div>
+            </div>
+          </div>
+          <div class="state-label">disabled<br />（opacity .3）</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>空态 / 错误态：本组件无此态</h2>
+      <div class="na-callout">
+        <div><b>空态 不适用</b> — 滑块的 <code>Current</code> 是 <code>Bindable&lt;T&gt;</code>，
+        结构性要求恒有一个数值（哪怕是默认值），不存在"未绑定/无值"的空状态；与"当前值是否偏离默认值"
+        相关的指示器是另一个概念（官方 <code>SettingsSlider</code> 用左侧圆点表示 <code>IsDefault</code>），
+        属于该场景专属的装饰，不是滑块基础件本身的状态，本批不做。</div>
+      </div>
+      <div class="na-callout">
+        <div><b>错误态 不适用</b> — 滑块的值恒被拖拽/键盘输入逻辑钳制在 <code>[min, max]</code> 合法区间内
+        （<code>SliderBar&lt;T&gt;</code> 的交互模型不允许产生越界值），不存在"当前选中了一个非法值"的
+        校验失败场景；错误态属于自由文本输入（输入框）一类组件才有的概念。</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>属性</th>
+            <th>取值</th>
+            <th>令牌 / 出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Nub 高/宽</td>
+            <td>15px</td>
+            <td>官方 <code>Nub.HEIGHT = 15</code> 直接照抄（固有尺寸，非间距刻度覆盖范畴）</td>
+          </tr>
+          <tr>
+            <td>Nub 边框宽度</td>
+            <td>3px</td>
+            <td>官方 <code>border_width = 3</code> 直接照抄</td>
+          </tr>
+          <tr>
+            <td>Nub / 轨道圆角</td>
+            <td>999px（全圆）</td>
+            <td><code>--radius-pill</code>（官方是 <code>CircularContainer</code>，等价于全圆角）</td>
+          </tr>
+          <tr>
+            <td>轨道未填充色</td>
+            <td>--surface-5</td>
+            <td><code>--surface-5</code>（官方 <code>colourProvider.Background5</code>）</td>
+          </tr>
+          <tr>
+            <td>轨道已填充色 / Nub 底色</td>
+            <td>--accent</td>
+            <td><code>--accent</code>（官方 <code>colourProvider.Highlight1</code>）</td>
+          </tr>
+          <tr>
+            <td>Nub 边框色</td>
+            <td>--surface-1</td>
+            <td><code>--surface-1</code>（官方是纯白描边；这里改成与页面底色一致的深色描边，让 Nub 在自己的
+            accent 底色上有清晰轮廓，同时不额外引入一个纯白 token）</td>
+          </tr>
+          <tr>
+            <td>值变化过渡</td>
+            <td>300ms</td>
+            <td><code>--duration-fast</code>（偏离：官方 <code>Nub.MoveToX(value, 250, OutQuint)</code>，
+            250ms 不落在既有任何档位上，取最接近的 300ms，偏差 50ms 判断可忽略，不为单个消费点新开一档）</td>
+          </tr>
+          <tr>
+            <td>发光过渡</td>
+            <td>800ms</td>
+            <td><code>--duration-click-flash</code>（偏离：官方是 40ms 冲到最亮 + 800ms 回落两段式，
+            静态令牌系统只取后一段的 800ms 做单段过渡近似）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </body>
+</html>

@@ -1,0 +1,262 @@
+<!-- @dsCard group="Components" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>TextBox · 输入框</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1100px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 72ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      .state-grid {
+        display: flex;
+        gap: var(--space-xl);
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .state-cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-sm);
+        width: 220px;
+      }
+      .state-stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 72px;
+        padding: var(--space-md);
+        background: var(--surface-2);
+        border-radius: var(--radius-sm);
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .state-label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+        line-height: var(--line-height-tight);
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      /* ============ 组件本身 ============ */
+      .field {
+        width: 100%;
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .textbox {
+        width: 100%;
+        box-sizing: border-box;
+        padding: var(--space-xs) var(--space-sm);
+        background: var(--surface-5);
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
+        color: var(--text-primary);
+        font-family: var(--font-family-base);
+        font-size: var(--font-size-caption1);
+        transition:
+          background var(--duration-fast) var(--ease-out-quint),
+          border-color var(--duration-fast) var(--ease-out-quint);
+      }
+      .textbox::placeholder {
+        color: var(--text-muted);
+        font-style: italic;
+      }
+      .textbox:hover,
+      .textbox.is-hover {
+        background: var(--surface-4);
+      }
+      /* 官方 OnFocus 把 BorderThickness 从 0 直接跳到 3——不是过渡出来的，边框宽度切换
+         本身没有动效，只有底色/描边色是过渡的，这里如实保留"跳变"而不是给边框宽度加过渡。 */
+      .textbox:focus,
+      .textbox.is-active {
+        background: var(--surface-4);
+        border: 3px solid var(--accent);
+        padding: calc(var(--space-xs) - 2px) calc(var(--space-sm) - 2px);
+        outline: none;
+      }
+      .textbox.is-disabled {
+        opacity: 0.3;
+      }
+      .textbox.is-error {
+        border: 1px solid var(--danger);
+      }
+      .field-error {
+        color: var(--danger-subtle);
+        font-size: var(--font-size-caption2);
+        font-family: var(--font-family-mono);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>输入框 TextBox</h1>
+    <p class="note">
+      参照 <code>osu.Game/Graphics/UserInterface/OsuTextBox.cs</code>：圆角 5
+      （<code>CornerRadius = 5</code>），未聚焦/聚焦两套底色（<code>BackgroundUnfocused</code>/
+      <code>BackgroundFocused</code>），聚焦时边框从 0 跳到 3（<code>OnFocus</code> 里
+      <code>BorderThickness = 3</code>），禁用态 <code>Alpha = 0.3</code>。用于选歌页搜索、设置页数值项。
+    </p>
+
+    <section>
+      <h2>状态矩阵</h2>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="field"><input class="textbox" value="osu!web" /></div>
+          </div>
+          <div class="state-label">default</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="field"><input class="textbox is-hover" value="osu!web" /></div>
+          </div>
+          <div class="state-label">hover</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="field"><input class="textbox is-active" value="osu!web|" /></div>
+          </div>
+          <div class="state-label">active<br />（聚焦，边框跳变到 3px --accent）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="field"><input class="textbox is-disabled" value="osu!web" /></div>
+          </div>
+          <div class="state-label">disabled<br />（opacity .3）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="field"><input class="textbox" placeholder="搜索谱面、艺术家、谱师…" /></div>
+          </div>
+          <div class="state-label">空态<br />（斜体 placeholder）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="field">
+              <input class="textbox is-error" value="../../etc" />
+              <div class="field-error">路径不合法</div>
+            </div>
+          </div>
+          <div class="state-label">错误态<br />（边框 --danger + 内联错误文案）</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>属性</th>
+            <th>取值</th>
+            <th>令牌 / 出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>圆角</td>
+            <td>6px</td>
+            <td><code>--radius-sm</code>（偏离：官方 <code>CornerRadius = 5</code>，取最接近的既有档位，与下拉组件同一条理由）</td>
+          </tr>
+          <tr>
+            <td>未聚焦底色</td>
+            <td>--surface-5</td>
+            <td><code>--surface-5</code>（官方 <code>BackgroundUnfocused = colourProvider.Background5</code>）</td>
+          </tr>
+          <tr>
+            <td>聚焦/hover 底色</td>
+            <td>--surface-4</td>
+            <td><code>--surface-4</code>（官方 <code>BackgroundFocused = colourProvider.Background4</code>；hover 复用同一档，官方本身没有单独的 hover 底色，这是我们的补充设计）</td>
+          </tr>
+          <tr>
+            <td>聚焦边框</td>
+            <td>3px solid --accent</td>
+            <td>边框宽度 3px 照抄官方 <code>OnFocus</code> 的 <code>BorderThickness = 3</code>（非间距/圆角覆盖范畴）；颜色用 <code>--accent</code>（官方 <code>BorderColour = colourProvider.Highlight1</code>）</td>
+          </tr>
+          <tr>
+            <td>错误边框</td>
+            <td>1px solid --danger</td>
+            <td><code>--danger</code>（官方无对应，校验错误是通用 web 表单惯例，本项目自行设计）</td>
+          </tr>
+          <tr>
+            <td>内边距</td>
+            <td>8px 12px</td>
+            <td><code>--space-xs</code> / <code>--space-sm</code>（偏离：官方按 <code>LeftRightPadding = 10</code> 与固定 <code>Height = 40</code> 撑开，本组件改用 padding 撑高不写死 height，理由同 <code>component-button.html</code>）</td>
+          </tr>
+          <tr>
+            <td>placeholder 样式</td>
+            <td>italic, --text-muted</td>
+            <td><code>--text-muted</code>（= 官方 <code>CreatePlaceholder</code> 的 <code>italics: true</code> 逐字相同，颜色自定）</td>
+          </tr>
+          <tr>
+            <td>字号</td>
+            <td>14px</td>
+            <td><code>--font-size-caption1</code></td>
+          </tr>
+          <tr>
+            <td>禁用不透明度</td>
+            <td>0.3</td>
+            <td>= 官方 <code>Alpha = 0.3</code> 逐字相同，同批统一口径</td>
+          </tr>
+          <tr>
+            <td>底色/边框过渡</td>
+            <td>300ms</td>
+            <td><code>--duration-fast</code>（官方没有给这条过渡本身的时长来源，取弹出式/状态切换类交互的既有档位，而不是新开一档）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </body>
+</html>

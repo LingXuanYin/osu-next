@@ -1,0 +1,366 @@
+<!-- @dsCard group="Components" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Button · 按钮</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1100px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      h3 {
+        font-size: var(--font-size-heading2);
+        font-weight: var(--font-weight-heading2);
+        margin: 0 0 var(--space-xs);
+        color: var(--text-secondary);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 72ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      .variant-row {
+        display: grid;
+        gap: var(--space-sm);
+      }
+      .state-grid {
+        display: flex;
+        gap: var(--space-xl);
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .state-cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-sm);
+        width: 160px;
+      }
+      .state-stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 64px;
+        padding: var(--space-md);
+        background: var(--surface-2);
+        border-radius: var(--radius-sm);
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .state-label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+        line-height: var(--line-height-tight);
+      }
+      .state-label b {
+        color: var(--text-primary);
+      }
+      .na-callout {
+        border: 1px dashed var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-md);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .na-callout b {
+        color: var(--text-primary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      /* ============ 组件本身 ============ */
+      .btn {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--space-2xs);
+        padding: var(--space-sm) var(--space-lg);
+        border-radius: var(--radius-md);
+        border: 1px solid transparent;
+        font-family: var(--font-family-base);
+        font-size: var(--font-size-body);
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
+        overflow: hidden;
+        box-shadow: var(--shadow-sm);
+        transition: transform var(--duration-fast) var(--ease-out-quint);
+      }
+      /* 官方 OsuAnimatedButton 的 hover 高亮是一层叠加白盒（Additive, Opacity 0→0.1，
+         500ms OutQuint）——用 ::after 直接翻译这套机制，而不是简单地换底色。 */
+      .btn::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: white;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--duration-hover) var(--ease-out-quint);
+      }
+      .btn:hover::after,
+      .btn.is-hover::after {
+        opacity: 0.1;
+      }
+      /* 官方按下是 ScaleTo(0.75, 2000, OutQuint)——那是为长按/连点设计的极端参数，
+         直接照搬在网页单击场景里观感夸张（点一下按钮缩到 3/4 大小），故取更克制的
+         0.96、时长换成 --duration-fast，偏离已写明。 */
+      .btn:active,
+      .btn.is-active {
+        transform: scale(0.96);
+      }
+      /* 禁用态：跨 7 个组件统一取「降低不透明度到官方 Alpha=0.3」这套口径（对齐
+         RoundedSliderBar / OsuTextBox），而不是 OsuAnimatedButton 自己那套
+         FadeColour(Gray9) 变灰口径——官方两者本就不一致，我们只能二选一，
+         选透明度是因为它在任意底色变体（主/次/危险）上都成立，变灰则需要
+         逐变体各调一个目标色。 */
+      .btn.is-disabled,
+      .btn:disabled {
+        opacity: 0.3;
+        cursor: default;
+      }
+      .btn.is-disabled::after,
+      .btn:disabled::after {
+        opacity: 0 !important;
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: var(--surface-1);
+      }
+      .btn-secondary {
+        background: transparent;
+        color: var(--text-primary);
+        border-color: var(--border-default);
+        box-shadow: none;
+      }
+      .btn-danger {
+        background: var(--danger);
+        color: var(--surface-1);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>按钮 Button</h1>
+    <p class="note">
+      三个语义变体：主按钮（accent）/ 次按钮（中性，边框式）/ 危险按钮（danger）。参照
+      <code>osu.Game/Graphics/UserInterface/OsuAnimatedButton.cs</code>：hover 是一层叠加白盒
+      （Additive 混合，Opacity 0→0.1，500ms OutQuint），按下是内容整体缩放。
+    </p>
+
+    <section>
+      <h2>状态矩阵</h2>
+
+      <div class="variant-row">
+        <h3>主按钮 .btn-primary</h3>
+        <div class="state-grid">
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-primary">开始游玩</button></div>
+            <div class="state-label">default</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-primary is-hover">开始游玩</button></div>
+            <div class="state-label">hover<br />（叠加白盒 opacity .1）</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-primary is-active">开始游玩</button></div>
+            <div class="state-label">active<br />（scale 0.96）</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-primary is-disabled">开始游玩</button></div>
+            <div class="state-label">disabled<br />（opacity .3）</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="variant-row">
+        <h3>次按钮 .btn-secondary</h3>
+        <div class="state-grid">
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-secondary">取消</button></div>
+            <div class="state-label">default</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-secondary is-hover">取消</button></div>
+            <div class="state-label">hover</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-secondary is-active">取消</button></div>
+            <div class="state-label">active</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-secondary is-disabled">取消</button></div>
+            <div class="state-label">disabled</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="variant-row">
+        <h3>危险按钮 .btn-danger</h3>
+        <p class="note" style="margin: 0">
+          这是「立即点击」的危险按钮（用于已经过一次确认对话框之后的场景）。挂按住确认
+          （<code>HoldToConfirmContainer</code>）的危险按钮是对话框组件里「危险操作对话框」的一部分，
+          见 <code>component-dialog.html</code>，不在这里重复。
+        </p>
+        <div class="state-grid">
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-danger">删除谱面</button></div>
+            <div class="state-label">default</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-danger is-hover">删除谱面</button></div>
+            <div class="state-label">hover</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-danger is-active">删除谱面</button></div>
+            <div class="state-label">active</div>
+          </div>
+          <div class="state-cell">
+            <div class="state-stage"><button class="btn btn-danger is-disabled">删除谱面</button></div>
+            <div class="state-label">disabled</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>空态 / 错误态：本组件无此态</h2>
+      <div class="na-callout">
+        <div><b>空态 不适用</b> — 按钮的内容（图标/文案）由调用方决定，不存在"按钮自身处于空状态"这回事；
+        若需要 loading/骨架占位，属于调用方另行叠加的行为，不在按钮组件本身定义，本批不做。</div>
+      </div>
+      <div class="na-callout">
+        <div><b>错误态 不适用</b> — 校验失败的反馈由承载校验结果的组件负责（输入框的错误态、提示条的
+        错误变体），按钮本身只有语义变体的区分（主/次/危险），"危险"表达的是操作后果的严重性，不是
+        "这次操作出错了"，两者是不同的概念，不应该合并成同一个视觉状态。</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>属性</th>
+            <th>取值</th>
+            <th>令牌 / 出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>圆角</td>
+            <td>10px</td>
+            <td><code>--radius-md</code>（= 官方 <code>OsuAnimatedButton</code> 内容区 <code>CornerRadius = 10</code>，逐字相同）</td>
+          </tr>
+          <tr>
+            <td>内边距</td>
+            <td>12px 24px</td>
+            <td><code>--space-sm</code> / <code>--space-lg</code>（官方按内容撑高，未给固定 padding；见下方尺寸偏离说明）</td>
+          </tr>
+          <tr>
+            <td>主按钮底色</td>
+            <td>hsl(268 70% 62%)</td>
+            <td><code>--accent</code></td>
+          </tr>
+          <tr>
+            <td>危险按钮底色</td>
+            <td>hsl(350 75% 58%)</td>
+            <td><code>--danger</code></td>
+          </tr>
+          <tr>
+            <td>次按钮边框</td>
+            <td>1px solid</td>
+            <td><code>--border-default</code></td>
+          </tr>
+          <tr>
+            <td>hover 叠加白盒淡入</td>
+            <td>500ms OutQuint</td>
+            <td><code>--duration-hover</code> + <code>--ease-out-quint</code>（= 官方 <code>OnHover</code>/<code>OnHoverLost</code> 逐字相同）</td>
+          </tr>
+          <tr>
+            <td>点击闪光时长</td>
+            <td>800ms</td>
+            <td><code>--duration-click-flash</code>（= 官方 <code>OnClick</code> 的 <code>FlashColour</code> 逐字相同；本稿是静态稿，未画出闪光过程，实现阶段消费）</td>
+          </tr>
+          <tr>
+            <td>按下缩放</td>
+            <td>scale(0.96) / 300ms</td>
+            <td><code>--duration-fast</code>（偏离：官方 <code>ScaleTo(0.75, 2000, OutQuint)</code>，理由见上方 active 状态注释）</td>
+          </tr>
+          <tr>
+            <td>禁用不透明度</td>
+            <td>0.3</td>
+            <td>官方 <code>Alpha = 0.3</code>（非色板/间距/圆角/阴影/缓动任一 token 覆盖范畴，直接照抄官方数值）</td>
+          </tr>
+          <tr>
+            <td>字号 / 字重</td>
+            <td>16px / 600</td>
+            <td><code>--font-size-body</code> / <code>--font-weight-semibold</code>（未见官方按钮专属字重来源，取通用语义字重，偏离已写明）</td>
+          </tr>
+          <tr>
+            <td>阴影（主/危险）</td>
+            <td>0 1px 3px black/.10</td>
+            <td><code>--shadow-sm</code>（量级对齐官方 EdgeEffect：Radius 5 / Opacity 0.04，取最接近的既有档位而非新开一档）</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="note" style="margin-top: var(--space-sm)">
+        <b style="color: var(--text-secondary)">尺寸偏离说明</b>：官方 <code>DialogButton</code> 系（对话框内按钮）固定
+        <code>Height = 50</code>，但通用 <code>OsuAnimatedButton</code> 本身按内容撑高（<code>AutoSizeAxes</code>）。
+        本组件取后一种做法——用 <code>--space-sm</code> 垂直内边距撑高度而不写死像素——因为多处调用场景
+        （图标+文案、纯文案、不同字号）需要按内容自适应，写死高度会在这些场景下裁切或留白不均；
+        这仍然是"引用令牌"而非硬编码，只是没有一个直接对应"按钮高度"的固定令牌。
+      </p>
+    </section>
+  </body>
+</html>

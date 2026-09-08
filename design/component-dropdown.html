@@ -1,0 +1,320 @@
+<!-- @dsCard group="Components" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Dropdown · 下拉</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1100px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 72ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      .state-grid {
+        display: flex;
+        gap: var(--space-xl);
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .state-cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-sm);
+        width: 220px;
+      }
+      .state-stage {
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        min-height: 160px;
+        padding: var(--space-md);
+        background: var(--surface-1);
+        border-radius: var(--radius-sm);
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .state-label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+        line-height: var(--line-height-tight);
+      }
+      .na-callout {
+        border: 1px dashed var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-md);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .na-callout b {
+        color: var(--text-primary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      /* ============ 组件本身 ============ */
+      .dropdown {
+        width: 100%;
+        font-size: var(--font-size-caption1);
+      }
+      .dd-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-xs);
+        padding: var(--space-xs) var(--space-sm);
+        background: var(--surface-3);
+        border: 1px solid var(--border-default);
+        border-radius: var(--radius-sm);
+        color: var(--text-primary);
+        cursor: pointer;
+        transition: background var(--duration-fast) var(--ease-out-quint);
+      }
+      .dd-header:hover,
+      .dd-header.is-hover {
+        background: var(--surface-4);
+      }
+      .dd-header .chevron {
+        color: var(--text-muted);
+        font-family: var(--font-family-mono);
+      }
+      .dropdown.is-disabled .dd-header {
+        opacity: 0.3;
+        cursor: default;
+      }
+      .dropdown.is-error .dd-header {
+        border-color: var(--danger);
+      }
+      .dd-error-text {
+        margin-top: var(--space-2xs);
+        color: var(--danger-subtle);
+        font-size: var(--font-size-caption2);
+        font-family: var(--font-family-mono);
+      }
+      .dd-menu {
+        margin-top: var(--space-2xs);
+        background: var(--surface-2);
+        border-radius: var(--radius-sm);
+        box-shadow: var(--shadow-sm);
+        padding: var(--space-2xs);
+        display: grid;
+        gap: 1px;
+      }
+      .dd-item {
+        padding: var(--space-2xs) var(--space-xs);
+        border-radius: var(--radius-xs);
+        color: var(--text-secondary);
+        transition: background var(--duration-fast) var(--ease-out-quint);
+      }
+      .dd-item.is-hover {
+        background: var(--surface-4);
+        color: var(--text-primary);
+      }
+      .dd-item.is-selected {
+        background: var(--surface-5);
+        color: var(--accent-subtle);
+      }
+      .dd-empty {
+        padding: var(--space-sm);
+        color: var(--text-disabled);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>下拉 Dropdown</h1>
+    <p class="note">
+      参照 <code>osu.Game/Graphics/UserInterface/OsuDropdown.cs</code>：菜单圆角 5
+      （<code>corner_radius</code>），展开/收起/尺寸变化统一 300ms OutQuint
+      （<code>AnimateOpen</code>/<code>AnimateClose</code>/<code>UpdateSize</code>）——这条已经在
+      03 号票的 <code>--duration-fast</code> 里落定，逐字对应。用于设置页皮肤/语言选择、选歌页收藏分组。
+    </p>
+
+    <section>
+      <h2>状态矩阵</h2>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dropdown">
+              <div class="dd-header"><span>默认皮肤</span><span class="chevron">⌄</span></div>
+            </div>
+          </div>
+          <div class="state-label">default</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dropdown">
+              <div class="dd-header is-hover"><span>默认皮肤</span><span class="chevron">⌄</span></div>
+            </div>
+          </div>
+          <div class="state-label">hover</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dropdown">
+              <div class="dd-header"><span>默认皮肤</span><span class="chevron">⌃</span></div>
+              <div class="dd-menu">
+                <div class="dd-item">Argon</div>
+                <div class="dd-item is-selected">默认皮肤</div>
+                <div class="dd-item is-hover">我导入的皮肤</div>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">active<br />（展开态，含 hover/selected 条目）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dropdown is-disabled">
+              <div class="dd-header"><span>默认皮肤</span><span class="chevron">⌄</span></div>
+            </div>
+          </div>
+          <div class="state-label">disabled<br />（opacity .3）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dropdown">
+              <div class="dd-header"><span>选择收藏分组</span><span class="chevron">⌃</span></div>
+              <div class="dd-menu"><div class="dd-empty">暂无可选项</div></div>
+            </div>
+          </div>
+          <div class="state-label">空态<br />（展开后菜单内无条目）</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dropdown is-error">
+              <div class="dd-header"><span>请选择语言</span><span class="chevron">⌄</span></div>
+              <div class="dd-error-text">这一项是必选的</div>
+            </div>
+          </div>
+          <div class="state-label">错误态<br />（边框切换成 --danger + 内联错误文案）</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>属性</th>
+            <th>取值</th>
+            <th>令牌 / 出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>圆角</td>
+            <td>6px</td>
+            <td><code>--radius-sm</code>（偏离：官方 <code>corner_radius = 5</code>，字阶表里 <code>--radius-sm</code>=6 是最接近的既有档位，1px 差值不单开新档）</td>
+          </tr>
+          <tr>
+            <td>菜单条目圆角</td>
+            <td>4px</td>
+            <td><code>--radius-xs</code></td>
+          </tr>
+          <tr>
+            <td>header 底色</td>
+            <td>--surface-3</td>
+            <td><code>--surface-3</code></td>
+          </tr>
+          <tr>
+            <td>header hover 底色</td>
+            <td>--surface-4</td>
+            <td><code>--surface-4</code>（官方 <code>HoverColour = colourProvider.Light4</code>，色本身自定，层级关系保留"更浅一档"）</td>
+          </tr>
+          <tr>
+            <td>菜单底色</td>
+            <td>--surface-2</td>
+            <td><code>--surface-2</code>（官方 <code>BackgroundColour = colourProvider.Background5</code>）</td>
+          </tr>
+          <tr>
+            <td>选中条目底色</td>
+            <td>--surface-5</td>
+            <td><code>--surface-5</code>（官方 <code>SelectionColour = colourProvider.Background3</code>）</td>
+          </tr>
+          <tr>
+            <td>菜单内边距</td>
+            <td>4px</td>
+            <td><code>--space-2xs</code>（偏离：官方 <code>ItemsContainer.Padding = 5</code>，取最接近的既有间距档）</td>
+          </tr>
+          <tr>
+            <td>边框</td>
+            <td>1px solid</td>
+            <td><code>--border-default</code>（错误态换成 <code>--danger</code>）</td>
+          </tr>
+          <tr>
+            <td>展开/收起/尺寸变化</td>
+            <td>300ms OutQuint</td>
+            <td><code>--duration-fast</code> + <code>--ease-out-quint</code>（= 官方 <code>AnimateOpen</code>/<code>AnimateClose</code>/<code>UpdateSize</code> 逐字相同）</td>
+          </tr>
+          <tr>
+            <td>禁用不透明度</td>
+            <td>0.3</td>
+            <td>同批统一口径，见 <code>component-button.html</code></td>
+          </tr>
+          <tr>
+            <td>阴影（菜单）</td>
+            <td>0 1px 3px black/.10</td>
+            <td><code>--shadow-sm</code>（对齐官方 <code>OsuContextMenu</code> 量级，同属弹出式菜单）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </body>
+</html>

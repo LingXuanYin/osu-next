@@ -1,0 +1,280 @@
+<!-- @dsCard group="Components" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Panel · 面板容器</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1100px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      h3 {
+        font-size: var(--font-size-heading2);
+        font-weight: var(--font-weight-heading2);
+        margin: 0 0 var(--space-xs);
+        color: var(--text-secondary);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 72ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      .state-grid {
+        display: flex;
+        gap: var(--space-xl);
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .state-cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-sm);
+        width: 260px;
+      }
+      .state-label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+        line-height: var(--line-height-tight);
+      }
+      .na-callout {
+        border: 1px dashed var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-md);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .na-callout b {
+        color: var(--text-primary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      /* ============ 组件本身 ============ */
+      .panel {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--surface-2);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-md);
+        padding: var(--space-lg);
+        display: grid;
+        gap: var(--space-xs);
+      }
+      .panel h4 {
+        margin: 0;
+        font-size: var(--font-size-heading2);
+        font-weight: var(--font-weight-heading2);
+        color: var(--text-primary);
+      }
+      .panel p {
+        margin: 0;
+        font-size: var(--font-size-caption1);
+        color: var(--text-secondary);
+        line-height: var(--line-height-normal);
+      }
+      .panel.is-disabled {
+        opacity: 0.3;
+      }
+      .panel.is-empty {
+        align-items: center;
+        justify-items: center;
+        min-height: 96px;
+        color: var(--text-muted);
+        border-style: dashed;
+        background: var(--surface-1);
+      }
+      .panel.is-empty p {
+        color: var(--text-muted);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      .panel.is-error {
+        border-color: var(--danger);
+        background: var(--surface-2);
+      }
+      .panel.is-error h4 {
+        color: var(--danger-subtle);
+      }
+      .panel .error-row {
+        display: flex;
+        align-items: center;
+        gap: var(--space-xs);
+        color: var(--danger-subtle);
+        font-size: var(--font-size-caption1);
+      }
+      .panel .error-row .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: var(--radius-pill);
+        background: var(--danger);
+        flex: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>面板容器 Panel</h1>
+    <p class="note">
+      跨屏通用的内容容器（设置分区、通知条目外壳、结算页统计块等的地基）。官方没有单一
+      对应类——最接近的是 <code>osu.Game/Screens/Select/Carousel/Panel.cs</code>
+      （SongSelect 面板基类），但那是可点击的列表项，语义更贴近本批第 5 个组件「下拉」
+      的菜单条目，不是这里的静态容器。这里对齐的是官方大容器的阴影/圆角量级
+      （<code>WaveContainer</code>/<code>OsuPopover</code>），结构本身是设计阶段发明。
+    </p>
+
+    <section>
+      <h2>状态矩阵</h2>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="panel">
+            <h4>音频设置</h4>
+            <p>调整主音量、音效音量与音乐音量，以及输出延迟校准。</p>
+          </div>
+          <div class="state-label">default</div>
+        </div>
+        <div class="state-cell">
+          <div class="panel is-disabled">
+            <h4>皮肤编辑</h4>
+            <p>需要先导入至少一个自定义皮肤才能使用本分区。</p>
+          </div>
+          <div class="state-label">disabled<br />（opacity .3，例：前置条件未满足的分区）</div>
+        </div>
+        <div class="state-cell">
+          <div class="panel is-empty">
+            <p>暂无内容</p>
+          </div>
+          <div class="state-label">空态<br />（例：谱面库为空时的详情区占位）</div>
+        </div>
+        <div class="state-cell">
+          <div class="panel is-error">
+            <h4>谱面详情</h4>
+            <div class="error-row"><span class="dot"></span>加载失败，点击重试</div>
+          </div>
+          <div class="state-label">错误态<br />（边框/标题切换成 --danger 系）</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>hover / active：本组件无此态</h2>
+      <div class="na-callout">
+        <div><b>hover / active 均不适用</b> — 面板容器本身是静态的内容外壳，不承载点击行为
+        （它包裹的具体内容，例如按钮、卡片，各自有自己的 hover/active）。若某个具体场景需要
+        「整块可点击」的面板（例如 SongSelect 的 set-card/diff-row），那是屏幕专属件，会在对应
+        票据里以官方 <code>Panel.cs</code> 为参照单独设计，不与这里的通用容器混用。</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>属性</th>
+            <th>取值</th>
+            <th>令牌 / 出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>底色</td>
+            <td>--surface-2</td>
+            <td><code>--surface-2</code></td>
+          </tr>
+          <tr>
+            <td>边框</td>
+            <td>1px solid</td>
+            <td><code>--border-subtle</code>（错误态换成 <code>--danger</code>）</td>
+          </tr>
+          <tr>
+            <td>圆角</td>
+            <td>20px</td>
+            <td><code>--radius-lg</code>（大容器档位，量级对齐官方 <code>WaveContainer</code>/<code>ShearedNub</code>）</td>
+          </tr>
+          <tr>
+            <td>阴影</td>
+            <td>0 2px 5px black/.20</td>
+            <td><code>--shadow-md</code>（对齐官方 <code>DialogButton</code>/<code>OsuPopover</code>：radius 5、opacity 0.2–0.3）</td>
+          </tr>
+          <tr>
+            <td>内边距</td>
+            <td>24px</td>
+            <td><code>--space-lg</code></td>
+          </tr>
+          <tr>
+            <td>内部纵向间距</td>
+            <td>8px</td>
+            <td><code>--space-xs</code></td>
+          </tr>
+          <tr>
+            <td>禁用不透明度</td>
+            <td>0.3</td>
+            <td>与按钮/输入框/滑块同一套禁用口径，见 <code>component-button.html</code> 的统一说明</td>
+          </tr>
+          <tr>
+            <td>标题字号/字重</td>
+            <td>18px / 600</td>
+            <td><code>--font-size-heading2</code> / <code>--font-weight-heading2</code></td>
+          </tr>
+          <tr>
+            <td>正文字号</td>
+            <td>14px</td>
+            <td><code>--font-size-caption1</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </body>
+</html>
