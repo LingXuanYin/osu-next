@@ -28,3 +28,26 @@
 - [ ] 速率变更不影响谱面时间语义；恢复与 seek 都重新传入速率，有测试覆盖
 - [ ] 02 的时基收口点接在本时钟上，两者说同一个参照系
 - [ ] 精确静音用瞬时赋值，有测试断言最终值严格为 0
+
+## 追加：一个必须消灭的命名陷阱（leader，2026-09-08，02 号票暴露）
+
+归档时钟读硬件延迟的那一行是：
+
+```
+const latencySeconds = ctx.outputLatency ?? ctx.baseLatency ?? 0
+this.baseLatencyMs = latencySeconds * 1000
+```
+
+**字段名叫 `baseLatencyMs`，装的却是 `outputLatency`**（只有在浏览器不暴露 `outputLatency` 时
+才退化到 `baseLatency`）。于是旧 CLAUDE.md 记的不变量「`totalOffsetMs = baseLatencyMs + userOffsetMs`」
+**字面为真、却会把读者引向错误的属性**。两个属性量级差几十毫秒——正好是 02 号票要修的那个
+「93 个 mania 判定全部偏早、均值 −41.9ms」的量级。
+
+02 号票的测试侧 helper 已按 `outputLatency ?? baseLatency` 实现并核实与归档一致。
+**本票重建时钟时必须消灭这个陷阱**，二选一：
+
+- 给字段起个诚实的名字（`outputLatencyMs` / `pipelineLatencyMs` 之类），**或**
+- 保留回退关系但把它写在字段声明旁边，不能只写在构造函数里。
+
+**并且：本票落地后要回头核对 `tests/helpers/trackTime.ts`**——那是测试侧唯一的时基还原点，
+它对 `totalOffsetMs` 的近似必须和真时钟读同一个属性。helper 的头注释里已挂了这条待核对项。
