@@ -19,3 +19,20 @@
 - [ ] 谱面自带素材能覆盖玩家皮肤，三个开关可用
 - [ ] 导入损坏的 `.osk` 不破坏现有外观
 - [ ] 皮肤缺席或加载失败时玩法完全不受影响（有测试）
+
+## 追加：taiko 采样的 `taiko-` 前缀属于**本票**，不属于默认外观（leader，2026-09-08，14 号票提出）
+
+14 号票建默认外观时没有为 taiko 打击音做 `taiko-` 前缀别名，理由是「找不到依据它是真实约定
+还是上个 agent 自己发明的」。**那份克制是对的，而且现在能说清它属于哪儿。**
+
+**已核实**：`osu.Game.Rulesets.Taiko/Skinning/Legacy/TaikoLegacySkinTransformer.cs:262`——
+`LegacyTaikoSampleInfo` 覆写 `LookupNames`，把 `taiko-` **插在每个候选名的文件名部分之前**：
+
+```
+yield return name.Insert(name.LastIndexOf('/') + 1, "taiko-");
+```
+
+⚠️ **关键在它住的地方**：这是 `TaikoLegacySkinTransformer`，**只在使用 legacy（导入的 `.osk`）皮肤时生效**。
+默认外观走的是另一条路，不加前缀。⇒ **这个前缀是本票（`.osk` 导入）的职责，不是默认皮肤的。**
+
+归档曾有一条 `taiko-` 正则别名挂在默认皮肤上——那是这个机制的**半记忆版本，放错了层**。不要照搬。

@@ -1,0 +1,137 @@
+// osu!standard 游玩物件纹理。几何比例常量（BORDER_THICKNESS 等）逐字取自官方
+// `osu.Game.Rulesets.Osu/Skinning/Argon/ArgonMainCirclePiece.cs`
+// （`git show pinned-b11b274d:osu.Game.Rulesets.Osu/Skinning/Argon/ArgonMainCirclePiece.cs`）——
+// 这些是写在 .cs 里的纯数值公式，按 CLAUDE.md 版权判据可抄；层次结构（外暗填充/外亮渐变/
+// 内暗渐变/内亮填充/描边）与官方一致，但**这里没有照抄 Argon 的具体绘制代码**（那是 CompositeDrawable
+// + 逐帧动画 transform，属于渲染层，从零写），只借用了它公开的比例常量与"深-亮-深-亮-描边"五层结构
+// 这个视觉设计思路，用纯静态 SVG 重新画出对应的静息帧。
+//
+// 命中圈数字（1/2/3/...）不在这里画：官方 Argon 本身也不是位图数字，是直接用 `OsuSpriteText`
+// 画文字（`ArgonMainCirclePiece.number` 字段），属于渲染层职责（用 `--font-family-base` 画文字），
+// 不是皮肤纹理——这与 07 号票要单独设计的 HUD 计分位图数字字体是两件不同的事，本文件不重复。
+
+import { circle, defs, radialGradient, ring, svgDataUri, triangle, chevron } from './primitives.ts'
+import { NEUTRAL_WHITE, TINT_BASE } from '../colours.ts'
+
+const OBJECT_RADIUS = 64
+const DIAMETER = OBJECT_RADIUS * 2 // 128，与官方 OsuHitObject.OBJECT_DIMENSIONS 的直径一致
+const BORDER_THICKNESS = DIAMETER * (2 / 58) // 官方 ArgonMainCirclePiece.BORDER_THICKNESS 公式
+const GRADIENT_THICKNESS = BORDER_THICKNESS * 2.5
+const OUTER_GRADIENT_DIAMETER = DIAMETER - BORDER_THICKNESS * 4
+const INNER_GRADIENT_DIAMETER = OUTER_GRADIENT_DIAMETER - GRADIENT_THICKNESS * 2
+const INNER_FILL_DIAMETER = INNER_GRADIENT_DIAMETER - GRADIENT_THICKNESS * 2
+
+/** 命中圈本体：会被 ruleset `.tint` 乘上连击色，全无彩色。四层「深填充→亮渐变→暗渐变→深填充」
+ *  呼应 Argon 的层次，但纯几何重画，不含任何数字/描边。 */
+export function hitcircleBody(): string {
+  const c = DIAMETER / 2
+  const outerG = radialGradient('outer', [
+    { offset: 0, colour: TINT_BASE[0] },
+    { offset: 1, colour: TINT_BASE[2] },
+  ])
+  const innerG = radialGradient('inner', [
+    { offset: 0, colour: TINT_BASE[3] },
+    { offset: 1, colour: TINT_BASE[4] },
+  ])
+  const body =
+    defs(outerG.defs + innerG.defs) +
+    circle(c, c, DIAMETER / 2 - 0.5, { fill: TINT_BASE[5] }) +
+    circle(c, c, OUTER_GRADIENT_DIAMETER / 2, { fill: outerG.ref }) +
+    circle(c, c, INNER_GRADIENT_DIAMETER / 2, { fill: innerG.ref }) +
+    circle(c, c, INNER_FILL_DIAMETER / 2, { fill: TINT_BASE[5] })
+  return svgDataUri(DIAMETER, DIAMETER, body)
+}
+
+/** 命中圈描边环：Argon 的 `RingPiece` 静息帧恒为白色（命中后才由渲染层做颜色 transform），
+ *  永不参与 `.tint`。 */
+export function hitcircleOverlay(): string {
+  const c = DIAMETER / 2
+  const r = DIAMETER / 2 - BORDER_THICKNESS / 2
+  const body = ring(c, c, r, NEUTRAL_WHITE, BORDER_THICKNESS)
+  return svgDataUri(DIAMETER, DIAMETER, body)
+}
+
+/** 预判圈：命中前从外侧收缩到命中圈边缘的圆环，随连击色 tint（官方同样按 accent 上色）。 */
+export function approachCircle(): string {
+  const size = DIAMETER
+  const c = size / 2
+  const strokeWidth = BORDER_THICKNESS * 1.1
+  const body = ring(c, c, c - strokeWidth / 2, TINT_BASE[1], strokeWidth, 0.9)
+  return svgDataUri(size, size, body)
+}
+
+/**
+ * 反向箭头：draft §2.5 明确列出的"必须自绘"三个例外之一（官方引用的是资源包贴图名，不可抄
+ * 文件名，只能照抄它传达的几何——一个指向滑条尽头方向的实心三角）。tintable，随连击色染色。
+ * 渲染层负责按滑条方向旋转这张静态"朝上"的三角形。
+ */
+export function reverseArrow(): string {
+  const size = 64
+  const body = triangle(size / 2, size / 2, size * 0.62, { fill: TINT_BASE[0] })
+  return svgDataUri(size, size, body)
+}
+
+/** 跟随点：相邻物件之间提示路径方向的小人字箭头，半透明，随连击色 tint。 */
+export function followPoint(): string {
+  const size = 32
+  const body = chevron(size / 2, size / 2, size * 0.6, TINT_BASE[1], 4, 0.7)
+  return svgDataUri(size, size, body)
+}
+
+/** 滑条球：跟 hitcircle 内层同一套灰阶渐变，尺寸更小、无描边——沿滑条路径移动的实心指示点。 */
+export function sliderBall(): string {
+  const size = 96
+  const c = size / 2
+  const g = radialGradient('g', [
+    { offset: 0, colour: TINT_BASE[0] },
+    { offset: 1, colour: TINT_BASE[3] },
+  ])
+  const body = defs(g.defs) + circle(c, c, c - 2, { fill: g.ref }) + ring(c, c, c - 2, NEUTRAL_WHITE, 2)
+  return svgDataUri(size, size, body)
+}
+
+/** 滑条跟随圈：跟随光标显示"仍在滑条判定范围内"的外圈，白色未染色（跟 hitcircleOverlay 同理，
+ *  这是状态提示而非可自定义外观的物件本体）。 */
+export function sliderFollowCircle(): string {
+  const size = 160
+  const c = size / 2
+  const body = ring(c, c, c - 3, NEUTRAL_WHITE, 3, 0.8)
+  return svgDataUri(size, size, body)
+}
+
+/** 转盘光碟主体：会随连击色/accent 染色的填充圆盘。 */
+export function spinnerDisc(): string {
+  const size = 256
+  const c = size / 2
+  const g = radialGradient('g', [
+    { offset: 0, colour: TINT_BASE[1] },
+    { offset: 0.85, colour: TINT_BASE[3] },
+    { offset: 1, colour: TINT_BASE[4] },
+  ])
+  const body = defs(g.defs) + circle(c, c, c - 4, { fill: g.ref })
+  return svgDataUri(size, size, body)
+}
+
+/**
+ * 转盘外圈光效弧：draft §2.5 第二个"必须自绘"例外（官方转盘光效弧同样引用非 MIT 贴图/着色器）。
+ * 画成固定白色细圆环，永不 tint——转速/进度相关的角度动画由渲染层用 stroke-dasharray 或旋转
+ * transform 驱动，这里只给静态满环。
+ */
+export function spinnerRing(): string {
+  const size = 300
+  const c = size / 2
+  const body = ring(c, c, c - 3, NEUTRAL_WHITE, 3, 0.9)
+  return svgDataUri(size, size, body)
+}
+
+/** 转盘中心柔光：径向渐变到透明，白色，不参与 tint（模拟一层氛围光晕，不是任何具体物件的贴图）。 */
+export function spinnerGlow(): string {
+  const size = 200
+  const c = size / 2
+  const g = radialGradient('g', [
+    { offset: 0, colour: NEUTRAL_WHITE, opacity: 0.5 },
+    { offset: 1, colour: NEUTRAL_WHITE, opacity: 0 },
+  ])
+  const body = defs(g.defs) + circle(c, c, c, { fill: g.ref })
+  return svgDataUri(size, size, body)
+}
