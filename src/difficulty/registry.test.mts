@@ -2,6 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getDifficultyCalculator } from './registry.ts'
 import { OSU_DIFFICULTY_VERSION } from './osu/calculator.ts'
+import { TAIKO_DIFFICULTY_VERSION } from './taiko/calculator.ts'
+import { CATCH_DIFFICULTY_VERSION } from './catch/calculator.ts'
+import { MANIA_DIFFICULTY_VERSION } from './mania/calculator.ts'
 
 test('getDifficultyCalculator("osu") 返回唯一构造点产出的实例，mode/version 字段正确', () => {
   const calc = getDifficultyCalculator('osu')
@@ -10,8 +13,21 @@ test('getDifficultyCalculator("osu") 返回唯一构造点产出的实例，mode
   assert.equal(typeof calc.calculate, 'function')
 })
 
-test('getDifficultyCalculator 对尚未注册的模式（13 号票范围）抛出明确错误，而不是返回 undefined/静默失败', () => {
-  assert.throws(() => getDifficultyCalculator('taiko'), /no difficulty calculator registered/)
-  assert.throws(() => getDifficultyCalculator('catch'), /no difficulty calculator registered/)
-  assert.throws(() => getDifficultyCalculator('mania'), /no difficulty calculator registered/)
+// 13 号票落地：taiko/catch/mania 三个模式补齐注册，下面把"尚未注册应抛错"的旧用例换成
+// "已注册、mode/version 字段正确"——四个模式现在都能拿到实例。
+test('getDifficultyCalculator("taiko"/"catch"/"mania") 均返回已注册实例，mode/version 字段正确', () => {
+  const taiko = getDifficultyCalculator('taiko')
+  assert.equal(taiko.mode, 'taiko')
+  assert.equal(taiko.version, TAIKO_DIFFICULTY_VERSION)
+  assert.equal(typeof taiko.calculate, 'function')
+
+  const catchCalc = getDifficultyCalculator('catch')
+  assert.equal(catchCalc.mode, 'catch')
+  assert.equal(catchCalc.version, CATCH_DIFFICULTY_VERSION)
+  assert.equal(typeof catchCalc.calculate, 'function')
+
+  const mania = getDifficultyCalculator('mania')
+  assert.equal(mania.mode, 'mania')
+  assert.equal(mania.version, MANIA_DIFFICULTY_VERSION)
+  assert.equal(typeof mania.calculate, 'function')
 })

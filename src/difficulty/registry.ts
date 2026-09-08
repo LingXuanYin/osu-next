@@ -1,8 +1,10 @@
-// 难度计算器注册表：`mode → DifficultyCalculator`，唯一构造点。13 号票（taiko/catch/mania）落地后
-// 在这里补上另外三个模式；本票只注册 osu!。
+// 难度计算器注册表：`mode → DifficultyCalculator`，唯一构造点。
 
 import type { DifficultyCalculator, RulesetId } from './types.ts'
 import { calculateOsuDifficulty, OSU_DIFFICULTY_VERSION, type OsuDifficultyAttributes } from './osu/calculator.ts'
+import { calculateTaikoDifficulty, TAIKO_DIFFICULTY_VERSION, type TaikoDifficultyAttributes } from './taiko/calculator.ts'
+import { calculateCatchDifficulty, CATCH_DIFFICULTY_VERSION, type CatchDifficultyAttributes } from './catch/calculator.ts'
+import { calculateManiaDifficulty, MANIA_DIFFICULTY_VERSION, type ManiaDifficultyAttributes } from './mania/calculator.ts'
 
 const osuCalculator: DifficultyCalculator<OsuDifficultyAttributes> = {
   mode: 'osu',
@@ -10,8 +12,29 @@ const osuCalculator: DifficultyCalculator<OsuDifficultyAttributes> = {
   calculate: (beatmap, mods = []) => calculateOsuDifficulty(beatmap, mods),
 }
 
+const taikoCalculator: DifficultyCalculator<TaikoDifficultyAttributes> = {
+  mode: 'taiko',
+  version: TAIKO_DIFFICULTY_VERSION,
+  calculate: (beatmap, mods = []) => calculateTaikoDifficulty(beatmap, mods),
+}
+
+const catchCalculator: DifficultyCalculator<CatchDifficultyAttributes> = {
+  mode: 'catch',
+  version: CATCH_DIFFICULTY_VERSION,
+  calculate: (beatmap, mods = []) => calculateCatchDifficulty(beatmap, mods),
+}
+
+const maniaCalculator: DifficultyCalculator<ManiaDifficultyAttributes> = {
+  mode: 'mania',
+  version: MANIA_DIFFICULTY_VERSION,
+  calculate: (beatmap, mods = []) => calculateManiaDifficulty(beatmap, mods),
+}
+
 const REGISTRY: Partial<Record<RulesetId, DifficultyCalculator>> = {
   osu: osuCalculator,
+  taiko: taikoCalculator,
+  catch: catchCalculator,
+  mania: maniaCalculator,
 }
 
 /** 唯一构造点：不得在别处 `new` 具体的难度计算器实现。 */

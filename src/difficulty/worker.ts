@@ -12,10 +12,12 @@
 // 全局声明打架）。这里不额外引入 `webworker` lib，`self` 按 `any` 处理，只在这一个文件、这一小段
 // 边界代码里放宽类型；其余代码仍然全程类型安全。
 
-import { getDifficultyCalculator } from './registry.ts'
 import { createChunkGate } from './chunkYield.ts'
 import { rehydrateBeatmapControlPoints } from './beatmapWorkerSnapshot.ts'
 import { calculateOsuDifficulty } from './osu/calculator.ts'
+import { calculateTaikoDifficulty } from './taiko/calculator.ts'
+import { calculateCatchDifficulty } from './catch/calculator.ts'
+import { calculateManiaDifficulty } from './mania/calculator.ts'
 import type { RulesetId } from './types.ts'
 import type { Beatmap } from '../beatmap/types.ts'
 import type { ControlPoint } from '../beatmap/controlPoints.ts'
@@ -36,11 +38,24 @@ export async function handleDifficultyWorkerRequest(request: DifficultyWorkerReq
   const beatmap = rehydrateBeatmapControlPoints(request.beatmap, request.controlPointSnapshot)
 
   try {
-    // osu! 走带闸门的分片路径（唯一目前实现的模式，13 号票落地后在这里按 mode 分支）；
-    // 其余模式暂时经 `getDifficultyCalculator` 走各自默认（不分片）的 `calculate`，
-    // 待 13 号票补上各自的分片入口后再切过来。
-    const attributes =
-      request.mode === 'osu' ? await calculateOsuDifficulty(beatmap, request.mods, createChunkGate()) : await getDifficultyCalculator(request.mode).calculate(beatmap, request.mods)
+    // 四个模式全部走带闸门的分片路径——12 号票（osu!）与 13 号票（taiko/catch/mania）的计算器
+    // 都接受同一个 `ChunkGate` 参数，语义完全一致（见 `chunkYield.ts` 头注释）。
+    const gate = createChunkGate()
+    let attributes: unknown
+    switch (request.mode) {
+      case 'osu':
+        attributes = await calculateOsuDifficulty(beatmap, request.mods, gate)
+        break
+      case 'taiko':
+        attributes = await calculateTaikoDifficulty(beatmap, request.mods, gate)
+        break
+      case 'catch':
+        attributes = await calculateCatchDifficulty(beatmap, request.mods, gate)
+        break
+      case 'mania':
+        attributes = await calculateManiaDifficulty(beatmap, request.mods, gate)
+        break
+    }
 
     return { id: request.id, ok: true, attributes }
   } catch (error) {

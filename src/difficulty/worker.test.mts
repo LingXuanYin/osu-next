@@ -10,14 +10,16 @@ import { parseBeatmap } from '../beatmap/parser.ts'
 import { snapshotControlPoints } from './beatmapWorkerSnapshot.ts'
 import { handleDifficultyWorkerRequest, type DifficultyWorkerRequest } from './worker.ts'
 import { calculateOsuDifficulty } from './osu/calculator.ts'
+import { calculateTaikoDifficulty } from './taiko/calculator.ts'
+import type { RulesetId } from './types.ts'
 
-function loadFixture(name: string) {
-  const text = readFileSync(fileURLToPath(new URL(`./osu/fixtures/${name}.osu`, import.meta.url)), 'utf8')
+function loadFixture(mode: RulesetId, name: string) {
+  const text = readFileSync(fileURLToPath(new URL(`./${mode}/fixtures/${name}.osu`, import.meta.url)), 'utf8')
   return parseBeatmap(text, { onWarning: () => {} })
 }
 
 test('handleDifficultyWorkerRequest 对 osu! 请求返回 {ok:true, attributes}，与直接调用 calculateOsuDifficulty 结果一致', async () => {
-  const beatmap = loadFixture('diffcalc-test')
+  const beatmap = loadFixture('osu', 'diffcalc-test')
   const controlPointSnapshot = snapshotControlPoints(beatmap)
   const request: DifficultyWorkerRequest = { id: 1, mode: 'osu', mods: [], beatmap, controlPointSnapshot }
 
@@ -31,7 +33,7 @@ test('handleDifficultyWorkerRequest 对 osu! 请求返回 {ok:true, attributes}�
 })
 
 test('handleDifficultyWorkerRequest 透传 mods 到 calculateOsuDifficulty（DT 变体产出不同结果）', async () => {
-  const beatmap = loadFixture('diffcalc-test')
+  const beatmap = loadFixture('osu', 'diffcalc-test')
   const controlPointSnapshot = snapshotControlPoints(beatmap)
   const request: DifficultyWorkerRequest = { id: 2, mode: 'osu', mods: ['DT'], beatmap, controlPointSnapshot }
 
@@ -42,14 +44,19 @@ test('handleDifficultyWorkerRequest 透传 mods 到 calculateOsuDifficulty（DT 
   assert.deepEqual(response.attributes, expected)
 })
 
-test('handleDifficultyWorkerRequest 对未注册的模式（13 号票范围）返回 {ok:false, error}，不抛出未捕获异常', async () => {
-  const beatmap = loadFixture('diffcalc-test')
+// 13 号票落地：taiko 补齐注册后，worker 通路对它的处理与 osu! 走的是同一段代码（`worker.ts` 的
+// switch 分支），这里换成"确实算出结果、且与直接调用 calculateTaikoDifficulty 一致"，
+// 而不是继续断言"未注册应报错"（那条断言现在不成立了）。
+test('handleDifficultyWorkerRequest 对 taiko 请求返回 {ok:true, attributes}，与直接调用 calculateTaikoDifficulty 结果一致', async () => {
+  const beatmap = loadFixture('taiko', 'diffcalc-test')
   const controlPointSnapshot = snapshotControlPoints(beatmap)
   const request: DifficultyWorkerRequest = { id: 3, mode: 'taiko', mods: [], beatmap, controlPointSnapshot }
 
   const response = await handleDifficultyWorkerRequest(request)
-  assert.equal(response.ok, false)
-  if (response.ok) return
-  assert.match(response.error, /no difficulty calculator registered/)
+  assert.equal(response.ok, true)
+  if (!response.ok) return
+
+  const expected = await calculateTaikoDifficulty(beatmap, [])
+  assert.deepEqual(response.attributes, expected)
   assert.equal(response.id, 3)
 })
