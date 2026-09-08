@@ -135,9 +135,12 @@
        * `score.Position.Y = wedgePieces.Last().Y + 30 = 50`；`health.Position.Y = 20`、
        * `BarHeight = 30` ⇒ 血条占 20..50。**官方 score 顶边恰好等于血条底边，齐平、零间隙**
        * ——不是留出额外呼吸间距（第一次改到 58px 是我自己多加的安全边距，官方并没有这一步，
-       * 现在按官方的算术改回精确值 50px）。`--hud-health-glow` 是叠加混合的软光晕，官方自己
-       * 用的是同类型的加法混合发光，也没有为了不碰到相邻元素而额外挪位置，所以这里不必再为
-       * 光晕预留空间。 */
+       * 现在按官方的算术改回精确值 50px）。`ArgonHealthDisplay.cs` 里 mainBar 与 glowBar 两层
+       * 都是 `Blending = BlendingParameters.Additive`，我们的 `--hud-health-glow` 同构用
+       * `mix-blend-mode: plus-lighter`——加色混合只会把底下的东西提亮，不可能遮挡，所以辉光
+       * 碰到数字顶部不构成信息丢失，不需要为它预留额外间距。**这是官方字面值，不是为了好看
+       * 才这样摆；如果未来有人觉得观感不够好想再挪开，必须在这里显式标注「已知偏离 + 官方
+       * 原值 50」，不能直接改数字。** */
       .pos-score {
         position: absolute;
         left: 0;
