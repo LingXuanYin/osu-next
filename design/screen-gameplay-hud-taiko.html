@@ -1,0 +1,469 @@
+<!-- @dsCard group="Screens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>游玩 HUD · taiko</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <link rel="stylesheet" href="_hud.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1200px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 86ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      .gameplay-stage {
+        position: relative;
+        width: 960px;
+        height: 540px;
+        max-width: 100%;
+        border-radius: 6px;
+        overflow: hidden;
+        background: radial-gradient(circle at 50% 60%, var(--gray-800), var(--gray-950));
+        border: 1px solid var(--border-default);
+      }
+      .stage-wrap {
+        overflow-x: auto;
+      }
+
+      /* ============================================================
+       * taiko 是四个模式里唯一不活在共享 512×384 letterbox 空间的——playfield 是
+       * 通栏顶部条，用真实屏幕 CSS 像素排版（`.scratch/rebuild/drafts/02-taiko.md` §2.7）。
+       * 官方约束：相对高度在 [5:4,16:9] 宽高比区间内夹紧、不超过可用高度的 1/3
+       * （540×1/3=180px 上限），顶部留白按 stable 的 135/480 比例换算——本稿舞台已经是
+       * 16:9，天然落在夹紧区间内不需要再夹一次；顶部留白按同比例取整为 30px，
+       * 条带高度取 130px（明显低于 180px 上限，留出下方给 HUD 呼吸，具体数值是
+       * 换算后的视觉判断，不是逐字official像素）。
+       * ============================================================ */
+      .taiko-strip {
+        position: absolute;
+        left: 0;
+        top: 30px;
+        width: 100%;
+        height: 130px;
+        background: linear-gradient(180deg, var(--gray-900), var(--gray-800) 60%, var(--gray-900));
+        border-top: 1px solid var(--border-strong);
+        border-bottom: 1px solid var(--border-strong);
+      }
+      .taiko-strip::after {
+        content: 'taiko playfield（通栏顶部条，占位，非本票范围）';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        color: hsl(0 0% 100% / 0.18);
+        font-size: 11px;
+        font-family: var(--font-family-mono);
+        white-space: nowrap;
+      }
+      .taiko-hit-target {
+        position: absolute;
+        left: 90px;
+        top: 50%;
+        width: 88px;
+        height: 88px;
+        transform: translateY(-50%);
+        border-radius: 50%;
+        border: 5px solid hsl(var(--hud-accent-h) 60% 55% / 0.5);
+        box-shadow: inset 0 0 0 14px hsl(0 0% 100% / 0.06);
+      }
+      .taiko-lane-line {
+        position: absolute;
+        left: 90px;
+        top: 50%;
+        width: calc(100% - 90px);
+        height: 1px;
+        transform: translateY(-50%);
+        background: hsl(0 0% 100% / 0.08);
+      }
+
+      /* --- wedge + health 簇：与 osu!/catch 同一套锚点，视觉上会叠在通栏条带的左端 ---
+       * 这不是 bug：官方 HUDOverlay 与 DrawableRuleset.Playfield 是两套坐标系，taiko 的
+       * playfield 变成通栏条带并不会把 HUD 挤到条带外面去，HUD 仍然按屏幕角落钉死，
+       * 07 号票的核实结论就是这处叠放本身是预期行为，07 只如实画出来、不做规避。 */
+      .hud-wedge.pos-back {
+        left: 42px;
+        top: 14px;
+      }
+      .hud-wedge.pos-front {
+        left: 44px;
+        top: 17px;
+      }
+      .pos-health {
+        position: absolute;
+        left: 50px;
+        top: 20px;
+        z-index: 2;
+      }
+      .pos-health-line {
+        left: 48px;
+        top: 27.5px;
+        position: absolute;
+        z-index: 2;
+      }
+      /* round 3 批次末抽查纠正：分数是叠在血条**下方**（官方注释 "elements default to
+       * beneath the health bar"），此前 top:47px 把它顶进了血条+辉光晕染的区域、数字顶部
+       * 被压住一截，改到 58px 让它完整落在血条下方——详细推导见 osu! 稿同一处注释。 */
+      .pos-score {
+        position: absolute;
+        left: 0;
+        width: 250px;
+        top: 58px;
+        text-align: right;
+        padding-right: 4px;
+        z-index: 2;
+      }
+      .pos-accuracy {
+        position: absolute;
+        right: 20px;
+        top: 20px;
+        text-align: right;
+        z-index: 2;
+      }
+
+      /* 命中误差条中心固定在屏幕垂直中点（170~370px），本稿条带只到 160px 结束，
+       * 两者几乎不重叠——但这是本稿选的条带高度（130px，明显低于官方 180px 上限）带来的
+       * 结果，不是"taiko 不会重叠"这个通用结论：条带取官方允许的更高值、或窗口更矮更宽时，
+       * 命中误差条与条带下缘一样会像官方那样出现少量重叠，07 号票不为此额外挪动命中误差条，
+       * 因为官方自己也不挪（这是已知代价，如实记录，不是本稿的疏漏）。 */
+      .pos-hiterror-left {
+        position: absolute;
+        left: 8px;
+        top: 170px;
+      }
+      .pos-hiterror-right {
+        position: absolute;
+        right: 8px;
+        top: 170px;
+        transform: scaleX(-1);
+      }
+      .pos-hiterror-right .hud-hiterror-label {
+        transform: translateX(-50%) scaleX(-1);
+      }
+
+      .pos-progress {
+        position: absolute;
+        left: 5%;
+        bottom: 10px;
+        width: 90%;
+      }
+
+      /* taiko 键位是 don/kat 各两个（左kat/左don/右don/右kat），4 键但语义与 osu! 的
+       * K1/K2/M1/M2 不同——这里用常见默认键盘绑定 D/F/J/K 四个字母标注，而不是沿用
+       * osu! 的 K1/K2/M1/M2 命名（那两个是键鼠混合语义，taiko 全键盘、没有"鼠标键"概念）。 */
+      .pos-keycounter {
+        position: absolute;
+        right: 40px;
+        bottom: 70px;
+      }
+
+      .pos-leaderboard {
+        position: absolute;
+        left: 36px;
+        top: 115px;
+      }
+      .pos-combo {
+        position: absolute;
+        left: 36px;
+        bottom: 66px;
+        transform: scale(1.3);
+        transform-origin: bottom left;
+      }
+      .pos-quit {
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+      }
+      .pos-fps {
+        position: absolute;
+        right: 10px;
+        bottom: 48px;
+      }
+
+      /* round 1 视觉验证在 osu! 稿发现：舞台内部左上角的徽标跟 health/wedge 簇打架，
+       * 改放到舞台外面当标题说明（同一处修订同步到四份稿子；taiko 稿这里额外重要——
+       * 通栏条带本来就会跟 health 簇叠一层，再挤进去一个徽标只会让这处"预期内的叠放"
+       * 更难看懂）。 */
+      .stage-caption {
+        font-family: var(--font-family-mono);
+        font-size: 12px;
+        color: var(--text-muted);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        margin-bottom: var(--space-xs);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>游玩 HUD · taiko</h1>
+    <p class="note">
+      taiko 是四个模式里唯一不活在共享 512×384 letterbox 空间、而是用真实屏幕像素排版通栏顶部条
+      playfield 的模式（<code>.scratch/rebuild/drafts/02-taiko.md</code> §2.7）。HUD 组件与
+      osu!/catch/mania 三稿共用同一份 <code>_hud.css</code>、同一套屏幕角落锚点——<b>不随通栏条带
+      重新排布</b>，因为 HUDOverlay 与 DrawableRuleset.Playfield 官方就是两套独立坐标系。视觉上
+      health/wedge 簇、score、accuracy 会叠在条带的左右两端之上，这是预期行为、如实画出，不做规避
+      （详见舞台区块与"已知不确定项"）。
+    </p>
+
+    <section>
+      <h2>整屏舞台</h2>
+      <div class="stage-wrap">
+        <div class="stage-caption">taiko · 通栏顶部条（真实屏幕像素）</div>
+        <div class="gameplay-stage" id="stage-taiko" data-theme="gameplay">
+          <div class="taiko-strip">
+            <div class="taiko-lane-line"></div>
+            <div class="taiko-hit-target"></div>
+          </div>
+
+          <div class="hud-wedge pos-back wedge-back"></div>
+          <div class="hud-wedge pos-front"></div>
+
+          <div class="pos-health">
+            <div class="hud-health">
+              <div class="hud-health-track"></div>
+              <div class="hud-health-glow" style="width: 84%"></div>
+              <div class="hud-health-bar" style="width: 84%"></div>
+            </div>
+          </div>
+          <div class="hud-health-line pos-health-line"></div>
+
+          <div class="pos-score">
+            <div class="hud-counter no-label" data-hud-counter data-value="2109340" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-accuracy">
+            <div class="hud-counter" data-hud-counter data-value="99.10%" style="font-size: 18px">
+              <div class="hud-counter-label">正确率</div>
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-hiterror-left">
+            <div class="hud-hiterror">
+              <div class="hud-hiterror-track">
+                <div class="band" style="flex: 1; background: var(--judgement-ok); opacity: 0.5"></div>
+                <div class="band" style="flex: 3; background: var(--judgement-great); opacity: 0.5"></div>
+                <div class="band" style="flex: 1; background: var(--judgement-ok); opacity: 0.5"></div>
+                <div class="hud-hiterror-line motion-judgement-loop" style="top: 52%"></div>
+                <div class="hud-hiterror-centre"></div>
+                <div class="hud-hiterror-label label-early"><span class="icon icon-hare"></span></div>
+                <div class="hud-hiterror-label label-late"><span class="icon icon-tortoise"></span></div>
+                <div class="hud-hiterror-arrow"><span class="icon icon-chevron"></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="pos-hiterror-right">
+            <div class="hud-hiterror">
+              <div class="hud-hiterror-track">
+                <div class="band" style="flex: 1; background: var(--judgement-ok); opacity: 0.5"></div>
+                <div class="band" style="flex: 3; background: var(--judgement-great); opacity: 0.5"></div>
+                <div class="band" style="flex: 1; background: var(--judgement-ok); opacity: 0.5"></div>
+                <div class="hud-hiterror-centre"></div>
+                <div class="hud-hiterror-label label-early"><span class="icon icon-hare"></span></div>
+                <div class="hud-hiterror-label label-late"><span class="icon icon-tortoise"></span></div>
+                <div class="hud-hiterror-arrow"><span class="icon icon-chevron"></span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pos-progress">
+            <div class="hud-progress">
+              <div class="hud-progress-info"><span>02:04</span><span>-00:52</span></div>
+              <div class="hud-progress-graph" id="graph-taiko"></div>
+              <div class="hud-progress-bar"><div class="hud-progress-bar-fill" style="--progress: 71%"></div></div>
+            </div>
+          </div>
+
+          <div class="pos-keycounter">
+            <div class="hud-keycounter">
+              <div class="hud-key">
+                <div class="hud-key-indicator"></div>
+                <div class="hud-key-name">D</div>
+                <div class="hud-key-count">530</div>
+              </div>
+              <div class="hud-key is-active">
+                <div class="hud-key-indicator motion-key-press-loop"></div>
+                <div class="hud-key-name">F</div>
+                <div class="hud-key-count">612</div>
+              </div>
+              <div class="hud-key">
+                <div class="hud-key-indicator"></div>
+                <div class="hud-key-name">J</div>
+                <div class="hud-key-count">598</div>
+              </div>
+              <div class="hud-key">
+                <div class="hud-key-indicator"></div>
+                <div class="hud-key-name">K</div>
+                <div class="hud-key-count">544</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pos-leaderboard">
+            <div class="hud-leaderboard">
+              <div class="hud-leaderboard-row">
+                <div class="hud-leaderboard-pos">1</div>
+                <div class="hud-leaderboard-name">本机最佳</div>
+                <div class="hud-leaderboard-score">2,240,880</div>
+              </div>
+              <div class="hud-leaderboard-row is-tracked">
+                <div class="hud-leaderboard-pos">2</div>
+                <div class="hud-leaderboard-name">当前</div>
+                <div class="hud-leaderboard-score">2,109,340</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pos-combo">
+            <div class="hud-counter no-label motion-combo-loop" data-hud-counter data-value="284x" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-fps">
+            <div class="hud-fps">
+              <span class="fps-main">236</span>
+              <span class="fps-sub">6.4ms</span>
+            </div>
+          </div>
+          <div class="pos-quit">
+            <div class="hud-quit"><span class="icon icon-pause"></span>按住退出</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>动效速览</h2>
+      <p class="note">
+        与其余三稿共用同一份 <code>_hud.css</code> 共享 <code>@keyframes</code>；血条 miss 冲红同样从
+        主舞台的常驻循环里摘掉，只在这里单独演示（round 1 统一改法，见 osu! 稿注释）。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-counter no-label motion-combo-miss-loop" data-hud-counter data-value="0x" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+          <div class="state-label"><b>combo miss</b><br />2000ms OutQuint 回弹 + FlashColour(Red)</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-health" style="width: 120px; height: 22px">
+              <div class="hud-health-track"></div>
+              <div class="hud-health-glow motion-health-miss-loop" style="width: 70%"></div>
+              <div class="hud-health-bar" style="width: 70%"></div>
+            </div>
+          </div>
+          <div class="state-label"><b>血条 miss 冲红</b><br />100ms 冲亮红 → 800ms 落暗红 → 500ms 停留 → 300ms InQuad 收回</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-leaderboard" style="width: 170px">
+              <div class="hud-leaderboard-row motion-leaderboard-loop">
+                <div class="hud-leaderboard-pos">1</div>
+                <div class="hud-leaderboard-name">本机最佳</div>
+                <div class="hud-leaderboard-score">2,240,880</div>
+              </div>
+            </div>
+          </div>
+          <div class="state-label"><b>leaderboard 收起/展开</b><br />500ms OutQuint</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-fps">
+              <span class="fps-main">236</span>
+              <span class="fps-sub">6.4ms</span>
+            </div>
+          </div>
+          <div class="state-label"><b>FPS 表 · 开</b></div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-fps is-off">
+              <span class="fps-main">236</span>
+              <span class="fps-sub">6.4ms</span>
+            </div>
+          </div>
+          <div class="state-label"><b>FPS 表 · 关（默认）</b></div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>已知不确定项</h2>
+      <p class="note">
+        1) 通栏条带的具体高度/顶部留白（130px / 30px）是按 <code>.scratch/rebuild/drafts/02-taiko.md</code>
+        §2.7 的比例描述换算到本稿 960×540 舞台的视觉判断，不是逐字 official 像素值——实现阶段的坐标反解
+        公式（宽高比夹紧 + <code>135/480</code>）才是权威来源，本稿只负责把"通栏、顶部、按比例留白"这个
+        构图关系画对。2) health/score/accuracy 叠在条带之上的具体叠放深度只核实到"预期行为"这个结论，
+        没有找到官方对这处叠放有任何特殊处理（例如降低条带该区域的不透明度）的证据，本稿也没有加，
+        如果实现阶段发现官方确实有特殊处理，这里需要回来补。
+      </p>
+    </section>
+
+    <script src="_hud.js"></script>
+    <script>
+      (function () {
+        var heights = [6, 7, 5, 8, 9, 6, 5, 7, 8, 6, 4, 7, 9, 6, 5, 8, 7, 5, 6, 4];
+        var graph = document.getElementById('graph-taiko');
+        heights.forEach(function (h) {
+          var i = document.createElement('i');
+          i.style.height = h + 'px';
+          graph.appendChild(i);
+        });
+      })();
+    </script>
+  </body>
+</html>

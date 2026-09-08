@@ -1,0 +1,839 @@
+/* 07 号票：游玩 HUD 共用组件样式，四模式的静态稿都 <link> 这一份，
+ * 保证 CLAUDE.md「共用件（分数/连击/准确率/血条）保持一致」这条硬约束落在同一份源上，
+ * 而不是四份 HTML 各抄一遍、容易抄漏。
+ *
+ * 依赖 `_tokens.css` 先加载（本文件只用 var()，不重复定义任何全局令牌）。
+ *
+ * 结构总览（对应 `git show pinned-b11b274d:osu.Game/Skinning/ArgonSkin.cs` 的
+ * `GetDrawableComponent` 两个 DefaultSkinComponentsContainer）：
+ *   .hud-wedge          ArgonWedgePiece ×2（叠放，一正一斜错位 4,5）
+ *   .hud-health         ArgonHealthDisplay（含 glow bar + main bar 两层）
+ *   .hud-counter        ArgonScoreCounter / ArgonComboCounter / ArgonAccuracyCounter 共用外壳
+ *   .hud-digit          自绘七段数码管字形，替代官方位图字体 `argon-counter`
+ *   .hud-hiterror       BarHitErrorMeter（osu!/taiko/mania 用，catch 不含）
+ *   .hud-keycounter     ArgonKeyCounterDisplay + ArgonKeyCounter
+ *   .hud-progress       ArgonSongProgress（seek bar + 时间信息）
+ *   .hud-leaderboard    DrawableGameplayLeaderboard + DrawableGameplayLeaderboardScore
+ *   .hud-fps            FPSCounter（默认关闭，DOM 常驻）
+ *   .hud-quit           HoldForMenuButton（右下角持续可交互的退出按钮）
+ *   .icon               5 个自绘 icon 等价物，取代官方 5 处 FontAwesome/OsuIcon piece
+ */
+
+/* ============================================================
+ * 5 个自绘 icon（取代官方 5 处外部资产 piece）
+ * ============================================================
+ * 官方在游玩 HUD 实际渲染路径上用到的 5 个外部图标资产（逐个核对 `osu.Game/Screens/Play` 下的
+ * .cs 文件内 `FontAwesome.` / `OsuIcon.` 用法，排除掉只在 PlayerLoader 加载前警告、SkipOverlay 等
+ * 非常驻 HUD 场景出现的那些）：
+ *   FontAwesome.Solid.ChevronRight → BarHitErrorMeter 的"移动平均"箭头
+ *   FontAwesome.Solid.Times        → HoldForMenuButton 右下角退出按钮的 X
+ *   OsuIcon.Hare / OsuIcon.Tortoise → BarHitErrorMeter 提前/滞后端的默认标签（LabelStyle.Icons）
+ *   FontAwesome.Solid.Cog          → ReplaySettingsOverlay（回放观看时的设置齿轮）
+ * 五个都不是"值写在 .cs 里的 hex/常量"，而是指向外部字体资源的符号名，按 CLAUDE.md
+ * 素材版权边界机械判据，一律不可抄，这里用纯几何 SVG 重新画。全部用
+ * `mask-image` 而不是 `<use href>` 引用外部 symbol——07 号票在 file:// 下验证过
+ * `<use href="glyphs.svg#x">` 跨文档引用在 Chromium 里因不透明 origin 被拦，
+ * mask-image 的 data URI 内联在本文件里没有这个问题，四份预览卡各自 <link> 同一份即可。 */
+:root {
+  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 2 L12 8 L5 14' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --icon-pause: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 3 L13 13 M13 3 L3 13' stroke='black' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  --icon-cog: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='2.6' stroke-dasharray='1.6 1.55'/%3E%3Ccircle cx='8' cy='8' r='2.1' fill='black'/%3E%3C/svg%3E");
+  --icon-hare: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cellipse cx='9' cy='10.6' rx='4.2' ry='3' fill='black'/%3E%3Ccircle cx='13' cy='10' r='1.5' fill='black'/%3E%3Cpath d='M11.6 5 Q10.6 1.8 9.3 5.3 Q10.6 4.4 11.6 5 Z' fill='black'/%3E%3Cpath d='M13.3 5.5 Q13 2.1 11.6 5.7 Q12.6 4.7 13.3 5.5 Z' fill='black'/%3E%3Ccircle cx='4.6' cy='11.4' r='1.1' fill='black'/%3E%3C/svg%3E");
+  --icon-tortoise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cellipse cx='8' cy='9' rx='5' ry='3.4' fill='black'/%3E%3Cpath d='M8 6 L8 12 M5.2 7.4 Q8 9 10.8 7.4 M5.2 10.6 Q8 9 10.8 10.6' stroke='black' stroke-width='0.6' fill='none'/%3E%3Ccircle cx='13' cy='9.2' r='1.3' fill='black'/%3E%3Ccircle cx='4.5' cy='11.6' r='1' fill='black'/%3E%3Ccircle cx='7' cy='12.2' r='1' fill='black'/%3E%3Ccircle cx='10' cy='12.2' r='1' fill='black'/%3E%3Ccircle cx='12.2' cy='11.4' r='1' fill='black'/%3E%3C/svg%3E");
+}
+
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+}
+.icon-chevron {
+  mask-image: var(--icon-chevron);
+  -webkit-mask-image: var(--icon-chevron);
+}
+.icon-pause {
+  mask-image: var(--icon-pause);
+  -webkit-mask-image: var(--icon-pause);
+}
+.icon-cog {
+  mask-image: var(--icon-cog);
+  -webkit-mask-image: var(--icon-cog);
+}
+.icon-hare {
+  mask-image: var(--icon-hare);
+  -webkit-mask-image: var(--icon-hare);
+}
+.icon-tortoise {
+  mask-image: var(--icon-tortoise);
+  -webkit-mask-image: var(--icon-tortoise);
+}
+
+/* ============================================================
+ * 自绘七段数码管数字字形（取代官方位图字体 `Gameplay/Fonts/argon-counter-*`）
+ * ============================================================
+ * 官方数字贴图本身是我们看不到、也不能用的二进制资源，"自绘等价设计"按字面意思执行：
+ * 真的画字形，不是挑一个系统等宽字体加个幽灵层去模拟视觉效果。选七段数码管风格是因为
+ * 它是"用几何图形拼数字"里最经典、辨识度最高的做法，且与官方位图字体的具体字形无从
+ * 比对（我们没有、也不该有那份资源），不构成对它的复制。
+ *
+ * wireframe 幽灵层的机制逐字对应官方 `ArgonCounterTextComponent.wireframesLookup`——
+ * 任何字符的 wireframe 贴图都固定用同一张"全七段点亮"的 `wireframes` 贴图，只是透明度
+ * 由 `WireframeOpacity`（默认 0.25，见 `--hud-wireframe-opacity`）控制。这里同构实现：
+ * `.hud-digit-glyph.is-wireframe` 恒定点亮全部 7 段，前景层 `.hud-digit-glyph[data-v]`
+ * 按数字实际点亮的段落子集显示。 */
+.hud-digit {
+  position: relative;
+  display: inline-block;
+  width: 15px;
+  height: 26px;
+  margin: 0 1px;
+  vertical-align: bottom;
+}
+.hud-digit-glyph {
+  position: absolute;
+  inset: 0;
+}
+.hud-digit-glyph i {
+  position: absolute;
+  background: currentColor;
+  border-radius: 1.5px;
+}
+.hud-digit-glyph .seg-a {
+  top: 0;
+  left: 2.5px;
+  width: 10px;
+  height: 3px;
+}
+.hud-digit-glyph .seg-g {
+  top: 11.5px;
+  left: 2.5px;
+  width: 10px;
+  height: 3px;
+}
+.hud-digit-glyph .seg-d {
+  top: 23px;
+  left: 2.5px;
+  width: 10px;
+  height: 3px;
+}
+.hud-digit-glyph .seg-f {
+  top: 2px;
+  left: 0;
+  width: 3px;
+  height: 10.5px;
+}
+.hud-digit-glyph .seg-b {
+  top: 2px;
+  right: 0;
+  width: 3px;
+  height: 10.5px;
+}
+.hud-digit-glyph .seg-e {
+  top: 13.5px;
+  left: 0;
+  width: 3px;
+  height: 10.5px;
+}
+.hud-digit-glyph .seg-c {
+  top: 13.5px;
+  right: 0;
+  width: 3px;
+  height: 10.5px;
+}
+
+/* 前景层：默认全段隐藏，逐个数字按七段真值表点回该显示的段——真值表见行尾注释
+ * （on 段 = 该数字实际点亮的笔画，其余保持 visibility:hidden）。 */
+.hud-digit-glyph[data-v] i {
+  visibility: hidden;
+}
+.hud-digit-glyph[data-v='0'] :is(.seg-a, .seg-b, .seg-c, .seg-d, .seg-e, .seg-f) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='1'] :is(.seg-b, .seg-c) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='2'] :is(.seg-a, .seg-b, .seg-g, .seg-e, .seg-d) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='3'] :is(.seg-a, .seg-b, .seg-g, .seg-c, .seg-d) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='4'] :is(.seg-f, .seg-g, .seg-b, .seg-c) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='5'] :is(.seg-a, .seg-f, .seg-g, .seg-c, .seg-d) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='6'] :is(.seg-a, .seg-f, .seg-g, .seg-e, .seg-c, .seg-d) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='7'] :is(.seg-a, .seg-b, .seg-c) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='8'] :is(.seg-a, .seg-b, .seg-c, .seg-d, .seg-e, .seg-f, .seg-g) {
+  visibility: visible;
+}
+.hud-digit-glyph[data-v='9'] :is(.seg-a, .seg-b, .seg-c, .seg-d, .seg-f, .seg-g) {
+  visibility: visible;
+}
+
+.hud-digit-glyph.is-wireframe {
+  opacity: var(--hud-wireframe-opacity);
+}
+.hud-digit-glyph.is-wireframe i {
+  visibility: visible;
+}
+
+/* 小数点 / 百分号 / 连击后缀 x：官方同样各有独立贴图字符（`dot`/`percentage`/字面 'x'），
+ * 不用系统字体的句读字形，延续七段字形同一套"用图形拼"的自绘风格。 */
+.hud-punct {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 26px;
+  vertical-align: bottom;
+}
+.hud-punct.is-dot::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.hud-punct.is-percent::before,
+.hud-punct.is-percent::after {
+  content: '';
+  position: absolute;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  border: 1.4px solid currentColor;
+}
+.hud-punct.is-percent::before {
+  top: 3px;
+  left: 0;
+}
+.hud-punct.is-percent::after {
+  bottom: 3px;
+  right: 0;
+}
+.hud-punct.is-percent {
+  width: 11px;
+}
+.hud-punct.is-percent .bar {
+  position: absolute;
+  left: 4px;
+  top: 3px;
+  width: 2px;
+  height: 18px;
+  background: currentColor;
+  transform: rotate(20deg);
+  transform-origin: center;
+}
+.hud-punct.is-x {
+  width: 11px;
+}
+.hud-punct.is-x::before,
+.hud-punct.is-x::after {
+  content: '';
+  position: absolute;
+  top: 9px;
+  left: 1px;
+  width: 9px;
+  height: 2.4px;
+  border-radius: 1.2px;
+  background: currentColor;
+}
+.hud-punct.is-x::before {
+  transform: rotate(35deg);
+}
+.hud-punct.is-x::after {
+  transform: rotate(-35deg);
+}
+
+/* ============================================================
+ * 计数器外壳（Score / Combo / Accuracy 共用）
+ * ============================================================
+ * 对应 `ArgonCounterTextComponent`：label（可关）在数字上方 12px 处，wireframe 层与
+ * 数字前景层同锚点重叠。ShowLabel=false 时数字整体上移（官方 NumberContainer.Y 12→0），
+ * 用 `.hud-counter.no-label .hud-counter-numbers { margin-top: 0 }` 表达同一行为。 */
+.hud-counter {
+  display: inline-flex;
+  flex-direction: column;
+  color: var(--text-primary);
+}
+.hud-counter-label {
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.08em;
+  color: var(--hud-accent-subtle);
+  margin-bottom: 2px;
+}
+.hud-counter.no-label .hud-counter-label {
+  display: none;
+}
+.hud-counter-numbers {
+  display: inline-flex;
+  align-items: flex-end;
+  line-height: 1;
+}
+
+/* miss 时数字整体闪红——对应 ArgonComboCounter.Current.BindValueChanged 里
+ * `Text.FlashColour(Color4.Red, duration, Easing.OutQuint)`；红用既有 --judgement-miss，
+ * 不新开字面量（见 07 号票 token 注释）。 */
+.hud-counter.is-miss-flash .hud-counter-numbers {
+  color: var(--judgement-miss);
+}
+
+/* ============================================================
+ * Wedge piece（ArgonWedgePiece）
+ * ============================================================
+ * 官方：Size(400,100)，CornerRadius 10，Shear(0.8,0)——比全局 --shear-factor(0.2) 陡得多，
+ * 是这一个组件专属的角度，故不复用 --shear-angle，直接量化写出（0.8 因子 ≈ 38.7°，
+ * 这里用更贴近排版意图的 skewX(-24deg) 做视觉近似，取比 38.7° 更保守的角度是因为
+ * CSS skewX 与官方 Shear 矩阵定义不是同一种几何变换，硬套反算角度在窄容器下会读不出
+ * 内容，此处是已知的简化，偏离已写明）。渐变从透明到 24% 强调色，对应
+ * `AccentColour.Opacity(0)→AccentColour.Opacity(0.25)` 纵向渐变。 */
+.hud-wedge {
+  position: absolute;
+  width: 220px;
+  height: 46px;
+  border-radius: 8px;
+  transform: skewX(-24deg);
+  background: linear-gradient(180deg, hsl(var(--hud-accent-h) 70% 55% / 0), hsl(var(--hud-accent-h) 70% 55% / 0.25));
+}
+.hud-wedge.wedge-back {
+  transform: skewX(-24deg) translate(2px, 3px);
+  opacity: 0.7;
+}
+
+/* ============================================================
+ * 血条（ArgonHealthDisplay）
+ * ============================================================
+ * 两层叠放：glow bar（半径 40，混合 additive，见 --hud-health-glow）在下，
+ * main bar（半径 10 = MAIN_PATH_RADIUS，白色）在上；miss 时 glow bar 变红并停留
+ * `--duration-health-miss-delay` 才收回，动效在 .motion-health-miss-loop 里演示。 */
+.hud-health {
+  position: relative;
+  width: 300px;
+  height: 30px;
+}
+.hud-health-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--gray-800);
+  border: 1px solid var(--border-strong);
+}
+.hud-health-glow {
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  background: var(--hud-health-glow);
+  mix-blend-mode: plus-lighter;
+  opacity: 0.55;
+}
+.hud-health-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  border-radius: 999px;
+  background: #fff;
+  mix-blend-mode: plus-lighter;
+}
+.hud-health-line {
+  position: absolute;
+  left: -2px;
+  top: 50%;
+  width: 45px;
+  height: 3px;
+  transform: translateY(-50%);
+  background: var(--hud-accent);
+  border-radius: 999px;
+}
+
+/* ============================================================
+ * 命中误差条（BarHitErrorMeter）——catch 不含
+ * ============================================================
+ * 官方常量：bar_height 200，judgement_line_width 14，chevron_size 8，centre_marker_size 8，
+ * 逐字取用（这是布局常量，非配色，不受"配色自定"约束）。judgementsContainer 里每条
+ * JudgementLine 淡入 100ms（--duration-judgement-line-in）→ 停留 → 淡出 5000ms
+ * （--duration-judgement-line-out），示例见 .motion-judgement-loop。 */
+.hud-hiterror {
+  display: flex;
+  align-items: center;
+  height: 200px;
+  width: 30px;
+  position: relative;
+}
+.hud-hiterror-track {
+  position: relative;
+  width: 14px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.hud-hiterror-track .band {
+  width: 100%;
+}
+.hud-hiterror-centre {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--judgement-great);
+  box-shadow: 0 0 0 2px hsl(0 0% 0% / 0);
+}
+.hud-hiterror-line {
+  position: absolute;
+  left: 0;
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--judgement-great);
+  mix-blend-mode: plus-lighter;
+}
+.hud-hiterror-label {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--text-muted);
+}
+.hud-hiterror-label.label-early {
+  top: -18px;
+}
+.hud-hiterror-label.label-late {
+  bottom: -18px;
+}
+.hud-hiterror-arrow {
+  position: absolute;
+  left: -10px;
+  width: 8px;
+  height: 8px;
+  color: var(--text-secondary);
+}
+
+/* ============================================================
+ * 按键计数器（ArgonKeyCounterDisplay + ArgonKeyCounter）
+ * ============================================================
+ * 官方每键 Height 45 Width 52.5（30/35 × scale_factor 1.5），line_height 3×1.5=4.5 的
+ * 顶部指示条。按下时指示条 10ms 淡入到位（--duration-key-press-in）+ 抬起 250ms OutQuart
+ * 回落（--duration-key-press-out，见 --ease-out-quart），示例见 .motion-key-press-loop。 */
+.hud-keycounter {
+  display: flex;
+  gap: 2px;
+}
+.hud-key {
+  position: relative;
+  width: 40px;
+  height: 34px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: linear-gradient(165deg, var(--surface-4), var(--surface-3));
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 3px;
+}
+.hud-key-indicator {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--hud-accent);
+  opacity: 0.5;
+}
+.hud-key.is-active .hud-key-indicator {
+  opacity: 1;
+  background: #fff;
+}
+.hud-key-name {
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  color: var(--hud-accent-subtle);
+}
+.hud-key.is-active .hud-key-name {
+  color: #fff;
+}
+.hud-key-count {
+  font-size: 13px;
+  font-weight: var(--font-weight-bold);
+}
+
+/* ============================================================
+ * 进度条（ArgonSongProgress）
+ * ============================================================
+ * bar_height 10，CornerRadius 5，Scale(0.9,1)。graph 层混合 additive，柱状难度分布。 */
+.hud-progress {
+  position: relative;
+  width: 90%;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--gray-900);
+  border: 1px solid var(--border-default);
+}
+.hud-progress-info {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 8px;
+  font-size: 13px;
+  font-weight: var(--font-weight-bold);
+  color: #fff;
+}
+.hud-progress-graph {
+  height: 10px;
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  padding: 0 2px;
+  mix-blend-mode: plus-lighter;
+}
+.hud-progress-graph i {
+  flex: 1;
+  background: var(--hud-accent);
+  min-height: 1px;
+}
+.hud-progress-bar {
+  position: relative;
+  height: 10px;
+  background: var(--gray-800);
+}
+.hud-progress-bar-fill {
+  position: absolute;
+  inset: 0;
+  width: var(--progress, 35%);
+  background: var(--hud-accent);
+}
+
+/* ============================================================
+ * 游玩内实时排行榜（DrawableGameplayLeaderboard + DrawableGameplayLeaderboardScore）
+ * ============================================================
+ * 官方 PANEL_HEIGHT 38，SHEAR_WIDTH = 38 × OsuGame.SHEAR.X(0.2)≈7.6，宽 260(+xOffset)。
+ * CollapseDuringGameplay 默认开：非本人游玩时段收起，只留追踪分数常驻——用 `.is-collapsed`
+ * 类表达开关态（本票要求"位置与开关态都画出来"，两态都在稿子里给出，不只画展开态）。 */
+.hud-leaderboard {
+  width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.hud-leaderboard-row {
+  position: relative;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 14px;
+  border-radius: 6px;
+  transform: skewX(-11.31deg);
+  background: linear-gradient(165deg, var(--surface-4), var(--surface-3));
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  transition:
+    height var(--duration-leaderboard-panel) var(--ease-out-quint),
+    opacity var(--duration-leaderboard-text) var(--ease-out-quint);
+}
+.hud-leaderboard-row > * {
+  transform: skewX(11.31deg);
+}
+.hud-leaderboard-row.is-tracked {
+  border-color: var(--hud-accent);
+  box-shadow:
+    var(--shadow-inset-highlight),
+    0 0 16px hsl(var(--hud-accent-h) 70% 55% / 0.3);
+}
+.hud-leaderboard-pos {
+  font-weight: var(--font-weight-bold);
+  width: 16px;
+  text-align: center;
+  color: var(--text-muted);
+}
+.hud-leaderboard-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hud-leaderboard-score {
+  font-size: 13px;
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+.hud-leaderboard.is-collapsed .hud-leaderboard-row:not(.is-tracked) {
+  height: 10px;
+  opacity: 0.35;
+}
+.hud-leaderboard.is-collapsed .hud-leaderboard-row:not(.is-tracked) > * {
+  opacity: 0;
+}
+
+/* ============================================================
+ * FPS 表（FPSCounter）——默认关闭，DOM 常驻
+ * ============================================================
+ * 官方 Height 26，CornerRadius 5，idle_background_alpha 0.4，全局挂载在
+ * topMostOverlayContent（Anchor.BottomRight，Margin 5），比 HoldForMenuButton
+ * （同角，Margin 10）更贴近角落——本稿把两者垂直堆叠，FPS 表在退出按钮上方，
+ * 避免真实实现里两个角标互相压住的已知风险（07 号票视觉验证第几轮会在这里核实，
+ * 见预览卡页脚"已知不确定项"）。`.is-off` 态用于表达设置关闭时它仍在 DOM 里、
+ * 只是不可见——对应故事 343/526"渲染在 DOM 层，默认关闭"。 */
+.hud-fps {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: hsl(245 10% 6% / 0.4);
+  font-family: var(--font-family-mono);
+  color: #fff;
+  transition: opacity var(--duration-fast) var(--ease-out-quint);
+}
+.hud-fps .fps-main {
+  font-size: 16px;
+  font-weight: var(--font-weight-semibold);
+}
+.hud-fps .fps-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.hud-fps.is-off {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ============================================================
+ * 退出按钮（HoldForMenuButton）
+ * ============================================================
+ * 常驻右下角，游玩画面里 HUD 整体隐藏时它仍可交互（官方 ShouldBeConsideredForInput
+ * 特例）——本稿只画静态外观，交互态留给实现阶段。 */
+.hud-quit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: linear-gradient(165deg, var(--surface-4), var(--surface-3));
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--font-weight-semibold);
+}
+
+/* ============================================================
+ * 动效速览：state-grid（沿用 component-button.html 已确立的视觉语言，本文件独立声明
+ * 一份同名类——不改那份文件、不属于本票所有权，但保持四份 HUD 稿与既有组件卡同一套
+ * "小舞台 + 标签"排版习惯）
+ * ============================================================
+ * 交付口径修订（`delivery-standard-motion-and-depth.md`）要求"每个有转场的组件必须在
+ * 卡片里放一段自动循环播放的演示"——下面这组 .motion-*-loop 类不是装饰，是四份 HUD 稿
+ * 都要复用的真实转场，写在共用文件里保证四模式的同一个组件动效来源一致，不会各自漂移。 */
+.state-grid {
+  display: flex;
+  gap: var(--space-xl);
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.state-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 190px;
+}
+.state-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 70px;
+  padding: var(--space-md);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.state-label {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption2);
+  color: var(--text-secondary);
+  text-align: center;
+  line-height: var(--line-height-tight);
+}
+.state-label b {
+  color: var(--text-primary);
+}
+
+/* --- combo：命中递增回弹（500ms OutQuint），对应 ArgonComboCounter 非 miss 分支 --- */
+.motion-combo-loop {
+  display: inline-block;
+  animation: hud-combo-pop 1400ms var(--ease-out-quint) infinite;
+}
+@keyframes hud-combo-pop {
+  0% {
+    transform: scale(1);
+  }
+  1% {
+    transform: scale(1.1);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint，见下方"字面值"说明 */
+  }
+  36% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* --- combo：断连击闪红（2000ms OutQuint + FlashColour(Red)），对应 wasMiss 分支 --- */
+.motion-combo-miss-loop {
+  display: inline-block;
+  animation: hud-combo-miss 2600ms var(--ease-out-quint) infinite;
+}
+@keyframes hud-combo-miss {
+  0% {
+    transform: scale(1);
+    color: var(--text-primary);
+  }
+  1% {
+    transform: scale(0.8);
+    color: var(--judgement-miss);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint */
+  }
+  78% {
+    transform: scale(1);
+    color: var(--text-primary);
+  }
+  100% {
+    transform: scale(1);
+    color: var(--text-primary);
+  }
+}
+
+/* --- 血条：miss 冲红（100ms 冲亮红 → 800ms 落到暗红 → 500ms 停留 → 300ms InQuad 收回） ---
+ * 对应 ArgonHealthDisplay.triggerMissDisplay/finishMissDisplay。颜色复用 --danger/--danger-strong
+ * （07 号票 token 注释已写明不新开红色字面量）。作用在 glow 层，main 层保持恒定白。 */
+.motion-health-miss-loop {
+  animation: hud-health-miss 2400ms linear infinite;
+}
+@keyframes hud-health-miss {
+  0% {
+    background: var(--hud-health-glow);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint，100ms 冲红 */
+  }
+  4.2% {
+    background: var(--danger);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint，接续 800ms 落到暗红 */
+  }
+  37.5% {
+    background: var(--danger-strong);
+  }
+  58.3% {
+    background: var(--danger-strong);
+    animation-timing-function: cubic-bezier(0.11, 0, 0.5, 0); /* = --ease-in-quad，300ms 收回 */
+  }
+  70.8% {
+    background: var(--hud-health-glow);
+  }
+  100% {
+    background: var(--hud-health-glow);
+  }
+}
+
+/* --- 命中误差线：淡入生长 100ms OutQuint → 淡出收缩 5000ms InQuint ---
+ * 对应 BarHitErrorMeter.JudgementLine.PrepareForUse。 */
+.motion-judgement-loop {
+  animation: hud-judgement-line 5100ms linear infinite;
+}
+@keyframes hud-judgement-line {
+  0% {
+    opacity: 0;
+    width: 0;
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint，100ms 淡入生长 */
+  }
+  1.96% {
+    opacity: 0.6;
+    width: 100%;
+    animation-timing-function: cubic-bezier(0.755, 0.05, 0.855, 0.06); /* = --ease-in-quint，5000ms 淡出收缩 */
+  }
+  100% {
+    opacity: 0;
+    width: 0;
+  }
+}
+
+/* --- 按键：按下指示条 10ms 淡入到位 → 250ms OutQuart 回落 ---
+ * 对应 ArgonKeyCounter.Activate/Deactivate。 */
+.motion-key-press-loop {
+  animation: hud-key-press 1200ms linear infinite;
+}
+@keyframes hud-key-press {
+  0% {
+    opacity: 0.5;
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint，≈70ms 按下 */
+  }
+  5.8% {
+    opacity: 1;
+    transform: translateY(4px);
+    animation-timing-function: cubic-bezier(0.165, 0.84, 0.44, 1); /* = --ease-out-quart，250ms 回落 */
+  }
+  26.7% {
+    opacity: 0.5;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0.5;
+    transform: translateY(0);
+  }
+}
+
+/* --- 排行榜：CollapseDuringGameplay 收起/展开（500ms OutQuint），对应
+ * DrawableGameplayLeaderboardScore.panel_transition_duration。 --- */
+.motion-leaderboard-loop {
+  animation: hud-leaderboard-collapse 3000ms linear infinite;
+}
+@keyframes hud-leaderboard-collapse {
+  0% {
+    height: 38px;
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint，收起 500ms */
+  }
+  16.7% {
+    height: 10px;
+    opacity: 0.35;
+  }
+  50% {
+    height: 10px;
+    opacity: 0.35;
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint，展开 500ms */
+  }
+  66.7% {
+    height: 38px;
+    opacity: 1;
+  }
+  100% {
+    height: 38px;
+    opacity: 1;
+  }
+}

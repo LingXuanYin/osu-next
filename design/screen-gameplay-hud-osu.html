@@ -1,0 +1,532 @@
+<!-- @dsCard group="Screens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>游玩 HUD · osu!standard</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <link rel="stylesheet" href="_hud.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1200px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 86ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      /* ============================================================
+       * 舞台：16:9 模拟游戏窗口，osu!/catch/mania 三模式共用同一套"共享 512×384
+       * letterbox"心智模型——playfield 是屏幕中央一个 4:3 的框，HUD 元素不跟着
+       * playfield 缩放，而是钉在整个窗口的四角/边缘（HUDOverlay 是 RelativeSizeAxes.Both
+       * 覆盖整窗，与 DrawableRuleset 的 Playfield 是两套独立的坐标系）。
+       * ============================================================ */
+      .gameplay-stage {
+        position: relative;
+        width: 960px;
+        height: 540px;
+        max-width: 100%;
+        border-radius: 6px;
+        overflow: hidden;
+        background: radial-gradient(circle at 50% 40%, var(--gray-800), var(--gray-950));
+        border: 1px solid var(--border-default);
+      }
+      .stage-wrap {
+        overflow-x: auto;
+      }
+
+      /* playfield 占位：本票范围只到 HUD，谱面物件排版属于其它票，这里只给一个暗示
+       * "游戏内容在这块区域发生"的占位框，不代表任何判定物件设计决定。 */
+      .playfield-box {
+        position: absolute;
+        left: 173px;
+        top: 40px;
+        width: 614px;
+        height: 460px;
+        border: 1px dashed hsl(0 0% 100% / 0.12);
+        border-radius: 4px;
+        background: hsl(0 0% 100% / 0.02);
+      }
+      .playfield-box::after {
+        content: 'playfield 512×384 letterbox（占位，非本票范围）';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        color: hsl(0 0% 100% / 0.2);
+        font-size: 11px;
+        font-family: var(--font-family-mono);
+        white-space: nowrap;
+      }
+
+      /* --- wedge + health 簇（左上角） --- */
+      .hud-wedge.pos-back {
+        left: 42px;
+        top: 14px;
+      }
+      .hud-wedge.pos-front {
+        left: 44px;
+        top: 17px;
+      }
+      .pos-health {
+        position: absolute;
+        left: 50px;
+        top: 20px;
+      }
+      .pos-health-line {
+        left: 48px;
+        top: 27.5px;
+        position: absolute;
+      }
+
+      /* --- score：右边缘钉在本地 x=250（官方 ArgonSkin 字面值），不是屏幕真正的右上角 ---
+       * Score.Origin=TopRight 但 Anchor 仍是默认 TopLeft，所以它的水平位置贴着 health/wedge
+       * 簇的右侧，与 Accuracy 那个"真右上角"是两套不同的锚点语义，故意不对齐到同一条右边线
+       * ——这条锚点关系核实无误。
+       *
+       * round 3 批次末抽查纠正：**垂直位置此前读反了**。官方原文自己写着注释
+       * `elements default to beneath the health bar`，Y 基准是
+       * `wedgePieces.Last().Y + 30`——分数是叠在血条**下方**，不是叠在血条上盖住它。
+       * 之前 top:47px 把分数顶到了 health 药丸（top:20 + height:30 = 局部 y:50，
+       * 加上 --hud-health-glow 的 inset:-5px 辉光晕染实际到 y:55）的中段，数字顶部
+       * 被血条实体遮住了一截。现在把 top 下移到血条 + 辉光晕染完全结束之后，留一点
+       * 呼吸间距，不再有任何不透明元素压在数字上。 */
+      .pos-score {
+        position: absolute;
+        left: 0;
+        width: 250px;
+        top: 58px;
+        text-align: right;
+        padding-right: 4px;
+      }
+      .pos-accuracy {
+        position: absolute;
+        right: 20px;
+        top: 20px;
+        text-align: right;
+      }
+
+      /* --- 命中误差条：左右各一，CentreLeft/CentreRight，右侧镜像 --- */
+      .pos-hiterror-left {
+        position: absolute;
+        left: 8px;
+        top: 170px;
+      }
+      .pos-hiterror-right {
+        position: absolute;
+        right: 8px;
+        top: 170px;
+        transform: scaleX(-1);
+      }
+      .pos-hiterror-right .hud-hiterror-label {
+        transform: translateX(-50%) scaleX(-1);
+      }
+
+      /* --- 进度条：BottomCentre，宽 90% --- */
+      .pos-progress {
+        position: absolute;
+        left: 5%;
+        bottom: 10px;
+        width: 90%;
+      }
+
+      /* --- 按键计数器：BottomRight，贴在命中误差条宽度 + 进度条高度之上 --- */
+      .pos-keycounter {
+        position: absolute;
+        right: 40px;
+        bottom: 70px;
+      }
+
+      /* --- 排行榜（ruleset 专属容器）：TopLeft (36,115)，紧贴 health 下方 --- */
+      .pos-leaderboard {
+        position: absolute;
+        left: 36px;
+        top: 115px;
+      }
+
+      /* --- combo（ruleset 专属容器）：BottomLeft (36,-66)，scale 1.3 --- */
+      .pos-combo {
+        position: absolute;
+        left: 36px;
+        bottom: 66px;
+        transform: scale(1.3);
+        transform-origin: bottom left;
+      }
+
+      /* --- 退出按钮 + FPS 表：BottomRight 叠放，FPS 在退出按钮正上方 --- */
+      .pos-quit {
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+      }
+      .pos-fps {
+        position: absolute;
+        right: 10px;
+        bottom: 48px;
+      }
+
+      /* round 1 视觉验证发现：放在舞台内部左上角的徽标会跟 health/wedge 簇（y:20-50，
+       * x:50-355）打架——badge 文本比这条 350px 宽的健康条还长，中段被健康条盖住、
+       * 尾部露在条外，截图里看着像"文字被咬掉一截"。这个徽标本来就不是官方 HUD 的一部分、
+       * 只是给设计稿标注用的，改放到舞台外面当标题说明，从根上避免跟任何 HUD 元素抢位置。 */
+      .stage-caption {
+        font-family: var(--font-family-mono);
+        font-size: 12px;
+        color: var(--text-muted);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        margin-bottom: var(--space-xs);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>游玩 HUD · osu!standard</h1>
+    <p class="note">
+      对齐官方 Argon 皮肤默认 HUD 布局（<code>git show pinned-b11b274d:osu.Game/Skinning/ArgonSkin.cs</code>
+      的 <code>MainHUDComponents</code> 两个容器）。血条/分数/连击/正确率/按键计数/进度条/判定误差条按官方
+      锚点与相对顺序摆放（故事 496）；本页额外核实了一条反直觉细节：<b>Score 的右边缘钉在容器本地坐标
+      x=250，Anchor 仍是默认 TopLeft</b>，水平位置贴着左上角的 wedge/health 簇而不是屏幕真正的右上角
+      ——那个位置是 Accuracy 的（<code>Anchor.TopRight, Position(-20,20)</code>）。<b>垂直位置是「叠在
+      血条下方」（官方注释原文 "elements default to beneath the health bar"），不是叠在血条上</b>——
+      这处批次末抽查发现稿子曾经把分数放得太高、顶部被血条压住一截，已改正（见 <code>.pos-score</code>
+      注释）。像素坐标本身来自官方 1920×1080 参照分辨率下的字面量，本页舞台是 960×540，采用同一批数值
+      做近似复用而非按比例重新换算（见页脚"已知不确定项"）。
+    </p>
+    <p class="note">
+      游玩内排行榜（ruleset 专属容器，<code>Anchor.TopLeft, Position(36,115)</code>，紧贴 health 下方）
+      在本项目里的语义是<b>本机历史最佳 vs. 当前这一局</b>（故事 497/608），不是官方那种多人对手列表——
+      本项目无联机、无好友，`DrawableGameplayLeaderboardScore` 的"其它玩家行"在这里全部替换成"自己的
+      历史成绩"。
+    </p>
+
+    <section>
+      <h2>整屏舞台</h2>
+      <div class="stage-wrap">
+        <div class="stage-caption">osu!standard · 512×384 letterbox</div>
+        <div class="gameplay-stage" id="stage-osu" data-theme="gameplay">
+          <div class="playfield-box"></div>
+
+          <div class="hud-wedge pos-back wedge-back"></div>
+          <div class="hud-wedge pos-front"></div>
+
+          <div class="pos-health">
+            <div class="hud-health">
+              <div class="hud-health-track"></div>
+              <div class="hud-health-glow" style="width: 72%"></div>
+              <div class="hud-health-bar" style="width: 72%"></div>
+            </div>
+          </div>
+          <div class="hud-health-line pos-health-line"></div>
+
+          <div class="pos-score">
+            <div class="hud-counter no-label" data-hud-counter data-value="1234567" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-accuracy">
+            <div class="hud-counter" data-hud-counter data-value="98.42%" style="font-size: 18px">
+              <div class="hud-counter-label">正确率</div>
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-hiterror-left">
+            <div class="hud-hiterror">
+              <div class="hud-hiterror-track">
+                <div class="band" style="flex: 1; background: var(--judgement-meh); opacity: 0.5"></div>
+                <div class="band" style="flex: 2; background: var(--judgement-ok); opacity: 0.5"></div>
+                <div class="band" style="flex: 3; background: var(--judgement-great); opacity: 0.5"></div>
+                <div class="band" style="flex: 2; background: var(--judgement-ok); opacity: 0.5"></div>
+                <div class="band" style="flex: 1; background: var(--judgement-meh); opacity: 0.5"></div>
+                <!-- round 1 视觉验证发现：line/centre/label/arrow 之前是 .hud-hiterror-track 的
+                     兄弟节点，left:50% 相对的是 30px 宽的 .hud-hiterror 外层容器而不是 14px 宽的
+                     track，中心标记因此偏出 track 右边缘。挪进 track 内部让百分比定位对齐同一个
+                     14px 参照系。 -->
+                <div class="hud-hiterror-line motion-judgement-loop" style="top: 46%"></div>
+                <div class="hud-hiterror-centre"></div>
+                <div class="hud-hiterror-label label-early"><span class="icon icon-hare"></span></div>
+                <div class="hud-hiterror-label label-late"><span class="icon icon-tortoise"></span></div>
+                <div class="hud-hiterror-arrow"><span class="icon icon-chevron"></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="pos-hiterror-right">
+            <div class="hud-hiterror">
+              <div class="hud-hiterror-track">
+                <div class="band" style="flex: 1; background: var(--judgement-meh); opacity: 0.5"></div>
+                <div class="band" style="flex: 2; background: var(--judgement-ok); opacity: 0.5"></div>
+                <div class="band" style="flex: 3; background: var(--judgement-great); opacity: 0.5"></div>
+                <div class="band" style="flex: 2; background: var(--judgement-ok); opacity: 0.5"></div>
+                <div class="band" style="flex: 1; background: var(--judgement-meh); opacity: 0.5"></div>
+                <div class="hud-hiterror-centre"></div>
+                <div class="hud-hiterror-label label-early"><span class="icon icon-hare"></span></div>
+                <div class="hud-hiterror-label label-late"><span class="icon icon-tortoise"></span></div>
+                <div class="hud-hiterror-arrow"><span class="icon icon-chevron"></span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pos-progress">
+            <div class="hud-progress">
+              <div class="hud-progress-info"><span>01:12</span><span>-02:38</span></div>
+              <div class="hud-progress-graph" id="graph-osu"></div>
+              <div class="hud-progress-bar"><div class="hud-progress-bar-fill" style="--progress: 32%"></div></div>
+            </div>
+          </div>
+
+          <div class="pos-keycounter">
+            <div class="hud-keycounter">
+              <div class="hud-key">
+                <div class="hud-key-indicator"></div>
+                <div class="hud-key-name">K1</div>
+                <div class="hud-key-count">412</div>
+              </div>
+              <div class="hud-key is-active">
+                <div class="hud-key-indicator motion-key-press-loop"></div>
+                <div class="hud-key-name">K2</div>
+                <div class="hud-key-count">398</div>
+              </div>
+              <div class="hud-key">
+                <div class="hud-key-indicator"></div>
+                <div class="hud-key-name">M1</div>
+                <div class="hud-key-count">0</div>
+              </div>
+              <div class="hud-key">
+                <div class="hud-key-indicator"></div>
+                <div class="hud-key-name">M2</div>
+                <div class="hud-key-count">0</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pos-leaderboard">
+            <div class="hud-leaderboard">
+              <div class="hud-leaderboard-row">
+                <div class="hud-leaderboard-pos">1</div>
+                <div class="hud-leaderboard-name">本机最佳</div>
+                <div class="hud-leaderboard-score">642,918</div>
+              </div>
+              <div class="hud-leaderboard-row is-tracked">
+                <div class="hud-leaderboard-pos">2</div>
+                <div class="hud-leaderboard-name">当前</div>
+                <div class="hud-leaderboard-score">598,204</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pos-combo">
+            <div class="hud-counter no-label motion-combo-loop" data-hud-counter data-value="727x" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-fps">
+            <div class="hud-fps">
+              <span class="fps-main">238</span>
+              <span class="fps-sub">6.2ms</span>
+            </div>
+          </div>
+          <div class="pos-quit">
+            <div class="hud-quit"><span class="icon icon-pause"></span>按住退出</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>动效速览（自动循环，最少三轮视觉验证覆盖的就是这一组）</h2>
+      <p class="note">
+        主舞台里已经嵌入了 combo 递增回弹、命中误差线生灭、按键按下回落三个实时循环；血条 miss
+        冲红<b>不</b>放在主舞台常驻循环里——round 1 截图发现无限循环 + 截图时机随机撞上循环中段，会让
+        "默认静息态"截图偶发拍到冲红瞬间，看着像血量报警而不是稳定展示，改成只在这里的独立卡片里放。
+        这里再单独放大 combo 断连击闪红（主舞台不便同时演示"递增"与"miss"两条分支）与排行榜收起/展开，
+        五个转场全部来自 <code>_hud.css</code> 底部的共享 <code>@keyframes</code>，四模式稿子引用同一份、
+        不会各自漂移。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-counter no-label motion-combo-miss-loop" data-hud-counter data-value="0x" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+          <div class="state-label"><b>combo miss</b><br />2000ms OutQuint 回弹 + FlashColour(Red)</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-health" style="width: 120px; height: 22px">
+              <div class="hud-health-track"></div>
+              <div class="hud-health-glow motion-health-miss-loop" style="width: 70%"></div>
+              <div class="hud-health-bar" style="width: 70%"></div>
+            </div>
+          </div>
+          <div class="state-label"><b>血条 miss 冲红</b><br />100ms 冲亮红 → 800ms 落暗红 → 500ms 停留 → 300ms InQuad 收回</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-leaderboard" style="width: 170px">
+              <div class="hud-leaderboard-row motion-leaderboard-loop">
+                <div class="hud-leaderboard-pos">1</div>
+                <div class="hud-leaderboard-name">本机最佳</div>
+                <div class="hud-leaderboard-score">642,918</div>
+              </div>
+            </div>
+          </div>
+          <div class="state-label"><b>leaderboard 收起/展开</b><br />CollapseDuringGameplay，500ms OutQuint</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-fps">
+              <span class="fps-main">238</span>
+              <span class="fps-sub">6.2ms</span>
+            </div>
+          </div>
+          <div class="state-label"><b>FPS 表 · 开</b><br />设置开启，DOM 一直存在</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-fps is-off">
+              <span class="fps-main">238</span>
+              <span class="fps-sub">6.2ms</span>
+            </div>
+          </div>
+          <div class="state-label"><b>FPS 表 · 关（默认）</b><br /><code>.is-off</code>：opacity 0，仍在 DOM 层</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>新增 token</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>Token</th>
+            <th>值</th>
+            <th>出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>--hud-accent-h</code></td>
+            <td>150</td>
+            <td>官方 ArgonWedgePiece 默认强调色 #66CCFF（hue≈200）→ 改用青绿 150，色相不同</td>
+          </tr>
+          <tr>
+            <td><code>--hud-health-glow</code></td>
+            <td>hsl(150 90% 72%)</td>
+            <td>官方 main_bar_glow_colour #7ED7FD opacity .5，复用 --hud-accent-h 而非另开色相</td>
+          </tr>
+          <tr>
+            <td><code>--duration-combo-pop</code> / <code>-miss</code></td>
+            <td>500ms / 2000ms</td>
+            <td>ArgonComboCounter.Current.BindValueChanged</td>
+          </tr>
+          <tr>
+            <td><code>--duration-health-damage-*</code>（3 个）</td>
+            <td>100 / 800 / 500ms</td>
+            <td>ArgonHealthDisplay.triggerMissDisplay/finishMissDisplay</td>
+          </tr>
+          <tr>
+            <td><code>--duration-judgement-line-*</code>（2 个）</td>
+            <td>100 / 5000ms</td>
+            <td>BarHitErrorMeter.JudgementLine.PrepareForUse</td>
+          </tr>
+          <tr>
+            <td><code>--duration-key-press-*</code>（2 个）</td>
+            <td>10 / 250ms</td>
+            <td>ArgonKeyCounter.Activate/Deactivate</td>
+          </tr>
+          <tr>
+            <td><code>--duration-leaderboard-*</code>（3 个）</td>
+            <td>450 / 500 / 200ms</td>
+            <td>DrawableGameplayLeaderboard(Score)</td>
+          </tr>
+          <tr>
+            <td><code>--ease-out-quart</code></td>
+            <td>cubic-bezier(0.165,0.84,0.44,1)</td>
+            <td>= Easing.OutQuart，03/04/05 号票均未覆盖</td>
+          </tr>
+          <tr>
+            <td><code>--hud-wireframe-opacity</code></td>
+            <td>0.25</td>
+            <td>Argon*Counter.WireframeOpacity 默认值（四处逐字相同）</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="note">
+        完整定义与 <code>src/app.css</code> 同步位置见两份文件的 <code>--duration-idle-heartbeat</code>
+        之后、<code>--shear-factor</code> 之前那一块；danger/judgement-miss 复用既有 token，未新开红色字面量。
+      </p>
+    </section>
+
+    <section>
+      <h2>已知不确定项</h2>
+      <p class="note">
+        1) 官方 HUD 像素坐标（50/20/300/250/36/115/66…）取自 1920×1080 参照分辨率下的字面量，本页
+        960×540 舞台直接复用同一批数字而非按比例重新换算——相对顺序/锚点关系是核实过的，绝对像素密度
+        不是。2) taiko 稿（见 <code>screen-gameplay-hud-taiko.html</code>）命中误差条与通栏顶部条在
+        小屏下的重叠程度，官方本身也存在这个问题，未做特别规避，具体见该稿注释。
+      </p>
+    </section>
+
+    <script src="_hud.js"></script>
+    <script>
+      // 简易难度分布柱状图占位（ArgonSongProgressGraph 的极简近似，只为演示 additive 混合观感）。
+      (function () {
+        var heights = [3, 5, 4, 7, 6, 8, 5, 9, 6, 4, 7, 5, 3, 6, 8, 5, 4, 6, 3, 2];
+        var graph = document.getElementById('graph-osu');
+        heights.forEach(function (h) {
+          var i = document.createElement('i');
+          i.style.height = h + 'px';
+          graph.appendChild(i);
+        });
+      })();
+    </script>
+  </body>
+</html>

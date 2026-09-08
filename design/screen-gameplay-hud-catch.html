@@ -1,0 +1,393 @@
+<!-- @dsCard group="Screens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>游玩 HUD · catch</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <link rel="stylesheet" href="_hud.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1200px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 86ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+
+      .gameplay-stage {
+        position: relative;
+        width: 960px;
+        height: 540px;
+        max-width: 100%;
+        border-radius: 6px;
+        overflow: hidden;
+        background: radial-gradient(circle at 50% 40%, var(--gray-800), var(--gray-950));
+        border: 1px solid var(--border-default);
+      }
+      .stage-wrap {
+        overflow-x: auto;
+      }
+
+      .playfield-box {
+        position: absolute;
+        left: 173px;
+        top: 40px;
+        width: 614px;
+        height: 460px;
+        border: 1px dashed hsl(0 0% 100% / 0.12);
+        border-radius: 4px;
+        background: hsl(0 0% 100% / 0.02);
+      }
+      .playfield-box::after {
+        content: 'playfield 512×384 letterbox（占位，非本票范围）';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        color: hsl(0 0% 100% / 0.2);
+        font-size: 11px;
+        font-family: var(--font-family-mono);
+        white-space: nowrap;
+      }
+
+      .hud-wedge.pos-back {
+        left: 42px;
+        top: 14px;
+      }
+      .hud-wedge.pos-front {
+        left: 44px;
+        top: 17px;
+      }
+      .pos-health {
+        position: absolute;
+        left: 50px;
+        top: 20px;
+      }
+      .pos-health-line {
+        left: 48px;
+        top: 27.5px;
+        position: absolute;
+      }
+      /* round 3 批次末抽查纠正：分数是叠在血条**下方**（官方注释 "elements default to
+       * beneath the health bar"），此前 top:47px 把它顶进了血条+辉光晕染的区域、数字顶部
+       * 被压住一截，改到 58px 让它完整落在血条下方——详细推导见 osu! 稿同一处注释。 */
+      .pos-score {
+        position: absolute;
+        left: 0;
+        width: 250px;
+        top: 58px;
+        text-align: right;
+        padding-right: 4px;
+      }
+      .pos-accuracy {
+        position: absolute;
+        right: 20px;
+        top: 20px;
+        text-align: right;
+      }
+
+      /* catch 不含命中误差条（纯位置判定，无时间窗口概念，故事描述见页面正文）——
+       * 省下的中央纵向空间没有挪给别的组件填补：官方也没有为"少一个组件"重新走一遍布局算法，
+       * 那块空间就是空出来给 playfield 呼吸，本稿如实保留这处空白而不是强行填满。 */
+      .pos-progress {
+        position: absolute;
+        left: 5%;
+        bottom: 10px;
+        width: 90%;
+      }
+
+      /* catch 键位只有左右横移 + 一个冲刺修饰键（无 M1/M2 概念），键位数从 4 降到 2，
+       * 布局仍钉在 BottomRight，右侧留白比 osu!/mania 更宽——这是"catch 没有命中误差条"
+       * 之外，本稿另一处会被四模式对比截图看出来的差异。 */
+      .pos-keycounter {
+        position: absolute;
+        right: 40px;
+        bottom: 70px;
+      }
+
+      .pos-leaderboard {
+        position: absolute;
+        left: 36px;
+        top: 115px;
+      }
+      .pos-combo {
+        position: absolute;
+        left: 36px;
+        bottom: 66px;
+        transform: scale(1.3);
+        transform-origin: bottom left;
+      }
+      .pos-quit {
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+      }
+      .pos-fps {
+        position: absolute;
+        right: 10px;
+        bottom: 48px;
+      }
+
+      /* round 1 视觉验证在 osu! 稿发现：舞台内部左上角的徽标跟 health/wedge 簇打架，
+       * 改放到舞台外面当标题说明（同一处修订同步到四份稿子）。 */
+      .stage-caption {
+        font-family: var(--font-family-mono);
+        font-size: 12px;
+        color: var(--text-muted);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        margin-bottom: var(--space-xs);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>游玩 HUD · catch</h1>
+    <p class="note">
+      与 <code>screen-gameplay-hud-osu.html</code> 共用同一套 <code>_hud.css</code> 组件与同一份
+      512×384 letterbox 心智模型（catch playfield 同样活在屏幕中央的 4:3 框内，HUD 钉在整窗四角）。
+      与 osu! 版唯一的结构性差异：<b>本页明确不含命中误差条</b>——catch 是纯位置判定（果篮接住/接不住），
+      不存在"命中相对判定线多少毫秒"这个时间窗口概念，`BarHitErrorMeter` 在 catch 上没有对应的数据源，
+      不是漏画，是故事 10 的既有裁定（`hitEvents` 恒为 <code>[]</code>）在 HUD 层的直接体现。
+    </p>
+    <p class="note">
+      游玩内排行榜语义同 osu! 版：本机历史最佳 vs. 当前这一局，非多人对手列表（本项目无联机）。
+    </p>
+
+    <section>
+      <h2>整屏舞台</h2>
+      <div class="stage-wrap">
+        <div class="stage-caption">catch · 512×384 letterbox</div>
+        <div class="gameplay-stage" id="stage-catch" data-theme="gameplay">
+          <div class="playfield-box"></div>
+
+          <div class="hud-wedge pos-back wedge-back"></div>
+          <div class="hud-wedge pos-front"></div>
+
+          <div class="pos-health">
+            <div class="hud-health">
+              <div class="hud-health-track"></div>
+              <div class="hud-health-glow" style="width: 58%"></div>
+              <div class="hud-health-bar" style="width: 58%"></div>
+            </div>
+          </div>
+          <div class="hud-health-line pos-health-line"></div>
+
+          <div class="pos-score">
+            <div class="hud-counter no-label" data-hud-counter data-value="845210" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-accuracy">
+            <div class="hud-counter" data-hud-counter data-value="94.08%" style="font-size: 18px">
+              <div class="hud-counter-label">正确率</div>
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-progress">
+            <div class="hud-progress">
+              <div class="hud-progress-info"><span>00:48</span><span>-01:56</span></div>
+              <div class="hud-progress-graph" id="graph-catch"></div>
+              <div class="hud-progress-bar"><div class="hud-progress-bar-fill" style="--progress: 22%"></div></div>
+            </div>
+          </div>
+
+          <div class="pos-keycounter">
+            <div class="hud-keycounter">
+              <div class="hud-key is-active">
+                <div class="hud-key-indicator motion-key-press-loop"></div>
+                <div class="hud-key-name">K1</div>
+                <div class="hud-key-count">201</div>
+              </div>
+              <div class="hud-key">
+                <div class="hud-key-indicator"></div>
+                <div class="hud-key-name">K2</div>
+                <div class="hud-key-count">188</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pos-leaderboard">
+            <div class="hud-leaderboard">
+              <div class="hud-leaderboard-row">
+                <div class="hud-leaderboard-pos">1</div>
+                <div class="hud-leaderboard-name">本机最佳</div>
+                <div class="hud-leaderboard-score">912,404</div>
+              </div>
+              <div class="hud-leaderboard-row is-tracked">
+                <div class="hud-leaderboard-pos">2</div>
+                <div class="hud-leaderboard-name">当前</div>
+                <div class="hud-leaderboard-score">845,210</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pos-combo">
+            <div class="hud-counter no-label motion-combo-loop" data-hud-counter data-value="156x" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+
+          <div class="pos-fps">
+            <div class="hud-fps">
+              <span class="fps-main">241</span>
+              <span class="fps-sub">5.9ms</span>
+            </div>
+          </div>
+          <div class="pos-quit">
+            <div class="hud-quit"><span class="icon icon-pause"></span>按住退出</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>动效速览</h2>
+      <p class="note">
+        与 osu! 版同一份共享 <code>@keyframes</code>（<code>_hud.css</code>）；血条 miss 冲红同样从主舞台的
+        常驻循环里摘掉，只在这里单独演示（round 1 在 osu! 稿发现无限循环撞上截图时机会误读成血量报警，
+        四份稿子统一改法）。命中误差线生灭本页天然不存在，不重复演示一个不存在的组件。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-counter no-label motion-combo-miss-loop" data-hud-counter data-value="0x" style="font-size: 22px">
+              <div class="hud-counter-numbers"></div>
+            </div>
+          </div>
+          <div class="state-label"><b>combo miss</b><br />2000ms OutQuint 回弹 + FlashColour(Red)</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-health" style="width: 120px; height: 22px">
+              <div class="hud-health-track"></div>
+              <div class="hud-health-glow motion-health-miss-loop" style="width: 70%"></div>
+              <div class="hud-health-bar" style="width: 70%"></div>
+            </div>
+          </div>
+          <div class="state-label"><b>血条 miss 冲红</b><br />100ms 冲亮红 → 800ms 落暗红 → 500ms 停留 → 300ms InQuad 收回</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-leaderboard" style="width: 170px">
+              <div class="hud-leaderboard-row motion-leaderboard-loop">
+                <div class="hud-leaderboard-pos">1</div>
+                <div class="hud-leaderboard-name">本机最佳</div>
+                <div class="hud-leaderboard-score">912,404</div>
+              </div>
+            </div>
+          </div>
+          <div class="state-label"><b>leaderboard 收起/展开</b><br />CollapseDuringGameplay，500ms OutQuint</div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-fps">
+              <span class="fps-main">241</span>
+              <span class="fps-sub">5.9ms</span>
+            </div>
+          </div>
+          <div class="state-label"><b>FPS 表 · 开</b></div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="hud-fps is-off">
+              <span class="fps-main">241</span>
+              <span class="fps-sub">5.9ms</span>
+            </div>
+          </div>
+          <div class="state-label"><b>FPS 表 · 关（默认）</b><br /><code>.is-off</code>：opacity 0，仍在 DOM 层</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>与 osu! 版共用 / 差异一览</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>组件</th>
+            <th>是否一致</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>血条 / 分数 / 正确率 / combo / 进度条 / 排行榜 / FPS 表 / 退出按钮</td>
+            <td>一致</td>
+            <td>同一份 <code>_hud.css</code> 组件，锚点/尺寸/动效来源相同</td>
+          </tr>
+          <tr>
+            <td>命中误差条</td>
+            <td>不含</td>
+            <td>纯位置判定，无时间窗口概念</td>
+          </tr>
+          <tr>
+            <td>按键计数器</td>
+            <td>键位数不同</td>
+            <td>2 键（横移 + 冲刺修饰），osu! 是 4 键（K1/K2/M1/M2）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <script src="_hud.js"></script>
+    <script>
+      (function () {
+        var heights = [4, 3, 6, 5, 8, 6, 4, 7, 5, 3, 6, 4, 8, 5, 3, 6, 4, 7, 5, 3];
+        var graph = document.getElementById('graph-catch');
+        heights.forEach(function (h) {
+          var i = document.createElement('i');
+          i.style.height = h + 'px';
+          graph.appendChild(i);
+        });
+      })();
+    </script>
+  </body>
+</html>
