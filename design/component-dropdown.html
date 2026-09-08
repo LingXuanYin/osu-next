@@ -112,25 +112,50 @@
         font-size: var(--font-size-caption1);
       }
       .dd-header {
+        position: relative;
+        isolation: isolate; /* 见下方 .dd-header::before 注释 */
+        overflow: hidden;
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: var(--space-xs);
         padding: var(--space-xs) var(--space-sm);
-        background: var(--surface-3);
+        /* 立体感修订（04 号票修订）：从单色平涂改成竖直渐变，两端仍是原来 surface-3/4
+           两档，只是拆成渐变而不是"hover 时整体跳一档"——hover 时渐变本身也整体上移
+           一档（见下面 .dd-header:hover），保持"更亮"这个既有语义，只是从纯色跳变
+           改成更细腻的渐变跳变。 */
+        background: linear-gradient(180deg, var(--surface-4), var(--surface-3));
         border: 1px solid var(--border-default);
         border-radius: var(--radius-sm);
         color: var(--text-primary);
         cursor: pointer;
-        transition: background var(--duration-fast) var(--ease-out-quint);
+        transition:
+          background var(--duration-fast) var(--ease-out-quint),
+          border-color var(--duration-fast) var(--ease-out-quint);
       }
+      .dd-header::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+      } /* 表面纹理预留层，写法/理由同 component-button.html 的 .btn::before */
       .dd-header:hover,
       .dd-header.is-hover {
-        background: var(--surface-4);
+        background: linear-gradient(180deg, var(--surface-5), var(--surface-4));
       }
       .dd-header .chevron {
         color: var(--text-muted);
         font-family: var(--font-family-mono);
+        display: inline-block;
+        /* chevron 翻转（04 号票修订新增）：官方 Chevron.ScaleTo(open ? (1,-1) : (1,1), 300, OutQuint)
+           是竖直翻转，不是常见 web 惯例的 rotate(180deg)——这里如实翻译成 scaleY(-1)。
+           静态状态矩阵格子直接给 class .is-flipped 定格展开态，过渡本身在下面
+           「动效演示」一节里播放。 */
+        transition: transform var(--duration-fast) var(--ease-out-quint);
+      }
+      .dd-header .chevron.is-flipped {
+        transform: scaleY(-1);
       }
       .dropdown.is-disabled .dd-header {
         opacity: 0.3;
@@ -146,14 +171,30 @@
         font-family: var(--font-family-mono);
       }
       .dd-menu {
+        position: relative;
+        isolation: isolate; /* 见下方 .dd-menu::before 注释 */
+        overflow: hidden;
         margin-top: var(--space-2xs);
-        background: var(--surface-2);
+        /* 立体感修订（04 号票修订）：菜单是浮在别的内容之上的弹出层，--shadow-sm
+           单独一档黑影在 --surface-1 舞台底色上不可见（3× 截图核对过，见
+           component-button.html 的立体感注释），换成"渐变 + 更亮边框 + 冷灰柔光"
+           这套在深色画布上验证过读得出来的组合，量级仍保留 --shadow-sm 的出处
+           （对齐官方 OsuContextMenu）。 */
+        background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
+        border: 1px solid var(--border-strong);
         border-radius: var(--radius-sm);
-        box-shadow: var(--shadow-sm);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 8px 24px hsl(245 20% 75% / 0.14);
         padding: var(--space-2xs);
         display: grid;
         gap: 1px;
       }
+      .dd-menu::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+      } /* 表面纹理预留层，写法/理由同 component-button.html 的 .btn::before */
       .dd-item {
         padding: var(--space-2xs) var(--space-xs);
         border-radius: var(--radius-xs);
@@ -174,6 +215,55 @@
         font-family: var(--font-family-mono);
         font-size: var(--font-size-caption2);
         text-align: center;
+      }
+
+      /* ============ 动效演示（04 号票修订新增） ============
+         官方 AnimateOpen/AnimateClose/UpdateSize 是 FadeIn/FadeOut + ResizeHeightTo
+         到"内容实际测量高度"三件套，300ms OutQuint。静态设计稿没有 JS 去测量真实
+         内容高度，height:auto 本身也不能直接过渡（CSS 只能在两个具体值之间插值）；
+         这里改用 clip-path 从"底部裁到 0 可见"渐进展开到"完全可见"——效果上同样是
+         "从顶部长出来"，但不像 scaleY() 那样会把菜单条目的文字一起压扁变形，是比
+         直接照抄"resize height"更接近视觉真实、又不用假造一个具体像素高度的近似，
+         偏离已写明。 */
+      .motion-dropdown-loop {
+        cursor: default;
+      }
+      /* 周期 = --duration-fast(300ms 展开) + 900ms 停留 + --duration-fast(300ms 收起)
+         + 500ms 停留 = 2000ms。断点：300/2000=15%，1200/2000=60%，1500/2000=75%。 */
+      .motion-dropdown-loop .dd-menu {
+        animation: dropdown-motion-menu calc(var(--duration-fast) * 2 + 1400ms) var(--ease-out-quint) infinite;
+      }
+      @keyframes dropdown-motion-menu {
+        0% {
+          clip-path: inset(0 0 100% 0 round var(--radius-sm));
+          opacity: 0;
+        }
+        15%,
+        60% {
+          clip-path: inset(0 0 0% 0 round var(--radius-sm));
+          opacity: 1;
+        }
+        75%,
+        100% {
+          clip-path: inset(0 0 100% 0 round var(--radius-sm));
+          opacity: 0;
+        }
+      }
+      .motion-dropdown-loop .chevron {
+        animation: dropdown-motion-chevron calc(var(--duration-fast) * 2 + 1400ms) var(--ease-out-quint) infinite;
+      }
+      @keyframes dropdown-motion-chevron {
+        0%,
+        100% {
+          transform: scaleY(1);
+        }
+        15%,
+        60% {
+          transform: scaleY(-1);
+        }
+        75% {
+          transform: scaleY(1);
+        }
       }
     </style>
   </head>
@@ -208,7 +298,7 @@
         <div class="state-cell">
           <div class="state-stage">
             <div class="dropdown">
-              <div class="dd-header"><span>默认皮肤</span><span class="chevron">⌃</span></div>
+              <div class="dd-header"><span>默认皮肤</span><span class="chevron is-flipped">⌄</span></div>
               <div class="dd-menu">
                 <div class="dd-item">Argon</div>
                 <div class="dd-item is-selected">默认皮肤</div>
@@ -229,7 +319,7 @@
         <div class="state-cell">
           <div class="state-stage">
             <div class="dropdown">
-              <div class="dd-header"><span>选择收藏分组</span><span class="chevron">⌃</span></div>
+              <div class="dd-header"><span>选择收藏分组</span><span class="chevron is-flipped">⌄</span></div>
               <div class="dd-menu"><div class="dd-empty">暂无可选项</div></div>
             </div>
           </div>
@@ -243,6 +333,35 @@
             </div>
           </div>
           <div class="state-label">错误态<br />（边框切换成 --danger + 内联错误文案）</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>动效演示 Motion（04 号票修订新增）</h2>
+      <p class="note">
+        下面这张卡片用 CSS <code>animation</code> 自动循环播放展开/收起，不依赖点击触发——与上面的
+        状态矩阵并列存在。菜单用 <code>clip-path</code> 从顶部裁开/裁回，不用 <code>scaleY()</code>——
+        后者会把条目文字一起压扁变形，前者只是逐步露出/收起，文字始终保持原始比例。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="dropdown motion-dropdown-loop">
+              <div class="dd-header"><span>默认皮肤</span><span class="chevron">⌄</span></div>
+              <div class="dd-menu">
+                <div class="dd-item">Argon</div>
+                <div class="dd-item is-selected">默认皮肤</div>
+                <div class="dd-item">我导入的皮肤</div>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">
+            展开/收起循环<br />
+            （<code>--duration-fast</code> 300ms <code>--ease-out-quint</code>，逐字对应官方
+            <code>AnimateOpen</code>/<code>AnimateClose</code>；chevron 同周期用 <code>scaleY(-1)</code>
+            翻转，对应 <code>Chevron.ScaleTo</code>）
+          </div>
         </div>
       </div>
     </section>
@@ -270,18 +389,18 @@
           </tr>
           <tr>
             <td>header 底色</td>
-            <td>--surface-3</td>
-            <td><code>--surface-3</code></td>
+            <td>渐变，顶 --surface-4 → 底 --surface-3</td>
+            <td><code>--surface-4</code> / <code>--surface-3</code>（04 号票修订：从纯色平涂改渐变，两端仍是原来的 surface-3/4 两档）</td>
           </tr>
           <tr>
             <td>header hover 底色</td>
-            <td>--surface-4</td>
-            <td><code>--surface-4</code>（官方 <code>HoverColour = colourProvider.Light4</code>，色本身自定，层级关系保留"更浅一档"）</td>
+            <td>渐变，顶 --surface-5 → 底 --surface-4</td>
+            <td><code>--surface-5</code> / <code>--surface-4</code>（官方 <code>HoverColour = colourProvider.Light4</code>，色本身自定，层级关系保留"更浅一档"；04 号票修订：hover 时渐变整体上移一档而不是纯色跳变）</td>
           </tr>
           <tr>
             <td>菜单底色</td>
-            <td>--surface-2</td>
-            <td><code>--surface-2</code>（官方 <code>BackgroundColour = colourProvider.Background5</code>）</td>
+            <td>渐变，顶 --surface-4 → 底 --surface-2</td>
+            <td><code>--surface-4</code> / <code>--surface-2</code>（官方 <code>BackgroundColour = colourProvider.Background5</code>；04 号票修订：从纯色 <code>--surface-2</code> 改渐变，两端各偏一档）</td>
           </tr>
           <tr>
             <td>选中条目底色</td>
@@ -294,14 +413,24 @@
             <td><code>--space-2xs</code>（偏离：官方 <code>ItemsContainer.Padding = 5</code>，取最接近的既有间距档）</td>
           </tr>
           <tr>
-            <td>边框</td>
+            <td>边框（header）</td>
             <td>1px solid</td>
             <td><code>--border-default</code>（错误态换成 <code>--danger</code>）</td>
           </tr>
           <tr>
-            <td>展开/收起/尺寸变化</td>
+            <td>边框（菜单）</td>
+            <td>1px solid</td>
+            <td><code>--border-strong</code>（04 号票修订新增：菜单是浮层，--border-default 在近黑舞台底色上不够醒目，理由同 component-dialog.html 的容器边框那条）</td>
+          </tr>
+          <tr>
+            <td>展开/收起</td>
             <td>300ms OutQuint</td>
-            <td><code>--duration-fast</code> + <code>--ease-out-quint</code>（= 官方 <code>AnimateOpen</code>/<code>AnimateClose</code>/<code>UpdateSize</code> 逐字相同）</td>
+            <td><code>--duration-fast</code> + <code>--ease-out-quint</code>（= 官方 <code>AnimateOpen</code>/<code>AnimateClose</code> 逐字相同；04 号票修订：「动效演示」用 <code>clip-path</code> 渐进展开近似官方的 <code>UpdateSize</code>/<code>ResizeHeightTo</code>，不是逐像素复刻——静态稿没有 JS 测量出的真实内容高度可以插值，偏离已写明）</td>
+          </tr>
+          <tr>
+            <td>chevron 翻转</td>
+            <td>scaleY(-1) / 300ms OutQuint</td>
+            <td><code>--duration-fast</code> + <code>--ease-out-quint</code>（04 号票修订新增：官方 <code>Chevron.ScaleTo(open ? (1,-1) : (1,1), 300, OutQuint)</code> 是竖直翻转，不是常见 web 惯例的 <code>rotate(180deg)</code>，这里逐字对应改成 <code>scaleY(-1)</code>）</td>
           </tr>
           <tr>
             <td>禁用不透明度</td>
@@ -310,8 +439,8 @@
           </tr>
           <tr>
             <td>阴影（菜单）</td>
-            <td>0 1px 3px black/.10</td>
-            <td><code>--shadow-sm</code>（对齐官方 <code>OsuContextMenu</code> 量级，同属弹出式菜单）</td>
+            <td>内嵌高光 + 0 1px 3px black/.10 + 冷灰柔光 0.14</td>
+            <td><code>--shadow-inset-highlight</code> + <code>--shadow-sm</code> + 内联 <code>hsl(245 20% 75% / .14)</code>（04 号票修订：黑影单独一档在近黑舞台底色上不可见，加冷灰柔光才读得出来，量级仍保留 <code>--shadow-sm</code> 对齐官方 <code>OsuContextMenu</code> 这条出处）</td>
           </tr>
         </tbody>
       </table>

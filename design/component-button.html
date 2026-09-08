@@ -122,6 +122,7 @@
       /* ============ 组件本身 ============ */
       .btn {
         position: relative;
+        isolation: isolate; /* 见下方 .btn::before 注释：给负 z-index 一个不会外溢的容器 */
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -134,11 +135,41 @@
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
         overflow: hidden;
-        box-shadow: var(--shadow-sm);
-        transition: transform var(--duration-fast) var(--ease-out-quint);
+        /* 立体感修订第二轮：第一轮把 --shadow-sm/md/lg 三档黑影叠加在一起，3× 截图
+           核对后发现在 --surface-1/2 这种近黑底色上黑色阴影完全不可见——黑在近黑
+           背景上怎么调不透明度都读不出来，这不是数值问题，是这三档 token 本身的
+           设计前提（对齐官方 EdgeEffectType.Shadow）在浅色/多彩背景上才成立。
+           这里保留 --shadow-inset-highlight + --shadow-sm 做贴合层（token 仍然
+           正确、面向未来可能出现的更亮承载背景），扩散柔光那一档挪到下面按变体
+           分别覆盖成"同色相柔光"——彩色玻璃在深色画布上会发光，黑色阴影不会，
+           这是经验证的取舍（见 .tmp/shadow-test.png 的 A/B/C 对比，本次修订未随
+           产物提交，过程记录见汇报）。 */
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm);
+        transition:
+          transform var(--duration-fast) var(--ease-out-quint),
+          box-shadow var(--duration-hover) var(--ease-out-quint);
+      }
+      /* 表面纹理预留层：要不要叠官方的 Triangles/TrianglesV2 纹理是所有者的决定，
+         本次修订不做，但先把"能叠一层纹理"的结构占住。注意绘制顺序不是直觉里的
+         "DOM 顺序"——CSS2.1 Appendix E 的层叠顺序里，同一层叠上下文内"定位元素
+         （z-index:auto）"这一步排在"行内级内容"之后，也就是说 position:absolute
+         的 ::before/::after 默认都会画在文字上面，不是下面。要让这层纹理真的垫在
+         文字下面，必须显式给它负 z-index，而负 z-index 要不外溢到 .btn 以外
+         （影响到旁边的卡片），父级需要先用 isolation:isolate 建一个新层叠上下文
+         （上面那行）。::after 的高亮/闪光层则刻意留在 auto 层级——它本来就该盖在
+         文字上面（半透明白，文字透得出来）。 */
+      .btn::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
       }
       /* 官方 OsuAnimatedButton 的 hover 高亮是一层叠加白盒（Additive, Opacity 0→0.1，
-         500ms OutQuint）——用 ::after 直接翻译这套机制，而不是简单地换底色。 */
+         500ms OutQuint）——用 ::after 直接翻译这套机制，而不是简单地换底色。
+         点击闪光（OnClick 的 FlashColour(FlashColour, 800, OutQuint)）复用同一个
+         白盒层，官方本就是同一个 Drawable 兼两种效果，见下方"动效演示"一节的
+         .motion-flash-loop，不是分层重画。 */
       .btn::after {
         content: '';
         position: absolute;
@@ -154,10 +185,13 @@
       }
       /* 官方按下是 ScaleTo(0.75, 2000, OutQuint)——那是为长按/连点设计的极端参数，
          直接照搬在网页单击场景里观感夸张（点一下按钮缩到 3/4 大小），故取更克制的
-         0.96、时长换成 --duration-fast，偏离已写明。 */
+         0.96、时长换成 --duration-fast，偏离已写明。按下态统一收回到只剩贴合暗影
+         （不管哪个变体，压下去时都不该再发光），下面按变体覆盖的 hover 柔光同理
+         在这里被这条更晚出现的规则盖掉。 */
       .btn:active,
       .btn.is-active {
         transform: scale(0.96);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm) !important;
       }
       /* 禁用态：跨 7 个组件统一取「降低不透明度到官方 Alpha=0.3」这套口径（对齐
          RoundedSliderBar / OsuTextBox），而不是 OsuAnimatedButton 自己那套
@@ -174,10 +208,27 @@
         opacity: 0 !important;
       }
 
+      /* 渐变修订（04 号票修订）：官方按钮不是纯色平涂，改用顶浅→中间基色→底深的
+         三段竖直渐变卖出弧面感。两端复用已有 token：顶部是 --accent-h 派生的更亮
+         同色相变体（写法同 .nub.is-glow 那条既有的 hsl(var(--accent-h) …) 内联派生，
+         不新增令牌），底部是已有的 --accent-strong；danger 没有单独的 --danger-h
+         变量（danger 三档是直接给的 hsl 三元组，不是从一个色相变量派生），顶部
+         同样内联给一个更亮的同色相 hsl(350 …)，与 --danger/-strong 的色相逐字一致。 */
       .btn-primary {
-        background: var(--accent);
+        background: linear-gradient(180deg, hsl(var(--accent-h) 78% 72%), var(--accent) 45%, var(--accent-strong));
         color: var(--surface-1);
+        /* 同色相柔光取代黑色柔光（立体感修订第二轮，理由见上方 .btn 的注释）：
+           默认态给一个克制的 .22 透明度，跟原本的静态"资料卡"感一致；hover 时
+           在下面的规则里加强到 .4，配合 hover 变亮的高亮盒一起读作"抬起"。 */
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 8px 24px hsl(var(--accent-h) 70% 50% / 0.22);
       }
+      .btn-primary:hover,
+      .btn-primary.is-hover {
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 10px 30px hsl(var(--accent-h) 75% 55% / 0.4);
+      }
+      /* 次按钮维持透明底：它是官方"描边式"次要动作的翻译，本就没有实体表面，
+         渐变/阴影会让它看起来像一个"若隐若现的主按钮"，与"次要/克制"的语义矛盾——
+         这条本次修订刻意不变，只补了立体感修订通用的 ::before 纹理预留层。 */
       .btn-secondary {
         background: transparent;
         color: var(--text-primary);
@@ -185,8 +236,108 @@
         box-shadow: none;
       }
       .btn-danger {
-        background: var(--danger);
+        background: linear-gradient(180deg, hsl(350 78% 68%), var(--danger) 45%, var(--danger-strong));
         color: var(--surface-1);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 8px 24px hsl(350 70% 50% / 0.22);
+      }
+      .btn-danger:hover,
+      .btn-danger.is-hover {
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 10px 30px hsl(350 75% 55% / 0.4);
+      }
+
+      /* ============ 动效演示（04 号票修订新增） ============
+         自动循环播放，不依赖 hover/click 触发——所有者不会逐个悬停，截图也截不到。
+         每个演示单独成卡，与上面的状态矩阵并列存在：状态矩阵证明"有哪些态"，
+         这里证明"态之间怎么过渡"。周期长度用 calc() 从令牌推导而不写死数字；
+         @keyframes 的百分比断点无法用 var()，是 CSS 本身的限制，每组下方注释写清楚
+         断点是按哪个总周期换算的，令牌改了要跟着重算。 */
+      .motion-demo-btn {
+        cursor: default;
+      }
+      /* 周期 = --duration-hover × 4（淡入 25% + 停留 25% + 淡出 25% + 停留 25%），
+         淡入淡出两段都是官方 OnHover/OnHoverLost 的 500ms OutQuint，往返对称。
+         同一个周期同时驱动两个独立的 animation：::after 的高亮盒淡入淡出（官方
+         行为本身）+ 元素自身的 box-shadow 柔光强弱切换（04 号票修订新增的"抬起"
+         视觉，见 .btn-primary:hover 的规则注释）——两条 @keyframes 分别挂在
+         "同一个类名的元素" 与 "它的 ::after" 上，互不冲突，不需要合并成一条。 */
+      .motion-hover-loop::after {
+        animation: btn-motion-hover calc(var(--duration-hover) * 4) var(--ease-out-quint) infinite;
+      }
+      .motion-hover-loop {
+        animation: btn-motion-hover-lift calc(var(--duration-hover) * 4) var(--ease-out-quint) infinite;
+      }
+      @keyframes btn-motion-hover {
+        0%,
+        100% {
+          opacity: 0;
+        }
+        25%,
+        50% {
+          opacity: 0.1;
+        }
+        75% {
+          opacity: 0;
+        }
+      }
+      @keyframes btn-motion-hover-lift {
+        0%,
+        100% {
+          box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 8px 24px hsl(var(--accent-h) 70% 50% / 0.22);
+        }
+        25%,
+        50% {
+          box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 10px 30px hsl(var(--accent-h) 75% 55% / 0.4);
+        }
+        75% {
+          box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 8px 24px hsl(var(--accent-h) 70% 50% / 0.22);
+        }
+      }
+      /* 周期 = --duration-fast(300ms 按下) + --duration-release-bounce(1000ms 抬起回弹)
+         + 700ms 停留 = 2000ms。断点换算：300/2000=15%，之后的回弹窗口
+         [15%,65%] 对应官方 OnMouseUp 的 ScaleTo(1, 1000, OutElastic)——CSS 三次贝塞尔
+         画不出真正的弹性曲线（tokens.css 缓动注释已写明），这里改用手工内插的
+         关键帧超调（0.96 → 1.05 → 0.985 → 1.01 → 1）来近似"过冲再回落"的手感，
+         不是精确复刻 OutElastic 的数学曲线。 */
+      .motion-press-loop {
+        animation: btn-motion-press calc(var(--duration-fast) + var(--duration-release-bounce) + 700ms) var(--ease-out-quint)
+          infinite;
+      }
+      @keyframes btn-motion-press {
+        0% {
+          transform: scale(1);
+        }
+        15% {
+          transform: scale(0.96);
+        }
+        27.5% {
+          transform: scale(1.05);
+        }
+        40% {
+          transform: scale(0.985);
+        }
+        52.5% {
+          transform: scale(1.01);
+        }
+        65%,
+        100% {
+          transform: scale(1);
+        }
+      }
+      /* 周期 = --duration-click-flash(800ms) + 900ms 停留 = 1700ms。0% 是 FlashColour
+         的瞬时跳变峰值（官方先跳到 Alpha 0.3，不是淡入上去的），之后按 800ms/1700ms
+         ≈47% 处衰减完，与 hover 高亮共用同一层 ::after，量级不同（0.3 峰值 vs
+         hover 稳态 0.1）而已，不是新开一层。 */
+      .motion-flash-loop::after {
+        animation: btn-motion-flash calc(var(--duration-click-flash) + 900ms) var(--ease-out-quint) infinite;
+      }
+      @keyframes btn-motion-flash {
+        0% {
+          opacity: 0.3;
+        }
+        47%,
+        100% {
+          opacity: 0;
+        }
       }
     </style>
   </head>
@@ -274,6 +425,47 @@
     </section>
 
     <section>
+      <h2>动效演示 Motion（04 号票修订新增）</h2>
+      <p class="note">
+        下面三张卡片各自用 CSS <code>animation</code> 自动循环播放，不依赖鼠标悬停/点击——与上面的
+        状态矩阵并列存在，状态矩阵证明"有哪些态"，这里证明"态之间怎么过渡"。时长/缓动全部引用令牌
+        （见每张卡片下方标注与 <code>_tokens.css</code> 里对应 token 的注释）。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <button class="btn btn-primary motion-demo-btn motion-hover-loop">开始游玩</button>
+          </div>
+          <div class="state-label">
+            hover 进/出循环<br />
+            （<code>--duration-hover</code> 淡入 500ms → 停留 → 淡出 500ms → 停留，<code>--ease-out-quint</code>，
+            逐字对应 <code>OnHover</code>/<code>OnHoverLost</code>）
+          </div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <button class="btn btn-primary motion-demo-btn motion-press-loop">开始游玩</button>
+          </div>
+          <div class="state-label">
+            按下回弹循环<br />
+            （按下 <code>--duration-fast</code>，抬起 <code>--duration-release-bounce</code> 近似
+            <code>OutElastic</code>，见下方令牌引用表关于"近似而非精确复刻"的说明）
+          </div>
+        </div>
+        <div class="state-cell">
+          <div class="state-stage">
+            <button class="btn btn-primary motion-demo-btn motion-flash-loop">开始游玩</button>
+          </div>
+          <div class="state-label">
+            点击闪光循环<br />
+            （<code>--duration-click-flash</code> 800ms <code>--ease-out-quint</code>，逐字对应
+            <code>OnClick</code> 的 <code>FlashColour</code>）
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
       <h2>空态 / 错误态：本组件无此态</h2>
       <div class="na-callout">
         <div><b>空态 不适用</b> — 按钮的内容（图标/文案）由调用方决定，不存在"按钮自身处于空状态"这回事；
@@ -309,13 +501,13 @@
           </tr>
           <tr>
             <td>主按钮底色</td>
-            <td>hsl(268 70% 62%)</td>
-            <td><code>--accent</code></td>
+            <td>渐变，顶 hsl(268 78% 72%) → --accent → 底 --accent-strong</td>
+            <td><code>--accent-h</code> 派生亮变体 + <code>--accent</code> + <code>--accent-strong</code>（04 号票修订：从纯色平涂改成竖直渐变卖出弧面感，两端复用既有 token，不新开）</td>
           </tr>
           <tr>
             <td>危险按钮底色</td>
-            <td>hsl(350 75% 58%)</td>
-            <td><code>--danger</code></td>
+            <td>渐变，顶 hsl(350 78% 68%) → --danger → 底 --danger-strong</td>
+            <td><code>--danger</code> + <code>--danger-strong</code>（顶部亮变体内联 hsl，danger 没有单独的 <code>--danger-h</code> 变量可复用，色相与 <code>--danger</code> 逐字一致）</td>
           </tr>
           <tr>
             <td>次按钮边框</td>
@@ -330,12 +522,17 @@
           <tr>
             <td>点击闪光时长</td>
             <td>800ms</td>
-            <td><code>--duration-click-flash</code>（= 官方 <code>OnClick</code> 的 <code>FlashColour</code> 逐字相同；本稿是静态稿，未画出闪光过程，实现阶段消费）</td>
+            <td><code>--duration-click-flash</code>（= 官方 <code>OnClick</code> 的 <code>FlashColour</code> 逐字相同；04 号票修订：「动效演示」一节的 <code>.motion-flash-loop</code> 已用 <code>@keyframes</code> 画出真实的瞬时跳变 + 衰减，不再是只标一个数字的静态稿）</td>
           </tr>
           <tr>
             <td>按下缩放</td>
             <td>scale(0.96) / 300ms</td>
             <td><code>--duration-fast</code>（偏离：官方 <code>ScaleTo(0.75, 2000, OutQuint)</code>，理由见上方 active 状态注释）</td>
+          </tr>
+          <tr>
+            <td>抬起回弹时长</td>
+            <td>1000ms</td>
+            <td><code>--duration-release-bounce</code>（04 号票修订新增，= 官方 <code>OnMouseUp</code> 的 <code>ScaleTo(1, 1000, Easing.OutElastic)</code> 逐字相同；<code>OutElastic</code> 本身无法用 CSS 三次贝塞尔表达，「动效演示」用手工内插的关键帧超调近似，不是精确复刻）</td>
           </tr>
           <tr>
             <td>禁用不透明度</td>
@@ -348,9 +545,14 @@
             <td><code>--font-size-body</code> / <code>--font-weight-semibold</code>（未见官方按钮专属字重来源，取通用语义字重，偏离已写明）</td>
           </tr>
           <tr>
-            <td>阴影（主/危险）</td>
-            <td>0 1px 3px black/.10</td>
-            <td><code>--shadow-sm</code>（量级对齐官方 EdgeEffect：Radius 5 / Opacity 0.04，取最接近的既有档位而非新开一档）</td>
+            <td>阴影（主/危险，default）</td>
+            <td>内嵌高光 + 0 1px 3px black/.10 + 同色相柔光 0.22</td>
+            <td><code>--shadow-inset-highlight</code> + <code>--shadow-sm</code> + 内联 <code>hsl(var(--accent-h)/350 … / .22)</code>。立体感修订经过两轮：第一轮叠了 <code>--shadow-sm/md/lg</code> 三档黑影，3× 截图核对后发现在 <code>--surface-1/2</code> 近黑底色上黑影不可见（颜色数学决定的，不是数值选小了）；第二轮把"扩散柔光"那一档换成同色相柔光——彩色玻璃在深色画布上会发光，黑色阴影不会，这是唯一读得出来的组合，见汇报里的对比截图。</td>
+          </tr>
+          <tr>
+            <td>阴影（hover / active）</td>
+            <td>hover 柔光加强到 0.4 / active 收回到只剩内嵌高光 + sm（不发光）</td>
+            <td>同一条内联柔光的透明度切换；hover/active 阴影强弱本身官方无对应数值来源，是本次修订在既有 Scale/高亮反馈之外新增的纯视觉强化，理由见上方 <code>.btn-primary:hover</code> 规则注释</td>
           </tr>
         </tbody>
       </table>

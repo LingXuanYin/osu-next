@@ -103,15 +103,33 @@
 
       /* ============ 组件本身 ============ */
       .panel {
+        position: relative;
+        isolation: isolate; /* 见下方 .panel::before 注释 */
+        overflow: hidden;
         width: 100%;
         box-sizing: border-box;
-        background: var(--surface-2);
-        border: 1px solid var(--border-subtle);
+        /* 立体感修订（04 号票修订）：底色从纯色 --surface-2 平涂改成竖直渐变，边框从
+           --border-subtle 升到 --border-strong，阴影加冷灰柔光——三处理由相同：
+           --shadow-md 单独一档黑影在 --surface-1 舞台底色上不可见（3× 截图核对过，
+           见 component-button.html 的立体感注释），这套"渐变+更亮边框+冷灰柔光"
+           组合是唯一在深色画布上验证过读得出来的（component-dialog.html 用的
+           同一套配方）。 */
+        background: linear-gradient(165deg, var(--surface-3), var(--surface-1));
+        border: 1px solid var(--border-strong);
         border-radius: var(--radius-lg);
-        box-shadow: var(--shadow-md);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-md), 0 10px 30px hsl(245 20% 75% / 0.14);
         padding: var(--space-lg);
         display: grid;
         gap: var(--space-xs);
+      }
+      /* 表面纹理预留层，写法/理由同 component-button.html 的 .btn::before：是否叠官方
+         Triangles/TrianglesV2 纹理由所有者裁定，本次修订只占位不实现。 */
+      .panel::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
       }
       .panel h4 {
         margin: 0;
@@ -128,6 +146,8 @@
       .panel.is-disabled {
         opacity: 0.3;
       }
+      /* 空态刻意保持"扁平/压下去"的手感，不跟着套立体感修订的渐变+柔光——占位内容
+         本来就该看起来比真实内容"轻"一档，渐变/发光反而会让一个空壳看起来煞有介事。 */
       .panel.is-empty {
         align-items: center;
         justify-items: center;
@@ -135,6 +155,7 @@
         color: var(--text-muted);
         border-style: dashed;
         background: var(--surface-1);
+        box-shadow: none;
       }
       .panel.is-empty p {
         color: var(--text-muted);
@@ -143,7 +164,6 @@
       }
       .panel.is-error {
         border-color: var(--danger);
-        background: var(--surface-2);
       }
       .panel.is-error h4 {
         color: var(--danger-subtle);
@@ -230,13 +250,13 @@
         <tbody>
           <tr>
             <td>底色</td>
-            <td>--surface-2</td>
-            <td><code>--surface-2</code></td>
+            <td>渐变，顶 --surface-3 → 底 --surface-1（空态例外，见下方说明）</td>
+            <td><code>--surface-3</code> / <code>--surface-1</code>（04 号票修订：从纯色 <code>--surface-2</code> 平涂改渐变，两端各偏一档；空态刻意不套渐变，理由见 CSS 里 <code>.panel.is-empty</code> 的注释）</td>
           </tr>
           <tr>
             <td>边框</td>
             <td>1px solid</td>
-            <td><code>--border-subtle</code>（错误态换成 <code>--danger</code>）</td>
+            <td><code>--border-strong</code>（04 号票修订：从 <code>--border-subtle</code> 升级——后者在近黑舞台底色上太淡，读不出容器边界，理由同 component-dialog.html 的容器边框那条；错误态换成 <code>--danger</code>）</td>
           </tr>
           <tr>
             <td>圆角</td>
@@ -245,8 +265,8 @@
           </tr>
           <tr>
             <td>阴影</td>
-            <td>0 2px 5px black/.20</td>
-            <td><code>--shadow-md</code>（对齐官方 <code>DialogButton</code>/<code>OsuPopover</code>：radius 5、opacity 0.2–0.3）</td>
+            <td>内嵌高光 + 0 2px 5px black/.20 + 冷灰柔光 0.14</td>
+            <td><code>--shadow-inset-highlight</code> + <code>--shadow-md</code> + 内联 <code>hsl(245 20% 75% / .14)</code>（04 号票修订：<code>--shadow-md</code> 单独一档黑影在 <code>--surface-1</code> 舞台底色上不可见，3× 截图核对过，见 component-button.html 的立体感注释；量级仍保留 <code>--shadow-md</code> 对齐官方 <code>DialogButton</code>/<code>OsuPopover</code> 这条出处，空态例外见上）</td>
           </tr>
           <tr>
             <td>内边距</td>

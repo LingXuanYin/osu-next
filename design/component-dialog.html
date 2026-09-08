@@ -117,11 +117,23 @@
 
       /* ============ 组件本身 ============ */
       .dialog {
+        position: relative;
+        isolation: isolate; /* 见下方 .dialog::before 注释：给负 z-index 一个不会外溢的容器 */
+        overflow: hidden;
         width: 100%;
         box-sizing: border-box;
-        background: var(--surface-3);
+        /* 立体感修订（04 号票修订）：底色从纯色平涂改成顶浅→底深的竖直渐变，
+           两端复用既有 --surface-* 层次（surface-4 更亮、surface-2 更暗，比原本
+           单一的 surface-3 各偏一档）。边框从"无边框"改成 --border-strong——
+           这条不是照抄官方（PopupDialog 本身没有描边），是经验证的取舍：
+           --shadow-sm/md/lg 这类黑色阴影在 --surface-1（本卡片舞台底色）这种
+           近黑背景上无论怎么调不透明度都读不出来（3× 截图核对过，见
+           component-button.html 的立体感注释与本票汇报里的过程记录），能在深色
+           画布上读出来的只有「更亮的边框线」与「冷灰柔光」，见下面 box-shadow。 */
+        background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
+        border: 1px solid var(--border-strong);
         border-radius: var(--radius-lg);
-        box-shadow: var(--shadow-lg);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-lg), 0 10px 30px hsl(245 20% 75% / 0.14);
         /* 纵向取 --space-3xl(64)：官方 PopupDialog 是 Padding = 60，间距刻度上最近的一档就是 64
          * （差 4px 是刻度量化，不是设计取舍）。横向维持 --space-lg。
          * 之前这里取 24，理由写的是「预览卡视口比 实机弹窗窄」——那个理由方向反了：
@@ -130,6 +142,20 @@
         display: grid;
         gap: var(--space-sm);
         text-align: center;
+      }
+      /* 表面纹理预留层，同 component-button.html 的 .btn::before 那条——是否叠官方
+         Triangles/TrianglesV2 纹理由所有者裁定，本次修订只占位不实现。z-index:-1
+         + 父级 isolation:isolate 是必须的组合：CSS2.1 Appendix E 的层叠顺序里
+         position:absolute 且 z-index:auto 的伪元素默认画在行内内容之上，不给负
+         z-index 这层"背景纹理"会盖住标题/正文文字；isolation:isolate 防止负
+         z-index 外溢到 .dialog 以外影响别的卡片（已用最小复现页核实过这套组合确实
+         按预期工作，见 component-button.html 同条注释）。 */
+      .dialog::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
       }
       .dialog .ring {
         width: 40px;
@@ -208,19 +234,27 @@
       .dialog .dbtn.is-disabled::after {
         opacity: 0 !important;
       }
+      /* 立体感修订（04 号票修订）：三个按钮都从纯色平涂改成竖直渐变，理由与写法
+         同 component-button.html 的 .btn-primary/.btn-danger。这里不再单独给每个
+         按钮叠一层同色相柔光——它们已经在一个整体发光的 .dialog 容器里，每个子
+         元素各自再发光会显得杂乱，只保留渐变本身与 --shadow-inset-highlight
+         顶部高光卖立体感。 */
       .dbtn-cancel {
-        background: var(--surface-5);
+        background: linear-gradient(180deg, var(--surface-6), var(--surface-4));
         color: var(--text-primary);
+        box-shadow: var(--shadow-inset-highlight);
       }
       .dbtn-ok {
-        background: var(--accent);
+        background: linear-gradient(180deg, hsl(var(--accent-h) 78% 72%), var(--accent) 45%, var(--accent-strong));
         color: var(--surface-1);
+        box-shadow: var(--shadow-inset-highlight);
       }
       /* 危险按钮：底层是 danger 底色，上面叠一层进度条表示按住确认的填充进度
          （对齐官方 PopupDialogDangerousButton 的 progressBox，Additive 混合）。 */
       .dbtn-danger {
-        background: var(--danger-strong);
+        background: linear-gradient(180deg, hsl(350 78% 68%), var(--danger) 45%, var(--danger-strong));
         color: var(--surface-1);
+        box-shadow: var(--shadow-inset-highlight);
       }
       .dbtn-danger .progress {
         position: absolute;
@@ -233,6 +267,135 @@
       }
       .dbtn-danger .progress-label {
         position: relative;
+      }
+
+      /* ============ 动效演示（04 号票修订新增） ============
+         参照 osu.Game/Overlays/Dialog/PopupDialog.cs 的 PopIn/PopOut：
+           PopIn：content.ScaleTo(1, 750, OutElasticHalf) 与 content.FadeIn(500, OutQuint)
+                  同时开始（分属两个不同缓动，CSS 里就该是两条各自的 animation，而不是
+                  塞进一条 @keyframes 让整个过渡共用一个缓动）；
+                  ring.ResizeTo(ringSize, 750, OutQuint)；icon.Delay(100).ScaleTo(1, 750, OutQuint)。
+           PopOut：content.ScaleTo(0.7, 500, Easing.Out) 与 content.FadeOut(500, OutQuint)
+                  同时开始——缩放用的是 Easing.Out（--ease-out-cubic），不是 OutQuint，
+                  两段严格来说是不同曲线。
+         三个动画（.dialog 的 scale / .dialog 的 opacity / .ring 的 scale）必须用同一个
+         总周期，否则来回播放几轮就会互相错开——用一个 --dialog-cycle 自定义属性只算
+         一次，三条 animation-duration 都读它。
+         周期换算：750ms（--duration-hover×1.5，进场 scale/ring/icon 共用的官方
+         ENTER_DURATION*1.5）+ 900ms 停留 + 500ms（--duration-hover，退场）+ 400ms 停留
+         = 2550ms。断点：750/2550=29.41%，(750+900)/2550=64.71%，
+         (750+900+500)/2550=84.31%。 */
+      .dialog-motion-demo {
+        --dialog-cycle: calc(var(--duration-hover) * 2.5 + 1300ms); /* = 2550ms，算法见上 */
+      }
+      .dialog-motion-demo .dialog {
+        animation:
+          dialog-motion-scale var(--dialog-cycle) var(--ease-out-quint) infinite,
+          dialog-motion-fade var(--dialog-cycle) var(--ease-out-quint) infinite;
+      }
+      /* scale 轨道：0%~29.41% 是进场（0.7→超调 1.03→回落 0.995→1，近似 OutElasticHalf，
+         近似手法与 component-button.html 的按下回弹同理，非精确复刻），29.41%~64.71%
+         停留在 1，64.71%~84.31% 是退场（1→0.7），这一段专门覆盖成 --ease-out-cubic
+         （对应官方 Easing.Out，与默认的 --ease-out-quint 不同），84.31%~100% 停留在
+         0.7（对应官方"如果 content.Alpha==0 就把 scale 重置回 0.7"，恰好是下一轮
+         PopIn 的起点，循环无缝）。
+         64.71% 这一帧的 animation-timing-function 刻意写成字面 cubic-bezier 而不是
+         var(--ease-out-cubic)：实测 Chromium 在 @keyframes 内的逐帧
+         animation-timing-function 上不解析 var()，会静默退回整条动画的默认缓动
+         （拿 getAnimations()[0].effect.getKeyframes() 读实际生效值验证过，
+         var() 版本读出来还是外层的 --ease-out-quint，字面值版本才是预期的
+         --ease-out-cubic）——这不是 CSS 规范要求，是这个具体渲染引擎在这个具体
+         位置的限制，只在这一处退让成字面值，数值必须与 _tokens.css /
+         src/app.css 的 --ease-out-cubic 保持一致，改 token 要记得同步这里。 */
+      @keyframes dialog-motion-scale {
+        0% {
+          transform: scale(0.7);
+        }
+        17.65% {
+          transform: scale(1.03);
+        }
+        25% {
+          transform: scale(0.995);
+        }
+        29.41% {
+          transform: scale(1);
+        }
+        64.71% {
+          transform: scale(1);
+          animation-timing-function: cubic-bezier(0.215, 0.61, 0.355, 1); /* = --ease-out-cubic，见上方注释 */
+        }
+        84.31%,
+        100% {
+          transform: scale(0.7);
+        }
+      }
+      /* opacity 轨道：进场淡入 500ms（500/2550=19.61%）、退场淡出 500ms，两段官方都是
+         OutQuint，不需要像 scale 轨道那样切换缓动。 */
+      @keyframes dialog-motion-fade {
+        0% {
+          opacity: 0;
+        }
+        19.61% {
+          opacity: 1;
+        }
+        64.71% {
+          opacity: 1;
+        }
+        84.31%,
+        100% {
+          opacity: 0;
+        }
+      }
+      /* 图标环：官方 icon.Delay(100).ScaleTo(1, 750, OutQuint)，从 0 开始（不是像
+         content 那样从 0.7 开始）。100ms 延迟换算成关键帧偏移（100/2550=3.92%），
+         不用 animation-delay——animation-delay 在 infinite 循环里只影响第一轮，
+         之后每一轮都会从上一轮结束的地方立刻接上，不会重新等 100ms，用关键帧断点
+         才能让每一轮循环都重新出现这段延迟。 */
+      .dialog-motion-demo .ring {
+        animation: dialog-motion-ring var(--dialog-cycle) var(--ease-out-quint) infinite;
+      }
+      @keyframes dialog-motion-ring {
+        0%,
+        3.92% {
+          transform: scale(0);
+        }
+        29.41% {
+          transform: scale(1);
+        }
+        64.71% {
+          transform: scale(1);
+        }
+        84.31%,
+        100% {
+          transform: scale(0);
+        }
+      }
+
+      /* 危险按钮按住确认：HoldToConfirmContainer.BeginConfirm 用
+         `TransformBindableTo(progress, 1, holdActivationDelay, Easing.Out)`——
+         --duration-hold-dangerous(500ms) 内填满，缓动是 Easing.Out（--ease-out-cubic），
+         不是 linear。填满后停留一段代表"已确认"，再瞬间清零代表对话框已关闭/循环
+         重新开始（官方在成功后会直接 Confirm() 关闭对话框，不存在"清零"这个官方状态，
+         这一步是循环演示的自造过渡，不是照抄官方数值）。
+         周期 = 500ms 填充 + 400ms 停留 + 300ms 清零后停留 = 1200ms。
+         断点：500/1200=41.67%，(500+400)/1200=75%。 */
+      .motion-progress-loop {
+        animation: dialog-motion-progress calc(var(--duration-hold-dangerous) + 700ms) var(--ease-out-cubic) infinite;
+      }
+      @keyframes dialog-motion-progress {
+        0% {
+          width: 0%;
+        }
+        41.67% {
+          width: 100%; /* 停留段首尾数值相同（100%→100%），缓动曲线选哪条都不影响观感，不必覆盖 */
+        }
+        75% {
+          width: 100%;
+        }
+        75.01%,
+        100% {
+          width: 0%;
+        }
       }
     </style>
   </head>
@@ -332,8 +495,10 @@
     <section>
       <h2>危险操作对话框 Dangerous</h2>
       <p class="note" style="margin: 0">
-        危险按钮的填充进度条在这里定格展示（截图截不到真实拖拽/按住过程），实现阶段对应
-        <code>HoldToConfirmContainer.Progress</code> 从 0 到 1 的 500ms 过渡。
+        危险按钮的填充进度条在下面 active 状态格里定格展示 60% 供比对静态数值；真实的
+        0→100% 填充过程（<code>HoldToConfirmContainer.Progress</code>，500ms
+        <code>Easing.Out</code>）已经在下面"动效演示 Motion"一节里用 <code>@keyframes</code>
+        真实播放，不再是截图截不到过程的静态定格（04 号票修订）。
       </p>
       <div class="state-grid">
         <div class="state-cell">
@@ -413,6 +578,59 @@
     </section>
 
     <section>
+      <h2>动效演示 Motion（04 号票修订新增）</h2>
+      <p class="note">
+        下面两张卡片各自用 CSS <code>animation</code> 自动循环播放，不依赖点击触发——与上面的状态矩阵
+        并列存在。左边是进场/退场（<code>PopupDialog.PopIn</code>/<code>PopOut</code>）循环，
+        0% 帧几乎全透明缩到 0.7 是正确的起始态，不是空白 bug；右边是危险按钮按住确认的真实进度填充，
+        不再是截图截不到过程的定格图。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell" style="width: 320px">
+          <div class="state-stage dialog-motion-demo">
+            <div class="dialog">
+              <div class="ring">?</div>
+              <h4>放弃未保存的更改？</h4>
+              <p>切换分区会丢失当前未保存的改键设置。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-ok">确定</button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">
+            进场/退场循环<br />
+            （content: scale <code>OutElasticHalf</code> 近似 750ms + fade <code>--ease-out-quint</code>
+            500ms 同时开始；退场 scale 换成 <code>--ease-out-cubic</code>，对应官方
+            <code>Easing.Out</code>；图标环延迟 100ms 后再入场）
+          </div>
+        </div>
+        <div class="state-cell" style="width: 320px">
+          <div class="state-stage">
+            <div class="dialog">
+              <div class="ring">!</div>
+              <h4>删除这个谱面集？</h4>
+              <p>包含 4 个难度，删除后无法恢复。</p>
+              <div class="buttons">
+                <button class="dbtn dbtn-cancel">取消</button>
+                <button class="dbtn dbtn-danger">
+                  <span class="progress motion-progress-loop"></span>
+                  <span class="progress-label">按住删除…</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="state-label">
+            按住确认循环<br />
+            （<code>--duration-hold-dangerous</code> 500ms 填满，<code>--ease-out-cubic</code>
+            对应官方 <code>HoldToConfirmContainer</code> 的 <code>Easing.Out</code>；填满后
+            停留代表"已确认"，清零代表循环重新开始，非官方数值）
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
       <h2>空态：本组件无此态</h2>
       <div class="na-callout">
         <div><b>空态 不适用</b> — 对话框结构性要求至少有标题与一组按钮才能弹出（没有内容的对话框没有
@@ -440,13 +658,18 @@
           </tr>
           <tr>
             <td>阴影</td>
-            <td>0 0 20px black/.20</td>
-            <td><code>--shadow-lg</code>（量级对齐官方 EdgeEffect Radius 14 / Opacity 0.2，取最接近的既有档位）</td>
+            <td>内嵌高光 + 0 0 20px black/.20 + 冷灰柔光 0.14</td>
+            <td><code>--shadow-inset-highlight</code> + <code>--shadow-lg</code> + 内联 <code>hsl(245 20% 75% / .14)</code>（04 号票修订：黑色阴影在 <code>--surface-1</code> 舞台底色上不可见，加一层冷灰柔光 + <code>--border-strong</code> 描边才读得出"浮起来"，量级仍保留 <code>--shadow-lg</code> 对齐官方 EdgeEffect Radius 14 / Opacity 0.2 这条出处，只是不再指望它单独承担可见度）</td>
           </tr>
           <tr>
             <td>底色</td>
-            <td>--surface-3</td>
-            <td><code>--surface-3</code>（官方是写死的 <code>#221a21</code> + 三角纹理背景，配色一律自定，不照抄具体 hex）</td>
+            <td>渐变，顶 --surface-4 → 底 --surface-2</td>
+            <td><code>--surface-4</code> / <code>--surface-2</code>（04 号票修订：从单一 <code>--surface-3</code> 平涂改成竖直渐变，两端各偏一档；官方是写死的 <code>#221a21</code> + 三角纹理背景，配色一律自定，不照抄具体 hex）</td>
+          </tr>
+          <tr>
+            <td>边框</td>
+            <td>1px solid --border-strong</td>
+            <td><code>--border-strong</code>（04 号票修订新增：官方 <code>PopupDialog</code> 本身没有描边，这条纯粹是让容器在近黑舞台底色上读出边界的经验取舍，见上方阴影行的同一条理由）</td>
           </tr>
           <tr>
             <td>内边距</td>
@@ -455,18 +678,18 @@
           </tr>
           <tr>
             <td>确定按钮底色</td>
-            <td>--accent</td>
-            <td><code>--accent</code>（官方 <code>PopupDialogOkButton</code> 用 <code>colours.Pink</code>，配色一律自定）</td>
+            <td>渐变，顶 hsl(268 78% 72%) → --accent → 底 --accent-strong</td>
+            <td>同 <code>component-button.html</code> 的 <code>.btn-primary</code> 渐变写法（04 号票修订：从纯色改渐变）。官方 <code>PopupDialogOkButton</code> 用 <code>colours.Pink</code>，配色一律自定</td>
           </tr>
           <tr>
             <td>取消按钮底色</td>
-            <td>--surface-5</td>
-            <td><code>--surface-5</code>（官方 <code>PopupDialogCancelButton</code> 用 <code>colours.Blue</code>；我们把"取消"处理成中性次要动作而非蓝色强调，理由：本项目的语义色表里没有单独的"信息蓝"档位，中性灰更贴合"次要/可安全忽略"的语义，也不需要为它新开一个色阶）</td>
+            <td>渐变，顶 --surface-6 → 底 --surface-4</td>
+            <td><code>--surface-6</code> / <code>--surface-4</code>（04 号票修订：从单一 <code>--surface-5</code> 平涂改渐变）。官方 <code>PopupDialogCancelButton</code> 用 <code>colours.Blue</code>；我们把"取消"处理成中性次要动作而非蓝色强调，理由：本项目的语义色表里没有单独的"信息蓝"档位，中性灰更贴合"次要/可安全忽略"的语义，也不需要为它新开一个色阶）</td>
           </tr>
           <tr>
             <td>危险按钮底色</td>
-            <td>--danger-strong</td>
-            <td><code>--danger-strong</code>（官方 <code>PopupDialogDangerousButton</code> 用 <code>colours.Red3</code>）</td>
+            <td>渐变，顶 hsl(350 78% 68%) → --danger → 底 --danger-strong</td>
+            <td>同 <code>component-button.html</code> 的 <code>.btn-danger</code> 渐变写法（04 号票修订：从纯色改渐变）。官方 <code>PopupDialogDangerousButton</code> 用 <code>colours.Red3</code></td>
           </tr>
           <tr>
             <td>按钮圆角</td>
@@ -474,14 +697,29 @@
             <td><code>--radius-md</code>（与 <code>component-button.html</code> 一致，对话框按钮复用通用按钮圆角而非官方 <code>DialogButton</code> 自己的斜切造型——那一套需要 <code>clip-path</code> 才能还原，本批未做，见 03 号票关于 <code>CornerExponent</code> 的既有偏离记录）</td>
           </tr>
           <tr>
-            <td>进入/退出动效</td>
-            <td>500ms</td>
-            <td><code>--duration-hover</code>（= 官方 <code>ENTER_DURATION</code>/<code>EXIT_DURATION</code> 数值相同，复用而非新开一档，见 <code>src/app.css</code> 里 <code>--duration-hold-dangerous</code> 注释对这条巧合的说明）</td>
+            <td>进入/退出淡入淡出</td>
+            <td>500ms OutQuint</td>
+            <td><code>--duration-hover</code> + <code>--ease-out-quint</code>（= 官方 <code>ENTER_DURATION</code>/<code>EXIT_DURATION</code> 数值相同，复用而非新开一档，见 <code>src/app.css</code> 里 <code>--duration-hold-dangerous</code> 注释对这条巧合的说明）</td>
+          </tr>
+          <tr>
+            <td>进场缩放</td>
+            <td>0.7 → 1，750ms 近似 OutElasticHalf</td>
+            <td>750ms = <code>calc(var(--duration-hover) * 1.5)</code>（= 官方 <code>content.ScaleTo(1, 750, OutElasticHalf)</code>，750 就是 <code>ENTER_DURATION * 1.5</code> 本身，不另开时长 token）。<code>OutElasticHalf</code> 本身无法用 CSS 三次贝塞尔表达，04 号票修订「动效演示」用手工内插超调近似，非精确复刻，见 <code>--duration-release-bounce</code> 那条同类偏离的先例</td>
+          </tr>
+          <tr>
+            <td>退场缩放</td>
+            <td>1 → 0.7，500ms Easing.Out</td>
+            <td><code>--duration-hover</code> + <code>--ease-out-cubic</code>（04 号票修订新增出处：官方 <code>content.ScaleTo(0.7, EXIT_DURATION, Easing.Out)</code>，退场缩放用的是 <code>Easing.Out</code> 而不是 <code>OutQuint</code>，与同一时刻的淡出——用的仍是 <code>OutQuint</code>——是两条不同曲线）</td>
+          </tr>
+          <tr>
+            <td>图标环入场延迟</td>
+            <td>100ms 后再 750ms OutQuint</td>
+            <td>官方 <code>icon.Delay(100).ScaleTo(1, 750, OutQuint)</code>；「动效演示」里用关键帧偏移（100ms 换算成周期百分比）表达延迟，不用 <code>animation-delay</code>——后者在 <code>infinite</code> 循环里只在第一轮生效，后续每轮会立刻衔接，见该处 CSS 注释</td>
           </tr>
           <tr>
             <td>按住确认时长</td>
-            <td>500ms</td>
-            <td><code>--duration-hold-dangerous</code>（04 号票新增，= 官方 <code>HoldToConfirmContainer.DANGEROUS_HOLD_ACTIVATION_DELAY</code> 逐字相同）</td>
+            <td>500ms Easing.Out</td>
+            <td><code>--duration-hold-dangerous</code> + <code>--ease-out-cubic</code>（04 号票新增：时长 = 官方 <code>HoldToConfirmContainer.DANGEROUS_HOLD_ACTIVATION_DELAY</code> 逐字相同；04 号票修订补上缓动出处——<code>TransformBindableTo(progress, 1, …, Easing.Out)</code> 用的是 <code>Easing.Out</code>，不是此前隐含假设的 linear，「动效演示」已按这个真实缓动播放）</td>
           </tr>
           <tr>
             <td>禁用不透明度</td>

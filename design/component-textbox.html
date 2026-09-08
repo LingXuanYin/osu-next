@@ -100,7 +100,11 @@
         width: 100%;
         box-sizing: border-box;
         padding: var(--space-xs) var(--space-sm);
-        background: var(--surface-5);
+        /* 立体感修订（04 号票修订）：输入框是"凹进去"的控件（对齐轨道凹槽的立体感
+           思路，见 component-slider.html 的 .track），不套用按钮/面板那套"顶浅底深"
+           的抬起渐变——反过来，顶部略暗、底部略亮，配合内阴影读成"往下凹一点"。 */
+        background: linear-gradient(180deg, var(--surface-4), var(--surface-6));
+        box-shadow: inset 0 2px 3px hsl(0 0% 0% / 0.35);
         border: 1px solid transparent;
         border-radius: var(--radius-sm);
         color: var(--text-primary);
@@ -108,7 +112,10 @@
         font-size: var(--font-size-caption1);
         transition:
           background var(--duration-fast) var(--ease-out-quint),
-          border-color var(--duration-fast) var(--ease-out-quint);
+          border-color var(--duration-fast) var(--ease-out-quint),
+          border-width var(--duration-fast) var(--ease-out-quint),
+          padding var(--duration-fast) var(--ease-out-quint),
+          box-shadow var(--duration-fast) var(--ease-out-quint);
       }
       .textbox::placeholder {
         color: var(--text-muted);
@@ -116,15 +123,25 @@
       }
       .textbox:hover,
       .textbox.is-hover {
-        background: var(--surface-4);
+        background: linear-gradient(180deg, var(--surface-5), var(--surface-6));
       }
-      /* 官方 OnFocus 把 BorderThickness 从 0 直接跳到 3——不是过渡出来的，边框宽度切换
-         本身没有动效，只有底色/描边色是过渡的，这里如实保留"跳变"而不是给边框宽度加过渡。 */
+      /* 聚焦边框"生长"（04 号票修订）：官方 OnFocus 把 BorderThickness 从 0 直接跳到
+         3，不是过渡出来的——这是本次修订唯一一处主动偏离官方"跳变"行为的地方，
+         理由是所有者本轮明确要求"输入框聚焦时边框的生长"这个动效，跳变没有"生长"
+         可言。让 border-width 参与上面的 transition 列表就够了，但边框变粗会把内容
+         往里推，必须让 padding 用同样的过渡量同步收缩（calc(var(--space-xs) - 2px)
+         这两个既有算式本来就是为了在跳变时对齐，这里只是让它们从"两个瞬间值"变成
+         "两条同步过渡"，文字基线因此不会跟着跳）。额外加一圈同色相聚焦光晕
+         （0 0 0 4px 同色相 .25），呼应立体感修订里其它可交互元素的柔光处理，
+         也顺带是一个更明显的可访问性聚焦指示。 */
       .textbox:focus,
       .textbox.is-active {
-        background: var(--surface-4);
+        background: linear-gradient(180deg, var(--surface-5), var(--surface-6));
         border: 3px solid var(--accent);
         padding: calc(var(--space-xs) - 2px) calc(var(--space-sm) - 2px);
+        box-shadow:
+          inset 0 2px 3px hsl(0 0% 0% / 0.25),
+          0 0 0 4px hsl(var(--accent-h) 70% 50% / 0.25);
         outline: none;
       }
       .textbox.is-disabled {
@@ -137,6 +154,44 @@
         color: var(--danger-subtle);
         font-size: var(--font-size-caption2);
         font-family: var(--font-family-mono);
+      }
+
+      /* ============ 动效演示（04 号票修订新增） ============
+         周期 = --duration-fast(300ms 聚焦) + 900ms 停留 + --duration-fast(300ms 失焦)
+         + 900ms 停留 = 2400ms。断点：300/2400=12.5%，1200/2400=50%，1500/2400=62.5%。
+         border-width/padding/background/box-shadow 四个属性全部在同一份 @keyframes
+         里同步过渡——这四个正是上面 .textbox 的 transition 列表里那四条，播的是
+         同一套过渡，不是另外发明的一套。 */
+      .motion-textbox-loop {
+        animation: textbox-motion-focus calc(var(--duration-fast) * 2 + 1800ms) var(--ease-out-quint) infinite;
+      }
+      @keyframes textbox-motion-focus {
+        0%,
+        12.5% {
+          background: linear-gradient(180deg, var(--surface-4), var(--surface-6));
+          border-width: 1px;
+          border-color: transparent;
+          padding: var(--space-xs) var(--space-sm);
+          box-shadow: inset 0 2px 3px hsl(0 0% 0% / 0.35);
+        }
+        25%,
+        62.5% {
+          background: linear-gradient(180deg, var(--surface-5), var(--surface-6));
+          border-width: 3px;
+          border-color: var(--accent);
+          padding: calc(var(--space-xs) - 2px) calc(var(--space-sm) - 2px);
+          box-shadow:
+            inset 0 2px 3px hsl(0 0% 0% / 0.25),
+            0 0 0 4px hsl(var(--accent-h) 70% 50% / 0.25);
+        }
+        75%,
+        100% {
+          background: linear-gradient(180deg, var(--surface-4), var(--surface-6));
+          border-width: 1px;
+          border-color: transparent;
+          padding: var(--space-xs) var(--space-sm);
+          box-shadow: inset 0 2px 3px hsl(0 0% 0% / 0.35);
+        }
       }
     </style>
   </head>
@@ -195,6 +250,28 @@
     </section>
 
     <section>
+      <h2>动效演示 Motion（04 号票修订新增）</h2>
+      <p class="note">
+        下面这张卡片用 CSS <code>animation</code> 自动循环播放聚焦/失焦，不依赖点击触发——与上面的
+        状态矩阵并列存在。<b>这是本次修订唯一一处主动偏离官方"跳变"行为的地方</b>：官方 <code>OnFocus</code>
+        把 <code>BorderThickness</code> 从 0 瞬间跳到 3，没有过渡；这里应所有者本轮"边框的生长"这个明确
+        要求改成了真正的过渡，<code>padding</code> 用同样的时长反向收缩，文字基线不会跟着跳。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="field"><input class="textbox motion-textbox-loop" value="osu!web" /></div>
+          </div>
+          <div class="state-label">
+            聚焦/失焦循环<br />
+            （<code>--duration-fast</code> 300ms <code>--ease-out-quint</code>；边框宽度/内边距/底色/
+            阴影四个属性同步过渡）
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
       <h2>令牌引用</h2>
       <table class="token-ref">
         <thead>
@@ -212,18 +289,28 @@
           </tr>
           <tr>
             <td>未聚焦底色</td>
-            <td>--surface-5</td>
-            <td><code>--surface-5</code>（官方 <code>BackgroundUnfocused = colourProvider.Background5</code>）</td>
+            <td>渐变，顶 --surface-4 → 底 --surface-6</td>
+            <td><code>--surface-4</code> / <code>--surface-6</code>（04 号票修订：从纯色 <code>--surface-5</code> 平涂改渐变，方向刻意"顶暗底亮"——与按钮/面板的"顶浅底深"相反，配合下面的凹槽内阴影读成"往下凹"而不是"凸起"。官方 <code>BackgroundUnfocused = colourProvider.Background5</code>）</td>
           </tr>
           <tr>
             <td>聚焦/hover 底色</td>
-            <td>--surface-4</td>
-            <td><code>--surface-4</code>（官方 <code>BackgroundFocused = colourProvider.Background4</code>；hover 复用同一档，官方本身没有单独的 hover 底色，这是我们的补充设计）</td>
+            <td>渐变，顶 --surface-5 → 底 --surface-6</td>
+            <td><code>--surface-5</code> / <code>--surface-6</code>（官方 <code>BackgroundFocused = colourProvider.Background4</code>；hover 复用同一档，官方本身没有单独的 hover 底色，这是我们的补充设计；04 号票修订：从纯色改渐变）</td>
+          </tr>
+          <tr>
+            <td>凹槽内阴影</td>
+            <td>inset 0 2px 3px black/.35（聚焦时 .25，柔光盖过一部分）</td>
+            <td>04 号票修订新增，无对应令牌（同 component-slider.html 轨道凹槽那条理由：数值太场景化，不值得单开一档）：官方无对应，纯粹是"凹进去"这个立体感隐喻的设计发明</td>
+          </tr>
+          <tr>
+            <td>聚焦光晕</td>
+            <td>0 0 0 4px 同色相 0.25</td>
+            <td>04 号票修订新增，内联 <code>hsl(var(--accent-h) 70% 50% / .25)</code>：官方无对应，呼应本次立体感修订里其它可交互元素的同色相柔光处理，同时是更明显的可访问性聚焦指示</td>
           </tr>
           <tr>
             <td>聚焦边框</td>
-            <td>3px solid --accent</td>
-            <td>边框宽度 3px 照抄官方 <code>OnFocus</code> 的 <code>BorderThickness = 3</code>（非间距/圆角覆盖范畴）；颜色用 <code>--accent</code>（官方 <code>BorderColour = colourProvider.Highlight1</code>）</td>
+            <td>3px solid --accent，含生长过渡</td>
+            <td>边框宽度 3px 照抄官方 <code>OnFocus</code> 的 <code>BorderThickness = 3</code>（非间距/圆角覆盖范畴）；颜色用 <code>--accent</code>（官方 <code>BorderColour = colourProvider.Highlight1</code>）。<b>04 号票修订偏离</b>：官方这个跳变是瞬时的（<code>BorderThickness = 3</code> 直接赋值，没有过渡），这里主动改成 <code>--duration-fast</code> 的过渡——所有者本轮明确要求"边框的生长"，静态跳变没有"生长"这个动效可言，<code>padding</code> 同步反向收缩避免文字跳动，见下方「动效演示」一节</td>
           </tr>
           <tr>
             <td>错误边框</td>

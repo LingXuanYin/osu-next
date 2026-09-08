@@ -108,16 +108,29 @@
 
       /* ============ 组件本身 ============ */
       .toast {
+        position: relative;
+        isolation: isolate; /* 见下方 .toast::before 注释 */
+        overflow: hidden;
         min-width: 200px;
         box-sizing: border-box;
-        background: var(--surface-2);
+        /* 立体感修订（04 号票修订）：写法/理由同 component-dialog.html 的 .dialog——
+           单档黑影在 --surface-1 舞台底色上不可见，改成"渐变 + 更亮边框 + 冷灰柔光"。 */
+        background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
+        border: 1px solid var(--border-strong);
         border-radius: var(--radius-lg);
-        box-shadow: var(--shadow-lg);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-lg), 0 10px 30px hsl(245 20% 75% / 0.14);
         padding: var(--space-sm) var(--space-md);
         display: grid;
         gap: var(--space-3xs);
         text-align: center;
       }
+      .toast::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+      } /* 表面纹理预留层，写法/理由同 component-button.html 的 .btn::before */
       .toast .desc {
         font-size: var(--font-size-caption2);
         font-weight: var(--font-weight-bold);
@@ -140,6 +153,58 @@
       }
       .toast.is-error .value {
         color: var(--danger-subtle);
+      }
+
+      /* ============ 动效演示（04 号票修订新增） ============
+         参照 osu.Game/Overlays/OnScreenDisplay.cs 的 DisplayTemporarily：
+           FadeIn(500, OutQuint) 与 ResizeHeightTo(height, 500, OutQuint) 同时开始；
+           停留 500ms（Scheduler.AddDelayed）；
+           FadeOutFromOne(1500, InQuint) 与 ResizeHeightTo(height_contracted, 1500, InQuint)
+           同时开始——高度收缩到 height * 0.9，不是收缩到 0。
+         本卡片用 transform:scaleY(0.9→1→0.9) 近似高度 90%→100%→90% 的变化（真实实现会量
+         出实际内容高度做 px 级 ResizeHeightTo，静态稿没有这个测量结果，缩放是唯一不需要
+         假造一个具体像素值的近似——文字会跟着轻微压缩，是已知偏差，写明不隐藏）。
+         周期 = 500(进场) + 500(停留) + 1500(退场) + 500(停留) = 3000ms。
+         断点：500/3000=16.67%，1000/3000=33.33%，2500/3000=83.33%。
+         淡出用 --ease-in-quint（04 号票修订新增的那个 InQuint token），
+         逐字对应官方 FadeOutFromOne(…, Easing.InQuint)，不是随手复用 OutQuint。 */
+      .motion-toast-loop {
+        animation: toast-motion-lifecycle calc(var(--duration-hover) + 500ms + var(--duration-toast-exit) + 500ms) var(--ease-out-quint)
+          infinite;
+      }
+      @keyframes toast-motion-lifecycle {
+        0% {
+          opacity: 0;
+          transform: scaleY(0.9);
+        }
+        16.67% {
+          opacity: 1;
+          transform: scaleY(1);
+        }
+        33.33% {
+          /* 关键帧的 animation-timing-function 管的是"从这一帧到下一帧"这一段
+             （不是"到这一帧为止"），所以 InQuint 必须写在退场段的起点 33.33%
+             这一帧上，写在终点 83.33% 上会变成管"停留段"，退场段反而继续沿用
+             默认的 --ease-out-quint——这是 component-dialog.html 那次同类写法
+             （在 64.71% 起点标注该帧的缓动）确认过的顺序。
+             这里写字面 cubic-bezier 而不是 var(--ease-in-quint)：实测 Chromium 在
+             @keyframes 内的逐帧 animation-timing-function 上不解析 var()，会静默
+             退回整条动画的默认缓动（拿 getAnimations()[0].effect.getKeyframes()
+             读实际生效值验证过，var() 版本读出来还是外层的 --ease-out-quint，
+             淡出因此整段都在用 OutQuint 的"先快后慢"而不是 InQuint 的"先慢后快"，
+             这是渲染引擎在这个具体位置的限制，不是规范要求）。数值必须与
+             _tokens.css / src/app.css 的 --ease-in-quint 保持一致，改 token 要记得
+             同步这里，同一处退让写法见 component-dialog.html 的
+             .dialog-motion-demo .dialog 那条同类注释。 */
+          opacity: 1;
+          transform: scaleY(1);
+          animation-timing-function: cubic-bezier(0.755, 0.05, 0.855, 0.06); /* = --ease-in-quint */
+        }
+        83.33%,
+        100% {
+          opacity: 0;
+          transform: scaleY(0.9);
+        }
       }
     </style>
   </head>
@@ -187,6 +252,32 @@
     </section>
 
     <section>
+      <h2>动效演示 Motion（04 号票修订新增）</h2>
+      <p class="note">
+        下面这张卡片用 CSS <code>animation</code> 自动循环播放淡入 → 停留 → 淡出，不依赖任何触发——
+        与上面的状态矩阵并列存在。用 <code>scaleY</code> 近似官方的高度从 90% 长到 100% 再收回
+        90%（<code>ResizeHeightTo</code>），文字会跟着轻微压扁，是已知的近似偏差，不是 bug。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="toast motion-toast-loop">
+              <div class="desc">音乐音量</div>
+              <div class="value">80%</div>
+              <div class="extra">MOUSEWHEEL</div>
+            </div>
+          </div>
+          <div class="state-label">
+            淡入/停留/淡出循环<br />
+            （淡入 <code>--duration-hover</code> 500ms <code>--ease-out-quint</code>；停留 500ms；
+            淡出 <code>--duration-toast-exit</code> 1500ms <code>--ease-in-quint</code>——逐字对应官方
+            <code>FadeOutFromOne(1500, Easing.InQuint)</code>）
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
       <h2>hover / active / disabled：本组件无此态</h2>
       <div class="na-callout">
         <div><b>hover / active / disabled 均不适用</b> — 官方 <code>Toast</code> 没有任何点击/悬停处理，
@@ -215,15 +306,18 @@
           </tr>
           <tr>
             <td>阴影</td>
-            <td>0 0 20px black/.20</td>
-            <td><code>--shadow-lg</code>（悬浮层级对齐大容器阴影档位）</td>
+            <td>内嵌高光 + 0 0 20px black/.20 + 冷灰柔光 0.14</td>
+            <td><code>--shadow-inset-highlight</code> + <code>--shadow-lg</code> + 内联 <code>hsl(245 20% 75% / .14)</code>（04 号票修订：<code>--shadow-lg</code> 单独一档黑影在 <code>--surface-1</code> 舞台底色上不可见，3× 截图核对过，见 component-button.html 的立体感注释；量级仍保留 <code>--shadow-lg</code> 对齐"悬浮层级"这条出处）</td>
+          </tr>
+          <tr>
+            <td>边框</td>
+            <td>1px solid --border-strong</td>
+            <td><code>--border-strong</code>（04 号票修订新增：官方没有描边，纯粹是让容器在近黑舞台底色上读出边界的经验取舍，理由同 component-dialog.html 的容器边框那条）</td>
           </tr>
           <tr>
             <td>底色</td>
-            <td>--surface-2</td>
-            <td><code>--surface-2</code>（偏离：官方是 <code>Color4.Black</code> + <code>Alpha 0.7</code> 的半透明黑；
-            令牌系统没有为容器背景单独定义带透明度的变体，且半透明黑在浅色调背景下会显得脏，
-            改用不透明的 <code>--surface-2</code> 实心底色，理由是与本批其余组件的容器底色规则保持一致）</td>
+            <td>渐变，顶 --surface-4 → 底 --surface-2</td>
+            <td><code>--surface-4</code> / <code>--surface-2</code>（04 号票修订：从纯色 <code>--surface-2</code> 平涂改渐变，两端各偏一档；官方是 <code>Color4.Black</code> + <code>Alpha 0.7</code> 的半透明黑，令牌系统没有为容器背景单独定义带透明度的变体，且半透明黑在浅色调背景下会显得脏，改用不透明实心渐变，理由与本批其余组件的容器底色规则保持一致）</td>
           </tr>
           <tr>
             <td>内边距</td>
@@ -258,8 +352,10 @@
           </tr>
           <tr>
             <td>淡入</td>
-            <td>500ms</td>
-            <td><code>--duration-hover</code>（= 官方 <code>FadeIn(500, OutQuint)</code> 数值相同，复用不新开档）</td>
+            <td>500ms OutQuint，含高度 90%→100%</td>
+            <td><code>--duration-hover</code> + <code>--ease-out-quint</code>（= 官方 <code>FadeIn(500, OutQuint)</code>
+            与同时进行的 <code>ResizeHeightTo(height, 500, OutQuint)</code> 数值相同，复用不新开档；04 号票修订：
+            「动效演示」新增了同步的高度动画，此前只标了透明度这一半）</td>
           </tr>
           <tr>
             <td>停留</td>
@@ -268,8 +364,11 @@
           </tr>
           <tr>
             <td>淡出</td>
-            <td>1500ms</td>
-            <td><code>--duration-toast-exit</code>（04 号票新增，= 官方 <code>FadeOutFromOne(1500, InQuint)</code> 逐字相同）</td>
+            <td>1500ms InQuint，含高度 100%→90%</td>
+            <td><code>--duration-toast-exit</code> + <code>--ease-in-quint</code>（04 号票新增：时长 = 官方
+            <code>FadeOutFromOne(1500, InQuint)</code> 逐字相同；<b>缓动 04 号票修订才补上</b>——03 号票的
+            <code>--tokens.css</code> 只给了 <code>--ease-out-quint</code> 一个方向，<code>--ease-in-quint</code>
+            是本次修订新增的镜像 token，见 <code>src/app.css</code> 里它自己的注释）</td>
           </tr>
         </tbody>
       </table>

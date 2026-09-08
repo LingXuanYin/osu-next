@@ -126,13 +126,19 @@
         top: 5px;
         border-radius: var(--radius-pill);
         background: var(--surface-5);
+        /* 立体感修订（04 号票修订）：轨道加一条内阴影卖"凹槽"——这条黑影在
+           --surface-5（比舞台底色亮不少）上有真实对比度，读得出来，不像
+           component-button.html 那次踩到的"黑影在近黑底色上不可见"问题
+           （那是外阴影落在近黑舞台上，这里是内阴影落在中灰轨道上，两种情形不同）。 */
+        box-shadow: inset 0 1px 2px hsl(0 0% 0% / 0.4);
         overflow: hidden;
       }
       .track .fill {
         position: absolute;
         inset: 0;
         width: 45%;
-        background: var(--accent);
+        /* 渐变修订（04 号票修订）：写法同 component-button.html 的 .btn-primary。 */
+        background: linear-gradient(180deg, hsl(var(--accent-h) 78% 72%), var(--accent) 45%, var(--accent-strong));
         border-radius: var(--radius-pill);
       }
       .nub {
@@ -146,12 +152,19 @@
         background: var(--accent);
         border: 3px solid var(--surface-1);
         box-sizing: border-box;
+        /* 立体感修订（04 号票修订）：静息态也给一圈很轻的同色相柔光（0.35），不是
+           只有 hover/拖拽的 .is-glow 才发光——纯色圆点贴在近黑舞台上完全没有轮廓，
+           这条最低限度的柔光让它在静息态也能看出"这是一个凸起的把手"，量级明显
+           弱于 .is-glow，不会跟 hover 态混淆。 */
+        box-shadow: 0 2px 6px hsl(var(--accent-h) 70% 50% / 0.35);
         transition:
           box-shadow var(--duration-click-flash) var(--ease-out-quint),
           left var(--duration-fast) var(--ease-out-quint);
       }
       .nub.is-glow {
-        box-shadow: 0 0 8px 2px hsl(var(--accent-h) 75% 62% / 0.6);
+        box-shadow:
+          0 2px 6px hsl(var(--accent-h) 70% 50% / 0.35),
+          0 0 8px 2px hsl(var(--accent-h) 75% 62% / 0.6);
       }
       .slider-wrap.is-active .fill,
       .slider-wrap.is-active .nub {
@@ -159,6 +172,96 @@
       }
       .slider-wrap.is-active .fill {
         width: 70%;
+      }
+
+      /* ============ 动效演示（04 号票修订新增） ============
+         参照 osu.Game/Graphics/UserInterface/Nub.cs 的 Glowing：拖拽开始时
+         main.FadeColour(GlowingAccentColour.Lighten(0.5f), 40, OutQuint) 再
+         .Then().FadeColour(GlowingAccentColour, 800, OutQuint)——40ms 冲到一个
+         比稳态发光色更亮的峰值，再花 800ms 回落到稳态发光色，不是直接从 0 淡入到
+         稳态；EdgeEffect 同理：40ms 冲到白 0.1，800ms 回落到稳态色 0.1。拖拽结束时
+         两者都用 800ms 淡回不发光。位移用 Nub.MoveToX(value, 250, OutQuint)，本组件
+         统一取 --duration-fast(300ms)（与状态矩阵的 active 态同一条既有偏离）。
+         位移的"移过去再移回来"是循环演示装置，不是官方行为——官方不会自己把
+         Nub 移回原位，这里只是为了让 infinite 循环能首尾相接。
+         周期换算（全部相对总时长 2740ms = 300 空闲 + 40 冲顶 + 800 回落
+         + 500 拖拽停留 + 800 松开回落 + 300 空闲 恢复移回）：
+           10.95% = 300/2740（开始拖拽）
+           12.41% = 340/2740（冲顶结束）
+           21.90% = 600/2740（位移完成，300ms 之后）
+           41.61% = 1140/2740（发光回落到稳态）
+           59.85% = 1640/2740（松手，位移开始移回）
+           70.80% = 1940/2740（位移移回完成）
+           89.05% = 2440/2740（发光完全淡出） */
+      .motion-slider-loop {
+        --slider-cycle: calc(300ms + 40ms + var(--duration-click-flash) + 500ms + var(--duration-click-flash) + 300ms);
+      }
+      .motion-slider-loop .fill {
+        animation: slider-motion-fill var(--slider-cycle) var(--ease-out-quint) infinite;
+      }
+      @keyframes slider-motion-fill {
+        0%,
+        10.95% {
+          width: 20%;
+        }
+        21.9%,
+        59.85% {
+          width: 75%;
+        }
+        70.8%,
+        100% {
+          width: 20%;
+        }
+      }
+      /* 位移与发光是同一个 .nub 元素上两条独立的 animation（逗号分隔，各自一份
+         @keyframes），而不是塞进一份关键帧——两者断点数量不同（发光比位移多两个
+         "冲顶/回落中点"断点），分开写更不容易对错行；都读同一个 --slider-cycle，
+         不会跑偏。 */
+      .motion-slider-loop .nub {
+        animation:
+          slider-motion-nub-pos var(--slider-cycle) var(--ease-out-quint) infinite,
+          slider-motion-glow var(--slider-cycle) var(--ease-out-quint) infinite;
+      }
+      @keyframes slider-motion-nub-pos {
+        0%,
+        10.95% {
+          left: 20%;
+        }
+        21.9%,
+        59.85% {
+          left: 75%;
+        }
+        70.8%,
+        100% {
+          left: 20%;
+        }
+      }
+      @keyframes slider-motion-glow {
+        0%,
+        10.95% {
+          background: var(--accent);
+          box-shadow: 0 2px 6px hsl(var(--accent-h) 70% 50% / 0.35);
+        }
+        12.41% {
+          /* 40ms 冲顶：比稳态发光色更亮更白的峰值，对应 Lighten(0.5) 与 EdgeEffect 白 0.1 */
+          background: hsl(var(--accent-h) 85% 85%);
+          box-shadow:
+            0 2px 6px hsl(var(--accent-h) 70% 50% / 0.35),
+            0 0 10px 3px hsl(0 0% 100% / 0.5);
+        }
+        41.61%,
+        59.85% {
+          /* 稳态发光：与 .nub.is-glow 数值一致 */
+          background: hsl(var(--accent-h) 78% 72%);
+          box-shadow:
+            0 2px 6px hsl(var(--accent-h) 70% 50% / 0.35),
+            0 0 8px 2px hsl(var(--accent-h) 75% 62% / 0.6);
+        }
+        89.05%,
+        100% {
+          background: var(--accent);
+          box-shadow: 0 2px 6px hsl(var(--accent-h) 70% 50% / 0.35);
+        }
       }
     </style>
   </head>
@@ -215,6 +318,31 @@
     </section>
 
     <section>
+      <h2>动效演示 Motion（04 号票修订新增）</h2>
+      <p class="note">
+        下面这张卡片用 CSS <code>animation</code> 自动循环播放拖拽过程，不依赖鼠标操作——与上面的
+        状态矩阵并列存在。Nub 位移来回摆动是循环演示装置（官方不会自己把 Nub 移回原位，这里只是为了让
+        <code>infinite</code> 循环首尾相接）；发光的"40ms 冲顶 → 800ms 回落到稳态 → 松开后 800ms 淡出"
+        节奏则逐字对应官方 <code>Nub.Glowing</code>。
+      </p>
+      <div class="state-grid">
+        <div class="state-cell">
+          <div class="state-stage">
+            <div class="slider-wrap motion-slider-loop">
+              <div class="track"><div class="fill"></div></div>
+              <div class="nub"></div>
+            </div>
+          </div>
+          <div class="state-label">
+            拖拽位移 + 发光循环<br />
+            （位移 <code>--duration-fast</code>；发光 40ms 冲顶 + <code>--duration-click-flash</code>
+            800ms 回落到稳态，松开后再 800ms 淡出，均 <code>--ease-out-quint</code>）
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
       <h2>空态 / 错误态：本组件无此态</h2>
       <div class="na-callout">
         <div><b>空态 不适用</b> — 滑块的 <code>Current</code> 是 <code>Bindable&lt;T&gt;</code>，
@@ -261,9 +389,24 @@
             <td><code>--surface-5</code>（官方 <code>colourProvider.Background5</code>）</td>
           </tr>
           <tr>
-            <td>轨道已填充色 / Nub 底色</td>
+            <td>轨道已填充色</td>
+            <td>渐变，顶 hsl(268 78% 72%) → --accent → 底 --accent-strong</td>
+            <td>写法同 <code>component-button.html</code> 的 <code>.btn-primary</code> 渐变（04 号票修订：从纯色 <code>--accent</code> 改渐变）。官方 <code>colourProvider.Highlight1</code></td>
+          </tr>
+          <tr>
+            <td>轨道凹槽内阴影</td>
+            <td>inset 0 1px 2px black/.4</td>
+            <td>04 号票修订新增，无对应令牌（数值太小、太场景化，不值得为它开一档）：官方无对应，纯粹是设计阶段发明的"凹槽"立体感——轨道底色 <code>--surface-5</code> 比舞台底色亮不少，内阴影在这个亮度上有真实对比度，不是 component-button.html 踩到的那种"黑影在近黑底色上不可见"情形</td>
+          </tr>
+          <tr>
+            <td>Nub 底色</td>
             <td>--accent</td>
             <td><code>--accent</code>（官方 <code>colourProvider.Highlight1</code>）</td>
+          </tr>
+          <tr>
+            <td>Nub 静息阴影</td>
+            <td>0 2px 6px 同色相柔光 0.35</td>
+            <td>04 号票修订新增，内联 <code>hsl(var(--accent-h) 70% 50% / .35)</code>：纯色圆点贴在近黑舞台上没有轮廓，给静息态一圈明显弱于 <code>.is-glow</code> 的柔光卖"凸起的把手"，写法同 component-button.html 按钮的同色相柔光取舍</td>
           </tr>
           <tr>
             <td>Nub 边框色</td>
@@ -279,9 +422,12 @@
           </tr>
           <tr>
             <td>发光过渡</td>
-            <td>800ms</td>
-            <td><code>--duration-click-flash</code>（偏离：官方是 40ms 冲到最亮 + 800ms 回落两段式，
-            静态令牌系统只取后一段的 800ms 做单段过渡近似）</td>
+            <td>40ms 冲顶 + 800ms 回落到稳态；松开 800ms 淡出</td>
+            <td><code>--duration-click-flash</code>（04 号票修订：不再只取 800ms 单段近似——官方
+            <code>Nub.Glowing</code> 确实是 <code>FadeColour(…Lighten(0.5f), 40, OutQuint).Then()
+            .FadeColour(…, 800, OutQuint)</code> 两段式，40ms 没有对应 token（数值太小太单一，不值得
+            开档），800ms 那一段就是 <code>--duration-click-flash</code>，「动效演示」已按这个真实
+            两段式播放，不再是单段近似）</td>
           </tr>
         </tbody>
       </table>
