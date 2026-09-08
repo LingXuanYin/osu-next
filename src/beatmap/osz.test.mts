@@ -1,0 +1,268 @@
+/**
+ * `osz.ts` 的行为测试：全部用 `fflate.zipSync` 现造的合成归档（MIT，不依赖任何真实社区谱面），
+ * 不依赖 DOM——`yieldToEventLoop` 在 Node 里天然退回 `setTimeout(resolve, 0)`（见其文档），这正是
+ * 本文件用来断言"主线程确实让出过"的钩子。
+ *
+ * 覆盖 10 号票验收清单里落在本文件的三条：
+ *   1. 大包导入不冻结页面——断言让出次数随归档体积增长（`yields-large-archive`）。
+ *   2. 同一谱面集的多个难度不会同时常驻解析结果——`DifficultyHandle.load()` 不做 memoization
+ *      （每次调用返回不同的对象引用）。
+ *   3. 坏 .osu 或坏难度不中断整包导入——一个难度解析失败，其余难度仍然正常出现在结果里。
+ * 另外覆盖：星级计算器是可选注入依赖（缺省不阻塞、抛错不阻塞）、`loadOszNarrow` 只解压
+ * .osu/.osb/被引用的背景音频而跳过视频与未被引用的 storyboard 贴图、`getArchiveFile` 的
+ * 大小写/斜杠归一化查找。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { zipSync } from 'fflate'
+import { loadOsz, loadOszNarrow, getArchiveFile, LOAD_OSZ_CHUNK_BYTES } from './osz.ts'
+
+const encoder = new TextEncoder()
+
+function validOsu(overrides: Partial<{ title: string; version: string; beatmapSetId: number }> = {}): Uint8Array {
+  const title = overrides.title ?? 'Test Track'
+  const version = overrides.version ?? 'Normal'
+  const beatmapSetId = overrides.beatmapSetId
+  const lines = [
+    'osu file format v14',
+    '',
+    '[General]',
+    'AudioFilename: audio.mp3',
+    'Mode: 0',
+    '',
+    '[Metadata]',
+    `Title:${title}`,
+    'Artist:Test Artist',
+    'Creator:Test Creator',
+    `Version:${version}`,
+    ...(beatmapSetId !== undefined ? [`BeatmapSetID:${beatmapSetId}`] : []),
+    '',
+    '[Difficulty]',
+    'HPDrainRate:5',
+    'CircleSize:4',
+    'OverallDifficulty:5',
+    'ApproachRate:5',
+    'SliderMultiplier:1.4',
+    'SliderTickRate:1',
+    '',
+    '[TimingPoints]',
+    '0,500,4,2,0,50,1,0',
+    '',
+    '[HitObjects]',
+    '100,100,1000,1,0,0:0:0:0:',
+    '200,100,1500,1,0,0:0:0:0:',
+    '',
+  ]
+  return encoder.encode(lines.join('\n'))
+}
+
+test('loadOsz: 一份归档里的多个难度都能正确解析出 meta', async () => {
+  const archive = await loadOsz(
+    zipSync({
+      'easy.osu': validOsu({ version: 'Easy' }),
+      'hard.osu': validOsu({ version: 'Hard' }),
+      'audio.mp3': new Uint8Array([1, 2, 3]),
+    }).buffer as ArrayBuffer,
+  )
+
+  assert.equal(archive.difficulties.size, 2)
+  assert.equal(archive.difficulties.get('easy.osu')?.meta.version, 'Easy')
+  assert.equal(archive.difficulties.get('hard.osu')?.meta.version, 'Hard')
+  assert.equal(archive.difficulties.get('easy.osu')?.meta.mode, 'osu')
+  assert.equal(archive.difficulties.get('easy.osu')?.meta.title, 'Test Track')
+  // BPM 与时长确实是从 timingPoints/hitObjects 算出来的，不是留空的占位——夹具里唯一一条
+  // timing point 是 beatLength=500（120 BPM），两个物件相隔 500ms。
+  assert.equal(archive.difficulties.get('easy.osu')?.meta.bpmMin, 120)
+  assert.equal(archive.difficulties.get('easy.osu')?.meta.bpmMax, 120)
+  assert.equal(archive.difficulties.get('easy.osu')?.meta.lengthMs, 500)
+  // meta 不含 hitObjects——只应包含浏览/排序需要的字段。
+  assert.equal('hitObjects' in (archive.difficulties.get('easy.osu')?.meta as object), false)
+})
+
+test('loadOsz: 一份难度内容异常（连表头都没有的空字节）不影响其余难度正常收录', async () => {
+  // parseBeatmap 本身是 CLAUDE.md 记录的"总函数"（08 号票的范围：坏行跳过、连空输入都回退成
+  // 默认值而不是抛异常），所以在 osz.ts 这一层几乎不可能真的用纯文本内容触发它向上抛错——这里
+  // 验证的是"即使某个难度的解析结果空得几乎没用（0 物件、标题是默认值），也照样被正常收录、不
+  // 会被当成异常吞掉、也不会影响同一归档里其它难度"，与"坏 .osz 整档打不开"（见 storage/import.ts
+  // 的测试，那里用真正非法的 zip 字节触发 unzipSync 抛错）互补，合起来覆盖 10 号票验收清单里
+  // "坏 .osz 或坏难度不中断整包导入"这一条的两个子情形。
+  const archive = await loadOsz(
+    zipSync({
+      'good.osu': validOsu({ version: 'Good' }),
+      'empty.osu': new Uint8Array(0),
+    }).buffer as ArrayBuffer,
+  )
+
+  assert.equal(archive.difficulties.size, 2)
+  assert.equal(archive.difficulties.get('good.osu')?.meta.version, 'Good')
+  assert.ok(archive.difficulties.has('empty.osu'))
+})
+
+test('loadOsz: DifficultyHandle.load() 不做 memoization——每次调用都是新对象、重新解析', async () => {
+  const archive = await loadOsz(zipSync({ 'diff.osu': validOsu() }).buffer as ArrayBuffer)
+  const handle = archive.difficulties.get('diff.osu')
+  assert.ok(handle)
+
+  const first = await handle!.load()
+  const second = await handle!.load()
+
+  // 同一份归档、同一个难度、连续两次 load()：内容相等，但不是同一个对象引用——证明没有缓存
+  // 已解析结果，"常驻的是字节，延迟的是解析"这条 2026-07 OOM 修法在类型/行为两层都站得住。
+  assert.notStrictEqual(first, second)
+  assert.deepEqual(first.hitObjects.length, second.hitObjects.length)
+  assert.equal(first.metadata.title, second.metadata.title)
+})
+
+test('loadOsz: 星级计算器是可选注入——缺省时留 0，抛错时也不中断整包导入', async () => {
+  const archiveNoCalculator = await loadOsz(zipSync({ 'diff.osu': validOsu() }).buffer as ArrayBuffer)
+  assert.equal(archiveNoCalculator.difficulties.get('diff.osu')?.meta.starRating, 0)
+
+  const archiveThrowing = await loadOsz(zipSync({ 'diff.osu': validOsu() }).buffer as ArrayBuffer, {
+    calculateStarRating: () => {
+      throw new Error('计算器坏了')
+    },
+  })
+  assert.equal(archiveThrowing.difficulties.size, 1)
+  assert.equal(archiveThrowing.difficulties.get('diff.osu')?.meta.starRating, 0)
+
+  const archiveWithCalculator = await loadOsz(zipSync({ 'diff.osu': validOsu() }).buffer as ArrayBuffer, {
+    calculateStarRating: async (beatmap) => (beatmap.metadata.title === 'Test Track' ? 4.2 : 0),
+  })
+  assert.equal(archiveWithCalculator.difficulties.get('diff.osu')?.meta.starRating, 4.2)
+})
+
+test('loadOsz: 大包导入让出主线程的次数比小包多（分块预算真的在起作用）', async () => {
+  const originalSetTimeout = globalThis.setTimeout
+  let yieldCalls = 0
+  // yieldToEventLoop 在没有 requestAnimationFrame 的环境（Node）里退回 setTimeout(resolve, 0)——
+  // 用这个钩子数"确实让出过几次"，不用真的量墙钟时间。
+  // @ts-expect-error 测试用途的临时替身，签名故意比真实 setTimeout 窄。
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+    if (ms === 0) yieldCalls++
+    return originalSetTimeout(fn, ms)
+  }) as typeof setTimeout
+
+  try {
+    yieldCalls = 0
+    await loadOsz(zipSync({ 'diff.osu': validOsu() }).buffer as ArrayBuffer)
+    const smallArchiveYields = yieldCalls
+
+    yieldCalls = 0
+    const bigPayload = new Uint8Array(LOAD_OSZ_CHUNK_BYTES * 2)
+    await loadOsz(
+      zipSync({
+        'diff.osu': validOsu(),
+        'video.avi': bigPayload,
+      }).buffer as ArrayBuffer,
+    )
+    const bigArchiveYields = yieldCalls
+
+    // 小包也会让出（每个难度固定让出一次），但大包因为跨过字节预算线，必须多让出至少一次——
+    // 否则说明分块预算根本没在生效，退化回了一次不可中断的整档 inflate。
+    assert.ok(
+      bigArchiveYields > smallArchiveYields,
+      `大包应比小包让出更多次事件循环，实际 大包=${bigArchiveYields} 小包=${smallArchiveYields}`,
+    )
+  } finally {
+    globalThis.setTimeout = originalSetTimeout
+  }
+})
+
+test('loadOszNarrow: 分块预算对窄解压同样生效——.osb 是窄路径唯一会被真正 inflate 的大 entry', async () => {
+  // `importOszFiles`（storage/import.ts）导入时走的是 loadOszNarrow，不是 loadOsz——上一条测试只
+  // 证明了 loadOsz 那条路径的分块预算在起作用，这一条专门补上"导入实际调用的那条路径"。用一个大
+  // .osb 而不是大 video：video 从第一遍 filter 就被排除，永远不会进 unzipChunked 的产出字节统计；
+  // .osb 会被 Pass 1 的窄 filter 选中（只是不解析其内容），是窄路径里唯一能真正撑起预算线的大 entry。
+  const originalSetTimeout = globalThis.setTimeout
+  let yieldCalls = 0
+  // @ts-expect-error 测试用途的临时替身，签名故意比真实 setTimeout 窄。
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+    if (ms === 0) yieldCalls++
+    return originalSetTimeout(fn, ms)
+  }) as typeof setTimeout
+
+  try {
+    yieldCalls = 0
+    await loadOszNarrow(zipSync({ 'diff.osu': validOsu() }).buffer as ArrayBuffer)
+    const smallArchiveYields = yieldCalls
+
+    yieldCalls = 0
+    const bigStoryboard = encoder.encode('//'.repeat((LOAD_OSZ_CHUNK_BYTES * 2) / 2))
+    await loadOszNarrow(
+      zipSync({
+        'diff.osu': validOsu(),
+        'story.osb': bigStoryboard,
+      }).buffer as ArrayBuffer,
+    )
+    const bigArchiveYields = yieldCalls
+
+    assert.ok(
+      bigArchiveYields > smallArchiveYields,
+      `大 .osb 应比小包让出更多次事件循环，实际 大包=${bigArchiveYields} 小包=${smallArchiveYields}`,
+    )
+  } finally {
+    globalThis.setTimeout = originalSetTimeout
+  }
+})
+
+test('loadOszNarrow: 只解压 .osu/.osb 与被引用的背景音频，视频与未被引用的贴图不解压', async () => {
+  const osu = encoder.encode(
+    [
+      'osu file format v14',
+      '',
+      '[General]',
+      'AudioFilename: audio.mp3',
+      'Mode: 0',
+      '',
+      '[Metadata]',
+      'Title:Test Track',
+      'Artist:Test Artist',
+      'Creator:Test Creator',
+      'Version:Normal',
+      '',
+      '[Difficulty]',
+      'HPDrainRate:5',
+      'CircleSize:4',
+      'OverallDifficulty:5',
+      'ApproachRate:5',
+      'SliderMultiplier:1.4',
+      'SliderTickRate:1',
+      '',
+      '[Events]',
+      '0,0,"bg.jpg",0,0',
+      'Video,0,"video.avi"',
+      '',
+      '[TimingPoints]',
+      '0,500,4,2,0,50,1,0',
+      '',
+      '[HitObjects]',
+      '100,100,1000,1,0,0:0:0:0:',
+      '',
+    ].join('\n'),
+  )
+
+  const archive = await loadOszNarrow(
+    zipSync({
+      'diff.osu': osu,
+      'story.osb': encoder.encode('[Events]\n'),
+      'audio.mp3': new Uint8Array([1, 2, 3]),
+      'bg.jpg': new Uint8Array([4, 5, 6]),
+      'video.avi': new Uint8Array(2000), // 被引用为视频——绝不能被解压
+      'sb-sprite.png': new Uint8Array([7, 8, 9]), // storyboard 贴图，没被 .osu 直接引用——不解压
+    }).buffer as ArrayBuffer,
+  )
+
+  assert.equal(archive.difficulties.size, 1)
+  assert.equal(archive.difficulties.get('diff.osu')?.meta.hasStoryboard, true)
+  assert.ok(getArchiveFile(archive, 'diff.osu'))
+  assert.ok(getArchiveFile(archive, 'story.osb'))
+  assert.ok(getArchiveFile(archive, 'audio.mp3'))
+  assert.ok(getArchiveFile(archive, 'bg.jpg'))
+  assert.equal(getArchiveFile(archive, 'video.avi'), undefined)
+  assert.equal(getArchiveFile(archive, 'sb-sprite.png'), undefined)
+})
+
+test('getArchiveFile: 大小写与反斜杠差异不影响查找', async () => {
+  const archive = await loadOsz(zipSync({ 'Sub\\BG.JPG': new Uint8Array([1, 2, 3]) }).buffer as ArrayBuffer)
+  assert.deepEqual(getArchiveFile(archive, 'sub/bg.jpg'), new Uint8Array([1, 2, 3]))
+})

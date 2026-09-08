@@ -1,0 +1,321 @@
+// .osz（zip）归档的纯客户端解压——全部走 fflate，没有服务器往返。
+//
+// 10 号票范围边界：本文件只负责"归档字节 → 惰性可解析结构"，不负责持久化落盘（见
+// src/storage/library.ts）、不负责谱面身份哈希（见 beatmapHash.ts，那边反过来依赖本文件的
+// `getArchiveFile`）、也不负责难度计算本身——星级计算是 12 号票的职责，本文件把它当一个可选
+// 注入的纯函数依赖（`StarRatingCalculator`），缺省时每个难度的 starRating 留 0，绝不因为调用方
+// 还没接上难度计算模块就阻塞或报错。
+
+import { unzipSync } from 'fflate'
+import type { Beatmap, RulesetId } from './types.ts'
+import { parseBeatmap } from './parser.ts'
+
+/** 分块解压时，每一批"实际产出字节"（不是 zip 中央目录声明的字节，见下）的让出预算。
+ *
+ *  必须按实际产出字节而不是声明字节计——早期版本按 zip 中央目录里 entry 声明的 uncompressed
+ *  size 分批，正常情况下两者一致，但两个真实（非合成）病态 mania 难度（各自压缩后 inflate 出
+ *  约 23MB 几乎逐行重复的物件行）曾经出现"声明字节走到预算线之前，实际 inflate 已经产出了远超
+ *  预算的字节"的情形，导致分块退化回一次不可中断的整档 inflate。按实际产出字节计预算不依赖 zip
+ *  中央目录是否诚实。
+ *
+ *  这也是 2026-07 那次 OOM 事故（一个谱面集 7 个六万物件难度同时常驻）的另一半修法——见
+ *  `DifficultyHandle.load` 的头注释，那一半管的是"常驻内存"，这一半管的是"解压本身别冻住主线程"。 */
+export const LOAD_OSZ_CHUNK_BYTES = 1_000_000
+
+/** 让出一次事件循环。优先用 `requestAnimationFrame`（浏览器里天然按渲染帧节奏让出），DOM 不存在
+ *  时退回宏任务——`loadOsz`/`loadOszNarrow` 的单测直接在 Node 里跑（没有 DOM），这个回退分支正是
+ *  为了让它们仍然可测：测试可以 monkey-patch 全局 `setTimeout` 来断言"确实让出过"。 */
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+    else setTimeout(resolve, 0)
+  })
+}
+
+/** 星级计算的注入点——12 号票的 `DifficultyCalculator` 落地后，调用方传一个包着
+ *  `calculate(beatmap, mode).starRating` 的闭包进来即可，本文件不 import 任何难度计算模块。
+ *  允许同步或异步返回，允许抛错（调用方按"这个难度算不出星级，别把整包导入拖垮"处理，见
+ *  `buildDifficultyMeta`）。 */
+export type StarRatingCalculator = (beatmap: Beatmap) => number | Promise<number>
+
+/**
+ * 一份难度在"浏览/排序/列表"场景下需要的全部字段——不含 `hitObjects`。这是"常驻的是字节，延迟的
+ * 是解析"这条设计的类型层保证：只要一个消费者只需要这些字段（选歌页列表、谱面库轻量索引镜像），
+ * 它就永远不必持有一份完整解析出的 `Beatmap`。
+ */
+export interface DifficultyMeta {
+  difficultyFilename: string
+  title: string
+  titleUnicode: string
+  artist: string
+  artistUnicode: string
+  creator: string
+  version: string
+  tags: string[]
+  mode: RulesetId
+  cs: number
+  ar: number
+  od: number
+  hp: number
+  bpmMin: number
+  bpmMax: number
+  lengthMs: number
+  /** `current` 计算器、无 mod 的星级，导入/首次浏览时急算一次。0 表示"还没有计算器可用"或
+   *  "这份难度算星级时抛了错"（`buildDifficultyMeta` 会吞掉那个错误，见其注释），不代表真实
+   *  0 星，消费方不应把它当作"已确认是 0 星"来展示。 */
+  starRating: number
+  hasStoryboard: boolean
+  hasVideo: boolean
+  audioFilename: string
+  previewTime: number
+  backgroundFile: string | null
+  beatmapId: number
+  /** 官方谱面集提交后嵌入文件的 ID；未提交/自制谱面固定是解析器的默认值 -1。存储层用它做
+   *  "重导入是否算同一谱面集的新版本"判据，见 storage/import.ts。 */
+  beatmapSetId: number
+}
+
+/**
+ * 一份难度的惰性句柄。`meta` 立即可用（浏览/排序不需要解析整份谱面）；`load()` 才会真正解析出
+ * 完整 `Beatmap`（含 `hitObjects`）。
+ *
+ * 2026-07 OOM 修法：`BeatmapArchive.difficulties` 如果直接映射到已解析完毕的 `Beatmap`，打开/浏览
+ * 一个归档就会让**每一个**难度的 `hitObjects` 同时常驻——对一个动辄几万物件、七个难度的谱面集，这
+ * 曾经直接 OOM。`load()` 让只需要列表/排序/筛选字段的调用方白拿 `meta`，只为它真正要展示/开始游玩
+ * 的**那一个**难度付解析成本。
+ *
+ * 刻意不在这里做 memoization：每次调用 `load()` 都从归档里已经常驻的原始字节重新解析。需要结果活得
+ * 比一次交互更久的调用方（当前选中的难度、正在游玩的那一局）自己持有返回的 `Beatmap`，就像持有其它
+ * 任何状态一样——不缓存是本文件的责任边界，"要不要缓存、缓存多久"交给调用方决定。
+ */
+export interface DifficultyHandle {
+  meta: DifficultyMeta
+  load(): Promise<Beatmap>
+}
+
+/** 一份已加载的 .osz：每个文件的原始字节，按归档内相对路径为键。 */
+export interface BeatmapArchive {
+  files: Map<string, Uint8Array>
+  /** 归档里找到的难度，文件名 -> 惰性句柄（见 `DifficultyHandle`）。每个句柄的 `meta` 已经解析
+   *  完毕；调用 `.load()` 才能拿到完整 `Beatmap`。 */
+  difficulties: Map<string, DifficultyHandle>
+}
+
+export interface LoadOszOptions {
+  calculateStarRating?: StarRatingCalculator
+}
+
+/**
+ * `unzipSync(data)` 的分块、让出主线程版本——产出与一次性 `unzipSync(data, {filter})` 完全相同的
+ * 文件集合，只是分摊到多个事件循环回合上。`shouldInclude` 缺省选中所有 entry（`loadOsz` 的用法）；
+ * `loadOszNarrow` 的两遍窄解压各传一个更窄的判据，让"只解压一部分 entry"与"大 entry 也不会阻塞
+ * 主线程"这两件事互不冲突——窄解压过去的实现里这一步是一次不分块的 `unzipSync` 调用，对绝大多数
+ * 归档没问题，但 `LOAD_OSZ_CHUNK_BYTES` 文档里提到的两个真实病态 mania 难度（各 ~23MB）恰恰会落在
+ * 这条"只解压 .osu"的窄路径里，不该只有 `loadOsz` 那条路径有让出保护。
+ */
+async function unzipChunked(
+  data: Uint8Array,
+  shouldInclude: (name: string) => boolean = () => true,
+): Promise<Record<string, Uint8Array>> {
+  // 先枚举匹配 entry 的名字、不 inflate 任何字节——filter 回调对每个中央目录条目都会触发一次，
+  // 只在这里记录名字、永远返回 false，就意味着这一遍不产出任何字节。
+  const entryNames: string[] = []
+  unzipSync(data, {
+    filter: (file) => {
+      if (shouldInclude(file.name)) entryNames.push(file.name)
+      return false
+    },
+  })
+
+  const out: Record<string, Uint8Array> = {}
+  let producedSinceYield = 0
+
+  for (const name of entryNames) {
+    const part = unzipSync(data, { filter: (file) => file.name === name })
+    Object.assign(out, part)
+    producedSinceYield += part[name]?.length ?? 0
+    if (producedSinceYield >= LOAD_OSZ_CHUNK_BYTES) {
+      producedSinceYield = 0
+      await yieldToEventLoop()
+    }
+  }
+
+  return out
+}
+
+function timingBpms(beatmap: Beatmap): number[] {
+  // `beatmap.timingPoints` 本身就已经只是"真正定义 BPM"的那一批（`ControlPointInfo.timingPoints`
+  // 与承载 SV 的 `difficultyPoints` 是分开两个集合，见 controlPoints.ts），不需要再筛一次
+  // "uninherited"——只需要防守 beatLength 非正的病态数据，避免除出 Infinity/负 BPM。
+  return beatmap.timingPoints.filter((tp) => tp.beatLength > 0).map((tp) => 60000 / tp.beatLength)
+}
+
+function estimateLengthMs(beatmap: Beatmap): number {
+  const objects = beatmap.hitObjects
+  if (objects.length === 0) return 0
+  const first = objects[0]
+  const last = objects[objects.length - 1]
+  const end = last.kind === 'spinner' || last.kind === 'maniaHold' ? last.endTime : last.time
+  return Math.max(0, Math.max(first.time, end) - first.time)
+}
+
+/** 从一份已解析的 `Beatmap` 建出 `DifficultyMeta`——`loadOsz`/`loadOszNarrow` 共用的唯一一处。
+ *  在调用方那个"beatmap 局部变量仍在作用域内"的一次循环迭代里同步调用（`calculateStarRating` 除外
+ *  的部分都是同步的），调用方随后必须让 `beatmap` 出作用域（见 `loadOsz` 循环里的说明）——这正是
+ *  "同一时刻只有一个难度的 hitObjects 常驻"这条保证的落地方式。 */
+async function buildDifficultyMeta(
+  name: string,
+  beatmap: Beatmap,
+  hasOsb: boolean,
+  calculateStarRating?: StarRatingCalculator,
+): Promise<DifficultyMeta> {
+  const bpms = timingBpms(beatmap)
+  let starRating = 0
+  if (calculateStarRating) {
+    try {
+      starRating = await calculateStarRating(beatmap)
+    } catch {
+      // 一个病态谱面让计算器抛错，不能拖垮整包导入——0 只是排序时排在最前，和归档实现历来的行为
+      // 一致，不代表"已确认零星"（见 DifficultyMeta.starRating 的文档）。
+    }
+  }
+  return {
+    difficultyFilename: name,
+    title: beatmap.metadata.title,
+    titleUnicode: beatmap.metadata.titleUnicode,
+    artist: beatmap.metadata.artist,
+    artistUnicode: beatmap.metadata.artistUnicode,
+    creator: beatmap.metadata.creator,
+    version: beatmap.metadata.version,
+    tags: beatmap.metadata.tags,
+    mode: beatmap.general.mode,
+    cs: beatmap.difficulty.circleSize,
+    ar: beatmap.difficulty.approachRate,
+    od: beatmap.difficulty.overallDifficulty,
+    hp: beatmap.difficulty.hpDrainRate,
+    bpmMin: bpms.length ? Math.round(Math.min(...bpms)) : 0,
+    bpmMax: bpms.length ? Math.round(Math.max(...bpms)) : 0,
+    lengthMs: estimateLengthMs(beatmap),
+    starRating,
+    hasStoryboard: hasOsb,
+    hasVideo: !!beatmap.videoFile,
+    audioFilename: beatmap.general.audioFilename,
+    previewTime: beatmap.general.previewTime,
+    backgroundFile: beatmap.backgroundFile,
+    beatmapId: beatmap.metadata.beatmapId,
+    beatmapSetId: beatmap.metadata.beatmapSetId,
+  }
+}
+
+/** 某个 `DifficultyHandle.load()` 背后的无状态重新解析——从归档里已经常驻的原始字节重新
+ *  `parseBeatmap`。刻意不 memoize，见 `DifficultyHandle` 的文档。 */
+function reparseOne(files: Map<string, Uint8Array>, name: string): () => Promise<Beatmap> {
+  return async () => {
+    const bytes = files.get(name)
+    if (!bytes) throw new Error(`osz: ${name} is no longer present in this archive`)
+    // 解析本身可能很重（见 LOAD_OSZ_CHUNK_BYTES 的文档），解析前先让出一次，给调用方的加载态
+    // UI 一个绘制机会。
+    await yieldToEventLoop()
+    return parseBeatmap(new TextDecoder('utf-8').decode(bytes))
+  }
+}
+
+/** 完整解压一份 .osz：每个文件的原始字节都进 `files`（游玩前必须这样——渲染需要背景/视频/
+ *  storyboard 贴图，音效需要谱面自带采样）。大包场景下，分块 + 按实际产出字节让出（见
+ *  `LOAD_OSZ_CHUNK_BYTES`）避免这一步冻住主线程。 */
+export async function loadOsz(fileData: ArrayBuffer, options: LoadOszOptions = {}): Promise<BeatmapArchive> {
+  const unzipped = await unzipChunked(new Uint8Array(fileData))
+  const files = new Map<string, Uint8Array>(Object.entries(unzipped))
+  const hasOsb = [...files.keys()].some((n) => n.toLowerCase().endsWith('.osb'))
+
+  const difficulties = new Map<string, DifficultyHandle>()
+  const decoder = new TextDecoder('utf-8')
+  for (const [name, bytes] of files) {
+    if (!name.toLowerCase().endsWith('.osu')) continue
+    try {
+      // `beatmap` 只在这一次循环迭代里存活——它的 meta 在这里同步提取完，随后存进 handle 的
+      // `load` 闭包只捕获 `files`/`name`，从不捕获这个 `beatmap`，所以下一次循环开始前它就已经
+      // 可以被回收。这正是"同一时刻只有一个难度的 hitObjects 常驻"的实际落地，不是靠约定，是靠
+      // 闭包捕获了什么。
+      const beatmap = parseBeatmap(decoder.decode(bytes))
+      const meta = await buildDifficultyMeta(name, beatmap, hasOsb, options.calculateStarRating)
+      difficulties.set(name, { meta, load: reparseOne(files, name) })
+    } catch (err) {
+      // 一个难度解析失败不能拖垮整包导入——见 CLAUDE.md 记录的"总函数"要求；parseBeatmap 自身
+      // 已经很少抛错，这里的 try/catch 是最后一道防线（比如非法 UTF-8 字节序列）。
+      console.warn(`osz: failed to parse ${name}`, err)
+    }
+    // 单个难度物件数很大时，光是这一次 parseBeatmap 调用本身就可能占大半秒——按难度数（而不是
+    // 按字节预算）让出一次，避免多难度谱面集把这些时间连成一整段不可中断的阻塞。
+    await yieldToEventLoop()
+  }
+
+  return { files, difficulties }
+}
+
+function normalizeArchiveName(name: string): string {
+  return name.replace(/\\/g, '/').toLowerCase()
+}
+
+/**
+ * 窄解压：只用于浏览（选歌页列表/星级排序），不用于真正开始游玩。只解压：
+ *   - `.osu` 难度文件本身（每个难度仍然完整解析，星级/BPM/时长这些字段都准）；
+ *   - `.osb` storyboard 文件（用于 `hasStoryboard` 标记，文本体积很小）；
+ *   - 被至少一个难度引用到的背景图与音频文件；
+ * 视频与 storyboard 贴图/动画素材**根本不解压**——它们往往是整份归档里最重的部分，浏览列表不需要
+ * 它们，真正进入游玩时会走 `loadOsz` 的完整解压。fflate 的逐 entry `filter` 保证被跳过的条目从未
+ * 被 inflate 过（不是"inflate 完再丢弃"）。
+ *
+ * 需要两遍扫描中央目录（filter 检查本身不 inflate 任何内容，很便宜）：背景/音频引用集合只有解析完
+ * 所有 `.osu` 之后才知道。
+ */
+export async function loadOszNarrow(fileData: ArrayBuffer, options: LoadOszOptions = {}): Promise<BeatmapArchive> {
+  const data = new Uint8Array(fileData)
+
+  // 第一遍——只解压 .osu（与 .osb，体积很小），保证每个难度都能完整解析。走 unzipChunked 而不是
+  // 一次性 unzipSync：.osu 本身通常很小，但 LOAD_OSZ_CHUNK_BYTES 文档里记录的两个真实病态 mania
+  // 难度（各 ~23MB）恰好会落在这一遍里，窄解压不该因为"只解压一小部分文件"就被认为不需要分块。
+  const osuUnzipped = await unzipChunked(data, (name) => {
+    const n = name.toLowerCase()
+    return n.endsWith('.osu') || n.endsWith('.osb')
+  })
+
+  const files = new Map<string, Uint8Array>(Object.entries(osuUnzipped))
+  const hasOsb = [...files.keys()].some((n) => n.toLowerCase().endsWith('.osb'))
+  const difficulties = new Map<string, DifficultyHandle>()
+  const decoder = new TextDecoder('utf-8')
+  const referenced = new Set<string>()
+  for (const [name, bytes] of files) {
+    if (!name.toLowerCase().endsWith('.osu')) continue
+    try {
+      // 与 loadOsz 相同的作用域纪律：beatmap 只在这一次迭代里存活。
+      const beatmap = parseBeatmap(decoder.decode(bytes))
+      const meta = await buildDifficultyMeta(name, beatmap, hasOsb, options.calculateStarRating)
+      difficulties.set(name, { meta, load: reparseOne(files, name) })
+      if (beatmap.backgroundFile) referenced.add(normalizeArchiveName(beatmap.backgroundFile))
+      if (beatmap.general.audioFilename) referenced.add(normalizeArchiveName(beatmap.general.audioFilename))
+      // 刻意不加 beatmap.videoFile——不解压视频正是这个函数存在的意义。
+    } catch (err) {
+      console.warn(`osz: failed to parse ${name}`, err)
+    }
+    await yieldToEventLoop()
+  }
+
+  // 第二遍——只解压被引用到的背景/音频资源（跳过视频与 storyboard 贴图素材），同样走分块。
+  if (referenced.size > 0) {
+    const assetUnzipped = await unzipChunked(data, (name) => referenced.has(normalizeArchiveName(name)))
+    for (const [name, bytes] of Object.entries(assetUnzipped)) files.set(name, bytes)
+  }
+
+  return { files, difficulties }
+}
+
+/** 按归档内相对路径查找一个文件的原始字节，忽略大小写与斜杠方向差异（引用它的 .osu 字段与实际
+ *  归档条目名有时大小写或分隔符不一致）。 */
+export function getArchiveFile(archive: BeatmapArchive, filename: string): Uint8Array | undefined {
+  const normalized = normalizeArchiveName(filename)
+  for (const [name, bytes] of archive.files) {
+    if (normalizeArchiveName(name) === normalized) return bytes
+  }
+  return undefined
+}
