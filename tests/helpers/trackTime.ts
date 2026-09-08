@@ -45,6 +45,28 @@ export interface TrackTimeCapture {
  * 找到一次这条公式。
  */
 export function trackTimeMsFromCapture(capture: TrackTimeCapture, currentContextTimeSec: number): number {
+  // ── 适用范围的运行期护栏（2026-09-08 加，由 09 号票的 AudioClock 落地时发现）──────────────
+  //
+  // 这条公式**只在三个前提下**与 `AudioClock.getCurrentTimeMs()` 数学等价：
+  //   (1) userOffsetMs === 0（没有校准 UI 参与）
+  //   (2) rate === 1        —— 公式里没有乘速率项
+  //   (3) trackOffsetMs >= 0 —— 公式锚定在 `start()` 的**调用时刻**，而时钟支持负数谱面时间
+  //       （前奏/倒计时：谱面时间还没到 0 时真正出声会被推迟到虚拟位置到达 0，
+  //       此时 `offset` 被钳到 0 而 `when` 被推后，公式没用到 `when`，差值等于整个前奏时长）。
+  //
+  // 前提之外**不是「误差略大」，是会静默错开一整个量级**——正好是本文件当初要修的那类错误。
+  // 所以越界就抛，不返回一个看起来合理的错值：这个仓库的规矩是**任何东西都不许被静默忽略**。
+  //
+  // 要解除限制而不是绕过它：(2) 给公式补上速率项；(3) 改成锚定 `start()` 的 `when` 参数
+  // （`Math.max(when ?? 0, ctx.currentTime)`）。两者都要连同一条会红的测试一起加。
+  if (capture.trackOffsetMs < 0) {
+    throw new Error(
+      `trackTimeMsFromCapture: 收到负数 trackOffsetMs (${capture.trackOffsetMs})。` +
+        '该公式锚定 start() 的调用时刻，而负数谱面时间（前奏/倒计时）会把真正出声推迟到 when，' +
+        '两者会差出整个前奏时长。先给公式补上 when 锚定再用。',
+    )
+  }
+
   const latencyMs = (capture.outputLatencySec ?? capture.baseLatencySec) * 1000
   return capture.trackOffsetMs + (currentContextTimeSec - capture.contextTimeAtStartSec) * 1000 - latencyMs
 }

@@ -1,0 +1,179 @@
+/**
+ * `AudioManager.ts` 的机制正确性测试：全局唯一 context、三总线拓扑、音量语义（线性 0..1、
+ * 精确 0 用瞬时赋值、非零用渐近补间）。
+ *
+ * Node 没有 `AudioContext`，这里用一个假实现挂到 `globalThis.AudioContext`——`AudioManager`
+ * 内部只在 `#ensure()` 里 `new AudioContext()`，构造 `AudioManager` 本身不触发（懒加载），
+ * 所以每条用例可以先装好假 context 再 `new AudioManager()`，互不干扰。
+ *
+ * `.mts` 后缀跳过 `tsconfig.app.json` 的静态类型检查，只靠 `node --test` 运行时断言，
+ * 与 `src/design/overlayColourProvider.test.mts` 同一套约定。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AudioManager } from './AudioManager.ts'
+
+class FakeAudioParam {
+  value: number
+  calls: Array<{ method: string; args: number[] }> = []
+
+  constructor(initial: number) {
+    this.value = initial
+  }
+
+  setValueAtTime(value: number, time: number): void {
+    this.value = value
+    this.calls.push({ method: 'setValueAtTime', args: [value, time] })
+  }
+
+  setTargetAtTime(value: number, time: number, tau: number): void {
+    this.value = value
+    this.calls.push({ method: 'setTargetAtTime', args: [value, time, tau] })
+  }
+}
+
+class FakeGainNode {
+  gain = new FakeAudioParam(1)
+  connectedTo: unknown[] = []
+  connect(dest: unknown): void {
+    this.connectedTo.push(dest)
+  }
+  disconnect(): void {}
+}
+
+class FakeAudioContext {
+  currentTime = 0
+  state: 'suspended' | 'running' | 'closed' = 'running'
+  destination = { marker: 'destination' }
+  instanceId: number
+
+  static instanceCount = 0
+
+  constructor() {
+    FakeAudioContext.instanceCount += 1
+    this.instanceId = FakeAudioContext.instanceCount
+  }
+
+  createGain(): FakeGainNode {
+    return new FakeGainNode()
+  }
+
+  resume(): Promise<void> {
+    this.state = 'running'
+    return Promise.resolve()
+  }
+}
+
+/** 每条用例独立安装一份假 `AudioContext`，避免用例之间通过 `globalThis` 互相影响。 */
+function installFakeAudioContext(): void {
+  FakeAudioContext.instanceCount = 0
+  ;(globalThis as unknown as { AudioContext: unknown }).AudioContext = FakeAudioContext
+}
+
+test('context 全局唯一：多次访问只创建一次 AudioContext', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  assert.equal(manager.isInitialized, false)
+
+  const ctx1 = manager.context as unknown as FakeAudioContext
+  manager.masterGain // 触发另一条访问路径，同样必须走缓存而不是重新 #ensure()
+  const ctx2 = manager.context as unknown as FakeAudioContext
+
+  assert.equal(ctx1, ctx2)
+  assert.equal(FakeAudioContext.instanceCount, 1, '禁止创建第二个 AudioContext')
+  assert.equal(manager.isInitialized, true)
+})
+
+test('三总线拓扑：music/effect 都串联进 master，master 接到 destination', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+
+  const master = manager.masterGain as unknown as FakeGainNode
+  const music = manager.musicGain as unknown as FakeGainNode
+  const effect = manager.effectGain as unknown as FakeGainNode
+  const ctx = manager.context as unknown as FakeAudioContext
+
+  assert.deepEqual(master.connectedTo, [ctx.destination])
+  assert.deepEqual(music.connectedTo, [master])
+  assert.deepEqual(effect.connectedTo, [master])
+})
+
+test('默认音量在 [0,1] 范围内，三档一致', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  const v = manager.volumes
+  for (const key of ['master', 'music', 'effect'] as const) {
+    assert.ok(v[key] >= 0 && v[key] <= 1, `${key} 音量必须落在 0..1`)
+  }
+})
+
+test('setVolumes 精确到 0 用 setValueAtTime，非零用 setTargetAtTime(tau=0.01)', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  const music = manager.musicGain as unknown as FakeGainNode
+
+  manager.setVolumes({ music: 0.42 })
+  let last = music.gain.calls.at(-1)
+  assert.equal(last?.method, 'setTargetAtTime')
+  assert.equal(last?.args[0], 0.42, '音量是线性振幅，原样传入，不做 dB 曲线映射')
+  assert.equal(last?.args[2], 0.01)
+
+  manager.setVolumes({ music: 0 })
+  last = music.gain.calls.at(-1)
+  assert.equal(last?.method, 'setValueAtTime', '精确静音必须是瞬时赋值，不能是渐近补间')
+  assert.equal(last?.args[0], 0)
+})
+
+test('setVolumes 会 clamp 到 [0,1]', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  manager.setVolumes({ master: 5 })
+  assert.equal(manager.volumes.master, 1)
+  manager.setVolumes({ master: -3 })
+  assert.equal(manager.volumes.master, 0)
+})
+
+test('setVolumes 只改传入的那几档，未传的保持原值', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  manager.setVolumes({ master: 0.5, music: 0.5, effect: 0.5 })
+  manager.setVolumes({ music: 0.9 })
+  const v = manager.volumes
+  assert.equal(v.master, 0.5)
+  assert.equal(v.music, 0.9)
+  assert.equal(v.effect, 0.5)
+})
+
+test('subscribe 收到变更后的快照；退订后不再收到', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  const seen: number[] = []
+  const unsubscribe = manager.subscribe((v) => seen.push(v.master))
+
+  manager.setVolumes({ master: 0.3 })
+  assert.deepEqual(seen, [0.3])
+
+  unsubscribe()
+  manager.setVolumes({ master: 0.7 })
+  assert.deepEqual(seen, [0.3], '退订后不应该再收到回调')
+})
+
+test('setVolumes 无实际变化时不触发监听器（值 clamp 后相同也算无变化）', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  manager.setVolumes({ master: 0.5 })
+  let calls = 0
+  manager.subscribe(() => {
+    calls++
+  })
+  manager.setVolumes({ master: 0.5 })
+  assert.equal(calls, 0)
+})
+
+test('volumes 快照是拷贝，外部修改不影响内部状态', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  const snapshot = manager.volumes
+  snapshot.master = 0
+  assert.notEqual(manager.volumes.master, 0)
+})
