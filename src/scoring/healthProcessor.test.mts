@@ -393,3 +393,127 @@ test('taiko TaikoHealthProcessorTest：TestNoFailAfterMaxResult（7 行，恒不
     assert.equal(hp.hasFailed, false, `maxResult=${row.maxResult} kind=${row.taikoObjectKind}`);
   }
 });
+
+// --- 11 号票自建：apply/revert 对称性回归（Q12 架构要求，非官方数值验收面）---
+// "回退 N 步后的状态等于只应用前 (总数-N) 步的状态"，四个 HealthProcessor 各一条。
+// HealthProcessor 的 revert 是直接读回 `healthAtJudgement`/`failedAtJudgement` 快照（不像
+// ScoreProcessor 的运行时累加量那样用减法回退），理论上不存在浮点累积误差，断言用精确相等。
+
+function lcgSeeded(seed: number): () => number {
+  let s = seed;
+  return () => {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    return s / 0x7fffffff;
+  };
+}
+
+test('apply/revert 对称性（Q12 自建回归）：osu! DrainingHealthProcessor 回退 N 步 == 只应用前 (总数-N) 步', () => {
+  const total = 30;
+  const revertSteps = 11;
+  const rand = lcgSeeded(7);
+
+  const descriptors = Array.from({ length: total }, (_, i) => ({
+    maxResult: HitResult.Great,
+    endTimeMs: i * 500,
+  }));
+  const types = descriptors.map(() => (rand() < 0.75 ? HitResult.Great : HitResult.Miss));
+
+  const full = new DrainingHealthProcessor(-1000);
+  full.applyBeatmap(descriptors, { hpSetting: 5 });
+  const results = types.map((type, i) => createJudgementResult({ type, maxResult: HitResult.Great, endTimeMs: i * 500 }));
+  for (const r of results) full.applyResult(r);
+  for (let i = 0; i < revertSteps; i++) full.revertResult(results[results.length - 1 - i]!);
+
+  const partial = new DrainingHealthProcessor(-1000);
+  partial.applyBeatmap(descriptors, { hpSetting: 5 });
+  types.slice(0, total - revertSteps).forEach((type, i) => {
+    partial.applyResult(createJudgementResult({ type, maxResult: HitResult.Great, endTimeMs: i * 500 }));
+  });
+
+  assert.equal(full.health, partial.health);
+  assert.equal(full.hasFailed, partial.hasFailed);
+});
+
+test('apply/revert 对称性（Q12 自建回归）：taiko TaikoHealthProcessor 回退 N 步 == 只应用前 (总数-N) 步', () => {
+  const total = 30;
+  const revertSteps = 11;
+  const rand = lcgSeeded(11);
+
+  const descriptors = Array.from({ length: total }, (_, i) => ({
+    maxResult: HitResult.Great,
+    taikoObjectKind: 'normal' as const,
+    endTimeMs: i * 500,
+  }));
+  const types = descriptors.map(() => (rand() < 0.75 ? HitResult.Great : HitResult.Miss));
+
+  const full = new TaikoHealthProcessor();
+  full.applyBeatmapWithDifficulty(descriptors, 5);
+  const results = types.map((type) =>
+    createJudgementResult({ type, maxResult: HitResult.Great, taikoObjectKind: 'normal' }),
+  );
+  for (const r of results) full.applyResult(r);
+  for (let i = 0; i < revertSteps; i++) full.revertResult(results[results.length - 1 - i]!);
+
+  const partial = new TaikoHealthProcessor();
+  partial.applyBeatmapWithDifficulty(descriptors, 5);
+  types.slice(0, total - revertSteps).forEach((type) => {
+    partial.applyResult(createJudgementResult({ type, maxResult: HitResult.Great, taikoObjectKind: 'normal' }));
+  });
+
+  assert.equal(full.health, partial.health);
+  assert.equal(full.hasFailed, partial.hasFailed);
+});
+
+test('apply/revert 对称性（Q12 自建回归）：catch CatchHealthProcessor 回退 N 步 == 只应用前 (总数-N) 步', () => {
+  const total = 30;
+  const revertSteps = 11;
+  const rand = lcgSeeded(13);
+
+  const descriptors = Array.from({ length: total }, (_, i) => ({
+    maxResult: HitResult.Great,
+    endTimeMs: i * 500,
+  }));
+  const types = descriptors.map(() => (rand() < 0.75 ? HitResult.Great : HitResult.Miss));
+
+  const full = new CatchHealthProcessor(-1000);
+  full.applyBeatmap(descriptors, { hpSetting: 5 });
+  const results = types.map((type, i) => createJudgementResult({ type, maxResult: HitResult.Great, endTimeMs: i * 500 }));
+  for (const r of results) full.applyResult(r);
+  for (let i = 0; i < revertSteps; i++) full.revertResult(results[results.length - 1 - i]!);
+
+  const partial = new CatchHealthProcessor(-1000);
+  partial.applyBeatmap(descriptors, { hpSetting: 5 });
+  types.slice(0, total - revertSteps).forEach((type, i) => {
+    partial.applyResult(createJudgementResult({ type, maxResult: HitResult.Great, endTimeMs: i * 500 }));
+  });
+
+  assert.equal(full.health, partial.health);
+  assert.equal(full.hasFailed, partial.hasFailed);
+});
+
+test('apply/revert 对称性（Q12 自建回归）：mania ManiaHealthProcessor 回退 N 步 == 只应用前 (总数-N) 步', () => {
+  const total = 30;
+  const revertSteps = 11;
+  const rand = lcgSeeded(17);
+
+  const descriptors = Array.from({ length: total }, (_, i) => ({
+    maxResult: HitResult.Perfect,
+    endTimeMs: i * 500,
+  }));
+  const types = descriptors.map(() => (rand() < 0.75 ? HitResult.Perfect : HitResult.Miss));
+
+  const full = new ManiaHealthProcessor(-1000);
+  full.applyBeatmap(descriptors, { hpSetting: 5 });
+  const results = types.map((type, i) => createJudgementResult({ type, maxResult: HitResult.Perfect, endTimeMs: i * 500 }));
+  for (const r of results) full.applyResult(r);
+  for (let i = 0; i < revertSteps; i++) full.revertResult(results[results.length - 1 - i]!);
+
+  const partial = new ManiaHealthProcessor(-1000);
+  partial.applyBeatmap(descriptors, { hpSetting: 5 });
+  types.slice(0, total - revertSteps).forEach((type, i) => {
+    partial.applyResult(createJudgementResult({ type, maxResult: HitResult.Perfect, endTimeMs: i * 500 }));
+  });
+
+  assert.equal(full.health, partial.health);
+  assert.equal(full.hasFailed, partial.hasFailed);
+});
