@@ -1,0 +1,200 @@
+// 对照 `osu.Game.Rulesets.Osu.Difficulty.OsuDifficultyCalculator`
+// （`git show pinned-b11b274d:osu.Game.Rulesets.Osu/Difficulty/OsuDifficultyCalculator.cs`）。
+//
+// 只做 current（16 号票 Note 6：不建 classic 分支）。`Version` 常量对齐官方
+// `OsuDifficultyCalculator.Version`，供未来的持久化星级缓存失效判断用——纯内部标记，不是产品可见
+// 的版本切换（14 号票草稿 §2.1）。
+
+import type { Beatmap } from '../../beatmap/types.ts'
+import { buildOsuBeatmapModel, type OsuBeatmapModel } from './objectModel.ts'
+import { buildOsuDifficultyHitObjects } from './preprocessing.ts'
+import { Aim } from './skills/aim.ts'
+import { Speed } from './skills/speed.ts'
+import { Reading } from './skills/reading.ts'
+import { Flashlight } from './skills/flashlight.ts'
+import { HarmonicSkill } from '../skillBase.ts'
+import { clockRateForMods } from '../rateMods.ts'
+import { norm, pow } from '../mathUtils.ts'
+import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
+
+/** `OsuDifficultyCalculator.Version`。 */
+export const OSU_DIFFICULTY_VERSION = 20260706
+
+/** `OsuPerformanceCalculator.PERFORMANCE_NORM_EXPONENT`/`PERFORMANCE_BASE_MULTIPLIER`。 */
+const PERFORMANCE_NORM_EXPONENT = 1.1
+const PERFORMANCE_BASE_MULTIPLIER = 1.12
+
+export interface OsuDifficultyAttributes {
+  readonly starRating: number
+  readonly maxCombo: number
+  readonly aimRating: number
+  readonly speedRating: number
+  readonly flashlightRating: number
+  readonly readingRating: number
+  readonly sliderFactor: number
+}
+
+/** `OsuDifficultyCalculator.SumCognitionDifficulty`。 */
+function sumCognitionDifficulty(reading: number, flashlight: number): number {
+  if (reading <= 0) return flashlight
+  if (flashlight <= 0) return reading
+  return norm(PERFORMANCE_NORM_EXPONENT, reading, flashlight * Math.min(1.0, Math.max(0.25, flashlight / reading)))
+}
+
+function calculateAimDifficultyRating(difficultyValue: number): number {
+  return pow(difficultyValue, 0.63) * 0.02275
+}
+
+function calculateDifficultyRating(difficultyValue: number): number {
+  return Math.sqrt(difficultyValue) * 0.0675
+}
+
+function osuPerformanceFromDifficulty(difficulty: number): number {
+  return 4.0 * pow(difficulty, 3)
+}
+
+function calculateStarRating(basePerformance: number): number {
+  return Math.cbrt(basePerformance * PERFORMANCE_BASE_MULTIPLIER)
+}
+
+// 官方 `OsuDifficultyCalculator.CreateDifficultyAttributes` 对空谱面直接 `new OsuDifficultyAttributes { Mods = mods }`——
+// 所有数值字段落在 C# `double` 默认值 0（包括 SliderFactor，尽管非空谱面时 SliderFactor 的自然取值范围是 (0,1]）。
+const EMPTY_ATTRIBUTES: OsuDifficultyAttributes = { starRating: 0, maxCombo: 0, aimRating: 0, speedRating: 0, flashlightRating: 0, readingRating: 0, sliderFactor: 0 }
+
+export interface TimedOsuDifficultyAttributes {
+  readonly time: number
+  readonly attributes: OsuDifficultyAttributes
+}
+
+/**
+ * 对齐 `DifficultyCalculator.Calculate(mods)`：算出整谱的最终难度。
+ *
+ * `gate` 默认 `NEVER_YIELD_GATE`（不真正让出，`tick()` 只是一次即时 resolve 的 Promise）——worker
+ * 里的生产路径会传入 `createChunkGate(...)` 的真实闸门；两者除了运行时是否真的让出事件循环之外，
+ * 走的是完全相同的代码与迭代顺序，这就是"插入让出不改变数值结果"这条保证的构造性来源
+ * （`chunkYield.ts` 头注释）。`DifficultyCalculator.calculate` 接口本就要求 `Promise` 返回
+ * （14 号票草稿 §2.1：2026-07 主线程冻结修复的既有教训），本函数天然满足。
+ */
+export async function calculateOsuDifficulty(beatmap: Beatmap, mods: readonly string[] = [], gate: ChunkGate = NEVER_YIELD_GATE): Promise<OsuDifficultyAttributes> {
+  const model = buildOsuBeatmapModel(beatmap)
+  if (model.objects.length === 0) return EMPTY_ATTRIBUTES
+
+  const clockRate = clockRateForMods(mods)
+  const hitObjects = buildOsuDifficultyHitObjects(model.objects, clockRate, model.hitWindows.great, model.preemptMs, model.timeFadeInMs, model.radius)
+
+  const includeFlashlight = mods.includes('FL')
+  const hasHiddenMod = mods.includes('HD')
+
+  const aim = new Aim(mods, true, model.radius)
+  const aimWithoutSliders = new Aim(mods, false, model.radius)
+  const speed = new Speed(mods)
+  const reading = new Reading(mods, hasHiddenMod)
+  const flashlight = includeFlashlight ? new Flashlight(mods, hitObjects.length, model.radius, { hidden: hasHiddenMod, hiddenOnlyFadeApproachCircles: false }) : null
+
+  for (const dho of hitObjects) {
+    aim.process(dho)
+    aimWithoutSliders.process(dho)
+    speed.process(dho)
+    reading.process(dho)
+    flashlight?.process(dho)
+    // 只在这里、两次完整物件处理之间，闸门才有机会真正让出——绝不出现在单个 evaluator 内部。
+    await gate.tick()
+  }
+
+  return computeAttributesFromProcessedSkills(aim, aimWithoutSliders, speed, reading, flashlight, model.maxCombo)
+}
+
+/**
+ * 对齐 `DifficultyCalculator.CalculateTimed(mods)`：逐个物件推进，在每个物件的 `EndTime` 记一次
+ * 当时的难度快照——用于验证「逐时刻星级收敛到总星级」这条隐藏不变量（`TestTimedExtended`）。
+ *
+ * 官方实现用一个 `ProgressiveCalculationBeatmap`（只增量暴露到当前为止的 hit object 子集）反复调用
+ * `CreateDifficultyHitObjects`/`CreateSkills`，本质是"物件数组前缀 → 独立算一次"。这里直接复用同一批
+ * 已经构建好的 `hitObjects`/`skills` 增量 process，数值等价但不必每步重建物件与半径/preempt 这些
+ * 谱面级常量（它们本就不随物件前缀变化）。
+ */
+export function calculateOsuDifficultyTimed(beatmap: Beatmap, mods: readonly string[] = []): TimedOsuDifficultyAttributes[] {
+  const model = buildOsuBeatmapModel(beatmap)
+  if (model.objects.length === 0) return []
+
+  const clockRate = clockRateForMods(mods)
+  const hitObjects = buildOsuDifficultyHitObjects(model.objects, clockRate, model.hitWindows.great, model.preemptMs, model.timeFadeInMs, model.radius)
+
+  const includeFlashlight = mods.includes('FL')
+  const hasHiddenMod = mods.includes('HD')
+
+  const aim = new Aim(mods, true, model.radius)
+  const aimWithoutSliders = new Aim(mods, false, model.radius)
+  const speed = new Speed(mods)
+  const reading = new Reading(mods, hasHiddenMod)
+  const flashlight = includeFlashlight ? new Flashlight(mods, hitObjects.length, model.radius, { hidden: hasHiddenMod, hiddenOnlyFadeApproachCircles: false }) : null
+
+  const results: TimedOsuDifficultyAttributes[] = []
+
+  // `beatmap.HitObjects` 的每一个物件（不是每一个 difficulty hit object，两者相差 1：第一个物件
+  // 没有对应的 difficulty hit object）都会推进 `progressiveBeatmap` 并产出一条时刻快照；官方用
+  // `difficultyObjects[currentIndex].BaseObject.GetEndTime() <= obj.GetEndTime()` 判断该把哪些
+  // difficulty hit object 喂给 skill——这里用物件数组下标直接对齐，等价且更直接。
+  let currentIndex = 0
+  let maxComboSoFar = comboContributionOf(model.objects[0])
+
+  for (let objIndex = 0; objIndex < model.objects.length; objIndex++) {
+    if (objIndex > 0) maxComboSoFar += comboContributionOf(model.objects[objIndex])
+
+    const objEndTime = model.objects[objIndex].endTime
+
+    while (currentIndex < hitObjects.length && hitObjects[currentIndex].baseObject.endTime <= objEndTime) {
+      const dho = hitObjects[currentIndex]
+      aim.process(dho)
+      aimWithoutSliders.process(dho)
+      speed.process(dho)
+      reading.process(dho)
+      flashlight?.process(dho)
+      currentIndex++
+    }
+
+    const snapshot = computeAttributesFromProcessedSkills(aim, aimWithoutSliders, speed, reading, flashlight, maxComboSoFar)
+    // 官方记的时刻是 `obj.GetEndTime()`（圆圈等于 StartTime，滑条/转盘是真正的结束时刻），不是 StartTime。
+    results.push({ time: objEndTime, attributes: snapshot })
+  }
+
+  return results
+}
+
+function comboContributionOf(object: OsuBeatmapModel['objects'][number]): number {
+  if (object.kind === 'slider') return object.nested.length
+  return 1
+}
+
+function computeAttributesFromProcessedSkills(
+  aim: Aim,
+  aimWithoutSliders: Aim,
+  speed: Speed,
+  reading: Reading,
+  flashlight: Flashlight | null,
+  maxCombo: number,
+): OsuDifficultyAttributes {
+  const aimDifficultyValue = aim.difficultyValue()
+  const aimNoSlidersDifficultyValue = aimWithoutSliders.difficultyValue()
+  const speedDifficultyValue = speed.difficultyValue()
+  const readingDifficultyValue = reading.difficultyValue()
+
+  const sliderFactor = aimDifficultyValue > 0 ? calculateAimDifficultyRating(aimNoSlidersDifficultyValue) / calculateAimDifficultyRating(aimDifficultyValue) : 1
+
+  const aimRating = calculateAimDifficultyRating(aimDifficultyValue)
+  const speedRating = calculateDifficultyRating(speedDifficultyValue)
+  const readingRating = calculateDifficultyRating(readingDifficultyValue)
+  const flashlightRating = flashlight !== null ? calculateDifficultyRating(flashlight.difficultyValue()) : 0.0
+
+  const baseAimPerformance = osuPerformanceFromDifficulty(aimRating)
+  const baseSpeedPerformance = HarmonicSkill.difficultyToPerformance(speedRating)
+  const baseReadingPerformance = HarmonicSkill.difficultyToPerformance(readingRating)
+  const baseFlashlightPerformance = Flashlight.difficultyToPerformance(flashlightRating)
+  const baseCognitionPerformance = sumCognitionDifficulty(baseReadingPerformance, baseFlashlightPerformance)
+
+  const basePerformance = norm(PERFORMANCE_NORM_EXPONENT, baseAimPerformance, baseSpeedPerformance, baseCognitionPerformance)
+
+  const starRating = calculateStarRating(basePerformance)
+
+  return { starRating, maxCombo, aimRating, speedRating, flashlightRating, readingRating, sliderFactor }
+}

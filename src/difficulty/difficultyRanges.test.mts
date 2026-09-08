@@ -1,0 +1,86 @@
+// AR→preempt / OD→命中窗口 / CS→半径 换算的回归测试。
+//
+// **本文件的存在理由**：本票开发期间曾把 `difficultyRange(difficulty, min, mid, max)` 的调用参数
+// 顺序传反——`DifficultyRange` 是按位置定义的记录（第一参数永远是"难度 0 时的值"、第三参数永远是
+// "难度 10 时的值"，不是数值大小），preempt/命中窗口都随难度增大而**减小**，把 MIN/MAX 按数值大小
+// 传参而非按官方声明顺序传参，会让 AR/OD 越高、preempt/窗口反而越大。这个 bug 曾把 diffcalc-test
+// 的星级算出 +30% 的误差且只出现在 AR/OD 明显偏离 5 的谱面；修复后 `very-fast-slider`/`nan-slider`
+// 两个夹具的星级从约 4% 偏差变为精确匹配，diffcalc-test 的 TestTimedExtended 前 8 个纯圆圈时间点
+// 也全部转为精确匹配（见 `osu/calculator.test.mts`）。下面的边界值断言就是防止这个方向的错误再次发生。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { fround32, difficultyRange, difficultyRangeInt, arToPreemptMs, preemptToFadeInMs, csToScale, csToRadius, odToHitWindows, PREEMPT_MIN, PREEMPT_MAX, OBJECT_RADIUS } from './difficultyRanges.ts'
+
+test('fround32 是 Math.fround 的直接别名', () => {
+  assert.equal(fround32(9.3), Math.fround(9.3))
+  assert.notEqual(fround32(9.3), 9.3) // 9.3 在 float32 下不能精确表示，widen 回 double 后应可观察到差异
+})
+
+test('difficultyRange 在 difficulty=0/5/10 精确取 min/mid/max，5 为中点', () => {
+  assert.equal(difficultyRange(0, 1800, 1200, 450), 1800)
+  assert.equal(difficultyRange(5, 1800, 1200, 450), 1200)
+  assert.equal(difficultyRange(10, 1800, 1200, 450), 450)
+})
+
+test('difficultyRangeInt 向零截断（Math.trunc），不是向下取整', () => {
+  // 构造一个会产出负的非整数中间值的场景，验证 trunc 而非 floor 语义
+  assert.equal(difficultyRangeInt(2.5, 10, 0, -10), Math.trunc(difficultyRange(2.5, 10, 0, -10)))
+})
+
+test('arToPreemptMs 在 AR=0/5/10 精确取官方 PREEMPT_RANGE 端点 1800/1200/450', () => {
+  assert.equal(arToPreemptMs(0), 1800)
+  assert.equal(arToPreemptMs(5), 1200)
+  assert.equal(arToPreemptMs(10), 450)
+  assert.equal(PREEMPT_MIN, 450)
+  assert.equal(PREEMPT_MAX, 1800)
+})
+
+test('arToPreemptMs(8.3) = 704（AR>5 时 preempt 随 AR 增大而减小，不是增大）', () => {
+  // 手算核对：8.3>5, ratio=(8.3-5)/5=0.66, 1200+(450-1200)*0.66=1200-495=705（double 精度）；
+  // float32 存储舍入后 AR 8.3 的实际值与 705 的截断点相差一格，得到 704——这正是 float32 建模
+  // 那条不变量（CLAUDE.md「四条接缝」/`fround32` 头注释）在这个具体输入上的体现。
+  assert.equal(arToPreemptMs(8.3), 704)
+})
+
+test('AR 取一位小数的 101 个值里，float32 与 double 路径的 preempt 截断结果有 40 个不同——不是可忽略的边缘情况', () => {
+  let mismatches = 0
+  for (let i = 0; i <= 100; i++) {
+    const ar = i / 10
+    const withFloat32 = arToPreemptMs(ar)
+    const withoutFloat32 = difficultyRangeInt(ar, PREEMPT_MAX, 1200, PREEMPT_MIN)
+    if (withFloat32 !== withoutFloat32) mismatches++
+  }
+  assert.equal(mismatches, 40)
+})
+
+test('preemptToFadeInMs 在 preempt>=PREEMPT_MIN 时恒为 400，小于时按比例线性缩短', () => {
+  assert.equal(preemptToFadeInMs(1800), 400)
+  assert.equal(preemptToFadeInMs(450), 400) // 恰好等于 PREEMPT_MIN
+  assert.equal(preemptToFadeInMs(225), 200) // 一半，一半的淡入时间
+})
+
+test('csToScale 在 CS=5 时 ratio=0，只剩 BROKEN_GAMEFIELD_ROUNDING_FUDGE 的缩放', () => {
+  const scale = csToScale(5)
+  // (1.0/2) * 1.00041 = 0.500205
+  assert.ok(Math.abs(scale - 0.500205) < 1e-6)
+})
+
+test('csToRadius = OBJECT_RADIUS(64) * csToScale，CS 越大半径越小', () => {
+  assert.equal(csToRadius(5), fround32(OBJECT_RADIUS * csToScale(5)))
+  assert.ok(csToRadius(0) > csToRadius(5))
+  assert.ok(csToRadius(5) > csToRadius(10))
+})
+
+test('odToHitWindows 在 OD=0/5/10 精确取官方三档窗口端点，且随 OD 增大而收窄', () => {
+  assert.deepEqual(odToHitWindows(0), { great: 79.5, ok: 139.5, meh: 199.5, miss: 400 })
+  assert.deepEqual(odToHitWindows(5), { great: 49.5, ok: 99.5, meh: 149.5, miss: 400 })
+  assert.deepEqual(odToHitWindows(10), { great: 19.5, ok: 59.5, meh: 99.5, miss: 400 })
+})
+
+test('odToHitWindows 三档窗口在任意 OD 下保持 great < ok < meh（严格递增的宽容度）', () => {
+  for (const od of [0, 2.5, 5, 7, 9.5, 10]) {
+    const w = odToHitWindows(od)
+    assert.ok(w.great < w.ok)
+    assert.ok(w.ok < w.meh)
+  }
+})
