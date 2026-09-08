@@ -6,6 +6,10 @@
     "module": "esnext",
     "types": ["svelte", "vite/client"],
     "allowArbitraryExtensions": true,
+    /* 源码里的相对 import 一律带 `.ts` 或 `.mts` 扩展名：`node --test` 直接跑原生 TypeScript，
+     * 而 ESM 不做扩展名推断，不写就解析不到。tsconfig.node.json 早就开着这一项，
+     * 建 src 下第一批模块时才发现 app 这份漏了。本项要求 noEmit（本文件已有）。 */
+    "allowImportingTsExtensions": true,
     "noEmit": true,
     /**
      * Typecheck JS in `.svelte` and `.js` files by default.
