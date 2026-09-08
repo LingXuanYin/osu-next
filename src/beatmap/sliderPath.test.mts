@@ -148,7 +148,7 @@ test('TestSliderLengthExtensionEdgeCase: 末两点重合时不按 ExpectedDistan
 // 事实就能核实的性质，抓的是"曲线求值本身有没有明显翻车"这类问题。
 // ---------------------------------------------------------------------------
 
-test('PERFECT_CURVE：三点构成的半圆——弧长精确为 πr，采样点数匹配 PathApproximator 的 amountPoints 公式', () => {
+test('PERFECT_CURVE：三点构成的半圆——内接折线弦长和逼近但不超过 πr，采样点数匹配 PathApproximator 的 amountPoints 公式', () => {
   // 头位置 (0,0)，三个相对控制点 (0,0)/(100,100)/(200,0) 构成一个圆心在 (100,0)、半径 100 的
   // 半圆（验算见本文件开发过程：以 (100,0) 为圆心到三点距离都是 100，thetaRange=π）。
   const controlPoints = parseSliderPath('P|100:100|200:0', pos(0, 0), 128)
