@@ -1,0 +1,169 @@
+<!-- @dsCard group="Design Tokens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tokens · 色板 / 底色层次 / 可 tint 无彩色底</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 64ch;
+        margin: 0 0 var(--space-md);
+      }
+      .row {
+        display: flex;
+        gap: var(--space-sm);
+        flex-wrap: wrap;
+      }
+      .swatch {
+        width: 96px;
+      }
+      .chip {
+        height: 64px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-subtle);
+      }
+      .label {
+        margin-top: var(--space-2xs);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+      }
+      .accent-demo {
+        display: flex;
+        gap: var(--space-sm);
+        align-items: center;
+      }
+      .accent-swatch {
+        padding: var(--space-sm) var(--space-md);
+        border-radius: var(--radius-sm);
+        font-size: var(--font-size-caption1);
+      }
+      .tint-demo {
+        display: flex;
+        gap: var(--space-md);
+        align-items: flex-end;
+      }
+      .tint-stack {
+        display: grid;
+        gap: 2px;
+      }
+      .tint-cell {
+        width: 72px;
+        height: 28px;
+      }
+      .tint-cell:first-child {
+        border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+      }
+      .tint-cell:last-child {
+        border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>色板 / 底色层次 / 可 tint 无彩色底</h1>
+
+    <section>
+      <h2>中性色阶 --gray-50 … --gray-950</h2>
+      <p class="note">带极轻冷紫调（hue 245）而非纯灰。供全局外壳（工具栏/HUD/弹窗）使用，不随四个主题屏换相。</p>
+      <div class="row">
+        <div class="swatch"><div class="chip" style="background: var(--gray-50)"></div><div class="label">gray-50</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-100)"></div><div class="label">gray-100</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-200)"></div><div class="label">gray-200</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-300)"></div><div class="label">gray-300</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-400)"></div><div class="label">gray-400</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-500)"></div><div class="label">gray-500</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-600)"></div><div class="label">gray-600</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-700)"></div><div class="label">gray-700</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-800)"></div><div class="label">gray-800</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-900)"></div><div class="label">gray-900</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--gray-950)"></div><div class="label">gray-950</div></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>底色层次 --surface-1 … --surface-6</h2>
+      <p class="note">1 最深/最底（页面背景），6 最浅/最上（tooltip/popover 一类的最高层级）。</p>
+      <div class="row">
+        <div class="swatch"><div class="chip" style="background: var(--surface-1)"></div><div class="label">surface-1</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--surface-2)"></div><div class="label">surface-2</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--surface-3)"></div><div class="label">surface-3</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--surface-4)"></div><div class="label">surface-4</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--surface-5)"></div><div class="label">surface-5</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--surface-6)"></div><div class="label">surface-6</div></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>文字 / 边框语义 token</h2>
+      <div class="row">
+        <div class="swatch"><div class="chip" style="background: var(--text-primary)"></div><div class="label">text-primary</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--text-secondary)"></div><div class="label">text-secondary</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--text-muted)"></div><div class="label">text-muted</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--text-disabled)"></div><div class="label">text-disabled</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--border-subtle)"></div><div class="label">border-subtle</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--border-default)"></div><div class="label">border-default</div></div>
+        <div class="swatch"><div class="chip" style="background: var(--border-strong)"></div><div class="label">border-strong</div></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>app 级强调色 --accent-*（复用主菜单色相 268）</h2>
+      <div class="accent-demo">
+        <span class="accent-swatch" style="background: var(--accent-subtle); color: var(--surface-1)">accent-subtle</span>
+        <span class="accent-swatch" style="background: var(--accent); color: var(--surface-1)">accent</span>
+        <span class="accent-swatch" style="background: var(--accent-strong); color: var(--text-primary)">accent-strong</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>可 tint 的无彩色底 --tint-base-0 … --tint-base-5</h2>
+      <p class="note">
+        严格 S=0，任何要被 ruleset <code>.tint</code> 相乘染色的元素只能引用这一组，不得引用上面的
+        --accent-*/下方的功能色表。右侧演示同一组灰阶乘以 --judgement-great 后的效果——
+        乘出来的仍是干净的单一色相；如果左侧灰阶本身带色相，乘出来会发浑。
+      </p>
+      <div class="tint-demo">
+        <div class="tint-stack">
+          <div class="tint-cell" style="background: var(--tint-base-0)"></div>
+          <div class="tint-cell" style="background: var(--tint-base-1)"></div>
+          <div class="tint-cell" style="background: var(--tint-base-2)"></div>
+          <div class="tint-cell" style="background: var(--tint-base-3)"></div>
+          <div class="tint-cell" style="background: var(--tint-base-4)"></div>
+          <div class="tint-cell" style="background: var(--tint-base-5)"></div>
+        </div>
+        <div class="tint-stack" style="background-color: var(--judgement-great); background-blend-mode: multiply;">
+          <div class="tint-cell" style="background: var(--tint-base-0); mix-blend-mode: multiply;"></div>
+          <div class="tint-cell" style="background: var(--tint-base-1); mix-blend-mode: multiply;"></div>
+          <div class="tint-cell" style="background: var(--tint-base-2); mix-blend-mode: multiply;"></div>
+          <div class="tint-cell" style="background: var(--tint-base-3); mix-blend-mode: multiply;"></div>
+          <div class="tint-cell" style="background: var(--tint-base-4); mix-blend-mode: multiply;"></div>
+          <div class="tint-cell" style="background: var(--tint-base-5); mix-blend-mode: multiply;"></div>
+        </div>
+        <span class="label" style="align-self: center">← 无彩色底　　　tint × judgement-great →</span>
+      </div>
+    </section>
+  </body>
+</html>

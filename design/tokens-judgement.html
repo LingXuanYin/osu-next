@@ -1,0 +1,67 @@
+<!-- @dsCard group="Design Tokens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tokens · 判定色 5 档</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        background: var(--surface-2);
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 76ch;
+        margin: 0 0 var(--space-lg);
+      }
+      .row {
+        display: flex;
+        gap: var(--space-md);
+        flex-wrap: wrap;
+      }
+      .card {
+        width: 150px;
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .pop {
+        height: 90px;
+        border-radius: var(--radius-lg);
+        display: grid;
+        place-items: center;
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-bold);
+        color: var(--surface-1);
+        text-shadow: 0 1px 0 hsl(0 0% 100% / 0.25);
+      }
+      .meta {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>判定色 5 档</h1>
+    <p class="note">
+      官方 <code>OsuColour.ForHitResult</code> 让 Miss 与 ComboBreak 共用同一个红（#ed1121）。这里刻意拆开：
+      Miss = "这一下没打中"，ComboBreak = "连击被打断但这一下不一定是 miss"，给不同色相便于在 HUD/结算上
+      一眼区分这两类负反馈。5 档色值全部自定，逐档与官方 hex 均不相同。
+    </p>
+    <div class="row">
+      <div class="card"><div class="pop" style="background: var(--judgement-great)">GREAT</div><div class="meta">官方 #66ccff</div></div>
+      <div class="card"><div class="pop" style="background: var(--judgement-ok)">OK</div><div class="meta">官方 #88b300</div></div>
+      <div class="card"><div class="pop" style="background: var(--judgement-meh)">MEH</div><div class="meta">官方 #ffcc22</div></div>
+      <div class="card"><div class="pop" style="background: var(--judgement-miss)">MISS</div><div class="meta">官方 #ed1121</div></div>
+      <div class="card"><div class="pop" style="background: var(--judgement-combo-break)">COMBO BREAK</div><div class="meta">官方与 Miss 同 #ed1121；我们两者拆开</div></div>
+    </div>
+  </body>
+</html>

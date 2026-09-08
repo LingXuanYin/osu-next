@@ -1,0 +1,101 @@
+<!-- @dsCard group="Design Tokens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tokens · 星级光谱 13 档</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 76ch;
+        margin: 0 0 var(--space-lg);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        max-width: 760px;
+      }
+      td,
+      th {
+        padding: var(--space-2xs) var(--space-sm);
+        text-align: left;
+        font-size: var(--font-size-caption1);
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-semibold);
+      }
+      .chip {
+        width: 56px;
+        height: 28px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+      }
+      code {
+        font-family: var(--font-family-mono);
+        color: var(--text-secondary);
+      }
+      .gradient-strip {
+        height: 40px;
+        border-radius: var(--radius-md);
+        margin-bottom: var(--space-lg);
+        background: linear-gradient(
+          to right,
+          var(--star-0),
+          var(--star-1),
+          var(--star-2),
+          var(--star-3),
+          var(--star-4),
+          var(--star-5),
+          var(--star-6),
+          var(--star-7),
+          var(--star-8),
+          var(--star-9),
+          var(--star-10),
+          var(--star-11),
+          var(--star-12)
+        );
+      }
+    </style>
+  </head>
+  <body>
+    <h1>星级光谱 13 档（--star-0 … --star-12）</h1>
+    <p class="note">
+      断点数值（0.1 重复一次做 1★ 边界硬切换、1.25/2.0/2.5/3.3/4.2/4.9/5.8/6.7/7.7/9.0/10.0）逐字取自官方
+      <code>OsuColour.STAR_DIFFICULTY_SPECTRUM</code>（值/公式写在 .cs 里，可抄）。13 个色值全部自定：
+      官方路径是"冷蓝→暖黄橙→冷紫→归零变黑"，我们反过来走"暖橙→冷紫蓝→回暖橄榄→深紫收尾"，首尾都落在紫调。
+    </p>
+    <div class="gradient-strip"></div>
+    <table>
+      <thead>
+        <tr><th>档位</th><th>星级断点</th><th>色板</th><th>官方 hex（比对用，未采用）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>--star-0</td><td>&lt; 0.1（未定级）</td><td><div class="chip" style="background: var(--star-0)"></div></td><td><code>#aaaaaa</code></td></tr>
+        <tr><td>--star-1</td><td>0.1（起点）</td><td><div class="chip" style="background: var(--star-1)"></div></td><td><code>#4290fb</code></td></tr>
+        <tr><td>--star-2</td><td>1.25</td><td><div class="chip" style="background: var(--star-2)"></div></td><td><code>#4fc0ff</code></td></tr>
+        <tr><td>--star-3</td><td>2.0</td><td><div class="chip" style="background: var(--star-3)"></div></td><td><code>#4fffd5</code></td></tr>
+        <tr><td>--star-4</td><td>2.5</td><td><div class="chip" style="background: var(--star-4)"></div></td><td><code>#7cff4f</code></td></tr>
+        <tr><td>--star-5</td><td>3.3</td><td><div class="chip" style="background: var(--star-5)"></div></td><td><code>#f6f05c</code></td></tr>
+        <tr><td>--star-6</td><td>4.2</td><td><div class="chip" style="background: var(--star-6)"></div></td><td><code>#ff8068</code></td></tr>
+        <tr><td>--star-7</td><td>4.9</td><td><div class="chip" style="background: var(--star-7)"></div></td><td><code>#ff4e6f</code></td></tr>
+        <tr><td>--star-8</td><td>5.8</td><td><div class="chip" style="background: var(--star-8)"></div></td><td><code>#c645b8</code></td></tr>
+        <tr><td>--star-9</td><td>6.7</td><td><div class="chip" style="background: var(--star-9)"></div></td><td><code>#6563de</code></td></tr>
+        <tr><td>--star-10</td><td>7.7</td><td><div class="chip" style="background: var(--star-10)"></div></td><td><code>#18158e</code></td></tr>
+        <tr><td>--star-11</td><td>9.0</td><td><div class="chip" style="background: var(--star-11)"></div></td><td><code>#000000</code></td></tr>
+        <tr><td>--star-12</td><td>10.0</td><td><div class="chip" style="background: var(--star-12)"></div></td><td><code>#000000</code></td></tr>
+      </tbody>
+    </table>
+  </body>
+</html>

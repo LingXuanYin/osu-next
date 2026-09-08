@@ -1,0 +1,136 @@
+<!-- @dsCard group="Design Tokens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tokens · 非游玩四屏 · 色相 → 25 色槽</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 78ch;
+        margin: 0 0 var(--space-lg);
+      }
+      table {
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 4px 8px;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      th {
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        text-align: left;
+        font-weight: var(--font-weight-semibold);
+      }
+      td.slot-name {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      .chip {
+        width: 64px;
+        height: 24px;
+        border-radius: var(--radius-xs);
+        border: 1px solid hsl(0 0% 100% / 0.06);
+      }
+      .group-row td {
+        padding-top: var(--space-md);
+        font-size: var(--font-size-caption1);
+        color: var(--text-primary);
+        font-weight: var(--font-weight-semibold);
+        border-bottom: none;
+      }
+      .hue-caption {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>非游玩四屏：色相 → 25 具名色槽</h1>
+    <p class="note">
+      照搬官方 <code>OverlayColourProvider.getColour(saturation, lightness)</code> 的推导公式：25 个色槽的
+      (saturation, lightness) 固定不变，色相是每屏唯一的自由变量。四个色相自选，避开官方
+      <code>OverlayColourScheme</code> 的 9 个锚点角度（0/45/90/125/160/200/255/320/333）。推导函数与
+      机制正确性单测见 <code>src/design/overlayColourProvider.ts</code>。
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>色槽</th>
+          <th>主菜单<br /><span class="hue-caption">hue 268</span></th>
+          <th>选歌<br /><span class="hue-caption">hue 176</span></th>
+          <th>结算<br /><span class="hue-caption">hue 38</span></th>
+          <th>设置<br /><span class="hue-caption">hue 222</span></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+
+    <script type="module">
+      const SLOTS = [
+        ['colour0', 'Colour0'],
+        ['colour1', 'Colour1'],
+        ['colour2', 'Colour2'],
+        ['colour3', 'Colour3'],
+        ['colour4', 'Colour4'],
+        ['highlight1', 'Highlight1'],
+        ['content1', 'Content1'],
+        ['content2', 'Content2'],
+        ['light1', 'Light1'],
+        ['light2', 'Light2'],
+        ['light3', 'Light3'],
+        ['light4', 'Light4'],
+        ['dark1', 'Dark1'],
+        ['dark2', 'Dark2'],
+        ['dark3', 'Dark3'],
+        ['dark4', 'Dark4'],
+        ['dark5', 'Dark5'],
+        ['dark6', 'Dark6'],
+        ['foreground1', 'Foreground1'],
+        ['background1', 'Background1'],
+        ['background2', 'Background2'],
+        ['background3', 'Background3'],
+        ['background4', 'Background4'],
+        ['background5', 'Background5'],
+        ['background6', 'Background6'],
+      ];
+      const SCREENS = ['main-menu', 'song-select', 'results', 'settings'];
+
+      const tbody = document.getElementById('rows');
+      for (const [slotVar, slotLabel] of SLOTS) {
+        const tr = document.createElement('tr');
+        const nameTd = document.createElement('td');
+        nameTd.className = 'slot-name';
+        nameTd.textContent = slotLabel;
+        tr.appendChild(nameTd);
+        for (const screen of SCREENS) {
+          const td = document.createElement('td');
+          const chip = document.createElement('div');
+          chip.className = 'chip';
+          // 每个色槽的实际颜色由 CSS 内联 style 指到对应 [data-theme] 作用域下的
+          // --ov-* 自定义属性——用一个隐藏的 [data-theme] 容器读取，而不是在 JS 里重算 HSL。
+          chip.setAttribute('data-theme', screen);
+          chip.style.background = `var(--ov-${slotVar})`;
+          td.appendChild(chip);
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+    </script>
+  </body>
+</html>

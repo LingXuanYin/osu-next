@@ -1,0 +1,73 @@
+<!-- @dsCard group="Design Tokens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tokens · rank 字母色 9 档 + 银色变体</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 76ch;
+        margin: 0 0 var(--space-lg);
+      }
+      .row {
+        display: flex;
+        gap: var(--space-md);
+        flex-wrap: wrap;
+      }
+      .rank-card {
+        width: 120px;
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .letter {
+        height: 100px;
+        border-radius: var(--radius-md);
+        display: grid;
+        place-items: center;
+        font-size: 2.5rem;
+        font-weight: var(--font-weight-black);
+        color: var(--surface-1);
+        border: 1px solid var(--border-subtle);
+      }
+      .rank-card.silver .letter {
+        color: var(--surface-2);
+      }
+      .meta {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>rank 字母色 9 档 + 银色 XH/SH 变体</h1>
+    <p class="note">
+      官方 <code>OsuColour.ForRank</code> 让 SH 复用 S 的 hex、XH 复用 X 的 hex（两两相同）。这里刻意不这样做：
+      SH/XH 用同色相但大幅降饱和度、提亮度，做出真正的"镀银"效果，与 S/X 视觉上明确区分
+      （对应"HD/FL 下的 SS/S 要显示成银色"这条用户故事）。九档色值全部自定，逐档与官方 hex 均不相同。
+    </p>
+    <div class="row">
+      <div class="rank-card"><div class="letter" style="background: var(--rank-f)">F</div><div class="meta">官方 #3f3f3f</div></div>
+      <div class="rank-card"><div class="letter" style="background: var(--rank-d)">D</div><div class="meta">官方 #ff5a5a</div></div>
+      <div class="rank-card"><div class="letter" style="background: var(--rank-c)">C</div><div class="meta">官方 #ff8e5d</div></div>
+      <div class="rank-card"><div class="letter" style="background: var(--rank-b)">B</div><div class="meta">官方 #e3b130</div></div>
+      <div class="rank-card"><div class="letter" style="background: var(--rank-a)">A</div><div class="meta">官方 #88da20</div></div>
+      <div class="rank-card"><div class="letter" style="background: var(--rank-s)">S</div><div class="meta">官方 #02b5c3</div></div>
+      <div class="rank-card silver"><div class="letter" style="background: var(--rank-sh)">SH</div><div class="meta">官方与 S 同 #02b5c3；我们改为银色变体</div></div>
+      <div class="rank-card"><div class="letter" style="background: var(--rank-x)">X</div><div class="meta">官方 #de31ae</div></div>
+      <div class="rank-card silver"><div class="letter" style="background: var(--rank-xh)">XH</div><div class="meta">官方与 X 同 #de31ae；我们改为银色变体</div></div>
+    </div>
+  </body>
+</html>

@@ -11,7 +11,12 @@
 // and a 200 from the dev server only proves the server is alive, not that a given component
 // compiled. Hence this: a cheap structural check that fails loudly and points at the file.
 //
-// Usage: node tools/check-style-blocks.mjs [file.svelte ...]   (defaults to all of src/**/*.svelte)
+// 覆盖面：`.svelte` 的 <style> 块，**以及独立的 `.css` 文件**（整份文件当作一个 style 块）。
+// `.css` 那一半是 2026-09-08 补的：设计令牌落在 src/app.css 时，一句散文里的 `--accent-*/`
+// 提前终止了块注释，`npm run check` 全绿而 `vite build` 直接炸在 lightningcss 上。检查逻辑本来
+// 就能抓住它（剥离注释后会留下一个游离的 `*/`），只是当时只扫 .svelte。
+//
+// Usage: node tools/check-style-blocks.mjs [file ...]   (defaults to all of src/**/*.{svelte,css})
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -20,7 +25,7 @@ function walk(dir) {
   for (const entry of readdirSync(dir)) {
     const p = join(dir, entry)
     if (statSync(p).isDirectory()) out.push(...walk(p))
-    else if (p.endsWith('.svelte')) out.push(p)
+    else if (p.endsWith('.svelte') || p.endsWith('.css')) out.push(p)
   }
   return out
 }
@@ -30,12 +35,19 @@ let bad = 0
 
 for (const file of files) {
   const src = readFileSync(file, 'utf8')
-  const start = src.indexOf('<style')
-  if (start < 0) continue
-  const open = src.indexOf('>', start) + 1
-  const end = src.lastIndexOf('</style>')
-  if (end <= open) continue
-  const style = src.slice(open, end)
+
+  // `.css` 是整份文件；`.svelte` 只看 <style> 块内部。
+  let style
+  if (file.endsWith('.css')) {
+    style = src
+  } else {
+    const start = src.indexOf('<style')
+    if (start < 0) continue
+    const open = src.indexOf('>', start) + 1
+    const end = src.lastIndexOf('</style>')
+    if (end <= open) continue
+    style = src.slice(open, end)
+  }
 
   const problems = []
 
@@ -49,7 +61,7 @@ for (const file of files) {
   const stray = stripped.match(/\/\*|\*\//g)
   if (stray) {
     const line = style.slice(0, style.indexOf(stray[0])).split('\n').length
-    problems.push(`stray comment delimiter "${stray[0]}" (near style-block line ${line}) — prose likely sits outside a comment`)
+    problems.push(`stray comment delimiter "${stray[0]}" (near line ${line}) — 散文很可能落在了注释外面，或注释被 "*/" 提前终止了`)
   }
 
   const braceOpen = (stripped.match(/{/g) ?? []).length
@@ -63,5 +75,6 @@ for (const file of files) {
   }
 }
 
-console.log(bad ? `\n${bad} 个文件的 <style> 结构有问题` : `ok  ${files.length} 个 .svelte 文件的 <style> 结构正常`)
+console.log(bad ? `
+${bad} 个文件的样式结构有问题` : `ok  ${files.length} 个文件（.svelte <style> 与 .css）的样式结构正常`)
 process.exit(bad ? 1 : 0)

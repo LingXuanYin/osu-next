@@ -1,0 +1,214 @@
+<!-- @dsCard group="Design Tokens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tokens · 间距 / 字阶 / 圆角 / 阴影 / 缓动</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 68ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+      }
+      .space-row {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        margin-bottom: var(--space-2xs);
+      }
+      .space-bar {
+        background: var(--accent);
+        height: 20px;
+      }
+      .space-label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        width: 16ch;
+      }
+      .type-row {
+        margin-bottom: var(--space-sm);
+      }
+      .type-meta {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+      }
+      .radius-row {
+        display: flex;
+        gap: var(--space-md);
+        flex-wrap: wrap;
+      }
+      .radius-box {
+        width: 88px;
+        height: 88px;
+        background: var(--surface-4);
+        border: 1px solid var(--border-default);
+        display: grid;
+        place-items: center;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+      }
+      .shadow-row {
+        display: flex;
+        gap: var(--space-2xl);
+        flex-wrap: wrap;
+      }
+      .shadow-box {
+        width: 140px;
+        height: 88px;
+        background: var(--surface-4);
+        border-radius: var(--radius-md);
+        display: grid;
+        place-items: center;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        margin-bottom: var(--space-sm);
+      }
+      .ease-demo {
+        display: flex;
+        gap: var(--space-2xl);
+      }
+      .ease-track {
+        width: 220px;
+      }
+      .ease-track .label {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        margin-bottom: var(--space-2xs);
+      }
+      .ease-lane {
+        position: relative;
+        height: 28px;
+        background: var(--surface-3);
+        border-radius: var(--radius-pill);
+        overflow: hidden;
+      }
+      .ease-dot {
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: var(--accent);
+        animation: slide 2.4s infinite alternate;
+      }
+      .ease-quint .ease-dot {
+        animation-timing-function: var(--ease-out-quint);
+      }
+      .ease-cubic .ease-dot {
+        animation-timing-function: var(--ease-out-cubic);
+      }
+      .ease-linear .ease-dot {
+        animation-timing-function: var(--ease-linear);
+      }
+      @keyframes slide {
+        to {
+          left: calc(100% - 25px);
+        }
+      }
+      .shear-demo {
+        width: 160px;
+        padding: var(--space-sm) var(--space-md);
+        background: var(--accent);
+        color: var(--surface-1);
+        font-weight: var(--font-weight-bold);
+        transform: skewX(calc(var(--shear-angle) * -1));
+        display: inline-block;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>间距 / 字阶 / 圆角 / 阴影 / 缓动</h1>
+
+    <section>
+      <h2>间距刻度 --space-3xs … --space-4xl</h2>
+      <p class="note">官方没有统一间距刻度（逐处手调字面量，不构成可抄公式），整段为设计阶段发明。基准 4px。</p>
+      <div class="space-row"><span class="space-label">3xs 2px</span><div class="space-bar" style="width: var(--space-3xs)"></div></div>
+      <div class="space-row"><span class="space-label">2xs 4px</span><div class="space-bar" style="width: var(--space-2xs)"></div></div>
+      <div class="space-row"><span class="space-label">xs 8px</span><div class="space-bar" style="width: var(--space-xs)"></div></div>
+      <div class="space-row"><span class="space-label">sm 12px</span><div class="space-bar" style="width: var(--space-sm)"></div></div>
+      <div class="space-row"><span class="space-label">md 16px</span><div class="space-bar" style="width: var(--space-md)"></div></div>
+      <div class="space-row"><span class="space-label">lg 24px</span><div class="space-bar" style="width: var(--space-lg)"></div></div>
+      <div class="space-row"><span class="space-label">xl 32px</span><div class="space-bar" style="width: var(--space-xl)"></div></div>
+      <div class="space-row"><span class="space-label">2xl 48px</span><div class="space-bar" style="width: var(--space-2xl)"></div></div>
+      <div class="space-row"><span class="space-label">3xl 64px</span><div class="space-bar" style="width: var(--space-3xl)"></div></div>
+      <div class="space-row"><span class="space-label">4xl 96px</span><div class="space-bar" style="width: var(--space-4xl)"></div></div>
+    </section>
+
+    <section>
+      <h2>字阶（取官方 OsuFont.Style 字号/字重为默认）</h2>
+      <p class="note">Title/Subtitle 用官方代码的实际权重 400（官方注释写着 semi-bold 但代码是 Regular，取代码值）。字族 Inter 为可用占位，非最终选型（CJK 兜底未拍板）。</p>
+      <div class="type-row" style="font-size: var(--font-size-title); font-weight: var(--font-weight-title)">Title 32px / 400</div>
+      <div class="type-row" style="font-size: var(--font-size-subtitle); font-weight: var(--font-weight-subtitle)">Subtitle 28px / 400</div>
+      <div class="type-row" style="font-size: var(--font-size-heading1); font-weight: var(--font-weight-heading1)">Heading1 22px / 700</div>
+      <div class="type-row" style="font-size: var(--font-size-heading2); font-weight: var(--font-weight-heading2)">Heading2 18px / 600</div>
+      <div class="type-row" style="font-size: var(--font-size-body); font-weight: var(--font-weight-body)">Body 16px / 400（OsuFont.DEFAULT_FONT_SIZE）</div>
+      <div class="type-row" style="font-size: var(--font-size-caption1); font-weight: var(--font-weight-caption1)">Caption1 14px / 400</div>
+      <div class="type-row" style="font-size: var(--font-size-caption2); font-weight: var(--font-weight-caption2)">Caption2 12px / 400</div>
+    </section>
+
+    <section>
+      <h2>圆角刻度 --radius-xs … --radius-pill</h2>
+      <p class="note">取官方 CornerRadius 字面量分布里最常见的几档（5/10/4/6/20 出现频次最高）。官方按钮另用 CornerExponent=2.5 的超椭圆，CSS 无对应参数，这里用普通 border-radius 近似（已知简化）。</p>
+      <div class="radius-row">
+        <div class="radius-box" style="border-radius: var(--radius-xs)">xs 4px</div>
+        <div class="radius-box" style="border-radius: var(--radius-sm)">sm 6px</div>
+        <div class="radius-box" style="border-radius: var(--radius-md)">md 10px</div>
+        <div class="radius-box" style="border-radius: var(--radius-lg)">lg 20px</div>
+        <div class="radius-box" style="border-radius: var(--radius-pill)">pill</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>阴影 --shadow-sm / md / lg</h2>
+      <p class="note">对齐官方 EdgeEffectType.Shadow 的取样：小控件用小半径低不透明度，大容器用大半径。</p>
+      <div class="shadow-row">
+        <div class="shadow-box" style="box-shadow: var(--shadow-sm)">shadow-sm</div>
+        <div class="shadow-box" style="box-shadow: var(--shadow-md)">shadow-md</div>
+        <div class="shadow-box" style="box-shadow: var(--shadow-lg)">shadow-lg</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>缓动 --ease-out-quint（默认） / --ease-out-cubic / --ease-linear</h2>
+      <p class="note">官方 1921 处 Easing.X 用法里 1337 处（69.6%）是 OutQuint，压倒性主流，取为默认。CSS 三次贝塞尔是业界标准近似（easings.net），不是自造数字。圆点来回滑动展示三条曲线手感差异。</p>
+      <div class="ease-demo">
+        <div class="ease-track ease-quint"><div class="label">out-quint（默认）</div><div class="ease-lane"><div class="ease-dot"></div></div></div>
+        <div class="ease-track ease-cubic"><div class="label">out-cubic</div><div class="ease-lane"><div class="ease-dot"></div></div></div>
+        <div class="ease-track ease-linear"><div class="label">linear</div><div class="ease-lane"><div class="ease-dot"></div></div></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>斜切 --shear-factor（官方 OsuGame.SHEAR = (0.2, 0)）</h2>
+      <p class="note">约 atan(0.2) ≈ 11.31°，逐字取自官方常量。</p>
+      <div class="shear-demo">SHEARED</div>
+    </section>
+  </body>
+</html>
