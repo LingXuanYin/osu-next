@@ -12,7 +12,10 @@ import path from 'node:path'
 
 const skinDir = fileURLToPath(new URL('.', import.meta.url))
 
-const ALLOWED_EXTENSIONS = new Set(['.ts', '.mts', '.md'])
+// `.ini` 补于 15 号票（skin.ini 解析）：`src/skin/fixtures/skin-ini/` 下的官方测试夹具本身就是
+// 纯文本 `key: value` 配置片段（ppy 自造的合成夹具，MIT，随仓库可提交，CLAUDE.md 已明确允许），
+// 不是这条规则要拦的"二进制资源"——第二个测试仍然会校验它们是合法 UTF-8、不含空字节。
+const ALLOWED_EXTENSIONS = new Set(['.ts', '.mts', '.md', '.ini'])
 
 function listFilesRecursive(dir: string): string[] {
   const out: string[] = []
@@ -25,7 +28,7 @@ function listFilesRecursive(dir: string): string[] {
   return out
 }
 
-test('src/skin/ 下每个文件的扩展名都是纯文本源码（.ts/.mts）或文档（.md）', () => {
+test('src/skin/ 下每个文件的扩展名都是纯文本源码（.ts/.mts）、文档（.md）或纯文本夹具（.ini）', () => {
   const files = listFilesRecursive(skinDir)
   assert.ok(files.length > 0, '扫描到 0 个文件，路径可能不对')
   const offenders = files.filter((f) => !ALLOWED_EXTENSIONS.has(path.extname(f)))
