@@ -1,0 +1,213 @@
+// `ManiaRuleset` 的验收测试——按 20 号票正文"测在 `ModeRuleset` 这条接缝上"的要求，驱动
+// loadBeatmap/advance/applyInput/getScoreState/isComplete/dispose 这五个动作，不设渲染捷径。
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { parseBeatmap } from '../../beatmap/parser.ts'
+import { ManiaRuleset } from './ManiaRuleset.ts'
+import { HitResult } from '../../scoring/hitResult.ts'
+
+function maniaBeatmap(opts: { circleSize: number; od?: number; hitObjectLines: string; sliderMultiplier?: number }) {
+  const text = `osu file format v14
+
+[General]
+Mode: 3
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:${opts.circleSize}
+OverallDifficulty:${opts.od ?? 5}
+ApproachRate:5
+SliderMultiplier:${opts.sliderMultiplier ?? 1.4}
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,1,100,1,0
+
+[HitObjects]
+${opts.hitObjectLines}
+`
+  return parseBeatmap(text, { onWarning: () => {} })
+}
+
+// OD=5 六档窗口（hitWindows.test.mts 已核对过同一组数值）：
+const W = { perfect: 19.5, great: 49.5, good: 82.5, ok: 112.5, meh: 136.5, miss: 173.5 }
+
+test('4K：单点音符按下即判 Perfect，combo 与 judgedCount 正确推进', () => {
+  const beatmap = maniaBeatmap({ circleSize: 4, hitObjectLines: '64,192,1000,1,0,0:0:0:0:' }) // x=64 → column 0（512/4=128）
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  const state = ruleset.getScoreState()
+  assert.equal(state.combo, 1)
+  assert.equal(state.judgedCount, 1)
+  assert.equal(state.totalCount, 1)
+  assert.equal(ruleset.isComplete(), true)
+  assert.equal(ruleset.columnObjects[0]!.kind, 'tap')
+  assert.equal((ruleset.columnObjects[0] as { result: HitResult }).result, HitResult.Perfect)
+})
+
+test('7K：列数正确（单舞台，不拆分），跨列判定互不干扰', () => {
+  const beatmap = maniaBeatmap({
+    circleSize: 7,
+    hitObjectLines: '36,192,1000,1,0,0:0:0:0:\n475,192,1000,1,0,0:0:0:0:', // column 0 与 column 6
+  })
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+  assert.deepEqual(ruleset.stageSplit, { perStageColumns: 7, stageCount: 1, effectiveTotalColumns: 7 })
+
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  ruleset.applyInput({ column: 6, action: 'press', timeMs: 1000 })
+  const state = ruleset.getScoreState()
+  assert.equal(state.judgedCount, 2)
+  assert.equal(state.combo, 2)
+})
+
+test('长条：头尾都在窗口内按下/松开，Perfect + Perfect，不封顶', () => {
+  const beatmap = maniaBeatmap({ circleSize: 4, hitObjectLines: '64,192,1000,128,0,2000:0:0:0:0:' }) // column 0，1000..2000
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  let state = ruleset.getScoreState()
+  assert.equal(state.combo, 1) // 头命中，连击 +1
+  assert.equal(state.judgedCount, 1)
+  assert.equal(state.totalCount, 2)
+  assert.equal(ruleset.isComplete(), false) // 尾还没判定
+
+  ruleset.applyInput({ column: 0, action: 'release', timeMs: 2000 })
+  state = ruleset.getScoreState()
+  assert.equal(state.combo, 2)
+  assert.equal(state.judgedCount, 2)
+  assert.equal(ruleset.isComplete(), true)
+
+  const hold = ruleset.columnObjects[0] as { headResult: HitResult; tailResult: HitResult }
+  assert.equal(hold.headResult, HitResult.Perfect)
+  assert.equal(hold.tailResult, HitResult.Perfect)
+})
+
+test('长条：提前松手打断连击（ComboBreak），重新按住博到的尾判定被封顶到 Meh', () => {
+  const beatmap = maniaBeatmap({ circleSize: 4, hitObjectLines: '64,192,1000,128,0,2000:0:0:0:0:' })
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 }) // 头 Perfect，combo=1
+  assert.equal(ruleset.getScoreState().combo, 1)
+
+  // 提前很多松手：scaledOffset 远超 miss 窗口 → 尾维持未判定，body 记一次 ComboBreak。
+  ruleset.applyInput({ column: 0, action: 'release', timeMs: 1200 })
+  let state = ruleset.getScoreState()
+  assert.equal(state.combo, 0) // ComboBreak 清零连击
+  assert.equal(state.judgedCount, 1) // 尾仍未判定，body 不计入 judgedCount/totalCount
+  assert.equal(ruleset.isComplete(), false)
+
+  // 重新按住，在尾窗口内松开——即使命中偏移落在 Perfect 档，也因为长条已经破坏过而封顶到 Meh。
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1995 })
+  ruleset.applyInput({ column: 0, action: 'release', timeMs: 2005 })
+
+  state = ruleset.getScoreState()
+  assert.equal(state.judgedCount, 2)
+  assert.equal(ruleset.isComplete(), true)
+  const hold = ruleset.columnObjects[0] as { tailResult: HitResult }
+  assert.equal(hold.tailResult, HitResult.Meh) // 封顶生效，不是 Perfect
+})
+
+test('长条：从头到尾都不按，advance() 到期分别自动 miss 头与尾', () => {
+  const beatmap = maniaBeatmap({ circleSize: 4, hitObjectLines: '64,192,1000,128,0,2000:0:0:0:0:' })
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  ruleset.advance(1000 + W.meh + 1) // 头到期未判 → 自动 Miss
+  let hold = ruleset.columnObjects[0] as { headJudged: boolean; headResult: HitResult; tailJudged: boolean }
+  assert.equal(hold.headJudged, true)
+  assert.equal(hold.headResult, HitResult.Miss)
+  assert.equal(hold.tailJudged, false)
+  assert.equal(ruleset.getScoreState().combo, 0)
+
+  ruleset.advance(2000 + W.meh * 1.5 + 1) // 尾到期未判（scaledOffset 用 1.5 倍宽容）→ 自动 Miss
+  hold = ruleset.columnObjects[0] as { headJudged: boolean; headResult: HitResult; tailJudged: boolean }
+  assert.equal(hold.tailJudged, true)
+  const fullHold = ruleset.columnObjects[0] as { tailResult: HitResult }
+  assert.equal(fullHold.tailResult, HitResult.Miss)
+  assert.equal(ruleset.getScoreState().judgedCount, 2)
+  assert.equal(ruleset.isComplete(), true)
+})
+
+test('双舞台：CS=12 时列 0 与列 11 都能正确判定（渲染层的舞台分组不影响判定坐标）', () => {
+  const beatmap = maniaBeatmap({
+    circleSize: 12,
+    hitObjectLines: '21,192,1000,1,0,0:0:0:0:\n490,192,1000,1,0,0:0:0:0:', // 官方 12K golden 夹具同款 x 值：column 0 与 11
+  })
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+  assert.deepEqual(ruleset.stageSplit, { perStageColumns: 6, stageCount: 2, effectiveTotalColumns: 12 })
+
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  ruleset.applyInput({ column: 11, action: 'press', timeMs: 1000 })
+  assert.equal(ruleset.getScoreState().judgedCount, 2)
+  assert.equal(ruleset.isComplete(), true)
+})
+
+test('双舞台：CS=18（官方 18K golden 夹具）9+9 拆分，两端列都能判定', () => {
+  const beatmap = maniaBeatmap({
+    circleSize: 18,
+    hitObjectLines: '14,192,1000,1,0,0:0:0:0:', // 官方 18K golden 夹具第一个音符：x=14 → column 0
+  })
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+  assert.deepEqual(ruleset.stageSplit, { perStageColumns: 9, stageCount: 2, effectiveTotalColumns: 18 })
+
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  assert.equal(ruleset.getScoreState().judgedCount, 1)
+  assert.equal(ruleset.isComplete(), true)
+})
+
+test('绿线/SV 相关的谱面属性不影响判定结果（架构上不可能——判定核心从不 import scrollAlgorithm.ts）', () => {
+  const source = readFileSync(new URL('./ManiaRuleset.ts', import.meta.url), 'utf8')
+  assert.ok(!/from ['"].\/scrollAlgorithm\.ts['"]/.test(source), 'ManiaRuleset.ts 不应该 import scrollAlgorithm.ts（允许在注释里提它）')
+
+  // 行为层面再核一遍：SliderMultiplier（驱动 mania 滚动速度的那个字段）不同，判定结果必须完全相同。
+  const slow = maniaBeatmap({ circleSize: 4, hitObjectLines: '64,192,1000,1,0,0:0:0:0:', sliderMultiplier: 0.5 })
+  const fast = maniaBeatmap({ circleSize: 4, hitObjectLines: '64,192,1000,1,0,0:0:0:0:', sliderMultiplier: 3.0 })
+
+  const rSlow = new ManiaRuleset()
+  rSlow.loadBeatmap(slow)
+  rSlow.applyInput({ column: 0, action: 'press', timeMs: 1023 }) // 偏移 23ms，落在 Great 档
+
+  const rFast = new ManiaRuleset()
+  rFast.loadBeatmap(fast)
+  rFast.applyInput({ column: 0, action: 'press', timeMs: 1023 })
+
+  assert.deepEqual(rSlow.getScoreState(), rFast.getScoreState())
+})
+
+test('mania 没有被动掉血：空闲等待不掉血，血量只在真正 Miss 时一次性下降', () => {
+  const beatmap = maniaBeatmap({
+    circleSize: 4,
+    hitObjectLines: '64,192,1000,1,0,0:0:0:0:\n64,192,20000,1,0,0:0:0:0:',
+  })
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  ruleset.advance(1000 + W.meh + 1) // 第一个音符自动 miss
+  const healthAfterMiss = ruleset.getScoreState().health
+  assert.ok(healthAfterMiss < 1, 'Miss 之后血量应该下降')
+
+  // 接下来很长一段空闲时间（第二个音符还远未到自己的窗口），血量不应该继续下降。
+  ruleset.advance(1000 + W.meh + 5000)
+  assert.equal(ruleset.getScoreState().health, healthAfterMiss)
+  ruleset.advance(1000 + W.meh + 15000)
+  assert.equal(ruleset.getScoreState().health, healthAfterMiss)
+})
+
+test('dispose 清空内部状态', () => {
+  const beatmap = maniaBeatmap({ circleSize: 4, hitObjectLines: '64,192,1000,1,0,0:0:0:0:' })
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+  ruleset.dispose()
+  assert.equal(ruleset.columnObjects.length, 0)
+  assert.equal(ruleset.getScoreState().totalCount, 0)
+  assert.equal(ruleset.beatmap, null)
+})

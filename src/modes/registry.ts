@@ -5,14 +5,26 @@ import type { Container } from 'pixi.js'
 import type { RulesetId } from '../beatmap/types.ts'
 import { OsuRuleset } from './osu/OsuRuleset.ts'
 import { OsuPlayfieldRenderer } from './osu/OsuPlayfieldRenderer.ts'
+import { TaikoRuleset } from './taiko/TaikoRuleset.ts'
+import { TaikoPlayfieldRenderer } from './taiko/TaikoPlayfieldRenderer.ts'
+import { CatchRuleset } from './catch/CatchRuleset.ts'
+import { CatchPlayfieldRenderer } from './catch/CatchPlayfieldRenderer.ts'
+import { ManiaRuleset } from './mania/ManiaRuleset.ts'
+import { ManiaPlayfieldRenderer } from './mania/ManiaPlayfieldRenderer.ts'
 import type { ModeRuleset } from './types.ts'
 import type { ModeRenderer } from '../engine/ModeRenderer.ts'
 
-/** 唯一构造点：其它模式（taiko/catch/mania）落地后在这里补分支，不在别处 `new` 具体实现。 */
+/** 唯一构造点：四个模式全部在此注册，不在别处 `new` 具体实现。 */
 export function createModeRuleset(mode: RulesetId): ModeRuleset {
   switch (mode) {
     case 'osu':
       return new OsuRuleset()
+    case 'taiko':
+      return new TaikoRuleset()
+    case 'catch':
+      return new CatchRuleset()
+    case 'mania':
+      return new ManiaRuleset()
     default:
       throw new Error(`no ModeRuleset registered for mode "${mode}" yet`)
   }
@@ -24,6 +36,12 @@ export async function createModeRenderer(mode: RulesetId, stage: Container, init
   switch (mode) {
     case 'osu':
       return OsuPlayfieldRenderer.create(stage, initialWidth, initialHeight)
+    case 'taiko':
+      return TaikoPlayfieldRenderer.create(stage, initialWidth, initialHeight)
+    case 'catch':
+      return CatchPlayfieldRenderer.create(stage, initialWidth, initialHeight)
+    case 'mania':
+      return ManiaPlayfieldRenderer.create(stage, initialWidth, initialHeight)
     default:
       throw new Error(`no ModeRenderer registered for mode "${mode}" yet`)
   }

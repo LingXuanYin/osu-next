@@ -259,3 +259,337 @@ test('dispose() 清空内部状态', () => {
   assert.equal(ruleset.getScoreState().totalCount, 0)
   assert.equal(ruleset.isComplete(), true, '没有任何物件时视为已完成（0 个可判定物件的谱面见票面追加一节，由开局路径拒绝而非本类判断）')
 })
+
+// =================================================================================================
+// 17 号票：滑条
+// =================================================================================================
+
+/** 一条直线滑条：(100,100)→(300,100)，BPM=120（beatLength=500），SliderMultiplier=1.4，
+ *  SliderTickRate=1 ⇒ velocity=0.28px/ms，duration=200/0.28≈714.29ms，tickDistance=140px
+ *  ⇒ 恰好 1 个 tick（d=140<length-minDistanceFromEnd=197.2，下一个候选 d=280 超出 length=200）。
+ *  没有折返（slides=1）。 */
+function singleSliderBeatmap(od = 5, ar = 9, cs = 4) {
+  return parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:${cs}
+OverallDifficulty:${od}
+ApproachRate:${ar}
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+100,100,1000,2,0,L|300:100,1,200
+`,
+    { onWarning: () => {} },
+  )
+}
+
+test('滑条完美演奏：头点中 + 全程跟随 ⇒ 头/tick/尾全部命中，combo/accuracy 与真实模块严格相等', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  assert.equal(slider.nested.length, 2, '本夹具应该恰好是 1 个 tick + 1 个 tail')
+  assert.equal(slider.nested[0]!.kind, 'tick')
+  assert.equal(slider.nested[1]!.kind, 'tail')
+
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time })
+  assert.equal(slider.head.judged, true)
+  assert.equal(slider.head.result, HitResult.Great)
+
+  for (const n of slider.nested) {
+    ruleset.applyInput({ kind: 'move', x: n.x, y: n.y, timeMs: n.time })
+    ruleset.advance(n.time)
+  }
+
+  const tick = slider.nested[0]!
+  const tail = slider.nested[1]!
+  assert.equal(tick.judged, true)
+  assert.equal(tick.result, HitResult.LargeTickHit)
+  assert.equal(tail.judged, true)
+  assert.equal(tail.result, HitResult.SliderTailHit)
+
+  const state = ruleset.getScoreState()
+  assert.equal(state.judgedCount, 3)
+  assert.equal(state.totalCount, 3)
+  assert.equal(state.combo, 3, 'head/tick/tail 三者都 affectsCombo && isHit')
+  assert.equal(state.accuracy, 1)
+  assert.equal(ruleset.isComplete(), true)
+})
+
+test('滑条：头点中但从未按住跟随 ⇒ tick/尾全部 miss（tail 是 IgnoreMiss，不是 Miss）', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+
+  ruleset.applyInput({ kind: 'down', x: slider.head.x, y: slider.head.y, timeMs: slider.head.time })
+  ruleset.applyInput({ kind: 'up', x: slider.head.x, y: slider.head.y, timeMs: slider.head.time + 1 }) // 立即松手，此后不再跟踪
+  ruleset.advance(slider.endTime + 100)
+
+  const tick = slider.nested[0]!
+  const tail = slider.nested[1]!
+  assert.equal(tick.result, HitResult.LargeTickMiss)
+  assert.equal(tail.result, HitResult.IgnoreMiss, '滑条尾未接住的现代判定是 IgnoreMiss，不计分也不计准确率')
+  assert.equal(ruleset.getScoreState().combo, 0, 'LargeTickMiss/IgnoreMiss 都不增加连击（IgnoreMiss 甚至不 affectsCombo）')
+  assert.equal(ruleset.isComplete(), true)
+})
+
+test('滑条：头未被点击（自动 miss）也不阻止 tick/尾按跟踪状态正常判定——只需要头"已判定"不需要"命中"', () => {
+  const od = 5
+  const beatmap = singleSliderBeatmap(od)
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+
+  // 从头开始就按住并全程跟随，但从不点击头本身——头会在越过 meh 窗口后自动判 Miss。
+  const windows = odToHitWindows(od)
+  ruleset.applyInput({ kind: 'down', x: slider.head.x, y: slider.head.y, timeMs: slider.head.time - 500 })
+  ruleset.advance(slider.head.time + windows.meh + 1) // 刚越过头的命中窗口自动 miss，不越过 tick/tail 的到期时刻
+  assert.equal(slider.head.judged, true)
+  assert.equal(slider.head.result, HitResult.Miss)
+
+  for (const n of slider.nested) {
+    ruleset.applyInput({ kind: 'move', x: n.x, y: n.y, timeMs: n.time })
+    ruleset.advance(n.time)
+  }
+
+  assert.equal(slider.nested[0]!.result, HitResult.LargeTickHit, '头 miss 不影响 tick 按跟踪状态命中')
+  assert.equal(slider.nested[1]!.result, HitResult.SliderTailHit)
+})
+
+test('滑条头参与 note lock：滑条头继承 HitCircle 的阻挡语义（=DrawableHitCircle 集合的一员）', () => {
+  const beatmap = parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+100,100,1000,2,0,L|300:100,1,200
+500,100,2500,1,0,0:0:0:0:
+`,
+    { onWarning: () => {} },
+  )
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const laterCircle = ruleset.circleStates.find((c) => c.sliderRef === null)!
+
+  // 滑条头(1000)还没到、也没判定——此时点击更晚的普通圆圈(2500)应该被 note lock 吃掉。
+  ruleset.applyInput({ x: laterCircle.x, y: laterCircle.y, timeMs: 900 })
+  assert.equal(slider.head.judged, false)
+  assert.equal(laterCircle.judged, false)
+
+  // 时间已经过了滑条头的开始时间，点击更晚的圆圈——滑条头应该被回溯强制 miss（HandleHit）。
+  ruleset.applyInput({ x: laterCircle.x, y: laterCircle.y, timeMs: laterCircle.time })
+  assert.equal(laterCircle.judged, true)
+  assert.equal(laterCircle.result, HitResult.Great)
+  assert.equal(slider.head.judged, true)
+  assert.equal(slider.head.result, HitResult.Miss)
+})
+
+/** 短滑条（长 30px）+ 最大 TickRate(8，`clamp(v,0.5,8)`——谱面写的 10 会被夹到 8，见
+ *  `parser.ts`) ⇒ tickDistance=17.5px，恰好产出 1 个 tick，到期时刻只比头晚 ~62.5ms，落在
+ *  OD=0 最宽的 meh 窗口(199.5ms)内——专门用来测"迟按头，但按下瞬间已经过了 tick 的到期时刻"
+ *  这个批量追认场景。 */
+function lateHeadSliderBeatmap() {
+  return parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:0
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:8
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+100,100,1000,2,0,L|130:100,1,30
+`,
+    { onWarning: () => {} },
+  )
+}
+
+test('滑条：晚按头批量追认（PostProcessHeadJudgement）——命中时光标已经跟到了 tick 之后，且全程都在扩大跟随区域内', () => {
+  const beatmap = lateHeadSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick = slider.nested[0]!
+  const tail = slider.nested[1]!
+  const windows = odToHitWindows(0)
+  assert.equal(slider.nested.length, 2, '本夹具应该恰好是 1 个 tick + 1 个 tail')
+
+  // 头点晚了（但仍在其 meh 窗口内），点击瞬间已经过了 tick 的到期时刻、但还没到 tail——过程中
+  // 经过的 tick 应该被批量追认为命中（PostProcessHeadJudgement：allTicksInRange ⇒ 全部
+  // HitForcefully），点击位置就用头本身的坐标（跟随圈半径足够宽，覆盖滑条这么短的位移）。
+  const lateClickTime = tick.time + 1
+  assert.ok(lateClickTime < tail.time, '这次迟按必须早于 tail 的到期时刻，否则测的就是另一个场景')
+  assert.ok(lateClickTime - slider.head.time <= windows.meh, '这次迟按必须仍落在头自己的命中窗口内')
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: lateClickTime })
+
+  assert.equal(slider.head.judged, true)
+  assert.notEqual(slider.head.result, HitResult.Miss)
+  assert.equal(tick.judged, true, 'PostProcessHeadJudgement 应该在头判定的同一次调用里追认已到期的 tick')
+  assert.equal(tick.result, HitResult.LargeTickHit)
+  assert.equal(tail.judged, false, 'tail 还没到期，不受批量追认影响，留给 advance() 正常判定')
+})
+
+// =================================================================================================
+// 17 号票：转盘
+// =================================================================================================
+
+function singleSpinnerBeatmap(od = 5) {
+  return parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:${od}
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[HitObjects]
+256,192,1000,12,0,3000,0:0:0:0:
+`,
+    { onWarning: () => {} },
+  )
+}
+
+/** 用一串 'move' 采样模拟围绕转盘中心匀速转 `turns` 整圈——每步转 `stepDeg` 度，足够小以避免
+ *  触发 ±180 的换向裁剪误判成反向。每一步都同时调用一次 `advance()`（模拟真实主循环"每帧
+ *  推进一次"），不是攒够全部采样后只 `advance()` 一次——`SpmCalculator` 的窗口平均需要跨越
+ *  多个 `advance()` 调用才能积累出两个以上的采样点，单次大批量 `advance()` 只会在窗口里留下
+ *  一个点，RPM 会恒为 0（这不是判定 bug，是"RPM 展示值"这个特定读数依赖的输入节奏）。 */
+function spinAround(ruleset: OsuRuleset, centerX: number, centerY: number, startMs: number, turns: number, stepMs = 8) {
+  const stepDeg = 20 // 每步 20°，360/20=18 步一圈，远小于 180° 的裁剪阈值
+  const radius = 50
+  const totalSteps = Math.ceil((turns * 360) / stepDeg)
+  for (let i = 0; i <= totalSteps; i++) {
+    const angleRad = (i * stepDeg * Math.PI) / 180
+    const x = centerX + radius * Math.sin(angleRad)
+    const y = centerY - radius * Math.cos(angleRad)
+    const t = startMs + i * stepMs
+    ruleset.applyInput({ kind: i === 0 ? 'down' : 'move', x, y, timeMs: t })
+    ruleset.advance(t)
+  }
+  return startMs + totalSteps * stepMs
+}
+
+test('转盘：转够 SpinsRequired 圈 ⇒ Great，RPM 为正数', () => {
+  const beatmap = singleSpinnerBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const spinner = ruleset.spinnerStates[0]!
+  assert.ok(spinner.spinsRequired > 0, '3 秒转盘在 OD=5 下应该有正的 SpinsRequired')
+
+  const lastMs = spinAround(ruleset, spinner.x, spinner.y, spinner.startTime, spinner.spinsRequired + 0.5)
+  ruleset.advance(Math.max(lastMs, spinner.endTime) + 10)
+
+  assert.equal(spinner.judged, true)
+  assert.equal(spinner.result, HitResult.Great)
+  assert.ok(spinner.completedFullSpins >= spinner.spinsRequired)
+  assert.ok(spinner.rpm > 0, `rpm 应该是正数，实际 ${spinner.rpm}`)
+  assert.equal(ruleset.isComplete(), true)
+})
+
+test('转盘：完全不转 ⇒ 结束时判 Miss，所有 tick 都是 IgnoreMiss', () => {
+  const beatmap = singleSpinnerBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const spinner = ruleset.spinnerStates[0]!
+
+  ruleset.advance(spinner.endTime + 10)
+
+  assert.equal(spinner.judged, true)
+  assert.equal(spinner.result, HitResult.Miss)
+  assert.equal(spinner.totalRotationDeg, 0)
+  for (const t of spinner.ticks) assert.equal(t.result, HitResult.IgnoreMiss)
+  assert.equal(ruleset.getScoreState().judgedCount, spinner.ticks.length + 1)
+  assert.equal(ruleset.isComplete(), true)
+})
+
+test('转盘：转过一部分但不够 SpinsRequired ⇒ 按 Progress 落到 Ok/Meh/Miss 分档，不会是 Great', () => {
+  const beatmap = singleSpinnerBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const spinner = ruleset.spinnerStates[0]!
+
+  // 只转半圈——远不够 SpinsRequired，Progress 应该很低，落在 Meh 或 Miss。
+  const lastMs = spinAround(ruleset, spinner.x, spinner.y, spinner.startTime, 0.5)
+  ruleset.advance(Math.max(lastMs, spinner.endTime) + 10)
+
+  assert.notEqual(spinner.result, HitResult.Great)
+  assert.ok(spinner.completedFullSpins < spinner.spinsRequired)
+})
+
+test('dispose() 同时清空滑条与转盘状态', () => {
+  const beatmap = parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+100,100,1000,2,0,L|300:100,1,200
+256,192,3000,12,0,5000,0:0:0:0:
+`,
+    { onWarning: () => {} },
+  )
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  assert.ok(ruleset.sliderStates.length > 0)
+  assert.ok(ruleset.spinnerStates.length > 0)
+
+  ruleset.dispose()
+  assert.equal(ruleset.sliderStates.length, 0)
+  assert.equal(ruleset.spinnerStates.length, 0)
+  assert.equal(ruleset.circleStates.length, 0)
+})

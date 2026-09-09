@@ -1,0 +1,381 @@
+// Beatmap → catch 需要模拟的完整落下物件流：果实(fruit)/大水滴(droplet)/小水滴(tinyDroplet)/香蕉
+// (banana)，按时间排序、带 hyperdash 目标标记。逐字对照 ppy/osu 的
+// `osu.Game.Rulesets.Catch.Objects.{JuiceStream,BananaShower,Banana}`、
+// `osu.Game.Rulesets.Catch.Beatmaps.CatchBeatmapProcessor`、
+// `osu.Game.Rulesets.Objects.SliderEventGenerator`、`osu.Game.Utils.LegacyRandom`
+// （`git show pinned-b11b274d:<path>` 只读核对）。
+//
+// 与 `src/difficulty/catch/objectModel.ts`（13 号票，星级计算专用）的关系：那个模块**故意**跳过
+// TinyDroplet/BananaShower——星级/满连黄金值三个用例都不触碰这两类物件（见该文件头注释）。本模块
+// 服务真实游玩，两类都要生成，因此不能直接复用那个模块，只能复用它已经验证过的"单次翻转"事件生成
+// 结构（Head/Tick/Repeat/Tail 的 `pathProgress` 原样不翻转、只有 `time` 按 `reversed` 翻一次），
+// 在此基础上补 LegacyLastTick 锚点与 tiny droplet 插值——见下面 `generateJuiceStreamEvents` 与
+// `convertSlider` 的头注释。
+//
+// **归档的已知缺陷，本模块的核心修复目标**：归档对 tiny droplet 位置做了"转换阶段翻一次进度、
+// 共享的滑条路径求值又翻一次"的双重翻转（`baseline-survey` 记录的数值反例：slides=2、跨段 500ms
+// 时官方应得 `positionAt(0.072)`，归档算出 `positionAt(0.928)` = `positionAt(1-0.072)`）。本模块
+// 的 tiny droplet 插值只在 `pathProgress`（原始、未翻转，`SliderEventDescriptor.PathProgress` 的
+// 语义就是"沿路径 0=起点 1=终点的原始进度"）空间里线性插值一次，再喂给 `positionAtProgress` 求值
+// 一次——全程只翻转一次（翻转已经隐含在 LegacyLastTick 自己的 `1 - progress` 公式与 tick 事件的
+// `reversed ? 1-pathProgress : pathProgress`（只翻 time，不翻 pathProgress）里），不存在第二次翻转。
+
+import type { Beatmap, HitObject } from '../../beatmap/types.ts'
+import { computeSliderGeometry, positionAtProgress, type SliderGeometry } from '../../beatmap/sliderPath.ts'
+import { HitResult } from '../../scoring/hitResult.ts'
+import type { LegacyDrainObject } from '../../scoring/healthProcessor.ts'
+import { LegacyRandom } from './legacyRandom.ts'
+import { PLAYFIELD_WIDTH, catcherPlateHalfWidth, BASE_DASH_SPEED } from './geometry.ts'
+
+export type CatchObjectKind = 'fruit' | 'droplet' | 'tinyDroplet' | 'banana'
+
+export interface CatchHyperDashTarget {
+  readonly x: number
+  readonly time: number
+}
+
+export interface CatchGameplayObject {
+  readonly kind: CatchObjectKind
+  /** ms，物件到达接盘所在高度（=判定时刻）的谱面时间。 */
+  readonly time: number
+  /** osu!pixel，playfield 空间（0..512）。 */
+  readonly x: number
+  /** 满分判定档：fruit=Great、droplet=LargeTickHit、tinyDroplet=SmallTickHit、banana=LargeBonus。 */
+  readonly maxResult: HitResult
+  /** 连击色序号，仅供渲染消费。 */
+  readonly comboColourIndex: number
+  /** `CatchBeatmapProcessor.initialiseHyperDash` 的产出——只在 fruit/droplet 上可能非空
+   *  （banana/tinyDroplet 恒为 null，官方候选集本就把它们排除在外，见 `computeHyperDashTargets`）。 */
+  hyperDashTarget: CatchHyperDashTarget | null
+}
+
+export interface CatchConvertResult {
+  /** 按时间升序排好的完整物件流——判定/渲染都读这一份。 */
+  readonly objects: readonly CatchGameplayObject[]
+  /** 按"原始 HitObject"分组的 HP 拟合搜索输入（`LegacyDrainingHealthProcessor.computeDrainRate` 的
+   *  `topLevelObjects` 参数）——JuiceStream/BananaShower 各自的嵌套判定要作为一组喂给拟合搜索，
+   *  不能拆散成独立的瞬时物件（那是 `applyBeatmap` 默认派生逻辑的近似，仅对零/单物件谱面够用，
+   *  见 `healthProcessor.ts` 头注释）。 */
+  readonly legacyDrainObjects: readonly LegacyDrainObject[]
+}
+
+const CATCH_CONVERT_RNG_SEED = 1337
+/** `SliderEventGenerator.TAIL_LENIENCY`。 */
+const TAIL_LENIENCY = -36
+/** 病态谱面的防御性上限（每个 span 的 tick 数）——本仓库没有官方等价的 `MAX_TOTAL_TICKS` 常量，
+ *  这里是本模块自己加的安全帽，只为防止极端谱面把标签页拖死，不是数值 parity 的一部分。 */
+const MAX_TICKS_PER_SPAN = 10000
+
+function clampX(x: number): number {
+  return Math.min(PLAYFIELD_WIDTH, Math.max(0, x))
+}
+
+/** `LegacyRulesetExtensions.GetPrecisionAdjustedBeatLength` 的 `"fruits"` 分支（与 `"osu"` 共享同一段
+ *  clamp [10,1000]，taiko/mania 是 [10,10000]，catch 与 osu! 分到同一支，逐字对照
+ *  `objectModel.ts` 的同名私有函数——那边没导出，这里按同一公式独立实现一份）。 */
+function precisionAdjustedBeatLength(sliderVelocityMultiplier: number, beatLength: number): number {
+  const sliderVelocityAsBeatLength = -100 / sliderVelocityMultiplier
+  const bpmMultiplier = sliderVelocityAsBeatLength < 0 ? Math.min(1000, Math.max(10, Math.fround(-sliderVelocityAsBeatLength))) / 100.0 : 1
+  return beatLength * bpmMultiplier
+}
+
+interface SliderEvent {
+  readonly kind: 'head' | 'tick' | 'repeat' | 'tail' | 'legacyLastTick'
+  readonly time: number
+  /** 沿路径的原始（未按 span 翻转）进度，0=路径起点，1=路径终点——见文件头注释。 */
+  readonly pathProgress: number
+}
+
+/**
+ * `SliderEventGenerator.Generate`，含 `LegacyLastTick`（catch 专属需要，官方注释原文："We need to
+ * keep the LegacyLastTick *only* for osu!catch conversion, which relies on it to generate tiny
+ * ticks correctly"）。
+ */
+function generateSliderEvents(spanDuration: number, tickDistanceRaw: number, pathDistance: number, spanCount: number, velocity: number): SliderEvent[] {
+  const length = Math.min(100000, pathDistance)
+  const tickDistance = Math.min(length, Math.max(0, tickDistanceRaw))
+  const minDistanceFromEnd = velocity * 10
+
+  const events: SliderEvent[] = [{ kind: 'head', time: 0, pathProgress: 0 }]
+
+  for (let span = 0; span < spanCount; span++) {
+    const spanStartTime = span * spanDuration
+    const reversed = span % 2 === 1
+
+    if (tickDistance !== 0 && Number.isFinite(tickDistance)) {
+      const ticks: SliderEvent[] = []
+      let guard = 0
+      for (let d = tickDistance; d <= length && guard < MAX_TICKS_PER_SPAN; d += tickDistance, guard++) {
+        if (d >= length - minDistanceFromEnd) break
+        const pathProgress = d / length
+        const timeProgress = reversed ? 1 - pathProgress : pathProgress
+        ticks.push({ kind: 'tick', time: spanStartTime + timeProgress * spanDuration, pathProgress })
+      }
+      if (reversed) ticks.reverse()
+      events.push(...ticks)
+    }
+
+    if (span < spanCount - 1) {
+      events.push({ kind: 'repeat', time: spanStartTime + spanDuration, pathProgress: (span + 1) % 2 })
+    }
+  }
+
+  const totalDuration = spanCount * spanDuration
+  const finalSpanIndex = spanCount - 1
+  const finalSpanStartTime = finalSpanIndex * spanDuration
+  const legacyLastTickTime = Math.max(totalDuration / 2, finalSpanStartTime + spanDuration + TAIL_LENIENCY)
+  let legacyLastTickProgress = (legacyLastTickTime - finalSpanStartTime) / spanDuration
+  if (spanCount % 2 === 0) legacyLastTickProgress = 1 - legacyLastTickProgress
+
+  events.push({ kind: 'legacyLastTick', time: legacyLastTickTime, pathProgress: legacyLastTickProgress })
+  events.push({ kind: 'tail', time: totalDuration, pathProgress: spanCount % 2 })
+
+  return events
+}
+
+interface NestedBuild {
+  readonly objects: CatchGameplayObject[]
+  readonly nestedMaxResults: HitResult[]
+}
+
+/**
+ * `JuiceStream.CreateNestedHitObjects`：把 `generateSliderEvents` 的事件流转成 Fruit/Droplet/
+ * TinyDroplet，并按官方一致的顺序消费 `rng`（TinyDroplet 的 `±20px` XOffset、Droplet 的一次
+ * 被丢弃的"旋转"采样，Fruit 不消费）。`startTime`/`juiceStreamEffectiveX` 是这个 JuiceStream 在
+ * 谱面里的绝对时间/X 基准；`geometry` 是这个滑条自己的折线化路径（`positionAtProgress` 只认
+ * 单个 span 的 0..1 进度，span 方向翻转已经体现在 `pathProgress` 本身，不需要再翻一次）。
+ */
+function buildNestedFromEvents(events: readonly SliderEvent[], startTime: number, juiceStreamEffectiveX: number, geometry: SliderGeometry, comboColourIndex: number, rng: LegacyRandom): NestedBuild {
+  const objects: CatchGameplayObject[] = []
+  const nestedMaxResults: HitResult[] = []
+
+  let lastEvent: SliderEvent | null = null
+
+  for (const e of events) {
+    if (lastEvent) {
+      // `(int)e.Time - (int)lastEvent.Value.Time`：整数截断是官方为对齐 stable 特意加的。
+      const sinceLastTick = Math.trunc(startTime + e.time) - Math.trunc(startTime + lastEvent.time)
+      if (sinceLastTick > 80) {
+        let timeBetweenTiny = sinceLastTick
+        while (timeBetweenTiny > 100) timeBetweenTiny /= 2
+
+        for (let t = timeBetweenTiny; t < sinceLastTick; t += timeBetweenTiny) {
+          const progress = lastEvent.pathProgress + (t / sinceLastTick) * (e.pathProgress - lastEvent.pathProgress)
+          const pos = positionAtProgress(geometry, progress)
+          const originalX = clampX(juiceStreamEffectiveX + pos.x)
+          const rawOffset = rng.nextRange(-20, 20)
+          const offset = Math.min(PLAYFIELD_WIDTH - originalX, Math.max(-originalX, rawOffset))
+          objects.push({
+            kind: 'tinyDroplet',
+            time: startTime + lastEvent.time + t,
+            x: clampX(originalX + offset),
+            maxResult: HitResult.SmallTickHit,
+            comboColourIndex,
+            hyperDashTarget: null,
+          })
+        }
+      }
+    }
+    lastEvent = e
+
+    if (e.kind === 'tick') {
+      const pos = positionAtProgress(geometry, e.pathProgress)
+      objects.push({
+        kind: 'droplet',
+        time: startTime + e.time,
+        x: clampX(juiceStreamEffectiveX + pos.x),
+        maxResult: HitResult.LargeTickHit,
+        comboColourIndex,
+        hyperDashTarget: null,
+      })
+      nestedMaxResults.push(HitResult.LargeTickHit)
+      rng.next() // `rng.Next(); // osu!stable retrieved a random droplet rotation`——只推进流，丢弃结果。
+    } else if (e.kind === 'head' || e.kind === 'tail' || e.kind === 'repeat') {
+      const pos = positionAtProgress(geometry, e.pathProgress)
+      objects.push({
+        kind: 'fruit',
+        time: startTime + e.time,
+        x: clampX(juiceStreamEffectiveX + pos.x),
+        maxResult: HitResult.Great,
+        comboColourIndex,
+        hyperDashTarget: null,
+      })
+      nestedMaxResults.push(HitResult.Great)
+    }
+    // 'legacyLastTick' 本身不产出嵌套物件，只更新 lastEvent 供下一段 tiny droplet 用。
+  }
+
+  return { objects, nestedMaxResults }
+}
+
+function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, comboColourIndex: number): { object: CatchGameplayObject; drain: LegacyDrainObject } {
+  const fruit: CatchGameplayObject = {
+    kind: 'fruit',
+    time: object.time,
+    x: clampX(object.x),
+    maxResult: HitResult.Great,
+    comboColourIndex,
+    hyperDashTarget: null,
+  }
+  return { object: fruit, drain: { startTimeMs: object.time, endTimeMs: object.time, maxResult: HitResult.Great } }
+}
+
+function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'slider' }>, comboColourIndex: number, rng: LegacyRandom): { objects: CatchGameplayObject[]; drain: LegacyDrainObject } {
+  const geometry = computeSliderGeometry(sliderObj.controlPoints, sliderObj.expectedDistance)
+  const pathDistance = geometry.distance
+
+  const isZeroLength = Math.abs(pathDistance) < 1e-7
+  const repeatCount = isZeroLength ? 0 : Math.max(0, sliderObj.slides - 1)
+  const spanCount = repeatCount + 1
+
+  const timingPoint = beatmap.controlPoints.timingPointAt(sliderObj.time)
+  const difficultyPoint = beatmap.controlPoints.difficultyPointAt(sliderObj.time)
+
+  const beatLength = precisionAdjustedBeatLength(difficultyPoint.sliderVelocity, timingPoint.beatLength)
+  const velocity = (100 * beatmap.difficulty.sliderMultiplier) / beatLength
+  const scoringDistance = velocity * timingPoint.beatLength
+  const tickDistanceMultiplier = beatmap.formatVersion < 8 ? 1 / difficultyPoint.sliderVelocity : 1
+  const tickDistance = (scoringDistance / beatmap.difficulty.sliderTickRate) * tickDistanceMultiplier
+
+  const duration = (spanCount * pathDistance) / velocity
+  const spanDuration = spanCount > 0 ? duration / spanCount : 0
+
+  const juiceStreamEffectiveX = clampX(sliderObj.x)
+
+  if (!Number.isFinite(spanDuration) || spanDuration <= 0 || !Number.isFinite(velocity) || velocity <= 0) {
+    // 退化滑条（零速度/零跨度）：退化成单个果实，镜像 `convertCircle`——没有可供 `SliderEventGenerator`
+    // 求值的合法时间轴，官方在这种输入上本就不构成合法谱面，这里只做防御，不追求逐字对齐。
+    const fruit: CatchGameplayObject = {
+      kind: 'fruit',
+      time: sliderObj.time,
+      x: juiceStreamEffectiveX,
+      maxResult: HitResult.Great,
+      comboColourIndex,
+      hyperDashTarget: null,
+    }
+    return { objects: [fruit], drain: { startTimeMs: sliderObj.time, endTimeMs: sliderObj.time, maxResult: HitResult.Great } }
+  }
+
+  const events = generateSliderEvents(spanDuration, tickDistance, pathDistance, spanCount, velocity)
+  const { objects, nestedMaxResults } = buildNestedFromEvents(events, sliderObj.time, juiceStreamEffectiveX, geometry, comboColourIndex, rng)
+
+  const endTime = sliderObj.time + spanCount * spanDuration
+  return {
+    objects,
+    drain: { startTimeMs: sliderObj.time, endTimeMs: endTime, maxResult: HitResult.IgnoreHit, nestedMaxResults },
+  }
+}
+
+/** `BananaShower.createBananas`，逐字移植（含"int 截断对齐 stable"与"间距减半直到 <=100ms"的
+ *  搜索）。`x` 用 `rng.NextDouble() * CatchPlayfield.WIDTH`（`Banana.OriginalX` 默认 0，
+ *  `EffectiveX = OriginalX + XOffset` 因此就是这个随机值本身）。 */
+function convertSpinner(spinner: Extract<HitObject, { kind: 'spinner' }>, comboColourIndex: number, rng: LegacyRandom): { objects: CatchGameplayObject[]; drain: LegacyDrainObject } {
+  const startTime = Math.trunc(spinner.time)
+  const endTime = Math.trunc(spinner.endTime)
+  let spacing = spinner.endTime - spinner.time
+  while (spacing > 100) spacing /= 2
+
+  const objects: CatchGameplayObject[] = []
+  const nestedMaxResults: HitResult[] = []
+
+  if (spacing > 0) {
+    let guard = 0
+    for (let time = startTime; time <= endTime && guard < MAX_TICKS_PER_SPAN; time += spacing, guard++) {
+      const x = rng.nextDouble() * PLAYFIELD_WIDTH
+      rng.next() // banana type（丢弃）
+      rng.next() // banana rotation（丢弃）
+      rng.next() // banana colour（丢弃）
+      objects.push({
+        kind: 'banana',
+        time,
+        x: clampX(x),
+        maxResult: HitResult.LargeBonus,
+        comboColourIndex,
+        hyperDashTarget: null,
+      })
+      nestedMaxResults.push(HitResult.LargeBonus)
+    }
+  }
+
+  return {
+    objects,
+    drain: { startTimeMs: spinner.time, endTimeMs: spinner.endTime, maxResult: HitResult.IgnoreHit, nestedMaxResults },
+  }
+}
+
+/**
+ * `CatchBeatmapProcessor.initialiseHyperDash`，原地修改 `objects` 里 fruit/droplet 各自的
+ * `hyperDashTarget`（tinyDroplet/banana 恒不参与，官方候选集用 `h is Fruit || (h is Droplet &&
+ * h is not TinyDroplet)` 显式排除）。`objects` 必须已经按时间升序排好。
+ */
+function computeHyperDashTargets(objects: readonly CatchGameplayObject[], circleSize: number): void {
+  const palpable = objects.filter((o) => o.kind === 'fruit' || o.kind === 'droplet')
+  const halfCatcherWidth = catcherPlateHalfWidth(circleSize)
+
+  let lastDirection = 0
+  let lastExcess = halfCatcherWidth
+
+  for (let i = 0; i < palpable.length - 1; i++) {
+    const current = palpable[i]!
+    const next = palpable[i + 1]!
+
+    current.hyperDashTarget = null
+
+    const thisDirection = next.x > current.x ? 1 : -1
+    const timeToNext = Math.trunc(next.time) - Math.trunc(current.time) - Math.fround(Math.fround(1000 / 60) / 4)
+    const distanceToNext = Math.abs(next.x - current.x) - (lastDirection === thisDirection ? lastExcess : halfCatcherWidth)
+    const distanceToHyper = Math.fround(timeToNext * BASE_DASH_SPEED - distanceToNext)
+
+    if (distanceToHyper < 0) {
+      current.hyperDashTarget = { x: next.x, time: next.time }
+      lastExcess = halfCatcherWidth
+    } else {
+      lastExcess = Math.min(Math.max(distanceToHyper, 0), halfCatcherWidth)
+    }
+    lastDirection = thisDirection
+  }
+}
+
+/** 谱面 → 完整 catch 落下物件流 + HP 拟合搜索的分组输入。唯一入口，`CatchRuleset.loadBeatmap`
+ *  与本票的转换测试都只应该调用这一个函数。 */
+export function convertBeatmapToCatchObjects(beatmap: Beatmap): CatchConvertResult {
+  const objects: CatchGameplayObject[] = []
+  const legacyDrainObjects: LegacyDrainObject[] = []
+  const rng = new LegacyRandom(CATCH_CONVERT_RNG_SEED)
+
+  let comboColourIndex = -1
+  let previousWasBananaShower = false
+
+  for (const ho of beatmap.hitObjects) {
+    if (ho.kind === 'maniaHold') continue // catch 谱面不应出现，防御性跳过。
+
+    // `CatchBeatmapProcessor.PreProcess`：任何物件后紧跟的第一个非香蕉雨物件强制 newCombo=true
+    // （官方注释："ensures that both the first hitobject and the first hitobject after a banana
+    // shower start a new combo"）——第一个物件同理（comboColourIndex === -1 时视作强制新组）。
+    const forcedNewCombo = comboColourIndex === -1 || previousWasBananaShower
+    if (ho.newCombo || forcedNewCombo) comboColourIndex += 1 + ho.comboColourSkip
+
+    if (ho.kind === 'circle') {
+      const { object, drain } = convertCircle(ho, comboColourIndex)
+      objects.push(object)
+      legacyDrainObjects.push(drain)
+      previousWasBananaShower = false
+    } else if (ho.kind === 'slider') {
+      const { objects: nested, drain } = convertSlider(beatmap, ho, comboColourIndex, rng)
+      objects.push(...nested)
+      legacyDrainObjects.push(drain)
+      previousWasBananaShower = false
+    } else if (ho.kind === 'spinner') {
+      const { objects: nested, drain } = convertSpinner(ho, comboColourIndex, rng)
+      objects.push(...nested)
+      legacyDrainObjects.push(drain)
+      previousWasBananaShower = true
+    }
+  }
+
+  // `CatchBeatmap.GetPalpableObjects`：`.OrderBy(h => h.StartTime)`，LINQ `OrderBy` 是稳定排序。
+  objects.sort((a, b) => a.time - b.time)
+  computeHyperDashTargets(objects, beatmap.difficulty.circleSize)
+
+  return { objects, legacyDrainObjects }
+}

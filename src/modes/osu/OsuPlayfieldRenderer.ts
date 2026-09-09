@@ -9,14 +9,21 @@
 // `sprite.destroy()` 用默认参数（不传 `{texture:true}`），绝不销毁 `skinTextureBridge` 缓存的
 // 共享 Texture。
 
-import { Container, Sprite, Text } from 'pixi.js'
-import { OsuRuleset, type OsuCircleState, type OsuInputEvent } from './OsuRuleset.ts'
+import { Container, Graphics, Sprite, Text } from 'pixi.js'
+import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
 import { getSkinTexture, getSkinTextureSync } from './skinTextureBridge.ts'
 import { defaultSkin } from '../../skin/index.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
+import { positionAtProgress } from '../../beatmap/sliderPath.ts'
 import { createOsuPlayfieldTransform, type PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
+
+/** snaking in/out 开关（17 号票验收条件"snaking in/out 可开关"）——本仓目前没有一个全局设置
+ *  store 可以挂（`src/settings` 不存在，`src/` 下现有的设置面都是别的票的范围），先落在渲染器
+ *  自己的模块上，导出一个可变对象供调用方直接改字段。若后续有统一设置系统落地，这里应该改成
+ *  读那份设置而不是维持一份独立状态——留给接线的 leader/后续票判断。 */
+export const osuSliderSettings = { snakeIn: true, snakeOut: true }
 
 /** 判定结果消失后继续可见的时长（毫秒）——纯观感缓冲，不影响判定分辨率（判定早已由
  *  `OsuRuleset` 定型），只是给命中/miss 反馈一个不那么突兀的收尾。 */
@@ -34,10 +41,44 @@ interface CircleVisual {
   readonly number: Text
 }
 
+/** 滑条主体/tick 用各自独立的 `Graphics`（默认构造 = 拥有自己的 `GraphicsContext`）——
+ *  17 号票正文点名的两个雷（先指空几何再销毁 / 共享程序被参数化销毁带崩别的滑条）都属于
+ *  "多个可视对象共享一份底层资源、销毁时刀口没切干净"这一类；Pixi v8 的 `Graphics.destroy()`
+ *  不传参数时只销毁**自己独占**的 context（`_ownedContext`），共享 context 才需要显式
+ *  `{context:true}` 才会被连坐销毁——只要这里"每个滑条各自 `new Graphics()`、永不共享
+ *  `GraphicsContext`、销毁时永远不传参数"，这类资源模型上就不存在被销毁指令误伤的另一个实例，
+ *  是"从根上没有这个陷阱"的选择（17 号票正文建议的方向），不需要复刻归档那套"先置空后销毁"的
+ *  特殊顺序。 */
+interface SliderVisual {
+  readonly body: Graphics
+  readonly ticks: Graphics
+  readonly ball: Sprite
+  readonly follow: Sprite
+  readonly arrow: Sprite
+}
+
+interface SpinnerVisual {
+  readonly disc: Sprite
+  readonly ring: Sprite
+  readonly glow: Sprite
+}
+
+/** 官方没有专门的 tick 贴图（`OsuSkinComponents.SliderScorePoint` 默认皮肤是一个矢量圆环，
+ *  见 `DrawableSliderTick.load()`），这里同样用矢量画（`Graphics` 画圆环）而不是新增一张纹理——
+ *  不额外扩 `src/skin/` 的纹理总表（本票不拥有 `src/skin/`）。 */
+const TICK_RADIUS_CANVAS_BASE = 8 // 官方 DEFAULT_TICK_SIZE=16 直径，这里取半径 8，按画布缩放绘制。
+
 export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   private readonly freePool: CircleVisual[] = []
-  private readonly assigned = new Map<number, CircleVisual>() // circle.index -> visual
+  private readonly assigned = new Map<number, CircleVisual>() // circle.index -> visual（含滑条头）
+
+  private readonly sliderFreePool: SliderVisual[] = []
+  private readonly sliderAssigned = new Map<number, SliderVisual>() // slider.index -> visual
+
+  private readonly spinnerFreePool: SpinnerVisual[] = []
+  private readonly spinnerAssigned = new Map<number, SpinnerVisual>() // spinner.index -> visual
+
   private transform: PlayfieldTransform
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number) {
@@ -45,10 +86,20 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.transform = createOsuPlayfieldTransform(initialWidth, initialHeight)
   }
 
-  /** 预加载三个皮肤纹理（命中圈本体/描边/预判圈），全部就绪后才返回可用的渲染器实例——
-   *  渲染循环开始之前必须 await 这一步，不在渲染帧里现加载纹理。 */
+  /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
+   *  await 这一步，不在渲染帧里现加载纹理。 */
   static async create(stage: Container, initialWidth: number, initialHeight: number): Promise<OsuPlayfieldRenderer> {
-    await Promise.all([getSkinTexture('hitcircle'), getSkinTexture('hitcircleoverlay'), getSkinTexture('approachcircle')])
+    await Promise.all([
+      getSkinTexture('hitcircle'),
+      getSkinTexture('hitcircleoverlay'),
+      getSkinTexture('approachcircle'),
+      getSkinTexture('sliderball'),
+      getSkinTexture('sliderfollowcircle'),
+      getSkinTexture('reversearrow'),
+      getSkinTexture('spinnerdisc'),
+      getSkinTexture('spinnerring'),
+      getSkinTexture('spinnerglow'),
+    ])
     return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight)
   }
 
@@ -58,17 +109,21 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.transform = createOsuPlayfieldTransform(width, height)
   }
 
-  /** 画布像素 + 已修正谱面时间 → `OsuRuleset.applyInput` 需要的 `OsuInputEvent`。 */
-  toModelInput(canvasX: number, canvasY: number, timeMs: number): OsuInputEvent {
+  /** 画布像素 + 已修正谱面时间 → `OsuRuleset.applyInput` 需要的 `OsuInputEvent`。`kind` 第 4 参数
+   *  是 17 号票为滑条跟踪/转盘旋转新增的扩展点——`ModeRenderer.toModelInput` 接口本身只声明
+   *  3 个参数，多传一个可选参数满足结构类型兼容，调用方（`Gameplay.svelte`）目前还没有产出
+   *  'move'/'up'，接线细节见本票最终报告。 */
+  toModelInput(canvasX: number, canvasY: number, timeMs: number, kind: 'down' | 'move' | 'up' = 'down'): OsuInputEvent {
     const p = this.transform.toOsuPixel(canvasX, canvasY)
-    return { x: p.x, y: p.y, timeMs }
+    return { kind, x: p.x, y: p.y, timeMs }
   }
 
   /** 每帧调用一次。`ruleset` 必须是与本渲染器同一次 `registry.ts` 调用配对构造出来的
    *  `OsuRuleset` 实例——`ModeRenderer` 接口本身认识的是 `ModeRuleset`，这里转型成本渲染器
    *  实际需要的具体子类型来读 `circleStates`。 */
   render(ruleset: ModeRuleset, trackTimeMs: number): void {
-    const circles = (ruleset as OsuRuleset).circleStates
+    const r = ruleset as OsuRuleset
+    const circles = r.circleStates
     const transform = this.transform
     const stillVisible = new Set<number>()
 
@@ -96,6 +151,203 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       this.assigned.delete(index)
       this.release(visual)
     }
+
+    this.renderSliders(r.sliderStates, trackTimeMs, transform)
+    this.renderSpinners(r.spinnerStates, trackTimeMs, transform)
+  }
+
+  // -----------------------------------------------------------------------------------------
+  // 滑条
+  // -----------------------------------------------------------------------------------------
+
+  private renderSliders(sliders: readonly OsuSliderState[], trackTimeMs: number, transform: PlayfieldTransform): void {
+    const stillVisible = new Set<number>()
+
+    for (const s of sliders) {
+      const appearAt = s.startTime - s.preemptMs
+      const disappearAt = s.endTime + FADE_OUT_MS
+      if (trackTimeMs < appearAt || trackTimeMs > disappearAt) continue
+      stillVisible.add(s.index)
+
+      let visual = this.sliderAssigned.get(s.index)
+      if (!visual) {
+        visual = this.acquireSlider()
+        this.sliderAssigned.set(s.index, visual)
+        const tint = rgbToPixiTint(defaultSkin.getComboColour(s.comboIndex))
+        visual.ball.tint = tint
+        visual.arrow.tint = tint
+      }
+
+      this.updateSliderVisual(visual, s, trackTimeMs, transform)
+    }
+
+    for (const [index, visual] of this.sliderAssigned) {
+      if (stillVisible.has(index)) continue
+      this.sliderAssigned.delete(index)
+      this.releaseSlider(visual)
+    }
+  }
+
+  private updateSliderVisual(visual: SliderVisual, s: OsuSliderState, trackTimeMs: number, transform: PlayfieldTransform): void {
+    const fadeInProgress = clamp01((trackTimeMs - (s.startTime - s.preemptMs)) / Math.max(1, s.fadeInMs))
+    const fadeOutProgress = clamp01((trackTimeMs - s.endTime) / FADE_OUT_MS)
+    const bodyAlpha = trackTimeMs < s.startTime ? fadeInProgress : trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
+
+    // snake-in：复用命中圈同款 fadeIn 曲线（没有官方 golden，纯观感近似，见 osuSliderSettings 头注释）。
+    // snake-out：命中之后从尾端向头端收缩，而不是整体瞬间消失。
+    const snakeInFraction = osuSliderSettings.snakeIn && trackTimeMs < s.startTime ? fadeInProgress : 1
+    const snakeOutFraction = osuSliderSettings.snakeOut && trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
+    const visibleFraction = clamp01(Math.min(snakeInFraction, snakeOutFraction))
+
+    visual.body.clear()
+    if (visibleFraction > 0 && s.pathPoints.length >= 2) {
+      const visiblePointCount = Math.max(2, Math.round(s.pathPoints.length * visibleFraction))
+      const strokeWidthCanvas = 2 * s.radius * transform.scale
+      const tint = rgbToPixiTint(defaultSkin.getComboColour(s.comboIndex))
+      const first = transform.toCanvas(s.pathPoints[0]!.x, s.pathPoints[0]!.y)
+      visual.body.moveTo(first.x, first.y)
+      for (let i = 1; i < visiblePointCount; i++) {
+        const p = transform.toCanvas(s.pathPoints[i]!.x, s.pathPoints[i]!.y)
+        visual.body.lineTo(p.x, p.y)
+      }
+      visual.body.stroke({ width: strokeWidthCanvas, color: tint, alpha: 0.85 * bodyAlpha, cap: 'round', join: 'round' })
+    }
+
+    visual.ticks.clear()
+    for (const n of s.nested) {
+      if (n.judged) continue
+      if (n.kind === 'tail') continue // 尾用命中圈同款外观即可（官方默认皮肤同样没有专门贴图）
+      const p = transform.toCanvas(n.x, n.y)
+      const r = TICK_RADIUS_CANVAS_BASE * transform.scale * (s.radius / 32) // 半径随 CS 粗略缩放，非官方精确公式
+      visual.ticks.circle(p.x, p.y, r).stroke({ width: Math.max(1, r / 4), color: 0xffffff, alpha: bodyAlpha })
+    }
+
+    const showBallAndFollow = trackTimeMs >= s.startTime && trackTimeMs <= s.endTime
+    visual.ball.visible = showBallAndFollow
+    visual.follow.visible = showBallAndFollow
+    if (showBallAndFollow) {
+      const ball = ballPositionForRender(s, trackTimeMs)
+      const pos = transform.toCanvas(ball.x, ball.y)
+      const diameterCanvasPx = 2 * s.radius * transform.scale
+      visual.ball.position.set(pos.x, pos.y)
+      visual.ball.width = visual.ball.height = diameterCanvasPx
+      visual.follow.position.set(pos.x, pos.y)
+      // 跟随圈跟踪时贴紧命中圈大小、未跟踪时放大到跟随区域大小（官方同款视觉提示：圈越大代表
+      // 允许光标离开滑条球本体越远仍算跟踪）。
+      const followDiameterCanvasPx = 2 * (s.tracking ? s.radius * 1.1 : s.followRadius) * transform.scale
+      visual.follow.width = visual.follow.height = followDiameterCanvasPx
+      visual.follow.alpha = s.tracking ? 0.9 : 0.4
+    }
+
+    // 反向箭头：只在还有未判定的折返/尾、且当前处于最后一段之外时显示在"下一个要去的端点"。
+    const nextRepeat = s.nested.find((n) => !n.judged && n.kind === 'repeat')
+    if (nextRepeat && trackTimeMs >= s.startTime && trackTimeMs <= s.endTime) {
+      visual.arrow.visible = true
+      const p = transform.toCanvas(nextRepeat.x, nextRepeat.y)
+      visual.arrow.position.set(p.x, p.y)
+      const diameterCanvasPx = 2 * s.radius * transform.scale
+      visual.arrow.width = visual.arrow.height = diameterCanvasPx * 0.5
+      visual.arrow.rotation = arrowRotationAt(s, nextRepeat.x, nextRepeat.y)
+    } else {
+      visual.arrow.visible = false
+    }
+  }
+
+  private acquireSlider(): SliderVisual {
+    const pooled = this.sliderFreePool.pop()
+    if (pooled) {
+      pooled.ball.visible = true
+      pooled.follow.visible = true
+      return pooled
+    }
+
+    const body = new Graphics() // 独立 GraphicsContext（默认构造），见类头注释——永不共享。
+    const ticks = new Graphics()
+    const ball = new Sprite(getSkinTextureSync('sliderball'))
+    const follow = new Sprite(getSkinTextureSync('sliderfollowcircle'))
+    const arrow = new Sprite(getSkinTextureSync('reversearrow'))
+    for (const s of [ball, follow, arrow]) s.anchor.set(0.5)
+    this.stage.addChildAt(body, 0) // 主体恒排在最底层，不挡命中圈/球
+    this.stage.addChild(ticks, ball, follow, arrow)
+    return { body, ticks, ball, follow, arrow }
+  }
+
+  private releaseSlider(visual: SliderVisual): void {
+    visual.body.clear()
+    visual.ticks.clear()
+    visual.ball.visible = false
+    visual.follow.visible = false
+    visual.arrow.visible = false
+    this.sliderFreePool.push(visual)
+  }
+
+  // -----------------------------------------------------------------------------------------
+  // 转盘
+  // -----------------------------------------------------------------------------------------
+
+  private renderSpinners(spinners: readonly OsuSpinnerState[], trackTimeMs: number, transform: PlayfieldTransform): void {
+    const stillVisible = new Set<number>()
+
+    for (const s of spinners) {
+      const appearAt = s.startTime - s.preemptMs
+      const disappearAt = s.endTime + FADE_OUT_MS
+      if (trackTimeMs < appearAt || trackTimeMs > disappearAt) continue
+      stillVisible.add(s.index)
+
+      let visual = this.spinnerAssigned.get(s.index)
+      if (!visual) {
+        visual = this.acquireSpinner()
+        this.spinnerAssigned.set(s.index, visual)
+        visual.disc.tint = rgbToPixiTint(defaultSkin.getComboColour(s.comboIndex))
+      }
+
+      this.updateSpinnerVisual(visual, s, trackTimeMs, transform)
+    }
+
+    for (const [index, visual] of this.spinnerAssigned) {
+      if (stillVisible.has(index)) continue
+      this.spinnerAssigned.delete(index)
+      this.releaseSpinner(visual)
+    }
+  }
+
+  private updateSpinnerVisual(visual: SpinnerVisual, s: OsuSpinnerState, trackTimeMs: number, transform: PlayfieldTransform): void {
+    const pos = transform.toCanvas(s.x, s.y)
+    const fadeInProgress = clamp01((trackTimeMs - (s.startTime - s.preemptMs)) / Math.max(1, s.preemptMs))
+    const fadeOutProgress = clamp01((trackTimeMs - s.endTime) / FADE_OUT_MS)
+    const alpha = trackTimeMs < s.startTime ? fadeInProgress : trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
+
+    const diameterCanvasPx = 300 * transform.scale // 转盘不随 CS 缩放（官方转盘半径固定，只随窗口缩放）
+    for (const sprite of [visual.disc, visual.ring, visual.glow]) {
+      sprite.position.set(pos.x, pos.y)
+      sprite.width = sprite.height = diameterCanvasPx * (sprite === visual.disc ? 0.85 : sprite === visual.glow ? 0.7 : 1)
+      sprite.alpha = alpha
+    }
+    // 旋转角度直接用累积旋转量（度）——纯观感，无判定意义（判定读的是 totalRotationDeg 本身）。
+    visual.disc.rotation = (s.totalRotationDeg * Math.PI) / 180
+  }
+
+  private acquireSpinner(): SpinnerVisual {
+    const pooled = this.spinnerFreePool.pop()
+    if (pooled) {
+      pooled.disc.visible = true
+      pooled.ring.visible = true
+      pooled.glow.visible = true
+      return pooled
+    }
+    const glow = new Sprite(getSkinTextureSync('spinnerglow'))
+    const ring = new Sprite(getSkinTextureSync('spinnerring'))
+    const disc = new Sprite(getSkinTextureSync('spinnerdisc'))
+    for (const s of [glow, ring, disc]) s.anchor.set(0.5)
+    this.stage.addChild(glow, disc, ring)
+    return { disc, ring, glow }
+  }
+
+  private releaseSpinner(visual: SpinnerVisual): void {
+    visual.disc.visible = false
+    visual.ring.visible = false
+    visual.glow.visible = false
+    this.spinnerFreePool.push(visual)
   }
 
   private updateVisual(visual: CircleVisual, c: OsuCircleState, trackTimeMs: number, transform: PlayfieldTransform): void {
@@ -184,10 +436,72 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.approach.destroy()
       visual.number.destroy()
     }
+
+    for (const visual of this.sliderAssigned.values()) this.releaseSlider(visual)
+    this.sliderAssigned.clear()
+    while (this.sliderFreePool.length > 0) {
+      const visual = this.sliderFreePool.pop()!
+      // `body`/`ticks` 各自默认构造、各自拥有独立 `GraphicsContext`——`destroy()` 不传参数只销毁
+      // 自己独占的那份，不会连坐任何其它滑条（类头注释）。`ball`/`follow`/`arrow` 是皮肤纹理
+      // Sprite，同上不传 `{texture:true}`，绝不销毁共享纹理本身。
+      visual.body.destroy()
+      visual.ticks.destroy()
+      visual.ball.destroy()
+      visual.follow.destroy()
+      visual.arrow.destroy()
+    }
+
+    for (const visual of this.spinnerAssigned.values()) this.releaseSpinner(visual)
+    this.spinnerAssigned.clear()
+    while (this.spinnerFreePool.length > 0) {
+      const visual = this.spinnerFreePool.pop()!
+      visual.disc.destroy()
+      visual.ring.destroy()
+      visual.glow.destroy()
+    }
   }
 }
 
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0
   return Math.max(0, Math.min(1, v))
+}
+
+/** 滑条球在给定谱面时间的绝对坐标——`OsuRuleset` 私有的 `ballPositionAt` 同款公式，渲染器
+ *  只能读到公开状态（`s.geometry`/`s.head`/`s.spanDuration`/`s.spanCount`），独立算一遍
+ *  （纯几何小函数，重复比引入一个跨层私有方法访问更简单）。 */
+function ballPositionForRender(s: OsuSliderState, timeMs: number): { x: number; y: number } {
+  const clampedT = Math.min(Math.max(timeMs, s.startTime), s.endTime)
+  const elapsed = clampedT - s.startTime
+  if (s.spanDuration <= 0) {
+    const rel = positionAtProgress(s.geometry, 0)
+    return { x: s.head.x + rel.x, y: s.head.y + rel.y }
+  }
+  const spanIndex = Math.min(s.spanCount - 1, Math.floor(elapsed / s.spanDuration))
+  const spanStart = spanIndex * s.spanDuration
+  const timeProgress = clamp01((elapsed - spanStart) / s.spanDuration)
+  const reversed = spanIndex % 2 === 1
+  const pathProgress = reversed ? 1 - timeProgress : timeProgress
+  const rel = positionAtProgress(s.geometry, pathProgress)
+  return { x: s.head.x + rel.x, y: s.head.y + rel.y }
+}
+
+/** 反向箭头的旋转角——贴图默认朝"上"（见 `osuTextures.ts` `reverseArrow` 注释），旋转到
+ *  该端点处路径切线方向。用最近的相邻折线段近似方向，纯观感，无判定意义。 */
+function arrowRotationAt(s: OsuSliderState, arrowX: number, arrowY: number): number {
+  const pts = s.pathPoints
+  if (pts.length < 2) return 0
+  const distToStart = Math.hypot(arrowX - pts[0]!.x, arrowY - pts[0]!.y)
+  const distToEnd = Math.hypot(arrowX - pts[pts.length - 1]!.x, arrowY - pts[pts.length - 1]!.y)
+  let dx: number
+  let dy: number
+  if (distToStart <= distToEnd) {
+    dx = pts[1]!.x - pts[0]!.x
+    dy = pts[1]!.y - pts[0]!.y
+  } else {
+    const n = pts.length
+    dx = pts[n - 1]!.x - pts[n - 2]!.x
+    dy = pts[n - 1]!.y - pts[n - 2]!.y
+  }
+  return Math.atan2(dx, -dy)
 }
