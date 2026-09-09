@@ -1,0 +1,141 @@
+// 打击音候选名/音量/声像/断连音的**纯函数**层——28 号票范围。不碰 `AudioContext`/`SkinSource`
+// 的任何实例，只负责"给定一个 `HitSample`（或一次连击变化），该按什么优先级去找哪些名字、
+// 最终音量/声像/是否要响一声断连"这几件事的确定性计算，方便脱离 DOM 单测（`node --test`）。
+//
+// 三层来源优先级（issue 28 正文第 5 行）：**谱面自带文件 → 皮肤 → 什么都不放**。本文件只产出
+// "候选名列表"，真正按列表逐个查文件/查皮肤、解码、播放是 `SamplePlayer.ts` 的职责。
+//
+// 官方依据（均取自 `$OW_REF_ROOT/osu`，pinned-b11b274d，只读）：
+//   - `osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs`
+//     `LegacyHitSampleInfo` 构造：`suffix: customSampleBank >= 2 ? customSampleBank.ToString() : null`，
+//     `useBeatmapSamples: customSampleBank >= 1`——自定义序号 **>=1** 才会去查谱面自带文件，
+//     序号后缀本身只在 **>=2** 时才附加（1 与 0 一样是"无后缀"）。
+//     `FileHitSampleInfo` 构造注释「Force CSS=1 to make sure that the LegacyBeatmapSkin does not
+//     fall back to the user skin」——显式文件名的物件同样落在"查谱面自带文件"这一档，不是另一条
+//     独立分支，因此本文件不把 filename 与 index 当成互斥条件处理。
+//   - `osu.Game/Skinning/LegacySkin.cs` `UseCustomSampleBanks`：只有 `LegacyBeatmapSkin`（谱面自己
+//     文件夹里的同名文件）为 `true`，默认外观与玩家导入的 `.osk` 均为 `false`——**序号后缀只对
+//     谱面自带文件生效，不会进入皮肤候选名列表**（这正是 issue 28「追加」段落与
+//     `drafts/11-audio-hitsounds-offset.md` 用户故事 6 所说的"不串味"）。
+//   - `osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs`
+//     `public const int MINIMUM_SAMPLE_VOLUME = 5;`。
+//   - `osu.Game/Screens/Play/ComboEffects.cs` `onComboChange`：
+//     `combo.NewValue == 0 && (combo.OldValue > 20 || (alwaysPlayFirst.Value && firstBreakTime == null))`。
+//   - taiko `taiko-` 前缀候选：issue 28「追加」段落给出的确切契约——候选列表由**调用方**（本模块的
+//     消费者 `SamplePlayer`）组装，皮肤实现不需要知道当前是哪个模式；具体的命名空间前缀退化
+//     （`Gameplay/` 一类）属于 `LegacyTaikoSampleInfo`/`.osk` 导入皮肤那一层组合逻辑，是 39 号票
+//     的范围，这里只按 28 号票给出的候选对形状组装（`['taiko-drum-hitnormal', 'drum-hitnormal']`）。
+
+import type { RulesetId, SampleBankName } from '../beatmap/types.ts'
+
+/**
+ * `buildArchiveLookupPlan`/`buildSkinCandidateNames` 只结构性地用到这四个字段——真正的
+ * `HitSample`（`name` 收窄成四个官方打击类型）天然满足这个形状，可以直接传。持续音源
+ * （`sliderslide`/`slidertick`/`spinnerspin`/`spinnerbonus` 这些不属于 `HitSampleName` 的逻辑名）
+ * 用不了 `HitSample`，但同样需要走这条候选名组装逻辑，因此单独放宽 `name` 成 `string`——
+ * `SamplePlayer.playLoop`/`playWhiff` 消费的正是这个更宽的形状。 */
+export interface SampleLike {
+  name: string
+  normalSet: SampleBankName
+  index: number
+  filename: string
+}
+
+/** 官方 `DrawableHitObject.MINIMUM_SAMPLE_VOLUME`——控制点/物件即使显式写 0，实际播放音量也不
+ *  会低于这个百分比。 */
+export const MINIMUM_SAMPLE_VOLUME_PERCENT = 5
+
+/** 官方扩展名探测顺序（`drafts/11-audio-hitsounds-offset.md` 用户故事 7）：wav → mp3 → ogg。 */
+export const SAMPLE_EXTENSIONS = ['wav', 'mp3', 'ogg'] as const
+
+/** `HitSample.volume`（0..100，控制点写 0 时经解析器回退仍可能是 0）→ 实际播放用的线性 0..1
+ *  振幅，下限 5%。非法/非有限输入按 0 处理再套下限。 */
+export function effectiveSampleVolume(volumePercent: number): number {
+  const clamped = Number.isFinite(volumePercent) ? volumePercent : 0
+  return Math.max(clamped, MINIMUM_SAMPLE_VOLUME_PERCENT) / 100
+}
+
+export interface ArchiveLookupPlan {
+  /** 物件显式声明的自带文件名（HitSample 第 5 段），按原样查找、不做扩展名探测——文件名本身
+   *  已经带扩展名。可能有多个（本函数目前只产出 0 或 1 个，留成数组是给调用方一致的形状）。 */
+  exactFilenames: string[]
+  /** 不带扩展名的候选基名，需要调用方按 `SAMPLE_EXTENSIONS` 顺序逐个试探。 */
+  probeBaseNames: string[]
+}
+
+const EMPTY_PLAN: ArchiveLookupPlan = Object.freeze({ exactFilenames: [], probeBaseNames: [] })
+
+/**
+ * 一个 `HitSample` 该到谱面自己的归档（`.osz` 解压出的文件表）里找哪些候选文件——**只有
+ * `index >= 1`（官方 `useBeatmapSamples`）才会产出任何候选**，`index === 0` 恒返回空计划
+ * （直接跳过归档、只查皮肤）。
+ */
+export function buildArchiveLookupPlan(sample: SampleLike): ArchiveLookupPlan {
+  if (sample.index < 1 && sample.filename.length === 0) return EMPTY_PLAN
+
+  const exactFilenames: string[] = []
+  if (sample.filename.length > 0) exactFilenames.push(sample.filename)
+
+  const probeBaseNames: string[] = []
+  if (sample.index >= 1) {
+    const base = `${sample.normalSet}-${sample.name}`
+    // 后缀只在 >=2 时附加（见头注释）。
+    //
+    // ⚠️ **有后缀时不得回退到裸 bank 名**——官方 `LegacySkin.getLegacyLookupNames` 在
+    // `UseCustomSampleBanks == true`（谱面自带采样这一档）且 Suffix 非空时，用
+    // `.Where(name => name.EndsWith(hitSample.Suffix))` 把候选**过滤到只剩带后缀的那个**，
+    // 源码注释写得很直白：「it is not allowed to fall back to a non-custom sound」。
+    // 所以 index>=2 的官方候选是 `[normal-hitnormal2, hitnormal]`，
+    // **中间没有 `normal-hitnormal`**——多插这一步会让「归档里只有裸 bank 名、没有带后缀名」
+    // 的物件在归档里就被截胡，永远走不到皮肤那一档，与官方行为分叉。
+    if (sample.index >= 2) probeBaseNames.push(`${base}${sample.index}`)
+    else probeBaseNames.push(base)
+    // 末尾那个跨 bank 的裸名兜底是官方无条件 yield 的（"universal" samples），不受上面的过滤影响。
+    probeBaseNames.push(sample.name)
+  }
+
+  return { exactFilenames, probeBaseNames }
+}
+
+/**
+ * 一个 `HitSample` 该向 `SkinSource.getSampleUrl` 传哪个候选列表——**永不带自定义序号后缀**
+ * （见头注释 `UseCustomSampleBanks`），taiko 额外在每个候选名前插一个 `taiko-` 变体
+ * （issue 28「追加」段落给出的确切候选对形状）。
+ */
+export function buildSkinCandidateNames(sample: SampleLike, mode: RulesetId): string[] {
+  const base = `${sample.normalSet}-${sample.name}`
+  if (mode === 'taiko') return [`taiko-${base}`, base]
+  return [base]
+}
+
+/**
+ * 位置声像公式（`drafts/11-audio-hitsounds-offset.md` 2.3 节／测试决策）：
+ * `balance = round(level * 2 * (position - 0.5), 2)`。`position` 是 0..1 的归一化坐标
+ * （0=最左，0.5=居中，1=最右），`level` 是声像强度（0..1，默认 0.2）。
+ */
+export function panFor(position: number, level: number): number {
+  const raw = level * 2 * (position - 0.5)
+  // `|| 0` 顺带把 `-0` 归一化成 `0`——`-0 === 0` 为真但 `Object.is(-0, 0)` 为假，`StereoPannerNode`
+  // 不关心这个区别，但测试断言与调试打印会（`-0` 打印成 `-0`），归一化一次，不留给消费方处理。
+  return Math.round(raw * 100) / 100 || 0
+}
+
+export interface ComboBreakInput {
+  /** 判定发生前的连击数（`JudgementResult.comboAtJudgement`）。 */
+  oldCombo: number
+  /** 判定发生后的连击数（`JudgementResult.comboAfterJudgement`）。 */
+  newCombo: number
+  /** 本局是否已经响过一次断连音。 */
+  firstBreakAlreadyHappened: boolean
+  /** 「本局首次断连不论连击数都触发」开关，默认开启。 */
+  alwaysPlayFirst: boolean
+}
+
+/**
+ * 官方 `ComboEffects.onComboChange`：连击清零，且（此前连击 > 20，或"总是播放首次断连"开启且
+ * 本局还没响过）。**不检查是否在倒放/seek 静音期**——那是调用方（`SamplePlayer` 的 `suppressed`
+ * 开关）的职责，本函数只管这一条纯布尔真值表。
+ */
+export function shouldPlayComboBreak(input: ComboBreakInput): boolean {
+  return input.newCombo === 0 && (input.oldCombo > 20 || (input.alwaysPlayFirst && !input.firstBreakAlreadyHappened))
+}

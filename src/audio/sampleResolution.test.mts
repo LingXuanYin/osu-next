@@ -1,0 +1,178 @@
+/**
+ * `sampleResolution.ts` 的纯函数测试——不碰 DOM/AudioContext/SkinSource，只断言候选名优先级、
+ * 音量下限、声像公式、断连音真值表。`.mts` 跳过静态类型检查，只靠 `node --test` 运行时断言，
+ * 与仓库既有约定一致（见 `src/audio/AudioManager.test.mts` 头注释）。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { HitSample } from '../beatmap/types.ts'
+import {
+  MINIMUM_SAMPLE_VOLUME_PERCENT,
+  SAMPLE_EXTENSIONS,
+  effectiveSampleVolume,
+  buildArchiveLookupPlan,
+  buildSkinCandidateNames,
+  panFor,
+  shouldPlayComboBreak,
+} from './sampleResolution.ts'
+
+function sample(overrides: Partial<HitSample> = {}): HitSample {
+  return {
+    name: 'hitnormal',
+    normalSet: 'normal',
+    additionSet: 'normal',
+    index: 0,
+    volume: 100,
+    filename: '',
+    ...overrides,
+  }
+}
+
+// ---- effectiveSampleVolume ----
+
+test('effectiveSampleVolume: 控制点写 0 仍按 5% 下限播放', () => {
+  assert.equal(effectiveSampleVolume(0), MINIMUM_SAMPLE_VOLUME_PERCENT / 100)
+})
+
+test('effectiveSampleVolume: 高于下限的值原样换算成 0..1', () => {
+  assert.equal(effectiveSampleVolume(70), 0.7)
+  assert.equal(effectiveSampleVolume(100), 1)
+})
+
+test('effectiveSampleVolume: 低于下限但非零的值仍被拉到下限', () => {
+  assert.equal(effectiveSampleVolume(2), 0.05)
+})
+
+test('effectiveSampleVolume: 非法输入（NaN/负数）按 0 处理再套下限', () => {
+  assert.equal(effectiveSampleVolume(Number.NaN), 0.05)
+  assert.equal(effectiveSampleVolume(-10), 0.05)
+})
+
+// ---- buildArchiveLookupPlan ----
+
+test('buildArchiveLookupPlan: index=0 且无文件名——空计划，不查归档', () => {
+  const plan = buildArchiveLookupPlan(sample({ index: 0 }))
+  assert.deepEqual(plan, { exactFilenames: [], probeBaseNames: [] })
+})
+
+test('buildArchiveLookupPlan: index=1——查裸 bank 名与跨 bank 裸名，不加后缀', () => {
+  const plan = buildArchiveLookupPlan(sample({ index: 1, normalSet: 'soft', name: 'hitclap' }))
+  assert.deepEqual(plan.probeBaseNames, ['soft-hitclap', 'hitclap'])
+  assert.deepEqual(plan.exactFilenames, [])
+})
+
+test('buildArchiveLookupPlan: index>=2——带后缀名 + 跨 bank 裸名，**不含裸 bank 名**', () => {
+  const plan = buildArchiveLookupPlan(sample({ index: 2, normalSet: 'normal', name: 'hitnormal' }))
+  // 官方 `LegacySkin.getLegacyLookupNames`：`UseCustomSampleBanks == true` 且 Suffix 非空时，
+  // `.Where(name => name.EndsWith(Suffix))` 把候选过滤到只剩带后缀的那个——源码注释原文
+  // 「it is not allowed to fall back to a non-custom sound」。末尾的跨 bank 裸名是无条件兜底。
+  // ⚠️ 这条断言此前写成 `['normal-hitnormal2', 'normal-hitnormal', 'hitnormal']`，
+  // 把一处与官方分叉的行为锁成了"预期"：归档里只有 `normal-hitnormal.wav`、没有带后缀名时，
+  // 官方会整档查不到转去查皮肤，而多出来的那一步会在归档里就截胡、永远走不到皮肤。
+  assert.deepEqual(plan.probeBaseNames, ['normal-hitnormal2', 'hitnormal'])
+})
+
+test('buildArchiveLookupPlan: index>=2 且归档只有裸 bank 名时不应命中——官方转去查皮肤', () => {
+  const plan = buildArchiveLookupPlan(sample({ index: 3, normalSet: 'soft', name: 'hitwhistle' }))
+  assert.ok(!plan.probeBaseNames.includes('soft-hitwhistle'), '不得回退到不带后缀的裸 bank 名')
+  assert.deepEqual(plan.probeBaseNames, ['soft-hitwhistle3', 'hitwhistle'])
+})
+
+test('buildArchiveLookupPlan: 显式文件名——原样加入 exactFilenames，不做扩展名探测', () => {
+  const plan = buildArchiveLookupPlan(sample({ index: 1, filename: 'my-hit.wav' }))
+  assert.deepEqual(plan.exactFilenames, ['my-hit.wav'])
+})
+
+test('buildArchiveLookupPlan: 显式文件名但 index 仍是 0——官方 FileHitSampleInfo 强制 customSampleBank=1，\n  这里以"有 filename 就产出计划"覆盖，不依赖调用方先修正 index', () => {
+  const plan = buildArchiveLookupPlan(sample({ index: 0, filename: 'hit_1.wav' }))
+  assert.deepEqual(plan.exactFilenames, ['hit_1.wav'])
+  // index 仍是 0，不产出裸 bank 名探测——filename 与 index 是两条独立的证据来源。
+  assert.deepEqual(plan.probeBaseNames, [])
+})
+
+test('SAMPLE_EXTENSIONS: 固定顺序 wav > mp3 > ogg', () => {
+  assert.deepEqual(SAMPLE_EXTENSIONS, ['wav', 'mp3', 'ogg'])
+})
+
+// ---- buildSkinCandidateNames ----
+
+test('buildSkinCandidateNames: 非 taiko 模式——只有裸 bank 名，从不带序号后缀', () => {
+  const names = buildSkinCandidateNames(sample({ index: 5, normalSet: 'drum', name: 'hitwhistle' }), 'osu')
+  assert.deepEqual(names, ['drum-hitwhistle'])
+})
+
+test('buildSkinCandidateNames: taiko 模式——taiko- 变体优先于原名（issue 28 追加段落的确切例子）', () => {
+  const names = buildSkinCandidateNames(sample({ normalSet: 'drum', name: 'hitnormal' }), 'taiko')
+  assert.deepEqual(names, ['taiko-drum-hitnormal', 'drum-hitnormal'])
+})
+
+for (const mode of ['catch', 'mania'] as const) {
+  test(`buildSkinCandidateNames: ${mode} 模式与 osu! 一样不加前缀`, () => {
+    const names = buildSkinCandidateNames(sample(), mode)
+    assert.deepEqual(names, ['normal-hitnormal'])
+  })
+}
+
+// ---- panFor ----
+
+test('panFor: 居中位置恒 0', () => {
+  assert.equal(panFor(0.5, 0.2), 0)
+})
+
+test('panFor: 最左/最右在默认强度下是 ±level', () => {
+  assert.equal(panFor(0, 0.2), -0.2)
+  assert.equal(panFor(1, 0.2), 0.2)
+})
+
+test('panFor: 强度为 0 时恒 0（关闭声像）', () => {
+  assert.equal(panFor(0, 0), 0)
+  assert.equal(panFor(1, 0), 0)
+})
+
+test('panFor: 四分之一位置、强度 1 时按公式算出 -0.5', () => {
+  assert.equal(panFor(0.25, 1), -0.5)
+})
+
+// ---- shouldPlayComboBreak ----
+
+test('shouldPlayComboBreak: 连击未清零——恒不触发', () => {
+  assert.equal(
+    shouldPlayComboBreak({ oldCombo: 50, newCombo: 30, firstBreakAlreadyHappened: false, alwaysPlayFirst: true }),
+    false,
+  )
+})
+
+test('shouldPlayComboBreak: 清零且此前连击 > 20——触发', () => {
+  assert.equal(
+    shouldPlayComboBreak({ oldCombo: 21, newCombo: 0, firstBreakAlreadyHappened: true, alwaysPlayFirst: false }),
+    true,
+  )
+})
+
+test('shouldPlayComboBreak: 清零但连击恰好 20（不 > 20）且已响过首次断连——不触发', () => {
+  assert.equal(
+    shouldPlayComboBreak({ oldCombo: 20, newCombo: 0, firstBreakAlreadyHappened: true, alwaysPlayFirst: true }),
+    false,
+  )
+})
+
+test('shouldPlayComboBreak: 清零、连击很小、但是本局第一次断连且开关开启——触发', () => {
+  assert.equal(
+    shouldPlayComboBreak({ oldCombo: 3, newCombo: 0, firstBreakAlreadyHappened: false, alwaysPlayFirst: true }),
+    true,
+  )
+})
+
+test('shouldPlayComboBreak: 清零、连击很小、已经响过首次断连、开关开启——不再触发', () => {
+  assert.equal(
+    shouldPlayComboBreak({ oldCombo: 3, newCombo: 0, firstBreakAlreadyHappened: true, alwaysPlayFirst: true }),
+    false,
+  )
+})
+
+test('shouldPlayComboBreak: 清零、连击很小、开关关闭——不触发', () => {
+  assert.equal(
+    shouldPlayComboBreak({ oldCombo: 3, newCombo: 0, firstBreakAlreadyHappened: false, alwaysPlayFirst: false }),
+    false,
+  )
+})
