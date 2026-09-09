@@ -25,6 +25,7 @@ test('trackTimeMsFromCapture 还原值等于替身时钟对外的读数', () => 
 
   const capture: TrackTimeCapture = {
     contextTimeAtStartSec,
+    whenSec: contextTimeAtStartSec, // 非延迟起播：when 与调用时刻重合（见下一条用例的延迟起播对比）
     trackOffsetMs,
     outputLatencySec,
     baseLatencySec: 0.01, // 刻意与 outputLatencySec 不同，用来证明 outputLatency 在场时优先生效
@@ -41,9 +42,39 @@ test('trackTimeMsFromCapture 还原值等于替身时钟对外的读数', () => 
   expect(restored).toBeCloseTo(expected, 9)
 })
 
+test('负数前奏（play(-2000,1) 这类倒计时）：还原值不与非延迟起播相差一整个前奏时长', () => {
+  // 16 号票《追加》一节记录的真实 bug：AudioClock.play() 收到会让 raw buffer 位置为负的
+  // trackTimeMs 时，把 `offset` 钳到 0 再用、把真正的延迟编码进 `start(when, offset)` 的
+  // `when` 里（见 src/engine/AudioClock.ts play() 对负数分支的处理）。旧公式只认 `offset`
+  // （这里的 trackOffsetMs）与「调用 start() 那一刻」的 contextTime，从不读 `when`，
+  // 于是负数前奏场景下 `trackOffsetMs` 恒为 0、`contextTimeAtStartSec` 恒等于调用时刻，
+  // 还原值会比真实值多出整整一个「从调用到真正延迟出声」的时长——不抛错，静默给错值。
+  //
+  // 这里手推一次 AudioClock.play(-500ms, rate=1) 在 nowSec=10 时会发生什么：
+  //   rawTrackTimeMs = -500（trackTimeMs + totalOffsetMs，此处 totalOffsetMs 恰为 0 简化手推）
+  //   bufferOffsetSec = -0.5 < 0 ⇒ 钳到 0，whenSec = nowSec + 0.5/rate = 10.5
+  // 于是 capture 应为 { contextTimeAtStartSec: 10, whenSec: 10.5, trackOffsetMs: 0 }。
+  // 在 currentContextTimeSec=11.0（真正出声后 0.5s、距调用 1.0s）查询时，真时钟会读到：
+  //   -500 + (11.0-10)*1000*1 - totalOffsetMs(64) = 436
+  const capture: TrackTimeCapture = {
+    contextTimeAtStartSec: 10,
+    whenSec: 10.5,
+    trackOffsetMs: 0,
+    outputLatencySec: 0.064,
+    baseLatencySec: 0.01,
+  }
+
+  const restored = trackTimeMsFromCapture(capture, 11.0)
+
+  expect(restored).toBeCloseTo(436, 9)
+  // 等价地：锚点是 when，不是 contextTimeAtStartSec —— (t - when)*1000 - latency。
+  expect(restored).toBeCloseTo((11.0 - capture.whenSec) * 1000 - 0.064 * 1000, 9)
+})
+
 test('outputLatency 缺席时退化到 baseLatency', () => {
   const capture: TrackTimeCapture = {
     contextTimeAtStartSec: 0,
+    whenSec: 0,
     trackOffsetMs: 0,
     outputLatencySec: null, // 部分浏览器/环境不暴露 AudioContext.outputLatency
     baseLatencySec: 0.02,
@@ -63,6 +94,7 @@ test('注入页面的拷贝与本模块导出的公式逐位相等', async ({ pa
 
   const capture: TrackTimeCapture = {
     contextTimeAtStartSec: 5,
+    whenSec: 5,
     trackOffsetMs: 400,
     outputLatencySec: 0.064,
     baseLatencySec: 0.01,

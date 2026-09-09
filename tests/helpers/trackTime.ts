@@ -27,9 +27,18 @@ import type { Page } from '@playwright/test'
 
 /** `AudioBufferSourceNode.prototype.start` 被拦截时记录下的起播信息。 */
 export interface TrackTimeCapture {
-  /** 拦截到 `start()` 调用那一刻的 `AudioContext.currentTime`（秒）。 */
+  /** 拦截到 `start()` 调用那一刻的 `AudioContext.currentTime`（秒）。仅供调试/未来扩展保留——
+   *  还原公式本身不再读这个字段，见下方 `whenSec` 与 2026-09-09 的修正说明。 */
   contextTimeAtStartSec: number
-  /** `start(when, offset)` 里的 `offset`（歌曲内起播点），换算成毫秒。 */
+  /** `start(when, offset)` 里的 `when`（真正开始出声的 context 时刻），秒。
+   *
+   * **这是 2026-09-09 修正新增的字段，也是还原公式实际锚定的时刻**——不是 `contextTimeAtStartSec`
+   * （见下方公式注释里的推导）。非延迟起播（`trackTimeMs`+`totalOffsetMs` >= 0）时
+   * `whenSec === contextTimeAtStartSec`；负数前奏起播时 `whenSec > contextTimeAtStartSec`
+   * （`AudioClock.play()` 把出声推迟到虚拟位置到达 0 buffer 偏移的那一刻）。 */
+  whenSec: number
+  /** `start(when, offset)` 里的 `offset`（歌曲内起播点），换算成毫秒。负数前奏起播时这个值会被
+   *  `AudioClock.play()` 钳到 0（真正的负值编码进了 `whenSec` 里，见上）。 */
   trackOffsetMs: number
   /** `AudioContext.outputLatency`（秒）；部分浏览器/环境不暴露，此时为 null。 */
   outputLatencySec: number | null
@@ -43,32 +52,33 @@ export interface TrackTimeCapture {
  * 全仓唯一一处这样算的地方——`installTrackTimeCapture` 注入进页面的版本，是把这个函数
  * `.toString()` 原样搬过去的（见下），不是另外手写的等价实现，所以 grep 源码永远只能在本文件
  * 找到一次这条公式。
+ *
+ * ── 2026-09-09 修正（16 号票《追加》一节授权）：锚点从 `contextTimeAtStartSec` 改成 `whenSec` ──
+ *
+ * 旧公式锚定「`start()` 被调用的那一刻」，对负数前奏（倒计时）起播是静默错的：`AudioClock.play()`
+ * 收到会让 raw buffer 位置为负的 `trackTimeMs` 时，把 `offset` 钳到 0、把真正的延迟编码进
+ * `start(when, offset)` 的 `when` 里，`contextTimeAtStartSec`（调用时刻）与 `whenSec`（真正出声
+ * 时刻）之间那段间隔从未被旧公式读到过，于是还原值比真实值多出整整一个前奏时长——不抛错，
+ * 静默给错值（`tests/helpers/trackTime.spec.ts` 有手推验证：`play(-500ms)` 场景下旧公式给
+ * 936，真值是 436）。
+ *
+ * 推导：`AudioClock.getCurrentTimeMs()` 的真实实现锚定「`play()` 调用时刻」+「该时刻的目标 raw
+ * 值（可以是负数，不经钳位）」外推：
+ *   trackTimeMs = rawTrackTimeMs_target + (now - nowSec) * 1000 * rate - totalOffsetMs
+ * 而 `play()` 内部 `whenSec = nowSec + (-rawTrackTimeMs_target/1000) / rate`（仅当 raw 为负时），
+ * 代入消去 `nowSec` 后（rate=1 时）化简得到一个不再需要区分「是否延迟」的统一形式：
+ *   trackTimeMs = trackOffsetMs + (currentContextTimeSec - whenSec) * 1000 - latencyMs
+ * 非延迟场景 `whenSec === nowSec`，退化回旧公式；延迟场景这里的 `trackOffsetMs` 恰好被钳成 0，
+ * `(currentContextTimeSec - whenSec)` 天然把「真正出声之后经过了多久」算对，不需要额外分支。
+ *
+ * 仍然只在两个前提下与 `AudioClock.getCurrentTimeMs()` 数学等价（未解除，未核实是否需要）：
+ *   (1) userOffsetMs === 0（没有校准 UI 参与）
+ *   (2) rate === 1        —— 公式里没有乘速率项
+ * 前提 (3)（trackOffsetMs 是否非负）已经在本次修正里解除，不再需要。
  */
 export function trackTimeMsFromCapture(capture: TrackTimeCapture, currentContextTimeSec: number): number {
-  // ── 适用范围的运行期护栏（2026-09-08 加，由 09 号票的 AudioClock 落地时发现）──────────────
-  //
-  // 这条公式**只在三个前提下**与 `AudioClock.getCurrentTimeMs()` 数学等价：
-  //   (1) userOffsetMs === 0（没有校准 UI 参与）
-  //   (2) rate === 1        —— 公式里没有乘速率项
-  //   (3) trackOffsetMs >= 0 —— 公式锚定在 `start()` 的**调用时刻**，而时钟支持负数谱面时间
-  //       （前奏/倒计时：谱面时间还没到 0 时真正出声会被推迟到虚拟位置到达 0，
-  //       此时 `offset` 被钳到 0 而 `when` 被推后，公式没用到 `when`，差值等于整个前奏时长）。
-  //
-  // 前提之外**不是「误差略大」，是会静默错开一整个量级**——正好是本文件当初要修的那类错误。
-  // 所以越界就抛，不返回一个看起来合理的错值：这个仓库的规矩是**任何东西都不许被静默忽略**。
-  //
-  // 要解除限制而不是绕过它：(2) 给公式补上速率项；(3) 改成锚定 `start()` 的 `when` 参数
-  // （`Math.max(when ?? 0, ctx.currentTime)`）。两者都要连同一条会红的测试一起加。
-  if (capture.trackOffsetMs < 0) {
-    throw new Error(
-      `trackTimeMsFromCapture: 收到负数 trackOffsetMs (${capture.trackOffsetMs})。` +
-        '该公式锚定 start() 的调用时刻，而负数谱面时间（前奏/倒计时）会把真正出声推迟到 when，' +
-        '两者会差出整个前奏时长。先给公式补上 when 锚定再用。',
-    )
-  }
-
   const latencyMs = (capture.outputLatencySec ?? capture.baseLatencySec) * 1000
-  return capture.trackOffsetMs + (currentContextTimeSec - capture.contextTimeAtStartSec) * 1000 - latencyMs
+  return capture.trackOffsetMs + (currentContextTimeSec - capture.whenSec) * 1000 - latencyMs
 }
 
 /**
@@ -93,6 +103,23 @@ function initScriptSource(): string {
       constructor(...args) {
         super(...args);
         window.__owAudioContext = this;
+        // 延迟必须在 context 刚创建这一刻冻结——这是本文件 2026-09-09 的第二处修正：
+        // AudioClock 自己的 outputLatencyMs 是在构造函数里读一次并冻结的（见
+        // src/engine/AudioClock.ts），而 AudioClock 的构造紧跟在 audioManager.context
+        // 创建之后（同一次同步调用链），中间只隔着极短的时间。实测 Chromium 的
+        // AudioContext.outputLatency 在 context 刚创建时接近 0，随后随着音频管线真正开始跑、
+        // 在几百毫秒内爬升到一个更大的稳定值（headless 环境观察到能到约 70-80ms 量级）——
+        // 如果本文件在晚于这个爬升过程的某个时刻才读它（例如像旧版本那样在
+        // AudioBufferSourceNode.start() 被调用、即 loadTrack() 的异步解码已经跑完之后才读），
+        // 读到的会是那个更大的稳定值，而不是 AudioClock 实际冻结住的早期小值，两边算出的
+        // "现在几点"就会恒定相差这个差值——不抛错，静默给一个偏晚的错值（症状与"when 锚点"那处
+        // 修正一样：本文件的护栏原则是"越界就抛"，但两次独立读取之间没有类型层面的越界可查，
+        // 只能靠"读取时机对齐"这一条约定来保证，这里把约定写清楚）。在 context 构造函数这里读，
+        // 是本文件能拿到的、时间上最接近 AudioClock 构造时刻的读取点。
+        window.__owContextLatency = {
+          outputLatencySec: typeof this.outputLatency === 'number' ? this.outputLatency : null,
+          baseLatencySec: this.baseLatency || 0,
+        };
       }
     }
     window.AudioContext = CapturingAudioContext;
@@ -103,11 +130,19 @@ function initScriptSource(): string {
       if (!captured) {
         captured = true;
         var ctx = this.context;
-        window.__owTrackTimeCapture = {
-          contextTimeAtStartSec: ctx.currentTime,
-          trackOffsetMs: (offset || 0) * 1000,
+        var contextTimeAtStartSec = ctx.currentTime;
+        var latency = window.__owContextLatency || {
           outputLatencySec: typeof ctx.outputLatency === 'number' ? ctx.outputLatency : null,
           baseLatencySec: ctx.baseLatency || 0,
+        };
+        window.__owTrackTimeCapture = {
+          contextTimeAtStartSec: contextTimeAtStartSec,
+          // when 未显式传入时 Web Audio 规范按 0 处理（等价"立即播放"）；本仓库的 AudioClock 调用点
+          // 总是显式传 when，这里的回退只是防守规范默认值这条边界。
+          whenSec: typeof when === 'number' ? Math.max(when, contextTimeAtStartSec) : contextTimeAtStartSec,
+          trackOffsetMs: (offset || 0) * 1000,
+          outputLatencySec: latency.outputLatencySec,
+          baseLatencySec: latency.baseLatencySec,
         };
       }
       return nativeStart.apply(this, arguments);

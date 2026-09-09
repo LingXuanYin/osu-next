@@ -363,6 +363,37 @@ test('TestManiaBeatmapDifficultyCircleSizeClamp: mania 的 CircleSize(键数) �
   assert.equal(beatmap.difficulty.circleSize, 14)
 })
 
+test('难度四字段按官方 float32 存储建模：AR/OD/CS/HP 存成 Math.fround 后的值，不是原始双精度输入', () => {
+  // 16 号票《追加》一节核实：官方 BeatmapDifficulty.{DrainRate,CircleSize,OverallDifficulty,
+  // ApproachRate} 是 C# float（32 位），谱面写的 9.3 存进去就变成 9.300000190734863。
+  // SliderMultiplier/SliderTickRate 是 double，不受影响——本用例顺带断言这一点没有被误伤。
+  const beatmap = parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+HPDrainRate:9.3
+CircleSize:9.3
+OverallDifficulty:9.3
+ApproachRate:9.3
+SliderMultiplier:1.4
+SliderTickRate:1
+`,
+    { applyOffsets: false, onWarning: () => {} },
+  )
+  assert.equal(beatmap.difficulty.hpDrainRate, Math.fround(9.3))
+  assert.equal(beatmap.difficulty.circleSize, Math.fround(9.3))
+  assert.equal(beatmap.difficulty.overallDifficulty, Math.fround(9.3))
+  assert.equal(beatmap.difficulty.approachRate, Math.fround(9.3))
+  // float32 截断确实改变了这个值——不是巧合地等于原始输入（回归测试要能在有人删掉 fround 时红）。
+  assert.notEqual(beatmap.difficulty.approachRate, 9.3)
+  // 双精度字段原样保留，未被误套 fround。
+  assert.equal(beatmap.difficulty.sliderMultiplier, 1.4)
+  assert.equal(beatmap.difficulty.sliderTickRate, 1)
+})
+
 // ---------------------------------------------------------------------------
 // 原始层的 NewCombo/comboColourSkip 断言，替代需要完整模式转换才能验证的
 // TestDecodeBeatmapComboOffsetsOsu/Catch 与 TestSpinnerNewComboBetweenObjects

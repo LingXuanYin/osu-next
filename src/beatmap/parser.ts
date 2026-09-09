@@ -423,12 +423,28 @@ function handleDifficulty(beatmap: Beatmap, line: string, ctx: ParseContext): vo
   }
 }
 
+/**
+ * 16 号票《追加》一节核实：官方 `osu.Game/Beatmaps/BeatmapDifficulty.cs` 里 `DrainRate` /
+ * `CircleSize` / `OverallDifficulty` / `ApproachRate` 四个字段全部是 C# `float`（32 位）——
+ * `SliderMultiplier` / `SliderTickRate` 是 `double`，不在这次修正范围内。谱面写的 `9.3` 存进
+ * C# 字段那一刻就变成 `9.300000190734863`，后续 preempt/命中窗口/半径运算都在这个已经失真的
+ * 值上进行；JS 用双精度 number 表示一切，这一步存储时截断必须显式做一次，否则会有约四成的
+ * AR/OD 一位小数值在换算出的整数结果上与官方差 1（`difficultyRanges.test.mts` 的精确计数回归）。
+ *
+ * 这是 16 号票《追加》里"解析边界"这一处被显式授权修改 08 号票所有权文件的两处例外之一
+ * （另一处是 `tests/helpers/trackTime.ts` 的锚点修正）——在这里做一次，下游 `fround32()`
+ * （`src/difficulty/difficultyRanges.ts`）与任何未来直接读取这四个字段的调用方全部自然继承，
+ * 不需要各自记得再套一层。`Math.fround` 是幂等操作，已经走过 `difficultyRanges.ts` 消费点
+ * fround 的调用方不受影响。
+ */
 function applyDifficultyRestrictions(beatmap: Beatmap): void {
   const d = beatmap.difficulty
-  d.hpDrainRate = clamp(d.hpDrainRate, 0, 10)
-  d.circleSize = beatmap.general.mode === 'mania' ? clamp(d.circleSize, 1, MAX_MANIA_KEY_COUNT) : clamp(d.circleSize, 0, 10)
-  d.overallDifficulty = clamp(d.overallDifficulty, 0, 10)
-  d.approachRate = clamp(d.approachRate, 0, 10)
+  d.hpDrainRate = Math.fround(clamp(d.hpDrainRate, 0, 10))
+  d.circleSize = Math.fround(
+    beatmap.general.mode === 'mania' ? clamp(d.circleSize, 1, MAX_MANIA_KEY_COUNT) : clamp(d.circleSize, 0, 10),
+  )
+  d.overallDifficulty = Math.fround(clamp(d.overallDifficulty, 0, 10))
+  d.approachRate = Math.fround(clamp(d.approachRate, 0, 10))
   d.sliderMultiplier = clamp(d.sliderMultiplier, 0.4, 3.6)
   d.sliderTickRate = clamp(d.sliderTickRate, 0.5, 8)
 }
