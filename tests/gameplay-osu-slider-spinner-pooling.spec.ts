@@ -99,6 +99,12 @@ test('滑条/转盘多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用
   })
   await expect(page.getByTestId('start-difficulty')).toBeVisible()
 
+  // 本用例要完整打三局（每局都等到结算页自然出现），30 秒的默认预算不够——
+  // 结算页现在会渲染真实的时间分布直方图与 33×33 命中热力图（1089 个格子），
+  // 在本机的 SwiftShader 软件光栅化下每局的收尾都更慢了。这不是被测代码变慢的证据
+  // （CLAUDE.md：本机的帧率/耗时绝对值不可信），只是这条多局用例本来就该给足预算。
+  test.setTimeout(180_000)
+
   const ROUNDS = 3
   const heapSamplesBytes: number[] = []
 

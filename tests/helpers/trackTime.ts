@@ -148,6 +148,17 @@ function initScriptSource(): string {
       return nativeStart.apply(this, arguments);
     };
 
+    // 重新武装闩锁：多局测试必须在每局开始前调用。
+    // 闩锁只记第一次 start()，这对单局是对的（失败动画/收尾的重复 start 不该覆盖基准），
+    // 但第二局会因此继续用第一局的起播基准 —— 读出来的 trackTime 早已越过整张谱，
+    // 于是"等到 t=800ms 再点"会立刻返回、点击全部落在第二局的 t 约等于 0、物件还不可命中，
+    // 表现为"第二局一下都没打中"。本文件原注释预言过这个场景并指出了这个修法。
+    // 注意：本段处在 initScriptSource() 的模板字符串里，注释内不得出现反引号，也不得出现美元符加花括号的插值写法。
+    window.__owResetTrackTimeCapture = function () {
+      captured = false;
+      window.__owTrackTimeCapture = undefined;
+    };
+
     window.__owCurrentTrackTimeMs = function () {
       var capture = window.__owTrackTimeCapture;
       var ctx = window.__owAudioContext;

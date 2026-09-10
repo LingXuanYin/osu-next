@@ -181,6 +181,10 @@ export class CatchRuleset implements ModeRuleset {
       // 与结算页 `hitCounts`"只记录果实 great/miss"是两个不同的统计口径（19 号票正文第 2 段），
       // 后者不属于 `ModeRuleset` 接缝，属于结算页自己的职责。
       totalCount: this.objects.length,
+      // 结算页用的三样，直接透传 ScoreProcessor 已经维护的状态（不是这里新算的）。
+      scoreResultCounts: this.scoreProcessor.scoreResultCounts,
+      maximumResultCounts: this.scoreProcessor.maximumResultCounts,
+      hitEvents: this.scoreProcessor.hitEvents,
     }
   }
 

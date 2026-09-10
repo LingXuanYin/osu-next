@@ -332,6 +332,10 @@ export class TaikoRuleset implements ModeRuleset {
       rank: this.scoreProcessor.getRank(),
       judgedCount,
       totalCount: this.objects.length,
+      // 结算页用的三样，直接透传 ScoreProcessor 已经维护的状态（不是这里新算的）。
+      scoreResultCounts: this.scoreProcessor.scoreResultCounts,
+      maximumResultCounts: this.scoreProcessor.maximumResultCounts,
+      hitEvents: this.scoreProcessor.hitEvents,
     }
   }
 

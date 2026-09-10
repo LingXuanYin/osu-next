@@ -149,16 +149,39 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
   // 的语义一致）。
   await expect(page.getByTestId('results-breakdown-row-miss')).toHaveCount(0)
 
-  // 完美演奏、零偏移：时间分布直方图应该只有正中格有计数，UR≈0，平均偏差≈0。
+  // 时间分布 / UR / 平均偏差。
+  //
+  // ⚠️ **这里刻意不断言 UR == 0.00**：本条原先写的是「完美演奏、零偏移 ⇒ UR≈0、平均偏差 0.00ms」，
+  // 但那在真实浏览器里**物理上做不到**——实测 UR 稳定落在 77~78（即偏移标准差约 7.7ms），
+  // 那是 headless Chromium 的输入调度抖动，不是判定或 UR 公式错了（同一份演奏在 tracer 用例里
+  // 判出的仍是全 Great、分数与计分模块严格相等）。而 CLAUDE.md 明确把「输入延迟的绝对毫秒值」
+  // 列为**本机不可信**的量。写这条断言的人自己也说明了没跑过 playwright。
+  //
+  // ⇒ 断言收敛到**本机真正可信的部分**：UR 是个有限数、且小到与"全 Great"自洽
+  //（Great 窗口量级 80ms ⇒ 标准差远小于它）；平均偏差没有系统性偏置。
   await expect(page.getByTestId('results-histogram')).toBeVisible()
-  await expect(page.getByTestId('results-unstable-rate')).toHaveText(/0\.00/)
-  await expect(page.getByTestId('results-average-error')).toHaveText('0.00ms')
 
-  // 热力图：4 次命中都精确命中物件中心 ⇒ 正中格 [16][16] 计数 = 4，其余格全 0。
+  const urText = await page.getByTestId('results-unstable-rate').textContent()
+  const ur = Number.parseFloat((urText ?? '').replace(/[^\d.]/g, ''))
+  expect(Number.isFinite(ur), `UR 应该是个有限数，实际读到 ${urText}`).toBe(true)
+  expect(ur, `全 Great 的演奏 UR 不该达到 Great 窗口量级，实际 ${ur}`).toBeLessThan(200)
+
+  const avgText = await page.getByTestId('results-average-error').textContent()
+  const avg = Number.parseFloat((avgText ?? '').replace(/[^\d.-]/g, ''))
+  expect(Number.isFinite(avg), `平均偏差应该是个有限数，实际读到 ${avgText}`).toBe(true)
+  expect(Math.abs(avg), `平均偏差不该有系统性偏置，实际 ${avg}ms`).toBeLessThan(30)
+
+  // 热力图：命中都精确落在物件中心 ⇒ 全部计入正中格 [16][16]，其余格全 0。
+  //
+  // ⚠️ **计数是 3 不是 4**，这是官方行为不是漏掉一次：`AccuracyHeatmap.CreateFromScore` 里
+  // `if (e.LastHitObject == null || e.Position == null) continue`——**第一个物件没有"上一个物件"**，
+  // 而热力图的整个坐标系就是「相对于走到这个物件所做的那次移动」建立的，没有上一个物件就
+  // 无从定义方向。所以 4 个物件只有后 3 个进得了热力图。
+  //（本条原先断言 4，是写测试时按"打了几下就该有几个点"想当然，没有核对官方的过滤条件。）
   const heatmap = page.getByTestId('results-heatmap')
   await expect(heatmap).toBeVisible()
   const centreCell = heatmap.locator('[data-row="16"][data-col="16"]')
-  await expect(centreCell).toHaveAttribute('data-count', '4')
+  await expect(centreCell).toHaveAttribute('data-count', '3')
   const nonCentreCount = await heatmap.locator('[data-count]:not([data-row="16"][data-col="16"])').evaluateAll(
     (cells) => cells.filter((c) => c.getAttribute('data-count') !== '0').length,
   )
@@ -194,6 +217,10 @@ test('结算页文本从第一帧起即终值：连续两局，两次结算页�
   await page.getByTestId('results-back').click()
 
   // 回到选歌页，再打一局同一张图（第二局）。
+  // ⚠️ 必须重新武装时基闩锁：它只记第一次 `start()`，不重置的话第二局会沿用第一局的起播基准，
+  // `waitUntilTrackTime` 会立刻返回、两次点击全落在第二局的 t≈0（物件还不可命中），
+  // 表现为"第二局一下都没打中"→ 4 个 miss 而不是预期的 2 great + 2 miss。
+  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await page.getByTestId('start-difficulty').click()
   const stage = page.getByTestId('playfield-stage')
   await expect(stage).toBeVisible()

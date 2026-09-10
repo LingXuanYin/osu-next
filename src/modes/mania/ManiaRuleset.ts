@@ -380,6 +380,10 @@ export class ManiaRuleset implements ModeRuleset {
       rank: this.scoreProcessor.getRank(),
       judgedCount: this.judgedCount,
       totalCount: this.totalCount,
+      // 结算页用的三样，直接透传 ScoreProcessor 已经维护的状态（不是这里新算的）。
+      scoreResultCounts: this.scoreProcessor.scoreResultCounts,
+      maximumResultCounts: this.scoreProcessor.maximumResultCounts,
+      hitEvents: this.scoreProcessor.hitEvents,
     }
   }
 

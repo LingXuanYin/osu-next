@@ -9,6 +9,8 @@
 // TypeScript 在那个更窄的类型上调用 `applyInput` 时会看到具体输入形状，不会真的经手 `unknown`。
 
 import type { Beatmap } from '../beatmap/types.ts'
+import type { HitEvent } from '../scoring/hitEvent.ts'
+import type { HitResult } from '../scoring/hitResult.ts'
 import type { ScoreRank } from '../scoring/rank.ts'
 
 /** 游玩屏/HUD 需要的成绩快照——只读，`getScoreState()` 每次调用返回一份新对象，调用方不应该
@@ -26,6 +28,20 @@ export interface ModeRulesetScoreState {
   judgedCount: number
   /** 这份谱面总共有多少个「会产生判定」的物件——用于进度条/"是否打完"判断。 */
   totalCount: number
+
+  // ---- 结算页要用的三样。31 号票（结算页）不许改本文件，所以它把形状写在
+  // `src/screens/resultsTypes.ts` 里等接线；这里是 leader 在批次末把电线接上的那一头。
+  // 三样都直接来自各 ruleset 已经持有的 `ScoreProcessor`，不是新算出来的。
+
+  /** 各判定档次的当前计数（`ScoreProcessor.scoreResultCounts`），判定分布明细面板用。 */
+  scoreResultCounts: ReadonlyMap<HitResult, number>
+  /** 满分模拟计数（`ScoreProcessor.maximumResultCounts`）——让"实际 0 次"的档次仍显示成
+   *  一行「0 次 / 0%」而不是整行消失。 */
+  maximumResultCounts: ReadonlyMap<HitResult, number>
+  /** 命中事件序列（`ScoreProcessor.hitEvents`），供时间分布直方图 / UR / 平均偏差 /
+   *  （仅 osu!）命中热力图使用。**catch 的 `trackHitEvents` 恒为 false，这里就是空数组**
+   *  ——调用方不需要为 catch 特判，结算页见空数组自然不渲染那几块。 */
+  hitEvents: readonly HitEvent[]
 }
 
 export interface ModeRuleset {
