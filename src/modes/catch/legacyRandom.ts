@@ -14,6 +14,8 @@ const INT_MASK = 0x7fffffff;
 const INT_TO_REAL = 1.0 / (0x7fffffff + 1.0);
 
 export class LegacyRandom {
+  private bitBuffer = 0
+  private bitIndex = 32
   private x: number;
   private y: number = Y0;
   private z: number = Z0;
@@ -52,6 +54,25 @@ export class LegacyRandom {
   }
 
   /** `Next(lowerBound, upperBound)`：[lowerBound, upperBound) 上的整数，同样向零截断。 */
+  /**
+   * 官方 `LegacyRandom.NextBool`：**32 次调用才消耗一个 `NextUInt()`**，把它当成 32 位的位缓冲逐位取。
+   *
+   * ⚠️ 它与 `nextDouble()`/`nextRange()` **共享同一条 `nextUInt()` 状态流但有自己的游标**
+   * （`bitIndex` 初值 32 ⇒ 第一次调用必定先取一个新的 uint）。所以「调用了几次 nextBool」
+   * 会通过那次 uint 的消耗影响后续所有随机数——catch 的 HR 位置扰动正是靠这条与官方对齐的。
+   */
+  nextBool(): boolean {
+    if (this.bitIndex === 32) {
+      this.bitBuffer = this.nextUInt()
+      this.bitIndex = 1
+      return (this.bitBuffer & 1) === 1
+    }
+    this.bitIndex++
+    // `>>>=` 而不是 `>>=`：JS 的 `>>` 是带符号右移，官方那个是 C# `uint` 的无符号右移。
+    this.bitBuffer >>>= 1
+    return (this.bitBuffer & 1) === 1
+  }
+
   nextRange(lowerBound: number, upperBound: number): number {
     return Math.trunc(lowerBound + this.nextDouble() * (upperBound - lowerBound));
   }

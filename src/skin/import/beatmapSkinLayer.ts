@@ -1,0 +1,54 @@
+// 谱面自带素材层——官方 `LegacyBeatmapSkin` 语义：同一份 `.osz` 归档根目录下与 `.osu` 并排放着的
+// 贴图文件（含内嵌贴图），加上 `.osu` 本身 `[Colours]` 段解析出的连击色。复用 `LegacySkinLayer`
+// 的文件探测逻辑（basename 索引 + `@2x`/扩展名探测）——这正是"谱面自带贴图覆盖"与"玩家 `.osk`
+// 导入"结构上是同一件事，只是文件表来源不同"这条设计意图的落地。
+//
+// 关键区别（已在官方源码核实，见 `LegacySkinLayer.ts` 与 `39-skin-import.md` 报告）：
+// `LegacyBeatmapSkin.cs:40` 显式把 `Configuration.AllowDefaultComboColoursFallback` 设成 `false`——
+// 谱面没有声明连击色时，这一层的 `getComboColour` 必须返回 `null`（不是内置四色默认），
+// 让 `ComposedSkin` 继续往下一层（玩家皮肤/内置默认）要答案，而不是把默认调色板错当成"谱面的
+// 选择"钉死在最高优先级。这是 `resolveComboColours(..., false)` 与 `LegacySkinLayer.ts` 里
+// `resolveUserSkinComboColours`（用户导入皮肤走 `true`）刻意不共用一个函数的原因。
+//
+// 第二处区别：`LegacyBeatmapSkin.cs` 的 `AllowHighResolutionSprites => false`（源码注释
+// "matches stable"）——谱面自带素材**不**探测 `@2x` 高清变体，即使归档里真的带了
+// `hitcircle@2x.png` 也只用普通分辨率那张（或找不到）。玩家 `.osk` 导入层没有这条限制。
+
+import type { BeatmapArchive } from '../../beatmap/osz.ts'
+import type { Beatmap } from '../../beatmap/types.ts'
+import type { LegacyColour } from '../ini/legacyIniShared.ts'
+import { resolveComboColours } from '../ini/legacySkinDecoder.ts'
+import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
+import { LegacySkinLayer } from './LegacySkinLayer.ts'
+
+/** `Beatmap.comboColours` 没有 alpha 分量（`SkinSource` 契约本就无 alpha），补一个恒 255 的
+ *  alpha 只是为了满足 `resolveComboColours` 的 `LegacyColour` 形状要求。 */
+function withOpaqueAlpha(colours: readonly { r: number; g: number; b: number }[]): LegacyColour[] {
+  return colours.map((c) => ({ r: c.r, g: c.g, b: c.b, a: 255 }))
+}
+
+function findEmbeddedSkinIniText(files: ReadonlyMap<string, Uint8Array>): string | null {
+  for (const [path, bytes] of files) {
+    if (path.toLowerCase().endsWith('skin.ini')) {
+      try {
+        return new TextDecoder('utf-8').decode(bytes)
+      } catch {
+        return null
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 从一份已解压的 `.osz` 归档 + 其中一个已解析难度构造谱面自带素材层。**不抛出**——归档里没有
+ * 内嵌 `skin.ini`（绝大多数谱面集）是正常情况，不是错误；`.osu` 没有声明连击色同样正常
+ * （`getComboColour` 会返回 `null`，调用方据此继续往下一层要）。
+ */
+export function buildBeatmapSkinLayer(archive: BeatmapArchive, beatmap: Beatmap): LegacySkinLayer {
+  const iniText = findEmbeddedSkinIniText(archive.files)
+  const ini = iniText !== null ? parseSkinIni(iniText, { onWarning: () => {} }) : null
+  const comboColours = resolveComboColours(withOpaqueAlpha(beatmap.comboColours), false)
+
+  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false })
+}

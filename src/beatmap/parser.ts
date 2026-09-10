@@ -178,6 +178,7 @@ function createDefaultBeatmap(): Beatmap {
     comboColours: [],
     videoFile: null,
     videoOffsetMs: 0,
+    hasInlineStoryboard: false,
   }
 }
 
@@ -466,9 +467,20 @@ function parseLegacyEventType(token: string): number | null {
 }
 
 function handleEvent(beatmap: Beatmap, line: string, ctx: ParseContext): void {
+  // 36 号票追加：内联 storyboard 探测——缩进的命令行（Sprite/Animation 身上的 F/M/S/.../L/T，
+  // 行首必然带空格/下划线）本身就不在 LEGACY_EVENT_NAMES 里、会被下面的 `type===null` 提前
+  // return 掉，所以这条检查必须先做，不能放在 return 之后。真正的故事板解析在
+  // `src/storyboard/parser.ts`（专门的分节提取，见该文件头注释），这里只探测"有没有"。
+  if (!beatmap.hasInlineStoryboard && line.length > 0 && (line[0] === ' ' || line[0] === '_')) {
+    beatmap.hasInlineStoryboard = true
+  }
+
   const split = line.split(',')
-  const type = parseLegacyEventType(split[0])
+  const type = parseLegacyEventType(split[0].trim())
   if (type === null) return
+  // Sprite(4) / Sample(5) / Animation(6)——顶层内联事件本身也算数,即使它一条命令都没有
+  // （没有命令的精灵官方也解析进 Storyboard,只是 IsDrawable 恒为 false,不影响"有没有"）。
+  if (!beatmap.hasInlineStoryboard && (type === 4 || type === 5 || type === 6)) beatmap.hasInlineStoryboard = true
 
   switch (type) {
     case 4: // Sprite —— 早期谱面没有专门的 Background 事件时，用第一个 Sprite 当背景兜底。

@@ -26,7 +26,8 @@
 //   - `Catcher.OnNewResult` 里"同一帧内两个 hyperdash 判定互相打架"的特判（`lastHyperDashStartTime
 //     !== Time.Current` 那个分支）未实现——本仓库的 `advance()` 是离散帧推进而不是逐物件事件
 //     驱动，这个边缘情况（同一谱面时间点有两个物件同时判定）概率极低，未覆盖。
-//   - `NoFail` 等价否决（`addFailVeto(() => false)`）：与 `OsuRuleset` 同理，避免真实血量归零后
+//   - ~~`NoFail` 等价否决（`addFailVeto(() => false)`）~~ **已于 21 号票移除**——那是曳光弹阶段
+//     的占位，失败流程落地后血量归零必须真的失败。原注释保留于此说明为什么曾经有它：避免真实血量归零后
 //     `ScoreProcessor.applyResultInternal` 因为 `failedAtJudgement` 提前 return 而卡分；真正的
 //     失败流程属于 21 号票。
 //   - break 期间跳过被动掉血用的是字面 `beatmap.breaks` 区间，不是官方 `DrainingHealthProcessor.
@@ -123,7 +124,6 @@ export class CatchRuleset implements ModeRuleset {
 
     this.healthProcessor = new CatchHealthProcessor(this.drainStartTimeMs, 0)
     // NoFail 等价否决——见类头注释，与 `OsuRuleset` 同理。
-    this.healthProcessor.addFailVeto(() => false)
     this.healthProcessor.applyBeatmap(descriptors, {
       hpSetting: beatmap.difficulty.hpDrainRate,
       breaks: beatmap.breaks.map((b) => ({ startTime: b.startTime, endTime: b.endTime })),

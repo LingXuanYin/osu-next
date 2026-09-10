@@ -141,7 +141,6 @@ export class ManiaRuleset implements ModeRuleset {
     // 与本模块类头引用的官方源码。
     this.healthProcessor = new ManiaHealthProcessor(this.firstObjectTimeMs, 0)
     // NoFail 等价否决：真正的失败流程属于 21 号票，同 `OsuRuleset.ts` 的范围缩减理由。
-    this.healthProcessor.addFailVeto(() => false)
     this.healthProcessor.applyBeatmap(descriptors, { hpSetting: beatmap.difficulty.hpDrainRate })
   }
 

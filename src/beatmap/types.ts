@@ -155,4 +155,9 @@ export interface Beatmap {
   /** 背景视频文件名（[Events] 的 Video 事件），文件扩展名不是已知视频格式时不算视频，见 parser.ts。 */
   videoFile: string | null
   videoOffsetMs: number
+  /** `.osu` 自身 `[Events]` 段里是否含内联 storyboard 命令（Sprite/Animation/Sample 事件，或任何
+   *  缩进的命令行）——**不等于**"这份谱面有故事板可播放"，那还要再并上有没有配套 `.osb`
+   *  （36 号票追加：10 号票原先的 `hasStoryboard` 只看了有没有 `.osb`，漏了这一半，见
+   *  `.scratch/rebuild/issues/36-storyboard.md` 的追加段落）。 */
+  hasInlineStoryboard: boolean
 }

@@ -182,7 +182,7 @@ SliderTickRate:1
   assert.equal(earlier!.result, HitResult.Great)
 })
 
-test('HP 血量归零不冻结分数（NoFail 等价否决，真正失败流程属于 21 号票）：长串 miss 后 hasFailed 仍为 false 且判定继续推进', () => {
+test('HP 血量归零后判定继续推进，且 hasFailed 真的置位（21 号票落地失败流程后的行为）', () => {
   const lines: string[] = []
   for (let i = 0; i < 40; i++) lines.push(`${100 + i},100,${1000 + i * 100},1,0,0:0:0:0:`)
   const beatmap = parseBeatmap(
@@ -212,7 +212,11 @@ ${lines.join('\n')}
   const state = ruleset.getScoreState()
   assert.equal(state.judgedCount, 40)
   assert.equal(ruleset.isComplete(), true)
-  assert.equal(state.hasFailed, false, 'addFailVeto 应该挡掉真正的失败闩锁')
+  // ⚠️ 本条原先断言 `hasFailed === false`，理由是 16 号票在三个 ruleset 里放了
+  // `addFailVeto(() => false)`（等价 NoFail）让曳光弹阶段永不失败。**21 号票落地失败流程后
+  // 那三行已移除**，血量归零现在会真的失败——所以这里翻过来断言 true，
+  // 而"判定继续推进/全部判完"那两条不变（失败闩锁不该冻结已经算出来的判定进度）。
+  assert.equal(state.hasFailed, true, '血量归零应该置位失败闩锁')
   assert.equal(state.combo, 0)
 })
 

@@ -1,0 +1,104 @@
+// 故事板数据模型。移植自 ppy/osu 的 `osu.Game/Storyboards/**`（参照点 pinned-b11b274d），
+// 但做了一处结构性简化：官方把"循环组"实现成"把每条命令的时间戳加上循环起点后原样并入同一组
+// SortedList，再靠 TransformSequence.Loop() 在渲染帧里重复"——这依赖有状态的帧驱动 Drawable。
+// 本项目的求值必须是"时间的纯函数"（36 号票硬约束），所以循环组单独建模（`LoopGroup`，
+// 命令时间保持解析时的**相对**时间，不预先加循环起点）。`evaluate.ts` 在编译期（懒缓存,只做
+// 一次)把每个循环按 `totalIterations` 展开成对应份数的绝对时间副本、与同属性的非循环命令合并
+// 排序,再用二分查找求值——不是"运行期按迭代号做模运算",是"提前铺平成一条更长的有序时间轴"。
+// 铺平份数按 `MAX_LOOP_EXPANSIONS_PER_COMMAND` 封顶（见 `evaluate.ts` 头注释),这是显式写明的
+// 简化,不是官方行为的一部分。触发组（`T`）故意不建模——官方自己也没有语义
+// （只解析、从不触发），36 号票范围明确排除。
+
+export type Vec2 = { readonly x: number; readonly y: number }
+export type Colour = { readonly r: number; readonly g: number; readonly b: number }
+
+/** 9 个官方锚点 + 未知/Custom 时的兜底（官方 `parseOrigin` 的 default 分支同样落到 TopLeft）。 */
+export type StoryboardOrigin =
+  | 'TopLeft'
+  | 'TopCentre'
+  | 'TopRight'
+  | 'CentreLeft'
+  | 'Centre'
+  | 'CentreRight'
+  | 'BottomLeft'
+  | 'BottomCentre'
+  | 'BottomRight'
+
+export interface Command<T> {
+  readonly easing: number
+  readonly startTime: number
+  readonly endTime: number
+  readonly startValue: T
+  readonly endValue: T
+}
+
+/** 对应官方 `StoryboardCommandGroup`：一个精灵/动画身上按属性分好类的命令列表，
+ *  每一类内部都必须按 startTime 升序（`parser.ts` 负责排序，`evaluate.ts` 的二分查找依赖它）。 */
+export interface CommandGroup {
+  x: Command<number>[]
+  y: Command<number>[]
+  scale: Command<number>[]
+  vectorScale: Command<Vec2>[]
+  rotation: Command<number>[]
+  colour: Command<Colour>[]
+  alpha: Command<number>[]
+  additive: Command<boolean>[]
+  flipH: Command<boolean>[]
+  flipV: Command<boolean>[]
+}
+
+/** 对应官方 `StoryboardLoopingGroup`：`commands` 里的时间是解析时的**相对**时间
+ *  （循环体第一次迭代的时间，`loopStartTime` 还没加上去）。 */
+export interface LoopGroup {
+  readonly loopStartTime: number
+  /** 恒 >=1——官方构造函数把 `repeatCount<=0` 钳到 1（"至少播一遍"）。 */
+  readonly totalIterations: number
+  readonly commands: CommandGroup
+}
+
+export type AnimationLoopType = 'LoopForever' | 'LoopOnce'
+
+export interface StoryboardSprite {
+  readonly kind: 'sprite' | 'animation'
+  readonly layer: string
+  readonly origin: StoryboardOrigin
+  /** 归档内相对路径（未清洗大小写/斜杠，见 `resolveStoryboardAsset`）。 */
+  readonly path: string
+  readonly initialPosition: Vec2
+  readonly commands: CommandGroup
+  readonly loops: LoopGroup[]
+  /** 仅 kind === 'animation' 时有意义。 */
+  readonly frameCount: number
+  readonly frameDelayMs: number
+  readonly loopType: AnimationLoopType
+}
+
+export interface StoryboardSample {
+  readonly kind: 'sample'
+  readonly layer: string
+  readonly time: number
+  readonly path: string
+  /** 0-100，与谱面音效音量同一量纲。 */
+  readonly volume: number
+}
+
+export type StoryboardElement = StoryboardSprite | StoryboardSample
+
+export interface StoryboardLayer {
+  readonly name: string
+  /** 官方 `StoryboardLayer.Depth`——数值越大越靠后（越先画）。见 `Storyboard()` 构造函数里
+   *  Video=4/Background=3/Fail=2/Pass=1/Foreground=0 这组写死的深度。 */
+  readonly depth: number
+  readonly visibleWhenPassing: boolean
+  readonly visibleWhenFailing: boolean
+  readonly elements: StoryboardElement[]
+}
+
+export interface Storyboard {
+  readonly layers: StoryboardLayer[]
+  readonly useSkinSprites: boolean
+  readonly widescreenStoryboard: boolean
+  /** 官方 `Storyboard.LatestEventTime`——用于"尾声延迟"：所有非 Video 元素里最晚结束的时刻，
+   *  没有任何元素时为 `null`（`outro.ts` 据此判定"没有故事板可等"）。 */
+  readonly latestEventTime: number | null
+}

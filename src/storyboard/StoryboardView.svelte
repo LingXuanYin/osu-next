@@ -1,0 +1,218 @@
+<script lang="ts">
+  // 纯 DOM/CSS 的故事板渲染（36 号票明确要求：不开第二个 WebGL 上下文）。
+  //
+  // 坐标系对齐官方 `DrawableStoryboard`：虚拟画布高度恒为 480 个"故事板像素"，宽度按
+  // `widescreenStoryboard` 在 4:3(640) / 16:9(≈853.3) 间切换，整体居中撑满容器高度
+  // （`DrawScale = parentHeight / 480`，`Size = (640,480)`，`Width = Height * aspect`——
+  // `osu.Game/Storyboards/Drawables/DrawableStoryboard.cs` 构造函数）。
+  //
+  // 每个精灵的世界位置用 `left/top` 摆到虚拟画布坐标，再用 `transform-origin` + 前置的
+  // `translate(-ox%,-oy%)` 把"锚点"（官方 9 个 Origin 之一）挪到那个坐标上——`translate` 的位移量
+  // 不受 `transform-origin` 影响，只有后面的 `rotate`/`scale` 绕它转，这是把"物件坐标记的是锚点
+  // 而不是包围盒左上角"这条语义搬进 CSS 的标准写法。
+  //
+  // 色彩（C 命令）用逐精灵一个 SVG `feColorMatrix` 滤镜做乘法染色（保留 alpha 通道，只按比例
+  // 缩放 RGB），比"半透明色块叠加"更贴近官方"纹理颜色直接相乘"的语义,也不需要额外的
+  // mask 元素。Additive（P,A）命令用 `mix-blend-mode: plus-lighter` 近似官方的加法混合——
+  // **已知偏离**：官方是 WebGL 帧缓冲加法,`plus-lighter` 是 CSS 合成规范里最接近的等价物,
+  // 但不完全是同一套颜色空间运算,标记在这里不去追求逐像素一致。
+  import { evaluateElementAt, isLayerVisible, isSpriteAlive, compiledSpritesFor, type CompiledSprite } from './evaluate.ts'
+  import { computeCanvas, framePath as computeFramePath } from './layout.ts'
+  import type { Storyboard, StoryboardSprite } from './types.ts'
+
+  interface Props {
+    storyboard: Storyboard | null
+    /** 判定时钟当前时间（毫秒）——本组件绝不自己起时钟,纯粹按这个值求值(36 号票硬约束)。 */
+    trackTimeMs: number
+    /** 当前是否"通过中"(health>=0.5)——驱动 Fail/Pass 图层可见性,见官方
+     *  `DrawableStoryboard.updateLayerVisibility`。 */
+    passing: boolean
+    /** 按归档相对路径找字节;找不到返回 `undefined`。调用方通常是
+     *  `(name) => getArchiveFile(archive, name)` 的包装——本组件不 import `beatmap/osz.ts`,
+     *  素材来源由调用方决定。 */
+    resolveAsset?: (name: string) => Uint8Array | undefined
+  }
+
+  let { storyboard, trackTimeMs, passing, resolveAsset }: Props = $props()
+
+  const IMAGE_EXTENSIONS = ['', '.png', '.jpg', '.jpeg']
+
+  function frontness(depth: number): number {
+    // 官方"深度越大越靠后"——取负数即可让 CSS z-index 语义(越大越靠前)与之相反。
+    return -depth
+  }
+
+  const aspect = $derived(storyboard?.widescreenStoryboard ? 16 / 9 : 4 / 3)
+
+  let containerEl: HTMLDivElement | undefined = $state()
+  let containerHeight = $state(0)
+  let containerWidth = $state(0)
+
+  $effect(() => {
+    const el = containerEl
+    if (!el) return
+    const observer = new ResizeObserver(() => {
+      containerHeight = el.clientHeight
+      containerWidth = el.clientWidth
+    })
+    observer.observe(el)
+    containerHeight = el.clientHeight
+    containerWidth = el.clientWidth
+    return () => observer.disconnect()
+  })
+
+  // 虚拟画布几何 + 精灵坐标系偏移——纯函数搬到 `layout.ts`（`computeCanvas`）以便单测，
+  // 这里只负责喂容器尺寸。
+  const canvas = $derived(computeCanvas(containerWidth, containerHeight, aspect))
+
+  const compiledByLayer = $derived(storyboard ? compiledSpritesFor(storyboard.layers) : new Map<string, CompiledSprite[]>())
+
+  const ORIGIN_PERCENT: Record<string, [number, number]> = {
+    TopLeft: [0, 0],
+    TopCentre: [50, 0],
+    TopRight: [100, 0],
+    CentreLeft: [0, 50],
+    Centre: [50, 50],
+    CentreRight: [100, 50],
+    BottomLeft: [0, 100],
+    BottomCentre: [50, 100],
+    BottomRight: [100, 100],
+  }
+
+  /** 对齐官方 `DrawableStoryboardAnimation.addFramesFromStoryboardSource` 里的
+   *  实现搬到 `layout.ts`（纯函数、单测在 `layout.test.mts`），这里只做参数适配。 */
+  function framePath(sprite: StoryboardSprite, frameIndex: number): string {
+    return computeFramePath(sprite.path, sprite.kind === 'animation', frameIndex)
+  }
+
+  function frameIndexFor(sprite: StoryboardSprite, t: number, earliest: number): number {
+    if (sprite.kind !== 'animation' || sprite.frameCount <= 1 || sprite.frameDelayMs <= 0) return 0
+    const elapsed = Math.max(0, t - earliest)
+    const cycleLength = sprite.frameCount * sprite.frameDelayMs
+    if (sprite.loopType === 'LoopOnce') {
+      if (elapsed >= cycleLength) return sprite.frameCount - 1
+      return Math.floor(elapsed / sprite.frameDelayMs)
+    }
+    const wrapped = cycleLength <= 0 ? 0 : elapsed % cycleLength
+    return Math.floor(wrapped / sprite.frameDelayMs)
+  }
+
+  // ---------------------------------------------------------------------------
+  // 素材字节 → blob URL,按路径缓存,组件销毁时统一释放。与 `BackgroundLayer.svelte` 同一手法。
+  // ---------------------------------------------------------------------------
+  const urlCache = new Map<string, string>()
+
+  function guessMime(path: string): string {
+    const ext = path.slice(path.lastIndexOf('.')).toLowerCase()
+    if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg'
+    return 'image/png'
+  }
+
+  function urlFor(path: string): string | null {
+    const cached = urlCache.get(path)
+    if (cached) return cached
+    if (!resolveAsset) return null
+    for (const ext of IMAGE_EXTENSIONS) {
+      const bytes = resolveAsset(path + ext)
+      if (!bytes) continue
+      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+      const url = URL.createObjectURL(new Blob([buffer], { type: guessMime(path + ext) }))
+      urlCache.set(path, url)
+      return url
+    }
+    return null
+  }
+
+  $effect(() => {
+    return () => {
+      for (const url of urlCache.values()) URL.revokeObjectURL(url)
+      urlCache.clear()
+    }
+  })
+
+  function colourFilterId(r: number, g: number, b: number): string {
+    return `sb-tint-${Math.round(r)}-${Math.round(g)}-${Math.round(b)}`
+  }
+</script>
+
+<div class="storyboard-view" data-testid="storyboard-view" bind:this={containerEl}>
+  <!-- 逐精灵一个乘法染色滤镜,按 (r,g,b) 去重;白色(255,255,255)不需要滤镜(恒等变换),跳过输出。 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      {#if storyboard}
+        {#each storyboard.layers as layer (layer.name)}
+          {#each compiledByLayer.get(layer.name) ?? [] as entry (entry.sprite)}
+            {@const c = evaluateElementAt(entry.compiled, trackTimeMs, entry.sprite.initialPosition).colour}
+            {#if c.r < 254.5 || c.g < 254.5 || c.b < 254.5}
+              <filter id={colourFilterId(c.r, c.g, c.b)} color-interpolation-filters="sRGB">
+                <feColorMatrix
+                  type="matrix"
+                  values={`${c.r / 255} 0 0 0 0  0 ${c.g / 255} 0 0 0  0 0 ${c.b / 255} 0 0  0 0 0 1 0`}
+                />
+              </filter>
+            {/if}
+          {/each}
+        {/each}
+      {/if}
+    </defs>
+  </svg>
+
+  {#if storyboard && canvas.scale > 0}
+    {#each storyboard.layers as layer (layer.name)}
+      <div
+        class="sb-layer"
+        data-testid="storyboard-layer"
+        data-layer-name={layer.name}
+        style:z-index={frontness(layer.depth)}
+        style:display={isLayerVisible(layer, passing) ? 'block' : 'none'}
+      >
+        {#each compiledByLayer.get(layer.name) ?? [] as entry (entry.sprite)}
+          {@const sprite = entry.sprite}
+          {@const state = evaluateElementAt(entry.compiled, trackTimeMs, sprite.initialPosition)}
+          {@const origin = ORIGIN_PERCENT[sprite.origin] ?? [0, 0]}
+          {@const frameIndex = frameIndexFor(sprite, trackTimeMs, entry.earliestTransformTime)}
+          {@const src = urlFor(framePath(sprite, frameIndex))}
+          {#if state.visible && isSpriteAlive(entry, trackTimeMs) && src}
+            <img
+              class="sb-sprite"
+              data-testid="storyboard-sprite"
+              alt=""
+              {src}
+              style:left={`${canvas.spriteOffsetX + state.x * canvas.scale}px`}
+              style:top={`${canvas.offsetY + state.y * canvas.scale}px`}
+              style:opacity={Math.min(1, state.alpha)}
+              style:transform-origin={`${origin[0]}% ${origin[1]}%`}
+              style:transform={`translate(${-origin[0]}%, ${-origin[1]}%) rotate(${state.rotation}deg) scale(${
+                (state.flipH ? -1 : 1) * state.scale * state.vectorScale.x * canvas.scale
+              }, ${(state.flipV ? -1 : 1) * state.scale * state.vectorScale.y * canvas.scale})`}
+              style:mix-blend-mode={state.additive ? 'plus-lighter' : 'normal'}
+              style:filter={state.colour.r < 254.5 || state.colour.g < 254.5 || state.colour.b < 254.5
+                ? `url(#${colourFilterId(state.colour.r, state.colour.g, state.colour.b)})`
+                : 'none'}
+            />
+          {/if}
+        {/each}
+      </div>
+    {/each}
+  {/if}
+</div>
+
+<style>
+  .storyboard-view {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none; /* 故事板从不吃输入——判定输入落在舞台 canvas 上 */
+  }
+
+  .sb-layer {
+    position: absolute;
+    inset: 0;
+  }
+
+  .sb-sprite {
+    position: absolute;
+    max-width: none;
+    will-change: transform, opacity;
+  }
+</style>

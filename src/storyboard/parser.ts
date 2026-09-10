@@ -1,0 +1,539 @@
+// 故事板文本 → `Storyboard` 模型。移植自 ppy/osu 的
+// `osu.Game/Beatmaps/Formats/LegacyStoryboardDecoder.cs`（参照点 pinned-b11b274d）。
+//
+// **不复用 `beatmap/parser.ts` 的分节器**：那份分节器每行都 `trimEnd()` 且把 `[Events]` 段
+// 的具体命令行直接丢给 `handleEvent`（只提取 Background/Video/Break，从不保留整行），
+// 而故事板命令行的**行首空白就是命令层级**（0 层 = Sprite/Animation 声明，1 层 = 直接挂在
+// 精灵上的命令，2 层 = 挂在 L/T 分组里的命令）——所以这里的分节提取专门写一份，逐行只做
+// "剥注释、剥行尾空白、丢空行"，**绝不剥行首空白**。
+//
+// **触发组（`T`）故意不建模**：只消费掉它和它名下的命令行（不报错、不写进任何数据结构），
+// 36 号票范围明确排除——官方自己也只解析不触发。
+
+import type {
+  AnimationLoopType,
+  Colour,
+  Command,
+  CommandGroup,
+  LoopGroup,
+  Storyboard,
+  StoryboardElement,
+  StoryboardLayer,
+  StoryboardOrigin,
+  StoryboardSample,
+  StoryboardSprite,
+  Vec2,
+} from './types.ts'
+
+function emptyCommandGroup(): CommandGroup {
+  return { x: [], y: [], scale: [], vectorScale: [], rotation: [], colour: [], alpha: [], additive: [], flipH: [], flipV: [] }
+}
+
+function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+}
+
+function splitLines(text: string): string[] {
+  return stripBom(text).split(/\r\n|\r|\n/)
+}
+
+/** 官方 `LegacyStoryLayer`（`osu.Game/Beatmaps/Legacy/LegacyStoryLayer.cs`）声明顺序，
+ *  数值别名与名字别名共用一份表。 */
+const KNOWN_LAYER_NAMES = ['Background', 'Fail', 'Pass', 'Foreground', 'Overlay', 'Video']
+/** 对应 `Storyboard()` 构造函数里写死的深度：Video 最靠后，Foreground 最靠前（Overlay 除外，
+ *  它比 Foreground 还靠前，用 int 最小值——JS 没有那个量级的必要，给一个足够小的负数即可，
+ *  唯一要求是比任何自定义图层的负深度都更小。 */
+const KNOWN_LAYER_DEPTHS: Record<string, number> = { Video: 4, Background: 3, Fail: 2, Pass: 1, Foreground: 0, Overlay: -1_000_000 }
+const KNOWN_LAYER_VISIBILITY: Record<string, { visibleWhenPassing: boolean; visibleWhenFailing: boolean }> = {
+  Fail: { visibleWhenPassing: false, visibleWhenFailing: true },
+  Pass: { visibleWhenPassing: true, visibleWhenFailing: false },
+}
+
+const KNOWN_ORIGIN_NAMES: StoryboardOrigin[] = [
+  'TopLeft',
+  'Centre',
+  'CentreLeft',
+  'TopRight',
+  'BottomCentre',
+  'TopCentre',
+  // 索引 6 = 官方 LegacyOrigins.Custom——parseOrigin 的 default 分支同样落到 TopLeft，这里占位。
+  'TopLeft',
+  'CentreRight',
+  'BottomLeft',
+  'BottomRight',
+]
+
+function parseLayerName(token: string): string {
+  const trimmed = token.trim()
+  if (KNOWN_LAYER_NAMES.includes(trimmed)) return trimmed
+  const numeric = Number.parseInt(trimmed, 10)
+  if (Number.isFinite(numeric) && numeric >= 0 && numeric < KNOWN_LAYER_NAMES.length) return KNOWN_LAYER_NAMES[numeric]
+  return 'Foreground' // 官方 Enum.Parse 在这里会抛异常、整行报废；本项目是总函数，退化成前景层。
+}
+
+function parseOrigin(token: string): StoryboardOrigin {
+  const trimmed = token.trim()
+  const byName = KNOWN_ORIGIN_NAMES.find((name) => name === trimmed)
+  if (byName) return byName
+  const numeric = Number.parseInt(trimmed, 10)
+  if (Number.isFinite(numeric) && numeric >= 0 && numeric < KNOWN_ORIGIN_NAMES.length) return KNOWN_ORIGIN_NAMES[numeric]
+  return 'TopLeft'
+}
+
+function parseAnimationLoopType(token: string | undefined): AnimationLoopType {
+  if (token === undefined) return 'LoopForever'
+  const trimmed = token.trim()
+  if (trimmed === 'LoopOnce' || trimmed === '1') return 'LoopOnce'
+  return 'LoopForever'
+}
+
+function cleanFilename(path: string): string {
+  return path.replace(/\\\\/g, '\\').replace(/^"+|"+$/g, '').replace(/\\/g, '/')
+}
+
+function num(token: string | undefined, fallback = 0): number {
+  if (token === undefined || token === '') return fallback
+  const n = Number.parseFloat(token)
+  return Number.isFinite(n) ? n : fallback
+}
+
+// ---------------------------------------------------------------------------
+// 分节提取：只从原始文本里拿出 [Events] 段与 [Variables] 段的**原始行**（行首空白原样保留）。
+// ---------------------------------------------------------------------------
+
+interface RawSections {
+  eventLines: string[]
+  variables: Map<string, string>
+}
+
+function extractSections(text: string): RawSections {
+  const eventLines: string[] = []
+  const variables = new Map<string, string>()
+  let section: 'events' | 'variables' | 'other' = 'other'
+
+  for (const rawLine of splitLines(text)) {
+    const trimmedBoth = rawLine.trim()
+    if (trimmedBoth.startsWith('[') && trimmedBoth.endsWith(']')) {
+      const name = trimmedBoth.slice(1, -1)
+      section = name === 'Events' ? 'events' : name === 'Variables' ? 'variables' : 'other'
+      continue
+    }
+
+    if (section === 'events') {
+      // 只剥行尾空白（含 \r 残留）——行首空白就是命令层级，绝不能剥。
+      const withoutTrailing = rawLine.replace(/[ \t]+$/, '')
+      const startTrimmed = withoutTrailing.replace(/^[ \t]+/, '')
+      if (startTrimmed.length === 0 || startTrimmed.startsWith('//')) continue
+      eventLines.push(withoutTrailing)
+    } else if (section === 'variables') {
+      if (trimmedBoth.length === 0 || trimmedBoth.startsWith('//')) continue
+      const eq = trimmedBoth.indexOf('=')
+      if (eq < 0) continue
+      variables.set(trimmedBoth.slice(0, eq), trimmedBoth.slice(eq + 1))
+    }
+  }
+
+  return { eventLines, variables }
+}
+
+/** 对齐官方 `decodeVariables`：反复替换直到没有 `$` 或者一轮替换毫无变化（避免变量互相引用时死循环）。 */
+function decodeVariables(line: string, variables: ReadonlyMap<string, string>): string {
+  let current = line
+  while (current.includes('$')) {
+    let replaced = current
+    for (const [key, value] of variables) replaced = replaced.split(key).join(value)
+    if (replaced === current) break
+    current = replaced
+  }
+  return current
+}
+
+/** 一行的缩进深度：官方按空格或下划线计数（`_` 是历史遗留写法，一些老编辑器用它避免行首空白
+ *  被工具吃掉）。 */
+function indentDepth(line: string): number {
+  let depth = 0
+  while (depth < line.length && (line[depth] === ' ' || line[depth] === '_')) depth++
+  return depth
+}
+
+// ---------------------------------------------------------------------------
+// 图层容器
+// ---------------------------------------------------------------------------
+
+class LayerRegistry {
+  private readonly layers = new Map<string, StoryboardLayer>()
+  private minimumDepth = 0
+
+  get(name: string): StoryboardLayer {
+    let layer = this.layers.get(name)
+    if (!layer) {
+      const depth = name in KNOWN_LAYER_DEPTHS ? KNOWN_LAYER_DEPTHS[name] : --this.minimumDepth
+      const visibility = KNOWN_LAYER_VISIBILITY[name] ?? { visibleWhenPassing: true, visibleWhenFailing: true }
+      layer = { name, depth, visibleWhenPassing: visibility.visibleWhenPassing, visibleWhenFailing: visibility.visibleWhenFailing, elements: [] }
+      this.layers.set(name, layer)
+    }
+    return layer
+  }
+
+  all(): StoryboardLayer[] {
+    return [...this.layers.values()]
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 命令解析（depth >= 1 的行）
+// ---------------------------------------------------------------------------
+
+function addNumberCommand(list: Command<number>[], easing: number, startTime: number, endTime: number, startValue: number, endValue: number): void {
+  list.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue, endValue })
+}
+
+/** 解析一条命令行（已去掉缩进）。`group` 为 `null` 表示这行落在一个被忽略的触发组里——
+ *  照官方语义"整行仍然合法，只是没有地方可挂"，因此不抛错，直接吃掉。 */
+function applyCommandLine(group: CommandGroup | null, split: string[]): void {
+  const type = split[0]
+
+  if (type === 'L' || type === 'T') return // 这两种在上一层（parseEvents）处理，走不到这里
+  if (!group) return
+
+  const easing = Number.parseInt(split[1] ?? '0', 10) || 0
+  const startTime = num(split[2])
+  // 官方：EndTime 字段留空时退化成 StartTime（大量压缩写法的常见省略）。
+  const endTimeToken = split[3] === '' || split[3] === undefined ? split[2] : split[3]
+  const endTime = num(endTimeToken, startTime)
+
+  switch (type) {
+    case 'F': {
+      const startValue = num(split[4])
+      const endValue = split.length > 5 ? num(split[5]) : startValue
+      addNumberCommand(group.alpha, easing, startTime, endTime, startValue, endValue)
+      break
+    }
+    case 'S': {
+      const startValue = num(split[4])
+      const endValue = split.length > 5 ? num(split[5]) : startValue
+      addNumberCommand(group.scale, easing, startTime, endTime, startValue, endValue)
+      break
+    }
+    case 'V': {
+      const startX = num(split[4])
+      const startY = num(split[5])
+      const endX = split.length > 6 ? num(split[6]) : startX
+      const endY = split.length > 7 ? num(split[7]) : startY
+      group.vectorScale.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue: { x: startX, y: startY }, endValue: { x: endX, y: endY } })
+      break
+    }
+    case 'R': {
+      const startRad = num(split[4])
+      const endRad = split.length > 5 ? num(split[5]) : startRad
+      // 官方在解析时就把弧度转成角度（`float.RadiansToDegrees`），求值层不再关心单位。
+      addNumberCommand(group.rotation, easing, startTime, endTime, (startRad * 180) / Math.PI, (endRad * 180) / Math.PI)
+      break
+    }
+    case 'M': {
+      const startX = num(split[4])
+      const startY = num(split[5])
+      const endX = split.length > 6 ? num(split[6]) : startX
+      const endY = split.length > 7 ? num(split[7]) : startY
+      addNumberCommand(group.x, easing, startTime, endTime, startX, endX)
+      addNumberCommand(group.y, easing, startTime, endTime, startY, endY)
+      break
+    }
+    case 'MX': {
+      const startValue = num(split[4])
+      const endValue = split.length > 5 ? num(split[5]) : startValue
+      addNumberCommand(group.x, easing, startTime, endTime, startValue, endValue)
+      break
+    }
+    case 'MY': {
+      const startValue = num(split[4])
+      const endValue = split.length > 5 ? num(split[5]) : startValue
+      addNumberCommand(group.y, easing, startTime, endTime, startValue, endValue)
+      break
+    }
+    case 'C': {
+      const startR = num(split[4])
+      const startG = num(split[5])
+      const startB = num(split[6])
+      const endR = split.length > 7 ? num(split[7]) : startR
+      const endG = split.length > 8 ? num(split[8]) : startG
+      const endB = split.length > 9 ? num(split[9]) : startB
+      const startValue: Colour = { r: startR, g: startG, b: startB }
+      const endValue: Colour = { r: endR, g: endG, b: endB }
+      group.colour.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue, endValue })
+      break
+    }
+    case 'P': {
+      const kind = split[4]
+      const instant = startTime === endTime
+      if (kind === 'A') {
+        group.additive.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue: true, endValue: instant })
+      } else if (kind === 'H') {
+        group.flipH.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue: true, endValue: instant })
+      } else if (kind === 'V') {
+        group.flipV.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue: true, endValue: instant })
+      }
+      break
+    }
+    default:
+      // 未知命令类型——官方会抛 InvalidDataException 整行报废；本项目总函数原则，跳过即可。
+      break
+  }
+}
+
+/** 每一类命令列表求值都依赖"按 startTime 升序"，文件本身通常已经有序，但不能假设——
+ *  用户手改过的谱面确实出现过乱序（同一坑 `beatmap/parser.ts` 也踩过）。 */
+function sortCommandGroup(group: CommandGroup): void {
+  const byStart = <T,>(a: Command<T>, b: Command<T>): number => a.startTime - b.startTime || a.endTime - b.endTime
+  group.x.sort(byStart)
+  group.y.sort(byStart)
+  group.scale.sort(byStart)
+  group.vectorScale.sort(byStart)
+  group.rotation.sort(byStart)
+  group.colour.sort(byStart)
+  group.alpha.sort(byStart)
+  group.additive.sort(byStart)
+  group.flipH.sort(byStart)
+  group.flipV.sort(byStart)
+}
+
+// ---------------------------------------------------------------------------
+// 主解析循环
+// ---------------------------------------------------------------------------
+
+function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<string, string>, layers: LayerRegistry, warn: (message: string) => void): void {
+  let currentSprite: StoryboardSprite | null = null
+  /** depth1 的 L/T 行会把它改成"当前命令要落进哪一组"；depth>=2 的命令行都往这里塞。
+   *  `null` 代表"落进一个被忽略的触发组"。 */
+  let currentGroup: CommandGroup | null = null
+
+  for (const rawLine of lines) {
+    try {
+      const decoded = decodeVariables(rawLine, variables)
+      const depth = indentDepth(decoded)
+      const content = decoded.slice(depth)
+      const split = content.split(',')
+
+      if (depth === 0) {
+        currentSprite = null
+        currentGroup = null
+        const typeToken = split[0]
+
+        if (typeToken === 'Sprite' || typeToken === '4') {
+          const layer = layers.get(parseLayerName(split[1] ?? ''))
+          const origin = parseOrigin(split[2] ?? '')
+          const path = cleanFilename(split[3] ?? '')
+          const x = num(split[4])
+          const y = num(split[5])
+          const sprite: StoryboardSprite = {
+            kind: 'sprite',
+            layer: layer.name,
+            origin,
+            path,
+            initialPosition: { x, y },
+            commands: emptyCommandGroup(),
+            loops: [],
+            frameCount: 1,
+            frameDelayMs: 0,
+            loopType: 'LoopForever',
+          }
+          layer.elements.push(sprite)
+          currentSprite = sprite
+        } else if (typeToken === 'Animation' || typeToken === '6') {
+          const layer = layers.get(parseLayerName(split[1] ?? ''))
+          const origin = parseOrigin(split[2] ?? '')
+          const path = cleanFilename(split[3] ?? '')
+          const x = num(split[4])
+          const y = num(split[5])
+          const frameCount = Math.max(1, Number.parseInt(split[6] ?? '1', 10) || 1)
+          const frameDelayMs = num(split[7], 0)
+          const sprite: StoryboardSprite = {
+            kind: 'animation',
+            layer: layer.name,
+            origin,
+            path,
+            initialPosition: { x, y },
+            commands: emptyCommandGroup(),
+            loops: [],
+            frameCount,
+            frameDelayMs,
+            loopType: parseAnimationLoopType(split[8]),
+          }
+          layer.elements.push(sprite)
+          currentSprite = sprite
+        } else if (typeToken === 'Sample' || typeToken === '5') {
+          const layer = layers.get(parseLayerName(split[2] ?? ''))
+          const sample: StoryboardSample = {
+            kind: 'sample',
+            layer: layer.name,
+            time: num(split[1]),
+            path: cleanFilename(split[3] ?? ''),
+            volume: split.length > 4 ? num(split[4], 100) : 100,
+          }
+          layer.elements.push(sample)
+        }
+        // Background(0)/Video(1)/Break(2)/Colour(3)：不在本票范围——背景/视频/断点已由
+        // `beatmap/parser.ts` 处理，Colour(3) 是极少使用的皮肤配色覆盖事件，不影响可播放性。
+        continue
+      }
+
+      // depth >= 1：命令行。
+      if (depth < 2) currentGroup = currentSprite?.commands ?? null
+
+      const commandType = split[0]
+      if (commandType === 'L') {
+        const loopStartTime = num(split[1])
+        const repeatCount = Number.parseInt(split[2] ?? '1', 10) || 0
+        const loop: LoopGroup = { loopStartTime, totalIterations: Math.max(1, repeatCount), commands: emptyCommandGroup() }
+        currentSprite?.loops.push(loop)
+        currentGroup = loop.commands
+      } else if (commandType === 'T') {
+        // 触发组：显式忽略——消费掉这一行与它名下的嵌套命令行，不建模、不报错。
+        currentGroup = null
+      } else {
+        applyCommandLine(currentGroup, split)
+      }
+    } catch (error) {
+      warn(`storyboard: failed to process event line "${rawLine}": ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+
+export interface ParseStoryboardOptions {
+  onWarning?: (message: string) => void
+}
+
+/**
+ * 解析一份故事板：`osuText` 是 `.osu` 全文（取其 `[Events]`/`[Variables]` 段），
+ * `osbText` 是配套 `.osb`（可能为 `null`——没有独立 storyboard 文件、只有内联事件）。
+ * 两者按官方顺序合并解析（先 `.osu` 内联事件，再 `.osb`），共用同一份图层与变量表——
+ * 这样 `.osb` 里的命令可以接着 `.osu` 里同名精灵？不能：官方每个 Sprite/Animation 事件
+ * 各自独立（没有跨文件合并同一个精灵的机制），这里的"共用图层"只是保证两边的元素画进
+ * 同一批图层、深度排序一致，不代表元素本身有任何关联。
+ */
+export function parseStoryboard(osuText: string, osbText: string | null, options: ParseStoryboardOptions = {}): Storyboard {
+  const warn = options.onWarning ?? ((message: string) => console.warn(`[storyboard parser] ${message}`))
+  const layers = new LayerRegistry()
+  // 对齐官方 `Storyboard()` 构造函数：Video/Background/Fail/Pass/Foreground/Overlay 六个图层
+  // 无论有没有元素落在里面都要存在（下游渲染器按图层枚举、不是按"有没有东西"枚举）。
+  for (const name of ['Video', 'Background', 'Fail', 'Pass', 'Foreground', 'Overlay']) layers.get(name)
+  let useSkinSprites = false
+  let widescreenStoryboard = false
+
+  const osuSections = extractSections(osuText)
+  // `.osu` 的 [General] 段可能带 WidescreenStoryboard——但那已经在 `beatmap/parser.ts` 里解析成
+  // `beatmap.general.widescreenStoryboard` 了，调用方（`index.ts`）负责把它传进来，这里不重复扫。
+  parseEventLinesInto(osuSections.eventLines, osuSections.variables, layers, warn)
+
+  if (osbText) {
+    const osbSections = extractSections(osbText)
+    for (const rawLine of splitLines(osbText)) {
+      const trimmed = rawLine.trim()
+      if (trimmed.startsWith('UseSkinSprites')) {
+        const idx = trimmed.indexOf(':')
+        if (idx >= 0 && trimmed.slice(idx + 1).trim() === '1') useSkinSprites = true
+      }
+      if (trimmed.startsWith('WidescreenStoryboard')) {
+        const idx = trimmed.indexOf(':')
+        if (idx >= 0 && trimmed.slice(idx + 1).trim() === '1') widescreenStoryboard = true
+      }
+    }
+    parseEventLinesInto(osbSections.eventLines, osbSections.variables, layers, warn)
+  }
+
+  const allLayers = layers.all()
+  for (const layer of allLayers) {
+    for (const element of layer.elements) {
+      if (element.kind !== 'sample') {
+        sortCommandGroup(element.commands)
+        for (const loop of element.loops) sortCommandGroup(loop.commands)
+      }
+    }
+  }
+
+  let latestEventTime: number | null = null
+  for (const layer of allLayers) {
+    for (const element of layer.elements) {
+      const end = elementEndTime(element)
+      if (end === null) continue
+      if (latestEventTime === null || end > latestEventTime) latestEventTime = end
+    }
+  }
+
+  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime }
+}
+
+/** 单个元素的"结束时刻"——采样事件用自己的触发时刻当结束时刻（对齐官方
+ *  `Storyboard.LatestEventTime` 文档："Sample events use their start time as end time"）。 */
+function elementEndTime(element: StoryboardElement): number | null {
+  if (element.kind === 'sample') return element.time
+  let latest = element.commands.x.length === 0 ? null : Math.max(...element.commands.x.map((c) => c.endTime))
+  const consider = (values: number[]): void => {
+    if (values.length === 0) return
+    const m = Math.max(...values)
+    if (latest === null || m > latest) latest = m
+  }
+  consider(element.commands.y.map((c) => c.endTime))
+  consider(element.commands.scale.map((c) => c.endTime))
+  consider(element.commands.vectorScale.map((c) => c.endTime))
+  consider(element.commands.rotation.map((c) => c.endTime))
+  consider(element.commands.colour.map((c) => c.endTime))
+  consider(element.commands.alpha.map((c) => c.endTime))
+  consider(element.commands.additive.map((c) => c.endTime))
+  consider(element.commands.flipH.map((c) => c.endTime))
+  consider(element.commands.flipV.map((c) => c.endTime))
+  for (const loop of element.loops) {
+    // 对齐官方 `StoryboardSprite.EndTimeForDisplay`：`l.StartTime + l.Duration * l.TotalIterations`，
+    // 其中 `l.StartTime = loopStartTime + 循环体内最早的相对开始时间`（不是单纯的 `loopStartTime`）、
+    // `l.Duration = 循环体内最晚相对结束时间 - 最早相对开始时间`。循环体第一条命令不是从相对时间 0
+    // 开始时（比如淡入延迟 200ms 才起步的循环），省略这个偏移会让算出的收尾时间系统性偏晚。
+    const loopLocalStart = groupLocalStart(loop.commands)
+    const loopLocalEnd = groupLocalEnd(loop.commands)
+    if (loopLocalStart === null || loopLocalEnd === null) continue
+    const loopStart = loop.loopStartTime + loopLocalStart
+    const duration = loopLocalEnd - loopLocalStart
+    const end = loopStart + duration * loop.totalIterations
+    if (latest === null || end > latest) latest = end
+  }
+  return latest
+}
+
+function groupLocalStart(group: CommandGroup): number | null {
+  let earliest: number | null = null
+  const consider = (values: number[]): void => {
+    if (values.length === 0) return
+    const m = Math.min(...values)
+    if (earliest === null || m < earliest) earliest = m
+  }
+  consider(group.x.map((c) => c.startTime))
+  consider(group.y.map((c) => c.startTime))
+  consider(group.scale.map((c) => c.startTime))
+  consider(group.vectorScale.map((c) => c.startTime))
+  consider(group.rotation.map((c) => c.startTime))
+  consider(group.colour.map((c) => c.startTime))
+  consider(group.alpha.map((c) => c.startTime))
+  consider(group.additive.map((c) => c.startTime))
+  consider(group.flipH.map((c) => c.startTime))
+  consider(group.flipV.map((c) => c.startTime))
+  return earliest
+}
+
+function groupLocalEnd(group: CommandGroup): number | null {
+  let latest: number | null = null
+  const consider = (values: number[]): void => {
+    if (values.length === 0) return
+    const m = Math.max(...values)
+    if (latest === null || m > latest) latest = m
+  }
+  consider(group.x.map((c) => c.endTime))
+  consider(group.y.map((c) => c.endTime))
+  consider(group.scale.map((c) => c.endTime))
+  consider(group.vectorScale.map((c) => c.endTime))
+  consider(group.rotation.map((c) => c.endTime))
+  consider(group.colour.map((c) => c.endTime))
+  consider(group.alpha.map((c) => c.endTime))
+  consider(group.additive.map((c) => c.endTime))
+  consider(group.flipH.map((c) => c.endTime))
+  consider(group.flipV.map((c) => c.endTime))
+  return latest
+}

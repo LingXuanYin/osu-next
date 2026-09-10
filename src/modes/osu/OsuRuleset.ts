@@ -31,7 +31,8 @@
 //   - `osuComboGroup`/`osuIsUnhitSliderTail` 仍然不传给 `JudgementResult`——`OsuHealthProcessor`
 //     因此拿不到连击组末端奖励血量，掉血模型比官方略保守（血只会更低不会更高）。`osuSliderPart`
 //     照传（tick 用 'tick'，折返/尾用 'end'，见 `healthProcessor.ts` 的分档表）。
-//   - `HealthProcessor.addFailVeto` 恒返回 false（等价 NoFail），理由同 16 号票头注释。
+//   - 失败流程由 21 号票落地：16 号票时期那行 `addFailVeto(() => false)`（等价 NoFail 的占位，
+//     用来让曳光弹阶段永不失败）**已移除**，血量归零现在会真的判定失败。
 //   - 滑条容器自身的 `OsuIgnoreJudgement`（非 classic 行为下 MaxResult=IgnoreHit）**不建模**：
 //     `IgnoreHit`/`IgnoreMiss` 都不落在 `isScorable` 的可计分区间内，`defaultHealthIncreaseFor`
 //     对它们也返回 0——对总分/准确率/血量三者的贡献恒为零，省略它不改变任何可观察指标，
@@ -388,7 +389,6 @@ export class OsuRuleset implements ModeRuleset {
 
     const drainStartTime = beatmap.hitObjects.length > 0 ? beatmap.hitObjects[0]!.time : 0
     this.healthProcessor = new OsuHealthProcessor(drainStartTime, 0)
-    this.healthProcessor.addFailVeto(() => false)
     this.healthProcessor.applyBeatmap(descriptors, { hpSetting: beatmap.difficulty.hpDrainRate })
   }
 

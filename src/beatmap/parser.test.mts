@@ -441,3 +441,30 @@ test('原始层：转盘之间的 newCombo 组合（对应 TestSpinnerNewComboBe
   assert.equal(objs[10].newCombo, false)
   assert.equal(objs[11].newCombo, true) // 依然被"紧跟转盘"这条规则强制——与转盘自己是否 NewCombo 无关
 })
+
+test('36 号票追加：hasInlineStoryboard 检测 [Events] 段里的缩进命令行/Sprite-Animation-Sample 事件', () => {
+  const withIndentedCommand = [
+    'osu file format v14',
+    '',
+    '[Events]',
+    'Sprite,Foreground,TopLeft,"sb/star.png",100,200',
+    ' F,0,0,1000,0,1',
+    '',
+    '[HitObjects]',
+  ].join('\n')
+  assert.equal(parseBeatmap(withIndentedCommand, { onWarning: () => {} }).hasInlineStoryboard, true)
+
+  const withSampleOnly = ['osu file format v14', '', '[Events]', 'Sample,1234,0,"hit.wav"', '', '[HitObjects]'].join('\n')
+  assert.equal(parseBeatmap(withSampleOnly, { onWarning: () => {} }).hasInlineStoryboard, true)
+
+  const withoutStoryboard = [
+    'osu file format v14',
+    '',
+    '[Events]',
+    '0,0,"bg.jpg",0,0',
+    '2,1000,2000',
+    '',
+    '[HitObjects]',
+  ].join('\n')
+  assert.equal(parseBeatmap(withoutStoryboard, { onWarning: () => {} }).hasInlineStoryboard, false)
+})

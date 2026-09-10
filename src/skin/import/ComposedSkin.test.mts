@@ -1,0 +1,159 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { ComposedSkin, DEFAULT_COMPOSED_SKIN_SWITCHES } from './ComposedSkin.ts'
+import { LegacySkinLayer } from './LegacySkinLayer.ts'
+import { TEXTURE_CATALOGUE } from '../svg/catalogue.ts'
+import { KNOWN_SAMPLE_NAMES } from '../audio/hitSounds.ts'
+import { DefaultSkin } from '../DefaultSkin.ts'
+import type { RgbColour, SkinSource } from '../types.ts'
+
+/** 一个最小的假兜底皮肤——隔离对 `DefaultSkin` 具体纹理内容的依赖，让"是否落到兜底层"这件事
+ *  可以只靠一个哨兵字符串断言，不需要关心 `DefaultSkin` 内部结构。 */
+class StubBaseSkin implements SkinSource {
+  getTextureUrl(name: string): string | null {
+    return `base-texture:${name}`
+  }
+  getSampleUrl(name: string | readonly string[]): string | null {
+    return `base-sample:${typeof name === 'string' ? name : name[0]}`
+  }
+  getComboColour(index: number): RgbColour {
+    return { r: 1, g: 2, b: 3 + index }
+  }
+  getConfig<T>(): T | undefined {
+    return undefined
+  }
+}
+
+function textBytes(text: string): Uint8Array {
+  return new TextEncoder().encode(text)
+}
+
+/** `StubBaseSkin.getComboColour(0)` 经 `ComposedSkin` 默认 0.2 归一化后的实际输出——
+ *  `ComposedSkin` 对兜底层的答案同样应用 `normaliseComboColour`（官方在渲染层无条件对最终解析出
+ *  的连击色做这一步，不区分来源，见 `ComposedSkin.ts` 头注释），所以这里不能直接拿 `{1,2,3}` 比。 */
+const NORMALISED_BASE_COMBO_0 = { r: 17, g: 34, b: 50 }
+
+test('默认状态（无用户皮肤/无谱面层）：全部查询落到兜底层', () => {
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  assert.equal(composed.getTextureUrl('hitcircle'), 'base-texture:hitcircle')
+  assert.equal(composed.getSampleUrl('normal-hitnormal'), 'base-sample:normal-hitnormal')
+  assert.equal(composed.getConfig('CursorExpand'), undefined)
+})
+
+test('未导入任何用户皮肤时，纹理/采样结果与 defaultSkin 对每个已知逻辑名逐一相同', () => {
+  const composed = new ComposedSkin({ base: new DefaultSkin() })
+  const reference = new DefaultSkin()
+  for (const key of Object.keys(TEXTURE_CATALOGUE)) {
+    assert.equal(composed.getTextureUrl(key), reference.getTextureUrl(key), `texture ${key}`)
+  }
+  for (const name of KNOWN_SAMPLE_NAMES) {
+    assert.equal(composed.getSampleUrl(name), reference.getSampleUrl(name), `sample ${name}`)
+  }
+})
+
+test('三个开关默认全开', () => {
+  const composed = new ComposedSkin()
+  assert.deepEqual(composed.getSwitches(), DEFAULT_COMPOSED_SKIN_SWITCHES)
+})
+
+test('用户皮肤逐元素覆盖：只提供光标的皮肤，其余元素回落到默认外观', () => {
+  const files = new Map([['cursor.png', textBytes('user-cursor')]])
+  const userSkin = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  composed.setUserSkin(userSkin)
+
+  const cursorUrl = composed.getTextureUrl('cursor')
+  assert.ok(cursorUrl && cursorUrl.startsWith('data:'), '光标应该来自用户皮肤')
+  assert.equal(composed.getTextureUrl('hitcircle'), 'base-texture:hitcircle', '未提供的元素应回落到默认外观')
+})
+
+test('连击色：用户皮肤存在时恒读用户皮肤自己的答案，即使它没声明自定义色（内置四色默认），也不回落到内置皮肤', () => {
+  // 直接构造一个"有自己四色默认"的层（模拟 `resolveUserSkinComboColours` 在皮肤没有声明
+  // [Colours] 时给出的官方内置四色默认——这不是"没有答案"，composed 不应该再问 StubBaseSkin）。
+  const withOwnDefault = new LegacySkinLayer({
+    files: new Map(),
+    ini: null,
+    comboColours: [
+      { r: 255, g: 192, b: 0, a: 255 },
+      { r: 0, g: 202, b: 0, a: 255 },
+    ],
+  })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  composed.setUserSkin(withOwnDefault)
+  const colour = composed.getComboColour(0)
+  // StubBaseSkin 会给 {r:1,g:2,b:3}——用户层的答案（{255,192,0} 经归一化后仍应明显不同）不应等于它。
+  assert.notDeepEqual(colour, NORMALISED_BASE_COMBO_0)
+})
+
+test('谱面层三个开关各自独立生效（3×2 矩阵：beatmapSkins/beatmapColours 是否读到谱面层）', () => {
+  const beatmapFiles = new Map([['hitcircle.png', textBytes('beatmap-circle')]])
+  const beatmapLayer = new LegacySkinLayer({
+    files: beatmapFiles,
+    ini: null,
+    comboColours: [{ r: 9, g: 9, b: 9, a: 255 }],
+  })
+
+  for (const beatmapSkins of [true, false]) {
+    const composed = new ComposedSkin({ base: new StubBaseSkin() })
+    composed.setBeatmapLayer(beatmapLayer)
+    composed.setSwitches({ beatmapSkins })
+    const texture = composed.getTextureUrl('hitcircle')
+    if (beatmapSkins) assert.ok(texture && texture.startsWith('data:'), 'beatmapSkins=true 应该读到谱面层贴图')
+    else assert.equal(texture, 'base-texture:hitcircle', 'beatmapSkins=false 应该跳过谱面层')
+  }
+
+  for (const beatmapColours of [true, false]) {
+    const composed = new ComposedSkin({ base: new StubBaseSkin() })
+    composed.setBeatmapLayer(beatmapLayer)
+    composed.setSwitches({ beatmapColours })
+    const colour = composed.getComboColour(0)
+    if (beatmapColours) assert.notDeepEqual(colour, NORMALISED_BASE_COMBO_0, 'beatmapColours=true 应该读到谱面层连击色')
+    else assert.deepEqual(colour, NORMALISED_BASE_COMBO_0, 'beatmapColours=false 应该跳过谱面层、落到兜底层')
+  }
+})
+
+test('beatmapHitsounds 开关只是状态暴露，不参与 getSampleUrl（谱面自带打击音走独立路径）', () => {
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  composed.setSwitches({ beatmapHitsounds: false })
+  assert.equal(composed.isBeatmapHitsoundsEnabled(), false)
+  assert.equal(composed.getSampleUrl('normal-hitnormal'), 'base-sample:normal-hitnormal')
+})
+
+test('谱面层优先于用户皮肤：谱面自带贴图能覆盖玩家已选的导入皮肤', () => {
+  const beatmapLayer = new LegacySkinLayer({
+    files: new Map([['hitcircle.png', textBytes('beatmap-circle')]]),
+    ini: null,
+    comboColours: null,
+  })
+  const userLayer = new LegacySkinLayer({
+    files: new Map([['hitcircle.png', textBytes('user-circle')]]),
+    ini: null,
+    comboColours: null,
+  })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  composed.setBeatmapLayer(beatmapLayer)
+  composed.setUserSkin(userLayer)
+
+  const url = composed.getTextureUrl('hitcircle')
+  const bytes = Buffer.from(url!.slice(url!.indexOf(',') + 1), 'base64').toString('utf8')
+  assert.equal(bytes, 'beatmap-circle')
+})
+
+test('导入损坏的皮肤（不设置用户层）不破坏现有外观：composed 行为与只有兜底层时一致', () => {
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  // 模拟"导入失败，调用方选择不调用 setUserSkin"——composed 应该等同于纯兜底状态。
+  composed.setUserSkin(null)
+  assert.equal(composed.getTextureUrl('hitcircle'), 'base-texture:hitcircle')
+  assert.deepEqual(composed.getComboColour(0), NORMALISED_BASE_COMBO_0)
+})
+
+test('皮肤缺席/加载失败时玩法完全不受影响：四个方法全部同步返回，不抛错、不返回 Promise', () => {
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  const texture = composed.getTextureUrl('anything')
+  const sample = composed.getSampleUrl('anything')
+  const combo = composed.getComboColour(0)
+  const config = composed.getConfig('anything')
+  for (const value of [texture, sample, combo, config]) {
+    assert.ok(!(value instanceof Promise))
+  }
+})

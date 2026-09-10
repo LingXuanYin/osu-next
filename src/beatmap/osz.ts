@@ -197,7 +197,9 @@ async function buildDifficultyMeta(
     bpmMax: bpms.length ? Math.round(Math.max(...bpms)) : 0,
     lengthMs: estimateLengthMs(beatmap),
     starRating,
-    hasStoryboard: hasOsb,
+    // 36 号票追加：`hasOsb` 只覆盖"有配套 .osb 文件"，漏了 `.osu` 自己 [Events] 段里的内联
+    // storyboard 命令（`beatmap.hasInlineStoryboard`，见 `beatmap/types.ts`/`beatmap/parser.ts`）。
+    hasStoryboard: hasOsb || beatmap.hasInlineStoryboard,
     hasVideo: !!beatmap.videoFile,
     audioFilename: beatmap.general.audioFilename,
     previewTime: beatmap.general.previewTime,

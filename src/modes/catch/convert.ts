@@ -21,6 +21,7 @@
 // `reversed ? 1-pathProgress : pathProgress`（只翻 time，不翻 pathProgress）里），不存在第二次翻转。
 
 import type { Beatmap, HitObject } from '../../beatmap/types.ts'
+import { applyHardRockOffset, type HardRockOffsetState } from '../../mods/catchHardRockOffset.ts'
 import { computeSliderGeometry, positionAtProgress, type SliderGeometry } from '../../beatmap/sliderPath.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { LegacyDrainObject } from '../../scoring/healthProcessor.ts'
@@ -272,15 +273,25 @@ function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: '
 function convertSpinner(spinner: Extract<HitObject, { kind: 'spinner' }>, comboColourIndex: number, rng: LegacyRandom): { objects: CatchGameplayObject[]; drain: LegacyDrainObject } {
   const startTime = Math.trunc(spinner.time)
   const endTime = Math.trunc(spinner.endTime)
-  let spacing = spinner.endTime - spinner.time
-  while (spacing > 100) spacing /= 2
+  // ⚠️ **`spacing` 与循环变量 `time` 都必须按 float32 走**：官方
+  // `BananaShower.createBananas` 里是 `float spacing = (float)(EndTime - StartTime)` 与
+  // `for (float time = startTime; time <= endTime; time += spacing)` ——**两个都是 32 位**。
+  // 用 double 累加会让舍入误差比官方小，于是在末尾多挤进一次迭代（多生成一个香蕉）。
+  // 官方自己造了一张名字就叫 `spinner-precision` 的夹具来钉死这条：该图 double 累加得 129 个物件、
+  // float32 累加得 128 个，期望值正是 128。
+  let spacing = Math.fround(spinner.endTime - spinner.time)
+  while (spacing > 100) spacing = Math.fround(spacing / 2)
 
   const objects: CatchGameplayObject[] = []
   const nestedMaxResults: HitResult[] = []
 
   if (spacing > 0) {
     let guard = 0
-    for (let time = startTime; time <= endTime && guard < MAX_TICKS_PER_SPAN; time += spacing, guard++) {
+    for (
+      let time = Math.fround(startTime);
+      time <= endTime && guard < MAX_TICKS_PER_SPAN;
+      time = Math.fround(time + spacing), guard++
+    ) {
       const x = rng.nextDouble() * PLAYFIELD_WIDTH
       rng.next() // banana type（丢弃）
       rng.next() // banana rotation（丢弃）
@@ -338,10 +349,27 @@ function computeHyperDashTargets(objects: readonly CatchGameplayObject[], circle
 
 /** 谱面 → 完整 catch 落下物件流 + HP 拟合搜索的分组输入。唯一入口，`CatchRuleset.loadBeatmap`
  *  与本票的转换测试都只应该调用这一个函数。 */
-export function convertBeatmapToCatchObjects(beatmap: Beatmap): CatchConvertResult {
+export interface CatchConvertOptions {
+  /** 对应官方 `CatchBeatmapProcessor.HardRockOffsets`（由 `CatchModHardRock` 置 true）。
+   *
+   * ⚠️ **开不开它会改变整条随机数流**：官方 `ApplyPositionOffsets` 里只有 Fruit 分支是
+   * `if (HardRockOffsets) applyHardRockOffset(...)`，而 `applyHardRockOffset` 自己要消费随机数；
+   * BananaShower / JuiceStream 两个分支则**无条件**消费。所以 HR 不只是"给果实加个偏移"，
+   * 它会让后面所有香蕉/水滴的随机结果整体错位——这正是官方为 HR 单独准备了
+   * `hardrock-*` 系列夹具的原因。 */
+  readonly hardRockOffsets?: boolean
+}
+
+export function convertBeatmapToCatchObjects(beatmap: Beatmap, options: CatchConvertOptions = {}): CatchConvertResult {
   const objects: CatchGameplayObject[] = []
   const legacyDrainObjects: LegacyDrainObject[] = []
   const rng = new LegacyRandom(CATCH_CONVERT_RNG_SEED)
+  const hardRockOffsets = options.hardRockOffsets === true
+
+  // 官方 `ApplyPositionOffsets` 的两个游标：Fruit 分支读写它们，JuiceStream 分支**无条件覆写**
+  // （且带着官方源码里两个标着 "Todo: BUG!!" 的 stable 兼容行为：位置用最后一个控制点而不是
+  // 求值出来的路径终点、时间用滑条**起点**而不是终点）。BananaShower 分支完全不碰它们。
+  let hrState: HardRockOffsetState = { lastPosition: null, lastStartTime: 0 }
 
   let comboColourIndex = -1
   let previousWasBananaShower = false
@@ -357,10 +385,26 @@ export function convertBeatmapToCatchObjects(beatmap: Beatmap): CatchConvertResu
 
     if (ho.kind === 'circle') {
       const { object, drain } = convertCircle(ho, comboColourIndex)
-      objects.push(object)
+      if (hardRockOffsets) {
+        const r = applyHardRockOffset(object.x, object.time, hrState, rng)
+        hrState = r.nextState
+        objects.push({ ...object, x: r.effectiveX })
+      } else {
+        objects.push(object)
+      }
       legacyDrainObjects.push(drain)
       previousWasBananaShower = false
     } else if (ho.kind === 'slider') {
+      // 官方在 JuiceStream 分支**无条件**（不看 HardRockOffsets）覆写这两个游标，
+      // 并且刻意保留了两处 stable 的 bug（源码里就标着 "Todo: BUG!!"）：
+      //   - 位置用**最后一个控制点**而不是求值出来的路径终点；
+      //   - 时间用滑条的 **StartTime** 而不是 EndTime（官方注释：引用得太早了）。
+      // 逐字照搬，不要"修正"，否则 HR 夹具的果实位置会整体对不上。
+      const lastControlPoint = ho.controlPoints.length > 0 ? ho.controlPoints[ho.controlPoints.length - 1]! : null
+      hrState = {
+        lastPosition: ho.x + (lastControlPoint ? lastControlPoint.position.x : 0),
+        lastStartTime: ho.time,
+      }
       const { objects: nested, drain } = convertSlider(beatmap, ho, comboColourIndex, rng)
       objects.push(...nested)
       legacyDrainObjects.push(drain)
