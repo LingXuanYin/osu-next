@@ -109,10 +109,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.transform = createOsuPlayfieldTransform(width, height)
   }
 
-  /** 画布像素 + 已修正谱面时间 → `OsuRuleset.applyInput` 需要的 `OsuInputEvent`。`kind` 第 4 参数
-   *  是 17 号票为滑条跟踪/转盘旋转新增的扩展点——`ModeRenderer.toModelInput` 接口本身只声明
-   *  3 个参数，多传一个可选参数满足结构类型兼容，调用方（`Gameplay.svelte`）目前还没有产出
-   *  'move'/'up'，接线细节见本票最终报告。 */
+  /** 画布像素 + 已修正谱面时间 + 输入阶段 → `OsuRuleset.applyInput` 需要的 `OsuInputEvent`。
+   *  `kind` 是 17 号票为滑条跟踪/转盘旋转留的扩展点，25b 号票把 `InputCapture.ts` 接上之后
+   *  三种阶段全部有真实来源（'down'=按下/点击，'move'=光标移动，'up'=松开）。 */
   toModelInput(canvasX: number, canvasY: number, timeMs: number, kind: 'down' | 'move' | 'up' = 'down'): OsuInputEvent {
     const p = this.transform.toOsuPixel(canvasX, canvasY)
     return { kind, x: p.x, y: p.y, timeMs }

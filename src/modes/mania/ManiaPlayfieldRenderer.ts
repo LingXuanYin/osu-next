@@ -137,10 +137,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   /** 画布像素 → 列号（`columnScreenX` 的反函数，见 `columns.ts` 头注释"两套坐标系互不相交"）。
    *  找不到任何舞台覆盖该像素时返回 `column: -1`——`ManiaRuleset.applyInput` 对越界列号直接
-   *  no-op，调用方不需要在这里再判一次。`InputCapture` 目前只发"按下"事件（见 `ManiaRuleset.ts`
-   *  `ManiaInputEvent` 头注释），松开长条需要的 `action:'release'` 需要引擎侧扩展键位捕获，
-   *  本函数恒返回 `'press'`。 */
-  toModelInput(canvasX: number, canvasY: number, timeMs: number): ManiaInputEvent {
+   *  no-op，调用方不需要在这里再判一次。**这条通道只是鼠标点击的降级后备**（25b 号票正文
+   *  第 5 条）：真实键盘输入走 `modes/mania/input.ts` 的 `attachManiaInput`（经
+   *  `registry.ts` 的 `attachModeSpecificInput` 挂载），本函数对非 `'down'` 的 `kind`
+   *  恒返回 `null`——降级后备天生没有"松开"语义，长条尾判在这条通道下仍然只能靠 `advance()`
+   *  的自动 miss 兜底。 */
+  toModelInput(canvasX: number, canvasY: number, timeMs: number, kind: 'down' | 'move' | 'up'): ManiaInputEvent | null {
+    if (kind !== 'down') return null
     const xLogical = (canvasX - this.layout.gameOffsetX) / this.layout.gameScale
     for (const box of this.layout.stages) {
       if (xLogical < box.leftLogical || xLogical >= box.leftLogical + box.widthLogical) continue

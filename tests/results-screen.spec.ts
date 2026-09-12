@@ -118,9 +118,13 @@ async function playOnePerfectRound(page: import('@playwright/test').Page): Promi
     const stageEl = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
     for (const t of scheduledTargets) {
       await waitUntilTrackTime(t.timeMs)
-      stageEl.dispatchEvent(
-        new PointerEvent('pointerdown', { clientX: t.clientX, clientY: t.clientY, button: 0, bubbles: true, cancelable: true }),
-      )
+      const eventInit = { clientX: t.clientX, clientY: t.clientY, button: 0, bubbles: true, cancelable: true }
+      // 25b 号票：必须补一次 pointerup。真实浏览器里按下必然跟着松开，而
+      // `InputCapture` 现在按官方 `SimultaneousBindingMode.Unique` 语义追踪持有状态
+      // （已按住的物理键再按不重复触发）——只发 pointerdown 的话，第一次点击之后 mouseleft
+      // 永远留在持有集合里，后面每一次点击都被静默吞掉（实测：4 个圆圈只有第 1 个判出，SS 变 D）。
+      stageEl.dispatchEvent(new PointerEvent('pointerdown', eventInit))
+      stageEl.dispatchEvent(new PointerEvent('pointerup', eventInit))
     }
   }, targets)
 
@@ -254,9 +258,13 @@ test('结算页文本从第一帧起即终值：连续两局，两次结算页�
     const stageEl = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
     for (const t of scheduledTargets) {
       await waitUntilTrackTime(t.timeMs)
-      stageEl.dispatchEvent(
-        new PointerEvent('pointerdown', { clientX: t.clientX, clientY: t.clientY, button: 0, bubbles: true, cancelable: true }),
-      )
+      const eventInit = { clientX: t.clientX, clientY: t.clientY, button: 0, bubbles: true, cancelable: true }
+      // 25b 号票：必须补一次 pointerup。真实浏览器里按下必然跟着松开，而
+      // `InputCapture` 现在按官方 `SimultaneousBindingMode.Unique` 语义追踪持有状态
+      // （已按住的物理键再按不重复触发）——只发 pointerdown 的话，第一次点击之后 mouseleft
+      // 永远留在持有集合里，后面每一次点击都被静默吞掉（实测：4 个圆圈只有第 1 个判出，SS 变 D）。
+      stageEl.dispatchEvent(new PointerEvent('pointerdown', eventInit))
+      stageEl.dispatchEvent(new PointerEvent('pointerup', eventInit))
     }
     // 等最后一个物件（第 4 个，2100ms）过期，让第 3/4 个自动 miss，结算页才会出现。
     await waitUntilTrackTime(2100 + 400)

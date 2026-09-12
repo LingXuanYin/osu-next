@@ -9,27 +9,25 @@
 // 是 `skinTextureBridge` 缓存的共享 Texture，`sprite.destroy()` 用默认参数（不销毁纹理本身）；
 // 摇铃的进度环是本实例自己烘的 `Graphics`，必须显式销毁。
 //
-// **输入管线的一处已知接缝缺口**（写进最终报告，不是本文件的"设计选择"）：
-// `src/engine/InputCapture.ts` 只认 Z/X 两个键与 M1/M2 两个鼠标键，且把它们全部折叠成同一个
-// 不带"按下的是哪个"信息、也没有"松开"事件的 `onPress({canvasX,canvasY,timeMs})`——这是给
-// osu!"点哪都一样，任意合法键都行"的输入模型设计的，taiko 需要区分四个独立键位 + 松开事件
-// （大音符第二击的"必须持续按住"语义，见 `TaikoRuleset.ts` 头注释）。本文件不允许修改
-// `src/engine/`，采用两条并行输入通道弥补：
-//   1. `toModelInput()` 服务于 `Gameplay.svelte` 现有的 `attachInputCapture` 管线（Z/X 与点击）——
-//      只能拿到光标位置，按点击落在鼓面的"内圈(咚)/外圈(咔)"来分类，且永远只产出 `type:'press'`
-//      （拿不到松开事件）。这条通道下的大音符第二击仍然能正常触发（因为"持续按住"在没有松开事件
-//      的前提下天然满足），只是无法复现"松开后再按不算数"这一负向分支。
-//   2. 本渲染器在 `create()` 时**独立**挂了一份 `window` 的 `keydown`/`keyup` 监听，键位对照官方
-//      默认绑定（`TaikoRuleset.cs.GetDefaultKeyBindings`：D=LeftRim, F=LeftCentre, J=RightCentre,
-//      K=RightRim），与 `InputCapture.ts` 的 `KEY_BINDINGS`(z/x) 完全不相交、不会重复响应同一次
-//      按键。这条通道能拿到真正的按键身份与松开事件，是`四键都能玩、且大音符持续按住语义完整`
-//      的主路径；`toModelInput` 的点击通道是它的降级后备。
-//   两条通道共享的"喂给 ruleset 的时间戳"都没有 `InputCapture.ts` 那份"墙钟排队延迟回推"的修正
-//   （那段逻辑是私有函数，本文件拿不到，也不允许把它挪到 `src/engine/` 之外复制一份并宣称
-//   "就是它"）——本文件退而求其次，用最近一次 `render()` 拿到的 `trackTimeMs` 做时间戳，
-//   引入至多一帧（约 16ms）的抖动，量级与被省略的那份排队延迟修正接近，但没有真正做那份修正。
-//   这条差距需要 `src/engine/InputCapture.ts` 的所有者扩展"键身份 + keyup"之后才能收口，
-//   本票范围内无法在不越界改 `src/engine/` 的前提下彻底解决。
+// **25b 号票收口了此前的输入接缝缺口**（原头注释描述的"两条并行通道、taiko 键盘监听整局只挂一次、
+// 时间戳没有排队延迟修正"）：
+//   1. `toModelInput()` 现在**恒返回 `null`**，与 `CatchPlayfieldRenderer.ts` 同一处理——不是
+//      "降级后备"。原先的设计是"按点击落在鼓面内圈/外圈猜 centreLeft/rimLeft"，但
+//      `TAIKO_DEFAULTS`（`keybinds.ts`）本身就把 `mouseleft`/`mouseright` 绑到了
+//      `centreLeft`/`rimLeft`——`src/engine/InputCapture.ts` 固定用 osu! 作用域，而 osu!
+//      默认键位同样把 `mouseleft`/`mouseright` 绑到 `leftButton`/`rightButton`
+//      （两边都是"默认键位"，不是玩家改键后才冲突）。一次鼠标点击会同时触发这里的猜测式 fallback
+//      与 `attachInput()` 的真实键位解析，对 `ruleset.applyInput()` 各调一次——同一次物理点击
+//      判两次（`TaikoRuleset` 头注释"25b 号票文件头注释：本仓不区分具体按键"排除不了这种重复，
+//      两次调用是完全独立的两次判定输入）。`attachInput()` 已经用真实键位覆盖了鼠标输入（含
+//      `mouseleft`/`mouseright` 默认绑定），不再需要这条基于画布坐标猜测的后备。
+//   2. 真正的四键（含鼠标左右键）输入是 `attachInput()`——由 `registry.ts` 的
+//      `attachModeSpecificInput('taiko', ...)` 在每次装配/重开时调用，随 `Gameplay.svelte` 的
+//      `input`/`modeInput` 生命周期一起 attach/detach（不再是"整局只挂一次"）。键位读 32 号票
+//      `resolveRulesetBindings(taikoScope, overrides)` + `matchActions`（不再硬编码 D/F/J/K），
+//      时间戳用 `InputCapture.ts` 导出的 `correctedTrackTimeMs(eventTimeStampMs, clock)`——与
+//      `InputCapture.ts`/`modes/catch/input.ts`/`modes/mania/input.ts` 共用同一份公式，
+//      不再是"用上一帧 `trackTimeMs` 近似"的至多一帧抖动。
 
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
@@ -38,6 +36,12 @@ import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
+import { correctedTrackTimeMs, HeldActionTracker } from '../../engine/InputCapture.ts'
+import type { AudioClock } from '../../engine/AudioClock.ts'
+import { resolveRulesetBindings, type RulesetScope } from '../../settings/keybinds.ts'
+import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../../settings/inputEvents.ts'
+import { getSetting, subscribeSetting } from '../../settings/store.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 
 /** `TaikoStrongableHitObject.STRONG_SCALE`——大音符比普通音符放大这个倍率，官方源码字面常量。 */
 const STRONG_SCALE = 1 / 0.65
@@ -53,11 +57,13 @@ const MISS_FADE_MS_ANIM_ON = 100
 /** 飘字反馈存活时长。 */
 const FLOATING_TEXT_MS = 600
 
-const KEY_TO_ACTION: Record<string, TaikoAction> = {
-  d: 'rimLeft',
-  f: 'centreLeft',
-  j: 'centreRight',
-  k: 'rimRight',
+const TAIKO_SCOPE: RulesetScope = { ruleset: 'taiko', variant: 1 }
+
+export interface TaikoInputHandle {
+  detach(): void
+  /** 强制松开当前所有持有中的键位（暂停/失焦时用）——大音符第二击的"必须持续按住"语义如果不在
+   *  暂停前补发松开，恢复后会一直算"仍按住"。 */
+  releaseAll(): void
 }
 
 interface HitVisual {
@@ -118,37 +124,20 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly floatingTextActive: { visual: FloatingTextVisual; spawnedAtMs: number; baseY: number }[] = []
   private readonly spawnedFloatingText = new Set<string>()
 
-  private lastTrackTimeMs = 0
   private baseScrollPxPerMs = 1
   private lastObjectsRef: readonly TaikoObjectState[] | null = null
-  private currentRuleset: TaikoRuleset | null = null
   private readonly flashUntilWallMs: Record<'centre' | 'rim', number> = { centre: 0, rim: 0 }
 
   /** 2.10 节：命中动画总开关，默认开。关闭时 miss 淡出缩短、命中态跳过弹跳序列。 */
   hitAnimations = true
 
-  /** 见 `ModeRenderer.setInputEnabled`。默认 true——本渲染器的键盘监听挂在构造函数里、整局只挂
-   *  一次（不随暂停 detach/re-attach），所以必须有这么一个闸门，否则暂停/重看期间按键照样点亮鼓面。
-   *  判定那一半由 `replay/patch.ts` 统一挡，不靠这个标志。 */
+  /** 见 `ModeRenderer.setInputEnabled`。默认 true——`attachInput()` 装配的键盘监听不看
+   *  `playState`（那不是它的职责，判定那一半由 `replay/patch.ts` 统一挡），这个闸门单独负责
+   *  "暂停/重看期间按键不该把鼓面点亮"这个纯观感问题。 */
   private inputEnabled = true
 
   setInputEnabled(enabled: boolean): void {
     this.inputEnabled = enabled
-  }
-
-  private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.inputEnabled || e.repeat) return
-    const action = KEY_TO_ACTION[e.key.toLowerCase()]
-    if (!action) return
-    this.flashDrum(action)
-    this.currentRuleset?.applyInput({ type: 'press', action, timeMs: this.lastTrackTimeMs })
-  }
-
-  private readonly onKeyUp = (e: KeyboardEvent): void => {
-    if (!this.inputEnabled) return
-    const action = KEY_TO_ACTION[e.key.toLowerCase()]
-    if (!action) return
-    this.currentRuleset?.applyInput({ type: 'release', action, timeMs: this.lastTrackTimeMs })
   }
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number) {
@@ -168,9 +157,6 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     this.stage.addChild(this.bar, this.hitTargetLine, this.drumBody)
 
-    window.addEventListener('keydown', this.onKeyDown, true)
-    window.addEventListener('keyup', this.onKeyUp, true)
-
     this.layoutStatic()
   }
 
@@ -184,23 +170,101 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.layoutStatic()
   }
 
-  /** 降级通道（见文件头注释）：只有光标位置，按落在鼓面的内圈/外圈分类，恒 `type:'press'`。 */
-  toModelInput(canvasX: number, canvasY: number, timeMs: number): { type: 'press'; action: TaikoAction; timeMs: number } {
-    const cx = this.layout.drumWidth / 2
-    const cy = this.layout.barTop + this.layout.barHeight / 2
-    const dx = canvasX - cx
-    const dy = canvasY - cy
-    const dist = Math.sqrt(dx * dx + dy * dy)
-    const radius = this.layout.drumWidth / 2
-    const action: TaikoAction = dist <= radius * 0.55 ? 'centreLeft' : 'rimLeft'
-    this.flashDrum(action)
-    return { type: 'press', action, timeMs }
+  /** 降级通道（见文件头注释）：只有光标位置，按落在鼓面的内圈/外圈分类，永远只有 `'down'`。
+   *  非 `'down'` 的 `kind` 恒返回 `null`（这条通道天生没有"松开"语义，见 `ModeRenderer.ts` 头注释）。 */
+  /** 恒返回 `null`——见文件头注释"25b 号票收口"第 1 条：`attachInput()` 已经用真实键位覆盖鼠标
+   *  输入（`TAIKO_DEFAULTS` 默认绑了 `mouseleft`/`mouseright`），这里如果还猜一次会造成同一次
+   *  物理点击判两次。参数保留完整签名只是满足 `ModeRenderer` 接口形状，不使用。 */
+  toModelInput(_canvasX: number, _canvasY: number, _timeMs: number, _kind: 'down' | 'move' | 'up'): null {
+    return null
+  }
+
+  /**
+   * 真实四键输入——由 `registry.ts` 的 `attachModeSpecificInput('taiko', ...)` 调用，随
+   * `Gameplay.svelte` 的装配/重开/卸载生命周期 attach/detach（见文件头注释"25b 号票收口"）。
+   * 键位读 `resolveRulesetBindings(TAIKO_SCOPE, overrides)`，覆盖值跟随
+   * `SETTINGS_SCHEMA.rulesetKeyBindingOverrides` 的变化；一个动作可能绑多个物理键时的按下/松开
+   * 语义见 `InputCapture.ts` `HeldActionTracker` 类头注释。返回的 handle 与
+   * `InputCaptureHandle`/`CatchInputHandle`/`ManiaInputHandle` 同形状。
+   */
+  attachInput(target: HTMLElement, clock: AudioClock, ruleset: TaikoRuleset, onAction?: (actionId: string) => void): TaikoInputHandle {
+    const tracker = new HeldActionTracker()
+    let bindings = resolveRulesetBindings(TAIKO_SCOPE, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
+    const unsubscribeOverrides = subscribeSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, (overrides) => {
+      bindings = resolveRulesetBindings(TAIKO_SCOPE, overrides)
+    })
+
+    const dispatch = (action: string, type: 'press' | 'release', timeStampMs: number): void => {
+      ruleset.applyInput({ type, action: action as TaikoAction, timeMs: correctedTrackTimeMs(timeStampMs, clock) })
+    }
+
+    const handlePress = (key: string | null, timeStampMs: number): void => {
+      if (key === null || !this.inputEnabled) return
+      const newlyActive = tracker.press(bindings, key)
+      for (const action of newlyActive) {
+        this.flashDrum(action as TaikoAction)
+        dispatch(action, 'press', timeStampMs)
+        onAction?.(action)
+      }
+    }
+
+    const handleRelease = (key: string | null, timeStampMs: number): void => {
+      if (key === null) return
+      const released = tracker.release(key)
+      for (const action of released) dispatch(action, 'release', timeStampMs)
+    }
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.repeat) return
+      handlePress(physicalKeyFromKeyboardEvent(e), e.timeStamp)
+    }
+    const onKeyUp = (e: KeyboardEvent): void => {
+      handleRelease(physicalKeyFromKeyboardEvent(e), e.timeStamp)
+    }
+    // 默认键位含鼠标左右键（`TAIKO_DEFAULTS`：`centreLeft`=[f,mouseleft]，`rimLeft`=[d,mouseright]）——
+    // 挂在 `target` 而不是 `window`，与 `InputCapture.ts` 的 `pointerdown` 同一约定（按下只认发生在
+    // 画布内的点击）；松开挂 `window`，画布外松手也要闭合状态。
+    const onPointerDown = (e: PointerEvent): void => {
+      handlePress(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    }
+    const onPointerUp = (e: PointerEvent): void => {
+      handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    }
+    const onPointerCancel = (e: PointerEvent): void => {
+      handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    }
+
+    const forceReleaseAll = (timeStampMs: number): void => {
+      const released = tracker.releaseAll()
+      for (const action of released) dispatch(action, 'release', timeStampMs)
+    }
+    const onBlur = (): void => forceReleaseAll(performance.now())
+
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    target.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('pointerup', onPointerUp, true)
+    window.addEventListener('pointercancel', onPointerCancel, true)
+    window.addEventListener('blur', onBlur)
+
+    return {
+      releaseAll(): void {
+        forceReleaseAll(performance.now())
+      },
+      detach(): void {
+        window.removeEventListener('keydown', onKeyDown, true)
+        window.removeEventListener('keyup', onKeyUp, true)
+        target.removeEventListener('pointerdown', onPointerDown, true)
+        window.removeEventListener('pointerup', onPointerUp, true)
+        window.removeEventListener('pointercancel', onPointerCancel, true)
+        window.removeEventListener('blur', onBlur)
+        unsubscribeOverrides()
+      },
+    }
   }
 
   render(ruleset: ModeRuleset, trackTimeMs: number): void {
     const taiko = ruleset as TaikoRuleset
-    this.currentRuleset = taiko
-    this.lastTrackTimeMs = trackTimeMs
 
     const objects = taiko.objectStates
     if (objects !== this.lastObjectsRef) {
@@ -243,9 +307,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   dispose(): void {
-    window.removeEventListener('keydown', this.onKeyDown, true)
-    window.removeEventListener('keyup', this.onKeyUp, true)
-    this.currentRuleset = null
+    // 键盘监听现在挂在 `attachInput()` 返回的 handle 上，由 `registry.ts`/`Gameplay.svelte`
+    // 自己 `detach()`（不再是本渲染器整局持有一份），这里不需要也不应该再摘除任何监听。
 
     for (const visual of this.hitAssigned.values()) this.releaseHit(visual)
     this.hitAssigned.clear()

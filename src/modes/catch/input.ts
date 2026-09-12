@@ -1,94 +1,133 @@
 // catch 是"输入自挂"的模式（`.scratch/rebuild/drafts/03-catch.md` §2.5）：不走
 // `src/engine/InputCapture.ts` 那条"点击→`applyInput`"的判定输入管线（那条管线是给一次性判定
 // 事件设计的，osu! 的命中圈是"某一帧发生了一次点击"），catch 需要的是"左移/右移/冲刺"三个**持续
-// 按住**的离散动作状态，形状完全不同。这里自己监听键盘/鼠标，维护三个布尔状态，每次状态变化时
+// 按住**的离散动作状态，形状完全不同。这里自己监听键盘/鼠标，维护三个持有状态，每次状态变化时
 // 同步调用 `ruleset.applyInput()`——同样遵守全站"输入路径不得插入 Promise/setTimeout"的不变量
 // （捕获阶段同步分发，与 `InputCapture.ts` 的写法一致，只是监听的事件类型不同）。
 //
-// **`CATCH_INPUT_WIRING`**：`Gameplay.svelte`（16 号票落地，不属于本票文件所有权）目前无条件对
-// 每个模式都调用一次 `attachInputCapture()`——本模块导出这个信号常量，供负责接线的人在那里加一条
-// "如果这个模式声明了 `keymap: null` 就跳过 `attachInputCapture`、改调这里的 `attachCatchInput`"
-// 的分支（见本票最终报告"玩法接线返回「无键位映射」"一节的确切改动位置）。**本文件不会、也不能
-// 自己去改 `Gameplay.svelte`**——那是共享文件，四个 agent 并发时任何人动它都会互相覆盖。
+// 25b 号票：本文件由 `src/modes/registry.ts` 的 `attachModeSpecificInput('catch', ...)` 挂载，
+// `Gameplay.svelte` 不再需要认识 catch 的存在（"游玩屏不 import 任何具体模式"，见
+// `ModeRenderer.ts` 头注释）——`CatchPlayfieldRenderer.toModelInput` 现在恒返回 `null`，见该文件
+// 头注释；本文件才是唯一真正驱动接盘移动的通道。`CATCH_INPUT_WIRING` 是接线落地前的信号常量，
+// 现已由 `registry.ts` 直接按 `mode === 'catch'` 分派取代，不再被读取，保留导出只是不无谓破坏
+// 可能存在的外部引用。
 //
-// 默认键位对照 `.scratch/rebuild/drafts/03-catch.md` §2.5 的 Q15 裁定（官方默认双键位）：
-// MoveLeft = {Z, ←}、MoveRight = {X, →}、Dash = {Shift, 鼠标左键}。多键位的**改键存储**（Q15 的
-// "一个动作→固定长度键位数组"）属于跨模式共享的改键 UI 范围，不在本票内——这里只硬编码默认值，
-// 与 `InputCapture.ts` 头注释"改键属于 32 号票范围，本票硬编码"同一处理方式。
+// 键位不再硬编码：读 32 号票的 `resolveRulesetBindings(catchScope, overrides)` + `matchActions`
+// + `HeldActionTracker`（`InputCapture.ts` 导出，"同一份"追踪按下/松开语义，见该文件类头注释），
+// 覆盖值订阅 `SETTINGS_SCHEMA.rulesetKeyBindingOverrides` 的变化。默认键位对照
+// `.scratch/rebuild/drafts/03-catch.md` §2.5 的 Q15 裁定 = `keybinds.ts` 的 `CATCH_DEFAULTS`
+// （官方 `CatchRuleset.cs.GetDefaultKeyBindings`：MoveLeft = {Z, ←}、MoveRight = {X, →}、
+// Dash = {Shift, 鼠标左键}）。
+//
+// **多键位一个动作的松开语义**：官方 `CatchInputManager` 用 `SimultaneousBindingMode.Unique`
+// （`git show pinned-b11b274d:osu.Game.Rulesets.Catch/CatchInputManager.cs` 核对），
+// `HeldActionTracker` 已经实现了这条判据（"绑定给它的全部物理键都松开才算松开"），本文件不需要
+// 自己再判一次。
 
+import type { CatchRuleset } from './CatchRuleset.ts'
+import { resolveRulesetBindings, type RulesetScope } from '../../settings/keybinds.ts'
+import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../../settings/inputEvents.ts'
+import { getSetting, subscribeSetting } from '../../settings/store.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+import { correctedTrackTimeMs, HeldActionTracker } from '../../engine/InputCapture.ts'
 import type { AudioClock } from '../../engine/AudioClock.ts'
-import type { CatchRuleset, CatchAction } from './CatchRuleset.ts'
 
-/** 供 `registry.ts`/`Gameplay.svelte` 判断"这个模式要不要再接一套标准输入管理器"的信号——
- *  `keymap: null` 就是"不要"，见文件头注释。 */
+/** 供历史引用兼容保留——已不再被 `registry.ts` 读取，见文件头注释。 */
 export const CATCH_INPUT_WIRING = { keymap: null } as const
 
 export interface CatchInputHandle {
   detach(): void
+  /** 强制松开当前所有持有中的动作（暂停/失焦时用）——`Gameplay.svelte` 在真正把 `playState`
+   *  转出 `'playing'` 之前调用，见该文件 `dispatch()` 头注释"暂停时必须先松手再关闸"。 */
+  releaseAll(): void
 }
 
-const MOVE_LEFT_KEYS = new Set(['z', 'arrowleft'])
-const MOVE_RIGHT_KEYS = new Set(['x', 'arrowright'])
-const DASH_KEYS = new Set(['shift'])
-
-function keyToAction(key: string): CatchAction | null {
-  const k = key.toLowerCase()
-  if (MOVE_LEFT_KEYS.has(k)) return 'moveLeft'
-  if (MOVE_RIGHT_KEYS.has(k)) return 'moveRight'
-  if (DASH_KEYS.has(k)) return 'dash'
-  return null
-}
-
-function correctedTrackTimeMs(eventTimeStampMs: number, clock: AudioClock): number {
-  const nowWallMs = performance.now()
-  const queueDelayMs = Math.max(0, nowWallMs - eventTimeStampMs)
-  return clock.getCurrentTimeMs() - queueDelayMs * clock.currentRate
-}
+const CATCH_SCOPE: RulesetScope = { ruleset: 'catch', variant: 1 }
 
 /**
- * 在 `target` 上挂 catch 自己的键盘/鼠标监听，维护左移/右移/冲刺三个持续按下状态，每次变化同步
- * 调用 `ruleset.applyInput()`。返回值与 `attachInputCapture` 的 `InputCaptureHandle` 同形状
- * （`{ detach(): void }`），供未来接线代码统一处理。
+ * 在 `target` 上挂 catch 自己的键盘/鼠标监听，维护左移/右移/冲刺三个持有状态，每次变化同步
+ * 调用 `ruleset.applyInput()`。`onAction`（可选）在一个动作**新变为激活**时额外调用一次，供按键
+ * 计数器消费。
  */
-export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset: CatchRuleset): CatchInputHandle {
-  function dispatch(action: CatchAction, pressed: boolean, timeStampMs: number): void {
-    ruleset.applyInput({ action, pressed, timeMs: correctedTrackTimeMs(timeStampMs, clock) })
+export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset: CatchRuleset, onAction?: (actionId: string) => void): CatchInputHandle {
+  const tracker = new HeldActionTracker()
+  let bindings = resolveRulesetBindings(CATCH_SCOPE, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
+  const unsubscribeOverrides = subscribeSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, (overrides) => {
+    bindings = resolveRulesetBindings(CATCH_SCOPE, overrides)
+  })
+
+  function dispatch(action: string, pressed: boolean, timeStampMs: number): void {
+    ruleset.applyInput({ action: action as 'moveLeft' | 'moveRight' | 'dash', pressed, timeMs: correctedTrackTimeMs(timeStampMs, clock) })
+  }
+
+  function handlePress(key: string | null, timeStampMs: number): void {
+    if (key === null) return
+    const newlyActive = tracker.press(bindings, key)
+    for (const action of newlyActive) {
+      dispatch(action, true, timeStampMs)
+      onAction?.(action)
+    }
+  }
+
+  function handleRelease(key: string | null, timeStampMs: number): void {
+    if (key === null) return
+    const released = tracker.release(key)
+    for (const action of released) dispatch(action, false, timeStampMs)
   }
 
   function onKeyDown(e: KeyboardEvent): void {
     if (e.repeat) return
-    const action = keyToAction(e.key)
-    if (!action) return
-    dispatch(action, true, e.timeStamp)
+    handlePress(physicalKeyFromKeyboardEvent(e), e.timeStamp)
   }
 
   function onKeyUp(e: KeyboardEvent): void {
-    const action = keyToAction(e.key)
-    if (!action) return
-    dispatch(action, false, e.timeStamp)
+    handleRelease(physicalKeyFromKeyboardEvent(e), e.timeStamp)
   }
 
+  // 鼠标左键（Dash 的默认第二槽位）：与键盘走同一套 tracker，不单独硬编码"pointerdown 恒等于
+  // dash"——`toModelInput` 恒 `null`（见 `CatchPlayfieldRenderer.ts`），这条通道不会和它赛跑。
   function onPointerDown(e: PointerEvent): void {
-    if (e.button !== 0) return // 只有鼠标左键绑定到 Dash。
-    dispatch('dash', true, e.timeStamp)
+    handlePress(physicalKeyFromMouseButton(e.button), e.timeStamp)
   }
 
+  // 挂 window，不是 target：画布外松开同样必须闭合状态，否则跑出画布的一次松开会让接盘卡在
+  // "还在冲刺/还在移动"（与 `InputCapture.ts` 同一条理由）。
   function onPointerUp(e: PointerEvent): void {
-    if (e.button !== 0) return
-    dispatch('dash', false, e.timeStamp)
+    handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+  }
+
+  function onPointerCancel(e: PointerEvent): void {
+    handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+  }
+
+  function forceReleaseAll(timeStampMs: number): void {
+    const released = tracker.releaseAll()
+    for (const action of released) dispatch(action, false, timeStampMs)
+  }
+
+  function onBlur(): void {
+    forceReleaseAll(performance.now())
   }
 
   window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('keyup', onKeyUp, true)
   target.addEventListener('pointerdown', onPointerDown, true)
-  target.addEventListener('pointerup', onPointerUp, true)
+  window.addEventListener('pointerup', onPointerUp, true)
+  window.addEventListener('pointercancel', onPointerCancel, true)
+  window.addEventListener('blur', onBlur)
 
   return {
+    releaseAll(): void {
+      forceReleaseAll(performance.now())
+    },
     detach() {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp, true)
       target.removeEventListener('pointerdown', onPointerDown, true)
-      target.removeEventListener('pointerup', onPointerUp, true)
+      window.removeEventListener('pointerup', onPointerUp, true)
+      window.removeEventListener('pointercancel', onPointerCancel, true)
+      window.removeEventListener('blur', onBlur)
+      unsubscribeOverrides()
     },
   }
 }

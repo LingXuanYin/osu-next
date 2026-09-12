@@ -1,16 +1,25 @@
 // `ModeRuleset`/`ModeRenderer` 的唯一构造点，镜像 `src/difficulty/registry.ts` 的既有写法：
 // `mode → 具体实现`。游玩屏只应该从这里拿实例，不直接 `new`/import 任何模式子类。
+//
+// 25b 号票：本文件也是**模式专属输入的唯一挂载点**（正文第 6 条）——`attachModeSpecificInput`
+// 按 `mode` 分派到 taiko 的 `TaikoPlayfieldRenderer.attachInput()`、catch 的 `attachCatchInput`、
+// mania 的 `attachManiaInput`；osu! 只走 `src/engine/InputCapture.ts` 的通用管线，这里返回
+// `null`。`Gameplay.svelte` 因此仍然"不 import 任何具体模式"（`ModeRenderer.ts` 头注释的
+// 全站不变量）。
 
 import type { Container } from 'pixi.js'
 import type { RulesetId } from '../beatmap/types.ts'
+import type { AudioClock } from '../engine/AudioClock.ts'
 import { OsuRuleset } from './osu/OsuRuleset.ts'
 import { OsuPlayfieldRenderer } from './osu/OsuPlayfieldRenderer.ts'
 import { TaikoRuleset } from './taiko/TaikoRuleset.ts'
 import { TaikoPlayfieldRenderer } from './taiko/TaikoPlayfieldRenderer.ts'
 import { CatchRuleset } from './catch/CatchRuleset.ts'
 import { CatchPlayfieldRenderer } from './catch/CatchPlayfieldRenderer.ts'
+import { attachCatchInput } from './catch/input.ts'
 import { ManiaRuleset } from './mania/ManiaRuleset.ts'
 import { ManiaPlayfieldRenderer } from './mania/ManiaPlayfieldRenderer.ts'
+import { attachManiaInput } from './mania/input.ts'
 import type { ModeRuleset } from './types.ts'
 import type { ModeRenderer } from '../engine/ModeRenderer.ts'
 
@@ -44,5 +53,42 @@ export async function createModeRenderer(mode: RulesetId, stage: Container, init
       return ManiaPlayfieldRenderer.create(stage, initialWidth, initialHeight)
     default:
       throw new Error(`no ModeRenderer registered for mode "${mode}" yet`)
+  }
+}
+
+export interface ModeSpecificInputHandle {
+  detach(): void
+  /** 强制松开当前所有持有中的动作——`Gameplay.svelte` 在真正把 `playState` 转出 `'playing'`
+   *  之前调用，见该文件 `dispatch()` 头注释"暂停时必须先松手再关闸"（25b 号票正文第 7 条）。 */
+  releaseAll(): void
+}
+
+/**
+ * 模式专属输入的唯一挂载点（见文件头注释）。`renderer` 必须是与 `ruleset` 同一次
+ * `createModeRuleset`/`createModeRenderer` 调用配对构造出的实例——taiko 需要用它转型出
+ * `TaikoPlayfieldRenderer` 来调用 `attachInput()`（键盘监听与 `flashDrum` 视觉反馈同属一个
+ * 渲染器实例）。osu! 只走 `src/engine/InputCapture.ts` 的通用管线，返回 `null`：
+ * `Gameplay.svelte` 对 `null` 应当直接跳过（不需要 detach/releaseAll 任何东西）。
+ *
+ * `onAction`（可选）：一个动作新变为激活时调用一次，供按键计数器（`KeyCounterStore`）消费。
+ */
+export function attachModeSpecificInput(
+  mode: RulesetId,
+  target: HTMLElement,
+  clock: AudioClock,
+  ruleset: ModeRuleset,
+  renderer: ModeRenderer,
+  onAction?: (actionId: string) => void,
+): ModeSpecificInputHandle | null {
+  switch (mode) {
+    case 'catch':
+      return attachCatchInput(target, clock, ruleset as CatchRuleset, onAction)
+    case 'mania':
+      return attachManiaInput(target, clock, ruleset as ManiaRuleset, onAction)
+    case 'taiko':
+      return (renderer as TaikoPlayfieldRenderer).attachInput(target, clock, ruleset as TaikoRuleset, onAction)
+    case 'osu':
+    default:
+      return null
   }
 }
