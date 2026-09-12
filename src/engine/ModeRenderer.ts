@@ -18,5 +18,11 @@ export interface ModeRenderer {
   /** 画一帧。`ruleset` 必须是与本渲染器同一次 `registry.ts` 调用配对构造出来的那个实例——
    *  渲染器内部会把它转型成自己认识的具体子类型来读取需要的只读快照字段。 */
   render(ruleset: ModeRuleset, trackTimeMs: number): void
+  /** 可选：告诉渲染器"此刻允不允许玩"。**只有自己挂了输入监听的渲染器才需要实现**——
+   *  taiko 的键盘监听挂在自己的构造函数里、整局只挂一次，游玩屏那条 `attachInputCapture`
+   *  管不到它；判定本身已经由 `replay/patch.ts` 的闸门统一挡住（那是四条输入管线唯一的汇合点），
+   *  这个钩子解决的是它管不到的另一半：**暂停/重看期间按键不该把鼓面点亮**。
+   *  不实现就是"永远允许"，对只走 `toModelInput` 的渲染器是正确默认。 */
+  setInputEnabled?(enabled: boolean): void
   dispose(): void
 }

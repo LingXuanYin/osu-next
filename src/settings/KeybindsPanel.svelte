@@ -1,0 +1,415 @@
+<script lang="ts">
+  // 32 号票：改键面板——游玩动作（多槽位、按 `(ruleset, variant)` 独立存储）与全局快捷键
+  // （按分类分组、全部可重绑）共用同一套交互：点击槽位 → 捕获下一次物理输入 → 校验 → 冲突则弹
+  // 确认弹窗，否则直接写入差量存储。没有 `design/screen-settings.html` 静态稿可依据（本项目当前
+  // 15 份区域草稿里没有覆盖设置页），布局是参照 `design/component-panel.html`/`component-button.html`
+  // 的既有视觉语言直接手搭的，不是照抄某份具体设计稿——按 CLAUDE.md「偏离需标已知偏离」的要求，
+  // 这里整体标一次「已知偏离：无官方对应设计稿」，而不是逐处标注。
+  //
+  // Chord 捕获算法见 `keybindEditorLogic.ts` 的 `ChordCapture`：键盘/鼠标共用同一套"按下→释放"
+  // 状态机，滚轮在同一事件循环内连续调用一次 press+release 模拟"瞬间点击"。
+
+  import {
+    rulesetDefaults,
+    maniaSingleStageDefaults,
+    globalDefaults,
+    resolveRulesetBindings,
+    resolveGlobalBindings,
+    rulesetOverrideKey,
+    globalOverrideKey,
+    GLOBAL_CATEGORIES,
+    type RulesetName,
+    type RulesetScope,
+    type RulesetActionId,
+    type GlobalCategory,
+    type Slot,
+    type KeyChord,
+    type RulesetKeyBindingOverrides,
+    type GlobalShortcutOverrides,
+  } from './keybinds.ts'
+  import { ChordCapture, evaluateBinding, formatSlot, withSlotCleared, withSlotReplaced } from './keybindEditorLogic.ts'
+  import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton, physicalKeyFromWheelEvent } from './inputEvents.ts'
+  import { getSetting, setSetting, subscribeSetting } from './store.ts'
+  import { SETTINGS_SCHEMA } from './schema.ts'
+
+  type Tab = 'ruleset' | 'global'
+
+  let tab = $state<Tab>('ruleset')
+  let ruleset = $state<RulesetName>('osu')
+  let maniaVariant = $state(4)
+  let globalCategory = $state<GlobalCategory>('general')
+
+  let rulesetOverrides = $state<RulesetKeyBindingOverrides>(getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
+  let globalOverrides = $state<GlobalShortcutOverrides>(getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
+
+  $effect(() => {
+    const u1 = subscribeSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, (v) => (rulesetOverrides = v))
+    const u2 = subscribeSetting(SETTINGS_SCHEMA.globalShortcutOverrides, (v) => (globalOverrides = v))
+    return () => {
+      u1()
+      u2()
+    }
+  })
+
+  let scope = $derived<RulesetScope>({ ruleset, variant: ruleset === 'mania' ? maniaVariant : 1 })
+  let rulesetActionIds = $derived(ruleset === 'mania' ? maniaSingleStageDefaults(maniaVariant).map((d) => d.action) : rulesetDefaults(scope).map((d) => d.action))
+  let rulesetBindings = $derived(resolveRulesetBindings(scope, rulesetOverrides))
+  let globalActionIds = $derived(globalDefaults(globalCategory).map((d) => d.action))
+  let globalBindings = $derived(resolveGlobalBindings(globalCategory, globalOverrides))
+
+  let actionIds = $derived(tab === 'ruleset' ? rulesetActionIds : globalActionIds)
+  let bindings = $derived(tab === 'ruleset' ? rulesetBindings : globalBindings)
+
+  let errorMessage = $state<string | null>(null)
+  let capturing = $state<{ actionId: string; slotIndex: number } | null>(null)
+  let conflictDialog = $state<{ actionId: string; slotIndex: number; newSlot: Slot; conflict: { action: string; slotIndex: number } } | null>(null)
+
+  const capture = new ChordCapture()
+
+  // `actionIds`（模板遍历用）把游玩动作与全局快捷键两种不同的 id 类型合并成了 `string[]`——
+  // 这里按 `tab` 转型回 `rulesetOverrideKey` 需要的 `RulesetActionId`，转型本身在运行期永远安全
+  // （`tab === 'ruleset'` 时 `actionId` 必然来自 `rulesetActionIds`，反之亦然）。
+
+  function writeOverride(actionId: string, nextSlots: Slot[]): void {
+    if (tab === 'ruleset') {
+      const key = rulesetOverrideKey(scope, actionId as RulesetActionId)
+      setSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, { ...rulesetOverrides, [key]: nextSlots })
+    } else {
+      const key = globalOverrideKey(globalCategory, actionId)
+      setSetting(SETTINGS_SCHEMA.globalShortcutOverrides, { ...globalOverrides, [key]: nextSlots })
+    }
+  }
+
+  function clearOverride(actionId: string): void {
+    if (tab === 'ruleset') {
+      const key = rulesetOverrideKey(scope, actionId as RulesetActionId)
+      const next = { ...rulesetOverrides }
+      delete next[key]
+      setSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, next)
+    } else {
+      const key = globalOverrideKey(globalCategory, actionId)
+      const next = { ...globalOverrides }
+      delete next[key]
+      setSetting(SETTINGS_SCHEMA.globalShortcutOverrides, next)
+    }
+  }
+
+  function startCapture(actionId: string, slotIndex: number): void {
+    errorMessage = null
+    capture.reset()
+    capturing = { actionId, slotIndex }
+  }
+
+  function cancelCapture(): void {
+    capture.reset()
+    capturing = null
+  }
+
+  function applyChord(actionId: string, slotIndex: number, newChord: KeyChord): void {
+    const scopeKind = tab === 'ruleset' ? 'ruleset' : 'global'
+    const outcome = evaluateBinding(scopeKind, bindings, actionId, slotIndex, newChord)
+    if (outcome.kind === 'invalid') {
+      errorMessage = outcome.reason === 'wheel-banned' ? '游玩动作不能绑定鼠标滚轮' : '全局快捷键不能绑定鼠标左右键'
+      return
+    }
+    if (outcome.kind === 'unchanged') return
+    if (outcome.kind === 'conflict') {
+      conflictDialog = { actionId, slotIndex, newSlot: newChord, conflict: outcome.conflict }
+      return
+    }
+    const next = withSlotReplaced(bindings, actionId, slotIndex, newChord)
+    writeOverride(actionId, next.get(actionId)!)
+  }
+
+  function onCaptureFinished(newChord: KeyChord): void {
+    if (!capturing) return
+    const { actionId, slotIndex } = capturing
+    capturing = null
+    applyChord(actionId, slotIndex, newChord)
+  }
+
+  function onKeyDown(e: KeyboardEvent): void {
+    if (!capturing) return
+    e.preventDefault()
+    if (e.key === 'Escape') {
+      cancelCapture()
+      return
+    }
+    if (e.repeat) return
+    const key = physicalKeyFromKeyboardEvent(e)
+    if (key) capture.press(key)
+  }
+
+  function onKeyUp(e: KeyboardEvent): void {
+    if (!capturing) return
+    const key = physicalKeyFromKeyboardEvent(e)
+    if (!key) return
+    const finished = capture.release()
+    if (finished) onCaptureFinished(finished)
+  }
+
+  function onPointerDownCapture(e: PointerEvent): void {
+    if (!capturing) return
+    e.preventDefault()
+    const key = physicalKeyFromMouseButton(e.button)
+    if (key) capture.press(key)
+  }
+
+  function onPointerUpCapture(e: PointerEvent): void {
+    if (!capturing) return
+    const key = physicalKeyFromMouseButton(e.button)
+    if (!key) return
+    const finished = capture.release()
+    if (finished) onCaptureFinished(finished)
+  }
+
+  function onWheelCapture(e: WheelEvent): void {
+    if (!capturing) return
+    e.preventDefault()
+    const key = physicalKeyFromWheelEvent(e)
+    if (!key) return
+    capture.press(key)
+    const finished = capture.release()
+    if (finished) onCaptureFinished(finished)
+  }
+
+  $effect(() => {
+    if (!capturing) return
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('pointerdown', onPointerDownCapture, true)
+    window.addEventListener('pointerup', onPointerUpCapture, true)
+    window.addEventListener('wheel', onWheelCapture, { capture: true, passive: false })
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('pointerdown', onPointerDownCapture, true)
+      window.removeEventListener('pointerup', onPointerUpCapture, true)
+      window.removeEventListener('wheel', onWheelCapture, true)
+    }
+  })
+
+  function resolveConflictKeep(): void {
+    conflictDialog = null
+  }
+
+  function resolveConflictApply(): void {
+    if (!conflictDialog) return
+    const { actionId, slotIndex, newSlot, conflict } = conflictDialog
+    conflictDialog = null
+    let next = withSlotCleared(bindings, conflict.action, conflict.slotIndex)
+    next = withSlotReplaced(next, actionId, slotIndex, newSlot)
+    writeOverride(conflict.action, next.get(conflict.action)!)
+    writeOverride(actionId, next.get(actionId)!)
+  }
+</script>
+
+<div class="keybinds-panel" data-testid="keybinds-panel">
+  <div class="tabs">
+    <button type="button" class:active={tab === 'ruleset'} onclick={() => (tab = 'ruleset')} data-testid="keybinds-tab-ruleset">游玩动作</button>
+    <button type="button" class:active={tab === 'global'} onclick={() => (tab = 'global')} data-testid="keybinds-tab-global">全局快捷键</button>
+  </div>
+
+  {#if tab === 'ruleset'}
+    <div class="scope-select">
+      <select bind:value={ruleset} data-testid="keybinds-ruleset-select">
+        <option value="osu">osu!</option>
+        <option value="taiko">taiko</option>
+        <option value="catch">catch</option>
+        <option value="mania">mania</option>
+      </select>
+      {#if ruleset === 'mania'}
+        <select bind:value={maniaVariant} data-testid="keybinds-mania-variant-select">
+          {#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
+            <option value={n}>{n}K</option>
+          {/each}
+        </select>
+      {/if}
+    </div>
+  {:else}
+    <div class="scope-select">
+      <select bind:value={globalCategory} data-testid="keybinds-global-category-select">
+        {#each GLOBAL_CATEGORIES as category (category)}
+          <option value={category}>{category}</option>
+        {/each}
+      </select>
+    </div>
+  {/if}
+
+  {#if errorMessage}
+    <div class="error" data-testid="keybinds-error">{errorMessage}</div>
+  {/if}
+
+  <ul class="action-list">
+    {#each actionIds as actionId (actionId)}
+      <li class="action-row" data-testid="keybinds-action-row" data-action={actionId}>
+        <span class="action-name">{actionId}</span>
+        <div class="slots">
+          {#each bindings.get(actionId) ?? [] as slot, slotIndex (slotIndex)}
+            <button
+              type="button"
+              class="slot"
+              class:capturing={capturing?.actionId === actionId && capturing?.slotIndex === slotIndex}
+              onclick={() => startCapture(actionId, slotIndex)}
+              data-testid="keybinds-slot"
+              data-action={actionId}
+              data-slot-index={slotIndex}
+            >
+              {capturing?.actionId === actionId && capturing?.slotIndex === slotIndex ? '按下新键…（Esc 取消）' : formatSlot(slot)}
+            </button>
+          {/each}
+        </div>
+        <button type="button" class="reset" onclick={() => clearOverride(actionId)} data-testid="keybinds-reset-action">恢复默认</button>
+      </li>
+    {/each}
+  </ul>
+
+  {#if conflictDialog}
+    <div class="conflict-dialog-backdrop" data-testid="keybinds-conflict-dialog">
+      <div class="conflict-dialog">
+        <p>
+          {formatSlot(conflictDialog.newSlot)} 已经绑定给「{conflictDialog.conflict.action}」的第 {conflictDialog.conflict.slotIndex + 1} 槽。
+        </p>
+        <div class="conflict-actions">
+          <button type="button" onclick={resolveConflictKeep} data-testid="keybinds-conflict-keep">保留原绑定</button>
+          <button type="button" onclick={resolveConflictApply} data-testid="keybinds-conflict-apply">应用新绑定</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .keybinds-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    color: var(--text-primary, #fff);
+    font-family: var(--font-family-base, sans-serif);
+  }
+
+  .tabs {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .tabs button {
+    padding: 0.4rem 0.9rem;
+    border-radius: var(--radius-md, 0.5rem);
+    border: 1px solid var(--surface-4, #444);
+    background: var(--surface-2, #1a1a1f);
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .tabs button.active {
+    background: var(--accent, #ff6fa5);
+    border-color: var(--accent, #ff6fa5);
+  }
+
+  .scope-select {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .error {
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-sm, 0.25rem);
+    background: var(--danger-surface, #4a1d1d);
+    color: var(--danger-text, #ffb3b3);
+  }
+
+  .action-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+
+  .action-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.35rem 0.5rem;
+    border-radius: var(--radius-sm, 0.25rem);
+    background: var(--surface-1, #121216);
+  }
+
+  .action-name {
+    flex: 1;
+    font-family: var(--font-family-mono, monospace);
+    font-size: 0.85rem;
+    opacity: 0.85;
+  }
+
+  .slots {
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  .slot {
+    min-width: 6.5rem;
+    padding: 0.3rem 0.5rem;
+    border-radius: var(--radius-sm, 0.25rem);
+    border: 1px solid var(--surface-4, #444);
+    background: var(--surface-3, #232329);
+    color: inherit;
+    cursor: pointer;
+    font-family: var(--font-family-mono, monospace);
+    font-size: 0.8rem;
+  }
+
+  .slot.capturing {
+    border-color: var(--accent, #ff6fa5);
+    color: var(--accent, #ff6fa5);
+  }
+
+  .reset {
+    padding: 0.3rem 0.6rem;
+    border-radius: var(--radius-sm, 0.25rem);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary, #aaa);
+    cursor: pointer;
+    font-size: 0.75rem;
+  }
+
+  .conflict-dialog-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.6);
+  }
+
+  .conflict-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.25rem;
+    min-width: 260px;
+    border-radius: var(--radius-lg, 1rem);
+    background: var(--surface-2, #1a1a1f);
+  }
+
+  .conflict-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+
+  .conflict-actions button {
+    padding: 0.4rem 0.8rem;
+    border-radius: var(--radius-md, 0.5rem);
+    border: 1px solid var(--surface-4, #444);
+    background: var(--surface-3, #232329);
+    color: inherit;
+    cursor: pointer;
+  }
+</style>

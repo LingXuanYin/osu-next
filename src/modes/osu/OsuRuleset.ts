@@ -170,6 +170,9 @@ export interface OsuSpinnerState {
   /** 内部推进状态——不是渲染/测试的公开契约，但没有必要另开一个私有 Map，直接放在状态对象上
    *  跟着 `sliders`/`spinners` 数组一起被 `dispose()` 整体丢弃即可。 */
   processedUntilMs: number
+  /** 已经积分过的最后一个光标采样的 `CursorTrack` 序号（-1 = 还没消费过任何采样）。
+   *  **不能用 `processedUntilMs` 代替它**——见 `cursorTrack.ts` `samplesAfterSeq` 的注释。 */
+  consumedCursorSeq: number
   lastAngleDeg: number | null
   accumulatedRotationSinceCompletion: number
   maxAbsRotationSinceCompletion: number
@@ -361,6 +364,7 @@ export class OsuRuleset implements ModeRuleset {
           judged: false,
           result: null,
           processedUntilMs: object.time,
+          consumedCursorSeq: -1,
           lastAngleDeg: null,
           accumulatedRotationSinceCompletion: 0,
           maxAbsRotationSinceCompletion: 0,
@@ -671,8 +675,10 @@ export class OsuRuleset implements ModeRuleset {
     if (spinner.judged) return
 
     const upTo = Math.min(trackTimeMs, spinner.endTime)
-    if (upTo > spinner.processedUntilMs) {
-      const samples = this.cursor.samplesBetween(spinner.processedUntilMs, upTo)
+    // 采样按"还没消费过"取，时间只用来划上界——**不要把这个条件退回成 `upTo > processedUntilMs`**：
+    // 那样会漏掉"时间没往前走、但期间又落了新采样"这一格（回放通路每一帧都是这种形状）。
+    const samples = this.cursor.samplesAfterSeq(spinner.consumedCursorSeq, spinner.startTime, upTo)
+    if (samples.length > 0 || upTo > spinner.processedUntilMs) {
       for (const s of samples) {
         const angleDeg = -Math.atan2(s.x - spinner.x, s.y - spinner.y) * (180 / Math.PI)
         if (spinner.lastAngleDeg !== null) {
@@ -682,8 +688,9 @@ export class OsuRuleset implements ModeRuleset {
           if (this.cursor.isDownAt(s.timeMs)) this.reportSpinnerDelta(spinner, delta)
         }
         spinner.lastAngleDeg = angleDeg
+        spinner.consumedCursorSeq = s.seq
       }
-      spinner.processedUntilMs = upTo
+      spinner.processedUntilMs = Math.max(spinner.processedUntilMs, upTo)
       spinner.rpm = this.computeSpinnerRpm(spinner, upTo)
     }
 

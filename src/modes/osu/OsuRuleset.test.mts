@@ -563,6 +563,36 @@ test('转盘：转过一部分但不够 SpinsRequired ⇒ 按 Progress 落到 Ok
   assert.ok(spinner.completedFullSpins < spinner.spinsRequired)
 })
 
+// 回归（2026-09-12）：转盘的旋转积分下界一度被弄丢过，后果是**转盘开始之前**按住鼠标划一圈
+// 就能白拿 360° 与一个 bonus tick。这条测试刻意不走"现场 vs 回放"的对比式断言——那种断言两边
+// 同时错就照样绿（当时 976 个单测与 20 条端到端全部没红）。它断的是绝对值：转盘活起来之前，
+// 旋转恒为 0、tick 一个都不能判。
+test('转盘：开始时刻之前的光标旋转一概不计入（既不攒角度也不判 tick）', () => {
+  const beatmap = singleSpinnerBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const spinner = ruleset.spinnerStates[0]!
+  assert.ok(spinner.startTime > 600, '本测试需要转盘开始前有一段可以乱划的时间')
+
+  // 按住并绕转盘中心整整转一圈，全程落在 startTime 之前。
+  const preStart = spinner.startTime - 600
+  ruleset.applyInput({ kind: 'down', x: spinner.x + 100, y: spinner.y, timeMs: preStart })
+  for (let i = 1; i <= 36; i++) {
+    const a = (i / 36) * Math.PI * 2
+    ruleset.applyInput({ kind: 'move', x: spinner.x + 100 * Math.cos(a), y: spinner.y + 100 * Math.sin(a), timeMs: preStart + i * 15 })
+  }
+  ruleset.applyInput({ kind: 'up', x: spinner.x + 100, y: spinner.y, timeMs: spinner.startTime - 10 })
+  ruleset.advance(spinner.startTime - 1)
+
+  assert.equal(spinner.totalRotationDeg, 0, '转盘开始前的旋转被计入了——积分下界丢了')
+  assert.equal(spinner.ticks.filter((t) => t.judged).length, 0, '转盘开始前就判出了 tick')
+  assert.equal(ruleset.getScoreState().judgedCount, 0)
+
+  // 而且它不该把"已经转过了"的假象留给正式时段：全程不再动，结束时仍然是 Miss。
+  ruleset.advance(spinner.endTime + 10)
+  assert.equal(spinner.result, HitResult.Miss)
+})
+
 test('dispose() 同时清空滑条与转盘状态', () => {
   const beatmap = parseBeatmap(
     `osu file format v14

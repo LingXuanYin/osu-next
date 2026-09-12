@@ -13,6 +13,9 @@ export interface CursorSample {
   readonly x: number
   readonly y: number
   readonly timeMs: number
+  /** 记录顺序号，全局单调递增，`trim()` 不会重排也不会复用。转盘积分靠它标记"消费到哪了"，
+   *  **不能用时间当游标**——见 `samplesAfterSeq` 的注释。 */
+  readonly seq: number
 }
 
 interface DownInterval {
@@ -23,13 +26,14 @@ interface DownInterval {
 export class CursorTrack {
   private samples: CursorSample[] = []
   private downIntervals: DownInterval[] = []
+  private nextSeq = 0
 
   /** 记录一次光标位置采样（不改变按下状态）。`timeMs` 应当单调不减——若因为多个输入源交织
    *  收到一个比已知最新样本更早的时间戳，直接丢弃（避免破坏 `positionAt` 依赖的有序前提）。 */
   recordMove(x: number, y: number, timeMs: number): void {
     const last = this.samples[this.samples.length - 1]
     if (last && timeMs < last.timeMs) return
-    this.samples.push({ x, y, timeMs })
+    this.samples.push({ x, y, timeMs, seq: this.nextSeq++ })
   }
 
   recordDown(x: number, y: number, timeMs: number): void {
@@ -75,10 +79,24 @@ export class CursorTrack {
     return false
   }
 
-  /** `(fromExclusive, toInclusive]` 区间内的采样点，按时间升序——转盘子步积分用它逐点重放，
-   *  而不是只看区间两端的快照（同一条"任意历史时刻"不变量）。 */
-  samplesBetween(fromExclusive: number, toInclusive: number): CursorSample[] {
-    return this.samples.filter((s) => s.timeMs > fromExclusive && s.timeMs <= toInclusive)
+  /** 尚未被消费、且发生时刻不晚于 `toInclusive` 的采样点，按记录顺序——转盘子步积分用它逐点
+   *  重放，而不是只看区间两端的快照（同一条"任意历史时刻"不变量）。调用方自己保存"消费到哪个
+   *  `seq`"，消费完把游标推到最后一个返回值的 `seq`。
+   *
+   *  ⚠️ **这里曾经是 `samplesBetween(fromExclusive, toInclusive)`，按时间开闭区间取值——那是错的。**
+   *  一个采样点该不该计入，取决于**它有没有被消费过**，不取决于它落在哪个时间区间里：只要有一次
+   *  `recordMove(t)` 发生在"积分已经推进到 t"**之后**，这个采样就永远落在下一个窗口的下界之外，
+   *  被静默吞掉。回放通路必然踩中（`ReplayRecorder` 的 `frame.timeMs` 直接由 `action.timeMs` 派生，
+   *  于是 `ReplayPlayer` 对每一帧都是先 `advance(t)` 再 `applyInput(t)`，每一个采样都精确落在
+   *  窗口边界上）——2026-09-12 实测：同一局 osu! 谱面含转盘时，现场 SS / 旋转 5976°，
+   *  回放 F / 旋转 0°。活体对局里同样有隐患，只是指针事件时戳与 rAF 推进时戳撞上同一个毫秒
+   *  才会触发，概率低而已。⇒ 改用序号游标从根上消除这类"边界吞样本"。 */
+  /** `fromInclusive` 是**固定**下界（转盘的 `startTime`），不是"上次处理到哪"——两者必须分开：
+   *  固定下界表达的是官方语义"只有转盘活着的这段时间里的旋转才算数"，而"上次处理到哪"一旦用
+   *  时间表达就会退化成上面说的那个吞样本 bug。2026-09-12 一度只留序号游标、把这个下界弄丢了，
+   *  后果是转盘开始**之前**按住鼠标划一圈就能白拿一个 bonus tick（实测 360°/1 tick）。 */
+  samplesAfterSeq(afterSeq: number, fromInclusive: number, toInclusive: number): CursorSample[] {
+    return this.samples.filter((s) => s.seq > afterSeq && s.timeMs >= fromInclusive && s.timeMs <= toInclusive)
   }
 
   /** 丢弃早于 `beforeMs` 的采样/已闭合的按下区间——调用方保证不会再查询这之前的时刻。 */

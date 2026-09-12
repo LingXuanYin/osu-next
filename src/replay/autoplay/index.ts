@@ -1,0 +1,38 @@
+// Autoplay 生成的唯一分发点——镜像 `src/modes/registry.ts` 的写法：`mode → 具体生成器`。
+//
+// **调用方（`Gameplay.svelte`）只应该认识这一个函数，不直接 import 任何具体模式的生成器**——
+// 这条不变量与 16 号票"游玩屏不认识任何具体模式"同源：把 `switch` 收在这里，是本模块（`src/
+// replay/`）唯一需要向下转型成具体 `ModeRuleset` 子类型的地方。`ruleset` 参数类型仍然是
+// `ModeRuleset` 接口，向下转型只发生在这个函数内部，调用方不需要也不应该知道。
+
+import type { RulesetId } from '../../beatmap/types.ts'
+import type { ModeRuleset } from '../../modes/types.ts'
+import type { OsuRuleset } from '../../modes/osu/OsuRuleset.ts'
+import type { TaikoRuleset } from '../../modes/taiko/TaikoRuleset.ts'
+import type { CatchRuleset } from '../../modes/catch/CatchRuleset.ts'
+import type { ManiaRuleset } from '../../modes/mania/ManiaRuleset.ts'
+import { generateOsuAutoplayFrames } from './osu.ts'
+import { generateTaikoAutoplayFrames } from './taiko.ts'
+import { generateCatchAutoplayFrames } from './catch.ts'
+import { generateManiaAutoplayFrames } from './mania.ts'
+import type { ReplayFrame } from '../types.ts'
+
+/** `ruleset` 必须已经 `loadBeatmap()` 过，且必须是 `mode` 对应的具体实现——与
+ *  `createModeRuleset(mode)` 的产出配对，调用方（`Gameplay.svelte`）本来就是这么用的
+ *  （先 `createModeRuleset(mode)` 再 `loadBeatmap()`），这里不重复校验运行期类型。 */
+export function generateAutoplayFrames(mode: RulesetId, ruleset: ModeRuleset): ReplayFrame[] {
+  switch (mode) {
+    case 'osu':
+      return generateOsuAutoplayFrames(ruleset as OsuRuleset)
+    case 'taiko':
+      return generateTaikoAutoplayFrames(ruleset as TaikoRuleset)
+    case 'catch':
+      return generateCatchAutoplayFrames(ruleset as CatchRuleset)
+    case 'mania':
+      return generateManiaAutoplayFrames(ruleset as ManiaRuleset)
+    default: {
+      const _exhaustive: never = mode
+      throw new Error(`no autoplay generator registered for mode "${String(_exhaustive)}"`)
+    }
+  }
+}

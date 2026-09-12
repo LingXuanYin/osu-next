@@ -25,6 +25,25 @@ import type { Page } from '@playwright/test'
 // 09 号票落地后，大概率要把这里换成直接读时钟自己暴露的测试访问器（如果它提供的话），而不是
 // 像现在这样在测试侧重新逼近 totalOffsetMs。
 
+/**
+ * 分段速率锚点——23 号票《追加》一节授权的修正：`AudioClock` 支持播放中途 `setRate()` 重锚
+ * （Wind Up/Down、Adaptive Speed 用），每次重锚都会把「此刻」重新钉成一个新锚点、此后按新速率
+ * 线性外推。旧的单一 `{contextTimeAtStartSec/whenSec, trackOffsetMs}` 只能表达「从头到尾恒定
+ * 速率」，开着变速类 mod 时会在第一次 `setRate()` 之后开始与真时钟分叉。
+ *
+ * 按 `anchorContextTimeSec` 升序排列，数组第一个元素永远对应 `play()`（不是 `setRate()`）建立的
+ * 起始段，`rate === 1` 场景下数组长度恒为 1，退化回旧行为。
+ */
+export interface RateAnchor {
+  /** 这一段生效的起点：`AudioContext.currentTime`（秒）。 */
+  anchorContextTimeSec: number
+  /** 该时刻的**原始 buffer 位置**（未减 `totalOffsetMs`），毫秒——与 `AudioClock` 内部
+   *  `anchorRawTrackTimeMs` 是同一个量。 */
+  anchorRawTrackTimeMs: number
+  /** 从这一刻起、到下一个锚点之前生效的播放速率。 */
+  rate: number
+}
+
 /** `AudioBufferSourceNode.prototype.start` 被拦截时记录下的起播信息。 */
 export interface TrackTimeCapture {
   /** 拦截到 `start()` 调用那一刻的 `AudioContext.currentTime`（秒）。仅供调试/未来扩展保留——
@@ -44,6 +63,8 @@ export interface TrackTimeCapture {
   outputLatencySec: number | null
   /** `AudioContext.baseLatency`（秒），outputLatency 缺席时的退化近似。 */
   baseLatencySec: number
+  /** 分段速率锚点，见 `RateAnchor`。恒非空——`start()` 拦截时至少写入一个（起始段）。 */
+  rateAnchors: RateAnchor[]
 }
 
 /**
@@ -71,14 +92,45 @@ export interface TrackTimeCapture {
  * 非延迟场景 `whenSec === nowSec`，退化回旧公式；延迟场景这里的 `trackOffsetMs` 恰好被钳成 0，
  * `(currentContextTimeSec - whenSec)` 天然把「真正出声之后经过了多久」算对，不需要额外分支。
  *
- * 仍然只在两个前提下与 `AudioClock.getCurrentTimeMs()` 数学等价（未解除，未核实是否需要）：
- *   (1) userOffsetMs === 0（没有校准 UI 参与）
- *   (2) rate === 1        —— 公式里没有乘速率项
- * 前提 (3)（trackOffsetMs 是否非负）已经在本次修正里解除，不再需要。
+ * ── 2026-09-12 修正（23 号票《追加》一节授权）：补上速率项，改成读分段锚点 ──
+ *
+ * 上面这条公式里没有乘速率——`rate === 1` 时才与 `AudioClock.getCurrentTimeMs()` 数学等价，
+ * 开着 DT/HT/NC/DC/WU/WD/AS 就会分叉（09 号票的 agent 手算核对过 `rate=1` 场景，但从未验证过
+ * `rate≠1`）。`AudioClock` 还支持播放中途 `setRate()` 重锚（Wind Up/Down、Adaptive Speed 需要
+ * 速率能在局中平滑变化），所以"速率"不是一局一个常数，还原式必须能表达分段速率——`whenSec`/
+ * `trackOffsetMs` 这两个字段现在只用来构造 `rateAnchors` 数组的第一个元素，公式本身改成
+ * `rawTrackTimeMsFromAnchors`：找到 `currentContextTimeSec` 落在哪一段锚点区间内，用该段的
+ * `anchorRawTrackTimeMs`/`rate` 做线性外推——`rate` 恒为 1 且只有一个锚点时，这条公式退化成
+ * 上面推导出的旧形式，字节级等价（`whenSec` 对应锚点的 `anchorContextTimeSec`，`trackOffsetMs`
+ * 对应锚点的 `anchorRawTrackTimeMs`，`× 1000 × rate` 的 `rate=1` 时就是原来的 `× 1000`）。
+ *
+ * 仍然只在一个前提下与 `AudioClock.getCurrentTimeMs()` 数学等价（未解除，未核实是否需要）：
+ *   userOffsetMs === 0（没有校准 UI 参与）
+ * 前提「rate === 1」与「trackOffsetMs 是否非负」都已经在这两次修正里解除，不再需要。
  */
 export function trackTimeMsFromCapture(capture: TrackTimeCapture, currentContextTimeSec: number): number {
   const latencyMs = (capture.outputLatencySec ?? capture.baseLatencySec) * 1000
-  return capture.trackOffsetMs + (currentContextTimeSec - capture.whenSec) * 1000 - latencyMs
+  return rawTrackTimeMsFromAnchors(capture.rateAnchors, currentContextTimeSec) - latencyMs
+}
+
+/**
+ * 给定按时间升序排列的分段速率锚点，找到 `currentContextTimeSec` 落在哪一段区间内
+ * （最后一个 `anchorContextTimeSec <= currentContextTimeSec` 的锚点），按该段的
+ * `anchorRawTrackTimeMs`/`rate` 做线性外推——直接对应 `AudioClock.getCurrentTimeMs()` 的
+ * `anchorRawTrackTimeMs + elapsedSec * 1000 * rate` 这一步（外面再减 `totalOffsetMs`）。
+ *
+ * 若 `currentContextTimeSec` 早于第一个锚点（理论上不应发生：还没 `start()` 就去读时间），
+ * 退回用第一个锚点线性外推（会算出负的 elapsed，也就是「还没到」的一个负值，不抛错——
+ * 这与 `trackTimeMsFromCapture` 对负数谱面时间/前奏场景的既有容错策略一致）。
+ */
+export function rawTrackTimeMsFromAnchors(anchors: readonly RateAnchor[], currentContextTimeSec: number): number {
+  let anchor = anchors[0]!
+  for (const candidate of anchors) {
+    if (candidate.anchorContextTimeSec <= currentContextTimeSec) anchor = candidate
+    else break
+  }
+  const elapsedSec = currentContextTimeSec - anchor.anchorContextTimeSec
+  return anchor.anchorRawTrackTimeMs + elapsedSec * 1000 * anchor.rate
 }
 
 /**
@@ -95,6 +147,8 @@ export function trackTimeMsFromCapture(capture: TrackTimeCapture, currentContext
  */
 function initScriptSource(): string {
   return `(function () {
+    var rawTrackTimeMsFromAnchors = ${rawTrackTimeMsFromAnchors.toString()};
+    window.__owRawTrackTimeMsFromAnchors = rawTrackTimeMsFromAnchors;
     var trackTimeMsFromCapture = ${trackTimeMsFromCapture.toString()};
     window.__owTrackTimeMsFromCapture = trackTimeMsFromCapture;
 
@@ -135,14 +189,40 @@ function initScriptSource(): string {
           outputLatencySec: typeof ctx.outputLatency === 'number' ? ctx.outputLatency : null,
           baseLatencySec: ctx.baseLatency || 0,
         };
-        window.__owTrackTimeCapture = {
+        // when 未显式传入时 Web Audio 规范按 0 处理（等价"立即播放"）；本仓库的 AudioClock 调用点
+        // 总是显式传 when，这里的回退只是防守规范默认值这条边界。
+        var whenSec = typeof when === 'number' ? Math.max(when, contextTimeAtStartSec) : contextTimeAtStartSec;
+        var trackOffsetMs = (offset || 0) * 1000;
+        // source.playbackRate.value 是 AudioClock.play() 在调用 start() 之前同步设好的初始速率
+        // （见 src/engine/AudioClock.ts play()：source.playbackRate.value = rate 先于
+        // source.start(...)）——第一个锚点的 rate 就读它，不假设恒为 1。
+        // 注意：本段处在 initScriptSource() 的模板字符串里，注释内不得出现反引号。
+        var initialRate = typeof this.playbackRate.value === 'number' ? this.playbackRate.value : 1;
+        var captureObj = {
           contextTimeAtStartSec: contextTimeAtStartSec,
-          // when 未显式传入时 Web Audio 规范按 0 处理（等价"立即播放"）；本仓库的 AudioClock 调用点
-          // 总是显式传 when，这里的回退只是防守规范默认值这条边界。
-          whenSec: typeof when === 'number' ? Math.max(when, contextTimeAtStartSec) : contextTimeAtStartSec,
-          trackOffsetMs: (offset || 0) * 1000,
+          whenSec: whenSec,
+          trackOffsetMs: trackOffsetMs,
           outputLatencySec: latency.outputLatencySec,
           baseLatencySec: latency.baseLatencySec,
+          rateAnchors: [{ anchorContextTimeSec: whenSec, anchorRawTrackTimeMs: trackOffsetMs, rate: initialRate }],
+        };
+        window.__owTrackTimeCapture = captureObj;
+
+        // 拦截这条 source 自己的 playbackRate.setValueAtTime——AudioClock.setRate() 播放中途
+        // 重锚变速走的正是这个调用（见 src/engine/AudioClock.ts setRate()），据此追加一个新的
+        // 分段速率锚点。
+        //
+        // 不拦 linearRampToValueAtTime 本身，但要注意 rampFrequencyTo()（fail 演出专用的可听
+        // 效果衰减）在排它的斜坡之前会先调用一次 param.setValueAtTime(param.value, now)——这一句
+        // 会被这里拦到、多推入一个锚点，但推入的 rate 就是"此刻仍然生效的那个速率"（rate 不变，
+        // 只是把同一个值重新钉了一次时间戳），不会改变 rawTrackTimeMsFromAnchors 算出的值，
+        // 后续真正改变可听速率的 linearRampToValueAtTime 才不会被拦到、也确实不该被拦到——
+        // AudioClock 明确要求可听效果的斜坡不得影响判定时钟速率，见 rampFrequencyTo() 头注释。
+        var nativeSetValueAtTime = this.playbackRate.setValueAtTime.bind(this.playbackRate);
+        this.playbackRate.setValueAtTime = function (value, time) {
+          var rawAtTime = rawTrackTimeMsFromAnchors(captureObj.rateAnchors, time);
+          captureObj.rateAnchors.push({ anchorContextTimeSec: time, anchorRawTrackTimeMs: rawAtTime, rate: value });
+          return nativeSetValueAtTime(value, time);
         };
       }
       return nativeStart.apply(this, arguments);

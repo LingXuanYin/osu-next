@@ -127,8 +127,17 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 2.10 节：命中动画总开关，默认开。关闭时 miss 淡出缩短、命中态跳过弹跳序列。 */
   hitAnimations = true
 
+  /** 见 `ModeRenderer.setInputEnabled`。默认 true——本渲染器的键盘监听挂在构造函数里、整局只挂
+   *  一次（不随暂停 detach/re-attach），所以必须有这么一个闸门，否则暂停/重看期间按键照样点亮鼓面。
+   *  判定那一半由 `replay/patch.ts` 统一挡，不靠这个标志。 */
+  private inputEnabled = true
+
+  setInputEnabled(enabled: boolean): void {
+    this.inputEnabled = enabled
+  }
+
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (e.repeat) return
+    if (!this.inputEnabled || e.repeat) return
     const action = KEY_TO_ACTION[e.key.toLowerCase()]
     if (!action) return
     this.flashDrum(action)
@@ -136,6 +145,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (!this.inputEnabled) return
     const action = KEY_TO_ACTION[e.key.toLowerCase()]
     if (!action) return
     this.currentRuleset?.applyInput({ type: 'release', action, timeMs: this.lastTrackTimeMs })
