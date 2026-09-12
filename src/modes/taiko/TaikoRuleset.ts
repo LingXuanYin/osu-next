@@ -37,6 +37,14 @@ import { TaikoScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { TaikoHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import type { ModeRuleset, ModeRulesetScoreState } from '../types.ts'
+import {
+  createAdaptiveSpeedState,
+  getRelativeRateChange,
+  pushHitResult,
+  stepFrame,
+  computePrecedingEndTimes,
+  type AdaptiveSpeedState,
+} from '../../mods/adaptiveSpeedRate.ts'
 
 export type TaikoAction = 'centreLeft' | 'centreRight' | 'rimLeft' | 'rimRight'
 
@@ -130,6 +138,14 @@ export class TaikoRuleset implements ModeRuleset {
   private healthProcessor = new TaikoHealthProcessor()
   /** 供未来 Relax mod 消费的开关位（2.9 节）：本票没有 mod 接线，恒为 true。 */
   swellMustAlternate = true
+  /** 23b 号票：`setGameplayRate` 推入的当前速率，见 `OsuRuleset.ts` 同名字段注释。 */
+  private externalGameplayRate = 1
+  private adaptiveSpeedState: AdaptiveSpeedState | null = null
+  private lastAdvanceTimeMs: number | null = null
+  /** 对应官方 `ModAdaptiveSpeed.precedingEndTimes`——只有 `taikoObjectKind:'normal'` 的普通音符
+   *  参与（唯一 `hasHitWindows:true` 的判定来源，见 `buildDescriptors`），键是 `TaikoHitState`
+   *  引用本身。 */
+  private adaptivePrecedingEndTimes: Map<TaikoHitState, number> = new Map()
 
   loadBeatmap(beatmap: Beatmap): void {
     this.windows = odToTaikoHitWindows(beatmap.difficulty.overallDifficulty)
@@ -210,6 +226,14 @@ export class TaikoRuleset implements ModeRuleset {
 
     this.objects = objects
 
+    // Adaptive Speed：只有普通音符（`taikoObjectKind:'normal'`，唯一 `hasHitWindows:true` 来源）
+    // 参与，对应官方 `getAllApplicableHitObjects` 的 `HitWindows != Empty` 过滤。
+    const adaptiveApplicable = objects.filter((o): o is TaikoHitState => o.kind === 'hit')
+    this.adaptivePrecedingEndTimes = computePrecedingEndTimes(adaptiveApplicable.map((o) => ({ hitObject: o, endTimeMs: o.time })))
+    this.adaptiveSpeedState = null
+    this.lastAdvanceTimeMs = null
+    this.externalGameplayRate = 1
+
     this.scoreProcessor = new TaikoScoreProcessor()
     this.scoreProcessor.applyBeatmap(descriptors)
 
@@ -224,6 +248,34 @@ export class TaikoRuleset implements ModeRuleset {
     this.healthProcessor.applyBeatmapWithDifficulty(descriptors, beatmap.difficulty.hpDrainRate)
   }
 
+  setGameplayRate(rate: number): void {
+    this.externalGameplayRate = rate
+  }
+
+  getGameplayRate(): number {
+    return this.adaptiveSpeedState ? this.adaptiveSpeedState.speedChange : this.externalGameplayRate
+  }
+
+  enableAdaptiveSpeed(initialRate: number): void {
+    this.adaptiveSpeedState = createAdaptiveSpeedState(initialRate)
+    this.lastAdvanceTimeMs = null
+  }
+
+  /** 见 `OsuRuleset.feedAdaptiveSpeed` 同名方法注释——只有登记在 `adaptivePrecedingEndTimes`
+   *  里的物件才参与，其余调用是 no-op。 */
+  private feedAdaptiveSpeed(hitObject: TaikoHitState, endTimeMs: number, timeOffsetMs: number, result: HitResult): void {
+    if (!this.adaptiveSpeedState) return
+    const precedingEndTimeMs = this.adaptivePrecedingEndTimes.get(hitObject)
+    if (precedingEndTimeMs === undefined) return
+    const relativeRateChange = getRelativeRateChange({
+      isHit: isHit(result),
+      hitObjectEndTimeMs: endTimeMs,
+      precedingEndTimeMs,
+      timeAbsoluteMs: endTimeMs + timeOffsetMs,
+    })
+    this.adaptiveSpeedState = pushHitResult(this.adaptiveSpeedState, relativeRateChange).state
+  }
+
   /** 纯逻辑层不知道真实画布宽高比（taiko 的预判提前量随宽高比变化，见 `layout.ts` 头注释），
    *  用 `MAXIMUM_ASPECT` 算出的安全上界保证起播时间足够早——渲染器用真实宽高比另算一份精确值
    *  摆放坐标，两者不需要相等。 */
@@ -234,6 +286,12 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   advance(trackTimeMs: number): void {
+    if (this.adaptiveSpeedState) {
+      const elapsedMs = this.lastAdvanceTimeMs === null ? 0 : trackTimeMs - this.lastAdvanceTimeMs
+      this.adaptiveSpeedState = stepFrame(this.adaptiveSpeedState, elapsedMs)
+    }
+    this.lastAdvanceTimeMs = trackTimeMs
+
     for (const obj of this.objects) {
       if (obj.kind === 'hit') {
         if (!obj.judged) {
@@ -325,6 +383,7 @@ export class TaikoRuleset implements ModeRuleset {
     return {
       totalScore: this.scoreProcessor.totalScore,
       accuracy: this.scoreProcessor.accuracy,
+      maximumAccuracy: this.scoreProcessor.maximumAccuracy,
       combo: this.scoreProcessor.combo,
       highestCombo: this.scoreProcessor.highestCombo,
       health: this.healthProcessor.health,
@@ -346,6 +405,10 @@ export class TaikoRuleset implements ModeRuleset {
 
   dispose(): void {
     this.objects = []
+    this.adaptiveSpeedState = null
+    this.adaptivePrecedingEndTimes = new Map()
+    this.lastAdvanceTimeMs = null
+    this.externalGameplayRate = 1
   }
 
   /** 渲染器只读消费——数组本身在 `loadBeatmap` 时整份替换，元素是 mutable 的（各 `resolve*`
@@ -357,7 +420,7 @@ export class TaikoRuleset implements ModeRuleset {
   private resolveHit(target: TaikoHitState, result: HitResult, timeOffsetMs: number, action: TaikoAction | null): void {
     target.judged = true
     target.result = result
-    this.judge(result, HitResult.Great, timeOffsetMs, { taikoObjectKind: 'normal', hasHitWindows: true, endTimeMs: target.time })
+    this.judge(result, HitResult.Great, timeOffsetMs, { taikoObjectKind: 'normal', hasHitWindows: true, endTimeMs: target.time, hitObject: target })
 
     if (!target.isStrong) {
       target.strongJudged = true
@@ -408,11 +471,16 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   private judge(type: HitResult, maxResult: HitResult, timeOffsetMs: number, extra: Partial<JudgementResultInit>): void {
-    const init: JudgementResultInit = { type, maxResult, timeOffsetMs, gameplayRate: 1, ...extra }
+    const init: JudgementResultInit = { type, maxResult, timeOffsetMs, gameplayRate: this.getGameplayRate(), ...extra }
     const jr = createJudgementResult(init)
     // 固定顺序，对照官方 Player.cs：HealthProcessor 先跑（ScoreProcessor 要读它写入的
     // failedAtJudgement），见 src/scoring/scoreProcessor.ts 头注释与 OsuRuleset.ts 同款调用序。
     this.healthProcessor.applyResult(jr)
     this.scoreProcessor.applyResult(jr)
+    // Adaptive Speed：只有普通音符（`hasHitWindows:true`，`hitObject` 已经在 `resolveHit` 传入）
+    // 会命中 `adaptivePrecedingEndTimes` 里的键，其余调用是 no-op——见 `feedAdaptiveSpeed` 注释。
+    if (init.hasHitWindows && init.hitObject) {
+      this.feedAdaptiveSpeed(init.hitObject as TaikoHitState, init.endTimeMs ?? 0, timeOffsetMs, type)
+    }
   }
 }

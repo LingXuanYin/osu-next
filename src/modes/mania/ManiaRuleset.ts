@@ -41,6 +41,14 @@ import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import type { ModeRuleset, ModeRulesetScoreState } from '../types.ts'
+import {
+  createAdaptiveSpeedState,
+  getRelativeRateChange,
+  pushHitResult,
+  stepFrame,
+  computePrecedingEndTimes,
+  type AdaptiveSpeedState,
+} from '../../mods/adaptiveSpeedRate.ts'
 
 /** 长条尾判定窗口的宽容倍率——官方 `TailNote.RELEASE_WINDOW_LENIENCE`。 */
 const RELEASE_WINDOW_LENIENCE = 1.5
@@ -80,6 +88,17 @@ export interface ManiaHoldState {
 
 export type ManiaColumnObject = ManiaTapState | ManiaHoldState
 
+/** Adaptive Speed 的物件识别键——见 `ManiaRuleset.adaptivePrecedingEndTimes` 字段注释。 */
+function adaptiveTapKey(index: number): string {
+  return `tap:${index}`
+}
+function adaptiveHoldHeadKey(index: number): string {
+  return `hold:${index}:head`
+}
+function adaptiveHoldTailKey(index: number): string {
+  return `hold:${index}:tail`
+}
+
 /** 一次列输入：`column` 是已经过 `columnFromX`/输入层坐标反算的列号（跨舞台的全局列号，
  *  0..effectiveTotalColumns-1，不区分是哪个舞台——舞台只是渲染层的视觉分组）；`action` 区分
  *  按下/松开——长条需要两者，`InputCapture`（`src/engine/InputCapture.ts`）目前只发"按下"事件
@@ -105,6 +124,16 @@ export class ManiaRuleset implements ModeRuleset {
 
   private scoreProcessor = new ManiaScoreProcessor()
   private healthProcessor = new ManiaHealthProcessor(0, 0)
+  /** 23b 号票：`setGameplayRate` 推入的当前速率，见 `OsuRuleset.ts` 同名字段注释。 */
+  private externalGameplayRate = 1
+  private adaptiveSpeedState: AdaptiveSpeedState | null = null
+  private lastAdvanceTimeMs: number | null = null
+  /** 对应官方 `ModAdaptiveSpeed.precedingEndTimes`——tap/长条头/长条尾都参与（`applyJudgement`
+   *  的 `hasHitWindows = maxResult !== HitResult.IgnoreHit`，三者的 `maxResult` 都是 `Perfect`）。
+   *  长条头尾共享同一个 `ManiaHoldState` 引用，不能都拿它当 Map 键（会互相覆盖），因此这里不用
+   *  物件引用本身当键，改用 `index`+部位拼出的字符串键（`tapKey`/`holdHeadKey`/`holdTailKey`），
+   *  build 阶段与判定阶段各自独立算出同一个字符串，不依赖共享的对象引用。 */
+  private adaptivePrecedingEndTimes: Map<string, number> = new Map()
 
   loadBeatmap(beatmap: Beatmap): void {
     this.beatmapRef = beatmap
@@ -142,6 +171,48 @@ export class ManiaRuleset implements ModeRuleset {
     this.healthProcessor = new ManiaHealthProcessor(this.firstObjectTimeMs, 0)
     // NoFail 等价否决：真正的失败流程属于 21 号票，同 `OsuRuleset.ts` 的范围缩减理由。
     this.healthProcessor.applyBeatmap(descriptors, { hpSetting: beatmap.difficulty.hpDrainRate })
+
+    // Adaptive Speed：tap/长条头/长条尾都参与（见 `adaptivePrecedingEndTimes` 字段注释）。
+    const adaptiveApplicable: { hitObject: string; endTimeMs: number }[] = []
+    for (const o of objects) {
+      if (o.kind === 'tap') adaptiveApplicable.push({ hitObject: adaptiveTapKey(o.index), endTimeMs: o.time })
+      else {
+        adaptiveApplicable.push({ hitObject: adaptiveHoldHeadKey(o.index), endTimeMs: o.headTime })
+        adaptiveApplicable.push({ hitObject: adaptiveHoldTailKey(o.index), endTimeMs: o.tailTime })
+      }
+    }
+    this.adaptivePrecedingEndTimes = computePrecedingEndTimes(adaptiveApplicable)
+    this.adaptiveSpeedState = null
+    this.lastAdvanceTimeMs = null
+    this.externalGameplayRate = 1
+  }
+
+  setGameplayRate(rate: number): void {
+    this.externalGameplayRate = rate
+  }
+
+  getGameplayRate(): number {
+    return this.adaptiveSpeedState ? this.adaptiveSpeedState.speedChange : this.externalGameplayRate
+  }
+
+  enableAdaptiveSpeed(initialRate: number): void {
+    this.adaptiveSpeedState = createAdaptiveSpeedState(initialRate)
+    this.lastAdvanceTimeMs = null
+  }
+
+  /** 见 `OsuRuleset.feedAdaptiveSpeed` 同名方法注释——`adaptiveKey` 查不到 preceding end time
+   *  时（ComboBreak 等 `hasHitWindows:false` 的判定不会传 key）是 no-op。 */
+  private feedAdaptiveSpeed(adaptiveKey: string, endTimeMs: number, timeOffsetMs: number, result: HitResult): void {
+    if (!this.adaptiveSpeedState) return
+    const precedingEndTimeMs = this.adaptivePrecedingEndTimes.get(adaptiveKey)
+    if (precedingEndTimeMs === undefined) return
+    const relativeRateChange = getRelativeRateChange({
+      isHit: this.isHitResult(result),
+      hitObjectEndTimeMs: endTimeMs,
+      precedingEndTimeMs,
+      timeAbsoluteMs: endTimeMs + timeOffsetMs,
+    })
+    this.adaptiveSpeedState = pushHitResult(this.adaptiveSpeedState, relativeRateChange).state
   }
 
   private toColumnObject(object: HitObject, column: number, index: number): ManiaColumnObject {
@@ -191,6 +262,12 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   advance(trackTimeMs: number): void {
+    if (this.adaptiveSpeedState) {
+      const elapsedMs = this.lastAdvanceTimeMs === null ? 0 : trackTimeMs - this.lastAdvanceTimeMs
+      this.adaptiveSpeedState = stepFrame(this.adaptiveSpeedState, elapsedMs)
+    }
+    this.lastAdvanceTimeMs = trackTimeMs
+
     for (const o of this.objects) {
       if (o.kind === 'tap') {
         if (o.judged) continue
@@ -286,7 +363,7 @@ export class ManiaRuleset implements ModeRuleset {
     hold.tailJudged = true
     hold.tailResult = capped
     this.judgedCount++
-    this.applyJudgement(capped, HitResult.Perfect, rawOffset, hold.tailTime, true)
+    this.applyJudgement(capped, HitResult.Perfect, rawOffset, hold.tailTime, true, adaptiveHoldTailKey(hold.index))
 
     if (!hold.bodyJudged) {
       if (capped === HitResult.Miss) {
@@ -328,7 +405,7 @@ export class ManiaRuleset implements ModeRuleset {
     tap.judged = true
     tap.result = result
     this.judgedCount++
-    this.applyJudgement(result, HitResult.Perfect, offset, tap.time, false)
+    this.applyJudgement(result, HitResult.Perfect, offset, tap.time, false, adaptiveTapKey(tap.index))
     this.maybeAdvanceCursor(tap.column)
   }
 
@@ -336,17 +413,24 @@ export class ManiaRuleset implements ModeRuleset {
     hold.headJudged = true
     hold.headResult = result
     this.judgedCount++
-    this.applyJudgement(result, HitResult.Perfect, offset, hold.headTime, true)
+    this.applyJudgement(result, HitResult.Perfect, offset, hold.headTime, true, adaptiveHoldHeadKey(hold.index))
     // 头判定不会让长条整体离开游标——尾还没判定，见 loadBeatmap 里 columnQueues 的排队策略。
   }
 
-  private applyJudgement(result: HitResult, maxResult: HitResult, timeOffsetMs: number, endTimeMs: number, maniaIsHeadOrTail: boolean): void {
+  private applyJudgement(
+    result: HitResult,
+    maxResult: HitResult,
+    timeOffsetMs: number,
+    endTimeMs: number,
+    maniaIsHeadOrTail: boolean,
+    adaptiveKey?: string,
+  ): void {
     const init: JudgementResultInit = {
       type: result,
       maxResult,
       timeOffsetMs,
       endTimeMs,
-      gameplayRate: 1,
+      gameplayRate: this.getGameplayRate(),
       hasHitWindows: maxResult !== HitResult.IgnoreHit,
       maniaIsHeadOrTail,
     }
@@ -354,6 +438,9 @@ export class ManiaRuleset implements ModeRuleset {
     // 固定顺序，对照官方 Player.cs 与 `OsuRuleset.ts` 同一条注释：HealthProcessor 先跑。
     this.healthProcessor.applyResult(judgementResult)
     this.scoreProcessor.applyResult(judgementResult)
+    if (adaptiveKey !== undefined && init.hasHitWindows) {
+      this.feedAdaptiveSpeed(adaptiveKey, endTimeMs, timeOffsetMs, result)
+    }
   }
 
   private maybeAdvanceCursor(column: number): void {
@@ -372,6 +459,7 @@ export class ManiaRuleset implements ModeRuleset {
     return {
       totalScore: this.scoreProcessor.totalScore,
       accuracy: this.scoreProcessor.accuracy,
+      maximumAccuracy: this.scoreProcessor.maximumAccuracy,
       combo: this.scoreProcessor.combo,
       highestCombo: this.scoreProcessor.highestCombo,
       health: this.healthProcessor.health,
@@ -397,6 +485,10 @@ export class ManiaRuleset implements ModeRuleset {
     this.columnCursor = []
     this.judgedCount = 0
     this.totalCount = 0
+    this.adaptiveSpeedState = null
+    this.adaptivePrecedingEndTimes = new Map()
+    this.lastAdvanceTimeMs = null
+    this.externalGameplayRate = 1
   }
 
   /** 渲染器只读消费——同 `OsuRuleset.circleStates` 的接线方式。 */

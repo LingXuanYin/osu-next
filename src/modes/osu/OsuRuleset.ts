@@ -62,6 +62,14 @@ import { createJudgementResult, type JudgementDescriptor, type JudgementResult, 
 import { buildSliderModel, sliderNestedRelativePosition } from './sliderObjects.ts'
 import { CursorTrack } from './cursorTrack.ts'
 import type { ModeRuleset, ModeRulesetScoreState } from '../types.ts'
+import {
+  createAdaptiveSpeedState,
+  getRelativeRateChange,
+  pushHitResult,
+  stepFrame,
+  computePrecedingEndTimes,
+  type AdaptiveSpeedState,
+} from '../../mods/adaptiveSpeedRate.ts'
 
 /** 官方 `OsuHitObject.StackOffset => StackHeight * Scale * -6.4f`——两个分量（x/y）用同一个标量，
  *  对角线方向的错位。渲染与判定必须读同一个已经加过这份偏移的坐标，不能各算各的。 */
@@ -222,6 +230,19 @@ export class OsuRuleset implements ModeRuleset {
   private cursor = new CursorTrack()
   private scoreProcessor = new OsuScoreProcessor()
   private healthProcessor = new OsuHealthProcessor(0, 0)
+  /** 23b 号票：由 `Gameplay.svelte` 每帧 `setGameplayRate()` 推入的当前速率——Adaptive Speed
+   *  启用后不再读它（`getGameplayRate()` 改读 `adaptiveSpeedState.speedChange`），但仍然接受
+   *  写入（无害的死写），不需要为了忽略它而在调用方加特判。 */
+  private externalGameplayRate = 1
+  /** 非 null 表示 Adaptive Speed 已启用，见 `enableAdaptiveSpeed()`。 */
+  private adaptiveSpeedState: AdaptiveSpeedState | null = null
+  /** Adaptive Speed 帧间阻尼演进需要的"上一帧谱面时间"——首帧（`null`）不演进，等价官方
+   *  `Update(Playfield)` 第一次调用时 `ElapsedFrameTime` 恒为 0 的边界。 */
+  private lastAdvanceTimeMs: number | null = null
+  /** 对应官方 `ModAdaptiveSpeed.precedingEndTimes`：只登记 `hasHitWindows` 的物件（圆圈/滑条头，
+   *  见 `judgeCircle` 调用点），键就是 `OsuCircleState` 引用本身——`loadBeatmap` 时随 `circles`
+   *  一起建好，不随 Adaptive Speed 是否启用而变化（启用与否只影响要不要读它）。 */
+  private adaptivePrecedingEndTimes: Map<OsuCircleState, number> = new Map()
 
   loadBeatmap(beatmap: Beatmap): void {
     const scale = csToScale(beatmap.difficulty.circleSize)
@@ -394,6 +415,43 @@ export class OsuRuleset implements ModeRuleset {
     const drainStartTime = beatmap.hitObjects.length > 0 ? beatmap.hitObjects[0]!.time : 0
     this.healthProcessor = new OsuHealthProcessor(drainStartTime, 0)
     this.healthProcessor.applyBeatmap(descriptors, { hpSetting: beatmap.difficulty.hpDrainRate })
+
+    // Adaptive Speed：对应官方 `ModAdaptiveSpeed.ApplyToBeatmap`——只有圆圈/滑条头
+    // （`judgeCircle` 的 `hasHitWindows:true`）参与，见类字段注释。
+    this.adaptivePrecedingEndTimes = computePrecedingEndTimes(circles.map((c) => ({ hitObject: c, endTimeMs: c.time })))
+    this.adaptiveSpeedState = null
+    this.lastAdvanceTimeMs = null
+    this.externalGameplayRate = 1
+  }
+
+  setGameplayRate(rate: number): void {
+    this.externalGameplayRate = rate
+  }
+
+  getGameplayRate(): number {
+    return this.adaptiveSpeedState ? this.adaptiveSpeedState.speedChange : this.externalGameplayRate
+  }
+
+  enableAdaptiveSpeed(initialRate: number): void {
+    this.adaptiveSpeedState = createAdaptiveSpeedState(initialRate)
+    this.lastAdvanceTimeMs = null
+  }
+
+  /** 对应官方 `ModAdaptiveSpeed.ApplyToDrawableHitObject` 的 `OnNewResult` 分支——只有登记在
+   *  `adaptivePrecedingEndTimes` 里的物件（`hasHitWindows:true`）才参与，其余物件（滑条 tick/尾、
+   *  转盘）调用这个方法时会因为查不到 preceding end time 而直接是 no-op，等价官方
+   *  `shouldProcessResult` 的 `precedingEndTimes.ContainsKey` 检查。 */
+  private feedAdaptiveSpeed(hitObject: OsuCircleState, endTimeMs: number, timeOffsetMs: number, result: HitResult): void {
+    if (!this.adaptiveSpeedState) return
+    const precedingEndTimeMs = this.adaptivePrecedingEndTimes.get(hitObject)
+    if (precedingEndTimeMs === undefined) return
+    const relativeRateChange = getRelativeRateChange({
+      isHit: isHit(result),
+      hitObjectEndTimeMs: endTimeMs,
+      precedingEndTimeMs,
+      timeAbsoluteMs: endTimeMs + timeOffsetMs,
+    })
+    this.adaptiveSpeedState = pushHitResult(this.adaptiveSpeedState, relativeRateChange).state
   }
 
   getRecommendedStartTimeMs(): number {
@@ -406,6 +464,16 @@ export class OsuRuleset implements ModeRuleset {
   }
 
   advance(trackTimeMs: number): void {
+    // Adaptive Speed：对应官方 `ModAdaptiveSpeed.Update(Playfield)`——每帧把 `speedChange` 向
+    // `targetRate` 阻尼推进，`elapsedFrameTimeMs` 与官方 `Clock.ElapsedFrameTime` 同源
+    // （同一条谱面时钟前后两帧的差值）。首帧（`lastAdvanceTimeMs===null`）没有"上一帧"，
+    // 按 0 处理——等价游戏刚开始那一帧的边界。
+    if (this.adaptiveSpeedState) {
+      const elapsedMs = this.lastAdvanceTimeMs === null ? 0 : trackTimeMs - this.lastAdvanceTimeMs
+      this.adaptiveSpeedState = stepFrame(this.adaptiveSpeedState, elapsedMs)
+    }
+    this.lastAdvanceTimeMs = trackTimeMs
+
     for (const c of this.circles) {
       if (c.judged) continue
       const timeOffsetMs = trackTimeMs - c.time
@@ -475,6 +543,7 @@ export class OsuRuleset implements ModeRuleset {
     return {
       totalScore: this.scoreProcessor.totalScore,
       accuracy: this.scoreProcessor.accuracy,
+      maximumAccuracy: this.scoreProcessor.maximumAccuracy,
       combo: this.scoreProcessor.combo,
       highestCombo: this.scoreProcessor.highestCombo,
       health: this.healthProcessor.health,
@@ -500,6 +569,10 @@ export class OsuRuleset implements ModeRuleset {
     this.judgedCount = 0
     this.totalJudgeableCount = 0
     this.cursor = new CursorTrack()
+    this.adaptiveSpeedState = null
+    this.adaptivePrecedingEndTimes = new Map()
+    this.lastAdvanceTimeMs = null
+    this.externalGameplayRate = 1
   }
 
   /** 渲染器只读消费——普通圆圈与滑条头混在一起（渲染表现相同，见 `OsuCircleState.sliderRef` 注释）。 */
@@ -529,7 +602,7 @@ export class OsuRuleset implements ModeRuleset {
       maxResult: HitResult.Great,
       timeOffsetMs,
       endTimeMs: circle.time,
-      gameplayRate: 1,
+      gameplayRate: this.getGameplayRate(),
       position,
       hitObject: circle,
       hasHitWindows: true,
@@ -537,6 +610,7 @@ export class OsuRuleset implements ModeRuleset {
     const judgementResult: JudgementResult = createJudgementResult(init)
     this.healthProcessor.applyResult(judgementResult)
     this.scoreProcessor.applyResult(judgementResult)
+    this.feedAdaptiveSpeed(circle, circle.time, timeOffsetMs, result)
 
     if (circle.sliderRef && position && isHit(result)) {
       this.postProcessHeadJudgement(circle.sliderRef, position, circle.time + timeOffsetMs)
@@ -658,7 +732,7 @@ export class OsuRuleset implements ModeRuleset {
       maxResult,
       timeOffsetMs,
       endTimeMs: n.time,
-      gameplayRate: 1,
+      gameplayRate: this.getGameplayRate(),
       hitObject: n,
       hasHitWindows: false,
       osuSliderPart: n.kind === 'tick' ? 'tick' : 'end',
@@ -765,7 +839,7 @@ export class OsuRuleset implements ModeRuleset {
       maxResult,
       timeOffsetMs,
       endTimeMs: t.nominalTime,
-      gameplayRate: 1,
+      gameplayRate: this.getGameplayRate(),
       hitObject: t,
       hasHitWindows: false,
     })
@@ -782,7 +856,7 @@ export class OsuRuleset implements ModeRuleset {
       maxResult: HitResult.Great,
       timeOffsetMs,
       endTimeMs: spinner.endTime,
-      gameplayRate: 1,
+      gameplayRate: this.getGameplayRate(),
       hitObject: spinner,
       hasHitWindows: false,
     })

@@ -75,6 +75,11 @@ export class CatchRuleset implements ModeRuleset {
   private gameplayEndTimeMs = 0
   private breaks: readonly { startTime: number; endTime: number }[] = []
 
+  /** 23b 号票：`setGameplayRate` 推入的当前速率——catch 没有时间判定窗（`hasHitWindows` 恒
+   *  false），永不生成 `hitEvents`（见类头注释），这个字段因此没有可观察效果，但接口要求四个模式
+   *  都实现，为了不让 catch 悄悄停留在"硬编码 1"而保留（票面明确点名 catch 的 2 处）。catch 官方
+   *  也没有注册 Adaptive Speed，不需要 `enableAdaptiveSpeed`。 */
+  private externalGameplayRate = 1
   private catcherXState = PLAYFIELD_WIDTH / 2
   private moveLeftPressed = false
   private moveRightPressed = false
@@ -171,6 +176,7 @@ export class CatchRuleset implements ModeRuleset {
     return {
       totalScore: this.scoreProcessor.totalScore,
       accuracy: this.scoreProcessor.accuracy,
+      maximumAccuracy: this.scoreProcessor.maximumAccuracy,
       combo: this.scoreProcessor.combo,
       highestCombo: this.scoreProcessor.highestCombo,
       health: this.healthProcessor.health,
@@ -196,6 +202,15 @@ export class CatchRuleset implements ModeRuleset {
   dispose(): void {
     this.objects = []
     this.judgedCount = 0
+    this.externalGameplayRate = 1
+  }
+
+  setGameplayRate(rate: number): void {
+    this.externalGameplayRate = rate
+  }
+
+  getGameplayRate(): number {
+    return this.externalGameplayRate
   }
 
   /** 渲染器只读消费。 */
@@ -289,7 +304,7 @@ export class CatchRuleset implements ModeRuleset {
       // （UnstableRate/误差条）不会读这个字段。
       timeOffsetMs: 0,
       endTimeMs: o.time,
-      gameplayRate: 1,
+      gameplayRate: this.getGameplayRate(),
       position: { x: o.x, y: 0 },
       hitObject: o,
       hasHitWindows: false,

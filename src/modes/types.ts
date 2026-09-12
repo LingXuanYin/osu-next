@@ -18,6 +18,11 @@ import type { ScoreRank } from '../scoring/rank.ts'
 export interface ModeRulesetScoreState {
   totalScore: number
   accuracy: number
+  /** 23b 号票补齐：`ScoreProcessor.maximumAccuracy`（"如果从此刻起全部拿到最高判定，最终 accuracy
+   *  会是多少"）——Accuracy Challenge 的 `AccuracyMode.MaximumAchievable` 档需要它
+   *  （见 `src/mods/accuracyChallenge.ts` 的 `pickAccuracyForMode`），此前四个 ruleset 内部都已经
+   *  持有这个值（`ScoreProcessor.maximumAccuracy` 字段），只是没有透传到这里。 */
+  maximumAccuracy: number
   combo: number
   highestCombo: number
   /** 0..1。 */
@@ -63,6 +68,33 @@ export interface ModeRuleset {
   getScoreState(): ModeRulesetScoreState
   /** 这一局是否已经打完（最后一个可判定物件已经有结果，无论是命中还是自动 miss）。 */
   isComplete(): boolean
+  /**
+   * 23b 号票：`Gameplay.svelte` 每帧调用，把当前真实时钟速率（官方 `GameplayClockExtensions.
+   * GetTrueGameplayRate()` 的等价物）同步进 ruleset——真实判定发生时（不是 `loadBeatmap` 里
+   * 满分模拟用的 `descriptors`，那份官方模拟路径本来就不设置 `GameplayRate`，见 `DrawableHitObject.
+   * ApplyResult<T>` 里只在真实判定时写 `Result.GameplayRate = ... GetTrueGameplayRate()`，
+   * `JudgementProcessor.SimulateAutoplay` 走的 `CreateResult` 从不碰这个字段）用它填充
+   * `HitEvent.gameplayRate`，而不是硬编码 1。恒定速率 mod（DT/HT/NC/DC）与 Wind Up/Wind Down
+   * 由 `Gameplay.svelte` 在外部算好速率后调用它；Adaptive Speed 启用后（见 `enableAdaptiveSpeed`）
+   * 由 ruleset 自己接管演进，这个方法此时的入参会被忽略。
+   */
+  setGameplayRate(rate: number): void
+  /**
+   * 读取当前生效的 gameplayRate——普通模式下等于上一次 `setGameplayRate` 设的值；Adaptive Speed
+   * 启用后是 ruleset 内部按 `src/mods/adaptiveSpeedRate.ts` 逐判定/逐帧演进的 `speedChange`。
+   * 调用方每帧读它去驱动 `AudioClock.setRate()`——"先问 ruleset 要当前速率，再把它写回时钟与
+   * 下一帧的 setGameplayRate"这个顺序,是 Adaptive Speed 下唯一能让"驱动时钟的速率"与"HitEvent
+   * 里记录的速率"始终一致的做法（ruleset 才是这条速率真正的权威来源）。
+   */
+  getGameplayRate(): number
+  /**
+   * 23b 号票：启用 Adaptive Speed 的判定反馈闭环（`pushHitResult`/`getRelativeRateChange`，
+   * 见 `src/mods/adaptiveSpeedRate.ts`）——只应该在 `loadBeatmap` 之后、真正开始游玩之前调用一次。
+   * 启用后 `getGameplayRate()` 改为返回内部 `speedChange`，`advance()` 每帧驱动阻尼演进。
+   * 可选：**catch 官方没有注册 `ModAdaptiveSpeed`**（05 号草稿 §1 已核实），`CatchRuleset`
+   * 不需要实现这个方法——调用方（`registry.ts`/`Gameplay.svelte`）不会在 catch 上调用它。
+   */
+  enableAdaptiveSpeed?(initialRate: number): void
   /** 释放内部引用。对应接缝的「释放」。纯逻辑层没有需要显式销毁的 GPU/DOM 资源——那是渲染器
    *  （`OsuPlayfieldRenderer` 等）的职责，本方法只清空自己持有的谱面/判定状态数组。 */
   dispose(): void
