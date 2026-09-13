@@ -135,24 +135,24 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   private currentRulesetForLayout: ManiaRuleset | null = null
 
-  /** 画布像素 → 列号（`columnScreenX` 的反函数，见 `columns.ts` 头注释"两套坐标系互不相交"）。
-   *  找不到任何舞台覆盖该像素时返回 `column: -1`——`ManiaRuleset.applyInput` 对越界列号直接
-   *  no-op，调用方不需要在这里再判一次。**这条通道只是鼠标点击的降级后备**（25b 号票正文
-   *  第 5 条）：真实键盘输入走 `modes/mania/input.ts` 的 `attachManiaInput`（经
-   *  `registry.ts` 的 `attachModeSpecificInput` 挂载），本函数对非 `'down'` 的 `kind`
-   *  恒返回 `null`——降级后备天生没有"松开"语义，长条尾判在这条通道下仍然只能靠 `advance()`
-   *  的自动 miss 兜底。 */
-  toModelInput(canvasX: number, canvasY: number, timeMs: number, kind: 'down' | 'move' | 'up'): ManiaInputEvent | null {
-    if (kind !== 'down') return null
-    const xLogical = (canvasX - this.layout.gameOffsetX) / this.layout.gameScale
-    for (const box of this.layout.stages) {
-      if (xLogical < box.leftLogical || xLogical >= box.leftLogical + box.widthLogical) continue
-      const local = Math.floor((xLogical - box.leftLogical) / (box.widthLogical / box.columns))
-      const clampedLocal = Math.min(box.columns - 1, Math.max(0, local))
-      const globalColumn = box.stageIndex === 0 ? clampedLocal : box.columns + clampedLocal
-      return { column: globalColumn, action: 'press', timeMs }
-    }
-    return { column: -1, action: 'press', timeMs }
+  /** **恒返回 `null`——25c 号票第 2 条收口**：这里曾经是"鼠标点击→猜光标所在列"的降级后备
+   *  （25b 号票正文第 5 条），但核实官方 `osu.Game.Rulesets.Mania/UI/ManiaTouchInputArea.cs`
+   *  （`git show pinned-b11b274d:osu.Game.Rulesets.Mania/UI/ManiaTouchInputArea.cs` 只读核对）
+   *  发现：桌面键鼠玩家在官方实现里完全没有这回事——
+   *    1. `ColumnInputReceptor` 只覆写 `OnTouchDown`/`OnTouchUp`（真实触屏事件），不覆写任何鼠标
+   *       事件处理函数；`OnKeyDown` 反而是"按了键盘就把这层覆盖藏起来"（`Hide()`）。
+   *    2. 这层覆盖本身默认不挂载：`DrawableManiaRuleset.updateMobileLayout()` 只在
+   *       `ManiaRulesetSetting.TouchOverlay` 为真时才 `Add(touchInputArea)`，而
+   *       `ManiaRulesetConfigManager.InitialiseDefaults()` 把它的默认值设成 `false`
+   *       （`git show pinned-b11b274d:osu.Game.Rulesets.Mania/Configuration/ManiaRulesetConfigManager.cs`
+   *       核对；唯一会把它置真的路径是迁移一个已废弃的 `LandscapeWithOverlay` 布局设置，
+   *       不是"检测到桌面平台就打开"）。
+   *  本仓不做官方没有的行为：光标停在某一列上按 osu! 键位的 Z/X（`InputCapture.ts` 的降级后备
+   *  会对任何模式都产出一次 `'down'`，见该文件头注释）不应该判中 mania 的任何一列，之前的实现会
+   *  误判——真实键盘输入走 `modes/mania/input.ts` 的 `attachManiaInput`
+   *  （经 `registry.ts` 的 `attachModeSpecificInput` 挂载），才是 mania 唯一的输入源。 */
+  toModelInput(_canvasX: number, _canvasY: number, _timeMs: number, _kind: 'down' | 'move' | 'up'): ManiaInputEvent | null {
+    return null
   }
 
   render(modeRuleset: ModeRuleset, trackTimeMs: number): void {

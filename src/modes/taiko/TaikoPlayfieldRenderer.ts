@@ -36,10 +36,10 @@ import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
-import { correctedTrackTimeMs, HeldActionTracker } from '../../engine/InputCapture.ts'
+import { correctedTrackTimeMs, HeldActionTracker, PointerButtonsTracker } from '../../engine/InputCapture.ts'
 import type { AudioClock } from '../../engine/AudioClock.ts'
 import { resolveRulesetBindings, type RulesetScope } from '../../settings/keybinds.ts'
-import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../../settings/inputEvents.ts'
+import { physicalKeyFromKeyboardEvent, buttonIndexToButtonsBit } from '../../settings/inputEvents.ts'
 import { getSetting, subscribeSetting } from '../../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 
@@ -210,7 +210,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     const handleRelease = (key: string | null, timeStampMs: number): void => {
       if (key === null) return
-      const released = tracker.release(key)
+      const released = tracker.release(bindings, key)
       for (const action of released) dispatch(action, 'release', timeStampMs)
     }
 
@@ -221,21 +221,46 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const onKeyUp = (e: KeyboardEvent): void => {
       handleRelease(physicalKeyFromKeyboardEvent(e), e.timeStamp)
     }
-    // 默认键位含鼠标左右键（`TAIKO_DEFAULTS`：`centreLeft`=[f,mouseleft]，`rimLeft`=[d,mouseright]）——
+
+    // 25c 号票第 1 条：默认键位含鼠标左右键（`TAIKO_DEFAULTS`：`centreLeft`=[f,mouseleft]，
+    // `rimLeft`=[d,mouseright]）——同时按住两者是"和弦"，浏览器不会为第二个键单独发
+    // `pointerdown`/`pointerup`（`InputCapture.ts` 头注释同一条 W3C 出处），改用
+    // `PointerButtonsTracker`（`InputCapture.ts` 导出，三处共用）对比 `buttons` 位掩码。
+    const pointerButtons = new PointerButtonsTracker()
+    const handleButtonsDiff = (diff: { pressed: string[]; released: string[] }, timeStampMs: number): void => {
+      for (const key of diff.released) handleRelease(key, timeStampMs)
+      for (const key of diff.pressed) handlePress(key, timeStampMs)
+    }
+
     // 挂在 `target` 而不是 `window`，与 `InputCapture.ts` 的 `pointerdown` 同一约定（按下只认发生在
     // 画布内的点击）；松开挂 `window`，画布外松手也要闭合状态。
+    // `e.buttons` 兜底 `e.button`——见 `inputEvents.ts` `buttonIndexToButtonsBit` 头注释：
+    // 真实 `pointerdown` 的 `buttons` 不可能是 0，兜底只为兼容历史上"只填 `button`"的合成事件。
     const onPointerDown = (e: PointerEvent): void => {
-      handlePress(physicalKeyFromMouseButton(e.button), e.timeStamp)
+      handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), buttonIndexToButtonsBit(e.button)), e.timeStamp)
+    }
+    // target 内的 pointermove：本模式不需要光标位置，只用来发现"和弦"按下/松开。
+    // 只放行这次事件本身变化的那一个按键的位（`buttonIndexToButtonsBit(e.button)`，`button`=-1 时为 0）
+    // ——见 `InputCapture.ts` 的 `onPointerMove` 同一处注释：拖入 target 的那次 `pointermove` 不携带
+    // 按键状态变化，不能认成按下；随后在 target 内按下另一个键时，也不能把 target 外按下的键顺带认下。
+    const onPointerMove = (e: PointerEvent): void => {
+      handleButtonsDiff(pointerButtons.update(e.buttons, buttonIndexToButtonsBit(e.button)), e.timeStamp)
     }
     const onPointerUp = (e: PointerEvent): void => {
-      handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+      handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
+    }
+    // window 级别：画布外发生的"和弦"松开也要认（`pressableBits=0`，绝不据此认定新按下）。
+    const onWindowPointerMove = (e: PointerEvent): void => {
+      handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
     }
     const onPointerCancel = (e: PointerEvent): void => {
-      handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+      // 25c 号票第 4 条：cancel 等价于"全部按键已松开"，不读 e.buttons。
+      handleButtonsDiff({ pressed: [], released: pointerButtons.update(0, 0).released }, e.timeStamp)
     }
 
     const forceReleaseAll = (timeStampMs: number): void => {
       const released = tracker.releaseAll()
+      pointerButtons.reset()
       for (const action of released) dispatch(action, 'release', timeStampMs)
     }
     const onBlur = (): void => forceReleaseAll(performance.now())
@@ -243,6 +268,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp, true)
     target.addEventListener('pointerdown', onPointerDown, true)
+    target.addEventListener('pointermove', onPointerMove, true)
+    window.addEventListener('pointermove', onWindowPointerMove, true)
     window.addEventListener('pointerup', onPointerUp, true)
     window.addEventListener('pointercancel', onPointerCancel, true)
     window.addEventListener('blur', onBlur)
@@ -255,6 +282,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         window.removeEventListener('keydown', onKeyDown, true)
         window.removeEventListener('keyup', onKeyUp, true)
         target.removeEventListener('pointerdown', onPointerDown, true)
+        target.removeEventListener('pointermove', onPointerMove, true)
+        window.removeEventListener('pointermove', onWindowPointerMove, true)
         window.removeEventListener('pointerup', onPointerUp, true)
         window.removeEventListener('pointercancel', onPointerCancel, true)
         window.removeEventListener('blur', onBlur)

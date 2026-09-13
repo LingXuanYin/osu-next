@@ -8,9 +8,7 @@
 // 25b 号票：本文件由 `src/modes/registry.ts` 的 `attachModeSpecificInput('catch', ...)` 挂载，
 // `Gameplay.svelte` 不再需要认识 catch 的存在（"游玩屏不 import 任何具体模式"，见
 // `ModeRenderer.ts` 头注释）——`CatchPlayfieldRenderer.toModelInput` 现在恒返回 `null`，见该文件
-// 头注释；本文件才是唯一真正驱动接盘移动的通道。`CATCH_INPUT_WIRING` 是接线落地前的信号常量，
-// 现已由 `registry.ts` 直接按 `mode === 'catch'` 分派取代，不再被读取，保留导出只是不无谓破坏
-// 可能存在的外部引用。
+// 头注释；本文件才是唯一真正驱动接盘移动的通道。
 //
 // 键位不再硬编码：读 32 号票的 `resolveRulesetBindings(catchScope, overrides)` + `matchActions`
 // + `HeldActionTracker`（`InputCapture.ts` 导出，"同一份"追踪按下/松开语义，见该文件类头注释），
@@ -23,17 +21,21 @@
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Catch/CatchInputManager.cs` 核对），
 // `HeldActionTracker` 已经实现了这条判据（"绑定给它的全部物理键都松开才算松开"），本文件不需要
 // 自己再判一次。
+//
+// **25c 号票第 1 条**：Dash 默认绑了鼠标左键，与 osu! 的 `leftButton`（同样是 mouseleft）在物理键
+// 层面天然重叠，但更根本的问题是鼠标"和弦"——同时按住左键（Dash）与另一个鼠标键时，浏览器不再
+// 为第二个键单独发 `pointerdown`/`pointerup`（`InputCapture.ts` 头注释同一条 W3C 出处），旧实现
+// 只看 `e.button` 会漏掉这类变化，Dash 卡在"一直按住"。改用 `PointerButtonsTracker`
+// （`InputCapture.ts` 导出，三处共用同一份实现）对比 `buttons` 位掩码——`target` 上新增
+// `pointermove` 监听（本来没有，因为 catch 不需要光标位置，这里只用它来发现"和弦"按下/松开）。
 
 import type { CatchRuleset } from './CatchRuleset.ts'
 import { resolveRulesetBindings, type RulesetScope } from '../../settings/keybinds.ts'
-import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../../settings/inputEvents.ts'
+import { physicalKeyFromKeyboardEvent, buttonIndexToButtonsBit } from '../../settings/inputEvents.ts'
 import { getSetting, subscribeSetting } from '../../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
-import { correctedTrackTimeMs, HeldActionTracker } from '../../engine/InputCapture.ts'
+import { correctedTrackTimeMs, HeldActionTracker, PointerButtonsTracker } from '../../engine/InputCapture.ts'
 import type { AudioClock } from '../../engine/AudioClock.ts'
-
-/** 供历史引用兼容保留——已不再被 `registry.ts` 读取，见文件头注释。 */
-export const CATCH_INPUT_WIRING = { keymap: null } as const
 
 export interface CatchInputHandle {
   detach(): void
@@ -71,7 +73,7 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
 
   function handleRelease(key: string | null, timeStampMs: number): void {
     if (key === null) return
-    const released = tracker.release(key)
+    const released = tracker.release(bindings, key)
     for (const action of released) dispatch(action, false, timeStampMs)
   }
 
@@ -84,24 +86,49 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
     handleRelease(physicalKeyFromKeyboardEvent(e), e.timeStamp)
   }
 
+  const pointerButtons = new PointerButtonsTracker()
+
+  function handleButtonsDiff(diff: { pressed: string[]; released: string[] }, timeStampMs: number): void {
+    for (const key of diff.released) handleRelease(key, timeStampMs)
+    for (const key of diff.pressed) handlePress(key, timeStampMs)
+  }
+
   // 鼠标左键（Dash 的默认第二槽位）：与键盘走同一套 tracker，不单独硬编码"pointerdown 恒等于
   // dash"——`toModelInput` 恒 `null`（见 `CatchPlayfieldRenderer.ts`），这条通道不会和它赛跑。
   function onPointerDown(e: PointerEvent): void {
-    handlePress(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    // `e.buttons` 兜底 `e.button`——见 `inputEvents.ts` `buttonIndexToButtonsBit` 头注释：
+    // 真实 `pointerdown` 的 `buttons` 不可能是 0，兜底只为兼容历史上"只填 `button`"的合成事件。
+    handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), buttonIndexToButtonsBit(e.button)), e.timeStamp)
+  }
+
+  // target 内的 pointermove：本模式不需要光标位置，只用来发现"和弦"按下/松开（见文件头注释
+  // 25c 号票第 1 条）。
+  function onPointerMove(e: PointerEvent): void {
+    // 只放行这次事件本身变化的那一个按键的位（`buttonIndexToButtonsBit(e.button)`，`button`=-1 时为 0）
+    // ——见 `InputCapture.ts` 的 `onPointerMove` 同一处注释：拖入 target 的那次 `pointermove` 不携带
+    // 按键状态变化，不能认成按下；随后在 target 内按下另一个键时，也不能把 target 外按下的键顺带认下。
+    handleButtonsDiff(pointerButtons.update(e.buttons, buttonIndexToButtonsBit(e.button)), e.timeStamp)
   }
 
   // 挂 window，不是 target：画布外松开同样必须闭合状态，否则跑出画布的一次松开会让接盘卡在
-  // "还在冲刺/还在移动"（与 `InputCapture.ts` 同一条理由）。
+  // "还在冲刺/还在移动"（与 `InputCapture.ts` 同一条理由）。`onWindowPointerMove` 同一条理由——
+  // 画布外发生的"和弦"松开也要认（`pressableBits=0`，绝不据此认定新按下）。
   function onPointerUp(e: PointerEvent): void {
-    handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
+  }
+
+  function onWindowPointerMove(e: PointerEvent): void {
+    handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
   }
 
   function onPointerCancel(e: PointerEvent): void {
-    handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    // 25c 号票第 4 条：cancel 等价于"全部按键已松开"，不读 e.buttons。
+    handleButtonsDiff({ pressed: [], released: pointerButtons.update(0, 0).released }, e.timeStamp)
   }
 
   function forceReleaseAll(timeStampMs: number): void {
     const released = tracker.releaseAll()
+    pointerButtons.reset()
     for (const action of released) dispatch(action, false, timeStampMs)
   }
 
@@ -112,6 +139,8 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
   window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('keyup', onKeyUp, true)
   target.addEventListener('pointerdown', onPointerDown, true)
+  target.addEventListener('pointermove', onPointerMove, true)
+  window.addEventListener('pointermove', onWindowPointerMove, true)
   window.addEventListener('pointerup', onPointerUp, true)
   window.addEventListener('pointercancel', onPointerCancel, true)
   window.addEventListener('blur', onBlur)
@@ -124,6 +153,8 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp, true)
       target.removeEventListener('pointerdown', onPointerDown, true)
+      target.removeEventListener('pointermove', onPointerMove, true)
+      window.removeEventListener('pointermove', onWindowPointerMove, true)
       window.removeEventListener('pointerup', onPointerUp, true)
       window.removeEventListener('pointercancel', onPointerCancel, true)
       window.removeEventListener('blur', onBlur)

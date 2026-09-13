@@ -13,9 +13,8 @@
 // 输入没有兴趣，忽略它"。`Gameplay.svelte` 见到 `null` 直接 return，不转发给
 // `ModeRuleset.applyInput()`。三个模式的语义：
 //   - osu!：`kind` 原样带上，三种都消费（滑条跟随/转盘旋转需要 'move'/'up'）。
-//   - mania：非 'down' 返回 `null`——真实判定输入走 `attachModeSpecificInput` 通道
-//     （`registry.ts`），这里只是鼠标点击的降级后备，且降级后备天生没有"松开"语义。mania 默认键位
-//     不含鼠标按键，这条后备与 `attachManiaInput` 不会对同一次输入各判一次。
+//   - mania：恒返回 `null`（25c 号票起）——真实判定输入只走 `attachModeSpecificInput` 通道
+//     （`registry.ts` → `attachManiaInput`），不再保留"鼠标点列"的降级后备。
 //   - taiko/catch：恒返回 `null`——真实输入完全由各自的 `attachModeSpecificInput` 通道驱动
 //     （taiko 是 `TaikoPlayfieldRenderer.attachInput`，catch 是 `modes/catch/input.ts`）。两者的
 //     默认键位都绑了鼠标按键（taiko `mouseleft`/`mouseright`、catch dash 的 `mouseleft`），若这里

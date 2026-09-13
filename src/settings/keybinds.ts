@@ -77,10 +77,16 @@ const WHEEL_KEYS: ReadonlySet<PhysicalKey> = new Set(['wheelup', 'wheeldown', 'w
 
 export type RulesetName = 'osu' | 'taiko' | 'catch' | 'mania'
 
-/** 游玩动作作用域：`(ruleset, variant)`。`variant` 只有 mania 有意义（列数 1–10，双舞台见
- *  `NOT_IMPLEMENTED_DUAL_STAGE` 注释）；osu!/taiko/catch 固定 `variant = 1`
- *  （官方用 `variant = 0` 表示"唯一变体"，这里用 1 只是避免与"未设置"的 0 值混淆，语义相同）。
- *  出处：draft §2.2「`RealmKeyBinding.RulesetName`/`Variant` 两个持久化维度」。 */
+/** 游玩动作作用域：`(ruleset, variant)`。`variant` 只有 mania 有意义——单舞台是列数 1–10；
+ *  双舞台复用官方 `ManiaRuleset.cs` `enum PlayfieldType` 的编号本身（`Single = 0`、`Dual = 1000`，
+ *  `git show pinned-b11b274d:osu.Game.Rulesets.Mania/ManiaRuleset.cs` 只读核对），
+ *  `variant = 1000 + 2×每舞台列数`（`maniaDualStageVariant`），与单舞台的 1–10 天然不相交，
+ *  不需要额外一个"是不是双舞台"的 boolean 字段——25c 号票补上（此前只有单舞台，见
+ *  `maniaDualStageDefaults`/`isManiaDualStageVariant` 头注释，25b 号票遗留的双舞台键位曾经
+ *  硬编码在 `modes/mania/input.ts`、不走这条可重绑通路，是这张票修的缺口之一）；
+ *  osu!/taiko/catch 固定 `variant = 1`（官方用 `variant = 0` 表示"唯一变体"，这里用 1 只是避免与
+ *  "未设置"的 0 值混淆，语义相同）。出处：draft §2.2「`RealmKeyBinding.RulesetName`/`Variant`
+ *  两个持久化维度」。 */
 export interface RulesetScope {
   readonly ruleset: RulesetName
   readonly variant: number
@@ -146,7 +152,8 @@ const CATCH_DEFAULTS: readonly RulesetDefaultAction[] = [
 ]
 
 // --- mania --- 算法搬自 `VariantMappingGenerator.GenerateKeyBindingsFor` + `SingleStageVariantGenerator`
-// （单舞台；双舞台 `PlayfieldType.Dual` 未实现——本仓 mania ticket 目前只做单舞台 1K–10K，见最终报告缺口）。
+// / `DualStageVariantGenerator`（单舞台 1K–10K + 双舞台，25c 号票补上双舞台——25b 号票只做了单舞台，
+// 双舞台键位曾经硬编码在 `modes/mania/input.ts` 里、不走这条可重绑通路，见该文件最终报告缺口）。
 const MANIA_LEFT_KEYS: readonly PhysicalKey[] = ['a', 's', 'd', 'f']
 const MANIA_RIGHT_KEYS: readonly PhysicalKey[] = ['j', 'k', 'l', 'semicolon']
 // 10K 特殊：向键盘中央扩张而不是向两侧扩张（`SingleStageVariantGenerator` 构造函数的 `variant == 10` 分支）。
@@ -155,22 +162,28 @@ const MANIA_RIGHT_KEYS_10K: readonly PhysicalKey[] = ['n', 'j', 'k', 'l', 'semic
 const MANIA_SPECIAL_KEY: PhysicalKey = 'space'
 
 /** 逐字复刻 `VariantMappingGenerator.GenerateKeyBindingsFor(columns)` 的算法（不是查表）：
- *  左手从 `leftKeys` 末尾往前取 `columns/2`（整数除法）个，中间奇数列插一个特殊键（Space），
+ *  左手从 `leftKeys` 末尾往前取 `columns/2`（整数除法）个，中间奇数列插一个特殊键，
  *  右手从 `rightKeys` 开头往后取 `columns/2` 个；每个动作固定两槽（主键 + 官方 `InputKey.None`
- *  空槽），槽序与官方"先 None 紧跟在主键后"一致。 */
-export function maniaSingleStageDefaults(columns: number): readonly RulesetDefaultAction[] {
-  const leftKeys = columns === 10 ? MANIA_LEFT_KEYS_10K : MANIA_LEFT_KEYS
-  const rightKeys = columns === 10 ? MANIA_RIGHT_KEYS_10K : MANIA_RIGHT_KEYS
+ *  空槽），槽序与官方"先 None 紧跟在主键后"一致。`actionStart`：动作号的起始偏移——双舞台舞台 1
+ *  的动作号从舞台 0 的列数开始（官方 `ActionStart = (ManiaAction)singleStageVariant`，
+ *  `DualStageVariantGenerator.GenerateMappings()`），单舞台恒为 0。 */
+function generateVariantKeyBindings(
+  columns: number,
+  leftKeys: readonly PhysicalKey[],
+  rightKeys: readonly PhysicalKey[],
+  specialKey: PhysicalKey,
+  actionStart: number,
+): RulesetDefaultAction[] {
   const half = Math.floor(columns / 2)
   const out: RulesetDefaultAction[] = []
-  let index = 0
+  let index = actionStart
 
   for (let i = leftKeys.length - half; i < leftKeys.length; i++) {
     out.push({ action: `key${index}`, slots: [chord(leftKeys[i]), null] })
     index++
   }
   if (columns % 2 === 1) {
-    out.push({ action: `key${index}`, slots: [chord(MANIA_SPECIAL_KEY), null] })
+    out.push({ action: `key${index}`, slots: [chord(specialKey), null] })
     index++
   }
   for (let i = 0; i < half; i++) {
@@ -178,6 +191,73 @@ export function maniaSingleStageDefaults(columns: number): readonly RulesetDefau
     index++
   }
   return out
+}
+
+export function maniaSingleStageDefaults(columns: number): readonly RulesetDefaultAction[] {
+  const leftKeys = columns === 10 ? MANIA_LEFT_KEYS_10K : MANIA_LEFT_KEYS
+  const rightKeys = columns === 10 ? MANIA_RIGHT_KEYS_10K : MANIA_RIGHT_KEYS
+  return generateVariantKeyBindings(columns, leftKeys, rightKeys, MANIA_SPECIAL_KEY, 0)
+}
+
+// --- mania 双舞台 ---（`DualStageVariantGenerator.cs`，`git show
+// pinned-b11b274d:osu.Game.Rulesets.Mania/DualStageVariantGenerator.cs` 只读核对，逐字抄常量；
+// `PlayfieldType.Dual = 1000` 见 `RulesetScope` 头注释出处）。
+const MANIA_DUAL_STAGE0_LEFT: readonly PhysicalKey[] = ['q', 'w', 'e', 'r']
+const MANIA_DUAL_STAGE0_RIGHT: readonly PhysicalKey[] = ['i', 'o', 'p', 'bracketleft']
+const MANIA_DUAL_STAGE1_LEFT: readonly PhysicalKey[] = ['s', 'd', 'f', 'g']
+const MANIA_DUAL_STAGE1_RIGHT: readonly PhysicalKey[] = ['j', 'k', 'l', 'semicolon']
+// 10K 特殊（每舞台列数=10 时，`DualStageVariantGenerator` 构造函数的 `singleStageVariant == 10`
+// 分支）：本仓 `perStageColumns` 目前到不了 10（CS 上限 18 ⇒ 每舞台最多 9 列，见
+// `modes/mania/input.ts` 头注释），但为了这份表本身对齐官方全部 10 个双舞台变体
+// （`ManiaRuleset.AvailableVariants`：`for (i=2; i<=MAX_STAGE_KEYS*2=20; i+=2) yield Dual+i`
+// ⇒ `getDualStageKeyCount` 取值 1..10，共 10 个，不是 20 个——`i` 的上界 20 是 variant 编码的
+// 步进量，不是变体个数，只读核对时曾经把两者搞混，已改正）、不留"因为暂时
+// 用不到就不搬"的缺口，仍然逐字搬运；`generateVariantKeyBindings` 对偶数列数本来就不会用到
+// `specialKey`（下面的 `MANIA_DUAL_STAGE0_SPECIAL`/`1_SPECIAL` 在 10K 分支恒不生效），
+// 与 `Q/W/E/R/V` 左手数组里已经包含 `V` 不冲突。
+const MANIA_DUAL_STAGE0_LEFT_10K: readonly PhysicalKey[] = ['q', 'w', 'e', 'r', 'v']
+const MANIA_DUAL_STAGE0_RIGHT_10K: readonly PhysicalKey[] = ['m', 'i', 'o', 'p', 'bracketleft']
+const MANIA_DUAL_STAGE1_LEFT_10K: readonly PhysicalKey[] = ['s', 'd', 'f', 'g', 'b']
+const MANIA_DUAL_STAGE1_RIGHT_10K: readonly PhysicalKey[] = ['n', 'j', 'k', 'l', 'semicolon']
+// 官方 `SpecialKey` 与 10K 与否无关，两个生成器各自恒定：舞台 0 用 V、舞台 1 用 B。
+const MANIA_DUAL_STAGE0_SPECIAL: PhysicalKey = 'v'
+const MANIA_DUAL_STAGE1_SPECIAL: PhysicalKey = 'b'
+
+/** `PlayfieldType.Dual = 1000`（`ManiaRuleset.cs` `enum PlayfieldType`）——双舞台 `variant` 编码，
+ *  是官方 `getDualStageKeyCount(variant) = (variant - 1000) / 2` 的逆运算，不是本仓自创的编号。 */
+export const MANIA_DUAL_STAGE_VARIANT_BASE = 1000
+
+export function maniaDualStageVariant(perStageColumns: number): number {
+  return MANIA_DUAL_STAGE_VARIANT_BASE + perStageColumns * 2
+}
+
+function isManiaDualStageVariant(variant: number): boolean {
+  return variant >= MANIA_DUAL_STAGE_VARIANT_BASE
+}
+
+function maniaDualStagePerStageColumns(variant: number): number {
+  return (variant - MANIA_DUAL_STAGE_VARIANT_BASE) / 2
+}
+
+/** `DualStageVariantGenerator.GenerateMappings()`：两个舞台各跑一遍 `VariantMappingGenerator`，
+ *  舞台 1（第二个舞台）的动作号从 `perStageColumns` 开始，与舞台 0 的全局列号连续衔接。 */
+export function maniaDualStageDefaults(perStageColumns: number): readonly RulesetDefaultAction[] {
+  const is10K = perStageColumns === 10
+  const stage0 = generateVariantKeyBindings(
+    perStageColumns,
+    is10K ? MANIA_DUAL_STAGE0_LEFT_10K : MANIA_DUAL_STAGE0_LEFT,
+    is10K ? MANIA_DUAL_STAGE0_RIGHT_10K : MANIA_DUAL_STAGE0_RIGHT,
+    MANIA_DUAL_STAGE0_SPECIAL,
+    0,
+  )
+  const stage1 = generateVariantKeyBindings(
+    perStageColumns,
+    is10K ? MANIA_DUAL_STAGE1_LEFT_10K : MANIA_DUAL_STAGE1_LEFT,
+    is10K ? MANIA_DUAL_STAGE1_RIGHT_10K : MANIA_DUAL_STAGE1_RIGHT,
+    MANIA_DUAL_STAGE1_SPECIAL,
+    perStageColumns,
+  )
+  return [...stage0, ...stage1]
 }
 
 export function rulesetDefaults(scope: RulesetScope): readonly RulesetDefaultAction[] {
@@ -189,7 +269,7 @@ export function rulesetDefaults(scope: RulesetScope): readonly RulesetDefaultAct
     case 'catch':
       return CATCH_DEFAULTS
     case 'mania':
-      return maniaSingleStageDefaults(scope.variant)
+      return isManiaDualStageVariant(scope.variant) ? maniaDualStageDefaults(maniaDualStagePerStageColumns(scope.variant)) : maniaSingleStageDefaults(scope.variant)
   }
 }
 

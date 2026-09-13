@@ -8,10 +8,16 @@
 // taiko/catch/mania 的真实判定输入现在各自走 `registry.ts` 的 `attachModeSpecificInput()`
 // （taiko 是 `TaikoPlayfieldRenderer.attachInput()`，catch 是 `modes/catch/input.ts`，mania 是新增
 // 的 `modes/mania/input.ts`），这里对它们而言只是"点击也能触发一次 'down'"的降级后备通道
-// （`ModeRenderer.toModelInput` 对 mania 在 'move'/'up' 上恒返回 `null`，taiko/catch 恒返回
-// `null`——见该文件头注释）。之所以不让这个文件按"当前是哪个模式"切换键位作用域：一旦切换，
-// 键盘按下 taiko 的 D/F/J/K 会同时命中这里（若误把 taiko 键位也塞进来）与 `TaikoPlayfieldRenderer`
-// 自己的监听，造成同一次物理按键判两次——固定成 osu! 作用域从根上避免这个冲突。
+// （`ModeRenderer.toModelInput` 对 taiko/catch/mania 三个模式现在**全部**恒返回 `null`——mania
+// 曾经在 'down' 上返回一次鼠标点列猜测，25c 号票核实官方 `ManiaTouchInputArea`
+// （`git show pinned-b11b274d:osu.Game.Rulesets.Mania/UI/ManiaTouchInputArea.cs` 只读核对）只处理
+// `OnTouchDown`/`OnTouchUp`（真实触屏事件），不处理鼠标事件，且这个覆盖层本身只在
+// `ManiaRulesetSetting.TouchOverlay` 开启时才挂载（`DrawableManiaRuleset.updateMobileLayout`）——
+// 桌面键鼠玩家在官方实现里完全没有"点列"这回事，本仓不做官方没有的行为，见
+// `ManiaPlayfieldRenderer.toModelInput` 头注释）。之所以不让这个文件按"当前是哪个模式"切换键位
+// 作用域：一旦切换，键盘按下 taiko 的 D/F/J/K 会同时命中这里（若误把 taiko 键位也塞进来）与
+// `TaikoPlayfieldRenderer` 自己的监听，造成同一次物理按键判两次——固定成 osu! 作用域从根上避免
+// 这个冲突。
 // ⚠️ **默认键位在键盘上不相交，但在鼠标按键上确实相交**：`OSU_DEFAULTS` 把 `leftButton`/
 // `rightButton` 绑到 `{Z,mouseleft}`/`{X,mouseright}`，`TAIKO_DEFAULTS` 把 `centreLeft`/`rimLeft`
 // 绑到 `{f,mouseleft}`/`{d,mouseright}`，catch 的 `dash` 绑到 `{Shift,mouseleft}`（均见
@@ -21,6 +27,31 @@
 // `null`（`Gameplay.svelte` 见 `null` 直接 return，不转发给 `ruleset.applyInput()`）——真正防御
 // 这个重叠的是渲染器那一侧的契约，不是"键位不相交"这个已经不成立的假设。
 //
+// **25c 号票第 1 条：鼠标左右键"和弦"（同时按住）** ——W3C Pointer Events 规范
+// （`inputEvents.ts` 头部引用出处，Level 4 草案 §3.1.1.1 = Level 2 §5.1.1.1）：同一指针上第二个
+// 按键的按下/松开不产出重叠的
+// `pointerdown`/`pointerup`，改由 `pointermove` 携带；`pointerup` 只在**最后一个**按键松开时发
+// 一次。本文件与 `modes/catch/input.ts`/`TaikoPlayfieldRenderer.attachInput` 三处过去只看
+// `e.button`（触发键索引），于是"先松开的按键"的松开事件永远等不到——`PointerButtonsTracker`
+// （见下方）改为对比连续事件的 `e.buttons` 位掩码，与"哪个按键触发了这次事件"完全无关，
+// 天然处理任意按键顺序的按下/松开；"按下只认发生在 `target` 内的事件，松开从任何地方都认"这条
+// 判据由 `update(buttons, pressableBits)` 的 `pressableBits` 参数落实——`target` 上的
+// `pointerdown`/`pointermove` 只传**这次事件本身变化的那一个按键**的位（`buttonIndexToButtonsBit(e.button)`，
+// `button`=-1 时为 0），`window` 上的 `pointerup`/`pointercancel`/`pointermove` 传 `0`：同一个物理事件可能同时被 `window`（捕获阶段先到）与 `target` 两层监听器各消费一次，
+// `update()` 对此是幂等的（第二次调用时掩码已经一致，不会产出重复的 pressed/released）。
+//
+// **`OsuRuleset.applyInput()` 把每一次 `'down'` 都当一次独立的命中尝试**（该文件 `applyInput`
+// 正文：`kind==='down'` 时立即在圆圈里找最近的未判定目标去判定），这与官方
+// `osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs` `HitReceptor.OnPressed` 同一形状
+// ——`OnPressed(KeyBindingPressEvent<OsuAction> e)` 由框架对**每一个新变为按下的动作**独立触发一次，
+// 不管这一刻还有没有别的按键已经按着（`git show
+// pinned-b11b274d:osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs` 只读核对）。
+// ⇒ 这里**不能**把"已经有一个点击动作按着的时候，另一个点击动作新按下"吞掉不发 `'down'`——
+// 那正是"左键点上一个圈，不放，紧接着右键点下一个圈"这个真实指法，吞掉就是漏判。`emit('down')`
+// 因此对每一次新激活的点击动作都发一次，不做"从空到非空"的边沿门控；`emit('up')`
+// 继续保持既有的"`activeClickActions` 清空才发一次"门控（`CursorTrack.recordDown` 在区间已开时
+// 是幂等的，多发的 `'down'` 对它无害，但 `'up'` 提前发出会把还没结束的按下区间关掉，两者不对称，
+// 不能同一套门控）。
 // **派发延迟回推**（16 号票正文，实测队列延迟均值 9.5ms / p99 38.2ms，恒为迟到）：浏览器把物理
 // 输入事件排进事件循环到 JS 处理函数真正执行之间有墙钟延迟，`event.timeStamp` 与
 // `performance.now()` 同一基准（DOMHighResTimeStamp，相对同一个 time origin），两者之差就是这段
@@ -34,7 +65,7 @@
 
 import type { AudioClock } from './AudioClock.ts'
 import { resolveRulesetBindings, matchActions, type RulesetScope, type Slot, type PhysicalKey } from '../settings/keybinds.ts'
-import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../settings/inputEvents.ts'
+import { physicalKeyFromKeyboardEvent, physicalKeysFromButtonsBitmask, buttonIndexToButtonsBit } from '../settings/inputEvents.ts'
 import { getSetting, subscribeSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 
@@ -81,7 +112,7 @@ export function correctedTrackTimeMs(eventTimeStampMs: number, clock: AudioClock
  */
 export class HeldActionTracker {
   private readonly heldKeys = new Set<PhysicalKey>()
-  private readonly contributors = new Map<string, Set<PhysicalKey>>()
+  private readonly activeActions = new Set<string>()
 
   /** 物理键按下。返回因此变为"激活"的动作列表——已经激活的动作再被另一个绑定它的物理键按下时，
    *  不会重复出现在返回值里（`matchActions` 本身对同一动作只命中一次，这里额外按"之前是否已激活"
@@ -92,41 +123,90 @@ export class HeldActionTracker {
     const hits = matchActions(bindings, this.heldKeys, key)
     const newlyActive: string[] = []
     for (const action of hits) {
-      let set = this.contributors.get(action)
-      const wasActive = Boolean(set && set.size > 0)
-      if (!set) {
-        set = new Set()
-        this.contributors.set(action, set)
-      }
-      set.add(key)
-      if (!wasActive) newlyActive.push(action)
+      if (this.activeActions.has(action)) continue
+      this.activeActions.add(action)
+      newlyActive.push(action)
     }
     return newlyActive
   }
 
-  /** 物理键松开。返回因此变为"不再激活"的动作列表（见类头注释的"全部绑定它的物理键都已松开"判据）。 */
-  release(key: PhysicalKey): string[] {
+  /**
+   * 物理键松开。返回因此变为"不再激活"的动作列表（见类头注释的"全部绑定它的物理键都已松开"判据）。
+   *
+   * **25c 号票第 3 条修复**：不再靠"记住哪个物理键触发了这个动作"（旧实现的 `contributors` 只把
+   * `press()` 调用时的**触发键**记为贡献者）判断松开——一个多键组合（`chord('control','x')` 这类
+   * 槽位内 AND 关系，不是槽位间 OR）里，先按下的成员松开时永远不是触发键，旧实现因此永远等不到它
+   * 的松开，动作卡在"已激活"。改成松开后对每个仍激活的动作重新核对它**全部**绑定槽位：只要有
+   * 一个槽位的全部成员依然按住，这个动作就还算按着（出处见类头注释 `KeyBindingContainer.OnReleased`
+   * 判据），一个满足的槽位都没有了才释放——`bindings` 因此成为必需参数，四个调用方
+   * （`InputCapture.ts` 本身、`modes/catch/input.ts`、`TaikoPlayfieldRenderer.attachInput`、
+   * `modes/mania/input.ts`）一起改了签名。
+   */
+  release(bindings: ReadonlyMap<string, readonly Slot[]>, key: PhysicalKey): string[] {
     this.heldKeys.delete(key)
     const releasedActions: string[] = []
-    for (const [action, set] of this.contributors) {
-      if (!set.has(key)) continue
-      set.delete(key)
-      if (set.size === 0) releasedActions.push(action)
+    for (const action of this.activeActions) {
+      const slots = bindings.get(action)
+      const stillSatisfied = slots?.some((slot) => slot !== null && slot.keys.every((k) => this.heldKeys.has(k))) ?? false
+      if (!stillSatisfied) releasedActions.push(action)
     }
-    for (const action of releasedActions) this.contributors.delete(action)
+    for (const action of releasedActions) this.activeActions.delete(action)
     return releasedActions
   }
 
   /** 强制清空全部持有状态，返回此刻仍处于激活的全部动作——暂停/失焦补发松开用。 */
   releaseAll(): string[] {
-    const active = [...this.contributors.keys()]
+    const active = [...this.activeActions]
     this.heldKeys.clear()
-    this.contributors.clear()
+    this.activeActions.clear()
     return active
   }
 
   get isAnyHeld(): boolean {
     return this.heldKeys.size > 0
+  }
+}
+
+/**
+ * 鼠标"和弦"按键（同时按住多个鼠标键）追踪器——25c 号票第 1 条，判据与出处见本文件头注释、
+ * `settings/inputEvents.ts` 头部引用的 W3C Pointer Events 规范（Level 4 草案 §3.1.1.1–§3.1.1.3 =
+ * Level 2 §5.1.1.1–§5.1.1.3）。
+ * 只对比连续事件的 `PointerEvent.buttons` 位掩码，与"哪个按键触发了这次事件"（`button` 字段）
+ * 完全无关，天然覆盖任意按下/松开顺序。`InputCapture.ts`/`modes/catch/input.ts`/
+ * `TaikoPlayfieldRenderer.attachInput` 三处共用同一份实现，不各写一份（票面原话）。
+ */
+export class PointerButtonsTracker {
+  /** 我们已经据以行动过（真正调用过 `handlePress`）的物理鼠标键位掩码——不是"当前 `buttons`
+   *  的最后一次快照"：两者的区别正是"target 外的按下不算数"这条判据的落点，见 `update()`。 */
+  private actedMask = 0
+
+  /**
+   * 消费一次指针事件当前的 `buttons` 位掩码。`pressableBits`：这次事件**允许认定为新按下的位**——
+   * `target` 上的 `pointerdown`/`pointermove` 传 `buttonIndexToButtonsBit(e.button)`（只有这次事件本身
+   * 变化的那一个按键；`button`=-1 时为 0），`window` 上的 `pointerup`/`pointercancel`/`pointermove` 传 `0`。
+   *
+   * 不能放行 `buttons` 里所有尚未承认过的位（25c 核实方复现）：左键在 target 外按下、拖着进入 target
+   * （`buttons`=1，`button`=-1），再在 target 内按右键（`buttons`=3，`button`=2）——若按"所有未承认过的位"
+   * 认定新按下，那次发生在 target 外的左键按下会跟着右键一起被承认。
+   *
+   * 松开判据只看 `actedMask`（我们已经承认过的按下），不看这次事件本身报告的 `buttons` 里有没有
+   * 我们没见过的位——一次 target 外发生的按下从未进入 `actedMask`，它的松开因此不会被这里吐出来
+   * （票面原话"未在 target 内据以行动的按下，它的松开也不应该产出松开"）。同一个物理事件被
+   * `window`（捕获阶段先到）与 `target`（捕获阶段后到）两层监听器各调用一次时，第二次调用看到的
+   * `buttons` 与 `actedMask` 已经一致，两个返回数组都是空的——天然幂等，不需要调用方自己去重。
+   */
+  update(buttons: number, pressableBits: number): { pressed: PhysicalKey[]; released: PhysicalKey[] } {
+    const releasedBits = this.actedMask & ~buttons
+    this.actedMask &= ~releasedBits
+    const newBits = buttons & pressableBits & ~this.actedMask
+    this.actedMask |= newBits
+    return { pressed: physicalKeysFromButtonsBitmask(newBits), released: physicalKeysFromButtonsBitmask(releasedBits) }
+  }
+
+  /** 强制清空——暂停/失焦/`pointercancel`（25c 号票第 4 条：cancel 等价于"全部按键已松开"）用，
+   *  与 `HeldActionTracker.releaseAll()` 成对调用。 */
+  reset(): void {
+    this.actedMask = 0
   }
 }
 
@@ -177,15 +257,22 @@ export function attachInputCapture(
     const clickHits = newlyActive.filter((a) => CLICK_ACTIONS.has(a))
     if (clickHits.length === 0) return
     for (const action of clickHits) activeClickActions.add(action)
+    // 每一次新激活的点击动作都发一次 'down'，不做"已经有别的按键按着就吞掉"的边沿门控——理由见
+    // 文件头注释"25c 号票第 1 条"引用的 `OsuRuleset.applyInput`/`DrawableHitCircle.OnPressed` 一节。
     emit('down', timeStampMs)
     for (const action of clickHits) onAction?.(action)
   }
 
   function handleRelease(key: PhysicalKey | null, timeStampMs: number): void {
     if (key === null) return
-    const released = tracker.release(key)
-    if (released.length === 0) return
-    for (const action of released) activeClickActions.delete(action)
+    const released = tracker.release(bindings, key)
+    // 25c 号票第 5 条修复：只有这次松开确实让某个 *click* 动作退出激活，才有资格触发 'up' 门控——
+    // 旧实现看 `released.length===0` 短路，但 `released` 可能只含 `smoke` 这类非点击动作（比如只按
+    // 一下 C 又松开），那种情况下 `activeClickActions` 本来就是空的，旧代码仍然会因为
+    // "activeClickActions.size===0" 为真而多发一次 'up'。
+    const releasedClickActions = released.filter((a) => CLICK_ACTIONS.has(a))
+    if (releasedClickActions.length === 0) return
+    for (const action of releasedClickActions) activeClickActions.delete(action)
     // "'up' 只在持有集合清空时发一次"（25b 号票正文第 1 条）：`CursorTrack` 只有一条按下区间栈、
     // 不区分具体按键，握着 Z 再点一下 X 然后只松开 X，不能把区间闭掉——但这里的"持有集合"必须是
     // `activeClickActions`（只数 `leftButton`/`rightButton`），不能是 `tracker.isAnyHeld`（见上方
@@ -193,22 +280,54 @@ export function attachInputCapture(
     if (activeClickActions.size === 0) emit('up', timeStampMs)
   }
 
+  const pointerButtons = new PointerButtonsTracker()
+
+  function handleButtonsDiff(diff: { pressed: PhysicalKey[]; released: PhysicalKey[] }, timeStampMs: number): void {
+    // 先处理松开、再处理按下：同一个 `buttons` 掩码对比不可能让同一个物理键同时出现在两个数组里
+    // （构造上互斥），这里的先后顺序只是"看起来更符合直觉"，不影响正确性。
+    for (const key of diff.released) handleRelease(key, timeStampMs)
+    for (const key of diff.pressed) handlePress(key, timeStampMs)
+  }
+
   function onPointerMove(e: PointerEvent): void {
     updateCursor(e.clientX, e.clientY)
     emit('move', e.timeStamp)
+    // target 内：既是光标位置来源，也可能是"和弦"按下的合法来源——但只认**这次事件本身变化的那一个
+    // 按键**（`buttonIndexToButtonsBit(e.button)`），不是 `buttons` 里所有尚未承认过的位。两处复核缺口：
+    // ① 某个鼠标键在 `target` **外**按下（那次 `pointerdown` 从未落在 `target` 上），随后玩家把仍按住
+    // 的指针拖进 `target`，浏览器会在 `target` 上补一次 `pointermove`（`buttons` 非零）。W3C Pointer
+    // Events Level 4 草案 §3.1.1.2（= Level 2 §5.1.1.2）："`button`=-1" 表示"自上一次事件以来按键状态
+    // 没有变化"——此时可认定的位是 0，"拖入"不会被误判成一次 target 内按下。
+    // ② 接着在 `target` 内按右键（`buttons`=3，`button`=2）：若放行所有未承认过的位，那次发生在
+    // target 外的左键按下会跟着右键一起被承认（25c 核实方复现）；只放行 `button` 对应的位 2，左键
+    // 始终不进 `actedMask`，它的松开也不会被吐出来。
+    handleButtonsDiff(pointerButtons.update(e.buttons, buttonIndexToButtonsBit(e.button)), e.timeStamp)
+  }
+
+  /** window 级别的 `pointermove`：光标已经移出 `target`，仍然可能携带"和弦"松开（票面原话
+   *  "松开从任何地方都认"）——`pressableBits=0`，绝不据此认定新按下。真实浏览器里这个监听器
+   *  与 `onPointerMove` 会对同一个落在 `target` 内的事件各触发一次（`window` 的捕获阶段监听器
+   *  先到），`PointerButtonsTracker.update()` 对此幂等，不会重复处理。 */
+  function onWindowPointerMove(e: PointerEvent): void {
+    handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
   }
 
   function onPointerDown(e: PointerEvent): void {
     updateCursor(e.clientX, e.clientY)
-    handlePress(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    // `e.buttons` 兜底 `e.button`：见 `inputEvents.ts` 的 `buttonIndexToButtonsBit` 头注释——
+    // 真实 `pointerdown` 的 `buttons` 不可能是 0，只有历史遗留的"只填 `button` 不填 `buttons`"
+    // 合成事件（`tests/gameplay-osu-tracer.spec.ts` 等）才会撞到这个分支，兜底之后这些用例的
+    // 判定输入不受"和弦"重写影响。`pressableBits` 与 `onPointerMove` 同一判据：只放行 `button` 对应的位。
+    handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), buttonIndexToButtonsBit(e.button)), e.timeStamp)
   }
 
   function onPointerUp(e: PointerEvent): void {
-    handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
   }
 
   function onPointerCancel(e: PointerEvent): void {
-    handleRelease(physicalKeyFromMouseButton(e.button), e.timeStamp)
+    // 25c 号票第 4 条：cancel 等价于"全部按键已松开"，不读 e.buttons。
+    handleButtonsDiff({ pressed: [], released: pointerButtons.update(0, 0).released }, e.timeStamp)
   }
 
   function onKeyDown(e: KeyboardEvent): void {
@@ -223,6 +342,7 @@ export function attachInputCapture(
   function forceReleaseAll(timeStampMs: number): void {
     const wasClickHeld = activeClickActions.size > 0
     tracker.releaseAll()
+    pointerButtons.reset()
     activeClickActions.clear()
     if (wasClickHeld) emit('up', timeStampMs)
   }
@@ -238,7 +358,9 @@ export function attachInputCapture(
   target.addEventListener('pointermove', onPointerMove, true)
   target.addEventListener('pointerdown', onPointerDown, true)
   // pointerup/keyup 挂 window，不是 target：在画布外松手也必须闭合区间，否则 `isDownAt()`
-  // 永远为真、转盘会在没按住的时候继续累计旋转（25b 号票正文第 1 条）。
+  // 永远为真、转盘会在没按住的时候继续累计旋转（25b 号票正文第 1 条）。`onWindowPointerMove`
+  // 同一条理由（25c 号票第 1 条）：画布外发生的"和弦"松开也要认。
+  window.addEventListener('pointermove', onWindowPointerMove, true)
   window.addEventListener('pointerup', onPointerUp, true)
   window.addEventListener('pointercancel', onPointerCancel, true)
   window.addEventListener('keydown', onKeyDown, true)
@@ -252,6 +374,7 @@ export function attachInputCapture(
     detach() {
       target.removeEventListener('pointermove', onPointerMove, true)
       target.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('pointermove', onWindowPointerMove, true)
       window.removeEventListener('pointerup', onPointerUp, true)
       window.removeEventListener('pointercancel', onPointerCancel, true)
       window.removeEventListener('keydown', onKeyDown, true)
