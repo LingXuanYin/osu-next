@@ -1,4 +1,5 @@
 import { test, expect, type CDPSession } from '@playwright/test'
+import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
@@ -73,7 +74,7 @@ test('多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用量不单调�
   const client = await page.context().newCDPSession(page)
   await client.send('HeapProfiler.enable')
 
-  await page.goto('/')
+  await gotoSongSelect(page)
 
   const oszBuffer = buildPoolingTestOsz()
   await page.getByTestId('osz-file-input').setInputFiles({

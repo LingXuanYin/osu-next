@@ -13,6 +13,7 @@
 // "烤一次 ≠ 烤两次 ≠ 不烤"，保证这条用例确实能把三种情况分开。
 
 import { test, expect } from '@playwright/test'
+import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
@@ -78,7 +79,7 @@ test('HR 只烤一次：选歌页选 HR 开局，游玩屏里圆圈的位置与�
   expect(once, '前提不成立：烤一次与烤两次结果相同，这条用例分不出烤了几遍').not.toEqual(twice)
 
   const errors = collectPageErrors(page)
-  await page.goto('/')
+  await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'bake-once.osz', mimeType: 'application/octet-stream', buffer: buildOsz() })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 

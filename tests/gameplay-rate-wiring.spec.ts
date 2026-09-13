@@ -10,6 +10,7 @@
 // 否则 HR 会被烤两遍（`applyModsToBeatmap` 不幂等），见 `tests/mods-bake-once.spec.ts`。
 
 import { test, expect } from '@playwright/test'
+import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -77,7 +78,7 @@ function buildRateFixtureOsz(circles: readonly CircleFixture[], name: string): B
 }
 
 async function importAndOpenSongSelect(page: import('@playwright/test').Page, oszBuffer: Buffer, name: string): Promise<void> {
-  await page.goto('/')
+  await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${name}.osz`, mimeType: 'application/octet-stream', buffer: oszBuffer })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 }

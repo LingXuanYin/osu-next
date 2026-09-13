@@ -9,6 +9,7 @@
 //
 // 沿用 `gameplay-osu-tracer.spec.ts` 的合成谱面手法（不用真实社区谱面，不违反素材边界）。
 import { test, expect } from '@playwright/test'
+import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -134,7 +135,7 @@ async function playOnePerfectRound(page: import('@playwright/test').Page): Promi
 test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与真实数据一致的内容', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
-  await page.goto('/')
+  await gotoSongSelect(page)
 
   await page.getByTestId('osz-file-input').setInputFiles({
     name: 'results.osz',
@@ -197,7 +198,7 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
 test('结算页文本从第一帧起即终值：连续两局，两次结算页出现瞬间数字就已经正确（不是异步补齐）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
-  await page.goto('/')
+  await gotoSongSelect(page)
 
   await page.getByTestId('osz-file-input').setInputFiles({
     name: 'results.osz',

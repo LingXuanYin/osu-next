@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 
 // 冒烟：站点能被构建、被服务、被打开，且**没有任何东西被静默忽略**。
@@ -16,7 +17,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 test('the app builds, serves, and opens clean on the song select screen', async ({ page }) => {
   const errors = collectPageErrors(page)
 
-  await page.goto('/')
+  await gotoSongSelect(page)
 
   const songSelect = page.getByTestId('song-select')
   await expect(songSelect).toBeVisible()
