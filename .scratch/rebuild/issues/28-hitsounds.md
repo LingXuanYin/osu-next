@@ -30,3 +30,18 @@
 本票建 `SamplePlayer` 时按这个契约来：解析顺序仍是**谱面自带文件 → 皮肤 → 什么都不放**，
 而「皮肤」那一档要传一个候选列表（例如 taiko 传 `['taiko-drum-hitnormal', 'drum-hitnormal']`），
 让默认外观与导入皮肤各自命中自己那一套，**皮肤实现不需要知道当前是哪个模式**。
+
+---
+
+## 追加（2026-09-13，leader 核实）：本票交付的模块从未接进游玩
+
+准备第 5 批时，26 号票的核实方指出"seek 期间抑制打击音"无从验证——leader 随即核对：
+
+- `src/audio/SamplePlayer.ts` 的 `setBeatmap` / `resetAttempt` / `onJudgement` / `playHitSamples` / `playWhiff` / `playComboBreak`
+  **在 `src/audio/` 之外没有任何调用点**；`src/screens/Gameplay.svelte` 只调了 `setSuppressed`。
+- ⇒ 游戏里**一次打击音都不会响**，`setBeatmap` 也从未被调用——正是本票票面警告过的"归档那条从未接上的线"，又一次没接上。
+  模块单测全绿、票被勾了完成，这是 leader 的漏检：**接线的正确性无法靠模块自己的单测证明**。
+
+补接由 **28b**（与 26b 修复轮串行）承担：按官方发声时机逐模式接线（osu `DrawableHitObject.PlaySamples`、taiko `DrumSampleTriggerSource`、
+mania `GameplaySampleTriggerSource`、catch 接住发声、四模式断连音），加载时带归档调用 `setBeatmap`，并补上从真实输入出发的端到端
+`tests/gameplay-hitsounds.spec.ts`。本票上面的五条验收在 28b 通过核实与门禁之前**不算完成**。
