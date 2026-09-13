@@ -30,6 +30,10 @@
 3. 设置页加音量滑块（主 / 音乐 / 效果）与失焦淡出、滚轮锁音量；`AudioManager` 订阅设置并即时生效；失焦 / 回焦按官方淡出。
 4. 设置变更提示：`TRACKED_SETTING_KEYS` 里的键变化时经 38 号票的通知 / 提示通道弹出（形状按 `TrackedSettingToast`，与 38 号票草稿里"OSD 是另一条通道"的区分一致）。
 5. `hudVisibilityMode` 与 `mouseButtonsEnabledInGameplay` 按查到的官方行为生效，并在设置页可改。
+6. **游玩状态信号**（2026-09-13 leader 追加，来自 38 号票第三修复轮）：官方 `Player.cs:551-559` 由 `inGameplay` / `IsBreakTime` / `IsPaused` 推出 `LocalUserPlayingState`（Playing / Break / NotPlaying），
+   `OverlayActivationMode` 与 HUD 可见性（`HUDVisibilityMode.HideDuringGameplay` 在 break 时显示）都依赖它。38 号票在 `App.svelte` 里用"读暂停菜单 / 失败画面的 DOM"近似了它，**且没有 Break 态**。
+   本票让 `Gameplay.svelte` 对外交出这份状态（回调或可订阅的 store，形状照官方三态 + 你查到的出处），`App.svelte` 的通知处理模式与本票的 HUD 可见性都改用它，删掉 DOM 近似。
+   端到端：谱面 break 区间内发出的通知立即显示、判定中发出的通知延后到 break / 暂停时才显示。
 
 ## 验收条件
 
