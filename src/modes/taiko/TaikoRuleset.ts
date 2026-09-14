@@ -28,19 +28,22 @@
 //     恒不影响分数/HP，只影响 `judgedHits` 计数的绝对值，不影响"是否等于 maxHits"这个相对判断，
 //     两种计数口径在数值上等价。
 
-import type { Beatmap } from '../../beatmap/types.ts'
+import type { Beatmap, HitSample, HitSampleName } from '../../beatmap/types.ts'
 import { convertTaikoBeatmap, type TaikoObjectDef, type TaikoHitType } from './convert.ts'
 import { odToTaikoHitWindows, SECOND_HIT_WINDOW_MS, type TaikoHitWindowsMs } from './hitWindows.ts'
+import { createMostValidObjectState, getMostValidObjectIndex, resetMostValidObjectState, type MostValidObjectState } from '../../audio/mostValidObject.ts'
 import { computeTaikoMaxPreemptMs } from './layout.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { TaikoScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { TaikoHealthProcessor } from '../../scoring/healthProcessor.ts'
-import { createJudgementResult, type JudgementDescriptor, type JudgementResultInit } from '../../scoring/judgementResult.ts'
-import type { ModeRuleset, ModeRulesetScoreState } from '../types.ts'
+import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
+import type { ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import { JudgementStack } from '../judgementStack.ts'
 import {
   createAdaptiveSpeedState,
   getRelativeRateChange,
   pushHitResult,
+  revertHitResult,
   stepFrame,
   computePrecedingEndTimes,
   type AdaptiveSpeedState,
@@ -56,6 +59,32 @@ export interface TaikoInputEvent {
 
 function isCentreAction(action: TaikoAction): boolean {
   return action === 'centreLeft' || action === 'centreRight'
+}
+
+/** `DrumSamplePlayer.checkStrongValidity` 的"同类型对侧"判断（`LeftCentre`↔`RightCentre`、
+ *  `LeftRim`↔`RightRim`）。 */
+function isOppositeDrumSide(a: TaikoAction, b: TaikoAction): boolean {
+  if (a === 'centreLeft') return b === 'centreRight'
+  if (a === 'centreRight') return b === 'centreLeft'
+  if (a === 'rimLeft') return b === 'rimRight'
+  if (a === 'rimRight') return b === 'rimLeft'
+  return false
+}
+
+/**
+ * `HitObject.CreateHitSampleInfo`（`osu.Game/Rulesets/Objects/HitObject.cs:229`）的等价实现——
+ * `name!=='hitnormal'` 时优先复用"已存在的非 normal 采样"的 bank/volume/index/filename
+ * （逐字 `existingAddition.With(newName: sampleName)`）,否则退回 hitnormal 采样的设置
+ * （`existingNormal.With(...)`），再否则给一份默认值（`new HitSampleInfo(sampleName)`
+ * ——bank='normal'、volume=100、index=0、无自带文件）。 */
+function deriveTaikoDrumSample(samples: readonly HitSample[], name: HitSampleName): HitSample {
+  if (name !== 'hitnormal') {
+    const addition = samples.find((s) => s.name !== 'hitnormal')
+    if (addition) return { ...addition, name }
+  }
+  const normal = samples.find((s) => s.name === 'hitnormal')
+  if (normal) return { ...normal, name }
+  return { name, normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }
 }
 
 export interface TaikoHitState {
@@ -74,6 +103,9 @@ export interface TaikoHitState {
   heldAction: TaikoAction | null
   /** 第一次命中的实际按键时刻（毫秒，谱面时间）——第二击的 30ms 窗口以此为基准。 */
   firstHitTimeMs: number | null
+  /** 28b 号票：这个 hit 自己的原始采样组——鼓面反馈音（`DrumSampleTriggerSource`）与判定结果
+   *  无关地读它，见 `TaikoRuleset.triggerDrumFeedback`。 */
+  readonly samples: readonly HitSample[]
 }
 
 export interface TaikoDrumRollTickState {
@@ -93,6 +125,8 @@ export interface TaikoDrumRollState {
   readonly scrollPxPerMs: number
   readonly ticks: TaikoDrumRollTickState[]
   containerJudged: boolean
+  /** 28b 号票：同 `TaikoHitState.samples`。 */
+  readonly samples: readonly HitSample[]
 }
 
 export interface TaikoSwellState {
@@ -106,6 +140,16 @@ export interface TaikoSwellState {
   lastWasCentre: boolean | null
   judged: boolean
   result: HitResult | null
+  /** 26 号票：每一次真实按键的原始记录（不含"没打中类型/时机而被拒绝"的按键，只记
+   *  `handleSwellPress` 真正接受、计入 `hitsSoFar` 的那些）——`seekTo()` 用它在任意 M 重新推导
+   *  `hitsSoFar`/`lastWasCentre`,这两个字段本身不受 `JudgementStack` 管辖（它们在完成判定之前
+   *  持续累积，不是一次性的判定快照）。`deliveredAtMs`（26c 号票新增）是 `TaikoRuleset.
+   *  deliveryKeyMs()` 算出的投递键，`timeMs` 保留原始修正时间戳（现在没有别的消费方,留着只是
+   *  诚实记录"这次按键真实发生在哪一刻"）——`seekTo`/`recomputeSwellProgress` 的截断/前缀判定
+   *  改用 `deliveredAtMs`，不再用 `timeMs`（修"旁路输入日志与判定栈用的时间键不一致"一条）。 */
+  pressLog: Array<{ timeMs: number; deliveredAtMs: number; isCentre: boolean }>
+  /** 28b 号票：同 `TaikoHitState.samples`。 */
+  readonly samples: readonly HitSample[]
 }
 
 export type TaikoObjectState = TaikoHitState | TaikoDrumRollState | TaikoSwellState
@@ -142,10 +186,28 @@ export class TaikoRuleset implements ModeRuleset {
   private externalGameplayRate = 1
   private adaptiveSpeedState: AdaptiveSpeedState | null = null
   private lastAdvanceTimeMs: number | null = null
+  /** 26c 号票：见 `OsuRuleset.lastDeliveryKeyMs` 同名字段注释——判定栈/旁路日志共用的投递键，
+   *  独立于 `lastAdvanceTimeMs`。 */
+  private lastDeliveryKeyMs: number | null = null
   /** 对应官方 `ModAdaptiveSpeed.precedingEndTimes`——只有 `taikoObjectKind:'normal'` 的普通音符
    *  参与（唯一 `hasHitWindows:true` 的判定来源，见 `buildDescriptors`），键是 `TaikoHitState`
    *  引用本身。 */
   private adaptivePrecedingEndTimes: Map<TaikoHitState, number> = new Map()
+  /** 26b 号票：官方 `ModAdaptiveSpeed.ratesForRewinding`——见 `OsuRuleset.adaptiveRatesForRewinding`
+   *  同名字段注释,同一套设计。 */
+  private adaptiveRatesForRewinding: Map<unknown, number> = new Map()
+  /** 26 号票：判定栈——见 `judgementStack.ts` 头注释。 */
+  private judgementStack = new JudgementStack()
+  /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
+  private soundListener: RulesetSoundListener | null = null
+  /** `GameplaySampleTriggerSource` 的缓存游标（`src/audio/mostValidObject.ts`）——taiko 只有一个
+   *  全局鼓面容器（`DrumSampleTriggerSource` 逐字对照,四个方向共用同一个 `HitObjectContainer`），
+   *  不像 mania 每列一份。 */
+  private mostValidState: MostValidObjectState = createMostValidObjectState()
+  /** `DrumSamplePlayer` 的 `lastAction`/`lastHitTime`——判定"这次按键是否构成强击第二击"
+   *  （`checkStrongValidity`）。 */
+  private lastDrumAction: TaikoAction | null = null
+  private lastDrumHitTimeMs = -Infinity
 
   loadBeatmap(beatmap: Beatmap): void {
     this.windows = odToTaikoHitWindows(beatmap.difficulty.overallDifficulty)
@@ -170,6 +232,7 @@ export class TaikoRuleset implements ModeRuleset {
           strongResult: null,
           heldAction: null,
           firstHitTimeMs: null,
+          samples: def.samples,
         })
         descriptors.push({ maxResult: HitResult.Great, hasHitWindows: true, endTimeMs: def.time, gameplayRate: 1, taikoObjectKind: 'normal' })
         if (def.isStrong) {
@@ -192,6 +255,7 @@ export class TaikoRuleset implements ModeRuleset {
           scrollPxPerMs: def.scrollPxPerMs,
           ticks: def.ticks.map((t) => ({ time: t.time, hitWindowMs: t.hitWindowMs, judged: false, result: null })),
           containerJudged: false,
+          samples: def.samples,
         })
         for (const tick of def.ticks) {
           descriptors.push({ maxResult: HitResult.SmallBonus, hasHitWindows: false, endTimeMs: tick.time, gameplayRate: 1, taikoObjectKind: 'drumRollTick' })
@@ -219,19 +283,27 @@ export class TaikoRuleset implements ModeRuleset {
           lastWasCentre: null,
           judged: false,
           result: null,
+          pressLog: [],
+          samples: def.samples,
         })
         descriptors.push({ maxResult: HitResult.LargeBonus, hasHitWindows: false, endTimeMs: def.endTime, gameplayRate: 1, taikoObjectKind: 'swell' })
       }
     }
 
     this.objects = objects
+    this.judgementStack = new JudgementStack()
+    resetMostValidObjectState(this.mostValidState)
+    this.lastDrumAction = null
+    this.lastDrumHitTimeMs = -Infinity
 
     // Adaptive Speed：只有普通音符（`taikoObjectKind:'normal'`，唯一 `hasHitWindows:true` 来源）
     // 参与，对应官方 `getAllApplicableHitObjects` 的 `HitWindows != Empty` 过滤。
     const adaptiveApplicable = objects.filter((o): o is TaikoHitState => o.kind === 'hit')
     this.adaptivePrecedingEndTimes = computePrecedingEndTimes(adaptiveApplicable.map((o) => ({ hitObject: o, endTimeMs: o.time })))
+    this.adaptiveRatesForRewinding = new Map()
     this.adaptiveSpeedState = null
     this.lastAdvanceTimeMs = null
+    this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
 
     this.scoreProcessor = new TaikoScoreProcessor()
@@ -262,9 +334,10 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   /** 见 `OsuRuleset.feedAdaptiveSpeed` 同名方法注释——只有登记在 `adaptivePrecedingEndTimes`
-   *  里的物件才参与，其余调用是 no-op。 */
+   *  里的物件才参与，其余调用是 no-op。26b 号票：记 `dequeuedRate` 供 `revertAdaptiveSpeed` 用。 */
   private feedAdaptiveSpeed(hitObject: TaikoHitState, endTimeMs: number, timeOffsetMs: number, result: HitResult): void {
     if (!this.adaptiveSpeedState) return
+    if (this.adaptiveRatesForRewinding.has(hitObject)) return
     const precedingEndTimeMs = this.adaptivePrecedingEndTimes.get(hitObject)
     if (precedingEndTimeMs === undefined) return
     const relativeRateChange = getRelativeRateChange({
@@ -273,7 +346,18 @@ export class TaikoRuleset implements ModeRuleset {
       precedingEndTimeMs,
       timeAbsoluteMs: endTimeMs + timeOffsetMs,
     })
-    this.adaptiveSpeedState = pushHitResult(this.adaptiveSpeedState, relativeRateChange).state
+    const { state, dequeuedRate } = pushHitResult(this.adaptiveSpeedState, relativeRateChange)
+    this.adaptiveSpeedState = state
+    this.adaptiveRatesForRewinding.set(hitObject, dequeuedRate)
+  }
+
+  /** 见 `OsuRuleset.revertAdaptiveSpeed` 同名方法注释——26b 号票。 */
+  private revertAdaptiveSpeed(hitObject: unknown): void {
+    if (!this.adaptiveSpeedState) return
+    const dequeuedRate = this.adaptiveRatesForRewinding.get(hitObject)
+    if (dequeuedRate === undefined) return
+    this.adaptiveSpeedState = revertHitResult(this.adaptiveSpeedState, dequeuedRate)
+    this.adaptiveRatesForRewinding.delete(hitObject)
   }
 
   /** 纯逻辑层不知道真实画布宽高比（taiko 的预判提前量随宽高比变化，见 `layout.ts` 头注释），
@@ -286,6 +370,8 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   advance(trackTimeMs: number): void {
+    // 26c 号票：见 `OsuRuleset.advance` 同一处注释——投递键先推到不早于这一帧。
+    this.lastDeliveryKeyMs = this.lastDeliveryKeyMs === null ? trackTimeMs : Math.max(this.lastDeliveryKeyMs, trackTimeMs)
     if (this.adaptiveSpeedState) {
       const elapsedMs = this.lastAdvanceTimeMs === null ? 0 : trackTimeMs - this.lastAdvanceTimeMs
       this.adaptiveSpeedState = stepFrame(this.adaptiveSpeedState, elapsedMs)
@@ -301,18 +387,37 @@ export class TaikoRuleset implements ModeRuleset {
           // 结果恒为 Miss，两个窗口对 taiko（只有 Great/Ok/Miss 三档）殊途同归。
           if (timeOffsetMs > this.windows.ok) this.resolveHit(obj, HitResult.Miss, timeOffsetMs, null)
         } else if (obj.isStrong && !obj.strongJudged && obj.firstHitTimeMs !== null) {
-          if (trackTimeMs - obj.firstHitTimeMs > SECOND_HIT_WINDOW_MS) this.resolveStrong(obj, false)
+          if (trackTimeMs - obj.firstHitTimeMs > SECOND_HIT_WINDOW_MS) this.resolveStrong(obj, false, trackTimeMs)
         }
       } else if (obj.kind === 'drumroll') {
         for (const tick of obj.ticks) {
-          if (!tick.judged && trackTimeMs - tick.time > tick.hitWindowMs) this.resolveTick(obj, tick, false)
+          if (!tick.judged && trackTimeMs - tick.time > tick.hitWindowMs) this.resolveTick(obj, tick, false, trackTimeMs)
         }
         if (!obj.containerJudged && trackTimeMs > obj.endTime && obj.ticks.every((t) => t.judged)) {
+          // 26 号票：`timeOffsetMs` 用"这次 `advance()` 调用的真实时刻 - `obj.endTime`"而不是
+          // 恒 0——鼓卷的 tick 间距是按公式独立算出的（`convert.ts`），可能比 `endTime` 本身还晚
+          // 一点点（tick 间距四舍五入的已知量级偏差，不是本票范围要修的 bug），若恒用 0 偏移，
+          // 这条容器判定的 `judgedAtMs`（=`endTimeMs+timeOffsetMs`）会钉死在 `endTime`,比它依赖的
+          // 最后一个 tick 自己的 `judgedAtMs` 还早——破坏判定栈"入栈顺序≈判定时刻顺序"这条前提
+          // （见 `judgementStack.ts` 头注释"官方同款潜在边界情况"），回退到"最后一个 tick 之后、
+          // 这次 `advance()` 之前"的时刻会因为找不到自己而弹不出这次的容器判定。`IgnoreHit`
+          // 不计分不计准确率，这处修正对已有验收条（真值表/总分）没有可观察影响。
+          const judgedAtMs = this.deliveryKeyMs(obj.endTime + (trackTimeMs - obj.endTime))
+          this.judgementStack.checkMonotonic(judgedAtMs)
           obj.containerJudged = true
-          this.judge(HitResult.IgnoreHit, HitResult.IgnoreHit, 0, { taikoObjectKind: 'ignore', hasHitWindows: false })
+          this.judge(
+            HitResult.IgnoreHit,
+            HitResult.IgnoreHit,
+            trackTimeMs - obj.endTime,
+            { taikoObjectKind: 'ignore', hasHitWindows: false, endTimeMs: obj.endTime },
+            judgedAtMs,
+            () => {
+              obj.containerJudged = false
+            },
+          )
         }
       } else {
-        if (!obj.judged && trackTimeMs >= obj.endTime) this.finalizeSwell(obj, obj.hitsSoFar >= obj.requiredHits)
+        if (!obj.judged && trackTimeMs >= obj.endTime) this.finalizeSwell(obj, obj.hitsSoFar >= obj.requiredHits, trackTimeMs)
       }
     }
   }
@@ -327,6 +432,17 @@ export class TaikoRuleset implements ModeRuleset {
 
     const { action, timeMs } = input
     const isCentre = isCentreAction(action)
+    // 26c 号票：每一次按键先经 `deliveryKeyMs()` 算出投递键——`handleSwellPress` 记进
+    // `pressLog` 的就是这个值,不是原始 `timeMs`,见该字段/`recomputeSwellProgress` 注释。
+    const deliveredAtMs = this.deliveryKeyMs(timeMs)
+
+    // 28b 号票：鼓面反馈音——`DrumSampleTriggerSource.Play`/`DrumSamplePlayer.OnPressed`
+    // （`osu.Game.Rulesets.Taiko/UI/DrumSamplePlayer.cs`）,与下面"这次按键到底判到了哪个物件"
+    // 完全独立、无条件对每一次按下触发（`OnPressed` 恒 `return false`——不吃掉事件,判定分派是
+    // 另一条独立的输入管线,这里下面几十行才是那条管线）。必须在判定分派之前调用：`triggerDrum
+    // Feedback` 自己的 `lastDrumAction`/`lastDrumHitTimeMs` 游标要按"物理按键顺序"更新,不能被
+    // "这次按键有没有命中什么"影响。
+    this.triggerDrumFeedback(action, timeMs)
 
     // 1) 大音符第二击：任何仍持有中、类型匹配、落在 30ms 窗口内的强击立刻升级。同一次按键
     //    只能触发一次升级——官方"同一帧内其余按键一律视为已处理"，这里用 return 达到同等效果。
@@ -335,7 +451,7 @@ export class TaikoRuleset implements ModeRuleset {
       if (obj.heldAction === null || obj.firstHitTimeMs === null) continue
       if (isCentre !== (obj.hitType === 'centre')) continue
       if (Math.abs(timeMs - obj.firstHitTimeMs) > SECOND_HIT_WINDOW_MS) continue
-      this.resolveStrong(obj, true)
+      this.resolveStrong(obj, true, timeMs)
       return
     }
 
@@ -343,7 +459,7 @@ export class TaikoRuleset implements ModeRuleset {
     for (const obj of this.objects) {
       if (obj.kind !== 'swell' || obj.judged) continue
       if (timeMs < obj.time || timeMs >= obj.endTime) continue
-      this.handleSwellPress(obj, isCentre)
+      this.handleSwellPress(obj, isCentre, timeMs, deliveredAtMs)
       return
     }
 
@@ -354,7 +470,7 @@ export class TaikoRuleset implements ModeRuleset {
       if (timeMs < obj.time - 1) continue
       const tick = obj.ticks.find((t) => !t.judged && Math.abs(timeMs - t.time) <= t.hitWindowMs)
       if (!tick) continue
-      this.resolveTick(obj, tick, true)
+      this.resolveTick(obj, tick, true, timeMs)
       return
     }
 
@@ -407,8 +523,11 @@ export class TaikoRuleset implements ModeRuleset {
     this.objects = []
     this.adaptiveSpeedState = null
     this.adaptivePrecedingEndTimes = new Map()
+    this.adaptiveRatesForRewinding = new Map()
     this.lastAdvanceTimeMs = null
+    this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
+    this.judgementStack.clear()
   }
 
   /** 渲染器只读消费——数组本身在 `loadBeatmap` 时整份替换，元素是 mutable 的（各 `resolve*`
@@ -417,10 +536,90 @@ export class TaikoRuleset implements ModeRuleset {
     return this.objects
   }
 
+  setSoundListener(listener: RulesetSoundListener | null): void {
+    this.soundListener = listener
+  }
+
+  /**
+   * `DrumSamplePlayer.OnPressed`（`osu.Game.Rulesets.Taiko/UI/DrumSamplePlayer.cs`）+
+   * `DrumSampleTriggerSource.Play(HitType, bool)`（`osu.Game.Rulesets.Taiko/UI/
+   * DrumSampleTriggerSource.cs:35`）的等价实现：
+   *   1. `checkStrongValidity`——`lastAction` 非空、`0<=dt<=SECOND_HIT_WINDOW_MS`（30ms）、且
+   *      新按键与上一次按键是"同类型对侧"（centreLeft/centreRight 或 rimLeft/rimRight）才算强击。
+   *   2. `GetMostValidObject`（`src/audio/mostValidObject.ts`）取"这一刻最合适"的物件，
+   *      派生出 `hitObject.CreateHitSampleInfo(...)` 的等价结果——`deriveTaikoDrumSample`。
+   *   3. rim→hitclap／centre→hitnormal 作为基础层；strong 时追加 rim→hitwhistle／centre→hitfinish
+   *      第二层（`baseSample`/`hitObject.CreateHitSampleInfo(hitType==Rim?WHISTLE:FINISH)` 那两行）。
+   *
+   * 28c-B 号补建（此前"不建模"的两项，见 leftUnwired）：
+   *   - `SampleBalance`（`DrumSampleTriggerSource.cs:15-33`，左右鼓面固定 ±0.2 声像，强击居中）：
+   *     `LeftCentre`/`LeftRim` ⇒ `position:0`（`panFor` 默认强度 0.2 时算出 -0.2，与官方常量
+   *     逐字相同）；`RightCentre`/`RightRim` ⇒ `position:1`（+0.2）；强击（不论 centre/rim）⇒
+   *     `position:0.5`（居中，对应 `SampleBalance.Centre`）。
+   *   - `ApplySampleInfo` 的 `-0.05 + RNG.NextDouble(0.1)` 随机声像抖动：`randomPanJitter:true`
+   *     叠加在上面算出的 `position` 之上（`SamplePlayer.playWhiff`/`playWhiffSamples` 的
+   *     `randomPan` 依赖可注入,测试里固定）。
+   *   - `DrumSamplePlayer.flushCenterTriggerSources`/`flushRimTriggerSources`
+   *     （`DrumSamplePlayer.cs:83-95`）：强击命中时先打断同一类鼓面（`channel:'centre'`/
+   *     `'rim'`）仍在响的普通单击一次性音——`flushChannel` 只在 `strong` 时传,非强击不 flush
+   *     （官方 `OnPressed` 只有 `if (strong)` 分支才调用 flush）。normal 与 strong 命中共用
+   *     同一个频道池（`channel` 只按 centre/rim 二分,不按 strong 再拆）——这样"strong flush"
+   *     才能真的打断"之前那个还在响的普通单击",与官方"两者共用同一个 flush 目标集合"这层
+   *     可观察行为一致；本 port 因此把官方六个物理 `DrumSampleTriggerSource` 简化成两个频道池,
+   *     不逐一复刻各自独立的 `AudioContainer`，这一层简化对听感等价。
+   */
+  private triggerDrumFeedback(action: TaikoAction, timeMs: number): void {
+    if (!this.soundListener) return
+    const isCentre = isCentreAction(action)
+    const channel = isCentre ? 'centre' : 'rim'
+    const dt = timeMs - this.lastDrumHitTimeMs
+    const strong = this.lastDrumAction !== null && dt >= 0 && dt <= SECOND_HIT_WINDOW_MS && isOppositeDrumSide(action, this.lastDrumAction)
+    this.lastDrumAction = action
+    this.lastDrumHitTimeMs = timeMs
+
+    const candidates = this.objects.map((o) => ({ timeMs: o.time, allJudged: isFullyResolved(o) }))
+    const index = getMostValidObjectIndex(candidates, timeMs, this.windows.miss, this.mostValidState)
+    if (index === null) return
+    const target = this.objects[index]!
+
+    const position = strong ? 0.5 : action === 'centreLeft' || action === 'rimLeft' ? 0 : 1
+    const flushChannel = strong ? channel : undefined
+
+    const baseName: HitSampleName = isCentre ? 'hitnormal' : 'hitclap'
+    const base = deriveTaikoDrumSample(target.samples, baseName)
+    if (!strong) {
+      this.soundListener?.({ kind: 'press', samples: [base], position, channel, flushChannel, randomPanJitter: true })
+      return
+    }
+    const extraName: HitSampleName = isCentre ? 'hitfinish' : 'hitwhistle'
+    const extra = deriveTaikoDrumSample(target.samples, extraName)
+    this.soundListener?.({ kind: 'press', samples: [base, extra], position, channel, flushChannel, randomPanJitter: true })
+  }
+
   private resolveHit(target: TaikoHitState, result: HitResult, timeOffsetMs: number, action: TaikoAction | null): void {
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    const judgedAtMs = this.deliveryKeyMs(target.time + timeOffsetMs)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
     target.judged = true
     target.result = result
-    this.judge(result, HitResult.Great, timeOffsetMs, { taikoObjectKind: 'normal', hasHitWindows: true, endTimeMs: target.time, hitObject: target })
+    this.judge(
+      result,
+      HitResult.Great,
+      timeOffsetMs,
+      { taikoObjectKind: 'normal', hasHitWindows: true, endTimeMs: target.time, hitObject: target },
+      judgedAtMs,
+      () => {
+        target.judged = false
+        target.result = null
+        // 主音符判定被撤销：LIFO 保证任何依赖它的强击子判定（`judgedAtMs` 不早于主判定）此前
+        // 必然已经被弹出——这里把"是否还在等第二击"这组状态整体复位到"从未命中过"。
+        target.strongJudged = !target.isStrong
+        target.strongResult = null
+        target.heldAction = null
+        target.firstHitTimeMs = null
+      },
+    )
 
     if (!target.isStrong) {
       target.strongJudged = true
@@ -431,56 +630,239 @@ export class TaikoRuleset implements ModeRuleset {
       target.firstHitTimeMs = target.time + timeOffsetMs
     } else {
       // 主音符没命中（Miss，或被 advance() 自动判定）：强击机会作废，立刻定型为失败。
-      this.resolveStrong(target, false)
+      // 官方 `StrongNestedHit.CheckForResult`：`if (!ParentHitObject.Result.IsHit)
+      // ApplyMinResult();`——在主判定的 `ApplyResult` 语句结束后同一帧同步触发（`base.
+      // CheckForResult` 内部同步调用 `ApplyResult`,随后 `OnNewResult` 事件同步派发,没有异步/
+      // 队列插队余地），`Time.Current` 与主判定完全相同——即 `target.time + timeOffsetMs`
+      // （`resolveHit` 自己的真实判定时刻，见 26b 号票"共同根因"）。
+      this.resolveStrong(target, false, target.time + timeOffsetMs)
     }
   }
 
-  private resolveStrong(target: TaikoHitState, success: boolean): void {
+  private resolveStrong(target: TaikoHitState, success: boolean, atTimeMs: number): void {
     if (target.strongJudged) return
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    // `endTimeMs+timeOffsetMs` = `target.time + (atTimeMs-target.time)` = `atTimeMs` 本身。
+    const judgedAtMs = this.deliveryKeyMs(atTimeMs)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
+    const previousHeldAction = target.heldAction
+    const previousFirstHitTimeMs = target.firstHitTimeMs
     target.strongJudged = true
     target.heldAction = null
     const result = success ? HitResult.LargeBonus : HitResult.IgnoreMiss
     target.strongResult = result
-    this.judge(result, HitResult.LargeBonus, 0, { taikoObjectKind: 'strong', taikoStrongParentIsDrumRollTick: false, hasHitWindows: false, endTimeMs: target.time })
+    // 26b 号票：`timeOffsetMs` 改用 `atTimeMs - target.time`（真实判定时刻，见调用点注释），不再
+    // 恒传 0——旧实现让第二击（或其自动失败）的 `judgedAtMs` 恒等于 `target.time`，晚按主音符时
+    // （`target.time + timeOffsetMs > target.time`）栈序会倒退：回退到"主判定之后、第二击真实
+    // 时刻之前"的任意 M 找不到这条强击子判定,与"从零只播放到 M"不符（`own.mts` "taiko late
+    // strong" 复现，见本票报告）。
+    this.judge(
+      result,
+      HitResult.LargeBonus,
+      atTimeMs - target.time,
+      { taikoObjectKind: 'strong', taikoStrongParentIsDrumRollTick: false, hasHitWindows: false, endTimeMs: target.time },
+      judgedAtMs,
+      () => {
+        target.strongJudged = false
+        target.strongResult = null
+        // 只回退这一条子判定（主音符判定被保留，见 `JudgementStack` 的 LIFO 顺序保证）时，
+        // "是否仍在等第二击"的状态要恢复成主判定刚发生、还没等到第二击结果时的样子。
+        target.heldAction = previousHeldAction
+        target.firstHitTimeMs = previousFirstHitTimeMs
+      },
+    )
   }
 
-  private resolveTick(obj: TaikoDrumRollState, tick: TaikoDrumRollTickState, success: boolean): void {
+  /**
+   * 26b 号票：`atTimeMs` 是这次判定真实发生的谱面时间——真实按键命中时是按键本身的 `timeMs`
+   * （`applyInput` 传入），被动过期未中时是检测到它的那次 `advance()` 的 `trackTimeMs`（`advance()`
+   * 传入）。`timeOffsetMs` 改用 `atTimeMs - tick.time`,不再恒传 0：旧实现里被动 miss 的
+   * `judgedAtMs` 恒等于 `tick.time`,而官方 `DrawableDrumRollTick.CheckForResult` 的
+   * `!userTriggered` 分支要等 `timeOffset > HitObject.HitWindow`（即 `Time.Current - tick.time >
+   * hitWindowMs`）才真正判定——真实发生时刻晚于 `tick.time` 一整个 `hitWindowMs`,回退到"这个
+   * 窗口之内、真正判定之前"的任意 M 会因为 `judgedAtMs` 钉死在 `tick.time` 而被错误地弹栈（`own.
+   * mts` "taiko drumroll missed tick (M inside window, before real miss)" 复现,见本票报告）。
+   * `endTimeMs` 仍然是 `tick.time`（HP/Score 内部拟合与展示不受影响），鼓点连打 tick 的强击附加
+   * 判定与主 tick 判定同一真实时刻（官方 `StrongNestedHit.CheckForResult` 在
+   * `!ParentHitObject.Judged` 检查后同步落地，无额外延迟）。
+   */
+  private resolveTick(obj: TaikoDrumRollState, tick: TaikoDrumRollTickState, success: boolean, atTimeMs: number): void {
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    // 主 tick 与强击附加判定同一真实时刻（见方法头注释），只需要算一次、检查一次。
+    const judgedAtMs = this.deliveryKeyMs(atTimeMs)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
     tick.judged = true
     const result = success ? HitResult.SmallBonus : HitResult.IgnoreMiss
     tick.result = result
-    this.judge(result, HitResult.SmallBonus, 0, { taikoObjectKind: 'drumRollTick', hasHitWindows: false, endTimeMs: tick.time })
+    const timeOffsetMs = atTimeMs - tick.time
+    this.judge(
+      result,
+      HitResult.SmallBonus,
+      timeOffsetMs,
+      { taikoObjectKind: 'drumRollTick', hasHitWindows: false, endTimeMs: tick.time },
+      judgedAtMs,
+      () => {
+        tick.judged = false
+        tick.result = null
+      },
+    )
     if (obj.isStrong) {
       const strongResult = success ? HitResult.LargeBonus : HitResult.IgnoreMiss
-      this.judge(strongResult, HitResult.LargeBonus, 0, { taikoObjectKind: 'strong', taikoStrongParentIsDrumRollTick: true, hasHitWindows: false, endTimeMs: tick.time })
+      this.judge(
+        strongResult,
+        HitResult.LargeBonus,
+        timeOffsetMs,
+        { taikoObjectKind: 'strong', taikoStrongParentIsDrumRollTick: true, hasHitWindows: false, endTimeMs: tick.time },
+        judgedAtMs,
+        () => {
+          // 鼓点连打 tick 的强击附加判定没有独立于 `tick.judged` 的物件侧状态字段（两条判定共享
+          // 同一个 `TaikoDrumRollTickState`），撤销它纯粹是处理器侧的事,物件侧已经被上面 tick
+          // 自己的 undo 一并复位。
+        },
+      )
     }
   }
 
-  private handleSwellPress(obj: TaikoSwellState, isCentre: boolean): void {
+  private handleSwellPress(obj: TaikoSwellState, isCentre: boolean, timeMs: number, deliveredAtMs: number): void {
     if (obj.lastWasCentre !== null && obj.lastWasCentre === isCentre && this.swellMustAlternate) return
     obj.lastWasCentre = isCentre
     obj.hitsSoFar++
-    if (obj.hitsSoFar >= obj.requiredHits) this.finalizeSwell(obj, true)
+    // 26c 号票：`deliveredAtMs`（投递键）而不是 `timeMs`——修"旁路输入日志与判定栈用的时间键
+    // 不一致"一条,见 `pressLog` 字段/`recomputeSwellProgress`/`seekTo` 头注释。
+    obj.pressLog.push({ timeMs, deliveredAtMs, isCentre })
+    if (obj.hitsSoFar >= obj.requiredHits) this.finalizeSwell(obj, true, timeMs)
   }
 
-  private finalizeSwell(obj: TaikoSwellState, success: boolean): void {
+  private finalizeSwell(obj: TaikoSwellState, success: boolean, atTimeMs: number): void {
     if (obj.judged) return
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    const judgedAtMs = this.deliveryKeyMs(atTimeMs)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
     obj.judged = true
     const result = success ? HitResult.LargeBonus : HitResult.IgnoreMiss
     obj.result = result
-    this.judge(result, HitResult.LargeBonus, 0, { taikoObjectKind: 'swell', hasHitWindows: false, endTimeMs: obj.endTime })
+    // `timeOffsetMs` 相对 `obj.endTime` 算——按键提前完成摇铃时这里是负数（官方
+    // `DrawableHitObject.ApplyResult` 同样用 `Time.Current - HitObject.GetEndTime()`，摇铃提前
+    // 打满不是在 `endTime` 那一刻才判定的），`judgedAtMs`（=`endTimeMs+timeOffsetMs`）因此等于
+    // `atTimeMs` 本身——这是 seek 判定栈排序正确性的前提：如果恒用 0 偏移，所有摇铃的 `judgedAtMs`
+    // 都会钉死在 `endTime`，回退到"提前打满摇铃之后、endTime 之前"的任意时刻都会被误判为"应该
+    // 撤销"，即使一个从零只播放到那个时刻的全新实例会显示摇铃已经完成。
+    this.judge(
+      result,
+      HitResult.LargeBonus,
+      atTimeMs - obj.endTime,
+      { taikoObjectKind: 'swell', hasHitWindows: false, endTimeMs: obj.endTime },
+      judgedAtMs,
+      () => {
+        obj.judged = false
+        obj.result = null
+        // `hitsSoFar`/`lastWasCentre`/`pressLog` 不在这里恢复——它们是持续累积的进度，不是这一次
+        // 判定的快照，`seekTo()` 用 `recomputeSwellProgress` 从 `pressLog` 整体重新推导。
+      },
+    )
   }
 
-  private judge(type: HitResult, maxResult: HitResult, timeOffsetMs: number, extra: Partial<JudgementResultInit>): void {
+  /** 26c 号票：见 `OsuRuleset.deliveryKeyMs` 同名方法注释——运行时单调不减的"投递键"，用于取代
+   *  26b-fix 号只钳到 `lastAdvanceTimeMs` 那一版（只解决"不早于上一帧"，解决不了"同一帧间隙内
+   *  两次输入互相倒序"，被 opus 核实方证伪，见 26c 号票报告"帧间乱序输入"一条）。不改变
+   *  `timeOffsetMs`（命中窗判定/准确率统计继续用真实时刻）。 */
+  private deliveryKeyMs(rawMs: number): number {
+    const key = this.lastDeliveryKeyMs === null ? rawMs : Math.max(rawMs, this.lastDeliveryKeyMs)
+    this.lastDeliveryKeyMs = key
+    return key
+  }
+
+  /** 26 号票：`applyResult` + 入判定栈的统一封装。26b-fix 号：`judgedAtMs` 改由调用方显式传入
+   *  （调用方在自己的函数体最开头、任何状态被这次判定改动之前，已经算好并 `checkMonotonic`
+   *  过这个值——见各调用点），不再内部用 `judgedAtMsOf(jr)` 反推,理由同 `OsuRuleset.
+   *  applyAndTrack`：原子性要求"验证在前、改状态在后",而状态修改（`target.judged=true`等）
+   *  发生在调用方、早于这个方法被调用。 */
+  private judge(
+    type: HitResult,
+    maxResult: HitResult,
+    timeOffsetMs: number,
+    extra: Partial<JudgementResultInit>,
+    judgedAtMs: number,
+    undo: () => void,
+  ): void {
     const init: JudgementResultInit = { type, maxResult, timeOffsetMs, gameplayRate: this.getGameplayRate(), ...extra }
-    const jr = createJudgementResult(init)
+    const jr: JudgementResult = createJudgementResult(init)
     // 固定顺序，对照官方 Player.cs：HealthProcessor 先跑（ScoreProcessor 要读它写入的
     // failedAtJudgement），见 src/scoring/scoreProcessor.ts 头注释与 OsuRuleset.ts 同款调用序。
     this.healthProcessor.applyResult(jr)
     this.scoreProcessor.applyResult(jr)
+    this.judgementStack.push({ judgedAtMs, result: jr, undo })
+    // 28b 号票：taiko 的真正打击音走 `triggerDrumFeedback`（按键驱动，与判定结果无关）,这里
+    // `samples:[]` 只用来让 `SamplePlayer.onJudgement` 的断连音真值表检查跑到——见
+    // `RulesetSoundEvent` 文档"两种事件对应官方两条完全不同的发声路径"。
+    this.soundListener?.({ kind: 'judgement', result: jr, samples: [], position: 0.5 })
     // Adaptive Speed：只有普通音符（`hasHitWindows:true`，`hitObject` 已经在 `resolveHit` 传入）
     // 会命中 `adaptivePrecedingEndTimes` 里的键，其余调用是 no-op——见 `feedAdaptiveSpeed` 注释。
     if (init.hasHitWindows && init.hitObject) {
       this.feedAdaptiveSpeed(init.hitObject as TaikoHitState, init.endTimeMs ?? 0, timeOffsetMs, type)
+    }
+  }
+
+  /**
+   * 26 号票：seek——见 `OsuRuleset.seekTo` 头注释同款设计（栈弹出 + `advance()` 重新推导）。
+   * 摇铃是本模式特有的补充："内部进度会累积"的物件（票面原话）不能只靠判定栈——`hitsSoFar`/
+   * `lastWasCentre` 在完成判定之前持续累积，`pressLog` 记录了每一次被接受的按键，回退后按
+   * `timeMs<=targetMs` 重新过滤重放即可精确复现"任意历史时刻的摇铃进度"，且这一步是幂等的
+   * （对未受影响的摇铃重放一遍得到完全相同的值,不需要先判断"是否受影响"）。
+   *
+   * 返回值同 `OsuRuleset.seekTo`：本次弹栈条目数，供成本测试使用。
+   *
+   * **`pressLog` 必须在这里截断，不能只在重放时过滤**（2026-09-13 review 补的修复）：调用方
+   * 的约定是 `seekTo(M)` 之后重新喂 `(M, 原进度]` 区间的真实按键（`types.ts` 头注释）,这些按键
+   * 会重新调用 `handleSwellPress` → 重新 `push` 进 `pressLog`——如果 `seekTo` 不先把
+   * `timeMs>targetMs` 的旧记录扔掉,同一个时间点的按键会在 `pressLog` 里出现两份。往前一次的
+   * `recomputeSwellProgress` 靠 `break` 提前退出还看不出问题,但只要之后再来一次回退到更早的
+   * 时刻,重复记录会被重新计入交替校验,`hitsSoFar` 与 `lastWasCentre` 就会算错——这正是"来回
+   * 拖动"这个 seek 本该覆盖的场景。 */
+  seekTo(targetMs: number): number {
+    const popped = this.judgementStack.popAbove(targetMs)
+    for (const entry of popped) {
+      this.scoreProcessor.revertResult(entry.result)
+      this.healthProcessor.revertResult(entry.result)
+      this.revertAdaptiveSpeed(entry.result.hitObject)
+      entry.undo()
+    }
+    for (const obj of this.objects) {
+      if (obj.kind === 'swell') {
+        obj.pressLog = obj.pressLog.filter((p) => p.deliveredAtMs <= targetMs)
+        this.recomputeSwellProgress(obj, targetMs)
+      }
+    }
+    this.lastAdvanceTimeMs = null
+    this.lastDeliveryKeyMs = null
+    this.advance(targetMs)
+    // 28b 号票（不改动上面的判定回退逻辑本身）：`GetMostValidObject` 缓存与"强击第二击"游标都是
+    // 按键驱动的、判定栈管不到的旁路状态——官方靠 `IGameplayClock.IsRewinding` 在下一次
+    // `GameplaySampleTriggerSource.Update()` 里清空同一份缓存,这里等价地在任意方向的 seek 之后
+    // 清空,让下一次按键重新从头找"最合适的物件"，不残留 seek 之前的陈旧游标。
+    resetMostValidObjectState(this.mostValidState)
+    this.lastDrumAction = null
+    this.lastDrumHitTimeMs = -Infinity
+    return popped.length
+  }
+
+  /** 按 `pressLog` 里 `timeMs<=targetMs` 的前缀重放交替校验逻辑，重新推导 `hitsSoFar`/
+   *  `lastWasCentre`——与 `handleSwellPress` 的判定逻辑保持同一份代码路径的语义（只是不产生
+   *  判定副作用）。已经整体判定完成且 `judgedAtMs<=targetMs`（未被弹栈）的摇铃，其 `pressLog`
+   *  天然全部满足 `timeMs<=targetMs`（完成判定的那一下按键就是 `pressLog` 最后一条），重放结果
+   *  与回退前完全一致，不需要先判断"是否受影响"再决定要不要重放。调用方（`seekTo`）已经把
+   *  `timeMs>targetMs` 的记录截断，这里的 `break` 只是双重保险，不依赖它。 */
+  private recomputeSwellProgress(obj: TaikoSwellState, targetMs: number): void {
+    obj.hitsSoFar = 0
+    obj.lastWasCentre = null
+    for (const press of obj.pressLog) {
+      if (press.deliveredAtMs > targetMs) break // pressLog 按记录顺序即时间升序
+      if (obj.lastWasCentre !== null && obj.lastWasCentre === press.isCentre && this.swellMustAlternate) continue
+      obj.lastWasCentre = press.isCentre
+      obj.hitsSoFar++
     }
   }
 }

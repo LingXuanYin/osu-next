@@ -23,8 +23,12 @@ export interface ResultsExtraState {
    *  一行"0 次/0%"而不是整行消失。缺省时判定分布面板退化为只显示出现过的档次。 */
   readonly maximumResultCounts?: ReadonlyMap<HitResult, number>
   /** 命中事件序列（`ScoreProcessor.hitEvents`），供时间分布直方图 / UR / 平均偏差 / （osu!）
-   *  热力图使用；catch 的 `ScoreProcessor.trackHitEvents` 恒为 false，传空数组即可
-   *  （无需 catch 调用方特殊处理，`Results.svelte` 见"空数组"会自然渲染成没有可展示的直方图）。 */
+   *  热力图使用；catch 传空数组即可（无需 catch 调用方特殊处理，`Results.svelte` 见"空数组"会
+   *  自然渲染成没有可展示的直方图）。**26b 号票更新**：`CatchRuleset` 内部的
+   *  `ScoreProcessor.trackHitEvents` 已经改回默认 `true`——`seekTo()` 的 `revertResult()` 在
+   *  `trackHitEvents=false` 时无条件抛错，回退需要它（见 `CatchRuleset.ts` 该字段头注释）。
+   *  这不影响本字段的对外契约：`CatchRuleset.getScoreState().hitEvents` 仍然硬编码返回 `[]`
+   *  （`get hitEvents()`），`trackHitEvents=true` 只是内部记账，两者是分开的两条路径。 */
   readonly hitEvents?: readonly HitEvent[]
 }
 

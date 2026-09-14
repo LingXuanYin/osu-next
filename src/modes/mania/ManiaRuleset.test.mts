@@ -211,3 +211,77 @@ test('dispose 清空内部状态', () => {
   assert.equal(ruleset.getScoreState().totalCount, 0)
   assert.equal(ruleset.beatmap, null)
 })
+
+// ---------------------------------------------------------------------------------------------
+// 26b-fix 号（票面第 1 条）：现场输入路径——见 `OsuRuleset.test.mts` 同名测试头注释,同一个根因
+// （票面点名的 mania 复现场景：`.tmp/verify-26b/indep/new.mts` S1）。
+// ---------------------------------------------------------------------------------------------
+
+test('现场输入：advance(F) 期间产生被动 miss 之后，applyInput 收到 timeMs < F 不应该抛错（26b-fix S1）', () => {
+  const beatmap = maniaBeatmap({
+    circleSize: 4,
+    hitObjectLines: '64,192,1000,1,0,0:0:0:0:\n192,192,1500,1,0,0:0:0:0:', // column 0@1000, column 1@1500
+  })
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  // 推进到 1500：col0@1000 未被按下，过期后被动判定（defaultMinResultFor），`judgedAtMs`
+  // 精确等于这次 advance() 的 1500。
+  ruleset.advance(1500)
+  assert.equal(ruleset.columnObjects[0]!.kind, 'tap')
+  assert.equal((ruleset.columnObjects[0] as { judged: boolean }).judged, true, '前置条件：col0@1000 已经被动判定')
+
+  // col1@1500 的按键时刻是 1497（< 上一次 advance() 的 1500）——修之前这里会抛出
+  // "JudgementStack 单调性被违反"。
+  assert.doesNotThrow(() => {
+    ruleset.applyInput({ column: 1, action: 'press', timeMs: 1497 })
+  }, 'S1：现场输入撞单调性检查不应该抛错')
+
+  assert.equal((ruleset.columnObjects[1] as { judged: boolean }).judged, true, 'col1@1500 应该被这次输入判定')
+  assert.equal(
+    (ruleset.columnObjects[1] as { result: HitResult }).result,
+    HitResult.Perfect,
+    'timeOffsetMs 必须保持真实值 -3，不受 judgedAtMs 钳位影响',
+  )
+
+  const state = ruleset.getScoreState()
+  assert.equal(state.judgedCount, 2)
+
+  const popped = ruleset.seekTo(999)
+  assert.equal(popped, 2)
+  assert.equal((ruleset.columnObjects[0] as { judged: boolean }).judged, false)
+  assert.equal((ruleset.columnObjects[1] as { judged: boolean }).judged, false)
+})
+
+// 26c 号票：S1 只修了一半——`stackTimeMs` 曾经只钳到 `lastAdvanceTimeMs`，同一个帧间隙里先后
+// 到达、都晚于上一帧但互相倒序的两次按键仍然会抛错并丢掉后到的那次（mania 和弦是这个 bug 的
+// 常规触发形状——两根手指几乎同时按下，两次事件的修正时间戳受 AudioContext.currentTime 阶梯
+// 跳变影响完全可能倒序）。改用 `deliveryKeyMs()` 后不应该再抛，且两列互不干扰（note lock 退化
+// 成"每列独立"，见类头注释），到达顺序不影响最终判定结果。
+test('现场输入：mania 和弦（同一时刻、不同列）两次按键的修正时间戳互相倒序不应该抛错，且与按序送达结果一致（26c）', () => {
+  const beatmap = maniaBeatmap({
+    circleSize: 4,
+    hitObjectLines: '64,192,1010,1,0,0:0:0:0:\n192,192,1010,1,0,0:0:0:0:', // column 0/1 都在 1010
+  })
+
+  const outOfOrder = new ManiaRuleset()
+  outOfOrder.loadBeatmap(beatmap)
+  outOfOrder.advance(1000)
+  assert.doesNotThrow(() => {
+    outOfOrder.applyInput({ column: 0, action: 'press', timeMs: 1010 })
+    outOfOrder.applyInput({ column: 1, action: 'press', timeMs: 1008 }) // 晚到但时间戳更早
+  }, '同一帧间隙内倒序按键不应该抛错')
+  assert.equal((outOfOrder.columnObjects[0] as { judged: boolean }).judged, true)
+  assert.equal((outOfOrder.columnObjects[1] as { judged: boolean }).judged, true, '第二次按键不应该被静默丢掉')
+
+  const inOrder = new ManiaRuleset()
+  inOrder.loadBeatmap(beatmap)
+  inOrder.advance(1000)
+  inOrder.applyInput({ column: 1, action: 'press', timeMs: 1008 })
+  inOrder.applyInput({ column: 0, action: 'press', timeMs: 1010 })
+
+  // 两列互不干扰（note lock 退化成"每列独立"）——到达顺序不影响最终分数/连击。
+  assert.equal(outOfOrder.getScoreState().totalScore, inOrder.getScoreState().totalScore)
+  assert.equal(outOfOrder.getScoreState().combo, inOrder.getScoreState().combo)
+  assert.equal(outOfOrder.getScoreState().judgedCount, 2)
+})

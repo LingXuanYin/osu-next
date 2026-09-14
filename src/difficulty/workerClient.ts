@@ -3,61 +3,93 @@
 // 代码（`registry.ts` 的 `DifficultyCalculator.calculate`／`osu/calculator.ts` 的
 // `calculateOsuDifficulty`），唯一区别是有没有真实 Worker 线程可用——不是"只给测试用的简化路径"。
 //
-// **在途去重与结果缓存（12 号票未裁定项，本票决定）**：放在本文件内部，对调用方透明。
-// 键是 `(beatmap 对象引用, mode + 排序后的 mods)`，用 `WeakMap<Beatmap, Map<string, Promise<...>>>`
-// ——`WeakMap` 的第一层键保证不会因为缓存而让 `Beatmap` 对象本身失去被 GC 的资格；命中的 Promise
-// **不主动过期**（成功与失败都缓存，不在 `.then`/`.catch` 里删除），因为同一个 `Beatmap` 对象在其
-// 生命周期内的星级结果是纯函数、不会变化，没有需要失效的理由。
-//
-// 选择"客户端内部去重"而不是"留给调用方各自处理"的理由：`baseline-survey.md` R5 记录的真实事故是
-// 选歌页排序比较器一帧内触发 O(N²) 次重复 worker 消息——比较器这一层的调用方不会自己记得去重（它每
-// 次比较两个谱面时都是全新的调用点，没有跨调用保持状态的自然位置），把去重做成调用方各自的责任等于
-// 要求每一个未来的调用方都重新发明同一个 WeakMap；做在客户端内部则任何调用方都自动受益，接口形状
-// 也不需要额外参数（`calculateDifficulty(beatmap, mode, mods)` 保持这一个签名）。
+// **34b 第二修复轮：原先这里有一段"在途去重与结果缓存"（`WeakMap<Beatmap, Map<string, Promise>>`，
+// 键是 beatmap 对象引用），本轮删掉了，理由记录在这里而不是留一段死代码：**
+//   - 全仓唯一调用 `calculateDifficulty`（经 `SongSelect.svelte` 的 `calculateStarRating`）的路径
+//     是 `beatmap/osz.ts` 的 `buildDifficultyMeta`，而它只在 `loadOsz`/`loadOszNarrow` 解析出
+//     **全新** `Beatmap` 对象后调用一次——`parser.ts` 的 `parseBeatmap` 每次都返回新对象，
+//     所以以对象引用为键的缓存在真实路径上永远只有一层 `Map`（大小恒为 1），从未命中过。
+//   - 选歌页星级的排序/展示读的是 `library.meta` 里已经落盘的 `DifficultyMeta.starRating`
+//     （`songSelectFilter.ts`、`SongSelect.svelte` 的 `row.diff`/`selected.diff`），不会重复调用
+//     `calculateDifficulty`——当初设想用来防的"排序比较器一帧内 O(N²) 次重复请求"这个场景，在现在
+//     这条接线下根本不存在。
+//   - 真正需要处理的并发场景（同一次 `reconcileLibrary`/`importOszFiles` 内多个难度各自请求一次）
+//     天然是"各自不同的 beatmap 对象、各自一次请求"，缓存帮不上忙；`pending`（in-flight 请求→
+//     worker 消息 id 的映射）已经足够支撑正确性，不需要额外一层结果缓存。
 
 import { getDifficultyCalculator } from './registry.ts'
 import { snapshotControlPoints } from './beatmapWorkerSnapshot.ts'
 import type { DifficultyWorkerRequest, DifficultyWorkerResponse } from './worker.ts'
 import type { Beatmap } from '../beatmap/types.ts'
+import { ControlPointInfo } from '../beatmap/controlPoints.ts'
 import type { DifficultyAttributes, RulesetId } from './types.ts'
-
-function cacheKey(mode: RulesetId, mods: readonly string[]): string {
-  return `${mode}:${[...mods].sort().join(',')}`
-}
 
 interface PendingEntry {
   resolve(attributes: DifficultyAttributes): void
   reject(error: Error): void
+  /** 34b 第二修复轮：worker `error`/`messageerror` 之后，在途请求要能重新走主线程回退路径
+   *  算出正确结果（不是简单 reject）——需要留住原始入参才能重新计算。 */
+  readonly beatmap: Beatmap
+  readonly mode: RulesetId
+  readonly mods: readonly string[]
 }
 
 class DifficultyWorkerClient {
   private worker: object | null = null
   private nextRequestId = 1
   private readonly pending = new Map<number, PendingEntry>()
-  private readonly resultCache = new WeakMap<Beatmap, Map<string, Promise<DifficultyAttributes>>>()
+  /** 34b 第二修复轮（leader 裁定）：worker `error`/`messageerror` 之后丢弃坏 worker，
+   *  同一会话最多重建一次——第一次崩溃后允许 `ensureWorker()` 再 `new` 一个；如果新的也崩溃，
+   *  `workerPermanentlyDown` 置真，此后与"没有 Worker"环境完全一样，永久走主线程回退，
+   *  不再尝试构造新 Worker（避免对一个持续 404/被 CSP 拦截的脚本无限重试）。 */
+  private workerRebuildCount = 0
+  private workerPermanentlyDown = false
 
   calculate(beatmap: Beatmap, mode: RulesetId, mods: readonly string[] = []): Promise<DifficultyAttributes> {
-    const key = cacheKey(mode, mods)
+    return this.dispatch(beatmap, mode, mods)
+  }
 
-    let byKey = this.resultCache.get(beatmap)
-    if (!byKey) {
-      byKey = new Map()
-      this.resultCache.set(beatmap, byKey)
-    }
-
-    const cached = byKey.get(key)
-    if (cached) return cached
-
-    const promise = this.dispatch(beatmap, mode, mods)
-    byKey.set(key, promise)
-    return promise
+  /** 仅供测试用：`client` 是模块级单例，同一个 `node --test` 进程里多条测试共用同一个实例——
+   *  不重置的话，前一条测试留下的 `workerRebuildCount`/`workerPermanentlyDown` 会污染后一条。
+   *  生产代码从不调用这个方法。 */
+  resetForTest(): void {
+    ;(this.worker as InstanceType<typeof Worker> | null)?.terminate?.()
+    this.worker = null
+    this.pending.clear()
+    this.workerRebuildCount = 0
+    this.workerPermanentlyDown = false
   }
 
   private dispatch(beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): Promise<DifficultyAttributes> {
-    if (typeof Worker === 'undefined') {
-      return getDifficultyCalculator(mode).calculate(beatmap, mods) as Promise<DifficultyAttributes>
+    if (typeof Worker === 'undefined' || this.workerPermanentlyDown) {
+      return DifficultyWorkerClient.fallbackCompute(beatmap, mode, mods)
     }
     return this.dispatchToWorker(beatmap, mode, mods)
+  }
+
+  /** 与"没有 Worker"环境同一条主线程回退路径——`error`/`messageerror` 之后重算在途请求、
+   *  以及 `workerPermanentlyDown` 之后的所有后续请求，都经这里，保证得到与走 worker 时相同的
+   *  正确结果，而不是把"worker 坏了"泄漏成调用方看到的 reject。 */
+  private static fallbackCompute(beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): Promise<DifficultyAttributes> {
+    return getDifficultyCalculator(mode).calculate(beatmap, mods) as Promise<DifficultyAttributes>
+  }
+
+  /** 34b 第二修复轮：`error`/`messageerror` 共用同一套处理——丢弃坏 worker、把所有在途请求转去
+   *  主线程回退路径重算（不是 reject），并按"同一会话最多重建一次"决定要不要允许下一次
+   *  `ensureWorker()` 再 `new` 一个。 */
+  private handleWorkerFailure(worker: object): void {
+    if (this.worker !== worker) return // 迟到的旧 worker 事件，此后已经创建了新的，不要互相覆盖
+    this.worker = null
+    ;(worker as InstanceType<typeof Worker>).terminate?.()
+
+    const entries = [...this.pending.values()]
+    this.pending.clear()
+    for (const entry of entries) {
+      DifficultyWorkerClient.fallbackCompute(entry.beatmap, entry.mode, entry.mods).then(entry.resolve, entry.reject)
+    }
+
+    if (this.workerRebuildCount >= 1) this.workerPermanentlyDown = true
+    else this.workerRebuildCount += 1
   }
 
   private ensureWorker(): InstanceType<typeof Worker> {
@@ -73,12 +105,14 @@ class DifficultyWorkerClient {
         else entry.reject(new Error(event.data.error))
       }
 
-      // `error` 级事件（worker 脚本本身加载失败等）：所有在途请求一起 reject，不静默丢弃。
-      worker.onerror = (event: ErrorEvent) => {
-        const error = new Error(event.message || 'difficulty worker failed to load or crashed')
-        for (const entry of this.pending.values()) entry.reject(error)
-        this.pending.clear()
-      }
+      // `error` 级事件（worker 脚本本身加载失败等）与 `messageerror`（收到的消息本身无法被结构化
+      // 克隆复原）都代表这个 worker 已经不可信——34b 修复轮（核实方 7.1）发现过只 reject 在途请求、
+      // 从不重置 `this.worker` 的版本会让后续请求永久 pending
+      // （`.tmp/verify-34b-node/deadworker.tmp.mts` 复现）；34b 第二修复轮（leader 裁定）进一步要求
+      // 在途与后续请求都改走与"没有 Worker"相同的主线程回退路径算出正确结果，而不是让调用方看到
+      // reject——`handleWorkerFailure` 就是这条统一路径。
+      worker.onerror = () => this.handleWorkerFailure(worker)
+      worker.onmessageerror = () => this.handleWorkerFailure(worker)
 
       this.worker = worker
     }
@@ -88,23 +122,58 @@ class DifficultyWorkerClient {
   private dispatchToWorker(beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): Promise<DifficultyAttributes> {
     const worker = this.ensureWorker()
     const id = this.nextRequestId++
-    const controlPointSnapshot = snapshotControlPoints(beatmap)
-
-    const request: DifficultyWorkerRequest = { id, mode, mods: [...mods], beatmap, controlPointSnapshot }
+    const request = buildWorkerRequest(id, beatmap, mode, mods)
 
     return new Promise<DifficultyAttributes>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+      this.pending.set(id, { resolve, reject, beatmap, mode, mods })
       worker.postMessage(request)
     })
+  }
+}
+
+// 34b 号票（U12 首次真机验证发现）：`beatmap.controlPoints`（`ControlPointInfo` 实例）的
+// `_groups` 数组里，每个 `ControlPointGroup` 在**实例字段**（不是原型方法）上持有
+// `onAdded`/`onRemoved` 两个闭包（`controlPoints.ts` 的 `groupAt`/`ControlPointGroup`
+// 构造函数）。结构化克隆遇到原型方法会静默丢弃（`beatmapWorkerSnapshot.ts` 头注释描述的
+// 那种情形），但遇到实例自身持有的函数值会直接同步抛 `DataCloneError`——`postMessage` 的
+// 调用点在 `new Promise` 执行器内部，同步抛出等价于返回一个被 reject 的 Promise，而
+// `SongSelect.svelte` 的 `calculateStarRating` 又把这个 reject 吞成 0，界面只会静默显示
+// 0.00★，看不出任何错误（2026-09-13 实测：`DataCloneError: ... addToTypedList(e) could not
+// be cloned`）。worker 收到消息后从不读 `request.beatmap.controlPoints`——它整个用随消息
+// 一起发的 `controlPointSnapshot` 重建一份新实例（`worker.ts` 的
+// `rehydrateBeatmapControlPoints`），所以这里发送的 `beatmap.controlPoints` 字段本就是
+// "发了也不会被用"的占位，换成一个全新的空 `ControlPointInfo()`（没有任何 group、没有任何
+// 闭包）即可安全结构化克隆，不影响 worker 侧的实际计算结果。
+//
+// 抽成独立导出函数（34b 修复轮，核实方指出"没有单测钉住 postMessage 消息体的结构化克隆安全性，
+// 所以 DataCloneError 一直漏到真机浏览器才现形"——`workerClient.test.mts` 头注释与本文件旧版
+// `dispatchToWorker` 内联构造消息体、Node 测试从不触达这条路径是根因）。抽出来之后
+// `workerClient.test.mts` 用 Node 内建的 `structuredClone()` 直接跑这份消息体，不需要真的起一个
+// Worker/浏览器，就能在 `npm run check` 这一层挡住"以后又有别的字段无法结构化克隆"的同类回归——
+// 包括把 `controlPoints` 占位改回原始 `beatmap.controlPoints` 这种回退（这条正是修复前的真实故障）。
+export function buildWorkerRequest(id: number, beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): DifficultyWorkerRequest {
+  return {
+    id,
+    mode,
+    mods: [...mods],
+    beatmap: { ...beatmap, controlPoints: new ControlPointInfo() },
+    controlPointSnapshot: snapshotControlPoints(beatmap),
   }
 }
 
 const client = new DifficultyWorkerClient()
 
 /**
- * 唯一对外入口：算某个模式下某个谱面（+ mods）的难度属性。内部自动去重/缓存，调用方不需要
- * 自己维护任何状态，重复调用同一个 `(beatmap, mode, mods)` 组合是安全且廉价的。
+ * 唯一对外入口：算某个模式下某个谱面（+ mods）的难度属性。worker 不可用或已被判定永久崩溃
+ * （见 `workerPermanentlyDown`）时退回主线程同步计算，调用方不需要关心走的是哪条路径。
+ * 34b 第二修复轮：不再做结果缓存/去重（理由见文件头），每次调用都会发起一次真实计算——
+ * 调用方若需要避免重复调用，自己按需保存返回的 Promise。
  */
 export function calculateDifficulty(beatmap: Beatmap, mode: RulesetId, mods: readonly string[] = []): Promise<DifficultyAttributes> {
   return client.calculate(beatmap, mode, mods)
+}
+
+/** 仅供测试用——见 `DifficultyWorkerClient.resetForTest` 头注释。 */
+export function __resetDifficultyWorkerClientForTest(): void {
+  client.resetForTest()
 }

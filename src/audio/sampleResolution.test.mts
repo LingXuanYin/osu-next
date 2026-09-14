@@ -90,6 +90,28 @@ test('buildArchiveLookupPlan: 显式文件名但 index 仍是 0——官方 File
   assert.deepEqual(plan.probeBaseNames, [])
 })
 
+// 28c-B 号：`lookupNames`（未标 `skinOnly`）视为「谱面文件夹自带一份皮肤」的固定文件名探测——
+// 与 index>=1 的 custom sample bank 探测完全独立，即使 index 仍是 0 也要产出候选。
+test('buildArchiveLookupPlan: lookupNames 未标 skinOnly——即使 index=0 也加入探测（谱面包自带 spinnerspin.wav）', () => {
+  const plan = buildArchiveLookupPlan(sample({ index: 0, lookupNames: ['spinnerspin'] } as Partial<HitSample>))
+  assert.deepEqual(plan.probeBaseNames, ['spinnerspin'])
+})
+
+test('buildArchiveLookupPlan: lookupNames 标了 skinOnly——不加入归档探测（banana 的 Gameplay/ 路径永远不是合法文件名）', () => {
+  const plan = buildArchiveLookupPlan(
+    sample({ index: 0, lookupNames: ['Gameplay/catch/fruit-catch-banana'], skinOnly: true } as Partial<HitSample>),
+  )
+  assert.deepEqual(plan.exactFilenames, [])
+  assert.deepEqual(plan.probeBaseNames, [])
+})
+
+test('buildArchiveLookupPlan: index>=1 与 lookupNames 同时存在——两条探测都要有（bank 探测在前，lookupNames 追加在后）', () => {
+  const plan = buildArchiveLookupPlan(
+    sample({ index: 1, normalSet: 'soft', name: 'spinnerbonus', lookupNames: ['spinnerbonus'] } as Partial<HitSample>),
+  )
+  assert.deepEqual(plan.probeBaseNames, ['soft-spinnerbonus', 'spinnerbonus', 'spinnerbonus'])
+})
+
 test('SAMPLE_EXTENSIONS: 固定顺序 wav > mp3 > ogg', () => {
   assert.deepEqual(SAMPLE_EXTENSIONS, ['wav', 'mp3', 'ogg'])
 })

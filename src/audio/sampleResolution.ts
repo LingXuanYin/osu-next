@@ -39,6 +39,14 @@ export interface SampleLike {
   normalSet: SampleBankName
   index: number
   filename: string
+  /** 28b-fix 号：官方 `HitSampleInfo.LookupNames` 被具体子类整体覆写的等价物（如
+   *  `Banana.BananaHitSampleInfo`——固定两个候选名，与 Bank/Name/Suffix 完全无关）。提供时
+   *  `buildSkinCandidateNames` 的通用 bank+name 组装被跳过,直接拿这个列表去查皮肤。 */
+  lookupNames?: readonly string[]
+  /** 28b-fix 号：提供时 `SamplePlayer#resolve` 跳过谱面自带归档解析,只查皮肤——`lookupNames`
+   *  覆写的固定名（如 banana 的两个官方 `Gameplay/...` 查找名）本身带斜杠,不可能是谱面压缩包里
+   *  的合法扁平文件名,这里显式建模而不是依赖"归档天然查不到"这个偶然结果。 */
+  skinOnly?: boolean
 }
 
 /** 官方 `DrawableHitObject.MINIMUM_SAMPLE_VOLUME`——控制点/物件即使显式写 0，实际播放音量也不
@@ -68,10 +76,21 @@ const EMPTY_PLAN: ArchiveLookupPlan = Object.freeze({ exactFilenames: [], probeB
 /**
  * 一个 `HitSample` 该到谱面自己的归档（`.osz` 解压出的文件表）里找哪些候选文件——**只有
  * `index >= 1`（官方 `useBeatmapSamples`）才会产出任何候选**，`index === 0` 恒返回空计划
- * （直接跳过归档、只查皮肤）。
+ * （直接跳过归档、只查皮肤），**除非**它带了 `lookupNames` 且未标 `skinOnly`（见下）。
+ *
+ * 28c-B 号：`lookupNames` 分两种，不能同等对待——
+ *   - 像 `spinnerspin`/`spinnerbonus`/`spinnerbonus-max` 这种**跨 bank 固定文件名**
+ *     （`docs/FORMATS.md` "set-independent" 一类），本质上是**谱面自己文件夹里的一个皮肤元素**
+ *     （官方 `LegacyBeatmapSkin` 直接把 `.osz` 解压目录当一份皮肤查，`spinnerspin.wav` 放在那里
+ *     就会被优先命中,与物件自己的 custom sample index 无关）——这类不设 `skinOnly`，
+ *     这里把 `lookupNames` 当探测基名加进 `probeBaseNames`，与 `index>=1` 的判据完全独立。
+ *   - 像 banana 的 `Gameplay/catch/fruit-catch-banana` 这种指向 `ppy.osu.Game.Resources`
+ *     命名空间的路径（斜杠本身在 `.osz` 里就不是合法扁平文件名），永远不可能是谱面自带文件，
+ *     必须显式标 `skinOnly:true`，这里跳过不加入探测。
  */
 export function buildArchiveLookupPlan(sample: SampleLike): ArchiveLookupPlan {
-  if (sample.index < 1 && sample.filename.length === 0) return EMPTY_PLAN
+  const hasBeatmapSkinLookup = !sample.skinOnly && (sample.lookupNames?.length ?? 0) > 0
+  if (sample.index < 1 && sample.filename.length === 0 && !hasBeatmapSkinLookup) return EMPTY_PLAN
 
   const exactFilenames: string[] = []
   if (sample.filename.length > 0) exactFilenames.push(sample.filename)
@@ -92,6 +111,9 @@ export function buildArchiveLookupPlan(sample: SampleLike): ArchiveLookupPlan {
     else probeBaseNames.push(base)
     // 末尾那个跨 bank 的裸名兜底是官方无条件 yield 的（"universal" samples），不受上面的过滤影响。
     probeBaseNames.push(sample.name)
+  }
+  if (hasBeatmapSkinLookup) {
+    for (const n of sample.lookupNames!) probeBaseNames.push(n)
   }
 
   return { exactFilenames, probeBaseNames }

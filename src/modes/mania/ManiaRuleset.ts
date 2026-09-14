@@ -33,18 +33,21 @@
 //     `ManiaHealthProcessor` 的表里也没有它），生成它除了让调用序列看起来更像官方之外没有任何
 //     可观察效果；只有 `ComboBreak`（真正打断连击）才会真的调用处理器。
 
-import type { Beatmap, HitObject } from '../../beatmap/types.ts'
+import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
+import { createMostValidObjectState, resetMostValidObjectState, resolveMostValidPiece, type MostValidObjectState, type MostValidPieceCandidate } from '../../audio/mostValidObject.ts'
 import { totalColumnsFromCircleSize, maniaStageSplit, columnFromX, type ManiaStageSplit } from './columns.ts'
 import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindowsMs } from './hitWindows.ts'
-import { HitResult, defaultMinResultFor } from '../../scoring/hitResult.ts'
+import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor } from '../../scoring/healthProcessor.ts'
-import { createJudgementResult, type JudgementDescriptor, type JudgementResultInit } from '../../scoring/judgementResult.ts'
-import type { ModeRuleset, ModeRulesetScoreState } from '../types.ts'
+import { createJudgementResult, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
+import type { ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import { JudgementStack } from '../judgementStack.ts'
 import {
   createAdaptiveSpeedState,
   getRelativeRateChange,
   pushHitResult,
+  revertHitResult,
   stepFrame,
   computePrecedingEndTimes,
   type AdaptiveSpeedState,
@@ -67,6 +70,9 @@ export interface ManiaTapState {
   readonly index: number
   judged: boolean
   result: HitResult | null
+  /** 28b 号票：这个物件自己的原始采样组——`GameplaySampleTriggerSource.Play()` 按键反馈音要用它
+   *  （`osu.Game.Rulesets.Mania/UI/Column.cs:192`，与判定结果无关地读"当前最合适物件"）。 */
+  readonly samples: readonly HitSample[]
 }
 
 export interface ManiaHoldState {
@@ -84,6 +90,10 @@ export interface ManiaHoldState {
   bodyBroken: boolean
   /** 供渲染层读取的可视状态：这一列此刻是否处于"正在按住"。 */
   isHolding: boolean
+  /** 28b 号票：同 `ManiaTapState.samples`——本 port 里长条头尾共用同一份（`ManiaHold` 只有一个
+   *  `samples` 字段，不像官方 `HoldNote` 区分头/尾各自的 `HitSampleInfo`,见 `getMostValidObject
+   *  Index` 调用点注释）。 */
+  readonly samples: readonly HitSample[]
 }
 
 export type ManiaColumnObject = ManiaTapState | ManiaHoldState
@@ -128,12 +138,35 @@ export class ManiaRuleset implements ModeRuleset {
   private externalGameplayRate = 1
   private adaptiveSpeedState: AdaptiveSpeedState | null = null
   private lastAdvanceTimeMs: number | null = null
+  /** 26c 号票：见 `OsuRuleset.lastDeliveryKeyMs` 同名字段注释——判定栈/`holdInputLog` 共用的
+   *  投递键，独立于 `lastAdvanceTimeMs`。 */
+  private lastDeliveryKeyMs: number | null = null
   /** 对应官方 `ModAdaptiveSpeed.precedingEndTimes`——tap/长条头/长条尾都参与（`applyJudgement`
    *  的 `hasHitWindows = maxResult !== HitResult.IgnoreHit`，三者的 `maxResult` 都是 `Perfect`）。
    *  长条头尾共享同一个 `ManiaHoldState` 引用，不能都拿它当 Map 键（会互相覆盖），因此这里不用
    *  物件引用本身当键，改用 `index`+部位拼出的字符串键（`tapKey`/`holdHeadKey`/`holdTailKey`），
    *  build 阶段与判定阶段各自独立算出同一个字符串，不依赖共享的对象引用。 */
   private adaptivePrecedingEndTimes: Map<string, number> = new Map()
+  /** 26b 号票：官方 `ModAdaptiveSpeed.ratesForRewinding`——键是 `JudgementResult` 对象本身，
+   *  见 `feedAdaptiveSpeed` 注释。 */
+  private adaptiveRatesForRewinding: Map<JudgementResult, number> = new Map()
+  /** 26 号票：判定栈——见 `judgementStack.ts` 头注释。 */
+  private judgementStack = new JudgementStack()
+  /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
+  private soundListener: RulesetSoundListener | null = null
+  /** 每列各自一份 `GameplaySampleTriggerSource` 缓存游标——官方 mania 是"每列各自的
+   *  `HitObjectContainer`"（`Column.cs` 每列持有自己的 `sampleTriggerSource`），与 taiko"全局
+   *  一个鼓面容器"不同，见 `src/audio/mostValidObject.ts` 头注释。`loadBeatmap` 按列数重建。 */
+  private mostValidStates: MostValidObjectState[] = []
+  /** 26 号票：`isHolding` 是按键驱动的连续状态，不是判定栈能管辖的一次性判定（"重新按住继续
+   *  博尾判定"那条分支甚至完全不产生 `JudgementResult`，见 `handlePress` 注释）——按 `ManiaHoldState.
+   *  index` 记录每一次真实发生的翻转，`seekTo()` 用它在任意 M 重新推导每条长条"此刻是否被按住"，
+   *  与 `TaikoRuleset` 的 `pressLog` 同一个理由、同一种做法（那边是"内部进度会累积"，这边是
+   *  "开关状态不属于判定快照"，殊途同归：两者都是判定之外持续存在的输入派生状态）。
+   *  `deliveredAtMs`（26c 号票新增）是 `ManiaRuleset.deliveryKeyMs()` 算出的投递键，`seekTo`/
+   *  `recomputeHoldingState` 的截断/前缀判定改用它,不再用原始 `timeMs`（修"旁路输入日志与
+   *  判定栈用的时间键不一致"一条，见两处头注释）。 */
+  private holdInputLog: Array<{ index: number; timeMs: number; deliveredAtMs: number; holding: boolean }> = []
 
   loadBeatmap(beatmap: Beatmap): void {
     this.beatmapRef = beatmap
@@ -156,9 +189,12 @@ export class ManiaRuleset implements ModeRuleset {
     this.columnQueues = columnQueues
     this.columnCursor = new Array(this.split.effectiveTotalColumns).fill(0)
     this.firstObjectTimeMs = beatmap.hitObjects.length > 0 ? beatmap.hitObjects[0]!.time : 0
+    this.mostValidStates = Array.from({ length: this.split.effectiveTotalColumns }, () => createMostValidObjectState())
 
     this.totalCount = objects.reduce((sum, o) => sum + (o.kind === 'tap' ? 1 : 2), 0)
     this.judgedCount = 0
+    this.judgementStack = new JudgementStack()
+    this.holdInputLog = []
 
     const descriptors = this.buildDescriptors(objects)
     this.scoreProcessor = new ManiaScoreProcessor()
@@ -182,8 +218,10 @@ export class ManiaRuleset implements ModeRuleset {
       }
     }
     this.adaptivePrecedingEndTimes = computePrecedingEndTimes(adaptiveApplicable)
+    this.adaptiveRatesForRewinding = new Map()
     this.adaptiveSpeedState = null
     this.lastAdvanceTimeMs = null
+    this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
   }
 
@@ -201,9 +239,17 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   /** 见 `OsuRuleset.feedAdaptiveSpeed` 同名方法注释——`adaptiveKey` 查不到 preceding end time
-   *  时（ComboBreak 等 `hasHitWindows:false` 的判定不会传 key）是 no-op。 */
-  private feedAdaptiveSpeed(adaptiveKey: string, endTimeMs: number, timeOffsetMs: number, result: HitResult): void {
+   *  时（ComboBreak 等 `hasHitWindows:false` 的判定不会传 key）是 no-op。
+   *
+   *  26b 号票：`adaptiveRatesForRewinding` 的键用 `jr`（这次判定的 `JudgementResult` 对象本身），
+   *  不是 `hitObject`——mania 的 `createJudgementResult` 调用从不填 `hitObject` 字段（长条头/尾
+   *  共享同一个 `ManiaHoldState`,本来就不能拿它当 Adaptive Speed 的物件级 key,`adaptiveTapKey`/
+   *  `adaptiveHoldHeadKey`/`adaptiveHoldTailKey` 三个字符串 key 正是为此存在,见字段注释）。每次
+   *  `applyAndTrack` 调用对应恰好一次 push、`seekTo()` 弹栈时对应恰好一次 revert,用 `jr` 自身的
+   *  引用做 1:1 配对既不需要 `hitObject` 字段、也不需要额外再传一次字符串 key 到弹栈侧。 */
+  private feedAdaptiveSpeed(jr: JudgementResult, adaptiveKey: string, endTimeMs: number, timeOffsetMs: number, result: HitResult): void {
     if (!this.adaptiveSpeedState) return
+    if (this.adaptiveRatesForRewinding.has(jr)) return
     const precedingEndTimeMs = this.adaptivePrecedingEndTimes.get(adaptiveKey)
     if (precedingEndTimeMs === undefined) return
     const relativeRateChange = getRelativeRateChange({
@@ -212,7 +258,19 @@ export class ManiaRuleset implements ModeRuleset {
       precedingEndTimeMs,
       timeAbsoluteMs: endTimeMs + timeOffsetMs,
     })
-    this.adaptiveSpeedState = pushHitResult(this.adaptiveSpeedState, relativeRateChange).state
+    const { state, dequeuedRate } = pushHitResult(this.adaptiveSpeedState, relativeRateChange)
+    this.adaptiveSpeedState = state
+    this.adaptiveRatesForRewinding.set(jr, dequeuedRate)
+  }
+
+  /** 见 `OsuRuleset.revertAdaptiveSpeed` 同名方法注释——26b 号票，键是 `JudgementResult` 对象
+   *  本身（见 `feedAdaptiveSpeed` 注释）。 */
+  private revertAdaptiveSpeed(jr: JudgementResult): void {
+    if (!this.adaptiveSpeedState) return
+    const dequeuedRate = this.adaptiveRatesForRewinding.get(jr)
+    if (dequeuedRate === undefined) return
+    this.adaptiveSpeedState = revertHitResult(this.adaptiveSpeedState, dequeuedRate)
+    this.adaptiveRatesForRewinding.delete(jr)
   }
 
   private toColumnObject(object: HitObject, column: number, index: number): ManiaColumnObject {
@@ -230,9 +288,10 @@ export class ManiaRuleset implements ModeRuleset {
         bodyJudged: false,
         bodyBroken: false,
         isHolding: false,
+        samples: object.samples,
       }
     }
-    return { kind: 'tap', column, time: object.time, index, judged: false, result: null }
+    return { kind: 'tap', column, time: object.time, index, judged: false, result: null, samples: object.samples }
   }
 
   /** 按判定发生时刻（头=开始时间，尾=结束时间）排序——mania 多列同时出判定是常态，`ScoreProcessor`/
@@ -262,6 +321,8 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   advance(trackTimeMs: number): void {
+    // 26c 号票：见 `OsuRuleset.advance` 同一处注释——投递键先推到不早于这一帧。
+    this.lastDeliveryKeyMs = this.lastDeliveryKeyMs === null ? trackTimeMs : Math.max(this.lastDeliveryKeyMs, trackTimeMs)
     if (this.adaptiveSpeedState) {
       const elapsedMs = this.lastAdvanceTimeMs === null ? 0 : trackTimeMs - this.lastAdvanceTimeMs
       this.adaptiveSpeedState = stepFrame(this.adaptiveSpeedState, elapsedMs)
@@ -295,18 +356,35 @@ export class ManiaRuleset implements ModeRuleset {
   applyInput(input: ManiaInputEvent): void {
     const { column, action, timeMs } = input
     if (column < 0 || column >= this.split.effectiveTotalColumns) return
+    // 26c 号票：每一次输入先经 `deliveryKeyMs()` 算出投递键——`holdInputLog` 记的就是这个值，
+    // 不是原始 `timeMs`，见该字段注释。
+    const deliveredAtMs = this.deliveryKeyMs(timeMs)
+    // 28b 号票：列反馈音——`Column.OnPressed`（`osu.Game.Rulesets.Mania/UI/Column.cs:184-192`）
+    // 无条件 `sampleTriggerSource.Play()`,在下面"这次按键到底判到了哪个物件"之前、且与它是否
+    // 真的命中了什么完全独立（哪怕这一列队列已经空了也照样触发——`GetMostValidObject` 的
+    // `LastOrDefault()` 回退，见 `triggerColumnFeedback`）。
+    if (action === 'press') this.triggerColumnFeedback(column, timeMs)
     const queue = this.columnQueues[column]!
     const current = queue[this.columnCursor[column]!]
     if (!current) return
 
-    if (action === 'press') this.handlePress(column, current, queue, timeMs)
-    else this.handleRelease(current, timeMs)
+    if (action === 'press') this.handlePress(column, current, queue, timeMs, deliveredAtMs)
+    else this.handleRelease(current, timeMs, deliveredAtMs)
   }
 
-  private handlePress(column: number, current: ManiaColumnObject, queue: readonly ManiaColumnObject[], timeMs: number): void {
+  private handlePress(
+    column: number,
+    current: ManiaColumnObject,
+    queue: readonly ManiaColumnObject[],
+    timeMs: number,
+    deliveredAtMs: number,
+  ): void {
     // 恢复一个"头已判定、尾未判定"的长条——重新按住继续博尾判定（范围缩减：见类头注释）。
+    // 这条分支完全不产生 `JudgementResult`（没有可回退的判定），`isHolding` 翻转记进
+    // `holdInputLog` 供 `seekTo()` 重新推导——见该字段注释。
     if (current.kind === 'hold' && current.headJudged && !current.tailJudged) {
       current.isHolding = true
+      this.holdInputLog.push({ index: current.index, timeMs, deliveredAtMs, holding: true })
       return
     }
 
@@ -329,12 +407,14 @@ export class ManiaRuleset implements ModeRuleset {
       if (result === HitResult.None) return
       this.judgeHead(current, result, offset)
       current.isHolding = true
+      this.holdInputLog.push({ index: current.index, timeMs, deliveredAtMs, holding: true })
     }
   }
 
-  private handleRelease(current: ManiaColumnObject, timeMs: number): void {
+  private handleRelease(current: ManiaColumnObject, timeMs: number, deliveredAtMs: number): void {
     if (current.kind !== 'hold' || !current.isHolding) return
     current.isHolding = false
+    this.holdInputLog.push({ index: current.index, timeMs, deliveredAtMs, holding: false })
 
     const rawOffset = timeMs - current.tailTime
     const scaledOffset = rawOffset / RELEASE_WINDOW_LENIENCE
@@ -343,7 +423,7 @@ export class ManiaRuleset implements ModeRuleset {
     if (result === HitResult.None) {
       // 太早——尾维持未判定，留给之后重新按住再博一次，或者 advance() 到期自动 miss。
       // 长条已经"松过一次"，body 记一次 ComboBreak（只记一次，见类头注释）。
-      this.breakBodyOnce(current)
+      this.breakBodyOnce(current, timeMs)
       return
     }
 
@@ -356,18 +436,52 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   private judgeTailAndBody(hold: ManiaHoldState, result: HitResult, rawOffset: number): void {
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    const judgedAtMs = this.deliveryKeyMs(hold.tailTime + rawOffset)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
     const headWasHit = hold.headResult !== null && this.isHitResult(hold.headResult)
     const hasBreak = !headWasHit || hold.bodyBroken
     const capped = result > HitResult.Meh && hasBreak ? HitResult.Meh : result
 
+    // 26 号票：`bodyJudged` 在本方法末尾可能被就地置 true（"官方 IgnoreHit 是数值上纯 no-op、不
+    // 生成 JudgementResult"那条分支，见下方与类头注释）——这个副作用没有自己独立的判定栈条目，
+    // 必须由尾判定自己的 `undo()` 一并复原，所以先把"进方法前"的值存下来。
+    const bodyJudgedBefore = hold.bodyJudged
+
     hold.tailJudged = true
     hold.tailResult = capped
     this.judgedCount++
-    this.applyJudgement(capped, HitResult.Perfect, rawOffset, hold.tailTime, true, adaptiveHoldTailKey(hold.index))
+    this.applyAndTrack(
+      createJudgementResult({
+        type: capped,
+        maxResult: HitResult.Perfect,
+        timeOffsetMs: rawOffset,
+        endTimeMs: hold.tailTime,
+        gameplayRate: this.getGameplayRate(),
+        hasHitWindows: true,
+        maniaIsHeadOrTail: true,
+      }),
+      adaptiveHoldTailKey(hold.index),
+      judgedAtMs,
+      () => {
+        hold.tailJudged = false
+        hold.tailResult = null
+        this.judgedCount--
+        hold.bodyJudged = bodyJudgedBefore
+      },
+      // 28b-fix 号：尾恒为空——官方 `HoldNote.CreateDefaultNodeSamples`（未被 `ManiaBeatmapConverter`/
+      // `ConvertHitObjectParser` 覆写,mania 长条不是 `IHasPathWithRepeats`,永远吃不到 `NodeSamples`
+      // 赋值）：`[obj.Samples, []]`——节点 0（头）拿物件自己的采样,节点 1（尾,`NodeSamples.Count-1`）
+      // 恒为空表。
+      [],
+      hold.column,
+    )
 
     if (!hold.bodyJudged) {
       if (capped === HitResult.Miss) {
-        this.applyBodyComboBreak(hold)
+        // 与尾判定同一个真实时刻——body break 是尾判定的直接后果，不是独立发生的事件。
+        this.applyBodyComboBreak(hold, hold.tailTime + rawOffset)
       } else {
         // 官方 IgnoreHit：数值上纯 no-op，见类头注释，不生成 JudgementResult。
         hold.bodyJudged = true
@@ -377,15 +491,49 @@ export class ManiaRuleset implements ModeRuleset {
     this.maybeAdvanceCursor(hold.column)
   }
 
-  private breakBodyOnce(hold: ManiaHoldState): void {
+  private breakBodyOnce(hold: ManiaHoldState, atTimeMs: number): void {
     if (hold.bodyJudged) return
-    this.applyBodyComboBreak(hold)
+    this.applyBodyComboBreak(hold, atTimeMs)
   }
 
-  private applyBodyComboBreak(hold: ManiaHoldState): void {
+  /**
+   * 26 号票：`atTimeMs` 是这次 break 真实发生的谱面时间——早松手时是松手那一刻（`handleRelease`
+   * 传入 `timeMs`，可能远早于 `hold.tailTime`），尾判定判成 Miss 时是尾判定自己的真实时刻
+   * （`judgeTailAndBody` 传入 `hold.tailTime+rawOffset`）。旧实现固定用 `timeOffsetMs=0`（即
+   * `judgedAtMs` 恒等于 `hold.tailTime`），这对"松手时刻远早于尾判定时刻"的早松手场景是错的：
+   * seek 到"早松手之后、尾判定之前"的任意 M 时，`judgedAtMs` 若仍钉在 `hold.tailTime`（>M）会
+   * 把这条已经发生的 break 错误地整体撤销——与"从零只播放到 M"的状态不符（那次 break 明明已经
+   * 发生过）。改成 `timeOffsetMs = atTimeMs - hold.tailTime` 让 `judgedAtMs`（=`endTimeMs+
+   * timeOffsetMs`）精确等于 `atTimeMs`，与 `judgementStack.ts` 头注释"`RawTime`=ApplyResult 真正
+   * 被调用时的谱面时间"这条不变量对齐。
+   */
+  private applyBodyComboBreak(hold: ManiaHoldState, atTimeMs: number): void {
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    const judgedAtMs = this.deliveryKeyMs(atTimeMs)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
     hold.bodyJudged = true
     hold.bodyBroken = true
-    this.applyJudgement(HitResult.ComboBreak, HitResult.IgnoreHit, 0, hold.tailTime, false)
+    this.applyAndTrack(
+      createJudgementResult({
+        type: HitResult.ComboBreak,
+        maxResult: HitResult.IgnoreHit,
+        timeOffsetMs: atTimeMs - hold.tailTime,
+        endTimeMs: hold.tailTime,
+        gameplayRate: this.getGameplayRate(),
+        hasHitWindows: false,
+      }),
+      undefined,
+      judgedAtMs,
+      () => {
+        hold.bodyJudged = false
+        hold.bodyBroken = false
+      },
+      // ComboBreak：`isHit(ComboBreak)` 恒为 false（见 `hitResult.ts`），samples 参数不影响播放，
+      // 传空表即可。
+      [],
+      hold.column,
+    )
   }
 
   private isHitResult(result: HitResult): boolean {
@@ -402,44 +550,101 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   private judgeTap(tap: ManiaTapState, result: HitResult, offset: number): void {
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    const judgedAtMs = this.deliveryKeyMs(tap.time + offset)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
     tap.judged = true
     tap.result = result
     this.judgedCount++
-    this.applyJudgement(result, HitResult.Perfect, offset, tap.time, false, adaptiveTapKey(tap.index))
+    this.applyAndTrack(
+      createJudgementResult({
+        type: result,
+        maxResult: HitResult.Perfect,
+        timeOffsetMs: offset,
+        endTimeMs: tap.time,
+        gameplayRate: this.getGameplayRate(),
+        hasHitWindows: true,
+      }),
+      adaptiveTapKey(tap.index),
+      judgedAtMs,
+      () => {
+        tap.judged = false
+        tap.result = null
+        this.judgedCount--
+      },
+      tap.samples,
+      tap.column,
+    )
     this.maybeAdvanceCursor(tap.column)
   }
 
   private judgeHead(hold: ManiaHoldState, result: HitResult, offset: number): void {
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    const judgedAtMs = this.deliveryKeyMs(hold.headTime + offset)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
     hold.headJudged = true
     hold.headResult = result
     this.judgedCount++
-    this.applyJudgement(result, HitResult.Perfect, offset, hold.headTime, true, adaptiveHoldHeadKey(hold.index))
+    this.applyAndTrack(
+      createJudgementResult({
+        type: result,
+        maxResult: HitResult.Perfect,
+        timeOffsetMs: offset,
+        endTimeMs: hold.headTime,
+        gameplayRate: this.getGameplayRate(),
+        hasHitWindows: true,
+        maniaIsHeadOrTail: true,
+      }),
+      adaptiveHoldHeadKey(hold.index),
+      judgedAtMs,
+      () => {
+        hold.headJudged = false
+        hold.headResult = null
+        this.judgedCount--
+      },
+      // 28b-fix 号：头拿物件自己的采样（`CreateDefaultNodeSamples` 节点 0 = `obj.Samples`）。
+      hold.samples,
+      hold.column,
+    )
     // 头判定不会让长条整体离开游标——尾还没判定，见 loadBeatmap 里 columnQueues 的排队策略。
   }
 
-  private applyJudgement(
-    result: HitResult,
-    maxResult: HitResult,
-    timeOffsetMs: number,
-    endTimeMs: number,
-    maniaIsHeadOrTail: boolean,
-    adaptiveKey?: string,
-  ): void {
-    const init: JudgementResultInit = {
-      type: result,
-      maxResult,
-      timeOffsetMs,
-      endTimeMs,
-      gameplayRate: this.getGameplayRate(),
-      hasHitWindows: maxResult !== HitResult.IgnoreHit,
-      maniaIsHeadOrTail,
-    }
-    const judgementResult = createJudgementResult(init)
+  /** 26c 号票：见 `OsuRuleset.deliveryKeyMs` 同名方法注释——运行时单调不减的"投递键"，取代
+   *  26b-fix 号只钳到 `lastAdvanceTimeMs` 那一版（只解决"不早于上一帧"，解决不了"同一帧间隙内
+   *  两次输入互相倒序"，被 opus 核实方证伪，见 26c 号票报告"帧间乱序输入"一条：mania 和弦是
+   *  这个 bug 的常规触发形状）。不改变 `timeOffsetMs`（命中窗判定/准确率统计继续用真实时刻）。 */
+  private deliveryKeyMs(rawMs: number): number {
+    const key = this.lastDeliveryKeyMs === null ? rawMs : Math.max(rawMs, this.lastDeliveryKeyMs)
+    this.lastDeliveryKeyMs = key
+    return key
+  }
+
+  /** 26 号票：`applyResult` + 入判定栈的统一封装，镜像 `OsuRuleset.applyAndTrack`/
+   *  `TaikoRuleset.judge`。`adaptiveKey` 为 `undefined` 时（`ComboBreak`，`hasHitWindows:false`）
+   *  跳过 Adaptive Speed 反馈，同旧版 `applyJudgement` 的 `adaptiveKey !== undefined` 判断。
+   *  26b-fix 号：`judgedAtMs` 改由调用方显式传入（在自己的函数体最开头、任何状态被这次判定
+   *  改动之前，已经算好并 `checkMonotonic` 过），理由同 `OsuRuleset.applyAndTrack`。
+   *
+   *  28b-fix 号：`samples`/`column` 是这次判定对应物件（tap/头/尾）自己的采样组与所在列——
+   *  官方 mania 没有覆写 `GetSamples()`/`LoadSamples()`（taiko 才有,`DrawableTaikoHitObject.cs:
+   *  122-123`），`DrawableNote`（tap/头/尾三者的基类）因此走基类 `DrawableHitObject.cs:494/612
+   *  PlaySamples()`——命中时真的会响一次物件自己的采样,**叠加**在 `triggerColumnFeedback` 的
+   *  按键反馈之上（同一次命中官方确实会响两次,不是本 port 的缺陷）。`isHit(jr.type)` gate 与
+   *  osu!/catch 同一条件——miss 恒不发声。 */
+  private applyAndTrack(jr: JudgementResult, adaptiveKey: string | undefined, judgedAtMs: number, undo: () => void, samples: readonly HitSample[], column: number): void {
     // 固定顺序，对照官方 Player.cs 与 `OsuRuleset.ts` 同一条注释：HealthProcessor 先跑。
-    this.healthProcessor.applyResult(judgementResult)
-    this.scoreProcessor.applyResult(judgementResult)
-    if (adaptiveKey !== undefined && init.hasHitWindows) {
-      this.feedAdaptiveSpeed(adaptiveKey, endTimeMs, timeOffsetMs, result)
+    this.healthProcessor.applyResult(jr)
+    this.scoreProcessor.applyResult(jr)
+    this.judgementStack.push({ judgedAtMs, result: jr, undo })
+    // 28b-fix 号：`SamplePlaybackPosition`（`DrawableManiaHitObject.cs:29-36`）=
+    // `HitObject.Column / playfield.TotalColumns`——不是 `triggerColumnFeedback` 那条
+    // `(effectiveTotalColumns-1)` 公式（那条公式本身也已经改成不声像,见该方法注释）。
+    const position = this.split.effectiveTotalColumns > 0 ? column / this.split.effectiveTotalColumns : 0.5
+    this.soundListener?.({ kind: 'judgement', result: jr, samples: isHit(jr.type) ? samples : [], position })
+    if (adaptiveKey !== undefined && jr.hasHitWindows) {
+      this.feedAdaptiveSpeed(jr, adaptiveKey, jr.endTimeMs, jr.timeOffsetMs, jr.type)
     }
   }
 
@@ -453,6 +658,80 @@ export class ManiaRuleset implements ModeRuleset {
       cursor++
     }
     this.columnCursor[column] = cursor
+  }
+
+  /**
+   * 26 号票：seek——设计同 `OsuRuleset.seekTo`/`TaikoRuleset.seekTo`（判定栈 LIFO 弹出 +
+   * `advance()` 单次重新推导）。多列并行是 mania 特有的形状,弹栈之后还要做两件事，两者成本都
+   * 只随"物件总数"变化、不随 `targetMs` 在整曲里的绝对位置变化（与 `advance()` 本身同一个复杂度
+   * 类别，不是"越往后越贵"）：
+   *   1. `recomputeHoldingState`：`isHolding` 不受判定栈管辖（见 `holdInputLog` 字段注释），
+   *      按记录重新推导。
+   *   2. `recomputeColumnCursor`：`columnCursor` 只增不减的增量推进（`maybeAdvanceCursor`）在
+   *      倒放后会指向错误（过前）的位置，必须从每列开头重新扫一遍。
+   *
+   * `holdInputLog` 在这里截断到 `timeMs<=targetMs`——防御性加固，形式上同 `TaikoRuleset.seekTo`
+   * 对 `pressLog` 的同款截断,但**诚实地区分两者**（2026-09-13 review 实测）：`TaikoRuleset` 的
+   * `recomputeSwellProgress` 是"累加计数"（`hitsSoFar++`），重复喂入会真的多算,有回归测试锁定
+   * 那个具体数字；这里的 `recomputeHoldingState` 是"按 index 覆盖式取最后一次翻转值"的 Map,
+   * re-feed 重放的是与历史完全相同的按键序列，重复项最终写入的还是同一个值,不会改变结果——实测
+   * （`.tmp/debug-mania.mts` 式脚本）去掉这行截断，现有测试与手工场景结果都不变。保留这行只是为
+   * 了内存有界（反复来回拖动不会让日志无限增长）与未来防呆，不要把它写成"修了一个已验证的 bug"。
+   */
+  seekTo(targetMs: number): number {
+    const popped = this.judgementStack.popAbove(targetMs)
+    for (const entry of popped) {
+      this.scoreProcessor.revertResult(entry.result)
+      this.healthProcessor.revertResult(entry.result)
+      this.revertAdaptiveSpeed(entry.result)
+      entry.undo()
+    }
+    // 26c 号票：截断键改 `deliveredAtMs`（投递键），不再用原始 `timeMs`——修"旁路输入日志与
+    // 判定栈用的时间键不一致"一条，见 `holdInputLog` 字段/`recomputeHoldingState` 头注释。
+    this.holdInputLog = this.holdInputLog.filter((entry) => entry.deliveredAtMs <= targetMs)
+    this.recomputeHoldingState(targetMs)
+    this.recomputeColumnCursor()
+    this.lastAdvanceTimeMs = null
+    this.lastDeliveryKeyMs = null
+    this.advance(targetMs)
+    // 28b 号票（不改动上面的判定回退逻辑本身）：见 `TaikoRuleset.seekTo` 同款注释——按键驱动的
+    // `GetMostValidObject` 缓存不受判定栈管辖，任意方向的 seek 之后清空，避免残留陈旧游标。
+    for (const state of this.mostValidStates) resetMostValidObjectState(state)
+    return popped.length
+  }
+
+  /** 按 `holdInputLog` 里 `deliveredAtMs<=targetMs` 的前缀，为每条长条找到"最后一次翻转"的值——
+   *  `isHolding` 默认 false（从未按过）。日志本身按投递顺序（=处理顺序）升序，一次线性扫描即可
+   *  ——26c 号票起改用 `deliveredAtMs` 而不是原始 `timeMs`：`deliveryKeyMs()` 保证
+   *  `deliveredAtMs>=timeMs` 恒成立，`seekTo()` 已经用同一个键把日志截断过，这里的 `break` 因此
+   *  是双重保险（同 `TaikoRuleset.recomputeSwellProgress` 同款注释），不依赖它才能得到正确结果。 */
+  private recomputeHoldingState(targetMs: number): void {
+    const lastHoldingByIndex = new Map<number, boolean>()
+    for (const entry of this.holdInputLog) {
+      if (entry.deliveredAtMs > targetMs) break
+      lastHoldingByIndex.set(entry.index, entry.holding)
+    }
+    for (const o of this.objects) {
+      if (o.kind !== 'hold') continue
+      o.isHolding = lastHoldingByIndex.get(o.index) ?? false
+    }
+  }
+
+  /** `maybeAdvanceCursor` 的从零重扫版——只在 `seekTo()` 里用，逻辑与它完全一致（"游标停在第一个
+   *  未解决的物件上"），差别只是起点固定是 0 而不是"沿用上次的游标"，因为倒放会让游标需要往回退,
+   *  而 `maybeAdvanceCursor` 本身不支持后退。 */
+  private recomputeColumnCursor(): void {
+    for (let column = 0; column < this.columnQueues.length; column++) {
+      const queue = this.columnQueues[column]!
+      let cursor = 0
+      while (cursor < queue.length) {
+        const o = queue[cursor]!
+        const resolved = o.kind === 'tap' ? o.judged : o.tailJudged
+        if (!resolved) break
+        cursor++
+      }
+      this.columnCursor[column] = cursor
+    }
   }
 
   getScoreState(): ModeRulesetScoreState {
@@ -478,6 +757,55 @@ export class ManiaRuleset implements ModeRuleset {
     return this.judgedCount >= this.totalCount
   }
 
+  setSoundListener(listener: RulesetSoundListener | null): void {
+    this.soundListener = listener
+  }
+
+  /**
+   * `Column.OnPressed`→`GameplaySampleTriggerSource.Play()`（无 `HitType`/`strong` 参数的基类
+   * 版本——mania 没有 taiko 那种"敲错类型/强击"概念）：`nextObject.Samples` 直接播，不做任何
+   * name 替换。`GetMostValidObject` 见 `src/audio/mostValidObject.ts`，missWindowMs 用
+   * `this.windows.miss`（mania Miss 判定窗）。找不到候选（这一列没有任何物件，理论上不会发生，
+   * 谱面至少给这一列一个物件时才会分配到它）静默不发声。
+   *
+   * 28b-fix 号：`position` 恒 0.5（居中，不逐列声像）——`GameplaySampleTriggerSource.PlaySamples`
+   * （`osu.Game/Rulesets/UI/GameplaySampleTriggerSource.cs:74-78`）只做 `hitSound.Samples =
+   * samples; hitSound.Play()`，全文件没有任何地方写 `.Balance`。逐列声像只存在于判定通道
+   * （`DrawableManiaHitObject.SamplePlaybackPosition`，见 `applyAndTrack`），按键反馈通道官方
+   * 从不声像——此前 `column/(effectiveTotalColumns-1)` 是本 port 自己拍的，查无出处，已去掉。
+   *
+   * 28c-B 核实修复：长条头判定完、尾判定完之前按键，官方按嵌套层选中"尾"这个嵌套子物件
+   * （`HoldNote.CreateNestedHitObjects`：`Tail.Samples = GetNodeSamples(Count-1)` 恒为空表，
+   * 见 `judgeTailAndBody` 同一份 `CreateDefaultNodeSamples` 引用）——即头判完之后按键**不发声**，
+   * 不是继续播头的采样。改用 `resolveMostValidPiece` 接入 `src/audio/mostValidObject.ts` 的
+   * 嵌套层：候选整体判完（`allJudged`）才退回候选自己的 `samples`；未判完时按嵌套（头=
+   * headTime/hold.samples，尾=tailTime/[]）取"最早一个尚未结束"的那个。tap 没有嵌套，`nested`
+   * 省略即可（恒退回 `value`）。
+   */
+  private triggerColumnFeedback(column: number, timeMs: number): void {
+    if (!this.soundListener) return
+    const queue = this.columnQueues[column]
+    if (!queue || queue.length === 0) return
+    const state = this.mostValidStates[column]
+    if (!state) return
+    const candidates: MostValidPieceCandidate<readonly HitSample[]>[] = queue.map((o) =>
+      o.kind === 'tap'
+        ? { timeMs: o.time, allJudged: o.judged, value: o.samples }
+        : {
+            timeMs: o.headTime,
+            allJudged: o.tailJudged,
+            value: o.samples,
+            nested: [
+              { endTimeMs: o.headTime, value: o.samples },
+              { endTimeMs: o.tailTime, value: [] },
+            ],
+          },
+    )
+    const samples = resolveMostValidPiece(candidates, timeMs, this.windows.miss, state)
+    if (samples === null) return
+    this.soundListener({ kind: 'press', samples, position: 0.5 })
+  }
+
   dispose(): void {
     this.beatmapRef = null
     this.objects = []
@@ -487,8 +815,12 @@ export class ManiaRuleset implements ModeRuleset {
     this.totalCount = 0
     this.adaptiveSpeedState = null
     this.adaptivePrecedingEndTimes = new Map()
+    this.adaptiveRatesForRewinding = new Map()
     this.lastAdvanceTimeMs = null
+    this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
+    this.judgementStack.clear()
+    this.holdInputLog = []
   }
 
   /** 渲染器只读消费——同 `OsuRuleset.circleStates` 的接线方式。 */

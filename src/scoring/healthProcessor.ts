@@ -124,6 +124,36 @@ export interface DrainBreak {
   readonly endTime: number;
 }
 
+/** `updateDrain()`/`noDrainPeriodTracker` 构造用的最小物件形状——只需要起止时间，`LegacyDrainObject`
+ *  是它的超集（多了 `maxResult`/`nestedMaxResults`），两个调用方（osu!/catch）各自的 `topLevelObjects`
+ *  数组结构兼容赋值给这个参数。 */
+export interface DrainPeriodObject {
+  readonly startTimeMs: number;
+  readonly endTimeMs: number;
+}
+
+/**
+ * 官方 `DrainingHealthProcessor.ApplyBeatmap` 里 `noDrainPeriodTracker` 的构造——逐字对照：
+ *   `new Period(`
+ *   `    beatmap.HitObjects.Select(h => h.GetEndTime()).Where(t => t <= breakPeriod.StartTime)`
+ *   `                       .DefaultIfEmpty(double.MinValue).Last(),`
+ *   `    beatmap.HitObjects.Select(h => h.StartTime).Where(t => t >= breakPeriod.EndTime)`
+ *   `                       .DefaultIfEmpty(double.MaxValue).First())`
+ * 即：区间下界 = break 开始前最后一个（**顶层**）物件的结束时间，上界 = break 结束后第一个物件
+ * 的开始时间——比字面 break 区间宽（`CatchRuleset.ts` 旧实现那处"已知的近似简化"，见该文件类头
+ * 注释,26b 号票在这里收口）。用 max/min 代替官方的 `Select().Where().Last()/.First()`：只要
+ * `objects` 各自满足过滤条件的子集非空，两种写法结果相同,不依赖调用方保证数组按时间升序。
+ */
+function computeNoDrainPeriod(breakPeriod: DrainBreak, objects: readonly DrainPeriodObject[]): DrainBreak {
+  let startTime = Number.NEGATIVE_INFINITY;
+  let endTime = Number.POSITIVE_INFINITY;
+  for (const o of objects) {
+    if (o.endTimeMs <= breakPeriod.startTime && o.endTimeMs > startTime) startTime = o.endTimeMs;
+    if (o.startTimeMs >= breakPeriod.endTime && o.startTimeMs < endTime) endTime = o.startTimeMs;
+  }
+  return { startTime, endTime };
+}
+
 export class DrainingHealthProcessor extends HealthProcessor {
   drainRate = 0;
 
@@ -132,9 +162,34 @@ export class DrainingHealthProcessor extends HealthProcessor {
   /** 谱面的 HP 设置原始值（0-10），不是拟合出的 `drainRate`——两者刻意同名地容易混淆，注意区分。 */
   protected hpSetting = 5;
   protected breaks: readonly DrainBreak[] = [];
+  /** 官方 `gameplayEndTime`——最后一个**顶层**物件的结束时间，`updateDrain()` 的两端钳位上界。 */
+  private gameplayEndTime = 0;
+  /** 官方 `noDrainPeriodTracker`——按 `computeNoDrainPeriod` 从 `breaks`+`topLevelObjects` 展宽过,
+   *  只供 `updateDrain()`（真实被动掉血）读；`computeDrainRate()` 的拟合搜索继续用字面 `breaks`
+   *  （官方 `ComputeDrainRate` 逐字如此，见该方法头注释——两处刻意不同,不是遗漏）。 */
+  private noDrainPeriods: readonly DrainBreak[] = [];
 
   private healthIncreases: Array<{ time: number; amount: number }> = [];
   private targetMinimumHealth = 0;
+
+  /** 26b-fix 号：每一次真实（非 `applyBeatmap` 模拟）`updateDrain()` 调用的步进历史——记录"这一步
+   *  生效前"的健康值快照，供 `popDrainLogAbove()` 精确回退（见 `judgementStack.ts`
+   *  `mergeRevertSteps` 头注释）。修 opus 核实 S2/S2c/live 三条：旧 `seekTo()` 只在回退区间两端
+   *  做一次 `updateDrain(reference, target)`，`isWithinNoDrainPeriod` 只看终点，一次跨 noDrain
+   *  边界的大跳变不等于逐步积分的逆运算；`reference` 本身若取"最早被弹出判定条目的
+   *  `judgedAtMs`"在现场输入路径下还会与掉血进度标记本身不一致（S3）。按步骤记录、逐步弹出
+   *  对任意步进粒度都精确成立,不依赖回退发生在哪个 noDrain 区间边界上，也不依赖参考点选取。 */
+  private drainLog: Array<{ readonly atMs: number; readonly healthBefore: number }> = [];
+
+  /** 26d 号票：公开 `drainStartTime`——`seekTo()` 在 `drainLog` 为空（从未真实 `updateDrain()`
+   *  过，例如一个全新实例第一次就前跳）时用它当分步起点的兜底，替换掉之前错误的 `?? targetMs`
+   *  兜底（那个兜底会把整段 `[drainStartTime, targetMs]` 都吞成零长度步,产生 26c 号票 opus 核实
+   *  "emptylog" 一条描述的掉血缺失）。`updateDrain()` 内部本来就把两端钳到
+   *  `[drainStartTime, gameplayEndTime]`，从早于 `drainStartTime` 的任意点开始分步与从
+   *  `drainStartTime` 本身开始分步结果恒等，调用方不需要另外判断"这一步会不会钳位"。 */
+  get drainStartTimeMs(): number {
+    return this.drainStartTime;
+  }
 
   constructor(drainStartTime: number, drainLenience = 0) {
     super();
@@ -144,10 +199,30 @@ export class DrainingHealthProcessor extends HealthProcessor {
 
   applyBeatmap(
     descriptors: readonly JudgementDescriptor[],
-    opts: { breaks?: readonly DrainBreak[]; hpSetting?: number } = {},
+    opts: { breaks?: readonly DrainBreak[]; hpSetting?: number; topLevelObjects?: readonly DrainPeriodObject[] } = {},
   ): void {
     this.breaks = opts.breaks ?? [];
     this.hpSetting = opts.hpSetting ?? 5;
+
+    // `topLevelObjects` 未提供时退回用 `descriptors`（把每条判定描述符都当顶层物件，`startTimeMs`
+    // 缺失时用 `endTimeMs` 顶替）——这是"没有真实顶层物件列表可用"时的近似,调用方（`OsuRuleset`/
+    // `CatchRuleset`）应该总是传真实值,这条只兜底裸测试夹具/尚未接线的调用点。
+    const topLevelObjects: readonly DrainPeriodObject[] =
+      opts.topLevelObjects ?? descriptors.map((d) => ({ startTimeMs: d.endTimeMs ?? 0, endTimeMs: d.endTimeMs ?? 0 }));
+    // 26b-fix 号（票面第 7 条）：官方 `DrainingHealthProcessor.ApplyBeatmap`——
+    // `gameplayEndTime = beatmap.HitObjects[^1].GetEndTime();`（`git show
+    // pinned-b11b274d:osu.Game/Rulesets/Scoring/DrainingHealthProcessor.cs`）,即"时间顺序最后一个
+    // 顶层物件"的结束时间，**不是**"所有顶层物件里最晚的结束时间"——正常谱面两者恒等,但一个开始
+    // 得早、结束得晚的物件（如长滑条/转盘）如果后面紧跟着更早结束的物件，官方仍然只认"数组最后一个"
+    // 的结束时间。`topLevelObjects` 在本仓库不保证按时间排序（`OsuRuleset.loadBeatmap` 先塞圆圈、
+    // 再塞滑条、再塞转盘，不是按时间交错的顺序）,用"起始时间最大的那个物件"代替官方"数组最后一个"
+    // ——对时间正常排序的官方 `HitObjects` 数组，"数组最后一个"恒等于"起始时间最大的那个",两种取法
+    // 结果相同,但不要求调用方保证数组本身有序。 */
+    this.gameplayEndTime =
+      topLevelObjects.length === 0
+        ? 0
+        : topLevelObjects.reduce((latest, o) => (o.startTimeMs >= latest.startTimeMs ? o : latest)).endTimeMs;
+    this.noDrainPeriods = this.breaks.map((b) => computeNoDrainPeriod(b, topLevelObjects));
 
     let target = difficultyRange(this.hpSetting, 0.99, 0.9, 0.4);
     // 按 drainLenience 补回一部分待掉血量：0 用默认掉血速率，1 完全不掉血。
@@ -155,6 +230,80 @@ export class DrainingHealthProcessor extends HealthProcessor {
     this.targetMinimumHealth = clamp(target, 0, 1);
 
     super.applyBeatmap(descriptors);
+  }
+
+  /**
+   * 26b 号票：官方 `DrainingHealthProcessor.Update()` 的可回退移植——供 osu!/catch 在 `advance()`
+   * 里按帧调用（`OsuRuleset` 此前完全没有这一步,`CatchRuleset` 此前是不可回退的直接改 `health`
+   * 字段,两者都在这一票收口，见类头引用）：
+   *   `if (noDrainPeriodTracker.IsInAny(Time.Current)) return;`
+   *   `lastGameplayTime = Clamp(Time.Current - Time.Elapsed, DrainStartTime, gameplayEndTime);`
+   *   `currentGameplayTime = Clamp(Time.Current, DrainStartTime, gameplayEndTime);`
+   *   `if (DrainLenience < 1) Health.Value -= DrainRate * (currentGameplayTime - lastGameplayTime);`
+   *
+   * `previousTimeMs`/`currentTimeMs` 对应 `Time.Current-Time.Elapsed`/`Time.Current`——**刻意不夹到
+   * `previousTimeMs <= currentTimeMs`**：调用方倒放/seek 回退时会传入 `previousTimeMs > currentTimeMs`，
+   * 此时 `currentGameplayTime - lastGameplayTime` 是负数,掉血公式自然反向（回血）——这正是票面
+   * "倒放时掉血自然反向"的地基,不需要调用方自己判断"这是不是在倒放"。 */
+  updateDrain(previousTimeMs: number, currentTimeMs: number): void {
+    const healthBefore = this.health;
+    if (!this.isWithinNoDrainPeriod(currentTimeMs) && this.drainLenience < 1) {
+      const clampToGameplay = (t: number): number => clamp(t, this.drainStartTime, this.gameplayEndTime);
+      const lastGameplayTime = clampToGameplay(previousTimeMs);
+      const currentGameplayTime = clampToGameplay(currentTimeMs);
+      this.health = clamp(this.health - this.drainRate * (currentGameplayTime - lastGameplayTime), 0, 1);
+    }
+    // 26b-fix 号：无论这一步是否真的改了血量（noDrain 区间内的调用也记）都要记账——`popDrainLogAbove`
+    // 靠 `atMs` 与 `JudgementStack` 的 `judgedAtMs` 合并排序（`mergeRevertSteps`），漏记一步会让
+    // 归并顺序出现空洞，回退时会误把更早一步的快照当成"这一步之前"的值。
+    this.drainLog.push({ atMs: currentTimeMs, healthBefore });
+  }
+
+  private isWithinNoDrainPeriod(t: number): boolean {
+    for (const p of this.noDrainPeriods) {
+      if (t >= p.startTime && t <= p.endTime) return true;
+    }
+    return false;
+  }
+
+  /** 26b-fix 号：弹出 `atMs > targetMs` 的步进记录，按时间倒序返回（与 `JudgementStack.popAbove`
+   *  同款 LIFO 语义）——供调用方与判定栈的弹出结果一起喂给 `mergeRevertSteps`。 */
+  popDrainLogAbove(targetMs: number): Array<{ readonly atMs: number; readonly healthBefore: number }> {
+    const popped: Array<{ atMs: number; healthBefore: number }> = [];
+    while (this.drainLog.length > 0 && this.drainLog[this.drainLog.length - 1]!.atMs > targetMs) {
+      popped.push(this.drainLog.pop()!);
+    }
+    return popped;
+  }
+
+  /** 26b-fix 号：`mergeRevertSteps` 归并回放专用的绝对恢复——只改 `health`,不碰 `hasFailed`
+   *  （被动掉血从不触发失败检查,见 `updateDrain` 与类头引用）。 */
+  restoreHealthAbsolute(health: number): void {
+    this.health = health;
+  }
+
+  // 26d 号票：`stepDrainTo()`（26c 号票新增的"seekTo 前跳分步掉血"）已删除——它把掉血单独分步、
+  // 判定仍然在分步结束后一次性补上（调用方 `stepDrainTo()` 之后再单独调一次 `advance(target)`），
+  // 这本身仍然是"整段掉血先做完、再整段判定"，只是把"整段"从"一次 updateDrain"缩小成"一串
+  // updateDrain"——`isWithinNoDrainPeriod`/两端钳位的判定序列确实更细了，但判定（miss/hit）与
+  // 掉血交替生效的顺序仍然与逐帧播放不同：opus 核实 26c 号票时用 `drainbound.mts` 证伪
+  // （osu 播到 F0∈{-500,1000,1600,2300,5300} 再 seekTo(5990/6010)：分步掉血版本给
+  // `hasFailed=true`，60fps 逐帧参照给 `false`——本该在中途一次 miss 触发失败判定之前发生的
+  // 部分掉血，被"先分步扣完血、再统一判定"的顺序整体挪到了判定之后）。原来写在这里的"任何固定
+  // 步长只能保证数量级正确、这是已知限制"的说明也一并作废——那不是步长选择的极限，是"掉血与判定
+  // 分离成两个阶段"这个结构本身的缺陷，见 `OsuRuleset.seekTo`/`CatchRuleset.seekTo` 头注释：
+  // 26d 号票起改成直接分步调用 `advance()`（沿用官方 `FrameStabilityContainer.
+  // applyFrameStability` 逐步 `sixty_frame_time` 推进整棵子树的做法），`advance()` 本身在同一次
+  // 调用里先 `updateDrain()` 再判定到期物件,天然保证两者按同一份步进序列交替生效,不需要在
+  // `HealthProcessor` 这一层单独暴露"只分步掉血"的手段。
+
+  /** 26b-fix 号：当前掉血日志里最新一条记录的时刻——`seekTo()` 弹栈+归并回放之后，日志里剩下的
+   *  最新记录就是"回退落点 targetMs 之前，最近一次真实 updateDrain 调用"的时刻，供调用方算出
+   *  从那里到 `targetMs` 之间还差的最后一小步（通常是 0,因为 `advance()` 每帧都会调
+   *  `updateDrain`，`targetMs` 本身往往就是某一帧的 `trackTimeMs`）。日志为空时返回 `null`
+   *  （从未真实 `updateDrain` 过）。 */
+  getLastDrainLogAtMs(): number | null {
+    return this.drainLog.length > 0 ? this.drainLog[this.drainLog.length - 1]!.atMs : null;
   }
 
   protected override applyResultInternal(result: JudgementResult): void {
@@ -177,6 +326,7 @@ export class DrainingHealthProcessor extends HealthProcessor {
     super.reset(storeResults);
     if (storeResults) this.drainRate = this.computeDrainRate();
     this.healthIncreases = [];
+    this.drainLog = [];
   }
 
   /**

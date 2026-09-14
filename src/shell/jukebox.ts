@@ -1,0 +1,629 @@
+// 38 号票：点唱机——主菜单/选歌页浏览时的背景预览播放队列，工具栏浮层与两屏内嵌面板共用同一份
+// 状态（draft `12-shell-navigation.md` §2.3：「播放/暂停/当前曲目/队列位置只存在一份，不因为切换
+// 渲染视图而重新初始化或产生第二条播放」）。
+//
+// **为什么不直接复用 `src/screens/songSelectPreview.ts` 的 `PreviewPlayer`**：那个类用
+// `AudioBufferSourceNode`（一次性解码整段 PCM），原生没有 `pause()`——`AudioBufferSourceNode.stop()`
+// 之后节点报废，无法从原位置恢复，只能整段重新 `start()`。点唱机需要真正的暂停/恢复（工具栏浮层的
+// 播放/暂停按钮），所以这里改用 `HTMLAudioElement`（流式解码，天然支持 pause/resume/currentTime），
+// 是 `00-seams-and-gaps.md` §3.2 与本区域 draft §3 表格里"点唱机核心逻辑——照搬"这条已裁定的搬运
+// 判断在技术选型上的落地：归档 `previewPlayer.svelte.ts`（`git show
+// archive/2026-09-06/restart-baseline:src/audio/previewPlayer.svelte.ts`）已经用 `HTMLAudioElement`
+// + `MediaElementAudioSourceNode` 接进 `audioManager.musicGain` 解决过这个问题，播放/暂停/上一首/
+// 下一首/洗牌算法在这里原样复用其思路（`shuffledIndicesFor` → `buildShuffleOrder`）。**不复用的
+// 部分**：归档版本用 `.svelte.ts` + `$state` 做响应式，这里改成与 `src/settings/store.ts` 同一套
+// 「模块级状态 + 订阅者集合」的朴素单例写法——原因是本仓库的 `.test.mts` 走 `node --test` 直接跑
+// 编译后的 `.ts`，不经过 Svelte 编译器，`.svelte.ts` 里的 `$state` 在这条测试路径下无法运行；
+// 拆成纯函数（`buildShuffleOrder`/`stepOrderPosition`）+ 薄的命令式外壳，是让洗牌/换曲逻辑仍然可以
+// 被 `node --test` 单独验证的必要代价，行为语义与归档版本一致。
+//
+// **与 `songSelectPreview.previewPlayer` 的互斥**：两者共享同一条 `audioManager.musicGain` 总线，
+// 「一次只有一路预览在响」是全站不变量（`songSelectPreview.ts` 头注释）。**现状（38 号票第二修复轮
+// 已接线）**：`SongSelect.svelte` 不再自己调 `songSelectPreview.previewPlayer.play()`——它把候选
+// 曲目喂给 `jukebox.setQueue()`，选中一行时调 `jukebox.ensurePlaying()`，预览播放完全由本模块统一
+// 承载。`#startTrack` 里仍然保留 `songSelectPreviewPlayer.stop()` 这一行防御性调用：不是"接线缺口
+// 的权宜之计"，而是"两条通道即便理论上不该同时被驱动，也不假设调用方永远守规矩"的一条兜底——
+// 万一未来有第三方代码路径误触发了 `songSelectPreview.previewPlayer.play()`，这里仍然保证它会被
+// 点唱机的播放打断而不是叠音。
+
+import { audioManager } from '../audio/AudioManager.ts'
+import { previewPlayer as songSelectPreviewPlayer, previewStartMs } from '../screens/songSelectPreview.ts'
+import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
+
+// -----------------------------------------------------------------------------------------------
+// 纯函数：洗牌与队列导航——不碰任何 DOM/Audio API，可独立单测。
+// -----------------------------------------------------------------------------------------------
+
+/** Fisher-Yates 洗牌，产出 `[0, length)` 的一个随机排列——「一轮内每个下标恰好出现一次」这条性质
+ *  是排列的定义本身保证的，不需要额外去重逻辑。`rng` 可注入（测试传固定种子序列）。 */
+export function buildShuffleOrder(length: number, rng: () => number = Math.random): number[] {
+  const order = Array.from({ length }, (_, i) => i)
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1))
+    const tmp = order[i]!
+    order[i] = order[j]!
+    order[j] = tmp
+  }
+  return order
+}
+
+export function sequentialOrder(length: number): number[] {
+  return Array.from({ length }, (_, i) => i)
+}
+
+/**
+ * 在长度为 `orderLength` 的顺序里前进/后退一步（取模回绕），`-1` 代表空队列，`currentPos < 0`
+ * （尚无播放中曲目）时前进/后退统一落到位置 0。
+ *
+ * **不在这一层判断"一轮是否放完"**：早期版本在这里把"跨过数组下标 0/length-1 边界"当成一轮的
+ * 边界，被下面 `JukeboxPlayer` 的测试当场证伪——若播放从 order 数组中间的某个位置开始
+ * （`play()` 定位到的位置几乎总不是 0），走 `length-1` 步就会先跨过一次数组边界，而这时只走了
+ * `length-1` 步、还没有覆盖完所有曲目，一旦在那个时间点重新洗牌，「洗牌前走过的一截」与
+ * 「洗牌后新走的一截」拼在一起必然会有重复/遗漏。真正的"一轮"是**从任意起点开始、连续调用
+ * `length` 次 next()/prev()`**（不管中途有没有跨过数组下标 0）——固定的一个排列，从任意起点
+ * 沿同一方向走满 `length` 步，逐点各不相同、恰好覆盖全部 `length` 个位置一次，这是排列本身的
+ * 性质，不需要与数组的"下标 0"这个人为原点对齐。这个"轮是否走满"因此改为 `JukeboxPlayer` 内部
+ * 用一个独立计数器（`#roundSteps`）跟踪，不再是这个纯函数的职责。
+ */
+export function stepOrderPosition(orderLength: number, currentPos: number, direction: 1 | -1): number {
+  if (orderLength === 0) return -1
+  if (currentPos < 0) return 0
+  return (currentPos + direction + orderLength) % orderLength
+}
+
+// -----------------------------------------------------------------------------------------------
+// 状态与命令式播放外壳。
+// -----------------------------------------------------------------------------------------------
+
+/** `load()` 惰性解出的结果——音频字节 + 这份谱面的权威控制点，一次性一起给，见 `JukeboxTrack.load`
+ *  头注释「为什么不拆成两个字段」。 */
+export interface JukeboxLoadedTrack {
+  readonly audioBytes: Uint8Array
+  readonly controlPoints: ControlPointInfo
+}
+
+export interface JukeboxTrack {
+  readonly id: string
+  readonly title: string
+  readonly artist?: string
+  /** **惰性**——不是 `audioBytes: Uint8Array` + `controlPoints: ControlPointInfo` 两个立即可用的
+   *  字段。`setQueue()` 的源列表是"当前谱面库的可见列表"（draft §2.3），可能是几百个谱面集；
+   *  `controlPoints` 只能从**完整解析**的 `Beatmap` 拿到（`beatmap/osz.ts` 的
+   *  `DifficultyHandle.load()`），若为了给还没播放的曲目也准备好节拍源就对每个都调一次
+   *  `load()`，等于打开选歌页那一刻就把整座库的每一份难度都解析一遍——这正是 `osz.ts` 头注释
+   *  反复强调要避免的"常驻的是字节，延迟的是解析"设计被本模块自己破坏掉。因此音频字节与
+   *  控制点必须合并成同一个惰性 `load()`：只有真正 `play()`/`next()`/`prev()` 轮到某一首时才
+   *  触发一次归档访问，两者一起拿到（调用方本来就要打开同一个归档才能各自取出它们，拆成两次
+   *  懒加载只会让调用方对同一个归档多做一次等价的查找）。被取代的曲目不持有任何解析结果。 */
+  readonly load: () => Promise<JukeboxLoadedTrack>
+  /** 官方 `WorkingBeatmap.PrepareTrackForPreview` 语义的预览起点（毫秒），复用
+   *  `songSelectPreview.previewStartMs` 的换算规则（本模块不重新实现一遍，直接调用它）。 */
+  readonly previewTime: number
+  readonly lengthMs: number
+  /** **第三修复轮 gap3**：队列按"谱面集"粒度去重（同一个 `id`），但用户选中的是集合下的一个
+   *  具体难度——`id` 本身分不出集合内的哪一份。这个字段是调用方（`SongSelect.svelte` 的
+   *  `trackForRow()`）塞进来的"具体难度"标识（该项目里是 `difficultyFilename`），本模块自己
+   *  从不读它、只在 `getSnapshot()`/`currentTrack` 里原样透传——纯粹是给"点唱机换到了哪一条"
+   *  的订阅方（`SongSelect.svelte` 的 `syncSelectedFromJukebox`）用来分辨"集合内具体是哪个难度"，
+   *  不参与本模块内部任何播放/导航逻辑（`setQueue`/`#step`/`ensurePlaying` 全部只认 `id`）。
+   *  可选——洗牌算法测试用的裸夹具不需要它。 */
+  readonly diffKey?: string
+}
+
+export interface JukeboxSnapshot {
+  readonly queue: readonly JukeboxTrack[]
+  readonly shuffled: boolean
+  /** 当前播放/暂停中曲目在 `queue` 里的下标，`-1` 代表没有当前曲目。 */
+  readonly currentIndex: number
+  readonly playing: boolean
+}
+
+type Listener = (snapshot: JukeboxSnapshot) => void
+
+/** `HTMLAudioElement` 播放所需的最小接口，供测试注入假实现——node 环境没有真实 `Audio`/
+ *  `URL.createObjectURL`。生产环境用真实全局对象。 */
+export interface JukeboxAudioHost {
+  createElement(url: string): {
+    play(): Promise<void>
+    pause(): void
+    loop: boolean
+    currentTime: number
+    /** 只用得到 `'ended'` 这一种——见 `#startTrack` 头注释：官方 `PrepareTrackForPreview` 循环回的
+     *  是 `previewTime`（`Track.RestartPoint`），不是曲目起点 0，`HTMLAudioElement.loop` 原生只会
+     *  循环回 0，因此手动监听 `ended` 自己 seek 回预览起点再重新 `play()`。 */
+    addEventListener(type: 'ended', listener: () => void): void
+  }
+  createObjectUrl(bytes: Uint8Array): string
+  revokeObjectUrl(url: string): void
+}
+
+function defaultAudioHost(): JukeboxAudioHost {
+  return {
+    createElement: (url) => new Audio(url),
+    createObjectUrl: (bytes) => URL.createObjectURL(new Blob([new Uint8Array(bytes)])),
+    revokeObjectUrl: (url) => URL.revokeObjectURL(url),
+  }
+}
+
+/**
+ * 点唱机单例的实现类——`export const jukebox` 是全站共享的那一份，`JukeboxPlayer` 本身允许在测试里
+ * `new` 出独立实例（注入假 `JukeboxAudioHost`），避免污染真实单例。
+ */
+export class JukeboxPlayer {
+  /** 见 `prev()` 头注释——官方 `MusicController.restart_cutoff_point`。 */
+  static readonly RESTART_CUTOFF_MS = 5000
+
+  #queue: JukeboxTrack[] = []
+  #order: number[] = []
+  /** 官方 `MusicController.Shuffle` 默认 `true`（`git show pinned-b11b274d:osu.Game/Overlays/
+   *  MusicController.cs` 附近一行 `public readonly BindableBool Shuffle = new BindableBool(true);`）
+   *  ——核实方证伪 #6 点名要核对这个默认值，之前这里是 `false`。 */
+  #shuffled = true
+  #currentPos = -1
+  /** 洗牌模式下：自本轮 `#order` 建立以来已经走过的 next()/prev() 步数——达到 `#order.length`
+   *  时代表这一轮的 `length` 个位置已经全部走遍过一次（不论中途有没有跨过数组下标 0 这个边界，
+   *  见 `stepOrderPosition` 头注释），下一步先重新洗牌再走。 */
+  #roundSteps = 0
+  #playing = false
+  /** 官方 `MusicController.UserPauseRequested`（`git show pinned-b11b274d:osu.Game/Overlays/
+   *  MusicController.cs:46`）——只置真、从不由内部调用清空为 `false` 的一半（`Stop(requestedByUser)`
+   *  的 `|=`）在 `pause(true)`（`togglePlayPause()` 的暂停分支）；清为 `false` 的一半
+   *  （`Play(requestedByUser: true)`）在 `play()`（用户显式点选队列里某一首）与
+   *  `resume(true)`（`togglePlayPause()` 的播放分支）。`pause()`/`resume()` 的默认参数
+   *  `requestedByUser = false`、以及 `ensurePlaying()` 内部的 `#selectAndStart`/`resume()` 调用，
+   *  都**不**触碰这个字段——对应官方 `Play(bool restart, bool requestedByUser = false)` 的默认
+   *  参数（`ensurePlayingSelected()` 调 `music.Play(isNewTrack)` 永远不传 `requestedByUser`，
+   *  即使触发它的是一次真实的用户点击选歌行）。
+   *  **核实方证伪第二轮 #1/#3 修复**：这是"进入游玩让位、回来后要么恢复要么保持暂停"（draft
+   *  §2.3，`App.svelte` 的 `handleStart`/`handleWatch` 用默认参数调 `pause()`）与"选中同一集合内
+   *  换难度尊重用户暂停"（`ensurePlaying()`）两条缺口共用的同一个状态。 */
+  #userPauseRequested = false
+  #host: JukeboxAudioHost
+  /** 洗牌用的随机源——测试注入固定序列，生产环境用真实 `Math.random`。只影响"具体洗出哪个排列/
+   *  重洗时换到哪个位置"，不影响"排列本身合法"（那是 `buildShuffleOrder` 自身的性质）。 */
+  #rng: () => number
+
+  #objectUrl: string | null = null
+  #element: ReturnType<JukeboxAudioHost['createElement']> | null = null
+  #mediaSource: MediaElementAudioSourceNode | null = null
+  #gain: GainNode | null = null
+  /** 当前播放元素对应曲目的权威控制点——`load()` 成功后才有值，供 `beatSyncSource()` 使用。
+   *  见该方法头注释：不是"有当前曲目"就有值，必须真正加载/播放成功过。 */
+  #currentControlPoints: ControlPointInfo | null = null
+  /** 当前这次播放的起点（秒）——`previewStartMs(track.previewTime, track.lengthMs) / 1000`。
+   *
+   *  **第三修复轮修复（票面 item 6："只写、不读的死字段"）**：这个字段一度只在 `#startTrack()`
+   *  里写入、在 `#teardownElement()` 里清空，从未被任何逻辑读过——它头顶的旧注释还说
+   *  "`prev()` 的 `restart_cutoff_point` 逻辑重播时要 seek 回这个点"，但核实方证伪第二轮 #9 早就
+   *  把 `prev()` 改成了字面 `SeekTo(0)`（曲目真正的 0 秒，见 `prev()` 头注释的详细推导），
+   *  这条旧注释描述的行为根本不是现在的实现，纯属误导。这里不是简单删掉——`currentStartMs()`
+   *  给它一个真实用途：暴露"这次播放到底是从曲目的第几毫秒开始的"，供 e2e 观测"选中的具体难度
+   *  是否真的换了预览起点"（票面 gap4 的回归用例：同一谱面集两个难度用不同 `previewTime`，
+   *  断言点唱机播的是被点开的那个的起点，不是集合代表难度的）。 */
+  #currentStartSeconds: number | null = null
+  /** 每次真正开始播放一首曲目递增——`songSelectPreview.ts` 同款「迟到的异步回调必须能识别自己已经
+   *  过期」护栏。 */
+  #generation = 0
+
+  private readonly listeners = new Set<Listener>()
+
+  constructor(host: JukeboxAudioHost = defaultAudioHost(), rng: () => number = Math.random) {
+    this.#host = host
+    this.#rng = rng
+  }
+
+  #emit(): void {
+    const snapshot = this.getSnapshot()
+    for (const listener of this.listeners) listener(snapshot)
+  }
+
+  getSnapshot(): JukeboxSnapshot {
+    return {
+      queue: this.#queue,
+      shuffled: this.#shuffled,
+      currentIndex: this.#currentPos < 0 ? -1 : (this.#order[this.#currentPos] ?? -1),
+      playing: this.#playing,
+    }
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  get currentTrack(): JukeboxTrack | null {
+    const idx = this.getSnapshot().currentIndex
+    return idx >= 0 ? (this.#queue[idx] ?? null) : null
+  }
+
+  /** 当前播放元素播到的位置（毫秒）——beatSync 挂载点（`src/shell/beatSync.ts` 的
+   *  `BeatSyncSource.trackTimeMs`）用它驱动跟拍相位。没有当前播放元素（还没 `play()` 过/已
+   *  `stop()`）时为 0；这不是"静息态"信号本身，调用方仍要用 `currentTrack === null` 判断要不要
+   *  把 `source` 整体传 `null`（见 `beatSyncSource()`）。 */
+  currentTimeMs(): number {
+    return (this.#element?.currentTime ?? 0) * 1000
+  }
+
+  /** 当前这次播放**开始时**的位置（毫秒）——不随时间推移变化，与 `currentTimeMs()`（实时位置）
+   *  区分开。`null` = 还没有任何一次真正开始过的播放（`#teardownElement()` 会清空它）。
+   *  给 `#currentStartSeconds` 字段一个真实用途，见其头注释（票面 item 6）。 */
+  currentStartMs(): number | null {
+    return this.#currentStartSeconds === null ? null : this.#currentStartSeconds * 1000
+  }
+
+  /** 便捷方法：把当前播放状态转成 `attachBeatSync` 需要的 `BeatSyncSource | null`——
+   *
+   *  **核实方证伪 #4 修复点**：早期版本只判断"有没有 `currentTrack`"，`pause()` 之后 `currentTrack`
+   *  仍然非空（`pause()` 保留它，供 `resume()`），于是暂停之后节拍相位仍然继续跑、`beat-live` 仍然
+   *  常亮——官方 `BeatSyncedContainer.cs:95`：`IsBeatSyncedWithTrack = BeatSyncSource.Clock.IsRunning`，
+   *  时钟不走（暂停）时退回静息心跳。这里同理，必须额外判断 `#playing`；`#currentControlPoints`
+   *  为空同样退回静息心跳（曲目还没真正加载成功过，例如刚 `play()` 但 `load()` 还在飞）。 */
+  beatSyncSource(): { controlPoints: ControlPointInfo; trackTimeMs: number } | null {
+    if (!this.#playing || !this.#currentControlPoints) return null
+    return { controlPoints: this.#currentControlPoints, trackTimeMs: this.currentTimeMs() }
+  }
+
+  /** 替换队列。不主动改变播放状态——正在播的曲目即便不在新队列里也继续播，只是失去有效的
+   *  `currentIndex`（与归档版本 `setQueue` 的语义一致：队列是"可选列表"，不是"播放控制"）。 */
+  setQueue(tracks: readonly JukeboxTrack[]): void {
+    // **必须在改动 `#queue`/`#order` 之前读**：`currentTrack` 的 getter 是拿"旧 order 里的
+    // `#currentPos`"去查——一旦先把 `#order` 换成新队列长度的顺序表，同一个 `#currentPos` 数字在
+    // 新表里可能指向完全不同的下标，读出一首错的"当前曲目"（这里曾经先换 order 再读，
+    // 结果在缩短/重排队列时把 currentTrack 读错，被下面两条测试当场抓到）。
+    const track = this.currentTrack
+    this.#queue = tracks.slice()
+    this.#order = this.#shuffled ? buildShuffleOrder(this.#queue.length, this.#rng) : sequentialOrder(this.#queue.length)
+    this.#roundSteps = 0
+    this.#currentPos = -1
+    if (track) {
+      const queueIndex = this.#queue.findIndex((t) => t.id === track.id)
+      if (queueIndex >= 0) this.#currentPos = this.#order.indexOf(queueIndex)
+    }
+    this.#emit()
+  }
+
+  toggleShuffle(): void {
+    this.#shuffled = !this.#shuffled
+    const currentQueueIndex = this.getSnapshot().currentIndex
+    this.#order = this.#shuffled ? buildShuffleOrder(this.#queue.length, this.#rng) : sequentialOrder(this.#queue.length)
+    this.#roundSteps = 0
+    this.#currentPos = currentQueueIndex >= 0 ? this.#order.indexOf(currentQueueIndex) : -1
+    this.#emit()
+  }
+
+  #teardownElement(): void {
+    this.#generation++
+    this.#element?.pause()
+    this.#element = null
+    this.#mediaSource?.disconnect()
+    this.#mediaSource = null
+    this.#currentControlPoints = null
+    this.#currentStartSeconds = null
+    if (this.#objectUrl) {
+      this.#host.revokeObjectUrl(this.#objectUrl)
+      this.#objectUrl = null
+    }
+  }
+
+  #ensureGain(): GainNode {
+    if (this.#gain) return this.#gain
+    const gain = audioManager.context.createGain()
+    gain.gain.value = 1
+    gain.connect(audioManager.musicGain)
+    this.#gain = gain
+    return gain
+  }
+
+  async #startTrack(track: JukeboxTrack): Promise<void> {
+    songSelectPreviewPlayer.stop() // 见文件头注释：单向打断选歌页自己的预览，防止叠音。
+    this.#teardownElement()
+    const myGeneration = this.#generation
+
+    let loaded: JukeboxLoadedTrack
+    try {
+      loaded = await track.load()
+    } catch {
+      // 惰性加载失败（例如底层归档已被逐出内存）——按本文件一贯的"预览播放失败不是用户可见
+      // 错误"降级，不抛，只是这一首放不出来。
+      return
+    }
+    if (myGeneration !== this.#generation) return // 加载期间已经被更晚的一次调用取代
+
+    const url = this.#host.createObjectUrl(loaded.audioBytes)
+    if (myGeneration !== this.#generation) {
+      this.#host.revokeObjectUrl(url)
+      return
+    }
+    this.#objectUrl = url
+    this.#currentControlPoints = loaded.controlPoints
+
+    // 官方 `WorkingBeatmap.PrepareTrackForPreview`（`git show pinned-b11b274d:osu.Game/Beatmaps/
+    // WorkingBeatmap.cs`）：`Track.Looping = true` + `Track.RestartPoint = previewTime`（含 0.4×
+    // 长度回退与 `MusicController.DELAY_BEFORE_FADE` 提前量，`previewStartMs()` 已经是这条换算规则
+    // 的移植，`songSelectPreview.ts` 头注释同一处）——**循环回的是预览起点，不是曲目开头 0**。
+    // `HTMLAudioElement.loop` 原生行为是"播完跳回 0"，语义不对，因此这里不用它，改成手动监听
+    // `ended` 事件自己 seek 回 `startSeconds` 再重新 `play()`。
+    const startSeconds = previewStartMs(track.previewTime, track.lengthMs) / 1000
+    this.#currentStartSeconds = startSeconds
+    const element = this.#host.createElement(url)
+    element.currentTime = startSeconds
+    element.addEventListener('ended', () => {
+      if (myGeneration !== this.#generation) return // 已被更晚一次调用取代，不要复活一个过期的循环
+      element.currentTime = startSeconds
+      void element.play()
+    })
+    this.#element = element
+
+    void audioManager.resume()
+    try {
+      // `MediaElementAudioSourceNode` 只有真实 `HTMLAudioElement` 才有——测试注入的假 host 不提供
+      // 真实 `Audio`，也没有 `HTMLAudioElement` 这个全局（`node --test` 没有 DOM），这里防御性地
+      // 跳过接线，只驱动 play()/pause() 语义。`typeof` 检查而不是直接 `instanceof`：后者在
+      // `HTMLAudioElement` 未声明的环境里会抛 `ReferenceError`，虽然外层 try/catch 也能兜住，
+      // 但那是意外撞上的兜底，不是本来就该依赖的路径。
+      if (typeof HTMLAudioElement !== 'undefined' && element instanceof HTMLAudioElement) {
+        this.#mediaSource = audioManager.context.createMediaElementSource(element)
+        this.#mediaSource.connect(this.#ensureGain())
+      }
+    } catch {
+      // 同一个 element 被重复 createMediaElementSource 会抛——teardown 已经清过上一次的引用，
+      // 理论上不会走到这里，仍然按本文件"宁可静默降级也不抛"的一贯风格兜底。
+    }
+
+    try {
+      await element.play()
+      if (myGeneration !== this.#generation) return
+      this.#playing = true
+    } catch {
+      // 自动播放策略拒绝（尚无用户手势）——与 `songSelectPreview.ts` 同样的降级：预览播放失败
+      // 不是用户可见错误。
+      this.#playing = false
+    }
+    this.#emit()
+  }
+
+  /** 把队列里已有的一条曲目原地换成新的元数据/加载器（同一个 `id`，不改变它在队列里的位置、
+   *  不重新洗牌、不清 `#roundSteps`）。不在队列里则是空操作。
+   *
+   *  **核实方证伪第二轮 #3 修复（第三处）**：`SongSelect.svelte` 的 `$effect` 按"谱面集"粒度
+   *  （`uniqueSetRows`，每个集合只留排序后第一次出现的那个难度）构建 `setQueue()` 的队列——这与
+   *  官方 `MusicController` 遍历 `BeatmapSet` 时用 `.Beatmaps.First()` 取代表难度的粒度一致
+   *  （`git show pinned-b11b274d:osu.Game/Overlays/MusicController.cs` 的 `getNextRandom`/`prev`：
+   *  `changeBeatmap(beatmaps.GetWorkingBeatmap(playableSet.Value.Beatmaps.First()))`），**但那只是
+   *  点唱机自己"换到另一首歌"时的导航粒度**。用户在选歌页里点选的是一个**具体难度**，官方对应的
+   *  是 `Beatmap.Value`（全局当前选中难度）——`ensurePlayingSelected`/`beginLooping()` 读的是
+   *  `Beatmap.Value.Track`/`PrepareTrackForPreview`，即**选中的那个具体难度**的音频与
+   *  `PreviewTime`，不是"这个集合排序后第一个难度"的代表值。`SongSelect.svelte` 的
+   *  `selectRow()` 因此在调 `ensurePlaying()` 之前先用这个方法把队列里对应 `id` 的那个槽位换成
+   *  选中难度自己的 `previewTime`/`lengthMs`/`load`——队列导航（next/prev/随机）仍然按"集合"
+   *  粒度移动，只是"当前播放的这一条"的音源换成了真正被点开的那个难度。 */
+  replaceQueueEntry(track: JukeboxTrack): void {
+    const idx = this.#queue.findIndex((t) => t.id === track.id)
+    if (idx < 0) return
+    this.#queue[idx] = track
+    this.#emit()
+  }
+
+  /** 用给定 `id` 定位队列位置并（重新）开始播放——不触碰 `#userPauseRequested`，供
+   *  `ensurePlaying()` 的"新曲目"分支复用（官方 `ensurePlayingSelected()` 里的
+   *  `music.Play(isNewTrack)` 调用没有传 `requestedByUser`，因此不清空
+   *  `UserPauseRequested`——见该字段头注释的默认参数分析）。用户显式点选一首曲目视为一轮的
+   *  新起点——`#roundSteps` 归零，不与「点选之前恰好走到哪一步」纠缠。 */
+  #selectAndStart(trackId: string): boolean {
+    const queueIndex = this.#queue.findIndex((t) => t.id === trackId)
+    if (queueIndex < 0) return false
+    const orderPos = this.#order.indexOf(queueIndex)
+    this.#currentPos = orderPos
+    this.#roundSteps = 0
+    const track = this.#queue[queueIndex]!
+    void this.#startTrack(track)
+    this.#emit()
+    return true
+  }
+
+  /** 播放 `queue` 中的某一首（按 id）；不在队列里则是空操作。**这是一次用户显式的"就放这首"
+   *  请求**（例如点唱机浮层里直接点队列中的一项）——对应官方 `Play(requestedByUser: true)` 分支，
+   *  清空 `UserPauseRequested`（`MusicController.cs`：`if (requestedByUser) UserPauseRequested =
+   *  false;`），保证"用户刚手动选了一首"之后，`ensurePlaying()` 不会因为一个已经过期的手动暂停
+   *  标记而拒绝之后的自动续播。选歌页的 `selectRow()`**不**调这个方法——它调的是下面语义更贴切
+   *  的 `ensurePlaying()`，见其头注释与核实方证伪第二轮 #1/#3。 */
+  play(trackId: string): void {
+    this.#userPauseRequested = false
+    this.#selectAndStart(trackId)
+  }
+
+  /** @param requestedByUser 官方 `Stop(bool requestedByUser = false)`：只会把
+   *  `UserPauseRequested` **置真**（`|=`），从不在这里清它——清空只发生在一次显式的
+   *  `requestedByUser: true` 的 `Play`/`Resume`（见 `resume()`/`play()`）。
+   *
+   *  **核实方证伪第二轮 #1**：`App.svelte` 的 `handleStart`/`handleWatch`（进入实况游玩）调用
+   *  这个方法时用默认参数 `false`——这是"让位"而不是"用户要暂停"，不能触碰
+   *  `#userPauseRequested`，否则回到壳层后即使用户从没手动暂停过点唱机，也会因为这个标记被
+   *  误置真而永远不自动恢复。`JukeboxPopover.svelte` 的暂停按钮走 `togglePlayPause()`，那里传
+   *  `true`。 */
+  pause(requestedByUser = false): void {
+    if (requestedByUser) this.#userPauseRequested = true
+    this.#element?.pause()
+    this.#playing = false
+    this.#emit()
+  }
+
+  /** @param requestedByUser 官方 `Play(bool restart, bool requestedByUser = false)`：只有
+   *  `requestedByUser: true` 才会把 `UserPauseRequested` 清回 `false`。`ensurePlaying()` 的
+   *  "旧曲目、继续播放"分支调用这个方法时用默认参数 `false`——对应 `ensurePlayingSelected()` 里
+   *  `music.Play(isNewTrack)` 同样不传 `requestedByUser` 这件事。 */
+  resume(requestedByUser = false): void {
+    if (requestedByUser) this.#userPauseRequested = false
+    if (this.#element) {
+      // 捕获这次调用当时的元素/generation：`resume()` 之后是两段异步（`audioManager.resume()` →
+      // `element.play()`），中途若 `stop()`/`#startTrack()` 换了曲目或清空了元素，不能事后把
+      // `playing` 硬置 `true`——那会覆盖一个已经不再对应"当前元素确实在播"的状态。
+      const myGeneration = this.#generation
+      const myElement = this.#element
+      void audioManager
+        .resume()
+        .then(() => {
+          // 守卫必须包住 `play()` 调用本身，不能只包后面赋值那一步——`stop()`/换曲会 pause 掉
+          // 旧 element 并释放其 URL，但一个已经缓冲过数据的 `<audio>` 仍然可能响应迟来的
+          // `play()`，若不在这里拦下就会把已经"退役"的孤儿元素重新播起来，和新曲目叠音。
+          if (myGeneration !== this.#generation) return
+          return myElement.play()
+        })
+        .then(() => {
+          if (myGeneration !== this.#generation) return
+          this.#playing = true
+          this.#emit()
+        })
+        .catch(() => {})
+    } else {
+      const track = this.currentTrack
+      if (track) void this.#startTrack(track)
+    }
+  }
+
+  togglePlayPause(): void {
+    // 用户点这个按钮永远是显式意图——两个分支都传 `requestedByUser: true`（官方 `TogglePause()`：
+    // `Stop(true)` / `Play(requestedByUser: true)`）。
+    if (this.#playing) this.pause(true)
+    else this.resume(true)
+  }
+
+  /** 官方 `SongSelect.ensurePlayingSelected()`（`git show
+   *  pinned-b11b274d:osu.Game/Screens/Select/SongSelect.cs:489-507`）的移植：
+   *
+   *  ```csharp
+   *  bool isNewTrack = !lastTrack.TryGetTarget(out var last) || last != track;
+   *  if (!track.IsRunning && (music.UserPauseRequested != true || isNewTrack))
+   *      music.Play(isNewTrack);
+   *  ```
+   *
+   *  两个入口：
+   *  - `ensurePlaying(trackId)`——选歌页选中某一行时调用（`isNewTrack` = 这个 id 是否与当前
+   *    播放/暂停中的曲目不同）。**核实方证伪第二轮 #1 + #3**：
+   *    - 同一集合内换难度（`trackId` 不变，只是 `replaceQueueEntry()` 换了元数据）——`isNewTrack`
+   *      为假，若已经在播（`#playing`）直接空操作，不重新 `#startTrack`（不从预览起点重播）；
+   *      若之前被用户手动暂停过（`#userPauseRequested`），保持暂停（不会被选中同一集合内的另一
+   *      难度强制拉回播放）。
+   *    - 换到不同集合——`isNewTrack` 为真，无论 `#userPauseRequested` 是什么都会播放这首新曲目
+   *      （官方原文：`|| isNewTrack` 这个或条件），但**不清空** `#userPauseRequested` 本身
+   *      （`#selectAndStart` 不碰它），这样如果播完这首用户又手动暂停过，下一次选中同一首不会
+   *      被强制重播。
+   *  - `ensurePlaying()`（无参）——退出实况游玩回到壳层屏幕时调用（draft §2.3「进入实况游玩时
+   *    点唱机让位…退出游玩回到壳层屏幕后点唱机从暂停处恢复」）。这里没有一个新的 `trackId` 需要
+   *    切换到，等价于官方"`Beatmap.Value` 没有变化"的那一路（`isNewTrack` 恒为假）——只有在
+   *    "确实不是用户自己暂停的"前提下才继续，且 `resume()` 从 `#element` 已经暂停在的位置接着播，
+   *    不会被拉回预览起点（官方注释原文："This is important so that when exiting gameplay, the
+   *    track is not restarted back to the preview point."，同一处方法头注释）。 */
+  ensurePlaying(trackId?: string): void {
+    if (trackId === undefined) {
+      if (!this.#playing && !this.#userPauseRequested && this.currentTrack) this.resume()
+      return
+    }
+    const track = this.#queue.find((t) => t.id === trackId)
+    if (!track) return
+    const isNewTrack = this.currentTrack?.id !== trackId
+    if (this.#playing && !isNewTrack) return // `!track.IsRunning` 不成立——已经在播这首，空操作
+    if (this.#userPauseRequested && !isNewTrack) return // 用户自己暂停过、且不是新曲目——保持暂停
+    if (isNewTrack) this.#selectAndStart(trackId)
+    else this.resume()
+  }
+
+  #step(direction: 1 | -1): void {
+    if (this.#queue.length === 0) return
+    // 洗牌模式下，走满一轮才重新洗牌——不是数组下标碰到 0/length-1 边界就洗，理由见
+    // `stepOrderPosition` 头注释与 `jukebox.test.mts`「toggleShuffle 开启后…覆盖整个队列不重复」
+    // 这条用例（曾经按数组边界洗牌，从中间位置开始走一整轮会在洗牌前后两段拼接处产生重复，
+    // 被这条用例当场证伪）。
+    //
+    // 阈值是 `length - 1` 不是 `length`：从起点算起，恰好 `length` 个位置各不相同（起点本身 +
+    // `length - 1` 次 next()），第 `length` 次 next()（`#roundSteps` 已经等于 `length - 1`，
+    // 正要迈出这一步）在数学上会绕回起点本身——那是"这一轮已经放完"的那一步，必须在**迈出它
+    // 之前**先重新洗牌，否则会先原地重播一次起点曲目才轮到新一轮。
+    if (this.#shuffled && this.#roundSteps >= this.#order.length - 1) {
+      // **核实方证伪 #6 的核心修复**：重新洗牌之后，若新排列凑巧把"刚播完的那首"排在了下一步会
+      // 落到的位置，会出现"新一轮紧接着重播上一首"的听感 bug（原测试为了绕开这个场景，每轮开头都
+      // 重新调 `play()` 从而"顺便"把 `#roundSteps` 清零、绕过了这条 reshuffle 分支本身）。
+      // 官方对应逻辑——`MusicController.getNextRandom`（`git show
+      // pinned-b11b274d:osu.Game/Overlays/MusicController.cs`）：可选集合数量 > 1 时，
+      // `possibleSets.RemoveAll(s => s.Value.Equals(current?.BeatmapSetInfo))`，即"排除当前曲目"
+      // 这一步在**每一次**挑下一首之前都做，不只是首次。这里的等价形状：新一轮的落点位置若恰好
+      // 是刚播完那首，与另一个位置对换（数组仍是同一个排列，只是把它挪去别处）。
+      const justPlayedQueueIndex = this.#currentPos >= 0 ? this.#order[this.#currentPos] : undefined
+      const newOrder = buildShuffleOrder(this.#queue.length, this.#rng)
+      if (this.#queue.length > 1 && newOrder[0] === justPlayedQueueIndex) {
+        const swapWith = 1 + Math.floor(this.#rng() * (newOrder.length - 1))
+        const tmp = newOrder[0]!
+        newOrder[0] = newOrder[swapWith]!
+        newOrder[swapWith] = tmp
+      }
+      this.#order = newOrder
+      this.#roundSteps = 0
+      // 强制下面的 `stepOrderPosition` 落到新排列的位置 0——重洗之后"接着旧排列里的第几个位置走"
+      // 不再有意义（旧位置数字对应的是已经被替换掉的排列），新一轮统一从头开始，两个方向一致
+      // （`stepOrderPosition` 对 `currentPos < 0` 的两个方向都返回 0，见其头注释）。
+      this.#currentPos = -1
+    }
+    const pos = stepOrderPosition(this.#order.length, this.#currentPos, direction)
+    if (pos < 0) return
+    this.#currentPos = pos
+    this.#roundSteps++
+    const queueIndex = this.#order[this.#currentPos]
+    const track = queueIndex !== undefined ? this.#queue[queueIndex] : undefined
+    if (track) void this.#startTrack(track)
+    this.#emit()
+  }
+
+  next(): void {
+    this.#step(1)
+  }
+
+  /** 官方 `MusicController.prev()`（`git show pinned-b11b274d:osu.Game/Overlays/
+   *  MusicController.cs:242-252`）：
+   *
+   *  ```csharp
+   *  double currentTrackPosition = CurrentTrack.CurrentTime;
+   *  if (currentTrackPosition >= restart_cutoff_point) { SeekTo(0); return PreviousTrackResult.Restart; }
+   *  ```
+   *
+   *  **核实方证伪第二轮 #9 修复**：比较对象是 `CurrentTrack.CurrentTime`——曲目在其**自身完整
+   *  时间轴上的绝对播放位置**——不是"这次播放开始以来经过了多久"。早期版本算的是
+   *  `currentTimeMs() - #currentStartSeconds*1000`（相对预览起点重新计时的"经过时长"），
+   *  两者在预览场景下几乎总是不同：`previewStartMs()` 通常落在曲目中段（远大于 5 秒），
+   *  于是绝对位置从一开始就 ≥ 5000ms——按官方语义，预览播放期间按"上一首"几乎总是走
+   *  "重播当前曲目"这一支，而不是相对计时版本允许的"开局几秒内可以连续跳过好几首"。
+   *
+   *  重播目标同样是官方的字面 `SeekTo(0)`——**曲目真正的 0 秒，不是预览起点**。`SeekTo` 转发到
+   *  `CurrentTrack.Seek(position)`（`MusicController.cs:129-137`），是一次接受调用方给定字面值
+   *  的直接 seek；`RestartPoint`（预览起点）只被 `Track.Restart()`/`RestartAsync()` 读取
+   *  （`git show pinned-framework-2026.629.0:osu.Framework/Audio/Track/Track.cs:47-53`：
+   *  `Restart()` 才 `Seek(RestartPoint)`），`prev()` 走的是 `SeekTo` 这条路径，与
+   *  `RestartPoint`/预览起点无关。这里同样 seek 回字面 `0`，不是 `#currentStartSeconds`。 */
+  prev(): void {
+    if (this.#element && this.currentTimeMs() >= JukeboxPlayer.RESTART_CUTOFF_MS) {
+      this.#element.currentTime = 0
+      this.#emit()
+      return
+    }
+    this.#step(-1)
+  }
+
+  /** 完全停止并清空「当前曲目」这条指向本身（不只是暂停）。**不是**「进入实况游玩时点唱机让位」
+   *  用的方法——那条路径改用 `pause()`（见其头注释与 `App.svelte` 的 `handleStart`/`handleWatch`）：
+   *  `stop()` 会清掉 `#currentPos`/`#currentControlPoints`，回到壳层后既没有可 `resume()` 的曲目、
+   *  `beatSyncSource()` 也永久退回静息心跳，做不到 draft §2.3「退出游玩回到壳层屏幕后点唱机从
+   *  暂停处恢复」这条要求（核实方证伪第二轮 #1 点名的正是这个方法被错用）。这个方法留给真正需要
+   *  「硬重置，不留任何恢复线索」语义的调用方（当前没有调用点，保留作为公共 API 的完整性——
+   *  `pause()`/`resume()` 覆盖了本票范围内的所有已知场景）。与 `pause()` 的区别：`pause()` 保留
+   *  `currentTrack` 供 `resume()`，这里连当前曲目指向都清掉。 */
+  stop(): void {
+    this.#teardownElement()
+    this.#playing = false
+    this.#currentPos = -1
+    this.#emit()
+  }
+}
+
+/** 全站共享单例——工具栏浮层、主菜单/选歌页内嵌面板三处渲染视图共同订阅的那一份状态。 */
+export const jukebox = new JukeboxPlayer()

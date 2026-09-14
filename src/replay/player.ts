@@ -44,6 +44,26 @@ export class ReplayPlayer {
     return this.cursor >= this.frames.length
   }
 
+  /**
+   * 26 号票：seek——`cursor` 是只增不减的"下一个待喂帧下标"，倒放后如果不重置它，`advanceTo()`
+   * 会永远认为 (targetMs, 倒放前的游标位置] 这一段的帧"已经喂过"，再前进回那段区间时会整段
+   * 跳过——判定栈那边 `ruleset.seekTo()` 已经把判定状态正确倒回去了，但回放侧不知道自己也需要
+   * "忘记"这些已消费的帧，于是"倒放再前进"复现不出原局。
+   *
+   * 调用约定：先 `ruleset.seekTo(targetMs)`，再 `player.seekTo(targetMs)`（顺序不敏感，两者不
+   * 相互读写对方状态），之后照常调用 `advanceTo()` 继续播放——它会从重置后的游标开始，把
+   * `(targetMs, 原本已经消费到的位置]` 里的帧重新喂一遍,这正是"播放只替换输入那一半"这条不变量
+   * 在 seek 场景下的落地。
+   *
+   * 本方法自己不调用 `ruleset.advance()`/`applyInput()`——不定义"倒放本身要不要重放沿途输入"，
+   * 那由 `advanceTo()` 在下一次被调用时自然处理（`Gameplay.svelte` 接线，见本票最终报告）。
+   */
+  seekTo(targetMs: number): void {
+    let i = 0
+    while (i < this.frames.length && this.frames[i]!.timeMs <= targetMs) i++
+    this.cursor = i
+  }
+
   /** 推进到 `trackTimeMs`：途中每一帧各自的时刻都会被喂给 `ruleset`，最后统一推进到 `trackTimeMs`
    *  本身（覆盖"最后一帧之后到现在"这一段、以及"整局没有任何帧"这个退化情况）。 */
   advanceTo(ruleset: AdvanceableRuleset, trackTimeMs: number): void {

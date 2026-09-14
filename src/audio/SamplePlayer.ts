@@ -2,7 +2,8 @@
 // `BeatmapArchive`/`SkinSource`、解码、接进 `AudioManager.effectGain`、按两套互不相同的并发策略
 // 播放。四个方法之外的所有状态（当前谱面归档、模式、全局开关、断连音是否已经响过、正在播放的
 // 音源）全部私有——调用方（`ModeRuleset` 具体实现 / 游玩屏）只应该打 `onJudgement` /
-// `playWhiff` / `playLoop` / `setBeatmap` / `setSuppressed` 这几个动作。
+// `playWhiff` / `setLoopState` / `setBeatmap` / `setSuppressed` 这几个动作
+// （28c-B 号：与它并行的死方法 `playLoop` 已删除，见下方 `setLoopState` 一节）。
 //
 // **接线缺口（本票已知、写进最终报告，不在这里补）**：`ModeRuleset` 接口（`src/modes/types.ts`）
 // 目前没有任何"判定发生了"的对外事件，四个具体 Ruleset 类内部直接把 `JudgementResult` 喂给
@@ -20,7 +21,9 @@
 import type { BeatmapArchive } from '../beatmap/osz.ts'
 import { getArchiveFile } from '../beatmap/osz.ts'
 import type { HitSample, RulesetId, SampleBankName } from '../beatmap/types.ts'
+import type { HitSamplePlayback } from '../modes/types.ts'
 import type { JudgementResult } from '../scoring/judgementResult.ts'
+import { judgedAtMsOf } from '../modes/judgementStack.ts'
 import { isHit } from '../scoring/hitResult.ts'
 import type { SkinSource } from '../skin/types.ts'
 import { defaultSkin } from '../skin/index.ts'
@@ -79,6 +82,9 @@ export interface AudioBus {
 export interface SamplePlayerDeps {
   skin?: SkinSource
   audio?: AudioBus
+  /** 28c-B 号：`DrumSampleTriggerSource.ApplySampleInfo` 的 `-0.05 + RNG.NextDouble(0.1)`
+   *  随机声像抖动用的随机源——可注入，测试里固定返回值让抖动量确定。缺省 `Math.random`。 */
+  randomPan?: () => number
 }
 
 interface ActiveSource {
@@ -90,9 +96,21 @@ export interface LoopHandle {
   /** 更新这段循环音的声像位置（0..1，随小球/长条实时位置变化）。解码尚未完成或已经
    *  `stop()` 过时静默无操作。 */
   setPosition(position: number): void
-  /** 停止并释放这一路循环音。可以在解码完成前调用——解码结果落地时会发现已经 stop 过，直接
-   *  不启动播放。 */
+  /** 28c-A 号：更新这段循环音的播放速率倍数（转盘 spinnerspin 的频率调制,`DrawableSpinner.
+   *  cs:283`）。解码尚未完成时记住这个值,留给解码落地那一刻的初始 `playbackRate` 用；已经
+   *  `stop()` 过时静默无操作。 */
+  setFrequency(rate: number): void
+  /** 停止并释放这一路循环音——**瞬时**,不带音量淡出（`stopAllLoops()`/`setSuppressed(true)`
+   *  这类"立即静音"路径用,对应官方 `ISamplePlaybackDisabler` 那条独立机制,`PausableSkinnableSound.
+   *  SamplePlaybackDisabledChanged` 直接 `base.Stop()`,不淡出）。可以在解码完成前调用——解码
+   *  结果落地时会发现已经 stop 过，直接不启动播放。 */
   stop(): void
+  /** 28c-A 号：按 `fadeOutMs` 淡出后再真正停止（`DrawableSpinner.cs:163`
+   *  `spinningSample.VolumeTo(0, fade_out_duration)`,`UpdateHitStateTransforms` 的
+   *  `OnComplete` 里才真正 `Stop()`）——`setLoopState` 因"这一帧不该响了"（`active:false`/
+   *  `samples` 变空）而自然收尾时用这条,不是 `stopAllLoops()` 那种强制立即停。`ms<=0` 退化成
+   *  瞬时 `stop()`。 */
+  fadeOutAndStop(ms: number): void
 }
 
 function normalizeCandidate(name: string): string {
@@ -118,21 +136,52 @@ export class SamplePlayer {
 
   #panLevel = DEFAULT_PAN_LEVEL
   #alwaysPlayFirstComboBreak = true
-  #comboBreakHappened = false
+  /** 28b-fix 号：官方 `ComboEffects.cs` 的 `firstBreakTime`（`double?`）——不是简单的"本局是否
+   *  已经响过"布尔量。记的是"上一次断连音真正发生时的谱面时间"，`null` 代表本局（或本次装配/
+   *  重开）还没响过。见 `onJudgement` 里对 `onComboChange` 开头那一行
+   *  `if (gameplayClock.CurrentTime < firstBreakTime) firstBreakTime = null;` 的移植。 */
+  #firstBreakTimeMs: number | null = null
 
   #suppressed = false
+
+  /** 28c-B 号：专门给"失败演出期间循环音必须保持停掉,不能被之后仍在推进的 `advance()`
+   *  重新拉起"用的独立开关——**不**复用 `#suppressed`（那个开关连带挡住 `playHitSamples`/
+   *  `playWhiff`/`playComboBreak`,而 28b-fix 号的既有决定是"失败演出期间一次性打击音不受影响,
+   *  只有循环音要停",两者语义不同,不能共用一个标志位）。
+   *  根因（本票 leftUnwired 第 6 条实测坐实）：`stopAllLoops()` 只是清空 `#loopHandlesById`
+   *  这个瞬时快照,不带任何"之后不许再起播"的记忆——`startFailSequence` 效果调一次
+   *  `stopAllLoops()` 之后,`playState==='failing'` 期间 `loop()` 仍然继续跑
+   *  `replayPlayer.advanceTo(ruleset, nowMs)`（观看模式：回放/autoplay 帧继续喂给
+   *  `ruleset.applyInput()`,不受"真人输入被 `playState!=='playing'` 挡住"这条防线保护）——
+   *  如果回放数据里光标此刻仍贴着滑条球,`ruleset.advance()` 会重新算出 `tracking:true`,
+   *  下一次 `kind:'loop'` 事件带 `active:true`,`setLoopState` 无从得知"这个 id 的循环音
+   *  是被失败演出刚强制停掉的",当成一次正常的"重新起播"处理,把已经停掉的滑条/转盘循环音
+   *  在结算前的演出画面里重新拉起。 */
+  #loopsSuppressed = false
 
   /** 解码结果缓存，key 见 `Resolved.key`（皮肤 URL 天然全局唯一；归档候选名前缀了
    *  `#archiveGeneration`，见 `setBeatmap`——避免两份不同谱面里同名的自带采样文件互相串味）。 */
   #bufferCache = new Map<string, Promise<AudioBuffer | null>>()
 
   #activeByKey = new Map<string, ActiveSource[]>()
-  #whiffSlots: Array<ActiveSource | null> = new Array(WHIFF_POOL_SIZE).fill(null)
-  #whiffCursor = 0
+  /** 28c-B 号：轮转池按 `channel` 分组——`''`（默认频道）是 28b 号票原有的共享池
+   *  （mania 列反馈、taiko 未指定频道时的调用都落在这里，行为与改动前完全一致）；
+   *  taiko 鼓面反馈额外传 `'centre'`/`'rim'`，让 `flushChannel()`（`DrumSamplePlayer.
+   *  flushCenterTriggerSources`/`flushRimTriggerSources` 的等价物）能只打断同一类鼓面的
+   *  在播音，不牵连另一类。每个频道各自 `WHIFF_POOL_SIZE` 槽，互不共享游标/占用。 */
+  #whiffPools = new Map<string, { slots: Array<ActiveSource | null>; cursor: number }>()
+  #randomPan: () => number
+
+  /** 28b-fix 号：`setLoopState` 的状态化循环音注册表——`id` 由调用方（各 Ruleset）保证同一条
+   *  循环音跨帧稳定（例如同一个滑条自己的物件下标），value 是这个 id 当前正在播的每一层循环音源
+   *  （sliderslide+sliderwhistle 可以同时有两条）。空的 id 不出现在这个 Map 里（stop 后立即
+   *  delete，不留 `[]` 占位）。 */
+  #loopHandlesById = new Map<string, LoopHandle[]>()
 
   constructor(deps: SamplePlayerDeps = {}) {
     this.#skin = deps.skin ?? defaultSkin
     this.#audio = deps.audio ?? audioManager
+    this.#randomPan = deps.randomPan ?? Math.random
   }
 
   /** 「使用谱面自带打击音」全局开关（默认开启）。关闭后所有采样解析直接跳过归档，只查皮肤。 */
@@ -149,27 +198,50 @@ export class SamplePlayer {
   }
 
   /** seek/回放重建期间调用方（回放/ruleset 区域）应该置 true——期间的每一次 `playHitSamples`/
-   *  `playComboBreak`/`playWhiff` 调用都变成无操作；恢复正常播放时置回 false。不影响已经在放的
-   *  循环音——那些由调用方自己 `stop()`。 */
+   *  `playComboBreak`/`playWhiff` 调用都变成无操作；恢复正常播放时置回 false。
+   *  28b-fix 号更正：置 `true` 时**立即**停掉 `setLoopState` 名下所有仍在播的循环音——
+   *  票面第 1 条"seek 时循环音必须停"，不能像旧文档说的那样指望"调用方自己 stop()"（seek 拔起的
+   *  循环音 id 本就是调用方自己的临时状态，`seekTo()` 内部重建时不一定会记得逐个 stop）。
+   *  置回 `false` 不主动重启——下一帧 `advance()` 重新 emit `kind:'loop'` 事件会自然重建。 */
   setSuppressed(suppressed: boolean): void {
     this.#suppressed = suppressed
+    if (suppressed) this.stopAllLoops()
+  }
+
+  /** 28c-B 号：失败演出（`startFailSequence`）专用——见 `#loopsSuppressed` 字段头注释。
+   *  置 `true` 时立即 `stopAllLoops()` 并在此之后拒绝所有 `setLoopState` 重新起播的请求
+   *  （直到调用方显式置回 `false`）；置 `false` 不主动重启,与 `setSuppressed(false)` 同一条
+   *  "下一帧 `advance()` 重新 emit 会自然重建"的约定。调用点：`Gameplay.svelte` 的
+   *  `startFailSequence` 效果置 `true`；`resetAttempt()`（重开/新一次尝试）置回 `false`。 */
+  setLoopsSuppressed(suppressed: boolean): void {
+    this.#loopsSuppressed = suppressed
+    if (suppressed) this.stopAllLoops()
   }
 
   /** 加载一局谱面：记住它的归档（谱面自带打击音查找用）与模式（taiko 候选名前缀用）。传 `null`
    *  代表离开游玩（结算/退出）——停掉所有仍在播放的一次性/轮转音源，且让下一份谱面的归档候选名
    *  与这一份互不冲突（`#archiveGeneration` 自增）。**不清空皮肤音效的解码缓存**——皮肤不随谱面
    *  变化，没必要重新解码。 */
-  setBeatmap(info: { archive: BeatmapArchive; mode: RulesetId } | null): void {
+  setBeatmap(info: { archive: BeatmapArchive | null; mode: RulesetId } | null): void {
     this.#stopAllActive()
     this.#archive = info?.archive ?? null
     this.#mode = info?.mode ?? null
     this.#archiveGeneration += 1
-    this.#comboBreakHappened = false
+    this.#firstBreakTimeMs = null
+    // 28c-B 号：新谱面/离开游玩必须清掉上一局失败演出可能遗留的循环音封锁,否则下一局刚开始
+    // 就会莫名其妙一直播不出滑条/转盘循环音。
+    this.#loopsSuppressed = false
   }
 
-  /** 新的一次游玩尝试（Retry）：谱面归档不变，但断连音的"本局是否已经响过"状态要重置。 */
+  /** 新的一次游玩尝试（Retry）：谱面归档不变，但断连音的"本局是否已经响过"状态要重置。
+   *  28b-fix 号：连带停掉上一次尝试遗留的所有循环音——重开瞬间旧的滑条/转盘循环音源必须停,
+   *  不能等它们自己在下一帧因为"新物件的 tracking 恰好也是 false"才被动停掉。
+   *  28c-B 号：连带解除上一次尝试如果是"失败结束"遗留的 `#loopsSuppressed` 封锁——见该字段
+   *  头注释,不解除的话重开后新的一局会永远起不了循环音。 */
   resetAttempt(): void {
-    this.#comboBreakHappened = false
+    this.#firstBreakTimeMs = null
+    this.#loopsSuppressed = false
+    this.stopAllLoops()
   }
 
   dispose(): void {
@@ -195,15 +267,24 @@ export class SamplePlayer {
    * 具体模式的坐标系。不传时退化成 `result.position`（仅 osu! 判定会有）按 512 宽度粗略归一化，
    * 再退化成 0.5（居中）。
    */
-  onJudgement(result: JudgementResult, opts?: { position?: number; samples?: HitSample[] }): void {
+  onJudgement(result: JudgementResult, opts?: { position?: number; samples?: readonly HitSamplePlayback[] }): void {
+    // 28b-fix 号：`ComboEffects.onComboChange` 开头那一行——"倒放/seek 回退到早于上一次断连音
+    // 发生时刻"的处理，与是否正在 rewind 无关，每次收到判定事件都先检查一次。本类不直接观察
+    // `gameplayClock.CurrentTime`，用这次判定自己的真实发生时刻（`judgedAtMsOf`，与
+    // `JudgementStack` 记账用的是同一个量）作为等价物——见类头/字段注释。 */
+    const judgedAtMs = judgedAtMsOf(result)
+    if (this.#firstBreakTimeMs !== null && judgedAtMs < this.#firstBreakTimeMs) {
+      this.#firstBreakTimeMs = null
+    }
+
     const brokeCombo = shouldPlayComboBreak({
       oldCombo: result.comboAtJudgement,
       newCombo: result.comboAfterJudgement,
-      firstBreakAlreadyHappened: this.#comboBreakHappened,
+      firstBreakAlreadyHappened: this.#firstBreakTimeMs !== null,
       alwaysPlayFirst: this.#alwaysPlayFirstComboBreak,
     })
     if (brokeCombo) {
-      this.#comboBreakHappened = true
+      this.#firstBreakTimeMs = judgedAtMs
       this.playComboBreak()
     }
 
@@ -218,13 +299,13 @@ export class SamplePlayer {
 
   /** 一次性播放一组"层叠"打击音（基础音 + 哨声/终止音/拍手，同时响）。`position` 见
    *  `onJudgement` 的文档，缺省居中。解析不到（皮肤与归档都没有）静默跳过，不抛错。 */
-  playHitSamples(samples: readonly HitSample[] | null | undefined, opts?: { position?: number }): void {
+  playHitSamples(samples: readonly HitSamplePlayback[] | null | undefined, opts?: { position?: number }): void {
     if (!samples || samples.length === 0 || this.#suppressed) return
     const pan = panFor(opts?.position ?? 0.5, this.#panLevel)
     for (const sample of samples) {
       const resolved = this.#resolve(sample)
       if (!resolved) continue
-      this.#playOneShot(resolved, effectiveSampleVolume(sample.volume), pan)
+      this.#playOneShot(resolved, effectiveSampleVolume(sample.volume), pan, sample.playbackRate ?? 1)
     }
   }
 
@@ -233,81 +314,93 @@ export class SamplePlayer {
    * mania 落空反馈用的是"当前最合适物件"的音色组，不是它自己的采样条目），直接给一个音色组
    * 与打击类型即可。走独立的 6 槽轮转池，不与 `playHitSamples` 共享并发状态。
    */
-  playWhiff(bank: SampleBankName, hitType: HitSample['name'] = 'hitnormal', opts?: { position?: number; volumePercent?: number }): void {
+  /**
+   * `opts.extra`：taiko 强击（连打两侧同色键，`DrumSampleTriggerSource.Play(hitType, strong:true)`）
+   * 追加的第二层采样（whistle/finish）——与 `hitType` 各自独立解析、各自占用一个轮转槽,
+   * 近似官方"两个 `ISampleInfo` 同一次 `PlaySamples` 调用"的听感（同一帧几乎同时起播），
+   * 不追求两者共享同一个音源节点。 */
+  playWhiff(bank: SampleBankName, hitType: HitSample['name'] = 'hitnormal', opts?: { position?: number; volumePercent?: number; extra?: HitSample['name']; channel?: string; randomPanJitter?: boolean }): void {
     if (this.#suppressed) return
-    const resolved = this.#resolve({ name: hitType, normalSet: bank, index: 0, filename: '' })
-    if (!resolved) return
-    const pan = panFor(opts?.position ?? 0.5, this.#panLevel)
+    const pan = this.#panWithJitter(opts?.position ?? 0.5, opts?.randomPanJitter ?? false)
     const volume = effectiveSampleVolume(opts?.volumePercent ?? 100)
-    void resolved.decode().then((buffer) => {
-      if (!buffer || this.#suppressed) return
-      this.#startRoundRobin(buffer, volume, pan)
-    })
+    const channel = opts?.channel ?? ''
+    this.#playWhiffOne(bank, hitType, volume, pan, channel)
+    if (opts?.extra) this.#playWhiffOne(bank, opts.extra, volume, pan, channel)
   }
 
   /**
-   * 持续/循环音源（osu! 滑条滑行、转盘旋转、mania 长条滑行）。`kind` 是 `EXTRA_SPECS`
-   * （`src/skin/audio/hitSounds.ts`）里那批非四大打击类型的逻辑名——`sliderslide`/`slidertick`
-   * 走 `${bank}-${kind}` 候选（与 `buildSkinCandidateNames` 对打击音同一套构造方式），
-   * `spinnerspin`/`spinnerbonus` 是跨 bank 的固定名，`bank` 参数此时不参与候选名组装（但仍需要
-   * 传一个值以满足签名——调用方随便给哪个 bank 都不影响解析结果）。
-   *
-   * **范围缩减（写进最终报告）**：循环音源只查皮肤，不查谱面自带归档——官方持续音源同样受
-   * `SampleControlPoint` 管辖、理论上也能被谱面自带文件覆盖，但那需要 `buildArchiveLookupPlan`
-   * 认识这四个非 `HitSampleName` 的逻辑名，本票验收清单没有一条要求"循环音也能被谱面自带素材
-   * 覆盖"，为了不把 `sampleResolution.ts` 的候选名规则搞成两套平行分支，这里选择先只接皮肤。
-   *
-   * 返回的 handle 只暴露 `setPosition`/`stop`；解析不到时返回 `null`，调用方按"没有这段循环音"
-   * 处理（不抛错）。
+   * 28b 号票：`playWhiff` 的通用版——taiko 鼓面反馈（`triggerDrumFeedback` 派生出的
+   * 完整 `HitSample`，含真实 bank/volume，见 `deriveTaikoDrumSample`）与 mania 列反馈
+   * （`GetMostValidObject` 解出的物件的完整原始 `samples` 数组）都给的是**完整**
+   * `HitSample` 条目而不是"裸 bank+名字"，直接复用 `#resolve`（走谱面自带文件 → 皮肤同一条
+   * 解析路径）即可,不需要 `playWhiff` 那种"用默认 index/filename 现场拼一个 `SampleLike`"
+   * 的退化路径。数组里每个条目各自解析、各自占一个轮转槽（taiko 强击的 base+extra 两层，
+   * mania 是"这个物件的完整采样组"，与 `playHitSamples` 对一次命中的处理方式一致，唯一区别是
+   * 走轮转池而不是按 key 计数的一次性音池——见类头注释"两套并发限流"）。
    */
-  playLoop(
-    bank: SampleBankName,
-    kind: 'sliderslide' | 'slidertick' | 'spinnerspin' | 'spinnerbonus',
-    opts?: { position?: number; volumePercent?: number },
-  ): LoopHandle | null {
-    if (this.#suppressed) return null
-    const logicalName = kind === 'spinnerspin' || kind === 'spinnerbonus' ? kind : `${bank}-${kind}`
-    const url = this.#skin.getSampleUrl(logicalName)
-    if (!url) return null
-    const resolved: Resolved = { key: url, decode: () => this.#cachedDecode(url, () => this.#decodeDataUri(url)) }
-
-    const volume = effectiveSampleVolume(opts?.volumePercent ?? 100)
-    let stopped = false
-    let panner: StereoPannerNode | null = null
-    let source: AudioBufferSourceNode | null = null
-
-    void resolved.decode().then((buffer) => {
-      if (!buffer || stopped) return
-      const ctx = this.#audio.context
-      source = ctx.createBufferSource()
-      source.buffer = buffer
-      source.loop = true
-      const gain = ctx.createGain()
-      gain.gain.value = volume
-      panner = ctx.createStereoPanner()
-      panner.pan.value = panFor(opts?.position ?? 0.5, this.#panLevel)
-      source.connect(gain)
-      gain.connect(panner)
-      panner.connect(this.#audio.effectGain)
-      source.start()
-    })
-
-    return {
-      setPosition: (position: number) => {
-        if (panner) panner.pan.value = panFor(position, this.#panLevel)
-      },
-      stop: () => {
-        stopped = true
-        if (source) {
-          try {
-            source.stop()
-          } catch {
-            // 已经自然结束/已经 stop 过——不是错误。
-          }
-        }
-      },
+  /**
+   * `opts.channel`：28c-B 号新增——`DrumSampleTriggerSource` 每个鼓面/强击组合各自一份
+   *  `AudioContainer.Balance`（`SampleBalance.Left/Centre/Right`）与各自独立的并发池,本 port
+   *  不逐一复刻六个物理实例,但用**频道**分组保留"flush 只打断同一类鼓面"这个可观察行为——
+   *  省略时落在共享的默认频道（mania 列反馈、未指定频道的旧调用都在这，行为不变）。
+   * `opts.randomPanJitter`：28c-B 号新增——`DrumSampleTriggerSource.ApplySampleInfo` 的
+   *  `-0.05 + RNG.NextDouble(0.1)`,只有 taiko 鼓面反馈会传 `true`。
+   */
+  playWhiffSamples(
+    samples: readonly HitSamplePlayback[] | null | undefined,
+    opts?: { position?: number; channel?: string; randomPanJitter?: boolean },
+  ): void {
+    if (!samples || samples.length === 0 || this.#suppressed) return
+    const pan = this.#panWithJitter(opts?.position ?? 0.5, opts?.randomPanJitter ?? false)
+    const channel = opts?.channel ?? ''
+    for (const sample of samples) {
+      const resolved = this.#resolve(sample)
+      if (!resolved) continue
+      const volume = effectiveSampleVolume(sample.volume)
+      void resolved.decode().then((buffer) => {
+        if (!buffer || this.#suppressed) return
+        this.#startRoundRobin(buffer, volume, pan, channel)
+      })
     }
   }
+
+  /** `panFor` 的结果加上（若请求）`-0.05 + rng(0.1)` 的随机声像抖动，再夹回 `[-1, 1]`——
+   *  `AudioContainer.Balance`（固定的左右/居中偏移）与 `hitSound.Balance`（随机抖动）在官方是
+   *  两个独立的 `Bindable<double>` 级联相乘/叠加,这里简化成一次性算好最终 pan 值传给
+   *  `StereoPannerNode`,可观察的抖动幅度与官方一致（不追求内部两层节点的实现同构）。 */
+  #panWithJitter(position: number, jitter: boolean): number {
+    const base = panFor(position, this.#panLevel)
+    if (!jitter) return base
+    const offset = -0.05 + this.#randomPan() * 0.1
+    return Math.max(-1, Math.min(1, base + offset))
+  }
+
+  /** 28c-B 号：`DrumSamplePlayer.flushCenterTriggerSources`/`flushRimTriggerSources`
+   *  （`DrumSamplePlayer.cs:83-95`）的等价物——强击命中时,先打断同一类鼓面（centre/rim）
+   *  仍在响的普通单击一次性音,再播放这次的强击音,避免旧的单响与新的强击叠在一起。
+   *  只清空这个频道自己的槽位,不影响其他频道（比如另一类鼓面,或 mania 用的默认频道）。 */
+  flushChannel(channel: string): void {
+    const pool = this.#whiffPools.get(channel)
+    if (!pool) return
+    for (let i = 0; i < pool.slots.length; i++) {
+      const entry = pool.slots[i]
+      if (entry) stopQuietly(entry.source)
+      pool.slots[i] = null
+    }
+  }
+
+  #playWhiffOne(bank: SampleBankName, hitType: HitSample['name'], volume: number, pan: number, channel: string): void {
+    const resolved = this.#resolve({ name: hitType, normalSet: bank, index: 0, filename: '' })
+    if (!resolved) return
+    void resolved.decode().then((buffer) => {
+      if (!buffer || this.#suppressed) return
+      this.#startRoundRobin(buffer, volume, pan, channel)
+    })
+  }
+
+  // 28c-B 号：既有报告点名的死方法 `playLoop`（无任何调用点,持续音源实际统一走下面的
+  // `setLoopState`/`#startLoopSample`，那条路径经通用 `#resolve` 同时查归档与皮肤）已删除——
+  // 不留两套并行的循环音起播实现。
 
   /** 跨模式统一的断连音——独立于任何物件音效。皮肤优先（`combobreak`），皮肤没有就用本类自带的
    *  合成兜底（见文件顶部 `comboBreakFallbackUrl`）。 */
@@ -325,7 +418,9 @@ export class SamplePlayer {
   // ---------------------------------------------------------------------
 
   #resolve(sample: SampleLike): Resolved | null {
-    if (this.#archive && this.#useBeatmapSamples) {
+    // 28b-fix 号：`skinOnly`（banana 的官方 `Gameplay/...` 固定查找名——见 `SampleLike.skinOnly`
+    // 注释）跳过归档解析,直接查皮肤。
+    if (!sample.skinOnly && this.#archive && this.#useBeatmapSamples) {
       const archiveResolved = this.#resolveFromArchive(sample)
       if (archiveResolved) return archiveResolved
     }
@@ -357,7 +452,9 @@ export class SamplePlayer {
   }
 
   #resolveFromSkin(sample: SampleLike): Resolved | null {
-    const candidates = buildSkinCandidateNames(sample, this.#mode ?? 'osu')
+    // 28b-fix 号：`lookupNames` 提供时整体替代通用的 bank+name 组装——官方
+    // `HitSampleInfo.LookupNames` 被具体子类覆写（如 `BananaHitSampleInfo`）就是这个语义。
+    const candidates = sample.lookupNames ?? buildSkinCandidateNames(sample, this.#mode ?? 'osu')
     const url = this.#skin.getSampleUrl(candidates)
     if (!url) return null
     return { key: url, decode: () => this.#cachedDecode(url, () => this.#decodeDataUri(url)) }
@@ -401,17 +498,20 @@ export class SamplePlayer {
   // 播放 + 并发限流
   // ---------------------------------------------------------------------
 
-  #playOneShot(resolved: Resolved, volume: number, pan: number): void {
+  #playOneShot(resolved: Resolved, volume: number, pan: number, rate = 1): void {
     void resolved.decode().then((buffer) => {
       if (!buffer || this.#suppressed) return
-      this.#startOneShotSource(buffer, volume, pan, resolved.key)
+      this.#startOneShotSource(buffer, volume, pan, resolved.key, rate)
     })
   }
 
-  #startOneShotSource(buffer: AudioBuffer, volume: number, pan: number, key?: string): void {
+  /** `rate`：`AudioBufferSourceNode.playbackRate`，省略按 1（不变调）处理——28b-fix 号补齐,
+   *  banana `0.77 + BananaIndex*0.006`（`DrawableBanana.cs:78-82`）需要它。 */
+  #startOneShotSource(buffer: AudioBuffer, volume: number, pan: number, key?: string, rate = 1): void {
     const ctx = this.#audio.context
     const source = ctx.createBufferSource()
     source.buffer = buffer
+    if (rate !== 1 && Number.isFinite(rate) && rate > 0) source.playbackRate.value = rate
     const gain = ctx.createGain()
     gain.gain.value = volume
     const panner = ctx.createStereoPanner()
@@ -444,7 +544,8 @@ export class SamplePlayer {
     source.start()
   }
 
-  #startRoundRobin(buffer: AudioBuffer, volume: number, pan: number): void {
+  /** `channel` 缺省 `''`（28b 号票原有的单一共享池）——见 `#whiffPools` 字段注释。 */
+  #startRoundRobin(buffer: AudioBuffer, volume: number, pan: number, channel = ''): void {
     const ctx = this.#audio.context
     const source = ctx.createBufferSource()
     source.buffer = buffer
@@ -456,27 +557,175 @@ export class SamplePlayer {
     gain.connect(panner)
     panner.connect(this.#audio.effectGain)
 
-    const slotIndex = this.#whiffCursor
-    this.#whiffCursor = (this.#whiffCursor + 1) % this.#whiffSlots.length
+    const pool = this.#getWhiffPool(channel)
+    const slotIndex = pool.cursor
+    pool.cursor = (pool.cursor + 1) % pool.slots.length
 
-    const occupant = this.#whiffSlots[slotIndex]
+    const occupant = pool.slots[slotIndex]
     if (occupant) stopQuietly(occupant.source)
 
     const entry: ActiveSource = { source, startedAt: ctx.currentTime }
-    this.#whiffSlots[slotIndex] = entry
+    pool.slots[slotIndex] = entry
     source.onended = () => {
-      if (this.#whiffSlots[slotIndex] === entry) this.#whiffSlots[slotIndex] = null
+      if (pool.slots[slotIndex] === entry) pool.slots[slotIndex] = null
     }
     source.start()
+  }
+
+  #getWhiffPool(channel: string): { slots: Array<ActiveSource | null>; cursor: number } {
+    let pool = this.#whiffPools.get(channel)
+    if (!pool) {
+      pool = { slots: new Array(WHIFF_POOL_SIZE).fill(null), cursor: 0 }
+      this.#whiffPools.set(channel, pool)
+    }
+    return pool
   }
 
   #stopAllActive(): void {
     for (const bucket of this.#activeByKey.values()) for (const entry of bucket) stopQuietly(entry.source)
     this.#activeByKey.clear()
-    for (let i = 0; i < this.#whiffSlots.length; i++) {
-      const entry = this.#whiffSlots[i]
-      if (entry) stopQuietly(entry.source)
-      this.#whiffSlots[i] = null
+    for (const channel of this.#whiffPools.keys()) this.flushChannel(channel)
+    this.stopAllLoops()
+  }
+
+  // ---------------------------------------------------------------------
+  // 28b-fix 号：状态化循环音——osu! 滑条滑行/whistle、转盘旋转，逐帧按当前状态调用（不是边缘
+  // 触发），内部做幂等 start/stop，等价官方 `DrawableSlider.Update()`/`DrawableSpinner.
+  // updateSpinningSample` 每帧检查 `Tracking.Value` 后 `Play()`/`Stop()`（`PausableSkinnableSound.
+  // Play()` 本身对"已经在放"是幂等的）。
+  // ---------------------------------------------------------------------
+
+  /** 立即停掉全部仍在播的状态化循环音（不影响 `playHitSamples`/`playWhiff` 的一次性音池）。
+   *  `setSuppressed(true)`/`resetAttempt()`/`setBeatmap()`/`dispose()` 都会调用它；
+   *  `Gameplay.svelte` 在暂停（`pauseClock` 效果）与进入失败演出（`startFailSequence` 效果）时
+   *  也直接调用它——那两个转场点 `advance()` 都不会再跑,不能指望下一帧的 `loop` 事件来停。 */
+  stopAllLoops(): void {
+    for (const handles of this.#loopHandlesById.values()) for (const h of handles) h.stop()
+    this.#loopHandlesById.clear()
+  }
+
+  /**
+   * `id`：这条循环音自己的稳定标识（同一物件跨帧必须传同一个字符串，调用方保证）。
+   * `opts` 为 `null`，或 `active:false`，或 `samples` 为空数组——三者语义相同："这一刻不该有
+   * 声音"，若这个 `id` 名下还挂着旧的循环音源,按 `opts?.fadeOutMs`（缺省 0=瞬时）收尾并从
+   * 注册表摘除——28c-A 号：**这不是** `stopAllLoops()` 那种强制立即停,是"这一帧起就不该响了"
+   * 的自然收尾,对应官方 `DrawableSpinner.updateSpinningSample` 的 `VolumeTo(0, fade_out_duration)`
+   * 分支（sliderslide/sliderwhistle 没有淡出配置,`fadeOutMs` 省略即退化成原来的瞬时 stop）。
+   * 首次由不活跃转为活跃：为 `samples` 里每一条各起一路真正循环播放的音源（`sliderslide`+
+   * `sliderwhistle` 可以同时两条），按 `opts.fadeInMs` 淡入（缺省 0=瞬时到位）。此后同一个 `id`
+   * 继续传 `active:true`（同一批循环音仍在响）：只更新声像（`opts.position`）与频率
+   * （`opts.frequencyRatio`，转盘频率调制用），不重新起播——这正是"幂等"的含义,避免每帧都重建
+   * `AudioBufferSourceNode`。
+   */
+  setLoopState(
+    id: string,
+    opts: {
+      active: boolean
+      samples: readonly HitSamplePlayback[]
+      position?: number
+      frequencyRatio?: number
+      fadeInMs?: number
+      fadeOutMs?: number
+    } | null,
+  ): void {
+    const shouldBeActive = !this.#suppressed && !this.#loopsSuppressed && !!opts?.active && (opts?.samples.length ?? 0) > 0
+    const existing = this.#loopHandlesById.get(id)
+
+    if (!shouldBeActive) {
+      if (existing) {
+        for (const h of existing) h.fadeOutAndStop(opts?.fadeOutMs ?? 0)
+        this.#loopHandlesById.delete(id)
+      }
+      return
+    }
+
+    const position = opts!.position ?? 0.5
+    if (existing) {
+      for (const h of existing) {
+        h.setPosition(position)
+        if (opts!.frequencyRatio !== undefined) h.setFrequency(opts!.frequencyRatio)
+      }
+      return
+    }
+
+    const handles: LoopHandle[] = []
+    for (const sample of opts!.samples) {
+      const handle = this.#startLoopSample(sample, position, opts!.frequencyRatio, opts!.fadeInMs ?? 0)
+      if (handle) handles.push(handle)
+    }
+    if (handles.length > 0) this.#loopHandlesById.set(id, handles)
+  }
+
+  /** 单条循环音源的起播——与 `playLoop` 内部逻辑同构，但走通用的 `#resolve(sample)`（谱面自带
+   *  归档 → 皮肤,与一次性打击音同一条解析路径,不像 `playLoop` 那样只查皮肤）,因为
+   *  `sliderslide`/`sliderwhistle`/`slidertick` 都是常规的 `.osu`/`.osz` 自定义采样命名空间,
+   *  没有理由排除谱面自带文件覆盖这一档。
+   *
+   *  28c-A 号已知简化：官方转盘循环音源在 `IsSpinning` 反复横跳（一直没停到 240ms 淡出完）时
+   *  只做音量淡入淡出、**不会**重建 `AudioBufferSourceNode`（`spinningSample` 整个转盘时长内
+   *  只 `Play()` 一次,之后全靠 `VolumeTo` 拉音量),而本实现在每次"从不活跃转活跃"时都重新
+   *  `#resolve`+`decode`+`start()` 一个全新音源——转盘轻微抖动导致的连续起停会比官方多付一次
+   *  解码开销,但音频行为（渐入渐出的听感）等价，已写进最终报告。 */
+  #startLoopSample(sample: HitSamplePlayback, position: number, initialFrequencyRatio: number | undefined, fadeInMs: number): LoopHandle | null {
+    const resolved = this.#resolve(sample)
+    if (!resolved) return null
+
+    const volume = effectiveSampleVolume(sample.volume)
+    let stopped = false
+    let panner: StereoPannerNode | null = null
+    let source: AudioBufferSourceNode | null = null
+    let gain: GainNode | null = null
+    let pendingFrequencyRatio = initialFrequencyRatio
+
+    void resolved.decode().then((buffer) => {
+      if (!buffer || stopped || this.#suppressed) return
+      const ctx = this.#audio.context
+      source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.loop = true
+      const rate = pendingFrequencyRatio ?? sample.playbackRate
+      if (rate !== undefined && rate !== 1 && Number.isFinite(rate) && rate > 0) source.playbackRate.value = rate
+      gain = ctx.createGain()
+      if (fadeInMs > 0) {
+        gain.gain.value = 0
+        gain.gain.linearRampToValueAtTime(volume, ctx.currentTime + fadeInMs / 1000)
+      } else {
+        gain.gain.value = volume
+      }
+      panner = ctx.createStereoPanner()
+      panner.pan.value = panFor(position, this.#panLevel)
+      source.connect(gain)
+      gain.connect(panner)
+      panner.connect(this.#audio.effectGain)
+      source.start()
+    })
+
+    return {
+      setPosition: (p: number) => {
+        if (panner) panner.pan.value = panFor(p, this.#panLevel)
+      },
+      setFrequency: (rate: number) => {
+        pendingFrequencyRatio = rate
+        if (source && Number.isFinite(rate) && rate > 0) source.playbackRate.value = rate
+      },
+      stop: () => {
+        stopped = true
+        if (source) stopQuietly(source)
+      },
+      fadeOutAndStop: (ms: number) => {
+        stopped = true
+        if (!source || !gain) return
+        if (ms > 0) {
+          const ctx = this.#audio.context
+          const activeSource = source
+          gain.gain.cancelScheduledValues(ctx.currentTime)
+          gain.gain.setValueAtTime(gain.gain.value, ctx.currentTime)
+          gain.gain.linearRampToValueAtTime(0, ctx.currentTime + ms / 1000)
+          setTimeout(() => stopQuietly(activeSource), ms)
+        } else {
+          stopQuietly(source)
+        }
+      },
     }
   }
 }
@@ -489,10 +738,10 @@ function stopQuietly(source: AudioBufferSourceNode): void {
   }
 }
 
-function extractSamplesFromHitObject(hitObject: unknown): HitSample[] | null {
+function extractSamplesFromHitObject(hitObject: unknown): HitSamplePlayback[] | null {
   if (!hitObject || typeof hitObject !== 'object') return null
   const withSamples = hitObject as { samples?: unknown }
-  return Array.isArray(withSamples.samples) ? (withSamples.samples as HitSample[]) : null
+  return Array.isArray(withSamples.samples) ? (withSamples.samples as HitSamplePlayback[]) : null
 }
 
 /** `JudgementResult.position` 是 osu! 判定专属的原始 osu!pixel 坐标（0..512 宽），不是屏幕空间

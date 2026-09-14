@@ -191,6 +191,32 @@ export class AudioClock {
   }
 
   /**
+   * 26 号票：seek——跳到 `trackTimeMs`，但**不改变播放/暂停这个二元状态本身**。
+   *
+   * 不能简单地在调用方统一写 `clock.play(targetMs, rate)`：`play()` 总是让 `this.playing`
+   * 变真、真正起播一个新 source。如果调用时时钟正处于暂停态（`playState === 'paused'`，
+   * 27 号票的拖动条主场景——暂停后拖动、此时预览新位置但不应该出声/不应该让判定继续流逝），
+   * 这样调会产生两个错误：(1) 静默开始播放，用户没有按"继续"却听见了声音；(2) 更隐蔽的是，
+   * 后续真正点"继续"时 `resumeClock` 效果调用的是 `clock.resume()`，它读的是 `pausedTrackTimeMs`
+   * 而不是 seek 刚跳到的位置——`play()` 从不写这个字段（只有 `pause()` 会写），于是恢复播放会
+   * 跳回 seek 之前的旧暂停点，把这次 seek 静默丢弃。
+   *
+   * 因此这里按 `this.playing` 分支：播放中就等价于 `play()`（重锚 + 换算，行为不变——`rate`
+   * 必填，理由同 `play()`：调用方此刻手里通常已经拿着 `ruleset.getGameplayRate()` 的最新值，
+   * 不应该退化成读 `this.rate` 这个"上一次 `setRate()` 生效时"的旧值，两者在 Adaptive Speed/
+   * Wind Up 下可能已经不同步）；暂停中只重写 `pausedTrackTimeMs`，不触碰 source/playing/rate，
+   * 保持"仍是暂停态、仍不出声"——`rate` 在这个分支被忽略（暂停时没有正在播放的 source 可改速率，
+   * 真正生效要等下一次 `resume()`，那时会读 `ruleset.getGameplayRate()` 的当值,不是这里的旧值）。
+   */
+  seek(trackTimeMs: number, rate: number): void {
+    if (this.playing) {
+      this.play(trackTimeMs, rate)
+      return
+    }
+    this.pausedTrackTimeMs = trackTimeMs
+  }
+
+  /**
    * 播放中途改变速率（Wind Up/Down、Adaptive Speed 这类「游玩中速率持续变化」的 mod 用）。
    *
    * 不重建 `AudioBufferSourceNode`（那会产生可闻的咔嗒声），只重设当前 source 的

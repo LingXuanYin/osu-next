@@ -627,3 +627,94 @@ SliderTickRate:1
   assert.equal(ruleset.spinnerStates.length, 0)
   assert.equal(ruleset.circleStates.length, 0)
 })
+
+// ---------------------------------------------------------------------------------------------
+// 26b-fix 号（票面第 1 条）：现场输入路径——`applyInput` 收到的 `timeMs` 可能早于上一次
+// `advance()` 的帧时刻（`InputCapture.ts` 的 `correctedTrackTimeMs` 排队延迟回推，见该文件头
+// 注释），复现顺序是"先 advance(F)（期间产生被动判定），再 applyInput(t < F)"——修之前这里会在
+// `JudgementStack.push()` 里抛出"单调性被违反"，且抛出时 health/score/`circle.judged` 已经被
+// 这次输入改动过（`healthProcessor.applyResult`/`scoreProcessor.applyResult` 排在 `push()`
+// 之前），状态已经写坏（26b-fix 号票报告 S1）。
+// ---------------------------------------------------------------------------------------------
+
+test('现场输入：advance(F) 期间产生被动 miss 之后，applyInput 收到 timeMs < F 不应该抛错（26b-fix S1）', () => {
+  const beatmap = threeCircleBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  // 推进到 1500：circle@1000 未被点击，按 OD=5 的 miss 窗口早就过期，这里被动判 Miss，
+  // `judgedAtMs` 精确等于这次 `advance()` 的 1500。
+  ruleset.advance(1500)
+  assert.equal(ruleset.circleStates[0]!.judged, true, '前置条件：circle@1000 已经被动判定')
+  assert.equal(ruleset.circleStates[0]!.result, HitResult.Miss)
+
+  // circle@1500 的输入时刻是 1497（< 上一次 advance() 的 1500）——修之前这里会抛出
+  // "JudgementStack 单调性被违反"。
+  assert.doesNotThrow(() => {
+    ruleset.applyInput({ x: 300, y: 100, timeMs: 1497 })
+  }, 'S1：现场输入撞单调性检查不应该抛错')
+
+  const circle2 = ruleset.circleStates[1]!
+  assert.equal(circle2.judged, true, 'circle@1500 应该被这次输入判定')
+  assert.notEqual(circle2.result, null)
+  // `timeOffsetMs`（命中窗判定/准确率统计）继续用真实的 -3（不被钳位污染）——1497-1500=-3，
+  // 在 OD=5 的 Great 窗口内，应该判 Great，不因为记账时刻被钳到 1500 而算错命中判定本身。
+  assert.equal(circle2.result, HitResult.Great, 'timeOffsetMs 必须保持真实值 -3，不受 judgedAtMs 钳位影响')
+
+  // 状态没有被写坏：分数/血量/物件字段与"这两次判定按顺序真的发生过"一致。
+  const state = ruleset.getScoreState()
+  assert.equal(state.judgedCount, 2)
+  assert.equal(state.combo, 1, 'Miss 打断连击，随后 Great 重新起一个连击')
+
+  // seek 仍然可用（栈没有被抛错留在中间态）：回退到 circle@1000 判定之前应该完全复原。
+  const popped = ruleset.seekTo(999)
+  assert.equal(popped, 2)
+  assert.equal(ruleset.circleStates[0]!.judged, false)
+  assert.equal(ruleset.circleStates[1]!.judged, false)
+  assert.equal(ruleset.getScoreState().judgedCount, 0)
+})
+
+// 26c 号票：S1 只修了一半——`stackTimeMs` 曾经只钳到 `lastAdvanceTimeMs`（"不早于上一帧"），
+// 没钳到"上一次真正入栈的判定"，同一个帧间隙里先后到达的两次输入（都晚于上一帧、但互相倒序）
+// 仍然会抛错并丢掉第二次输入（opus 核实 a986f71/a1bc6ba 独立复现，见 26c 号票报告）。改用
+// `deliveryKeyMs()`（运行时单调不减最大值，见该方法头注释）后不应该再抛。
+test('现场输入：同一帧间隙内两次输入的修正时间戳互相倒序（都晚于上一帧）不应该抛错（26c）', () => {
+  const beatmap = parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+100,100,1000,1,0,0:0:0:0:
+300,300,1020,1,0,0:0:0:0:
+`,
+    { onWarning: () => {} },
+  )
+  const seeked = new OsuRuleset()
+  seeked.loadBeatmap(beatmap)
+  const [a, b] = seeked.circleStates
+  seeked.advance(990)
+  // 两次按下都晚于上一帧（990），但互相倒序：A@1010 先到，B@1008 后到。
+  assert.doesNotThrow(() => {
+    seeked.applyInput({ x: a!.x, y: a!.y, timeMs: 1010 })
+    seeked.applyInput({ x: b!.x, y: b!.y, timeMs: 1008 })
+  }, '同一帧间隙内倒序输入不应该抛错')
+  assert.equal(a!.judged, true)
+  assert.equal(b!.judged, true, '第二次输入不应该被静默丢掉')
+  assert.equal(seeked.getScoreState().judgedCount, 2)
+  // 不比较"按原始时间戳顺序送达"的对照实例——note lock（`StartTimeOrderedHitPolicy`）的回溯
+  // miss 级联本身就是按**到达顺序**而不是按最终时间戳生效的（先到的 B 会把仍未判定的 A 强制
+  // miss 掉，这与 A 先到时两者都命中是两种合法但不同的结果，是官方架构下的真实分支，不是本票
+  // 要抹平的差异）——这里只断言"不抛错、不丢输入"，不断言两种到达顺序的最终分数相等。
+})

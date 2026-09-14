@@ -8,10 +8,123 @@
 // 在实现里收窄成具体类型；调用方（游玩屏）拿到的是该模式自己 `registry.ts` 返回的具体实例，
 // TypeScript 在那个更窄的类型上调用 `applyInput` 时会看到具体输入形状，不会真的经手 `unknown`。
 
-import type { Beatmap } from '../beatmap/types.ts'
+import type { Beatmap, SampleBankName } from '../beatmap/types.ts'
 import type { HitEvent } from '../scoring/hitEvent.ts'
 import type { HitResult } from '../scoring/hitResult.ts'
+import type { JudgementResult } from '../scoring/judgementResult.ts'
 import type { ScoreRank } from '../scoring/rank.ts'
+
+/**
+ * 28b-fix 号：`RulesetSoundEvent.samples` 真正认识的形状——比 `HitSample` 更宽（`HitSample`
+ * 结构性地满足它，四模式判定核心可以直接把自己的 `HitSample[]` 传过来，不需要显式转换）。
+ * 存在的意义是让"一次要播放的采样"能表达三件 `HitSample` 表达不了的事（均为 28b-fix 号补齐,
+ * catch tinyDroplet/droplet/banana 的官方 parity 缺口）：
+ *   - `name` 放宽成 `string`：droplet 的 `Samples.Select(s => s.With("slidertick"))`
+ *     （`JuiceStream.cs:81`）产出的逻辑名不是四个官方判定音之一。
+ *   - `playbackRate`：banana `0.77 + BananaIndex*0.006`（`DrawableBanana.cs:78-82`），
+ *     省略按 1（不变调）处理。
+ *   - `lookupNames`/`skinOnly`：`BananaHitSampleInfo` 整体覆写 `LookupNames`
+ *     （`Banana.cs:46-53`）——固定候选名,与 bank/index/suffix 无关,也不可能来自谱面自带文件
+ *     （见 `src/audio/sampleResolution.ts` 的 `SampleLike` 同名字段注释）。
+ */
+export interface HitSamplePlayback {
+  readonly name: string
+  readonly normalSet: SampleBankName
+  readonly additionSet?: SampleBankName
+  readonly index: number
+  readonly volume: number
+  readonly filename: string
+  readonly playbackRate?: number
+  readonly lookupNames?: readonly string[]
+  readonly skinOnly?: boolean
+}
+
+/**
+ * 28b 号票：判定/按键 → 打击音的对外事件通道。**`ModeRuleset` 本身不知道 `SamplePlayer` 存在**
+ * （不 import `src/audio/*`）——它只把"发生了什么、该配哪组采样"喂给调用方注册的监听器,
+ * `Gameplay.svelte` 才是唯一知道两者都存在、把它们接在一起的地方（16 号票"游玩屏是泵"这条
+ * 不变量的直接推论：模式层不认识播放引擎，播放引擎不认识具体模式）。
+ *
+ * 两种事件对应官方两条完全不同的发声路径（见 28-hitsounds.md 追加段"官方发声时机"表）：
+ *   - `'judgement'`：物件被判定（`DrawableHitObject.PlaySamples`，只在命中时真正出声,
+ *     `osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs:494`）。osu!/catch/mania 都走
+ *     这条（**28b-fix 号更正**：官方 mania 没有覆写 `GetSamples()`/`LoadSamples()`——taiko 才有
+ *     `DrawableTaikoHitObject.cs:122-123`，mania 的 tap/头/尾都是裸 `DrawableNote`，命中同样会
+ *     经基类 `PlaySamples()`；只有长条尾恒为空，见 `ManiaRuleset.applyAndTrack` 注释），
+ *     `samples` 是该物件（或滑条头/tick/repeat/tail 各自）自己的采样组;miss 时 ruleset 仍应该
+ *     发出这个事件（`samples: []`）——监听器一部分用它做断连音真值表检查
+ *     （`SamplePlayer.onJudgement` 的 `shouldPlayComboBreak`，与是否命中无关）。
+ *   - `'press'`：taiko 鼓面反馈（`DrumSampleTriggerSource.Play`）/mania 列反馈
+ *     （`GameplaySampleTriggerSource.Play`，`osu.Game.Rulesets.Mania/UI/Column.cs:192`）——
+ *     按键即触发,与这一按键是否真的命中了什么物件无关,`samples` 来自"当前最合适物件"
+ *     （`GetMostValidObject`，见 `src/audio/mostValidObject.ts`）。**28b-fix 号更正**：mania 的
+ *     `judgement`/`press` 两条通道官方确实会同一次命中各响一次（不是互斥设计，源码里就是两条
+ *     独立路径），taiko 因为 `GetSamples()` 被覆写成空,`judgement` 通道天然不发声,不需要额外
+ *     互斥处理。
+ *
+ * `position`：0..1 归一化声像位置（`SamplePlayer.onJudgement`/`playHitSamples` 的 `opts.position`
+ * 语义），各模式按自己的坐标系换算好再传——osu! 用**物件自身**的 x（`DrawableHitObject.
+ * CalculateSamplePlaybackBalance` 读 `SamplePlaybackPosition`,官方是物件的 `HitObject.X` 换算,
+ * 不是玩家点击位置)；mania **28b-fix 号更正**：`judgement` 通道用
+ * `column/effectiveTotalColumns`（`DrawableManiaHitObject.cs:29-36`），`press` 通道恒 0.5
+ * （`GameplaySampleTriggerSource.PlaySamples` 从不写 `.Balance`，见 `ManiaRuleset.
+ * triggerColumnFeedback` 注释）。
+ *
+ * 28b-fix 号新增第三种 `kind:'loop'`：osu! 滑条滑行/whistle、转盘旋转这类**状态**而非**事件**的
+ * 持续音源（`DrawableSlider.Update()`/`DrawableSpinner.updateSpinningSample` 每帧重新断言一次
+ * "现在该不该在响",不是边缘触发）。`ModeRuleset` 实现应当在 `advance()` 里对每一个仍然相关的
+ * 物件**每帧**都 emit 一条（不只在状态变化的那一帧），调用方（`SamplePlayer.setLoopState`）内部
+ * 做幂等 start/stop，见该方法文档。`loopId` 是这条循环音自己的稳定标识（同一物件跨帧必须复用
+ * 同一个字符串）,`active`/`samples` 语义与 `SamplePlayer.setLoopState` 完全一致
+ * （`active:false` 或 `samples:[]` 都表示"这一刻不该有声音"）,`result` 对这个 kind 无意义。
+ */
+export interface RulesetSoundEvent {
+  /** 28c-A 号新增 `'oneshot'`：与判定/按键都无关的一次性效果音（目前只有 osu! 转盘
+   *  `spinnerbonus-max`——`DrawableSpinner.cs:358` `maxBonusSample.Play()`,超出生成的 tick 池
+   *  仍在转时触发的一次性"满"加成音,与任何 `HitObject` 判定事件都无关,不适合套进
+   *  `kind:'judgement'`（会误触发断连音真值表）或 `kind:'press'`（语义上专属 taiko/mania 按键
+   *  反馈）,因此单开一种）。 */
+  kind: 'judgement' | 'press' | 'loop' | 'oneshot'
+  /** 仅 `kind:'judgement'` 有意义——断连音真值表需要读 `comboAtJudgement`/`comboAfterJudgement`。 */
+  result?: JudgementResult
+  samples: readonly HitSamplePlayback[]
+  position: number
+  /** 仅 `kind:'loop'` 有意义：这条循环音自己的稳定标识。 */
+  loopId?: string
+  /** 仅 `kind:'loop'` 有意义：本帧这条循环音是否应该在响。 */
+  active?: boolean
+  /** 28c-A 号新增，仅 `kind:'loop'` 有意义：这条循环音本帧的播放速率倍数（1=不变调）——
+   *  `DrawableSpinner.cs:283` `Frequency.Value = spinning_sample_modulated_base_frequency +
+   *  Progress`。省略按 1 处理。 */
+  frequencyRatio?: number
+  /** 28c-A 号新增，仅 `kind:'loop'` 有意义：这条循环音从"不响"变"响"时的音量淡入时长（ms）——
+   *  `DrawableSpinner.cs:159` `spinningSample.VolumeTo(1, 300)`。省略/0 表示瞬时到位（sliderslide/
+   *  sliderwhistle 官方本来就是瞬时 `Play()`,不带淡入）。 */
+  fadeInMs?: number
+  /** 28c-B 号新增，仅 `kind:'press'` 有意义：这条按键反馈音属于哪个并发频道（`SamplePlayer.
+   *  playWhiffSamples`/`flushChannel` 的分组键）——taiko 鼓面反馈传 `'centre'`/`'rim'`
+   *  （`DrumSampleTriggerSource` 每类鼓面各自一份 `AudioContainer`/并发池的等价物）,
+   *  省略落在共享的默认频道（mania 列反馈、其余调用行为不变）。 */
+  channel?: string
+  /** 28c-B 号新增，仅 `kind:'press'` 有意义：在播放这次的采样**之前**先打断哪个频道仍在响的
+   *  一次性音——`DrumSamplePlayer.flushCenterTriggerSources`/`flushRimTriggerSources`
+   *  （`DrumSamplePlayer.cs:83-95`）,taiko 强击命中时传对应类别,其余情况省略（不 flush）。 */
+  flushChannel?: string
+  /** 28c-B 号新增，仅 `kind:'press'` 有意义：叠加 `DrumSampleTriggerSource.ApplySampleInfo`
+   *  的 `-0.05 + RNG.NextDouble(0.1)` 随机声像抖动（`DrumSampleTriggerSource.cs:61-66`）——
+   *  只有 taiko 鼓面反馈传 `true`。 */
+  randomPanJitter?: boolean
+  /** 28c-A 号新增，仅 `kind:'loop'` 有意义：这条循环音从"响"变"不响"时的音量淡出时长（ms）——
+   *  `DrawableSpinner.cs:163` `spinningSample.VolumeTo(0, fade_out_duration)`。省略/0 表示瞬时
+   *  停止（sliderslide/sliderwhistle 官方是瞬时 `Stop()`）。**与 `SamplePlayer.stopAllLoops()`
+   *  无关**——暂停/失败演出走的是官方 `ISamplePlaybackDisabler` 那条独立的"立即静音"路径
+   *  （`Player.cs:564` `samplePlaybackDisabled.Value = ... || GameplayClockContainer.IsPaused`,
+   *  `PausableSkinnableSound.SamplePlaybackDisabledChanged` 直接 `base.Stop()`,不带淡出),
+   *  `stopAllLoops()` 因此永远是瞬时的，不读这个字段。 */
+  fadeOutMs?: number
+}
+
+export type RulesetSoundListener = (event: RulesetSoundEvent) => void
 
 /** 游玩屏/HUD 需要的成绩快照——只读，`getScoreState()` 每次调用返回一份新对象，调用方不应该
  *  假设它是内部状态的引用（`ModeRuleset` 实现可以自由决定要不要在内部缓存/复用）。 */
@@ -44,8 +157,14 @@ export interface ModeRulesetScoreState {
    *  一行「0 次 / 0%」而不是整行消失。 */
   maximumResultCounts: ReadonlyMap<HitResult, number>
   /** 命中事件序列（`ScoreProcessor.hitEvents`），供时间分布直方图 / UR / 平均偏差 /
-   *  （仅 osu!）命中热力图使用。**catch 的 `trackHitEvents` 恒为 false，这里就是空数组**
-   *  ——调用方不需要为 catch 特判，结算页见空数组自然不渲染那几块。 */
+   *  （仅 osu!）命中热力图使用。**26 号票之前 catch 的 `trackHitEvents` 恒为 false，这里恒为
+   *  空数组**——26 号票为了让 `ScoreProcessor.revertResult()` 在 seek 回退时不抛错，把 catch
+   *  改回了默认的 `trackHitEvents:true`（见 `CatchRuleset.loadBeatmap` 头注释），本字段（`Catch
+   *  Ruleset.getScoreState()` 透传的 `this.scoreProcessor.hitEvents`）因此**不再恒为空数组**。
+   *  "catch 的命中事件恒为空"这条对外契约仍然成立，但改由 `CatchRuleset` 自己另一个硬编码返回
+   *  `[]` 的 `get hitEvents()` getter 承担（两者是分开的两个访问路径，`getScoreState().hitEvents`
+   *  不再自动为空）——已核实调用方（`Results.svelte` 的 `showTimingStats`）按 `mode` 而不是按
+   *  `hitEvents` 是否为空来决定要不要用它，catch 被显式排除在外，不受影响。 */
   hitEvents: readonly HitEvent[]
 }
 
@@ -95,6 +214,30 @@ export interface ModeRuleset {
    * 不需要实现这个方法——调用方（`registry.ts`/`Gameplay.svelte`）不会在 catch 上调用它。
    */
   enableAdaptiveSpeed?(initialRate: number): void
+  /**
+   * 26 号票：seek——把内部状态跳变到 `targetMs`，正确性靠"已判定条目按判定时刻 LIFO 撤销
+   * （`src/modes/judgementStack.ts`）+ `advance()` 重新推导"（票面原话）。倒放与快进走同一个
+   * 方法（票面"时钟直接跳"）。四个 ruleset 各自的实现头注释有各自的成本论证——统一保证：
+   * 耗时只随 `(targetMs, 调用前进度]` 区间内被撤销的判定条目数变化，不随 `targetMs` 在整曲里
+   * 的绝对位置变化（针对归档"越往后拖越慢"那个陷阱的直接反面）。
+   *
+   * 返回值：本次实际从判定栈弹出（=撤销）的判定条目数——快进（`targetMs` 晚于任何已判定条目）
+   * 恒为 0。供成本类测试断言用，不供玩法逻辑消费。
+   *
+   * **不负责重建"输入历史驱动的连续状态"**（osu! 光标位置、catch 接盘连续坐标）——这类状态与
+   * `OsuRuleset.seekTo` 头注释同一条架构边界：`seekTo()` 只保证判定/计分/血量与"从零只播放到
+   * `targetMs`"完全一致，连续物理状态的正确性由调用方重新喂 `(seek 目标, 原进度]` 区间的真实
+   * 输入 / 回放帧（`ReplayPlayer.seekTo` + `advanceTo`）来恢复。
+   */
+  seekTo(targetMs: number): number
+  /**
+   * 28b 号票：注册打击音事件监听器——`loadBeatmap` 之后随时可调，传 `null` 取消订阅
+   * （`Gameplay.svelte` 卸载/重开旧实例时调用）。**必须实现**（不是可选方法）：这正是 28 号票
+   * 交付后又没有任何调用点的那条线,做成可选签名会让"某个模式忘了接"这类错误重新变得可以
+   * 静默通过 `npm run check`。四个具体 Ruleset 各自决定何时触发、`samples` 里放什么
+   * （见 `RulesetSoundEvent` 文档）,调用方（`Gameplay.svelte`）对四个模式一视同仁,只管转发给
+   * `SamplePlayer`。 */
+  setSoundListener(listener: RulesetSoundListener | null): void
   /** 释放内部引用。对应接缝的「释放」。纯逻辑层没有需要显式销毁的 GPU/DOM 资源——那是渲染器
    *  （`OsuPlayfieldRenderer` 等）的职责，本方法只清空自己持有的谱面/判定状态数组。 */
   dispose(): void

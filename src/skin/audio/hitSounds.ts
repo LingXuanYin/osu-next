@@ -97,6 +97,13 @@ const EXTRA_SPECS: Record<string, SoundSpec> = {
   'normal-slidertick': { durationMs: 30, decayRate: 8, volume: 0.5, layers: [{ waveform: 'sine', freqHz: 1800, weight: 1 }] },
   'soft-slidertick': { durationMs: 30, decayRate: 8, volume: 0.32, layers: [{ waveform: 'sine', freqHz: 1350, weight: 1 }] },
   'drum-slidertick': { durationMs: 30, decayRate: 8, volume: 0.45, layers: [{ waveform: 'sine', freqHz: 990, weight: 1 }] },
+  // 28b-fix 号：滑条 whistle 加成循环音（`HitObject.CreateSlidingSamples()` 的第二条,
+  // `Slider.cs`/`HitObject.cs:205-217`——只在物件带 hitwhistle 加成时才会响,与 sliderslide
+  // 同时叠放）。沿用 hitwhistle 的三角波"上扬"音色家族但压低音量、缩短扫频跨度，避免长时间循环
+  // 时听感过于刺耳（一次性 hitwhistle 只响 140ms，这里要在整段滑条时长内反复循环）。
+  'normal-sliderwhistle': { durationMs: 300, decayRate: 0.5, volume: 0.18, layers: [{ waveform: 'triangle', freqHz: 900, sweepToHz: 1050, weight: 1 }] },
+  'soft-sliderwhistle': { durationMs: 300, decayRate: 0.5, volume: 0.12, layers: [{ waveform: 'triangle', freqHz: 675, sweepToHz: 787, weight: 1 }] },
+  'drum-sliderwhistle': { durationMs: 300, decayRate: 0.5, volume: 0.16, layers: [{ waveform: 'triangle', freqHz: 495, sweepToHz: 577, weight: 1 }] },
   // 转盘旋转音：持续、音高随转速由渲染层（`SpinnerFrequencyModulate`）间接控制播放速率，
   // 这里只给出基准音色——上扬的正弦滑移暗示"转起来了"的加速感。
   spinnerspin: { durationMs: 300, decayRate: 0.3, volume: 0.3, layers: [{ waveform: 'sine', freqHz: 500, sweepToHz: 700, weight: 1 }] },
@@ -104,6 +111,23 @@ const EXTRA_SPECS: Record<string, SoundSpec> = {
   // 传达"奖励"的听感。
   spinnerbonus: { durationMs: 150, decayRate: 4, volume: 0.65, layers: [{ waveform: 'triangle', freqHz: 1100, weight: 1 }] },
   'spinnerbonus-max': { durationMs: 180, decayRate: 3.5, volume: 0.75, layers: [{ waveform: 'triangle', freqHz: 1400, weight: 1 }] },
+  // 28b-fix 号：catch 接住香蕉——官方用 `BananaHitSampleInfo` 固定覆写 `LookupNames` 成两个指向
+  // `ppy.osu.Game.Resources` 内部资源的字符串（`Gameplay/metronomelow`/`Gameplay/catch-banana`），
+  // 按 CLAUDE.md 版权判据不可抄（`docs/FORMATS.md` 逐条核对自官方公开 skinning wiki 的可覆盖
+  // 打击音清单里没有这两个名字，不是"格式本身公开约定的文件名"）——`catch-banana-hit` 是本模块
+  // 原创的内部逻辑名（`src/modes/catch/convert.ts` `BANANA_LOOKUP_NAME`），配一个短促、轻快、
+  // 略带"叮"感的三角波+高频正弦混音，呼应"捡到彩蛋道具"的听感,与四大打击类型的音色都不同便于
+  // 耳朵区分；实际播放音高还会被 `DrawableBanana.cs:78-82` 的 `0.77+BananaIndex*0.006` 逐个
+  // 变调（`SamplePlayer.playbackRate`），这里给出的是变调前的基准音色。
+  'catch-banana-hit': {
+    durationMs: 110,
+    decayRate: 5,
+    volume: 0.55,
+    layers: [
+      { waveform: 'triangle', freqHz: 1500, weight: 0.6 },
+      { waveform: 'sine', freqHz: 2400, weight: 0.4 },
+    ],
+  },
 }
 
 const HIT_NAME_RE = /^(normal|soft|drum)-(hitnormal|hitwhistle|hitfinish|hitclap)$/

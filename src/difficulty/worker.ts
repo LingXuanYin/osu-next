@@ -35,9 +35,18 @@ export type DifficultyWorkerResponse =
   | { readonly id: number; readonly ok: false; readonly error: string }
 
 export async function handleDifficultyWorkerRequest(request: DifficultyWorkerRequest): Promise<DifficultyWorkerResponse> {
-  const beatmap = rehydrateBeatmapControlPoints(request.beatmap, request.controlPointSnapshot)
-
   try {
+    // 34b 修复轮：`rehydrateBeatmapControlPoints` 原本在 try 外面调用——它一旦抛错（例如
+    // `controlPointSnapshot` 里混进了畸形数据），`handleDifficultyWorkerRequest` 本身就会
+    // reject，而 worker.ts 底部的 `onmessage` 只有 `.then(...)` 没有 `.catch(...)`，
+    // 这个 reject 会变成 worker 全局作用域里的一个未处理 rejection——它**不会**触发主线程
+    // `workerClient.ts` 的 `worker.onerror`（那是给同步异常/脚本加载失败用的，跨 Worker 边界
+    // 的 unhandled rejection 不会转成 `ErrorEvent`），于是这条请求的 `pending` 条目永远等不到
+    // resolve/reject，`calculateStarRating` 的 `await` 也就永远挂起，导入进度卡死不报错。挪进
+    // try 之后，同一个错误改走下面 `catch` 分支正常 `postMessage` 一个 `{ok:false}` 响应，
+    // `workerClient.ts` 的 pending 条目会被正常 reject，`calculateStarRating` 的 catch 能接住。
+    const beatmap = rehydrateBeatmapControlPoints(request.beatmap, request.controlPointSnapshot)
+
     // 四个模式全部走带闸门的分片路径——12 号票（osu!）与 13 号票（taiko/catch/mania）的计算器
     // 都接受同一个 `ChunkGate` 参数，语义完全一致（见 `chunkYield.ts` 头注释）。
     const gate = createChunkGate()

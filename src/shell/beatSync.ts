@@ -1,0 +1,166 @@
+// 38 号票：beatSync——五个壳层屏（MainMenu / SongSelect / Settings / Results / GameplayTransition）
+// 共用的「静息呼吸 / 跟拍脉动」计算核心。CLAUDE.md「界面不允许彻底静止」+
+// `.scratch/rebuild/drafts/12-shell-navigation.md` §2.8：
+//   - 有相关谱面正在播放（无论是点唱机预览还是刚玩过的谱面）时，脉动跟随该谱面 timingPoints
+//     推算出的真实节拍（不做 FFT/onset 分析，节拍是谱面自身权威数据）。
+//   - 没有相关谱面/没有播放时，退回一个固定的静息心跳，频率取官方
+//     `TimingControlPoint.DEFAULT` 的 60 BPM（`beatLength = 60000/60 = 1000ms`，
+//     `git show pinned-b11b274d:osu.Game/Beatmaps/ControlPoints/TimingControlPoint.cs`
+//     的 `default_beat_length` 字面量），与 `src/beatmap/controlPoints.ts` 的
+//     `TIMING_DEFAULT`/`DEFAULT_BEAT_LENGTH` 复用同一个常量，不重新定义一份。
+//
+// 本文件只放**纯函数**（`resolveBeatSyncFrame` 接受一个瞬时时间戳，返回该瞬间的节拍相位/kiai/
+// 是否处于「活跃」态，完全不碰 DOM/计时器），可独立单测。`attachBeatSync()` 是唯一的命令式外壳
+// （rAF 循环 + 写 CSS 自定义属性/data 属性），本身不可离线单测，只能靠 Playwright 断言其挂载后的
+// DOM 效果（机制存在性，不断言动效流畅度——CLAUDE.md「无 GPU 开发机」条款）。
+
+import { DEFAULT_BEAT_LENGTH, type ControlPointInfo } from '../beatmap/controlPoints.ts'
+
+export { DEFAULT_BEAT_LENGTH }
+
+/** `attachBeatSync` 的节拍来源：某份谱面的权威控制点 + 当前播放到的时间（毫秒，可以是点唱机预览
+ *  播放位置，也可以是结算/过渡屏「刚玩过的那一局」的固定回放时间点）。为 `null` 时代表「当前没有
+ *  相关谱面在播放」，退回静息心跳。 */
+export interface BeatSyncSource {
+  readonly controlPoints: ControlPointInfo
+  readonly trackTimeMs: number
+}
+
+export interface BeatSyncFrame {
+  /** 当前生效的一拍时长（毫秒）。活跃态取谱面 timingPoint 的 `beatLength`；静息态恒为
+   *  `DEFAULT_BEAT_LENGTH`（1000ms = 60 BPM）。 */
+  readonly beatLength: number
+  /** 当前处在这一拍内的相位，`[0, 1)`，0 = 拍点。 */
+  readonly phase: number
+  /** 当前是否处于 kiai 区间——静息态恒为 `false`（没有谱面就没有 kiai 可言）。 */
+  readonly kiai: boolean
+  /** `true` = 由真实谱面节拍驱动（对应 CSS `beat-live` 类）；`false` = 静息心跳（对应 `idle` 类）。 */
+  readonly active: boolean
+}
+
+/**
+ * 纯函数：给定「谱面时间轴上的某一毫秒」与该时刻生效的一拍时长，算出这一刻在当前拍内的相位。
+ * 逐字对应 `src/modes/mania/beatSnapColour.ts` 已有的 `(time - timingPoint.time) / beatLength`
+ * 取模写法，去掉了那边的「吸附到最近拍」这一步，只要连续相位。
+ *
+ * `beatLength <= 0`（病态数据）时退回相位 0，不产出 NaN/Infinity。
+ */
+export function beatPhase(timeMs: number, timingPointTime: number, beatLength: number): number {
+  if (!(beatLength > 0)) return 0
+  const elapsed = timeMs - timingPointTime
+  // JS 的 `%` 对负数保留符号，两次取模把结果规整到 [0, beatLength)。
+  const wrapped = ((elapsed % beatLength) + beatLength) % beatLength
+  return wrapped / beatLength
+}
+
+/**
+ * 纯函数：把 `[0,1)` 的拍内相位换算成一个「拍点最亮、拍间最暗」的钟形强度值，同样落在 `[0,1]`。
+ *
+ * **这是修掉 38 号票核实方证伪 #3 的核心**：早期版本只把 `phase` 写进 `--beat-phase` 自定义属性，
+ * 消费方（`Toolbar.svelte`/`Results.svelte`/`SettingsScreen.svelte`）却全部改用一条独立的 CSS
+ * `animation: ... var(--beat-length) infinite`——那是一条**墙钟计时**的动画：只要外层 class 一
+ * 切换（例如 Svelte 重渲染、`beat-live`/`idle` 互相切换）动画就从第 0% 重新播放，与 `--beat-phase`
+ * 描述的「此刻在这一拍里的哪个位置」完全脱钩，`grep -rn 'var(--beat-phase'` 在那些文件里零命中
+ * 就是这条脱钩的证据。
+ *
+ * 修法：不再让 CSS 自己起一条独立时钟，而是每帧由 `attachBeatSync` 把这个函数的结果写进
+ * `--beat-pulse`，CSS 只用 `calc()` 读它（见上面三个消费文件），强度完全由 JS 侧每帧算出的真实
+ * 相位决定，不可能与相位脱钩——这同时也是 `resolveBeatSyncFrame` 输出没有变化就不会呈现「卡住」
+ * 观感的原因：静息心跳（`source === null`）同样有连续变化的 `phase`，同一个函数据此产出连续变化
+ * 的 `pulse`。
+ *
+ * 用余弦而不是三角波：`(1 + cos(phase·2π)) / 2`——`phase=0`（拍点）→ 1（最亮），
+ * `phase=0.5`（拍子正中间）→ 0（最暗），且首尾导数为 0，视觉上不会在拍点/半拍处出现尖角。
+ */
+export function beatPulse(phase: number): number {
+  return (1 + Math.cos(phase * 2 * Math.PI)) / 2
+}
+
+/**
+ * 计算 `nowMs` 这一瞬间的节拍帧。`source` 为 `null`（或其 `controlPoints` 没有任何计时点——
+ * 理论上不会发生，`ControlPointInfo.timingPointAt` 总有 `TIMING_DEFAULT` 兜底，这里仍然按同一路径
+ * 处理，不额外判空）时走静息心跳，心跳的相位锚点是 `nowMs` 本身（挂载时刻是任意的，静息态不需要
+ * 「拍点从谱面 0 时刻算起」这条语义，只需要「匀速、循环、不静止」）。
+ */
+export function resolveBeatSyncFrame(source: BeatSyncSource | null, nowMs: number): BeatSyncFrame {
+  if (source === null) {
+    return {
+      beatLength: DEFAULT_BEAT_LENGTH,
+      phase: beatPhase(nowMs, 0, DEFAULT_BEAT_LENGTH),
+      kiai: false,
+      active: false,
+    }
+  }
+
+  const timingPoint = source.controlPoints.timingPointAt(source.trackTimeMs)
+  const effectPoint = source.controlPoints.effectPointAt(source.trackTimeMs)
+
+  return {
+    beatLength: timingPoint.beatLength,
+    phase: beatPhase(source.trackTimeMs, timingPoint.time, timingPoint.beatLength),
+    kiai: effectPoint.kiaiMode,
+    active: true,
+  }
+}
+
+// -------------------------------------------------------------------------------------------
+// 命令式外壳：把 `resolveBeatSyncFrame` 接到一个真实 DOM 元素上，逐帧刷新 CSS 自定义属性/类名。
+// -------------------------------------------------------------------------------------------
+
+export interface BeatSyncScheduler {
+  /** 等价 `requestAnimationFrame`：接受一个「下一帧调用」回调，返回一个句柄。 */
+  request(callback: (nowMs: number) => void): number
+  /** 等价 `cancelAnimationFrame`。 */
+  cancel(handle: number): void
+  /** 等价 `performance.now()`——测试可以注入可控时钟。 */
+  now(): number
+}
+
+function defaultScheduler(): BeatSyncScheduler {
+  return {
+    request: (cb) => requestAnimationFrame(cb),
+    cancel: (handle) => cancelAnimationFrame(handle),
+    now: () => performance.now(),
+  }
+}
+
+export interface BeatSyncHandle {
+  /** 停止 rAF 循环，恢复元素上被本模块写过的类名/自定义属性无所谓（调用方即将卸载该元素）。 */
+  detach(): void
+}
+
+/**
+ * 挂载到一个 DOM 元素：每帧读 `getSource()` 的最新节拍来源、写 `--beat-phase` 自定义属性
+ * （给 CSS `@property`/`calc()` 驱动的呼吸动画用）与 `beat-live`/`idle`/`kiai` 三个类名。
+ * 两种类名写法（正极性 `beat-live` / 反极性 `idle`）都写，供调用方任选其一做样式（draft §2.8
+ * 明确不裁定哪种是唯一标准）。
+ */
+export function attachBeatSync(
+  el: HTMLElement,
+  getSource: () => BeatSyncSource | null,
+  scheduler: BeatSyncScheduler = defaultScheduler(),
+): BeatSyncHandle {
+  let handle: number | null = null
+
+  function tick(nowMs: number): void {
+    const frame = resolveBeatSyncFrame(getSource(), nowMs)
+    el.style.setProperty('--beat-phase', frame.phase.toFixed(4))
+    el.style.setProperty('--beat-length', `${frame.beatLength}ms`)
+    // 见 `beatPulse` 头注释：消费方的 CSS 必须读这个值而不是自起一条 `animation`，否则会与真实
+    // 相位脱钩（核实方证伪 #3）。
+    el.style.setProperty('--beat-pulse', beatPulse(frame.phase).toFixed(4))
+    el.classList.toggle('beat-live', frame.active)
+    el.classList.toggle('idle', !frame.active)
+    el.classList.toggle('kiai', frame.kiai)
+    handle = scheduler.request(tick)
+  }
+
+  handle = scheduler.request(tick)
+
+  return {
+    detach(): void {
+      if (handle !== null) scheduler.cancel(handle)
+      handle = null
+    },
+  }
+}

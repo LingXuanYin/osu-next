@@ -3,6 +3,12 @@
 // 结构镜像 `src/modes/osu/OsuRuleset.test.mts`。端到端真实用户流程（导入→选歌→游玩→判定→结算）
 // 需要 `registry.ts` 接线（不属于本票文件所有权），本票未能新增对应的 Playwright spec，见最终报告
 // "跑不通的照实说"一节。
+//
+// 26c 号票：本文件没有 osu!/taiko/mania 那种"现场输入：advance(F) 期间产生被动 miss 之后，
+// applyInput 收到 timeMs<F 不应该抛错（S1）"用例——catch 的 `applyInput` 只翻转移动/冲刺按下
+// 布尔量（`moveLeftPressed`/`moveRightPressed`/`dashPressed`），从不调用 `judgementStack.push()`
+// 或 `checkMonotonic()`（判定完全由 `advance()` 里"接盘位置是否覆盖到期物件"被动触发），场景
+// 天然不适用，不是遗漏。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

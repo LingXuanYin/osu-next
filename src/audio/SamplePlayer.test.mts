@@ -25,6 +25,11 @@ import { SamplePlayer } from './SamplePlayer.ts'
 
 class FakeAudioParam {
   value: number
+  /** 28c-A 号：记录每一次 `linearRampToValueAtTime` 调用的 `(目标值, 时刻)`——测试断言
+   *  "确实排定了一次淡入/淡出"要看这个,而不是 `value` 本身（真实 `AudioParam` 的 `value`
+   *  只反映"此刻"的取值,不反映"排定中的斜坡"）。 */
+  scheduledRamps: Array<{ value: number; endTime: number }> = []
+  cancelCount = 0
   constructor(initial: number) {
     this.value = initial
   }
@@ -33,6 +38,13 @@ class FakeAudioParam {
   }
   setTargetAtTime(value: number): void {
     this.value = value
+  }
+  linearRampToValueAtTime(value: number, endTime: number): void {
+    this.scheduledRamps.push({ value, endTime })
+    this.value = value
+  }
+  cancelScheduledValues(): void {
+    this.cancelCount++
   }
 }
 
@@ -63,6 +75,7 @@ class FakeAudioBufferSourceNode {
   connectedTo: unknown[] = []
   started = false
   stopped = false
+  playbackRate = new FakeAudioParam(1)
   connect(dest: unknown): unknown {
     this.connectedTo.push(dest)
     return dest
@@ -449,6 +462,85 @@ test('playWhiff：taiko 鼓面反馈走独立的 6 槽轮转池，不与普通�
   assert.equal(sources[7].stopped, false)
 })
 
+// ---------------------------------------------------------------------
+// 28c-B 号：`opts.channel`（`flushChannel` 打断的分组）与 `opts.randomPanJitter`
+// （`DrumSampleTriggerSource.ApplySampleInfo` 的 `-0.05 + RNG.NextDouble(0.1)`）。
+// ---------------------------------------------------------------------
+
+test('flushChannel：只打断同一频道的在播音，不牵连其他频道', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'drum-hitnormal': tinyWavDataUri(1), 'drum-hitclap': tinyWavDataUri(2) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'taiko' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  player.playWhiff('drum', 'hitnormal', { channel: 'centre' })
+  await flushMicrotasks()
+  player.playWhiff('drum', 'hitclap', { channel: 'rim' })
+  await flushMicrotasks()
+
+  assert.equal(sources[0]!.stopped, false)
+  assert.equal(sources[1]!.stopped, false)
+
+  player.flushChannel('centre')
+
+  assert.equal(sources[0]!.stopped, true, 'flush centre 应该停掉 centre 频道的在播音')
+  assert.equal(sources[1]!.stopped, false, '不应该牵连 rim 频道')
+})
+
+test('playWhiff：randomPanJitter 时最终声像 = panFor(position) + 注入的随机抖动，夹在 [-1,1]', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'drum-hitnormal': tinyWavDataUri(1) })
+  // 注入固定 rng，让抖动量确定：-0.05 + 0.75*0.1 = 0.025。
+  const player = new SamplePlayer({ skin, audio, randomPan: () => 0.75 })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'taiko' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const panners: FakeStereoPannerNode[] = []
+  const originalCreatePanner = ctx.createStereoPanner.bind(ctx)
+  ctx.createStereoPanner = () => {
+    const node = originalCreatePanner()
+    panners.push(node)
+    return node
+  }
+
+  // position=0（左，panLevel 默认 0.2）⇒ 基础声像 -0.2，加抖动 +0.025 = -0.175。
+  player.playWhiff('drum', 'hitnormal', { position: 0, randomPanJitter: true })
+  await flushMicrotasks()
+
+  assert.equal(panners.length, 1)
+  assert.ok(Math.abs(panners[0]!.pan.value - -0.175) < 1e-9, `期望 -0.175，实际 ${panners[0]!.pan.value}`)
+})
+
+test('playWhiff：不传 randomPanJitter 时不加抖动，声像就是 panFor(position) 本身', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'drum-hitnormal': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio, randomPan: () => 0.75 })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'taiko' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const panners: FakeStereoPannerNode[] = []
+  const originalCreatePanner = ctx.createStereoPanner.bind(ctx)
+  ctx.createStereoPanner = () => {
+    const node = originalCreatePanner()
+    panners.push(node)
+    return node
+  }
+
+  player.playWhiff('drum', 'hitnormal', { position: 0 })
+  await flushMicrotasks()
+
+  assert.equal(panners[0]!.pan.value, -0.2)
+})
+
 test('断连音真值表接入 onJudgement：连击 21→0 触发一次断连音（走皮肤 combobreak）', async () => {
   const audio = makeAudioBus()
   const skin = new FakeSkin({ combobreak: tinyWavDataUri(3) })
@@ -482,6 +574,67 @@ test('断连音：皮肤没有 combobreak 时用内置合成兜底，不静默�
   assert.equal(ctx.decodedBuffers.length, 1, '皮肤没有 combobreak 也应该响一声（内置兜底）')
 })
 
+// 28b-fix 号：opus 核实证伪——`#comboBreakHappened` 曾是一个纯布尔量，只有 `setBeatmap`/
+// `resetAttempt` 会清零，回退（seek 到早于上一次断连音真正发生的时刻）之后不会自然复原,与
+// "回退后状态应该等于全新实例"这条不变量矛盾（官方 `ComboEffects.onComboChange` 开头
+// `if (gameplayClock.CurrentTime < firstBreakTime) firstBreakTime = null;`）。
+test('首次断连音状态随"判定时刻早于上次断连时刻"自动复原——不需要 setBeatmap/resetAttempt', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ combobreak: tinyWavDataUri(3) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  // `setAlwaysPlayFirstComboBreak` 保持默认开启（true）——第二次断连必须**只**靠
+  // "alwaysPlayFirst && !firstBreakAlreadyHappened" 这条支路触发（`comboAtJudgement<=20`），
+  // 这样才能真正测到 `firstBreakTimeMs` 有没有被正确清零，而不是靠"连击>20"这条无条件支路
+  // 掩盖过去。
+
+  const firstBreak = createJudgementResult({ type: HitResult.Great, maxResult: HitResult.Great, endTimeMs: 5000 })
+  firstBreak.comboAtJudgement = 25 // >20，无条件断连，与 firstBreakTimeMs 无关。
+  firstBreak.comboAfterJudgement = 0
+  player.onJudgement(firstBreak) // t=5000：真正断一次连，firstBreakTimeMs 记成 5000。
+
+  // 模拟"seek 回退到 5000 之前，然后从那里重新推进"：下一次判定的真实发生时刻早于 5000。
+  const afterSeek = createJudgementResult({ type: HitResult.Great, maxResult: HitResult.Great, endTimeMs: 1000 })
+  afterSeek.comboAtJudgement = 25
+  afterSeek.comboAfterJudgement = 25 // 这次判定本身不断连，只用来触发"是否要清零"的检查。
+  player.onJudgement(afterSeek)
+
+  const secondBreakAfterSeek = createJudgementResult({ type: HitResult.Great, maxResult: HitResult.Great, endTimeMs: 1200 })
+  secondBreakAfterSeek.comboAtJudgement = 15 // <=20——只有 firstBreakTimeMs 真的被清零才会再响。
+  secondBreakAfterSeek.comboAfterJudgement = 0
+  player.onJudgement(secondBreakAfterSeek)
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(
+    ctx.decodedBuffers.length,
+    2,
+    '回退之后重新在 t=1200 断连,应该被当成"首次"处理（与全新实例一致）,响两次而不是被旧的布尔量吞掉',
+  )
+})
+
+test('没有发生回退（判定时刻单调不减）时，断连音仍然只在真正断连的那一刻响一次', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ combobreak: tinyWavDataUri(3) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  player.setAlwaysPlayFirstComboBreak(false)
+
+  const firstBreak = createJudgementResult({ type: HitResult.Great, maxResult: HitResult.Great, endTimeMs: 1000 })
+  firstBreak.comboAtJudgement = 25
+  firstBreak.comboAfterJudgement = 0
+  player.onJudgement(firstBreak)
+
+  const secondBreak = createJudgementResult({ type: HitResult.Great, maxResult: HitResult.Great, endTimeMs: 5000 })
+  secondBreak.comboAtJudgement = 15 // <=20，靠"总是响第一次"才会再响——已关闭该开关。
+  secondBreak.comboAfterJudgement = 0
+  player.onJudgement(secondBreak)
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '时间单调推进时不应该把已经响过的首次断连状态重置掉')
+})
+
 test('suppressed=true 期间（seek 静音）：任何播放请求都是无操作', async () => {
   const audio = makeAudioBus()
   const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), combobreak: tinyWavDataUri(2) })
@@ -498,21 +651,484 @@ test('suppressed=true 期间（seek 静音）：任何播放请求都是无操�
   assert.equal(ctx.decodedBuffers.length, 0)
 })
 
-test('playLoop: 返回可 setPosition/stop 的 handle，stop 后不再启动播放', async () => {
+// 28c-B 号：死方法 `playLoop`（无调用点）已从实现里删除，原来专属它的这条测试一并删除——
+// `setLoopState` 系列测试（见下方"状态化循环音"一节）已经覆盖同等的起播/stop/position 行为，
+// 不留两套并行覆盖。
+
+// ---------------------------------------------------------------------
+// 28b 号票：`playWhiffSamples`（taiko 鼓面 / mania 列反馈接线用）与 `setBeatmap` 归档可空。
+// ---------------------------------------------------------------------
+
+test('setBeatmap：archive 传 null 但 mode 仍生效——皮肤候选名按模式加前缀（taiko 的 drum- 前缀）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'taiko-drum-hitnormal': tinyWavDataUri(7) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: null, mode: 'taiko' })
+
+  player.playHitSamples([{ name: 'hitnormal', normalSet: 'drum', additionSet: 'drum', index: 0, volume: 100, filename: '' }])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.equal(ctx.decodedBuffers[0].firstByte, 7, 'mode 没有因为 archive=null 而丢失,taiko 候选名仍然生效')
+})
+
+test('playWhiffSamples：数组里每个完整 HitSample 各自解析、各占一个轮转槽（taiko 强击 base+extra 两层）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), 'normal-hitfinish': tinyWavDataUri(2) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'taiko' })
+
+  player.playWhiffSamples([
+    { name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' },
+    { name: 'hitfinish', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' },
+  ])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 2)
+  const bytes = ctx.decodedBuffers.map((b) => b.firstByte).sort()
+  assert.deepEqual(bytes, [1, 2])
+})
+
+test('playWhiffSamples：走独立的轮转池，与 playHitSamples 的按 key 并发限流互不影响', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  for (let i = 0; i < 8; i++) {
+    player.playWhiffSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }])
+    await flushMicrotasks()
+  }
+
+  assert.equal(sources.length, 8)
+  assert.equal(sources[0].stopped, true, '轮转池第 7 次应该踢掉槽位 0——与 playWhiff 同一套池')
+  assert.equal(sources[7].stopped, false)
+})
+
+test('playWhiffSamples：suppressed=true 期间无操作（seek 静音同样覆盖 press 通道）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  player.setSuppressed(true)
+
+  player.playWhiffSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 0)
+})
+
+// ---------------------------------------------------------------------
+// 28b-fix 号：`setLoopState`/`stopAllLoops`——状态化循环音（osu! 滑条滑行/whistle、转盘旋转）。
+// ---------------------------------------------------------------------
+
+test("setLoopState：active:true 首次调用起播一路循环音源（loop=true），同一 id 再次 active:true 不重复起播", async () => {
   const audio = makeAudioBus()
   const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
   const player = new SamplePlayer({ skin, audio })
   player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
 
-  const handle = player.playLoop('normal', 'sliderslide')
-  assert.ok(handle)
-  handle?.setPosition(0.75)
-  handle?.stop()
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopState('slider-0', { active: true, samples: [sample], position: 0.5 })
+  await flushMicrotasks()
+  player.setLoopState('slider-0', { active: true, samples: [sample], position: 0.75 }) // 幂等：不应该重新起播
   await flushMicrotasks()
 
-  // stop() 在解码 promise 落地前调用——不应该再有任何 source.start() 被调用。
+  assert.equal(sources.length, 1, '同一个 id 持续 active:true 不应该重复创建 AudioBufferSourceNode')
+  assert.equal(sources[0]!.loop, true, '循环音源必须设置 loop=true')
+  assert.equal(sources[0]!.started, true)
+})
+
+test('setLoopState：active:false 停掉已有循环音源并从注册表摘除', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
   const ctx = audio.context as unknown as FakeAudioContext
-  assert.equal(ctx.decodedBuffers.length, 1, '解码仍然发生了（缓存有效），只是播放被跳过')
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources[0]!.stopped, false)
+
+  player.setLoopState('slider-0', { active: false, samples: [sample] })
+  assert.equal(sources[0]!.stopped, true, 'active:false 应该立即停掉这个 id 名下的循环音源')
+
+  // 停掉之后再传 active:true 应该重新起播一个新的 source（注册表已经摘除了旧 id）。
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources.length, 2, '摘除后再次 active:true 应该重新创建一个新的循环音源')
+  assert.equal(sources[1]!.stopped, false)
+})
+
+test('setLoopState：samples 传空数组等价于 active:false', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  player.setLoopState('slider-0', { active: true, samples: [] })
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 0, '没有可播的采样 ⇒ 不应该解码/起播任何东西')
+})
+
+test('setSuppressed(true)：立即停掉全部仍在播的循环音（票面"seek 时循环音必须停"）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources[0]!.stopped, false)
+
+  player.setSuppressed(true)
+  assert.equal(sources[0]!.stopped, true, 'setSuppressed(true) 应该立即停掉循环音,不等下一次 setLoopState 调用')
+})
+
+test('resetAttempt()：停掉上一次尝试遗留的循环音（重开瞬间）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+
+  player.resetAttempt()
+  assert.equal(sources[0]!.stopped, true)
+})
+
+// 28c-B 号：`setLoopsSuppressed`——失败演出期间循环音必须保持停掉,不能被之后仍在推进的
+// `advance()`（观看模式下 `replayPlayer.advanceTo()` 不受"真人输入被 playState!=='playing'
+// 挡住"这条防线保护）重新拉起。见 `SamplePlayer.#loopsSuppressed` 字段头注释与
+// `Gameplay.svelte` 的 `startFailSequence` 效果。
+
+test('setLoopsSuppressed(true)：立即停掉全部仍在播的循环音，且此后 setLoopState(active:true) 不会重新起播（回放在 failing 阶段继续喂帧的场景）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources[0]!.stopped, false, '起播确认——用于对照下面停掉与拒绝重启')
+
+  player.setLoopsSuppressed(true)
+  assert.equal(sources[0]!.stopped, true, 'setLoopsSuppressed(true) 应该立即停掉正在响的循环音')
+
+  // 模拟 `startFailSequence` 之后 `loop()` 仍然继续跑，回放帧让 ruleset 重新算出 tracking:true，
+  // 同一个 id 再次收到 active:true——这一次不应该起播任何新音源。
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources.length, 1, 'setLoopsSuppressed(true) 期间不应该为同一个 id 重新创建音源')
+})
+
+test('setLoopsSuppressed(false)：不主动重启——下一次 setLoopState(active:true) 才自然重建（与 setSuppressed(false) 同一条约定）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopsSuppressed(true)
+  player.setLoopState('slider-1', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources.length, 0, '封锁期间不应该起播任何音源')
+
+  player.setLoopsSuppressed(false)
+  assert.equal(sources.length, 0, '解除封锁本身不应该主动重建任何循环音')
+
+  player.setLoopState('slider-1', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources.length, 1, '解除封锁之后下一次 active:true 才应该正常起播')
+  assert.equal(sources[0]!.stopped, false)
+})
+
+test('resetAttempt()：解除上一次尝试如果因失败演出遗留的 setLoopsSuppressed 封锁——否则重开后新的一局会永远起不了循环音', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopsSuppressed(true) // 模拟上一次尝试以失败结束
+
+  player.resetAttempt() // armRulesetForRun() 在重开/首次装配时调用
+
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources.length, 1, 'resetAttempt() 之后新一局的循环音应该能正常起播')
+  assert.equal(sources[0]!.stopped, false)
+})
+
+test('setBeatmap()：新谱面/离开游玩清掉 setLoopsSuppressed 封锁——防止跨局残留', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  player.setLoopsSuppressed(true)
+
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' }) // 加载下一份谱面
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+  assert.equal(sources.length, 1, 'setBeatmap() 之后新一局的循环音应该能正常起播')
+})
+
+test('setLoopState：一个 id 下多条采样（sliderslide+sliderwhistle）各自起播一个独立音源', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1), 'normal-sliderwhistle': tinyWavDataUri(2) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  player.setLoopState('slider-0', {
+    active: true,
+    samples: [
+      { name: 'sliderslide', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' },
+      { name: 'sliderwhistle', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' },
+    ],
+  })
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 2)
+  const bytes = ctx.decodedBuffers.map((b) => b.firstByte).sort()
+  assert.deepEqual(bytes, [1, 2])
+})
+
+// ---------------------------------------------------------------------
+// 28c-A 号：转盘 spinnerspin 的频率调制（`DrawableSpinner.cs:283`）与音量淡入淡出
+// （`:152-165`）——`setLoopState` 新增的 `frequencyRatio`/`fadeInMs`/`fadeOutMs`。
+// ---------------------------------------------------------------------
+
+test('setLoopState：fadeInMs>0 时新起播的循环音源从 0 音量线性淡入到目标音量', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ spinnerspin: tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const gains: FakeGainNode[] = []
+  const originalCreateGain = ctx.createGain.bind(ctx)
+  ctx.createGain = () => {
+    const node = originalCreateGain()
+    gains.push(node)
+    return node
+  }
+
+  const sample = { name: 'spinnerspin', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '', lookupNames: ['spinnerspin'], skinOnly: true }
+  player.setLoopState('spinner-0', { active: true, samples: [sample], fadeInMs: 300 })
+  await flushMicrotasks()
+
+  assert.equal(gains.length, 1)
+  // `effectiveSampleVolume(100)` 换算出的目标增益应该 > 0——`FakeAudioParam.value` 起播那一刻
+  // 就已经被 `linearRampToValueAtTime` 设成目标值（假 `AudioParam` 不模拟"斜坡尚未完成"这段
+  // 时间轴,真实 `GainNode` 才会),这里断言的是"确实排定过一次淡入斜坡"而不是瞬时赋值。
+  assert.equal(gains[0]!.gain.scheduledRamps.length, 1, 'fadeInMs>0 应该排定一次 linearRampToValueAtTime')
+  assert.ok(gains[0]!.gain.scheduledRamps[0]!.value > 0, '淡入的目标音量应该 > 0')
+})
+
+test('setLoopState：frequencyRatio 在起播时设置初始播放速率，同一 id 后续调用可以更新它（幂等路径也生效）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ spinnerspin: tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'spinnerspin', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '', lookupNames: ['spinnerspin'], skinOnly: true }
+  player.setLoopState('spinner-0', { active: true, samples: [sample], frequencyRatio: 0.5 })
+  await flushMicrotasks()
+  assert.equal(sources[0]!.playbackRate.value, 0.5, '首次起播应该按 frequencyRatio 设置初始播放速率')
+
+  // 幂等路径（同一 id 继续 active:true）：不重新创建音源,但应该照样更新播放速率——
+  // `DrawableSpinner.cs:283` 每帧都重设 `Frequency.Value`,不是只在起播那一刻设一次。
+  player.setLoopState('spinner-0', { active: true, samples: [sample], frequencyRatio: 1.2 })
+  assert.equal(sources.length, 1, '幂等：不应该重新创建 AudioBufferSourceNode')
+  assert.equal(sources[0]!.playbackRate.value, 1.2, '幂等路径也应该更新播放速率')
+})
+
+test('setLoopState：fadeOutMs>0 时"自然收尾"（active:false）先淡出音量、延迟真正 stop()，而不是瞬时 stop()', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ spinnerspin: tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'spinnerspin', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '', lookupNames: ['spinnerspin'], skinOnly: true }
+  player.setLoopState('spinner-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+
+  player.setLoopState('spinner-0', { active: false, samples: [sample], fadeOutMs: 20 })
+  assert.equal(sources[0]!.stopped, false, 'fadeOutMs>0 时不应该在这一刻就 stop()——先淡出')
+
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(sources[0]!.stopped, true, '淡出时长过去之后应该真正 stop()')
+})
+
+test('setLoopState：fadeOutMs 缺省（0）时"自然收尾"仍然是瞬时 stop()——不影响 sliderslide 既有行为', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-sliderslide': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreate = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = originalCreate()
+    sources.push(node)
+    return node
+  }
+
+  const sample = { name: 'sliderslide', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+  player.setLoopState('slider-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+
+  player.setLoopState('slider-0', { active: false, samples: [sample] })
+  assert.equal(sources[0]!.stopped, true, '没有 fadeOutMs ⇒ 应该像 28b-fix 号原有行为一样瞬时 stop()')
+})
+
+// ---------------------------------------------------------------------
+// 28c-B 号：`deriveSpinningSample` 不再 `skinOnly`——`spinnerspin`（同理 `spinnerbonus`/
+// `spinnerbonus-max`）现在应该先查谱面自带归档（`spinnerspin.wav` 放在 `.osz` 里，等价一份
+// `LegacyBeatmapSkin`），查不到才落到皮肤。
+// ---------------------------------------------------------------------
+
+test('setLoopState：spinnerspin 不带 skinOnly 时，谱面自带的 spinnerspin.wav 优先于皮肤', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ spinnerspin: tinyWavDataUri(99) })
+  const player = new SamplePlayer({ skin, audio })
+  const archive = makeArchive({ 'spinnerspin.wav': bytesOf(5, 5, 5) })
+  player.setBeatmap({ archive, mode: 'osu' })
+
+  const sample = { name: 'spinnerspin', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '', lookupNames: ['spinnerspin'] }
+  player.setLoopState('spinner-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.equal(ctx.decodedBuffers[0]!.firstByte, 5, '应该播谱面自带的 spinnerspin.wav，不是皮肤那份')
+})
+
+test('setLoopState：spinnerspin 不带 skinOnly 但谱面归档没有对应文件——静默回落到皮肤', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ spinnerspin: tinyWavDataUri(99) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const sample = { name: 'spinnerspin', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '', lookupNames: ['spinnerspin'] }
+  player.setLoopState('spinner-0', { active: true, samples: [sample] })
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.equal(ctx.decodedBuffers[0]!.firstByte, 99, '归档没有就应该回落到皮肤，不抛错、不静音')
 })
 
 function flushMicrotasks(): Promise<void> {

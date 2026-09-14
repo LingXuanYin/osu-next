@@ -517,3 +517,230 @@ test('apply/revert 对称性（Q12 自建回归）：mania ManiaHealthProcessor 
   assert.equal(full.health, partial.health);
   assert.equal(full.hasFailed, partial.hasFailed);
 });
+
+// ---------------------------------------------------------------------------------------------
+// 26b-fix 号（票面第 6 条）：`updateDrain()` 直接单测，逐字移植官方
+// `osu.Game.Tests/Gameplay/TestSceneDrainingHealthProcessor.cs` 里走 `Update()` 路径的 6 条：
+// TestHealthNotDrainedBeforeGameplayStart / TestHealthDrainBetweenBreakAndObjects /
+// TestHealthDrainDuringMaximalBreak / TestHealthNotDrainedAfterGameplayEnd /
+// TestHealthDrainedDuringGameplay / TestHealthGainedAfterRewind。
+//
+// 官方 `createBeatmap(startTime,endTime,breaks)`：每 100ms 一个 `JudgeableHitObject`
+// （默认 `maxResult=Perfect`，`Difficulty.DrainRate=10`），`createProcessor` 用
+// `new DrainingHealthProcessor(beatmap.HitObjects[0].StartTime)`。
+//
+// **时钟惯例的一处刻意偏差,写在这里而不是留给读者猜**：官方这份 TestScene 直接把 `Clock` 换成
+// 裸 `FramedClock(new ManualClock())`（`createProcessor`），不经过 `FrameStabilityContainer`——
+// 裸 `ManualClock` 的 `CurrentTime` 默认初值是 0，所以这份 TestScene 里"第一次 `setTime()`"
+// 产生的 `Time.Elapsed` 是"从 0 到这个值"的真实跨度,不是 0（`TestHealthDrainedDuringGameplay`
+// 只调用一次 `setTime(500)` 就断言掉血,这个断言只有在"第一次调用的 elapsed=500"时才成立）。
+// 这与 `src/modes/*/​*Ruleset.ts` 的 `advance()`（`lastAdvanceTimeMs===null` 时把
+// `previousTrackTimeMs` 设成 `trackTimeMs` 本身、即"第一帧 elapsed=0"）是两码事——那是在镜像
+// 真实 `FrameStabilityContainer.applyFrameStability` 的 `firstConsumption` 分支（见
+// `osu.Game/Rulesets/UI/FrameStabilityContainer.cs`），是"真实网关"应有的行为；这里镜像的是
+// "这份特定 TestScene 自己接线出来的裸时钟"，两者服务不同的调用点，不冲突——`makeClock()`
+// 因此把每个新处理器的"上一次时刻"初值定为 0，不是 `null`。
+// ---------------------------------------------------------------------------------------------
+
+function createDrainBeatmap(startTime: number, endTime: number) {
+  const descriptors: JudgementResultInit[] = [];
+  const topLevelObjects: Array<{ startTimeMs: number; endTimeMs: number }> = [];
+  for (let t = startTime; t <= endTime; t += 100) {
+    descriptors.push({ type: HitResult.Perfect, maxResult: HitResult.Perfect, timeOffsetMs: 0, endTimeMs: t, gameplayRate: 1 });
+    topLevelObjects.push({ startTimeMs: t, endTimeMs: t });
+  }
+  return { descriptors, topLevelObjects };
+}
+
+function makeDrainProcessor(startTime: number, endTime: number, breaks: Array<{ startTime: number; endTime: number }> = []) {
+  const { descriptors, topLevelObjects } = createDrainBeatmap(startTime, endTime);
+  const hp = new DrainingHealthProcessor(startTime === endTime ? startTime : descriptors[0]!.endTimeMs ?? startTime);
+  hp.applyBeatmap(descriptors as JudgementResultInit[], { hpSetting: 10, breaks, topLevelObjects });
+  return hp;
+}
+
+/** 见文件头此段注释——"上一次时刻"初值为 0（裸 `ManualClock` 语义），不是 `null`。 */
+function makeClock(hp: DrainingHealthProcessor) {
+  let lastTimeMs = 0;
+  return {
+    setTime(t: number): void {
+      hp.updateDrain(lastTimeMs, t);
+      lastTimeMs = t;
+    },
+    setHealth(v: number): void {
+      hp.health = v;
+    },
+  };
+}
+
+function assertHealthEqualTo(hp: DrainingHealthProcessor, value: number, msg?: string): void {
+  assert.ok(Math.abs(hp.health - value) <= 1e-4, msg ?? `health=${hp.health}，期望约等于 ${value}`);
+}
+
+function assertHealthNotEqualTo(hp: DrainingHealthProcessor, value: number, msg?: string): void {
+  assert.ok(Math.abs(hp.health - value) > 1e-4, msg ?? `health=${hp.health}，期望不等于 ${value}`);
+}
+
+// 26c 号票：逐条补官方行号（`git show pinned-b11b274d:osu.Game.Tests/Gameplay/
+// TestSceneDrainingHealthProcessor.cs`，2026-09-14 核对，六个方法体逐字比对过 setTime/setHealth/
+// 断言顺序）：TestHealthNotDrainedBeforeGameplayStart:37-46、TestHealthDrainBetweenBreakAndObjects
+// :48-78、TestHealthDrainDuringMaximalBreak:80-104、TestHealthNotDrainedAfterGameplayEnd:106-117、
+// TestHealthDrainedDuringGameplay:119-126、TestHealthGainedAfterRewind:128-136。
+test('TestHealthNotDrainedBeforeGameplayStart：DrainStartTime 之前完全不掉血', () => {
+  const hp = makeDrainProcessor(1000, 2000);
+  const clock = makeClock(hp);
+  clock.setTime(100);
+  assertHealthEqualTo(hp, 1);
+  clock.setTime(900);
+  assertHealthEqualTo(hp, 1);
+});
+
+test('TestHealthDrainBetweenBreakAndObjects：break(325,375) 展宽到 [300,400] 才是真正的免掉血区间', () => {
+  const hp = makeDrainProcessor(0, 2000, [{ startTime: 325, endTime: 375 }]);
+  const clock = makeClock(hp);
+
+  clock.setTime(285);
+  clock.setHealth(1);
+
+  clock.setTime(295);
+  assertHealthNotEqualTo(hp, 1);
+
+  clock.setTime(305);
+  clock.setHealth(1);
+
+  clock.setTime(315);
+  assertHealthEqualTo(hp, 1);
+
+  clock.setTime(365);
+  assertHealthEqualTo(hp, 1);
+
+  clock.setTime(395);
+  assertHealthEqualTo(hp, 1);
+
+  clock.setTime(425);
+  assertHealthNotEqualTo(hp, 1);
+});
+
+test('TestHealthDrainDuringMaximalBreak：break 本身恰好卡在物件边界(300,400)上', () => {
+  const hp = makeDrainProcessor(0, 2000, [{ startTime: 300, endTime: 400 }]);
+  const clock = makeClock(hp);
+
+  clock.setTime(285);
+  clock.setHealth(1);
+
+  clock.setTime(295);
+  assertHealthNotEqualTo(hp, 1);
+
+  clock.setTime(305);
+  clock.setHealth(1);
+
+  clock.setTime(395);
+  assertHealthEqualTo(hp, 1);
+
+  clock.setTime(425);
+  assertHealthNotEqualTo(hp, 1);
+});
+
+test('TestHealthNotDrainedAfterGameplayEnd：gameplayEndTime 之后完全不掉血', () => {
+  const hp = makeDrainProcessor(1000, 2000);
+  const clock = makeClock(hp);
+  clock.setTime(2001); // 最后一个物件（2000）之后
+  clock.setHealth(1); // 复位健康值,让后续断言只看这一段
+
+  clock.setTime(2100);
+  assertHealthEqualTo(hp, 1);
+  clock.setTime(3000);
+  assertHealthEqualTo(hp, 1);
+});
+
+test('TestHealthDrainedDuringGameplay：游玩期间正常掉血——M14（去掉 noDrain 短路）不影响这条,但下面几条会漏', () => {
+  const hp = makeDrainProcessor(0, 1000);
+  const clock = makeClock(hp);
+  clock.setTime(500);
+  assertHealthNotEqualTo(hp, 1);
+});
+
+test('TestHealthGainedAfterRewind：倒放（previousTimeMs > currentTimeMs）自然回血，精确复原到 1', () => {
+  const hp = makeDrainProcessor(0, 1000);
+  const clock = makeClock(hp);
+  clock.setTime(500);
+  clock.setTime(0);
+  assertHealthEqualTo(hp, 1);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 26b-fix 号（票面第 2/3 条）：`updateDrain()` 的历史日志——`popDrainLogAbove`/
+// `restoreHealthAbsolute`/`getLastDrainLogAtMs`，供 `mergeRevertSteps` 精确回退消费。
+// M14（去掉 noDrain 短路）在这里直接暴露：不短路会让 noDrain 区间内的 `updateDrain` 调用真的
+// 改变健康值，日志里记的 `healthBefore` 就会跟"重放到同一时刻"的真实历史对不上。
+// ---------------------------------------------------------------------------------------------
+
+test('popDrainLogAbove()：回放到任意历史点得到的健康值,与"只调用到那一步"完全一致', () => {
+  const hp = makeDrainProcessor(0, 2000, [{ startTime: 300, endTime: 400 }]);
+  const clock = makeClock(hp);
+  const steps = [100, 200, 300, 350, 500, 700, 1000];
+  for (const t of steps) clock.setTime(t);
+  const healthAtT = hp.health;
+
+  // "只调用到 500" 的独立实例——期望值。
+  const reference = makeDrainProcessor(0, 2000, [{ startTime: 300, endTime: 400 }]);
+  const refClock = makeClock(reference);
+  for (const t of steps) {
+    if (t > 500) break;
+    refClock.setTime(t);
+  }
+
+  const popped = hp.popDrainLogAbove(500);
+  assert.ok(popped.length >= 2, `应该弹出 700/1000 两步，实际 ${popped.length}`);
+  // 弹出的最后一条（=时间上最早的一条,LIFO 意义下最后处理）决定回退后的健康值。
+  hp.restoreHealthAbsolute(popped[popped.length - 1]!.healthBefore);
+  assertHealthEqualTo(hp, reference.health, `回退到 500 后 health=${hp.health}，期望 ${reference.health}`);
+  assert.notEqual(hp.health, healthAtT, '前置条件：回退确实改变了健康值（否则本测试没有测到目标场景）');
+
+  // 日志里剩下的最新记录正好是 500 本身（`clock.setTime(500)` 那一步没有被弹出，因为它的
+  // `atMs` 不严格大于 500）——用它补最后一小步（零长度）验证幂等，结果不变。
+  const lastAtMs = hp.getLastDrainLogAtMs();
+  assert.equal(lastAtMs, 500);
+  hp.updateDrain(lastAtMs!, 500);
+  assertHealthEqualTo(hp, reference.health);
+});
+
+test('M14 直接靶子：`updateDrain` 若不短路 noDrain 区间,break 期间的健康快照会被污染', () => {
+  const hp = makeDrainProcessor(0, 2000, [{ startTime: 300, endTime: 400 }]);
+  const clock = makeClock(hp);
+  clock.setTime(295);
+  clock.setHealth(1);
+  clock.setTime(350); // 落在 noDrain 区间内
+  assertHealthEqualTo(hp, 1, '正确实现：noDrain 区间内不掉血');
+});
+
+// 26c 号票：M17 变异守护——`gameplayEndTime` 必须取"起始时间最大的顶层物件"的 `endTimeMs`，
+// 不是"所有顶层物件里最晚的 endTimeMs"（票面第 7 条，见 `applyBeatmap` 头注释）。opus 核实方
+// 证明此前没有会红的测试（改回"所有物件 endTime 最大值"后 159/159 全绿）——用一个开始早、结束
+// 晚的物件（长转盘）+ 一个开始更晚但结束更早的物件（圆圈）区分两种取法：正确实现下
+// `gameplayEndTime` 应该等于圆圈的 `endTimeMs`（更早），`updateDrain` 的两端钳位上界因此更紧，
+// 圆圈结束之后不应该再继续掉血；错误实现会一直算到转盘的 `endTimeMs`（更晚）。
+test('M17 直接靶子：gameplayEndTime 取"起始时间最大的物件"的 endTime，不是"所有物件 endTime 的最大值"', () => {
+  const hp = new DrainingHealthProcessor(0);
+  // 转盘：start=0, end=5000（开始早、结束晚）；圆圈：start=1000, end=2000（开始晚、结束早）。
+  hp.applyBeatmap(
+    [
+      { maxResult: HitResult.Great, endTimeMs: 5000 },
+      { maxResult: HitResult.Great, endTimeMs: 2000 },
+    ],
+    {
+      hpSetting: 8,
+      topLevelObjects: [
+        { startTimeMs: 0, endTimeMs: 5000 },
+        { startTimeMs: 1000, endTimeMs: 2000 },
+      ],
+    },
+  );
+  const clock = makeClock(hp);
+  clock.setTime(0);
+  clock.setHealth(1);
+  clock.setTime(2000); // 到达"起始时间最大的物件"（圆圈）的结束时间
+  const healthAt2000 = hp.health;
+  clock.setTime(3500); // 正确实现：gameplayEndTime=2000，两端钳位后不应该再继续掉血
+  assertHealthEqualTo(hp, healthAt2000, `gameplayEndTime 应该钉在 2000（圆圈的 endTime），3500 时刻不应该继续掉血；实际 health=${hp.health}`);
+});

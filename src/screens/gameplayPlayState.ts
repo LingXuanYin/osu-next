@@ -15,8 +15,50 @@
 //     对应 `failing --failAnimationComplete--> finished` 才产出 `pauseClock` 效果。
 //   - `PauseCooldownDuration = 1000`：`playing` 状态下若距上次暂停不足 1000ms 谱面时间，
 //     `requestPause` 被拒绝（`pauseCooldownActive` 由调用方算好传入，本模块不认识时钟）。
+//
+// 21c 号票补（通关后延迟 1000ms 再进结算）：
+//   - `RESULTS_DISPLAY_DELAY = 1000.0`（`Player.cs:51`）——新状态 `resultsPending` 对应官方
+//     `GameplayState.HasPassed === true && resultsDisplayDelegate != null` 这段窗口。
+//   - `checkScoreCompleted()`（`Player.cs:805-849`）：`HasFailed` 时直接 return——结算延迟只属于
+//     通关路径，本模块里 `fail` 事件已经把 `playing` 切去 `failing`，`complete` 不会再命中；
+//     否则 `HasPassed=true` 后调 `progressToResults(true)`（`:849`），带延迟。
+//   - `progressToResults(withDelay)`（`:859-900`）排的是 `Player` 自己 real-time 的
+//     `Scheduler.Add`，不挂在 `GameplayClockContainer` 上，`Gameplay.svelte` 用真实
+//     `window.setTimeout` 对应，不按谱面时间/DT-HT 缩放。
+//   - `!ScoreProcessor.HasCompleted.Value`（`:818-824`，例如回放被倒回）：取消已排队的
+//     `resultsDisplayDelegate`、`HasPassed=false`、`ValidForResume=true`——对应这里
+//     `resultsPending --incomplete--> playing` + `cancelScheduledResults`。
+//   - 通关路径完全没有调用 `GameplayClockContainer.Stop()`（只有 `onFailComplete()` 在
+//     `:1022` 停时钟）——`resultsPending` 不产出 `pauseClock`，时钟/HUD 在延迟期间照常推进。
+//   - `pausingSupportedByCurrentState`（`:1055-1060`）要求 `ValidForResume`，而
+//     `checkScoreCompleted()` 一开始就把它置 false——`resultsPending` 期间 `Pause()` 这条分支
+//     走不通。但 `requestPause` 本身不是 NO_OP：Esc 的官方链路是
+//     `InputKey.Escape → GlobalAction.Back`（`osu.Game/Input/Bindings/GlobalActionContainer.cs:96`）
+//     → `HoldForMenuButton.OnPressed`（`HUD/HoldForMenuButton.cs:301-309`，`case
+//     GlobalAction.Back`）→ `Confirm()` → `HUDOverlay.HoldToQuit.Action`，也就是 `Player.cs:488`
+//     的 `() => PerformExitWithConfirmation()`（`PauseOverlay`/`FailOverlay` 的 `OnQuit` 也接到
+//     同一函数，`:324`/`:525`）。`PerformExitWithConfirmation()`（`:642-666`）在
+//     `pausingSupportedByCurrentState` 为假时落到 `PerformExit()`（`:668-700`），其 `:684-686`
+//     对已通关的实例强制 `progressToResults(false)`（立即、不延迟）——
+//     `resultsPending --requestPause(source:'key')--> finished`，效果
+//     `['cancelScheduledResults','finishRun']`。
+//   - **21c 核实修复**：上面这条「失焦/隐藏没有官方对应路径」的说法是错的——`Player.cs:91`
+//     `gameActive`、`:215` `gameActive.BindValueChanged(_ => updatePauseOnFocusLostState(), true)`、
+//     `:252` 绑定 `game.IsActive`、`:567-579` `updatePauseOnFocusLostState()`：其 `:569`
+//     `if (!pausingSupportedByCurrentState) return;` 直接吃掉——`resultsPending` 期间
+//     `ValidForResume===false` ⇒ `pausingSupportedByCurrentState` 为假 ⇒ 失焦/隐藏在延迟窗口内
+//     什么也不做，1000ms 照常走完，不会被跳过。这与 Esc（走 `PerformExitWithConfirmation` →
+//     `PerformExit` 的完全不同链路，`pausingSupportedByCurrentState` 对它不构成阻拦）行为不同，
+//     所以 `requestPause` 事件现在带 `source: 'key' | 'focus'`——`resultsPending` 状态下
+//     `source==='key'` 才立即结算，`source==='focus'` 是 NO_OP。其余状态两种来源行为一致
+//     （沿用 21 号票原有的"三者共用一个暂停请求"决策，只在 resultsPending 这一格拆开）。
+//   - 本仓 `Gameplay.svelte` 未接入 storyboard/skip（`progressToResults(false)`，`Player.cs:516`
+//     的 skip 分支），所以本模块没有对应"跳过不延迟"的事件——留给接入 storyboard 的后续票。
 
-export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'failing' | 'finished'
+export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'failing' | 'resultsPending' | 'finished'
+
+/** `Player.cs:51`：`RESULTS_DISPLAY_DELAY`——通关后到结算画面出现前的固定延迟，真实时间。 */
+export const RESULTS_DISPLAY_DELAY_MS = 1000
 
 export type GameplayPlayEvent =
   /** 初始装配完成，时钟已经 `play()`。 */
@@ -25,8 +67,10 @@ export type GameplayPlayEvent =
   | { type: 'fail' }
   /** `ModeRuleset.isComplete()` 本帧为 true（且未处于失败流程）。 */
   | { type: 'complete' }
-  /** Esc / 窗口失焦 / 文档不可见——三者共用同一个事件，`Gameplay.svelte` 里对应三个触发源。 */
-  | { type: 'requestPause' }
+  /** Esc / 窗口失焦 / 文档不可见——三者共用同一个事件，`Gameplay.svelte` 里对应三个触发源。
+   *  `source`（21c 核实修复新增）：`'key'` 是 Esc；`'focus'` 是窗口失焦/文档不可见。两者在
+   *  `resultsPending` 状态下行为不同，见文件头注释——其余状态行为相同。 */
+  | { type: 'requestPause'; source: 'key' | 'focus' }
   /** 暂停菜单「继续」被点击。 */
   | { type: 'requestResume' }
   /** 恢复门放行：osu! 是点中了橙色光标，taiko/catch/mania 是 2 秒倒计时走完。
@@ -34,6 +78,11 @@ export type GameplayPlayEvent =
   | { type: 'gateResumeClicked' }
   /** 失败演出（2500ms 三重叠加）播放完毕。 */
   | { type: 'failAnimationComplete' }
+  /** `RESULTS_DISPLAY_DELAY_MS` 计时到点（真实时间，`window.setTimeout`）。 */
+  | { type: 'resultsDelayElapsed' }
+  /** 镜像官方 `!ScoreProcessor.HasCompleted.Value`（`Player.cs:818`）：已排队等结算期间
+   *  `ModeRuleset.isComplete()` 本帧翻回 false（回放被倒回/seek 到完成点之前）。 */
+  | { type: 'incomplete' }
 
 export type PlayStateEffect =
   | 'pauseClock'
@@ -44,6 +93,8 @@ export type PlayStateEffect =
   | 'hideResumeGate'
   | 'startFailSequence'
   | 'finishRun'
+  | 'scheduleResults'
+  | 'cancelScheduledResults'
 
 export interface PlayStateTransitionInput {
   readonly state: GameplayPlayState
@@ -85,8 +136,21 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       return { state: 'failing', effects: ['startFailSequence'] }
 
     case 'complete':
+      // 21c 号票：不再直接进 `finished`——官方 `checkScoreCompleted` 把 `HasPassed=true` 后
+      // 调 `progressToResults(true)`（`Player.cs:849`），带 `RESULTS_DISPLAY_DELAY_MS` 延迟；
+      // 时钟不停（只有失败路径的 `onFailComplete` 才 `Stop()`），所以这里不产出 `pauseClock`。
       if (state !== 'playing') return NO_OP(state)
+      return { state: 'resultsPending', effects: ['scheduleResults'] }
+
+    case 'resultsDelayElapsed':
+      if (state !== 'resultsPending') return NO_OP(state)
       return { state: 'finished', effects: ['finishRun'] }
+
+    case 'incomplete':
+      // `Player.cs:818-824`：`!ScoreProcessor.HasCompleted` 取消已排队的
+      // `resultsDisplayDelegate`，`HasPassed` 回退——退回 `playing` 让游玩继续。
+      if (state !== 'resultsPending') return NO_OP(state)
+      return { state: 'playing', effects: ['cancelScheduledResults'] }
 
     case 'failAnimationComplete':
       if (state !== 'failing') return NO_OP(state)
@@ -101,6 +165,22 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
         // 官方 Pause()：IsResuming → CancelResume() → 回到"暂停中"，时钟本就还没重新启动，
         // 不需要再停一次；只需要收起确认门、重新亮出暂停菜单。
         return { state: 'paused', effects: ['hideResumeGate', 'showPauseMenu'] }
+      }
+      if (state === 'resultsPending') {
+        // 21c 号票补 + 核实修复：Esc（`source==='key'`）的官方链路（见文件头注释详细行号）最终
+        // 落到 `HUDOverlay.HoldToQuit.Action`（`Player.cs:488`）即 `PerformExitWithConfirmation()`
+        // ——`pausingSupportedByCurrentState` 因 `ValidForResume===false` 为假（`:1055-1060`），
+        // `Pause()` 这条分支走不通，落到 `PerformExit()`；其开头 `:684-686`：
+        // `if (GameplayState.HasPassed && !isRestarting) { progressToResults(false); return false; }`
+        // ——已经通关时任何退出尝试都会强制立即（不带延迟）进结算，不是被吞掉。`:791-792` 的注释
+        // 原话也是"即使用户请求退出，也会强制继续到结算画面"。所以 `source==='key'` 不是 NO_OP，
+        // 是跳过剩余延迟直接结算。
+        //
+        // `source==='focus'`（失焦/隐藏）：`updatePauseOnFocusLostState()`（`Player.cs:567-579`）
+        // 自己的 `:569` `if (!pausingSupportedByCurrentState) return;`——`resultsPending` 期间
+        // `pausingSupportedByCurrentState` 为假，直接吃掉，延迟照常走完，是 NO_OP。
+        if (event.source === 'focus') return NO_OP(state)
+        return { state: 'finished', effects: ['cancelScheduledResults', 'finishRun'] }
       }
       return NO_OP(state) // loading/paused/failing/finished：不响应
 

@@ -80,6 +80,66 @@ test('没有帧的空回放：只调用一次 advance(now)，不抛错', () => {
   assert.deepEqual(calls, [{ kind: 'advance', atMs: 500 }])
 })
 
+/** 与 `fakeRuleset()` 不同：不断言 `advance()` 单调不减——本票的 `seekTo()` 场景就是要驱动
+ *  `advanceTo()` 在倒放之后再次以非递增的 `trackTimeMs` 被调用（真实场景里 `ruleset.seekTo()`
+ *  已经把倒放这件事单独处理过，`ReplayPlayer` 自己的 `advanceTo()` 契约不变——仍然只在游标
+ *  重置后按新游标向前单调推进，这里只是同一个测试进程里复用同一个记录数组）。 */
+function rewindableFakeRuleset() {
+  const calls: Call[] = []
+  return {
+    calls,
+    ruleset: {
+      advance(trackTimeMs: number): void {
+        calls.push({ kind: 'advance', atMs: trackTimeMs })
+      },
+    },
+    applyInput(action: unknown): void {
+      calls.push({ kind: 'input', atMs: (action as { timeMs: number }).timeMs, payload: action })
+    },
+  }
+}
+
+test('26 号票 seek()：倒放后重置游标，再前进会重新喂 (targetMs, 原游标位置] 区间的帧', () => {
+  const { calls, ruleset, applyInput } = rewindableFakeRuleset()
+  const frames = [
+    { timeMs: 100, action: { timeMs: 100, tag: 'a' } },
+    { timeMs: 250, action: { timeMs: 250, tag: 'b' } },
+    { timeMs: 400, action: { timeMs: 400, tag: 'c' } },
+  ]
+  const player = new ReplayPlayer(frames, applyInput)
+
+  player.advanceTo(ruleset, 1000)
+  assert.equal(player.isExhausted(), true)
+  const inputTagsBeforeSeek = calls.filter((c) => c.kind === 'input').map((c) => (c.payload as { tag: string }).tag)
+  assert.deepEqual(inputTagsBeforeSeek, ['a', 'b', 'c'])
+
+  // 倒放到 200（介于 frame a 与 frame b 之间）：调用方此时也会调用 `ruleset.seekTo(200)`——
+  // 这里只测 `ReplayPlayer` 自己的游标语义，不需要真的接一个 `ModeRuleset`。
+  player.seekTo(200)
+  assert.equal(player.isExhausted(), false, '倒放后应该不再"已耗尽"——b/c 需要被重新喂')
+
+  calls.length = 0
+  player.advanceTo(ruleset, 1000)
+  const inputTagsAfterSeek = calls.filter((c) => c.kind === 'input').map((c) => (c.payload as { tag: string }).tag)
+  assert.deepEqual(inputTagsAfterSeek, ['b', 'c'], 'frame a 的时刻 (100) <= targetMs (200)，不应该被重新喂；b/c 应该')
+})
+
+test('26 号票 seek()：倒放到早于第一帧的时刻，游标归零，前进时重新喂全部帧', () => {
+  const { calls, ruleset, applyInput } = rewindableFakeRuleset()
+  const frames = [
+    { timeMs: 100, action: { timeMs: 100, tag: 'a' } },
+    { timeMs: 250, action: { timeMs: 250, tag: 'b' } },
+  ]
+  const player = new ReplayPlayer(frames, applyInput)
+  player.advanceTo(ruleset, 1000)
+
+  player.seekTo(0)
+  calls.length = 0
+  player.advanceTo(ruleset, 1000)
+  const inputTags = calls.filter((c) => c.kind === 'input').map((c) => (c.payload as { tag: string }).tag)
+  assert.deepEqual(inputTags, ['a', 'b'])
+})
+
 test('isExhausted() 在最后一帧被喂完之后变真', () => {
   const { ruleset, applyInput } = fakeRuleset()
   const frames = [{ timeMs: 10, action: { timeMs: 10 } }]

@@ -20,13 +20,79 @@
 // 一次——全程只翻转一次（翻转已经隐含在 LegacyLastTick 自己的 `1 - progress` 公式与 tick 事件的
 // `reversed ? 1-pathProgress : pathProgress`（只翻 time，不翻 pathProgress）里），不存在第二次翻转。
 
-import type { Beatmap, HitObject } from '../../beatmap/types.ts'
+import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
+import type { HitSamplePlayback } from '../types.ts'
 import { applyHardRockOffset, type HardRockOffsetState } from '../../mods/catchHardRockOffset.ts'
 import { computeSliderGeometry, positionAtProgress, type SliderGeometry } from '../../beatmap/sliderPath.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { LegacyDrainObject } from '../../scoring/healthProcessor.ts'
 import { LegacyRandom } from './legacyRandom.ts'
 import { PLAYFIELD_WIDTH, catcherPlateHalfWidth, BASE_DASH_SPEED } from './geometry.ts'
+
+// 28b-fix 号：opus 核实证伪——tiny droplet/droplet/banana 三类的采样此前全部照抄了原始滑条/转盘
+// 的 `samples`，与官方逐字不符：
+//   - TinyDroplet：`JuiceStream.cs:96-101`（`AddNested(new TinyDroplet { StartTime, X })`）——
+//     完全不赋值 `Samples`，`TinyDroplet` 继承的默认 `Samples` 是空集合；`DrawableHitObject.
+//     LoadSamples`（`:390-397`）在没有采样时直接 `return`，官方**不发声**。
+//   - Droplet：`JuiceStream.cs:81` `dropletSamples = Samples.Select(s => s.With("slidertick"))`
+//     （`:121` 用在 `AddNested(new Droplet { Samples = dropletSamples, ... })`）——逐条把原始滑条
+//     `Samples` 数组里每一项的 `Name` 改成 `"slidertick"`，其余字段（bank/volume/index/filename）
+//     不变。default 皮肤已经支持 `${bank}-slidertick`（`src/skin/audio/hitSounds.ts` 的
+//     `EXTRA_SPECS`），不需要额外接线。
+//   - Banana：`Banana.cs:26-30` 默认采样是 `BananaHitSampleInfo`，`LookupNames` 固定覆写成
+//     `["Gameplay/metronomelow", "Gameplay/catch-banana"]`（`:46-53`）——**这两个字符串是指向
+//     `ppy.osu.Game.Resources` 内部资源的查找路径**（`docs/FORMATS.md` 逐条核对自官方公开
+//     skinning wiki 的可覆盖打击音文件列表里完全没有这两个名字，不是 `legacyNames.ts` 那种"格式
+//     本身公开约定的文件名"），按 CLAUDE.md 版权判据**不可抄**——本模块改用一个原创的内部逻辑名
+//     （`BANANA_LOOKUP_NAME`，与官方字符串无关），`skinOnly:true` 让它跳过谱面自带归档解析（这个
+//     原创名不可能出现在任何真实 `.osz`/`.osk` 里，直接查皮肤即可）；`.osk` 真实旧皮肤是否也提供
+//     这两个官方名字的音效文件未有出处佐证 `docs/FORMATS.md` 没有列出，本模块不建立候选，写进最终
+//     报告"已知偏离"。音高 `0.77 + BananaIndex*0.006`——`DrawableBanana.cs:78-82`
+//     （`BananaShower.cs:38-45` 的 `count` 就是逐个香蕉的 `BananaIndex`，从 0 起）——直接抄
+//     （数值写在 `osu.Game/*.cs` 里，按判据可抄）。
+//   - Fruit（head/tail/repeat）：28c-B 号已补齐——按 `GetNodeSamples(nodeIndex)`（`IHasRepeats.cs:46-48`）
+//     逐节点取样，不再统一用整条滑条的 `samples`，见 `buildNestedFromEvents` 的 `nodeIndex` 实现。
+
+/** 28b-fix 号：catch 香蕉音效的默认皮肤内部逻辑名——**不是**任何官方字符串，纯本模块自造，
+ *  `src/skin/audio/hitSounds.ts` 的 `EXTRA_SPECS` 里有对应的合成音色。 */
+const BANANA_LOOKUP_NAME = 'catch-banana-hit'
+
+/** `HitObject.CreateHitSampleInfo()`（`osu.Game/Rulesets/Objects/HitObject.cs:229-243`）默认参数
+ *  版的等价物：取物件自己 `samples` 数组里 `name==='hitnormal'` 的那一条，取不到时退化成官方
+ *  `new HitSampleInfo(sampleName)` 的默认值（`normal` bank、`volume:100`、无自定义序号/文件名）。
+ *  droplet/banana 都要从"原始物件的 hitnormal 条目"派生自己的采样，抽成一个函数。 */
+function baseHitNormalSample(samples: readonly HitSample[]): HitSample {
+  return (
+    samples.find((s) => s.name === 'hitnormal') ?? {
+      name: 'hitnormal',
+      normalSet: 'normal',
+      additionSet: 'normal',
+      index: 0,
+      volume: 100,
+      filename: '',
+    }
+  )
+}
+
+/** `Samples.Select(s => s.With("slidertick"))`——逐条只改 `name`，其余字段透传。 */
+function toDropletSamples(samples: readonly HitSample[]): readonly HitSamplePlayback[] {
+  return samples.map((s) => ({ ...s, name: 'slidertick' }))
+}
+
+/** `new Banana.BananaHitSampleInfo(CreateHitSampleInfo())`——`LookupNames` 整体覆写（用本模块的
+ *  原创逻辑名，见上面文件头注释的版权判断），`skinOnly` 跳过谱面自带归档，`playbackRate` 按
+ *  `BananaIndex` 变调。 */
+function bananaSamples(spinnerSamples: readonly HitSample[], bananaIndex: number): readonly HitSamplePlayback[] {
+  const base = baseHitNormalSample(spinnerSamples)
+  return [
+    {
+      ...base,
+      lookupNames: [BANANA_LOOKUP_NAME],
+      skinOnly: true,
+      playbackRate: 0.77 + bananaIndex * 0.006,
+    },
+  ]
+}
 
 export type CatchObjectKind = 'fruit' | 'droplet' | 'tinyDroplet' | 'banana'
 
@@ -48,6 +114,12 @@ export interface CatchGameplayObject {
   /** `CatchBeatmapProcessor.initialiseHyperDash` 的产出——只在 fruit/droplet 上可能非空
    *  （banana/tinyDroplet 恒为 null，官方候选集本就把它们排除在外，见 `computeHyperDashTargets`）。 */
   hyperDashTarget: CatchHyperDashTarget | null
+  /** 28b 号票（不在本模块原始所有权内，最小追加字段——见 28b-hitsounds 最终报告）：接住时播放的
+   *  采样组。28b-fix 号：tinyDroplet/droplet/banana 三类已经按官方各自的真实来源修正——见文件
+   *  头注释。28c-B 号：fruit（head/tail/repeat）也已按 `GetNodeSamples(nodeIndex)`
+   *  （`IHasRepeats.cs:46-48`）逐节点取样，四类均已对齐官方各自的来源，不再有整条滑条统一
+   *  `samples` 的近似。 */
+  readonly samples: readonly HitSamplePlayback[]
 }
 
 export interface CatchConvertResult {
@@ -146,9 +218,26 @@ interface NestedBuild {
  * 谱面里的绝对时间/X 基准；`geometry` 是这个滑条自己的折线化路径（`positionAtProgress` 只认
  * 单个 span 的 0..1 进度，span 方向翻转已经体现在 `pathProgress` 本身，不需要再翻一次）。
  */
-function buildNestedFromEvents(events: readonly SliderEvent[], startTime: number, juiceStreamEffectiveX: number, geometry: SliderGeometry, comboColourIndex: number, rng: LegacyRandom): NestedBuild {
+function buildNestedFromEvents(
+  events: readonly SliderEvent[],
+  startTime: number,
+  juiceStreamEffectiveX: number,
+  geometry: SliderGeometry,
+  comboColourIndex: number,
+  rng: LegacyRandom,
+  samples: readonly HitSample[],
+  nodeSamples: readonly HitSample[][],
+): NestedBuild {
   const objects: CatchGameplayObject[] = []
   const nestedMaxResults: HitResult[] = []
+  // 28b-fix 号：droplet 独立算一份"改名为 slidertick"的采样组，tinyDroplet 恒不发声——见文件
+  // 头注释。
+  // 28c-B 号：fruit（head/tail/repeat）改按 `GetNodeSamples(nodeIndex)`（`IHasRepeats.cs:46-48`）
+  // 逐节点取样——`nodeIndex` 只在 head/repeat/tail 事件上才自增（tick/legacyLastTick 不计入），
+  // 与官方 `JuiceStream.cs:118-133` 的 `nodeIndex++` 位置一致；越界（`nodeIndex >=
+  // NodeSamples.Count`）退回整条滑条的 `samples`，同一条 `GetNodeSamples` 语义。
+  const dropletSamples = toDropletSamples(samples)
+  let nodeIndex = 0
 
   let lastEvent: SliderEvent | null = null
 
@@ -173,6 +262,8 @@ function buildNestedFromEvents(events: readonly SliderEvent[], startTime: number
             maxResult: HitResult.SmallTickHit,
             comboColourIndex,
             hyperDashTarget: null,
+            // 28b-fix 号：`TinyDroplet` 官方从不赋值 `Samples`——恒不发声，见文件头注释。
+            samples: [],
           })
         }
       }
@@ -188,11 +279,15 @@ function buildNestedFromEvents(events: readonly SliderEvent[], startTime: number
         maxResult: HitResult.LargeTickHit,
         comboColourIndex,
         hyperDashTarget: null,
+        // 28b-fix 号：`dropletSamples = Samples.Select(s => s.With("slidertick"))`，见文件头注释。
+        samples: dropletSamples,
       })
       nestedMaxResults.push(HitResult.LargeTickHit)
       rng.next() // `rng.Next(); // osu!stable retrieved a random droplet rotation`——只推进流，丢弃结果。
     } else if (e.kind === 'head' || e.kind === 'tail' || e.kind === 'repeat') {
       const pos = positionAtProgress(geometry, e.pathProgress)
+      const fruitSamples = nodeIndex < nodeSamples.length ? nodeSamples[nodeIndex]! : samples
+      nodeIndex++
       objects.push({
         kind: 'fruit',
         time: startTime + e.time,
@@ -200,6 +295,7 @@ function buildNestedFromEvents(events: readonly SliderEvent[], startTime: number
         maxResult: HitResult.Great,
         comboColourIndex,
         hyperDashTarget: null,
+        samples: fruitSamples,
       })
       nestedMaxResults.push(HitResult.Great)
     }
@@ -217,6 +313,7 @@ function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, comboColo
     maxResult: HitResult.Great,
     comboColourIndex,
     hyperDashTarget: null,
+    samples: object.samples,
   }
   return { object: fruit, drain: { startTimeMs: object.time, endTimeMs: object.time, maxResult: HitResult.Great } }
 }
@@ -253,12 +350,22 @@ function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: '
       maxResult: HitResult.Great,
       comboColourIndex,
       hyperDashTarget: null,
+      samples: sliderObj.samples,
     }
     return { objects: [fruit], drain: { startTimeMs: sliderObj.time, endTimeMs: sliderObj.time, maxResult: HitResult.Great } }
   }
 
   const events = generateSliderEvents(spanDuration, tickDistance, pathDistance, spanCount, velocity)
-  const { objects, nestedMaxResults } = buildNestedFromEvents(events, sliderObj.time, juiceStreamEffectiveX, geometry, comboColourIndex, rng)
+  const { objects, nestedMaxResults } = buildNestedFromEvents(
+    events,
+    sliderObj.time,
+    juiceStreamEffectiveX,
+    geometry,
+    comboColourIndex,
+    rng,
+    sliderObj.samples,
+    sliderObj.nodeSamples,
+  )
 
   const endTime = sliderObj.time + spanCount * spanDuration
   return {
@@ -303,6 +410,9 @@ function convertSpinner(spinner: Extract<HitObject, { kind: 'spinner' }>, comboC
         maxResult: HitResult.LargeBonus,
         comboColourIndex,
         hyperDashTarget: null,
+        // 28b-fix 号：`BananaIndex = count`（`BananaShower.cs:38-45`）——`guard` 本身就是从 0 起
+        // 逐次递增的循环计数，与官方 `count++` 同一个量。`bananaSamples` 见文件头注释。
+        samples: bananaSamples(spinner.samples, guard),
       })
       nestedMaxResults.push(HitResult.LargeBonus)
     }

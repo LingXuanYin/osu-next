@@ -2,16 +2,28 @@
 // `src/modes/taiko/TaikoRuleset.test.mts`（"HP：中途连续 miss 血量很低也不会提前触发失败——只在
 // 最后一个物件判完才检查一次"）落地，本文件不重复。
 //
-// **这三条测试目前是红的，且红得符合预期**：`src/modes/{osu,catch,mania}/*Ruleset.ts` 各自在
-// `loadBeatmap()` 里注册了 `this.healthProcessor.addFailVeto(() => false)`——16-20 号票留下的
-// NoFail 等价占位否决（见三处源码注释"真正的失败流程属于 21 号票"）。本票的文件所有权不覆盖
-// `src/modes/`，无法直接删除这三行；三行的确切位置与替换方式见最终报告"需要 leader 代为接线的
-// 确切代码"一节，leader 应用后这三条测试才会转绿。测在 `ModeRuleset` 接缝上（loadBeatmap /
+// **现状（26b-fix 号票起）：三条测试都是绿的**——`src/modes/{osu,catch,mania}/*Ruleset.ts` 的
+// `addFailVeto(() => false)` 占位否决已经在 21 号票落地时移除，真正的失败流程（`hasFailed` 闩锁 +
+// 判定继续推进）已经接好。下面的断言写法分两种：osu! 用精确逐次血量数组（见该测试内注释，
+// **不是官方 golden**，是本仓库接上被动掉血之后自己跑出来的模拟结果，价值是能分辨"去掉被动
+// 掉血"这类回归）；catch/mania 用"前 N-1 次不失败、第 N 次起已失败"的边界写法（因为 catch 还叠加
+// 了两次判定之间的被动掉血,精确值依赖谱面间距/帧步进,写死会很脆——这是**故意选择的容忍度**，
+// 不是遗留下来的、等对上精确值就该收紧的临时状态）。测在 `ModeRuleset` 接缝上（loadBeatmap /
 // advance / 读取成绩状态），与 `OsuRuleset.test.mts`/`CatchRuleset.test.mts` 同一套既有分层。
 //
 // HP=10 时三个模式的单次 Miss 血量增量都来自各自 `healthProcessor.ts` 里的固定表：
-//   - osu!/catch 共用 `difficultyRange(10, -0.03, -0.125, -0.2)` = -0.2 ⇒ 第 5 次 Miss 精确归零。
-//   - mania `-(hpSetting+1)*0.0075` = -0.0825 ⇒ 前 12 次共 -0.99（未到 0），第 13 次才越过。
+//   - osu!/catch 共用 `difficultyRange(10, -0.03, -0.125, -0.2)` = -0.2 ⇒ 不算被动掉血时第 5 次
+//     Miss 精确归零。
+//   - mania `-(hpSetting+1)*0.0075` = -0.0825 ⇒ 前 12 次共 -0.99（未到 0），第 13 次才越过
+//     （mania 官方 `ManiaHealthProcessor.ComputeDrainRate` 恒返回 0，没有被动掉血,这条断言仍然
+//     精确）。
+//
+// 26b 号票：osu! 补上了此前完全缺失的被动掉血（`OsuHealthProcessor`/`DrainingHealthProcessor.
+// updateDrain()`）——上面这张固定表描述的"不算被动掉血"的归零点（第 5 次 Miss）因此不再是 osu!
+// 测试的真实断言：本谱面物件间距 600ms 足够让被动掉血在两次 Miss 之间累积出可观的量，实测归零点
+// 提前到第 4 次 Miss。26b-fix 号票起改回精确逐次血量数组断言（见下方测试内注释），不是"前 N-1
+// 次不失败"这种容忍写法——固定表这几行仍然只是"单次 Miss 增量"的官方数值出处，不代表 osu! 测试
+// 里最终的归零次数。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,7 +33,7 @@ import { CatchRuleset } from '../modes/catch/CatchRuleset.ts'
 import { ManiaRuleset } from '../modes/mania/ManiaRuleset.ts'
 import { odToHitWindows } from '../difficulty/difficultyRanges.ts'
 
-test('osu!：被动/主动掉血两条路径都关闭时，连续 Miss 到第 5 次精确归零并闩锁失败；此后血量冻结、判定仍继续推进', () => {
+test('osu!：连续 Miss（叠加被动掉血）到第 4 次归零并闩锁失败；此后血量冻结、判定仍继续推进', () => {
   const lines: string[] = []
   for (let i = 0; i < 8; i++) lines.push(`${100 + i * 20},100,${1000 + i * 600},1,0,0:0:0:0:`)
   const beatmap = parseBeatmap(
@@ -47,21 +59,24 @@ ${lines.join('\n')}
   ruleset.loadBeatmap(beatmap)
   const windows = odToHitWindows(5)
 
+  // 26b-fix 号（票面第 8 条）：恢复精确断言——数值是接上被动掉血之后本仓库自己的模拟结果
+  // （`node .tmp/26bfix-verify/probe-osu-drain.mjs` 逐帧打印核实,drainRate 由 `computeDrainRate`
+  // 二分搜索拟合，不是手推），**不是官方 golden**（osu! 被动掉血叠加自动 Miss 的组合没有已知的
+  // 官方逐帧数值向量可对）。这条断言的价值是**回归快照**：M8（去掉 osu! 被动掉血）会让轨迹变成
+  // 纯 Miss 递减（0.8/0.6/0.4/0.2/0），与这里的精确值在第 2 次 Miss 起就能立刻分辨——不是
+  // parity 证据，写清楚以免被误读成"官方数值核对过"。
+  const expectedHealthAfterMiss = [0.8, 0.48784790039062503, 0.17569580078125002, 0, 0, 0, 0, 0]
   const circles = ruleset.circleStates
   let lastHealth = 1
   for (let i = 0; i < circles.length; i++) {
     ruleset.advance(circles[i]!.time + windows.meh + 1) // 越过窗口，自动 Miss，不点击
     const state = ruleset.getScoreState()
-    if (i < 4) {
-      assert.equal(state.hasFailed, false, `第 ${i + 1} 次 Miss 后不应该失败（累计掉血 ${(i + 1) * 0.2}）`)
-    } else if (i === 4) {
-      assert.equal(state.hasFailed, true, '第 5 次 Miss 应该让血量精确归零（±浮点噪声）并闩锁失败')
-      // 5 * 0.2 = 1 只在实数意义上精确；连续五次浮点减法会留下量级 1e-17 的噪声（`checkDefaultFailCondition`
-      // 用的 `FAIL_HEALTH_EPSILON=1e-7` 正是为了吞掉这种噪声），所以这里按容差比对而不是 `assert.equal(...,0)`。
-      assert.ok(state.health < 1e-7, `血量应该几乎精确归零，实际 ${state.health}`)
+    assert.equal(state.health, expectedHealthAfterMiss[i], `第 ${i + 1} 次 Miss 后血量应该精确等于 ${expectedHealthAfterMiss[i]}，实际 ${state.health}`)
+    if (i < 3) {
+      assert.equal(state.hasFailed, false, `第 ${i + 1} 次 Miss 后不应该失败（当前血量 ${state.health}）`)
     } else {
-      assert.equal(state.hasFailed, true, '失败一旦闩锁，后续帧应该保持失败')
-      assert.equal(state.health, lastHealth, '失败后血量应该冻结在闩锁那一刻的读数，不再随后续 Miss 变化')
+      assert.equal(state.hasFailed, true, `第 ${i + 1} 次 Miss 起应该已经失败`)
+      if (i > 3) assert.equal(state.health, lastHealth, '失败后血量应该冻结在闩锁那一刻的读数，不再随后续 Miss/被动掉血变化')
     }
     lastHealth = state.health
   }

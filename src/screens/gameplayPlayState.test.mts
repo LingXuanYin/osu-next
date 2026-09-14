@@ -1,7 +1,7 @@
 // 21 号票：`gameplayPlayState.ts` 的穷举转移测试——纯函数，不需要 DOM/AudioContext。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { transitionPlayState, type GameplayPlayState } from './gameplayPlayState.ts'
+import { transitionPlayState, RESULTS_DISPLAY_DELAY_MS, type GameplayPlayState } from './gameplayPlayState.ts'
 
 function step(state: GameplayPlayState, event: Parameters<typeof transitionPlayState>[0]['event'], opts: { usesResumeGate?: boolean; pauseCooldownActive?: boolean } = {}) {
   return transitionPlayState({
@@ -18,13 +18,13 @@ test('ready：loading → playing，无副作用；非 loading 状态收到 read
 })
 
 test('requestPause：playing → paused，停时钟 + 亮暂停菜单', () => {
-  const result = step('playing', { type: 'requestPause' })
+  const result = step('playing', { type: 'requestPause', source: 'key' })
   assert.equal(result.state, 'paused')
   assert.deepEqual(result.effects, ['pauseClock', 'showPauseMenu'])
 })
 
 test('requestPause：冷却期内（距上次暂停不足 1000ms 谱面时间）被拒绝，状态与副作用都不变', () => {
-  const result = step('playing', { type: 'requestPause' }, { pauseCooldownActive: true })
+  const result = step('playing', { type: 'requestPause', source: 'key' }, { pauseCooldownActive: true })
   assert.deepEqual(result, { state: 'playing', effects: [] })
 })
 
@@ -50,7 +50,7 @@ test('gateResumeClicked：resumeGate → playing + 恢复时钟；非 resumeGate
 })
 
 test('resumeGate 阶段再次 requestPause：取消恢复，回到 paused 并重新亮出暂停菜单（不重复停时钟）', () => {
-  const result = step('resumeGate', { type: 'requestPause' })
+  const result = step('resumeGate', { type: 'requestPause', source: 'key' })
   assert.equal(result.state, 'paused')
   assert.deepEqual(result.effects, ['hideResumeGate', 'showPauseMenu'])
   assert.ok(!result.effects.includes('pauseClock'), '时钟本就还没重新启动，不应该再停一次')
@@ -61,19 +61,74 @@ test('fail：playing → failing，触发失败演出；非 playing 状态收到
   assert.equal(result.state, 'failing')
   assert.deepEqual(result.effects, ['startFailSequence'])
 
-  for (const s of ['loading', 'paused', 'resumeGate', 'failing', 'finished'] as const) {
+  for (const s of ['loading', 'paused', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
     assert.deepEqual(step(s, { type: 'fail' }), { state: s, effects: [] }, `${s} 状态不应该响应 fail`)
   }
 })
 
-test('complete：playing → finished + finishRun；failing 状态收到 complete 被吃掉（fail 演出优先）', () => {
+test('complete：playing → resultsPending + scheduleResults（21c：通关不立即进结算，官方 progressToResults(true) 带 1000ms 延迟）；failing 状态收到 complete 被吃掉（fail 演出优先）', () => {
   const result = step('playing', { type: 'complete' })
-  assert.equal(result.state, 'finished')
-  assert.deepEqual(result.effects, ['finishRun'])
+  assert.equal(result.state, 'resultsPending')
+  assert.deepEqual(result.effects, ['scheduleResults'])
+  assert.ok(!result.effects.includes('pauseClock'), '通关路径不停时钟——官方只有 onFailComplete 才 Stop()（Player.cs:1022）')
 
   // 这正是「taiko 恰好在最后一个物件判定失败」那条陷阱：同一帧 hasFailed 与 isComplete 同时为真时，
   // 调用方必须先派发 fail、只要还在 failing 就不能再让 complete 把它跳过 2.5 秒演出直接结束。
   assert.deepEqual(step('failing', { type: 'complete' }), { state: 'failing', effects: [] })
+})
+
+test('resultsDelayElapsed：resultsPending → finished + finishRun（延迟到点才进结算）；非 resultsPending 状态是 no-op', () => {
+  const result = step('resultsPending', { type: 'resultsDelayElapsed' })
+  assert.equal(result.state, 'finished')
+  assert.deepEqual(result.effects, ['finishRun'])
+
+  for (const s of ['loading', 'playing', 'paused', 'resumeGate', 'failing', 'finished'] as const) {
+    assert.deepEqual(step(s, { type: 'resultsDelayElapsed' }), { state: s, effects: [] }, `${s} 状态不应该响应 resultsDelayElapsed`)
+  }
+})
+
+test('incomplete：resultsPending → playing + cancelScheduledResults（对应官方回放被倒回、HasCompleted 翻回 false 取消已排队的结算延迟）；非 resultsPending 状态是 no-op', () => {
+  const result = step('resultsPending', { type: 'incomplete' })
+  assert.equal(result.state, 'playing')
+  assert.deepEqual(result.effects, ['cancelScheduledResults'])
+
+  for (const s of ['loading', 'playing', 'paused', 'resumeGate', 'failing', 'finished'] as const) {
+    assert.deepEqual(step(s, { type: 'incomplete' }), { state: s, effects: [] }, `${s} 状态不应该响应 incomplete`)
+  }
+})
+
+test('resultsPending 期间 fail/complete/requestResume/gateResumeClicked/ready 全是 no-op（不会再有新判定，Pause() 这条分支也走不通）', () => {
+  assert.deepEqual(step('resultsPending', { type: 'fail' }), { state: 'resultsPending', effects: [] })
+  assert.deepEqual(step('resultsPending', { type: 'complete' }), { state: 'resultsPending', effects: [] })
+  assert.deepEqual(step('resultsPending', { type: 'requestResume' }), { state: 'resultsPending', effects: [] })
+  assert.deepEqual(step('resultsPending', { type: 'gateResumeClicked' }), { state: 'resultsPending', effects: [] })
+  assert.deepEqual(step('resultsPending', { type: 'ready' }), { state: 'resultsPending', effects: [] })
+})
+
+test('resultsPending 期间 requestPause（source: key，即 Esc）不是 no-op——官方 PerformExitWithConfirmation() 在 Pause() 分支走不通时落到 PerformExit()，其 :684-686 对已通关实例强制立即 progressToResults(false)：resultsPending → finished，取消已排队的延迟 + 直接结算', () => {
+  const result = step('resultsPending', { type: 'requestPause', source: 'key' })
+  assert.equal(result.state, 'finished')
+  assert.deepEqual(result.effects, ['cancelScheduledResults', 'finishRun'])
+})
+
+// 21c 核实修复：refuted「失焦/隐藏没有官方对应路径」——`Player.cs:567-579`
+// `updatePauseOnFocusLostState()` 自己的 `:569` `if (!pausingSupportedByCurrentState) return;`，
+// `resultsPending` 期间 `ValidForResume===false` ⇒ 直接吃掉，延迟照常走完。这条测试对着修复前的
+// 实现（`source==='focus'` 与 `'key'` 走同一条分支）会红：修复前两者都返回
+// `{ state: 'finished', effects: [...] }`，与这里断言的 NO_OP 矛盾。
+test('resultsPending 期间 requestPause（source: focus，即窗口失焦/文档不可见）是 no-op——与 source: key 行为不同', () => {
+  const result = step('resultsPending', { type: 'requestPause', source: 'focus' })
+  assert.deepEqual(result, { state: 'resultsPending', effects: [] })
+})
+
+test('requestPause 的 key/focus 两种来源在 resultsPending 之外的状态下行为完全一致', () => {
+  for (const s of ['loading', 'playing', 'paused', 'resumeGate', 'failing', 'finished'] as const) {
+    assert.deepEqual(
+      step(s, { type: 'requestPause', source: 'key' }),
+      step(s, { type: 'requestPause', source: 'focus' }),
+      `${s} 状态下 key/focus 应该走同一条分支`,
+    )
+  }
 })
 
 test('failAnimationComplete：failing → finished，停时钟 + finishRun；非 failing 状态是 no-op', () => {
@@ -84,14 +139,18 @@ test('failAnimationComplete：failing → finished，停时钟 + finishRun；非
   assert.deepEqual(step('playing', { type: 'failAnimationComplete' }), { state: 'playing', effects: [] })
 })
 
-test('requestPause 在 loading/paused/failing/finished 状态下都是 no-op', () => {
+test('requestPause 在 loading/paused/failing/finished 状态下都是 no-op（resultsPending 不是 no-op，见专门用例）', () => {
   for (const s of ['loading', 'paused', 'failing', 'finished'] as const) {
-    assert.deepEqual(step(s, { type: 'requestPause' }), { state: s, effects: [] }, `${s} 不应该响应 requestPause`)
+    assert.deepEqual(step(s, { type: 'requestPause', source: 'key' }), { state: s, effects: [] }, `${s} 不应该响应 requestPause`)
   }
 })
 
-test('requestResume 在 loading/playing/resumeGate/failing/finished 状态下都是 no-op', () => {
-  for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'finished'] as const) {
+test('requestResume 在 loading/playing/resumeGate/failing/resultsPending/finished 状态下都是 no-op', () => {
+  for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
     assert.deepEqual(step(s, { type: 'requestResume' }), { state: s, effects: [] }, `${s} 不应该响应 requestResume`)
   }
+})
+
+test('RESULTS_DISPLAY_DELAY_MS === 1000（Player.cs:51 RESULTS_DISPLAY_DELAY）', () => {
+  assert.equal(RESULTS_DISPLAY_DELAY_MS, 1000)
 })

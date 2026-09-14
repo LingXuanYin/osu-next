@@ -16,10 +16,14 @@
 //     真正把被动掉血接进 `advance()` 循环的 ruleset，见 19 号票验收条第 5 条）。
 //
 // **有意的范围缩减**（未做的部分，供后续票或复核参考，镜像 `OsuRuleset.ts` 头注释的写法）：
-//   - Q12 判定回退栈（`03-catch.md` §2.3 提到的"逐物件判定回退"架构要求）不在本票的验收条列表
-//     里（票面 5 条验收条无一提及回退/seek），样板 `OsuRuleset` 同样没有实现——`advance()`/
-//     `applyInput` 都假设时间单调不减，向后 seek 时 `advance()` 会静默跳过移动积分（`dt<0` 保护），
-//     不会产生错误状态，但也不会把已判定物件"倒放"回未判定。真正的 seek/回放支持留给后续票。
+//   - ~~Q12 判定回退栈~~ **已于 26 号票补上**（`seekTo()`，见该方法头注释）：判定/计分/血量/
+//     hyperdash 状态走 `JudgementStack`（与 `OsuRuleset`/`TaikoRuleset` 同一份基础设施），回退到
+//     任意 M 与"从零只播放到 M"完全一致。**`catcherXState`（接盘连续位置）不在快照范围内**——
+//     它是纯粹由 `applyInput` 的按键状态经 `advance()` 逐帧积分出来的连续物理量,不是判定驱动的
+//     离散事件，与 `OsuRuleset` 把光标位置的回放责任留给调用方（"27 号票的回放/输入重放"）是
+//     同一条架构边界：`seekTo()` 之后若要让 `catcherX` 精确等于"从零只播放到 M"，调用方需要
+//     重新喂 (从谱面开始, M] 区间的 `moveLeft`/`moveRight`/`dash` 按键历史再 `advance()` 追上去，
+//     而不是指望 `seekTo()` 自己重放——那正是归档"从零重建整局"陷阱的反面（票面原话）。
 //   - Relax mod / Autoplay 观战场景的"外部连续坐标源"（`getCursorPosition`/
 //     `setExternalCursorPosition`，`03-catch.md` §2.5）不在本票范围——`applyInput` 只认离散的
 //     `moveLeft`/`moveRight`/`dash` 三个动作。
@@ -30,17 +34,20 @@
 //     的占位，失败流程落地后血量归零必须真的失败。原注释保留于此说明为什么曾经有它：避免真实血量归零后
 //     `ScoreProcessor.applyResultInternal` 因为 `failedAtJudgement` 提前 return 而卡分；真正的
 //     失败流程属于 21 号票。
-//   - break 期间跳过被动掉血用的是字面 `beatmap.breaks` 区间，不是官方 `DrainingHealthProcessor.
-//     ApplyBeatmap` 里那个基于"break 前最后一个物件结束时间 ~ break 后第一个物件开始时间"展宽过的
-//     `PeriodTracker`——两者数值上非常接近（后者只是把免掉血区间往两侧展宽到最近的物件边界），
-//     本票用字面区间是已知的近似简化，不是逐字移植。
+//   - ~~break 期间跳过被动掉血用的是字面 `beatmap.breaks` 区间~~ **已于 26b-fix 号票收口**：
+//     `loadBeatmap()` 现在把 `legacyDrainObjects`（真实顶层物件起止时间）当 `topLevelObjects`
+//     传给 `healthProcessor.applyBeatmap()`，`DrainingHealthProcessor` 内部的 `computeNoDrainPeriod`
+//     （`healthProcessor.ts` 头注释）据此把每个 break 展宽成"break 前最后一个顶层物件结束时间 ~
+//     break 后第一个顶层物件开始时间"——与官方 `noDrainPeriodTracker` 逐字一致，不再是字面区间的
+//     近似简化（此前这条注释描述的是修之前的状态,已过时）。
 
 import type { Beatmap } from '../../beatmap/types.ts'
-import { HitResult, defaultMinResultFor } from '../../scoring/hitResult.ts'
+import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { CatchScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { CatchHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
-import type { ModeRuleset, ModeRulesetScoreState } from '../types.ts'
+import type { ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStack.ts'
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
 import { BASE_WALK_SPEED, BASE_DASH_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX } from './geometry.ts'
 import { arToPreemptMs } from '../../difficulty/difficultyRanges.ts'
@@ -60,6 +67,14 @@ export interface CatchInputEvent {
 export interface CatchObjectState extends CatchGameplayObject {
   judged: boolean
   result: HitResult | null
+  /** 26c 号票：这次判定真实发生的谱面时间（=检测到它的那次 `advance()` 的 `trackTimeMs`，
+   *  `judge()` 内部算好的 `judgedAtMsOf(judgementResult)`），`null` 表示尚未判定。`o.time`
+   *  是物件的名义时刻,与真实判定时刻可能差一帧（`judge()` 头注释"共同根因"）——
+   *  `resyncCatcherPosition` 用这个字段而不是 `o.time` 排序"接住"这类事件在时间轴上的位置，
+   *  与 `moveInputLog` 的 `deliveredAtMs` 用同一个时间基准，修"旁路输入日志与判定栈用的时间键
+   *  不一致"一条在 catch 判定事件自己身上的残留（property test 用 backdated 输入实测出的
+   *  discrepancy，见 `seekProperty.test.mts` catch 用例）。 */
+  judgedAtMs: number | null
 }
 
 export class CatchRuleset implements ModeRuleset {
@@ -72,8 +87,6 @@ export class CatchRuleset implements ModeRuleset {
   private scoreProcessor = new CatchScoreProcessor()
   private healthProcessor = new CatchHealthProcessor(0, 0)
   private drainStartTimeMs = 0
-  private gameplayEndTimeMs = 0
-  private breaks: readonly { startTime: number; endTime: number }[] = []
 
   /** 23b 号票：`setGameplayRate` 推入的当前速率——catch 没有时间判定窗（`hasHitWindows` 恒
    *  false），永不生成 `hitEvents`（见类头注释），这个字段因此没有可观察效果，但接口要求四个模式
@@ -90,14 +103,42 @@ export class CatchRuleset implements ModeRuleset {
 
   private lastTrackTimeMs: number | null = null
 
+  /** 26 号票：判定栈——见 `judgementStack.ts` 头注释。 */
+  private judgementStack = new JudgementStack()
+  /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
+  private soundListener: RulesetSoundListener | null = null
+
+  setSoundListener(listener: RulesetSoundListener | null): void {
+    this.soundListener = listener
+  }
+
+  /** 26b 号票：每一次真实移动/冲刺按键的原始记录（含按下与松开），镜像 `TaikoRuleset.pressLog`/
+   *  `ManiaRuleset.holdInputLog` 同一个理由——`catcherXState`/`moveLeftPressed`/`moveRightPressed`/
+   *  `dashPressed` 是纯粹由按键历史经 `advance()` 逐帧物理积分出的连续状态，不受 `JudgementStack`
+   *  管辖。26d 号票重写：`seekTo()` 先用 `resyncCatcherPosition` 把 `catcherXState` 重新积分到
+   *  `drainReferenceTimeMs`（=F0，弹栈后剩下的最新真实 `advance()` 时刻，不是 `targetMs`/M——
+   *  理由见 `seekTo()` 方法头注释），再从 F0 起按 `1000/60ms` 分步调用 `advance()`，每步之前把
+   *  `(F0,targetMs]` 里到期的 `moveInputLog` 记录写回三个按下布尔量——成本随按键次数+物件数+
+   *  (targetMs-F0)/16.67ms 步数变化，不是归档那种"从零重放整局判定/计分"。
+   *
+   *  26c 号票：`deliveredAtMs` 取代原始 `timeMs` 当截断/重放排序键——修"旁路输入日志与判定栈用
+   *  的时间键不一致"一条（catch 810.5/304、356/352 复现）。`advance()` 里 `moveCatcher(dt)`
+   *  只在每次 `advance()` 调用时读取"当前"的按下布尔量整体积分一段：无论 `applyInput` 带着多早
+   *  （回溯修正）或多晚的 `input.timeMs`,这次按键真正开始影响物理积分的时刻都是"这次 `applyInput`
+   *  被调用时、下一次 `advance()` 之前的那一刻"——也就是当前的 `lastTrackTimeMs`（从未 `advance()`
+   *  过时取 0，等价"游戏刚开始，还没有任何一帧发生过"）。`timeMs` 仍然保留在记录里（没有别的
+   *  消费方，纯粹诚实记录"这次按键真实发生在哪一刻"）。 */
+  private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction; pressed: boolean }> = []
+
   loadBeatmap(beatmap: Beatmap): void {
     this.circleSize = beatmap.difficulty.circleSize
     this.catchWidthHalf = catchHalfWidth(this.circleSize)
     this.preemptMs = arToPreemptMs(beatmap.difficulty.approachRate)
 
     const { objects, legacyDrainObjects } = convertBeatmapToCatchObjects(beatmap)
-    this.objects = objects.map((o) => ({ ...o, judged: false, result: null }))
+    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null }))
     this.judgedCount = 0
+    this.judgementStack = new JudgementStack()
 
     this.catcherXState = PLAYFIELD_WIDTH / 2
     this.moveLeftPressed = false
@@ -107,6 +148,7 @@ export class CatchRuleset implements ModeRuleset {
     this.hyperDashDirection = 0
     this.hyperDashTargetPosition = -1
     this.lastTrackTimeMs = null
+    this.moveInputLog = []
 
     const descriptors: JudgementDescriptor[] = this.objects.map((o) => ({
       maxResult: o.maxResult,
@@ -116,16 +158,17 @@ export class CatchRuleset implements ModeRuleset {
     }))
 
     this.scoreProcessor = new CatchScoreProcessor()
-    // catch 没有时间判定窗（纯位置判定）——恒不记录 hitEvents，让"命中事件恒为空"这条数据契约
-    // 在源头就成立（19 号票验收条第 3 条），而不是靠调用方每次都记得过滤。本实例永远不调用
-    // `revertResult`（见类头"有意的范围缩减"：不支持 seek），所以 `trackHitEvents=false` 触发的
-    // "revertResult 必须抛错"分支不会被打到。
-    this.scoreProcessor.trackHitEvents = false
+    // 26 号票：`trackHitEvents` 改回默认 true——`ScoreProcessor.revertResult()` 在
+    // `trackHitEvents=false` 时无条件抛错（见 `scoreProcessor.ts` 头注释），`seekTo()` 需要它。
+    // 这不影响"命中事件恒为空"这条对外契约（19 号票验收条第 3 条）：`get hitEvents()`（下方）仍然
+    // 硬编码返回 `[]`,那是 catch 专属的、面向"命中误差条/热力图"消费方的语义化空值——`Results.svelte`
+    // 也用 `mode === 'catch'` 直接跳过时间类统计（`showTimingStats`），不读 `getScoreState().
+    // hitEvents` 的长度来判断"有没有命中窗口"，所以 `scoreProcessor.hitEvents` 内部从空数组变成
+    // 会被 push/pop 的数组（`timeOffsetMs` 恒 0，语义上没有意义,只用于让 `revertResult` 有东西可弹）
+    // 不是一次可观察的行为回归。
     this.scoreProcessor.applyBeatmap(descriptors)
 
     this.drainStartTimeMs = this.objects.length > 0 ? this.objects[0]!.time : 0
-    this.gameplayEndTimeMs = this.objects.length > 0 ? this.objects[this.objects.length - 1]!.time : this.drainStartTimeMs
-    this.breaks = beatmap.breaks.map((b) => ({ startTime: b.startTime, endTime: b.endTime }))
 
     this.healthProcessor = new CatchHealthProcessor(this.drainStartTimeMs, 0)
     // NoFail 等价否决——见类头注释，与 `OsuRuleset` 同理。
@@ -148,11 +191,21 @@ export class CatchRuleset implements ModeRuleset {
   advance(trackTimeMs: number): void {
     if (this.lastTrackTimeMs === null) this.lastTrackTimeMs = trackTimeMs
     const dt = trackTimeMs - this.lastTrackTimeMs
+    const previousTrackTimeMs = this.lastTrackTimeMs
 
-    if (dt > 0) {
-      this.moveCatcher(dt)
-      this.applyPassiveDrain(this.lastTrackTimeMs, trackTimeMs)
-    }
+    if (dt > 0) this.moveCatcher(dt)
+    // 26b 号票：改调 `DrainingHealthProcessor.updateDrain()`（官方 `Update()` 的共享可回退移植，
+    // 见 `healthProcessor.ts` 头注释）——旧版本在这里直接改 `healthProcessor.health` 字段，不产生
+    // 任何可回退记录,`seekTo()` 只能靠"最早弹栈条目的 healthAtJudgement"近似回退,永远追不回
+    // "两次判定之间纯靠被动掉血流失的那部分血量"（本票报告"catch 被动掉血"一条复现）。
+    //
+    // 26d 号票：改成无条件调用（不再挂在 `dt > 0` 分支里）——修 opus 核实"emptylog"一条：一个
+    // 全新实例第一次 `advance()`（或 `seekTo()` 尾部第一次调用）`dt` 恒为 0，旧代码这一步完全
+    // 跳过、`drainLog` 因此永远不会有第一条记录，`seekTo()` 的 `getLastDrainLogAtMs() ?? ...`
+    // 兜底分支因此被错误触发。与 `OsuRuleset.advance()` 同款——`updateDrain()` 内部对 `dt<=0`
+    // 天然是零长度步（`currentGameplayTime===lastGameplayTime` 时扣血量为 0），无条件调用不改变
+    // 掉血结果，只是把"这一刻发生过一次真实推进"如实记进日志。
+    this.healthProcessor.updateDrain(previousTrackTimeMs, trackTimeMs)
     this.lastTrackTimeMs = trackTimeMs
 
     // `objects` 按时间升序排好（`convertBeatmapToCatchObjects` 的产出契约），一旦遇到还没到时刻的
@@ -162,7 +215,7 @@ export class CatchRuleset implements ModeRuleset {
     for (const o of this.objects) {
       if (o.judged) continue
       if (o.time > trackTimeMs) break
-      this.judge(o)
+      this.judge(o, trackTimeMs)
     }
   }
 
@@ -170,6 +223,10 @@ export class CatchRuleset implements ModeRuleset {
     if (input.action === 'moveLeft') this.moveLeftPressed = input.pressed
     else if (input.action === 'moveRight') this.moveRightPressed = input.pressed
     else if (input.action === 'dash') this.dashPressed = input.pressed
+    // 26b/26c 号票：记进 `moveInputLog`——`seekTo()` 的 `resyncCatcherPosition` 用它重新推导
+    // `catcherXState`/三个按下布尔量，见该字段与方法头注释。`deliveredAtMs` 取
+    // `this.lastTrackTimeMs`（从未 `advance()` 过时取 0）——不是 `input.timeMs`。
+    this.moveInputLog.push({ timeMs: input.timeMs, deliveredAtMs: this.lastTrackTimeMs ?? 0, action: input.action, pressed: input.pressed })
   }
 
   getScoreState(): ModeRulesetScoreState {
@@ -203,6 +260,212 @@ export class CatchRuleset implements ModeRuleset {
     this.objects = []
     this.judgedCount = 0
     this.externalGameplayRate = 1
+    this.judgementStack.clear()
+    this.moveInputLog = []
+  }
+
+  /**
+   * 26b 号票：seek——设计与 `OsuRuleset.seekTo`/`TaikoRuleset.seekTo` 同款（判定栈 LIFO 弹出 +
+   * `advance()` 单次重新推导，成本只随弹出条目数变化，不随 `targetMs` 在整曲里的绝对位置变化）。
+   *
+   * **`catcherXState`/移动按下布尔量现在参与回退**（26 号票遗留的范围缩减在这一票收口，见
+   * `moveInputLog` 字段注释与 `resyncCatcherPosition` 头注释）：`seekTo()` 自己重新推导，调用方
+   * 不再需要额外重新喂按键历史。hyperdash 状态（`hyperDashModifier`/`hyperDashDirection`/
+   * `hyperDashTargetPosition`）继续走判定栈（`judge()` 里把旧值闭包进 `undo()`），是判定驱动的
+   * 离散状态,天然适合走判定栈——`resyncCatcherPosition` 只重放"移动物理"，不重复处理这三个字段。
+   *
+   * 被动掉血的信号回退：`healthProcessor.updateDrain()` 是官方 `Update()` 的可回退移植（见
+   * `healthProcessor.ts` 头注释），用**有符号**的时间差实现"倒放自然回血"——参考时刻取"最早被
+   * 弹栈的判定条目的 `judgedAtMs`"（该判定发生时的 `health` 快照已经通过 `revertResultInternal`
+   * 正确恢复，且 `judgedAtMs` 现在等于检测到它的那次 `advance()` 的真实 `trackTimeMs`，与当时的
+   * 掉血进度标记（`lastTrackTimeMs`）完全对齐,见 `judge()` 头注释）；没有任何条目被弹栈时,用
+   * "本次 seek 之前的掉血进度标记"（`lastTrackTimeMs`，此时未被任何离散判定打断,直接从那里连续
+   * 反推到 `targetMs` 即可）。旧实现（本票修之前）根本没有这一步显式反推——`seekTo()` 只把
+   * `lastTrackTimeMs` 置空、指望"重新推进"顺带修好血量，但被动掉血从不进判定栈，无论
+   * `lastTrackTimeMs` 置空与否，回退前后 (M,原进度] 这段被动流失的血量都从未被撤销（本票报告
+   * "catch 被动掉血"一条复现）。
+   *
+   * 26d 号票：前跳（F0<targetMs）尾巴改成分步调用 `this.advance()`，不再是"resync 到 targetMs
+   * 的最终位置 + 一次性 advance(targetMs)"——被 opus 核实的两个具体缺陷都出在这个旧结构：
+   *   1. （B1）掉血与判定顺序：旧代码先 `stepDrainTo()` 把整段掉血做完，再靠 `advance(targetMs)`
+   *      一次性判定 (F0,targetMs] 里的全部水果/水滴，与逐帧播放"每步都先掉血再判定这一步到期的
+   *      物件"不等价——`catchbound`/`fwdorder.mts` 实测差异。
+   *   2. （B3）接盘位置：`resyncCatcherPosition(targetMs)` 直接把 `catcherXState` 算到"targetMs
+   *      时刻的最终位置"，随后 `advance(targetMs)` 用这个**已经到位的最终位置**去判定 (F0,
+   *      targetMs] 里所有水果/水滴的"接住/漏接"——而这些水果本该在接盘还在半路上的时候依次判定。
+   *      `catchpath.mts`实测：按住右移、seekTo(1000→2000)，旧实现给分数 0（全部 miss），逐帧
+   *      给 419947（接住 4 个）。`CatchRuleset.judge()` 读的是 `judge()` 被调用那一刻的
+   *      `catcherXState`（类字段/`judge()` 头注释"共同根因"），不是判定发生的名义时刻。
+   *
+   * 新结构：`resyncCatcherPosition` 只重放到 `drainReferenceTimeMs`（=F0，见下）——这是"最近一次
+   * 真实 `advance()` 调用的时刻"，此时 `this.hyperDashModifier`/`Direction`/`TargetPosition`
+   * （真实字段，走判定栈）已经被上面的 `popAbove`+`undo()` 精确恢复到 F0 时刻应有的值（可证：
+   * 每条判定的 `judgedAtMs` 恒等于产生它的那次 `advance()` 调用的 `trackTimeMs`，也恒是
+   * `drainLog` 里的一条记录；`popDrainLogAbove(targetMs)` 弹出的是 `atMs>targetMs` 的记录，
+   * 剩下的最大 `atMs`（=F0）因此必然 >= 任何"保留下来"的判定的 `judgedAtMs`——不存在
+   * `judgedAtMs∈(F0,targetMs]` 的已判定物件,`resyncCatcherPosition(F0)` 与真实字段因此在 F0
+   * 这一点上完全一致）。随后从 F0 到 `targetMs` 分步调用 `this.advance()`（真实方法，内部会
+   * `moveCatcher(dt)`+`updateDrain()`+`judge()`），让接盘物理、掉血、判定三者按同一份步进序列
+   * 交替生效——(F0,targetMs] 内的按键历史（`pendingMoves`）在对应的步进点重新写回
+   * `moveLeftPressed`/`moveRightPressed`/`dashPressed`，模拟"这次按键真正开始影响物理积分的
+   * 时刻"（`moveInputLog` 字段注释）。
+   */
+  seekTo(targetMs: number): number {
+    // 26b-fix 号：被动掉血回退改用 `healthProcessor.popDrainLogAbove()` +
+    // `mergeRevertSteps()` 精确重放——同 `OsuRuleset.seekTo` 同款设计,见两者头注释与
+    // `judgementStack.ts` `mergeRevertSteps` 头注释。修 opus 核实 S2c：旧实现只在回退区间两端
+    // 做一次 `updateDrain(reference, target)`,一次跨 noDrain 边界的大跳变不等于逐步积分的
+    // 逆运算。
+    const popped = this.judgementStack.popAbove(targetMs)
+    const drainPopped = this.healthProcessor.popDrainLogAbove(targetMs)
+    for (const step of mergeRevertSteps(popped, drainPopped)) {
+      if (step.kind === 'drain') {
+        this.healthProcessor.restoreHealthAbsolute(step.entry.healthBefore)
+        continue
+      }
+      const entry = step.entry
+      this.scoreProcessor.revertResult(entry.result)
+      this.healthProcessor.revertResult(entry.result)
+      entry.undo()
+    }
+    // 26c 号票：截断键改 `deliveredAtMs`（投递键），不再用原始 `timeMs`——见 `moveInputLog`
+    // 字段头注释"旁路输入日志与判定栈用的时间键不一致"一条。
+    this.moveInputLog = this.moveInputLog.filter((entry) => entry.deliveredAtMs <= targetMs)
+    // 见方法头注释：日志为空表示"这次 seek 落到了第一次真实 updateDrain 之前"，退回
+    // `drainStartTimeMs`（不是 `targetMs` 自己）——修 opus 核实"emptylog"一条，与
+    // `OsuRuleset.seekTo` 同款修法。
+    const drainReferenceTimeMs = Math.min(this.healthProcessor.getLastDrainLogAtMs() ?? this.drainStartTimeMs, targetMs)
+    this.resyncCatcherPosition(drainReferenceTimeMs)
+    this.lastTrackTimeMs = drainReferenceTimeMs
+    // (F0, targetMs] 里还没被重放进按键布尔量的历史——分步循环推进到某一步时,先把这一步之前
+    // 投递的按键事件应用上,再调用 `advance()`,复刻"applyInput 总是先于下一次 advance() 生效"
+    // 这条现场直播的天然顺序（`moveInputLog` 字段注释）。
+    const pendingMoves = this.moveInputLog.filter((entry) => entry.deliveredAtMs > drainReferenceTimeMs)
+    let moveIdx = 0
+    const SIXTY_FRAME_TIME_MS = 1000 / 60
+    let cur = drainReferenceTimeMs
+    do {
+      cur = Math.min(cur + SIXTY_FRAME_TIME_MS, targetMs)
+      while (moveIdx < pendingMoves.length && pendingMoves[moveIdx]!.deliveredAtMs <= cur) {
+        const entry = pendingMoves[moveIdx]!
+        if (entry.action === 'moveLeft') this.moveLeftPressed = entry.pressed
+        else if (entry.action === 'moveRight') this.moveRightPressed = entry.pressed
+        else this.dashPressed = entry.pressed
+        moveIdx++
+      }
+      this.advance(cur)
+    } while (cur < targetMs)
+    return popped.length
+  }
+
+  /**
+   * 26b 号票：从 `moveInputLog`（移动/冲刺按键历史）+ 已经判定过的物件（`o.judged && o.time <=
+   * targetMs`，此刻已经被判定栈回退到"从零只播放到 targetMs"应有的状态——`o.result` 决定的
+   * hyperdash 转移是否发生，与 `judge()` 里的 `canCatch` 分支完全对应）重新推导
+   * `catcherXState`/`moveLeftPressed`/`moveRightPressed`/`dashPressed`。
+   *
+   * **为什么不是"直接读官方 `CatchFramedReplayInputHandler` 的插值位置"**：官方回放帧本身携带
+   * 连续的绝对 `CatcherX` 采样（`Interpolation.ValueAt(CurrentTime, StartFrame.Position,
+   * EndFrame.Position, ...)`——`git show pinned-b11b274d:osu.Game.Rulesets.Catch/Replays/
+   * CatchFramedReplayInputHandler.cs` 已核实），本仓库的回放帧是离散的按键 press/release
+   * （`src/modes/catch/input.ts` 头注释"输入自挂",`CatchInputEvent` 形状），不携带位置——这是
+   * 架构差异，不是本票引入的缺口（写进了报告"最不确定的两处"）。本方法用"重放同一套物理模型
+   * （`moveCatcherSegment`）+ 已知的历史判定结果（不重新判定）"做等价替代：对**现场直播**
+   * （非回放）产生的按键历史，这个替代是**精确**的（同一套确定性物理，同样的时间切片不影响
+   * 线性积分的结果）；对**真实录制的回放**，由于原始录制帧率/网络抖动导致的按键时刻本身就已经
+   * 被记录进 `moveInputLog`（`patch.ts` 的录制补丁在真实 `applyInput` 调用点记录，时刻就是当时
+   * 的真实谱面时间），重放同样精确。
+   *
+   * 成本：O(按键事件数 + 已判定的 fruit/droplet 数)——都不随 `targetMs` 在整曲里的绝对位置单独
+   * 变化的"归档式从零重放判定/计分",而是与 `TaikoRuleset.recomputeSwellProgress`/
+   * `ManiaRuleset.recomputeHoldingState`（同一 26 号票已经确立的先例）同一复杂度量级：只重放
+   * 物理与已知结果，不重新调用 `scoreProcessor`/`healthProcessor`。
+   */
+  private resyncCatcherPosition(targetMs: number): void {
+    type TimelineEvent =
+      | { readonly timeMs: number; readonly kind: 'move'; readonly action: CatchAction; readonly pressed: boolean }
+      | { readonly timeMs: number; readonly kind: 'catch'; readonly object: CatchObjectState }
+
+    const events: TimelineEvent[] = []
+    // 26c 号票：这里的 `timeMs` 是重放排序/物理积分用的时间轴坐标，取 `entry.deliveredAtMs`
+    // （投递键）而不是 `entry.timeMs`（原始修正时间戳）——两者在没有回溯/乱序输入时恒等，
+    // 差异场景见 `moveInputLog` 字段头注释"旁路输入日志与判定栈用的时间键不一致"一条。
+    for (const entry of this.moveInputLog) events.push({ timeMs: entry.deliveredAtMs, kind: 'move', action: entry.action, pressed: entry.pressed })
+    // 26c 号票：排序键改用 `o.judgedAtMs`（真实判定发生时刻）而不是 `o.time`（物件名义时刻）——
+    // `judge()` 是 `advance(trackTimeMs)` 里被动检测到物件到期触发的，真实判定时刻是那次
+    // `advance()` 的 `trackTimeMs`，与物件名义时刻可能差一帧（`judge()` 头注释"共同根因"）。用
+    // 名义时刻排序会让"接住"事件在时间轴上的位置和 `moveInputLog` 的 `deliveredAtMs` 不在同一个
+    // 基准上，`seekProperty.test.mts` 的 catch 用例（backdated 输入）实测出过 catcherX 分歧。
+    // `o.judged` 恒说明 `o.judgedAtMs<=targetMs`（`seekTo()` 已经用 `judgementStack.popAbove`
+    // 撤销了 judgedAtMs>targetMs 的条目），这里不需要重复判断。
+    for (const o of this.objects) {
+      if (!o.judged) continue
+      if (o.kind === 'fruit' || o.kind === 'droplet') events.push({ timeMs: o.judgedAtMs!, kind: 'catch', object: o })
+    }
+    events.sort((a, b) => a.timeMs - b.timeMs)
+
+    this.catcherXState = PLAYFIELD_WIDTH / 2
+    this.moveLeftPressed = false
+    this.moveRightPressed = false
+    this.dashPressed = false
+    let hyperDashModifier = 1
+    let hyperDashDirection = 0
+    let hyperDashTargetPosition = -1
+    // 起点取 0 与"第一个事件时刻"里更早的一个——此刻按下状态恒为 false（`direction=0`），
+    // `moveSegment` 是 no-op，起点具体取多早不影响结果，只需要保证不晚于第一个要重放的事件。
+    let lastTimeMs = Math.min(0, events[0]?.timeMs ?? 0, targetMs)
+
+    const setHyperDash = (modifier: number, targetPosition: number): void => {
+      if (modifier <= 1 || this.catcherXState === targetPosition) {
+        hyperDashModifier = 1
+        hyperDashDirection = 0
+        hyperDashTargetPosition = -1
+      } else {
+        hyperDashModifier = modifier
+        hyperDashDirection = Math.sign(targetPosition - this.catcherXState)
+        hyperDashTargetPosition = targetPosition
+      }
+    }
+
+    const moveSegment = (dtMs: number): void => {
+      if (dtMs <= 0) return
+      const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
+      const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * hyperDashModifier
+      this.catcherXState = clampCatcherX(this.catcherXState + speed * direction * dtMs)
+      if (
+        (hyperDashDirection > 0 && hyperDashTargetPosition < this.catcherXState) ||
+        (hyperDashDirection < 0 && hyperDashTargetPosition > this.catcherXState)
+      ) {
+        this.catcherXState = hyperDashTargetPosition
+        setHyperDash(1, -1)
+      }
+    }
+
+    for (const event of events) {
+      if (event.timeMs > targetMs) break
+      moveSegment(event.timeMs - lastTimeMs)
+      lastTimeMs = event.timeMs
+      if (event.kind === 'move') {
+        if (event.action === 'moveLeft') this.moveLeftPressed = event.pressed
+        else if (event.action === 'moveRight') this.moveRightPressed = event.pressed
+        else this.dashPressed = event.pressed
+      } else {
+        const o = event.object
+        // `judge()` 只有两种结果：命中时 `o.maxResult` 本身，漏接时 `defaultMinResultFor(o.maxResult)`
+        // （必然是不同的值——fruit/droplet 的 `maxResult` 是 `Great`/`LargeTickHit`，其 `MinResult`
+        // 分别是 `Miss`/`LargeTickMiss`）——直接比较即可还原当时的 `canCatch`，不需要重新判定。
+        const canCatch = o.result === o.maxResult
+        if (canCatch && o.hyperDashTarget) {
+          const timeDifference = o.hyperDashTarget.time - o.time
+          const positionDifference = o.hyperDashTarget.x - this.catcherXState
+          const velocity = positionDifference / Math.max(1.0, timeDifference - 1000 / 60)
+          setHyperDash(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x)
+        } else {
+          setHyperDash(1, -1)
+        }
+      }
+    }
+    moveSegment(targetMs - lastTimeMs)
   }
 
   setGameplayRate(rate: number): void {
@@ -230,9 +493,10 @@ export class CatchRuleset implements ModeRuleset {
     return this.catchWidthHalf
   }
 
-  /** 19 号票验收条第 3 条："命中事件与命中窗口恒为空"——`scoreProcessor.trackHitEvents=false`
-   *  已经让内部 `hitEvents` 数组恒为空数组，这里再显式暴露只读空值供未来的命中误差条组件消费，
-   *  不需要它反过来认识 catch 没有时间窗口这件事。 */
+  /** 19 号票验收条第 3 条："命中事件与命中窗口恒为空"——这是面向"命中误差条/UR"这类时间类
+   *  消费方的语义化空值，硬编码返回 `[]`，与 `scoreProcessor.hitEvents` 内部数组是否为空无关
+   *  （26 号票之后，后者为了让 `revertResult()` 能工作而不再恒为空，见 `loadBeatmap` 头注释）。
+   *  不需要调用方反过来认识"catch 没有时间窗口"这件事。 */
   get hitEvents(): readonly [] {
     return []
   }
@@ -269,27 +533,7 @@ export class CatchRuleset implements ModeRuleset {
     }
   }
 
-  /** `DrainingHealthProcessor.Update()`：`health -= drainRate * (clamp(cur) - clamp(last))`，
-   *  两端都先夹到 `[drainStartTimeMs, gameplayEndTimeMs]`，落在字面 break 区间内的这一帧完全跳过
-   *  （见类头"有意的范围缩减"最后一条——本票用字面区间近似官方展宽过的 PeriodTracker）。 */
-  private applyPassiveDrain(lastTimeMs: number, currentTimeMs: number): void {
-    if (this.isWithinAnyBreak(currentTimeMs)) return
-
-    const clampToGameplay = (t: number): number => Math.min(this.gameplayEndTimeMs, Math.max(this.drainStartTimeMs, t))
-    const last = clampToGameplay(lastTimeMs)
-    const current = clampToGameplay(currentTimeMs)
-    const drained = this.healthProcessor.drainRate * (current - last)
-    this.healthProcessor.health = Math.min(1, Math.max(0, this.healthProcessor.health - drained))
-  }
-
-  private isWithinAnyBreak(t: number): boolean {
-    for (const b of this.breaks) {
-      if (t >= b.startTime && t <= b.endTime) return true
-    }
-    return false
-  }
-
-  private judge(o: CatchObjectState): void {
+  private judge(o: CatchObjectState, trackTimeMs: number): void {
     const canCatch = o.x >= this.catcherXState - this.catchWidthHalf && o.x <= this.catcherXState + this.catchWidthHalf
     const result = canCatch ? o.maxResult : defaultMinResultFor(o.maxResult)
 
@@ -300,9 +544,16 @@ export class CatchRuleset implements ModeRuleset {
     const init: JudgementResultInit = {
       type: result,
       maxResult: o.maxResult,
-      // catch 是纯位置判定，没有时间偏移概念——恒 0，`hasHitWindows:false` 已经让消费方
-      // （UnstableRate/误差条）不会读这个字段。
-      timeOffsetMs: 0,
+      // catch 是纯位置判定，没有时间偏移概念供 UnstableRate/误差条消费——`hasHitWindows:false`
+      // 已经让消费方不会读这个字段。**但 `judgedAtMs`（=`endTimeMs+timeOffsetMs`）不能因此恒等于
+      // `o.time`**：`judge()` 是 `advance(trackTimeMs)` 里"被动检测到物件到期"触发的（类头注释,
+      // 26b 号票"共同根因"——被动判定的真实发生时刻是检测到它的那次 `advance()`，不是物件名义
+      // 时刻）。`o.time` 与 `trackTimeMs` 的差距通常只有一帧的量级,但 `seekTo()` 的被动掉血回退
+      // （`updateDrain`）依赖 `judgedAtMs` 精确等于当时的掉血进度标记（=那次 `advance()` 的
+      // `trackTimeMs`,`advance()` 里 `applyPassiveDrain`/`lastTrackTimeMs` 更新与这里的判定循环
+      // 共享同一个 `trackTimeMs`）——差一帧就会导致回退后的血量与"从零只播放到 M"对不上（`own.mts`
+      // "catch drain" 复现，见本票报告）。
+      timeOffsetMs: trackTimeMs - o.time,
       endTimeMs: o.time,
       gameplayRate: this.getGameplayRate(),
       position: { x: o.x, y: 0 },
@@ -310,10 +561,21 @@ export class CatchRuleset implements ModeRuleset {
       hasHitWindows: false,
     }
     const judgementResult: JudgementResult = createJudgementResult(init)
+    o.judgedAtMs = judgedAtMsOf(judgementResult)
     // 固定顺序（对照官方 Player.cs，见 `src/scoring/scoreProcessor.ts` 头注释）：HealthProcessor
     // 先跑，ScoreProcessor 要读它写入的 failedAtJudgement。
     this.healthProcessor.applyResult(judgementResult)
     this.scoreProcessor.applyResult(judgementResult)
+    // 28b 号票：接住时发声——`DrawableCatchHitObject` 没有覆写 `PlaySamples`，走基类
+    // `DrawableHitObject.PlaySamples`（`:494/:612`，只在命中态播）,与 osu! 命中圈同一条路径。
+    // `samples` 见 `CatchGameplayObject.samples` 头注释的范围缩减（JuiceStream 各节点共用同一份）。
+    this.soundListener?.({ kind: 'judgement', result: judgementResult, samples: isHit(result) ? o.samples : [], position: Math.max(0, Math.min(1, o.x / 512)) })
+
+    // 26 号票：冲刺（hyperdash）状态快照——`setHyperDashState()`（下方 `Catcher.OnNewResult` 分支）
+    // 是这三个字段唯一的写入点，回退前先把旧值闭包进 `undo()`。
+    const previousModifier = this.hyperDashModifier
+    const previousDirection = this.hyperDashDirection
+    const previousTarget = this.hyperDashTargetPosition
 
     // `Catcher.OnNewResult`：tinyDroplet 恒不影响 hyperdash 状态（"droplet doesn't affect hyperdash
     // state" 官方注释原文特指 TinyDroplet，普通 droplet 会）；banana 同样不参与（它从不携带
@@ -328,5 +590,19 @@ export class CatchRuleset implements ModeRuleset {
         this.setHyperDashState()
       }
     }
+
+    this.judgementStack.push({
+      judgedAtMs: judgedAtMsOf(judgementResult),
+      result: judgementResult,
+      undo: () => {
+        o.judged = false
+        o.result = null
+        o.judgedAtMs = null
+        this.judgedCount--
+        this.hyperDashModifier = previousModifier
+        this.hyperDashDirection = previousDirection
+        this.hyperDashTargetPosition = previousTarget
+      },
+    })
   }
 }

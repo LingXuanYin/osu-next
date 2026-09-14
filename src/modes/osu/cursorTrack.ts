@@ -13,6 +13,12 @@ export interface CursorSample {
   readonly x: number
   readonly y: number
   readonly timeMs: number
+  /** 26c 号票：这次采样被 `OsuRuleset.applyInput` 处理（=投递）时的"投递键"——
+   *  `OsuRuleset.deliveryKeyMs()` 的返回值，单调不减的运行时最大值，不是原始 `timeMs`。只供
+   *  `truncateAfter()` 判断"这个样本算不算落在 seek 落点 M 的未来"用，`positionAt`/
+   *  `samplesAfterSeq` 等物理积分路径继续读 `timeMs`（转盘旋转量必须用真实指针采样时刻插值，
+   *  不能用投递键）。见 `truncateAfter` 头注释"旁路日志时间键不一致"一段。 */
+  readonly deliveredAtMs: number
   /** 记录顺序号，全局单调递增，`trim()` 不会重排也不会复用。转盘积分靠它标记"消费到哪了"，
    *  **不能用时间当游标**——见 `samplesAfterSeq` 的注释。 */
   readonly seq: number
@@ -21,6 +27,10 @@ export interface CursorSample {
 interface DownInterval {
   start: number
   end: number | null // null = 仍处于按下状态
+  /** 26c 号票：`start`/`end` 对应事件被投递时的键，`truncateAfter` 用它判断区间要不要保留/
+   *  截断，语义同 `CursorSample.deliveredAtMs`。 */
+  startDeliveredAtMs: number
+  endDeliveredAtMs: number | null
 }
 
 export class CursorTrack {
@@ -29,23 +39,29 @@ export class CursorTrack {
   private nextSeq = 0
 
   /** 记录一次光标位置采样（不改变按下状态）。`timeMs` 应当单调不减——若因为多个输入源交织
-   *  收到一个比已知最新样本更早的时间戳，直接丢弃（避免破坏 `positionAt` 依赖的有序前提）。 */
-  recordMove(x: number, y: number, timeMs: number): void {
+   *  收到一个比已知最新样本更早的时间戳，直接丢弃（避免破坏 `positionAt` 依赖的有序前提）。
+   *  `deliveredAtMs`（26c 号票新增参数）：调用方（`OsuRuleset.applyInput`）算好的投递键，供
+   *  `truncateAfter` 使用——不传时退化为 `timeMs` 本身（`OsuRuleset` 之外的调用方/测试沿用旧
+   *  行为，两者在没有乱序/回溯输入时恒等）。 */
+  recordMove(x: number, y: number, timeMs: number, deliveredAtMs: number = timeMs): void {
     const last = this.samples[this.samples.length - 1]
     if (last && timeMs < last.timeMs) return
-    this.samples.push({ x, y, timeMs, seq: this.nextSeq++ })
+    this.samples.push({ x, y, timeMs, deliveredAtMs, seq: this.nextSeq++ })
   }
 
-  recordDown(x: number, y: number, timeMs: number): void {
-    this.recordMove(x, y, timeMs)
+  recordDown(x: number, y: number, timeMs: number, deliveredAtMs: number = timeMs): void {
+    this.recordMove(x, y, timeMs, deliveredAtMs)
     const open = this.downIntervals[this.downIntervals.length - 1]
-    if (!open || open.end !== null) this.downIntervals.push({ start: timeMs, end: null })
+    if (!open || open.end !== null) this.downIntervals.push({ start: timeMs, end: null, startDeliveredAtMs: deliveredAtMs, endDeliveredAtMs: null })
   }
 
-  recordUp(x: number, y: number, timeMs: number): void {
-    this.recordMove(x, y, timeMs)
+  recordUp(x: number, y: number, timeMs: number, deliveredAtMs: number = timeMs): void {
+    this.recordMove(x, y, timeMs, deliveredAtMs)
     const open = this.downIntervals[this.downIntervals.length - 1]
-    if (open && open.end === null) open.end = timeMs
+    if (open && open.end === null) {
+      open.end = timeMs
+      open.endDeliveredAtMs = deliveredAtMs
+    }
   }
 
   /** 任意历史时刻的光标位置——已知采样点之间线性插值，超出范围夹到最近端点。没有任何采样时
@@ -103,5 +119,52 @@ export class CursorTrack {
   trim(beforeMs: number): void {
     while (this.samples.length > 1 && this.samples[1]!.timeMs < beforeMs) this.samples.shift()
     this.downIntervals = this.downIntervals.filter((iv) => iv.end === null || iv.end >= beforeMs)
+  }
+
+  /**
+   * 26 号票：`OsuRuleset.seekTo(targetMs)` 专用——丢弃 `timeMs > targetMs` 的采样/按下区间。
+   *
+   * 与本文件头注释里"`advance()` 不再逐帧 `trim()`"是两件不同的事：那条决定说的是**正常前进**
+   * 过程中不能把历史采样丢掉（否则倒放后再查询会拿不回来）；这里说的是**倒放本身发生的那一刻**，
+   * 未来（>targetMs）的采样必须清空——调用方按照 `types.ts` 里 `ModeRuleset.seekTo` 的约定，
+   * 会在回退之后重新喂 `(targetMs, 原进度]` 区间的真实输入/回放帧来恢复连续状态（`ReplayPlayer.
+   * seekTo` + `advanceTo`）,这些重新喂入的移动/按下事件会重新调用 `recordMove`/`recordDown`——
+   * 如果旧的同一时段采样还留在这里,会与新喂入的采样同时存在。
+   *
+   * **诚实的实测结论**（2026-09-13 review，不要夸大）：`recordMove()` 自己已经带了一条保护——
+   * "时间戳必须单调不减，更早的直接丢弃"（见该方法头注释）,这条保护恰好让"重新喂入与历史完全
+   * 相同的回放帧"（`ReplayPlayer` 的真实场景，帧数据本来就是同一份历史）这种最常见的用法天然
+   * 幂等：re-feed 的采样时间戳全都不晚于"回退前已经推进到的位置"这个旧尾巴,会被 `recordMove`
+   * 自己吞掉，不会真的产生重复样本——实测过（`OsuRuleset.seek.test.mts` 那条按 `ReplayPlayer`
+   * 真实调用顺序重新喂的用例）即使不截断也通过。真正需要这个方法兜底的是两类没有被那条用例覆盖
+   * 到的情况：(1) 有界内存——不截断的话反复来回拖动会让 `samples`/`downIntervals` 只增不减；
+   * (2) `recordDown`/`recordUp` 维护的 `downIntervals` 没有 `recordMove` 那样的单调保护,如果
+   * 某次 re-feed 的按下/松开边界与历史记录不是逐帧字节相同（例如未来允许"编辑回放"这类功能），
+   * 就可能产生真正的重复区间。这里按下即改，不等真出问题——但如实标注：本票验收用的测试没有
+   * 实测出"不截断就会算错"的具体数字,不能写成"修复了一个已验证的 bug"。
+   */
+  /**
+   * 26c 号票：截断键从 `timeMs`（原始/可回溯的修正时间戳）改成 `deliveredAtMs`（投递键）——
+   * 修 opus 核实"旁路输入日志与判定栈用的时间键不一致"一条。`OsuRuleset.applyInput` 里输入
+   * 延迟回推（`InputCapture.ts:96` 的 `correctedTrackTimeMs`）会让 `timeMs` 早于它实际被处理
+   * 的那一帧——按 `timeMs` 截断会把"seek(M) 之前已经真实处理过、只是时间戳回溯到 M 之前"的样本
+   * 判定为"落在 M 的未来"而错误丢弃/保留，导致现场路径上 `seekTo(M)` 与"只播放到 M"不等价（本票
+   * 报告同一条：catch/mania 的旁路日志已经改成按投递键截断，`CursorTrack` 是第四处）。
+   */
+  truncateAfter(targetMs: number): void {
+    this.samples = this.samples.filter((s) => s.deliveredAtMs <= targetMs)
+    // 起点在 targetMs 之后的区间整段属于被丢弃的未来，直接扔掉。起点不晚于 targetMs、但
+    // 已知的闭合时刻晚于 targetMs（或尚未闭合）的区间——"到 targetMs 为止是否已经松开"这个信息
+    // 本身就落在被丢弃的未来里，不能捏造成"已经在 targetMs 松开"（那会在 re-feed 补上真实
+    // recordUp 之前的这一小段错误地判定为"没有按住"）,唯一诚实的表达是"重新变成尚未闭合"，
+    // 交给后续 `recordDown`/`recordUp` 的 re-feed 去正确续上（`recordDown` 见到未闭合区间时
+    // 不会重开一段新的，语义上与"一直按到现在"完全等价）。
+    this.downIntervals = this.downIntervals
+      .filter((iv) => iv.startDeliveredAtMs <= targetMs)
+      .map((iv) =>
+        iv.endDeliveredAtMs === null || iv.endDeliveredAtMs > targetMs
+          ? { start: iv.start, end: null, startDeliveredAtMs: iv.startDeliveredAtMs, endDeliveredAtMs: null }
+          : iv,
+      )
   }
 }

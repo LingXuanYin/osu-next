@@ -125,3 +125,8 @@ export async function reconcileLibrary(
 
   return { rebuilt, pruned, failed }
 }
+
+export async function deleteBeatmapSet(store: LibraryStore, setId: string): Promise<void> {
+  await store.raw.del(setId)
+  await store.meta.del(setId)
+}

@@ -1,0 +1,208 @@
+<script lang="ts">
+  // 38 号票：统一通知通道的视觉呈现——`src/shell/notifications.ts` 的唯一 UI 消费方。
+  // draft `12-shell-navigation.md` §2.5：单一可堆叠队列，不是历史中心；进度类随操作更新，
+  // 一次性类（error/info）到时自动消失或被手动关闭。
+  //
+  // **核实方证伪 #1 修复**：`design/` 下没有通知托盘的稿子——**无稿，照官方结构**：
+  // 视觉形状照 `osu.Game/Overlays/Notifications/NotificationOverlayToastTray.cs` 的
+  // 堆叠 toast 卡片，令牌取自 `design/_tokens.css`，色值/间距自定，不逐像素复刻官方。
+  //
+  // **第三修复轮修复（核实方证伪第二轮 refuted 项 #5）**：上一轮把锚点从右上角改成了右下角，
+  // 理由是"官方那块屏幕区域永远不会有游戏内容"——核实方指出这是编造的：官方 toast 托盘同样叠在
+  // 选歌界面（`SongSelect`）之上，`ReceivePositionalInputAt` 只在卡片范围内接收输入正是官方为
+  // "toast 会盖住下面的内容"这个已知事实设计的机制，不是"永远不会盖到东西"的前提。这里改回照
+  // 官方几何，不再为"不遮挡"编造理由：
+  //   - `NotificationOverlay.cs`：`public const float WIDTH = 320;`，`X = WIDTH; Width = WIDTH;`，
+  //     构造时 `Anchor = Anchor.TopRight; Origin = Anchor.TopRight`（`OsuGame.cs:1204-1208`
+  //     `loadComponentSingleFile<INotificationOverlay>(Notifications.With(d => { d.Anchor =
+  //     Anchor.TopRight; d.Origin = Anchor.TopRight; }), ...)`）——320 宽，贴着视口右边缘。
+  //   - `NotificationOverlayToastTray.cs`：`Origin = Anchor.TopRight`（`NotificationOverlay.cs`
+  //     构造 `toastTray` 时设置），`RelativeSizeAxes = Axes.X`（占满父容器整个 320 宽），
+  //     `Padding = new MarginPadding(20)`——卡片在 320 宽的框内四边各缩进 20px（卡片自身宽度
+  //     320-40=280）。
+  //   - 垂直位置：`OsuGame.cs:1723` `overlayOffsetContainer.Padding = new MarginPadding { Top =
+  //     toolbarOffset }`（`toolbarOffset = Toolbar.Position.Y + Toolbar.DrawHeight`），
+  //     `NotificationOverlay` 挂在 `overlayOffsetContainer` 下的 `rightFloatingOverlayContent`
+  //     里（`OsuGame.cs:1141-1148`）——托盘顶边紧贴工具栏底边，`Toolbar.HEIGHT = 40`
+  //     （`osu.Game/Overlays/Toolbar/Toolbar.cs:26`）与本项目 `--toolbar-height: 2.5rem`（40px）
+  //     一致。
+  //   - 堆叠顺序：`NotificationOverlayToastTray.Post()` 给新通知的 `depth = runningDepth`
+  //     （递增，未 `DisplayOnTop` 时不取负）；`CompositeDrawable.Compare()`（`git show
+  //     pinned-framework-2026.629.0:osu.Framework/Graphics/Containers/CompositeDrawable.cs:400`）
+  //     `y.Depth.CompareTo(x.Depth)`——depth 越高排序越靠前，即越新的通知在 `FillFlowContainer`
+  //     的 flow 顺序里越靠前（对 `Direction.Vertical` 就是越靠上）。本模块的 `items`（`Map`，
+  //     插入序）配合 `flex-direction: column-reverse` 得到同样的效果：数组末尾（最新）渲染在
+  //     容器顶端——这是上一轮就选对的部分，没有变。
+  //
+  // 官方那块屏幕区域确实会盖到 `SongSelect` 的内容（`ss-details` 详情面板/排行榜标签）——
+  // 这不是需要修的 bug，"卡片之外的区域点击穿透"（`.notification-tray` 自己 `pointer-events:
+  // none`，只有 `.notification-item` 卡片 `pointer-events: auto`）才是官方给出的、也是本模块
+  // 一直保留的机制。见 `tests/shell-toolbar-jukebox.spec.ts` 里断言官方几何 + 卡片外区域点击
+  // 穿透的回归用例（不再断言"与任何控件都不重叠"）。
+  //
+  // 挂载点：本组件是常驻壳层的一部分（不是"屏幕"），固定在视口角落，跨屏幕共享同一份
+  // `notifications.ts` 单例状态——不需要由父组件传入任何数据，`onMount` 自己订阅。
+  import { onMount } from 'svelte'
+  import { subscribe, dismiss, getAll, pauseAutoDismiss, resumeAutoDismiss, subscribeTrayVisible, isTrayVisible, type NotificationItem } from './notifications.ts'
+
+  interface Props {
+    /** **第四修复轮修复**：官方 `OsuGame.cs:183` `toolbarOffset = Toolbar.Position.Y +
+     *  Toolbar.DrawHeight`——托盘的垂直偏移量跟着工具栏自己的位置走，不是写死的常量。工具栏隐藏时
+     *  （`Toolbar.Position.Y` 与 `DrawHeight` 的组合效果等价于工具栏这块空间不存在）托盘应该贴到
+     *  视口顶边（`top: 0`），不是继续空出一条工具栏高度的空白。上一轮 `top: var(--toolbar-height)`
+     *  是写死的，从未随 `App.svelte` 的 `hidden`（游玩中 `screen.name === 'play'`、Ctrl+T
+     *  `toolbarHidden`）变化——调用方原样传同一个布尔表达式即可，本组件不需要知道"为什么"隐藏。 */
+    toolbarHidden?: boolean
+  }
+  let { toolbarHidden = false }: Props = $props()
+
+  // 与本仓「模块级 Map + 订阅者集合」单例的既有约定一致（`src/settings/store.ts` + 其消费方
+  // `FpsMeter.svelte`/`KeybindsPanel.svelte` 等）：`subscribe()` 只推送**之后**的变更，不会在
+  // 订阅那一刻重放当前快照。初值必须用同步的 `getAll()` 现取一次——否则任何在本组件挂载**之前**
+  // 已经存在的通知（例如壳层自身还在初始化、另一处代码抢先 `pushError` 了一条）会被吞掉，直到
+  // 下一次变更才第一次显示，这正是本文件自己要杜绝的那类"技术上没丢、但用户看不到"的静默失败。
+  let items = $state<readonly NotificationItem[]>(getAll())
+  // 核实方证伪 #8：工具栏通知入口现在是真正可交互的收起/展开开关（见 `notifications.ts`
+  // `toggleTrayVisible` 头注释）——本组件只是它的一个渲染视图，不持有这份状态本身。
+  let visible = $state(isTrayVisible())
+
+  onMount(() => {
+    const unsub = subscribe((next) => {
+      items = next
+    })
+    const unsubVisible = subscribeTrayVisible((next) => {
+      visible = next
+    })
+    return () => {
+      unsub()
+      unsubVisible()
+    }
+  })
+
+  function progressPercent(item: NotificationItem): number | null {
+    if (!item.progress || item.progress.total <= 0) return null
+    return Math.min(100, Math.round((item.progress.current / item.progress.total) * 100))
+  }
+</script>
+
+{#if visible}
+  <div class="notification-tray" class:toolbar-hidden={toolbarHidden} data-testid="notification-tray" aria-live="polite">
+    {#each items as item (item.id)}
+      <div
+        class="notification-item"
+        class:is-error={item.kind === 'error'}
+        class:is-progress={item.kind === 'progress'}
+        class:is-info={item.kind === 'info'}
+        role="group"
+        aria-label={item.kind === 'error' ? '错误通知' : item.kind === 'progress' ? '进度通知' : '提示通知'}
+        data-testid="notification-item"
+        data-kind={item.kind}
+        onpointerenter={() => pauseAutoDismiss(item.id)}
+        onpointerleave={() => resumeAutoDismiss(item.id)}
+      >
+        <p class="message">{item.message}</p>
+        {#if item.kind === 'progress' && item.progress && !item.done}
+          {@const pct = progressPercent(item)}
+          <div class="progress-track" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
+            {#if pct !== null}
+              <div class="progress-fill" style:width="{pct}%"></div>
+            {/if}
+          </div>
+        {/if}
+        {#if item.kind !== 'progress' || item.done}
+          <button type="button" class="dismiss" onclick={() => dismiss(item.id)} data-testid="notification-dismiss" aria-label="关闭通知">×</button>
+        {/if}
+      </div>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  .notification-tray {
+    position: fixed;
+    /* 第三修复轮：官方几何——`Anchor`/`Origin` 都是 `TopRight`，紧贴工具栏底边、贴视口右边缘，
+     * `WIDTH = 320`，`Padding(20)`（卡片在 320 宽的框内缩进 20px，见上面 script 块头注释引用的
+     * 三处官方常量/行号）。`column-reverse` 沿用不变——数组末尾（最新一条）渲染在容器顶端，
+     * 对应官方"depth 越高越靠前"排序出的"新通知在上"。 */
+    top: var(--toolbar-height, 2.5rem);
+    right: 0;
+    z-index: 60;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: var(--space-xs);
+    width: 320px;
+    padding: 20px;
+    /* 通知区最高不超过视口剩余高度，堆叠再多也不会长出视口底边——官方没有这条（`AutoSizeAxes.Y`
+     * 无限向下长），但没有滚动兜底的话卡片堆多了会直接被裁掉看不见，比"官方没有的一条上限"更糟。 */
+    max-height: calc(100vh - var(--toolbar-height, 2.5rem));
+    overflow-y: auto;
+    pointer-events: none;
+  }
+
+  /* 第四修复轮：工具栏隐藏时（`toolbarHidden` prop，见上面 script 头注释）跟着贴到视口顶边——
+   * 官方 `toolbarOffset` 本来就是随工具栏位置算出来的，不是一个与工具栏可见性无关的常量。 */
+  .notification-tray.toolbar-hidden {
+    top: 0;
+    max-height: 100vh;
+  }
+
+  .notification-item {
+    /* 必须是定位上下文——`.dismiss` 是 `position: absolute`，若这里不设 `position` 它会一路
+     * 找到 `.notification-tray`（`position: fixed`）身上去，导致所有卡片的关闭按钮叠在同一个
+     * 像素点（发现于视觉验证轮：三条通知只看得到一个 `×`）。 */
+    position: relative;
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+    padding: var(--space-sm) var(--space-md);
+    background: var(--surface-3);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  }
+
+  .is-error {
+    border-color: var(--judgement-miss, #ff4d6d);
+  }
+
+  .message {
+    margin: 0;
+    font-size: 0.875rem;
+    padding-right: var(--space-lg);
+    position: relative;
+  }
+
+  .progress-track {
+    height: 0.25rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-5);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--text-primary);
+    transition: width var(--duration-fast, 300ms) var(--ease-out-cubic, ease);
+  }
+
+  .dismiss {
+    position: absolute;
+    top: var(--space-xs);
+    right: var(--space-xs);
+    width: 1.25rem;
+    height: 1.25rem;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    line-height: 1;
+    font-size: 1rem;
+  }
+
+  .dismiss:hover {
+    color: var(--text-primary);
+  }
+</style>

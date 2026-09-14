@@ -16,8 +16,12 @@
   // 本文件用 `ResultsScoreState = ModeRulesetScoreState & Partial<ResultsExtraState>` 接（见
   // `./resultsTypes.ts`），三个新字段全部可选——今天不改 `src/modes/`/`Gameplay.svelte`/
   // `App.svelte` 也能编译通过、正常显示核心数字，接线代码在本票最终报告里给 leader。
+  import { onMount } from 'svelte'
   import type { RulesetId } from '../beatmap/types.ts'
+  import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
   import type { ResultsScoreState } from './resultsTypes.ts'
+  import { jukebox } from '../shell/jukebox.ts'
+  import { attachBeatSync, type BeatSyncHandle } from '../shell/beatSync.ts'
   import { computeRankDisplay } from './resultsRank.ts'
   import { computeBreakdown, judgementLabel, judgementSlug, judgementColourVar } from './resultsBreakdown.ts'
   import { computeHistogramBins, histogramPeak, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
@@ -40,9 +44,25 @@
     circleSize?: number
     /** 本局是否开启 Hidden 或 Flashlight——评级银色化用（22 号票"核心 mod"落地前恒 false）。 */
     hasHiddenOrFlashlight?: boolean
+    /** 38 号票核实方证伪 #7：draft `12-shell-navigation.md` §2.8 说结算页的节拍源是"刚打完的那张
+     *  谱面"，不是点唱机当前在播的曲目——这两者可能是完全不同的两首歌（点唱机自选歌页起就可能在
+     *  放别的预览曲）。`App.svelte` 是路由方，从 `handleFinish` 拿到的 `screen.beatmap.controlPoints`
+     *  原样传下来。
+     *
+     *  **刻意不通过 `jukebox.setQueue()/play()` 把这首刚打完的谱面接进点唱机再读
+     *  `jukebox.beatSyncSource()`**：draft §2.3「退出游玩回到壳层屏幕后点唱机从暂停处恢复或换下
+     *  一首……不得产生两条同时播放的音轨」是"恢复此前在选歌页选的那份点唱机队列"，不是"把刚打完
+     *  的谱面塞进去顶替它"；结算页也不需要真的放这首歌的音频（`Gameplay.svelte` 卸载时已经
+     *  `clock.dispose()`），只需要它的节拍数据用于视觉呼吸。这里没有播放任何音频，只用一个从挂载
+     *  时刻起算的合成时钟（见下面 `onMount`）配这份 `controlPoints` 算相位——不产生第二路音轨，
+     *  也不打断点唱机原有的队列/播放状态。
+     *
+     *  缺省时（例如未来有调用方还没升级）回退到 `jukebox.beatSyncSource()`，与旧行为一致，
+     *  不是破坏性变更。 */
+    controlPoints?: ControlPointInfo
     onBack: () => void
   }
-  let { state, mode, circleSize, hasHiddenOrFlashlight = false, onBack }: Props = $props()
+  let { state, mode, circleSize, hasHiddenOrFlashlight = false, controlPoints, onBack }: Props = $props()
 
   const rankDisplay = $derived(computeRankDisplay(state.rank, state.hasFailed, hasHiddenOrFlashlight))
 
@@ -106,9 +126,39 @@
     if (ms > 0) return `落后 ${rounded}ms`
     return `0.00ms`
   }
+
+  // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。
+  // **核实方证伪 #7 修复**：节拍源现在是 `controlPoints` prop（"刚打完的这份谱面"，见其头注释），
+  // 不是点唱机当前在播的曲目——之前 `App.svelte` 从未传过这个 prop，本文件读 `jukebox`，导致
+  // 结算页恒为静息态（点唱机默认没在任何东西上播放）。没有传 `controlPoints` 时回退到
+  // `jukebox.beatSyncSource()`，保持向后兼容。
+  //
+  // 相位需要一个"此刻播放到谱面的第几毫秒"——结算页没有真的在放这份谱面的音频（游玩已经结束，
+  // `Gameplay.svelte` 卸载时已经 `clock.dispose()`），这里用一个从组件挂载时刻起算的合成时钟
+  // （`performance.now() - mountedAtMs`），配合 `controlPoints` 的真实 timing points 算出节拍相位
+  // ——效果是"这份谱面的鼓点节奏"，不要求与游玩时具体停在哪个时间点对齐（结算页本来就没有一个
+  // 有意义的"当前播放位置"可言）。
+  // 注意：这里不能用 `$state(null)`——本文件的 props 里已经有一个叫 `state` 的变量
+  // （`ResultsScoreState`），Svelte 5 编译器一旦在同一个 `<script>` 里同时看到局部变量 `state`
+  // 与任何 `$state(...)` 调用，会把后者的 `$state` 误判成"对名为 state 的 store 做自动订阅"
+  // （`store_rune_conflict`），导致全文件所有 `state.xxx` 属性访问都编译失败。`rootEl` 只在
+  // `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
+  let rootEl: HTMLElement | null = null
+  let beatHandle: BeatSyncHandle | null = null
+
+  onMount(() => {
+    const mountedAtMs = performance.now()
+    if (rootEl) {
+      beatHandle = attachBeatSync(rootEl, () => {
+        if (controlPoints) return { controlPoints, trackTimeMs: performance.now() - mountedAtMs }
+        return jukebox.beatSyncSource()
+      })
+    }
+    return () => beatHandle?.detach()
+  })
 </script>
 
-<main data-testid="results" class="enter">
+<main data-testid="results" class="enter" bind:this={rootEl}>
   <h1>结算</h1>
 
   <div class="rank" class:silver={rankDisplay.silver} style:color={`var(${rankDisplay.cssVar})`} data-testid="results-rank">
@@ -255,8 +305,33 @@
     margin: 1rem 0 2rem;
   }
 
+  /* 核实方证伪 #7a 修复：`--rank-glow` 是静态基线，`.silver` 把它抬到官方等价的 12px，非银色
+   * 评级恒为 0——这一条**永远生效**，不会被下面的节拍效果盖掉。旧版本用一条独立的
+   * `animation: ... infinite` 直接动 `text-shadow`，`animation` 的优先级高于普通声明，
+   * 于是拍子的"暗处"（`0 0 0 transparent`）会整体覆盖掉 `.rank.silver` 的静态光晕——
+   * SH/XH 的银色光晕在每次动画谷底都会消失。现在两者合并成同一条 `text-shadow` 声明，
+   * 节拍强度（`--beat-pulse`）只是在这个静态基线上**叠加**，谷底=只剩基线，不会归零。 */
+  .rank {
+    --rank-glow: 0px;
+    text-shadow: 0 0 var(--rank-glow) currentColor;
+  }
+
   .rank.silver {
-    text-shadow: 0 0 12px currentColor;
+    --rank-glow: 12px;
+  }
+
+  /* beatSync 挂载（38 号票）：`beat-live`/`idle`/`kiai` 由 `attachBeatSync` 写入 `<main>`，模板里
+   * 永远不会字面出现这几个类名——`:global()` 告诉编译器这是故意的动态选择器（同
+   * `Toolbar.svelte`/`SettingsScreen.svelte` 的注释）。`--beat-pulse` 见 `beatSync.ts` 头注释，
+   * 每帧由 JS 算出真实相位强度，不再靠一条独立的 CSS `animation` 自起时钟（核实方证伪 #3）。
+   * `prefers-reduced-motion: no-preference` 反选：默认只有静态的 `--rank-glow` 基线。 */
+  @media (prefers-reduced-motion: no-preference) {
+    main:global(.beat-live) .rank {
+      text-shadow: 0 0 calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)) currentColor;
+    }
+    main:global(.idle) .rank {
+      text-shadow: 0 0 calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)) currentColor;
+    }
   }
 
   .stats {

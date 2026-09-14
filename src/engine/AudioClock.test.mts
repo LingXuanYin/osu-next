@@ -238,6 +238,49 @@ test('seek：播放中再次调用 play() 跳到新位置并换速率，必须�
   assert.equal(clock.getCurrentTimeMs(), 5750)
 })
 
+test('26 号票 seek()：播放中调用等价于 play()，立即换速率', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  ctx.currentTime = 1
+  clock.seek(5000, 0.75)
+  assert.equal(clock.isPlaying, true, 'seek() 不应该改变播放/暂停这个二元状态')
+  assert.equal(clock.getCurrentTimeMs(), 5000)
+  assert.equal(clock.currentRate, 0.75)
+  ctx.currentTime = 2
+  assert.equal(clock.getCurrentTimeMs(), 5750)
+})
+
+test('26 号票 seek()：暂停中调用只重写定格的谱面时间，不出声、不切到播放态', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  ctx.currentTime = 1 // 谱面时间来到 1000ms
+  clock.pause()
+  assert.equal(clock.getCurrentTimeMs(), 1000)
+  assert.equal(clock.isPlaying, false)
+
+  const sourceBeforeSeek = ctx.lastBufferSource
+  clock.seek(5000, 0.75)
+
+  assert.equal(clock.isPlaying, false, '暂停中 seek() 不应该悄悄开始播放')
+  assert.equal(clock.getCurrentTimeMs(), 5000, '暂停态下读数应该跟着 seek 跳变')
+  assert.equal(ctx.lastBufferSource, sourceBeforeSeek, '不应该创建新的 source（没有真正起播）')
+
+  // 之后真正 resume：应该从 seek 落点继续，而不是跳回 seek 之前的旧暂停点——这正是本方法要
+  // 修的 bug（用 play() 代替会让 resume() 读到的 pausedTrackTimeMs 是旧值）。
+  clock.resume(1)
+  assert.equal(clock.getCurrentTimeMs(), 5000)
+  ctx.currentTime = 2
+  assert.equal(clock.getCurrentTimeMs(), 6000)
+})
+
 test('userOffsetMs getter 反映最近一次 setUserOffsetMs', async () => {
   const ctx = new FakeAudioContext()
   const clock = makeClock(ctx, { userOffsetMs: 5 })

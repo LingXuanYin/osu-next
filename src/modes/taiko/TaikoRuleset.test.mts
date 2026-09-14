@@ -387,3 +387,73 @@ test('dispose() 清空内部状态', () => {
   assert.equal(ruleset.getScoreState().totalCount, 0)
   assert.equal(ruleset.isComplete(), true)
 })
+
+// ---------------------------------------------------------------------------------------------
+// 26b-fix 号（票面第 1 条）：现场输入路径——见 `OsuRuleset.test.mts` 同名测试头注释,同一个根因。
+// ---------------------------------------------------------------------------------------------
+
+test('现场输入：advance(F) 期间产生被动 miss 之后，applyInput 收到 timeMs < F 不应该抛错（26b-fix S1）', () => {
+  const beatmap = taikoBeatmap([circle(1000, DON), circle(1500, DON)].join('\n'))
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  // 推进到 1500：obj@1000 未被击打，过期后被动判 Miss，`judgedAtMs` 精确等于这次 advance() 的 1500。
+  ruleset.advance(1500)
+  const obj0 = ruleset.objectStates[0] as import('./TaikoRuleset.ts').TaikoHitState
+  assert.equal(obj0.judged, true, '前置条件：obj@1000 已经被动判定')
+  assert.equal(obj0.result, HitResult.Miss)
+
+  // obj@1500 的按键时刻是 1497（< 上一次 advance() 的 1500）——修之前这里会抛出
+  // "JudgementStack 单调性被违反"。
+  assert.doesNotThrow(() => {
+    ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1497 })
+  }, 'S1：现场输入撞单调性检查不应该抛错')
+
+  const obj1 = ruleset.objectStates[1] as import('./TaikoRuleset.ts').TaikoHitState
+  assert.equal(obj1.judged, true, 'obj@1500 应该被这次输入判定')
+  assert.equal(obj1.result, HitResult.Great, 'timeOffsetMs 必须保持真实值 -3，不受 judgedAtMs 钳位影响')
+
+  const state = ruleset.getScoreState()
+  assert.equal(state.judgedCount, 2)
+
+  const popped = ruleset.seekTo(999)
+  assert.equal(popped, 2)
+  assert.equal((ruleset.objectStates[0] as import('./TaikoRuleset.ts').TaikoHitState).judged, false)
+  assert.equal((ruleset.objectStates[1] as import('./TaikoRuleset.ts').TaikoHitState).judged, false)
+})
+
+// 26c 号票：S1 只修了一半——同一帧间隙里先后到达、都晚于上一帧但互相倒序的两次按键仍然会抛错
+// 并丢掉后到的那次（taiko 两个相邻音符/大音符双手正是这个 bug 的常规触发形状）。改用
+// `deliveryKeyMs()` 后不应该再抛。
+test('现场输入：两个相邻音符的按键修正时间戳互相倒序（都晚于上一帧）不应该抛错（26c）', () => {
+  const beatmap = taikoBeatmap([circle(1000, DON), circle(1010, DON)].join('\n'))
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(beatmap)
+  ruleset.advance(990)
+  assert.doesNotThrow(() => {
+    ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1009 })
+    ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1007 })
+  }, '同一帧间隙内倒序按键不应该抛错')
+  const obj0 = ruleset.objectStates[0] as import('./TaikoRuleset.ts').TaikoHitState
+  const obj1 = ruleset.objectStates[1] as import('./TaikoRuleset.ts').TaikoHitState
+  assert.equal(obj0.judged, true)
+  assert.equal(obj1.judged, true, '第二次按键不应该被静默丢掉')
+  assert.equal(ruleset.getScoreState().judgedCount, 2)
+})
+
+// 大音符第二击：第一键命中后、第二键在 30ms 窗口内到达触发升级——两次真实按键都晚于上一帧但
+// 互相倒序（修正时间戳阶梯跳变的常见形状，双手同时落下时尤其常见）。
+test('现场输入：大音符双手落下、两次按键修正时间戳互相倒序不应该抛错（26c）', () => {
+  const beatmap = taikoBeatmap(circle(1000, STRONG_DON))
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(beatmap)
+  ruleset.advance(992)
+  assert.doesNotThrow(() => {
+    ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1003.0 })
+    ruleset.applyInput({ type: 'press', action: 'centreRight', timeMs: 1002.9 }) // 后到但更早
+  }, '大音符双手倒序按键不应该抛错')
+  const obj = ruleset.objectStates[0] as import('./TaikoRuleset.ts').TaikoHitState
+  assert.equal(obj.judged, true)
+  assert.equal(obj.strongJudged, true, '第二击不应该被静默丢掉——应该正常升级为强击')
+  assert.equal(obj.strongResult, HitResult.LargeBonus, '30ms 窗口内的第二击应该判定为 LargeBonus，不是超时的 IgnoreMiss')
+})

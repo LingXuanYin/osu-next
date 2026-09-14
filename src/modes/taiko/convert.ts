@@ -13,7 +13,7 @@
 // **本票范围只做原生 taiko 谱面路径**（`isForCurrentRuleset` 恒真）：滑条恒转成鼓卷（不拆成顺劈
 // 连打），转盘恒转成摇铃——跨模式转谱（osu!/catch/mania → taiko）不在本票范围。
 
-import type { Beatmap, HitObject } from '../../beatmap/types.ts'
+import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
 import { computeSliderGeometry } from '../../beatmap/sliderPath.ts'
 
 /** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`：taiko 全局速度倍率，滑条长度/拍长换算处处要用。 */
@@ -29,6 +29,9 @@ export interface TaikoHitDef {
   readonly time: number
   readonly hitType: TaikoHitType
   readonly isStrong: boolean
+  /** 28b 号票：这个 hit 自己的原始采样组——`DrumSampleTriggerSource`/`GetMostValidObject`
+   *  按键反馈音要用它推导 `HitObject.CreateHitSampleInfo` 的等价结果（bank/volume 继承）。 */
+  readonly samples: readonly HitSample[]
   /** 渲染专用：这个物件所在时刻的滚动速度（osu!px/ms，已含 SliderMultiplier×SV），
    *  判定完全不读这个字段。 */
   readonly scrollPxPerMs: number
@@ -46,6 +49,8 @@ export interface TaikoDrumRollDef {
   readonly endTime: number
   readonly isStrong: boolean
   readonly ticks: readonly TaikoDrumRollTickDef[]
+  /** 28b 号票：同 `TaikoHitDef.samples`——鼓卷容器自身的采样组（原始 slider 的 `samples`）。 */
+  readonly samples: readonly HitSample[]
   readonly scrollPxPerMs: number
 }
 
@@ -54,6 +59,8 @@ export interface TaikoSwellDef {
   readonly time: number
   readonly endTime: number
   readonly requiredHits: number
+  /** 28b 号票：同 `TaikoHitDef.samples`——摇铃容器自身的采样组（原始 spinner 的 `samples`）。 */
+  readonly samples: readonly HitSample[]
   readonly scrollPxPerMs: number
 }
 
@@ -198,7 +205,7 @@ export function convertTaikoBeatmap(beatmap: Beatmap, options?: { constantSpeed?
     if (object.kind === 'circle') {
       const hitType = resolveHitType(object.samples)
       const isStrong = resolveIsStrong(object.samples)
-      objects.push({ kind: 'hit', time: object.time, hitType, isStrong, scrollPxPerMs: scrollPxPerMsAt(beatmap, object.time, constantSpeed) })
+      objects.push({ kind: 'hit', time: object.time, hitType, isStrong, samples: object.samples, scrollPxPerMs: scrollPxPerMsAt(beatmap, object.time, constantSpeed) })
       hitNoteCount++
       maxEndTime = Math.max(maxEndTime, object.time)
     } else if (object.kind === 'slider') {
@@ -213,12 +220,12 @@ export function convertTaikoBeatmap(beatmap: Beatmap, options?: { constantSpeed?
           ticks.push({ time: t, hitWindowMs })
         }
       }
-      objects.push({ kind: 'drumroll', time: object.time, endTime, isStrong, ticks, scrollPxPerMs: scrollPxPerMsAt(beatmap, object.time, constantSpeed) })
+      objects.push({ kind: 'drumroll', time: object.time, endTime, isStrong, ticks, samples: object.samples, scrollPxPerMs: scrollPxPerMsAt(beatmap, object.time, constantSpeed) })
       maxEndTime = Math.max(maxEndTime, endTime)
     } else if (object.kind === 'spinner') {
       const durationMs = object.endTime - object.time
       const requiredHits = computeRequiredSwellHits(durationMs, beatmap.difficulty.overallDifficulty)
-      objects.push({ kind: 'swell', time: object.time, endTime: object.endTime, requiredHits, scrollPxPerMs: scrollPxPerMsAt(beatmap, object.time, constantSpeed) })
+      objects.push({ kind: 'swell', time: object.time, endTime: object.endTime, requiredHits, samples: object.samples, scrollPxPerMs: scrollPxPerMsAt(beatmap, object.time, constantSpeed) })
       maxEndTime = Math.max(maxEndTime, object.endTime)
     }
     // maniaHold 不会出现在 taiko 谱面（parser 按 general.mode 分支产出物件类型）。
