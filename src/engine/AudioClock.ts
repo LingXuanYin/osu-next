@@ -117,6 +117,21 @@ export class AudioClock {
     return this.volumeValue
   }
 
+  /**
+   * 24b 号票：Muted（MU）mod 需要精确的「500ms OutQuint」补间，`setVolume()` 的
+   * `setTargetAtTime` 是指数趋近曲线、到不了目标值也不服从固定时长，不能满足这个要求——
+   * 与 `src/screens/gameplayFailSequence.ts` 对低通滤波器 OutCubic 补间同一处理：调用方
+   * （`src/mods/mutedVolume.ts` 的 `buildMutedVolumeCurve`）离散采样好曲线，这里只负责喂给
+   * `AudioParam.setValueCurveAtTime`。仍然只碰增益节点，不触碰播放位置/`rate`——判定时钟不受影响。
+   */
+  rampVolumeToCurve(curve: Float32Array, durationMs: number): void {
+    if (curve.length === 0 || durationMs <= 0) return
+    this.volumeValue = clamp01(curve[curve.length - 1]!)
+    const now = this.context.currentTime
+    this.gainNode.gain.cancelScheduledValues(now)
+    this.gainNode.gain.setValueCurveAtTime(curve, now, durationMs / 1000)
+  }
+
   async loadTrack(encoded: ArrayBuffer): Promise<void> {
     this.buffer = await this.context.decodeAudioData(encoded)
   }

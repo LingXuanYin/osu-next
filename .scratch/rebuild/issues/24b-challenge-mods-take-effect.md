@@ -42,3 +42,22 @@
 - 不许凭合理推断写官方行为；门的边界与 MU 公式只认源码。
 - 不许写"怎么错都是绿"的断言。
 - 素材版权：节拍器音效自绘。
+
+## 追加（2026-09-14 leader 收尾）：被 AL/SG 拦下的按下，**不**再吞掉对应的松开
+
+修复轮曾加过一个「欠账计数」：AL/SG 每拦下一次 `'down'` 就记一笔，下一次 `'up'` 到达时吞掉它，
+理由是「回放不该看到没有 down 的 up」。**复核轮证伪，leader 已删除这段逻辑**：
+
+1. **与官方相反**：`InputBlockingMod.cs:113-116` 的 `InputInterceptor.OnReleased` 是空方法体——官方只拦按下、不拦释放。
+2. **会造成键卡住**：`InputCapture.ts:289` 的 `'up'` 只在所有点击动作都松开时发一次、且**不带 `actionId`**，
+   重叠按键时被吞掉的会是**合法 down 的那次 up**；`OsuRuleset.ts:844` → `CursorTrack.recordUp` 的
+   `downIntervals` 区间永不闭合，整局剩下的滑条都被当成一直按住。
+3. **零断言**：复核方在服务器副本上把这段改成 `if (false)`（grep 证明 sed 生效）后，5 条端到端全绿。
+
+删除后云端重跑 `tests/24b-challenge-mods.spec.ts`：**5 passed（38.1 s，`OW_E2E_GPU=1`，槽位 leader24b）**。
+
+**仍然欠的**（暂停时的真实状态）：
+- 「孤儿 up」本身没有专门的断言守着。要改这条行为，先回参照树找出官方对应处置，不要凭「回放忠实」推断。
+- MU 的打击音压低与节拍器只有单测，真实入口下一次都没被观测过（复核方 `leftUnwired` 第 1 条）。
+- `mutedVolume.ts` 头注释末尾仍写「接线细节见报告」（审计 U4–U7 点名的措辞），且它说 clamp 在
+  `AudioManager.setVolumes`，实际这条路径的 clamp 在 `AudioClock.rampVolumeToCurve`。措辞问题，不影响行为。

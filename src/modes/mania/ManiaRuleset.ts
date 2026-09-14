@@ -41,7 +41,9 @@ import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.t
 import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
-import type { ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import { ManiaScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
+import { maniaHitWindowDifficultyMultiplierForMods } from '../../mods/applyModsToBeatmap.ts'
 import { JudgementStack } from '../judgementStack.ts'
 import {
   createAdaptiveSpeedState,
@@ -168,9 +170,12 @@ export class ManiaRuleset implements ModeRuleset {
    *  判定栈用的时间键不一致"一条，见两处头注释）。 */
   private holdInputLog: Array<{ index: number; timeMs: number; deliveredAtMs: number; holding: boolean }> = []
 
-  loadBeatmap(beatmap: Beatmap): void {
+  loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.beatmapRef = beatmap
-    this.windows = odToManiaHitWindows(beatmap.difficulty.overallDifficulty)
+    const mods = options?.mods ?? []
+    // 22b/U8 号：HR/EZ 不改 mania 的 `overallDifficulty`（`applyModsToBeatmap.ts` 只烤 HP），
+    // 而是乘官方 `ManiaHitWindows.DifficultyMultiplier`（1.4/1÷1.4）——见 `hitWindows.ts` 文档。
+    this.windows = odToManiaHitWindows(beatmap.difficulty.overallDifficulty, maniaHitWindowDifficultyMultiplierForMods(mods))
 
     const totalColumnsFromCS = totalColumnsFromCircleSize(beatmap.difficulty.circleSize)
     this.split = maniaStageSplit(totalColumnsFromCS)
@@ -199,6 +204,20 @@ export class ManiaRuleset implements ModeRuleset {
     const descriptors = this.buildDescriptors(objects)
     this.scoreProcessor = new ManiaScoreProcessor()
     this.scoreProcessor.applyBeatmap(descriptors)
+    // 22b 号票：见 `OsuRuleset.loadBeatmap` 同一处注释——分数倍率的官方上下文用未烤 HR/EZ 的
+    // 原始难度。
+    {
+      const rawDifficulty = options?.rawDifficulty ?? beatmap.difficulty
+      const calculator = new ManiaScoreMultiplierCalculator({
+        difficultyWithoutMods: {
+          circleSize: rawDifficulty.circleSize,
+          approachRate: rawDifficulty.approachRate,
+          overallDifficulty: rawDifficulty.overallDifficulty,
+          drainRate: rawDifficulty.hpDrainRate,
+        },
+      })
+      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(mods.map((acronym) => ({ acronym }))))
+    }
 
     // drainStartTime = 第一个物件的开始时间，对照官方 Player.cs（与 OsuRuleset 同一条注释）。
     // mania 掉血速率恒为 0（`ManiaHealthProcessor.computeDrainRate` override），这里仍然要跑一遍

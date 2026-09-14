@@ -285,3 +285,25 @@ test('现场输入：mania 和弦（同一时刻、不同列）两次按键的�
   assert.equal(outOfOrder.getScoreState().combo, inOrder.getScoreState().combo)
   assert.equal(outOfOrder.getScoreState().judgedCount, 2)
 })
+
+// 22b 号票：`loadBeatmap` 第二参把 mods 真正接进判定窗——用一次"同一按键延迟量、只改 mods"的
+// 对照组直接证明：不接线的话这条测试会红（nomod 与 HR 得到相同判定）。
+test('22b：HR 收紧判定窗——迟到 40ms 在 nomod 下仍是 Great，在 HR 下已经掉到 Good', () => {
+  const beatmap = maniaBeatmap({ circleSize: 4, hitObjectLines: '64,192,1000,1,0,0:0:0:0:' })
+
+  const nomod = new ManiaRuleset()
+  nomod.loadBeatmap(beatmap)
+  nomod.advance(1000)
+  nomod.applyInput({ column: 0, action: 'press', timeMs: 1040 })
+  assert.equal((nomod.columnObjects[0] as { result: HitResult }).result, HitResult.Great, 'nomod great 窗口=49.5，40ms 应判 Great')
+
+  const withHr = new ManiaRuleset()
+  withHr.loadBeatmap(beatmap, { mods: ['HR'] })
+  withHr.advance(1000)
+  withHr.applyInput({ column: 0, action: 'press', timeMs: 1040 })
+  assert.equal(
+    (withHr.columnObjects[0] as { result: HitResult }).result,
+    HitResult.Good,
+    'HR great 窗口收紧到 35.5（<40），good 窗口 58.5（>=40）——应该掉到 Good，而不是仍然 Great',
+  )
+})

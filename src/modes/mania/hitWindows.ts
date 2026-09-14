@@ -2,12 +2,19 @@
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Mania/Scoring/ManiaHitWindows.cs` 只读核对）。
 //
 // **范围缩减**：官方类支持 classic mod（stable 兼容窗口公式）、ScoreV2、`IsConvert`（跨模式转谱）
-// 三个分支——19 号票已裁定不做 Classic 计分、22 号票裁定 mania 键位/DS 之外的 mod 面板范围有限，
-// 本模块只实现 `!ClassicModActive`（现代窗口）分支，即官方 `updateWindows()` 的 `else` 分支：
-// `Floor(DifficultyRange(OD, range) * totalMultiplier) + 0.5`，`totalMultiplier = speedMultiplier /
-// difficultyMultiplier` 在无 DT/HT/HR 类改判定的 mod 时恒为 1（difficultyMultiplier 由
-// classic-only 的 HardRock 分支设置，现代分支不读它；speedMultiplier 由播放速率 mod 设置，本票
-// 没有接 mod，恒 1）。
+// 三个分支——19 号票已裁定不做 Classic 计分，本模块只实现 `!ClassicModActive`（现代窗口）分支，
+// 即官方 `updateWindows()` 的 `else` 分支：`Floor(DifficultyRange(OD, range) * totalMultiplier)
+// + 0.5`，`totalMultiplier = speedMultiplier / difficultyMultiplier`
+// （`ManiaHitWindows.cs:58`、`:154-159`）。
+//
+// **22b 号票更正**：此前这里写"difficultyMultiplier 由 classic-only 的 HardRock 分支设置，
+// 现代分支不读它"——**错**，`totalMultiplier` 在现代分支（`:154-159`）与 classic 分支
+// （`:132-149`）都会乘，`DifficultyMultiplier` 这个属性本身也不区分 classic/modern
+// （`ManiaModHardRock.cs:15,22` 设 1.4、`ManiaModEasy.cs:16,23` 设 1/1.4，两者都不看
+// `ClassicModActive`）。本模块因此接收调用方算好的 `difficultyMultiplier`（省略按 1 处理，
+// 等价 nomod）；`speedMultiplier` 恒 1——mania 判定窗口本就停留在谱面时间，不随 DT/HT 的
+// 时钟速率二次缩放（与 `applyModsToBeatmap.ts` "两类 mod 不要混"同一条约定），本票范围内的
+// 播放速率 mod 不改变 `speedMultiplier`。
 //
 // **六档判定顺序与官方一致**：Perfect→Great→Good→Ok→Meh→Miss，逐档由紧到松尝试，
 // 比 osu! 的四档（Great/Ok/Meh/Miss）多两档，不能照抄 `OsuRuleset.resultFor` 的分支结构。
@@ -32,19 +39,27 @@ const OK_RANGE = [127, 112, 97] as const
 const MEH_RANGE = [151, 136, 121] as const
 const MISS_RANGE = [188, 173, 158] as const
 
-function windowFor(od: number, range: readonly [number, number, number]): number {
-  return Math.floor(difficultyRange(od, range[0], range[1], range[2]) * 1) + 0.5
+function windowFor(od: number, range: readonly [number, number, number], totalMultiplier: number): number {
+  return Math.floor(difficultyRange(od, range[0], range[1], range[2]) * totalMultiplier) + 0.5
 }
 
-/** OD → 六档判定窗口（毫秒）。对照 `ManiaHitWindows.updateWindows()` 的现代（非 classic）分支。 */
-export function odToManiaHitWindows(overallDifficulty: number): ManiaHitWindowsMs {
+/**
+ * OD → 六档判定窗口（毫秒）。对照 `ManiaHitWindows.updateWindows()` 的现代（非 classic）分支。
+ *
+ * `difficultyMultiplier`：官方 `ManiaHitWindows.DifficultyMultiplier`，由 `ManiaModHardRock`
+ * 置 1.4、`ManiaModEasy` 置 1/1.4（见 `src/mods/applyModsToBeatmap.ts`
+ * `maniaHitWindowDifficultyMultiplierForMods`），省略按 1 处理（nomod）。`totalMultiplier =
+ * speedMultiplier / difficultyMultiplier`，`speedMultiplier` 本模块恒为 1（见文件头注释）。
+ */
+export function odToManiaHitWindows(overallDifficulty: number, difficultyMultiplier: number = 1): ManiaHitWindowsMs {
+  const totalMultiplier = 1 / difficultyMultiplier
   return {
-    perfect: windowFor(overallDifficulty, PERFECT_RANGE),
-    great: windowFor(overallDifficulty, GREAT_RANGE),
-    good: windowFor(overallDifficulty, GOOD_RANGE),
-    ok: windowFor(overallDifficulty, OK_RANGE),
-    meh: windowFor(overallDifficulty, MEH_RANGE),
-    miss: windowFor(overallDifficulty, MISS_RANGE),
+    perfect: windowFor(overallDifficulty, PERFECT_RANGE, totalMultiplier),
+    great: windowFor(overallDifficulty, GREAT_RANGE, totalMultiplier),
+    good: windowFor(overallDifficulty, GOOD_RANGE, totalMultiplier),
+    ok: windowFor(overallDifficulty, OK_RANGE, totalMultiplier),
+    meh: windowFor(overallDifficulty, MEH_RANGE, totalMultiplier),
+    miss: windowFor(overallDifficulty, MISS_RANGE, totalMultiplier),
   }
 }
 

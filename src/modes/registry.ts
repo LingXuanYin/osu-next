@@ -22,6 +22,7 @@ import { ManiaPlayfieldRenderer } from './mania/ManiaPlayfieldRenderer.ts'
 import { attachManiaInput } from './mania/input.ts'
 import type { ModeRuleset } from './types.ts'
 import type { ModeRenderer } from '../engine/ModeRenderer.ts'
+import type { TaikoSingleTapGate } from '../mods/taikoSingleTapGate.ts'
 
 /** 唯一构造点：四个模式全部在此注册，不在别处 `new` 具体实现。 */
 export function createModeRuleset(mode: RulesetId): ModeRuleset {
@@ -72,6 +73,16 @@ export interface ModeSpecificInputHandle {
  *
  * `onAction`（可选）：一个动作新变为激活时调用一次，供按键计数器（`KeyCounterStore`）消费。
  */
+/**
+ * 24b 号票：SG（taiko）门的唯一装配点——`Gameplay.svelte` 不 import 任何具体模式（文件头注释
+ * 全站不变量），所以由这里做 `renderer as TaikoPlayfieldRenderer` 的转型，与
+ * `attachModeSpecificInput` 同一模式。非 taiko 时静默无操作（其余三个模式没有这个门）。
+ */
+export function setTaikoSingleTapGate(mode: RulesetId, renderer: ModeRenderer, gate: TaikoSingleTapGate | null): void {
+  if (mode !== 'taiko') return
+  ;(renderer as TaikoPlayfieldRenderer).setSingleTapGate(gate)
+}
+
 export function attachModeSpecificInput(
   mode: RulesetId,
   target: HTMLElement,

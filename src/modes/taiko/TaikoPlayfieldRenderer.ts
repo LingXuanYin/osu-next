@@ -38,6 +38,38 @@ import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
 import { correctedTrackTimeMs, HeldActionTracker, PointerButtonsTracker } from '../../engine/InputCapture.ts'
 import type { AudioClock } from '../../engine/AudioClock.ts'
+import type { TaikoSingleTapGate, TaikoGateAction } from '../../mods/taikoSingleTapGate.ts'
+
+/**
+ * 24b 号票修复轮：`checkAction` 第三参——逐字对应
+ * `playfield.HitObjectContainer.AliveObjects.FirstOrDefault(h => h.Result?.HasResult != true)`
+ * （`TaikoModSingleTap.cs:90-93`，`pinned-b11b274d`）。核实方 verify-24b 报告 §4 指出的两处偏差
+ * 已按官方源码改正：
+ *   1. **判定完成的定义**：官方看的是 `Result?.HasResult`（主判定是否已出），不要求强音符的第二击
+ *      也定型——`TaikoHitState.judged` 就是主判定（对照 `TaikoRuleset.ts` 的 `TaikoHitState` 字段
+ *      注释："第一次命中主音符……"），不再 `&& obj.strongJudged`。改了之后：强音符主判已出、
+ *      第二击还没打时，官方已经把"下一个物件"推进到后面那个普通音符（锁键恢复），本仓现在同样如此。
+ *   2. **Alive 与否**：官方只看"已经滚入 playfield"的物件，不是谱面剩余的全部物件。本仓没有
+ *      `AliveObjects` 概念，但渲染器算物件"出现"时刻的公式已经有了（见 `render()` 里
+ *      `appearAt = obj.time - this.layout.timeRangeMs`，四处 `acquire*` 调用点共用同一条公式）——
+ *      直接复用它当"是否已存活"的判据：`trackTimeMs < obj.time - timeRangeMs` 时视为还没滚入，
+ *      按官方语义此时 `AliveObjects` 里没有它，`FirstOrDefault` 落空 ⇒ 直接放行任意键的通道不成立，
+ *      落回下面的同键/换键锁判断——修的正是"谱面中段出现空档时官方仍锁键、本仓误放行"那条偏差。
+ *      物件按 `time` 升序排列（`objectStates` 既有不变量），第一个未判定物件不存活时，后面的
+ *      物件同样不存活，直接返回 `false` 是安全的。
+ */
+export function nextUnjudgedIsStrongNonDrumRoll(objects: readonly TaikoObjectState[], trackTimeMs: number, timeRangeMs: number): boolean {
+  for (const obj of objects) {
+    // `Result?.HasResult`：hit 用主判定 `judged`（不看 `strongJudged`），drumroll 用
+    // `containerJudged`，swell 用 `judged`——与 `TaikoRuleset.ts` 的 `isFullyResolved` 不再同形状
+    // 是刻意的，官方这里没有"强音符第二击"这层区分。
+    const resolved = obj.kind === 'hit' ? obj.judged : obj.kind === 'drumroll' ? obj.containerJudged : obj.judged
+    if (resolved) continue
+    if (trackTimeMs < obj.time - timeRangeMs) return false
+    return obj.kind === 'hit' && obj.isStrong
+  }
+  return false
+}
 import { resolveRulesetBindings, type RulesetScope } from '../../settings/keybinds.ts'
 import { physicalKeyFromKeyboardEvent, buttonIndexToButtonsBit } from '../../settings/inputEvents.ts'
 import { getSetting, subscribeSetting } from '../../settings/store.ts'
@@ -140,6 +172,16 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.inputEnabled = enabled
   }
 
+  /** 24b 号票：taiko Single Tap（SG）门——`Gameplay.svelte` 在装配/重开/关闭 mod 时调用，
+   *  `null` 即关闭（`attachInput()` 里读到 `null` 直接放行，等价于未装 mod）。 */
+  private singleTapGate: TaikoSingleTapGate | null = null
+  private lastGateTrackTimeMs = -Infinity
+
+  setSingleTapGate(gate: TaikoSingleTapGate | null): void {
+    this.singleTapGate = gate
+    this.lastGateTrackTimeMs = -Infinity
+  }
+
   private constructor(stage: Container, initialWidth: number, initialHeight: number) {
     this.stage = stage
     this.layout = computeTaikoLayout(initialWidth, initialHeight)
@@ -202,6 +244,17 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       if (key === null || !this.inputEnabled) return
       const newlyActive = tracker.press(bindings, key)
       for (const action of newlyActive) {
+        // 24b 号票：SG（taiko）——门挡在判定与视觉反馈之前，逐字对应官方 `InputInterceptor` 返回
+        // `true` 即整次按下被吞掉（`TaikoModSingleTap.checkCorrectAction` 命中即拦，`OnPressed`
+        // 不再往下传播）。拦下时不 `flashDrum`、不 `dispatch`、不喂 `onAction`——回放天然不会看到
+        // 被拦的按键（`recordingPatch` 补在 `applyInput` 本身上，这里根本不调用它）。
+        if (this.singleTapGate) {
+          const correctedTimeMs = correctedTrackTimeMs(timeStampMs, clock)
+          const gateAction = action as TaikoGateAction
+          if (!this.singleTapGate.checkAction(gateAction, correctedTimeMs, nextUnjudgedIsStrongNonDrumRoll(ruleset.objectStates, correctedTimeMs, this.layout.timeRangeMs))) {
+            continue
+          }
+        }
         this.flashDrum(action as TaikoAction)
         dispatch(action, 'press', timeStampMs)
         onAction?.(action)
@@ -294,6 +347,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   render(ruleset: ModeRuleset, trackTimeMs: number): void {
     const taiko = ruleset as TaikoRuleset
+
+    // 24b 号票：SG 门每帧推进——`render()` 是本渲染器唯一每帧必经的入口，逐字对应官方
+    // `TaikoModSingleTap.Update()` 每帧调用一次（`taikoSingleTapGate.ts` 头注释）。`isRewinding`
+    // 用本地记的上一帧时刻推导，与 `Gameplay.svelte` 的 `lastTrackTimeMsForGate` 同一手法。
+    if (this.singleTapGate) {
+      this.singleTapGate.update(trackTimeMs, trackTimeMs < this.lastGateTrackTimeMs)
+      this.lastGateTrackTimeMs = trackTimeMs
+    }
 
     const objects = taiko.objectStates
     if (objects !== this.lastObjectsRef) {

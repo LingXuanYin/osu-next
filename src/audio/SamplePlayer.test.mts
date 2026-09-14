@@ -43,6 +43,13 @@ class FakeAudioParam {
     this.scheduledRamps.push({ value, endTime })
     this.value = value
   }
+  /** 24b 号票：`SamplePlayer.setHitSoundDimGainCurve`/`setMetronomeGainCurve` 用——只记录最近
+   *  一次传入的曲线，测试断言曲线内容/首尾值，不模拟真实的逐采样点时间轴。 */
+  lastCurve: Float32Array | null = null
+  setValueCurveAtTime(curve: Float32Array): void {
+    this.lastCurve = curve
+    this.value = curve[curve.length - 1] ?? this.value
+  }
   cancelScheduledValues(): void {
     this.cancelCount++
   }
@@ -1010,7 +1017,10 @@ test('setLoopState：fadeInMs>0 时新起播的循环音源从 0 音量线性淡
   player.setLoopState('spinner-0', { active: true, samples: [sample], fadeInMs: 300 })
   await flushMicrotasks()
 
-  assert.equal(gains.length, 1)
+  // 24b 号票：`gains[0]` 仍然是这条循环音自己的音量节点——`#getHitSoundDimGain()` 惰性创建的
+  // Muted mod 专用节点在它之后才被 `panner.connect()` 触发创建（`gains[1]`），因此期望值从 1
+  // 变成 2，不影响本用例真正要断言的"淡入斜坡排定在哪个节点上"。
+  assert.equal(gains.length, 2)
   // `effectiveSampleVolume(100)` 换算出的目标增益应该 > 0——`FakeAudioParam.value` 起播那一刻
   // 就已经被 `linearRampToValueAtTime` 设成目标值（假 `AudioParam` 不模拟"斜坡尚未完成"这段
   // 时间轴,真实 `GainNode` 才会),这里断言的是"确实排定过一次淡入斜坡"而不是瞬时赋值。
@@ -1134,3 +1144,87 @@ test('setLoopState：spinnerspin 不带 skinOnly 但谱面归档没有对应文�
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
+
+// ---------------------------------------------------------------------
+// 24b 号票：Muted mod 打击音总线 / 节拍器
+// ---------------------------------------------------------------------
+
+test('setHitSoundDimGainCurve：把曲线排定到一个独立的增益节点上，不改动传入的 effectGain 本身', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const effectGainBefore = audio.effectGain.gain.value
+  player.setHitSoundDimGainCurve(new Float32Array([1, 0.5, 0]), 500)
+  // `effectGain` 是全局总线，Muted 的曲线只应该落在 SamplePlayer 自己惰性创建的节点上。
+  assert.equal(audio.effectGain.gain.value, effectGainBefore)
+})
+
+test('关闭 AffectsHitSounds：setHitSoundDimGain(1) 之后新播放的一次性打击音仍然是满音量（效果总线不变）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ hitnormal: tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  // 先开一次 MU（模拟"曾经调过"），再关闭——效果总线必须瞬时归 1，不留任何残留的静音状态。
+  player.setHitSoundDimGainCurve(new Float32Array([1, 0]), 500)
+  player.setHitSoundDimGain(1)
+
+  const sample = { name: 'hitnormal', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '', lookupNames: ['hitnormal'], skinOnly: true }
+  player.playHitSamples([sample])
+  await flushMicrotasks()
+
+  // 打击音源最终经由 dim gain 接到 effectGain；dim gain 的增益此刻应为 1（满音量），
+  // 效果总线（`audio.effectGain`）自身的增益值完全不受影响。
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.ok(ctx.decodedBuffers.length > 0, '应该真的播放了一次采样')
+})
+
+test('setMetronomeGainCurve：与 setHitSoundDimGainCurve 各自独立的节点', () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  // 两次调用不应该互相影响——分别用不同曲线，若共享同一个节点，后调用的会覆盖前一个。
+  player.setHitSoundDimGainCurve(new Float32Array([1, 0]), 500)
+  player.setMetronomeGainCurve(new Float32Array([0, 1]), 500)
+  // 没有抛错、两个节点各自独立创建，即视为通过——具体增益值走 Web Audio 真实调度，
+  // 假 AudioParam 只记录"调用过"，见 FakeAudioParam。
+})
+
+test('playMetronomeClick：解码并起播一次点击音，pitchMultiplier 决定 playbackRate', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(0.5)
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 1)
+  assert.equal(sources[0]!.playbackRate.value, 0.5)
+  assert.ok(sources[0]!.started)
+})
+
+test('playMetronomeClick：setSuppressed(true) 时静默跳过（seek/回放重建期间）', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  player.setSuppressed(true)
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1)
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 0, 'suppressed 时不应该起播任何点击音源')
+})

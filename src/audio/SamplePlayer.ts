@@ -72,6 +72,26 @@ function comboBreakFallbackUrl(): string {
   return cachedComboBreakFallbackUrl
 }
 
+/** 24b 号票：Muted mod 节拍器点击——自绘合成，音色与官方 `Gameplay/catch-banana` 无关（那是
+ *  指向 `ppy.osu.Game.Resources` 的采样名，永不可抄，见 CLAUDE.md 素材版权判据）。设计：短促的
+ *  方波"嗒"声，起音极快、衰减快，听感接近节拍器/军鼓 rimshot，不与任何一款既有打击音（三角波为主）
+ *  混淆。downbeat/非 downbeat 的音高差异由 `playMetronomeClick` 的 `playbackRate` 负责，不在这里
+ *  分两个音色。 */
+function metronomeClickSpec() {
+  return {
+    durationMs: 60,
+    decayRate: 8,
+    volume: 0.6,
+    layers: [{ waveform: 'square' as const, freqHz: 1200, weight: 1 }],
+  }
+}
+
+let cachedMetronomeClickUrl: string | null = null
+function metronomeClickUrl(): string {
+  if (cachedMetronomeClickUrl === null) cachedMetronomeClickUrl = synthSoundDataUri(metronomeClickSpec())
+  return cachedMetronomeClickUrl
+}
+
 /** `AudioManager` 真正被用到的那一小片形状——测试可以传一个 `new AudioManager()`（装了假
  *  `AudioContext`），生产代码用全局单例 `audioManager`。 */
 export interface AudioBus {
@@ -178,10 +198,92 @@ export class SamplePlayer {
    *  delete，不留 `[]` 占位）。 */
   #loopHandlesById = new Map<string, LoopHandle[]>()
 
+  /** 24b 号票：Muted（MU）`AffectsHitSounds` 用——一次性/轮转打击音源都改接到这个节点、
+   *  这个节点再接到 `#audio.effectGain`。惰性创建——没有开 MU 的整局游戏不需要这个节点。 */
+  #hitSoundDimGain: GainNode | null = null
+  /** 24b 号票：节拍器点击音专用总线——`metronomeVolumeAdjust`（`dimFactor`）只作用在这一路，
+   *  与 `#hitSoundDimGain`（`mainVolumeAdjust`）完全独立，逐字对应官方两个 `BindableDouble`
+   *  各自只 `AddAdjustment` 到各自的组件（`ModMuted.cs:61-79`）。 */
+  #metronomeGain: GainNode | null = null
+
   constructor(deps: SamplePlayerDeps = {}) {
     this.#skin = deps.skin ?? defaultSkin
     this.#audio = deps.audio ?? audioManager
     this.#randomPan = deps.randomPan ?? Math.random
+  }
+
+  #getHitSoundDimGain(): GainNode {
+    if (!this.#hitSoundDimGain) {
+      this.#hitSoundDimGain = this.#audio.context.createGain()
+      this.#hitSoundDimGain.gain.value = 1
+      this.#hitSoundDimGain.connect(this.#audio.effectGain)
+    }
+    return this.#hitSoundDimGain
+  }
+
+  #getMetronomeGain(): GainNode {
+    if (!this.#metronomeGain) {
+      this.#metronomeGain = this.#audio.context.createGain()
+      this.#metronomeGain.gain.value = 1
+      this.#metronomeGain.connect(this.#audio.effectGain)
+    }
+    return this.#metronomeGain
+  }
+
+  /** 逐字对应 `mainVolumeAdjust`（`ApplyToDrawableRuleset` 里只在 `AffectsHitSounds.Value` 为真时
+   *  `AddAdjustment` 到 `drawableRuleset.Audio`）——`curve` 由 `mutedVolume.ts` 的
+   *  `buildMutedVolumeCurve` 离散采样好，这里只负责调度。关闭 MU/`AffectsHitSounds` 时调用方
+   *  应该改用 `setHitSoundDimGain(1)` 瞬时归位。 */
+  setHitSoundDimGainCurve(curve: Float32Array, durationMs: number): void {
+    if (curve.length === 0 || durationMs <= 0) return
+    const ctx = this.#audio.context
+    const param = this.#getHitSoundDimGain().gain
+    param.cancelScheduledValues(ctx.currentTime)
+    param.setValueCurveAtTime(curve, ctx.currentTime, durationMs / 1000)
+  }
+
+  /** 瞬时设定（不补间）——用于"关闭 MU/关闭 AffectsHitSounds 时立刻恢复满音量"。 */
+  setHitSoundDimGain(value: number): void {
+    const ctx = this.#audio.context
+    const param = this.#getHitSoundDimGain().gain
+    param.cancelScheduledValues(ctx.currentTime)
+    param.setValueAtTime(value, ctx.currentTime)
+  }
+
+  /** 逐字对应 `metronomeVolumeAdjust`。用法与 `setHitSoundDimGainCurve` 对称。 */
+  setMetronomeGainCurve(curve: Float32Array, durationMs: number): void {
+    if (curve.length === 0 || durationMs <= 0) return
+    const ctx = this.#audio.context
+    const param = this.#getMetronomeGain().gain
+    param.cancelScheduledValues(ctx.currentTime)
+    param.setValueCurveAtTime(curve, ctx.currentTime, durationMs / 1000)
+  }
+
+  /**
+   * 24b 号票：节拍器点击——自绘合成（不使用官方 `Gameplay/catch-banana` 这个指向
+   * `ppy.osu.Game.Resources` 的采样名，CLAUDE.md 素材版权判据）。`pitchMultiplier` 对应官方
+   * `sample.Frequency.Value`（1 = downbeat 原音高，0.5 = 其余拍低八度），走
+   * `AudioBufferSourceNode.playbackRate` 实现。仅在 `#suppressed` 时静默跳过（seek/回放重建期间）。
+   */
+  playMetronomeClick(pitchMultiplier: 1 | 0.5): void {
+    if (this.#suppressed) return
+    const url = metronomeClickUrl()
+    void this.#decodeDataUri(url).then((buffer) => {
+      if (!buffer || this.#suppressed) return
+      const ctx = this.#audio.context
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.playbackRate.value = pitchMultiplier
+      const gain = ctx.createGain()
+      gain.gain.value = 1
+      source.connect(gain)
+      gain.connect(this.#getMetronomeGain())
+      source.start()
+      source.onended = () => {
+        source.disconnect()
+        gain.disconnect()
+      }
+    })
   }
 
   /** 「使用谱面自带打击音」全局开关（默认开启）。关闭后所有采样解析直接跳过归档，只查皮肤。 */
@@ -518,7 +620,7 @@ export class SamplePlayer {
     panner.pan.value = pan
     source.connect(gain)
     gain.connect(panner)
-    panner.connect(this.#audio.effectGain)
+    panner.connect(this.#getHitSoundDimGain())
 
     const entry: ActiveSource = { source, startedAt: ctx.currentTime }
 
@@ -555,7 +657,7 @@ export class SamplePlayer {
     panner.pan.value = pan
     source.connect(gain)
     gain.connect(panner)
-    panner.connect(this.#audio.effectGain)
+    panner.connect(this.#getHitSoundDimGain())
 
     const pool = this.#getWhiffPool(channel)
     const slotIndex = pool.cursor
@@ -696,7 +798,7 @@ export class SamplePlayer {
       panner.pan.value = panFor(position, this.#panLevel)
       source.connect(gain)
       gain.connect(panner)
-      panner.connect(this.#audio.effectGain)
+      panner.connect(this.#getHitSoundDimGain())
       source.start()
     })
 

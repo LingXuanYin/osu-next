@@ -2,9 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MUTED_COMBO_COUNT_MAX,
+  MUTED_TRANSITION_SAMPLES,
+  buildMutedVolumeCurve,
   computeMutedVolumes,
   minimumMuteComboCountFor,
   normalizeMutedSettings,
+  outQuint,
 } from './mutedVolume.ts'
 
 const base = normalizeMutedSettings({})
@@ -74,4 +77,25 @@ test('computeMutedVolumes：combo 超过 muteComboCount 时官方不做二次夹
   const v = computeMutedVolumes(200, base) // dimFactor = 2
   assert.equal(v.trackVolume, -1)
   assert.equal(v.metronomeVolume, 2)
+})
+
+test('outQuint：端点与官方公式 f(t)=(t-1)^5+1 逐点核对', () => {
+  assert.equal(outQuint(0), 0)
+  assert.equal(outQuint(1), 1)
+  const t = 0.3
+  const expected = Math.pow(t - 1, 5) + 1
+  assert.ok(Math.abs(outQuint(t) - expected) < 1e-12)
+})
+
+test('buildMutedVolumeCurve：首尾采样点精确落在 from/to，长度=samples', () => {
+  const curve = buildMutedVolumeCurve(1, 0)
+  assert.equal(curve.length, MUTED_TRANSITION_SAMPLES)
+  assert.equal(curve[0], 1)
+  assert.equal(curve[curve.length - 1], 0)
+})
+
+test('buildMutedVolumeCurve：OutQuint 是加速到达型缓动——曲线中点已经越过线性中点', () => {
+  const curve = buildMutedVolumeCurve(0, 1, 5)
+  // t=0.5 时 outQuint(0.5) = 1-(0.5)^5 = 0.96875，远大于线性的 0.5
+  assert.ok(curve[2]! > 0.9)
 })

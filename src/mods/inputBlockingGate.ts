@@ -4,13 +4,11 @@
 //   - `OsuModSingleTap.CheckValidNewAction`：
 //     `LastAcceptedAction == null || LastAcceptedAction == action`（只能用同一个键）。
 //
-// ⚠️ **官方按"键的身份"（左键/右键，两个不同的物理按键）门禁，不是按点击位置**——本仓库当前的
-// `OsuInputEvent`（`src/modes/osu/OsuRuleset.ts`，17 号票文件）只有 `{x, y, timeMs, kind}`，完全
-// 没有"这次输入按的是哪个键"这个字段，`InputCapture`/`Gameplay.svelte` 也从没产出过键身份。
-// **这是一个真实的接口缺口，不是本票能在自己的文件里补上的**——需要给 `OsuInputEvent` 加一个
-// `key: 'primary' | 'secondary'`（或等价字段），并在 `InputCapture`/`Gameplay.svelte` 里区分
-// 左右键/K1K2，才能把这道门禁接到真实输入上。见本票报告"需要扩接口"一节；本模块只交付门禁
-// 状态机本身与"非游玩时段"的周期计算，两者都是纯函数、已独立测试，接口补上后可以直接消费。
+// **官方按"键的身份"（左键/右键，两个不同的物理按键）门禁，不是按点击位置**——`InputCapture.ts`
+// 的 `InputPress.actionId`（`leftButton`/`rightButton`）已经携带这个身份，`Gameplay.svelte` 的
+// `attachInputsForCurrentRun` press 回调在调用 `ruleset.applyInput()` 之前用它换算成
+// `GateAction`（`'primary'|'secondary'`）过这道门——接线细节见该文件"24b 号票"一节的注释，
+// 不在本模块内（本模块只交付门禁状态机与"非游玩时段"周期计算这两个纯函数）。
 //
 // 「非游玩时段」（intro / break 期间不强制门禁）逐字对应 `InputBlockingMod.ApplyToDrawableRuleset`
 // 里 `nonGameplayPeriods` 的构造：

@@ -46,7 +46,8 @@ import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.t
 import { CatchScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { CatchHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
-import type { ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import { CatchScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStack.ts'
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
 import { BASE_WALK_SPEED, BASE_DASH_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX } from './geometry.ts'
@@ -130,12 +131,16 @@ export class CatchRuleset implements ModeRuleset {
    *  消费方，纯粹诚实记录"这次按键真实发生在哪一刻"）。 */
   private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction; pressed: boolean }> = []
 
-  loadBeatmap(beatmap: Beatmap): void {
+  loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.circleSize = beatmap.difficulty.circleSize
     this.catchWidthHalf = catchHalfWidth(this.circleSize)
     this.preemptMs = arToPreemptMs(beatmap.difficulty.approachRate)
+    const mods = options?.mods ?? []
 
-    const { objects, legacyDrainObjects } = convertBeatmapToCatchObjects(beatmap)
+    // 22b/U9 号：`CatchModHardRock.ApplyToBeatmapProcessor` 把 `catchProcessor.HardRockOffsets`
+    // 置 true（`CatchModHardRock.cs:13-16`），转换链据此启用位置扰动（`convert.ts` 里已经实现，
+    // 只差调用点没传这个开关）。
+    const { objects, legacyDrainObjects } = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: mods.includes('HR') })
     this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null }))
     this.judgedCount = 0
     this.judgementStack = new JudgementStack()
@@ -167,6 +172,20 @@ export class CatchRuleset implements ModeRuleset {
     // 会被 push/pop 的数组（`timeOffsetMs` 恒 0，语义上没有意义,只用于让 `revertResult` 有东西可弹）
     // 不是一次可观察的行为回归。
     this.scoreProcessor.applyBeatmap(descriptors)
+    // 22b 号票：见 `OsuRuleset.loadBeatmap` 同一处注释——分数倍率的官方上下文用未烤 HR/EZ 的
+    // 原始难度。
+    {
+      const rawDifficulty = options?.rawDifficulty ?? beatmap.difficulty
+      const calculator = new CatchScoreMultiplierCalculator({
+        difficultyWithoutMods: {
+          circleSize: rawDifficulty.circleSize,
+          approachRate: rawDifficulty.approachRate,
+          overallDifficulty: rawDifficulty.overallDifficulty,
+          drainRate: rawDifficulty.hpDrainRate,
+        },
+      })
+      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(mods.map((acronym) => ({ acronym }))))
+    }
 
     this.drainStartTimeMs = this.objects.length > 0 ? this.objects[0]!.time : 0
 

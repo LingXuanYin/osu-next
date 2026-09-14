@@ -1,18 +1,11 @@
 // catch 的 HR 位置扰动（`CatchBeatmapProcessor.ApplyPositionOffsets`/`applyHardRockOffset`）——
-// 纯算法移植，**尚未接进真实转换链**，见本票报告"给 leader 的接线代码"一节。
-//
-// **为什么不能直接改 `src/modes/catch/convert.ts`**：官方这段算法与"tiny droplet 的 ±20px
-// XOffset"/"banana 的位置与三次被丢弃采样"共用**同一个** `LegacyRandom` 实例，按 `beatmap.
-// HitObjects`（顶层物件：Fruit/JuiceStream/BananaShower）原始声明顺序消费；Fruit 分支只在
-// `HardRockOffsets` 开启时才调用 `applyRandomOffset`/`applyOffset` 消费随机数，这意味着**开不开
-// HR 会改变后续 tinyDroplet/banana 消费到的随机数序列**——一个脱离 `convertBeatmapToCatchObjects`
-// 内部 rng 的预处理 pass 没有办法复现这条交织关系（用独立 rng 会让开 HR 时 tinyDroplet 的序列
-// 也变成错的）。`convert.ts`/`legacyRandom.ts` 都在 `src/modes/`，本票文件所有权不含这两个文件，
-// 因此这里只做两件事：①把算法本身（`applyHardRockOffset`/`applyRandomOffset`/`applyOffset`）
-// 移植成不依赖具体 rng 实现的纯函数（接受一个满足 `HardRockRng` 接口的对象，真实实现与测试假实现
-// 都能喂）；②配一份基于官方 nomod 合成夹具的转换回归（跑的是**现有** `convertBeatmapToCatchObjects`，
-// 第一次真正核对 19 号票的转换链）。HR 夹具的比对需要 leader 把下面 `applyHardRockOffset` 接进
-// `convert.ts` 共享的 rng 流之后才能跑，见报告里的确切接线代码。
+// 纯算法移植。**22b 号票更正**：`src/modes/catch/convert.ts` 已经消费本文件的
+// `applyHardRockOffset`（与 tinyDroplet/banana 共用同一个 `LegacyRandom` 实例、按声明顺序交织
+// 消费随机数，见该文件 `CatchConvertOptions.hardRockOffsets` 文档），22b 号票之前唯一缺的是
+// `CatchRuleset.loadBeatmap` 调用 `convertBeatmapToCatchObjects` 时没有传
+// `{ hardRockOffsets: mods.includes('HR') }`，本票已把这一处接上——本文件与 `convert.ts` 的算法
+// 分层现状：①本文件只提供不依赖具体 rng 实现的纯函数（接受满足 `HardRockRng` 的对象）；
+// ②`convert.ts` 用真实 `LegacyRandom` 调用它。
 //
 // 出处：`osu.Game.Rulesets.Catch/Beatmaps/CatchBeatmapProcessor.cs`
 // `ApplyPositionOffsets`/`applyHardRockOffset`/`applyRandomOffset`/`applyOffset`

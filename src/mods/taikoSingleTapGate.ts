@@ -45,8 +45,11 @@ export interface TaikoSingleTapGate {
   /** `nextUnjudgedIsStrongNonDrumRoll`：下一个尚未判定的物件是否是"非鼓卷的强音符"——由调用方
    *  查询 playfield 存活物件得出，本模块不持有那份状态。 */
   checkAction(action: TaikoGateAction, timeMs: number, nextUnjudgedIsStrongNonDrumRoll: boolean): boolean
-  /** 每帧调用：进入非游玩时段时清空两个键道各自的锁定（逐字对应官方 `Update()`）。 */
-  update(timeMs: number): void
+  /** 每帧调用：进入非游玩时段时清空两个键道各自的锁定（逐字对应官方 `Update()`）。
+   *  `isRewinding`（本仓 seek 支持的扩展，非官方行为——与 `inputBlockingGate.ts` 的
+   *  `InputBlockingGate.update` 同一处理）：时钟回拨时同样清空两个锁，因为已记录的
+   *  「上一个被接受的键」属于被撤销掉的未来。默认 `false`，向后兼容旧调用点。 */
+  update(timeMs: number, isRewinding?: boolean): void
 }
 
 export function createTaikoSingleTapGate(periods: readonly NonGameplayPeriod[]): TaikoSingleTapGate {
@@ -72,10 +75,11 @@ export function createTaikoSingleTapGate(periods: readonly NonGameplayPeriod[]):
       }
       return false
     },
-    update(timeMs) {
+    update(timeMs, isRewinding = false) {
       // 官方：`if (!nonGameplayPeriods.IsInAny(now)) return;` ——只有处在非游玩时段时才清空，
-      // 正常游玩期间什么都不做（锁定只应由 `checkAction` 更新）。
-      if (isInNonGameplayPeriod(periods, timeMs)) {
+      // 正常游玩期间什么都不做（锁定只应由 `checkAction` 更新）。`isRewinding` 分支是本仓 seek
+      // 扩展，不是官方行为。
+      if (isInNonGameplayPeriod(periods, timeMs) || isRewinding) {
         lastAcceptedCentre = null
         lastAcceptedRim = null
       }

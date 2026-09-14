@@ -16,9 +16,12 @@
 // clamp01（`src/audio/AudioManager.ts` 的 `setVolumes` 已经在做）不是本函数的职责，接线细节见报告。
 //
 // 官方两个音量变化都带 `TransformBindableTo(newValue, 500, Easing.OutQuint)` 缓动——那是渲染层的
-// 插值时序，不是本函数要算的纯数值；缓动参数（500ms / OutQuint）写在下面常量里供 leader 接线时
-// 直接复用，具体调用点在报告里给出（`src/screens/Gameplay.svelte` 每帧算完 `scoreState.combo`
-// 之后调用 `computeMutedVolumes`，把结果喂给一个渐变，而不是每帧生赋值产生阶跃）。
+// 插值时序，不是本函数要算的纯数值；缓动参数（500ms / OutQuint）写在下面常量里。接线在
+// `src/screens/Gameplay.svelte`：`applyMutedVolumesForCombo()` 每帧算完 `scoreState.combo` 之后
+// 调用 `computeMutedVolumes`，`buildMutedVolumeCurve` 离散采样成曲线喂给
+// `AudioClock.rampVolumeToCurve`（音乐轨）与 `SamplePlayer` 的 `#hitSoundDimGain`（打击音总线），
+// 都只碰增益节点、不触碰播放位置，判定时钟不受影响；节拍器另有独立的 `#metronomeGain`，走
+// `advanceMutedMetronome()` + `src/mods/metronome.ts`（不经过 dim 节点）。
 
 export interface MutedSettings {
   readonly inverseMuting: boolean
@@ -69,4 +72,33 @@ export function computeMutedVolumes(combo: number, settings: MutedSettings): Mut
     trackVolume: 1 - dimFactor,
     metronomeVolume: dimFactor,
   }
+}
+
+// 24b 号票：把上面的纯数值接进 Web Audio 需要的补间——官方两次 `TransformBindableTo(value, 500,
+// Easing.OutQuint)` 是连续插值，Web Audio 没有原生的「缓动补间到某个 AudioParam」概念（同
+// `src/screens/gameplayFailSequence.ts` 头注释里对 OutCubic 的同一处理），这里离散采样后交给
+// `AudioParam.setValueCurveAtTime`。
+
+/** 复刻 osu-framework `Easing.OutQuint`：`case Easing.OutQuint: return --time * time * time * time * time + 1;`
+ *  即 `f(t) = (t-1)^5 + 1 = 1 - (1-t)^5`（5 次方为奇数，`(t-1)^5 = -(1-t)^5`）——
+ *  `git show pinned-framework-2026.629.0:osu.Framework/Graphics/Transforms/DefaultEasingFunction.cs`
+ *  第 84-85 行已核对。 */
+export function outQuint(t: number): number {
+  const u = 1 - t
+  return 1 - u * u * u * u * u
+}
+
+/** 采样点数——与 `gameplayFailSequence.ts` 的 `LOWPASS_CURVE_SAMPLES` 同一量级：500ms 上 32 点
+ *  相当于每 ~16ms 一个采样点，音量渐变的听感差异可忽略。 */
+export const MUTED_TRANSITION_SAMPLES = 32
+
+/** 按 `Easing.OutQuint` 从 `from` 补间到 `to` 的离散曲线，供 `AudioParam.setValueCurveAtTime`
+ *  使用（`durationMs` 固定 `MUTED_TRANSITION_DURATION_MS`，调用方按秒换算后传给 Web Audio）。 */
+export function buildMutedVolumeCurve(from: number, to: number, samples = MUTED_TRANSITION_SAMPLES): Float32Array {
+  const curve = new Float32Array(samples)
+  for (let i = 0; i < samples; i++) {
+    const t = samples === 1 ? 1 : i / (samples - 1)
+    curve[i] = from + (to - from) * outQuint(t)
+  }
+  return curve
 }

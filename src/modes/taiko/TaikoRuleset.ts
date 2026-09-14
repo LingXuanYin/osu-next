@@ -37,7 +37,8 @@ import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { TaikoScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { TaikoHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
-import type { ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import { TaikoScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack } from '../judgementStack.ts'
 import {
   createAdaptiveSpeedState,
@@ -209,7 +210,7 @@ export class TaikoRuleset implements ModeRuleset {
   private lastDrumAction: TaikoAction | null = null
   private lastDrumHitTimeMs = -Infinity
 
-  loadBeatmap(beatmap: Beatmap): void {
+  loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.windows = odToTaikoHitWindows(beatmap.difficulty.overallDifficulty)
     const converted = convertTaikoBeatmap(beatmap)
 
@@ -308,6 +309,21 @@ export class TaikoRuleset implements ModeRuleset {
 
     this.scoreProcessor = new TaikoScoreProcessor()
     this.scoreProcessor.applyBeatmap(descriptors)
+    // 22b 号票：见 `OsuRuleset.loadBeatmap` 同一处注释——分数倍率的官方上下文用未烤 HR/EZ 的
+    // 原始难度。
+    {
+      const mods = options?.mods ?? []
+      const rawDifficulty = options?.rawDifficulty ?? beatmap.difficulty
+      const calculator = new TaikoScoreMultiplierCalculator({
+        difficultyWithoutMods: {
+          circleSize: rawDifficulty.circleSize,
+          approachRate: rawDifficulty.approachRate,
+          overallDifficulty: rawDifficulty.overallDifficulty,
+          drainRate: rawDifficulty.hpDrainRate,
+        },
+      })
+      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(mods.map((acronym) => ({ acronym }))))
+    }
 
     this.healthProcessor = new TaikoHealthProcessor()
     // **与 `OsuRuleset.ts` 故意不同**：那边给 `addFailVeto` 恒返回 false 是因为

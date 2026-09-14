@@ -4,19 +4,15 @@
 // 给一串按时间排好序的 `(time, position)` 帧，每帧比较"下一帧离当前时间更近还是当前帧更近"，
 // 更近就前进一帧，光标跳到那一帧的位置；除此之外没有任何插值。
 //
-// ⚠️ **本模块只port这个"消费者"，不 build 生成帧的"生成器"**——官方帧来自
-// `new OsuAutoGenerator(drawableRuleset.Beatmap, drawableRuleset.Mods).Generate()`，那是给
-// Autoplay/Cinema 共用的完整回放生成器（含滑条跟踪、转盘旋转、精确点击时机），属于 25 号票
-// （回放：录制、播放与 autoplay）的范围，不是本票能力所及——本票没有生成器可用，也不该在自己的
-// 沙盒里再造一个简化版（简化版只按物件起始时间放关键帧会退化成"瞬移"，与官方"跟手感"完全不同，
-// 而两份实现日后分道扬镳、互相不认账的风险比"暂时没有 AP 真实效果"更糟）。
-//
-// **结论写在这里而不是藏在报告里**：AP"生效"（光标真的自动跟着谱面走）依赖 25 号票落地的
-// `OsuAutoGenerator` 等价物产出帧数组；在那之前，本模块提供的 `advanceAutopilotFrame` 只是
-// "喂给它任意帧数组都能正确复现官方消费算法"，已用合成帧验证，接口就绪、等米下锅。
+// **本模块只 port 这个"消费者"，不 build 生成帧的"生成器"**——帧来自既有的 `generateAutoplayFrames`
+// （25 号票，`src/replay/autoplay/index.ts`，Autoplay/Cinema 共用），`Gameplay.svelte` 的
+// `setUpAutopilotMod()` 调用它取帧、`advanceAutopilotMod()` 每帧推进消费；本模块只交付
+// `advanceAutopilotFrame` 这个纯函数（喂给它任意按时间排好序的帧数组都能正确复现官方消费算法）。
 //
 // 官方另一半（`ApplyToDrawableRuleset`）——`inputManager.AllowUserCursorMovement = false`
-// （禁用玩家手动移动光标）——是 `Gameplay.svelte`/渲染层的接线，写在报告里，不在本模块范围。
+// （禁用玩家手动移动光标）——接在 `Gameplay.svelte` 的 `attachInputsForCurrentRun` press 回调里：
+// `autopilotState` 非 null 时，`press.kind === 'move'` 直接 `return`，玩家的 pointermove 完全不会
+// 喂给 `ruleset.applyInput()`（光标只由 `advanceAutopilotMod` 的周期调用驱动）——不在本模块内。
 
 export interface AutopilotFrame {
   readonly time: number

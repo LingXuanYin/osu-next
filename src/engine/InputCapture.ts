@@ -78,6 +78,12 @@ export interface InputPress {
   /** 'down' = 按下/点击；'move' = 光标移动（不改变按下状态）；'up' = 松开——见类头注释与
    *  `HeldActionTracker` 的"持有集合清空才发一次"语义。 */
   kind: 'down' | 'move' | 'up'
+  /** 24b 号票：`kind === 'down'` 且这次新激活的点击动作恰好是 `leftButton`/`rightButton`
+   *  之一时携带其 id——供 AL/SG 输入门在调用方把这次按下投给 `ruleset.applyInput()` 之前
+   *  先按键的身份（不是坐标）判定放行/拦截（`inputBlockingGate.ts` 头注释"这是一个真实的接口
+   *  缺口"，本字段就是补上它）。同一次物理键事件只可能新激活一个点击动作，未命中时为
+   *  `undefined`。 */
+  actionId?: string
 }
 
 export interface InputCaptureHandle {
@@ -247,8 +253,8 @@ export function attachInputCapture(
     lastCanvasY = clientY - rect.top
   }
 
-  function emit(kind: InputPress['kind'], timeStampMs: number): void {
-    onPress({ canvasX: lastCanvasX, canvasY: lastCanvasY, timeMs: correctedTrackTimeMs(timeStampMs, clock), kind })
+  function emit(kind: InputPress['kind'], timeStampMs: number, actionId?: string): void {
+    onPress({ canvasX: lastCanvasX, canvasY: lastCanvasY, timeMs: correctedTrackTimeMs(timeStampMs, clock), kind, actionId })
   }
 
   function handlePress(key: PhysicalKey | null, timeStampMs: number): void {
@@ -259,7 +265,10 @@ export function attachInputCapture(
     for (const action of clickHits) activeClickActions.add(action)
     // 每一次新激活的点击动作都发一次 'down'，不做"已经有别的按键按着就吞掉"的边沿门控——理由见
     // 文件头注释"25c 号票第 1 条"引用的 `OsuRuleset.applyInput`/`DrawableHitCircle.OnPressed` 一节。
-    emit('down', timeStampMs)
+    // 24b 号票：单个物理键事件只可能新激活一个点击动作（`leftButton`/`rightButton` 绑的默认物理键
+    // 互不相交），`clickHits.length === 1` 时把它带上；理论上的多命中不携带身份，交由调用方按
+    // 无门禁处理（与此前行为一致，不倒退）。
+    emit('down', timeStampMs, clickHits.length === 1 ? clickHits[0] : undefined)
     for (const action of clickHits) onAction?.(action)
   }
 

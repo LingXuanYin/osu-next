@@ -21,8 +21,9 @@
 //   - `osu.Game.Rulesets.Mania/Mods/{ManiaModHardRock,ManiaModEasy}.cs`：**不改** `difficulty.
 //     overallDifficulty`，而是把 `ManiaHitWindows.DifficultyMultiplier` 设成 1.4（HR）/ 1÷1.4（EZ）——
 //     这是判定窗口层面的乘法，不是谱面属性层面的折算，因此本文件对 mania **只烤 HP**，OD 相关效果
-//     以 `maniaHitWindowDifficultyMultiplierForMods` 单独导出，交给 leader 接进
-//     `src/modes/mania/hitWindows.ts`（22 号票不拥有 `src/modes/`，见票面"文件所有权"一节）。
+//     以 `maniaHitWindowDifficultyMultiplierForMods` 单独导出——**已于 22b 号票接进**
+//     `src/modes/mania/hitWindows.ts`（`ManiaRuleset.loadBeatmap` 调用 `odToManiaHitWindows` 时传入），
+//     不再是待接线状态。
 //   - `osu.Game.Rulesets.Osu/Utils/OsuHitObjectGenerationUtils.ReflectVerticallyAlongPlayfield`：
 //     osu! 专属的位置扰动——圆圈/滑条头 `y' = 384 - y`（`OsuPlayfield.BASE_SIZE.Y = 384`），
 //     滑条控制点是相对偏移，翻转公式是 `y' = -y`（不是 384-y，控制点不是绝对坐标）。

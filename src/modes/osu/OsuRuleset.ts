@@ -61,7 +61,8 @@ import { OsuHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import { buildSliderModel, sliderNestedRelativePosition } from './sliderObjects.ts'
 import { CursorTrack } from './cursorTrack.ts'
-import type { HitSamplePlayback, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { HitSamplePlayback, LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import { OsuScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import {
   deriveSliderTickSample,
   deriveSlidingSamples,
@@ -348,7 +349,7 @@ export class OsuRuleset implements ModeRuleset {
     this.soundListener = listener
   }
 
-  loadBeatmap(beatmap: Beatmap): void {
+  loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     const scale = csToScale(beatmap.difficulty.circleSize)
     const radius = csToRadius(beatmap.difficulty.circleSize)
     const preemptMs = arToPreemptMs(beatmap.difficulty.approachRate)
@@ -543,6 +544,22 @@ export class OsuRuleset implements ModeRuleset {
 
     this.scoreProcessor = new OsuScoreProcessor()
     this.scoreProcessor.applyBeatmap(descriptors)
+    // 22b 号票：`ScoreProcessor.cs:418-424` `Ruleset.CreateScoreMultiplierCalculator(new
+    // ScoreMultiplierContext(BeatmapInfo.Difficulty)).CalculateFor(Mods)`——上下文是**未烤 HR/EZ**
+    // 的原始难度，见 `LoadBeatmapOptions.rawDifficulty` 文档。
+    {
+      const mods = options?.mods ?? []
+      const rawDifficulty = options?.rawDifficulty ?? beatmap.difficulty
+      const calculator = new OsuScoreMultiplierCalculator({
+        difficultyWithoutMods: {
+          circleSize: rawDifficulty.circleSize,
+          approachRate: rawDifficulty.approachRate,
+          overallDifficulty: rawDifficulty.overallDifficulty,
+          drainRate: rawDifficulty.hpDrainRate,
+        },
+      })
+      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(mods.map((acronym) => ({ acronym }))))
+    }
 
     const drainStartTime = beatmap.hitObjects.length > 0 ? beatmap.hitObjects[0]!.time : 0
     this.healthProcessor = new OsuHealthProcessor(drainStartTime, 0)

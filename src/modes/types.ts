@@ -8,7 +8,7 @@
 // 在实现里收窄成具体类型；调用方（游玩屏）拿到的是该模式自己 `registry.ts` 返回的具体实例，
 // TypeScript 在那个更窄的类型上调用 `applyInput` 时会看到具体输入形状，不会真的经手 `unknown`。
 
-import type { Beatmap, SampleBankName } from '../beatmap/types.ts'
+import type { Beatmap, DifficultySection, SampleBankName } from '../beatmap/types.ts'
 import type { HitEvent } from '../scoring/hitEvent.ts'
 import type { HitResult } from '../scoring/hitResult.ts'
 import type { JudgementResult } from '../scoring/judgementResult.ts'
@@ -168,9 +168,27 @@ export interface ModeRulesetScoreState {
   hitEvents: readonly HitEvent[]
 }
 
+/**
+ * 22b 号票：`loadBeatmap` 第二参——解锁"mod 真正进到 ruleset"这条线（分数倍率 / mania HR·EZ
+ * 判定窗 / catch HR 偏移）。`beatmap` 参数本身在真实调用点已经是 `applyModsToBeatmap` 烤过
+ * HR/EZ 的那份（CS/AR/OD/HP 已改），因此**恢复不出**官方 `ScoreMultiplierContext.
+ * difficultyWithoutMods` 要求的"未改难度"——必须由调用方另外传 `rawDifficulty`。 */
+export interface LoadBeatmapOptions {
+  /** 本局生效的 mod acronym 集合（大写，如 `'HR'`）。省略等价空数组——分数倍率取 1，
+   *  mania 判定窗/catch 转换走 nomod 路径。 */
+  readonly mods?: readonly string[]
+  /** 官方 `ScoreMultiplierContext.difficultyWithoutMods`：**没有被 HR/EZ 烤过**的原始四维难度
+   *  （`osu.Game/Rulesets/Ruleset.cs:216` 用 `BeatmapInfo.Difficulty`，不是应用 mod 之后那份）。
+   *  省略时回退用第一个参数自身的 `beatmap.difficulty`（等价"调用方没有单独的生谱面可传"，
+   *  只影响读这个上下文的少数 mod，如 `DA`）。 */
+  readonly rawDifficulty?: DifficultySection
+}
+
 export interface ModeRuleset {
-  /** 加载一份已解析完毕的谱面，重置内部状态。对应接缝的「加载谱面」。 */
-  loadBeatmap(beatmap: Beatmap): void
+  /** 加载一份已解析完毕的谱面，重置内部状态。对应接缝的「加载谱面」。`options` 见
+   *  `LoadBeatmapOptions` 文档——22b 号票新增，四个具体实现都必须消费 `mods`/`rawDifficulty`
+   *  才能让分数倍率与 mania/catch 的 mod 效果真正生效。 */
+  loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void
   /** 这一局应该从哪个谱面时间开始播放（喂给 `AudioClock.play()`）——可以是负数：`AudioClock`
    *  支持负数谱面时间（09 号票，倒计时/前奏建模，`play()` 会把真正出声推迟到虚拟位置到达 0），
    *  各模式据此给"第一个物件出现前需要多久预判时间"留出足够的前置量，不需要游玩屏认识"预判"

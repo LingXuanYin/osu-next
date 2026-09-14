@@ -12,6 +12,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { CatchRuleset } from './CatchRuleset.ts'
 import { convertBeatmapToCatchObjects } from './convert.ts'
@@ -182,3 +184,69 @@ test('被动掉血：与 11 号票共用的拟合搜索一致——用同样的 
     `实际血量 ${ruleset.getScoreState().health} 应该与独立算出的 ${expectedHealth} 一致（同一份拟合算法、同一组输入）`,
   )
 })
+
+// 22b 复核轮：核实方证伪 U9——`src/mods/catchConversionFixtures.test.mts` 只直接调
+// `convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: true })`，从不经过
+// `CatchRuleset.loadBeatmap`，因此即使把 `CatchRuleset.ts` 里 `mods.includes('HR')` 那一行
+// 拔掉（改回 `convertBeatmapToCatchObjects(beatmap)`），全量单测仍然全绿——接线本身没有任何
+// 红线保护。这里直接经 `loadBeatmap(beatmap, { mods })` 这条真实入口，对官方全部四份 HR 夹具
+// 重新核对 x 序列（`CatchModHardRock.cs:13-16` 的 `HardRockOffsets=true` 只应该在 `mods` 里出现
+// `HR` 时生效），并对含 circle 物件的两份夹具（`hardrock-stream`/`right-bound-hr-offset`）额外
+// 断言「不传 HR 时接盘看到的 x 序列必须与传 HR 时不同」——如果有人把接线拔掉，nomod 断言仍然
+// 绿，但 HR 断言会红（`hardrock-spinner`/`hardrock-repeat-slider` 前面没有 circle，HR 开关本就
+// 不改变它们的输出，理由见下方判据前的注释）。
+function loadCatchFixtureBeatmap(name: string) {
+  const text = readFileSync(fileURLToPath(new URL(`../../mods/fixtures/catch-conversion/${name}.osu`, import.meta.url)), 'utf8')
+  return parseBeatmap(text, { onWarning: () => {} })
+}
+
+function loadCatchFixtureExpected(name: string): Array<{ StartTime: number; Position: number; HyperDash: boolean }> {
+  const text = readFileSync(fileURLToPath(new URL(`../../mods/fixtures/catch-conversion/${name}-expected-conversion.json`, import.meta.url)), 'utf8')
+  const parsed = JSON.parse(text) as { Mappings: ReadonlyArray<{ Objects: ReadonlyArray<{ StartTime: number; Position: number; HyperDash: boolean }> }> }
+  return parsed.Mappings.flatMap((m) => m.Objects)
+}
+
+const LOAD_BEATMAP_HR_FIXTURES = ['hardrock-stream', 'hardrock-repeat-slider', 'hardrock-spinner', 'right-bound-hr-offset']
+
+for (const name of LOAD_BEATMAP_HR_FIXTURES) {
+  test(`CatchRuleset.loadBeatmap 真实入口：mods 里有 HR 才会启用位置偏移（拔线即红）：${name}`, () => {
+    const beatmap = loadCatchFixtureBeatmap(name)
+    const expectedHR = loadCatchFixtureExpected(name)
+
+    const hrRuleset = new CatchRuleset()
+    hrRuleset.loadBeatmap(beatmap, { mods: ['HR'], rawDifficulty: beatmap.difficulty })
+    const hrX = hrRuleset.objectStates.map((o) => o.x)
+
+    assert.equal(hrX.length, expectedHR.length, `[${name}] HR 物件数不符：got ${hrX.length}, want ${expectedHR.length}`)
+    for (let i = 0; i < expectedHR.length; i++) {
+      assert.ok(
+        Math.abs(hrX[i]! - expectedHR[i]!.Position) <= 3,
+        `[loadBeatmap HR][${name}][${i}] x got=${hrX[i]} want=${expectedHR[i]!.Position}（官方 conversion_lenience=3）`,
+      )
+    }
+
+    const nomodRuleset = new CatchRuleset()
+    nomodRuleset.loadBeatmap(beatmap) // 不传 mods ⇒ options undefined，等价 nomod
+    const nomodX = nomodRuleset.objectStates.map((o) => o.x)
+    assert.equal(nomodX.length, hrX.length)
+
+    // `hardrock-spinner`（单个 spinner，无前置 fruit）与 `hardrock-repeat-slider`（单个
+    // slider，无前置 fruit）：`convert.ts:498` 的 `applyHardRockOffset` 只在 fruit（circle）
+    // 分支消费随机数（`CatchConvertOptions.hardRockOffsets` 头注释），slider 分支无条件覆写
+    // `hrState` 但不额外消费随机数，spinner 分支完全不看 HR——两条夹具里 HR 开关前都没有任何
+    // circle 消费过随机数流，所以 HR 与 nomod 序列本就该逐项相同。只在含 circle 物件的
+    // `hardrock-stream`/`right-bound-hr-offset` 上要求"必须不同"，避免锁一条编不出官方出处
+    // 的假预期。
+    const fixturesWithLeadingFruit = new Set(['hardrock-stream', 'right-bound-hr-offset'])
+    if (fixturesWithLeadingFruit.has(name)) {
+      // nomod 与 HR 的 x 序列必须至少有一项不同（`applyHardRockOffset` 对每个物件都会扰动位置，
+      // 且会错位后续随机数流）——这是「接线拔掉后 HR 请求悄悄退化成 nomod」这条真 bug 的直接
+      // 判据：拔线后 hrX 会等于 nomodX。
+      let anyDiffers = false
+      for (let i = 0; i < nomodX.length; i++) {
+        if (Math.abs(nomodX[i]! - hrX[i]!) > 1e-9) anyDiffers = true
+      }
+      assert.ok(anyDiffers, `[${name}] loadBeatmap 不传 HR 与传 HR 得到的接盘 x 序列不应该逐项相同——否则 mods 从未真正传到 convert 这一步`)
+    }
+  })
+}
