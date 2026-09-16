@@ -831,6 +831,14 @@ export class OsuRuleset implements ModeRuleset {
     spinner.lastDampAtMs = null
   }
 
+  /** 24b 收尾票：只读探针——`CursorTrack.isDownAt` 的公开镜像，供 `Gameplay.svelte` 装的
+   *  `__owOsuCursorIsDownAt` 测试钩子读取「孤儿 up 不被吞」这条行为的可观测效果（重叠按键、
+   *  其中一次按下被 AL/SG 门拦下，松开后光标是否正确回到"未按住"，见该钩子调用点注释）。
+   *  不改变任何状态，纯转发到 `this.cursor.isDownAt`。 */
+  isCursorDownAt(timeMs: number): boolean {
+    return this.cursor.isDownAt(timeMs)
+  }
+
   applyInput(input: OsuInputEvent): void {
     const kind = input.kind ?? 'down'
     // 26c 号票：每一次输入先经 `deliveryKeyMs()` 算出投递键——move/up 这两种从不触发判定的

@@ -1178,6 +1178,76 @@ test('关闭 AffectsHitSounds：setHitSoundDimGain(1) 之后新播放的一次�
   assert.ok(ctx.decodedBuffers.length > 0, '应该真的播放了一次采样')
 })
 
+test('setHitSoundDimGainCurve：逐样本夹紧到 [0,1]，getHitSoundDimGainTarget 读到夹紧后的终值', () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  const gains: FakeGainNode[] = []
+  const originalCreateGain = ctx.createGain.bind(ctx)
+  ctx.createGain = () => {
+    const g = originalCreateGain()
+    gains.push(g)
+    return g
+  }
+
+  player.setHitSoundDimGainCurve(new Float32Array([1, 0.5, 0, -0.5, -1, -2]), 500)
+
+  assert.equal(player.getHitSoundDimGainTarget(), 0, '曲线终值 -2 夹紧后应为 0')
+  const dimGain = gains[0]!
+  assert.deepEqual(Array.from(dimGain.gain.lastCurve!), [1, 0.5, 0, 0, 0, 0], '喂给 gainNode 的曲线本身必须逐样本夹紧')
+})
+
+// 24bc 修复轮核实方证伪（"假形状测试"）：原来这条只断言 `getHitSoundDimGainTarget()`——那是
+// `SamplePlayer` 自己算出来缓存的一个 JS 标量，与"喂进真实 `AudioParam.setValueAtTime` 的值"是
+// 两件事（生产代码若把 `setValueAtTime(clamped)` 误改回 `setValueAtTime(value)`，只要
+// `#hitSoundDimGainTarget = clamped` 那一行没被动，探针照样读到夹紧后的正确值，测试全绿）。
+// 现在直接抓 `#getHitSoundDimGain()` 惰性创建的那个假 `GainNode`，断言真正喂给
+// `AudioParam.value` 的值本身也被夹紧——这才是"形状"和生产一致的输入。
+test('setHitSoundDimGain：瞬时赋值同样夹紧到 [0,1]（断言真正喂进 AudioParam 的值，不只是缓存的目标值）', () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  const gains: FakeGainNode[] = []
+  const originalCreateGain = ctx.createGain.bind(ctx)
+  ctx.createGain = () => {
+    const g = originalCreateGain()
+    gains.push(g)
+    return g
+  }
+
+  player.setHitSoundDimGain(-3)
+  assert.equal(player.getHitSoundDimGainTarget(), 0)
+  const dimGain = gains[0]!
+  assert.equal(dimGain.gain.value, 0, '真正喂给 AudioParam.setValueAtTime 的值必须是夹紧后的 0，不是缓存标量恰好算对')
+
+  player.setHitSoundDimGain(3)
+  assert.equal(player.getHitSoundDimGainTarget(), 1)
+  assert.equal(dimGain.gain.value, 1, '真正喂给 AudioParam.setValueAtTime 的值必须是夹紧后的 1')
+})
+
+// 24bc 修复轮核实方核实：标题写反了——`metronomeVolume = dimFactor`，非反转（默认）模式下
+// `dimFactor = combo / muteComboCount`，combo 超过 muteComboCount 时才会 >1；`InverseMuting` 时
+// `dimFactor = 1 - combo / muteComboCount`，combo=0 时恰好等于 1（不会超过 1），combo 增大只会把它
+// 往负数方向推（另一条 `setHitSoundDimGain` 夹紧用例已覆盖负数分支）。标题据此更正。
+test('setMetronomeGainCurve：逐样本夹紧到 [0,1]（非反转模式下 combo 超过 muteComboCount 时 dimFactor/metronomeVolume 可以超过 1）', () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  const gains: FakeGainNode[] = []
+  const originalCreateGain = ctx.createGain.bind(ctx)
+  ctx.createGain = () => {
+    const g = originalCreateGain()
+    gains.push(g)
+    return g
+  }
+
+  player.setMetronomeGainCurve(new Float32Array([0, 1, 1.5, 2]), 500)
+
+  assert.equal(player.getMetronomeGainTarget(), 1, '曲线终值 2 夹紧后应为 1')
+  const metronomeGain = gains[0]!
+  assert.deepEqual(Array.from(metronomeGain.gain.lastCurve!), [0, 1, 1, 1])
+})
+
 test('setMetronomeGainCurve：与 setHitSoundDimGainCurve 各自独立的节点', () => {
   const audio = makeAudioBus()
   const player = new SamplePlayer({ audio })
@@ -1207,6 +1277,140 @@ test('playMetronomeClick：解码并起播一次点击音，pitchMultiplier 决�
   assert.equal(sources.length, 1)
   assert.equal(sources[0]!.playbackRate.value, 0.5)
   assert.ok(sources[0]!.started)
+  assert.equal(player.getMetronomeClickCount(), 1, '真正 start() 过一次，计数应该是 1')
+})
+
+test('playMetronomeClick：getMetronomeClickCount 只增不减，累计多次触发', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  player.playMetronomeClick(1)
+  player.playMetronomeClick(0.5)
+  player.playMetronomeClick(1)
+  await flushMicrotasks()
+  assert.equal(player.getMetronomeClickCount(), 3)
+})
+
+// 24bc 修复轮（核实方 m2）：`getHitSoundDimGainTarget`/`getMetronomeGainTarget`/`getMetronomeClickCount`
+// 都只证明"算对了/触发过"，不证明声音真的接上了对应总线——把 `#startOneShotSource`/
+// `#startRoundRobin`/`#startLoopSample`/`playMetronomeClick` 里的 `.connect(this.#getXxxGain())`
+// 换成直连 `#audio.effectGain`（绕开总线）不会让上面任何一个读数变化。下面几条直接断言
+// `getHitSoundBusConnectCount()`/`getMetronomeBusConnectCount()`——这两个计数器只在真正调用了
+// `#connectHitSoundDimBus`/`#connectMetronomeBus`（唯一连接入口）时才自增，绕开总线直连的改法
+// 会让它们保持不变。
+test('getHitSoundBusConnectCount：一次性打击音真正接上 MU 总线时计数 +1', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  assert.equal(player.getHitSoundBusConnectCount(), 0)
+
+  player.playHitSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }])
+  await flushMicrotasks()
+  assert.equal(player.getHitSoundBusConnectCount(), 1)
+
+  player.playHitSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }])
+  await flushMicrotasks()
+  assert.equal(player.getHitSoundBusConnectCount(), 2, '每一次真正起播都应该各自接一次总线')
+})
+
+test('getHitSoundBusConnectCount：轮转打击音（playWhiff）与状态化循环音（setLoopState）同样真正接上 MU 总线', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'drum-hitnormal': tinyWavDataUri(1), 'normal-sliderslide': tinyWavDataUri(2) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'taiko' })
+
+  player.playWhiff('drum')
+  await flushMicrotasks()
+  assert.equal(player.getHitSoundBusConnectCount(), 1, 'playWhiff 走的也是 #startRoundRobin，必须经过同一个总线入口')
+
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  player.setLoopState('slider-0', {
+    active: true,
+    samples: [{ name: 'sliderslide', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }],
+  })
+  await flushMicrotasks()
+  assert.equal(player.getHitSoundBusConnectCount(), 2, '状态化循环音（#startLoopSample）同样经 #connectHitSoundDimBus 接上总线，计数应该继续 +1')
+})
+
+// 24bc 修复轮 2（核实方 m2 推翻）：上面两条只断言计数器——计数器与 `connect()` 在
+// `#connectHitSoundDimBus` 同一行里一起自增，若把 `node.connect(this.#getHitSoundDimGain())`
+// 换成 `node.connect(this.#audio.effectGain)`（绕开总线直连）,计数器依旧 +1,这两条测试察觉不到。
+// 这里直接抓真正创建出来的 `StereoPannerNode`/`GainNode` 实例,断言音频图拓扑本身：
+// panner 必须连到 `#getHitSoundDimGain()` 惰性创建的那个节点,而不是直连 `effectGain`；
+// 那个节点自己再连到 `effectGain`。
+test('一次性打击音的音频图拓扑：panner 接到 MU dim 总线节点，dim 总线节点接到 effectGain（不是绕开总线直连）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  const panners: FakeStereoPannerNode[] = []
+  const originalCreateStereoPanner = ctx.createStereoPanner.bind(ctx)
+  ctx.createStereoPanner = () => {
+    const node = originalCreateStereoPanner()
+    panners.push(node)
+    return node
+  }
+  const gains: FakeGainNode[] = []
+  const originalCreateGain = ctx.createGain.bind(ctx)
+  ctx.createGain = () => {
+    const node = originalCreateGain()
+    gains.push(node)
+    return node
+  }
+
+  player.playHitSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }])
+  await flushMicrotasks()
+
+  assert.equal(panners.length, 1)
+  // `#getHitSoundDimGain()` 是本用例里唯一被创建的 GainNode（每次起播的 per-source gain 用
+  // `createGain()` 创建在先，dim 总线节点惰性创建在后——见 `#startOneShotSource`）。
+  assert.equal(gains.length, 2, 'gains[0] 是这次起播自己的音量节点，gains[1] 是惰性创建的 MU dim 总线节点')
+  const dimBusNode = gains[1]!
+  assert.ok(panners[0]!.connectedTo.includes(dimBusNode), 'panner 必须真正连到 dim 总线节点本身，不能绕开它直连 effectGain')
+  assert.ok(!panners[0]!.connectedTo.includes(audio.effectGain), 'panner 不应该直连 effectGain')
+  assert.ok(dimBusNode.connectedTo.includes(audio.effectGain), 'dim 总线节点自己必须连到 effectGain，否则打击音整体静音')
+})
+
+test('getMetronomeBusConnectCount：节拍器点击真正接上节拍器总线，与 getMetronomeClickCount 保持同步', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  assert.equal(player.getMetronomeBusConnectCount(), 0)
+
+  player.playMetronomeClick(1)
+  player.playMetronomeClick(0.5)
+  await flushMicrotasks()
+  assert.equal(player.getMetronomeBusConnectCount(), 2)
+  assert.equal(player.getMetronomeBusConnectCount(), player.getMetronomeClickCount(), '两个计数器必须同步——分离意味着某一路声音绕开了总线')
+})
+
+// 24bc 修复轮 2（核实方 m2 推翻）：节拍器一侧的拓扑证据——真实拔线变异改的是
+// `SamplePlayer.ts:303` 的 `node.connect(this.#getMetronomeGain())` → `node.connect(this.#audio.effectGain)`，
+// 计数器测试对此不敏感（同一行自增），这里直接断言 per-click gain 节点连到的是节拍器总线节点。
+test('节拍器点击的音频图拓扑：per-click gain 接到节拍器总线节点，节拍器总线节点接到 effectGain', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  const gains: FakeGainNode[] = []
+  const originalCreateGain = ctx.createGain.bind(ctx)
+  ctx.createGain = () => {
+    const node = originalCreateGain()
+    gains.push(node)
+    return node
+  }
+
+  player.playMetronomeClick(1)
+  await flushMicrotasks()
+
+  // `playMetronomeClick` 先 `ctx.createGain()` 出这一次点击自己的音量节点（gains[0]），
+  // 再调用 `#connectMetronomeBus(gain)`，内部惰性创建节拍器总线节点（gains[1]）。
+  assert.equal(gains.length, 2)
+  const clickGain = gains[0]!
+  const metronomeBusNode = gains[1]!
+  assert.ok(clickGain.connectedTo.includes(metronomeBusNode), 'per-click 增益节点必须真正连到节拍器总线节点，不能绕开它直连 effectGain')
+  assert.ok(!clickGain.connectedTo.includes(audio.effectGain), 'per-click 增益节点不应该直连 effectGain')
+  assert.ok(metronomeBusNode.connectedTo.includes(audio.effectGain), '节拍器总线节点自己必须连到 effectGain，否则节拍器整体静音')
 })
 
 test('playMetronomeClick：setSuppressed(true) 时静默跳过（seek/回放重建期间）', async () => {

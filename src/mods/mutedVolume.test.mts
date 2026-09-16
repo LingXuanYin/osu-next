@@ -73,7 +73,11 @@ test('computeMutedVolumes：InverseMuting 时曲线整体反过来——combo=0 
   assert.equal(atFull.metronomeVolume, 0)
 })
 
-test('computeMutedVolumes：combo 超过 muteComboCount 时官方不做二次夹紧——trackVolume 可以变负', () => {
+// 24b 收尾票：改名，不改断言——`computeMutedVolumes` 算的是源头 adjustment（`mainVolumeAdjust`），
+// 官方对**这一层**确实不做二次夹紧（`mutedVolume.ts` 头注释核实过的链路）；真正喂进硬件的
+// `AggregateVolume` 才被夹紧到 [0,1]，那道夹紧在音频层（`AudioClock`/`SamplePlayer`），
+// 不在这个纯计算函数里，因此本测试断言维持不变。
+test('computeMutedVolumes：combo 超过 muteComboCount 时——trackVolume（mainVolumeAdjust 源头）可以变负，夹紧发生在音频层', () => {
   const v = computeMutedVolumes(200, base) // dimFactor = 2
   assert.equal(v.trackVolume, -1)
   assert.equal(v.metronomeVolume, 2)

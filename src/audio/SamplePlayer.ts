@@ -39,6 +39,38 @@ import {
   type SampleLike,
 } from './sampleResolution.ts'
 
+/** 24b 收尾票：把 `mutedVolume.ts` 算出的 `mainVolumeAdjust`/`metronomeVolumeAdjust`（官方两个
+ *  `BindableDouble(0.5)`，构造时无 `MinValue`/`MaxValue`，combo 远超 `MuteComboCount` 时可以为负、
+ *  为反转模式时可以超过 1）喂到 `AggregateVolume` 之前的最后一道夹紧——官方这道夹紧不在源头的
+ *  adjustment bindable 上，而在聚合结果本身：`AudioAdjustments.cs:22-26` 的 `Volume` 带
+ *  `[MinValue=0,MaxValue=1]`；`AudioAdjustments.cs:68`（`getAggregate(type) = new
+ *  AggregateBindable<double>(..., getProperty(type).GetUnboundCopy())`）把这对边界原样拷进聚合结果
+ *  bindable；`RangeConstrainedBindable.CopyTo`（`osu-framework/osu.Framework/Bindables/
+ *  RangeConstrainedBindable.cs`，约 201-213 行，注释原话"Value assignment...automatically clamps to
+ *  [MinValue, MaxValue]"）确认边界随 `GetUnboundCopy()` 一并复制；`AggregateBindable.recalculateAggregate`
+ *  （`osu-framework/osu.Framework/Bindables/AggregateBindable.cs`）里 `result.Value = calculated` 触发
+ *  `RangeConstrainedBindable<T>.Value` setter（`RangeConstrainedBindable.cs` 45-48 行）覆写出的
+ *  `setValue`——`RangeConstrainedBindable.cs:256`：`base.Value = ClampValue(value, minValue, maxValue)`
+ *  （🔴 24b 收尾修复轮更正：**不是** `BindableNumber.cs:83` 的 `T.Clamp`——那一行只在
+ *  `decPrecision > 0` 分支执行，`double` 默认精度 `Epsilon` 转 `decimal` 恒为 0，实际走的是同方法
+ *  `else` 分支 `base.Value = value`，本身不夹紧）——
+ *  ⇒ 到达 BASS/Web Audio 增益节点的**聚合结果**恒在 [0,1]，越界的是源头 adjustment 本身，不是最终
+ *  喂进硬件的值。Web Audio 的 `GainNode` 对负增益不是静音而是反相后原样发声，因此这道夹紧不做的话
+ *  是真实的可闻缺陷，不是审美选择。逐样本夹紧（而不是只夹端点）——官方是"未夹紧的 bindable 用
+ *  500ms OutQuint 从 -1 线性/曲线过渡到 1，聚合结果每一帧各自夹紧"，只夹端点会让穿越 0 的那一段
+ *  斜率失真。 */
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0
+}
+
+/** 对曲线逐样本应用 `clamp01`，返回一份新数组——不修改调用方持有的 `curve`（`mutedVolume.ts` 的
+ *  `buildMutedVolumeCurve` 返回值可能被同一局内多次复用/比较）。 */
+function clampCurve01(curve: Float32Array): Float32Array {
+  const out = new Float32Array(curve.length)
+  for (let i = 0; i < curve.length; i++) out[i] = clamp01(curve[i]!)
+  return out
+}
+
 /** 普通一次性命中音，按采样标识独立计数的并发上限。 */
 const MAX_CONCURRENT_PER_KEY = 6
 
@@ -206,6 +238,28 @@ export class SamplePlayer {
    *  各自只 `AddAdjustment` 到各自的组件（`ModMuted.cs:61-79`）。 */
   #metronomeGain: GainNode | null = null
 
+  /** 24b 收尾票：`#hitSoundDimGain`/`#metronomeGain` 曲线的当前目标值（夹紧后），供
+   *  `getHitSoundDimGainTarget()`/`getMetronomeGainTarget()` 只读探针使用——同 `AudioClock.volume`
+   *  先例（`rampVolumeToCurve` 把曲线终值缓存成可读标量），端到端断言不了 `GainNode.gain` 这个
+   *  真实音频参数，只能从这里读"调度进去的目标值"。 */
+  #hitSoundDimGainTarget = 1
+  #metronomeGainTarget = 1
+  /** 24b 收尾票：`playMetronomeClick` 真正 `source.start()` 过的次数——端到端断言"节拍器真的响过"
+   *  用（听不到声音，只能数触发次数）。只增不减，调用方按需自己清零/读差值。 */
+  #metronomeClickCount = 0
+
+  /** 24bc 修复轮：核实方指出（拔线 m1/m2）此前的探针只读 JS 缓存的目标值，改直连
+   *  `#audio.effectGain`（绕开 dim/节拍器总线）也不会让任何断言变红——目标值是调度参数算出来的，
+   *  与"这次真正把音源接到了哪个节点"是两件事。这两个计数器只在**真正调用了下面
+   *  `#connectHitSoundDimBus`/`#connectMetronomeBus` 这两个唯一的连接入口**时自增——每一次一次性
+   *  打击音（`#startOneShotSource`）、轮转打击音（`#startRoundRobin`）、状态化循环音
+   *  （`#startLoopSample`）、节拍器点击（`playMetronomeClick`）真正把节点接上对应总线时各 +1；
+   *  若把某个调用点的 `.connect(this.#getXxxGain())` 改成直连 `effectGain`（绕开总线），对应计数器
+   *  不再增长，而目标值探针仍然"看起来正确"——两个计数器合起来才是"声音真的经过这些增益节点"的
+   *  证据，不是"JS 算出了正确的数"这层假形状。 */
+  #hitSoundBusConnectCount = 0
+  #metronomeBusConnectCount = 0
+
   constructor(deps: SamplePlayerDeps = {}) {
     this.#skin = deps.skin ?? defaultSkin
     this.#audio = deps.audio ?? audioManager
@@ -221,6 +275,20 @@ export class SamplePlayer {
     return this.#hitSoundDimGain
   }
 
+  /** 24bc 修复轮：一次性/轮转/循环打击音源接进 MU 打击音压低总线的**唯一**入口——所有播放路径
+   *  必须经这里连接，不许直接 `.connect(this.#getHitSoundDimGain())`，否则 `#hitSoundBusConnectCount`
+   *  这个真实路由证据就会被绕过而不自知。 */
+  #connectHitSoundDimBus(node: AudioNode): void {
+    node.connect(this.#getHitSoundDimGain())
+    this.#hitSoundBusConnectCount++
+  }
+
+  /** 24bc 修复轮测试专用只读钩子：真正把打击音源接上 MU 压低总线的累计次数——与
+   *  `getHitSoundDimGainTarget()` 互补，后者只证明"算对了目标值"，这个证明"真的接上了那个节点"。 */
+  getHitSoundBusConnectCount(): number {
+    return this.#hitSoundBusConnectCount
+  }
+
   #getMetronomeGain(): GainNode {
     if (!this.#metronomeGain) {
       this.#metronomeGain = this.#audio.context.createGain()
@@ -230,33 +298,68 @@ export class SamplePlayer {
     return this.#metronomeGain
   }
 
+  /** 24bc 修复轮：节拍器点击音接进节拍器总线的唯一入口——与 `#connectHitSoundDimBus` 同一理由。 */
+  #connectMetronomeBus(node: AudioNode): void {
+    node.connect(this.#getMetronomeGain())
+    this.#metronomeBusConnectCount++
+  }
+
+  /** 24bc 修复轮测试专用只读钩子：真正把节拍器点击音接上节拍器总线的累计次数。 */
+  getMetronomeBusConnectCount(): number {
+    return this.#metronomeBusConnectCount
+  }
+
   /** 逐字对应 `mainVolumeAdjust`（`ApplyToDrawableRuleset` 里只在 `AffectsHitSounds.Value` 为真时
    *  `AddAdjustment` 到 `drawableRuleset.Audio`）——`curve` 由 `mutedVolume.ts` 的
    *  `buildMutedVolumeCurve` 离散采样好，这里只负责调度。关闭 MU/`AffectsHitSounds` 时调用方
-   *  应该改用 `setHitSoundDimGain(1)` 瞬时归位。 */
+   *  应该改用 `setHitSoundDimGain(1)` 瞬时归位。**逐样本 `clamp01`**——见文件头 `clamp01` 上方那段
+   *  官方出处：越界的是 `mainVolumeAdjust` 这个源头 bindable，喂进 `AggregateVolume`/硬件的聚合值
+   *  恒在 [0,1]，Web Audio 的 `GainNode` 对负增益是反相后原样发声，不夹紧会产生真实可闻缺陷。 */
   setHitSoundDimGainCurve(curve: Float32Array, durationMs: number): void {
     if (curve.length === 0 || durationMs <= 0) return
+    const clamped = clampCurve01(curve)
+    this.#hitSoundDimGainTarget = clamped[clamped.length - 1]!
     const ctx = this.#audio.context
     const param = this.#getHitSoundDimGain().gain
     param.cancelScheduledValues(ctx.currentTime)
-    param.setValueCurveAtTime(curve, ctx.currentTime, durationMs / 1000)
+    param.setValueCurveAtTime(clamped, ctx.currentTime, durationMs / 1000)
   }
 
-  /** 瞬时设定（不补间）——用于"关闭 MU/关闭 AffectsHitSounds 时立刻恢复满音量"。 */
+  /** 瞬时设定（不补间）——用于"关闭 MU/关闭 AffectsHitSounds 时立刻恢复满音量"。同样夹紧到 [0,1]。 */
   setHitSoundDimGain(value: number): void {
+    const clamped = clamp01(value)
+    this.#hitSoundDimGainTarget = clamped
     const ctx = this.#audio.context
     const param = this.#getHitSoundDimGain().gain
     param.cancelScheduledValues(ctx.currentTime)
-    param.setValueAtTime(value, ctx.currentTime)
+    param.setValueAtTime(clamped, ctx.currentTime)
   }
 
-  /** 逐字对应 `metronomeVolumeAdjust`。用法与 `setHitSoundDimGainCurve` 对称。 */
+  /** 24b 收尾票测试专用只读钩子：读当前打击音总线夹紧后的目标增益（`Gameplay.svelte` 装的
+   *  `__owHitSoundDimGainTarget` 就转发这个方法）。 */
+  getHitSoundDimGainTarget(): number {
+    return this.#hitSoundDimGainTarget
+  }
+
+  /** 逐字对应 `metronomeVolumeAdjust`。用法与 `setHitSoundDimGainCurve` 对称，同样逐样本夹紧。 */
   setMetronomeGainCurve(curve: Float32Array, durationMs: number): void {
     if (curve.length === 0 || durationMs <= 0) return
+    const clamped = clampCurve01(curve)
+    this.#metronomeGainTarget = clamped[clamped.length - 1]!
     const ctx = this.#audio.context
     const param = this.#getMetronomeGain().gain
     param.cancelScheduledValues(ctx.currentTime)
-    param.setValueCurveAtTime(curve, ctx.currentTime, durationMs / 1000)
+    param.setValueCurveAtTime(clamped, ctx.currentTime, durationMs / 1000)
+  }
+
+  /** 24b 收尾票测试专用只读钩子：节拍器总线夹紧后的目标增益。 */
+  getMetronomeGainTarget(): number {
+    return this.#metronomeGainTarget
+  }
+
+  /** 24b 收尾票测试专用只读钩子：`playMetronomeClick` 真正 `source.start()` 过的累计次数。 */
+  getMetronomeClickCount(): number {
+    return this.#metronomeClickCount
   }
 
   /**
@@ -277,8 +380,9 @@ export class SamplePlayer {
       const gain = ctx.createGain()
       gain.gain.value = 1
       source.connect(gain)
-      gain.connect(this.#getMetronomeGain())
+      this.#connectMetronomeBus(gain)
       source.start()
+      this.#metronomeClickCount++
       source.onended = () => {
         source.disconnect()
         gain.disconnect()
@@ -620,7 +724,7 @@ export class SamplePlayer {
     panner.pan.value = pan
     source.connect(gain)
     gain.connect(panner)
-    panner.connect(this.#getHitSoundDimGain())
+    this.#connectHitSoundDimBus(panner)
 
     const entry: ActiveSource = { source, startedAt: ctx.currentTime }
 
@@ -657,7 +761,7 @@ export class SamplePlayer {
     panner.pan.value = pan
     source.connect(gain)
     gain.connect(panner)
-    panner.connect(this.#getHitSoundDimGain())
+    this.#connectHitSoundDimBus(panner)
 
     const pool = this.#getWhiffPool(channel)
     const slotIndex = pool.cursor
@@ -798,7 +902,7 @@ export class SamplePlayer {
       panner.pan.value = panFor(position, this.#panLevel)
       source.connect(gain)
       gain.connect(panner)
-      panner.connect(this.#getHitSoundDimGain())
+      this.#connectHitSoundDimBus(panner)
       source.start()
     })
 

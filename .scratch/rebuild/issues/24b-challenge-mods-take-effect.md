@@ -61,3 +61,15 @@
 - MU 的打击音压低与节拍器只有单测，真实入口下一次都没被观测过（复核方 `leftUnwired` 第 1 条）。
 - `mutedVolume.ts` 头注释末尾仍写「接线细节见报告」（审计 U4–U7 点名的措辞），且它说 clamp 在
   `AudioManager.setVolumes`，实际这条路径的 clamp 在 `AudioClock.rampVolumeToCurve`。措辞问题，不影响行为。
+
+## 追加（2026-09-16 leader）：24b 收尾票（24bc）结论
+
+收尾票走完「实现 → 核实 → 3 轮修复 / 复核」（sonnet 实现与修复、opus 核实），上一节列的欠账处理如下：
+
+- **MU 的打击音压低与节拍器**：从真实入口观测到位——端到端读打击音总线与节拍器总线的目标增益、节拍器实际发声次数，以及两条总线真正接上音源的次数（`SamplePlayer` 的 `#connectHitSoundDimBus` / `#connectMetronomeBus` 是唯一入口）。复核方做的「调用点拔掉」「绕开总线直连 effectGain」两类云端变异都被新断言杀掉。
+- **负增益夹紧（真缺陷，已修）**：MU 连击超过阈值时 `mainVolumeAdjust` 为负；Web Audio 负增益会反相出声。音乐轨曲线此前送进增益节点时同样没有夹紧（复核方用变更前的代码确认）。现在音乐轨、打击音总线、节拍器总线三处都夹到 [0, 1]，单测断言喂给 AudioParam 的实际值，副本变异证红。
+- **孤儿 up**：被拦下按下之后的释放不再被吞（2026-09-14 已删吞 up 逻辑），新增端到端直接断言门确实拦下（`__owInputBlockingGateBlockedCount`）且光标按住状态随释放正确关闭。
+- `src/mods/mutedVolume.ts` 头注释：删掉「接线细节见报告」，clamp 位置改为实际位置；官方出处行号按复核方意见改正。
+- **未关、转追加票 24c**：复核方三轮一致确认的 parity 偏差——官方被 SG / AL 拦下的按下仍计入 `PressedActions`（滑条跟随、转盘都读它），本仓拦下即 `return`。修复需要按键级的按住状态模型，超出收尾范围，见 [24c](24c-blocked-presses-still-held.md)。
+
+证据：末轮复核 `npm run check` 退出 0、单测 1579 全过；leader 提交前在云端（`OW_E2E_GPU=1`）复跑 `tests/24b-challenge-mods.spec.ts` 与 `tests/24bc-muted-hitsound-orphan-up.spec.ts`，结果见提交信息。报告 `.tmp/24bc-report.md`（本机，不进库）。

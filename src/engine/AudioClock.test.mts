@@ -44,6 +44,13 @@ class FakeAudioParam {
   cancelScheduledValues(time: number): void {
     this.calls.push({ method: 'cancelScheduledValues', args: [time] })
   }
+
+  /** 24b 收尾票：`rampVolumeToCurve` 用它调度 MU 的 OutQuint 补间曲线——记录喂进来的那份数组
+   *  （拷贝，避免调用方后续复用/修改同一个 `Float32Array` 让断言读到被改过的值）。 */
+  setValueCurveAtTime(curve: Float32Array, time: number, duration: number): void {
+    this.value = curve[curve.length - 1]!
+    this.calls.push({ method: 'setValueCurveAtTime', args: [...curve, time, duration] })
+  }
 }
 
 class FakeGainNode {
@@ -353,6 +360,39 @@ test('精确静音必须用 setValueAtTime，非零音量用 setTargetAtTime 渐
   assert.equal(priorCall?.method, 'setTargetAtTime')
   assert.equal(priorCall?.args[0], 0.5)
   assert.equal(priorCall?.args[2], 0.01, 'tau 应为 10ms')
+})
+
+test('rampVolumeToCurve：逐样本夹紧到 [0,1]——负值/超过 1 的样本不能原样喂进 gainNode', async () => {
+  const ctx = new FakeAudioContext()
+  const clock = makeClock(ctx)
+
+  // 24b 收尾票：模拟 MU 在 combo 远超 MuteComboCount 时 mainVolumeAdjust 越界的曲线
+  // （`mutedVolume.ts` 的 `computeMutedVolumes` 官方不做二次夹紧，见该文件测试）——
+  // `rampVolumeToCurve` 收到的曲线可能长这样，必须在喂给 `gainNode.gain` 之前逐样本夹紧。
+  const curve = new Float32Array([1, 0.5, 0, -0.5, -1, -2])
+  clock.rampVolumeToCurve(curve, 500)
+
+  assert.equal(clock.volume, 0, '曲线终值为 -2，夹紧后应读到 0')
+
+  const gain = (clock as unknown as { gainNode: FakeGainNode }).gainNode
+  const call = gain.gain.calls.find((c) => c.method === 'setValueCurveAtTime')
+  assert.ok(call, '应该调用过 setValueCurveAtTime')
+  const appliedCurve = call!.args.slice(0, curve.length)
+  assert.deepEqual(appliedCurve, [1, 0.5, 0, 0, 0, 0], '喂进 gainNode 的曲线本身必须逐样本夹紧，不能只夹紧 volumeValue 这个标量')
+})
+
+test('rampVolumeToCurve：曲线超过 1 的样本同样被夹紧（InverseMuting 场景）', async () => {
+  const ctx = new FakeAudioContext()
+  const clock = makeClock(ctx)
+
+  const curve = new Float32Array([0, 0.5, 1, 1.5, 2])
+  clock.rampVolumeToCurve(curve, 500)
+
+  assert.equal(clock.volume, 1)
+  const gain = (clock as unknown as { gainNode: FakeGainNode }).gainNode
+  const call = gain.gain.calls.find((c) => c.method === 'setValueCurveAtTime')
+  const appliedCurve = call!.args.slice(0, curve.length)
+  assert.deepEqual(appliedCurve, [0, 0.5, 1, 1, 1])
 })
 
 test('rampFrequencyTo 只改变可听播放速率，不触碰判定用的 rate 字段', async () => {

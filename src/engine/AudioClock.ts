@@ -123,13 +123,22 @@ export class AudioClock {
    * 与 `src/screens/gameplayFailSequence.ts` 对低通滤波器 OutCubic 补间同一处理：调用方
    * （`src/mods/mutedVolume.ts` 的 `buildMutedVolumeCurve`）离散采样好曲线，这里只负责喂给
    * `AudioParam.setValueCurveAtTime`。仍然只碰增益节点，不触碰播放位置/`rate`——判定时钟不受影响。
+   *
+   * 24b 收尾票：`curve` 可能带负值/超过 1 的样本（`mutedVolume.ts` 的 `mainVolumeAdjust` 官方不
+   * 二次夹紧，`combo` 远超 `MuteComboCount` 或 `InverseMuting` 时会越界）——**逐样本 `clamp01`
+   * 之后才喂给 `gainNode.gain`**，不只是夹紧下面这个 `volumeValue` 标量（此前的 bug：`volumeValue`
+   * 夹了、真正喂进 `AudioParam.setValueCurveAtTime` 的 `curve` 却是未夹紧的原始数组，Web Audio 的
+   * `GainNode` 对负增益是反相后原样发声，不是静音）。出处见 `src/audio/SamplePlayer.ts` 里
+   * `clamp01` 上方那段官方 `AggregateVolume` 夹紧链路核对。
    */
   rampVolumeToCurve(curve: Float32Array, durationMs: number): void {
     if (curve.length === 0 || durationMs <= 0) return
-    this.volumeValue = clamp01(curve[curve.length - 1]!)
+    const clamped = new Float32Array(curve.length)
+    for (let i = 0; i < curve.length; i++) clamped[i] = clamp01(curve[i]!)
+    this.volumeValue = clamped[clamped.length - 1]!
     const now = this.context.currentTime
     this.gainNode.gain.cancelScheduledValues(now)
-    this.gainNode.gain.setValueCurveAtTime(curve, now, durationMs / 1000)
+    this.gainNode.gain.setValueCurveAtTime(clamped, now, durationMs / 1000)
   }
 
   async loadTrack(encoded: ArrayBuffer): Promise<void> {
