@@ -147,6 +147,23 @@ test('导入损坏的皮肤（不设置用户层）不破坏现有外观：compo
   assert.deepEqual(composed.getComboColour(0), NORMALISED_BASE_COMBO_0)
 })
 
+test('hasUserSkin: 39b 号票——只看玩家层，与谱面层无关，供 SamplePlayer 判断 mania layered 采样是否静音', () => {
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  assert.equal(composed.hasUserSkin(), false, '构造后默认没有用户皮肤')
+
+  const files = new Map([['cursor.png', textBytes('user-cursor')]])
+  const userSkin = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  composed.setUserSkin(userSkin)
+  assert.equal(composed.hasUserSkin(), true)
+
+  const beatmapLayer = new LegacySkinLayer({ files, ini: null, comboColours: null, allowHighResolutionSprites: false })
+  composed.setBeatmapLayer(beatmapLayer)
+  assert.equal(composed.hasUserSkin(), true, '谱面层不影响这个判断——只看玩家层')
+
+  composed.setUserSkin(null)
+  assert.equal(composed.hasUserSkin(), false, '清空玩家皮肤后应该回到 false，即使谱面层还在')
+})
+
 test('皮肤缺席/加载失败时玩法完全不受影响：四个方法全部同步返回，不抛错、不返回 Promise', () => {
   const composed = new ComposedSkin({ base: new StubBaseSkin() })
   const texture = composed.getTextureUrl('anything')

@@ -468,3 +468,36 @@ test('36 号票追加：hasInlineStoryboard 检测 [Events] 段里的缩进命�
   ].join('\n')
   assert.equal(parseBeatmap(withoutStoryboard, { onWarning: () => {} }).hasInlineStoryboard, false)
 })
+
+test('39b 号票：HitSample.isLayered——soundType 非 0 且没有显式声明 Normal 位时才为 true，带自带文件名时恒 undefined', () => {
+  const text = [
+    'osu file format v14',
+    '',
+    '[General]',
+    'SampleSet: Normal',
+    '',
+    '[HitObjects]',
+    // hitSound=0（None）——isLayered 不成立。
+    '100,100,1000,1,0,0:0:0:0:',
+    // hitSound=1（仅 Normal 位）——isLayered 不成立。
+    '150,100,1500,1,1,0:0:0:0:',
+    // hitSound=2（仅 Whistle，没有 Normal 位）——isLayered 成立。
+    '200,100,2000,1,2,0:0:0:0:',
+    // hitSound=10（Whistle+Clap=2+8，没有 Normal 位）——isLayered 成立。
+    '250,100,2500,1,10,0:0:0:0:',
+    // hitSound=3（Normal+Whistle=1+2）——有 Normal 位，isLayered 不成立。
+    '300,100,3000,1,3,0:0:0:0:',
+    // 带自带文件名——走 FileHitSampleInfo 分支，isLayered 恒 undefined（即使 hitSound 没有 Normal 位）。
+    '350,100,3500,1,2,0:0:0:0:custom.wav',
+  ].join('\n')
+  const beatmap = parseBeatmap(text, { onWarning: () => {} })
+  const objs = beatmap.hitObjects
+
+  assert.equal(objs[0]!.samples[0]!.isLayered, false, 'hitSound=0：soundType 本身是 0，不算 layered')
+  assert.equal(objs[1]!.samples[0]!.isLayered, false, 'hitSound=1（仅 Normal）：显式声明了 Normal 位')
+  assert.equal(objs[2]!.samples[0]!.isLayered, true, 'hitSound=2（仅 Whistle）：非 0 且没有 Normal 位')
+  assert.equal(objs[3]!.samples[0]!.isLayered, true, 'hitSound=10（Whistle+Clap）：非 0 且没有 Normal 位')
+  assert.equal(objs[4]!.samples[0]!.isLayered, false, 'hitSound=3（Normal+Whistle）：有 Normal 位')
+  assert.equal(objs[5]!.samples[0]!.isLayered, undefined, '带自带文件名——FileHitSampleInfo 分支恒不设 isLayered')
+  assert.equal(objs[5]!.samples[0]!.filename, 'custom.wav')
+})

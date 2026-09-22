@@ -159,8 +159,14 @@ function tinyWavDataUri(tag: number): string {
 
 class FakeSkin implements SkinSource {
   #samples: Map<string, string>
-  constructor(samples: Record<string, string> = {}) {
+  #hasUserSkin: boolean
+  constructor(samples: Record<string, string> = {}, opts: { hasUserSkin?: boolean } = {}) {
     this.#samples = new Map(Object.entries(samples))
+    this.#hasUserSkin = opts.hasUserSkin ?? false
+  }
+  /** 39b 号票：`ComposedSkin.hasUserSkin()` 的假实现——供 layered 采样静音那组测试驱动。 */
+  hasUserSkin(): boolean {
+    return this.#hasUserSkin
   }
   getTextureUrl(): string | null {
     return null
@@ -1431,4 +1437,99 @@ test('playMetronomeClick：setSuppressed(true) 时静默跳过（seek/回放重�
   await flushMicrotasks()
 
   assert.equal(sources.length, 0, 'suppressed 时不应该起播任何点击音源')
+})
+
+// ---------------------------------------------------------------------
+// 39b 号票：mania + 旧版导入皮肤 → layered 采样静音（ManiaLegacySkinTransformer.cs:205）
+// ---------------------------------------------------------------------
+
+test('playHitSamples: mania 模式 + 玩家导入了旧版皮肤 → isLayered 的采样被静音，非 layered 的同一批仍然响', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), 'normal-hitclap': tinyWavDataUri(2) }, { hasUserSkin: true })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: null, mode: 'mania' })
+
+  player.playHitSamples([
+    { name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: true },
+    { name: 'hitclap', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: false },
+  ])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '两条采样里只有非 layered 的 hitclap 应该真正播放')
+  assert.equal(ctx.decodedBuffers[0].firstByte, 2)
+})
+
+test('playHitSamples: mania 模式 + 内置默认皮肤（未导入）→ layered 采样照常播放，不受影响', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) }, { hasUserSkin: false })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: null, mode: 'mania' })
+
+  player.playHitSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: true }])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '默认皮肤（没有导入 .osk）下 layered 采样不应该被静音')
+})
+
+test('playHitSamples: osu! 模式 + 玩家导入了旧版皮肤 → isLayered 静音只对 mania 生效，osu! 照常播放', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) }, { hasUserSkin: true })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: null, mode: 'osu' })
+
+  player.playHitSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: true }])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '官方这条静音只发生在 mania ruleset，osu! 的 layered 采样不受影响')
+})
+
+// 修复轮 1（核实方遗留发现，本轮自查证实并修复）：mania 真正响给玩家听的打击音主要走
+// `playWhiffSamples`（`Column.OnPressed` → `GameplaySampleTriggerSource.Play()`，按键即触发，
+// 不等判定结果），不是 `playHitSamples`——两条独立的调用路径，`isLayered` 静音判断此前只补在了
+// `playHitSamples` 里，`playWhiffSamples` 漏掉，等于静音在 mania 实际听感里完全没生效
+// （云端 e2e `tests/39b-imported-skin-gameplay.spec.ts` 用真实按键驱动复核时发现）。
+test('playWhiffSamples: mania 模式 + 玩家导入了旧版皮肤 → isLayered 的采样被静音，非 layered 的同一批仍然响', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), 'normal-hitclap': tinyWavDataUri(2) }, { hasUserSkin: true })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: null, mode: 'mania' })
+
+  player.playWhiffSamples([
+    { name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: true },
+    { name: 'hitclap', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: false },
+  ])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '两条采样里只有非 layered 的 hitclap 应该真正播放')
+  assert.equal(ctx.decodedBuffers[0].firstByte, 2)
+})
+
+test('playWhiffSamples: mania 模式 + 内置默认皮肤（未导入）→ layered 采样照常播放，不受影响', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) }, { hasUserSkin: false })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: null, mode: 'mania' })
+
+  player.playWhiffSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: true }])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '默认皮肤（没有导入 .osk）下 layered 采样不应该被静音')
+})
+
+test('playWhiffSamples: osu! 模式 + 玩家导入了旧版皮肤 → isLayered 静音只对 mania 生效', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) }, { hasUserSkin: true })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: null, mode: 'osu' })
+
+  player.playWhiffSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: true }])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '官方这条静音只发生在 mania ruleset，osu! 的 layered 采样不受影响')
 })

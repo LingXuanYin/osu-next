@@ -13,6 +13,7 @@ import { IMAGE_EXTENSIONS, LEGACY_TEXTURE_CANDIDATES } from './legacyNames.ts'
 import type { LegacyColour } from '../ini/legacyIniShared.ts'
 import type { LegacySkinConfig, LegacySkinGeneralConfig } from '../ini/legacySkinDecoder.ts'
 import { resolveComboColours } from '../ini/legacySkinDecoder.ts'
+import { parseManiaSkinIni, type LegacyManiaSkinConfig } from '../ini/legacyManiaSkinDecoder.ts'
 import type { RgbColour } from '../types.ts'
 
 /** 官方 `SkinConfiguration.LegacySetting` 里可布尔化的行为开关——键名（`getConfig` 收到的字符串）
@@ -48,6 +49,9 @@ export interface LegacySkinLayerOptions {
    *  谱面自带素材层**不**尝试 `@2x` 高清变体，玩家 `.osk` 导入层才会。默认 `true`（`.osk` 导入层
    *  不传这个选项时保持原行为），`buildBeatmapSkinLayer` 显式传 `false`。 */
   allowHighResolutionSprites?: boolean
+  /** 解析自 skin.ini 的全部 [Mania] 段，按 Keys 精确分流，未提供时等价于空数组
+   *  （getConfig 的 Mania: 前缀查询恒回落 undefined）。 */
+  maniaConfigs?: readonly LegacyManiaSkinConfig[]
 }
 
 /** 一次文件名探测的结果——找到了具体是哪个候选文件，用于把它编码成 `data:` URI。 */
@@ -61,6 +65,7 @@ export class LegacySkinLayer {
   #ini: LegacySkinConfig | null
   #comboColours: readonly LegacyColour[] | null
   #allowHighResolutionSprites: boolean
+  #maniaConfigs: readonly LegacyManiaSkinConfig[]
 
   #textureCache = new Map<string, string | null>()
   #sampleCache = new Map<string, string | null>()
@@ -78,6 +83,7 @@ export class LegacySkinLayer {
     this.#ini = options.ini
     this.#comboColours = options.comboColours
     this.#allowHighResolutionSprites = options.allowHighResolutionSprites ?? true
+    this.#maniaConfigs = options.maniaConfigs ?? []
   }
 
   // -------------------------------------------------------------------
@@ -160,6 +166,11 @@ export class LegacySkinLayer {
   // -------------------------------------------------------------------
 
   getConfig<T>(key: string): T | undefined {
+    if (key.startsWith('Mania:')) {
+      const keys = Number.parseInt(key.slice('Mania:'.length), 10)
+      const config = this.#maniaConfigs.find((c) => c.keys === keys)
+      return config === undefined ? undefined : (config as unknown as T)
+    }
     if (!this.#ini) return undefined
     const boolField = BOOLEAN_CONFIG_KEYS[key]
     if (boolField) {

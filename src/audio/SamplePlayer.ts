@@ -26,7 +26,7 @@ import type { JudgementResult } from '../scoring/judgementResult.ts'
 import { judgedAtMsOf } from '../modes/judgementStack.ts'
 import { isHit } from '../scoring/hitResult.ts'
 import type { SkinSource } from '../skin/types.ts'
-import { defaultSkin } from '../skin/index.ts'
+import { currentSkin } from '../skin/currentSkin.ts'
 import { synthSoundDataUri } from '../skin/audio/wavSynth.ts'
 import { audioManager } from './AudioManager.ts'
 import {
@@ -261,7 +261,7 @@ export class SamplePlayer {
   #metronomeBusConnectCount = 0
 
   constructor(deps: SamplePlayerDeps = {}) {
-    this.#skin = deps.skin ?? defaultSkin
+    this.#skin = deps.skin ?? currentSkin
     this.#audio = deps.audio ?? audioManager
     this.#randomPan = deps.randomPan ?? Math.random
   }
@@ -509,6 +509,13 @@ export class SamplePlayer {
     if (!samples || samples.length === 0 || this.#suppressed) return
     const pan = panFor(opts?.position ?? 0.5, this.#panLevel)
     for (const sample of samples) {
+      // 39b 号票：`ManiaLegacySkinTransformer.cs:205`——`layered` 采样（官方 `ConvertHitObjectParser`
+      // 给没有显式声明 Normal 位的物件隐式追加的那条 hitnormal）在 mania 上、且当前生效皮肤是玩家
+      // 导入的旧版皮肤时静音（`new SampleVirtual()`——不发声，不是"找不到皮肤就跳过"那种静默）。
+      // 默认内置外观（`hasUserSkin?.()` 未实现或返回 false）不受影响,仍然照常播放。本仓没有
+      // 跨模式转谱管线（mania 只播放原生 mania 谱面）,因此官方 `!isBeatmapConverted` 这个额外条件
+      // 在这里恒为真,不需要单独建模——见 39b 报告 `decisionsForLeader`。
+      if (sample.isLayered && this.#mode === 'mania' && this.#skin.hasUserSkin?.() === true) continue
       const resolved = this.#resolve(sample)
       if (!resolved) continue
       this.#playOneShot(resolved, effectiveSampleVolume(sample.volume), pan, sample.playbackRate ?? 1)
@@ -560,6 +567,15 @@ export class SamplePlayer {
     const pan = this.#panWithJitter(opts?.position ?? 0.5, opts?.randomPanJitter ?? false)
     const channel = opts?.channel ?? ''
     for (const sample of samples) {
+      // 修复轮 1（核实方遗留发现，本轮自查确认）：官方 `ManiaLegacySkinTransformer.GetSample`
+      // 是在**皮肤解析层**拦截 layered 采样（对所有播放路径一视同仁），本 port 把等价判断放在
+      // 调用侧——mania 的按键反馈（`Column.OnPressed` → `GameplaySampleTriggerSource.Play()`，
+      // 见 `ManiaRuleset.ts` `triggerColumnFeedback` 头注释）与判定命中（`playHitSamples`）是
+      // **两条独立的调用路径**，此前只在 `playHitSamples` 补了这一判断——mania 里真正响给玩家听
+      // 的打击音主要就是按键触发的这条（`triggerColumnFeedback`，逐列即时反馈，不等判定结果），
+      // 漏了这里等于静音完全没生效（云端 e2e 拔线复核时发现：导入旧版皮肤后 layered 的 hitnormal
+      // 仍然通过这条路径照常播放）。跟 `playHitSamples` 用同一条判据。
+      if (sample.isLayered && this.#mode === 'mania' && this.#skin.hasUserSkin?.() === true) continue
       const resolved = this.#resolve(sample)
       if (!resolved) continue
       const volume = effectiveSampleVolume(sample.volume)

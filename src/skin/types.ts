@@ -32,4 +32,10 @@ export interface SkinSource {
   /** 配置键 → 值，或 `undefined`（未声明）。键空间由 skin.ini 解析器（15 号票）之后统一定义；
    *  本实现只提供一套内置默认值，供尚未接入用户皮肤时的行为参考。 */
   getConfig<T>(key: string): T | undefined
+
+  /** 39b 号票：这份皮肤来源是否是"玩家导入的旧版（`.osk`）皮肤"——`SamplePlayer` 用它判断 mania
+   *  layered 采样是否要静音（`ManiaLegacySkinTransformer.cs:205`：只对旧版皮肤生效，默认内置外观
+   *  不受影响）。可选方法——`DefaultSkin` 不实现，未实现时调用方按 `false` 处理（内置默认皮肤
+   *  从来不是"旧版导入皮肤"）。 */
+  hasUserSkin?(): boolean
 }

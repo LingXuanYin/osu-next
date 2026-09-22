@@ -4,10 +4,16 @@
 // 与"为什么用已解码的 `HTMLImageElement` 而不是字符串 data URI"。
 
 import { Texture } from 'pixi.js'
-import { defaultSkin } from '../../skin/index.ts'
+import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
 
 const cache = new Map<string, Promise<Texture>>()
 const resolved = new Map<string, Texture>()
+
+// 39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理。
+onSkinChanged(() => {
+  cache.clear()
+  resolved.clear()
+})
 
 function decodeImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -22,7 +28,7 @@ export function getSkinTexture(elementName: string): Promise<Texture> {
   const cached = cache.get(elementName)
   if (cached) return cached
 
-  const url = defaultSkin.getTextureUrl(elementName)
+  const url = currentSkin.getTextureUrl(elementName)
   if (!url) {
     const failed = Promise.reject(new Error(`taiko skinTextureBridge: default skin has no texture for "${elementName}"`))
     cache.set(elementName, failed)

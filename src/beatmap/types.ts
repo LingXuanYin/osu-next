@@ -85,6 +85,13 @@ export interface HitSample {
   volume: number
   /** 谱面自带音效文件名（HitSample 第 5 段）；空串表示没有自带文件，走 normalSet/additionSet 查皮肤。 */
   filename: string
+  /** 39b 号票：官方 `ConvertHitObjectParser.convertSoundType`（`isLayered = type != None &&
+   *  !type.HasFlag(Normal)`）——soundType 非 0 且没有显式声明 Normal 位时，这条隐式追加的
+   *  `hitnormal` 采样标记为"叠加层"。只有 `filename` 为空（走 normalSet/additionSet 查皮肤的
+   *  那条 hitnormal 分支）才可能是 true；带自带文件名的 `FileHitSampleInfo` 分支恒为 `undefined`
+   *  （对应官方那条分支完全不是 `LegacyHitSampleInfo`，没有这个概念）。旧版 mania 皮肤会静音这类
+   *  采样（`ManiaLegacySkinTransformer.cs:205`），默认皮肤不受影响——见 `SamplePlayer.ts` 消费处。 */
+  isLayered?: boolean
 }
 
 export interface HitObjectBase {

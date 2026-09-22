@@ -37,6 +37,8 @@ export interface HitSamplePlayback {
   readonly playbackRate?: number
   readonly lookupNames?: readonly string[]
   readonly skinOnly?: boolean
+  /** 39b 号票：见 `beatmap/types.ts` 的 `HitSample.isLayered` 字段注释——`SamplePlayer` 消费。 */
+  readonly isLayered?: boolean
 }
 
 /**

@@ -12,7 +12,7 @@
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
 import { getSkinTexture, getSkinTextureSync } from './skinTextureBridge.ts'
-import { defaultSkin } from '../../skin/index.ts'
+import { currentSkin } from '../../skin/currentSkin.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { positionAtProgress } from '../../beatmap/sliderPath.ts'
 import { createOsuPlayfieldTransform, type PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
@@ -136,7 +136,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquire()
         this.assigned.set(c.index, visual)
-        const tint = rgbToPixiTint(defaultSkin.getComboColour(c.comboIndex))
+        const tint = rgbToPixiTint(currentSkin.getComboColour(c.comboIndex))
         visual.body.tint = tint
         visual.approach.tint = tint
         visual.number.text = String((c.index % 9) + 1) // 简化：不按连击组重排编号，见类头注释
@@ -172,7 +172,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquireSlider()
         this.sliderAssigned.set(s.index, visual)
-        const tint = rgbToPixiTint(defaultSkin.getComboColour(s.comboIndex))
+        const tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
         visual.ball.tint = tint
         visual.arrow.tint = tint
       }
@@ -202,7 +202,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     if (visibleFraction > 0 && s.pathPoints.length >= 2) {
       const visiblePointCount = Math.max(2, Math.round(s.pathPoints.length * visibleFraction))
       const strokeWidthCanvas = 2 * s.radius * transform.scale
-      const tint = rgbToPixiTint(defaultSkin.getComboColour(s.comboIndex))
+      const tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
       const first = transform.toCanvas(s.pathPoints[0]!.x, s.pathPoints[0]!.y)
       visual.body.moveTo(first.x, first.y)
       for (let i = 1; i < visiblePointCount; i++) {
@@ -297,7 +297,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquireSpinner()
         this.spinnerAssigned.set(s.index, visual)
-        visual.disc.tint = rgbToPixiTint(defaultSkin.getComboColour(s.comboIndex))
+        visual.disc.tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
       }
 
       this.updateSpinnerVisual(visual, s, trackTimeMs, transform)

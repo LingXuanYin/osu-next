@@ -14,12 +14,18 @@
 // 这条不变量在这一层就成立，不需要调用方自己再去重）。
 
 import { Texture } from 'pixi.js'
-import { defaultSkin } from '../../skin/index.ts'
+import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
 
 const cache = new Map<string, Promise<Texture>>()
 /** 已经 resolve 完毕的纹理，供确定"这份纹理一定已经加载好"的调用方同步取值（比如渲染循环里
  *  `acquire()` 新建可视对象——渲染帧本身是同步的，不能在那里 `await`）。 */
 const resolved = new Map<string, Texture>()
+
+// 39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理。
+onSkinChanged(() => {
+  cache.clear()
+  resolved.clear()
+})
 
 function decodeImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -39,7 +45,7 @@ export function getSkinTexture(elementName: string): Promise<Texture> {
   const cached = cache.get(elementName)
   if (cached) return cached
 
-  const url = defaultSkin.getTextureUrl(elementName)
+  const url = currentSkin.getTextureUrl(elementName)
   if (!url) {
     const failed = Promise.reject(new Error(`skinTextureBridge: default skin has no texture for "${elementName}"`))
     cache.set(elementName, failed)

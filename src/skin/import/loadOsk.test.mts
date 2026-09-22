@@ -65,3 +65,18 @@ test('loadOsk：AllowDefaultComboColoursFallback=false 且没有声明连击色�
   if (!result.ok) return
   assert.equal(result.skin.getComboColour(0), null)
 })
+
+test('loadOsk：skin.ini 里的 [Mania] 段随导入一并解析，getConfig("Mania:<keys>") 可查且按 Keys 精确分流', () => {
+  const zip = zipSync({
+    'skin.ini': textBytes('[General]\nName: Mania 7K\n\n[Mania]\nKeys: 7\nColumnWidth: 40,40,40,50,40,40,40\nHitPosition: 450\n'),
+  })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+
+  const config = result.skin.getConfig('Mania:7') as { columnWidth: number[]; hitPosition: number } | undefined
+  assert.notEqual(config, undefined)
+  assert.deepEqual(config!.columnWidth, [64, 64, 64, 80, 64, 64, 64])
+  assert.equal(config!.hitPosition, 48) // (480 - 450) * 1.6——判定线位置不是 450 * 1.6。
+  assert.equal(result.skin.getConfig('Mania:4'), undefined) // 没有为 4K 声明过 [Mania] 段。
+})

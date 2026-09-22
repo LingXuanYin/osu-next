@@ -816,10 +816,13 @@ function buildHitSamples(soundType: number, bank: RawSampleBankInfo, controlPoin
   // **无条件追加**的，不在 else 里。此前这里写成「有文件名就早退」，会把带自带文件名、
   // 同时又置了 whistle/clap 位的物件的条件音效整组丢掉——对 taiko 而言那等于把一个 rim
   // 误判成 centre（`Hit.getRimSamples()` 按名字找 hitclap/hitwhistle），直接错星级。
+  // 39b 号票：逐字对应官方 `isLayered = type != LegacyHitSoundType.None && !type.HasFlag(Normal)`——
+  // 只在没有自带文件名的分支才可能成立（见 `HitSample.isLayered` 字段注释）。
+  const isLayered = soundType !== 0 && (soundType & SOUND_NORMAL) === 0
   const samples: HitSample[] =
     filename.length > 0
       ? [{ name: 'hitnormal', normalSet, additionSet, index, volume, filename }]
-      : [{ name: 'hitnormal', normalSet, additionSet, index, volume, filename: '' }]
+      : [{ name: 'hitnormal', normalSet, additionSet, index, volume, filename: '', isLayered }]
 
   if ((soundType & SOUND_FINISH) !== 0) samples.push({ name: 'hitfinish', normalSet: additionSet, additionSet, index, volume, filename: '' })
   if ((soundType & SOUND_WHISTLE) !== 0) samples.push({ name: 'hitwhistle', normalSet: additionSet, additionSet, index, volume, filename: '' })

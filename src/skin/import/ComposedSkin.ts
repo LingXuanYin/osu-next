@@ -74,6 +74,12 @@ export class ComposedSkin implements SkinSource {
     this.#userLayer = layer
   }
 
+  /** 39b 号票：`SkinSource.hasUserSkin?()` 的实现——玩家是否选中了一份 `.osk` 导入皮肤（与谱面层
+   *  无关，只看玩家层）。 */
+  hasUserSkin(): boolean {
+    return this.#userLayer !== null
+  }
+
   /** 设置/清空当前谱面自带的素材层（`buildBeatmapSkinLayer` 的结果）。进入游玩时设置，
    *  离开/切歌时传 `null`——不清空会让下一张没有自带素材的谱面继续"继承"上一张的贴图。 */
   setBeatmapLayer(layer: LegacySkinLayer | null): void {

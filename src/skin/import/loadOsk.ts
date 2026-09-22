@@ -1,6 +1,7 @@
 
 import { unzipSync } from 'fflate'
 import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
+import { parseManiaSkinIni } from '../ini/legacyManiaSkinDecoder.ts'
 import { LegacySkinLayer, resolveUserSkinComboColours } from './LegacySkinLayer.ts'
 
 export interface LoadOskSuccess {
@@ -46,9 +47,10 @@ export function loadOsk(data: ArrayBuffer | Uint8Array): LoadOskResult {
 
     const iniText = findSkinIniText(files)
     const ini = parseSkinIni(iniText ?? '', { onWarning: () => {} })
+    const maniaConfigs = parseManiaSkinIni(iniText ?? '', { onWarning: () => {} })
     const comboColours = resolveUserSkinComboColours(ini)
 
-    const skin = new LegacySkinLayer({ files, ini, comboColours })
+    const skin = new LegacySkinLayer({ files, ini, comboColours, maniaConfigs })
     return { ok: true, skin, name: ini.general.name, creator: ini.general.creator }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }

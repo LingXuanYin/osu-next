@@ -19,6 +19,7 @@ import type { Beatmap } from '../../beatmap/types.ts'
 import type { LegacyColour } from '../ini/legacyIniShared.ts'
 import { resolveComboColours } from '../ini/legacySkinDecoder.ts'
 import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
+import { parseManiaSkinIni } from '../ini/legacyManiaSkinDecoder.ts'
 import { LegacySkinLayer } from './LegacySkinLayer.ts'
 
 /** `Beatmap.comboColours` 没有 alpha 分量（`SkinSource` 契约本就无 alpha），补一个恒 255 的
@@ -48,7 +49,8 @@ function findEmbeddedSkinIniText(files: ReadonlyMap<string, Uint8Array>): string
 export function buildBeatmapSkinLayer(archive: BeatmapArchive, beatmap: Beatmap): LegacySkinLayer {
   const iniText = findEmbeddedSkinIniText(archive.files)
   const ini = iniText !== null ? parseSkinIni(iniText, { onWarning: () => {} }) : null
+  const maniaConfigs = iniText !== null ? parseManiaSkinIni(iniText, { onWarning: () => {} }) : []
   const comboColours = resolveComboColours(withOpaqueAlpha(beatmap.comboColours), false)
 
-  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false })
+  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false, maniaConfigs })
 }
