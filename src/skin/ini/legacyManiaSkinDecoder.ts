@@ -98,7 +98,12 @@ export interface ParseManiaSkinIniOptions {
   onWarning?: (message: string) => void
 }
 
-function createDefaultManiaConfig(keys: number): LegacyManiaSkinConfig {
+/** 官方 `LegacyManiaSkinConfiguration(int keys)` 构造函数（`LegacyManiaSkinConfiguration.cs:67-80`）
+ *  逐字段对应：`ColumnWidth` 全填 `DEFAULT_COLUMN_SIZE`（48）、`HitPosition = DEFAULT_HIT_POSITION`
+ *  （124.8），ColumnLineWidth 全填 2、ColumnSpacing/ExplosionWidth/HoldNoteLightWidth 全零、MinimumColumnWidth 取 ColumnWidth 最小值（48）。导出给 `LegacySkinLayer.getConfig` 用——官方 `LegacySkin.lookupForMania`
+ *  （`LegacySkin.cs:136-139`）在 `ManiaConfigurations` 查不到某个 `TotalColumns` 时就是现造一份这个
+ *  默认配置并缓存，不是回落到"没有皮肤"的版式（39c-mania L1，leader 2026-09-23 裁定）。 */
+export function createDefaultManiaConfig(keys: number): LegacyManiaSkinConfig {
   return {
     keys,
     columnLineWidth: new Array(keys + 1).fill(2),
@@ -127,7 +132,7 @@ function createDefaultManiaConfig(keys: number): LegacyManiaSkinConfig {
     splitStages: false,
     stageSeparation: 40,
     comboBurstStyle: null,
-    minimumColumnWidth: 0, // 解析结束后统一补算，见 `parseManiaSkinIni` 末尾。
+    minimumColumnWidth: DEFAULT_COLUMN_SIZE, // 官方 `MinimumColumnWidth => ColumnWidth.Min()`：列宽全填 DEFAULT_COLUMN_SIZE，最小值即 48。解析路径会在 `parseManiaSkinIni` 末尾按实际 columnWidth 重算。
   }
 }
 

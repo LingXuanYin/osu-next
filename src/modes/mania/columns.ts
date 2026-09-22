@@ -107,3 +107,87 @@ export function columnScreenX(localColumn: number, columnsInStage: number, stage
 export function columnWidthPx(columnsInStage: number, stageWidthPx: number): number {
   return stageWidthPx / columnsInStage
 }
+
+// ── 皮肤声明列宽/判定线（39c 号票第一节）──────────────────────────────────────────────
+//
+// 上面 `columnScreenX`/`columnWidthPx` 是"没有皮肤时"的默认版式（20 号票裁定，等宽均分），
+// leader 2026-09-22 裁定该条**不禁止**皮肤显式声明 `ColumnWidth`/`HitPosition` 时读取——
+// 缺的只是缩放基准。基准已在参照树核实：
+//
+//   - `osu.Game/Skinning/LegacyManiaSkinConfiguration.cs:17-23`：`POSITION_SCALE_FACTOR = 1.6f`，
+//     "Conversion factor from converting legacy positioning values (based in x480 dimensions) to
+//     x768"。`osu.Game/Skinning/LegacyManiaSkinDecoder.cs:86`（`ColumnWidth` 走
+//     `parseArrayValue(pair.Value, currentConfig.ColumnWidth)`，`applyScaleFactor` 默认 `true`，
+//     见 `:197`）与 `:94`（`HitPosition = (480 - clamp(raw,240,480)) * POSITION_SCALE_FACTOR`）
+//     确认两者解码后都落在 x768 空间——本仓库 `src/skin/ini/legacyManiaSkinDecoder.ts` 的
+//     `parseArrayValue`/`applyManiaConfigLine` 已经逐字对应做了同一次换算（见该文件），
+//     `resolveManiaSkinConfig` 返回的 `columnWidth`/`hitPosition` 因此已经是 x768 空间的值，
+//     不需要在本文件再乘一次 `POSITION_SCALE_FACTOR`。
+//   - 该 x768 空间到底是什么参照系：`osu.Game.Rulesets.Mania/UI/ManiaPlayfieldAdjustmentContainer.cs`
+//     `Update()` 非移动端分支——`scalingContainer.Strategy = DrawSizePreservationStrategy.Minimum`、
+//     `scalingContainer.TargetDrawSize = new Vector2(1024, 768)`——mania 播放场把内容内容缩放进一个
+//     **1024×768 的虚拟画布**，`Stage`（`osu.Game.Rulesets.Mania/UI/Stage.cs:72-73`）
+//     `RelativeSizeAxes = Axes.Y` 填满这个画布的整条竖轴，`ColumnFlow.updateColumnSize()`
+//     （`osu.Game.Rulesets.Mania/UI/ColumnFlow.cs:132-146`）把每列的 `Drawable.Width` 直接设成
+//     皮肤 `ColumnWidth`（未声明则退回 `Column.COLUMN_WIDTH`/`SPECIAL_COLUMN_WIDTH` 像素常量，
+//     `:32-33`），`HitPositionPaddedContainer.UpdateHitPosition()` 把 `HitPosition` 直接当
+//     `Padding.Bottom`（滚动方向向下时）——即"距 1024×768 画布底边的距离"。
+//   - 本仓库 `../../engine/PlayfieldTransform.ts` 的 `GAME_AREA_SIZE` 恰好就是 `{ width: 1024,
+//     height: 768 }`（逐字核对该文件），与官方 `TargetDrawSize` 同一个数字——**两套虚拟坐标系
+//     数值上重合**，因此皮肤给出的 `columnWidth`/`hitPosition` 可以不做二次缩放、直接当
+//     `ManiaPlayfieldRenderer.ts` 的逻辑单位使用，与 `LOGICAL_COLUMN_WIDTH` 等既有逻辑常量同一
+//     量纲。这是本仓库自己核实到的坐标系重合，不是官方代码里写出来的等价关系，写在这里存档。
+//
+// 双舞台（>10K）：核实方 2026-09-23 指出上一版这里写的"先舞台 0 全部列、再舞台 1 全部列平铺"
+// 是错的，已改正。官方真实调用链（`git show pinned-b11b274d:<path>` 逐字核对）：
+//   - `ColumnFlow.updateColumnSize()`（`osu.Game.Rulesets.Mania/UI/ColumnFlow.cs:124-145`）
+//     `for (int i = 0; i < stageDefinition.Columns; i++)`——`i` 是**舞台内本地下标**，两个舞台
+//     的 `ColumnFlow` 各自独立从 0 数到 `perStageColumns-1`，用它构造
+//     `new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.ColumnWidth, i)`。
+//   - `ManiaLegacySkinTransformer.GetConfig`（`osu.Game.Rulesets.Mania/Skinning/Legacy/
+//     ManiaLegacySkinTransformer.cs:215`）把这个本地 `i` **原样透传**进
+//     `new LegacyManiaSkinConfigurationLookup(beatmap.TotalColumns, maniaLookup.Lookup,
+//     maniaLookup.ColumnIndex)`——`ColumnIndex` 没有做过"加上舞台偏移"的绝对化转换。
+//     （`LegacyManiaSkinConfigurationLookup.cs` 头注释写"this is the absolute index across all
+//     stages"，但实际调用链从不兑现这句话——代码行为才是准绳，注释本身在这条路径上是误导性的。）
+//   - `LegacySkin.lookupForMania`（`osu.Game/Skinning/LegacySkin.cs:143-146`）用这同一个本地
+//     下标索引 `existing.ColumnWidth[maniaLookup.ColumnIndex.Value]`，`existing` 是按
+//     `TotalColumns`（=`beatmap.TotalColumns`，全局列数）取的唯一一份 `LegacyManiaSkinConfiguration`，
+//     其 `ColumnWidth` 数组长度就是 `TotalColumns`（`LegacyManiaSkinConfiguration.cs:73`
+//     `ColumnWidth = new float[keys]`，`keys` 即构造时传入的 `TotalColumns`）。
+//   ⇒ **双舞台的两个舞台读的是同一份 `ColumnWidth` 数组的同一段前缀 `[0..perStageColumns-1]`，
+//   舞台 1 并不读数组的后半段**——这是官方真实行为（是否算官方自己的怪癖不重要，代码即准绳），
+//   不是本仓库以为的"先舞台0全部列、再舞台1全部列"平铺切分。
+
+/**
+ * 按皮肤声明的每列宽度（已是逻辑单位，见上）算某一列中心到舞台左边的偏移。
+ * 与 `columnScreenX` 是同一个几何量的两条实现，调用方按"有没有解出皮肤 `[Mania]` 段"二选一。
+ */
+export function columnScreenXFromWidths(localColumn: number, columnWidthsLogical: readonly number[]): number {
+  let x = 0
+  for (let i = 0; i < localColumn; i++) x += columnWidthsLogical[i] ?? 0
+  return x + (columnWidthsLogical[localColumn] ?? 0) / 2
+}
+
+/** 某个舞台的总宽度（逻辑单位）——皮肤列宽数组求和。 */
+export function stageWidthFromColumnWidths(columnWidthsLogical: readonly number[]): number {
+  return columnWidthsLogical.reduce((sum, w) => sum + w, 0)
+}
+
+/**
+ * 从皮肤 `[Mania]` 段的 `columnWidth`（长度 `effectiveTotalColumns`）里切出某个舞台自己要用的那段。
+ * **两个舞台读的都是数组的同一段前缀 `[0..perStageColumns-1]`**（见上方大段官方调用链核对），
+ * `stageIndex` 因此不影响切片起点——保留这个参数只是为了调用方语义清晰（"我在问舞台 N 的宽度"）
+ * 与未来若官方在其它 lookup 上真的做绝对化时容易改。长度对不上（数组比 `perStageColumns` 短）
+ * 说明皮肤配置与当前谱面拆分方式不匹配，理论上不该发生（`resolveManiaSkinConfig` 已经按
+ * `effectiveTotalColumns` 精确查询）——防御性退回 `null`，调用方回落默认等宽版式。
+ */
+export function sliceStageColumnWidths(
+  allColumnWidthsLogical: readonly number[],
+  stageIndex: 0 | 1,
+  perStageColumns: number,
+): number[] | null {
+  void stageIndex
+  const slice = allColumnWidthsLogical.slice(0, perStageColumns)
+  return slice.length === perStageColumns ? slice : null
+}

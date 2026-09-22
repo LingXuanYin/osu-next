@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LegacySkinLayer } from './LegacySkinLayer.ts'
 import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
-import { parseManiaSkinIni } from '../ini/legacyManiaSkinDecoder.ts'
+import { DEFAULT_COLUMN_SIZE, DEFAULT_HIT_POSITION, parseManiaSkinIni } from '../ini/legacyManiaSkinDecoder.ts'
 
 function bytesOf(label: string): Uint8Array {
   return new TextEncoder().encode(`fake-bytes:${label}`)
@@ -120,7 +120,16 @@ test('LegacySkinLayer：默认允许 mania 配置查找，按 Keys 精确分流�
   assert.notEqual(config, undefined)
   assert.deepEqual(config!.columnWidth, [64, 64, 64, 80, 64, 64, 64])
   assert.equal(config!.hitPosition, 48)
-  assert.equal(layer.getConfig('Mania:4'), undefined)
+
+  // L1（leader 2026-09-23 裁定，官方 `LegacySkin.cs:136-139` + `LegacyManiaSkinConfiguration.cs:67-80`）：
+  // 这份皮肤没有 `Keys: 4` 段，但查找不回落"没有皮肤"的版式——现造一份旧版默认配置
+  // （ColumnWidth 全填 DEFAULT_COLUMN_SIZE=48、HitPosition=DEFAULT_HIT_POSITION=124.8）并缓存。
+  const fallback4 = layer.getConfig<{ columnWidth: number[]; hitPosition: number }>('Mania:4')
+  assert.notEqual(fallback4, undefined)
+  assert.deepEqual(fallback4!.columnWidth, [DEFAULT_COLUMN_SIZE, DEFAULT_COLUMN_SIZE, DEFAULT_COLUMN_SIZE, DEFAULT_COLUMN_SIZE])
+  assert.equal(fallback4!.hitPosition, DEFAULT_HIT_POSITION)
+  // 同一个 keys 两次查询必须拿到同一个对象（对应官方写回 `ManiaConfigurations` 缓存）。
+  assert.strictEqual(layer.getConfig('Mania:4'), fallback4)
 })
 
 test('LegacySkinLayer：allowManiaConfigLookups=false 时 mania 配置查找一律不作答（谱面层语义）', () => {

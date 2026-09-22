@@ -78,5 +78,13 @@ test('loadOsk：skin.ini 里的 [Mania] 段随导入一并解析，getConfig("Ma
   assert.notEqual(config, undefined)
   assert.deepEqual(config!.columnWidth, [64, 64, 64, 80, 64, 64, 64])
   assert.equal(config!.hitPosition, 48) // (480 - 450) * 1.6——判定线位置不是 450 * 1.6。
-  assert.equal(result.skin.getConfig('Mania:4'), undefined) // 没有为 4K 声明过 [Mania] 段。
+  // 没有为 4K 声明过 [Mania] 段：官方 `LegacySkin.cs:136-139` 的 `lookupForMania` 现造
+  // `new LegacyManiaSkinConfiguration(4)`（`LegacyManiaSkinConfiguration.cs:67-80`：列宽全填
+  // 30 * 1.6 = 48，判定线 (480 - 402) * 1.6 = 124.8），不是返回空。用字面值断言，不用常量——
+  // 常量本身写错时，拿同一个常量断言会一起错。
+  const fallback4 = result.skin.getConfig('Mania:4') as { columnWidth: number[]; hitPosition: number; minimumColumnWidth: number } | undefined
+  assert.notEqual(fallback4, undefined)
+  assert.deepEqual(fallback4!.columnWidth, [48, 48, 48, 48])
+  assert.ok(Math.abs(fallback4!.hitPosition - 124.8) < 1e-9, `hitPosition=${fallback4!.hitPosition}`)
+  assert.equal(fallback4!.minimumColumnWidth, 48) // 官方 MinimumColumnWidth => ColumnWidth.Min()
 })

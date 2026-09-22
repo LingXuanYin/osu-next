@@ -13,7 +13,9 @@
 import { Container, Sprite } from 'pixi.js'
 import { ManiaRuleset, type ManiaColumnObject, type ManiaInputEvent } from './ManiaRuleset.ts'
 import { getSkinTexture, getSkinTextureSync } from './skinTextureBridge.ts'
-import { columnScreenX, columnWidthPx, stageAndLocalColumn } from './columns.ts'
+import { columnScreenXFromWidths, sliceStageColumnWidths, stageAndLocalColumn, stageWidthFromColumnWidths } from './columns.ts'
+import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
+import type { LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
 import { createScrollPositioner, type ScrollPositioner } from './scrollAlgorithm.ts'
 import { generateBarLines, type BarLine } from './barLines.ts'
 import { closestBeatDivisor, divisorTint } from './beatSnapColour.ts'
@@ -43,6 +45,10 @@ interface StageBox {
   readonly widthLogical: number
   readonly columns: number
   readonly stageIndex: 0 | 1
+  /** 该舞台每一列的逻辑宽度，长度 == `columns`。来自皮肤 `[Mania]` 段时长度必然等于 `columns`
+   *  （`sliceStageColumnWidths` 长度对不上会返回 `null` 并整体回落），否则是 `columns` 份
+   *  `LOGICAL_COLUMN_WIDTH`（20 号票默认等宽版式）。 */
+  readonly columnWidthsLogical: readonly number[]
 }
 
 interface Layout {
@@ -54,21 +60,54 @@ interface Layout {
   readonly scrollLengthLogical: number
 }
 
-function createLayout(canvasWidth: number, canvasHeight: number, perStageColumns: number, stageCount: 1 | 2): Layout {
+/**
+ * `skinManiaConfig` 非空时消费它的 `columnWidth`/`hitPosition`（已经是 x768 逻辑空间，见
+ * `columns.ts` 「皮肤声明列宽/判定线」一节头注释——与本文件 `GAME_AREA_SIZE` 的 1024×768
+ * 数值重合，不需要二次缩放）；为 `null`（没有导入皮肤——导入了旧版皮肤但缺当前键位数的 `[Mania]` 段时，
+ * `LegacySkinLayer.getConfig` 会现造官方旧版默认配置，不会是 `null`）时完全复现改动前的默认等宽版式，像素级不变。
+ */
+function createLayout(
+  canvasWidth: number,
+  canvasHeight: number,
+  perStageColumns: number,
+  stageCount: 1 | 2,
+  skinManiaConfig: LegacyManiaSkinConfig | null,
+): Layout {
   const gameScale = Math.min(canvasWidth / GAME_AREA_SIZE.width, canvasHeight / GAME_AREA_SIZE.height)
   const gameOffsetX = (canvasWidth - GAME_AREA_SIZE.width * gameScale) / 2
   const gameOffsetY = (canvasHeight - GAME_AREA_SIZE.height * gameScale) / 2
 
-  const stageWidthLogical = perStageColumns * LOGICAL_COLUMN_WIDTH
-  const totalWidthLogical = stageCount === 2 ? stageWidthLogical * 2 + STAGE_GAP : stageWidthLogical
+  const defaultColumnWidths = (): number[] => new Array(perStageColumns).fill(LOGICAL_COLUMN_WIDTH) as number[]
+  const stage0Widths = skinManiaConfig
+    ? (sliceStageColumnWidths(skinManiaConfig.columnWidth, 0, perStageColumns) ?? defaultColumnWidths())
+    : defaultColumnWidths()
+  const stage1Widths = skinManiaConfig
+    ? (sliceStageColumnWidths(skinManiaConfig.columnWidth, 1, perStageColumns) ?? defaultColumnWidths())
+    : defaultColumnWidths()
+
+  const stage0WidthLogical = stageWidthFromColumnWidths(stage0Widths)
+  const stage1WidthLogical = stageWidthFromColumnWidths(stage1Widths)
+  const totalWidthLogical = stageCount === 2 ? stage0WidthLogical + stage1WidthLogical + STAGE_GAP : stage0WidthLogical
   const startXLogical = (GAME_AREA_SIZE.width - totalWidthLogical) / 2
 
-  const stages: StageBox[] = [{ leftLogical: startXLogical, widthLogical: stageWidthLogical, columns: perStageColumns, stageIndex: 0 }]
+  const stages: StageBox[] = [
+    { leftLogical: startXLogical, widthLogical: stage0WidthLogical, columns: perStageColumns, stageIndex: 0, columnWidthsLogical: stage0Widths },
+  ]
   if (stageCount === 2) {
-    stages.push({ leftLogical: startXLogical + stageWidthLogical + STAGE_GAP, widthLogical: stageWidthLogical, columns: perStageColumns, stageIndex: 1 })
+    stages.push({
+      leftLogical: startXLogical + stage0WidthLogical + STAGE_GAP,
+      widthLogical: stage1WidthLogical,
+      columns: perStageColumns,
+      stageIndex: 1,
+      columnWidthsLogical: stage1Widths,
+    })
   }
 
-  const hitLineYLogical = GAME_AREA_SIZE.height - STAGE_BOTTOM_MARGIN - HIT_LINE_FROM_BOTTOM
+  // `HitPosition`：官方 `HitPositionPaddedContainer.UpdateHitPosition()` 把它当
+  // "距 1024×768 画布底边的距离"（`columns.ts` 同一节头注释）。没有皮肤声明时用改动前的默认值
+  // （`STAGE_BOTTOM_MARGIN + HIT_LINE_FROM_BOTTOM`），像素级不变。
+  const hitPositionLogical = skinManiaConfig?.hitPosition ?? STAGE_BOTTOM_MARGIN + HIT_LINE_FROM_BOTTOM
+  const hitLineYLogical = GAME_AREA_SIZE.height - hitPositionLogical
   const scrollLengthLogical = hitLineYLogical - STAGE_TOP_MARGIN
 
   return { gameScale, gameOffsetX, gameOffsetY, stages, hitLineYLogical, scrollLengthLogical }
@@ -109,7 +148,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number) {
     this.stage = stage
-    this.layout = createLayout(initialWidth, initialHeight, 4, 1)
+    this.layout = createLayout(initialWidth, initialHeight, 4, 1, null)
   }
 
   static async create(stage: Container, initialWidth: number, initialHeight: number): Promise<ManiaPlayfieldRenderer> {
@@ -130,7 +169,12 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.rememberCanvasSize(width, height)
     const ruleset = this.currentRulesetForLayout
     const split = ruleset?.stageSplit
-    this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1)
+    // 这里也会解析一次皮肤配置（与 `render()` 用同一个 `resolveManiaSkinConfig`）——`split` 在谱面
+    // 还没加载时是 `undefined`，这种情况下只能给出不依赖皮肤/键位数的过渡布局（`createLayout` 的
+    // `perStageColumns ?? 4`/`stageCount ?? 1` 缺省分支）。`render()` 每帧都会用当时已知的真实
+    // `split` 与皮肤重算一次布局，所以这里给出的过渡布局哪怕暂时不准确也不会被用户观察到。
+    const skinConfig = split ? resolveManiaSkinConfig(split.effectiveTotalColumns) : null
+    this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig)
   }
 
   private currentRulesetForLayout: ManiaRuleset | null = null
@@ -162,7 +206,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 舞台数/每舞台列数只在谱面切换时变化，但布局重算便宜，直接每帧核对一次，
     // 避免"resize 之后忘了重建" 这类状态陈旧问题（对齐 `OsuPlayfieldRenderer` 每帧读同一份
     // transform 的写法，只是这里的 transform 还依赖谱面本身）。
-    this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount)
+    const skinConfig = resolveManiaSkinConfig(split.effectiveTotalColumns)
+    this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig)
 
     const beatmap = ruleset.beatmap
     if (beatmap !== this.lastBeatmap) {
@@ -247,8 +292,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
     for (const o of ruleset.columnObjects) {
       const { box, local } = this.stageBoxFor(o.column, perStageColumns)
-      const centreXLogical = box.leftLogical + columnScreenX(local, box.columns, box.widthLogical)
-      const columnWidthLogical = columnWidthPx(box.columns, box.widthLogical)
+      const centreXLogical = box.leftLogical + columnScreenXFromWidths(local, box.columnWidthsLogical)
+      const columnWidthLogical = box.columnWidthsLogical[local] ?? 0
       const tint = beatmap ? divisorTint(closestBeatDivisor(beatmap.controlPoints.timingPointAt(this.objectTime(o)), this.objectTime(o))) : 0xffffff
 
       if (o.kind === 'tap') {
@@ -340,10 +385,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       const sprite = this.keyStrips[column]
       if (!sprite) continue
       const { box, local } = this.stageBoxFor(column, perStageColumns)
-      const centreXLogical = box.leftLogical + columnScreenX(local, box.columns, box.widthLogical)
+      const centreXLogical = box.leftLogical + columnScreenXFromWidths(local, box.columnWidthsLogical)
       const pos = toCanvas(this.layout, centreXLogical, this.layout.hitLineYLogical)
       sprite.position.set(pos.x, pos.y)
-      sprite.width = columnWidthPx(box.columns, box.widthLogical) * this.layout.gameScale * 0.9
+      sprite.width = (box.columnWidthsLogical[local] ?? 0) * this.layout.gameScale * 0.9
       sprite.height = KEY_STRIP_HEIGHT * this.layout.gameScale
       const pressed = holding.has(column)
       sprite.texture = getSkinTextureSync(pressed ? 'mania-key-pressed' : 'mania-key')

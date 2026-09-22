@@ -13,7 +13,7 @@ import { IMAGE_EXTENSIONS, LEGACY_TEXTURE_CANDIDATES } from './legacyNames.ts'
 import type { LegacyColour } from '../ini/legacyIniShared.ts'
 import type { LegacySkinConfig, LegacySkinGeneralConfig } from '../ini/legacySkinDecoder.ts'
 import { resolveComboColours } from '../ini/legacySkinDecoder.ts'
-import { parseManiaSkinIni, type LegacyManiaSkinConfig } from '../ini/legacyManiaSkinDecoder.ts'
+import { createDefaultManiaConfig, parseManiaSkinIni, type LegacyManiaSkinConfig } from '../ini/legacyManiaSkinDecoder.ts'
 import type { RgbColour } from '../types.ts'
 
 /** 官方 `SkinConfiguration.LegacySetting` 里可布尔化的行为开关——键名（`getConfig` 收到的字符串）
@@ -55,7 +55,7 @@ export interface LegacySkinLayerOptions {
    *  `buildBeatmapSkinLayer` 显式传 `false`。 */
   allowManiaConfigLookups?: boolean
   /** 解析自 skin.ini 的全部 [Mania] 段，按 Keys 精确分流，未提供时等价于空数组
-   *  （getConfig 的 Mania: 前缀查询恒回落 undefined）。 */
+   *  （allowManiaConfigLookups 为真时，查不到对应 Keys 的段会现造官方旧版默认配置，见 getConfig；为假时恒返回 undefined）。 */
   maniaConfigs?: readonly LegacyManiaSkinConfig[]
 }
 
@@ -75,6 +75,10 @@ export class LegacySkinLayer {
 
   #textureCache = new Map<string, string | null>()
   #sampleCache = new Map<string, string | null>()
+  /** 官方 `LegacySkin.ManiaConfigurations`（`LegacySkin.cs:136-139` 的 `lookupForMania`）——
+   *  按 `TotalColumns` 缓存"现造的默认配置"，同一个 `keys` 两次查询必须拿到同一个对象，
+   *  见 `getConfig` 里的用法与 `#maniaDefaultCache` 注释。 */
+  #maniaDefaultCache = new Map<number, LegacyManiaSkinConfig>()
 
   constructor(options: LegacySkinLayerOptions) {
     // 按小写 basename 索引（忽略路径）——社区 `.osk` 常见的"压缩包里包一层文件夹"场景下，
@@ -177,7 +181,18 @@ export class LegacySkinLayer {
       if (!this.#allowManiaConfigLookups) return undefined
       const keys = Number.parseInt(key.slice('Mania:'.length), 10)
       const config = this.#maniaConfigs.find((c) => c.keys === keys)
-      return config === undefined ? undefined : (config as unknown as T)
+      if (config !== undefined) return config as unknown as T
+      // 官方 `lookupForMania`（`LegacySkin.cs:136-139`）：这一层允许 mania 配置查找但这个键位数
+      // 没有显式 `[Mania] Keys:N` 段时，**不会**回落"没有皮肤"的版式——而是现造一份
+      // `new LegacyManiaSkinConfiguration(TotalColumns)`（`LegacyManiaSkinConfiguration.cs:67-80`，
+      // ColumnWidth 全填 DEFAULT_COLUMN_SIZE=48、HitPosition=DEFAULT_HIT_POSITION=124.8）并写回
+      // `ManiaConfigurations` 缓存，同一个 `TotalColumns` 之后的查询都拿到同一份对象。
+      let fallback = this.#maniaDefaultCache.get(keys)
+      if (fallback === undefined) {
+        fallback = createDefaultManiaConfig(keys)
+        this.#maniaDefaultCache.set(keys, fallback)
+      }
+      return fallback as unknown as T
     }
     if (!this.#ini) return undefined
     const boolField = BOOLEAN_CONFIG_KEYS[key]
