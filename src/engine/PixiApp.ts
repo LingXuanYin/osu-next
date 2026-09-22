@@ -28,6 +28,12 @@ export interface CreatePixiAppOptions {
   height: number
   /** 背景色（十六进制 0xRRGGBB）。默认纯黑，贴近官方游玩背景处理前的兜底色。 */
   background?: number
+  /** 36b 号票核实过程中发现：canvas 默认不透明（`backgroundAlpha` 缺省是 1）——这块 canvas
+   *  铺满整个 `.stage`（与 `BackgroundLayer`/`StoryboardView` 同一块矩形），不透明就会把 z-index
+   *  更低的背景/故事板层整个盖住，两者永远看不见（`<main>` 自己的 CSS `background:#000` 已经
+   *  兜住"canvas 没画到的地方要黑"这件事，canvas 自身不需要再不透明一次）。默认仍是 1（不透明）
+   *  以保持既有调用方不传这个参数时的行为不变；`Gameplay.svelte` 显式传 0。 */
+  backgroundAlpha?: number
 }
 
 export async function createPixiApp(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle> {
@@ -36,6 +42,7 @@ export async function createPixiApp(container: HTMLElement, options: CreatePixiA
     width: options.width,
     height: options.height,
     background: options.background ?? 0x000000,
+    backgroundAlpha: options.backgroundAlpha ?? 1,
     antialias: true,
     autoDensity: true,
     resolution: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,

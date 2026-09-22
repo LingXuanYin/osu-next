@@ -80,6 +80,17 @@ export class StoryboardSamplePlayer {
   #destination: AudioNode
   #archive: BeatmapArchive | null = null
   #bufferCache = new Map<string, Promise<AudioBuffer | null>>()
+  /** 修复轮：核实方证伪 #2——e2e 此前没有任何断言碰过"故事板采样真的送进了播放器"这条链路，
+   *  只测了 `hasStoryboard` 一类的假形状断言。同 `SamplePlayer.getHitSoundBusConnectCount()`
+   *  先例，暴露一个只读计数供测试观察真实调用（不是解码/播放是否成功——那要等异步 `#decode`，
+   *  这里只数"`trigger()` 收到过几个触发"，与生产逻辑一致地在调用当下自增）。 */
+  #triggeredCount = 0
+  /** 修复轮 2：核实方证伪 #5——`#triggeredCount` 在 `trigger()` 入口无条件自增，与解码是否成功、
+   *  是否真的 `connect()` 到效果总线完全无关；`setArchive(null)`（归档解析不到任何采样字节）的
+   *  接线拔线场景下 `#triggeredCount` 照样增长，e2e 断言看不出来。这里镜像 `SamplePlayer` 里
+   *  `#hitSoundBusConnectCount` 的先例（24b 号票），只在异步解码成功、`gain.connect(destination)`
+   *  真的执行之后才自增，作为"采样真的送到了效果总线"这件事本身的只读观测点。 */
+  #connectedCount = 0
 
   constructor(context: AudioContext, destination: AudioNode) {
     this.#context = context
@@ -114,6 +125,7 @@ export class StoryboardSamplePlayer {
    *  主循环；解码失败/文件缺失静默跳过。 */
   trigger(triggers: readonly StoryboardSampleTrigger[]): void {
     for (const t of triggers) {
+      this.#triggeredCount++
       void this.#decode(t.path).then((buffer) => {
         if (!buffer) return
         const source = this.#context.createBufferSource()
@@ -123,8 +135,19 @@ export class StoryboardSamplePlayer {
         source.connect(gain)
         gain.connect(this.#destination)
         source.start()
+        this.#connectedCount++
       })
     }
+  }
+
+  /** 只读——见 `#triggeredCount` 字段头注释。 */
+  getTriggeredCount(): number {
+    return this.#triggeredCount
+  }
+
+  /** 只读——见 `#connectedCount` 字段头注释；只有解码成功且真的接上效果总线才计数。 */
+  getConnectedCount(): number {
+    return this.#connectedCount
   }
 
   dispose(): void {
