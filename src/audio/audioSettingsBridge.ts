@@ -2,21 +2,28 @@
 // 落地：应用启动壳层（`App.svelte`）调用一次 `startAudioSettingsBridge()`，此后设置变更与
 // 窗口焦点变化都会自动灌进 `audioManager`，不需要任何屏幕自己订阅。
 //
-// 官方出处（`$OW_REF_ROOT/osu` @ `pinned-b11b274d`，逐行核对）：
-//   `osu.Game/OsuGame.cs:457`：`Audio.AddAdjustment(AdjustableProperty.Volume, inactiveVolumeFade)`——
-//     失焦时给**总音量**（`AdjustableProperty.Volume` = framework `AudioManager.Volume`，对应
-//     本仓的 `master` 总线）叠一个可撤销的调整因子，不是分别调 track/sample 两条子总线。
-//   `osu.Game/OsuGame.cs:210`/`osu.Game/Configuration/OsuConfigManager.cs:103`：
-//     `VolumeInactive` 的 `SetDefault` 默认 `0.25`（本仓 `schema.ts` 的 `volumeInactive` 同默认值，
-//     已在该文件头注释核对过）。
-//   `updateActiveState`（`OsuGame.cs`，`IsActive.BindValueChanged` 触发）：`IsActive` 由 framework
-//     窗口的 focus/visibility 决定——本仓用 `document.hasFocus()` + `visibilitychange`/`focus`/
-//     `blur` 事件近似同一信号（Web 没有 framework 那层 `GameHost.IsActive`）。
+// 官方出处（`$OW_REF_ROOT/osu` @ `pinned-b11b274d`，修复轮 3 已用 `git show` 重新核实真实行号）：
+//   `osu.Game/OsuGame.cs` `updateActiveState(bool isActive)`（"Inactive audio dimming" 区域，
+//     方法本体约在 1690-1696 行）：
+//       if (isActive) this.TransformBindableTo(inactiveVolumeFade, 1, 400, Easing.OutQuint);
+//       else this.TransformBindableTo(inactiveVolumeFade, LocalConfig.Get<double>(OsuSetting.VolumeInactive), 4000, Easing.OutQuint);
+//     ⇒ **失焦是 4000ms、回焦是 400ms，且都是 OutQuint 缓动，不是瞬时/线性**——这是本轮修复的核心
+//     （F1）：修复轮 2 的实现走 `AudioManager.setTargetAtTime(v, now, 0.01)`（该常量注释原话
+//     "10ms 听感上是瞬时的"），完全没有体现这两个时长与缓动，玩家 Alt-Tab 音量会瞬间掉到 25%。
+//   `osu.Game/OsuGame.cs:1690` 前后的字段 `inactiveVolumeFade`：`this` 是 `OsuGame`（`Component`），
+//     `AddAdjustment(AdjustableProperty.Volume, inactiveVolumeFade)` 把它接到 framework 的总音量
+//     调整链上——对应本仓的 `master` 总线，不分别调 track/sample 两条子总线。
+//   `osu.Game/Configuration/OsuConfigManager.cs:103`：`VolumeInactive` 的 `SetDefault` 默认 `0.25`
+//     （本仓 `schema.ts` 的 `volumeInactive` 同默认值）。
+//   `IsActive`（framework `GameHost.IsActive`）：Web 没有这一层，用 `document.hasFocus()` +
+//     `visibilitychange`/`focus`/`blur` 事件近似同一信号。
 //
 // 失焦淡出只乘在 master 上：`effectiveMaster = masterSetting * (isActive ? 1 : volumeInactive)`，
 // music/effect 两条子总线直接用设置值——与官方"总量调整叠在总线上、子总线相对总线的比例不变"
-// 同一形状（Web Audio 的 masterGain 是 musicGain/effectGain 的共同父节点，天然满足这个乘法关系，
-// 不需要在这里对 music/effect 分别打折）。
+// 同一形状。**缓动本身**（本轮新增）：Web Audio 的 `setTargetAtTime` 是指数趋近，画不出 OutQuint
+// 曲线；改用 `requestAnimationFrame` 逐帧采样 `outQuint(t)` 后调 `audioManager.setVolumes({master})`
+// ——沿用既有 `setVolumes` API 而不是直接摸 `masterGain` 节点，保证 `__owAudioBusVolumes` 之类的
+// 读数在渐变过程中始终反映"当前应该是多少"，不是绕过去的另一套状态。
 
 import { audioManager } from './AudioManager.ts'
 import { getSetting, subscribeSetting } from '../settings/store.ts'
@@ -34,6 +41,26 @@ export function computeEffectiveMaster(masterSetting: number, inactiveFactor: nu
   return isActive ? masterSetting : masterSetting * inactiveFactor
 }
 
+/** 官方 `Easing.OutQuint`（framework，`1 - (1-t)^5`）——`TransformBindableTo` 用的缓动函数。 */
+export function outQuint(t: number): number {
+  const clamped = t < 0 ? 0 : t > 1 ? 1 : t
+  return 1 - Math.pow(1 - clamped, 5)
+}
+
+/** 失焦淡出/回焦淡回：`osu.Game/OsuGame.cs` `updateActiveState` 的官方时长——见本文件头注释。 */
+export const FOCUS_LOST_FADE_MS = 4000
+export const FOCUS_GAIN_FADE_MS = 400
+
+/** 纯函数：淡出/淡回过程中，经过 `elapsedMs` 后 `effectiveMaster` 应该是多少。`elapsedMs<=0` 返回
+ *  起点、`elapsedMs>=durationMs` 返回终点（钳位，不外插）——供单测直接断"中点值与终点时刻"
+ *  （票面验收第 2 条"目标值与时长按官方"）。 */
+export function focusFadeValueAt(elapsedMs: number, fromValue: number, toValue: number, durationMs: number): number {
+  if (elapsedMs <= 0) return fromValue
+  if (elapsedMs >= durationMs) return toValue
+  const t = outQuint(elapsedMs / durationMs)
+  return fromValue + (toValue - fromValue) * t
+}
+
 /** 只应该被 `App.svelte`（壳层）调用一次。重复调用会挂多份监听——不做单例守卫是刻意的：
  *  测试需要能在隔离环境里反复 `startAudioSettingsBridge()`/`detach()`，守卫会让测试之间的清理
  *  互相干扰（同 `AudioManager` 类头注释"类本身也导出"的理由）。 */
@@ -41,30 +68,72 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
   let masterSetting = getSetting(SETTINGS_SCHEMA.volumeMaster)
   let inactiveFactor = getSetting(SETTINGS_SCHEMA.volumeInactive)
   let isActive = typeof document === 'undefined' || document.hasFocus()
+  let currentEffectiveMaster = computeEffectiveMaster(masterSetting, inactiveFactor, isActive)
 
-  function applyMaster(): void {
-    audioManager.setVolumes({ master: computeEffectiveMaster(masterSetting, inactiveFactor, isActive) })
+  // 修复轮 3（F1）：rAF 驱动的 OutQuint 渐变——见本文件头注释。`fadeRafId` 非空时说明有一段
+  // 淡出/淡回正在进行，新的目标（设置变更、再一次焦点切换）会打断它、从"当前已经淡到的值"重新起跑。
+  let fadeRafId: number | null = null
+
+  function cancelFade(): void {
+    if (fadeRafId !== null && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(fadeRafId)
+    fadeRafId = null
   }
 
-  applyMaster()
+  /** 立即把 `effectiveMaster` 设到目标值，不做渐变——用于淡出/淡回本身之外的其它音量变更
+   *  （音乐/音效滑块、master 设置直接改、inactiveFactor 改），官方这些路径不经过
+   *  `updateActiveState`，不套 OutQuint。 */
+  function applyMasterImmediate(): void {
+    cancelFade()
+    currentEffectiveMaster = computeEffectiveMaster(masterSetting, inactiveFactor, isActive)
+    audioManager.setVolumes({ master: currentEffectiveMaster })
+  }
+
+  /** 从当前值渐变到 `isActive` 对应的目标值，时长按官方 `FOCUS_LOST_FADE_MS`/`FOCUS_GAIN_FADE_MS`。 */
+  function fadeToActiveState(): void {
+    cancelFade()
+    const fromValue = currentEffectiveMaster
+    const toValue = computeEffectiveMaster(masterSetting, inactiveFactor, isActive)
+    const durationMs = isActive ? FOCUS_GAIN_FADE_MS : FOCUS_LOST_FADE_MS
+    if (fromValue === toValue || typeof requestAnimationFrame === 'undefined') {
+      currentEffectiveMaster = toValue
+      audioManager.setVolumes({ master: toValue })
+      return
+    }
+    const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const step = (): void => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      const elapsed = now - startTime
+      const value = focusFadeValueAt(elapsed, fromValue, toValue, durationMs)
+      currentEffectiveMaster = value
+      audioManager.setVolumes({ master: value })
+      if (elapsed >= durationMs) {
+        fadeRafId = null
+        return
+      }
+      fadeRafId = requestAnimationFrame(step)
+    }
+    fadeRafId = requestAnimationFrame(step)
+  }
+
+  applyMasterImmediate()
   audioManager.setVolumes({ music: getSetting(SETTINGS_SCHEMA.volumeMusic), effect: getSetting(SETTINGS_SCHEMA.volumeEffect) })
 
   const unsubMaster = subscribeSetting(SETTINGS_SCHEMA.volumeMaster, (v) => {
     masterSetting = v
-    applyMaster()
+    applyMasterImmediate()
   })
   const unsubMusic = subscribeSetting(SETTINGS_SCHEMA.volumeMusic, (v) => audioManager.setVolumes({ music: v }))
   const unsubEffect = subscribeSetting(SETTINGS_SCHEMA.volumeEffect, (v) => audioManager.setVolumes({ effect: v }))
   const unsubInactive = subscribeSetting(SETTINGS_SCHEMA.volumeInactive, (v) => {
     inactiveFactor = v
-    applyMaster()
+    applyMasterImmediate()
   })
 
   function onFocusChange(): void {
     const next = typeof document === 'undefined' || document.hasFocus()
     if (next === isActive) return
     isActive = next
-    applyMaster()
+    fadeToActiveState()
   }
 
   if (typeof window !== 'undefined') {
@@ -75,6 +144,7 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
 
   return {
     detach(): void {
+      cancelFade()
       unsubMaster()
       unsubMusic()
       unsubEffect()

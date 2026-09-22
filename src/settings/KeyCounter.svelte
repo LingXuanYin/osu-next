@@ -44,9 +44,15 @@
 
 <style>
   .key-counter {
+    /* 修复轮 3（核实方 F4）：官方 `ArgonSkin.cs`（`pinned-b11b274d`，逐行核对）第 237-241 行
+     * （修复轮 4 重新用 `git show` 核实，修复轮 3 写的 `236-241` 有 1 行漂移，236 是空行），
+       `mainHUDComponents` 段把 `ArgonKeyCounterDisplay` 锚定 `Anchor.BottomRight`（靠近
+       hit-error meter 与 song-progress，不在左上）；原来的 top/left 定位与官方相反，且会
+       与 `.hud-health`（`Anchor.TopLeft`）挤在同一角。改为 BottomRight，避开左上角的血条/
+       准确率/连击等 TopLeft 元素与左下角的 FPS 表。 */
     position: absolute;
-    top: 0.5rem;
-    left: 0.5rem;
+    bottom: 0.5rem;
+    right: 0.5rem;
     z-index: 30;
     display: flex;
     flex-direction: column;

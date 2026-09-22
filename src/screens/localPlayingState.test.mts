@@ -15,11 +15,11 @@ test('playing 且落在有效 break 区间内 → break', () => {
   assert.equal(deriveLocalPlayingState({ playState: 'playing', isWatching: false, breaks, trackTimeMs: 1500 }), 'break')
 })
 
-test('break 区间末尾 BREAK_FADE_DURATION（325ms）窗口内已经算 playing', () => {
+test('break 区间末尾 BREAK_FADE_DURATION（325ms）窗口内已经算 playing（闭区间，修复轮 3 F6）', () => {
   const breaks = [{ startTime: 1000, endTime: 3000 }]
-  // endTime - 325 = 2675：>= 2675 已经退出 break
-  assert.equal(deriveLocalPlayingState({ playState: 'playing', isWatching: false, breaks, trackTimeMs: 2674 }), 'break')
-  assert.equal(deriveLocalPlayingState({ playState: 'playing', isWatching: false, breaks, trackTimeMs: 2675 }), 'playing')
+  // endTime - 325 = 2675：闭区间，== 2675 仍算 break，> 2675 才退出 break
+  assert.equal(deriveLocalPlayingState({ playState: 'playing', isWatching: false, breaks, trackTimeMs: 2675 }), 'break')
+  assert.equal(deriveLocalPlayingState({ playState: 'playing', isWatching: false, breaks, trackTimeMs: 2676 }), 'playing')
 })
 
 test('时长不足 650ms 的 break（HasEffect=false）不算数', () => {
@@ -42,10 +42,11 @@ test('观看回放/autoplay 恒 notPlaying，即使 playState 是 playing', () =
   assert.equal(deriveLocalPlayingState({ playState: 'playing', isWatching: true, breaks: [], trackTimeMs: 0 }), 'notPlaying')
 })
 
-test('isBreakTimeAt 边界：起点算在内、终点减淡出时长不算在内', () => {
-  const breaks = [{ startTime: 100, endTime: 1100 }] // duration 1000, fade窗=100-1100-325=775起
+test('isBreakTimeAt 边界：起点与终点减淡出时长均闭区间算在内（修复轮 3 F6，PeriodTracker.IsInAny 两端 >=/<=）', () => {
+  const breaks = [{ startTime: 100, endTime: 1100 }] // duration 1000, narrowed end = 1100-325=775
   assert.equal(isBreakTimeAt(breaks, 100), true)
   assert.equal(isBreakTimeAt(breaks, 99), false)
   assert.equal(isBreakTimeAt(breaks, 774), true)
-  assert.equal(isBreakTimeAt(breaks, 775), false)
+  assert.equal(isBreakTimeAt(breaks, 775), true)
+  assert.equal(isBreakTimeAt(breaks, 776), false)
 })

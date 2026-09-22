@@ -4,7 +4,14 @@
 // 快照断言，而不是断某个 class/testid 在不在（CLAUDE.md"弱断言放过真 bug"）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { startAudioSettingsBridge, computeEffectiveMaster } from './audioSettingsBridge.ts'
+import {
+  startAudioSettingsBridge,
+  computeEffectiveMaster,
+  outQuint,
+  focusFadeValueAt,
+  FOCUS_LOST_FADE_MS,
+  FOCUS_GAIN_FADE_MS,
+} from './audioSettingsBridge.ts'
 import { audioManager } from './AudioManager.ts'
 import { setSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
@@ -46,6 +53,37 @@ test('music/effect 设置变更即时转发给 audioManager', () => {
   handle.detach()
   setSetting(SETTINGS_SCHEMA.volumeMusic, SETTINGS_SCHEMA.volumeMusic.default)
   setSetting(SETTINGS_SCHEMA.volumeEffect, SETTINGS_SCHEMA.volumeEffect.default)
+})
+
+// 修复轮 3（F1）：官方 `updateActiveState`（`osu.Game/OsuGame.cs`，逐行核对见 `audioSettingsBridge.ts`
+// 头注释）失焦 4000ms、回焦 400ms，且都是 `Easing.OutQuint`——此前实现用 `setTargetAtTime(v, now, 0.01)`
+// 完全没有体现这两条，本组测试对着这三点直接断言。
+test('常量：失焦淡出 4000ms、回焦淡回 400ms（官方 updateActiveState 硬编码值）', () => {
+  assert.equal(FOCUS_LOST_FADE_MS, 4000)
+  assert.equal(FOCUS_GAIN_FADE_MS, 400)
+})
+
+test('outQuint：t=0 恒 0、t=1 恒 1，且是先快后慢（凸函数，中点已经过半以上）', () => {
+  assert.equal(outQuint(0), 0)
+  assert.equal(outQuint(1), 1)
+  const mid = outQuint(0.5)
+  assert.ok(mid > 0.5, `OutQuint 中点应该已经超过线性中点 0.5，实际 ${mid}`)
+  assert.ok(mid < 1, `OutQuint 中点不该提前到 1，实际 ${mid}`)
+})
+
+test('focusFadeValueAt：起点/终点钳位，未到时长前不能提前到达目标值', () => {
+  assert.equal(focusFadeValueAt(0, 1, 0.25, 4000), 1, 'elapsed<=0 应该还是起点')
+  assert.equal(focusFadeValueAt(4000, 1, 0.25, 4000), 0.25, 'elapsed>=duration 应该正好是终点')
+  assert.equal(focusFadeValueAt(10000, 1, 0.25, 4000), 0.25, '超过 duration 不外插')
+  const mid = focusFadeValueAt(2000, 1, 0.25, 4000)
+  assert.ok(mid < 1 && mid > 0.25, `4000ms 淡出中点应严格介于起终点之间，实际 ${mid}`)
+  // OutQuint 是"先快后慢"，中点（t=0.5）应该已经比线性中点（0.625）更接近终点 0.25。
+  assert.ok(mid < 0.625, `中点 ${mid} 应该比线性插值的 0.625 更接近目标值（OutQuint 先快）`)
+})
+
+test('focusFadeValueAt：回焦方向（升）同样按 OutQuint 走，不是线性', () => {
+  const mid = focusFadeValueAt(200, 0.25, 1, 400)
+  assert.ok(mid > 0.625, `回焦中点 ${mid} 应该比线性插值 0.625 更接近目标值 1（OutQuint 先快）`)
 })
 
 test('detach 后设置变更不再转发（订阅已解除）', () => {

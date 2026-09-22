@@ -24,9 +24,21 @@ const DISPLAY_NAMES: Partial<Record<SettingKey, string>> = {
   gameplayLeaderboardEnabled: '游玩排行榜',
 }
 
-function formatValue(value: unknown): string {
+/** 枚举型设置值的展示文案——与设置页下拉框（`SettingsScreen.svelte` 的
+ *  `settings-hud-visibility-mode`）的 `<option>` 文案保持一致，避免原始英文枚举值泄漏给玩家。 */
+const ENUM_VALUE_LABELS: Partial<Record<SettingKey, Record<string, string>>> = {
+  hudVisibilityMode: {
+    always: '总是显示',
+    hideDuringGameplay: '游玩中隐藏',
+    never: '从不显示',
+  },
+}
+
+function formatValue(key: SettingKey, value: unknown): string {
   if (typeof value === 'boolean') return value ? '开' : '关'
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : (value * 100).toFixed(0) + '%'
+  const enumLabels = ENUM_VALUE_LABELS[key]
+  if (enumLabels && typeof value === 'string' && value in enumLabels) return enumLabels[value]
   return String(value)
 }
 
@@ -45,7 +57,7 @@ export function startTrackedSettingToasts(): TrackedSettingToastsHandle {
     const def = SETTINGS_SCHEMA[key] as SettingDefinition<unknown>
     const displayName = DISPLAY_NAMES[key] ?? key
     return subscribeSetting(def, (value) => {
-      pushInfo(`${displayName}：${formatValue(value)}`, { autoDismissMs: 3000 })
+      pushInfo(`${displayName}：${formatValue(key, value)}`, { autoDismissMs: 3000 })
     })
   })
   return {

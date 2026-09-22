@@ -9,7 +9,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { attachCatchInput } from './input.ts'
 import type { CatchRuleset, CatchInputEvent } from './CatchRuleset.ts'
-import { resetSettingsStoreForTest } from '../../settings/store.ts'
+import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 
 function fakeClock() {
   return { getCurrentTimeMs: () => 0, currentRate: 1 }
@@ -123,6 +124,63 @@ test('attachCatchInput：左键在 target 外按下并拖入，再在 target 内
   fakeWindow.dispatchEvent(fakePointerEvent('pointerup', 0, 4, 0)) // 最后松开左键
 
   assert.deepEqual(calls, [], '右键在 catch 里没有绑定；左键是在 target 外按下的——dash 既不该按下，也不该松开')
+
+  handle.detach()
+})
+
+// 修复轮 3（核实方 F2）：`mouseButtonsEnabledInGameplay` 关闭时，鼠标来源的按键必须一个都不能
+// 触发动作——镜像官方 `RulesetInputManager.Handle()` 整个拦下 `MouseDownEvent`（见 `input.ts`
+// 头注释新增段落）。修复前这条设置在 catch 里完全没被读过，此前不存在任何测试能证伪。
+test('attachCatchInput：mouseButtonsEnabledInGameplay=false 时鼠标左键（dash）完全不触发', (t) => {
+  t.after(() => {
+    delete (globalThis as { window?: unknown }).window
+    resetSettingsStoreForTest()
+  })
+
+  setSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, false)
+
+  const fakeTarget = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect,
+  }) as unknown as HTMLElement
+  const fakeWindow = new EventTarget()
+  ;(globalThis as { window?: unknown }).window = fakeWindow
+
+  const calls: Array<{ action: string; pressed: boolean }> = []
+  const stubRuleset = { applyInput: ({ action, pressed }: CatchInputEvent) => calls.push({ action, pressed }) } as unknown as CatchRuleset
+  const handle = attachCatchInput(fakeTarget, fakeClock() as never, stubRuleset)
+
+  fakeTarget.dispatchEvent(fakePointerEvent('pointerdown', 1, 1, 0))
+  fakeWindow.dispatchEvent(fakePointerEvent('pointerup', 0, 2, 0))
+
+  assert.deepEqual(calls, [], '设置关闭后鼠标左键不该产出任何 dash 按下/松开')
+
+  handle.detach()
+})
+
+test('attachCatchInput：mouseButtonsEnabledInGameplay=false 时键盘仍正常触发（只拦鼠标）', (t) => {
+  t.after(() => {
+    delete (globalThis as { window?: unknown }).window
+    resetSettingsStoreForTest()
+  })
+
+  setSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, false)
+
+  const fakeTarget = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect,
+  }) as unknown as HTMLElement
+  const fakeWindow = new EventTarget()
+  ;(globalThis as { window?: unknown }).window = fakeWindow
+
+  const calls: Array<{ action: string; pressed: boolean }> = []
+  const stubRuleset = { applyInput: ({ action, pressed }: CatchInputEvent) => calls.push({ action, pressed }) } as unknown as CatchRuleset
+  const handle = attachCatchInput(fakeTarget, fakeClock() as never, stubRuleset)
+
+  // CATCH_DEFAULTS 里键盘左移默认键位之一——用 keydown/keyup 走 `physicalKeyFromKeyboardEvent`
+  // 路径，完全不经过 `PointerButtonsTracker`，因此不受这条设置影响。
+  fakeWindow.dispatchEvent(fakeEvent('keydown', { code: 'ArrowLeft', key: 'ArrowLeft', repeat: false, timeStamp: 1 }))
+  fakeWindow.dispatchEvent(fakeEvent('keyup', { code: 'ArrowLeft', key: 'ArrowLeft', timeStamp: 2 }))
+
+  assert.ok(calls.length > 0, '键盘输入不该被 mouseButtonsEnabledInGameplay 影响')
 
   handle.detach()
 })

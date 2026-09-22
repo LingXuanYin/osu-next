@@ -12,7 +12,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
 import type { TaikoRuleset, TaikoInputEvent } from './TaikoRuleset.ts'
-import { resetSettingsStoreForTest } from '../../settings/store.ts'
+import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 
 function fakeClock() {
   return { getCurrentTimeMs: () => 0, currentRate: 1 }
@@ -109,6 +110,64 @@ test('TaikoPlayfieldRenderer.attachInput：左键在 target 外按下并拖入�
     ],
     '只有在 target 内按下的右键（rimLeft）产生按下与松开；在 target 外按下的左键不能敲出 centreLeft',
   )
+
+  handle.detach()
+})
+
+// 修复轮 3（核实方 F2）：`mouseButtonsEnabledInGameplay` 关闭时，taiko 默认键位含鼠标左右键
+// （centreLeft=mouseleft、rimLeft=mouseright），此前完全没读这个设置——镜像官方
+// `RulesetInputManager.Handle()`（见 `TaikoPlayfieldRenderer.ts` 头注释新增段落）。
+test('TaikoPlayfieldRenderer.attachInput：mouseButtonsEnabledInGameplay=false 时鼠标左右键完全不触发', (t) => {
+  t.after(() => {
+    delete (globalThis as { window?: unknown }).window
+    resetSettingsStoreForTest()
+  })
+
+  setSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, false)
+
+  const fakeTarget = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect,
+  }) as unknown as HTMLElement
+  const fakeWindow = new EventTarget()
+  ;(globalThis as { window?: unknown }).window = fakeWindow
+
+  const calls: Array<{ action: string; type: 'press' | 'release' }> = []
+  const stubRuleset = { applyInput: ({ action, type }: TaikoInputEvent) => calls.push({ action, type }) } as unknown as TaikoRuleset
+  const handle = TaikoPlayfieldRenderer.prototype.attachInput.call(stubHost() as never, fakeTarget, fakeClock() as never, stubRuleset)
+
+  fakeTarget.dispatchEvent(fakePointerEvent('pointerdown', 1, 1, 0)) // 左键（centreLeft）
+  fakeTarget.dispatchEvent(fakePointerEvent('pointermove', 3, 2, 2)) // 右键（rimLeft）
+  fakeWindow.dispatchEvent(fakePointerEvent('pointerup', 0, 3, 2))
+  fakeWindow.dispatchEvent(fakePointerEvent('pointerup', 0, 4, 0))
+
+  assert.deepEqual(calls, [], '设置关闭后鼠标左右键都不该产出任何按下/松开')
+
+  handle.detach()
+})
+
+test('TaikoPlayfieldRenderer.attachInput：mouseButtonsEnabledInGameplay=false 时键盘仍正常触发（只拦鼠标）', (t) => {
+  t.after(() => {
+    delete (globalThis as { window?: unknown }).window
+    resetSettingsStoreForTest()
+  })
+
+  setSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, false)
+
+  const fakeTarget = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect,
+  }) as unknown as HTMLElement
+  const fakeWindow = new EventTarget()
+  ;(globalThis as { window?: unknown }).window = fakeWindow
+
+  const calls: Array<{ action: string; type: 'press' | 'release' }> = []
+  const stubRuleset = { applyInput: ({ action, type }: TaikoInputEvent) => calls.push({ action, type }) } as unknown as TaikoRuleset
+  const handle = TaikoPlayfieldRenderer.prototype.attachInput.call(stubHost() as never, fakeTarget, fakeClock() as never, stubRuleset)
+
+  // TAIKO_DEFAULTS centreLeft 键盘槽位是 'f'（`code: 'KeyF'`）——完全不经过 `PointerButtonsTracker`。
+  fakeWindow.dispatchEvent(fakeEvent('keydown', { code: 'KeyF', key: 'f', repeat: false, timeStamp: 1 }))
+  fakeWindow.dispatchEvent(fakeEvent('keyup', { code: 'KeyF', key: 'f', timeStamp: 2 }))
+
+  assert.ok(calls.some((c) => c.action === 'centreLeft'), '键盘输入不该被 mouseButtonsEnabledInGameplay 影响')
 
   handle.detach()
 })

@@ -58,6 +58,15 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
     bindings = resolveRulesetBindings(CATCH_SCOPE, overrides)
   })
 
+  // 修复轮 3（核实方 F2）：`mouseButtonsEnabledInGameplay`——官方 `RulesetInputManager.Handle()`
+  // （`osu.Game/Rulesets/UI/RulesetInputManager.cs:140-146`，逐行核对）整个拦下 `MouseDownEvent`，
+  // 四 ruleset 共用同一基类；catch 默认键位含鼠标左键（dash 第二槽位），之前完全没读这个设置。
+  // 关闭时鼠标来源的按键不进入 `pressableBits`，键盘不受影响（同 `InputCapture.ts`/taiko 的处理）。
+  let mouseButtonsEnabled = getSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay)
+  const unsubscribeMouseButtons = subscribeSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, (v) => {
+    mouseButtonsEnabled = v
+  })
+
   function dispatch(action: string, pressed: boolean, timeStampMs: number): void {
     ruleset.applyInput({ action: action as 'moveLeft' | 'moveRight' | 'dash', pressed, timeMs: correctedTrackTimeMs(timeStampMs, clock) })
   }
@@ -98,7 +107,8 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
   function onPointerDown(e: PointerEvent): void {
     // `e.buttons` 兜底 `e.button`——见 `inputEvents.ts` `buttonIndexToButtonsBit` 头注释：
     // 真实 `pointerdown` 的 `buttons` 不可能是 0，兜底只为兼容历史上"只填 `button`"的合成事件。
-    handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), buttonIndexToButtonsBit(e.button)), e.timeStamp)
+    // `mouseButtonsEnabled` 为假时 `pressableBits` 恒 0——见上方设置读取处注释。
+    handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), mouseButtonsEnabled ? buttonIndexToButtonsBit(e.button) : 0), e.timeStamp)
   }
 
   // target 内的 pointermove：本模式不需要光标位置，只用来发现"和弦"按下/松开（见文件头注释
@@ -107,7 +117,7 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
     // 只放行这次事件本身变化的那一个按键的位（`buttonIndexToButtonsBit(e.button)`，`button`=-1 时为 0）
     // ——见 `InputCapture.ts` 的 `onPointerMove` 同一处注释：拖入 target 的那次 `pointermove` 不携带
     // 按键状态变化，不能认成按下；随后在 target 内按下另一个键时，也不能把 target 外按下的键顺带认下。
-    handleButtonsDiff(pointerButtons.update(e.buttons, buttonIndexToButtonsBit(e.button)), e.timeStamp)
+    handleButtonsDiff(pointerButtons.update(e.buttons, mouseButtonsEnabled ? buttonIndexToButtonsBit(e.button) : 0), e.timeStamp)
   }
 
   // 挂 window，不是 target：画布外松开同样必须闭合状态，否则跑出画布的一次松开会让接盘卡在
@@ -159,6 +169,7 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
       window.removeEventListener('pointercancel', onPointerCancel, true)
       window.removeEventListener('blur', onBlur)
       unsubscribeOverrides()
+      unsubscribeMouseButtons()
     },
   }
 }

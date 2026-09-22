@@ -59,15 +59,16 @@
 
 <style>
   .fps-meter {
-    /* 32b 号票视觉验证第 1 轮：本组件现在挂在 `App.svelte` 壳层、全局常驻（票面第 2 条"在任何画布
-     * 宿主之外"）——不再是 `Gameplay.svelte` 内部一个相对定位的局部元素，`position: fixed` 才能
-     * 在任意屏幕下都稳定钉在视口角落。原来的右上角与 `NotificationTray`（`top: var(--toolbar-
-     * height)`、`right: 0`、`z-index: 60`）和工具栏「通知」按钮的角标同一片区域，截图证实两者
-     * 视觉重叠；改到左下角——游玩 HUD 的连击数/进度条在正下方居中偏下，与本组件不冲突。 */
+  /* 32b 修复轮 5：官方 `osu.Game/OsuGame.cs` 的 `FPSCounter` 用 `Anchor.BottomRight` /
+   * `Origin.BottomRight` / `Margin(5)`，且挂进 `topMostOverlayContent`（整个应用最顶层，
+   * 盖过设置浮层/暂停菜单/通知托盘）。本组件同样改成右下角；`bottom: 4rem` 是特意抬高，
+   * 垂直避开同样贴右下角、`z-index: 30` 的 `KeyCounter.svelte`（`bottom: 0.5rem; right: 0.5rem`），
+   * 两者叠加显示时不重叠。`z-index: 70` 高于 `.settings-overlay` 的 40 与 `NotificationTray`
+   * 的 60，保证设置面板打开时 FPS 表仍然可见、可读数字仍在跳动。 */
     position: fixed;
-    bottom: 0.5rem;
-    left: 0.5rem;
-    z-index: 30;
+    bottom: 4rem;
+    right: 0.5rem;
+    z-index: 70;
     display: flex;
     gap: 0.5rem;
     padding: 0.25rem 0.5rem;

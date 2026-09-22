@@ -236,6 +236,17 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       bindings = resolveRulesetBindings(TAIKO_SCOPE, overrides)
     })
 
+    // 修复轮 3（核实方 F2）：`mouseButtonsEnabledInGameplay`——官方 `RulesetInputManager.Handle()`
+    // （`osu.Game/Rulesets/UI/RulesetInputManager.cs:140-146`，逐行核对）对 `MouseDownEvent` 整个拦下、
+    // 不下发，四 ruleset 共用同一基类。`InputCapture.ts`（osu! 模式）已经镜像了这一门，taiko 的默认
+    // 键位含鼠标左右键（见上方 25c 号票注释）却完全没读这个设置——关掉开关后鼠标点击照样触发
+    // "和弦"判定。这里镜像同一形状：设置关闭时鼠标来源的按键不进入 `pressableBits`，键盘路径
+    // （`onKeyDown`/`onKeyUp`）不受影响。
+    let mouseButtonsEnabled = getSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay)
+    const unsubscribeMouseButtons = subscribeSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, (v) => {
+      mouseButtonsEnabled = v
+    })
+
     const dispatch = (action: string, type: 'press' | 'release', timeStampMs: number): void => {
       ruleset.applyInput({ type, action: action as TaikoAction, timeMs: correctedTrackTimeMs(timeStampMs, clock) })
     }
@@ -290,14 +301,16 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // `e.buttons` 兜底 `e.button`——见 `inputEvents.ts` `buttonIndexToButtonsBit` 头注释：
     // 真实 `pointerdown` 的 `buttons` 不可能是 0，兜底只为兼容历史上"只填 `button`"的合成事件。
     const onPointerDown = (e: PointerEvent): void => {
-      handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), buttonIndexToButtonsBit(e.button)), e.timeStamp)
+      // `mouseButtonsEnabled` 为假时 `pressableBits` 恒 0——镜像官方"整个 MouseDownEvent 被拦，
+      // 不是按动作过滤"（同 `InputCapture.ts` 同名设置的处理）。
+      handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), mouseButtonsEnabled ? buttonIndexToButtonsBit(e.button) : 0), e.timeStamp)
     }
     // target 内的 pointermove：本模式不需要光标位置，只用来发现"和弦"按下/松开。
     // 只放行这次事件本身变化的那一个按键的位（`buttonIndexToButtonsBit(e.button)`，`button`=-1 时为 0）
     // ——见 `InputCapture.ts` 的 `onPointerMove` 同一处注释：拖入 target 的那次 `pointermove` 不携带
     // 按键状态变化，不能认成按下；随后在 target 内按下另一个键时，也不能把 target 外按下的键顺带认下。
     const onPointerMove = (e: PointerEvent): void => {
-      handleButtonsDiff(pointerButtons.update(e.buttons, buttonIndexToButtonsBit(e.button)), e.timeStamp)
+      handleButtonsDiff(pointerButtons.update(e.buttons, mouseButtonsEnabled ? buttonIndexToButtonsBit(e.button) : 0), e.timeStamp)
     }
     const onPointerUp = (e: PointerEvent): void => {
       handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
@@ -341,6 +354,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         window.removeEventListener('pointercancel', onPointerCancel, true)
         window.removeEventListener('blur', onBlur)
         unsubscribeOverrides()
+        unsubscribeMouseButtons()
       },
     }
   }

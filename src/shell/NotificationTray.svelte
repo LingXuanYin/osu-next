@@ -40,6 +40,23 @@
   // 一直保留的机制。见 `tests/shell-toolbar-jukebox.spec.ts` 里断言官方几何 + 卡片外区域点击
   // 穿透的回归用例（不再断言"与任何控件都不重叠"）。
   //
+  // **修复轮 5（推翻修复轮 4 的判定）**：核实方指出修复轮 4 读错了
+  // `osu.Game/Skinning/ArgonSkin.cs`（`pinned-b11b274d` 逐行核对第 169/176/191/192 行）——
+  // `score.Origin = Anchor.TopRight` 是真的，但 `score.Anchor` 从未被赋值（默认
+  // `Anchor.TopLeft`），`score.Position = new Vector2(components_x_offset + 200, ...)`
+  // （`components_x_offset = 50` ⇒ x = 250）：分数实际锚定在屏幕左侧、贴着血条区域，不在右上角。
+  // 只有 accuracy（:198-200）与 performancePoints（:203-207）才真的是 `Anchor.TopRight`。
+  // 因此「通知盖住分数是官方几何忠实复现」这个判定站不住。
+  //
+  // **修复轮 6（leader 定点修复，核实方 rv5-32b 3.1）**：修复轮 5 把上面这份坐标事实抄对了，
+  // 但当时改成的 `.hud-score { left: 35%; text-align: right; }` 是错的实现——没有 `right`/`width`，
+  // `text-align:right` 在 shrink-to-fit 的盒子里是空操作，文本变长时反而向右长，与官方右边缘钉死
+  // 正相反；`35%` 也没有官方出处。已在 `Gameplay.svelte` 改成只给 `right: 75.6%`（250/1024，
+  // 参考画布 1024×768）、`top: 6.5%`（score.Position.Y=50，见 `Gameplay.svelte` 该处头注释的完整
+  // 推导）——不设 `left`/`width`，盒子随内容向左长，右边缘钉死，不再与本组件共用右上角区域。
+  // `.hud-accuracy` 仍保留 `right: 3%`（accuracy 确实是官方 `Anchor.TopRight`，与本组件重叠
+  // 是忠实复现，不改）。
+  //
   // 挂载点：本组件是常驻壳层的一部分（不是"屏幕"），固定在视口角落，跨屏幕共享同一份
   // `notifications.ts` 单例状态——不需要由父组件传入任何数据，`onMount` 自己订阅。
   import { onMount } from 'svelte'

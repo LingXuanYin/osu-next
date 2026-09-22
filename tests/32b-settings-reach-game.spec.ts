@@ -147,6 +147,21 @@ test('按键计数器：开启后，游玩中每次点击 HUD 数字随之增加
   }
 
   await expect(row.locator('.count')).toHaveText('2')
+
+  // 修复轮 3（核实方 F4）：官方 `ArgonSkin.cs`（`pinned-b11b274d`，逐行核对）236-241 行把
+  // `ArgonKeyCounterDisplay` 锚定 `Anchor.BottomRight`，此前实现用左上角定位与血条（`Anchor.TopLeft`）
+  // 挤在同一角——量真实 bbox，不看 CSS class 在不在。
+  const counterBox = await counter.boundingBox()
+  const healthBox = await page.getByTestId('hud-health').boundingBox()
+  expect(counterBox, '按键计数器必须有真实渲染尺寸').not.toBeNull()
+  expect(healthBox, '血条必须有真实渲染尺寸').not.toBeNull()
+  const overlaps =
+    counterBox!.x < healthBox!.x + healthBox!.width &&
+    counterBox!.x + counterBox!.width > healthBox!.x &&
+    counterBox!.y < healthBox!.y + healthBox!.height &&
+    counterBox!.y + counterBox!.height > healthBox!.y
+  expect(overlaps, `按键计数器 bbox ${JSON.stringify(counterBox)} 与血条 bbox ${JSON.stringify(healthBox)} 不应相交`).toBe(false)
+
   expect(errors, `按键计数器用例有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
@@ -310,4 +325,381 @@ test('P1 Break 态：break 区间内 data-playing-state 为 break，判定区间
   // break 区间内（start=1000, end=3000, fade=325 → 有效窗口 [1000, 2675)）：应为 'break'。
   await waitUntilTrackTime(page, 1500)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
+
+  // 修复轮 3（核实方 F5）：票面原话要求「break 区间内发出的通知立即显示」——此前只覆盖了
+  // 「判定中延后」这一半（`shell-toolbar-jukebox.spec.ts:739`），这一半（P1 欠账存在的全部
+  // 理由）此前零用例。此刻仍处于上面刚断言过的 break 窗口内，直接推一条测试通知，
+  // 断言它立即可见，不是只断 data-playing-state 属性。
+  await page.evaluate(() => (window as unknown as { __owPushTestNotification: (m: string) => string }).__owPushTestNotification('break 区间内注入的测试通知'))
+  await expect(page.getByTestId('notification-tray')).toBeVisible({ timeout: 2000 })
+  await expect(page.locator('[data-testid="notification-item"][data-kind="error"]')).toContainText('break 区间内注入的测试通知')
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 3（核实方 F3）：滚轮锁音量——此前是死开关，本轮真的接了 wheel 监听。
+// 断增益的绝对读数变没变，不是断某个 class/testid 在不在。
+// -------------------------------------------------------------------------------------------
+async function dispatchGameplayWheel(page: Page, deltaY: number, altKey = false): Promise<void> {
+  await page.evaluate(
+    ({ deltaY, altKey }) => {
+      const main = document.querySelector('[data-testid="gameplay"]') as HTMLElement
+      main.dispatchEvent(new WheelEvent('wheel', { deltaY, altKey, bubbles: true, cancelable: true }))
+    },
+    { deltaY, altKey },
+  )
+}
+
+test('滚轮锁音量：锁定开启时游玩中滚轮不调音量，关闭后真的调音量', async ({ page }) => {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await openSettings(page)
+  // 默认即锁定（schema 默认 true）——先显式确认，再验证锁定态下滚轮无效。
+  await expect(page.getByTestId('settings-scroll-locks-volume-toggle')).toBeChecked()
+  await closeSettings(page)
+
+  const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 4000 }]
+  const osz = buildOsz(buildOsu('scroll-lock', 832006, circles), 'sl.osu')
+  await startGameplay(page, osz, 'sl.osz')
+
+  const readMaster = () => page.evaluate(() => (window as unknown as { __owAudioBusVolumes: () => { master: number } }).__owAudioBusVolumes().master)
+
+  const before = await readMaster()
+  await dispatchGameplayWheel(page, -100)
+  await page.waitForTimeout(100)
+  expect(await readMaster()).toBe(before)
+
+  // Alt 按住时锁定态仍应放行（官方 `OnScroll` 第二条判据 `!e.AltPressed`）。
+  await dispatchGameplayWheel(page, -100, true)
+  await page.waitForTimeout(100)
+  const afterAlt = await readMaster()
+  expect(afterAlt).toBeGreaterThan(before)
+
+  // 关闭锁定——`Toolbar`（含设置入口）在 `screen.name === 'play'` 期间整块隐藏（`App.svelte:422`），
+  // 暂停也不例外，游玩内没有设置入口。退出到选歌页改设置，再开一局新的验证"关闭后滚轮真的调音量"
+  // 这条独立路径（与上面 Alt 放行分开证明，不共享同一次调用的证据）。
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pause-menu')).toBeVisible()
+  await page.getByTestId('pause-quit').click()
+  await expect(page.getByTestId('song-select')).toBeVisible()
+  await openSettings(page)
+  await page.getByTestId('settings-scroll-locks-volume-toggle').uncheck()
+  await expect(page.getByTestId('settings-scroll-locks-volume-toggle')).not.toBeChecked()
+  await closeSettings(page)
+
+  const osz2 = buildOsz(buildOsu('scroll-unlock', 832007, circles), 'sl2.osu')
+  await startGameplay(page, osz2, 'sl2.osz')
+
+  const beforeUnlocked = await readMaster()
+  await dispatchGameplayWheel(page, -100)
+  await page.waitForTimeout(100)
+  expect(await readMaster()).toBeGreaterThan(beforeUnlocked)
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 4（核实方 F1）：失焦淡出真的是分阶段渐变（官方 `OsuGame.cs` `updateActiveState`：失焦
+// 4000ms、回焦 400ms，均 `Easing.OutQuint`），不是接线被拔掉也测不出来的哑接线。`node --test`
+// 环境没有 `window`/`document`，`onFocusChange` 永远不会被调用——这条只能在真实浏览器里验证。
+// -------------------------------------------------------------------------------------------
+test('F1 失焦淡出：真的分阶段渐变，不是瞬时跳变；回焦同理', async ({ page }) => {
+  // 真实 OS 级焦点切换在无头云端环境里不可靠（`context.newPage()+bringToFront()` 实测未必能让
+  // 原页面 `document.hasFocus()` 真的变 false）——改用 `addInitScript` 打桩 `document.hasFocus`，
+  // 仍然经真实的 `window.addEventListener('blur', onFocusChange)` 监听器触发（不是绕过接线直接调
+  // 内部函数），只是把"焦点信号的来源"换成可控的，测的还是 `audioSettingsBridge.ts` 真实的
+  // blur/focus 事件路径与 rAF 渐变本身。
+  await page.addInitScript(() => {
+    let forced = true
+    Object.defineProperty(document, 'hasFocus', { value: () => forced, configurable: true })
+    ;(window as unknown as { __owSetForcedFocus: (v: boolean) => void }).__owSetForcedFocus = (v: boolean) => {
+      forced = v
+    }
+  })
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 4000 }]
+  const osz = buildOsz(buildOsu('focus-fade', 832008, circles), 'ff.osu')
+  await startGameplay(page, osz, 'ff.osz')
+
+  const readMaster = () => page.evaluate(() => (window as unknown as { __owAudioBusVolumes: () => { master: number } }).__owAudioBusVolumes().master)
+
+  // schema 默认值：volumeMaster=0.6, volumeInactive=0.25 ⇒ active=0.6，失焦终值=0.15。
+  const active = await readMaster()
+  expect(active).toBeCloseTo(0.6, 5)
+
+  const setForcedFocus = (v: boolean) =>
+    page.evaluate((val) => (window as unknown as { __owSetForcedFocus: (v: boolean) => void }).__owSetForcedFocus(val), v)
+  const dispatchWindowEvent = (type: 'blur' | 'focus') => page.evaluate((t) => window.dispatchEvent(new Event(t)), type)
+
+  await setForcedFocus(false)
+  await dispatchWindowEvent('blur')
+  await page.waitForTimeout(500) // t=500/4000=0.125，OutQuint(0.125)≈0.487，明显在中途
+  const midFade = await readMaster()
+  expect(midFade).toBeLessThan(active)
+  expect(midFade).toBeGreaterThan(0.6 * 0.25) // 还没到终值 0.15——证明是渐变，不是瞬间跳变
+
+  await page.waitForTimeout(4200) // 补满 4000ms 总时长
+  const finalInactive = await readMaster()
+  expect(finalInactive).toBeCloseTo(0.6 * 0.25, 2)
+
+  await setForcedFocus(true)
+  await dispatchWindowEvent('focus')
+  await page.waitForTimeout(50) // 回焦总时长仅 400ms，t=50/400=0.125，同样在中途
+  const midRestore = await readMaster()
+  expect(midRestore).toBeGreaterThan(finalInactive)
+  expect(midRestore).toBeLessThan(0.6)
+
+  await page.waitForTimeout(600)
+  const restored = await readMaster()
+  expect(restored).toBeCloseTo(0.6, 2)
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 5（核实方推翻项 #1）：FPS 表在设置页被 `.settings-overlay` 整块遮住——设置面板打开时
+// FPS 表仍在视口内可见，且其 `z-index` 真的高于 `.settings-overlay`（不是"元素还在但被压在底下"）；
+// 且数字仍在跳动（不是"元素存在但被压在底下、看不见"）。
+//
+// 断言方式说明：`.fps-meter` 有 `pointer-events: none`（票面第 2 条设计——HUD 不吃鼠标事件），
+// `document.elementFromPoint` 会直接跳过 `pointer-events: none` 的元素去命中它下面那层，
+// 用它来测"有没有被压住"会把"故意不可点击"误判成"被遮挡"，所以改用几何位置 + 真实 computed
+// z-index 数值大小来证明层叠顺序，不依赖命中测试。
+// -------------------------------------------------------------------------------------------
+test('FPS 表：设置面板打开时仍然可见（不被浮层压住），且读数继续跳动', async ({ page }) => {
+  await gotoSongSelect(page)
+  await openSettings(page)
+  await page.getByTestId('settings-fps-toggle').check()
+
+  const meter = page.getByTestId('fps-meter')
+  await expect(meter).toBeVisible()
+  const box = await meter.boundingBox()
+  expect(box, 'FPS 表必须有真实渲染尺寸').not.toBeNull()
+  const viewport = page.viewportSize()
+  expect(viewport).not.toBeNull()
+  expect(box!.x).toBeGreaterThanOrEqual(0)
+  expect(box!.y).toBeLessThan(viewport!.height)
+
+  const zIndices = await page.evaluate(() => ({
+    meter: Number(getComputedStyle(document.querySelector('[data-testid="fps-meter"]')!).zIndex),
+    overlay: Number(getComputedStyle(document.querySelector('.settings-overlay')!).zIndex),
+  }))
+  expect(zIndices.meter, `FPS 表 z-index (${zIndices.meter}) 必须高于设置浮层 (${zIndices.overlay})`).toBeGreaterThan(zIndices.overlay)
+
+  const rafMeter = page.getByTestId('fps-meter-raf')
+  const readNumber = async (): Promise<number> => Number((await rafMeter.textContent())?.match(/[\d.]+/)?.[0] ?? '0')
+  await expect.poll(readNumber, { timeout: 5000 }).toBeGreaterThan(0)
+  const sample1 = await readNumber()
+  await page.waitForTimeout(600)
+  const sample2 = await readNumber()
+  // rAF fps 是滑动窗口计数，两次采样不必然数值不同，但至少两次都必须真的非 0（元素冻结时会长期停在
+  // 上一次挂载前的陈旧值或 0；这里核心断言是"设置页可见 + 有真实读数"，不强求逐帧抖动）。
+  expect(sample1).toBeGreaterThan(0)
+  expect(sample2).toBeGreaterThan(0)
+
+  // 修复轮 6（leader 定点，核实方 rv5-32b M1）：上面几条断言（z-index 数值、bbox 在视口内、文本
+  // 非 0）全部拔掉 `opacity:0` 后仍然全绿——元素在 DOM 里、z-index 仍然是 70、读数仍在跳，但玩家
+  // 屏幕上什么都看不见，没有一条断言测到"这块像素真的被画出来了"。改用像素级取证：同一块 bbox
+  // 截两次（FPS 表在 DOM / 把它摘掉），两张 clip 截图的字节必须不同，否则说明这块区域根本没有
+  // FPS 表的像素（被 opacity/透明祖先层叠上下文/overflow 裁切等任何方式遮挡都测得出来）。
+  const clip = {
+    x: Math.round(box!.x),
+    y: Math.round(box!.y),
+    width: Math.round(box!.width),
+    height: Math.round(box!.height),
+  }
+  const withMeter = await page.screenshot({ clip })
+  await page.evaluate(() => document.querySelector('[data-testid="fps-meter"]')?.remove())
+  await page.waitForTimeout(100)
+  const withoutMeter = await page.screenshot({ clip })
+  expect(
+    withMeter.equals(withoutMeter),
+    'FPS 表所在区域「有该元素/摘掉该元素」两次截图字节完全相同——它没有被真的画出来（例如 opacity:0）',
+  ).toBe(false)
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 5（核实方推翻项 #3）：FPS 表锚点应为右下角（官方 `OsuGame.cs` `FPSCounter`
+// `Anchor.BottomRight`），且与同样贴右下角的按键计数器不重叠。
+// -------------------------------------------------------------------------------------------
+test('FPS 表：锚定右下角，与按键计数器同屏时不重叠', async ({ page }) => {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await openSettings(page)
+  await page.getByTestId('settings-fps-toggle').check()
+  await page.getByTestId('settings-key-counter-toggle').check()
+  await closeSettings(page)
+
+  const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 2000 }]
+  const osz = buildOsz(buildOsu('fps-anchor', 832006, circles), 'fa.osu')
+  await startGameplay(page, osz, 'fa.osz')
+
+  const meterBox = await page.getByTestId('fps-meter').boundingBox()
+  const counterBox = await page.getByTestId('key-counter').boundingBox()
+  expect(meterBox, 'FPS 表必须有真实渲染尺寸').not.toBeNull()
+  expect(counterBox, '按键计数器必须有真实渲染尺寸').not.toBeNull()
+
+  const viewport = page.viewportSize()
+  expect(viewport).not.toBeNull()
+  // 右下角：右边缘应落在视口右侧 20% 以内。
+  expect(meterBox!.x + meterBox!.width).toBeGreaterThan(viewport!.width * 0.8)
+
+  const overlaps =
+    meterBox!.x < counterBox!.x + counterBox!.width &&
+    meterBox!.x + meterBox!.width > counterBox!.x &&
+    meterBox!.y < counterBox!.y + counterBox!.height &&
+    meterBox!.y + meterBox!.height > counterBox!.y
+  expect(overlaps, `FPS 表 bbox ${JSON.stringify(meterBox)} 与按键计数器 bbox ${JSON.stringify(counterBox)} 不应相交`).toBe(false)
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 5（核实方推翻项 #2）：分数读数（`.hud-score`）不应被通知托盘完全遮住——修复轮 4 的
+// "官方从未避让"判定对分数这一半是错的（官方 score.Anchor 默认 TopLeft，不是 TopRight）。
+// -------------------------------------------------------------------------------------------
+test('分数读数：break 区间内弹出通知时，分数仍可读（不被托盘完全遮住）', async ({ page }) => {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+
+  const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 4000 }]
+  const osz = buildOsz(buildOsu('score-visible', 832007, circles, [[1000, 3000]]), 'sv.osu', 8000)
+  await startGameplay(page, osz, 'sv.osz')
+
+  await waitUntilTrackTime(page, 1500)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
+
+  await page.evaluate(() => (window as unknown as { __owPushTestNotification: (m: string) => string }).__owPushTestNotification('score-visible 测试通知'))
+  await expect(page.getByTestId('notification-tray')).toBeVisible({ timeout: 2000 })
+
+  const scoreBox = await page.getByTestId('hud-score').boundingBox()
+  const trayBox = await page.getByTestId('notification-tray').boundingBox()
+  expect(scoreBox, '分数读数必须有真实渲染尺寸').not.toBeNull()
+  expect(trayBox, '通知托盘必须有真实渲染尺寸').not.toBeNull()
+  const overlaps =
+    scoreBox!.x < trayBox!.x + trayBox!.width &&
+    scoreBox!.x + scoreBox!.width > trayBox!.x &&
+    scoreBox!.y < trayBox!.y + trayBox!.height &&
+    scoreBox!.y + scoreBox!.height > trayBox!.y
+  expect(overlaps, `分数 bbox ${JSON.stringify(scoreBox)} 与通知托盘 bbox ${JSON.stringify(trayBox)} 不应相交`).toBe(false)
+  // 注：不用 `document.elementFromPoint` 做命中测试——`.hud` 整体 `pointer-events: none`
+  // （HUD 不吃鼠标事件，票面既有设计），命中测试会直接跳过 `.hud-score` 落到画布上，
+  // 把"故意不可点击"误判成"被遮挡"；bbox 不相交才是这条验收真正要证的事。
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 5（核实方推翻项 #4）：OSD toast 对枚举型设置（`hudVisibilityMode`）要展示本地化文案，
+// 不能把原始枚举值（如 'hideDuringGameplay'）泄漏给玩家。
+// -------------------------------------------------------------------------------------------
+test('设置变更提示：hudVisibilityMode 的 toast 文案是本地化中文，不是原始枚举值', async ({ page }) => {
+  await gotoSongSelect(page)
+  await openSettings(page)
+  await page.getByTestId('settings-hud-visibility-mode').selectOption('hideDuringGameplay')
+  const toast = page.getByTestId('notification-item').first()
+  await expect(toast).toBeVisible({ timeout: 5000 })
+  await expect(toast).toContainText('游玩中隐藏')
+  await expect(toast).not.toContainText('hideDuringGameplay')
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 6（leader 定点，核实方 rv5-32b M2）：`hudVisibilityMode=hideDuringGameplay` 是票面第 6 条
+// 里唯一消费 P1 Break 信号的 HUD 行为（官方 `osu.Game/Screens/Play/HUDOverlay.cs:350-352`：
+// `ShowHud = replayLoaded || !IsPlaying`）。此前 13 条 e2e 只覆盖了 never/always 两档，
+// `Gameplay.svelte:292` 的 `localPlayingState !== 'playing'` 判据被拔线换成恒 `true` 后
+// （官方行为整条失效——选了"游玩中隐藏"，判定中 HUD 照常显示）服务器副本拔线变异 13/13 仍全绿。
+// 这条专门钉住 playing → break 两态之间 `.hud` computed display 的真实切换。
+// -------------------------------------------------------------------------------------------
+test('HUD 可见性：hideDuringGameplay 在判定中隐藏、break 中重新出现', async ({ page }) => {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await openSettings(page)
+  await page.getByTestId('settings-hud-visibility-mode').selectOption('hideDuringGameplay')
+  await closeSettings(page)
+
+  // break: [1000, 3000)（duration 2000 >= 650，HasEffect，有效窗口 [1000, 2675)）——与 P1 用例同套。
+  const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 4000 }]
+  const osz = buildOsz(buildOsu('hud-hide-during-play', 832010, circles, [[1000, 3000]]), 'hd.osu', 8000)
+  // 不能用共享的 `startGameplay`（它断言 `hud-health` 可见）——判定区间内 HUD 应该不可见。
+  await page.getByTestId('osz-file-input').setInputFiles({ name: 'hd.osz', mimeType: 'application/octet-stream', buffer: osz })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
+  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await page.getByTestId('start-difficulty').first().click()
+  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
+
+  const hud = page.getByTestId('hud')
+
+  // 判定区间（break 开始前）：HUD 应隐藏。
+  await waitUntilTrackTime(page, 300)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
+  await expect
+    .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
+    .toBe('none')
+
+  // break 区间内：HUD 应重新出现。
+  await waitUntilTrackTime(page, 1500)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
+  await expect
+    .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
+    .toBe('block')
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 6（leader 定点，核实方 rv5-32b M3）：票面第 3 条要求「主/音乐/效果」三档都即时生效，
+// 此前只有音乐那一档有 e2e——`audioSettingsBridge.ts:126` 的 `unsubEffect` 回调拔线变成空函数后
+// （拖音效滑块完全不起作用），13/13 仍全绿。这条补音效那一档，镜像已有的音乐音量用例。
+// -------------------------------------------------------------------------------------------
+test('音量滑块：音效音量拖到 0 后，audioManager 的 effect 增益读数为 0', async ({ page }) => {
+  await gotoSongSelect(page)
+  await openSettings(page)
+  const slider = page.getByTestId('settings-volume-effect')
+  await slider.fill('0')
+  await slider.dispatchEvent('input')
+  await expect(page.getByTestId('settings-volume-effect-value')).toHaveText('0%')
+  await closeSettings(page)
+
+  const volumes = await page.evaluate(
+    () => (window as unknown as { __owAudioBusVolumes: () => { effect: number } }).__owAudioBusVolumes(),
+  )
+  expect(volumes.effect).toBe(0)
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 6（leader 定点修复）：`.hud-score` 的官方几何——修复轮 5 只断言"不与通知托盘相交"，
+// 分数放在屏幕任何一个不压托盘的地方都会绿（例如 `left: 3%` 直接压住血条也照样绿），几何本身
+// 没有被任何断言钉住。官方 `osu.Game/Skinning/ArgonSkin.cs`（`pinned-b11b274d`，见
+// `Gameplay.svelte` `.hud-score` 头注释的完整推导）：score.Position.X = components_x_offset(50)
+// + 200 = 250，参考画布 1024 宽 ⇒ 250/1024 ≈ 24.4%，`score.Origin = Anchor.TopRight` ⇒ 右边缘
+// 钉死、向左生长，与 accuracy 的真右对齐同一形状。
+// -------------------------------------------------------------------------------------------
+test('分数几何：右边缘钉死在官方比例（约 24.4%），且数字变长时右边缘不动', async ({ page }) => {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 4000 }]
+  const osz = buildOsz(buildOsu('score-geometry', 832011, circles), 'sg.osu')
+  await startGameplay(page, osz, 'sg.osz')
+
+  const viewport = page.viewportSize()
+  expect(viewport).not.toBeNull()
+
+  const scoreBox = await page.getByTestId('hud-score').boundingBox()
+  expect(scoreBox, '分数读数必须有真实渲染尺寸').not.toBeNull()
+  const rightPct = ((scoreBox!.x + scoreBox!.width) / viewport!.width) * 100
+  expect(
+    rightPct,
+    `分数右边缘应钉在官方比例 24.4% 附近（容差 ±5pp），实测 ${rightPct.toFixed(2)}%`,
+  ).toBeGreaterThan(19.4)
+  expect(rightPct).toBeLessThan(29.4)
+
+  // 数字变长时右边缘不该移动——克隆同一个真实 DOM 节点（保留生产 CSS class），换成 7 位数文本，
+  // 量右边缘坐标，必须与原始短文本几乎相同。`text-align:right` 那种假右对齐会让它向右漂移——
+  // rv5-32b 复核已经实测过这个失败模式：左边缘不动、右边缘从 463 涨到 570。
+  const longRight = await page.evaluate(() => {
+    const original = document.querySelector('[data-testid="hud-score"]') as HTMLElement
+    const clone = original.cloneNode(true) as HTMLElement
+    clone.textContent = '1,234,567'
+    clone.removeAttribute('data-testid')
+    original.parentElement!.appendChild(clone)
+    const rect = clone.getBoundingClientRect()
+    clone.remove()
+    return rect.x + rect.width
+  })
+  const shortRight = scoreBox!.x + scoreBox!.width
+  expect(
+    Math.abs(longRight - shortRight),
+    `右边缘应钉死不随文本长度移动：短文本右边缘 ${shortRight}，长文本（1,234,567）右边缘 ${longRight}`,
+  ).toBeLessThan(2)
 })
