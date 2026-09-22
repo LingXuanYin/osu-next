@@ -46,3 +46,8 @@ export class FpsCounter {
     }
   }
 }
+
+/** 32b 号票：全局单例——`FpsMeter.svelte` 全局挂一次（`App.svelte` 壳层，在任何画布宿主之外），
+ *  `Gameplay.svelte` 的渲染主循环每帧调用它的 `markRender()`。两处必须共享同一个实例，
+ *  渲染帧与 rAF 帧两条计数线才能在同一张读数上汇合——票面第 2 条"FPS 表全局挂一次"。 */
+export const globalFpsCounter = new FpsCounter()

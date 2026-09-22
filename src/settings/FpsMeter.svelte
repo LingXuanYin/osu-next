@@ -59,9 +59,14 @@
 
 <style>
   .fps-meter {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
+    /* 32b 号票视觉验证第 1 轮：本组件现在挂在 `App.svelte` 壳层、全局常驻（票面第 2 条"在任何画布
+     * 宿主之外"）——不再是 `Gameplay.svelte` 内部一个相对定位的局部元素，`position: fixed` 才能
+     * 在任意屏幕下都稳定钉在视口角落。原来的右上角与 `NotificationTray`（`top: var(--toolbar-
+     * height)`、`right: 0`、`z-index: 60`）和工具栏「通知」按钮的角标同一片区域，截图证实两者
+     * 视觉重叠；改到左下角——游玩 HUD 的连击数/进度条在正下方居中偏下，与本组件不冲突。 */
+    position: fixed;
+    bottom: 0.5rem;
+    left: 0.5rem;
     z-index: 30;
     display: flex;
     gap: 0.5rem;

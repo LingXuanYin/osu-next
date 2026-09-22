@@ -1,0 +1,63 @@
+// 32b 号票：游玩状态信号——`Gameplay.svelte` 对外交出的"官方 `LocalUserPlayingState`
+// （`osu.Game/Screens/Play/LocalUserPlayingState.cs`）等价物"，替换 `App.svelte` 此前用
+// "读暂停菜单/失败画面 DOM" 的近似（`.scratch/DEBTS.md` P1）。纯函数，不碰 DOM/时钟，方便
+// 在 `node --test` 里穷举断言。
+//
+// 官方出处（`$OW_REF_ROOT/osu` @ `pinned-b11b274d`，逐行核对）：
+//   `osu.Game/Screens/Play/Player.cs:547-559`（`updateGameplayState()`）：
+//     `inGameplay = !DrawableRuleset.HasReplayLoaded.Value && !GameplayState.HasPassed && !GameplayState.HasFailed`
+//     `inBreak = breakTracker.IsBreakTime.Value || DrawableRuleset.IsPaused.Value`
+//     `playingState = inGameplay ? (inBreak ? Break : Playing) : NotPlaying`
+//   `osu.Game/Screens/Play/LocalUserPlayingState.cs`：三值 `NotPlaying`/`Break`/`Playing`，
+//     文档注释"若在看回放，恒为 NotPlaying"。
+//   `osu.Game/Screens/Play/BreakTracker.cs:52-67`（`updateBreakTime()`）：
+//     `isBreakTime = breaks.IsInAny(time) || time < gameplayStartTime || scoreProcessor.HasCompleted`——
+//     本仓不单独建模"尚未到 gameplayStartTime"/"HasCompleted"两支，两者已经被下面的
+//     `inGameplay` 判据（`loading`/`resultsPending`/`finished` 都不算 inGameplay）自然覆盖。
+//   `osu.Game/Beatmaps/Timing/BreakPeriod.cs:26,51`：`MIN_BREAK_DURATION = 650`、
+//     `HasEffect => Duration >= MIN_BREAK_DURATION`——时长不足的 break 不算数。
+//   `osu.Game/Screens/Play/BreakOverlay.cs:27`：`BREAK_FADE_DURATION = MIN_BREAK_DURATION / 2`——
+//     `BreakTracker` 把每个 break 的可用区间收窄成 `[StartTime, EndTime - BREAK_FADE_DURATION)`。
+//
+// 本仓与官方 `GameplayPlayState`（`gameplayPlayState.ts`）的映射：`playing`/`paused`/`resumeGate`
+// 三态才算 `inGameplay`（`loading` 还没进局、`failing`/`resultsPending`/`finished` 分别对应官方
+// `HasFailed`/`HasPassed` 已经为真）；`paused`/`resumeGate` 视作官方 `DrawableRuleset.IsPaused`
+// （恢复确认门期间 ruleset 尚未真正恢复运行，与暂停中同属"没有真的在玩"）。观看回放/autoplay
+// （`isWatching`）恒为 `NotPlaying`，与官方文档注释一致。
+
+import type { GameplayPlayState } from './gameplayPlayState.ts'
+
+export type LocalUserPlayingState = 'notPlaying' | 'break' | 'playing'
+
+const MIN_BREAK_DURATION_MS = 650
+const BREAK_FADE_DURATION_MS = MIN_BREAK_DURATION_MS / 2
+
+export interface BreakPeriodLike {
+  readonly startTime: number
+  readonly endTime: number
+}
+
+/** 当前谱面时间是否落在某个"有效"break 区间内——出处见文件头注释。 */
+export function isBreakTimeAt(breaks: readonly BreakPeriodLike[], trackTimeMs: number): boolean {
+  for (const b of breaks) {
+    if (b.endTime - b.startTime < MIN_BREAK_DURATION_MS) continue // BreakPeriod.HasEffect
+    if (trackTimeMs >= b.startTime && trackTimeMs < b.endTime - BREAK_FADE_DURATION_MS) return true
+  }
+  return false
+}
+
+export interface DeriveLocalPlayingStateInput {
+  readonly playState: GameplayPlayState
+  readonly isWatching: boolean
+  readonly breaks: readonly BreakPeriodLike[]
+  readonly trackTimeMs: number
+}
+
+export function deriveLocalPlayingState(input: DeriveLocalPlayingStateInput): LocalUserPlayingState {
+  const { playState, isWatching, breaks, trackTimeMs } = input
+  if (isWatching) return 'notPlaying' // LocalUserPlayingState.cs 文档注释
+  const inGameplay = playState === 'playing' || playState === 'paused' || playState === 'resumeGate'
+  if (!inGameplay) return 'notPlaying'
+  const inBreak = playState === 'paused' || playState === 'resumeGate' || isBreakTimeAt(breaks, trackTimeMs)
+  return inBreak ? 'break' : 'playing'
+}

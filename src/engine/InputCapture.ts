@@ -247,6 +247,17 @@ export function attachInputCapture(
     bindings = resolveRulesetBindings(OSU_SCOPE, overrides)
   })
 
+  // 32b 号票：`mouseButtonsEnabledInGameplay`——官方 `RulesetInputManager.Handle()`
+  // （`osu.Game/Rulesets/UI/RulesetInputManager.cs:139-145`）：`MouseDownEvent` 在
+  // `mouseDisabled.Value` 为真时直接 `return true`（拦截，不下发）——**整个鼠标按下事件被拦，
+  // 不是按动作过滤**：键盘（Z/X）不受影响。这里镜像同一形状：设置关闭时，鼠标来源的按键（
+  // `PointerButtonsTracker` 产出的 `PhysicalKey`）一律不进入 `handleButtonsDiff`，键盘路径
+  // （`onKeyDown`/`onKeyUp`）完全不读这个设置。
+  let mouseButtonsEnabled = getSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay)
+  const unsubscribeMouseButtons = subscribeSetting(SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, (v) => {
+    mouseButtonsEnabled = v
+  })
+
   function updateCursor(clientX: number, clientY: number): void {
     const rect = target.getBoundingClientRect()
     lastCanvasX = clientX - rect.left
@@ -310,7 +321,7 @@ export function attachInputCapture(
     // ② 接着在 `target` 内按右键（`buttons`=3，`button`=2）：若放行所有未承认过的位，那次发生在
     // target 外的左键按下会跟着右键一起被承认（25c 核实方复现）；只放行 `button` 对应的位 2，左键
     // 始终不进 `actedMask`，它的松开也不会被吐出来。
-    handleButtonsDiff(pointerButtons.update(e.buttons, buttonIndexToButtonsBit(e.button)), e.timeStamp)
+    handleButtonsDiff(pointerButtons.update(e.buttons, mouseButtonsEnabled ? buttonIndexToButtonsBit(e.button) : 0), e.timeStamp)
   }
 
   /** window 级别的 `pointermove`：光标已经移出 `target`，仍然可能携带"和弦"松开（票面原话
@@ -327,7 +338,10 @@ export function attachInputCapture(
     // 真实 `pointerdown` 的 `buttons` 不可能是 0，只有历史遗留的"只填 `button` 不填 `buttons`"
     // 合成事件（`tests/gameplay-osu-tracer.spec.ts` 等）才会撞到这个分支，兜底之后这些用例的
     // 判定输入不受"和弦"重写影响。`pressableBits` 与 `onPointerMove` 同一判据：只放行 `button` 对应的位。
-    handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), buttonIndexToButtonsBit(e.button)), e.timeStamp)
+    // 32b 号票：`mouseButtonsEnabled` 为假时 `pressableBits` 恒 0——镜像官方"整个 MouseDownEvent
+    // 被拦截，不下发"（见上方设置读取处注释），这次按下永远不会进 `actedMask`，因此也不会有
+    // 对应的松开被吐出来（与 target 外按下的既有处理同一形状）。
+    handleButtonsDiff(pointerButtons.update(e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button), mouseButtonsEnabled ? buttonIndexToButtonsBit(e.button) : 0), e.timeStamp)
   }
 
   function onPointerUp(e: PointerEvent): void {
@@ -390,6 +404,7 @@ export function attachInputCapture(
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', onBlur)
       unsubscribeOverrides()
+      unsubscribeMouseButtons()
     },
   }
 }
