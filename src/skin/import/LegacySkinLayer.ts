@@ -49,6 +49,11 @@ export interface LegacySkinLayerOptions {
    *  谱面自带素材层**不**尝试 `@2x` 高清变体，玩家 `.osk` 导入层才会。默认 `true`（`.osk` 导入层
    *  不传这个选项时保持原行为），`buildBeatmapSkinLayer` 显式传 `false`。 */
   allowHighResolutionSprites?: boolean
+  /** 对齐官方 `LegacySkin.AllowManiaConfigLookups`（`LegacySkin.cs:33` 默认 `true`；`:111` 为 `false`
+   *  时 mania 配置查找直接 `break`、不作答，交给皮肤链的下一层）。`LegacyBeatmapSkin.cs:21` 把它覆写成
+   *  `false`——谱面自带素材层永远不提供 mania 配置。默认 `true`（`.osk` 导入层不传），
+   *  `buildBeatmapSkinLayer` 显式传 `false`。 */
+  allowManiaConfigLookups?: boolean
   /** 解析自 skin.ini 的全部 [Mania] 段，按 Keys 精确分流，未提供时等价于空数组
    *  （getConfig 的 Mania: 前缀查询恒回落 undefined）。 */
   maniaConfigs?: readonly LegacyManiaSkinConfig[]
@@ -65,6 +70,7 @@ export class LegacySkinLayer {
   #ini: LegacySkinConfig | null
   #comboColours: readonly LegacyColour[] | null
   #allowHighResolutionSprites: boolean
+  #allowManiaConfigLookups: boolean
   #maniaConfigs: readonly LegacyManiaSkinConfig[]
 
   #textureCache = new Map<string, string | null>()
@@ -83,6 +89,7 @@ export class LegacySkinLayer {
     this.#ini = options.ini
     this.#comboColours = options.comboColours
     this.#allowHighResolutionSprites = options.allowHighResolutionSprites ?? true
+    this.#allowManiaConfigLookups = options.allowManiaConfigLookups ?? true
     this.#maniaConfigs = options.maniaConfigs ?? []
   }
 
@@ -167,6 +174,7 @@ export class LegacySkinLayer {
 
   getConfig<T>(key: string): T | undefined {
     if (key.startsWith('Mania:')) {
+      if (!this.#allowManiaConfigLookups) return undefined
       const keys = Number.parseInt(key.slice('Mania:'.length), 10)
       const config = this.#maniaConfigs.find((c) => c.keys === keys)
       return config === undefined ? undefined : (config as unknown as T)

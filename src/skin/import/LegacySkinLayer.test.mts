@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LegacySkinLayer } from './LegacySkinLayer.ts'
 import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
+import { parseManiaSkinIni } from '../ini/legacyManiaSkinDecoder.ts'
 
 function bytesOf(label: string): Uint8Array {
   return new TextEncoder().encode(`fake-bytes:${label}`)
@@ -106,4 +107,29 @@ test('getConfig：未声明的键返回 undefined；ini 为 null 时任何键都
 
   const noIniLayer = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: null })
   assert.equal(noIniLayer.getConfig('CursorExpand'), undefined)
+})
+
+test('LegacySkinLayer：默认允许 mania 配置查找，按 Keys 精确分流（.osk 导入层）', () => {
+  const layer = new LegacySkinLayer({
+    files: new Map(),
+    ini: null,
+    comboColours: null,
+    maniaConfigs: parseManiaSkinIni('[Mania]\nKeys: 7\nColumnWidth: 40,40,40,50,40,40,40\nHitPosition: 450\n', { onWarning: () => {} }),
+  })
+  const config = layer.getConfig<{ columnWidth: number[]; hitPosition: number }>('Mania:7')
+  assert.notEqual(config, undefined)
+  assert.deepEqual(config!.columnWidth, [64, 64, 64, 80, 64, 64, 64])
+  assert.equal(config!.hitPosition, 48)
+  assert.equal(layer.getConfig('Mania:4'), undefined)
+})
+
+test('LegacySkinLayer：allowManiaConfigLookups=false 时 mania 配置查找一律不作答（谱面层语义）', () => {
+  const layer = new LegacySkinLayer({
+    files: new Map(),
+    ini: null,
+    comboColours: null,
+    maniaConfigs: parseManiaSkinIni('[Mania]\nKeys: 7\nColumnWidth: 40,40,40,50,40,40,40\nHitPosition: 450\n', { onWarning: () => {} }),
+    allowManiaConfigLookups: false,
+  })
+  assert.equal(layer.getConfig('Mania:7'), undefined)
 })

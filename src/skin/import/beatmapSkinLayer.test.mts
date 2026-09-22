@@ -81,7 +81,7 @@ test('buildBeatmapSkinLayer：不探测 @2x 高清变体（官方 LegacyBeatmapS
   assert.equal(layer.getTextureUrl('cursor'), null)
 })
 
-test('buildBeatmapSkinLayer：内嵌 skin.ini 里的 [Mania] 段也生效，getConfig("Mania:<keys>") 可查且按 Keys 精确分流', () => {
+test('buildBeatmapSkinLayer：内嵌 skin.ini 里的 [Mania] 段不生效（官方 LegacyBeatmapSkin.AllowManiaConfigLookups=false，LegacySkin.cs:111 不作答）', () => {
   const beatmap = parseBeatmap(MINIMAL_OSU_NO_COLOURS, { onWarning: () => {} })
   const archive = archiveWith({
     'diff.osu': MINIMAL_OSU_NO_COLOURS,
@@ -89,9 +89,6 @@ test('buildBeatmapSkinLayer：内嵌 skin.ini 里的 [Mania] 段也生效，getC
   })
   const layer = buildBeatmapSkinLayer(archive, beatmap)
 
-  const config = layer.getConfig('Mania:7') as { columnWidth: number[]; hitPosition: number } | undefined
-  assert.notEqual(config, undefined)
-  assert.deepEqual(config!.columnWidth, [64, 64, 64, 80, 64, 64, 64])
-  assert.equal(config!.hitPosition, 48) // (480 - 450) * 1.6。
+  assert.equal(layer.getConfig('Mania:7'), undefined)
   assert.equal(layer.getConfig('Mania:4'), undefined)
 })

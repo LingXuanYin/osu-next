@@ -13,13 +13,18 @@
 // 第二处区别：`LegacyBeatmapSkin.cs` 的 `AllowHighResolutionSprites => false`（源码注释
 // "matches stable"）——谱面自带素材**不**探测 `@2x` 高清变体，即使归档里真的带了
 // `hitcircle@2x.png` 也只用普通分辨率那张（或找不到）。玩家 `.osk` 导入层没有这条限制。
+//
+// 第三处区别：`LegacyBeatmapSkin.cs:21` 的 `AllowManiaConfigLookups => false`——`LegacySkin.cs:111`
+// 据此对 mania 配置查找直接 `break`、交给下一层。谱面归档里内嵌的 `skin.ini` 即使写了 `[Mania]`
+// 段也**不生效**，mania 的列宽/判定线只可能来自玩家导入的 `.osk`。39b 曾把这些段解析进来、
+// 并有单测断言它生效——那条单测断言的是非官方行为；39c 核实方在云端复现出「只导入谱面、不导入
+// 皮肤，mania 列宽也变了」之后翻正。
 
 import type { BeatmapArchive } from '../../beatmap/osz.ts'
 import type { Beatmap } from '../../beatmap/types.ts'
 import type { LegacyColour } from '../ini/legacyIniShared.ts'
 import { resolveComboColours } from '../ini/legacySkinDecoder.ts'
 import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
-import { parseManiaSkinIni } from '../ini/legacyManiaSkinDecoder.ts'
 import { LegacySkinLayer } from './LegacySkinLayer.ts'
 
 /** `Beatmap.comboColours` 没有 alpha 分量（`SkinSource` 契约本就无 alpha），补一个恒 255 的
@@ -49,8 +54,7 @@ function findEmbeddedSkinIniText(files: ReadonlyMap<string, Uint8Array>): string
 export function buildBeatmapSkinLayer(archive: BeatmapArchive, beatmap: Beatmap): LegacySkinLayer {
   const iniText = findEmbeddedSkinIniText(archive.files)
   const ini = iniText !== null ? parseSkinIni(iniText, { onWarning: () => {} }) : null
-  const maniaConfigs = iniText !== null ? parseManiaSkinIni(iniText, { onWarning: () => {} }) : []
   const comboColours = resolveComboColours(withOpaqueAlpha(beatmap.comboColours), false)
 
-  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false, maniaConfigs })
+  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false, allowManiaConfigLookups: false })
 }
