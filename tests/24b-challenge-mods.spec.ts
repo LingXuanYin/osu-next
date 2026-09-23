@@ -17,9 +17,18 @@ import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import {
+  waitForGameplayPlaying,
+  seekToTrackTime,
+  waitForNextRenderFrame,
+  dispatchRealtimeInputUntilTimedIn,
+  playCirclesPreciselyUntilTimedIn,
+} from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
+import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
+import { odToTaikoHitWindows } from '../src/modes/taiko/hitWindows.ts'
 
 function buildOsz(osuText: string, fileName: string, durationMs = 8000): Buffer {
   const wavDataUri = synthSoundDataUri({ durationMs, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
@@ -66,20 +75,16 @@ ${objects}
 `
 }
 
-async function waitUntilTrackTime(page: import('@playwright/test').Page, targetMs: number): Promise<void> {
-  await page.evaluate(async (t) => {
-    await new Promise<void>((resolve) => {
-      function poll() {
-        if ((window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= t) {
-          resolve()
-          return
-        }
-        requestAnimationFrame(poll)
-      }
-      poll()
-    })
-  }, targetMs)
-}
+// 修复轮 2（核实方推翻「地基级不成立」）：本文件所有调用点原本都用真实播放的 `waitUntilTrackTime`
+// 导航到目标谱面时刻——AL/SG/taiko SG/MU 这几条用例只在到达目标时刻后派发一次真实点击/按键，
+// 随后只读取判定结果（`readHitResults`/`hud-combo`）或纯 combo 函数（音量），不依赖真实经过的时间，
+// 已经换成 `seekToTrackTime()`（同步跳转，见 `gameplayReady.ts` 头注释，不再有 rAF 整批延后导致的
+// overshoot 风险——32b P1 Break 与本文件 MU 用例已经证伪过这条 overshoot 会把整批点击级联打偏）。
+// **AP 用例是例外**（见该用例头注释）：它的光标覆盖坐标由渲染主循环每帧驱动的状态机产生，
+// `seekToTrackTime()` 不会推进这个状态机——云端复现过一次真实红（`results[0]===Miss`），已改回
+// `tests/helpers/gameplayReady.ts` 收口的 `waitUntilTrackTime`（重命名导入为
+// `waitUntilTrackTimeReal`）。本地重复定义的旧版 `waitUntilTrackTime`（无 overshoot 信息的
+// `void` 版本）已删除。
 
 async function stageOrigin(page: import('@playwright/test').Page): Promise<{ left: number; top: number; width: number; height: number }> {
   return page.evaluate(() => {
@@ -115,6 +120,24 @@ async function readHitResults(page: import('@playwright/test').Page): Promise<nu
   )
 }
 
+// ── 02b 收口重做（诊断 `.tmp/diag-39b-s2/report-s2b.md`，2026-09-23）：撤回「候选产品缺陷」 ──
+//
+// 上一轮（leader「零偶发收口轮」02b-c2）在这里记录过：F-b07 五槽并发下 AP/taiko SG 各撞过一次
+// "判 Miss"的假红，尝试加一层「seek 回物件之前 + 真实经过时间逼近，超前太多就作废重试」的结构
+// （`dispatchRealtimeInputUntilTimedIn`）时，撞见 `seekToTrackTime()` 回退之后 `hitEvents` 里
+// 出现陈旧未来 Miss，当时判断为候选产品缺陷、撤回了改动。**这个判断是错的**：独立诊断（另派核实方）
+// 逐行核对原始诊断代码后查明，根因是 `tests/helpers/trackTime.ts` 起播捕获闩锁自己的伪象——闩锁
+// 只认"重新武装之后的第一次" `AudioBufferSourceNode.start()`，当时的重试逻辑在 seek **之后**
+// 调用了 `__owResetTrackTimeCapture()`，把闩锁提前解除，下一次真正触发的 `start()` 其实是第一个
+// 自动 Miss 触发的断连音（与主音轨是完全不同的 `AudioBuffer`），此后读数按"断连音起播过了多久"
+// 外推，比真实谱面时间落后约 1030ms（osu）/841ms（taiko）——诊断脚本等到的"800"实际是约 1850，
+// 那两条"陈旧 Miss"是自然播放在真实时间 1850ms 时正常判出的，不是未来时刻的错误判定。服务器实测
+// seek 回退时产品回滚完全正确（`hitEvents` 清零、时钟单调，栈 `seekTo ← performSeek ←
+// __owRequestSeek`）。`trackTime.ts` 已经收口重做（捕获只认「主音轨」这个 buffer 对象，不是
+// 「第一次」这个时间点，游玩中不再需要调用 `__owResetTrackTimeCapture()`），回退 seek 现在是
+// 安全的——两条用例重新用上「先证明再算数」结构，见下方 `dispatchRealtimeInputUntilTimedIn()`
+// 调用点（该函数定义在 `tests/helpers/gameplayReady.ts`）。
+
 // -------------------------------------------------------------------------------------------
 // AL（Alternate）：同一个键连按两次，第二次必须被拦（该物件最终判 Miss）；换键的一对必须放行
 // （该物件判非 Miss）。拔掉 `Gameplay.svelte` 里的门禁调用后，两次同键也会正常判中——这条会变绿，
@@ -143,6 +166,8 @@ test('osu AL: 同键连按第二下被拦（判 Miss），换键那一对放行�
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
+  await waitForGameplayPlaying(page)
 
   const box = await stageOrigin(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
@@ -152,15 +177,15 @@ test('osu AL: 同键连按第二下被拦（判 Miss），换键那一对放行�
   })
 
   // 物件 1、2：同一个键（左键）连按——物件 2 应被 AL 拦下。
-  await waitUntilTrackTime(page, targets[0]!.timeMs)
+  await seekToTrackTime(page, targets[0]!.timeMs)
   await clickAt(page, targets[0]!.clientX, targets[0]!.clientY, 0)
-  await waitUntilTrackTime(page, targets[1]!.timeMs)
+  await seekToTrackTime(page, targets[1]!.timeMs)
   await clickAt(page, targets[1]!.clientX, targets[1]!.clientY, 0)
 
   // 物件 3、4：换键（左键 → 右键）——物件 4 应该放行。
-  await waitUntilTrackTime(page, targets[2]!.timeMs)
+  await seekToTrackTime(page, targets[2]!.timeMs)
   await clickAt(page, targets[2]!.clientX, targets[2]!.clientY, 2)
-  await waitUntilTrackTime(page, targets[3]!.timeMs)
+  await seekToTrackTime(page, targets[3]!.timeMs)
   await clickAt(page, targets[3]!.clientX, targets[3]!.clientY, 0)
 
   // `__owLastHitEvents` 只在 `Gameplay.svelte` 的 `finishRun` 分支才第一次被赋值（见该文件同名
@@ -202,6 +227,8 @@ test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
+  await waitForGameplayPlaying(page)
 
   const box = await stageOrigin(page)
   // 故意点在画布左上角一个远离两个圆圈的位置（osu! 512x384 坐标系里 CS=4 的半径远小于这段距离）。
@@ -224,9 +251,24 @@ test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判
     }
   })
 
+  // 修复轮 2（云端真实复现，R2 quick1：results[0]===Miss）：AP 的光标覆盖坐标不是谱面时间的纯函数——
+  // `autopilotCursorPos` 只由 `Gameplay.svelte` 渲染主循环每帧调用的 `advanceAutopilotMod()`
+  // 周期性推进（`src/mods/autopilotCursor.ts` 头注释「光标只由 advanceAutopilotMod 的周期调用驱动」，
+  // 与节拍器 `advanceMutedMetronome()` 同一种"帧驱动状态机"，不是"当前时刻的纯函数"）——
+  // `seekToTrackTime()` 只同步跳判定/时钟状态，完全不驱动这个周期状态机，会让 `autopilotCursorPos`
+  // 停留在跳转前的陈旧值（甚至从未被渲染过、仍是 `null`），点击落在错误坐标上判 Miss。必须用真实
+  // 经过时间逼近目标时刻（不能换成纯 seek），见 `gameplayReady.ts` `dispatchRealtimeInputUntilTimedIn`
+  // 头注释。
+  //
+  // 02b 收口重做（诊断 `.tmp/diag-39b-s2/report-s2b.md`，2026-09-23）：重新推广「先证明再算数」——
+  // 见文件头注释「撤回候选产品缺陷」一段，上一轮撞见的陈旧 Miss 是 `trackTime.ts` 起播捕获闩锁的
+  // 伪象，已经收口重做，回退 seek 现在安全。半窗按 `odToHitWindows(0).meh`（199.5ms，本用例只要求
+  // 「非 Miss」，不要求 Great 级精度）减安全余量。
+  const apOvershootMs = odToHitWindows(0).meh - 15
   for (const c of circles) {
-    await waitUntilTrackTime(page, c.timeMs)
-    await clickAt(page, wrongClientX, wrongClientY, 0)
+    await dispatchRealtimeInputUntilTimedIn(page, c.timeMs, () => clickAt(page, wrongClientX, wrongClientY, 0), test.info(), {
+      maxOvershootMs: apOvershootMs,
+    })
   }
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 15000 })
 
@@ -262,6 +304,10 @@ test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判
 // `GainNode.gain` 这个真实音频参数上，不影响 `volumeValue` 这个逻辑读数；OutQuint 曲线本身的采样
 // 断言在 `mutedVolume.test.mts` 里）。此前"等 900ms 再读"的注释是错的，已删——那 900ms 完全没有
 // 验证任何补间，只是恰好没有让夹具因为等待过久而先于谱面结束（旧夹具只有 4.1s 物件，见下）。
+// ⚠️ 上面这段说的是「`rampVolumeToCurve()` 一旦被调用，不需要额外等补间」，**不等于**「不需要等
+// 帧循环调用它」：`rampVolumeToCurve()` 本身是被 `applyMutedVolumesForCombo()` 从
+// `Gameplay.svelte:1306` 帧循环里调用的，点击之后要等它真的跑过一次，见下方用例体里
+// `waitForNextRenderFrame()` 调用点的注释（leader 收尾轮，02b，2026-09-23）。
 //
 // 谱面从 4.1s 物件拉长到覆盖整条 6s+ 音轨、物件间隔拉大到 800ms（此前 400ms 在服务器高负载时会让
 // 点击循环跟不上导致谱面先结束，`hud-combo`/`__owGameplayClockVolume` 两个读点同时消失、2/9 次假红,
@@ -290,6 +336,8 @@ test('osu MU: 连击上升后音乐增益读数等于官方公式绝对值 1 - c
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
+  await waitForGameplayPlaying(page)
 
   const readVolume = () => page.evaluate(() => (window as unknown as { __owGameplayClockVolume: () => number }).__owGameplayClockVolume())
 
@@ -298,18 +346,36 @@ test('osu MU: 连击上升后音乐增益读数等于官方公式绝对值 1 - c
 
   const box = await stageOrigin(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
+  // 修复轮 1（核实方证伪：10 个圆圈全部落空，combo=0）：原来用 `waitUntilTrackTime` 等真实播放
+  // 自然经过每个圆圈的名义时刻——全量连跑下一旦某次 rAF 批次被 GPU 争用延后、音频时钟趁机跳过
+  // 好几个圆圈，后续每个目标时刻的 `waitUntilTrackTime` 都会因为"当前时间已经超过目标"而立即
+  // 返回，点击接连打在错误的（过晚的）时刻，级联成全部落空。改用 `seekToTrackTime`——同步跳到
+  // 每个圆圈的名义时刻，不依赖 rAF 调度；跳转本身不会误判该物件（`ruleset.seekTo` 只推进到
+  // `targetMs`，物件此刻既未命中也未过期，仍可判），随后真实点击走与自然播放完全相同的
+  // `ruleset.applyInput()` 产生判定，见 `gameplayReady.ts` 头注释。
   for (const c of circles) {
-    await waitUntilTrackTime(page, c.timeMs)
+    await seekToTrackTime(page, c.timeMs)
     const canvas = transform.toCanvas(c.x, c.y)
     await clickAt(page, box.left + canvas.x, box.top + canvas.y, 0)
   }
 
+  // leader 收尾轮（02b，2026-09-23，任务 A）：`combo`（`hud-combo`）与
+  // `afterVolume`（`__owGameplayClockVolume`）虽然是 `performSeek`/`requestSeek` 之后可同步读的
+  // 状态之一（分数几何本身同步写），但 `combo` 的**触发点**是最后一次真实点击——点击本身是同步
+  // 调用 `ruleset.applyInput()` 没错（见 `Gameplay.svelte:10` 头注释），可 `scoreState` 真正被写进
+  // 可读的 `hud-combo` DOM 与 `applyMutedVolumesForCombo()` 被调用，都只发生在
+  // `Gameplay.svelte:1306` 那次帧循环里（`:1077` 的 `requestSeek` 赋值分支不会触发
+  // `applyMutedVolumesForCombo`）。若最后一次点击之后、下面这次原子读之间一帧都没跑（五槽并发抢
+  // GPU 时 rAF 整段停顿），`hud-combo` 已经写进 DOM（点击同步）但音量增益仍停在上一帧的旧值——
+  // 于是「combo=9 时音量增益应等于 0.91」这类断言读到上一格的 0.92。补一次
+  // `waitForNextRenderFrame()`，让帧循环把 combo 触发的音量结算追上，不放宽 `toBeCloseTo(…, 5)`。
+  await waitForNextRenderFrame(page)
+
   // **不要等到结算页再读**：`__owGameplayClockVolume`/`__owLastHitEvents` 都是 `Gameplay.svelte`
   // 装的钩子，前者在组件卸载（切到结算页）时被显式 `delete`，后者只在 `finishRun` 分支才第一次被
   // 赋值——过早或过晚读都会读到 `undefined`/陈旧值，`hud-combo` 才是这两个时间点之间唯一稳定可读的
-  // "命中数"信号。`readVolume()` 不需要额外等待：见上方用例头注释——`volumeValue` 从
-  // `rampVolumeToCurve()` 被调用那一刻起就已经是目标值。combo 与音量在**同一次** `page.evaluate`
-  // 里原子读出，避免两次往返之间 combo 又推进一格导致误报。
+  // "命中数"信号。combo 与音量在**同一次** `page.evaluate` 里原子读出，避免两次往返之间 combo
+  // 又推进一格导致误报。
   const { combo, afterVolume } = await page.evaluate(() => {
     const comboEl = document.querySelector('[data-testid="hud-combo"]') as HTMLElement
     const comboText = comboEl?.textContent ?? '0x'
@@ -386,13 +452,49 @@ ${objects}
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
+  await waitForGameplayPlaying(page)
 
   // f=centreLeft, j=centreRight（`keybinds.ts` TAIKO_DEFAULTS，`gameplay-real-input.spec.ts` 同一处核对）。
-  const keys = ['f', 'j', 'f', 'j']
-  for (const [i, t] of noteTimesMs.entries()) {
-    await waitUntilTrackTime(page, t - 60)
-    await page.keyboard.press(keys[i]!)
-  }
+  // `code` 走 `KeyF`/`KeyJ`——`inputEvents.ts` `physicalKeyFromKeyboardEvent` 读的是 `e.code`
+  // 不是 `e.key`（同文件头注释「32 号票」段：物理键位置，不受键盘布局影响）。
+  //
+  // ── 第 2 次终态核实（opus，2026-09-23）推翻两处，重做 ──
+  //
+  // 1. 半窗算错：上一版用 `odToTaikoHitWindows(0).miss - 15` = 119.5，而
+  //    `TaikoRuleset.ts:174-176` 的判定阶梯是 `t <= great → Great; t <= ok → Ok; t <= miss → Miss；
+  //    否则 None`——真正"绝不会被判 Miss"的边界是 `ok`（119.5ms），不是 `miss`（134.5ms）。上一版
+  //    半窗恰好等于 ok 本身，安全余量是 0，随时可能因为派发时刻的读数噪声让物件落进"> ok 但 <= miss"
+  //    的区间、被 SG 门禁之外的判定阶梯本身判成 Miss（不是门禁拦的，测试却会把它算成门禁拦的）。
+  //    改成 `ok - 15` = 104.5，与 osu 侧 AP 用例同一手法（半窗取"绝不会被判定阶梯本身判 Miss"的
+  //    边界再减安全余量，不是取"绝不会被拦下"与"绝不会被判 Miss"这两件不同事情里更宽的那个）。
+  // 2. 重试不许回退 seek：`dispatchRealtimeInputUntilTimedIn` 无效时回退 seek 到目标前
+  //    150ms 重试——`TaikoPlayfieldRenderer.ts:369`/`taikoSingleTapGate.ts:82` 检测到时钟回拨就
+  //    清空两把键道锁（本仓 seek 扩展，非官方行为），回退 seek 会真的改变被测的门禁状态，不只是
+  //    "重新等一次机会"：核实方用一个只让物件 2 第一次派发晚 250ms 的构造证明了这会产生假红
+  //    （`.tmp/v-02bf2/constructs/mR.log`）。改用 `playCirclesPreciselyUntilTimedIn()`——
+  //    forward-only 的 `__owRequestSeek()` 定位加整局重开（不回退 seek，见该函数头注释）——taiko
+  //    SG 的门禁状态只由 `checkAction()`（按键那一刻同步调用，不依赖 render() 帧）与
+  //    `update()`（每帧按"这一帧时刻是否比上一帧时刻早"清锁）驱动，前进式 seek 单调不减，
+  //    不会触发 `isRewinding`，门禁状态不受干扰。
+  const keys: { code: string; key: string }[] = [
+    { code: 'KeyF', key: 'f' },
+    { code: 'KeyJ', key: 'j' },
+    { code: 'KeyF', key: 'f' },
+    { code: 'KeyJ', key: 'j' },
+  ]
+  const taikoOvershootMs = odToTaikoHitWindows(0).ok - 15
+  const taikoTargets = noteTimesMs.map((t, i) => ({ kind: 'key' as const, timeMs: t, code: keys[i]!.code, key: keys[i]!.key }))
+  await playCirclesPreciselyUntilTimedIn(page, taikoTargets, test.info(), {
+    maxOvershootMs: taikoOvershootMs,
+    // `playCirclesPreciselyUntilTimedIn()` 头注释「beforeRestartClick」段：整局重开会让 SongSelect
+    // 的 activeMods 回到空——没有这个回调，第 2 次尝试会在 SG 根本没开的状态下打这条谱面。
+    beforeRestartClick: async (p) => {
+      const chip = p.getByTestId('mod-chip-sg')
+      await chip.click()
+      await expect(chip).toHaveClass(/active/)
+    },
+  })
 
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 15000 })
   const results = await readHitResults(page)
@@ -433,6 +535,8 @@ test('osu SG: 同键连按放行（非 Miss），换键那一下被拦（判 Mis
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
+  await waitForGameplayPlaying(page)
 
   const box = await stageOrigin(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
@@ -442,13 +546,13 @@ test('osu SG: 同键连按放行（非 Miss），换键那一下被拦（判 Mis
   })
 
   // 物件 1、2：同一个键（左键）连按——SG 下应该放行。
-  await waitUntilTrackTime(page, targets[0]!.timeMs)
+  await seekToTrackTime(page, targets[0]!.timeMs)
   await clickAt(page, targets[0]!.clientX, targets[0]!.clientY, 0)
-  await waitUntilTrackTime(page, targets[1]!.timeMs)
+  await seekToTrackTime(page, targets[1]!.timeMs)
   await clickAt(page, targets[1]!.clientX, targets[1]!.clientY, 0)
 
   // 物件 3：换键（左键 → 右键）——SG 下应该被拦。
-  await waitUntilTrackTime(page, targets[2]!.timeMs)
+  await seekToTrackTime(page, targets[2]!.timeMs)
   await clickAt(page, targets[2]!.clientX, targets[2]!.clientY, 2)
 
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 15000 })

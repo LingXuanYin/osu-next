@@ -15,8 +15,10 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { playCirclesPreciselyUntilTimedIn } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
+import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
 
 interface CircleFixture {
   x: number
@@ -80,8 +82,15 @@ function buildTracerOsz(): Buffer {
   return Buffer.from(zipped)
 }
 
-/** 完美演奏一局：导入谱面 → 开始 → 精确点击全部命中圈 → 等结算页出现。可重复调用（每次都是新一局）。 */
-async function playOnePerfectRound(page: import('@playwright/test').Page): Promise<void> {
+/** 完美演奏一局：导入谱面 → 开始 → 精确点击全部命中圈 → 等结算页出现。可重复调用（每次都是新一局）。
+ *
+ * 02b 号票收口轮（2026-09-23）：原先"整段调度在一次 page.evaluate 里用 rAF 轮询
+ * __owCurrentTrackTimeMs() 等到每个圆圈的命名时刻再派发真实点击"的写法与
+ * `gameplay-osu-tracer.spec.ts` 曾经的写法完全同形、断言同样精确到 Great 级别（本文件下方
+ * 两处都断言 `results-rank` 全等 'SS'）——GPU 并发争用下同样会让点击落点比命名时刻晚，完美演奏
+ * 判不出 SS。改用共用的 `playCirclesPreciselyUntilTimedIn()`（`tests/helpers/gameplayReady.ts`，
+ * 前进式确定性 seek + 先证明再算数 + 经选歌页整局重开，详见该函数头注释），不再各自维护一份。 */
+async function playOnePerfectRound(page: import('@playwright/test').Page, testInfo: import('@playwright/test').TestInfo): Promise<void> {
   const startButton = page.getByTestId('start-difficulty')
   await expect(startButton).toBeVisible()
   await startButton.click()
@@ -99,35 +108,12 @@ async function playOnePerfectRound(page: import('@playwright/test').Page): Promi
   const transform = createOsuPlayfieldTransform(stageBox.width, stageBox.height)
   const targets = CIRCLES.map((c) => {
     const canvas = transform.toCanvas(c.x, c.y)
-    return { clientX: stageBox.left + canvas.x, clientY: stageBox.top + canvas.y, timeMs: c.timeMs }
+    return { kind: 'click' as const, clientX: stageBox.left + canvas.x, clientY: stageBox.top + canvas.y, timeMs: c.timeMs }
   })
 
-  await page.evaluate(async (scheduledTargets) => {
-    function waitUntilTrackTime(target: number): Promise<void> {
-      return new Promise((resolve) => {
-        function poll() {
-          const now = (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs()
-          if (now >= target) {
-            resolve()
-            return
-          }
-          requestAnimationFrame(poll)
-        }
-        poll()
-      })
-    }
-    const stageEl = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-    for (const t of scheduledTargets) {
-      await waitUntilTrackTime(t.timeMs)
-      const eventInit = { clientX: t.clientX, clientY: t.clientY, button: 0, bubbles: true, cancelable: true }
-      // 25b 号票：必须补一次 pointerup。真实浏览器里按下必然跟着松开，而
-      // `InputCapture` 现在按官方 `SimultaneousBindingMode.Unique` 语义追踪持有状态
-      // （已按住的物理键再按不重复触发）——只发 pointerdown 的话，第一次点击之后 mouseleft
-      // 永远留在持有集合里，后面每一次点击都被静默吞掉（实测：4 个圆圈只有第 1 个判出，SS 变 D）。
-      stageEl.dispatchEvent(new PointerEvent('pointerdown', eventInit))
-      stageEl.dispatchEvent(new PointerEvent('pointerup', eventInit))
-    }
-  }, targets)
+  // 与夹具 OverallDifficulty:0 一致，不手写常量——见 difficultyRanges.ts GREAT_WINDOW_RANGE。
+  const greatWindowMs = odToHitWindows(0).great
+  await playCirclesPreciselyUntilTimedIn(page, targets, testInfo, { maxOvershootMs: greatWindowMs - 15 })
 
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 10_000 })
 }
@@ -143,7 +129,7 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
     buffer: buildTracerOsz(),
   })
 
-  await playOnePerfectRound(page)
+  await playOnePerfectRound(page, test.info())
 
   // 判定明细：4 个物件全部 Great，占比 100%。
   await expect(page.getByTestId('results-breakdown-count-great')).toHaveText('4')
@@ -207,7 +193,7 @@ test('结算页文本从第一帧起即终值：连续两局，两次结算页�
   })
 
   // 第一局。
-  await playOnePerfectRound(page)
+  await playOnePerfectRound(page, test.info())
   // 断言用 `toHaveText`（非 `toBeVisible`）：Playwright 在元素刚出现的第一次可查询状态就会读取
   // 文本并比较，如果文本要等一次数值滚动动画结束才对，这里会因为"文本在快照那一刻还不是终值"
   // 而抓到瞬时的错误值——但 `toHaveText` 自带重试轮询，单靠它不足以证明"第一帧就是终值"，

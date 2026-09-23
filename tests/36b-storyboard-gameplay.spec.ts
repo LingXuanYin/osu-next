@@ -28,6 +28,7 @@ import { deflateSync, inflateSync } from 'node:zlib'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { waitForGameplayPlaying } from './helpers/gameplayReady'
 
 const CIRCLE = { x: 256, y: 192, timeMs: 300 }
 /** 故事板尾声（Foreground/Fail/Pass 三个精灵共用的 F 命令结束时间）——比 hit circle 晚得多，
@@ -387,6 +388,10 @@ async function importOsz(page: import('@playwright/test').Page, osz: Buffer, nam
   await expect(startButton).toBeVisible({ timeout: 20000 })
   await startButton.click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible()
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。修复轮 2 曾在
+  // 「requestSeek 前跳」这一条用例里手写过一次同类等待（见该用例头注释「先等真实可观测的
+  // data-play-state」），本处把它收进共用的 importOsz，覆盖本文件全部用例，不必逐条重复。
+  await waitForGameplayPlaying(page)
 }
 
 async function importAndStart(page: import('@playwright/test').Page): Promise<void> {
@@ -536,18 +541,20 @@ test('修复轮 3：核实方证伪 #2——canvas 空白处必须透明,backgro
 test('修复轮 2：核实方证伪 #4——requestSeek 前跳越过故事板采样事件时不应补放', async ({ page }) => {
   await importAndStart(page)
 
-  // 第三轮复核（rv3）定位的竞态修复：`importOsz` 只等 `playfield-stage` 可见，而该节点在
+  // 第三轮复核（rv3）定位的竞态修复：`importOsz` 当时只等 `playfield-stage` 可见，而该节点在
   // `onMount` 异步装配完成前就已在 DOM。装配慢时音轨还没 `start()`，
-  // `tests/helpers/trackTime.ts:245` 的 `__owCurrentTrackTimeMs()` 返回 `-Infinity`，
-  // 而 `gameplaySeek.ts` 的 `performSeek` 在 clock 为 null 时返回 null、`requestSeek` 直接
-  // return —— seek 静默 no-op，随后正常播放越过 `.osb` 的 `Sample,500`，把计数推成 1，
-  // 本 test 末尾那条「不应再出现额外触发」就假红。先等真实可观测的 `data-play-state`
-  // 变成 `playing`（= 时钟确实已经在走）再 seek。
+  // `tests/helpers/trackTime.ts` 的 `__owCurrentTrackTimeMs()` 当时返回 `-Infinity`（02b 号票
+  // 已改成 `NaN`，见该文件头注释），而 `gameplaySeek.ts` 的 `performSeek` 在 clock 为 null 时
+  // 返回 null、`requestSeek` 直接 return —— seek 静默 no-op，随后正常播放越过 `.osb` 的
+  // `Sample,500`，把计数推成 1，本 test 末尾那条「不应再出现额外触发」就假红。
+  // 02b 号票：这条等待已经收进上面 `importOsz`/`importAndStart` 内部（见其头注释），这里
+  // 保留一次显式复查——不是重复劳动，是这条用例本身就是当年定位出这条竞态的现场，留着当回归哨兵。
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
 
   const beforeTrackTime = await page.evaluate(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs())
-  // 守卫必须先拒绝非有限读数：`-Infinity < 450` 恒为真，原来那条单独的 `toBeLessThan`
-  // 拦不住"音轨根本没起步"这个状态，正是它让上面那个竞态一路溜到末尾才暴露。
+  // 守卫必须先拒绝非有限读数（`NaN`/曾经的 `-Infinity` 都不是有限值）：原来那条单独的
+  // `toBeLessThan` 曾经拦不住"音轨根本没起步"这个状态（`-Infinity < 450` 恒为真），
+  // 正是它让上面那个竞态一路溜到末尾才暴露。
   expect(
     Number.isFinite(beforeTrackTime),
     `__owCurrentTrackTimeMs() 读到非有限值 ${beforeTrackTime}——音轨还没 start()，此时 seek 会静默 no-op`,

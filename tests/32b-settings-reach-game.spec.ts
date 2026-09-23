@@ -6,6 +6,7 @@ import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { waitForGameplayPlaying, seekToTrackTime } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 
@@ -60,20 +61,11 @@ ${objects}
 `
 }
 
-async function waitUntilTrackTime(page: Page, targetMs: number): Promise<void> {
-  await page.evaluate(async (t) => {
-    await new Promise<void>((resolve) => {
-      function poll() {
-        if ((window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= t) {
-          resolve()
-          return
-        }
-        requestAnimationFrame(poll)
-      }
-      poll()
-    })
-  }, targetMs)
-}
+// 修复轮 2（核实方推翻「地基级不成立」）：本文件所有调用点原本都用真实播放的 `waitUntilTrackTime`
+// 导航到目标谱面时刻——但下面这些用例只读取判定状态机的纯函数（`hud-combo`/`hud-progress`/
+// `data-playing-state`），不依赖真实经过的时间,已经全部换成 `seekToTrackTime()`（同步跳转,见
+// `gameplayReady.ts` 头注释,不再有 rAF 整批延后导致的 overshoot 风险）。本地重复定义的
+// `waitUntilTrackTime` 已删除——它此刻在本文件没有任何调用点。
 
 async function stageOrigin(page: Page): Promise<{ left: number; top: number; width: number; height: number }> {
   return page.evaluate(() => {
@@ -112,6 +104,8 @@ async function startGameplay(page: Page, osz: Buffer, name: string): Promise<voi
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
+  await waitForGameplayPlaying(page)
 }
 
 // -------------------------------------------------------------------------------------------
@@ -141,7 +135,7 @@ test('按键计数器：开启后，游玩中每次点击 HUD 数字随之增加
   const box = await stageOrigin(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
   for (const c of circles) {
-    await waitUntilTrackTime(page, c.timeMs)
+    await seekToTrackTime(page, c.timeMs)
     const canvas = transform.toCanvas(c.x, c.y)
     await clickAt(page, box.left + canvas.x, box.top + canvas.y)
   }
@@ -215,6 +209,8 @@ test('HUD 可见性：设为 never 后游玩 HUD 不可见；设回 always 后�
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
+  await waitForGameplayPlaying(page)
 
   const hud = page.getByTestId('hud')
   await expect(hud).toBeHidden()
@@ -249,12 +245,12 @@ test('游玩中鼠标按键关闭：鼠标点击不产生判定，键盘（Z）�
   const transform = createOsuPlayfieldTransform(box.width, box.height)
 
   // 物件 1：鼠标点击——关掉鼠标按键后点击不该产生判定，物件应在窗口关闭后自然判 Miss（连击清零）。
-  await waitUntilTrackTime(page, circles[0]!.timeMs)
+  await seekToTrackTime(page, circles[0]!.timeMs)
   const c0 = transform.toCanvas(circles[0]!.x, circles[0]!.y)
   await clickAt(page, box.left + c0.x, box.top + c0.y)
   // OD=0 的 Meh 窗口远小于 600ms——等到物件 1 的判定窗口彻底关闭（超过 hitObjects[1] 出现前），
   // 确保它已经被判定（命中或 Miss 二选一，不会仍处于"待判定"的模糊态）。
-  await waitUntilTrackTime(page, circles[0]!.timeMs + 900)
+  await seekToTrackTime(page, circles[0]!.timeMs + 900)
   await expect(page.getByTestId('hud-progress')).toHaveText('1 / 2')
   await expect(page.getByTestId('hud-combo')).toHaveText('0x', {
     timeout: 2000,
@@ -271,10 +267,10 @@ test('游玩中鼠标按键关闭：鼠标点击不产生判定，键盘（Z）�
     },
     { clientX: box.left + c1.x, clientY: box.top + c1.y },
   )
-  await waitUntilTrackTime(page, circles[1]!.timeMs)
+  await seekToTrackTime(page, circles[1]!.timeMs)
   await page.keyboard.down('z')
   await page.keyboard.up('z')
-  await waitUntilTrackTime(page, circles[1]!.timeMs + 300)
+  await seekToTrackTime(page, circles[1]!.timeMs + 300)
   await expect(page.getByTestId('hud-progress')).toHaveText('2 / 2')
   await expect(page.getByTestId('hud-combo')).toHaveText('1x')
 
@@ -318,12 +314,17 @@ test('P1 Break 态：break 区间内 data-playing-state 为 break，判定区间
   const osz = buildOsz(buildOsu('break-state', 832004, circles, [[1000, 3000]]), 'bs.osu', 8000)
   await startGameplay(page, osz, 'bs.osz')
 
+  // 修复轮 1（核实方证伪）：这两处原来是 `waitUntilTrackTime`（等真实播放自然经过目标时刻）——
+  // 全量连跑下 GPU 争用可能让 rAF 整批延后，音频时钟不受影响持续前进，等到 rAF 终于触发时
+  // `trackTime` 可能已经跳过 break 窗口（[1000,2675) 只有 1.675s 宽）直接冲到局末。改用
+  // `seekToTrackTime`——同步跳到目标谱面时间，不依赖 rAF 调度，见 `gameplayReady.ts` 头注释。
+
   // 判定区间（开局到 break 开始前）：应为 'playing'。
-  await waitUntilTrackTime(page, 300)
+  await seekToTrackTime(page, 300)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
 
   // break 区间内（start=1000, end=3000, fade=325 → 有效窗口 [1000, 2675)）：应为 'break'。
-  await waitUntilTrackTime(page, 1500)
+  await seekToTrackTime(page, 1500)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
 
   // 修复轮 3（核实方 F5）：票面原话要求「break 区间内发出的通知立即显示」——此前只覆盖了
@@ -560,7 +561,7 @@ test('分数读数：break 区间内弹出通知时，分数仍可读（不被�
   const osz = buildOsz(buildOsu('score-visible', 832007, circles, [[1000, 3000]]), 'sv.osu', 8000)
   await startGameplay(page, osz, 'sv.osz')
 
-  await waitUntilTrackTime(page, 1500)
+  await seekToTrackTime(page, 1500)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
 
   await page.evaluate(() => (window as unknown as { __owPushTestNotification: (m: string) => string }).__owPushTestNotification('score-visible 测试通知'))
@@ -619,18 +620,20 @@ test('HUD 可见性：hideDuringGameplay 在判定中隐藏、break 中重新出
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
+  // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
+  await waitForGameplayPlaying(page)
 
   const hud = page.getByTestId('hud')
 
   // 判定区间（break 开始前）：HUD 应隐藏。
-  await waitUntilTrackTime(page, 300)
+  await seekToTrackTime(page, 300)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
   await expect
     .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
     .toBe('none')
 
   // break 区间内：HUD 应重新出现。
-  await waitUntilTrackTime(page, 1500)
+  await seekToTrackTime(page, 1500)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
   await expect
     .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })

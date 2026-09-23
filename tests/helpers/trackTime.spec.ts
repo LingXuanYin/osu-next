@@ -144,6 +144,333 @@ test('播放中途 setRate() 重锚（Wind Up/Down、Adaptive Speed）：分段�
   expect(beforeRateChange).toBeCloseTo(1000, 9)
 })
 
+// 02b 收口重做（诊断 `.tmp/diag-39b-s2/report-s2b.md`，2026-09-23）地基自身的回归：捕获只认
+// 「主音轨」这个 buffer 对象，别的 buffer（打击音/节拍器/断连音等一次性采样）的 `start()` 不应该
+// 污染或重置主音轨的读数——这正是导致"回退 seek 之后残留陈旧 Miss"这个此前被误判为产品缺陷的现象
+// 的根因（旧实现按"第一次 start()"锁定，reset 之后下一次任意 buffer 的 start() 都会被误当成新
+// 主音轨）。直接在页面里构造真实的 `AudioContext`/`AudioBufferSourceNode`，不需要完整的游玩栈——
+// `installTrackTimeCapture` 装的补丁只依赖这两个 Web Audio 原语。
+test('trackTime 捕获只认主音轨：别的 buffer 的 start() 不污染读数，同一条主音轨重新 start() 会正确重新起锚', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await page.goto('about:blank')
+
+  const result = await page.evaluate(async () => {
+    const ctx = new AudioContext()
+    await ctx.resume()
+
+    const w = window as unknown as {
+      __owCurrentTrackTimeMs: () => number
+      __owTrackTimeCaptureIsStale: () => boolean
+    }
+
+    // 主音轨：代表一局游玩用的谱面音频。
+    const mainBuffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
+    const mainSource1 = ctx.createBufferSource()
+    mainSource1.buffer = mainBuffer
+    mainSource1.start(ctx.currentTime, 0)
+
+    const beforeOtherStart = w.__owCurrentTrackTimeMs()
+    const staleBeforeOther = w.__owTrackTimeCaptureIsStale()
+
+    // 别的 buffer：代表打击音/节拍器/断连音这类一次性采样——长度与内容都与主音轨不同，
+    // 确保对象引用不等于 mainBuffer。offset 故意给一个与主音轨（0）相差极大的值（9 秒）——如果
+    // 捕获错误地按这次 start() 重新起锚，读数会跳到 9000ms 附近，与"正确忽略、继续反映主音轨"
+    // 时几乎不变的读数形成天壤之别，不会被"offset 恰好也是 0，看起来没区别"这种巧合掩盖。
+    const otherBuffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.1), ctx.sampleRate)
+    const otherSource = ctx.createBufferSource()
+    otherSource.buffer = otherBuffer
+    otherSource.start(ctx.currentTime, 9)
+
+    const afterOtherStart = w.__owCurrentTrackTimeMs()
+    const staleAfterOther = w.__owTrackTimeCaptureIsStale()
+
+    // 同一条主音轨重新 start()（模拟 seek / 恢复 / 变速重锚建的新 source），offset=500ms——
+    // 必须正确重新起锚，不能被上面那次别的 buffer 的 start() 污染或提前锁死。
+    const mainSource2 = ctx.createBufferSource()
+    mainSource2.buffer = mainBuffer
+    mainSource2.start(ctx.currentTime, 0.5)
+    const afterReseek = w.__owCurrentTrackTimeMs()
+
+    const ctxTimeBeforeWait = ctx.currentTime
+    await new Promise<void>((resolve) => setTimeout(resolve, 200))
+    const ctxTimeAfterWait = ctx.currentTime
+    const afterWait = w.__owCurrentTrackTimeMs()
+
+    return {
+      beforeOtherStart,
+      staleBeforeOther,
+      afterOtherStart,
+      staleAfterOther,
+      afterReseek,
+      afterWait,
+      ctxElapsedMs: (ctxTimeAfterWait - ctxTimeBeforeWait) * 1000,
+    }
+  })
+
+  expect(result.staleBeforeOther, '主音轨已经起播，不该被判定为过期').toBe(false)
+  expect(Number.isFinite(result.beforeOtherStart), '主音轨起播后应该能读到一个有限数').toBe(true)
+
+  // 核心断言：别的 buffer 的 start() 之后，读数不应该被重置/污染——两次读取之间只隔着几条同步
+  // 语句（没有真实时间流逝），差值应该是几毫秒量级，不是"按打击音自己的起播基准重新外推"那种
+  // 几百/几千毫秒量级的跳变。
+  expect(result.staleAfterOther, '别的 buffer 的 start() 不应该让主音轨捕获过期').toBe(false)
+  expect(
+    Math.abs(result.afterOtherStart - result.beforeOtherStart),
+    `别的 buffer 的 start() 前后读数差了 ${result.afterOtherStart - result.beforeOtherStart}ms——` +
+      '说明它污染了主音轨的捕获',
+  ).toBeLessThan(100)
+
+  // 重新起锚：offset=500ms，几乎立即读到的值应该落在 500ms 减延迟常量附近（headless 环境延迟量级
+  // 在几十到一百多毫秒，见本文件其它用例注释），而不是继续按第一次起播的旧锚点外推出完全不同的数字。
+  expect(result.afterReseek, `重新起锚后应该立刻反映新的 offset（500ms 附近），实际=${result.afterReseek}`).toBeGreaterThan(200)
+  expect(result.afterReseek).toBeLessThan(550)
+
+  // 第 4 次终态核实（opus，2026-09-23）推翻原来"前进量必须落在 120~400ms"的写法：捕获读数由
+  // `ctx.currentTime` 推算，这条断言却拿它跟墙钟的 200ms 比——负载下音频时钟可以比墙钟走得慢
+  // （核实方构造 F153：与另一批异构同时跑，`ctx.currentTime` 流逝量 / 墙钟流逝量的比值最低到
+  // 0.652，前进量最低到 130.6ms，离旧阈值 120ms 只差 10ms，是 D11 要根除的那一类偶发红，恰好
+  // 就在 02b 自己的这份文件里）。改成只比读数与同一段 `ctx.currentTime` 流逝量本身是否一致
+  // （F153 同时证实：读数前进量与 `ctx.currentTime` 流逝量逐位相等，说明捕获本身没有问题）——
+  // 这样测的是"重新起锚之后是不是在新锚点上正常累计时间，不是卡死或悄悄回退到旧锚点"这件事，
+  // 与运行环境的墙钟/音频时钟比值无关，负载多重都不影响。
+  const advanced = result.afterWait - result.afterReseek
+  expect(result.ctxElapsedMs, 'ctx.currentTime 在 200ms 真实等待期间应该有正的流逝量，不能是 0 或负数').toBeGreaterThan(0)
+  expect(
+    Math.abs(advanced - result.ctxElapsedMs),
+    `读数前进量(${advanced}ms)应该约等于同一段 ctx.currentTime 流逝量(${result.ctxElapsedMs}ms)——` +
+      '差值超出误差范围说明重新起锚之后没有按 ctx.currentTime 正常累计时间',
+  ).toBeLessThan(2)
+
+  expect(errors, 'nothing may be silently ignored').toEqual([])
+})
+
+// ── 第 2 次终态核实（opus，2026-09-23）三条数值回归 ──
+//
+// 核实方指出：上面那条"捕获只认主音轨"用例只走了「同一条主音轨重新 start()」与「别的 buffer 被
+// 忽略」这两条正常路径，从没触发过 initScriptSource 头注释第 1 条的抛错分支——`Tb` 构造（把整段
+// 抛错逻辑拿掉，只留 `mainTrackBuffer = this.buffer; armMainTrackCapture(...)`）跑现有 7 条用例
+// 全绿，证明那条防线本身是零回归覆盖的。下面三条分别补上抛错分支、暂停冻结（头注释第 2 条）、
+// 延迟当场重读（头注释第 3 条）各自的数值断言，三条各自在服务器上做过拔线验证（把对应的产品
+// 代码改回旧行为，本条用例必须变红），证明见 `.tmp/02b-report.md` 本轮小节。
+test('trackTime 捕获：一次性采样（时长 <1s）在还没认定主音轨时抢先 start() 会显式抛错，不会被静默当成主音轨', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await page.goto('about:blank')
+
+  const result = await page.evaluate(async () => {
+    const ctx = new AudioContext()
+    await ctx.resume()
+
+    // 0.26 秒——与 SamplePlayer.ts 里最长的一次性采样（断连音 260ms）同一量级，明显短于
+    // MIN_MAIN_TRACK_DURATION_SEC=1s 的判据，也明显短于任何测试夹具的主音轨（恒 ≥4s）。这正是
+    // diag-s2 原始假阴性场景的形状：游玩中误调 __owResetTrackTimeCapture() 之后，本页第一次响的
+    // 断连音抢先触发了"还没认定主音轨"这个分支。
+    const shortBuffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.26), ctx.sampleRate)
+    const shortSource = ctx.createBufferSource()
+    shortSource.buffer = shortBuffer
+
+    let threw = false
+    let message = ''
+    try {
+      shortSource.start(ctx.currentTime, 0)
+    } catch (e) {
+      threw = true
+      message = e instanceof Error ? e.message : String(e)
+    }
+
+    const w = window as unknown as { __owTrackTimeCaptureIsStale: () => boolean }
+    const staleAfterThrow = w.__owTrackTimeCaptureIsStale()
+
+    // 抛错之后闩锁不应该卡死在坏状态——紧接着一条真正的主音轨（≥4s，与测试夹具同量级）必须能
+    // 正常认定捕获。
+    const mainBuffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
+    const mainSource = ctx.createBufferSource()
+    mainSource.buffer = mainBuffer
+    mainSource.start(ctx.currentTime, 0)
+    const staleAfterMain = w.__owTrackTimeCaptureIsStale()
+
+    return { threw, message, staleAfterThrow, staleAfterMain }
+  })
+
+  expect(result.threw, 'buffer 时长 0.26s（明显是一次性采样）在还没认定主音轨时 start()，必须显式抛错，不能被静默当成主音轨捕获').toBe(true)
+  expect(result.message).toContain('时长只有')
+  expect(result.staleAfterThrow, '抛错之后不应该有任何捕获被认定——mainTrackBuffer 仍应是 null').toBe(true)
+  expect(result.staleAfterMain, '抛错之后紧接着一次真正的主音轨 start() 必须能正常认定捕获，不能被卡死在坏状态').toBe(false)
+
+  expect(errors, 'nothing may be silently ignored').toEqual([])
+})
+
+test('trackTime 捕获：主音轨 source.stop() 之后读数保持冻结，不再继续外推（暂停语义）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await page.goto('about:blank')
+
+  const result = await page.evaluate(async () => {
+    const ctx = new AudioContext()
+    await ctx.resume()
+
+    const w = window as unknown as { __owCurrentTrackTimeMs: () => number }
+
+    const mainBuffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
+    const mainSource = ctx.createBufferSource()
+    mainSource.buffer = mainBuffer
+    mainSource.start(ctx.currentTime, 0)
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 150))
+    // AudioClock.pause() 的真实调用形状（src/engine/AudioClock.ts）：只 stop() 这一条 source，
+    // 不做别的——不 suspend AudioContext 本身，ctx.currentTime 之后仍会继续走。
+    mainSource.stop()
+
+    const rightAfterStop = w.__owCurrentTrackTimeMs()
+    await new Promise<void>((resolve) => setTimeout(resolve, 300))
+    const afterWaitWhilePaused = w.__owCurrentTrackTimeMs()
+
+    return { rightAfterStop, afterWaitWhilePaused }
+  })
+
+  // 旧实现（只拦 start()，不拦 stop()）会在这 300ms 真实等待里继续按暂停前的速率线性外推——
+  // 核实方 K2 实测暂停期间读数漂移量级 29→438→847ms，随等待时长线性增长。冻结之后应该几乎
+  // 不变（残留量级只是同步语句本身的执行开销，不是几百毫秒的外推量）。
+  const drift = Math.abs(result.afterWaitWhilePaused - result.rightAfterStop)
+  expect(
+    drift,
+    `stop() 之后等了 300ms 真实时间，读数从 ${result.rightAfterStop} 漂到了 ${result.afterWaitWhilePaused}` +
+      `（差 ${drift}ms）——说明暂停期间仍在继续外推，没有冻结`,
+  ).toBeLessThan(50)
+
+  expect(errors, 'nothing may be silently ignored').toEqual([])
+})
+
+test('trackTime 捕获：outputLatency 每次 armMainTrackCapture 当场重读，不沿用上一局构造 AudioContext 时冻结的旧值', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await page.goto('about:blank')
+
+  const result = await page.evaluate(async () => {
+    const ctx = new AudioContext()
+    await ctx.resume()
+
+    const w = window as unknown as {
+      __owCurrentTrackTimeMs: () => number
+      __owResetTrackTimeCapture: () => void
+    }
+
+    // 第 1 局：模拟这一局的 AudioClock 实例构造时采到的 outputLatency=0.05s。
+    // configurable:true 的实例自有属性会遮住 AudioContext.prototype 上的 outputLatency 存取器
+    // （不管原生实现是否暴露它——即使原生环境里这个属性压根不存在，这里也能正常生效）。
+    Object.defineProperty(ctx, 'outputLatency', { value: 0.05, configurable: true })
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
+    const source1 = ctx.createBufferSource()
+    source1.buffer = buffer
+    source1.start(ctx.currentTime, 0)
+    const readingSession1 = w.__owCurrentTrackTimeMs()
+
+    // 换局：reset + 模拟这一局的 AudioClock 实例构造时采到了不同的 outputLatency=0.2s——真实
+    // 产品每局都会 new 一个新的 AudioClock 重新读一次这个值（src/engine/AudioClock.ts:96，
+    // Gameplay.svelte:1199 每局重新 new AudioClock），这里用同一个 ctx 改写 outputLatency 属性
+    // 来模拟"这一局的真实硬件延迟读数与上一局不同"。
+    w.__owResetTrackTimeCapture()
+    Object.defineProperty(ctx, 'outputLatency', { value: 0.2, configurable: true })
+    const source2 = ctx.createBufferSource()
+    source2.buffer = buffer
+    source2.start(ctx.currentTime, 0)
+    const readingSession2 = w.__owCurrentTrackTimeMs()
+
+    return { readingSession1, readingSession2 }
+  })
+
+  // 两次 start() 都在 offset=0、几乎同一个 ctx.currentTime 发生（中间只隔几条同步语句，没有真实
+  // 时间流逝）——若延迟真的是"当场重读"，第 1 局（延迟 0.05s）的读数应该比第 2 局（延迟 0.2s）
+  // 大约多 150ms（延迟越大，"判定应该读到的时间"越落后于 buffer 位置本身）；若延迟被冻结在
+  // CapturingAudioContext 构造那一刻的旧值（这里其实连旧值都没有，因为 defineProperty 发生在
+  // 构造之后），两次读数会几乎相等，与下面的区间断言明显不符。
+  const diff = result.readingSession1 - result.readingSession2
+  expect(
+    diff,
+    `第 1 局延迟 0.05s、第 2 局延迟 0.2s，第 1 局读数应该比第 2 局大约落后 150ms 少减（即数值上大约多 150ms），` +
+      `实际差值=${diff}ms（session1=${result.readingSession1}, session2=${result.readingSession2}）——` +
+      '说明延迟没有跟着每一局当场重读',
+  ).toBeGreaterThan(100)
+  expect(diff).toBeLessThan(200)
+
+  expect(errors, 'nothing may be silently ignored').toEqual([])
+})
+
+// 第 3 次终态核实（opus，2026-09-23）K1：黑名单换成时长判据之后，仍有一半场景没有防线——「跨局
+// 忘记调用 __owResetTrackTimeCapture()」。之前的时长判据只挡"mainTrackBuffer 还是 null 时抢先
+// start() 的一次性采样"（误重置场景），但如果调用方漏调 reset，mainTrackBuffer 会继续指向上一局
+// 的 buffer，新一局真正的主音轨因为对象不相等而被当成"别的 buffer"静默忽略——读数停在上一局退出
+// 时的旧值不动，`__owTrackTimeCaptureIsStale()` 还报"不过期"，连报错的机会都没有。补上：当前追踪
+// 的主音轨 source 已经被 stop() 过之后，若又有一个不同的、时长像主音轨的 buffer 开始 start()，
+// 显式抛错——真正的跨局边界必然先经过一次 stop()（quit/pause 时 AudioClock.pause()/卸载都会先
+// stopSource()）。
+test('trackTime 捕获：主音轨已 stop() 之后，若又有不同的长 buffer 起播而未调用 reset，显式抛错（跨局漏 reset 加固）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await page.goto('about:blank')
+
+  const result = await page.evaluate(async () => {
+    const ctx = new AudioContext()
+    await ctx.resume()
+
+    const w = window as unknown as { __owTrackTimeCaptureIsStale: () => boolean }
+
+    // 第 1 局：主音轨 A（4s），起播、再 stop()——模拟 quit/pause 时 AudioClock.pause() 的真实形状。
+    const bufferA = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
+    const sourceA = ctx.createBufferSource()
+    sourceA.buffer = bufferA
+    sourceA.start(ctx.currentTime, 0)
+    sourceA.stop()
+
+    // 第 2 局：**没有调用 __owResetTrackTimeCapture()**——真正的新主音轨 B（另一条 4s 的 buffer，
+    // 对象不同于 A）开始 start()。这必须显式抛错，不能静默忽略。
+    const bufferB = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
+    const sourceB = ctx.createBufferSource()
+    sourceB.buffer = bufferB
+
+    let threw = false
+    let message = ''
+    try {
+      sourceB.start(ctx.currentTime, 0)
+    } catch (e) {
+      threw = true
+      message = e instanceof Error ? e.message : String(e)
+    }
+    const staleAfterThrow = w.__owTrackTimeCaptureIsStale()
+
+    // 对照组：主音轨已 stop() 之后，一个明显是一次性采样的短 buffer（0.2s，模拟暂停菜单音效）
+    // 起播——不该抛错，这不是"忘记 reset"的场景，只是暂停期间正常播放的界面音效。
+    const shortBuffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.2), ctx.sampleRate)
+    const shortSource = ctx.createBufferSource()
+    shortSource.buffer = shortBuffer
+    let shortThrew = false
+    try {
+      shortSource.start(ctx.currentTime, 0)
+    } catch {
+      shortThrew = true
+    }
+
+    return { threw, message, staleAfterThrow, shortThrew }
+  })
+
+  expect(
+    result.threw,
+    '主音轨已 stop() 之后，一个不同的、时长像主音轨的 buffer 未经 reset 就 start()，必须显式抛错——' +
+      '这是跨局漏调 __owResetTrackTimeCapture() 最隐蔽的一种，之前会静默忽略、读数停在上一局的旧值不动',
+  ).toBe(true)
+  expect(result.message).toContain('已经 stop()')
+  // 抛错之后闩锁的状态不必然是"过期"（mainTrackBuffer 仍指向上一局的 A，没有被这次失败的 start()
+  // 改写）——这里只确认抛错本身发生了，不对闩锁抛错之后的具体状态做额外假设。
+  expect(typeof result.staleAfterThrow).toBe('boolean')
+  expect(
+    result.shortThrew,
+    '主音轨已 stop() 之后，一个明显是一次性采样的短 buffer（0.2s）起播不应该被这条新防线误伤',
+  ).toBe(false)
+
+  expect(errors, 'nothing may be silently ignored').toEqual([])
+})
+
 test('注入页面的拷贝与本模块导出的公式逐位相等', async ({ page }) => {
   // 这条测试打开了页面（about:blank），按 spec 的硬性要求收集 console error / pageerror。
   const errors = collectPageErrors(page)
