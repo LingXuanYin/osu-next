@@ -16,6 +16,8 @@
 // 这样「暂停 → 恢复」天然是恒等操作：不是因为调用方小心，而是因为公开接口根本没有第二套时间
 // 基准可以喂错。
 
+import { createClockInterpolationState, resetClockInterpolation, stepClockInterpolation, type ClockInterpolationState } from './clockInterpolation.ts'
+
 export interface AudioClockOptions {
   /**
    * 这个时钟的输出接到哪个节点。正式调用点应传 `audioManager.musicGain`（见
@@ -31,11 +33,19 @@ export interface AudioClockOptions {
   volume?: number
   /** 用户在设置页/校准向导里配置的全局偏移（ms）。见 `totalOffsetMs` 的说明。默认 0。 */
   userOffsetMs?: number
+  /** 24d 号票：注入的「现在几点」（毫秒），驱动帧间插值的墙钟推进。默认 `performance.now`；
+   *  单测传一个可控的假时钟，写法同 `src/shell/beatSync.ts` 的 `BeatSyncScheduler.now`。 */
+  now?: () => number
 }
 
 /** 音量变更的平滑时间常数（秒）。直接赋 `gain.value` 会在采样点上产生阶跃 → 可闻的「咔」声；
  *  `setTargetAtTime` 是指数趋近，10ms 的时间常数听感上是瞬时的。与 `AudioManager` 用同一个值。 */
 const VOLUME_RAMP_TAU = 0.01
+
+/** 24d 号票修复轮 4：`confirmPendingOutputLatency()` 判"连续两次读数是否一致"的容差（ms）——
+ *  见该方法文档第 1 点，1ms 远小于 D13 要修的约 32ms 冷启动落差，又留了足够余量吸收真实设备上的
+ *  读数抖动。 */
+const CONFIRM_TOLERANCE_MS = 1
 
 export class AudioClock {
   private readonly context: AudioContext
@@ -59,7 +69,7 @@ export class AudioClock {
   private rate = 1
 
   /**
-   * 输出管线的固定延迟估算，构造时从 context 读一次，单位 ms。
+   * 输出管线的延迟估算，单位 ms。
    *
    * = `AudioContext.outputLatency ?? AudioContext.baseLatency ?? 0`——`outputLatency` 更准确，
    * 部分浏览器/环境不暴露该属性时才退化到 `baseLatency`。
@@ -70,9 +80,26 @@ export class AudioClock {
    * 两者量级能差几十毫秒（`tests/helpers/trackTime.ts` 记录 headless 环境下 `outputLatency`
    * 约 64ms），这正是 02 号票要修的判定偏早 bug 的量级。字段改名成 `outputLatencyMs` 就不会再有
    * 「名字叫什么就该读什么」这种误导。
+   *
+   * 24d 号票修复轮 2（D13，核实方 v-24d 实测）：**不再是构造时冻结一次的常量**——见
+   * `refreshOutputLatency()` 文档，这里只保留字段声明与只读访问器。
    */
-  readonly outputLatencyMs: number
+  private outputLatencyMsValue: number
   private userOffsetMsValue: number
+  /** 24d 号票修复轮 3（核实第 2 轮缺陷 2）：`statechange` 读到的候选新值，等下一次
+   *  `getCurrentTimeMs()` 调用时再确认一遍才真正生效——`null` 表示当前没有待确认的候选。
+   *  见 `handleStatechangeOutputLatency()`/`confirmPendingOutputLatency()` 文档。 */
+  private pendingStatechangeOutputLatencyMs: number | null = null
+  /** `handleStatechangeOutputLatency()` 挂在 `context` 上的 `statechange` 监听器引用，供
+   *  `dispose()` 摘下——`AudioClock` 每局都 `new` 一个新实例（`Gameplay.svelte` 每次开局/重开），
+   *  共享的是同一个 `AudioContext`，不摘的话监听器会一局一局地在它身上累积。 */
+  private readonly onContextStateChange = (): void => this.handleStatechangeOutputLatency()
+
+  /** 24d 号票：帧间插值状态与「上次读取的真实墙钟时刻」，配合 `clockInterpolation.ts`
+   *  把 `getCurrentTimeMs()` 的每一次调用当成一帧来处理（见该文件头注释）。 */
+  private readonly nowMs: () => number
+  private interpolation: ClockInterpolationState
+  private lastRealTimeMs = 0
 
   constructor(context: AudioContext, options: AudioClockOptions = {}) {
     this.context = context
@@ -81,9 +108,138 @@ export class AudioClock {
     this.volumeValue = clamp01(options.volume ?? 1)
     this.gainNode.gain.value = this.volumeValue
 
-    const ctxWithOutputLatency = context as AudioContext & { outputLatency?: number }
-    this.outputLatencyMs = (ctxWithOutputLatency.outputLatency ?? context.baseLatency ?? 0) * 1000
+    this.outputLatencyMsValue = readOutputLatencyMs(context)
     this.userOffsetMsValue = options.userOffsetMs ?? 0
+
+    this.nowMs = options.now ?? (() => performance.now())
+    this.interpolation = createClockInterpolationState(0)
+    this.lastRealTimeMs = this.nowMs()
+
+    // D13 修复：见 refreshOutputLatency() 文档——`suspended`→`running` 一类状态切换往往伴随
+    // `outputLatency` 报出更准的新值。`addEventListener` 用可选链是因为单测的假 AudioContext
+    // 不实现 EventTarget（不需要为此给假类补一个从不被真正断言的方法）。
+    ;(context as unknown as { addEventListener?: typeof EventTarget.prototype.addEventListener }).addEventListener?.(
+      'statechange',
+      this.onContextStateChange,
+    )
+  }
+
+  /**
+   * D13 修复（24d 号票修复轮 2，核实方 v-24d 实测）：`AudioContext.outputLatency` 在浏览器刚创建
+   * context 时还没有真实值可报（headless Chromium 实测读到 0），要等音频管线真正开始跑一段时间后
+   * 才爬升到稳定值（headless 环境约 32ms）。旧实现只在构造函数里读一次并冻结——`AudioClock` 每局
+   * 都 `new` 一个新实例（`Gameplay.svelte`），如果这实例恰好是页面这一局的第一次构造，冻结的就是
+   * 还没爬升完成的 0；而 `play()` 真正起播主音轨时（构造之后，通常已经过了 `loadTrack` 的 decode
+   * 耗时）该值已经爬升到位——两者之间的固定落差（约 32ms）会让判定时钟系统性偏离真实听到的音频
+   * （核实方 P-d13/tracer 漂移用例实测：第一局判定偏移与独立测量偏移恒差 -32ms，第二局起两者一致，
+   * 见 `tests/gameplay-osu-tracer.spec.ts` 漂移用例头注释）。
+   *
+   * 修法**不是**放弃 02 号票「用 `outputLatency` 补偿判定偏移」这个决定——官方虽然不读设备延迟，
+   * 但那是因为它有 BASS 提供的平台专属固定偏移（`FramedBeatmapClock.cs:135-140`），本仓没有等价物，
+   * 02 号票的裁定仍然成立——而是改**读取的时机**：不再只读一次，`play()`（含 `resume()`——两者都
+   * 走同一个方法）这个重新起锚的时刻会当场重读并立刻生效（"我们自己主动触发的重新起锚"，读到什么
+   * 就是什么，不存在"正在漂移、还没稳定"这个疑虑）。构造函数仍然读一次作为初始值（供还没开始播放
+   * 前的只读访问，例如单测直接断言 `outputLatencyMs`），但不再是唯一的真相来源。
+   *
+   * 24d 号票修复轮 3（核实第 2 轮缺陷 2）：`AudioContext` 的 `statechange` 事件**不再**调用这个
+   * 方法——见 `handleStatechangeOutputLatency()` 文档，它要经两阶段确认才生效，不能像 `play()`
+   * 那样当场直接写。
+   *
+   * 24d 号票修复轮 5（核实第 4 轮缺陷 D-B）：**`setRate()` 不再调用这个方法**——round 4 曾经让
+   * `setRate()` 与 `play()` 一样"当场重读并立刻生效"，理由是"我们自己主动触发的重新起锚"，但
+   * 这条理由对 `setRate()` 不成立：Adaptive Speed 每帧都调用一次 `setRate()`，等于把
+   * `confirmPendingOutputLatency()` 精心设计的"两阶段确认 + 推迟到下一次锚点才生效"整个短路
+   * 成零延迟——`statechange` 一触发候选值，AS/WU 场景下最多一帧之后就会被 `setRate()` 直接写入
+   * `outputLatencyMsValue`，判定时钟当场回跳 33–49ms（核实方 D-B 实测 AS 3/3、WU 3/3）。
+   * `play()`/`resume()`（`resume()` 内部就是 `play()`）才是真正意义上的"锚点"——玩家主动开局/
+   * 继续/seek 到新位置，这一刻听到的声音本来就要重新起播一个 source，延迟基准同时刷新不会制造
+   * 额外的可闻跳变；`setRate()` 不重建 source，谱面时间在这一刻是连续的，此时改变延迟基准纯粹是
+   * 平白无故地让判定时钟跳一下，不是"重新起锚"，是"借着调用频繁的方法把推迟机制绕过去"。
+   *
+   * 24d 号票修复轮 5（同一缺陷 D-B 的第二处根因）：新增 `<= 0` 守护——`resume()`（`ctx.resume()`
+   * 之后触发的 `statechange`）之类的瞬间常常先报一个无效的 `0`（同 `handleStatechangeOutputLatency()`
+   * 文档"常常先报一个瞬时的 0"一节，核实方指出 `refreshOutputLatency()` 结构上没有这层防守：
+   * `play()`/`resume()` 恰好撞上这类瞬时 0 时会把 `outputLatencyMsValue` 写成 0，等价于放弃了
+   * D13 要修的那截延迟补偿，R4-suspend-as 未实测复现，但代码路径确实可达，顺手堵上，不等下一次
+   * 真的复现再来一轮）。
+   */
+  private refreshOutputLatency(): void {
+    const v = readOutputLatencyMs(this.context)
+    if (v <= 0) return
+    this.outputLatencyMsValue = v
+  }
+
+  /**
+   * 24d 号票修复轮 3（核实第 2 轮缺陷 2，核实方 P-suspend/P-suspend2 实测）：`suspend()`→
+   * `resume()` 这类状态切换触发 `statechange` 时，`outputLatency` 常常先报一个瞬时的 `0`
+   * （下一帧才回到稳定值，3/3 复现）——`refreshOutputLatency()` 那种"当场直接写"会把这个瞬时
+   * 无效值当真，判定时钟在这一刻凭空多补偿 `outputLatencyMs` 那么多、变成整整比听到的音频快了
+   * 一截，D13 重新出现，一直持续到下一次 `play()`/`setRate()` 才被纠正回来。
+   *
+   * 两阶段确认：
+   *   1) `statechange` 触发时调这个方法读一次——读到的值 `<= 0` 直接丢弃（不覆盖任何已有候选，
+   *      也不改变已经生效的 `outputLatencyMsValue`）；`> 0` 才记成候选
+   *      `pendingStatechangeOutputLatencyMs`，但**不立刻生效**。
+   *   2) 下一次 `getCurrentTimeMs()`（也就是下一帧）被调用时，`confirmPendingOutputLatency()`
+   *      重新读一次活值：与候选足够接近就采信、真正写入 `outputLatencyMsValue`；仍在漂移就把
+   *      这次读到的值当作新候选，继续等下一帧，绝不提前生效。
+   *
+   * 为什么这样就不会在播放中途制造跳变：被 `<= 0` 拒绝的读数从未进入 `outputLatencyMsValue`，
+   * `getCurrentTimeMs()`/`contextTimeAtTrackTime()` 用的值全程没变过，没有"跳"这回事；真正稳定
+   * 的新值最多晚一帧生效（headless 环境一帧 ~16.7ms，`suspend` 期间源时钟本来就不推进，这一帧的
+   * 延迟不会让玩家观察到判定错位）。 */
+  private handleStatechangeOutputLatency(): void {
+    const v = readOutputLatencyMs(this.context)
+    if (v <= 0) return
+    this.pendingStatechangeOutputLatencyMs = v
+  }
+
+  /** 见 `handleStatechangeOutputLatency()` 文档「两阶段确认」——`getCurrentTimeMs()` 每次调用都
+   *  先经过这里。没有待确认候选时是一次纯读字段判空，开销可忽略。
+   *
+   *  24d 号票修复轮 4（核实第 3 轮遗留缺陷 5，两处改正）：
+   *
+   *  1) **判"两次读数是否一致"改用 `CONFIRM_TOLERANCE_MS`（1ms），不再用 `1e-6`**——`1e-6` 是
+   *     毫秒单位下的亚纳秒级容差，真机上 `outputLatency` 哪怕只有最普通的量化/浮点噪声也几乎不
+   *     可能连续两次读到完全相同的值，候选会因此永远确认不了，`outputLatencyMsValue` 卡在冷启动
+   *     时的旧值出不来。1ms 远小于 D13 要修的量级（约 32ms 的冷启动落差），又留了足够余量吸收
+   *     真实设备上的读数抖动。
+   *
+   *  2) **播放中途确认到位的候选，不立即写入 `outputLatencyMsValue`**——`getCurrentTimeMs()` 用
+   *     `totalOffsetMs`（= `outputLatencyMs + userOffsetMs`）做减法，播放中途这个值一变，读数会
+   *     瞬间跳一截（变大读数往回跳、违反判定时间单调性；变小则凭空多补偿一截），跟修 D13 本身
+   *     要消灭的"凭空跳变"是同一类问题，只是触发条件从"冷启动"换成"播放中途 statechange"。
+   *     修法：确认到位时只在**没有播放**（`!this.playing`，此时 `getCurrentTimeMs()` 直接返回
+   *     冻结的 `pausedTrackTimeMs`，`outputLatencyMsValue` 改不改这一刻都不影响任何读数）才真正
+   *     写入；播放中途确认到位就直接清空候选、不写——真正的最新值会在下一次锚点（`play()`——
+   *     `resume()` 内部就是 `play()`——会调 `refreshOutputLatency()` 当场重读一次活值）自然
+   *     生效，不需要这里额外补一次。
+   *
+   *     24d 号票修复轮 5（核实第 4 轮缺陷 D-B）更正：**`setRate()` 不再是锚点之一**——上一句
+   *     曾经写"`play()`/`setRate()` 两者都会调 `refreshOutputLatency()`"，那是 round 4 的行为，
+   *     round 5 已经把 `setRate()` 里的这次调用删掉了（AS/WU 下 `setRate()` 几乎每帧都调用，
+   *     当场重读会把这里"推迟到下一次锚点"的设计短路成零延迟，见 `setRate()`/
+   *     `refreshOutputLatency()` 自己的文档）。真正的锚点现在只剩 `play()`（含 `resume()`）。 */
+  private confirmPendingOutputLatency(): void {
+    if (this.pendingStatechangeOutputLatencyMs === null) return
+    const v = readOutputLatencyMs(this.context)
+    if (v <= 0) {
+      // 又跌回瞬时无效值，候选作废——继续等下一次 statechange 或下一次确认。
+      this.pendingStatechangeOutputLatencyMs = null
+      return
+    }
+    if (Math.abs(v - this.pendingStatechangeOutputLatencyMs) < CONFIRM_TOLERANCE_MS) {
+      if (!this.playing) this.outputLatencyMsValue = v
+      // 播放中途：不写——见本方法文档第 2 点，推迟到下一次锚点由 refreshOutputLatency() 自己重读。
+      this.pendingStatechangeOutputLatencyMs = null
+    } else {
+      // 仍在漂移：用这次读到的值刷新候选，继续等下一帧再确认，不提前生效。
+      this.pendingStatechangeOutputLatencyMs = v
+    }
+  }
+
+  get outputLatencyMs(): number {
+    return this.outputLatencyMsValue
   }
 
   /** 设置校准向导/设置页写入的全局偏移。不分谱面/曲目集，全站只有这一个值（CLAUDE.md 不变量）。 */
@@ -104,10 +260,25 @@ export class AudioClock {
   }
 
   /** 这个时钟自己的音量（0..1），与 `destination` 已经应用的总线音量相乘。纯增益变更，
-   *  从不触碰播放位置，因此不影响 `getCurrentTimeMs()`（判定不受音量调整干扰）。 */
+   *  从不触碰播放位置，因此不影响 `getCurrentTimeMs()`（判定不受音量调整干扰）。
+   *
+   *  24d 号票修复轮 6（核实第 5 轮缺陷「MU 重开卡死」）：调用 `setTargetAtTime`/`setValueAtTime`
+   *  前先 `cancelScheduledValues(now)`——Web Audio 规范不允许一次新的自动化事件的起始时刻落在
+   *  另一段仍在生效的 `setValueCurveAtTime` 区间内部，违反会同步抛 `InvalidStateError`（真实报错：
+   *  `setTargetAtTime(1, t, 0.01) overlaps setValueCurveAtTime(..., t0, 0.5)`）。触发链路：MU
+   *  的连击音量曲线（`rampVolumeToCurve()`，500ms `setValueCurveAtTime`）还没走完时，重开
+   *  （`armRulesetForRun()` → `setUpMutedMod()`）会调这个方法把音量收回 1——曲线区间内调用就炸，
+   *  异常从 `requestRestart()` 的同步代码路径里抛出、没有任何 catch，`playState` 已经被置成
+   *  `'loading'` 之后中断，整局卡死在这个状态出不来（核实方 3/3 复现）。
+   *  `cancelScheduledValues(now)` 为什么安全：它只丢弃 `now` **之后**还没发生的自动化事件，
+   *  `now` 这一刻的瞬时值保持不变（Web Audio 规范："hold" 住取消那一刻的值，不会跳变）——调用方
+   *  紧接着用这个"当前瞬时值"作为新自动化的起点，等价于"不管之前在往哪个目标趋近，从此刻起改追
+   *  新目标"，这正是 `setVolume()` 这个方法名字本身的语义（重设音量），不是要保留旧曲线的残余
+   *  轨迹。`rampVolumeToCurve()`（下面）与 `rampFrequencyTo()` 已经是这个模式，这里补齐第三处。 */
   setVolume(volume: number): void {
     this.volumeValue = clamp01(volume)
     const now = this.context.currentTime
+    this.gainNode.gain.cancelScheduledValues(now)
     // 精确到 0 必须用 setValueAtTime——setTargetAtTime 是渐近曲线，永远到不了 0，会留下可闻残噪。
     if (this.volumeValue === 0) this.gainNode.gain.setValueAtTime(0, now)
     else this.gainNode.gain.setTargetAtTime(this.volumeValue, now, VOLUME_RAMP_TAU)
@@ -169,6 +340,9 @@ export class AudioClock {
   play(trackTimeMs: number, rate: number): void {
     if (!this.buffer) throw new Error('AudioClock.play called before loadTrack resolved')
     this.stopSource()
+    // D13 修复：每次重新起锚都当场重读一次活的 outputLatency——见 refreshOutputLatency() 文档。
+    // 必须排在下面读 totalOffsetMs 之前，这次 play() 用的就应该是刚刷新的值。
+    this.refreshOutputLatency()
 
     const source = this.context.createBufferSource()
     source.buffer = this.buffer
@@ -193,12 +367,25 @@ export class AudioClock {
     this.anchorContextTimeSec = nowSec
     this.anchorRawTrackTimeMs = rawTrackTimeMs
     this.playing = true
+    this.reanchorInterpolation()
   }
 
-  /** 暂停播放，记住当前（已修正的）谱面时间供 `resume()` 使用。 */
+  /**
+   * 暂停播放，记住当前（已修正的）谱面时间供 `resume()` 使用。
+   *
+   * 24d 号票修复轮 1（interpolation 完整性核对）：这里刻意读 `rawSourceTimeMs()`（未插值的源
+   * 时钟真值），不读 `getCurrentTimeMs()`（会经过 `stepClockInterpolation` 的阻尼）——逐字对应
+   * 官方 `InterpolatingFramedClock.ProcessFrame()` 里「源时钟刚停」这一分支
+   * （`InterpolatingFramedClock.cs:113-123`）：`sourceIsRunning` 变假的那一帧，若
+   * `sourceHasElapsed`，直接 `IsInterpolating = false; currentTime = framedSourceClock.CurrentTime;`
+   * ——不经过 `DampContinuously`，停止的瞬间对齐的是源时钟真值，不是可能还带着未追平残余误差
+   * （至多 `ALLOWABLE_ERROR_MS ≈ 33ms`）的插值读数。冻结在带误差的插值值上会让下一次 `resume()`
+   * 从错误位置重新起播，产生本可避免的可闻跳变——`reanchorInterpolation()`（`play()`/`resume()`
+   * 末尾）已经会在恢复播放时把插值状态重新起锚，这里不需要额外调用。
+   */
   pause(): void {
     if (!this.playing) return
-    this.pausedTrackTimeMs = this.getCurrentTimeMs()
+    this.pausedTrackTimeMs = this.rawSourceTimeMs()
     this.stopSource()
     this.playing = false
   }
@@ -250,18 +437,37 @@ export class AudioClock {
    *
    * 若尚未播放，只是记下 `rate` 供下一次 `play()`/`resume()` 使用（不影响暂停态的读数）。
    *
+   * 24d 号票修复轮 2（leader 裁定，核实方 v-24d 缺陷 1）：重锚**必须**用 `rawSourceTimeMs()`
+   * （未插值源时钟真值），**不能**用 `getCurrentTimeMs()`（插值读数）——旧实现读插值值重锚，
+   * 把"插值值与源值此刻的瞬时差"永久固化进了新锚点，WU/WD 下持续变速会让判定时钟相对音频随机
+   * 游走（核实方端到端实测：2 秒窗口均值跨度 32-39ms；只改这一行降到 4.1ms）。同时**不再调用
+   * `reanchorInterpolation()`**——核实方查证官方语义：`InterpolatingFramedClock.Rate` 每帧从源
+   * 读（`InterpolatingFramedClock.cs:62,129,137`），变速既不复位插值、也不重锚插值状态，复位只
+   * 发生在真正换源时（`ChangeSource()`，`:85-98`）；旧实现每次 `setRate()` 都复位插值状态，在
+   * Adaptive Speed（每帧都调 `setRate()`）下等于插值从未真正生效（核实方实测：平台帧数与不插值
+   * 的 HEAD 版本完全相同）。`rawSourceTimeMs()` 在这次重锚前后是连续的（同一个源锚点的代数变换），
+   * 不触碰插值状态不会造成跳变——插值状态本来就应该在"源时钟连续变化"时继续跨越这次调用平滑下去，
+   * 这正是它被设计出来要做的事。
+   *
    * 已知限制（未核实是否会成为实际问题）：若此刻仍处于 `play()` 因负数 `trackTimeMs` 而安排的
    * 「延迟到 0 才出声」窗口内（`source.start()` 的 `when` 还没到），这里只重设了
    * `playbackRate`、没有重新计算那个已经排定的 `when`——理论上会让实际出声时刻与新速率下
    * `getCurrentTimeMs()` 到达 0 的时刻略微对不齐。变速类 mod 与「倒计时/前奏尚未结束」同时成立
    * 是一个很窄的时间窗，此处未特殊处理。
+   *
+   * 24d 号票修复轮 5（核实第 4 轮缺陷 D-B）：**不再调用 `refreshOutputLatency()`**——round 4 曾经
+   * 让这里与 `play()` 一样当场重读延迟基准，理由是"重新起锚"，但 `setRate()` 在 Adaptive
+   * Speed 下每帧都调用，等于把 `confirmPendingOutputLatency()` 的"推迟到下一次锚点才生效"缩短成
+   * 零延迟，statechange 一触发候选值最多一帧后就直接生效，判定时钟当场回跳（核实方实测 33–49ms，
+   * AS 3/3、WU 3/3）。延迟基准的刷新现在只发生在真正的锚点——`play()`/`resume()`（后者内部就是
+   * `play()`）——见 `refreshOutputLatency()` 文档。
    */
   setRate(rate: number): void {
     if (!this.playing || !this.source) {
       this.rate = rate
       return
     }
-    const trackTimeMs = this.getCurrentTimeMs()
+    const trackTimeMs = this.rawSourceTimeMs()
     const now = this.context.currentTime
     this.source.playbackRate.setValueAtTime(rate, now)
     this.rate = rate
@@ -315,17 +521,86 @@ export class AudioClock {
   /**
    * 权威的「现在几点」，单位 ms，已修正 `totalOffsetMs`。这是全站唯一允许判定/物件位置读取的
    * 时间来源。
+   *
+   * 24d 号票修复轮 3：每次调用最先 `confirmPendingOutputLatency()`（见该方法文档）——把
+   * `statechange` 触发的 outputLatency 变化当成一帧来推进确认状态，与本类把 `nowMs()` 当帧驱动
+   * 插值是同一个设计思路，不需要 `Gameplay.svelte` 额外挂一个 rAF 钩子。
    */
   getCurrentTimeMs(): number {
+    this.confirmPendingOutputLatency()
     if (!this.playing) return this.pausedTrackTimeMs
+    const sourceTimeMs = this.rawSourceTimeMs()
+    const nowMs = this.nowMs()
+    const realElapsedMs = nowMs - this.lastRealTimeMs
+    this.lastRealTimeMs = nowMs
+    // 24d 号票修复轮 4（核实第 3 轮遗留缺陷 5）：`context.state === 'running'` 就是
+    // `stepClockInterpolation()` 要的 `sourceIsRunning`——`suspend()` 期间 `ctx.currentTime`
+    // 冻结，源时钟没有在走，见该函数文档"源不走时不插值"一节。
+    return stepClockInterpolation(this.interpolation, sourceTimeMs, realElapsedMs, this.rate, this.context.state === 'running')
+  }
+
+  /**
+   * 未插值的源时钟真值——原 `getCurrentTimeMs()` 的全部内容，逐字保留，只是改名并抽出来供
+   * `stepClockInterpolation()` 当作「源时钟」输入（对应官方 `framedSourceClock.CurrentTime`）。
+   */
+  private rawSourceTimeMs(): number {
     const elapsedSec = this.context.currentTime - this.anchorContextTimeSec
     const rawTrackTimeMs = this.anchorRawTrackTimeMs + elapsedSec * 1000 * this.rate
     return rawTrackTimeMs - this.totalOffsetMs
   }
 
+  /**
+   * 24d 号票修复轮 1（leader 裁定）：`trackTimeMs`（与 `getCurrentTimeMs()` 同一种"已修正"时间
+   * 语言）精确对应的 `AudioContext.currentTime`（秒）——供节拍器一类需要"在某个谱面时刻精确
+   * 出声"的调用方把目标时刻换算成 `AudioBufferSourceNode.start(when)` 的 `when` 参数。
+   *
+   * **刻意不读插值状态**：这是 `rawSourceTimeMs()` 的代数逆运算，只用源时钟锚点
+   * （`anchorContextTimeSec`/`anchorRawTrackTimeMs`/`rate`/`totalOffsetMs`）——插值
+   * （`stepClockInterpolation`）解决的是"读数被 `AudioContext.currentTime` 的量化步长拖住"这个
+   * 问题，而这里恰恰要反过来：给定一个已知的谱面时刻，精确求出它在连续、未量化的物理时间轴上
+   * 对应哪一个 `AudioContext.currentTime`——用插值值反推只会引入插值本身的阻尼/单调钳制带来的
+   * 误差，偏离真正的音频时刻。
+   *
+   * 未播放（`!this.playing`）时没有正在生效的锚点，返回 `null`——调用方（`playMetronomeClick`
+   * 一类）应该退化成"立即播放"，不应该用一个凭空的锚点算出无意义的 `when`。
+   */
+  contextTimeAtTrackTime(trackTimeMs: number): number | null {
+    if (!this.playing) return null
+    // 24d 号票修复轮 2（leader 裁定，核实方 v-24d 缺陷 5 / D13 交叉验证）：**这里只加
+    // `userOffsetMs`，不加 `outputLatencyMs`**——与 `getCurrentTimeMs()`/`rawSourceTimeMs()`
+    // 的方向刻意不对称，不是疏漏。这个方法回答的是"要在物理时间轴的哪一点调用
+    // `source.start()`，才能让节拍器点击与谱面时间 `trackTimeMs` 对应的那段主音轨音频同时被
+    // 听众听到"——节拍器点击与主音轨走的是同一条 `AudioContext` 输出管线，经历同样的硬件输出
+    // 延迟，这段延迟对两者是等量的，在"何时能同时听到"这个问题里自然抵消，不需要在这里重新叠加
+    // 一次（官方 `MetronomeBeat.Play()` 与主音轨共享同一条 BASS 管线，没有对设备延迟做任何补偿，
+    // 见 `MetronomeBeat.cs`）。`userOffsetMs` 不同：它是用户主动选择的全局校准偏移（不是硬件
+    // 延迟），用户期望它同时影响"听感"与"节拍器排定"，两者都要叠加。
+    // **如果未来有人把这里"对称化"成 `totalOffsetMs`，D13 修好之后节拍器会整拍晚响
+    // `outputLatencyMs` 那么多**（核实方 M8 实测：58/58 拍精确晚 32.000ms）——
+    // `AudioClock.test.mts`「不对称」一节的单测专门锁住这条不对称，改动前先看那条测试为什么会红。
+    const rawTrackTimeMs = trackTimeMs + this.userOffsetMs
+    const elapsedSec = (rawTrackTimeMs - this.anchorRawTrackTimeMs) / (1000 * this.rate)
+    return this.anchorContextTimeSec + elapsedSec
+  }
+
+  /** `play()` 重新起锚时调用：源时钟本身发生了不连续的跳变（起播/seek/恢复），插值状态必须跟着
+   *  重置，否则会把这次跳变误当成需要平滑的漂移去插值（对应官方 `ChangeSource()` 的复位，见
+   *  `clockInterpolation.ts` 的 `resetClockInterpolation` 头注释）。**`setRate()` 不再调用这个
+   *  方法**——见该方法文档"官方语义"一节：变速不是换源，插值状态应该连续跨越变速继续平滑。 */
+  private reanchorInterpolation(): void {
+    resetClockInterpolation(this.interpolation, this.rawSourceTimeMs())
+    this.lastRealTimeMs = this.nowMs()
+  }
+
   /** 停止播放并断开这个时钟自己的增益节点。**绝不关闭 `AudioContext`**——那是
-   *  `src/audio/AudioManager.ts` 拥有的全站共享资源，各处释放时只断开自己接进总线的那个节点。 */
+   *  `src/audio/AudioManager.ts` 拥有的全站共享资源，各处释放时只断开自己接进总线的那个节点。
+   *  也摘掉 D13 修复加的 `statechange` 监听器——不摘的话每一局的 `AudioClock` 实例都会在共享的
+   *  `AudioContext` 上留下一个监听器，长会话累积成泄漏。 */
   dispose(): void {
+    ;(this.context as unknown as { removeEventListener?: typeof EventTarget.prototype.removeEventListener }).removeEventListener?.(
+      'statechange',
+      this.onContextStateChange,
+    )
     this.stopSource()
     this.playing = false
     this.gainNode.disconnect()
@@ -335,4 +610,11 @@ export class AudioClock {
 
 function clamp01(v: number): number {
   return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0
+}
+
+/** `outputLatencyMsValue` 的取值公式，抽成纯函数供构造函数与 `refreshOutputLatency()` 共用——
+ *  见后者的文档（D13 修复）。 */
+function readOutputLatencyMs(context: AudioContext): number {
+  const ctxWithOutputLatency = context as AudioContext & { outputLatency?: number }
+  return (ctxWithOutputLatency.outputLatency ?? context.baseLatency ?? 0) * 1000
 }

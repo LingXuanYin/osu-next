@@ -81,6 +81,10 @@ const WHIFF_POOL_SIZE = 6
 /** 默认声像强度（`drafts/11-audio-hitsounds-offset.md` 回归锁定常量）。 */
 const DEFAULT_PAN_LEVEL = 0.2
 
+/** 24d 号票修复轮 4：`#pruneOldEndedMetronomeBeats()` 用——已经自然放完、且 `whenSec` 距当前
+ *  `ctx.currentTime` 超过这么多真实秒的表项直接删除，见该方法文档的余量推导。 */
+const METRONOME_ENDED_RETENTION_SEC = 5
+
 /** 皮肤没有提供 `combobreak` 采样时的本地合成兜底——**不是**默认皮肤该有的一部分（默认皮肤本身
  *  的 `KNOWN_SAMPLE_NAMES` 尚未收录 `combobreak`，见最终报告「需要 leader 代为接线」一节），
  *  这里只是让「四模式都要响一声断连音」这条验收条在默认皮肤补上这个键之前也能通过。
@@ -260,6 +264,82 @@ export class SamplePlayer {
   #hitSoundBusConnectCount = 0
   #metronomeBusConnectCount = 0
 
+  /**
+   * 24d 号票修复轮 3（核实第 2 轮缺陷 3/4）：按**拍的身份**（`beatKey` = `src/mods/metronome.ts`
+   * 的 `MetronomeBeatEvent.boundaryTrackTimeMs`——纯粹由 `timingPoint.time + beatIndex *
+   * beatLength` 算出，不依赖 `AudioClock` 的锚点/`rate`，同一拍在整个前瞻窗口内、乃至变速前后
+   * 恒定不变）记录"这一拍现在处于什么调度状态"，取代修复轮 1/2 的三个单值字段
+   * （`#pendingScheduledMetronomeSource`/`#pendingScheduledMetronomeWhenSec`/
+   * `#lastRequestedMetronomeWhenSec`）。
+   *
+   * **单值字段为什么不够、必须按拍分桶**：修复轮 2 的去重键是换算好的浮点 `contextTimeSec`——
+   * Adaptive Speed 下每帧都 `setRate()` 重锚，`AudioClock.contextTimeAtTrackTime()` 用的锚点跟着
+   * 变，同一拍在连续几帧里换算出的 `contextTimeSec` 几乎不可能相等，"值相同才算重复"这个判据
+   * 因此形同虚设。更深的坑在"已经在响就跳过"这条防线本身：它只认"当前记着的那一个"单值字段，
+   * 而"落在过去，立即播放"分支（调用方喂进来的 `contextTimeSec` 因为重锚而被推到了 `ctx.
+   * currentTime` 之前）从不写这个字段——一旦某一拍的某一次解码走了这条分支，`#pendingScheduled
+   * MetronomeSource` 就被清空，紧接着为同一拍再解码出来的下一次调用读到"空"、误以为自己是这一拍
+   * 的第一次请求，各自独立播放——核实方 P-rate 实测 AS 下 33/35、32/36 拍几乎每拍两声，根因正是
+   * 这条分支造成的"记忆丢失"，不是"没去重"。改成按 `beatKey` 分桶后，不论某一拍的某一次调度
+   * 走的是"未来排定"还是"立即播放"分支，都写同一个 Map 条目，同一拍后续任何一次解码 resolve 都
+   * 能查到"这一拍已经处理过"，不会因为分支不同而失忆。
+   *
+   * **反过来，"不同拍互不干扰"也必须是 Map 而不是单值字段的直接原因**：核实方 P-fast 214ms
+   * （280BPM）+DT 实测 47 拍丢 16 拍——旧的单值字段把"当前记着的排定"当成全局唯一的"正在处理的
+   * 一拍"，下一拍的请求进来时，只要旧字段还没被清空（哪怕它是**另一拍**、只是碰巧还没
+   * `onended`），"已经在响就跳过"就会把这个**不同拍**的合法请求也一并跳过，永久丢掉这一拍。
+   * 按 `beatKey` 分桶后，不同 key 是完全独立的表项，互不遮挡。
+   *
+   * 24d 号票修复轮 3（云端复测坐实：AS 场景 1/36 拍偶发真实双响）：**表项在 `onended` 里不删除，
+   * 只标记 `ended: true`**——早期版本在 `onended` 里 `delete()` 自己，云端复测抓到一次真实竞态：
+   * AS 下同一拍在前瞻窗口内会被很多帧反复请求，当时每次都各自发起一次独立的解码（round 4 之前
+   * `#decodeDataUri()` 不缓存），多个解码可以同时在飞；如果最早的那次解码创建的 source 已经真正
+   * 播完、`onended` 把表项删掉了，而一次**很晚才 resolve 的陈旧解码**（同一拍、很多帧之前发起的）
+   * 这时候才姗姗来迟，它查表会查到"空"，于是把自己当成这一拍的第一次请求，独立创建一个新 source
+   * 并真正播放——两声都是真实发声，不是账务问题。24d 号票修复轮 4（核实第 3 轮缺陷 3）之后
+   * `playMetronomeClick` 改走 `#cachedDecode`，"两次独立解码谁先谁后"这个 race 本身已经不存在
+   * （见该方法文档），但表项仍然不删除——tombstone 这层防御与"decode 是否缓存"是两件独立的事，
+   * 缓存消灭了"陈旧解码"这个**触发路径**，不删表项防的是"任何其它未预见到的重复调用"这个**后果**，
+   * 两者都保留更稳妥。
+   * `beatKey`（谱面绝对位置）在同一局游戏里恒不重复（除非 seek 回退，而 seek 会经
+   * `stopAllLoops()` 整表清空+世代号递增，陈旧解码在那之前已经被世代号挡掉，不会污染 seek 之后的
+   * 新表项）——因此表项留着不删也不会误伤任何"合法的新请求"：`ctx.currentTime` 只会越来越晚，
+   * 一旦晚于某个 `whenSec`，就永远晚于它，"已经在响就跳过"这条判据对着一个"已经播完很久"的表项
+   * 依然成立，不需要用删除来表达"已经结束"。
+   *
+   * `ended` 只用来让 `#cancelMetronomeBeatEntry()` 区分"这条要不要真的 `stop()`/退计数"——已经
+   * 自然放完的表项不需要再碰 source（`stopQuietly` 虽然本身安全，但没有意义）、也不能退计数（它
+   * 已经真实响过，退计数会让 `getMetronomeClickCount()` 少算）；`stopAllLoops()` 整表遍历时对已
+   * `ended` 的表项只做清表，不当成"取消一条还没放完的声音"处理。
+   *
+   * 24d 号票修复轮 3b（leader 裁定）：`metronome.ts` 改成每拍只排一次之后，上面"AS 每帧重锚导致
+   * 浮点键对不上"这条触发路径本身在正常调用下不再发生（`playMetronomeClick` 每拍只会被调用一次），
+   * 但按 `beatKey` 分桶这个设计**仍然保留**——(1) "不同拍互不遮挡"这条性质与是否重排无关，本来
+   * 就该按拍隔离；(2) `ended` 墓碑机制依赖能用 `beatKey` 查到"这一拍处理过"，防的是任何未预见到
+   * 的重复调用（真正发生过一次：修复轮 3 的"晚到解码"竞态），不是只防"重排"这一种触发方式。 */
+  #pendingMetronomeByBeat = new Map<number, { source: AudioBufferSourceNode; whenSec: number; ended: boolean }>()
+  /** 24d 号票修复轮 2（核实方缺陷 2）：只由 `stopAllLoops()` 递增的世代号——decode 是异步的，
+   *  `playMetronomeClick` 发起时读一次（不自增，见该方法文档为什么不能自增），解码完成时若世代号
+   *  已经变了，说明这段飞行期间发生过一次真正的时间轴不连续跳变（暂停/进入失败演出/seek/重开），
+   *  这次排定应该作废，不应该再真正播放。 */
+  #metronomeGeneration = 0
+  /** 24d 号票修复轮 2（核实方缺陷 3）：`playMetronomeClick` 判定"目标已经在响、这次调用是冲着
+   *  一个已经在响的声音来的"而跳过整次排定的次数——只增不减，供端到端断言直接观察"截断+立即重播"
+   *  这类缺陷是否被拦住了（计数 +1 −1 的净效应看不出这类事件，必须单独计数，见修复轮 2 报告）。 */
+  #metronomeSkippedReplayCount = 0
+
+  /** 只读探针：见 `#metronomeSkippedReplayCount` 字段文档。 */
+  getMetronomeSkippedReplayCount(): number {
+    return this.#metronomeSkippedReplayCount
+  }
+
+  /** 只读探针（24d 号票修复轮 3）：当前仍在 `#pendingMetronomeByBeat` 表里的拍数（不论仍未响还是
+   *  已经在响、尚未 `onended`）——端到端断言用来核对"停止之后表被清空""不同拍互不覆盖"这类表
+   *  自身的不变量，不依赖读取私有字段。 */
+  getMetronomePendingBeatCount(): number {
+    return this.#pendingMetronomeByBeat.size
+  }
+
   constructor(deps: SamplePlayerDeps = {}) {
     this.#skin = deps.skin ?? currentSkin
     this.#audio = deps.audio ?? audioManager
@@ -367,13 +447,68 @@ export class SamplePlayer {
    * `ppy.osu.Game.Resources` 的采样名，CLAUDE.md 素材版权判据）。`pitchMultiplier` 对应官方
    * `sample.Frequency.Value`（1 = downbeat 原音高，0.5 = 其余拍低八度），走
    * `AudioBufferSourceNode.playbackRate` 实现。仅在 `#suppressed` 时静默跳过（seek/回放重建期间）。
-   */
-  playMetronomeClick(pitchMultiplier: 1 | 0.5): void {
+   *
+   * 24d 号票修复轮 1（leader 第二次裁定）：`contextTimeSec` 是这一拍换算好的
+   * `AudioContext.currentTime`（`src/mods/metronome.ts` 的 `MetronomeBeatEvent.boundaryTrackTimeMs`
+   * 经 `AudioClock.contextTimeAtTrackTime()` 换算而来），或 `null`（时钟当下没有生效中的锚点——
+   * 理论上不该发生，防御性退化成立即播放）——不区分“反应式命中”与“前瞻排定”这两种情形：
+   *   - `contextTimeSec` 落在“现在或过去”（`<= ctx.currentTime`）：`AudioBufferSourceNode.
+   *     start(when)` 对 `when <= currentTime` 按 Web Audio 规范立即播放，不需要本方法自己分支
+   *     判断——这天然覆盖了“这一拍已经追上、按官方 `MISTIMED_ALLOWANCE` 反应式命中”的情形，且比
+   *     旧版“直接 `source.start()` 不带时间参数”更精确（旧版把“何时精确响”完全交给调用这个方法
+   *     那一刻的墙钟，本版即使是反应式命中也精确对齐到这一拍真正的谱面时刻）。
+   *   - `contextTimeSec` 落在未来：精确排定。
+   *
+   * `beatKey` 是 `MetronomeBeatEvent.boundaryTrackTimeMs`——这一拍在谱面时间轴上的绝对位置，
+   * 不依赖 `AudioClock` 锚点/`rate`。
+   *
+   * 24d 号票修复轮 3b（leader 裁定）：**`metronome.ts` 现在每一拍只调用本方法一次**（见该文件
+   * “不重排的误差上界推导”一节）——本方法因此不再需要“同一拍、旧排定仍未响，取消重排”这条分支，
+   * 规则简化成两条（`beatKey` 相同 = 同一拍）：
+   *   1. **同一拍、表里已经有条目**（不论那条目是仍未响、已经在响、还是已经 `ended`）：跳过，
+   *      不创建新 source——正常情况下这只在“防御性重复调用”时才会命中（`metronome.ts` 理论上
+   *      不会为同一拍调两次），保留这层检查是因为它几乎零成本，且能防住任何未预见到的重复调用
+   *      变成真实双响（修复轮 2/3 的截断竞态、AS 晚到解码双响都源自“取消重排”这条路径本身，
+   *      3b 把这条路径整个删掉，不是把安全余量调大——见 `.tmp/24d-fix-r3.md` 3b 节）。
+   *   2. **不同拍**：直接排，不看、不碰任何其它 `beatKey` 的表项——旧的单值字段实现里，“已经在响
+   *      就跳过”这条判据不核对是不是同一拍，导致一拍的排定“正在响”这件事会连带把下一拍的合法请求
+   *      也跳过（核实第 2 轮实测 280BPM+DT 下 47 拍丢 16 拍，见 `#pendingMetronomeByBeat` 字段文档）。
+   *
+   * 24d 号票修复轮 2（leader 裁定，核实方 v-24d 缺陷 2）遗留、修复轮 3/3b 沿用：**暂停撞上 decode
+   * 在飞时，暂停后仍然响一声**——`decodeAudioData` 是异步的（核实方实测耗时 1.4-4.6ms），如果这段
+   * 时间里发生了暂停/进入失败演出/seek/重开（`stopAllLoops()` 代表的时间轴不连续跳变），此时这条
+   * 排定还没创建 `AudioBufferSourceNode`，`#pendingMetronomeByBeat` 都够不着它——decode resolve
+   * 之后会在“游戏已经不是正常播放”的状态下凭空响一声。修法：把调用这一刻的 `#metronomeGeneration`
+   * 读出来捕获成 `generation`（**只读，不自增**——自增会误伤“短时间内多个独立节拍/点击互不相关地
+   * 并发 decode”这个合法场景，把后一个的世代号顶掉前一个），只有 `stopAllLoops()` 才会递增它——
+   * decode resolve 时比对两者，世代号不匹配就说明这次排定在飞行途中被一次真正的时间轴不连续跳变
+   * “作废”过，直接放弃，不再真正播放。
+   *
+   * 去重判断做两次（调用当场 + decode resolve 之后）：调用当场那次省下一次不必要的 decode；
+   * decode 是异步的，调用当场判断“表里还没有条目”完全可能在 decode 飞行期间被**另一次并发调用**
+   * 抢先建了条目，所以 resolve 之后必须重新查一次表，不能只信调用当场那次结果。 */
+  playMetronomeClick(pitchMultiplier: 1 | 0.5, contextTimeSec: number | null, beatKey: number): void {
     if (this.#suppressed) return
+    if (this.#pendingMetronomeByBeat.has(beatKey)) {
+      // 同一拍已经有条目——见本方法文档「三条规则」简化后的第 1 条，正常情况下不该命中。
+      this.#metronomeSkippedReplayCount++
+      return
+    }
+    const generation = this.#metronomeGeneration
     const url = metronomeClickUrl()
-    void this.#decodeDataUri(url).then((buffer) => {
-      if (!buffer || this.#suppressed) return
+    // 24d 号票修复轮 4（核实第 3 轮缺陷 3）：改用 `#cachedDecode`（与皮肤/归档采样同一套缓存）而不是
+    // 每次都裸调 `#decodeDataUri`——节拍器点击音是同一份固定合成音，url 恒定不变，没理由每一拍都
+    // 重新 `decodeAudioData` 一次（核实方实测每份约 11KB，长曲不暂停时线性累积）。`AudioBuffer`
+    // 本身是不可变的只读数据，多个 `AudioBufferSourceNode` 共享同一个 `buffer` 是 Web Audio 的
+    // 标准用法（`source.buffer = sharedBuffer` 不会互相干扰，每个 source 独立维护自己的播放位置）。
+    void this.#cachedDecode(url, () => this.#decodeDataUri(url)).then((buffer) => {
+      if (!buffer || this.#suppressed || generation !== this.#metronomeGeneration) return
       const ctx = this.#audio.context
+      if (this.#pendingMetronomeByBeat.has(beatKey)) {
+        // decode 飞行期间，这一拍已经被另一次并发调用抢先建了条目。
+        this.#metronomeSkippedReplayCount++
+        return
+      }
       const source = ctx.createBufferSource()
       source.buffer = buffer
       source.playbackRate.value = pitchMultiplier
@@ -381,13 +516,58 @@ export class SamplePlayer {
       gain.gain.value = 1
       source.connect(gain)
       this.#connectMetronomeBus(gain)
-      source.start()
+      let whenSec: number
+      if (contextTimeSec !== null && contextTimeSec > ctx.currentTime) {
+        source.start(contextTimeSec)
+        whenSec = contextTimeSec
+      } else if (contextTimeSec !== null) {
+        // 落在过去：Web Audio 按规范立即播放。`Math.max(0, ...)` 防御性夹到 0——`AudioContext.
+        // currentTime` 恒非负，理论上换算结果不应该是负数，但 `start(when<0)` 会同步抛
+        // RangeError，防守一下比让整局静默崩在这里更安全（同旧版 `delaySec` 钳 0 的理由）。
+        // `whenSec` 记 `ctx.currentTime`（不是 `contextTimeSec` 本身，它已经在过去）——语义是
+        // “已经开始响了”，后续同一拍的任何请求立刻会被上面“已经有条目”分支判定命中。
+        source.start(Math.max(0, contextTimeSec))
+        whenSec = ctx.currentTime
+      } else {
+        source.start()
+        whenSec = ctx.currentTime
+      }
+      this.#pendingMetronomeByBeat.set(beatKey, { source, whenSec, ended: false })
       this.#metronomeClickCount++
       source.onended = () => {
+        // 表项不删除，只标记 ended——见字段文档"云端复测坐实"一节。
+        const entry = this.#pendingMetronomeByBeat.get(beatKey)
+        if (entry?.source === source) entry.ended = true
         source.disconnect()
         gain.disconnect()
+        // 24d 号票修复轮 4（核实第 3 轮缺陷 4）：每次真正有一拍放完，顺带清一次"太老的" ended
+        // 表项——见 #pruneOldEndedMetronomeBeats 文档。选在 onended 里做（而不是每次 set() 都扫）
+        // 是因为这是表项数量真正增长的唯一时刻，且"放完一拍"本身就是低频事件（几百 ms 一次），
+        // 扫描 Map 的开销可以忽略。
+        this.#pruneOldEndedMetronomeBeats(ctx)
       }
     })
+  }
+
+  /**
+   * 24d 号票修复轮 4（核实第 3 轮缺陷 4）：`#pendingMetronomeByBeat` 的表项只在 `stopAllLoops()`
+   * 时被清空——核实方实测：不暂停的长曲（例如几千拍的马拉松图）里，即使 `ended` 的表项已经不需要
+   * 持有 source 引用，Map 本身仍然线性增长，每拍一条记录留一整局。改法：每次有一拍自然放完
+   * （`onended`）时，顺带清掉"早就该被遗忘"的旧 `ended` 表项——按 `whenSec` 距当前 `ctx.
+   * currentTime` 的真实秒数判断，超过 `METRONOME_ENDED_RETENTION_SEC` 的直接删除。
+   *
+   * 这个阈值只需要盖过"这一拍的 `beatKey` 还有可能被合法地再次请求"这段真实窗口——`metronome.ts`
+   * 的前瞻窗口顶多几百 ms（见该文件"误差上界推导"一节，掉帧对照口径也只到约 100ms），`5` 秒是
+   * 这个窗口的 50 倍以上，留了足够宽的安全余量，不会把"decode 还没真正落地"的表项误删（那种表项
+   * `ended` 恒为 `false`，本来就不在这里的删除范围内）。清掉之后，如果这个 `beatKey` 真的又被
+   * 请求了一次（理论上不会发生，因为它早就过去了），会被当成全新请求正常处理——不是正确性问题，
+   * 只是失去了"记得曾经响过"这个信息，而那个时间点的 `ctx.currentTime` 早就不可能倒退回去了。 */
+  #pruneOldEndedMetronomeBeats(ctx: AudioContext): void {
+    for (const [beatKey, entry] of this.#pendingMetronomeByBeat) {
+      if (entry.ended && ctx.currentTime - entry.whenSec > METRONOME_ENDED_RETENTION_SEC) {
+        this.#pendingMetronomeByBeat.delete(beatKey)
+      }
+    }
   }
 
   /** 「使用谱面自带打击音」全局开关（默认开启）。关闭后所有采样解析直接跳过归档，只查皮肤。 */
@@ -408,20 +588,25 @@ export class SamplePlayer {
    *  28b-fix 号更正：置 `true` 时**立即**停掉 `setLoopState` 名下所有仍在播的循环音——
    *  票面第 1 条"seek 时循环音必须停"，不能像旧文档说的那样指望"调用方自己 stop()"（seek 拔起的
    *  循环音 id 本就是调用方自己的临时状态，`seekTo()` 内部重建时不一定会记得逐个 stop）。
-   *  置回 `false` 不主动重启——下一帧 `advance()` 重新 emit `kind:'loop'` 事件会自然重建。 */
+   *  置回 `false` 不主动重启——下一帧 `advance()` 重新 emit `kind:'loop'` 事件会自然重建。
+   *  24d 号票修复轮 5：seek 走 `#stopAllLoopsInternal(false)`（无条件全清），不能像公开的
+   *  `stopAllLoops()`（只服务暂停）那样放过已起播的节拍器点击——见该方法文档"暂停 vs.
+   *  seek/重开/失败演出"一节。 */
   setSuppressed(suppressed: boolean): void {
     this.#suppressed = suppressed
-    if (suppressed) this.stopAllLoops()
+    if (suppressed) this.#stopAllLoopsInternal(false)
   }
 
   /** 28c-B 号：失败演出（`startFailSequence`）专用——见 `#loopsSuppressed` 字段头注释。
-   *  置 `true` 时立即 `stopAllLoops()` 并在此之后拒绝所有 `setLoopState` 重新起播的请求
+   *  置 `true` 时立即停掉全部循环音+节拍器点击并在此之后拒绝所有 `setLoopState` 重新起播的请求
    *  （直到调用方显式置回 `false`）；置 `false` 不主动重启,与 `setSuppressed(false)` 同一条
    *  "下一帧 `advance()` 重新 emit 会自然重建"的约定。调用点：`Gameplay.svelte` 的
-   *  `startFailSequence` 效果置 `true`；`resetAttempt()`（重开/新一次尝试）置回 `false`。 */
+   *  `startFailSequence` 效果置 `true`；`resetAttempt()`（重开/新一次尝试）置回 `false`。
+   *  24d 号票修复轮 5：同 `setSuppressed`，走 `#stopAllLoopsInternal(false)`——失败演出不是
+   *  暂停，不需要保留已起播的节拍器点击。 */
   setLoopsSuppressed(suppressed: boolean): void {
     this.#loopsSuppressed = suppressed
-    if (suppressed) this.stopAllLoops()
+    if (suppressed) this.#stopAllLoopsInternal(false)
   }
 
   /** 加载一局谱面：记住它的归档（谱面自带打击音查找用）与模式（taiko 候选名前缀用）。传 `null`
@@ -443,11 +628,13 @@ export class SamplePlayer {
    *  28b-fix 号：连带停掉上一次尝试遗留的所有循环音——重开瞬间旧的滑条/转盘循环音源必须停,
    *  不能等它们自己在下一帧因为"新物件的 tracking 恰好也是 false"才被动停掉。
    *  28c-B 号：连带解除上一次尝试如果是"失败结束"遗留的 `#loopsSuppressed` 封锁——见该字段
-   *  头注释,不解除的话重开后新的一局会永远起不了循环音。 */
+   *  头注释,不解除的话重开后新的一局会永远起不了循环音。
+   *  24d 号票修复轮 5：走 `#stopAllLoopsInternal(false)`——重开回到谱面开头，上一次尝试里
+   *  任何已经起播但还没放完的节拍器点击都必须真正停掉，不能沿用暂停那条"放完不截断"的分支。 */
   resetAttempt(): void {
     this.#firstBreakTimeMs = null
     this.#loopsSuppressed = false
-    this.stopAllLoops()
+    this.#stopAllLoopsInternal(false)
   }
 
   dispose(): void {
@@ -818,12 +1005,104 @@ export class SamplePlayer {
   // ---------------------------------------------------------------------
 
   /** 立即停掉全部仍在播的状态化循环音（不影响 `playHitSamples`/`playWhiff` 的一次性音池）。
-   *  `setSuppressed(true)`/`resetAttempt()`/`setBeatmap()`/`dispose()` 都会调用它；
-   *  `Gameplay.svelte` 在暂停（`pauseClock` 效果）与进入失败演出（`startFailSequence` 效果）时
-   *  也直接调用它——那两个转场点 `advance()` 都不会再跑,不能指望下一帧的 `loop` 事件来停。 */
+   *  `Gameplay.svelte` 的暂停效果（`pauseClock`）直接调用这个公开方法（`grep -rn stopAllLoops
+   *  src/screens/Gameplay.svelte` 唯一一处，:462）；`setSuppressed(true)`（seek，见
+   *  `gameplaySeek.ts` 的 `performSeek()`）、`setLoopsSuppressed(true)`（失败演出）、
+   *  `resetAttempt()`（重开）三个入口改走 `#stopAllLoopsInternal(false)`——见下方"暂停 vs.
+   *  seek/重开/失败演出"一节，四个入口唯一的行为差异只在节拍器点击这一项，循环音（滑条/转盘）
+   *  四处都是立即停，没有分支。
+   *
+   *  24d 号票修复轮 1：这里也是取消"前瞻调度但还没真正响起"的节拍器点击的唯一收口点——
+   *  该点击用 `source.start(未来某个 ctx.currentTime)` 排定，Web Audio 的调度不会因为
+   *  `playState` 在 JS 里变了就自动停，必须显式 `stop()`。选这里而不是新开一个方法/新增调用点，
+   *  是因为这个方法已经覆盖了本票关心的全部时间轴不连续跳变点（暂停/进入失败演出/seek/重开/
+   *  dispose），不需要在 `Gameplay.svelte` 里再加任何新的取消钩子。
+   *
+   *  24d 号票修复轮 2（核实方缺陷 2）：同时递增 `#metronomeGeneration`——`playMetronomeClick`
+   *  的 decode 还在飞行途中时，时间轴发生这类不连续跳变必须让那次飞行中的排定作废，而不只是
+   *  取消"已经创建好 source"的那一条（decode 还没回来之前根本没有 source 可以 `stop()`，见
+   *  `playMetronomeClick` 文档）。**四个入口都要递增**——decode 在飞时暂停同样不许日后凭空响
+   *  一声（M9 端到端守护覆盖的正是这一点，见该用例文档"缓存化后的作用范围"）。
+   *
+   *  24d 号票修复轮 3（核实第 2 轮缺陷 3/4）：`#pendingScheduledMetronomeSource` 单值字段换成
+   *  `#pendingMetronomeByBeat` 表（见该字段文档）之后，这里也要跟着改成**整表遍历取消**——
+   *  逐条走 `#cancelMetronomeBeatEntry()`（不直接清表）是因为计数撤销（`#metronomeClickCount`/
+   *  `#metronomeBusConnectCount`）必须逐条做，一次性 `.clear()` 会把计数账务跳过去。
+   *
+   *  24d 号票修复轮 5（核实第 4 轮缺陷 D-A）：**暂停 vs. seek/重开/失败演出，行为不再相同**——
+   *  暂停落在"节拍器点击已经起播（`ctx.currentTime >= entry.whenSec`）、还没自然放完"这个窗口时，
+   *  旧行为（四个入口一律 `stop()` + 删表项）会让这一拍在恢复后被 `has(beatKey)===false` 放行、
+   *  重新排一次，实测两声：原来那声被截断成残片，恢复后又补一整声、晚 20.8–23.7ms（核实方 D-A
+   *  6/6 复现，见 `.tmp/24d-verify-r4.md` 一节表格）。官方 `PausableSkinnableSound.cs:55-56`
+   *  对已经起播的非循环采样是直接 `return`、放完不截断——移植过来：暂停（且仅暂停）时，已经
+   *  起播、还没 `ended` 的表项**跳过取消**，让它自然放完（`onended` 自己会把表项标成
+   *  `ended`），表项本身继续留在表里，`has(beatKey)` 继续为真，恢复后不会被前瞻/反应式分支的
+   *  "这拍没排过"判断重新排定——不需要新写一个"墓碑"标记，留着这条已存在的表项本身就是墓碑。
+   *  **还没起播**（`ctx.currentTime < entry.whenSec`）的表项仍然照常取消（这条子情形核实方复测
+   *  无异常，见 `.tmp/24d-verify-r4.md` 一·「起播前」档 7/7 恰好 1 声）。
+   *
+   *  seek（尤其回退）与重开**不能**继承这条"放完不截断"——它们代表玩家/回放主动把时间轴挪到了
+   *  别处，这一拍在新的时间线上可能已经不该存在（回退到拍点之前）或已经彻底过期（重开回到谱面
+   *  开头），继续放着这一声、或留着表项挡住新时间线上同一个 `beatKey` 该有的正常排定，都是错的。
+   *  区分办法不需要新的入参/新的信号：四个入口本来就分别走三个不同的公开方法（见本文档开头），
+   *  只要让 `stopAllLoops()` 自己保留"放完"这条分支、另外三个（`setSuppressed`/
+   *  `setLoopsSuppressed`/`resetAttempt`）改走 `#stopAllLoopsInternal(false)`（旧的、无条件全
+   *  清），就是纯粹按"从哪个公开方法进来"区分，不需要 `AudioClock`/`Gameplay.svelte` 再传任何
+   *  新状态过来——本票地盘之外的那几行完全不用动。 */
   stopAllLoops(): void {
+    this.#stopAllLoopsInternal(true)
+  }
+
+  /** 24d 号票修复轮 5：`stopAllLoops()` 与 seek/重开/失败演出三个入口共用的实现——
+   *  `preserveAlreadyStartedMetronome` 为真时（只有公开的 `stopAllLoops()` 传真）跳过"已经
+   *  起播、还没 `ended`"的节拍器表项，其余（循环音立即停、还没起播的节拍器表项照常取消、
+   *  `#metronomeGeneration` 递增）两条路径完全一致。见 `stopAllLoops()` 文档"暂停 vs.
+   *  seek/重开/失败演出"一节。 */
+  #stopAllLoopsInternal(preserveAlreadyStartedMetronome: boolean): void {
     for (const handles of this.#loopHandlesById.values()) for (const h of handles) h.stop()
     this.#loopHandlesById.clear()
+    this.#metronomeGeneration++
+    const ctx = this.#audio.context
+    for (const beatKey of [...this.#pendingMetronomeByBeat.keys()]) {
+      if (preserveAlreadyStartedMetronome) {
+        const entry = this.#pendingMetronomeByBeat.get(beatKey)
+        if (entry && !entry.ended && ctx.currentTime >= entry.whenSec) continue
+      }
+      this.#cancelMetronomeBeatEntry(beatKey)
+    }
+  }
+
+  /** 24d 号票修复轮 1：取消某一拍”排到未来但还没真正响起”的节拍器点击（如果有）——`#stopAllLoopsInternal()`
+   *  的整表遍历是当前**唯一**调用点（24d 号票修复轮 5：从 `stopAllLoops()` 自己的循环搬进这个
+   *  内部方法，四个入口——暂停/seek/重开/失败演出——共用，见该内部方法与 `stopAllLoops()` 文档）。
+   *  仍然抽成独立方法是因为必须同时撤销 `#metronomeClickCount`
+   *  里为这条被取消的 source 记的那一次增量——`playMetronomeClick` 在真正 `start()` 之后无条件
+   *  `#metronomeClickCount++`（不知道调用方会不会在它响之前就把它取消掉），如果只在这里 `stop()`
+   *  而不把计数一起退回去，`getMetronomeClickCount()`（端到端断言”节拍器真的响过几次”的唯一
+   *  依据）就会把”排过但被取消、从未真正发声”的那一次也算进去。
+   *
+   *  24d 号票修复轮 2（核实方缺陷 4，24bc 回归）：**同时撤销 `#metronomeBusConnectCount`**——
+   *  原因与撤销 `#metronomeClickCount` 完全对称：`playMetronomeClick` 每次尝试排定都会新建一个
+   *  `GainNode` 并无条件 `#connectMetronomeBus()`（计数 +1），不知道这次尝试会不会立刻被下一次
+   *  调用取消掉；只撤销点击计数、不撤销总线连接计数，会让 `getMetronomeBusConnectCount()` 系统性
+   *  高于 `getMetronomeClickCount()`——两个计数器的不变量是“只统计真正存活、真正响过的那些”，
+   *  必须同步撤销，不能只退一半。
+   *
+   *  24d 号票修复轮 3：改成按 `beatKey` 从 `#pendingMetronomeByBeat` 表里查、删对应的一条——
+   *  单值字段时代这里只有一条可取消；表化之后调用方必须指名是哪一拍。
+   *
+   *  24d 号票修复轮 3（云端复测坐实，见字段文档）：`entry.ended` 为真时（已经自然放完，只是表项
+   *  还留着当"这一拍处理过"的记号）只清表、不 `stop()`、不退计数——它已经真实响过一次，退计数会
+   *  让 `getMetronomeClickCount()` 少算；`stop()` 一个已经放完的 source 虽然 `stopQuietly` 本身
+   *  安全，但没有意义。 */
+  #cancelMetronomeBeatEntry(beatKey: number): void {
+    const entry = this.#pendingMetronomeByBeat.get(beatKey)
+    if (!entry) return
+    this.#pendingMetronomeByBeat.delete(beatKey)
+    if (entry.ended) return
+    stopQuietly(entry.source)
+    this.#metronomeClickCount = Math.max(0, this.#metronomeClickCount - 1)
+    this.#metronomeBusConnectCount = Math.max(0, this.#metronomeBusConnectCount - 1)
   }
 
   /**

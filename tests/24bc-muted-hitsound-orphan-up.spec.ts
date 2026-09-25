@@ -86,7 +86,23 @@ interface CircleFixture {
  *  不取决于这条用例的夹具密度）。40ms 只是把"接线用例本身因为漏拍撞见 0 次点击而假红"这个概率
  *  压到实践中可接受的量级，不是把漏拍消灭掉——`toBeGreaterThan(0)`/
  *  `toBeGreaterThan(clickCountBeforeAnyHit)` 两条阈值原样保留，没有放松，但断言语义本身
- *  （"给够时间就至少响一拍/会继续响"）与"逐拍精确"这两件事被原来的注释混在一起说了，这里拆开。 */
+ *  （"给够时间就至少响一拍/会继续响"）与"逐拍精确"这两件事被原来的注释混在一起说了，这里拆开。
+ *
+ *  **24d 号票修复轮 2 收尾（2026-09-24）：撤回，改回 beatLength=500**。上面这段历史里"嫌疑产品
+ *  缺陷"已经由 24d 号票修复轮 1+2 修掉，根因不是"量化步长天生比容差窗口粗"（那个事实仍然成立），
+ *  是"节拍器原来只有反应式命中一条路径，命中窗口全靠某一帧恰好落进 16ms 容差"——24d 修复轮 1 把
+ *  调度改成前瞻式（`advanceMetronome` 提前一整个"最近帧步长×2"的窗口就把这一拍的精确谱面时刻
+ *  交给 `AudioClock.contextTimeAtTrackTime()` 换算、再用 `AudioBufferSourceNode.start(when)`
+ *  精确排定），不再要求"恰好有一帧落进 16ms 窗口"——量化步长粗糙与否已经不影响漏拍与否。修复轮 2
+ *  在此基础上补了两处会让"排定了但没真响"的残留 bug（decode 飞行期间的双重播放竞态、
+ *  `#pendingScheduledMetronomeSource` 记账），并在自己的
+ *  `tests/24d-clock-interpolation.spec.ts` 里用 beatLength=500 的夹具实测"两个真实观测点之间
+ *  跨越的拍点必须逐一响过（绝对计数）"通过（`0,500,...`，`36/36` 精确命中，不是"大概率命中"）——
+ *  与本票"只验证接线，不验证逐拍精度"的范围声明不同，24d 那条用例就是专门验证逐拍精度的，且已经
+ *  通过。本票不需要再借 40ms 压概率——改回 500ms 让这条用例读起来更接近真实谱面 BPM（120），
+ *  且不再需要"这只是接线用例、不是精度用例"这条特别说明（虽然本票范围声明本身仍然成立，只是不再
+ *  需要靠夹具密度掩盖任何东西）。若这里将来又开始出现偶发红，那是 24d 修复轮 2 之后的新回归，不是
+ *  这段历史里记录的旧缺陷复发——不要凭直觉把 beatLength 改回小值掩盖，先去查 24d 范围的代码。 */
 function buildOsu(title: string, setId: number, circles: CircleFixture[]): string {
   const objects = circles.map((c, i) => `${c.x},${c.y},${c.timeMs},${i === 0 ? 5 : 1},0,0:0:0:0:`).join('\n')
   return `osu file format v14
@@ -97,7 +113,7 @@ Mode: 0
 StackLeniency: 0.7
 
 [TimingPoints]
-0,40,4,2,0,100,1,0
+0,500,4,2,0,100,1,0
 
 [Metadata]
 Title:24bc 号票 ${title}

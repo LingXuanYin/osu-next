@@ -25,25 +25,157 @@
 //
 // 本模块只算"这一帧是否应该触发一次节拍、触发的是不是 downbeat"，不持有任何定时器/音频状态——
 // 调用方（`Gameplay.svelte`）每帧用当前谱面时间调用一次 `advanceMetronome`，`state` 就地更新。
+//
+// ## 24d 号票修复轮 1：前瞻调度
+//
+// `AudioClock` 帧间插值（见 `src/engine/clockInterpolation.ts`）已经把源时钟量化造成的漏拍降了
+// 一个数量级（`.tmp/24d-report.md` §3），但云端复测仍能观察到零星漏拍——追查发现是一个独立于
+// 时钟精度的架构因素：官方 `BeatSyncedContainer.Update()` 挂在游戏的 Update 线程上，默认
+// `FrameSync.Limit2x`（`pinned-framework-2026.629.0:osu.Framework/Configuration/
+// FrameworkConfigManager.cs:42`）下 `GameHost.updateFrameSyncMode()`
+// （`osu.Framework/Platform/GameHost.cs` 约 1337-1355 行）把 Update 线程限到刷新率的 **4 倍**
+// （`int updateLimiter = drawLimiter * 2` 先取 refreshRate*2，`case FrameSync.Limit2x:
+// updateLimiter *= 2` 再翻一次；`maximum_sane_fps = GameThread.DEFAULT_ACTIVE_HZ = 1000` 不夹
+// 这个值）——60Hz 屏上是 240Hz ≈ 4.17ms 一次，远高于本仓渲染主循环依赖的
+// `requestAnimationFrame`（60Hz ≈ 16.7ms 一次）。`MISTIMED_ALLOWANCE=16ms` 在官方那端几乎每次
+// 都能被至少一次 Update 命中；本仓的 rAF 节奏与这个窗口同量级，即使时钟读数完全平滑，也天然有
+// 少量拍会被两次 rAF 之间的间隙跨过去——这与时钟精度无关，是"判定发生的频率"本身不够高。
+//
+// 修法：不再被动等下一帧凑巧落进 `[0, MISTIMED_ALLOWANCE)` 窗口，而是每帧检查"下一个拍点边界
+// 是否已经近在咫尺"，一旦发现就直接返回**这一拍自己的谱面时刻**（`MetronomeBeatEvent.
+// boundaryTrackTimeMs`）——不区分"反应式命中"与"前瞻排定"，两种情形统一返回同一个字段。调用方
+// （`Gameplay.svelte`）统一用 `AudioClock.contextTimeAtTrackTime(boundaryTrackTimeMs)` 把这个
+// 谱面时刻换算成精确的 `AudioContext.currentTime`，再交给 `SamplePlayer.playMetronomeClick` 用
+// `AudioBufferSourceNode.start(when)` 排定——这个换算天然处理两种情形：算出来的 `when` 已经落在
+// 过去（反应式：这一拍已经追上，`|TimeSinceLastBeat|<16ms`）时，Web Audio 规范对 `start(when<=
+// now)` 就是"立即播放"；算出来的 `when` 在未来（前瞻）时精确排定——不需要在本模块内部区分这两种
+// 情形该怎么调度，调度动作完全交给 `AudioClock`/`SamplePlayer`，本模块只负责"这一拍在谱面时间轴
+// 上的哪个点"。
+//
+// **前瞻窗口用谱面时间度量，不需要显式传入 `rate`**（leader 修复轮 1 第二次裁定——上一版用
+// 固定的真实时间常量 `LOOKAHEAD_MS` 换算 `delaySec` 需要调用方显式传 `rate`，且用
+// "此刻 ctx.currentTime + delaySec" 排定会被 headless 环境里 `ctx.currentTime` 本身约 20ms 的
+// 量化步长拖累，最多把拍点排早 20ms——两个问题的根都在"用实时时钟做加法"这一步）：本模块转而
+// 观测"最近几帧里，调用方传入的 `timeMs`（谱面时间）平均每帧前进多少"（`recentFrameDeltaMs`，
+// 定长 3 的环形缓冲，取最近 3 帧里最大的一个步长，抵御偶发单帧抖动），乘 2（沿用官方
+// `InterpolatingFramedClock.AllowableErrorMilliseconds` 的"2 帧"量级，`InterpolatingFramedClock.
+// cs:22`：`1000.0/60*2`，只是这里的"1 帧"用谱面时间自己的步长而不是固定的 16.7ms）作为前瞻窗口。
+// 谱面时间的步长本身已经隐含了速率（2x 速率下一帧谱面时间前进约 33ms，不需要另外乘 rate 才能
+// 反映出来）——`Gameplay.svelte` 每帧调用一次本函数，"最近几帧的步长"就是最新鲜的真实速率样本，
+// 变速/掉帧都会被自动吸收进下一次估计，不需要调用方显式传参。
+//
+// 24d 号票修复轮 3b（leader 裁定，回应"逐帧重排"这条路径本身正是截断竞态/AS 晚到解码双响这两个
+// 缺陷的来源）：前瞻分支曾经改成"只排一次"，修复轮 4（核实第 3 轮，leader 裁定修法 B）已撤销这个
+// 门槛——见上面"暂停恰好落在已排未响窗口内"一节，那道门槛与 SamplePlayer.#pendingMetronomeByBeat
+// 是两份可能失步的状态，会让暂停恰好撞上的那一拍恢复后永远不响。真正的时间轴不连续跳变（暂停/
+// seek/重开/退出/关 MU）仍然通过 SamplePlayer.stopAllLoops() 取消掉那一声还没响的排定，这条路径
+// 不变；"同一拍只建一个 source"现在完全由 SamplePlayer 的 has(beatKey) 保证。
+//
+// **误差上界推导**（修复轮 4 核实第 3 轮改正：原推导的 W 与 AS 单次跳变数字都算错了，此处是改正
+// 后的版本；下面这段分析仍然成立——不管前瞻分支重排几次，从"某一帧算出 contextTimeSec 并交给
+// SamplePlayer"到"这一拍真正发声"之间的真实时间窗 W 是多少，决定了这段时间内速率漂移能造成多大
+// 误差，与是否重排无关，因为 SamplePlayer 一旦建了 source，用的就是建它那一刻的 contextTimeSec，
+// 后续帧的重复调用只会被 has(beatKey) 挡掉，不会更新已经建好的排定）：
+//
+// W 是多少？`msUntilNextBoundary <= lookaheadMs + outputLatencyMs` 是触发阈值（听到的时间轴），
+// 真正排定的目标 `contextTimeAtTrackTime()` 算的是到达时间轴——本文件"直接相加、不乘 rate"一节
+// 已经证明两条时间轴的差正好是 `outputLatencyMs/rate`，代入阈值可得触发那一刻的真实物理提前量
+// = `(msUntilNextBoundary − outputLatencyMs)/rate = lookaheadMs/rate`——**outputLatencyMs 在这一步
+// 代数消掉了**，它只是"听到时间→到达时间"的换算量，不会让排定到发声之间的真实时间变长。所以
+// W ≈ lookaheadMs/rate ≈ 2 × 一帧真实耗时 ≈ **33ms**（60fps，16.7ms/帧），不是"典型两帧窗口
+// 65ms"——核实方 P-late 实测排定提前量中位数 19-28ms，与 33ms 量级吻合，不是 65ms。单次掉帧
+// （FRAME_DELTA_HISTORY 取最近 3 帧最大值，一帧因 GC 卡到 50ms）会让 W 短暂放大到约 100ms——这是
+// 既有前瞻架构的固有特性（修复轮 1 就有），不是本轮修复引入的新问题。下面用 W≈33ms 作主口径，
+// W≈100ms 作"单次掉帧"的对照口径。
+//
+// 速率在这 W ms 内如果发生变化 Δr，排定时按旧速率算出的 contextTimeSec 与"真正应该在哪个时刻
+// 响"之间就会产生误差——一阶近似：误差 ≈（排定时剩余的谱面距离，约等于 W）× Δr（W 内的速率
+// 净变化量），R≈1 时单位直接是 ms。
+//
+//   - WU/WD（timeRamp.ts，applyTimeRampRate 线性斜坡）：默认参数（InitialRate 1→FinalRate 1.5，
+//     斜坡横跨 0.75×谱面时长）下，Δr(33ms) 在正常时长（数十秒级）谱面上是 0.0001 量级，误差
+//     远小于 0.1ms。斜坡时长趋近于 0（Math.max(1, ...) 地板保护的退化谱面，例如首尾物件间隔
+//     <2ms）时，正确公式是 W×(1−r0/r1)（不是"跑满整个量程"——斜坡在极短时间内从 r0=1 线性推到
+//     r1=1.5，W 窗口内 rate 从 r0 到 r1 单调变化，误差按"排定时假设 rate 恒为 r0、实际提前跑到
+//     r1"的路程差算，不是二者绝对值之差）≈ 33×(1−1/1.5) ≈ **11ms**——这是 timeRamp.ts 早就标注
+//     的"已知简化点"（Math.max(1, finalRateTime - beginRampTime) 地板），round 1/2/3 任何版本在
+//     这种退化谱面上都已经有类似量级的误差，不是本轮引入，本轮不修。
+//   - AS（adaptiveSpeedRate.ts）：官方 `ModAdaptiveSpeed.cs:68-71` 对"单次命中造成的速率变化"
+//     本身就有夹紧——`min/max_allowable_rate_change = 0.9/1.11`（注释"prevents sudden jolts
+//     caused by a badly-timed hit"），`pushHitResult()` 入队新值 = clamp(relativeRateChange ×
+//     speedChange, 0.4, 2.5)、`getRelativeRateChange()` 算 relativeRateChange 时先夹到
+//     [0.9, 1.11]——**不是**"队列一格从 0.4 跳到 2.5"这种极端（那是上一版推导的错误：把"8 格
+//     队列的边界值"误当成"单次命中能移动的幅度"，实际单次命中被 0.9-1.11 这层乘法夹紧卡得很紧）。
+//     核实方直接 import 生产 `adaptiveSpeedRate.ts`、跑 4000 组偏向连续加/减速的命中序列（间隔
+//     1-30 帧）实测：单次判定让 targetRate 的相对跳变最大约 **0.0447**（不是 0.2625）。
+//     **上面"误差 ≈ W×Δr"这条一阶公式对 AS 不能直接套**——那条公式假设 W 窗口内速率按 Δr 线性
+//     变化到底（WU/WD 的线性斜坡确实如此），但 AS 真正驱动听感/排定的是 `SpeedChange`（不是
+//     `targetRate` 本身），`SpeedChange` 每帧只按 `DampContinuously(halfTime=50ms)` 向新
+//     `targetRate` 指数阻尼趋近，不是瞬间跳变——单次命中让 `targetRate` 跳变 Δr 之后，`SpeedChange`
+//     在 W 窗口内只追出这次跳变的一部分，真实的排定误差是"假设速率恒定"与"`SpeedChange` 实际阻尼
+//     曲线"这两条曲线在 [0,W] 上的差值积分，比 W×Δr 这个线性上界更小（W=33/100ms 代入线性上界
+//     分别是 33×0.0447≈1.48ms、100×0.0447≈4.47ms——这两个数**不是**下面两个最终值，只是没考虑
+//     阻尼、偏保守的上界）。**W=33ms 时误差 ≈ 0.28ms；单次掉帧 W=100ms 时误差 ≈ 3.83ms**——这两个
+//     数来自把上述阻尼积分代入数值计算（对 [0,W] 按阻尼曲线数值求积分，不是手工闭式解），两者都
+//     远小于线性上界、更远小于 MISTIMED_ALLOWANCE=16ms，端到端 P-late-as（AS 从 1.0 持续推到
+//     1.75，60 拍）实测最大误差仅 0.0009ms，与理论上界方向一致（理论给的是保守上界，实测更小）。
+//     不存在"超过 16ms"的风险，上一版写的 10.1ms/19.7ms 与"超过 MISTIMED_ALLOWANCE"的结论都是
+//     错的，已删除。
+//
+// 已排定但尚未真正响的这一声，在时间轴发生不连续跳变（暂停/进入失败演出/seek/重开）时必须被取消，
+// 否则会在游戏已经不是"正常播放"的状态下凭空响一声——这一半在 `src/audio/SamplePlayer.ts` 的
+// `stopAllLoops()` 里实现（该方法已经是这些转场点唯一汇合的收口方法，见其文档注释），本模块自己
+// 不持有任何音频对象，只通过 `MetronomeBeatEvent.boundaryTrackTimeMs` 告知调用方"这一拍在谱面
+// 时间轴上的哪个点"。
 
 import type { TimingControlPoint } from '../beatmap/controlPoints.ts'
 
 /** `BeatSyncedContainer.MISTIMED_ALLOWANCE`（`:49`）。 */
 const MISTIMED_ALLOWANCE_MS = 16
 
+/** 前瞻窗口的环形缓冲长度——"最近几帧"取 3，见文件头注释「24d 号票修复轮 1」一节。 */
+const FRAME_DELTA_HISTORY = 3
+
+/** 前瞻窗口 = 最近几帧里最大的谱面时间步长 × 这个倍数——沿用官方
+ *  `InterpolatingFramedClock.AllowableErrorMilliseconds` 的"2 帧"量级（`InterpolatingFramedClock.
+ *  cs:22`：`1000.0/60*2`）。见文件头注释。 */
+const LOOKAHEAD_FRAME_MULTIPLIER = 2
+
 export interface MetronomeState {
-  /** 上一次已经触发过节拍的 `(timingPoint.time, beatIndex)` 复合键——只用来判断"这一帧的
-   *  beatIndex 是不是一个新拍"，避免同一拍内多帧重复触发。`null` 表示本局还没响过任何一拍。 */
+  /** 上一次已经"处理过"（立即触发，或前瞻调度到期后确认过）的 `(timingPoint.time, beatIndex)`
+   *  复合键——只用来判断"这一帧的 beatIndex 是不是一个新拍"，避免同一拍内多帧重复触发。
+   *  `null` 表示本局还没响过任何一拍。 */
   lastFiredKey: string | null
+  /** 这一拍已经进入过前瞻窗口的下一拍键——只用来防止真正到达自己的官方窗口时反应式分支重复
+   *  触发（不双响）。24d 号票修复轮 3b 曾经让它兼管"前瞻分支对同一拍的重复排定"，修复轮 4
+   *  （核实第 3 轮，leader 裁定修法 B）撤销那个额外职责——见文件头注释"暂停恰好落在已排未响
+   *  窗口内"一节：这份状态一旦与 `SamplePlayer.#pendingMetronomeByBeat` 失步（`stopAllLoops()`
+   *  清了后者、没清这里），会让这一拍永远排不回来。"同一拍只建一个 source"现在完全由
+   *  `SamplePlayer` 的 `#pendingMetronomeByBeat.has(beatKey)` 保证，这个字段回到只做它最初那一
+   *  件事。 */
+  scheduledKey: string | null
+  /** 上一次调用 `advanceMetronome` 时的 `timeMs`（谱面时间）——`null` 表示还没有可参照的上一帧
+   *  （本局第一次调用）。 */
+  lastCallTimeMs: number | null
+  /** 最近几帧观测到的谱面时间步长（ms），定长环形缓冲，见 `FRAME_DELTA_HISTORY`/文件头注释。 */
+  recentFrameDeltaMs: number[]
 }
 
 export function createMetronomeState(): MetronomeState {
-  return { lastFiredKey: null }
+  return { lastFiredKey: null, scheduledKey: null, lastCallTimeMs: null, recentFrameDeltaMs: [] }
 }
 
 export interface MetronomeBeatEvent {
   /** 官方 `sample.Frequency.Value`——1 = downbeat（小节第一拍，原音高），0.5 = 其余拍（低八度）。 */
   pitchMultiplier: 1 | 0.5
+  /**
+   * 24d 号票修复轮 1：这一拍在谱面时间轴上的精确时刻（ms）——不区分"反应式命中"与"前瞻排定"，
+   * 两种情形统一填这个字段。调用方应该用 `AudioClock.contextTimeAtTrackTime(boundaryTrackTimeMs)`
+   * 换算成 `AudioContext.currentTime`，再交给 `SamplePlayer.playMetronomeClick` 排定——换算结果
+   * 落在过去（反应式）时 Web Audio 的 `start(when<=now)` 按规范立即播放，落在未来（前瞻）时精确
+   * 排定，调用方不需要自己判断走哪条路径。见文件头注释。
+   */
+  boundaryTrackTimeMs: number
 }
 
 /** 逐字对应 `BeatSyncedContainer.Update()` 里的 `beatIndex` 计算（见文件头注释出处）。
@@ -64,17 +196,60 @@ function timeSinceLastBeatMs(timingPoint: TimingControlPoint, timeMs: number): n
   return beatLength - timeUntilNextBeat
 }
 
+/** 记录这一帧的谱面时间步长，更新环形缓冲——见 `MetronomeState.recentFrameDeltaMs` 文档。
+ *  负数/零步长（seek 回退、同一帧内重复调用）不计入估计，只更新 `lastCallTimeMs`。 */
+function recordFrameDelta(state: MetronomeState, timeMs: number): void {
+  if (state.lastCallTimeMs !== null) {
+    const delta = timeMs - state.lastCallTimeMs
+    if (delta > 0) {
+      state.recentFrameDeltaMs.push(delta)
+      if (state.recentFrameDeltaMs.length > FRAME_DELTA_HISTORY) state.recentFrameDeltaMs.shift()
+    }
+  }
+  state.lastCallTimeMs = timeMs
+}
+
+/** 前瞻窗口（谱面时间 ms）——还没有任何可参照的历史步长时返回 0（不前瞻，等反应式分支兜底），
+ *  避免用一个凭空的默认值冒充"已经观测到的真实节奏"。
+ *
+ *  **必须在 `recordFrameDelta(state, timeMs)` 之前调用**（见 `advanceMetronome` 调用点的顺序）：
+ *  这个窗口要回答的是"按过去几帧的节奏，下一拍还有多久到"，用来决定**这一帧自己**要不要前瞻——
+ *  如果反过来先把这一帧自己的步长也记进历史再取窗口，一次异常的大步长（掉帧，或调用方在两次
+ *  调用之间隔了很久）会在同一帧内把窗口撑得又宽又假，使判定对自己的异常输入完全失去抵抗力
+ *  （实测复现：`metronome.test.mts` 早期版本里两个用例因为先记后取而在窗口膨胀到几百 ms 时
+ *  意外触发，已改成先取后记）。 */
+function estimatedLookaheadMs(state: MetronomeState): number {
+  if (state.recentFrameDeltaMs.length === 0) return 0
+  return Math.max(...state.recentFrameDeltaMs) * LOOKAHEAD_FRAME_MULTIPLIER
+}
+
 /**
  * 每帧调用一次。`timingPoint` 是 `timeMs` 生效的那个 `TimingControlPoint`
  * （调用方传 `beatmap.controlPoints.timingPointAt(timeMs)`）；`firstHitTimeMs` 是
- * `beatmap.hitObjects[0].time`（官方 `MetronomeBeat` 构造参数）。
+ * `beatmap.hitObjects[0].time`（官方 `MetronomeBeat` 构造参数）；`timeMs` 是当前谱面时间。
+ * `outputLatencyMs` 是调用方 `AudioClock` 此刻的 `outputLatencyMs`（`clock.outputLatencyMs`）——
+ * **必填、不给默认值**：前瞻窗口用它补偿"听到的时间轴"与"排定目标所在的到达时间轴"之间的落差，
+ * 忘记传会退化成 0（=不补偿），静默复现核实第 2 轮缺陷 1（见下方前瞻分支注释），不给默认值让
+ * "忘记传"在类型层面写不出来。
  *
- * 返回这一帧应该触发的节拍事件；同一拍多次调用只触发一次，seek 造成的 beatIndex 大幅跳变
- * （不贴着拍点边界）不触发（`MISTIMED_ALLOWANCE` 门槛，见文件头注释），`state` 就地更新以记住
- * "已经处理过这个 beatIndex"，避免下一帧因 `timeSinceLastBeatMs` 仍然很小而重复触发。
+ * 返回这一帧应该触发的节拍事件（`MetronomeBeatEvent.boundaryTrackTimeMs` 是这一拍的谱面时刻，
+ * 调用方统一用 `AudioClock.contextTimeAtTrackTime()` 换算成精确的音频时刻再排定——见文件头
+ * 注释与 `MetronomeBeatEvent` 文档）；同一拍不会在自己的官方窗口重复触发（不双响），seek 造成的
+ * beatIndex 大幅跳变（不贴着拍点边界、也不在前瞻窗口内）不触发（`MISTIMED_ALLOWANCE` 门槛，见
+ * 文件头注释），`state` 就地更新以记住"已经处理过这个 beatIndex"、"最近几帧的谱面时间步长"。
  */
-export function advanceMetronome(state: MetronomeState, timingPoint: TimingControlPoint, firstHitTimeMs: number, timeMs: number): MetronomeBeatEvent | null {
+export function advanceMetronome(
+  state: MetronomeState,
+  timingPoint: TimingControlPoint,
+  firstHitTimeMs: number,
+  timeMs: number,
+  outputLatencyMs: number,
+): MetronomeBeatEvent | null {
   if (!(timingPoint.beatLength > 0)) return null
+  // 顺序刻意：先用"这一帧之前"的历史步长估计窗口，再把这一帧自己的步长记进历史——见
+  // `estimatedLookaheadMs` 文档。
+  const lookaheadMs = estimatedLookaheadMs(state)
+  recordFrameDelta(state, timeMs)
   const timeSignature = timingPoint.timeSignature > 0 ? timingPoint.timeSignature : 4
 
   // "从第一个物件前一整小节开始播"——早于这个时刻的任何拍都不触发。
@@ -82,11 +257,87 @@ export function advanceMetronome(state: MetronomeState, timingPoint: TimingContr
 
   const beatIndex = beatIndexAt(timingPoint, timeMs)
   const key = `${timingPoint.time}:${beatIndex}`
-  if (state.lastFiredKey === key) return null
-  // seek 之后 beatIndex 可能一次跨越很多拍——只在真正贴着拍点边界（16ms 门槛）的这一帧触发，
-  // 但仍然记录这个 key，避免之后每一帧都重新判定同一个"迟到"的 beatIndex。
-  state.lastFiredKey = key
-  if (Math.abs(timeSinceLastBeatMs(timingPoint, timeMs)) >= MISTIMED_ALLOWANCE_MS) return null
+  const sinceLastBeat = timeSinceLastBeatMs(timingPoint, timeMs)
+  const boundaryTrackTimeMsFor = (b: number): number => timingPoint.time + b * timingPoint.beatLength
 
-  return { pitchMultiplier: beatIndex % timeSignature === 0 ? 1 : 0.5 }
+  if (state.lastFiredKey !== key) {
+    // seek 之后 beatIndex 可能一次跨越很多拍——只在真正贴着拍点边界（16ms 门槛）或已经被前瞻
+    // 调度过的这一帧触发，但仍然记录这个 key，避免之后每一帧都重新判定同一个"迟到"的 beatIndex
+    // （逐字保留修复前的既有行为）。
+    const wasScheduled = state.scheduledKey === key
+    state.lastFiredKey = key
+    if (wasScheduled) state.scheduledKey = null
+    if (!wasScheduled && Math.abs(sinceLastBeat) < MISTIMED_ALLOWANCE_MS) {
+      return { pitchMultiplier: beatIndex % timeSignature === 0 ? 1 : 0.5, boundaryTrackTimeMs: boundaryTrackTimeMsFor(beatIndex) }
+    }
+  }
+
+  // 前瞻：无论当前这一拍刚才是立即响了、被前瞻调度确认过、还是迟到被跳过，都要单独判断
+  // "下一拍是不是已经近到需要现在就排定"——这是一个独立于"当前这一拍"结果的、逐帧持续成立的检查。
+  // 不再对"是否已经排过"设门槛：只要还在窗口内就每帧重新返回同一拍的事件（见文件头注释）——
+  // 24d 号票修复轮 5 更正措辞：不是"调用方每帧都重新排定"，`SamplePlayer.playMetronomeClick()`
+  // 只有在 `#pendingMetronomeByBeat` 里还没有这个 `beatKey` 的表项时才真正排定；表项一旦建好，
+  // 后续帧的重复调用会被 `has(beatKey)` 同步短路成跳过，不会重复创建 source（见该方法文档）。
+  // 每帧无条件返回同一拍的事件，只是让调用方"总有机会用最新锚点换算一次"，多数帧里这次换算的
+  // 结果会被 `has(beatKey)` 直接扔掉。
+  //
+  // 24d 号票修复轮 3（核实第 2 轮缺陷 1）：判"是否近到该排"用的 `msUntilNextBoundary` 是**听到的
+  // 时间**（`timeMs` 由 `AudioClock.getCurrentTimeMs()` 经 `Gameplay.svelte` 传入，已经减去了
+  // `outputLatencyMs`），而真正排定的目标 `contextTimeAtTrackTime()`（`AudioClock.ts`）算的是
+  // **到达 DAC 的时间**（只加 `userOffsetMs`，不加 `outputLatencyMs`，见该方法文档"刻意不对称"）——
+  // 到达时刻天然比听到时刻早 `outputLatencyMs`。不补偿的后果：`lookaheadMs`（本票修复轮 1 设计
+  // 的原意是"提前这么久去排"）在**到达时间轴**上实际只剩 `lookaheadMs − outputLatencyMs`——headless
+  // 环境 `lookaheadMs≈33ms`、`outputLatencyMs≈32ms`，实际提前量只剩约 1ms，再刨掉 decode 的
+  // 1.4-4.6ms 异步耗时，几乎全部排定请求落地时 `contextTimeSec` 已经过去，退化成"立即播放"而不是
+  // 精确排定——核实方 P-late 实测：排进未来的 start 只剩 1/29、0/29、0/28，实际迟到 0.5-22ms；
+  // 冻结 outputLatency=0 的对照组（M7）29/29 精确排进未来、迟到 0，证实问题出在这条不对称本身，
+  // 不是插值或别的什么。
+  // 修法：把 `outputLatencyMs` 直接加进比较阈值——效果等价于"提前 lookaheadMs（到达时间轴）+
+  // outputLatencyMs（补偿两个时间基准的落差）"，换算回听到时间轴上看到的窗口自然变宽了
+  // `outputLatencyMs`，但这不是"故意排得更早"，是把两条时间轴重新对齐回同一个基准。
+  //
+  // **直接相加、不乘 `rate`，两条时间轴的定义决定了这里必须不乘**（`AudioClock.ts` `totalOffsetMs`
+  // getter：`outputLatencyMs + userOffsetMsValue`；`rawSourceTimeMs()`：`raw - totalOffsetMs`；
+  // `contextTimeAtTrackTime()`：`raw = trackTimeMs + userOffsetMs`，**不加** `outputLatencyMs`）。
+  // 设某一刻 `ctx.currentTime = T`、此刻 `getCurrentTimeMs() = timeMs`，代入两个方法互相消元可得
+  // `contextTimeAtTrackTime(timeMs) = T − outputLatencyMs/rate`（秒）；`contextTimeAtTrackTime` 对
+  // `trackTimeMs` 是斜率 `1/rate`（ms/ms）的线性函数，代入 `boundaryTrackTimeMs = timeMs +
+  // msUntilNextBoundary` 得目标物理时刻相对现在的真实提前量
+  // `= (msUntilNextBoundary − outputLatencyMs) / rate`——`rate` 在这一步已经把
+  // `msUntilNextBoundary`（谱面 ms）折算回真实 ms，`outputLatencyMs` 本身已经是真实 ms，两者相减
+  // 后再除 `rate` 一次即可，不需要先把 `outputLatencyMs` 乘 `rate` 换算成谱面 ms 再减。要让这个
+  // 真实提前量等于 `lookaheadMs/rate`（`lookaheadMs` 由观测到的谱面步长求得，本身已隐含 `rate`，
+  // 见 `estimatedLookaheadMs` 文档，`/rate` 换回真实 ms 后就是"最近 2 个真实帧"这个不随速率变化的
+  // 目标提前量），解得触发阈值 `msUntilNextBoundary = lookaheadMs + outputLatencyMs`——`rate` 在
+  // 等式两边同时约掉，这正是这里不需要（也不能）再乘一次 `rate` 的代数原因，不是巧合。
+  const msUntilNextBoundary = timingPoint.beatLength - sinceLastBeat
+  const nextBeatIndex = beatIndex + 1
+  const nextKey = `${timingPoint.time}:${nextBeatIndex}`
+
+  // 24d 号票修复轮 3b 曾经在这里加过"`state.scheduledKey === nextKey` 就不再重排"的门槛——
+  // 修复轮 4（核实第 3 轮，leader 裁定修法 B）撤销：那道门槛与 `SamplePlayer.#pendingMetronomeByBeat`
+  // 是两份分别维护、可能失步的状态——`stopAllLoops()`（暂停/seek/重开）会删掉 `SamplePlayer` 那边
+  // 的表项，但不会清这边的 `scheduledKey`；如果暂停恰好落在"已经排过、还没到拍点"这个窗口内，
+  // 恢复播放后这道门槛会让本函数继续认为"这一拍处理过"，永远不再返回它——核实方 P-resume 实测
+  // 4/4 复现，且概率不低（暂停落进窗口的概率 ≈ 前瞻窗口宽度 / 拍间隔，120BPM 下约 13%）。
+  //
+  // 修法：不在这里维护"是否已经排过"这份状态，改成每帧都无条件返回同一拍的事件（`scheduledKey`
+  // 只保留"防反应式分支重复触发"这一个职责，见上面 `if (state.lastFiredKey !== key)` 那段——
+  // 24d 号票修复轮 5 更正：这里此前写死的行号引用一直是错的（写过"239-249"，核实第 4 轮查到实际
+  // 是 255-265，本轮再查又因为上面新增注释挪到了 263-273），干脆改成按代码特征描述而不是写死
+  // 行号，避免下次改动又对不上），"同一拍只真正创建一个 source"
+  // 这件事完全交给 `SamplePlayer.playMetronomeClick()` 的 `#pendingMetronomeByBeat.has(beatKey)`
+  // 判断——它与"这一拍真的建过 source 没有"这件事本身是同一份状态（表项存在 ⇔ 建过），不会像这里
+  // 的 `scheduledKey` 那样在 `stopAllLoops()` 清表之后继续指向一个已经不存在的排定；暂停恰好删掉
+  // 表项时，本函数下一次照常返回事件，`SamplePlayer` 会看到"表里没有这一拍了"从而正常重新排定，
+  // 恢复后这一拍能响。代价是同一拍在前瞻窗口内会被多次调用 `playMetronomeClick`（每帧一次，直到
+  // 表项建好为止）——`has(beatKey)` 这条检查在调用当场就同步短路，不会真的重复发起解码/创建
+  // source（唯一的例外是"表项还没建好、上一次的解码还在飞"这个短暂窗口，两次解码同时在飞，
+  // `playMetronomeClick` 的 post-decode 二次检查负责收尾，见该方法文档），成本可以忽略。
+  if (lookaheadMs <= 0 || msUntilNextBoundary > lookaheadMs + outputLatencyMs) return null
+
+  const nextPitch: 1 | 0.5 = nextBeatIndex % timeSignature === 0 ? 1 : 0.5
+
+  state.scheduledKey = nextKey
+  return { pitchMultiplier: nextPitch, boundaryTrackTimeMs: boundaryTrackTimeMsFor(nextBeatIndex) }
 }

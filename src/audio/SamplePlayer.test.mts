@@ -81,6 +81,8 @@ class FakeAudioBufferSourceNode {
   onended: (() => void) | null = null
   connectedTo: unknown[] = []
   started = false
+  /** 24d 号票修复轮 1：`start(when)` 收到的 `when`——`undefined` 表示没传（立即播放）。 */
+  startedAt: number | undefined = undefined
   stopped = false
   playbackRate = new FakeAudioParam(1)
   connect(dest: unknown): unknown {
@@ -88,8 +90,9 @@ class FakeAudioBufferSourceNode {
     return dest
   }
   disconnect(): void {}
-  start(): void {
+  start(when?: number): void {
     this.started = true
+    this.startedAt = when
   }
   stop(): void {
     if (!this.started) throw new Error('InvalidStateError: stop() before start()')
@@ -1277,7 +1280,7 @@ test('playMetronomeClick：解码并起播一次点击音，pitchMultiplier 决�
     return source
   }
 
-  player.playMetronomeClick(0.5)
+  player.playMetronomeClick(0.5, null, 100)
   await flushMicrotasks()
 
   assert.equal(sources.length, 1)
@@ -1289,9 +1292,9 @@ test('playMetronomeClick：解码并起播一次点击音，pitchMultiplier 决�
 test('playMetronomeClick：getMetronomeClickCount 只增不减，累计多次触发', async () => {
   const audio = makeAudioBus()
   const player = new SamplePlayer({ audio })
-  player.playMetronomeClick(1)
-  player.playMetronomeClick(0.5)
-  player.playMetronomeClick(1)
+  player.playMetronomeClick(1, null, 100)
+  player.playMetronomeClick(0.5, null, 200)
+  player.playMetronomeClick(1, null, 300)
   await flushMicrotasks()
   assert.equal(player.getMetronomeClickCount(), 3)
 })
@@ -1384,8 +1387,8 @@ test('getMetronomeBusConnectCount：节拍器点击真正接上节拍器总线�
   const player = new SamplePlayer({ audio })
   assert.equal(player.getMetronomeBusConnectCount(), 0)
 
-  player.playMetronomeClick(1)
-  player.playMetronomeClick(0.5)
+  player.playMetronomeClick(1, null, 100)
+  player.playMetronomeClick(0.5, null, 200)
   await flushMicrotasks()
   assert.equal(player.getMetronomeBusConnectCount(), 2)
   assert.equal(player.getMetronomeBusConnectCount(), player.getMetronomeClickCount(), '两个计数器必须同步——分离意味着某一路声音绕开了总线')
@@ -1406,7 +1409,7 @@ test('节拍器点击的音频图拓扑：per-click gain 接到节拍器总线�
     return node
   }
 
-  player.playMetronomeClick(1)
+  player.playMetronomeClick(1, null, 100)
   await flushMicrotasks()
 
   // `playMetronomeClick` 先 `ctx.createGain()` 出这一次点击自己的音量节点（gains[0]），
@@ -1433,10 +1436,595 @@ test('playMetronomeClick：setSuppressed(true) 时静默跳过（seek/回放重�
     return source
   }
 
-  player.playMetronomeClick(1)
+  player.playMetronomeClick(1, null, 100)
   await flushMicrotasks()
 
   assert.equal(sources.length, 0, 'suppressed 时不应该起播任何点击音源')
+})
+
+// ---------------------------------------------------------------------
+// 24d 号票修复轮 1（leader 第二次裁定）：`playMetronomeClick(pitch, contextTimeSec)`——
+// `contextTimeSec` 是调用方（`Gameplay.svelte`）用 `AudioClock.contextTimeAtTrackTime()` 换算好
+// 的绝对 `AudioContext.currentTime`，`null` 表示时钟当下没有生效中的锚点（防御性立即播放）。
+// 见 `src/mods/metronome.ts` 文件头注释「24d 号票修复轮 1」一节的完整背景。
+// ---------------------------------------------------------------------
+
+test('playMetronomeClick：contextTimeSec 落在未来时精确排在该时刻，null 时立即播放（when=undefined）', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, null, 100) // null：没有生效中的锚点，立即播放。
+  player.playMetronomeClick(0.5, 5.02, 200) // 精确排定：未来 20ms（5.02 > ctx.currentTime=5）。
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 2)
+  assert.equal(sources[0]!.startedAt, undefined, 'null 时不应该传 when')
+  assert.equal(sources[1]!.startedAt, 5.02, '应该原样排在换算好的 contextTimeSec，不做任何二次加减')
+})
+
+test('playMetronomeClick：contextTimeSec 落在现在或过去时原样传给 start()（Web Audio 按规范立即播放），仍登记进 pending 表——公开的 stopAllLoops（暂停）不会截断它', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, 4.98, 100) // 反应式命中：这一拍的精确谱面时刻已经落在过去（4.98 < 5）。
+  await flushMicrotasks()
+
+  assert.equal(sources[0]!.startedAt, 4.98, '落在过去的精确时刻应该原样传给 start()，不是退化成 start()')
+  // 24d 号票修复轮 3：改成按 beatKey 分桶（#pendingMetronomeByBeat）之后，"落在过去，立即播放"
+  // 分支也会写入表项（whenSec=ctx.currentTime）——见 playMetronomeClick 文档。这与修复轮 1/2 的
+  // 单值字段版本不同：那一版这条分支从不写字段，stopAllLoops 因此够不着它，正是这个"分支不对称"
+  // 导致了 AS 下几乎每拍两/三声的根因（同一拍的后续解码读到"空"，误以为自己是第一个）。
+  //
+  // 24d 号票修复轮 5（核实第 4 轮缺陷 D-A）：上面那句"暂停应该让所有正在响的节拍器点击都静音"
+  // 已被推翻——官方 `PausableSkinnableSound.cs:55-56` 对已经起播的非循环采样放完不截断，本仓
+  // 之前的截断行为反而是根因：截断之后 `has(beatKey)` 变假，恢复播放时这一拍被当成"没排过"
+  // 重新排一次，实测两声（残片 + 迟到 20.8-23.7ms 的补声，核实方 D-A 6/6 复现）。现在公开的
+  // `stopAllLoops()`（只服务暂停）对"已起播、还没 `ended`"的表项直接跳过——见该方法文档。
+  player.stopAllLoops()
+  assert.equal(sources[0]!.stopped, false, '暂停时已经起播（ctx.currentTime>=whenSec）的节拍器点击应该放完，不截断')
+  assert.equal(player.getMetronomePendingBeatCount(), 1, '表项本身要留着当"这一拍已经处理过"的墓碑（恢复后 has(beatKey) 才能继续挡住重排），不该被 stopAllLoops 删掉')
+})
+
+test('playMetronomeClick：contextTimeSec 为负数（理论上不应发生）时钳到 0，不倒着排到过去', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 3
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, -0.05, 100)
+  await flushMicrotasks()
+
+  assert.equal(sources[0]!.startedAt, 0, 'contextTimeSec<0 应该钳到 0——真实 start(when<0) 会抛 RangeError')
+})
+
+test('stopAllLoops（暂停）：已经起播的节拍器点击放完不截断，还没起播的正常取消', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, null, 100) // 立即播放——不同的 beatKey，与下面这条互不遮挡。
+  player.playMetronomeClick(0.5, 5.02, 200) // 排在未来，还没起播（5.02 > ctx.currentTime=5）。
+  await flushMicrotasks()
+  assert.equal(sources.length, 2)
+
+  player.stopAllLoops()
+
+  // 24d 号票修复轮 5（核实第 4 轮缺陷 D-A，推翻修复轮 3 这条用例原来的断言）：只有"还没起播"
+  // 的那条要被取消——"已经起播、还没 ended"的那条应该放完，不截断（同官方
+  // PausableSkinnableSound.cs:55-56），且表项留在表里当墓碑（见上一条用例）。
+  assert.equal(sources[0]!.stopped, false, '已经立即播放过的那一条不应该被公开的 stopAllLoops（暂停）截断')
+  assert.equal(sources[1]!.stopped, true, '排在未来、还没起播的那一条仍然必须被取消')
+  assert.equal(player.getMetronomePendingBeatCount(), 1, '只剩已起播那条的墓碑，取消掉的那条已经从表里删除')
+})
+
+test('resetAttempt（重开）：即使节拍器点击已经起播，也要真正停掉——不能沿用暂停那条"放完不截断"的分支', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, null, 100) // 立即播放，已经起播。
+  await flushMicrotasks()
+  assert.equal(sources.length, 1)
+
+  player.resetAttempt()
+
+  assert.equal(sources[0]!.stopped, true, '重开必须真正停掉已经起播的节拍器点击，不能放完')
+  assert.equal(player.getMetronomePendingBeatCount(), 0, '重开之后不应该留任何墓碑——新一次尝试里同一个 beatKey 必须能正常重新排定')
+})
+
+test('setSuppressed(true)（seek）：即使节拍器点击已经起播，也要真正停掉，同 resetAttempt', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, null, 100)
+  await flushMicrotasks()
+
+  player.setSuppressed(true)
+
+  assert.equal(sources[0]!.stopped, true, 'seek（setSuppressed(true)）必须真正停掉已经起播的节拍器点击')
+  assert.equal(player.getMetronomePendingBeatCount(), 0, 'seek 之后不应该留任何墓碑——新时间线上同一个 beatKey 必须能正常重新排定')
+})
+
+test('setLoopsSuppressed(true)（失败演出）：即使节拍器点击已经起播，也要真正停掉，同 resetAttempt', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, null, 100)
+  await flushMicrotasks()
+
+  player.setLoopsSuppressed(true)
+
+  assert.equal(sources[0]!.stopped, true, '失败演出（setLoopsSuppressed(true)）必须真正停掉已经起播的节拍器点击')
+  assert.equal(player.getMetronomePendingBeatCount(), 0, '失败演出之后不应该留任何墓碑')
+})
+
+test('stopAllLoops：多次调用是幂等的（第二次没有"待取消"的排定时不抛错）', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+  player.playMetronomeClick(0.5, 5.02, 100)
+  await flushMicrotasks()
+  player.stopAllLoops()
+  assert.doesNotThrow(() => player.stopAllLoops())
+})
+
+test('playMetronomeClick：排在未来的点击真正 onended 之后，stopAllLoops 不会去停一个已经放完的旧引用', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, 5.02, 100)
+  await flushMicrotasks()
+  sources[0]!.onended?.() // 模拟这一声已经自然放完。
+
+  // 放完之后再排一条新的——stopAllLoops 应该只取消这条新的，不应该重新触碰已经放完的旧 source。
+  player.playMetronomeClick(0.5, 5.03, 200)
+  await flushMicrotasks()
+  player.stopAllLoops()
+
+  assert.equal(sources[0]!.stopped, false, '已经自然放完的旧 source 不应该被 stop() 第二次')
+  assert.equal(sources[1]!.stopped, true, '新排定的那一条应该被取消')
+})
+
+// 24d 号票修复轮 3b（leader 裁定）：round 1-3 这里原本断言"同一拍在前瞻窗口内被重新排定时，先
+// 取消第一条、只留第二条"——那条"取消重排"路径本身正是截断竞态（修复轮 3 早期实测 1/40-1/59）
+// 与 AS 晚到解码双响（修复轮 3 实测 AS 下 33/35 拍几乎每拍两声）两个缺陷的共同来源，round 3b
+// 把它整个删掉：`metronome.ts` 现在每拍只调用 `playMetronomeClick` 一次，`SamplePlayer` 这一层
+// "同一拍已经有条目就跳过"，不再有"取消旧的、排新的"这个分支。下面这条用例反向验证：即使调用方
+// 反常地为同一拍打了两次电话（`metronome.ts` 理论上不会这样做，这里模拟"万一"），第二次也只会
+// 被跳过，不会产生第二个 source。
+test('playMetronomeClick：同一拍重复调用（防御性场景，metronome.ts 正常不会这样做）——第二次直接跳过，不创建新 source', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(0.5, 5.05, 100) // 第一次前瞻排定。
+  await flushMicrotasks()
+  player.playMetronomeClick(0.5, 5.049, 100) // 同一拍的第二次调用——即使目标值更新过，也直接跳过。
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 1, '第二次调用不应该创建新 source')
+  assert.equal(sources[0]!.stopped, false, '第一条排定不应该被取消')
+  assert.equal(player.getMetronomeSkippedReplayCount(), 1, '第二次调用应该被计入跳过')
+
+  player.stopAllLoops()
+  assert.equal(sources[0]!.stopped, true, 'stopAllLoops 应该取消这条还没响的排定')
+})
+
+// 云端实测坐实的真实缺陷（24d 号票修复轮 1 第二次裁定落地后）：前瞻分支曾经改成"窗口内逐帧重新
+// 排定"，`#metronomeClickCount` 在同一拍被重排一次时也跟着 `#metronomeClickCount++` 了两次——
+// 云端端到端：36 个真实拍点，计数读到 72（精确 2 倍）。24d 号票修复轮 3b（leader 裁定）之后
+// "重排"这条路径已经整个删掉（见 `playMetronomeClick` 文档），这里改成验证同一拍重复调用（跳过）
+// 不会让计数虚高，真正不同的拍才会累加。
+test('getMetronomeClickCount：同一拍重复调用不会让计数虚高，不同拍才累加', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  player.playMetronomeClick(0.5, 5.05, 100) // 第一次排定。
+  await flushMicrotasks()
+  assert.equal(player.getMetronomeClickCount(), 1)
+
+  player.playMetronomeClick(0.5, 5.049, 100) // 同一拍的第二次调用——应该被跳过，不改变计数。
+  await flushMicrotasks()
+  assert.equal(player.getMetronomeClickCount(), 1, '同一拍重复调用不应该让计数虚高')
+
+  player.playMetronomeClick(1, null, 200) // 真正不同的拍——计数应该正常累加。
+  await flushMicrotasks()
+  assert.equal(player.getMetronomeClickCount(), 2)
+})
+
+// ---------------------------------------------------------------------
+// 24d 号票修复轮 2（leader 裁定，核实方 v-24d 缺陷 2/3/4）
+// ---------------------------------------------------------------------
+
+test('playMetronomeClick：暂停（stopAllLoops）撞上 decode 还在飞行途中——decode 回来后不许再排定（核实方缺陷 2）', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, 5.02, 100) // 发起排定——decodeAudioData 这一刻还没 resolve。
+  // 同一个真实事件循环 tick 里、decode 的 .then() 微任务还没跑之前，时间轴发生不连续跳变——
+  // 这正是核实方 P-pause-B 复现的自然时序（Escape 键用 setTimeout(0) 投递，decode 本身也要经过
+  // 至少一次微任务）。
+  player.stopAllLoops()
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 0, 'decode 回来时世代号已经不匹配——不应该创建任何 source，更不应该 start()')
+  assert.equal(player.getMetronomeClickCount(), 0)
+})
+
+test('playMetronomeClick：多个独立的排定（不同拍/不同调用）各自 decode 中不应该互相顶掉世代号', async () => {
+  // 回归锁定：世代号只应该由 stopAllLoops() 递增，不能在 playMetronomeClick 自己调用时也递增——
+  // 否则短时间内两次互不相关的独立排定，后一次会把前一次的 decode 结果误判成"过时"而丢弃
+  // （这条用例本身就是 24d 修复轮 2 实现过程中真实踩过的一次自我回归，见 SamplePlayer.ts
+  // #metronomeGeneration 字段文档）。
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  player.playMetronomeClick(1, null, 100)
+  player.playMetronomeClick(0.5, null, 200)
+  player.playMetronomeClick(1, null, 300)
+  await flushMicrotasks()
+  assert.equal(player.getMetronomeClickCount(), 3, '三次互不相关的独立调用都应该真正响，谁也不该顶掉谁')
+})
+
+test('playMetronomeClick：目标已经在响时，新调用必须跳过（不截断重播），且能被观察到（核实方缺陷 3）', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, 5.02, 100) // 前瞻排定：未来 20ms。
+  await flushMicrotasks()
+  assert.equal(sources.length, 1)
+  assert.equal(player.getMetronomeSkippedReplayCount(), 0)
+
+  // 时间推进到排定的 when 之后——这一条现在"正在响"（模拟：插值读数落后于源锚点，advanceMetronome
+  // 仍然把这一拍当成"还在前瞻窗口内"又返回了一次同一拍的事件，调用方因此又调了一次本方法）。
+  ctx.currentTime = 5.03
+  player.playMetronomeClick(1, 5.02, 100) // 同一个（或极其接近的）目标——不应该截断正在响的那一条。
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 1, '不应该创建第二个 source——那会截断正在响的第一个并立即重播')
+  assert.equal(sources[0]!.stopped, false, '正在响的那一条不应该被 stop()')
+  assert.equal(player.getMetronomeSkippedReplayCount(), 1, '必须能被观察到——计数 +1/−1 净效应看不出这类事件')
+  assert.equal(player.getMetronomeClickCount(), 1, '点击计数不应该因为被跳过的这次尝试而变化')
+})
+
+test('playMetronomeClick：两次同目标调用在各自 decode resolve 之前就先后发起——不应该真正双响（追加缺陷，云端实测 36 拍计成 72）', async () => {
+  // 复现路径与上面"目标已经在响时"那条用例的关键差别：上面那条在两次调用之间 `await
+  // flushMicrotasks()`，第一次的 decode 已经落地、`#pendingScheduledMetronomeSource` 已经写入，
+  // 依赖的是"已经在响"这条异步判据；本用例两次调用之间**不**等 decode，第一条的 decode 还在飞行
+  // 途中（`#pendingScheduledMetronomeSource` 仍是 `null`）第二次调用就已经发起——旧实现里，如果
+  // 两次的 decode 恰好都在 `ctx.currentTime` 越过目标之后才 resolve，两次都会各自独立走"落在过去，
+  // 立即播放"分支（那条分支从不写 `#pendingScheduledMetronomeSource`，见该字段文档），谁也拦不住
+  // 谁——这正是云端实测"36 拍计成 72"的真实路径，不是账务问题。修法是调用当场（不等 decode）就
+  // 同步去重，本用例把两次调用夹在同一次 `flushMicrotasks()` 之前，直接复现"两个 decode 同时在飞"
+  // 这个前提条件。
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  player.playMetronomeClick(1, 5.02, 100) // 第一次调用，decode 还没来得及 resolve。
+  ctx.currentTime = 5.03 // 目标时刻已经过去——真实场景里是这段 decode 飞行期间时间真的流逝了。
+  player.playMetronomeClick(1, 5.02, 100) // 同一个目标的第二次调用，此刻第一条还没有任何 source/pending 记录。
+  await flushMicrotasks() // 两条的 decode 都在这里落地。
+
+  assert.equal(sources.length, 1, '两次调用应该只产生一个真正的 source——不应该真的响两声')
+  assert.equal(player.getMetronomeClickCount(), 1)
+  assert.equal(player.getMetronomeSkippedReplayCount(), 1, '第二次调用应该被同步识别为重复目标并计入跳过计数')
+})
+
+// 24d 号票修复轮 3b（leader 裁定）：这里原本单独断言"目标仍在未来时走取消重排，不是跳过"——round
+// 3b 之后同一拍的重复调用不再区分"仍未响"与"已经在响"，统一走"有条目就跳过"这一条路径（见
+// `playMetronomeClick` 文档），与上面"同一拍重复调用（防御性场景）"那条用例完全同构，不再需要
+// 单独一条用例覆盖"仍未响"这个子情形——删除，理由记在 `.tmp/24d-fix-r3.md` 3b 节。
+
+test('getMetronomeBusConnectCount 与 getMetronomeClickCount 在"排定被 stopAllLoops 取消"时同步撤销（核实方缺陷 4，24bc 回归）', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  player.playMetronomeClick(1, 5.02, 100) // 前瞻排定，尚未到点。
+  await flushMicrotasks()
+  assert.equal(player.getMetronomeBusConnectCount(), 1)
+  assert.equal(player.getMetronomeClickCount(), 1)
+
+  player.stopAllLoops() // 取消这条还没响的排定——两个计数器必须一起退回去，不能只退点击计数。
+  assert.equal(player.getMetronomeClickCount(), 0)
+  assert.equal(
+    player.getMetronomeBusConnectCount(),
+    player.getMetronomeClickCount(),
+    '总线连接计数必须与点击计数保持同步——分离正是 24bc:160 用例回归的根因（bus=13-18 对 click=2-4）',
+  )
+})
+
+// ---------------------------------------------------------------------
+// 24d 号票修复轮 3（核实第 2 轮缺陷 3/4）：按 beatKey 分桶取代浮点 contextTimeSec 去重键。
+// 见 SamplePlayer.ts #pendingMetronomeByBeat 字段文档「为什么单值字段不够」。
+// ---------------------------------------------------------------------
+
+test('playMetronomeClick：不同拍互不遮挡——上一拍已经在响，不阻止下一拍正常排定（核实方缺陷 4 回归：280BPM+DT 丢拍）', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  // 上一拍（beatKey=100）已经排定并且已经开始响。
+  player.playMetronomeClick(1, 5.0, 100)
+  await flushMicrotasks()
+  ctx.currentTime = 5.05 // 上一拍已经过了自己的 when，正在响。
+  assert.equal(sources.length, 1)
+
+  // 单值字段时代：这里会被"已经在响就跳过"误伤，丢掉下一拍——这正是核实方 P-fast
+  // 214ms+DT 实测 47 拍丢 16 拍的根因（见字段文档「反过来」一节）。
+  player.playMetronomeClick(0.5, 5.06, 200) // 不同的 beatKey——不应该被上一拍的"在响"状态挡住。
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 2, '不同拍必须独立排定，不能因为另一拍正在响就被跳过')
+  assert.equal(player.getMetronomeSkippedReplayCount(), 0, '这不是重复请求，不应该计入跳过计数')
+  assert.equal(sources[0]!.stopped, false, '正在响的上一拍不应该被下一拍的排定连带停掉')
+})
+
+test('playMetronomeClick：Adaptive Speed 场景——同一拍在不同帧算出略有差异的 contextTimeSec，仍按同一 beatKey 识别为重复，不会双响', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  // AS 每帧 setRate() 重锚，contextTimeAtTrackTime() 每帧算出的浮点值几乎不可能相等——
+  // 用两个不同的浮点值模拟，但 beatKey（谱面绝对位置）恒定不变。
+  player.playMetronomeClick(1, 5.02, 100)
+  await flushMicrotasks()
+  ctx.currentTime = 5.03 // 上一次排定已经过了自己的 when，正在响。
+  player.playMetronomeClick(1, 5.031, 100) // 浮点 contextTimeSec 不同，但 beatKey 相同。
+  await flushMicrotasks()
+  player.playMetronomeClick(1, 5.0305, 100) // 第三次，同样的 beatKey。
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 1, '同一拍在整个前瞻窗口内，不管浮点 contextTimeSec 怎么因为重锚而变化，都只应该真正响一次')
+  assert.equal(player.getMetronomeSkippedReplayCount(), 2, '后两次都应该被识别为对同一拍的重复请求而跳过')
+})
+
+test('getMetronomePendingBeatCount：stopAllLoops 之后整表清空（两条都还没起播）；不同拍各占一条，互不覆盖', async () => {
+  // 24d 号票修复轮 5：本用例两条排定都在 ctx.currentTime=5 之后（5.02/5.52，还没起播），走的是
+  // "还没起播照常取消"这条分支，不是"已起播放完不截断"那条——见 stopAllLoops 上面新增的两条用例
+  // （已起播的会被保留，表项不会清空）。这里只验证"两条都还没到点"时整表清空仍然成立。
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  assert.equal(player.getMetronomePendingBeatCount(), 0)
+  player.playMetronomeClick(1, 5.02, 100)
+  player.playMetronomeClick(0.5, 5.52, 200)
+  await flushMicrotasks()
+  assert.equal(player.getMetronomePendingBeatCount(), 2, '两个不同的 beatKey 应该各自占一条表项')
+
+  player.stopAllLoops()
+  assert.equal(player.getMetronomePendingBeatCount(), 0, '两条都还没起播时，stopAllLoops 之后整表应该清空')
+})
+
+// 24d 号票修复轮 4（核实第 3 轮缺陷 4）：`#pendingMetronomeByBeat` 曾经只在 `stopAllLoops()` 时
+// 清空——不暂停的长曲（核实方举例：几千拍的马拉松图）会让表项线性累积，每拍一条记录留一整局。
+// 见 `#pruneOldEndedMetronomeBeats()` 文档。这里用较小但足够代表性的拍数（200，远小于核实方举的
+// 2000——`flushMicrotasks()` 走真实 `setTimeout`，拍数太多会让这条用例本身跑很久）模拟一首不暂停
+// 的高密度长曲，断言表项数始终有界，不随拍数线性增长。
+test('#pendingMetronomeByBeat：长曲不暂停也不会无限增长——ended 表项超过保留窗口后被清理', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 0
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  const BEAT_COUNT = 200
+  const BEAT_INTERVAL_SEC = 0.1 // 10 拍/秒——远密于任何真实谱面，刻意压力测试。
+  let maxPendingCount = 0
+  for (let i = 0; i < BEAT_COUNT; i++) {
+    ctx.currentTime = i * BEAT_INTERVAL_SEC
+    player.playMetronomeClick(1, ctx.currentTime, i) // beatKey 用序号，保证每一拍互不相同。
+    await flushMicrotasks()
+    sources[sources.length - 1]!.onended?.() // 模拟这一拍立刻自然放完（真实场景会晚几十/几百 ms，
+    // 这里提前触发只是为了让"这一拍已经 ended"这个前提尽快成立，不影响保留窗口的判断逻辑本身——
+    // 保留窗口按 ctx.currentTime 与 whenSec 的差算，不看 onended 触发的真实时刻）。
+    maxPendingCount = Math.max(maxPendingCount, player.getMetronomePendingBeatCount())
+  }
+
+  // 保留窗口 5 秒、拍间隔 0.1 秒 ⇒ 稳态下最多同时存在约 50 条 ended 表项，远小于总拍数 200——
+  // 证明没有无限增长。
+  assert.ok(
+    maxPendingCount < 100,
+    `pending 表项数应该保持在一个远小于总拍数（${BEAT_COUNT}）的有界范围内，实际观测到的最大值是 ${maxPendingCount}`,
+  )
+})
+
+// 24d 号票修复轮 3b（leader 裁定）：round 3 这里曾经专门测 CANCEL_SAFETY_MARGIN_SEC（25ms 安全
+// 余量）这个机制本身——round 3b 把"取消重排"整条路径删掉之后，这个常量与它要防的竞态一起消失
+// 了（不存在"决定要不要取消一条还没响的旧排定"这个判断了，同一拍第二次调用一律直接跳过，跟
+// 剩余时间多少无关）。这条用例因此整个作废——删除，理由记在 `.tmp/24d-fix-r3.md` 3b 节；
+// 上面"同一拍重复调用（防御性场景）"那条用例已经覆盖"同一拍第二次调用不创建新 source"这个不变量。
+
+// 24d 号票修复轮 3（云端复测坐实，AS 场景 1/36 拍偶发真实双响）：AS 下同一拍在前瞻窗口内会被很多
+// 帧反复请求，round 3 时每次都各自发起一次不缓存的解码，多个解码可以同时在飞，一旦最早的那次已经
+// 真正播完、表项被删掉，一次很晚才 resolve 的陈旧解码会把自己当成第一次请求、独立创建新 source。
+//
+// 24d 号票修复轮 4（核实第 3 轮缺陷 3）：节拍器点击的解码现在走 `#cachedDecode`（与皮肤/归档采样
+// 同一套缓存）——`metronomeClickUrl()` 是常量，同一个 `SamplePlayer` 实例的整局游戏只会真正调用
+// 一次 `ctx.decodeAudioData`，之后同一拍/不同拍的所有调用都共享同一个已经 resolve 的 `AudioBuffer`。
+// 这从根上消灭了"两次独立解码谁先 resolve 谁后到"这个race——round 3 那种"陈旧解码姗姗来迟"的
+// 时序不再可能发生，因为压根不会有第二次真正的 `decodeAudioData` 调用。本用例改成验证这一点
+// （只发起一次真正解码）+ tombstone 机制在"多次调用共享同一个 resolve 回调"这种新场景下依然生效
+// （两次调用的 `.then()` 回调都会在同一次 resolve 时触发，先到的建 source，后到的必须被跳过）。
+test('playMetronomeClick：节拍器解码改走缓存之后，同一拍多次调用只真正发起一次 decodeAudioData，共享的 resolve 回调依然只建一个 source', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+
+  // 手动控制 decodeAudioData 的 resolve 时机——不依赖真实的异步调度顺序。
+  const originalDecode = ctx.decodeAudioData.bind(ctx)
+  const releases: Array<() => void> = []
+  ctx.decodeAudioData = (buffer: ArrayBuffer) =>
+    new Promise((resolve) => {
+      releases.push(() => {
+        void originalDecode(buffer).then(resolve)
+      })
+    })
+
+  player.playMetronomeClick(1, 5.02, 100) // 第一次调用，发起真正的解码但先不 resolve。
+  player.playMetronomeClick(1, 5.021, 100) // 第二次调用（同一拍）——此刻表里还没有任何条目，
+  // 但缓存已经记下了这个 url 对应的 in-flight promise，不应该再触发第二次真正的解码。
+  assert.equal(releases.length, 1, '缓存生效后，同一个 url 整局只应该真正发起一次 decodeAudioData')
+
+  releases[0]!() // 放行唯一的一次解码——两次调用的 .then() 回调都会在这里触发。
+  await flushMicrotasks()
+
+  assert.equal(sources.length, 1, '两次调用共享同一次 resolve，也只应该建一个 source')
+  assert.equal(player.getMetronomeSkippedReplayCount(), 1, '后到的那个 .then() 回调应该被 has(beatKey) 挡下，计入跳过')
 })
 
 // ---------------------------------------------------------------------
