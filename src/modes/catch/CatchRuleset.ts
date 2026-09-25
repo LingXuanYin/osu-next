@@ -50,7 +50,7 @@ import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSou
 import { CatchScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStack.ts'
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
-import { BASE_WALK_SPEED, BASE_DASH_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX } from './geometry.ts'
+import { BASE_WALK_SPEED, BASE_DASH_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX, hyperDashFractionAt } from './geometry.ts'
 import { arToPreemptMs } from '../../difficulty/difficultyRanges.ts'
 
 export type CatchAction = 'moveLeft' | 'moveRight' | 'dash'
@@ -64,6 +64,10 @@ export interface CatchInputEvent {
    *  不做"按键发生在两帧之间"的子步插值），保留字段只为让调用方不必为 catch 特判事件形状。 */
   timeMs: number
 }
+
+/** 39c 修复轮 2：官方 `CatcherAnimationState`（`CatcherAnimationState.cs`）——接盘贴图三态，
+ *  由 `judge()` 镜像官方 `Catcher.OnNewResult` 驱动，供 `CatchPlayfieldRenderer.ts` 选贴图。 */
+export type CatcherAnimationState = 'idle' | 'fail' | 'kiai'
 
 export interface CatchObjectState extends CatchGameplayObject {
   judged: boolean
@@ -95,12 +99,38 @@ export class CatchRuleset implements ModeRuleset {
    *  也没有注册 Adaptive Speed，不需要 `enableAdaptiveSpeed`。 */
   private externalGameplayRate = 1
   private catcherXState = PLAYFIELD_WIDTH / 2
+  /** 39c 修复轮 6：官方 `Catcher.VisualDirection`（`Catcher.cs:112`，默认 `Direction.Right`）——
+   *  `1`=朝右（不镜像，官方默认），`-1`=朝左（水平镜像）。`CatcherArea.SetCatcherPosition`
+   *  （`CatcherArea.cs:122-133`）只在接盘这一帧**真的发生了位移**时才改写：位移方向为正 ⇒ 1，
+   *  为负 ⇒ -1，位移恰好为 0（贴着边界或没按键）⇒ 保持上一次的朝向，不回落默认值——是粘滞状态，
+   *  不是"没按键就归右"。与 `catcherXState` 同一类连续物理量（不是判定驱动的离散状态），因此不进
+   *  判定栈快照，而是与 `catcherXState` 一起在 `resyncCatcherPosition()` 里从头重放。 */
+  private catcherVisualDirectionState: 1 | -1 = 1
   private moveLeftPressed = false
   private moveRightPressed = false
   private dashPressed = false
   private hyperDashModifier = 1
   private hyperDashDirection = 0
   private hyperDashTargetPosition = -1
+  /** 39c 修复轮 6：官方 `Catcher.cs:333-335` `runHyperDashStateTransition`——`HyperDashing`
+   *  （`hyperDashModifier !== 1`）状态**改变**的那一刻记录当时的 `trackTimeMs`，渲染层用它 +
+   *  `HYPER_DASH_TRANSITION_DURATION_MS`（180ms）+ `Easing.OutQuint` 算出当前应显示的过渡色
+   *  （`CatchPlayfieldRenderer.ts` 的 `hyperDashCatcherTint`）。`null` = 从未切换过（游戏刚开始，
+   *  接盘恒为白色，不需要过渡）。与 `hyperDashModifier`/`hyperDashDirection`/`hyperDashTargetPosition`
+   *  同一组："由 `setHyperDashState()` 唯一写入、判定栈 `undo()` 负责回退"的既有快照体系，见
+   *  `judge()` 里的 `previousHyperDashTransitionStartMs`。 */
+  private hyperDashTransitionStartMsState: number | null = null
+  /** 39c 修复轮 7：`hyperDashTransitionStartMsState` 这一刻的渐变**起点分数**（0=纯白，
+   *  1=hyperColour，皮肤无关——见 `geometry.ts` `hyperDashFractionAt` 头注释）。`setHyperDashState`
+   *  在覆写 `hyperDashTransitionStartMsState` 之前，先用**旧的**起点/目标/起始时刻算出"切换这一刻
+   *  实际已经走到的分数"存进来，取代恒为 0/1 的端点——链式 hyperdash 因此从真实进度接着渐变，不会
+   *  在每一节之间闪一次纯白/纯色。与 `hyperDashTransitionStartMsState` 同一组：`setHyperDashState()`
+   *  唯一写入、判定栈 `undo()` 负责回退。 */
+  private hyperDashTransitionStartFractionState = 0
+  /** 39c 修复轮 2：接盘动画态——官方 `Catcher.CurrentState`，只在 `judge()` 里按官方
+   *  `OnNewResult` 的规则改写（见该方法），不逐帧重算；`seekTo()` 靠判定栈的 `undo()` 回退，
+   *  与 `hyperDashModifier` 三兄弟同一条既有架构，不另起一套。 */
+  private catcherState: CatcherAnimationState = 'idle'
 
   private lastTrackTimeMs: number | null = null
 
@@ -146,12 +176,16 @@ export class CatchRuleset implements ModeRuleset {
     this.judgementStack = new JudgementStack()
 
     this.catcherXState = PLAYFIELD_WIDTH / 2
+    this.catcherVisualDirectionState = 1
     this.moveLeftPressed = false
     this.moveRightPressed = false
     this.dashPressed = false
     this.hyperDashModifier = 1
     this.hyperDashDirection = 0
     this.hyperDashTargetPosition = -1
+    this.hyperDashTransitionStartMsState = null
+    this.hyperDashTransitionStartFractionState = 0
+    this.catcherState = 'idle'
     this.lastTrackTimeMs = null
     this.moveInputLog = []
 
@@ -212,7 +246,7 @@ export class CatchRuleset implements ModeRuleset {
     const dt = trackTimeMs - this.lastTrackTimeMs
     const previousTrackTimeMs = this.lastTrackTimeMs
 
-    if (dt > 0) this.moveCatcher(dt)
+    if (dt > 0) this.moveCatcher(dt, trackTimeMs)
     // 26b 号票：改调 `DrainingHealthProcessor.updateDrain()`（官方 `Update()` 的共享可回退移植，
     // 见 `healthProcessor.ts` 头注释）——旧版本在这里直接改 `healthProcessor.health` 字段，不产生
     // 任何可回退记录,`seekTo()` 只能靠"最早弹栈条目的 healthAtJudgement"近似回退,永远追不回
@@ -424,6 +458,7 @@ export class CatchRuleset implements ModeRuleset {
     events.sort((a, b) => a.timeMs - b.timeMs)
 
     this.catcherXState = PLAYFIELD_WIDTH / 2
+    this.catcherVisualDirectionState = 1
     this.moveLeftPressed = false
     this.moveRightPressed = false
     this.dashPressed = false
@@ -450,7 +485,12 @@ export class CatchRuleset implements ModeRuleset {
       if (dtMs <= 0) return
       const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
       const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * hyperDashModifier
+      const previousCatcherX = this.catcherXState
       this.catcherXState = clampCatcherX(this.catcherXState + speed * direction * dtMs)
+      // 39c 修复轮 6：与 `moveCatcher()` 同一条规则重放朝向——见 `catcherVisualDirectionState`
+      // 字段头注释。这是重建 `catcherXState` 的同一套物理重放，朝向与它同一类连续物理量，一起重建。
+      if (this.catcherXState > previousCatcherX) this.catcherVisualDirectionState = 1
+      else if (this.catcherXState < previousCatcherX) this.catcherVisualDirectionState = -1
       if (
         (hyperDashDirection > 0 && hyperDashTargetPosition < this.catcherXState) ||
         (hyperDashDirection < 0 && hyperDashTargetPosition > this.catcherXState)
@@ -504,8 +544,53 @@ export class CatchRuleset implements ModeRuleset {
     return this.catcherXState
   }
 
+  /** 39c 修复轮 6：渲染层消费——见 `catcherVisualDirectionState` 字段头注释。 */
+  get catcherVisualDirection(): 1 | -1 {
+    return this.catcherVisualDirectionState
+  }
+
   get isHyperDashing(): boolean {
     return this.hyperDashModifier !== 1
+  }
+
+  /** 39c 修复轮 6：渲染层消费——见 `hyperDashTransitionStartMsState` 字段头注释。 */
+  get hyperDashTransitionStartMs(): number | null {
+    return this.hyperDashTransitionStartMsState
+  }
+
+  /** 39c 修复轮 7：渲染层消费——见 `hyperDashTransitionStartFractionState` 字段头注释。 */
+  get hyperDashTransitionStartFraction(): number {
+    return this.hyperDashTransitionStartFractionState
+  }
+
+  /** 39c 修复轮 7c/7d：**测试专用只读钩子**，供测试在已知游戏时刻（seek/暂停之后）读出
+   *  `advance()` 最近一次收到的 `trackTimeMs`，算出这一刻的预期渲染色/预期状态——**不是拿它去
+   *  验证时钟本身**（时钟正确性有 `AudioClock`/24d 道自己的判定）。`grep -rn currentTrackTimeMs
+   *  src/` 之外唯一的产品代码命中是 `gameplaySeek.ts`/`Gameplay.svelte` 里一个同名但无关的
+   *  `RequestSeekDeps` 字段（`performSeek()` 的入参），本 getter 自己零产品调用点，只读
+   *  `this.lastTrackTimeMs`（已有字段，不新增任何写入路径），不改变任何产品行为。
+   *
+   *  与 `hyperDashTransitionStartMs` 同一个时钟源——都来自 `Gameplay.svelte` 每帧传入
+   *  `advance()` 的 `nowMs`，暂停后随 `advance()` 停调一起冻结。**不要**用测试侧独立重建的
+   *  `window.__owCurrentTrackTimeMs()`（`tests/helpers/trackTime.ts`，纯 AudioContext 时间戳
+   *  外推、不知道游戏暂停这件事，见该文件头注释历史踩坑）替代这个值去配 `hyperDashTransitionStartMs`
+   *  算 elapsed——两个时钟没有互相校准过，混用会算出不存在的时间差（服务器实测：暂停后
+   *  `__owCurrentTrackTimeMs()` 与这里的真实冻结值能差出几十 ms，足以让 `hyperDashFractionAt`
+   *  算出的渐变进度整段偏离实际画面）。 */
+  get currentTrackTimeMs(): number | null {
+    return this.lastTrackTimeMs
+  }
+
+  /** 39c 修复轮 2：见 `catcherState` 字段头注释。 */
+  get catcherAnimationState(): CatcherAnimationState {
+    return this.catcherState
+  }
+
+  /** 39c 修复轮 2：接盘贴图原生尺寸换算需要 CS 本身（`catcherScale(circleSize)`），不能从
+   *  `catchWidthHalfForRender` 反推——那是判定用的可捕获宽度，与贴图显示尺寸是官方两条独立的公式
+   *  （`Catcher.CalculateCatchWidth` vs `Catcher.calculateScale`），只是恰好共享同一个 CS 输入。 */
+  get circleSizeForRender(): number {
+    return this.circleSize
   }
 
   get catchWidthHalfForRender(): number {
@@ -524,10 +609,17 @@ export class CatchRuleset implements ModeRuleset {
     return {}
   }
 
-  private moveCatcher(dtMs: number): void {
+  private moveCatcher(dtMs: number, trackTimeMs: number): void {
     const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
     const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * this.hyperDashModifier
+    const previousCatcherX = this.catcherXState
     this.catcherXState = clampCatcherX(this.catcherXState + speed * direction * dtMs)
+    // 39c 修复轮 6：官方 `CatcherArea.SetCatcherPosition`——只在这一步真的发生了位移时才改写朝向，
+    // 位移为 0（贴边界/没按键）保持上一次的朝向不变（见 `catcherVisualDirectionState` 字段头注释）。
+    // 只比较这一步"正常移动"前后的位置，不含下面 hyperdash 越界吸附那次修正——官方那次修正直接
+    // 改 `Catcher.X`，不经过 `SetCatcherPosition`，不影响 `VisualDirection`。
+    if (this.catcherXState > previousCatcherX) this.catcherVisualDirectionState = 1
+    else if (this.catcherXState < previousCatcherX) this.catcherVisualDirectionState = -1
 
     // `Catcher.Update()` 的越界收位修正：一旦这一帧的移动跨过了 hyperdash 目标位置，直接吸附到
     // 目标并结束 hyperdash——不吸附的话，接盘会在到达目标后继续按 hyperdash 速度一路冲出目标。
@@ -536,11 +628,12 @@ export class CatchRuleset implements ModeRuleset {
       (this.hyperDashDirection < 0 && this.hyperDashTargetPosition > this.catcherXState)
     ) {
       this.catcherXState = this.hyperDashTargetPosition
-      this.setHyperDashState(1, -1)
+      this.setHyperDashState(1, -1, trackTimeMs)
     }
   }
 
-  private setHyperDashState(modifier = 1, targetPosition = -1): void {
+  private setHyperDashState(modifier = 1, targetPosition = -1, atMs = this.lastTrackTimeMs ?? 0): void {
+    const wasHyperDashing = this.hyperDashModifier !== 1
     if (modifier <= 1 || this.catcherXState === targetPosition) {
       this.hyperDashModifier = 1
       this.hyperDashDirection = 0
@@ -549,6 +642,23 @@ export class CatchRuleset implements ModeRuleset {
       this.hyperDashModifier = modifier
       this.hyperDashDirection = Math.sign(targetPosition - this.catcherXState)
       this.hyperDashTargetPosition = targetPosition
+    }
+    // 39c 修复轮 6：官方 `Catcher.cs:333-335` `runHyperDashStateTransition`——只在 `HyperDashing`
+    // 状态真的发生改变的那一刻起播一次 180ms 渐变，不是每次调用 `setHyperDashState` 都重新起播
+    // （同向的重复调用——例如连续接住多个都触发 hyperdash 的果实——不应该打断正在进行的渐变）。
+    const isHyperDashingNow = this.hyperDashModifier !== 1
+    if (isHyperDashingNow !== wasHyperDashing) {
+      // 39c 修复轮 7：见 `hyperDashTransitionStartFractionState` 字段头注释——覆写起始时刻之前，
+      // 先用**旧的**起点分数/目标分数/起始时刻，算出切换这一刻实际已经走到的分数，作为新一段的
+      // 起点。`hyperDashTransitionStartMsState===null` 说明从未切换过、当前必然是静止的白色
+      // （`wasHyperDashing` 那种情况下不可能为 true——`hyperDashModifier` 只有经过这个 if 分支才
+      // 会变成非 1，`transitionStartMsState` 与它同一次写入），不需要经过 `hyperDashFractionAt`。
+      const previousTargetFraction = wasHyperDashing ? 1 : 0
+      this.hyperDashTransitionStartFractionState =
+        this.hyperDashTransitionStartMsState === null
+          ? 0
+          : hyperDashFractionAt(this.hyperDashTransitionStartFractionState, previousTargetFraction, this.hyperDashTransitionStartMsState, atMs)
+      this.hyperDashTransitionStartMsState = atMs
     }
   }
 
@@ -595,6 +705,23 @@ export class CatchRuleset implements ModeRuleset {
     const previousModifier = this.hyperDashModifier
     const previousDirection = this.hyperDashDirection
     const previousTarget = this.hyperDashTargetPosition
+    const previousHyperDashTransitionStartMs = this.hyperDashTransitionStartMsState
+    const previousHyperDashTransitionStartFraction = this.hyperDashTransitionStartFractionState
+    // 39c 修复轮 2：接盘动画态快照——官方 `OnNewResult` 在改写 `CurrentState` **之前**先把旧值存进
+    // `catchResult.CatcherAnimationState`（`Catcher.cs:196`），供 `OnRevertResult` 精确回退；
+    // 这里镜像同一顺序，闭包进 `undo()`。
+    const previousCatcherState = this.catcherState
+
+    // 官方 `Catcher.OnNewResult`（`Catcher.cs:214-219`）：
+    //   if (result.IsHit) CurrentState = hitObject.Kiai ? Kiai : Idle;
+    //   else if (hitObject is not Banana) CurrentState = Fail;
+    // （banana 的 miss——本仓恒不 miss，`defaultMinResultFor` 见下——即使发生也不会触发 Fail 态，
+    // 与 Kiai/Idle 判断一样只在真正判定为"命中"时才可能切态，否则维持旧态不变。）
+    if (isHit(result)) {
+      this.catcherState = o.kiai ? 'kiai' : 'idle'
+    } else if (o.kind !== 'banana') {
+      this.catcherState = 'fail'
+    }
 
     // `Catcher.OnNewResult`：tinyDroplet 恒不影响 hyperdash 状态（"droplet doesn't affect hyperdash
     // state" 官方注释原文特指 TinyDroplet，普通 droplet 会）；banana 同样不参与（它从不携带
@@ -604,9 +731,9 @@ export class CatchRuleset implements ModeRuleset {
         const timeDifference = o.hyperDashTarget.time - o.time
         const positionDifference = o.hyperDashTarget.x - this.catcherXState
         const velocity = positionDifference / Math.max(1.0, timeDifference - 1000 / 60)
-        this.setHyperDashState(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x)
+        this.setHyperDashState(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x, trackTimeMs)
       } else {
-        this.setHyperDashState()
+        this.setHyperDashState(1, -1, trackTimeMs)
       }
     }
 
@@ -621,6 +748,9 @@ export class CatchRuleset implements ModeRuleset {
         this.hyperDashModifier = previousModifier
         this.hyperDashDirection = previousDirection
         this.hyperDashTargetPosition = previousTarget
+        this.hyperDashTransitionStartMsState = previousHyperDashTransitionStartMs
+        this.hyperDashTransitionStartFractionState = previousHyperDashTransitionStartFraction
+        this.catcherState = previousCatcherState
       },
     })
   }

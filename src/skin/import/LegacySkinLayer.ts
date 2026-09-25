@@ -34,6 +34,22 @@ const BOOLEAN_CONFIG_KEYS: Readonly<Record<string, keyof LegacySkinGeneralConfig
   HitCircleOverlayAboveNumber: 'hitCircleOverlayAboveNumber',
 })
 
+/** 官方 `CatchSkinColour` 枚举（`CatchSkinColour.cs:6-21`：`HyperDash`/`HyperDashFruit`/
+ *  `HyperDashAfterImage`，$OW_REF_ROOT/osu `pinned-b11b274d`）——键名（`getConfig` 收到的字符串）
+ *  → `LegacySkinConfig.catchColours` 对应字段。官方查找路径是 `LegacySkin.GetConfig` 里
+ *  `switch(colour)` 的 `default` 分支（`LegacySkin.cs:97-99`）：`getCustomColour(Configuration,
+ *  colour.ToString())` 直接查 `CustomColours` 字典，`colour.ToString()` 对枚举成员就是它的字面量名
+ *  （"HyperDash" 等）——与需要 `AllowManiaConfigLookups` 门控的 `LegacyManiaSkinConfigurationLookup`
+ *  是完全不同的 `case` 分支，catch 这三个键没有任何类似的门控。谱面自带皮肤层
+ *  （`LegacyBeatmapSkin.GetConfig`，`LegacyBeatmapSkin.cs:71-86`）只特判 `LegacySetting.Version`
+ *  一个键，其余（含这三个）原样落到 `base.GetConfig`，与玩家导入皮肤层走同一条路径——两层完全对称，
+ *  不需要像 `Mania:` 分支那样额外判断 `#allowManiaConfigLookups`。 */
+const CATCH_COLOUR_CONFIG_KEYS: Readonly<Record<string, 'hyperDash' | 'hyperDashFruit' | 'hyperDashAfterImage'>> = Object.freeze({
+  HyperDash: 'hyperDash',
+  HyperDashFruit: 'hyperDashFruit',
+  HyperDashAfterImage: 'hyperDashAfterImage',
+})
+
 export interface LegacySkinLayerOptions {
   /** 归档/皮肤包里的全部文件，相对路径 → 原始字节（`.osk` 解压结果或 `BeatmapArchive.files`
    *  可以直接传，两者形状相同）。 */
@@ -59,10 +75,12 @@ export interface LegacySkinLayerOptions {
   maniaConfigs?: readonly LegacyManiaSkinConfig[]
 }
 
-/** 一次文件名探测的结果——找到了具体是哪个候选文件，用于把它编码成 `data:` URI。 */
+/** 一次文件名探测的结果——找到了具体是哪个候选文件，用于把它编码成 `data:` URI。`scale` 是
+ *  官方 `Texture.ScaleAdjust`（`@2x` 命中时为 2，否则 1），见 `getTextureScale` 头注释。 */
 interface FileHit {
   bytes: Uint8Array
   extension: string
+  scale: number
 }
 
 export class LegacySkinLayer {
@@ -74,6 +92,9 @@ export class LegacySkinLayer {
   #maniaConfigs: readonly LegacyManiaSkinConfig[]
 
   #textureCache = new Map<string, string | null>()
+  /** 与 `#textureCache` 同一次 `getTextureUrl` 调用写入——键相同，只在命中时写入（未命中的元素
+   *  没有"scale"这个概念，`getTextureScale` 对这类键恒返回 `undefined`）。 */
+  #textureScaleCache = new Map<string, number>()
   #sampleCache = new Map<string, string | null>()
   /** 官方 `LegacySkin.ManiaConfigurations`（`LegacySkin.cs:136-139` 的 `lookupForMania`）——
    *  按 `TotalColumns` 缓存"现造的默认配置"，同一个 `keys` 两次查询必须拿到同一个对象，
@@ -112,6 +133,7 @@ export class LegacySkinLayer {
       const hit = this.#findImage(base)
       if (hit) {
         url = bytesToDataUri(hit.bytes, imageMimeForExtension(hit.extension))
+        this.#textureScaleCache.set(key, hit.scale)
         break
       }
     }
@@ -119,18 +141,64 @@ export class LegacySkinLayer {
     return url
   }
 
+  /** 39c 修复轮 3：`getTextureUrl` 命中的那张贴图是不是 `@2x`——`LegacySkin.cs:568-578` 的
+   *  `ScaleAdjust`。必须在 `getTextureUrl` 已经决定了具体命中哪个候选/哪个分辨率**之后**才有意义，
+   *  所以直接读 `#textureScaleCache`（`getTextureUrl` 写入的同一份缓存），而不是重新探测一遍——
+   *  两次独立探测在候选名有多个、且不同候选命中不同分辨率的边界情形下可能对不上。调用方应该先
+   *  `getTextureUrl()` 再问这个方法（`SkinSource.getTextureScale` 头注释同一条约定）；没调用过
+   *  `getTextureUrl` 或那次查询未命中，返回 `undefined`。 */
+  getTextureScale(elementName: string): number | undefined {
+    const key = elementName.trim().toLowerCase()
+    if (!this.#textureCache.has(key)) this.getTextureUrl(elementName)
+    return this.#textureScaleCache.get(key)
+  }
+
   #findImage(base: string): FileHit | null {
     // 官方 hi-res 探测语义：`@2x` 变体优先于普通分辨率，逐扩展名尝试——但只在
     // `#allowHighResolutionSprites` 为真时才尝试 `@2x`（`LegacyBeatmapSkin.AllowHighResolutionSprites
     // => false`，谱面自带素材层永远只探测普通分辨率，见构造选项注释）。
-    const suffixes = this.#allowHighResolutionSprites ? ['@2x', ''] : ['']
-    for (const suffix of suffixes) {
+    const suffixes = this.#allowHighResolutionSprites ? [{ suffix: '@2x', scale: 2 }, { suffix: '', scale: 1 }] : [{ suffix: '', scale: 1 }]
+    for (const { suffix, scale } of suffixes) {
       for (const ext of IMAGE_EXTENSIONS) {
         const bytes = this.#byBasename.get(`${base}${suffix}.${ext}`.toLowerCase())
-        if (bytes) return { bytes, extension: ext }
+        if (bytes) return { bytes, extension: ext, scale }
       }
     }
     return null
+  }
+
+  /** 39c 修复轮 3：官方 `LegacySkinExtensions.GetTextures` 的帧序列探测（`LegacySkinExtensions.
+   *  cs:92-108`）——`{elementName}-0`、`-1`、`-2`... 连续探测，第一次探测不到就停（不找空洞）。
+   *  帧序列同样吃 `@2x`（每一帧各自独立探测高清变体，`#findImage` 已经处理），但 `SkinSource.
+   *  getAnimationFrameUrls` 的契约只回传 URL 数组，不回传每帧的 scale——本仓帧序列目前只用在
+   *  接盘（`CatchPlayfieldRenderer.ts`），接盘的尺寸换算固定用第 0 帧的 `getTextureScale`，与官方
+   *  同一套素材同一放大倍率的假设一致（没有皮肤会给同一个动画的不同帧配不同分辨率）。 */
+  getAnimationFrameUrls(elementName: string): readonly string[] {
+    const base = elementName.trim().toLowerCase()
+    const urls: string[] = []
+    for (let i = 0; ; i++) {
+      const frameKey = `${base}-${i}`
+      const cached = this.#textureCache.get(frameKey)
+      if (cached !== undefined) {
+        if (cached === null) break
+        urls.push(cached)
+        continue
+      }
+      const candidates = LEGACY_TEXTURE_CANDIDATES[frameKey] ?? [frameKey]
+      let url: string | null = null
+      for (const candidateBase of candidates) {
+        const hit = this.#findImage(candidateBase)
+        if (hit) {
+          url = bytesToDataUri(hit.bytes, imageMimeForExtension(hit.extension))
+          this.#textureScaleCache.set(frameKey, hit.scale)
+          break
+        }
+      }
+      this.#textureCache.set(frameKey, url)
+      if (url === null) break
+      urls.push(url)
+    }
+    return urls
   }
 
   // -------------------------------------------------------------------
@@ -195,6 +263,21 @@ export class LegacySkinLayer {
       return fallback as unknown as T
     }
     if (!this.#ini) return undefined
+    // 39c 修复轮 3：`[General] Version`——官方 `CatchLegacySkinTransformer.cs:112`
+    // `GetConfig<LegacySetting,decimal>(Version)?.Value ?? 1` 用它在 Version<2.3 时优先旧式接盘。
+    // `legacySkinDecoder.ts` 已经把这一行解析成 `general.legacyVersion`（默认 1.0，对齐官方
+    // `LegacySkinDecoder.cs:69` 没写这行时的默认值），这里只是把已经解析好的字段接进 `getConfig`
+    // 通道——不是新解析逻辑。
+    if (key === 'Version') return this.#ini.general.legacyVersion as unknown as T
+    const catchColourField = CATCH_COLOUR_CONFIG_KEYS[key]
+    if (catchColourField) {
+      const legacy = this.#ini.catchColours[catchColourField]
+      // `RgbColour`（渲染层消费的形状，`src/skin/types.ts`）刻意无 alpha——`LegacyColour` 保留的
+      // `a` 分量是 `[CatchTheBeat]`/`[Colours]` 解析时按官方允许 alpha 的通用规则留下来的，
+      // catch 这三个颜色官方消费侧（`Catcher.cs`/`LegacyCatchHitObjectPiece.cs`）都当不透明
+      // `Color4` 用，这里丢弃 alpha 与 `RgbColour` 的契约一致，不是精度损失。
+      return legacy === undefined ? undefined : ({ r: legacy.r, g: legacy.g, b: legacy.b } as unknown as T)
+    }
     const boolField = BOOLEAN_CONFIG_KEYS[key]
     if (boolField) {
       const value = this.#ini.general[boolField]

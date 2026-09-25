@@ -23,7 +23,7 @@ import { HitResult } from '../../scoring/hitResult.ts'
 import { ScoreRank } from '../../scoring/rank.ts'
 import { PLAYFIELD_WIDTH, BASE_WALK_SPEED, BASE_DASH_SPEED, catchHalfWidth } from './geometry.ts'
 
-function catchBeatmap(hitObjectsBlock: string, hpDrainRate = 5) {
+function catchBeatmap(hitObjectsBlock: string, hpDrainRate = 5, timingPointsBlock = '0,1000,4,0,0,50,1,0') {
   // v128（lazer 写法）而不是 v14：接盘宽度边界测试需要非整数 x 坐标，v14 会把 x/y 截成整数
   // （`parser.ts` 的 `formatVersion >= FIRST_LAZER_VERSION` 分支），这里只是为了测试精度，
   // 不代表 catch 谱面在生产环境只认 lazer 格式。
@@ -43,7 +43,7 @@ SliderMultiplier:1.4
 SliderTickRate:1
 
 [TimingPoints]
-0,1000,4,0,0,50,1,0
+${timingPointsBlock}
 
 [HitObjects]
 ${hitObjectsBlock}
@@ -250,3 +250,182 @@ for (const name of LOAD_BEATMAP_HR_FIXTURES) {
     }
   })
 }
+
+// 39c 修复轮 2：接盘动画态——官方 `Catcher.OnNewResult`（`Catcher.cs:214-219`）。
+const KIAI_TIMING = ['0,1000,4,0,0,50,1,0', '2000,-100,4,0,0,50,0,1'].join('\n')
+
+test('catcherAnimationState：非 kiai 时段命中 ⇒ idle', () => {
+  const beatmap = catchBeatmap('256,200,1000,1,0,0:0:0:0:', 5, KIAI_TIMING)
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+  assert.equal(ruleset.catcherAnimationState, 'idle', '初始态就是 idle')
+  ruleset.advance(1000)
+  assert.equal(ruleset.catcherAnimationState, 'idle')
+})
+
+test('catcherAnimationState：kiai 时段（>=2000ms）命中 ⇒ kiai', () => {
+  const beatmap = catchBeatmap('256,200,2500,1,0,0:0:0:0:', 5, KIAI_TIMING)
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+  ruleset.advance(2500)
+  assert.equal(ruleset.catcherAnimationState, 'kiai')
+})
+
+test('catcherAnimationState：fruit 漏接 ⇒ fail；banana 漏接 ⇒ 维持原态不变（官方 else if hitObject is not Banana）', () => {
+  // x=511，接盘默认停在 256（playfield 中心），CS5 的可捕获半宽（catchHalfWidth(5)≈42.7）远小于
+  // 255，必定漏接。
+  const beatmap = catchBeatmap(['511,200,1000,1,0,0:0:0:0:', '256,200,3000,8,0,3800'].join('\n'), 5, KIAI_TIMING)
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+  ruleset.advance(1000)
+  assert.equal(ruleset.catcherAnimationState, 'fail', 'fruit 漏接必须触发 fail 态')
+
+  // 转盘香蕉雨（对象类型 8=spinner，3000~3800ms）产出 9 个 x 随机分布在 [0,512) 的香蕉——用
+  // `.tmp/39cc-fix2-check-bananas2.mjs` 针对固定的 `CATCH_CONVERT_RNG_SEED=1337` 逐一算过这批
+  // 具体的 x 坐标，确认全部 9 个都落在接盘可捕获半宽（42.7px）之外，接盘停在默认中心位置
+  // （没有 applyInput）时必定全部漏接——银蕉漏接不该把 fail 态清掉（官方 banana miss 不改
+  // CurrentState）才是这条用例真正要测的东西，全部漏接是前提，不是巧合。
+  ruleset.advance(4100)
+  assert.equal(ruleset.catcherAnimationState, 'fail', 'banana 漏接不应该覆盖已有的 fail 态')
+})
+
+test('catcherAnimationState：seekTo() 回退到判定之前，动画态精确复原（走判定栈 undo，同 hyperdash 三兄弟）', () => {
+  const beatmap = catchBeatmap(['256,200,1000,1,0,0:0:0:0:', '256,200,2500,1,0,0:0:0:0:'].join('\n'), 5, KIAI_TIMING)
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+  ruleset.advance(1000)
+  assert.equal(ruleset.catcherAnimationState, 'idle', '第一个 fruit 在非 kiai 时段命中')
+  ruleset.advance(2500)
+  assert.equal(ruleset.catcherAnimationState, 'kiai', '第二个 fruit 在 kiai 时段命中')
+
+  ruleset.seekTo(1500)
+  assert.equal(ruleset.catcherAnimationState, 'idle', '回退到第二次判定之前，应该精确复原成第一次判定后的态（idle），不是硬重置成初始值')
+
+  ruleset.seekTo(2500)
+  assert.equal(ruleset.catcherAnimationState, 'kiai', '再前进回原位，应该重新算出 kiai')
+})
+
+test('接盘朝向：默认朝右（1），移动方向切换后跟着切换，停止移动/贴边界时保持上一次朝向不回落默认值（官方 CatcherArea.SetCatcherPosition）', () => {
+  const beatmap = catchBeatmap('256,200,1000,1,0,0:0:0:0:')
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+  assert.equal(ruleset.catcherVisualDirection, 1, '默认朝右（官方 Direction.Right = 1）')
+
+  ruleset.advance(0)
+  ruleset.applyInput({ action: 'moveLeft', pressed: true, timeMs: 0 })
+  ruleset.advance(100)
+  assert.equal(ruleset.catcherVisualDirection, -1, '往左移动后应该切到朝左')
+
+  // 停在原地（不按键）——朝向应该保持上一次的值，不回落默认的朝右。
+  ruleset.applyInput({ action: 'moveLeft', pressed: false, timeMs: 100 })
+  ruleset.advance(200)
+  assert.equal(ruleset.catcherVisualDirection, -1, '停止移动时朝向应该保持粘滞，不回落默认值')
+
+  ruleset.applyInput({ action: 'moveRight', pressed: true, timeMs: 200 })
+  ruleset.advance(300)
+  assert.equal(ruleset.catcherVisualDirection, 1, '往右移动后应该切回朝右')
+
+  // 贴着左边界继续按左键：一路左移到 0（`clampCatcherX` 钳位）的过程中真的发生了位移，朝向会在
+  // 途中就切换成朝左（单次大跨度 `advance(100000)` 与分步推进结果相同——这一大步里确实发生了
+  // 连续的向左位移，不是"瞬移"）；到达边界之后继续按住左键，位移变成 0，朝向应该保持贴边
+  // 那一刻的朝左，不会因为"仍然按着左键"每帧重新判一次而发生任何变化，也不会诡异地跳回默认值。
+  ruleset.applyInput({ action: 'moveRight', pressed: false, timeMs: 300 })
+  ruleset.applyInput({ action: 'moveLeft', pressed: true, timeMs: 300 })
+  ruleset.advance(100000)
+  assert.equal(ruleset.catcherX, 0, '应该已经贴到左边界')
+  assert.equal(ruleset.catcherVisualDirection, -1, '一路左移到边界的过程中发生了真实位移，朝向应该已经切到朝左')
+  ruleset.advance(100100)
+  assert.equal(ruleset.catcherVisualDirection, -1, '贴着边界、位移为 0 时，朝向应该保持粘滞（仍是上一次的朝左），不会凭空跳变')
+})
+
+test('接盘朝向：seekTo 回退再前进能正确重放（resyncCatcherPosition 与 moveCatcher 同一条规则）', () => {
+  const beatmap = catchBeatmap(['256,200,1000,1,0,0:0:0:0:', '256,200,2000,1,0,0:0:0:0:'].join('\n'))
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  ruleset.advance(0)
+  ruleset.applyInput({ action: 'moveLeft', pressed: true, timeMs: 0 })
+  ruleset.advance(500)
+  assert.equal(ruleset.catcherVisualDirection, -1)
+
+  // 转向事件故意晚于要 seek 回去的目标时刻（800 > 500）——`applyInput` 记录的 `deliveredAtMs`
+  // 取调用那一刻的 `lastTrackTimeMs`（这里是 800，不是 `timeMs` 参数本身），要先 `advance(800)`
+  // 把 `lastTrackTimeMs` 推到 800 再调用，否则会被误记成 500、与要 seek 回去的边界重合，测不出
+  // "seek 目标严格早于转向事件"这条边界。
+  ruleset.advance(800)
+  ruleset.applyInput({ action: 'moveLeft', pressed: false, timeMs: 800 })
+  ruleset.applyInput({ action: 'moveRight', pressed: true, timeMs: 800 })
+  ruleset.advance(1500)
+  assert.equal(ruleset.catcherVisualDirection, 1, '继续前进：800ms 后转向右，1500ms 时应该是朝右')
+
+  // 回退到 500ms（严格早于 800ms 的转向事件）——重放出来的朝向应该跟"当时现场直播"一致，是朝左。
+  ruleset.seekTo(500)
+  assert.equal(ruleset.catcherVisualDirection, -1, 'seek 回退到 500ms：resyncCatcherPosition 重放应该得到朝左，与现场直播时的值一致')
+
+  // `seekTo` 只负责把状态精确回退到目标时刻，不会替调用方决定"接下来要不要继续按键"——晚于
+  // 500ms 的原始按键历史（800ms 那次"松开左、按下右"）已经被 `seekTo` 永久截断
+  // （`moveInputLog` 字段头注释"调用方需要重新喂 (从谱面开始, M] 区间的按键历史再 advance() 追
+  // 上去"），要恢复朝右必须重新调用一次 `applyInput`，不是"自动记得第一次经过这里时按过什么"。
+  ruleset.applyInput({ action: 'moveLeft', pressed: false, timeMs: 500 })
+  ruleset.applyInput({ action: 'moveRight', pressed: true, timeMs: 500 })
+  ruleset.advance(600)
+  ruleset.advance(900)
+  ruleset.advance(1500)
+  assert.equal(ruleset.catcherVisualDirection, 1, '前进回 1500ms：重新按右之后应该恢复到与第一次经过这个时刻时相同的朝右')
+})
+
+test('hyperdash 变色过渡时间戳：从未切换过时为 null；命中带 hyperDashTarget 的果实那一刻记录下来；同向重复调用不重新起播', () => {
+  const beatmap = catchBeatmap(['0,200,1000,1,0,0:0:0:0:', '400,200,1010,1,0,0:0:0:0:'].join('\n'))
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+  assert.equal(ruleset.hyperDashTransitionStartMs, null, '从未切换过 hyperdash 状态时应该是 null')
+
+  ruleset.advance(0)
+  ruleset.applyInput({ action: 'moveLeft', pressed: true, timeMs: 0 })
+  ruleset.advance(1000)
+  assert.equal(ruleset.isHyperDashing, true)
+  assert.equal(ruleset.hyperDashTransitionStartMs, 1000, '进入 hyperdash 的那一刻（这次 judge() 所在的 trackTimeMs）应该被记录')
+
+  ruleset.applyInput({ action: 'moveLeft', pressed: false, timeMs: 1000 })
+  ruleset.applyInput({ action: 'moveRight', pressed: true, timeMs: 1000 })
+  ruleset.advance(1010)
+  assert.equal(ruleset.isHyperDashing, false, '到达目标后 hyperdash 状态清除')
+  assert.equal(ruleset.hyperDashTransitionStartMs, 1010, '离开 hyperdash 的那一刻应该重新记录')
+})
+
+// 39c 修复轮 7（核实报告第 6 轮复核第 3 节第①条判定"连锁 hyperdash 每一节都闪全白"是生产缺陷）：
+// 官方 FadeColour 在已有同名渐变进行中时，新渐变从"当前实际走到的进度"起步，不是恒从端点起步——
+// 链式 hyperdash（这里：A 触发 ON，20ms 后 B 因为漏接触发 OFF，中间没跑完 180ms 的渐变预算）应该
+// 让 OFF 这一段的起点分数是"A→ON 这一段在被打断那一刻真实走到的分数"，不是恒为 1（旧行为：渲染层
+// 会看到从纯 hyperColour 瞬间跳回，这条用例证的是判定核心层的分数本身，不依赖渲染器）。
+test('hyperdash 起点分数（链式）：连续两段切换时，第二段的起点分数是第一段被打断那一刻实际走到的进度，不是恒为端点（0/1）', () => {
+  // A(256@1000) 命中且带 hyperDashTarget → B(550@1020)：256→550 距离 294、20ms，远超常规速度，
+  // 官方转换器会给 A 标 hyperDashTarget。B 本身在接盘可捕获范围之外（接盘保持默认 256 不动，
+  // catchHalfWidth(5)≈48.7，550 远在范围外）：B 必然漏接，`judge()` 的 `else` 分支对漏接的
+  // fruit/droplet 无条件 `setHyperDashState(1,-1,trackTimeMs)`，在 t=1020 触发 OFF——这是
+  // ON 起播仅 20ms 之后，远没跑完 180ms 预算。
+  const beatmap = catchBeatmap(['256,200,1000,1,0,0:0:0:0:', '550,200,1020,1,0,0:0:0:0:'].join('\n'))
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  ruleset.advance(1000)
+  assert.equal(ruleset.isHyperDashing, true, 'A 带 hyperDashTarget 且被命中，应该立即进入 hyperdash')
+  assert.equal(ruleset.hyperDashTransitionStartMs, 1000)
+  assert.equal(ruleset.hyperDashTransitionStartFraction, 0, '第一段（从未切换过）的起点分数恒为 0（纯白）')
+
+  ruleset.advance(1020)
+  assert.equal(ruleset.objectStates[1]!.result, HitResult.Miss, 'B 应该漏接（接盘没动，B 在可捕获范围外）')
+  assert.equal(ruleset.isHyperDashing, false, 'B 漏接触发 setHyperDashState(1,-1)，hyperdash 应该关闭')
+  assert.equal(ruleset.hyperDashTransitionStartMs, 1020, '关闭那一刻应该重新记录起始时刻')
+
+  // 手算期望值（不调用被测的 hyperDashFractionAt/hyperDashCatcherTint）：OutQuint(t)=1-(1-t)^5，
+  // t=20/180=1/9，(1-1/9)=8/9，(8/9)^5=32768/59049≈0.55492181，OutQuint≈0.44507819——这是
+  // A→ON 这一段在 t=1020（被 B 打断那一刻）真实走到的进度，OFF 这一段应该从这个值接着往 0 走。
+  const expectedStartFraction = 1 - (8 / 9) ** 5
+  assert.ok(
+    Math.abs(ruleset.hyperDashTransitionStartFraction - expectedStartFraction) < 1e-9,
+    `OFF 这一段的起点分数应该≈${expectedStartFraction.toFixed(8)}（第一段被打断那一刻的真实进度），实际 ${ruleset.hyperDashTransitionStartFraction}`,
+  )
+  assert.ok(ruleset.hyperDashTransitionStartFraction > 0.01, '不应该是 0（纯白）——第一段已经走了一部分')
+  assert.ok(ruleset.hyperDashTransitionStartFraction < 0.99, '不应该是 1（纯 hyperColour）——这正是旧代码的缺陷：恒从端点色起步，会瞬间闪成纯色再往白渐变，而不是从中途色接着走')
+})

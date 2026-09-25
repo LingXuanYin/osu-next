@@ -174,3 +174,57 @@ test('皮肤缺席/加载失败时玩法完全不受影响：四个方法全部�
     assert.ok(!(value instanceof Promise))
   }
 })
+
+// 39c 修复轮 3：`getTextureScale`/`getAnimationFrameUrls`——与 `getTextureUrl` 同一条优先级链
+// （谱面层 → 玩家层 → 内置默认）。`StubBaseSkin` 不实现这两个可选方法，验证"兜底层落空时不抛错、
+// 按契约默认值处理"这条边界。
+
+test('getTextureScale：优先级链与 getTextureUrl 一致——谱面层 > 玩家层 > 兜底层；兜底层未实现该方法时不抛错，视为 undefined', () => {
+  const beatmapLayer = new LegacySkinLayer({
+    files: new Map([['fruit-catcher-idle@2x.png', textBytes('beatmap-2x')]]),
+    ini: null,
+    comboColours: null,
+  })
+  const userLayer = new LegacySkinLayer({
+    files: new Map([['fruit-catcher-idle.png', textBytes('user-1x')]]),
+    ini: null,
+    comboColours: null,
+  })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+
+  // 只有兜底层（未实现 getTextureScale）——不抛错，返回 undefined。
+  assert.equal(composed.getTextureScale('fruit-catcher-idle'), undefined)
+
+  composed.setUserSkin(userLayer)
+  assert.equal(composed.getTextureScale('fruit-catcher-idle'), 1, '只有玩家层时应该读到玩家层的 1x')
+
+  composed.setBeatmapLayer(beatmapLayer)
+  assert.equal(composed.getTextureScale('fruit-catcher-idle'), 2, '谱面层同时存在时应该优先读到谱面层的 2x（与 getTextureUrl 同一优先级）')
+})
+
+test('getAnimationFrameUrls：优先级链同上；某一层的空数组不算"这一层的确定答案"，会继续问下一层', () => {
+  const userLayer = new LegacySkinLayer({
+    files: new Map([
+      ['fruit-catcher-idle-0.png', textBytes('user-f0')],
+      ['fruit-catcher-idle-1.png', textBytes('user-f1')],
+    ]),
+    ini: null,
+    comboColours: null,
+  })
+  // 谱面层存在但完全没有这个元素的帧序列（不同元素名）——应该被跳过，落到玩家层。
+  const beatmapLayerWithoutFrames = new LegacySkinLayer({
+    files: new Map([['fruit-catcher-fail-0.png', textBytes('irrelevant')]]),
+    ini: null,
+    comboColours: null,
+  })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+
+  // 只有兜底层（未实现 getAnimationFrameUrls）——不抛错，返回空数组。
+  assert.deepEqual(composed.getAnimationFrameUrls('fruit-catcher-idle'), [])
+
+  composed.setUserSkin(userLayer)
+  assert.equal(composed.getAnimationFrameUrls('fruit-catcher-idle').length, 2)
+
+  composed.setBeatmapLayer(beatmapLayerWithoutFrames)
+  assert.equal(composed.getAnimationFrameUrls('fruit-catcher-idle').length, 2, '谱面层没有这个元素的帧序列时应该继续问玩家层，不是直接返回空数组')
+})

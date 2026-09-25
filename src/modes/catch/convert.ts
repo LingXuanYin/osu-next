@@ -111,6 +111,22 @@ export interface CatchGameplayObject {
   readonly maxResult: HitResult
   /** 连击色序号，仅供渲染消费。 */
   readonly comboColourIndex: number
+  /** 39c 修复轮 2：官方 `CatchHitObject.IndexInBeatmap`（`CatchBeatmapProcessor.PostProcess`：
+   *  `int index = 0; foreach (var obj in Beatmap.HitObjects.OfType<CatchHitObject>()) { obj.
+   *  IndexInBeatmap = index; foreach (nested) nested.IndexInBeatmap = index; index++; }`）——
+   *  按**顶层**物件（circle/slider/spinner，对应 Fruit/JuiceStream/BananaShower）从 0 起递增，
+   *  与 `newCombo` 无关（不像 `comboColourIndex` 只在新连击组开始时才变）；一个 JuiceStream/
+   *  BananaShower 产出的所有嵌套物件（droplet/tinyDroplet/banana）共享同一个父物件的序号。
+   *  仅供 `Fruit.GetVisualRepresentation(indexInBeatmap) = indexInBeatmap % 4`（渲染消费，见
+   *  `CatchPlayfieldRenderer.ts` 的 `kindElementName`）——只有 `kind==='fruit'` 才读它。 */
+  readonly indexInBeatmap: number
+  /** 39c 修复轮 2：官方 `HitObject.Kiai`（`HitObject.cs:158`：`controlPointInfo.EffectPointAt(
+   *  StartTime + control_point_leniency).KiaiMode`，`control_point_leniency=1`ms，`:37`）——
+   *  `ApplyDefaults` 对每个物件（含嵌套）各自用**自己的** `StartTime` 求一次，不是从父物件继承，
+   *  见本文件 `convertBeatmapToCatchObjects` 结尾的统一装配步骤（用物件自己算好的 `time` 求值，
+   *  比在四个构造点各自查一遍更不容易漏改）。仅供 `Catcher.OnNewResult`（`CatcherAnimationState`
+   *  切换 Idle/Kiai）消费，见 `CatchRuleset.ts` 的 `judge()`。 */
+  readonly kiai: boolean
   /** `CatchBeatmapProcessor.initialiseHyperDash` 的产出——只在 fruit/droplet 上可能非空
    *  （banana/tinyDroplet 恒为 null，官方候选集本就把它们排除在外，见 `computeHyperDashTargets`）。 */
   hyperDashTarget: CatchHyperDashTarget | null
@@ -261,6 +277,11 @@ function buildNestedFromEvents(
             x: clampX(originalX + offset),
             maxResult: HitResult.SmallTickHit,
             comboColourIndex,
+            // 39c 修复轮 2：占位值，`convertBeatmapToCatchObjects` 结尾按 `[pushStart, objects.
+            // length)` 统一装配真实的 `indexInBeatmap`/`kiai`（见该处注释）——这里不知道自己在
+            // 顶层物件里的下标，也拿不到 `beatmap.controlPoints`。
+            indexInBeatmap: -1,
+            kiai: false,
             hyperDashTarget: null,
             // 28b-fix 号：`TinyDroplet` 官方从不赋值 `Samples`——恒不发声，见文件头注释。
             samples: [],
@@ -278,6 +299,8 @@ function buildNestedFromEvents(
         x: clampX(juiceStreamEffectiveX + pos.x),
         maxResult: HitResult.LargeTickHit,
         comboColourIndex,
+        indexInBeatmap: -1, // 占位，见上方 tinyDroplet 分支同名注释。
+        kiai: false,
         hyperDashTarget: null,
         // 28b-fix 号：`dropletSamples = Samples.Select(s => s.With("slidertick"))`，见文件头注释。
         samples: dropletSamples,
@@ -294,6 +317,8 @@ function buildNestedFromEvents(
         x: clampX(juiceStreamEffectiveX + pos.x),
         maxResult: HitResult.Great,
         comboColourIndex,
+        indexInBeatmap: -1, // 占位，见上方 tinyDroplet 分支同名注释。
+        kiai: false,
         hyperDashTarget: null,
         samples: fruitSamples,
       })
@@ -312,6 +337,8 @@ function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, comboColo
     x: clampX(object.x),
     maxResult: HitResult.Great,
     comboColourIndex,
+    indexInBeatmap: -1, // 占位，见 `buildNestedFromEvents` 同名注释——由调用方顶层循环统一装配。
+    kiai: false,
     hyperDashTarget: null,
     samples: object.samples,
   }
@@ -349,6 +376,8 @@ function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: '
       x: juiceStreamEffectiveX,
       maxResult: HitResult.Great,
       comboColourIndex,
+      indexInBeatmap: -1, // 占位，见 `buildNestedFromEvents` 同名注释——由调用方顶层循环统一装配。
+      kiai: false,
       hyperDashTarget: null,
       samples: sliderObj.samples,
     }
@@ -409,6 +438,8 @@ function convertSpinner(spinner: Extract<HitObject, { kind: 'spinner' }>, comboC
         x: clampX(x),
         maxResult: HitResult.LargeBonus,
         comboColourIndex,
+        indexInBeatmap: -1, // 占位，见 `buildNestedFromEvents` 同名注释——由调用方顶层循环统一装配。
+        kiai: false,
         hyperDashTarget: null,
         // 28b-fix 号：`BananaIndex = count`（`BananaShower.cs:38-45`）——`guard` 本身就是从 0 起
         // 逐次递增的循环计数，与官方 `count++` 同一个量。`bananaSamples` 见文件头注释。
@@ -483,15 +514,27 @@ export function convertBeatmapToCatchObjects(beatmap: Beatmap, options: CatchCon
 
   let comboColourIndex = -1
   let previousWasBananaShower = false
+  // 39c 修复轮 2：官方 `CatchBeatmapProcessor.PostProcess` 的 `index`——从 0 起，每个顶层
+  // `CatchHitObject`（circle/slider/spinner，下面 `continue` 掉的 maniaHold 除外）递增一次，
+  // 与 newCombo 无关。见 `CatchGameplayObject.indexInBeatmap` 头注释。
+  let indexInBeatmap = -1
 
   for (const ho of beatmap.hitObjects) {
     if (ho.kind === 'maniaHold') continue // catch 谱面不应出现，防御性跳过。
+    indexInBeatmap++
 
     // `CatchBeatmapProcessor.PreProcess`：任何物件后紧跟的第一个非香蕉雨物件强制 newCombo=true
     // （官方注释："ensures that both the first hitobject and the first hitobject after a banana
     // shower start a new combo"）——第一个物件同理（comboColourIndex === -1 时视作强制新组）。
     const forcedNewCombo = comboColourIndex === -1 || previousWasBananaShower
     if (ho.newCombo || forcedNewCombo) comboColourIndex += 1 + ho.comboColourSkip
+
+    // 39c 修复轮 2：这个顶层物件即将 push 进 `objects` 的区间起点——处理完（switch 分支结束）后，
+    // 统一给 `[pushStart, objects.length)` 这一段装配真实的 `indexInBeatmap`/`kiai`（上面各
+    // `convert*`/`buildNestedFromEvents` 构造点写的都是占位值）。一个顶层物件产出的全部嵌套物件
+    // （droplet/tinyDroplet/banana）在这里被统一盖上同一个 `indexInBeatmap`，与官方
+    // `nested.IndexInBeatmap = index`（同一个 `index`，不为每个嵌套物件单独分配）一致。
+    const pushStart = objects.length
 
     if (ho.kind === 'circle') {
       const { object, drain } = convertCircle(ho, comboColourIndex)
@@ -524,6 +567,20 @@ export function convertBeatmapToCatchObjects(beatmap: Beatmap, options: CatchCon
       objects.push(...nested)
       legacyDrainObjects.push(drain)
       previousWasBananaShower = true
+    }
+
+    // 39c 修复轮 2：统一装配这个顶层物件产出的全部对象（见 `pushStart` 定义处注释）——
+    // `indexInBeatmap` 恒定；`kiai` 按每个对象**自己的** `time` 各自求值（官方 `ApplyDefaults`
+    // 对每个嵌套物件用它自己的 `StartTime`，不是继承父物件的 kiai 状态，见 `CatchGameplayObject.
+    // kiai` 头注释）。`effectPointAt` 内部有自己的缓存/二分查找，这里对同一个顶层物件的多个
+    // 嵌套对象各查一次是官方同款的开销，不额外优化。
+    for (let i = pushStart; i < objects.length; i++) {
+      const o = objects[i]!
+      objects[i] = {
+        ...o,
+        indexInBeatmap,
+        kiai: beatmap.controlPoints.effectPointAt(o.time + 1).kiaiMode,
+      }
     }
   }
 

@@ -7,10 +7,14 @@ import { parseBeatmap } from '../../beatmap/parser.ts'
 import { convertBeatmapToCatchObjects } from './convert.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 
-function catchBeatmap(hitObjectsBlock: string, extra: { sliderMultiplier?: number; sliderTickRate?: number; circleSize?: number } = {}) {
+function catchBeatmap(
+  hitObjectsBlock: string,
+  extra: { sliderMultiplier?: number; sliderTickRate?: number; circleSize?: number; timingPointsBlock?: string } = {},
+) {
   const sliderMultiplier = extra.sliderMultiplier ?? 1.4
   const sliderTickRate = extra.sliderTickRate ?? 1
   const circleSize = extra.circleSize ?? 5
+  const timingPointsBlock = extra.timingPointsBlock ?? '0,1000,4,0,0,50,1,0'
   return parseBeatmap(
     `osu file format v14
 
@@ -27,7 +31,7 @@ SliderMultiplier:${sliderMultiplier}
 SliderTickRate:${sliderTickRate}
 
 [TimingPoints]
-0,1000,4,0,0,50,1,0
+${timingPointsBlock}
 
 [HitObjects]
 ${hitObjectsBlock}
@@ -104,4 +108,65 @@ test('hyperdash 目标：两个果实间距过近（按官方常量算不出足�
   const farBeatmap = catchBeatmap(['0,200,1000,1,0,0:0:0:0:', '20,200,5000,1,0,0:0:0:0:'].join('\n'))
   const { objects: farObjects } = convertBeatmapToCatchObjects(farBeatmap)
   assert.equal(farObjects[0]!.hyperDashTarget, null, '4 秒内走 20px 绰绰有余，不该标记 hyperdash')
+})
+
+// 39c 修复轮 2：`CatchBeatmapProcessor.PostProcess` 的 `IndexInBeatmap`——按顶层物件递增，
+// 与 newCombo 无关；一个顶层物件（这里用滑条）产出的全部嵌套物件共享同一个序号。
+test('indexInBeatmap：按顶层物件（不看 newCombo）递增，嵌套物件共享父物件的序号', () => {
+  // 三个顶层物件：两个 circle（第二个不开新连击组，comboColourIndex 应该相同）+ 一个会产生
+  // droplet/tick 的滑条（第三个顶层物件）。
+  const beatmap = catchBeatmap(
+    ['0,200,1000,1,0,0:0:0:0:', '10,200,1100,1,0,0:0:0:0:', '256,192,1300,2,0,B|300:150|350:200,1,150'].join('\n'),
+    { sliderMultiplier: 1.4, sliderTickRate: 4 },
+  )
+  const { objects } = convertBeatmapToCatchObjects(beatmap)
+  const circle0 = objects.find((o) => o.time === 1000)!
+  const circle1 = objects.find((o) => o.time === 1100)!
+  assert.equal(circle0.indexInBeatmap, 0)
+  assert.equal(circle1.indexInBeatmap, 1, '第二个顶层物件即使不开新连击组，indexInBeatmap 也要递增')
+  assert.equal(circle0.comboColourIndex, circle1.comboColourIndex, '两个 circle 同一连击组，comboColourIndex 应相同（对照组，确认两个字段不是同一回事）')
+
+  const sliderNested = objects.filter((o) => o.time > 1100)
+  assert.ok(sliderNested.length > 1, '滑条应该产出不止一个嵌套物件（含至少一个 tick）')
+  for (const o of sliderNested) {
+    assert.equal(o.indexInBeatmap, 2, `嵌套物件（time=${o.time}, kind=${o.kind}）应该共享父物件的 indexInBeatmap=2`)
+  }
+})
+
+// `Fruit.GetVisualRepresentation(indexInBeatmap) = indexInBeatmap % 4`——渲染层消费，这里只锁死
+// 转换层产出的 indexInBeatmap 本身对四个连续 circle 是 0,1,2,3（% 4 后覆盖全部四种视觉表现）。
+test('indexInBeatmap：四个连续 circle 依次是 0,1,2,3', () => {
+  const beatmap = catchBeatmap(
+    ['0,200,1000,1,0,0:0:0:0:', '10,200,1100,1,0,0:0:0:0:', '20,200,1200,1,0,0:0:0:0:', '30,200,1300,1,0,0:0:0:0:'].join('\n'),
+  )
+  const { objects } = convertBeatmapToCatchObjects(beatmap)
+  const sorted = [...objects].sort((a, b) => a.time - b.time)
+  assert.deepEqual(
+    sorted.map((o) => o.indexInBeatmap),
+    [0, 1, 2, 3],
+  )
+})
+
+// 39c 修复轮 2：官方 `HitObject.Kiai`——每个物件（含嵌套）按**自己的** StartTime 各自求值，
+// 不是从父物件/前一个物件继承。
+test('kiai：按物件自己的时间求值，同一滑条跨越 kiai 边界时前后嵌套物件的 kiai 不同', () => {
+  // 第一段 [0,2000) 非 kiai，第二段 [2000,∞) kiai（effects 位掩码 bit0=1）。
+  const timingPointsBlock = ['0,1000,4,0,0,50,1,0', '2000,-100,4,0,0,50,0,1'].join('\n')
+  const beforeKiai = catchBeatmap('0,200,1000,1,0,0:0:0:0:', { timingPointsBlock })
+  const afterKiai = catchBeatmap('0,200,2500,1,0,0:0:0:0:', { timingPointsBlock })
+  assert.equal(convertBeatmapToCatchObjects(beforeKiai).objects[0]!.kiai, false)
+  assert.equal(convertBeatmapToCatchObjects(afterKiai).objects[0]!.kiai, true)
+
+  // 滑条横跨边界：起点在 kiai 开始（2000ms）之前，跨度覆盖到 kiai 开始之后。
+  // sliderMultiplier=1.4, beatLength=1000 ⇒ velocity = 100*1.4/1000 = 0.14 px/ms；
+  // 300px 长的滑条耗时 300/0.14 ≈ 2142.86ms，从 1800 开始，跨过 2000 这个 kiai 边界。
+  const spanning = catchBeatmap('0,192,1800,2,0,B|300:0,1,300', { timingPointsBlock, sliderTickRate: 8 })
+  const { objects } = convertBeatmapToCatchObjects(spanning)
+  const nested = objects.filter((o) => o.time > 1800).sort((a, b) => a.time - b.time)
+  assert.ok(nested.length > 1, '滑条应产出多个嵌套物件以跨越 kiai 边界')
+  const beforeBoundary = nested.filter((o) => o.time < 2000)
+  const afterBoundary = nested.filter((o) => o.time >= 2000)
+  assert.ok(beforeBoundary.length > 0 && afterBoundary.length > 0, '需要两侧都有嵌套物件才能验证 kiai 按各自时间独立求值')
+  for (const o of beforeBoundary) assert.equal(o.kiai, false, `time=${o.time} 应该在 kiai 开始之前`)
+  for (const o of afterBoundary) assert.equal(o.kiai, true, `time=${o.time} 应该已经进入 kiai`)
 })

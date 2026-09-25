@@ -147,4 +147,37 @@ export class ComposedSkin implements SkinSource {
     }
     return this.#base.getConfig<T>(key)
   }
+
+  /** 39c 修复轮 3：`SkinSource.getTextureScale?` 的合成实现——与 `getTextureUrl` 同一条优先级链
+   *  （谱面层 → 玩家层 → 内置默认），且必须真的问到"这一层刚好给出了 `getTextureUrl` 的那个
+   *  元素"，不能独立于 `getTextureUrl` 的决策各问各的——`LegacySkinLayer.getTextureScale` 内部已经
+   *  保证了这一点（复用同一份 `#textureCache`），这里只需要按同一优先级链选第一个"有答案"的层。
+   *  `#base`（`DefaultSkin`）没有实现这个可选方法，`?.` 之后落空即可，不需要特判。 */
+  getTextureScale(elementName: string): number | undefined {
+    if (this.#switches.beatmapSkins && this.#beatmapLayer) {
+      const fromBeatmap = this.#beatmapLayer.getTextureScale(elementName)
+      if (fromBeatmap !== undefined) return fromBeatmap
+    }
+    if (this.#userLayer) {
+      const fromUser = this.#userLayer.getTextureScale(elementName)
+      if (fromUser !== undefined) return fromUser
+    }
+    return this.#base.getTextureScale?.(elementName)
+  }
+
+  /** 39c 修复轮 3：`SkinSource.getAnimationFrameUrls?` 的合成实现——同一条优先级链，但语义是
+   *  "第一个给出非空答案的层赢"（空数组 = 这一层没有帧序列，不是"这一层的确定答案是没有"，
+   *  要继续问下一层——与 `getTextureUrl`/`getComboColour` 的"`null`/`undefined` 才问下一层"是
+   *  同一条精神，只是这里用空数组表达"没有"）。 */
+  getAnimationFrameUrls(elementName: string): readonly string[] {
+    if (this.#switches.beatmapSkins && this.#beatmapLayer) {
+      const fromBeatmap = this.#beatmapLayer.getAnimationFrameUrls(elementName)
+      if (fromBeatmap.length > 0) return fromBeatmap
+    }
+    if (this.#userLayer) {
+      const fromUser = this.#userLayer.getAnimationFrameUrls(elementName)
+      if (fromUser.length > 0) return fromUser
+    }
+    return this.#base.getAnimationFrameUrls?.(elementName) ?? []
+  }
 }

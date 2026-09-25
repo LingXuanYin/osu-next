@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LegacySkinLayer } from './LegacySkinLayer.ts'
-import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
+import { parseSkinIni, LATEST_SKIN_VERSION } from '../ini/legacySkinDecoder.ts'
 import { DEFAULT_COLUMN_SIZE, DEFAULT_HIT_POSITION, parseManiaSkinIni } from '../ini/legacyManiaSkinDecoder.ts'
 
 function bytesOf(label: string): Uint8Array {
@@ -109,6 +109,32 @@ test('getConfig：未声明的键返回 undefined；ini 为 null 时任何键都
   assert.equal(noIniLayer.getConfig('CursorExpand'), undefined)
 })
 
+// 39c 修复轮 2：`[CatchTheBeat]` 三色（`CatchSkinColour.cs:6-21`）经 `getConfig` 暴露给渲染层——
+// 出处见 `LegacySkinLayer.ts` 的 `CATCH_COLOUR_CONFIG_KEYS` 头注释。
+test('getConfig：[CatchTheBeat] 声明了 HyperDash/HyperDashFruit/HyperDashAfterImage 时返回结构化 RgbColour（丢弃 alpha）', () => {
+  const ini = parseSkinIni('[CatchTheBeat]\nHyperDash: 255,140,0\nHyperDashFruit: 120,0,200,128\nHyperDashAfterImage: 10,20,30\n')
+  const layer = new LegacySkinLayer({ files: new Map(), ini, comboColours: null })
+  assert.deepEqual(layer.getConfig('HyperDash'), { r: 255, g: 140, b: 0 })
+  assert.deepEqual(layer.getConfig('HyperDashFruit'), { r: 120, g: 0, b: 200 })
+  assert.deepEqual(layer.getConfig('HyperDashAfterImage'), { r: 10, g: 20, b: 30 })
+})
+
+test('getConfig：[CatchTheBeat] 没有声明这三个键时返回 undefined（交给皮肤链下一层/渲染器回落默认色）', () => {
+  const ini = parseSkinIni('[General]\nName: no catch colours\n')
+  const layer = new LegacySkinLayer({ files: new Map(), ini, comboColours: null })
+  assert.equal(layer.getConfig('HyperDash'), undefined)
+  assert.equal(layer.getConfig('HyperDashFruit'), undefined)
+  assert.equal(layer.getConfig('HyperDashAfterImage'), undefined)
+})
+
+test('getConfig：只声明 HyperDash 时，未声明的 HyperDashFruit/HyperDashAfterImage 各自独立返回 undefined（不互相回退——那是渲染器 resolveHyperDashColours 的职责，不是这一层）', () => {
+  const ini = parseSkinIni('[CatchTheBeat]\nHyperDash: 1,2,3\n')
+  const layer = new LegacySkinLayer({ files: new Map(), ini, comboColours: null })
+  assert.deepEqual(layer.getConfig('HyperDash'), { r: 1, g: 2, b: 3 })
+  assert.equal(layer.getConfig('HyperDashFruit'), undefined)
+  assert.equal(layer.getConfig('HyperDashAfterImage'), undefined)
+})
+
 test('LegacySkinLayer：默认允许 mania 配置查找，按 Keys 精确分流（.osk 导入层）', () => {
   const layer = new LegacySkinLayer({
     files: new Map(),
@@ -141,4 +167,82 @@ test('LegacySkinLayer：allowManiaConfigLookups=false 时 mania 配置查找一�
     allowManiaConfigLookups: false,
   })
   assert.equal(layer.getConfig('Mania:7'), undefined)
+})
+
+// 39c 修复轮 3：`getTextureScale`——官方 `LegacySkin.cs:568-578` 的 `ScaleAdjust`，@2x 命中时为
+// 2，否则为 1。查不到这个元素时（既没有普通分辨率也没有 @2x）两个方法都该给出"没有"的答案。
+test('getTextureScale：@2x 变体命中时返回 2，只有普通分辨率时返回 1，查不到时返回 undefined', () => {
+  const files = new Map([
+    ['fruit-catcher-idle@2x.png', bytesOf('hires')],
+    ['fruit-catcher-fail.png', bytesOf('normal')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(layer.getTextureUrl('fruit-catcher-idle'), `data:image/png;base64,${Buffer.from('fake-bytes:hires').toString('base64')}`)
+  assert.equal(layer.getTextureScale('fruit-catcher-idle'), 2)
+  assert.equal(layer.getTextureUrl('fruit-catcher-fail'), `data:image/png;base64,${Buffer.from('fake-bytes:normal').toString('base64')}`)
+  assert.equal(layer.getTextureScale('fruit-catcher-fail'), 1)
+  assert.equal(layer.getTextureUrl('fruit-catcher-kiai'), null)
+  assert.equal(layer.getTextureScale('fruit-catcher-kiai'), undefined)
+})
+
+test('getTextureScale：不依赖调用方先调过 getTextureUrl——自己内部会先查一次', () => {
+  const files = new Map([['fruit-ryuuta@2x.png', bytesOf('hires')]])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  // 故意不先调 getTextureUrl。
+  assert.equal(layer.getTextureScale('fruit-ryuuta'), 2)
+})
+
+// 39c 修复轮 3：`getAnimationFrameUrls`——官方 `LegacySkinExtensions.cs:92-108` 连续探测
+// `{name}-0`/`-1`/... 直到第一次探测不到，不找空洞。
+test('getAnimationFrameUrls：连续帧序列按下标升序返回，遇到第一个空洞就停', () => {
+  const files = new Map([
+    ['fruit-catcher-idle-0.png', bytesOf('f0')],
+    ['fruit-catcher-idle-1.png', bytesOf('f1')],
+    ['fruit-catcher-idle-2.png', bytesOf('f2')],
+    // 故意跳过 -3，补一个 -4——不应该被探测到（官方语义：第一次探测不到就停，不找空洞）。
+    ['fruit-catcher-idle-4.png', bytesOf('f4')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  const urls = layer.getAnimationFrameUrls('fruit-catcher-idle')
+  assert.equal(urls.length, 3)
+  assert.equal(decodeDataUri(urls[0]!), 'fake-bytes:f0')
+  assert.equal(decodeDataUri(urls[1]!), 'fake-bytes:f1')
+  assert.equal(decodeDataUri(urls[2]!), 'fake-bytes:f2')
+})
+
+test('getAnimationFrameUrls：没有任何帧文件时返回空数组，不是 undefined，也不影响静态贴图查找', () => {
+  const files = new Map([['fruit-catcher-idle.png', bytesOf('static')]])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.deepEqual(layer.getAnimationFrameUrls('fruit-catcher-idle'), [])
+  // 静态贴图查找不受影响——两条查询各自独立缓存（键带不带 `-N` 后缀是不同的缓存条目）。
+  assert.notEqual(layer.getTextureUrl('fruit-catcher-idle'), null)
+})
+
+test('getAnimationFrameUrls：帧序列本身也吃 @2x，第 0 帧的 scale 可以从 getTextureScale 读到', () => {
+  const files = new Map([
+    ['fruit-catcher-idle-0@2x.png', bytesOf('f0-hires')],
+    ['fruit-catcher-idle-1@2x.png', bytesOf('f1-hires')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  const urls = layer.getAnimationFrameUrls('fruit-catcher-idle')
+  assert.equal(urls.length, 2)
+  assert.equal(layer.getTextureScale('fruit-catcher-idle-0'), 2)
+})
+
+// 39c 修复轮 3：`[General] Version`——`legacySkinDecoder.ts` 已经解析成 `general.legacyVersion`
+// （默认 1.0，`Version: latest` → `LATEST_SKIN_VERSION`=2.7），这里只测 `getConfig` 把它接对了。
+test('getConfig：Version 声明了具体数值时原样返回；未声明时回落官方默认 1.0；ini 为 null 时 undefined', () => {
+  const withVersion = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[General]\nVersion: 2.5\n'), comboColours: null })
+  assert.equal(withVersion.getConfig<number>('Version'), 2.5)
+
+  const withoutVersion = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[General]\nName: no version\n'), comboColours: null })
+  assert.equal(withoutVersion.getConfig<number>('Version'), 1.0)
+
+  const noIni = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: null })
+  assert.equal(noIni.getConfig<number>('Version'), undefined)
+})
+
+test('getConfig：Version: latest 解析成 LATEST_SKIN_VERSION', () => {
+  const layer = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[General]\nVersion: latest\n'), comboColours: null })
+  assert.equal(layer.getConfig<number>('Version'), LATEST_SKIN_VERSION)
 })

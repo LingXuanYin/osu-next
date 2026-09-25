@@ -38,4 +38,23 @@ export interface SkinSource {
    *  不受影响）。可选方法——`DefaultSkin` 不实现，未实现时调用方按 `false` 处理（内置默认皮肤
    *  从来不是"旧版导入皮肤"）。 */
   hasUserSkin?(): boolean
+
+  /** 39c 修复轮 3：官方 `LegacySkin.GetTexture`（`LegacySkin.cs:568-578`）找到 `@2x` 高清变体时
+   *  给贴图打上 `ScaleAdjust = 2`，framework 侧 `Texture.DisplayWidth/Height = Width/Height /
+   *  ScaleAdjust`（`osu.Framework/Graphics/Textures/Texture.cs:39,44`）——凡是"按贴图原生像素反推
+   *  显示尺寸"的调用点（目前只有 catch 的接盘，见 `CatchPlayfieldRenderer.ts`）都必须先除掉这个
+   *  因子，否则 @2x 贴图会显示成两倍大。返回取到这份贴图时命中的 `ScaleAdjust`（1 或 2），查不到
+   *  这个元素时返回 `undefined`（调用方应该按 1 处理，不是当错误）。可选方法——`DefaultSkin`
+   *  的资源全部运行期生成，没有 @2x 概念，不实现；未实现时调用方按 1 处理（本仓其余三模式的
+   *  `skinTextureBridge.ts` 同样未消费这个方法，是同一个未修的缺口，登记 DEBTS，非本票范围）。 */
+  getTextureScale?(elementName: string): number | undefined
+
+  /** 39c 修复轮 3：官方 `LegacySkinExtensions.GetTextures`（`LegacySkinExtensions.cs:92-108`）按
+   *  `{componentName}-{i}`（i=0,1,2,...）连续探测，第一次探测不到就停，不允许中间有空洞。
+   *  返回按下标升序排列的 URL 数组（形状与 `getTextureUrl` 的单个 URL 一致，`data:` URI），一张都
+   *  没有时返回空数组（不是 `undefined`——"这个元素没有帧序列"是恒定合法的答案，调用方应该退回
+   *  `getTextureUrl` 的单帧结果，不是当错误处理）。可选方法——`DefaultSkin` 没有帧序列资源，
+   *  不实现；未实现时调用方按 `[]` 处理。目前只有 catch 的接盘（`fruit-catcher-{state}-N`/
+   *  `fruit-ryuuta-N`）消费这个方法，其余三模式未消费，是同一个未修的缺口，登记 DEBTS。 */
+  getAnimationFrameUrls?(elementName: string): readonly string[]
 }
