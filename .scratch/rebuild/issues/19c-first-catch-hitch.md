@@ -25,3 +25,13 @@
 ## 红线
 
 - 不许把停顿归因于「无头 / 服务器环境」而不给证据（CLAUDE.md：不得把用户可见的问题归因于 GPU / 渲染引擎）。
+
+## 诊断结论（2026-09-27，diag-timing，`.tmp/diag-timing/report.md`）与修复要求
+
+**真实产品缺陷，四模式通用（不是 catch 独有）**：本局第一次判定触发打击音的首次 decodeAudioData，音轨采样率与 AudioContext 原生采样率不一致时叠加重采样，主线程等待约 65–130ms、rAF 停摆（CPU 采样 85–95% 在 idle / program 伪帧）。
+换 44.1kHz 音轨或打桩 decodeAudioData 均消除；osu / taiko 同条件 84.7 / 85.1ms。
+
+**修复（本票转为修复票，排在 24e 关票之后）**：
+1. 装配阶段预热本局会用到的全部打击音采样（谱面自带 / 皮肤 / 默认，按本局实际会查找的名字集合），游玩开始前等它完成——对齐官方在 load 阶段加载 SkinnableSound 采样。
+2. 查 AudioContext 采样率怎么定：若随音轨而定，8kHz 音轨会把打击音也降到 8kHz（另一处缺陷，一并修，给出处）。
+3. 端到端：C1 形态（8kHz 音轨、首个判定）下首次判定前后 rAF 间隔 ≤ 按实测给出的上界（写算式），四模式各一条；拔线（去掉预热）整份精确红。回归：全部打击音相关 spec（`gameplay-hitsounds`、`gameplay-hitsound-loops`、`24b`、`24bc`、`24d`）。
