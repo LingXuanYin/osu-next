@@ -9,6 +9,12 @@ import { OsuRuleset } from './OsuRuleset.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { ScoreRank } from '../../scoring/rank.ts'
 import { odToHitWindows, csToScale } from '../../difficulty/difficultyRanges.ts'
+// 24c 号票：回放保真测试专用——只读这三个模块已有的导出，不改动 `src/replay/**` 下任何文件
+// （不在本票地盘），与 `src/replay/liveRecordPlaybackFidelity.test.mts` 引用同一套原语。
+import { createReplayRecorder } from '../../replay/recorder.ts'
+import { attachRecordingPatch, attachPlaybackPatch } from '../../replay/patch.ts'
+import { encodeReplay, decodeReplay } from '../../replay/codec.ts'
+import { ReplayPlayer } from '../../replay/player.ts'
 
 /** 三个圆圈，等间隔 500ms，OD=AR=CS=5（全部取中点，换算不涉及边界特判）。 */
 function threeCircleBeatmap(od = 5, ar = 5, cs = 5) {
@@ -717,4 +723,123 @@ SliderMultiplier:1.4
   // miss 级联本身就是按**到达顺序**而不是按最终时间戳生效的（先到的 B 会把仍未判定的 A 强制
   // miss 掉，这与 A 先到时两者都命中是两种合法但不同的结果，是官方架构下的真实分支，不是本票
   // 要抹平的差异）——这里只断言"不抛错、不丢输入"，不断言两种到达顺序的最终分数相等。
+})
+
+// ---------------------------------------------------------------------------------------------
+// 24c 号票：AL/SG 门拦下的按下（`heldOnly`）——仍应计入按住状态，不进入 circle 命中/note lock。
+// 官方出处：`KeyBindingContainer.PropagatePressed`（`pinned-framework-2026.629.0:
+// osu.Framework/Input/Bindings/KeyBindingContainer.cs:329`）在分发之前就把动作加入
+// `pressedActions`；`InputInterceptor.OnPressed`（`pinned-b11b274d:
+// osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs:111-113`）只挡分发本身（进而挡住 circle 命中），
+// 不挡 `pressedActions`——`SliderInputManager.updateTracking`/`DrawableSpinner` 读的正是
+// `pressedActions`。滑条 tick 侧的端到端见 `tests/24c-blocked-press-held-state.spec.ts`；这里补
+// circle 命中侧与转盘旋转侧的直接单测证据（票面「要建什么」第 2 条允许单测守护转盘，不强制端到端）。
+// ---------------------------------------------------------------------------------------------
+
+test('heldOnly 按下：只登记按住状态，不进入 circle 命中——即使坐标/时刻精确命中一个未判定的圆圈', () => {
+  const beatmap = threeCircleBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const first = ruleset.circleStates[0]!
+
+  ruleset.applyInput({ x: first.x, y: first.y, timeMs: first.time, heldOnly: true })
+
+  assert.equal(first.judged, false, 'heldOnly 的按下不应该判定这个圆圈——即使坐标/时刻精确命中')
+  assert.equal(ruleset.getScoreState().judgedCount, 0)
+  assert.equal(ruleset.isCursorDownAt(first.time), true, 'heldOnly 的按下仍然应该打开按住区间')
+})
+
+test('转盘：heldOnly 的按下仍然计入按住状态，DrawableSpinner 等价机制（isDownAt）正常累积旋转', () => {
+  const beatmap = singleSpinnerBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const spinner = ruleset.spinnerStates[0]!
+
+  // 起手用 heldOnly:true 模拟"这次按下被 AL/SG 门拦下"——之后的 'move' 采样与真实光标移动完全
+  // 一样（`OsuRuleset.applyInput` 对 'move' 不看 `heldOnly`，只有 'down' 分支需要它）。这里的
+  // 起手坐标必须落在下面循环同一参数化的 i=0 点上（角度 0 ⇒ 正上方 `(spinner.x, spinner.y -
+  // radius)`），否则起手点与 i=1 之间会跳出一个不属于"匀速转圈"的杂散夹角，把这条测试变成
+  // "测夹具算错了"而不是"测 heldOnly"。
+  const stepDeg = 20 // 与 spinAround() 同一步长，18 步一圈，远小于 180° 的裁剪阈值
+  const radius = 50
+  ruleset.applyInput({ kind: 'down', x: spinner.x, y: spinner.y - radius, timeMs: spinner.startTime, heldOnly: true })
+  assert.equal(ruleset.isCursorDownAt(spinner.startTime), true, 'heldOnly 的按下仍然应该打开按住区间')
+
+  const totalSteps = Math.ceil(360 / stepDeg)
+  let lastMs = spinner.startTime
+  for (let i = 1; i <= totalSteps; i++) {
+    const angleRad = (i * stepDeg * Math.PI) / 180
+    const x = spinner.x + radius * Math.sin(angleRad)
+    const y = spinner.y - radius * Math.cos(angleRad)
+    lastMs = spinner.startTime + i * 8
+    ruleset.applyInput({ kind: 'move', x, y, timeMs: lastMs })
+    ruleset.advance(lastMs)
+  }
+  ruleset.advance(lastMs + 10)
+
+  assert.ok(
+    spinner.totalRotationDeg > 300,
+    `heldOnly 按下之后转一整圈应该积累接近 360° 的旋转（DrawableSpinner 读 PressedActions，不受拦截影响），实际 ${spinner.totalRotationDeg}`,
+  )
+})
+
+// advisor 复核指出的缺口：`heldOnly` 特意选择走 `applyInput()`/`recordingPatch`（而不是绕开这两者
+// 的独立方法）的唯一理由是"现场与回放必须看到同一份输入序列"（见 `OsuInputEvent.heldOnly` 头
+// 注释）——但改之前没有任何一条测试真的录一段含 `heldOnly:true` 的帧再重放比对过，
+// `src/replay/liveRecordPlaybackFidelity.test.mts` 现有的两条 osu 用例只喂 autoplay 帧，从不产生
+// `heldOnly` 字段。这里手写一段包含"打头 → 全部松开 → 门拦下的按下（heldOnly）→ 滑条身体跟随"的
+// 帧序列，走真实的 录制→编解码→回放 全流程，断言两侧 `scoreResultCounts`/`LargeTickHit` 计数
+// 逐档相等——只 `import` `../../replay/*.ts` 里已有的导出，不改动那个目录下任何文件（不在本票
+// 地盘）。
+test('回放保真：heldOnly 帧经录制→编解码→回放，现场与回放的 tick 判定逐档一致', () => {
+  const beatmap = singleSliderBeatmap()
+
+  const live = new OsuRuleset()
+  live.loadBeatmap(beatmap)
+  const slider = live.sliderStates[0]!
+  const tick = slider.nested[0]!
+  const tail = slider.nested[1]!
+  assert.equal(tick.kind, 'tick')
+  assert.equal(tail.kind, 'tail')
+
+  // 时间点全部相对夹具自身的物件时刻算，不硬编码具体毫秒数——夹具改了这条测试也不会跟着漂移。
+  const headTime = slider.head.time
+  const heldOnlyDownMs = headTime + (tick.time - headTime) / 2
+  const headUpMs = headTime + Math.min(20, (heldOnlyDownMs - headTime) / 2)
+
+  const scriptFrames: { timeMs: number; action: unknown }[] = [
+    { timeMs: headTime, action: { kind: 'down', x: slider.head.x, y: slider.head.y, timeMs: headTime } },
+    { timeMs: headUpMs, action: { kind: 'up', x: slider.head.x, y: slider.head.y, timeMs: headUpMs } },
+    // 24c 号票场景：全部松开之后，被 AL/SG 门拦下的按下——仍然经过 applyInput()/recordingPatch，
+    // 带 heldOnly:true。
+    { timeMs: heldOnlyDownMs, action: { kind: 'down', x: tick.x, y: tick.y, timeMs: heldOnlyDownMs, heldOnly: true } },
+    { timeMs: tick.time, action: { kind: 'move', x: tick.x, y: tick.y, timeMs: tick.time } },
+    { timeMs: tail.time, action: { kind: 'move', x: tail.x, y: tail.y, timeMs: tail.time } },
+  ]
+
+  const recorder = createReplayRecorder('osu', [])
+  attachRecordingPatch(live, recorder.record, () => true)
+  const endMs = tail.time + 300
+  new ReplayPlayer(scriptFrames, live.applyInput.bind(live)).advanceTo(live, endMs)
+  const liveState = live.getScoreState()
+
+  assert.equal(tick.result, HitResult.LargeTickHit, '前提不成立：现场这一局本身就没有靠 heldOnly 命中 tick，测不出重放保真')
+
+  const replay = recorder.finish()
+  assert.equal(replay.frames.length, scriptFrames.length, '录制到的帧数必须与实际喂入的输入次数一致——heldOnly 的那一帧不应该被丢弃')
+
+  const decoded = decodeReplay(encodeReplay(replay))
+
+  const replayed = new OsuRuleset()
+  replayed.loadBeatmap(beatmap)
+  const patch = attachPlaybackPatch(replayed)
+  new ReplayPlayer(decoded.frames, patch.originalApplyInput).advanceTo(replayed, endMs)
+  const replayedState = replayed.getScoreState()
+
+  assert.deepEqual(
+    [...replayedState.scoreResultCounts.entries()].sort(),
+    [...liveState.scoreResultCounts.entries()].sort(),
+    'heldOnly 帧经编解码回放之后，每个判定档次的计数必须与现场逐一相等',
+  )
+  assert.equal(replayed.sliderStates[0]!.nested[0]!.result, HitResult.LargeTickHit, '回放侧的 tick 判定必须与现场一致，不能因为 heldOnly 字段丢失而退化成 miss')
 })

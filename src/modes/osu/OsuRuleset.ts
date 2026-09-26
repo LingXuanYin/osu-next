@@ -40,7 +40,14 @@
 //   - "晚按头之后同一按键需要保持不放才能继续跟踪"那条反作弊细节（`SliderInputManager` 的
 //     `timeToAcceptAnyKeyAfter`/"必须是同一个按键"）不建模：本票把"任意来源的按下"（鼠标左右键、
 //     Z/X 键）合并成一个布尔"是否处于按下状态"，不区分具体按键——这是一处已知的、非 parity 相关
-//     的简化（防作弊边界情况，不影响正常演奏的判定结果）。
+//     的简化（防作弊边界情况）。
+//     24c 号票收尾轮订正：上一句"不影响正常演奏的判定结果"说得稍重了——官方
+//     `SliderInputManager.cs:231-247`（`updateTracking` 里 `timeToAcceptAnyKeyAfter` 的赋值/
+//     清空）与 `:276-290`（`getInitialHitAction`/`isValidTrackingAction`：打头之后，在"另一个键
+//     完全松开满一帧"之前，只认打头那个键，不认任意键）合起来是"打头键"规则——SG 下"长按一个会被
+//     门拦下的键、只用放行键点头"这种指法，本仓这里能靠这个键继续跟住滑条，官方不能（官方只认
+//     打头那个键，被拦键从头到尾都不算数）。这是本仓已知会偏离官方判定结果的一个真实边界情况，
+//     不只是"防作弊、不影响正常演奏"——已登记 DEBTS D25，交 24e 号票评估要不要补建模。
 
 import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
 import { computeStacking } from '../../beatmap/stacking.ts'
@@ -262,6 +269,19 @@ export interface OsuInputEvent {
   x: number
   y: number
   timeMs: number
+  /** 24c 号票：AL/SG 门拦下的按下——仍然经过 `applyInput()`/`recordingPatch`（保证现场与回放看到
+   *  同一份输入序列，`src/replay/liveRecordPlaybackFidelity.test.mts` 是这条不变量的既有测试
+   *  基座；`src/replay/recorder.ts`/`codec.ts` 把 `action` 当不透明对象存取转发，这个额外字段
+   *  能在编解码里无损往返），但只应该记一次"按住"状态，不进入 circle 命中/note lock——见
+   *  `applyInput()` 内的处理。镜像官方 `KeyBindingContainer.PropagatePressed`
+   *  （`pinned-framework-2026.629.0:osu.Framework/Input/Bindings/KeyBindingContainer.cs:329`）
+   *  在分发之前就把动作加入 `pressedActions`：`InputInterceptor.OnPressed`
+   *  （`pinned-b11b274d:osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs:111-113`）只挡分发本身
+   *  （进而挡住 circle 命中），不碰 `pressedActions`——`SliderInputManager.updateTracking`
+   *  （`Objects/Drawables/SliderInputManager.cs:255`）与 `DrawableSpinner`
+   *  （`Objects/Drawables/DrawableSpinner.cs:309`）读的正是 `pressedActions`，不经过被拦的那条
+   *  传播链。 */
+  heldOnly?: boolean
 }
 
 function resultFor(timeOffsetMs: number, windows: OsuHitWindowsMs): HitResult {
@@ -856,6 +876,9 @@ export class OsuRuleset implements ModeRuleset {
 
     const { x, y, timeMs } = input
     this.cursor.recordDown(x, y, timeMs, deliveredAtMs)
+    // 24c 号票：AL/SG 门拦下的按下——只登记按住状态，不进入 circle 命中/note lock，见
+    // `OsuInputEvent.heldOnly` 头注释的官方出处。
+    if (input.heldOnly) return
 
     let target: OsuCircleState | null = null
     let bestAbsOffset = Number.POSITIVE_INFINITY
