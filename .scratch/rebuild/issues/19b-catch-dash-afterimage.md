@@ -14,6 +14,8 @@ spec 故事 **78**（冲刺或 hyperdash 移动时身后留下逐渐淡出的残
 ## 验收条件
 
 1. 🔴 端到端从真实入口：冲刺（按住冲刺键移动）与 hyperdash 两种情形下，残影出现、间隔与淡出按官方常量（数值断言），
-   不移动 / 不冲刺时不出现；导入带 `HyperDashAfterImage` 的自造皮肤后 hyperdash 残影颜色跟随（像素断言）。拔线红。
+   不冲刺（既不 Dashing 也不 HyperDashing）时不出现；导入带 `HyperDashAfterImage` 的自造皮肤后 hyperdash 残影颜色跟随（像素断言）。拔线红。
+   ⚠️ 2026-09-26 leader 订正：原文「不移动 / 不冲刺时不出现」与官方冲突——`CatcherArea.cs:108-117` 只看 `Dashing || HyperDashing` 与 16ms 间隔，
+   **不看是否移动**；按住冲刺键站着不动、或 hyperdash 期间不动，官方照样按间隔生成残影（核实方 v-19b 第 1 段，leader 读源码复核）。
 2. 视觉验证 ≥3 轮、独立目录、预测按官方公式手算并在看图前落盘。
 3. 既有 catch spec 保持绿；`npm run check` 退出 0。
