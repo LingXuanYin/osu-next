@@ -553,6 +553,15 @@ export class CatchRuleset implements ModeRuleset {
     return this.hyperDashModifier !== 1
   }
 
+  /** 19b 号票：官方 `Catcher.Dashing`（`CatcherArea.cs` 的 `OnPressed`/`OnReleased` 对
+   *  `CatchAction.Dash` 分支直接写入）——Dash 键原始按下状态，独立于 hyperdash 自动冲刺。
+   *  渲染层（`CatchPlayfieldRenderer.ts` 的残影生成时机）消费。`dashPressed` 字段本身已经存在
+   *  （由 `applyInput`/`seekTo` 的 `resyncCatcherPosition` 正确维护，含回退），这里只是新增一个
+   *  只读 getter 暴露出去。 */
+  get dashing(): boolean {
+    return this.dashPressed
+  }
+
   /** 39c 修复轮 6：渲染层消费——见 `hyperDashTransitionStartMsState` 字段头注释。 */
   get hyperDashTransitionStartMs(): number | null {
     return this.hyperDashTransitionStartMsState

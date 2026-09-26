@@ -429,3 +429,19 @@ test('hyperdash 起点分数（链式）：连续两段切换时，第二段的�
   assert.ok(ruleset.hyperDashTransitionStartFraction > 0.01, '不应该是 0（纯白）——第一段已经走了一部分')
   assert.ok(ruleset.hyperDashTransitionStartFraction < 0.99, '不应该是 1（纯 hyperColour）——这正是旧代码的缺陷：恒从端点色起步，会瞬间闪成纯色再往白渐变，而不是从中途色接着走')
 })
+
+// 19b 号票：`dashing` getter 暴露官方 `Catcher.Dashing`（`CatcherArea.cs` 的 `OnPressed`/`OnReleased`
+// 对 `CatchAction.Dash` 分支直接写入）——Dash 键原始按下状态，供渲染层决定残影生成时机。
+test('19b 号票：dashing getter 跟随 dash 键按下/松开状态（Catcher.Dashing 镜像）', () => {
+  const beatmap = catchBeatmap(['256,200,1000,1,0,0:0:0:0:'].join('\n'))
+  const ruleset = new CatchRuleset()
+  ruleset.loadBeatmap(beatmap)
+
+  assert.equal(ruleset.dashing, false, '尚未按下 dash 键时 dashing 应该是 false')
+  ruleset.applyInput({ action: 'dash', pressed: true, timeMs: 0 })
+  assert.equal(ruleset.dashing, true, 'dash 键按下之后 dashing 应该是 true')
+  ruleset.applyInput({ action: 'dash', pressed: false, timeMs: 100 })
+  assert.equal(ruleset.dashing, false, 'dash 键松开之后 dashing 应该是 false')
+
+  ruleset.dispose()
+})
