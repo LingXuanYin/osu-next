@@ -367,7 +367,28 @@ async function runDashingAlphaPrecisionCheck(page: Page, direction: 'right' | 'l
     const canvasCentreY = Math.round(stageBox.top + centre.y)
     const leftPixel = await decodeAndSample(png, Math.round(canvasCentreX - half / 2), canvasCentreY)
     const rightPixel = await decodeAndSample(png, Math.round(canvasCentreX + half / 2), canvasCentreY)
-    const bgPixel = await decodeAndSample(png, Math.round(canvasCentreX + half + 6), canvasCentreY)
+    // ⚠️ **2026-10-01 D39 订正**（背景取样点详见 `:586` 那条用例里的长注释）：19d 给接盘中心线加了
+    // 打击发光（圆盘以接盘中心为圆心，半径 D40 修复前 `24 × transform.scale(1.5)` = **36px**，
+    // 修复后 `24 × 0.75` = **18px**），`+ half + 6 ≈ +10.79px` 的背景点会落进圆盘内部，读到的
+    // 就不是背景而是加法混合后的发光色。**改取画面角落 `(5,5)` 后与半径彻底无关**，D40 之后即便
+    // 再调发光也不会重新落进圆盘（与 `:212`/`:258`/`:586` 统一成同一约定）。
+    // ⚠️⚠️ **但本条用例（dashing）里根本没有发光可躲**——`buildFixtureCatch19bDashOsz` 只有
+    // **一个**物件（`t=9000`），而本 helper 在 `trackTime ≥ ~650ms` 采样：采样时刻没有任何物件被接住
+    // ⇒ `hitLightingEntries` 为空（它只在 `isCatchable && isHit` 路径里 push）⇒ 这两条 dashing 用例
+    // 里**不存在**发光圆盘。所以这次改角落在**本 helper 里是防御性的、不是必需的**。
+    // 真正有发光的是 hyperdashing 用例：那条链的 fruit1（`t=3000`，`localOffsetX=0`）被接住后
+    // 450ms 的发光窗口 `3000–3450` 恰好覆盖其 `~3120–3150` 的采样时刻。
+    // ⇒ **判别式（防止把红读错对象）**：本 helper 的 `worst ≤ 0.03` 若变红，**不是**发光污染带导致的
+    // ——那里没有发光，要去别处找原因；hyperdashing 用例里的 `worst ≤ 0.03` 变红才可能是。
+    // ⚠️ **按断言的唯一消息文本定位，不要按行号**（行号在本会话已漂移三次，两次是我自己的编辑造成的；
+    // 消息文本不随编辑移动）：
+    //   - 本 helper（dashing）：`至少 6 条不与接盘重叠的 dashing 残影`（checked）、
+    //     `逐条 α 与 0.4*(1-e/800)^5 的最大偏差应该 <=0.03`（worst）
+    //   - hyperdashing：`至少 3 条不与接盘/彼此重叠的 hyperdashing 残影`（checked）、
+    //     `逐条 R 通道 α 与 0.4*(1-e/800)^5 的最大偏差应该 <=0.03`（worst）
+    // 另注：本 helper 的跳过阈值 `< 14` 是**画布像素**（不是单位），与 hyperdashing 的
+    // `tooCloseToCatcher`（`< half + 6`，≈10.79px）是两个不同的守卫，勿混（我最初写成同一条，已订正）。
+    const bgPixel = await decodeAndSample(png, 5, 5)
     const aLeft = (leftPixel[leftCh] - bgPixel[leftCh]) / (255 - bgPixel[leftCh])
     const aRight = (rightPixel[rightCh] - bgPixel[rightCh]) / (255 - bgPixel[rightCh])
     worst = Math.max(worst, Math.abs(aLeft - predicted), Math.abs(aRight - predicted))
@@ -576,7 +597,16 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
     const canvasCentreX = Math.round(stageBox.left + centre.x)
     const canvasCentreY = Math.round(stageBox.top + centre.y)
     const pixel = await decodeAndSample(png, canvasCentreX, canvasCentreY)
-    const bgPixel = await decodeAndSample(png, Math.round(canvasCentreX + half + 6), canvasCentreY)
+    // ⚠️ **2026-10-01 D39 订正：背景取样点不能用 `+ half + 6`。** 19d 号票给接盘中心线加了打击发光
+    // （`CatchPlayfieldRenderer.ts:1507` → `updateHitLightingVisual`，`visual.circle(0,0,radiusPx)`，
+    // 发光以接盘中心为圆心画在 `CATCHER_LINE_Y` 这条线上）。修复 D40 之前 `radiusPx = 24 * 1.5 = 36px`，
+    // 之后 `24 * 0.75 = 18px`——**两种半径都远大于本处原本的偏移 `half + 6 ≈ 10.79px`**
+    // （`half = 16px × displayScale / 2 ≈ 4.79px`），所以原背景点**落在发光圆盘内部**，
+    // 读到的是加法混合后的发光色（实测 `bg=[5,72,6]`，G=72），而不是背景；于是 G/B≈背景 那两条
+    // 断言是在拿"前景 vs 发光"比，失败与残影自身的分量无关（该轮 pixel=[51,5,6]）。
+    // ⇒ 背景改取本文件既有的**画面角落**约定（`:212`/`:258` 同款 `(5,5)`），它恒在发光圆盘之外；
+    // 也能避开接盘贴图与任何残影。发光圆盘的直径随 D40 变动，但画布角落永远够远，不依赖具体半径。
+    const bgPixel = await decodeAndSample(png, 5, 5)
     const aRed = (pixel[0] - bgPixel[0]) / GRAY_VALUE
     worst = Math.max(worst, Math.abs(aRed - predicted))
     // G/B 都要≈背景（裁定要求的口径）——正确实现下红 tint 的 G/B 分量恒为 0，灰贴图能让这两条
