@@ -1,0 +1,289 @@
+// 39d 号票「要建什么 #3」的回归守护：**没有导入皮肤时**，osu!/taiko/mania 三模式的命中圈/鼓点/
+// 音符渲染尺寸必须与改动前完全一致（仍是纯几何公式：`2*radius*scale`／`diameter`／
+// `TAP_HEIGHT*gameScale`），不受「贴图显示尺寸参与计算」这条新规则影响——因为这条新规则只在
+// `getSkinTextureScale(name)` 返回定义值时才生效，而 `DefaultSkin`（内置默认外观，没有导入任何
+// `.osk` 时的唯一来源）从不实现 `SkinSource.getTextureScale?`（`src/skin/DefaultSkin.ts` 里没有这个
+// 方法），恒返回 `undefined`——分支结构上就不可能走到新公式，不是靠"默认贴图原生尺寸恰好等于
+// 128"这种数值巧合（`.tmp/39d-fix-r1.md`「关键判据」一节）。
+//
+// 本文件全程不导入任何 `.osk`，只用内置默认皮肤——与其它三个 39d spec（各自都先 import 一份自造
+// `.osk`）刻意互补。断言技巧：默认贴图都是纯色实心图形（`hitcircleBody`/`taikoDon`/
+// `maniaNoteNormal` 逐个读码确认，见各自 svg 生成函数），扫描"与背景色不同"的连续游程即可量出
+// 真实渲染直径/高度，不需要预测默认贴图的具体填充色（真实填充色由多层渐变叠出，预测它本身就是在
+// 抄被测颜色管线，没必要——本文件只关心"尺寸"这一个量）。
+
+import { test, expect, type Page } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+
+/** 视觉验证证据——不用 `test.info().attach()`（实测通过的测试不会把附件写进 `test-results/`，
+ *  云端 `scp -r test-results` 拉不回本机，见 `.tmp/39d-fix-r1.md`），直接写文件，工作树里
+ *  `test-results/` 本来就会被整份拉回本机。 */
+function writeVisualPng(name: string, png: Buffer): void {
+  const dir = 'test-results/39d-visual'
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(`${dir}/${name}.png`, png)
+}
+import { gotoSongSelect } from './helpers/navigation'
+import { collectPageErrors } from './helpers/pageErrors'
+import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
+import { csToRadius } from '../src/difficulty/difficultyRanges.ts'
+import { computeTaikoLayout } from '../src/modes/taiko/layout.ts'
+import { TINT_BASE, hsl, type RgbColour } from '../src/skin/colours.ts'
+import { decodePng, scanHorizontalRun, scanHorizontalSpan, scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
+
+/** 与 `tests/39b-imported-skin-gameplay.spec.ts` 同一套「HSL 字符串 → RGB」/「Pixi tint 相乘」
+ *  手写实现，独立复制（那份不在本票文件所有权内）。 */
+function parseHslTriplet(hslString: string): { h: number; s: number; l: number } {
+  const m = hslString.match(/hsl\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*\)/)
+  if (!m) throw new Error(`无法解析 hsl 字符串：${hslString}`)
+  return { h: Number(m[1]), s: Number(m[2]), l: Number(m[3]) }
+}
+function multiplyTint(base: RgbColour, tint: RgbColour): RgbColour {
+  return {
+    r: Math.round((base.r * tint.r) / 255),
+    g: Math.round((base.g * tint.g) / 255),
+    b: Math.round((base.b * tint.b) / 255),
+  }
+}
+
+async function importOszAndStart(page: Page, osz: Buffer, fixtureName: string): Promise<void> {
+  await expect(page.getByTestId('song-select')).toBeVisible()
+  await page.getByTestId('osz-file-input').setInputFiles({ name: fixtureName, mimeType: 'application/octet-stream', buffer: osz })
+  const startButton = page.getByTestId('start-difficulty').first()
+  await expect(startButton).toBeVisible({ timeout: 20000 })
+  await startButton.click()
+  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
+  await waitForGameplayPlaying(page)
+  // 39d 修复：见 `tests/39d-osu-legacy-texture-sizes.spec.ts` 同名函数头注释——`ResizeObserver`
+  // 追加纠正画布尺寸是异步的，不等它会读到与渲染器实际使用的旧尺寸不一致的 `el.clientWidth`。
+  await page.waitForTimeout(400)
+  await waitForNextRenderFrame(page)
+}
+
+async function stageBox(page: Page): Promise<{ width: number; height: number; left: number; top: number }> {
+  return page.evaluate(() => {
+    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
+    const rect = el.getBoundingClientRect()
+    return { width: el.clientWidth, height: el.clientHeight, left: rect.left, top: rect.top }
+  })
+}
+
+/** 取画面右下角一点当背景色代表——HUD（进度条/分数/连击数）观察到集中在左上与底部居中一带
+ *  （云端截图实测过，见 `.tmp/39d-fix-r1.md`），右下角这一点在三个夹具的最小化版式下持续保持空。
+ *  左上角曾经是本函数的取样点，实测正好落在 HUD 进度条上，导致"背景色"本身就不是背景色，
+ *  所有"与背景不同"的判据全盘失真——右下角改动后不再复现。 */
+async function sampleBackground(decoded: { getPixel: (x: number, y: number) => [number, number, number, number]; width: number; height: number }, box: { left: number; top: number; width: number; height: number }): Promise<[number, number, number, number]> {
+  return decoded.getPixel(Math.round(box.left + box.width - 10), Math.round(box.top + box.height - 10))
+}
+
+function isDifferentFromBackground(p: [number, number, number, number], bg: [number, number, number, number]): boolean {
+  const dist = Math.abs(p[0] - bg[0]) + Math.abs(p[1] - bg[1]) + Math.abs(p[2] - bg[2])
+  return dist > 40 && p[3] > 200
+}
+
+/** 39d 修复：见 `tests/39d-osu-legacy-texture-sizes.spec.ts` 同名函数头注释——暂停后再 seek 是
+ *  确定性的，播放态下 seek 到物件自己的时刻后游戏会继续按真实时间流逝，taiko/mania 容易漂过
+ *  判定/淡出窗口（云端实测过，见 `.tmp/39d-fix-r1.md`）。 */
+async function pauseGameplay(page: Page): Promise<void> {
+  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
+  await waitForNextRenderFrame(page)
+}
+
+test('默认皮肤（未导入任何 .osk）：osu 命中圈直径仍是改动前的纯几何公式 2*radius*scale', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importOszAndStart(page, buildOsuFixtureOsz(), 'fixture-39d-osu-default.osz')
+
+  const box = await stageBox(page)
+  const transform = createOsuPlayfieldTransform(box.width, box.height)
+  const canvasPos = transform.toCanvas(OSU_CIRCLE.x, OSU_CIRCLE.y)
+  const clientX = box.left + canvasPos.x
+  const clientY = box.top + canvasPos.y
+
+  await pauseGameplay(page)
+  await seekToTrackTime(page, OSU_CIRCLE.timeMs)
+  await waitForNextRenderFrame(page)
+  const png = await page.screenshot()
+  writeVisualPng('default-osu', png)
+  const decoded = decodePng(png)
+
+  const radius = csToRadius(4)
+  const expectedDiameter = 2 * radius * transform.scale
+  const bg = await sampleBackground(decoded, box)
+
+  // 默认命中圈是四层同心圆渐变（`hitcircleBody()`，`src/skin/svg/osuTextures.ts`：深填充→亮渐变→
+  // 暗渐变→深填充），圆心正上方还叠着连击数字——沿圆心那一行扫描会穿过好几种不同颜色（渐变本身
+  // +数字），不管是「连续同色游程」还是「比对某一层的精确颜色」都会被中间的颜色切换打断，量出腰斩
+  // 的假直径（云端实测过两种做法都踩过，见 `.tmp/39d-fix-r1.md`）。改成「跨度」——最左命中像素到
+  // 最右命中像素，中间允许颜色不连续，圆心那一行只有命中圈这一个形状，不会跟别的东西连成假跨度。
+  const y = Math.round(clientY)
+  const scanMargin = Math.max(40, expectedDiameter)
+  const xStart = Math.max(0, Math.round(clientX - scanMargin))
+  const xEnd = Math.min(decoded.width - 1, Math.round(clientX + scanMargin))
+  const run = scanHorizontalSpan(decoded, y, xStart, xEnd, (p) => isDifferentFromBackground(p, bg))
+
+  expect(run, `y=${y} 一整行应扫到与背景 ${bg} 不同的命中圈像素，实际没扫到`).not.toBeNull()
+  const actualDiameter = run!.end - run!.start + 1
+  const tolerancePx = Math.max(4, transform.scale * 4)
+  expect(
+    Math.abs(actualDiameter - expectedDiameter) <= tolerancePx,
+    `未导入皮肤时命中圈直径应 ≈ ${expectedDiameter.toFixed(1)}px（改动前的几何公式 2*radius(${radius.toFixed(2)})*scale(${transform.scale.toFixed(3)})，不变），实际 ${actualDiameter}px（游程 ${run!.start}-${run!.end}）——说明默认皮肤路径被新公式影响了，这是回归`,
+  ).toBe(true)
+
+  // 39d 修复轮 3 核实方指出的守护缺口 N1：中心行的"跨度"量出的是外接正方形的宽，圆被裁成正方形
+  // 之后中心行的量出的宽度不变，量不出"这个形状还是不是圆"——核实方拔线（两个桥接层改成
+  // `crop(raw, scale ?? 1, ...)`，重现首轮的方块回归）在 39d-default 三条 + gameplay-four-modes
+  // 四条上 7/7 全绿，证明这条防线是空的。改成额外探一个"在外接正方形内、但在圆外"的角点——
+  // 圆心沿 45° 方向偏移 0.48*diameter：距圆心 0.48*diameter*√2≈0.679*diameter，超过半径
+  // （0.5*diameter）在圆外应为背景色；若被裁成方块，这个点仍在方块范围内，会被填充。
+  const cornerOffset = 0.48 * expectedDiameter
+  const cornerX = Math.round(clientX + cornerOffset)
+  const cornerY = Math.round(clientY + cornerOffset)
+  const cornerPixel = decoded.getPixel(cornerX, cornerY)
+  expect(
+    isDifferentFromBackground(cornerPixel, bg),
+    `圆心 45° 方向偏移 0.48*直径 的角点 (${cornerX},${cornerY}) 应是背景色（真圆在此处已经在圆外），实际 ${cornerPixel}——若与背景不同说明形状被裁成了正方形，不再是圆`,
+  ).toBe(false)
+
+  expect(errors).toEqual([])
+})
+
+test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径仍是改动前的纯几何公式 barHeight*0.5', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importOszAndStart(page, buildTaikoFixtureOsz(), 'fixture-39d-taiko-default.osz')
+
+  const box = await stageBox(page)
+  const layout = computeTaikoLayout(box.width, box.height)
+
+  await pauseGameplay(page)
+  await seekToTrackTime(page, TAIKO_HIT.timeMs)
+  await waitForNextRenderFrame(page)
+  const png = await page.screenshot()
+  writeVisualPng('default-taiko', png)
+  const decoded = decodePng(png)
+
+  const expectedDiameter = layout.barHeight * 0.5
+
+  // 「与背景不同」这种宽判据会连带扫进左侧静态鼓面控件图（`TaikoPlayfieldRenderer.ts` 的
+  // `drumBody`/`drumRim`/`drumCentre`，同样满足"与背景不同"，与鼓点游程连成一片，云端实测过测出
+  // 近两倍的直径，见 `.tmp/39d-fix-r1.md`）——改成跟非默认皮肤那份 taiko spec 同一手法，比对
+  // 默认贴图外圈的精确颜色（`taikoDon()` 用 `TINT_BASE[1]` 填外圈，乘固定染色常量 `DON_TINT`，
+  // 见 `TaikoPlayfieldRenderer.ts:84`；静态鼓面控件图是另一套不吃这个 tint 的中性色，不会误命中）。
+  // `taikoDon()` 是同心两层（外圈 `TINT_BASE[1]`、内圈 `TINT_BASE[3]`，`src/skin/svg/taikoTextures.ts`）
+  // ——横向扫描线会穿过"外圈色-内圈色-外圈色"三段，只认外圈色会被内圈切成两段，两色求并集才是
+  // 连续的完整直径。
+  const donOuterHsl = parseHslTriplet(TINT_BASE[1])
+  const donOuterRgb = multiplyTint(hsl(donOuterHsl.h, donOuterHsl.s, donOuterHsl.l), { r: 0xe0, g: 0x33, b: 0x4d })
+  const donInnerHsl = parseHslTriplet(TINT_BASE[3])
+  const donInnerRgb = multiplyTint(hsl(donInnerHsl.h, donInnerHsl.s, donInnerHsl.l), { r: 0xe0, g: 0x33, b: 0x4d })
+  const isDonColour = (p: [number, number, number, number]) => {
+    const outer = Math.abs(p[0] - donOuterRgb.r) < 12 && Math.abs(p[1] - donOuterRgb.g) < 12 && Math.abs(p[2] - donOuterRgb.b) < 12 && p[3] > 200
+    const inner = Math.abs(p[0] - donInnerRgb.r) < 12 && Math.abs(p[1] - donInnerRgb.g) < 12 && Math.abs(p[2] - donInnerRgb.b) < 12 && p[3] > 200
+    return outer || inner
+  }
+
+  const centreX = Math.round(box.left + layout.hitTargetX)
+  const centreY = Math.round(box.top + layout.barTop + layout.barHeight / 2)
+  const scanMargin = Math.max(40, expectedDiameter)
+  const xStart = Math.max(0, Math.round(centreX - scanMargin))
+  const xEnd = Math.min(decoded.width - 1, Math.round(centreX + scanMargin))
+  const run = scanHorizontalRun(decoded, centreY, xStart, xEnd, isDonColour)
+
+  expect(run, `y=${centreY} 一整行应扫到默认鼓点外圈颜色 ${JSON.stringify(donOuterRgb)} 的连续游程，实际没扫到`).not.toBeNull()
+  const actualDiameter = run!.end - run!.start + 1
+  const tolerancePx = 4
+  expect(
+    Math.abs(actualDiameter - expectedDiameter) <= tolerancePx,
+    `未导入皮肤时鼓点直径应 ≈ ${expectedDiameter.toFixed(1)}px（改动前的几何公式 barHeight*0.5，不变），实际 ${actualDiameter}px（游程 ${run!.start}-${run!.end}）——说明默认皮肤路径被新公式影响了，这是回归`,
+  ).toBe(true)
+
+  // 39d 修复轮 3 守护缺口 N1（同 osu 用例头注释同一处道理）：中心行的游程量出的是外接正方形的宽，
+  // 分辨不出方块回归——加一个"圆心 45° 方向偏移 0.48*直径"的角点，真圆在此处应该已经在圆外
+  // （不是 don 色），方块会填满这个角。往右下偏移，避开画面左侧的静态鼓面控件图。
+  const cornerOffset = 0.48 * expectedDiameter
+  const cornerX = Math.round(centreX + cornerOffset)
+  const cornerY = Math.round(centreY + cornerOffset)
+  const cornerPixel = decoded.getPixel(cornerX, cornerY)
+  expect(
+    isDonColour(cornerPixel),
+    `圆心 45° 方向偏移 0.48*直径 的角点 (${cornerX},${cornerY}) 不应是鼓点颜色（真圆在此处已经在圆外），实际 ${cornerPixel}——若命中说明形状被裁成了正方形`,
+  ).toBe(false)
+
+  expect(errors).toEqual([])
+})
+
+test('默认皮肤（未导入任何 .osk）：mania 音符高度与 key 高度仍是改动前的写死常量 TAP_HEIGHT/KEY_STRIP_HEIGHT', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importOszAndStart(page, buildManiaFixtureOsz(), 'fixture-39d-mania-default.osz')
+
+  const box = await stageBox(page)
+  const gameScale = Math.min(box.width / 1024, box.height / 768)
+  const gameOffsetX = (box.width - 1024 * gameScale) / 2
+  const gameOffsetY = (box.height - 768 * gameScale) / 2
+
+  const LOGICAL_COLUMN_WIDTH = 90
+  const hitLineYLogical = 768 - (60 + 90)
+  const stageWidthLogical = LOGICAL_COLUMN_WIDTH * MANIA_KEYS
+  const startXLogical = (1024 - stageWidthLogical) / 2
+  const column0CentreXLogical = startXLogical + LOGICAL_COLUMN_WIDTH / 2
+
+  const centreXCanvas = Math.round(box.left + gameOffsetX + column0CentreXLogical * gameScale)
+  const hitLineYCanvas = Math.round(box.top + gameOffsetY + hitLineYLogical * gameScale)
+
+  // 音符高度：整拍网格上 seek 到位后，物件精确落在判定线上（同其它 39d mania 用例）。
+  await pauseGameplay(page)
+  await seekToTrackTime(page, MANIA_TAP_TIME_MS)
+  await waitForNextRenderFrame(page)
+  const notePng = await page.screenshot()
+  writeVisualPng('default-mania-note', notePng)
+  const noteDecoded = decodePng(notePng)
+  const noteBg = await sampleBackground(noteDecoded, box)
+
+  const expectedTapHeight = 22 * gameScale
+  const noteScanMargin = Math.max(40, expectedTapHeight)
+  const noteYStart = Math.max(0, Math.round(hitLineYCanvas - noteScanMargin))
+  // 下边界只到判定线为止（不含判定线本身），不再往下扫——key strip（anchor(0.5,0)，顶边正好贴
+  // 判定线往下长）与音符（anchor(0.5,0.5)，判定线是它的竖直中点）在判定线正下方是**同一段区间**，
+  // 两者都满足"与背景不同"，宽判据下会连成一条长游程，量出来的高度接近音符+key 两者之和（云端
+  // 实测过，见 `.tmp/39d-fix-r1.md`）。只扫判定线以上的音符上半段，量出的半高度乘 2 还原整高度。
+  const noteYEnd = Math.round(hitLineYCanvas) - 2
+  const noteRun = scanVerticalRun(noteDecoded, centreXCanvas, noteYStart, noteYEnd, (p) => isDifferentFromBackground(p, noteBg))
+  expect(noteRun, `x=${centreXCanvas} 一整列（判定线以上半段）应扫到音符（与背景 ${noteBg} 不同的颜色）连续游程，实际没扫到`).not.toBeNull()
+  const actualTapHeight = 2 * (hitLineYCanvas - noteRun!.start)
+  const tapTolerance = Math.max(4, gameScale * 4)
+  expect(
+    Math.abs(actualTapHeight - expectedTapHeight) <= tapTolerance,
+    `未导入皮肤时音符高度应 ≈ ${expectedTapHeight.toFixed(1)}px（改动前写死的 TAP_HEIGHT(22)*gameScale，不变），实际 ${actualTapHeight}px（游程 ${noteRun!.start}-${noteRun!.end}）——说明默认皮肤路径被新公式影响了，这是回归`,
+  ).toBe(true)
+
+  // key 高度：key strip 本身是时间无关的静态元素，但上一步暂停定格的音符仍然停在判定线上——它的
+  // 下半段与 key strip（顶边贴判定线往下长）在判定线正下方重叠，宽判据下会被扫成一条连续游程
+  // （同上一步的整治理由）。再往前 seek 一段（仍在暂停态，seek 依旧确定性）让音符滚出可见范围
+  // （`relative < -0.15` 的裁剪阈值，`ManiaPlayfieldRenderer.ts` `renderObjects` 开头那个判断），
+  // 画面上只剩 key strip。
+  await seekToTrackTime(page, MANIA_TAP_TIME_MS + 2000)
+  await waitForNextRenderFrame(page)
+  const keyPng = await page.screenshot()
+  writeVisualPng('default-mania-key', keyPng)
+  const keyDecoded = decodePng(keyPng)
+  const keyBg = await sampleBackground(keyDecoded, box)
+
+  const expectedKeyHeight = 36 * gameScale
+  const keyYStart = Math.max(0, hitLineYCanvas - 5)
+  const keyYEnd = Math.min(keyDecoded.height - 1, Math.round(hitLineYCanvas + Math.max(60, expectedKeyHeight + 20)))
+  const keyRun = scanVerticalRun(keyDecoded, centreXCanvas, keyYStart, keyYEnd, (p) => isDifferentFromBackground(p, keyBg))
+  expect(keyRun, `x=${centreXCanvas} 一整列应扫到 key strip（与背景 ${keyBg} 不同的颜色）连续游程，实际没扫到`).not.toBeNull()
+  const actualKeyHeight = keyRun!.end - keyRun!.start + 1
+  const keyTolerance = Math.max(4, gameScale * 4)
+  expect(
+    Math.abs(actualKeyHeight - expectedKeyHeight) <= keyTolerance,
+    `未导入皮肤时 key strip 高度应 ≈ ${expectedKeyHeight.toFixed(1)}px（改动前写死的 KEY_STRIP_HEIGHT(36)*gameScale，不变），实际 ${actualKeyHeight}px（游程 ${keyRun!.start}-${keyRun!.end}）——说明默认皮肤路径被新公式影响了，这是回归`,
+  ).toBe(true)
+
+  expect(errors).toEqual([])
+})

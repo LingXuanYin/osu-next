@@ -56,3 +56,15 @@ export function getSkinTextureSync(elementName: string): Texture {
   }
   return texture
 }
+
+/**
+ * 39d 号票：这个元素当前是否来自导入的 legacy 皮肤（谱面层/玩家层），而不是内置默认皮肤——
+ * currentSkin.getTextureScale?.(elementName) 只在真的从 legacy 层解析到这个元素时才返回
+ * 定义值（1 或 2，@2x 倍率），DefaultSkin 完全不实现这个可选方法，天然只在导入皮肤命中时
+ * 有定义值。调用方用这个信号分支：有定义值 => 按贴图自身显示尺寸画；undefined => 保留原有的
+ * 几何公式（不读贴图尺寸），对应官方"legacy 皮肤才按贴图尺寸画、lazer 默认皮肤走完全不同的
+ * 渲染类"这条真实架构区分。
+ */
+export function getSkinTextureScale(elementName: string): number | undefined {
+  return currentSkin.getTextureScale?.(elementName)
+}

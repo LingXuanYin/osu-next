@@ -5,6 +5,22 @@
 
 import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
+
+/** 官方 `WithMaximumSize` 的上限——只有 `LegacyCirclePiece` 系（`taiko-don`/`taiko-kat`/
+ *  `taiko-hit-overlay`/`taiko-big`/`taiko-big-overlay`）才裁，`max_circle_sprite_size=160`
+ *  （`LegacyCirclePiece.cs:26`）；`taiko-rollbody`（→`taiko-roll-middle`）与 `taiko-swell`
+ *  （→`spinner-osu`）**完全不裁**（`LegacyDrumRoll.cs:54,60`、`LegacySwell.cs:101` 全部裸
+ *  `GetTexture`，从未调用 `WithMaximumSize`）。 */
+function maxDisplaySizeFor(elementName: string): number {
+  switch (elementName) {
+    case 'taiko-rollbody':
+    case 'taiko-swell':
+      return Infinity
+    default:
+      return 160
+  }
+}
 
 const cache = new Map<string, Promise<Texture>>()
 const resolved = new Map<string, Texture>()
@@ -36,7 +52,14 @@ export function getSkinTexture(elementName: string): Promise<Texture> {
   }
 
   const promise = decodeImage(url).then((img) => {
-    const texture = Texture.from(img)
+    const rawTexture = Texture.from(img)
+    // 39d 修复轮 2：见 `src/modes/osu/skinTextureBridge.ts` 同一处头注释——裁切只对真的从导入
+    // 皮肤解析到的贴图生效，默认皮肤的 `RASTER_SCALE=3` 光栅化不是 legacy 的 `@2x`，`scale===
+    // undefined` 时不裁。taiko 默认鼓点因为裁到 160（比 osu 的 256 上限更小）此前裁得更狠，
+    // 圆形贴图裁掉外圈后中心只剩纯色方形区域，肉眼看起来像直角方块——A/B 实测复现，见
+    // `.tmp/39d-fix-r2.md`。
+    const scale = getSkinTextureScale(elementName)
+    const texture = scale === undefined ? rawTexture : cropTextureToMaxDisplaySize(rawTexture, scale, maxDisplaySizeFor(elementName))
     resolved.set(elementName, texture)
     return texture
   })
@@ -52,4 +75,16 @@ export function getSkinTextureSync(elementName: string): Texture {
     throw new Error(`taiko skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
   }
   return texture
+}
+
+/**
+ * 39d 号票：这个元素当前是否来自导入的 legacy 皮肤（谱面层/玩家层），而不是内置默认皮肤——
+ * currentSkin.getTextureScale?.(elementName) 只在真的从 legacy 层解析到这个元素时才返回
+ * 定义值（1 或 2，@2x 倍率），DefaultSkin 完全不实现这个可选方法，天然只在导入皮肤命中时
+ * 有定义值。调用方用这个信号分支：有定义值 => 按贴图自身显示尺寸画；undefined => 保留原有的
+ * 几何公式（不读贴图尺寸），对应官方"legacy 皮肤才按贴图尺寸画、lazer 默认皮肤走完全不同的
+ * 渲染类"这条真实架构区分。
+ */
+export function getSkinTextureScale(elementName: string): number | undefined {
+  return currentSkin.getTextureScale?.(elementName)
 }

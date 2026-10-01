@@ -29,9 +29,9 @@
 //      `InputCapture.ts`/`modes/catch/input.ts`/`modes/mania/input.ts` 共用同一份公式，
 //      不再是"用上一帧 `trackTimeMs` 近似"的至多一帧抖动。
 
-import { Container, Graphics, Sprite, Text } from 'pixi.js'
+import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
-import { getSkinTexture, getSkinTextureSync } from './skinTextureBridge.ts'
+import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
@@ -78,6 +78,9 @@ import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 /** `TaikoStrongableHitObject.STRONG_SCALE`——大音符比普通音符放大这个倍率，官方源码字面常量。 */
 const STRONG_SCALE = 1 / 0.65
 
+/** 官方 LegacyCirclePiece.cs circle_piece_size.Y——底色/overlay 各自显示尺寸相对这个基准做统一缩放。 */
+const CIRCLE_PIECE_BASE = 128
+
 const DON_TINT = 0xe0334d
 const KAT_TINT = 0x2f9fe0
 
@@ -101,6 +104,7 @@ export interface TaikoInputHandle {
 interface HitVisual {
   readonly container: Container
   readonly sprite: Sprite
+  readonly overlaySprite: Sprite
 }
 
 interface DrumRollVisual {
@@ -136,6 +140,18 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v))
 }
 
+/** 39d 修复轮 2：overlay 与大鼓贴图都是可选的（很多导入皮肤不提供，本仓默认皮肤完全没有）——
+ *  用 `getSkinTexture()` 的必得路径会在解析不到时抛错，这里包一层 try/catch，解析不到就返回
+ *  `null`（不是编码错误，是官方"这张图不存在"的正常路径，见 `LegacyCirclePiece.cs:53-64`
+ *  `getDrawableFor` 可能返回 `null` 的语义）。 */
+async function tryLoadOptionalTexture(elementName: string): Promise<Texture | null> {
+  try {
+    return await getSkinTexture(elementName)
+  } catch {
+    return null
+  }
+}
+
 export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   private readonly bar: Graphics
@@ -148,6 +164,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   private readonly hitPool: HitVisual[] = []
   private readonly hitAssigned = new Map<number, HitVisual>()
+  /** 39d 修复轮 2：overlay/大鼓是可选贴图，解析不到时值是 `null`——跟 `hitAssigned`/`hitPool`
+   *  这类"确定存在"的资源分开存，取值时要判空。只在 `create()` 里 await 一次，渲染帧内同步读。 */
+  private readonly optionalTextures: Map<string, Texture | null>
   private readonly drumRollPool: DrumRollVisual[] = []
   private readonly drumRollAssigned = new Map<number, DrumRollVisual>()
   private readonly swellPool: SwellVisual[] = []
@@ -182,9 +201,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.lastGateTrackTimeMs = -Infinity
   }
 
-  private constructor(stage: Container, initialWidth: number, initialHeight: number) {
+  private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>) {
     this.stage = stage
     this.layout = computeTaikoLayout(initialWidth, initialHeight)
+    this.optionalTextures = optionalTextures
 
     this.bar = new Graphics()
     this.hitTargetLine = new Graphics()
@@ -204,7 +224,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   static async create(stage: Container, initialWidth: number, initialHeight: number): Promise<TaikoPlayfieldRenderer> {
     await Promise.all([getSkinTexture('taiko-don'), getSkinTexture('taiko-kat'), getSkinTexture('taiko-rollbody'), getSkinTexture('taiko-swell')])
-    return new TaikoPlayfieldRenderer(stage, initialWidth, initialHeight)
+    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay']
+    const optionalTextures = new Map<string, Texture | null>()
+    await Promise.all(
+      optionalNames.map(async (name) => {
+        optionalTextures.set(name, await tryLoadOptionalTexture(name))
+      }),
+    )
+    return new TaikoPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures)
   }
 
   resize(width: number, height: number): void {
@@ -420,6 +447,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       const v = this.hitPool.pop()!
       v.container.destroy({ children: false })
       v.sprite.destroy()
+      v.overlaySprite.destroy()
     }
 
     for (const visual of this.drumRollAssigned.values()) this.releaseDrumRoll(visual)
@@ -489,23 +517,65 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     if (!visual) {
       visual = this.acquireHit()
       this.hitAssigned.set(obj.index, visual)
-      visual.sprite.texture = getSkinTextureSync(obj.hitType === 'centre' ? 'taiko-don' : 'taiko-kat')
-      visual.sprite.tint = obj.hitType === 'centre' ? DON_TINT : KAT_TINT
     }
+
+    // 39d 修复轮 2：大鼓（strong note）优先用 'taiko-big'/'taiko-big-overlay'，可选贴图缺失时
+    // 回落普通尺寸的 'taiko-don'/'taiko-kat'/'taiko-hit-overlay'（`LegacyCirclePiece.cs:53-64`
+    // "fallback to regular size if big version doesn't exist"）。
+    const normalBaseName = obj.hitType === 'centre' ? 'taiko-don' : 'taiko-kat'
+    const bigBaseTexture = obj.isStrong ? this.optionalTextures.get('taiko-big') ?? null : null
+    const baseElementName = bigBaseTexture ? 'taiko-big' : normalBaseName
+    const baseTexture = bigBaseTexture ?? getSkinTextureSync(normalBaseName)
+    visual.sprite.texture = baseTexture
+    visual.sprite.tint = obj.hitType === 'centre' ? DON_TINT : KAT_TINT
+
+    const overlayElementName = obj.isStrong ? 'taiko-big-overlay' : 'taiko-hit-overlay'
+    let overlayTexture = this.optionalTextures.get(overlayElementName) ?? null
+    // 大鼓的 overlay 也缺失时，跟底色同一条回落链：退到普通尺寸的 overlay。
+    if (obj.isStrong && !overlayTexture) overlayTexture = this.optionalTextures.get('taiko-hit-overlay') ?? null
+    const overlayElementNameForScale = obj.isStrong && this.optionalTextures.get('taiko-big-overlay') ? 'taiko-big-overlay' : 'taiko-hit-overlay'
 
     const x = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
     const diameter = this.layout.barHeight * (obj.isStrong ? 0.5 * STRONG_SCALE : 0.5)
+    // 39d 修复轮 3：官方 `c.Scale = DrawHeight/128` 是同一个缩放系数统一乘到每一层，但缩放前的
+    // 基准尺寸是这一层贴图自己的宽/高（可以不相等），不是强制正方形（`LegacyCirclePiece.cs`
+    // `Update()`，见 `.tmp/39d-verify-r1.md` 第四节第 1 条）。
+    const scaleFactor = diameter / CIRCLE_PIECE_BASE
+    const drumScale = getSkinTextureScale(baseElementName)
+    const drumBaseWidth = drumScale === undefined ? diameter : (baseTexture.width / drumScale) * scaleFactor
+    const drumBaseHeight = drumScale === undefined ? diameter : (baseTexture.height / drumScale) * scaleFactor
+
+    let overlayWidth = drumBaseWidth
+    let overlayHeight = drumBaseHeight
+    if (overlayTexture) {
+      const overlayScale = getSkinTextureScale(overlayElementNameForScale)
+      overlayWidth = overlayScale === undefined ? drumBaseWidth : (overlayTexture.width / overlayScale) * scaleFactor
+      overlayHeight = overlayScale === undefined ? drumBaseHeight : (overlayTexture.height / overlayScale) * scaleFactor
+      visual.overlaySprite.texture = overlayTexture
+      visual.overlaySprite.visible = true
+    } else {
+      visual.overlaySprite.visible = false
+    }
+
     visual.container.position.set(x, this.layout.barTop + this.layout.barHeight / 2)
 
     if (!obj.judged) {
       visual.sprite.alpha = 1
-      visual.sprite.width = visual.sprite.height = diameter
+      visual.sprite.width = drumBaseWidth
+      visual.sprite.height = drumBaseHeight
+      visual.overlaySprite.alpha = 1
+      visual.overlaySprite.width = overlayWidth
+      visual.overlaySprite.height = overlayHeight
     } else {
       const fadeMs = this.hitAnimations ? HIT_FADE_MS : obj.result === HitResult.Miss ? MISS_FADE_MS_ANIM_OFF : HIT_FADE_MS * 0.4
       const progress = clamp01((trackTimeMs - obj.time) / fadeMs)
       visual.sprite.alpha = 1 - progress
+      visual.overlaySprite.alpha = 1 - progress
       const bounce = this.hitAnimations && obj.result !== HitResult.Miss ? 1 + 0.25 * Math.sin(progress * Math.PI) : 1
-      visual.sprite.width = visual.sprite.height = diameter * bounce
+      visual.sprite.width = drumBaseWidth * bounce
+      visual.sprite.height = drumBaseHeight * bounce
+      visual.overlaySprite.width = overlayWidth * bounce
+      visual.overlaySprite.height = overlayHeight * bounce
       if (this.hitAnimations && obj.result !== HitResult.Miss) {
         visual.container.position.y = this.layout.barTop + this.layout.barHeight / 2 - 24 * Math.sin(progress * Math.PI)
       }
@@ -580,16 +650,21 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     const container = new Container()
     const sprite = new Sprite(getSkinTextureSync('taiko-don'))
+    const overlaySprite = new Sprite(getSkinTextureSync('taiko-don')) // 占位纹理，renderHit 里按需替换/隐藏
     sprite.anchor.set(0.5)
-    container.addChild(sprite)
+    overlaySprite.anchor.set(0.5)
+    overlaySprite.visible = false
+    container.addChild(sprite, overlaySprite) // overlay 加在后面，画在底色之上
     this.stage.addChild(container)
-    return { container, sprite }
+    return { container, sprite, overlaySprite }
   }
 
   private releaseHit(visual: HitVisual): void {
     visual.container.visible = false
     visual.container.position.y = 0
     visual.sprite.alpha = 1
+    visual.overlaySprite.visible = false
+    visual.overlaySprite.alpha = 1
     this.hitPool.push(visual)
   }
 

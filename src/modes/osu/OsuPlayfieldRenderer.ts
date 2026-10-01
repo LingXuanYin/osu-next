@@ -9,13 +9,14 @@
 // `sprite.destroy()` 用默认参数（不传 `{texture:true}`），绝不销毁 `skinTextureBridge` 缓存的
 // 共享 Texture。
 
-import { Container, Graphics, Sprite, Text } from 'pixi.js'
+import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
-import { getSkinTexture, getSkinTextureSync } from './skinTextureBridge.ts'
+import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { positionAtProgress } from '../../beatmap/sliderPath.ts'
 import { createOsuPlayfieldTransform, type PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
+import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
 
@@ -31,6 +32,29 @@ const FADE_OUT_MS = 200
 
 function rgbToPixiTint(rgb: { r: number; g: number; b: number }): number {
   return (rgb.r << 16) | (rgb.g << 8) | rgb.b
+}
+
+/** 39d 号票：命中圈 body/overlay 按官方 LegacyMainCirclePiece 规则算尺寸——贴图有从导入皮肤
+ *  解析到（getSkinTextureScale 返回定义值）时按贴图自身显示尺寸（已在加载期裁到 256）乘
+ *  (radius/OBJECT_RADIUS)*transform.scale；没有（走默认皮肤）时保留原有的纯几何公式
+ *  （2*radius*transform.scale，两个维度相同）。 */
+function legacyCircleElementSize(elementName: string, sprite: Sprite, radius: number, transformScale: number, fallbackDiameterPx: number): { width: number; height: number } {
+  const scale = getSkinTextureScale(elementName)
+  if (scale === undefined) return { width: fallbackDiameterPx, height: fallbackDiameterPx }
+  const factor = (radius / OBJECT_RADIUS) * transformScale
+  return { width: (sprite.texture.width / scale) * factor, height: (sprite.texture.height / scale) * factor }
+}
+
+/** 39d 修复轮 3：滑条头/尾的专属贴图是可选的（很多导入皮肤不提供，本仓默认皮肤完全没有）——
+ *  用 `getSkinTexture()` 的必得路径会在解析不到时抛错，这里包一层 try/catch，解析不到就返回
+ *  `null`（不是编码错误，是官方"这张图不存在，回落 hitcircle"的正常路径）。跟
+ *  `TaikoPlayfieldRenderer.ts` 的同名函数是同一个模式，独立复制一份。 */
+async function tryLoadOptionalTexture(elementName: string): Promise<Texture | null> {
+  try {
+    return await getSkinTexture(elementName)
+  } catch {
+    return null
+  }
 }
 
 interface CircleVisual {
@@ -55,6 +79,8 @@ interface SliderVisual {
   readonly ball: Sprite
   readonly follow: Sprite
   readonly arrow: Sprite
+  readonly tail: Sprite
+  readonly tailOverlay: Sprite
 }
 
 interface SpinnerVisual {
@@ -70,6 +96,8 @@ const TICK_RADIUS_CANVAS_BASE = 8 // 官方 DEFAULT_TICK_SIZE=16 直径，这里
 
 export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
+  /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。 */
+  private readonly optionalTextures: Map<string, Texture | null>
   private readonly freePool: CircleVisual[] = []
   private readonly assigned = new Map<number, CircleVisual>() // circle.index -> visual（含滑条头）
 
@@ -81,9 +109,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 
   private transform: PlayfieldTransform
 
-  private constructor(stage: Container, initialWidth: number, initialHeight: number) {
+  private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>) {
     this.stage = stage
     this.transform = createOsuPlayfieldTransform(initialWidth, initialHeight)
+    this.optionalTextures = optionalTextures
   }
 
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
@@ -100,7 +129,14 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       getSkinTexture('spinnerring'),
       getSkinTexture('spinnerglow'),
     ])
-    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight)
+    const optionalNames = ['sliderstartcircle', 'sliderstartcircleoverlay', 'sliderendcircle', 'sliderendcircleoverlay']
+    const optionalTextures = new Map<string, Texture | null>()
+    await Promise.all(
+      optionalNames.map(async (name) => {
+        optionalTextures.set(name, await tryLoadOptionalTexture(name))
+      }),
+    )
+    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures)
   }
 
   /** 画布尺寸变化时调用——重新构造 `PlayfieldTransform`（唯一换算点，见该文件头注释），
@@ -172,9 +208,15 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquireSlider()
         this.sliderAssigned.set(s.index, visual)
-        const tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
-        visual.ball.tint = tint
-        visual.arrow.tint = tint
+        // 39d 修复轮 3：滑条球/反向箭头不吃连击色（`LegacySliderBall.cs:91-95`、
+        // `LegacyReverseArrow.cs:71`，本仓修复轮 2 曾经把"吃连击色"当预期锁进 spec，是错的）。
+        // 滑条球只在皮肤声明 `AllowSliderBallTint: 1` 时才吃连击色，默认（含大多数导入皮肤）是
+        // 皮肤自己的 `SliderBall:` 颜色，本仓未解析该颜色键，缺省按官方同款缺省值白色处理。
+        // 反向箭头在导入皮肤路径下官方公式恒等于纯白（黑色分支只在贴图来自内置默认皮肤时可能触发，
+        // 与本仓讨论的导入皮肤场景无关）。
+        const allowSliderBallTint = currentSkin.getConfig<boolean>('AllowSliderBallTint') ?? false
+        visual.ball.tint = allowSliderBallTint ? rgbToPixiTint(currentSkin.getComboColour(s.comboIndex)) : 0xffffff
+        visual.arrow.tint = 0xffffff
       }
 
       this.updateSliderVisual(visual, s, trackTimeMs, transform)
@@ -215,10 +257,52 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.ticks.clear()
     for (const n of s.nested) {
       if (n.judged) continue
-      if (n.kind === 'tail') continue // 尾用命中圈同款外观即可（官方默认皮肤同样没有专门贴图）
+      if (n.kind === 'tail') continue // 尾走独立的 tail 渲染分支（见下方），不进 tick 矢量圈循环
       const p = transform.toCanvas(n.x, n.y)
       const r = TICK_RADIUS_CANVAS_BASE * transform.scale * (s.radius / 32) // 半径随 CS 粗略缩放，非官方精确公式
       visual.ticks.circle(p.x, p.y, r).stroke({ width: Math.max(1, r / 4), color: 0xffffff, alpha: bodyAlpha })
+    }
+
+    // 39d 修复轮 3：滑条尾——静态显示/隐藏（未判定时显示、判定后隐藏），尺寸公式与命中圈同构
+    // （复用 legacyCircleElementSize），贴图名 sliderendcircle 缺失时整体回落 hitcircle（耦合
+    // 决策，同滑条头，见 updateVisual 头注释）。不做预判淡入/pop 缩放动画（`SliderNestedEvent`
+    // 没有 preemptMs/fadeInMs，本轮范围收窄，回报里写明）。
+    const tailEvent = s.nested.find((n) => n.kind === 'tail')
+    if (tailEvent && !tailEvent.judged) {
+      visual.tail.visible = true
+      // 39d（D31）：尾 body 必须吃连击色，与头部对称。官方尾部是
+      // `new LegacyMainCirclePiece("sliderendcircle", false)`（`OsuLegacySkinTransformer.cs:185-187`），
+      // 与头部同一个类；该类 `LoadComplete()` 里 `accentColour.BindValueChanged` **只**给
+      // `CircleSprite.Colour` 赋值（`LegacyMainCirclePiece.cs:146`，另有 `KiaiGlowColour`），
+      // 全程没有任何 `OverlaySprite.Colour` ⇒ 官方规则是"body 染、overlay 不染"。
+      // 本仓头部已是"body 染 overlay 不染"（`:176`），尾部此前一处 `.tint` 都没有 ⇒ 同一条
+      // 滑条头尾不同色。这里逐帧设置（而不是放进 `acquireSlider()`）：`acquireSlider()` 拿不到
+      // `s.comboIndex`，且池化复用会串色；每帧重设同一值无害。
+      visual.tail.tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
+      const p = transform.toCanvas(tailEvent.x, tailEvent.y)
+      visual.tail.position.set(p.x, p.y)
+      visual.tailOverlay.position.set(p.x, p.y)
+      const priorityTailTexture = this.optionalTextures.get('sliderendcircle') ?? null
+      const tailBodyElementName = priorityTailTexture ? 'sliderendcircle' : 'hitcircle'
+      const tailOverlayTexture = priorityTailTexture ? this.optionalTextures.get('sliderendcircleoverlay') ?? null : getSkinTextureSync('hitcircleoverlay')
+      visual.tail.texture = priorityTailTexture ?? getSkinTextureSync('hitcircle')
+      const diameterCanvasPx = 2 * s.radius * transform.scale
+      const tailBodySize = legacyCircleElementSize(tailBodyElementName, visual.tail, s.radius, transform.scale, diameterCanvasPx)
+      visual.tail.width = tailBodySize.width
+      visual.tail.height = tailBodySize.height
+      if (tailOverlayTexture) {
+        visual.tailOverlay.visible = true
+        visual.tailOverlay.texture = tailOverlayTexture
+        const tailOverlayElementName = priorityTailTexture ? 'sliderendcircleoverlay' : 'hitcircleoverlay'
+        const tailOverlaySize = legacyCircleElementSize(tailOverlayElementName, visual.tailOverlay, s.radius, transform.scale, diameterCanvasPx)
+        visual.tailOverlay.width = tailOverlaySize.width
+        visual.tailOverlay.height = tailOverlaySize.height
+      } else {
+        visual.tailOverlay.visible = false
+      }
+    } else {
+      visual.tail.visible = false
+      visual.tailOverlay.visible = false
     }
 
     const showBallAndFollow = trackTimeMs >= s.startTime && trackTimeMs <= s.endTime
@@ -228,8 +312,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       const ball = ballPositionForRender(s, trackTimeMs)
       const pos = transform.toCanvas(ball.x, ball.y)
       const diameterCanvasPx = 2 * s.radius * transform.scale
+      const ballSize = legacyCircleElementSize('sliderball', visual.ball, s.radius, transform.scale, diameterCanvasPx)
       visual.ball.position.set(pos.x, pos.y)
-      visual.ball.width = visual.ball.height = diameterCanvasPx
+      visual.ball.width = ballSize.width
+      visual.ball.height = ballSize.height
       visual.follow.position.set(pos.x, pos.y)
       // 跟随圈跟踪时贴紧命中圈大小、未跟踪时放大到跟随区域大小（官方同款视觉提示：圈越大代表
       // 允许光标离开滑条球本体越远仍算跟踪）。
@@ -245,7 +331,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       const p = transform.toCanvas(nextRepeat.x, nextRepeat.y)
       visual.arrow.position.set(p.x, p.y)
       const diameterCanvasPx = 2 * s.radius * transform.scale
-      visual.arrow.width = visual.arrow.height = diameterCanvasPx * 0.5
+      const arrowSize = legacyCircleElementSize('reversearrow', visual.arrow, s.radius, transform.scale, diameterCanvasPx * 0.5)
+      visual.arrow.width = arrowSize.width
+      visual.arrow.height = arrowSize.height
       visual.arrow.rotation = arrowRotationAt(s, nextRepeat.x, nextRepeat.y)
     } else {
       visual.arrow.visible = false
@@ -265,10 +353,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const ball = new Sprite(getSkinTextureSync('sliderball'))
     const follow = new Sprite(getSkinTextureSync('sliderfollowcircle'))
     const arrow = new Sprite(getSkinTextureSync('reversearrow'))
-    for (const s of [ball, follow, arrow]) s.anchor.set(0.5)
+    const tail = new Sprite(getSkinTextureSync('hitcircle')) // 占位纹理，updateSliderVisual 里按需替换
+    const tailOverlay = new Sprite(getSkinTextureSync('hitcircleoverlay'))
+    for (const s of [ball, follow, arrow, tail, tailOverlay]) s.anchor.set(0.5)
     this.stage.addChildAt(body, 0) // 主体恒排在最底层，不挡命中圈/球
-    this.stage.addChild(ticks, ball, follow, arrow)
-    return { body, ticks, ball, follow, arrow }
+    this.stage.addChild(ticks, tail, tailOverlay, ball, follow, arrow) // 尾排在球/跟随圈/箭头之下，跟命中圈层序一致
+    return { body, ticks, ball, follow, arrow, tail, tailOverlay }
   }
 
   private releaseSlider(visual: SliderVisual): void {
@@ -277,6 +367,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.ball.visible = false
     visual.follow.visible = false
     visual.arrow.visible = false
+    visual.tail.visible = false
+    visual.tailOverlay.visible = false
     this.sliderFreePool.push(visual)
   }
 
@@ -353,9 +445,32 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const pos = transform.toCanvas(c.x, c.y)
     visual.container.position.set(pos.x, pos.y)
 
+    // 39d 修复轮 3：滑条头（`c.sliderRef !== null`）优先用 sliderstartcircle/sliderstartcircleoverlay，
+    // 缺失时整体回落 hitcircle/hitcircleoverlay（耦合决策，见 `OsuPlayfieldRenderer.ts` 顶部
+    // `tryLoadOptionalTexture` 附近的头注释——body 用了回落名时 overlay 也必须用回落名的 overlay，
+    // 不能各自独立回落）。普通圆圈（`sliderRef === null`）行为完全不变。
+    const isSliderHead = c.sliderRef !== null
+    const priorityHeadTexture = isSliderHead ? this.optionalTextures.get('sliderstartcircle') ?? null : null
+    const bodyElementName = priorityHeadTexture ? 'sliderstartcircle' : 'hitcircle'
+    const overlayElementName = priorityHeadTexture ? 'sliderstartcircleoverlay' : 'hitcircleoverlay'
+    const overlayTexture = priorityHeadTexture ? this.optionalTextures.get('sliderstartcircleoverlay') ?? null : getSkinTextureSync('hitcircleoverlay')
+    visual.body.texture = priorityHeadTexture ?? getSkinTextureSync('hitcircle')
+    if (overlayTexture) {
+      visual.overlay.texture = overlayTexture
+      visual.overlay.visible = true
+    } else {
+      // 官方：body 用了 sliderstartcircle 但对应的 sliderstartcircleoverlay 不存在时，overlay
+      // 干脆不显示（不是回落 hitcircleoverlay）——只有这一种组合会走到这个分支。
+      visual.overlay.visible = false
+    }
+
     const diameterCanvasPx = 2 * c.radius * transform.scale
-    visual.body.width = visual.body.height = diameterCanvasPx
-    visual.overlay.width = visual.overlay.height = diameterCanvasPx
+    const bodySize = legacyCircleElementSize(bodyElementName, visual.body, c.radius, transform.scale, diameterCanvasPx)
+    const overlaySize = legacyCircleElementSize(overlayElementName, visual.overlay, c.radius, transform.scale, diameterCanvasPx)
+    visual.body.width = bodySize.width
+    visual.body.height = bodySize.height
+    visual.overlay.width = overlaySize.width
+    visual.overlay.height = overlaySize.height
     visual.number.style.fontSize = diameterCanvasPx * 0.4
 
     if (!c.judged) {
@@ -380,8 +495,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.overlay.alpha = 1 - fadeOutProgress
       visual.number.alpha = 1 - fadeOutProgress
       const popScale = isMiss ? 1 + 0.15 * fadeOutProgress : 1 + 0.08 * fadeOutProgress
-      visual.body.width = visual.body.height = diameterCanvasPx * popScale
-      visual.overlay.width = visual.overlay.height = diameterCanvasPx * popScale
+      visual.body.width = bodySize.width * popScale
+      visual.body.height = bodySize.height * popScale
+      visual.overlay.width = overlaySize.width * popScale
+      visual.overlay.height = overlaySize.height * popScale
     }
   }
 
@@ -415,6 +532,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.overlay.alpha = 1
     visual.approach.alpha = 1
     visual.approach.visible = true
+    visual.overlay.visible = true
     visual.number.alpha = 1
     this.freePool.push(visual)
   }
@@ -448,6 +566,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.ball.destroy()
       visual.follow.destroy()
       visual.arrow.destroy()
+      visual.tail.destroy()
+      visual.tailOverlay.destroy()
     }
 
     for (const visual of this.spinnerAssigned.values()) this.releaseSpinner(visual)

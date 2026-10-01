@@ -12,7 +12,7 @@
 
 import { Container, Sprite } from 'pixi.js'
 import { ManiaRuleset, type ManiaColumnObject, type ManiaInputEvent } from './ManiaRuleset.ts'
-import { getSkinTexture, getSkinTextureSync } from './skinTextureBridge.ts'
+import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { columnScreenXFromWidths, sliceStageColumnWidths, stageAndLocalColumn, stageWidthFromColumnWidths } from './columns.ts'
 import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
 import type { LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
@@ -58,6 +58,11 @@ interface Layout {
   readonly stages: readonly StageBox[]
   readonly hitLineYLogical: number
   readonly scrollLengthLogical: number
+  /** 官方 `WidthForNoteHeightScale`（`LegacyNotePiece.cs` 的 `widthForNoteHeightScale`）——
+   *  皮肤没有声明这个键时解码器填 0（哨兵值，见 `legacyManiaSkinDecoder.ts` 头注释同类字段的
+   *  惯例），这里统一成 `null` 表示"未设置"，消费方回落列宽（对齐官方 `?? DrawWidth`）。
+   *  单位是逻辑单位（跟 `columnWidthsLogical` 同一套坐标系），乘 `gameScale` 才是画布像素。 */
+  readonly noteHeightScaleOverrideLogical: number | null
 }
 
 /**
@@ -110,7 +115,22 @@ function createLayout(
   const hitLineYLogical = GAME_AREA_SIZE.height - hitPositionLogical
   const scrollLengthLogical = hitLineYLogical - STAGE_TOP_MARGIN
 
-  return { gameScale, gameOffsetX, gameOffsetY, stages, hitLineYLogical, scrollLengthLogical }
+  // 39d 修复轮 2：官方 `WidthForNoteHeightScale` 的真实回落链在 `LegacySkin.cs:147-150`
+  // （`GetConfig` 对这个 lookup 的分支）——`width = existing.WidthForNoteHeightScale; if (width <= 0)
+  // width = existing.MinimumColumnWidth;`——只要皮肤配置存在（即已导入皮肤，`skinManiaConfig`
+  // 非 null），这个查询就永远不会是"未声明"，没声明时回落的是全体列宽的最小值
+  // （`MinimumColumnWidth => ColumnWidth.Min()`），不是当前这一列自己的列宽。`LegacyNotePiece.cs`
+  // 的 `?? DrawWidth` 只在完全没有导入皮肤（`skin.GetConfig` 返回 null，对应本仓 `skinManiaConfig
+  // === null`）时才触发，这正是本仓自己的默认几何分支（`getSkinTextureScale===undefined`），跟本
+  // 字段互不相交。等宽列夹具下 `minimumColumnWidth === columnWidthLogical` 数值上不可区分，
+  // 但公式必须钉在官方这条链上，不能靠巧合的数值相等偷懒。
+  const noteHeightScaleOverrideLogical = skinManiaConfig
+    ? skinManiaConfig.widthForNoteHeightScale > 0
+      ? skinManiaConfig.widthForNoteHeightScale
+      : skinManiaConfig.minimumColumnWidth
+    : null
+
+  return { gameScale, gameOffsetX, gameOffsetY, stages, hitLineYLogical, scrollLengthLogical, noteHeightScaleOverrideLogical }
 }
 
 function toCanvas(layout: Layout, xLogical: number, yLogical: number): { x: number; y: number } {
@@ -311,8 +331,19 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
         const pos = toCanvas(this.layout, centreXLogical, yLogical)
         visual.sprite.position.set(pos.x, pos.y)
-        visual.sprite.width = columnWidthLogical * this.layout.gameScale * 0.9
-        visual.sprite.height = TAP_HEIGHT * this.layout.gameScale
+        const tapScale = getSkinTextureScale('mania-note-normal')
+        const tapTexture = visual.sprite.texture
+        // 39d 修复轮 2：导入 legacy 皮肤时官方 note 宽度恒等于列宽（`LegacyNotePiece.cs` 的
+        // `DrawWidth`，见本文件 createLayout() 附近头注释），本仓的 0.9 系数没有官方出处，只在
+        // "没有导入皮肤"（tapScale undefined，走原有默认几何）时保留，避免改变默认皮肤观感。
+        const tapWidth = tapScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.9 : columnWidthLogical * this.layout.gameScale
+        visual.sprite.width = tapWidth
+        if (tapScale === undefined || tapTexture.width === 0) {
+          visual.sprite.height = TAP_HEIGHT * this.layout.gameScale
+        } else {
+          const noteHeightBasisLogical = this.layout.noteHeightScaleOverrideLogical ?? columnWidthLogical
+          visual.sprite.height = noteHeightBasisLogical * this.layout.gameScale * (tapTexture.height / tapTexture.width)
+        }
         visual.sprite.tint = tint
         visual.sprite.alpha = o.judged ? Math.max(0, 1 - (trackTimeMs - o.time) / FADE_OUT_MS) : 1
       } else {
@@ -339,14 +370,33 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         const tailPos = toCanvas(this.layout, centreXLogical, tailYLogical)
         const bodyHeight = Math.max(HOLD_MIN_HEIGHT, Math.abs(headPos.y - tailPos.y))
 
+        const headScale = getSkinTextureScale('mania-note-head')
+        const headTexture = visual.head.texture
+        const headWidth = headScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.9 : columnWidthLogical * this.layout.gameScale
         visual.head.position.set(headPos.x, headPos.y)
-        visual.head.width = columnWidthLogical * this.layout.gameScale * 0.9
-        visual.head.height = TAP_HEIGHT * this.layout.gameScale
+        visual.head.width = headWidth
+        if (headScale === undefined || headTexture.width === 0) {
+          visual.head.height = TAP_HEIGHT * this.layout.gameScale
+        } else {
+          const headHeightBasisLogical = this.layout.noteHeightScaleOverrideLogical ?? columnWidthLogical
+          visual.head.height = headHeightBasisLogical * this.layout.gameScale * (headTexture.height / headTexture.width)
+        }
+        const tailScale = getSkinTextureScale('mania-note-tail')
+        const tailTexture = visual.tail.texture
+        const tailWidth = tailScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.9 : columnWidthLogical * this.layout.gameScale
         visual.tail.position.set(tailPos.x, tailPos.y)
-        visual.tail.width = columnWidthLogical * this.layout.gameScale * 0.9
-        visual.tail.height = TAP_HEIGHT * this.layout.gameScale
+        visual.tail.width = tailWidth
+        if (tailScale === undefined || tailTexture.width === 0) {
+          visual.tail.height = TAP_HEIGHT * this.layout.gameScale
+        } else {
+          const tailHeightBasisLogical = this.layout.noteHeightScaleOverrideLogical ?? columnWidthLogical
+          visual.tail.height = tailHeightBasisLogical * this.layout.gameScale * (tailTexture.height / tailTexture.width)
+        }
         visual.body.position.set(headPos.x, Math.min(headPos.y, tailPos.y))
-        visual.body.width = columnWidthLogical * this.layout.gameScale * 0.8
+        // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.8 折扣，`LegacyBodyPiece.cs:90-92` +
+        // `DrawableHoldNote.cs:106-112`），默认皮肤保留既有的 ×0.8（本仓自己的默认几何设计）。
+        const bodyScale = getSkinTextureScale('mania-note-body')
+        visual.body.width = bodyScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.8 : columnWidthLogical * this.layout.gameScale
         visual.body.height = bodyHeight
         const alpha = o.tailJudged ? Math.max(0, 1 - (trackTimeMs - o.tailTime) / FADE_OUT_MS) : o.isHolding ? 1 : 0.85
         visual.head.tint = tint
@@ -388,10 +438,15 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       const centreXLogical = box.leftLogical + columnScreenXFromWidths(local, box.columnWidthsLogical)
       const pos = toCanvas(this.layout, centreXLogical, this.layout.hitLineYLogical)
       sprite.position.set(pos.x, pos.y)
-      sprite.width = (box.columnWidthsLogical[local] ?? 0) * this.layout.gameScale * 0.9
-      sprite.height = KEY_STRIP_HEIGHT * this.layout.gameScale
       const pressed = holding.has(column)
-      sprite.texture = getSkinTextureSync(pressed ? 'mania-key-pressed' : 'mania-key')
+      const keyElementName = pressed ? 'mania-key-pressed' : 'mania-key'
+      sprite.texture = getSkinTextureSync(keyElementName)
+      const keyScale = getSkinTextureScale(keyElementName)
+      const keyColumnWidthLogical = box.columnWidthsLogical[local] ?? 0
+      // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.9 折扣，`LegacyKeyArea.cs:55-56`），默认皮肤
+      // 保留既有的 ×0.9（本仓自己的默认几何设计，非官方数字）。
+      sprite.width = keyScale === undefined ? keyColumnWidthLogical * this.layout.gameScale * 0.9 : keyColumnWidthLogical * this.layout.gameScale
+      sprite.height = keyScale === undefined ? KEY_STRIP_HEIGHT * this.layout.gameScale : (sprite.texture.height / keyScale) * this.layout.gameScale
     }
   }
 

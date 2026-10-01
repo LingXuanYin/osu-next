@@ -15,6 +15,33 @@
 
 import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
+
+/** 官方 `WithMaximumSize`/`GetAnimation(maxSize:...)` 的上限，逐元素对齐——**不是一律 256**（39d
+ *  修复轮 3 修正的回归：之前误把跟随圈裁到 256、把从不裁切的转盘贴图也裁到 256，外圈裁掉后中心
+ *  被几何公式拉伸铺满，是可见的视觉损坏，见 `.tmp/39d-verify-r1.md` 第二节）。
+ *  - `hitcircle`/`hitcircleoverlay`/`approachcircle`/`reversearrow`/`sliderstartcircle(+overlay)`/
+ *    `sliderendcircle(+overlay)`：`OsuHitObject.OBJECT_DIMENSIONS*2=256`
+ *    （`LegacyMainCirclePiece.cs:54,80,87,98`、`LegacyApproachCircle.cs:27`、
+ *    `LegacyReverseArrow.cs:51`——滑条头/尾复用 `LegacyMainCirclePiece`，同一个 256）。
+ *  - `sliderball`/`sliderfollowcircle`：`OsuLegacySkinTransformer.MAX_FOLLOW_CIRCLE_AREA_SIZE
+ *    = OBJECT_DIMENSIONS*3=384`（`OsuLegacySkinTransformer.cs:38,167`——两者共用同一个上限常量，
+ *    `LegacySliderBall.cs:39,45,48` 与 `SliderFollowCircle` case 各自调用同一个 `MAX_FOLLOW_CIRCLE_AREA_SIZE`）。
+ *  - `spinnerdisc`/`spinnerring`/`spinnerglow`：**完全不裁**（`LegacyNewStyleSpinner.cs:50-89`
+ *    全部是裸 `GetTexture(...)`，从未调用 `WithMaximumSize`）。 */
+function maxDisplaySizeFor(elementName: string): number {
+  switch (elementName) {
+    case 'sliderball':
+    case 'sliderfollowcircle':
+      return 384
+    case 'spinnerdisc':
+    case 'spinnerring':
+    case 'spinnerglow':
+      return Infinity
+    default:
+      return 256
+  }
+}
 
 const cache = new Map<string, Promise<Texture>>()
 /** 已经 resolve 完毕的纹理，供确定"这份纹理一定已经加载好"的调用方同步取值（比如渲染循环里
@@ -53,7 +80,17 @@ export function getSkinTexture(elementName: string): Promise<Texture> {
   }
 
   const promise = decodeImage(url).then((img) => {
-    const texture = Texture.from(img)
+    const rawTexture = Texture.from(img)
+    // 39d 修复轮 2：裁切只对**真的从导入皮肤解析到**的贴图生效（`getSkinTextureScale` 返回定义值）
+    // ——默认皮肤（`DefaultSkin`）的 SVG 贴图按 `RASTER_SCALE=3`（`src/skin/svg/primitives.ts`）
+    // 光栅化成比 authored 逻辑尺寸大 3 倍的原生像素，纯粹是内部提高清晰度的实现细节，不是官方
+    // legacy 皮肤概念里的 `@2x` scale；早期版本对 `scale=undefined` 落到 `?? 1` 后无差别裁切，
+    // 把默认命中圈（128 logical × 3 = 384 原生像素）按 256 上限硬裁掉外圈——圆形贴图裁掉外圈之后
+    // 中心剩下的方形区域刚好落在纯色填充范围内，肉眼看起来像"直角方块"，taiko 默认鼓点（
+    // 128×3=384 裁到 160，裁掉的比例更狠）比 osu（裁到 256）更明显。云端 A/B 实测确认：纯 HEAD
+    // 是正常圆形，本文件这处改动落地后变成方块，见 `.tmp/39d-fix-r2.md`。
+    const scale = getSkinTextureScale(elementName)
+    const texture = scale === undefined ? rawTexture : cropTextureToMaxDisplaySize(rawTexture, scale, maxDisplaySizeFor(elementName))
     resolved.set(elementName, texture)
     return texture
   })
@@ -73,4 +110,16 @@ export function getSkinTextureSync(elementName: string): Texture {
     throw new Error(`skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
   }
   return texture
+}
+
+/**
+ * 39d 号票：这个元素当前是否来自导入的 legacy 皮肤（谱面层/玩家层），而不是内置默认皮肤——
+ * currentSkin.getTextureScale?.(elementName) 只在真的从 legacy 层解析到这个元素时才返回
+ * 定义值（1 或 2，@2x 倍率），DefaultSkin 完全不实现这个可选方法，天然只在导入皮肤命中时
+ * 有定义值。调用方用这个信号分支：有定义值 => 按贴图自身显示尺寸画；undefined => 保留原有的
+ * 几何公式（不读贴图尺寸），对应官方"legacy 皮肤才按贴图尺寸画、lazer 默认皮肤走完全不同的
+ * 渲染类"这条真实架构区分。
+ */
+export function getSkinTextureScale(elementName: string): number | undefined {
+  return currentSkin.getTextureScale?.(elementName)
 }

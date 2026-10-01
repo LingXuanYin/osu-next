@@ -30,6 +30,17 @@
 // `KEY_TEXTURE_COLOUR` 不透明纯色（`legacyNames.ts:79` 的 `'mania-key': ['mania-key1']` 映射），
 // 在「皮肤几何」预测点采样应为该色，在「默认几何」预测点采样不应为该色（要么落进相邻窄列、要么
 // 落在判定线上方/下方的空白）。
+//
+// **changedExistingAssertions（39d 修复轮 3）**：原本靠 4 条 key strip 之间 0.1 倍列宽的天然间隙
+// 把它们切成 4 段独立游程，逐列比对宽度（旧：`expectedWidthsCanvasPx = SKIN_COLUMN_WIDTHS.map(w =>
+// w*0.9*gameScale)`）。39d 修复轮 3 把导入皮肤时 key 的宽度公式改成官方的整列宽（无 0.9
+// 折扣，`LegacyKeyArea.cs:55-56`）——4 条 key strip 从此严丝合缝地拼接成一整条（全部同色、零间隙），
+// 逐列切分从像素上不再可能：任何两种「内部分配方式各不相同、但列宽总和相同」的假设在渲染出的像素上
+// 完全无法区分（这是"颜色统一 + 零间隙"的代数必然，不是实现疏漏）。
+// 改为**测总跨度的左右边界**——探针点卡在"皮肤版式跨度内、其余两种候选版式跨度外"的位置，同时能
+// 分辨"完全没导入皮肤的本仓默认版式（360 宽）"与"导入皮肤但没 [Mania] 段的官方旧版默认版式
+// （192 宽）"这两种误判。逐列内部数值是否读对，由 `tests/39d-mania-legacy-texture-sizes.spec.ts`
+// 的 note 宽度用例（用不等列宽夹具、比对某一列自己的渲染宽度）覆盖，不是本文件重复的范围。
 
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
@@ -69,35 +80,17 @@ function columnScreenXFromWidths(localColumn: number, widths: readonly number[])
   return x + (widths[localColumn] ?? 0) / 2
 }
 
-/** key strip 渲染宽度是列逻辑宽度的 0.9 倍、居中（`ManiaPlayfieldRenderer.ts:391`
- *  `sprite.width = columnWidthsLogical[local] * gameScale * 0.9`），列间因此天然留有 0.1 倍列宽的
- *  空隙——扫一行像素时相邻列的 key strip 不会连成一片，可以按「连续同色游程」精确切出每一列的
- *  真实渲染宽度，而不是只在预测的单点上采样（单点采样分辨不出「列宽算错但采样点仍落在某个 key
- *  strip 内」这种情况，F1 核实结论）。 */
-function scanKeyStripRuns(
+/** 39d 修复轮 3：导入皮肤时 4 条 key strip 严丝合缝拼接、零间隙、全部同色（见文件头
+ *  changedExistingAssertions 说明），逐列切分不再可能——改成在给定的画布 x 坐标上采样一个点，
+ *  判断它是不是 key 颜色。调用方用"卡在某个候选版式跨度内、其它候选版式跨度外"的探针点组合来
+ *  分辨到底是哪种版式在生效，而不是数游程条数。 */
+function isKeyColourAt(
   decoded: { getPixel: (x: number, y: number) => [number, number, number, number] },
+  x: number,
   y: number,
-  xStart: number,
-  xEnd: number,
   isKeyColour: (p: [number, number, number, number]) => boolean,
-): Array<{ start: number; end: number }> {
-  const runs: Array<{ start: number; end: number }> = []
-  const MERGE_GAP_PX = 3 // 画布缩放引入的抗锯齿边缘容差，不代表真实的列间隙
-  let runStart: number | null = null
-  let lastKeyX: number | null = null
-  for (let x = xStart; x <= xEnd; x++) {
-    const key = isKeyColour(decoded.getPixel(x, y))
-    if (key) {
-      if (runStart === null) runStart = x
-      lastKeyX = x
-    } else if (runStart !== null && lastKeyX !== null && x - lastKeyX > MERGE_GAP_PX) {
-      runs.push({ start: runStart, end: lastKeyX })
-      runStart = null
-      lastKeyX = null
-    }
-  }
-  if (runStart !== null && lastKeyX !== null) runs.push({ start: runStart, end: lastKeyX })
-  return runs
+): boolean {
+  return isKeyColour(decoded.getPixel(Math.round(x), y))
 }
 
 test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判定线与列的真实像素位置', async ({ page }) => {
@@ -147,26 +140,34 @@ test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判�
 
   // 修复轮 1（F1）：单点采样只能分辨判定线高度，分辨不出列宽——只拔掉 `ColumnWidth`（保留
   // `HitPosition`）时默认等宽版式在列 3 的单点采样仍会命中 key strip（核实方拔线 m1 实测）。
-  // 改扫判定线下方一整行像素，把 4 条 key strip 的连续同色游程按真实渲染宽度切出来，逐列比对皮肤
-  // 给出的 [32,32,32,192]（x768 空间，`ManiaPlayfieldRenderer.ts:391` 乘 0.9 后再乘 gameScale）——
-  // 这才是票面「断言真实像素列宽变了」要求的证据，等宽版式（4 列各 90*0.9）与它逐列都对不上。
+  //
+  // 39d 修复轮 3（changedExistingAssertions，见文件头注释）：4 条 key strip 现在无缝拼接、零间隙、
+  // 全部同色——逐列切游程比宽度不再可能。改成量"4 条 key strip 拼起来的总跨度"的左右边界，用卡在
+  // "皮肤版式跨度内、其余候选版式跨度外"的探针点分辨到底是哪种版式：
+  //   - 皮肤版式（本用例）：[368, 656)，宽 288（=32+32+32+192）。
+  //   - 本仓无皮肤默认：[332, 692)，宽 360（=90*4）——比皮肤版式左右各多出 36 个逻辑单位。
+  //   - 官方旧版默认（导入皮肤但缺 [Mania] 段）：[416, 608)，宽 192（=48*4）——比皮肤版式左右各
+  //     窄 48 个逻辑单位。
+  // 逐列内部数值（[32,32,32,192] 这个具体分配，而不只是总和 288）是否读对，由
+  // `tests/39d-mania-legacy-texture-sizes.spec.ts` 的 note 宽度用例覆盖（用不等列宽夹具比对某一列
+  // 自己的渲染宽度），不是本文件重复的范围。
   const scanY = Math.round(skinPoint.y)
-  const scanXStart = Math.max(0, Math.round(gameOffsetX))
-  const scanXEnd = Math.min(decoded.width - 1, Math.round(gameOffsetX + 1024 * gameScale))
-  const runs = scanKeyStripRuns(decoded, scanY, scanXStart, scanXEnd, isKeyColour)
-
-  expect(runs.length, `判定线下方 y=${scanY} 一整行应扫到 4 条 key strip 游程（对应 4 列），实际扫到 ${runs.length} 条：${JSON.stringify(runs)}`).toBe(4)
-
-  const expectedWidthsCanvasPx = SKIN_COLUMN_WIDTHS.map(w => w * 0.9 * gameScale)
-  const WIDTH_TOLERANCE_PX = Math.max(3, gameScale * 4) // 抗锯齿 + 采样行未必落在 sprite 竖直中点的容差
-  for (let i = 0; i < 4; i++) {
-    const run = runs[i]!
-    const actualWidth = run.end - run.start + 1
-    const expectedWidth = expectedWidthsCanvasPx[i]!
+  const EDGE_MARGIN_LOGICAL = 8 // 留够抗锯齿容差，同时小到不会跨进下一个候选版式的跨度
+  const probes: Array<{ label: string; xLogical: number; expectKey: boolean }> = [
+    { label: '皮肤跨度左边界内侧', xLogical: skinStartX + EDGE_MARGIN_LOGICAL, expectKey: true },
+    { label: '皮肤跨度左边界外侧（落在无皮肤默认跨度内）', xLogical: skinStartX - EDGE_MARGIN_LOGICAL, expectKey: false },
+    { label: '皮肤跨度右边界内侧', xLogical: skinStartX + 288 - EDGE_MARGIN_LOGICAL, expectKey: true },
+    { label: '皮肤跨度右边界外侧（落在无皮肤默认跨度内）', xLogical: skinStartX + 288 + EDGE_MARGIN_LOGICAL, expectKey: false },
+    { label: '皮肤跨度内、旧版默认跨度左侧之外', xLogical: 400, expectKey: true },
+    { label: '皮肤跨度内、旧版默认跨度右侧之外', xLogical: 620, expectKey: true },
+  ]
+  for (const probe of probes) {
+    const canvasPoint = toCanvas(probe.xLogical, skinHitLineY + 6)
+    const actual = isKeyColourAt(decoded, canvasPoint.x, scanY, isKeyColour)
     expect(
-      Math.abs(actualWidth - expectedWidth) <= WIDTH_TOLERANCE_PX,
-      `列 ${i} 真实渲染宽度应 ≈ ${expectedWidth.toFixed(1)}px（皮肤 ColumnWidth[${i}]=${SKIN_COLUMN_WIDTHS[i]} × 0.9 × gameScale=${gameScale.toFixed(3)}），实际 ${actualWidth}px（游程 ${run.start}-${run.end}）——若接近等宽版式的 ${(DEFAULT_LOGICAL_COLUMN_WIDTH * 0.9 * gameScale).toFixed(1)}px 说明列宽仍是默认值，皮肤 ColumnWidth 未生效`,
-    ).toBe(true)
+      actual,
+      `探针「${probe.label}」（逻辑 x=${probe.xLogical}，画布 x=${canvasPoint.x.toFixed(1)}）应${probe.expectKey ? '' : '不'}是 key strip 颜色，实际${actual ? '是' : '不是'}`,
+    ).toBe(probe.expectKey)
   }
 
   expect(errors).toEqual([])
@@ -221,23 +222,27 @@ test('已导入的旧版皮肤没有当前键位数的 [Mania] 段时，回落�
   const legacyPixel = decoded.getPixel(Math.round(legacyPoint.x), Math.round(legacyPoint.y))
   expect(isKeyColour(legacyPixel), `旧版默认几何预测点 (${legacyPoint.x.toFixed(1)},${legacyPoint.y.toFixed(1)}) 应采样到 key strip 颜色 ${KEY_TEXTURE_COLOUR}，实际 ${legacyPixel}`).toBe(true)
 
+  // 39d 修复轮 3（changedExistingAssertions，见文件头注释）：4 列这里本来就等宽（48 each），
+  // 「逐列内部分配」在这条用例里从一开始就无意义（4 个值全相等，没有"顺序读没读对"这回事）——
+  // 唯一有意义的判据是"总跨度落在旧版默认（192 宽）还是本仓无皮肤默认（360 宽）"，改成量总跨度
+  // 边界，跟上一条用例同一手法：
+  //   - 官方旧版默认（本用例）：[416, 608)，宽 192。
+  //   - 本仓无皮肤默认：[332, 692)，宽 360——比旧版默认左右各多出 84 个逻辑单位。
   const scanY = Math.round(legacyPoint.y)
-  const scanXStart = Math.max(0, Math.round(gameOffsetX))
-  const scanXEnd = Math.min(decoded.width - 1, Math.round(gameOffsetX + 1024 * gameScale))
-  const runs = scanKeyStripRuns(decoded, scanY, scanXStart, scanXEnd, isKeyColour)
-
-  expect(runs.length, `判定线下方 y=${scanY} 一整行应扫到 4 条 key strip 游程（对应 4 列），实际扫到 ${runs.length} 条：${JSON.stringify(runs)}`).toBe(4)
-
-  const expectedWidthCanvasPx = LEGACY_DEFAULT_COLUMN_WIDTHS[0] * 0.9 * gameScale
-  const defaultWidthCanvasPx = DEFAULT_LOGICAL_COLUMN_WIDTH * 0.9 * gameScale
-  const WIDTH_TOLERANCE_PX = Math.max(3, gameScale * 4)
-  for (let i = 0; i < 4; i++) {
-    const run = runs[i]!
-    const actualWidth = run.end - run.start + 1
+  const EDGE_MARGIN_LOGICAL = 8
+  const legacyProbes: Array<{ label: string; xLogical: number; expectKey: boolean }> = [
+    { label: '旧版默认跨度左边界内侧', xLogical: legacyStartX + EDGE_MARGIN_LOGICAL, expectKey: true },
+    { label: '旧版默认跨度左边界外侧（落在无皮肤默认跨度内）', xLogical: legacyStartX - EDGE_MARGIN_LOGICAL, expectKey: false },
+    { label: '旧版默认跨度右边界内侧', xLogical: legacyStartX + 192 - EDGE_MARGIN_LOGICAL, expectKey: true },
+    { label: '旧版默认跨度右边界外侧（落在无皮肤默认跨度内）', xLogical: legacyStartX + 192 + EDGE_MARGIN_LOGICAL, expectKey: false },
+  ]
+  for (const probe of legacyProbes) {
+    const canvasPoint = toCanvas(probe.xLogical, legacyHitLineY + 6)
+    const actual = isKeyColourAt(decoded, canvasPoint.x, scanY, isKeyColour)
     expect(
-      Math.abs(actualWidth - expectedWidthCanvasPx) <= WIDTH_TOLERANCE_PX,
-      `列 ${i} 真实渲染宽度应 ≈ ${expectedWidthCanvasPx.toFixed(1)}px（官方旧版默认 ColumnWidth=48 × 0.9 × gameScale=${gameScale.toFixed(3)}），实际 ${actualWidth}px（游程 ${run.start}-${run.end}）——若接近本仓无皮肤默认的 ${defaultWidthCanvasPx.toFixed(1)}px 说明仍在回落错误的版式`,
-    ).toBe(true)
+      actual,
+      `探针「${probe.label}」（逻辑 x=${probe.xLogical}，画布 x=${canvasPoint.x.toFixed(1)}）应${probe.expectKey ? '' : '不'}是 key strip 颜色，实际${actual ? '是' : '不是'}`,
+    ).toBe(probe.expectKey)
   }
 
   expect(errors).toEqual([])
