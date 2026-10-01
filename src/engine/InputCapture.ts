@@ -225,12 +225,21 @@ export class PointerButtonsTracker {
  * 传入命中的动作 id——供按键计数器（`KeyCounterStore`）消费；调用方只应在当前谱面是 osu! 时接这个
  * 回调（其余模式的按键计数走各自的 `attachModeSpecificInput` 通道，避免同一次物理按键被两条通道
  * 重复计数——见 `Gameplay.svelte` 接线处的注释）。
+ *
+ * `onActionRelease`（可选，24e 号票，同 `onAction` 先例）：某个 *click* 动作（`leftButton`/
+ * `rightButton`）单独松开时调用一次，传入这个动作的 id 与时间戳——供滑条头"打头键"规则
+ * （`OsuRuleset` 的按键分别记区间）消费，是与 `emit('up', ...)` **并行**的独立信号，不是替代：
+ * 后者只在 `activeClickActions` 清空（全部松开）时发一次，语义不变；这个回调在**每一次**单个
+ * 点击动作退出激活时都调用一次（哪怕还有别的点击动作仍按着）——`releasedClickActions` 本来就是
+ * 精确的"这次松开事件让哪些动作退出激活"集合，见下方 `handleRelease`。调用方只应在当前谱面是
+ * osu! 时接这个回调（同 `onAction`）。
  */
 export function attachInputCapture(
   target: HTMLElement,
   clock: AudioClock,
   onPress: (press: InputPress) => void,
   onAction?: (actionId: string) => void,
+  onActionRelease?: (actionId: string, timeMs: number) => void,
 ): InputCaptureHandle {
   let lastCanvasX = 0
   let lastCanvasY = 0
@@ -264,8 +273,11 @@ export function attachInputCapture(
     lastCanvasY = clientY - rect.top
   }
 
-  function emit(kind: InputPress['kind'], timeStampMs: number, actionId?: string): void {
-    onPress({ canvasX: lastCanvasX, canvasY: lastCanvasY, timeMs: correctedTrackTimeMs(timeStampMs, clock), kind, actionId })
+  function emit(kind: InputPress['kind'], timeStampMs: number, actionId?: string, precomputedCorrectedMs?: number): void {
+    // 24e 号票修复轮 2：`precomputedCorrectedMs`——`handleRelease` 需要让合并 'up' 与它同一次
+    // 松开事件触发的 'actionUp'（`onActionRelease`）共用同一个 `correctedTrackTimeMs` 结果，
+    // 不重新算一次（见该处注释）；其余调用方不传，行为不变。
+    onPress({ canvasX: lastCanvasX, canvasY: lastCanvasY, timeMs: precomputedCorrectedMs ?? correctedTrackTimeMs(timeStampMs, clock), kind, actionId })
   }
 
   function handlePress(key: PhysicalKey | null, timeStampMs: number): void {
@@ -293,11 +305,20 @@ export function attachInputCapture(
     const releasedClickActions = released.filter((a) => CLICK_ACTIONS.has(a))
     if (releasedClickActions.length === 0) return
     for (const action of releasedClickActions) activeClickActions.delete(action)
+    // 24e 号票：`onActionRelease` 与下面的合并 `'up'` 门控是两条独立信号，这里先发精确的
+    // 单动作松开——每一个真的退出激活的动作都通知一次，不管 `activeClickActions` 是否清空
+    // （"另一个键仍按着"正是打头键规则需要区分的场景）。
+    // 24e 号票修复轮 2：`correctedTrackTimeMs` 只算这一次、下面的合并 `'up'`（如果要发）复用同一个
+    // 值——两次分别调用各自读一次内部时钟，微秒级漂移会让同一次松开事件产生的合并 'up' 与
+    // 'actionUp' 在回放录制里的相对顺序与现场投递顺序不一致（核实方核出过 0.1ms 的确定性顺序差，
+    // 见 `.tmp/24e-verify-r1.md` 第 4 节）。
+    const correctedMs = correctedTrackTimeMs(timeStampMs, clock)
+    for (const action of releasedClickActions) onActionRelease?.(action, correctedMs)
     // "'up' 只在持有集合清空时发一次"（25b 号票正文第 1 条）：`CursorTrack` 只有一条按下区间栈、
     // 不区分具体按键，握着 Z 再点一下 X 然后只松开 X，不能把区间闭掉——但这里的"持有集合"必须是
     // `activeClickActions`（只数 `leftButton`/`rightButton`），不能是 `tracker.isAnyHeld`（见上方
     // `activeClickActions` 声明处注释：那会被同时按着的 `smoke` 污染）。
-    if (activeClickActions.size === 0) emit('up', timeStampMs)
+    if (activeClickActions.size === 0) emit('up', timeStampMs, undefined, correctedMs)
   }
 
   const pointerButtons = new PointerButtonsTracker()

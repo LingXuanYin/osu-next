@@ -33,10 +33,55 @@ interface DownInterval {
   endDeliveredAtMs: number | null
 }
 
+/** 24e 号票：滑条跟随"打头键"规则需要区分左右动作，`primary`=leftButton、`secondary`=
+ *  rightButton（与 `inputBlockingGate.ts`/`Gameplay.svelte` 的 `GateAction` 同一套命名，不是
+ *  另起一套）。 */
+export type OsuTrackedAction = 'primary' | 'secondary'
+
 export class CursorTrack {
   private samples: CursorSample[] = []
   private downIntervals: DownInterval[] = []
+  /** 24e 号票：按键分别记的区间——与上面 `downIntervals`（合并"任意键"语义）完全并行、互不
+   *  影响：`recordDown`/`recordUp`/`isDownAt` 一个字都不改，转盘、非受限滑条跟踪继续读合并
+   *  区间。这两路只喂给 `isActionDownAt`/`earliestReleaseAt`，只有"滑条头限定键"判定
+   *  （`OsuRuleset.isValidTrackingKeyAt`）读它们。 */
+  private actionIntervals: Record<OsuTrackedAction, DownInterval[]> = { primary: [], secondary: [] }
   private nextSeq = 0
+
+  private static openInterval(list: DownInterval[], timeMs: number, deliveredAtMs: number): void {
+    const open = list[list.length - 1]
+    if (!open || open.end !== null) list.push({ start: timeMs, end: null, startDeliveredAtMs: deliveredAtMs, endDeliveredAtMs: null })
+  }
+
+  private static closeInterval(list: DownInterval[], timeMs: number, deliveredAtMs: number): void {
+    const open = list[list.length - 1]
+    if (open && open.end === null) {
+      open.end = timeMs
+      open.endDeliveredAtMs = deliveredAtMs
+    }
+  }
+
+  private static isDownAtIn(list: readonly DownInterval[], timeMs: number): boolean {
+    for (const iv of list) {
+      if (timeMs < iv.start) continue
+      if (iv.end === null || timeMs <= iv.end) return true
+    }
+    return false
+  }
+
+  private static trimIntervals(list: DownInterval[], beforeMs: number): DownInterval[] {
+    return list.filter((iv) => iv.end === null || iv.end >= beforeMs)
+  }
+
+  private static truncateIntervalsAfter(list: DownInterval[], targetMs: number): DownInterval[] {
+    return list
+      .filter((iv) => iv.startDeliveredAtMs <= targetMs)
+      .map((iv) =>
+        iv.endDeliveredAtMs === null || iv.endDeliveredAtMs > targetMs
+          ? { start: iv.start, end: null, startDeliveredAtMs: iv.startDeliveredAtMs, endDeliveredAtMs: null }
+          : iv,
+      )
+  }
 
   /** 记录一次光标位置采样（不改变按下状态）。`timeMs` 应当单调不减——若因为多个输入源交织
    *  收到一个比已知最新样本更早的时间戳，直接丢弃（避免破坏 `positionAt` 依赖的有序前提）。
@@ -51,17 +96,36 @@ export class CursorTrack {
 
   recordDown(x: number, y: number, timeMs: number, deliveredAtMs: number = timeMs): void {
     this.recordMove(x, y, timeMs, deliveredAtMs)
-    const open = this.downIntervals[this.downIntervals.length - 1]
-    if (!open || open.end !== null) this.downIntervals.push({ start: timeMs, end: null, startDeliveredAtMs: deliveredAtMs, endDeliveredAtMs: null })
+    CursorTrack.openInterval(this.downIntervals, timeMs, deliveredAtMs)
   }
 
   recordUp(x: number, y: number, timeMs: number, deliveredAtMs: number = timeMs): void {
     this.recordMove(x, y, timeMs, deliveredAtMs)
-    const open = this.downIntervals[this.downIntervals.length - 1]
-    if (open && open.end === null) {
-      open.end = timeMs
-      open.endDeliveredAtMs = deliveredAtMs
-    }
+    CursorTrack.closeInterval(this.downIntervals, timeMs, deliveredAtMs)
+  }
+
+  /** 24e 号票：单个动作（左/右）按下——与 `recordDown` 并行调用（`OsuRuleset.applyInput` 的
+   *  'down' 分支两个都调），不替代它。只在这里，不影响合并区间。 */
+  recordActionDown(action: OsuTrackedAction, timeMs: number, deliveredAtMs: number = timeMs): void {
+    CursorTrack.openInterval(this.actionIntervals[action], timeMs, deliveredAtMs)
+  }
+
+  /** 24e 号票：单个动作（左/右）松开——由新的 `'actionUp'` 输入事件驱动（见 `OsuRuleset.
+   *  applyInput`），与合并的 `recordUp`/`'up'` 是两条独立信号；`recordUp` 到达时会额外调用
+   *  `closeAllActions` 兜底关闭，见该方法头注释。 */
+  recordActionUp(action: OsuTrackedAction, timeMs: number, deliveredAtMs: number = timeMs): void {
+    CursorTrack.closeInterval(this.actionIntervals[action], timeMs, deliveredAtMs)
+  }
+
+  /** 24e 号票：合并 `'up'`（全部按键都松开）到达时的兜底——强制关闭两路按键分别记区间里
+   *  仍然开着的那些。防御 `InputCapture.ts` 的 `forceReleaseAll()`（暂停/失焦时只发一次合并
+   *  `'up'`，不逐个报告释放了哪个键，见该文件头注释）：没有这条兜底，暂停时按键分别记的区间
+   *  会永远开着——同 24bc"孤儿 up 不能被吞"同一教训，这次反过来是"孤儿区间不能不关"。
+   *  调用方（`OsuRuleset.applyInput` 的 `'up'` 分支）在 `recordUp` 之后紧接着调用，
+   *  用同一个 `timeMs`/`deliveredAtMs`。 */
+  closeAllActionsAt(timeMs: number, deliveredAtMs: number = timeMs): void {
+    this.recordActionUp('primary', timeMs, deliveredAtMs)
+    this.recordActionUp('secondary', timeMs, deliveredAtMs)
   }
 
   /** 任意历史时刻的光标位置——已知采样点之间线性插值，超出范围夹到最近端点。没有任何采样时
@@ -88,11 +152,43 @@ export class CursorTrack {
 
   /** 任意历史时刻是否处于"按下"状态（左右键/Z/X 任一，本仓不区分具体按键，见 OsuRuleset 头注释）。 */
   isDownAt(timeMs: number): boolean {
-    for (const iv of this.downIntervals) {
-      if (timeMs < iv.start) continue
-      if (iv.end === null || timeMs <= iv.end) return true
+    return CursorTrack.isDownAtIn(this.downIntervals, timeMs)
+  }
+
+  /** 24e 号票：任意历史时刻，指定的那一个动作（左/右）是否处于按下状态——只喂给"滑条头限定键"
+   *  判定，不是 `isDownAt` 的替代品（后者继续是"任意键"的合并判据，转盘等既有路径读的仍是它）。 */
+  isActionDownAt(action: OsuTrackedAction, timeMs: number): boolean {
+    return CursorTrack.isDownAtIn(this.actionIntervals[action], timeMs)
+  }
+
+  /** 24e 号票：`action` 从 `sinceMs` 起第一次"变为未按住"的最早时刻——等价官方
+   *  `SliderInputManager.timeToAcceptAnyKeyAfter` 的惰性版本（该字段存的是"发现另一个键在上一帧
+   *  未按住"那一刻的 `Time.Current`，本仓没有"帧"的概念，改成直接找覆盖 `sinceMs` 的那个区间
+   *  几时关闭——两者回答的是同一个问题："这个键从 sinceMs 开始，最早什么时候松开过"）。
+   *
+   *  返回值：
+   *  - `sinceMs` 本身没被覆盖（`sinceMs` 那一刻这个键本来就没按住）→ 返回 `sinceMs`，
+   *    即"从一开始就已解锁"；
+   *  - 覆盖 `sinceMs` 的区间已经关闭 → 返回它的 `end`（该区间关闭的那一刻起解锁，含端点本身，
+   *    调用方按 `t <= 解锁时刻` 仍限定、`t > 解锁时刻` 才解锁的口径比较，逐字对齐官方
+   *    `Time.Current <= timeToAcceptAnyKeyAfter.Value` 那一行的 `<=`）；
+   *  - 覆盖 `sinceMs` 的区间仍未关闭（从 `sinceMs` 起一直按到現在都没放）→ 返回 `null`，
+   *    表示"仍然限定"。
+   *
+   *  惰性计算、不存状态：不需要在 `seekTo()`/`truncateAfter()` 时单独清空，天然安全——依赖的
+   *  `actionIntervals` 本身已经是 seek 安全的（跟 `isDownAt`/`positionAt` 同一条不变量）。
+   *
+   *  不变量（下面 `break` 的正确性依赖它）：`actionIntervals[action]` 必须按 `start` 升序排列——
+   *  `recordActionDown` 总是 `push` 到数组末尾且只在没有开着的区间时才 push（新区间的 `start`
+   *  恒不早于上一个区间的 `start`），`trim`/`truncateAfter` 都用 `filter`/`map` 保序不重排，
+   *  所以这个前提在整个类的生命周期里恒成立。 */
+  earliestReleaseAt(action: OsuTrackedAction, sinceMs: number): number | null {
+    const list = this.actionIntervals[action]
+    for (const iv of list) {
+      if (iv.start > sinceMs) break // 区间按 start 升序；后面的都晚于 sinceMs，不可能覆盖它
+      if (iv.end === null || iv.end > sinceMs) return iv.end
     }
-    return false
+    return sinceMs
   }
 
   /** 尚未被消费、且发生时刻不晚于 `toInclusive` 的采样点，按记录顺序——转盘子步积分用它逐点
@@ -118,7 +214,9 @@ export class CursorTrack {
   /** 丢弃早于 `beforeMs` 的采样/已闭合的按下区间——调用方保证不会再查询这之前的时刻。 */
   trim(beforeMs: number): void {
     while (this.samples.length > 1 && this.samples[1]!.timeMs < beforeMs) this.samples.shift()
-    this.downIntervals = this.downIntervals.filter((iv) => iv.end === null || iv.end >= beforeMs)
+    this.downIntervals = CursorTrack.trimIntervals(this.downIntervals, beforeMs)
+    this.actionIntervals.primary = CursorTrack.trimIntervals(this.actionIntervals.primary, beforeMs)
+    this.actionIntervals.secondary = CursorTrack.trimIntervals(this.actionIntervals.secondary, beforeMs)
   }
 
   /**
@@ -158,13 +256,10 @@ export class CursorTrack {
     // 本身就落在被丢弃的未来里，不能捏造成"已经在 targetMs 松开"（那会在 re-feed 补上真实
     // recordUp 之前的这一小段错误地判定为"没有按住"）,唯一诚实的表达是"重新变成尚未闭合"，
     // 交给后续 `recordDown`/`recordUp` 的 re-feed 去正确续上（`recordDown` 见到未闭合区间时
-    // 不会重开一段新的，语义上与"一直按到现在"完全等价）。
-    this.downIntervals = this.downIntervals
-      .filter((iv) => iv.startDeliveredAtMs <= targetMs)
-      .map((iv) =>
-        iv.endDeliveredAtMs === null || iv.endDeliveredAtMs > targetMs
-          ? { start: iv.start, end: null, startDeliveredAtMs: iv.startDeliveredAtMs, endDeliveredAtMs: null }
-          : iv,
-      )
+    // 不会重开一段新的，语义上与"一直按到现在"完全等价）。24e 号票：两路按键分别记区间同一套
+    // 处理（`recordActionDown`/`recordActionUp` 见到未闭合区间时同样不会重开新的）。
+    this.downIntervals = CursorTrack.truncateIntervalsAfter(this.downIntervals, targetMs)
+    this.actionIntervals.primary = CursorTrack.truncateIntervalsAfter(this.actionIntervals.primary, targetMs)
+    this.actionIntervals.secondary = CursorTrack.truncateIntervalsAfter(this.actionIntervals.secondary, targetMs)
   }
 }

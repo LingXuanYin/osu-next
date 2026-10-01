@@ -102,3 +102,85 @@ test('samplesAfterSeq：fromInclusive 是固定下界，早于它的采样一概
   assert.deepEqual(got.map((s) => s.timeMs), [200, 300])
   assert.equal(got[0]!.timeMs, 200, '下界是闭区间，恰在下界上的采样要算进去')
 })
+
+// ---------------------------------------------------------------------------------------------
+// 24e 号票：按键分别记区间——与上面合并的 downIntervals/isDownAt 完全并行，只喂给"滑条头限定键"
+// 判定（OsuRuleset.isValidTrackingKeyAt）。
+// ---------------------------------------------------------------------------------------------
+
+test('isActionDownAt：按键分别记，互不影响；不碰合并的 isDownAt', () => {
+  const t = new CursorTrack()
+  t.recordActionDown('primary', 100)
+  t.recordActionDown('secondary', 150)
+  assert.equal(t.isActionDownAt('primary', 120), true)
+  assert.equal(t.isActionDownAt('secondary', 120), false, 'secondary 在 150 才按下')
+  assert.equal(t.isActionDownAt('secondary', 150), true)
+  // 合并区间完全没被这两次 recordActionDown 影响——因为 24e 的接线里 recordActionDown 总是与
+  // recordDown 成对调用，但这里单独测 CursorTrack 本身，就是要证明两条路径互不依赖。
+  assert.equal(t.isDownAt(120), false)
+})
+
+test('recordActionUp：只关自己那一路，另一个动作的区间不受影响', () => {
+  const t = new CursorTrack()
+  t.recordActionDown('primary', 100)
+  t.recordActionDown('secondary', 100)
+  t.recordActionUp('primary', 200)
+  assert.equal(t.isActionDownAt('primary', 250), false)
+  assert.equal(t.isActionDownAt('secondary', 250), true, 'secondary 没被关闭')
+})
+
+test('closeAllActionsAt：合并 up 到达时的兜底——强制关闭仍开着的两路按键分别记区间', () => {
+  const t = new CursorTrack()
+  t.recordActionDown('primary', 100)
+  t.recordActionDown('secondary', 120)
+  t.recordActionUp('primary', 150) // primary 已经正常关闭
+  t.closeAllActionsAt(300) // 模拟 forceReleaseAll：只知道"现在全松开了"，不知道具体是哪个键
+  assert.equal(t.isActionDownAt('primary', 400), false)
+  assert.equal(t.isActionDownAt('secondary', 400), false, 'secondary 靠兜底关闭，不是本来就关的')
+  // 已经关闭的 primary 区间不受影响（closeInterval 对已关闭区间是无操作）。
+  assert.equal(t.isActionDownAt('primary', 160), false)
+  assert.equal(t.isActionDownAt('secondary', 130), true, '兜底关闭之前，130 那一刻 secondary 确实按着')
+})
+
+test('earliestReleaseAt：sinceMs 那一刻本来就没按住 → 立即解锁（返回 sinceMs 本身）', () => {
+  const t = new CursorTrack()
+  t.recordActionDown('secondary', 500) // 500 之后才按，300 那一刻显然没按
+  assert.equal(t.earliestReleaseAt('secondary', 300), 300)
+})
+
+test('earliestReleaseAt：sinceMs 被覆盖、区间已关闭 → 返回关闭时刻', () => {
+  const t = new CursorTrack()
+  t.recordActionDown('secondary', 100)
+  t.recordActionUp('secondary', 700)
+  assert.equal(t.earliestReleaseAt('secondary', 300), 700)
+})
+
+test('earliestReleaseAt：sinceMs 被覆盖、区间从未关闭（一直按到现在）→ 返回 null（仍限定）', () => {
+  const t = new CursorTrack()
+  t.recordActionDown('secondary', 100)
+  assert.equal(t.earliestReleaseAt('secondary', 300), null)
+})
+
+test('earliestReleaseAt：解锁之后重新按下不影响解锁时刻——只看覆盖 sinceMs 的那一段何时结束', () => {
+  const t = new CursorTrack()
+  t.recordActionDown('secondary', 100)
+  t.recordActionUp('secondary', 700)
+  t.recordActionDown('secondary', 900) // 解锁之后重新按下，不应该让 earliestReleaseAt 的答案变化
+  assert.equal(t.earliestReleaseAt('secondary', 300), 700)
+})
+
+test('trim/truncateAfter：按键分别记区间跟合并区间一样被处理，不会无界增长也不会被 seek 弄错', () => {
+  const t = new CursorTrack()
+  t.recordActionDown('primary', 100)
+  t.recordActionUp('primary', 150)
+  t.recordActionDown('secondary', 200)
+  t.trim(180)
+  assert.equal(t.isActionDownAt('primary', 120), false, 'trim 之后已闭合的旧区间被裁掉')
+  assert.equal(t.isActionDownAt('secondary', 220), true, 'trim 不影响仍然有效的区间')
+
+  const t2 = new CursorTrack()
+  t2.recordActionDown('secondary', 100)
+  t2.recordActionUp('secondary', 900)
+  t2.truncateAfter(500) // seek 回退到 500：900 那次松开落在未来，必须被撤销成"仍未闭合"
+  assert.equal(t2.isActionDownAt('secondary', 700), true, 'truncateAfter 之后，落在未来的松开被撤销，700 那一刻应重新读到按住')
+})

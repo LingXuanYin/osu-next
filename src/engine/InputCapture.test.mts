@@ -336,6 +336,107 @@ test('attachInputCapture: 只按 C（smoke）再松开，不产出任何事件',
 })
 
 // ---------------------------------------------------------------------------------------------
+// 24e 号票：`onActionRelease`——与合并 `'up'`（全部动作都松开才发一次）并行的独立信号，滑条头
+// "打头键"规则需要知道"某一个具体动作单独松开了"，即使另一个动作仍按着（这正是 24e 要处理的场景：
+// 打头键松开、另一个键还按着，`activeClickActions` 不会清空、合并 `'up'` 不会发，但打头键规则需要
+// 知道打头键已经不再按着）。
+// ---------------------------------------------------------------------------------------------
+test('attachInputCapture: onActionRelease 在单个动作松开时立即调用，不等另一个动作也松开（24e 号票）', (t) => {
+  t.after(() => {
+    delete (globalThis as { window?: unknown }).window
+    resetSettingsStoreForTest()
+  })
+
+  const fakeTarget = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect,
+  }) as unknown as HTMLElement
+  const fakeWindow = new EventTarget()
+  ;(globalThis as { window?: unknown }).window = fakeWindow
+
+  const kinds: InputPress['kind'][] = []
+  const releases: string[] = []
+  const handle = attachInputCapture(
+    fakeTarget,
+    fakeClock() as never,
+    (press) => kinds.push(press.kind),
+    undefined,
+    (actionId, timeMs) => {
+      assert.equal(typeof timeMs, 'number')
+      assert.ok(Number.isFinite(timeMs), 'onActionRelease 的 timeMs 必须是有限数（经过与 emit() 同一套 correctedTrackTimeMs 换算）')
+      releases.push(actionId)
+    },
+  )
+
+  // 左键按下（target 内）。
+  fakeTarget.dispatchEvent(fakePointerEvent('pointerdown', 1, 1, 0, 0, 0))
+  // 右键在左键仍按着时按下。
+  fakeTarget.dispatchEvent(fakePointerEvent('pointermove', 3, 2, 0, 0, 2))
+  // 松开右键——左键仍按着，activeClickActions 不会清空，合并 'up' 不应该发；onActionRelease
+  // 应该精确报告 rightButton 松开了，不等左键也松开。
+  fakeTarget.dispatchEvent(fakePointerEvent('pointermove', 1, 3, 0, 0, 2))
+  assert.deepEqual(releases, ['rightButton'], 'onActionRelease 应该在右键单独松开时立刻调用')
+  assert.equal(kinds.includes('up'), false, '左键仍按着，这一步不应该出现合并 up')
+
+  // 最后松开左键——这次才是真正的合并 up。
+  fakeWindow.dispatchEvent(fakePointerEvent('pointerup', 0, 4, 0, 0, 0))
+  assert.deepEqual(releases, ['rightButton', 'leftButton'])
+  assert.equal(kinds[kinds.length - 1], 'up', '两个动作都松开之后，合并 up 才发出')
+
+  handle.detach()
+})
+
+test('attachInputCapture: 同一次松开触发的合并 up 与 onActionRelease 必须共用同一个 correctedTrackTimeMs 结果，不重新计算（24e 号票修复轮 2）', (t) => {
+  t.after(() => {
+    delete (globalThis as { window?: unknown }).window
+    resetSettingsStoreForTest()
+  })
+
+  const fakeTarget = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect,
+  }) as unknown as HTMLElement
+  const fakeWindow = new EventTarget()
+  ;(globalThis as { window?: unknown }).window = fakeWindow
+
+  // 强制 `performance.now()` 每次调用都跳变一大截——旧实现（`onActionRelease` 与 `emit('up')`
+  // 内部各自独立调用一次 `correctedTrackTimeMs`）在这种桩下必然产出两个不同的值；只算一次、
+  // 两处共用同一个结果时，不管 `performance.now()` 走了多远，两个值天然相等。核实方在真实
+  // 浏览器负载下核出过约 0.1ms 的确定性顺序差（`.tmp/24e-verify-r1.md` 第 4 节），这里用桩把
+  // 这个"算了几次"的差异放大成必然可观测的量，不依赖真实调度抖动能不能撞上。
+  const realNow = performance.now.bind(performance)
+  let callCount = 0
+  performance.now = (() => {
+    callCount++
+    return realNow() + callCount * 1000
+  }) as typeof performance.now
+  t.after(() => {
+    performance.now = realNow
+  })
+
+  let upTimeMs: number | null = null
+  let actionReleaseTimeMs: number | null = null
+  const handle = attachInputCapture(
+    fakeTarget,
+    fakeClock() as never,
+    (press) => {
+      if (press.kind === 'up') upTimeMs = press.timeMs
+    },
+    undefined,
+    (actionId, timeMs) => {
+      if (actionId === 'leftButton') actionReleaseTimeMs = timeMs
+    },
+  )
+
+  fakeTarget.dispatchEvent(fakePointerEvent('pointerdown', 1, 1, 0, 0, 0)) // 按下左键（唯一持有的动作）
+  fakeWindow.dispatchEvent(fakePointerEvent('pointerup', 0, 2, 0, 0, 0)) // 松开左键——同一次 handleRelease 里合并 up 与 onActionRelease 都会发
+
+  assert.notEqual(upTimeMs, null, '前提：应该发出了合并 up')
+  assert.notEqual(actionReleaseTimeMs, null, '前提：应该发出了 onActionRelease')
+  assert.equal(upTimeMs, actionReleaseTimeMs, '同一次松开触发的合并 up 与 onActionRelease 必须是完全相同的 correctedTrackTimeMs 结果')
+
+  handle.detach()
+})
+
+// ---------------------------------------------------------------------------------------------
 // 25c 号票复核（advisor 2026-09-13）：`inputEvents.ts` 的 `buttonIndexToButtonsBit` 兜底
 // （`onPointerDown` 里 `e.buttons !== 0 ? e.buttons : buttonIndexToButtonsBit(e.button)`）此前只有
 // 推理、没有单测直接盯着这一行——而它是 `gameplay-osu-tracer`/`gameplay-rate-wiring`/

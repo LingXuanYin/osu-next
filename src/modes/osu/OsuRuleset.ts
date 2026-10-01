@@ -37,17 +37,17 @@
 //     `IgnoreHit`/`IgnoreMiss` 都不落在 `isScorable` 的可计分区间内，`defaultHealthIncreaseFor`
 //     对它们也返回 0——对总分/准确率/血量三者的贡献恒为零，省略它不改变任何可观察指标，
 //     只是少了一条"逻辑上存在但数值上必然是 0"的判定记录。
-//   - "晚按头之后同一按键需要保持不放才能继续跟踪"那条反作弊细节（`SliderInputManager` 的
-//     `timeToAcceptAnyKeyAfter`/"必须是同一个按键"）不建模：本票把"任意来源的按下"（鼠标左右键、
-//     Z/X 键）合并成一个布尔"是否处于按下状态"，不区分具体按键——这是一处已知的、非 parity 相关
-//     的简化（防作弊边界情况）。
-//     24c 号票收尾轮订正：上一句"不影响正常演奏的判定结果"说得稍重了——官方
-//     `SliderInputManager.cs:231-247`（`updateTracking` 里 `timeToAcceptAnyKeyAfter` 的赋值/
-//     清空）与 `:276-290`（`getInitialHitAction`/`isValidTrackingAction`：打头之后，在"另一个键
-//     完全松开满一帧"之前，只认打头那个键，不认任意键）合起来是"打头键"规则——SG 下"长按一个会被
-//     门拦下的键、只用放行键点头"这种指法，本仓这里能靠这个键继续跟住滑条，官方不能（官方只认
-//     打头那个键，被拦键从头到尾都不算数）。这是本仓已知会偏离官方判定结果的一个真实边界情况，
-//     不只是"防作弊、不影响正常演奏"——已登记 DEBTS D25，交 24e 号票评估要不要补建模。
+//   - "晚按头之后同一按键需要保持不放才能继续跟踪"这条"打头键"规则——`SliderInputManager` 的
+//     `timeToAcceptAnyKeyAfter`/`isValidTrackingAction`（`:231-247`/`:276-290`）——**24e 号票起
+//     已建模**（DEBTS D25，见 `isValidTrackingKeyAt`/`OsuSliderState.headHitAction`
+//     头注释；票是否可关由核实方裁定，不在这里下结论）：打头之后，在"另一个键完全松开"之前，
+//     只认打头那个键，不认任意键；SG 下"长按一个
+//     会被门拦下的键、只用放行键点头"这种指法不再能靠被拦键继续跟住滑条,与官方一致。
+//     `headHitAction` 的记录时机对齐官方 `DrawableHitCircle.HitReceptor.OnPressed`
+//     （`:268-299`：`CanBeHit()` 且 `IsHovered` 就先 `Hit()` 再无条件 `HitAction ??= e.Action`,
+//     与 `Hit()` 有没有产生真正判定无关）——24e 修复轮 2 订正：round 1 曾经只在头真的被判定时才记,
+//     漏掉了"悬停在未判定的头上按下、但这次按下本身落在 miss 窗外或被 note lock 拦下"的情形,
+//     官方这两种按下照样记 `HitAction`。
 
 import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
 import { computeStacking } from '../../beatmap/stacking.ts'
@@ -67,7 +67,7 @@ import { OsuScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { OsuHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import { buildSliderModel, sliderNestedRelativePosition } from './sliderObjects.ts'
-import { CursorTrack } from './cursorTrack.ts'
+import { CursorTrack, type OsuTrackedAction } from './cursorTrack.ts'
 import type { HitSamplePlayback, LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
 import { OsuScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import {
@@ -182,6 +182,33 @@ export interface OsuSliderState {
    *  没有 hitwhistle 采样——理论上不会发生,`HitObject.samples` 至少总有一条 hitnormal,这里仍然
    *  按"没有就不发声"处理,不假设非空）。 */
   readonly slidingSamples: readonly HitSamplePlayback[]
+  /** 24e 号票修复轮 2：append-only 的"合格悬停按下"历史——`applyInput()` 里光标落在这个未判定
+   *  的头圆内、且时间 `>= time - preemptMs`（`DrawableHitObject.IsPresent` 的 `LifetimeStart` 门,
+   *  `:144`）的**每一次**按下都 push 一条 `{action, timeMs}`，与这次按下本身有没有产生判定
+   *  （None/Miss/note lock 都算）、以及后续判定被 `seekTo()` 撤销与否无关。
+   *  这是本仓 `CursorTrack` 区间惯用法（"记录完整历史、查询时按时间过滤"）在这里的应用——
+   *  round 1 曾经把 `headHitAction` 直接绑在 `judgeCircle()` 的 `undo` 闭包上（头判定被撤销就
+   *  清空），round 2 改掉的原因：一旦"记录"与"判定"脱钩（本轮修复的核心），会出现"设置
+   *  `headHitAction` 的那次按下没有对应的判定栈条目"的情况——`seekTo(targetMs)` 撤销的是
+   *  **头的判定**,不是这次按下,继续用"随头判定撤销"会把一个仍然 `<= targetMs`(理应保留)的
+   *  合法记录错误清空,导致"seek 到 T 再续播"与"从头播到 T"分叉（打头键归属换人）。
+   *  `seekTo()` 现在把这个数组按 `timeMs <= targetMs` 过滤（紧邻 `cursor.truncateAfter` 那行），
+   *  因为按下总是按 `timeMs` 非降序推入（架构对齐 `cursorTrack.ts` 里 `actionIntervals` 的同款
+   *  升序假设），过滤等价于"丢弃这个数组尾部" ⇒ 数组第 0 项（若存在）恒是"至今仍然成立的最早一次
+   *  合格按下",这正是下面两个镜像字段要缓存的值。 */
+  headHitPresses: { action: OsuTrackedAction; timeMs: number }[]
+  /** `headHitPresses[0]` 的镜像——官方 `DrawableHitCircle.HitReceptor.HitAction` 的等价物
+   *  （`HitAction ??= e.Action`，首次生效不覆盖）。`applyInput()` 里 push 新记录时只在这两个
+   *  字段当前为空时才跟着写（数组本身按升序 push，第 0 项永远不变，直到被 `seekTo()` 的过滤
+   *  截掉）；`seekTo()` 过滤数组后**必须**同步重算这两个字段（见该方法内代码），不能只改数组。
+   *  `null` = 头的存活期内还没有任何一次按下落在它的位置上,或落过但不带 `action` 字段
+   *  （旧回放/自动挡/理论上的多键同时新激活,见 `OsuInputEvent.action` 头注释）——两种情况效果
+   *  相同：滑条头限定键判定退化成合并判据"任意键",与 24e 之前的行为一致。 */
+  headHitAction: OsuTrackedAction | null
+  /** `headHitPresses[0].timeMs` 的镜像——`isValidTrackingKeyAt` 用它当 `earliestReleaseAt` 的
+   *  查询起点（官方语义"从头第一次被合格按下悬停的那一刻起，另一个键什么时候第一次变成未按住"）。
+   *  与 `headHitAction` 同步维护，规则同上。 */
+  headHitTimeMs: number | null
 }
 
 type SpinnerTickKind = 'normal' | 'bonus'
@@ -265,10 +292,19 @@ export interface OsuSpinnerState {
  *  接线的接口扩展，具体改动写在本票最终报告里，不在这里动手（17 号票不拥有 `src/engine/`/
  *  `src/screens/`）。 */
 export interface OsuInputEvent {
-  kind?: 'down' | 'move' | 'up'
+  /** 24e 号票：新增 `'actionUp'`——单个动作（左/右）松开，与 `'up'`（全部动作都松开的合并事件，
+   *  既有语义不变）是两条并行信号，见 `OsuInputEvent.action` 头注释与 `applyInput()` 里的分支。 */
+  kind?: 'down' | 'move' | 'up' | 'actionUp'
   x: number
   y: number
   timeMs: number
+  /** 24e 号票：这次输入对应的具体动作（左/右）——`'down'` 与 `'actionUp'` 用，`'move'`/`'up'`
+   *  不需要（合并事件不区分具体键）。可选：自动挡（`autoplay/osu.ts` 生成帧）、旧回放
+   *  （24e 之前录的）、理论上的多键同时新激活（`InputCapture.ts` 头注释"25c 号票第 1 条"）都不带
+   *  这个字段——`OsuRuleset` 见到 `undefined` 时退化成"头未被点击"同一条路径（`headHitAction`
+   *  恒不设，滑条头限定键判定退化成合并判据 `isDownAt`，与 24e 之前的行为完全一致）。
+   *  `'actionUp'` 帧必须带这个字段，否则 `applyInput` 直接丢弃（见该方法内注释）。 */
+  action?: OsuTrackedAction
   /** 24c 号票：AL/SG 门拦下的按下——仍然经过 `applyInput()`/`recordingPatch`（保证现场与回放看到
    *  同一份输入序列，`src/replay/liveRecordPlaybackFidelity.test.mts` 是这条不变量的既有测试
    *  基座；`src/replay/recorder.ts`/`codec.ts` 把 `action` 当不透明对象存取转发，这个额外字段
@@ -479,6 +515,9 @@ export class OsuRuleset implements ModeRuleset {
           geometry: model.geometry,
           tracking: false,
           slidingSamples: deriveSlidingSamples(object.samples),
+          headHitPresses: [],
+          headHitAction: null,
+          headHitTimeMs: null,
         }
         head.sliderRef = slider
 
@@ -792,6 +831,17 @@ export class OsuRuleset implements ModeRuleset {
     // 不是靠它才能通过本文件的测试：`recordMove` 自带的单调时间戳保护已经让"重新喂入历史同一份
     // 回放帧"这个最常见场景天然幂等，详情与诚实的实测结论见该方法头注释。
     this.cursor.truncateAfter(targetMs)
+    // 24e 号票修复轮 2：`headHitPresses` 是 append-only 的按下历史（同上一行 `cursor` 的区间
+    // 一样，按 `timeMs` 非降序推入），回退/前跳都要按 `timeMs <= targetMs` 过滤——过滤掉的是
+    // 数组尾部（更晚的按下），数组第 0 项（若还在）恒是"至今仍然成立的最早一次合格按下"，直接
+    // 拿它重算两个镜像字段。前跳（`targetMs` 晚于任何已记录的按下）时过滤是 no-op，与
+    // `cursor.truncateAfter` 同款语义。
+    for (const slider of this.sliders) {
+      if (slider.headHitPresses.length === 0) continue
+      slider.headHitPresses = slider.headHitPresses.filter((p) => p.timeMs <= targetMs)
+      slider.headHitAction = slider.headHitPresses[0]?.action ?? null
+      slider.headHitTimeMs = slider.headHitPresses[0]?.timeMs ?? null
+    }
     for (const spinner of affectedSpinners) this.resetSpinnerAccumulator(spinner)
     // 26d 号票：合并回放之后到 `targetMs` 的尾巴——不再单独分步掉血再一次性判定（`stepDrainTo`
     // 已删除，见 `healthProcessor.ts` 注释），改成直接分步调用 `this.advance()`，让掉血与判定
@@ -871,11 +921,25 @@ export class OsuRuleset implements ModeRuleset {
     }
     if (kind === 'up') {
       this.cursor.recordUp(input.x, input.y, input.timeMs, deliveredAtMs)
+      // 24e 号票：合并 up 到达——顺带关闭两路按键分别记区间里仍然开着的那些（兜底，见
+      // `CursorTrack.closeAllActionsAt` 头注释；正常路径靠下面的 'actionUp' 精确关闭，
+      // 这里防的是 `InputCapture.ts` 的 `forceReleaseAll()` 那类只发合并 up 的场景）。
+      this.cursor.closeAllActionsAt(input.timeMs, deliveredAtMs)
+      return
+    }
+    if (kind === 'actionUp') {
+      // 24e 号票：单个动作（左/右）松开——见 `OsuInputEvent.action` 头注释。没有具体动作就是
+      // 调用方的错误用法，静默丢弃（不影响任何既有状态），不抛错。
+      if (input.action) this.cursor.recordActionUp(input.action, input.timeMs, deliveredAtMs)
       return
     }
 
     const { x, y, timeMs } = input
     this.cursor.recordDown(x, y, timeMs, deliveredAtMs)
+    // 24e 号票：与合并的 recordDown 并行——只在 `input.action` 已知时记（旧回放/自动挡/理论上的
+    // 多键同时新激活都不带这个字段，见 `OsuInputEvent.action` 头注释，此时"滑条头限定键"判定
+    // 退化成合并判据，与 24e 之前的行为一致）。
+    if (input.action) this.cursor.recordActionDown(input.action, timeMs, deliveredAtMs)
     // 24c 号票：AL/SG 门拦下的按下——只登记按住状态，不进入 circle 命中/note lock，见
     // `OsuInputEvent.heldOnly` 头注释的官方出处。
     if (input.heldOnly) return
@@ -894,6 +958,28 @@ export class OsuRuleset implements ModeRuleset {
       }
     }
     if (!target) return
+
+    // 24e 号票修复轮 2：`headHitAction`/`headHitTimeMs` 的记录时机对齐官方
+    // `DrawableHitCircle.HitReceptor.OnPressed`（`git show
+    // pinned-b11b274d:osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs:268-299`）——
+    // `CanBeHit()`(=!AllJudged) 且 `IsHovered` 就先 `Hit()` 再无条件 `HitAction ??= e.Action`
+    // （:290-291），与 `Hit()` 有没有产生真正判定无关：`resultFor` 返回 `None`（超出 miss 窗）、
+    // 或下面的 note lock 判定为 blocking，官方一样先记 `HitAction` 再让 `CheckForResult` 因为
+    // 这两条原因不产生判定——所以必须在这两处判断**之前**记。`target` 在上面的搜索循环里已经
+    // 满足"未判定 + 光标位置命中"，这里只补时间下界：`timeMs >= target.time - target.preemptMs`
+    // 对应 `DrawableHitObject.IsPresent` 靠 `LifetimeStart`（`:144`）划的门——头存活期开始之前
+    // 的按下（这个物件事实上还没进入判定范围）不算。`input.action` 未知（旧回放/自动挡/理论上的
+    // 多键同时新激活）时不推入，退化成合并判据，与 24e 之前的行为一致；`target.sliderRef` 为空
+    // （target 是普通圆圈,不是滑条头）时这段是 no-op。用 push 而不是直接对镜像字段 `??=`：
+    // 完整历史交给 `seekTo()` 自己按 `timeMs` 过滤（见 `OsuSliderState.headHitPresses` 头注释），
+    // 这里只在镜像字段仍是初始的 `null` 时才顺带同步一次（避免每次按下都重新派生数组第 0 项）。
+    if (target.sliderRef && input.action && timeMs >= target.time - target.preemptMs) {
+      target.sliderRef.headHitPresses.push({ action: input.action, timeMs })
+      if (target.sliderRef.headHitAction == null) {
+        target.sliderRef.headHitAction = input.action
+        target.sliderRef.headHitTimeMs = timeMs
+      }
+    }
 
     const timeOffsetMs = timeMs - target.time
     const result = resultFor(timeOffsetMs, target.windows)
@@ -1046,6 +1132,13 @@ export class OsuRuleset implements ModeRuleset {
     circle.result = result
     this.judgedCount++
 
+    // 24e 号票修复轮 2：`headHitAction`/`headHitTimeMs` 不再在这里设——已经移到 `applyInput()`
+    // 里 `target` 找到之后、`resultFor`/note lock 判断之前（见该处注释），因为官方记录时机与
+    // 这次按下有没有产生判定无关，而 `judgeCircle` 只在真的产生判定时才被调用。这里也不需要
+    // "撤销时清空"的对应逻辑了——`headHitPresses` 是 append-only 历史，由 `seekTo()` 自己按
+    // `timeMs` 过滤（见 `OsuSliderState.headHitPresses` 头注释），不再靠这次判定的 `undo`
+    // 闭包联动（round 1 那样耦合会在"记录"与"判定"脱钩后产生 seek 不一致，已改掉）。
+
     const init: JudgementResultInit = {
       type: result,
       maxResult: HitResult.Great,
@@ -1064,6 +1157,8 @@ export class OsuRuleset implements ModeRuleset {
         circle.judged = false
         circle.result = null
         this.judgedCount--
+        // 24e 号票修复轮 2：这里不再清 `headHitAction`/`headHitTimeMs`——见 `judgeCircle()`
+        // 顶部注释，它们现在是 `headHitPresses` 的镜像，只由 `seekTo()` 按 `timeMs` 过滤维护。
       },
       { samples: isHit(result) ? circle.samples : [], positionX: circle.x },
     )
@@ -1096,12 +1191,35 @@ export class OsuRuleset implements ModeRuleset {
     return { x: slider.head.x + rel.x, y: slider.head.y + rel.y }
   }
 
+  /** 24e 号票：官方"打头键"规则——`SliderInputManager.isValidTrackingAction`
+   *  （`pinned-b11b274d:osu.Game.Rulesets.Osu/Objects/Drawables/SliderInputManager.cs:281-290`）
+   *  的惰性求值版本。`slider.headHitAction` 未设（头的存活期内还没有一次合格的悬停按下，见
+   *  `OsuSliderState.headHitPresses` 头注释与 `applyInput()` 里记录这两个字段的那段）时直接
+   *  退化成合并判据 `cursor.isDownAt`——24e 之前的行为，零改动路径。已设时：`other` 是
+   *  另一个动作，`unlockAt = cursor.earliestReleaseAt(other, slider.headHitTimeMs)`——`other`
+   *  从这次悬停按下那一刻起第一次变成未按住的时刻（`null`=从未松开过,仍限定）；`timeMs <= unlockAt`
+   *  （或 `unlockAt` 为 `null`）时只认 `headHitAction`,官方 `Time.Current <=
+   *  timeToAcceptAnyKeyAfter.Value` 同一个 `<=`；`timeMs > unlockAt` 时退化成任意键。
+   *  不存 `restrictedUntilMs`/不做每帧轮询——本仓判定是"查询任意历史时刻"的惰性求值架构（文件
+   *  头注释），`earliestReleaseAt` 本身已经 seek/`truncateAfter()` 安全，这里不需要专门的重置
+   *  钩子；官方"1 帧滞后才解锁"是帧驱动引擎的产物，本仓没有对应的"帧"概念，不额外拟合
+   *  （`TAIL_LENIENCY_MS` 那类常量已经说明本仓允许亚帧边界近似）。 */
+  private isValidTrackingKeyAt(slider: OsuSliderState, timeMs: number): boolean {
+    const action = slider.headHitAction
+    if (!action) return this.cursor.isDownAt(timeMs)
+    const other: OsuTrackedAction = action === 'primary' ? 'secondary' : 'primary'
+    const unlockAt = this.cursor.earliestReleaseAt(other, slider.headHitTimeMs!)
+    const restricted = unlockAt === null || timeMs <= unlockAt
+    return restricted ? this.cursor.isActionDownAt(action, timeMs) : this.cursor.isDownAt(timeMs)
+  }
+
   /** 官方 `SliderInputManager.IsMouseInFollowArea` + `updateTracking` 的合并简化版：是否处于
    *  按下状态、且光标落在跟随圈内。不检查头是否已判定——那是嵌套物件解析判定的独立前置条件
-   *  （官方同样如此，Tracking 本身与头判定与否无关，见文件头注释）。 */
+   *  （官方同样如此，Tracking 本身与头判定与否无关，见文件头注释）。「按下状态」24e 号票起改读
+   *  `isValidTrackingKeyAt`（打头键规则），不再是单纯的 `cursor.isDownAt`。 */
   private isTrackingAt(slider: OsuSliderState, timeMs: number): boolean {
     if (timeMs < slider.startTime || timeMs > slider.endTime) return false
-    if (!this.cursor.isDownAt(timeMs)) return false
+    if (!this.isValidTrackingKeyAt(slider, timeMs)) return false
     const pos = this.cursor.positionAt(timeMs)
     if (!pos) return false
     const ball = this.ballPositionAt(slider, timeMs)

@@ -843,3 +843,355 @@ test('回放保真：heldOnly 帧经录制→编解码→回放，现场与回�
   )
   assert.equal(replayed.sliderStates[0]!.nested[0]!.result, HitResult.LargeTickHit, '回放侧的 tick 判定必须与现场一致，不能因为 heldOnly 字段丢失而退化成 miss')
 })
+
+// ---------------------------------------------------------------------------------------------
+// 24e 号票：滑条头「打头键」规则——官方 `SliderInputManager.cs:231-247`（`timeToAcceptAnyKeyAfter`
+// 的赋值/清空）、`:276-290`（`getInitialHitAction`/`isValidTrackingAction`）：头判定时若另一个键
+// 已经按着，跟踪只认打头的那个键，直到另一个键从头判定那一刻起第一次变成未按住为止，之后才接受
+// 任意键。这里用 `applyInput` 直接构造场景（真实键盘的端到端见
+// `tests/24e-slider-head-key-rule.spec.ts`），断言用绝对值（`HitResult.LargeTickMiss`/
+// `LargeTickHit`），不是相对比较。
+// ---------------------------------------------------------------------------------------------
+
+test('滑条头限定键：头判定时另一键已按着且从未松开 ⇒ 只认打头键，打头键松开后 tick 应 miss', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick = slider.nested[0]!
+  assert.ok(tick.time - slider.head.time > 100, '前提不成立：夹具的头到 tick 间隔太短，测不出这条规则')
+
+  // "另一键从滑条开始前就按着"——坐标随便给（不落在任何圆圈半径内，这次按下本身不触发判定）。
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: slider.head.time - 50, action: 'secondary' })
+  // 打头：primary 精确命中。
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time, action: 'primary' })
+  assert.equal(slider.head.judged, true)
+  assert.equal(slider.headHitAction, 'primary', '前提不成立：头没有被记成 primary 命中')
+
+  // primary 单独松开（secondary 仍按着，从未松开过）——用新的 'actionUp'，不是合并 'up'
+  // （合并 'up' 表示"全部动作都松开"，这里只有一个动作松开，语义不同，见 CursorTrack.recordUp
+  // 与 recordActionUp 的区别）。
+  ruleset.applyInput({ kind: 'actionUp', action: 'primary', x: 0, y: 0, timeMs: slider.head.time + 50 })
+  ruleset.applyInput({ kind: 'move', x: tick.x, y: tick.y, timeMs: tick.time })
+  ruleset.advance(tick.time)
+
+  assert.equal(tick.judged, true)
+  assert.equal(
+    tick.result,
+    HitResult.LargeTickMiss,
+    'secondary 从头判定起从未松开过，规则仍限定 primary；primary 已经松开 ⇒ 没有有效跟踪键 ⇒ 应该 miss（官方行为，非本仓 24e 之前的合并判据）',
+  )
+})
+
+test('滑条头限定键：另一键在头判定之后有过一次完整的松开/重按 ⇒ 解锁，任意键都算', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick = slider.nested[0]!
+  const releaseAt = slider.head.time + 100
+  const rePressAt = slider.head.time + 120
+  assert.ok(tick.time - rePressAt > 50, '前提不成立：夹具的头到 tick 间隔太短，测不出这条规则')
+
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: slider.head.time - 50, action: 'secondary' })
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time, action: 'primary' })
+  assert.equal(slider.headHitAction, 'primary')
+  ruleset.applyInput({ kind: 'actionUp', action: 'primary', x: 0, y: 0, timeMs: slider.head.time + 50 })
+
+  // secondary 也松开、再重新按下——制造"从头判定起，另一个键至少变成过一次未按住"的窗口。
+  ruleset.applyInput({ kind: 'actionUp', action: 'secondary', x: 0, y: 0, timeMs: releaseAt })
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: rePressAt, action: 'secondary' })
+  ruleset.applyInput({ kind: 'move', x: tick.x, y: tick.y, timeMs: tick.time })
+  ruleset.advance(tick.time)
+
+  assert.equal(tick.judged, true)
+  assert.equal(
+    tick.result,
+    HitResult.LargeTickHit,
+    'secondary 曾经完整松开过一次 ⇒ 规则解锁为任意键；secondary 在 tick 时刻正按着 ⇒ 应该 hit',
+  )
+})
+
+test('滑条头限定键：seek 回退撤销头判定后重新命中 ⇒ headHitAction/headHitTimeMs 正确随撤销清空、随重判重设', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time, action: 'primary' })
+  assert.equal(slider.headHitAction, 'primary')
+
+  ruleset.seekTo(slider.head.time - 10) // 回退到头判定之前
+  assert.equal(slider.head.judged, false, '前提不成立：seek 回退没有撤销头判定')
+  assert.equal(slider.headHitAction, null, 'seek 回退应该一并清空 headHitAction')
+  assert.equal(slider.headHitTimeMs, null, 'seek 回退应该一并清空 headHitTimeMs')
+
+  // 重新推进，这次换 secondary 命中。
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time, action: 'secondary' })
+  assert.equal(slider.headHitAction, 'secondary', 'seek 回退之后重新判定，应该按这次真实输入重设，不是保留回退前的旧值')
+})
+
+test('旧回放兼容：down 帧不带 action 字段 ⇒ headHitAction 恒不设，退化成合并判据（24e 之前的行为不变）', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick = slider.nested[0]!
+
+  // 模拟一份 24e 之前录制的回放帧——'down'/'up' 都不带 `action` 字段（24e 之前的 `OsuInputEvent`
+  // 形状），只喂合并区间。
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: slider.head.time - 50 }) // 另一路"键"按着，不带 action
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time }) // 打头，不带 action
+  assert.equal(slider.head.judged, true)
+  assert.equal(slider.headHitAction, null, '旧回放没有 action 字段，headHitAction 应该恒不设')
+
+  ruleset.applyInput({ kind: 'up', x: -1000, y: -1000, timeMs: slider.head.time + 50 }) // 合并 up：全部松开
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: slider.head.time + 60 }) // 立刻重新按下
+  ruleset.applyInput({ kind: 'move', x: tick.x, y: tick.y, timeMs: tick.time })
+  ruleset.advance(tick.time)
+
+  assert.equal(
+    tick.result,
+    HitResult.LargeTickHit,
+    '没有 action 信息时应该退化成合并判据（任意键持续按着就算），与 24e 之前的行为完全一致——旧回放重放结果不应该改变',
+  )
+})
+
+/** 头 1000ms、两个 tick（1100/1200ms）、尾 1300ms——`.tmp/24e-check-twotick.mjs` 实跑
+ *  `buildSliderModel` 核对过（`SliderMultiplier=0.4`/`SliderTickRate=1`/`beatLength=100`/
+ *  长度 120px），不是手推。两个 tick 的间距足够放一次"晚按头，批量追认第一个 tick、第二个 tick
+ *  走正常判定路径"的场景（advisor 复核指出的缺口：`postProcessHeadJudgement` 的批量追认只看
+ *  位置不看按键，是否会跟"打头键"限定逻辑打架，此前零覆盖）。 */
+function lateHeadTwoTickSliderBeatmap() {
+  return parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:0
+ApproachRate:9
+SliderMultiplier:0.4
+SliderTickRate:1
+
+[TimingPoints]
+0,100,4,2,0,50,1,0
+
+[HitObjects]
+100,100,1000,2,0,L|220:100,1,120
+`,
+    { onWarning: () => {} },
+  )
+}
+
+test('滑条头限定键 × 晚按头批量追认：批量追认的 tick 只看位置不看按键，紧接着走正常判定路径的下一个 tick 仍受限定键约束', () => {
+  const beatmap = lateHeadTwoTickSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick1 = slider.nested[0]!
+  const tick2 = slider.nested[1]!
+  assert.equal(slider.nested.length, 3, '前提不成立：本夹具应该是 2 个 tick + 1 个 tail')
+  assert.equal(tick1.time, 1100)
+  assert.equal(tick2.time, 1200)
+
+  const lateClickTime = 1120 // 晚按头：已经过了 tick1（1100）的到期时刻，但还没到 tick2（1200）
+  assert.ok(lateClickTime > tick1.time && lateClickTime < tick2.time, '前提不成立：迟按时刻必须夹在两个 tick 之间')
+
+  // "另一键从滑条开始前就按着"——真实点击（头判定）时刻 1120 它仍然按着，不是名义时刻 1000。
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: 900, action: 'secondary' })
+  // 晚按头：primary 精确落在头坐标，触发 PostProcessHeadJudgement 批量追认。
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: lateClickTime, action: 'primary' })
+  assert.equal(slider.head.judged, true)
+  assert.notEqual(slider.head.result, HitResult.Miss, '前提不成立：头判成了 Miss，测不出批量追认')
+  assert.equal(slider.headHitAction, 'primary')
+  assert.equal(slider.headHitTimeMs, lateClickTime, 'headHitTimeMs 应该是真实点击时刻，不是滑条头的名义时刻')
+
+  // tick1 应该被批量追认为命中——`postProcessHeadJudgement` 只看点击位置是否覆盖它，不看是哪个
+  // 键触发的（官方 `PostProcessHeadJudgement` 同构，见 `OsuRuleset.ts`"打头键"设计段落）。
+  assert.equal(tick1.judged, true, 'tick1 应该被批量追认判定')
+  assert.equal(tick1.result, HitResult.LargeTickHit)
+
+  // primary 单独松开——secondary 仍按着，从头判定那一刻（1120）起从未松开过 ⇒ 规则仍限定 primary。
+  ruleset.applyInput({ kind: 'actionUp', action: 'primary', x: 0, y: 0, timeMs: lateClickTime + 10 })
+
+  // tick2（1200）晚于头判定时刻（1120），不在批量追认范围内，走 advanceSlider 的正常判定路径——
+  // 这条才是真正被"打头键"限定逻辑接管的路径。
+  ruleset.applyInput({ kind: 'move', x: tick2.x, y: tick2.y, timeMs: tick2.time })
+  ruleset.advance(tick2.time)
+  assert.equal(tick2.judged, true)
+  assert.equal(
+    tick2.result,
+    HitResult.LargeTickMiss,
+    'tick2 不在批量追认范围内，走正常判定路径；secondary 从头判定起从未松开过，规则仍限定 primary，primary 已经松开 ⇒ 应该 miss',
+  )
+})
+
+// ---------------------------------------------------------------------------------------------
+// 24e 号票修复轮 2：headHitAction 的记录时机——核实方 opus 核实 `.tmp/24e-verify-r1.md` 的 E3
+// 探针在单测层面的等价物 + seek 差异化用例（advisor 复核指出：round 1 那种"记录直接绑在
+// judgeCircle 的 undo 闭包上"的方案，在"记录"与"判定"脱钩之后会让"seek 到 T 再续播"与"从头播到
+// T"分叉——这条测试专门证伪这一点，不能只测"平铺不 seek"的版本）。
+// ---------------------------------------------------------------------------------------------
+
+test('E3：头存活期内超出 miss 窗的悬停按下（None，未判定）也要记 headHitAction——与判定结果无关（官方 HitAction ??= e.Action 在 Hit() 之后无条件执行）', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick = slider.nested[0]!
+  const preemptMs = slider.head.preemptMs
+  assert.ok(preemptMs > 550, '前提不成立：preempt 不够长，下面的早按会落在头存活期之前')
+
+  const hoverAt = slider.head.time - 550 // 偏移 -550，超出 400ms miss 窗 ⇒ None，但仍在头存活期内（preempt=600）
+  const otherActionAt = slider.head.time - 300 // 晚于 hoverAt，早于真实命中——这个动作全程不碰头
+  const realHitAt = slider.head.time // 真正命中：同一个键（primary）
+  const releaseAt = slider.head.time + 50
+
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: hoverAt, action: 'primary' })
+  assert.equal(slider.head.judged, false, '前提不成立：偏移 -550 应该是 None（超出 miss 窗），不该产生判定')
+  assert.equal(slider.headHitAction, 'primary', 'round 1 的缺陷：只在 judgeCircle 里设，这次不产生判定的悬停按下会被漏记')
+  assert.equal(slider.headHitTimeMs, hoverAt, 'headHitTimeMs 应该是这次悬停按下的真实时刻，不是之后真正命中的时刻')
+
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: otherActionAt, action: 'secondary' }) // 头外按住，从未松开
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: realHitAt, action: 'primary' })
+  assert.equal(slider.head.judged, true)
+  assert.equal(slider.head.result, HitResult.Great)
+  assert.equal(slider.headHitAction, 'primary', '首次生效不覆盖——真正命中不应该改写 hoverAt 时已经记好的值')
+  assert.equal(slider.headHitTimeMs, hoverAt, '同上：headHitTimeMs 应该仍然是 hoverAt，不是 realHitAt')
+
+  ruleset.applyInput({ kind: 'actionUp', action: 'primary', x: 0, y: 0, timeMs: releaseAt })
+  ruleset.applyInput({ kind: 'move', x: tick.x, y: tick.y, timeMs: tick.time })
+  ruleset.advance(tick.time)
+
+  assert.equal(tick.judged, true)
+  assert.equal(
+    tick.result,
+    HitResult.LargeTickHit,
+    'secondary 在 headHitTimeMs（hoverAt）那一刻还没按下 ⇒ 官方语义"另一个键当时不在按下集合里"⇒ 立即解锁，' +
+      'tick 时刻任意键都算，secondary 全程按着 ⇒ 应该 hit。若 headHitTimeMs 错记成 realHitAt，' +
+      'secondary 那时已经按下且从未松开 ⇒ 会被误判限定，tick 变成 miss（这正是核实方 E3 在 24e round 1 上 5/5 复现的缺陷）。',
+  )
+})
+
+test('E3 + seek：seekTo 回退到"悬停按下之后、其余输入之前"再续播，结果必须与不 seek 完全相同——记录不能靠 judgeCircle 的 undo 撤销来维护', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick = slider.nested[0]!
+
+  const hoverAt = slider.head.time - 550
+  const otherActionAt = slider.head.time - 300
+  const seekTargetMs = slider.head.time - 400 // 夹在 hoverAt 与 otherActionAt 之间
+  const realHitAt = slider.head.time
+  const releaseAt = slider.head.time + 50
+  assert.ok(hoverAt < seekTargetMs && seekTargetMs < otherActionAt, '前提不成立：seek 目标点应该正好夹在两次输入之间')
+
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: hoverAt, action: 'primary' })
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: otherActionAt, action: 'secondary' })
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: realHitAt, action: 'primary' })
+  ruleset.applyInput({ kind: 'actionUp', action: 'primary', x: 0, y: 0, timeMs: releaseAt })
+  assert.equal(slider.head.judged, true, '前提：这次真实命中应该已经产生判定（下面 seek 要撤销的正是它）')
+
+  // 回退到 hoverAt 与 otherActionAt 之间——这一刻悬停按下（hoverAt）已经"发生过"（<= targetMs），
+  // 而真实命中（realHitAt）与它产生的判定都晚于 targetMs，应该被撤销。round 1 式的方案（记录直接
+  // 绑在头判定的 undo 闭包上）会把 headHitAction 连同头判定一起清空——但 hoverAt 这次记录本身
+  // 并不该被撤销（它 <= targetMs，从"只播放到 targetMs"的角度看已经合法发生），这正是本测试要
+  // 证伪的分叉点。
+  ruleset.seekTo(seekTargetMs)
+  assert.equal(slider.head.judged, false, '前提：seek 应该撤销真实命中产生的判定')
+  assert.equal(
+    slider.headHitAction,
+    'primary',
+    'seek 回退不应该清空 hoverAt 那次悬停按下的记录——它发生在 targetMs 之前，从"只播放到 targetMs"的角度看合法存在',
+  )
+  assert.equal(slider.headHitTimeMs, hoverAt)
+
+  // 续播：重新喂入 targetMs 之后的输入（与 seek 之前完全相同的时刻与内容——真实场景里这是
+  // "回退后从原样继续播放"，不是"回退后走一条不同的分支"）。
+  ruleset.applyInput({ x: -1000, y: -1000, timeMs: otherActionAt, action: 'secondary' })
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: realHitAt, action: 'primary' })
+  ruleset.applyInput({ kind: 'actionUp', action: 'primary', x: 0, y: 0, timeMs: releaseAt })
+  ruleset.applyInput({ kind: 'move', x: tick.x, y: tick.y, timeMs: tick.time })
+  ruleset.advance(tick.time)
+
+  assert.equal(
+    tick.result,
+    HitResult.LargeTickHit,
+    'seek 到 T 再续播回同样的输入，结果必须与从头不间断播放完全相同（seekProperty 那类不变量）——' +
+      '如果 headHitTimeMs 被 seek 错误地清空、又被续播里的 realHitAt 重新设定，这里会变成 miss',
+  )
+})
+
+test('heldOnly 按下悬停在未判定的头上不应该记 headHitAction（官方拦截器挡在 OnPressed 之前，24c 已核）', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time - 50, action: 'secondary', heldOnly: true })
+  assert.equal(slider.head.judged, false)
+  assert.equal(slider.headHitAction, null, 'heldOnly 的按下不应该记 headHitAction，即使坐标/时刻精确悬停在未判定的头上')
+  assert.equal(slider.headHitPresses.length, 0)
+
+  // 紧接着一次正常（非 heldOnly）按下应该能正常记录——确认上面为空不是因为记录逻辑整体失效。
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time, action: 'primary' })
+  assert.equal(slider.head.judged, true)
+  assert.equal(slider.headHitAction, 'primary')
+})
+
+/** 圆圈 A（远离滑条头的位置）晚于滑条头名义时刻更早，滑条头 B 紧随其后——两者时间差刚好能放下
+ *  "在 A 判定之前按滑条头位置，被 note lock 挡住"这个场景。 */
+function circleThenSliderBeatmap(ar = 9) {
+  return parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:${ar}
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+50,50,1000,1,0,0:0:0:0:
+300,300,1300,2,0,L|400:300,1,120
+`,
+    { onWarning: () => {} },
+  )
+}
+
+test('note lock 挡住的按下也要记 headHitAction——官方 Hit() 先跑、note lock 让 CheckForResult 不产生判定是之后的事', () => {
+  const beatmap = circleThenSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const circleA = ruleset.circleStates[0]!
+  const slider = ruleset.sliderStates[0]!
+  assert.equal(slider.head, ruleset.circleStates[1], '前提不成立：夹具顺序应该是圆圈 A 在前、滑条头在后')
+  assert.ok(circleA.time < slider.head.time, '前提不成立：note lock 需要 A 的时刻早于滑条头')
+
+  const noteLockPressAt = circleA.time - 50 // 早于 A 自己的时刻——落在滑条头位置上的按下会被 note lock（shake）挡住
+  assert.ok(
+    noteLockPressAt >= slider.head.time - slider.head.preemptMs,
+    '前提不成立：这次按下应该仍在滑条头的存活期内，否则测的不是 note lock 这条路径',
+  )
+
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: noteLockPressAt, action: 'secondary' })
+  assert.equal(circleA.judged, false)
+  assert.equal(slider.head.judged, false, '前提不成立：note lock 应该挡住这次按下，不产生判定')
+  assert.equal(slider.headHitAction, 'secondary', 'note lock 拦下的按下也应该记 headHitAction——官方同一行为（先 Hit() 再 HitAction ??=，与是否产生判定无关）')
+  assert.equal(slider.headHitTimeMs, noteLockPressAt)
+})
