@@ -24,13 +24,16 @@
 //     ⇒ **结构性不可能撞顶**。alpha 臂若出现陡降，**不是 cap**，标 `UNEXPLAINED-NONLINEARITY`，
 //     另查 ICC/量化/辉光梯度。
 //
-// ⚠️ **注入位置必须是 `.app-shell`，绝不能是 `body`**（规格有效性前提 1）：链路
-// `svg → .menu-logo-wrap → .ss-logo-facade → .ss-header → main → #app → .app-shell → body` 中
-// 除 `.app-shell` 外**无一层画背景**。把 B 画在 `body` 上**不是「退化成 source-over」，而是
-// 「完全不可见」**——`.app-shell` 有不透明 `background: var(--surface-1)` 挡着
-// ⇒ 会**恒读到平的 Δ(B)**，即**恒报「加法」**。这是最危险的失败方向（会凭假象关掉 D28）。
-// ⇒ 本 spec 有一条**独立的正对照**先证明「壳底真的是那条最近的底」：把 `.app-shell` 背景改成一个
-//   显著不同的值，采样点读数必须跟着变；只改 `body` 的背景则**必须不变**。
+// ⚠️ **注入位置由 `tagBackdrop` 现场解析，不得写死 `.app-shell`**（规格有效性前提 1 的**订正版**）：
+//   规格原文写「`.app-shell` 是条形到根之间唯一画背景的一层」，**2026-10-02 云端实测推翻了它**——
+//   在 `r₀=R+34` 处条形的合成底是 **`input.ss-search`**（不透明 `--surface-2` rgb(23,23,28)），
+//   不是 `.app-shell`（rgb(14,14,17)）。机理：`.logo-visualiser` 是 `position:absolute`、盒来自
+//   `position:relative` 的 `.ss-logo-facade`，而 `input.ss-search` 是 static 在流内元素
+//   ⇒ **定位元素画在静态内容之上** ⇒ 条形就是压在搜索框上合成的。
+//   ⇒ 往 `.app-shell` 注 B 会被搜索框整层挡住 ⇒ **恒读到平的 Δ(B)** ⇒ **恒报「加法」**。
+//   这是最危险的失败方向（会凭假象关掉 D28）。**不能靠"名字对"来防，只能靠"因果对"来防**：
+//   每条臂都先 `tagBackdrop` 解析出那一层，再断言**改它能让采样点动**（正对照），
+//   同时断言**改 `body` 不能动它**（反向对照）。名字错了正对照就红，照样挡得住假平。
 //
 // ⚠️ 臂间只换 `addStyleTag` / `__owVisualiserProbeBars`，**一次 build 跑完六臂**（build identity 自动成立）。
 //
@@ -70,6 +73,9 @@ const GEOMETRY = {
 /** 隔离组 / 壳层机械自检用的基准底——**故意挑一个与暗底不同的中亮值**，好让「壳底是不是最近的底」
  *  有 >40 色阶的可观测差；同时远离 255，不受其它项干扰。 */
 const PROBE_BG = 0x808080 // 128
+/** ⚠️ `PROBE_BG` 是 **24 bit 字面量**（= 8421504），采样点读数是 **0-255 的通道值**。两者相减 =
+ *  纯 bug：云端实测 127.67 被判成「远离 128」而红。**比较必须走这个 0-255 量**。 */
+const PROBE_BG_LEVEL = 0x80 // 128
 
 /** ⑥ 的攻击档：主档 k=2（离 cap 与组 alpha 饱和都远，最稳健），标度档 k=5（组 alpha=1.0 的自然顶档，
  *  测「斜率随 k 线性放大」的标度律：k=5 vs k=2 的 alpha 系数差 2.5×，对比度最强）。 */
@@ -105,9 +111,41 @@ const B_HARD_CEIL = 200
 /** 判读量（斜率）判「降」的效应量系数 κ：要求 `slope < −κ·(alpha 预测斜率)`，即至少要降到
  *  alpha 预测斜率的一半。**预登记常量，不得事后调**（调它就是调判据）。 */
 const KAPPA_DECREASE = 0.5
+
+/** 判「降」的显著性腿系数：`slope < −SIGMA_DECREASE·SE`。
+ *  ⚠️ 从 3 抬到 4（advisor 2026-10-02）：`SE` 若仍被低估，`DECREASING` 腿更容易过 ⇒ 推向
+ *  「D28 成立」这个最贵方向。**抬这个系数**是正确的防御；**收窄下面的 FLAT 带**是错的
+ *  ——那只把真平推进 UNDERPOWERED，治不了"SE 低估害 DECREASING 腿"这个病。 */
+const SIGMA_DECREASE = 4
+
+/** 「真平」的接受带宽：`|slope| < FLATNESS_FRACTION_SE·SE`。**保持 3，不要往下调**（见上）。 */
+const FLATNESS_FRACTION_SE = 3
+
+/** `replicateDelta` 的重复数——与函数默认值必须一致（`c4` 无偏修正按它查表）。 */
+const REPLICATE_N = 6
 /** 正对照：off 图必须随 B **正斜率**，且斜率不得太小（>0.6 色阶/色阶；纯 source-over 底 = 1.0，
  *  辉光只会把它压向 <1，不会压到 0.6 以下——除非注入没落地）。 */
 const OFF_SLOPE_MIN = 0.6
+
+/** `Δ = on − off` 的**量化地板**：两个独立 8 bit 截图之差的固有**分辨力**（色阶）。
+ *
+ *  ⚠️ 2026-10-03 **出数据前**修订判据——这不是事后调参：本臂**至今没有任何有效 B 扫数据**。
+ *  前两轮的读数分别是 hex bug 造出的假平、与「注进被搜索框挡住的 `.app-shell`」造出的假平，
+ *  两次都作废（见文件头与 §⑥ 的对照）。判据在**还没有数**的时候修，才是预登记。
+ *
+ *  云端实测：冻结页面上 6 次重复取样得 **σ_Δ = 0.000**（逐位相同）。这不是好消息——
+ *  `slopeSe = σ_Δ/(sdB·√n) = 0` ⇒ **两条腿同时坏、方向还相反**：
+ *    · FLAT 带 `±3·SE` **宽度为 0** ⇒ 真加法世界永远印不出 `FLAT(additive)`，只掉进 `UNDERPOWERED`；
+ *    · DECREASING 腿 `slope < −4·SE` 退化成 `slope < 0` ⇒ **任何负斜率都算显著**。
+ *  ⇒ 主判据整个失效（既证不了加法、又拦不住假降）。
+ *
+ *  ⇒ 补地板：读数差最少分辨 `QUANT_FLOOR` 个色阶。**取 2 而非 1 是朝保守侧取**——
+ *  抬 `slopeSe` 让 DECREASING 更难过（那是最贵的方向：假降 ⇒ 凭假象开一张 D28 的工单）；
+ *  FLAT 因此变宽的那部分由**效应量门槛** `effectGate = −κ·0.1k` 独立挡住，不会偷走 DECREASING。
+ *  量化均匀误差 σ = `q/√12`；LS 斜率的 SE = `σ/(sd_B·√n)` ⇒ 地板 = `QUANT_FLOOR/√12/(sd_B·√n)`。
+ *  数值（n=5、B 跨 40..200、sd_B≈56.6）：`3·SE_floor ≈ 0.014`，比 k=2 的效应量门槛 `0.1`
+ *  **小 7 倍以上** ⇒ 不会把真 alpha 洗成 FLAT。 */
+const QUANT_FLOOR = 2
 
 interface ProbeRow {
   k: number
@@ -214,9 +252,74 @@ async function readAtFixedRadius(
   return bandPeak(img, ball, ball.radius + FIXED_R0_DX, dpr)
 }
 
-/** 注入壳层底色（**必须是 `.app-shell`，绝不能是 body**——规格有效性前提 1）。返回注入的 style 句柄。 */
-async function setShellBg(page: import('@playwright/test').Page, hex: string): Promise<void> {
-  await page.addStyleTag({ content: `.app-shell{background:${hex} !important}` })
+/** 采样点处**真正承托条形的那一层**的属性名——由 `tagBackdrop` 打上、`setBackdropBg` 认它。 */
+const BACKDROP_ATTR = 'data-d28-backdrop'
+
+/** 在采样半径 `r₀` 处解析「这个像素是谁画的」，并给那一层打标。
+ *
+ *  ⚠️ 2026-10-02 云端诊断**推翻了冻结规格的前提**，这是本 spec 迄今最重要的一次口径订正：
+ *  规格 `ARMS-FOR-05B.md` 有效性前提 1 写「`.app-shell` 是条形到根之间唯一画背景的一层」，
+ *  实测（⑥ 开头的 probe 输出）在 `r₀=R+34` 处命中的是 **`input.ss-search`**，不是 `.app-shell`：
+ *    · `.app-shell`  = `rgb(14,14,17)`（avg 15）
+ *    · `.ss-search`  = `rgb(23,23,28)`（avg 24.7）
+ *    · 实测 `off`    = **27.00**
+ *  ⇒ 该像素是**搜索框的自有背景** + 少量辉光 ⇒ `.app-shell` 的注入被它整层挡住。
+ *  铁证：B=transparent / #808080 / #00ff00 / 40…200 **全部读 27.00**——一个不动的东西。
+ *  ⇒ 结论：**不能假定背景层是 `.app-shell`**，必须问浏览器那一层是谁。
+ *  探针 `.logo-visualiser` 是 `pointer-events: none`，故 `elementFromPoint` 跳过的正是它本身、
+ *  返回的正是它**下面**那一层——**那一层就是条形的合成底**，也正是该被注入 B 的那一层。 */
+async function tagBackdrop(
+  page: import('@playwright/test').Page,
+  ball: Ball,
+  dx: number = FIXED_R0_DX,
+): Promise<{ hit: string; backdrop: string; bg: string; opaque: boolean; chain: string[] }> {
+  return page.evaluate(
+    ({ cx, cy, rad, d, attr }) => {
+      const a = (54 * Math.PI) / 180
+      const x = cx + Math.cos(a) * (rad + d)
+      const y = cy + Math.sin(a) * (rad + d)
+      const hit = document.elementFromPoint(x, y) as HTMLElement | null
+      if (!hit) return { hit: '(none)', backdrop: '(none)', bg: '', opaque: false, chain: [] }
+      const label = (n: Element): string => {
+        const cls = String((n as HTMLElement).className || '').split(' ')[0]
+        return `${n.tagName.toLowerCase()}${cls ? '.' + cls : ''}`
+      }
+      // 背景**不透明**才算「承托层」（透明祖先不是合成底，要一路向上找最近那个画了底的）。
+      const isOpaque = (bg: string): boolean => {
+        const m = bg.match(/^rgba?\(([^)]+)\)$/)
+        if (!m) return false
+        const parts = m[1]!.split(',').map((s) => parseFloat(s.trim()))
+        return parts.length < 4 || (parts[3] ?? 1) >= 1
+      }
+      const chain: string[] = []
+      let target: HTMLElement | null = null
+      let n: HTMLElement | null = hit
+      while (n && chain.length < 6) {
+        const bg = getComputedStyle(n).backgroundColor
+        chain.push(`${label(n)} bg=${bg}`)
+        if (target === null && isOpaque(bg)) target = n
+        n = n.parentElement
+      }
+      const t = target ?? hit
+      t.setAttribute(attr, '')
+      return {
+        hit: label(hit),
+        backdrop: label(t),
+        bg: getComputedStyle(t).backgroundColor,
+        opaque: target !== null,
+        chain,
+      }
+    },
+    { cx: ball.cx, cy: ball.cy, rad: ball.radius, d: dx, attr: BACKDROP_ATTR },
+  )
+}
+
+/** 改**采样点处承托条形那一层**的底色（**不是** `.app-shell`——见 `tagBackdrop` 的推导）。
+ *
+ *  必须先 `tagBackdrop`，否则本函数匹配不到任何元素、**什么都不改**——这是刻意保留的失败模式：
+ *  没解析背景层就直接注入，正是上一轮"B 恒不可见 ⇒ Δ 恒平 ⇒ 会被误读成加法"的静默假扫来源。 */
+async function setBackdropBg(page: import('@playwright/test').Page, hex: string): Promise<void> {
+  await page.addStyleTag({ content: `[${BACKDROP_ATTR}]{background:${hex} !important}` })
 }
 
 /** 切换 `isolation`（运行时注入，不改产品源码）。 */
@@ -302,7 +405,8 @@ async function iccMidGrayCheck(page: import('@playwright/test').Page): Promise<v
 // ⑥ 的判读工具：cap 守卫、正对照斜率、功率门、Δ( B ) 的趋势
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 一条 B 扫：只改壳层底色 B，其余（半径 r₀、根数 k、条长、方向、取列规则）全固定。 */
+/** 一条 B 扫：只改**采样点处承托条形那一层**的底色 B，其余（半径 r₀、根数 k、条长、方向、
+ *  取列规则）全固定。调用方必须已经 `tagBackdrop`。 */
 async function sweepB(
   page: import('@playwright/test').Page,
   ball: Ball,
@@ -312,7 +416,7 @@ async function sweepB(
   const rows: BRow[] = []
   for (const B of bValues) {
     const hex = cssHex((B << 16) | (B << 8) | B)
-    await setShellBg(page, hex)
+    await setBackdropBg(page, hex)
     const offMeasured = await readOff(page, ball)
     const onMeasured = await readAtFixedRadius(page, ball, barsOfK(k))
     const delta = onMeasured - offMeasured
@@ -343,6 +447,17 @@ function deriveBMax(k: number, pilot: readonly BRow[]): number {
   const sxy = usable.reduce((s, r) => s + r.B * r.offMeasured, 0)
   const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx)
   const intercept = (sy - slope * sx) / n
+  // ⚠️ 护栏（advisor 2026-10-02 复核，云端首跑实证）：**没有这条会静默假扫**。
+  //   注入完全失效时 `off` 恒为常数 ⇒ `slope≈0` ⇒ `ceiling→+∞` ⇒ `min(B_HARD_CEIL, ∞) = 200`
+  //   ⇒ 照常返回 200、不报错，然后拿一组"自变量根本没动"的点去判"Δ 平=加法"。
+  //   `usable.length` 那条断言挡不住它（off=27 > 0 照样通过）。⇒ 这里要求 off 确实随 B 上升。
+  const offRise = Math.max(...usable.map((r) => r.offMeasured)) - Math.min(...usable.map((r) => r.offMeasured))
+  expect(
+    offRise,
+    `⑥：pilot 里 off 完全不随 B 变（摆幅 ${offRise.toFixed(2)}，B ${usable[0]!.B}..${usable[usable.length - 1]!.B}）` +
+      `⇒ **B 注入是死的**，此时"Δ 平"是**假平**、绝不可读作加法。先查采样点是否落在壳底上` +
+      `（见本 test 开头的采样点诊断输出）。`,
+  ).toBeGreaterThan(10)
   const ceiling = Math.floor(((CAP_LIMIT - PER_BAR_FULL_CHANNEL * k - intercept) / slope) / 10) * 10
   return Math.min(B_HARD_CEIL, Math.max(0, ceiling))
 }
@@ -380,7 +495,7 @@ async function replicateDelta(
   page: import('@playwright/test').Page,
   ball: Ball,
   n = 6,
-): Promise<{ sigma: number; range: number }> {
+): Promise<{ sigma: number; range: number; floored: boolean }> {
   const ds: number[] = []
   for (let i = 0; i < n; i++) {
     const off = await readOff(page, ball)
@@ -388,11 +503,17 @@ async function replicateDelta(
     ds.push(on - off)
   }
   const mean = ds.reduce((a, b) => a + b, 0) / ds.length
-  const sigma = Math.sqrt(ds.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, ds.length - 1))
+  const rawSigma = Math.sqrt(ds.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, ds.length - 1))
+  // ⚠️ 地板（leader 2026-10-03，**出数据前**加，见 `QUANT_FLOOR`）：冻结页面上实测 rawSigma=0，
+  //   会让 FLAT 带宽度为 0（加法不可达）且让 `−4SE` 腿退化成 `slope<0`（任何负斜率都算显著）。
+  //   **在源头抬一次**、两个消费者（功率门与 SE 腿）一起继承，避免只修一处留下另一处坏着。
+  const floorSigma = QUANT_FLOOR / Math.sqrt(12)
+  const floored = rawSigma < floorSigma
+  const sigma = Math.max(rawSigma, floorSigma)
   // E[range of n iid N(0,σ)] ≈ d_n·σ；d_5≈2.33、d_6≈2.53（蒙特卡洛核过）。表外样本量退回保守的 2.33。
   const D_N: Record<number, number> = { 3: 1.69, 4: 2.06, 5: 2.33, 6: 2.53, 7: 2.70, 8: 2.85 }
   const d = D_N[Math.min(Math.max(n, 3), 8)] ?? 2.33
-  return { sigma, range: d * sigma }
+  return { sigma, range: d * sigma, floored }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -416,41 +537,63 @@ async function setupArmPage(
   await freezeAndNeutralize(page)
 }
 
-test('D28 六臂 · 仪表自检（ICC）：白点 + 中灰 + 深灰 = 无色彩管理、封顶在 255', async ({ page }) => {
+test('D28 七臂 · 仪表自检（ICC）：白点 + 中灰 + 深灰 = 无色彩管理、封顶在 255', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await iccMidGrayCheck(page)
   expect(errors).toEqual([])
 })
 
-test('D28 六臂 · ①②③ 壳层机械自检：`.app-shell` 是条形到根之间唯一画背景的一层，且 isolation 在此底色下惰性', async ({
+test('D28 七臂 · ①②③ 承托层自检：采样点处**确有**一层承托条形的不透明层，且改它能让采样点动（否则全部 B 依赖作废）', async ({
   page,
 }) => {
   const errors = collectPageErrors(page)
   await setupArmPage(page, 821201, 'D28ArmsShell')
   const ball = await ballOf(page, SELECT_FACADE)
 
-  // 正对照（防「注入没落地」，规格有效性前提 1、2）：只改 `.app-shell` 的背景，采样点必须跟着变。
-  const NATIVE = 0x0e // --surface-1 = --gray-950 ≈ #0e0e11
-  await setShellBg(page, cssHex(PROBE_BG))
-  const bgProbe = await readOff(page, ball)
+  // ⚠️ 2026-10-02 云端实测把本臂的**前提**打掉了，这是它的重写版：
+  //   旧版断言「采样点读到的必须是 `.app-shell`」，实测在 `r₀=R+34` 处命中 `input.ss-search`
+  //   （不透明 `--surface-2` rgb(23,23,28)）⇒ `off` 恒为 27、与 `.app-shell` 无关。
+  //   旧版那条 `|bgProbe−NATIVE|>20` 是**对的**——它抓到了真问题，只是把「前提被推翻」误报成
+  //   「注入没落地」。新版改为**直接把承托层查出来并断言它就是 `.app-shell`**。
+  const bd = await tagBackdrop(page, ball)
+  console.log(
+    `\n[①②③ 承托层] 采样点命中的是 ${bd.hit}；最近的不透明层 = ${bd.backdrop}（bg=${bd.bg}，opaque=${bd.opaque}）\n` +
+      bd.chain.map((c) => `    ${c}`).join('\n'),
+  )
+  expect(bd.opaque, '采样点向上找不到任何不透明层 ⇒ 该点没有合成底，本 spec 全部 B 依赖无从谈起').toBe(true)
+  // ⚠️ **不断言承托层必须叫 `.app-shell`**（我一度这么写，是错的）。实测承托层是 `input.ss-search`
+  // （不透明 `--surface-2`），而 `#282828…` 作为 B 在**物理上仍然完全有效**——因为
+  // `.logo-visualiser` 是 `position:absolute`、`.ss-search` 是 static 在流内元素，
+  // **定位元素画在静态元素之上** ⇒ 条形正是在**搜索框**之上合成。旧版之所以读不到 B，
+  // 只是因为它把 B 注进了被搜索框整层挡住的 `.app-shell`。
+  // ⇒ 正确的判据是「**存在**一个真正承托条形的不透明层，且改它能让采样点动」——由下面的正对照证明。
+  console.log(
+    `\n[①②③ 承托层] 采样点 ${bd.hit}；承托层 = ${bd.backdrop}（bg=${bd.bg}）。` +
+      `B 扫注在这一层上（不是被它挡住的 \`.app-shell\`）。`,
+  )
 
-  // 反向对照：只改 `body` 的背景则**必须不变**——`.app-shell` 有不透明背景挡着
-  // （App.svelte:637 `background: var(--surface-1)`），body 根本不是那条底。
+  // 正对照：改**解析出来的那一层**，采样点必须跟着大幅变化（证注入真的到达了读它的那个像素）。
+  await setBackdropBg(page, cssHex(PROBE_BG))
+  const bgProbe = await readOff(page, ball)
+  console.log(`\n[①②③ 承托层] 把承托层改成 ${cssHex(PROBE_BG)} 后 off=${bgProbe.toFixed(2)}`)
+  expect(
+    Math.abs(bgProbe - PROBE_BG_LEVEL),
+    `把承托层（${bd.backdrop}）改成 ${cssHex(PROBE_BG)} 后采样点仍是 ${bgProbe.toFixed(2)}` +
+      `（远离 ${PROBE_BG_LEVEL}）⇒ 注入没到达读它的那个像素，B 扫无效`,
+  ).toBeLessThanOrEqual(12)
+
+  // 反向对照：`body` 不是那条底（`.app-shell` 有不透明背景挡着），改它必须**不动**。
   await page.addStyleTag({ content: `body{background:#00ff00 !important}` })
   const bodyProbe = await readOff(page, ball)
-  console.log(
-    `\n[①②③ 壳层] 壳底改成 ${cssHex(PROBE_BG)} 时 off=${bgProbe.toFixed(2)}；` +
-      `再把 body 改成 #00ff00 时 off=${bodyProbe.toFixed(2)}（必须与前者相同）`,
-  )
-  expect(Math.abs(bgProbe - NATIVE), '⑤ 采样点读不到壳底 ⇒ 注入没落在最近的隔离边界上').toBeGreaterThan(20)
+  console.log(`[①②③ 承托层] 再把 body 改成 #00ff00 后 off=${bodyProbe.toFixed(2)}（必须不变）`)
   expect(
     Math.abs(bodyProbe - bgProbe),
-    '改 `body` 背景竟然改变了采样点 ⇒ 壳底不是 `.app-shell`（或它在采样点处是透明的），本 spec 的全部 B 依赖都作废',
+    '改 `body` 背景竟然改变采样点 ⇒ 承托层不是我们解析的那一层，本 spec 的全部 B 依赖作废',
   ).toBeLessThanOrEqual(1.5)
 
-  // ②③：**同一亮底**下只切 `isolation`。规格预测：在不透明同色壳底上，isolation 惰性 ⇒ 逐位相同。
-  await setShellBg(page, '#0e0e11')
+  // ②③：**同一亮底**下只切 `isolation`。规格预测：在不透明同色承托层上，isolation 惰性 ⇒ 逐位相同。
+  await setBackdropBg(page, '#0e0e11')
   await setIsolation(page, true)
   await page.waitForTimeout(150)
   const isoOn = decodePng(await shotWith(page, ZERO_BARS))
@@ -462,21 +605,22 @@ test('D28 六臂 · ①②③ 壳层机械自检：`.app-shell` 是条形到根�
   console.log(`\n[②③] isolation=isolate 时 off=${isoOnPeak.toFixed(2)}；isolation=auto 时 off=${isoOffPeak.toFixed(2)}`)
   expect(
     Math.abs(isoOnPeak - isoOffPeak),
-    `在唯一的画背景层上（同色不透明壳底）切 isolation 竟改变了读数 ⇒ 记录该事实后重读 D28 的「惰性」结论`,
+    `在承托层上切 isolation 竟改变了读数 ⇒ 记录该事实后重读 D28 的「惰性」结论`,
   ).toBeLessThanOrEqual(2)
 
   expect(errors).toEqual([])
 })
 
-test('D28 六臂 · ① 无 shell 近似：壳底透明时环形只对着空底做加法（对照臂）', async ({ page }) => {
+test('D28 七臂 · ① 无 shell 近似：壳底透明时环形只对着空底做加法（对照臂）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await setupArmPage(page, 821202, 'D28ArmsNoShell')
   const ball = await ballOf(page, SELECT_FACADE)
 
-  // ① 的近似：把 `.app-shell` 背景设为透明。**如实登记这条近似**——真「无 shell」要删 DOM 节点，
-  // 那要靠 sed 改源码（派活方明确禁止改 src/**）⇒ 这里只去掉「壳底」这一半，保留隔离组本身。
-  // 臂 ① 在规格里只是对照，不承载任何判据。
-  await setShellBg(page, 'transparent')
+  // ① 的近似：把**采样点处的承托层**背景设为透明。**如实登记这条近似**——真「无 shell」要删 DOM
+  // 节点，那得改源码（派活方禁止改 `src/**`）⇒ 这里只去掉「承托层底色」这一半。
+  // （旧版改的是 `.app-shell`；实测采样点承托层是 `input.ss-search` ⇒ 旧版在这一点上什么都没改。）
+  await tagBackdrop(page, ball)
+  await setBackdropBg(page, 'transparent')
   const off = await readOff(page, ball)
   const withBars = await readAtFixedRadius(page, ball, barsOfK(ARMS_MAIN_K))
   const measured = withBars - off
@@ -487,7 +631,7 @@ test('D28 六臂 · ① 无 shell 近似：壳底透明时环形只对着空底�
   expect(errors).toEqual([])
 })
 
-test('D28 六臂 · ⑤ 定半径 k 扫：无级联饱和（辅助判据，非定案级）', async ({ page }) => {
+test('D28 七臂 · ⑤ 定半径 k 扫：无级联饱和（辅助判据，非定案级）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await setupArmPage(page, 821203, 'D28ArmsKsweep')
   const ball = await ballOf(page, SELECT_FACADE)
@@ -515,7 +659,7 @@ test('D28 六臂 · ⑤ 定半径 k 扫：无级联饱和（辅助判据，非�
   expect(errors).toEqual([])
 })
 
-test('D28 六臂 · ④ ③+辉光关：直接测辉光对「外层合成」的贡献（归因用）', async ({ page }) => {
+test('D28 七臂 · ④ ③+辉光关：直接测辉光对「外层合成」的贡献（归因用）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await setupArmPage(page, 821204, 'D28ArmsGlowOff')
   const ball = await ballOf(page, SELECT_FACADE)
@@ -536,14 +680,65 @@ test('D28 六臂 · ④ ③+辉光关：直接测辉光对「外层合成」的�
   expect(errors).toEqual([])
 })
 
-test('D28 六臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=加法 / 降=真非加法）', async ({ page }) => {
+test('D28 七臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=加法 / 降=真非加法）', async ({ page }) => {
+  // ⚠️ 必须有显式预算（2026-10-02 云端首跑：跑到 pilot 之后的正式扫第一点就被**默认 30s** 掐死，
+  // 正对照/功率门/判读**一条都没执行** ⇒ 六臂实际只出了 5 臂）。这条要跑 2 个 k × 两轮扫
+  // （pilot 5 点 + 正式 ≥5 点）× 每点两次 dpr=4 全屏截图 + 一次 Δ 重复取样，30s 远远不够。
+  test.setTimeout(15 * 60 * 1000)
+
   const errors = collectPageErrors(page)
   await setupArmPage(page, 821205, 'D28ArmsBSweep')
   const ball = await ballOf(page, SELECT_FACADE)
 
+  // ── 采样点诊断（先问浏览器「这个像素是谁画的」，不要靠读 CSS 猜）+ **在本臂做正/反向对照**。
+  // 云端实测的机理（`document.elementFromPoint` 原话）：`r₀=R+34` 处命中 `input.ss-search`
+  // （不透明 `--surface-2` rgb(23,23,28)，avg 24.7）⇒ 条形正是压在**搜索框**上合成的。
+  // ⇒ **B 必须注进这一层**；注 `.app-shell` 会被搜索框整层挡住 ⇒ "Δ 平" 是**假平**。
+  // 这里不靠名字自证（名字可以是任何元素），而是**证明因果**：改它 ⇒ 采样点动；改 `body` ⇒ 不动。
+  const bd = await tagBackdrop(page, ball)
+  console.log(
+    `\n[⑥ 承托层] 命中 ${bd.hit}；最近不透明层 = ${bd.backdrop}（bg=${bd.bg}，opaque=${bd.opaque}）\n` +
+      bd.chain.map((c) => `    ${c}`).join('\n'),
+  )
+  expect(bd.opaque, '⑥：采样点向上无任何不透明层 ⇒ 该点没有合成底').toBe(true)
+
+  // 正对照 1：把承托层改成显著不同的值，采样点必须**跟着走到那个值附近**（`(1−αR)≈0.97` ⇒ 差 ≈1 色阶）。
+  await setBackdropBg(page, cssHex(PROBE_BG))
+  const bgProbe = await readOff(page, ball)
+  console.log(`\n[⑥ 承托层] 改成 ${cssHex(PROBE_BG)} 后 off=${bgProbe.toFixed(2)}（应 ≈${PROBE_BG_LEVEL}）`)
+  expect(
+    Math.abs(bgProbe - PROBE_BG_LEVEL),
+    `⑥：把承托层（${bd.backdrop}）改成 ${cssHex(PROBE_BG)} 后采样点读到 ${bgProbe.toFixed(2)}，` +
+      `远离 ${PROBE_BG_LEVEL} ⇒ B 注入没有到达读它的那个像素，Δ(B) 扫无效`,
+  ).toBeLessThanOrEqual(12)
+
+  // 正对照 2（**这是判别 ⑥ 全部效力所系的那条**）：承托层底色必须**随 B 平移**采样点的读数，
+  //   斜率接近 1（辉光把源叠加压到 `1−αR≈0.97`）。若这条不成立，`Δ(B)` 的"平"永远等于"注入是死的"。
+  await setBackdropBg(page, '#282828') // B=40，与下面锚点同档
+  const probe40 = await readOff(page, ball)
+  const offScale = (probe40 - bgProbe) / (40 - PROBE_BG_LEVEL)
+  console.log(
+    `\n[⑥ 承托层] off 的 B 标度 = ${offScale.toFixed(3)}（` +
+      `off(B=40)=${probe40.toFixed(2)}，off(B=${PROBE_BG_LEVEL})=${bgProbe.toFixed(2)}）`,
+  )
+  expect(
+    offScale,
+    `⑥：改承托层底色时采样点几乎不动（标度 ${offScale.toFixed(3)}）⇒ **B 注入是死的**，` +
+      `此时任何"Δ 平"都是**假平**、绝不可读作加法。查 ${bd.backdrop} 是否真是采样点的合成底。`,
+  ).toBeGreaterThan(OFF_SLOPE_MIN)
+
+  // 反向对照：`body` 不是那条底（`.app-shell` 有不透明背景挡着），改它必须**不动**。
+  await page.addStyleTag({ content: `body{background:#00ff00 !important}` })
+  const bodyProbe = await readOff(page, ball)
+  console.log(`[⑥ 承托层] 再把 body 改成 #00ff00 后 off=${bodyProbe.toFixed(2)}（必须不变）`)
+  expect(
+    Math.abs(bodyProbe - probe40),
+    '⑥：改 `body` 背景竟然改变了采样点 ⇒ 承托层不是我们解析的那一层，本 spec 全部 B 依赖作废',
+  ).toBeLessThanOrEqual(1.5)
+
   // ── 锚点：必须与 ⑥ 的峰值**同 r₀、同取列规则**（不是旧的 d=len[4]/2=8.5px 那条）。
   const anchorB = 40
-  await setShellBg(page, cssHex((anchorB << 16) | (anchorB << 8) | anchorB))
+  await setBackdropBg(page, cssHex((anchorB << 16) | (anchorB << 8) | anchorB))
   const anchorOff = await readOff(page, ball)
   const anchorOn = await readAtFixedRadius(page, ball, barsOfK(1))
   const anchorDelta = anchorOn - anchorOff
@@ -560,9 +755,11 @@ test('D28 六臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=�
   // ── 噪声底 + 功率门（go/no-go，不是事后解释）。
   // 自校准：`Δ_swing = 0.1k × off_swing` ⇒ 辉光在比值里抵消、无需知道 αR——这是功率门用比值的原因。
   // ⚠️ 噪声必须在 **Δ** 上量（leader 2026-10-02 修）：门需要的是「Δ 的 n 点极差」这把尺子。
-  const { sigma: deltaSigma, range: noiseRange } = await replicateDelta(page, ball)
+  const { sigma: deltaSigma, range: noiseRange, floored: sigmaFloored } = await replicateDelta(page, ball)
   console.log(
-    `\n[⑥ 功率门] Δ 的重复取样：σ_Δ=${deltaSigma.toFixed(3)} 色阶 ⇒ n 点极差尺子 = ${noiseRange.toFixed(3)} 色阶`,
+    `\n[⑥ 功率门] Δ 的重复取样：σ_Δ=${deltaSigma.toFixed(3)} 色阶` +
+      `${sigmaFloored ? `（**实测低于量化地板，已抬到 ${QUANT_FLOOR} 色阶的方案值**）` : ''}` +
+      ` ⇒ n 点极差尺子 = ${noiseRange.toFixed(3)} 色阶`,
   )
 
   const results: Array<{ k: number; rows: BRow[] }> = []
@@ -591,28 +788,42 @@ test('D28 六臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=�
     //   但 `25.5k+off<250` 还没触发）的点、或一次截图噪声尖峰**最敏感**，会被单点抬高 ⇒ 真加法
     //   被判 DECREASING（假阳性，朝向「D28 成立」）。斜率吃**全部**点，稳健得多，且它正是 alpha 的指纹。
     //   ⇒ `measuredSwing` 降级为**记录值**（与噪声极差对照，供报告判「平得是否干净」），不进判据。
-    // 斜率的标准误（B 等距、Δ 独立同噪声 σ_Δ）：`SE = σ_Δ / (sd(B)·√n)`。
+    // 斜率的标准误（B 等距、Δ 独立同噪声 σ_Δ）：`SE = σ_Δ / (sd(B)·√n)`，再乘 c4 校正。
+    // ⚠️ `deltaSigma` **已在 `replicateDelta` 里抬过量化地板**（见 `QUANT_FLOOR`）——别在这里再抬一次。
+    const C4: Record<number, number> = { 2: 0.7979, 3: 0.8862, 4: 0.9213, 5: 0.9400, 6: 0.9515, 7: 0.9594, 8: 0.9650 }
+    const c4 = C4[REPLICATE_N] ?? 0.95
     const sdB = (() => {
       const bs = uncapped.map((r) => r.B)
       const m = bs.reduce((a, b) => a + b, 0) / bs.length
       return Math.sqrt(bs.reduce((a, b) => a + (b - m) ** 2, 0) / bs.length)
     })()
-    const slopeSe = uncapped.length >= 2 && sdB > 0 ? deltaSigma / (sdB * Math.sqrt(uncapped.length)) : NaN
+    const slopeSe = uncapped.length >= 2 && sdB > 0 ? deltaSigma / c4 / (sdB * Math.sqrt(uncapped.length)) : NaN
     // ⚠️ 判「降」必须**两个都满足**（效应量 AND 显著性），两条都是预登记、不得事后调：
     //   · 效应量：`slope < −κ·0.1k`（κ=0.5，即"至少要降到 alpha 预测斜率的一半"才算降）
-    //   · 显著性：`slope < −3·slopeSe`（3σ_斜率）
-    // 只用前者会漏掉量纲不匹配（predictedSwing 刚过功率门时 0.25·predicted ≪ 2.33σ 噪声极差 ⇒
-    // 真加法被判 DECREASING）；只用后者会在极低噪声下把 −0.01 的斜率也判成"降"。
+    //   · 显著性：`slope < −4·slopeSe`（4σ_斜率；advisor 复核把 3 抬到 4——SE 若仍被低估，
+    //     抬系数是**正确的**修法，而"收窄 FLAT 带"是错的方向：收窄 FLAT 带只会把真平推进
+    //     UNDERPOWERED，治不了"SE 低估害 DECREASING 腿"这个病）
+    // ⚠️ 三态（leader + advisor 2026-10-02 定）：`slope` 贴近 0 才是"真平"；`slope` 够陡但
+    //   不够显著是"分不清"，**不该被读成"加法已证"** ⇒ 单列 UNDERPOWERED，不写进 D28 结论。
+    //   ⚠️ sign bug 订正：`effectGate` 本身是**负**的（−0.1k），故"靠近 0 的一侧"是
+    //   `slope > effectGate`，**不是** `slope > −effectGate`（后者要求 slope 为正 ⇒ 真加法
+    //   `slope≈0` 会被误判成 UNDERPOWERED，丢掉 ⑥ 最强那档的结论）。
     const ALPHA_SLOPE = -0.1 * k
-    const effectGate = KAPPA_DECREASE * ALPHA_SLOPE // = −κ·0.1k
-    const decreasing = slope < effectGate && slope < -3 * slopeSe
-    const verdict = decreasing ? 'DECREASING(non-additive)' : 'FLAT(additive)'
+    const effectGate = KAPPA_DECREASE * ALPHA_SLOPE // = −κ·0.1k（负数）
+    const significantDecrease = slope < effectGate && slope < -SIGMA_DECREASE * slopeSe
+    const withinNoise = Math.abs(slope) < FLATNESS_FRACTION_SE * slopeSe && slope > effectGate
+    const verdict = significantDecrease
+      ? 'DECREASING(non-additive)'
+      : withinNoise
+        ? 'FLAT(additive)'
+        : 'UNDERPOWERED(不做结论)'
 
     console.log(
       `\n[⑥ k=${k} 判读] off 摆幅=${offSwing.toFixed(2)}（功率门槛 ${(3 * noiseRange).toFixed(2)}）  ` +
         `Δ 极差=${measuredSwing.toFixed(2)}（仅记录；噪声极差 ${noiseRange.toFixed(2)}）  ` +
-        `Δ(B) 拟合斜率=${slope.toFixed(4)} ± ${slopeSe.toFixed(4)}(SE, 3σ=${(3 * slopeSe).toFixed(4)})  ` +
-        `alpha 预测斜率=${ALPHA_SLOPE.toFixed(2)}，降门槛 max(${effectGate.toFixed(3)}, ${(-3 * slopeSe).toFixed(3)})=${Math.max(effectGate, -3 * slopeSe).toFixed(4)}`,
+        `Δ(B) 拟合斜率=${slope.toFixed(4)} ± ${slopeSe.toFixed(4)}(SE, ${SIGMA_DECREASE}σ=${(SIGMA_DECREASE * slopeSe).toFixed(4)})  ` +
+        `alpha 预测斜率=${ALPHA_SLOPE.toFixed(2)}，效应量门槛=${effectGate.toFixed(4)}，` +
+        `FLAT 带 ±${(FLATNESS_FRACTION_SE * slopeSe).toFixed(4)}`,
     )
     if (cappedRows.length) {
       console.error(
@@ -655,8 +866,92 @@ test('D28 六臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=�
 
     // (3) 主判读（(d)）：**用拟合斜率**——平 ⇒ 加法生效；降 ⇒ 真非加法。
     // 两种结论都是**有效结论**，测试保持绿；红只留给有效性失败（正对照 / 功率 / 锚点 / cap 污染）。
-    console.log(`\n[⑥ k=${k} 结论] ${verdict}（斜率 ${slope.toFixed(4)} vs 降门槛 ${Math.max(effectGate, -3 * slopeSe).toFixed(4)}）`)
+    console.log(
+      `\n[⑥ k=${k} 结论] ${verdict}（斜率 ${slope.toFixed(4)}；` +
+        `降需 <${effectGate.toFixed(4)} 且 <${(-SIGMA_DECREASE * slopeSe).toFixed(4)}，` +
+        `平需 |slope|<${(FLATNESS_FRACTION_SE * slopeSe).toFixed(4)} 且 >${effectGate.toFixed(4)}）`,
+    )
   }
+
+  expect(errors).toEqual([])
+})
+
+test('D28 七臂 · ⑦★ 拔线对照：把 plus-lighter 强制改回 normal 后，同一支尺子必须读出**显著负斜率**', async ({
+  page,
+}) => {
+  // ⚠️ 这一臂是 ⑥ 的 **dynamic-range 证明**，不是又一个判据。没有它，`FLAT(additive)` 有两种读法：
+  //   「混合真的是加法」与「**这支尺子根本测不出斜率**」——两者在 ⑥ 的输出里**逐位相同**。
+  //   ⇒ ⑦ 把产品源码在**运行期**改成已知的 alpha 模型（`mix-blend-mode:normal`），
+  //     要求同一套 `sweepB` + `fitDeltaSlope` 给出**明显为负**的斜率。
+  //   · ⑦ 绿 + ⑥ 平 ⇒ 「平」这个读数**有分辨力**，可以用作「加法」的证据。
+  //   · ⑦ 红       ⇒ 尺子测不出斜率，**⑥ 的 `FLAT` 无意义**，必须先把 ⑦ 修绿再谈 D28。
+  //   ⚠️ 只改运行时 CSS、**不改产品源码**（`addStyleTag`），与其余六臂同一份 build ⇒ build identity 不破。
+  test.setTimeout(15 * 60 * 1000)
+
+  const errors = collectPageErrors(page)
+  await setupArmPage(page, 821207, 'D28ArmsMutation')
+  const ball = await ballOf(page, SELECT_FACADE)
+  const bd = await tagBackdrop(page, ball)
+  expect(bd.opaque, '⑦：采样点向上无任何不透明层 ⇒ 该点没有合成底').toBe(true)
+
+  // 拔线：把**条形自身**与**其父 svg** 的 plus-lighter 都改成 normal。
+  // 两层都要改——只改一层仍是半加法（父级那条仍会把组结果按加法并到承托层上），斜率会被削掉一半。
+  await setIsolation(page, true) // 与 ⑥ 同口径：承托层上、隔离组内
+  await page.addStyleTag({
+    content: `.logo-visualiser, .logo-visualiser-bar { mix-blend-mode: normal !important; }`,
+  })
+  await page.waitForTimeout(150)
+  const applied = await page.evaluate(() => {
+    const v = document.querySelector('.logo-visualiser')
+    const b = document.querySelector('.logo-visualiser-bar')
+    return {
+      visualiser: v ? getComputedStyle(v).mixBlendMode : '(none)',
+      bar: b ? getComputedStyle(b).mixBlendMode : '(none)',
+    }
+  })
+  console.log(
+    `\n[⑦ 拔线] 运行时混合 = svg:${applied.visualiser}  bar:${applied.bar}（两者都应为 normal）`,
+  )
+  expect(applied.visualiser, '⑦：`.logo-visualiser` 的 mix-blend-mode 没被改成 normal ⇒ 拔线没落地').toBe('normal')
+  expect(applied.bar, '⑦：`.logo-visualiser-bar` 的 mix-blend-mode 没被改成 normal ⇒ 拔线没落地').toBe('normal')
+
+  // 正对照仍然必须成立（注入是活的）——否则下面那个"负斜率"同样可能是坏的。
+  await setBackdropBg(page, cssHex(PROBE_BG))
+  const bgProbe = await readOff(page, ball)
+  await setBackdropBg(page, cssHex((40 << 16) | (40 << 8) | 40))
+  const off40 = await readOff(page, ball)
+  const offScale = (off40 - bgProbe) / (40 - PROBE_BG_LEVEL)
+  console.log(`[⑦ 拔线] off 的 B 标度 = ${offScale.toFixed(3)}（注入仍须是活的）`)
+  expect(offScale, '⑦：拔线臂里 B 注入也是死的 ⇒ 本臂什么都证不了').toBeGreaterThan(OFF_SLOPE_MIN)
+
+  // 用与 ⑥ **完全相同**的扫法/判读量。
+  const rows = await sweepB(page, ball, ARMS_MAIN_K, B_CANDIDATES)
+  const { slope } = fitDeltaSlope(rows)
+  const { sigma: deltaSigma, range: noiseRange } = await replicateDelta(page, ball)
+  const C4: Record<number, number> = { 2: 0.7979, 3: 0.8862, 4: 0.9213, 5: 0.9400, 6: 0.9515, 7: 0.9594, 8: 0.9650 }
+  const sdB = (() => {
+    const bs = rows.filter((r) => !r.capped).map((r) => r.B)
+    const m = bs.reduce((a, b) => a + b, 0) / bs.length
+    return Math.sqrt(bs.reduce((a, b) => a + (b - m) ** 2, 0) / bs.length)
+  })()
+  const slopeSe = (deltaSigma / (C4[REPLICATE_N] ?? 0.95)) / (sdB * Math.sqrt(rows.filter((r) => !r.capped).length))
+  const ALPHA_SLOPE = -0.1 * ARMS_MAIN_K
+  const effectGate = KAPPA_DECREASE * ALPHA_SLOPE
+  console.log(
+    `\n[⑦ 拔线判读] Δ(B) 斜率=${slope.toFixed(4)} ± ${slopeSe.toFixed(4)}(SE)  ` +
+      `alpha 预测=${ALPHA_SLOPE.toFixed(2)}  效应量门槛=${effectGate.toFixed(4)}  ` +
+      `（⑥ 在**未拔线**时读到 ≈0.0000 ⇒ 这两者之差就是本尺子的分辨力）`,
+  )
+  // 拔线后**必须**触发 DECREASING 的两个条件（效应量 AND 显著性）——这正是 ⑥ 用到的同一对门槛。
+  expect(
+    slope,
+    `⑦：把 plus-lighter 拔成 normal 后斜率仍是 ${slope.toFixed(4)}（未越过效应量门槛 ${effectGate.toFixed(4)}）` +
+      `⇒ **这支尺子测不出 alpha 模型**，⑥ 的 \`FLAT\` 无分辨力、不可用作 D28 的判据`,
+  ).toBeLessThan(effectGate)
+  expect(
+    slope,
+    `⑦：拔线后斜率 ${slope.toFixed(4)} 未达显著性（需 < ${(-SIGMA_DECREASE * slopeSe).toFixed(4)}）`,
+  ).toBeLessThan(-SIGMA_DECREASE * slopeSe)
 
   expect(errors).toEqual([])
 })
