@@ -1,0 +1,811 @@
+<script lang="ts">
+  // 05b 号追加票：主菜单屏。spec.md「主菜单/导航/全局壳/首次引导」A 小节（故事 385-395）+
+  // 决策地图 Q14「主菜单整体向官方结构收拢」+ draft `12-shell-navigation.md` §2.2 的落地。
+  // 版式取自 `design/screen-main-menu.html`/`.tone.md`（05 号票静态稿），数值核心全部下沉到
+  // 独立的纯函数模块（已离线单测，见各自文件头引用）：
+  //   - 两态状态机 + 闲置收起：`./mainMenuState.ts`（官方 `ButtonSystem`/`GameIdleTracker`）
+  //   - kiai 侧翼闪光 + 星幕喷泉触发时机：`./menuKiai.ts`（官方 `MenuSideFlashes`/`KiaiMenuFountains`/`StarFountain`）
+  //   - logo 频谱环：`./LogoVisualiser.svelte`/`./logoVisualiser.ts`（官方 `LogoVisualisation`）
+  // 本文件只是把它们接起来的命令式外壳 + 布局。
+  //
+  // 🔴 三条红线（票面）：官方常量/行为一律回参照树核实、不写"合理推断"；不写"怎么错都是绿"的
+  // 断言；素材一律自绘。本文件引用的每一个官方数值都能在上面列的纯函数模块里指到源码行号，
+  // 这里不重复贴引用。
+  import { onMount } from 'svelte'
+  import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
+  import { setSetting } from '../../settings/store.ts'
+  import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+  // 修复轮 3 item 2：从曲库垫底一首队列——只读 storage 层，不依赖 `SongSelect.svelte` 的
+  // UI 状态，见 `bootstrapJukeboxFromLibrary()` 头注释。
+  import { library } from '../../storage/library.ts'
+  import { loadOsz, getArchiveFile } from '../../beatmap/osz.ts'
+  // 修复轮 1 item 5（leader 裁定 2026-09-23）：官方默认 `MenuBackgroundSource = Skin`
+  // （`OsuConfigManager.cs:195`），`SkinBackground.cs:22` 的 `skin.GetTexture('menu-background')`。
+  // 只读调用 `currentSkin`（全站唯一皮肤状态，`src/skin/currentSkin.ts`），不改 `src/skin/**`
+  // 任何文件——不做 `MenuBackgroundSource` 设置项、不做谱面/季节背景来源（leader 裁定范围外）。
+  import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+  import {
+    INITIAL_MENU_STATE,
+    activateLogo,
+    collapseMenu,
+    recordInteraction,
+    checkIdleCollapse,
+    nextButtonIndex,
+    type MenuStateMachine,
+  } from './mainMenuState.ts'
+  import {
+    sideFlashAlpha,
+    sideFlashEnvelopeAlpha,
+    shouldFlashLeft,
+    shouldFlashRight,
+    computeBeatIndex,
+    analyserPeakAmplitude,
+    SIDE_FLASH_BOX_FADE_IN_MS,
+    LOGO_VISUALISER_DEFAULT_ALPHA,
+    logoVisualiserAmplitudeAdjust,
+    logoVisualiserAlphaPulseTarget,
+    logoVisualiserAlphaPulse,
+    INITIAL_FOUNTAIN_TRIGGER_STATE,
+    stepFountainTrigger,
+    pickFountainDirection,
+    fountainShootTargets,
+    FOUNTAIN_X_ANCHOR,
+    type FountainTriggerState,
+    type FountainDirection,
+  } from './menuKiai.ts'
+  import MenuLogo from './MenuLogo.svelte'
+  import MainMenuButton from './MainMenuButton.svelte'
+  import StarFountain from './StarFountain.svelte'
+  import MenuTipDisplay from './MenuTipDisplay.svelte'
+
+  interface Props {
+    onPlay: () => void
+    onSettings: () => void
+    /**
+     * 修复轮 3（leader 裁定 2026-09-23 item 1，核实方证伪第 2 轮 #1）：官方设置面板是
+     * `OsuFocusedOverlayContainer`（`FocusedOverlayContainer.cs:13-15`）——`RequestsFocus`/
+     * `AcceptsFocus` 都恒为 `State.Value === Visible`，打开时用
+     * `GetContainingFocusManager().TriggerFocusContention(this)` 抢占式独占输入焦点，背后的
+     * `ButtonSystem`（`OnKeyDown`）根本收不到按键事件；`GameIdleTracker.AllowIdle =>
+     * inputManager.FocusedDrawable == null`——浮层本身就是那个 `FocusedDrawable`，闲置判定也
+     * 因此被挂起。
+     *
+     * Web 端没有 osu!framework 那套"输入焦点树"，`svelte:window onkeydown` 与
+     * `setInterval` 闲置计时器都是全局的，不会因为一个 DOM 覆盖层的存在而自动停摆——这是
+     * 核实方证伪第 2 轮 #1 抓到的生产缺陷（Q1/Q2/Q3 三个场景：展开态打开设置仍抢焦点；
+     * Initial 态打开设置、焦点在音量滑块上按方向键，滑块不动、背后菜单展开且把焦点抢到
+     * 「开始游玩」，回车直接进选歌页而设置浮层还开着；展开态打开设置静置过闲置阈值，背后
+     * 菜单收起并把焦点抢到 logo）。
+     *
+     * 修复轮 4（leader 裁定 2026-09-24 item 1，核实方核实第 3 轮 N1）：设置页不是官方唯一的
+     * `OsuFocusedOverlayContainer`——点唱机浮层（`NowPlayingOverlay`）同样是。`App.svelte` 现在
+     * 把 `settingsOpen || jukeboxOpen` 折叠成一个布尔值传进来（见其头注释，**不含**通知托盘——
+     * 通知托盘不是抢占式聚焦浮层，理由同样写在那份头注释里），本组件不需要、也不应该知道具体是
+     * 哪一个浮层开着——只要任意一个开着，所有会改变 `menuState`/抢夺 DOM 焦点的路径（键盘处理、
+     * 闲置收起）都一律不处理。舞台外按钮本身被误截的问题是另一层独立防御（`isWithinMenuStage`，
+     * 见 `handleStageKeydown` 头注释），两层各自覆盖不同的失效模式：前者挡"浮层已经打开、用户在
+     * 浮层内部操作"，后者挡"按键的目标压根不属于本组件的可交互范围"（后者已经足够保护通知托盘
+     * 卡片这类渲染在舞台外、但本身不是抢占式浮层的元素）。
+     */
+    overlayOpen?: boolean
+  }
+  let { onPlay, onSettings, overlayOpen = false }: Props = $props()
+
+  let menuState = $state<MenuStateMachine>(INITIAL_MENU_STATE)
+  let expanded = $derived(menuState.stage === 'topLevel')
+
+  let logoRef: { impact: () => void; focus: () => void } | null = null
+  // [settings, play]——键盘方向键在这两个索引之间移动焦点（`nextButtonIndex`）。
+  let buttonEls: (HTMLButtonElement | null)[] = [null, null]
+  // 修复轮 4（leader 裁定 2026-09-24 item 1，核实方核实第 3 轮 N1 生产缺陷）：`.menu-stage` 根节点
+  // 引用，供 `isWithinMenuStage()` 判断一次按键的真实目标是否属于本组件自己的可交互范围。
+  let stageEl: HTMLDivElement | null = null
+  let leftFountainRef: { shoot: (direction: FountainDirection) => void } | null = null
+  let rightFountainRef: { shoot: (direction: FountainDirection) => void } | null = null
+
+  let leftFlashAlpha = $state(0)
+  let rightFlashAlpha = $state(0)
+  let isKiai = $state(false)
+  // 修复轮 5 item 5（核实第 4 轮一·5/五·2）：logo 频谱环 kiai 拍 alpha 脉冲——与
+  // leftFlashAlpha/rightFlashAlpha 同一惯例（触发时刻快照 + 每帧用包络函数连续求值），见
+  // kiaiTick() 内的写入点与 `menuKiai.ts` 的 `logoVisualiserAlphaPulse` 头注释。
+  let visualiserAlpha = $state(LOGO_VISUALISER_DEFAULT_ALPHA)
+  let visualiserAlphaTriggerMs = -Infinity
+  let visualiserAlphaTarget = LOGO_VISUALISER_DEFAULT_ALPHA
+  let visualiserAlphaBeatLength = 0
+  // 修复轮 6 item 3（核实第 5 轮一·5/二·3）：攻击阶段起点——官方 `ClearTransforms()` 不改当前
+  // `Alpha`，`FadeTo(peak, ...)` 从触发那一刻的当前值起跳，不是每次都从基准 0.5 重新起跳
+  // （`menuKiai.ts` `logoVisualiserAlphaPulse` 头注释）。触发时把上一帧已经算出的 `visualiserAlpha`
+  // 存进来，供下一次调用当 `startAlpha`。
+  let visualiserAlphaStart = LOGO_VISUALISER_DEFAULT_ALPHA
+
+  let tickerVisible = $state(false)
+  let tickerTitle = $state('')
+  let tickerArtist = $state('')
+
+  // 修复轮 1 item 5：玩家导入的 .osk 若带 `menu-background.<ext>` 文件就用它，没有就退回本屏
+  // 原有的 token 渐变兜底（`.menu-stage` 自身的 `background`，不需要额外代码）。`currentSkin`
+  // 是稳定对象引用（见其头注释），`getTextureUrl` 查不到时返回 `null`，语义与官方
+  // `skin.GetTexture('menu-background') ?? fallbackTexture` 一致。
+  let skinMenuBackgroundUrl = $state<string | null>(currentSkin.getTextureUrl('menu-background'))
+
+  function now(): number {
+    return performance.now()
+  }
+
+  function recordActivity(): void {
+    menuState = recordInteraction(menuState, now())
+  }
+
+  function handleActivateLogo(): void {
+    // 修复轮 6 item 4（核实第 5 轮 E3(a)）：`MenuLogo.svelte` 的 `handleKeydown` 在 Enter/Space
+    // 上直接 `e.preventDefault()` 后调用 `onActivate()`（这里），不经过浏览器原生的"聚焦按钮
+    // 按键触发合成 click"路径——`Toolbar.svelte` 拦截点唱机浮层外部点击的那层"捕获阶段 click"
+    // 防线（见其头注释）因此拦不住这条键盘直达路径：浮层打开时 Tab/Shift+Tab 到 logo 再按
+    // Enter，菜单照样展开。官方浮层 `BlockNonPositionalInput=true`
+    // （`OsuFocusedOverlayContainer.cs:26`）——非全局的键盘输入到不了背后的 `ButtonSystem`。
+    // 在这个唯一入口挡住，`handleActivatePlay()`/`handleActivateSettings()` 也一并防到
+    // （见各自函数头注释）。
+    if (overlayOpen) return
+    if (menuState.stage === 'topLevel') {
+      // 修复轮 1（leader 裁定 2026-09-23 item 1，撤回此前"再点 logo 收起"的裁剪）：官方
+      // `onOsuLogo()` 的 TopLevel 分支是 `buttonsTopLevel.First().TriggerClick()`——本项目
+      // `buttonsTopLevel` 只有 Play（Settings 不在这个列表，`mainMenuState.ts` 头注释有完整
+      // 官方行号引用），因此展开态下再次点击/回车 logo 与点击「开始游玩」走同一条路径。
+      // `activateLogo()` 本身只更新 `lastInteractionMs`，stage 不变。
+      menuState = activateLogo(menuState, now())
+      handleActivatePlay()
+      return
+    }
+    // Initial → TopLevel：官方 `updateLogoState()` 展开转场触发 `Impact()`（本项目两态模型没有
+    // 官方那个"缩放 > 0.6 才触发"的中间判断，简化成"每次展开都触发一次"，票面未要求区分），
+    // 并主动把键盘焦点送到「开始游玩」（本项目唯一的真正目的地），与鼠标后续点击到达同一个目标
+    // （验收条件 3）。
+    menuState = activateLogo(menuState, now())
+    logoRef?.impact()
+    focusedIndex = 1
+    buttonEls[1]?.focus()
+  }
+
+  let focusedIndex = $state(0)
+
+  function handleActivateSettings(): void {
+    // 修复轮 6 item 4：防御性同款判断——见 `handleActivateLogo()` 头注释。`MainMenuButton` 是
+    // 原生 `<button>`，Enter/Space 走浏览器合成 click，已经被 `Toolbar.svelte` 的捕获阶段
+    // 监听器挡住，这里是双保险，不依赖那一层不出岔子。
+    if (overlayOpen) return
+    onSettings()
+  }
+  function handleActivatePlay(): void {
+    if (overlayOpen) return
+    onPlay()
+  }
+
+  function bindButtonEl(index: number): (el: HTMLButtonElement | null) => void {
+    return (el) => {
+      buttonEls[index] = el
+    }
+  }
+
+  function hasFocusedControl(): boolean {
+    const active = document.activeElement
+    if (!active) return false
+    const tag = active.tagName
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+  }
+
+  /** 修复轮 2（leader 裁定 2026-09-23 item 4）：Esc / 闲置收起把 stage 收回 `initial` 之后，DOM
+   *  焦点不能留在刚刚收起、`tabindex=-1` 的「开始游玩」按钮上——原生 `<button>` 即使
+   *  `tabindex=-1`，只要它本身仍持有焦点（没被显式挪走），按 Enter/Space 依然会触发它的
+   *  `click`（`tabindex=-1` 只影响它能不能被 Tab 键**新**聚焦到，不影响它已经持有的焦点是否
+   *  继续响应键盘激活）——不挪焦点等于给了一条绕过两态状态机、直接从 Initial 假装点了 Play
+   *  的路径。收起之后把焦点主动送回恒可见/恒可交互的 logo 按钮（`MenuLogo.svelte` 新增的
+   *  `focus()` 导出）。 */
+  function returnFocusToLogo(): void {
+    logoRef?.focus()
+  }
+
+  /**
+   * 修复轮 2（leader 裁定 2026-09-23 item 4）：官方 `ButtonSystem.OnKeyDown()`
+   * （`ButtonSystem.cs:295-316`）——排除 `Repeat`/`Ctrl`/`Shift`/`Alt`/`Super`、F1-F35、媒体键、
+   * `Escape`（Escape 走 `GlobalAction.Back`，本文件是 `handleStageKeydown` 里单独的 Esc 分支）之后，
+   * `triggerInitialOsuLogo()`（`:283-293`）只在 `State == Initial` 时把 logo 当成被点击——即
+   * **任意**不属于上述排除集合的按键，只要当前是 Initial 态，都会展开到 TopLevel。
+   * `Key.Tab` 官方没有对应语境（osu!framework 的输入焦点不是 DOM Tab 序），这里额外排除，
+   * 不劫持网页标准的 Tab 焦点导航——纯 Web 适配，不是官方行为，因此单独注释而不是混进上面那条
+   * 官方引用里。
+   */
+  function isExpandTriggerKey(e: KeyboardEvent): boolean {
+    if (e.repeat || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return false
+    if (e.key === 'Escape' || e.key === 'Tab') return false
+    if (/^F\d+$/.test(e.key)) return false
+    if (e.key.startsWith('Media') || e.key.startsWith('Audio') || e.key.startsWith('Volume')) return false
+    return true
+  }
+
+  /** 修复轮 3 item 1：事件目标级别的防御性判断——即使 `overlayOpen` 因为某种原因没有传对
+   *  （或将来又多出一个本组件不知道的浮层），只要这次按键的真实目标（不是 `document.activeElement`，
+   *  是这次事件本身冒泡上来的起点）是一个可编辑/可操作的表单控件，也不该被主菜单截走。
+   *  与 `hasFocusedControl()` 的区别：那个函数给闲置计时器用、读的是"此刻谁持有焦点"（轮询语境，
+   *  没有正在发生的事件）；这个给 keydown 处理器用、读的是"这次事件的目标"（事件语境，两者在
+   *  keydown 场景下通常等价，但事件目标更精确、不依赖轮询时机）。 */
+  function isEditableEventTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false
+    // 特意不包含 BUTTON——主菜单自己的 logo/设置/开始游玩按钮也是 `<button>`，展开态下方向键
+    // 在它们之间移动焦点正是靠"目标是本组件自己的按钮"这个前提工作的，不能被这条防御性检查
+    // 误伤成"看起来像可操作控件就一律放行"。
+    const tag = target.tagName
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+  }
+
+  /**
+   * 修复轮 4（leader 裁定 2026-09-24 item 1，核实方核实第 3 轮 N1 生产缺陷）：`isEditableEventTarget`
+   * 只排除 INPUT/TEXTAREA/SELECT，工具栏「点唱机」「设置」「通知」三个按钮、点唱机浮层内部的
+   * 「播放/暂停」等按钮、通知面板的操作按钮全都是 `<button>`，不落在那条白名单里——它们都渲染
+   * 在 `.menu-stage` **之外**（`Toolbar.svelte`/`NotificationTray.svelte` 是 `App.svelte` 里与
+   * `<MainMenu>` 平级的兄弟节点），却因为 `svelte:window onkeydown` 是全局监听，一样会被
+   * `handleStageKeydown` 截住：Initial 态下任意键展开（`isExpandTriggerKey`）会抢在这些按钮自己
+   * 的原生 Enter/Space→click 语义之前 `preventDefault()`，按钮因此打不开、背后主菜单反而展开并
+   * 抢走焦点。
+   *
+   * 修法是判断事件真实目标的几何归属而不是标签名单：只处理目标是 `document.body`（尚未有任何
+   * 元素持有焦点时，键盘事件的默认落点，Initial 态"随便按一个键展开"这条路径依赖它）或者落在
+   * `.menu-stage` 这棵子树内部（logo/设置/开始游玩三个按钮都在这棵子树里，方向键在它们之间移动
+   * 焦点的既有行为不受影响）的按键，舞台外的一切可聚焦元素一律放行、不 `preventDefault`——
+   * 不需要为"点唱机浮层""通知面板"这些具体浮层类型各写一条特例，新增的任何浮层只要不挂在
+   * `.menu-stage` 内部就自动享有同样的保护。
+   */
+  function isWithinMenuStage(target: EventTarget | null): boolean {
+    // `document.body`/`document` 本身/`null`——尚未有任何元素持有焦点时键盘事件的常见落点
+    // （具体是哪一个因浏览器合成事件的路径细节而异，云端实测二者都可能出现），这些情形本身就是
+    // "没有任何舞台外的具体元素在截胡"，一律放行，不需要精确匹配到某一个特定引用。
+    if (target === document.body || target === document || target == null) return true
+    // 目标是别的什么非 Node 值（理论上键盘事件不会发生，防御性放行，不误伤）。
+    if (!(target instanceof Node)) return true
+    // 真正需要拦截的只有一种情形：目标是一个确实存在、确实落在 `.menu-stage` 子树之外的节点
+    // （工具栏按钮、点唱机浮层内部控件、通知面板……）。`stageEl` 理论上在任何用户交互发生前就
+    // 已经绑定好，但仍防御性地在它意外为空时选择放行（回退到修复前的行为，而不是让主菜单彻底
+    // 哑掉）。
+    return stageEl?.contains(target) ?? true
+  }
+
+  function handleStageKeydown(e: KeyboardEvent): void {
+    // 修复轮 4 item 1：事件目标不属于本组件（舞台外/body 以外）——一律不处理，见上面
+    // `isWithinMenuStage` 头注释。这条检查在 `overlayOpen` 之前，因为它本身就与"有没有浮层打开"
+    // 无关：舞台外的按钮任何时候按键都不该被主菜单截走。
+    if (!isWithinMenuStage(e.target)) return
+    // 修复轮 3（leader 裁定 2026-09-23 item 1）：浮层（设置页/点唱机浮层）打开时，主菜单
+    // 完全不处理键盘——不展开/不收起/不移动焦点，对应官方 `FocusedOverlayContainer` 独占输入
+    // 焦点的语义（`overlayOpen` 折叠的是这两者，见 `App.svelte:179`；通知面板不折入，理由见
+    // `App.svelte` 该处头注释）。
+    if (overlayOpen) return
+    if (isEditableEventTarget(e.target)) return
+    if (e.key === 'Escape') {
+      if (menuState.stage === 'topLevel') {
+        e.preventDefault()
+        menuState = collapseMenu(menuState, now())
+        focusedIndex = 0
+        returnFocusToLogo()
+      }
+      return
+    }
+    if (menuState.stage === 'initial') {
+      // `e.defaultPrevented` 护栏：logo 按钮自己的 `onkeydown`（`MenuLogo.svelte`）已经处理过
+      // Enter/Space 并调用了 `preventDefault()`——keydown 先在事件目标本身触发（target 阶段）、
+      // 再冒泡到 `svelte:window`，所以这里能看到它已经被处理过，避免同一次按键把
+      // `handleActivateLogo()` 调用两次。
+      if (!e.defaultPrevented && isExpandTriggerKey(e)) {
+        e.preventDefault()
+        handleActivateLogo()
+      }
+      return
+    }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault()
+      recordActivity()
+      focusedIndex = nextButtonIndex(focusedIndex, e.key === 'ArrowRight' ? 1 : -1, 2)
+      buttonEls[focusedIndex]?.focus()
+    }
+  }
+
+  /** 左右声道各自独立的振幅——修复轮 2（leader 裁定 2026-09-23 item 2，撤回修复轮 1 的
+   *  "频谱字节均值"近似）：官方 `MenuSideFlashes` 用 `ChannelAmplitudes.LeftChannel`/`RightChannel`
+   *  ——BASS 给出的**时域峰值电平**，不是频谱平均。`getFloatTimeDomainData()` 读原始波形样本
+   *  （-1..1），取绝对值最大者即为峰值，语义上比频谱字节均值更接近官方——理由与算法见
+   *  `menuKiai.ts` 的 `analyserPeakAmplitude()` 头注释。两侧翼必须能读到不同的值——
+   *  `jukebox.getLeftAnalyser()`/`getRightAnalyser()` 是经 `ChannelSplitterNode` 真正拆开的两路
+   *  独立分析器（见 `jukebox.ts` 头注释），不是同一个整体分析器读两次。 */
+  let leftTimeDomainBuffer: Float32Array<ArrayBuffer> | null = null
+  let rightTimeDomainBuffer: Float32Array<ArrayBuffer> | null = null
+  function readLeftAmplitude(): number {
+    const analyser = jukebox.getLeftAnalyser()
+    if (!leftTimeDomainBuffer || leftTimeDomainBuffer.length !== analyser.fftSize) {
+      leftTimeDomainBuffer = new Float32Array(analyser.fftSize)
+    }
+    analyser.getFloatTimeDomainData(leftTimeDomainBuffer)
+    return analyserPeakAmplitude(leftTimeDomainBuffer)
+  }
+  function readRightAmplitude(): number {
+    const analyser = jukebox.getRightAnalyser()
+    if (!rightTimeDomainBuffer || rightTimeDomainBuffer.length !== analyser.fftSize) {
+      rightTimeDomainBuffer = new Float32Array(analyser.fftSize)
+    }
+    analyser.getFloatTimeDomainData(rightTimeDomainBuffer)
+    return analyserPeakAmplitude(rightTimeDomainBuffer)
+  }
+
+  /**
+   * 修复轮 3（leader 裁定 2026-09-23 item 2，撤回修复轮 2 只调 `ensurePlaying()` 的做法）：官方
+   * `MusicController.EnsurePlayingSomething()`（`MusicController.cs:145-162`）：
+   * ```
+   * if (CurrentTrack.IsDummyDevice || beatmap.Value.BeatmapSetInfo.DeletePending) {
+   *     NextTrack(allowProtectedTracks: true);   // 从曲库挑一首
+   * } else if (!IsPlaying) {
+   *     Play();
+   * }
+   * ```
+   * `IsDummyDevice`（等价本项目"从没选过任何曲目，`jukebox.currentTrack === null`"）时官方**不是**
+   * 原地空操作，而是主动从曲库挑一首。核实方证伪第 2 轮 #2 抓到：刷新页面后点唱机队列是空的
+   * （`#queue`/`#currentPos` 是纯内存状态，只有 `SongSelect.svelte` 的 onMount 会填它），此时
+   * `jukebox.ensurePlaying()` 读到 `currentTrack` 为 null，直接空操作——「进场自动播放」在这条
+   * 真实可达路径（刷新 → 主菜单，从未打开过选歌页）上完全无效。
+   *
+   * 这里独立复刻一个**最小**版本的"从曲库垫底一首"——只读 `library`（raw+meta，storage 层），
+   * 不依赖 `SongSelect.svelte` 的排序/搜索/隐藏难度过滤等 UI 状态：取库里任意一个集合的任意一个
+   * 难度建一个单曲队列。不追求「该挑哪一首」的官方精确语义（`NextTrack()` 内部的洗牌/历史记录
+   * 规则不在本票范围），只保证"曲库非空时，点唱机不会永远停在无事可播的状态"。若之后
+   * `SongSelect` 挂载，它自己的 `$effect` 会用完整列表重新 `setQueue()`，覆盖掉这里的垫底队列，
+   * 两者不冲突。
+   */
+  async function bootstrapJukeboxFromLibrary(): Promise<void> {
+    if (jukebox.currentTrack) return // 已经有曲目（播放中或暂停中）——不需要垫底，见上面的头注释。
+    const metas = await library.meta.values()
+    const setMeta = metas[0]
+    const diff = setMeta?.sets[0]
+    if (!setMeta || !diff) return // 曲库本身是空的——没有可播放的内容，正确地什么都不做。
+    if (jukebox.currentTrack) return // 上面这两次 await 期间，SongSelect 可能已经先一步填好了队列。
+    const track: JukeboxTrack = {
+      id: setMeta.id,
+      title: diff.title,
+      artist: diff.artist || undefined,
+      previewTime: diff.previewTime,
+      lengthMs: diff.lengthMs,
+      diffKey: diff.difficultyFilename,
+      load: async () => {
+        const raw = await library.raw.get(setMeta.id)
+        if (!raw) throw new Error(`找不到谱面集 ${setMeta.id} 的原始数据`)
+        const archive = await loadOsz(raw.data)
+        const audioBytes = getArchiveFile(archive, diff.audioFilename)
+        if (!audioBytes) throw new Error(`谱面集 ${setMeta.id} 缺少音频文件 ${diff.audioFilename}`)
+        const handle = archive.difficulties.get(diff.difficultyFilename)
+        const beatmap = handle ? await handle.load() : null
+        if (!beatmap) throw new Error(`谱面集 ${setMeta.id} 的难度 ${diff.difficultyFilename} 解析失败`)
+        return { audioBytes, controlPoints: beatmap.controlPoints }
+      },
+    }
+    jukebox.setQueue([track])
+    // `setQueue()` 只在"新队列里还能找到旧的当前曲目"时才会保留 `#currentPos`（见其头注释）——
+    // 这是一次从零开始的垫底，没有旧曲目可言，`#currentPos` 留在 `-1`，`currentTrack` 仍是
+    // `null`。必须显式 `play(track.id)` 真正选中并起播这首垫底曲目，不能指望后面再调一次
+    // `ensurePlaying()`（无参）就自动生效——那个函数的判断条件本身就包含 `this.currentTrack`
+    // 非空，队列非空不等于已经选中了某一首。
+    jukebox.play(track.id)
+  }
+
+  /** 垫底 + 启动播放，合并成一步——onMount 与下面的首次手势重试共用同一个入口。
+   *  `bootstrapJukeboxFromLibrary()` 自己处理"从零垫底并起播"这一种情况；`ensurePlaying()`
+   *  处理"已经有曲目、只是暂停中"这一种情况（两者互不重叠：`currentTrack` 非空时前者直接
+   *  提前返回）。 */
+  async function attemptAutoplay(): Promise<void> {
+    await bootstrapJukeboxFromLibrary()
+    jukebox.ensurePlaying()
+  }
+
+  onMount(() => {
+    // 浏览器自动播放限制：`jukebox.resume()` 内部的 `element.play()` 在页面还没有任何真实用户
+    // 手势时可能被浏览器拒绝（返回被拒绝的 Promise，`resume()` 已经 `.catch(() => {})` 吞掉，
+    // 不会抛到这里，但也不会重试）。下面已有的 `onGestureActivity`（首次真实指针/键盘输入）
+    // 里再调一次——`attemptAutoplay()` 本身是幂等的（已经在播/用户主动暂停过时都是空操作），
+    // 不会因为重复调用产生副作用，恰好覆盖"首次加载时自动播放被浏览器拦截，第一次真实手势后
+    // 再启动"这个场景。
+    void attemptAutoplay()
+
+    // `pointermove` 不是浏览器自动播放策略认可的"用户手势"（且逐帧触发，不适合挂开销），
+    // 重试只挂在 `pointerdown`/`keydown`——两者都是浏览器承认的离散手势事件。
+    const onActivity = (): void => recordActivity()
+    const onGestureActivity = (): void => {
+      recordActivity()
+      void attemptAutoplay()
+    }
+    window.addEventListener('pointermove', onActivity)
+    window.addEventListener('pointerdown', onGestureActivity)
+    window.addEventListener('keydown', onGestureActivity)
+
+    const idleTimer = setInterval(() => {
+      // 修复轮 3 item 1：浮层打开时完全跳过——不计闲置、不收起、不抢焦点。`hasFocusedControl()`
+      // 本身在浮层内的控件持有焦点时也会返回 true、间接挂起闲置判定，但 Q3 场景（展开态打开设置、
+      // 静置超过阈值）里浮层刚打开、DOM 焦点可能还没落到任何具体控件上（例如只是点了工具栏的
+      // 设置按钮，没有紧接着点/Tab 进浮层内部），`hasFocusedControl()` 那条防线单独不够，
+      // `overlayOpen` 是这里的主防线。
+      if (overlayOpen) return
+      const next = checkIdleCollapse(menuState, now(), hasFocusedControl())
+      const justCollapsed = next !== menuState && next.stage === 'initial'
+      menuState = next
+      if (justCollapsed) {
+        focusedIndex = 0
+        returnFocusToLogo()
+      }
+    }, 200)
+
+    // ---- kiai：侧翼闪光 + 星幕喷泉，共用点唱机的 beatSyncSource（与 beatSync/LogoVisualiser 同源）----
+    let lastBeatIndex: number | null = null
+    let fountainState: FountainTriggerState = INITIAL_FOUNTAIN_TRIGGER_STATE
+    let kiaiRafHandle = 0
+
+    // 修复轮 2 item 1：侧翼闪光包络状态——触发时刻快照 + 每帧用 `sideFlashEnvelopeAlpha` 连续求值
+    // （不再是"触发那一刻算一次静态值"）。`-Infinity` 触发时刻意味着"从未触发过"，envelope 在
+    // `elapsedMs <= 0` 时恒返回 0，与"从未触发"的视觉语义一致。
+    let leftFlashTriggerMs = -Infinity
+    let leftFlashTarget = 0
+    let leftFlashBeatLength = 0
+    let rightFlashTriggerMs = -Infinity
+    let rightFlashTarget = 0
+    let rightFlashBeatLength = 0
+
+    function kiaiTick(): void {
+      const nowMs = now()
+      const source = jukebox.beatSyncSource()
+      if (source) {
+        // 喷泉（`KiaiMenuFountains`，没有 `EarlyActivationMilliseconds`，恒为 0）：未偏移时刻查，
+        // `isKiai`（驱动 `.menu-stage.is-kiai`/`data-kiai` 这类"当前是否真的在 kiai"的展示态）
+        // 同样取这个未偏移的值——它代表的是"此刻音轨真实的 kiai 状态"这件事本身。
+        const fountainEffectPoint = source.controlPoints.effectPointAt(source.trackTimeMs)
+        const fountainKiai = fountainEffectPoint.kiaiMode
+        isKiai = fountainKiai
+
+        // 修复轮 3（leader 裁定 2026-09-23 item 4，撤回修复轮 2 只偏移 beatIndex 计算、没有
+        // 一并偏移 TimingPoint/EffectPoint 查询本身的做法）：官方 `BeatSyncedContainer.Update()`
+        // （`:96-107`）连 `TimingPoint`/`EffectPoint` 本身都是用偏移后的 `currentTrackTime`
+        // 查出来的，不是先在未偏移时刻查出 `EffectPoint` 再单独偏移 beatIndex 计算——这意味着
+        // 在真实 kiai 起点前 65ms 的窗口内，侧翼闪光看到的 `EffectPoint.KiaiMode` 应该已经是
+        // `true`（该用 kiai 公式、只闪应闪的一侧），而不是沿用未偏移那份仍是 `false` 的
+        // `EffectPoint`（那样会导致 kiai 起点那一拍误用非 kiai 公式、左右同闪）。
+        const earlyTrackTimeMs = source.trackTimeMs + SIDE_FLASH_BOX_FADE_IN_MS
+        const flashEffectPoint = source.controlPoints.effectPointAt(earlyTrackTimeMs)
+        const flashTimingPoint = source.controlPoints.timingPointAt(earlyTrackTimeMs)
+        const flashKiai = flashEffectPoint.kiaiMode
+        const earlyBeatIndex = computeBeatIndex(earlyTrackTimeMs, flashTimingPoint.time, flashTimingPoint.beatLength)
+        if (earlyBeatIndex >= 0 && earlyBeatIndex !== lastBeatIndex) {
+          lastBeatIndex = earlyBeatIndex
+          if (shouldFlashLeft(earlyBeatIndex, flashKiai, flashTimingPoint.timeSignature)) {
+            leftFlashTarget = sideFlashAlpha(readLeftAmplitude(), flashKiai)
+            leftFlashTriggerMs = nowMs
+            leftFlashBeatLength = flashTimingPoint.beatLength
+          }
+          if (shouldFlashRight(earlyBeatIndex, flashKiai, flashTimingPoint.timeSignature)) {
+            rightFlashTarget = sideFlashAlpha(readRightAmplitude(), flashKiai)
+            rightFlashTriggerMs = nowMs
+            rightFlashBeatLength = flashTimingPoint.beatLength
+          }
+          // 修复轮 5 item 5：官方 `OsuLogo.OnNewBeat()` 在 `effectPoint.KiaiMode` 为真时让频谱环
+          // 脉冲一次（`menuKiai.ts` 的 `logoVisualiserAlphaPulse` 头注释）——复用这里已经算好的
+          // "新拍"判定与 `flashKiai`，不单独再开一份基于 `early_activation=60` 的独立拍点判定
+          // （两个常量数值接近，见该常量头注释）。
+          if (flashKiai) {
+            const amplitudeAdjust = logoVisualiserAmplitudeAdjust(readLeftAmplitude(), readRightAmplitude())
+            // 修复轮 6 item 3：先存"这一刻之前"的 visualiserAlpha（上一帧算出的值）当攻击起点，
+            // 再覆盖 target/triggerMs——顺序很重要，覆盖之后再读 visualiserAlpha 会读到这一帧
+            // 还没重新求值的旧值，语义一样，但先读更直白，不依赖"这一帧的求值还没跑到"这个事实。
+            visualiserAlphaStart = visualiserAlpha
+            visualiserAlphaTarget = logoVisualiserAlphaPulseTarget(amplitudeAdjust)
+            visualiserAlphaTriggerMs = nowMs
+            visualiserAlphaBeatLength = flashTimingPoint.beatLength
+          }
+        }
+        const trigger = stepFountainTrigger(fountainState, fountainKiai, source.trackTimeMs, fountainEffectPoint.time)
+        fountainState = trigger.state
+        if (trigger.shouldShoot) {
+          const direction = pickFountainDirection()
+          const targets = fountainShootTargets(direction)
+          leftFountainRef?.shoot(targets.left)
+          rightFountainRef?.shoot(targets.right)
+        }
+      } else {
+        // 修复轮 2 item 9（无曲目时 60BPM 默认闪）：官方 `BeatSyncedContainer.Update()` 在
+        // `!IsBeatSyncedWithTrack`（时钟未运行/没有曲目）时不是彻底停摆——退回"用本容器自己的
+        // 时钟 + `TimingControlPoint.DEFAULT`（`BeatLength=1000ms`=60BPM，`TimeSignature=
+        // SimpleQuadruple`=4/4）继续推进拍点"，官方注释原文"we still want to show an idle
+        // animation"。这里退化成挂钟时间（`performance.now()`）当"本容器自己的时钟"，锚点取 0
+        // （官方那个锚点是容器自身的挂载时刻，任意选一个稳定原点即可，不影响"有节奏地闪"这个
+        // 可观察行为）。`isKiai` 恒 false（`DEFAULT` 没有 kiai 段），喷泉不受影响
+        // （`stepFountainTrigger` 的 `kiaiNow=false` 永不触发，见其实现）。
+        isKiai = false
+        const idleBeatIndex = computeBeatIndex(nowMs + SIDE_FLASH_BOX_FADE_IN_MS, 0, 1000)
+        if (idleBeatIndex >= 0 && idleBeatIndex !== lastBeatIndex) {
+          lastBeatIndex = idleBeatIndex
+          if (shouldFlashLeft(idleBeatIndex, false, 4)) {
+            leftFlashTarget = sideFlashAlpha(readLeftAmplitude(), false)
+            leftFlashTriggerMs = nowMs
+            leftFlashBeatLength = 1000
+          }
+          if (shouldFlashRight(idleBeatIndex, false, 4)) {
+            rightFlashTarget = sideFlashAlpha(readRightAmplitude(), false)
+            rightFlashTriggerMs = nowMs
+            rightFlashBeatLength = 1000
+          }
+        }
+        fountainState = INITIAL_FOUNTAIN_TRIGGER_STATE
+      }
+      // 每帧都用包络函数连续求值——不再只在触发那一刻算一次静态目标值，这是 item 1 的核心修复点。
+      leftFlashAlpha = sideFlashEnvelopeAlpha(leftFlashTarget, nowMs - leftFlashTriggerMs, leftFlashBeatLength)
+      rightFlashAlpha = sideFlashEnvelopeAlpha(rightFlashTarget, nowMs - rightFlashTriggerMs, rightFlashBeatLength)
+      visualiserAlpha = logoVisualiserAlphaPulse(visualiserAlphaStart, visualiserAlphaTarget, nowMs - visualiserAlphaTriggerMs, visualiserAlphaBeatLength)
+      kiaiRafHandle = requestAnimationFrame(kiaiTick)
+    }
+    kiaiRafHandle = requestAnimationFrame(kiaiTick)
+
+    // ---- 曲名跑马灯：点唱机换曲时更新（官方 SongTicker：`beatmap.BindValueChanged` 触发一次
+    //      FadeIn(400)→停留 4000ms→FadeOut(800)）----
+    let lastTrackId: string | null = null
+    let tickerTimer: ReturnType<typeof setTimeout> | null = null
+    function checkTicker(): void {
+      const track = jukebox.currentTrack
+      if (track && track.id !== lastTrackId) {
+        lastTrackId = track.id
+        tickerTitle = track.title
+        tickerArtist = track.artist ?? ''
+        if (tickerTimer) clearTimeout(tickerTimer)
+        tickerVisible = true
+        tickerTimer = setTimeout(() => {
+          tickerVisible = false
+        }, 400 + 4000)
+      }
+    }
+    checkTicker()
+    const unsubscribeJukebox = jukebox.subscribe(checkTicker)
+
+    // 修复轮 1 item 5：皮肤内容变化（导入新皮肤/清空）时重新查一次 `menu-background`。
+    const unsubscribeSkinChanged = onSkinChanged(() => {
+      skinMenuBackgroundUrl = currentSkin.getTextureUrl('menu-background')
+    })
+
+    // 测试专用钩子——同本仓一贯惯例（`App.svelte`/`Toolbar.svelte` 的 `window.__ow*`，无条件暴露）。
+    ;(window as unknown as { __owMenuStage?: () => 'initial' | 'topLevel' }).__owMenuStage = () => menuState.stage
+    ;(window as unknown as { __owSetMenuTips?: (v: boolean) => void }).__owSetMenuTips = (v: boolean) =>
+      setSetting(SETTINGS_SCHEMA.menuTips, v)
+    // 修复轮 1 item 3 的端到端证据钩子：`sideFlashAlpha` 自带 0.1 的 clamp 下界，全频谱平均值又
+    // 天然被"绝大多数 bin 静音"拖得很低——两侧钳到同一个下界时，读 CSS 自定义属性看不出"左右
+    // 声道确实各自独立"这件事本身（clamp 之后的输出可能恰好相等，即使 clamp 之前的原始振幅
+    // 明显不同）。这个钩子暴露 clamp 之前的原始读数，供 e2e 直接断言两条独立声道的振幅确实不同——
+    // 这比看 clamp 后的最终 alpha 更精确地命中"接线对不对"这件事本身。
+    ;(window as unknown as { __owMenuChannelAmplitudes?: () => { left: number; right: number } }).__owMenuChannelAmplitudes =
+      () => ({ left: readLeftAmplitude(), right: readRightAmplitude() })
+    // 修复轮 3 item 3 的端到端证据钩子：让 e2e 能精确对齐"点唱机播到了第几毫秒"与"此刻侧翼闪光
+    // 的 --flash-alpha"，不必靠猜测挂钟等待时长去撞一个具体拍点——`null` 代表当前没有可用的
+    // beatSyncSource（没有曲目/已停止）。
+    ;(window as unknown as { __owMenuTrackTimeMs?: () => number | null }).__owMenuTrackTimeMs = () =>
+      jukebox.beatSyncSource()?.trackTimeMs ?? null
+    // 同上一行钩子——仅供 e2e 用，见 `jukebox.ts` 的 `seekToMs()` 头注释（缩短 kiai 边界类用例
+    // 需要真实等待的时长，避免长真实等待窗口在云端并发负载下被 rAF 停顿撞上小概率错过）。
+    ;(window as unknown as { __owMenuSeekTrackMs?: (ms: number) => void }).__owMenuSeekTrackMs = (ms: number) =>
+      jukebox.seekToMs(ms)
+
+    return () => {
+      window.removeEventListener('pointermove', onActivity)
+      window.removeEventListener('pointerdown', onGestureActivity)
+      window.removeEventListener('keydown', onGestureActivity)
+      clearInterval(idleTimer)
+      cancelAnimationFrame(kiaiRafHandle)
+      if (tickerTimer) clearTimeout(tickerTimer)
+      unsubscribeJukebox()
+      unsubscribeSkinChanged()
+      delete (window as unknown as { __owMenuStage?: () => string }).__owMenuStage
+      delete (window as unknown as { __owSetMenuTips?: (v: boolean) => void }).__owSetMenuTips
+      delete (window as unknown as { __owMenuChannelAmplitudes?: unknown }).__owMenuChannelAmplitudes
+      delete (window as unknown as { __owMenuTrackTimeMs?: unknown }).__owMenuTrackTimeMs
+      delete (window as unknown as { __owMenuSeekTrackMs?: unknown }).__owMenuSeekTrackMs
+    }
+  })
+</script>
+
+<!-- 键盘处理挂在 `svelte:window` 而不是舞台 div 的 `onkeydown`——与 `App.svelte` 的全局键盘
+     处理同一惯例，同时绕开"静态元素挂键盘事件需要 ARIA role"的 a11y 检查（`handleStageKeydown`
+     内部已经按 `menuState.stage` 自行判断要不要处理，不需要额外的角色语义）。 -->
+<svelte:window onkeydown={handleStageKeydown} />
+
+<div
+  class="menu-stage"
+  class:is-expanded={expanded}
+  class:is-kiai={isKiai}
+  data-theme="main-menu"
+  data-testid="main-menu"
+  data-stage={menuState.stage}
+  data-kiai={isKiai}
+  bind:this={stageEl}
+>
+  {#if skinMenuBackgroundUrl}
+    <div
+      class="mm-skin-background"
+      data-testid="menu-skin-background"
+      aria-hidden="true"
+      style:background-image={`url(${skinMenuBackgroundUrl})`}
+    ></div>
+  {/if}
+
+  <div class="mm-band" aria-hidden="true"></div>
+
+  <div
+    class="mm-flash mm-flash-left"
+    aria-hidden="true"
+    data-testid="menu-flash-left"
+    style:--flash-alpha={leftFlashAlpha}
+  ></div>
+  <div
+    class="mm-flash mm-flash-right"
+    aria-hidden="true"
+    data-testid="menu-flash-right"
+    style:--flash-alpha={rightFlashAlpha}
+  ></div>
+
+  <div class="mm-fountain-anchor mm-fountain-anchor-left" style:left="{FOUNTAIN_X_ANCHOR}px">
+    <!-- 修复轮 2（leader 裁定 2026-09-23 item 6）：官方 `StarFountainSpewer() : this(240)`
+         （`StarFountain.cs`）× `ShootDuration=800ms` ≈ 192 颗/次喷发（`perSecond * ShootDuration
+         / 1000`）。组件默认值 60 是面向多个调用方的共用保守值（见 `StarFountain.svelte` 头注释），
+         主菜单是官方这个数字唯一对应的场景，这里显式传官方原值。 -->
+    <StarFountain bind:this={leftFountainRef} particleCount={192} />
+  </div>
+  <div class="mm-fountain-anchor mm-fountain-anchor-right" style:right="{FOUNTAIN_X_ANCHOR}px">
+    <StarFountain bind:this={rightFountainRef} particleCount={192} />
+  </div>
+
+  <div class="mm-row">
+    <MainMenuButton role="settings" label="设置" expanded={expanded} onActivate={handleActivateSettings} bindEl={bindButtonEl(0)} />
+
+    <MenuLogo
+      diameter={200}
+      expanded={expanded}
+      bind:this={logoRef}
+      onActivate={handleActivateLogo}
+      getBeatSyncSource={() => jukebox.beatSyncSource()}
+      visualiserAlpha={visualiserAlpha}
+    />
+
+    <MainMenuButton role="play" label="开始游玩" expanded={expanded} onActivate={handleActivatePlay} bindEl={bindButtonEl(1)} />
+  </div>
+
+  <div class="mm-ticker" class:is-visible={tickerVisible} data-testid="menu-ticker">
+    <div class="mm-ticker-title">{tickerTitle}</div>
+    <div class="mm-ticker-artist">{tickerArtist}</div>
+  </div>
+
+  <MenuTipDisplay />
+</div>
+
+<style>
+  .menu-stage {
+    --mm-kiai: 0;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    width: 100%;
+    height: 100vh;
+    background:
+      radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue, 268) 22% 16%), transparent 60%),
+      linear-gradient(175deg, var(--ov-background4, #100f16), var(--ov-background6, #08080a) 70%);
+  }
+  .menu-stage.is-kiai {
+    --mm-kiai: 1;
+  }
+
+  /* 修复轮 1 item 5：皮肤 `menu-background` 贴图层——铺满舞台、置于最底层（`.menu-stage` 自身的
+   * token 渐变仍然是没有皮肤背景时的兜底，两者不冲突：这一层只在 `skinMenuBackgroundUrl` 非空时
+   * 才会挂载）。 */
+  .mm-skin-background {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background-size: cover;
+    background-position: center;
+  }
+
+  /* 官方 ButtonAreaBackground：展开态下logo/按钮所在的水平"搁板"。 */
+  .mm-band {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 100px;
+    transform: translateY(-50%) scaleY(0);
+    transform-origin: center;
+    background: linear-gradient(90deg, transparent, var(--surface-5) 15%, var(--surface-5) 85%, transparent);
+    border-top: 1px solid var(--border-strong);
+    border-bottom: 1px solid var(--border-strong);
+    opacity: 0.85;
+    transition: transform var(--duration-fast) var(--ease-in-sine);
+  }
+  .menu-stage.is-expanded .mm-band {
+    transform: translateY(-50%) scaleY(1);
+    transition: transform var(--duration-band-grow) var(--ease-out-quint);
+  }
+
+  .mm-row {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* 官方 `MenuSideFlashes`：box_width=200 * Intensity=2 = 400px。
+   * 修复轮 2 item 1：不再靠 CSS `transition` 做攻击/衰减包络——`--flash-alpha` 现在由
+   * `MainMenu.svelte` 的 `kiaiTick()` 每帧调用 `sideFlashEnvelopeAlpha()` 连续写入，完整复刻
+   * 官方 `FadeTo(...).Then().FadeOut(..., Easing.In)` 的两段包络；留着 CSS `transition` 会让
+   * DOM 再对这个已经是"每帧精确值"的数字额外做一次线性插值，反而使实际呈现偏离包络函数本身。 */
+  .mm-flash {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 400px;
+    mix-blend-mode: plus-lighter;
+    opacity: var(--flash-alpha, 0);
+    pointer-events: none;
+  }
+  .mm-flash-left {
+    left: -200px;
+    background: linear-gradient(90deg, hsl(var(--accent-h) 85% 68% / 0.55), transparent);
+  }
+  .mm-flash-right {
+    right: -200px;
+    background: linear-gradient(270deg, hsl(var(--accent-h) 85% 68% / 0.55), transparent);
+  }
+
+  .mm-fountain-anchor {
+    position: absolute;
+    bottom: 0;
+    width: 0;
+    height: 0;
+  }
+
+  .mm-ticker {
+    position: absolute;
+    /* 修复轮 1（leader 裁定 2026-09-23 item 4，撤回此前"让出一张通知卡高度"的错误诊断）：
+     * 官方 `MainMenu.cs` 里 `songTicker = new SongTicker { Anchor = TopRight, Origin = TopRight,
+     * Margin = new MarginPadding { Right = 15, Top = 5 } }`——这个 `Top = 5` 是相对"官方屏幕容器"
+     * 算的，而官方的屏幕容器本身就在工具栏下方（`ScreenStack` 挂在 `Toolbar` 让出的区域里）。
+     * 本项目的 `.menu-stage` 没有对应的让位：`Toolbar.svelte` 是 `position: fixed` 浮在最上层
+     * （z-index:50），`.menu-stage` 用的是裸的 `height: 100vh`，从视口 y=0 起铺，此前 `top:
+     * var(--space-md)`（约 12px）落在工具栏（`--toolbar-height`=40px）正下方、被工具栏整个盖住——
+     * 这才是视觉验证第 3 轮截图里"跑马灯上半截被压住"的真实根因，不是与 `NotificationTray` 的
+     * 位置冲突（两者恰好都贴 `TopRight` 只是巧合，真正的 bug 是跑马灯自己的垂直起点算错了）。
+     * `right: 15px` 直接照抄官方字面值（这个不依赖工具栏几何，可以照搬）；`top` 换成
+     * "工具栏高度 + 5px"，把官方那个相对"工具栏下方屏幕容器"的偏移量换算到本项目"没有屏幕容器
+     * 让位、工具栏浮在最上层"的坐标系里。`NotificationTray` 同样贴 TopRight 但 DOM 顺序在
+     * `.menu-stage`之后、`z-index:60` 明确更高，两者同时出现时通知天然盖在跑马灯上面——这条不需要
+     * 额外代码，只需要截图验证（见视觉验证第 4 轮）。 */
+    top: calc(var(--toolbar-height, 2.5rem) + 5px);
+    right: 15px;
+    max-width: 280px;
+    text-align: right;
+    padding: var(--space-xs) var(--space-md);
+    border-radius: var(--radius-md);
+    background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 8px 20px hsl(245 20% 75% / 0.14);
+    opacity: 0;
+    transition: opacity 800ms ease;
+  }
+  .mm-ticker.is-visible {
+    opacity: 1;
+    transition: opacity 400ms ease;
+  }
+  .mm-ticker-title {
+    font-size: 1.1rem;
+    font-weight: var(--font-weight-light);
+    font-style: italic;
+    color: var(--text-primary);
+  }
+  .mm-ticker-artist {
+    font-size: var(--font-size-caption1);
+    color: var(--text-secondary);
+  }
+</style>

@@ -30,7 +30,10 @@
 //   不是 `.app-shell`（rgb(14,14,17)）。机理：`.logo-visualiser` 是 `position:absolute`、盒来自
 //   `position:relative` 的 `.ss-logo-facade`，而 `input.ss-search` 是 static 在流内元素
 //   ⇒ **定位元素画在静态内容之上** ⇒ 条形就是压在搜索框上合成的。
-//   ⇒ 往 `.app-shell` 注 B 会被搜索框整层挡住 ⇒ **恒读到平的 Δ(B)** ⇒ **恒报「加法」**。
+//   ⇒ 当时往 `.app-shell` 注 B 被搜索框整层挡住 ⇒ **恒读到平的 Δ(B)** ⇒ **恒报「加法」**。
+//   （`.app-shell` 曾为 D28 加入（05b 修复轮 11），D28 结案后已撤——见 `.scratch/debts/D28.md`
+//   「`.app-shell` 撤销」一节。本文件凡提到它之处都是当时的产品结构；②③「切它的 isolation」
+//   那段子检查随撤层删除——撤层后它测的是一条不存在的规则。）
 //   这是最危险的失败方向（会凭假象关掉 D28）。**不能靠"名字对"来防，只能靠"因果对"来防**：
 //   每条臂都先 `tagBackdrop` 解析出那一层，再断言**改它能让采样点动**（正对照），
 //   同时断言**改 `body` 不能动它**（反向对照）。名字错了正对照就红，照样挡得住假平。
@@ -42,6 +45,22 @@
 // `measureLadder`/`anchorCheck`/`iccMidGrayCheck`/`reportLadder` 的口径。这里的同名函数是**逐字复刻**
 // （不能 import——那个文件没有 export），口径不许漂。新增的只有：定半径 r₀ 的采样、B 注入、cap 守卫、
 // 斜率/功率判读。探针入口 `window.__owVisualiserProbeBars(lengths)` 是产品自带的 5 长度钩子，不改产品源码。
+//
+// ══ 修复轮 12（2026-10-04）：**只改采样分辨率**，其余一概不动 ══════════════════════════════════
+// 改了什么：`bandPeak` 的 5 个垂直采样点从「间隔 1 CSS px（= dpr = 4 个 device px）」改成「间隔
+// 1 device px」——旧代码把 `s` 加在 CSS 坐标上再乘 dpr（`round((c + u·r + t·s)·dpr)`），与它自己
+// 「±2 device px（共 5 个）」的注释不符。另在 `setupArmPage` 末尾加一条前提：无条形时采样点的
+// 5×5 device px 邻域（正好是 5 个采样点的覆盖范围）必须平坦（极差 ≤ 2）。
+// **没改**：任何常量、门槛、判读逻辑、B 值、k、r₀、取峰值的口径（仍是 `peak(on) − peak(off)`）。
+// 为什么：选歌页条宽只有 ≈3.02 device px，旧的 4 px 步长下 5 个点里**只有 s=0 一个**能落在条上，
+// 读数随球心的小数像素相位变。云端验收 C01（`.tmp/05b-acc/C01-d28-arms.log`，撤 `.app-shell` 之后）
+// 同一次运行里：⑤ 逐根 20.33–20.67、④（k=2）38.33，而 ① 50.00、⑥ 锚点 26.00；撤层前 d28c4 三次
+// ⑤ 都是 25.00–25.33。撤层后 `main` 成了 `#app` 网格里收缩居中的项，宽度随谱面行文字（各臂版本名
+// 不同）变，球心落到不同的小数像素上——⑤/④ 恰好落在 s=0 偏离条中线 ≈1.2 device px 的相位
+// （覆盖率 ≈0.8，`.tmp/05b-fix-r12/coverage-sim.tmp.mjs`）。逐 device px 取点后，带里必有一个满覆盖
+// 像素（同一模拟：渲染偏移 ≤1 device px 时最低覆盖 1.00）。
+// （`05b-r11-blend-additive.spec.ts` 的主菜单梯子仍用 CSS px 步长：那里条宽 ≈12.6 device px，
+// 4 px 步长下至少两个点落在条内，旧口径有效；它的选歌页用例在修复轮 12 已改成逐 device px。）
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
@@ -204,7 +223,9 @@ async function ballOf(page: import('@playwright/test').Page, sel: string): Promi
 }
 
 /** ⑥ 的**取列规则**（全 spec 唯一实现，锚点/正对照/峰值都必须走它，否则「同取列规则」不成立）：
- *  沿 54° 径向、半径 `rCss` 处，取垂直于径向的 ±2 device px（共 5 个）里的**最大值**。 */
+ *  沿 54° 径向、半径 `rCss` 处，取垂直于径向的 ±2 device px（共 5 个、相邻 1 device px）里的**最大值**。
+ *  修复轮 12：`s` 现在加在 **device px** 坐标上（旧代码加在 CSS px 上再乘 dpr，步长成了 4 device px），
+ *  见文件头「修复轮 12」一节。 */
 function bandPeak(
   img: ReturnType<typeof decodePng>,
   ball: Ball,
@@ -216,10 +237,12 @@ function bandPeak(
   const uy = Math.sin(a)
   const tx = -uy
   const ty = ux
+  const x = (ball.cx + ux * rCss) * dpr
+  const y = (ball.cy + uy * rCss) * dpr
   let peak = 0
   for (let s = -2; s <= 2; s++) {
-    const px = Math.round((ball.cx + ux * rCss + tx * s) * dpr)
-    const py = Math.round((ball.cy + uy * rCss + ty * s) * dpr)
+    const px = Math.round(x + tx * s)
+    const py = Math.round(y + ty * s)
     if (px < 0 || py < 0 || px >= img.width || py >= img.height) return 0
     const [r, g, b] = img.getPixel(px, py) as [number, number, number, number]
     const v = (r + g + b) / 3
@@ -266,6 +289,7 @@ const BACKDROP_ATTR = 'data-d28-backdrop'
  *  ⇒ 该像素是**搜索框的自有背景** + 少量辉光 ⇒ `.app-shell` 的注入被它整层挡住。
  *  铁证：B=transparent / #808080 / #00ff00 / 40…200 **全部读 27.00**——一个不动的东西。
  *  ⇒ 结论：**不能假定背景层是 `.app-shell`**，必须问浏览器那一层是谁。
+ *  （上面的 `.app-shell` 是 2026-10-02 时的产品结构；它曾为 D28 加入，D28 结案后已撤。）
  *  探针 `.logo-visualiser` 是 `pointer-events: none`，故 `elementFromPoint` 跳过的正是它本身、
  *  返回的正是它**下面**那一层——**那一层就是条形的合成底**，也正是该被注入 B 的那一层。 */
 async function tagBackdrop(
@@ -314,17 +338,13 @@ async function tagBackdrop(
   )
 }
 
-/** 改**采样点处承托条形那一层**的底色（**不是** `.app-shell`——见 `tagBackdrop` 的推导）。
+/** 改**采样点处承托条形那一层**的底色（**不是**当时的 `.app-shell`——见 `tagBackdrop` 的推导；
+ *  `.app-shell` 曾为 D28 加入，D28 结案后已撤）。
  *
  *  必须先 `tagBackdrop`，否则本函数匹配不到任何元素、**什么都不改**——这是刻意保留的失败模式：
  *  没解析背景层就直接注入，正是上一轮"B 恒不可见 ⇒ Δ 恒平 ⇒ 会被误读成加法"的静默假扫来源。 */
 async function setBackdropBg(page: import('@playwright/test').Page, hex: string): Promise<void> {
   await page.addStyleTag({ content: `[${BACKDROP_ATTR}]{background:${hex} !important}` })
-}
-
-/** 切换 `isolation`（运行时注入，不改产品源码）。 */
-async function setIsolation(page: import('@playwright/test').Page, on: boolean): Promise<void> {
-  await page.addStyleTag({ content: `.app-shell{isolation:${on ? 'isolate' : 'auto'} !important}` })
 }
 
 /** 读「无条形」时 ⑤ 采样点的底色（含辉光常量）——正对照与 cap 判据都用它。 */
@@ -535,6 +555,32 @@ async function setupArmPage(
   await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
   await expect(page.locator('[data-testid="song-select-logo"] .logo-visualiser')).toHaveCount(1)
   await freezeAndNeutralize(page)
+
+  // 修复轮 12 前提：无条形时 r₀ 处 5×5 device px 邻域（= `bandPeak` 5 个点的覆盖范围）平坦。
+  // 采样带压在边框/文字上时，峰值会被静态结构顶替（`05b-r11-blend-additive.spec.ts` 修复轮 11 的
+  // R+24 锚点就因此读到恰好 0.00）。只取 5×5 而不取更大：本 spec 不关辉光，辉光在 r₀ 附近有
+  // ≈0.5 色阶 / CSS px 的径向梯度，5×5（±0.5 CSS px）内不到 1 个色阶。
+  const ball = await ballOf(page, SELECT_FACADE)
+  const dpr = await page.evaluate(() => window.devicePixelRatio)
+  const img = decodePng(await shotWith(page, ZERO_BARS))
+  const a = (THETA_DEG * Math.PI) / 180
+  const x0 = Math.round((ball.cx + Math.cos(a) * (ball.radius + FIXED_R0_DX)) * dpr)
+  const y0 = Math.round((ball.cy + Math.sin(a) * (ball.radius + FIXED_R0_DX)) * dpr)
+  let lo = Infinity
+  let hi = -Infinity
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const [r, g, b] = img.getPixel(x0 + dx, y0 + dy) as [number, number, number, number]
+      const v = (r + g + b) / 3
+      if (v < lo) lo = v
+      if (v > hi) hi = v
+    }
+  }
+  console.log(`\n[前提 · ${version}] r₀=R+${FIXED_R0_DX} 处无条形 5×5 device px 邻域 ${lo.toFixed(2)}..${hi.toFixed(2)}（极差 ${(hi - lo).toFixed(2)}）`)
+  expect(
+    hi - lo,
+    `r₀ 处无条形时 5×5 device px 邻域就不平（${lo.toFixed(2)}..${hi.toFixed(2)}）⇒ 采样带压在边缘/文字上，读数不可信`,
+  ).toBeLessThanOrEqual(2)
 }
 
 test('D28 七臂 · 仪表自检（ICC）：白点 + 中灰 + 深灰 = 无色彩管理、封顶在 255', async ({ page }) => {
@@ -555,7 +601,7 @@ test('D28 七臂 · ①②③ 承托层自检：采样点处**确有**一层承�
   //   旧版断言「采样点读到的必须是 `.app-shell`」，实测在 `r₀=R+34` 处命中 `input.ss-search`
   //   （不透明 `--surface-2` rgb(23,23,28)）⇒ `off` 恒为 27、与 `.app-shell` 无关。
   //   旧版那条 `|bgProbe−NATIVE|>20` 是**对的**——它抓到了真问题，只是把「前提被推翻」误报成
-  //   「注入没落地」。新版改为**直接把承托层查出来并断言它就是 `.app-shell`**。
+  //   「注入没落地」。新版一度改为「直接把承托层查出来并断言它就是 `.app-shell`」——那也是错的，见下。
   const bd = await tagBackdrop(page, ball)
   console.log(
     `\n[①②③ 承托层] 采样点命中的是 ${bd.hit}；最近的不透明层 = ${bd.backdrop}（bg=${bd.bg}，opaque=${bd.opaque}）\n` +
@@ -570,7 +616,7 @@ test('D28 七臂 · ①②③ 承托层自检：采样点处**确有**一层承�
   // ⇒ 正确的判据是「**存在**一个真正承托条形的不透明层，且改它能让采样点动」——由下面的正对照证明。
   console.log(
     `\n[①②③ 承托层] 采样点 ${bd.hit}；承托层 = ${bd.backdrop}（bg=${bd.bg}）。` +
-      `B 扫注在这一层上（不是被它挡住的 \`.app-shell\`）。`,
+      `B 扫注在这一层上。`,
   )
 
   // 正对照：改**解析出来的那一层**，采样点必须跟着大幅变化（证注入真的到达了读它的那个像素）。
@@ -583,7 +629,8 @@ test('D28 七臂 · ①②③ 承托层自检：采样点处**确有**一层承�
       `（远离 ${PROBE_BG_LEVEL}）⇒ 注入没到达读它的那个像素，B 扫无效`,
   ).toBeLessThanOrEqual(12)
 
-  // 反向对照：`body` 不是那条底（`.app-shell` 有不透明背景挡着），改它必须**不动**。
+  // 反向对照：`body` 不是那条底（承托层本身不透明、画在它之上；写这条时另有 `.app-shell` 的
+  // 不透明背景也挡着，该层曾为 D28 加入、D28 结案后已撤），改它必须**不动**。
   await page.addStyleTag({ content: `body{background:#00ff00 !important}` })
   const bodyProbe = await readOff(page, ball)
   console.log(`[①②③ 承托层] 再把 body 改成 #00ff00 后 off=${bodyProbe.toFixed(2)}（必须不变）`)
@@ -592,21 +639,8 @@ test('D28 七臂 · ①②③ 承托层自检：采样点处**确有**一层承�
     '改 `body` 背景竟然改变采样点 ⇒ 承托层不是我们解析的那一层，本 spec 的全部 B 依赖作废',
   ).toBeLessThanOrEqual(1.5)
 
-  // ②③：**同一亮底**下只切 `isolation`。规格预测：在不透明同色承托层上，isolation 惰性 ⇒ 逐位相同。
-  await setBackdropBg(page, '#0e0e11')
-  await setIsolation(page, true)
-  await page.waitForTimeout(150)
-  const isoOn = decodePng(await shotWith(page, ZERO_BARS))
-  const isoOnPeak = bandPeak(isoOn, ball, ball.radius + FIXED_R0_DX, await page.evaluate(() => window.devicePixelRatio))
-  await setIsolation(page, false)
-  await page.waitForTimeout(150)
-  const isoOff = decodePng(await shotWith(page, ZERO_BARS))
-  const isoOffPeak = bandPeak(isoOff, ball, ball.radius + FIXED_R0_DX, await page.evaluate(() => window.devicePixelRatio))
-  console.log(`\n[②③] isolation=isolate 时 off=${isoOnPeak.toFixed(2)}；isolation=auto 时 off=${isoOffPeak.toFixed(2)}`)
-  expect(
-    Math.abs(isoOnPeak - isoOffPeak),
-    `在承托层上切 isolation 竟改变了读数 ⇒ 记录该事实后重读 D28 的「惰性」结论`,
-  ).toBeLessThanOrEqual(2)
+  // ②③（「只切 `.app-shell` 的 isolation」）已删：`.app-shell` 曾为 D28 加入，D28 结案后已撤
+  // （`.scratch/debts/D28.md`「`.app-shell` 撤销」一节）⇒ 那条子检查测的是一条不存在的规则。
 
   expect(errors).toEqual([])
 })
@@ -616,9 +650,11 @@ test('D28 七臂 · ① 无 shell 近似：壳底透明时环形只对着空底�
   await setupArmPage(page, 821202, 'D28ArmsNoShell')
   const ball = await ballOf(page, SELECT_FACADE)
 
-  // ① 的近似：把**采样点处的承托层**背景设为透明。**如实登记这条近似**——真「无 shell」要删 DOM
-  // 节点，那得改源码（派活方禁止改 `src/**`）⇒ 这里只去掉「承托层底色」这一半。
+  // ① 的近似：把**采样点处的承托层**背景设为透明。**如实登记这条近似**——写这臂时真「无 shell」
+  // 要删 DOM 节点，那得改源码（派活方禁止改 `src/**`）⇒ 这里只去掉「承托层底色」这一半。
   // （旧版改的是 `.app-shell`；实测采样点承托层是 `input.ss-search` ⇒ 旧版在这一点上什么都没改。）
+  // （`.app-shell` 曾为 D28 加入，D28 结案后已撤 ⇒ 现在产品本身就是「无 shell」，本臂只剩
+  // 「承托层底色透明」这一条近似。）
   await tagBackdrop(page, ball)
   await setBackdropBg(page, 'transparent')
   const off = await readOff(page, ball)
@@ -693,7 +729,8 @@ test('D28 七臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=�
   // ── 采样点诊断（先问浏览器「这个像素是谁画的」，不要靠读 CSS 猜）+ **在本臂做正/反向对照**。
   // 云端实测的机理（`document.elementFromPoint` 原话）：`r₀=R+34` 处命中 `input.ss-search`
   // （不透明 `--surface-2` rgb(23,23,28)，avg 24.7）⇒ 条形正是压在**搜索框**上合成的。
-  // ⇒ **B 必须注进这一层**；注 `.app-shell` 会被搜索框整层挡住 ⇒ "Δ 平" 是**假平**。
+  // ⇒ **B 必须注进这一层**；当时注 `.app-shell`（曾为 D28 加入、D28 结案后已撤）被搜索框整层挡住
+  // ⇒ "Δ 平" 是**假平**。
   // 这里不靠名字自证（名字可以是任何元素），而是**证明因果**：改它 ⇒ 采样点动；改 `body` ⇒ 不动。
   const bd = await tagBackdrop(page, ball)
   console.log(
@@ -727,7 +764,8 @@ test('D28 七臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=�
       `此时任何"Δ 平"都是**假平**、绝不可读作加法。查 ${bd.backdrop} 是否真是采样点的合成底。`,
   ).toBeGreaterThan(OFF_SLOPE_MIN)
 
-  // 反向对照：`body` 不是那条底（`.app-shell` 有不透明背景挡着），改它必须**不动**。
+  // 反向对照：`body` 不是那条底（承托层本身不透明、画在它之上；写这条时另有 `.app-shell` 的
+  // 不透明背景也挡着，该层曾为 D28 加入、D28 结案后已撤），改它必须**不动**。
   await page.addStyleTag({ content: `body{background:#00ff00 !important}` })
   const bodyProbe = await readOff(page, ball)
   console.log(`[⑥ 承托层] 再把 body 改成 #00ff00 后 off=${bodyProbe.toFixed(2)}（必须不变）`)
@@ -896,7 +934,6 @@ test('D28 七臂 · ⑦★ 拔线对照：把 plus-lighter 强制改回 normal �
 
   // 拔线：把**条形自身**与**其父 svg** 的 plus-lighter 都改成 normal。
   // 两层都要改——只改一层仍是半加法（父级那条仍会把组结果按加法并到承托层上），斜率会被削掉一半。
-  await setIsolation(page, true) // 与 ⑥ 同口径：承托层上、隔离组内
   await page.addStyleTag({
     content: `.logo-visualiser, .logo-visualiser-bar { mix-blend-mode: normal !important; }`,
   })

@@ -42,7 +42,7 @@
 // （`seekAndSample`/D4 的 `ringAtSamePhase`）都改走这条路径，不再各自裸调 `page.screenshot()`。
 
 import { test, expect, type Page } from '@playwright/test'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
@@ -141,7 +141,7 @@ test('设置页显示当前皮肤名，刷新后仍正确；导入过的皮肤�
   //    （验收条件——票面第三节第一条）。必须等 `__owSkinRestored()` 为真，否则会撞上
   //    `restoreCurrentSkin` 的竞态窗口（`currentSkin.ts` 头注释）——修复轮 1 item 1 已经让真实
   //    游玩入口自己等这个 promise，这里的显式等待是测试自己要用的信号，不依赖那条接线也成立。
-  await page.reload()
+  await reloadToSongSelect(page)
   await page.waitForFunction(() => {
     const w = window as unknown as { __owSkinRestored?: () => boolean }
     return typeof w.__owSkinRestored === 'function' && w.__owSkinRestored()
@@ -190,7 +190,7 @@ test('R1 回归 (a)：恢复快于 3000ms 超时——游玩第一帧就是玩�
   await gotoSongSelect(page)
   await importManageFixtureSkin(page)
   await armSkinRestoreHold(page)
-  await page.reload()
+  await reloadToSongSelect(page)
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20000 })
 
   const start = await prepareManageFixtureStartButton(page)
@@ -232,7 +232,7 @@ test('R1 回归 (b)：恢复慢于 3000ms 超时——游玩中全程默认皮�
 
   await importManageFixtureSkin(page)
   await armSkinRestoreHold(page)
-  await page.reload()
+  await reloadToSongSelect(page)
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20000 })
 
   const start = await prepareManageFixtureStartButton(page)
@@ -314,7 +314,7 @@ test('R3 回归 (D4)：三个合成开关恢复慢于超时——游玩中途不
   await page.waitForTimeout(500)
 
   await armSkinRestoreHold(page, ['switches'])
-  await page.reload()
+  await reloadToSongSelect(page)
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20000 })
 
   const BEATMAP_COMBO1: [number, number, number] = [200, 40, 40]
@@ -386,7 +386,7 @@ test('R4 回归：三个合成开关恢复慢于设置页打开——勾选框�
   await page.waitForTimeout(500)
 
   await armSkinRestoreHold(page, ['switches'])
-  await page.reload()
+  await reloadToSongSelect(page)
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20000 })
 
   // 恢复被拦住——这时候打开设置页，应该看到 `ComposedSkin` 构造时的默认值（true），不是持久化的

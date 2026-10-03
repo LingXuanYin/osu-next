@@ -1,0 +1,88 @@
+// 05b 号票：`mainMenuState.ts` 的 `node --test` 单测——两态迁移、闲置收起的 6000ms 边界
+// （票面验收条件 2）、方向键索引环绕。全部用注入的 `nowMs` 假时钟，不真等。
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  activateLogo,
+  checkIdleCollapse,
+  collapseMenu,
+  IDLE_COLLAPSE_MS,
+  INITIAL_MENU_STATE,
+  nextButtonIndex,
+  recordInteraction,
+  type MenuStateMachine,
+} from './mainMenuState.ts'
+
+test('activateLogo：initial 调用一次展开为 topLevel 并更新 lastInteractionMs', () => {
+  const expanded = activateLogo(INITIAL_MENU_STATE, 1234)
+  assert.equal(expanded.stage, 'topLevel')
+  assert.equal(expanded.lastInteractionMs, 1234)
+})
+
+// 修复轮 1（leader 裁定 2026-09-23 item 1）：官方 onOsuLogo() 的 TopLevel 分支是
+// `buttonsTopLevel.First().TriggerClick()`（触发 Play，见 mainMenuState.ts 头注释的完整引用），
+// 不是收起——stage 必须原地保持 topLevel，只更新 lastInteractionMs。是否触发 Play 由调用方
+// （MainMenu.svelte）决定，本函数只负责这条状态迁移本身。
+test('activateLogo：topLevel 再次调用——stage 保持 topLevel（不收起），仅更新 lastInteractionMs', () => {
+  const expanded = activateLogo(INITIAL_MENU_STATE, 1234)
+  const again = activateLogo(expanded, 5678)
+  assert.equal(again.stage, 'topLevel')
+  assert.equal(again.lastInteractionMs, 5678)
+})
+
+test('collapseMenu：topLevel 调用收起为 initial；initial 调用是空操作且返回同一引用', () => {
+  const expanded: MenuStateMachine = { stage: 'topLevel', lastInteractionMs: 100 }
+  const collapsed = collapseMenu(expanded, 200)
+  assert.equal(collapsed.stage, 'initial')
+  assert.equal(collapsed.lastInteractionMs, 200)
+
+  const initial: MenuStateMachine = { stage: 'initial', lastInteractionMs: 300 }
+  const unchanged = collapseMenu(initial, 999)
+  assert.strictEqual(unchanged, initial) // 同一引用，没有产生新对象
+  assert.equal(unchanged.stage, 'initial')
+})
+
+test('checkIdleCollapse 边界：5999ms 仍展开，6000ms（阈值）与 6001ms 收起', () => {
+  assert.equal(IDLE_COLLAPSE_MS, 6000)
+
+  const expanded: MenuStateMachine = { stage: 'topLevel', lastInteractionMs: 0 }
+  assert.equal(checkIdleCollapse(expanded, 5999, false).stage, 'topLevel')
+  assert.equal(checkIdleCollapse(expanded, 6000, false).stage, 'initial')
+  assert.equal(checkIdleCollapse(expanded, 6001, false).stage, 'initial')
+})
+
+test('checkIdleCollapse：有焦点控件时闲置判定被挂起，远超阈值也不收起', () => {
+  const expanded: MenuStateMachine = { stage: 'topLevel', lastInteractionMs: 0 }
+  assert.equal(checkIdleCollapse(expanded, 100000, true).stage, 'topLevel')
+})
+
+test('checkIdleCollapse：initial 态调用不受影响，不论 nowMs 多大都仍是 initial', () => {
+  const initial: MenuStateMachine = { stage: 'initial', lastInteractionMs: 0 }
+  assert.equal(checkIdleCollapse(initial, 100000, false).stage, 'initial')
+  assert.equal(checkIdleCollapse(initial, 100000, true).stage, 'initial')
+})
+
+test('recordInteraction：只更新时间戳，stage 保持不变', () => {
+  const expanded: MenuStateMachine = { stage: 'topLevel', lastInteractionMs: 0 }
+  const afterTop = recordInteraction(expanded, 4321)
+  assert.equal(afterTop.stage, 'topLevel')
+  assert.equal(afterTop.lastInteractionMs, 4321)
+
+  const initial: MenuStateMachine = { stage: 'initial', lastInteractionMs: 10 }
+  const afterInitial = recordInteraction(initial, 5000)
+  assert.equal(afterInitial.stage, 'initial')
+  assert.equal(afterInitial.lastInteractionMs, 5000)
+})
+
+test('nextButtonIndex：count=2 时双向环绕（含负数取模规整）', () => {
+  assert.equal(nextButtonIndex(0, 1, 2), 1)
+  assert.equal(nextButtonIndex(1, 1, 2), 0)
+  assert.equal(nextButtonIndex(0, -1, 2), 1)
+  assert.equal(nextButtonIndex(1, -1, 2), 0)
+})
+
+test('nextButtonIndex：count=0 时防御性返回 0，不抛异常', () => {
+  assert.equal(nextButtonIndex(0, 1, 0), 0)
+  assert.equal(nextButtonIndex(0, -1, 0), 0)
+})

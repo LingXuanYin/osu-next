@@ -1,0 +1,348 @@
+// LogoVisualiser 数值逻辑核实：官方 `osu.Game/Screens/Menu/LogoVisualisation.cs` @ pinned-b11b274d
+// 的 `updateAmplitudes()` / `Update()` 移植。测 decayAmplitude、引擎的衰减/更新时序、kiai 倍率、
+// 以及 Web Audio 字节到 temporal 的映射。命令式外壳 `attachLogoVisualiser` 用可控 scheduler 测
+// 「首帧 elapsed=0 / 快照拷贝 / detach 取消」。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  BARS_PER_VISUALISER,
+  VISUALISER_ROUNDS,
+  BAR_LENGTH,
+  TIME_BETWEEN_UPDATES,
+  DECAY_PER_MILLISECOND,
+  INDEX_CHANGE,
+  AMPLITUDE_DEAD_ZONE,
+  decayAmplitude,
+  LogoVisualiserEngine,
+  dftAmplitudes,
+  attachLogoVisualiser,
+  type LogoVisualiserSource,
+  type LogoVisualiserScheduler,
+} from './logoVisualiser.ts'
+
+// -------------------------------------------------------------------------------------------
+// 常量：逐字对照官方 `LogoVisualisation.cs` 的原始字面量（防止移植时手滑改掉）。
+// -------------------------------------------------------------------------------------------
+
+test('常量与官方 LogoVisualisation.cs 的字面量逐字一致', () => {
+  assert.equal(BARS_PER_VISUALISER, 200) // bars_per_visualiser（第 41 行）
+  assert.equal(VISUALISER_ROUNDS, 5) // visualiser_rounds（第 46 行）
+  assert.equal(BAR_LENGTH, 600) // bar_length（第 36 行）
+  assert.equal(TIME_BETWEEN_UPDATES, 50) // time_between_updates（第 56 行）
+  assert.equal(DECAY_PER_MILLISECOND, 0.0024) // decay_per_millisecond（第 51 行）
+  assert.equal(INDEX_CHANGE, 5) // index_change（第 31 行）
+  assert.equal(AMPLITUDE_DEAD_ZONE, 1 / BAR_LENGTH) // amplitude_dead_zone = 1f / bar_length（第 61 行）
+})
+
+// -------------------------------------------------------------------------------------------
+// decayAmplitude：官方 Update() 的逐帧衰减公式。
+// -------------------------------------------------------------------------------------------
+
+test('decayAmplitude：数值等于 amplitude - elapsedMs*0.0024*(amplitude+0.03)', () => {
+  const expected = 1 - 50 * DECAY_PER_MILLISECOND * (1 + 0.03)
+  assert.ok(Math.abs(decayAmplitude(1, 50) - expected) < 1e-9)
+})
+
+test('decayAmplitude：elapsedMs 为 0 时不衰减', () => {
+  assert.equal(decayAmplitude(0.5, 0), 0.5)
+})
+
+test('decayAmplitude：clamp 到 0，不产出负值', () => {
+  // 振幅为 0 时 `+0.03` 仍会把结果推向负方向：0 - 1000*0.0024*0.03 = -0.072。
+  assert.equal(decayAmplitude(0, 1000), 0)
+  assert.ok(decayAmplitude(0, 1000) >= 0)
+  assert.ok(decayAmplitude(0.001, 10000) >= 0)
+})
+
+// -------------------------------------------------------------------------------------------
+// LogoVisualiserEngine：updateAmplitudes() + Update() 的合并步进。
+// -------------------------------------------------------------------------------------------
+
+test('LogoVisualiserEngine：喂全零数据保持静息', () => {
+  const engine = new LogoVisualiserEngine()
+  const zeros = new Array(BARS_PER_VISUALISER).fill(0)
+
+  for (let i = 0; i < 20; i++) engine.step(50, () => zeros, false)
+
+  assert.equal(engine.amplitudes.length, BARS_PER_VISUALISER)
+  for (const amplitude of engine.amplitudes) assert.equal(amplitude, 0)
+})
+
+test('LogoVisualiserEngine：kiai 段的振幅恰好是非 kiai 段的 2 倍', () => {
+  const kiaiEngine = new LogoVisualiserEngine()
+  const normalEngine = new LogoVisualiserEngine()
+
+  const temporal = new Array(BARS_PER_VISUALISER).fill(0)
+  temporal[0] = 0.8
+  const sample = () => temporal
+
+  // 一次 step(50) 让累加器从 0 到 50 达标，必然触发一次更新；indexOffset 初值 0，索引 0 直接对应。
+  kiaiEngine.step(TIME_BETWEEN_UPDATES, sample, true)
+  normalEngine.step(TIME_BETWEEN_UPDATES, sample, false)
+
+  assert.ok(Math.abs(kiaiEngine.amplitudes[0] - 0.8) < 1e-9)
+  assert.ok(Math.abs(normalEngine.amplitudes[0] - 0.4) < 1e-9)
+  assert.ok(Math.abs(kiaiEngine.amplitudes[0] - normalEngine.amplitudes[0] * 2) < 1e-9)
+})
+
+test('LogoVisualiserEngine：累计不足 time_between_updates 不触发，且采样是惰性的', () => {
+  const engine = new LogoVisualiserEngine()
+  const temporal = new Array(BARS_PER_VISUALISER).fill(0)
+  temporal[0] = 0.6
+
+  let sampleCalls = 0
+  const sample = () => {
+    sampleCalls++
+    return temporal
+  }
+
+  // 四次 10ms，累计 40ms，未达 50ms：从未触发过更新，衰减对 0 没有效果。
+  for (let i = 0; i < 4; i++) engine.step(10, sample, true)
+  assert.equal(engine.amplitudes[0], 0)
+  assert.equal(sampleCalls, 0) // 惰性求值：没触发就一次都不能采样
+
+  // 第五次累计到 50ms，触发一次。
+  engine.step(10, sample, true)
+  assert.equal(sampleCalls, 1)
+  assert.ok(Math.abs(engine.amplitudes[0] - 0.6) < 1e-9)
+})
+
+test('LogoVisualiserEngine：每帧衰减与 decayAmplitude 的逐帧迭代一致', () => {
+  const engine = new LogoVisualiserEngine()
+
+  // 用一次更新把 amplitudes[0] 抬到已知值 1（kiai=true，target = 1 * 1）。
+  const ones = new Array(BARS_PER_VISUALISER).fill(0)
+  ones[0] = 1
+  engine.step(TIME_BETWEEN_UPDATES, () => ones, true)
+  assert.ok(Math.abs(engine.amplitudes[0] - 1) < 1e-9)
+
+  // 之后只喂全零 temporal：target = 0 不会大于现有值（官方「只上不下」），下落全靠每帧衰减。
+  const zeros = new Array(BARS_PER_VISUALISER).fill(0)
+  const elapsedMs = 16.67
+  let expected = 1
+
+  for (let frame = 0; frame < 30; frame++) {
+    expected = decayAmplitude(expected, elapsedMs)
+    engine.step(elapsedMs, () => zeros, false)
+    assert.ok(
+      Math.abs(engine.amplitudes[0] - expected) < 1e-9,
+      `第 ${frame} 帧：engine=${engine.amplitudes[0]} 参考=${expected}`,
+    )
+  }
+
+  // 30 帧后确实已经衰减到明显低于 1，证明上面比的是真在变化的量而不是常量。
+  assert.ok(expected < 0.4)
+})
+
+test('LogoVisualiserEngine：indexOffset 每次更新前进 INDEX_CHANGE，索引循环映射', () => {
+  const engine = new LogoVisualiserEngine()
+  const temporal = new Array(BARS_PER_VISUALISER).fill(0)
+  temporal[INDEX_CHANGE] = 1
+
+  // 第一次更新：indexOffset=0，amplitudes[i] 读 temporal[(i+0)%200] -> amplitudes[5] 取到 temporal[5]。
+  engine.step(TIME_BETWEEN_UPDATES, () => temporal, true)
+  assert.ok(Math.abs(engine.amplitudes[INDEX_CHANGE] - 1) < 1e-9)
+  assert.equal(engine.amplitudes[0], 0)
+
+  // 第二次更新：indexOffset 已变成 5，amplitudes[i] 读 temporal2[(i+5)%200]，
+  // 于是 temporal2[5] 这次落到 amplitudes[0]（整体左移 INDEX_CHANGE 个位置）。
+  const temporal2 = new Array(BARS_PER_VISUALISER).fill(0)
+  temporal2[INDEX_CHANGE] = 1
+  engine.step(TIME_BETWEEN_UPDATES, () => temporal2, true)
+  assert.ok(Math.abs(engine.amplitudes[0] - 1) < 1e-9)
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 7 item 2（核实第 6 轮 leader 裁定，取代修复轮 2/6 的 dB 换算路线）：自己对时域采样做
+// DFT——Hann 窗 + 按"满幅正弦峰值 bin = 1.0"归一化，公式推导见 `logoVisualiser.ts`
+// `dftAmplitudes()` 头注释。
+// -------------------------------------------------------------------------------------------
+
+/** 构造一个 bin 对齐（整数个周期）的正弦时域采样，长度 N，第 `binIndex` 个 DFT bin 应该精确
+ *  收到全部能量，不受窗函数主瓣扩散到相邻 bin 的影响干扰"这个 bin 自己"的读数
+ *  （见 `dftAmplitudes` 头注释里 Hann 窗频域只有 3 个非零系数的闭式推导）。 */
+function binAlignedSine(amplitude: number, binIndex: number, n = 512): Float32Array {
+  const out = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    out[i] = amplitude * Math.sin((2 * Math.PI * binIndex * i) / n)
+  }
+  return out
+}
+
+test('dftAmplitudes：静音（全零输入）所有 bin 都是 0', () => {
+  const out = dftAmplitudes(new Float32Array(512))
+  assert.equal(out.length, BARS_PER_VISUALISER)
+  assert.ok(out.every((v) => v === 0))
+})
+
+test('dftAmplitudes：满幅（振幅 1.0）bin 对齐正弦——峰值 bin 精确读到 1.0（Hann 窗闭式归一化，不是近似）', () => {
+  const samples = binAlignedSine(1.0, 10)
+  const out = dftAmplitudes(samples)
+  assert.ok(Math.abs(out[10] - 1.0) < 1e-6, `峰值 bin 应该精确为 1.0，实际 ${out[10]}`)
+})
+
+test('dftAmplitudes：半幅（振幅 0.5）bin 对齐正弦——峰值 bin 精确读到 0.5（归一化对振幅线性）', () => {
+  const samples = binAlignedSine(0.5, 10)
+  const out = dftAmplitudes(samples)
+  assert.ok(Math.abs(out[10] - 0.5) < 1e-6, `峰值 bin 应该精确为 0.5，实际 ${out[10]}`)
+})
+
+test('dftAmplitudes：Hann 窗主瓣会扩散到相邻 bin（±1），但远处的 bin 基本读不到能量——不是完全平坦的一片', () => {
+  const samples = binAlignedSine(1.0, 20)
+  const out = dftAmplitudes(samples)
+  // 闭式推导：相邻 bin 读到峰值的一半（|W[1]|=N/4 是 |W[0]|=N/2 的一半）。
+  assert.ok(Math.abs(out[19] - 0.5) < 1e-6, `bin 19 应该是峰值的一半，实际 ${out[19]}`)
+  assert.ok(Math.abs(out[21] - 0.5) < 1e-6, `bin 21 应该是峰值的一半，实际 ${out[21]}`)
+  // 远处（比如 bin 100）应该接近 0，不是叠成一片同值。
+  assert.ok(out[100] < 0.01, `远处的 bin 应该接近 0，实际 ${out[100]}`)
+})
+
+test('dftAmplitudes：多频率叠加的宽带信号不会叠成一片同值（此前 dB 换算路线的两次缺陷都是这个症状）', () => {
+  const n = 512
+  const samples = new Float32Array(n)
+  const bins = [5, 15, 30, 60, 120]
+  for (let i = 0; i < n; i++) {
+    let v = 0
+    for (const b of bins) v += Math.sin((2 * Math.PI * b * i) / n) / bins.length
+    samples[i] = v
+  }
+  const out = dftAmplitudes(samples)
+  assert.equal(out.length, BARS_PER_VISUALISER)
+  // 5 个叠加频率对应的 bin 应该都明显高于大部分静默 bin——不是叠成一圈同值实心（此前两次 dB
+  // 换算的缺陷都是"绝大多数 bin 挤在同一个值附近"这个症状，这里反过来断言"有信号的 bin 明显
+  // 突出、没信号的地方明显更低"）。
+  for (const b of bins) assert.ok(out[b] > 0.1, `bin ${b} 应该有明显能量，实际 ${out[b]}`)
+  const quietBinSample = out[75] // 5 个信号频率之外、离主瓣扩散范围也够远的一个 bin。
+  assert.ok(quietBinSample < 0.02, `没有信号的 bin 应该接近 0，实际 ${quietBinSample}`)
+  // 每个频率分摊振幅 1/5，峰值 bin 预期 ≈0.2；只要峰值明显高于静默 bin（差距一个数量级以上）
+  // 就足以证明"没有叠成一片同值"，不需要绝对数值凑一个具体落差门槛。
+  assert.ok(Math.max(...out) > quietBinSample * 5, '应有明显的振幅落差，不是一片同值')
+})
+
+test('dftAmplitudes：输入长度不足 200 时，超出部分的 bin 保持 0（不越界、不产出 NaN）', () => {
+  const out = dftAmplitudes(new Float32Array(8))
+  assert.equal(out.length, BARS_PER_VISUALISER)
+  assert.ok(out.slice(8).every((v) => v === 0))
+  assert.ok(out.every((v) => Number.isFinite(v)))
+})
+
+// -------------------------------------------------------------------------------------------
+// 修复轮 2（leader 裁定 2026-09-23 item 9）：更新累加器语义对齐官方 `ScheduledDelegate`——
+// `ExecutionTime += RepeatInterval`（保留余数），只有落后超过一整个周期才拍平到 0。
+// -------------------------------------------------------------------------------------------
+
+test('累加器保留余数：触发后不是清零，下次凑够余数会立刻再触发一次', () => {
+  const engine = new LogoVisualiserEngine()
+  let sampleCalls = 0
+  const temporal = new Array(BARS_PER_VISUALISER).fill(0)
+  const sample = () => {
+    sampleCalls++
+    return temporal
+  }
+
+  engine.step(60, sample, false) // 60 >= 50：触发一次，余数 10ms 被保留（不是清零到 0）
+  assert.equal(sampleCalls, 1)
+
+  engine.step(40, sample, false) // 10 + 40 = 50：应该立刻再触发——这是余数被保留的直接证据
+  assert.equal(sampleCalls, 2)
+})
+
+test('累加器落后超过一整个周期时拍平到 0（不连环补跑，单次 step 只触发一次）', () => {
+  const engine = new LogoVisualiserEngine()
+  let sampleCalls = 0
+  const temporal = new Array(BARS_PER_VISUALISER).fill(0)
+  const sample = () => {
+    sampleCalls++
+    return temporal
+  }
+
+  engine.step(130, sample, false) // 落后 2.6 个周期：仍只触发一次，且积压被丢弃（拍平到 0）
+  assert.equal(sampleCalls, 1)
+
+  // 拍平到 0 之后，要重新攒够 50ms 才会再触发——不会因为丢弃的积压提前触发。
+  engine.step(40, sample, false)
+  assert.equal(sampleCalls, 1)
+  engine.step(10, sample, false)
+  assert.equal(sampleCalls, 2)
+})
+
+// -------------------------------------------------------------------------------------------
+// attachLogoVisualiser：命令式外壳（可控 scheduler）。
+// -------------------------------------------------------------------------------------------
+
+function fakeScheduler(): LogoVisualiserScheduler & { fire(nowMs: number): void; cancelled: boolean } {
+  let pending: ((nowMs: number) => void) | null = null
+  return {
+    cancelled: false,
+    request(cb) {
+      pending = cb
+      return 1
+    },
+    cancel() {
+      this.cancelled = true
+      pending = null
+    },
+    now: () => 0,
+    fire(nowMs) {
+      const cb = pending
+      pending = null
+      cb?.(nowMs)
+    },
+  }
+}
+
+test('attachLogoVisualiser：首帧 elapsedMs 为 0，之后按真实时间差触发更新', () => {
+  const scheduler = fakeScheduler()
+  const frames: (readonly number[])[] = []
+  const temporal = new Array(BARS_PER_VISUALISER).fill(0)
+  temporal[0] = 0.5
+  const source: LogoVisualiserSource = { getTemporalAmplitudes: () => temporal, kiai: true }
+
+  attachLogoVisualiser(() => source, (a) => frames.push(a), scheduler)
+
+  scheduler.fire(1000) // 首帧 elapsedMs = 0：不到 50ms 阈值，尚未更新
+  assert.equal(frames.length, 1)
+  assert.equal(frames[0]![0], 0)
+
+  scheduler.fire(1050) // elapsedMs = 50：触发一次更新
+  assert.equal(frames.length, 2)
+  assert.ok(Math.abs(frames[1]![0] - 0.5) < 1e-9)
+})
+
+test('attachLogoVisualiser：onFrame 收到的是快照拷贝而非引擎内部数组', () => {
+  const scheduler = fakeScheduler()
+  const frames: (readonly number[])[] = []
+  const temporal = new Array(BARS_PER_VISUALISER).fill(0)
+  temporal[0] = 1
+  const source: LogoVisualiserSource = { getTemporalAmplitudes: () => temporal, kiai: true }
+
+  attachLogoVisualiser(() => source, (a) => frames.push(a), scheduler)
+  scheduler.fire(1000)
+  scheduler.fire(1050)
+
+  assert.notStrictEqual(frames[0], frames[1])
+  // 第一帧的快照必须仍停留在全零，不能被第二帧的更新原地改写（内部引用就会是 1）。
+  assert.equal(frames[0]![0], 0)
+  assert.ok(Math.abs(frames[1]![0] - 1) < 1e-9)
+})
+
+test('attachLogoVisualiser：没有可用源时按 kiai=false / temporal 全零处理，不抛错', () => {
+  const scheduler = fakeScheduler()
+  const frames: (readonly number[])[] = []
+
+  attachLogoVisualiser(() => null, (a) => frames.push(a), scheduler)
+  scheduler.fire(0)
+  scheduler.fire(100)
+
+  assert.equal(frames.length, 2)
+  for (const amplitude of frames[1]!) assert.equal(amplitude, 0)
+})
+
+test('attachLogoVisualiser：detach() 后不再请求下一帧（cancel 被调用）', () => {
+  const scheduler = fakeScheduler()
+  const handle = attachLogoVisualiser(() => null, () => {}, scheduler)
+  scheduler.fire(0)
+  handle.detach()
+  assert.equal(scheduler.cancelled, true)
+})

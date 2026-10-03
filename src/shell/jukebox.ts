@@ -187,6 +187,21 @@ export class JukeboxPlayer {
   #element: ReturnType<JukeboxAudioHost['createElement']> | null = null
   #mediaSource: MediaElementAudioSourceNode | null = null
   #gain: GainNode | null = null
+  /** 05b 号票：logo 频谱环（`src/screens/menu/logoVisualiser.ts`）的数据源——挂在点唱机播放链路上
+   *  的一个 `AnalyserNode`。`AnalyserNode.connect()`/被连接都允许多个下游，接上它不影响既有的
+   *  `#mediaSource → #gain → audioManager.musicGain` 播放链路（见 `#startTrack` 里两条并列的
+   *  `connect()`）。惰性创建、跨曲目复用同一个实例（每首新曲目只是把新的 `#mediaSource` 重新接上
+   *  同一个分析器，不需要每次都新建）。 */
+  #analyser: AnalyserNode | null = null
+  /** 主菜单侧翼闪光（`src/screens/menu/MenuSideFlashes`）用的左右声道分析器组——官方
+   *  `ChannelAmplitudes.LeftChannel`/`RightChannel` 要的是**两个声道各自**的振幅。这个不能用
+   *  `#analyser` 那种整体响度去近似：整体混音把左右相加之后，单边突出（或左右反相）的段落会塌成
+   *  同一个数，两侧翼就变成"永远同步闪"，丢掉了官方效果里左右各自跟拍的意义。三个字段是一组
+   *  （splitter + left/right），同属挂在点唱机播放链路上的旁路分析支线，与 `#analyser` 一样惰性
+   *  创建、跨曲目复用同一个实例（见 `#startTrack` 里并列的 `connect()`）。 */
+  #channelSplitter: ChannelSplitterNode | null = null
+  #leftAnalyser: AnalyserNode | null = null
+  #rightAnalyser: AnalyserNode | null = null
   /** 当前播放元素对应曲目的权威控制点——`load()` 成功后才有值，供 `beatSyncSource()` 使用。
    *  见该方法头注释：不是"有当前曲目"就有值，必须真正加载/播放成功过。 */
   #currentControlPoints: ControlPointInfo | null = null
@@ -253,6 +268,22 @@ export class JukeboxPlayer {
     return this.#currentStartSeconds === null ? null : this.#currentStartSeconds * 1000
   }
 
+  /**
+   * 直接把当前播放元素的位置跳到指定毫秒——仅供**确定性 e2e 测试**用（例如让 kiai 边界触发类
+   * 用例不必真的等上好几秒真实播放时间流逝，从而避免长真实等待窗口在云端并发负载下被
+   * `requestAnimationFrame` 停顿撞上小概率错过），不是面向玩家的产品功能（本站目前没有拖动进度条
+   * 这类 UI）。没有当前播放元素（还没 `play()` 过/已 `stop()`）时静默无操作。
+   *
+   * 这个方法只改变**播放位置**这一个底层事实，不模拟/绕过任何上层判定逻辑——调用方（测试）之后
+   * 仍然要靠真实的 `requestAnimationFrame` 驱动的 `kiaiTick`/`stepFountainTrigger` 之类的生产代码
+   * 自己去读到这个新位置、自己判断是否触发，这条 seek 只是缩短了"需要真实播放时间流逝多久才能
+   * 到达目标时刻附近"这段等待，不改变触发逻辑本身有没有被真实跑到。
+   */
+  seekToMs(ms: number): void {
+    if (!this.#element) return
+    this.#element.currentTime = ms / 1000
+  }
+
   /** 便捷方法：把当前播放状态转成 `attachBeatSync` 需要的 `BeatSyncSource | null`——
    *
    *  **核实方证伪 #4 修复点**：早期版本只判断"有没有 `currentTrack`"，`pause()` 之后 `currentTrack`
@@ -316,6 +347,75 @@ export class JukeboxPlayer {
     return gain
   }
 
+  /** 见 `#analyser` 字段头注释。不连去任何下游（分析器只用来读数据，不需要参与声音输出链路）。
+   *
+   *  修复轮 3（leader 裁定 2026-09-23 item 6）：官方 `BassAmplitudeProcessor.cs:47`
+   *  `channel.Mixer.ChannelGetData(channel, frequencyData, (int)DataFlags.FFT512)`——BASS 用的
+   *  FFT 尺寸就是 512（对应 `ChannelAmplitudes.AMPLITUDES_SIZE=256` 个频段，`FFT512` 产出
+   *  `512/2=256` 个 bin，逐字吻合）。`AnalyserNode.fftSize` 是 Web Audio 里同一概念的参数
+   *  （同样是"喂给 FFT 的时域采样点数"，同样产出 `fftSize/2` 个频段），默认值 2048 会把
+   *  `LogoVisualiser.svelte` 取的前 200 个 bin 限制在约 0–4.7kHz（`sampleRate/fftSize` 每 bin
+   *  的频宽在默认设置下太窄）；改成 512 后每个 bin 的频宽扩大 4 倍，前 200 个 bin 覆盖约
+   *  0–17kHz，与官方 200 根条形实际覆盖的频段对齐。 */
+  #ensureAnalyser(): AnalyserNode {
+    if (this.#analyser) return this.#analyser
+    const analyser = audioManager.context.createAnalyser()
+    analyser.fftSize = 512
+    // 历史记录（修复轮 5/6 分别加过 `smoothingTimeConstant=0`/`maxDecibels=0`，本轮撤掉）：
+    // 两个属性都只影响 `getFloatFrequencyData()`/`getByteFrequencyData()` 这两个频域方法的输出
+    // （前者是跨帧指数平滑，后者是 dB 值到 0..255 的量程钳位），对 `getFloatTimeDomainData()`
+    // （本文件读的是这个）完全不生效——修复轮 7 item 2 起 `LogoVisualiser.svelte` 改成读原始
+    // 时域采样自己做 DFT（`logoVisualiser.ts` 的 `dftAmplitudes()`），不再调用任何频域方法，
+    // 这两个属性因此变成没有消费者的死配置，连同它们当初解决的问题记录一并移除——保留会让后来的
+    // 读者误以为它们还在影响什么。
+    this.#analyser = analyser
+    return analyser
+  }
+
+  /** 供 `src/screens/menu/logoVisualiser.ts` 的 `attachLogoVisualiser` 使用：`AnalyserNode` 本身
+   *  始终存在（惰性创建，不因为"还没有曲目在播"就返回 null）——没有真实音源接上时
+   *  `getByteFrequencyData()` 读到的是全零静音，这与"没有可用音频源"该有的降级行为天然一致，
+   *  调用方不需要为这个方法本身做 null 判断（要不要驱动频谱环，判 `beatSyncSource()`/
+   *  `currentTrack` 是否为空即可，那才是"有没有相关谱面在播"的权威信号）。 */
+  getAnalyser(): AnalyserNode {
+    return this.#ensureAnalyser()
+  }
+
+  /** 左右声道分析器组：一个 `ChannelSplitterNode(2)` 把立体声拆成两条单声道支线，各自接一个
+   *  `AnalyserNode`（`splitter.connect(left, 0)` / `splitter.connect(right, 1)`）。见上面三个字段
+   *  头注释——主菜单 `MenuSideFlashes` 要的是官方 `ChannelAmplitudes.LeftChannel`/`RightChannel`
+   *  那样左右分开的振幅，不能像频谱环那样拿整体响度近似。惰性创建、跨调用复用同一组实例的写法与
+   *  `#ensureAnalyser()` 一致（每首新曲目只是把新的 `#mediaSource` 重新接上同一个 splitter）。
+   *  不连去任何下游（分析器只用来读数据，不参与声音输出链路）。 */
+  #ensureStereoAnalysers(): { splitter: ChannelSplitterNode; left: AnalyserNode; right: AnalyserNode } {
+    if (this.#channelSplitter && this.#leftAnalyser && this.#rightAnalyser) {
+      return { splitter: this.#channelSplitter, left: this.#leftAnalyser, right: this.#rightAnalyser }
+    }
+    const splitter = audioManager.context.createChannelSplitter(2)
+    const left = audioManager.context.createAnalyser()
+    const right = audioManager.context.createAnalyser()
+    splitter.connect(left, 0)
+    splitter.connect(right, 1)
+    this.#channelSplitter = splitter
+    this.#leftAnalyser = left
+    this.#rightAnalyser = right
+    return { splitter, left, right }
+  }
+
+  /** 由 `#ensureStereoAnalysers()` 拆出的左声道分析器——头注释与 `getAnalyser()` 同款：分析器本身
+   *  恒非 null（惰性创建，不因为"还没有曲目在播"就返回 null），没有真实立体声音源接上时
+   *  `getByteFrequencyData()`/`getByteTimeDomainData()` 读到的是全零静音，这与"没有可用音频源"
+   *  该有的降级行为天然一致，调用方不需要为这个方法本身做 null 判断。供主菜单 `MenuSideFlashes`
+   *  读取官方的 `ChannelAmplitudes.LeftChannel`。 */
+  getLeftAnalyser(): AnalyserNode {
+    return this.#ensureStereoAnalysers().left
+  }
+
+  /** 与 `getLeftAnalyser()` 成对，见其头注释——对应官方 `ChannelAmplitudes.RightChannel`。 */
+  getRightAnalyser(): AnalyserNode {
+    return this.#ensureStereoAnalysers().right
+  }
+
   async #startTrack(track: JukeboxTrack): Promise<void> {
     songSelectPreviewPlayer.stop() // 见文件头注释：单向打断选歌页自己的预览，防止叠音。
     this.#teardownElement()
@@ -352,7 +452,25 @@ export class JukeboxPlayer {
     element.addEventListener('ended', () => {
       if (myGeneration !== this.#generation) return // 已被更晚一次调用取代，不要复活一个过期的循环
       element.currentTime = startSeconds
-      void element.play()
+      // 修复轮 6 item 6（核实第 5 轮三·3，更正）：此前这里把 AbortError 的成因写成应用自己的
+      // `pause()` 与这次重播交叉，并引了一个具体行号——这条因果叙述没有证据，引用的行号也已过期。
+      // 第 4 轮实测的报错原文是 `The play() request was interrupted because a pause was requested
+      // by the browser`（浏览器侧发起的暂停），不是应用调用 `pause()` 对应的「interrupted by a
+      // call to pause()」；本条用例的 `silentWav` 只有 50 个采样（约 1ms），ended→重播在空转，
+      // 浏览器侧打断的具体触发点没有查清，因此不再主张成因。接 `.catch` 这个修复本身仍然成立
+      // ——未处理的 rejection 在 Playwright 里表现成 `pageerror: The play() request was
+      // interrupted...`，被 `collectPageErrors` 断言成生产缺陷。
+      // 按 HTMLMediaElement 语义分流：`AbortError` 静默吞掉（预期路径，与本文件其它"降级不抛"
+      // 分支同一惯例）；其它原因（例如解码失败）不能悄悄吞——本文件其它静默降级分支都有一条
+      // 用户可感知的替代路径（例如自动播放被拒时用户随时可以手动点开），这里没有：循环播放会
+      // 静默停摆且不留任何痕迹，比抛出更糟。用 `console.error` 暴露（`collectPageErrors` 已经在
+      // 收集 `console.error`，端到端断言 `errors==[]` 会照样抓到它）而不是重新 `throw`——在
+      // `.catch` 回调内部重新抛出会产生第二个未处理 rejection，堆栈指向这一行而不是真正的调用点，
+      // 对排查没有帮助，在 `node --test` 环境下未处理 rejection 还会直接让测试进程非正常退出。
+      element.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        console.error('[jukebox] 循环重播的 play() 意外失败（非 AbortError 中途取消）', err)
+      })
     })
     this.#element = element
 
@@ -366,6 +484,11 @@ export class JukeboxPlayer {
       if (typeof HTMLAudioElement !== 'undefined' && element instanceof HTMLAudioElement) {
         this.#mediaSource = audioManager.context.createMediaElementSource(element)
         this.#mediaSource.connect(this.#ensureGain())
+        // 05b 号票：并列接一路到频谱环分析器，不影响上面那条播放链路（见 `#analyser` 字段头注释）。
+        this.#mediaSource.connect(this.#ensureAnalyser())
+        // 主菜单侧翼闪光：再并列接一路左右声道拆分，不影响上面两条链路（见 `#channelSplitter`
+        // 字段头注释）。
+        this.#mediaSource.connect(this.#ensureStereoAnalysers().splitter)
       }
     } catch {
       // 同一个 element 被重复 createMediaElementSource 会抛——teardown 已经清过上一次的引用，

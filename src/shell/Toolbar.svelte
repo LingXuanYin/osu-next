@@ -34,13 +34,25 @@
     hidden?: boolean
     onHome: () => void
     onSettings: () => void
+    /** 05b 修复轮 4（leader 裁定 2026-09-24 item 1，核实方核实第 3 轮 N1）：点唱机浮层
+     *  （`JukeboxPopover`）与官方 `NowPlayingOverlay` 同为 `OsuFocusedOverlayContainer`——
+     *  `MainMenu.svelte` 的闲置收起计时器需要知道这个浮层是不是开着，才能在用户正读着浮层内容时
+     *  不被强行收起、抢走焦点（`overlayOpen` 语义，见其头注释）。本组件的 `jukeboxOpen` 是纯局部
+     *  `$state`，没有任何外部模块能读到——这个可选回调在每次 `jukeboxOpen` 改变时把新值报给
+     *  调用方（`App.svelte`），调用方自己决定怎么折叠进全局的 `overlayOpen`。不传时（例如测试里
+     *  单独挂载本组件）本组件行为不变，纯粹是可选的对外广播。 */
+    onJukeboxOpenChange?: (open: boolean) => void
   }
-  let { hidden = false, onHome, onSettings }: Props = $props()
+  let { hidden = false, onHome, onSettings, onJukeboxOpenChange }: Props = $props()
 
   let pending = $state(pendingCount())
   let trayVisible = $state(isTrayVisible())
   let jukeboxOpen = $state(false)
   let jukeboxButtonEl: HTMLButtonElement | null = $state(null)
+  /** 修复轮 5（核实第 4 轮 T7/二·1）：点唱机按钮 + 浮层共同的锚点容器——「点外面关闭」判断
+   *  「外面」时要把这两者都算作"里面"，不能只认浮层自己（否则点触发按钮本身会被误判成
+   *  "点了外面"，先把浮层关掉，紧接着按钮自己的 `onclick` 又把它打开，出现自相矛盾的闪烁）。 */
+  let anchorEl: HTMLDivElement | null = $state(null)
   let beatHandle: BeatSyncHandle | null = null
 
   onMount(() => {
@@ -55,10 +67,27 @@
     // 用例需要观测"点唱机这次播放到底从曲目的第几毫秒开始"——DOM 上没有任何东西渲染这个数字
     // （`JukeboxPopover.svelte` 只展示标题），只能靠钩子读 `jukebox.currentStartMs()`。
     ;(window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs = () => jukebox.currentStartMs()
+    // 修复轮 10 item 1：撑满队列到可滚动这条端到端只关心"滚轮能不能正常滚这个 DOM 列表"，不关心
+    // 队列里这些条目是不是真的从谱面库导入来的——实测发现通过真实批量导入 14 份合成 .osz 会撞上
+    // 库的去重/分组细节（不是这条用例想测的东西，写在 `.tmp/05b-fix-r10.md` 里没有继续深挖），
+    // 改成直接造 N 条最小合法的 `JukeboxTrack` 塞进队列，同一惯例：无条件暴露、只供测试用。
+    ;(window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue = (n: number) => {
+      jukebox.setQueue(
+        Array.from({ length: n }, (_, i) => ({
+          id: `test-queue-${i}`,
+          title: `测试队列曲目 ${i}`,
+          previewTime: 0,
+          lengthMs: 1000,
+          diffKey: `test-${i}.osu`,
+          load: () => Promise.reject(new Error('__owJukeboxFillTestQueue 生成的条目不支持真正播放')),
+        })),
+      )
+    }
     return () => {
       unsub()
       unsubTray()
       delete (window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs
+      delete (window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue
     }
   })
 
@@ -77,11 +106,230 @@
 
   function toggleJukebox(): void {
     jukeboxOpen = !jukeboxOpen
+    onJukeboxOpenChange?.(jukeboxOpen)
   }
 
   function closeJukebox(): void {
     jukeboxOpen = false
+    onJukeboxOpenChange?.(jukeboxOpen)
   }
+
+  /**
+   * 修复轮 5 item 1（核实第 4 轮 T7，本轮新引入的生产缺陷，二·1）：`{#if !hidden}` 把整条工具栏
+   * 连同点唱机浮层一起从 DOM 卸载（下面 markup），但浮层是否"开着"这份状态只在本组件的
+   * `jukeboxOpen` 局部 `$state` 里，卸载并不会自动把它归零——`App.svelte:179` 镜像来的
+   * `mainMenuOverlayOpen` 因此会一直卡在 true，主菜单键盘与闲置收起被无限期冻结，而屏幕上却
+   * 已经看不到任何浮层（不变量「`overlayOpen` 为真的每一刻，屏幕上都必须真有一个浮层」被打破）。
+   * `hidden` 变 true 时主动关掉浮层，恢复这条不变量——`closeJukebox()` 已经会通过
+   * `onJukeboxOpenChange` 把 false 镜像回 `App.svelte`。 */
+  $effect(() => {
+    if (hidden && jukeboxOpen) closeJukebox()
+  })
+
+  /**
+   * 修复轮 6 item 1（核实第 5 轮一·4/二·1，推翻修复轮 5 的"点击穿透是网页惯用交互、判别力等价"
+   * ——O1/O2/O3 实测证明不等价，与官方语义不同，已改正）：官方 `OsuFocusedOverlayContainer`
+   * （`osu.Game/Graphics/Containers/OsuFocusedOverlayContainer.cs`）：
+   *   - `:71` `BlockScreenWideMouse => BlockPositionalInput`（framework
+   *     `OverlayContainer.cs:18` 默认 `true`，`NowPlayingOverlay` 没有覆盖它）；
+   *   - `:74` `ReceivePositionalInputAt` 在 `BlockScreenWideMouse` 为真时对屏幕任意位置都返回
+   *     `true`——浮层打开时"吃下"整个屏幕的定位输入，不管点在哪；
+   *   - framework `OverlayContainer.cs:47` `OnMouseDown => BlockPositionalInput`（返回
+   *     `true`，事件到这里就被吃掉，不再传给下层的 Drawable）；
+   *   - `:78-90` `OnMouseDown` 记下"这次按下是否落在浮层自身范围之外"（`closeOnMouseUp`），
+   *     `OnMouseUp` 只有**按下与抬起都在范围外**时才 `Hide()`——按下在外、拖到里面抬起不关；
+   *     按下在里、拖到外面抬起也不关（`closeOnMouseUp` 从未被置真）。
+   * 核实方实测（O1/O2/O3）：修复轮 5 的实现按下即关 + 点击穿透——带浮层点 logo 直接展开、点
+   * 「开始游玩」直接进选歌页；在外面按下拖到浮层内抬起也会先关掉。都与官方不同。
+   *
+   * 本轮改法：`pointerdown`/`pointerup` 都挂在 `window`（**捕获阶段**，`true`），但只记录"这次
+   * 按下/抬起是否落在锚点容器之外"两个布尔值，**不在这两个处理器里直接调用 `closeJukebox()`**
+   * ——真正的关闭判断与"吃掉点击"都挪到 `click` 的捕获阶段处理器里一起做，原因见下面的踩坑记录。
+   * 键盘 Enter/Space 触发的合成 `click`（例如 Tab 到工具栏按钮再按 Enter）同样会经过这个捕获
+   * 监听器，一并被吃掉——但 `MenuLogo.svelte` 自己的 `handleKeydown` 会在合成 `click` 生成之前
+   * 就 `e.preventDefault()` 直接调用激活逻辑，不经过这条路径，这一条单独在
+   * `handleActivateLogo()` 里加 `overlayOpen` 判断处理（E3，见 `MainMenu.svelte`）。
+   *
+   * **踩坑记录（云端首跑 O1/O2 两条精确复现）**：最初的写法在 `pointerup` 里直接调
+   * `closeJukebox()`——这会让 `jukeboxOpen` 在 `pointerup` 处理完、`click` 事件还没触发之前的
+   * 那个微任务检查点就翻成 `false`：`$effect` 依赖 `jukeboxOpen`，翻false 会立刻跑这个 effect
+   * 自己的清理函数、把这三个监听器全部拆掉，`click` 真正触发时已经没有监听器能吞掉它，
+   * `MainMenu.svelte` 那边 `overlayOpen`（由 `jukeboxOpen` 派生）也已经同步变成 `false`——两层
+   * 防线因为"关闭动作发生得比事件序列本身更早"同时失效，点击直接穿透触发了下层的 `onclick`
+   * （`main-menu` 的 `data-stage` 从 `initial` 变成了 `topLevel`，云端实测）。现在
+   * `pointerdown`/`pointerup` 只写局部变量，`click` 是这条交互序列里时间上最后触发的事件，
+   * 在它的处理器里一次性做完"要不要吞"与"要不要关"，不会被中途的响应式更新抢跑。 */
+  /**
+   * 修复轮 8 item 4（核实第 6 轮一·1 K/R/W 三处次要偏差，更正）：
+   *   - R：`click` 事件只有左键会触发——右键（或中键）在外面按下抬起，官方 `OnMouseDown`/
+   *     `OnMouseUp` 对任意鼠标键都成立（`InputState.Mouse.Buttons` 没有筛选具体是哪个键），
+   *     应该照样关闭，此前的实现只处理了左键路径（依赖 `click`），右键点外面浮层纹丝不动。
+   *     非左键（`button!==0`）都在 `pointerup` 里判定关闭——**这一段历史写法已被修复轮 10
+   *     推翻，具体设计与理由见下面 `handlePointerUp`/`handleContextMenuCapture` 各自的头注释，
+   *     这里只留一句摘要，不重复**：修复轮 8 一度把右键单独挪到 `handleContextMenuCapture`
+   *     里判定，核实第 7 轮抓到一个"外按、拖到里面抬起"会被错误关闭的反例，修复轮 10 改回
+   *     "非左键统一在 `pointerup` 里判定，`contextmenu` 只管 preventDefault"这个更简单也更
+   *     正确的版本。
+   *   - K（残留状态）：`downOutside`/`upOutside` 此前只写不清——一次真正的"点外面"手势判定完
+   *     （无论关没关）之后，这两个标志的值会带进下一次交互；如果下一次是键盘触发的合成
+   *     `click`（例如 Tab 到"设置"按钮按 Enter，根本没有真实的 `pointerdown`/`pointerup`），
+   *     `handleClickCapture` 会用上一次手势遗留的"外部按下+外部抬起"误判成这次也该关闭浮层——
+   *     核实方实测：浮层被关掉，「设置」浮层却没打开。改成每次 `click` 处理完（不管走哪条分支）
+   *     都把两个标志清空；`pointerdown` 开头也先清一次 `upOutside`（防"按下在外、之后没有
+   *     配对的 `pointerup` 就被打断"——例如中途切到别的窗口——这种半截手势的残留值）。
+   *   - W：官方 `OnScroll` 在 `!e.AltPressed` 时整个吃掉滚轮（`OsuFocusedOverlayContainer.cs`
+   *     的 `OnScroll` 覆写），此前完全没接这个路径，浮层打开时背后内容照常滚动。补上：
+   *     `wheel` 事件（必须 `passive:false` 才能 `preventDefault`），`altKey` 时放行（官方同一个
+   *     "Alt 按住时调音量"的例外，与 `OsuFocusedOverlayContainer.cs` 注释一致）。**修复轮 10
+   *     item 1 更正（核实第 7 轮抓到的生产缺陷）**：这个"整个吃掉"当时做得太粗——官方吃掉的
+   *     只是浮层**外面**的滚轮，浮层自己的播放列表（`OsuScrollContainer`，
+   *     `Overlays/Music/Playlist.cs:25`）子节点先收到滚轮，照样能滚。此前不分青红皂白对任意
+   *     目标都 preventDefault，把浮层自己的队列也锁死了——具体修法见下面
+   *     `handleWheelCapture` 自己的头注释。
+   * 见下面第二个 `$effect`：焦点陷阱（Tab 不能走到浮层外已经被吞的"死"按钮）单独一段处理，
+   * 因为它跟这里的鼠标/滚轮逻辑关注点不同、依赖的是 `keydown` 而不是指针事件。 */
+  $effect(() => {
+    if (!jukeboxOpen) return
+
+    function isOutside(target: EventTarget | null): boolean {
+      return !(target instanceof Node && anchorEl?.contains(target))
+    }
+
+    let downOutside = false
+    let upOutside = false
+
+    function handlePointerDown(e: PointerEvent): void {
+      upOutside = false // 半截手势（按下后没等到配对的 pointerup）不该让残留值污染下一次判断。
+      downOutside = isOutside(e.target)
+    }
+
+    function handlePointerUp(e: PointerEvent): void {
+      upOutside = isOutside(e.target)
+      // 修复轮 10 item 3（核实第 7 轮，推翻修复轮 8 把右键关闭判定挪到 handleContextMenuCapture
+      // 的做法）：非左键（`button!==0`，中键+右键）都在这里判定关闭，`click` 事件规范上只有
+      // 左键会触发，所以非左键没有"click 抢跑拆监听器"这层顾虑（那是左键专属的踩坑，见上面
+      // 另一条头注释）。
+      //
+      // 之前（修复轮 8）把右键的关闭判定挪到 `handleContextMenuCapture`、用 `contextmenu` 事件
+      // 自己的落点当"抬起位置"的替身——这个想法本身建立在一次不完整的实测上：只验证了
+      // Chromium/Linux 的事件顺序（`pointerdown → contextmenu → pointerup`，`contextmenu` 在
+      // pointerdown 附近触发，几乎等于按下的位置），却没考虑"外按、拖到里面抬起"这个场景——
+      // Linux/macOS 上 `contextmenu` 本质是按下时就发的，它的落点约等于**按下**位置，不是**抬起**
+      // 位置；一旦用户按下后拖动了鼠标再松开（`outside 按下 → inside 抬起`），
+      // `handleContextMenuCapture` 里 `downOutside && isOutside(contextmenu.target)` 实际算的是
+      // "downOutside && downOutside"，完全没看真正的抬起位置，会在"抬起在浮层内部"时错误地关闭
+      // ——核实第 7 轮实测抓到这个反例。改法：关闭判定只认真实的 `pointerdown`/`pointerup` 位置
+      // （`downOutside`/`upOutside` 都是物理事件写的，不受任何浏览器/平台的 `contextmenu` 时序
+      // 影响），`contextmenu` 只负责 preventDefault，两件事完全解耦。
+      //
+      // 这样右键还会不会撞上"抢跑拆监听器"的竞态？不会——即使在 Chromium/Linux 顺序下
+      // `contextmenu` 排在 `pointerup` 之前，此时 `pointerup` 还没跑、`closeJukebox()` 还没
+      // 调用，`jukeboxOpen` 还是 `true`，`handleContextMenuCapture` 这个监听器仍然存活，能正常
+      // preventDefault；`pointerup` 真正调用 `closeJukebox()` 是在 `contextmenu` 处理完之后，
+      // 不会抢跑。若某个平台把 `contextmenu` 排在 `pointerup` 之后（官方 Windows 语义大致如此），
+      // 且这次手势真的该关（`downOutside && upOutside` 都真），关闭会先发生、`contextmenu`
+      // 监听器随之被拆掉——这种情况下原生右键菜单可能来不及被吞掉，但这只是次要的观感瑕疵
+      // （网页在自己范围外弹一次系统菜单不算错），换来的是"该不该关"这个正确性判断永远只依赖
+      // 真实的按下/抬起位置，不会因为 `contextmenu` 的位置误判——两害相权，核实第 7 轮裁定选
+      // 后者。
+      if (e.button !== 0 && downOutside && upOutside) {
+        closeJukebox()
+        downOutside = false
+        upOutside = false
+      }
+    }
+
+    function handleContextMenuCapture(e: MouseEvent): void {
+      // 只负责吞掉原生右键菜单（浮层外才吞，浮层内部——例如队列列表——正常弹出），不做任何
+      // 关闭判定，理由见上面 handlePointerUp 的头注释。
+      if (isOutside(e.target)) e.preventDefault()
+    }
+
+    function handleClickCapture(e: MouseEvent): void {
+      const outside = isOutside(e.target)
+      if (outside) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+      if (downOutside && upOutside) closeJukebox()
+      downOutside = false
+      upOutside = false
+    }
+
+    function handleWheelCapture(e: WheelEvent): void {
+      // 修复轮 10 item 1（核实第 7 轮，修复轮 8 引入的生产缺陷）：官方 NowPlayingOverlay 的播放
+      // 列表是 `OsuScrollContainer`（`Overlays/Music/Playlist.cs:25`）——子节点先于
+      // `OsuFocusedOverlayContainer.OnScroll` 收到滚轮事件，浮层自己的列表照样能滚，被吃掉的只是
+      // 浮层**外面**的滚轮。这里此前对任意目标都无差别 preventDefault，把浮层自己的队列也锁死了
+      // ——目标落在锚点容器内部（触发按钮+浮层）就直接放行，不吞不拦。
+      if (!isOutside(e.target)) return
+      if (e.altKey) return // 官方同一条例外：按住 Alt 时滚轮不被吃掉（调音量的惯例）。
+      e.preventDefault()
+      e.stopPropagation()
+    }
+
+    window.addEventListener('pointerdown', handlePointerDown, true)
+    window.addEventListener('pointerup', handlePointerUp, true)
+    window.addEventListener('contextmenu', handleContextMenuCapture, true)
+    window.addEventListener('click', handleClickCapture, true)
+    window.addEventListener('wheel', handleWheelCapture, { capture: true, passive: false })
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true)
+      window.removeEventListener('pointerup', handlePointerUp, true)
+      window.removeEventListener('contextmenu', handleContextMenuCapture, true)
+      window.removeEventListener('click', handleClickCapture, true)
+      window.removeEventListener('wheel', handleWheelCapture, { capture: true })
+    }
+  })
+
+  /**
+   * 修复轮 8 item 4（核实第 6 轮一·1 K 次要偏差）：官方浮层打开时输入焦点被"圈"在浮层内——
+   * Web 端没有 osu!framework 那套输入焦点树，Tab 键默认可以走到浮层外任何仍在 DOM 里的可聚焦
+   * 元素（工具栏其它按钮、主菜单按钮），即使它们的点击/回车已经被上面那个 `$effect` 的
+   * `click` 捕获吞掉、按下去什么都不会发生——核实方称之为"死按钮"：能 Tab 到、看起来能操作，
+   * 实际按下没有任何反应，是一种可感知的可用性缺陷。这里补一个标准的 Tab 焦点陷阱：只在
+   * `anchorEl`（点唱机按钮+浮层）内部循环，出不去也进不来（从外面按 Tab 也会被拉回第一个）。
+   * **每次 `keydown` 时现查可聚焦元素**，不在 `$effect` 建立时查一次缓存——`jukebox-queue-item`
+   * 这类按钮会随播放队列变化随时增减，`disabled` 的传送带按钮（空队列时 prev/next/play-pause）
+   * 必须被排除在外，缓存一份陈旧列表会导致陷阱把焦点甩到一个已经不存在或已经变成 disabled
+   * 的元素上。 */
+  $effect(() => {
+    if (!jukeboxOpen) return
+
+    function focusableElements(): HTMLElement[] {
+      if (!anchorEl) return []
+      const selector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      return Array.from(anchorEl.querySelectorAll<HTMLElement>(selector))
+    }
+
+    function handleKeydown(e: KeyboardEvent): void {
+      if (e.key !== 'Tab') return
+      const focusable = focusableElements()
+      if (focusable.length === 0) return
+      const first = focusable[0]!
+      const last = focusable[focusable.length - 1]!
+      const active = document.activeElement
+
+      // 当前焦点根本不在锚点容器内（比如浮层刚打开、焦点还停在触发按钮上以外的什么地方）：
+      // 一律拉回第一个可聚焦元素，不管是不是 Shift+Tab——"回不去外面"是这个陷阱的核心不变量。
+      if (!(active instanceof Node) || !anchorEl?.contains(active)) {
+        e.preventDefault()
+        first.focus()
+        return
+      }
+
+      if (e.shiftKey && active === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeydown, true)
+    return () => window.removeEventListener('keydown', handleKeydown, true)
+  })
 </script>
 
 {#if !hidden}
@@ -89,7 +337,7 @@
     <div class="toolbar-inner">
       <button type="button" class="toolbar-btn" onclick={onHome} data-testid="toolbar-home">主菜单</button>
 
-      <div class="jukebox-anchor">
+      <div class="jukebox-anchor" bind:this={anchorEl}>
         <button
           type="button"
           class="toolbar-btn jukebox-btn"

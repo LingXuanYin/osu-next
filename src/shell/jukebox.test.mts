@@ -27,12 +27,35 @@ class FakeGainNode {
   connect(): void {}
   disconnect(): void {}
 }
+// 05b 号票：`jukebox.getAnalyser()` 用的假 `AnalyserNode`——本文件不测真实频谱数据（那是
+// `logoVisualiser.test.mts` 的职责，纯函数、不碰 Web Audio），这里只验证"惰性创建、跨调用复用
+// 同一个实例"这条契约本身。
+class FakeAnalyserNode {
+  fftSize = 2048 // 真实 AnalyserNode 的默认值——用来验证 jukebox.ts 是否显式改写过它。
+  connect(): void {}
+  disconnect(): void {}
+  getByteFrequencyData(): void {}
+  getFloatTimeDomainData(): void {}
+}
+// 侧翼闪光：`jukebox.getLeftAnalyser()/getRightAnalyser()` 用的假 `ChannelSplitterNode`——这里只
+// 验证"左右两条支线各自惰性创建、跨调用复用、且不是同一个分析器"这条契约本身，真实频谱数据不在
+// 本文件测。
+class FakeChannelSplitterNode {
+  connect(): void {}
+  disconnect(): void {}
+}
 class FakeAudioContext {
   state: 'suspended' | 'running' = 'running'
   currentTime = 0
   destination = {}
   createGain(): FakeGainNode {
     return new FakeGainNode()
+  }
+  createAnalyser(): FakeAnalyserNode {
+    return new FakeAnalyserNode()
+  }
+  createChannelSplitter(_count: number): FakeChannelSplitterNode {
+    return new FakeChannelSplitterNode()
   }
   resume(): Promise<void> {
     this.state = 'running'
@@ -47,9 +70,17 @@ class FakeElement {
   currentTime = 0
   playCalls = 0
   pauseCalls = 0
+  /** 修复轮 5 item 3（核实第 4 轮二·3）测试专用：下一次 `play()` 调用要不要用给定错误 reject，
+   *  而不是照常 resolve——单次生效，用完自动清空，不影响后续调用。 */
+  nextPlayError: Error | null = null
   #endedListeners: Array<() => void> = []
   async play(): Promise<void> {
     this.playCalls++
+    if (this.nextPlayError) {
+      const err = this.nextPlayError
+      this.nextPlayError = null
+      throw err
+    }
   }
   pause(): void {
     this.pauseCalls++
@@ -201,6 +232,59 @@ test('play：播放到末尾（ended）时循环回预览起点重新播放，�
 
   assert.equal(element.currentTime, expectedSeconds, '循环回的是预览起点，不是 0')
   assert.equal(element.playCalls, 2, '循环时重新调用了 play()')
+})
+
+// 修复轮 5 item 3（核实第 4 轮二·3，既有缺陷）：并发/高负载下 pause() 可能恰好在 ended 重播的
+// play() 还没完成时被调用，浏览器按 HTMLMediaElement 规范用 AbortError 拒绝——这是循环重播与
+// 外部暂停两条路径正常交叉时会发生的中途取消，不是真播放失败，不该产生未处理 rejection 或被
+// 当成错误暴露。见 #startTrack() 里 ended 监听器头注释。
+test('play：ended 后重播的 play() 被 AbortError 中断（pause()/新一轮切歌导致的正常打断）——静默吞掉，不调用 console.error', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([{ ...track('a'), previewTime: 40000, lengthMs: 120000 }])
+  jb.play('a')
+  await flush()
+
+  const element = host.elements.at(-1)!
+  const originalConsoleError = console.error
+  const consoleErrorCalls: unknown[][] = []
+  console.error = (...args: unknown[]) => {
+    consoleErrorCalls.push(args)
+  }
+  try {
+    element.nextPlayError = new DOMException('The play() request was interrupted by a call to pause()', 'AbortError')
+    element.fireEnded()
+    await flush()
+  } finally {
+    console.error = originalConsoleError
+  }
+
+  assert.equal(consoleErrorCalls.length, 0, 'AbortError 是预期内的中途取消，不该被当成错误暴露')
+})
+
+test('play：ended 后重播的 play() 因非 AbortError 原因失败——必须暴露成 console.error，不能被悄悄吞掉', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([{ ...track('a'), previewTime: 40000, lengthMs: 120000 }])
+  jb.play('a')
+  await flush()
+
+  const element = host.elements.at(-1)!
+  const originalConsoleError = console.error
+  const consoleErrorCalls: unknown[][] = []
+  console.error = (...args: unknown[]) => {
+    consoleErrorCalls.push(args)
+  }
+  try {
+    element.nextPlayError = new Error('decode failed')
+    element.fireEnded()
+    await flush()
+  } finally {
+    console.error = originalConsoleError
+  }
+
+  assert.equal(consoleErrorCalls.length, 1, '非 AbortError 的失败必须暴露，不许被 catch 悄悄吃掉')
+  assert.equal((consoleErrorCalls[0]?.[1] as Error | undefined)?.message, 'decode failed')
 })
 
 test('play：播放不存在的 id 是空操作', async () => {
@@ -588,4 +672,44 @@ test('replaceQueueEntry：不在队列里的 id 是空操作', async () => {
   const jb = new JukeboxPlayer(host)
   jb.setQueue([track('a')])
   assert.doesNotThrow(() => jb.replaceQueueEntry(track('nonexistent')))
+})
+
+// 05b 号票：logo 频谱环的数据源。
+test('getAnalyser()：惰性创建，且跨调用返回同一个实例（不因为反复读取而重新建图）', () => {
+  const jb = new JukeboxPlayer(makeFakeHost())
+  const first = jb.getAnalyser()
+  const second = jb.getAnalyser()
+  assert.equal(first, second, '应该是同一个 AnalyserNode 实例，不是每次调用都新建')
+})
+
+// 修复轮 3（leader 裁定 2026-09-23 item 6）：对齐官方 `BassAmplitudeProcessor.cs:47` 的
+// `DataFlags.FFT512`——`AnalyserNode` 默认 `fftSize=2048` 会让 `LogoVisualiser.svelte` 取的前
+// 200 个 bin 只覆盖约 0–4.7kHz，改成 512 后覆盖约 0–17kHz，与官方实际频段对齐。
+test('getAnalyser()：fftSize 显式设成 512（对齐官方 BASS FFT512），不是默认的 2048', () => {
+  const jb = new JukeboxPlayer(makeFakeHost())
+  const analyser = jb.getAnalyser() as unknown as FakeAnalyserNode
+  assert.equal(analyser.fftSize, 512)
+})
+
+test('getAnalyser()：即使从未播放过任何曲目也能拿到一个可用的分析器（不要求先有 currentTrack）', () => {
+  const jb = new JukeboxPlayer(makeFakeHost())
+  assert.doesNotThrow(() => jb.getAnalyser())
+  assert.equal(jb.currentTrack, null, '本用例的重点是"没有曲目时也不抛错"，顺带确认前提确实是没有曲目')
+})
+
+// 侧翼闪光：`MenuSideFlashes` 要的左右声道各自振幅。
+test('getLeftAnalyser()/getRightAnalyser()：惰性创建，且跨调用返回同一个实例', () => {
+  const jb = new JukeboxPlayer(makeFakeHost())
+  const leftFirst = jb.getLeftAnalyser()
+  const leftSecond = jb.getLeftAnalyser()
+  assert.strictEqual(leftFirst, leftSecond, '左声道应该是同一个 AnalyserNode 实例，不是每次调用都新建')
+
+  const rightFirst = jb.getRightAnalyser()
+  const rightSecond = jb.getRightAnalyser()
+  assert.strictEqual(rightFirst, rightSecond, '右声道应该是同一个 AnalyserNode 实例，不是每次调用都新建')
+})
+
+test('getLeftAnalyser() 与 getRightAnalyser() 返回两个不同的分析器实例', () => {
+  const jb = new JukeboxPlayer(makeFakeHost())
+  assert.notStrictEqual(jb.getLeftAnalyser(), jb.getRightAnalyser(), '左右声道必须是两条独立的分析支线，不能共用同一个 AnalyserNode')
 })
