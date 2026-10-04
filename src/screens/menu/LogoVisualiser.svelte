@@ -8,7 +8,7 @@
   // 05 号静态稿（`design/screen-main-menu.html`）只画了 5 轮里的 1 轮，本票要求画满 5 轮
   // （`design/screen-main-menu.tone.md` §7 第一条明确点名）。振幅计算的数值核心在
   // `./logoVisualiser.ts`（已离线单测），本文件只是命令式外壳 + SVG 绘制。
-  import { attachLogoVisualiser, dftAmplitudes, BARS_PER_VISUALISER, VISUALISER_ROUNDS, type LogoVisualiserHandle } from './logoVisualiser.ts'
+  import { attachLogoVisualiser, dftAmplitudes, BARS_PER_VISUALISER, VISUALISER_ROUNDS, LOGO_BAR_RATIO, type LogoVisualiserHandle } from './logoVisualiser.ts'
   import { jukebox } from '../../shell/jukebox.ts'
 
   interface Props {
@@ -69,7 +69,7 @@
    *  `design/screen-main-menu.html` 的 `--mm-bar-ratio` 是更早的静态设计稿，仍是旧值
    *  `1.3043`，本轮未同步（那份稿子本身就还停留在 round 7 之前的 `innerRadius*ratio` 换算，
    *  不是本票的验收对象，如实记录不作为遗漏）。 */
-  const BAR_RATIO = 600 / (0.94 * 460)
+  const BAR_RATIO = LOGO_BAR_RATIO // = 600 / (0.94 * 460)；常量移到 `logoVisualiser.ts` 导出（05b 关票修复轮，选歌页让位要用同一个数）。
 
   /** 修复轮 9（leader 2026-09-26 裁定，读源码核实修复轮 8 范围外观察成立）：官方条形宽度
    *  `LogoVisualisation.cs:220`（`$OW_REF_ROOT/osu` @ pinned-b11b274d）——

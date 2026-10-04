@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  /** 主菜单 logo 直径（px）。`MainMenu.svelte` 用它摆 logo；本组件用它把外发光换算成「对直径的比例」
+   *  （见 `.menu-logo` 的 `box-shadow` 注释）——同一个数只写这一处。 */
+  export const MAIN_MENU_LOGO_DIAMETER = 200
+</script>
+
 <script lang="ts">
   // 05b 号票：主菜单 logo（官方 `osu.Game/Screens/Menu/OsuLogo.cs` 的结构等价物，像素自绘）。
   // 与 `LogoVisualiser.svelte` 一起做成 MainMenu 与 SongSelect 共用的挂件（票面故事 390/391）：
@@ -93,6 +99,7 @@
   style:width="{diameter}px"
   style:height="{diameter}px"
   style:--menu-logo-face-size="{diameter * 0.128}px"
+  style:--menu-logo-glow-scale={diameter / MAIN_MENU_LOGO_DIAMETER}
   class:is-expanded={expanded}
 >
   <LogoVisualiser {diameter} alpha={visualiserAlpha} />
@@ -150,10 +157,18 @@
       hsl(var(--accent-h, 268) 68% 48%) 55%,
       hsl(var(--accent-h, 268) 45% 26%)
     );
+    /* 05b 关票修复轮 item 1b（leader 2026-10-04）：外发光半径按直径等比，不再是绝对 px。
+     * 来源：这两层发光是**我们自己的**——05 号静态稿 `design/screen-main-menu.html:268-270`（`--mm-logo-d: 200px`，
+     * `:96`）定的 `0 0 40px` / `0 0 90px`；官方没有对应的 box-shadow，最近的对应物是 logo 贴图里自带的阴影
+     * （`OsuLogo.cs:39-42`：「The osu! logo sprite has a shadow included in its texture」）——贴图阴影随
+     * logo 一起缩放，所以等比才是与官方同构的行为。
+     * 比例取主菜单直径算：40/200 = 0.2D、90/200 = 0.45D ⇒ 主菜单（D=200）逐 px 不变；选歌页 D=48 时
+     * 变成 9.6px / 21.6px（此前固定 40/90px，相对直径强了 200/48 ≈ 4.2 倍，且 90px 的那层伸进工具栏被截断）。
+     * `--menu-logo-glow-scale = diameter / MAIN_MENU_LOGO_DIAMETER`（模板 `style:` 绑定）。 */
     box-shadow:
       var(--shadow-inset-highlight),
-      0 0 40px hsl(var(--accent-h, 268) 70% 55% / 0.35),
-      0 0 90px hsl(var(--accent-h, 268) 70% 50% / 0.22);
+      0 0 calc(40px * var(--menu-logo-glow-scale, 1)) hsl(var(--accent-h, 268) 70% 55% / 0.35),
+      0 0 calc(90px * var(--menu-logo-glow-scale, 1)) hsl(var(--accent-h, 268) 70% 50% / 0.22);
   }
 
   div.menu-logo {
@@ -179,8 +194,10 @@
        * 里的降幅量级。 */
       transform: scale(calc(1 - 0.02 * var(--beat-pulse, 0)));
     }
+    /* kiai 拍上的泛光同属我们自己的外发光，按同一个 `--menu-logo-glow-scale` 等比（主菜单逐 px 不变），见上面 `.menu-logo`。 */
     .menu-logo-pulse:global(.kiai) {
-      box-shadow: 0 0 calc(24px * var(--beat-pulse, 0)) calc(6px * var(--beat-pulse, 0)) hsl(var(--accent-h, 268) 80% 70% / 0.8);
+      box-shadow: 0 0 calc(24px * var(--menu-logo-glow-scale, 1) * var(--beat-pulse, 0))
+        calc(6px * var(--menu-logo-glow-scale, 1) * var(--beat-pulse, 0)) hsl(var(--accent-h, 268) 80% 70% / 0.8);
     }
   }
 

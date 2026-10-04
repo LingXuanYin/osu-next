@@ -99,7 +99,15 @@ test('logo 频谱环在选歌页与主菜单都渲染满官方 5 轮（1000 根�
 })
 
 test('真实进入 kiai 附近：星幕喷泉确实喷发，侧翼闪光强度确实随节拍变化', async ({ page }) => {
-  test.setTimeout(15000) // seek 到 7600ms 后只需真实播放约 900ms 即可越过触发窗口，见下方 seek 调用处的说明。
+  // 预算（DEBTS D47，2026-10-04 05b 关票）：原值 15 s 是 `gotoSongSelect` 还约 0.4 s 时定的；05b 换首屏
+  // 后导航实测约 5.0 s（300 次：4.66–5.24 s，`.tmp/05b-full/REPORT.md` §3.2），本用例当天 5 次 13.9–14.2 s，
+  // 余量不足 1 s。拆解（`batch1-steps.jsonl` 本用例 14178 ms）：导航 5043 + 导入/选中/回主菜单 ≈1100（同文件
+  // :84 用例 6083−5010）+ seek 后等喷泉 ≈1000 + 下面两段采样**各自跑满**4000 / 3000+ ms。
+  // 本轮改法：两段采样在判据一满足就提前结束（判据与窗口一字不改，见各自注释），绿路径预计 ≈8 s（待云端实测）。
+  // 预算按**每一处有界等待都耗尽**的最坏判决路径定，保证红的时候报的是断言而不是笼统的超时：
+  // 导航 5.3 + 前置 1.1 + 喷泉 expect 5.0 + 闪光采样 4.0 + 声道采样 3.0（+末轮 0.15）≈ 18.6 s，
+  // 再留约 35% 给云端负载（全量回归时远端 load 11–27）⇒ 25 s。
+  test.setTimeout(25_000)
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
@@ -149,6 +157,12 @@ test('真实进入 kiai 附近：星幕喷泉确实喷发，侧翼闪光强度�
   // （`toneWav()`），经 `ChannelSplitterNode(2)` 拆分后，右声道输出天生是静音（Web Audio 规范：
   // 输入声道数少于分离器输出数时，多出的输出补静音），左声道则有真实振幅——这恰好是最直接的
   // "左右分离确实生效"证明：如果左右仍然共用同一个分析器，两侧会永远相等，不会出现这种分化。
+  //
+  // D47（2026-10-04）：采到第一帧满足判据就提前结束，不再固定跑满 4 s。判据是「存在某一帧」（`some`），
+  // 提前结束前已采到的那一帧在跑满时同样会被采到，所以判决与跑满完全等价；判据始终不满足时照旧跑满
+  // 4 s 再判红。页内的 `nonZero` 与下面 Node 侧的 `isNonZeroFlash` 是同一条判据，改一处必须同改另一处。
+  const isNonZeroFlash = (s: { left: string; right: string }): boolean =>
+    Boolean((s.left && s.left !== '0') || (s.right && s.right !== '0'))
   const flashSamples = await page.evaluate(() => {
     return new Promise<Array<{ left: string; right: string }>>((resolve) => {
       const samples: Array<{ left: string; right: string }> = []
@@ -156,11 +170,13 @@ test('真实进入 kiai 附近：星幕喷泉确实喷发，侧翼闪光强度�
       const check = (): void => {
         const left = document.querySelector('[data-testid="menu-flash-left"]') as HTMLElement | null
         const right = document.querySelector('[data-testid="menu-flash-right"]') as HTMLElement | null
-        samples.push({
+        const s = {
           left: left?.style.getPropertyValue('--flash-alpha')?.trim() ?? '',
           right: right?.style.getPropertyValue('--flash-alpha')?.trim() ?? '',
-        })
-        if (Date.now() > deadline) {
+        }
+        samples.push(s)
+        const nonZero = Boolean((s.left && s.left !== '0') || (s.right && s.right !== '0'))
+        if (nonZero || Date.now() > deadline) {
           resolve(samples)
           return
         }
@@ -169,7 +185,7 @@ test('真实进入 kiai 附近：星幕喷泉确实喷发，侧翼闪光强度�
       check()
     })
   })
-  const sawNonZeroFlash = flashSamples.some((s) => (s.left && s.left !== '0') || (s.right && s.right !== '0'))
+  const sawNonZeroFlash = flashSamples.some(isNonZeroFlash)
   expect(sawNonZeroFlash).toBe(true)
 
   // 精确断言"左右声道确实各自独立"本身——`sideFlashAlpha` 自带 0.1 的 clamp 下界，clamp 之后
@@ -177,11 +193,16 @@ test('真实进入 kiai 附近：星幕喷泉确实喷发，侧翼闪光强度�
   // （`__owMenuChannelAmplitudes`，见 `MainMenu.svelte` 头注释）：本用例的夹具音频是真正的双声道
   // WAV（`stereoToneWav()`，左声道振幅 0.9、右声道 0.05），只要接线正确，两侧原始振幅应该
   // 明显不同——不是巧合的浮点误差级别的差异。
+  //
+  // D47：同上一段，判据一满足就停，判据与 3 s 窗口不变（`isClearlyDiffering` 就是下面断言用的那条判据）。
+  const isClearlyDiffering = (s: { left: number; right: number }): boolean =>
+    s.left > 0.001 && s.right > 0.001 && s.left / s.right > 1.3
   const channelAmplitudeSamples: Array<{ left: number; right: number }> = []
   const deadline2 = Date.now() + 3000
   while (Date.now() < deadline2) {
     const sample = await page.evaluate(() => window.__owMenuChannelAmplitudes?.() ?? { left: 0, right: 0 })
     channelAmplitudeSamples.push(sample)
+    if (isClearlyDiffering(sample)) break
     await page.waitForTimeout(100)
   }
   // 阈值用比例而不是绝对差。修复轮 2（leader 裁定 2026-09-23 item 2，撤回"频谱字节均值"近似）：
@@ -190,9 +211,7 @@ test('真实进入 kiai 附近：星幕喷泉确实喷发，侧翼闪光强度�
   // 约 0.003~0.01 量级、比例约 2.4~2.5 倍）贴近得多——`> 1.3` 的阈值仍然留足余量继续沿用，
   // 不随这次算法替换收紧（收紧是"锁死具体实现细节"，不是本轮要修的产品缺陷），只是现在的裕量
   // 应该比此前更宽松地被满足。
-  const sawClearlyDifferingChannels = channelAmplitudeSamples.some(
-    (s) => s.left > 0.001 && s.right > 0.001 && s.left / s.right > 1.3,
-  )
+  const sawClearlyDifferingChannels = channelAmplitudeSamples.some(isClearlyDiffering)
   expect(sawClearlyDifferingChannels).toBe(true)
 
   expect(errors).toEqual([])

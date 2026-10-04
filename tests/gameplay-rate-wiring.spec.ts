@@ -207,6 +207,13 @@ test('DT：hitEvents 逐条记录 1.5，结算页 UR 与按 1.0 算的结果不�
 // ---------------------------------------------------------------------------------------------
 
 test('Wind Up：同一局里前后两次判定记录到的 gameplayRate 不同，且随时间单调不降', async ({ page }) => {
+  // 预算（DEBTS D47，2026-10-04 05b 关票修复轮 item 5）：按**实测**定，导航不改。本用例 1 次导航
+  // （`importAndOpenSongSelect` 里的 `gotoSongSelect`，全量回归实测 4983 ms，`.tmp/05b-full/batch3-steps.jsonl`），
+  // 其余主要是真实时长的游玩：末物件在谱面 21000 ms（Wind Up 加速，墙钟略短）+ 等结算页。
+  // 实测用时：全量回归 23.8 s（远端 load 11–27）；槽位 `05b-close` 连跑 3 次 23.8 / 24.0 / 24.0 s（load 9–14）
+  // ⇒ 最大 24.0 s，离默认 30 s 6.0 s。
+  // 预算 = 最大实测 × 1.35（云端负载余量，与 `05b-menu-kiai-visualiser.spec.ts:101` 同一口径）= 32.4 s ⇒ 33 s。
+  test.setTimeout(33_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
 

@@ -15,9 +15,9 @@
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
   import { setSetting } from '../../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
-  // 修复轮 3 item 2：从曲库垫底一首队列——只读 storage 层，不依赖 `SongSelect.svelte` 的
-  // UI 状态，见 `bootstrapJukeboxFromLibrary()` 头注释。
-  import { library } from '../../storage/library.ts'
+  // 修复轮 3 item 2 / 05b 关票修复轮 item 3：从曲库垫底（整库入队、随机起播一首）——只读 storage 层，
+  // 不依赖 `SongSelect.svelte` 的 UI 状态，见 `bootstrapJukeboxFromLibrary()` 头注释。
+  import { library, type StoredBeatmapSetMeta } from '../../storage/library.ts'
   import { loadOsz, getArchiveFile } from '../../beatmap/osz.ts'
   // 修复轮 1 item 5（leader 裁定 2026-09-23）：官方默认 `MenuBackgroundSource = Skin`
   // （`OsuConfigManager.cs:195`），`SkinBackground.cs:22` 的 `skin.GetTexture('menu-background')`。
@@ -53,10 +53,14 @@
     type FountainTriggerState,
     type FountainDirection,
   } from './menuKiai.ts'
-  import MenuLogo from './MenuLogo.svelte'
+  import MenuLogo, { MAIN_MENU_LOGO_DIAMETER } from './MenuLogo.svelte'
   import MainMenuButton from './MainMenuButton.svelte'
   import StarFountain from './StarFountain.svelte'
   import MenuTipDisplay from './MenuTipDisplay.svelte'
+
+  /** 主菜单 logo 直径（px）。logo 本体与按钮行里的 `LogoFacade` 占位共用这一个数，见模板注释；
+   *  数值定义在 `MenuLogo.svelte`（外发光按它换算比例）。 */
+  const MENU_LOGO_DIAMETER = MAIN_MENU_LOGO_DIAMETER
 
   interface Props {
     onPlay: () => void
@@ -350,21 +354,29 @@
    * `jukebox.ensurePlaying()` 读到 `currentTrack` 为 null，直接空操作——「进场自动播放」在这条
    * 真实可达路径（刷新 → 主菜单，从未打开过选歌页）上完全无效。
    *
-   * 这里独立复刻一个**最小**版本的"从曲库垫底一首"——只读 `library`（raw+meta，storage 层），
-   * 不依赖 `SongSelect.svelte` 的排序/搜索/隐藏难度过滤等 UI 状态：取库里任意一个集合的任意一个
-   * 难度建一个单曲队列。不追求「该挑哪一首」的官方精确语义（`NextTrack()` 内部的洗牌/历史记录
-   * 规则不在本票范围），只保证"曲库非空时，点唱机不会永远停在无事可播的状态"。若之后
-   * `SongSelect` 挂载，它自己的 `$effect` 会用完整列表重新 `setQueue()`，覆盖掉这里的垫底队列，
-   * 两者不冲突。
+   * 05b 关票修复轮 item 3（leader 2026-10-04，DEBTS D50）：「挑哪一首」照官方 `NextTrack()` 的语义，
+   * 不再固定取 `library.meta` 的第一个集合（那样刷新后进主菜单永远是同一首）：
+   *   - `NextTrack` → `next()`（`MusicController.cs:283-288`、`:346-373`）：`Shuffle` 默认开
+   *     （`:53` `new BindableBool(true)`）⇒ `getNextRandom(1, …)`（`:375-446`）。候选是全部未删除的集合
+   *     （`getBeatmapSets()`，`:459-464`）；只有一个就是它（`:386-387`）；否则此刻没有当前曲目、没有随机
+   *     历史，默认算法 `RandomPermutation`（`OsuConfigManager.cs:55`）的「未播过」= 全部候选，
+   *     `RNG.Next(count)` 等概率取一个（`:426`）。选中集合后播它的**第一个难度**
+   *     （`playableSet.Value.Beatmaps.FirstOrDefault()`，`:363`）。
+   *   - 本移植：每个集合（第一个难度）建一条曲目、整库入队，`Math.floor(Math.random() * n)` 等概率起播一首
+   *     （≡ `RNG.Next(n)`）。之后的「下一首」/播完接续交给点唱机自己的洗牌（`jukebox.ts` `#shuffled = true`
+   *     默认开，故事 406 的「一轮听完前不重复」），这里不另抄一份官方的随机历史。
+   *   - 起播位置与循环**不照官方**：官方 `restartTrack()`（`:448-453`）从头放、播完 `onTrackCompleted` →
+   *     `NextTrack`（`:544-548`）；本项目主菜单与选歌页按 spec 故事 405（`spec.md:1392`「自动从预览时间点
+   *     播放」）从预览点起播，`jukebox.ts` 的 `ended` 回到预览点。票 > spec > 官方，这一条以 spec 为准，
+   *     不是缺陷。
+   * 只读 `library`（raw+meta，storage 层），不依赖 `SongSelect.svelte` 的排序/搜索/隐藏难度过滤等 UI
+   * 状态。若之后 `SongSelect` 挂载，它自己的 `$effect` 会用完整列表重新 `setQueue()`，覆盖掉这里的
+   * 队列（同一首按 `id` 保留为当前曲目），两者不冲突。
    */
-  async function bootstrapJukeboxFromLibrary(): Promise<void> {
-    if (jukebox.currentTrack) return // 已经有曲目（播放中或暂停中）——不需要垫底，见上面的头注释。
-    const metas = await library.meta.values()
-    const setMeta = metas[0]
-    const diff = setMeta?.sets[0]
-    if (!setMeta || !diff) return // 曲库本身是空的——没有可播放的内容，正确地什么都不做。
-    if (jukebox.currentTrack) return // 上面这两次 await 期间，SongSelect 可能已经先一步填好了队列。
-    const track: JukeboxTrack = {
+  function trackFor(setMeta: StoredBeatmapSetMeta): JukeboxTrack | null {
+    const diff = setMeta.sets[0] // 官方 `Beatmaps.FirstOrDefault()`（`MusicController.cs:363`）。
+    if (!diff) return null
+    return {
       id: setMeta.id,
       title: diff.title,
       artist: diff.artist || undefined,
@@ -383,13 +395,24 @@
         return { audioBytes, controlPoints: beatmap.controlPoints }
       },
     }
-    jukebox.setQueue([track])
+  }
+
+  async function bootstrapJukeboxFromLibrary(): Promise<void> {
+    if (jukebox.currentTrack) return // 已经有曲目（播放中或暂停中）——不需要垫底，见上面的头注释。
+    const metas = await library.meta.values()
+    const tracks = metas.map(trackFor).filter((t): t is JukeboxTrack => t !== null)
+    if (tracks.length === 0) return // 曲库本身是空的——没有可播放的内容，正确地什么都不做。
+    if (jukebox.currentTrack) return // 上面这次 await 期间，SongSelect 可能已经先一步填好了队列。
+    jukebox.setQueue(tracks)
+    // 官方 `RNG.Next(possibleSets.Count)`（`MusicController.cs:426`；只有一个候选时 `:386-387` 直接取它，
+    // 这里 n=1 时 `floor(random*1)=0` 同样落在唯一那首）。
+    const picked = tracks[Math.floor(Math.random() * tracks.length)]!
     // `setQueue()` 只在"新队列里还能找到旧的当前曲目"时才会保留 `#currentPos`（见其头注释）——
     // 这是一次从零开始的垫底，没有旧曲目可言，`#currentPos` 留在 `-1`，`currentTrack` 仍是
-    // `null`。必须显式 `play(track.id)` 真正选中并起播这首垫底曲目，不能指望后面再调一次
+    // `null`。必须显式 `play(picked.id)` 真正选中并起播，不能指望后面再调一次
     // `ensurePlaying()`（无参）就自动生效——那个函数的判断条件本身就包含 `this.currentTrack`
     // 非空，队列非空不等于已经选中了某一首。
-    jukebox.play(track.id)
+    jukebox.play(picked.id)
   }
 
   /** 垫底 + 启动播放，合并成一步——onMount 与下面的首次手势重试共用同一个入口。
@@ -632,7 +655,30 @@
     ></div>
   {/if}
 
+  <!-- 05b 关票修复轮 item 2（leader 2026-10-04）：层次照官方，自下而上
+       搁板/按钮 → 侧翼闪光 → 跑马灯 → 喷泉 → 提示条 → logo。
+       官方 `MainMenu.cs:141-219` 的 `AddRangeInternal` 按加入顺序叠放（后加的在上）：
+       `ButtonSystem`（:150，内含 `ButtonAreaBackground` 搁板与按钮）→ `logoTarget`（:181）→
+       `sideFlashes`（:182）→ `songTicker`（:183）→ `KiaiMenuFountains`（:190）→
+       `bottomElementsFlow`/`MenuTipDisplay`（:191/:200）；osu! logo 本体**不在屏幕里**，画在
+       `OsuGame.cs:1117` 的 `logoContainer`——屏幕栈（:1116）之上，所以盖过整个主菜单。
+       按钮行里只留一个与 logo 等大的占位（官方 `ButtonSystem` 的 `LogoFacade`，`ButtonSystem.cs:134/137`
+       `Flow.CentreTarget = LogoFacade`：按钮围着它排，logo 追踪它的位置），logo 自己挂在本舞台最后。
+       全部层都用**文档顺序**排，不给 logo 及其祖先 `z-index`：给了就会让 `.menu-logo-wrap` 成为层叠上下文 =
+       隔离组，频谱环（`LogoVisualiser.svelte` 的 `plus-lighter`）就只能对组内透明底做加法、不再对舞台加法
+       （D28 结案的那条性质，`05b-r11-blend-additive.spec.ts` 主菜单对照组守着它）。唯一的 `z-index` 在
+       `.mm-row` 上，理由见其样式注释。 -->
   <div class="mm-band" aria-hidden="true"></div>
+
+  <div class="mm-row">
+    <MainMenuButton role="settings" label="设置" expanded={expanded} onActivate={handleActivateSettings} bindEl={bindButtonEl(0)} />
+
+    <!-- 官方 `LogoFacade` 的对应物：只占位、不画任何东西，宽度 = 下面 logo 的 `diameter`（布局宽；
+         展开态的 0.5 缩放是 `transform`，不改布局宽，与此前 logo 直接排在这里时的按钮位置逐像素相同）。 -->
+    <div class="mm-logo-facade" style:width="{MENU_LOGO_DIAMETER}px" aria-hidden="true"></div>
+
+    <MainMenuButton role="play" label="开始游玩" expanded={expanded} onActivate={handleActivatePlay} bindEl={bindButtonEl(1)} />
+  </div>
 
   <div
     class="mm-flash mm-flash-left"
@@ -647,6 +693,11 @@
     style:--flash-alpha={rightFlashAlpha}
   ></div>
 
+  <div class="mm-ticker" class:is-visible={tickerVisible} data-testid="menu-ticker">
+    <div class="mm-ticker-title">{tickerTitle}</div>
+    <div class="mm-ticker-artist">{tickerArtist}</div>
+  </div>
+
   <div class="mm-fountain-anchor mm-fountain-anchor-left" style:left="{FOUNTAIN_X_ANCHOR}px">
     <!-- 修复轮 2（leader 裁定 2026-09-23 item 6）：官方 `StarFountainSpewer() : this(240)`
          （`StarFountain.cs`）× `ShootDuration=800ms` ≈ 192 颗/次喷发（`perSecond * ShootDuration
@@ -658,27 +709,21 @@
     <StarFountain bind:this={rightFountainRef} particleCount={192} />
   </div>
 
-  <div class="mm-row">
-    <MainMenuButton role="settings" label="设置" expanded={expanded} onActivate={handleActivateSettings} bindEl={bindButtonEl(0)} />
+  <MenuTipDisplay />
 
+  <!-- 官方 `OsuGame.cs:1117` `logoContainer`：最上层。0×0 的锚点放在舞台正中，logo 以 flex 居中溢出
+       ——锚点本身没有命中面积，不会像一个 200×200 的包装盒那样在展开态盖住两侧按钮咬进来的 20px
+       （`margin: -20px`，见 `MainMenuButton.svelte`）。 -->
+  <div class="mm-logo-layer">
     <MenuLogo
-      diameter={200}
+      diameter={MENU_LOGO_DIAMETER}
       expanded={expanded}
       bind:this={logoRef}
       onActivate={handleActivateLogo}
       getBeatSyncSource={() => jukebox.beatSyncSource()}
       visualiserAlpha={visualiserAlpha}
     />
-
-    <MainMenuButton role="play" label="开始游玩" expanded={expanded} onActivate={handleActivatePlay} bindEl={bindButtonEl(1)} />
   </div>
-
-  <div class="mm-ticker" class:is-visible={tickerVisible} data-testid="menu-ticker">
-    <div class="mm-ticker-title">{tickerTitle}</div>
-    <div class="mm-ticker-artist">{tickerArtist}</div>
-  </div>
-
-  <MenuTipDisplay />
 </div>
 
 <style>
@@ -728,9 +773,29 @@
     transition: transform var(--duration-band-grow) var(--ease-out-quint);
   }
 
+  /* `z-index: 0` 让按钮行自成层叠上下文：`MainMenuButton.svelte` 的 `.mm-button` 带 `z-index: 1`，
+   * 不圈住的话它会越过下面所有 `z-index: auto` 的层（闪光/跑马灯/喷泉/提示条/logo），文档顺序就排不动它。
+   * 圈住之后整行按文档顺序画在搁板之上、闪光之下（官方 `ButtonSystem` 在 `sideFlashes` 之下，见模板注释）。
+   * 成组不改任何像素：行内没有 `mix-blend-mode`（按钮只有 `isolation`），组合成与逐个合成结果相同。 */
   .mm-row {
     position: absolute;
     inset: 0;
+    z-index: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .mm-logo-facade {
+    flex: none;
+  }
+
+  /* 不设 `z-index`、不设 `transform`/`opacity`——不能成为层叠上下文（隔离组），理由见模板注释。 */
+  .mm-logo-layer {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
     display: flex;
     align-items: center;
     justify-content: center;

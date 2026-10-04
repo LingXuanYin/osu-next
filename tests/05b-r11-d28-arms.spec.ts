@@ -36,7 +36,9 @@
 //   那段子检查随撤层删除——撤层后它测的是一条不存在的规则。）
 //   这是最危险的失败方向（会凭假象关掉 D28）。**不能靠"名字对"来防，只能靠"因果对"来防**：
 //   每条臂都先 `tagBackdrop` 解析出那一层，再断言**改它能让采样点动**（正对照），
-//   同时断言**改 `body` 不能动它**（反向对照）。名字错了正对照就红，照样挡得住假平。
+//   同时断言**改承托层之下那一层不能动它**（反向对照；对照层由 `tagControl` 在采样点动态解析、运行期断言
+//   ≠ 承托层——旧版写死 `body`，承托层恰为 `body` 时退化成空对照，05b 关票修复轮二改）。
+//   名字错了正对照就红，照样挡得住假平。
 //
 // ⚠️ 臂间只换 `addStyleTag` / `__owVisualiserProbeBars`，**一次 build 跑完六臂**（build identity 自动成立）。
 //
@@ -347,6 +349,64 @@ async function setBackdropBg(page: import('@playwright/test').Page, hex: string)
   await page.addStyleTag({ content: `[${BACKDROP_ATTR}]{background:${hex} !important}` })
 }
 
+/** 反向对照用的「下层元素」属性名——由 `tagControl` 打上。 */
+const CONTROL_ATTR = 'data-d28-control'
+
+/** 反向对照的对照层：采样点处**画在承托层之下**的第一个元素（动态解析，不写死 `body`）。
+ *
+ *  ⚠️ 05b 关票修复轮二（leader 2026-10-04 item 3）：旧版反向对照写死「改 `body` 必须不动」。
+ *  修复轮一的几何 B 让采样点落进透明的 `main`、承托层解析成 **`body` 本身**——此时
+ *  `[data-d28-backdrop]{…!important}`（0,1,0）在同一个元素上压过 `body{…!important}`（0,0,1），
+ *  「改 body 不动」**靠选择器优先级成立**，测不到任何东西（空对照）。
+ *  新判据：用 `document.elementsFromPoint()`（命中顺序 = 绘制顺序，自上而下）在**同一采样点**取承托层
+ *  **之后**的第一个元素——它在该点确实有绘制面积、且被承托层盖住。改它的底色：承托层若真是不透明的合成底，
+ *  采样点必须不动；若我们解析错了（承托层其实不承托），它就会动 ⇒ 红。
+ *  运行期断言「对照层 ≠ 承托层」且「找得到对照层」——空对照的情形**大声失败**，不再静默通过。
+ *  （承托层是 `body` 时对照层是 `html`：给 `html` 上底会中止 body 背景向画布的传播，body 改为在自己的盒上
+ *  画底——采样点若在 body 盒内，读数不变；不在 ⇒ 读数变 ⇒ 正说明「承托层 = body」这个解析不成立。） */
+async function tagControl(
+  page: import('@playwright/test').Page,
+  ball: Ball,
+  dx: number = FIXED_R0_DX,
+): Promise<{ found: boolean; sameAsBackdrop: boolean; control: string; backdrop: string; stack: string[] }> {
+  return page.evaluate(
+    ({ cx, cy, rad, d, bAttr, cAttr }) => {
+      const a = (54 * Math.PI) / 180
+      const x = cx + Math.cos(a) * (rad + d)
+      const y = cy + Math.sin(a) * (rad + d)
+      const label = (n: Element): string => {
+        const cls = String((n as HTMLElement).className || '').split(' ')[0]
+        return `${n.tagName.toLowerCase()}${cls ? '.' + cls : ''}`
+      }
+      const backdropEl = document.querySelector(`[${bAttr}]`)
+      const stack = document.elementsFromPoint(x, y)
+      const i = backdropEl ? stack.indexOf(backdropEl) : -1
+      const control = i >= 0 ? (stack[i + 1] ?? null) : null
+      if (control) control.setAttribute(cAttr, '')
+      return {
+        found: control !== null,
+        sameAsBackdrop: control !== null && control === backdropEl,
+        control: control ? label(control) : '(none)',
+        backdrop: backdropEl ? label(backdropEl) : '(untagged)',
+        stack: stack.map(label),
+      }
+    },
+    { cx: ball.cx, cy: ball.cy, rad: ball.radius, d: dx, bAttr: BACKDROP_ATTR, cAttr: CONTROL_ATTR },
+  )
+}
+
+/** 反向对照：解析对照层、断言它非空且 ≠ 承托层，把它改成 #00ff00 后读采样点。 */
+async function reverseControlProbe(page: import('@playwright/test').Page, ball: Ball, tag: string): Promise<number> {
+  const ctl = await tagControl(page, ball)
+  console.log(
+    `[${tag} 反向对照] 采样点命中栈（上→下）= ${ctl.stack.join(' > ')}；承托层 = ${ctl.backdrop}；对照层 = ${ctl.control}`,
+  )
+  expect(ctl.found, `${tag}：承托层（${ctl.backdrop}）之下找不到任何元素 ⇒ 反向对照无对象，不能静默通过`).toBe(true)
+  expect(ctl.sameAsBackdrop, `${tag}：对照层就是承托层本身 ⇒ 反向对照是空的（选择器优先级会让它恒通过）`).toBe(false)
+  await page.addStyleTag({ content: `[${CONTROL_ATTR}]{background:#00ff00 !important}` })
+  return readOff(page, ball)
+}
+
 /** 读「无条形」时 ⑤ 采样点的底色（含辉光常量）——正对照与 cap 判据都用它。 */
 async function readOff(page: import('@playwright/test').Page, ball: Ball): Promise<number> {
   return readAtFixedRadius(page, ball, ZERO_BARS)
@@ -629,14 +689,13 @@ test('D28 七臂 · ①②③ 承托层自检：采样点处**确有**一层承�
       `（远离 ${PROBE_BG_LEVEL}）⇒ 注入没到达读它的那个像素，B 扫无效`,
   ).toBeLessThanOrEqual(12)
 
-  // 反向对照：`body` 不是那条底（承托层本身不透明、画在它之上；写这条时另有 `.app-shell` 的
-  // 不透明背景也挡着，该层曾为 D28 加入、D28 结案后已撤），改它必须**不动**。
-  await page.addStyleTag({ content: `body{background:#00ff00 !important}` })
-  const bodyProbe = await readOff(page, ball)
-  console.log(`[①②③ 承托层] 再把 body 改成 #00ff00 后 off=${bodyProbe.toFixed(2)}（必须不变）`)
+  // 反向对照：采样点处画在承托层**之下**的那一层（动态解析，见 `tagControl`；旧版写死 `body`，
+  // 承托层恰为 `body` 时成了空对照），改它必须**不动**。
+  const ctlProbe = await reverseControlProbe(page, ball, '①②③')
+  console.log(`[①②③ 承托层] 再把对照层改成 #00ff00 后 off=${ctlProbe.toFixed(2)}（必须不变）`)
   expect(
-    Math.abs(bodyProbe - bgProbe),
-    '改 `body` 背景竟然改变采样点 ⇒ 承托层不是我们解析的那一层，本 spec 的全部 B 依赖作废',
+    Math.abs(ctlProbe - bgProbe),
+    '改承托层之下那一层的背景竟然改变采样点 ⇒ 承托层不是我们解析的那一层，本 spec 的全部 B 依赖作废',
   ).toBeLessThanOrEqual(1.5)
 
   // ②③（「只切 `.app-shell` 的 isolation」）已删：`.app-shell` 曾为 D28 加入，D28 结案后已撤
@@ -731,7 +790,7 @@ test('D28 七臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=�
   // （不透明 `--surface-2` rgb(23,23,28)，avg 24.7）⇒ 条形正是压在**搜索框**上合成的。
   // ⇒ **B 必须注进这一层**；当时注 `.app-shell`（曾为 D28 加入、D28 结案后已撤）被搜索框整层挡住
   // ⇒ "Δ 平" 是**假平**。
-  // 这里不靠名字自证（名字可以是任何元素），而是**证明因果**：改它 ⇒ 采样点动；改 `body` ⇒ 不动。
+  // 这里不靠名字自证（名字可以是任何元素），而是**证明因果**：改它 ⇒ 采样点动；改它之下那一层（`tagControl`）⇒ 不动。
   const bd = await tagBackdrop(page, ball)
   console.log(
     `\n[⑥ 承托层] 命中 ${bd.hit}；最近不透明层 = ${bd.backdrop}（bg=${bd.bg}，opaque=${bd.opaque}）\n` +
@@ -764,14 +823,12 @@ test('D28 七臂 · ⑥★ 定半径定 k 扫亮底 B（主判据：Δ(B) 平=�
       `此时任何"Δ 平"都是**假平**、绝不可读作加法。查 ${bd.backdrop} 是否真是采样点的合成底。`,
   ).toBeGreaterThan(OFF_SLOPE_MIN)
 
-  // 反向对照：`body` 不是那条底（承托层本身不透明、画在它之上；写这条时另有 `.app-shell` 的
-  // 不透明背景也挡着，该层曾为 D28 加入、D28 结案后已撤），改它必须**不动**。
-  await page.addStyleTag({ content: `body{background:#00ff00 !important}` })
-  const bodyProbe = await readOff(page, ball)
-  console.log(`[⑥ 承托层] 再把 body 改成 #00ff00 后 off=${bodyProbe.toFixed(2)}（必须不变）`)
+  // 反向对照：采样点处画在承托层**之下**的那一层（动态解析，见 `tagControl`），改它必须**不动**。
+  const ctlProbe = await reverseControlProbe(page, ball, '⑥')
+  console.log(`[⑥ 承托层] 再把对照层改成 #00ff00 后 off=${ctlProbe.toFixed(2)}（必须不变）`)
   expect(
-    Math.abs(bodyProbe - probe40),
-    '⑥：改 `body` 背景竟然改变了采样点 ⇒ 承托层不是我们解析的那一层，本 spec 全部 B 依赖作废',
+    Math.abs(ctlProbe - probe40),
+    '⑥：改承托层之下那一层的背景竟然改变了采样点 ⇒ 承托层不是我们解析的那一层，本 spec 全部 B 依赖作废',
   ).toBeLessThanOrEqual(1.5)
 
   // ── 锚点：必须与 ⑥ 的峰值**同 r₀、同取列规则**（不是旧的 d=len[4]/2=8.5px 那条）。

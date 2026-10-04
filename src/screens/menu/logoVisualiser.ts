@@ -38,6 +38,27 @@ export const BARS_PER_VISUALISER = 200
 export const VISUALISER_ROUNDS = 5
 /** 官方 `bar_length`（第 36 行）。满振幅条形的像素长度。 */
 export const BAR_LENGTH = 600
+/** 官方 `OsuLogo.SCALE_ADJUST = 0.94f`（`OsuLogo.cs:42`）：`bar_length` 换算成「对彩球直径的比例」时分母里的
+ *  缩放系数（推导见 `LogoVisualiser.svelte` `diameter` prop 头注释，修复轮 10 item 4）。 */
+export const LOGO_SCALE_ADJUST = 0.94
+/** `IntroSequence.logo_size = 460`（`IntroSequence.cs:21`，官方自注「should probably be 480」）——缩放前 logo
+ *  尺寸的**代理值**，不可验证（同上注释）。 */
+export const LOGO_REFERENCE_SIZE = 460
+/** 满振幅条长 ÷ 彩球直径 = `bar_length / (SCALE_ADJUST × logo_size)` ≈ 1.3876（`LogoVisualiser.svelte` 的
+ *  `BAR_RATIO` 即此值）。 */
+export const LOGO_BAR_RATIO = BAR_LENGTH / (LOGO_SCALE_ADJUST * LOGO_REFERENCE_SIZE)
+/** 官方 `kiaiMultiplier = beatSyncProvider.CheckIsKiaiTime() ? 1 : 0.5f`（`LogoVisualisation.cs:109`）的两个取值；
+ *  官方 `bar_length` 的注释（`:34-35`）：「Will be reduced when kiai is not activated」。 */
+export const KIAI_AMPLITUDE_MULTIPLIER = 1
+export const NON_KIAI_AMPLITUDE_MULTIPLIER = 0.5
+
+/** 频谱环的**非 kiai 满幅包络**：直径 `diameter` 的 logo，振幅满格（1.0）、非 kiai 时条形伸出球边的长度（px）
+ *  = `diameter × LOGO_BAR_RATIO × NON_KIAI_AMPLITUDE_MULTIPLIER`（D=48 时 ≈ 33.3）。kiai 满幅是它的
+ *  `KIAI_AMPLITUDE_MULTIPLIER / NON_KIAI_AMPLITUDE_MULTIPLIER` = 2 倍。选歌页小 logo 按它让位（`SongSelect.svelte`
+ *  `main` 样式注释），05b 视觉轮的 C1–C5 也从这里推 E（不写字面量）。 */
+export function logoRingEnvelopePx(diameter: number): number {
+  return diameter * LOGO_BAR_RATIO * NON_KIAI_AMPLITUDE_MULTIPLIER
+}
 /** 官方 `time_between_updates`（第 56 行）。两次 amplitude 更新之间至少间隔的毫秒数。 */
 export const TIME_BETWEEN_UPDATES = 50
 /** 官方 `decay_per_millisecond`（第 51 行）。每毫秒按「满格」比例衰减多少。 */
@@ -127,7 +148,7 @@ export class LogoVisualiserEngine {
 
     // 惰性求值：只有真的触发更新时才去采样（与官方「回调被调度到才跑 updateAmplitudes」一致）。
     const temporalAmplitudes = sampleTemporalAmplitudes()
-    const kiaiMultiplier = kiai ? 1 : 0.5
+    const kiaiMultiplier = kiai ? KIAI_AMPLITUDE_MULTIPLIER : NON_KIAI_AMPLITUDE_MULTIPLIER
 
     for (let i = 0; i < BARS_PER_VISUALISER; i++) {
       // 官方对 `temporalAmplitudes` 的索引同样只走到 bars_per_visualiser，且 `%` 保证不越界；
