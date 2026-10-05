@@ -19,3 +19,9 @@ spec 故事 **78**（冲刺或 hyperdash 移动时身后留下逐渐淡出的残
    **不看是否移动**；按住冲刺键站着不动、或 hyperdash 期间不动，官方照样按间隔生成残影（核实方 v-19b 第 1 段，leader 读源码复核）。
 2. 视觉验证 ≥3 轮、独立目录、预测按官方公式手算并在看图前落盘。
 3. 既有 catch spec 保持绿；`npm run check` 退出 0。
+
+## 追加（2026-10-06，leader，随 19e 关票）
+
+- 19e 改了本票 spec 的残影颜色测量（`tests/19b-catch-dash-afterimage.spec.ts` 约 `:488` 起）：额外跳过「独立模型预测发光 > 1 LSB」的残影，背景点同样检查；阈值不变（G/B < 20、|aRed − pred| ≤ 0.03、checked ≥ 3）。19e 云端 8/8 ×2，变异回放「tint 改黄」「黑色」仍红。
+- ⚠️ **本 spec 的边界因此多了一个文件**：`tests/helpers/catch19e-glow-footprint.ts`。以后谁改这个 helper，19b 的绿都随之过期。
+- ⚠️ `:603` `glowCentreOf(h, catcherX, 4, stageBox)` 把 CS 写死为 4（夹具 `header()` 默认值）。若夹具 CS 改了，足迹就会算错——多半表现为红（checked < 3 或发光污染），不会假绿。这里只记录这处**已知耦合**，不是欠账：没有行为偏差，而且失效方向是红，不会假绿。因此不登记 DEBTS，也不指定承接方。
