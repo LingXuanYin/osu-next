@@ -36,3 +36,10 @@
 
 - 只改这两处背景（与必要的注释）；不顺手动列宽、列序、筛选栏（那是 43c）或详情内容（43d）。
 - DEBTS / README / 票面由 leader 落，实现方只给可粘贴文本。
+
+## 关票记录（2026-10-05，leader）
+
+- 改动：`.ss-row.active` → `color-mix(in srgb, var(--accent) 16%, transparent)`；`.ss-tab.is-active` → `linear-gradient(165deg, var(--accent-strong), var(--accent))`。原回退渐变 `#6b6099→#8c78ff` 文字下最差 ≈3.55，**同样不达标**，故「要建什么」1 的「优先用回退值」对标签不可行，改用同族已有令牌（不新增全局令牌）。
+- 验收 1 ✅（口径：文字自身 Range 矩形覆盖的渐变最差点——WCAG 读法；`--accent-h` 在产品里固定 268（`src/app.css:86`），余量是确定值不是噪声）；2 ✅（3 轮，r2 / r3 无渲染改动、如实记录）；3 ✅；4 ✅。
+- 未处理、不在本票范围：设计稿的选中态是描边 + 外发光（`design/screen-song-select.html:845-848`），归 43c / 43d 的重排。
+- 偏离：实现方以 opus 运行（sonnet / haiku 别名返回 422）。DEBTS：承接方 = 43e 的只有 D63，已核销；角色式承接行 D33 / D35 / D37 / D38 所述文件本票未触及。**✅ 关闭。**
