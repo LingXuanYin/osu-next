@@ -275,9 +275,30 @@
 </main>
 
 <style>
+  /* 容器全宽 + 内容组居中（43 号票）：官方结果页没有任何屏幕级 `max-width`——外框
+   * `PopoverContainer` 是 `RelativeSizeAxes = Axes.Both`（`osu.Game/Screens/Ranking/ResultsScreen.cs:108`）、
+   * 纵向滚动容器同为 `Axes.Both`（`:118`）、底部按钮条是 `Axes.X` 铺满整宽而按钮组靠
+   * `Anchor/Origin = Centre` + `AutoSizeAxes = Axes.Both` 居中（`:150-166`）。
+   * 更要紧的是官方全宽容器里装着 `Ranking/Statistics/StatisticsPanel`（`:126-131`），它同样是
+   * `Axes.Both` 全宽（`Statistics/StatisticsPanel.cs:68`），而**里面装的正是本方向页也有的东西**
+   * （`HitEventTimingDistributionGraph` / `UnstableRate` / `AverageHitError` / `SimpleStatisticTable`）
+   * —— 那个面板的做法是「容器全宽、内容逐项居中」：内部 `FillFlowContainer` 是
+   * `RelativeSizeAxes = Axes.X`（`:157`），每条内容 `Anchor/Origin = Anchor.TopCentre`（`:177-178`）。
+   * ⇒ 官方是「全宽容器 + 居中的内容组」，不是「窄容器」。本节照这个机制改：`main` 全宽（下面的
+   * `--results-content-width` 不再挂在 `main` 上），各信息块各自封顶并 `margin: 0 auto` 居中。
+   * ⚠️ 这不是「官方也窄」——官方 `ResultsScreen.cs` 确实全宽，`640px` 是我方原有的收窄。 */
   main {
-    max-width: 640px;
-    margin: 0 auto;
+    --results-content-width: 640px;
+    /* 与 `SongSelect.svelte` 的 D54 修法同一处根因、同一处修法（35c 提交 `7a1a175`）：
+     * `#app` 是 `display: grid; place-items: center`（`src/app.css:562-566`）⇒ `justify-items: center`
+     * 让隐式网格项按**内容宽**收缩再居中，`main` 因此既不是全宽、`max-width` 也无从生效
+     * （1920 视口下实测 `main` = [805, 96.2, **309.9**, 887.5]：computed `max-width` 已是 `none`、
+     * 信息块却只有 245.9px 宽——上限把 640 让给了内容收缩，等于没生效）。
+     * `width: 100%` 让格子填满轨道（`#app` 的 `justify-content` 是默认 `normal`、在 grid 里按 stretch
+     * 处理 ⇒ 隐式列轨道撑满容器，百分比解到的是轨道宽，不是内容的收缩宽）。
+     * ⚠️ 这不是"顺手加一条"：不加它，上面「`main` 全宽 + 内容组居中」的机制在本项目里根本不成立
+     * （`place-items: center` 会把它抵掉）。加完之后才是官方那种「容器全宽 + 内容居中」。 */
+    width: 100%;
     padding: 3rem 2rem;
     text-align: center;
   }
@@ -299,10 +320,24 @@
     }
   }
 
+  /* 页面标题与评级同各信息块一样：容器已全宽，内容靠自身封顶 + 水平居中
+   * （官方 `StatisticsPanel` 的 `TopCentre` 机制，见上面 `main` 注释）。
+   * ⚠️ 用 `margin-inline: auto` 而**不是** `margin: 0 auto`：本文件在 43 号票之前
+   * **没有** `h1` 规则，标题的纵向间距一直来自 UA 默认的 `0.67em` 上下外边距
+   * （`main` 也刻意只给 `padding-top: 3rem`、不模仿 UA 那份 margin）。
+   * 写 `margin: 0 auto` 会把那份纵向间距一并清零 —— 那是本票引入的静默回归，
+   * 只改横轴就不会碰到它。下面 `.rank` / `.stats` / `.panel` 本来就有自己的纵向 margin，
+   * 不受这条影响。 */
+  h1 {
+    max-width: var(--results-content-width);
+    margin-inline: auto;
+  }
+
   .rank {
+    max-width: var(--results-content-width);
+    margin: 1rem auto 2rem;
     font-size: 4rem;
     font-weight: 800;
-    margin: 1rem 0 2rem;
   }
 
   /* 核实方证伪 #7a 修复：`--rank-glow` 是静态基线，`.silver` 把它抬到官方等价的 12px，非银色
@@ -340,7 +375,8 @@
     justify-content: center;
     column-gap: 1.5rem;
     row-gap: 0.5rem;
-    margin: 0 0 2rem;
+    margin: 0 auto 2rem;
+    max-width: var(--results-content-width);
   }
 
   .stats dt {
@@ -356,7 +392,8 @@
 
   .panel {
     text-align: left;
-    margin: 0 0 1.5rem;
+    margin: 0 auto 1.5rem;
+    max-width: var(--results-content-width);
     padding: 1rem 1.25rem;
     border: 1px solid var(--border-default, #333);
     border-radius: 0.75rem;
@@ -450,6 +487,12 @@
   }
 
   .heatmap {
+    /* 43 号票复核（判「保留」——按「官方无对应容器」）：官方没有"命中位置热力图"这个对象，
+     * `Ranking/Statistics/` 下的 `HitEventTimingDistributionGraph` 是直方图、尺寸走
+     * `RelativeSizeAxes = Axes.Both` / `Axes.X`（`HitEventTimingDistributionGraph.cs:137/152`），
+     * 不存在这个正方形边长。⚠️ 官方 `ResultsScreen.cs:201`/`:213` 确有 `Width = 300`，但那是
+     * `ReplayDownloadButton` / `RetryButton` 的**按钮**宽，数值撞上纯属巧合，**不能**当本处出处。
+     * `300px` 是这个正方形容器自身的边长限制（外面还有一层 `.panel` 的 640 上限）。 */
     display: grid;
     aspect-ratio: 1;
     max-width: 300px;
@@ -473,6 +516,11 @@
   }
 
   button {
+    /* 与各信息块同一处置：`main` 全宽后按钮自身封顶 + 居中（官方底部按钮条是全宽的，
+     * 按钮组靠 `Anchor/Origin = Centre` 居中——`ResultsScreen.cs:152/164-165`）。 */
+    max-width: var(--results-content-width);
+    margin-left: auto;
+    margin-right: auto;
     padding: 0.6rem 1.5rem;
     border-radius: 6px;
     border: 1px solid var(--border-default, #444);

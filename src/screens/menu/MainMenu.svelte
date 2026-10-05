@@ -849,6 +849,13 @@
      * 额外代码，只需要截图验证（见视觉验证第 4 轮）。 */
     top: calc(var(--toolbar-height, 2.5rem) + 5px);
     right: 15px;
+    /* 43 号票复核（判「保留」，但**这是我们保留的偏离**，不写成 parity）：
+     * 官方 `SongTicker` 是 `AutoSizeAxes = Axes.Both`（`osu.Game/Screens/Menu/SongTicker.cs:32`、
+     * 内层文本流同为 `Axes.Both` `:68`）——**没有任何宽度上限**，长标题向左生长，只受宿主
+     * `MainMenu.cs:183-187` 的 `Anchor/Origin = TopRight` + `Margin { Right = 15, Top = 5 }` 约束。
+     * 我们这 280px 是官方没有的限制 ⇒ 与 DEBTS D55 **同向**（官方无上限、我方加限）。
+     * 判保留的理由是**对象不同**：这是文本块、不是屏幕级容器（本票判据的界线），
+     * 且此段是 05b 已验收的几何。已知差值（官方无上限 vs 我方 280px）登记为 DEBTS D57。 */
     max-width: 280px;
     text-align: right;
     padding: var(--space-xs) var(--space-md);

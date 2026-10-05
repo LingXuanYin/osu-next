@@ -390,10 +390,18 @@
     border-bottom: 1px solid var(--border-default);
   }
 
+  /* 全宽，不封顶、不居中（43 号票，DEBTS D55）：官方 `Toolbar : OverlayContainer` 的外框是
+   * `RelativeSizeAxes = Axes.X` + `Size = new Vector2(1, HEIGHT)`
+   * （`osu.Game/Overlays/Toolbar/Toolbar.cs:49-50`），内部 `GridContainer` 是 `Axes.Both`（`:76-77`）、
+   * 左栏 `AutoSizeAxes = Axes.X` 贴左（`:90-91`）、右栏 `Anchor/Origin = TopRight` 贴右（`:147-148`）；
+   * 整个 `osu.Game/Overlays/Toolbar` 目录**零处 `MaxWidth`**，官方也没有任何居中语义
+   * ⇒ 工具的可用宽就是整个窗口宽，首项贴左沿。
+   * 官方工具栏还挂在未缩放的 `topMostOverlayContent`（`OsuGame.cs:1151` 建、`:1184-1193` 挂）而非
+   * `ScalingContainer` 里，所以它连 UIScale 都不受影响——本项目既然不做 UI 缩放，容器更该照全宽。
+   * 此处曾写 `max-width: 90rem`（1440px）+ `margin: 0 auto`：那是无出处的（该值在设计稿与令牌里都搜不到），
+   * 1920 视口下把首项推到 x≈268 而不是贴近左沿。 */
   .toolbar-inner {
     height: 100%;
-    max-width: 90rem;
-    margin: 0 auto;
     padding: 0 var(--space-md);
     display: flex;
     align-items: center;

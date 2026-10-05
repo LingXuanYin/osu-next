@@ -253,6 +253,10 @@
 
   .sb-sprite {
     position: absolute;
+    /* 43 号票复核（判「保留」）：这条是**解除**默认约束（`none` 而不是某个封顶值），
+     * 与 D55「官方全宽、我方收窄」是相反方向。官方故事板 sprite 按谱面 .osb 指令定位缩放、
+     * 无对应容器封顶（`osu.Game/Storyboards/` 的 `StoryboardSprite` 只做位置/缩放/旋转），
+     * 登记在本票对照表里只为穷尽。 */
     max-width: none;
     will-change: transform, opacity;
   }
