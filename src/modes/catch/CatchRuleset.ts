@@ -80,6 +80,12 @@ export interface CatchObjectState extends CatchGameplayObject {
    *  不一致"一条在 catch 判定事件自己身上的残留（property test 用 backdated 输入实测出的
    *  discrepancy，见 `seekProperty.test.mts` catch 用例）。 */
   judgedAtMs: number | null
+  /** 19e 号票：官方 `JudgementResult.ComboAtJudgement`（`JudgementResult.cs:62-65`，"The combo prior to
+   *  this JudgementResult occurring"），由 ScoreProcessor 在加连击**之前**写入（官方
+   *  `ScoreProcessor.cs:241`；本仓 `scoreProcessor.ts:134` 同序）。唯一消费方是打击发光：Argon 的
+   *  `tallExplosion` 竖条高度按 `clamp(ComboAtJudgement / 200, 0.35, 1.125)` 缩放
+   *  （`ArgonHitExplosion.cs:102`）。`null` 表示尚未判定；判定撤销（seek 回退）时随 `judged` 一起清回 `null`。 */
+  comboAtJudgement: number | null
 }
 
 export class CatchRuleset implements ModeRuleset {
@@ -171,7 +177,7 @@ export class CatchRuleset implements ModeRuleset {
     // 置 true（`CatchModHardRock.cs:13-16`），转换链据此启用位置扰动（`convert.ts` 里已经实现，
     // 只差调用点没传这个开关）。
     const { objects, legacyDrainObjects } = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: mods.includes('HR') })
-    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null }))
+    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, comboAtJudgement: null }))
     this.judgedCount = 0
     this.judgementStack = new JudgementStack()
 
@@ -704,6 +710,9 @@ export class CatchRuleset implements ModeRuleset {
     // 先跑，ScoreProcessor 要读它写入的 failedAtJudgement。
     this.healthProcessor.applyResult(judgementResult)
     this.scoreProcessor.applyResult(judgementResult)
+    // 19e 号票：`applyResult` 已把加连击之前的连击数写进 `judgementResult.comboAtJudgement`
+    // （`scoreProcessor.ts:134`）——拷到物件状态上，供渲染器的打击发光读取（见字段头注释）。
+    o.comboAtJudgement = judgementResult.comboAtJudgement
     // 28b 号票：接住时发声——`DrawableCatchHitObject` 没有覆写 `PlaySamples`，走基类
     // `DrawableHitObject.PlaySamples`（`:494/:612`，只在命中态播）,与 osu! 命中圈同一条路径。
     // `samples` 见 `CatchGameplayObject.samples` 头注释的范围缩减（JuiceStream 各节点共用同一份）。
@@ -753,6 +762,7 @@ export class CatchRuleset implements ModeRuleset {
         o.judged = false
         o.result = null
         o.judgedAtMs = null
+        o.comboAtJudgement = null
         this.judgedCount--
         this.hyperDashModifier = previousModifier
         this.hyperDashDirection = previousDirection

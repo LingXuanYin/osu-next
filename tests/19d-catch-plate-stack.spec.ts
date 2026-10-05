@@ -89,7 +89,7 @@ async function readObjectStates(page: Page): Promise<readonly { kind: string; ju
  * | 目标 | 实际落点 | 后果 |
  * | --- | --- | --- |
  * | 3399 | 3430.9（+31.9ms） | 越过了第 3 个 fruit 的 3400 ⇒ 回退变成前进，盘上多一个 |
- * | 3300 | 3329.0（+29.0ms） | hit lighting 的 450ms 窗只剩 ~19ms 余量 |
+ * | 3300 | 3329.0（+29.0ms） | hit lighting 的 450ms 窗只剩 ~19ms 余量（19e 起窗口为 400ms，见用例内注释） |
  *
  * 暂停后 `AudioClock.seek()` 走另一条分支（`pausedTrackTimeMs = trackTimeMs`，不触碰
  * source/playing/rate）⇒ 时钟精确定格在目标上，采样与读数同一时刻。实测对照（同夹具同目标）：
@@ -430,18 +430,26 @@ test('hit lighting 修复：两个 fruit 同时落在同一 X（必然触发 com
   // 条目距离为 0，必定触发至少一次抖动循环（见单测「返回值从不与任何输入的已有位置发生碰撞」）。
   await importOszAndStart(page, buildFixtureCatch19dStackOsz(-19607), 'fixture-catch19d-stack')
 
-  // **必须暂停后 seek**（见 `pauseGameplay`/`seekToTrackTimePaused` 头注释）：第 3 个 fruit 判定在
-  // 3400ms，而 hit lighting 的存活窗是 450ms（`CatchPlayfieldRenderer.ts:1362`），第 1 条（3000ms
-  // 判定）在 3450ms 就到寿。播放中 seek 有 ~30ms overshoot，本就在 3401 采样只有 49ms 余量
-  // （见 helper 头注释的实测表），不暂停会偶发只读到 2 条。暂停把落点钉死在 3401，余量恢复到实测的
-  // 全 49ms；且此后所有 seek 都在暂停态下，落点只会更准。
+  // **必须暂停后 seek**（见 `pauseGameplay`/`seekToTrackTimePaused` 头注释）：播放中 seek 有 ~30ms
+  // overshoot（见 helper 头注释的实测表），暂停把落点钉死在目标上，此后所有 seek 都在暂停态下。
+  //
+  // 19e（目标 Default → Argon，「改既有断言」旧值 → 新值：采样 3401 → **3450**、预期 3 条 → **2 条**）：
+  // 打击发光的可见窗口由 450ms（Default 自身 transform 末端 50+400）改为 **400ms**（Argon 自身 transform 只有
+  // `FadeOutFromOne(400)`，`ArgonHitExplosion.cs:98`；寿命 = `HitExplosion.cs:51` 的 `LatestTransformEndTime`
+  // = 400+1，`Transformable.cs:59-79` 只计自身 transform、取 EndTime+1；`LifetimeEntryManager.cs:364`
+  // `startTime >= LifetimeEnd` 即死）。⇒ 3000/3200/3400 三次判定**不可能同时可见**：第 1 条在 3400（我方可见
+  // 窗口）/3401（官方寿命）到期——旧采样点 3401 恰在这条刀刃上，余量为 0，会偶发读到 3 条。
+  // 改在 **3450** 采样，两侧都有余量：第 1 条（3000）已过期 50ms；第 2 条（3200，elapsed 250）与第 3 条
+  // （3400，elapsed 50）都在窗内、离到期（3600/3800）还远 ⇒ 稳定 2 条。
+  // 本用例的本意不受影响：要钉的是「最后一条 glow 的 localOffsetX = 最后一个盘上位置（抖动后）」，而抖动
+  // 只发生在第 2、3 个果实入盘时（第 1 个入盘时盘上没有已有位置）——第 3 条仍在窗内，判据完整保留。
   await pauseGameplay(page)
 
-  await seekToTrackTimePaused(page, 3401)
+  await seekToTrackTimePaused(page, 3450)
   const snapshot = await readPlateSnapshot(page)
   expect(snapshot).not.toBeNull()
   expect(snapshot!.plate.length, '应该有 3 个盘上条目').toBe(3)
-  expect(snapshot!.hitLighting.length, '应该有 3 条 hit lighting（每次命中都会触发，不受 tinyDroplet 修复影响这份 fruit 夹具）').toBe(3)
+  expect(snapshot!.hitLighting.length, '3450 时应有 2 条 hit lighting 可见（3200、3400 的；3000 的已过 400ms 可见窗口——19e Argon）').toBe(2)
 
   // 第 3 个（最后判定的）plate 条目与最后一条 hit lighting 应该对应同一次判定——两者的 localOffsetX
   // 必须完全相等（哪怕经过了抖动）。修复前的实现里 hit lighting 会重算 `o.x - catcherX`
@@ -506,12 +514,12 @@ test('修复 1：hit lighting 到期只停画、条目保留 ⇒ seek 前进越�
   await importOszAndStart(page, buildFixtureCatch19dTinyDropletOsz(-19610), 'fixture-catch19d-hitlight-revive')
 
   // **必须先暂停**（见 `pauseGameplay` 头注释）：本条两处读点都在 3300ms（tinyDroplet 判定后
-  // 200ms 上下、贴着一个 450ms 窗口边界），播放中 seek 的 +31.9ms overshoot 会改写落点。
+  // 200ms 上下、贴着打击发光的可见窗口边界——19e 起为 400ms，原 450ms），播放中 seek 的 +31.9ms overshoot 会改写落点。
   await pauseGameplay(page)
 
-  // (1) 只向前：0 → 3300，读基线。此刻这条滑条的 hit lighting 应全部在 450ms 窗口内——滑条头
+  // (1) 只向前：0 → 3300，读基线。此刻这条滑条的 hit lighting 应全部在 400ms 可见窗口内（19e Argon，原 450ms）——滑条头
   //     fruit（约 3000）加两个命中 tick 生成的 tinyDroplet（约 3067/3134，见云端 dump），
-  //     3300 时三者的窗口余量分别是 300/233/166ms，都 < 450。条数应为正——这正是本断言能证伪的前提。
+  //     3300 时三者的 elapsed 分别是 300/233/166ms，都 < 400（19e 前为 < 450）。条数应为正——这正是本断言能证伪的前提。
   //     （实测基线条数为 **3**，见变异 m1 的 `Expected: 3`。）
   await seekToTrackTimePaused(page, 3300)
   const forward = await readPlateSnapshot(page)
@@ -519,13 +527,13 @@ test('修复 1：hit lighting 到期只停画、条目保留 ⇒ seek 前进越�
   const forwardCount = forward!.hitLighting.length
   expect(
     forwardCount,
-    `只向前到 3300ms 时 hit lighting 应至少 1 条（滑条头 + 命中 tick 的判定都在 450ms 窗口内），实际：${JSON.stringify(forward!.hitLighting)}`,
+    `只向前到 3300ms 时 hit lighting 应至少 1 条（滑条头 + 命中 tick 的判定都在 400ms 可见窗口内），实际：${JSON.stringify(forward!.hitLighting)}`,
   ).toBeGreaterThan(0)
 
   // (2) 先前进越过窗口再退回 3300。**前进目标取 4000，不是更大的数**：本夹具最后一个物件在
   //     9000ms（垫场 fruit），seek 到 9000 之后会让谱面 `isComplete()` 变真、可能跳结算页并拆掉
   //     钩子（同一风险见 `buildFixtureCatch19dBananaShowerEndOsz` 头注释）。4000 足够让三条
-  //     hit lighting 全部过期（最早判定 3000，4000−3000=1000 ≫ 450；两条 tinyDroplet 约
+  //     hit lighting 全部过期（最早判定 3000，4000−3000=1000 ≫ 400；两条 tinyDroplet 约
   //     3074/3136 亦然），又远在末尾物件之前。
   //     修复 1 之后：到期只停画、条目保留，退回窗口内即复活 ⇒ 条数必须回到 (1) 的基线。
   //     变异（回退修复 1）= 到期又整体移除 ⇒ 4000 那一步把它们删光（且标记不回收 ⇒ 退回后第 2 步

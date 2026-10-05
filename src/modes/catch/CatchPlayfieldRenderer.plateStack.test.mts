@@ -18,7 +18,6 @@ import {
   explodeOffsetY,
   explodeOffsetX,
   hitLightingAlpha,
-  HIT_LIGHTING_PEAK_ALPHA,
   HIT_LIGHTING_WINDOW_MS,
   kindRadius,
   kindDisplaySizeX,
@@ -50,6 +49,7 @@ function makeObj(kind: CatchObjectKind, comboColourIndex: number): CatchObjectSt
     judged: true,
     result: HitResult.Great,
     judgedAtMs: 0,
+    comboAtJudgement: 0,
   }
 }
 
@@ -282,24 +282,31 @@ test('explodeOffsetX：t>1000 钉在终值，t<0 钉在 0', () => {
 })
 
 // ===========================================================================
-// hitLightingAlpha —— DefaultHitExplosion.cs:97：
-// `this.FadeInFromZero(50).Then().FadeOut(duration=400, Easing.Out)`
+// hitLightingAlpha —— 19e：目标由 Default 改为 Argon，`ArgonHitExplosion.cs:98`
+// `this.FadeOutFromOne(400)`（`Easing.None` 线性）——判定瞬间 1、线性降到 400ms 时的 0、**无淡入**。
+// 「改既有断言」旧值 → 新值（旧值出处 `DefaultHitExplosion.cs:97` `FadeInFromZero(50).Then().FadeOut(400, Out)`）：
+//   t=0    0     → 1        （无淡入）
+//   t=25   0.5   → 0.9375
+//   t=50   1     → 0.875
+//   t=250  1−Out(0.5)=0.25 → 0.375
+//   t=400  (Out 段中途) → 0  （新窗口终点）
+//   t=450  0     → 0         （仍为 0，但已不是终点）
+//   t<0    0     → 0         （不变）
 // ===========================================================================
 
-test('hitLightingAlpha：淡入阶段线性——t=0 是 0，t=25（一半）是 0.5，t=50（淡入终点/淡出起点）是 1', () => {
-  assert.strictEqual(hitLightingAlpha(0), 0)
-  assert.strictEqual(hitLightingAlpha(25), 0.5)
-  assert.strictEqual(hitLightingAlpha(50), 1)
+test('hitLightingAlpha（Argon）：判定瞬间即为 1（无淡入），之后按 1 − t/400 线性下降', () => {
+  assert.strictEqual(hitLightingAlpha(0), 1)
+  assert.strictEqual(hitLightingAlpha(25), 0.9375)
+  assert.strictEqual(hitLightingAlpha(50), 0.875)
+  assert.strictEqual(hitLightingAlpha(250), 0.375)
+  assert.strictEqual(hitLightingAlpha(200), 0.5)
 })
 
-test('hitLightingAlpha：淡出阶段 t=250（50+400 的一半）用 1-applyEasing(1,0.5) 交叉验证（easing=1=Out）', () => {
-  const expected = 1 - applyEasing(1, 0.5)
-  assert.ok(Math.abs(hitLightingAlpha(250) - expected) < 1e-9, `期望 ${expected}，实际 ${hitLightingAlpha(250)}`)
-})
-
-test('hitLightingAlpha：t=450（淡出终点，50+400）是 0，t>450 钉在 0', () => {
+test('hitLightingAlpha（Argon）：t=400（FadeOutFromOne 终点）是 0，之后钉在 0', () => {
+  assert.strictEqual(hitLightingAlpha(400), 0)
   assert.strictEqual(hitLightingAlpha(450), 0)
   assert.strictEqual(hitLightingAlpha(10000), 0)
+  assert.ok(hitLightingAlpha(399.999) > 0, '窗口内（<400）严格为正')
 })
 
 test('hitLightingAlpha：负的 elapsedMs 恒 0（尚未触发）', () => {
@@ -402,23 +409,23 @@ test('碰撞判据对 y 平移敏感：已有位置的纵坐标从 0 变成 -5 �
 })
 
 // ---------------------------------------------------------------------------
-// D40：钉住发光的两个对外常量。这两个值是「观感 parity」的有意选择（不是随便取的数），
-// 静默漂移会同时改掉半径与亮度，而它们的视觉后果只在云端截图轮才看得见——所以在这里用
-// 断言锁死，让改动必须是被看见的。出处：官方 `DefaultHitExplosion`（半径对齐 largeFaint
-// 的半宽、不透明度对齐其 `.Opacity(0.3f)`）；详细推导见 `updateHitLightingVisual` 的注释。
+// 发光的对外常量钉定。19e「改既有断言」旧值 → 新值（目标 Default → Argon）：
+//   HIT_LIGHTING_PEAK_ALPHA = 0.3（`DefaultHitExplosion.cs:107` `.Opacity(0.3f)`）
+//     → **删除**：Argon 两层 Glow 颜色 alpha 都是 1（`ArgonHitExplosion.cs:71-86` 无 `.Opacity`），没有独立的
+//       不透明度因子。钉定改为「两层 sprite alpha = 1、容器 alpha = hitLightingAlpha、纹理峰值 = 255」，
+//       见 `CatchPlayfieldRenderer.hitLighting.test.mts`「无额外因子」用例（有人把 0.3 加回来会红）。
+//   HIT_LIGHTING_WINDOW_MS = 450（Default 自身 transform 末端 50+400）
+//     → **400**：Argon 自身 transform 只有 `FadeOutFromOne(400)`（`:98`）；寿命 `LatestTransformEndTime`
+//       （`HitExplosion.cs:51` + `Transformable.cs:59-79`，只计自身、取 EndTime+1）= 401，可见窗口 [0, 400)；
+//       选 400 不选 401 的理由见该常量头注释。
+//   「峰值处 hitLightingAlpha 为 1、峰值在淡入终点 t=50」→「峰值在 t=0（无淡入）」。
 // ---------------------------------------------------------------------------
 
-test('D40：HIT_LIGHTING_PEAK_ALPHA 必须是 0.3（对齐官方 largeFaint 的 .Opacity(0.3f)；改它等于改发光亮度，必须在 diff 里被看见）', () => {
-  assert.strictEqual(HIT_LIGHTING_PEAK_ALPHA, 0.3)
+test('19e：HIT_LIGHTING_WINDOW_MS 必须是 400（Argon FadeOutFromOne(400) 的可见窗口；钩子与渲染段同源依赖它，改动必须被看见）', () => {
+  assert.strictEqual(HIT_LIGHTING_WINDOW_MS, 400)
 })
 
-test('D40：HIT_LIGHTING_WINDOW_MS 必须是 450（官方 FadeInFromZero(50) + FadeOut(400)；钩子与渲染段同源依赖它，改动必须被看见）', () => {
-  assert.strictEqual(HIT_LIGHTING_WINDOW_MS, 450)
-})
-
-test('D40：发光峰值处 hitLightingAlpha 为 1（因此渲染段乘法 alpha = 1 * PEAK_ALPHA，峰值不透明度就是 PEAK_ALPHA 本身）', () => {
-  // 淡入 50ms 到 1，随后 Out easing 淡出；取淡入结束点验证峰值确实是 1，否则上面的注释不成立。
-  assert.strictEqual(hitLightingAlpha(50), 1)
-  assert.ok(hitLightingAlpha(0) === 0, 'elapsed=0 时 alpha 从 0 起（淡入起点）')
+test('19e：发光峰值在判定瞬间（t=0，无淡入），且窗口内非端点处严格在 (0,1)', () => {
+  assert.strictEqual(hitLightingAlpha(0), 1)
   assert.ok(hitLightingAlpha(200) < 1 && hitLightingAlpha(200) > 0, '窗口内非端点处应严格在 (0,1)')
 })

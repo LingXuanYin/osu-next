@@ -1,7 +1,10 @@
 // 官方 LegacySkinExtensions.cs 的 WithMaximumSize：贴图任一方向的显示尺寸（原生像素 / ScaleAdjust）
 // 超过上限时，按原生像素坐标系做居中裁切（Texture.Crop），不是缩放；两个方向各自独立判断。
-// 与 src/modes/catch/CatchPlayfieldRenderer.ts 的 cropTextureToMaxDisplaySize 逻辑相同，独立复制
-// （catch 那份属于另一张票的文件所有权，不能在这里 import，重复实现已知，见 39d 报告）。
+// 全仓唯一实现：osu（`src/modes/osu/skinTextureBridge.ts`）、taiko（`src/modes/taiko/skinTextureBridge.ts`）
+// 与 catch（`src/modes/catch/CatchPlayfieldRenderer.ts` 的 `create()`，上限 160）都 import 这一份。
+// 历史（DEBTS D37，19e 合并）：39d 新增本文件时，catch 渲染器里已有一份逐字节相同、上限硬编码为 160 的
+// 本地副本（39c `9b9b93b`），当时因文件所有权分属两张票而未合并；19e 删掉 catch 副本、改为调用这里，
+// 等价性由 `legacyTextureSize.test.mts` 以旧 catch 函数体作 oracle 对拍钉住。
 
 import { Texture, Rectangle } from 'pixi.js'
 

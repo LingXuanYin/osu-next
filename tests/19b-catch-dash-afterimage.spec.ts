@@ -44,6 +44,7 @@ import {
 } from './helpers/catch19b-fixtures'
 import { computeTransform, toCanvas, CATCHER_LINE_Y, kindRadius, afterImageAlpha, afterImageOffsetY, afterImageScaleMultiplier } from '../src/modes/catch/CatchPlayfieldRenderer.ts'
 import { CATCHER_NATIVE_SCALE, catcherScale, ALLOWED_CATCH_RANGE } from '../src/modes/catch/geometry.ts'
+import { glowCentreOf, maxGlowOverPixel, type GlowEntryInput } from './helpers/catch19e-glow-footprint'
 
 interface CatchTrailEntrySnapshot {
   spawnTimeMs: number
@@ -73,15 +74,23 @@ async function readTrailsAndTrackTime(page: Page): Promise<{ trails: CatchTrailE
  *  `page.evaluate()` 往返。即使此刻游戏已经暂停，两次独立求值仍然给"两次读到的状态出现哪怕一丝
  *  不一致"留了理论空间——核实方探针 `v19b-probe.spec.ts` 从一开始就是在**同一次** `evaluate()`
  *  里同步读 `trails`/`t`/`catcherX` 三个值（`:92-96`），本函数改成照抄这个手法，不再拆成两次。 */
-async function readTrailsTrackTimeAndCatcherX(page: Page): Promise<{ trails: CatchTrailEntrySnapshot[]; trackTimeMs: number | null; catcherX: number | null }> {
+/** 19e：同一次 `evaluate()` 里顺带读出存活的打击发光条目（`__owCatchPlate().hitLighting`）——
+ *  hyperdashing 精确 α 用例要按发光足迹排除采样点（见该用例里的 19e 注释），条目与接盘 X 必须是同一时刻的。 */
+async function readTrailsTrackTimeAndCatcherX(page: Page): Promise<{ trails: CatchTrailEntrySnapshot[]; trackTimeMs: number | null; catcherX: number | null; hitLighting: HitLightingHookEntry[] }> {
   return page.evaluate(() => {
     const w = window as unknown as {
       __owCatchTrails?: () => CatchTrailEntrySnapshot[]
       __owGameplayRuleset?: () => { currentTrackTimeMs: number | null; catcherX: number } | null
+      __owCatchPlate?: () => { hitLighting: HitLightingHookEntry[] }
     }
     const r = w.__owGameplayRuleset?.()
-    return { trails: w.__owCatchTrails?.() ?? [], trackTimeMs: r?.currentTrackTimeMs ?? null, catcherX: r?.catcherX ?? null }
+    return { trails: w.__owCatchTrails?.() ?? [], trackTimeMs: r?.currentTrackTimeMs ?? null, catcherX: r?.catcherX ?? null, hitLighting: w.__owCatchPlate?.().hitLighting ?? [] }
   })
+}
+
+interface HitLightingHookEntry extends GlowEntryInput {
+  kind: string
+  render: { centreX: number; centreY: number; pxPerUnit: number }
 }
 
 async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
@@ -577,6 +586,26 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
   // 公式里的 `255-bg`，那条归一化是给通道原值=255 的贴图用的，见上面头注释推导），除以 128
   // 直接还原到 α 曲线的 0-0.4 量级。
   const GRAY_VALUE = 128
+  // 19e（leader 2026-10-06 授权改本用例的**采样口径**，阈值不动）：19e 把打击发光换成官方 Argon 两层 Glow
+  // （`ArgonHitExplosion.cs`）之后，fruit1（3000 判定）的发光在暂停时刻（≈3150，α = 1 − 150/400 ≈ 0.63）仍亮着，
+  // 且它**随接盘移动**（`Catcher.cs:147/:161`：`HitExplosionContainer` 是 `Catcher` 的子节点）——足迹中心在
+  // 当前接盘 X（≈463），不在 fruit1 的落点 256，所以 `tooCloseToFruit1` 挡不住它；largeFaint 在 CS4 横向
+  // 伸到盒心外约 ±58 CSS px，`tooCloseToCatcher` 的 `half + 6 ≈ 10.8px` 远不够。19e 回归 r2 实测本用例
+  // 红在 G 差 20（`pixel=[55,25,10] bg=[5,5,6]`，组合色绿的 faint 光晕加在残影上）；把渲染器发光 α 置 0 的
+  // 对照跑 8/8 绿——红的来源是发光，不是残影。
+  // ⇒ 用 19e 的**独立发光模型**（`tests/helpers/catch19e-glow-footprint.ts`，与 19e 像素验收同一份复刻）
+  // 逐条算采样像素上的预测加法贡献，> 1 LSB 的条目跳过（不参与 R α 与 G/B 两条断言），≤ 1 LSB 的照旧量；
+  // 背景点 (5,5) 同样核一次。G/B < 20、R α ≤ 0.03、checked ≥ 3 三条阈值全部不变。
+  const GLOW_MAX_LSB = 1
+  for (const h of snapshot.hitLighting) {
+    // 模型盒心 vs 钩子 `render`（渲染段实际用的几何）——两者都以同一时刻的接盘 X 为准；不一致说明
+    // "发光随接盘"这条前提或接盘 X 读数有误，排除口径就不可信。
+    const m = glowCentreOf(h, catcherX, 4, stageBox)
+    expect(Math.abs(m.cx - (stageBox.left + h.render.centreX)) + Math.abs(m.cy - (stageBox.top + h.render.centreY)) + Math.abs(m.k - h.render.pxPerUnit), `发光模型盒心 vs 钩子 render：model=${JSON.stringify(m)} hook=${JSON.stringify(h.render)}`).toBeLessThanOrEqual(1e-6)
+  }
+  const glowAtBg = maxGlowOverPixel(snapshot.hitLighting, catcherX, 4, stageBox, trackTimeMs, 5, 5)
+  expect(glowAtBg, '背景采样点 (5,5) 上的预测发光贡献应 ≤ 1 LSB').toBeLessThanOrEqual(GLOW_MAX_LSB)
+  const glowSkipped: string[] = []
   const rows: string[] = []
   let checked = 0
   let worst = 0
@@ -596,6 +625,11 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
     const centre = toCanvas(transform, entry.x, CATCHER_LINE_Y)
     const canvasCentreX = Math.round(stageBox.left + centre.x)
     const canvasCentreY = Math.round(stageBox.top + centre.y)
+    const glowAtSample = maxGlowOverPixel(snapshot.hitLighting, catcherX, 4, stageBox, trackTimeMs, canvasCentreX, canvasCentreY)
+    if (glowAtSample > GLOW_MAX_LSB) {
+      glowSkipped.push(`x=${entry.x.toFixed(1)} glow=${glowAtSample.toFixed(2)}`)
+      continue
+    }
     const pixel = await decodeAndSample(png, canvasCentreX, canvasCentreY)
     // ⚠️ **2026-10-01 D39 订正：背景取样点不能用 `+ half + 6`。** 19d 号票给接盘中心线加了打击发光
     // （`CatchPlayfieldRenderer.ts:1507` → `updateHitLightingVisual`，`visual.circle(0,0,radiusPx)`，
@@ -613,10 +647,14 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
     // 断言真的测到东西：M10（颜色改黑）与"tint 改黄"变异分别会让 R 趋近背景、G 冒出背景。
     expect(Math.abs(pixel[1] - bgPixel[1]), `hyperdashing 不应该冒出绿色分量：pixel=${JSON.stringify(pixel)} bg=${JSON.stringify(bgPixel)}`).toBeLessThan(20)
     expect(Math.abs(pixel[2] - bgPixel[2]), `hyperdashing 不应该冒出蓝色分量：pixel=${JSON.stringify(pixel)} bg=${JSON.stringify(bgPixel)}`).toBeLessThan(20)
-    rows.push(`e=${elapsed.toFixed(1)} aRed=${aRed.toFixed(3)} pred=${predicted.toFixed(3)} pixel=${JSON.stringify(pixel)} bg=${JSON.stringify(bgPixel)}`)
+    rows.push(`e=${elapsed.toFixed(1)} x=${entry.x.toFixed(1)} glow=${glowAtSample.toFixed(2)} aRed=${aRed.toFixed(3)} pred=${predicted.toFixed(3)} pixel=${JSON.stringify(pixel)} bg=${JSON.stringify(bgPixel)}`)
     checked++
   }
   test.info().annotations.push({ type: 'hyper-alpha-precision-rows', description: `checked=${checked} worst=${worst.toFixed(4)} ${rows.join(' | ')}` })
+  test.info().annotations.push({
+    type: 'hyper-alpha-precision-glow-footprint',
+    description: `catcherX=${catcherX} glowAtBg=${glowAtBg.toFixed(3)} hitLighting=${JSON.stringify(snapshot.hitLighting.map((h) => ({ startTimeMs: h.startTimeMs, tint: h.comboColourTint, localOffsetX: h.localOffsetX, combo: h.comboAtJudgement })))} skippedByGlow=${glowSkipped.length} [${glowSkipped.join(' | ')}]`,
+  })
 
   expect(checked, `至少 3 条不与接盘/彼此重叠的 hyperdashing 残影：${rows.join('\n')}`).toBeGreaterThanOrEqual(3)
   expect(worst, `逐条 R 通道 α 与 0.4*(1-e/800)^5 的最大偏差应该 <=0.03：\n${rows.join('\n')}`).toBeLessThanOrEqual(0.03)
