@@ -656,9 +656,13 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
   await gotoSongSelect(page)
 
   // WAV 按页面 AudioContext 的默认采样率生成（产品的 `AudioManager` 同样是 `new AudioContext()` 默认值）
-  // ⇒ 不经重采样，分析器看到的就是 WAV 里的 int16 样本。先点一下无交互的标题拿到用户激活，
+  // ⇒ 不经重采样，分析器看到的就是 WAV 里的 int16 样本。先点一下无交互的元素拿到用户激活，
   // 免得探测用的 AudioContext 在无手势时触发 autoplay 告警。
-  await page.getByRole('heading', { level: 1, name: '选歌' }).click()
+  // 43c 号追加票：原值 `getByRole('heading', { level: 1, name: '选歌' })` → 新值 `getByTestId('empty-library')`。
+  // 出处：官方选歌页没有页面标题元素（`osu.Game/Screens/Select/SongSelect.cs:183-299` 的整棵树里没有），43c 把
+  // `<h1>` 改为视觉隐藏（1×1 裁切），Playwright 点不到它；此刻新上下文的曲库必然是空的，空库提示是纯文字、
+  // 无点击处理，同样只提供用户激活、不触发任何产品动作（它在右列，logo 的 `pointer-events: none` 不拦截）。
+  await page.getByTestId('empty-library').click()
   const sampleRate = await page.evaluate(async () => {
     const ctx = new AudioContext()
     const rate = ctx.sampleRate
@@ -785,18 +789,36 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
   expect(errors).toEqual([])
 })
 
-test('修复轮 9：选歌页小 logo（D=48）条形宽度同样按公式缩放，比大 logo 细得多（官方 ≈0.75px，不到 1px）', async ({
+// 43c 号追加票：选歌页 logo 直径 原值 48px（本仓自定的头部小挂件）→ 新值 = 官方尺寸
+// `logo_scale(0.4) × SCALE_ADJUST(0.94) × 460 × u`，期望条宽随之 原值 48×0.0157073 ≈ 0.754px → 新值 ≈ 2.414px
+// （1280×720 默认视口：u = 0.888672，D ≈ 153.70）。出处：`SongSelect.cs:78`（`logo_scale = 0.4f`）、`:785`
+// （`logo.ScaleTo(logo_scale, …)`）、`OsuLogo.cs:42`（`SCALE_ADJUST = 0.94f`）；460 = `IntroSequence.cs:21`
+// `logo_size`，**代用值**：logo 贴图边长不在代码里、不可核验（若是 480，D 偏小 4.3%），与产品
+// `src/screens/songSelectLayout.ts` 的 `LOGO_BALL_UNITS` 同一个代用值。u = 选歌页单位（px）= 两层缩放链
+// `min(W/1024, (H − 40·s1)/768)`、s1 = min(W/1024, H/768)（`OsuGame.cs:940,1108,1722` + `Toolbar.cs:26`；
+// 推导见 `songSelectLayout.ts` 头注释）。这里按公式独立重算，不 import 产品常量（同上面 `BAR_WIDTH_FACTOR` 的理由）。
+function officialSongSelectLogoDiameterPx(viewport: { width: number; height: number }): number {
+  const s1 = Math.min(viewport.width / 1024, viewport.height / 768)
+  const u = Math.min(viewport.width / 1024, (viewport.height - 40 * s1) / 768)
+  const LOGO_SPRITE_PROXY = 460 // `IntroSequence.cs:21`，代用值（见上）
+  return 0.4 * 0.94 * LOGO_SPRITE_PROXY * u
+}
+
+test('修复轮 9：选歌页 logo 条形宽度同样按公式随直径缩放（43c 起为官方尺寸：1280×720 下 D≈153.70、条宽≈2.414px）', async ({
   page,
 }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
+  const viewport = page.viewportSize()
+  expect(viewport, '取不到视口尺寸').not.toBeNull()
+  const diameter = officialSongSelectLogoDiameterPx(viewport!)
   const widthPx = await measureBarWidthPx(page, '[data-testid="song-select-logo"]')
-  const expected = 48 * BAR_WIDTH_FACTOR
-  expect(widthPx, '选歌页小 logo 的 logo-visualiser-bar 未找到或 getScreenCTM 取不到').not.toBeNull()
+  const expected = diameter * BAR_WIDTH_FACTOR
+  expect(widthPx, '选歌页 logo 的 logo-visualiser-bar 未找到或 getScreenCTM 取不到').not.toBeNull()
   expect(
     Math.abs(widthPx! - expected),
-    `条形真实屏幕像素宽度=${widthPx}px，官方公式 48×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,
+    `条形真实屏幕像素宽度=${widthPx}px，官方公式 D(${diameter.toFixed(2)})×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,
   ).toBeLessThan(0.15)
 
   expect(errors).toEqual([])

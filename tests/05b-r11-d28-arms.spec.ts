@@ -71,6 +71,7 @@ import { buildMenuTestOsu, buildMenuTestOsz, toneWav, decodePng } from './helper
 // 同 `05b-r11-blend-additive.spec.ts`：选歌页条宽 = 48 × BAR_WIDTH_FACTOR ≈ 0.754 CSS px，不足一个
 // device pixel；dpr=4 下 ≈3.02 device px，峰值口径才稳定命中一个满覆盖像素。见 CLAUDE.md
 //「测量单位必须小于被测对象」。
+// （43c 起选歌页 logo 为官方尺寸，1280×720 下 D ≈ 153.70 ⇒ 条宽 ≈ 2.414 CSS px ≈ 9.7 device px；dpr=4 保留不动。）
 test.use({ deviceScaleFactor: 4 })
 
 declare global {
@@ -83,8 +84,16 @@ declare global {
 /** 每根条形满曝光把底色加亮多少（三通道各 255 × 条 opacity 0.2 × svg opacity 0.5）。 */
 const PER_BAR_FULL_CHANNEL = 255 * 0.2 * 0.5 // = 25.5
 
-/** 屏幕方向 54°（推导见 `05b-r11-blend-additive.spec.ts` 文件头与 DEBTS D28 的 198°→54° 订正）。 */
-const THETA_DEG = 54
+/** 屏幕采样方向。43c 号追加票：原值 54° → 新值 270°（正上方）。
+ *  出处：43c 把选歌页 logo 挪到官方页脚 facade（中心 = 视口右下角向左 76、向上 36 单位，
+ *  `osu.Game/Screens/Footer/ScreenFooter.cs:143-145`；直径 0.4 × 0.94 × 460 单位，`SongSelect.cs:78,785`、
+ *  `OsuLogo.cs:42`，460 为代用值，见 `src/screens/songSelectLayout.ts` `LOGO_BALL_UNITS`）。1280×720 下球心
+ *  (1212.46, 688.01)、R = 76.85 ⇒ 54° 的 r₀ = R+34 在 (1277.62, 777.69)，出视口；探针能点亮的 5 条线
+ *  （`270/342/54/126/198`，`LogoVisualiser.svelte` 探针注释）里 342 / 54 / 126 出视口、198 斜穿列表行，
+ *  只有 270° 的 r₀ = (1212.46, 577.16) 落在右列列表空白处（1 份谱面集夹具只占第一行）⇒ 承托层 `body`、
+ *  对照层 `html`，与 43c 之前几何 B 下相同。5 条线几何等价（D28 的 198°→54° 订正），只换方向、口径与门槛不动。
+ *  下面注释里的「54°」是 43c 之前的历史记录。 */
+const THETA_DEG = 270
 
 /** 「长条 + 暗区」几何（与基线 spec 逐字一致）：探针 5 个长度逐一对应 5 条 54° 径向线上的角度槽。 */
 const GEOMETRY = {
@@ -225,7 +234,7 @@ async function ballOf(page: import('@playwright/test').Page, sel: string): Promi
 }
 
 /** ⑥ 的**取列规则**（全 spec 唯一实现，锚点/正对照/峰值都必须走它，否则「同取列规则」不成立）：
- *  沿 54° 径向、半径 `rCss` 处，取垂直于径向的 ±2 device px（共 5 个、相邻 1 device px）里的**最大值**。
+ *  沿 `THETA_DEG` 径向（43c 起 270°，此前 54°）、半径 `rCss` 处，取垂直于径向的 ±2 device px（共 5 个、相邻 1 device px）里的**最大值**。
  *  修复轮 12：`s` 现在加在 **device px** 坐标上（旧代码加在 CSS px 上再乘 dpr，步长成了 4 device px），
  *  见文件头「修复轮 12」一节。 */
 function bandPeak(
@@ -300,8 +309,8 @@ async function tagBackdrop(
   dx: number = FIXED_R0_DX,
 ): Promise<{ hit: string; backdrop: string; bg: string; opaque: boolean; chain: string[] }> {
   return page.evaluate(
-    ({ cx, cy, rad, d, attr }) => {
-      const a = (54 * Math.PI) / 180
+    ({ cx, cy, rad, d, attr, theta }) => {
+      const a = (theta * Math.PI) / 180 // 43c：原为字面量 54，改为与 `bandPeak` 共用 `THETA_DEG`
       const x = cx + Math.cos(a) * (rad + d)
       const y = cy + Math.sin(a) * (rad + d)
       const hit = document.elementFromPoint(x, y) as HTMLElement | null
@@ -336,7 +345,7 @@ async function tagBackdrop(
         chain,
       }
     },
-    { cx: ball.cx, cy: ball.cy, rad: ball.radius, d: dx, attr: BACKDROP_ATTR },
+    { cx: ball.cx, cy: ball.cy, rad: ball.radius, d: dx, attr: BACKDROP_ATTR, theta: THETA_DEG },
   )
 }
 
@@ -370,8 +379,8 @@ async function tagControl(
   dx: number = FIXED_R0_DX,
 ): Promise<{ found: boolean; sameAsBackdrop: boolean; control: string; backdrop: string; stack: string[] }> {
   return page.evaluate(
-    ({ cx, cy, rad, d, bAttr, cAttr }) => {
-      const a = (54 * Math.PI) / 180
+    ({ cx, cy, rad, d, bAttr, cAttr, theta }) => {
+      const a = (theta * Math.PI) / 180 // 43c：原为字面量 54，改为与 `bandPeak` 共用 `THETA_DEG`
       const x = cx + Math.cos(a) * (rad + d)
       const y = cy + Math.sin(a) * (rad + d)
       const label = (n: Element): string => {
@@ -391,7 +400,7 @@ async function tagControl(
         stack: stack.map(label),
       }
     },
-    { cx: ball.cx, cy: ball.cy, rad: ball.radius, d: dx, bAttr: BACKDROP_ATTR, cAttr: CONTROL_ATTR },
+    { cx: ball.cx, cy: ball.cy, rad: ball.radius, d: dx, bAttr: BACKDROP_ATTR, cAttr: CONTROL_ATTR, theta: THETA_DEG },
   )
 }
 

@@ -54,8 +54,9 @@ export const NON_KIAI_AMPLITUDE_MULTIPLIER = 0.5
 
 /** 频谱环的**非 kiai 满幅包络**：直径 `diameter` 的 logo，振幅满格（1.0）、非 kiai 时条形伸出球边的长度（px）
  *  = `diameter × LOGO_BAR_RATIO × NON_KIAI_AMPLITUDE_MULTIPLIER`（D=48 时 ≈ 33.3）。kiai 满幅是它的
- *  `KIAI_AMPLITUDE_MULTIPLIER / NON_KIAI_AMPLITUDE_MULTIPLIER` = 2 倍。选歌页小 logo 按它让位（`SongSelect.svelte`
- *  `main` 样式注释），05b 视觉轮的 C1–C5 也从这里推 E（不写字面量）。 */
+ *  `KIAI_AMPLITUDE_MULTIPLIER / NON_KIAI_AMPLITUDE_MULTIPLIER` = 2 倍。05b 视觉轮的 C1–C5 从这里推 E（不写字面量）。
+ *  43c 起选歌页**不再按它让位**：logo 改到页脚右下的官方位置与官方尺寸（`songSelectLayout.ts`
+ *  `LOGO_BALL_UNITS`，`SongSelect.cs:78,785` + `ScreenFooter.cs:143-145`），与官方一样压在列表之上、不占版面。 */
 export function logoRingEnvelopePx(diameter: number): number {
   return diameter * LOGO_BAR_RATIO * NON_KIAI_AMPLITUDE_MULTIPLIER
 }

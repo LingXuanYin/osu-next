@@ -72,7 +72,8 @@
 // 它逐位复现了历史菜单基线 126/101/77/51/26）：
 //   · 方向 **54°**（屏幕角）：五个非零索引 [160,120,80,40,0] 在 5 轮里各点亮一条线，落点是
 //     `{198,270,342,54,126}` 五条**完全等价**的线。选 **54°** 是因为它两个 logo 都朝向屏幕内、
-//     采样点不出界（198° 对左上角的选歌页 logo 最外点会落到 x<0）。
+//     采样点不出界（198° 对左上角的选歌页 logo 最外点会落到 x<0）。43c 起仅主菜单；选歌页改用 270°，
+//     五条径向线等价（选歌页 logo 移到右下角页脚，见下面的 `SELECT_THETA_DEG`）。
 //   · 几何：**长条 + 暗区采样**：菜单 D=200 → 条长 150/130/110/90/70，采 R+60..R+140。
 //   · 口径：**峰值**（垂直于径向、步长 1 CSS px 的 5 个采样点里取最大值），不是 7px 带均值。
 //   · 预测：峰值口径下**每根满曝光 = 255 × 0.2 × 0.5 = 25.5 个色阶**。
@@ -105,13 +106,28 @@ type DecodedPng = ReturnType<typeof decodePng>
 /** 每根条形把底色加亮多少（三通道各 255 × 条形 opacity 0.2 × svg opacity 0.5）。 */
 const PER_BAR_FULL_CHANNEL = 255 * 0.2 * 0.5 // = 25.5
 
-/** 屏幕方向 54°（两 logo 共用）——推导见文件头注释。 */
+/** 屏幕方向 54°（主菜单梯子用）——推导见文件头注释。 */
 const THETA_DEG = 54
 const UX = Math.cos((THETA_DEG * Math.PI) / 180)
 const UY = Math.sin((THETA_DEG * Math.PI) / 180)
 /** 垂直于径向的单位向量。 */
 const TX = -UY
 const TY = UX
+
+/** 43c 号追加票：**选歌页**采样方向 原值 54° → 新值 270°（正上方）；主菜单仍是 54°（上面的 `THETA_DEG`）。
+ *  出处：43c 把选歌页 logo 挪到官方页脚 facade（中心 = 视口右下角向左 76、向上 36 单位，
+ *  `osu.Game/Screens/Footer/ScreenFooter.cs:143-145`），直径 0.4 × 0.94 × 460 单位（`SongSelect.cs:78,785`、
+ *  `OsuLogo.cs:42`，460 为代用值，见 `src/screens/songSelectLayout.ts` `LOGO_BALL_UNITS`）。1280×720 下球心
+ *  (1212.46, 688.01)、R = 76.85 ⇒ 旧方向 54° 的 r₀ = R+34 落在 (1277.62, 777.69)，出视口。探针只能点亮
+ *  5 条屏幕径向线（`270/342/54/126/198`，`LogoVisualiser.svelte` 探针注释），342 / 54 / 126 都出视口，198 斜穿
+ *  列表行；270° 的 r₀ = (1212.46, 577.16) 落在右列列表**空白处**（1 份谱面集夹具只占列表第一行）⇒
+ *  承托层 = `body`（透明的列表 / 列 / `main` 之下），与 43c 之前几何 B 下的承托层相同。5 条线几何等价，
+ *  所以只换方向、不换任何口径与门槛。 */
+const SELECT_THETA_DEG = 270
+const SUX = Math.cos((SELECT_THETA_DEG * Math.PI) / 180)
+const SUY = Math.sin((SELECT_THETA_DEG * Math.PI) / 180)
+const STX = -SUY
+const STY = SUX
 
 /** 主菜单「长条 + 暗区」几何 + 采样半径偏移（与 `.tmp/05b-r11-bexp.tmp.mjs` 的 MENU 逐字一致）。
  *  （修复轮 11 的 `select` 几何——36/31/26/22/17 采 R+14..R+34——随旧选歌页用例一起删除，见文件头。） */
@@ -259,7 +275,8 @@ async function iccMidGrayCheck(page: import('@playwright/test').Page): Promise<v
 // 修复轮 12：选歌页定半径测量（口径与理由见文件头「修复轮 12」一节）
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 定半径：`r₀ = R + 34`（与 d28-arms ⑤ 相同；该点在 `.ss-search` 内部）。 */
+/** 定半径：`r₀ = R + 34`（与 d28-arms ⑤ 相同）。43c 前该点在 `.ss-search` 内部；43c 起沿 270° 落在右列列表的空白处
+ *  （见 `SELECT_THETA_DEG`）。 */
 const SELECT_FIXED_R0_DX = 34
 /** 每根被点亮的条长 40 > 34 ⇒ 每根都伸过 r₀ ⇒ 采样点恰好叠 k 根。 */
 const SELECT_FIXED_BAR_LEN = 40
@@ -285,24 +302,25 @@ function lum(img: DecodedPng, px: number, py: number): number {
   return (r + g + b) / 3
 }
 
-/** 新口径：采样点 `(c + u·r)·dpr`（device px）处，沿垂直方向**逐 device px** 取 5 个像素（±2 device px）。 */
+/** 新口径：采样点 `(c + u·r)·dpr`（device px）处，沿垂直方向**逐 device px** 取 5 个像素（±2 device px）。
+ *  本函数与下面的 `cssBand` / `patchRange` 只服务选歌页用例 ⇒ 方向取 `SELECT_THETA_DEG`（43c）。 */
 function deviceBand(img: DecodedPng, ball: Ball, rCss: number, dpr: number): number[] {
-  const x = (ball.cx + UX * rCss) * dpr
-  const y = (ball.cy + UY * rCss) * dpr
-  return [-2, -1, 0, 1, 2].map((s) => lum(img, Math.round(x + TX * s), Math.round(y + TY * s)))
+  const x = (ball.cx + SUX * rCss) * dpr
+  const y = (ball.cy + SUY * rCss) * dpr
+  return [-2, -1, 0, 1, 2].map((s) => lum(img, Math.round(x + STX * s), Math.round(y + STY * s)))
 }
 
 /** 旧口径（修复轮 11 / d28-arms 现行）：步长 1 CSS px = dpr 个 device px。**只作诊断对照，不进判据。** */
 function cssBand(img: DecodedPng, ball: Ball, rCss: number, dpr: number): number[] {
   return [-2, -1, 0, 1, 2].map((s) =>
-    lum(img, Math.round((ball.cx + UX * rCss + TX * s) * dpr), Math.round((ball.cy + UY * rCss + TY * s) * dpr)),
+    lum(img, Math.round((ball.cx + SUX * rCss + STX * s) * dpr), Math.round((ball.cy + SUY * rCss + STY * s) * dpr)),
   )
 }
 
 /** 以采样点为中心、边长 `2·half+1` device px 的方块里读数的 [最小, 最大]。 */
 function patchRange(img: DecodedPng, ball: Ball, rCss: number, dpr: number, half: number): [number, number] {
-  const x0 = Math.round((ball.cx + UX * rCss) * dpr)
-  const y0 = Math.round((ball.cy + UY * rCss) * dpr)
+  const x0 = Math.round((ball.cx + SUX * rCss) * dpr)
+  const y0 = Math.round((ball.cy + SUY * rCss) * dpr)
   let lo = Infinity
   let hi = -Infinity
   for (let dy = -half; dy <= half; dy++) {
@@ -369,7 +387,7 @@ test('修复轮 12：选歌页小 logo 频谱条在定半径 R+34 上逐根满�
       const cls = String(el.className || '').split(' ')[0]
       return `${el.tagName.toLowerCase()}${cls ? '.' + cls : ''} bg=${getComputedStyle(el).backgroundColor}`
     },
-    { x: b.cx + UX * r0, y: b.cy + UY * r0 },
+    { x: b.cx + SUX * r0, y: b.cy + SUY * r0 },
   )
 
   const off0 = await shotWithBars(page, ZERO_BARS)
@@ -379,7 +397,7 @@ test('修复轮 12：选歌页小 logo 频谱条在定半径 R+34 上逐根满�
   const [wideLo, wideHi] = patchRange(off0, b, r0, dpr, 8) // 17×17 ≈ ±2 CSS px，旧口径的覆盖范围，只留档
   console.log(
     `\n[选歌页 定半径] r₀=R+${SELECT_FIXED_R0_DX}=${r0.toFixed(3)}px  dpr=${dpr}  球心=(${b.cx.toFixed(4)}, ${b.cy.toFixed(4)})` +
-      `  device px 小数相位=(${((b.cx + UX * r0) * dpr % 1).toFixed(3)}, ${((b.cy + UY * r0) * dpr % 1).toFixed(3)})` +
+      `  方向=${SELECT_THETA_DEG}°  device px 小数相位=(${((b.cx + SUX * r0) * dpr % 1).toFixed(3)}, ${((b.cy + SUY * r0) * dpr % 1).toFixed(3)})` +
       `\n    采样点命中 ${hit}；off 邻域 9×9 极差 ${(nearHi - nearLo).toFixed(2)}（${nearLo.toFixed(2)}..${nearHi.toFixed(2)}），` +
       `17×17 极差 ${(wideHi - wideLo).toFixed(2)}`,
   )
