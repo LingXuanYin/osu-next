@@ -16,6 +16,7 @@ import { test, expect } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { parseBeatmap } from '../src/beatmap/parser.ts'
 import { applyModsToBeatmap } from '../src/mods/applyModsToBeatmap.ts'
@@ -83,10 +84,12 @@ test('HR 只烤一次：选歌页选 HR 开局，游玩屏里圆圈的位置与�
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'bake-once.osz', mimeType: 'application/octet-stream', buffer: buildOsz() })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const hrChip = page.getByTestId('mod-chip-hr')
   await hrChip.click()
   await expect(hrChip).toHaveClass(/active/)
 
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()

@@ -33,6 +33,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, seekToTrackTime } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
@@ -160,6 +161,7 @@ async function startPlay(page: Page, label: string, setId: number, ar = 9): Prom
   await page.getByTestId('osz-file-input').setInputFiles({ name: `24e-${label.toLowerCase()}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -386,11 +388,13 @@ test('打头键规则（SG 反例）：被 SG 门拦下的按下不应该记 hea
   await page.getByTestId('osz-file-input').setInputFiles({ name: '24e-sg.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const gateChip = page.getByTestId('mod-chip-sg')
   await gateChip.click()
   await expect(gateChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()

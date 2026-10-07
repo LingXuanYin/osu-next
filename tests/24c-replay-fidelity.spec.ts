@@ -27,6 +27,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, waitUntilTrackTime } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
@@ -164,10 +165,12 @@ for (const sc of SCENARIOS) {
     const osz = buildOsz(buildOsu(sc.acr, sc.setId), `24c-replay-${sc.acr.toLowerCase()}.osu`, 12000)
     await page.getByTestId('osz-file-input').setInputFiles({ name: `24c-replay-${sc.acr.toLowerCase()}.osz`, mimeType: 'application/octet-stream', buffer: osz })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
+    await openSongSelectMods(page)
     const chip = page.getByTestId(`mod-chip-${sc.acr.toLowerCase()}`)
     await chip.click()
     await expect(chip).toHaveClass(/active/)
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+    await closeSongSelectMods(page)
     await page.getByTestId('start-difficulty').first().click()
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
     await waitForGameplayPlaying(page)

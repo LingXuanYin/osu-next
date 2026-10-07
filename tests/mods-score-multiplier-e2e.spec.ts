@@ -14,6 +14,7 @@ import { test, expect } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
@@ -84,6 +85,7 @@ async function playOnePerfectRound(page: import('@playwright/test').Page): Promi
 
   const startButton = page.getByTestId('start-difficulty').first()
   await expect(startButton).toBeVisible()
+  await closeSongSelectMods(page)
   await startButton.click()
 
   const stage = page.getByTestId('playfield-stage')
@@ -155,6 +157,7 @@ test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），�
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'dt.osz', mimeType: 'application/octet-stream', buffer: oszDt })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const dtChip = page.getByTestId('mod-chip-dt')
   await dtChip.click()
   await expect(dtChip).toHaveClass(/active/)

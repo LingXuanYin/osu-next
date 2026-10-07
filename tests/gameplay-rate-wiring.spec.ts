@@ -13,6 +13,7 @@ import { test, expect } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
@@ -130,7 +131,9 @@ test('mod 面板：选了 DT 再点 WU，DT 自动取消（23b 号票扩容后�
   const oszBuffer = buildRateFixtureOsz([{ x: 100, y: 100, timeMs: 1000 }], 'exclusion')
   await importAndOpenSongSelect(page, oszBuffer, 'exclusion')
 
+  await openSongSelectMods(page)
   const dtChip = page.getByTestId('mod-chip-dt')
+  await openSongSelectMods(page)
   const wuChip = page.getByTestId('mod-chip-wu')
   await expect(dtChip).toBeVisible()
   await expect(wuChip).toBeVisible()
@@ -164,9 +167,11 @@ test('DT：hitEvents 逐条记录 1.5，结算页 UR 与按 1.0 算的结果不�
   const oszBuffer = buildRateFixtureOsz(circles, 'dt-rate')
   await importAndOpenSongSelect(page, oszBuffer, 'dt-rate')
 
+  await openSongSelectMods(page)
   await page.getByTestId('mod-chip-dt').click()
   await expect(page.getByTestId('mod-chip-dt')).toHaveClass(/active/)
 
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -227,9 +232,11 @@ test('Wind Up：同一局里前后两次判定记录到的 gameplayRate 不同�
   const oszBuffer = buildRateFixtureOsz(circles, 'wu-rate')
   await importAndOpenSongSelect(page, oszBuffer, 'wu-rate')
 
+  await openSongSelectMods(page)
   await page.getByTestId('mod-chip-wu').click()
   await expect(page.getByTestId('mod-chip-wu')).toHaveClass(/active/)
 
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -274,9 +281,11 @@ test('Accuracy Challenge：连续不点（全部自动 miss）触发失败演出
   const oszBuffer = buildRateFixtureOsz(circles, 'ac-fail')
   await importAndOpenSongSelect(page, oszBuffer, 'ac-fail')
 
+  await openSongSelectMods(page)
   await page.getByTestId('mod-chip-ac').click()
   await expect(page.getByTestId('mod-chip-ac')).toHaveClass(/active/)
 
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
 

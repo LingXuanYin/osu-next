@@ -27,6 +27,10 @@
     expanded?: boolean
     /** `false` = 纯展示（选歌页挂件），不渲染成 `<button>`、不接收点击/键盘事件。 */
     interactive?: boolean
+    /** Disables activation while a screen has no valid current action. */
+    disabled?: boolean
+    /** Screen-specific accessible name; the main menu keeps its existing default. */
+    ariaLabel?: string
     onActivate?: () => void
     /** beatSync 节拍来源：没有相关谱面时传 `null`，本组件退回静息心跳（CLAUDE.md「界面不允许彻底
      *  静止」）；有点唱机曲目在播时传 `jukebox.beatSyncSource()` 的返回值。 */
@@ -36,7 +40,7 @@
      *  不传时两边都退回 `LogoVisualiser` 自己的默认基准值）。 */
     visualiserAlpha?: number
   }
-  let { diameter, expanded = false, interactive = true, onActivate, getBeatSyncSource = () => null, visualiserAlpha }: Props = $props()
+  let { diameter, expanded = false, interactive = true, disabled = false, ariaLabel = 'osu! logo，点击展开或收起菜单', onActivate, getBeatSyncSource = () => null, visualiserAlpha }: Props = $props()
 
   let flashFiring = $state(false)
   let impactFiring = $state(false)
@@ -82,6 +86,7 @@
   }
 
   function handleActivate(): void {
+    if (disabled) return
     fireFlash()
     onActivate?.()
   }
@@ -111,7 +116,8 @@
       bind:this={buttonEl}
       onclick={handleActivate}
       onkeydown={handleKeydown}
-      aria-label="osu! logo，点击展开或收起菜单"
+      aria-label={ariaLabel}
+      disabled={disabled}
       data-testid="menu-logo"
     >
       <span class="menu-logo-ripple" aria-hidden="true"></span>
@@ -139,6 +145,8 @@
   .menu-logo-wrap.is-expanded {
     transform: scale(0.5);
   }
+
+  button.menu-logo { pointer-events: auto; }
 
   .menu-logo {
     position: absolute;
@@ -169,6 +177,10 @@
       var(--shadow-inset-highlight),
       0 0 calc(40px * var(--menu-logo-glow-scale, 1)) hsl(var(--accent-h, 268) 70% 55% / 0.35),
       0 0 calc(90px * var(--menu-logo-glow-scale, 1)) hsl(var(--accent-h, 268) 70% 50% / 0.22);
+  }
+
+  .menu-logo:disabled {
+    cursor: default;
   }
 
   div.menu-logo {

@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { parseBeatmap } from '../beatmap/parser.ts'
+import { buildSongSelectDetails, formatSongLength, formatSongBpm, roundDisplayValue, songSelectDisplayAttributes } from './songSelectDetails.ts'
+
+function map(mode: number, objects: string, timings = '0,500,4,2,0,50,1,0', events = '') {
+  return parseBeatmap(`osu file format v14
+[General]
+Mode:${mode}
+AudioFilename:audio.wav
+[Metadata]
+Title:43d local summary
+Artist:43d
+Creator:43d
+Version:Test
+Source:Local source
+Tags:local summary
+[Difficulty]
+CircleSize:4
+ApproachRate:9
+OverallDifficulty:5
+HPDrainRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+[Events]
+${events}
+[TimingPoints]
+${timings}
+[HitObjects]
+${objects}
+`)
+}
+
+test('playable length uses the latest end, including concurrent holds; drain subtracts breaks', () => {
+  const summary = buildSongSelectDetails(map(3, '64,192,1000,128,0,5000:0:0:0:0:\n192,192,2000,1,0,0:0:0:0:', undefined, '2,2500,3500'))
+  assert.equal(summary.lengthMs, 4000)
+  assert.equal(summary.drainLengthMs, 3000)
+  assert.deepEqual(summary.objectStats, [{ label: '音符', value: 1 }, { label: '长条', value: 1 }])
+  assert.equal(summary.source, 'Local source')
+})
+
+test('slider duration includes every span and top-level catch stats exclude nested droplets', () => {
+  const summary = buildSongSelectDetails(map(2, '100,100,1000,2,0,L|240:100,2,140\n200,200,1200,1,0,0:0:0:0:'))
+  assert.equal(summary.lengthMs, 1000)
+  assert.deepEqual(summary.objectStats, [{ label: '水果', value: 1 }, { label: '果汁流', value: 1 }, { label: '香蕉雨', value: 0 }])
+})
+
+test('mostly BPM uses duration rather than an arithmetic mean and applies rate before rounding', () => {
+  const summary = buildSongSelectDetails(map(0, '100,100,0,1,0,0:0:0:0:\n200,200,4000,1,0,0:0:0:0:', '0,500,4,2,0,50,1,0\n1000,1000,4,2,0,50,1,0'))
+  assert.equal(summary.bpmMin, 60)
+  assert.equal(summary.bpmMax, 120)
+  assert.equal(summary.bpmCommon, 60)
+  assert.equal(formatSongBpm(summary, 1.5), '90–180（主要 90）')
+})
+
+test('duration/BPM rounding preserves C# midpoint-to-even', () => {
+  assert.deepEqual([roundDisplayValue(2.5), roundDisplayValue(3.5), roundDisplayValue(-2.5)], [2, 4, -2])
+  assert.equal(formatSongLength(2500), '0:02')
+  assert.equal(formatSongLength(5000, 2), '0:02')
+})
+
+test('mode fields and taiko SS describe gameplay scalar changes rather than audio rate', () => {
+  const stats = { cs: 4, ar: 9, od: 5, hp: 5 }
+  assert.deepEqual(songSelectDisplayAttributes('catch', stats, stats, []).map((field) => field.label), ['CS', 'AR', 'HP'])
+  assert.deepEqual(songSelectDisplayAttributes('mania', stats, stats, []).map((field) => field.label), ['KC', 'OD', 'HP'])
+  assert.equal(songSelectDisplayAttributes('taiko', stats, stats, ['DT']).find((field) => field.label === 'SS')?.value, 1)
+  assert.equal(songSelectDisplayAttributes('taiko', stats, stats, ['HR']).find((field) => field.label === 'SS')?.value, 1.4 * 4 / 3)
+})
