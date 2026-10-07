@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseBeatmap } from '../beatmap/parser.ts'
-import { buildSongSelectDetails, formatSongLength, formatSongBpm, formatStatValue, roundDisplayValue, songSelectDisplayAttributes } from './songSelectDetails.ts'
+import { buildSongSelectDetails, formatScoreMultiplier, formatSongLength, formatSongBpm, formatStatValue, roundDisplayValue, scoreMultiplierForMods, songSelectDisplayAttributes } from './songSelectDetails.ts'
 
 function map(mode: number, objects: string, timings = '0,500,4,2,0,50,1,0', events = '') {
   return parseBeatmap(`osu file format v14
@@ -77,4 +77,23 @@ test('mode fields and taiko SS describe gameplay scalar changes rather than audi
   assert.deepEqual(songSelectDisplayAttributes('mania', stats, stats, []).map((field) => field.label), ['KC', 'OD', 'HP'])
   assert.equal(songSelectDisplayAttributes('taiko', stats, stats, ['DT']).find((field) => field.label === 'SS')?.value, 1)
   assert.equal(songSelectDisplayAttributes('taiko', stats, stats, ['HR']).find((field) => field.label === 'SS')?.value, 1.4 * 4 / 3)
+})
+
+test('score multiplier text follows ModUtils.FormatScoreMultiplier, not toFixed', () => {
+  // 官方 `ModUtils.cs:272-281`：>1 先 `Math.Ceiling(Math.Round(x * 100, 4)) / 100`，
+  // 否则 `Math.Floor(...)`，最后 `"0.00x"`。向上取整这一步是给 1.12 × 1.06 这类乘积用的：
+  // 浮点乘积 1.1872000000000001 若不先按四位舍入，`Math.ceil(x * 100)` 会取到 119。
+  assert.equal(formatScoreMultiplier(1.09), '1.09x')
+  assert.equal(formatScoreMultiplier(0.8), '0.80x')
+  assert.equal(formatScoreMultiplier(1), '1.00x')
+  assert.equal(formatScoreMultiplier(1.12 * 1.06), '1.19x')
+  assert.equal(formatScoreMultiplier(0.5 * 0.8), '0.40x')
+})
+
+test('score multiplier uses the mode calculator and the un-modded difficulty', () => {
+  const stats = { cs: 4, ar: 9, od: 5, hp: 5 }
+  // osu 的 `OsuScoreMultiplierCalculator` 里 HR 是恒定 1.09（`modScoreMultiplier.ts:112`）；
+  // 一个 mod 都不选时引擎直接返回 1（`scoreMultiplier.ts:89`）。
+  assert.equal(scoreMultiplierForMods('osu', stats, ['HR']), 1.09)
+  assert.equal(scoreMultiplierForMods('osu', stats, []), 1)
 })

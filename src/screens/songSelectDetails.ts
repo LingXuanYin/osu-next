@@ -6,7 +6,8 @@ import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
 import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
 import { convertTaikoBeatmap } from '../modes/taiko/convert.ts'
 import { totalColumnsFromCircleSize } from '../modes/mania/columns.ts'
-import type { DifficultyStats } from './songSelectMods.ts'
+import { modeShowsOverallDifficulty, type DifficultyStats } from './songSelectMods.ts'
+import { CatchScoreMultiplierCalculator, ManiaScoreMultiplierCalculator, OsuScoreMultiplierCalculator, TaikoScoreMultiplierCalculator } from '../scoring/modScoreMultiplier.ts'
 
 export interface SongSelectDetailsSnapshot {
   source: string
@@ -148,7 +149,53 @@ export function songSelectDisplayAttributes(mode: RulesetId, raw: DifficultyStat
   return [
     attribute('CS', adjusted.cs, raw.cs),
     attribute('AR', adjusted.ar, raw.ar),
-    ...(mode === 'catch' ? [] : [attribute('OD', adjusted.od, raw.od)]),
+    ...(modeShowsOverallDifficulty(mode) ? [attribute('OD', adjusted.od, raw.od)] : []),
     attribute('HP', adjusted.hp, raw.hp),
   ]
+}
+
+/** C# `Math.Round(value, 4)`：保留四位小数，且**中点到偶**（不是 `toFixed` 的远离零）。
+ *  `Math.round` 对正数是"中点向上"，等价于远离零、与 C# 不一致，所以这里显式处理中点——
+ *  `ModUtils.FormatScoreMultiplier` 的两位小数结果直接受这一步影响（`1.12 * 1.06` 的乘积在
+ *  浮点里是 `1.1872000000000001`，四舍五入到四位仍是 `1.1872`，再 `Math.ceil(118.72)/100` 才是
+ *  `1.19`；少了这个前置舍入，`Math.ceil` 会把浮点尾巴放大成多一分钱）。 */
+function roundTo4(value: number): number {
+  const scaled = value * 10000
+  const floor = Math.floor(scaled)
+  const remainder = scaled - floor
+  if (remainder < 0.5) return floor / 10000
+  if (remainder > 0.5) return (floor + 1) / 10000
+  return (floor % 2 === 0 ? floor : floor + 1) / 10000
+}
+
+/** 官方 `ModUtils.cs:272-281` `FormatScoreMultiplier`：先按"是否大于 1"决定取整方向
+ *  （`>1` 用 `Math.Ceiling`、其余用 `Math.Floor`，都是先 `Math.Round(x * 100, 4)` 再除以 100），
+ *  最后按 `"0.00x"` 格式化——固定两位小数，带 `x` 后缀。 */
+export function formatScoreMultiplier(value: number): string {
+  const rounded = roundTo4(value * 100)
+  const fixed = (value > 1 ? Math.ceil(rounded) : Math.floor(rounded)) / 100
+  return `${fixed.toFixed(2)}x`
+}
+
+/** 官方 `FooterButtonMods.cs:252-254`：用当前难度所属模式的计算器 + 该难度的**未应用 mod
+ *  原始难度**（`beatmap.Value.BeatmapInfo.Difficulty`，即 `difficultyWithoutMods`）算出总分倍率。
+ *  字段映射同理：官方 `IBeatmapDifficultyInfo` 的 `DrainRate` 对应本仓 `DifficultyStats.hp`
+ *  （本仓 `DifficultyStats` 只有 `cs`/`ar`/`od`/`hp` 四个字段，没有 `hpDrainRate`）。 */
+export function scoreMultiplierForMods(mode: RulesetId, rawDifficulty: DifficultyStats, mods: readonly string[]): number {
+  const context = {
+    difficultyWithoutMods: {
+      circleSize: rawDifficulty.cs,
+      approachRate: rawDifficulty.ar,
+      overallDifficulty: rawDifficulty.od,
+      drainRate: rawDifficulty.hp,
+    },
+  }
+  const calculator = mode === 'taiko'
+    ? new TaikoScoreMultiplierCalculator(context)
+    : mode === 'catch'
+      ? new CatchScoreMultiplierCalculator(context)
+      : mode === 'mania'
+        ? new ManiaScoreMultiplierCalculator(context)
+        : new OsuScoreMultiplierCalculator(context)
+  return calculator.calculateFor(mods.map((acronym) => ({ acronym })))
 }

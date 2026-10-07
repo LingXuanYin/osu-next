@@ -316,6 +316,27 @@ export async function loadOszNarrow(fileData: ArrayBuffer, options: LoadOszOptio
   return { files, difficulties }
 }
 
+/**
+ * 只取**一个**难度：从归档里挑出名字（忽略大小写与斜杠方向，同 `getArchiveFile`）等于
+ * `difficultyFilename` 的那一个 `.osu` 条目解压并解析，其余条目——包括同一份归档里另外几个
+ * `.osu`、以及音频/背景等资源——一个字节都不 inflate。找不到该难度时返回 `null`。
+ *
+ * 43d R6a（第 11 条）：选歌页详情区此前对每次选中都调 `loadOszNarrow`，那会把整份归档里
+ * **每一个** `.osu` 都解析一遍（外加解压全部被引用的背景与音频）——而详情只描述当前选中的
+ * 那一个难度，多出来的解析既有代价又没有任何消费方。这里复用 `unzipChunked`（同样分块 +
+ * 让出，窄路径也有 `LOAD_OSZ_CHUNK_BYTES` 的保护）而不是 `unzipSync`。
+ *
+ * 与 `DifficultyHandle.load()` 一样**刻意不 memoize**：调用方需要结果活得更久就自己持有。
+ */
+export async function loadOszDifficulty(fileData: ArrayBuffer, difficultyFilename: string): Promise<Beatmap | null> {
+  const target = normalizeArchiveName(difficultyFilename)
+  const unzipped = await unzipChunked(new Uint8Array(fileData), (name) => normalizeArchiveName(name) === target)
+  const entry = Object.entries(unzipped)[0]
+  if (!entry) return null
+  await yieldToEventLoop()
+  return parseBeatmap(new TextDecoder('utf-8').decode(entry[1]))
+}
+
 /** 按归档内相对路径查找一个文件的原始字节，忽略大小写与斜杠方向差异（引用它的 .osu 字段与实际
  *  归档条目名有时大小写或分隔符不一致）。 */
 export function getArchiveFile(archive: BeatmapArchive, filename: string): Uint8Array | undefined {
