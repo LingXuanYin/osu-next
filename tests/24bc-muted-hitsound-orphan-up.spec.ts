@@ -27,6 +27,7 @@ import { test, expect } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame, waitUntilTrackTime as waitUntilTrackTimeReal } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
@@ -206,11 +207,13 @@ test('osu MU: 打击音总线增益随连击变化（真实点击），节拍器
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'mu2.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -337,11 +340,13 @@ test('osu MU: 连击上升后打击音总线增益读数等于官方公式绝对
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'mu3.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -420,11 +425,13 @@ test('osu SG: 重叠按键——被门拦下的按下不需要，随后合并发
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'sg-orphan.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const sgChip = page.getByTestId('mod-chip-sg')
   await sgChip.click()
   await expect(sgChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()

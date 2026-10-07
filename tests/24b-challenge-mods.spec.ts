@@ -16,6 +16,7 @@ import { test, expect } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import {
   waitForGameplayPlaying,
@@ -158,11 +159,13 @@ test('osu AL: 同键连按第二下被拦（判 Miss），换键那一对放行�
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'al.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const alChip = page.getByTestId('mod-chip-al')
   await alChip.click()
   await expect(alChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -219,11 +222,13 @@ test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'ap.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const apChip = page.getByTestId('mod-chip-ap')
   await apChip.click()
   await expect(apChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -328,11 +333,13 @@ test('osu MU: 连击上升后音乐增益读数等于官方公式绝对值 1 - c
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'mu.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -444,11 +451,13 @@ ${objects}
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'taiko-sg.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const sgChip = page.getByTestId('mod-chip-sg')
   await sgChip.click()
   await expect(sgChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -490,9 +499,11 @@ ${objects}
     // `playCirclesPreciselyUntilTimedIn()` 头注释「beforeRestartClick」段：整局重开会让 SongSelect
     // 的 activeMods 回到空——没有这个回调，第 2 次尝试会在 SG 根本没开的状态下打这条谱面。
     beforeRestartClick: async (p) => {
+      await openSongSelectMods(p)
       const chip = p.getByTestId('mod-chip-sg')
       await chip.click()
       await expect(chip).toHaveClass(/active/)
+      await closeSongSelectMods(p)
     },
   })
 
@@ -527,11 +538,13 @@ test('osu SG: 同键连按放行（非 Miss），换键那一下被拦（判 Mis
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'sg.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const sgChip = page.getByTestId('mod-chip-sg')
   await sgChip.click()
   await expect(sgChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()

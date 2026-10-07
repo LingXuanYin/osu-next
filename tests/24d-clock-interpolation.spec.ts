@@ -49,6 +49,7 @@ import { test, expect } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, waitUntilTrackTime as waitUntilTrackTimeReal } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
@@ -150,11 +151,13 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'clock24d.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -376,6 +379,7 @@ test('osu：判定读时钟的量化实测——页面内用 performance.now() �
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -760,11 +764,13 @@ test('osu MU：节拍器真正排定的 AudioBufferSourceNode.start(when) 与这
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'precision24d.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -919,6 +925,7 @@ test('D13 修复锁定：同一页面刷新后，第一局与第二局的"生产
 
   async function playOnceAndSampleMean(): Promise<{ mean: number; n: number }> {
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+    await closeSongSelectMods(page)
     await page.getByTestId('start-difficulty').first().click()
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
     await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -1117,11 +1124,13 @@ test('MU 节拍器：暂停之后不应该再响任何一声（真实构造 deco
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'pauseguard24d.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -1202,11 +1211,13 @@ test('MU 节拍器：暂停恰好撞上已排未响的一拍——恢复播放�
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'resumeguard24d.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -1342,11 +1353,13 @@ test('D-A 回归：暂停精确落在节拍器点击"已起播、还没被听到
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'daguard24d.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -1451,11 +1464,13 @@ test('D-A 反面验证：seek 回退与重开之后，节拍器不会被误留�
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'daseek24d.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -1616,14 +1631,17 @@ async function dbLatencyProbe(page: import('@playwright/test').Page, modChip: 'a
   await page.getByTestId('osz-file-input').setInputFiles({ name: `dblat24d-${modChip}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
+  await openSongSelectMods(page)
   const rateChip = page.getByTestId(`mod-chip-${modChip}`)
   await rateChip.click()
   await expect(rateChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -1805,14 +1823,17 @@ test('osu MU+DT：beatLength≈214（280BPM）快节奏下节拍器不丢拍（�
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'fast280dt24d.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
+  await openSongSelectMods(page)
   const dtChip = page.getByTestId('mod-chip-dt')
   await dtChip.click()
   await expect(dtChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -1910,14 +1931,17 @@ async function runAbsoluteCountRateModRegression(page: import('@playwright/test'
   await page.getByTestId('osz-file-input').setInputFiles({ name: opts.fixtureName.replace(/\.osu$/, '.osz'), mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
+  await openSongSelectMods(page)
   const rateChip = page.getByTestId(`mod-chip-${opts.modChip}`)
   await rateChip.click()
   await expect(rateChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
@@ -2008,11 +2032,13 @@ test('MU 重开卡死回归（核实第 5 轮既有缺陷）：连击音量曲�
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'murestart24d.osz', mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+  await openSongSelectMods(page)
   const muChip = page.getByTestId('mod-chip-mu')
   await muChip.click()
   await expect(muChip).toHaveClass(/active/)
 
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+  await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
