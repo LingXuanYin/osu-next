@@ -2,7 +2,7 @@
 // BeatmapTitleWedge.cs:265-284 (length/BPM), Beatmap.cs:80-115 (most common beat length),
 // IBeatmap.cs:157-162,179,189-207 (playable bounds/drain), Ruleset.cs:427-435 and mode overrides.
 import type { Beatmap, HitObject, RulesetId } from '../beatmap/types.ts'
-import { computeSliderGeometry } from '../beatmap/sliderPath.ts'
+import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
 import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
 import { convertTaikoBeatmap } from '../modes/taiko/convert.ts'
 import { totalColumnsFromCircleSize } from '../modes/mania/columns.ts'
@@ -28,9 +28,21 @@ export function roundDisplayValue(value: number): number {
   return floor % 2 === 0 ? floor : floor + 1
 }
 
+/** Official `BeatmapTitleWedge.cs:271-280`: the milliseconds are rounded first (C# midpoint-to-even,
+ *  same as `roundDisplayValue`), then handed to `TimeDisplayExtensions.ToFormattedDuration`
+ *  (`TimeDisplayExtensions.cs:43-52`): whole seconds are truncated, and hours/days are omitted while
+ *  zero, each displayed part zero-padded to two digits. */
 export function formatSongLength(milliseconds: number, rate = 1): string {
-  const seconds = roundDisplayValue(milliseconds / 1000 / rate)
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  const ms = Math.max(0, roundDisplayValue(milliseconds / rate))
+  const total = Math.floor(ms / 1000)
+  const seconds = total % 60
+  const minutes = Math.floor(total / 60) % 60
+  const hours = Math.floor(total / 3600) % 24
+  const days = Math.floor(total / 86400)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  if (days >= 1) return `${pad(days)}:${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+  if (total >= 3600) return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+  return `${pad(minutes)}:${pad(seconds)}`
 }
 
 export function formatSongBpm(snapshot: SongSelectDetailsSnapshot, rate = 1): string {
@@ -44,15 +56,10 @@ export function formatSongBpm(snapshot: SongSelectDetailsSnapshot, rate = 1): st
 function objectEnd(beatmap: Beatmap, object: HitObject): number {
   if (object.kind === 'maniaHold' || object.kind === 'spinner') return object.endTime
   if (object.kind !== 'slider') return object.time
-  // Same native osu/catch legacy slider timing as the existing object model; no ticks/stacking needed.
-  const distance = computeSliderGeometry(object.controlPoints, object.expectedDistance).distance
-  const timing = beatmap.controlPoints.timingPointAt(object.time)
-  const sv = beatmap.controlPoints.difficultyPointAt(object.time).sliderVelocity
-  const svBeatLength = -100 / sv
-  const multiplier = svBeatLength < 0 ? Math.min(1000, Math.max(10, Math.fround(-svBeatLength))) / 100 : 1
-  const velocity = 100 * beatmap.difficulty.sliderMultiplier / (timing.beatLength * multiplier)
-  const spans = Math.abs(distance) < 1e-7 ? 1 : Math.max(1, object.slides)
-  return velocity > 0 && Number.isFinite(velocity) ? object.time + spans * distance / velocity : object.time
+  // Reuse the shared model instead of a second copy of the formula: `buildSliderModel` already
+  // implements the native osu/catch legacy slider timing (`LegacyRulesetExtensions`
+  // precision-adjusted beat length), and catch juice streams use that same duration.
+  return buildSliderModel(beatmap, object).endTime
 }
 
 export function buildSongSelectDetails(beatmap: Beatmap): SongSelectDetailsSnapshot {

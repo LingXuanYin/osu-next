@@ -55,8 +55,11 @@ test('mostly BPM uses duration rather than an arithmetic mean and applies rate b
 
 test('duration/BPM rounding preserves C# midpoint-to-even', () => {
   assert.deepEqual([roundDisplayValue(2.5), roundDisplayValue(3.5), roundDisplayValue(-2.5)], [2, 4, -2])
-  assert.equal(formatSongLength(2500), '0:02')
-  assert.equal(formatSongLength(5000, 2), '0:02')
+  assert.equal(formatSongLength(2500), '00:02')
+  assert.equal(formatSongLength(2999), '00:02')
+  assert.equal(formatSongLength(5000, 2), '00:02')
+  assert.equal(formatSongLength(61_000), '01:01')
+  assert.equal(formatSongLength(3_600_000), '01:00:00')
 })
 
 test('mode fields and taiko SS describe gameplay scalar changes rather than audio rate', () => {
