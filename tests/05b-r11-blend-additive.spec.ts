@@ -367,7 +367,7 @@ test('修复轮 12：选歌页小 logo 频谱条在定半径 R+34 上逐根满�
   // 探针缺席时 `?.()` 会静默跳过 ⇒ 所有 Δ 恒为 0；先确认它在。
   expect(await page.evaluate(() => typeof window.__owVisualiserProbeBars), '探针 __owVisualiserProbeBars 不在').toBe('function')
 
-  const sel = '[data-testid="song-select-logo"] [data-testid="menu-logo-facade"]'
+  const sel = '[data-testid="song-select-logo"] [data-testid="menu-logo"]'
   const ball = await page.evaluate((s) => {
     const el = document.querySelector(s)
     if (!el) return null

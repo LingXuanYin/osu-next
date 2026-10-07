@@ -219,8 +219,8 @@ async function freezeAndNeutralize(page: import('@playwright/test').Page): Promi
   await page.waitForTimeout(150)
 }
 
-/** 选歌页小 logo 的隔离组（`MenuLogo.svelte` 的 `data-testid="menu-logo-facade"` 是球本体所在元素）。 */
-const SELECT_FACADE = '[data-testid="song-select-logo"] [data-testid="menu-logo-facade"]'
+/** 选歌页小 logo 的隔离组：43d 起选歌页 logo 可点，球本体是 `MenuLogo.svelte` 的 `<button data-testid="menu-logo">`（此前是 `menu-logo-facade` div，几何同为 `.menu-logo`）。 */
+const SELECT_FACADE = '[data-testid="song-select-logo"] [data-testid="menu-logo"]'
 
 async function ballOf(page: import('@playwright/test').Page, sel: string): Promise<Ball> {
   const ball = await page.evaluate((s) => {

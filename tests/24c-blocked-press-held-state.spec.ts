@@ -40,6 +40,7 @@ import { test, expect } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, seekToTrackTime } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
@@ -150,11 +151,13 @@ for (const scenario of [
     await page.getByTestId('osz-file-input').setInputFiles({ name: `24c-${scenario.gateAcronym.toLowerCase()}.osz`, mimeType: 'application/octet-stream', buffer: osz })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 
+    await openSongSelectMods(page)
     const gateChip = page.getByTestId(`mod-chip-${scenario.gateAcronym.toLowerCase()}`)
     await gateChip.click()
     await expect(gateChip).toHaveClass(/active/)
 
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+    await closeSongSelectMods(page)
     await page.getByTestId('start-difficulty').first().click()
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
     await expect(page.getByTestId('hud-health')).toBeVisible()

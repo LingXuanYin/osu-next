@@ -9,13 +9,13 @@
  *      （每次调用返回不同的对象引用）。
  *   3. 坏 .osu 或坏难度不中断整包导入——一个难度解析失败，其余难度仍然正常出现在结果里。
  * 另外覆盖：星级计算器是可选注入依赖（缺省不阻塞、抛错不阻塞）、`loadOszNarrow` 只解压
- * .osu/.osb/被引用的背景音频而跳过视频与未被引用的 storyboard 贴图、`getArchiveFile` 的
- * 大小写/斜杠归一化查找。
+ * .osu/.osb/被引用的背景音频而跳过视频与未被引用的 storyboard 贴图、`loadOszDifficulty`
+ * 只解析点名的那一个难度（43d R6a 第 11 条）、`getArchiveFile` 的大小写/斜杠归一化查找。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { zipSync } from 'fflate'
-import { loadOsz, loadOszNarrow, getArchiveFile, LOAD_OSZ_CHUNK_BYTES } from './osz.ts'
+import { loadOsz, loadOszDifficulty, loadOszNarrow, getArchiveFile, LOAD_OSZ_CHUNK_BYTES } from './osz.ts'
 
 const encoder = new TextEncoder()
 
@@ -265,4 +265,27 @@ test('loadOszNarrow: 只解压 .osu/.osb 与被引用的背景音频，视频与
 test('getArchiveFile: 大小写与反斜杠差异不影响查找', async () => {
   const archive = await loadOsz(zipSync({ 'Sub\\BG.JPG': new Uint8Array([1, 2, 3]) }).buffer as ArrayBuffer)
   assert.deepEqual(getArchiveFile(archive, 'sub/bg.jpg'), new Uint8Array([1, 2, 3]))
+})
+
+test('loadOszDifficulty: 只解析点名的那个难度，找不到时返回 null', async () => {
+  // 归档里同时有两个难度与一个 4KB 的假音频：点名 `hard.osu` 时另外两个条目一个字节都不该被
+  // inflate（这条精简路径的存在意义就是不必为"看详情"解压整包）。
+  const zip = zipSync({
+    'easy.osu': validOsu({ version: 'Easy' }),
+    'hard.osu': validOsu({ version: 'Hard' }),
+    'audio.mp3': new Uint8Array(4096),
+  })
+
+  const hard = await loadOszDifficulty(zip.buffer as ArrayBuffer, 'hard.osu')
+  // 返回的是**解析后的 Beatmap**（不是 `loadOszNarrow` 的 meta 快照），所以这里能读到
+  // hitObjects；`Version` 用来确认取到的确实是点名的那一个，而不是归档里的第一个 `.osu`。
+  assert.ok(hard)
+  assert.equal(hard.metadata.version, 'Hard')
+  assert.equal(hard.hitObjects.length, 2)
+  assert.equal(hard.general.mode, 'osu')
+
+  // 归档里没有这个名字的难度：返回 null，而不是随便给一个。
+  assert.equal(await loadOszDifficulty(zip.buffer as ArrayBuffer, 'extra.osu'), null)
+  // 大小写/斜杠方向归一化与 `getArchiveFile` 是同一套规则。
+  assert.equal((await loadOszDifficulty(zip.buffer as ArrayBuffer, 'HARD.OSU'))?.metadata.version, 'Hard')
 })
