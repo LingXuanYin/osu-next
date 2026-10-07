@@ -19,6 +19,15 @@ export interface SongSelectDetailsSnapshot {
   objectStats: readonly { label: string; value: number }[]
 }
 
+/** Official `BeatmapTitleWedge.StatisticDifficulty.cs:158`: the difficulty readout is
+ *  `value.AdjustedValue.ToLocalisableString("0.##")` — at most two decimals, trailing zeros and a
+ *  bare trailing decimal point dropped ("4" / "5.2" / "1.87"), never the old fixed "8.00" padding.
+ *  JS `toFixed(2)` supplies the same rounding-then-truncation text the C# format string produces;
+ *  `Number(...)` on top of it does the trailing-zero removal. */
+export function formatStatValue(value: number): string {
+  return `${Number(value.toFixed(2))}`
+}
+
 /** C# Math.Round(double), including midpoint-to-even. */
 export function roundDisplayValue(value: number): number {
   const floor = Math.floor(value)

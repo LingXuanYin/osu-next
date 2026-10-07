@@ -14,6 +14,11 @@
 // 四项用 `expect.soft` 各自报告——拔线对照（把两处背景恢复原值）时能看到四项**分别**变红。
 //
 // ⚠️ 本机不跑浏览器（CLAUDE.md），本文件在云 GPU 服务器的槽位里跑。夹具现场合成，不含任何真实社区谱面。
+//
+// 43d R2 迁移：激活标签不再是渐变背景。leader 看图第 1 条把 `.ss-tab` 改成官方的**纯文字**形态
+// （`WedgeSelector`：药丸背景、边框、固定宽全删，只剩 16px 文字），所以 `--accent-subtle` 当背景
+// 的那段缺陷不再存在于标签上，仪器给出的 `gradient` 是 `null`、读数改为「文字 vs 它身后第一层
+// 不透明背景」。断言本身、两个视口、四项覆盖都没动——上游的走链结果自动跟着改口径。
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'

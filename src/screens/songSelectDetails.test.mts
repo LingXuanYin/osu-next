@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseBeatmap } from '../beatmap/parser.ts'
-import { buildSongSelectDetails, formatSongLength, formatSongBpm, roundDisplayValue, songSelectDisplayAttributes } from './songSelectDetails.ts'
+import { buildSongSelectDetails, formatSongLength, formatSongBpm, formatStatValue, roundDisplayValue, songSelectDisplayAttributes } from './songSelectDetails.ts'
 
 function map(mode: number, objects: string, timings = '0,500,4,2,0,50,1,0', events = '') {
   return parseBeatmap(`osu file format v14
@@ -60,6 +60,15 @@ test('duration/BPM rounding preserves C# midpoint-to-even', () => {
   assert.equal(formatSongLength(5000, 2), '00:02')
   assert.equal(formatSongLength(61_000), '01:01')
   assert.equal(formatSongLength(3_600_000), '01:00:00')
+})
+
+test('difficulty readouts use the official "0.##" format, not fixed two decimals', () => {
+  // 官方 `BeatmapTitleWedge.StatisticDifficulty.cs:158` 的 `ToLocalisableString("0.##")`：
+  // 最多两位小数，末尾的 0 与孤立的小数点都去掉——不是把 `8.00` 截成 `8.00`。
+  assert.equal(formatStatValue(4), '4')
+  assert.equal(formatStatValue(5.2), '5.2')
+  assert.equal(formatStatValue(10), '10')
+  assert.equal(formatStatValue(1.8666), '1.87')
 })
 
 test('mode fields and taiko SS describe gameplay scalar changes rather than audio rate', () => {
