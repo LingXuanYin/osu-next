@@ -26,6 +26,19 @@
 
 3. **字号**。官方标题 `size: 24, Light, italics`，艺术家 `size: 16`（比例 3:2）；两行间距 `Vector2(0, 3)`。我方标题 `1.1rem`（= 17.6px），艺术家 `var(--font-size-caption1)`。绝对值不必照抄（那是像素），但 **3:2 这个比例应当保留**，经本项目自己的字号刻度换算。间距 3px 同理会经间距刻度换算。
 
+## 范围追加（2026-10-13，leader；DEBTS D97）
+
+4. **按钮区离开 Initial 时的 150 ms 延迟**。
+   - 官方：`ButtonSystem.cs:441` 写的是 `using (buttonArea.BeginDelayedSequence(lastState == ButtonSystemState.Initial ? 150 : 0))`，把按钮区和各 `MainMenuButton` 的状态切换推迟 150 ms；从其他状态切换时不延迟。
+   - 我方：点击 logo 后大约第二帧（≈ 55 ms）就开始展开（02e 探针，`rebuild/lane-reports-2026-10-01/02e-evidence/probe-routing.txt`）。
+     - `expanded` 由 `MainMenu.svelte` 传给按钮区与各按钮（`:645`、`:678`、`:684`、`:724`；按钮带 `.mm-band` 在 `:775`）；
+     - 宽度过渡（`MainMenuButton.svelte:61-63`）没有延迟。
+   - 修成官方：只在离开 Initial 时延迟 150 ms，按钮区与各按钮一起延迟。若把延迟放进 CSS，本票的文件范围会扩到 `MainMenuButton.svelte`。
+   - 验收：
+     - 计时探针测出，从点击 logo 到宽度开始变化 ≥ 150 ms，从其他状态切换时不延迟；
+     - `tests/05b-main-menu-routing.spec.ts:59` 仍绿；
+     - 修好后，把那条用例里 02e 注释的最后一句（「产品没有照做」）改掉。
+
 ## 验收
 
 - 三条各自给出裁定和依据：判「修」的条目有 Before / After 截图对照；判「保留」的条目在代码注释里写明「这是我们保留的偏离」并指向本票。
