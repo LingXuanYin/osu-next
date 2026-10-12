@@ -76,14 +76,23 @@ function buildOsz(osuText: string, fileName: string): Buffer {
   return Buffer.from(zipSync({ [fileName]: new TextEncoder().encode(osuText), 'audio.wav': wavBytes }))
 }
 
+/**
+ * 某份导入文件对应的那一行（行副标题以 `{set.filename} · {version} · …` 开头，见 `SongSelect.svelte`）。
+ * 不用 `getByTestId('start-difficulty').first()`：库里已有别的谱面时，它在新导入的这一行进列表之前
+ * 指的是旧的那一行。
+ */
+function rowImportedFrom(page: import('@playwright/test').Page, filename: string) {
+  return page.getByTestId('beatmap-row').filter({ hasText: filename })
+}
+
 /** 按谱面时间精确点满全部圆圈；照抄 `tests/local-scores.spec.ts` 的 `playOnePerfectRound`。 */
-async function playOnePerfectRound(page: import('@playwright/test').Page): Promise<void> {
+async function playOnePerfectRound(page: import('@playwright/test').Page, filename: string): Promise<void> {
   // `installTrackTimeCapture` 的闩锁只记第一次 `start()`——多局测试必须在每局开始前重新武装，
   // 否则第二局读到的 track time 早已越过整张谱，点击全部落空（见 `tests/helpers/trackTime.ts`
   // 头注释与 `tests/results-screen.spec.ts` 的用法）。
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
 
-  const startButton = page.getByTestId('start-difficulty').first()
+  const startButton = rowImportedFrom(page, filename).getByTestId('start-difficulty')
   await expect(startButton).toBeVisible()
   await closeSongSelectMods(page)
   await startButton.click()
@@ -145,8 +154,9 @@ test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），�
   const oszDt = buildOsz(buildOsu('DT', 822002), 'dt.osu')
 
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'nomod.osz', mimeType: 'application/octet-stream', buffer: oszNomod })
-  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
-  await playOnePerfectRound(page)
+  // 与第二轮对称：等的是这份文件对应的那一行。
+  await expect(rowImportedFrom(page, 'nomod.osz')).toHaveCount(1, { timeout: 20000 })
+  await playOnePerfectRound(page, 'nomod.osz')
   const nomodScoreText = await page.getByTestId('results-score').textContent()
   const nomodScore = parseScoreText(nomodScoreText!)
   expect(nomodScore, `nomod 结算分数应该 > 0，实际文本=${nomodScoreText}`).toBeGreaterThan(0)
@@ -155,14 +165,14 @@ test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），�
   await expect(page.getByTestId('song-select')).toBeVisible()
 
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'dt.osz', mimeType: 'application/octet-stream', buffer: oszDt })
-  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
+  await expect(rowImportedFrom(page, 'dt.osz')).toHaveCount(1, { timeout: 20000 })
 
   await openSongSelectMods(page)
   const dtChip = page.getByTestId('mod-chip-dt')
   await dtChip.click()
   await expect(dtChip).toHaveClass(/active/)
 
-  await playOnePerfectRound(page)
+  await playOnePerfectRound(page, 'dt.osz')
   const dtScoreText = await page.getByTestId('results-score').textContent()
   const dtScore = parseScoreText(dtScoreText!)
 
