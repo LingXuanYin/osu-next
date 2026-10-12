@@ -47,6 +47,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { buildManiaSkinOsk, buildManiaSkinOskWithoutManiaSection, buildManiaFixtureOsz, KEY_TEXTURE_COLOUR, decodePng } from './helpers/skin39c-mania'
+import { waitForStartClickable } from './helpers/skin39c-catch'
 
 async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
@@ -62,7 +63,7 @@ async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
   await expect(page.getByTestId('song-select')).toBeVisible()
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-39c-mania.osz', mimeType: 'application/octet-stream', buffer: osz })
   const startButton = page.getByTestId('start-difficulty').first()
-  await expect(startButton).toBeVisible({ timeout: 20000 })
+  await waitForStartClickable(page, startButton) // 43k/D77：同 39c-catch，见 skin39c-catch.ts 该函数头注释
   await startButton.click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
