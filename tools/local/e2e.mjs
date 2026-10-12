@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+
+import { spawnSync } from 'node:child_process'
+import { PLAYWRIGHT_CLI, REPO_ROOT, assertPortFree, build, requireBuilt, requirePort, requireSlot, takeFrom } from './lib.mjs'
+
+const [slotArg, portArg, ...argv] = process.argv.slice(2)
+const { fromDir, rest } = takeFrom(argv)
+const slot = requireSlot(slotArg)
+const port = requirePort(portArg)
+const gpu = rest.includes('--gpu') || process.env.OW_E2E_GPU === '1'
+const noBuild = rest.includes('--no-build')
+const pwArgs = rest.filter((a) => a !== '--gpu' && a !== '--no-build')
+
+await assertPortFree(port)
+const outDir = noBuild ? requireBuilt(slot) : build(slot, fromDir)
+
+console.log(`[local ${slot}] playwright（isolated，:${port}${gpu ? '，GPU' : ''}）${pwArgs.join(' ')}`)
+const r = spawnSync(process.execPath, [PLAYWRIGHT_CLI, 'test', '-c', 'playwright.isolated.config.ts', ...pwArgs], {
+  cwd: REPO_ROOT,
+  stdio: 'inherit',
+  env: { ...process.env, OW_E2E_PORT: String(port), OW_E2E_DIST: outDir, ...(gpu ? { OW_E2E_GPU: '1' } : {}) },
+})
+process.exit(r.status ?? 1)
