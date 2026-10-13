@@ -1,9 +1,7 @@
 
-import { pickRandomRow, type RandomSource, type SongSelectRow } from './songSelectFilter.ts'
+import type { SongSelectRow } from './songSelectFilter.ts'
 import type { StoredDifficultyMeta } from '../storage/library.ts'
 import type { ImportOutcome } from '../storage/import.ts'
-
-export type { RandomSource }
 
 export type SelectionReacquireOutcome =
   /** 原选中项仍可选——换成刷新后那份行对象（官方 `:601` 的 refetch），身份不变。 */
@@ -11,7 +9,7 @@ export type SelectionReacquireOutcome =
   /** 选中项换成了另一份难度：`replacement-match` = ① 在替换版里找到的对应难度；
    *  `same-set` = ② 同一集合里的第一个可选难度。 */
   | { kind: 'select'; row: SongSelectRow; via: 'replacement-match' | 'same-set' }
-  /** ② 的最后一档：`SetDefault` → `NextRandom`。调用方从当前可见列表里随机挑一行（没有可见行就清空选中）。 */
+  /** ② 的最后一档：`SetDefault` → `NextRandom`。调用方走 `songSelectRandom.ts` 的 `nextRandom`（失败就保持无选中）。 */
   | { kind: 'random' }
 
 /** 从一批导入结果里取出「旧集合 id → 新集合 id」。 */
@@ -196,63 +194,8 @@ export function pickFallbackAfterSetRemoval(
   return null
 }
 
-/**
- * ③ `SongSelect.cs:610-615`：**完全没有选中项**时官方随机选一个（`carousel.NextRandom()`）。
- * ④ `BeatmapCarousel.cs:976-1000`：随机单位是**谱面集**（`grouping.BeatmapSetsGroupedTogether`
- * 为真时走 `nextRandomSet()`），不是难度行——比 35b 无对应分支走的 `pickRandomRow`（在可见难度
- * 行上均匀抽）粒度更粗。判据出处 `BeatmapCarouselFilterGrouping.cs:154-167`
- * `ShouldGroupBeatmapsTogether`：默认排序/分组下为真（本项目默认 sort=title、group=none）。
- *
- * `BeatmapCarousel.cs:1082-1099` 的 `RandomPermutation` 语义（`OsuConfigManager.cs:55` 的默认值）：
- * 先在「本轮还没抽过的集合」里等概率抽一个；都抽过之后**清空历史重来**（`:1089`），并且这一次
- * 排除掉当前所在的集合（`:1091-1092`，避免"重来"那一轮第一次就抽回刚刚那首）。
- *
- * `setIdFor` 取每一行的集合 id——用 `random` 抽到的集合里，官方 `selectRecommendedDifficultyForBeatmapSet`
- * （`:1066-1112` 末尾 → `:509-517`）取的是**该集合里第一个可见难度**（离线推荐器恒 null）。
- *
- * **照的是什么、刻意不照什么**（未照的部分是决定，不是遗漏）：
- *   照：已抽集合的排除（`:1084-1085`）、抽完一轮清空历史（`:1089`）、重来那一轮排除当前集合
- *       （`:1091-1092`）、池空即失败返回 false（`:1095-1096`）、抽到的集合取首个难度（`:1110`）。
- *   不照：`randomHistory` 与 `PreviousRandom()` 回退（`:1114-1146`，本项目选歌页没有"上一张随机"
- *       这个入口，属于另一张票）；`spinSample`/`visiblePanelCountBetweenItems` 那套轮盘音效与
- *       面板间滚动（`:1013-1015`，观感面，不在本票）；`RandomSelectAlgorithm.Random` 分支
- *       （`:1102-1104`，本项目设置里没有这一项，默认即 `RandomPermutation`，
- *       `OsuConfigManager.cs:55`）。
- */
-export function pickRandomSetThenFirstDifficulty(
-  rows: readonly SongSelectRow[],
-  visitedSetIds: ReadonlySet<string>,
-  random: RandomSource,
-  currentSetId?: string,
-): { row: SongSelectRow; setId: string; reset: boolean } | null {
-  if (rows.length === 0) return null
-
-  // 显示顺序上的集合顺序（首次出现即代表它的位置），与 `uniqueSetRows` 同序。
-  const setOrder: string[] = []
-  const firstRowOfSet = new Map<string, SongSelectRow>()
-  for (const row of rows) {
-    if (firstRowOfSet.has(row.set.id)) continue
-    firstRowOfSet.set(row.set.id, row)
-    setOrder.push(row.set.id)
-  }
-
-  let pool = setOrder.filter((id) => !visitedSetIds.has(id))
-  let reset = false
-
-  if (pool.length === 0) {
-    // `:1089`：本轮抽完，清空历史重来；`:1091-1092` 排除当前集合。
-    reset = true
-    pool = setOrder.filter((id) => id !== currentSetId)
-    // 库里只剩当前这一个集合时官方也会 `notYetVisitedSets.Count == 0` ⇒ 返回 false（`:1095-1096`），
-    // 即"随机"失败、不动选中项——不是硬挑回当前那一首。
-    if (pool.length === 0) return null
-  }
-
-  const index = Math.min(Math.floor(random() * pool.length), pool.length - 1)
-  const setId = pool[index]
-  const row = firstRowOfSet.get(setId)
-  return row ? { row, setId, reset } : null
-}
+// ③④（「没有选中项 ⇒ 随机」与随机的取样单位 / 历史）：43h 起与页脚随机按钮、F2 / Shift+F2 共用
+// `songSelectRandom.ts` 的同一份实现（官方 `BeatmapCarousel.NextRandom()`），不在本模块里。
 
 /** ⑤ `BeatmapCarousel.cs:519-565` `attemptSelectSingleFilteredResult()`（由
  *  `HandleFilterCompleted` `:477-481` 调用）：「If we don't have a selection and there's a single
