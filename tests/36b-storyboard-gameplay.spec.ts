@@ -29,6 +29,7 @@ import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
+import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
 
 const CIRCLE = { x: 256, y: 192, timeMs: 300 }
 /** 故事板尾声（Foreground/Fail/Pass 三个精灵共用的 F 命令结束时间）——比 hit circle 晚得多，
@@ -442,6 +443,38 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的出现�
     timeout: 5000,
   })
   await expect(sprites).toHaveCount(5, { timeout: 3000 })
+
+  // 02f（DEBTS D96）：`filter` 是带过渡的属性（`src/storyboard/StoryboardView.svelte:246`：
+  // `transition: filter var(--fade-duration, 800ms) ...`；`BackgroundLayer.svelte:128` 也设了这个
+  // 变量，但设的是它**自己**根元素的行内样式，而 `.storyboard-layer-wrap` 是它的兄弟不是后代，
+  // 自定义属性不跨兄弟继承——所以这里走的确实是 800ms 回退，正好等于
+  // `BACKGROUND_FADE_DURATION_MS = 800`），过渡起点 = `dimOpacity` 变值的那一刻：
+  //   - `backgroundPhase` 在 `src/screens/Gameplay.svelte:1325` 从 `'loading'` 切成 `'playing'`，
+  //     与 `clock.play()`（`:1321`）在同一段同步代码里；
+  //   - `dimOpacity` 由 `computeBackgroundVisual(backgroundPhase, dimLevel)`（`:261`）给出：
+  //     loading 相是 `0`，playing 相是 `dimLevel`；本用例没传 `dimLevel`，走默认
+  //     `DEFAULT_DIM_LEVEL = 0.7`（`src/screens/background/backgroundVisuals.ts:41`、`:69`）；
+  //   - 于是这一过的终态是 `dimBrightness = 1 - 0.7 = 0.3`（`StoryboardView.svelte:66`，`:178` 的
+  //     inline style），`brightness(1) → brightness(0.3)`。
+  // 上面的 `trackTimeMs >= 1200` 依赖的是谱面时钟：起点 `getRecommendedStartTimeMs()`
+  // （`OsuRuleset.ts:700`，AR9 → preempt 600 → startTime -300），所以「≥1200」= 起播后
+  // ≥1500ms 墙钟，比 800ms 过渡宽 700ms——但它只是旁证，不是"过渡一定跑完"的判据（过渡起点被
+  // 推迟、或起播本身被别的等待吞掉时，余量会跟着缩）。所以读值前先 poll 到终态：
+  await expect
+    .poll(
+      async () =>
+        page
+          .getByTestId('storyboard-view')
+          .first()
+          .evaluate((el) => {
+            const m = /brightness\(([\d.]+)\)/.exec(getComputedStyle(el).filter)
+            return m ? Number(m[1]) : Number.NaN
+          }),
+      { message: `.storyboard-view 的 filter 应该过渡到终态 brightness(${1 - DEFAULT_DIM_LEVEL})（02f，DEBTS D96）` },
+    )
+    // 终态由 `dimOpacity` 推出来：`dimBrightness = 1 - clamp01(dimOpacity)`，playing 相
+    // `dimOpacity = DEFAULT_DIM_LEVEL = 0.7`（见上），故为 0.3。
+    .toBeCloseTo(1 - DEFAULT_DIM_LEVEL, 5)
 
   // 修复轮 2：核实方证伪 #1/#2/#3——dim 已经从"叠一层不透明黑色 `<div>`"改成
   // `StoryboardView` 自己的 `filter: brightness()`（见该文件 `dimOpacity` prop 头注释）。这里不再

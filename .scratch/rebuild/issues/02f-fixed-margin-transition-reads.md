@@ -1,6 +1,7 @@
 # 02f：两处靠固定余量等过渡的读值（测试地基，追加票）
 
 **阻塞于**：38d。两张票都改 `tests/05b-main-menu-overlay-gating.spec.ts`，本票排在 38d 之后。另一处是 `tests/36b-storyboard-gameplay.spec.ts`。
+**状态**：✅ 2026-10-13 关票（[关票报告](../lane-reports-2026-10-01/02f-report.md)）。
 **性质**：测试地基。**起因**：DEBTS **D96**，来自 02e 的同类排查（2026-10-13，[`02e-report.md`](../lane-reports-2026-10-01/02e-report.md)「同类排查」）。
 
 ## 现状
@@ -40,3 +41,7 @@
 
   只加了注释的那处，改为给出「余量由什么保证」的直接证据。
 - 两份 spec 整份跑一遍，其余用例结果不变；`npm run check` 退出 0。
+
+## 关票（2026-10-13，leader）
+
+两处都改成先 `expect.poll` 到从产品代码推出来的终态，再执行原有断言（一字未动）。各 ×10 全绿；leader 自己做的两条变异（压暗层永不淡入、故事板 dim 永不生效）都精确红在新的等待上；两份 spec 整份全绿；`npm run check` 0。详见 [`02f-report.md`](../lane-reports-2026-10-01/02f-report.md)。
