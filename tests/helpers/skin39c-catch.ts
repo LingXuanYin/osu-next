@@ -4,7 +4,7 @@
 // 新文件」这条硬约束（票面「红线」一节）。
 
 import { deflateSync, inflateSync } from 'node:zlib'
-// 43k：`waitForStartClickable`（本文件末尾）需要 Playwright 的 `expect`/`Locator`/`Page`。
+// 43k / 43g：`waitForStartClickable`（本文件末尾）需要 Playwright 的 `expect`/`Locator`/`Page`。
 import { expect, type Locator, type Page } from '@playwright/test'
 
 // ---------------------------------------------------------------------
@@ -219,21 +219,9 @@ export function dataUriToBytes(dataUri: string): Uint8Array {
   const base64 = dataUri.slice(dataUri.indexOf(',') + 1)
   return Uint8Array.from(Buffer.from(base64, 'base64'))
 }
-async function dismissImportToasts(page: Page): Promise<void> {
-  const dismiss = page.getByTestId('notification-dismiss')
-  await expect(page.locator('[data-testid="notification-item"][data-kind="progress"]').filter({ has: dismiss }).first()).toBeVisible({ timeout: 20_000 })
-  // `toPass`：点 × 的瞬间卡片恰好被自动消失摘走（click 重试找不到元素）时下一轮也能收敛，不会挂到用例总超时。
-  await expect(async () => {
-    while ((await dismiss.count()) > 0) {
-      await dismiss.first().click({ timeout: 2_000 })
-    }
-    await expect(page.getByTestId('notification-item')).toHaveCount(0, { timeout: 500 })
-  }).toPass({ timeout: 10_000 })
-}
 
-/** 等 `.osz` 导入落幕、「开始」可见，并把导入留下的通知全部关掉——之后的 `startButton.click()` 不会被托盘
- *  挡住。调用方在 `setInputFiles` 上传 `.osz` 之后、点「开始」之前调用（理由见上面的头注释）。 */
-export async function waitForStartClickable(page: Page, startButton: Locator): Promise<void> {
+/** 等「开始」可见。调用方在 `setInputFiles` 上传 `.osz` 之后、点「开始」之前调用（历史见上面的头注释）。
+ *  `page` 参数保留，调用方不用改。 */
+export async function waitForStartClickable(_page: Page, startButton: Locator): Promise<void> {
   await expect(startButton).toBeVisible({ timeout: 20_000 })
-  await dismissImportToasts(page)
 }
