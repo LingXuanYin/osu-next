@@ -3,6 +3,7 @@
 **阻塞**：无。只碰 `src/shell/jukebox.ts` 与它的单测；第 4 条可能碰 `src/screens/background/BackgroundLayer.svelte`。
 **性质**：产品缺陷。玩家听不出来（换首本身正常），但每次快速换首都可能在 console 留一条错误，并违反「选歌页零 console 错误」这条测试契约。
 **起因**：DEBTS **D88**（2026-10-12 02c 诊断 D78 第 3 项查出）。
+**状态**：✅ 2026-10-13 关票（[关票报告](../lane-reports-2026-10-01/38c-report.md)）。
 
 ## 现象与机制（02c 实现方的证据，leader 已读过日志；产品侧竞态 leader 没有独立复现）
 
@@ -38,3 +39,10 @@
 - **换首照常响**（02c 实现方明确没验证这一条）：从真实入口连续切换至少三首，断言最后一首确实在播放：点唱机报告播放中，且 `<audio>` 的 `currentTime` 在推进。找一份已有的点唱机端到端（`grep -rln "jukebox" tests/`）加这条断言，或新写一条。
 - 第 4 条的结论（修了 / 没复现）写进关票记录。
 - 回归：`tests/43c-*.spec.ts`、`tests/shell-toolbar-jukebox.spec.ts`、`tests/05b-*.spec.ts`、所有断言 console 零错误且经过选歌页的 spec（至少 `tests/43d-*.spec.ts`）。`npm run check` 退出 0。
+
+## 关票（2026-10-13，leader）
+
+验收逐条满足，数字与证据见 [`38c-report.md`](../lane-reports-2026-10-01/38c-report.md)：负载下 HEAD 版 43c 三条 ×10，修复前 30 次里 14 次出这条错误，修复后 0/30，拔线（删释放两步）11/30；leader 从原始 JSON 重数一致，并用打包名确认「修复后」跑的就是最终字节；单测拔线与「颠倒顺序」变异都精确红在顺序断言上；换首照常响的新 spec 5/5；回归 130/130；`npm run check` 0。
+
+- **第 4 条结论：没复现，因为走不到。** 产品入口从不把 `videoBytes` 传进游玩（`App.svelte:488`、`Gameplay.svelte:160`、`BackgroundLayer.svelte:66`），`<video>` 分支整个不可达。登记 **D99**，开 **[37b](37b-background-video-wiring.md)**：背景视频接线，同一撤销契约随它做。
+- **新登记**：**D100** → **[38e](38e-jukebox-pause-during-load.md)**（加载窗口里浮层误报在播；加载期间按的暂停会被覆盖）。

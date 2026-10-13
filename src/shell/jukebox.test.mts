@@ -4,7 +4,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildShuffleOrder, sequentialOrder, stepOrderPosition, JukeboxPlayer, type JukeboxTrack, type JukeboxAudioHost } from './jukebox.ts'
+import { buildShuffleOrder, sequentialOrder, stepOrderPosition, JukeboxPlayer, type JukeboxTrack, type JukeboxLoadedTrack, type JukeboxAudioHost } from './jukebox.ts'
 import { TIMING_DEFAULT, type ControlPointInfo } from '../beatmap/controlPoints.ts'
 import { previewStartMs } from '../screens/songSelectPreview.ts'
 
@@ -70,6 +70,17 @@ class FakeElement {
   currentTime = 0
   playCalls = 0
   pauseCalls = 0
+  /** 38c：元素当前的 `src`——`createElement(url)` 时设为 url，`removeAttribute('src')` 清空。撤销 URL 的
+   *  那一刻读它，判断「撤销时还有没有元素仍持有这个 URL」。 */
+  src: string | null
+  removeSrcCalls = 0
+  loadCalls = 0
+  /** 38c：与假宿主共用的调用日志（按发生顺序），用来断言「撤销 URL 排在释放两步之后」。 */
+  readonly #log: string[]
+  constructor(src: string, log: string[]) {
+    this.src = src
+    this.#log = log
+  }
   /** 修复轮 5 item 3（核实第 4 轮二·3）测试专用：下一次 `play()` 调用要不要用给定错误 reject，
    *  而不是照常 resolve——单次生效，用完自动清空，不影响后续调用。 */
   nextPlayError: Error | null = null
@@ -84,6 +95,18 @@ class FakeElement {
   }
   pause(): void {
     this.pauseCalls++
+    this.#log.push('pause')
+  }
+  /** 38c：释放步骤的第二步——摘掉 `src`。 */
+  removeAttribute(name: 'src'): void {
+    this.src = null
+    this.removeSrcCalls++
+    this.#log.push(`removeAttribute:${name}`)
+  }
+  /** 38c：释放步骤的第三步——`load()` 中止仍在进行的取流、把元素复位。 */
+  load(): void {
+    this.loadCalls++
+    this.#log.push('load')
   }
   addEventListener(type: 'ended', listener: () => void): void {
     if (type === 'ended') this.#endedListeners.push(listener)
@@ -94,19 +117,36 @@ class FakeElement {
   }
 }
 
-function makeFakeHost(): JukeboxAudioHost & { elements: FakeElement[]; revoked: string[] } {
+function makeFakeHost(): JukeboxAudioHost & {
+  elements: FakeElement[]
+  revoked: string[]
+  /** 38c：按发生顺序记录 pause / removeAttribute:src / load / create / revoke。 */
+  log: string[]
+  /** 38c：每次撤销 URL 那一刻，仍把它当 src 持有的元素个数（释放正确时恒为 0）。 */
+  srcHoldersAtRevoke: number[]
+} {
   const elements: FakeElement[] = []
   const revoked: string[] = []
+  const log: string[] = []
+  const srcHoldersAtRevoke: number[] = []
+  let urlSeq = 0
   return {
     elements,
     revoked,
-    createElement: (_url: string) => {
-      const el = new FakeElement()
+    log,
+    srcHoldersAtRevoke,
+    createElement: (url: string) => {
+      const el = new FakeElement(url, log)
       elements.push(el)
+      log.push('create')
       return el
     },
-    createObjectUrl: (bytes: Uint8Array) => `blob:fake/${bytes.length}-${elements.length}`,
-    revokeObjectUrl: (url: string) => revoked.push(url),
+    createObjectUrl: (bytes: Uint8Array) => `blob:fake/${bytes.length}-${urlSeq++}`,
+    revokeObjectUrl: (url: string) => {
+      srcHoldersAtRevoke.push(elements.filter((e) => e.src === url).length)
+      revoked.push(url)
+      log.push(`revoke:${url}`)
+    },
   }
 }
 
@@ -712,4 +752,76 @@ test('getLeftAnalyser()/getRightAnalyser()：惰性创建，且跨调用返回�
 test('getLeftAnalyser() 与 getRightAnalyser() 返回两个不同的分析器实例', () => {
   const jb = new JukeboxPlayer(makeFakeHost())
   assert.notStrictEqual(jb.getLeftAnalyser(), jb.getRightAnalyser(), '左右声道必须是两条独立的分析支线，不能共用同一个 AnalyserNode')
+})
+
+// -------------------------------------------------------------------------------------------
+// 38c（DEBTS D88）：换首时元素的释放顺序。`#teardownElement()` 必须先 pause() → removeAttribute('src')
+// → load()，再撤销它引用的 blob URL；撤销那一刻不能还有元素把这个 URL 当 src 持有。
+// -------------------------------------------------------------------------------------------
+
+test('38c：换首时先释放旧元素（pause → removeAttribute(src) → load），再撤销它的 blob URL；' +
+  '撤销那一刻没有任何元素仍持有这个 URL', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.play('a')
+  await flush()
+  const first = host.elements.at(-1)!
+  const firstUrl = first.src
+  assert.ok(firstUrl, '播放 a 时元素应当持有它的 blob URL')
+  host.log.length = 0
+  host.srcHoldersAtRevoke.length = 0
+
+  jb.next() // → #startTrack(b) → #teardownElement()：释放 a，然后撤销 a 的 URL
+  assert.deepEqual(
+    host.log.slice(0, 4),
+    ['pause', 'removeAttribute:src', 'load', `revoke:${firstUrl}`],
+    '释放三步必须排在撤销 URL 之前，且顺序固定（pause → removeAttribute(src) → load → revoke）',
+  )
+  assert.equal(first.src, null, '释放之后旧元素不再持有 src')
+  assert.equal(first.loadCalls, 1, '释放时 load() 必须被调用一次，中止仍在进行的取流')
+  assert.equal(first.removeSrcCalls, 1, '释放时 removeAttribute(src) 必须被调用一次')
+  assert.deepEqual(host.srcHoldersAtRevoke, [0], '撤销 URL 那一刻，仍把它当 src 持有的元素必须是 0 个（拔掉释放两步后这里是 1）')
+})
+
+test('38c：stop() 同样先释放元素，再撤销 blob URL', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await flush()
+  const url = host.elements.at(-1)!.src
+  host.log.length = 0
+  host.srcHoldersAtRevoke.length = 0
+
+  jb.stop()
+  assert.deepEqual(host.log, ['pause', 'removeAttribute:src', 'load', `revoke:${url}`])
+  assert.deepEqual(host.srcHoldersAtRevoke, [0])
+})
+
+test('38c：加载期间被更晚的一次调用取代的那首，既不建 blob URL 也不建元素，因此没有东西需要释放或撤销', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  let finishSlow!: () => void
+  const slow: JukeboxTrack = {
+    ...track('slow'),
+    load: () =>
+      new Promise<JukeboxLoadedTrack>((resolve) => {
+        finishSlow = () => resolve({ audioBytes: new Uint8Array([9]), controlPoints: fakeControlPoints })
+      }),
+  }
+  jb.setQueue([slow, track('fast')])
+  jb.play('slow') // 加载中：此时还没有元素、也没有 URL
+  jb.play('fast') // 取代它：teardown 时没有元素可释放
+  await flush()
+  finishSlow() // 迟到的 slow 加载完成，代号已经过期，必须整段丢弃
+  await flush()
+  assert.equal(host.elements.length, 1, '只能有 fast 的元素，被取代的 slow 不能再建元素')
+  assert.deepEqual(
+    host.log.filter((e) => e === 'pause' || e === 'load' || e.startsWith('removeAttribute')),
+    [],
+    '没有元素时不做任何释放步骤',
+  )
+  assert.deepEqual(host.revoked, [], '被取代的 slow 从未创建 URL，因此没有 URL 需要撤销')
+  assert.equal(jb.currentTrack?.id, 'fast')
 })

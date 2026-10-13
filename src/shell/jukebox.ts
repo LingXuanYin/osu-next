@@ -132,6 +132,10 @@ export interface JukeboxAudioHost {
      *  是 `previewTime`（`Track.RestartPoint`），不是曲目起点 0，`HTMLAudioElement.loop` 原生只会
      *  循环回 0，因此手动监听 `ended` 自己 seek 回预览起点再重新 `play()`。 */
     addEventListener(type: 'ended', listener: () => void): void
+    /** 38c（DEBTS D88）：`#teardownElement()` 释放元素时摘掉 `src`，见那里的注释。 */
+    removeAttribute(name: 'src'): void
+    /** 38c（DEBTS D88）：摘掉 `src` 之后调用，中止仍在进行的取流、把元素复位（见 `#teardownElement()`）。 */
+    load(): void
   }
   createObjectUrl(bytes: Uint8Array): string
   revokeObjectUrl(url: string): void
@@ -324,9 +328,24 @@ export class JukeboxPlayer {
     this.#emit()
   }
 
+  /**
+   * 撤销当前播放元素与它引用的 blob URL（38c，DEBTS D88）。
+   *
+   * 释放顺序必须是 `pause()` → `removeAttribute('src')` → `load()`，URL 撤销排在最后。原因：
+   * `new Audio(url)` 之后若很快就撤销 URL，而元素的取流还在排队（快速换首、主线程繁忙时很常见），
+   * Chromium 会对这条取流报 `net::ERR_FILE_NOT_FOUND`（type media）。只 `pause()` 不够：取流仍会
+   * 去解析一个已经失效的 URL。摘掉 `src` 后 `load()` 按 HTML 规范中止仍在进行的取流、把元素复位为
+   * NETWORK_EMPTY，此后撤销 URL 就没有进行中的取流会失败。`jukebox.test.mts` 的「撤销前先释放」
+   * 用例断言了这个调用顺序；拔掉释放两步后那条用例必须红。
+   */
   #teardownElement(): void {
     this.#generation++
-    this.#element?.pause()
+    const element = this.#element
+    if (element) {
+      element.pause()
+      element.removeAttribute('src')
+      element.load()
+    }
     this.#element = null
     this.#mediaSource?.disconnect()
     this.#mediaSource = null
@@ -433,6 +452,9 @@ export class JukeboxPlayer {
 
     const url = this.#host.createObjectUrl(loaded.audioBytes)
     if (myGeneration !== this.#generation) {
+      // 38c（DEBTS D88）：这里还没有任何 `<audio>` 引用这个 URL（元素要到下面才 `createElement`），
+      // 不存在进行中的取流需要先中止，直接撤销即可。「先释放元素、再撤销」只针对 `#teardownElement()`
+      // 里已经存在的元素。（上一道代号检查与本检查之间没有 await，当前实现下这条分支走不到，只是防御性的。）
       this.#host.revokeObjectUrl(url)
       return
     }

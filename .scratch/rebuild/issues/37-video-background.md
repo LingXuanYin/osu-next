@@ -11,6 +11,8 @@
 
 **Status:** ready-for-agent
 
+> ⚠️ 2026-10-13 leader 订正：README 标本票 ✅，但视频从未接进游玩（产品入口不传 `videoBytes`），下面四个验收框也从未勾上。缺口登记为 DEBTS D99，由 [37b](37b-background-video-wiring.md) 补齐。
+
 - [ ] 背景图与视频背景可显示
 - [ ] dim 与 blur 可调，默认值与官方一致
 - [ ] 视频不影响判定时钟
