@@ -1611,6 +1611,46 @@ async function sampleLat(page: import('@playwright/test').Page): Promise<number>
   })
 }
 
+// 24g 号票（本机诊断，2026-10-13；DEBTS D94）：判别线与翻转目标从"固定常数"改成"从本次运行自己量出来的
+// lat 基线推"。数据与原始日志见 `lane-reports-2026-10-01/24g-evidence/`。
+//
+// 旧线（翻转到 150ms；播放中途 max(lat) < 100；恢复后 lat > 120）隐含了云端的量级：原生 outputLatency
+// 约 32ms（本文件与 AudioClock.ts 注释里记的云端值）、rAF 帧间隔约 16.7ms（AudioClock.ts 的假设）。本机
+// （Windows，headless Chromium，RTX 4060 D3D11）两样都大一截——原生 outputLatency 48–72ms（8ms 一档，
+// 运行之间不同），rAF 帧间隔 31.3ms（连 about:blank 页的中位数也是 31.3ms，所以不是产品的帧负载。leader
+// 复核：有头也是 31.2ms，核显也是 31.3ms，加 `--disable-gpu-vsync --disable-frame-rate-limit` 回到 17.6ms
+// ⇒ 这台机器上 Chromium 的 vsync 源只有约 32Hz，见 CLAUDE.md「本机 GPU 与视觉验证循环」）。后果：`max(lat) < 100` 在本机**连不翻转**（覆写保持原生值）也会红——不翻转
+// 的 26 次里 5 次（AS 3/13、WU 2/13）播放中途就有样本 ≥ 100，最大 106.4；全部 38 次无泄漏运行（含翻转
+// 到 150、500ms 的）里 11 次（AS 6/19、WU 5/19），最大 106.7。AS 与 WU 一样容易红：AS 原生值更大
+// （56–72）、WU 速率更大（≤1.5，放大的是 s 那一项，见下），两者的噪声上沿都落在 95–107ms，正好压在 100
+// 上；AS 在门禁里那次绿只是运气。翻转到 500ms 时播放中途最大仍是 106.7、没有任何样本 ≥ 300，暂停恢复
+// 后读到 495–541ms：新值没有被 setRate() 带进来，不是泄漏。
+//
+// lat 的构成（38 次运行回归，AS/WU 各 342 个样本）：lat = L + s·r + e。
+//   L = 判定时钟此刻实际在用的 outputLatency（play()/resume() 锚点读到的值）；
+//   s = 采样时刻距上一帧的墙钟间隔——`lastDeliveryKeyMs` 只在每帧 advance() 里更新，而 raw 半边读的是采样
+//       当刻的 `ctx.currentTime`，s 因此在 [0, 帧间隔] 内近似均匀分布；换算成谱面时间要乘当时速率 r；
+//   e = 插值追赶残差。
+// 回归 `lat − 原生 outputLatency = a + b·(s·r)`：a = −0.4（AS）/ −3.5（WU）ms，b = 1.01 / 1.02，相关系数
+// 0.94 / 0.89，残差 sd 4.4 / 8.4ms。a 不为正，说明 L 本身不随速率缩放，速率只放大 s 这一项——
+// 所以判别量不能是"latBaseline × 速率"，也不能只是把 100 抬到一个更大的常数：噪声上沿 L + 帧间隔 × r
+// 随机器与速率变，抬多少都只是换了一台机器就失效的另一个猜测。（这条线此前调过一次同类的参：翻转目标原定
+// 80ms，云端 4 道并发下一个样本顶到 60.8ms 越过当时的 <60 线，改成 150ms/<100/>120——两次是同一个错误：
+// 把线定在一个固定数上，而这个数只对当时那台机器的 L 与帧间隔成立。）
+//
+// 泄漏（D-B）与噪声的区别在形状：泄漏把 L 从旧值换成翻转值，**所有**翻转后样本整体平移；噪声 s·r + e 只在
+// L 之上单向叠加（s ≥ 0），抬不走下沿。所以基线取翻转前样本的**下沿**：
+//   latFloor = 翻转前 12 个样本（前半段每点一个物件采一次，共 11 个，加翻转前那次 latBaseline）的最小值；
+//              采样节奏与翻转后逐字相同（共用 clickThroughSampling）
+//   翻转值   = latFloor + DB_FLIP_STEP_MS（阶跃远大于噪声；随这次运行实测的 L 平移，不依赖云端的 32ms）
+//   判别线   = latFloor + DB_FLIP_STEP_MS / 2（阶跃的一半）：播放中途 max(lat) < 线，暂停恢复后 lat > 线
+// 余量（线 = latFloor + 200ms；数据来自上面 38 次运行，每次 12 个翻转前 + 7 个翻转后样本）：
+//   无泄漏一侧：max(翻转后 lat) − latFloor 实测最大 58.5ms（WU；AS 37.5ms）；L 没变时（不翻转）恢复后那次
+//     读到的 lat − latFloor 最大 62.4ms（n = 26）——也就是"翻了但新值没生效"时那次读数该落的范围。
+//     离线至少 137ms。
+//   泄漏一侧：暂停恢复后 lat − 翻转值 实测 −4.8…+42.0ms（n = 12）⇒ lat − latFloor ≥ 395ms，离线至少 195ms。
+const DB_FLIP_STEP_MS = 400
+
 async function dbLatencyProbe(page: import('@playwright/test').Page, modChip: 'as' | 'wu', label: string): Promise<void> {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
@@ -1667,59 +1707,60 @@ async function dbLatencyProbe(page: import('@playwright/test').Page, modChip: 'a
   const box = await stageOrigin(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
   const OVERSHOOT_SKIP_THRESHOLD_MS = 400
-  const clickThrough = async (subset: readonly CircleFixture[]): Promise<void> => {
+  // 点掉 subset 里的每个物件，每点一个等 ~3 帧（约 50ms）再采一次 lat，样本追加进 `into`。
+  // 等 ~3 帧的理由：点击会触发 setRate() 重锚插值状态，插值本身允许短暂的追赶误差
+  // （ALLOWABLE_ERROR_MS≈33ms），紧贴点击那一刻采样容易把这层无关的插值噪声也计进 lat 里，稀释掉
+  // "是不是真的把延迟基准带进来了"这个判别的信噪比。翻转前、翻转后两段共用这一个实现——两段样本
+  // 的采样节奏因此逐字相同，翻转前样本才能当翻转后样本的"无泄漏"对照（见 DB_FLIP_STEP_MS 一节）。
+  const clickThroughSampling = async (subset: readonly CircleFixture[], into: number[]): Promise<void> => {
     for (const c of subset) {
       const actualTrackTimeMs = await waitUntilTrackTimeReal(page, c.timeMs)
       if (actualTrackTimeMs - c.timeMs <= OVERSHOOT_SKIP_THRESHOLD_MS) {
         const canvas = transform.toCanvas(c.x, c.y)
         await clickAt(page, box.left + canvas.x, box.top + canvas.y)
       }
+      await page.waitForTimeout(50)
+      into.push(await sampleLat(page))
     }
   }
 
   // 先点掉前半段——AS 需要真实命中才会推动 targetRate/speedChange 持续阻尼变化，WU 则单靠时间
   // 流逝就在变（`sampleRateMode` 是纯时间函数），两条 mod 都点是为了流程一致、不用分支特判。
+  // 同时边点边采样，量出这次运行自己的 lat 基线（24g：见 DB_FLIP_STEP_MS 一节）。
   const half = Math.ceil(circles.length / 2)
-  await clickThrough(circles.slice(0, half))
+  const samplesBeforeFlip: number[] = []
+  await clickThroughSampling(circles.slice(0, half), samplesBeforeFlip)
 
   const latBaseline = await sampleLat(page)
   expect(Number.isFinite(latBaseline), `${label}：翻转前应该能采到有效的 lat 样本`).toBe(true)
+  samplesBeforeFlip.push(latBaseline)
+  const validBeforeFlip = samplesBeforeFlip.filter((v) => Number.isFinite(v))
+  expect(validBeforeFlip.length, `${label}：翻转前应该采到足够样本来量出这次运行自己的 lat 基线`).toBeGreaterThanOrEqual(8)
+  const latFloor = Math.min(...validBeforeFlip)
+  const flipMs = Math.round(latFloor + DB_FLIP_STEP_MS)
+  const latLine = latFloor + DB_FLIP_STEP_MS / 2
 
   // 翻转覆写值 + 手动派发 statechange——同一次 evaluate 里做，避免额外的 IPC 往返在两者之间插入
-  // 真实帧。
-  // 24d 号票修复轮 5（云端复测发现）：翻转目标原定 0.08（80ms），与基线约 32ms 之间只有约 48ms
-  // 的窗口——云端一次云端 4 道并发下插值追赶噪声（ALLOWABLE_ERROR_MS≈33ms）把某次样本顶到
-  // 60.8ms，越过原定 <60 门槛，误判成"泄漏"（M9 那条与本用例毫不相关的变异复测时意外撞见过一次）。
-  // 改用 0.15（150ms）：基线到目标之间留出约 118ms 的窗口，下面两条阈值（<100/>120）都留了远大于
-  // 插值噪声量级的安全边际，不容易被真实存在但与本用例无关的噪声误判。
-  await page.evaluate(() => {
+  // 真实帧。翻转值 = 这次运行实测的基线下沿 + DB_FLIP_STEP_MS（不再是固定的 150ms，原因见下）。
+  await page.evaluate((flipValueMs) => {
     const state = (window as unknown as { __ow24bOverride: { active: boolean; value: number } }).__ow24bOverride
     state.active = true
-    state.value = 0.15
+    state.value = flipValueMs / 1000
     ;(window as unknown as { __owAudioContext: AudioContext }).__owAudioContext.dispatchEvent(new Event('statechange'))
-  })
+  }, flipMs)
 
   // 继续点掉后半段，边点边采样——AS/WU 播放中途，lat 都不应该跳到新值（D-B 要修的正是这个）。
-  // 每次点击之后先等 ~3 帧（约 50ms）再采样：点击会触发 setRate() 重锚插值状态，插值本身允许
-  // 短暂的追赶误差（ALLOWABLE_ERROR_MS≈33ms），紧贴点击那一刻采样容易把这层无关的插值噪声也计
-  // 进 lat 里，稀释掉"是不是真的把延迟基准带进来了"这个断言的信噪比。
   const samplesWhilePlaying: number[] = []
-  for (const c of circles.slice(half, circles.length - 4)) {
-    const actualTrackTimeMs = await waitUntilTrackTimeReal(page, c.timeMs)
-    if (actualTrackTimeMs - c.timeMs <= OVERSHOOT_SKIP_THRESHOLD_MS) {
-      const canvas = transform.toCanvas(c.x, c.y)
-      await clickAt(page, box.left + canvas.x, box.top + canvas.y)
-    }
-    await page.waitForTimeout(50)
-    samplesWhilePlaying.push(await sampleLat(page))
-  }
+  await clickThroughSampling(circles.slice(half, circles.length - 4), samplesWhilePlaying)
   const validWhilePlaying = samplesWhilePlaying.filter((v) => Number.isFinite(v))
   expect(validWhilePlaying.length, `${label}：翻转后播放中途应该采到足够样本`).toBeGreaterThan(3)
   const maxWhilePlaying = Math.max(...validWhilePlaying)
+  const round1 = (v: number): number => Number(v.toFixed(1))
   expect(
     maxWhilePlaying,
-    `${label}：播放中途 setRate() 不应该把翻转后的新值（150ms）带进判定时钟——lat 样本 ${JSON.stringify(validWhilePlaying.map((v) => Number(v.toFixed(1))))}`,
-  ).toBeLessThan(100)
+    `${label}：播放中途 setRate() 不应该把翻转后的新值（${flipMs}ms = 本次基线下沿 ${round1(latFloor)} + ${DB_FLIP_STEP_MS}）带进判定时钟——` +
+      `判别线 ${round1(latLine)}；翻转后 lat 样本 ${JSON.stringify(validWhilePlaying.map(round1))}；翻转前 lat 样本 ${JSON.stringify(validBeforeFlip.map(round1))}`,
+  ).toBeLessThan(latLine)
 
   // 暂停 → 恢复——resume() 内部就是 play()，真正的锚点，这里才应该重读到新值。
   await page.keyboard.press('Escape')
@@ -1734,8 +1775,8 @@ async function dbLatencyProbe(page: import('@playwright/test').Page, modChip: 'a
   const latAfterResume = await sampleLat(page)
   expect(
     latAfterResume,
-    `${label}：暂停恢复（resume）之后应该真正生效到新值（150ms 量级），实际=${latAfterResume}`,
-  ).toBeGreaterThan(120)
+    `${label}：暂停恢复（resume）之后应该真正生效到新值（${flipMs}ms 量级，判别线 ${round1(latLine)}），实际=${latAfterResume}`,
+  ).toBeGreaterThan(latLine)
 
   expect(errors, `${label} 有页面错误:\n${errors.join('\n')}`).toEqual([])
 }
