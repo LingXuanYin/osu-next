@@ -62,7 +62,7 @@
 5. **mods**：
    - nomod；
    - 本仓 mod 面板上的每个 mod 单独一次（`src/mods/catalogue.ts`、`challengeCatalogue.ts`；只取该模式可用的）；
-   - 组合至少 HR+DT、EZ+HT，osu! 另加 HR+HD。
+   - 组合至少 HR+DT、EZ+HT（HD 不在本仓 mod 面板上，产品不会传它，不列）。
 6. **产出**：JSON 夹具进仓库（例如 `src/difficulty/fixtures/oracle/`）。每条记 ruleset、mods、星级、最大连击、官方 `DifficultyCalculator.Version`、生成时的官方 commit。
 7. **先校准**：用同一工具复算 ppy 测试里已有的向量（nomod、DT，spec 452），必须在 ppy 的 `CHECK_PRECISION = 0.00001` 内一致。不一致说明 oracle 不可信，停下报告。
 
