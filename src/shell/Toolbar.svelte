@@ -54,6 +54,15 @@
    *  "点了外面"，先把浮层关掉，紧接着按钮自己的 `onclick` 又把它打开，出现自相矛盾的闪烁）。 */
   let anchorEl: HTMLDivElement | null = $state(null)
   let beatHandle: BeatSyncHandle | null = null
+  /** 38 号票的 38d（DEBTS D89）：「这次手势还欠一次 `contextmenu` 要吞」的一次性标记。
+   *
+   *  Windows 上 Chromium 的真实顺序是 `pointerdown → pointerup → auxclick → contextmenu`（本机实测，
+   *  见 `.tmp/02c-logs/diag-ctxmenu.txt`）：右键在浮层外按下抬起时，`handlePointerUp` 先关掉浮层，
+   *  随之被拆掉的正是那个挂 `handleContextMenuCapture` 的 effect——排在后面的 `contextmenu` 就没人
+   *  拦了，原生右键菜单照弹。所以吞菜单的这次判断必须活到浮层关掉之后：标记在这里（组件作用域），
+   *  两个监听器在下面 `onMount` 里注册（组件销毁时才摘），都不在浮层的 `$effect` 里。
+   *  不能用 `$state`——它不参与渲染，只被事件处理器设置与读取；普通变量即可。 */
+  let contextMenuOwed = false
 
   onMount(() => {
     const unsub = subscribeNotifications(() => {
@@ -83,9 +92,33 @@
         })),
       )
     }
+    // 38 号票的 38d（DEBTS D89）：一次性吞掉「右键关闭手势还欠的那次 `contextmenu`」。
+    //
+    // 为什么挂在这里而不是浮层的 effect 里：Windows 的顺序把 `contextmenu` 排在被右键关掉的浮层
+    // 之后，那个 effect 已经拆了（见 `contextMenuOwed` 的声明注释）。所以这里一进组件生命周期就
+    // 注册，组件销毁时连同本函数已有的那几项一起摘掉——不会留漏的 window 监听器。
+    //
+    // 两个监听器都必须是捕获阶段：要与浮层 effect 里的 `handleContextMenuCapture` 同层，先于任何
+    // 冒泡阶段的观察者（测试就是靠这个读到 `defaultPrevented`）；`preventDefault` 本身幂等，与
+    // 浮层还开着时那个 listener 同时命中也不会出问题。
+    function handleOwedContextMenu(e: MouseEvent): void {
+      if (!contextMenuOwed) return
+      contextMenuOwed = false
+      e.preventDefault()
+    }
+    // 清除点之一：任由标记活过一次手势就会误吞下一次（Linux 顺序下 `contextmenu` 排在 `pointerup`
+    // 之前，标记被设上却没等到配对的 `contextmenu`）。下一次手势的 `pointerdown` 必然先于它自己的
+    // `contextmenu` 到来，所以这里无条件清掉——不管按在哪儿、也不管是哪个键。
+    function clearOwedContextMenuOnPointerDown(): void {
+      contextMenuOwed = false
+    }
+    window.addEventListener('contextmenu', handleOwedContextMenu, true)
+    window.addEventListener('pointerdown', clearOwedContextMenuOnPointerDown, true)
     return () => {
       unsub()
       unsubTray()
+      window.removeEventListener('contextmenu', handleOwedContextMenu, true)
+      window.removeEventListener('pointerdown', clearOwedContextMenuOnPointerDown, true)
       delete (window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs
       delete (window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue
     }
@@ -226,13 +259,22 @@
       // `contextmenu` 排在 `pointerup` 之前，此时 `pointerup` 还没跑、`closeJukebox()` 还没
       // 调用，`jukeboxOpen` 还是 `true`，`handleContextMenuCapture` 这个监听器仍然存活，能正常
       // preventDefault；`pointerup` 真正调用 `closeJukebox()` 是在 `contextmenu` 处理完之后，
-      // 不会抢跑。若某个平台把 `contextmenu` 排在 `pointerup` 之后（官方 Windows 语义大致如此），
-      // 且这次手势真的该关（`downOutside && upOutside` 都真），关闭会先发生、`contextmenu`
-      // 监听器随之被拆掉——这种情况下原生右键菜单可能来不及被吞掉，但这只是次要的观感瑕疵
-      // （网页在自己范围外弹一次系统菜单不算错），换来的是"该不该关"这个正确性判断永远只依赖
-      // 真实的按下/抬起位置，不会因为 `contextmenu` 的位置误判——两害相权，核实第 7 轮裁定选
-      // 后者。
+      // 不会抢跑。**38d 更正（DEBTS D89，此前第 7 轮把下面这一半当"次要观感瑕疵"接受，本票推翻）**：
+      // 若平台把 `contextmenu` 排在 `pointerup` 之后（Windows 就是这样，本机实测
+      // `pointerdown → pointerup → auxclick → contextmenu`），关闭会先发生、上面的
+      // `handleContextMenuCapture`（活在浮层的 effect 里）随之被拆掉，后面那次 `contextmenu`
+      // 就没人吞——原生右键菜单照弹。现在补一个**一次性**标记来兜住这一半：右键
+      // （`button === 2`）在这里关掉浮层时置 `contextMenuOwed`，由注册在 `onMount`（浮层 effect
+      // 之外，所以浮层关掉之后它仍然活着，组件销毁时才摘）的 `handleOwedContextMenu` 在下一次
+      // `contextmenu` 上 `preventDefault()` 并清掉；下一次 `pointerdown` 也清一次，防止标记漏进
+      // 下一个手势（Linux 顺序下这次手势的 `contextmenu` 已经先来过，不会有人替它消费）。
+      // 中键没有 `contextmenu`，不置标记。这样"该不该关"依旧只由真实的按下/抬起位置决定，与
+      // `contextmenu` 什么时候来完全无关——第 7 轮那道取舍的两头现在都保住了。
       if (e.button !== 0 && downOutside && upOutside) {
+        // 只有右键欠一次 `contextmenu`（中键没有 `contextmenu` 事件）。置标记要发生在
+        // `closeJukebox()` 之前——后者会让浮层的 effect 在下一个微任务里被拆掉，而吞菜单的那个
+        // 监听器必须在浮层关掉之后还活着（它注册在 `onMount` 里，与浮层 effect 无关）。
+        if (e.button === 2) contextMenuOwed = true
         closeJukebox()
         downOutside = false
         upOutside = false

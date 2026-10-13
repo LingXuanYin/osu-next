@@ -1,6 +1,7 @@
 # 38d：Windows 上右键点外面关掉点唱机浮层后，浏览器原生右键菜单照样弹出来（追加票）
 
 **阻塞**：无。只碰 `src/shell/Toolbar.svelte` 与 `tests/05b-main-menu-overlay-gating.spec.ts`。
+**状态**：✅ 2026-10-13 关票（[关票报告](../lane-reports-2026-10-01/38d-report.md)）。
 **性质**：产品缺陷（Windows 专属）。本机门禁里确定性红。
 **起因**：DEBTS **D89**（2026-10-12 02c 实现方在本机发现）。
 
@@ -46,3 +47,10 @@
 - 拔线（在 `tools/local/mut-copy.mjs` 建的副本里改）：去掉一次性抑制 → `:589` 与改过的 `:714` 必须红；把清除点从「下一次 `pointerdown`」删掉 → 新增的「下一次右键不被吞」那条必须红。
 - `tests/05b-main-menu-overlay-gating.spec.ts` 整份在本机全绿（02c 之后它只剩 `:589` 这一条红）。
 - 回归：`tests/shell-toolbar-jukebox.spec.ts`、`tests/05b-*.spec.ts`。`npm run check` 退出 0。
+
+## 关票（2026-10-13，leader）
+
+验收逐条满足，数字与证据见 [`38d-report.md`](../lane-reports-2026-10-01/38d-report.md)：整份 spec 30 过 1 红 → 33 过；M1 精确红 `:589` 与 `:715`，M2 精确红「下一次右键不被吞」；`05b-*` 全部 10 份与 `shell-toolbar-jukebox` 全绿；`npm run check` 0。
+
+- **偏离（leader 认可）**：中键那条用例单靠「紧接着真实右键不被吞」测不出中键有没有置错标记（下一个手势的 `pointerdown` 会先清掉它，实现方用变异 M3 实测到 33 过）。实现方补了一次不带 `pointerdown` 的裸 `contextmenu` 来直接读标记，M3 随之转红。
+- **残留（不另开票）**：不带任何指针事件的 `contextmenu`（键盘菜单键、Shift+F10）若紧跟一次真实右键关浮层到达，会被吞一次；本票禁止定时器，这是代价，窗口很窄。组件销毁时摘监听器只有读代码的证据。
