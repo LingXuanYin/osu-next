@@ -53,6 +53,27 @@ test('mostly BPM uses duration rather than an arithmetic mean and applies rate b
   assert.equal(formatSongBpm(summary, 1.5), '90–180（主要 90）')
 })
 
+// 43i（DEBTS D81）：没有正拍长（红线）计时线的谱面。官方 `BeatmapTitleWedge.cs:267-284` 没有"没有计时线就
+// 不显示"这一支——`ControlPointInfo.BPMMaximum/BPMMinimum`（`ControlPointInfo.cs:94-102`）用 `MinBy/MaxBy`
+// 取拍长，集合为空时回落到 `TimingControlPoint.DEFAULT`（`TimingControlPoint.cs:60`，拍长 1000 ms = 60 BPM）；
+// `Beatmap.GetMostCommonBeatLength()` 的回落是同一个 `DEFAULT_BEAT_LENGTH`（`Beatmap.cs:80-115`）。
+// 以前这里给 null，楔形显示「—」。
+test('D81：没有正拍长计时线时 BPM 回落到 60（官方 TimingControlPoint.DEFAULT），不是「—」', () => {
+  const objects = '100,100,0,1,0,0:0:0:0:\n200,200,4000,1,0,0:0:0:0:'
+  const onlyInherited = buildSongSelectDetails(map(0, objects, '0,-100,4,2,0,50,0,0'))
+  assert.deepEqual([onlyInherited.bpmMin, onlyInherited.bpmMax, onlyInherited.bpmCommon], [60, 60, 60])
+  assert.equal(formatSongBpm(onlyInherited), '60')
+  assert.equal(formatSongBpm(onlyInherited, 1.5), '90', '变速仍照常作用在回落值上（60 × 1.5）')
+
+  const noTimingLines = buildSongSelectDetails(map(0, objects, ''))
+  assert.deepEqual([noTimingLines.bpmMin, noTimingLines.bpmMax, noTimingLines.bpmCommon], [60, 60, 60])
+  assert.equal(formatSongBpm(noTimingLines), '60')
+
+  // 对照：有红线时回落**不**介入，值仍来自红线（500 ms 拍长 = 120 BPM）。
+  const withRedLine = buildSongSelectDetails(map(0, objects, '0,500,4,2,0,50,1,0'))
+  assert.deepEqual([withRedLine.bpmMin, withRedLine.bpmMax, withRedLine.bpmCommon], [120, 120, 120])
+})
+
 test('duration/BPM rounding preserves C# midpoint-to-even', () => {
   assert.deepEqual([roundDisplayValue(2.5), roundDisplayValue(3.5), roundDisplayValue(-2.5)], [2, 4, -2])
   assert.equal(formatSongLength(2500), '00:02')

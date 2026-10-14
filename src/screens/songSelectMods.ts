@@ -1,34 +1,32 @@
-// 难度详情区随 mod 实时更新——34 号票验收面 2。22 号票（核心 mod）尚未落地，本模块不等它：
-// 只吃 `readonly string[]` acronym（与 `difficulty/registry.ts`/`difficulty/rateMods.ts` 的
-// `mods` 参数同一个形状），不引入任何还不存在的 mod 类型系统。目前只认 HR/EZ（CS/AR/OD/HP 标量
-// 调整）与 DT/NC/HT/DC（`rateMods.ts` 的 `clockRateForMods`）——这四组是官方 `IApplicableToDifficulty`
-// 全仓唯一改写 `BeatmapDifficulty` 的组合（`ModDifficultyAdjust` 除外，那是 24 号票的自定义面板，
-// 本模块不猜它的参数形状）。HR 与 EZ 官方互斥（`ModHardRock.IncompatibleMods`/`ModEasy.IncompatibleMods`
-// 都互相排斥），两个 acronym 同时出现时本模块以 HR 优先，不报错——选歌页的 mod 复选框在 22 号票落地
-// 前是本票临时搭的最小 UI，不代表真的允许同时打开两个互斥 mod。
+// 难度详情区随 mod 实时更新——34 号票验收面 2。只吃 `readonly string[]` acronym（与
+// `difficulty/registry.ts`/`difficulty/rateMods.ts` 的 `mods` 参数同一个形状）。
 //
-// 星级不在本模块重算：`getDifficultyCalculator(mode).calculate(beatmap, mods)` 目前只吃 mods 影响
-// `clockRate`（12 号票范围边界，见 `rateMods.ts` 头注释——HR/EZ 的 CS/AR/OD/HP 标量变换"不在 12 号票
-// 范围内"），HR/EZ 对星级本身的影响需要重新解析并变换整份 `Beatmap`（22 号票落地后的范围），本模块
-// 只负责"详情区显示的 CS/AR/OD/HP 数字"这一层，不冒充星级也跟着变了。
+// **43i（DEBTS D119）：HR / EZ 的标量公式不再在这里独立移植一份。** 22c 关票后公式的唯一出处是
+// `src/mods/applyModsToBeatmap.ts` 的 `applyModsToDifficulty`（官方 `IApplicableToDifficulty` 的
+// 移植，22d 关票后与官方逐项一致，D118），本模块改为调用它，只保留官方**显示层专属**的那一层：
+//   - `Ruleset.GetAdjustedDisplayDifficulty` 的变速换算（osu!/catch 的 AR preempt、osu!/taiko 的
+//     OD great 窗口，各 ruleset 的 override 见下）；
+//   - mania 把 HR / EZ 乘在**判定窗时长**上再反推 OD（`ManiaRuleset.cs:427-451`）。
+// 改动带来的显示值差异（逐项对照过，见报告「D119」一节）：
+//   - 所有值现在带官方 float32 语义（`applyModsToDifficulty` 内部 `Math.fround`），此前是纯 double；
+//   - mania 的 **CS** 在 EZ 下也减半（官方基类 `ModEasy`；此前这里写「mania 的 CS 永远不改」）；
+//   - taiko / mania 的 **AR** 在 EZ 下减半（同上；两者都不展示 AR，显示值不变）。
 //
-// 公式来源（`$OW_REF_ROOT/osu`，`pinned-b11b274d`）：
-//   - `osu.Game/Rulesets/Mods/ModHardRock.cs` / `ModEasy.cs`（基础标量：HR 只动 HP*1.4 封顶 10；
-//     EZ 动 CS/AR/HP*0.5）
-//   - `osu.Game.Rulesets.{Osu,Catch}/Mods/*ModHardRock.cs`/`*ModEasy.cs`（osu!/catch 额外动 OD、
-//     CS 用专属 1.3 倍率）
-//   - `osu.Game.Rulesets.Taiko/Mods/*`（taiko 额外动 OD，不动 CS/AR——taiko UI 本来就不展示这两项）
-//   - `osu.Game.Rulesets.Mania/Mods/*`（mania 的 HR/EZ **不**通过 `IApplicableToDifficulty` 改 OD，
-//     而是直接乘"命中窗口时长"这个更下游的量，见 `applyManiaOd` 的文档）
-//   - `osu.Game.Rulesets.{Osu,Catch,Taiko}Ruleset.GetAdjustedDisplayDifficulty`（AR/OD 的"有效值"
-//     还要叠加变速 mod 对 preempt/命中窗口的影响：先转到 ms 维度、除以 clockRate、再转换回难度值——
-//     直接把 AR/OD 数值乘 rate 是错的，见下面 `applyRateToApproachRate`/`applyRateToHitWindowDifficulty`
-//     的文档）
-//   - `osu.Game/Beatmaps/IBeatmapDifficultyInfo.cs`（`DifficultyRange`/`InverseDifficultyRange`
-//     互为反函数，本模块 `linearDifficultyRange`/`inverseLinearDifficultyRange` 是它们的直接移植）
+// 公式来源（`../ppy-osu-ref/osu`，`pinned-b11b274d`）：
+//   - `osu.Game/Rulesets/Ruleset.cs:412-421` `GetAdjustedDisplayDifficulty` 基类：对每个
+//     `IApplicableToDifficulty` mod 施加一次——本仓即 `applyModsToDifficulty`。
+//   - `osu.Game.Rulesets.Osu/OsuRuleset.cs:385-399`、`osu.Game.Rulesets.Catch/CatchRuleset.cs:281-292`、
+//     `osu.Game.Rulesets.Taiko/TaikoRuleset.cs:283-294`：在基类之上叠加变速换算（osu!/catch 的
+//     preempt、osu!/taiko 的 great 窗口）——**catch 从不碰 OD**（`CatchHitObject.CreateHitWindows()
+//     => HitWindows.Empty`，纯位置判定，`GetBeatmapAttributesForDisplay` 里根本没有 OD 这一项）。
+//   - `osu.Game.Rulesets.Mania/ManiaRuleset.cs:427-451`：mania 的 HR / EZ 乘在 perfect 窗口时长上，
+//     再反推回 OD（源文件注释解释了为什么乘窗口与乘 OD 不等价）。
+//   - `osu.Game/Beatmaps/IBeatmapDifficultyInfo.cs`：`DifficultyRange`/`InverseDifficultyRange`
+//     互为反函数，本模块 `linearDifficultyRange`/`inverseLinearDifficultyRange` 是它们的直接移植。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import { clockRateForMods } from '../difficulty/rateMods.ts'
+import { applyModsToDifficulty } from '../mods/applyModsToBeatmap.ts'
 
 export interface DifficultyStats {
   cs: number
@@ -99,71 +97,46 @@ function applyRateToHitWindowDifficulty(od: number, clockRate: number, mode: Rul
   return inverseLinearDifficultyRange(windowMs, min, mid, max)
 }
 
-/** mania 的 perfect 判定窗范围，`ManiaHitWindows.PERFECT_WINDOW_RANGE`。 */
+/**
+ * mania 的 perfect 判定窗范围，`ManiaHitWindows.PERFECT_WINDOW_RANGE`（`ManiaHitWindows.cs:12`：
+ * `(22.4, 19.4, 13.9)`）。
+ */
 const MANIA_PERFECT_WINDOW_RANGE: readonly [number, number, number] = [22.4, 19.4, 13.9]
 
-/** `ManiaModHardRock/ModEasy.HIT_WINDOW_DIFFICULTY_MULTIPLIER`：mania 的 HR/EZ 直接乘窗口时长
- *  （不是乘 OD 本身），是全仓四个模式里唯一一个"标量作用在时长维度、不作用在难度值维度"的特例——
- *  官方源码原话："because the duration of hit window durations as a function of OD is not a linear
- *  function, this means that multiplying the OD is not the same thing as multiplying the hit window
- *  duration". mania 不随变速 mod 缩放判定窗（`ManiaHitWindows.SpeedMultiplier` 官方就是固定 1），
- *  所以这里没有 `applyRateToHitWindowDifficulty` 的等价物。 */
-function applyManiaOd(od: number, mods: readonly string[]): number {
+/** mania 专属的显示换算（官方 `ManiaRuleset.cs:427-451`）：HR / EZ 的 `HIT_WINDOW_DIFFICULTY_MULTIPLIER`
+ *  乘在 **perfect 窗口时长**上，再反推回 OD——官方源码原话解释了为什么"乘窗口"与"乘 OD"不等价
+ *  （窗口时长作为 OD 的函数不是线性的），stable 在选歌页把这一步做错、当作其它 ruleset 的 OD 缩放。
+ *  注意：**官方这里不施加变速 mod**（`ManiaHitWindows.SpeedMultiplier` 的设计目的就是让真实时间里的
+ *  判定窗与速率无关），因此本函数只读 HR / EZ，不读 DT/HT/NC/DC（22d 的 D115 那条规则属游玩路径，
+ *  显示路径不适用，见 `ManiaRuleset.cs:431` 的注释）。 */
+function applyManiaDisplayOd(od: number, mods: readonly string[]): number {
   const perfectWindow = linearDifficultyRange(od, ...MANIA_PERFECT_WINDOW_RANGE)
   const adjusted = hasAcronym(mods, 'HR')
     ? perfectWindow / 1.4
     : hasAcronym(mods, 'EZ')
-      ? perfectWindow / (1 / 1.4)
+      ? perfectWindow * 1.4
       : perfectWindow
   return inverseLinearDifficultyRange(adjusted, ...MANIA_PERFECT_WINDOW_RANGE)
 }
 
 /**
- * HR/EZ 的基础标量变换——官方 `Ruleset.GetAdjustedDisplayDifficulty` 里"modAdjustedDifficulty"这一层，
- * 还没叠加变速 mod 的 preempt/命中窗效果。CS 与 HP 全部在这一层定案（两者都不随变速 mod 变化，
- * 官方任何一个 ruleset override 都没有再动过它们）；AR/OD 在 osu!/catch/taiko 上还需要再过一遍
- * `applyRateTo*`，在 mania 上 OD 走 `applyManiaOd`、AR 官方本来就不展示（mania 没有近似圈机制）。
- */
-function applyHrEzScalars(mode: RulesetId, stats: DifficultyStats, mods: readonly string[]): DifficultyStats {
-  const { cs, ar, od, hp } = stats
-  if (hasAcronym(mods, 'HR')) {
-    const hpAdjusted = Math.min(hp * 1.4, 10)
-    if (mode === 'osu' || mode === 'catch') {
-      return { cs: Math.min(cs * 1.3, 10), ar: Math.min(ar * 1.4, 10), od: Math.min(od * 1.4, 10), hp: hpAdjusted }
-    }
-    if (mode === 'taiko') {
-      return { cs, ar, od: Math.min(od * 1.4, 10), hp: hpAdjusted }
-    }
-    // mania：OD 走 applyManiaOd（在 applyDifficultyMods 里叠加），这里只落地 HP；CS 是键数，
-    // HR/EZ 不改（官方 mania CS 显示的是 `GetColumnCount`，与转谱 mod 相关，本票不实现转谱）。
-    return { cs, ar, od, hp: hpAdjusted }
-  }
-  if (hasAcronym(mods, 'EZ')) {
-    const csAdjusted = mode === 'mania' ? cs : cs * 0.5
-    const hpAdjusted = hp * 0.5
-    if (mode === 'osu' || mode === 'catch' || mode === 'taiko') {
-      return { cs: csAdjusted, ar: ar * 0.5, od: od * 0.5, hp: hpAdjusted }
-    }
-    return { cs, ar, od, hp: hpAdjusted }
-  }
-  return stats
-}
-
-/**
  * 主入口：给定原始 CS/AR/OD/HP + 所选 mod 列表，算出选歌页详情区应该显示的"有效值"。
- * 顺序固定为「HR/EZ 标量 → 变速对 AR/OD 的换算」，与官方
- * `effectiveDifficulty = GetAdjustedDisplayDifficulty(...)`（内部先 `base.GetAdjustedDisplayDifficulty`
- * 应用 `IApplicableToDifficulty`，再叠加变速）一致。
+ * 顺序固定为「`IApplicableToDifficulty`（HR/EZ 标量） → 该 ruleset 的显示层换算」，与官方
+ * `Ruleset.GetAdjustedDisplayDifficulty` → 各 ruleset override 完全一致。
  */
 export function applyDifficultyMods(mode: RulesetId, stats: DifficultyStats, mods: readonly string[] = []): DifficultyStats {
-  const afterHrEz = applyHrEzScalars(mode, stats, mods)
+  // 第 ③ 步的单一出处（spec 450）。`DifficultySection` 的另外两个字段（`sliderMultiplier`/
+  // `sliderTickRate`）不在本模块的展示面上，原样透传输入值。
+  const after = applyModsToDifficulty(mode, { circleSize: stats.cs, approachRate: stats.ar, overallDifficulty: stats.od, hpDrainRate: stats.hp, sliderMultiplier: 0, sliderTickRate: 0 }, mods)
+  const scaled: DifficultyStats = { cs: after.circleSize, ar: after.approachRate, od: after.overallDifficulty, hp: after.hpDrainRate }
   const clockRate = clockRateForMods(mods)
 
   if (mode === 'mania') {
-    return { ...afterHrEz, od: applyManiaOd(afterHrEz.od, mods) }
+    return { ...scaled, od: applyManiaDisplayOd(scaled.od, mods) }
   }
 
-  const ar = mode === 'osu' || mode === 'catch' ? applyRateToApproachRate(afterHrEz.ar, clockRate) : afterHrEz.ar
-  const od = applyRateToHitWindowDifficulty(afterHrEz.od, clockRate, mode)
-  return { ...afterHrEz, ar, od }
+  // catch 只做 AR 的变速换算（`CatchRuleset.cs:281-292` 只碰 ApproachRate，OD 不在展示面上）。
+  const ar = mode === 'osu' || mode === 'catch' ? applyRateToApproachRate(scaled.ar, clockRate) : scaled.ar
+  const od = applyRateToHitWindowDifficulty(scaled.od, clockRate, mode)
+  return { ...scaled, ar, od }
 }

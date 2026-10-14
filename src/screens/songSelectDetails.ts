@@ -56,6 +56,12 @@ export function formatSongLength(milliseconds: number, rate = 1): string {
 }
 
 export function formatSongBpm(snapshot: SongSelectDetailsSnapshot, rate = 1): string {
+  // 43i（DEETS D81）：官方 `BeatmapTitleWedge.cs:267-284` **没有**"没有计时线就不显示"这一支——
+  // `ControlPointInfo.BPMMaximum` / `BPMMinimum`（`ControlPointInfo.cs:94-102`）用 `MinBy`/`MaxBy`
+  // 取拍长，全为空时回落到 `TimingControlPoint.DEFAULT.BeatLength = 1000`（`TimingControlPoint.cs:60`），
+  // 即 60 BPM；`GetMostCommonBeatLength()` 里"最常见的拍长为 0"同样回落到
+  // `TimingControlPoint.DEFAULT_BEAT_LENGTH`（`Beatmap.cs:80-115`）。因此没有正拍长计时线的谱面
+  // 显示的是 60，不是「—」。三个字段仍然可能都是 null（快照尚未构建出来），那一支保持「—」。
   if (snapshot.bpmMin === null || snapshot.bpmMax === null || snapshot.bpmCommon === null) return '—'
   const low = roundDisplayValue(snapshot.bpmMin * rate)
   const high = roundDisplayValue(snapshot.bpmMax * rate)
@@ -123,14 +129,18 @@ export function buildSongSelectDetails(beatmap: Beatmap): SongSelectDetailsSnaps
     commonLength = Math.min(rawMax, Math.max(rawMin, commonLength))
   }
   const bpms = timings.filter((point) => point.beatLength > 0).map((point) => 60000 / point.beatLength)
+  // 43i（D81）：官方三个值都回落到 `TimingControlPoint.DEFAULT`（拍长 1000ms ⇒ 60 BPM），见
+  // `formatSongBpm` 的注释与 `ControlPointInfo.cs:94-102`。此前这里在没有正拍长计时线时给 null，
+  // 显示成「—」，与官方不一致。
+  const fallbackBpm = 60000 / DEFAULT_BEAT_LENGTH
   return {
     source: beatmap.metadata.source,
     tags: [...beatmap.metadata.tags],
     lengthMs,
     drainLengthMs: Math.max(0, lengthMs - breaks),
-    bpmMin: bpms.length ? bpms.reduce((a, b) => Math.min(a, b)) : null,
-    bpmMax: bpms.length ? bpms.reduce((a, b) => Math.max(a, b)) : null,
-    bpmCommon: bpms.length ? 60000 / commonLength : null,
+    bpmMin: bpms.length ? bpms.reduce((a, b) => Math.min(a, b)) : fallbackBpm,
+    bpmMax: bpms.length ? bpms.reduce((a, b) => Math.max(a, b)) : fallbackBpm,
+    bpmCommon: bpms.length ? 60000 / commonLength : fallbackBpm,
     objectStats: statistics,
   }
 }

@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyDifficultyMods, type DifficultyStats, modeShowsOverallDifficulty } from './songSelectMods.ts'
+import { songSelectDisplayAttributes } from './songSelectDetails.ts'
+import { applyModsToDifficulty } from '../mods/applyModsToBeatmap.ts'
+import type { RulesetId } from '../beatmap/types.ts'
 
 function approx(actual: number, expected: number, epsilon = 0.01): void {
   assert.ok(Math.abs(actual - expected) < epsilon, `expected ${actual} to be within ${epsilon} of ${expected}`)
@@ -101,15 +104,55 @@ test('mania：不随变速 mod 缩放判定窗（官方 ManiaHitWindows.SpeedMul
   assert.equal(dt.od, nomod.od)
 })
 
-test('mania：CS（键数）永远不被 HR/EZ 改动', () => {
+test('mania：HR 不改 CS；EZ 走官方基类 ModEasy 把 CS（连同 AR）减半——但显示层读的是**原谱** CS', () => {
+  // 43i（D119）：此前这条写的是「CS 永远不被 HR/EZ 改动」，那是本模块独立移植 HR/EZ 时的口径。
+  // 改成调用 `applyModsToDifficulty` 后（官方 `ModEasy.cs:23-27` 对四个 ruleset 都改 CS/AR，D118），
+  // 返回的 `cs` 在 EZ 下确实减半——**但这项不是玩家看到的键数**：`songSelectDisplayAttributes`
+  // 的 KC 取自 `totalColumnsFromCircleSize(raw.cs)`（官方 `ManiaBeatmapConverter.GetColumnCount`
+  // 也取原谱），所以显示值不变。下面连同显示层一起钉住。
   const hr = applyDifficultyMods('mania', BASE, ['HR'])
   const ez = applyDifficultyMods('mania', BASE, ['EZ'])
   assert.equal(hr.cs, BASE.cs)
-  assert.equal(ez.cs, BASE.cs)
+  assert.equal(ez.cs, BASE.cs * 0.5, '官方基类 ModEasy 对 mania 的 CS 也减半')
+  assert.equal(songSelectDisplayAttributes('mania', BASE, ez, ['EZ']).find((field) => field.label === 'KC')?.value, 4)
 })
 
 test('HR 与 EZ 同时出现（不应发生，但不能崩）：HR 优先', () => {
   const both = applyDifficultyMods('osu', BASE, ['HR', 'EZ'])
   const hrOnly = applyDifficultyMods('osu', BASE, ['HR'])
   assert.deepEqual(both, hrOnly)
+})
+
+// ── 43i（DEBTS D119）：单一出处 ──────────────────────────────────────────────────────────
+// 22d 关票后 `applyModsToDifficulty` 与官方逐项一致，所以"选歌页自己另移植一份 HR/EZ 公式"在**取整成两位
+// 小数的显示值**上已经看不出差别（e2e 的 `0.##` 读数会把它们都吃掉）。这条用**逐位相等**把"显示值就是
+// 单一出处算出来的"钉住：官方 `float` 字段在 `applyModsToDifficulty` 里走 `Math.fround`，一份纯 double 的
+// 独立移植（比如 `Math.min(cs * 1.3, 10)` = 5.2）与它在最后几位上必然不同（`fround(4) * 1.3` 再
+// `fround` = 5.199999809…）。CS / HP 在四个 ruleset 的显示层都不再被换算，所以必须逐位相同；
+// taiko / mania 的 AR 同理（显示层不碰它）；其余过了一次"线性映射→反解"的值只允许 1e-9 的往返误差。
+
+test('D119：HR / EZ 下显示值逐位等于 applyModsToDifficulty（CS / HP 全部 ruleset；taiko、mania 的 AR），其余在 1e-9 内', () => {
+  const grid = [
+    { cs: 3.7, ar: 8.3, od: 6.9, hp: 4.1 },
+    { cs: 4, ar: 7.77, od: 7, hp: 5 },
+    { cs: 5.3, ar: 9.4, od: 8.2, hp: 3.3 },
+    { cs: 2.2, ar: 3.1, od: 2.6, hp: 1.9 },
+  ]
+  let compared = 0
+  for (const mode of ['osu', 'catch', 'taiko', 'mania'] as const satisfies readonly RulesetId[]) {
+    for (const mods of [['HR'], ['EZ']] as const) {
+      for (const stats of grid) {
+        const shared = applyModsToDifficulty(mode, { circleSize: stats.cs, approachRate: stats.ar, overallDifficulty: stats.od, hpDrainRate: stats.hp, sliderMultiplier: 0, sliderTickRate: 0 }, mods)
+        const shown = applyDifficultyMods(mode, stats, mods)
+        const where = `${mode} ${mods.join('+')} ${JSON.stringify(stats)}`
+        assert.equal(shown.cs, shared.circleSize, `CS 必须逐位相等：${where}`)
+        assert.equal(shown.hp, shared.hpDrainRate, `HP 必须逐位相等：${where}`)
+        if (mode === 'taiko' || mode === 'mania') assert.equal(shown.ar, shared.approachRate, `AR 必须逐位相等：${where}`)
+        else approx(shown.ar, shared.approachRate, 1e-9)
+        if (mode === 'osu' || mode === 'taiko') approx(shown.od, shared.overallDifficulty, 1e-9)
+        compared += 1
+      }
+    }
+  }
+  assert.equal(compared, 4 * 2 * grid.length, '四个 ruleset × HR/EZ × 网格都比过了')
 })
