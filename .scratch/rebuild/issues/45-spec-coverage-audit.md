@@ -95,3 +95,35 @@ spec 的 541 条用户故事，有的从来没有承接票，有的被一张票�
 10. **故事 25 的涟漪默认值照官方改**：故事写「设置里可开，**默认关闭**」，官方 `osu.Game.Rulesets.Osu/UI/Cursor/CursorRippleVisualiser.cs:22` 是 `new Bindable<bool>(true)`——**默认开**。实现（17c）照官方默认开，spec 文字在关票时改。同一轮核过 `PlayfieldBorder.cs:26-27` 的 `corner_length = 0.05f`、`corner_thickness = 2` 与 `fade_duration = 500`，与 Q20 的裁定一致。
 11. **故事 524 的「skin.json 一类」不存在**：官方没有叫 `skin.json` 的文件。机制是**每个可换肤容器一个同名 JSON**——`MainHUDComponents.json` / `SongSelect.json` / `Playfield.json`（`osu.Game/Skinning/Skin.cs:130-137` 的 `$"{skinnableTarget}.json"`，枚举三值见 `GlobalSkinnableContainers.cs:11-24`），解析成 `SkinLayoutInfo`。39i 做这一层，不发明 `skin.json`。
 12. **故事 154 的连带**：`src/scoring/modScoreMultiplier.ts` 的 osu! 表有 NF 的 0.5，SD / PF 只有一行注释占位、没有表项。这两个 mod 上面板时（22e）按官方把倍率表补齐——属 11 号票的范围，随 22e 一并核。
+
+## 关票（2026-10-14）
+
+**验收条件逐条**
+
+| 条件 | 结果 |
+| --- | --- |
+| 1 541 条每条一行、故事号连续不重不漏 | ✅ 合并表 541 行；三份 `check.txt` 与合并校验各 0 条结构问题、0 条引用问题（行号越界与文件不存在都查过） |
+| 2 每条「已交付」能指到 `file:line`，每条「裁定不做」有出处 | ✅ 307 条 `delivered` 全带证据；8 条 `ruled-out` 全带 spec 行或 Q 编号 |
+| 3 leader 抽查每类 ≥5 条 | ✅ 每类 5 条（共 30 条）逐条回源头核，无一条不符；明细见 [`45-audit/README.md`](../lane-reports-2026-10-01/45-audit/README.md)「leader 抽查」一节 |
+| 4 每组缺口已成票或并入，DEBTS 有对应行，D116/D117 交出去 | ✅ 28 张新票 + 6 处并入；D116 → 22h，D117 → 22e/22f/22g/22h/22k，追加 D124–D160 |
+
+**销票前跑的机器核对（都在工作树实况上跑，不看计划表）**
+
+1. **反向审计**（`45-audit/reverse-check.mjs.txt`）：165 条 `partial` / `uncovered` → 新票 150 + 并入 15，**指不到 0 条**。这一跑当场查出 `plan.tsv` 漏写的 6 条故事（60 / 61 / 119–122 / 125 / 506 被「58 59」式连写掩盖），已补。
+2. **DEBTS 覆盖**：165 条缺口逐条能在 DEBTS 里查到行与承接票，**未覆盖 0 条**。这一跑查出 12 条只在范围写法里被带过（「58–63」式），已逐条写明。
+3. **票面点名**（`verify-45-tickets.tmp.mjs`）：165 条缺口逐条在其承接票的**正文**里被点名，**缺 0 条**，且票面故事列与 `plan.tsv` 无冲突。
+4. **账本审计** `audit-debts-vs-readme.py`：A / B / C / D 四节**全空**（155 行 DEBTS × 134 行票表）。
+
+**定死的归属冲突**（原始 plan 里两处会写两遍）
+
+- 故事 **61**（taiko Relax）→ **22g**：与 RX 同一份自动点击语义（官方 `TaikoModRelax : ModRelax, IApplicableToDrawableHitObject`）。
+- 故事 **125**（mania Mirror / Random）→ **22f**：与 MR / RD 同一份物件变换，`applyModsToBeatmap.ts` 同一处。
+- 两处都只在票面留一行指针，不重述实现细节。
+
+**过程中改正的三处前提**（都写了出处）
+
+- 故事 25 的涟漪：官方默认**开**（`CursorRippleVisualiser.cs:22`），spec 文字「默认关闭」错。
+- 故事 524 的「`skin.json`」：官方**没有**这个概念，真实机制是每个可换肤容器一个同名 JSON（`Skin.cs:130-137`）。
+- 故事 332 的语言预选：**不在首启屏里猜**，猜发生在框架 locale 一层（`OsuGameBase.cs:180,317,443`）。
+
+**审计留下的边界**（写在 `45-audit/README.md`，不重复）：对账是快照，55 条 `in-flight` 依赖未关的票，那些票面若改窄会失效；「已交付」只证明能指到实现，不证明玩家用得到。
