@@ -49,3 +49,21 @@ spec 的 541 条用户故事，有的从来没有承接票，有的被一张票�
 2. 每条「已交付」都有能打开的 `file:line`；每条「裁定不做」都有出处。
 3. leader 抽查，每个分类至少 5 条，写进本票「关票」一节，抽查不符的整组重做。
 4. 关票时：缺口清单里的每一组都已经变成一张票，或并进了一张票；DEBTS 里有对应的行；D116、D117 交给对应的实现票。
+
+## 裁定（2026-10-14，leader；对账进行中，逐条追加）
+
+依据都是 leader 亲读的官方源码（`pinned-b11b274d`）或决策原文；对应 spec 文字的修改在关票时一并落。
+
+1. **故事 35**：照实现，改 spec 文字。官方在判定窗内敲错类型时调 `ApplyMinResult()`，判 Miss 并消耗这个音符（`osu.Game.Rulesets.Taiko/Objects/Drawables/DrawableHit.cs:120-127`）。我们照官方实现（`src/modes/taiko/TaikoRuleset.test.mts:105`）。故事里「敲错类型不会消耗这次判定」与官方相反。
+2. **故事 68**：照实现，改 spec 文字。官方 taiko 结算有三项（`osu.Game.Rulesets.Taiko/TaikoRuleset.cs:258-277`）：pp 分项图（我们不做），时间分布，平均误差与 UR。后两项与 pp 无关，实现照官方显示了（`src/screens/Results.svelte:3-8`）。故事 144 对 mania 已做过同样的更正。
+3. **故事 155、156（DT / HT 默认变速不变调）不是「裁定不做」，是部分交付**。
+   - 所有者 Q18 的裁定是「两件都做」（`.scratch/restart-2026-09/decision-sheet.md` Q18）。spec 写明这是「待攻关项，不得当作已解决」（`spec.md` 1718 行）。
+   - 23 号票按票面允许的降级关了，`src/mods/pitchPreservation.ts` 头注释写明「不是架构上做不到，是本轮没有可用的合规实现」。
+   - DEBTS 规则 4 把「相位声码器 / WSOLA」列为「永久裁定不做」。这句是 leader 2026-09-22 建表时写的（`<pruned>`），找不到所有者原话支撑，要改掉。
+   - 开实现票。许可证约束：SoundTouch（LGPL）、Rubber Band（GPL）这类 copyleft 实现不可用；候选库的许可证开工时逐个核实，或者原创实现。
+4. **故事 188（标出不可排名的成绩）照官方结构做，并进 43j**。官方在选 mod 时标出不可排名：
+   - 页脚 Mods 按钮上的 Unranked 徽标（`osu.Game/Screens/Select/FooterButtonMods.cs:63,101,223-231`）；
+   - Mods 浮层页脚的 Ranked / Unranked 文字与说明（`osu.Game/Overlays/Mods/RankingInformationDisplay.cs:136-150`）；
+   - 都由各 mod 官方的 `Ranked` 标志驱动，有的带条件，例如 `ModEasy.Ranked => UsesDefaultConfiguration`，要逐个照搬。
+
+   本地成绩行官方不另加标记，照旧只显示 mod 列表。「没有在线排名」不是不做的理由：这个标记说的是「官方不承认这组 mod 的成绩」，正是故事 188 要的事实。`src/screens/SongSelect.svelte:2578` 那句没有理由也没登记的「不做官方的 Unranked 徽标」，由 43j 一并去掉。
