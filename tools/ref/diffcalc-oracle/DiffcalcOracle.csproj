@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Console app that runs the *official* osu! difficulty calculators and playable-beatmap pipeline.
+    The official source is NOT part of this repository: run.mjs exports it (git archive of the pinned
+    tag) into .tmp/diffcalc-oracle/ and passes its location as -p:OsuRoot=<dir>/ (trailing slash).
+    See README.md.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- The official projects target net8.0. Let this app run on any installed runtime >= 8
+         (this machine only has 10.0.x). -->
+    <RollForward>Major</RollForward>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseAppHost>false</UseAppHost>
+    <NuGetAudit>false</NuGetAudit>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <RootNamespace>DiffcalcOracle</RootNamespace>
+    <AssemblyName>DiffcalcOracle</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+  </ItemGroup>
+
+  <Target Name="RequireOsuRoot" BeforeTargets="ResolveProjectReferences;_CheckForInvalidConfigurationAndPlatform" Condition="'$(OsuRoot)' == ''">
+    <Error Text="Pass -p:OsuRoot=&lt;exported osu tree&gt;/ (run.mjs does this)." />
+  </Target>
+
+  <ItemGroup Condition="'$(OsuRoot)' != ''">
+    <ProjectReference Include="$(OsuRoot)osu.Game.Rulesets.Osu/osu.Game.Rulesets.Osu.csproj" />
+    <ProjectReference Include="$(OsuRoot)osu.Game.Rulesets.Taiko/osu.Game.Rulesets.Taiko.csproj" />
+    <ProjectReference Include="$(OsuRoot)osu.Game.Rulesets.Catch/osu.Game.Rulesets.Catch.csproj" />
+    <ProjectReference Include="$(OsuRoot)osu.Game.Rulesets.Mania/osu.Game.Rulesets.Mania.csproj" />
+  </ItemGroup>
+
+</Project>

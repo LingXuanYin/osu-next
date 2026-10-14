@@ -85,3 +85,20 @@
    - 游玩端到端：从真实入口进 taiko 游玩、开 HR，鼓卷时长与 swell 所需击打数等于 nomod；拔线必须红。
    - 回归：taiko / catch 游玩与 mods 相关的 spec（`tests/mods-bake-once.spec.ts`、`tests/mods-score-multiplier-e2e.spec.ts`、`tests/24b-challenge-mods.spec.ts`，开工时 grep 列全）。`npm run check` 退出 0。
 3. 关票核销 D111、D112。
+
+## A 段完成与 B 段裁定（2026-10-14，leader）
+
+A 段交付并经 leader 复核，见 [`22c-a-report.md`](../lane-reports-2026-10-01/22c-a-report.md)。
+- 工具在 `tools/ref/diffcalc-oracle/`，产出在 `src/difficulty/fixtures/oracle/`。
+- 校准全部通过。实现方删掉构建产物后重跑、leader 再跑一次，产出都逐字节一致。
+
+1. **B 段验收只看产品会走的路径**：四模式的原生夹具，以及 catch（catch 原生谱本来就走 osu! 格式物件的转谱路径）。`difficulty.json` 里 osu! 谱转 taiko / mania 的行只作参考，不进验收：所有者 Q4 裁定不做转谱（spec 1471 行），我们的难度代码也没有这两条路径。
+2. **D113、D114 并入 B 段**。验收第 2 条要求「全部 mods 组合与 oracle 一致」「taiko 物件摘要逐条一致」，修好这两条才能满足：
+   - D113 是 nomod 下 taiko 鼓卷长 1 ms，`VELOCITY_MULTIPLIER` 应为 float；
+   - D114 是 AP 改变 osu! 星级。
+3. **oracle 夹具在 B 段只读**。B 段若认为某个 oracle 值不对，停下报告，由 leader 重跑工具核对，不得手改 JSON。
+4. **oracle 工具的传递依赖含 LGPL，允许**。
+   - 涉及的包：`TagLibSharp` 2.3.0（LGPL-2.1-only）、`OpenTabletDriver*` 0.6.7（LGPL-3.0-or-later），清单见报告。
+   - 它们只在开发机的 NuGet 缓存里（`.tmp/diffcalc-oracle/nuget`，gitignored），不进仓库，不进 `vite build` 产物，不随站点分发；工具源码里也没有这些库的代码。
+   - `CLAUDE.md` 的 copyleft 禁令针对的是产品依赖。它给的理由是 GPL 系的再分发要求与 PolyForm Strict 冲突，这个工具不触发这种冲突。
+   - 所有者若认为开发工具也在禁令之内，就把 `tools/ref/diffcalc-oracle/` 移出仓库，只留生成的 JSON 和一份生成说明。

@@ -1,0 +1,10 @@
+<Project>
+  <!-- Keep obj/ and bin/ of this tool out of the repository: they live in the gitignored work dir.
+       (Applies to DiffcalcOracle.csproj only; the exported official projects have their own
+       Directory.Build.props at the root of the exported tree.) -->
+  <PropertyGroup>
+    <OracleWorkDir Condition="'$(OracleWorkDir)' == ''">$([MSBuild]::NormalizeDirectory($(MSBuildThisFileDirectory), "..", "..", "..", ".tmp", "diffcalc-oracle"))</OracleWorkDir>
+    <BaseIntermediateOutputPath>$(OracleWorkDir)build/obj/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(OracleWorkDir)build/bin/</BaseOutputPath>
+  </PropertyGroup>
+</Project>

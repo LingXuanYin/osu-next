@@ -1,0 +1,124 @@
+# diffcalc-oracle：官方 osu! 难度计算与可玩谱面的实跑 oracle
+
+编译钉住版本（`pinned-b11b274d`）的**官方** osu! 代码并实际运行，产出官方自己算出的数字：带 mods 的星级、
+最大连击、`GetPlayableBeatmap(ruleset, mods)` 的物件摘要。输入只用仓库里 ppy 自造的 MIT 合成夹具。
+产出写进 `src/difficulty/fixtures/oracle/`，供难度计算器与谱面转换的验收当**只读参照**（票 22c）。
+
+本目录只含我们自己写的代码，**不含官方源码**：官方源码由 `run.mjs` 用 `git archive` 导出到
+`.tmp/diffcalc-oracle/osu-<shortsha>/`（gitignored），编译产物与 NuGet 缓存也都在 `.tmp/diffcalc-oracle/` 下。
+不在共享参照树（`../ppy-osu-ref`）里生成任何文件：对参照树只做 `git rev-parse` 与 `git archive`。
+
+## 前置条件
+
+| 需要 | 本次使用 | 说明 |
+| --- | --- | --- |
+| .NET SDK ≥ 8 | 10.0.401 | 官方各项目的目标是 `net8.0`；SDK 10 没带 net8.0 目标包，首次还原会从 NuGet 取 `Microsoft.NETCore.App.Ref 8.x`。 |
+| .NET 运行时 ≥ 8 | 10.0.12（本机只装了它） | `DiffcalcOracle.csproj` 设了 `RollForward=Major`：目标 `net8.0`，机器上只有更新的运行时时也能跑（用 `dotnet DiffcalcOracle.dll` 启动，`UseAppHost=false`）。 |
+| Node ≥ 22.18（原生去类型） | 24.14.0 | `run.mjs` 直接 `import` 产品的 `src/mods/catalogue.ts` 与 `src/mods/challengeCatalogue.ts` 来取 mod 清单，不手抄一份。 |
+| `git`、`tar` 在 PATH 上 | Git for Windows 自带 | 导出参照树用（`git archive | tar -x`）。 |
+| 能访问 nuget.org | 经代理 | 首次还原约 2 GB（其中 `ppy.osu.Game.Resources` 250 MB，oracle 并不使用它，只是 `osu.Game` 的依赖）。 |
+| 参照树 `../ppy-osu-ref/osu`，含 tag `pinned-b11b274d` | 已有 | 用 `OW_REF_ROOT` 指向别处（目录里要有 `osu/`），`--tag` 换 tag。 |
+
+官方仓库根的 `global.json` 钉了 SDK 8.0.100（`rollForward: latestFeature`），**不会生效**：`dotnet` 只从当前目录向上找
+`global.json`，而 `run.mjs` 在 `.tmp/diffcalc-oracle/`（仓库内，仓库没有 `global.json`）里调用它。仓库路径里的 `!`（`<repo>`）实测不影响构建与运行。
+
+## 步骤
+
+```
+node tools/ref/diffcalc-oracle/run.mjs              # 导出 → 构建 → 校准 → 生成 → 写入 src/difficulty/fixtures/oracle/
+node tools/ref/diffcalc-oracle/run.mjs --clean      # 先删构建产物（保留 NuGet 缓存）再全流程重跑
+node tools/ref/diffcalc-oracle/run.mjs --no-copy    # 产出只留在 .tmp/diffcalc-oracle/out/
+node tools/ref/diffcalc-oracle/run.mjs --calibrate-only
+```
+
+`run.mjs` 做的事，按顺序：
+
+1. `git -C $OW_REF_ROOT/osu archive pinned-b11b274d` 导出到 `.tmp/diffcalc-oracle/osu-b11b274d/`（已导出过且 `.exported-from` 标记的提交一致就复用）。
+2. `dotnet build --disable-build-servers -c Release tools/ref/diffcalc-oracle/DiffcalcOracle.csproj -p:OsuRoot=<导出目录>/`。
+   **`--disable-build-servers` 必须带**：否则 MSBuild 节点复用与编译器服务会在构建后留成孤儿后台进程。不要跑 `dotnet build-server shutdown`（会同时停掉别的会话的构建服务）。
+3. 按产品的 mod 目录生成作业清单 `.tmp/diffcalc-oracle/jobs.json`。
+4. **校准**（`DiffcalcOracle.dll calibrate`）：复算官方四份 `*DifficultyCalculatorTest` 的全部向量；任何一行超出 `CHECK_PRECISION = 0.00001`（星级）或连击不等就 **退出码 2、不写任何产出**。校准不过说明 oracle 不可信，**不要改工具去迁就**，先报告。
+5. 生成（`DiffcalcOracle.dll generate`），写进 `src/difficulty/fixtures/oracle/`。有作业失败时退出码 3、不拷贝（产出留在 `.tmp/diffcalc-oracle/out/`）。
+
+耗时（本机，i9-14900HX，SDK 10.0.401）：首次（空 NuGet 缓存，含下载还原约 2 GB）构建约 67 s；`--clean` 之后重新导出 + 构建约 25 s；校准约 1.3 s；生成约 0.8 s。
+
+工具自己的工作目录是 `.tmp/diffcalc-oracle/`；`run.mjs` 给子进程设了 `NUGET_PACKAGES`、`NUGET_HTTP_CACHE_PATH`、`NUGET_PLUGINS_CACHE_PATH`、
+`DOTNET_CLI_HOME`、`TEMP/TMP`（都在该目录内）与 `DOTNET_CLI_TELEMETRY_OPTOUT=1`、`DOTNET_NOLOGO=1`。
+已知一处例外：NuGet 首次运行会在 `%LOCALAPPDATA%\NuGet\Migrations\` 下建一个 0 字节标记文件 `1`，这个路径不受上述环境变量控制。
+
+## 与官方测试的设置对齐
+
+- 解码：`LegacyBeatmapDecoder`，**`ApplyOffsets = false`**，包进 `TestWorkingBeatmap`（与 `osu.Game/Tests/Beatmaps/DifficultyCalculatorTest.cs` 一致）。
+- 原生谱面：`BeatmapInfo.Ruleset` = 被测 ruleset（官方测试同款）。
+- **转谱（convert）**：谱面保持自己的 ruleset（osu!，`BeatmapInfo.Ruleset` = osu），由**目标 ruleset** 的 `CreateDifficultyCalculator(working)` / `GetPlayableBeatmap(targetRulesetInfo, mods)` 在内部转换——游戏里的 `BeatmapDifficultyCache` 也是这样调用的。
+- 每个作业都**重新解码**谱面：原生谱面的转换与 mod（HR 翻转 Y）会就地修改物件，谱面对象不能跨作业复用。
+- mods 用 `ruleset.CreateModFromAcronym(acronym)` 取官方默认设置；`DifficultyCalculator.Calculate` 与 `GetPlayableBeatmap` 各自按官方流程克隆 mods。
+
+## 作业矩阵
+
+| 项 | 内容 |
+| --- | --- |
+| 夹具 | 原生：`src/difficulty/{osu,taiko,catch,mania}/fixtures/*.osu`（osu 4、taiko 2、catch 1、mania 1，目录内全部 `.osu`）。转谱：`src/difficulty/osu/fixtures/diffcalc-test.osu` 分别转 taiko / catch / mania。catch 的 `playable-catch.json` 另含 `src/mods/fixtures/catch-conversion/hardrock-*.osu`（osu! 谱转 catch）。 |
+| mods（difficulty.json） | 无 mod；该 ruleset 在本仓 mod 面板上的每个 mod 单独一次（`coreModsForRuleset` + `challengeModsForRuleset`）；HR+DT、EZ+HT（四个 ruleset 都有）。 |
+| mods（playable-*.json） | taiko：无 mod / HR / EZ / DT；catch、mania、osu：无 mod / HR / EZ；catch 的 `hardrock-*`：无 mod / HR。 |
+| 校准 | 官方 `Osu/Taiko/Catch/ManiaDifficultyCalculatorTest` 的全部 `TestCase` 行（含 DT 与 Classic）、`TestTimedExtended`；以及仓库夹具副本与官方资源的逐字节一致性核对（CRLF 归一化后的 SHA-256）。801165 是官方的真实谱面行，只在校准里读取（取自导出目录），**不提交**。 |
+
+## 产出字段
+
+所有产出文件的头部一致：
+
+- `schema`：`diffcalc-oracle/1`。
+- `generator`：`tool`、`officialRepository`、`officialTag`、`officialCommit`（完整 SHA）、`osuFrameworkAssembly`（`ppy.osu.Framework` 程序集的信息版本，`2026.629.0+<framework commit>`）、`dotnetSdk`、`dotnetRuntime`（实际运行时）、`targetFramework`、`numberEncoding`。
+- `fixtures`：本文件用到的每个夹具的 `仓库相对路径 → SHA-256`（CRLF 归一化为 LF 后算，不受 `autocrlf` 影响）。
+- **没有时间戳**：同一台机器同一输入两次运行逐字节相同。`dotnetSdk` / `dotnetRuntime` 随机器而异。
+
+数值编码：`double` 写成能无损还原为 float64 的最短十进制；C# `float`（位置、CS/AR/OD/HP、X 等）写成能无损还原为 float32 的最短十进制——读入后**再套一次 `Math.fround`** 才是官方的值；非有限数写成字符串 `"NaN"` / `"Infinity"` / `"-Infinity"`。
+
+mod 记录：`{"acronym": "DT", "settings": {…}}`，`settings` 是该 mod **全部**设置项（官方默认值，键为官方 `APIMod` 的 snake_case）。
+
+### `difficulty.json`
+
+`entries[]`，每个作业一条：`fixture`（仓库相对路径）、`sourceRuleset`、`targetRuleset`（相同即原生，不同即转谱）、`mods[]`、
+`starRating`、`maxCombo`、`difficultyCalculatorVersion`（官方 `DifficultyCalculator.Version`）；作业失败时没有这三项而是 `error`。
+
+### `playable-{taiko,catch,mania,osu}.json`
+
+`jobs[]`，每个作业：`fixture`、`sourceRuleset`、`targetRuleset`、`mods[]`、`difficulty`（可玩谱面**应用 mods 之后**的
+`circleSize/approachRate/overallDifficulty/drainRate/sliderMultiplier/sliderTickRate`）、`objectCount`、`objects[]`（一行一个物件）。
+
+通用字段：`type`（官方类名）、`startTime`、`endTime`（无时长的物件等于 `startTime`）。
+
+| 文件 | 额外字段 |
+| --- | --- |
+| taiko | `Hit`：`hitType`（`Centre`/`Rim`）、`strong`；`DrumRoll`：`strong`、`velocity`、`ticks`（嵌套的 `DrumRollTick` 个数）、`nested`（全部嵌套物件数）；`Swell`：`requiredHits`。 |
+| catch | `x`（`EffectiveX`，已含偏移）、`originalX`、`xOffset`、`hyperDash`（可接住的物件才有）；`JuiceStream` / `BananaShower` 另有 `nested[]`（同样字段；水滴、小水滴、香蕉）。 |
+| mania | 作业级 `columns`（`ManiaBeatmap.TotalColumns`）、`stages`；物件 `type`（`Note`/`HoldNote`）、`column`。 |
+| osu | `x`、`y`（HR 翻转之后的 `Position`）、`stackHeight`、`radius`；`Slider` 另有 `endX`、`endY`（`EndPosition`）。 |
+
+### `calibration.json`
+
+`vectors[]`：官方每条向量的 `expectedStarRating`、`oracleStarRating`、`absDiff`、`expectedMaxCombo`、`oracleMaxCombo`、`timedLastEqualsFinal`
+（官方测试还断言 `CalculateTimed().Last()` 等于 `Calculate()`）、`pass`；`fixtureIdentity[]`；`allPass`。
+
+## 许可证
+
+- osu!（ppy/osu）与 osu-framework 是 **MIT**。本目录不含官方源码，运行时只读导出副本。
+- 还原到的 NuGet 包**只用于开发机上的本工具**，在 `.tmp/diffcalc-oracle/nuget/`（gitignored）里；**不得进入 `vite build` 产物**
+  （产品不引用 `tools/`、`.tmp/` 与 `src/difficulty/fixtures/oracle/*.json`：`src/` 里没有 `import.meta.glob`，也没有任何模块导入这些 JSON）。
+- 依赖图共 228 个包（`project.assets.json`），按声明的许可证：MIT 107、旧式 Microsoft .NET 库许可证链接（`go.microsoft.com/fwlink/?LinkId=329770`，4.3.0 年代的 `System.*`/`runtime.*` 包）83、Apache-2.0 8（`DiffPlex`、`Realm`、`SQLitePCLRaw.*`、`Microsoft.Extensions.ObjectPool`、`Remotion.Linq` 等）、BSD-2-Clause 1（`Markdig`）、其余为 `file:` / `url:` 形式的各家许可证（ppy 的 `Veldrid`/`ManagedBass`/`managed-midi` 分支、`SixLabors.ImageSharp`、`MongoDB.Bson`、`StbiSharp` 等）。
+- **LGPL（本仓 `CLAUDE.md` 的 copyleft 禁令点名的类别）出现在依赖图里**：`OpenTabletDriver`、`OpenTabletDriver.Configurations`、`OpenTabletDriver.Native`、`OpenTabletDriver.Plugin`（0.6.7，LGPL-3.0-or-later，经 `ppy.osu.Framework` 传入）和 `TagLibSharp` 2.3.0（LGPL-2.1-only，`osu.Game` 直接依赖）。它们只链接进这个开发机工具，不是产品依赖；**永远不要把它们、或 `.tmp/diffcalc-oracle/` 下的任何文件复制进 `src/`、`public/` 或构建产物**。
+- **`ppy.osu.Game.Resources` 2026.710.0 不是 MIT**（官方 osu-resources 的许可，见 `CLAUDE.md` 「素材版权边界」）：它只是 `osu.Game` 的依赖，被还原到缓存里，oracle 不读取其中任何资源；同样不得进入仓库或产物。
+- 完整的逐包清单可在构建后用 `.tmp/diffcalc-oracle/build/obj/project.assets.json` 与各包的 `.nuspec`（`.tmp/diffcalc-oracle/nuget/<id>/<version>/`）生成。
+
+## 文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `run.mjs` | 导出、构建、造作业、校准、生成、拷贝；唯一入口。 |
+| `DiffcalcOracle.csproj` | 控制台程序；`ProjectReference` 指向导出树里的四个官方 ruleset 项目（路径由 `-p:OsuRoot` 传入）。 |
+| `Directory.Build.props` | 把本工具自己的 `obj/`、`bin/` 放到 `.tmp/diffcalc-oracle/build/`，不污染仓库。 |
+| `nuget.config` | 只用 nuget.org，不受用户级 NuGet.Config 影响。 |
+| `Program.cs` | 命令行（`calibrate` / `generate`）与文件头。 |
+| `Common.cs` | 夹具解码（官方测试同款设置）、mod 创建与序列化、确定性 JSON 输出。 |
+| `Calibration.cs` | 官方向量与校准逻辑。 |
+| `Generate.cs` | 星级作业与四个 ruleset 的可玩谱面摘要。 |

@@ -1,0 +1,205 @@
+#!/usr/bin/env node
+// Official difficulty oracle runner (see README.md).
+//
+//   node tools/ref/diffcalc-oracle/run.mjs [--clean] [--no-copy] [--calibrate-only] [--tag <tag>]
+//
+// 1. exports the pinned ppy/osu tree once (`git archive`, never a checkout) into
+//    .tmp/diffcalc-oracle/osu-<shortsha>/ ;
+// 2. builds tools/ref/diffcalc-oracle/DiffcalcOracle.csproj against it (`dotnet build --disable-build-servers`);
+// 3. calibrates against ppy's own test vectors - and STOPS (exit 2, nothing written) if any row misses;
+// 4. writes the official reference outputs to src/difficulty/fixtures/oracle/.
+//
+// Everything the toolchain writes stays under .tmp/diffcalc-oracle/ (NuGet cache, dotnet home, temp,
+// build output, exported tree). Nothing is written inside the reference tree. No OS-specific tooling is
+// used apart from `git`, `tar` and `dotnet` being on PATH.
+
+import { spawn, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(here, '..', '..', '..')
+const args = process.argv.slice(2)
+const flag = (name) => args.includes(name)
+const option = (name, fallback) => {
+  const i = args.indexOf(name)
+  return i >= 0 ? args[i + 1] : fallback
+}
+
+const TAG = option('--tag', 'pinned-b11b274d')
+const refRoot = resolve(process.env.OW_REF_ROOT ?? join(repoRoot, '..', 'ppy-osu-ref'))
+const refOsu = join(refRoot, 'osu')
+const work = join(repoRoot, '.tmp', 'diffcalc-oracle')
+const outDirRepo = join(repoRoot, 'src', 'difficulty', 'fixtures', 'oracle')
+const outDirWork = join(work, 'out')
+const csproj = join(here, 'DiffcalcOracle.csproj')
+
+const env = {
+  ...process.env,
+  // Keep every file the toolchain writes inside the workspace.
+  NUGET_PACKAGES: join(work, 'nuget'),
+  NUGET_HTTP_CACHE_PATH: join(work, 'nuget-http-cache'),
+  NUGET_PLUGINS_CACHE_PATH: join(work, 'nuget-plugins-cache'),
+  DOTNET_CLI_HOME: join(work, 'dotnet-home'),
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+  DOTNET_NOLOGO: '1',
+  DOTNET_CLI_UI_LANGUAGE: 'en',
+  VSLANG: '1033',
+  TEMP: join(work, 'tmp'),
+  TMP: join(work, 'tmp'),
+  TMPDIR: join(work, 'tmp'),
+}
+
+function stamp(label, t0) {
+  console.log(`[oracle] ${label} (${((performance.now() - t0) / 1000).toFixed(1)} s)`)
+}
+
+function run(cmd, cmdArgs, opts = {}) {
+  const r = spawnSync(cmd, cmdArgs, { stdio: 'inherit', env, cwd: work, ...opts })
+  if (r.error) throw r.error
+  return r.status ?? 1
+}
+
+function capture(cmd, cmdArgs, opts = {}) {
+  const r = spawnSync(cmd, cmdArgs, { encoding: 'utf8', env, cwd: work, ...opts })
+  if (r.error) throw r.error
+  if (r.status !== 0) throw new Error(`${cmd} ${cmdArgs.join(' ')} failed (${r.status}): ${r.stderr}`)
+  return r.stdout.trim()
+}
+
+for (const d of ['', 'nuget', 'nuget-http-cache', 'nuget-plugins-cache', 'dotnet-home', 'tmp', 'out']) mkdirSync(join(work, d), { recursive: true })
+
+// ---------------------------------------------------------------- 1. export the pinned tree
+const t0 = performance.now()
+const commit = capture('git', ['-C', refOsu, 'rev-parse', `${TAG}^{commit}`])
+const exported = join(work, `osu-${commit.slice(0, 8)}`)
+const marker = join(exported, '.exported-from')
+
+if (existsSync(marker) && readFileSync(marker, 'utf8').trim() === commit) {
+  console.log(`[oracle] reusing exported tree ${exported}`)
+} else {
+  if (existsSync(exported)) {
+    console.error(`[oracle] ${exported} exists without a matching marker (interrupted export?). Delete that directory by hand and re-run.`)
+    process.exit(1)
+  }
+  mkdirSync(exported, { recursive: true })
+  console.log(`[oracle] exporting ${TAG} (${commit}) from ${refOsu} -> ${exported}`)
+  // `git archive` reads the object database only; it never touches the reference tree's index or HEAD.
+  const archive = spawn('git', ['-C', refOsu, 'archive', '--format=tar', commit], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const tar = spawn('tar', ['-x'], { cwd: exported, stdio: ['pipe', 'inherit', 'inherit'] })
+  archive.stdout.pipe(tar.stdin)
+  const codes = await Promise.all([archive, tar].map((p) => new Promise((res) => p.on('close', res))))
+  if (codes.some((c) => c !== 0)) {
+    console.error(`[oracle] export failed (git archive ${codes[0]}, tar ${codes[1]}); delete ${exported} by hand and re-run.`)
+    process.exit(1)
+  }
+  writeFileSync(marker, commit + '\n')
+}
+stamp('export done', t0)
+
+// ---------------------------------------------------------------- clean (build output only; the NuGet cache stays)
+if (flag('--clean')) {
+  const projects = ['osu.Game', 'osu.Game.Rulesets.Osu', 'osu.Game.Rulesets.Taiko', 'osu.Game.Rulesets.Catch', 'osu.Game.Rulesets.Mania']
+  const victims = [join(work, 'build'), ...projects.flatMap((p) => [join(exported, p, 'bin'), join(exported, p, 'obj')])]
+  for (const v of victims) {
+    console.log(`[oracle] clean ${v}`)
+    rmSync(v, { recursive: true, force: true })
+  }
+  rmSync(outDirWork, { recursive: true, force: true })
+  mkdirSync(outDirWork, { recursive: true })
+}
+
+// ---------------------------------------------------------------- 2. build
+const sdk = capture('dotnet', ['--version'])
+console.log(`[oracle] dotnet SDK ${sdk}`)
+const t1 = performance.now()
+const buildStatus = run('dotnet', [
+  'build', csproj,
+  '-c', 'Release',
+  '--disable-build-servers', // no MSBuild node reuse / compiler server left running afterwards
+  `-p:OsuRoot=${exported}${process.platform === 'win32' ? '\\' : '/'}`,
+  '-nologo', '-v:minimal',
+])
+if (buildStatus !== 0) {
+  console.error(`[oracle] build failed (exit ${buildStatus})`)
+  process.exit(buildStatus)
+}
+stamp('build done', t1)
+const dll = join(work, 'build', 'bin', 'Release', 'net8.0', 'DiffcalcOracle.dll')
+const common = ['--osu-root', exported, '--repo-root', repoRoot, '--commit', commit, '--tag', TAG, '--sdk', sdk]
+
+// ---------------------------------------------------------------- jobs (mods come from the product's own catalogues)
+const { coreModsForRuleset } = await import(pathToFileURL(join(repoRoot, 'src', 'mods', 'catalogue.ts')).href)
+const { challengeModsForRuleset } = await import(pathToFileURL(join(repoRoot, 'src', 'mods', 'challengeCatalogue.ts')).href)
+
+const RULESETS = ['osu', 'taiko', 'catch', 'mania']
+const fixturesIn = (dir) => readdirSync(join(repoRoot, dir)).filter((f) => f.endsWith('.osu')).sort().map((f) => `${dir}/${f}`)
+const native = Object.fromEntries(RULESETS.map((r) => [r, fixturesIn(`src/difficulty/${r}/fixtures`)]))
+const convertSource = 'src/difficulty/osu/fixtures/diffcalc-test.osu' // ppy's synthetic osu! beatmap, converted by the target ruleset
+const catchHardRock = fixturesIn('src/mods/fixtures/catch-conversion').filter((f) => /\/hardrock-[^/]*\.osu$/.test(f))
+
+const offered = (r) => [...coreModsForRuleset(r), ...challengeModsForRuleset(r)].map((m) => m.acronym)
+const modSets = (r) => {
+  const singles = offered(r)
+  const sets = [[], ...singles.map((a) => [a])]
+  if (singles.includes('HR') && singles.includes('DT')) sets.push(['HR', 'DT'])
+  if (singles.includes('EZ') && singles.includes('HT')) sets.push(['EZ', 'HT'])
+  return sets
+}
+const job = (fixture, source, target, mods) => ({ fixture, source, target, mods })
+const rulesetOfFixture = (r) => r // native fixtures sit in src/difficulty/<ruleset>/fixtures
+
+const jobs = { difficulty: [], playable: {} }
+for (const target of RULESETS) {
+  const fixtures = [...native[target].map((f) => job(f, rulesetOfFixture(target), target, null))]
+  if (target !== 'osu') fixtures.push(job(convertSource, 'osu', target, null))
+  for (const f of fixtures) for (const mods of modSets(target)) jobs.difficulty.push({ ...f, mods })
+}
+
+const playable = (target, extra) => {
+  const list = []
+  const base = [...native[target].map((f) => [f, target])]
+  if (target !== 'osu') base.push([convertSource, 'osu'])
+  for (const [f, source] of base) for (const mods of extra.mods) list.push(job(f, source, target, mods))
+  for (const f of extra.hardRock ?? []) for (const mods of [[], ['HR']]) list.push(job(f, 'osu', target, mods))
+  return list
+}
+jobs.playable.taiko = playable('taiko', { mods: [[], ['HR'], ['EZ'], ['DT']] })
+jobs.playable.catch = playable('catch', { mods: [[], ['HR'], ['EZ']], hardRock: catchHardRock })
+jobs.playable.mania = playable('mania', { mods: [[], ['HR'], ['EZ']] })
+jobs.playable.osu = playable('osu', { mods: [[], ['HR'], ['EZ']] })
+
+const jobsPath = join(work, 'jobs.json')
+writeFileSync(jobsPath, JSON.stringify(jobs, null, 1) + '\n')
+console.log(`[oracle] jobs: difficulty ${jobs.difficulty.length}; playable ${Object.entries(jobs.playable).map(([k, v]) => `${k} ${v.length}`).join(', ')}`)
+
+// ---------------------------------------------------------------- 3. calibrate (stop on any miss)
+const t2 = performance.now()
+rmSync(outDirWork, { recursive: true, force: true })
+mkdirSync(outDirWork, { recursive: true })
+const calStatus = run('dotnet', [dll, 'calibrate', ...common, '--out', join(outDirWork, 'calibration.json')])
+stamp('calibration done', t2)
+if (calStatus !== 0) {
+  console.error('[oracle] CALIBRATION FAILED: the oracle does not reproduce ppy\'s own vectors. Nothing was written to the repository. Do not adjust the tool to make it pass; report it.')
+  process.exit(2)
+}
+if (flag('--calibrate-only')) process.exit(0)
+
+// ---------------------------------------------------------------- 4. generate
+const t3 = performance.now()
+const genStatus = run('dotnet', [dll, 'generate', ...common, '--jobs', jobsPath, '--out-dir', outDirWork])
+stamp('generation done', t3)
+if (genStatus !== 0) {
+  console.error(`[oracle] generation reported failing jobs (exit ${genStatus}); outputs are in ${outDirWork} but were NOT copied into the repository.`)
+  process.exit(genStatus)
+}
+
+if (flag('--no-copy')) {
+  console.log(`[oracle] --no-copy: outputs left in ${outDirWork}`)
+} else {
+  mkdirSync(outDirRepo, { recursive: true })
+  cpSync(outDirWork, outDirRepo, { recursive: true })
+  console.log(`[oracle] wrote ${readdirSync(outDirRepo).join(', ')} -> ${outDirRepo}`)
+}
+stamp('total', t0)

@@ -1,0 +1,149 @@
+// DiffcalcOracle: runs the official osu! difficulty calculators and playable-beatmap pipeline
+// (compiled from the pinned ppy/osu tree by run.mjs) on the repository's MIT test fixtures and writes
+// deterministic JSON. See README.md.
+//
+//   dotnet DiffcalcOracle.dll calibrate --osu-root <dir> --repo-root <dir> --out <file> --commit <sha> --tag <tag> --sdk <ver>
+//   dotnet DiffcalcOracle.dll generate  --osu-root <dir> --repo-root <dir> --jobs <jobs.json> --out-dir <dir> --commit <sha> --tag <tag> --sdk <ver>
+//
+// Exit codes: 0 ok, 1 usage error, 2 calibration failed, 3 one or more jobs failed (outputs are still written, failing jobs carry an "error" field).
+
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace DiffcalcOracle;
+
+internal static class Program
+{
+    private static int Main(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("usage: DiffcalcOracle (calibrate|generate) --osu-root <dir> --repo-root <dir> ...");
+            return 1;
+        }
+
+        string command = args[0];
+        var options = new Dictionary<string, string>();
+
+        for (int i = 1; i + 1 < args.Length; i += 2)
+            options[args[i].TrimStart('-')] = args[i + 1];
+
+        string Opt(string name) => options.TryGetValue(name, out string? v) ? v : throw new ArgumentException($"missing --{name}");
+
+        string osuRoot = Path.GetFullPath(Opt("osu-root"));
+        string repoRoot = Path.GetFullPath(Opt("repo-root"));
+        string commit = Opt("commit");
+        string tag = Opt("tag");
+        string sdk = Opt("sdk");
+
+        void Header(Utf8JsonWriter w) => WriteHeader(w, tag, commit, sdk);
+
+        switch (command)
+        {
+            case "calibrate":
+                return Calibration.Run(osuRoot, repoRoot, Path.GetFullPath(Opt("out")), Header) ? 0 : 2;
+
+            case "generate":
+                return RunGenerate(repoRoot, Path.GetFullPath(Opt("jobs")), Path.GetFullPath(Opt("out-dir")), Header);
+
+            default:
+                Console.Error.WriteLine($"unknown command '{command}'");
+                return 1;
+        }
+    }
+
+    private static string InformationalVersion(Assembly assembly)
+        => assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? assembly.GetName().Version?.ToString() ?? "unknown";
+
+    private static void WriteHeader(Utf8JsonWriter w, string tag, string commit, string sdk)
+    {
+        var framework = typeof(osu.Framework.Bindables.Bindable<>).Assembly;
+
+        w.WriteString("schema", "diffcalc-oracle/1");
+        w.WriteStartObject("generator");
+        w.WriteString("tool", "tools/ref/diffcalc-oracle");
+        w.WriteString("officialRepository", "https://github.com/ppy/osu");
+        w.WriteString("officialTag", tag);
+        w.WriteString("officialCommit", commit);
+        w.WriteString("osuFrameworkAssembly", InformationalVersion(framework));
+        w.WriteString("dotnetSdk", sdk);
+        w.WriteString("dotnetRuntime", RuntimeInformation.FrameworkDescription);
+        w.WriteString("targetFramework", "net8.0 (the target of the official projects; run with RollForward=Major)");
+        w.WriteString("numberEncoding", "double: shortest decimal that round-trips as float64. float (C# single): shortest decimal that round-trips as float32 - read it, then apply Math.fround. Non-finite numbers are the strings NaN / Infinity / -Infinity. No timestamps.");
+        w.WriteEndObject();
+    }
+
+    private static int RunGenerate(string repoRoot, string jobsPath, string outDir, Action<Utf8JsonWriter> header)
+    {
+        var jobs = Generate.ReadJobs(jobsPath);
+        int failed = 0;
+
+        Dictionary<string, string> FixtureHashes(IEnumerable<Job> list)
+            => list.Select(j => j.Fixture).Distinct().OrderBy(f => f, StringComparer.Ordinal)
+                   .ToDictionary(f => f, f => Fixtures.Sha256Lf(Path.Combine(repoRoot, f)));
+
+        void WriteFixtures(Utf8JsonWriter w, IEnumerable<Job> list)
+        {
+            w.WriteStartObject("fixtures");
+            foreach (var (path, hash) in FixtureHashes(list).OrderBy(p => p.Key, StringComparer.Ordinal))
+                w.WriteString(path, hash);
+            w.WriteEndObject();
+        }
+
+        // difficulty.json
+        {
+            var entries = new List<string>();
+
+            foreach (var job in jobs.Difficulty)
+            {
+                var (entry, bad) = Generate.DifficultyEntry(repoRoot, job);
+                entries.Add(entry);
+                if (bad) { failed++; Console.Error.WriteLine($"difficulty job failed: {job.Fixture} -> {job.Target} [{string.Join("+", job.Mods)}]"); }
+            }
+
+            Json.WriteFile(Path.Combine(outDir, "difficulty.json"), Json.Document(w =>
+            {
+                w.WriteStartObject();
+                header(w);
+                WriteFixtures(w, jobs.Difficulty);
+                w.WriteNumber("jobCount", entries.Count);
+                w.WriteStartArray("entries");
+                foreach (string e in entries) w.Raw(e, 4);
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }));
+            Console.WriteLine($"difficulty.json: {entries.Count} jobs");
+        }
+
+        // playable-<ruleset>.json
+        foreach (string ruleset in Rulesets.Ids)
+        {
+            if (!jobs.Playable.TryGetValue(ruleset, out var list) || list.Count == 0)
+                continue;
+
+            var results = list.Select(j => Generate.ComputePlayable(repoRoot, j)).ToList();
+
+            foreach (var r in results.Where(r => r.Error != null))
+            {
+                failed++;
+                Console.Error.WriteLine($"playable job failed: {r.Job.Fixture} -> {r.Job.Target} [{string.Join("+", r.Job.Mods)}]: {r.Error}");
+            }
+
+            Json.WriteFile(Path.Combine(outDir, $"playable-{ruleset}.json"), Json.Document(w =>
+            {
+                w.WriteStartObject();
+                header(w);
+                WriteFixtures(w, list);
+                w.WriteNumber("jobCount", results.Count);
+                w.WriteStartArray("jobs");
+                foreach (var r in results) Generate.WritePlayable(w, r);
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }));
+            Console.WriteLine($"playable-{ruleset}.json: {results.Count} jobs");
+        }
+
+        return failed == 0 ? 0 : 3;
+    }
+}
