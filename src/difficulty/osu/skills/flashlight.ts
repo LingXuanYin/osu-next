@@ -1,9 +1,13 @@
 // 对照 `osu.Game.Rulesets.Osu.Difficulty.Skills.Flashlight`
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Osu/Difficulty/Skills/Flashlight.cs`）。
 //
-// **范围裁剪**：TouchDevice/Magnetised/Deflate/Relax/Autopilot 五个 mod 分支未实现，理由同
+// **范围裁剪**：TouchDevice/Magnetised/Deflate/Relax 四个 mod 分支未实现，理由同
 // `aim.ts` 头注释；本仓库要求的 golden 用例集完全不含 FL mod（该 skill 本身按官方
 // `CreateSkills` 逻辑只在选中 FL 时才会被构造，见 `calculator.ts`）。
+// **Autopilot（×0.4，`Flashlight.cs:70-71`）已接（22c 号票，D114）**。FL 不在本仓 mod 面板上，
+// 产品永远走不到这一支，oracle 也没有 FL+AP 的作业——这一支只按官方源码移植，没有数值验收。
+// 另：官方 `calculateAdjustedDifficulty` 末尾还有 `difficulty *= 0.985 + Pow(max(0, OD), 2) / 4000`
+// （`Flashlight.cs:73`），本文件没有——同样因为 FL 不可达而没有验收手段，22c 报告里登记给 leader。
 
 import { pow } from '../../mathUtils.ts'
 import { StrainSkill } from '../../skillBase.ts'
@@ -36,7 +40,9 @@ export class Flashlight extends StrainSkill<OsuDifficultyHitObject> {
     const skill_multiplier = 0.058
 
     this.currentStrain *= this.strainDecay(current.deltaTime)
-    this.currentStrain += evaluateFlashlightDifficulty(current, this.modState, this.radius) * skill_multiplier
+    let difficulty = evaluateFlashlightDifficulty(current, this.modState, this.radius)
+    if (this.hasMod('AP')) difficulty *= 0.4
+    this.currentStrain += difficulty * skill_multiplier
 
     return this.currentStrain
   }

@@ -33,6 +33,18 @@
 // **float32 边界**：`beatmap.difficulty` 四个数值字段在解析边界已经 `Math.fround` 过
 // （`parser.ts` 的既有约定），官方这几处折算本身也是 `float` 运算（C# `float * float`），
 // 因此这里同样用 `Math.fround` 复现"结果本身也是 float32"这一步，不是重复 fround 输入。
+//
+// **22c 号票：官方的组合顺序，以及本文件拆出的三个粒度**（`osu.Game/Beatmaps/WorkingBeatmap.cs:287-345`
+// `GetPlayableBeatmap`）：①转谱（`:298`，读**原谱**难度）→ ③ `IApplicableToDifficulty`（`:308-313`）→
+// ④ processor `PreProcess` → ⑤ 每个物件 `ApplyDefaults`（读**改后**难度）→ ⑥ `IApplicableToHitObject`
+// （`:334`）→ ⑦ `PostProcess`（osu! 堆叠、catch HR 偏移与 hyperdash 都在这里）。本文件只实现 ③ 与 ⑥ 里
+// 改位置的那一项，两条消费路径（游玩、难度计算，spec 450）都从这里取：
+//   - `applyModsToDifficulty`：第 ③ 步（HR/EZ 的标量）；
+//   - `applyModsToHitObjects`：第 ⑥ 步里的 osu! HR 翻转；
+//   - `applyModsToBeatmapForRuleset` / `applyModsToBeatmap`：两步合起来。
+// 转谱读原谱这一条由各 ruleset 自己守住（taiko 的鼓卷时长与 swell 所需击打数，见
+// `src/modes/taiko/convert.ts` 头注释）；catch HR 的位置偏移属于第 ④/⑦ 步的 processor，见
+// `catchHardRockOffset.ts`。
 
 import type { Beatmap, DifficultySection, HitObject, RulesetId } from '../beatmap/types.ts'
 
@@ -128,22 +140,50 @@ export interface ApplyModsResult {
   readonly easy: boolean
 }
 
+/** HR 与 EZ 同时出现时优先 HR（互斥组已经在面板层拦掉这个组合，这里的优先级只是防御性兜底，
+ *  不是一个期望被触发的路径）。三个导出函数共用这一处判定。 */
+function difficultyModFlags(mods: readonly string[]): { hardRock: boolean; easy: boolean } {
+  const hardRock = mods.includes('HR')
+  return { hardRock, easy: !hardRock && mods.includes('EZ') }
+}
+
 /**
- * 主入口。`mods` 里只读 `HR`/`EZ`，其余 acronym（含 DT/HT/NC/DC）原样忽略——由调用方另外把
- * `mods` 整份传给 `clockRateForMods`/`getDifficultyCalculator(mode).calculate(beatmap, mods)`。
- * HR 与 EZ 同时出现时优先 HR（互斥组已经在面板层拦掉这个组合，这里的优先级只是防御性兜底，
- * 不是一个期望被触发的路径）。
+ * 22c 号票：官方第 ③ 步 `IApplicableToDifficulty`（HR/EZ 的标量），按**目标 ruleset** `mode` 选公式。
+ * 未选 HR/EZ 时原样返回同一个引用。消费方：`applyModsToBeatmapForRuleset`（游玩）、taiko / catch
+ * 难度计算器（`src/difficulty/{taiko,catch}/calculator.ts`）。
+ */
+export function applyModsToDifficulty(mode: RulesetId, difficulty: DifficultySection, mods: readonly string[]): DifficultySection {
+  const { hardRock, easy } = difficultyModFlags(mods)
+  return applyDifficultyScalars(mode, difficulty, hardRock, easy)
+}
+
+/**
+ * 22c 号票：官方第 ⑥ 步 `IApplicableToHitObject` 里改位置的那一项——只有 `OsuModHardRock` 的
+ * `ReflectVerticallyAlongPlayfield`。其余 ruleset / 未选 HR 时原样返回同一个数组引用。
+ */
+export function applyModsToHitObjects(mode: RulesetId, hitObjects: HitObject[], mods: readonly string[]): HitObject[] {
+  const { hardRock } = difficultyModFlags(mods)
+  return mode === 'osu' && hardRock ? hitObjects.map(reflectHitObject) : hitObjects
+}
+
+/**
+ * 22c 号票：按**目标 ruleset** 施加第 ③、⑥ 两步（难度计算器用：计算器知道自己是哪个 ruleset，
+ * 不看谱面自己的 `general.mode`）。未选 HR/EZ 时原样返回同一个 beatmap 引用。
+ */
+export function applyModsToBeatmapForRuleset(mode: RulesetId, beatmap: Beatmap, mods: readonly string[]): Beatmap {
+  const difficulty = applyModsToDifficulty(mode, beatmap.difficulty, mods)
+  const hitObjects = applyModsToHitObjects(mode, beatmap.hitObjects, mods)
+  if (difficulty === beatmap.difficulty && hitObjects === beatmap.hitObjects) return beatmap
+  return { ...beatmap, difficulty, hitObjects }
+}
+
+/**
+ * 主入口（游玩路径，`Gameplay.svelte` 烤唯一一次）。`mods` 里只读 `HR`/`EZ`，其余 acronym（含
+ * DT/HT/NC/DC）原样忽略——由调用方另外把 `mods` 整份传给 `clockRateForMods`/
+ * `getDifficultyCalculator(mode).calculate(beatmap, mods)`。目标 ruleset 取谱面自己的 `general.mode`。
  */
 export function applyModsToBeatmap(beatmap: Beatmap, mods: readonly string[]): Beatmap {
-  const hardRock = mods.includes('HR')
-  const easy = !hardRock && mods.includes('EZ')
-  if (!hardRock && !easy) return beatmap
-
-  const mode = beatmap.general.mode
-  const difficulty = applyDifficultyScalars(mode, beatmap.difficulty, hardRock, easy)
-  const hitObjects = mode === 'osu' && hardRock ? beatmap.hitObjects.map(reflectHitObject) : beatmap.hitObjects
-
-  return { ...beatmap, difficulty, hitObjects }
+  return applyModsToBeatmapForRuleset(beatmap.general.mode, beatmap, mods)
 }
 
 /**

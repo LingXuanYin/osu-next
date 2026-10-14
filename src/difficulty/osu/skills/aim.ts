@@ -3,10 +3,10 @@
 //
 // **范围裁剪**：官方为 Autopilot/Magnetised/TouchDevice/Relax 四个 mod 分支特判（`StrainValueAt`
 // 里 Autopilot 直接返回 0、`calculateAdjustedDifficulty` 里 Magnetised 按吸附强度打折、
-// `calculateTotalValue` 里 TouchDevice 与 Relax 各自调整曲线）。本仓库的 mod 目录（22/23/24 号票）
-// 还没有这几个 mod、也没有 12 号票要求的任何 golden 用例覆盖它们，这里不实现对应分支（等价于"未选中
-// 时的默认路径"，与本票要求的 nomod/DT 用例行为完全一致）；一旦 22/23/24 号票把这些 mod 接进来，
-// 在这里补上对应的 `hasMod('...')` 分支即可，不需要改整体结构。
+// `calculateTotalValue` 里 TouchDevice 与 Relax 各自调整曲线）。**Autopilot 已接（22c 号票，D114）**：
+// AP 在本仓 mod 面板上（`src/mods/challengeCatalogue.ts`），`Aim.cs:54-55` 在衰减之前直接返回 0，
+// 由 `difficulty/oracle.test.mts` 对照官方 oracle 验收。Magnetised/TouchDevice/Relax 不在本仓 mod 面板上，
+// 仍未实现（等价于"未选中时的默认路径"）。
 
 import { lerp, logistic, norm, pow } from '../../mathUtils.ts'
 import { VariableLengthStrainSkill, type StrainPeak } from '../../skillBase.ts'
@@ -51,6 +51,9 @@ export class Aim extends VariableLengthStrainSkill<OsuDifficultyHitObject> {
   }
 
   protected strainValueAt(current: OsuDifficultyHitObject): number {
+    // `Aim.cs:54-55`：AP 在任何应变更新之前直接返回 0（`currentStrain` 因此恒为 0）。
+    if (this.hasMod('AP')) return 0
+
     const decay = this.strainDecay(current.adjustedDeltaTime)
 
     this.currentStrain *= decay

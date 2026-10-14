@@ -19,8 +19,10 @@
 import type { Beatmap, HitObject } from '../../beatmap/types.ts'
 import { computeSliderGeometry } from '../../beatmap/sliderPath.ts'
 
-/** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`。 */
-export const VELOCITY_MULTIPLIER = 1.4
+/** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`：官方是 `const float 1.4f`（`TaikoBeatmapConverter.cs:30`），
+ *  参与 double 运算时提升成 1.39999997615814…（22c 号票 / D113，与 `src/modes/taiko/convert.ts` 同名常量
+ *  同一个修正；本文件的鼓卷时长由 `difficulty/oracle.test.mts` 对照官方 oracle 逐个核对）。 */
+export const VELOCITY_MULTIPLIER = Math.fround(1.4)
 
 export interface TaikoHit {
   readonly kind: 'hit'
@@ -86,6 +88,8 @@ function drumRollDuration(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind
   return Math.trunc((distance / taikoVelocity) * beatLength)
 }
 
+/** 22c 号票：这一步对应官方的**转谱**（`TaikoBeatmapConverter`），必须喂**原谱**（未施加 HR/EZ）——
+ *  鼓卷时长读的 `SliderMultiplier` 在官方是转谱时的原值，见 `calculator.ts` 的调用点。 */
 export function buildTaikoBeatmapModel(beatmap: Beatmap): TaikoBeatmapModel {
   const objects: TaikoObject[] = []
   let maxCombo = 0

@@ -211,8 +211,12 @@ export class TaikoRuleset implements ModeRuleset {
   private lastDrumHitTimeMs = -Infinity
 
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
+    // 22c 号票（D111）：官方先转谱、后施加 HR/EZ（`WorkingBeatmap.cs:298,308-313`）。转谱阶段（鼓卷时长、
+    // swell 所需击打数）读未烤 HR/EZ 的原谱难度 `rawDifficulty`；转谱之后的消费方——判定窗（下一行，
+    // `HitObject.cs:161` 用 ApplyDefaults 收到的改后 OD）、HP（`TaikoHealthProcessor.cs:71-72`）、
+    // 滚动速度与鼓卷 tick 间距（`convert.ts` 内部）——读 `beatmap.difficulty`（调用方已烤好的可玩谱面）。
     this.windows = odToTaikoHitWindows(beatmap.difficulty.overallDifficulty)
-    const converted = convertTaikoBeatmap(beatmap)
+    const converted = convertTaikoBeatmap(beatmap, { rawDifficulty: options?.rawDifficulty ?? beatmap.difficulty })
 
     const objects: TaikoObjectState[] = []
     const descriptors: JudgementDescriptor[] = []
@@ -544,6 +548,12 @@ export class TaikoRuleset implements ModeRuleset {
     this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
     this.judgementStack.clear()
+  }
+
+  /** 22c 号票：判定窗（毫秒）的只读出口——端到端（`tests/22c-mod-composition.spec.ts`）经
+   *  `__owGameplayRuleset` 读它，证明 HR 仍然按改后 OD 收紧判定窗（转谱读原谱不影响这一项）。 */
+  get hitWindowsMs(): TaikoHitWindowsMs {
+    return this.windows
   }
 
   /** 渲染器只读消费——数组本身在 `loadBeatmap` 时整份替换，元素是 mutable 的（各 `resolve*`

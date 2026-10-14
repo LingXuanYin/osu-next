@@ -4,7 +4,15 @@
 // 只做 current（16 号票 Note 6：不建 classic 分支）。跨模式转谱不做（`objectModel.ts` 头注释），
 // `isConvert` 因此恒为 `false`；本仓库 mod 目录（22/23/24 号票范围）还没有 `TaikoModRelax`，
 // `isRelax` 恒为 `false`——两者都只在"关"的那一侧被 golden 用例覆盖（nomod/DT 都不是 relax，
-// 也都不是跨模式转谱）。HR/EZ 的 CS/OD 调整同样不做，理由与 mania/catch 一致。
+// 也都不是跨模式转谱）。
+//
+// **22c 号票：mods 在本函数内部按官方顺序施加**（`DifficultyCalculator.cs:183-186` 求的是
+// `GetPlayableBeatmap(ruleset, mods)`，顺序见 `osu.Game/Beatmaps/WorkingBeatmap.cs:287-345`）：
+// 转谱读原谱（`buildTaikoBeatmapModel(beatmap)`，调用方传的就是原谱）→ HR/EZ 的标量
+// （`applyModsToDifficulty('taiko', …)`，与游玩共用 `src/mods/applyModsToBeatmap.ts`）→ 转谱之后的读数
+// 用改后难度：`TaikoDifficultyHitObject` 的判定窗（ApplyDefaults 的改后 OD）与
+// `beatmap.Difficulty.SliderMultiplier`（`TaikoDifficultyCalculator.cs` 的 `CreateDifficultyHitObjects`
+// 传入的是可玩谱面的值）→ 变速（`clockRateForMods`）。
 //
 // **DrumRoll/Swell 的时长在当前官方算法下不影响这里算出的任何数字**——`objectModel.ts` 头注释
 // 记录了逐文件核对的过程（`EndTime`/`Duration` 只在 pp 模拟专用的 `TaikoLegacyScoreSimulator`
@@ -14,6 +22,7 @@
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { clockRateForMods } from '../rateMods.ts'
+import { applyModsToDifficulty } from '../../mods/applyModsToBeatmap.ts'
 import { pow, norm, reverseLerp } from '../mathUtils.ts'
 import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
 import { buildTaikoBeatmapModel } from './objectModel.ts'
@@ -67,10 +76,12 @@ const EMPTY_ATTRIBUTES: TaikoDifficultyAttributes = {
 export async function calculateTaikoDifficulty(beatmap: Beatmap, mods: readonly string[] = [], gate: ChunkGate = NEVER_YIELD_GATE): Promise<TaikoDifficultyAttributes> {
   if (beatmap.hitObjects.length === 0) return EMPTY_ATTRIBUTES
 
+  // 转谱读原谱（D111 的难度路径一半），之后的读数用施加了 HR/EZ 的可玩难度，见头注释。
   const model = buildTaikoBeatmapModel(beatmap)
+  const playableDifficulty = applyModsToDifficulty('taiko', beatmap.difficulty, mods)
   const clockRate = clockRateForMods(mods)
-  const rawGreatHitWindow = odToGreatHitWindow(beatmap.difficulty.overallDifficulty)
-  const globalSliderVelocity = beatmap.difficulty.sliderMultiplier
+  const rawGreatHitWindow = odToGreatHitWindow(playableDifficulty.overallDifficulty)
+  const globalSliderVelocity = playableDifficulty.sliderMultiplier
 
   const difficultyHitObjects: TaikoDifficultyHitObject[] = []
   const centreObjects: TaikoDifficultyHitObject[] = []

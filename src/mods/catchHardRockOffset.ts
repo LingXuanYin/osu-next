@@ -32,6 +32,17 @@ export interface HardRockOffsetState {
 
 export const INITIAL_HARD_ROCK_OFFSET_STATE: HardRockOffsetState = { lastPosition: null, lastStartTime: 0 }
 
+/**
+ * 22c 号票：`CatchModHardRock` 是 `IApplicableToBeatmapProcessor`，唯一的效果是把
+ * `CatchBeatmapProcessor.HardRockOffsets` 置 true（`osu.Game.Rulesets.Catch/Mods/CatchModHardRock.cs:13-16`；
+ * 官方在 `WorkingBeatmap.cs:321-324` 的 processor 那一步施加，偏移本身在 `PostProcess` 里算，
+ * `CatchBeatmapProcessor.cs:41-45,62-77`）。游玩（`CatchRuleset.loadBeatmap`）与难度计算
+ * （`src/difficulty/catch/calculator.ts`）共用这一处判定。
+ */
+export function catchHardRockOffsetsForMods(mods: readonly string[]): boolean {
+  return mods.includes('HR')
+}
+
 function applyRandomOffset(position: number, maxOffset: number, rng: HardRockRng): number {
   const right = rng.nextBool()
   const rand = Math.min(20, rng.nextRange(0, Math.max(0, maxOffset)))

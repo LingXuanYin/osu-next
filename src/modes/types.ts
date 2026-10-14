@@ -182,7 +182,10 @@ export interface LoadBeatmapOptions {
   /** 官方 `ScoreMultiplierContext.difficultyWithoutMods`：**没有被 HR/EZ 烤过**的原始四维难度
    *  （`osu.Game/Rulesets/Ruleset.cs:216` 用 `BeatmapInfo.Difficulty`，不是应用 mod 之后那份）。
    *  省略时回退用第一个参数自身的 `beatmap.difficulty`（等价"调用方没有单独的生谱面可传"，
-   *  只影响读这个上下文的少数 mod，如 `DA`）。 */
+   *  只影响读这个上下文的少数 mod，如 `DA`）。
+   *  22c 号票：它同时是**转谱阶段**读的难度——官方先转谱、后施加 HR/EZ（`osu.Game/Beatmaps/
+   *  WorkingBeatmap.cs:298,308-313`），taiko 的鼓卷时长与 swell 所需击打数、mania 的列数都读它；
+   *  开了 HR/EZ 却不传，taiko 会按改后难度转谱（D111）。 */
   readonly rawDifficulty?: DifficultySection
 }
 

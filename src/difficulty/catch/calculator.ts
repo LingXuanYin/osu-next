@@ -1,12 +1,19 @@
 // 对照 `osu.Game.Rulesets.Catch.Difficulty.CatchDifficultyCalculator`
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Catch/Difficulty/CatchDifficultyCalculator.cs` 只读核对）。
 //
-// 只做 current（16 号票 Note 6：不建 classic 分支）。HR/EZ 的 CS 调整不实现——官方两个 golden 用例
-// （nomod + DT）都不触发；HR 的位置扰动（`ApplyPositionOffsets`）与它依赖的 `LegacyRandom` 同理，
-// 见 `objectModel.ts` 头注释与本票报告里"catch 转换夹具核实"一节。
+// 只做 current（16 号票 Note 6：不建 classic 分支）。
+//
+// **22c 号票：mods 在本函数内部按官方顺序施加**（`DifficultyCalculator.cs:183-186` 求
+// `GetPlayableBeatmap(ruleset, mods)`，顺序见 `osu.Game/Beatmaps/WorkingBeatmap.cs:287-345`）。调用方传原谱：
+// 转谱不读难度 → HR/EZ 的标量（`applyModsToDifficulty('catch', …)`，与游玩共用
+// `src/mods/applyModsToBeatmap.ts`；按 catch 的公式施加，不看谱面自己的 `general.mode`——osu! 格式的谱也
+// 走这里）→ `PostProcess` 的 HR 偏移（`catchHardRockOffsetsForMods`，偏移本身取游玩转谱的结果，见
+// `objectModel.ts` 头注释）与 hyperdash（改后 CS）→ 变速。
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { clockRateForMods } from '../rateMods.ts'
+import { applyModsToDifficulty } from '../../mods/applyModsToBeatmap.ts'
+import { catchHardRockOffsetsForMods } from '../../mods/catchHardRockOffset.ts'
 import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
 import { buildCatchBeatmapModel } from './objectModel.ts'
 import { buildCatchDifficultyHitObjects } from './preprocessing.ts'
@@ -29,7 +36,8 @@ const EMPTY_ATTRIBUTES: CatchDifficultyAttributes = { starRating: 0, maxCombo: 0
 export async function calculateCatchDifficulty(beatmap: Beatmap, mods: readonly string[] = [], gate: ChunkGate = NEVER_YIELD_GATE): Promise<CatchDifficultyAttributes> {
   if (beatmap.hitObjects.length === 0) return EMPTY_ATTRIBUTES
 
-  const model = buildCatchBeatmapModel(beatmap)
+  const playable = { ...beatmap, difficulty: applyModsToDifficulty('catch', beatmap.difficulty, mods) }
+  const model = buildCatchBeatmapModel(playable, { hardRockOffsets: catchHardRockOffsetsForMods(mods) })
   const clockRate = clockRateForMods(mods)
   const hitObjects = buildCatchDifficultyHitObjects(model.objects, clockRate, model.halfCatcherWidthForDifficulty)
 

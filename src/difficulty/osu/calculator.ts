@@ -4,6 +4,12 @@
 // 只做 current（16 号票 Note 6：不建 classic 分支）。`Version` 常量对齐官方
 // `OsuDifficultyCalculator.Version`，供未来的持久化星级缓存失效判断用——纯内部标记，不是产品可见
 // 的版本切换（14 号票草稿 §2.1）。
+//
+// **22c 号票：mods 在本文件内部按官方顺序施加**（`DifficultyCalculator.cs:183-186` 求
+// `GetPlayableBeatmap(ruleset, mods)`，顺序见 `osu.Game/Beatmaps/WorkingBeatmap.cs:287-345`）。调用方传原谱：
+// osu! 原生谱的转谱不读难度 → HR/EZ 的标量（第 ③ 步）→ HR 翻转（第 ⑥ 步）→ 堆叠（第 ⑦ 步 `PostProcess`，
+// 在 `buildOsuBeatmapModel` 里）→ 变速。③⑥ 两步与游玩共用 `applyModsToBeatmapForRuleset`
+// （`src/mods/applyModsToBeatmap.ts`，spec 450）。AP 的四个技能分支见 `skills/*.ts`（D114）。
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { buildOsuBeatmapModel, type OsuBeatmapModel } from './objectModel.ts'
@@ -14,6 +20,7 @@ import { Reading } from './skills/reading.ts'
 import { Flashlight } from './skills/flashlight.ts'
 import { HarmonicSkill } from '../skillBase.ts'
 import { clockRateForMods } from '../rateMods.ts'
+import { applyModsToBeatmapForRuleset } from '../../mods/applyModsToBeatmap.ts'
 import { norm, pow } from '../mathUtils.ts'
 import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
 
@@ -76,7 +83,7 @@ export interface TimedOsuDifficultyAttributes {
  * （14 号票草稿 §2.1：2026-07 主线程冻结修复的既有教训），本函数天然满足。
  */
 export async function calculateOsuDifficulty(beatmap: Beatmap, mods: readonly string[] = [], gate: ChunkGate = NEVER_YIELD_GATE): Promise<OsuDifficultyAttributes> {
-  const model = buildOsuBeatmapModel(beatmap)
+  const model = buildOsuBeatmapModel(applyModsToBeatmapForRuleset('osu', beatmap, mods))
   if (model.objects.length === 0) return EMPTY_ATTRIBUTES
 
   const clockRate = clockRateForMods(mods)
@@ -114,7 +121,7 @@ export async function calculateOsuDifficulty(beatmap: Beatmap, mods: readonly st
  * 谱面级常量（它们本就不随物件前缀变化）。
  */
 export function calculateOsuDifficultyTimed(beatmap: Beatmap, mods: readonly string[] = []): TimedOsuDifficultyAttributes[] {
-  const model = buildOsuBeatmapModel(beatmap)
+  const model = buildOsuBeatmapModel(applyModsToBeatmapForRuleset('osu', beatmap, mods))
   if (model.objects.length === 0) return []
 
   const clockRate = clockRateForMods(mods)

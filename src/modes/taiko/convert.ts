@@ -12,15 +12,33 @@
 //
 // **本票范围只做原生 taiko 谱面路径**（`isForCurrentRuleset` 恒真）：滑条恒转成鼓卷（不拆成顺劈
 // 连打），转盘恒转成摇铃——跨模式转谱（osu!/catch/mania → taiko）不在本票范围。
+//
+// **22c 号票：转谱读原谱，转谱之后读改后难度**（D111）。官方先转谱、后施加 HR/EZ
+// （`osu.Game/Beatmaps/WorkingBeatmap.cs:298,308-313`），所以本文件每个难度读数按它在官方流程里的位置
+// 取两份难度之一：
+//   - **转谱**（`TaikoBeatmapConverter`，读原谱）：鼓卷时长（`:185-205` 的 `SliderMultiplier`/
+//     `SliderTickRate`）、swell 所需击打数（`:149-156` 的 `OverallDifficulty`）→ `rawDifficulty`；
+//   - **ApplyDefaults 之后**（读改后难度）：鼓卷 tick 间距（`DrumRoll.cs:57-59` 的 `SliderTickRate`）、
+//     滚动速度（`DrawableScrollingRuleset.cs:117,144,161` 读可玩谱面的 `SliderMultiplier`）→
+//     `beatmap.difficulty`（调用方传入的已烤 HR/EZ 的谱面）。
+// 调用方（`TaikoRuleset.loadBeatmap`）把 `LoadBeatmapOptions.rawDifficulty` 原样转进来；省略时两份相同
+// （nomod，或调用方手里只有原谱）。
 
-import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
+import type { Beatmap, DifficultySection, HitObject, HitSample } from '../../beatmap/types.ts'
 import { computeSliderGeometry } from '../../beatmap/sliderPath.ts'
 
-/** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`：taiko 全局速度倍率，滑条长度/拍长换算处处要用。 */
-export const VELOCITY_MULTIPLIER = 1.4
+/** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`：taiko 全局速度倍率，滑条长度/拍长换算处处要用。
+ *  22c 号票（D113）：官方声明是 `public const float VELOCITY_MULTIPLIER = 1.4f`
+ *  （`TaikoBeatmapConverter.cs:30`），参与的两处运算（`distance *= VELOCITY_MULTIPLIER`、
+ *  `SliderMultiplier * VELOCITY_MULTIPLIER`，`:189,201`）都是 double × float → 提升成 double
+ *  1.39999997615814…，不是 double 字面量 1.4。用 1.4 时原生 `diffcalc-test` 的 30 个鼓卷各长 1 ms
+ *  （oracle `src/difficulty/fixtures/oracle/playable-taiko.json`）。 */
+export const VELOCITY_MULTIPLIER = Math.fround(1.4)
 
-/** `TaikoBeatmapConverter.swell_hit_multiplier`。 */
-const SWELL_HIT_MULTIPLIER = 1.65
+/** `TaikoBeatmapConverter.swell_hit_multiplier`：官方同样是 `private const float swell_hit_multiplier = 1.65f`
+ *  （`:36`），与 `DifficultyRange` 的 double 结果相乘时提升成 double（22c 号票与 D113 同类的修正；
+ *  oracle 夹具在 1.65 与 float 1.65 下给出相同的所需击打数，这里按官方声明取值）。 */
+const SWELL_HIT_MULTIPLIER = Math.fround(1.65)
 
 export type TaikoHitType = 'centre' | 'rim'
 
@@ -121,8 +139,16 @@ function scrollPxPerMsAt(beatmap: Beatmap, time: number, constantSpeed: boolean)
  * 早退到"转成鼓卷"分支，所以只需要 Duration，不需要 tickSpacing/osuVelocity 那些只服务于
  * "是否拆成 Hit 流"判断的量）。返回 `{ duration, tickSpacing }`：`tickSpacing` 对应
  * `DrumRoll.ApplyDefaultsToSelf` 里独立算出的 tick 间距（`TickRate = SliderTickRate===3 ? 3 : 4`）。
+ *
+ * 22c 号票：两者在官方流程里处在不同阶段——时长是转谱时算的（读 `conversionDifficulty` = 原谱），
+ * tick 间距是 ApplyDefaults 时算的（读 `playableDifficulty` = 改后难度），见文件头注释。
  */
-function computeDrumRollTiming(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'slider' }>): { duration: number; tickSpacing: number } {
+function computeDrumRollTiming(
+  beatmap: Beatmap,
+  sliderObj: Extract<HitObject, { kind: 'slider' }>,
+  conversionDifficulty: DifficultySection,
+  playableDifficulty: DifficultySection,
+): { duration: number; tickSpacing: number } {
   const geometry = computeSliderGeometry(sliderObj.controlPoints, sliderObj.expectedDistance)
   const pathDistance = geometry.distance
 
@@ -137,13 +163,13 @@ function computeDrumRollTiming(beatmap: Beatmap, sliderObj: Extract<HitObject, {
   const difficultyPoint = beatmap.controlPoints.difficultyPointAt(sliderObj.time)
   const beatLength = precisionAdjustedBeatLength(difficultyPoint.sliderVelocity, timingPoint.beatLength)
 
-  const sliderScoringPointDistance = (100 * (beatmap.difficulty.sliderMultiplier * VELOCITY_MULTIPLIER)) / beatmap.difficulty.sliderTickRate
-  const taikoVelocity = sliderScoringPointDistance * beatmap.difficulty.sliderTickRate
+  const sliderScoringPointDistance = (100 * (conversionDifficulty.sliderMultiplier * VELOCITY_MULTIPLIER)) / conversionDifficulty.sliderTickRate
+  const taikoVelocity = sliderScoringPointDistance * conversionDifficulty.sliderTickRate
   const duration = Math.trunc((distance / taikoVelocity) * beatLength)
 
   // `DrumRoll.ApplyDefaultsToSelf`：TickRate 恒为 3 或 4（未经 1.4 倍率调整），tickSpacing 用
   // 该点自己的原始 beatLength（不是上面 precision-adjusted 过的那份，官方两处读的是不同变量）。
-  const tickRate = beatmap.difficulty.sliderTickRate === 3 ? 3 : 4
+  const tickRate = playableDifficulty.sliderTickRate === 3 ? 3 : 4
   const tickSpacing = timingPoint.beatLength / tickRate
 
   return { duration, tickSpacing }
@@ -191,8 +217,17 @@ function generateBarLines(beatmap: Beatmap, endTime: number, constantSpeed: bool
   return lines
 }
 
-export function convertTaikoBeatmap(beatmap: Beatmap, options?: { constantSpeed?: boolean }): ConvertedTaikoBeatmap {
+export interface ConvertTaikoOptions {
+  readonly constantSpeed?: boolean
+  /** 22c 号票：转谱阶段读的**原谱**难度（未烤 HR/EZ，即 `LoadBeatmapOptions.rawDifficulty`）。
+   *  省略时取 `beatmap.difficulty`。`beatmap` 本身是可玩谱面（已烤 HR/EZ），转谱之后的读数用它。 */
+  readonly rawDifficulty?: DifficultySection
+}
+
+export function convertTaikoBeatmap(beatmap: Beatmap, options?: ConvertTaikoOptions): ConvertedTaikoBeatmap {
   const constantSpeed = options?.constantSpeed ?? false
+  const conversionDifficulty = options?.rawDifficulty ?? beatmap.difficulty
+  const playableDifficulty = beatmap.difficulty
   const objects: TaikoObjectDef[] = []
   let hitNoteCount = 0
   let maxEndTime = 0
@@ -209,7 +244,7 @@ export function convertTaikoBeatmap(beatmap: Beatmap, options?: { constantSpeed?
       hitNoteCount++
       maxEndTime = Math.max(maxEndTime, object.time)
     } else if (object.kind === 'slider') {
-      const { duration, tickSpacing } = computeDrumRollTiming(beatmap, object)
+      const { duration, tickSpacing } = computeDrumRollTiming(beatmap, object, conversionDifficulty, playableDifficulty)
       const endTime = object.time + duration
       const isStrong = resolveIsStrong(object.samples)
       const ticks: TaikoDrumRollTickDef[] = []
@@ -224,7 +259,8 @@ export function convertTaikoBeatmap(beatmap: Beatmap, options?: { constantSpeed?
       maxEndTime = Math.max(maxEndTime, endTime)
     } else if (object.kind === 'spinner') {
       const durationMs = object.endTime - object.time
-      const requiredHits = computeRequiredSwellHits(durationMs, beatmap.difficulty.overallDifficulty)
+      // 22c 号票：`RequiredHits` 只在转谱时设置（`TaikoBeatmapConverter.cs:149-156`、`Swell.cs:25`）——读原谱 OD。
+      const requiredHits = computeRequiredSwellHits(durationMs, conversionDifficulty.overallDifficulty)
       objects.push({ kind: 'swell', time: object.time, endTime: object.endTime, requiredHits, samples: object.samples, scrollPxPerMs: scrollPxPerMsAt(beatmap, object.time, constantSpeed) })
       maxEndTime = Math.max(maxEndTime, object.endTime)
     }

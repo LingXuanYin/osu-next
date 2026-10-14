@@ -177,7 +177,11 @@ export class ManiaRuleset implements ModeRuleset {
     // 而是乘官方 `ManiaHitWindows.DifficultyMultiplier`（1.4/1÷1.4）——见 `hitWindows.ts` 文档。
     this.windows = odToManiaHitWindows(beatmap.difficulty.overallDifficulty, maniaHitWindowDifficultyMultiplierForMods(mods))
 
-    const totalColumnsFromCS = totalColumnsFromCircleSize(beatmap.difficulty.circleSize)
+    // 22c 号票：列数是转谱时定的（`ManiaBeatmapConverter.cs:77-80` 读原谱 CS，早于 HR/EZ 施加），
+    // 所以读未烤 mod 的 `rawDifficulty`。本仓 mania 的烤谱不改 CS（`applyModsToBeatmap.ts`），
+    // 两份 CS 今天相同；按官方阶段取值是为了不依赖这个巧合（官方 `ModEasy` 基类其实会把 mania 的
+    // CS 减半，只是转谱之后没有消费方，见 `.scratch/rebuild/issues/22c-mod-composition-order.md`）。
+    const totalColumnsFromCS = totalColumnsFromCircleSize((options?.rawDifficulty ?? beatmap.difficulty).circleSize)
     this.split = maniaStageSplit(totalColumnsFromCS)
 
     const objects: ManiaColumnObject[] = []

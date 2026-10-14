@@ -1,7 +1,8 @@
 // 对照 `osu.Game.Rulesets.Osu.Difficulty.Skills.Reading`
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Osu/Difficulty/Skills/Reading.cs`）。
 //
-// **范围裁剪**：TouchDevice/Magnetised/Relax/Autopilot 四个 mod 分支未实现，理由同 `aim.ts` 头注释。
+// **范围裁剪**：TouchDevice/Magnetised/Relax 三个 mod 分支未实现（不在本仓 mod 面板上）。
+// **Autopilot（×0.1，`Reading.cs:64-65`）已接（22c 号票，D114）**，位置在 OD 系数之前，与官方同序。
 
 import { lerp, pow } from '../../mathUtils.ts'
 import { HarmonicSkill } from '../../skillBase.ts'
@@ -37,6 +38,7 @@ export class Reading extends HarmonicSkill<OsuDifficultyHitObject> {
 
   private calculateAdjustedDifficulty(current: OsuDifficultyHitObject): number {
     let difficulty = evaluateReadingDifficulty(current, this.hasHiddenMod)
+    if (this.hasMod('AP')) difficulty *= 0.1
     difficulty *= 0.825 + pow(Math.max(0, current.overallDifficulty), 2.2) / 1125.0
     return difficulty
   }

@@ -50,6 +50,7 @@ import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSou
 import { CatchScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStack.ts'
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
+import { catchHardRockOffsetsForMods } from '../../mods/catchHardRockOffset.ts'
 import { BASE_WALK_SPEED, BASE_DASH_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX, hyperDashFractionAt } from './geometry.ts'
 import { arToPreemptMs } from '../../difficulty/difficultyRanges.ts'
 
@@ -175,8 +176,9 @@ export class CatchRuleset implements ModeRuleset {
 
     // 22b/U9 号：`CatchModHardRock.ApplyToBeatmapProcessor` 把 `catchProcessor.HardRockOffsets`
     // 置 true（`CatchModHardRock.cs:13-16`），转换链据此启用位置扰动（`convert.ts` 里已经实现，
-    // 只差调用点没传这个开关）。
-    const { objects, legacyDrainObjects } = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: mods.includes('HR') })
+    // 只差调用点没传这个开关）。22c 号票：判定改由 `catchHardRockOffsetsForMods` 单一出处给出，
+    // 难度计算（`src/difficulty/catch/calculator.ts`）读同一个函数。
+    const { objects, legacyDrainObjects } = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: catchHardRockOffsetsForMods(mods) })
     this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, comboAtJudgement: null }))
     this.judgedCount = 0
     this.judgementStack = new JudgementStack()

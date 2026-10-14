@@ -3,12 +3,11 @@
 // 对每个 `IApplicableToRate` mod 累乘，取 `time=0` 处的静态值——官方源码注释自陈这是已知简化，
 // 动态变速没有更精细的官方算法可抄，见 14 号票草稿 §2.4）。
 //
-// **范围边界**：CS/AR/OD/HP 的 HR/EZ/DA 标量变换（`IApplicableToDifficulty`）不在本文件、也不在
-// 12 号票范围内——那三个 mod 只影响 `BeatmapDifficulty`，不影响 `clockRate`，且官方源码里能改写
-// `BeatmapDifficulty` 的 mod 类型全仓只有 `ModDifficultyAdjust`/`ModEasy`/`ModHardRock` 三个
-// （14 号票草稿 §2.4 已核实），速率类 mod 一个都不在其中。HR/EZ/DA 的具体标量公式属于 22/23/24
-// 号票（mod 区域）的范围，本文件不实现、也不需要实现——12 号票要求的 golden 用例（nomod、DT 变体、
-// TestTimedExtended）都不涉及它们。
+// **范围边界**：CS/AR/OD/HP 的 HR/EZ/DA 标量变换（`IApplicableToDifficulty`）不在本文件——那三个 mod
+// 只影响 `BeatmapDifficulty`，不影响 `clockRate`，且官方源码里能改写 `BeatmapDifficulty` 的 mod 类型全仓
+// 只有 `ModDifficultyAdjust`/`ModEasy`/`ModHardRock` 三个（14 号票草稿 §2.4 已核实），速率类 mod 一个都
+// 不在其中。22c 号票起，四个难度计算器在内部施加 HR/EZ，公式只在 `src/mods/applyModsToBeatmap.ts`
+// 一处（与游玩共用，spec 450），见各 `calculator.ts` 头注释。
 //
 // 官方 `OsuModDoubleTime`/`OsuModNightcore` 的速率可通过 `SpeedChange` 设置调整，默认 1.5；
 // `OsuModHalfTime`/`OsuModDaycore` 同理默认 0.75。本仓库目前没有 mod 面板/可调速率设置（22/23 号

@@ -502,6 +502,31 @@ export interface CatchConvertOptions {
 }
 
 export function convertBeatmapToCatchObjects(beatmap: Beatmap, options: CatchConvertOptions = {}): CatchConvertResult {
+  return convertCatchInternal(beatmap, options, null)
+}
+
+/**
+ * 22c 号票：catch 难度计算读 HR 位置偏移的唯一出口。HR 偏移与随机数流的消费顺序（Fruit 的
+ * `applyHardRockOffset`、水滴与香蕉无条件消费）只在本文件 + `catchHardRockOffset.ts` 实现一次；
+ * 难度计算的物件模型（`src/difficulty/catch/objectModel.ts`）故意不生成 TinyDroplet / 香蕉，
+ * 自己没法复现这条随机数流，所以向这里要结果，而不是再写一份（spec 450：两条路径读同一次 mod 变换）。
+ *
+ * 返回与 `beatmap.hitObjects` 等长的数组：圆圈（顶层 Fruit）位置是开了 HR 偏移之后的 `EffectiveX`，
+ * 其余物件是 `null`（JuiceStream 的嵌套物件与香蕉不受 HR 偏移影响，`CatchBeatmapProcessor.cs:91-107`）。
+ */
+export function catchHardRockFruitPositions(beatmap: Beatmap): readonly (number | null)[] {
+  const positions: (number | null)[] = beatmap.hitObjects.map(() => null)
+  convertCatchInternal(beatmap, { hardRockOffsets: true }, (hitObjectIndex, effectiveX) => {
+    positions[hitObjectIndex] = effectiveX
+  })
+  return positions
+}
+
+function convertCatchInternal(
+  beatmap: Beatmap,
+  options: CatchConvertOptions,
+  onTopLevelFruit: ((hitObjectIndex: number, effectiveX: number) => void) | null,
+): CatchConvertResult {
   const objects: CatchGameplayObject[] = []
   const legacyDrainObjects: LegacyDrainObject[] = []
   const rng = new LegacyRandom(CATCH_CONVERT_RNG_SEED)
@@ -519,7 +544,8 @@ export function convertBeatmapToCatchObjects(beatmap: Beatmap, options: CatchCon
   // 与 newCombo 无关。见 `CatchGameplayObject.indexInBeatmap` 头注释。
   let indexInBeatmap = -1
 
-  for (const ho of beatmap.hitObjects) {
+  for (let hitObjectIndex = 0; hitObjectIndex < beatmap.hitObjects.length; hitObjectIndex++) {
+    const ho = beatmap.hitObjects[hitObjectIndex]!
     if (ho.kind === 'maniaHold') continue // catch 谱面不应出现，防御性跳过。
     indexInBeatmap++
 
@@ -545,6 +571,7 @@ export function convertBeatmapToCatchObjects(beatmap: Beatmap, options: CatchCon
       } else {
         objects.push(object)
       }
+      onTopLevelFruit?.(hitObjectIndex, objects[objects.length - 1]!.x)
       legacyDrainObjects.push(drain)
       previousWasBananaShower = false
     } else if (ho.kind === 'slider') {

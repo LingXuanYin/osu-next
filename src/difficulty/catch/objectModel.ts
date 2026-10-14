@@ -15,12 +15,16 @@
 //   .GetPalpableObjects` 因此对一整个 BananaShower 产出**零个**可接住物件——`CreateDifficultyHitObjects`
 //   的 `lastObject` 链路会直接跳过转盘，前后两个 Fruit 相当于直接相邻。三个 golden 夹具里出现的转盘
 //   因此对星级/combo 没有任何贡献，可以整个不做，不是遗漏。
-// - **HR 位置扰动（`ApplyPositionOffsets`/`LegacyRandom`）不实现**：只在 `HardRockOffsets=true`
-//   （HR mod）时才生效，官方三个 golden 用例（nomod + DT）都不触发。
+// - **HR 位置扰动（`ApplyPositionOffsets`/`LegacyRandom`）不在本文件重算**（22c 号票）：随机数流要按
+//   顶层物件顺序穿过 TinyDroplet 与香蕉（`CatchBeatmapProcessor.cs:62-111`），本文件不生成这两类物件，
+//   复现不了这条流。开了 HR 时（`hardRockOffsets: true`）圆圈的 `EffectiveX` 改取游玩转谱的结果
+//   （`src/modes/catch/convert.ts` 的 `catchHardRockFruitPositions`，算法在
+//   `src/mods/catchHardRockOffset.ts`）——两条路径读同一次 mod 变换（spec 450），不另写一份。
 
 import type { Beatmap, HitObject } from '../../beatmap/types.ts'
 import { computeSliderGeometry, positionAtProgress } from '../../beatmap/sliderPath.ts'
 import { calculateCatchWidth, ALLOWED_CATCH_RANGE } from './scale.ts'
+import { catchHardRockFruitPositions } from '../../modes/catch/convert.ts'
 
 /** `CatchPlayfield.WIDTH`。 */
 const PLAYFIELD_WIDTH = 512
@@ -101,8 +105,9 @@ function generateJuiceStreamEvents(startTime: number, spanDuration: number, tick
   return events
 }
 
-function convertCircle(object: Extract<HitObject, { kind: 'circle' }>): CatchPalpableObject[] {
-  return [{ kind: 'fruit', startTime: object.time, effectiveX: clampX(object.x), hyperDashTarget: null, distanceToHyperDash: 0 }]
+/** `hardRockX`：开了 HR 偏移时这个 Fruit 的 `EffectiveX`（来自游玩转谱，见头注释）；`null` 表示无偏移。 */
+function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, hardRockX: number | null): CatchPalpableObject[] {
+  return [{ kind: 'fruit', startTime: object.time, effectiveX: hardRockX ?? clampX(object.x), hyperDashTarget: null, distanceToHyperDash: 0 }]
 }
 
 /** 对应 `JuiceStream.ApplyDefaultsToSelf` + `CreateNestedHitObjects`。 */
@@ -186,11 +191,21 @@ function initialiseHyperDash(objects: readonly CatchPalpableObject[], circleSize
   }
 }
 
-export function buildCatchBeatmapModel(beatmap: Beatmap): CatchBeatmapModel {
-  const converted: CatchPalpableObject[] = []
+export interface CatchBeatmapModelOptions {
+  /** 官方 `CatchBeatmapProcessor.HardRockOffsets`（由 `CatchModHardRock` 置 true，判定见
+   *  `catchHardRockOffsetsForMods`）。 */
+  readonly hardRockOffsets?: boolean
+}
 
-  for (const object of beatmap.hitObjects) {
-    if (object.kind === 'circle') converted.push(...convertCircle(object))
+/** 22c 号票：`beatmap` 必须是已施加 HR/EZ 标量的可玩谱面（hyperdash 与捕获宽度读改后 CS，
+ *  对应官方 `PostProcess` 的阶段），见 `calculator.ts`。 */
+export function buildCatchBeatmapModel(beatmap: Beatmap, options: CatchBeatmapModelOptions = {}): CatchBeatmapModel {
+  const converted: CatchPalpableObject[] = []
+  const hardRockX = options.hardRockOffsets === true ? catchHardRockFruitPositions(beatmap) : null
+
+  for (let i = 0; i < beatmap.hitObjects.length; i++) {
+    const object = beatmap.hitObjects[i]!
+    if (object.kind === 'circle') converted.push(...convertCircle(object, hardRockX?.[i] ?? null))
     else if (object.kind === 'slider') converted.push(...convertSlider(beatmap, object))
     // spinner → BananaShower 产出零个可接住物件（头注释已核实），maniaHold 不会出现在 catch 谱面。
   }

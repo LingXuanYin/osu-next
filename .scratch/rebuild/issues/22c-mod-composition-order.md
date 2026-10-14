@@ -1,5 +1,6 @@
 # 22c：难度类 mod 的官方组合顺序；难度计算按 mods 求可玩谱面（附官方实跑 golden）（追加票）
 
+**状态**：✅ 2026-10-14 关票（[关票报告](../lane-reports-2026-10-01/22c-report.md)；A 段见 [22c-a-report](../lane-reports-2026-10-01/22c-a-report.md)）。
 **阻塞**：无代码依赖（12、13、22、22b 已关）。排在 43i 之前：43i 显示的 mod 星级以本票的数值为准。
 **性质**：数值 parity（游玩与难度两条路径）。**起因**：DEBTS **D111**、**D112**（2026-10-14 leader 为 43i 开工核对时查出）。
 
@@ -102,3 +103,24 @@ A 段交付并经 leader 复核，见 [`22c-a-report.md`](../lane-reports-2026-1
    - 它们只在开发机的 NuGet 缓存里（`.tmp/diffcalc-oracle/nuget`，gitignored），不进仓库，不进 `vite build` 产物，不随站点分发；工具源码里也没有这些库的代码。
    - `CLAUDE.md` 的 copyleft 禁令针对的是产品依赖。它给的理由是 GPL 系的再分发要求与 PolyForm Strict 冲突，这个工具不触发这种冲突。
    - 所有者若认为开发工具也在禁令之内，就把 `tools/ref/diffcalc-oracle/` 移出仓库，只留生成的 JSON 和一份生成说明。
+
+## 关票（2026-10-14，leader）
+
+验收逐条满足，数字与证据见 [`22c-report.md`](../lane-reports-2026-10-01/22c-report.md)。
+
+1. **A**：oracle 入库，校准全部通过；生成步骤写在 `tools/ref/diffcalc-oracle/README.md`。实现方与 leader 各重跑一次，产出逐字节一致。
+2. **B**：
+   - 验收内 138 条星级全部在 `1e-5` 内、最大连击一致；taiko / catch / mania / osu! 的可玩谱面摘要逐物件一致（catch 的 X 在 1e-4 osu!px 内，理由见报告）。
+   - 拔线：实现方 m1 / m4 / m6 端到端红，m1–m6 单测红；leader 的 LM2、LM3 单测红。
+   - LM1（taiko 难度计算的判定窗）在这些夹具上没有数值判别力，靠读官方源码核实，见报告。
+   - 端到端：从真实入口开 HR 的 taiko，转谱等于官方 nomod，判定窗按改后 OD。
+   - 回归 43 个 spec，逐用例与基线相同。`npm run check` 退出 0（2317/2317）。
+3. D111–D114 核销。
+
+新登记：
+
+- D115 → 22d（新开）：mania 变速 mod 不缩放判定窗；
+- D116 → 45：Flashlight 缺官方 OD 系数；
+- D117 → 45（新开）：核心集里 DA、HD、FL、NF、RX、SO、MR、RD、SD、PF 没有承接票；
+- D118 → 22d：EZ 的 CS / AR 在 taiko / mania 上没有照官方减半；
+- D119 → 43i：选歌页显示的 HR / EZ 公式是第二份。

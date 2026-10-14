@@ -1,9 +1,14 @@
 // 对照 `osu.Game.Rulesets.Mania.Difficulty.ManiaDifficultyCalculator`
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Mania/Difficulty/ManiaDifficultyCalculator.cs` 只读核对）。
 //
-// 只做 current（16 号票 Note 6：不建 classic 分支）。HR/EZ 的 CS 调整（`DifficultyAdjustmentMods`）
-// 与 Dual stage（8K+ 供有）不实现——官方三个 golden 用例（nomod + DT）都不触发这些分支，
-// 13 号票范围内没有验证手段。
+// 只做 current（16 号票 Note 6：不建 classic 分支）。Dual stage（8K+ 供有）不实现——官方三个 golden
+// 用例（nomod + DT）都不触发这个分支，13 号票范围内没有验证手段。
+//
+// **22c 号票：mods 的官方顺序在 mania 难度路径上只剩变速一项**。调用方传原谱；列数是转谱时读的原谱 CS
+// （`ManiaBeatmapConverter.cs:77-80`，`buildManiaBeatmapModel`），之后的星级计算不读任何难度字段
+// （`ManiaDifficultyCalculator.cs` 里 `hitWindows.SetDifficulty` 的结果不参与星级），mania 的 HR/EZ
+// 也只改判定窗乘数与 HP——所以不需要在这里施加 HR/EZ。官方 oracle 也确认 mania 星级不随 HR/EZ 变
+// （`src/difficulty/fixtures/oracle/difficulty.json`，由 `difficulty/oracle.test.mts` 验收）。
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { clockRateForMods } from '../rateMods.ts'
