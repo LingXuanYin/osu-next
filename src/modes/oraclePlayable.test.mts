@@ -12,9 +12,9 @@
 //   1e-4 osu!px 判（playfield 宽 512，float32 在 [256,512) 的一个 ULP 是 3.05e-5）。顶层 Fruit（含 HR 偏移）
 //   与香蕉（`(float)(rng.NextDouble() * WIDTH)`，套 fround 后）要求精确相等。
 // - catch 的时间：一个 repeat 滑条里有一处 1e-13 ms 的加法顺序差，按 1e-9 ms 判。
-// - taiko / mania 开 EZ 时可玩难度的 CS / AR：官方 `ModEasy` 基类（`osu.Game/Rulesets/Mods/ModEasy.cs`）把四个
-//   ruleset 的 CS、AR 都减半，本仓烤谱只对 osu! / catch 减半。taiko 与 mania 在转谱之后没有任何地方读 CS / AR
-//   （mania 列数是转谱时读的原谱 CS），这一项偏离在下面单独钉住，登记在 22c 报告里。
+// - taiko / mania 开 EZ 时可玩难度的 CS / AR：官方 `ModEasy` 基类（`osu.Game/Rulesets/Mods/ModEasy.cs:23-27`）把四个
+//   ruleset 的 CS、AR 都减半。22c 时本仓烤谱只对 osu! / catch 减半，这一项偏离曾在 `assertPlayableDifficulty`
+//   里被钉住（D118）；22d 号票修掉，现在四个 ruleset 的 CS / AR 与其余字段一样直接等于 oracle。
 // - osu!→taiko、osu!→mania 的作业不进验收：所有者 Q4 裁定不做转谱（spec 1471 行）。
 
 import { test } from 'node:test'
@@ -30,6 +30,7 @@ import { TaikoRuleset } from './taiko/TaikoRuleset.ts'
 import { odToTaikoHitWindows } from './taiko/hitWindows.ts'
 import { CatchRuleset } from './catch/CatchRuleset.ts'
 import { ManiaRuleset } from './mania/ManiaRuleset.ts'
+import { totalColumnsFromCircleSize } from './mania/columns.ts'
 import { OsuRuleset } from './osu/OsuRuleset.ts'
 
 const REPO_ROOT = new URL('../../', import.meta.url)
@@ -112,23 +113,15 @@ const isConvert = (job: PlayableJob<unknown>): boolean => job.sourceRuleset !== 
 const label = (job: PlayableJob<unknown>): string =>
   `${job.fixture.split('/').pop()}${isConvert(job) ? ` (${job.sourceRuleset}→${job.targetRuleset})` : ''} [${acronyms(job).join('+') || 'nomod'}]`
 
-/** 可玩难度逐字段对照。`csArDeviation`：taiko / mania 开 EZ 时 CS/AR 的已登记偏离（见文件头）。 */
-function assertPlayableDifficulty(job: PlayableJob<unknown>, raw: DifficultySection, played: DifficultySection, csArDeviation: boolean): void {
+/** 可玩难度逐字段对照：六个字段全部直接等于官方可玩谱面的值（D118 修好之后不再有已登记的偏离）。 */
+function assertPlayableDifficulty(job: PlayableJob<unknown>, played: DifficultySection): void {
   const o = job.difficulty
   assert.equal(played.overallDifficulty, Math.fround(o.overallDifficulty), `${label(job)} OD`)
   assert.equal(played.hpDrainRate, Math.fround(o.drainRate), `${label(job)} HP`)
   assert.equal(played.sliderMultiplier, o.sliderMultiplier, `${label(job)} SliderMultiplier`)
   assert.equal(played.sliderTickRate, o.sliderTickRate, `${label(job)} SliderTickRate`)
-  if (csArDeviation) {
-    // 已登记偏离：官方 ModEasy 基类把 CS/AR 减半，本仓 taiko / mania 烤谱保留原值（转谱之后没有消费方）。
-    assert.equal(played.circleSize, raw.circleSize, `${label(job)} CS（本仓保留原值）`)
-    assert.equal(played.approachRate, raw.approachRate, `${label(job)} AR（本仓保留原值）`)
-    assert.equal(Math.fround(o.circleSize), Math.fround(raw.circleSize * 0.5), `${label(job)} 官方 CS 是 ModEasy 减半——偏离的内容变了，更新文件头与报告`)
-    assert.equal(Math.fround(o.approachRate), Math.fround(raw.approachRate * 0.5), `${label(job)} 官方 AR 是 ModEasy 减半——偏离的内容变了，更新文件头与报告`)
-  } else {
-    assert.equal(played.circleSize, Math.fround(o.circleSize), `${label(job)} CS`)
-    assert.equal(played.approachRate, Math.fround(o.approachRate), `${label(job)} AR`)
-  }
+  assert.equal(played.circleSize, Math.fround(o.circleSize), `${label(job)} CS`)
+  assert.equal(played.approachRate, Math.fround(o.approachRate), `${label(job)} AR`)
 }
 
 // ---------------------------------------------------------------------------------------------- taiko
@@ -154,7 +147,7 @@ test('taiko：osu!→taiko 的作业不进验收（所有者 Q4 裁定不做转�
 
 for (const job of taikoJobs.filter((j) => !isConvert(j))) {
   test(`taiko ${label(job)}：物件类型、起止时间、强击、swell 所需击打数、鼓卷 tick 数逐个等于官方；判定窗读改后 OD`, () => {
-    const { raw, played, ruleset } = loadTaiko(job)
+    const { played, ruleset } = loadTaiko(job)
     const ours = ruleset.objectStates
     assert.equal(ours.length, job.objects.length, '物件数')
     job.objects.forEach((o, i) => {
@@ -174,7 +167,7 @@ for (const job of taikoJobs.filter((j) => !isConvert(j))) {
         assert.equal(u.requiredHits, o.requiredHits, `#${i} swell 所需击打数`)
       }
     })
-    assertPlayableDifficulty(job, raw.difficulty, played.difficulty, acronyms(job).includes('EZ'))
+    assertPlayableDifficulty(job, played.difficulty)
     // 转谱之后的消费方读改后难度：判定窗用官方可玩谱面的 OD（HitObject.ApplyDefaults → HitWindows.SetDifficulty）。
     assert.deepEqual(ruleset.hitWindowsMs, odToTaikoHitWindows(Math.fround(job.difficulty.overallDifficulty)), '判定窗')
   })
@@ -230,7 +223,7 @@ for (const job of catchJobs) {
       else assert.ok(Math.abs(u.x - Math.fround(o.x)) <= CATCH_X_TOLERANCE, `#${i}（${o.type}）X ours=${u.x} oracle=${o.x}`)
       if (o.hyperDash !== undefined) assert.equal(u.hyperDashTarget !== null, o.hyperDash, `#${i} hyperdash`)
     })
-    assertPlayableDifficulty(job, raw.difficulty, played.difficulty, false)
+    assertPlayableDifficulty(job, played.difficulty)
   })
 }
 
@@ -264,7 +257,7 @@ for (const job of maniaJobs.filter((j) => !isConvert(j))) {
       assert.equal(u.kind === 'tap' ? u.time : u.headTime, o.startTime, `#${i} 起始时间`)
       assert.equal(u.kind === 'tap' ? u.time : u.tailTime, o.endTime, `#${i} 结束时间`)
     })
-    assertPlayableDifficulty(job, raw.difficulty, played.difficulty, mods.includes('EZ'))
+    assertPlayableDifficulty(job, played.difficulty)
   })
 }
 
@@ -299,6 +292,39 @@ for (const job of osuJobs) {
     const expectedRadius = Math.fround(job.objects[0]!.radius)
     assert.equal(Math.fround(csToRadius(played.difficulty.circleSize)), expectedRadius, '半径（改后 CS）')
     for (const c of ruleset.circleStates) assert.equal(Math.fround(c.radius), expectedRadius, '游玩里的圆圈半径')
-    assertPlayableDifficulty(job, raw.difficulty, played.difficulty, false)
+    assertPlayableDifficulty(job, played.difficulty)
   })
 }
+
+// ---------------------------------------------------------------------------------------------- EZ（D118，22d）
+
+test('EZ：四个 ruleset 都有 oracle 的 EZ 作业，官方的 CS / AR 是原谱的一半（上面的等式断言因此有区分力）；mania 开 EZ 时列数仍读原谱 CS', () => {
+  const byRuleset: readonly (readonly [string, readonly PlayableJob<unknown>[]])[] = [
+    ['osu', osuJobs],
+    ['taiko', taikoJobs],
+    ['catch', catchJobs],
+    ['mania', maniaJobs],
+  ]
+  for (const [ruleset, jobs] of byRuleset) {
+    const ezJobs = jobs.filter((j) => !isConvert(j) && acronyms(j).join('+') === 'EZ')
+    assert.ok(ezJobs.length > 0, `${ruleset}：oracle 里没有原生 EZ 作业`)
+    for (const job of ezJobs) {
+      const raw = loadRaw(job.fixture).difficulty
+      assert.equal(Math.fround(job.difficulty.circleSize), Math.fround(raw.circleSize * 0.5), `${label(job)} 官方 CS 是 ModEasy 减半`)
+      assert.equal(Math.fround(job.difficulty.approachRate), Math.fround(raw.approachRate * 0.5), `${label(job)} 官方 AR 是 ModEasy 减半`)
+      assert.notEqual(Math.fround(job.difficulty.circleSize), Math.fround(raw.circleSize), `${label(job)} 前提：减半之后与原谱不同`)
+    }
+  }
+
+  // mania：官方列数取自转谱时的原谱 CS（`ManiaBeatmapConverter.cs:77-80`），不是烤过 EZ 之后的 CS。
+  for (const job of maniaJobs.filter((j) => !isConvert(j) && acronyms(j).join('+') === 'EZ')) {
+    const raw = loadRaw(job.fixture)
+    const played = applyModsToBeatmap(raw, ['EZ'])
+    assert.notEqual(played.difficulty.circleSize, raw.difficulty.circleSize, '前提：烤出来的 CS 与原谱 CS 不同')
+    assert.notEqual(totalColumnsFromCircleSize(played.difficulty.circleSize), totalColumnsFromCircleSize(raw.difficulty.circleSize), '前提：两个 CS 换算出的列数不同')
+    const ruleset = new ManiaRuleset()
+    ruleset.loadBeatmap(played, { mods: ['EZ'], rawDifficulty: raw.difficulty })
+    assert.equal(ruleset.stageSplit.effectiveTotalColumns, job.columns, '列数等于官方')
+    assert.equal(ruleset.stageSplit.effectiveTotalColumns, totalColumnsFromCircleSize(raw.difficulty.circleSize), '列数读原谱 CS')
+  }
+})

@@ -43,7 +43,7 @@ import { ManiaHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
 import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
 import { ManiaScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
-import { maniaHitWindowDifficultyMultiplierForMods } from '../../mods/applyModsToBeatmap.ts'
+import { maniaHitWindowDifficultyMultiplierForMods, maniaHitWindowSpeedMultiplierForMods } from '../../mods/applyModsToBeatmap.ts'
 import { JudgementStack } from '../judgementStack.ts'
 import {
   createAdaptiveSpeedState,
@@ -123,7 +123,15 @@ export interface ManiaInputEvent {
 
 export class ManiaRuleset implements ModeRuleset {
   private beatmapRef: Beatmap | null = null
+  /** Note（tap）与 HoldNote 头的判定窗：官方每个 `Note` / `HeadNote` 各有一份 `ManiaHitWindows`
+   *  （`ManiaHitObject.cs:24`），本局所有这类物件的数值相同，所以共用一份。 */
   private windows: ManiaHitWindowsMs = odToManiaHitWindows(5)
+  /** HoldNote 尾的判定窗：官方 `TailNote` 自己的 `ManiaHitWindows`，乘数由
+   *  `IManiaRateAdjustmentMod.cs:32` / `ManiaModHardRock.cs:18` / `ManiaModEasy.cs:28` 对它**单独**设置，
+   *  与头同值。尾的放宽（`RELEASE_WINDOW_LENIENCE`）作用在**偏移**上（`DrawableHoldNoteTail.cs:58-60`，
+   *  `timeOffset / 1.5`），不乘进窗口，所以这里也不乘。单列一个字段，是为了让"尾的判定窗也随速率缩放"
+   *  能被单独读到、单独验证（`holdTailHitWindowsMs`）。 */
+  private tailWindows: ManiaHitWindowsMs = odToManiaHitWindows(5)
   private split: ManiaStageSplit = { perStageColumns: 4, stageCount: 1, effectiveTotalColumns: 4 }
 
   private objects: ManiaColumnObject[] = []
@@ -173,14 +181,21 @@ export class ManiaRuleset implements ModeRuleset {
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.beatmapRef = beatmap
     const mods = options?.mods ?? []
-    // 22b/U8 号：HR/EZ 不改 mania 的 `overallDifficulty`（`applyModsToBeatmap.ts` 只烤 HP），
+    // 22b/U8 号：HR/EZ 不改 mania 的 `overallDifficulty`（`applyModsToBeatmap.ts` 不烤 OD），
     // 而是乘官方 `ManiaHitWindows.DifficultyMultiplier`（1.4/1÷1.4）——见 `hitWindows.ts` 文档。
-    this.windows = odToManiaHitWindows(beatmap.difficulty.overallDifficulty, maniaHitWindowDifficultyMultiplierForMods(mods))
+    // 22d 号（D115）：DT/NC/HT/DC 同样不改 OD，而是设 `ManiaHitWindows.SpeedMultiplier`（`IManiaRateAdjustmentMod`），
+    // 让真实时间里的判定窗不随速率变。两个乘数对 tap、头、尾同样生效（官方对三者各设一遍）。
+    const overallDifficulty = beatmap.difficulty.overallDifficulty
+    const difficultyMultiplier = maniaHitWindowDifficultyMultiplierForMods(mods)
+    const speedMultiplier = maniaHitWindowSpeedMultiplierForMods(mods)
+    this.windows = odToManiaHitWindows(overallDifficulty, difficultyMultiplier, speedMultiplier)
+    this.tailWindows = odToManiaHitWindows(overallDifficulty, difficultyMultiplier, speedMultiplier)
 
     // 22c 号票：列数是转谱时定的（`ManiaBeatmapConverter.cs:77-80` 读原谱 CS，早于 HR/EZ 施加），
-    // 所以读未烤 mod 的 `rawDifficulty`。本仓 mania 的烤谱不改 CS（`applyModsToBeatmap.ts`），
-    // 两份 CS 今天相同；按官方阶段取值是为了不依赖这个巧合（官方 `ModEasy` 基类其实会把 mania 的
-    // CS 减半，只是转谱之后没有消费方，见 `.scratch/rebuild/issues/22c-mod-composition-order.md`）。
+    // 所以读未烤 mod 的 `rawDifficulty`。22d 号起烤谱照官方 `ModEasy` 把 mania 的 CS 也减半
+    // （D118），开 EZ 时 `beatmap.difficulty.circleSize` 不再等于原谱 CS——这里读 `rawDifficulty` 是
+    // 必须的，不再只是"按官方阶段取值"。回退到 `beatmap.difficulty` 只在调用方没传 `rawDifficulty`
+    // （没有 mod 的单测）时才安全。
     const totalColumnsFromCS = totalColumnsFromCircleSize((options?.rawDifficulty ?? beatmap.difficulty).circleSize)
     this.split = maniaStageSplit(totalColumnsFromCS)
 
@@ -369,7 +384,7 @@ export class ManiaRuleset implements ModeRuleset {
       }
       if (!o.tailJudged) {
         const scaledOffset = (trackTimeMs - o.tailTime) / RELEASE_WINDOW_LENIENCE
-        if (!canBeHitMania(scaledOffset, this.windows)) {
+        if (!canBeHitMania(scaledOffset, this.tailWindows)) {
           this.finishTailForcefully(o, trackTimeMs - o.tailTime)
         }
       }
@@ -441,7 +456,7 @@ export class ManiaRuleset implements ModeRuleset {
 
     const rawOffset = timeMs - current.tailTime
     const scaledOffset = rawOffset / RELEASE_WINDOW_LENIENCE
-    const result = resultForMania(scaledOffset, this.windows)
+    const result = resultForMania(scaledOffset, this.tailWindows)
 
     if (result === HitResult.None) {
       // 太早——尾维持未判定，留给之后重新按住再博一次，或者 advance() 到期自动 miss。
@@ -844,6 +859,17 @@ export class ManiaRuleset implements ModeRuleset {
     this.externalGameplayRate = 1
     this.judgementStack.clear()
     this.holdInputLog = []
+  }
+
+  /** 22d 号票：tap 与长条头的判定窗（毫秒）的只读出口——端到端（`tests/22d-mania-rate-hit-windows.spec.ts`）经
+   *  `__owGameplayRuleset` 读它，证明 DT/NC/HT/DC 让判定窗随速率缩放（同 `TaikoRuleset.hitWindowsMs`）。 */
+  get hitWindowsMs(): ManiaHitWindowsMs {
+    return this.windows
+  }
+
+  /** 22d 号票：长条尾的判定窗（毫秒，**未**乘放宽倍率——放宽作用在偏移上，见 `tailWindows` 字段注释）的只读出口。 */
+  get holdTailHitWindowsMs(): ManiaHitWindowsMs {
+    return this.tailWindows
   }
 
   /** 渲染器只读消费——同 `OsuRuleset.circleStates` 的接线方式。 */

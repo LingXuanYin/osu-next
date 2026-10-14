@@ -89,7 +89,7 @@ test('catch HR/EZ 与 osu! 同构（CS/AR/OD/HP 同一套比例）', () => {
   assert.equal(baked.difficulty.overallDifficulty, 10)
 })
 
-test('mania HR/EZ 只烤 HP，不动 OD（OD 效果是判定窗口乘法，见 maniaHitWindowDifficultyMultiplierForMods）', () => {
+test('mania HR 只烤 HP；EZ 烤 HP 与 CS/AR（22d，见下一条）；两者都不动 OD（OD 效果是判定窗口乘法，见 maniaHitWindowDifficultyMultiplierForMods）', () => {
   const bm = beatmapFor('mania', 5, 4, 5, 5)
   const bakedHr = applyModsToBeatmap(bm, ['HR'])
   assert.ok(Math.abs(bakedHr.difficulty.hpDrainRate - 7) < 1e-5)
@@ -104,6 +104,47 @@ test('maniaHitWindowDifficultyMultiplierForMods：HR=1.4，EZ=1/1.4，nomod/DT=1
   assert.ok(Math.abs(maniaHitWindowDifficultyMultiplierForMods(['EZ']) - 1 / 1.4) < 1e-9)
   assert.equal(maniaHitWindowDifficultyMultiplierForMods([]), 1)
   assert.equal(maniaHitWindowDifficultyMultiplierForMods(['DT']), 1)
+})
+
+// 22d 号票（D118）：官方基类 `ModEasy.ApplyToDifficulty`（`ModEasy.cs:23-28`）对四个 ruleset 都把 CS、AR、HP 乘 0.5；
+// 子类只在此之上追加（osu! / catch / taiko 再乘 OD，taiko 再乘 SliderMultiplier）。mania 的 `ManiaModEasy` 什么都不追加。
+// 与官方实跑 oracle 的逐字段对照在 `src/modes/oraclePlayable.test.mts`（读 `playable-*.json` 的 `difficulty`）；
+// 这里用合成谱面把每个 ruleset 的「改了哪几项、没改哪几项」写成显式清单。
+test('22d EZ：四个 ruleset 的 CS / AR / HP 都 ×0.5（基类 ModEasy），各自再追加的字段不同', () => {
+  const expectations: Record<'osu' | 'taiko' | 'catch' | 'mania', { od: number; slider: number }> = {
+    osu: { od: 4, slider: 1.4 }, // OD ×0.5
+    catch: { od: 4, slider: 1.4 },
+    taiko: { od: 4, slider: 1.4 * 0.8 }, // OD ×0.5，SliderMultiplier ×0.8
+    mania: { od: 8, slider: 1.4 }, // OD 不动
+  }
+  for (const mode of ['osu', 'taiko', 'catch', 'mania'] as const) {
+    const bm = beatmapFor(mode, 8, 6, 8, 7)
+    const baked = applyModsToBeatmap(bm, ['EZ'])
+    const e = expectations[mode]
+    assert.equal(baked.difficulty.circleSize, 3, `${mode} CS`)
+    assert.equal(baked.difficulty.approachRate, 3.5, `${mode} AR`)
+    assert.equal(baked.difficulty.hpDrainRate, 4, `${mode} HP`)
+    assert.equal(baked.difficulty.overallDifficulty, e.od, `${mode} OD`)
+    assert.ok(Math.abs(baked.difficulty.sliderMultiplier - e.slider) < 1e-12, `${mode} SliderMultiplier`)
+  }
+})
+
+test('22d EZ：mania 与 taiko 的 CS / AR 也走 float32 乘法（Math.fround(Math.fround(x) * 0.5f)）', () => {
+  for (const mode of ['taiko', 'mania'] as const) {
+    const bm = beatmapFor(mode, 5, 4, 5, 8.3)
+    const baked = applyModsToBeatmap(bm, ['EZ'])
+    assert.equal(baked.difficulty.approachRate, Math.fround(Math.fround(8.3) * Math.fround(0.5)), `${mode} AR`)
+    assert.equal(baked.difficulty.circleSize, Math.fround(Math.fround(4) * Math.fround(0.5)), `${mode} CS`)
+  }
+})
+
+test('22d HR：taiko / mania 不动 CS / AR（基类 ModHardRock 只改 HP；EZ 与 HR 在这一点上不对称）', () => {
+  for (const mode of ['taiko', 'mania'] as const) {
+    const bm = beatmapFor(mode, 5, 4, 5, 7)
+    const baked = applyModsToBeatmap(bm, ['HR'])
+    assert.equal(baked.difficulty.circleSize, 4, `${mode} CS`)
+    assert.equal(baked.difficulty.approachRate, 7, `${mode} AR`)
+  }
 })
 
 test('DT/HT/NC/DC 完全不改变 difficulty 四维——不被本文件二次缩放（验收面 2 的静态一半）', () => {

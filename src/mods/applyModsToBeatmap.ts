@@ -2,10 +2,13 @@
 // 输入 `Beatmap` 不被修改，返回一份新的、已经应用完 HR/EZ 的 `Beatmap`。
 //
 // **两类 mod 不要混**（票面原话）：DT/HT/NC/DC 是时钟速率类 mod，永不出现在本文件——它们只通过
-// `difficulty/rateMods.ts` 的 `clockRateForMods` 影响 `AudioClock` 的播放速率，命中窗口/AR preempt/
-// HP drain 全部停留在谱面时间（beatmap time），不会被速率二次缩放。本文件如果错误地把 DT/HT 也
-// 折算进 `difficulty` 字段，会造成"时钟已经变速 + 判定窗口又被乘了一次速率"的双重缩放——这正是
-// 22 号票验收面 2 要挡住的 bug，因此本文件的 `applyModsToBeatmap` 对 DT/HT/NC/DC 完全不读。
+// `difficulty/rateMods.ts` 的 `clockRateForMods` 影响 `AudioClock` 的播放速率，AR preempt/HP drain 与
+// osu! / taiko / catch 的命中窗口全部停留在谱面时间（beatmap time），不会被速率二次缩放。本文件如果
+// 错误地把 DT/HT 也折算进 `difficulty` 字段，会造成"时钟已经变速 + 判定窗口又被乘了一次速率"的双重
+// 缩放——这正是 22 号票验收面 2 要挡住的 bug，因此本文件的 `applyModsToBeatmap` 对 DT/HT/NC/DC
+// 完全不读。**唯一的例外是 mania 的判定窗**（22d 号票，D115）：官方 `IManiaRateAdjustmentMod` 让它随
+// 速率补偿，但那是 `ManiaHitWindows` 自己的乘数、不是 `difficulty` 字段，由本文件末尾的
+// `maniaHitWindowSpeedMultiplierForMods` 单独给出，仍然不进烤谱。
 //
 // 出处（`git show pinned-b11b274d:<path>` 逐字核对）：
 //   - `osu.Game/Rulesets/Mods/ModHardRock.cs`：`DrainRate = min(DrainRate * 1.4, 10)`（四模式共有）
@@ -15,15 +18,21 @@
 //     CS 用专属 1.3 倍率（EZ 场景 CS 沿用基类 ×0.5，OsuModEasy 没有覆写 CS）
 //   - `osu.Game.Rulesets.Catch/Mods/{CatchModHardRock,CatchModEasy}.cs`：与 osu! 完全同构
 //     （OD ×1.4/CS ×1.3/AR ×1.4 上限 10；EZ 走 `ModEasyWithExtraLives` 的 OD ×0.5）
-//   - `osu.Game.Rulesets.Taiko/Mods/{TaikoModHardRock,TaikoModEasy}.cs`：不动 CS/AR（taiko UI 本来
-//     就不展示这两项），额外动 `SliderMultiplier`（HR ×1.4×4/3，EZ ×0.8）——taiko `SliderMultiplier`
-//     字段就是 `DifficultySection.sliderMultiplier`
+//   - `osu.Game.Rulesets.Taiko/Mods/{TaikoModHardRock,TaikoModEasy}.cs`：HR 不动 CS/AR（基类
+//     `ModHardRock` 只改 HP）；EZ 经基类 `ModEasy` 把 CS/AR 也减半（22d 号票，D118——此前这里写
+//     "taiko 不动 CS/AR"，对 HR 对、对 EZ 错）。两者都额外动 OD 与 `SliderMultiplier`（HR ×1.4×4/3，
+//     EZ ×0.8）——taiko `SliderMultiplier` 字段就是 `DifficultySection.sliderMultiplier`
 //   - `osu.Game.Rulesets.Mania/Mods/{ManiaModHardRock,ManiaModEasy}.cs`：**不改** `difficulty.
 //     overallDifficulty`，而是把 `ManiaHitWindows.DifficultyMultiplier` 设成 1.4（HR）/ 1÷1.4（EZ）——
-//     这是判定窗口层面的乘法，不是谱面属性层面的折算，因此本文件对 mania **只烤 HP**，OD 相关效果
-//     以 `maniaHitWindowDifficultyMultiplierForMods` 单独导出——**已于 22b 号票接进**
-//     `src/modes/mania/hitWindows.ts`（`ManiaRuleset.loadBeatmap` 调用 `odToManiaHitWindows` 时传入），
-//     不再是待接线状态。
+//     这是判定窗口层面的乘法，不是谱面属性层面的折算，OD 相关效果以
+//     `maniaHitWindowDifficultyMultiplierForMods` 单独导出——**已于 22b 号票接进**
+//     `src/modes/mania/hitWindows.ts`（`ManiaRuleset.loadBeatmap` 调用 `odToManiaHitWindows` 时传入）。
+//     烤谱层面：HR 对 mania 只烤 HP（基类 `ModHardRock`）；EZ 经基类 `ModEasy` 烤 HP **与 CS、AR**
+//     （`ManiaModEasy` 不覆写 `ApplyToDifficulty`，22d 号票，D118）。mania 的列数取自转谱时的
+//     **原谱** CS（`ManiaBeatmapConverter.cs:77-80`），不读这里烤出来的 CS。
+//   - `osu.Game.Rulesets.Mania/Mods/IManiaRateAdjustmentMod.cs`：DT/NC/HT/DC 把 `ManiaHitWindows.
+//     SpeedMultiplier` 设成各自的 `SpeedChange`——同样是判定窗口层面的乘数，`maniaHitWindowSpeedMultiplierForMods`
+//     单独导出（22d 号票，D115），不进烤谱。
 //   - `osu.Game.Rulesets.Osu/Utils/OsuHitObjectGenerationUtils.ReflectVerticallyAlongPlayfield`：
 //     osu! 专属的位置扰动——圆圈/滑条头 `y' = 384 - y`（`OsuPlayfield.BASE_SIZE.Y = 384`），
 //     滑条控制点是相对偏移，翻转公式是 `y' = -y`（不是 384-y，控制点不是绝对坐标）。
@@ -47,6 +56,7 @@
 // `catchHardRockOffset.ts`。
 
 import type { Beatmap, DifficultySection, HitObject, RulesetId } from '../beatmap/types.ts'
+import { clockRateForMods } from '../difficulty/rateMods.ts'
 
 const HR_RATIO = Math.fround(1.4)
 const HR_CS_RATIO = Math.fround(1.3)
@@ -90,31 +100,26 @@ function applyDifficultyScalars(mode: RulesetId, d: DifficultySection, hardRock:
         sliderMultiplier: d.sliderMultiplier * TAIKO_HR_SLIDER_MULTIPLIER,
       }
     }
-    // mania：HR 只烤 HP。OD 效果是判定窗口乘法，见文件头注释，由
+    // mania：HR 只烤 HP（基类 `ModHardRock`）。OD 效果是判定窗口乘法，见文件头注释，由
     // `maniaHitWindowDifficultyMultiplierForMods` 单独导出。
     return { ...d, hpDrainRate }
   }
 
-  // easy
-  const hpDrainRate = frMul(d.hpDrainRate, EZ_RATIO)
-  if (mode === 'osu' || mode === 'catch') {
-    return {
-      ...d,
-      hpDrainRate,
-      overallDifficulty: frMul(d.overallDifficulty, EZ_RATIO),
-      circleSize: frMul(d.circleSize, EZ_RATIO),
-      approachRate: frMul(d.approachRate, EZ_RATIO),
-    }
+  // easy：基类 `ModEasy.ApplyToDifficulty`（`ModEasy.cs:23-28`）对**四个 ruleset** 都把 CS、AR、HP 乘 0.5
+  // （22d 号票，D118：此前 taiko / mania 漏掉 CS 与 AR）。各 ruleset 的子类只在此之上追加：osu! / catch /
+  // taiko 再乘 OD（`OsuModEasy.cs:9`、`CatchModEasy.cs:9`、`TaikoModEasy.cs:23`），taiko 还乘 SliderMultiplier
+  // （`TaikoModEasy.cs:24`）；mania 什么都不追加（OD 效果是判定窗乘数，见文件头注释）。
+  const base: DifficultySection = {
+    ...d,
+    hpDrainRate: frMul(d.hpDrainRate, EZ_RATIO),
+    circleSize: frMul(d.circleSize, EZ_RATIO),
+    approachRate: frMul(d.approachRate, EZ_RATIO),
   }
+  if (mode === 'osu' || mode === 'catch') return { ...base, overallDifficulty: frMul(d.overallDifficulty, EZ_RATIO) }
   if (mode === 'taiko') {
-    return {
-      ...d,
-      hpDrainRate,
-      overallDifficulty: frMul(d.overallDifficulty, EZ_RATIO),
-      sliderMultiplier: d.sliderMultiplier * TAIKO_EZ_SLIDER_MULTIPLIER,
-    }
+    return { ...base, overallDifficulty: frMul(d.overallDifficulty, EZ_RATIO), sliderMultiplier: d.sliderMultiplier * TAIKO_EZ_SLIDER_MULTIPLIER }
   }
-  return { ...d, hpDrainRate }
+  return base
 }
 
 /** `ReflectVerticallyAlongPlayfield`：克隆并翻转单个物件的 y 坐标；滑条控制点是相对偏移，
@@ -188,13 +193,38 @@ export function applyModsToBeatmap(beatmap: Beatmap, mods: readonly string[]): B
 
 /**
  * mania 专属：HR/EZ 对 `ManiaHitWindows.DifficultyMultiplier` 的效果（`updateWindows()` 用
- * `totalMultiplier = speedMultiplier / difficultyMultiplier`，speedMultiplier 恒 1——见
- * `src/modes/mania/hitWindows.ts` 头注释"22 号票范围有限"）。返回值直接是
+ * `totalMultiplier = speedMultiplier / difficultyMultiplier`，另一半见
+ * `maniaHitWindowSpeedMultiplierForMods`）。返回值直接是
  * `ManiaModHardRock/ModEasy.HIT_WINDOW_DIFFICULTY_MULTIPLIER`，未选 HR/EZ 时是 1（无效果）。
- * 消费方：leader 接进 `src/modes/mania/hitWindows.ts` 的 `windowFor`（本票不拥有 `src/modes/`）。
+ * 消费方：`ManiaRuleset.loadBeatmap` → `src/modes/mania/hitWindows.ts` 的 `odToManiaHitWindows`。
  */
 export function maniaHitWindowDifficultyMultiplierForMods(mods: readonly string[]): number {
   if (mods.includes('HR')) return 1.4
   if (mods.includes('EZ')) return 1 / 1.4
   return 1
+}
+
+/**
+ * 官方 `IManiaRateAdjustmentMod` 的实现者（`ManiaModDoubleTime.cs:8`、`ManiaModNightcore.cs:9`、
+ * `ManiaModHalfTime.cs:8`、`ManiaModDaycore.cs:8`）。Wind Up / Wind Down / Adaptive Speed 也是变速 mod，
+ * 但官方没有让它们实现这个接口，所以它们不补偿判定窗——**这不是速率表**（速率只在 `rateMods.ts` 一处），
+ * 只是"哪些 acronym 实现了接口"。
+ */
+const MANIA_RATE_ADJUSTMENT_ACRONYMS: ReadonlySet<string> = new Set(['DT', 'NC', 'HT', 'DC'])
+
+/**
+ * mania 专属（22d 号票，D115）：变速 mod 对 `ManiaHitWindows.SpeedMultiplier` 的效果。官方
+ * `IManiaRateAdjustmentMod.ApplyToHitObject`（`IManiaRateAdjustmentMod.cs:22-35`）对每个 mod 做
+ * `SpeedMultiplier = SpeedChange.Value`——**赋值，不是累乘**：mod 列表里有多个实现者时，后一个覆盖前一个
+ * （面板的互斥组保证至多一个，这里仍照官方写成"最后一个实现者的 SpeedChange"）。取值复用 `rateMods.ts`
+ * （`clockRateForMods` 对单个 acronym 给出它的 `SpeedChange` 默认值：DT/NC 1.5，HT/DC 0.75），
+ * 没有第二份速率表。未选任何实现者时是 1（无效果）。
+ * 消费方：`ManiaRuleset.loadBeatmap` → `src/modes/mania/hitWindows.ts` 的 `odToManiaHitWindows`。
+ */
+export function maniaHitWindowSpeedMultiplierForMods(mods: readonly string[]): number {
+  let speedMultiplier = 1
+  for (const acronym of mods) {
+    if (MANIA_RATE_ADJUSTMENT_ACRONYMS.has(acronym)) speedMultiplier = clockRateForMods([acronym])
+  }
+  return speedMultiplier
 }

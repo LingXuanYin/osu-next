@@ -12,9 +12,17 @@
 // （`:132-149`）都会乘，`DifficultyMultiplier` 这个属性本身也不区分 classic/modern
 // （`ManiaModHardRock.cs:15,22` 设 1.4、`ManiaModEasy.cs:16,23` 设 1/1.4，两者都不看
 // `ClassicModActive`）。本模块因此接收调用方算好的 `difficultyMultiplier`（省略按 1 处理，
-// 等价 nomod）；`speedMultiplier` 恒 1——mania 判定窗口本就停留在谱面时间，不随 DT/HT 的
-// 时钟速率二次缩放（与 `applyModsToBeatmap.ts` "两类 mod 不要混"同一条约定），本票范围内的
-// 播放速率 mod 不改变 `speedMultiplier`。
+// 等价 nomod）。
+//
+// **22d 号票更正（D115）**：此前这里写"`speedMultiplier` 恒 1——mania 判定窗口停留在谱面时间，
+// 不随 DT/HT 二次缩放"——**前提与官方相反**。官方 `ManiaModDoubleTime` / `ManiaModNightcore` /
+// `ManiaModHalfTime` / `ManiaModDaycore` 都实现 `IManiaRateAdjustmentMod`
+// （`IManiaRateAdjustmentMod.cs:18-33`），把 Note 与 HoldNote 头、尾的 `SpeedMultiplier` 设成各自的
+// `SpeedChange`；`ManiaHitWindows.SpeedMultiplier` 的文档（`ManiaHitWindows.cs:21-28`）写明目的：
+// 让判定窗**不随轨道速率变**——谱面时间里的比较量在 DT 下走得快 1.5 倍，窗口就得乘 1.5，真实时间里
+// 的窗口才不变。接口注释（`IManiaRateAdjustmentMod.cs:16`）同一句话。osu! / taiko / catch 没有这一层
+// （它们的判定窗官方就不随速率补偿）。本模块因此接收调用方算好的 `speedMultiplier`（省略按 1 处理）；
+// 取值由 `src/mods/applyModsToBeatmap.ts` 的 `maniaHitWindowSpeedMultiplierForMods` 给出。
 //
 // **六档判定顺序与官方一致**：Perfect→Great→Good→Ok→Meh→Miss，逐档由紧到松尝试，
 // 比 osu! 的四档（Great/Ok/Meh/Miss）多两档，不能照抄 `OsuRuleset.resultFor` 的分支结构。
@@ -48,11 +56,15 @@ function windowFor(od: number, range: readonly [number, number, number], totalMu
  *
  * `difficultyMultiplier`：官方 `ManiaHitWindows.DifficultyMultiplier`，由 `ManiaModHardRock`
  * 置 1.4、`ManiaModEasy` 置 1/1.4（见 `src/mods/applyModsToBeatmap.ts`
- * `maniaHitWindowDifficultyMultiplierForMods`），省略按 1 处理（nomod）。`totalMultiplier =
- * speedMultiplier / difficultyMultiplier`，`speedMultiplier` 本模块恒为 1（见文件头注释）。
+ * `maniaHitWindowDifficultyMultiplierForMods`），省略按 1 处理（nomod）。
+ * `speedMultiplier`：官方 `ManiaHitWindows.SpeedMultiplier`，由 DT / NC / HT / DC 置成各自的
+ * `SpeedChange`（见 `maniaHitWindowSpeedMultiplierForMods`），省略按 1 处理（nomod）。
+ * `totalMultiplier = speedMultiplier / difficultyMultiplier`（`ManiaHitWindows.cs:58`，**一次除法**，
+ * 与官方同一个 double 运算顺序；不要写成 `speedMultiplier * (1 / difficultyMultiplier)`，两者末位可以
+ * 不同，而 `Math.Floor` 会把末位差放大成 1 ms）。
  */
-export function odToManiaHitWindows(overallDifficulty: number, difficultyMultiplier: number = 1): ManiaHitWindowsMs {
-  const totalMultiplier = 1 / difficultyMultiplier
+export function odToManiaHitWindows(overallDifficulty: number, difficultyMultiplier: number = 1, speedMultiplier: number = 1): ManiaHitWindowsMs {
+  const totalMultiplier = speedMultiplier / difficultyMultiplier
   return {
     perfect: windowFor(overallDifficulty, PERFECT_RANGE, totalMultiplier),
     great: windowFor(overallDifficulty, GREAT_RANGE, totalMultiplier),
