@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { buildShuffleOrder, sequentialOrder, stepOrderPosition, JukeboxPlayer, type JukeboxTrack, type JukeboxLoadedTrack, type JukeboxAudioHost } from './jukebox.ts'
 import { TIMING_DEFAULT, type ControlPointInfo } from '../beatmap/controlPoints.ts'
 import { previewStartMs } from '../screens/songSelectPreview.ts'
+import { audioManager } from '../audio/AudioManager.ts'
 
 // 假 `ControlPointInfo`——测试只关心 `JukeboxTrack.controlPoints` 这个字段存在且能原样传递给
 // `beatSyncSource()`，不关心真实的计时点查找逻辑（那是 `beatSync.test.mts` 的职责）。
@@ -84,9 +85,16 @@ class FakeElement {
   /** 修复轮 5 item 3（核实第 4 轮二·3）测试专用：下一次 `play()` 调用要不要用给定错误 reject，
    *  而不是照常 resolve——单次生效，用完自动清空，不影响后续调用。 */
   nextPlayError: Error | null = null
+  /** 38e 测试专用：下一次 `play()` 要等这个 promise 兑现才返回——模拟「play() 已发出、还没兑现」的挂起期。单次生效。 */
+  playGate: Promise<void> | null = null
   #endedListeners: Array<() => void> = []
   async play(): Promise<void> {
     this.playCalls++
+    if (this.playGate) {
+      const gate = this.playGate
+      this.playGate = null
+      await gate
+    }
     if (this.nextPlayError) {
       const err = this.nextPlayError
       this.nextPlayError = null
@@ -824,4 +832,656 @@ test('38c：加载期间被更晚的一次调用取代的那首，既不建 blob
   )
   assert.deepEqual(host.revoked, [], '被取代的 slow 从未创建 URL，因此没有 URL 需要撤销')
   assert.equal(jb.currentTrack?.id, 'fast')
+})
+
+// -------------------------------------------------------------------------------------------
+// 38e（DEBTS D100）：换首的加载窗口里，浮层不能误报在播，用户/系统按的暂停要保留。
+//
+// 官方出处（`git -C ../ppy-osu-ref/osu show pinned-b11b274d:osu.Game/Overlays/MusicController.cs`）：
+//   - `:120` `IsPlaying => CurrentTrack.IsRunning`——「在不在播」问的是音轨是否真在走，不是记账旗标；
+//     新音轨在 `RestartAsync()` 生效之前 `IsRunning` 为假。`:212-223` `TogglePause()` 同样按它分流。
+//   - `:515-533` `changeTrack()`：新音轨无论是否在播都会被建好（`:528` `CurrentTrack = queuedTrack`）。
+//   - `:198-206` `Stop()` 只停音轨、让它停在原位，音轨对象仍在；`:174-187` `Play()` 对已建好但没在走的音轨
+//     调 `StartAsync()`。「建好但不播」就是官方的暂停态，这里的「保留暂停」落成同样的形状。
+//   - 官方自己的换轨窗口只有一帧（`:448-453` `restartTrack()` 的 `Schedule`），那一帧里的暂停并不保留；
+//     「窗口里的暂停必须保留」是 38e 票面对我们这个 150 ms–3 s 的异步窗口提出的要求，不是官方行为的移植。
+// -------------------------------------------------------------------------------------------
+
+/** 一首 `load()` 由测试手动放行的曲目；`loadCalls` 记录 `load()` 被调用了几次。 */
+function slowTrack(
+  id: string,
+  overrides: Partial<JukeboxTrack> = {},
+): { track: JukeboxTrack; finish: () => void; fail: (err: Error) => void; readonly loadCalls: number } {
+  let resolveLoad!: (v: JukeboxLoadedTrack) => void
+  let rejectLoad!: (err: Error) => void
+  let loadCalls = 0
+  const t: JukeboxTrack = {
+    ...track(id),
+    ...overrides,
+    load: () => {
+      loadCalls++
+      return new Promise<JukeboxLoadedTrack>((resolve, reject) => {
+        resolveLoad = resolve
+        rejectLoad = reject
+      })
+    },
+  }
+  return {
+    track: t,
+    finish: () => resolveLoad({ audioBytes: new Uint8Array([7]), controlPoints: fakeControlPoints }),
+    fail: (err) => rejectLoad(err),
+    get loadCalls() {
+      return loadCalls
+    },
+  }
+}
+
+test('38e：加载窗口里 pause(true)——加载完成后元素建好但不 play()，playing 保持为假', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([track('a'), slow.track])
+  jb.play('a')
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true, '前置：a 正在播')
+
+  jb.play('slow') // 换首：a 被释放，slow 的 load() 还没完成
+  jb.pause(true) // 用户在加载窗口里按暂停
+  slow.finish()
+  await flush()
+
+  const slowEl = host.elements.at(-1)!
+  assert.equal(host.elements.length, 2, '加载完成后 slow 的元素要建好（官方 changeTrack 无论播不播都建音轨）')
+  assert.equal(slowEl.playCalls, 0, '用户在加载窗口里按了暂停——加载完成后不许 play()（此前被覆盖）')
+  assert.equal(jb.getSnapshot().playing, false, '没有元素在播，playing 必须为假')
+  assert.equal(jb.beatSyncSource(), null, '没在播就没有节拍源')
+})
+
+test('38e：加载窗口里的暂停保留之后，resume() 就从预览起点播这个已建好的元素，不再加载第二次', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow', { previewTime: 40000, lengthMs: 120000 })
+  jb.setQueue([slow.track])
+  jb.play('slow')
+  jb.pause(true)
+  slow.finish()
+  await flush()
+  const el = host.elements.at(-1)!
+  assert.equal(el.playCalls, 0)
+  assert.equal(el.currentTime, previewStartMs(40000, 120000) / 1000, '元素停在预览起点')
+
+  jb.resume(true)
+  await flush()
+  assert.equal(el.playCalls, 1, 'resume() 播的是同一个已建好的元素')
+  assert.equal(host.elements.length, 1, '没有为 resume() 再建第二个元素')
+  assert.equal(slow.loadCalls, 1, '没有为 resume() 再次 load()')
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('38e：加载窗口里的系统让位（pause() 默认参数，App.svelte 进入游玩）同样保留，且不置 userPauseRequested——' +
+  '回到壳层 ensurePlaying() 能续播；用户暂停（pause(true)）则保持暂停', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const yielded = slowTrack('y')
+  jb.setQueue([yielded.track])
+  jb.play('y')
+  jb.pause() // 系统让位
+  yielded.finish()
+  await flush()
+  const yEl = host.elements.at(-1)!
+  assert.equal(yEl.playCalls, 0, '让位发生在加载窗口里：加载完成后不许在游玩画面底下响起来')
+  assert.equal(jb.getSnapshot().playing, false)
+
+  jb.ensurePlaying() // 退出游玩回到壳层：不是用户暂停，续播
+  await flush()
+  assert.equal(yEl.playCalls, 1)
+  assert.equal(jb.getSnapshot().playing, true)
+
+  // 用户暂停的对照：同样在加载窗口里，但 requestedByUser=true。
+  const user = slowTrack('u')
+  jb.setQueue([user.track])
+  jb.play('u')
+  jb.pause(true)
+  user.finish()
+  await flush()
+  const uEl = host.elements.at(-1)!
+  assert.equal(uEl.playCalls, 0)
+  jb.ensurePlaying()
+  await flush()
+  assert.equal(uEl.playCalls, 0, '用户暂停过——ensurePlaying() 无参保持暂停（官方 UserPauseRequested）')
+  assert.equal(jb.getSnapshot().playing, false)
+})
+
+test('38e：浮层状态——换首的加载窗口里 snapshot.playing 为假（官方 IsPlaying => CurrentTrack.IsRunning），' +
+  '且订阅者在窗口开始那一刻就收到这个值；加载完成并真的 play() 之后才变回真', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([track('a'), slow.track])
+  jb.play('a')
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true, '前置：a 正在播')
+  const seen: boolean[] = []
+  jb.subscribe((s) => seen.push(s.playing))
+
+  jb.play('slow') // 窗口开始
+  assert.equal(jb.getSnapshot().playing, false, '窗口里没有元素在播——不许报在播（此前仍是 true）')
+  assert.equal(seen.at(-1), false, '浮层靠订阅刷新：窗口开始时发出的快照就必须是 playing=false')
+  await flush()
+  assert.equal(jb.getSnapshot().playing, false, '加载还没完成，仍然不是在播')
+
+  slow.finish()
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true, '加载完成、play() 成功之后才报在播')
+  assert.equal(seen.at(-1), true)
+})
+
+test('38e：next() 换首同样——加载窗口里 playing 为假，next() 之后的窗口里按暂停也保留', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.toggleShuffle() // 关洗牌，顺序确定：a → slow
+  jb.setQueue([track('a'), slow.track])
+  jb.play('a')
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true)
+
+  jb.next()
+  assert.equal(jb.currentTrack?.id, 'slow')
+  assert.equal(jb.getSnapshot().playing, false, 'next() 的加载窗口里不报在播')
+  jb.pause(true)
+  slow.finish()
+  await flush()
+  assert.equal(host.elements.at(-1)!.playCalls, 0)
+  assert.equal(jb.getSnapshot().playing, false)
+})
+
+test('38e：加载窗口里 pause 之后又 resume（或点了显示为「播放」的按钮）——只加载一次，加载完成后照常播放', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([slow.track])
+  jb.play('slow')
+  jb.pause(true)
+  jb.togglePlayPause() // 窗口里 playing 为假，按钮显示「播放」→ resume(true)
+  jb.ensurePlaying('slow') // 同一首、非用户暂停（已被 resume(true) 清掉）→ resume()：同样不许重启加载
+  slow.finish()
+  await flush()
+  assert.equal(slow.loadCalls, 1, '加载窗口里的 pause/resume 只翻转意图，不重新加载')
+  assert.equal(host.elements.length, 1)
+  assert.equal(host.elements.at(-1)!.playCalls, 1)
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('38e：加载窗口里 ensurePlaying(同一首)/ensurePlaying() 不重启加载（playing 在窗口里改为假之后，' +
+  '这两条路径不能因此退化成重新 #startTrack）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([track('a'), slow.track])
+  jb.play('a')
+  await flush()
+  jb.play('slow') // a 在播 → 换首，窗口开始
+  jb.ensurePlaying('slow')
+  jb.ensurePlaying()
+  slow.finish()
+  await flush()
+  assert.equal(slow.loadCalls, 1, '窗口里的 ensurePlaying 不许把正在进行的加载作废重来')
+  assert.equal(host.elements.length, 2, 'a 的元素 + slow 的元素，没有第三个')
+  assert.equal(host.elements.at(-1)!.playCalls, 1)
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('38e：加载窗口里 pause(true) 之后又显式点选另一首——新的一首照常播放，被取代那首迟到的加载被丢弃', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const first = slowTrack('first')
+  jb.setQueue([first.track, track('second')])
+  jb.play('first')
+  jb.pause(true)
+  jb.play('second') // 用户显式点选：官方 Play(requestedByUser: true)，清掉 userPauseRequested，并播放
+  await flush()
+  first.finish() // 迟到的 first 加载完成：代号已过期，整段丢弃
+  await flush()
+  assert.equal(host.elements.length, 1, '只有 second 的元素')
+  assert.equal(host.elements.at(-1)!.playCalls, 1)
+  assert.equal(jb.getSnapshot().playing, true)
+  assert.equal(jb.currentTrack?.id, 'second')
+})
+
+test('38e：load() 失败后窗口关闭——resume() 会重新加载，而不是被一个悬空的「正在加载」状态吞掉', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const flaky = slowTrack('flaky')
+  jb.setQueue([flaky.track])
+  jb.play('flaky')
+  flaky.fail(new Error('归档已被逐出内存'))
+  await flush()
+  assert.equal(host.elements.length, 0)
+  assert.equal(jb.getSnapshot().playing, false)
+
+  jb.resume(true)
+  assert.equal(flaky.loadCalls, 2, '失败之后 resume() 要重新走 #startTrack → load()')
+  flaky.finish()
+  await flush()
+  assert.equal(host.elements.at(-1)!.playCalls, 1)
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('38e：加载窗口里 stop()——迟到的加载被丢弃，不建元素、不播放', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([slow.track])
+  jb.play('slow')
+  jb.stop()
+  slow.finish()
+  await flush()
+  assert.equal(host.elements.length, 0)
+  assert.equal(jb.getSnapshot().playing, false)
+  jb.resume() // stop() 清掉了当前曲目：没有东西可恢复，也不许被残留的加载意图拉起来
+  await flush()
+  assert.equal(host.elements.length, 0)
+})
+
+
+/** 宏任务级冲刷：把所有挂起的微任务链（包括 `AudioManager.resume()` 里的 await）跑完。 */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/**
+ * 让 `audioManager.resume()` 挂起：把假 `AudioContext` 置为 suspended，`resume()` 返回一个由测试放行的 promise。
+ * 只在测试侧动单例的假 context，用完 `restore()`（务必放进 `finally`），不影响同一进程里的其它用例。
+ */
+function holdAudioContextResume(): { readonly pendingCount: number; release: () => void; restore: () => void } {
+  const ctx = audioManager.context as unknown as FakeAudioContext
+  const originalResume = ctx.resume
+  const pending: Array<() => void> = []
+  ctx.state = 'suspended'
+  ctx.resume = () =>
+    new Promise<void>((resolve) => {
+      pending.push(() => {
+        ctx.state = 'running'
+        resolve()
+      })
+    })
+  return {
+    get pendingCount() {
+      return pending.length
+    },
+    release: () => {
+      for (const r of pending.splice(0)) r()
+    },
+    restore: () => {
+      ctx.resume = originalResume
+      ctx.state = 'running'
+    },
+  }
+}
+
+/** 给假宿主之后创建的每个元素挂一个 `play()` 闸门（单次生效），返回各元素闸门的放行/拒绝函数。 */
+function gateEveryPlay(host: ReturnType<typeof makeFakeHost>): Array<{ resolve: () => void; reject: (err: Error) => void }> {
+  const gates: Array<{ resolve: () => void; reject: (err: Error) => void }> = []
+  const baseCreate = host.createElement.bind(host)
+  host.createElement = (url: string) => {
+    const el = baseCreate(url) as unknown as FakeElement
+    el.playGate = new Promise<void>((resolve, reject) => gates.push({ resolve, reject }))
+    return el as unknown as ReturnType<JukeboxAudioHost['createElement']>
+  }
+  return gates
+}
+
+test('38e②：resume() 在 audioManager.resume() 兑现之前落进来的 pause()（用户暂停与系统让位都算）不许被随后的 play() 覆盖', async () => {
+  for (const byUser of [true, false]) {
+    const host = makeFakeHost()
+    const jb = new JukeboxPlayer(host)
+    jb.setQueue([track('a')])
+    jb.play('a')
+    await settle()
+    const el = host.elements.at(-1)!
+    assert.equal(jb.getSnapshot().playing, true, '前置：a 在播')
+    jb.pause()
+    assert.equal(el.playCalls, 1, '前置：到目前为止只调过一次 play()')
+
+    const held = holdAudioContextResume()
+    try {
+      jb.resume() // 元素已在，走 audioManager.resume() → element.play() 两段异步；第一段被卡住
+      await settle()
+      assert.equal(held.pendingCount, 1, '前置：resume() 确实卡在 audioManager.resume() 上')
+      jb.pause(byUser) // 这个窗口里按暂停
+      held.release()
+      await settle()
+      assert.equal(el.playCalls, 1, `pause(${byUser}) 之后 audioManager.resume() 才兑现——不许再调 play()（此前被覆盖）`)
+      assert.equal(jb.getSnapshot().playing, false)
+      assert.equal(jb.getSnapshot().startPending, false)
+    } finally {
+      held.restore()
+    }
+  }
+})
+
+test('38e②：resume() 挂起期间 pause() 又被 resume(true) 推翻——最后一次意图是播放，照常播（不能矫枉过正地吞掉）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await settle()
+  const el = host.elements.at(-1)!
+  jb.pause()
+  const held = holdAudioContextResume()
+  try {
+    jb.resume()
+    jb.pause(true)
+    jb.resume(true)
+    await settle()
+    held.release()
+    await settle()
+    assert.equal(jb.getSnapshot().playing, true, '最后一次意图是播放')
+    assert.ok(el.playCalls >= 2, '之后确实又调了 play()')
+  } finally {
+    held.restore()
+  }
+})
+
+test('38e③：startPending——换首的加载窗口里为真，加载完成并真的播起来之后为假（与 playing 互斥）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([track('a'), slow.track])
+  assert.equal(jb.getSnapshot().startPending, false, '初始没有任何播放请求')
+
+  jb.play('a')
+  assert.equal(jb.getSnapshot().startPending, true, 'play() 之后、a 的 load() 兑现之前：即将开播')
+  assert.equal(jb.getSnapshot().playing, false)
+  await settle()
+  assert.equal(jb.getSnapshot().startPending, false)
+  assert.equal(jb.getSnapshot().playing, true)
+
+  jb.play('slow') // 换首：窗口开始
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, true])
+  await settle()
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, true], '加载还没完成')
+  slow.finish()
+  await settle()
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false], '播起来之后互斥')
+})
+
+test('38e③：startPending 在元素已建好、play() 已发出但还没兑现的挂起期里同样为真（面板在这一段读到假也会叠音）', async () => {
+  const host = makeFakeHost()
+  const gates = gateEveryPlay(host)
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await settle() // 加载完成、元素已建好、play() 已调用但被闸门挡住
+  assert.equal(host.elements.at(-1)!.playCalls, 1)
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, true], 'play() 挂起期：还没响，但即将响')
+
+  gates[0]!.resolve()
+  await settle()
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false])
+})
+
+test('38e③：startPending 随 pause()/resume() 翻转——加载窗口里 pause 立刻变假、加载完成后保持假；resume 再变真', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([slow.track])
+  const seen: boolean[] = []
+  jb.subscribe((s) => seen.push(s.startPending))
+
+  jb.play('slow')
+  assert.equal(jb.getSnapshot().startPending, true)
+  jb.pause()
+  assert.equal(jb.getSnapshot().startPending, false, 'pause() 把「加载完成后要播」改成不播：立刻变假')
+  assert.equal(seen.at(-1), false, '订阅者当场收到')
+  slow.finish()
+  await settle()
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, false], 'hold：元素建好了，既没在播也不会播')
+
+  jb.resume(true) // 元素已在：走 audioManager.resume() → play()
+  assert.equal(jb.getSnapshot().startPending, true, 'resume() 之后、play() 兑现之前：即将开播')
+  assert.equal(seen.at(-1), true, '订阅者当场收到')
+  await settle()
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false])
+})
+
+test('38e③：startPending 在加载窗口里被 pause 之后又 resume 回真；窗口里 resume 不重启加载', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([slow.track])
+  jb.play('slow')
+  jb.pause()
+  assert.equal(jb.getSnapshot().startPending, false)
+  jb.resume()
+  assert.equal(jb.getSnapshot().startPending, true, '窗口里 resume()：意图翻回播放，加载完成后会播')
+  slow.finish()
+  await settle()
+  assert.equal(slow.loadCalls, 1)
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false])
+})
+
+test('38e③：play() 挂起期间落进来的 pause()——startPending 立刻变假，即使挂起的 play() 之后兑现也不置 playing', async () => {
+  const host = makeFakeHost()
+  const gates = gateEveryPlay(host)
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await settle()
+  assert.equal(jb.getSnapshot().startPending, true)
+  jb.pause(true)
+  assert.equal(jb.getSnapshot().startPending, false)
+  gates[0]!.resolve() // 真实浏览器里这里会是 AbortError；兑现的情形同样不许把 playing 置真
+  await settle()
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, false])
+})
+
+test('38e③：startPending 在 stop()、被取代的加载、load() 失败、自动播放被拒这几条出口都复位为假', async () => {
+  // stop() 打断加载窗口
+  {
+    const jb = new JukeboxPlayer(makeFakeHost())
+    const slow = slowTrack('slow')
+    jb.setQueue([slow.track])
+    jb.play('slow')
+    assert.equal(jb.getSnapshot().startPending, true)
+    jb.stop()
+    assert.equal(jb.getSnapshot().startPending, false, 'stop()：teardown 作废加载，意图一并清掉')
+    slow.finish()
+    await settle()
+    assert.equal(jb.getSnapshot().startPending, false)
+  }
+  // 被更晚的 play() 取代：窗口归新的那首，旧的迟到完成不改变它
+  {
+    const host = makeFakeHost()
+    const jb = new JukeboxPlayer(host)
+    const first = slowTrack('first')
+    const second = slowTrack('second')
+    jb.setQueue([first.track, second.track])
+    jb.play('first')
+    jb.play('second')
+    assert.equal(jb.getSnapshot().startPending, true)
+    first.finish()
+    await settle()
+    assert.equal(jb.getSnapshot().startPending, true, '旧加载迟到完成：不能把新那首的「即将开播」清掉')
+    assert.equal(host.elements.length, 0)
+    second.finish()
+    await settle()
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false])
+  }
+  // load() 失败：窗口关闭，且订阅者收到
+  {
+    const jb = new JukeboxPlayer(makeFakeHost())
+    const flaky = slowTrack('flaky')
+    jb.setQueue([flaky.track])
+    const seen: boolean[] = []
+    jb.subscribe((s) => seen.push(s.startPending))
+    jb.play('flaky')
+    flaky.fail(new Error('归档已被逐出内存'))
+    await settle()
+    assert.equal(jb.getSnapshot().startPending, false)
+    assert.equal(seen.at(-1), false, '失败那一刻订阅者就要看到「不再即将开播」')
+  }
+  // 自动播放被拒：#startTrack 路径与 resume() 路径
+  {
+    const host = makeFakeHost()
+    const baseCreate = host.createElement.bind(host)
+    host.createElement = (url: string) => {
+      const el = baseCreate(url) as unknown as FakeElement
+      el.nextPlayError = new Error('NotAllowedError')
+      return el as unknown as ReturnType<JukeboxAudioHost['createElement']>
+    }
+    const jb = new JukeboxPlayer(host)
+    jb.setQueue([track('a')])
+    jb.play('a')
+    await settle()
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, false], '#startTrack 路径：播放被拒')
+    host.elements.at(-1)!.nextPlayError = new Error('NotAllowedError')
+    jb.resume()
+    assert.equal(jb.getSnapshot().startPending, true)
+    await settle()
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, false], 'resume() 路径：播放被拒')
+  }
+})
+
+test('38e③：audioManager.resume() 挂起期间 startPending 为真，兑现并播起来之后为假', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await settle()
+  jb.pause()
+  const held = holdAudioContextResume()
+  try {
+    jb.resume()
+    await settle()
+    assert.equal(held.pendingCount, 1)
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, true])
+    held.release()
+    await settle()
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false])
+  } finally {
+    held.restore()
+  }
+})
+
+test('38e③：旧的 play() 请求迟到的拒绝（pause() 触发的 AbortError）不能清掉之后 resume() 发起的新请求', async () => {
+  const host = makeFakeHost()
+  const gates = gateEveryPlay(host)
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await settle() // 第一次 play() 挂在闸门 0 上
+  const el = host.elements.at(-1)!
+  jb.pause(true)
+  el.playGate = new Promise<void>((resolve, reject) => gates.push({ resolve, reject })) // 第二次 play() 的闸门（gates[1]）
+  jb.resume(true)
+  await settle() // 第二次 play() 已发出、挂在闸门 1 上
+  assert.equal(el.playCalls, 2)
+  assert.equal(jb.getSnapshot().startPending, true)
+
+  gates[0]!.reject(new Error('AbortError')) // 旧请求被 pause() 中止的拒绝，此刻才到
+  await settle()
+  assert.equal(jb.getSnapshot().startPending, true, '新请求还在挂起——旧请求的拒绝不许把它清掉')
+  gates[1]!.resolve()
+  await settle()
+  assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false], '新请求兑现，照常播')
+})
+
+test('38e③：play() 挂起期间 stop()/换首——startPending 随 teardown 复位（stop 为假；换首的新窗口为真，旧请求迟到兑现不改它）', async () => {
+  // stop() 打断 play() 挂起期
+  {
+    const host = makeFakeHost()
+    const gates = gateEveryPlay(host)
+    const jb = new JukeboxPlayer(host)
+    jb.setQueue([track('a')])
+    jb.play('a')
+    await settle()
+    assert.equal(jb.getSnapshot().startPending, true)
+    jb.stop()
+    assert.equal(jb.getSnapshot().startPending, false, 'stop()：teardown 复位 play() 请求的意图')
+    gates[0]!.resolve()
+    await settle()
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, false], '旧请求迟到兑现，不许把已 stop 的点唱机置成在播')
+  }
+  // 换首打断 play() 挂起期：窗口归新的那首
+  {
+    const host = makeFakeHost()
+    const gates = gateEveryPlay(host)
+    const jb = new JukeboxPlayer(host)
+    const slow = slowTrack('slow')
+    jb.setQueue([track('a'), slow.track])
+    jb.play('a')
+    await settle() // a 的 play() 挂在闸门 0 上
+    jb.play('slow')
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, true], '新的加载窗口')
+    gates[0]!.resolve() // a 的旧请求迟到兑现
+    await settle()
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [false, true], '旧请求不许把 playing 置真、也不许清掉新窗口的意图')
+  }
+})
+
+// -------------------------------------------------------------------------------------------
+// 38e 第三批（leader 复核 1b，2026-10-14）：旧 `play()` 请求的迟到拒绝 vs `resume()` 等 `audioManager.resume()` 的期间。
+// 「最新性」要按请求发出的那一刻算（`pause()` / `resume()` 调用时），不能等到 `#playElement` 真的调 `play()` 才算——
+// context 是 suspended 时 `AudioManager.resume()` 要真的等一圈渲染线程，旧请求的拒绝正好落进这段等待里。
+// -------------------------------------------------------------------------------------------
+
+test('38e②：旧 play() 请求被 pause() 中止的 AbortError 落在 resume() 等 audioManager.resume() 的期间（context 为 suspended）——' +
+  '不能清掉 resume() 的意图，等待兑现后照常再 play()，playing 最终为真', async () => {
+  const host = makeFakeHost()
+  const gates = gateEveryPlay(host)
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await settle() // 第一次 play() 挂在闸门 0 上
+  const el = host.elements.at(-1)!
+  assert.equal(el.playCalls, 1)
+  jb.pause(true) // ① 请求 1 挂起时 pause()
+
+  const held = holdAudioContextResume()
+  try {
+    jb.resume(true) // ② context 是 suspended：AudioManager.resume() 真的在等
+    await settle()
+    assert.equal(held.pendingCount, 1, '前置：resume() 卡在 audioManager.resume() 上')
+    assert.equal(jb.getSnapshot().startPending, true, '前置：resume() 的意图已记下（即将开播）')
+
+    gates[0]!.reject(new Error('AbortError')) // ③ 请求 1 迟到的 AbortError，落进这段等待
+    await settle()
+    assert.equal(jb.getSnapshot().startPending, true, '旧请求的拒绝不能清掉 resume() 的意图（此前被清掉）')
+    assert.equal(el.playCalls, 1, '前置：audioManager.resume() 还没兑现，不会有第二次 play()')
+
+    held.release() // ④ audioManager.resume() 兑现
+    await settle()
+    assert.equal(el.playCalls, 2, '用户的 resume 没有丢：兑现之后发出了第二次 play()')
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false])
+  } finally {
+    held.restore()
+  }
+})
+
+test('38e②：resume() 在旧 play() 请求挂起时发起（中间没有 pause），旧请求随后被拒（自动播放被拒）——不能吞掉这次 resume()', async () => {
+  const host = makeFakeHost()
+  const gates = gateEveryPlay(host)
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await settle() // 请求 1 挂在闸门 0 上
+  const el = host.elements.at(-1)!
+
+  const held = holdAudioContextResume()
+  try {
+    jb.resume(true) // 请求 2 发起，等 audioManager.resume()
+    await settle()
+    assert.equal(held.pendingCount, 1)
+    gates[0]!.reject(new Error('NotAllowedError')) // 请求 1 被浏览器拒绝（旧的，请求 2 发起之前的）
+    await settle()
+    assert.equal(jb.getSnapshot().startPending, true, '请求 2 还在等——旧请求的拒绝不属于它')
+    held.release()
+    await settle()
+    assert.equal(el.playCalls, 2)
+    assert.deepEqual([jb.getSnapshot().playing, jb.getSnapshot().startPending], [true, false], '请求 2 照常兑现')
+  } finally {
+    held.restore()
+  }
 })

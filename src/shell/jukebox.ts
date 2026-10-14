@@ -115,7 +115,9 @@ export interface JukeboxSnapshot {
   readonly shuffled: boolean
   /** 当前播放/暂停中曲目在 `queue` 里的下标，`-1` 代表没有当前曲目。 */
   readonly currentIndex: number
+  /** 官方 `MusicController.IsPlaying`（`:120` `CurrentTrack.IsRunning`）：有元素、且 `play()` 已经兑现。 */
   readonly playing: boolean
+  readonly startPending: boolean
 }
 
 type Listener = (snapshot: JukeboxSnapshot) => void
@@ -140,6 +142,9 @@ export interface JukeboxAudioHost {
   createObjectUrl(bytes: Uint8Array): string
   revokeObjectUrl(url: string): void
 }
+
+/** `JukeboxAudioHost.createElement` 返回的元素类型。 */
+type JukeboxElement = ReturnType<JukeboxAudioHost['createElement']>
 
 function defaultAudioHost(): JukeboxAudioHost {
   return {
@@ -188,7 +193,7 @@ export class JukeboxPlayer {
   #rng: () => number
 
   #objectUrl: string | null = null
-  #element: ReturnType<JukeboxAudioHost['createElement']> | null = null
+  #element: JukeboxElement | null = null
   #mediaSource: MediaElementAudioSourceNode | null = null
   #gain: GainNode | null = null
   /** 05b 号票：logo 频谱环（`src/screens/menu/logoVisualiser.ts`）的数据源——挂在点唱机播放链路上
@@ -223,6 +228,52 @@ export class JukeboxPlayer {
   /** 每次真正开始播放一首曲目递增——`songSelectPreview.ts` 同款「迟到的异步回调必须能识别自己已经
    *  过期」护栏。 */
   #generation = 0
+  /** 38e（DEBTS D100）：`#startTrack` 的加载窗口（`#teardownElement()` 之后、`track.load()` 完成之前）
+   *  里「加载完成后要不要播」的意图。`null` = 没有加载在飞；`'play'` = 加载完成后 `play()`；`'hold'` =
+   *  加载完成后建好元素但不 `play()`（窗口里有人按了 `pause()`）。
+   *
+   *  **官方出处**（`git show pinned-b11b274d:osu.Game/Overlays/MusicController.cs`）：
+   *  - `:120` `IsPlaying => CurrentTrack.IsRunning`——「在播」问的是音轨是否真的在走，不是记账旗标。窗口里
+   *    没有元素，所以 `#playing` 必为假（`#teardownElement()` 复位它），浮层不再把按钮显示成「暂停」。
+   *    `:212-223` `TogglePause()` 同样按 `CurrentTrack.IsRunning` 分流：没在走就是 `Play(requestedByUser: true)`，
+   *    所以窗口里按钮显示「播放」、按下去走 `resume(true)`，与官方一致。
+   *  - 「音轨在、没在走」就是官方的暂停态：`:515-533` `changeTrack()` 无论播不播都建好新音轨并让它成为
+   *    `CurrentTrack`（`:528`）；`:198-206` `Stop()` 只停音轨、停在原位；`:174-187` `Play()` 对已建好但没在走的
+   *    音轨调 `StartAsync()`（`:185`）。所以 `'hold'` 落成「元素建好、停在预览起点、不 `play()`」，之后 `resume()`
+   *    就地播它，不再加载第二次。
+   *  - **官方没有规定「窗口里的暂停必须保留」**：它的换轨是同步的，`restartTrack()`（`:448-453`）只晚一帧
+   *    （`Schedule(() => CurrentTrack.RestartAsync())`），这一帧里 `Stop(true)` 只置 `UserPauseRequested`
+   *    （`:203`）而不停任何东西（轨还没在走），随后的 `RestartAsync()` 照样把它拉起来。这里的窗口是
+   *    `track.load()` 的异步取档（38c 实测空闲 157–252 ms、负载下 1.0–3.2 s，比一帧长两到三个数量级），
+   *    用户和系统（`App.svelte` 进入游玩）都真的会在窗口里动手，所以保留暂停是我们在官方形状（「建好但不播」）
+   *    之上对窗口长度做的取舍，票面 38e 的要求，不是官方行为的逐字移植。
+   *
+   *  `pause()`（用户的 `pause(true)` 与系统让位的 `pause()` 都算）把 `'play'` 改成 `'hold'`；`resume()` 在窗口里
+   *  只把它翻回 `'play'`，**不**重新 `#startTrack`（否则作废正在进行的加载、白白重来一次）。 */
+  #pendingLoad: 'play' | 'hold' | null = null
+  /** 38e：加载窗口之后的那一段——元素已经存在，`play()` 已发出（或 `resume()` 正在等 `audioManager.resume()`）、
+   *  还没兑现，且这期间没人 `pause()`。真 = 「播放意图仍然有效」，`pause()` 立刻把它置假：
+   *  - 修 `resume()` 在已有元素时的缝（leader 裁定 2026-10-14 第 2 条）：`audioManager.resume()` 兑现之前按下的暂停
+   *    此前不递增 `#generation`、也没有别的记号，随后的 `myElement.play()` 照播不误。现在兑现之后先看这个意图，
+   *    被取消就放弃 `play()`。
+   *  - 与 `#pendingLoad === 'play'` 一起构成快照的 `startPending`。
+   *
+   *  同一元素上可以有不止一个 `play()` 请求同时在飞（`pause()` 后马上 `resume()`），而浏览器给旧请求的
+   *  `AbortError` 拒绝是异步迟到的——所以兑现与拒绝都只认「自己还是最新一次请求」（`#playEpoch`），否则旧请求的
+   *  拒绝会把新请求的意图清掉。 */
+  #confirming = false
+  /** 播放请求的纪元（38e，leader 复核 1b，2026-10-14）：**请求发出的那一刻就递增**——
+   *  `pause()` 调用时（取消）、`resume()` 调用时，而不是等 `#playElement` 真的调 `play()` 才算（`#startTrack` 不用
+   *  递增：它入口的 teardown 已经 `#generation++`，旧代的请求由代号挡住）。请求带着自己的纪元走完整条异步链：
+   *  等待之后、兑现之后、拒绝之后都先比一次 `纪元 === #playEpoch`，不等就说明之后有人 `pause()` 过或发起了更新的
+   *  请求，这条链不再有权改状态。
+   *
+   *  为什么不能等到 `#playElement` 才递增：context 为 suspended 时 `AudioManager.resume()`（`AudioManager.ts:161-168`）
+   *  真的要等 `ctx.resume()` 绕渲染线程一圈；这时 `resume()` 已经把 `#confirming` 置真、`#playElement` 却还没跑，
+   *  旧请求迟到的 `AbortError` 会发现自己仍是「最新一次」，把 `#confirming` 清掉，等待兑现后 `resume()` 那条链
+   *  看到意图为假就放弃——用户的 resume 丢了。不需要 `pause()` 参与也会这样（旧请求因自动播放被拒，期间有人
+   *  `resume()`），所以只在 `pause()` 里递增不够。 */
+  #playEpoch = 0
 
   private readonly listeners = new Set<Listener>()
 
@@ -242,6 +293,7 @@ export class JukeboxPlayer {
       shuffled: this.#shuffled,
       currentIndex: this.#currentPos < 0 ? -1 : (this.#order[this.#currentPos] ?? -1),
       playing: this.#playing,
+      startPending: this.#pendingLoad === 'play' || this.#confirming,
     }
   }
 
@@ -337,9 +389,17 @@ export class JukeboxPlayer {
    * 去解析一个已经失效的 URL。摘掉 `src` 后 `load()` 按 HTML 规范中止仍在进行的取流、把元素复位为
    * NETWORK_EMPTY，此后撤销 URL 就没有进行中的取流会失败。`jukebox.test.mts` 的「撤销前先释放」
    * 用例断言了这个调用顺序；拔掉释放两步后那条用例必须红。
+   *
+   * 38e（DEBTS D100）：释放之后没有元素了，所以 `#playing` 在这里复位——官方 `IsPlaying` 问的是音轨是否
+   * 真在走（见 `#pendingLoad` 注释），元素没了就不是在播。此前这里不复位，换首的加载窗口里浮层一直报「在播」。
+   * `#generation++` 同时作废了任何在飞的加载，所以 `#pendingLoad` 也清掉；要播新曲目的 `#startTrack` 紧接着
+   * 自己重设它。调用方（`#selectAndStart`/`#step`/`stop()`）都在调用之后 `#emit()`，订阅者当场收到新值。
    */
   #teardownElement(): void {
     this.#generation++
+    this.#playing = false
+    this.#pendingLoad = null
+    this.#confirming = false
     const element = this.#element
     if (element) {
       element.pause()
@@ -439,6 +499,7 @@ export class JukeboxPlayer {
     songSelectPreviewPlayer.stop() // 见文件头注释：单向打断选歌页自己的预览，防止叠音。
     this.#teardownElement()
     const myGeneration = this.#generation
+    this.#pendingLoad = 'play' // 38e：进入加载窗口。换首/点选本来就是「要播」；窗口里的 pause() 会改成 'hold'。
 
     let loaded: JukeboxLoadedTrack
     try {
@@ -446,6 +507,12 @@ export class JukeboxPlayer {
     } catch {
       // 惰性加载失败（例如底层归档已被逐出内存）——按本文件一贯的"预览播放失败不是用户可见
       // 错误"降级，不抛，只是这一首放不出来。
+      // 38e：窗口到此关闭。必须清掉 `#pendingLoad`，否则它悬在那里，之后的 `resume()` 会以为
+      // 「加载还在飞」而什么都不做。只清自己这一代的：被更晚的调用取代了，窗口归它。
+      if (myGeneration === this.#generation) {
+        this.#pendingLoad = null
+        this.#emit() // 快照的 `startPending` 由真变假，订阅者当场收到
+      }
       return
     }
     if (myGeneration !== this.#generation) return // 加载期间已经被更晚的一次调用取代
@@ -458,6 +525,11 @@ export class JukeboxPlayer {
       this.#host.revokeObjectUrl(url)
       return
     }
+    // 38e：窗口关闭，读出窗口里最后的意图。从这里到下面的 `await element.play()` 之间没有 `await`，
+    // 意图不会再变；之后的 `pause()` 走 `this.#element?.pause()` 那条路（浏览器会让挂起的 `play()` 以
+    // `AbortError` 拒绝，落进下面的 catch）。
+    const playWhenLoaded = this.#pendingLoad === 'play'
+    this.#pendingLoad = null
     this.#objectUrl = url
     this.#currentControlPoints = loaded.controlPoints
 
@@ -517,15 +589,42 @@ export class JukeboxPlayer {
       // 理论上不会走到这里，仍然按本文件"宁可静默降级也不抛"的一贯风格兜底。
     }
 
+    // 38e：窗口里有人按了暂停——元素已建好、停在预览起点，但不 `play()`（官方「音轨在、没在走」的暂停态，
+    // 见 `#pendingLoad` 注释）。`#playing` 本来就是假、窗口开始时已经 `#emit()` 过，没有状态变化要通知。
+    if (!playWhenLoaded) return
+
+    // 加载完成要播：纪元沿用当前值，不递增——入口的 `#teardownElement()` 已经 `#generation++`，之前任何请求都被代号挡住；
+    // 之后的 `pause()`/`resume()` 会递增纪元，使这条链失效（见 `#playEpoch`）。
+    const myEpoch = this.#playEpoch
+    this.#confirming = true
+    await this.#playElement(element, myGeneration, myEpoch)
+  }
+
+  /**
+   * 对已建好的元素发出 `play()` 并收尾——`#startTrack`（加载完成之后）与 `resume()`（恢复已暂停的元素）共用。
+   * 调用方在**请求发出时**已经取好纪元 `myEpoch`、置好 `#confirming`（见 `#playEpoch`）；这里兑现与拒绝之后都先比
+   * `myEpoch === #playEpoch`，不等就是之后有人 `pause()` 过或发起了更新的请求，这条链不再改状态。所以
+   * 「`play()` 挂起期间落进来的暂停」不会被随后兑现的 `play()` 覆盖（真实浏览器里挂起的 `play()` 会被 `pause()` 以
+   * `AbortError` 拒绝，这里对「照样兑现」的情形同样安全），旧请求迟到的拒绝也清不掉新请求的意图。
+   */
+  async #playElement(element: JukeboxElement, myGeneration: number, myEpoch: number): Promise<void> {
     try {
       await element.play()
-      if (myGeneration !== this.#generation) return
-      this.#playing = true
     } catch {
-      // 自动播放策略拒绝（尚无用户手势）——与 `songSelectPreview.ts` 同样的降级：预览播放失败
-      // 不是用户可见错误。
-      this.#playing = false
+      // 自动播放策略拒绝（尚无用户手势），或被 `pause()` 中止——与 `songSelectPreview.ts` 同样的降级：预览播放失败
+      // 不是用户可见错误。只有「还是这一代、且自己还是最新一次请求」才收尾：已被取代（换曲）的归新的那一代，
+      // 之后有过 `pause()`/`resume()` 的归那次调用。
+      if (myGeneration === this.#generation && myEpoch === this.#playEpoch) {
+        this.#confirming = false
+        this.#playing = false
+        this.#emit()
+      }
+      return
     }
+    if (myGeneration !== this.#generation) return // 加载期间/等待期间被取代，teardown 已经复位
+    if (myEpoch !== this.#playEpoch) return // 兑现之前被 `pause()` 取消，或已有更新的请求接手：不置 `#playing`
+    this.#confirming = false
+    this.#playing = true
     this.#emit()
   }
 
@@ -590,6 +689,14 @@ export class JukeboxPlayer {
    *  `true`。 */
   pause(requestedByUser = false): void {
     if (requestedByUser) this.#userPauseRequested = true
+    // 38e：加载窗口里还没有元素可 pause()——把意图记下来，加载完成后建好元素但不播（见 `#pendingLoad`）。
+    // 用户暂停与系统让位都算：两者都是「现在不要响」，区别只在 `#userPauseRequested`，由上一行单独处理。
+    if (this.#pendingLoad !== null) this.#pendingLoad = 'hold'
+    // 38e②：元素已经在、但 `play()` 还没兑现（含 `resume()` 正在等 `audioManager.resume()`）——取消那些请求：
+    // 纪元递增，之前发出的请求（等待中的、`play()` 挂起的）之后兑现/拒绝/等待结束都不再有权改状态；
+    // 意图置假，快照的 `startPending` 立刻变假（见 `#playEpoch`、`#confirming`）。
+    this.#playEpoch++
+    this.#confirming = false
     this.#element?.pause()
     this.#playing = false
     this.#emit()
@@ -601,12 +708,30 @@ export class JukeboxPlayer {
    *  `music.Play(isNewTrack)` 同样不传 `requestedByUser` 这件事。 */
   resume(requestedByUser = false): void {
     if (requestedByUser) this.#userPauseRequested = false
+    if (this.#pendingLoad !== null) {
+      // 38e：加载还在飞（此时必然没有元素）——只把意图翻回「加载完成后播」，不重新 `#startTrack`：
+      // 那会作废正在进行的加载、白白重来一次。窗口里 `#playing` 为假，浮层按钮显示「播放」、
+      // `togglePlayPause()` 走到这里，`ensurePlaying()` 的两条续播路径也走到这里。
+      this.#pendingLoad = 'play'
+      return
+    }
     if (this.#element) {
       // 捕获这次调用当时的元素/generation：`resume()` 之后是两段异步（`audioManager.resume()` →
       // `element.play()`），中途若 `stop()`/`#startTrack()` 换了曲目或清空了元素，不能事后把
       // `playing` 硬置 `true`——那会覆盖一个已经不再对应"当前元素确实在播"的状态。
+      // 已经在播：没有要恢复的东西（`play()` 对已经在播的元素本来也是空操作）。
+      if (this.#playing) return
       const myGeneration = this.#generation
       const myElement = this.#element
+      // 38e②：这次 resume() 是一个新的播放请求——纪元在**调用的这一刻**递增，并把意图置真。等 `audioManager.resume()`
+      // 兑现之后、`play()` 兑现/拒绝之后，这条链都先比 `myEpoch === #playEpoch`：期间有人 `pause()` 或发起了更新的
+      // 请求就不再改状态。否则 `audioManager.resume()` 挂着（context 还是 suspended）的这段里按下的暂停，会被随后的
+      // `myElement.play()` 覆盖；旧请求迟到的拒绝也会把这次 resume() 的意图清掉（见 `#playEpoch`）。
+      const myEpoch = ++this.#playEpoch
+      if (!this.#confirming) {
+        this.#confirming = true
+        this.#emit() // 快照的 `startPending` 由假变真，订阅者当场收到
+      }
       void audioManager
         .resume()
         .then(() => {
@@ -614,12 +739,8 @@ export class JukeboxPlayer {
           // 旧 element 并释放其 URL，但一个已经缓冲过数据的 `<audio>` 仍然可能响应迟来的
           // `play()`，若不在这里拦下就会把已经"退役"的孤儿元素重新播起来，和新曲目叠音。
           if (myGeneration !== this.#generation) return
-          return myElement.play()
-        })
-        .then(() => {
-          if (myGeneration !== this.#generation) return
-          this.#playing = true
-          this.#emit()
+          if (myEpoch !== this.#playEpoch) return // 38e②：等待期间被 `pause()` 取消，或被更新的请求取代
+          return this.#playElement(myElement, myGeneration, myEpoch)
         })
         .catch(() => {})
     } else {
