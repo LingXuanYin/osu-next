@@ -29,3 +29,44 @@
 ## 红线
 
 - 常量只认源码；夹具自绘自合成，不许提交真实社区皮肤；`src/skin/default/` 不许出现二进制。
+
+## 范围追加（2026-10-14，45 号对账）：转盘的 skin.ini 语义（故事 294）
+
+45 号对账查出 spec 故事 **294** 从未开票：
+
+> 294. 作为使用调整过转盘细节的皮肤的玩家，我想要转盘的音高随转速变调、是否闪烁、旋转时 playfield 是否淡出这几项按皮肤配置生效，以便转盘的视听反馈和皮肤设计者调校的一致，而不是被我方固定行为盖掉。
+
+**这三项已经被解析、但没有任何消费方**——`src/skin/ini/legacySkinDecoder.ts` 的 `applyGeneralBehaviourFlags`（`:160` 起）在同一个函数里连着读了一批 `General` 段的行为标志，其中转盘相关的三个在：
+
+- `:169` `general.spinnerFrequencyModulate = readBool('SpinnerFrequencyModulate')`
+- `:170` `general.spinnerNoBlink = readBool('SpinnerNoBlink')`
+- `:171` `general.spinnerFadePlayfield = readBool('SpinnerFadePlayfield')`
+
+（同函数里还有 `:172` `LayeredHitSounds`、`:173` `AllowSliderBallTint`、`:174` `SliderBallFlip`、`:175` `HitCircleOverlayAboveNumber` 一族，那些归 **39g**，不是本票。）
+
+**归属理由**：本票是转盘的旧版皮肤渲染票（`LegacyNewStyleSpinner` / `LegacyOldStyleSpinner`），三个标志的作用对象正是同一个转盘渲染函数与同一条音轨频率通道。放进别处会出现两份代码同时改转盘的播放速率。
+
+### 要建什么（本票的转盘实现必须消费这三项）
+
+1. **`SpinnerFrequencyModulate`**：音高随转速变调。要实现的是「转盘期间把音轨的播放频率按转速调制」这条通道——与 28b 建的音乐滤波总线是**同一个位置的事**，开工时确认两边的关系并写明谁提供那条通道（本票消费，不重复建）。
+   - ⚠️ 本仓现在**没有**这条通道：`src/modes/osu/OsuRuleset.ts:102-103` 的 `RPM_WINDOW_MS = 595` 与 `:270` 的 `rpm` 字段注释写明「仅用于 HUD 显示，无判定意义」——它是给显示的，不是给音轨的。
+2. **`SpinnerNoBlink`**：转盘是否闪烁。官方旧版转盘的闪烁行为（哪些元素、什么节奏）开工时回参照树读 `LegacySpinner.cs` / `LegacyOldStyleSpinner.cs` / `LegacyNewStyleSpinner.cs` 与 `osu.Game/Skinning/Legacy/LegacySkinConfiguration.cs` 的默认值。
+3. **`SpinnerFadePlayfield`**：旋转时 playfield 是否淡出。注意它影响的是**整个 playfield 的透明度**，不是转盘自己的精灵——实现位置在本仓的渲染层，与 `OsuPlayfieldRenderer` 的层结构相关，开工时确认。
+4. **三个标志都是「皮肤声明」不是「用户设置」**：没有设置键、没有 UI，值来自导入的 `.osk` 的 `[General]` 段。
+5. **默认值**：没有声明时官方各给什么默认（`LegacySkinConfiguration` 里逐条核实），照抄。
+
+### 验收条件（本条）
+
+1. **自造 `.osk` 夹具**：三个标志各一份「显式开 / 显式关 / 不声明」的对照，共九种组合里的关键几组。
+2. 🔴 **端到端从真实入口**（设置页导入自造 `.osk` → 选歌 → 游玩到转盘）：
+   - `SpinnerFrequencyModulate=1` 时，转盘期间音轨的实际频率随转速变化；`=0` 时不变。读**真实的音轨频率参数**，不是只读配置；拔线必须红。
+   - `SpinnerNoBlink` 两态下转盘的闪烁元素有无（读元素可见性或像素）；拔线必须红。
+   - `SpinnerFadePlayfield` 两态下 playfield 的实际透明度在转盘期间的变化；拔线必须红。
+3. 未声明时的默认值与本票规则表的官方默认逐项相等。
+4. 回归：`tests/39b-imported-skin-gameplay.spec.ts`、全部 `tests/39*.spec.ts`、osu gameplay spec；`npm run check` 退出 0。
+5. 视觉循环 **≥3 轮**（闪烁与淡出是观感面）：三组对照各自一张 PNG。
+
+### 与本票原范围的边界
+
+- 本票原范围是「新旧两套转盘贴图的渲染」。**本条补的是同一批皮肤开关的语义消费**，与原范围共用同一个渲染函数，因此并进本票而不是另开票。
+- 故事 22 的「转盘 RPM 与状态文字显示」**不归本票**——它并入了 **17b**（osu 游玩反馈视觉）。本票只负责 `SpinnerFrequencyModulate` 这条音轨通道。

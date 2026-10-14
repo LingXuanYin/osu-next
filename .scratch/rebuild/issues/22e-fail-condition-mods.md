@@ -1,0 +1,43 @@
+# 22e：失败条件类 mod：NF / SD / PF 与 EZ 的额外命（追加票）
+
+**阻塞于**：**22d**（同一份烤谱与失败路径：22d 在改 `applyModsToBeatmap.ts` 的 EZ 分支，本票的 EZ 额外命与它的 `applyDifficultyScalars` 相邻；两者的执行方必须串行或合并）。
+**性质**：功能 parity（游玩失败条件）。**起因**：45 号对账（2026-10-14）查出 spec 故事 150、154、233、242、258、377（自动重开部分）从未开票、故事 147 的「额外命」部分缺失；DEBTS **D117**。
+
+## 现象
+
+- **面板上没有任何失败条件类 mod**：`src/mods/catalogue.ts:1-9` 的头注释自陈「尚未分票」的名单里列了 NF/SD/PF，此后无票承接。`CORE_MODS` 只有 EZ/HT/DC/HR/DT/NC/WU/WD/AS 九个（`src/mods/catalogue.ts:43-58`），挑战类是另一组。
+- **倍率表早已有这两项**：`src/scoring/modScoreMultiplier.ts:107` 有 NF 的 0.5；SD/PF 的表项**也没有**（故事 154 的一半）。倍率是 11 号票的范围，与游玩是否生效是两件事。
+- **失败否决钩子无人注册**：`src/scoring/healthProcessor.ts:37-50` 的 `addFailVeto` / `addFailCondition` / `triggerFailure` 三个入口在，**零调用方、无单测**（故事 258 直接要求这套钩子可插拔）。AC 的失败走的是 `Gameplay.svelte` 外接的另一条路。
+- **EZ 的免死命完全没有**：故事 147 要求 osu!/catch/mania 各 2 条、0–10 可配，taiko 没有。现在 EZ 只做了属性减半。
+- **XH/SH 在产品里触发不到**：评级逻辑与单测在（`src/scoring/rank.ts:29`、`src/scoring/scoreProcessor.test.mts:211`），但 HD/FL 不在面板（→ **22h**），所以银色的 XH/SH 打不出来（故事 233 的连带项；本票只负责「评级不会被失败条件改错」，HD/FL 的触发面在 22h）。
+
+## 要建什么
+
+1. **官方规则表**，逐行带 `file:line`（`pinned-b11b274d`）：
+   - `osu.Game/Rulesets/Mods/ModNoFail.cs`：`PerformFail() => false` 的语义、`IncompatibleMods`（含 SD/PF/AC 一类的互斥链）。
+   - `osu.Game/Rulesets/Mods/ModSuddenDeath.cs` / `ModPerfect.cs`：单次 miss / 非最高判定即失败；两者互斥关系与 `Perfect` 是否隐含 `SuddenDeath`（开工时亲读，不要从名字推）。
+   - `osu.Game/Rulesets/Mods/ModEasyWithExtraLives.cs`：`[SettingSource("Extra Lives")] Retries` 的 `BindableInt(2)`、`MinValue = 0`、`MaxValue = 10`；`ApplyToPlayer` 的「同一实例只能应用一次」断言与 `PerformFail()` 的 `retries == 0 → true`、否则回满血并 `retries--`。
+   - 哪些 ruleset 继承它：官方 **taiko 不继承**（`TaikoModEasy` 走另一支）——逐类核实并写表。
+   - 自动重开：SD/PF 触发失败后官方是否自动重开、由谁触发（`Player.cs` 的 `onFail` 一带；故事 377 的「自动重开类 mod 不触发失败演出」依赖这条）。
+2. **注册钩子**：NF 用 `addFailVeto(() => false)` 一类；SD/PF 用「判定事件即失败条件」的追加条件；EZ 额外命用「否决 + 消耗一次命数 + 回满血」。
+   - 优先复用现成钩子；确需新入口才加，并在票面写明为什么现成的不够。
+3. **EZ 的额外命**：设置项（0–10，默认 2）+ 三个 ruleset 的生效面；taiko 不生效。
+   - 设置项的**数据模型与面板定制区归 22i**（`SettingSourceAttribute` 那一套）。本票先按默认值实现行为，22i 落地后接上定制控件；两票的执行方要串行（同改 mods 目录）。
+4. **面板项**：NF / SD / PF 三个 acronym 进 `catalogue.ts`，各自带官方倍率与互斥组；**挂面板与实效必须同一次落地**（22 号票红线：「面板里没有可勾选但无效的 mod」）。
+5. **失败演出不触发**：SD/PF 触发失败时，官方那一整套音频演出不跑（故事 377）。与 **28b** 的失败音效接线协调。
+6. **钩子单测**：`addFailVeto` / `addFailCondition` / `triggerFailure` 三个入口各一条，含「否决器抛错」与「多个否决器」的边界。
+
+## 验收条件
+
+1. 规则表逐条带出处。
+2. 单测：NF 下血量归零不失败；SD 下单次 miss 即失败；PF 下非最高判定即失败；EZ 的命数按 0/2/10 三档走完（`retries == 0` 才真失败）。
+3. 🔴 **端到端从真实入口**（首页 → 选歌 → 游玩）：选一张低 HP 谱面，开 NF 打完血量归零的段落、游玩不结束；开 SD 打出一个 miss、游玩立即结束；开 EZ 让血量归零两次、第三次才结束。三处各自拔线必须红（拔线做法：让对应钩子不注册）。
+4. 失败演出：SD/PF 触发失败时失败音效与频率补间不发生（读真实状态，不是只读配置）。
+5. 回归：`tests/gameplay-pause-fail.spec.ts`、`tests/gameplay-four-modes.spec.ts`、`tests/24b-challenge-mods.spec.ts`（AC 与 NF 的互斥面）、`src/scoring/healthProcessor` 相关单测；`npm run check` 退出 0。
+6. 视觉循环 ≥3 轮：面板上三个新 chip 与它们与既有成员的比例（`node tools/local/shot.mjs`）。
+
+## 红线 / 约束
+
+- port 块：**42200**（`node tools/local/e2e.mjs 22e 42200 --gpu tests/<spec>`；拔线槽位 `22e-mN` 另取同块内的端口，如 42201/42202/42203）。
+- mods 目录（`src/mods/catalogue.ts`）与 22f/22h/22i/22k/22l **同一批文件**，五票之间必须串行。
+- 面板不得出现可勾选但无效的 mod：三个 mod 的**行为**与**面板项**同一次提交。

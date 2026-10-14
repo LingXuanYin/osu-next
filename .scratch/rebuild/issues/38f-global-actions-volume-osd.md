@@ -1,0 +1,45 @@
+# 38f：全局动作处理器、音量 OSD 与设置变更提示条（追加票）
+
+**阻塞于**：**38 已关**，无未关的阻塞票。`App.svelte` 与 16b / 32c / 41 串行（见「红线」）。
+**性质**：功能补漏（全局壳层）+ 功能 parity。**起因**：45 号对账（2026-10-14）查出 spec 故事 334、336、374 从未开票，故事 375、376、529、530 部分交付，故事 286 从未开票。
+
+## 现象
+
+- **没有音量浮层**：只有游玩屏的滚轮调主音量（`src/screens/Gameplay.svelte:311` 的 `handleGameplayWheel`，步长自定 0.05/格，注释自陈「不做官方那套全局 VolumeOverlay 累加/加速度」）。选歌页、结算页、加载页都没有，也没有自动收起的音量条。
+- **全局动作处理器只有一半**：`src/settings/keybinds.ts:349-353` 登记了 `increaseVolume` / `decreaseVolume` / `previousVolumeMeter` / `nextVolumeMeter` / `toggleMute` 的默认绑定，玩家能在改键界面重绑；但 `src/App.svelte:244` 的 `handleGlobalKeydown` **只处理 `toggleToolbar`**（`if (hits.includes('toggleToolbar'))`），其余全局动作没有处理器——重绑了也不会有任何效果。
+- **皮肤切换快捷键只有登记没有处理**（故事 286）：`src/settings/keybinds.ts:297-299` 有 `randomSkin`（Ctrl+Shift+R）、`previousSkin`（Ctrl+Shift+E）、`nextSkin`（Ctrl+Shift+T），三个都没有处理器。32 票面没写这条机制。
+- **设置变更提示不是「新替旧」**：`src/settings/osd.ts:60` 每次 `pushInfo` 都生成新 id，连续改同一项会并排堆叠，不是替换。
+- **没有快捷键提示**；三条音量键 `tracked = false`（`src/settings/schema.ts:45` 一带），皮肤切换也不在追踪集里。
+
+## 要建什么
+
+1. **官方规则表**，逐行带 `file:line`（`pinned-b11b274d`）：
+   - `osu.Game/Overlays/VolumeOverlay.cs`：浮层的形态（音量条的位置、尺寸、显示的数值与百分比、自动收起时长、多音量总线怎么切换）。
+   - `osu.Game/Overlays/Volume/VolumeMeter.cs` / `MasterVolumeMeter.cs`：条本身的 UI（刻度、填充、`adjust_step`）。
+   - `osu.Game/Input/Bindings/GlobalActionContainer.cs` 的 `audioControl` 分类：每个动作的语义（`increaseVolume` 是调**当前选中的那条**总线吗？`previousVolumeMeter` / `nextVolumeMeter` 怎么切）。
+   - `osu.Game/Overlays/OnScreenDisplay.cs` 与 `Overlays/OSD/TrackedSettingToast.cs`：提示条的形态（标题 + 当前值 + 可选的快捷键提示），以及「新替旧」的机制（同一个设置项再改时替换而不是堆叠）。
+   - `osu.Game/Configuration/OsuConfigManager.cs` 里 `TrackedSetting` 的登记（plan.tsv 写 `:280-312`，**开工时逐行核实**）；`OsuGame.cs` 的皮肤切换动作（plan.tsv 写 `:1636-1657`，同样核实）。
+2. **全局动作分发**：`App.svelte` 的 `handleGlobalKeydown` 从「只处理 toggleToolbar」扩成一张动作表，覆盖：
+   - 三条音量动作 + 静音；
+   - 皮肤切换三条（`randomSkin` / `previousSkin` / `nextSkin`）——需要 `SkinManager` 一侧的「随机挑一个 / 上一个 / 下一个」能力（39c 已关，管理入口在）。
+3. **音量浮层**：任意屏幕滚轮调音量（各屏独立决定是否支持——故事 529 原文；游玩屏现在受 `gameplayScrollLocksVolume` 约束，那条行为保留）+ 自动收起的音量条。
+4. **提示条改替换式**：`osd.ts` 的 `pushInfo` 对同一个设置项改出新替旧；带快捷键提示。
+5. **追踪集**：三条音量键进追踪集；皮肤切换进追踪集。
+
+## 验收条件
+
+1. 规则表逐条带出处，含每个全局动作的语义与官方行号。
+2. 🔴 **端到端从真实入口**：
+   - 在选歌页滚轮 → 音量条出现、数值变化、几秒后自动消失；拔线必须红。
+   - 按 Alt+↑（或重绑后的键）→ 音量变化且提示条出现；**先重绑一次再按**，证明走的是改键表不是硬编码；拔线必须红。
+   - 按皮肤切换键 → 当前皮肤真的换了；拔线必须红。
+   - 连续改同一个设置项两次 → 提示条是**替换**不是堆叠（断言屏幕上同时只有一条）；拔线必须红。
+3. 游玩屏的滚轮：`gameplayScrollLocksVolume` 的行为不变（回归）。
+4. 回归：`tests/32b-settings-reach-game.spec.ts`、`tests/38c-jukebox-next-plays.spec.ts`、`tests/05b-main-menu-routing.spec.ts`（全局键处理面）；`npm run check` 退出 0。
+5. 视觉循环 **≥3 轮**，亲眼看 PNG：音量条（三档视口）、提示条（带与不带快捷键提示）、多条时的替换行为。
+
+## 红线 / 约束
+
+- port 块：**42530**。
+- `src/App.svelte` 与 16b / 32c / 41 串行（全局快捷键处理都在这一个文件）。
+- **不并入 38b**：38b 管 toast 的交互差距，本票管 OSD 通道。

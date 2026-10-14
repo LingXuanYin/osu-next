@@ -1,0 +1,40 @@
+# 07b：产品 HUD 对齐官方 Argon 布局（含数字字形与误差条）（追加票）
+
+**阻塞于**：**40**（实时排行榜 HUD 也占 HUD 区；同一文件串行）、**16b**、**37b**、**05c**（都持有 `src/screens/Gameplay.svelte`）。
+**性质**：观感 parity + 功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 474 从未开票，故事 473、496 部分交付。
+
+## 现象
+
+- **产品 HUD 是朴素 DOM**：`src/screens/Gameplay.svelte:1524-1535` 只有六件——血条（一个百分比宽度的 div）、分数、准确率、连击、「已判 / 总数」文字进度、`KeyCounter`。都是普通文本，没有数字字形。
+- **缺判定误差条**（故事 496 点名）：产品里没有误差条。官方是 `BarHitErrorMeter`。
+- **进度条不是 Argon 形态**：现在是 `judgedCount / totalCount` 两段文字。
+- **数字字形没有落到产品**（故事 474）：`design/_hud.css` 与 `design/_hud.js` 里有七段数码管字形的设计稿，`src/screens/Gameplay.svelte:1529` 一带仍是普通字体。
+- **07 号票只是静态稿**：设计稿在设计系统项目里（`design/screen-gameplay-hud-{osu,taiko,catch,mania}.html` 四份），没有任何票把它们对齐到产品。
+- 只有 32b 修了分数几何。
+
+## 要建什么
+
+1. **官方规则表**，逐行带 `file:line`（`pinned-b11b274d`）：
+   - `osu.Game/Skinning/ArgonSkin.cs` 的 HUD 清单：已核实 `:164` 一带列出 `ArgonScoreCounter` / `ArgonAccuracyCounter` / `ArgonPerformancePointsCounter` / `ArgonSongProgress` / `ArgonKeyCounterDisplay`，`:278` 一带的 `mainHUDComponents` 里是 `BarHitErrorMeter`（两份）、`ArgonSongProgress`、`ArgonKeyCounterDisplay`。**逐项核实清单的完整成员与顺序**（pp 不做，那一项要标注为不实现）。
+   - `osu.Game/Screens/Play/HUD/ArgonScoreCounter.cs`、`ArgonComboCounter.cs`、`ArgonAccuracyCounter.cs`、`ArgonHealthDisplay.cs`、`ArgonSongProgress.cs`、`ArgonKeyCounterDisplay.cs`、`ArgonCounterTextComponent.cs`：每个组件的**位置、尺寸、锚点、字号、颜色角色**，逐项带 `file:line`。
+   - `osu.Game/Screens/Play/HUD/HitErrorMeters/BarHitErrorMeter.cs`：误差条的宽度、刻度、颜色分区、显示的历史样本数。
+   - **`ArgonSkin.cs` 里那些 `const float` 的位置常量**（`:169` 一带的 `components_x_offset = 50` 等）——在 `.cs` 里字面出现的数值**可抄**（`CLAUDE.md` 的版权判据）。
+2. **数字字形自绘**（故事 474）：官方的 Argon 数字字形是**位图**（不在 `osy.Game.cs` 里可抄），必须独立设计。设计稿 `design/_hud.css` / `_hud.js` 是起点，但**要核对它是不是与官方信息密度相符**（故事 474 的原文要求「复现同等信息密度」）。
+3. **实现**：`Gameplay.svelte` 的 HUD 区按上面的规则表重排；新增误差条；进度条改成 Argon 形态。
+   - 数字字形：**自绘**（七段数码管一类），不得用官方位图。
+4. **与 05c 的喷泉、40 的实时排行榜协调**：三者同占 `Gameplay.svelte`，开工前按串行链确认。
+
+## 验收条件
+
+1. 规则表逐条带出处，含每个 HUD 组件的位置/尺寸常量与它们的官方行号。
+2. 🔴 **端到端从真实入口**（首页 → 选歌 → 游玩）：在固定视口下读每个 HUD 组件的**实际屏幕矩形**，等于从官方常量 + 本仓坐标系换算后独立手算的期望值；误差条在打出若干命中后显示对应刻度。每处各自拔线必须红。
+3. 数字字形：分数/连击/准确率用自绘字形渲染（读 DOM 或像素，断言不是普通字体）。
+4. 回归：`tests/gameplay-four-modes.spec.ts`、`tests/32b-settings-reach-game.spec.ts`（`hudVisibilityMode` 的显隐面不能坏）、`tests/43c-layout-seams.spec.ts`（若有 HUD 相关）；`npm run check` 退出 0。
+5. 视觉循环 **≥3 轮**，亲眼看 PNG：四模式各一张 HUD（taiko/catch/mania 的 HUD 与 osu! 有差异的话要逐模式核），三档视口下的比例。
+
+## 红线 / 约束
+
+- port 块：**42480**。
+- **素材边界**：数字字形**自绘**，不得使用官方位图。位置常量可从 `.cs` 抄；贴图/字体族名不可抄。
+- `src/screens/Gameplay.svelte` 排在 16b / 37b / 40 / 05c 之后串行。
+- 设计稿 `design/screen-gameplay-hud-*.html` 是**起点不是终稿**：Q24 说游玩 + HUD 对齐 Argon，遇到稿子与官方冲突时以官方为准，并在票面写明冲突点。

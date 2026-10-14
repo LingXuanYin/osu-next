@@ -1,0 +1,36 @@
+# 37c：故事板余项：尾声跳过按钮 + UseSkinSprites（追加票）
+
+**阻塞于**：**37b**（同改 `src/screens/Gameplay.svelte` 与故事板渲染，必须串行）。
+**性质**：功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 436 从未开票，故事 432 部分交付。
+
+## 现象
+
+- **尾声跳过按钮没有**（故事 432）：判据已经留好了——`src/storyboard/outro.ts:14` 的 `shouldDelayResultsForStoryboard(latestEventTime, trackTimeMs, skipRequested)` 在 `skipRequested` 为真时直接返回 `false`（不延迟），但在 `src/screens/Gameplay.svelte:369` 一带 `let skipOutroRequested = false` **恒为 false**，注释自陈「尾声跳过按钮的落地是 UI 范围（37/38 一类工具栏票，不在 36b 范围），这里先接好判定逻辑」。**那条票不存在**——注释把 UI 推给了一张不存在的票。
+- **`UseSkinSprites` 只解析不消费**（故事 436）：`src/storyboard/parser.ts:432` 一带读到 `UseSkinSprites: 1` 时把 `useSkinSprites` 置真并收进故事板对象（`Storyboard.UseSkinSprites`），但**全仓没有消费者**。
+
+## 要建什么
+
+1. **官方规则表**，逐行带 `file:line`（`pinned-b11b274d`）：
+   - `osu.Game/Screens/Play/SkipOverlay.cs`：跳过按钮的形态（文字、位置、出现条件、点击与按键两种触发、淡入淡出）。它与进度条、与尾声的**时间关系**（什么时候出现、什么时候隐藏）。
+   - `osu.Game/Screens/Play/Player.cs` 一侧的 `SkipOverlay` 接线（谁在什么时候把 `skipRequested` 置真）。
+   - `osu.Game/Storyboards/Drawables/DrawableStoryboardSprite.cs` 与 `osu.Game/Storyboards/Storyboard.cs` 的 `UseSkinSprites`：**优先**从当前皮肤取材质的准确语义（是「皮肤里有就用皮肤、没有才用谱面目录」吗？哪些资源走这条路？）。
+2. **实现**：
+   - 尾声期间的跳过按钮（可点击 + 可按键），触发 `skipOutroRequested`；
+   - `UseSkinSprites` 真的生效：故事板的贴图走「皮肤优先」的查找路径。
+3. **与本仓既有约定一致**：`skipOutroRequested` 的判定逻辑已经在 `outro.ts` 里，本票只补 UI 与触发，**不改判定逻辑**。
+
+## 验收条件
+
+1. 规则表逐条带出处，含跳过按钮的出现/隐藏条件与 `UseSkinSprites` 的查找语义。
+2. 🔴 **端到端从真实入口**（首页 → 选歌 → 游玩一张带尾声的故事板谱面）：
+   - 物件判完但故事板尾声还在放时，屏幕上出现跳过按钮；点它立即进结算页；**不点**则等尾声放完再进结算页（两个方向都要断言，不能只测一个）；拔线必须红。
+   - 导入一份声明 `UseSkinSprites: 1` 的故事板 + 一套含同名贴图的皮肤，读故事板真的用了皮肤那份素材（读实际纹理）；拔线必须红。
+3. 回归：`tests/36b-storyboard-gameplay.spec.ts`、`tests/gameplay-results-delay-focus.spec.ts`、`tests/39b-imported-skin-gameplay.spec.ts`；`npm run check` 退出 0。
+4. 视觉循环 **≥3 轮**，亲眼看 PNG：跳过按钮的外观与位置、`UseSkinSprites` 的两种素材对照。
+
+## 红线 / 约束
+
+- port 块：**42560**。
+- `src/screens/Gameplay.svelte` 排在 16b / 37b / 40 / 05c / 07b 之后串行。
+- **素材边界**：`UseSkinSprites` 用的皮肤素材来自用户导入的 `.osk`，不进仓库。
+- 夹具用的故事板必须是本仓自己造的合成故事板（**不得提交真实社区谱面**）。

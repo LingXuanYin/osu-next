@@ -27,3 +27,45 @@
 - 视觉验证循环至少三轮，亲眼看 PNG：游玩中带视频、压暗、放完露出静态背景各一张。
 - 回归：`tests/36b-*.spec.ts`、`tests/37*.spec.ts`（若有）、所有经过游玩背景的 spec（开工时 `grep -rln "gameplay-background" tests/` 列全），`npm run check` 退出 0。
 - 关票时把 37 号票票面的四个空验收框按实际结果更新，或写明由本票补齐。
+
+## 范围追加（2026-10-14，45 号对账）
+
+45 号对账查出 spec 故事 **441、442、443、434** 从未有票或只被更窄地覆盖，四条都落在本票已经在改的那批文件上（`BackgroundLayer.svelte` / `Gameplay.svelte` / `schema.ts` / `SettingsScreen.svelte`），并入。
+
+### 1. dim 与 blur 变成真设置（故事 441、442）
+
+- **数值模型与 prop 都已在**：`src/screens/background/backgroundVisuals.ts:41` 的 `DEFAULT_DIM_LEVEL = 0.7`、`:42` 的 `DEFAULT_BLUR_LEVEL = 0`、`:43` 的 `USER_BLUR_FACTOR = 25`；`src/screens/background/BackgroundLayer.svelte:40-41` 的 `dimLevel` / `blurLevel` prop 也已就位（都有默认值）。
+- **缺三处**：`src/settings/schema.ts` **没有这两个键**、设置页没有滑块、`src/App.svelte` 从不传 `dimLevel`/`blurLevel`（`App.svelte:488` 只传 `backgroundBytes`）。⇒ 玩家**调不了**，`BackgroundLayer` 永远吃默认值。
+- **官方出处**：`osu.Game/Overlays/Settings/Sections/Gameplay/BackgroundSettings.cs`（两个滑块 + break 开关的位置与文案）、`osu.Game/Configuration/OsuConfigManager.cs` 里已核实的默认值 `SetDefault(OsuSetting.DimLevel, 0.7, 0, 1, 0.01)`、`SetDefault(OsuSetting.BlurLevel, 0, 0, 1, 0.01)`、`SetDefault(OsuSetting.LightenDuringBreaks, true)`。**本仓的 `DEFAULT_DIM_LEVEL = 0.7` 与官方相等**——可以照抄。
+- **要建**：两个 schema 键（默认照官方）、设置页两个滑块、`App.svelte` 把值传下去。
+- 37 号票的验收框「dim 与 blur 可调」**从未勾上**（37b 票面已记这件事）。
+
+### 2. break 段自动减弱压暗 + 全局开关（故事 443）
+
+- **官方出处**：`osu.Game/Graphics/Containers/UserDimContainer.cs`——已核实 `BREAK_LIGHTEN_AMOUNT = 0.3f`（`:22`）、`IsBreakTime` bindable（`:38`，注释写明「必须绑到 `BreakTracker.IsBreakTime`」）、`LightenDuringBreaks`（`:52`，值来自 `OsuSetting.LightenDuringBreaks`）、以及 `private float breakLightening => LightenDuringBreaks.Value && IsBreakTime.Value ? BREAK_LIGHTEN_AMOUNT : 0;`（`:56`）。`BACKGROUND_FADE_DURATION = 800`（`:24`）——本仓 `backgroundVisuals.ts:46` 的 `BACKGROUND_FADE_DURATION_MS = 800` 与它相等。
+- **要建**：`backgroundVisuals` 加 break 相位（现在只有 `loading` / `playing` 两相，见 `backgroundVisuals.ts:48` 的 `BackgroundPhase`）；`Gameplay.svelte` 把「当前是否在 break 段」传进去（这个信息来自谱面的 break 区间，开工时 `grep` 已有的 break 数据源）；设置页的全局开关。
+- **注意**：`breakLightening` 是**加在 dim 之上**的（官方 `:106` 的 `dimContent.FadeColour(OsuColour.Gray(1f - DimLevel), …)` 与 breakLightening 的叠加方式要逐行读准，别猜）。
+
+### 3. 故事板 Background 层同名图时隐藏静态背景（故事 434）
+
+- **官方出处**：`osu.Game/Storyboards/Storyboard.cs` 的 `ReplacesBackground`（已核实 `:86` 起）——判据是：取 `BeatmapInfo.Metadata.BackgroundFile`，为空则 false；否则把它转小写，然后
+  `GetLayer("Background").Elements.Any(e => string.Equals(e.Path, backgroundPath, StringComparison.OrdinalIgnoreCase))`
+  ——即**故事板 Background 层里存在某个元素的路径等于谱面背景文件名时**，`ReplacesBackground` 为真。官方在 `BeatmapBackgroundWithStoryboard.cs` 一带消费它。
+- **要建**：`BackgroundLayer.svelte`（或 `Gameplay.svelte` 的调用处）读故事板背景层的元素路径，命中同名图时隐藏那张独立的静态背景图。**大小写不敏感比较**（官方用 `OrdinalIgnoreCase`）。
+- 注意官方把 `string.IsNullOrEmpty` 判在转小写**之前**（`:93` 的注释解释了为什么：EF 可能把非空值存成 null 绕过编译期约束）——本仓没有这层，但保持同样的判断顺序。
+
+### 验收条件（本条）
+
+1. 规则表逐条带出处，含 `BREAK_LIGHTEN_AMOUNT`、两个默认值、`ReplacesBackground` 的判据。
+2. 🔴 **端到端从真实入口**（首页 → 选歌 → 游玩）：
+   - 把 dim 改到两个极端值（0 与 1），读背景层的实际压暗程度不同；拔线（`App.svelte` 不传值）必须红。
+   - blur 同理，读实际模糊量；拔线必须红。
+   - 进入一个 break 段，读压暗被减弱；关掉全局开关后不再减弱；两处各自拔线必须红。
+   - 造一份「故事板 Background 层用了与谱面背景同名的图」的夹具，读静态背景图被隐藏（读两个元素的可见性/像素）；拔线必须红。
+3. 回归：`tests/36b-storyboard-gameplay.spec.ts`、`tests/37*.spec.ts`（若有）、`tests/32b-settings-reach-game.spec.ts`、全部经过游玩背景的 spec（开工时 `grep -rln "gameplay-background" tests/` 列全）；`npm run check` 退出 0。
+4. 视觉循环 **≥3 轮**，亲眼看 PNG：dim 与 blur 各两个极端、break 段的减弱对照、同名图的两态。
+
+### 与 37b 原范围的边界（写清楚，避免重复实现）
+
+- 故事 444 的「故事板/视频合并开关」是 37b 原有的第 4 条，**本条不加第二个开关**（官方就是一个键）。
+- 故事 443 的 break 开关是**另一个**设置键（`LightenDuringBreaks`），与 444 的不是同一个——两条官方出处分别在 `UserDimContainer.cs:52` 与 37b 票面第 4 条。
