@@ -33,6 +33,7 @@
     extractHeatmapSourcePoints,
   } from './resultsHeatmap.ts'
   import { computeUnstableRate, calculateAverageHitError } from '../scoring/unstableRate.ts'
+  import { formatAccuracy } from '../scoring/formatUtils.ts'
   import { csToRadius } from '../difficulty/difficultyRanges.ts'
 
   interface Props {
@@ -169,7 +170,9 @@
     <dt>分数</dt>
     <dd data-testid="results-score">{Math.round(state.totalScore).toLocaleString()}</dd>
     <dt>准确率</dt>
-    <dd data-testid="results-accuracy">{(state.accuracy * 100).toFixed(2)}%</dd>
+    <!-- 43p（N6）：官方 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），
+         向下取整、永不进位；旧写法 `(x*100).toFixed(2)` 会把 89.9999% 显示成 90.00%。 -->
+    <dd data-testid="results-accuracy">{formatAccuracy(state.accuracy)}</dd>
     <dt>最大连击</dt>
     <dd data-testid="results-max-combo">{state.highestCombo}x</dd>
     <dt>判定物件</dt>
