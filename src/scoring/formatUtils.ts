@@ -1,7 +1,7 @@
 // 官方 `osu.Game/Utils/FormatUtils.cs`（`pinned-b11b274d`）里与成绩显示相关的三个函数的移植。
 // 一件事只在这里写全：成绩卡、结算页、游玩 HUD 的准确率都走 `formatAccuracy`，名次缩写走 `formatRank`。
-// （`FormatStarRating` 在 `src/screens/songSelectStarRating.ts` 的 `formatStarRating`，那份带 1e-9 容差，
-// 不在本票范围内合并。）
+// （`FormatStarRating` 在 `src/screens/songSelectStarRating.ts` 的 `formatStarRating`；它现在直接调用本文件的
+// `floorToDecimalDigits(stars, 2)`，不再有自己的 1e-9 容差，两处取整是同一份函数（ticket 43t，2026-10-15）。）
 //
 // 逐位复现官方的浮点行为，**不加容差**：`FloorToDecimalDigits` 就是 `Math.Floor(value * 10^d) / 10^d`
 // （`FormatUtils.cs:16-20`），C# 与 JS 的 double 乘法逐位相同，所以同一个 accuracy 在两边会落在同一个整数上

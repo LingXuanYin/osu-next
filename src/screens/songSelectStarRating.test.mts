@@ -270,7 +270,16 @@ test('formatStarRating 照官方 FloorToDecimalDigits(2)：向下取整到两位
   assert.equal(formatStarRating(6.524323005451469), '6.52')
   assert.equal(formatStarRating(2.0), '2.00')
   assert.equal(formatStarRating(0), '0.00')
-  // 整数边界不该因为二进制浮点尾巴被砍掉一分（6.98 * 100 = 697.9999…）。
+  // 6.98 * 100 在双精度里恰好是 698（已用 node 核实），这条不靠容差。
   assert.equal(formatStarRating(6.98), '6.98')
-  assert.equal(formatStarRating(1.13), '1.13')
+  // 原值 → 新值：'1.13' → '1.12'。1.13 * 100 = 112.99999999999999，旧版靠 1e-9 容差才显示 1.13；
+  // 官方的 Math.Floor 在同一个 double 上得到 112，所以官方显示 1.12，本站改为与官方逐位一致。
+  assert.equal(formatStarRating(1.13), '1.12')
+})
+
+test('formatStarRating 43t：官方的浮点尾巴照原样保留、不加容差（与 FloorToDecimalDigits 在同一个 double 上逐位一致）', () => {
+  assert.equal(formatStarRating(4.35), '4.34')
+  assert.equal(formatStarRating(0.57), '0.56')
+  assert.equal(formatStarRating(6.9999), '6.99')
+  assert.equal(formatStarRating(7), '7.00')
 })

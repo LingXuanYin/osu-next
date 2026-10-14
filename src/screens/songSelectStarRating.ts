@@ -31,6 +31,7 @@
 //      `droppedQueuedCount`（同一份语义，但可测量）。
 
 import type { Beatmap, RulesetId } from '../beatmap/types.ts'
+import { floorToDecimalDigits } from '../scoring/formatUtils.ts'
 
 /** 官方 `SongSelect.DIFFICULTY_CALCULATION_DEBOUNCE`（`SongSelect.cs:76`）。 */
 export const DIFFICULTY_CALCULATION_DEBOUNCE_MS = 150
@@ -314,12 +315,13 @@ export class StarRatingFollower {
 }
 
 /** 官方 `FormatUtils.FormatStarRating`（`osu.Game/Utils/FormatUtils.cs:46-53`）：
- *  `starRating.FloorToDecimalDigits(2).ToLocalisableString("0.00")`——**先向下取整到两位**，再固定
- *  两位小数显示。不是四舍五入：`FloorToDecimalDigits` 是 `Math.Floor(value * 100) / 100`
- *  （`FormatUtils.cs:16-20`），理由见那段注释原话（6.9999★ 不该显示成 7.00★，星级奖牌按整数硬切）。
- *  浮点尾巴用 `1e-9` 容差吸收——`Math.floor(6.98 * 100)` 在二进制浮点下可能得到 697。 */
+ *  `starRating.FloorToDecimalDigits(2).ToLocalisableString("0.00")`。先用官方的 `FloorToDecimalDigits`
+ *  （即 `floorToDecimalDigits(stars, 2)`，`FormatUtils.cs:16-20` 的 `Math.Floor(value * 100) / 100`）
+ *  向下取整到两位，再固定两位小数显示——不是四舍五入；理由是官方那段注释原话（6.9999★ 不该显示成 7.00★，
+ *  星级奖牌按整数硬切）。**不加任何容差**：官方的浮点尾巴照原样保留，同一个 double 与官方逐位同显示。
+ *  例：`4.35 * 100` 在双精度里是 434.99999999999994，官方得 434，所以 4.35★ 显示 `4.34`；`1.13` 同理显示 `1.12`。
+ *  （ticket 43t：旧版带 `1e-9` 容差，会把这些值显示成 4.35 / 1.13，与官方不一致。） */
 export function formatStarRating(stars: number): string {
   if (stars < 0) return '-'
-  const floored = Math.floor(stars * 100 + 1e-9) / 100
-  return floored.toFixed(2)
+  return floorToDecimalDigits(stars, 2).toFixed(2)
 }
