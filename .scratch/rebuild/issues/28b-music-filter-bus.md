@@ -39,3 +39,8 @@
 - port 块：**42540**。
 - ⛔ **失败音效必须原创合成**，不得抄官方 `failsound` 或任何 `osu-resources` 音效；`src/skin/default/` 不得出现二进制。
 - 音乐总线与 16b 共用一套滤波节点，开工前确认 16b 的产物形状。
+
+## 范围追加（2026-10-15，leader）
+
+- DEBTS **D170**：进入选歌页时音乐没在播，官方用 `DuckMomentarily` 让音量从 0 以 800 ms OutQuint 渐回（`osu.Game/Screens/Select/SongSelect.cs:721-732`，`OnEntering` 与 `OnResuming` 都走）。它与本票的 `Duck()` 是同一套 `MusicController` 机制。`DuckParameters` 的音量、低通两项都要逐项核实，写进规则表。
+- 验收追加：从主菜单进入、从游玩回来，这两种进入方式下音乐没在播时，开播的增益曲线照官方；拔线必须红。关票核销 D170。
