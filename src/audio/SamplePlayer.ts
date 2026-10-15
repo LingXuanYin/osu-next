@@ -218,6 +218,9 @@ export class SamplePlayer {
   /** 解码结果缓存，key 见 `Resolved.key`（皮肤 URL 天然全局唯一；归档候选名前缀了
    *  `#archiveGeneration`，见 `setBeatmap`——避免两份不同谱面里同名的自带采样文件互相串味）。 */
   #bufferCache = new Map<string, Promise<AudioBuffer | null>>()
+  /** 19c：解码失败时 `decodeAudioData`/`atob` 抛出的原始异常，按 `#bufferCache` 的 key 记——只给 `warmRunSamples`
+   *  失败时带 `Error.cause` 用（缓存里存的是 `null`，原因不会自己留下）。与 `#bufferCache` 同寿命、同样不清。 */
+  #decodeFailureCause = new Map<string, unknown>()
 
   #activeByKey = new Map<string, ActiveSource[]>()
   /** 28c-B 号：轮转池按 `channel` 分组——`''`（默认频道）是 28b 号票原有的共享池
@@ -757,7 +760,7 @@ export class SamplePlayer {
       // 默认内置外观（`hasUserSkin?.()` 未实现或返回 false）不受影响,仍然照常播放。本仓没有
       // 跨模式转谱管线（mania 只播放原生 mania 谱面）,因此官方 `!isBeatmapConverted` 这个额外条件
       // 在这里恒为真,不需要单独建模——见 39b 报告 `decisionsForLeader`。
-      if (sample.isLayered && this.#mode === 'mania' && this.#skin.hasUserSkin?.() === true) continue
+      if (this.#isSilencedLayered(sample)) continue
       const resolved = this.#resolve(sample)
       if (!resolved) continue
       this.#playOneShot(resolved, effectiveSampleVolume(sample.volume), pan, sample.playbackRate ?? 1)
@@ -817,7 +820,7 @@ export class SamplePlayer {
       // 的打击音主要就是按键触发的这条（`triggerColumnFeedback`，逐列即时反馈，不等判定结果），
       // 漏了这里等于静音完全没生效（云端 e2e 拔线复核时发现：导入旧版皮肤后 layered 的 hitnormal
       // 仍然通过这条路径照常播放）。跟 `playHitSamples` 用同一条判据。
-      if (sample.isLayered && this.#mode === 'mania' && this.#skin.hasUserSkin?.() === true) continue
+      if (this.#isSilencedLayered(sample)) continue
       const resolved = this.#resolve(sample)
       if (!resolved) continue
       const volume = effectiveSampleVolume(sample.volume)
@@ -870,11 +873,68 @@ export class SamplePlayer {
    *  合成兜底（见文件顶部 `comboBreakFallbackUrl`）。 */
   playComboBreak(): void {
     if (this.#suppressed) return
-    const url = this.#skin.getSampleUrl('combobreak') ?? comboBreakFallbackUrl()
-    void this.#decodeDataUri(url).then((buffer) => {
+    void this.#decodeComboBreak().then((buffer) => {
       if (!buffer || this.#suppressed) return
       this.#startOneShotSource(buffer, effectiveSampleVolume(100), 0)
     })
+  }
+
+  /** 断连音的 URL：皮肤优先（`combobreak`），没有就是本类自带的合成兜底。 */
+  #comboBreakUrl(): string {
+    return this.#skin.getSampleUrl('combobreak') ?? comboBreakFallbackUrl()
+  }
+
+  /** 19c：断连音的解码，走 `#cachedDecode`（此前 `playComboBreak` 直接裸调 `#decodeDataUri`，每次断连都重新解码一遍，
+   *  也没法被预热）。缓存键与皮肤采样同一个命名空间（url），同一份 data URI 只解码一次。 */
+  #decodeComboBreak(): Promise<AudioBuffer | null> {
+    const url = this.#comboBreakUrl()
+    return this.#cachedDecode(url, () => this.#decodeDataUri(url, (error) => this.#decodeFailureCause.set(url, error)))
+  }
+
+  /**
+   * 19c：预热一局会用到的全部打击音采样的解码，并保证它们在 resolve 时已经写进 `#bufferCache`——之后
+   * `playHitSamples`/`playWhiffSamples`/`setLoopState`/`playComboBreak` 对这些采样不再发起任何 `decodeAudioData`。
+   *
+   * 官方在 load 阶段就把本局的采样池建好（`Playfield.preloadSamples`，`Playfield.cs:308-319`），之后第一次发声不付初始化成本；
+   * 本仓的解码是懒的，第一次判定发声时才解码，所以在起播前把它做完（24f `warmMetronomeClick` 同一做法）。
+   * 官方不等音频线程解码完成（靠 `PlayerLoader.cs:734` 的 500ms 推送延迟和 2 秒前奏兜住）；本仓起播前等完，比官方更严。
+   *
+   * `samples` 是 `enumerateRunSamples`（`runSamples.ts`）枚举出的输入；每一个都走和真正播放**同一个** `#resolve`
+   * （同样的归档 → 皮肤 → 默认合成顺序、同样的 `skinOnly`/mania 分层静音规则），按解析出的缓存键去重，所以一个文件只解码一次。
+   * 断连音（`combobreak`）不经 `#resolve`，这里一并预热。解析不到任何文件的采样（皮肤与归档都没有）与真正播放时一样，
+   * 静默跳过，不算失败。
+   *
+   * **有采样解码失败时 reject**（`Error`，`cause` 是 `Array<{ sample, cause }>`，`cause` 是 `decodeAudioData`/`atob` 抛出的原始异常，
+   * 解码返回空时为 `undefined`）。**其余采样照常解码完才 reject**——不因一个坏文件让整批半途而废。失败的结果（`null`）留在
+   * `#bufferCache`，之后真正播放它时同样拿到 `null` 而不发声，与预热之前的行为一致，这里只是让失败变得可见。
+   * 没有上限：先不设等待上限，最坏耗时由 19c 的实测给出。
+   */
+  async warmRunSamples(samples: readonly HitSamplePlayback[]): Promise<void> {
+    const targets = new Map<string, { label: string; decode: () => Promise<AudioBuffer | null> }>()
+    for (const sample of samples) {
+      if (this.#isSilencedLayered(sample)) continue
+      const resolved = this.#resolve(sample)
+      if (!resolved || targets.has(resolved.key)) continue
+      targets.set(resolved.key, { label: describeSample(sample), decode: resolved.decode })
+    }
+    const comboBreakUrl = this.#comboBreakUrl()
+    if (!targets.has(comboBreakUrl)) targets.set(comboBreakUrl, { label: 'combobreak', decode: () => this.#decodeComboBreak() })
+
+    const entries = [...targets.entries()]
+    const buffers = await Promise.all(entries.map(([, target]) => target.decode()))
+    const failures: Array<{ sample: string; cause: unknown }> = []
+    entries.forEach(([key, target], i) => {
+      if (buffers[i] === null) failures.push({ sample: target.label, cause: this.#decodeFailureCause.get(key) })
+    })
+    if (failures.length > 0) {
+      throw new Error(`打击音采样预热失败（${failures.length}/${entries.length}）：${failures.map((f) => f.sample).join('、')}`, { cause: failures })
+    }
+  }
+
+  /** 39b：mania 上、且当前生效皮肤是玩家导入的旧版皮肤时，`layered` 采样静音（`ManiaLegacySkinTransformer.cs:205`）。
+   *  `playHitSamples`、`playWhiffSamples` 与 `warmRunSamples` 共用这一条判据，不各抄一份。 */
+  #isSilencedLayered(sample: { readonly isLayered?: boolean }): boolean {
+    return sample.isLayered === true && this.#mode === 'mania' && this.#skin.hasUserSkin?.() === true
   }
 
   // ---------------------------------------------------------------------
@@ -912,7 +972,7 @@ export class SamplePlayer {
 
   #archiveResolved(filename: string, bytes: Uint8Array): Resolved {
     const key = `archive:${this.#archiveGeneration}:${normalizeCandidate(filename)}`
-    return { key, decode: () => this.#cachedDecode(key, () => this.#decodeBytes(bytes)) }
+    return { key, decode: () => this.#cachedDecode(key, () => this.#decodeBytes(bytes, (error) => this.#decodeFailureCause.set(key, error))) }
   }
 
   #resolveFromSkin(sample: SampleLike): Resolved | null {
@@ -921,7 +981,7 @@ export class SamplePlayer {
     const candidates = sample.lookupNames ?? buildSkinCandidateNames(sample, this.#mode ?? 'osu')
     const url = this.#skin.getSampleUrl(candidates)
     if (!url) return null
-    return { key: url, decode: () => this.#cachedDecode(url, () => this.#decodeDataUri(url)) }
+    return { key: url, decode: () => this.#cachedDecode(url, () => this.#decodeDataUri(url, (error) => this.#decodeFailureCause.set(url, error))) }
   }
 
   #cachedDecode(key: string, factory: () => Promise<AudioBuffer | null>): Promise<AudioBuffer | null> {
@@ -932,7 +992,7 @@ export class SamplePlayer {
     return promise
   }
 
-  async #decodeBytes(bytes: Uint8Array): Promise<AudioBuffer | null> {
+  async #decodeBytes(bytes: Uint8Array, onError?: (error: unknown) => void): Promise<AudioBuffer | null> {
     try {
       // `decodeAudioData` 会 detach 传入的 `ArrayBuffer`；`bytes` 是 `archive.files` 里存活整局
       // 游玩期间的共享视图，`.slice()` 先拷贝一份全新的、字节对齐到 0 的底层 buffer 再喂给它，
@@ -940,7 +1000,8 @@ export class SamplePlayer {
       // 已经被摘除内容的 buffer。
       const copy = bytes.slice()
       return await this.#audio.context.decodeAudioData(copy.buffer)
-    } catch {
+    } catch (error) {
+      onError?.(error)
       return null
     }
   }
@@ -1293,6 +1354,13 @@ function stopQuietly(source: AudioBufferSourceNode): void {
   } catch {
     // 已经自然结束/还没 start 过——两者都不是错误，静默忽略。
   }
+}
+
+/** 预热失败信息里点名采样用——不含 data URI（几十 KB），只写逻辑名、bank、序号与自带文件名。 */
+function describeSample(sample: HitSamplePlayback): string {
+  const logical = sample.lookupNames?.[0] ?? sample.name
+  const bank = sample.lookupNames ? '' : `${sample.normalSet}-`
+  return `${bank}${logical}${sample.index > 0 ? sample.index : ''}${sample.filename ? ` (${sample.filename})` : ''}`
 }
 
 function extractSamplesFromHitObject(hitObject: unknown): HitSamplePlayback[] | null {

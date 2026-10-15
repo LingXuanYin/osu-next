@@ -75,14 +75,14 @@ function baseHitNormalSample(samples: readonly HitSample[]): HitSample {
 }
 
 /** `Samples.Select(s => s.With("slidertick"))`——逐条只改 `name`，其余字段透传。 */
-function toDropletSamples(samples: readonly HitSample[]): readonly HitSamplePlayback[] {
+export function toDropletSamples(samples: readonly HitSample[]): readonly HitSamplePlayback[] {
   return samples.map((s) => ({ ...s, name: 'slidertick' }))
 }
 
 /** `new Banana.BananaHitSampleInfo(CreateHitSampleInfo())`——`LookupNames` 整体覆写（用本模块的
  *  原创逻辑名，见上面文件头注释的版权判断），`skinOnly` 跳过谱面自带归档，`playbackRate` 按
  *  `BananaIndex` 变调。 */
-function bananaSamples(spinnerSamples: readonly HitSample[], bananaIndex: number): readonly HitSamplePlayback[] {
+export function bananaSamples(spinnerSamples: readonly HitSample[], bananaIndex: number): readonly HitSamplePlayback[] {
   const base = baseHitNormalSample(spinnerSamples)
   return [
     {

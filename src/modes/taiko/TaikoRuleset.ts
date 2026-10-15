@@ -78,7 +78,7 @@ function isOppositeDrumSide(a: TaikoAction, b: TaikoAction): boolean {
  * （逐字 `existingAddition.With(newName: sampleName)`）,否则退回 hitnormal 采样的设置
  * （`existingNormal.With(...)`），再否则给一份默认值（`new HitSampleInfo(sampleName)`
  * ——bank='normal'、volume=100、index=0、无自带文件）。 */
-function deriveTaikoDrumSample(samples: readonly HitSample[], name: HitSampleName): HitSample {
+export function deriveTaikoDrumSample(samples: readonly HitSample[], name: HitSampleName): HitSample {
   if (name !== 'hitnormal') {
     const addition = samples.find((s) => s.name !== 'hitnormal')
     if (addition) return { ...addition, name }

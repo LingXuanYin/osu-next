@@ -198,3 +198,31 @@ test('shouldPlayComboBreak: 清零、连击很小、开关关闭——不触发'
     false,
   )
 })
+
+// 19c（D176）：原值 → 新值 + 理由。官方 `ComboEffects.cs:41` 用 `Combo.BindValueChanged` 监听，
+// `Bindable.cs:99` 在新旧值相等时直接返回——0 → 0 不触发回调，所以不响断连音，也不记 firstBreakTime。
+test('shouldPlayComboBreak: 0 → 0（连击本来就是 0 时再 miss）——不触发，哪怕开关开启且本局还没响过（官方 Bindable 同值不回调）', () => {
+  assert.equal(
+    shouldPlayComboBreak({ oldCombo: 0, newCombo: 0, firstBreakAlreadyHappened: false, alwaysPlayFirst: true }),
+    false,
+  )
+})
+
+test('shouldPlayComboBreak: 0 → 0 在任何开关组合下都不触发', () => {
+  for (const firstBreakAlreadyHappened of [false, true]) {
+    for (const alwaysPlayFirst of [false, true]) {
+      assert.equal(
+        shouldPlayComboBreak({ oldCombo: 0, newCombo: 0, firstBreakAlreadyHappened, alwaysPlayFirst }),
+        false,
+        `firstBreakAlreadyHappened=${firstBreakAlreadyHappened} alwaysPlayFirst=${alwaysPlayFirst}`,
+      )
+    }
+  }
+})
+
+test('shouldPlayComboBreak: 1 → 0（边界：连击刚好 1，首次断连、开关开启）——触发（0 → 0 以外不受影响）', () => {
+  assert.equal(
+    shouldPlayComboBreak({ oldCombo: 1, newCombo: 0, firstBreakAlreadyHappened: false, alwaysPlayFirst: true }),
+    true,
+  )
+})

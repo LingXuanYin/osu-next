@@ -90,3 +90,13 @@
    - 官方：故事板采样随故事板一起建成 drawable，并在加载时取样（`StoryboardSample.cs:36`、`DrawableStoryboardSample.cs:13`）。
    - 处理：交给 37c，复用本票的预热写法，排在本票之后。
 8. **第二阶段排在 43j 第三阶段之后，由 leader 放行。** 放行之前不改任何受跟踪文件，原因是 43j 的终稿回归要从工作树构建。
+
+## 关票（2026-10-16）
+
+[报告](../lane-reports-2026-10-01/19c-report.md)、[证据](../lane-reports-2026-10-01/19c-evidence/)。D18、D176 核销。
+
+- 修复要求 1（装配阶段预热、起播前等完）：已做。`warmRunSamples` 与 `enumerateRunSamples` 走同一个 `#resolve`；「起播前已解码、起播后无解码」在 HEAD 上 50/50 红，修后 50/50 绿。
+- 修复要求 2（AudioContext 采样率怎么定）：不随音轨，见 `AudioManager.ts:177`，不是第二个缺陷。
+- 修复要求 3（四模式端到端、去掉预热必须红）：四个模式都有用例，m1 打红 9/10。症状上界只在修后断言；在 HEAD 上症状本机复现不了，记为 **PARTIAL**。
+- 裁定第 3–5 条：预热最坏 125 ms，没有设上限；断连音走缓存；D176 已修。
+- leader 在终稿上新构建复跑 46/46，`npm run check` 退出 0。

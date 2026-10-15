@@ -599,6 +599,8 @@ test('首次断连音状态随"判定时刻早于上次断连时刻"自动复原
   const skin = new FakeSkin({ combobreak: tinyWavDataUri(3) })
   const player = new SamplePlayer({ skin, audio })
   player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  // 19c：断连音的解码现在走 `#cachedDecode`，「解码次数」不再等于「响了几次」——改数真正起播的 source。
+  const sources = trackCreatedSources(audio.context as unknown as FakeAudioContext)
   // `setAlwaysPlayFirstComboBreak` 保持默认开启（true）——第二次断连必须**只**靠
   // "alwaysPlayFirst && !firstBreakAlreadyHappened" 这条支路触发（`comboAtJudgement<=20`），
   // 这样才能真正测到 `firstBreakTimeMs` 有没有被正确清零，而不是靠"连击>20"这条无条件支路
@@ -621,9 +623,8 @@ test('首次断连音状态随"判定时刻早于上次断连时刻"自动复原
   player.onJudgement(secondBreakAfterSeek)
   await flushMicrotasks()
 
-  const ctx = audio.context as unknown as FakeAudioContext
   assert.equal(
-    ctx.decodedBuffers.length,
+    sources.length,
     2,
     '回退之后重新在 t=1200 断连,应该被当成"首次"处理（与全新实例一致）,响两次而不是被旧的布尔量吞掉',
   )
@@ -635,6 +636,8 @@ test('没有发生回退（判定时刻单调不减）时，断连音仍然只�
   const player = new SamplePlayer({ skin, audio })
   player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
   player.setAlwaysPlayFirstComboBreak(false)
+  // 19c：同上——数起播的 source，不数解码（解码被缓存后，多响几次也只有一次解码，断言会空真）。
+  const sources = trackCreatedSources(audio.context as unknown as FakeAudioContext)
 
   const firstBreak = createJudgementResult({ type: HitResult.Great, maxResult: HitResult.Great, endTimeMs: 1000 })
   firstBreak.comboAtJudgement = 25
@@ -647,8 +650,7 @@ test('没有发生回退（判定时刻单调不减）时，断连音仍然只�
   player.onJudgement(secondBreak)
   await flushMicrotasks()
 
-  const ctx = audio.context as unknown as FakeAudioContext
-  assert.equal(ctx.decodedBuffers.length, 1, '时间单调推进时不应该把已经响过的首次断连状态重置掉')
+  assert.equal(sources.length, 1, '时间单调推进时不应该把已经响过的首次断连状态重置掉')
 })
 
 test('suppressed=true 期间（seek 静音）：任何播放请求都是无操作', async () => {
@@ -2235,4 +2237,158 @@ test('24f：warm 成功时 resolve；对已经解码好的实例再次 warm 立�
   await player.warmMetronomeClick()
   await player.warmMetronomeClick()
   assert.equal(ctx.decodedBuffers.length, 1, '整页只解码一次')
+})
+
+// ---------------------------------------------------------------------
+// 19c 号票：起播前预热本局打击音采样（warmRunSamples）+ 断连音走解码缓存
+// ---------------------------------------------------------------------
+
+/** 到目前为止真正发起过的 `decodeAudioData` 次数（`warmRunSamples` 的 await 之后，后续播放不该再有新的解码）。 */
+function decodedCount(audio: AudioManager): number {
+  return (audio.context as unknown as FakeAudioContext).decodedBuffers.length
+}
+
+test('19c warmRunSamples：每个去重后的查找输入只解码一次，之后 playHitSamples 不再发起解码', async () => {
+  const objects = parseFixtureBeatmap()
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(55), 'normal-hitclap': tinyWavDataUri(56) })
+  const player = new SamplePlayer({ skin, audio })
+  const archive = makeArchive({ 'custom.wav': bytesOf(7, 7, 7, 7) })
+  player.setBeatmap({ archive, mode: 'osu' })
+
+  // 4 个物件：自带文件名 / 序号 2（归档无此文件） / 无自定义 / 序号 1（归档无此文件）
+  const samples = objects.flatMap((o) => o.samples)
+  await player.warmRunSamples(samples)
+  const afterWarm = decodedCount(audio)
+  // custom.wav（归档）+ normal-hitnormal（皮肤；其余三条回落到同一份皮肤）+ combobreak（合成兜底）
+  assert.equal(afterWarm, 3, `预热应只解码 3 份（归档 1 + 皮肤 1 + 断连音 1），实际 ${afterWarm}`)
+
+  player.playHitSamples(objects[0]!.samples)
+  player.playHitSamples(objects[2]!.samples)
+  await flushMicrotasks()
+  assert.equal(decodedCount(audio), afterWarm, '预热之后播放同一批采样不应再发起任何 decodeAudioData')
+})
+
+test('19c warmRunSamples：同一份采样在输入里重复出现时只解码一份', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(11) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  const objects = parseFixtureBeatmap()
+  await player.warmRunSamples([...objects[2]!.samples, ...objects[2]!.samples, ...objects[2]!.samples])
+  assert.equal(decodedCount(audio), 2, '同一份皮肤采样（+断连音）各解码一次')
+})
+
+test('19c warmRunSamples：断连音一并预热，之后 playComboBreak 不再解码', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ combobreak: tinyWavDataUri(3), 'normal-hitnormal': tinyWavDataUri(11) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  const objects = parseFixtureBeatmap()
+  await player.warmRunSamples(objects[2]!.samples)
+  const afterWarm = decodedCount(audio)
+
+  player.playComboBreak()
+  await flushMicrotasks()
+  assert.equal(decodedCount(audio), afterWarm, 'playComboBreak 现在走 #cachedDecode，预热过的断连音不再解码第二次（19c 之前每次都重新解码）')
+})
+
+test('19c playComboBreak：同一份断连音连响两次也只解码一次（走 #cachedDecode）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ combobreak: tinyWavDataUri(3) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  player.playComboBreak()
+  player.playComboBreak()
+  await flushMicrotasks()
+  assert.equal(decodedCount(audio), 1)
+})
+
+test('19c warmRunSamples：有采样解码失败时 reject、点名失败的采样与原因，其余采样照常解码完', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(11), 'normal-hitclap': tinyWavDataUri(12) })
+  const player = new SamplePlayer({ skin, audio })
+  const archive = makeArchive({ 'bad.wav': bytesOf(1, 2, 3) })
+  player.setBeatmap({ archive, mode: 'osu' })
+  const ctx = audio.context as unknown as FakeAudioContext
+  const original = new Error('decode failed: bad.wav')
+  const nativeDecode = ctx.decodeAudioData.bind(ctx)
+  ctx.decodeAudioData = (buffer: ArrayBuffer) => {
+    const view = new Uint8Array(buffer)
+    if (view.length === 3 && view[0] === 1) return Promise.reject(original)
+    return nativeDecode(buffer)
+  }
+
+  const samples = [
+    { name: 'hitnormal', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: 'bad.wav' },
+    { name: 'hitnormal', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' },
+    { name: 'hitclap', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' },
+  ]
+  await assert.rejects(player.warmRunSamples(samples), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.ok((error as Error).message.includes('bad.wav'), '消息里点名失败的采样：' + (error as Error).message)
+    const cause = (error as Error & { cause?: unknown }).cause
+    assert.ok(Array.isArray(cause) && cause.length === 1, 'Error.cause 是失败清单')
+    assert.equal((cause as Array<{ sample: string; cause: unknown }>)[0]!.cause, original, '带上 decodeAudioData 抛出的原始异常')
+    return true
+  })
+  assert.equal(decodedCount(audio), 3, '坏文件之外的三份（hitnormal、hitclap、断连音）里，假 decode 记录的是成功的那几次：2 份皮肤 + 断连音')
+})
+
+test('19c warmRunSamples：mania + 用户皮肤时，分层采样（isLayered）不预热（与播放时同一条判据）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(11) }, { hasUserSkin: true })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'mania' })
+  await player.warmRunSamples([
+    { name: 'hitnormal', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '', isLayered: true },
+  ])
+  assert.equal(decodedCount(audio), 1, '只预热了断连音；分层采样在 mania + 用户皮肤下不发声，不预热')
+})
+
+test('19c warmRunSamples：皮肤与归档都解析不到的采样静默跳过，不算失败', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({})
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  await assert.doesNotReject(
+    player.warmRunSamples([{ name: 'hitnormal', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 9, volume: 100, filename: '' }]),
+  )
+})
+
+test('19c D176：连击本来就是 0 时再 miss（0 → 0）不响断连音；先命中一次再 miss（1 → 0）恰好响一次', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ combobreak: tinyWavDataUri(3) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  player.setAlwaysPlayFirstComboBreak(true)
+  const sources = trackCreatedSources(audio.context as unknown as FakeAudioContext)
+
+  const missAtComboZero = createJudgementResult({ type: HitResult.Miss, maxResult: HitResult.Great, endTimeMs: 1000 })
+  missAtComboZero.comboAtJudgement = 0
+  missAtComboZero.comboAfterJudgement = 0
+  player.onJudgement(missAtComboZero)
+  await flushMicrotasks()
+  assert.equal(sources.length, 0, '官方 ComboEffects 挂的是 Combo.BindValueChanged，0 → 0 不触发回调 ⇒ 不响断连音')
+
+  const hit = createJudgementResult({ type: HitResult.Great, maxResult: HitResult.Great, endTimeMs: 2000 })
+  hit.comboAtJudgement = 0
+  hit.comboAfterJudgement = 1
+  player.onJudgement(hit)
+  await flushMicrotasks()
+  assert.equal(sources.length, 0, '命中不响断连音')
+
+  const missAfterHit = createJudgementResult({ type: HitResult.Miss, maxResult: HitResult.Great, endTimeMs: 3000 })
+  missAfterHit.comboAtJudgement = 1
+  missAfterHit.comboAfterJudgement = 0
+  player.onJudgement(missAfterHit)
+  await flushMicrotasks()
+  assert.equal(sources.length, 1, '1 → 0 是真正的断连，响一次')
+
+  const missAgain = createJudgementResult({ type: HitResult.Miss, maxResult: HitResult.Great, endTimeMs: 4000 })
+  missAgain.comboAtJudgement = 0
+  missAgain.comboAfterJudgement = 0
+  player.onJudgement(missAgain)
+  await flushMicrotasks()
+  assert.equal(sources.length, 1, '再 miss 仍是 0 → 0，不再响')
 })

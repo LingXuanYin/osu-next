@@ -157,7 +157,13 @@ export interface ComboBreakInput {
  * 官方 `ComboEffects.onComboChange`：连击清零，且（此前连击 > 20，或"总是播放首次断连"开启且
  * 本局还没响过）。**不检查是否在倒放/seek 静音期**——那是调用方（`SamplePlayer` 的 `suppressed`
  * 开关）的职责，本函数只管这一条纯布尔真值表。
+ *
+ * 19c（DEBTS D176）：**此前连击必须 > 0**。官方回调挂在 `processor.Combo.BindValueChanged`
+ * （`ComboEffects.cs:41`），而 `Bindable<T>.Value` 的 setter 在新旧值相等时直接返回、不触发回调
+ * （`osu-framework/Bindables/Bindable.cs:99`，`pinned-framework-2026.629.0`）——连击本来就是 0 时
+ * 再 miss，`Combo.Value = 0` 是 0 → 0，回调不会被调用，所以不响断连音，`firstBreakTime` 也不被记下。
+ * 旧实现只检查 `newCombo === 0`，开局第一个判定就是 miss 时会错响一声。
  */
 export function shouldPlayComboBreak(input: ComboBreakInput): boolean {
-  return input.newCombo === 0 && (input.oldCombo > 20 || (input.alwaysPlayFirst && !input.firstBreakAlreadyHappened))
+  return input.newCombo === 0 && input.oldCombo > 0 && (input.oldCombo > 20 || (input.alwaysPlayFirst && !input.firstBreakAlreadyHappened))
 }
