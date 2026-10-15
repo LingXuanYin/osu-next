@@ -1485,3 +1485,256 @@ test('38e②：resume() 在旧 play() 请求挂起时发起（中间没有 pause
     held.restore()
   }
 })
+
+// -----------------------------------------------------------------------------------------------
+// 38g（DEBTS D169、D178）：游玩与结算期间的两把锁——官方全局选中租约（`beatmap.Disabled`）与
+// `MusicController.AllowTrackControl`。两把锁都只由壳层（`App.svelte`）置值，点唱机自己不判断屏幕。
+// -----------------------------------------------------------------------------------------------
+
+/** 顺序模式（默认洗牌，这里显式关掉）+ 三首的队列，给定曲目已经在播。 */
+async function sequentialPlaying(id = 'a'): Promise<{ host: ReturnType<typeof makeFakeHost>; jb: JukeboxPlayer }> {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b'), track('c')])
+  jb.toggleShuffle()
+  jb.play(id)
+  await flush()
+  return { host, jb }
+}
+
+test('38g(D169)：选中被锁时 next() 不换曲——洗牌与顺序两种模式都不动（官方 MusicController.cs:348）', async () => {
+  for (const shuffled of [false, true]) {
+    const host = makeFakeHost()
+    const jb = new JukeboxPlayer(host)
+    jb.setQueue([track('a'), track('b'), track('c')])
+    if (!shuffled) jb.toggleShuffle()
+    jb.play('a')
+    await flush()
+    const elementsBefore = host.elements.length
+
+    jb.setSelectionLocked(true)
+    jb.next()
+    jb.next()
+    await flush()
+
+    assert.equal(jb.currentTrack?.id, 'a', `shuffled=${shuffled}：锁住时 next() 不该换曲`)
+    assert.equal(host.elements.length, elementsBefore, `shuffled=${shuffled}：不该建新元素`)
+    assert.equal(jb.getSnapshot().selectionLocked, true)
+  }
+})
+
+test('38g(D169)：选中被锁时 prev() 不切歌（官方 MusicController.cs:244）', async () => {
+  const { host, jb } = await sequentialPlaying('b')
+  const elementsBefore = host.elements.length
+
+  jb.setSelectionLocked(true)
+  jb.prev()
+  await flush()
+
+  assert.equal(jb.currentTrack?.id, 'b')
+  assert.equal(host.elements.length, elementsBefore)
+})
+
+test('38g(D169)：选中被锁时 prev() 的「播过 5 秒就重播当前」也不做——官方在 :244 就返回，早于 :249-253 的 seek', async () => {
+  const { host, jb } = await sequentialPlaying('b')
+  const el = host.elements.at(-1)!
+  el.currentTime = el.currentTime + 6 // 越过 restart_cutoff_point，正常会 seek 回字面 0
+  assert.ok(el.currentTime >= 5)
+
+  jb.setSelectionLocked(true)
+  jb.prev()
+  await flush()
+
+  assert.notEqual(el.currentTime, 0, '锁住时连重播 seek 都不做')
+  assert.equal(jb.currentTrack?.id, 'b')
+})
+
+test('38g(D169)：选中被锁时 play(id) 静默忽略，且不清掉用户暂停（被忽略的点选不是一次生效的「用户要播」）', async () => {
+  const { host, jb } = await sequentialPlaying('a')
+  jb.togglePlayPause() // 用户显式暂停 a → userPauseRequested
+  assert.equal(jb.getSnapshot().playing, false)
+  const elementsBefore = host.elements.length
+
+  jb.setSelectionLocked(true)
+  jb.play('b')
+  await flush()
+
+  assert.equal(jb.currentTrack?.id, 'a', '锁住时 play(id) 不该换曲')
+  assert.equal(host.elements.length, elementsBefore)
+
+  jb.setSelectionLocked(false)
+  jb.ensurePlaying() // 无参：只有在「不是用户自己暂停的」前提下才续播
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'a')
+  assert.equal(jb.getSnapshot().playing, false, '用户暂停还在——说明被忽略的 play() 没有清掉它')
+})
+
+test('38g(D169)：选中被锁时 ensurePlaying(新 id) 不换曲；同一首的续播不受影响', async () => {
+  const { host, jb } = await sequentialPlaying('a')
+
+  jb.pause() // 系统让位
+  jb.setSelectionLocked(true)
+  jb.ensurePlaying('b')
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'a', '锁住时选中不了别的曲目')
+  assert.equal(host.elements.length, 1)
+
+  jb.ensurePlaying('a') // 同一首、非用户暂停 → resume()，官方这一路不看 beatmap.Disabled
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true, '同一首的续播不受选中锁影响')
+})
+
+test('38g(D169)：选中被锁不影响用户暂停 / 恢复（官方 stop/play/toggle 都不看 beatmap.Disabled）', async () => {
+  const { jb } = await sequentialPlaying('a')
+
+  jb.setSelectionLocked(true)
+  jb.pause(true) // 用户暂停
+  assert.equal(jb.getSnapshot().playing, false)
+  jb.togglePlayPause() // 用户恢复
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('38g(D169)：选中被锁时 toggleShuffle() 照常生效，且不换曲（官方随机按钮不进 updateEnabledStates）', async () => {
+  const { jb } = await sequentialPlaying('a')
+  assert.equal(jb.getSnapshot().shuffled, false) // sequentialPlaying 关掉了洗牌
+
+  jb.setSelectionLocked(true)
+  jb.toggleShuffle()
+  await flush()
+
+  assert.equal(jb.getSnapshot().shuffled, true)
+  assert.equal(jb.currentTrack?.id, 'a', '换顺序不换曲')
+})
+
+test('38g(D169)：上锁不取消已经在飞的开播——38e 的加载窗口语义原样（43s 的次序是先选中、再进 handleStart 上锁）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([track('a'), slow.track])
+
+  jb.play('slow') // 加载还在飞
+  jb.setSelectionLocked(true) // 紧接着进游玩
+  assert.equal(host.elements.length, 0, '前置：加载还没完成，元素还没建')
+
+  slow.finish()
+  await flush()
+
+  assert.equal(host.elements.length, 1, '锁不该取消这次开播')
+  assert.equal(jb.currentTrack?.id, 'slow')
+  assert.equal(host.elements.at(-1)!.playCalls, 1, '加载完成后照常 play()')
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('38g(D169)：解锁之后 next() 恢复换曲', async () => {
+  const { jb } = await sequentialPlaying('a')
+  jb.setSelectionLocked(true)
+  jb.next()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'a')
+
+  jb.setSelectionLocked(false)
+  jb.next()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'b')
+})
+
+test('38g：两把锁在快照里，且只在值变化时通知订阅者（浮层靠订阅实时收起 / 恢复队列）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  const seen: Array<{ selectionLocked: boolean; trackControlAllowed: boolean }> = []
+  const unsub = jb.subscribe((snap) => seen.push({ selectionLocked: snap.selectionLocked, trackControlAllowed: snap.trackControlAllowed }))
+
+  const before = jb.getSnapshot()
+  assert.deepEqual([before.selectionLocked, before.trackControlAllowed], [false, true], '默认：没锁、允许控制音轨')
+
+  jb.setSelectionLocked(true)
+  jb.setSelectionLocked(true) // 同值不重复通知
+  jb.setTrackControlAllowed(false)
+  jb.setTrackControlAllowed(false)
+  jb.setSelectionLocked(false)
+  unsub()
+
+  assert.deepEqual(seen, [
+    { selectionLocked: true, trackControlAllowed: true },
+    { selectionLocked: true, trackControlAllowed: false },
+    { selectionLocked: false, trackControlAllowed: false },
+  ])
+})
+
+test('38g(D178)：不允许控制音轨时，用户发起的暂停与切换被忽略（官方 MusicController.cs:200、:214）', async () => {
+  const { jb } = await sequentialPlaying('a')
+  jb.setTrackControlAllowed(false)
+
+  jb.pause(true)
+  assert.equal(jb.getSnapshot().playing, true, '暂停按钮在这段时间里不生效')
+
+  jb.togglePlayPause() // 还在播 → 暂停那一支
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('38g(D178)：不允许控制音轨时用户发起的恢复被忽略且不留 userPauseRequested；App 自己发起的暂停照常生效', async () => {
+  const { jb } = await sequentialPlaying('a')
+
+  jb.setTrackControlAllowed(false)
+  jb.togglePlayPause() // 还在播 → 暂停那一支被忽略
+  assert.equal(jb.getSnapshot().playing, true)
+
+  jb.pause(true) // 同样被忽略
+  assert.equal(jb.getSnapshot().playing, true)
+
+  jb.pause() // App.svelte 的 handleStart：系统让位，不读 AllowTrackControl
+  assert.equal(jb.getSnapshot().playing, false, '壳层自己发起的暂停照常生效')
+
+  jb.resume(true) // 窗口里的用户恢复 → 忽略（官方 MusicController.cs:176）
+  await flush()
+  assert.equal(jb.getSnapshot().playing, false, '不允许控制音轨时用户的恢复不生效')
+
+  jb.setTrackControlAllowed(true) // 进结算页 / 离开锁定区间
+  jb.ensurePlaying() // 无参：非用户暂停 → 续播。被忽略的那几次都没有置 userPauseRequested
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('38g(D178)：不允许控制音轨时用户发起的 togglePlayPause() 恢复同样被忽略', async () => {
+  const { jb } = await sequentialPlaying('a')
+  jb.pause() // App 让位
+  jb.setTrackControlAllowed(false)
+
+  jb.togglePlayPause()
+  await flush()
+  assert.equal(jb.getSnapshot().playing, false, '窗口里点「播放」不出声')
+  assert.equal(jb.getSnapshot().startPending, false, '也没有发出开播请求')
+})
+
+test('38g(D178)：不允许控制音轨时，上一首、下一首、点选换曲同样不生效（官方 :244、:348 的条件都含 !AllowTrackControl）', async () => {
+  const { host, jb } = await sequentialPlaying('a')
+  const elementsBefore = host.elements.length
+
+  jb.setTrackControlAllowed(false) // 注意：只置了音轨控制锁，选中锁没动（#canChangeTrack 的第二个条件单独起作用）
+  jb.next()
+  jb.prev()
+  jb.play('c')
+  await flush()
+
+  assert.equal(jb.currentTrack?.id, 'a')
+  assert.equal(host.elements.length, elementsBefore)
+})
+
+test('38g：取租约 → 结算 → 回选歌页的整条序列（含 38e 让位与 43s 的 resume(true)）', async () => {
+  const { jb } = await sequentialPlaying('a')
+
+  jb.setSelectionLocked(true) // 进游玩
+  jb.setTrackControlAllowed(false)
+  jb.pause() // App 的让位
+  assert.equal(jb.getSnapshot().playing, false)
+
+  jb.setTrackControlAllowed(true) // 结算页：官方 ResultsScreen.cs:47
+  assert.equal(jb.getSnapshot().selectionLocked, true, '结算页选中仍然锁着')
+
+  jb.setSelectionLocked(false) // 离开：还租约
+  jb.resume(true) // SongSelect onMount 的续播（官方 OnResuming 的 Play(requestedByUser: true)）
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true, '离开结算页之后 resume(true) 必须生效')
+})

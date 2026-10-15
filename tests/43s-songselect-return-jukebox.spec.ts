@@ -1,7 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
-import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import {
   installJukeboxAudioProbe,
   installJukeboxLoadWindow,
@@ -11,22 +10,26 @@ import {
   widenJukeboxLoadWindow,
   type JukeboxAudioElementSeen,
 } from './helpers/jukeboxLoadWindow'
-import { playCirclesPreciselyUntilTimedIn, waitForGameplayPlaying } from './helpers/gameplayReady'
+import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
-import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
-
-interface TestSet {
-  readonly setId: number
-  readonly title: string
-  /** 音频秒数——两首不同，元素的 `duration` 就是它的身份。 */
-  readonly audioSeconds: number
-  /** 谱面里那一个物件的时间（毫秒）：比任何一次游玩前的等待都长；游玩由用例自己退出。 */
-  readonly lastObjectMs: number
-}
+import {
+  clickStart,
+  closeJukeboxPopover,
+  enterSongSelectFromMenu,
+  goToMenu,
+  importSets,
+  isSounding,
+  jukeboxNext,
+  leaveGameplay,
+  openJukeboxPopover,
+  playSingleCircleToResults,
+  rowOf,
+  type TestSet,
+} from './helpers/jukeboxFlow'
 
 const SET_A: TestSet = { setId: 843901, title: '43s 返回 甲', audioSeconds: 40, lastObjectMs: 30_000 }
 const SET_B: TestSet = { setId: 843902, title: '43s 返回 乙', audioSeconds: 50, lastObjectMs: 30_000 }
+const SETS_AB: readonly TestSet[] = [SET_A, SET_B]
 /** ⑧ 用：只有一个物件、在 1.5 s，精确点一下就打完。 */
 const SET_RESULTS: TestSet = { setId: 843903, title: '43s 结算 甲', audioSeconds: 40, lastObjectMs: 1_500 }
 
@@ -70,82 +73,13 @@ async function snapshot(page: Page): Promise<ElementSeen[]> {
   })
 }
 
-/** 持有 blob（没被释放）、`play()` 过、此刻没暂停——「正在出声」。 */
-const isSounding = (e: ElementSeen): boolean => e.src !== null && e.playCalls >= 1 && !e.paused
-
 const soundingWhose = (all: readonly ElementSeen[]): Whose[] => all.filter(isSounding).map((e) => e.whose)
-
-async function importSets(page: Page, sets: readonly TestSet[] = [SET_A, SET_B]): Promise<Locator> {
-  await page.getByTestId('osz-file-input').setInputFiles(
-    sets.map((s) => ({
-      name: `43s-return-${s.setId}.osz`,
-      mimeType: 'application/octet-stream',
-      buffer: buildMenuTestOsz(
-        { 'return.osu': buildMenuTestOsu({ setId: s.setId, title: s.title, version: 'Normal', previewTimeMs: 0, lastObjectTimeMs: s.lastObjectMs }) },
-        toneWav(s.audioSeconds),
-      ),
-    })),
-  )
-  const rows = page.getByTestId('beatmap-row')
-  await expect(rows).toHaveCount(sets.length, { timeout: 15_000 })
-  return rows
-}
-
-const rowOf = (rows: Locator, set: TestSet): Locator => rows.filter({ hasText: set.title })
 
 /** 此刻出声的元素恰好一个，且是 `set` 的。导入时自动选中的行可能先开过播，所以轮询到只剩 `set` 的那一个。 */
 async function expectOnlySounding(page: Page, set: TestSet, message: string): Promise<void> {
   await expect
     .poll(async () => (await snapshot(page)).filter(isSounding).map((e) => Math.round(e.durationS)), { message, timeout: 10_000 })
     .toEqual([set.audioSeconds])
-}
-
-async function openJukeboxPopover(page: Page): Promise<Locator> {
-  const popover = page.getByTestId('jukebox-popover')
-  if (!(await popover.isVisible())) await page.getByTestId('toolbar-jukebox-toggle').click()
-  await expect(popover).toBeVisible()
-  return popover
-}
-
-/** 收起浮层。浮层开着时点它外面只会关浮层、行的点击收不到（`Toolbar.svelte` 的 `handleClickCapture`），所以进游玩 / 点 logo 前先收。 */
-async function closeJukeboxPopover(page: Page): Promise<void> {
-  const popover = page.getByTestId('jukebox-popover')
-  if (await popover.isVisible()) await page.getByTestId('toolbar-jukebox-toggle').click()
-  await expect(popover).toBeHidden()
-}
-
-/** 点唱机浮层「下一首」。只有两首，一定落在另一首上；选歌页开着时选中跟过去（`syncSelectedFromJukebox`）。 */
-async function jukeboxNext(page: Page, expectedTitle: string): Promise<void> {
-  const popover = await openJukeboxPopover(page)
-  await popover.getByTestId('jukebox-next').click()
-  await expect(popover.getByTestId('jukebox-current-title')).toHaveText(expectedTitle)
-}
-
-async function clickStart(page: Page, rows: Locator, set: TestSet): Promise<void> {
-  await rowOf(rows, set).getByTestId('start-difficulty').click()
-  await expect(page.getByTestId('gameplay')).toBeAttached({ timeout: 15_000 })
-}
-
-/** 游玩 Escape → 暂停菜单 → 退出，回到选歌页（`App.svelte` 的 `handleBackToSelect`）。返回回到选歌页的时刻（Node 钟，只用来打日志）。 */
-async function leaveGameplay(page: Page): Promise<number> {
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('pause-menu')).toBeVisible()
-  await page.getByTestId('pause-quit').click()
-  await expect(page.getByTestId('song-select')).toBeVisible()
-  return Date.now()
-}
-
-/** 工具栏「主菜单」→ 主菜单。 */
-async function goToMenu(page: Page): Promise<void> {
-  await page.getByTestId('toolbar-home').click()
-  await expect(page.getByTestId('main-menu')).toBeVisible()
-}
-
-/** 主菜单 → 点 logo 展开 → 「开始游玩」→ 选歌页（`App.svelte` 的 `handleMenuPlay`）。 */
-async function enterSongSelectFromMenu(page: Page): Promise<void> {
-  await page.getByTestId('menu-logo').click()
-  await page.getByTestId('menu-button-play').click()
-  await expect(page.getByTestId('song-select')).toBeVisible()
 }
 
 /**
@@ -193,7 +127,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxAudioProbe)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     // 前置：甲在播 → 点唱机「下一首」换到乙并在播 → 点甲那一行的「开始」进游玩。
     await rowOf(rows, SET_A).click()
@@ -222,7 +156,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxLoadWindow)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     await rowOf(rows, SET_A).click()
     await expectOnlySounding(page, SET_A, '前置：甲稳定在播')
@@ -276,7 +210,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxAudioProbe)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     await rowOf(rows, SET_A).click()
     await expectOnlySounding(page, SET_A, '前置：甲稳定在播')
@@ -302,7 +236,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxAudioProbe)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     await rowOf(rows, SET_A).click()
     await expectOnlySounding(page, SET_A, '前置：甲稳定在播')
@@ -344,7 +278,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxAudioProbe)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     await rowOf(rows, SET_A).click()
     await expectOnlySounding(page, SET_A, '前置：甲稳定在播')
@@ -370,7 +304,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxAudioProbe)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     await rowOf(rows, SET_A).click()
     await expectOnlySounding(page, SET_A, '前置：甲稳定在播')
@@ -412,7 +346,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxAudioProbe)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     // 打一局甲再回来（`lastSelection` 非空：重新进入时选中恢复走 `selectRow()`，那条路径 `ensurePlaying(id)` 尊重用户暂停——
     // 所以「重开」只可能来自 `onMount` 的 'enter' 分支，不会被它掩盖）。
@@ -471,7 +405,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxAudioProbe)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     await rowOf(rows, SET_A).click()
     await expectOnlySounding(page, SET_A, '前置：甲稳定在播')
@@ -514,7 +448,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await page.addInitScript(installJukeboxAudioProbe)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
-    const rows = await importSets(page)
+    const rows = await importSets(page, SETS_AB)
 
     // 打一局甲（`lastSelection` = 甲）并回来，再回主菜单。
     await rowOf(rows, SET_A).click()
@@ -588,18 +522,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await clickStart(page, rows, SET_RESULTS)
     await waitForGameplayPlaying(page)
     // 精确点一下那个圆（与 `gameplay-osu-tracer.spec.ts` 同一个共用实现：`playCirclesPreciselyUntilTimedIn`）。
-    const stageBox = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-      const rect = el.getBoundingClientRect()
-      return { width: el.clientWidth, height: el.clientHeight, left: rect.left, top: rect.top }
-    })
-    const canvas = createOsuPlayfieldTransform(stageBox.width, stageBox.height).toCanvas(100, 100)
-    await playCirclesPreciselyUntilTimedIn(
-      page,
-      [{ kind: 'click', clientX: stageBox.left + canvas.x, clientY: stageBox.top + canvas.y, timeMs: SET_RESULTS.lastObjectMs }],
-      testInfo,
-      { maxOvershootMs: odToHitWindows(5).great - 15 },
-    )
+    await playSingleCircleToResults(page, testInfo, SET_RESULTS.lastObjectMs)
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 15_000 })
     const restarts = testInfo.annotations.filter((a) => a.type === 'precise-click-attempt-invalid').length
     console.log(`[43s ⑧] 结算页出现（精确点击重开 ${restarts} 次）`)

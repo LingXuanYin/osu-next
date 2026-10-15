@@ -118,6 +118,14 @@ export interface JukeboxSnapshot {
   /** 官方 `MusicController.IsPlaying`（`:120` `CurrentTrack.IsRunning`）：有元素、且 `play()` 已经兑现。 */
   readonly playing: boolean
   readonly startPending: boolean
+  /** 38g（DEBTS D169）：全局选中被锁——官方 `beatmap.Disabled`（`PlayerLoader.cs:61`、`ResultsScreen.cs:45` 的
+   *  `DisallowExternalBeatmapRulesetChanges` 取的租约，`OsuScreenDependencies.cs:32` `BeginLease`）。真 = 上一首、下一首、
+   *  点选队列项都不换曲。只有 `App.svelte` 在游玩与结算期间置真，见 `setSelectionLocked()`。 */
+  readonly selectionLocked: boolean
+  /** 38g（DEBTS D178）：允许用户控制音轨——官方 `MusicController.AllowTrackControl`（`MusicController.cs:51`，屏幕经
+   *  `AllowGlobalTrackControl` 设置：`PlayerLoader.cs:63` false、`Player` 不声明沿用 false、`ResultsScreen.cs:47` true）。
+   *  假 = 用户发起的播放、暂停、切换，以及上一首、下一首都无效。只有 `App.svelte` 置值，见 `setTrackControlAllowed()`。 */
+  readonly trackControlAllowed: boolean
 }
 
 type Listener = (snapshot: JukeboxSnapshot) => void
@@ -274,6 +282,11 @@ export class JukeboxPlayer {
    *  看到意图为假就放弃——用户的 resume 丢了。不需要 `pause()` 参与也会这样（旧请求因自动播放被拒，期间有人
    *  `resume()`），所以只在 `pause()` 里递增不够。 */
   #playEpoch = 0
+  /** 38g（DEBTS D169）：官方全局选中的租约（`beatmap.Disabled`）。默认假；只有壳层（`App.svelte`）经 `setSelectionLocked()`
+   *  置值。**不取消已在飞的开播**：锁只拦新的选中与换曲，38e 的 `#pendingLoad` 语义原样（43s 的次序是先选中、再进 `handleStart`）。 */
+  #selectionLocked = false
+  /** 38g（DEBTS D178）：官方 `MusicController.AllowTrackControl`。默认真；只有壳层经 `setTrackControlAllowed()` 置值。 */
+  #trackControlAllowed = true
 
   private readonly listeners = new Set<Listener>()
 
@@ -294,7 +307,51 @@ export class JukeboxPlayer {
       currentIndex: this.#currentPos < 0 ? -1 : (this.#order[this.#currentPos] ?? -1),
       playing: this.#playing,
       startPending: this.#pendingLoad === 'play' || this.#confirming,
+      selectionLocked: this.#selectionLocked,
+      trackControlAllowed: this.#trackControlAllowed,
     }
+  }
+
+  get selectionLocked(): boolean {
+    return this.#selectionLocked
+  }
+
+  get trackControlAllowed(): boolean {
+    return this.#trackControlAllowed
+  }
+
+  /** 38g（DEBTS D169）：上锁 / 解锁全局选中，对应官方屏幕租约的取与还（`OsuScreenDependencies.cs:32` 取，
+   *  `LeasedBindable.cs:104-118` 还；`ScreenStack.cs:68`、`:353` 在屏幕退出时归还）。
+   *
+   *  锁住时，换曲类入口一律**静默忽略**：`play(id)`、`next()`、`prev()`（连「播过 5 s 就重播当前」的 seek 一起挡，官方
+   *  `MusicController.cs:244-245` 在 `:249-253` 之前返回）、`ensurePlaying(新 id)`。官方的失败语义同样是不抛、不记日志、
+   *  返回 false / `None`（`MusicController.cs:244-245`、`:348-349`；`MusicKeyBindingHandler.cs:48`、`:56`），调用方
+   *  （以后的 38f 热键处理器）自己读 `selectionLocked` 决定要不要弹提示。
+   *
+   *  不挡：`pause()`、`resume()`、`togglePlayPause()`、`ensurePlaying()` 无参 / 同一首、`toggleShuffle()`、`setQueue()`、
+   *  `replaceQueueEntry()`——官方这些都不看 `beatmap.Disabled`（播放 / 暂停另看 `AllowTrackControl`，见 `setTrackControlAllowed()`）。
+   *  值变化时 `#emit()`，浮层据此实时收起 / 恢复队列。 */
+  setSelectionLocked(locked: boolean): void {
+    if (this.#selectionLocked === locked) return
+    this.#selectionLocked = locked
+    this.#emit()
+  }
+
+  /** 38g（DEBTS D178）：置官方 `AllowTrackControl`（`OsuScreen.cs:231-232` 在进入屏幕时应用，`:200-212` 在恢复时还原）。
+   *
+   *  为假时：用户发起的 `pause(true)`、`resume(true)`、`togglePlayPause()` 静默忽略（官方 `MusicController.cs:176`、`:200`、
+   *  `:214`），上一首、下一首、点选换曲同样不生效（`:244`、`:348`）。**屏幕自己发起的不拦**：`pause()`、`resume()`、
+   *  `ensurePlaying()` 默认参数 `requestedByUser = false`，对应官方 `Play(requestedByUser: false)` / `Stop(false)`
+   *  不读 `AllowTrackControl`（`:176`、`:200` 的条件都带 `requestedByUser &&`）——`App.svelte` 进游玩让位的 `pause()` 照常生效。 */
+  setTrackControlAllowed(allowed: boolean): void {
+    if (this.#trackControlAllowed === allowed) return
+    this.#trackControlAllowed = allowed
+    this.#emit()
+  }
+
+  /** 官方 `beatmap.Disabled || !AllowTrackControl`（`MusicController.cs:244`、`:348`）：换曲类入口的统一前置条件。 */
+  #canChangeTrack(): boolean {
+    return !this.#selectionLocked && this.#trackControlAllowed
   }
 
   subscribe(listener: Listener): () => void {
@@ -656,6 +713,9 @@ export class JukeboxPlayer {
    *  `UserPauseRequested`——见该字段头注释的默认参数分析）。用户显式点选一首曲目视为一轮的
    *  新起点——`#roundSteps` 归零，不与「点选之前恰好走到哪一步」纠缠。 */
   #selectAndStart(trackId: string): boolean {
+    // 38g：官方选歌页设全局选中（`SongSelect.cs:545-563` `Beatmap.Value = …`）在租约期间被禁用。`play(id)` 在入口就返回，
+    // 走到这里的只有 `ensurePlaying(新 id)`。
+    if (this.#selectionLocked) return false
     const queueIndex = this.#queue.findIndex((t) => t.id === trackId)
     if (queueIndex < 0) return false
     const orderPos = this.#order.indexOf(queueIndex)
@@ -674,6 +734,8 @@ export class JukeboxPlayer {
    *  标记而拒绝之后的自动续播。选歌页的 `selectRow()`**不**调这个方法——它调的是下面语义更贴切
    *  的 `ensurePlaying()`，见其头注释与核实方证伪第二轮 #1/#3。 */
   play(trackId: string): void {
+    // 38g：必须在清 `#userPauseRequested` **之前**返回——被忽略的点选不是一次生效的「用户显式要播」。
+    if (!this.#canChangeTrack()) return
     this.#userPauseRequested = false
     this.#selectAndStart(trackId)
   }
@@ -688,6 +750,8 @@ export class JukeboxPlayer {
    *  误置真而永远不自动恢复。`JukeboxPopover.svelte` 的暂停按钮走 `togglePlayPause()`，那里传
    *  `true`。 */
   pause(requestedByUser = false): void {
+    // 38g（D178）：官方 `Stop(requestedByUser)`：不允许控制音轨时用户发起的暂停直接返回（`MusicController.cs:200-201`）。
+    if (requestedByUser && !this.#trackControlAllowed) return
     if (requestedByUser) this.#userPauseRequested = true
     // 38e：加载窗口里还没有元素可 pause()——把意图记下来，加载完成后建好元素但不播（见 `#pendingLoad`）。
     // 用户暂停与系统让位都算：两者都是「现在不要响」，区别只在 `#userPauseRequested`，由上一行单独处理。
@@ -707,6 +771,8 @@ export class JukeboxPlayer {
    *  "旧曲目、继续播放"分支调用这个方法时用默认参数 `false`——对应 `ensurePlayingSelected()` 里
    *  `music.Play(isNewTrack)` 同样不传 `requestedByUser` 这件事。 */
   resume(requestedByUser = false): void {
+    // 38g（D178）：官方 `Play(requestedByUser: true)`：不允许控制音轨时直接返回（`MusicController.cs:176-177`）。
+    if (requestedByUser && !this.#trackControlAllowed) return
     if (requestedByUser) this.#userPauseRequested = false
     if (this.#pendingLoad !== null) {
       // 38e：加载还在飞（此时必然没有元素）——只把意图翻回「加载完成后播」，不重新 `#startTrack`：
@@ -750,6 +816,8 @@ export class JukeboxPlayer {
   }
 
   togglePlayPause(): void {
+    // 38g（D178）：官方 `TogglePause()` 第一行（`MusicController.cs:214-215`）。
+    if (!this.#trackControlAllowed) return
     // 用户点这个按钮永远是显式意图——两个分支都传 `requestedByUser: true`（官方 `TogglePause()`：
     // `Stop(true)` / `Play(requestedByUser: true)`）。
     if (this.#playing) this.pause(true)
@@ -797,6 +865,7 @@ export class JukeboxPlayer {
   }
 
   #step(direction: 1 | -1): void {
+    if (!this.#canChangeTrack()) return // 38g：官方 `next()` 的 `:348`（`prev()` 的 `:244` 在 `prev()` 入口另挡）
     if (this.#queue.length === 0) return
     // 洗牌模式下，走满一轮才重新洗牌——不是数组下标碰到 0/length-1 边界就洗，理由见
     // `stepOrderPosition` 头注释与 `jukebox.test.mts`「toggleShuffle 开启后…覆盖整个队列不重复」
@@ -867,6 +936,8 @@ export class JukeboxPlayer {
    *  `Restart()` 才 `Seek(RestartPoint)`），`prev()` 走的是 `SeekTo` 这条路径，与
    *  `RestartPoint`/预览起点无关。这里同样 seek 回字面 `0`，不是 `#currentStartSeconds`。 */
   prev(): void {
+    // 38g：官方 `prev()` 第一行（`MusicController.cs:244-245`）早于「播过 5 s 就重播」的 seek（`:249-253`），所以重播也一并挡。
+    if (!this.#canChangeTrack()) return
     if (this.#element && this.currentTimeMs() >= JukeboxPlayer.RESTART_CUTOFF_MS) {
       this.#element.currentTime = 0
       this.#emit()
