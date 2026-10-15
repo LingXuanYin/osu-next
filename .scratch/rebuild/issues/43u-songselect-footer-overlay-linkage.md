@@ -34,4 +34,16 @@
    - `tests/43j-*.spec.ts`；
    - `tests/43s-songselect-return-jukebox.spec.ts`。
    - 基线用改动前的副本跑同一批，逐文件对照通过数。
-5. `npm run check` 退出 0。关票时核销 D172、D173、D174。
+5. `npm run check` 退出 0。关票时核销 D172、D173、D174，以及 D182、D183（2026-10-16 追加，见文末「范围追加」）。
+
+## 范围追加（2026-10-16，leader 审 43l 第一阶段时，DEBTS D182、D183）
+
+- **D182：Backspace 清空已选的 mod。**
+  - 官方的 `GlobalAction.DeselectAllMods`（`GlobalActionContainer.cs:216`）要同时满足两个条件：Mods 搜索框没有焦点，定制区是收起的。满足时触发页脚的「全部取消」（`ModSelectOverlay.cs:601-610`）。
+  - 本站 `src/settings/keybinds.ts:343` 只登记了这个动作，没有接线。
+- **D183：Mods 搜索框改成官方的语义。**
+  - 搜索框常显（`ModSelectOverlay.cs:189-193`）。`ModSelectTextSearchStartsActive` 只决定打开时聚不聚焦；43l 已经按这个设置做了打开时聚焦，见 43l 票面「裁定（审第一阶段报告后）」第 6 条。
+  - 有搜索词时，第一个匹配项被预选并加描边（`:262-280`，`ModPanel.cs:62-75`）。
+  - Enter：有搜索词时切换预选的 mod 并全选搜索词；没有搜索词时关闭浮层（`:612-631`）。
+  - 本站的「隐藏搜索 / 搜索 mod」按钮是归档时期留下的，官方没有。拿掉它时，改 43d `:282-285` 依赖它的那段，按「原值 → 新值 + 理由」写。
+- 验收照本票原有的条件：每一项都要有端到端用例和拔线变异。
