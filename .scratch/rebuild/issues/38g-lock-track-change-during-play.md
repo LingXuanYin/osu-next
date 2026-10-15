@@ -33,3 +33,46 @@
 ## 端口块
 
 **42050–42059**（`node tools/local/e2e.mjs 38g 42050 --gpu tests/<spec>`）。
+
+## 裁定（2026-10-15，leader，审第一阶段报告后）
+
+本节优先于上文与它冲突的写法。第一阶段只读、不改文件，报告是实现方的回复文本，正式报告由 leader 关票时落盘。
+
+1. **认可第一阶段的设计。** 包括：
+   - 规则表：`Player` 本身不声明租约，与 PlayerLoader 共用一份。leader 用 `git show` 核过，`Player.cs` 里 0 处声明。结算页也沿用同一份租约。
+   - 锁放在点唱机层，用一个布尔，只有 `App` 持有。
+   - 取锁：`handleStart` / `handleWatch` 一进入就取，在 `screen = play` 之前再取一次。
+   - 还锁：`handleBackToSelect` 在 await 之后、赋值之前还；`handleToolbarHome` 在赋值之前还。
+   - 守卫加在 `play(id)` 第一行、`prev()` 第一行（连重播 seek 一起挡）、`#step`、`#selectAndStart`。
+   - 不取消在飞的开播，38e 的语义不变。
+   - 锁定时 `play(id)` 静默忽略。
+2. **列表照官方锁定时收起（方案 B）。**
+   - 官方 `NowPlayingOverlay.cs:414-426` 的 `updateEnabledStates`：只要「选中被锁」或「不允许控制音轨」有一个成立，就收起播放列表（`:419-420`），同时禁用上一首、下一首和列表按钮（`:422-424`）。
+   - 「列表还在、整排禁用」在官方不会出现，所以不用方案 A。
+   - 本站浮层没有列表开关，锁定时不渲染队列区。
+   - 端到端断言 `jukebox-queue-item` 数量为 0，解锁后列表回来。浮层高度会变，这是官方结构的结果。
+3. **并入本票（DEBTS D178）：照官方锁住用户的播放 / 暂停。**
+   - 官方：
+     - `PlayerLoader.cs:63` 声明 `AllowGlobalTrackControl => false`；`Player` 不声明，沿用 false；`ResultsScreen.cs:47` 恢复为 true。
+     - 不允许时，`MusicController` 对用户发起的播放、暂停、切换直接返回（`:176`、`:200`、`:214`），对屏幕自己发起的不拦。
+     - 播放按钮禁用（`NowPlayingOverlay.cs:425`）。
+   - 本站：在 `handleStart` / `handleWatch` 等皮肤恢复的窗口里（最长 3 s），工具栏还看得见，浮层的播放 / 暂停照常能用，用户一点恢复播放就会与游玩叠音。
+   - 做法：
+     - 点唱机层加第二个布尔「允许控制音轨」，默认 true，只有 `App` 持有。
+     - 为 false 时，用户发起的 `resume(true)`、`pause(true)`、`togglePlayPause()` 静默忽略；`App` 自己的 `pause()` 照常生效。
+     - 时间线：进入 `handleStart` / `handleWatch` 置 false，进入结算页（`handleFinish`）置 true，离开（`handleBackToSelect` / `handleToolbarHome`）置 true。
+     - 浮层：「允许控制音轨」为 false 时禁用播放 / 暂停，并把这一条并进第 2 条「收起列表、禁用上一首下一首」的条件。
+     - 选歌页 `onMount` 里的 `resume(true)` 发生在离开时置 true 之后。照官方 `OnResuming` 的顺序，不受影响；用 43s 的用例 ② ⑧ 守住。
+   - 端到端：
+     - 用例 T4 的窗口里，断言播放 / 暂停也是禁用的，且点了不出声。
+     - 结算页上播放 / 暂停可用，T1 已覆盖。
+   - 单测：允许为 false 时，用户发起的恢复不生效，`App` 发起的暂停照常生效。
+   - 变异：去掉这道守卫，以上必须红。
+4. **D179 → 38f：音乐热键。** `keybinds.ts:354-356` 登记了 `musicPrev` / `musicNext` / `musicPlay`，全仓没有消费者，本票不做。38f 的处理器要读本票落在点唱机层的两把锁，照官方 `MusicKeyBindingHandler.cs:34-68` 实现。
+5. **共用的测试小工具。**
+   - 43s spec 里的 `importSets`、`openJukeboxPopover` 等函数，允许挪进 `tests/helpers/` 新文件，并让 `tests/43s-songselect-return-jukebox.spec.ts` 改为导入它们。只挪不改行为，同一份逻辑只留一处，不在新 spec 里重新声明一份。
+   - 43s spec 本来就在回归清单里，挪完要照常绿。
+6. **第二阶段排在 19c 之后，由 leader 放行。**
+   - 放行时 43j、19c 都已提交，工作树里只剩本票的改动。
+   - 基线用 `mut-copy` 副本，把本票的文件还原成 HEAD；终稿用工作树。
+   - 视觉循环（浮层的锁定态）至少 3 轮，leader 亲眼看 PNG。
