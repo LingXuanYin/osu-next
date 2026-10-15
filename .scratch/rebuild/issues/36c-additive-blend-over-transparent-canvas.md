@@ -28,3 +28,7 @@
    （19e 若用「隐藏 DOM 背衬」或「合成项模型」规避了本偏差，本票须相应更新它：合成项模型在本票修复后应删除）。
 3. 视觉 ≥3 轮（亮背景图 + 低 dim 的谱面，看发光是否叠加而非遮盖），预测先落盘。
 4. `npm run check` 退出 0。
+
+## 定序（2026-10-16，leader）
+
+本票先于 19f。理由：官方 Argon 的 catch 外观大量使用加法混合，例如 `osu.Game.Rulesets.Catch/Skinning/Argon/ArgonFruitPiece.cs:51,62,72,84`、`ArgonDropletPiece.cs:56,66,81`、`ArgonBananaPiece.cs:45,53,63` 都是 `BlendingParameters.Additive`。19f 的视觉验证要建立在正确的加法合成上，否则就得在本票修好之后重做一遍。
