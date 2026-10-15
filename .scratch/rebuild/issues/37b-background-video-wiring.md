@@ -69,3 +69,13 @@
 
 - 故事 444 的「故事板/视频合并开关」是 37b 原有的第 4 条，**本条不加第二个开关**（官方就是一个键）。
 - 故事 443 的 break 开关是**另一个**设置键（`LightenDuringBreaks`），与 444 的不是同一个——两条官方出处分别在 `UserDimContainer.cs:52` 与 37b 票面第 4 条。
+
+## 范围订正（2026-10-16，leader，随 36c 定方向）
+
+36c 已定为方案 (b)：游玩背景与故事板改由 Pixi 画进同一个帧缓冲，`BackgroundLayer.svelte` 和 `StoryboardView.svelte` 会被删掉。见 36c 票面「裁定（2026-10-16，leader，审 1b 后）」。
+
+- 本票排在 36c 之后。
+- 视频照官方挂在故事板的 `Video` 层，不放进背景层，所以不受背景模糊的影响。出处：`osu.Game/Beatmaps/Formats/LegacyStoryboardDecoder.cs:150`、`osu.Game/Storyboards/Drawables/DrawableStoryboardVideo.cs:25-72`。
+- 36c 会留下这一层的空槽和接口。本票在上面接 `VideoSource`，复用 `backgroundVisuals.ts` 里的漂移校正纯函数，并补上随游戏速率设置 `playbackRate`。
+- 上面验收里提到的 `gameplay-background-video` 等 DOM 断言，改为读 36c 提供的状态钩子和画布像素。
+- dim 与 blur 的设置项（故事 441、442）接到 36c 的背景模块上，不再接 `BackgroundLayer` 的属性。

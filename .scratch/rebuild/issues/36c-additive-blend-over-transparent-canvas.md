@@ -80,3 +80,68 @@
 6. **19e**：认可方案 A，保留隐藏，只改注释。如果最终选 (b)，隐藏方式跟着改，在 1b 里写清楚。
 
 7. **低 dim 在产品里没有入口**（D155 → 37b）：视觉循环用 CSS 覆盖 `.dim-overlay` 来模拟，报告里照实标注。如果选 (b)，改为用测试钩子设置 Pixi 里的 dim。
+
+## 裁定（2026-10-16，leader，审 1b 后）：方向定为 (b)
+
+1b 报告全文在 [`36c-evidence/phase1b-design.md`](../lane-reports-2026-10-01/36c-evidence/phase1b-design.md)。
+
+leader 回源头核过的出处：
+- 官方：`DrawableStoryboardSprite.cs:89`（`if (Alpha > 1) Alpha %= 1`）、`LegacyStoryboardDecoder.cs:150`（视频加进故事板的 `Video` 层）、`DrawableStoryboardLayer.cs:29`（`Masking = layer.Masking`）、`StoryboardLayer.cs:23`（`masking = true` 默认）。
+- 框架：`osu.Framework/Resources/Shaders/sh_Blur.fs` 与 `osu.Framework/Utils/Blur.cs`。框架是 MIT 许可，`THIRD-PARTY-NOTICES.md:18,21` 已经列出。
+- 本仓：`src/storyboard/StoryboardView.svelte:178`（容器上的 `filter: brightness()`）与 `:228`（`plus-lighter`），以及 `src/modes/registry.ts:45`（`createModeRenderer` 收的是 `Container`）。
+
+1. **方向：(b) 单一帧缓冲。**
+   - 背景图（含 dim 与模糊）和故事板全部图层，都画进游玩的 Pixi 画布。
+   - 画布改为不透明：去掉 `backgroundAlpha: 0`，WebGL 上下文随之是 `alpha: false`。
+   - HUD、暂停菜单、恢复门、错误条留在 DOM 里，它们是普通混合，盖在不透明画布上的结果与官方相同（1b §1.2）。
+   - 依据见上一节裁定，以及 1b 报告的 §1 和 §7。
+   - **(a) 不做，也不当过渡方案。G0 取消。** G0 只是用来判断 (a) 能不能当过渡；方向已定，就不需要了。
+   - D20 的原裁定「不输出 RGB>A」继续成立，(b) 也遵守它。关票时，D20 现状栏改写为「由 36c 从结构上解决」，D64 核销。
+
+2. **1b 的五个问题。**
+   1. **alpha 超过 1**：照官方 `α %= 1`（`DrawableStoryboardSprite.cs:89`，动画同理）。这是数值 parity。按「原值 → 新值 + 理由」写进报告，配单测。
+   2. **层遮罩并入本票。** 普通层裁到故事板画布矩形内，`Video` 层不遮。
+   3. **模糊用 B1**：移植 `sh_Blur.fs`、`Blur.KernelSize`、`Background.calculateBlurDownscale`，移植文件的头部注明出处与版本。
+   4. **加载期背景**：提前初始化 Pixi，不做 DOM 占位。
+      - 取消路径必须同步销毁。
+      - 新增用例断言：加载期背景可见，不出现纯黑帧。
+   5. **视频**：官方视频是故事板 `Video` 层里的元素，不属于背景，所以不受背景模糊影响。
+      - 本票只留 `Video` 层的空槽和接口。
+      - D99 仍归 37b，37b 票面已追加「范围订正」。
+
+3. **1b §4.1 的预测可以证伪。** 预测内容：HEAD 上故事板的加法精灵被 `filter: brightness()` 建的隔离组吃掉，加不到背景上。
+   - 第二阶段把这条用例放在第一个，先在 HEAD 上跑。
+   - 不红就报回来，不要改写预测去迁就结果。
+
+4. **分两段做，同一个实现方。**
+   - **2a（现在开始）：不开浏览器，不碰工作树。**
+     - 为什么不碰工作树：43l 还占着它，它的 `npm run check` 会扫 `src/**`。
+     - 在 HEAD 的副本里做：`git archive HEAD index.html src public svelte.config.js tsconfig.json tsconfig.app.json tsconfig.node.json tsconfig.tests.json | tar -x -C .tmp/36c-wt`。副本在 `.tmp/` 下，依赖经上级目录的 `node_modules` 解析。
+     - 只新建文件，放在新目录里：
+       - **背景模块**：模糊滤镜、核与降采样的移植、dim 与过渡、背景图与渐变兜底、状态钩子；
+       - **故事板 Pixi 渲染器**：精灵壳、层遮罩、`adjustOrigin`、alpha 规则、纹理生命周期、状态钩子。
+     - 两个模块各配 node 单测。在副本里跑全部单测、`tsc` 与 `svelte-check`，再写离线的模糊参照脚本，给出数值。
+     - 交付：
+       - 文件清单；
+       - 单测结果与单测变异结果；
+       - 2b 的接线计划，逐处写出 `Gameplay.svelte`、`PixiApp.ts` 的改法，以及 `createModeRenderer` 改收 `playfieldRoot` 的调用点。
+   - **2b：43l 关票后由 leader 放行。**
+     - 把 2a 的新文件拷进工作树，完成接线。
+     - 删掉 `BackgroundLayer.svelte`、`StoryboardView.svelte`，以及 `src/storyboard/index.ts` 里的导出。
+     - 改写 36b 的 5 条用例，去掉 19e 里的隐藏。
+     - 然后依次做：红绿、变异、回归、视觉循环、`npm run check`。
+
+5. **2b 的验收（现在就按它规划）。**
+   - **新用例**：按 1b §5 的 11 条。
+     - 每条先在 HEAD 上红，改后绿。对照用例不要求在 HEAD 上红，要标明是对照。
+     - 每条至少被一个变异打红。变异包括 1b §5 的 6 个，以及 2a 的单测变异。
+   - **19e**：去掉隐藏后，faint 单层的斜率应回到 1。原值见 D64：0.944–0.950。这是 D64 修好的直接证据。
+   - **回归**：1b §5 列的 14 个文件共 107 条，加上所有碰 `Gameplay.svelte` 的 spec。基线和终稿逐文件对照通过数。
+   - **性能**：用合成的故事板夹具，5000 与 2 万个元素各一份，在 `--gpu` 下实测帧时间，写明渲染后端。超出预算就改成「活跃集合加池」。
+   - **视觉循环**：至少 3 轮，预测先落盘，leader 亲眼看 PNG。覆盖三种场景：
+     - 亮背景配低 dim，dim 用钩子设置；
+     - 带故事板的谱面；
+     - 三档模糊。
+   - `npm run check` 退出 0。
+
+6. **37b 排在本票之后。** 背景和视频以后由 Pixi 画。
