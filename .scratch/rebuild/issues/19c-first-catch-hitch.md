@@ -39,3 +39,54 @@
 ## 对账（2026-10-07）
 
 「排在 24e 关票之后」已满足：24e 于 2026-10-01 关闭（`299976c`）。诊断已完成（`2157691`），现为修复票。所有者 2026-10-07 目标：排在 24f 之后。
+
+## 裁定（2026-10-15，leader，审第一阶段报告后）
+
+本节优先于上文与它冲突的写法。第一阶段只读、不改文件，报告是实现方的回复文本，正式报告由 leader 关票时落盘。
+
+1. **认可第一阶段的设计。** 包括四部分：
+   - 规则表；
+   - 机制测量方案：A/B 矩阵四格加补充格；`decodeAudioData`、`start()`、建节点、longtask、rAF 五路探针；归因规则事前写死；
+   - 修法设计：复用 24f 的预热写法；枚举 `#resolve` 的输入，不另写一套查找；用 `Promise.all` 并进起播前最后一个 `await`；
+   - 本机复现不了时的预案：症状写 PARTIAL，契约断言照常。
+
+   leader 回源头核过三处：
+   - 官方是 `Playfield.preloadSamples`（`osu.Game/Rulesets/UI/Playfield.cs:308-319`，注释「prepare sample pools ahead of time so we're not initialising at runtime」）。上文「对齐官方在 load 阶段加载 SkinnableSound 采样」改读为这一处。
+   - 本机上下文采样率是 44100：`24f-evidence/phase2-frame-gaps-cold.jsonl.txt` 的 18 条记录都是这个值。
+   - `playComboBreak` 不走缓存（`src/audio/SamplePlayer.ts:871-877`），每次断连都重新解码。
+
+   上文「8kHz 音轨会把打击音也降到 8kHz」不成立，不是第二个缺陷：
+   - `src/audio/AudioManager.ts:177` 建 `AudioContext` 时不传 `sampleRate`；
+   - 规范规定 `decodeAudioData` 把结果重采样到上下文采样率。
+
+   诊断里 C1 对 C2 同时改了采样率和内容，所以「音轨采样率是关键变量」还没有证明，由第二阶段的矩阵回答。
+2. **放行 `src/modes/**` 三处只改可见性的 `export`**：
+   - `TaikoRuleset.ts` 的 `deriveTaikoDrumSample`；
+   - `catch/convert.ts` 的 `toDropletSamples` 与 `bananaSamples`。
+
+   理由：枚举器直接导入它们，同一段逻辑只留一个出处，不复制。这三个函数只改可见性，不改逻辑。
+3. **预热等待先不设上限，先实测。**
+   - 两种情况都要测出预热耗时并写进报告：默认采样集合；大量谱面自带采样。
+   - 最坏情况超过 500 ms 时，先回来找 leader，不要自己设上限。500 ms 取自官方推送 Player 之前的固定延迟（`osu.Game/Screens/Play/PlayerLoader.cs:734`）。
+4. **`playComboBreak` 改走 `#cachedDecode`，并入本票。** 预热和断连共用同一份解码。
+5. **并入本票（DEBTS D176）：连击为 0 时 miss，官方不响断连音。**
+   - 官方：
+     - `ComboEffects.cs:41` 用 `BindValueChanged` 监听连击；
+     - miss 时 `ScoreProcessor.cs:251-252` 把 `Combo.Value` 设为 0；
+     - 连击本来就是 0 时值没有变化，`Bindable.cs:99` 直接返回，回调不触发，不响。
+   - 本站：`shouldPlayComboBreak`（`src/audio/sampleResolution.ts:161-163`）在 0 → 0 时，只要「总是播放首次断连」开着（默认开）就返回真。所以本局第一个判定是 miss 就会响一声断连音。
+   - 改法：断连要求此前连击 > 0，即连击真的变了。
+   - 单测：补 0 → 0 这一格（照「原值 → 新值 + 理由」）。
+   - 端到端：
+     - 第一个判定 miss 时没有断连音的 `start()`；
+     - 先命中一次再 miss，恰好响一次。
+     - 两条都要被拔线变异打红。
+   - 第一阶段报告的用例 9（「首个判定是 miss：断连音在起播前解码好」）随之改为「先命中再 miss」形态。
+6. **不登记的两件：**
+   - 「统一音轨采样率」：这是诊断时提过的备选修法，不是欠账。上下文采样率不随音轨（第 1 条），本票按测出的机制选修法。
+   - `PreviewPlayer.play` 没有生产调用方：`jukebox.ts:22-26` 写明了保留那次防御性 `stop()` 的理由。它不在游玩路径上，与本票无关。
+7. **故事板采样登记为 D177，交给 37c。**
+   - 现状：故事板采样在触发时才解码（`src/storyboard/audio.ts:115`）。
+   - 官方：故事板采样随故事板一起建成 drawable，并在加载时取样（`StoryboardSample.cs:36`、`DrawableStoryboardSample.cs:13`）。
+   - 处理：交给 37c，复用本票的预热写法，排在本票之后。
+8. **第二阶段排在 43j 第三阶段之后，由 leader 放行。** 放行之前不改任何受跟踪文件，原因是 43j 的终稿回归要从工作树构建。

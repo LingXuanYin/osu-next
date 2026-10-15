@@ -34,3 +34,12 @@
 - `src/screens/Gameplay.svelte` 排在 16b / 37b / 40 / 05c / 07b 之后串行。
 - **素材边界**：`UseSkinSprites` 用的皮肤素材来自用户导入的 `.osk`，不进仓库。
 - 夹具用的故事板必须是本仓自己造的合成故事板（**不得提交真实社区谱面**）。
+
+## 范围追加（2026-10-15，DEBTS D177，由 19c 第一阶段转来）
+
+故事板采样照官方在加载时取样，不在触发时才解码。现象与官方出处见 D177。
+
+- 复用 19c 落地的预热写法：起播前等完，失败时 `console.warn` 后照常起播。本票排在 19c 之后。
+- 规则表核实官方故事板采样的取样时刻（`StoryboardSample.cs:36`、`DrawableStoryboardSample.cs:13`、`SkinnableSound.cs`）。
+- 端到端：用一份在开局 1 秒内有采样的合成故事板，断言该采样的 `decodeAudioData` 在起播前完成；拔掉预热必须红。
+- 关票时核销 D177。
