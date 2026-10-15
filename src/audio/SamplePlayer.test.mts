@@ -2121,3 +2121,118 @@ test('playWhiffSamples: osu! 模式 + 玩家导入了旧版皮肤 → isLayered 
   const ctx = audio.context as unknown as FakeAudioContext
   assert.equal(ctx.decodedBuffers.length, 1, '官方这条静音只发生在 mania ruleset，osu! 的 layered 采样不受影响')
 })
+
+// ---------------------------------------------------------------------
+// 24f 号票：节拍器点击音 warm 之后同步起播（前瞻窗口下限的另一半，见 metronome.ts 文件头「24f 号票」）
+// ---------------------------------------------------------------------
+
+function trackCreatedSources(ctx: FakeAudioContext): FakeAudioBufferSourceNode[] {
+  const sources: FakeAudioBufferSourceNode[] = []
+  const originalCreateBufferSource = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const source = originalCreateBufferSource()
+    sources.push(source)
+    return source
+  }
+  return sources
+}
+
+test('24f：warmMetronomeClick 完成之后，playMetronomeClick 在调用当场同步 start(when)，不等任何微任务', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+  const sources = trackCreatedSources(ctx)
+
+  await player.warmMetronomeClick()
+  assert.equal(ctx.decodedBuffers.length, 1, '预热只解码一次')
+
+  player.playMetronomeClick(1, 5.06, 100)
+  // 注意：这里不 await——同步路径必须在 playMetronomeClick 返回时就已经 start() 过。
+  assert.equal(sources.length, 1, '同步创建了 source')
+  assert.equal(sources[0]!.started, true, '同步 start() 过')
+  assert.equal(sources[0]!.startedAt, 5.06, '精确排定在换算好的 when，而不是立即播放')
+  assert.equal(player.getMetronomeClickCount(), 1)
+  assert.equal(player.getMetronomePendingBeatCount(), 1)
+})
+
+test('24f：没有 warm 的第一次调用仍走异步冷路径；冷路径完成之后同一个实例的后续调用同步起播', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+  const sources = trackCreatedSources(ctx)
+
+  player.playMetronomeClick(1, 5.06, 100)
+  assert.equal(sources.length, 0, '冷路径：解码还没回来，不应该同步创建 source')
+  await flushMicrotasks()
+  assert.equal(sources.length, 1, '解码回来之后起播')
+
+  player.playMetronomeClick(0.5, 5.56, 200)
+  assert.equal(sources.length, 2, '第二拍：buffer 已缓存，同步起播')
+  assert.equal(ctx.decodedBuffers.length, 1, '整页只解码一次')
+})
+
+test('24f：同步路径同样遵守 suppressed 与按拍去重', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources = trackCreatedSources(ctx)
+  await player.warmMetronomeClick()
+
+  player.setSuppressed(true)
+  player.playMetronomeClick(1, null, 100)
+  assert.equal(sources.length, 0, 'suppressed 时不起播')
+  player.setSuppressed(false)
+
+  player.playMetronomeClick(1, null, 100)
+  player.playMetronomeClick(1, null, 100) // 同一拍的第二次调用
+  assert.equal(sources.length, 1, '同一拍只建一个 source')
+  assert.equal(player.getMetronomeSkippedReplayCount(), 1)
+  assert.equal(player.getMetronomeClickCount(), 1)
+})
+
+test('24f：同步排进未来的那一声，stopAllLoops（暂停）仍然能取消，并退回计数', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 5
+  const sources = trackCreatedSources(ctx)
+  await player.warmMetronomeClick()
+
+  player.playMetronomeClick(1, 5.06, 100)
+  assert.equal(player.getMetronomeClickCount(), 1)
+  player.stopAllLoops() // 还没到 when：取消
+  assert.equal(sources[0]!.stopped, true)
+  assert.equal(player.getMetronomeClickCount(), 0, '被取消的排定不计入"响过"')
+  assert.equal(player.getMetronomePendingBeatCount(), 0)
+})
+
+test('24f：warm 的解码失败时 reject（Error.cause 带原始异常），不留半截状态，之后 playMetronomeClick 的异步路径照旧静默', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  const sources = trackCreatedSources(ctx)
+  const original = new Error('decode failed')
+  ctx.decodeAudioData = () => Promise.reject(original)
+
+  await assert.rejects(player.warmMetronomeClick(), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.equal((error as Error & { cause?: unknown }).cause, original, 'Error.cause 必须是 decodeAudioData 抛出的原始异常')
+    assert.ok((error as Error).message.includes('decode failed'), 'message 里带上原始异常的文本，console.warn 才看得到原因：' + (error as Error).message)
+    return true
+  })
+  player.playMetronomeClick(1, null, 100)
+  await flushMicrotasks()
+  assert.equal(sources.length, 0, '没有 buffer 就不起播')
+  assert.equal(player.getMetronomeClickCount(), 0)
+})
+
+test('24f：warm 成功时 resolve；对已经解码好的实例再次 warm 立即 resolve 且不重复解码', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  await player.warmMetronomeClick()
+  await player.warmMetronomeClick()
+  assert.equal(ctx.decodedBuffers.length, 1, '整页只解码一次')
+})

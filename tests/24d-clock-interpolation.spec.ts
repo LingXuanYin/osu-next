@@ -42,6 +42,13 @@
 // 23000ms——观测点 B（20250ms）之后还有约 2.75 秒/3 个物件的谱面长度余量，`ruleset.isComplete()`
 // 不会在观测点 B 读数之前提前变真（那 3 个物件本身不需要真的点，测试在观测点 B 读完就结束）。
 //
+// 24f 号票改判据（票面「裁定补充三」）：上面「计数差」这个判据在注入停顿负载下不稳（终稿两轮 28/30、27/30，基线 14/15，
+// 差值既有 −1 也有 +1）。原因是计数（`__owMetronomeClickCount`）在**排定**时记、不在出声时记，前瞻窗口越宽，越容易把
+// 已排未响的下一拍算进读得晚的那一端——观测点的读取要过一次 IPC，在负载下读晚几十毫秒是常态；+1 不可能来自漏拍。
+// 现在断言的是逐拍普查（`beatCensus`，`tests/helpers/metronomeStartCapture.ts`）：两个观测点之间跨越的每一拍，恰好一条
+// 未被取消、`when` 落在这一拍音频时刻 ±1.5ms 内的 `start()`。旧口径的计数差照常算出来，记成 annotation（不参与断言），
+// 同时记下观测点读取那一刻的 ctx 时刻与「已排未响」的拍，用来直接核对旧口径被带偏的机制。
+//
 // 拔线点：`src/engine/AudioClock.ts` 的帧间插值（把 `getCurrentTimeMs()` 换回「直接返回
 // `rawSourceTimeMs()`」）必须让这条用例精确变红——证据见 `.tmp/24d-report.md`。
 
@@ -57,6 +64,16 @@ import { beatIndexAt } from '../src/mods/metronome.ts'
 import type { TimingControlPoint } from '../src/beatmap/controlPoints.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { rawTrackTimeMsFromAnchors, type TrackTimeCapture } from './helpers/trackTime.ts'
+import {
+  beatCensus,
+  contextTimeAtRawTrackTime,
+  installMetronomeStartCapture,
+  nearestGridRawMs,
+  wasCancelledBeforeSounding,
+  type MetronomeStartRecord,
+  type MetronomeStopRecord,
+} from './helpers/metronomeStartCapture.ts'
+import { installStallLoadFromEnv, reportStallLoad } from './helpers/stallInjection.ts'
 
 // 观测窗口需要真实经过约 20 秒谱面时间（1x 速率播放）+ 点击约 27 个物件的开销，超过默认 30s。
 test.setTimeout(60000)
@@ -137,9 +154,13 @@ async function clickAt(page: import('@playwright/test').Page, clientX: number, c
   )
 }
 
-test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点必须逐一响过（绝对计数）', async ({ page }) => {
+test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点必须逐一响过（绝对计数）', async ({ page }, testInfo) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
+  await installMetronomeStartCapture(page) // 24f：逐拍普查要读每一次节拍器 start(when) 的记录
+  // 24f 号票：环境变量 OW_24F_STALL_LOAD 没设时是 no-op；设了就在游玩期间注入固定种子的主线程停顿，
+  // 供本用例的 >=30 次稳定性复跑使用（见 tests/helpers/stallInjection.ts）。
+  await installStallLoadFromEnv(page)
   await gotoSongSelect(page)
 
   const circles: CircleFixture[] = Array.from({ length: 31 }, (_, i) => ({
@@ -208,7 +229,13 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
     })
   })
 
-  const readClickCount = () => page.evaluate(() => (window as unknown as { __owMetronomeClickCount: () => number }).__owMetronomeClickCount())
+  // 24f：计数与 `AudioContext.currentTime` 在同一次 evaluate 里同步读（计数先、ctx 后，间隔微秒级），供旧口径取证。
+  const readClickCount = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { __owMetronomeClickCount: () => number; __owAudioContext?: AudioContext }
+      const count = w.__owMetronomeClickCount()
+      return { count, ctx: w.__owAudioContext ? w.__owAudioContext.currentTime : null }
+    })
   const box = await stageOrigin(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
   // 与 24bc MU2/MU3 用例同一手法：overshoot 超过半个物件间距（375ms）就跳过这次点击，不要求
@@ -217,8 +244,10 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
 
   let actualA = NaN
   let clickCountA = NaN
+  let ctxA: number | null = null
   let actualB = NaN
   let clickCountB = NaN
+  let ctxB: number | null = null
 
   for (const c of circles) {
     const actualTrackTimeMs = await waitUntilTrackTimeReal(page, c.timeMs)
@@ -230,13 +259,17 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
     // 观测点 A：物件 i=2（名义 2000ms）点完之后，拍子中段（beatIndex 4 的区间 [2000,2500)）。
     if (c.timeMs === circles[2]!.timeMs && Number.isNaN(actualA)) {
       actualA = await waitUntilTrackTimeReal(page, 2250)
-      clickCountA = await readClickCount()
+      const readA = await readClickCount()
+      clickCountA = readA.count
+      ctxA = readA.ctx
     }
     // 观测点 B：物件 i=26（名义 20000ms）点完之后，拍子中段（beatIndex 40 的区间 [20000,20500)），
     // 与 A 相隔约 18 秒真实播放时间、理论上 36 个拍点边界。
     if (c.timeMs === circles[26]!.timeMs && Number.isNaN(actualB)) {
       actualB = await waitUntilTrackTimeReal(page, 20250)
-      clickCountB = await readClickCount()
+      const readB = await readClickCount()
+      clickCountB = readB.count
+      ctxB = readB.ctx
       break // 断言要用到的两个观测点都已经拿到，没必要再点完剩下 4 个物件。
     }
   }
@@ -320,15 +353,53 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
   const beatIndexB = beatIndexAt(timingPoint, actualB)
   const expectedNewBeats = beatIndexB - beatIndexA
   const actualNewBeats = clickCountB - clickCountA
-
   expect(expectedNewBeats, `两个观测点都应该落在拍子中段、不应该恰好卡在边界（actualA=${actualA}, actualB=${actualB}）`).toBeGreaterThan(0)
-  expect(
-    actualNewBeats,
-    `观测点 A（谱面时间 ${actualA}ms，beatIndex=${beatIndexA}，节拍器计数=${clickCountA}）到观测点 B` +
-      `（谱面时间 ${actualB}ms，beatIndex=${beatIndexB}，节拍器计数=${clickCountB}）之间应该跨越 ${expectedNewBeats} 个拍点，` +
-      `节拍器计数实际只增加了 ${actualNewBeats}——差额就是被漏掉的拍`,
-  ).toBe(expectedNewBeats)
 
+  // ---- 被测性质（24f 起）：逐拍普查 ----
+  // 两个观测点之间跨越的拍点边界是 beatIndexA+1 .. beatIndexB（timing point 在 0、beatLength=500，拍点 = 序号 × 500）。
+  const { starts, stops, capture } = await page.evaluate(() => {
+    const w = window as unknown as {
+      __owMetronomeStartCalls?: readonly MetronomeStartRecord[]
+      __owMetronomeStopCalls?: readonly MetronomeStopRecord[]
+      __owTrackTimeCapture?: TrackTimeCapture
+    }
+    return { starts: w.__owMetronomeStartCalls ?? [], stops: w.__owMetronomeStopCalls ?? [], capture: w.__owTrackTimeCapture ?? null }
+  })
+  expect(capture, '主音轨的起播捕获应该已经就绪').not.toBeNull()
+  const beatMsList = Array.from({ length: expectedNewBeats }, (_, i) => (beatIndexA + 1 + i) * timingPoint.beatLength)
+  const census = beatCensus(starts, stops, capture!, beatMsList)
+
+  // ---- 旧口径：计数差照常算出，记成 annotation，不参与断言（取证用，见头注释「24f 号票改判据」）----
+  // 「已排未响」：观测点读取那一刻，`ctxAtCall <= 读取 ctx < when`（计数已经含它，但它还没出声）。
+  const pendingAt = (ctx: number | null) =>
+    ctx === null
+      ? []
+      : starts
+          .filter((r) => r.ctxAtCall <= ctx && r.whenSec > ctx && !wasCancelledBeforeSounding(r, stops))
+          .map((r) => ({ beatMs: Math.round((r.whenSec - contextTimeAtRawTrackTime(capture!, 0)) * 1000), ctxAtCall: Number(r.ctxAtCall.toFixed(4)), whenSec: Number(r.whenSec.toFixed(4)), leadMs: Number(((r.whenSec - ctx) * 1000).toFixed(1)) }))
+  const oldCountDiff = {
+    expectedNewBeats,
+    actualNewBeats,
+    off: actualNewBeats - expectedNewBeats,
+    clickCountA,
+    clickCountB,
+    ctxA,
+    ctxB,
+    pendingAtA: pendingAt(ctxA),
+    pendingAtB: pendingAt(ctxB),
+    census: { beats: beatMsList.length, missing: census.missing, doubled: census.doubled },
+  }
+  testInfo.annotations.push({ type: '24f-old-count-diff', description: JSON.stringify(oldCountDiff) })
+  console.log('[24F-OLD-COUNT] ' + JSON.stringify(oldCountDiff))
+
+  expect(
+    census.missing,
+    `观测点 A（谱面 ${actualA}ms，beatIndex=${beatIndexA}）到 B（谱面 ${actualB}ms，beatIndex=${beatIndexB}）之间跨越的 ${expectedNewBeats} 个拍点里，` +
+      `以下拍点（谱面 ms）没有任何一条未被取消、when 落在拍点音频时刻 ±1.5ms 内的 start()：${JSON.stringify(census.missing)}`,
+  ).toEqual([])
+  expect(census.doubled, `以下拍点有多于一条的 start()（双响）：${JSON.stringify(census.doubled)}`).toEqual([])
+
+  await reportStallLoad(page, 'osu MU 逐拍绝对计数')
   expect(errors, `节拍器逐拍精度用例有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
@@ -517,131 +588,8 @@ test('osu：判定读时钟的量化实测——页面内用 performance.now() �
 // （`estimatedLookaheadMs` 强制返回 0）应该让这条用例精确变红——见 `.tmp/24d-mut/` 变异证据。
 // -------------------------------------------------------------------------------------------
 
-/** 把 `rawMs` 对齐到绝对相位 0、间距 `gridMs` 的最近网格点——纯 raw 坐标系操作，不牵涉
- *  outputLatency，见上方用例头注释「绝对相位 0」一节。 */
-function nearestGridRawMs(rawMs: number, gridMs: number): number {
-  return gridMs * Math.round(rawMs / gridMs)
-}
-
-/** `rawTrackTimeMsFromAnchors` 的代数逆——给定目标 raw 位置，求它在哪个 AudioContext 时刻出现。
- *  夹具全程 1x 不变速/不 seek，`rateAnchors` 恒只有一段，不需要"落在哪一段"的搜索。 */
-function contextTimeAtRawTrackTime(capture: TrackTimeCapture, rawTrackTimeMs: number): number {
-  const anchor = capture.rateAnchors[0]!
-  const elapsedSec = (rawTrackTimeMs - anchor.anchorRawTrackTimeMs) / (1000 * anchor.rate)
-  return anchor.anchorContextTimeSec + elapsedSec
-}
-
-/** 装上"这次 start() 是不是节拍器那一声"的识别补丁——见上方用例头注释的识别方法。必须在导航前
- *  调用（`page.addInitScript` 的要求），且应该排在 `installTrackTimeCapture(page)` 之后：这样
- *  这里拦到的 `AudioBufferSourceNode.prototype.start` 已经是 trackTime.ts patch 过的版本，两层
- *  拦截通过 `.apply()` 链式调用，互不影响。
- *
- *  24d 号票修复轮 2（核实方缺陷 3，P-double 手法移植）：同时拦截 `.stop()`，用自增 id 把
- *  同一个 source 的 start/stop 配对——不需要任何新的生产钩子（`SamplePlayer.ts` 的
- *  `getMetronomeSkippedReplayCount()` 没有接到 `window`，接一个新钩子要碰
- *  `Gameplay.svelte` 未授权的行），直接从"这个 source 是否在自己已经开始发声之后又被
- *  `.stop()` 过"这个可观测的音频行为本身判断有没有发生截断重播——与生产是否暴露计数无关。
- *
- *  24d 号票修复轮 3（核实方 P-fast/P-rate 手法移植）：每条记录额外带上调用那一刻的独立测试时钟
- *  `helper`（`__owCurrentTrackTimeMs()`）——供按拍归组统计"每一拍真正发声几次"（见
- *  `groupStartsByBeat`），不需要额外的生产钩子。 */
-async function installMetronomeStartCapture(page: import('@playwright/test').Page): Promise<void> {
-  await page.addInitScript(`(function () {
-    window.__owMetronomeStartCalls = [];
-    window.__owMetronomeStopCalls = [];
-    // 24d 号票修复轮 4（核实第 3 轮缺陷 1，P-resume 手法移植）：门槛默认关闭（enabled=false），
-    // 用来在"第一次出现真正排到未来的节拍器 start() 调用"那一刻自动触发暂停——见
-    // enableResumePauseTrigger()/P-resume 回归用例文档。
-    window.__ow24ResumeGuard = { enabled: false, armed: false, triggered: false, pendingId: null, pauseCtxTime: null };
-    // 24d 号票修复轮 6（核实第 5 轮缺陷 D-A spec 覆盖洞）：round 5 用 setTimeout(when-ctxAtCall+
-    // offsetMs) 算一个固定延迟去触发，问题是 ctx.currentTime 在这台 headless Chromium 上以约
-    // 20ms 为步长量化——固定延迟算好之后，真正触发时读到的 ctx.currentTime 可能已经因为量化多走
-    // 了一截，offset 定得再小也可能已经落进"这一拍早已自然放完"的区间，round 5b 选的 25/45ms
-    // 两档因此都落进了"已听到"这一档，只验出"不截断"这个代理性质、验不出"不补声"这个真正要测的
-    // 性质（核实第 5 轮 M-DA-refire 变异——放完不截断但删墓碑——整份 14/14 绿，没被任何用例抓到）。
-    // 改用轮询：不预先算延迟，每隔 1ms 直接读一次活的 ctx.currentTime，一旦发现它已经
-    // >=这一拍的 when 就立刻触发——这样触发时刻天然紧贴 when（最多晚一个量化步长，不会像固定延迟
-    // 那样"越等越可能已经错过"），配合调用方在 armDAPauseUntilInWindow() 里做的前提断言
-    // （whenSec <= pauseCtxTime < whenSec + outputLatencyMs）与有界重试，才能可靠踩进"已经起播、
-    // 还没被听到"这个 D-A 真正要测的窗口。armed/triggered/pendingId/pauseCtxTime 可以被
-    // 调用方重置以便在同一局里对下一拍重试（见 armDAPauseUntilInWindow() 文档"有界重试"一节）。
-    window.__ow24DAGuard = { enabled: false, armed: false, triggered: false, pendingId: null, pauseCtxTime: null, whenSec: null };
-    // 24d 号票修复轮 5（核实第 4 轮缺陷 D-A 修法的反面验证，M-DA-hard 精确复现）：与
-    // __ow24DAGuard 同一套"按 offsetMs 精确定时"手法，但触发动作是 seek（window.__owRequestSeek），
-    // 不是暂停——只有精确落在"这次点击已经起播、还没自然放完"这个窗口内 seek，才能真正区分
-    // "seek 完整清空"与"暂停那种放完不截断"这两种行为（起播前/已放完这两种情形下两条路径表现
-    // 完全一样，见 enableSeekTrigger() 文档，第一版反面验证用例就是没注意到这点，构造出的窗口
-    // 落在"早已放完"，看不出 M-DA-hard 变异)。
-    window.__ow24SeekGuard = { enabled: false, armed: false, triggered: false, offsetMs: 0, seekToMs: 0, pendingId: null, seekCtxTime: null };
-    var nativeStart = AudioBufferSourceNode.prototype.start;
-    AudioBufferSourceNode.prototype.start = function (when, offset) {
-      var ctxTimeAtCall = this.context.currentTime;
-      var duration = this.buffer ? this.buffer.duration : null;
-      if (duration !== null && Math.abs(duration - 0.06) < 0.001) {
-        var id = window.__owMetronomeStartCalls.length;
-        this.__ow24id = id;
-        var helper = window.__owCurrentTrackTimeMs ? window.__owCurrentTrackTimeMs() : null;
-        window.__owMetronomeStartCalls.push({ id: id, whenSec: typeof when === 'number' ? when : ctxTimeAtCall, ctxAtCall: ctxTimeAtCall, helper: helper });
-        var G = window.__ow24ResumeGuard;
-        if (G.enabled && !G.armed && typeof when === 'number' && when > ctxTimeAtCall) {
-          G.armed = true;
-          G.pendingId = id;
-          setTimeout(function () {
-            var ctx = window.__owAudioContext;
-            G.pauseCtxTime = ctx ? ctx.currentTime : null;
-            G.triggered = true;
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-          }, 0);
-        }
-        var D = window.__ow24DAGuard;
-        if (D.enabled && !D.armed && typeof when === 'number' && when > ctxTimeAtCall) {
-          D.armed = true;
-          D.pendingId = id;
-          D.whenSec = when;
-          var pollD = setInterval(function () {
-            var ctx = window.__owAudioContext;
-            var nowCtx = ctx ? ctx.currentTime : 0;
-            if (nowCtx >= when) {
-              clearInterval(pollD);
-              D.pauseCtxTime = nowCtx;
-              D.triggered = true;
-              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-            }
-          }, 1);
-        }
-        var S = window.__ow24SeekGuard;
-        if (S.enabled && !S.armed && typeof when === 'number' && when > ctxTimeAtCall) {
-          S.armed = true;
-          S.pendingId = id;
-          var seekDelayMs = Math.max(0, (when - ctxTimeAtCall) * 1000 + S.offsetMs);
-          setTimeout(function () {
-            // 24d 号票修复轮 5（云端复测坐实，与 pauseCtxTime 同一个道理）：seekCtxTime 必须在
-            // 派发 seek 的同一个同步回调里读，不能靠调用方后续再发一次 page.evaluate() 去读——
-            // 那次读取要经过 IPC 往返，读到的时刻会晚于 seek 真正生效的时刻，把"seek 之后的合法
-            // 重排"误判成"seek 之前的调用"（用 ctxAtCall > 这个晚读的基准来过滤，会把真正发生在
-            // seek 之后、但早于这次晚读的重排错误地滤掉）。
-            var ctx = window.__owAudioContext;
-            S.seekCtxTime = ctx ? ctx.currentTime : null;
-            S.triggered = true;
-            window.__owRequestSeek(S.seekToMs);
-          }, seekDelayMs);
-        }
-      }
-      return nativeStart.apply(this, arguments);
-    };
-    var nativeStop = AudioBufferSourceNode.prototype.stop;
-    AudioBufferSourceNode.prototype.stop = function () {
-      if (this.__ow24id !== undefined) {
-        window.__owMetronomeStopCalls.push({ id: this.__ow24id, ctxAtCall: this.context.currentTime });
-      }
-      return nativeStop.apply(this, arguments);
-    };
-  })();`)
-}
-
-/** 见 `installMetronomeStartCapture` 文档——必须在确认真正进入游玩之后调用（同
- *  `enableDecodeInFlightPauseTrigger` 的"enabled 门槛"一节，理由相同：避免歌曲选择页/菜单本身
- *  的音效触发误报）。 */
+/** 见 `installMetronomeStartCapture` 文档——必须在确认真正进入游玩之后调用（避免歌曲选择页/菜单本身
+ *  的音效触发误报；已退役的 `enableDecodeInFlightPauseTrigger` 的 enabled 门槛同理，见下方「24d:1001 退役」注释）。 */
 async function enableResumePauseTrigger(page: import('@playwright/test').Page): Promise<void> {
   await page.evaluate(() => {
     ;(window as unknown as { __ow24ResumeGuard: { enabled: boolean } }).__ow24ResumeGuard.enabled = true
@@ -967,223 +915,30 @@ test('D13 修复锁定：同一页面刷新后，第一局与第二局的"生产
   expect(errors, `D13 一致性用例有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-/** 24d 号票修复轮 3（核实第 2 轮缺陷 7）：核实方指出修复轮 2 交付的守护用例在拍子**中段**按暂停，
- *  根本碰不到"decode 还在飞"这个窗口（`M9`——去掉 `#metronomeGeneration` 世代号守护——整份仍然
- *  绿）。这里真正构造那个竞态：拦截 `BaseAudioContext.prototype.decodeAudioData()`，命中一次
- *  "小 buffer"（节拍器点击音——本仓固定 60ms 合成音，解码前的原始 data URI 字节数远小于任何真实
- *  谱面音轨，用字节数门槛 20000 识别，与核实方 P-pause-B 探针同一识别手法）的解码调用后，用
- *  `setTimeout(0)` 排一个宏任务去触发暂停——`decodeAudioData` 的 promise 落地要经过真实的异步
- *  解码工作（核实方实测 1.4-4.6ms），比一次 `setTimeout(0)` 宏任务慢得多，这个时序足够可靠地让
- *  暂停发生在"已经调用了 decodeAudioData、promise 还没 resolve"这个窗口内——`decodePendingAtTrigger`
- *  字段就是拿来验证真的踩中了这个窗口，不是靠运气。
- *
- *  **`enabled` 门槛（本机首次云端复测踩过的坑）**：陷阱默认不生效——歌曲选择页/菜单本身的点击
- *  音效等其它小 buffer 解码调用比节拍器的第一次调用来得更早，不加门槛会在真正进入游玩之前就误触发
- *  暂停（复现：`waitForGameplayPlaying` 超时，`data-play-state` 停在 `"paused"`）。调用方必须在
- *  `waitForGameplayPlaying(page)` 之后再调用 `enableDecodeInFlightPauseTrigger(page)`——之后才把
- *  这个夹具的"没有任何点击音效、也不点物件、只有节拍器会解码"这个前提用上，确保命中的第一次小
- *  buffer 解码就是节拍器。 */
-async function installDecodeInFlightPauseTrigger(page: import('@playwright/test').Page): Promise<void> {
-  await page.addInitScript(`(function () {
-    window.__ow24PauseGuard = { enabled: false, armed: false, triggered: false, decodePendingAtTrigger: null, pauseCtxTime: null, pendingCall: null };
-    // 24d 号票修复轮 4（核实第 3 轮缺陷 3，节拍器点击音改走 #cachedDecode 之后的连带修法）：改缓存
-    // 之前，每一拍都会真正发起一次 decodeAudioData——不管 enabled 门槛什么时候打开，后面总还有
-    // 很多次机会撞见"正在飞"这个窗口。改缓存之后整局只有**唯一一次**真正的 decodeAudioData
-    // （后续拍全部命中缓存，.then() 挂在同一个早已 resolve 的 promise 上，不再有"还没 resolve"
-    // 这个状态），如果这仅有的一次恰好发生在 \`enableDecodeInFlightPauseTrigger()\` 被调用**之前**
-    // （原实现只在 enabled 已经为真时才挂 armed 钩子，错过了就永远等不到下一次），本用例会 15 秒
-    // 超时——这不是本用例要测的东西复现不了，是测法本身假设了"总会有下一次"，这个假设随缓存改动
-    // 失效了。
-    //
-    // 修法两部分：(a) 任何匹配大小的解码调用都记成 pendingCall（不管 enabled 是否已经打开），并且
-    // 人为把这次调用的 resolve 拖后 DELAY_MS——真实解码本身（nativeDecode 的返回值）不受影响，
-    // 只是延后把结果交回调用方（SamplePlayer 的 .then()），把"正在飞"这个窗口从原本的
-    // 1.4-4.6ms 撑宽到人为可控的量级；(b) window.__ow24FireTrigger 挂在 window 上供
-    // enableDecodeInFlightPauseTrigger() 的 page.evaluate() 直接调用（addInitScript 注入的脚本
-    // 与后续 page.evaluate() 同属一个页面的同一个 window，挂上去就能跨调用复用，不需要各自维护
-    // 一份重复逻辑）——打开门槛那一刻同步检查 pendingCall：如果已经存在且还没 resolve（延迟还没
-    // 到），说明就是这仅有一次的解码，当场立刻触发；如果还没发生过任何匹配调用，标记"已启用但没
-    // 现成的可用"，等 decodeAudioData 覆写里下一次真正发生匹配调用时自己触发（fireIfEnabled）。
-    //
-    // enabled 门槛本身不变——歌曲选择页/菜单本身的点击音效仍然会被延迟一点点，但因为 enabled 还是
-    // false 时不会触发暂停；等真正进入游玩、enableDecodeInFlightPauseTrigger() 被调用时，任何
-    // 更早发生的音效调用早已远远超过 DELAY_MS（500ms），pendingCall.resolved 必然已经是 true，
-    // 不会被误认成"节拍器还在飞"——只有恰好在 500ms 窗口内发生的调用才会被当场判定为"就是它"，
-    // 而进入游玩前的最后一次点击音效与 waitForGameplayPlaying() 之间的真实间隔（场景切换、构建
-    // 首帧渲染）远大于这个量级。
-    var DELAY_MS = 500;
-    function fire() {
-      var G = window.__ow24PauseGuard;
-      if (G.armed) return;
-      G.armed = true;
-      setTimeout(function () {
-        var pc = G.pendingCall;
-        G.decodePendingAtTrigger = !!(pc && !pc.resolved);
-        // 24d 号票修复轮 3（云端复测坐实的测法缺陷）：pauseCtxTime 必须在这里、与派发 Escape
-        // 同一个同步回调里读——不能靠后续再发一次 page.evaluate() 去读（那次读取本身要经过
-        // Playwright 的 IPC 往返 + 等 pause-menu 可见，真实耗时可能远大于本用例要抓的「decode
-        // 还在飞」这个窗口本身，会让「暂停之后」这个基准读得太晚，把窗口内真实发生的幻影发声漏判
-        // 成「发生在暂停之前」——这正是本轮亲历的一次假阴性：拔掉 metronomeGeneration 世代号
-        // 守护（M9）之后，幻影发声在很短时间内就真实发生了，但比「等 pause-menu 可见」这个基准还
-        // 早，被误判成合法。这里同步读一次 window.__owAudioContext.currentTime（
-        // installTrackTimeCapture 已经在更早的 addInitScript 里装好），与真实生产代码里
-        // stopAllLoops()/metronomeGeneration++ 发生的时刻（都在同一次 Escape keydown 处理
-        // 内）足够接近。
-        var ctx = window.__owAudioContext;
-        G.pauseCtxTime = ctx ? ctx.currentTime : null;
-        G.triggered = true;
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      }, 0);
-    }
-    // 供 enableDecodeInFlightPauseTrigger() 调用：打开门槛那一刻同步检查是否已经有一次匹配调用
-    // 正在人为延迟窗口内——是则立刻 fire()，否则什么都不做（等 decodeAudioData 覆写里下一次匹配
-    // 调用自己检查 enabled 并 fire()）。
-    window.__ow24FireTrigger = function () {
-      var G = window.__ow24PauseGuard;
-      if (!G.armed && G.pendingCall && !G.pendingCall.resolved) fire();
-    };
-    var nativeDecode = BaseAudioContext.prototype.decodeAudioData;
-    BaseAudioContext.prototype.decodeAudioData = function (buf) {
-      var len = buf ? buf.byteLength : 0;
-      var p = nativeDecode.apply(this, arguments);
-      if (len > 0 && len < 20000) {
-        var record = { resolved: false };
-        window.__ow24PauseGuard.pendingCall = record;
-        p = p.then(
-          function (value) {
-            return new Promise(function (resolve) {
-              setTimeout(function () {
-                record.resolved = true;
-                resolve(value);
-              }, DELAY_MS);
-            });
-          },
-          function (err) {
-            record.resolved = true;
-            throw err;
-          },
-        );
-        // 这次调用发生在 enabled 已经打开、且还没触发过的情况下——就是"下一次新的匹配调用"这条
-        // 路径（对称于 window.__ow24FireTrigger 覆盖的"已经有现成的"那条路径）。
-        if (window.__ow24PauseGuard.enabled && !window.__ow24PauseGuard.armed) fire();
-      }
-      return p;
-    };
-  })();`)
-}
-
-/** 见 `installDecodeInFlightPauseTrigger` 文档——打开 enabled 门槛，并同步调用
- *  `window.__ow24FireTrigger()` 检查此刻是否已经有一次匹配调用正处在人为延迟窗口内（缓存化之后
- *  整局只有一次真正的 decodeAudioData，很可能在这次调用之前就已经发生），是则当场触发，不是则
- *  等下一次匹配调用（由 decodeAudioData 覆写自己检查 enabled 并触发）。必须在确认真正进入游玩
- *  之后调用（同一条理由：避免歌曲选择页/菜单本身的点击音效误报——不过那些调用到这时早已过了人为
- *  延迟窗口，见 installDecodeInFlightPauseTrigger 文档）。 */
-async function enableDecodeInFlightPauseTrigger(page: import('@playwright/test').Page): Promise<void> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __ow24PauseGuard: { enabled: boolean }; __ow24FireTrigger: () => void }
-    w.__ow24PauseGuard.enabled = true
-    w.__ow24FireTrigger()
-  })
-}
-
 // -------------------------------------------------------------------------------------------
-// 24d 号票修复轮 2（leader 裁定，核实方缺陷 2）/修复轮 3（核实第 2 轮缺陷 7）：暂停撞上节拍器
-// decode 还在飞行途中，decode 回来后不许再排定——端到端守护。真正构造"decode 恰好还没 resolve"
-// 这个竞态窗口（见 `installDecodeInFlightPauseTrigger` 文档），断言"暂停之后不应该再有任何节拍器
-// `AudioBufferSourceNode.start()` 排在暂停那一刻的 `ctx.currentTime` 之后"——这个不变量同时覆盖
-// "已排未响被取消"（核实方已确认这部分本来就工作正常）与"decode 还在飞"（本轮修复的对象）两种
-// 子情形，任何一种失效都会让这条用例变红；拔掉 `#metronomeGeneration` 世代号守护（M9）必须让这条
-// 用例变红。
+// 24d:1001「MU 节拍器：暂停之后不应该再响任何一声（真实构造 decode 飞行中撞上暂停的边界情形，核实方缺陷 2/7
+// 端到端守护）」——24f 号票退役（票面 2026-10-15「裁定补充二」），连同只服务于它的两个夹具函数
+// `installDecodeInFlightPauseTrigger` / `enableDecodeInFlightPauseTrigger`。
 //
-// 24d 号票修复轮 4（核实第 3 轮）留下的证据缺口、修复轮 5（核实第 4 轮第 5 项）要求写清楚：
-// 节拍器点击音改走 `#cachedDecode` 缓存之后（见 `playMetronomeClick` 文档），一个 `SamplePlayer`
-// 实例整个生命周期只会真正调用一次 `decodeAudioData`——从第二拍起，`.then()` 挂的是同一个早已
-// resolve 的 promise，回调走微任务队列，"暂停之后同一个宏任务里插进去的 Escape 派发"再也追不上
-// 它（微任务恒先于下一个宏任务执行，这个窗口从"每拍都有一次机会"收缩成"整局只有这一次机会"）。
-// 结果是：`#metronomeGeneration` 世代号守护**实际生效的范围收缩到了"每个 `SamplePlayer` 实例的
-// 第一拍"**——第二拍起，`decodeAudioData` 早已不会再被调用，这层守护自然没有用武之地（不是失效，
-// 是它原本要防的竞态窗口本身不再存在，见 `#cachedDecode` 文档"两次独立解码谁先谁后"这个 race 已经
-// 不存在）。本用例能继续证明这层守护本身没坏，靠的是 `installDecodeInFlightPauseTrigger` 人为把
-// 那"唯一一次"真解码的 resolve 拖后 500ms（见该函数文档"任何匹配大小的解码调用都记成 pendingCall
-// 并人为延迟"一节）——这是目前唯一还能踩中这个窗口的手段，自然时序探针（核实方 P-pause-B）在
-// 缓存化之后已经触发不了。
+// 它守的是什么：节拍器点击音第一次解码还在飞行时玩家暂停，解码回来后不许再排定（`SamplePlayer.#metronomeGeneration`
+// 世代号守护）。为了在端到端里踩中这个窗口，它把节拍器点击音的 `decodeAudioData` 的 resolve 人为拖后 500ms，并在
+// `waitForGameplayPlaying` 之后才打开触发门槛。
+//
+// 为什么现在不可达：24f 起开局与重开都在 `armRulesetForRun()` 之后立刻预热点击音解码，并在 `clock.play()` 之前
+// `await` 它（`Gameplay.svelte` `warmMutedMetronome` 与两处 `await metronomeWarm`）。所以起播时点击音要么已经解码
+// 好，要么已经失败；游玩期间不会再有「第一次解码还在飞」。失败路径同样不可达：`SamplePlayer.#cachedDecode`
+// 缓存的是 promise 本身，失败时它 resolve 成 `null` 并留在 `#bufferCache`（整个文件没有 `.clear()`/`.delete()`；
+// `samplePlayer` 是整页唯一的单例，`SamplePlayer.ts:1314`），游玩期间 `playMetronomeClick` 的冷路径拿到的是同一个
+// 已经 resolve 的 `null`，不会再发起 `decodeAudioData`。该用例在 24f 之后的触发条件（`triggered`）永远等不到，
+// 不是它守的性质出了问题。
+//
+// 现在谁守这条性质：`src/audio/SamplePlayer.test.mts` 的
+// 「playMetronomeClick：暂停（stopAllLoops）撞上 decode 还在飞行途中——decode 回来后不许再排定（核实方缺陷 2）」
+// （该文件 `test(...)` 起于第 1727 行）：不预热，`playMetronomeClick` 走冷路径，decode 还没回来时 `stopAllLoops()`，
+// decode 回来后断言没有创建任何 source。拔掉 `#metronomeGeneration` 守护的变异让它变红（24f 证据
+// `phase2-mutation-unit.log.txt` 的 m11）。另有 24d:1088（暂停撞上已排未响的一拍，恢复后恰好响一次）、
+// 24d:1229（D-A）、24d:1341（seek）继续在端到端层覆盖暂停/seek 的取消语义。
 // -------------------------------------------------------------------------------------------
-test('MU 节拍器：暂停之后不应该再响任何一声（真实构造 decode 飞行中撞上暂停的边界情形，核实方缺陷 2/7 端到端守护）', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await installTrackTimeCapture(page)
-  await installMetronomeStartCapture(page)
-  await installDecodeInFlightPauseTrigger(page)
-  await gotoSongSelect(page)
-
-  const circles: CircleFixture[] = Array.from({ length: 8 }, (_, i) => ({
-    x: 100 + (i % 2) * 300,
-    y: 100 + (i % 3) * 90,
-    timeMs: 500 + i * 750,
-  }))
-  const osz = buildOsz(buildOsu(circles), 'pauseguard24d.osu', 10000)
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'pauseguard24d.osz', mimeType: 'application/octet-stream', buffer: osz })
-  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
-
-  await openSongSelectMods(page)
-  const muChip = page.getByTestId('mod-chip-mu')
-  await muChip.click()
-  await expect(muChip).toHaveClass(/active/)
-
-  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
-  await closeSongSelectMods(page)
-  await page.getByTestId('start-difficulty').first().click()
-  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
-  await expect(page.getByTestId('hud-health')).toBeVisible()
-  await waitForGameplayPlaying(page)
-  await enableDecodeInFlightPauseTrigger(page)
-
-  // 等待触发器真正命中（第一次节拍器点击音的 decodeAudioData 调用）——不预先假设它发生在哪一帧，
-  // 直接轮询这个页面内状态，触发本身（含 Escape 派发）已经在 setTimeout(0) 回调里自动完成。
-  await expect
-    .poll(async () => page.evaluate(() => (window as unknown as { __ow24PauseGuard: { triggered: boolean } }).__ow24PauseGuard.triggered), {
-      timeout: 15000,
-      message: '应该在合理时间内触发至少一次节拍器 decodeAudioData 调用',
-    })
-    .toBe(true)
-
-  const guardState = await page.evaluate(
-    () => (window as unknown as { __ow24PauseGuard: { decodePendingAtTrigger: boolean | null; pauseCtxTime: number | null } }).__ow24PauseGuard,
-  )
-  expect(guardState.decodePendingAtTrigger, '前提：暂停触发时那次节拍器 decodeAudioData 必须仍未 resolve——否则没有真正踩中竞态窗口').toBe(true)
-
-  // 24d 号票修复轮 3（云端复测坐实的测法缺陷，两个方向都踩过）：`pauseCtxTime` 用哪个时刻当基准，
-  // 早了假红、晚了假阴性——都实测复现过：
-  //   - 曾经在 Escape 刚派发时用一次**独立、稍后的** `page.evaluate()` 去读：中间隔着一次 IPC
-  //     往返，读到的时刻比真正派发晚了一截，这段"暂停还没真正生效"的窗口里前瞻调度仍会合法排定
-  //     新的一拍，被误判成"暂停之后排定的"（假红，实测过一次 4 条）。
-  //   - 改成等 `pause-menu` 可见之后才读：这次反而**太晚**——`pause-menu` 从 Escape 到真正可见
-  //     可能经过一段 UI 动画/过渡，比 decode 竞态本身的时间窗（毫秒级）宽得多；M9（拔掉
-  //     `#metronomeGeneration` 世代号守护）复测时，幻影发声在这段"太晚的基准"之前就已经真实
-  //     发生完毕，被当成"发生在暂停之前"而漏判（假阴性，M9 应该红却绿了）。
-  // 修法：`pauseCtxTime` 改成在触发器自己的 `setTimeout(0)` 回调里、与派发 Escape **同一个同步
-  // 调用**内读（见 `installDecodeInFlightPauseTrigger` 文档）——这与 round 2 原始版本"派发+读
-  // 时间戳在同一次 evaluate 里完成"是同一个原则，只是触发源从"测试主流程直接派发"换成了"decode
-  // 拦截器里派发"，读时机必须跟着挪到新的派发点，不能继续从测试主流程读。
-  const pauseCtxTime = guardState.pauseCtxTime
-  expect(pauseCtxTime, '暂停时 AudioContext 应该已经就绪').not.toBeNull()
-  // 仍然确认暂停真的生效了（不是误报的触发）——但只当作健全性检查，不用来当时间基准。
-  await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 10000 })
-
-  // 真实等待一段墙钟时间——远大于 decodeAudioData 的量级（核实方实测 1.4-4.6ms），也覆盖前瞻窗口
-  // 可能已经排到未来那一声的 when。
-  await page.waitForTimeout(800)
-
-  const startsAfterPause = await page.evaluate((pauseCtx: number) => {
-    const calls = (window as unknown as { __owMetronomeStartCalls?: readonly { whenSec: number; ctxAtCall: number }[] }).__owMetronomeStartCalls ?? []
-    return calls.filter((c) => c.whenSec > pauseCtx || c.ctxAtCall > pauseCtx).length
-  }, pauseCtxTime!)
-  expect(
-    startsAfterPause,
-    `暂停（ctx.currentTime=${pauseCtxTime}）之后不应该再有任何节拍器 start() 调用/排定在其后的时刻（本次真正踩中了 decode 飞行中的竞态窗口）——实际有 ${startsAfterPause} 次`,
-  ).toBe(0)
-
-  expect(errors, `暂停守护用例有页面错误:\n${errors.join('\n')}`).toEqual([])
-})
 
 // -------------------------------------------------------------------------------------------
 // 24d 号票修复轮 4（核实第 3 轮缺陷 1，P-resume 手法移植）：3b 引入的新生产缺陷——节拍器排好
@@ -1788,17 +1543,6 @@ test('D-B 回归·Adaptive Speed：播放中途 outputLatency 变化不会被 se
 test('D-B 回归·Wind Up：播放中途 outputLatency 变化不会被 setRate() 带进判定时钟，暂停恢复后才生效', async ({ page }) => {
   await dbLatencyProbe(page, 'wu', 'D-B-WU')
 })
-
-interface MetronomeStartRecord {
-  id: number
-  whenSec: number
-  ctxAtCall: number
-  helper: number | null
-}
-interface MetronomeStopRecord {
-  id: number
-  ctxAtCall: number
-}
 
 /**
  * 24d 号票修复轮 3（核实第 2 轮缺陷 3/4，核实方 P-fast/P-rate 手法移植）：把每一次 `start()` 调用

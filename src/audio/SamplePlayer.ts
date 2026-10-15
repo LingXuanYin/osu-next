@@ -328,6 +328,12 @@ export class SamplePlayer {
    *  这类缺陷是否被拦住了（计数 +1 −1 的净效应看不出这类事件，必须单独计数，见修复轮 2 报告）。 */
   #metronomeSkippedReplayCount = 0
 
+  /** 24f：已经解码好的节拍器点击音。非空时 `playMetronomeClick` 在调用当场同步创建 source 并
+   *  `start(when)`（见该方法文档「24f」一节）；为空（本页面第一次用、`warmMetronomeClick` 还没完成）时
+   *  走原来的异步解码路径。`AudioBuffer` 与 `AudioContext` 无关、不可变，整个页面生命周期共用同一份，
+   *  与 `#bufferCache` 里那条 promise 同寿命（皮肤切换、`setBeatmap` 都不清）。 */
+  #metronomeClickBuffer: AudioBuffer | null = null
+
   /** 只读探针：见 `#metronomeSkippedReplayCount` 字段文档。 */
   getMetronomeSkippedReplayCount(): number {
     return this.#metronomeSkippedReplayCount
@@ -486,7 +492,16 @@ export class SamplePlayer {
    *
    * 去重判断做两次（调用当场 + decode resolve 之后）：调用当场那次省下一次不必要的 decode；
    * decode 是异步的，调用当场判断“表里还没有条目”完全可能在 decode 飞行期间被**另一次并发调用**
-   * 抢先建了条目，所以 resolve 之后必须重新查一次表，不能只信调用当场那次结果。 */
+   * 抢先建了条目，所以 resolve 之后必须重新查一次表，不能只信调用当场那次结果。
+   *
+   * **24f 号票：warm 时同步起播**。`this.#metronomeClickBuffer` 非空（`warmMetronomeClick()` 已完成，
+   * 或本页面此前已经用过一次）时，本方法在**调用当场**同步创建 source 并 `start(when)`，不经过
+   * promise。原因：`.then()` 的续体要等当前 rAF 回调返回之后的微任务检查点才跑，而游玩主循环里
+   * `advanceMutedMetronome()` 之后紧跟着渲染——开局第一帧渲染一旦花几十 ms，续体里的 `start(when)`
+   * 就被推迟到渲染之后，`when` 早已过去，退化成"立即播放"，这一拍迟到而不是准点（这正是前瞻窗口下限
+   * 单独解决不了的那一半，见 `metronome.ts` 文件头「24f 号票」）。同步 `start(when)` 之后，准点
+   * 与否交给音频线程，主线程之后停多久都不影响。冷路径（buffer 还没解码好）保持原样：异步、带
+   * 世代号检查、解码后重新去重。 */
   playMetronomeClick(pitchMultiplier: 1 | 0.5, contextTimeSec: number | null, beatKey: number): void {
     if (this.#suppressed) return
     if (this.#pendingMetronomeByBeat.has(beatKey)) {
@@ -494,59 +509,99 @@ export class SamplePlayer {
       this.#metronomeSkippedReplayCount++
       return
     }
+    // 24f：热路径——buffer 已经解码好，当场同步起播（见本方法文档「24f 号票」一节）。不需要世代号检查：
+    // 世代号防的是"解码飞行途中发生了时间轴不连续跳变"，同步路径没有飞行途中。
+    if (this.#metronomeClickBuffer) {
+      this.#startMetronomeSource(this.#metronomeClickBuffer, pitchMultiplier, contextTimeSec, beatKey)
+      return
+    }
     const generation = this.#metronomeGeneration
-    const url = metronomeClickUrl()
     // 24d 号票修复轮 4（核实第 3 轮缺陷 3）：改用 `#cachedDecode`（与皮肤/归档采样同一套缓存）而不是
     // 每次都裸调 `#decodeDataUri`——节拍器点击音是同一份固定合成音，url 恒定不变，没理由每一拍都
     // 重新 `decodeAudioData` 一次（核实方实测每份约 11KB，长曲不暂停时线性累积）。`AudioBuffer`
     // 本身是不可变的只读数据，多个 `AudioBufferSourceNode` 共享同一个 `buffer` 是 Web Audio 的
     // 标准用法（`source.buffer = sharedBuffer` 不会互相干扰，每个 source 独立维护自己的播放位置）。
-    void this.#cachedDecode(url, () => this.#decodeDataUri(url)).then((buffer) => {
+    void this.#decodeMetronomeClick().then((buffer) => {
       if (!buffer || this.#suppressed || generation !== this.#metronomeGeneration) return
-      const ctx = this.#audio.context
       if (this.#pendingMetronomeByBeat.has(beatKey)) {
         // decode 飞行期间，这一拍已经被另一次并发调用抢先建了条目。
         this.#metronomeSkippedReplayCount++
         return
       }
-      const source = ctx.createBufferSource()
-      source.buffer = buffer
-      source.playbackRate.value = pitchMultiplier
-      const gain = ctx.createGain()
-      gain.gain.value = 1
-      source.connect(gain)
-      this.#connectMetronomeBus(gain)
-      let whenSec: number
-      if (contextTimeSec !== null && contextTimeSec > ctx.currentTime) {
-        source.start(contextTimeSec)
-        whenSec = contextTimeSec
-      } else if (contextTimeSec !== null) {
-        // 落在过去：Web Audio 按规范立即播放。`Math.max(0, ...)` 防御性夹到 0——`AudioContext.
-        // currentTime` 恒非负，理论上换算结果不应该是负数，但 `start(when<0)` 会同步抛
-        // RangeError，防守一下比让整局静默崩在这里更安全（同旧版 `delaySec` 钳 0 的理由）。
-        // `whenSec` 记 `ctx.currentTime`（不是 `contextTimeSec` 本身，它已经在过去）——语义是
-        // “已经开始响了”，后续同一拍的任何请求立刻会被上面“已经有条目”分支判定命中。
-        source.start(Math.max(0, contextTimeSec))
-        whenSec = ctx.currentTime
-      } else {
-        source.start()
-        whenSec = ctx.currentTime
-      }
-      this.#pendingMetronomeByBeat.set(beatKey, { source, whenSec, ended: false })
-      this.#metronomeClickCount++
-      source.onended = () => {
-        // 表项不删除，只标记 ended——见字段文档"云端复测坐实"一节。
-        const entry = this.#pendingMetronomeByBeat.get(beatKey)
-        if (entry?.source === source) entry.ended = true
-        source.disconnect()
-        gain.disconnect()
-        // 24d 号票修复轮 4（核实第 3 轮缺陷 4）：每次真正有一拍放完，顺带清一次"太老的" ended
-        // 表项——见 #pruneOldEndedMetronomeBeats 文档。选在 onended 里做（而不是每次 set() 都扫）
-        // 是因为这是表项数量真正增长的唯一时刻，且"放完一拍"本身就是低频事件（几百 ms 一次），
-        // 扫描 Map 的开销可以忽略。
-        this.#pruneOldEndedMetronomeBeats(ctx)
-      }
+      this.#startMetronomeSource(buffer, pitchMultiplier, contextTimeSec, beatKey)
     })
+  }
+
+  /** 24f：预热节拍器点击音的解码，并记下解码结果，让之后的 `playMetronomeClick` 走同步起播。
+   *  幂等（同一个 url 整页只真正解码一次，见 `#cachedDecode`）。应该在时钟起播之前、前瞻第一次可能
+   *  调用 `playMetronomeClick` 之前至少一帧调用——解码本身是原生线程上的毫秒级工作，但结果要回到
+   *  主线程才能记下，所以调用方要在起播之前 `await` 它（`Gameplay.svelte` `warmMutedMetronome`）。
+   *
+   *  **解码失败时 reject**（`Error`，`cause` 是 `decodeAudioData`/`atob` 抛出的原始异常；解码返回空时没有原始异常，
+   *  `cause` 为 `null`），让调用方有原因可以记录，而不是静默吞掉。注意失败的结果（`null`）会留在 `#bufferCache`
+   *  里，之后的 `playMetronomeClick` 走冷路径同样拿到 `null` 而不发声——与 24f 之前解码失败时的行为一致，
+   *  这里只是让失败变得可见。 */
+  warmMetronomeClick(): Promise<void> {
+    return this.#decodeMetronomeClick().then((buffer) => {
+      if (buffer) return
+      const cause = this.#metronomeDecodeFailure
+      throw new Error('节拍器点击音解码失败：' + (cause === null ? 'decodeAudioData 返回空' : String(cause)), { cause })
+    })
+  }
+
+  /** 24f：最近一次节拍器点击音解码失败时 `decodeAudioData`/`atob` 抛出的原始异常；没抛（返回空）或没失败过为 `null`。
+   *  只在 `warmMetronomeClick` 失败时读，让 `Error.cause` 带上原因。 */
+  #metronomeDecodeFailure: unknown = null
+
+  #decodeMetronomeClick(): Promise<AudioBuffer | null> {
+    const url = metronomeClickUrl()
+    return this.#cachedDecode(url, () => this.#decodeDataUri(url, (error) => (this.#metronomeDecodeFailure = error))).then((buffer) => {
+      if (buffer) this.#metronomeClickBuffer = buffer
+      return buffer
+    })
+  }
+
+  /** 24f：`playMetronomeClick` 的"创建 source 并起播"部分，热路径（同步）与冷路径（解码后）共用，
+   *  逐字沿用此前的实现。调用方负责 `#suppressed` / `has(beatKey)` / 世代号这些前置检查。 */
+  #startMetronomeSource(buffer: AudioBuffer, pitchMultiplier: 1 | 0.5, contextTimeSec: number | null, beatKey: number): void {
+    const ctx = this.#audio.context
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.playbackRate.value = pitchMultiplier
+    const gain = ctx.createGain()
+    gain.gain.value = 1
+    source.connect(gain)
+    this.#connectMetronomeBus(gain)
+    let whenSec: number
+    if (contextTimeSec !== null && contextTimeSec > ctx.currentTime) {
+      source.start(contextTimeSec)
+      whenSec = contextTimeSec
+    } else if (contextTimeSec !== null) {
+      // 落在过去：Web Audio 按规范立即播放。`Math.max(0, ...)` 防御性夹到 0——`AudioContext.
+      // currentTime` 恒非负，理论上换算结果不应该是负数，但 `start(when<0)` 会同步抛
+      // RangeError，防守一下比让整局静默崩在这里更安全（同旧版 `delaySec` 钳 0 的理由）。
+      // `whenSec` 记 `ctx.currentTime`（不是 `contextTimeSec` 本身，它已经在过去）——语义是
+      // “已经开始响了”，后续同一拍的任何请求立刻会被上面“已经有条目”分支判定命中。
+      source.start(Math.max(0, contextTimeSec))
+      whenSec = ctx.currentTime
+    } else {
+      source.start()
+      whenSec = ctx.currentTime
+    }
+    this.#pendingMetronomeByBeat.set(beatKey, { source, whenSec, ended: false })
+    this.#metronomeClickCount++
+    source.onended = () => {
+      // 表项不删除，只标记 ended——见字段文档"云端复测坐实"一节。
+      const entry = this.#pendingMetronomeByBeat.get(beatKey)
+      if (entry?.source === source) entry.ended = true
+      source.disconnect()
+      gain.disconnect()
+      // 24d 号票修复轮 4（核实第 3 轮缺陷 4）：每次真正有一拍放完，顺带清一次"太老的" ended
+      // 表项——见 #pruneOldEndedMetronomeBeats 文档。选在 onended 里做（而不是每次 set() 都扫）
+      // 是因为这是表项数量真正增长的唯一时刻，且"放完一拍"本身就是低频事件（几百 ms 一次），
+      // 扫描 Map 的开销可以忽略。
+      this.#pruneOldEndedMetronomeBeats(ctx)
+    }
   }
 
   /**
@@ -890,7 +945,7 @@ export class SamplePlayer {
     }
   }
 
-  async #decodeDataUri(uri: string): Promise<AudioBuffer | null> {
+  async #decodeDataUri(uri: string, onError?: (error: unknown) => void): Promise<AudioBuffer | null> {
     try {
       const comma = uri.indexOf(',')
       const base64 = comma >= 0 ? uri.slice(comma + 1) : uri
@@ -898,7 +953,8 @@ export class SamplePlayer {
       const bytes = new Uint8Array(binary.length)
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
       return await this.#audio.context.decodeAudioData(bytes.buffer)
-    } catch {
+    } catch (error) {
+      onError?.(error)
       return null
     }
   }

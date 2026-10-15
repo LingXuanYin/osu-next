@@ -52,7 +52,7 @@
 // 情形该怎么调度，调度动作完全交给 `AudioClock`/`SamplePlayer`，本模块只负责"这一拍在谱面时间轴
 // 上的哪个点"。
 //
-// **前瞻窗口用谱面时间度量，不需要显式传入 `rate`**（leader 修复轮 1 第二次裁定——上一版用
+// **前瞻窗口用谱面时间度量，观测部分不需要显式传入 `rate`**（24f 起，窗口的下限部分按此刻速率换算，见下面「24f 号票」一节；leader 修复轮 1 第二次裁定——上一版用
 // 固定的真实时间常量 `LOOKAHEAD_MS` 换算 `delaySec` 需要调用方显式传 `rate`，且用
 // "此刻 ctx.currentTime + delaySec" 排定会被 headless 环境里 `ctx.currentTime` 本身约 20ms 的
 // 量化步长拖累，最多把拍点排早 20ms——两个问题的根都在"用实时时钟做加法"这一步）：本模块转而
@@ -127,6 +127,57 @@
 // `stopAllLoops()` 里实现（该方法已经是这些转场点唯一汇合的收口方法，见其文档注释），本模块自己
 // 不持有任何音频对象，只通过 `MetronomeBeatEvent.boundaryTrackTimeMs` 告知调用方"这一拍在谱面
 // 时间轴上的哪个点"。
+//
+// ## 24f 号票：前瞻窗口下限
+//
+// 上面的前瞻窗口只来自"最近 3 帧里最大的谱面步长 × 2"，有两处缺口，都让一拍被永久丢掉
+// （诊断见 `.scratch/rebuild/lane-reports-2026-10-01/diag/timing-report.md` 的 24f 一节）：
+//   1. 开局 / 重开：`recentFrameDeltaMs` 为空，窗口恒为 0，一拍都排不了。开局头几次调用之间的
+//      墙钟间隔：诊断记录 79-94ms，24f 第 2 阶段在空闲机器上实测 37-78ms（见下「数据」），两者都没有归因到具体
+//      工作。夹在其间的那一拍到下一次调用时已经迟到超过 16ms，被标记成"已处理"但不发事件。诊断记录 30/30 次开局触发。
+//   2. 稳态：窗口只有 2 帧宽，一次比它更长的主线程停顿同样会让一拍落进两次调用之间的空当。
+//
+// 官方 `AllowMistimedEventFiring = false`（`MetronomeBeat.cs:24`、`BeatSyncedContainer.cs:147`）
+// 对迟到超过 16ms 的拍同样直接跳过，所以修法不是"迟到也补发"，而是让这一拍在停顿开始之前就被
+// 排进 Web Audio（`start(when)` 由音频线程准点执行，主线程停多久都不影响）——给前瞻窗口一个下限。
+//
+// **下限的判据**。设相邻两次调用的墙钟间隔为 g，谱面速率为 r（谱面 ms / 真实 ms），窗口
+// W = 前瞻 + `outputLatencyMs`（下面前瞻分支的触发阈值）。夹在两次调用之间、边界在第 1 次调用时
+// 距离为 d（听到的时间轴上的谱面 ms）的一拍：
+//   - 第 1 次调用把它排进去 ⇔ d ≤ W；
+//   - 否则两次调用之间谱面时间前进 r·g，第 2 次调用时它已经过去 r·g − d；反应式分支只接受 < 16ms。
+// 所以丢拍 ⇔ d > W 且 r·g − d ≥ 16，最坏的 d 恰好略大于 W，丢拍可能 ⇔ r·g ≥ W + 16。
+// 反过来，要让 g 不超过 `DESIGN_FRAME_GAP_MS` 的任何一次停顿都不丢拍：
+//     W ≥ r·DESIGN_FRAME_GAP_MS − 16
+// `outputLatencyMs` 在某些浏览器里读不到（`AudioClock.ts` 的回退链最后是 0），按 0 算（偏保守），
+// 所以前瞻（窗口里观测步长的那一部分）的下限是 `lookaheadFloorMs(r) = r·DESIGN_FRAME_GAP_MS − 16`。
+//
+// **r 取此刻的播放速率**，由调用方传入（`advanceMetronome` 的必填参数 `rate`，值来自 `AudioClock.currentRate`）：
+// 固定取参考速率 1.5 会在 1.0x 把排定提前量放大到约 164ms，在 2.0x 只覆盖 0.75 倍的设计间隔。
+// 这不违背上面「前瞻窗口用谱面时间度量、不传 rate」：那条针对的是用 `ctx.currentTime` 做加法去排定拍点
+// （量化误差）；这里的 rate 只用来给窗口定大小，排定仍然走 `AudioClock.contextTimeAtTrackTime()`，
+// 观测步长那一半（`recentFrameDeltaMs × 2`）依旧是谱面时间、不依赖 rate。
+//
+// **数据**（`DESIGN_FRAME_GAP_MS = 130` 的依据）。本机 Windows 11，Chromium 149，`--gpu` = ANGLE / Direct3D11 /
+// NVIDIA RTX 4060 Laptop（硬件渲染，不是 SwiftShader），真实游玩主循环相邻两次调用（`ruleset.lastDeliveryKeyMs`
+// 变化的那些帧）的墙钟间隔，24 个物件的夹具、MU 开启：
+//   - 空闲：48 次开局（18 次冷启动 + 30 次暖启动）共 13948 个间隔，P50 31.2ms，P99 32.1ms，P99.9 61.9ms，
+//     最大 77.7ms（出现在开局第 1→2 次调用之间；该处 n=48，P50 47.2ms，P90 56.8ms）；稳态（开局 12 个间隔之后）
+//     n=13372，P99.9 37.1ms，最大 62.8ms。
+//   - 注入停顿负载（`tests/helpers/stallInjection.ts`，每 250-700ms 一次 30-90ms 的主线程忙等，即 24d 稳定性复跑
+//     用的负载）：12 次开局共 3454 个间隔，P99.9 110.6ms，最大 115.6ms。
+//   - 诊断（`timing-report.md`）在全量门禁负载下记录的稳态单帧最大 128ms、开局第 1→2 次调用间隔 79.5-94ms（本次
+//     空闲实测的开局间隔最大 77.7ms，没有复现 79ms 以上）。
+//   - 之后在同一台机器上、用工作树（含他票未提交的改动）重新构建后复测：未改动的基线 21 次开局，开局第 1→2 次
+//     调用间隔 P50 35.3ms、最大 38.7ms；终版 48 次开局，P50 37.9ms、最大 50.8ms，稳态最大 63.0ms。开局间隔的分布
+//     随构建与机器状态变化（首轮 37-78ms，重建后 34-51ms，门禁负载下诊断 79-94ms），所以 130 不取空闲实测的上沿，
+//     取各条件下见过的最大值之上。
+// 取 130ms：不低于上面任何一个条件下见过的最大间隔（115.6ms 与诊断的 128ms）。1.0x 下限 114ms，1.5x 下限 179ms，
+// 0.75x 下限 81.5ms，2.0x 下限 244ms；换回真实时间，下限给出的提前量恒为 130 − 16/r ms（1.0x 为 114ms）。
+// 原始数据与分位数见 `.scratch/rebuild/lane-reports-2026-10-01/24f-evidence/phase2-frame-gaps-*`。
+//
+// 这个下限同时是"重开 / 恢复 / 首帧"的保证：这些时刻 `estimatedLookaheadMs` 的历史要么为空要么
+// 过时，下限不依赖历史。
 
 import type { TimingControlPoint } from '../beatmap/controlPoints.ts'
 
@@ -140,6 +191,20 @@ const FRAME_DELTA_HISTORY = 3
  *  `InterpolatingFramedClock.AllowableErrorMilliseconds` 的"2 帧"量级（`InterpolatingFramedClock.
  *  cs:22`：`1000.0/60*2`）。见文件头注释。 */
 const LOOKAHEAD_FRAME_MULTIPLIER = 2
+
+/** 24f：设计要扛住的相邻两次 `advanceMetronome` 调用的最大**墙钟**间隔（ms）。取值依据与数据见文件头
+ *  「24f 号票」一节；它是墙钟量，换算成谱面时间要乘当前速率（`lookaheadFloorMs`）。 */
+export const DESIGN_FRAME_GAP_MS = 130
+
+/** 24f：前瞻窗口下限（谱面 ms）= `rate × DESIGN_FRAME_GAP_MS − MISTIMED_ALLOWANCE_MS`（判据见文件头）。
+ *  `rate` 是此刻的播放速率（谱面 ms / 真实 ms）。`outputLatencyMs` 另在触发阈值里加（`W = 前瞻 + outputLatencyMs`），
+ *  所以这里按 0 算，偏保守。速率不是有限正数（不应出现：`AudioClock.play/setRate` 都要求调用方给出）时没有
+ *  可信的换算，返回 0——退回到只靠观测步长的窗口，而不是返回 NaN/Infinity 让每一帧都触发。
+ *  导出供单测与端到端按同一个公式推几何，不要在别处再抄一份。 */
+export function lookaheadFloorMs(rate: number): number {
+  if (!(Number.isFinite(rate) && rate > 0)) return 0
+  return Math.max(0, rate * DESIGN_FRAME_GAP_MS - MISTIMED_ALLOWANCE_MS)
+}
 
 export interface MetronomeState {
   /** 上一次已经"处理过"（立即触发，或前瞻调度到期后确认过）的 `(timingPoint.time, beatIndex)`
@@ -209,8 +274,12 @@ function recordFrameDelta(state: MetronomeState, timeMs: number): void {
   state.lastCallTimeMs = timeMs
 }
 
-/** 前瞻窗口（谱面时间 ms）——还没有任何可参照的历史步长时返回 0（不前瞻，等反应式分支兜底），
- *  避免用一个凭空的默认值冒充"已经观测到的真实节奏"。
+/** 前瞻窗口（谱面时间 ms）——最近几帧观测到的步长 × 2，但不低于 `lookaheadFloorMs(rate)`。
+ *
+ *  24f：此前历史为空（开局 / 重开的头两次调用）时返回 0，"避免用凭空的默认值冒充已观测到的节奏"；
+ *  代价是这几次调用一拍都排不了，夹在头几次调用之间的拍永久丢失。下限不是冒充观测值，而是
+ *  "设计要扛住的停顿"（文件头「24f 号票」一节的判据与数据），与历史无关，所以开局、重开、
+ *  seek 之后、历史被一次大步长污染之外的任何时刻都成立。
  *
  *  **必须在 `recordFrameDelta(state, timeMs)` 之前调用**（见 `advanceMetronome` 调用点的顺序）：
  *  这个窗口要回答的是"按过去几帧的节奏，下一拍还有多久到"，用来决定**这一帧自己**要不要前瞻——
@@ -218,9 +287,9 @@ function recordFrameDelta(state: MetronomeState, timeMs: number): void {
  *  调用之间隔了很久）会在同一帧内把窗口撑得又宽又假，使判定对自己的异常输入完全失去抵抗力
  *  （实测复现：`metronome.test.mts` 早期版本里两个用例因为先记后取而在窗口膨胀到几百 ms 时
  *  意外触发，已改成先取后记）。 */
-function estimatedLookaheadMs(state: MetronomeState): number {
-  if (state.recentFrameDeltaMs.length === 0) return 0
-  return Math.max(...state.recentFrameDeltaMs) * LOOKAHEAD_FRAME_MULTIPLIER
+function estimatedLookaheadMs(state: MetronomeState, rate: number): number {
+  const observedMs = state.recentFrameDeltaMs.length === 0 ? 0 : Math.max(...state.recentFrameDeltaMs) * LOOKAHEAD_FRAME_MULTIPLIER
+  return Math.max(observedMs, lookaheadFloorMs(rate))
 }
 
 /**
@@ -231,6 +300,8 @@ function estimatedLookaheadMs(state: MetronomeState): number {
  * **必填、不给默认值**：前瞻窗口用它补偿"听到的时间轴"与"排定目标所在的到达时间轴"之间的落差，
  * 忘记传会退化成 0（=不补偿），静默复现核实第 2 轮缺陷 1（见下方前瞻分支注释），不给默认值让
  * "忘记传"在类型层面写不出来。
+ * `rate`（24f）是调用方 `AudioClock` 此刻的播放速率（`clock.currentRate`）——同样**必填、不给默认值**：
+ * 只用来换算前瞻窗口的下限（`lookaheadFloorMs`，文件头「24f 号票」），不参与拍点位置的计算。
  *
  * 返回这一帧应该触发的节拍事件（`MetronomeBeatEvent.boundaryTrackTimeMs` 是这一拍的谱面时刻，
  * 调用方统一用 `AudioClock.contextTimeAtTrackTime()` 换算成精确的音频时刻再排定——见文件头
@@ -244,11 +315,12 @@ export function advanceMetronome(
   firstHitTimeMs: number,
   timeMs: number,
   outputLatencyMs: number,
+  rate: number,
 ): MetronomeBeatEvent | null {
   if (!(timingPoint.beatLength > 0)) return null
   // 顺序刻意：先用"这一帧之前"的历史步长估计窗口，再把这一帧自己的步长记进历史——见
   // `estimatedLookaheadMs` 文档。
-  const lookaheadMs = estimatedLookaheadMs(state)
+  const lookaheadMs = estimatedLookaheadMs(state, rate)
   recordFrameDelta(state, timeMs)
   const timeSignature = timingPoint.timeSignature > 0 ? timingPoint.timeSignature : 4
 
@@ -334,7 +406,7 @@ export function advanceMetronome(
   // 表项建好为止）——`has(beatKey)` 这条检查在调用当场就同步短路，不会真的重复发起解码/创建
   // source（唯一的例外是"表项还没建好、上一次的解码还在飞"这个短暂窗口，两次解码同时在飞，
   // `playMetronomeClick` 的 post-decode 二次检查负责收尾，见该方法文档），成本可以忽略。
-  if (lookaheadMs <= 0 || msUntilNextBoundary > lookaheadMs + outputLatencyMs) return null
+  if (msUntilNextBoundary > lookaheadMs + outputLatencyMs) return null
 
   const nextPitch: 1 | 0.5 = nextBeatIndex % timeSignature === 0 ? 1 : 0.5
 
