@@ -1,7 +1,7 @@
 // 谱面背景/视频背景的 dim/blur 数值模型 —— 纯函数，不碰 DOM。
 //
 // 37 号票范围边界：本文件只回答"这一帧的暗化/模糊数值该是多少"，不负责创建 Blob URL、不负责
-// <video>/<img> 元素本身（见 BackgroundLayer.svelte）。
+// <video>/<img> 元素本身（36c 之后背景图由 `src/engine/backdrop/` 画进 Pixi 帧缓冲，视频接入是 37b）。
 //
 // 官方参照（`pinned-b11b274d`，两个常量分别来自）：
 //   - `osu.Game/Configuration/OsuConfigManager.cs`：
@@ -78,23 +78,13 @@ export function computeBackgroundVisual(
   }
 }
 
-/** 已知能被 `<img>` 解码的背景图扩展名 → MIME。未知扩展名返回 `null`（调用方按"无背景"兜底）。 */
-const IMAGE_MIME_BY_EXT: Record<string, string> = {
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.gif': 'image/gif',
-  '.bmp': 'image/bmp',
-  '.webp': 'image/webp',
-}
-
 /**
  * 谱面允许的视频扩展名 → MIME（与 `src/beatmap/parser.ts` 的 `VIDEO_EXTENSIONS` 同一个集合，
  * 该文件属于 08 号票所有，本模块不 import 它、只在注释里保持同步以避免漂移）。
  *
  * 注意：`.avi`/`.flv`/`.wmv`/`.mpg` 是官方 stable 时代遗留的谱面视频格式，Chromium **没有**内建
  * 解码器——即便 MIME 猜对了，`<video>` 仍会触发 `error` 事件。这不是本模块的 bug，是浏览器沙箱
- * 与桌面播放器能力差异的真实边界；`BackgroundLayer.svelte` 对 `error` 事件的兜底处理正是为这个
+ * 与桌面播放器能力差异的真实边界；视频接入（37b）时对 `error` 事件的兜底处理正是为这个
  * 真实存在的失败面服务的，不是防御性冗余。
  */
 const VIDEO_MIME_BY_EXT: Record<string, string> = {
@@ -110,11 +100,6 @@ const VIDEO_MIME_BY_EXT: Record<string, string> = {
 function extensionOf(filename: string): string {
   const dot = filename.lastIndexOf('.')
   return dot < 0 ? '' : filename.slice(dot).toLowerCase()
-}
-
-/** 已知图片扩展名 → MIME；未知返回 `null`。 */
-export function guessImageMimeType(filename: string): string | null {
-  return IMAGE_MIME_BY_EXT[extensionOf(filename)] ?? null
 }
 
 /** 已知视频扩展名 → MIME；未知返回 `null`（提示调用方"这个文件名不该走视频渲染路径"）。 */

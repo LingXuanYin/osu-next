@@ -79,3 +79,16 @@
 - 36c 会留下这一层的空槽和接口。本票在上面接 `VideoSource`，复用 `backgroundVisuals.ts` 里的漂移校正纯函数，并补上随游戏速率设置 `playbackRate`。
 - 上面验收里提到的 `gameplay-background-video` 等 DOM 断言，改为读 36c 提供的状态钩子和画布像素。
 - dim 与 blur 的设置项（故事 441、442）接到 36c 的背景模块上，不再接 `BackgroundLayer` 的属性。
+
+## 接入点（2026-10-16，36c 关票时补）
+
+36c 已落地（[报告](../lane-reports-2026-10-01/36c-report.md)）。本票接在这几处：
+
+- **视频**：
+  - 挂在 `StoryboardStage.videoSlot` 上（`src/engine/storyboardStage/StoryboardStage.ts:178`），位置用 `getCanvasRect()` 算（`:183`）。
+  - `GameplayScene` 只在有故事板对象时才建 `StoryboardStage`（`src/engine/storyboardStage/GameplayScene.ts:104-118`）。
+  - 官方没有 `.osb` 时也会解析 `.osu` 自己的 [Events]（`osu.Game/Beatmaps/WorkingBeatmapCache.cs:302-325`），把视频放进 Video 层（`LegacyStoryboardDecoder.cs:150`）；Video 层在 `Storyboard()` 构造时就有（`Storyboard.cs:66`）。
+  - 开工先确认：一张只有视频、没有故事板元素的谱面，在本仓也能建出这个槽。
+- **dim 与模糊的设置项**：接到 `Backdrop.setTargets`（`src/engine/backdrop/Backdrop.ts:163`）。
+- **漂移校正**：纯函数还在 `src/screens/background/backgroundVisuals.ts:106-148`。
+- **视频数据**：游玩里的 `videoBytes` 仍未接线（D99）。

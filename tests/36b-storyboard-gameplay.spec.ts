@@ -21,144 +21,34 @@
 //     `playing`，之后 `resultsPending` 出现的真实时间与官方 `RESULTS_DISPLAY_DELAY_MS=1000`
 //     （`Player.cs:51`）的差值有明确容差，不再是"6 秒内随便出现"这种放过任意延迟常数替换的弱断言。
 
+//
+// 36c（2026-10-16，方案 (b)）：故事板与背景不再是 DOM 层，而是画进游玩用的同一个不透明 Pixi 帧缓冲
+// （`src/engine/storyboardStage/GameplayScene.ts`）。本文件原来读 DOM 的用例随之改写：
+//   - 精灵数 / 层显隐 → `window.__owStoryboardState()`（`{ underlay, overlay }`，只列可见层里的在场精灵）；
+//   - 「dim 真的把画面压暗」→ 读 `page.screenshot()` 的合成像素（原来读 CSS filter 串、再喂离屏 canvas——filter 已不存在）；
+//   - 「canvas 空白处必须透明」→ 取反：canvas 必须不透明（上下文 alpha:false），背景层探针与空白处的像素都由画布自己画出。
+//   「requestSeek 前跳」与「结算页延迟」两条不读故事板的显示，只走音频游标与 playState，原样保留。
+//   新的像素契约（加法混合、dim 同乘、模糊、资源释放……）在 `tests/36c-gameplay-framebuffer.spec.ts`。
+
 import { test, expect } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
-import { deflateSync, inflateSync } from 'node:zlib'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
+import { buildSolidColorPng, decodePng } from './helpers/pngTools'
+import { expectNear, probeRgb, sbToPage, stageBox, storyboardState } from './helpers/framebuffer36c'
 
+/** 默认 DimLevel 0.7 → 根 tint 0x4d（= 77/255），像素读数的乘数。 */
+const G = 77 / 255
 const CIRCLE = { x: 256, y: 192, timeMs: 300 }
 /** 故事板尾声（Foreground/Fail/Pass 三个精灵共用的 F 命令结束时间）——比 hit circle 晚得多，
  *  专门覆盖"通关后仍要等故事板放完"这条延迟路径。也是 `storyboard.latestEventTime` 的值。 */
 const STORYBOARD_LATEST_EVENT_MS = 3500
 /** 官方 `Player.cs:51` 的 `RESULTS_DISPLAY_DELAY`。 */
 const RESULTS_DISPLAY_DELAY_MS = 1000
-
-function crc32(buf: Buffer): number {
-  let c: number
-  const table: number[] = []
-  for (let n = 0; n < 256; n++) {
-    c = n
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-    table[n] = c
-  }
-  let crc = 0xffffffff
-  for (let i = 0; i < buf.length; i++) crc = table[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8)
-  return (crc ^ 0xffffffff) >>> 0
-}
-
-function chunk(type: string, data: Buffer): Buffer {
-  const len = Buffer.alloc(4)
-  len.writeUInt32BE(data.length, 0)
-  const typeAndData = Buffer.concat([Buffer.from(type, 'ascii'), data])
-  const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(crc32(typeAndData), 0)
-  return Buffer.concat([len, typeAndData, crc])
-}
-
-/** 脚本生成的纯色 PNG（无损、无第三方素材）——`w`x`h`,每个像素同一个 RGBA。 */
-function buildSolidColorPng(w: number, h: number, rgba: [number, number, number, number]): Buffer {
-  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-  const ihdrData = Buffer.alloc(13)
-  ihdrData.writeUInt32BE(w, 0)
-  ihdrData.writeUInt32BE(h, 4)
-  ihdrData[8] = 8 // bit depth
-  ihdrData[9] = 6 // color type RGBA
-  ihdrData[10] = 0
-  ihdrData[11] = 0
-  ihdrData[12] = 0
-  const ihdr = chunk('IHDR', ihdrData)
-
-  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(w).fill(rgba).flat())])
-  const raw = Buffer.concat(Array(h).fill(row))
-  const idat = chunk('IDAT', deflateSync(raw))
-  const iend = chunk('IEND', Buffer.alloc(0))
-  return Buffer.concat([sig, ihdr, idat, iend])
-}
-
-function decodePng(buf: Buffer): { width: number; height: number; getPixel: (x: number, y: number) => [number, number, number, number] } {
-  let offset = 8
-  let width = 0
-  let height = 0
-  let bitDepth = 0
-  let colorType = 0
-  const idatChunks: Buffer[] = []
-  while (offset < buf.length) {
-    const len = buf.readUInt32BE(offset)
-    const type = buf.toString('ascii', offset + 4, offset + 8)
-    const data = buf.subarray(offset + 8, offset + 8 + len)
-    if (type === 'IHDR') {
-      width = data.readUInt32BE(0)
-      height = data.readUInt32BE(4)
-      bitDepth = data[8]
-      colorType = data[9]
-    } else if (type === 'IDAT') {
-      idatChunks.push(Buffer.from(data))
-    } else if (type === 'IEND') {
-      break
-    }
-    offset += 12 + len
-  }
-  if (bitDepth !== 8) throw new Error(`decodePng：不支持的 bit depth ${bitDepth}`)
-  if (colorType !== 2 && colorType !== 6) throw new Error(`decodePng：不支持的 color type ${colorType}`)
-  const channels = colorType === 6 ? 4 : 3
-  const raw = inflateSync(Buffer.concat(idatChunks))
-  const stride = width * channels
-  const pixels = Buffer.alloc(height * stride)
-  let rawOffset = 0
-  let prevRow = Buffer.alloc(stride)
-  for (let y = 0; y < height; y++) {
-    const filterType = raw[rawOffset]
-    rawOffset += 1
-    const row = raw.subarray(rawOffset, rawOffset + stride)
-    rawOffset += stride
-    const outRow = pixels.subarray(y * stride, (y + 1) * stride)
-    for (let x = 0; x < stride; x++) {
-      const a = x >= channels ? outRow[x - channels] : 0
-      const b = prevRow[x]
-      const c = x >= channels ? prevRow[x - channels] : 0
-      let value = row[x]
-      switch (filterType) {
-        case 0:
-          break
-        case 1:
-          value = (value + a) & 0xff
-          break
-        case 2:
-          value = (value + b) & 0xff
-          break
-        case 3:
-          value = (value + ((a + b) >> 1)) & 0xff
-          break
-        case 4: {
-          const p = a + b - c
-          const pa = Math.abs(p - a)
-          const pb = Math.abs(p - b)
-          const pc = Math.abs(p - c)
-          const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c
-          value = (value + pr) & 0xff
-          break
-        }
-        default:
-          throw new Error(`decodePng：不支持的 filter type ${filterType}`)
-      }
-      outRow[x] = value
-    }
-    prevRow = outRow
-  }
-  return {
-    width,
-    height,
-    getPixel(x: number, y: number): [number, number, number, number] {
-      const idx = y * stride + x * channels
-      return [pixels[idx], pixels[idx + 1], pixels[idx + 2], channels === 4 ? pixels[idx + 3] : 255]
-    },
-  }
-}
 
 function buildStoryboardOsz(): Buffer {
   const osuText = `osu file format v14
@@ -399,19 +289,21 @@ async function importAndStart(page: import('@playwright/test').Page): Promise<vo
   await importOsz(page, buildStoryboardOsz(), 'fixture-36b-storyboard.osz')
 }
 
-test('导入带故事板的谱面并开始游玩：故事板精灵真的出现在 DOM 里，且随谱面时钟真实推进', async ({ page }) => {
+test('导入带故事板的谱面并开始游玩：故事板精灵真的画进了游玩帧缓冲，且随谱面时钟真实推进', async ({ page }) => {
   await importAndStart(page)
-  // 故事板一进场（trackTimeMs 从 0 起）就在渲染——不需要等特定时刻,F 命令从 t=0 就是 alpha=1。
-  // 修复轮 3：Overlay 图层拆到独立的第二份 `StoryboardView` 实例（挂在 `.stage` 之后,见
-  // `Gameplay.svelte` 里 `storyboard-overlay-mount` 的注释）,`storyboard-view` 这个 testid
-  // 现在会命中两个根节点（underlay + overlay 各一个）,`.first()` 只是挑其中一个确认"故事板真的
-  // 渲染了",不代表只有一份——sprite 计数（下面）本就是两份实例的总和。
-  await expect(page.getByTestId('storyboard-view').first()).toBeVisible()
-  const sprites = page.getByTestId('storyboard-sprite')
-  // fg + fail(不可见但仍在 DOM,由 CSS display 控制其所在层可见性) + pass + overlay——探针精灵
-  // （sb-probe.png）的 F 命令要到 800ms 才开始淡入,此刻（trackTime 接近 0）还不在 DOM 里（alpha=0
-  // 时 `isSpriteAlive` 为假，见 `evaluate.ts` 的 `spriteLifetimeStart`）。
-  await expect(sprites).toHaveCount(4, { timeout: 5000 })
+  // 36c：故事板（含 Overlay 层）不再是 DOM 节点，而是 `GameplayScene` 里两个 `StoryboardStage` 的 Pixi 精灵，与背景、玩法画进同一个
+  // 不透明帧缓冲。结构读 `__owStoryboardState`（`{ underlay, overlay }`，只列**可见层**里的在场精灵），像素读 `page.screenshot()`。
+  // 故事板一进场（trackTimeMs 从 0 起）就在渲染——不需要等特定时刻，F 命令从 t=0 就是 alpha=1。
+  const early = await storyboardState(page)
+  expect(early, '缺少 __owStoryboardState 钩子（36c）').not.toBeNull()
+  expect(early!.underlay?.visible, 'underlay（Background / Fail / Pass / Foreground 层）可见').toBe(true)
+  expect(early!.overlay?.visible, 'overlay（Overlay 层）可见').toBe(true)
+  // fg + pass（underlay，Fail 层在满血时整层隐藏、不列出）+ overlay（overlay）——探针精灵（sb-probe.png）的 F 命令要到 800ms 才开始淡入，
+  // 此刻（trackTime 接近 0）还不在场（alpha=0 时 `isSpriteAlive` 为假，见 `evaluate.ts` 的 `spriteLifetimeStart`）。
+  const listed = (s: Awaited<ReturnType<typeof storyboardState>>) => [...(s?.underlay?.sprites ?? []), ...(s?.overlay?.sprites ?? [])]
+  await expect.poll(async () => listed(await storyboardState(page)).length, { timeout: 5000, message: '起播后在场精灵应为 fg + pass + overlay' }).toBe(3)
+  const earlyPaths = listed(await storyboardState(page)).map((s) => s.path).sort()
+  expect(earlyPaths).toEqual(['sb-fg.png', 'sb-overlay.png', 'sb-pass.png'])
 
   // 核实方证伪 #1：`.osb` 的 `Sample,500,...` 事件此前零断言碰过——等真实入口越过事件时刻之后，
   // 断言它真的送进了 `StoryboardSamplePlayer.trigger()`（`window.__owStoryboardSampleTriggerCount`，
@@ -438,82 +330,42 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的出现�
   expect(connectCount, '故事板采样应真的解码成功并接上效果总线,不只是 trigger() 被调用过').toBeGreaterThanOrEqual(1)
 
   // 核实方证伪 #4：探针精灵的 F 命令在 [800,1600) 区间才 alive——这个跳变直接依赖 `trackTimeMs`
-  // 真的在流逝；接线拔掉、`trackTimeMs` 被冻结在 0 时，sprite count 会永远停在 4。
+  // 真的在流逝；接线拔掉、`trackTimeMs` 被冻结在 0 时，在场精灵数会永远停在 3。
   await page.waitForFunction(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= 1200, {
     timeout: 5000,
   })
-  await expect(sprites).toHaveCount(5, { timeout: 3000 })
+  await expect.poll(async () => listed(await storyboardState(page)).length, { timeout: 3000, message: '探针精灵淡入后应在场（4 个）' }).toBe(4)
 
-  // 02f（DEBTS D96）：`filter` 是带过渡的属性（`src/storyboard/StoryboardView.svelte:246`：
-  // `transition: filter var(--fade-duration, 800ms) ...`；`BackgroundLayer.svelte:128` 也设了这个
-  // 变量，但设的是它**自己**根元素的行内样式，而 `.storyboard-layer-wrap` 是它的兄弟不是后代，
-  // 自定义属性不跨兄弟继承——所以这里走的确实是 800ms 回退，正好等于
-  // `BACKGROUND_FADE_DURATION_MS = 800`），过渡起点 = `dimOpacity` 变值的那一刻：
-  //   - `backgroundPhase` 在 `src/screens/Gameplay.svelte:1325` 从 `'loading'` 切成 `'playing'`，
-  //     与 `clock.play()`（`:1321`）在同一段同步代码里；
-  //   - `dimOpacity` 由 `computeBackgroundVisual(backgroundPhase, dimLevel)`（`:261`）给出：
-  //     loading 相是 `0`，playing 相是 `dimLevel`；本用例没传 `dimLevel`，走默认
-  //     `DEFAULT_DIM_LEVEL = 0.7`（`src/screens/background/backgroundVisuals.ts:41`、`:69`）；
-  //   - 于是这一过的终态是 `dimBrightness = 1 - 0.7 = 0.3`（`StoryboardView.svelte:66`，`:178` 的
-  //     inline style），`brightness(1) → brightness(0.3)`。
-  // 上面的 `trackTimeMs >= 1200` 依赖的是谱面时钟：起点 `getRecommendedStartTimeMs()`
-  // （`OsuRuleset.ts:700`，AR9 → preempt 600 → startTime -300），所以「≥1200」= 起播后
-  // ≥1500ms 墙钟，比 800ms 过渡宽 700ms——但它只是旁证，不是"过渡一定跑完"的判据（过渡起点被
-  // 推迟、或起播本身被别的等待吞掉时，余量会跟着缩）。所以读值前先 poll 到终态：
+  // 02f（DEBTS D96）→ 36c：dim 的终态由「产品相位」决定——`backgroundPhase` 从 `'loading'` 切成 `'playing'` 后，
+  // `computeBackgroundVisual` 给出 `dimOpacity = DEFAULT_DIM_LEVEL = 0.7`，两个 stage 的 dim 都走 800 ms OutQuint 到 0.7，
+  // 根容器 tint = `Gray(1−0.7)` = 0x4d4d4d（Pixi 在顶点色里逐级相乘，包括加法精灵）。先 poll 到终态再读像素，
+  // 不依赖「≥1200 ms 一定比过渡宽」这种旁证。
   await expect
-    .poll(
-      async () =>
-        page
-          .getByTestId('storyboard-view')
-          .first()
-          .evaluate((el) => {
-            const m = /brightness\(([\d.]+)\)/.exec(getComputedStyle(el).filter)
-            return m ? Number(m[1]) : Number.NaN
-          }),
-      { message: `.storyboard-view 的 filter 应该过渡到终态 brightness(${1 - DEFAULT_DIM_LEVEL})（02f，DEBTS D96）` },
-    )
-    // 终态由 `dimOpacity` 推出来：`dimBrightness = 1 - clamp01(dimOpacity)`，playing 相
-    // `dimOpacity = DEFAULT_DIM_LEVEL = 0.7`（见上），故为 0.3。
-    .toBeCloseTo(1 - DEFAULT_DIM_LEVEL, 5)
+    .poll(async () => {
+      const s = await storyboardState(page)
+      return [s?.underlay?.dim ?? Number.NaN, s?.overlay?.dim ?? Number.NaN]
+    }, { message: `两个 stage 的 dim 应过渡到终态 ${DEFAULT_DIM_LEVEL}（02f，DEBTS D96）` })
+    .toEqual([DEFAULT_DIM_LEVEL, DEFAULT_DIM_LEVEL])
+  const settled = await storyboardState(page)
+  expect(settled!.underlay!.tint, 'underlay 根 tint = Gray(1−0.7)').toBe(0x4d4d4d)
+  expect(settled!.overlay!.tint, 'overlay 根 tint = Gray(1−0.7)').toBe(0x4d4d4d)
 
-  // 修复轮 2：核实方证伪 #1/#2/#3——dim 已经从"叠一层不透明黑色 `<div>`"改成
-  // `StoryboardView` 自己的 `filter: brightness()`（见该文件 `dimOpacity` prop 头注释）。这里不再
-  // 读任何覆盖层的 `opacity`（那正是"假形状"：只证明某个元素的 CSS 属性数值对，不证明画面真的暗了
-  // ——核实方 m2 把覆盖层 `background` 换成 `transparent`、`opacity` 照样读到 0.7，测试全绿）,
-  // 而是把 `.storyboard-view` 真实的 computed `filter` 字符串喂给一个离屏 `<canvas>` 的 2D
-  // context（浏览器原生实现,不是本仓库自己模拟的算法),用它去 `drawImage` 两个已知原始颜色的
-  // 精灵（Foreground 红色 `sb-fg.png` (255,0,0)、Overlay 青色 `sb-overlay.png` (0,255,255)),
-  // 直接读取合成后的像素——这才是"真的变暗了"的直接证据,而且天然覆盖 Overlay 图层此前靠
-  // z-index 逃过 dim 这条缺陷（filter 是整个容器一份,不区分 sb-layer 的 z-index）。
-  const dimSample = await page.evaluate(() => {
-    const view = document.querySelector('[data-testid="storyboard-view"]') as HTMLElement
-    const filter = getComputedStyle(view).filter
-    function sample(layerName: string): [number, number, number, number] {
-      const img = document.querySelector(
-        `[data-layer-name="${layerName}"] img[data-testid="storyboard-sprite"]`,
-      ) as HTMLImageElement
-      const canvas = document.createElement('canvas')
-      canvas.width = img.naturalWidth
-      canvas.height = img.naturalHeight
-      const ctx = canvas.getContext('2d')!
-      ctx.filter = filter
-      ctx.drawImage(img, 0, 0)
-      const d = ctx.getImageData(0, 0, 1, 1).data
-      return [d[0], d[1], d[2], d[3]]
-    }
-    return { filter, foreground: sample('Foreground'), overlay: sample('Overlay') }
-  })
-  expect(dimSample.filter, 'playing 相位默认 DimLevel=0.7 时,.storyboard-view 的 filter 不应是 none').not.toBe('none')
-  // 原始红色 (255,0,0) 乘 brightness(1-0.7)=0.3 应约为 (76.5,0,0)——容差覆盖 sRGB 取整。
-  expect(dimSample.foreground[0], `Foreground 精灵红通道应被压暗到约 76,实测 ${dimSample.foreground[0]}`).toBeGreaterThan(30)
-  expect(dimSample.foreground[0]).toBeLessThan(120)
-  expect(dimSample.foreground[3], 'dim 不应影响 alpha 通道').toBe(255)
-  // 原始青色 (0,255,255) 乘 0.3 应约为 (0,76.5,76.5)——核实方证伪 #1 的直接反证：Overlay 图层
-  // 必须和其他图层一样被压暗,不能因为 z-index 最高就逃过。
-  expect(dimSample.overlay[1], `Overlay 精灵绿通道应被压暗到约 76(此前因 z-index 逃过 dim 会读到 255),实测 ${dimSample.overlay[1]}`).toBeGreaterThan(30)
-  expect(dimSample.overlay[1]).toBeLessThan(120)
-  expect(dimSample.overlay[2]).toBeGreaterThan(30)
-  expect(dimSample.overlay[2]).toBeLessThan(120)
+  // 修复轮 2：核实方证伪 #1/#2/#3——不读任何元素的 CSS 属性数值（那正是「假形状」：只证明某个元素的属性对，不证明画面真的暗了），
+  // 读合成后的真实像素：Foreground 红 `sb-fg.png` (255,0,0) 压暗后 ≈ (77,0,0)，Overlay 青 `sb-overlay.png` (0,255,255)
+  // 压暗后 ≈ (0,77,77)——后者是对 Overlay 层此前靠 z-index 逃过 dim 这条缺陷的直接反证（tint 在根上，不区分层）。
+  // 命中圈（osu 坐标 256,192，在屏幕中心）会盖住 Foreground 精灵到它被判 miss 并淡出，所以读数放在 trackTime ≥ 1200 之后
+  // （上面已等过）；Foreground 精灵（4×4 故事板像素 ≈ 6 CSS px）与 Overlay 精灵（放大 25 倍，100×100 故事板像素）不重叠。
+  const stage = await stageBox(page)
+  const fgAt = sbToPage(stage, 256, 192)
+  const ovAt = sbToPage(stage, 320, 240)
+  const [fr, fg, fb] = await probeRgb(page, fgAt.x, fgAt.y, 3)
+  const [or, og, ob] = await probeRgb(page, ovAt.x, ovAt.y, 8)
+  expectNear(fr, 255 * G, 6, 'Foreground 红精灵 R（压暗到 ≈77）')
+  expectNear(fg, 0, 6, 'Foreground 红精灵 G')
+  expectNear(fb, 0, 6, 'Foreground 红精灵 B')
+  expectNear(or, 0, 6, 'Overlay 青精灵 R')
+  expectNear(og, 255 * G, 6, `Overlay 青精灵 G 应被压暗到 ≈77（此前因 z-index 逃过 dim 会读到 255）`)
+  expectNear(ob, 255 * G, 6, 'Overlay 青精灵 B')
 })
 
 test('修复轮 3：核实方证伪 #1——Overlay 图层必须画在 playfield 前面,不能被挂在其后', async ({ page }) => {
@@ -525,12 +377,21 @@ test('修复轮 3：核实方证伪 #1——Overlay 图层必须画在 playfield
     timeout: 5000,
   })
 
-  const overlayBox = await page.locator('[data-layer-name="Overlay"] img[data-testid="storyboard-sprite"]').boundingBox()
-  if (!overlayBox) throw new Error('Overlay 探针精灵应已经在 DOM 里')
+  // 36c：Overlay 精灵是 Pixi 精灵，位置由故事板坐标 (320,240) 经 `sbToPage` 换到页面坐标（读钩子里的 bounds 核对落点），
+  // 像素读 `page.screenshot()`。
+  const stage = await stageBox(page)
+  const at = sbToPage(stage, 320, 240)
+  const state = await storyboardState(page)
+  const overlaySprite = state?.overlay?.sprites.find((s) => s.path === 'sb-overlay.png')
+  expect(overlaySprite, 'Overlay 探针精灵应已经在 overlay stage 里').toBeDefined()
+  // 钩子里的 `bounds` 是 Pixi 全局坐标（舞台局部、CSS px）：包围盒中心应落在 `sbToPage` 算出的点上，探针读的就是精灵正中。
+  const b = overlaySprite!.bounds
+  expectNear(b.x + b.width / 2, at.x - stage.x, 3, 'Overlay 精灵包围盒中心 x（舞台局部）')
+  expectNear(b.y + b.height / 2, at.y - stage.y, 3, 'Overlay 精灵包围盒中心 y（舞台局部）')
   const overlayShot = await page.screenshot({
     clip: {
-      x: Math.round(overlayBox.x + overlayBox.width / 2) - 8,
-      y: Math.round(overlayBox.y + overlayBox.height / 2) - 8,
+      x: Math.round(at.x) - 8,
+      y: Math.round(at.y) - 8,
       width: 16,
       height: 16,
     },
@@ -548,27 +409,41 @@ test('修复轮 3：核实方证伪 #1——Overlay 图层必须画在 playfield
   )
 })
 
-test('修复轮 3：核实方证伪 #2——canvas 空白处必须透明,backgroundAlpha 这个接线点不能零覆盖', async ({ page }) => {
+test('36c（取代修复轮 3 的「canvas 空白处必须透明」）：游玩画布不透明，Background 层探针精灵与空白处的像素都是画布自己画出的、压暗后的值', async ({ page }) => {
   await importOsz(page, buildStackingProbeOsz(), 'fixture-36b-stacking-probe.osz')
 
-  const bgProbeBox = await page.locator('[data-layer-name="Background"] img[data-testid="storyboard-sprite"]').boundingBox()
-  if (!bgProbeBox) throw new Error('背景探针精灵应已经在 DOM 里')
-  const bgShot = await page.screenshot({
-    clip: {
-      x: Math.round(bgProbeBox.x + bgProbeBox.width / 2) - 8,
-      y: Math.round(bgProbeBox.y + bgProbeBox.height / 2) - 8,
-      width: 16,
-      height: 16,
-    },
+  // 此前（36b 修复轮 3）：canvas 必须透明（`backgroundAlpha: 0`），否则铺满 `.stage` 的 canvas 会把 DOM 里的背景层与故事板整个盖住。
+  // 36c 之后背景与故事板都画进同一个帧缓冲，方向反过来：canvas 必须**不透明**（`alpha:false` 的 WebGL 上下文），
+  // `add` 才是相对背景的纯加法（DEBTS D64）。三条直接证据：
+  //   1. 上下文属性 `alpha === false`（`backgroundAlpha: 0` 接线点被恢复时变成 true）；
+  //   2. Background 层探针精灵（品红 (255,0,255)，故事板 (40,40)）的像素 = 压暗后的 (77,0,77)——它现在由画布自己画；
+  //   3. 空白处的像素 = 背景图（这个夹具里是被当成背景的第一个 Sprite）压暗后的值，不是纯黑、也不是透出的 DOM。
+  const ctxAlpha = await page.evaluate(() => {
+    const canvas = document.querySelector('[data-testid="playfield-stage"] canvas') as HTMLCanvasElement | null
+    if (!canvas) return 'no-canvas'
+    const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as WebGLRenderingContext | null
+    return gl ? gl.getContextAttributes()?.alpha : 'no-context'
   })
-  const bgPixel = decodePng(bgShot).getPixel(8, 8)
-  expect(bgPixel[3], 'canvas 空白处应完全合成,alpha 应是 255（真实合成结果,不是 canvas 自身透明度）').toBe(255)
-  // 原色品红 (255,0,255),dim(0.3) 后约 (76,0,76)。若 `createPixiApp` 的 `backgroundAlpha` 接线点
-  // 被拔掉（意外变回默认值 1）,canvas 会在这片空白区域整块涂黑,读到纯黑 (0,0,0) 而不是品红色相。
-  expect(bgPixel[0], `backgroundAlpha 若意外变回 1 会把这片区域整块涂黑,应读到探针精灵品红色(R≈76),实测 rgba=${bgPixel}`).toBeGreaterThan(
-    30,
-  )
-  expect(bgPixel[2], '同上,B 通道').toBeGreaterThan(30)
+  expect(ctxAlpha, 'playfield canvas 的 WebGL 上下文属性 alpha 必须是 false').toBe(false)
+
+  await page.waitForFunction(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= 1300, {
+    timeout: 5000,
+  })
+  const stage = await stageBox(page)
+  const probe = sbToPage(stage, 40, 40)
+  const [pr, pg, pb] = await probeRgb(page, probe.x, probe.y, 8)
+  expectNear(pr, 255 * G, 6, '品红探针 R（≈77；canvas 若变回透明且背景层不在，这里读到的是页面底色）')
+  expectNear(pg, 0, 6, '品红探针 G')
+  expectNear(pb, 255 * G, 6, '品红探针 B')
+
+  // 空白处：舞台靠左、离 HUD 与命中圈都远的一点。这个夹具没有 Background 事件，解析器按官方的兜底（`parser.ts` 的 case 4：
+  // 没有背景事件时用第一个 Sprite 当背景）把第一个 Sprite（青色 `sb-overlay.png`）当成了背景图——HEAD 的 DOM 背景层也是同一张图。
+  // 所以空白处是 cover 铺满的青色 × dim 0.3 = (0,77,77)；读数前先等 dim 到位。这一点证明背景图确实由画布自己画出。
+  await expect.poll(async () => (await storyboardState(page))?.underlay?.dim ?? Number.NaN, { message: 'dim 应过渡到 0.7' }).toBe(DEFAULT_DIM_LEVEL)
+  const blank = await probeRgb(page, stage.x + 0.04 * stage.width, stage.y + 0.55 * stage.height, 6)
+  expectNear(blank[0], 0, 4, '空白处 R（背景图是青色）')
+  expectNear(blank[1], 255 * G, 4, '空白处 G ≈ 77')
+  expectNear(blank[2], 255 * G, 4, '空白处 B ≈ 77')
 })
 
 test('修复轮 2：核实方证伪 #4——requestSeek 前跳越过故事板采样事件时不应补放', async ({ page }) => {
@@ -632,27 +507,29 @@ test('Fail/Pass 图层按血量切换：满血只见 Pass 层,不见 Fail 层', 
   await importAndStart(page)
   await expect(page.getByTestId('hud-health')).toBeVisible()
 
-  const failLayer = page.locator('[data-testid="storyboard-layer"][data-layer-name="Fail"]')
-  const passLayer = page.locator('[data-testid="storyboard-layer"][data-layer-name="Pass"]')
-  await expect(failLayer).toHaveCSS('display', 'none') // HealthProcessor 初始满血——isPassingHealth(1)===true
-  await expect(passLayer).not.toHaveCSS('display', 'none')
+  // 36c：层显隐读 `__owStoryboardState().underlay.layers[].visible`（Pixi 容器的 `visible`），不再读 DOM 的 `display`。
+  const layerVisible = async (name: string): Promise<boolean | undefined> =>
+    (await storyboardState(page))?.underlay?.layers.find((l) => l.name === name)?.visible
+  expect(await storyboardState(page), '缺少 __owStoryboardState 钩子（36c）').not.toBeNull()
+  expect(await layerVisible('Fail'), 'HealthProcessor 初始满血——isPassingHealth(1)===true，Fail 层隐藏').toBe(false)
+  expect(await layerVisible('Pass')).toBe(true)
 })
 
 test('Fail/Pass 图层按血量切换：连续 miss 打低血量后,Fail 层可见、Pass 层隐藏', async ({ page }) => {
   // 核实方证伪 #1：原断言只覆盖过满血一侧,票面验收第 1 条明写"Fail 图层在低血量时可见"，
   // 低血量这一侧从未被真实入口断言过——服务器副本拔线把 `storyboardPassing` 焊死在
-  // `$derived(true)` 时,这条测试会先红（下面 3 条断言都会失败）。
+  // `$derived(true)` 时,这条测试会先红（下面 2 条断言都会失败）。
   await importOsz(page, buildLowHealthStoryboardOsz(), 'fixture-36b-storyboard-lowhp.osz')
   await expect(page.getByTestId('hud-health')).toBeVisible()
 
-  const failLayer = page.locator('[data-testid="storyboard-layer"][data-layer-name="Fail"]')
-  const passLayer = page.locator('[data-testid="storyboard-layer"][data-layer-name="Pass"]')
+  const layerVisible = async (name: string): Promise<boolean | undefined> =>
+    (await storyboardState(page))?.underlay?.layers.find((l) => l.name === name)?.visible
 
   // 不点击任何圆圈——6 个 hit circle 全部按判定窗口结束后自动 miss，见 `buildLowHealthStoryboardOsz`
   // 头注释的健康值算法。最后一个物件在 1300ms，判定窗口关闭后（约 1300 + OD0 的 meh 窗口）健康值
-  // 应已跌破 0.5。
-  await expect(failLayer).not.toHaveCSS('display', 'none', { timeout: 10000 })
-  await expect(passLayer).toHaveCSS('display', 'none')
+  // 应已跌破 0.5。36c：读 Pixi 层容器的 `visible`（钩子），不读 DOM `display`。
+  await expect.poll(() => layerVisible('Fail'), { timeout: 10000, message: '低血量下 Fail 层应可见' }).toBe(true)
+  expect(await layerVisible('Pass'), 'Pass 层隐藏').toBe(false)
 })
 
 test('结算页出现时刻晚于最后一个物件——故事板结束前不许提前进入 resultsPending,之后的延迟等于官方 RESULTS_DISPLAY_DELAY_MS', async ({

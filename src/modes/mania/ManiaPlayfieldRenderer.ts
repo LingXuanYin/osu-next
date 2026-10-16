@@ -169,6 +169,12 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private constructor(stage: Container, initialWidth: number, initialHeight: number) {
     this.stage = stage
     this.layout = createLayout(initialWidth, initialHeight, 4, 1, null)
+    // 36c 2b：`render()` 每帧用 `layoutCanvasSize` 重建布局，而它的字段初值是 960×540，只有 `resize()` 会更新。
+    // 此前新建渲染器之后全靠调用方随后补一次 `resize()`：首局是 `ResizeObserver.observe()` 的首次回调碰巧补上，
+    // 重开（`requestRestart`）重建渲染器时没有人补，于是按读码推断重开后的 mania 一直用 960×540 的布局
+    // （2b 把 `ResizeObserver` 提前后，连首局也丢了这次补调，回归里 9 条 mania 用例翻红）。
+    // 别的三个模式的构造函数拿 `initialWidth/Height` 就是布局尺寸，这里与它们对齐：尺寸来自构造参数，不依赖调用方补调。
+    this.rememberCanvasSize(initialWidth, initialHeight)
   }
 
   static async create(stage: Container, initialWidth: number, initialHeight: number): Promise<ManiaPlayfieldRenderer> {

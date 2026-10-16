@@ -1,0 +1,394 @@
+// 36c 共用夹具与驱动：游玩背景与故事板画进同一个 Pixi 帧缓冲之后，新 spec 与 36b 都要用。
+//
+// 夹具全是脚本生成的（谱面文本、纯色 / 渐变 PNG、合成 WAV），不含任何第三方素材，可提交。
+// 像素证据一律读 `page.screenshot()`（Chromium 合成器的真实输出）——不读 CSS 属性，也不读 canvas
+// 的 `toDataURL`（`preserveDrawingBuffer` 为假时读到的可能是空白）。
+
+import { expect, type Page } from '@playwright/test'
+import { zipSync } from 'fflate'
+import { synthSoundDataUri } from '../../src/skin/audio/wavSynth.ts'
+import { gotoSongSelect } from './navigation'
+import { installTrackTimeCapture } from './trackTime'
+import { waitForGameplayPlaying } from './gameplayReady'
+import { buildPng, decodePng, meanRgb } from './pngTools'
+import { planBlur } from '../../src/engine/backdrop/officialBlur.ts'
+
+// ---------------------------------------------------------------------------
+// 谱面夹具
+// ---------------------------------------------------------------------------
+
+export interface FixtureOptions {
+  title: string
+  /** `[Events]` 里背景事件之后的行（`Sprite,…` 与缩进的命令行）。 */
+  events?: string
+  /** 有就写成 `0,0,"bg.png",0,0` 并放进归档。 */
+  background?: Buffer | null
+  /** 其余素材（文件名 → 字节）。 */
+  files?: Record<string, Buffer | Uint8Array>
+  /** `[HitObjects]` 的行；默认见 `DEFAULT_CIRCLES`。 */
+  hitObjects?: string[]
+  widescreen?: boolean
+  audioMs?: number
+  hpDrain?: number
+}
+
+/** 默认两个圆圈：一个开局不久，一个很晚——后者让本局在探针读数的几秒里不会 `isComplete()`（进结算页会卸载游玩屏）。 */
+const DEFAULT_CIRCLES = ['256,192,300,5,0,0:0:0:0:', '256,192,600000,5,0,0:0:0:0:']
+
+export function buildFixtureOsz(o: FixtureOptions): Buffer {
+  const events = [o.background ? '0,0,"bg.png",0,0' : '', o.events ?? ''].filter((s) => s !== '').join('\n')
+  const osuText = `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 0
+StackLeniency: 0.7
+WidescreenStoryboard: ${o.widescreen ? 1 : 0}
+
+[Metadata]
+Title:${o.title}
+TitleUnicode:${o.title}
+Artist:36c
+ArtistUnicode:36c
+Creator:36c
+Version:Fixture
+Tags:
+BeatmapID:0
+BeatmapSetID:-1
+
+[Difficulty]
+HPDrainRate:${o.hpDrain ?? 0}
+CircleSize:4
+OverallDifficulty:0
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[Events]
+${events}
+
+[HitObjects]
+${(o.hitObjects ?? DEFAULT_CIRCLES).join('\n')}
+`
+  const wavDataUri = synthSoundDataUri({ durationMs: o.audioMs ?? 8000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
+  const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
+  const archive: Record<string, Uint8Array> = {
+    'fixture.osu': new TextEncoder().encode(osuText),
+    'audio.wav': wavBytes,
+  }
+  if (o.background) archive['bg.png'] = Uint8Array.from(o.background)
+  for (const [name, bytes] of Object.entries(o.files ?? {})) archive[name] = Uint8Array.from(bytes)
+  return Buffer.from(zipSync(archive))
+}
+
+/** 一个纯灰（r=g=b=`gray`）的小 PNG；放大后仍是均匀灰，不引入插值噪声。 */
+export function grayPng(gray: number, size = 8): Buffer {
+  return buildPng(size, size, () => [gray, gray, gray, 255])
+}
+
+// ---------------------------------------------------------------------------
+// 进入游玩
+// ---------------------------------------------------------------------------
+
+export async function startFixture(page: Page, osz: Buffer, name: string): Promise<void> {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: osz })
+  const startButton = page.getByTestId('start-difficulty').first()
+  await expect(startButton).toBeVisible({ timeout: 20000 })
+  await startButton.click()
+  await expect(page.getByTestId('playfield-stage')).toBeVisible()
+  await waitForGameplayPlaying(page)
+}
+
+/** 谱面时钟走到 `ms` 之后（真实播放，不 seek）。起播后 ≥1500 ms 墙钟里背景的 dim / 模糊过渡（800 ms）已经结束。 */
+export async function waitTrackTime(page: Page, ms: number, timeout = 15000): Promise<void> {
+  await page.waitForFunction((t) => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= t, ms, { timeout })
+}
+
+// ---------------------------------------------------------------------------
+// 钩子（36c 新增；HEAD 上没有，读到 null）
+// ---------------------------------------------------------------------------
+
+export interface BackdropStateLike {
+  mode: 'image' | 'fallback'
+  viewport: { width: number; height: number; dpr: number }
+  dim: number
+  tint: number
+  blurSigma: number
+  blurTarget: number
+  plan: { scale: number; sigmaTexels: number; radius: number; pairs: number } | null
+  cacheActive: boolean
+  cache: { width: number; height: number; resolution: number } | null
+  redrawCount: number
+  imageSize: { width: number; height: number } | null
+}
+
+export interface StoryboardSpriteLike {
+  layer: string
+  path: string
+  x: number
+  y: number
+  alpha: number
+  additive: boolean
+  tint: number
+  anchor: [number, number]
+  scale: [number, number]
+  angle: number
+  bounds: { x: number; y: number; width: number; height: number }
+}
+
+export interface StoryboardStageLike {
+  scope: 'underlay' | 'overlay'
+  visible: boolean
+  shown: boolean
+  canvas: { widthPx: number; heightPx: number; offsetX: number; offsetY: number; scale: number; spriteOffsetX: number } | null
+  dim: number
+  tint: number
+  passing: boolean
+  layers: Array<{ name: string; depth: number; visible: boolean; masked: boolean; maskRect: { x: number; y: number; width: number; height: number } | null; entryCount: number; aliveCount: number; poolSize: number; childCount: number; renderGroup: boolean; syncs: { incremental: number; rebuild: number } }>
+  sprites: StoryboardSpriteLike[]
+  texture: { ready: number; loading: number; missing: number; decodedBytes: number }
+}
+
+export interface ResourceCountsLike {
+  scenes: number
+  renderTextures: number
+  fallbackTextures: number
+  imageTextures: number
+  stageSprites: number
+}
+
+type Hooked = {
+  __owBackdropState?: () => BackdropStateLike
+  __owSetBackdropVisual?: (o: { dim?: number; blurSigma?: number } | null) => void
+  __owStoryboardState?: () => { underlay: StoryboardStageLike | null; overlay: StoryboardStageLike | null }
+  __owGameplayResourceCounts?: () => ResourceCountsLike
+}
+
+export async function backdropState(page: Page): Promise<BackdropStateLike | null> {
+  return page.evaluate(() => (window as unknown as Hooked).__owBackdropState?.() ?? null)
+}
+
+export async function storyboardState(page: Page): Promise<{ underlay: StoryboardStageLike | null; overlay: StoryboardStageLike | null } | null> {
+  return page.evaluate(() => (window as unknown as Hooked).__owStoryboardState?.() ?? null)
+}
+
+export async function resourceCounts(page: Page): Promise<ResourceCountsLike | null> {
+  return page.evaluate(() => (window as unknown as Hooked).__owGameplayResourceCounts?.() ?? null)
+}
+
+/** 写入型钩子：覆盖 dim / 模糊 σ 的目标（D155：低 dim 在产品里没有入口）。`null` 取消覆盖。 */
+export async function setBackdropVisual(page: Page, override: { dim?: number; blurSigma?: number } | null): Promise<void> {
+  const ok = await page.evaluate((o) => {
+    const fn = (window as unknown as Hooked).__owSetBackdropVisual
+    if (!fn) return false
+    fn(o)
+    return true
+  }, override)
+  expect(ok, '缺少 __owSetBackdropVisual 钩子').toBe(true)
+}
+
+/** 等背景的 dim 与 σ 都走到目标值（800 ms OutQuint 过渡结束）。 */
+export async function waitBackdropSettled(page: Page, target: { dim: number; blurSigma: number }): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const s = await backdropState(page)
+        return s ? Math.abs(s.dim - target.dim) < 1e-6 && Math.abs(s.blurSigma - target.blurSigma) < 1e-6 : false
+      },
+      { timeout: 10000, message: `背景 dim / σ 应该走到 ${JSON.stringify(target)}` },
+    )
+    .toBe(true)
+}
+
+// ---------------------------------------------------------------------------
+// 像素
+// ---------------------------------------------------------------------------
+
+export interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** `.stage`（Pixi 画布所在的盒子）在页面里的位置，CSS 像素。 */
+export async function stageBox(page: Page): Promise<Box> {
+  const b = await page.getByTestId('playfield-stage').boundingBox()
+  if (!b) throw new Error('playfield-stage 没有盒子')
+  return b
+}
+
+/** 故事板内层坐标（640×480）→ 页面 CSS 像素。`aspect` 4/3 或 16/9。 */
+export function sbToPage(stage: Box, sbX: number, sbY: number, aspect = 4 / 3): { x: number; y: number; scale: number } {
+  let heightPx = stage.height
+  let widthPx = heightPx * aspect
+  if (widthPx > stage.width) {
+    widthPx = stage.width
+    heightPx = widthPx / aspect
+  }
+  const scale = heightPx / 480
+  const offsetX = (stage.width - widthPx) / 2
+  const spriteOffsetX = offsetX + (widthPx - 640 * scale) / 2
+  const offsetY = (stage.height - heightPx) / 2
+  return { x: stage.x + spriteOffsetX + sbX * scale, y: stage.y + offsetY + sbY * scale, scale }
+}
+
+/** 页面 (cssX, cssY) 为中心、边长 `size` 的方块的平均 RGB（读真实合成后的截图）。 */
+export async function probeRgb(page: Page, cssX: number, cssY: number, size = 8): Promise<[number, number, number]> {
+  const shot = await page.screenshot({ clip: { x: Math.round(cssX - size / 2), y: Math.round(cssY - size / 2), width: size, height: size } })
+  const png = decodePng(shot)
+  return meanRgb(png, 0, 0, png.width, png.height)
+}
+
+/** 取一块区域的整张截图并解码（模糊剖面等要读一整行时用）。 */
+export async function shotRegion(page: Page, box: Box) {
+  const shot = await page.screenshot({ clip: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) } })
+  return decodePng(shot)
+}
+
+export function expectNear(actual: number, expected: number, tol: number, what: string): void {
+  expect(Math.abs(actual - expected), `${what}：期望 ${expected.toFixed(1)} ± ${tol}，实测 ${actual.toFixed(1)}`).toBeLessThanOrEqual(tol)
+}
+
+// ---------------------------------------------------------------------------
+// 加载期：把主音轨的解码拖慢（只改页面里的 `decodeAudioData`，不碰产品代码）
+// ---------------------------------------------------------------------------
+
+/** 在 `goto` 之前调用。`window.__ow36cDecodeDelayMs` > 0 时，大于 100 KB 的 `decodeAudioData`（= 主音轨，约 700 KB；
+ *  皮肤打击音都在几十 KB 以内）延迟这么久才开始解码，`data-play-state` 因此停在 `'loading'`。默认 0 = 不拖。 */
+export async function installSlowTrackDecode(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __ow36cDecodeDelayMs?: number; __ow36cDelayedDecodes?: number }
+    const proto = BaseAudioContext.prototype
+    const original = proto.decodeAudioData
+    proto.decodeAudioData = function (this: BaseAudioContext, data: ArrayBuffer, ...rest: unknown[]) {
+      const delay = w.__ow36cDecodeDelayMs ?? 0
+      if (delay > 0 && data.byteLength > 100000) {
+        w.__ow36cDelayedDecodes = (w.__ow36cDelayedDecodes ?? 0) + 1
+        return new Promise<AudioBuffer>((resolve, reject) => {
+          setTimeout(() => {
+            ;(original as (...a: unknown[]) => Promise<AudioBuffer>).call(this, data, ...rest).then(resolve, reject)
+          }, delay)
+        })
+      }
+      return (original as (...a: unknown[]) => Promise<AudioBuffer>).call(this, data, ...rest)
+    } as typeof proto.decodeAudioData
+  })
+}
+
+export async function setSlowDecodeMs(page: Page, ms: number): Promise<void> {
+  await page.evaluate((v) => {
+    ;(window as unknown as { __ow36cDecodeDelayMs?: number }).__ow36cDecodeDelayMs = v
+  }, ms)
+}
+
+/** 导入并点「开始」，但**不**等 `playing`：停在加载期，由调用方自己等。 */
+export async function startFixtureNoWait(page: Page, osz: Buffer, name: string): Promise<void> {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: osz })
+  const startButton = page.getByTestId('start-difficulty').first()
+  await expect(startButton).toBeVisible({ timeout: 20000 })
+  await startButton.click()
+}
+
+/** Esc 暂停 → 点「退出」，回到选歌页。 */
+export async function quitViaPauseMenu(page: Page): Promise<void> {
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 10000 })
+  await page.getByTestId('pause-quit').click()
+  await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10000 })
+}
+
+// ---------------------------------------------------------------------------
+// 模糊的离线参照（官方管线的 1D 仿真，核用产品代码的 `planBlur`；对照 `blur-reference.tmp.mjs` 的 2D 版）
+// ---------------------------------------------------------------------------
+
+function clampIndex(i: number, n: number): number {
+  return i < 0 ? 0 : i >= n ? n - 1 : i
+}
+
+function sampleLinear(sig: Float64Array, f: number): number {
+  const i0 = Math.floor(f)
+  const t = f - i0
+  const a = sig[clampIndex(i0, sig.length)]
+  const b = sig[clampIndex(i0 + 1, sig.length)]
+  return a * (1 - t) + b * t
+}
+
+function resample1D(sig: Float64Array, n: number): Float64Array {
+  const out = new Float64Array(n)
+  for (let x = 0; x < n; x++) out[x] = sampleLinear(sig, ((x + 0.5) / n) * sig.length - 0.5)
+  return out
+}
+
+/** 一行信号（屏幕物理像素）经官方背景模糊（σ 以屏幕物理像素计）后的结果：缩到 `scale` 倍 → 横向官方核 → 放大回来。
+ *  纵向那一趟对「每列都相同」的竖直阶跃是恒等变换，所以 1D 就够。 */
+export function officialBlurRow(signal: Float64Array, sigmaScreen: number): Float64Array {
+  const plan = planBlur(sigmaScreen)
+  if (!plan) return signal
+  const fbN = Math.max(1, Math.round(signal.length * plan.scale))
+  const fb = resample1D(signal, fbN)
+  const blurred = new Float64Array(fbN)
+  for (let x = 0; x < fbN; x++) {
+    let sum = sampleLinear(fb, x) * plan.centreWeight
+    for (let k = 0; k < plan.offsets.length; k++) {
+      const o = plan.offsets[k]
+      sum += (sampleLinear(fb, x + o) + sampleLinear(fb, x - o)) * plan.weights[k]
+    }
+    blurred[x] = sum
+  }
+  return resample1D(blurred, signal.length)
+}
+
+/** 理想高斯（CSS `blur(σpx)` 的模型）作用在一行信号上，σ 以像素计，边缘向边缘复制。 */
+export function gaussianRow(signal: Float64Array, sigma: number): Float64Array {
+  if (sigma <= 0) return signal
+  const R = Math.ceil(5 * sigma)
+  const kernel: number[] = []
+  let total = 0
+  for (let i = -R; i <= R; i++) {
+    const v = Math.exp((-0.5 * i * i) / (sigma * sigma))
+    kernel.push(v)
+    total += v
+  }
+  const out = new Float64Array(signal.length)
+  for (let x = 0; x < signal.length; x++) {
+    let sum = 0
+    for (let i = -R; i <= R; i++) sum += signal[clampIndex(x + i, signal.length)] * kernel[i + R]
+    out[x] = sum / total
+  }
+  return out
+}
+
+export function rmsAndMax(a: ArrayLike<number>, b: ArrayLike<number>): { rms: number; max: number } {
+  let s = 0
+  let m = 0
+  for (let i = 0; i < a.length; i++) {
+    const d = Math.abs(a[i] - b[i])
+    s += d * d
+    if (d > m) m = d
+  }
+  return { rms: Math.sqrt(s / a.length), max: m }
+}
+
+/** 阶跃响应 → 线扩散函数的标准差（像素）：对 `profile` 逐点差分后按 0..255 归一。 */
+export function effectiveSigma(profile: ArrayLike<number>): number {
+  const n = profile.length
+  const lsf: number[] = []
+  let total = 0
+  for (let i = 1; i < n; i++) {
+    const d = Math.max(0, profile[i] - profile[i - 1])
+    lsf.push(d)
+    total += d
+  }
+  if (total <= 0) return 0
+  let mean = 0
+  for (let i = 0; i < lsf.length; i++) mean += (i + 0.5) * lsf[i]
+  mean /= total
+  let variance = 0
+  for (let i = 0; i < lsf.length; i++) variance += (i + 0.5 - mean) ** 2 * lsf[i]
+  return Math.sqrt(variance / total)
+}

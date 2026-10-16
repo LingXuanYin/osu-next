@@ -41,17 +41,22 @@ export function createModeRuleset(mode: RulesetId): ModeRuleset {
 }
 
 /** 渲染器的唯一构造点，与 `createModeRuleset` 成对——两者必须传入相同的 `mode`，游玩屏不需要
- *  也不应该自己判断"这个渲染器认不认识那个 ruleset"。 */
-export async function createModeRenderer(mode: RulesetId, stage: Container, initialWidth: number, initialHeight: number): Promise<ModeRenderer> {
+ *  也不应该自己判断"这个渲染器认不认识那个 ruleset"。
+ *
+ *  `playfieldRoot`（36c）：**不是** `app.stage`，是 `GameplayScene.playfieldRoot`——场景树里夹在故事板
+ *  （垫层）与故事板 Overlay 层之间的一个空容器（背景 < 故事板 < 玩法根 < Overlay）。各模式渲染器只往里
+ *  `addChild` / `addChildAt`（滑条主体 `addChildAt(body, 0)` 的"最底层"因此是玩法根的最底层，不会沉到背景
+ *  与故事板之下），不读 `parent`、不变换根；`dispose()` 逐个销毁自己加的子节点，所以渲染器销毁后它是空的。 */
+export async function createModeRenderer(mode: RulesetId, playfieldRoot: Container, initialWidth: number, initialHeight: number): Promise<ModeRenderer> {
   switch (mode) {
     case 'osu':
-      return OsuPlayfieldRenderer.create(stage, initialWidth, initialHeight)
+      return OsuPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight)
     case 'taiko':
-      return TaikoPlayfieldRenderer.create(stage, initialWidth, initialHeight)
+      return TaikoPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight)
     case 'catch':
-      return CatchPlayfieldRenderer.create(stage, initialWidth, initialHeight)
+      return CatchPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight)
     case 'mania':
-      return ManiaPlayfieldRenderer.create(stage, initialWidth, initialHeight)
+      return ManiaPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight)
     default:
       throw new Error(`no ModeRenderer registered for mode "${mode}" yet`)
   }

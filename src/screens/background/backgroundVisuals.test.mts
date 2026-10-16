@@ -6,7 +6,6 @@ import {
   DEFAULT_DIM_LEVEL,
   LOADING_BLUR_AMOUNT,
   USER_BLUR_FACTOR,
-  guessImageMimeType,
   guessVideoMimeType,
   videoTimeSecondsFor,
   videoNeedsResync,
@@ -51,14 +50,6 @@ test('脏值夹紧：超出 [0,1] 或非有限数不会外溢到覆盖层/滤镜
     dimOpacity: 0,
     blurPx: 25,
   })
-})
-
-test('已知图片扩展名 → MIME，大小写不敏感；未知扩展名 → null', () => {
-  assert.equal(guessImageMimeType('bg.jpg'), 'image/jpeg')
-  assert.equal(guessImageMimeType('BG.PNG'), 'image/png')
-  assert.equal(guessImageMimeType('bg.webp'), 'image/webp')
-  assert.equal(guessImageMimeType('bg.tiff'), null)
-  assert.equal(guessImageMimeType('no-extension'), null)
 })
 
 test('已知视频扩展名 → MIME，覆盖官方 VIDEO_EXTENSIONS 全集', () => {

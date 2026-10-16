@@ -1,0 +1,251 @@
+// 36c 2a：游玩画面的「背景 + 故事板」场景装配（组合 `Backdrop` 与两个 `StoryboardStage`）。
+// 放在 `storyboardStage/` 下只是为了守「两个新目录」的约定（它依赖 `backdrop/`，反向没有依赖）；2b 若想单独成目录，`git mv` 即可。
+//
+// 为什么单独一层：`Gameplay.svelte` 只该做三件事——创建、每帧 `update`、销毁；场景树的顺序、销毁的先后、
+// 纹理所有权、测试钩子的挂摘都放在这里，node 里能直接单测。
+//
+// 场景树（对应官方 `Player.cs:438-537`；官方背景在 Player 之下的背景屏幕栈里，故事板在垫层，Overlay 在覆盖层最前）：
+//   stage
+//    ├ backdrop.root         背景图 / 渐变兜底 + dim + 官方模糊
+//    ├ under.root            故事板（除 Overlay 外的全部图层）
+//    ├ playfieldRoot         各模式渲染器的根（`createModeRenderer` 收的那个 Container，不再是 `app.stage`）
+//    └ over.root             故事板 Overlay 层（官方 `OverlayLayerContainer.CreateProxy()` 画在玩法之前面）
+//
+// 销毁顺序（项目记忆 feedback-pixi-resource-cleanup-order）：调用方先 `modeRenderer.dispose()`（清空 `playfieldRoot`
+// 里它自己加的东西），再 `scene.dispose()`，最后 `pixiApp.dispose()`。本类内部：先销毁故事板精灵（over → under），
+// 再销毁它们共用的纹理缓存，再销毁背景（含背景图纹理），最后摘掉 `playfieldRoot`。
+
+import { Container } from 'pixi.js'
+import { Backdrop, type BackdropRenderer, type BackdropTargets } from '../backdrop/Backdrop.ts'
+import { BACKDROP_SET_VISUAL_HOOK, BACKDROP_STATE_HOOK, registerBackdropHooks, registerHook, type BackdropVisualOverride, type HookHost } from '../backdrop/hooks.ts'
+import { decodeImageTexture, guessImageMime, type ImageTextureHandle } from '../backdrop/imageTexture.ts'
+import { resourceCounts, trackResource } from '../backdrop/resourceCounts.ts'
+import { compiledSpritesFor } from '../../storyboard/evaluate.ts'
+import type { Storyboard } from '../../storyboard/types.ts'
+import { registerStoryboardHook } from './hooks.ts'
+import { spriteFramePaths } from './math.ts'
+import { StoryboardStage } from './StoryboardStage.ts'
+import { StoryboardTextureCache } from './textureCache.ts'
+
+export { BACKDROP_SET_VISUAL_HOOK, BACKDROP_STATE_HOOK }
+
+/** 只读钩子：返回 `resourceCounts()` 的快照（场景 / RT / 纹理 / 精灵壳的存活数）。跨卸载常驻，见 `installHooks`。 */
+export const RESOURCE_COUNTS_HOOK = '__owGameplayResourceCounts'
+
+function readResourceCounts(): ReturnType<typeof resourceCounts> {
+  return resourceCounts()
+}
+
+export interface GameplaySceneOptions {
+  /** `pixiApp.app.stage`。 */
+  stage: Container
+  renderer: BackdropRenderer
+  width: number
+  height: number
+  dpr: number
+  storyboard: Storyboard | null
+  /** 按归档内路径取字节（与旧 `StoryboardView` 的 `resolveAsset` 同义）。 */
+  resolveAsset?: (name: string) => Uint8Array | undefined
+  /** 字节 → 纹理。默认是浏览器的 `decodeImageTexture`；单测注入假实现。 */
+  decode?: (bytes: Uint8Array, mime: string) => Promise<ImageTextureHandle>
+  /** 兜底渐变纹理工厂；默认是浏览器的 canvas 实现。 */
+  createFallbackTexture?: ConstructorParameters<typeof Backdrop>[0]['createFallbackTexture']
+  /** 注入的模糊滤镜（单测用）。 */
+  blur?: ConstructorParameters<typeof Backdrop>[0]['blur']
+  layerRenderGroups?: boolean
+}
+
+/** 产品算出来的视觉目标（`computeBackgroundVisual` 的结果 + 故事板自己的 dim 与显示开关）。 */
+export interface ProductVisual {
+  /** 背景的 dim（0..1）。 */
+  backdropDim: number
+  /** 背景的模糊 σ（屏幕物理像素）。 */
+  blurSigma: number
+  /** 故事板的 dim（0..1）。 */
+  storyboardDim: number
+  /** 官方 `ShowDimContent`：故事板整体显隐（默认显示）。 */
+  storyboardShown?: boolean
+}
+
+export class GameplayScene {
+  /** 交给 `createModeRenderer` 的根；各模式渲染器只往里加子节点。 */
+  readonly playfieldRoot: Container
+  readonly backdrop: Backdrop
+  readonly under: StoryboardStage | null
+  readonly over: StoryboardStage | null
+  readonly textures: StoryboardTextureCache | null
+
+  readonly #storyboard: Storyboard | null
+  #backgroundHandle: ImageTextureHandle | null = null
+  #backgroundToken = 0
+  #override: BackdropVisualOverride | null = null
+  #product: ProductVisual | null = null
+  #width: number
+  #height: number
+  #disposed = false
+  #unhook: Array<() => void> = []
+
+  constructor(options: GameplaySceneOptions) {
+    this.#storyboard = options.storyboard
+    this.#width = options.width
+    this.#height = options.height
+    trackResource('scenes', 1)
+    this.playfieldRoot = new Container({ label: 'playfield-root' })
+    this.backdrop = new Backdrop({
+      renderer: options.renderer,
+      width: options.width,
+      height: options.height,
+      dpr: options.dpr,
+      blur: options.blur,
+      createFallbackTexture: options.createFallbackTexture,
+    })
+    options.stage.addChild(this.backdrop.root)
+
+    const sb = options.storyboard
+    if (sb && options.resolveAsset) {
+      this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture })
+      this.under = new StoryboardStage({ storyboard: sb, scope: 'underlay', cache: this.textures, width: options.width, height: options.height, layerRenderGroups: options.layerRenderGroups })
+      options.stage.addChild(this.under.root)
+    } else {
+      this.textures = null
+      this.under = null
+    }
+    options.stage.addChild(this.playfieldRoot)
+    if (sb && this.textures) {
+      this.over = new StoryboardStage({ storyboard: sb, scope: 'overlay', cache: this.textures, width: options.width, height: options.height, layerRenderGroups: options.layerRenderGroups })
+      options.stage.addChild(this.over.root)
+    } else {
+      this.over = null
+    }
+  }
+
+  /**
+   * 背景图：字节 → 纹理 → `Backdrop`。`null` 回到渐变兜底。解码失败保持兜底并留一条告警。
+   * 连续调用以最后一次为准；场景已销毁时晚到的解码结果当场销毁。
+   */
+  async setBackground(bytes: Uint8Array | null, filename: string | null, decode: (b: Uint8Array, mime: string) => Promise<ImageTextureHandle> = decodeImageTexture): Promise<void> {
+    const token = ++this.#backgroundToken
+    if (this.#disposed) return
+    if (!bytes || !filename) {
+      this.backdrop.setImage(null)
+      this.#releaseBackground()
+      return
+    }
+    let handle: ImageTextureHandle
+    try {
+      handle = await decode(bytes, guessImageMime(filename))
+    } catch (err) {
+      console.warn(`[GameplayScene] 背景图解码失败，保持渐变兜底: ${filename}`, err)
+      return
+    }
+    if (this.#disposed || token !== this.#backgroundToken) {
+      handle.dispose()
+      return
+    }
+    this.backdrop.setImage(handle.texture)
+    const old = this.#backgroundHandle
+    this.#backgroundHandle = handle
+    trackResource('imageTextures', 1)
+    if (old) {
+      old.dispose()
+      trackResource('imageTextures', -1)
+    }
+  }
+
+  /** 预载故事板全部帧素材（按首次出现时间排序，并发有上限）。官方在加载阶段整体完成这一步。 */
+  async prefetchStoryboard(): Promise<void> {
+    const sb = this.#storyboard
+    const cache = this.textures
+    if (!sb || !cache) return
+    const entries = [...compiledSpritesFor(sb.layers).values()].flat().sort((a, b) => a.lifetimeStart - b.lifetimeStart)
+    const paths: string[] = []
+    for (const e of entries) for (const p of spriteFramePaths(e.sprite)) paths.push(p)
+    await cache.prefetch(paths)
+  }
+
+  /** 产品算出的视觉目标；测试钩子的覆盖优先于它。`snap` 用于首次出现（不带过渡）。 */
+  setProductVisual(visual: ProductVisual, nowMs: number, options: { snap?: boolean; durationMs?: number } = {}): void {
+    this.#product = visual
+    this.#applyVisual(nowMs, options)
+  }
+
+  /** 测试钩子写入口（D155：低 dim 在产品里没有入口）。`null` 取消覆盖，回到产品值。 */
+  setOverride(override: BackdropVisualOverride | null, nowMs: number, durationMs = 0): void {
+    this.#override = override
+    this.#applyVisual(nowMs, { durationMs })
+  }
+
+  /** 每帧调用一次（在 `pixiApp.render()` 之前）。返回画面这一帧相对上次有没有变化。 */
+  update(trackTimeMs: number, passing: boolean, nowMs: number): boolean {
+    if (this.#disposed) return false
+    let changed = this.backdrop.update(nowMs)
+    if (this.under?.update(trackTimeMs, passing, nowMs)) changed = true
+    if (this.over?.update(trackTimeMs, passing, nowMs)) changed = true
+    return changed
+  }
+
+  resize(width: number, height: number): void {
+    if (this.#disposed) return
+    this.#width = width
+    this.#height = height
+    this.backdrop.resize(width, height)
+    this.under?.resize(width, height)
+    this.over?.resize(width, height)
+  }
+
+  /** 挂上全部测试钩子；返回摘除函数（`dispose` 也会调用）。 */
+  installHooks(nowMs: () => number, host?: HookHost): () => void {
+    // 资源计数钩子只读模块级计数器，不属于哪一个场景：**不随场景摘除**，卸载之后仍能读到（泄漏检查要读「销毁之后」的值）。
+    // 同一个函数对象反复挂上同一个键是幂等的。
+    registerHook(RESOURCE_COUNTS_HOOK, readResourceCounts, host)
+    const off = [
+      registerBackdropHooks({ getState: () => this.backdrop.getState(nowMs()), setVisual: (o) => this.setOverride(o, nowMs()) }, host),
+      registerStoryboardHook({ underlay: () => this.under?.getState() ?? null, overlay: () => this.over?.getState() ?? null }, host),
+    ]
+    const offAll = (): void => off.forEach((f) => f())
+    this.#unhook.push(offAll)
+    return offAll
+  }
+
+  get size(): { width: number; height: number } {
+    return { width: this.#width, height: this.#height }
+  }
+
+  dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
+    for (const off of this.#unhook) off()
+    this.#unhook = []
+    this.over?.dispose()
+    this.under?.dispose()
+    this.textures?.dispose()
+    this.backdrop.dispose()
+    this.#releaseBackground()
+    this.playfieldRoot.destroy()
+    trackResource('scenes', -1)
+  }
+
+  #releaseBackground(): void {
+    if (!this.#backgroundHandle) return
+    this.#backgroundHandle.dispose()
+    this.#backgroundHandle = null
+    trackResource('imageTextures', -1)
+  }
+
+  #applyVisual(nowMs: number, options: { snap?: boolean; durationMs?: number }): void {
+    const p = this.#product
+    if (!p || this.#disposed) return
+    const targets: BackdropTargets = {
+      dim: this.#override?.dim ?? p.backdropDim,
+      blurSigma: this.#override?.blurSigma ?? p.blurSigma,
+    }
+    this.backdrop.setTargets(targets, nowMs, options)
+    const sbDim = this.#override?.dim ?? p.storyboardDim
+    this.under?.setDim(sbDim, nowMs, options)
+    this.over?.setDim(sbDim, nowMs, options)
+    const shown = p.storyboardShown ?? true
+    this.under?.setShown(shown, nowMs, options)
+    this.over?.setShown(shown, nowMs, options)
+  }
+}
+

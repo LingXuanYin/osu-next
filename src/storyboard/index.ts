@@ -1,5 +1,5 @@
 // 36 号票对外入口。其余模块（`parser.ts`/`evaluate.ts`/`audio.ts`/`outro.ts`/
-// `StoryboardView.svelte`）各自独立可测,这里只做"给定归档字节,拼出一份 `Storyboard`"的
+// 渲染在 `src/engine/storyboardStage/`）各自独立可测,这里只做"给定归档字节,拼出一份 `Storyboard`"的
 // 一站式组装,方便调用方（`Gameplay.svelte`,21 号票拥有,接线代码见最终报告）少 import 几个文件。
 
 import type { Beatmap } from '../beatmap/types.ts'
@@ -12,7 +12,6 @@ export { evaluateElementAt, isLayerVisible, isSpriteAlive, compiledSpritesFor, t
 export { applyEasing } from './easing.ts'
 export { shouldDelayResultsForStoryboard } from './outro.ts'
 export { collectStoryboardSamples, getStoryboardSamplesInRange, StoryboardSamplePlayer, type StoryboardSampleTrigger } from './audio.ts'
-export { default as StoryboardView } from './StoryboardView.svelte'
 
 /**
  * 一站式组装：`osuText` 是当前难度的 `.osu` 全文,`osbText` 是配套 `.osb`（没有则传 `null`）,

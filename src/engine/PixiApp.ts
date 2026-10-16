@@ -7,7 +7,7 @@
 // 'high-performance'`——已经在 SwiftShader 纯软件 WebGL 上验证过会在约 40 秒后崩渲染进程，
 // 表征像时序坏了、其实是渲染坏了。
 
-import { Application } from 'pixi.js'
+import { Application, RendererType } from 'pixi.js'
 
 export interface PixiAppHandle {
   readonly app: Application
@@ -26,14 +26,22 @@ export interface PixiAppHandle {
 export interface CreatePixiAppOptions {
   width: number
   height: number
-  /** 背景色（十六进制 0xRRGGBB）。默认纯黑，贴近官方游玩背景处理前的兜底色。 */
+  /** 背景色（十六进制 0xRRGGBB）。默认纯黑，对应官方 `Renderer.cs:268` 每帧 `Clear(Color4.Black)`。 */
   background?: number
-  /** 36b 号票核实过程中发现：canvas 默认不透明（`backgroundAlpha` 缺省是 1）——这块 canvas
-   *  铺满整个 `.stage`（与 `BackgroundLayer`/`StoryboardView` 同一块矩形），不透明就会把 z-index
-   *  更低的背景/故事板层整个盖住，两者永远看不见（`<main>` 自己的 CSS `background:#000` 已经
-   *  兜住"canvas 没画到的地方要黑"这件事，canvas 自身不需要再不透明一次）。默认仍是 1（不透明）
-   *  以保持既有调用方不传这个参数时的行为不变；`Gameplay.svelte` 显式传 0。 */
+  /** 清屏色的 alpha，默认 1（不透明）。**游玩画布保持 1**（36c）：`GlContextSystem` 按
+   *  `background.alpha < 1` 决定 WebGL 上下文是否带 alpha 通道，不透明时上下文是 `alpha:false`，
+   *  于是 `blendMode = 'add'` 的 `ONE, ONE` 直接加在帧缓冲里已有的背景上，等于官方的 `bg + ΔC`；
+   *  背景与故事板由 `GameplayScene` 画进同一个帧缓冲，不再靠一块透明 canvas 透出 DOM 层
+   *  （透明 canvas 上 `add` 会连 alpha 一起累加，合成成 `C + (1−A)·bg`，对背景不是加法，见 DEBTS D64）。 */
   backgroundAlpha?: number
+}
+
+/** 本项目的滤镜（`OfficialBlurFilter`）只有 WebGL 实现；其它后端拿不到模糊，所以不静默接受。 */
+export class WebGLUnavailableError extends Error {
+  constructor(actual: number) {
+    super(`游玩画面需要 WebGL 渲染器，但 Pixi 初始化后得到的渲染器类型是 ${actual}（RendererType: WEBGL=${RendererType.WEBGL}, WEBGPU=${RendererType.WEBGPU}, CANVAS=${RendererType.CANVAS}）`)
+    this.name = 'WebGLUnavailableError'
+  }
 }
 
 export async function createPixiApp(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle> {
@@ -46,11 +54,19 @@ export async function createPixiApp(container: HTMLElement, options: CreatePixiA
     antialias: true,
     autoDensity: true,
     resolution: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+    // 36c：背景模糊滤镜只有 WebGL 实现。`preference` 只是偏好（拿不到 WebGL 时 Pixi 会退到 WebGPU / canvas），
+    // 所以下面还要断言实际类型。
+    preference: 'webgl',
     // autoStart:false + 不 add 任何 ticker 回调——本类完全不驱动渲染，调用方显式 render()。
     autoStart: false,
     sharedTicker: false,
     // 刻意不设置 powerPreference：见文件头注释。
   })
+  if (app.renderer.type !== RendererType.WEBGL) {
+    const actual = app.renderer.type
+    app.destroy(true, false)
+    throw new WebGLUnavailableError(actual)
+  }
   app.ticker.stop()
   container.appendChild(app.canvas)
 

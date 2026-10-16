@@ -379,6 +379,134 @@ export function evaluateElementAt(compiled: CompiledCommandGroup, t: number, ini
   return { x, y, scale, vectorScale, rotation, colour, alpha, additive, flipH, flipV, visible: alpha > 0 }
 }
 
+// ---------------------------------------------------------------------------
+// 写入式求值（36c 2a）：与 `evaluateElementAt` 同一份契约，但把结果写进调用方持有的缓冲，
+// 不分配 `ElementState` / `vectorScale` / `colour` 三个临时对象。
+//
+// 为什么要有第二份实现：Pixi 渲染器每帧对每个在场精灵求值一次，数千个精灵 × 60 fps 会产生
+// 每秒数十 MB 的短命对象，年轻代回收的停顿会直接变成掉帧。`evaluateElementAt` 的行为一字不改
+// （既有单测继续用它，36c 删除 DOM 版 `StoryboardView` 后无生产调用方）；两份实现的一致性由 `evaluate.into.test.mts`
+// 的差分单测（随机命令 × 随机时刻，逐字段全等）看住——改任何一份的求值语义必须同步改另一份。
+// ---------------------------------------------------------------------------
+
+export interface MutableVec2 {
+  x: number
+  y: number
+}
+export interface MutableColour {
+  r: number
+  g: number
+  b: number
+}
+export interface ElementStateBuffer {
+  x: number
+  y: number
+  scale: number
+  vectorScale: MutableVec2
+  rotation: number
+  colour: MutableColour
+  alpha: number
+  additive: boolean
+  flipH: boolean
+  flipV: boolean
+  visible: boolean
+}
+
+export function createElementStateBuffer(): ElementStateBuffer {
+  return {
+    x: 0,
+    y: 0,
+    scale: 1,
+    vectorScale: { x: 1, y: 1 },
+    rotation: 0,
+    colour: { r: 255, g: 255, b: 255 },
+    alpha: 1,
+    additive: false,
+    flipH: false,
+    flipV: false,
+    visible: true,
+  }
+}
+
+function vec2AtInto(out: MutableVec2, list: readonly Command<Vec2>[], t: number, fallback: Vec2): void {
+  if (list.length === 0) {
+    out.x = fallback.x
+    out.y = fallback.y
+    return
+  }
+  const idx = activeIndexAt(list, t)
+  if (idx < 0) {
+    out.x = list[0].startValue.x
+    out.y = list[0].startValue.y
+    return
+  }
+  const cmd = list[idx]
+  if (t >= cmd.endTime) {
+    out.x = cmd.endValue.x
+    out.y = cmd.endValue.y
+    return
+  }
+  if (t <= cmd.startTime) {
+    out.x = cmd.startValue.x
+    out.y = cmd.startValue.y
+    return
+  }
+  const duration = cmd.endTime - cmd.startTime
+  const f = duration <= 0 ? 1 : applyEasing(cmd.easing, (t - cmd.startTime) / duration)
+  out.x = lerp(cmd.startValue.x, cmd.endValue.x, f)
+  out.y = lerp(cmd.startValue.y, cmd.endValue.y, f)
+}
+
+function colourAtInto(out: MutableColour, list: readonly Command<Colour>[], t: number, fallback: Colour): void {
+  if (list.length === 0) {
+    out.r = fallback.r
+    out.g = fallback.g
+    out.b = fallback.b
+    return
+  }
+  const idx = activeIndexAt(list, t)
+  if (idx < 0) {
+    out.r = list[0].startValue.r
+    out.g = list[0].startValue.g
+    out.b = list[0].startValue.b
+    return
+  }
+  const cmd = list[idx]
+  if (t >= cmd.endTime) {
+    out.r = cmd.endValue.r
+    out.g = cmd.endValue.g
+    out.b = cmd.endValue.b
+    return
+  }
+  if (t <= cmd.startTime) {
+    out.r = cmd.startValue.r
+    out.g = cmd.startValue.g
+    out.b = cmd.startValue.b
+    return
+  }
+  const duration = cmd.endTime - cmd.startTime
+  const f = duration <= 0 ? 1 : applyEasing(cmd.easing, (t - cmd.startTime) / duration)
+  out.r = lerp(cmd.startValue.r, cmd.endValue.r, f)
+  out.g = lerp(cmd.startValue.g, cmd.endValue.g, f)
+  out.b = lerp(cmd.startValue.b, cmd.endValue.b, f)
+}
+
+/** `evaluateElementAt` 的写入式变体，语义逐字段相同（见上方说明）。 */
+export function evaluateElementInto(out: ElementStateBuffer, compiled: CompiledCommandGroup, t: number, initialPosition: Vec2): void {
+  out.x = numberAt(compiled.x, t, initialPosition.x)
+  out.y = numberAt(compiled.y, t, initialPosition.y)
+  out.scale = numberAt(compiled.scale, t, 1)
+  vec2AtInto(out.vectorScale, compiled.vectorScale, t, ONE)
+  out.rotation = numberAt(compiled.rotation, t, 0)
+  colourAtInto(out.colour, compiled.colour, t, WHITE)
+  // 没有 F 命令时的默认值是 1，不是 0——理由见 `evaluateElementAt` 里同一处注释。
+  out.alpha = numberAt(compiled.alpha, t, 1)
+  out.additive = boolAt(compiled.additive, t, false)
+  out.flipH = boolAt(compiled.flipH, t, false)
+  out.flipV = boolAt(compiled.flipV, t, false)
+  out.visible = out.alpha > 0
+}
+
 /** Fail/Pass 图层可见性——对齐官方 `DrawableStoryboard.updateLayerVisibility`：不是"是否已经
  *  失败"的一次性判定，是**当前血量是否 >= 0.5** 的连续状态（`passing.BindValueChanged` 绑的是
  *  `health >= 0.5`），所以这也是时间的纯函数（血量本身已经是"当前时刻"的量）。 */
