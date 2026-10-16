@@ -25,11 +25,25 @@
 // （`WedgeSelector`：药丸背景、边框、固定宽全删，只剩 16px 文字），所以 `--accent-subtle` 当背景
 // 的那段缺陷不再存在于标签上，仪器给出的 `gradient` 是 `null`、读数改为「文字 vs 它身后第一层
 // 不透明背景」。断言本身、两个视口、四项覆盖都没动——上游的走链结果自动跟着改口径。
+// 43o 改动（原因码见 `.scratch/rebuild/lane-reports-2026-10-01/43o-evidence/phase1-design.md` §5.3）：
+// C1（原因码见 phase1-design.md 5.3）：三份夹具是单难度谱面，默认结构下它们是三个集合面板，数量按 `beatmap-set` 数；
+// 点第一个集合面板 = 选推荐难度并展开，选中行 `.ss-row.active` 仍是那一个难度面板，两个对比度测量点（标题行、副行）的选择器不变。
+// 集合面板和分组标题的文字对比度不在本票范围（43n 的版式票里量）。
+// 覆盖（leader 裁定 2026-10-16，CONTRAST-6034）：每一个带文字的元素都单独量——默认结构的选中行（难度名、谱师名、星级胶囊；静止与选中 + 悬停）、单独成行的难度面板（标题、副行文字、星级胶囊）、
+// 两个激活标签；另有一条「合成色 vs 截图像素」的校准用例（三点，最大差 ≤ 2 级）证明仪器本身可信。全星级、全状态的扫描在 `src/screens/songSelectRowContrast.test.mts`。
+//
+// 仪器（`helpers/textContrast.mjs`）改动，原因码 C9（43o 加的新码：被测背景的写法变了，不是数量或定位变了）：选中的难度面板背景现在是两层——16% 强调色淡染（纯色渐变层）压在
+// 官方的星级色水平渐变 `to right, color-mix(in srgb-linear, 星级色 25%, transparent) → transparent`（`PanelBeatmap.cs:274-275`）上，行本身没有不透明底。
+// 原仪器只认单层 `<角度>deg` 渐变与 `color(srgb …)`，对这个背景直接报「仪器量不了」。契约（标题、副行的最坏点对比度 ≥ 4.5，沿祖先链找到第一层不透明底）没动，
+// 仪器补了四件事：多层 background-image 逐层收集、`to right` 等四个单边关键字、`color(srgb-linear …)`、渐变按预乘 alpha 插值（两端不透明时与原来相同）。
+
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { measureTextContrast } from './helpers/textContrast.mjs'
+import { decodePng } from './helpers/songSelect43d'
+import { useFlatCarousel } from './helpers/songSelect43o'
 
 const AA_NORMAL_TEXT = 4.5
 const ARTIST = '43e Contrast Artist'
@@ -101,6 +115,12 @@ async function measure(page: Page, selector: string): Promise<Reading> {
   return r
 }
 
+/** 43o PILLTONE-6035：胶囊 / 图标的字色是纯黑或纯白（`--star-text-dark` / `--star-text-light`），夹具的星级（单个圆圈的谱面，约 0.3★，落在 [0, 3.06) 的深档）⇒ 纯黑。 */
+function expectPillText(r: Reading, label: string, expected: 'black' | 'white'): void {
+  // 比 computed color 的原文（`rgb(0, 0, 0)` 不带 alpha 的写法）：半透明的黑（`rgb(0, 0, 0, 0.75)`）的 rgb 通道也是 0,0,0，只比通道会放过它。
+  expect.soft(r.text?.css, `${label}：字色应是不透明的纯${expected === 'black' ? '黑' : '白'}（读到 ${r.text?.css}）`).toBe(expected === 'black' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)')
+}
+
 function expectAA(r: Reading, label: string): void {
   // 仪器量不了（例如链上出现 opacity/滤镜、未知颜色序列化）⇒ 直接红，不当作通过。
   expect.soft(r.error, `${label}：仪器报错`).toBeUndefined()
@@ -119,22 +139,116 @@ for (const viewport of [
       await gotoSongSelect(page)
 
       await page.getByTestId('osz-file-input').setInputFiles([oszFile(860501, '43e Fixture A'), oszFile(860502, '43e Fixture B'), oszFile(860503, '43e Fixture C')])
-      await expect(page.getByTestId('beatmap-row')).toHaveCount(3, { timeout: 30_000 })
+      await expect(page.getByTestId('beatmap-set')).toHaveCount(3, { timeout: 30_000 })
 
-      await page.getByTestId('beatmap-row').first().click()
+      await page.getByTestId('beatmap-set').first().click()
       await expect(page.locator('.ss-row.active')).toHaveCount(1)
       await expect(page.getByTestId('details-tab')).toHaveClass(/\bis-active\b/)
-      // 指针移开：选中行在 hover 时背景规则不同（`.ss-row:hover`），测的是静止态。
+      // 指针移开：选中行在 hover 时背景规则不同（`.ss-row:hover`），测的是静止态；悬停态在下面单独量一遍。
       await page.mouse.move(viewport.width - 2, viewport.height - 2)
 
-      expectAA(await measure(page, '.ss-row.active .ss-row-title'), '选中行标题')
-      expectAA(await measure(page, '.ss-row.active .ss-row-sub'), '选中行副行')
+      // 43o（CONTRAST-6034）逐元素量：夹具是三个单难度集合，点第一个集合面板后展开的那张难度面板就是选中行，
+      // 行内的元素是「难度名（row-version，谱师名 row-mapper 是它的兄弟节点）」与「副行的星级胶囊」。
+      // 原值 → 新值 + 理由：原值量整条 `.ss-row-sub`（当时副行只有文字）；43o 起集内难度面板的副行只有星级胶囊与星星计数，
+      // 文字挪到了标题行（R37），整条量会把胶囊自己的底色当成文字背景 ⇒ 按元素量：难度名、谱师名、胶囊的字对胶囊底色。
+      expectAA(await measure(page, '.ss-row.active [data-testid="row-version"]'), '选中行难度名')
+      expectAA(await measure(page, '.ss-row.active [data-testid="row-mapper"]'), '选中行谱师名')
+      // 原值 → 新值 + 理由：原预期只有「≥ 4.5」；新增字色预期纯黑——原先深档是黑 75%（`rgb(0 0 0 / 0.75)`），按 leader 裁定 PILLTONE-6035 两档改成纯黑 / 纯白、每个星级取对比度高的一档，
+      // 夹具星级在深档。字色是半透明（黑 75%）还是纯黑，在这里直接读 computed color 就分得出来。
+      const pill = await measure(page, '.ss-row.active .ss-star-pill')
+      expectAA(pill, '选中行星级胶囊（字对胶囊底色）')
+      expectPillText(pill, '选中行星级胶囊', 'black')
       expectAA(await measure(page, '[data-testid="details-tab"]'), '「详情」激活')
+
+      // 选中 + 悬停：CSS 里 `.ss-row.active` 排在 `.ss-row:hover` 之后、优先级相同，选中态的背景盖过悬停层；这里用真鼠标悬停到选中行上量一遍，
+      // 证明两个状态叠在一起时也不低于 4.5（不靠读 CSS 推断）。
+      const activeBox = (await page.locator('.ss-row.active').boundingBox())!
+      await page.mouse.move(activeBox.x + activeBox.width * 0.9, activeBox.y + activeBox.height / 2)
+      await expect(page.locator('.ss-row.active:hover')).toHaveCount(1)
+      expectAA(await measure(page, '.ss-row.active [data-testid="row-version"]'), '选中 + 悬停：难度名')
+      expectAA(await measure(page, '.ss-row.active [data-testid="row-mapper"]'), '选中 + 悬停：谱师名')
+      const hoverPill = await measure(page, '.ss-row.active .ss-star-pill')
+      expectAA(hoverPill, '选中 + 悬停：星级胶囊')
+      expectPillText(hoverPill, '选中 + 悬停：星级胶囊', 'black')
+      await page.mouse.move(viewport.width - 2, viewport.height - 2)
 
       await page.getByTestId('ranking-tab').click()
       await expect(page.getByTestId('ranking-tab')).toHaveClass(/\bis-active\b/)
       await page.mouse.move(viewport.width - 2, viewport.height - 2)
       expectAA(await measure(page, '[data-testid="ranking-tab"]'), '「排行榜」激活')
+
+      expect(errors).toEqual([])
+    })
+
+    test('单独成行的难度面板（按星级排序）标题 / 副行文字 ≥ 4.5:1；星级胶囊在夹具星级上同量', async ({ page }) => {
+      const errors = collectPageErrors(page)
+      await gotoSongSelect(page)
+
+      await page.getByTestId('osz-file-input').setInputFiles([oszFile(860511, '43e Standalone A'), oszFile(860512, '43e Standalone B')])
+      // 43o：排序为「按星级」时每个难度单独成行（官方 R1），行内文字是「艺术家 — 标题」与副行的「文件名 · 难度 · 谱师 · 模式」。
+      // 这里用 `useFlatCarousel` 的理由：被测对象就是单独成行的那套文字（只在这种结构里存在），不是借它当「每难度一行」的便利。
+      await useFlatCarousel(page)
+      const rows = page.getByTestId('beatmap-row')
+      await expect(rows.first()).toBeVisible({ timeout: 20_000 })
+      await rows.first().click()
+      await expect(page.locator('.ss-row.active')).toHaveCount(1)
+      await page.mouse.move(viewport.width - 2, viewport.height - 2)
+
+      // 原值 → 新值 + 理由：43e 原来只在默认结构（集合面板 + 集内难度）下量；单独成行的难度面板用的是另一套文字
+      // （标题 = 艺术家 — 标题、副行 = 文件名 · 难度 · 谱师 · 模式），同样坐在星级色渐变上 ⇒ 单独补一组测点。
+      expectAA(await measure(page, '.ss-row.active .ss-row-title'), '单独成行：标题')
+      expectAA(await measure(page, '.ss-row.active .ss-row-sub-text'), '单独成行：副行文字')
+      const standalonePill = await measure(page, '.ss-row.active .ss-star-pill')
+      expectAA(standalonePill, '单独成行：星级胶囊（字对胶囊底色）')
+      expectPillText(standalonePill, '单独成行：星级胶囊', 'black')
+
+      expect(errors).toEqual([])
+    })
+
+    test('仪器校准：合成色与截图像素一致（选中行背景上取三点，最大差 ≤ 2 级）', async ({ page }) => {
+      const errors = collectPageErrors(page)
+      await gotoSongSelect(page)
+
+      await page.getByTestId('osz-file-input').setInputFiles([oszFile(860521, '43e Calibration A')])
+      await expect(page.getByTestId('beatmap-set')).toHaveCount(1, { timeout: 30_000 })
+      await page.getByTestId('beatmap-set').first().click()
+      const active = page.locator('.ss-row.active')
+      await expect(active).toHaveCount(1)
+      await page.mouse.move(viewport.width - 2, viewport.height - 2)
+      // 落定之后再截图，避免读到过渡中间帧。
+      await page.waitForTimeout(600)
+
+      const box = (await active.boundingBox())!
+      // 三个取点：行靠上的一条带（文字都在行的竖直中部，这条带没有字形）上，行宽的 30% / 55% / 80% 处（渐变由浓到淡）。
+      const y = box.y + Math.max(2, box.height * 0.12)
+      const points = [
+        { x: box.x + box.width * 0.3, y, what: '30%（渐变较浓）' },
+        { x: box.x + box.width * 0.55, y, what: '55%（中段）' },
+        { x: box.x + box.width * 0.8, y, what: '80%（渐变很淡）' },
+      ]
+
+      const expected: Array<number[]> = []
+      for (const point of points) {
+        const reading = await page.evaluate(measureTextContrast, { selector: '.ss-row.active', probe: { x: point.x, y: point.y } })
+        expect(reading.error, `${point.what}：仪器报错`).toBeUndefined()
+        expected.push(reading.worst!.rgb)
+      }
+
+      // 真实像素：每点截 1×1，手工解 PNG（不依赖图片库）。
+      const measured: Array<number[]> = []
+      for (const point of points) {
+        const png = await page.screenshot({ clip: { x: point.x, y: point.y, width: 1, height: 1 } })
+        const image = await decodePng(png)
+        measured.push([image.pixels[0]!, image.pixels[1]!, image.pixels[2]!])
+      }
+
+      const deltas = expected.map((rgb, i) => Math.max(...rgb.map((v, k) => Math.abs(v - measured[i]![k]!))))
+      const worstDelta = Math.max(...deltas)
+      const summary = points.map((p, i) => ({ what: p.what, instrument: expected[i], pixel: measured[i], delta: deltas[i] }))
+      test.info().annotations.push({ type: 'contrast calibration', description: JSON.stringify(summary) })
+      console.log(`[43e] 校准 ${JSON.stringify(summary)}`)
+      // 截图是 8 位整数，仪器给的是浮点：差在 1 级内是量化，超过 2 级说明仪器把背景算错了（插值空间 / 层序 / 透明度）。
+      expect(worstDelta, `合成色与截图像素最大差 ${worstDelta} 级（允许 ≤ 2）`).toBeLessThanOrEqual(2)
 
       expect(errors).toEqual([])
     })

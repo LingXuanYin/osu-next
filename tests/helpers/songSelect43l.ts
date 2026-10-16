@@ -10,11 +10,12 @@ function fixture(setId: number, title: string) {
 
 export const FIXTURE_FILES = [fixture(874701, '43l focus 01'), fixture(874702, '43l focus 02'), fixture(874703, '43l focus 03')]
 
-/** 进选歌页并导入三份谱面（有曲库时控件才是可用态）。返回时三行都在、控件可用。 */
+/** 进选歌页并导入三份谱面（有曲库时控件才是可用态）。返回时三个集合面板都在、控件可用。 */
 export async function songSelectWithLibrary(page: Page): Promise<void> {
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles(FIXTURE_FILES)
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(3, { timeout: 60_000 })
+  // 43o（C1）：三份都是单难度谱面；默认结构下只有展开的集合有难度面板，库里有几份按集合面板 `beatmap-set` 数。
+  await expect(page.getByTestId('beatmap-set')).toHaveCount(3, { timeout: 60_000 })
 }
 
 /** 当前焦点元素：优先 `data-testid`，没有就用标签名；没有焦点元素（`body`）时返回 `BODY`。 */

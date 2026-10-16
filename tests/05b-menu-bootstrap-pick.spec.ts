@@ -19,6 +19,9 @@
 // 拔线证据（服务器槽位副本，不改本机源码）：`.tmp/05b-close/mut-bootstrap.sh`
 //   M1 = 起播改回第一个集合（`tracks[0]`，即旧实现的选法）⇒ 应红在「当前曲目」那一行；
 //   M2 = 只入队起播的那一首（旧实现的队列形状）⇒ 应红在「队列 = 整库」那一行。
+// 43o 改动（原因码见 `.scratch/rebuild/lane-reports-2026-10-01/43o-evidence/phase1-design.md` §5.3）：
+// C1（原因码见 phase1-design.md 5.3）：三份单难度谱面在默认结构下是三个集合面板，导入后的数量断言按 `beatmap-set` 数（难度面板只在集合展开后才挂载）。
+
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
@@ -70,7 +73,7 @@ test('05b D50：刷新后主菜单从曲库垫底——整库入队，按随机�
       ),
     })),
   )
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(FIXTURE_TITLES.length, { timeout: 10000 })
+  await expect(page.getByTestId('beatmap-set')).toHaveCount(FIXTURE_TITLES.length, { timeout: 10000 })
 
   const storeOrder = await readLibraryTitlesInStoreOrder(page)
   expect([...storeOrder].sort(), `曲库里应恰好是本用例导入的三首：${JSON.stringify(storeOrder)}`).toEqual([...FIXTURE_TITLES].sort())

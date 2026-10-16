@@ -23,11 +23,13 @@
 //   6. 相对亮度 L = 0.2126·R + 0.7152·G + 0.0722·B（各通道按 sRGB 传递函数线性化），
 //      对比度 = (L亮 + 0.05) / (L暗 + 0.05)，取采样里的最小值。
 //
-// 支持的 computed 颜色序列化：`rgb()/rgba()`（逗号或空格语法）与 `color(srgb r g b / a)`
-// （Chromium 对 `color-mix(in srgb, …)` 的 computed 值就是后者）。其它色彩空间一律报错。
+// 支持的 computed 颜色序列化：`rgb()/rgba()`（逗号或空格语法）、`color(srgb r g b / a)`
+// （Chromium 对 `color-mix(in srgb, …)` 的 computed 值就是它）与 `color(srgb-linear r g b / a)`（43o：`color-mix(in srgb-linear, …)`）。其它色彩空间一律报错。
+// 43o 起 background-image 可以是多层（逗号分隔）、渐变方向可以写 `to top|right|bottom|left`；渐变按预乘 alpha 插值；同色同 alpha 的渐变层当纯色层。
 
 /**
- * @param {string} selector
+ * @param {string | { selector: string, probe?: { x: number, y: number } }} arg 选择器；或 `{ selector, probe }`（43o）：给了 `probe`（页面坐标的一个点）时不量文字，
+ *   只把 `selector` 那条祖先链在该点的**合成背景色**算出来放进 `worst.rgb`——给「仪器合成色 vs 截图像素」的校准用，走的是同一份收集与合成代码。
  * @returns {{
  *   selector: string, error?: string, ratio?: number, formula?: string,
  *   text?: { css: string, rgb: number[], L: number },
@@ -37,7 +39,9 @@
  *   gradient?: Record<string, unknown> | null,
  * }}
  */
-export function measureTextContrast(selector) {
+export function measureTextContrast(arg) {
+  const selector = typeof arg === 'string' ? arg : arg.selector
+  const probe = typeof arg === 'string' ? null : (arg.probe ?? null)
   /** @typedef {{ r: number, g: number, b: number, a: number }} C */
   const fail = (/** @type {string} */ msg) => ({ selector, error: msg })
 
@@ -60,6 +64,15 @@ export function measureTextContrast(selector) {
       const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])
       if ([...v, a].some((x) => !Number.isFinite(x))) throw new Error(`bad color(srgb): ${s}`)
       return { r: v[0], g: v[1], b: v[2], a }
+    }
+    // 43o：`color(srgb-linear r g b / a)`——Chromium 对 `color-mix(in srgb-linear, …)` 的 computed 值。三个通道按 sRGB 传递函数编码回 sRGB（渐变默认在 sRGB 里插值）。
+    m = str.match(/^color\(srgb-linear\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)\s*(?:\/\s*([^\s)]+))?\s*\)$/)
+    if (m) {
+      const v = [m[1], m[2], m[3]].map((p) => (p.endsWith('%') ? parseFloat(p) / 100 : parseFloat(p)))
+      const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])
+      if ([...v, a].some((x) => !Number.isFinite(x))) throw new Error(`bad color(srgb-linear): ${s}`)
+      const enc = (/** @type {number} */ x) => (x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055)
+      return { r: enc(v[0]), g: enc(v[1]), b: enc(v[2]), a }
     }
     throw new Error(`unsupported color serialization: ${s}`)
   }
@@ -100,7 +113,8 @@ export function measureTextContrast(selector) {
     const own = el.getBoundingClientRect()
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (probe) { x0 = x1 = probe.x; y0 = y1 = probe.y }
+    for (let n = probe ? null : walker.nextNode(); n; n = walker.nextNode()) {
       const range = document.createRange()
       range.selectNodeContents(n)
       for (const r of range.getClientRects()) {
@@ -108,8 +122,10 @@ export function measureTextContrast(selector) {
         x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top); x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom)
       }
     }
-    x0 = Math.max(x0, own.left); y0 = Math.max(y0, own.top); x1 = Math.min(x1, own.right); y1 = Math.min(y1, own.bottom)
-    if (!(x1 > x0 && y1 > y0)) return fail('empty text rect')
+    if (!probe) {
+      x0 = Math.max(x0, own.left); y0 = Math.max(y0, own.top); x1 = Math.min(x1, own.right); y1 = Math.min(y1, own.bottom)
+      if (!(x1 > x0 && y1 > y0)) return fail('empty text rect')
+    }
     const textRect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 
     // ---- 3./4. 逐层收集
@@ -127,24 +143,42 @@ export function measureTextContrast(selector) {
       if (cs.backdropFilter && cs.backdropFilter !== 'none') return fail(`backdrop-filter on ${tag}`)
 
       // 同一元素：先画 background-color，再在上面画 background-image ⇒ 收集顺序（自上而下）是 image、color。
+      // 43o：background-image 可以是多层（逗号分隔，最上层在前）；每一层单独按 `linear-gradient` 处理，逐层收集。
       const img = cs.backgroundImage
       let imageOpaque = false
-      if (img && img !== 'none') {
-        const m = img.match(/^linear-gradient\((.*)\)$/)
-        if (!m || splitTop(img).length !== 1) return fail(`unsupported background-image on ${tag}: ${img}`)
-        if (cs.backgroundOrigin !== 'padding-box') return fail(`background-origin ${cs.backgroundOrigin} on ${tag}`)
-        if (cs.backgroundSize !== 'auto' && cs.backgroundSize !== 'auto auto') return fail(`background-size ${cs.backgroundSize} on ${tag}`)
+      const imageEntries = img && img !== 'none' ? splitTop(img) : []
+      for (const entry of imageEntries) {
+        const m = entry.match(/^linear-gradient\((.*)\)$/)
+        if (!m) return fail(`unsupported background-image on ${tag}: ${img}`)
+        if (!cs.backgroundOrigin.split(',').every((v) => v.trim() === 'padding-box')) return fail(`background-origin ${cs.backgroundOrigin} on ${tag}`)
+        if (!cs.backgroundSize.split(',').every((v) => v.trim() === 'auto' || v.trim() === 'auto auto')) return fail(`background-size ${cs.backgroundSize} on ${tag}`)
         if (cs.transform !== 'none') return fail(`transform on gradient element ${tag}`)
         const args = splitTop(m[1])
         let angle = 180
         if (/^-?[\d.]+deg$/.test(args[0])) angle = parseFloat(/** @type {string} */ (args.shift()))
-        else if (/^to\s/.test(args[0]) || /(rad|turn|grad)$/.test(args[0])) return fail(`unsupported gradient direction ${args[0]}`)
+        else if (/^to\s/.test(args[0])) {
+          // 43o：`to <边>` 四个关键字（只有单边；角落写法的角度取决于盒子宽高比，不在这里建模）。
+          const side = { 'to top': 0, 'to right': 90, 'to bottom': 180, 'to left': 270 }[/** @type {string} */ (args[0]).trim()]
+          if (side === undefined) return fail(`unsupported gradient direction ${args[0]}`)
+          angle = side
+          args.shift()
+        } else if (/(rad|turn|grad)$/.test(args[0])) return fail(`unsupported gradient direction ${args[0]}`)
         const stops = args.map((a) => {
           const mm = a.match(/^(.*\))\s*(?:(-?[\d.]+)%)?$/)
           if (!mm) throw new Error(`bad color stop: ${a}`)
           return { c: parseColor(mm[1]), p: mm[2] === undefined ? null : parseFloat(mm[2]) / 100 }
         })
         if (stops.length < 2) return fail(`gradient with <2 stops on ${tag}`)
+        // 43o：所有色标同色同 alpha ⇒ 整层是一块纯色（`linear-gradient(c, c)` 是写多层背景时常见的「纯色层」写法），按纯色层收集，不进密采样。
+        const s0 = stops[0].c
+        if (stops.every((s) => s.c.r === s0.r && s.c.g === s0.g && s.c.b === s0.b && s.c.a === s0.a)) {
+          if (s0.a > 0) layers.push({ el: tag, kind: 'color', c: s0 })
+          if (s0.a === 1) {
+            imageOpaque = true
+            break
+          }
+          continue
+        }
         if (stops[0].p === null) stops[0].p = 0
         if (stops[stops.length - 1].p === null) stops[stops.length - 1].p = 1
         for (let i = 1; i < stops.length - 1; i++) {
@@ -162,7 +196,12 @@ export function measureTextContrast(selector) {
           while (!(t >= P[i] && t <= P[i + 1])) i++
           const u = P[i + 1] === P[i] ? 1 : (t - P[i]) / (P[i + 1] - P[i])
           const c0 = stops[i].c, c1 = stops[i + 1].c
-          return { r: c0.r + (c1.r - c0.r) * u, g: c0.g + (c1.g - c0.g) * u, b: c0.b + (c1.b - c0.b) * u, a: c0.a + (c1.a - c0.a) * u }
+          // 43o：预乘插值（CSS Images 4：渐变在预乘 alpha 的空间里插值）。两端 alpha 都是 1 时与原来的逐通道线性插值相同；
+          // 终点是透明黑 `rgba(0,0,0,0)` 时颜色不会被拉向黑，只有 alpha 在衰减。
+          const a = c0.a + (c1.a - c0.a) * u
+          if (a === 0) return { r: 0, g: 0, b: 0, a: 0 }
+          const pm = (/** @type {number} */ x0, /** @type {number} */ x1) => (x0 * c0.a + (x1 * c1.a - x0 * c0.a) * u) / a
+          return { r: pm(c0.r, c1.r), g: pm(c0.g, c1.g), b: pm(c0.b, c1.b), a }
         }
         const r = node.getBoundingClientRect()
         const bl = parseFloat(cs.borderLeftWidth), bt = parseFloat(cs.borderTopWidth)
@@ -177,7 +216,7 @@ export function measureTextContrast(selector) {
         const tMin = Math.min(...ts), tMax = Math.max(...ts)
         const N = 200
         const samples = [...Array(N + 1)].map((_, i) => tMin + ((tMax - tMin) * i) / N).map((t) => ({ t, c: at(t) }))
-        imageOpaque = stops.every((s) => s.c.a === 1)
+        if (stops.every((s) => s.c.a === 1)) imageOpaque = true
         const info = {
           angle, box: { W, H }, L, tMin, tMax,
           stops: stops.map((s) => ({ rgb: to255(s.c), a: s.c.a, p: s.p, L: lum(s.c) })),
@@ -186,6 +225,7 @@ export function measureTextContrast(selector) {
         if (gradientInfo) return fail('more than one gradient layer in the chain')
         gradientInfo = info
         layers.push({ el: tag, kind: 'gradient', samples, info })
+        if (imageOpaque) break
       }
       if (imageOpaque) {
         reachedOpaque = true

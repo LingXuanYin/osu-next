@@ -419,7 +419,7 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     const el = playing[0]!
 
     await enterSongSelectFromMenu(page)
-    await expect(page.getByTestId('beatmap-row')).toHaveCount(2, { timeout: 15_000 })
+    await expect(page.getByTestId('beatmap-set')).toHaveCount(2, { timeout: 15_000 })
     await expect(page.locator('.ss-row.active')).toHaveCount(1, { timeout: 15_000 })
 
     // 观察 2.5 s：官方 `ensurePlayingSelected()` 在 `track.IsRunning` 时什么都不做（`SongSelect.cs:498`）。
@@ -468,9 +468,10 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     expect(heldB.map((e) => e.whose), '前置：点唱机手里只有乙的元素').toEqual(['B'])
 
     await enterSongSelectFromMenu(page)
-    await expect(page.getByTestId('beatmap-row')).toHaveCount(2, { timeout: 15_000 })
+    await expect(page.getByTestId('beatmap-set')).toHaveCount(2, { timeout: 15_000 })
     // 官方：全局选中 = 点唱机当前曲目，进选歌页时选中是乙（`MusicController.cs:513-514`）。43s 之前：恢复效果把选中拉回甲。
-    await expect(page.locator('.ss-row.active'), '进选歌页之后选中的是点唱机当前那首（乙）').toContainText(SET_B.title, { timeout: 15_000 })
+    await expect(rowOf(page.getByTestId('beatmap-set'), SET_B), '进选歌页之后选中的是点唱机当前那首（乙）：乙的集合面板展开').toHaveAttribute('aria-expanded', 'true', { timeout: 15_000 })
+    await expect(page.locator('.ss-row.active')).toHaveCount(1)
 
     // 乙不被打断：元素还是同一个、没被释放、在播、`play()` 次数不变；没有新元素；甲的元素一次都没被 play()。
     const deadline = Date.now() + 2_500

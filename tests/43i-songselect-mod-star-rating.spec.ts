@@ -23,6 +23,14 @@
 //   - BPM：`ControlPointInfo.cs:94-102`、`TimingControlPoint.cs:60`、`BeatmapTitleWedge.cs:267-284`。
 //   - D119：`Ruleset.cs:412-421`、`OsuRuleset.cs:385-399`、`TaikoRuleset.cs:283-294`、
 //     `CatchRuleset.cs:281-292`、`ManiaRuleset.cs:427-451`。
+//
+// 43o 改动（原因码 C4，见 `.scratch/rebuild/lane-reports-2026-10-01/43o-evidence/phase1-design.md` §5.3）：本文件每次导入的 `.osz` 都是自己的集合（`setIdForVersion` 给每个 version 一个不同的 BeatmapSetID），
+// 单集合的用例（导入后自动选中并展开，唯一的难度面板就是「第一行」）不变。**两处**依赖「多个难度面板同时挂载」：
+//   - 「快速切图 + 慢且乱序的计算器」：断言两个难度面板的 `row-star` 都不被旧结果覆盖，并点 `first()` / `nth(1)` 在两个难度间切换；
+//   - 「行滚出可见范围」：30 个集合，要的是 30 个难度面板的跟随订阅随虚拟窗口挂载 / 摘除（官方 `PanelBeatmap.cs:267-272`）。
+// 默认结构里集合面板上没有星级跟随（色块用静态星级，R35），难度面板只在展开的集合里，这两处会只剩一个难度面板。所以这两处在第一次导入后用 `useFlatCarousel` 切到「按星级排序」
+// （每个难度单独成行，每行都是跟随器的订阅者）——被测契约是「难度面板的星级跟随」，不是轮播结构，`useFlatCarousel` 的理由成立。
+// 同星级同标题的行按导入时间新者在前排（官方 `Sorting.cs` 末尾的 `DateAdded` 降序），所以 `first()` 是后导入的那个；两处断言只要求「两个不同的难度」，不依赖谁先谁后。
 
 import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
@@ -31,6 +39,7 @@ import { zipSync } from 'fflate'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
+import { useFlatCarousel } from './helpers/songSelect43o'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 
 type Ruleset = 'osu' | 'taiko' | 'catch' | 'mania'
@@ -354,6 +363,7 @@ test('快速切图 + 慢且乱序的计算器：在飞的旧结果（旧 mods）
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importFixture(page, { version: 'diffcalc-test-a' })
+  await useFlatCarousel(page) // 43o（C4）：两个难度面板同时挂载，见文件头
   await importFixture(page, { version: 'diffcalc-test-b', expectRows: 2 })
   const nomodStar = officialStarText(oracleStarRating([]))
   await expect(page.getByTestId('row-star')).toHaveText([nomodStar, nomodStar], { timeout: 20_000 })
@@ -426,7 +436,9 @@ test('行滚出可见范围：还没开始的请求被取消（droppedQueuedCoun
 
   // 30 个集合 > 视口窗口（视口行数 + 上下各 4 行 overscan），所以滚到底时顶部那一批必然离开挂载范围。
   // 每份一个不同的 `BeatmapSetID`（`setIdForVersion`），否则第二次导入走 `import.ts:132-141` 的"整份替换"。
-  for (let index = 0; index < 30; index++) await importFixture(page, { version: `43i-${index}`, expectRows: index + 1 })
+  await importFixture(page, { version: '43i-0', expectRows: 1 })
+  await useFlatCarousel(page) // 43o（C4）：30 个难度面板的跟随订阅随虚拟窗口挂载 / 摘除，见文件头
+  for (let index = 1; index < 30; index++) await importFixture(page, { version: `43i-${index}`, expectRows: index + 1 })
 
   const counters = () => page.evaluate(() => {
     const follower = (window as unknown as { __ow43iStarFollower: FollowerHandle }).__ow43iStarFollower

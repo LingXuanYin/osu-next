@@ -111,26 +111,26 @@ test('拔线判别：不传 lastPlayedMap 时，lastplayed<Nd 应该把所有难
   assert.equal(matchesCriteria(someRow, rebased, {}), false, '没有 lastPlayedMap 时不应该命中"最近玩过"这类查询')
 })
 
-test('sortRows(lastPlayed)：最近游玩排在前面（降序），从未玩过的（0）排最后', () => {
+test('sortRows(lastPlayed)：官方顺序 = 最近游玩在前、从未玩过的排最后（43o D193：方向开关为假时即官方顺序）', () => {
   const rows = [row('never'), row('longago'), row('recent')]
   const lastPlayedMap = new Map([
     ['recent', ONE_HOUR_AGO],
     ['longago', SIXTY_DAYS_AGO],
   ])
-  const sorted = sortRows(rows, 'lastPlayed', true, { lastPlayedMap })
+  const sorted = sortRows(rows, 'lastPlayed', false, { lastPlayedMap, setsTogether: false })
   assert.deepEqual(
     sorted.map((r) => r.diff.beatmapMd5),
     ['recent', 'longago', 'never'],
   )
 })
 
-test('sortRows(lastPlayed) 升序：从未玩过的排最前', () => {
+test('sortRows(lastPlayed) 方向开关为真：把官方顺序整体反过来，从未玩过的排最前', () => {
   const rows = [row('recent'), row('never'), row('longago')]
   const lastPlayedMap = new Map([
     ['recent', ONE_HOUR_AGO],
     ['longago', SIXTY_DAYS_AGO],
   ])
-  const sorted = sortRows(rows, 'lastPlayed', false, { lastPlayedMap })
+  const sorted = sortRows(rows, 'lastPlayed', true, { lastPlayedMap, setsTogether: false })
   assert.deepEqual(
     sorted.map((r) => r.diff.beatmapMd5),
     ['never', 'longago', 'recent'],

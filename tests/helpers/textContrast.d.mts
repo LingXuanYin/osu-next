@@ -48,5 +48,11 @@ export interface TextContrastReading {
   gradient?: TextContrastGradient | null;
 }
 
+/** 43o：校准用——给 `probe`（页面坐标的一个点）时不量文字，只把 `selector` 那条祖先链在该点的合成背景色放进 `worst.rgb`。 */
+export interface TextContrastProbeArg {
+  selector: string;
+  probe?: { x: number; y: number };
+}
+
 /** 在页面里执行（`page.evaluate(measureTextContrast, selector)`），所以实现必须自包含。 */
-export declare function measureTextContrast(selector: string): TextContrastReading;
+export declare function measureTextContrast(arg: string | TextContrastProbeArg): TextContrastReading;

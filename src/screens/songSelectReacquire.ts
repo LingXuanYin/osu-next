@@ -1,5 +1,6 @@
 
 import type { SongSelectRow } from './songSelectFilter.ts'
+import type { CarouselItem } from './songSelectCarousel.ts'
 import type { StoredDifficultyMeta } from '../storage/library.ts'
 import type { ImportOutcome } from '../storage/import.ts'
 
@@ -103,8 +104,10 @@ export function reacquireSelection(
 // 与 35b 同一条纪律：纯函数、不读 UI 状态、随机源可注入，`SongSelect.svelte` 只负责接线。
 // ---------------------------------------------------------------------------------------------
 
-/** 「这个谱面集在库里还有没有行」——② 与 ③ 共用的「集合是否仍存在」判据。 */
 /** ② `SongSelect.cs:618-632` 的离线取值：同一集合里第一个可选难度。
+ *
+ *  43o（R24）：这里按**存储顺序**（`activeSet.Beatmaps.Where(有效)` 的顺序，`:621-630`）取第一个，**不是**轮播的显示顺序（ruleset 再星级）——
+ *  调用方传 `flattenLibrary` 出来的行（存储顺序），不要传排序后的行。
  *  `difficultyRecommender` 在无账号时恒为 null（`DifficultyRecommender.cs:100-118`），
  *  所以官方那行的实际结果是 `validBeatmaps.First()`；这里的 `Rows.find(...)` 与
  *  `reacquireSelection` 第二档用的是同一条规则，只是入口不同（那条从 `candidate.set.id` 走，
@@ -143,25 +146,30 @@ export function reacquireAfterHide(
 }
 
 /**
- * ② 删除当前选中的整份谱面集（`BeatmapCarousel.cs:160-234` Remove 分支）：从**删除前**选中的
- * 那个位置起，按显示顺序向后找最近的一项（`:186-194`），向后找不到再向前（`:199-204`）。
+ * ② 删除当前选中的整份谱面集（`BeatmapCarousel.cs:160-234` Remove 分支）：从**删除前**选中项在全部项里的位置起，按显示顺序向后找最近的
+ * 一个「可选为集合选中」的项（`:186-194`），向后找不到再向前（`:199-204`）。
  *
- * ⚠️ **入参必须是删除前的列表 + 同一个列表里的下标**（`beforeRows` / `oldIndex`），不是删除后的。
+ * ⚠️ **入参必须是删除前的模型项 + 同一份项里的下标**（`items` / `oldIndex`），不是删除后的。
  * 这不是风格问题，是官方那条分支的实际语义：`BeatmapCarousel.cs:180` 里 `GetCarouselItems()`
  * 读的是 `Carousel.cs:346-348` 的 `carouselItems`，而它**只在** `Carousel.cs:400-403` 那条异步
  * 滤波的 `Schedule` 里被赋值 ⇒ 在这个同步的 `CollectionChanged` 回调里，`items` 还是**删除前**
- * 的显示列表。`:837` 的 `CurrentSelectionIndex => currentSelection.Index` 同理——`Selection.Index`
+ * 的项列表。`:837` 的 `CurrentSelectionIndex => currentSelection.Index` 同理——`Selection.Index`
  * 是 `FindCarouselItemsForSelection`（`Carousel.cs:881`，同样只在那次滤波里跑）按**当时那份** `items`
  * 的位置填的，所以它也是删除前的下标。
  * 于是 `:187` 的 `for (int i = CurrentSelectionIndex.Value + 1; i < items.Count; i++)` 是
  * 「从删除前下标 +1 起扫**删除前**的表」，被删掉的项靠 `:210-211` 的
- * `if (!Items.Contains(groupedBeatmap.Beatmap)) return false` 跳过——**那句守卫的存在本身就说明
- * 扫的是旧表**（扫新表的话被删项根本不在里面，不需要这个判断）。
+ * `if (!Items.Contains(groupedBeatmap.Beatmap)) return false` 与 `:222-223` 的 `oldItems.Contains(groupedSet.BeatmapSet)`
+ * 跳过——**那两句守卫的存在本身就说明扫的是旧表**。
  *
- * 拿"删除前下标"去索引"删除后的列表"会算错：删除前 `[A1,B1,B2,C1,D1]` 选中 `B2`（下标 2）、
- * 删掉 `B` 之后，正确回落是 `C1`（从 3 起扫旧表、跳过已删的 B2），而按下标 2 去索引删除后的
- * `[A1,C1,D1]` 会得到 `D1`。单难度集合看不出差别（被删块的起点恰好等于 oldIndex），所以夹具里
- * 必须有**一个集合多个难度**的用例——见 `songSelectReacquire.test.mts` 的判别性用例。
+ * 43o 起扫的是**模型的全部项**（`CarouselModel.items`：含分组标题、集合面板、集内难度、当前不可见的项），下标是选中难度项在其中的位置——
+ * 与官方 `GetCarouselItems()` / `CurrentSelectionIndex` 逐项对应。可选判据 `CheckValidForSetSelection`（`:569-585`）：
+ *   · 集合面板 ⇒ 真（选它的推荐难度 = 显示顺序里第一个可选的难度行，`SongSelect.cs:336-340`）；
+ *   · 难度项 ⇒ 仅当单独成行（`kind === 'standalone'`；集内难度 `kind === 'beatmap'` 在成组时为假）；
+ *   · 分组标题 ⇒ 假。
+ * 成组时向前扫因此落到前一个集合的**集合面板**、选它的第一个难度（旧实现按扁平行扫，落到前一个集合的**最后**一个难度）。
+ *
+ * `oldIndex === null`（选中项不在项表里：被搜索筛掉了、或根本没有选中项）⇒ 官方 `CurrentSelectionIndex != null` 为假，整段跳过（`:178`）⇒ 返回 null，
+ * 由调用方按「没有选中项」走 35c 的 ⑤③（单结果 / 随机）。旧实现把「找不到」当 0 往后扫，是偏差。
  *
  * `excludedSetIds` = 本次操作里一并被删掉的集合：官方 `:222-223` 对「同一批里也被删掉的集合」
  * 显式 `return false` 跳过（`oldItems.Contains(groupedSet.BeatmapSet)`），照做。
@@ -170,26 +178,35 @@ export function reacquireAfterHide(
  * 难度——被删的整个集合里已经没有难度可挑，这一点与本项目 35b 的实现不同，不要混。
  */
 export function pickFallbackAfterSetRemoval(
-  beforeRows: readonly SongSelectRow[],
-  oldIndex: number,
+  items: readonly CarouselItem[],
+  oldIndex: number | null,
   excludedSetIds: ReadonlySet<string>,
   isSelectable: (row: SongSelectRow) => boolean,
 ): SongSelectRow | null {
-  // 候选 = 既没被本批删掉、又仍然可选（`:208-231` 的两个守卫：`CheckValidForSetSelection`
-  // 与 `!Items.Contains(...)`）。两个守卫在本项目的数据形状下合并成一句——本站显示列表里
-  // 每一项都是难度行（没有 `GroupedBeatmapSet` 面板），所以「留下一个集合面板、再由
-  // `selectRecommendedDifficultyForBeatmapSet`（`:509-517`）挑它的第一个可见难度」在结果上
-  // 等价于「挑这个集合在显示顺序里第一次出现的那一行」。
-  const candidates = (row: SongSelectRow): boolean => !excludedSetIds.has(row.set.id) && isSelectable(row)
+  if (oldIndex === null || items.length === 0) return null
+
+  /** `attemptSelection`（`:206-231`）：这一项能不能当回落目标，能的话返回要选中的行。 */
+  const attempt = (item: CarouselItem): SongSelectRow | null => {
+    switch (item.kind) {
+      case 'group':
+      case 'beatmap':
+        return null // `CheckValidForSetSelection`：分组标题恒假；集内难度在成组时为假
+      case 'standalone':
+        return !excludedSetIds.has(item.setId) && isSelectable(item.row) ? item.row : null
+      case 'set':
+        return excludedSetIds.has(item.setId) ? null : (item.rows.find(isSelectable) ?? null)
+    }
+  }
 
   // `:187`：从删除前下标 +1 起向后扫。
-  for (let i = Math.max(0, oldIndex) + 1; i < beforeRows.length; i++) {
-    if (candidates(beforeRows[i])) return beforeRows[i]
+  for (let i = Math.max(0, oldIndex) + 1; i < items.length; i++) {
+    const row = attempt(items[i]!)
+    if (row) return row
   }
   // `:199-204`：向前扫从 `min(count-1, CurrentSelectionIndex)` 起——**含删除前那个下标本身**。
-  // 扫的是旧表，所以那个位置上的项如果正好是被删的，会被 `candidates` 挡掉，继续往前。
-  for (let i = Math.min(beforeRows.length - 1, oldIndex); i >= 0; i--) {
-    if (candidates(beforeRows[i])) return beforeRows[i]
+  for (let i = Math.min(items.length - 1, oldIndex); i >= 0; i--) {
+    const row = attempt(items[i]!)
+    if (row) return row
   }
   return null
 }
@@ -200,6 +217,9 @@ export function pickFallbackAfterSetRemoval(
 /** ⑤ `BeatmapCarousel.cs:519-565` `attemptSelectSingleFilteredResult()`（由
  *  `HandleFilterCompleted` `:477-481` 调用）：「If we don't have a selection and there's a single
  *  beatmap set returned, select it for the user.」
+ *
+ *  43o：`visibleRows` 必须是**显示顺序**的行（`displayRows(model)`，分组后的顺序），不是排序后、分组前的行——
+ *  「推荐难度 = 第一个」按分组后的第一个算（`:564` `RequestRecommendedSelection(beatmaps)`，`beatmaps` 来自 `GetCarouselItems()` 的顺序）。
  *
  *  与官方的两处对齐（`:528-546`）：① 只要可见行里有**两个不同的集合**就整个放弃（`:542-545`）；
  *  ② 如果当前选中项本来就在这个唯一集合里，不要重新推荐（`:550-564` 的

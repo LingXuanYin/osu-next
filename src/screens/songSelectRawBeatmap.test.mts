@@ -197,3 +197,142 @@ test('forget 前缀不误伤：`hash-1` 不匹配 `hash-10|a.osu`', async () => 
   await loader.get('set-10', 'hash-10', 'a.osu')
   assert.equal(store.reads, 1, '分隔符把身份隔开了，hash-1 不该连 hash-10 一起丢')
 })
+
+// ---- D162：`forget` 之后在途读取不再写回缓存 ---------------------------------------------------
+//
+// `get` 里有一段 `await`（读 store、让出主线程、解压解析）。集合在这段时间里被删除 / 被替换时，
+// 旧实现会在解析完成那一刻无条件 `resolved.set`，把 `forget` 撤销。下面几条用**可控的** `yieldToEventLoop` /
+// store 把读取卡在 await 上，其间 `forget`，放行后检查缓存——不靠挂钟、不靠赛跑。
+
+/** 一道手动放行的闸：`wait()` 挂起，`open()` 放行；`reached` 在有人开始等的那一刻兑现（让测试知道读取已经停在这里）。 */
+function gate(): { wait: () => Promise<void>; open: () => void; reached: Promise<void> } {
+  let open!: () => void
+  let reachedResolve!: () => void
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const reached = new Promise<void>((resolve) => {
+    reachedResolve = resolve
+  })
+  return {
+    wait: () => {
+      reachedResolve()
+      return opened
+    },
+    open,
+    reached,
+  }
+}
+
+test('D162：读取停在「让出主线程」时 forget——放行后调用方仍拿到解析结果，但该身份不在缓存里', async () => {
+  const store = countingStore(archiveOf({ 'a.osu': osuFile('Normal') }))
+  const parked = gate()
+  const loader = new RawBeatmapLoader({ store, yieldToEventLoop: parked.wait })
+
+  const pending = loader.get('set-1', 'hash-1', 'a.osu')
+  await parked.reached // 读取此刻停在 `await this.yield()` 上：store 已读完，解析还没开始
+  assert.equal(loader.cachedCount('hash-1'), 0)
+
+  loader.forget('hash-1')
+  parked.open()
+  const beatmap = await pending
+
+  assert.ok(beatmap, '在途读取的调用方不该因为 forget 拿不到结果')
+  assert.equal(loader.cachedCount('hash-1'), 0, 'forget 之后在途读取完工，不得把已失效的身份写回缓存（旧实现会写回，forget 被撤销）')
+  assert.deepEqual(loader.cachedContentHashes(), [])
+
+  // 缓存里确实没有：再取一次要真的重读。
+  await loader.get('set-1', 'hash-1', 'a.osu')
+  assert.equal(store.reads, 2)
+})
+
+test('D162：读取停在「读 store」时 forget——同样不写回（代次在读取开始时记下，不是读完 store 之后）', async () => {
+  const storeGate = gate()
+  const data = archiveOf({ 'a.osu': osuFile('Normal') })
+  let reads = 0
+  const store: KvStore<StoredBeatmapSet> = {
+    get: async () => {
+      reads += 1
+      await storeGate.wait()
+      return { id: 'set-1', addedAt: 0, filename: 'a.osz', data }
+    },
+    set: async () => {},
+    del: async () => {},
+    keys: async () => [],
+    values: async () => [],
+  }
+  const loader = new RawBeatmapLoader({ store, yieldToEventLoop: async () => {} })
+
+  const pending = loader.get('set-1', 'hash-1', 'a.osu')
+  await storeGate.reached
+  loader.forget('hash-1')
+  storeGate.open()
+  const beatmap = await pending
+
+  assert.ok(beatmap)
+  assert.equal(loader.cachedCount('hash-1'), 0)
+  assert.equal(reads, 1)
+})
+
+test('D162：forget 之后再取同一个键——不并进旧的在途读取；旧读取完工也不会把新的在途读取从表里摘掉', async () => {
+  const store = countingStore(archiveOf({ 'a.osu': osuFile('Normal') }))
+  const gates: Array<() => void> = []
+  const loader = new RawBeatmapLoader({
+    store,
+    yieldToEventLoop: () => new Promise<void>((resolve) => gates.push(resolve)),
+  })
+
+  const stale = loader.get('set-1', 'hash-1', 'a.osu')
+  await new Promise<void>((resolve) => setImmediate(resolve)) // 让 stale 走到它的 yield
+  assert.equal(gates.length, 1)
+
+  loader.forget('hash-1')
+  const fresh = loader.get('set-1', 'hash-1', 'a.osu')
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(loader.loads.value, 2, 'forget 之后的请求要重新发起读取，不能并进 forget 之前的那个')
+  assert.equal(gates.length, 2)
+
+  gates[0]() // 旧读取完工
+  const staleResult = await stale
+  assert.ok(staleResult)
+  assert.equal(loader.cachedCount('hash-1'), 0, '旧读取不写回')
+
+  // 旧读取的 finally 不能把新读取的在途记录删掉：此刻再来一个请求应当并进 `fresh`，不再发起第三次读取。
+  const joined = loader.get('set-1', 'hash-1', 'a.osu')
+  assert.equal(loader.loads.value, 2)
+
+  gates[1]() // 新读取完工
+  const [freshResult, joinedResult] = await Promise.all([fresh, joined])
+  assert.ok(freshResult)
+  assert.equal(joinedResult, freshResult, '并进在途读取的调用方拿到同一个对象')
+  assert.equal(loader.cachedCount('hash-1'), 1, 'forget 之后才开始的读取正常落缓存')
+})
+
+test('D162：forget 只作废那个身份的在途读取——别的身份在飞的读取照常落缓存', async () => {
+  const store = countingStore(archiveOf({ 'a.osu': osuFile('Normal') }))
+  const parked = gate()
+  const loader = new RawBeatmapLoader({ store, yieldToEventLoop: parked.wait })
+
+  const pending = loader.get('set-2', 'hash-2', 'a.osu')
+  await parked.reached
+  loader.forget('hash-1')
+  parked.open()
+  await pending
+
+  assert.equal(loader.cachedCount('hash-2'), 1)
+  assert.deepEqual(loader.cachedContentHashes(), ['hash-2'])
+})
+
+test('cachedCount / cachedContentHashes 只数、不暴露内容：按身份前缀计数，`hash-1` 不误数 `hash-10`', async () => {
+  const store = countingStore(archiveOf({ 'a.osu': osuFile('Normal'), 'b.osu': osuFile('Hard') }))
+  const loader = new RawBeatmapLoader({ store })
+
+  await loader.get('set-1', 'hash-1', 'a.osu')
+  await loader.get('set-1', 'hash-1', 'b.osu')
+  await loader.get('set-10', 'hash-10', 'a.osu')
+
+  assert.equal(loader.cachedCount('hash-1'), 2)
+  assert.equal(loader.cachedCount('hash-10'), 1)
+  assert.equal(loader.cachedCount('hash-nope'), 0)
+  assert.deepEqual(loader.cachedContentHashes().sort(), ['hash-1', 'hash-10'])
+})

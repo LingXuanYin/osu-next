@@ -1,21 +1,10 @@
-// 22b 号票验收条件 4：从真实入口出发——选歌页勾 DT，开始，精确点满全部圆圈，结算页分数与本地
-// 排行榜记录都等于「同谱 nomod 分数 × 官方倍率」。倍率数值取自 `src/scoring/modScoreMultiplier.test.mts`
-// 的 11 号票 golden 表（osu! DT = 1.23，speedChange 默认 1.5），不自己再算一遍。
-//
-// 精确点击手法照抄 `tests/local-scores.spec.ts` 的 `playOnePerfectRound`：用
-// `__owCurrentTrackTimeMs()`（谱面时间）调度点击，DT 只改音频/时钟播放速率、不改谱面时间轴，
-// 因此同一份「按谱面时间调度的点击序列」在 nomod 与 DT 两局都能打出满连击、零失误——分数差异
-// 只可能来自倍率是否真的接进了 `ScoreProcessor`，不会被点击精度的误差污染。
-//
-// 这条在接线被拔掉时必须红：若 `Gameplay.svelte` 不再把 `mods` 传给 `ruleset.loadBeatmap()`，
-// 或某个 ruleset 不再调用 `setScoreMultiplier`，DT 局分数会退化成与 nomod 相同——直接撞上
-// 下面「DT 分数不等于 nomod 分数」与「DT 分数 = nomod × 1.23（四舍五入到偶数取整）」两条断言。
 import { test, expect } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { difficultyRow, selectDifficulty, setPanel } from './helpers/songSelect43o'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 
@@ -76,13 +65,18 @@ function buildOsz(osuText: string, fileName: string): Buffer {
   return Buffer.from(zipSync({ [fileName]: new TextEncoder().encode(osuText), 'audio.wav': wavBytes }))
 }
 
+/** 每份导入文件对应的集合标题与难度名（`buildOsu` 里 Title 带 version，所以两份互不相同）。 */
+const FIXTURE_OF: Record<string, { set: string; version: string }> = {
+  'nomod.osz': { set: '22b 号票 分数倍率端到端 Nomod', version: 'Nomod' },
+  'dt.osz': { set: '22b 号票 分数倍率端到端 DT', version: 'DT' },
+}
+
 /**
- * 某份导入文件对应的那一行（行副标题以 `{set.filename} · {version} · …` 开头，见 `SongSelect.svelte`）。
- * 不用 `getByTestId('start-difficulty').first()`：库里已有别的谱面时，它在新导入的这一行进列表之前
- * 指的是旧的那一行。
+ * 某份导入文件对应的集合面板（标题唯一）。不用 `getByTestId('start-difficulty').first()`：库里已有别的谱面时，它在新导入的这一份进列表之前
+ * 指的是旧的那一份。
  */
-function rowImportedFrom(page: import('@playwright/test').Page, filename: string) {
-  return page.getByTestId('beatmap-row').filter({ hasText: filename })
+function setImportedFrom(page: import('@playwright/test').Page, filename: string) {
+  return setPanel(page, FIXTURE_OF[filename]!.set)
 }
 
 /** 按谱面时间精确点满全部圆圈；照抄 `tests/local-scores.spec.ts` 的 `playOnePerfectRound`。 */
@@ -92,9 +86,10 @@ async function playOnePerfectRound(page: import('@playwright/test').Page, filena
   // 头注释与 `tests/results-screen.spec.ts` 的用法）。
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
 
-  const startButton = rowImportedFrom(page, filename).getByTestId('start-difficulty')
+  await closeSongSelectMods(page) // 模组浮层开着会盖住列表，先收起再选难度（勾选的模组保留）
+  await selectDifficulty(page, FIXTURE_OF[filename]!)
+  const startButton = difficultyRow(page, FIXTURE_OF[filename]!.version).getByTestId('start-difficulty')
   await expect(startButton).toBeVisible()
-  await closeSongSelectMods(page)
   await startButton.click()
 
   const stage = page.getByTestId('playfield-stage')
@@ -155,7 +150,7 @@ test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），�
 
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'nomod.osz', mimeType: 'application/octet-stream', buffer: oszNomod })
   // 与第二轮对称：等的是这份文件对应的那一行。
-  await expect(rowImportedFrom(page, 'nomod.osz')).toHaveCount(1, { timeout: 20000 })
+  await expect(setImportedFrom(page, 'nomod.osz')).toHaveCount(1, { timeout: 20000 })
   await playOnePerfectRound(page, 'nomod.osz')
   const nomodScoreText = await page.getByTestId('results-score').textContent()
   const nomodScore = parseScoreText(nomodScoreText!)
@@ -165,7 +160,7 @@ test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），�
   await expect(page.getByTestId('song-select')).toBeVisible()
 
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'dt.osz', mimeType: 'application/octet-stream', buffer: oszDt })
-  await expect(rowImportedFrom(page, 'dt.osz')).toHaveCount(1, { timeout: 20000 })
+  await expect(setImportedFrom(page, 'dt.osz')).toHaveCount(1, { timeout: 20000 })
 
   await openSongSelectMods(page)
   const dtChip = page.getByTestId('mod-chip-dt')

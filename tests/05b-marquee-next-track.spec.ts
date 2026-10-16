@@ -23,6 +23,10 @@
 // 先断言它确实撤掉了，再切歌，`is-visible` 才只可能来自 Y 那一次 `show()`。
 //
 // 拔线证据（服务器槽位副本，不改本机源码）：`.tmp/05b-close/mut-marquee.sh`。
+// 43o 改动（原因码见 `.scratch/rebuild/lane-reports-2026-10-01/43o-evidence/phase1-design.md` §5.3）：
+// C1（原因码见 phase1-design.md 5.3）：两份单难度谱面在默认结构下是两个集合面板，数量按 `beatmap-set` 数，
+// 「点第一首」改点第一个集合面板（点集合面板 = 选推荐难度并展开，走的仍是 `selectRow()` → `jukebox.ensurePlaying()`）。
+
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
@@ -96,7 +100,7 @@ test('05b 验收 7 后半句：点唱机点「下一首」后，主菜单跑马�
       buffer: buildMenuTestOsz({ 'ticker.osu': buildTickerOsu(f) }, toneWav(8)),
     })),
   )
-  const rows = page.getByTestId('beatmap-row')
+  const rows = page.getByTestId('beatmap-set')
   await expect(rows).toHaveCount(2, { timeout: 10000 })
   await rows.first().click() // `selectRow()` → `jukebox.ensurePlaying()`：让点唱机确有当前曲目
 
