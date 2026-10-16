@@ -12,6 +12,7 @@
   // 断言；素材一律自绘。本文件引用的每一个官方数值都能在上面列的纯函数模块里指到源码行号，
   // 这里不重复贴引用。
   import { onMount } from 'svelte'
+  import { focusedControlHandlesKey, textKeyEventOf } from '../textBoxKeys.ts'
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
   import { setSetting } from '../../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
@@ -233,13 +234,14 @@
    *  与 `hasFocusedControl()` 的区别：那个函数给闲置计时器用、读的是"此刻谁持有焦点"（轮询语境，
    *  没有正在发生的事件）；这个给 keydown 处理器用、读的是"这次事件的目标"（事件语境，两者在
    *  keydown 场景下通常等价，但事件目标更精确、不依赖轮询时机）。 */
-  function isEditableEventTarget(target: EventTarget | null): boolean {
+  function isEditableEventTarget(target: EventTarget | null, e: KeyboardEvent): boolean {
     if (!(target instanceof HTMLElement)) return false
     // 特意不包含 BUTTON——主菜单自己的 logo/设置/开始游玩按钮也是 `<button>`，展开态下方向键
     // 在它们之间移动焦点正是靠"目标是本组件自己的按钮"这个前提工作的，不能被这条防御性检查
     // 误伤成"看起来像可操作控件就一律放行"。
-    const tag = target.tagName
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+    // 43l D181：「焦点控件处理不处理这个键」只有 `textBoxKeys.ts` 的 `focusedControlHandlesKey` 这一份判断
+    // （文本框 / 下拉 / 复选框等是控件，按钮、body 不是），此前这里与别处各写一份标签白名单。
+    return focusedControlHandlesKey(target, textKeyEventOf(e))
   }
 
   /**
@@ -283,7 +285,7 @@
     // 焦点的语义（`overlayOpen` 折叠的是这两者，见 `App.svelte:179`；通知面板不折入，理由见
     // `App.svelte` 该处头注释）。
     if (overlayOpen) return
-    if (isEditableEventTarget(e.target)) return
+    if (isEditableEventTarget(e.target, e)) return
     if (e.key === 'Escape') {
       if (menuState.stage === 'topLevel') {
         e.preventDefault()

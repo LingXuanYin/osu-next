@@ -66,3 +66,7 @@
 - 43l 会把这条守卫改成「只放过文本框自己处理的键」，并写成纯函数（D181，43l 票面「裁定（审第一阶段报告后）」第 5 条）。本票的分发器用同一个函数判断。
 - 否则搜索框常驻焦点以后，选歌页上的音量、静音和音乐热键（D147、D179）都会失效。
 - 如果本票先于 43l 开工，就先回 leader 排序，不要自己另写一套判断。
+
+### 补充（2026-10-16，leader 关 43l 时）
+
+上一节说的函数已经落地：`src/screens/textBoxKeys.ts` 的 `focusedControlHandlesKey(target, textKeyEventOf(e))`。调用样例是 `src/App.svelte` 的 `handleGlobalKeydown`。规则与官方出处写在该文件的头注释里。
