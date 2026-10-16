@@ -21,6 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const HERE = fileURLToPath(import.meta.url)
 const REPO_ROOT = resolve(dirname(HERE), '..', '..')
 const CACHE = join(REPO_ROOT, '.tmp', 'local-gpu-adapter.json')
+// 探测子进程的临时目录指进工作区：Chromium 的 profile 默认落在系统临时目录，本仓不往工作区外写文件。
+const TEMP_DIR = join(REPO_ROOT, '.tmp', 'gpu-adapter-tmp')
 // 独显厂商：NVIDIA、AMD。Intel（0x8086）与 Microsoft Basic Render Driver（0x1414）不算。
 const DISCRETE_VENDORS = ['0x10de', '0x1002']
 
@@ -68,7 +70,13 @@ function readCache() {
 export function discreteAdapterArgsSync() {
   let luid = readCache()
   if (luid === undefined) {
-    const r = spawnSync(process.execPath, [HERE], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 90_000 })
+    mkdirSync(TEMP_DIR, { recursive: true })
+    const r = spawnSync(process.execPath, [HERE], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 90_000,
+      env: { ...process.env, TEMP: TEMP_DIR, TMP: TEMP_DIR, TMPDIR: TEMP_DIR },
+    })
     if (r.status !== 0) {
       process.stderr.write(`[gpu-adapter] 探测失败（exit ${r.status}），D3D11 会用默认适配器：${(r.stderr || '').split('\n')[0]}\n`)
       return []

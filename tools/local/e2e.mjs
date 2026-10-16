@@ -2,7 +2,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { PLAYWRIGHT_CLI, REPO_ROOT, assertPortFree, build, requireBuilt, requirePort, requireSlot, takeFrom } from './lib.mjs'
+import { PLAYWRIGHT_CLI, REPO_ROOT, assertPortFree, build, requireBuilt, requirePort, requireSlot, slotTempEnv, takeFrom } from './lib.mjs'
 
 const [slotArg, portArg, ...argv] = process.argv.slice(2)
 const { fromDir, rest } = takeFrom(argv)
@@ -26,6 +26,7 @@ const r = spawnSync(process.execPath, [PLAYWRIGHT_CLI, 'test', '-c', 'playwright
     OW_E2E_DIST: outDir,
     OW_E2E_RESULTS: resultsDir,
     ...(gpu ? { OW_E2E_GPU: '1' } : {}),
+    ...slotTempEnv(slot),
   },
 })
 process.exit(r.status ?? 1)

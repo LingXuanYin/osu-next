@@ -44,6 +44,13 @@ export function slotDist(slot) {
   return join('.tmp', `${slot}-dist`)
 }
 
+/** 子进程的 TEMP、TMP、TMPDIR 指进 .tmp/<槽位>-tmp（先建好目录）。 */
+export function slotTempEnv(slot) {
+  const dir = join(REPO_ROOT, '.tmp', `${slot}-tmp`)
+  mkdirSync(dir, { recursive: true })
+  return { TEMP: dir, TMP: dir, TMPDIR: dir }
+}
+
 export function build(slot, fromDir) {
   const outDir = slotDist(slot)
   mkdirSync(dirname(join(REPO_ROOT, outDir)), { recursive: true })
@@ -51,7 +58,7 @@ export function build(slot, fromDir) {
     ? [VITE_CLI, 'build', resolve(REPO_ROOT, fromDir), '--config', join(REPO_ROOT, 'vite.config.ts'), '--outDir', join(REPO_ROOT, outDir), '--emptyOutDir']
     : [VITE_CLI, 'build', '--outDir', outDir, '--emptyOutDir']
   console.log(`[local ${slot}] vite build${fromDir ? `（副本 ${fromDir}）` : ''} → ${outDir}`)
-  const r = spawnSync(process.execPath, args, { cwd: REPO_ROOT, stdio: 'inherit' })
+  const r = spawnSync(process.execPath, args, { cwd: REPO_ROOT, stdio: 'inherit', env: { ...process.env, ...slotTempEnv(slot) } })
   if (r.status !== 0) die(`[local ${slot}] 构建失败（exit ${r.status}）`, r.status ?? 1)
   return outDir
 }
@@ -89,7 +96,7 @@ export function startPreview(slot, outDir, port) {
   const child = spawn(
     process.execPath,
     [VITE_CLI, 'preview', '--outDir', outDir, '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
-    { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' },
+    { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', env: { ...process.env, ...slotTempEnv(slot) } },
   )
   console.log(`[local ${slot}] vite preview :${port}（PID ${child.pid}）`)
   child.stdout.on('data', () => {})

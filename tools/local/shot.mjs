@@ -12,6 +12,7 @@ import {
   requireBuilt,
   requirePort,
   requireSlot,
+  slotTempEnv,
   startPreview,
   takeFrom,
   waitForHttp,
@@ -49,7 +50,7 @@ try {
     const child = spawn(process.execPath, [script], {
       cwd: REPO_ROOT,
       stdio: 'inherit',
-      env: { ...process.env, OW_BASE_URL: baseUrl, OW_SHOT_DIR: shotDir, ...(gpu ? { OW_E2E_GPU: '1' } : {}) },
+      env: { ...process.env, OW_BASE_URL: baseUrl, OW_SHOT_DIR: shotDir, ...(gpu ? { OW_E2E_GPU: '1' } : {}), ...slotTempEnv(slot) },
     })
     child.on('exit', (code) => resolveStatus(code ?? 1))
   })
