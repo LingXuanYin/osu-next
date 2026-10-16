@@ -25,9 +25,14 @@ leader 的直接证据，日志都在 `rebuild/lane-reports-2026-10-01/43l-evide
 
 - 样本 2 用 `installSeededMathRandom`（`:2650`）在页面脚本执行之前把 `Math.random` 换成种子为 12345 的 mulberry32。这样 C 被 `computePositionInStack`（`src/modes/catch/CatchPlayfieldRenderer.ts:402-403`）抖开的位置就是确定的。
 - 这个设计有一条前提，写在 `:2631-2633` 的注释里：seek 之前页面上没有别的 `Math.random` 消费者。
-- 19c（`32335ae`）在起播之前预热本局的全部打击音（`src/screens/Gameplay.svelte` 的 `warmRunHitSamples`）。默认皮肤的打击音是运行期合成的，hitfinish 和 hitclap 里有噪声层（`src/skin/audio/hitSounds.ts:77,86`），噪声样本取自 `Math.random`（`src/skin/audio/wavSynth.ts:85`）。合成从懒加载提前到了起播之前，种子序列在 seek 之前就被消耗掉，C 落到了 29.17。
-  - 预热是触发点，这一条有直接证据：上表最后一行。
-  - 消耗种子的是噪声合成，这一条是推断，没有在页面里计过数。实现时用一次性探针数一下 seek 之前的调用次数和调用栈，结果写进报告。如果消费者不是噪声合成，先回报 leader。
+- 19c（`32335ae`）在起播之前预热本局的全部打击音和断连音（`src/screens/Gameplay.svelte` 的 `warmRunHitSamples` → `src/audio/SamplePlayer.ts:919-921`）。
+- 这个夹具的皮肤没有 `combobreak`，断连音走本仓的合成兜底：`#comboBreakUrl`（`SamplePlayer.ts:883-885`）→ `comboBreakFallbackUrl`（`:106-107`）。兜底音色里有一层 260 ms 的噪声（`:93-101`），噪声样本取自 `Math.random`（`src/skin/audio/wavSynth.ts:85`）。
+- 合成原本是第一次断连时才做，现在提前到了起播之前，种子序列在 seek 之前就被消耗掉，C 落到了 29.17。
+- 证据（02h 实现方的探针，`rebuild/lane-reports-2026-10-01/02h-evidence/probe-count*.log.txt`）：
+  - seek 之前 `Math.random` 被调用 11466 次，只有一条调用栈，就是上面这条链；11466 = 0.26 s × 44100 Hz。
+  - 去掉预热以后，seek 之前是 0 次。
+  - seek 里另有 4 次，来自 `computePositionInStack`。
+- 订正：本节初稿把消费者推断为 hitfinish / hitclap 的噪声层（`src/skin/audio/hitSounds.ts:77,86`），探针证明不对，这个夹具没有合成它们。
 - 产品没有问题：官方的随机源同样不带种子，合成用的噪声也不涉及 parity。失效的是测试的前提。
 
 ## 要做
