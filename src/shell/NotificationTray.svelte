@@ -57,10 +57,20 @@
   // `.hud-accuracy` 仍保留 `right: 3%`（accuracy 确实是官方 `Anchor.TopRight`，与本组件重叠
   // 是忠实复现，不改）。
   //
+  // **38b（DEBTS D85）：卡片的到期与点击对齐官方**（规则表与取舍见 `notifications.ts` 的
+  // `scheduleAutoDismiss` / `activate` / `requestClose` 注释）：
+  //   - 悬停只是一个标记（`setHovered`），到期检查读它——不再暂停计时器（旧律下反复划过能续命）；
+  //   - 左键点卡片 = 官方 `Notification.OnClick`（`Notification.cs:247-255`），键盘 Enter / Space 等价；
+  //   - 非左键按下 = 官方 `OnMouseDown`（`:235-245`）。右键关卡片之后，浏览器还欠一次 `contextmenu`
+  //     （Windows 上顺序是 `pointerdown → pointerup → auxclick → contextmenu`，卡片已被拆掉，原生菜单
+  //     会弹在下面的内容上）——同 `Toolbar.svelte` 的 38d（D89）做法，在下面 `onMount` 里一次性吞掉；
+  //   - 悬停时底色提亮一档：官方 `Notification.OnHover`（`:223-227`）`Background3 → Background2`、
+  //     200ms、OutQuint。
+  //
   // 挂载点：本组件是常驻壳层的一部分（不是"屏幕"），固定在视口角落，跨屏幕共享同一份
   // `notifications.ts` 单例状态——不需要由父组件传入任何数据，`onMount` 自己订阅。
   import { onMount } from 'svelte'
-  import { subscribe, dismiss, getAll, pauseAutoDismiss, resumeAutoDismiss, subscribeTrayVisible, isTrayVisible, type NotificationItem } from './notifications.ts'
+  import { subscribe, dismiss, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, type NotificationItem } from './notifications.ts'
 
   interface Props {
     /** **第四修复轮修复**：官方 `OsuGame.cs:183` `toolbarOffset = Toolbar.Position.Y +
@@ -83,6 +93,11 @@
   // `toggleTrayVisible` 头注释）——本组件只是它的一个渲染视图，不持有这份状态本身。
   let visible = $state(isTrayVisible())
 
+  /** 「这次手势还欠一次 `contextmenu` 要吞」的一次性标记——与 `Toolbar.svelte` 的 `contextMenuOwed`
+   *  （38d / D89）同一机制：非左键按下关掉卡片后，浏览器随后发的 `contextmenu` 落在已被拆掉的卡片
+   *  之下，没人拦就弹原生菜单。普通变量，不参与渲染。 */
+  let contextMenuOwed = false
+
   onMount(() => {
     const unsub = subscribe((next) => {
       items = next
@@ -90,11 +105,67 @@
     const unsubVisible = subscribeTrayVisible((next) => {
       visible = next
     })
+    // 捕获阶段挂在 window 上：先于任何冒泡阶段的观察者；组件销毁时一并摘掉。`pointerdown` 那条无条件
+    // 清标记——下一次手势的 `pointerdown` 必然先于它自己的 `contextmenu`（Linux 顺序下 `contextmenu`
+    // 排在 `pointerup` 之前，标记可能没等到配对的那次），任由标记活过一次手势会误吞下一次。它在捕获
+    // 阶段，先于卡片自己的 `handlePointerDown`，所以不会把刚设上的标记清掉。
+    function handleOwedContextMenu(event: MouseEvent): void {
+      if (!contextMenuOwed) return
+      contextMenuOwed = false
+      event.preventDefault()
+    }
+    function clearOwedContextMenu(): void {
+      contextMenuOwed = false
+    }
+    window.addEventListener('contextmenu', handleOwedContextMenu, true)
+    window.addEventListener('pointerdown', clearOwedContextMenu, true)
     return () => {
       unsub()
       unsubVisible()
+      window.removeEventListener('contextmenu', handleOwedContextMenu, true)
+      window.removeEventListener('pointerdown', clearOwedContextMenu, true)
     }
   })
+
+  /** 悬停跟踪（Svelte action）。`pointerenter`/`pointerleave` 只写 `setHovered` 的标记，到期检查自己读
+   *  （`notifications.ts` `scheduleAutoDismiss`）。**`destroy` 里必须补一次 `setHovered(id, false)`**：
+   *  卡片被拆掉（点关、到期、托盘整个卸载或收起）时浏览器不会补发 `pointerleave`，标记残留的话
+   *  检查点永远判成悬停，卡片永远不消失。`id` 在这个元素的一生里不变（`{#each}` 以 `item.id` 为键）。 */
+  function trackHover(node: HTMLElement, id: string) {
+    const enter = (): void => setHovered(id, true)
+    const leave = (): void => setHovered(id, false)
+    node.addEventListener('pointerenter', enter)
+    node.addEventListener('pointerleave', leave)
+    return {
+      destroy(): void {
+        node.removeEventListener('pointerenter', enter)
+        node.removeEventListener('pointerleave', leave)
+        setHovered(id, false)
+      },
+    }
+  }
+
+  /** 非左键按下——官方 `Notification.OnMouseDown`（`Notification.cs:235-245`）按下即处理并吞掉事件，
+   *  不等抬起。右键要记下欠一次 `contextmenu`（见 `contextMenuOwed`）——不论这张卡最后关没关：
+   *  进行中的进度卡对非左键不响应（`requestClose` 注释），但原生菜单照样不该弹在它上面。 */
+  function handlePointerDown(event: PointerEvent, id: string): void {
+    if (event.button === 0) return
+    if (event.button === 2) contextMenuOwed = true
+    event.preventDefault()
+    requestClose(id)
+  }
+
+  /** 键盘等价左键：Enter / Space（`<button>` 的惯例）。`event.target === event.currentTarget` 排除从
+   *  `×` 冒泡上来的 Enter/Space——它们自己的 keydown 会被浏览器原生翻译成一次 click，不额外判断的话
+   *  键盘按 `×` 会先走这里的 `activate`、再走按钮自己的 `dismiss`（同 `SongSelect.svelte`
+   *  `handlePanelKeydown` 的写法）。 */
+  function handleKeydown(event: KeyboardEvent, id: string): void {
+    if (event.target !== event.currentTarget) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault() // Space 不要顺带滚动页面
+    if (event.repeat) return
+    activate(id)
+  }
 
   function progressPercent(item: NotificationItem): number | null {
     if (!item.progress || item.progress.total <= 0) return null
@@ -105,17 +176,25 @@
 {#if visible}
   <div class="notification-tray" class:toolbar-hidden={toolbarHidden} data-testid="notification-tray" aria-live="polite">
     {#each items as item (item.id)}
+      {@const ongoing = isOngoingProgress(item)}
+      <!-- 卡片整体可点（官方 `Notification.OnClick`）：`role="group"` 是它作为「通知」的语义，点击与键盘是
+           附加的快捷关闭；进行中的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。 -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
       <div
         class="notification-item"
         class:is-error={item.kind === 'error'}
         class:is-progress={item.kind === 'progress'}
         class:is-info={item.kind === 'info'}
+        class:is-actionable={!ongoing}
         role="group"
         aria-label={item.kind === 'error' ? '错误通知' : item.kind === 'progress' ? '进度通知' : '提示通知'}
+        tabindex={ongoing ? undefined : 0}
         data-testid="notification-item"
         data-kind={item.kind}
-        onpointerenter={() => pauseAutoDismiss(item.id)}
-        onpointerleave={() => resumeAutoDismiss(item.id)}
+        use:trackHover={item.id}
+        onclick={() => activate(item.id)}
+        onpointerdown={(event) => handlePointerDown(event, item.id)}
+        onkeydown={(event) => handleKeydown(event, item.id)}
       >
         <p class="message">{item.message}</p>
         {#if item.kind === 'progress' && item.progress && !item.done}
@@ -127,7 +206,15 @@
           </div>
         {/if}
         {#if item.kind !== 'progress' || item.done}
-          <button type="button" class="dismiss" onclick={() => dismiss(item.id)} data-testid="notification-dismiss" aria-label="关闭通知">×</button>
+          <button
+            type="button"
+            class="dismiss"
+            onclick={(event) => {
+              event.stopPropagation() // 这一下点击归按钮，不再冒泡成卡片自己的 `activate`
+              dismiss(item.id)
+            }}
+            data-testid="notification-dismiss"
+            aria-label="关闭通知">×</button>
         {/if}
       </div>
     {/each}
@@ -178,6 +265,23 @@
     border-radius: var(--radius-md);
     color: var(--text-primary);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    /* 官方 `Notification.OnHover` / `OnHoverLost`（`Notification.cs:223-233`）：悬停时底色
+     * `Background3 → Background2`（亮一档），200ms、OutQuint；所有卡片都有，进行中的进度卡也有。 */
+    transition: background-color 200ms var(--ease-out-quint, ease-out);
+  }
+
+  .notification-item:hover {
+    background: var(--surface-4);
+  }
+
+  /* 点了会有反应（关闭 / 执行动作）的卡片才给手形光标；进行中的进度卡左键点不关，不假装可点。 */
+  .notification-item.is-actionable {
+    cursor: pointer;
+  }
+
+  .notification-item:focus-visible {
+    outline: 2px solid var(--text-secondary);
+    outline-offset: 2px;
   }
 
   .is-error {

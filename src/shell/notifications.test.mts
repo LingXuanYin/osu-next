@@ -13,8 +13,9 @@ import {
   pendingCount,
   subscribe,
   resetNotificationsForTest,
-  pauseAutoDismiss,
-  resumeAutoDismiss,
+  setHovered,
+  activate,
+  requestClose,
   setNotificationsProcessing,
 } from './notifications.ts'
 
@@ -86,36 +87,250 @@ test('pushError 计入待处理，默认在超时后自动消失（官方 IsImpo
   assert.equal(dismiss(id), undefined) // 已经消失，再 dismiss 是空操作，不抛
 })
 
-test('pauseAutoDismiss/resumeAutoDismiss：悬停期间暂停倒计时，离开后用完整时长重新开始' +
-  '（官方 NotificationOverlayToastTray.cs:124-129「IsHovered 时不 forward、重新排一次」）', (t) => {
+// ---- 38b（DEBTS D85 ①）：悬停只在「到期检查」那一刻起作用 -------------------------------------------
+// 官方 `NotificationOverlayToastTray.cs:114-133`：插入时排一次 `IsImportant ? 12000 : 2500` 的检查；
+// 检查到点时 `IsHovered || IsDragged`（:124-129）才再排一次**完整**延时，否则 forward（= 本项目里的消失）。
+// 计时从插入起一刻不停，指针离开**不**重排——所以到期时刻永远是 插入 + 12000×k，k 是第一个「检查那一刻
+// 指针不在卡片上」的整数。本组测试原值（38b 之前）是「悬停暂停计时器、离开后重排满 12000ms」
+// （`pauseAutoDismiss`/`resumeAutoDismiss`），那个律下反复划过可以一直续命；新值照官方，理由见
+// `notifications.ts` 的 `setHovered` 注释。本项目卡片不能拖拽，官方的 `IsDragged` 没有对应物。
+
+test('悬停 2–4 秒后离开：到期时刻仍是插入后 12000ms，不是离开后重排的 16000ms' +
+  '（官方 ToastTray.cs:124-133，检查那一刻不在悬停就 forward）', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   resetNotificationsForTest()
-  pushError('存储错误')
+  const id = pushError('存储错误')
 
-  t.mock.timers.tick(11000) // 快到期了
-  pauseAutoDismiss('notif-error-0')
-  t.mock.timers.tick(60_000) // 暂停期间无论过多久都不该消失
-  assert.equal(getAll().length, 1, '暂停中不应该自动消失')
+  t.mock.timers.tick(2000)
+  setHovered(id, true)
+  t.mock.timers.tick(2000)
+  setHovered(id, false)
+  assert.equal(getAll().length, 1, '悬停期间与离开瞬间都不该消失')
 
-  resumeAutoDismiss('notif-error-0')
-  t.mock.timers.tick(11999) // 恢复后重新走满整个 12000ms，不是恢复"剩余 1000ms"
-  assert.equal(getAll().length, 1, '恢复后应该是完整的 12000ms，不是剩余时间')
-  t.mock.timers.tick(2)
+  t.mock.timers.tick(7999) // 到 11999ms
+  assert.equal(getAll().length, 1, '12000ms 的检查点还没到')
+  t.mock.timers.tick(1) // 12000ms
+  assert.equal(getAll().length, 0, '离开后不重排满 12000ms：检查点（12000ms）那一刻不在悬停，当场消失')
+})
+
+test('反复划过（三次悬停都在第一个检查点之前）续不了命：仍在 12000ms 消失', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  const id = pushError('存储错误')
+
+  let now = 0
+  const advanceTo = (ms: number): void => {
+    t.mock.timers.tick(ms - now)
+    now = ms
+  }
+  for (const [enterAt, leaveAt] of [[1000, 3000], [4000, 6000], [7000, 10_000]] as const) {
+    advanceTo(enterAt)
+    setHovered(id, true)
+    advanceTo(leaveAt)
+    setHovered(id, false)
+  }
+  advanceTo(11_999)
+  assert.equal(getAll().length, 1, '最后一次离开在 10000ms，仍要等 12000ms 的检查点')
+  advanceTo(12_000)
+  assert.equal(getAll().length, 0, '旧律（离开即重排满 12000ms）下这里要到 22000ms 才消失——反复划过可以一直续命')
+})
+
+test('检查点那一刻仍在悬停：再排一个完整的 12000ms（到期延到 24000ms）；离开瞬间不消失，' +
+  '也不重排（官方 ToastTray.cs:125-128）', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  const id = pushError('存储错误')
+
+  t.mock.timers.tick(11_000)
+  setHovered(id, true)
+  t.mock.timers.tick(1000) // 12000ms 检查点：悬停中 ⇒ 重排
+  assert.equal(getAll().length, 1, '检查点那一刻悬停中，不消失')
+
+  t.mock.timers.tick(1000) // 13000ms 离开
+  setHovered(id, false)
+  assert.equal(getAll().length, 1, '离开瞬间不消失——计时不是由离开触发的')
+
+  t.mock.timers.tick(10_999) // 23999ms
+  assert.equal(getAll().length, 1, '下一个检查点是 24000ms，不是离开后重排的 25000ms，也不是更早')
+  t.mock.timers.tick(1) // 24000ms
+  assert.equal(getAll().length, 0, '24000ms 检查点不在悬停：消失')
+})
+
+test('跨过多个检查点一直悬停：每个检查点都延一个完整周期，离开后到下一个检查点才消失', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  const id = pushError('存储错误')
+
+  setHovered(id, true)
+  t.mock.timers.tick(36_000) // 12000 / 24000 / 36000 三个检查点都在悬停
+  assert.equal(getAll().length, 1, '一直悬停就一直不消失')
+
+  t.mock.timers.tick(1000) // 37000ms 离开
+  setHovered(id, false)
+  t.mock.timers.tick(10_999) // 47999ms
+  assert.equal(getAll().length, 1, '下一个检查点是 48000ms')
+  t.mock.timers.tick(1)
   assert.equal(getAll().length, 0)
 })
 
-test('resumeAutoDismiss 对没有排过自动消失（autoDismissMs: null）或不存在的 id 是安全的空操作', (t) => {
+test('setHovered 对没有排过自动消失（autoDismissMs: null）或不存在的 id 是安全的空操作，不会凭空给它安一个到期', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   resetNotificationsForTest()
   const id = pushError('不会自动消失的错误', { autoDismissMs: null })
   assert.doesNotThrow(() => {
-    pauseAutoDismiss(id)
-    resumeAutoDismiss(id)
-    pauseAutoDismiss('nonexistent')
-    resumeAutoDismiss('nonexistent')
+    setHovered(id, true)
+    setHovered(id, false)
+    setHovered('nonexistent', true)
+    setHovered('nonexistent', false)
   })
   t.mock.timers.tick(60_000)
-  assert.equal(getAll().length, 1, '本来就没有自动消失时长，resumeAutoDismiss 不应该凭空给它安一个')
+  assert.equal(getAll().length, 1, '本来就没有自动消失时长，悬停/离开都不该让它消失')
+})
+
+test('setHovered 对不存在的 id 不留标记：之后才出现的同 id 通知不会一出生就被当成正在悬停', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  setHovered('late-id', true) // 此刻没有这条通知
+  pushError('后来才出现', { id: 'late-id' })
+  t.mock.timers.tick(12_000)
+  assert.equal(getAll().length, 0, '12000ms 检查点没有悬停，照常消失')
+})
+
+test('dismiss 清掉悬停标记：同一个 id 之后再发的通知不会一出生就被当成「正在悬停」而永远不到期', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  const id = pushError('第一条', { id: 'reused-id' })
+  setHovered(id, true)
+  dismiss(id) // 卡片被拆掉，浏览器不会补发 pointerleave
+  pushError('第二条', { id: 'reused-id' })
+
+  t.mock.timers.tick(12_000)
+  assert.equal(getAll().length, 0, '残留的悬停标记会让第二条在 12000ms 检查点被误判为悬停，从而不消失')
+})
+
+test('进度通知完成时指针正停在卡片上：完成态的第一个检查点（完成后 12000ms）看到悬停就延期' +
+  '（官方完成态是另 new 的一条通知，同样走 ToastTray.cs:124-129）', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 1 个', { current: 1, total: 1 })
+  setHovered('import-1', true)
+  completeProgress('import-1', '导入完成')
+
+  t.mock.timers.tick(12_000)
+  assert.equal(getAll().length, 1, '完成态的检查点那一刻悬停中，不消失')
+  setHovered('import-1', false)
+  t.mock.timers.tick(11_999)
+  assert.equal(getAll().length, 1)
+  t.mock.timers.tick(1)
+  assert.equal(getAll().length, 0)
+})
+
+
+test('activate（左键）：没有动作的普通卡直接关（官方 Notification.cs:253）', () => {
+  resetNotificationsForTest()
+  const id = pushError('存储错误', { autoDismissMs: null })
+  activate(id)
+  assert.equal(getAll().length, 0)
+})
+
+test('activate：有动作的先执行动作；返回 false ⇒ 点击被消费、不关；返回 true 或 undefined ⇒ 关' +
+  '（官方 Notification.cs:250-253，`Activated?.Invoke() == false` 才不关）', () => {
+  resetNotificationsForTest()
+  let calls = 0
+  const keep = pushInfo('保留', { autoDismissMs: null, onActivate: () => { calls++; return false } })
+  const closeOnTrue = pushInfo('返回 true', { autoDismissMs: null, onActivate: () => { calls++; return true } })
+  const closeOnVoid = pushInfo('无返回值', { autoDismissMs: null, onActivate: () => { calls++ } })
+
+  activate(keep)
+  assert.equal(calls, 1, '动作执行了一次')
+  assert.ok(getAll().some((n) => n.id === keep), '返回 false：卡片还在')
+
+  activate(closeOnTrue)
+  activate(closeOnVoid)
+  assert.equal(calls, 3)
+  assert.deepEqual(getAll().map((n) => n.id), [keep], '返回 true / undefined 的两张都关了')
+})
+
+test('activate 对进行中的进度卡：不关、不执行任何动作（官方 ProgressNotification.cs:231 `Activated = () => false`）；' +
+  '完成态是另一张普通卡，左键即关，且带上 completeProgress 给的动作（官方 CompletionClickAction）', () => {
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 3 个', { current: 1, total: 3 })
+  activate('import-1')
+  assert.equal(getAll().length, 1, '进行中的进度卡左键点不关')
+  assert.equal(getAll()[0]?.done, false)
+
+  let completionClicks = 0
+  completeProgress('import-1', '导入完成', { onActivate: () => { completionClicks++ } })
+  activate('import-1')
+  assert.equal(completionClicks, 1, '完成态的点击动作执行了')
+  assert.equal(getAll().length, 0, '完成态左键即关')
+})
+
+test('activate 对不存在的 id 是安全的空操作', () => {
+  resetNotificationsForTest()
+  assert.doesNotThrow(() => activate('nonexistent'))
+})
+
+test('requestClose（非左键按下）：普通卡直接关，且不执行点击动作（官方 Notification.cs:238-241、:249 注释）', () => {
+  resetNotificationsForTest()
+  let calls = 0
+  const id = pushInfo('带动作的卡', { autoDismissMs: null, onActivate: () => { calls++; return false } })
+  requestClose(id)
+  assert.equal(getAll().length, 0, '即使动作会返回 false，非左键也照关')
+  assert.equal(calls, 0, '非左键「dismiss but not perform the activation action」')
+})
+
+test('requestClose 对进行中的进度卡不响应（官方是「请求取消」，本项目这些操作没有取消通道，见 DEBTS）；' +
+  '完成态左右键都关；不存在的 id 空操作', () => {
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 3 个', { current: 1, total: 3 })
+  requestClose('import-1')
+  assert.equal(getAll().length, 1, '没有取消通道，不能关掉一个还在跑的操作的卡片')
+  assert.equal(getAll()[0]?.done, false, '也不能假装它已取消')
+  assert.equal(getAll()[0]?.message, '正在导入 1/共 3 个')
+
+  completeProgress('import-1', '导入完成')
+  requestClose('import-1')
+  assert.equal(getAll().length, 0)
+  assert.doesNotThrow(() => requestClose('nonexistent'))
+})
+
+for (const [name, push] of [['pushError', pushError], ['pushInfo', pushInfo]] as const) {
+  test(`点击动作不会残留到后来复用同一个 id 的通知上（${name}：dismiss 清掉；同 id 重发按新参数覆盖）`, () => {
+    resetNotificationsForTest()
+    let calls = 0
+    push('旧', { id: 'reused', autoDismissMs: null, onActivate: () => { calls++; return false } })
+    dismiss('reused')
+    push('新', { id: 'reused', autoDismissMs: null })
+    activate('reused')
+    assert.equal(calls, 0, '旧动作已随 dismiss 清掉')
+    assert.equal(getAll().length, 0, '新卡没有动作，左键即关')
+
+    push('旧二', { id: 'reused2', autoDismissMs: null, onActivate: () => { calls++; return false } })
+    push('新二', { id: 'reused2', autoDismissMs: null }) // 同 id 重发、不带动作
+    activate('reused2')
+    assert.equal(calls, 0, '重发时不带动作，就不该还执行上一次的')
+    assert.equal(getAll().length, 0, '没有动作了，左键即关')
+  })
+}
+
+test('completeProgress 重复调用：后一次不带动作就覆盖掉前一次的；pushProgress 重新发起会清掉完成态的动作', () => {
+  resetNotificationsForTest()
+  let calls = 0
+  pushProgress('p', '进行中')
+  completeProgress('p', '完成', { onActivate: () => { calls++; return false } })
+  completeProgress('p', '完成（再次）')
+  activate('p')
+  assert.equal(calls, 0, '第二次 completeProgress 没带动作，不该执行第一次的')
+  assert.equal(getAll().length, 0)
+
+  pushProgress('q', '进行中')
+  completeProgress('q', '完成', { onActivate: () => { calls++; return false } })
+  pushProgress('q', '又开始了一轮') // 同 id 重新进入进行中
+  activate('q')
+  requestClose('q')
+  assert.equal(calls, 0, '重新进入进行中后，点击动作不再有效')
+  assert.equal(getAll().length, 1, '进行中的卡左键、非左键都不关')
 })
 
 test('pushError 传 autoDismissMs: null 时不会自动消失，只能手动 dismiss', (t) => {

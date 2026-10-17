@@ -28,6 +28,16 @@ export interface NotificationItem {
   readonly done?: boolean
 }
 
+/** 左键点击一张通知时执行的动作，对应官方 `Notification.Activated`（`Notification.cs:52-55`）。
+ *  返回 `false` ⇒ 点击被消费、卡片不关；返回 `true` / 无返回值 ⇒ 执行完关闭。 */
+export type ActivationAction = () => boolean | void
+
+export interface PushOptions {
+  id?: string
+  autoDismissMs?: number | null
+  onActivate?: ActivationAction
+}
+
 type Listener = (items: readonly NotificationItem[]) => void
 
 const items = new Map<string, NotificationItem>()
@@ -99,11 +109,18 @@ export function setNotificationsProcessing(enabled: boolean): void {
     processingEnabled = false
   }
 }
-/** 每条通知最近一次 `scheduleAutoDismiss` 用的原始时长——`resumeAutoDismiss`（悬停结束）用它
- *  重新排一次**完整**的倒计时，而不是"剩余时间"。这与官方 `NotificationOverlayToastTray.
- *  scheduleDismissal()` 的形状一致：悬停期间发现的那一次到期检查会整段重新 `AddDelayed`，
- *  不是做一个精确到毫秒的剩余时间倒计时（`NotificationOverlayToastTray.cs:124-129`）。 */
-const autoDismissDurations = new Map<string, number>()
+/** 指针此刻停在哪些通知卡上——只在「到期检查」那一刻被读（见 `scheduleAutoDismiss`），不参与计时。
+ *  键是通知 `id`；`setHovered` 写，`dismiss` 与 `resetNotificationsForTest` 清。 */
+const hoveredIds = new Set<string>()
+
+/** 通知被左键点击（或键盘 Enter/Space）时要执行的动作，键是通知 `id`——官方 `Notification.Activated`
+ *  （`Notification.cs:55`）。不放进 `NotificationItem` 快照：函数不该随订阅推给 UI。`dismiss` 清。 */
+const activationActions = new Map<string, ActivationAction>()
+
+function setActivationAction(id: string, action: ActivationAction | undefined): void {
+  if (action) activationActions.set(id, action)
+  else activationActions.delete(id)
+}
 
 /** error/info 的默认自动消失时长；progress 通知从不自动消失（只有 `completeProgress` 之后的
  *  「已完成」尾巴才会计时）,来源：draft §2.5——进度类通知的生命周期由调用方的操作进度驱动，
@@ -130,9 +147,7 @@ const autoDismissDurations = new Map<string, number>()
  *  `completeProgress()` 因此直接复用 `DEFAULT_AUTO_DISMISS_MS`，不再单独维护一个 2500ms 常量。
  *
  *  官方那一行还有"悬停/拖动中会不断推迟"这个机制（`NotificationOverlayToastTray.cs:124-129`），
- *  本模块用 `pauseAutoDismiss`/`resumeAutoDismiss` 提供等价能力，由 `NotificationTray.svelte`
- *  在 `pointerenter`/`pointerleave` 时调用（本模块不知道"悬停"这个 DOM 概念，只提供暂停/恢复
- *  计时器的原语）。 */
+ *  由 `setHovered` + `scheduleAutoDismiss` 的到期检查提供等价能力，见它们的注释（38b / D85）。 */
 const DEFAULT_AUTO_DISMISS_MS = 12000
 
 let nextId = 0
@@ -142,7 +157,8 @@ export function resetNotificationsForTest(): void {
   listeners.clear()
   for (const timer of autoDismissTimers.values()) clearTimeout(timer)
   autoDismissTimers.clear()
-  autoDismissDurations.clear()
+  hoveredIds.clear()
+  activationActions.clear()
   if (processingEnablerTimer !== undefined) {
     clearTimeout(processingEnablerTimer)
     processingEnablerTimer = undefined
@@ -166,33 +182,53 @@ function clearAutoDismiss(id: string): void {
   }
 }
 
+/** 排一次「到期检查」，照官方 `NotificationOverlayToastTray.Post()` 里的 `scheduleDismissal()`
+ *  （`NotificationOverlayToastTray.cs:114-133`）：
+ *    - 通知已被用户关掉（`:117` `WasClosed`）⇒ 什么也不做；
+ *    - 检查那一刻指针停在卡片上（`:125` `IsHovered`，`IsDragged` 在本项目没有对应物——卡片不能拖）
+ *      ⇒ **再排一次完整的 `ms`**（`:127`），不消失；
+ *    - 否则消失（`:132` `forwardNotification`，官方 forward 到常驻列表，本项目没有它——Q25，见头注释）。
+ *
+ *  **38b / D85 ① 的取舍**：到期检查自己重排（官方原样），不保留「悬停暂停计时器、离开重排」的原语。
+ *  备选是保留暂停原语，离开时按「距上次检查还剩多少」结算——那要自己记每张卡的插入时刻与周期、
+ *  算下一个检查点，等于把官方的 `AddDelayed` 链手工重写一遍；让计时器一刻不停、检查那一刻读一次
+ *  悬停标记，结构上就是官方那段代码，也没有「暂停后忘了恢复」这类状态要维护。
+ *
+ *  **玩家看得到的差别**（旧律 = 离开即重排满 `ms`；新律 = 官方）：到期时刻永远是 插入 + `ms`×k，
+ *  k 是第一个「检查那一刻指针不在卡片上」的整数。
+ *    - 在第一个检查点之前划过卡片（哪怕反复划）：旧律每次离开都把到期推到「离开 + 12 秒」，
+ *      卡片能被一直续命；新律不受影响，12 秒整消失。
+ *    - 检查点那一刻指针正压着卡片：两律都延期，但新律延到下一个检查点（插入后 24 秒），
+ *      旧律延到「离开 + 12 秒」。离开时刻在周期里均匀分布时，新律离开后平均再留约 6 秒（0–12 秒），
+ *      旧律恒为 12 秒。 */
 function scheduleAutoDismiss(id: string, ms: number): void {
   clearAutoDismiss(id)
-  autoDismissDurations.set(id, ms)
   autoDismissTimers.set(
     id,
     setTimeout(() => {
       autoDismissTimers.delete(id)
+      if (!items.has(id)) return
+      if (hoveredIds.has(id)) {
+        scheduleAutoDismiss(id, ms)
+        return
+      }
       dismiss(id)
     }, ms),
   )
 }
 
-/** 悬停/拖动开始——暂停一条通知的自动消失倒计时，不影响它是否已经存在于队列里。对没有排过
- *  自动消失（`autoDismissMs: null`）或不存在的 `id` 调用是安全的空操作。官方对应
- *  `NotificationOverlayToastTray.cs:124-129`「`IsHovered || IsDragged` 时不 forward，重新排一次
- *  检查」。 */
-export function pauseAutoDismiss(id: string): void {
-  clearAutoDismiss(id)
-}
-
-/** 悬停/拖动结束——用暂停前的**完整**时长重新开始倒计时（不是恢复剩余时间，见 `autoDismissDurations`
- *  头注释）。对没有暂停过、或那条通知本来就没有自动消失时长的 `id` 调用是安全的空操作。 */
-export function resumeAutoDismiss(id: string): void {
-  if (!items.has(id)) return
-  const ms = autoDismissDurations.get(id)
-  if (ms === undefined) return
-  scheduleAutoDismiss(id, ms)
+/** 指针进入/离开一张通知卡——只记一个标记，**不碰计时器**；计时器每次到期自己读它（见
+ *  `scheduleAutoDismiss`）。`NotificationTray.svelte` 在卡片的 `pointerenter`/`pointerleave` 里调用，
+ *  卡片被拆掉（浏览器不补发 `pointerleave`）时也要补一次 `setHovered(id, false)`，否则标记会残留，
+ *  检查点永远判成悬停、卡片永远不消失。本模块不知道「悬停」是 DOM 概念。
+ *  对不存在的 `id` 调用是安全的空操作（不会为它留标记）；对没有排过到期的通知（`autoDismissMs:
+ *  null`）只改标记，不会给它安上到期。 */
+export function setHovered(id: string, hovered: boolean): void {
+  if (hovered) {
+    if (items.has(id)) hoveredIds.add(id)
+  } else {
+    hoveredIds.delete(id)
+  }
 }
 
 /** 当前全部通知，按创建顺序（`Map` 的插入序）。 */
@@ -260,6 +296,7 @@ export function subscribe(listener: Listener): () => void {
 export function pushProgress(id: string, message: string, progress?: ProgressDetail): void {
   post(() => {
     clearAutoDismiss(id)
+    activationActions.delete(id)
     items.set(id, { id, kind: 'progress', message, progress, done: false })
     emit()
   })
@@ -270,10 +307,11 @@ export function pushProgress(id: string, message: string, progress?: ProgressDet
  *  #6：完成态对应官方另开的 `ProgressCompletionNotification`，默认 `IsImportant=true`。
  *  对不存在的 `id` 调用是安全的空操作（防守调用方的竞态：操作在通知还没来得及创建前就已经
  *  结束）。 */
-export function completeProgress(id: string, message: string): void {
+export function completeProgress(id: string, message: string, options: { onActivate?: ActivationAction } = {}): void {
   post(() => {
     if (!items.has(id)) return
     items.set(id, { id, kind: 'progress', message, done: true })
+    setActivationAction(id, options.onActivate)
     emit()
     scheduleAutoDismiss(id, DEFAULT_AUTO_DISMISS_MS)
   })
@@ -281,11 +319,12 @@ export function completeProgress(id: string, message: string): void {
 
 /** 一次性错误通知。默认 `DEFAULT_AUTO_DISMISS_MS` 后自动消失，也可以被用户手动 `dismiss()`。
  *  `id` 缺省时自动生成——错误通知一般不需要被「同一个 id 再次更新」，每次调用都是新的一条。 */
-export function pushError(message: string, options: { id?: string; autoDismissMs?: number | null } = {}): string {
+export function pushError(message: string, options: PushOptions = {}): string {
   const id = options.id ?? `notif-error-${nextId++}`
   const ms = options.autoDismissMs === undefined ? DEFAULT_AUTO_DISMISS_MS : options.autoDismissMs
   post(() => {
     items.set(id, { id, kind: 'error', message })
+    setActivationAction(id, options.onActivate)
     emit()
     if (ms !== null) scheduleAutoDismiss(id, ms)
   })
@@ -294,11 +333,12 @@ export function pushError(message: string, options: { id?: string; autoDismissMs
 
 /** 一次性提示（非错误）。形状与 `pushError` 一致，语义上区分开（例如首次引导中途关闭的提醒，
  *  draft §2.6），供 UI 层选择不同的视觉强调级别。 */
-export function pushInfo(message: string, options: { id?: string; autoDismissMs?: number | null } = {}): string {
+export function pushInfo(message: string, options: PushOptions = {}): string {
   const id = options.id ?? `notif-info-${nextId++}`
   const ms = options.autoDismissMs === undefined ? DEFAULT_AUTO_DISMISS_MS : options.autoDismissMs
   post(() => {
     items.set(id, { id, kind: 'info', message })
+    setActivationAction(id, options.onActivate)
     emit()
     if (ms !== null) scheduleAutoDismiss(id, ms)
   })
@@ -308,8 +348,32 @@ export function pushInfo(message: string, options: { id?: string; autoDismissMs?
 /** 手动移除一条通知（用户点击关闭，或调用方确定它已经不再相关）。对不存在的 `id` 是安全的空操作。 */
 export function dismiss(id: string): void {
   clearAutoDismiss(id)
-  autoDismissDurations.delete(id)
+  hoveredIds.delete(id)
+  activationActions.delete(id)
   if (!items.has(id)) return
   items.delete(id)
   emit()
+}
+
+/** 一条进度通知是否还在进行中（没有 `done`）。进行中的进度卡左键点不关（`ProgressNotification.cs:231`
+ *  `Activated = () => false`），非左键对它是「请求取消」（`:266-281`）。 */
+export function isOngoingProgress(item: NotificationItem): boolean {
+  return item.kind === 'progress' && !item.done
+}
+
+/** 左键点击（键盘 Enter/Space 等价）——官方 `Notification.OnClick`（`Notification.cs:247-255`）：
+ *  先执行点击动作，返回 `false` ⇒ 点击被消费、不关；否则关闭。进行中的进度卡什么也不做，动作也不执行
+ *  （官方构造函数里就把 `Activated` 换成了 `() => false`，`ProgressNotification.cs:231`；点击动作属于
+ *  完成态那条新通知，见 `completeProgress` 的 `onActivate`）。对不存在的 `id` 是安全的空操作。 */
+export function activate(id: string): void {
+  const item = items.get(id)
+  if (!item || isOngoingProgress(item)) return
+  if (activationActions.get(id)?.() === false) return
+  dismiss(id)
+}
+
+export function requestClose(id: string): void {
+  const item = items.get(id)
+  if (!item || isOngoingProgress(item)) return
+  dismiss(id)
 }
