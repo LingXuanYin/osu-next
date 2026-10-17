@@ -9,6 +9,8 @@
 // 官方出处（pinned-b11b274d，`osu.Game.Rulesets.Catch/`）：
 //   ArgonFruitPiece.cs:33-100、ArgonDropletPiece.cs:31-86、ArgonBananaPiece.cs:40-122、CatchHitObjectPiece.cs:41-45、
 //   DrawableFruit.cs:35、DrawableDroplet.cs:38,47-48、DrawableBanana.cs:52-76、DrawableTinyDroplet.cs:8、CaughtObject.cs:61。
+//   下落模型（19h-a）：DrawableCatchRuleset.cs:32,44（T）、CatchHitObject.cs:153,194-206（P）、ScrollingHitObjectContainer.cs:208-242 与
+//   ConstantScrollAlgorithm.cs:8-12,21-25（L 与位置）、DrawableScrollingRuleset.cs:37-47,60-64（T 夹值）。
 
 import { blobAlphaAt, blobParams } from '../../src/modes/catch/argonBlob.ts'
 import { argonBlobTilePx } from '../../src/modes/catch/argonAtlas.ts'
@@ -89,14 +91,45 @@ export function partsOf(kind: Kind): PartRow[] {
 export const scaleFactor = (kind: Kind): number => (kind === 'tinyDroplet' ? 0.5 : 1)
 
 // ---------------------------------------------------------------------------
+// 下落模型（19h-a）：AR → T / P / L，位置，存活起点。独立于产品 `catchFall.ts`（不 import），只从官方公式写出。
+// ---------------------------------------------------------------------------
+
+export interface FallParams {
+  /** T = `TimeRange`：不取整，夹 [50, 20000]。位置的时间尺度。 */
+  readonly T: number
+  /** P = `TimePreempt`：`(int)` 截断。香蕉缩放旋转、水滴自旋的进度原点是 `S − P`。 */
+  readonly P: number
+  /** L = T + 100·T/440：存活起点是 `S − L`；香蕉光晕的在屏时长。 */
+  readonly L: number
+}
+
+/** `DifficultyRange(AR, 1800, 1200, 450)`（`IBeatmapDifficultyInfo.cs:57-65`）；AR 先 float32（官方字段是 C# `float`）。 */
+export function fallParamsOfAr(approachRate: number): FallParams {
+  const ar = Math.fround(approachRate)
+  const raw = ar > 5 ? 1200 + (450 - 1200) * ((ar - 5) / 5) : ar < 5 ? 1200 + (1200 - 1800) * ((ar - 5) / 5) : 1200
+  const T = Math.min(20000, Math.max(50, raw))
+  return { T, P: Math.trunc(raw), L: T + (100 * T) / 440 }
+}
+
+/** 19f 的夹具全是 AR 9（T = P = 600，L = 736.364）。 */
+export const FIXTURE_AR9: FallParams = fallParamsOfAr(9)
+
+/** 物件中心的 playfield Y：`340 − 440·(S − t)/T`，纯线性、不钳位（`ConstantScrollAlgorithm.cs:21-22`，19h 裁定 2）。 */
+export const fallY = (timeMs: number, trackTimeMs: number, timeRangeMs: number): number => 340 - (440 * (timeMs - trackTimeMs)) / timeRangeMs
+
+/** 存活起点 `S − L`。 */
+export const lifetimeStart = (timeMs: number, lifetimeLeadMs: number): number => timeMs - lifetimeLeadMs
+
+// ---------------------------------------------------------------------------
 // 时间函数
 // ---------------------------------------------------------------------------
 
 export const outQuint = (x: number): number => 1 - (1 - x) ** 5
 
-/** `ArgonBananaPiece.cs:112-120`：`Interpolation.ValueAt(t, 1, 0, start + 0.3·d, start + 0.8·d, OutQuint)`，夹到 [0, 1]。d = 在屏时长（本仓 600，开局不足 600 的按真实）。 */
-export function bananaFlareWindow(objectTimeMs: number, trackTimeMs: number, fallMs = 600): number {
-  const duration = Math.max(1, objectTimeMs - Math.max(0, objectTimeMs - fallMs))
+/** `ArgonBananaPiece.cs:112-120`：`Interpolation.ValueAt(t, 1, 0, start + 0.3·d, start + 0.8·d, OutQuint)`，夹到 [0, 1]。
+ *  d = `StartTime − DisplayStartTime` = 存活起点到物件时刻的间隔 = L（`DrawablePalpableCatchHitObject.cs:20`），没有默认值、不钳位。 */
+export function bananaFlareWindow(objectTimeMs: number, trackTimeMs: number, lifetimeLeadMs: number): number {
+  const duration = lifetimeLeadMs
   const start = objectTimeMs - duration
   const t1 = start + 0.3 * duration
   const t2 = start + 0.8 * duration
@@ -106,14 +139,14 @@ export function bananaFlareWindow(objectTimeMs: number, trackTimeMs: number, fal
   return Math.min(1, Math.max(0, v))
 }
 
-const appearAt = (timeMs: number, fallMs = 600): number => timeMs - Math.max(1, timeMs - Math.max(0, timeMs - fallMs))
-const fallDuration = (timeMs: number, fallMs = 600): number => Math.max(1, timeMs - Math.max(0, timeMs - fallMs))
-
-/** 外层变换（度 / 缩放倍数）。`isHit`：该物件已被命中（香蕉进度封顶 1）。 */
-export function outerModel(kind: Kind, timeMs: number, trackTimeMs: number, isHit: boolean): { rotationDeg: number; scale: number } {
+/** 外层变换（度 / 缩放倍数）。`isHit`：该物件已被命中（香蕉进度封顶 1）。
+ *  进度原点是 `S − P`（`DrawableBanana.cs:68`、`DrawableDroplet.cs:47` 的 `StartTime − InitialLifetimeOffset`，`DrawableCatchHitObject.cs:23`
+ *  `InitialLifetimeOffset => HitObject.TimePreempt`），分母 P（水滴 P + 2000）——**不是**存活起点 `S − L`。
+ *  `timePreemptMs` 必填、没有默认值（19h 裁定 1 的理由同样适用于测试 oracle：默认值就是后门）；19f 的夹具全是 AR 9，传 `FIXTURE_AR9.P`。 */
+export function outerModel(kind: Kind, timeMs: number, trackTimeMs: number, isHit: boolean, timePreemptMs: number): { rotationDeg: number; scale: number } {
   const seed = Math.trunc(timeMs)
-  const alive = appearAt(timeMs)
-  const fall = fallDuration(timeMs)
+  const alive = timeMs - timePreemptMs
+  const fall = timePreemptMs
   if (kind === 'fruit') return { rotationDeg: (nextSingle(seed, 1) - 0.5) * 40, scale: 1 }
   if (kind === 'droplet' || kind === 'tinyDroplet') {
     const start = nextSingle(seed, 1) * 20

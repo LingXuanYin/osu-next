@@ -29,7 +29,7 @@ import {
   interpolationValueAt,
   type ArgonPart,
 } from './argonPieces.ts'
-import { CATCH_FALL_DURATION_MS } from './catchFall.ts'
+import { catchFallModel } from './catchFall.ts'
 
 const close = (a: number, b: number, eps = 1e-9): boolean => Math.abs(a - b) <= eps
 const byId = (parts: readonly ArgonPart[], id: string): ArgonPart => {
@@ -249,40 +249,78 @@ test('interpolationValueAt 逐字复刻 Interpolation.ValueAt(double)：v1==v2�
   assert.ok(close(interpolationValueAt(2.5, 10, 20, 0, 10, 0), 12.5))
 })
 
-test('香蕉光晕窗口（ArgonBananaPiece.cs:103-120）：常量 0.3 / 0.8；出现后 30% 之前恒 1，30%-80% OutQuint 1→0，之后 0', () => {
+test('香蕉光晕窗口（ArgonBananaPiece.cs:103-120）：常量 0.3 / 0.8；存活起点之后 30% 之前恒 1，30%-80% OutQuint 1→0，之后 0（L = lifetimeLeadMs）', () => {
   assert.equal(BANANA_FLARE_START, 0.3)
   assert.equal(BANANA_FLARE_END, 0.8)
-  assert.equal(CATCH_FALL_DURATION_MS, 600)
-  // 物件时间 2000：出现 1400，窗口 [1580, 1880]
-  assert.equal(bananaFlareAlpha(2000, 1400), 1)
-  assert.equal(bananaFlareAlpha(2000, 1579), 1)
-  assert.equal(bananaFlareAlpha(2000, 1580), 1)
-  assert.ok(close(bananaFlareAlpha(2000, 1640), 1 - (1 + (0.2 - 1) ** 5))) // OutQuint(0.2) = 0.67232
-  assert.ok(close(bananaFlareAlpha(2000, 1640), 0.32768))
-  assert.ok(close(bananaFlareAlpha(2000, 1730), 0.03125))
-  assert.equal(bananaFlareAlpha(2000, 1880), 0)
-  assert.equal(bananaFlareAlpha(2000, 1990), 0)
-  assert.equal(bananaFlareAlpha(2000, 5000), 0)
+  // 手算用的 L = 600（AR 10 的 T 是 450，L = 450 + 100·450/440 = 552.27；这里用任意一个 L 验公式，下面再接模型）
+  const L = 600
+  // 物件时间 2000：存活起点 1400，窗口 [1580, 1880]
+  assert.equal(bananaFlareAlpha(2000, 1400, L), 1)
+  assert.equal(bananaFlareAlpha(2000, 1579, L), 1)
+  assert.equal(bananaFlareAlpha(2000, 1580, L), 1)
+  assert.ok(close(bananaFlareAlpha(2000, 1640, L), 1 - (1 + (0.2 - 1) ** 5))) // OutQuint(0.2) = 0.67232
+  assert.ok(close(bananaFlareAlpha(2000, 1640, L), 0.32768))
+  assert.ok(close(bananaFlareAlpha(2000, 1730, L), 0.03125))
+  assert.equal(bananaFlareAlpha(2000, 1880, L), 0)
+  assert.equal(bananaFlareAlpha(2000, 1990, L), 0)
+  assert.equal(bananaFlareAlpha(2000, 5000, L), 0)
   // 单调不增
   let prev = 1
   for (let t = 1400; t <= 2000; t += 5) {
-    const a = bananaFlareAlpha(2000, t)
+    const a = bananaFlareAlpha(2000, t, L)
     assert.ok(a <= prev + 1e-12 && a >= 0 && a <= 1)
     prev = a
   }
 })
 
-test('香蕉光晕窗口：开局不足一个下落时长的物件按真实在屏时间；fallMs 是参数（19h）', () => {
-  // 物件时间 300：在屏时长 300，出现 0，窗口 [90, 240]
-  assert.equal(bananaFlareAlpha(300, 90), 1)
-  assert.ok(close(bananaFlareAlpha(300, 90 + 75), 0.03125))
-  assert.equal(bananaFlareAlpha(300, 240), 0)
-  // fallMs = 1000：物件时间 5000，出现 4000，窗口 [4300, 4800]
-  assert.equal(bananaFlareAlpha(5000, 4300, 1000), 1)
-  assert.ok(close(bananaFlareAlpha(5000, 4550, 1000), 0.03125))
-  assert.equal(bananaFlareAlpha(5000, 4800, 1000), 0)
-  // 与默认 600 的窗口不同
-  assert.notEqual(bananaFlareAlpha(5000, 4550, 1000), bananaFlareAlpha(5000, 4550))
+test('香蕉光晕窗口以存活起点为基准（19h 裁定 3）：AR 9 下 L = 736.36，窗口 [S − 515.45, S − 147.27]；不是 T、P 或旧的 600', () => {
+  const m9 = catchFallModel(9)
+  const S = 5000
+  const t1 = S - 0.7 * m9.lifetimeLeadMs
+  const t2 = S - 0.2 * m9.lifetimeLeadMs
+  assert.ok(close(t1, S - 515.4545454545454, 1e-9))
+  assert.ok(close(t2, S - 147.27272727272728, 1e-9))
+  assert.equal(bananaFlareAlpha(S, t1 - 1, m9.lifetimeLeadMs), 1)
+  assert.equal(bananaFlareAlpha(S, t1, m9.lifetimeLeadMs), 1)
+  assert.ok(bananaFlareAlpha(S, t1 + 20, m9.lifetimeLeadMs) < 1)
+  assert.equal(bananaFlareAlpha(S, t2, m9.lifetimeLeadMs), 0)
+  // OutQuint 中点：t = t1 + 0.5·(t2 − t1) 时窗口值 = 1/32
+  assert.ok(close(bananaFlareAlpha(S, (t1 + t2) / 2, m9.lifetimeLeadMs), 0.03125, 1e-12))
+  // 与 T = 600 / P = 600 / 旧的「min(S,600)」窗口的差：窗口起点差 95.45 ms
+  assert.notEqual(bananaFlareAlpha(S, S - 450, m9.lifetimeLeadMs), bananaFlareAlpha(S, S - 450, m9.timeRangeMs))
+  assert.notEqual(bananaFlareAlpha(S, S - 450, m9.lifetimeLeadMs), bananaFlareAlpha(S, S - 450, m9.timePreemptMs))
+})
+
+test('香蕉光晕窗口与 AR 无关的屏上位置（19h Q4 的安全网）：任何 AR 下，窗口起点在 playfield Y = −38、终点在 Y = 232', () => {
+  for (const ar of [3, 5, 9, 10, 11]) {
+    const m = catchFallModel(ar)
+    const S = 9000
+    const yAt = (t: number): number => 340 - (440 * (S - t)) / m.timeRangeMs
+    const t1 = S - 0.7 * m.lifetimeLeadMs
+    const t2 = S - 0.2 * m.lifetimeLeadMs
+    assert.ok(close(yAt(t1), -37.99999999999997, 1e-9), `AR ${ar}：窗口起点 Y ${yAt(t1)}`)
+    assert.ok(close(yAt(t2), 232, 1e-9), `AR ${ar}：窗口终点 Y ${yAt(t2)}`)
+    // playfield Y = 0 处（t = S − 0.7727·T）所有 AR 的 α 逐位相同
+    const t0 = S - (340 / 440) * m.timeRangeMs
+    assert.ok(close(bananaFlareAlpha(S, t0, m.lifetimeLeadMs), 0.46840, 1e-4), `AR ${ar}：Y=0 处 α = ${bananaFlareAlpha(S, t0, m.lifetimeLeadMs)}`)
+  }
+  const alphas = [3, 9, 10].map((ar) => {
+    const m = catchFallModel(ar)
+    return bananaFlareAlpha(9000, 9000 - (340 / 440) * m.timeRangeMs, m.lifetimeLeadMs)
+  })
+  assert.ok(Math.abs(alphas[0]! - alphas[1]!) < 1e-12 && Math.abs(alphas[1]! - alphas[2]! ) < 1e-12, `三个 AR 的 α 应相同：${alphas.join(', ')}`)
+})
+
+test('香蕉光晕窗口：开局不足一个 L 的物件不钳位（存活起点为负、窗口照常按 L 算）', () => {
+  const m9 = catchFallModel(9)
+  // 物件时间 300：存活起点 300 − 736.36 = −436.36；窗口 [300 − 515.45, 300 − 147.27] = [−215.45, 152.73]
+  assert.equal(bananaFlareAlpha(300, -215.46, m9.lifetimeLeadMs), 1)
+  assert.ok(close(bananaFlareAlpha(300, (300 - 515.4545454545454 + 300 - 147.27272727272728) / 2, m9.lifetimeLeadMs), 0.03125, 1e-12))
+  assert.equal(bananaFlareAlpha(300, 152.73, m9.lifetimeLeadMs), 0)
+  // 与同一 L 下 S 很大的物件，窗口形状（相对 S 的偏移）完全相同
+  assert.ok(close(bananaFlareAlpha(300, 300 - 400, m9.lifetimeLeadMs), bananaFlareAlpha(9000, 9000 - 400, m9.lifetimeLeadMs), 1e-9))
+  // L 是必填参数
+  assert.equal(bananaFlareAlpha.length, 3)
 })
 
 test('香蕉光晕 X 缩放（ArgonBananaPiece.cs:100,107）：0.4 + 0.6 / 显示缩放', () => {

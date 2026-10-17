@@ -12,7 +12,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { OUTER, buildFixtureCatch19fAllKindsOsz, buildFixtureCatch19fOuterOsz } from './helpers/catch19f-fixtures'
 import { importOszAndStart, pauseOnce, readJudged, readObjects, saveJson, seekPaused, type CatchObjectsSnapshot, type JudgedState } from './helpers/catch19f-page'
-import { outerModel, type Kind } from './helpers/catch19f-argon'
+import { FIXTURE_AR9, outerModel, type Kind } from './helpers/catch19f-argon'
 
 test.use({ deviceScaleFactor: 1 })
 
@@ -41,7 +41,7 @@ async function read(page: Parameters<typeof readObjects>[0], timeMs: number): Pr
 function wantFalling(f: Falling, judged: JudgedState[], trackMs: number): { rotationDeg: number; scale: number } {
   const info = judged.find((o) => o.time === f.timeMs)!
   const isHit = Boolean(info.judged) && info.result === info.maxResult
-  return outerModel(f.kind as Kind, f.timeMs, trackMs, isHit)
+  return outerModel(f.kind as Kind, f.timeMs, trackMs, isHit, FIXTURE_AR9.P)
 }
 
 test('下落物件的外层变换对独立模型：果实倾斜恒定、水滴自旋随时间线性（速率 ∝ 1/(下落 + 2000)）、香蕉旋转与缩放按进度插值；外层 drawable 旋转恒 0', async ({ page }, testInfo) => {
@@ -108,7 +108,7 @@ test('下落物件的外层变换对独立模型：果实倾斜恒定、水滴�
     expect(pa.length, '6650 时盘上应有接住的香蕉（转盘 6200–6800，末根 LastInCombo 判定时才清盘）').toBeGreaterThan(0)
     for (const p of pa) {
       const J = p.judgedAtMs!
-      const want = outerModel(p.kind as Kind, p.timeMs, J, true)
+      const want = outerModel(p.kind as Kind, p.timeMs, J, true, FIXTURE_AR9.P)
       const gotDeg = p.scalerRotation * RAD_TO_DEG
       rows.push({ label: '盘上香蕉', kind: p.kind, timeMs: p.timeMs, judgedAtMs: J, gotDeg, wantDeg: want.rotationDeg, scale: p.scalerScale, wantScale: want.scale })
       if (angleError(gotDeg, want.rotationDeg) > 1e-6 * Math.max(1, Math.abs(want.rotationDeg))) bad.push(`盘上香蕉 ${p.timeMs}：旋转应冻结在 J=${J} 的 ${want.rotationDeg}°，实际 ${gotDeg}°`)
@@ -128,7 +128,7 @@ test('下落物件的外层变换对独立模型：果实倾斜恒定、水滴�
     expect.soft(da.length, '6900 时掉落层应有物件（转盘末根判定时清盘）').toBeGreaterThan(0)
     for (const d of da) {
       const J = d.judgedAtMs!
-      const want = outerModel(d.kind as Kind, d.timeMs, J, true)
+      const want = outerModel(d.kind as Kind, d.timeMs, J, true, FIXTURE_AR9.P)
       const gotDeg = d.scalerRotation * RAD_TO_DEG
       rows.push({ label: '掉落', kind: d.kind, timeMs: d.timeMs, judgedAtMs: J, gotDeg, wantDeg: want.rotationDeg, scale: d.scalerScale, wantScale: want.scale })
       if (angleError(gotDeg, want.rotationDeg) > 1e-6 * Math.max(1, Math.abs(want.rotationDeg))) bad.push(`掉落 ${d.kind}@${d.timeMs}：旋转应冻结在 J=${J} 的 ${want.rotationDeg}°，实际 ${gotDeg}°`)
@@ -171,7 +171,7 @@ test('掉落的水滴：外层旋转冻结在判定那一刻（CaughtObject.Rest
     if (items.length > 0) framesWithDroplets++
     for (const d of items) {
       const J = d.judgedAtMs!
-      const want = outerModel(d.kind as Kind, d.timeMs, J, true)
+      const want = outerModel(d.kind as Kind, d.timeMs, J, true, FIXTURE_AR9.P)
       const gotDeg = d.scalerRotation * RAD_TO_DEG
       rows.push({ t: snap.trackTimeMs, kind: d.kind, timeMs: d.timeMs, animation: d.animation, judgedAtMs: J, gotDeg, wantDeg: want.rotationDeg })
       if (angleError(gotDeg, want.rotationDeg) > 1e-6 * Math.max(1, Math.abs(want.rotationDeg))) bad.push(`t=${snap.trackTimeMs} ${d.kind}@${d.timeMs}（${d.animation}）：旋转应冻结在 J=${J} 的 ${want.rotationDeg}°，实际 ${gotDeg}°`)

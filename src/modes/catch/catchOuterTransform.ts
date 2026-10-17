@@ -15,8 +15,9 @@
 //     角度/缩放起止值与官方**逐位相同**（官方此处不是随机的）。
 //   - 盘上/掉落物件（`CaughtObject.cs:61`）冻结在放盘那一刻的 `DisplayRotation`，不再继续转。
 //
-// `TimePreempt` 与「出现时刻」在本仓由 `catchFall.ts` 的下落时长代替（D197 → 19h）：调用方传 `aliveStartMs` 与
-// `fallMs`，本文件不写死任何时长。
+// **进度原点是 `S − P`，不是存活起点**（19h 裁定 3）：官方两处都写 `StartTime - InitialLifetimeOffset`，而
+// `DrawableCatchHitObject.cs:23` `InitialLifetimeOffset => HitObject.TimePreempt`；存活起点是 `S − L`（`catchFall.ts`）、
+// 与它不同。`P` 由调用方从 `catchFallModel(AR).timePreemptMs` 传入，本文件不写死任何时长，原点在函数内由 `objectTimeMs − P` 导出。
 
 import { nextSingle } from './statelessRng.ts'
 
@@ -40,10 +41,10 @@ export const DROPLET_SPIN_DEG = 720
 /** `DrawableDroplet.cs:47` 分母里的 `+ 2000`。 */
 export const DROPLET_SPIN_EXTRA_MS = 2000
 
-/** 水滴外层旋转（度）。`aliveStartMs` = 物件开始出现的谱面时间；不封顶（判定后继续转）。 */
-export function dropletRotationDeg(randomSeed: number, trackTimeMs: number, aliveStartMs: number, fallMs: number): number {
+/** 水滴外层旋转（度）。进度 = `(t − (S − P)) / (P + 2000)`（`DrawableDroplet.cs:47`）；不封顶（判定后继续转）。 */
+export function dropletRotationDeg(randomSeed: number, trackTimeMs: number, objectTimeMs: number, timePreemptMs: number): number {
   const start = dropletStartRotationDeg(randomSeed)
-  const progress = (trackTimeMs - aliveStartMs) / (fallMs + DROPLET_SPIN_EXTRA_MS)
+  const progress = (trackTimeMs - (objectTimeMs - timePreemptMs)) / (timePreemptMs + DROPLET_SPIN_EXTRA_MS)
   return start + DROPLET_SPIN_DEG * progress
 }
 
@@ -70,9 +71,9 @@ export interface BananaOuter {
   readonly rotationDeg: number
 }
 
-/** 香蕉外层缩放与旋转。`isHit` = `Result.IsHit`（只有命中才封顶进度）。 */
-export function bananaOuter(randomSeed: number, objectScale: number, trackTimeMs: number, aliveStartMs: number, fallMs: number, isHit: boolean): BananaOuter {
-  let progress = (trackTimeMs - aliveStartMs) / fallMs
+/** 香蕉外层缩放与旋转。进度 = `(t − (S − P)) / P`（`DrawableBanana.cs:68`）；`isHit` = `Result.IsHit`（只有命中才封顶进度）。 */
+export function bananaOuter(randomSeed: number, objectScale: number, trackTimeMs: number, objectTimeMs: number, timePreemptMs: number, isHit: boolean): BananaOuter {
+  let progress = (trackTimeMs - (objectTimeMs - timePreemptMs)) / timePreemptMs
   if (isHit) progress = Math.min(1, progress)
   const startScale = bananaStartScale(randomSeed)
   const scale = objectScale * (startScale + (BANANA_END_SCALE - startScale) * progress)
@@ -92,22 +93,22 @@ export interface OuterTransform {
 
 /** 任意 kind 在 `trackTimeMs` 的外层变换。`objectScale` = `csScaleNoFudge(CS)`（`HitObject.Scale`），只给香蕉用。
  *  `isHit`：该物件是否已被命中（香蕉封顶用）。 */
-export function outerTransformAt(kind: CatchObjectKindName, objectTimeMs: number, objectScale: number, trackTimeMs: number, aliveStartMs: number, fallMs: number, isHit: boolean): OuterTransform {
+export function outerTransformAt(kind: CatchObjectKindName, objectTimeMs: number, objectScale: number, trackTimeMs: number, timePreemptMs: number, isHit: boolean): OuterTransform {
   const seed = catchRandomSeed(objectTimeMs)
   switch (kind) {
     case 'fruit':
       return { rotationDeg: fruitTiltDeg(seed), scaleMultiplier: 1 }
     case 'droplet':
     case 'tinyDroplet':
-      return { rotationDeg: dropletRotationDeg(seed, trackTimeMs, aliveStartMs, fallMs), scaleMultiplier: 1 }
+      return { rotationDeg: dropletRotationDeg(seed, trackTimeMs, objectTimeMs, timePreemptMs), scaleMultiplier: 1 }
     case 'banana': {
-      const b = bananaOuter(seed, objectScale, trackTimeMs, aliveStartMs, fallMs, isHit)
+      const b = bananaOuter(seed, objectScale, trackTimeMs, objectTimeMs, timePreemptMs, isHit)
       return { rotationDeg: b.rotationDeg, scaleMultiplier: b.scale / objectScale }
     }
   }
 }
 
 /** 盘上 / 掉落物件的冻结旋转（`CaughtObject.cs:61`）：取判定那一刻的外层旋转。 */
-export function caughtRotationDeg(kind: CatchObjectKindName, objectTimeMs: number, objectScale: number, judgedAtMs: number, aliveStartMs: number, fallMs: number): number {
-  return outerTransformAt(kind, objectTimeMs, objectScale, judgedAtMs, aliveStartMs, fallMs, true).rotationDeg
+export function caughtRotationDeg(kind: CatchObjectKindName, objectTimeMs: number, objectScale: number, judgedAtMs: number, timePreemptMs: number): number {
+  return outerTransformAt(kind, objectTimeMs, objectScale, judgedAtMs, timePreemptMs, true).rotationDeg
 }

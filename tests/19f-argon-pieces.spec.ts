@@ -25,7 +25,7 @@ import {
   buildFixtureCatch19fLookOsz,
 } from './helpers/catch19f-fixtures'
 import { importOszAndStart, importSkinViaSettings, pauseOnce, readJudged, readObjects, saveJson, seekPaused, type CatchObjectsSnapshot, type JudgedState } from './helpers/catch19f-page'
-import { accentOf, bananaFlareWindow, csScale, DEG, partsOf, scaleFactor, type Kind } from './helpers/catch19f-argon'
+import { accentOf, bananaFlareWindow, csScale, DEG, FIXTURE_AR9, lifetimeStart, partsOf, scaleFactor, type Kind } from './helpers/catch19f-argon'
 
 test.use({ deviceScaleFactor: 1 })
 
@@ -113,7 +113,8 @@ const casesOf = (list: Falling[], judged: JudgedState[], trackMs: number): Parts
       accent: 0,
       accentFromParts: true,
       hyper: info.hyperDashTarget !== null,
-      flareWindow: f.kind === 'banana' && !f.judged ? bananaFlareWindow(f.timeMs, trackMs) : null,
+      // 19h-a：光晕的在屏时长 = L（存活起点到物件时刻），AR 9 下 736.364（旧：min(S, 600)）。
+      flareWindow: f.kind === 'banana' && !f.judged ? bananaFlareWindow(f.timeMs, trackMs, FIXTURE_AR9.L) : null,
     }
   })
 
@@ -204,7 +205,7 @@ test('盘上与掉落层的部件表：同一张部件表、挂在各自层的�
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('层转速：随谱面时间线性、起点是出现时刻；fruit 三层 0 : +0.04rr : −0.08rr、droplet 两层 −0.4rr : −0.2rr（度/毫秒，|rr| ∈ [0.2, 1]）', async ({ page }, testInfo) => {
+test('层转速：随谱面时间线性、起点是存活起点 S − L；fruit 三层 0 : +0.04rr : −0.08rr、droplet 两层 −0.4rr : −0.2rr（度/毫秒，|rr| ∈ [0.2, 1]）', async ({ page }, testInfo) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -214,10 +215,10 @@ test('层转速：随谱面时间线性、起点是出现时刻；fruit 三层 0
   const rates: Record<string, unknown> = {}
   const rotOf = (f: Falling, id: string): number => f.parts.find((p) => p.id === id)!.rotation * RAD_TO_DEG
 
-  // fruit：t = 1500 的漏接果实，出现时刻 900
+  // fruit：t = 1500 的漏接果实，存活起点 S − L = 1500 − 736.364 = 763.636（19h 裁定 3 / Q5；旧值 900）
   {
     const T = ALLKINDS.missMs
-    const alive = T - 600
+    const alive = lifetimeStart(T, FIXTURE_AR9.L)
     const a = await read(page, 1000)
     const b = await read(page, 1300)
     const fa = a.snap.falling.find((f) => f.timeMs === T)!
@@ -233,14 +234,15 @@ test('层转速：随谱面时间线性、起点是出现时刻；fruit 三层 0
     const rr = mid[0]! / 0.04
     if (!(Math.abs(rr) >= 0.2 - 1e-9 && Math.abs(rr) < 1 + 1e-9)) bad.push(`fruit |rr| 应在 [0.2, 1]：${rr}`)
   }
-  // droplet：滑条上同一枚 droplet 两个时刻（出现时刻 = 时间 − 600）
+  // droplet：滑条上同一枚 droplet 两个时刻（存活起点 = 时间 − L；旧值 时间 − 600）
   {
     const a = await read(page, 2800)
-    // 出现时刻早于当前时刻至少 100 ms（避免刚出现、转角为 0 的 0/0），且 t=3000 时还没判定（命中的物件判定即消失）
-    const target = a.snap.falling.find((f) => (f.kind === 'droplet' || f.kind === 'tinyDroplet') && !f.judged && f.timeMs - 600 < a.snap.trackTimeMs - 100 && f.timeMs > 3100)
-    expect(target, 't=2800 应有出现已久、3100 之后才到的 droplet / tinyDroplet').toBeTruthy()
+    // 存活起点早于当前时刻至少 100 ms（避免刚出现、转角为 0 的 0/0），且 t=3000 时还没判定（命中的物件判定即消失）。
+    // 候选（离线核过，夹具 AR 9、L = 736.364）：时间 ∈ (3100, 3436.36) 的 tinyDroplet = 3125 / 3187.5 / 3250 / 3312.5 / 3375，共 5 枚。
+    const target = a.snap.falling.find((f) => (f.kind === 'droplet' || f.kind === 'tinyDroplet') && !f.judged && lifetimeStart(f.timeMs, FIXTURE_AR9.L) < a.snap.trackTimeMs - 100 && f.timeMs > 3100)
+    expect(target, 't=2800 应有存活已久、3100 之后才到的 droplet / tinyDroplet').toBeTruthy()
     const T = target!.timeMs
-    const alive = T - 600
+    const alive = lifetimeStart(T, FIXTURE_AR9.L)
     const b = await read(page, 3000)
     const fb = b.snap.falling.find((f) => f.timeMs === T)
     expect(fb, `t=${b.snap.trackTimeMs} 应还能读到同一枚 droplet ${T}`).toBeTruthy()
@@ -288,7 +290,7 @@ test('香蕉光晕：alpha 按在屏时间 30%–80% 的 OutQuint 窗口；光�
   for (const t of [5900, 6000, 6040, 6100, 6150, 6200, 6300]) {
     const { snap } = await read(page, t)
     for (const b of snap.falling.filter((f) => f.kind === 'banana' && !f.judged)) {
-      const win = bananaFlareWindow(b.timeMs, snap.trackTimeMs)
+      const win = bananaFlareWindow(b.timeMs, snap.trackTimeMs, FIXTURE_AR9.L)
       const line = b.parts.find((p) => p.id === 'flare-line-right')!
       windows.push({ t: snap.trackTimeMs, T: b.timeMs, win, measured: line.alpha, stabiliser: b.stabiliser, scalerRotation: b.scalerRotation, scalerScale: b.scalerScale })
       if (!line.visible) bad.push(`t=${snap.trackTimeMs} 香蕉 ${b.timeMs}：未判定的下落香蕉应有光晕线`)
@@ -309,8 +311,8 @@ test('香蕉光晕：alpha 按在屏时间 30%–80% 的 OutQuint 窗口；光�
   expect(windows.some((w) => w.win === 1), '应读到窗口值 = 1 的香蕉').toBe(true)
   expect(windows.some((w) => w.win > 0.02 && w.win < 0.98), '应读到窗口值严格在 (0, 1) 内的香蕉').toBe(true)
   expect(windows.some((w) => w.win < 0.01), '应读到窗口已关闭（≈0）的香蕉').toBe(true)
-  // OutQuint 的中点：t = start + 0.55·600 = T − 270 时窗口值 = (1 − 0.5)^5 = 1/32（模型自检）
-  expect(Math.abs(bananaFlareWindow(1000, 730) - 1 / 32)).toBeLessThan(1e-12)
+  // OutQuint 的中点：t = start + 0.55·L = S − 0.45·L 时窗口值 = (1 − 0.5)^5 = 1/32（模型自检；AR 9：S − 331.36，旧：S − 270）
+  expect(Math.abs(bananaFlareWindow(1000, 1000 - 0.45 * FIXTURE_AR9.L, FIXTURE_AR9.L) - 1 / 32)).toBeLessThan(1e-12)
   await saveJson(testInfo, 'flare-windows.json', { n: windows.length, windows, bad })
   expect(bad, bad.join('\n')).toEqual([])
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])

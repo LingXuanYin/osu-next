@@ -52,7 +52,7 @@ import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStac
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
 import { catchHardRockOffsetsForMods } from '../../mods/catchHardRockOffset.ts'
 import { BASE_WALK_SPEED, BASE_DASH_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX, hyperDashFractionAt } from './geometry.ts'
-import { arToPreemptMs } from '../../difficulty/difficultyRanges.ts'
+import { catchFallModel, type CatchFallModel } from './catchFall.ts'
 
 export type CatchAction = 'moveLeft' | 'moveRight' | 'dash'
 
@@ -94,7 +94,8 @@ export class CatchRuleset implements ModeRuleset {
   private judgedCount = 0
   private circleSize = 5
   private catchWidthHalf = catchHalfWidth(5)
-  private preemptMs = arToPreemptMs(5)
+  /** 19h-a：下落模型（T / P / L），`loadBeatmap` 里按**改后**的 AR 算一次，渲染器每帧读 `fallModelForRender`。初值是 AR 5（官方默认难度）。 */
+  private fall: CatchFallModel = catchFallModel(5)
 
   private scoreProcessor = new CatchScoreProcessor()
   private healthProcessor = new CatchHealthProcessor(0, 0)
@@ -171,7 +172,7 @@ export class CatchRuleset implements ModeRuleset {
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.circleSize = beatmap.difficulty.circleSize
     this.catchWidthHalf = catchHalfWidth(this.circleSize)
-    this.preemptMs = arToPreemptMs(beatmap.difficulty.approachRate)
+    this.fall = catchFallModel(beatmap.difficulty.approachRate)
     const mods = options?.mods ?? []
 
     // 22b/U9 号：`CatchModHardRock.ApplyToBeatmapProcessor` 把 `catchProcessor.HardRockOffsets`
@@ -240,13 +241,13 @@ export class CatchRuleset implements ModeRuleset {
     })
   }
 
-  /** 第一个物件需要完整的下落时间——不早于 `firstObjectTime - preemptMs` 开始播放。catch 的
-   *  preempt 纯粹是视觉概念（判定不读它，位置判定不看"提前量"），复用 `arToPreemptMs` 是因为
-   *  `DifficultyRange(AR,1800,1200,450)` 这条映射本就是全模式共享的单一来源，不是重新拍板。 */
+  /** 第一个物件需要完整的下落时间——不早于 `firstObjectTime - timePreemptMs` 开始播放。catch 的
+   *  preempt 纯粹是视觉概念（判定不读它，位置判定不看"提前量"），`timePreemptMs` 由 `catchFallModel` 经 `arToPreemptMs` 给出，
+   *  `DifficultyRange(AR,1800,1200,450)` 这条映射本就是全模式共享的单一来源，不是重新拍板。起播留白策略不在 19h（登记 D202 → 16c）。 */
   getRecommendedStartTimeMs(): number {
     const first = this.objects[0]
     if (!first) return 0
-    return Math.min(0, first.time - this.preemptMs)
+    return Math.min(0, first.time - this.fall.timePreemptMs)
   }
 
   advance(trackTimeMs: number): void {
@@ -608,6 +609,11 @@ export class CatchRuleset implements ModeRuleset {
    *  （`Catcher.CalculateCatchWidth` vs `Catcher.calculateScale`），只是恰好共享同一个 CS 输入。 */
   get circleSizeForRender(): number {
     return this.circleSize
+  }
+
+  /** 19h-a：渲染层消费——下落模型（T / P / L），见 `catchFall.ts`。`loadBeatmap` 之前是 AR 5 的初值。 */
+  get fallModelForRender(): CatchFallModel {
+    return this.fall
   }
 
   get catchWidthHalfForRender(): number {

@@ -5,7 +5,8 @@
 // `Rotation` 恒 0 是空操作）、`ConstantScrollAlgorithm`（位置不封顶）。
 //
 // 测量方法（19g 仪器不变式）：
-//   * 期望值由本文件自己的公式算出（落点 −100 + 440·(1 − (t_obj − t)/600)，判定后 α = 1 − (t − J)/250），不 import 渲染器的 `catchFallY`/`hitStateAlpha`。
+//   * 期望值由本文件自己的公式算出（19h-a 起：落点 340 − 440·(t_obj − t)/T，T 由 AR 9 按官方公式算（`catch19f-argon.ts` 的 `fallParamsOfAr`，T = P = 600），
+//     纯线性、不钳位；判定后 α = 1 − (t − J)/250），不 import 渲染器的 `catchFallY`/`hitStateAlpha`。
 //   * 「命中后没有东西」用钩子 `__owCatchObjects().falling` 证明「不在下落层」；像素侧只做**正期望**：判定前圆盘在、颜色 = 连击色
 //     （与背景帧之差 ≥ 阈值），判定后探针 = 背景，且**同一帧**里接盘白条仍是白的（对照：这一帧画出来了、不是整帧缺失）。
 //   * 漏接：α 与位置都用「判定前一帧的同一像素 / 同一圆心」作 α=1 的参照量，逐通道量比例（灰 0x555555 与连击色在比例上不同，
@@ -19,6 +20,7 @@ import { waitForNextRenderFrame } from './helpers/gameplayReady'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { buildFixtureCatch19fAllKindsOsz, buildFixtureCatch19fHitMissOsz, ALLKINDS, HITMISS } from './helpers/catch19f-fixtures'
+import { FIXTURE_AR9, fallY as fallYOf, lifetimeStart } from './helpers/catch19f-argon'
 import {
   clipAround,
   getStageBox,
@@ -57,8 +59,18 @@ function toPage(stage: StageBox, x: number, yOsu: number): { x: number; y: numbe
   return { x: stage.left + p.originX + x * p.scale, y: stage.top + p.originY + yOsu * p.scale }
 }
 
-/** 下落纵坐标（谱面单位）：起点 −100、接盘线 340、下落 600 ms；不封顶。 */
-const fallY = (timeMs: number, t: number): number => -100 + 440 * Math.max(0, 1 - (timeMs - t) / Math.max(1, timeMs - Math.max(0, timeMs - 600)))
+/** 下落纵坐标（谱面单位）：19f 夹具全是 AR 9（T = 600），`340 − 440·(S − t)/T`；纯线性、不钳位（19h 裁定 2：旧的「开头不足 600 的物件压缩下落时长、起点前钳位」已删）。 */
+const fallY = (timeMs: number, t: number): number => fallYOf(timeMs, t, FIXTURE_AR9.T)
+
+/** 漏接测试里「背景差分加权质心 − 模型圆心」的容差（css px）。
+ *  19h-a 第二段回归里这一条在终版上红：J+60 质心误差 0.540 > 旧容差 0.5。同一条测试在**基线副本（HEAD 源码）**上的读数是 −0.187 / −0.212（判定前两帧）、
+ *  −0.224 / −0.305 / −0.391 / −0.460（J+0 / 20 / 40 / 60）；终版是 −0.292 / −0.312 与 −0.329 / −0.403 / −0.477 / −0.540
+ *  （`.scratch/rebuild/lane-reports-2026-10-01/19h-evidence/19h-a/seg2/regress-{base,final}-hitstate-miss.json`）。
+ *  两棵树的形状一样：判定前每毫秒漂约 −0.0007 px，判定后（α 开始淡出）约 −0.004 px/ms，终版整体比基线再偏 −0.08 px 上下（blob 层转速的起点由 S − 600 改成 S − L，
+ *  同一时刻的轮廓相位不同）。同一帧里钩子 canvasY = 模型位置到 3 位小数、两棵树都过，所以这是质心估计量的偏差，不是位置偏差。
+ *  旧注释写的「判定前两帧偏差 ≤ 0.04 px」在基线上也已不成立（实测 0.19–0.21），旧容差 0.5 在基线上只剩 0.04 px 余量。
+ *  新容差 1.0 px：高于两棵树实测最大值（0.540）近一倍；冻结在接盘线（J+20 起 ≥ 22 px）与 T 错成 450（J+60 差 22 px）都仍然远超它。 */
+const CENTROID_TOL_PX = 1.0
 
 const maxAbsDiff = (a: readonly number[], b: readonly number[]): number => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)))
 
@@ -120,7 +132,7 @@ test('D65 命中：判定瞬间果实从下落层消失（钩子不在列表里�
   const pillProbe: [number, number] = [c.x, c.y]
   const allProbes = [...discProbes, pillProbe]
 
-  // 背景帧：圆盘出现之前（出现时刻 = 3000 − 600 = 2400）。
+  // 背景帧：圆盘出现之前（存活起点 = 3000 − L = 3000 − 736.364 = 2263.636，19h 裁定 3；旧值 2400）。
   await seekPaused(page, 2000)
   const bg = await shoot(page, testInfo, 'hit-bg', clip, DPR, allProbes)
   const bgDisc = discProbes.map(([x, y]) => px(bg.img, clip, DPR, x, y))
@@ -213,7 +225,7 @@ test('D65 漏接：判定瞬间起 250 ms 线性淡出，圆心照常继续下�
   const clip = clipAround(cx, (yTop + stage.top + stage.height) / 2, r + 12, (stage.top + stage.height - yTop) / 2 + 2, stage)
   const probe: [number, number] = [cx, toPage(stage, 0, 340).y - 40] // 仅用于读回对照（背景 / 圆盘都行，不作断言）
 
-  await seekPaused(page, 5000) // 出现时刻 = 6000 − 600 = 5400
+  await seekPaused(page, 5000) // 存活起点 = 6000 − 736.364 = 5263.636（旧值 5400），5000 仍在其前
   const bg = await shoot(page, testInfo, 'miss-bg', clip, DPR, [probe])
 
   // 校准：判定前两个不同位置的帧（α = 1，无判定），测「圆盘中心像素相对背景的差」与「质心 y − 模型 y」。
@@ -256,9 +268,10 @@ test('D65 漏接：判定瞬间起 250 ms 线性淡出，圆心照常继续下�
     const entry = (objs?.falling ?? []).find((e) => e.timeMs === HITMISS.missMs && e.x === HITMISS.missX)
     rows.push({ dt, t, consistent: f.record.consistent, retries: f.record.retries, alphaPred, ratio, centroidErr: cen ? cen.y - yPred : null, mass: cen?.mass ?? 0, yPred, hook: entry })
     expect.soft(f.record.consistent, `J+${dt}：截图应与读回一致（重拍 ${f.record.retries} 次）`).toBe(true)
-    // 位置：质心 − 模型圆心 ≤ 0.5 px（校准：判定前两帧里同一估计量的偏差实测 ≤ 0.04 px，容差取其 > 10 倍）。
+    // 位置：质心 − 模型圆心 ≤ CENTROID_TOL_PX（19h-a 第二段由 0.5 改 1.0 px，理由与实测见常量处）。真正钉位置的是下面钩子的 canvasY（3 位小数）；质心是像素侧的粗对照，
+    // 它要分得开的错误是「冻结在接盘线」（J+20 起差 ≥ 22 px）或位置模型错（T 错成 450 时 J+60 差 22 px）。
     expect.soft(cen, `J+${dt}：背景差分里应有圆盘（质量 > 0）`).not.toBeNull()
-    if (cen) expect.soft(Math.abs(cen.y - yPred), `J+${dt}：圆心应在模型位置 ${yPred.toFixed(1)}（继续下落，不在接盘线冻结），实测质心 ${cen.y.toFixed(1)}`).toBeLessThanOrEqual(0.5)
+    if (cen) expect.soft(Math.abs(cen.y - yPred), `J+${dt}：圆心应在模型位置 ${yPred.toFixed(1)}（继续下落，不在接盘线冻结），实测质心 ${cen.y.toFixed(1)}`).toBeLessThanOrEqual(CENTROID_TOL_PX)
     // α 与颜色：逐通道（参照差 ≥ 80 的通道）比例 = 1 − dt/250，±0.03（校准：α = 1 的判定前帧比例偏差实测 ≤ 0.016）；灰 0x555555 与连击色在比例上不同。
     ratio.forEach((q, c) => {
       if (refDiff[c]! < 80) return
@@ -370,7 +383,8 @@ test('D65 全种类：每个采样时刻，下落层 = 独立模型预测的集�
     for (const e of objs.falling) present.set(key(e.kind, e.timeMs, e.x), [...(present.get(key(e.kind, e.timeMs, e.x)) ?? []), e])
     const expectPresent = new Map<string, number>()
     for (const o of judged) {
-      const appear = o.time - Math.max(1, o.time - Math.max(0, o.time - 600)) // = max(0, time − 600)
+      // 存活起点 = S − L（L = 736.364，`ScrollingHitObjectContainer.cs:237-242`；旧值 max(0, S − 600)）：19h-a 把采样点前移了 136.364 ms，下面的集合预测随之重算。
+      const appear = lifetimeStart(o.time, FIXTURE_AR9.L)
       const k = key(o.kind, o.time, o.x)
       const isHit = o.judged && o.result === o.maxResult
       let should: boolean

@@ -20,7 +20,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { buildFixtureCatch19fAllKindsOsz, buildFixtureCatch19fFullOsk } from './helpers/catch19f-fixtures'
 import { clipAround, getStageBox, importOszAndStart, importSkinViaSettings, pauseOnce, readJudged, readObjects, saveJson, seekPaused, shoot, showOnlyLayers, type CatchObjectsSnapshot, type StageBox } from './helpers/catch19f-page'
-import { outerModel, type Kind } from './helpers/catch19f-argon'
+import { FIXTURE_AR9, outerModel, type Kind } from './helpers/catch19f-argon'
 
 test.use({ deviceScaleFactor: 1 })
 const DPR = 1
@@ -130,7 +130,7 @@ test('.osk 路径的外层旋转真的画出来了：果实倾斜 / 水滴自旋
   const want = (f: Falling, judged: Awaited<ReturnType<typeof readJudged>>, trackMs: number) => {
     const info = judged!.find((o) => o.time === f.timeMs)!
     const isHit = Boolean(info.judged) && info.result === info.maxResult
-    return { wantDeg: outerModel(f.kind as Kind, f.timeMs, trackMs, isHit).rotationDeg, trackMs }
+    return { wantDeg: outerModel(f.kind as Kind, f.timeMs, trackMs, isHit, FIXTURE_AR9.P).rotationDeg, trackMs }
   }
   /** 在 `times` 里依次取，直到收满 `max` 枚「几何上分得清对错」的物件。 */
   const collect = async (times: number[], kinds: string[], max: number): Promise<number> => {
