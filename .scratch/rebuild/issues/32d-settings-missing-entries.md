@@ -44,3 +44,9 @@
 - port 块：**42550**。
 - `src/settings/SettingsScreen.svelte` 与 `src/settings/schema.ts` 排在 32c 之后串行；与 37b（故事 444 的开关）、20b、43q 可能重叠，开工前确认。
 - 背景 dim/blur 的设置项归 **37b**，本票不重复（故事 441/442）。
+
+## 范围追加（2026-10-18，leader 审 22h 第一阶段时，DEBTS D209）
+
+- **首个物件增强可见**（官方 `OsuSetting.IncreaseFirstObjectVisibility`，默认 true，`osu.Game/Configuration/OsuConfigManager.cs:162`）：没有设置项。
+- 官方用它决定 osu! 与 taiko 在 HD 下第一个物件的表现（`osu.Game/Rulesets/Mods/ModWithVisibilityAdjustment.cs:76-85`）。
+- 22h 按默认值 true 实现（22h 票面「裁定（审第一阶段报告后）」第 3 条）。本票补设置键与设置页入口，分区照官方。
