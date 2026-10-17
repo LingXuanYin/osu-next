@@ -74,12 +74,28 @@ export interface JudgedState {
   judgedAtMs: number | null
   result: unknown
   maxResult: unknown
+  comboColourIndex: number
+  indexInBeatmap: number
+  hyperDashTarget: unknown
 }
 
 export async function readJudged(page: Page): Promise<JudgedState[] | null> {
   return page.evaluate(() => {
     const r = (window as unknown as { __owGameplayRuleset?: () => { objectStates: JudgedState[] } | null }).__owGameplayRuleset?.()
-    return r ? r.objectStates.map((o) => ({ kind: o.kind, time: o.time, x: o.x, judged: o.judged, judgedAtMs: o.judgedAtMs, result: o.result, maxResult: o.maxResult })) : null
+    return r
+      ? r.objectStates.map((o) => ({
+          kind: o.kind,
+          time: o.time,
+          x: o.x,
+          judged: o.judged,
+          judgedAtMs: o.judgedAtMs,
+          result: o.result,
+          maxResult: o.maxResult,
+          comboColourIndex: o.comboColourIndex,
+          indexInBeatmap: o.indexInBeatmap,
+          hyperDashTarget: o.hyperDashTarget,
+        }))
+      : null
   })
 }
 

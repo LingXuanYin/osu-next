@@ -1,6 +1,6 @@
 # 19h：catch 下落时长按 AR（TimeRange）与下落几何（追加票）
 
-**阻塞**：**19f**（同一文件 `src/modes/catch/CatchPlayfieldRenderer.ts`）。**22h** 的 catch 一段排在本票之后：Hidden 的淡出以 preempt 为基准。
+**阻塞**：~~**19f**~~（同一文件 `src/modes/catch/CatchPlayfieldRenderer.ts`；✅ 2026-10-17 已关，见 19f 票面「关票」）。**22h** 的 catch 一段排在本票之后：Hidden 的淡出以 preempt 为基准。
 **性质**：数值 parity，以及功能 parity（改 AR 的 mod 在 catch 里的可见效果）。**起因**：DEBTS **D197**（2026-10-16 leader 审 19f 第一阶段时登记；报告 [`19f-evidence/phase1-design.md`](../lane-reports-2026-10-01/19f-evidence/phase1-design.md) 列为未登记项）。
 
 ## 现象

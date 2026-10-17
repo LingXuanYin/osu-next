@@ -139,11 +139,12 @@ test('kindRadius：CS 越大半径越小（官方缩放公式是负相关，CS=1
 })
 
 // 39c 修复轮 5（核实报告第 4 轮复核第 3 条）：导入贴图路径的 `texturedKindSize` 与上面 `kindRadius`
-// 是两条独立公式（修复轮 4 起分家），droplet/tinyDroplet 在贴图路径里的 0.8 系数
+// 是两条独立公式（修复轮 4 起分家；19f-b 起渲染器不再用 `kindRadius` 画任何东西，它只剩给测试换算果实半径的导出），
+// droplet/tinyDroplet 在贴图路径里的 0.8 系数
 // （`LegacyDropletPiece.cs:16` `Scale = 0.8`，`texturedKindPieceScale`）此前完全没有单测覆盖——
 // 拔掉它（恒返回 1）单测和端到端都测不出来（核实报告 MC）。用同一张原生贴图对比 fruit/banana
-// （没有覆写 Scale，系数 1）与 droplet/tinyDroplet（系数 0.8），排除 `kindFallbackRadius`（回落
-// 路径专用）的干扰。
+// （没有覆写 Scale，系数 1）与 droplet/tinyDroplet（系数 0.8），排除 `kindFallbackRadius`（官方
+// `Default` 命名空间的基准半径，droplet 是 fruit 的 1/4）的干扰。
 test('texturedKindSize：droplet/tinyDroplet 的导入贴图显示尺寸带官方 0.8 系数（LegacyDropletPiece.cs:16 Scale=0.8），banana 与 fruit 相同', () => {
   const native = 100
   for (const cs of [0, 4, 10]) {

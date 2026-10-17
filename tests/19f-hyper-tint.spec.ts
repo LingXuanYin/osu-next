@@ -11,6 +11,12 @@
 //   * 打击爆炸：同刻「接盘层 + 爆炸层」减「只留接盘层」= 爆炸的加法贡献；在 faint 平台外圈三个探针上逐通道与自己的 Glow 模型
 //     （`sh_Masking.h` 复刻，颜色 = 物件色向白插值 0.2 后 × 接盘色，强度 = 系数 × 包络 1 − t/400）比较。
 //   * 掉落物件：只留掉落层减全隐藏的背景帧 ⇒ 圆盘色（除 α）与连击色逐通道比较，被染色会把通道压向 0。
+// 19f-b 订正（原值 → 新值 + 理由，仅 no-skin 配置）：19f-a 的 Argon 果实是实心圆盘，「圆盘中心像素 = 连击色 × 接盘色」；19f-b 起它是
+// 「中心白点（普通混合、不染 AccentColour）+ 三层加法 blob」。
+//   盘上：原值 圆盘中心 = 物件色 × 接盘色 → 新值 ① 中心白点 = 白 × 接盘色（接盘色本身）；② blob 高原采样点逐点对独立模型
+//         （Σ 层 α·(部件色 × 接盘色)·覆盖率，部件色 = 钩子里的 tint，物件色由 hitLighting 钩子独立给出并核对一致）。
+//   掉落：原值 圆盘色（除 α）= 物件色 → 新值 blob 高原采样点 = Σ 层 α·部件色·覆盖率·α_掉落（未被接盘色染：G、B 通道非零）。
+//   理由：中心像素现在是白点，不再携带物件色；物件色只在 blob 里，必须到 blob 高原上去量。.osk 配置不变。
 // 物件色（AccentColour）取自钩子 `__owCatchPlate().hitLighting[].comboColourTint`（19e 先例：颜色从钩子推、不写死；本仓的 hsl→rgb 与皮肤连击色
 // 经过 `ComposedSkin` 之后的字节值不是本文件能独立重算的），被测的是「物件色 × 接盘色」这一步乘法，不是连击色表。
 // 采样时刻：F1 判定（S1）后 150 ms——接盘在 hyperdash 且渐变已走完 99.99%，F2（3280）还没判定把它重置。
@@ -20,6 +26,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForNextRenderFrame } from './helpers/gameplayReady'
+import { blobLayersOf, pickPlateauSamples, rgb } from './helpers/catch19f-argon'
 import { buildFixtureCatch19fHyperOsz, buildFixtureCatch19fHyperOsk, HYPER, HYPER_OSK } from './helpers/catch19f-fixtures'
 import {
   clipAround,
@@ -195,7 +202,52 @@ for (const cfg of CONFIGS) {
       const centre = patchMean(shot.img, clip, DPR, x, y, 2)
       plateMeasured.push({ n, kind: e.kind, x, y, centre, consistent: shot.record.consistent })
       expect.soft(shot.record.consistent, `盘上 #${n} 截图应与读回一致（重拍 ${shot.record.retries} 次）`).toBe(true)
-      if (e.isHyperDashFruit && cfg.osk) {
+      if (!cfg.osk) {
+        // 19f-b：Argon 路径（见头注释订正）。① 中心白点 = 白 × 接盘色。
+        for (const c of [0, 1, 2]) {
+          expect.soft(Math.abs(centre[c]! - cfg.hyper[c]!), `盘上 #${n}(${e.kind}) 中心白点通道 ${c}：应为 白 × 接盘色 = ${JSON.stringify(cfg.hyper)}，实测 ${JSON.stringify(centre.map(Math.round))}`).toBeLessThanOrEqual(8)
+        }
+        // ② blob 高原：只留盘上层的帧减全隐藏的背景帧。
+        layersOk.push(await showOnlyLayers(page, []))
+        await waitForNextRenderFrame(page)
+        const bgShot = await shoot(page, testInfo, `hyper-${cfg.name}-plate-${n}-bg`, clip, DPR, [[x, y]])
+        layersOk.push(await showOnlyLayers(page, ['catch-plateStack']))
+        await waitForNextRenderFrame(page)
+        const partTints = e.parts.filter((p) => p.visible && p.id === 'large').map((p) => p.tint)
+        const accentPacked = (accentF1[0] << 16) | (accentF1[1] << 8) | accentF1[2]
+        expect.soft(partTints[0], '盘上果实大层 tint 应等于物件色（hitLighting 钩子独立给出）').toBe(accentPacked)
+        const samples = pickPlateauSamples({
+          layers: blobLayersOf(e.parts, hyperPacked),
+          centreX: x,
+          centreY: y,
+          pageScale: e.scale * e.scalerScale,
+          scalerRotationRad: e.scalerRotation,
+          containerAlpha: e.alpha,
+          clip,
+          dpr: DPR,
+          excludeRadiusPx: 8,
+          minDelta: 10,
+          max: 60,
+        })
+        let used = 0
+        let gbChecked = 0
+        const worst = { err: 0, at: '' }
+        for (const smp of samples) {
+          const bgPx = [0, 1, 2].map((c) => bgShot.img.pixels[(smp.j * bgShot.img.width + smp.i) * bgShot.img.channels + c]!)
+          const shotPx = [0, 1, 2].map((c) => shot.img.pixels[(smp.j * shot.img.width + smp.i) * shot.img.channels + c]!)
+          for (const c of [0, 1, 2]) {
+            if (bgPx[c]! + smp.delta[c]! > 245) continue // 饱和守卫
+            const err = Math.abs(shotPx[c]! - bgPx[c]! - smp.delta[c]!)
+            used++
+            if (c > 0) gbChecked++
+            if (err > worst.err) worst.err = err
+            expect.soft(err, `盘上 #${n} blob 采样 (${smp.i},${smp.j}) 通道 ${c}：预测增量 ${smp.delta[c]!.toFixed(1)}（部件色 × 接盘色 ${JSON.stringify(cfg.hyper)}），实测 ${(shotPx[c]! - bgPx[c]!).toFixed(1)}`).toBeLessThanOrEqual(5)
+          }
+        }
+        expect.soft(samples.length, `盘上 #${n}：应取到 blob 高原采样点`).toBeGreaterThanOrEqual(12)
+        expect.soft(gbChecked, `盘上 #${n}：G / B 通道（接盘色把它们压到 0）应被校验到`).toBeGreaterThanOrEqual(12)
+        plateMeasured.push({ n, blobSamples: samples.length, used, gbChecked, worstErr: worst.err, accent: rgb(accentPacked) })
+      } else if (e.isHyperDashFruit && cfg.osk) {
         // .osk 路径里 hyper 果实带一层加法光晕 sprite（官方 `LegacyCatchHitObjectPiece` 的 hyperSprite：HyperDashFruit ?? HyperDash，α 0.7，1.2 倍），
         // 它同样是接盘的后代、同样被乘接盘色：总和 = 底色 + 0.7 × (光晕色 × 接盘色)。未染色时 G 会被加到饱和（255），染色后 ≈ 173。
         const glow = mul(cfg.hyper, cfg.hyper).map((v) => 0.7 * v)
@@ -285,6 +337,41 @@ for (const cfg of CONFIGS) {
       await waitForNextRenderFrame(page)
       const shot = await shoot(page, testInfo, `hyper-${cfg.name}-dropped-${n}`, clip, DPR, [[x, y]])
       expect.soft(shot.record.consistent && bgShot.record.consistent, `掉落 #${n} 截图应与读回一致`).toBe(true)
+      if (!cfg.osk) {
+        // 19f-b：Argon 路径——blob 高原采样点逐点对独立模型（掉落层不被接盘色染：部件色 = 物件色本身，G / B 非零）。
+        const samples = pickPlateauSamples({
+          layers: blobLayersOf(e.parts),
+          centreX: x,
+          centreY: y,
+          pageScale: e.scale * e.scalerScale,
+          scalerRotationRad: e.scalerRotation,
+          containerAlpha: e.alpha,
+          clip,
+          dpr: DPR,
+          excludeRadiusPx: 8,
+          minDelta: 10,
+          max: 60,
+        })
+        let used = 0
+        let gbChecked = 0
+        let worstErr = 0
+        for (const smp of samples) {
+          const bgPx = [0, 1, 2].map((c) => bgShot.img.pixels[(smp.j * bgShot.img.width + smp.i) * bgShot.img.channels + c]!)
+          const shotPx = [0, 1, 2].map((c) => shot.img.pixels[(smp.j * shot.img.width + smp.i) * shot.img.channels + c]!)
+          for (const c of [0, 1, 2]) {
+            if (bgPx[c]! + smp.delta[c]! > 245) continue
+            const err = Math.abs(shotPx[c]! - bgPx[c]! - smp.delta[c]!)
+            used++
+            if (c > 0) gbChecked++
+            worstErr = Math.max(worstErr, err)
+            expect.soft(err, `掉落 #${n} blob 采样 (${smp.i},${smp.j}) 通道 ${c}：预测增量 ${smp.delta[c]!.toFixed(1)}（部件色 = 物件色 ${JSON.stringify(accentX)}，未被接盘色 ${JSON.stringify(cfg.hyper)} 染），实测 ${(shotPx[c]! - bgPx[c]!).toFixed(1)}`).toBeLessThanOrEqual(5)
+          }
+        }
+        expect.soft(samples.length, `掉落 #${n}：应取到 blob 高原采样点`).toBeGreaterThanOrEqual(12)
+        expect.soft(gbChecked, `掉落 #${n}：G / B 通道应被校验到（被接盘色染了会被压成 0）`).toBeGreaterThanOrEqual(12)
+        droppedMeasured.push({ n, hook: { alpha: e.alpha, scale: e.scale }, blobSamples: samples.length, used, gbChecked, worstErr })
+        continue
+      }
       const cen = centroid(shot.img, bgShot.img, clip, x, y, 40)
       expect.soft(cen, `掉落 #${n} 应在背景差分里可见`).not.toBeNull()
       if (!cen) continue

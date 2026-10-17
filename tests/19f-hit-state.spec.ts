@@ -99,12 +99,23 @@ test('D65 命中：判定瞬间果实从下落层消失（钩子不在列表里�
 
   const c = toPage(stage, HITMISS.hitX, 340)
   const clip = clipAround(c.x, c.y, 90, 80, stage)
-  // 圆盘探针：接盘线上方 25 / 40 px 处（在半径 ≈54.7 px 的圆盘内，在接盘白条与长线之外）。
+  // 圆盘探针（19f-b 订正，原值 → 新值）：
+  //   原值：接盘线上方 25 / 40 px、左右 ±30 px 处（回落圆盘覆盖整个果实）。
+  //   新值：判定前一帧由钩子读到的果实**中心**（真实 Pixi 位置）+ (0,0)、(±4,0)、(0,−4) px。
+  //   理由：Argon 果实 = 中心白点（20 个本地单位 ≈ 17 css px 直径的平台，恒白）+ 三层带镂空的 blob；±30 px 处落进 blob 的空隙
+  //   （实测 [44,22,21] 对背景 [9,9,11]，只差 35），原探针点是「回落圆盘处处实心」的产物。白点平台上的探针仍是正期望（白 255 对背景 ≈9），
+  //   判定后同一批探针回到背景的断言不变。blob 层的像素由 19f-argon-pixels.spec.ts 逐点对独立模型测。
+  await seekPaused(page, HITMISS.hitMs - 16)
+  const preHook = await readObjects(page)
+  const hFall = preHook?.falling.find((e) => e.timeMs === HITMISS.hitMs && e.x === HITMISS.hitX)
+  expect(hFall, '前提：判定前一帧 H 在下落层（钩子）').toBeTruthy()
+  const fx = stage.left + hFall!.canvasX
+  const fy = stage.top + hFall!.canvasY
   const discProbes: [number, number][] = [
-    [c.x, c.y - 25],
-    [c.x - 30, c.y - 25],
-    [c.x + 30, c.y - 25],
-    [c.x, c.y - 40],
+    [fx, fy],
+    [fx - 4, fy],
+    [fx + 4, fy],
+    [fx, fy - 4],
   ]
   const pillProbe: [number, number] = [c.x, c.y]
   const allProbes = [...discProbes, pillProbe]

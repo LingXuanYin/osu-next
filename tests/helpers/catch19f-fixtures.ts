@@ -78,14 +78,58 @@ export function buildFixtureCatch19fHitMissOsz(beatmapSetId: number, circleSize 
 /** 全种类夹具：漏接果实 + 竖直滑条（头果实 + droplet + tinyDroplet 全在 x=256 ⇒ 全接住）+ 转盘（香蕉，x 由随机数决定，接住 / 漏接都有）。 */
 export const ALLKINDS = { missMs: 1500, sliderMs: 2500, spinnerMs: 6200, spinnerEndMs: 6800, tailMs: 9000 } as const
 
-export function buildFixtureCatch19fAllKindsOsz(beatmapSetId: number): Buffer {
+export function buildFixtureCatch19fAllKindsOsz(beatmapSetId: number, circleSize = 4): Buffer {
   const lines = [
     fruitLine(10, ALLKINDS.missMs, true),
     `256,192,${ALLKINDS.sliderMs},6,0,L|256:50,1,420`,
     `256,192,${ALLKINDS.spinnerMs},12,0,${ALLKINDS.spinnerEndMs}`,
     fruitLine(256, ALLKINDS.tailMs, true),
   ]
-  return buildOsz('fixture-catch19f-allkinds', osuText(beatmapSetId, 4, '19f AllKinds', lines), 11000)
+  return buildOsz('fixture-catch19f-allkinds', osuText(beatmapSetId, circleSize, circleSize === 4 ? '19f AllKinds' : `19f AllKinds CS${circleSize}`, lines), 11000)
+}
+
+// ---------------------------------------------------------------------------
+// 19f-b：果实 / 水滴 / 香蕉的 Argon 外观与外层变换
+// ---------------------------------------------------------------------------
+
+/** 四个互相不重叠、全部漏接的果实（接盘不动，x=256；|x−256| ≥ 106 ⇒ 够不着）：各自新连击（连击色各不相同）、时刻各不相同（种子各不相同）。
+ *  t=2900 时四个都在下落、不重叠（x 间距 ≥ 100 谱面单位 ≈ 150 css px，大于果实直径 ≈ 110 css px）。 */
+export const LOOK = {
+  objects: [
+    { x: 30, timeMs: 3000 },
+    { x: 150, timeMs: 3030 },
+    { x: 380, timeMs: 3060 },
+    { x: 480, timeMs: 3090 },
+  ],
+  tailMs: 9000,
+} as const
+
+export function buildFixtureCatch19fLookOsz(beatmapSetId: number, circleSize = 4): Buffer {
+  const lines = [...LOOK.objects.map((o) => fruitLine(o.x, o.timeMs, true)), fruitLine(256, LOOK.tailMs, true)]
+  return buildOsz('fixture-catch19f-look', osuText(beatmapSetId, circleSize, `19f Look CS${circleSize}`, lines), 11000)
+}
+
+/** 外层变换夹具：漏接的滑条（x=60 竖直滑条 ⇒ 头果实 + droplet + tinyDroplet 全部够不着）+ 转盘香蕉（x 由随机数定，命中与漏接都有）+ 命中的果实。 */
+export const OUTER = { fruitMs: 1500, sliderMs: 2500, sliderEndMs: 5500, spinnerMs: 6200, spinnerEndMs: 6800, tailMs: 9000 } as const
+
+export function buildFixtureCatch19fOuterOsz(beatmapSetId: number, circleSize = 4): Buffer {
+  const lines = [
+    fruitLine(256, OUTER.fruitMs, true),
+    `60,192,${OUTER.sliderMs},6,0,L|60:50,1,420`,
+    `256,192,${OUTER.spinnerMs},12,0,${OUTER.spinnerEndMs}`,
+    fruitLine(256, OUTER.tailMs, true),
+  ]
+  return buildOsz('fixture-catch19f-outer', osuText(beatmapSetId, circleSize, `19f Outer CS${circleSize}`, lines), 11000)
+}
+
+/** draw call 夹具：同一局里先后有两段——稀疏段（三个果实 4000 / 4100 / 4200，x = 100 / 256 / 420，t=3800 三个都在下落、都未判定）与
+ *  香蕉雨段（6500 ms 的转盘 10000–16500 ⇒ 香蕉间隔 6500 / 2^7 ≈ 50.8 ms（官方 `BananaShower`：间隔减半到 ≤ 100 ms），下落 600 ms ⇒ 同时十来根，
+ *  t=13250 在中段）。垫场果实放在 19000。 */
+export const DRAWCALLS = { sparseMs: 3800, rainMs: 13250, tailMs: 19000 } as const
+
+export function buildFixtureCatch19fDrawCallsOsz(beatmapSetId: number, circleSize = 4): Buffer {
+  const lines = [fruitLine(100, 4000, true), fruitLine(256, 4100, true), fruitLine(420, 4200, true), `256,192,10000,12,0,16500`, fruitLine(256, DRAWCALLS.tailMs, true)]
+  return buildOsz('fixture-catch19f-drawcalls', osuText(beatmapSetId, circleSize, `19f DrawCalls CS${circleSize}`, lines), 21000)
 }
 
 // ---------------------------------------------------------------------------
@@ -168,6 +212,45 @@ export const HYPER_OSK = { combo: [0, 255, 0], hyperDash: [0, 128, 255] } as con
 
 export function buildFixtureCatch19fHyperOsk(): Buffer {
   const skinIni = `[General]\nName: 19f Hyper Skin Fixture\nAuthor: 19f\n\n[Colours]\nCombo1: ${HYPER_OSK.combo.join(',')}\n\n[CatchTheBeat]\nHyperDash: ${HYPER_OSK.hyperDash.join(',')}\n`
+  const white = solidPng(64, 64, [255, 255, 255])
+  return Buffer.from(
+    zipSync({
+      'skin.ini': new TextEncoder().encode(skinIni),
+      'fruit-pear.png': white,
+      'fruit-grapes.png': white,
+      'fruit-apple.png': white,
+      'fruit-orange.png': white,
+      'fruit-catcher-idle.png': solidPng(64, 32, [255, 255, 255]),
+    }),
+  )
+}
+
+/** 只有 [General] 的最小 skin.ini（换行用字符码拼，避免工具参数里的反斜杠被吃掉）。 */
+function skinIniText(name: string): string {
+  return ["[General]", "Name: " + name, "Author: 19f", ""].join(String.fromCharCode(10))
+}
+
+/** 全元素皮肤夹具：四种果实、水滴、香蕉贴图与接盘 idle 贴图全是纯白（导入后六种物件都走贴图路径）。 */
+export function buildFixtureCatch19fFullOsk(): Buffer {
+  const skinIni = skinIniText('19f Full Skin Fixture')
+  const white = solidPng(64, 64, [255, 255, 255])
+  return Buffer.from(
+    zipSync({
+      'skin.ini': new TextEncoder().encode(skinIni),
+      'fruit-pear.png': white,
+      'fruit-grapes.png': white,
+      'fruit-apple.png': white,
+      'fruit-orange.png': white,
+      'fruit-drop.png': white,
+      'fruit-bananas.png': white,
+      'fruit-catcher-idle.png': solidPng(64, 32, [255, 255, 255]),
+    }),
+  )
+}
+
+/** 部分皮肤夹具：只有果实贴图（水滴 / 香蕉没有）⇒ 果实走贴图，水滴与香蕉逐元素回落到 Argon。 */
+export function buildFixtureCatch19fFruitOnlyOsk(): Buffer {
+  const skinIni = skinIniText('19f Fruit-only Skin Fixture')
   const white = solidPng(64, 64, [255, 255, 255])
   return Buffer.from(
     zipSync({

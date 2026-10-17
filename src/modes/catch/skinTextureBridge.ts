@@ -13,15 +13,17 @@
 // 2) catch 的默认皮肤（`defaultSkin` 的 catalogue）目前**不提供**这些贴图条目。"不给 catch 加
 //    catalogue 覆盖"是本票已知的范围裁定——因为 `src/skin/**` 不在本票的文件所有权内。
 //    因此在没有导入外部 `.osk` 时，`getSkinTexture` 会**始终 reject**，这是预期行为而不是缺陷。
-//    ⇒ 调用方（`CatchPlayfieldRenderer.ts`）必须对每个纹理请求做 try/catch，失败时回退到既有的
-//    Graphics 绘制路径，**不得假设纹理一定能拿到**。
+//    ⇒ 调用方（`CatchPlayfieldRenderer.ts`）必须对每个纹理请求做 try/catch，失败时那个元素回落到
+//    Argon 外观（果实/水滴/香蕉经 `catchArgonRig.ts`，19f-b 起；接盘与残影经 `argonCatcherView.ts`，
+//    19f-a 起），**不得假设纹理一定能拿到**。
 // 3) **39c 修复轮 3 新增，修复轮 4 更正**：接盘四个元素名（idle/fail/kiai/ryuuta）额外支持
 //    `@2x` 缩放读取（`getSkinTextureScale`）与帧序列动画（`getSkinCatcherVisual`，官方
 //    `fruit-catcher-idle-0`/`-1`/... 这套命名，`LegacySkinExtensions.GetTextures`，
 //    `CatchPlayfieldRenderer.ts` 类头注释第 5 条）。**帧序列动画只在接盘元素上使用**——果实/
 //    香蕉/水滴没有官方帧序列。但 `@2x` 缩放读取（`getSkinTextureScale`）修复轮 3 的这句判断是
 //    错的：果实/香蕉/水滴导入贴图后的显示尺寸并不是恒等于 `OBJECT_RADIUS*CS缩放`（那只是
-//    **没有导入贴图时**的 Graphics 回落半径，见 `kindRadius` 头注释）——修复轮 4 起，导入贴图
+//    19f-b 之前**没有导入贴图时**的 `Graphics` 回落半径，该绘制已删除，见 `kindRadius` 头注释；
+//    现在无皮肤时画 Argon 外观，尺寸见 `argonPieces.ts`）——修复轮 4 起，导入贴图
 //    路径改按贴图自己的原生显示尺寸画（`texturedKindSize`，核实报告第 3 轮复核第 2 条推翻了
 //    修复轮 3 把贴图强行拉伸进固定盒子的做法），这条路径同样需要 `getSkinTextureScale` 做
 //    @2x 折算，只是不需要 `getSkinCatcherVisual` 那套帧序列探测。
@@ -80,7 +82,7 @@ export function getSkinTextureSync(elementName: string): Texture {
   return texture
 }
 
-/** catch 模式预加载/回退遍历用的元素名清单，与上面第 1 点的官方 legacy lookup key 一一对应。
+/** catch 模式预加载遍历用的元素名清单（缺哪个元素，那个元素就回落到 Argon 外观），与上面第 1 点的官方 legacy lookup key 一一对应。
  *  39c 修复轮 2：从 4 个扩到 12 个——四果实×(底色+overlay)、香蕉×(底色+overlay)、水滴×(底色+
  *  overlay)。每个元素各自独立 `try/catch`（`CatchPlayfieldRenderer.create()`），查不到的条目
  *  （overlay 尤其常见——很多真实皮肤只有底色没有 overlay）不影响其它条目。
@@ -123,7 +125,7 @@ export function getSkinTextureScale(elementName: string): number {
 
 /** 39c 修复轮 3：接盘专用的贴图解析——先探测帧序列（`fruit-catcher-idle-0`/`-1`/...），有就解码
  *  整组帧；没有帧序列再退到单张静态贴图（既有的 `getSkinTexture` 路径）；两条都没有则返回 `null`
- *  （调用方回落 `Graphics`，与既有 `getSkinTexture` reject 时的处理一致）。按 `elementName` 缓存，
+ *  （调用方画 Argon 接盘节点，与既有 `getSkinTexture` reject 时的处理一致）。按 `elementName` 缓存，
  *  `onSkinChanged` 时随其它缓存一起清空。 */
 export function getSkinCatcherVisual(elementName: string): Promise<CatcherVisual | null> {
   const cached = catcherVisualCache.get(elementName)

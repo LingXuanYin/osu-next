@@ -350,10 +350,12 @@ test('kindDisplaySizeX：droplet 与 tinyDroplet 都恰好是 kindRadius*2 的 4
   // 手算（CS=4，`csScaleNoFudge = 0.57`，本机不执行代码）：droplet `128*0.57 = 72.96` vs
   // `kindRadius*2 = 18.24` ⇒ 4×；tinyDroplet `64*0.57 = 36.48` vs `kindRadius*2 = 9.12` ⇒ 4×。
   // droplet 的「8」只在拿 **基准半径 16** 去比时才出现，不是拿 `kindRadius*2` 比。
+  // （19f-b 起 `kindRadius` 不参与绘制，也不参与碰撞与堆叠，只剩测试换算用的导出，见其头注释；这里拿它当
+  // "旧实现的碰撞半径"来对照，钉住 `kindDisplaySizeX` 不会退回 `kindRadius*2`。）
   const cs = 4
   assert.ok(Math.abs(kindDisplaySizeX('droplet', cs) - kindRadius('droplet', cs) * 2 * 4) < 1e-9)
   assert.ok(Math.abs(kindDisplaySizeX('tinyDroplet', cs) - kindRadius('tinyDroplet', cs) * 2 * 4) < 1e-9)
-  // fruit/banana 两路本来就一致（`kindFallbackRadius` 对它们返回 OBJECT_RADIUS），修复不改变它们。
+  // fruit/banana 两路本来就一致（`kindFallbackRadius`——官方 `Default` 命名空间的基准半径——对它们返回 OBJECT_RADIUS），修复不改变它们。
   for (const kind of ['fruit', 'banana'] as const) {
     assert.ok(Math.abs(kindDisplaySizeX(kind, cs) - kindRadius(kind, cs) * 2) < 1e-9, `${kind} 不该被本修复改变`)
   }
