@@ -6,8 +6,9 @@
 // `CreateSkills` 逻辑只在选中 FL 时才会被构造，见 `calculator.ts`）。
 // **Autopilot（×0.4，`Flashlight.cs:70-71`）已接（22c 号票，D114）**。FL 不在本仓 mod 面板上，
 // 产品永远走不到这一支，oracle 也没有 FL+AP 的作业——这一支只按官方源码移植，没有数值验收。
-// 另：官方 `calculateAdjustedDifficulty` 末尾还有 `difficulty *= 0.985 + Pow(max(0, OD), 2) / 4000`
-// （`Flashlight.cs:73`），本文件没有——同样因为 FL 不可达而没有验收手段，22c 报告里登记给 leader。
+// **D116（22h-1）已接**：官方 `calculateAdjustedDifficulty` 末尾的 `difficulty *= 0.985 + Pow(max(0, OD), 2) / 4000`
+// （`Flashlight.cs:73`）。位置与官方一致：在 AP 之后、累加进 strain 之前。它只作用于 osu! 的 FL 难度技能，不改显示难度（FL 不改 CS、AR、OD、HP）。
+// 面板上还没有 FL，产品走不到这一支；验证靠 `flashlight.test.mts` 的 OD 单测，以及 oracle 加入 FL 之后的行（22h-3）。
 
 import { pow } from '../../mathUtils.ts'
 import { StrainSkill } from '../../skillBase.ts'
@@ -42,6 +43,7 @@ export class Flashlight extends StrainSkill<OsuDifficultyHitObject> {
     this.currentStrain *= this.strainDecay(current.deltaTime)
     let difficulty = evaluateFlashlightDifficulty(current, this.modState, this.radius)
     if (this.hasMod('AP')) difficulty *= 0.4
+    difficulty *= 0.985 + pow(Math.max(0, current.overallDifficulty), 2) / 4000 // Flashlight.cs:73（D116）
     this.currentStrain += difficulty * skill_multiplier
 
     return this.currentStrain
