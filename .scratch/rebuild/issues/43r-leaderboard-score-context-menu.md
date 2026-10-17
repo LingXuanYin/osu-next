@@ -46,3 +46,7 @@
 ## 端口块
 
 **42160–42169** 归 43j（本轮先占用），本票取 **42020–42029**（`node tools/local/e2e.mjs 43r 42020 --gpu tests/<spec>`）。
+
+## 约定（2026-10-18，leader 审 43m 第一阶段时）
+
+右键菜单挂上以后，在触发区域的元素上打 `data-has-context-menu` 属性。官方在悬停链上有 `IHasContextMenu` 时不开始右键绝对滚动（`osu.Game/Graphics/Carousel/Carousel.ScrollContainer.cs:193-205`），43m-b 就用这个属性判定（43m 票面「裁定（审第一阶段报告后）」第 9 条）。
