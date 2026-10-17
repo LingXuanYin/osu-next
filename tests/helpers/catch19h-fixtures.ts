@@ -90,3 +90,25 @@ export function buildFixtureCatch19hFallOsz(beatmapSetId: number, approachRate: 
   ]
   return buildOsz('fixture-catch19h-fall', osuText(beatmapSetId, circleSize, approachRate, `19h Fall AR${approachRate}`, lines), c.audioMs)
 }
+
+/**
+ * 19h-b 的锚点 / 遮罩夹具（AR 9、CS 4）：三个漏接 / 接住的果实，各在自己的时刻单独出现在画面上（互相隔 600 ms、下落时长 600 ms，同屏最多一个）：
+ *   - 左：x = 0，S = 3000（画布上落在 playfield 左边界之外的那一侧：blob 向左伸出 playfield，验「遮罩不裁横向」）；
+ *   - 右：x = 512，S = 3600（同理，右边界之外）；
+ *   - 中：x = 256，S = 4200（静止的接盘在 x = 256，会接住它：盘上堆叠、打击发光，16:9 逐像素对照用）；
+ *   - 垫场：x = 256，S = 9000（防止 `isComplete()` 提前变真）。
+ * 夹具不发任何输入，接盘恒在 x = 256。
+ */
+export const ANCHOR19H = {
+  left: { x: 0, ms: 3000 },
+  right: { x: 512, ms: 3600 },
+  centre: { x: 256, ms: 4200 },
+  tailMs: 9000,
+  audioMs: 12000,
+} as const
+
+export function buildFixtureCatch19hAnchorOsz(beatmapSetId: number): Buffer {
+  const c = ANCHOR19H
+  const lines = [fruitLine(c.left.x, c.left.ms, true), fruitLine(c.right.x, c.right.ms, false), fruitLine(c.centre.x, c.centre.ms, false), fruitLine(256, c.tailMs, true)]
+  return buildOsz('fixture-catch19h-anchor', osuText(beatmapSetId, 4, 9, '19h Anchor', lines), c.audioMs)
+}

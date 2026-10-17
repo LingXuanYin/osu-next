@@ -58,9 +58,10 @@ type Rgb = [number, number, number]
 /** `catcherScale(CS) = 1 − 0.7·(CS − 5)/5`；CS4 ⇒ 1.14。`S = csScaleNoFudge = catcherScale / 2`。 */
 const catcherUnit = (cs: number): number => 1 - (0.7 * (cs - 5)) / 5
 
+// 19h-b：垂直锚点 76.8 → 115.2（官方 `CatchPlayfieldAdjustmentContainer.cs:55`：`768·((1 − 0.8)/4·3)`；原值 76.8 是把 playfield 居中算出来的）。
 function playfield(stage: StageBox): { scale: number; originX: number; originY: number } {
   const gameScale = Math.min(stage.width / 1024, stage.height / 768)
-  return { scale: 1.6 * gameScale, originX: (stage.width - 1024 * gameScale) / 2 + 102.4 * gameScale, originY: (stage.height - 768 * gameScale) / 2 + 76.8 * gameScale }
+  return { scale: 1.6 * gameScale, originX: (stage.width - 1024 * gameScale) / 2 + 102.4 * gameScale, originY: (stage.height - 768 * gameScale) / 2 + 115.2 * gameScale }
 }
 
 /** 逐通道相乘（官方祖先 `Colour` 乘法，Pixi 容器 tint 同语义）。 */

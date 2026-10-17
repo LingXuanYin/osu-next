@@ -48,9 +48,10 @@ const MISS_FADE = 250
 /** 官方 `CatchHitObject.OBJECT_RADIUS = 64`、`csScaleNoFudge(4) = (1 − 0.7·(4−5)/5)/2 = 0.57`（回落圆盘半径 = 64 · 0.57 个谱面单位）。 */
 const FRUIT_RADIUS_OSU = 64 * 0.57
 
+// 19h-b：垂直锚点 76.8 → 115.2（官方 `CatchPlayfieldAdjustmentContainer.cs:55`：`768·((1 − 0.8)/4·3)`；原值 76.8 是把 playfield 居中算出来的）。
 function playfield(stage: StageBox): { scale: number; originX: number; originY: number } {
   const gameScale = Math.min(stage.width / 1024, stage.height / 768)
-  return { scale: 1.6 * gameScale, originX: (stage.width - 1024 * gameScale) / 2 + 102.4 * gameScale, originY: (stage.height - 768 * gameScale) / 2 + 76.8 * gameScale }
+  return { scale: 1.6 * gameScale, originX: (stage.width - 1024 * gameScale) / 2 + 102.4 * gameScale, originY: (stage.height - 768 * gameScale) / 2 + 115.2 * gameScale }
 }
 
 /** 页面 CSS 坐标（含 stage 偏移）。 */
@@ -270,8 +271,11 @@ test('D65 漏接：判定瞬间起 250 ms 线性淡出，圆心照常继续下�
     expect.soft(f.record.consistent, `J+${dt}：截图应与读回一致（重拍 ${f.record.retries} 次）`).toBe(true)
     // 位置：质心 − 模型圆心 ≤ CENTROID_TOL_PX（19h-a 第二段由 0.5 改 1.0 px，理由与实测见常量处）。真正钉位置的是下面钩子的 canvasY（3 位小数）；质心是像素侧的粗对照，
     // 它要分得开的错误是「冻结在接盘线」（J+20 起差 ≥ 22 px）或位置模型错（T 错成 450 时 J+60 差 22 px）。
+    // 19h-b：圆盘下缘超出舞台底边（页面 y ≥ stage.height）时不量质心——被舞台裁掉一截的圆盘，质心天然偏向舞台内（19h-b 回归首跑 J+60：模型 684.7，圆盘下缘 739.4 > 720，实测 677.3，差 7.5 px）。
+    //   垂直锚点 76.8 → 115.2 把接盘线降了 36 px，J+60 的圆盘从原来的下缘 703 变成 739；J+0 / 20 / 40 的下缘 673 / 695 / 717 都还在舞台内，照量。J+60 的位置仍由钩子 canvasY 钉到 3 位小数。
     expect.soft(cen, `J+${dt}：背景差分里应有圆盘（质量 > 0）`).not.toBeNull()
-    if (cen) expect.soft(Math.abs(cen.y - yPred), `J+${dt}：圆心应在模型位置 ${yPred.toFixed(1)}（继续下落，不在接盘线冻结），实测质心 ${cen.y.toFixed(1)}`).toBeLessThanOrEqual(CENTROID_TOL_PX)
+    const discInsideStage = yPred + r <= stage.top + stage.height
+    if (cen && discInsideStage) expect.soft(Math.abs(cen.y - yPred), `J+${dt}：圆心应在模型位置 ${yPred.toFixed(1)}（继续下落，不在接盘线冻结），实测质心 ${cen.y.toFixed(1)}`).toBeLessThanOrEqual(CENTROID_TOL_PX)
     // α 与颜色：逐通道（参照差 ≥ 80 的通道）比例 = 1 − dt/250，±0.03（校准：α = 1 的判定前帧比例偏差实测 ≤ 0.016）；灰 0x555555 与连击色在比例上不同。
     ratio.forEach((q, c) => {
       if (refDiff[c]! < 80) return

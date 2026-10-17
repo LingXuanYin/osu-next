@@ -393,6 +393,8 @@ test('香蕉光晕线：在屏幕上水平（光晕组反向旋转）、长度�
   //   离线核过（`.scratch/rebuild/lane-reports-2026-10-01/19h-evidence/19h-a/flare-frames-sim.script.txt`，输出在同目录 `flare-frames-sim-*.log.txt`；stage 按 1280×720，
   //   复刻 measureFlare 的排除逻辑；同一份模拟器对旧帧的复算 = 旧 evidence 里的有效行数：帧 A 7、帧 B 8，且排除原因都吻合）：候选 S = 6200 / 6575 / 6650 / 6800 的有效行数
   //   5 / 8 / 4 / 4；选 S = 6575，帧 B 有效 6。stage 的真实尺寸与 HUD 的真实矩形没有在浏览器里量过——第二段首次运行要核对。
+  //   19h-b：垂直锚点 76.8 → 115.2 后，上面写的「页面 y ≈ 32.6 / 67.3」是旧锚点下的值，现在都再 +36 px（16:9：108 + 1.5·Y ⇒ 68.6 / 103.3）；Y 与窗口值只由时间决定，不随锚点变，所以帧不用重选。
+  //   终版浏览器实测（`19h-evidence/19h-b/seg/argon-pixels-final-flare-pixels.json`）：帧 A 有效行 7、最大残差 1.26，帧 B 有效行 8、最大残差 0.83（minValid 4、residual 8），两帧「截图与页内读回一致」都是 true。
   const A_AFTER_START_MS = 16
   const B_AFTER_START_MS = 47.5
   /** 光晕窗口起点（窗口 = 1 的最后一刻）：S − L + 0.3·L。 */

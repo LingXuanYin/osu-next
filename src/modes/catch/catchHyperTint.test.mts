@@ -65,11 +65,12 @@ test('sRGB 分段点两侧各取一点（独立算式）：srgbToLinear 在 0.04
   assert.ok(Math.abs(linearToSrgb(0.003) - 12.92 * 0.003) < 1e-14)
 })
 
-test('computeTransform / toCanvas：1920×1080 → 2.25 / (384, 108)；1280×720 → 1.5；800×600 → 1.25', () => {
+test('computeTransform / toCanvas：1920×1080 → 2.25 / (384, 162)；1280×720 → 1.5；800×600 → 1.25', () => {
+  // 19h-b：垂直锚点 76.8 → 115.2（官方 `CatchPlayfieldAdjustmentContainer.cs:55`），1920×1080：gameScale = 1.40625，originY = 0 + 115.2·1.40625 = 162（旧值 108）。
   const t = computeTransform(1920, 1080)
   assert.equal(t.scale, 2.25)
   assert.equal(t.originX, 384)
-  assert.ok(Math.abs(t.originY - 108) < 1e-9)
+  assert.ok(Math.abs(t.originY - 162) < 1e-9)
   assert.equal(computeTransform(1280, 720).scale, 1.5)
   assert.equal(computeTransform(800, 600).scale, 1.25)
   assert.deepEqual(toCanvas({ originX: 10, originY: 20, scale: 2 }, 3, 4), { x: 16, y: 28 })
@@ -100,18 +101,18 @@ test('lerpColourLinear 逐通道四舍五入（独立算式 + 手算字面量）
   assert.equal(lerpColourLinear(from, to, 0.5), 0xb1b1b1)
 })
 
-test('computeTransform 在上下留黑 / 左右留黑的画布上：1000×1000 → (100, 200)、1.5625；1600×600 → (480, 60)、1.25（手算）', () => {
+test('computeTransform 在上下留黑 / 左右留黑的画布上：1000×1000 → (100, 237.5)、1.5625；1600×600 → (480, 90)、1.25（手算）', () => {
   // 1000×1000：gameScale = 1000/1024，scale = 1.6·gameScale = 1.5625；gameOffsetX = 0，gameOffsetY = (1000 − 768·gameScale)/2 = 125；
-  // originX = 0 + 102.4·gameScale = 100，originY = 125 + 76.8·gameScale = 200。
+  // originX = 0 + 102.4·gameScale = 100，originY = 125 + 115.2·gameScale = 237.5（19h-b：旧值 200，锚点 76.8 → 115.2）。
   const a = computeTransform(1000, 1000)
   assert.ok(Math.abs(a.scale - 1.5625) < 1e-9)
   assert.ok(Math.abs(a.originX - 100) < 1e-9)
-  assert.ok(Math.abs(a.originY - 200) < 1e-9)
-  // 1600×600：gameScale = 600/768 = 0.78125，scale = 1.25；gameOffsetX = (1600 − 800)/2 = 400，gameOffsetY = 0；originX = 400 + 80 = 480，originY = 60。
+  assert.ok(Math.abs(a.originY - 237.5) < 1e-9)
+  // 1600×600：gameScale = 600/768 = 0.78125，scale = 1.25；gameOffsetX = (1600 − 800)/2 = 400，gameOffsetY = 0；originX = 400 + 80 = 480，originY = 115.2·0.78125 = 90（旧值 60）。
   const b = computeTransform(1600, 600)
   assert.ok(Math.abs(b.scale - 1.25) < 1e-9)
   assert.ok(Math.abs(b.originX - 480) < 1e-9)
-  assert.ok(Math.abs(b.originY - 60) < 1e-9)
+  assert.ok(Math.abs(b.originY - 90) < 1e-9)
 })
 
 test('edgeGlowFactor 关于盒心上下左右对称（负 y、负 x 与正的取值相同；点取在盒内外都有非平凡系数处）', () => {

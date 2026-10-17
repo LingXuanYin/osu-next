@@ -9,7 +9,7 @@
 //     `bananaFlareWindow`、`outerModel`，只从官方公式写出），**不 import `catchFall.ts` / 渲染器 / `argonPieces.ts` / `catchOuterTransform.ts`**；
 //   * 读的是钩子 `__owCatchObjects()` 里的真实 Pixi 状态（`falling[].canvasY` 读自 `ObjectVisual.container.position`，`alpha`、`scalerRotation`、`parts[].alpha`、
 //     `parts[].rotation` 同理），预测用钩子回报的 `trackTimeMs`，不用请求的 t；`snap.fall`（渲染器本帧读到的模型）只当诊断记录，**不当预测值**；
-//   * 位置容差 1e-3 css px（同 `19f-hit-state.spec.ts`）。位置的像素 → 谱面单位换算沿用 `playfield()`（垂直锚点 76.8，19h-b 会改成 115.2，改 `PLAYFIELD_ORIGIN_Y_UNITS` 一处）。
+//   * 位置容差 1e-3 css px（同 `19f-hit-state.spec.ts`）。位置的像素 → 谱面单位换算沿用 `playfield()`（垂直锚点 115.2，19h-b 由 76.8 改来，`PLAYFIELD_ORIGIN_Y_UNITS` 一处）。
 //
 // 每张图读什么（A = 主读数物件 S = 5000，x = 30，漏接；E = 早物件 S = 500，x = 60，漏接）：
 //   读数 1  存活边界：S − L ± 25 时 A 不在 / 在 `falling`，在时的 Y；
@@ -39,8 +39,8 @@ const POS_TOL = 1e-3
 /** 请求的 t 与钩子回报的 `trackTimeMs` 允许的最大差（ms）：超过它说明 seek 没落在请求的位置，这条读数不是它声称的那一个。 */
 const SEEK_TOL_MS = 2
 
-/** 垂直锚点（1024×768 基准下，playfield 原点相对基准画布顶边的位置，谱面单位 → 基准像素）：本仓现为 `(768 − 614.4)/2 = 76.8`；官方 `CatchPlayfieldAdjustmentContainer.cs:55` 是 115.2（19h-b 要改）。 */
-const PLAYFIELD_ORIGIN_Y_UNITS = 76.8
+/** 垂直锚点（1024×768 基准下，playfield 原点相对基准画布顶边的位置，谱面单位 → 基准像素）：官方 `CatchPlayfieldAdjustmentContainer.cs:55` 的 `768·((1 − 0.8)/4·3)` = 115.2（19h-b；此前本仓是居中算出的 76.8）。 */
+const PLAYFIELD_ORIGIN_Y_UNITS = 115.2
 
 function playfield(stage: StageBox): { scale: number; originY: number } {
   const gameScale = Math.min(stage.width / 1024, stage.height / 768)
