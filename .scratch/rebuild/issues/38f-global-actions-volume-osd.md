@@ -70,3 +70,9 @@
 ### 补充（2026-10-16，leader 关 43l 时）
 
 上一节说的函数已经落地：`src/screens/textBoxKeys.ts` 的 `focusedControlHandlesKey(target, textKeyEventOf(e))`。调用样例是 `src/App.svelte` 的 `handleGlobalKeydown`。规则与官方出处写在该文件的头注释里。
+
+## 范围追加（2026-10-18，leader 审 16b 第一阶段时，DEBTS D212）
+
+- **过渡屏上的滚轮调音量**：官方加载页挂了 `GlobalScrollAdjustsVolume`（`osu.Game/Screens/Play/PlayerLoader.cs:212`），滚轮改主音量并出 OSD。
+- 16b 的过渡屏不带这一项（它的 `AllowGlobalTrackControl => false` 只管音轨选择，不管音量）。本票做完滚轮与 OSD 之后接进过渡屏，**注意与选歌页的同一手势不要冲突**：过渡屏期间选歌页已卸载。
+- 16b 的裁定表把这行记为 38f（16b 票面「裁定（审第一阶段报告后）」第 10 条）。

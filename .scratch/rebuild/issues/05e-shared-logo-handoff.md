@@ -1,0 +1,33 @@
+# 05e：跨屏共享的 logo：主菜单 → 选歌页 → 过渡屏的交接（追加票）
+
+**阻塞**：**16b**（过渡屏与它标题上方的 logo 占位由它建）。改动落在 `App.svelte`（共享 logo 层）、`src/screens/menu/`（主菜单 logo）、`SongSelect.svelte`（页脚 logo 占位，选歌页串行链共用文件）与 `src/screens/loader/PlayerLoader.svelte`，开工时与持有这些文件的票串行。
+**性质**：观感 parity。**起因**：DEBTS **D214**（2026-10-18 leader 审 16b 第一阶段时登记，见 16b 票面「裁定（审第一阶段报告后）」R10）。
+
+## 现象
+
+- **官方**（`pinned-b11b274d`）：
+  - logo 是游戏里**同一个** `OsuLogo` 元素，由当前屏幕通过 `LogoArriving`、`LogoSuspending`、`LogoExiting` 接管（`osu.Game/Screens/OsuScreen.cs:270-312`）。
+  - 主菜单：`osu.Game/Screens/Menu/MainMenu.cs:278,341,353`。
+  - 选歌页：页脚跟踪 logo，进场 400 ms OutQuint 移过去（`osu.Game/Screens/Select/SongSelect.cs:768-812`）。
+  - 过渡屏：移到屏心（300 ms OutQuint）、缩到 0.15、淡入 350 ms，250 ms 后用 500 ms InOutExpo 跟踪到标题上方的占位（`osu.Game/Screens/Play/PlayerLoader.cs:452-477`；占位见 `BeatmapMetadataDisplay.cs:111-115`）。
+- **本仓**：
+  - 每屏各画自己的 logo：主菜单的 `src/screens/menu/MenuLogo.svelte`、选歌页的 `ss-logo-facade`（`SongSelect.svelte`，位置偏离见 D52）、16b 过渡屏上的静态 logo。
+  - 屏幕切换时 logo 瞬间换成另一个，没有移动与缩放的交接。
+
+## 要建什么
+
+1. **第一阶段只读设计**：
+   - 规则表：每个屏幕的三个钩子在做什么（位置、缩放、淡入淡出、时长、缓动、延迟），以及前后两屏的交接顺序；
+   - 本仓三个 logo 的现状地图；
+   - 共享 logo 层的方案：放在 `App.svelte`，各屏只提供占位的位置与尺寸；
+   - 既有 spec 的影响面：所有点 logo、读 logo 位置或像素的 spec。
+   - leader 审过再实现。
+2. **实现**：一个共享 logo，三个屏幕的交接都照规则表。点击与悬停的行为照各屏现状不变（选歌页点击开局、过渡屏悬停视同就绪）。
+
+## 验收
+
+1. 规则表逐条带出处。
+2. 端到端：主菜单 → 选歌页、选歌页 → 过渡屏两次交接，按可注入时钟读 logo 的位置与缩放，关键帧与规则表一致；拔线必须红。
+3. 回归：所有点 logo 或读 logo 的既有 spec（开工时 grep `song-select-logo`、`menu-logo`）。
+4. 视觉循环至少 3 轮：两次交接的中间帧。
+5. `npm run check` 退出 0。
