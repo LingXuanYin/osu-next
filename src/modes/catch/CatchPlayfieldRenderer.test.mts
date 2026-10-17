@@ -20,7 +20,19 @@ import {
   catcherFrameLengthMs,
   catcherFrameIndex,
   hyperDashCatcherTint,
+  fallPositionY,
+  computeTransform,
+  toCanvas,
+  edgeGlowFactor,
+  edgeGlowExtent,
+  bakeGlowAlpha,
+  SPAWN_Y,
+  CATCHER_LINE_Y,
 } from './CatchPlayfieldRenderer.ts'
+import * as catchFall from './catchFall.ts'
+import * as catchTransform from './catchTransform.ts'
+import * as catchGlow from './catchGlow.ts'
+import * as catchHyperTint from './catchHyperTint.ts'
 import { nextInt } from './statelessRng.ts'
 import { csScaleNoFudge } from './geometry.ts'
 import type { CatcherVisual } from './skinTextureBridge.ts'
@@ -33,7 +45,7 @@ import type { CatcherVisual } from './skinTextureBridge.ts'
 
 test('texturedKindColour(banana, ...) 恒落在官方固定三色表里，且按 timeMs（=RandomSeed）确定性选色，不随 comboColourIndex 变', () => {
   for (const timeMs of [0, 1, 1000, 1337, 8000, 12000.7, -50]) {
-    const colour = texturedKindColour('banana', 0, false, false, timeMs)
+    const colour = texturedKindColour('banana', 0, timeMs)
     assert.ok(
       (BANANA_COLOURS as readonly number[]).includes(colour),
       `timeMs=${timeMs} 的香蕉贴图 tint 应该落在 ${JSON.stringify(BANANA_COLOURS)} 里，实际 0x${colour.toString(16)}`,
@@ -43,7 +55,7 @@ test('texturedKindColour(banana, ...) 恒落在官方固定三色表里，且按
     const expectedColour = BANANA_COLOURS[nextInt(BANANA_COLOURS.length, Math.trunc(timeMs))]!
     assert.strictEqual(colour, expectedColour, `timeMs=${timeMs}：应该等于 nextInt(3, Math.trunc(timeMs)) 选出的颜色`)
     // comboColourIndex 不同、timeMs 相同 ⇒ 颜色必须相同（回归锁：不能退回 comboColourIndex 近似）。
-    const withDifferentCombo = texturedKindColour('banana', 7, false, false, timeMs)
+    const withDifferentCombo = texturedKindColour('banana', 7, timeMs)
     assert.strictEqual(withDifferentCombo, colour, `timeMs=${timeMs}：改变 comboColourIndex 不应该影响香蕉颜色`)
     // 与连击色 tint 正交（同 39b/39c 既有断言纪律）。
     assert.notStrictEqual(colour, comboColourTint(0), `timeMs=${timeMs}：香蕉贴图 tint 不应该等于谱面连击色 tint（Banana.cs 覆盖了 GetComboColour）`)
@@ -52,20 +64,24 @@ test('texturedKindColour(banana, ...) 恒落在官方固定三色表里，且按
 
 test('texturedKindColour(banana, ...) 不同 timeMs 至少产出两种不同颜色（不是恒定单值，证明真的在按种子变化）', () => {
   const colours = new Set<number>()
-  for (let timeMs = 0; timeMs < 50; timeMs++) colours.add(texturedKindColour('banana', 0, false, false, timeMs))
+  for (let timeMs = 0; timeMs < 50; timeMs++) colours.add(texturedKindColour('banana', 0, timeMs))
   assert.ok(colours.size > 1, `50 个连续 timeMs 应该覆盖不止一种颜色，实际只有 ${colours.size} 种：${JSON.stringify([...colours])}`)
 })
 
-test('texturedKindColour(banana, judged&&isMiss) 走既有的 miss 灰色，不受固定色表影响', () => {
-  const colour = texturedKindColour('banana', 0, true, true, 1234)
-  assert.strictEqual(colour, 0x555555)
+// 19f-a（D65）：旧断言「香蕉 miss 恒为灰 0x555555」作废（旧值 0x555555 → 新值 = 同一个 `nextInt(3, 种子)` 选出的香蕉色）。
+// 理由：官方 catch 没有任何漏接变色（`DrawableCatchHitObject.UpdateHitStateTransforms` 的 Miss 只有 FadeOut）。
+// `texturedKindColour` 已不再接收 `judged`/`isMiss`——颜色在判定前后是同一个值是由签名保证的，这里钉的是「值本身仍是种子选色」。
+test('texturedKindColour(banana) 漏接前后同色：就是 nextInt(3, 种子) 选出的香蕉色，不再有 0x555555（D65）', () => {
+  const colour = texturedKindColour('banana', 0, 1234)
+  assert.notStrictEqual(colour, 0x555555)
+  assert.strictEqual(colour, BANANA_COLOURS[nextInt(BANANA_COLOURS.length, 1234)]!)
 })
 
 test('texturedKindColour(fruit/droplet, ...) 仍然直接用连击色 tint（与 banana 分支互不影响，timeMs 不影响非 banana 分支）', () => {
   for (const kind of ['fruit', 'droplet', 'tinyDroplet'] as const) {
     for (let comboColourIndex = 0; comboColourIndex < 4; comboColourIndex++) {
       assert.strictEqual(
-        texturedKindColour(kind, comboColourIndex, false, false, 9999),
+        texturedKindColour(kind, comboColourIndex, 9999),
         comboColourTint(comboColourIndex),
         `kind=${kind} comboColourIndex=${comboColourIndex} 应该直接用连击色 tint`,
       )
@@ -280,4 +296,18 @@ test('hyperDashCatcherTint：链式场景——新一段渐变从传入的中途
   // fraction=0.4951 时线性空间插值：G 应该落在纯白(255)与目标(140)之间偏中段——不追求精确到字节
   // （精确值已经由上一条用例的 40ms/90ms 断言锁死插值公式本身），这里只需要证明"链式起点不是端点"。
   assert.ok(g > 150 && g < 230, `G 通道应该落在白(255)与目标(140)之间的中段，不该是任一端点，实际 ${g}`)
+})
+
+// 19f-a：渲染器 import 并 re-export 抽出的纯函数模块——渲染器里不再有第二份定义。
+// 这里钉「同一个函数对象」：渲染器若又长出一份自己的拷贝（与模块各改各的），这条会红。
+test('19f-a：渲染器导出的下落 / 换算 / 染色 / 发光函数就是抽出模块里的同一个函数（没有第二份定义）', () => {
+  assert.strictEqual(fallPositionY, catchFall.catchFallY)
+  assert.strictEqual(SPAWN_Y, catchFall.SPAWN_Y)
+  assert.strictEqual(CATCHER_LINE_Y, catchFall.CATCHER_LINE_Y)
+  assert.strictEqual(computeTransform, catchTransform.computeTransform)
+  assert.strictEqual(toCanvas, catchTransform.toCanvas)
+  assert.strictEqual(edgeGlowFactor, catchGlow.edgeGlowFactor)
+  assert.strictEqual(edgeGlowExtent, catchGlow.edgeGlowExtent)
+  assert.strictEqual(bakeGlowAlpha, catchGlow.bakeGlowAlpha)
+  assert.strictEqual(hyperDashCatcherTint, catchHyperTint.hyperDashCatcherTint)
 })

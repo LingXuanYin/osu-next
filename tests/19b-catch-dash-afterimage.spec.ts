@@ -778,8 +778,11 @@ test('19b 收尾轮：回落矩形 afterimage 高度随 scaleMultiplier 整体�
   const transform = computeTransform(stageBox.width, stageBox.height)
   const predictedScaleMultiplier = afterImageScaleMultiplier(elapsed)
   const predictedAlpha = afterImageAlpha(elapsed)
-  const predictedHeightPx = 12 * transform.scale * predictedScaleMultiplier
-  const baselineHeightPx = 12 * transform.scale // M12 变异后应该测到的高度（恒不随 scaleMultiplier 变化）
+  // 19f-a：没有导入皮肤时残影画的是 Argon 接盘（`ArgonCatcher.cs`：板条高 10 本地单位，1 本地单位 = catcherScale(CS) × transform.scale 页面 px，
+  // CS4 的 catcherScale = 1 − 0.7·(4 − 5)/5 = 1.14——这里独立写出，不 import 渲染器的换算）。此前是回落矩形，高度 12·transform.scale（与 CS 无关）。
+  const argonUnitPx = (1 - (0.7 * (4 - 5)) / 5) * transform.scale
+  const predictedHeightPx = 10 * argonUnitPx * predictedScaleMultiplier
+  const baselineHeightPx = 10 * argonUnitPx // M12 变异后应该测到的高度（恒不随 scaleMultiplier 变化）
 
   const offsetY = afterImageOffsetY(elapsed)
   const centre = toCanvas(transform, afterImageEntry!.x, CATCHER_LINE_Y + offsetY)
@@ -796,9 +799,18 @@ test('19b 收尾轮：回落矩形 afterimage 高度随 scaleMultiplier 整体�
   const plateHalfWidthPx = (catchWidthHalfForRender! / ALLOWED_CATCH_RANGE) * transform.scale * predictedScaleMultiplier
   const bgOffsetPx = Math.ceil(plateHalfWidthPx) + 20
 
+  // 19f-a：Argon 接盘自带两条 α0.25 的长线（`ArgonCatcher.cs` 的 `Box`，宽 20 倍 body、向左右一直延伸），接盘线附近的几行因此被接盘本体的长线染亮
+  // （实测第一版红：同一列 dy=+7..+10 行的 G/B 被抬高约 61，覆盖高度 20.07 vs 预测 18.23）。接盘本体不是被测对象，用 19f-a 新增的写入型钩子
+  // `__owCatchLayerVisible` 把接盘层藏起来再截图（残影在另一层 `catch-trails`，不受影响）。
+  const catcherHidden = await page.evaluate(() => (window as unknown as { __owCatchLayerVisible?: (label: string, visible: boolean) => boolean }).__owCatchLayerVisible?.('catch-catcher', false) ?? false)
+  expect(catcherHidden, '钩子 __owCatchLayerVisible 应存在并能隐藏接盘层').toBe(true)
+  await waitForNextRenderFrame(page)
   const png = await page.screenshot()
   test.info().attach('afterimage-height.png', { body: png, contentType: 'image/png' })
-  const bgPixel = await decodeAndSample(png, centreCanvasX + bgOffsetPx, Math.round(centreCanvasY))
+  // 19f-a：Argon 接盘在接盘线上下 ±0.9 本地单位处还有两条 α0.25 的长线（`ArgonCatcher.cs` 的 `Box`，向外一直延伸），背景取样点若落在中心行上
+  // 会把长线的加法贡献记成「背景」，使每行覆盖率少 0.25。所以背景改取板条上沿之外 3 px 的那一行（长线只有 ±0.9·k 厚，板条半高 5·k，上沿以外无任何残影部件）。
+  const bgRowOffsetPx = Math.ceil(5 * argonUnitPx * predictedScaleMultiplier) + 3
+  const bgPixel = await decodeAndSample(png, centreCanvasX + bgOffsetPx, Math.round(centreCanvasY) - bgRowOffsetPx)
 
   const maxHalfSpan = 20
   let totalCoverage = 0
