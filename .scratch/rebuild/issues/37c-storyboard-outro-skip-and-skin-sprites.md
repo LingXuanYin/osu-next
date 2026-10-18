@@ -43,3 +43,7 @@
 - 规则表核实官方故事板采样的取样时刻（`StoryboardSample.cs:36`、`DrawableStoryboardSample.cs:13`、`SkinnableSound.cs`）。
 - 端到端：用一份在开局 1 秒内有采样的合成故事板，断言该采样的 `decodeAudioData` 在起播前完成；拔掉预热必须红。
 - 关票时核销 D177。
+
+## 范围订正（2026-10-18，leader 审 16c 第一阶段时）
+
+跳过按钮的组件由 16c 第四段先建（游玩开头的跳过前奏，官方 `Player.cs:510` 的 `SkipIntroOverlay`，与尾声的 `skipOutroOverlay`（`:514`）是同一个类 `SkipOverlay`）。本票的尾声跳过复用那个组件，只补尾声的出现条件与 `skipOutroRequested` 的触发，不另写一份按钮。见 16c 票面「裁定」第 7 条。
