@@ -12,3 +12,4 @@
 - A-seg1-report.md：设计评审 A 段第一段。只读源码与官方对照、写截图脚本并离屏自检；评分在第二段看图后出。
 - B-seg2-report.md：渲染态扫描 B 段。本机检测器不支持 `--cdp`，改用 live-server 注入 detect.js；11 屏 × 2 视口，73 条命中，逐条分了真阳性与误报。原始 JSON 与 44 张现场截图留在 `.tmp/46-b/`、`.tmp/46-b-shots/`，没有入库。
 - 分拣与落点见 issues/46-uiux-impeccable-audit.md「三份评估与分拣」。
+- B-raw/：B 段的原始输出（46 票验收第 1 条）。`detect/` 是 11 屏 × 2 视口的渲染态结果（`window.impeccableDetectAsync()` 的原样输出，按元素分组）、`index.json` 是每屏汇总、`static-svelte.json` 是 29 个 `.svelte` 的静态扫描；`detect-cdp-failed/` 留了 `--cdp` 跑不通的现场（`Warning: cannot access 9333`）；`agg.json` 是按元素展开后的汇总；两个脚本改名 `.mjs.txt` 存档，`run2.log.txt` 是第二次跑的日志。
