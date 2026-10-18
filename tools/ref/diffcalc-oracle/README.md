@@ -31,6 +31,16 @@ node tools/ref/diffcalc-oracle/run.mjs --no-copy    # 产出只留在 .tmp/diffc
 node tools/ref/diffcalc-oracle/run.mjs --calibrate-only
 ```
 
+诊断（`22h-3b` 加，不改变 `run.mjs` 的任何行为；要现成的编译产物，先跑一次 `run.mjs` 或 `run.mjs --no-copy`）：
+
+```
+dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose-osu \
+  --osu-root .tmp/diffcalc-oracle/osu-b11b274d --repo-root . --commit <sha> --tag pinned-b11b274d --sdk <ver> \
+  --fixture src/difficulty/osu/fixtures/diffcalc-test.osu --mods FL --out .tmp/<你的槽位>/official-fl.jsonl
+```
+
+逐物件一行 JSON（评估器的每一步中间量）+ 一行 summary（技能持有的 `totalObjects`、strain 峰值、星级组合的各项输入）。
+
 `run.mjs` 做的事，按顺序：
 
 1. `git -C $OW_REF_ROOT/osu archive pinned-b11b274d` 导出到 `.tmp/diffcalc-oracle/osu-b11b274d/`（已导出过且 `.exported-from` 标记的提交一致就复用）。
@@ -118,7 +128,8 @@ mod 记录：`{"acronym": "DT", "settings": {…}}`，`settings` 是该 mod **�
 | `DiffcalcOracle.csproj` | 控制台程序；`ProjectReference` 指向导出树里的四个官方 ruleset 项目（路径由 `-p:OsuRoot` 传入）。 |
 | `Directory.Build.props` | 把本工具自己的 `obj/`、`bin/` 放到 `.tmp/diffcalc-oracle/build/`，不污染仓库。 |
 | `nuget.config` | 只用 nuget.org，不受用户级 NuGet.Config 影响。 |
-| `Program.cs` | 命令行（`calibrate` / `generate`）与文件头。 |
+| `Program.cs` | 命令行（`calibrate` / `generate` / `diagnose-osu`）与文件头。 |
 | `Common.cs` | 夹具解码（官方测试同款设置）、mod 创建与序列化、确定性 JSON 输出。 |
 | `Calibration.cs` | 官方向量与校准逻辑。 |
 | `Generate.cs` | 星级作业与四个 ruleset 的可玩谱面摘要。 |
+| `Diagnose.cs` | **只做诊断**的 `diagnose-osu` 子命令：给一份夹具与 mods，逐物件输出官方 osu! Flashlight 管线的输入、评估器中间量、评估器结果与 strain（另有一条 summary）。不写 `src/`，不参与 `generate` / `calibrate`，用法见文件头注释。 |

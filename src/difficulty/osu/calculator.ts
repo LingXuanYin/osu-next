@@ -48,6 +48,18 @@ function sumCognitionDifficulty(reading: number, flashlight: number): number {
   return norm(PERFORMANCE_NORM_EXPONENT, reading, flashlight * Math.min(1.0, Math.max(0.25, flashlight / reading)))
 }
 
+/**
+ * 官方 `OsuDifficultyCalculator.CreateSkills`（`OsuDifficultyCalculator.cs:173-174`）：
+ * `new Flashlight(mods, beatmap.HitObjects.Count)`——`totalObjects` 是**谱面的物件数**（含第一个物件），
+ * 不是难度物件数：官方 `CreateDifficultyHitObjects` 从第二个物件起建（`:155`），难度物件比谱面物件少 1。
+ * `CalculateTimed` 同样把整张谱面传给 `CreateSkills`（`DifficultyCalculator.cs:123`），逐时刻快照用的也是整谱物件数。
+ * 两个调用点共用这一个构造函数，保证 `totalObjects` 不会各写各的（22h-3b：此前传的是难度物件数，
+ * `FL` 的长度系数 `0.7 + 0.1·min(1, N/200) + …` 因此在 N=124 时偏 5e-4，星级偏 1.08e-4）。
+ */
+function createFlashlight(mods: readonly string[], model: OsuBeatmapModel, hasHiddenMod: boolean): Flashlight {
+  return new Flashlight(mods, model.objects.length, model.radius, { hidden: hasHiddenMod, hiddenOnlyFadeApproachCircles: false })
+}
+
 function calculateAimDifficultyRating(difficultyValue: number): number {
   return pow(difficultyValue, 0.63) * 0.02275
 }
@@ -96,7 +108,7 @@ export async function calculateOsuDifficulty(beatmap: Beatmap, mods: readonly st
   const aimWithoutSliders = new Aim(mods, false, model.radius)
   const speed = new Speed(mods)
   const reading = new Reading(mods, hasHiddenMod)
-  const flashlight = includeFlashlight ? new Flashlight(mods, hitObjects.length, model.radius, { hidden: hasHiddenMod, hiddenOnlyFadeApproachCircles: false }) : null
+  const flashlight = includeFlashlight ? createFlashlight(mods, model, hasHiddenMod) : null
 
   for (const dho of hitObjects) {
     aim.process(dho)
@@ -134,7 +146,7 @@ export function calculateOsuDifficultyTimed(beatmap: Beatmap, mods: readonly str
   const aimWithoutSliders = new Aim(mods, false, model.radius)
   const speed = new Speed(mods)
   const reading = new Reading(mods, hasHiddenMod)
-  const flashlight = includeFlashlight ? new Flashlight(mods, hitObjects.length, model.radius, { hidden: hasHiddenMod, hiddenOnlyFadeApproachCircles: false }) : null
+  const flashlight = includeFlashlight ? createFlashlight(mods, model, hasHiddenMod) : null
 
   const results: TimedOsuDifficultyAttributes[] = []
 

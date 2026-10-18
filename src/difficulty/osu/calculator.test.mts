@@ -17,6 +17,11 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { calculateOsuDifficulty, calculateOsuDifficultyTimed } from './calculator.ts'
+import { buildOsuBeatmapModel } from './objectModel.ts'
+import { buildOsuDifficultyHitObjects } from './preprocessing.ts'
+import { Flashlight } from './skills/flashlight.ts'
+import { applyModsToBeatmapForRuleset } from '../../mods/applyModsToBeatmap.ts'
+import { clockRateForMods } from '../rateMods.ts'
 
 /** 官方 `DifficultyCalculatorTest.CHECK_PRECISION`。 */
 const OFFICIAL_TOLERANCE = 1e-5
@@ -148,6 +153,49 @@ test('逐时刻星级收敛到总星级：DT 变体同样成立', async () => {
   const timed = calculateOsuDifficultyTimed(beatmap, ['DT'])
   const total = await calculateOsuDifficulty(beatmap, ['DT'])
   assert.deepEqual(timed[timed.length - 1].attributes, total)
+})
+
+// ---------------------------------------------------------------------------
+// 22h-3b：Flashlight 的 totalObjects 是**谱面物件数**，不是难度物件数。
+//
+// 官方 `OsuDifficultyCalculator.CreateSkills`（`OsuDifficultyCalculator.cs:173-174`）：
+// `new Flashlight(mods, beatmap.HitObjects.Count)`；难度物件从第二个物件起建（`:155`），比谱面物件少 1。
+// `Flashlight.DifficultyValue` 的长度系数 `0.7 + 0.1·min(1, N/200) + …` 读它：diffcalc-test 的 N=124 时，
+// 传 123 会让系数偏 5e-4、FL 星级偏 1.08e-4（22h-3 的 oracle 行 `osu diffcalc-test.osu [FL]` 因此超出 1e-5）。
+//
+// 期望值不抄 oracle 的数：N 取自**解析出来的谱面自己的物件数**（`beatmap.hitObjects.length`，与计算器内部
+// 的物件模型无关），Flashlight 技能直接喂同一批难度物件。再用 N-1 做对照，证明这条断言分得出两者。
+// ---------------------------------------------------------------------------
+
+async function flashlightRatingWithTotalObjects(totalObjects: number): Promise<number> {
+  const beatmap = loadFixture('diffcalc-test')
+  const model = buildOsuBeatmapModel(applyModsToBeatmapForRuleset('osu', beatmap, ['FL']))
+  const hitObjects = buildOsuDifficultyHitObjects(model.objects, clockRateForMods(['FL']), model.hitWindows.great, model.preemptMs, model.timeFadeInMs, model.radius)
+  const skill = new Flashlight(['FL'], totalObjects, model.radius, { hidden: false, hiddenOnlyFadeApproachCircles: false })
+  for (const dho of hitObjects) skill.process(dho)
+  return Math.sqrt(skill.difficultyValue()) * 0.0675 // `OsuDifficultyCalculator.calculateDifficultyRating`
+}
+
+test('22h-3b FL：flashlightRating 用谱面物件数（官方 beatmap.HitObjects.Count）做 totalObjects，不是难度物件数', async () => {
+  const beatmap = loadFixture('diffcalc-test')
+  const objectCount = beatmap.hitObjects.length
+  assert.equal(objectCount, 124, '前提：diffcalc-test 有 124 个物件（难度物件 123 个）')
+
+  const attrs = await calculateOsuDifficulty(beatmap, ['FL'])
+  const expected = await flashlightRatingWithTotalObjects(objectCount)
+  const wrongByOne = await flashlightRatingWithTotalObjects(objectCount - 1)
+
+  assert.ok(Math.abs(expected - wrongByOne) > 1e-4, `对照：N 与 N-1 的 flashlightRating 必须可区分（${expected} vs ${wrongByOne}）`)
+  assert.equal(attrs.flashlightRating, expected, `flashlightRating=${attrs.flashlightRating}，N=${objectCount} 的期望 ${expected}，N-1 的值 ${wrongByOne}`)
+})
+
+test('22h-3b FL：逐时刻星级收敛到总星级——CalculateTimed 的 CreateSkills 也传整谱物件数，两个调用点一致', async () => {
+  const beatmap = loadFixture('diffcalc-test')
+  const timed = calculateOsuDifficultyTimed(beatmap, ['FL'])
+  const total = await calculateOsuDifficulty(beatmap, ['FL'])
+  assert.ok(total.flashlightRating > 0, '前提：FL 行的 flashlightRating 非零')
+  assert.deepEqual(timed[timed.length - 1].attributes, total)
+  assert.equal(timed[timed.length - 1].attributes.flashlightRating, await flashlightRatingWithTotalObjects(beatmap.hitObjects.length))
 })
 
 // ---------------------------------------------------------------------------

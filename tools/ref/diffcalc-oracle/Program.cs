@@ -4,6 +4,7 @@
 //
 //   dotnet DiffcalcOracle.dll calibrate --osu-root <dir> --repo-root <dir> --out <file> --commit <sha> --tag <tag> --sdk <ver>
 //   dotnet DiffcalcOracle.dll generate  --osu-root <dir> --repo-root <dir> --jobs <jobs.json> --out-dir <dir> --commit <sha> --tag <tag> --sdk <ver>
+//   dotnet DiffcalcOracle.dll diagnose-osu --osu-root <dir> --repo-root <dir> --commit <sha> --tag <tag> --sdk <ver> --fixture <repo-relative .osu> --mods FL[,..] --out <file>   (diagnostics only, see Diagnose.cs)
 //
 // Exit codes: 0 ok, 1 usage error, 2 calibration failed, 3 one or more jobs failed (outputs are still written, failing jobs carry an "error" field).
 
@@ -46,6 +47,10 @@ internal static class Program
 
             case "generate":
                 return RunGenerate(repoRoot, Path.GetFullPath(Opt("jobs")), Path.GetFullPath(Opt("out-dir")), Header);
+
+            // Diagnostic only (22h-3b): per-object dump of the official osu! Flashlight pipeline. Writes only --out; never touches the fixtures.
+            case "diagnose-osu":
+                return Diagnose.Run(repoRoot, Opt("fixture"), Opt("mods").Split(',', StringSplitOptions.RemoveEmptyEntries), Path.GetFullPath(Opt("out")));
 
             default:
                 Console.Error.WriteLine($"unknown command '{command}'");

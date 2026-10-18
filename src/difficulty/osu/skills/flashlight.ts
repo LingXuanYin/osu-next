@@ -21,6 +21,10 @@ export class Flashlight extends StrainSkill<OsuDifficultyHitObject> {
   private readonly modState: FlashlightModState
   private currentStrain = 0
 
+  /**
+   * @param totalObjects 谱面的物件数（官方 `beatmap.HitObjects.Count`，`OsuDifficultyCalculator.cs:174`），
+   * 不是难度物件数：后者少 1（第一个物件不产生难度物件）。`calculator.ts` 的 `createFlashlight` 是唯一的构造点。
+   */
   constructor(mods: readonly string[], totalObjects: number, radius: number, modState: FlashlightModState) {
     super(mods)
     this.totalObjects = totalObjects
