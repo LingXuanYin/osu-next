@@ -46,3 +46,15 @@
 - 长曲名、空艺术家、艺术家名比标题还长这三种输入各截一张。
 - 覆盖既有测试：跑 `tests/05*.spec.ts` 与任何断言 `menu-ticker` 的 spec，不得回归。
 - 不碰计时：`400 + 4000` 与两条 `transition` 时长已是官方值，改它们就是引入新的偏离。
+
+## 第一段 brief 与裁定（2026-10-19，leader）
+
+[brief](../lane-reports-2026-10-01/05d-evidence/brief.md)。「逐条给裁定」由 leader 在 brief 里落定，四条都判**修成官方**，另加第五条：
+
+- 宽度上限去掉（推翻 43 号票当时的「保留」）；长标题撞到什么的实测写进报告，不自己加回上限；
+- 背衬照官方结构：只有阴影、无实心底、无边框；`Radius = 75`、`Gray(0.04f).Opacity(0.3f)` 出自 `SongTicker.cs`，按版权判据可照用，EdgeEffect 到 CSS 的换算要读框架实现；
+- 字号 3:2 经本项目刻度换算，标题 Light + 斜体，间距 3 单位；
+- 离开 Initial 时按钮区与各按钮一起延迟 150 ms，logo 不延迟（`updateLogoState` 在 `BeginDelayedSequence` 之前，`ButtonSystem.cs:436-441`）；
+- 淡入淡出改线性（官方默认 `Easing.None`），时长不动。
+
+leader 回源核过：`SongTicker.cs:32,36-96,104-106`、`MainMenu.cs:183-187`、`ButtonSystem.cs:430-450`。
