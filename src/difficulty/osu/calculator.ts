@@ -60,6 +60,15 @@ function createFlashlight(mods: readonly string[], model: OsuBeatmapModel, hasHi
   return new Flashlight(mods, model.objects.length, model.radius, { hidden: hasHiddenMod, hiddenOnlyFadeApproachCircles: false })
 }
 
+/**
+ * 官方 `GetPlayableBeatmap(ruleset, mods)` 的最后一步：mods 的 `ApplyToBeatmap` 改写物件。
+ * osu! 难度计算读得到的只有 HD 的逐物件 `TimeFadeIn`（`OsuModHidden.cs:35-51`，实现见 `objectModel.ts`）。
+ * 两个调用点共用，保证 `hidden` 不会各写各的（22h-3b 第二段）。
+ */
+function buildModelForMods(beatmap: Beatmap, mods: readonly string[]): OsuBeatmapModel {
+  return buildOsuBeatmapModel(applyModsToBeatmapForRuleset('osu', beatmap, mods), { hidden: mods.includes('HD') })
+}
+
 function calculateAimDifficultyRating(difficultyValue: number): number {
   return pow(difficultyValue, 0.63) * 0.02275
 }
@@ -95,7 +104,7 @@ export interface TimedOsuDifficultyAttributes {
  * （14 号票草稿 §2.1：2026-07 主线程冻结修复的既有教训），本函数天然满足。
  */
 export async function calculateOsuDifficulty(beatmap: Beatmap, mods: readonly string[] = [], gate: ChunkGate = NEVER_YIELD_GATE): Promise<OsuDifficultyAttributes> {
-  const model = buildOsuBeatmapModel(applyModsToBeatmapForRuleset('osu', beatmap, mods))
+  const model = buildModelForMods(beatmap, mods)
   if (model.objects.length === 0) return EMPTY_ATTRIBUTES
 
   const clockRate = clockRateForMods(mods)
@@ -133,7 +142,7 @@ export async function calculateOsuDifficulty(beatmap: Beatmap, mods: readonly st
  * 谱面级常量（它们本就不随物件前缀变化）。
  */
 export function calculateOsuDifficultyTimed(beatmap: Beatmap, mods: readonly string[] = []): TimedOsuDifficultyAttributes[] {
-  const model = buildOsuBeatmapModel(applyModsToBeatmapForRuleset('osu', beatmap, mods))
+  const model = buildModelForMods(beatmap, mods)
   if (model.objects.length === 0) return []
 
   const clockRate = clockRateForMods(mods)

@@ -7,8 +7,10 @@
 // （`git show pinned-b11b274d:<path>` 只读核对）。
 //
 // **范围边界**：本文件只产出"难度计算需要的那部分"——不含 TimeFadeIn/TimePreempt 在 tick/repeat 上
-// 各自的独立覆盖（渲染专属，`OpacityAt` 系列函数只读顶层物件的 TimePreempt，见 preprocessing.ts），
-// 不含采样/音效/判定语义。哪怕将来 17 号票建正式的 osu! 物件模型，这里的 combo/lazy 轨迹计算逻辑
+// 各自的独立覆盖（渲染专属，`OpacityAt` 系列函数只读顶层物件的 TimePreempt 与 TimeFadeIn，见 preprocessing.ts），
+// 不含采样/音效/判定语义。**HD 对 TimeFadeIn 的调整**（`OsuModHidden.ApplyToBeatmap`）在官方里递归到嵌套物件，
+// 但难度计算读 TimeFadeIn 的唯一位置是 `OsuDifficultyHitObject.OpacityAt`，它读的是难度物件的 `BaseObject`
+// （顶层物件），不读嵌套物件，所以这里只在顶层物件上带 `timeFadeIn`，`SliderNestedObject` 没有这个字段。哪怕将来 17 号票建正式的 osu! 物件模型，这里的 combo/lazy 轨迹计算逻辑
 // 也是难度计算专属的既有事实（官方本身也是在 `OsuDifficultyHitObject` 里独立算的，不复用渲染层）。
 //
 // **滑条曲线精度**：`positionAtProgress`/`computeSliderGeometry` 来自 `../../beatmap/sliderPath.ts`，
@@ -22,6 +24,12 @@ import { computeStacking } from '../../beatmap/stacking.ts'
 import { computeSliderGeometry, positionAtProgress, type SliderGeometry } from '../../beatmap/sliderPath.ts'
 import { arToPreemptMs, csToRadius, csToScale, odToHitWindows, preemptToFadeInMs, type OsuHitWindowsMs } from '../difficultyRanges.ts'
 import { addF, mulF, lengthF, subF, vec2f, type Vec2f } from './vec2f.ts'
+
+/**
+ * `OsuModHidden.FADE_IN_DURATION_MULTIPLIER`（`OsuModHidden.cs:30`）。渲染侧在 `src/mods/visibility.ts` 里另有一份同值常量
+ * （`OSU_HD_FADE_IN_MULTIPLIER`）；那个文件 import `screens/`，难度 worker 不该把它拉进来，所以这里自持。
+ */
+export const HIDDEN_FADE_IN_DURATION_MULTIPLIER = 0.4
 
 /** `OsuDifficultyHitObject.NORMALISED_RADIUS`：假定圆圈半径统一为 50，方便跨 CS 比较距离。 */
 export const NORMALISED_RADIUS = 50
@@ -45,11 +53,18 @@ export interface SliderNestedObject {
   readonly stackedPosition: Vec2f
 }
 
+/**
+ * 三种顶层物件都带 `timeFadeIn`：官方 `OsuHitObject.TimeFadeIn` 在应用 mods 之后的值。
+ * 默认是 `400 * min(1, TP / PREEMPT_MIN)`（`OsuHitObject.cs:180`）；开 HD 时 `OsuModHidden.ApplyToBeatmap`
+ * 把**非滑条**物件改成 `TP * 0.4`，滑条保持默认（`OsuModHidden.cs:42-50`，注释「Sliders retain their default
+ * TimeFadeIn to match Stable」）。由 `buildOsuBeatmapModel` 的 `hidden` 选项决定，消费者只有 `OpacityAt` 的 hidden 分支。
+ */
 export interface OsuCircle {
   readonly kind: 'circle'
   readonly startTime: number
   readonly endTime: number
   readonly stackedPosition: Vec2f
+  readonly timeFadeIn: number
 }
 
 export interface OsuSpinner {
@@ -57,6 +72,8 @@ export interface OsuSpinner {
   readonly startTime: number
   readonly endTime: number
   readonly stackedPosition: Vec2f
+  /** 见 `OsuCircle.timeFadeIn`：转盘不是滑条，HD 下同样是 `TP * 0.4`。 */
+  readonly timeFadeIn: number
 }
 
 export interface OsuSlider {
@@ -75,14 +92,22 @@ export interface OsuSlider {
   /** head, tick*, repeat, tick*, ..., tail —— 按时间升序（`SliderEventGenerator.Generate` 本就保证了这一点）。 */
   readonly nested: readonly SliderNestedObject[]
   readonly tailStackedPosition: Vec2f
+  /** 见 `OsuCircle.timeFadeIn`：滑条恒为默认值，HD 不改。 */
+  readonly timeFadeIn: number
 }
 
 export type OsuObject = OsuCircle | OsuSlider | OsuSpinner
+
+export interface OsuBeatmapModelOptions {
+  /** 谱面应用了 HD（`OsuModHidden.ApplyToBeatmap` 调整逐物件 TimeFadeIn）。默认 false。 */
+  readonly hidden?: boolean
+}
 
 export interface OsuBeatmapModel {
   readonly objects: readonly OsuObject[]
   readonly radius: number
   readonly preemptMs: number
+  /** 未经 mod 调整的默认 `TimeFadeIn`（`400 * min(1, TP / PREEMPT_MIN)`）；逐物件的最终值见各物件的 `timeFadeIn`。 */
   readonly timeFadeInMs: number
   readonly hitWindows: OsuHitWindowsMs
   readonly maxCombo: number
@@ -232,7 +257,7 @@ function computeLazyTravel(
   return { lazyEndPosition, lazyTravelDistance, lazyTravelTime }
 }
 
-function buildSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'slider' }>, stackHeight: number, radius: number): OsuSlider {
+function buildSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'slider' }>, stackHeight: number, radius: number, timeFadeIn: number): OsuSlider {
   const scale = csToScale(beatmap.difficulty.circleSize)
   const stackOffset = stackOffsetOf(stackHeight, scale)
   const unstackedPos = vec2f(sliderObj.x, sliderObj.y)
@@ -286,6 +311,7 @@ function buildSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'sl
     lazyTravelTime,
     nested,
     tailStackedPosition: nested[nested.length - 1].stackedPosition,
+    timeFadeIn,
   }
 }
 
@@ -294,10 +320,13 @@ function buildSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'sl
  * 半径/时间窗口/滑条嵌套物件/MaxCombo。CS/AR/OD 的 float32 建模统一经 `difficultyRanges.ts`
  * 完成，本函数不重复处理。
  */
-export function buildOsuBeatmapModel(beatmap: Beatmap): OsuBeatmapModel {
+export function buildOsuBeatmapModel(beatmap: Beatmap, options: OsuBeatmapModelOptions = {}): OsuBeatmapModel {
   const radius = csToRadius(beatmap.difficulty.circleSize)
   const preemptMs = arToPreemptMs(beatmap.difficulty.approachRate)
   const timeFadeInMs = preemptToFadeInMs(preemptMs)
+  // `OsuModHidden.ApplyToBeatmap`（`OsuModHidden.cs:42-50`）：非滑条的 TimeFadeIn = TimePreempt * 0.4，滑条保持默认。
+  // 顶层物件的 TimePreempt 都是同一个值（`OsuHitObject.ApplyDefaultsToSelf`），所以只算一次。
+  const nonSliderTimeFadeIn = options.hidden === true ? preemptMs * HIDDEN_FADE_IN_DURATION_MULTIPLIER : timeFadeInMs
   const hitWindows = odToHitWindows(beatmap.difficulty.overallDifficulty)
   const scale = csToScale(beatmap.difficulty.circleSize)
 
@@ -308,14 +337,14 @@ export function buildOsuBeatmapModel(beatmap: Beatmap): OsuBeatmapModel {
   for (const { object, stackHeight } of stacked) {
     if (object.kind === 'circle') {
       const stackedPosition = addF(vec2f(object.x, object.y), stackOffsetOf(stackHeight, scale))
-      objects.push({ kind: 'circle', startTime: object.time, endTime: object.time, stackedPosition })
+      objects.push({ kind: 'circle', startTime: object.time, endTime: object.time, stackedPosition, timeFadeIn: nonSliderTimeFadeIn })
       maxCombo += 1
     } else if (object.kind === 'spinner') {
       // `Spinner.StackOffset` 官方硬编码为 `Vector2.Zero`，转盘从不参与堆叠位移。
-      objects.push({ kind: 'spinner', startTime: object.time, endTime: object.endTime, stackedPosition: vec2f(object.x, object.y) })
+      objects.push({ kind: 'spinner', startTime: object.time, endTime: object.endTime, stackedPosition: vec2f(object.x, object.y), timeFadeIn: nonSliderTimeFadeIn })
       maxCombo += 1
     } else if (object.kind === 'slider') {
-      const slider = buildSlider(beatmap, object, stackHeight, radius)
+      const slider = buildSlider(beatmap, object, stackHeight, radius, timeFadeInMs)
       objects.push(slider)
       // 非 classic 行为：滑条本体是 `OsuIgnoreJudgement`（不计 combo），head/tick/repeat/tail 四类
       // nested 物件的 MaxResult 全部落在 `HitResult.AffectsCombo()` 为真的集合里，逐个计 1。

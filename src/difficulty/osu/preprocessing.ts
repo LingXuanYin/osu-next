@@ -43,7 +43,10 @@ export class OsuDifficultyHitObject implements MinimalDifficultyHitObject {
   readonly lastObjectEndDeltaTime: number
   /** 按 clockRate 缩放后的 preempt（`OsuDifficultyHitObject.Preempt`）。 */
   readonly preempt: number
-  /** 未缩放的原始 preempt/淡入时长——`OpacityAt` 系列函数专用，见该函数官方源码里全程用 `BaseObject.*` 的说明。 */
+  /**
+   * 未缩放的原始 preempt，以及**未经 HD 调整**的默认淡入时长（`400 * min(1, TP / PREEMPT_MIN)`）——`OpacityAt` 系列函数专用，
+   * 见该函数官方源码里全程用 `BaseObject.*` 的说明。HD 调整后的逐物件值读 `baseObject.timeFadeIn`，不读这里。
+   */
   private readonly rawPreempt: number
   private readonly rawTimeFadeIn: number
   private readonly radius: number
@@ -124,6 +127,11 @@ export class OsuDifficultyHitObject implements MinimalDifficultyHitObject {
    * `OsuDifficultyHitObject.OpacityAt`：整段函数全程使用**未按速率缩放**的谱面时间——调用方
    * （ReadingEvaluator/FlashlightEvaluator）传进来的 `time` 同样是原始 `BaseObject.StartTime`，
    * 不是 `DifficultyHitObject.StartTime`，两者不能混用。
+   *
+   * **两个「淡入时长」不是同一个量**（官方 `OsuDifficultyHitObject.cs:156-174`）：
+   *   - 淡入时长 `fadeInDuration`（`:159`）是**未调整**的 `400 * min(1, TP / PREEMPT_MIN)`，HD 开不开都一样 → `rawTimeFadeIn`；
+   *   - hidden 分支的淡出起点读 `BaseObject.TimeFadeIn`（`:164`），那是 `OsuModHidden.ApplyToBeatmap` 调整之后的值
+   *     （非滑条 `TP * 0.4`，滑条保持默认，`OsuModHidden.cs:42-50`）→ `baseObject.timeFadeIn`。
    */
   opacityAt(time: number, hidden: boolean): number {
     if (time > this.baseObject.startTime) return 0.0
@@ -132,7 +140,7 @@ export class OsuDifficultyHitObject implements MinimalDifficultyHitObject {
     const fadeInDuration = this.rawTimeFadeIn
 
     if (hidden) {
-      const fadeOutStartTime = this.baseObject.startTime - this.rawPreempt + this.rawTimeFadeIn
+      const fadeOutStartTime = this.baseObject.startTime - this.rawPreempt + this.baseObject.timeFadeIn
       const fadeOutDuration = this.rawPreempt * HIDDEN_FADE_OUT_DURATION_MULTIPLIER
       return Math.min(clamp01((time - fadeInStartTime) / fadeInDuration), 1.0 - clamp01((time - fadeOutStartTime) / fadeOutDuration))
     }
