@@ -207,3 +207,40 @@ test('focusedControlHandlesKey：搜索框按各自 profile 判（选歌页搜�
   assert.equal(focusedControlHandlesKey(modBox, chord('Shift+Delete')), true)
   assert.equal(focusedControlHandlesKey(el('INPUT', { type: 'text' }), chord('Shift+Delete')), true)
 })
+
+// ---- 43m（leader 裁定 2026-10-18 第 5 条）：原生部件让功能键穿过 ----
+
+test('focusedControlHandlesKey：下拉 / 复选框 / 其他非文本 input 上的 F1–F12（含 Shift）不算「控件处理了」，屏幕级热键（选歌页 F1 / F2 / Shift+F2 / F3）才能生效', () => {
+  const widgets: Array<{ tagName: string; type?: string }> = [el('SELECT'), el('INPUT', { type: 'checkbox' }), el('INPUT', { type: 'radio' }), el('INPUT', { type: 'range' }), el('INPUT', { type: 'file' })]
+  for (const target of widgets) {
+    for (let n = 1; n <= 12; n++) {
+      assert.equal(focusedControlHandlesKey(target, chord(`F${n}`)), false, `${target.tagName}/${target.type} F${n}`)
+      assert.equal(focusedControlHandlesKey(target, chord(`Shift+F${n}`)), false, `${target.tagName}/${target.type} Shift+F${n}`)
+    }
+  }
+})
+
+test('focusedControlHandlesKey：功能键例外只覆盖 F1–F12——F13、单个字母 F（含 Shift+F）、Fn 之类的名字在原生部件上仍算控件处理', () => {
+  const select = el('SELECT')
+  assert.equal(focusedControlHandlesKey(select, chord('F13')), true, 'F13 不在例外里')
+  assert.equal(focusedControlHandlesKey(select, chord('f')), true, '字母 f 是下拉的预选键')
+  assert.equal(focusedControlHandlesKey(select, chord('Shift+F')), true)
+  assert.equal(focusedControlHandlesKey(select, chord('F', { key: 'Fn' })), true)
+})
+
+test('focusedControlHandlesKey：功能键例外不改动其余目标——文本框里的 F 键本来就不算处理（TABLE 里 F1 F2 F3 F11 为 false），按钮 / body 不处理；原生部件上带 Ctrl / Alt / Meta 的功能键本来就放行', () => {
+  for (const target of [el('INPUT', { type: 'search', dataset: { textBoxProfile: 'songSelectSearch' } }), el('INPUT', { type: 'text' }), el('TEXTAREA')]) {
+    assert.equal(focusedControlHandlesKey(target, chord('F1')), false)
+    assert.equal(focusedControlHandlesKey(target, chord('Shift+F2')), false)
+  }
+  assert.equal(focusedControlHandlesKey(el('BUTTON'), chord('F2')), false)
+  assert.equal(focusedControlHandlesKey(null, chord('F2')), false)
+  for (const spec of ['Ctrl+F4', 'Alt+F4', 'Meta+F1', 'Ctrl+F5']) assert.equal(focusedControlHandlesKey(el('SELECT'), chord(spec)), false, spec)
+})
+
+test('focusedControlHandlesKey：原有的行不变——下拉 / 复选框上无修饰键的 a、Enter、Left、Home、Delete、Escape、空格、Up、PageDown 仍算控件处理', () => {
+  for (const spec of ['a', 'Enter', 'Left', 'Home', 'Delete', 'Escape', ' ', 'Up', 'Down', 'PageDown', 'End', 'Shift+Left', 'Backspace', 'Tab']) {
+    assert.equal(focusedControlHandlesKey(el('SELECT'), chord(spec)), true, `下拉 ${spec}`)
+    assert.equal(focusedControlHandlesKey(el('INPUT', { type: 'checkbox' }), chord(spec)), true, `复选框 ${spec}`)
+  }
+})

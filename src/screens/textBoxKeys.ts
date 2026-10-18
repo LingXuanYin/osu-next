@@ -26,6 +26,8 @@
 //   · macOS 官方宿主换了一张绑定表（Cmd 代替 Ctrl 等）；这里把 Ctrl 与 Meta 都当主修饰键，二者同按不算。
 //   · `<select>`、滑块、复选框、文件框这些原生部件官方里没有对应物：它们原生吃掉的键（字母预选、方向键、空格、回车……）
 //     这里按「无 Ctrl / Alt / Meta 的键一律让路」处理，带这些修饰键的组合键放行。改动前对这些控件是整体守卫，无修饰键时一致。
+//     例外：F1–F12（含 Shift）。原生下拉、复选框从不消费功能键，所以放行（43m，leader 裁定 2026-10-18 第 5 条）：
+//     选歌页的 F1 / F2 / Shift+F2 / F3 是屏幕级热键，焦点停在排序下拉框上也要生效（`tests/43h-songselect-random.spec.ts` 的 `sort-select` 聚焦时 Shift+F2）。
 
 export type KeyTargetKind = 'text' | 'widget' | 'other'
 
@@ -199,13 +201,18 @@ export function textBoxHandlesKey(event: TextKeyEventLike, profile: TextBoxProfi
 
 /**
  * 键盘事件的目标是 `target` 时，这个键是否已被它自己处理。
- * 文本框按它声明的 profile（默认 `generic`）判；原生部件处理无 Ctrl / Alt / Meta 的键；其他目标（body、按钮、行）什么都不处理。
+ * 文本框按它声明的 profile（默认 `generic`）判；原生部件处理无 Ctrl / Alt / Meta 的键（功能键 F1–F12 除外）；其他目标（body、按钮、行）什么都不处理。
  */
 export function focusedControlHandlesKey(target: KeyTargetLike | null | undefined, event: TextKeyEventLike): boolean {
   const kind = classifyKeyTarget(target)
   if (kind === 'text') return textBoxHandlesKey(event, textBoxProfileOf(target))
-  if (kind === 'widget') return !event.ctrlKey && !event.altKey && !event.metaKey
+  if (kind === 'widget') return !isFunctionKey(event) && !event.ctrlKey && !event.altKey && !event.metaKey
   return false
+}
+
+/** F1–F12（`KeyboardEvent.key` 是 `F1` … `F12`，Shift 不改变它）。原生部件不消费它们。 */
+function isFunctionKey(event: TextKeyEventLike): boolean {
+  return /^F(?:[1-9]|1[0-2])$/.test(event.key)
 }
 
 /** 把真实的 `KeyboardEvent` 变成上面几个函数吃的形状（补上 `getModifierState('AltGraph')`）。 */

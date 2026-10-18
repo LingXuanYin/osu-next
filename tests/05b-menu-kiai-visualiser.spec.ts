@@ -12,6 +12,7 @@
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
+import { clickUnlessSelected } from './helpers/songSelect43o'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, stereoToneWav, broadbandNoiseWav } from './helpers/menu05b'
 import { SIDE_FLASH_BOX_FADE_IN_MS } from '../src/screens/menu/menuKiai.ts'
 
@@ -78,7 +79,7 @@ async function uploadAndSelect(
   const osz = buildMenuTestOsz({ 'fixture.osu': osuText }, audio)
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'menu05b.osz', mimeType: 'application/octet-stream', buffer: osz })
   await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
-  await page.getByTestId('beatmap-row').first().click() // `selectRow()` → `jukebox.ensurePlaying()`，见 SongSelect.svelte
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first()) // 43m-a：导入后唯一的一行已被自动选中，再点它 = 开局；未选中时点它走 `selectRow()` → `jukebox.ensurePlaying()`，见 SongSelect.svelte
 }
 
 test('logo 频谱环在选歌页与主菜单都渲染满官方 5 轮（1000 根条形，200×5）', async ({ page }) => {

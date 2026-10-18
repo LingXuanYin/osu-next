@@ -26,6 +26,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
+import { clickUnlessSelected } from './helpers/songSelect43o'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -126,7 +127,7 @@ async function dumpScoresDb(page: Page): Promise<{ records: Array<[string, unkno
 
 async function selectFirstDifficulty(page: Page): Promise<void> {
   await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
-  await page.getByTestId('beatmap-row').first().click()
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first()) // 43m-a：导入后唯一的一行已被自动选中，再点它 = 开局
   await page.getByTestId('start-difficulty').first().waitFor({ state: 'visible' })
 }
 

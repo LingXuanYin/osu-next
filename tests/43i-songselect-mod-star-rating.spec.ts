@@ -39,7 +39,7 @@ import { zipSync } from 'fflate'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
-import { useFlatCarousel } from './helpers/songSelect43o'
+import { clickUnlessSelected, useFlatCarousel } from './helpers/songSelect43o'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 
 type Ruleset = 'osu' | 'taiko' | 'catch' | 'mania'
@@ -396,12 +396,12 @@ test('快速切图 + 慢且乱序的计算器：在飞的旧结果（旧 mods）
   })
 
   // 选中 A，开 HR：HR 下的第一次计算（缓存里没有）就是那条慢调用——等它真的开始。
-  await page.getByTestId('beatmap-row').first().click()
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first()) // 43m-a：已选中就不点（点它 = 开局）
   await toggleMod(page, 'HR')
   await page.waitForFunction(() => (window as unknown as { __ow43iCalls: number }).__ow43iCalls >= 1, undefined, { timeout: 10_000 })
   // 它还在飞的时候：切到 B，再把 HR 关掉（mods 变了 ⇒ 官方 `BeatmapDifficultyCache.cs:209-243` 取消一切在途）。
   // 无 mod 的值在缓存里（导入时算过），立刻回来。
-  await page.getByTestId('beatmap-row').nth(1).click()
+  await clickUnlessSelected(page.getByTestId('beatmap-row').nth(1)) // 43m-a：同 399
   await toggleMod(page, 'HR')
   await expect(page.getByTestId('selected-star'), 'B 的无 mod 值立刻出现（缓存命中）').toHaveText(nomodStar, { timeout: 20_000 })
   expect(await page.evaluate(() => (window as unknown as { __ow43iSlowReturned: boolean }).__ow43iSlowReturned), '此刻慢调用必须还没回来，否则这条用例没有走到「在飞」').toBe(false)
@@ -450,7 +450,7 @@ test('行滚出可见范围：还没开始的请求被取消（droppedQueuedCoun
   // 选中顶部那一行（楔形只跟随它），再立刻滚到底：顶部窗口里挂载过的行离开挂载范围 ⇒ 它们排着的请求
   // 必须被摘掉（官方 `PanelBeatmap.cs:267-272`：行离开可见范围就取消）。
   const list = page.locator('.ss-list')
-  await page.getByTestId('beatmap-row').first().click()
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first()) // 43m-a：同 399
   await list.evaluate((element) => { element.scrollTop = element.scrollHeight })
   await expect.poll(async () => (await counters()).dropped - before.dropped, { message: '滚出视口的行排着的请求应当被摘掉（droppedQueuedCount 增长）', timeout: 10_000 }).toBeGreaterThanOrEqual(1)
   expect((await counters()).started, '被摘掉的请求没有一个开始过').toBe(0)
@@ -566,7 +566,7 @@ test('Selected Mods 过滤：关着显示两条；开着无 mod 只留无 mod；
   await importFixture(page)
   await seedModScores(page)
   await reloadToSongSelect(page)
-  await page.getByTestId('beatmap-row').first().click()
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first()) // 43m-a：刷新后唯一的一行已被恢复为选中，再点它 = 开局
   await page.getByTestId('ranking-tab').click()
 
   // 关着（默认，`OsuConfigManager.cs:46`）：两条都显示。
@@ -601,7 +601,7 @@ test('Selected Mods 开关跨刷新保持（持久化），默认关', async ({ 
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importFixture(page)
-  await page.getByTestId('beatmap-row').first().click()
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first()) // 43m-a：导入后唯一的一行已被自动选中，再点它 = 开局
   await page.getByTestId('ranking-tab').click()
   await expect(page.getByTestId('selected-mods-filter')).toHaveAttribute('aria-checked', 'false')
 
@@ -614,7 +614,7 @@ test('Selected Mods 开关跨刷新保持（持久化），默认关', async ({ 
 
   await reloadToSongSelect(page)
   await expect(page.getByTestId('beatmap-row').first()).toBeVisible({ timeout: 20_000 })
-  await page.getByTestId('beatmap-row').first().click()
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first()) // 43m-a：同 569
   await page.getByTestId('ranking-tab').click()
   await expect(page.getByTestId('selected-mods-filter')).toHaveAttribute('aria-checked', 'true')
   // 反方向再来一次：不能只证明"关不掉"——落地成 false 也要能读回来（默认值与读回值都是 false，
@@ -622,7 +622,7 @@ test('Selected Mods 开关跨刷新保持（持久化），默认关', async ({ 
   await page.getByTestId('selected-mods-filter').click()
   await expect.poll(() => readPersistedSelectedModsFilter(page), { timeout: 5_000 }).toBe(false)
   await reloadToSongSelect(page)
-  await page.getByTestId('beatmap-row').first().click()
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first()) // 43m-a：同 569
   await page.getByTestId('ranking-tab').click()
   await expect(page.getByTestId('selected-mods-filter')).toHaveAttribute('aria-checked', 'false')
   expect(errors).toEqual([])

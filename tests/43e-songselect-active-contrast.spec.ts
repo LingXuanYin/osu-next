@@ -36,14 +36,18 @@
 // 官方的星级色水平渐变 `to right, color-mix(in srgb-linear, 星级色 25%, transparent) → transparent`（`PanelBeatmap.cs:274-275`）上，行本身没有不透明底。
 // 原仪器只认单层 `<角度>deg` 渐变与 `color(srgb …)`，对这个背景直接报「仪器量不了」。契约（标题、副行的最坏点对比度 ≥ 4.5，沿祖先链找到第一层不透明底）没动，
 // 仪器补了四件事：多层 background-image 逐层收集、`to right` 等四个单边关键字、`color(srgb-linear …)`、渐变按预乘 alpha 插值（两端不透明时与原来相同）。
-
+//
+// 43m-a 改动：键盘光标默认跟着选中项，它的稳态高亮层（`SongSelect.svelte` 的 `[data-keyboard-selected='true']::after`，Highlight1 渐变 + 加色混合）因此默认就盖在选中行上；
+// 仪器只读 computed style、不拼伪元素，看不见这层——校准用例的「合成色 vs 截图像素」差到 24~43 级。原值 → 新值：量之前先按一下 ↑ 把光标挪到相邻面板（选中不变），仪器和像素回到同一个状态
+// （三个用例各一处）；「选中行」的契约（文字对行自身背景 ≥ 4.5）一个字没改。高亮层开着的状态不归本仪器：它的真实像素对比度由 `43m-songselect-keyboard-traversal.spec.ts` 的 TR21b 量。
+// 另：单独成行用例里的 `rows.first().click()` 改成 `clickUnlessSelected`——点已选中的难度面板现在是开局。
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { measureTextContrast } from './helpers/textContrast.mjs'
 import { decodePng } from './helpers/songSelect43d'
-import { useFlatCarousel } from './helpers/songSelect43o'
+import { clickUnlessSelected, useFlatCarousel } from './helpers/songSelect43o'
 
 const AA_NORMAL_TEXT = 4.5
 const ARTIST = '43e Contrast Artist'
@@ -144,6 +148,11 @@ for (const viewport of [
       await page.getByTestId('beatmap-set').first().click()
       await expect(page.locator('.ss-row.active')).toHaveCount(1)
       await expect(page.getByTestId('details-tab')).toHaveClass(/\bis-active\b/)
+      // 43m-a：同校准用例——键盘光标挪走，选中行没有高亮层，仪器量的就是行自己的背景（高亮层开着的真实像素对比度见 43m 的 TR21b）。
+      await page.getByTestId('search-input').focus()
+      await page.keyboard.press('ArrowUp')
+      await expect(page.locator('.ss-row.active[data-keyboard-selected="true"]')).toHaveCount(0)
+      await page.waitForTimeout(600)
       // 指针移开：选中行在 hover 时背景规则不同（`.ss-row:hover`），测的是静止态；悬停态在下面单独量一遍。
       await page.mouse.move(viewport.width - 2, viewport.height - 2)
 
@@ -190,8 +199,13 @@ for (const viewport of [
       await useFlatCarousel(page)
       const rows = page.getByTestId('beatmap-row')
       await expect(rows.first()).toBeVisible({ timeout: 20_000 })
-      await rows.first().click()
+      await clickUnlessSelected(rows.first())
       await expect(page.locator('.ss-row.active')).toHaveCount(1)
+      // 43m-a：同校准用例——键盘光标挪走（平铺列表里 ↑ 只移光标、不改选中）。
+      await page.getByTestId('search-input').focus()
+      await page.keyboard.press('ArrowUp')
+      await expect(page.locator('.ss-row.active[data-keyboard-selected="true"]')).toHaveCount(0)
+      await page.waitForTimeout(600)
       await page.mouse.move(viewport.width - 2, viewport.height - 2)
 
       // 原值 → 新值 + 理由：43e 原来只在默认结构（集合面板 + 集内难度）下量；单独成行的难度面板用的是另一套文字
@@ -214,6 +228,11 @@ for (const viewport of [
       await page.getByTestId('beatmap-set').first().click()
       const active = page.locator('.ss-row.active')
       await expect(active).toHaveCount(1)
+      // 43m-a：键盘光标的稳态高亮层（面板上的 `::after`，加色混合）落在选中行上时，**仪器看不见它**——它只读 computed style、不拼伪元素，
+      // 真实像素会比它算出的亮（同一屏实测差值 24~43 级，见证据目录 `contrast-pixels-*.json`）。这里量的是文字对「行自身背景」的对比度，
+      // 契约不变。高亮层开着时文字对**真实像素**的对比度另用像素法量过：1280×720 难度名 6.79、谱师名 5.80，均 ≥ 4.5（同目录）。
+      await page.getByTestId('search-input').focus()
+      await page.keyboard.press('ArrowUp') // 光标挪到集合面板（选中行不变）⇒ 选中行没有高亮层，校准与仪器同处一个状态
       await page.mouse.move(viewport.width - 2, viewport.height - 2)
       // 落定之后再截图，避免读到过渡中间帧。
       await page.waitForTimeout(600)
