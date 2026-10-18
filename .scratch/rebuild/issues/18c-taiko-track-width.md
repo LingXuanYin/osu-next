@@ -32,3 +32,27 @@
    - `tests/22h2-taiko-preempt.spec.ts`：预测值用钩子读的右缘，修后数值会变，写「原值 → 新值 + 理由」。
    - `39d-taiko-legacy-texture-sizes`、`gameplay-four-modes`，以及其余 taiko 相关 spec（开工时 grep）。
 4. `npm run check` 退出 0。
+
+## 裁定（2026-10-18，leader，审第一段交付后）
+
+实现方第一段交付（不开浏览器）：只改 `TaikoPlayfieldRenderer.ts`。宽度存成 `canvasWidth` 字段，构造与 `resize()` 都赋值，`layoutStatic()` 与 `currentCanvasWidth` 只读它，800 的占位值与 `bar.width = width` 删掉。另加单测 17 条、spec 3 条、拔线补丁。
+
+1. **修法接受。** leader 读过 diff：`bar` 的缩放此后保持 1，图形宽度与记账值不再耦合。
+2. **钩子新增 `barRightEdgePx` 接受。** 它读 `bar.getLocalBounds().maxX`，即轨道条实际画到哪里。`trackRightEdgePx` 改读字段之后只反映记账值，`barRightEdgePx` 补上「真的画满了」这一半，两个读数要同时断言。
+3. **判定线位置照官方改，并进本票。** 实现方核对滚动长度时查出：本仓判定线在 `drumWidth + 0.15·barHeight`，折成官方单位是 180 + 30 = 210；官方在 256。
+   - leader 回源核过（`osu.Game.Rulesets.Taiko/UI/TaikoPlayfield.cs`）：
+     - `:32` `INPUT_DRUM_WIDTH = 180`，`:95` 右区左缩 180；
+     - `:57-58` `hit_target_width = BASE_HEIGHT`（200）、`hit_target_offset = -24`；
+     - `:138` 物件容器再左缩 `hit_target_width / 2 + hit_target_offset` = 76。
+     - 所以判定线在 180 + 76 = 256 单位，折成像素是 `1.28 × barHeight`。1280×720 下本仓是 196.9 px，官方是 240 px。
+   - 依据：观感 parity「版式、比例、间距照官方」。`layout.ts` 里「非官方逐像素值、只要求紧贴鼓面」的注释是 18 号票实现时写的，不是所有者裁定。鼓面宽 `0.9 × barHeight` 正好是 180 单位，已与官方一致，不动。
+   - 为什么并进本票：滚动长度 = 轨道右缘 − 判定线，两件事在同一处换算里。改的是同两个文件，回归面也相同。既有 spec 都从 `computeTaikoLayout()` 或钩子读 `hitTargetX`，没有写死常数。
+   - 改法：
+     - `computeTaikoLayout` 的 `hitTargetX` 改成按官方三个常数算，常数带出处；
+     - `layoutStatic()` 里画判定线时另算了一份 `drumWidth + barHeight * 0.15`，删掉，改读 `this.layout.hitTargetX`，判定线只有一个来源；
+     - `TaikoLayout.hitTargetX` 的文档注释与 `layout.ts` 头注释的相关句子照新写法改。
+   - 判定时间不受影响：时间只取决于物件在滚动长度上的比例。闪光灯的洞心读 `hitTargetX`（`TaikoPlayfieldRenderer.ts:500-501`），随之落到官方位置。
+4. **验收追加**：
+   - 单测：三种画布（1280×720、1920×1080、1024×768）下，`hitTargetX` 等于手算值 240、360、256；判定线图形的中心等于 `hitTargetX`。
+   - 端到端：钩子读到的 `hitTargetX` 等于测试里独立算出的值，偏差在 0.5 px 以内。独立算法：用页面读到的画布宽高，按官方公式先算 `barHeight`（`TaikoPlayfieldAdjustmentContainer.cs:32-56` 的宽高比夹紧与 1/3 封顶），再乘 256/200。不 import `layout.ts`。
+   - 回归时，`39d-taiko-legacy-texture-sizes`、`39d-default-skin-unaffected` 的中心点断言读的是 `computeTaikoLayout().hitTargetX`，应当随之变，不用改期望。如果哪条红了，先查它是不是写死了旧位置。
