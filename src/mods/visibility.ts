@@ -13,6 +13,7 @@
 //   - FL 不改显示难度（CS、AR、OD、HP），与 `applyModsToDifficulty` 无关；D116 只在 osu! 难度技能里。
 
 import type { RulesetId } from '../beatmap/types.ts'
+import { isBreakTimeAt } from '../screens/localPlayingState.ts'
 
 /** 把 `x` 夹到 [0, 1]。 */
 function clamp01(x: number): number {
@@ -444,4 +445,29 @@ export function buildVisibilityConfig(mode: RulesetId, mods: readonly string[], 
     breaks: [],
     gameplayStartTimeMs: null,
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 休息判定（22h-2 追加）：官方 `BreakTracker.updateBreakTime` 的完整判定
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 官方 `BreakTracker.cs:54-68`（`pinned-b11b274d`）：
+ *   `IsInAny(time)` → 休息；否则 `time < gameplayStartTime || scoreProcessor.HasCompleted`。
+ * 第一支（落在某个有效休息区间内，`BreakPeriod.HasEffect` 与 `EndTime − BREAK_FADE_DURATION` 的收窄）是
+ * `src/screens/localPlayingState.ts` 的 `isBreakTimeAt`，这里原样复用，不复制 650 / 325 两个常量。
+ * 本函数补上它没建模的另外两支：
+ *   - 开局之前：`tMs < gameplayStartTimeMs`（`gameplayStartTimeMs` 为 null 表示调用方还没给出，这一支不成立）；
+ *   - 已完成：`completed`（`ScoreProcessor.HasCompleted`，调用方传 `ruleset.isComplete()`）。
+ * FL 的休息放大（×2.5，`ModFlashlight.cs:166-167`）与 mania HD / FI 的覆盖量归零（`ManiaModHidden.cs:62-63`）都读这个判定。
+ */
+export function visibilityIsBreakTime(
+  breaks: readonly { readonly startTime: number; readonly endTime: number }[],
+  tMs: number,
+  gameplayStartTimeMs: number | null,
+  completed: boolean,
+): boolean {
+  if (isBreakTimeAt(breaks, tMs)) return true
+  if (gameplayStartTimeMs !== null && tMs < gameplayStartTimeMs) return true
+  return completed
 }

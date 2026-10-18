@@ -19,6 +19,13 @@ import { createOsuPlayfieldTransform, type PlayfieldTransform } from '../../engi
 import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
+import { OSU_HD_FADE_IN_MULTIPLIER, OSU_HD_FADE_OUT_MULTIPLIER, flashlightShapeOf, flashlightSmoothness, osuHdCircleAlpha, osuHdHidesApproachCircle, osuHdSliderBodyAlpha, osuHdSpinnerAlpha, osuHdTickAlpha, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
+import { FlashlightField } from '../shared/flashlightField.ts'
+import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
+import { installVisibilityHook, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
+import { OsuFlashlightFollower, osuFlashlightSliderDim } from './osuFlashlight.ts'
+import { osuSliderTickEntranceAlpha, osuSliderTickPreemptMs } from './osuHdTick.ts'
 
 /** snaking in/out 开关（17 号票验收条件"snaking in/out 可开关"）——本仓目前没有一个全局设置
  *  store 可以挂（`src/settings` 不存在，`src/` 下现有的设置面都是别的票的范围），先落在渲染器
@@ -81,6 +88,10 @@ interface SliderVisual {
   readonly arrow: Sprite
   readonly tail: Sprite
   readonly tailOverlay: Sprite
+  /** 22h-2：本帧写进主体描边的 alpha（`Graphics` 的描边 alpha 不是 `body.alpha`，测试钩子读这个）。 */
+  lastBodyAlpha: number
+  /** 22h-2：本帧写进 tick 描边的各 alpha（原地复用，每帧 `length = 0` 重填，不分配新数组）。 */
+  readonly lastTickAlphas: number[]
 }
 
 interface SpinnerVisual {
@@ -96,6 +107,8 @@ const TICK_RADIUS_CANVAS_BASE = 8 // 官方 DEFAULT_TICK_SIZE=16 直径，这里
 
 export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
+  /** 22h-2：所有池化物件（命中圈、滑条、转盘）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
+  private readonly objectsLayer: Container
   /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。 */
   private readonly optionalTextures: Map<string, Texture | null>
   private readonly freePool: CircleVisual[] = []
@@ -107,17 +120,49 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly spinnerFreePool: SpinnerVisual[] = []
   private readonly spinnerAssigned = new Map<number, SpinnerVisual>() // spinner.index -> visual
 
+  /** D208：每帧复用的「本帧仍可见」集合（`render*()` 开头 `.clear()`），不再每帧 `new Set`。 */
+  private readonly stillVisibleCircles = new Set<number>()
+  private readonly stillVisibleSliders = new Set<number>()
+  private readonly stillVisibleSpinners = new Set<number>()
+
   private transform: PlayfieldTransform
 
-  private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>) {
+  /** 22h-2：可见性配置（HD / FL）；没有可见性类 mod 时是 `NO_VISIBILITY`，渲染行为与 22h-2 之前逐字一致。 */
+  private readonly visibility: VisibilityConfig
+  private readonly flField: FlashlightField | null
+  private readonly flDriver: FlashlightSizeDriver | null
+  private readonly flFollower = new OsuFlashlightFollower()
+  /** 上一帧的墙钟（毫秒）；FL 跟随用帧间隔，由 `clockMs` 注入（默认 `performance.now`）。 */
+  private flLastWallMs: number | null = null
+  /** 本帧由存活滑条给出的 FL dim（`renderSliders` 里算）。 */
+  private flDim = 0
+  private clockMs: () => number = () => performance.now()
+  private lastRuleset: OsuRuleset | null = null
+  private lastTrackTimeMs = 0
+  private readonly removeVisibilityHook: () => void
+
+  private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
     this.transform = createOsuPlayfieldTransform(initialWidth, initialHeight)
     this.optionalTextures = optionalTextures
+    this.visibility = visibility
+    this.objectsLayer = new Container()
+    this.objectsLayer.label = 'osu-objects'
+    this.stage.addChild(this.objectsLayer)
+    const fl = visibility.flashlight
+    if (fl) {
+      this.flField = new FlashlightField(this.stage, flashlightShapeOf('osu'), flashlightSmoothness('osu'), initialWidth, initialHeight)
+      this.flDriver = new FlashlightSizeDriver('osu', fl)
+    } else {
+      this.flField = null
+      this.flDriver = null
+    }
+    this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
   }
 
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
    *  await 这一步，不在渲染帧里现加载纹理。 */
-  static async create(stage: Container, initialWidth: number, initialHeight: number): Promise<OsuPlayfieldRenderer> {
+  static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<OsuPlayfieldRenderer> {
     await Promise.all([
       getSkinTexture('hitcircle'),
       getSkinTexture('hitcircleoverlay'),
@@ -136,13 +181,19 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         optionalTextures.set(name, await tryLoadOptionalTexture(name))
       }),
     )
-    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures)
+    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, options?.visibility)
   }
 
   /** 画布尺寸变化时调用——重新构造 `PlayfieldTransform`（唯一换算点，见该文件头注释），
    *  `toModelInput` 与 `render` 都读这同一份，不会各自持有过期的缩放系数。 */
   resize(width: number, height: number): void {
     this.transform = createOsuPlayfieldTransform(width, height)
+    this.flField?.resize(width, height)
+  }
+
+  /** 测试用：注入 FL 跟随的墙钟（毫秒）。产品路径用默认的 `performance.now`。 */
+  setFlashlightClock(clockMs: () => number): void {
+    this.clockMs = clockMs
   }
 
   /** 画布像素 + 已修正谱面时间 + 输入阶段 → `OsuRuleset.applyInput` 需要的 `OsuInputEvent`。
@@ -158,9 +209,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
    *  实际需要的具体子类型来读 `circleStates`。 */
   render(ruleset: ModeRuleset, trackTimeMs: number): void {
     const r = ruleset as OsuRuleset
+    this.lastRuleset = r
+    this.lastTrackTimeMs = trackTimeMs
     const circles = r.circleStates
     const transform = this.transform
-    const stillVisible = new Set<number>()
+    const stillVisible = this.stillVisibleCircles
+    stillVisible.clear()
 
     for (const c of circles) {
       const appearAt = c.time - c.preemptMs
@@ -189,6 +243,27 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 
     this.renderSliders(r.sliderStates, trackTimeMs, transform)
     this.renderSpinners(r.spinnerStates, trackTimeMs, transform)
+    this.updateFlashlight(r, trackTimeMs)
+  }
+
+  /** 22h-2：FL 层每帧一次。中心跟随光标（`OsuRuleset.cursorPositionAt`，步进用墙钟帧间隔），尺寸由 `FlashlightSizeDriver` 给，
+   *  dim 由存活滑条的跟踪状态给（`renderSliders` 已算好）。没有 FL 时整段不执行。 */
+  private updateFlashlight(r: OsuRuleset, trackTimeMs: number): void {
+    const field = this.flField
+    const driver = this.flDriver
+    const cfg = this.visibility.flashlight
+    if (!field || !driver || !cfg) return
+
+    const wallMs = this.clockMs()
+    const elapsedFrameMs = this.flLastWallMs === null ? 0 : wallMs - this.flLastWallMs
+    this.flLastWallMs = wallMs
+    const cursor = r.cursorPositionAt(trackTimeMs)
+    this.flFollower.step(cursor ? cursor.x : null, cursor ? cursor.y : null, elapsedFrameMs, cfg.followDelayMs)
+
+    const isBreak = visibilityIsBreakTime(this.visibility.breaks, trackTimeMs, this.visibility.gameplayStartTimeMs, r.isComplete())
+    const sizeUnits = driver.update(trackTimeMs, r.currentCombo, isBreak)
+    const centre = this.transform.toCanvas(this.flFollower.x, this.flFollower.y)
+    field.place(centre.x, centre.y, sizeUnits * this.transform.scale, this.flDim)
   }
 
   // -----------------------------------------------------------------------------------------
@@ -196,7 +271,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   // -----------------------------------------------------------------------------------------
 
   private renderSliders(sliders: readonly OsuSliderState[], trackTimeMs: number, transform: PlayfieldTransform): void {
-    const stillVisible = new Set<number>()
+    const stillVisible = this.stillVisibleSliders
+    stillVisible.clear()
+    // 22h-2：FL 的 dim——存活滑条各给一个值，后者覆盖前者（`OsuModFlashlight.cs:51-52,68-72`，见 `osuFlashlight.ts`）；没有存活滑条为 0。
+    let flashlightDim = 0
 
     for (const s of sliders) {
       const appearAt = s.startTime - s.preemptMs
@@ -220,6 +298,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       }
 
       this.updateSliderVisual(visual, s, trackTimeMs, transform)
+      if (this.flField) flashlightDim = osuFlashlightSliderDim(trackTimeMs, s.startTime, s.tracking)
     }
 
     for (const [index, visual] of this.sliderAssigned) {
@@ -227,12 +306,23 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       this.sliderAssigned.delete(index)
       this.releaseSlider(visual)
     }
+    this.flDim = flashlightDim
   }
 
   private updateSliderVisual(visual: SliderVisual, s: OsuSliderState, trackTimeMs: number, transform: PlayfieldTransform): void {
     const fadeInProgress = clamp01((trackTimeMs - (s.startTime - s.preemptMs)) / Math.max(1, s.fadeInMs))
     const fadeOutProgress = clamp01((trackTimeMs - s.endTime) / FADE_OUT_MS)
-    const bodyAlpha = trackTimeMs < s.startTime ? fadeInProgress : trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
+    // 22h-2：HD 下滑条本体、tick、尾、repeat 的圆片用官方曲线（`visibility.ts`）；`only_fade_approach_circles` 时它们都不淡出，
+    // 走原有路径（`OsuModHidden.cs:87-88` 在 switch 之前 return）。滑条本体保留默认淡入（`:44-46`）。
+    const hdSlider = this.visibility.hidden && !this.visibility.onlyFadeApproachCircles
+    const bodyAlpha = hdSlider
+      ? osuHdSliderBodyAlpha(trackTimeMs, s.startTime, s.preemptMs, s.fadeInMs, s.endTime)
+      : trackTimeMs < s.startTime
+        ? fadeInProgress
+        : trackTimeMs > s.endTime
+          ? 1 - fadeOutProgress
+          : 1
+    visual.lastBodyAlpha = bodyAlpha
 
     // snake-in：复用命中圈同款 fadeIn 曲线（没有官方 golden，纯观感近似，见 osuSliderSettings 头注释）。
     // snake-out：命中之后从尾端向头端收缩，而不是整体瞬间消失。
@@ -255,12 +345,26 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
 
     visual.ticks.clear()
+    const tickAlphas = visual.lastTickAlphas
+    tickAlphas.length = 0
     for (const n of s.nested) {
       if (n.judged) continue
       if (n.kind === 'tail') continue // 尾走独立的 tail 渲染分支（见下方），不进 tick 矢量圈循环
+      // 22h-2：HD 下 tick 走自己的曲线（进场 × 淡出，用 tick 自己的 `TimePreempt`，`osuHdTick.ts`）；repeat 的圆片与滑条头同一条曲线。
+      // 非 HD 与此前一致（`bodyAlpha`）。
+      let ringAlpha = bodyAlpha
+      if (hdSlider) {
+        if (n.kind === 'tick') {
+          const tickPreempt = osuSliderTickPreemptMs(n.time, s.startTime, s.spanDuration, s.spanCount, s.preemptMs)
+          ringAlpha = osuHdTickAlpha(trackTimeMs, n.time, tickPreempt) * osuSliderTickEntranceAlpha(trackTimeMs, n.time, tickPreempt)
+        } else {
+          ringAlpha = osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs)
+        }
+      }
+      tickAlphas.push(ringAlpha)
       const p = transform.toCanvas(n.x, n.y)
       const r = TICK_RADIUS_CANVAS_BASE * transform.scale * (s.radius / 32) // 半径随 CS 粗略缩放，非官方精确公式
-      visual.ticks.circle(p.x, p.y, r).stroke({ width: Math.max(1, r / 4), color: 0xffffff, alpha: bodyAlpha })
+      visual.ticks.circle(p.x, p.y, r).stroke({ width: Math.max(1, r / 4), color: 0xffffff, alpha: ringAlpha })
     }
 
     // 39d 修复轮 3：滑条尾——静态显示/隐藏（未判定时显示、判定后隐藏），尺寸公式与命中圈同构
@@ -279,6 +383,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       // 滑条头尾不同色。这里逐帧设置（而不是放进 `acquireSlider()`）：`acquireSlider()` 拿不到
       // `s.comboIndex`，且池化复用会串色；每帧重设同一值无害。
       visual.tail.tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
+      // 22h-2：HD 下尾与滑条头同一条曲线（`OsuModHidden.cs:148-151`）；非 HD 恒 1（此前从不写 alpha）。
+      const tailAlpha = hdSlider ? osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs) : 1
+      visual.tail.alpha = tailAlpha
+      visual.tailOverlay.alpha = tailAlpha
       const p = transform.toCanvas(tailEvent.x, tailEvent.y)
       visual.tail.position.set(p.x, p.y)
       visual.tailOverlay.position.set(p.x, p.y)
@@ -356,9 +464,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const tail = new Sprite(getSkinTextureSync('hitcircle')) // 占位纹理，updateSliderVisual 里按需替换
     const tailOverlay = new Sprite(getSkinTextureSync('hitcircleoverlay'))
     for (const s of [ball, follow, arrow, tail, tailOverlay]) s.anchor.set(0.5)
-    this.stage.addChildAt(body, 0) // 主体恒排在最底层，不挡命中圈/球
-    this.stage.addChild(ticks, tail, tailOverlay, ball, follow, arrow) // 尾排在球/跟随圈/箭头之下，跟命中圈层序一致
-    return { body, ticks, ball, follow, arrow, tail, tailOverlay }
+    this.objectsLayer.addChildAt(body, 0) // 主体恒排在最底层（物件层内的最底），不挡命中圈/球
+    this.objectsLayer.addChild(ticks, tail, tailOverlay, ball, follow, arrow) // 尾排在球/跟随圈/箭头之下，跟命中圈层序一致
+    return { body, ticks, ball, follow, arrow, tail, tailOverlay, lastBodyAlpha: 1, lastTickAlphas: [] }
   }
 
   private releaseSlider(visual: SliderVisual): void {
@@ -369,6 +477,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.arrow.visible = false
     visual.tail.visible = false
     visual.tailOverlay.visible = false
+    visual.tail.alpha = 1
+    visual.tailOverlay.alpha = 1
+    visual.lastBodyAlpha = 1
+    visual.lastTickAlphas.length = 0
     this.sliderFreePool.push(visual)
   }
 
@@ -377,11 +489,14 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   // -----------------------------------------------------------------------------------------
 
   private renderSpinners(spinners: readonly OsuSpinnerState[], trackTimeMs: number, transform: PlayfieldTransform): void {
-    const stillVisible = new Set<number>()
+    const stillVisible = this.stillVisibleSpinners
+    stillVisible.clear()
+    const hdSpinner = this.visibility.hidden && !this.visibility.onlyFadeApproachCircles
 
     for (const s of spinners) {
       const appearAt = s.startTime - s.preemptMs
-      const disappearAt = s.endTime + FADE_OUT_MS
+      // 22h-2：HD 下转盘淡出 0.3P（`OsuModHidden.cs:179-180`），可能长于默认的 200 ms，可见窗口随之延长。
+      const disappearAt = s.endTime + (hdSpinner ? Math.max(FADE_OUT_MS, OSU_HD_FADE_OUT_MULTIPLIER * s.preemptMs) : FADE_OUT_MS)
       if (trackTimeMs < appearAt || trackTimeMs > disappearAt) continue
       stillVisible.add(s.index)
 
@@ -392,7 +507,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         visual.disc.tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
       }
 
-      this.updateSpinnerVisual(visual, s, trackTimeMs, transform)
+      this.updateSpinnerVisual(visual, s, trackTimeMs, transform, hdSpinner)
     }
 
     for (const [index, visual] of this.spinnerAssigned) {
@@ -402,11 +517,18 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
   }
 
-  private updateSpinnerVisual(visual: SpinnerVisual, s: OsuSpinnerState, trackTimeMs: number, transform: PlayfieldTransform): void {
+  private updateSpinnerVisual(visual: SpinnerVisual, s: OsuSpinnerState, trackTimeMs: number, transform: PlayfieldTransform, hdSpinner: boolean): void {
     const pos = transform.toCanvas(s.x, s.y)
     const fadeInProgress = clamp01((trackTimeMs - (s.startTime - s.preemptMs)) / Math.max(1, s.preemptMs))
     const fadeOutProgress = clamp01((trackTimeMs - s.endTime) / FADE_OUT_MS)
-    const alpha = trackTimeMs < s.startTime ? fadeInProgress : trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
+    const alpha =
+      trackTimeMs < s.startTime
+        ? fadeInProgress
+        : trackTimeMs > s.endTime
+          ? hdSpinner
+            ? osuHdSpinnerAlpha(trackTimeMs, s.endTime, s.preemptMs)
+            : 1 - fadeOutProgress
+          : 1
 
     const diameterCanvasPx = 300 * transform.scale // 转盘不随 CS 缩放（官方转盘半径固定，只随窗口缩放）
     for (const sprite of [visual.disc, visual.ring, visual.glow]) {
@@ -430,7 +552,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const ring = new Sprite(getSkinTextureSync('spinnerring'))
     const disc = new Sprite(getSkinTextureSync('spinnerdisc'))
     for (const s of [glow, ring, disc]) s.anchor.set(0.5)
-    this.stage.addChild(glow, disc, ring)
+    this.objectsLayer.addChild(glow, disc, ring)
     return { disc, ring, glow }
   }
 
@@ -473,27 +595,47 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.overlay.height = overlaySize.height
     visual.number.style.fontSize = diameterCanvasPx * 0.4
 
+    // 22h-2：HD。圆圈（含滑条头）的 alpha 已含 0.4P 淡入（`osuHdCircleAlpha`）；`only_fade_approach_circles` 时只保留淡入、不淡出
+    // （`OsuModHidden.cs:87-88`，淡入时长仍被改成 0.4P，`:45-46`）。首个物件（第一个非转盘物件，`circles[0]`，滑条时就是它的头）在
+    // 「增强可见」下保留 approach circle、只淡出圆片本身（`:73,111-115`）。非 HD 完全走原有路径。
+    const hd = this.visibility.hidden
+    const increasedVisibility = hd && this.visibility.increaseFirstObjectVisibility && c.index === 0
+    const hdFadeInMs = OSU_HD_FADE_IN_MULTIPLIER * c.preemptMs
+    const hdBodyAlpha = !hd
+      ? 1
+      : this.visibility.onlyFadeApproachCircles
+        ? clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, hdFadeInMs))
+        : osuHdCircleAlpha(trackTimeMs, c.time, c.preemptMs)
+
     if (!c.judged) {
+      const fadeInMs = hd ? hdFadeInMs : c.fadeInMs
       const fadeInProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.fadeInMs))
       const approachProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.preemptMs))
+      const bodyAlpha = hd ? hdBodyAlpha : fadeInProgress
 
-      visual.body.alpha = fadeInProgress
-      visual.overlay.alpha = fadeInProgress
-      visual.number.alpha = fadeInProgress
+      visual.body.alpha = bodyAlpha
+      visual.overlay.alpha = bodyAlpha
+      visual.number.alpha = bodyAlpha
 
-      visual.approach.visible = true
-      visual.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * c.fadeInMs, c.preemptMs)))
-      const approachScale = 4 - 3 * approachProgress // 官方 ApproachCircle: Scale 4 → 1，线性
-      visual.approach.width = visual.approach.height = diameterCanvasPx * approachScale
+      if (hd && osuHdHidesApproachCircle(increasedVisibility)) {
+        visual.approach.visible = false
+      } else {
+        visual.approach.visible = true
+        visual.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * fadeInMs, c.preemptMs)))
+        const approachScale = 4 - 3 * approachProgress // 官方 ApproachCircle: Scale 4 → 1，线性
+        visual.approach.width = visual.approach.height = diameterCanvasPx * approachScale
+      }
     } else {
       // 判定已定型：approach circle 立即隐藏（官方 `ApproachCircle.Expire(true)`），
       // 本体按结果做一次短促的淡出反馈；miss 额外做一次轻微放大，与命中区分开。
+      // 22h-2：HD 下本体 alpha = HD 曲线 × 判定淡出（嵌套 alpha 的结构类比；HD 曲线在 `S−0.3P` 已到 0，判定时刻通常已不可见）。
       visual.approach.visible = false
       const fadeOutProgress = clamp01((trackTimeMs - c.time) / FADE_OUT_MS)
       const isMiss = c.result === HitResult.Miss
-      visual.body.alpha = 1 - fadeOutProgress
-      visual.overlay.alpha = 1 - fadeOutProgress
-      visual.number.alpha = 1 - fadeOutProgress
+      const judgedAlpha = (1 - fadeOutProgress) * hdBodyAlpha
+      visual.body.alpha = judgedAlpha
+      visual.overlay.alpha = judgedAlpha
+      visual.number.alpha = judgedAlpha
       const popScale = isMiss ? 1 + 0.15 * fadeOutProgress : 1 + 0.08 * fadeOutProgress
       visual.body.width = bodySize.width * popScale
       visual.body.height = bodySize.height * popScale
@@ -518,7 +660,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       s.anchor.set(0.5)
     }
     container.addChild(approach, body, overlay, number)
-    this.stage.addChild(container)
+    this.objectsLayer.addChild(container)
     return { container, approach, body, overlay, number }
   }
 
@@ -577,6 +719,65 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.disc.destroy()
       visual.ring.destroy()
       visual.glow.destroy()
+    }
+
+    // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
+    this.removeVisibilityHook()
+    this.flField?.dispose()
+    this.objectsLayer.destroy({ children: false })
+  }
+
+  /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。 */
+  private visibilitySnapshot(): VisibilitySnapshot {
+    const r = this.lastRuleset
+    const objects: VisibilityObjectReading[] = []
+    if (r) {
+      const circles = r.circleStates
+      for (const [index, v] of this.assigned) {
+        const c = circles[index]
+        if (!c) continue
+        objects.push({
+          kind: c.sliderRef ? 'sliderHead' : 'circle',
+          index,
+          time: c.time,
+          alpha: v.body.alpha,
+          visible: v.container.visible,
+          x: v.container.position.x,
+          y: v.container.position.y,
+          approachVisible: v.approach.visible,
+          approachAlpha: v.approach.alpha,
+        })
+      }
+      const sliders = r.sliderStates
+      for (const [index, v] of this.sliderAssigned) {
+        const s = sliders[index]
+        if (!s) continue
+        const head = this.assigned.get(s.head.index)
+        objects.push({
+          kind: 'slider',
+          index,
+          time: s.startTime,
+          alpha: v.lastBodyAlpha,
+          visible: true,
+          x: head ? head.container.position.x : 0,
+          y: head ? head.container.position.y : 0,
+          tickAlphas: [...v.lastTickAlphas],
+        })
+      }
+      const spinners = r.spinnerStates
+      for (const [index, v] of this.spinnerAssigned) {
+        const s = spinners[index]
+        if (!s) continue
+        objects.push({ kind: 'spinner', index, time: s.startTime, alpha: v.disc.alpha, visible: v.disc.visible, x: v.disc.position.x, y: v.disc.position.y })
+      }
+    }
+    return {
+      mode: 'osu',
+      trackTimeMs: this.lastTrackTimeMs,
+      hidden: this.visibility.hidden,
+      objects,
+      flashlight: this.flField && this.flDriver ? { ...this.flField.snapshot(), targetSizeUnits: this.flDriver.target } : null,
+      cover: null,
     }
   }
 }

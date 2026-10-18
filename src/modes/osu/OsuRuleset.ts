@@ -909,6 +909,18 @@ export class OsuRuleset implements ModeRuleset {
     return this.cursor.isDownAt(timeMs)
   }
 
+  /** 22h-2：只读探针——`CursorTrack.positionAt` 的公开镜像，供 FL 渲染器取光标位置（报告 §3.5）。跟随真实输入、回放帧与 AP
+   *  的光标，三种来源统一（它们都经 `applyInput` 记进同一份 `CursorTrack`）。osu!pixel 坐标；尚未收到过任何指针事件时为 `null`。
+   *  不改变任何状态。 */
+  cursorPositionAt(timeMs: number): { x: number; y: number } | null {
+    return this.cursor.positionAt(timeMs)
+  }
+
+  /** 22h-2：当前连击（`ScoreProcessor.Combo`），无分配。FL 的尺寸缩放读它；`getScoreState()` 每次返回新对象，不能每帧调用。 */
+  get currentCombo(): number {
+    return this.scoreProcessor.combo
+  }
+
   applyInput(input: OsuInputEvent): void {
     const kind = input.kind ?? 'down'
     // 26c 号票：每一次输入先经 `deliveryKeyMs()` 算出投递键——move/up 这两种从不触发判定的

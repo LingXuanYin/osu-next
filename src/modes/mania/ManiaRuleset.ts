@@ -877,6 +877,11 @@ export class ManiaRuleset implements ModeRuleset {
     return this.objects
   }
 
+  /** 22h-2：当前连击（`ScoreProcessor.Combo`），无分配。HD / FI 的覆盖量与 FL 的尺寸缩放读它；`getScoreState()` 每次返回新对象，不能每帧调用。 */
+  get currentCombo(): number {
+    return this.scoreProcessor.combo
+  }
+
   get stageSplit(): ManiaStageSplit {
     return this.split
   }

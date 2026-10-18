@@ -50,22 +50,25 @@ import type { TaikoSingleTapGate, TaikoGateAction } from '../../mods/taikoSingle
  *      注释："第一次命中主音符……"），不再 `&& obj.strongJudged`。改了之后：强音符主判已出、
  *      第二击还没打时，官方已经把"下一个物件"推进到后面那个普通音符（锁键恢复），本仓现在同样如此。
  *   2. **Alive 与否**：官方只看"已经滚入 playfield"的物件，不是谱面剩余的全部物件。本仓没有
- *      `AliveObjects` 概念，但渲染器算物件"出现"时刻的公式已经有了（见 `render()` 里
- *      `appearAt = obj.time - this.layout.timeRangeMs`，四处 `acquire*` 调用点共用同一条公式）——
- *      直接复用它当"是否已存活"的判据：`trackTimeMs < obj.time - timeRangeMs` 时视为还没滚入，
+ *      `AliveObjects` 概念，但渲染器算物件"出现"时刻的公式已经有了（见 `renderHit` 里
+ *      `appearAt = obj.time - taikoObjectPreemptMs(…)`，三处 `render*` 与本函数共用同一条公式；22h-2 之前是
+ *      `obj.time - timeRangeMs`，见 D207）——
+ *      直接复用它当"是否已存活"的判据：`trackTimeMs < obj.time - preempt_i` 时视为还没滚入，
  *      按官方语义此时 `AliveObjects` 里没有它，`FirstOrDefault` 落空 ⇒ 直接放行任意键的通道不成立，
  *      落回下面的同键/换键锁判断——修的正是"谱面中段出现空档时官方仍锁键、本仓误放行"那条偏差。
  *      物件按 `time` 升序排列（`objectStates` 既有不变量），第一个未判定物件不存活时，后面的
  *      物件同样不存活，直接返回 `false` 是安全的。
  */
 export function nextUnjudgedIsStrongNonDrumRoll(objects: readonly TaikoObjectState[], trackTimeMs: number, timeRangeMs: number): boolean {
+  // 22h-2（D207）：存活起点与渲染器的出现时刻同一条公式（每个物件按自己的滚动速度算 preempt）；基准同渲染器：第一个物件的滚动速度。
+  const baseScrollPxPerMs = objects[0] ? objects[0].scrollPxPerMs : 1
   for (const obj of objects) {
     // `Result?.HasResult`：hit 用主判定 `judged`（不看 `strongJudged`），drumroll 用
     // `containerJudged`，swell 用 `judged`——与 `TaikoRuleset.ts` 的 `isFullyResolved` 不再同形状
     // 是刻意的，官方这里没有"强音符第二击"这层区分。
     const resolved = obj.kind === 'hit' ? obj.judged : obj.kind === 'drumroll' ? obj.containerJudged : obj.judged
     if (resolved) continue
-    if (trackTimeMs < obj.time - timeRangeMs) return false
+    if (trackTimeMs < obj.time - taikoObjectPreemptMs(timeRangeMs, baseScrollPxPerMs, obj.scrollPxPerMs)) return false
     return obj.kind === 'hit' && obj.isStrong
   }
   return false
@@ -74,6 +77,15 @@ import { resolveRulesetBindings, type RulesetScope } from '../../settings/keybin
 import { physicalKeyFromKeyboardEvent, buttonIndexToButtonsBit } from '../../settings/inputEvents.ts'
 import { getSetting, subscribeSetting } from '../../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+import { flashlightShapeOf, flashlightSmoothness, taikoHdAlphaForObject, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
+import { FlashlightField } from '../shared/flashlightField.ts'
+import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
+import { installVisibilityHook, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
+import { taikoObjectPreemptMs } from './taikoPreempt.ts'
+
+/** FL 的单位换算：官方 `TaikoPlayfield.BASE_HEIGHT = 200`（`layout.ts` 的同名常量），FL 的 200 个单位对应 `barHeight` 像素（报告 §2.2）。 */
+const TAIKO_PLAYFIELD_BASE_HEIGHT = 200
 
 /** `TaikoStrongableHitObject.STRONG_SCALE`——大音符比普通音符放大这个倍率，官方源码字面常量。 */
 const STRONG_SCALE = 1 / 0.65
@@ -154,6 +166,8 @@ async function tryLoadOptionalTexture(elementName: string): Promise<Texture | nu
 
 export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
+  /** 22h-2：所有池化物件（音符、鼓卷、摇铃、飘字）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
+  private readonly objectsLayer: Container
   private readonly bar: Graphics
   private readonly hitTargetLine: Graphics
   private readonly drumBody: Container
@@ -177,6 +191,18 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   private baseScrollPxPerMs = 1
   private lastObjectsRef: readonly TaikoObjectState[] | null = null
+  /** D208：每帧复用的「本帧仍可见」集合（`render()` 开头 `.clear()`），不再每帧 `new Set`。 */
+  private readonly stillVisibleHits = new Set<number>()
+  private readonly stillVisibleRolls = new Set<number>()
+  private readonly stillVisibleSwells = new Set<number>()
+  /** 22h-2：可见性配置（HD / FL）；没有可见性类 mod 时是 `NO_VISIBILITY`，渲染行为与 22h-2 之前一致（D207 的出现时刻除外）。 */
+  private readonly visibility: VisibilityConfig
+  private readonly flField: FlashlightField | null
+  private readonly flDriver: FlashlightSizeDriver | null
+  /** 最近一次 `render()` 收到的 ruleset 与谱面时间，只供测试钩子读。 */
+  private lastObjects: readonly TaikoObjectState[] = []
+  private lastTrackTimeMs = 0
+  private readonly removeVisibilityHook: () => void
   private readonly flashUntilWallMs: Record<'centre' | 'rim', number> = { centre: 0, rim: 0 }
 
   /** 2.10 节：命中动画总开关，默认开。关闭时 miss 淡出缩短、命中态跳过弹跳序列。 */
@@ -201,10 +227,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.lastGateTrackTimeMs = -Infinity
   }
 
-  private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>) {
+  private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
     this.layout = computeTaikoLayout(initialWidth, initialHeight)
     this.optionalTextures = optionalTextures
+    this.visibility = visibility
 
     this.bar = new Graphics()
     this.hitTargetLine = new Graphics()
@@ -217,12 +244,23 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.drumRim.tint = KAT_TINT
     this.drumBody.addChild(this.drumRim, this.drumCentre)
 
-    this.stage.addChild(this.bar, this.hitTargetLine, this.drumBody)
+    this.objectsLayer = new Container()
+    this.objectsLayer.label = 'taiko-objects'
+    this.stage.addChild(this.bar, this.hitTargetLine, this.drumBody, this.objectsLayer)
+    const fl = visibility.flashlight
+    if (fl) {
+      this.flField = new FlashlightField(this.stage, flashlightShapeOf('taiko'), flashlightSmoothness('taiko'), initialWidth, initialHeight)
+      this.flDriver = new FlashlightSizeDriver('taiko', fl)
+    } else {
+      this.flField = null
+      this.flDriver = null
+    }
 
     this.layoutStatic()
+    this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
   }
 
-  static async create(stage: Container, initialWidth: number, initialHeight: number): Promise<TaikoPlayfieldRenderer> {
+  static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {
     await Promise.all([getSkinTexture('taiko-don'), getSkinTexture('taiko-kat'), getSkinTexture('taiko-rollbody'), getSkinTexture('taiko-swell')])
     const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay']
     const optionalTextures = new Map<string, Texture | null>()
@@ -231,12 +269,13 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         optionalTextures.set(name, await tryLoadOptionalTexture(name))
       }),
     )
-    return new TaikoPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures)
+    return new TaikoPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, options?.visibility)
   }
 
   resize(width: number, height: number): void {
     this.layout = computeTaikoLayout(width, height)
     this.layoutStatic()
+    this.flField?.resize(width, height)
   }
 
   /** 降级通道（见文件头注释）：只有光标位置，按落在鼓面的内圈/外圈分类，永远只有 `'down'`。
@@ -398,6 +437,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
 
     const objects = taiko.objectStates
+    this.lastObjects = objects
+    this.lastTrackTimeMs = trackTimeMs
     if (objects !== this.lastObjectsRef) {
       this.lastObjectsRef = objects
       const first = objects[0]
@@ -407,9 +448,12 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const trackWidth = Math.max(1, this.currentCanvasWidth - this.layout.hitTargetX)
     const screenPxPerOsuPxMs = trackWidth / Math.max(1e-6, this.baseScrollPxPerMs * this.layout.timeRangeMs)
 
-    const stillVisibleHits = new Set<number>()
-    const stillVisibleRolls = new Set<number>()
-    const stillVisibleSwells = new Set<number>()
+    const stillVisibleHits = this.stillVisibleHits
+    const stillVisibleRolls = this.stillVisibleRolls
+    const stillVisibleSwells = this.stillVisibleSwells
+    stillVisibleHits.clear()
+    stillVisibleRolls.clear()
+    stillVisibleSwells.clear()
 
     for (const obj of objects) {
       if (obj.kind === 'hit') this.renderHit(obj, trackTimeMs, screenPxPerOsuPxMs, stillVisibleHits)
@@ -435,6 +479,19 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     this.updateFloatingText(trackTimeMs)
     this.updateDrumFlash()
+    this.updateFlashlight(taiko, trackTimeMs)
+  }
+
+  /** 22h-2：FL 层每帧一次。中心 = 判定目标中心（`TaikoModFlashlight.cs:67`），单位 = `barHeight/200`（官方 `TaikoPlayfield.BASE_HEIGHT`，
+   *  报告 §2.2）。没有 FL 时整段不执行。 */
+  private updateFlashlight(taiko: TaikoRuleset, trackTimeMs: number): void {
+    const field = this.flField
+    const driver = this.flDriver
+    if (!field || !driver) return
+    const isBreak = visibilityIsBreakTime(this.visibility.breaks, trackTimeMs, this.visibility.gameplayStartTimeMs, taiko.isComplete())
+    const sizeUnits = driver.update(trackTimeMs, taiko.currentCombo, isBreak)
+    const { barTop, barHeight, hitTargetX } = this.layout
+    field.place(hitTargetX, barTop + barHeight / 2, (sizeUnits * barHeight) / TAIKO_PLAYFIELD_BASE_HEIGHT, 0)
   }
 
   dispose(): void {
@@ -478,6 +535,42 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.bar.destroy()
     this.hitTargetLine.destroy()
     this.drumBody.destroy({ children: true })
+
+    // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
+    this.removeVisibilityHook()
+    this.flField?.dispose()
+    this.objectsLayer.destroy({ children: false })
+  }
+
+  /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。
+   *  taiko 额外报 `hitTargetX` 与 `trackRightEdgePx`（渲染器用来摆放音符的轨道右缘，D207 的 spec 用它判「出现在进场边缘」）。 */
+  private visibilitySnapshot(): VisibilitySnapshot & { readonly hitTargetX: number; readonly trackRightEdgePx: number } {
+    const objects: VisibilityObjectReading[] = []
+    for (const [index, v] of this.hitAssigned) {
+      const o = this.lastObjects[index]
+      if (!o) continue
+      objects.push({ kind: 'hit', index, time: o.time, alpha: v.sprite.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y })
+    }
+    for (const [index, v] of this.drumRollAssigned) {
+      const o = this.lastObjects[index]
+      if (!o) continue
+      objects.push({ kind: 'drumroll', index, time: o.time, alpha: v.body.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y })
+    }
+    for (const [index, v] of this.swellAssigned) {
+      const o = this.lastObjects[index]
+      if (!o) continue
+      objects.push({ kind: 'swell', index, time: o.time, alpha: v.container.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y })
+    }
+    return {
+      mode: 'taiko',
+      trackTimeMs: this.lastTrackTimeMs,
+      hidden: this.visibility.hidden,
+      objects,
+      flashlight: this.flField && this.flDriver ? { ...this.flField.snapshot(), targetSizeUnits: this.flDriver.target } : null,
+      cover: null,
+      hitTargetX: this.layout.hitTargetX,
+      trackRightEdgePx: this.currentCanvasWidth,
+    }
   }
 
   private get currentCanvasWidth(): number {
@@ -508,7 +601,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   // --- 音符 ---
 
   private renderHit(obj: TaikoHitState, trackTimeMs: number, screenPxPerOsuPxMs: number, visible: Set<number>): void {
-    const appearAt = obj.time - this.layout.timeRangeMs
+    // D207：出现时刻按该物件自己的滚动速度算（`taikoPreempt.ts`），不再一律 `timeRangeMs`。
+    const preempt = taikoObjectPreemptMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs)
+    const appearAt = obj.time - preempt
     const disappearAt = obj.time + HIT_FADE_MS + 100
     if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
     visible.add(obj.index)
@@ -559,18 +654,22 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     visual.container.position.set(x, this.layout.barTop + this.layout.barHeight / 2)
 
+    // 22h-2：HD 只改物件 alpha（`TaikoModHidden.cs:49-57`）；第一个物件在增强可见下永不淡出（`:40-43`）。命中飘字在本函数末尾，
+    // 不因 alpha 为 0 提前返回。非 HD 恒 1。
+    const hdAlpha = this.visibility.hidden ? taikoHdAlphaForObject(trackTimeMs, obj.time, preempt, this.visibility.increaseFirstObjectVisibility && obj.index === 0) : 1
+
     if (!obj.judged) {
-      visual.sprite.alpha = 1
+      visual.sprite.alpha = hdAlpha
       visual.sprite.width = drumBaseWidth
       visual.sprite.height = drumBaseHeight
-      visual.overlaySprite.alpha = 1
+      visual.overlaySprite.alpha = hdAlpha
       visual.overlaySprite.width = overlayWidth
       visual.overlaySprite.height = overlayHeight
     } else {
       const fadeMs = this.hitAnimations ? HIT_FADE_MS : obj.result === HitResult.Miss ? MISS_FADE_MS_ANIM_OFF : HIT_FADE_MS * 0.4
       const progress = clamp01((trackTimeMs - obj.time) / fadeMs)
-      visual.sprite.alpha = 1 - progress
-      visual.overlaySprite.alpha = 1 - progress
+      visual.sprite.alpha = (1 - progress) * hdAlpha
+      visual.overlaySprite.alpha = (1 - progress) * hdAlpha
       const bounce = this.hitAnimations && obj.result !== HitResult.Miss ? 1 + 0.25 * Math.sin(progress * Math.PI) : 1
       visual.sprite.width = drumBaseWidth * bounce
       visual.sprite.height = drumBaseHeight * bounce
@@ -585,7 +684,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   private renderDrumRoll(obj: TaikoDrumRollState, trackTimeMs: number, screenPxPerOsuPxMs: number, visible: Set<number>): void {
-    const appearAt = obj.time - this.layout.timeRangeMs
+    const appearAt = obj.time - taikoObjectPreemptMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs)
     const disappearAt = obj.endTime + 200
     if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
     visible.add(obj.index)
@@ -610,7 +709,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   private renderSwell(obj: TaikoSwellState, trackTimeMs: number, screenPxPerOsuPxMs: number, visible: Set<number>): void {
-    const appearAt = obj.time - this.layout.timeRangeMs
+    const appearAt = obj.time - taikoObjectPreemptMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs)
     const disappearAt = obj.endTime + 300
     if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
     visible.add(obj.index)
@@ -655,7 +754,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     overlaySprite.anchor.set(0.5)
     overlaySprite.visible = false
     container.addChild(sprite, overlaySprite) // overlay 加在后面，画在底色之上
-    this.stage.addChild(container)
+    this.objectsLayer.addChild(container)
     return { container, sprite, overlaySprite }
   }
 
@@ -679,7 +778,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     body.anchor.set(0, 0.5)
     body.tint = 0xffb84d
     container.addChild(body)
-    this.stage.addChild(container)
+    this.objectsLayer.addChild(container)
     return { container, body }
   }
 
@@ -701,7 +800,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     icon.anchor.set(0.5)
     icon.tint = 0xffe066
     container.addChild(ring, icon)
-    this.stage.addChild(container)
+    this.objectsLayer.addChild(container)
     return { container, ring, icon }
   }
 
@@ -720,7 +819,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     const text = new Text({ text: '', style: { fill: 0xffffff, fontFamily: 'sans-serif', fontWeight: 'bold', fontSize: 20 } })
     text.anchor.set(0.5)
-    this.stage.addChild(text)
+    this.objectsLayer.addChild(text)
     return { text }
   }
 

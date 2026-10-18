@@ -549,6 +549,11 @@ export class CatchRuleset implements ModeRuleset {
     return this.objects
   }
 
+  /** 22h-2：当前连击（`ScoreProcessor.Combo`），无分配。FL 的尺寸缩放读它；`getScoreState()` 每次返回新对象，不能每帧调用。 */
+  get currentCombo(): number {
+    return this.scoreProcessor.combo
+  }
+
   get catcherX(): number {
     return this.catcherXState
   }

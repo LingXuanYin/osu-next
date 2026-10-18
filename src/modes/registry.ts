@@ -23,6 +23,9 @@ import { attachManiaInput } from './mania/input.ts'
 import type { ModeRuleset } from './types.ts'
 import type { ModeRenderer } from '../engine/ModeRenderer.ts'
 import type { TaikoSingleTapGate } from '../mods/taikoSingleTapGate.ts'
+import type { RendererOptions } from './shared/visibilityWiring.ts'
+
+export type { RendererOptions } from './shared/visibilityWiring.ts'
 
 /** 唯一构造点：四个模式全部在此注册，不在别处 `new` 具体实现。 */
 export function createModeRuleset(mode: RulesetId): ModeRuleset {
@@ -46,17 +49,20 @@ export function createModeRuleset(mode: RulesetId): ModeRuleset {
  *  `playfieldRoot`（36c）：**不是** `app.stage`，是 `GameplayScene.playfieldRoot`——场景树里夹在故事板
  *  （垫层）与故事板 Overlay 层之间的一个空容器（背景 < 故事板 < 玩法根 < Overlay）。各模式渲染器只往里
  *  `addChild` / `addChildAt`（滑条主体 `addChildAt(body, 0)` 的"最底层"因此是玩法根的最底层，不会沉到背景
- *  与故事板之下），不读 `parent`、不变换根；`dispose()` 逐个销毁自己加的子节点，所以渲染器销毁后它是空的。 */
-export async function createModeRenderer(mode: RulesetId, playfieldRoot: Container, initialWidth: number, initialHeight: number): Promise<ModeRenderer> {
+ *  与故事板之下），不读 `parent`、不变换根；`dispose()` 逐个销毁自己加的子节点，所以渲染器销毁后它是空的。
+ *
+ *  `options`（22h-2）：渲染器的构造选项，目前只有可见性类 mod 的配置（HD / FL / CO / FI，`VisibilityConfig`）。必填：漏传会让
+ *  这四个 mod 静默失效。四个分支原样转发，registry 不解读。 */
+export async function createModeRenderer(mode: RulesetId, playfieldRoot: Container, initialWidth: number, initialHeight: number, options: RendererOptions): Promise<ModeRenderer> {
   switch (mode) {
     case 'osu':
-      return OsuPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight)
+      return OsuPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight, options)
     case 'taiko':
-      return TaikoPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight)
+      return TaikoPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight, options)
     case 'catch':
-      return CatchPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight)
+      return CatchPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight, options)
     case 'mania':
-      return ManiaPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight)
+      return ManiaPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight, options)
     default:
       throw new Error(`no ModeRenderer registered for mode "${mode}" yet`)
   }

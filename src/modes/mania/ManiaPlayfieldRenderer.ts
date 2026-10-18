@@ -23,6 +23,12 @@ import { GAME_AREA_SIZE } from '../../engine/PlayfieldTransform.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
 import type { Beatmap } from '../../beatmap/types.ts'
+import { flashlightShapeOf, flashlightSmoothness, maniaCoverFilledFraction, maniaHdCoverage, maniaHdFilledFraction, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
+import { FlashlightField } from '../shared/flashlightField.ts'
+import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
+import { CoverMask } from '../shared/coverMask.ts'
+import { installVisibilityHook, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
 
 /** 逻辑单位：与 `PlayfieldTransform.ts` 的 `GAME_AREA_SIZE`（1024x768）同一套虚拟坐标系，
  *  但 mania 自己的舞台盒子——这是本模块"从零写"的版式（`columns.ts` 头注释同一条理由：
@@ -152,6 +158,9 @@ interface BarLineVisual {
 
 export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
+  /** 22h-2：所有音符（tap、hold）挂在这一层；HD / FI / CO 的遮罩只作用在它上面（官方遮罩只包每列的 HitObjectContainer，
+   *  `ManiaModWithPlayfieldCover.cs:35-46`）。小节线、key strip、判定线留在它外面；FL 层是它的兄弟、在其上（裁定第 8 条）。 */
+  private readonly notesLayer: Container
   private layout: Layout
 
   private readonly tapPool: TapVisual[] = []
@@ -166,8 +175,37 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private barLines: readonly BarLine[] = []
   private lastBeatmap: unknown = null
 
-  private constructor(stage: Container, initialWidth: number, initialHeight: number) {
+  /** D208：每帧复用的集合（`.clear()`），不再每帧 `new Set`。 */
+  private readonly stillTaps = new Set<number>()
+  private readonly stillHolds = new Set<number>()
+  private readonly holdingColumns = new Set<number>()
+
+  /** 22h-2：可见性配置（HD / FI / CO / FL）；没有可见性类 mod 时是 `NO_VISIBILITY`，渲染行为与 22h-2 之前逐字一致。 */
+  private readonly visibility: VisibilityConfig
+  private readonly cover: CoverMask | null
+  private readonly flField: FlashlightField | null
+  private readonly flDriver: FlashlightSizeDriver | null
+  private lastRuleset: ManiaRuleset | null = null
+  private lastTrackTimeMs = 0
+  private readonly removeVisibilityHook: () => void
+
+  private constructor(stage: Container, initialWidth: number, initialHeight: number, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
+    this.visibility = visibility
+    this.notesLayer = new Container()
+    this.notesLayer.label = 'mania-notes'
+    this.stage.addChild(this.notesLayer)
+    // HD、FI、CO 三者共用同一张遮罩（互斥，同一时刻至多一个；见 `visibility.ts` 的 `buildVisibilityConfig`）。
+    this.cover = visibility.hidden || visibility.cover ? new CoverMask(this.notesLayer, this.stage) : null
+    const fl = visibility.flashlight
+    if (fl) {
+      this.flField = new FlashlightField(this.stage, flashlightShapeOf('mania'), flashlightSmoothness('mania'), initialWidth, initialHeight)
+      this.flDriver = new FlashlightSizeDriver('mania', fl)
+    } else {
+      this.flField = null
+      this.flDriver = null
+    }
+    this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
     this.layout = createLayout(initialWidth, initialHeight, 4, 1, null)
     // 36c 2b：`render()` 每帧用 `layoutCanvasSize` 重建布局，而它的字段初值是 960×540，只有 `resize()` 会更新。
     // 此前新建渲染器之后全靠调用方随后补一次 `resize()`：首局是 `ResizeObserver.observe()` 的首次回调碰巧补上，
@@ -177,7 +215,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.rememberCanvasSize(initialWidth, initialHeight)
   }
 
-  static async create(stage: Container, initialWidth: number, initialHeight: number): Promise<ManiaPlayfieldRenderer> {
+  static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<ManiaPlayfieldRenderer> {
     await Promise.all([
       getSkinTexture('mania-note-normal'),
       getSkinTexture('mania-note-head'),
@@ -188,11 +226,12 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       getSkinTexture('mania-key-pressed'),
       getSkinTexture('mania-stage-hint'),
     ])
-    return new ManiaPlayfieldRenderer(stage, initialWidth, initialHeight)
+    return new ManiaPlayfieldRenderer(stage, initialWidth, initialHeight, options?.visibility)
   }
 
   resize(width: number, height: number): void {
     this.rememberCanvasSize(width, height)
+    this.flField?.resize(width, height)
     const ruleset = this.currentRulesetForLayout
     const split = ruleset?.stageSplit
     // 这里也会解析一次皮肤配置（与 `render()` 用同一个 `resolveManiaSkinConfig`）——`split` 在谱面
@@ -228,6 +267,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   render(modeRuleset: ModeRuleset, trackTimeMs: number): void {
     const ruleset = modeRuleset as ManiaRuleset
     this.currentRulesetForLayout = ruleset
+    this.lastRuleset = ruleset
+    this.lastTrackTimeMs = trackTimeMs
     const split = ruleset.stageSplit
     // 舞台数/每舞台列数只在谱面切换时变化，但布局重算便宜，直接每帧核对一次，
     // 避免"resize 之后忘了重建" 这类状态陈旧问题（对齐 `OsuPlayfieldRenderer` 每帧读同一份
@@ -245,6 +286,47 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.ensureKeyStrips(split.effectiveTotalColumns)
     this.renderBarLines(trackTimeMs, split.perStageColumns, split.stageCount)
     this.renderObjects(ruleset, trackTimeMs, beatmap, split.perStageColumns)
+    this.updateCover(ruleset, trackTimeMs)
+    this.updateFlashlight(ruleset, trackTimeMs)
+  }
+
+  /**
+   * 22h-2：HD / FI / CO 的遮罩，每帧一次（`PlayfieldCoveringWrapper.updateCoverSize`，见 `coverMask.ts`）。
+   *  - 目标覆盖量：HD / FI 是 `maniaHdCoverage(combo, 休息)`（`ManiaModHidden.cs:60-65`），CO 是设置值；
+   *  - 阻尼后的覆盖量换成占滚动长度的比例：HD / FI 走 `GetHeight` 的换算（`:94-103`，`hitPosition` 取本帧布局的值），CO 恒等；
+   *  - 区域是本仓的音符路径 `[STAGE_TOP_MARGIN, 判定线]`（官方 HitObjectContainer 的对应物，不是像素等价，报告 §3.6）。
+   */
+  private updateCover(ruleset: ManiaRuleset, trackTimeMs: number): void {
+    const cover = this.cover
+    if (!cover) return
+    const cfg = this.visibility
+    const coverCfg = cfg.cover
+    let direction: 'along' | 'against'
+    let target: number
+    if (coverCfg) {
+      direction = coverCfg.direction
+      target = coverCfg.coverage
+    } else {
+      direction = cfg.fadeIn ? 'along' : 'against'
+      const isBreak = visibilityIsBreakTime(cfg.breaks, trackTimeMs, cfg.gameplayStartTimeMs, ruleset.isComplete())
+      target = maniaHdCoverage(ruleset.currentCombo, isBreak)
+    }
+    cover.state.step(target, trackTimeMs)
+    const layout = this.layout
+    const fraction = coverCfg ? maniaCoverFilledFraction(cover.state.coverage) : maniaHdFilledFraction(cover.state.coverage, GAME_AREA_SIZE.height - layout.hitLineYLogical)
+    const topPx = layout.gameOffsetY + STAGE_TOP_MARGIN * layout.gameScale
+    cover.apply(direction, fraction, topPx, layout.scrollLengthLogical * layout.gameScale, this.layoutCanvasSize.width)
+  }
+
+  /** 22h-2：FL 层每帧一次。带形：全宽、中心在画布垂直中心（`ManiaModFlashlight.cs:51`，覆盖层中心，**不是**判定线），总高 = size × `gameScale`（报告 §2.4）。 */
+  private updateFlashlight(ruleset: ManiaRuleset, trackTimeMs: number): void {
+    const field = this.flField
+    const driver = this.flDriver
+    if (!field || !driver) return
+    const isBreak = visibilityIsBreakTime(this.visibility.breaks, trackTimeMs, this.visibility.gameplayStartTimeMs, ruleset.isComplete())
+    const sizeUnits = driver.update(trackTimeMs, ruleset.currentCombo, isBreak)
+    const { width, height } = this.layoutCanvasSize
+    field.place(width / 2, height / 2, sizeUnits * this.layout.gameScale, 0)
   }
 
   private layoutCanvasSize = { width: 960, height: 540 }
@@ -259,7 +341,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     while (this.keyStrips.length < totalColumns) {
       const sprite = new Sprite(getSkinTextureSync('mania-key'))
       sprite.anchor.set(0.5, 0)
-      this.stage.addChild(sprite)
+      this.stage.addChildAt(sprite, this.stage.getChildIndex(this.notesLayer)) // 22h-2：在音符层之下（与此前 key strip 先于音符创建的层序一致）
       this.keyStrips.push(sprite)
     }
     for (let i = 0; i < this.keyStrips.length; i++) this.keyStrips[i]!.visible = i < totalColumns
@@ -313,8 +395,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   private renderObjects(ruleset: ManiaRuleset, trackTimeMs: number, beatmap: Beatmap | null, perStageColumns: number): void {
     const positioner = this.scrollPositioner
-    const stillTaps = new Set<number>()
-    const stillHolds = new Set<number>()
+    const stillTaps = this.stillTaps
+    const stillHolds = this.stillHolds
+    stillTaps.clear()
+    stillHolds.clear()
 
     for (const o of ruleset.columnObjects) {
       const { box, local } = this.stageBoxFor(o.column, perStageColumns)
@@ -433,7 +517,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   }
 
   private renderKeyStrips(ruleset: ManiaRuleset, perStageColumns: number): void {
-    const holding = new Set<number>()
+    const holding = this.holdingColumns
+    holding.clear()
     for (const o of ruleset.columnObjects) {
       if (o.kind === 'hold' && o.isHolding) holding.add(o.column)
     }
@@ -464,7 +549,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
     const sprite = new Sprite(getSkinTextureSync('mania-note-normal'))
     sprite.anchor.set(0.5)
-    this.stage.addChild(sprite)
+    this.notesLayer.addChild(sprite)
     return { sprite }
   }
 
@@ -489,7 +574,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     tail.anchor.set(0.5, 1)
     body.anchor.set(0.5, 0)
     container.addChild(body, head, tail)
-    this.stage.addChild(container)
+    this.notesLayer.addChild(container)
     return { container, head, body, tail }
   }
 
@@ -509,7 +594,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const sprite = new Sprite(getSkinTextureSync('mania-stage-hint'))
     sprite.anchor.set(0.5)
     sprite.height = 2
-    this.stage.addChild(sprite)
+    this.stage.addChildAt(sprite, this.stage.getChildIndex(this.notesLayer)) // 22h-2：小节线在音符层之下（不被 HD / CO 遮罩，对应官方 barLineContainer 在 HOC 之外）
     return { sprite }
   }
 
@@ -546,5 +631,35 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
     for (const sprite of this.keyStrips) sprite.destroy()
     this.keyStrips.length = 0
+
+    // 22h-2：钩子成对卸载；遮罩与 FL 先销毁；音符层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
+    this.removeVisibilityHook()
+    this.cover?.dispose()
+    this.flField?.dispose()
+    this.notesLayer.destroy({ children: false })
+  }
+
+  /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。 */
+  private visibilitySnapshot(): VisibilitySnapshot {
+    const objects: VisibilityObjectReading[] = []
+    const all = this.lastRuleset ? this.lastRuleset.columnObjects : []
+    for (const [index, v] of this.assignedTaps) {
+      const o = all[index]
+      if (!o || o.kind !== 'tap') continue
+      objects.push({ kind: 'tap', index, time: o.time, alpha: v.sprite.alpha, visible: v.sprite.visible, x: v.sprite.position.x, y: v.sprite.position.y, column: o.column })
+    }
+    for (const [index, v] of this.assignedHolds) {
+      const o = all[index]
+      if (!o || o.kind !== 'hold') continue
+      objects.push({ kind: 'hold', index, time: o.headTime, alpha: v.head.alpha, visible: v.container.visible, x: v.head.position.x, y: v.head.position.y, column: o.column })
+    }
+    return {
+      mode: 'mania',
+      trackTimeMs: this.lastTrackTimeMs,
+      hidden: this.visibility.hidden,
+      objects,
+      flashlight: this.flField && this.flDriver ? { ...this.flField.snapshot(), targetSizeUnits: this.flDriver.target } : null,
+      cover: this.cover ? this.cover.snapshot() : null,
+    }
   }
 }
