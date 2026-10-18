@@ -44,3 +44,11 @@
 - `src/settings/schema.ts` 与 `SettingsScreen.svelte` 归 32c / 32d 串行链。
 - **素材边界**：长条高光的颜色值若在 `.cs` 里字面出现则可抄；贴图名不可抄。
 - `ManiaPlayfieldRenderer.ts` 与 39c / 39d / 39h 可能重叠，开工前确认。
+
+## 范围追加（2026-10-18，leader 验收 22h-2 时）
+
+- **D220**：`renderBarLines`（`src/modes/mania/ManiaPlayfieldRenderer.ts:356-393`）每帧新建 `stillVisible` 数组，可见小节线的视觉每帧重新借还，再用 `includes` 判断哪些要归还。
+  - 改成复用的成员数组，按小节线的身份保留视觉，只归还真正离屏的。
+  - 稳态每帧零新分配（16、20 号票的验收条件）。
+  - 用 `gameplay-osu-pooling` 同类的池化 spec 回归 mania。
+  - 这是本票改 mania 渲染器时顺带的范围；D208 只改了 `new Set`。
