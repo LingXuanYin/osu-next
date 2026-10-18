@@ -6,14 +6,13 @@
 // - `visibilityConfigFor`：`buildVisibilityConfig` 不认识谱面，这里补上 `breaks` 与 `gameplayStartTimeMs`。
 //   首局与重开两处 `Gameplay.svelte` 传同一份。
 //
-// 出处（`pinned-b11b274d`，用 `git show` 回源核过）：
-//   - osu!：`DrawableOsuRuleset.cs:82-90`，`GameplayStartTime = first.StartTime − max(2000, first.TimePreempt)`，没有物件时 0；
-//   - 其余三个模式：`DrawableRuleset.cs:64`，`GameplayStartTime = Objects.FirstOrDefault()?.StartTime − 2000 ?? 0`；
-//   - 消费者：`Player.cs:297` 把它交给 `BreakTracker`（`BreakTracker.cs:54-68`）。
+// `GameplayStartTime` 的规则与出处（`pinned-b11b274d`）在 `gameplayStartTime.ts`，这里只引用它。
+// 消费者：`Player.cs:297` 把它交给 `BreakTracker`（`BreakTracker.cs:54-68`）。
 
 import type { Beatmap, RulesetId } from '../../beatmap/types.ts'
 import { arToPreemptMs } from '../../difficulty/difficultyRanges.ts'
 import { buildVisibilityConfig, type VisibilityConfig, type VisibilitySettings } from '../../mods/visibility.ts'
+import { gameplayStartTimeMs } from './gameplayStartTime.ts'
 
 /** 渲染器的构造选项（`createModeRenderer` 的第 5 个参数）。 */
 export interface RendererOptions {
@@ -23,19 +22,14 @@ export interface RendererOptions {
 /** 没有任何可见性类 mod 的配置（对任何模式都一样：HD、FL、CO、FI 全关）。 */
 export const NO_VISIBILITY: VisibilityConfig = buildVisibilityConfig('osu', [])
 
-/** 官方 `GameplayStartTime` 里 osu! 之外的固定提前量（`DrawableRuleset.cs:64`）。 */
-export const DEFAULT_GAMEPLAY_LEAD_MS = 2000
-/** osu! 的提前量下限（`DrawableOsuRuleset.cs:87` 的 `Math.Max(2000, …)`）。 */
-export const OSU_GAMEPLAY_LEAD_FLOOR_MS = 2000
+export { DEFAULT_GAMEPLAY_LEAD_MS, OSU_GAMEPLAY_LEAD_FLOOR_MS } from './gameplayStartTime.ts'
 
 /**
- * 官方 `GameplayStartTime`。`firstObjectTimeMs` 为 null 表示谱面没有物件，官方两处都回落到 0。
- * `osuPreemptMs` 只有 osu! 读（第一个物件的 `TimePreempt`，由改后的 AR 给出）。
+ * 官方 `GameplayStartTime`，导出名与签名保留（`visibilityConfigFor` 与 `visibilityWiring.test.mts` 用它）。
+ * 规则只在 `gameplayStartTime.ts` 写一份。`firstObjectTimeMs` 为 null 时回落到 0。
  */
 export function gameplayStartTimeMsFor(mode: RulesetId, firstObjectTimeMs: number | null, osuPreemptMs: number): number {
-  if (firstObjectTimeMs === null) return 0
-  if (mode === 'osu') return firstObjectTimeMs - Math.max(OSU_GAMEPLAY_LEAD_FLOOR_MS, osuPreemptMs)
-  return firstObjectTimeMs - DEFAULT_GAMEPLAY_LEAD_MS
+  return gameplayStartTimeMs(mode, firstObjectTimeMs, osuPreemptMs)
 }
 
 /**

@@ -196,3 +196,87 @@ test('parser: unknown top-level event type (Background/Video/Break/Colour) does 
   const totalElements = sb.layers.reduce((n, l) => n + l.elements.length, 0)
   assert.equal(totalElements, 0)
 })
+
+// ---------------------------------------------------------------------------
+// earliestEventTime：官方 Storyboard.EarliestEventTime（Storyboard.cs:40-42）。
+// 期望值对官方 StoryboardSprite.StartTime（StoryboardSprite.cs:28-71）与 StoryboardSample（StoryboardSample.cs:17）手算，不复用 evaluate.ts。
+// ---------------------------------------------------------------------------
+
+test('earliestEventTime: 没有任何元素时为 null', () => {
+  assert.equal(parseStoryboard(osuWithEvents(''), null).earliestEventTime, null)
+})
+
+test('earliestEventTime: Video 事件行不建元素，视频的时刻不计入（官方过滤 StoryboardVideo；本仓从不建这种元素）', () => {
+  // 只有视频：没有任何元素，所以是 null。Video 写法 `Video,` 与数字 `1,` 都一样。
+  assert.equal(parseStoryboard(osuWithEvents('Video,-5000,"v.mp4"'), null).earliestEventTime, null)
+  assert.equal(parseStoryboard(osuWithEvents('1,-5000,"v.mp4"'), null).earliestEventTime, null)
+  // 与一个晚开始的精灵并存：视频的 -5000 不计入，结果是精灵的 500。
+  const text = osuWithEvents(['Video,-5000,"v.mp4"', 'Sprite,Foreground,Centre,"a.png",0,0', ' F,0,500,1000,0,1'].join('\n'))
+  assert.equal(parseStoryboard(text, null).earliestEventTime, 500)
+})
+
+test('earliestEventTime: 显式写在 Video 图层里的精灵是普通元素，照常计入（官方只过滤 StoryboardVideo 类型，不按图层名过滤）', () => {
+  const text = osuWithEvents(['Sprite,Video,Centre,"bg.png",320,240', ' F,0,-2000,-1000,0,1'].join('\n'))
+  assert.equal(parseStoryboard(text, null).earliestEventTime, -2000)
+})
+
+test('earliestEventTime: 采样取触发时刻（StoryboardSample.cs:17）', () => {
+  assert.equal(parseStoryboard(osuWithEvents('Sample,-800,Foreground,"s.wav",80'), null).earliestEventTime, -800)
+})
+
+test('earliestEventTime: alpha 起点为 0 时取第一条可见命令的开始（StoryboardSprite.cs:55-64）', () => {
+  // F,0,-3000,-2000,0,1：起点 0、终点 1，自身就是可见命令，开始 -3000。
+  const text = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' F,0,-3000,-2000,0,1'].join('\n'))
+  assert.equal(parseStoryboard(text, null).earliestEventTime, -3000)
+})
+
+test('earliestEventTime: 前面的 0→0 空操作 alpha 被跳过，取第一条可见命令', () => {
+  const text = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' F,0,-3000,-2500,0,0', ' F,0,-1000,0,0,1'].join('\n'))
+  assert.equal(parseStoryboard(text, null).earliestEventTime, -1000)
+})
+
+test('earliestEventTime: alpha 按官方 StoryboardCommand.CompareTo 先按开始排序，文件里的先后不影响结果（StoryboardCommand.cs:42-51）', () => {
+  // 文件先写 -1000 的淡入（起点 0），后写 -3000 的起点非 0 的可见命令。
+  // 排序后第一条 alpha 的起点是 1（非 0），不走"第一条可见命令"分支，取全部命令的最早开始 -3000。
+  // 不排序的话第一条是淡入，会错误地得到 -1000。
+  const text = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' F,0,-1000,-900,0,1', ' F,0,-3000,-2900,1,1'].join('\n'))
+  assert.equal(parseStoryboard(text, null).earliestEventTime, -3000)
+})
+
+test('earliestEventTime: alpha 起点非 0 时不推迟，取全部命令（含 M）的最早开始（StoryboardSprite.cs:73-84）', () => {
+  // F 的起点 1 是可见的，首条 alpha 不是"从透明淡入"；EarliestTransformTime = min(F −1000, M −2000) = −2000。
+  const text = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' F,0,-1000,-500,1,1', ' M,0,-2000,-1500,0,0,10,10'].join('\n'))
+  assert.equal(parseStoryboard(text, null).earliestEventTime, -2000)
+})
+
+test('earliestEventTime: 只有平移命令（M）的精灵取 M 的开始时刻', () => {
+  const text = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' M,0,-4000,-3000,100,200,300,400'].join('\n'))
+  assert.equal(parseStoryboard(text, null).earliestEventTime, -4000)
+})
+
+test('earliestEventTime: 循环组的时刻 = 循环起点 + 循环体内相对开始，迭代数不影响起点（StoryboardLoopingGroup.cs:48）', () => {
+  // L,-2000,3，循环体内相对开始 0 → -2000。
+  const looseOrigin = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' L,-2000,3', '  F,0,0,100,0,1'].join('\n'))
+  assert.equal(parseStoryboard(looseOrigin, null).earliestEventTime, -2000)
+  // 循环体内相对开始 200 → -2000 + 200 = -1800（不能只取循环起点）。
+  const offsetBody = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' L,-2000,3', '  F,0,200,300,0,1'].join('\n'))
+  assert.equal(parseStoryboard(offsetBody, null).earliestEventTime, -1800)
+})
+
+test('earliestEventTime: 一个命令都没有的精灵，官方 StartTime 为 double.MaxValue，只在全部元素都是这种精灵时才会返回它', () => {
+  const onlyEmpty = osuWithEvents(['Sprite,Background,Centre,"bg.png",320,240'].join('\n'))
+  assert.equal(parseStoryboard(onlyEmpty, null).earliestEventTime, Number.MAX_VALUE)
+  // 与采样并存：采样 300 胜出，空精灵不影响。
+  const withSample = osuWithEvents(['Sprite,Background,Centre,"bg.png",320,240', 'Sample,300,Foreground,"s.wav"'].join('\n'))
+  assert.equal(parseStoryboard(withSample, null).earliestEventTime, 300)
+})
+
+test('earliestEventTime: 精灵与采样同时存在时取最小值（官方 MinBy）', () => {
+  const text = osuWithEvents(['Sample,-800,Foreground,"s.wav",80', 'Sprite,Foreground,Centre,"a.png",0,0', ' F,0,-3000,-2000,0,1'].join('\n'))
+  assert.equal(parseStoryboard(text, null).earliestEventTime, -3000)
+})
+
+test('earliestEventTime: .osb 里的元素与 .osu 内联事件一起参与比较（官方两份文件写进同一个 Storyboard）', () => {
+  const osb = ['[Events]', 'Sprite,Foreground,Centre,"a.png",0,0', ' F,0,-1500,-1000,0,1'].join('\n')
+  assert.equal(parseStoryboard(osuWithEvents(''), osb).earliestEventTime, -1500)
+})

@@ -112,6 +112,15 @@ function parseIntStrict(input: string): number {
   return Number.parseInt(trimmed, 10)
 }
 
+/** 官方 `Parsing.ParseInt`（`osu.Game/Beatmaps/Formats/Parsing.cs:42-50`，parseLimit = int.MaxValue）的范围部分：
+ *  在 `parseIntStrict` 之上，超出 ±int.MaxValue 的整数也抛错（官方 `int.MinValue` 同样被 `output < -parseLimit` 拒绝）。
+ *  只给 `AudioLeadIn` 用：`parseIntStrict` 还有别的调用者，它的行为不动。 */
+function parseAudioLeadIn(input: string): number {
+  const value = parseIntStrict(input)
+  if (value < -2147483647 || value > 2147483647) throw new Error(`AudioLeadIn out of range: "${input}"`)
+  return value === 0 ? 0 : value // int 没有负零：`-0` 归一成 0
+}
+
 function parseDoubleMaybeNaN(input: string, allowNaN: boolean): number {
   const trimmed = input.trim()
   if (trimmed.length === 0) throw new Error('empty number')
@@ -253,7 +262,8 @@ function handleGeneral(beatmap: Beatmap, line: string, ctx: ParseContext): void 
       beatmap.general.audioFilename = value
       break
     case 'AudioLeadIn':
-      beatmap.general.audioLeadIn = parseIntStrict(value)
+      // 官方 `LegacyBeatmapDecoder.cs:255-256` 用 `Parsing.ParseInt`。非整数、空串、超范围都整行报废（字段保持默认 0）。
+      beatmap.general.audioLeadIn = parseAudioLeadIn(value)
       break
     case 'PreviewTime': {
       const time = parseIntStrict(value)

@@ -502,3 +502,67 @@ test('39b 号票：HitSample.isLayered——soundType 非 0 且没有显式声�
   assert.equal(objs[5]!.samples[0]!.isLayered, undefined, '带自带文件名——FileHitSampleInfo 分支恒不设 isLayered')
   assert.equal(objs[5]!.samples[0]!.filename, 'custom.wav')
 })
+
+// ---------------------------------------------------------------------------
+// AudioLeadIn（16c）：官方 `LegacyBeatmapDecoder.cs:255-256` 用 `Parsing.ParseInt`（`Parsing.cs:42-50`，int.Parse + ±int.MaxValue）。
+// 值先经 `SplitKeyVal` 去首尾空白（`LegacyDecoder.cs:151-158`）；单行异常记日志后跳过整行（`LegacyDecoder.cs:66-73`），字段保持原值。
+// ---------------------------------------------------------------------------
+
+/** 只放一行 `AudioLeadIn:<value>`（value 原样拼在冒号后，所以 ` 1500 ` 会带上前导空格）。返回解析结果与告警。 */
+function audioLeadInFromLines(...values: string[]): { audioLeadIn: number; warnings: string[] } {
+  const warnings: string[] = []
+  const text = ['osu file format v14', '', '[General]', 'AudioFilename: a.mp3', ...values.map((v) => `AudioLeadIn:${v}`)].join('\n')
+  const beatmap = parseBeatmap(text, { onWarning: (message) => warnings.push(message) })
+  return { audioLeadIn: beatmap.general.audioLeadIn, warnings }
+}
+
+test('AudioLeadIn: 普通整数与前后空白（官方 int.Parse 与 SplitKeyVal 都去首尾空白）', () => {
+  assert.deepEqual(audioLeadInFromLines('1500'), { audioLeadIn: 1500, warnings: [] })
+  assert.deepEqual(audioLeadInFromLines(' 1500 '), { audioLeadIn: 1500, warnings: [] })
+  assert.deepEqual(audioLeadInFromLines('+1500'), { audioLeadIn: 1500, warnings: [] }) // int.Parse 允许前导 +
+})
+
+test('AudioLeadIn: 负整数照存（官方存的是 double，不做正负检查）', () => {
+  assert.deepEqual(audioLeadInFromLines('-4000'), { audioLeadIn: -4000, warnings: [] })
+})
+
+test('AudioLeadIn: 小数整行报废，字段保持默认 0（官方 int.Parse("1500.5") 抛 FormatException）', () => {
+  const result = audioLeadInFromLines('1500.5')
+  assert.equal(result.audioLeadIn, 0)
+  assert.equal(result.warnings.length, 1)
+})
+
+test('AudioLeadIn: 空值整行报废，字段保持默认 0（官方 int.Parse("") 抛 FormatException）', () => {
+  const result = audioLeadInFromLines('')
+  assert.equal(result.audioLeadIn, 0)
+  assert.equal(result.warnings.length, 1)
+})
+
+test('AudioLeadIn: 非数字整行报废，字段保持默认 0（官方 int.Parse("abc") 抛 FormatException）', () => {
+  const result = audioLeadInFromLines('abc')
+  assert.equal(result.audioLeadIn, 0)
+  assert.equal(result.warnings.length, 1)
+})
+
+test('AudioLeadIn: 非法行不覆盖前面合法的值（整行跳过，不是写成 0）', () => {
+  assert.deepEqual(audioLeadInFromLines('1500', 'abc'), { audioLeadIn: 1500, warnings: ['failed to process line "AudioLeadIn:abc": invalid integer: "abc"'] })
+  assert.equal(audioLeadInFromLines('1500', '').audioLeadIn, 1500)
+})
+
+test('AudioLeadIn: 超出 int32 范围整行报废（官方 int.Parse 溢出，或 output < -int.MaxValue 抛 OverflowException）', () => {
+  // 上界 2147483647 可以，2147483648 不行。下界 -2147483647 可以，-2147483648 不行（官方 ParseInt 的 parseLimit 就是 int.MaxValue）。
+  assert.deepEqual(audioLeadInFromLines('2147483647'), { audioLeadIn: 2147483647, warnings: [] })
+  assert.deepEqual(audioLeadInFromLines('-2147483647'), { audioLeadIn: -2147483647, warnings: [] })
+  assert.equal(audioLeadInFromLines('2147483648').audioLeadIn, 0)
+  assert.equal(audioLeadInFromLines('2147483648').warnings.length, 1)
+  assert.equal(audioLeadInFromLines('-2147483648').audioLeadIn, 0)
+  assert.equal(audioLeadInFromLines('-2147483648').warnings.length, 1)
+  assert.equal(audioLeadInFromLines('99999999999999999999999').audioLeadIn, 0)
+})
+
+test('AudioLeadIn: 零照存为 0（不是负零）', () => {
+  const { audioLeadIn } = audioLeadInFromLines('-0')
+  assert.equal(Object.is(audioLeadIn, -0), false)
+  assert.equal(audioLeadIn, 0)
+})
+

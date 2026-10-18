@@ -101,4 +101,9 @@ export interface Storyboard {
   /** 官方 `Storyboard.LatestEventTime`——用于"尾声延迟"：所有非 Video 元素里最晚结束的时刻，
    *  没有任何元素时为 `null`（`outro.ts` 据此判定"没有故事板可等"）。 */
   readonly latestEventTime: number | null
+  /** 官方 `Storyboard.EarliestEventTime`（`Storyboard.cs:40-42`）——用于起播时刻：所有非 Video 元素里最早开始的时刻，
+   *  没有任何元素时为 `null`。精灵取官方 `StoryboardSprite.StartTime`，采样取 `time`。视频不算，而且本仓解析器不为 Video 事件建元素（见 `parser.ts`）。
+   *  一个命令都没有的精灵，官方 `StartTime` 是 `double.MaxValue`（`StoryboardCommandGroup.cs:60`），这里同取 `Number.MAX_VALUE`：
+   *  `MinBy` 不会选它，除非所有元素都是这种精灵。 */
+  readonly earliestEventTime: number | null
 }

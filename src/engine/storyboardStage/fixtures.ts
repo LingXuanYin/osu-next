@@ -60,7 +60,7 @@ export function makeLayer(name: string, elements: StoryboardSprite[], extra: Par
 }
 
 export function makeStoryboard(layers: StoryboardLayer[], widescreen = false): Storyboard {
-  return { layers, useSkinSprites: false, widescreenStoryboard: widescreen, latestEventTime: null }
+  return { layers, useSkinSprites: false, widescreenStoryboard: widescreen, latestEventTime: null, earliestEventTime: null }
 }
 
 /** 一个不依赖任何 GPU / DOM 的纹理（RGBA 缓冲）。 */

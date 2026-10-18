@@ -24,6 +24,7 @@ import type {
   StoryboardSprite,
   Vec2,
 } from './types.ts'
+import { spriteLifetimeStart } from './evaluate.ts'
 
 function emptyCommandGroup(): CommandGroup {
   return { x: [], y: [], scale: [], vectorScale: [], rotation: [], colour: [], alpha: [], additive: [], flipH: [], flipV: [] }
@@ -374,6 +375,7 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
         }
         // Background(0)/Video(1)/Break(2)/Colour(3)：不在本票范围——背景/视频/断点已由
         // `beatmap/parser.ts` 处理，Colour(3) 是极少使用的皮肤配色覆盖事件，不影响可播放性。
+        // Video(1) 行在这里整行丢弃、不建元素：所以本仓图层里没有官方 `StoryboardVideo` 那种元素，`earliestEventTime` 不需要按视频过滤（见 `parseStoryboard` 里的注释）。
         continue
       }
 
@@ -460,7 +462,29 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
     }
   }
 
-  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime }
+  // 官方 `Storyboard.EarliestEventTime`（`Storyboard.cs:40-42`）：所有图层元素里最早的 StartTime。
+  // - 视频不算。官方过滤的是 `StoryboardVideo` 元素类型，不是图层名。本仓解析器对 Video 事件行整行丢弃
+  //   （`parseEventLinesInto` 的 depth 0 分支末尾），从不为它建元素，所以这里不需要过滤。
+  //   `Sprite,Video,…` 这种显式放进 Video 图层的精灵，官方是普通 StoryboardSprite，会计入，本仓同样计入。
+  // - 精灵：官方 `StoryboardSprite.StartTime`，直接复用 `spriteLifetimeStart`（与 `evaluate.ts` 的求值共用一份）。
+  //   没有任何命令的精灵：官方 `StartTime` 是 `double.MaxValue`（`StoryboardCommandGroup.cs:60`），这里同取 `Number.MAX_VALUE`。
+  // - 采样：官方 `StoryboardSampleInfo.StartTime` 就是 `time`（`StoryboardSample.cs:17,28-34`）。
+  let earliestEventTime: number | null = null
+  for (const layer of allLayers) {
+    for (const element of layer.elements) {
+      const start = element.kind === 'sample' ? element.time : hasAnyCommand(element) ? spriteLifetimeStart(element) : Number.MAX_VALUE
+      if (earliestEventTime === null || start < earliestEventTime) earliestEventTime = start
+    }
+  }
+
+  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime, earliestEventTime }
+}
+
+/** 精灵（自身或任一循环组）是否有任何命令。官方 `StoryboardCommandGroup.StartTime` 只在 `AddCommand` 时才会被下调
+ *  （`StoryboardCommandGroup.cs:118-124`），没有命令时保持 `double.MaxValue`。 */
+function hasAnyCommand(sprite: StoryboardSprite): boolean {
+  const groupHasAny = (group: CommandGroup): boolean => (Object.values(group) as readonly (readonly unknown[])[]).some((list) => list.length > 0)
+  return groupHasAny(sprite.commands) || sprite.loops.some((loop) => groupHasAny(loop.commands))
 }
 
 /** 单个元素的"结束时刻"——采样事件用自己的触发时刻当结束时刻（对齐官方

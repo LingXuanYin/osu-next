@@ -172,7 +172,7 @@ function earliestTransformTime(sprite: StoryboardSprite): number {
  *  预热浪费渲染。循环体内的 alpha 命令只看**第一次迭代**（`loop.loopStartTime + 相对时间`）,
  *  逐字对应官方对 `LoopingGroups[].Alpha` 的遍历方式（那些命令本身就是"模板",迭代由
  *  `TransformSequence.Loop()` 在运行期展开,时间戳只烘了第一次迭代的偏移）。 */
-function spriteLifetimeStart(sprite: StoryboardSprite): number {
+export function spriteLifetimeStart(sprite: StoryboardSprite): number {
   interface AlphaCandidate {
     readonly startTime: number
     readonly startValue: number
