@@ -12,6 +12,9 @@ const gpu = rest.includes('--gpu') || process.env.OW_E2E_GPU === '1'
 const noBuild = rest.includes('--no-build')
 const pwArgs = rest.filter((a) => a !== '--gpu' && a !== '--no-build')
 
+// 会话条件写进日志头（02g 裁定第 3 条）：本机 rAF 约 32 fps 是远程桌面会话（RDP）的属性，门禁结果要能对上会话类型。
+console.log(`SESSIONNAME=${process.env.SESSIONNAME ?? 'unset'}`)
+
 await assertPortFree(port)
 const outDir = noBuild ? requireBuilt(slot) : build(slot, fromDir)
 const resultsDir = join('.tmp', `${slot}-results`)

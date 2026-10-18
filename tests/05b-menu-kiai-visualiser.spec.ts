@@ -284,7 +284,7 @@ test('修复轮 2（item 3）：宽带音频下频谱环各条形长度明显起
     await page.waitForTimeout(100)
   }
 
-  expect(passingFrame, `10 帧内没有一帧同时满足 nearMaxCount<50 且 aboveHalfCount<100，最后一帧=${JSON.stringify(lastFrame)}`).not.toBeNull()
+  expect(passingFrame, `10 次采样（每次相隔 100ms 墙钟，共约 1 s，不是 10 个渲染帧）内没有一次同时满足 nearMaxCount<50 且 aboveHalfCount<100，最后一次=${JSON.stringify(lastFrame)}`).not.toBeNull()
   expect(passingFrame!.maxHeight - passingFrame!.minHeight).toBeGreaterThan(0)
 
   expect(errors).toEqual([])
@@ -383,7 +383,7 @@ test('修复轮 8 item 2：非 kiai 段响亮音频下，条形根部落在球�
     await page.waitForTimeout(100)
   }
 
-  expect(best, '15 帧内没有量到任何一根 bar 的几何数据').not.toBeNull()
+  expect(best, '15 次采样（每次相隔 100ms 墙钟，共约 1.5 s，不是 15 个渲染帧）内没有量到任何一根 bar 的几何数据').not.toBeNull()
   const excessPx = best!.tipDistPx - best!.ballRadiusPx
   expect(
     Math.abs(best!.rootDistPx - best!.ballRadiusPx),

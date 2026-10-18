@@ -54,6 +54,20 @@ interface CatchTrailEntrySnapshot {
   animation: 'dashing' | 'hyperdashing' | 'afterimage'
 }
 
+/** hyperdashing 精确 α 用例要求的「互不重叠、也不与接盘/fruit1 重叠」的残影条数下限。02g：原值 3 来自云端 60 Hz（暂停在约 3150，实测
+ *  `checked=6`）。本机一帧约 31ms：暂停目标按 `FRUIT2_JUDGE_MS − 2 帧` 推（≈3118）之后，按键到暂停之间只来得及生成 3–5 条 hyperdashing 残影，
+ *  其中第 1 条叠在 fruit1 的覆盖区里、最新一条与接盘同位，干净的是「条数 − 2」。
+ *  读数（02g 第二阶段，`--repeat-each 40`，目标 3117.4–3117.6，暂停落点 3117.7–3148.6，没有一次落在判定之后）：
+ *  `hyperdashingEntries` 为 3/4/5 各 1/28/11 次，`checked` 为 1/2/3 各 1/31/8 次。旧目标 3150 的那 40 次里 `checked` 是 3–4，
+ *  但同一批有 5 次暂停落在判定之后（D102 第一种模式）。「离判定够远」与「3 条干净残影」在本机 31ms 帧下不能同时满足：
+ *  要 3 条得暂停到约 3137 之后，离判定只剩约 43ms，而暂停落点比目标晚 0–31ms。
+ *  下限取 1，与同一用例里 `hyperdashingEntries > 2`（≥3 条 ⇒ 干净 ≥ 1）是同一个条件。一条干净残影足够判别：OutQuint 换成线性时
+ *  e=31ms 处线性的 α 是 0.385（官方曲线 0.328），再加本机读数的固定偏置约 +0.02，与预测的偏差约 0.08，远大于 0.03；颜色改黑（M10）让 aRed 趋近 0。 */
+const MIN_CHECKED_HYPER = 1
+
+/** `buildFixtureCatch19bHyperWarmupOsz` 的 fruit2 判定时刻（`tests/helpers/catch19b-fixtures.ts`，x=505）——判定后 `isHyperDashing` 复位、物件全部判完进结算。 */
+const FRUIT2_JUDGE_MS = 3180
+
 async function readTrails(page: Page): Promise<CatchTrailEntrySnapshot[]> {
   return page.evaluate(() => (window as unknown as { __owCatchTrails?: () => CatchTrailEntrySnapshot[] }).__owCatchTrails?.() ?? [])
 }
@@ -76,21 +90,87 @@ async function readTrailsAndTrackTime(page: Page): Promise<{ trails: CatchTrailE
  *  里同步读 `trails`/`t`/`catcherX` 三个值（`:92-96`），本函数改成照抄这个手法，不再拆成两次。 */
 /** 19e：同一次 `evaluate()` 里顺带读出存活的打击发光条目（`__owCatchPlate().hitLighting`）——
  *  hyperdashing 精确 α 用例要按发光足迹排除采样点（见该用例里的 19e 注释），条目与接盘 X 必须是同一时刻的。 */
-async function readTrailsTrackTimeAndCatcherX(page: Page): Promise<{ trails: CatchTrailEntrySnapshot[]; trackTimeMs: number | null; catcherX: number | null; hitLighting: HitLightingHookEntry[] }> {
+async function readTrailsTrackTimeAndCatcherX(page: Page): Promise<{ trails: CatchTrailEntrySnapshot[]; trackTimeMs: number | null; renderTrackTimeMs: number | null; catcherX: number | null; hitLighting: HitLightingHookEntry[] }> {
   return page.evaluate(() => {
     const w = window as unknown as {
       __owCatchTrails?: () => CatchTrailEntrySnapshot[]
       __owGameplayRuleset?: () => { currentTrackTimeMs: number | null; catcherX: number } | null
       __owCatchPlate?: () => { hitLighting: HitLightingHookEntry[] }
+      __owCatchObjects?: () => { trackTimeMs: number }
     }
     const r = w.__owGameplayRuleset?.()
-    return { trails: w.__owCatchTrails?.() ?? [], trackTimeMs: r?.currentTrackTimeMs ?? null, catcherX: r?.catcherX ?? null, hitLighting: w.__owCatchPlate?.().hitLighting ?? [] }
+    // 02g（D102 第二种模式取证）：`renderTrackTimeMs` = 渲染器最近一帧 `render()` 收到的谱面时刻（`lastCatchRenderTrackTimeMs`），
+    // 与 `trackTimeMs`（玩法核心的 `currentTrackTimeMs`）同一次同步读出。只记成 annotation，不参与任何判定。
+    return { trails: w.__owCatchTrails?.() ?? [], trackTimeMs: r?.currentTrackTimeMs ?? null, renderTrackTimeMs: w.__owCatchObjects?.().trackTimeMs ?? null, catcherX: r?.catcherX ?? null, hitLighting: w.__owCatchPlate?.().hitLighting ?? [] }
   })
+}
+
+/** 02g：本次运行实测的 rAF 间隔中位数（ms）——暂停窗口的余量要按它推，不能写死 60 Hz 的 16.7 ms。页内连续采 `n` 个间隔（采样写法同
+ *  `tests/helpers/hitch19cProbe.ts` 的 rAF 采样器），取中位数；墙钟超过 `maxWallMs` 就提前收（帧长大到采不满时不拖过后面的谱面时刻），
+ *  至少采 4 个间隔。 */
+async function sampleFrameMs(page: Page, n = 30, maxWallMs = 1000): Promise<number> {
+  return page.evaluate(
+    ({ count, wall }) =>
+      new Promise<number>((resolve) => {
+        const ts: number[] = []
+        const t0 = performance.now()
+        const step = (t: number): void => {
+          ts.push(t)
+          const intervals = ts.length - 1
+          if (intervals < count && !(intervals >= 4 && performance.now() - t0 > wall)) {
+            requestAnimationFrame(step)
+            return
+          }
+          const d = ts.slice(1).map((v, i) => v - ts[i]!).sort((a, b) => a - b)
+          resolve(d[Math.floor(d.length / 2)]!)
+        }
+        requestAnimationFrame(step)
+      }),
+    { count: n, wall: maxWallMs },
+  )
 }
 
 interface HitLightingHookEntry extends GlowEntryInput {
   kind: string
   render: { centreX: number; centreY: number; pxPerUnit: number }
+}
+
+/** 02g：截图时刻的谱面时间读数（玩法核心 / 渲染器最近一帧各一个）。截图要跨 Node 往返，两个读数同一时刻取，留给报告算余量用。 */
+async function readClockPair(page: Page): Promise<{ ruleset: number | null; render: number | null }> {
+  return page.evaluate(() => {
+    const w = window as unknown as {
+      __owGameplayRuleset?: () => { currentTrackTimeMs: number | null } | null
+      __owCatchObjects?: () => { trackTimeMs: number }
+    }
+    return { ruleset: w.__owGameplayRuleset?.()?.currentTrackTimeMs ?? null, render: w.__owCatchObjects?.().trackTimeMs ?? null }
+  })
+}
+
+/** 02g（D102 第二种模式取证）：逐条 α 的一行记录——`measured` 是像素反解出来的 α（dashing 用例左右各一个，hyperdashing 一个），
+ *  `predicted` 是用玩法核心的 `currentTrackTimeMs` 算出的官方曲线值（断言用的就是它）。 */
+interface ClockRow {
+  spawnTimeMs: number
+  elapsedMs: number
+  measured: number[]
+  predicted: number
+}
+
+/** 02g：把「断言用的谱面时刻」与「渲染器最近一帧实际收到的谱面时刻」并排写成 annotation 文本。
+ *  `signed` = 实测 α − 预测 α（正 = 画出来的残影比公式算的更不透明 = 更年轻）；`signedRender` 是改用渲染帧时刻重算预测值之后的同一个量。
+ *  只取证，不参与任何判定。 */
+function describeAlphaClocks(rulesetTrackTimeMs: number, renderTrackTimeMs: number | null, rows: readonly ClockRow[]): string {
+  const alphaAt = (elapsed: number): number => (elapsed >= 0 && elapsed < 800 ? 0.4 * Math.pow(1 - elapsed / 800, 5) : Number.NaN)
+  const parts = rows.map((r) => {
+    const signed = r.measured.map((m) => m - r.predicted)
+    const pr = renderTrackTimeMs === null ? Number.NaN : alphaAt(renderTrackTimeMs - r.spawnTimeMs)
+    const signedRender = r.measured.map((m) => m - pr)
+    return `spawn=${r.spawnTimeMs.toFixed(1)} e=${r.elapsedMs.toFixed(1)} signed=[${signed.map((v) => v.toFixed(4)).join(',')}] signedRender=[${signedRender.map((v) => v.toFixed(4)).join(',')}]`
+  })
+  const worstOf = (pick: (r: ClockRow) => number[]): number => Math.max(0, ...rows.flatMap((r) => pick(r).filter((v) => Number.isFinite(v)).map(Math.abs)))
+  const worstRuleset = worstOf((r) => r.measured.map((m) => m - r.predicted))
+  const worstRender = worstOf((r) => r.measured.map((m) => m - (renderTrackTimeMs === null ? Number.NaN : alphaAt(renderTrackTimeMs - r.spawnTimeMs))))
+  const lag = renderTrackTimeMs === null ? 'n/a' : (rulesetTrackTimeMs - renderTrackTimeMs).toFixed(2)
+  return `rulesetTrackTimeMs=${rulesetTrackTimeMs.toFixed(2)} renderTrackTimeMs=${renderTrackTimeMs === null ? 'n/a' : renderTrackTimeMs.toFixed(2)} lagMs=${lag} worstVsRuleset=${worstRuleset.toFixed(4)} worstVsRender=${worstRender.toFixed(4)} | ${parts.join(' | ')}`
 }
 
 async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
@@ -157,7 +237,10 @@ test('catch 冲刺残影：不按键/只走不冲刺时零残影，冲刺时按 
 
   test.info().annotations.push({ type: 'dash-trails', description: `count=${dashTrails.length} entries=${JSON.stringify(dashTrails)}` })
 
-  expect(dashTrails.length, `按住冲刺+方向键 300ms，应该生成多条残影（约 300/16≈18 条），实际 ${dashTrails.length}`).toBeGreaterThan(5)
+  // 02g：条数按本次运行的帧长定——残影每帧至多生成一条（官方 `CatcherArea.cs:115` 的 16ms 生成门）。本机 `--gpu` 实测一帧约
+  // 31ms，300ms 里约 10 条（02g 第二阶段 ×10 读到的就是 count=10）；云端 60 Hz 时代是约 18 条。下限 5 是"确实在按帧持续生成"
+  // 的存在性门槛，不再写成某个帧率下的精确条数。
+  expect(dashTrails.length, `按住冲刺+方向键 300ms，应该生成多条残影（本机一帧约 31ms ⇒ 约 10 条），实际 ${dashTrails.length}`).toBeGreaterThan(5)
   for (const e of dashTrails) {
     expect(e.animation, `冲刺时生成的种类应该恒是 dashing（没有触发 hyperdash），实际 ${e.animation}`).toBe('dashing')
   }
@@ -194,6 +277,14 @@ test('catch hyperdash：接住带 hyperDashTarget 的水果后自动触发一枚
   // （`round1-hyperdash-default.png` y=573-590 整片 (255,255,255)），像素断言虽然仍会通过（白色
   // 的 R 通道同样远高于背景），但已经不是在测"hyperdash 残影跟随红色"这件事本身。这里收窄到
   // 3000~3130ms（留 20ms 安全余量），保证接盘与残影双双稳定在红色。
+  //
+  // 02g 读数（不改判定；`02g-shot-tracktime` annotation，本机 --gpu 一帧约 31ms，×20）：走到这里离 3150 只剩 1.5–34ms（13 次不足一帧），
+  // 而 `page.screenshot()` 调用本身让谱面时间前进 30–63ms，调用返回时 20/20 次都已过 3150（3 次过 3180）。截图抓的是调用期间的哪一帧没有测，
+  // 所以「像素取样落在复位之前」没有保证。结构性断言（上面几条）读的是截图之前的 trails 快照，不受影响；像素那条断言是"整体偏红"的辅助证据
+  // （见下方 advisor 复核点 2），本机这个时序下通过 20/20，但不能区分「红阶段的接盘」与「复位后渐白中的接盘」。
+  // 试过的改法：照 `19b 收尾轮` 那条用例暂停在 3150 之前再截图——被否掉。拔线（把 afterimage 颜色改成不跟随皮肤）下，HEAD 写法 3/3 红，
+  // 暂停写法 3/3 绿：暂停帧里取样点读到 [255,86–190,48–103]，截图上 fruit1 的打击发光（竖条与光环）正压在接盘中心，推断是它把 G/B 抬过了 20 的线。
+  // 要改成暂停，得像 `19b 收尾轮` 那条那样用发光足迹模型（`catch19e-glow-footprint`）排除采样点，不是改等待时刻能解决的。所以本轮不动。
   await waitUntilTrackTime(page, 3050)
   await page.waitForTimeout(60)
 
@@ -214,7 +305,14 @@ test('catch hyperdash：接住带 hyperDashTarget 的水果后自动触发一枚
   const sampleX = Math.round(stageBox.left + catcherPos.x)
   const sampleY = Math.round(stageBox.top + catcherPos.y)
 
+  const clockBeforeShot = await readClockPair(page)
   const png = await page.screenshot()
+  const clockAfterShot = await readClockPair(page)
+  // 02g（裁定第 6 条）：截图前后各读一次谱面时间（玩法核心与渲染器最近一帧），及截图前离 3150 复位点的余量；只取证，不参与判定。
+  test.info().annotations.push({
+    type: '02g-shot-tracktime',
+    description: `case=hyper-default before=${JSON.stringify(clockBeforeShot)} after=${JSON.stringify(clockAfterShot)} marginTo3150Ms=${clockBeforeShot.ruleset === null ? 'n/a' : (3150 - clockBeforeShot.ruleset).toFixed(1)}`,
+  })
   test.info().attach('hyper-default-colour.png', { body: png, contentType: 'image/png' })
 
   const decoded = await decodeAndSample(png, sampleX, sampleY)
@@ -246,6 +344,9 @@ test('catch hyperdash：导入声明 [CatchTheBeat] HyperDashAfterImage 的皮�
   // （两者已知可能相差几十 ms，见 `CatchRuleset.currentTrackTimeMs` 头注释），`waitUntilTrackTime(3050)`
   // 留出的 50ms 缓冲同时覆盖"确保 fruit1 已判定"与"两个时钟的漂移"，下面只再等 40ms（比默认色那条
   // 测试的 60ms 更短），采样点落在约 3090ms，与默认色测试的约 3110ms 各自独立、都在 3150ms 复位之前。
+  //
+  // 02g 读数（同上一条，不改判定）：截图前离 3150 还有 32–69ms（没有一次不足一帧），但截图调用让谱面时间前进 32–95ms，
+  // 调用返回时 20/20 次都已过 3150、1 次过 3180——这张图的像素同样可能已经是"复位后"的一帧。
   await waitUntilTrackTime(page, 3050)
   await page.waitForTimeout(40)
 
@@ -260,7 +361,13 @@ test('catch hyperdash：导入声明 [CatchTheBeat] HyperDashAfterImage 的皮�
   const sampleX = Math.round(stageBox.left + catcherPos.x)
   const sampleY = Math.round(stageBox.top + catcherPos.y)
 
+  const clockBeforeShot = await readClockPair(page)
   const png = await page.screenshot()
+  const clockAfterShot = await readClockPair(page)
+  test.info().annotations.push({
+    type: '02g-shot-tracktime',
+    description: `case=hyper-skin before=${JSON.stringify(clockBeforeShot)} after=${JSON.stringify(clockAfterShot)} marginTo3150Ms=${clockBeforeShot.ruleset === null ? 'n/a' : (3150 - clockBeforeShot.ruleset).toFixed(1)}`,
+  })
   test.info().attach('hyper-skin-colour.png', { body: png, contentType: 'image/png' })
 
   const decoded = await decodeAndSample(png, sampleX, sampleY)
@@ -318,6 +425,9 @@ async function runDashingAlphaPrecisionCheck(page: Page, direction: 'right' | 'l
     { polling: 'raf', timeout: 20000 },
   )
 
+  // 02g：本次运行的帧间隔——下面「至少 N 条」的 N 按它推（残影每帧至多一条，200ms 窗口里的条数取决于帧长）。按键之前采，≤1s 墙钟，
+  // 谱面时刻停在 ≈1.5s，这个夹具的唯一物件在 9000ms，不受影响。
+  const frameMs = await sampleFrameMs(page)
   await page.keyboard.down('Shift')
   await page.keyboard.down(key)
   const t0 = await currentTrackTimeMs()
@@ -341,6 +451,7 @@ async function runDashingAlphaPrecisionCheck(page: Page, direction: 'right' | 'l
   expect(snapshot.catcherX, '暂停后应该能读到有效的 catcherX').not.toBeNull()
   const trackTimeMs = snapshot.trackTimeMs!
   const catcherX = snapshot.catcherX!
+  const renderTrackTimeMs = snapshot.renderTrackTimeMs
   const allDashingEntries = snapshot.trails.filter((e) => e.animation === 'dashing')
   expect(allDashingEntries.length, `应该有存活的 dashing 残影，实际 ${JSON.stringify(snapshot.trails)}`).toBeGreaterThan(4)
 
@@ -363,6 +474,8 @@ async function runDashingAlphaPrecisionCheck(page: Page, direction: 'right' | 'l
   const rightCh = expectedDirection === 1 ? 2 : 0
 
   const rows: string[] = []
+  const clockRows: ClockRow[] = []
+  const rowBgProbes: string[] = []
   let checked = 0
   let worst = 0
   for (const entry of allDashingEntries) {
@@ -391,26 +504,37 @@ async function runDashingAlphaPrecisionCheck(page: Page, direction: 'right' | 'l
     // ——那里没有发光，要去别处找原因；hyperdashing 用例里的 `worst ≤ 0.03` 变红才可能是。
     // ⚠️ **按断言的唯一消息文本定位，不要按行号**（行号在本会话已漂移三次，两次是我自己的编辑造成的；
     // 消息文本不随编辑移动）：
-    //   - 本 helper（dashing）：`至少 6 条不与接盘重叠的 dashing 残影`（checked）、
+    //   - 本 helper（dashing）：`至少 ${minChecked} 条不与接盘重叠的 dashing 残影`（checked）、
     //     `逐条 α 与 0.4*(1-e/800)^5 的最大偏差应该 <=0.03`（worst）
-    //   - hyperdashing：`至少 3 条不与接盘/彼此重叠的 hyperdashing 残影`（checked）、
+    //   - hyperdashing：`至少 ${MIN_CHECKED_HYPER} 条不与接盘/彼此重叠的 hyperdashing 残影`（checked）、
     //     `逐条 R 通道 α 与 0.4*(1-e/800)^5 的最大偏差应该 <=0.03`（worst）
     // 另注：本 helper 的跳过阈值 `< 14` 是**画布像素**（不是单位），与 hyperdashing 的
     // `tooCloseToCatcher`（`< half + 6`，≈10.79px）是两个不同的守卫，勿混（我最初写成同一条，已订正）。
     const bgPixel = await decodeAndSample(png, 5, 5)
+    // 02g 取证（不参与判定）：同一行、舞台左缘（离所有残影与接盘最远）的像素——与画面角落 (5,5) 比，看逐条 α 的常数偏置是不是背景亮度差。
+    if (rowBgProbes.length < 3) rowBgProbes.push(`row=${canvasCentreY} edge=${JSON.stringify(await decodeAndSample(png, Math.round(stageBox.left + 5), canvasCentreY))} corner=${JSON.stringify(bgPixel)}`)
     const aLeft = (leftPixel[leftCh] - bgPixel[leftCh]) / (255 - bgPixel[leftCh])
     const aRight = (rightPixel[rightCh] - bgPixel[rightCh]) / (255 - bgPixel[rightCh])
     worst = Math.max(worst, Math.abs(aLeft - predicted), Math.abs(aRight - predicted))
+    clockRows.push({ spawnTimeMs: entry.spawnTimeMs, elapsedMs: elapsed, measured: [aLeft, aRight], predicted })
     rows.push(`e=${elapsed.toFixed(1)} aL=${aLeft.toFixed(3)} aR=${aRight.toFixed(3)} pred=${predicted.toFixed(3)} L=${JSON.stringify(leftPixel)} R=${JSON.stringify(rightPixel)} bg=${JSON.stringify(bgPixel)}`)
     checked++
   }
   test.info().annotations.push({ type: `alpha-precision-rows-${direction}`, description: `checked=${checked} worst=${worst.toFixed(4)} ${rows.join(' | ')}` })
+  test.info().annotations.push({ type: `02g-alpha-clock-${direction}`, description: describeAlphaClocks(trackTimeMs, renderTrackTimeMs, clockRows) })
+  test.info().annotations.push({ type: `02g-bg-probe-${direction}`, description: rowBgProbes.join(' | ') })
 
   // M7（dashing α 恒 0）与 M5-render（sprite.scale.x 不乘 entry.direction）：前者会让每一条的
   // 实测 α 都趋近 0（与预测偏差巨大）；后者会让镜像方向（向左测试）的颜色通道整体读反，两者都会
   // 让 worst 远超 0.03；`checked>=6` 兜底"条目数量本身够不够多"（M5：生成时方向恒为 1，会让"向左"
   // 这条测试几乎找不到 direction=-1 的条目）。
-  expect(checked, `至少 6 条不与接盘重叠的 dashing 残影：${rows.join('\n')}`).toBeGreaterThanOrEqual(6)
+  // 02g：「6」是云端 60 Hz 的数（200ms 窗口约 12 条残影、跳过与接盘重叠的最新一条后仍有 11 条，6 是个宽松的存在性下限）。本机一帧约 31ms：
+  // 200ms 约 6.4 帧，残影每帧至多一条 ⇒ 6–7 条，减去与接盘同位的最新一条，干净的只有 5–6 条。02g 第二阶段 ×97 的读数：96 次 `checked` ≥ 6，
+  // 1 次 = 5（向左那条，`count=6`），所以固定的 6 在本机压在一帧的随机性上。改成按本次运行的帧长推：窗口帧数 − 2（一条与接盘同位，再容忍一帧掉帧，
+  // 与 19c 的阈值同一约定），上限仍是原来的 6，所以 60 Hz 下与旧值完全一致；下限取 2，防止帧长异常大时断言失去意义。
+  const minChecked = Math.min(6, Math.max(2, Math.floor(200 / frameMs) - 2))
+  test.info().annotations.push({ type: `02g-dash-floor-${direction}`, description: `frameMs=${frameMs.toFixed(2)} minChecked=${minChecked} checked=${checked} entries=${allDashingEntries.length}` })
+  expect(checked, `至少 ${minChecked} 条不与接盘重叠的 dashing 残影（本次运行帧长 ${frameMs.toFixed(1)}ms）：${rows.join('\n')}`).toBeGreaterThanOrEqual(minChecked)
   // M6（OutQuint 换成线性）：官方 OutQuint 闭式公式与线性在这个 elapsed 范围内差异明显（核实方
   // P2 干净对照实测最大偏差只有 0.0051，本函数用 0.03 留出充分余量，換成线性会让 worst 远超它）。
   expect(worst, `逐条 α 与 0.4*(1-e/800)^5 的最大偏差应该 <=0.03：\n${rows.join('\n')}`).toBeLessThanOrEqual(0.03)
@@ -498,6 +622,8 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
   await importOszAndStart(page, buildFixtureCatch19bHyperWarmupOsz(-19701))
 
   await waitUntilTrackTime(page, 1520)
+  // 02g：本次运行的帧间隔——在按键之前采（≤1s 墙钟，谱面时刻停在 ≈2.5s 之前），暂停目标在下面用它推。
+  const frameMs = await sampleFrameMs(page)
   // fruit1（x=256,t=3000）自动接住触发 hyperdash；立刻按住 `Shift+ArrowRight` 真冲刺（不是只按
   // 方向键——见上面头注释①）。必须在 fruit2（3180ms，无 hyperDashTarget）判定重置 hyperdash
   // 之前完成。
@@ -528,7 +654,15 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
   //    头注释四次订正有完整推导）——已经撤回到 3180，`checked`/`worst` 的实测余量本来就很充分
   //    （6 条、0.0026），22-30ms 的暂停余量两次云端实测都没有复发过结算页问题，不必为了这条没
   //    实际触发过的风险去换一个会直接打掉 hyperdash 触发的配置。
-  const target = Math.min(t0 + 140, 3150)
+  // 02g（D102 第一种模式，票面「裁定（2026-10-18）」第 4 条）：上面第 3 条的余量论证建立在云端 60 Hz
+  // （一帧 16.7ms）上——30ms 的"暂停 vs 判定"余量在那时接近两帧。本机 `--gpu`（D3D11 / RTX 4060，RDP
+  // 会话）实测一帧约 31ms，30ms 还不到一帧：`waitForFunction` 的『看到这一帧 ≥ 目标』到 Escape 真正被
+  // 消费之间，时钟至少再走一帧，于是有一批运行落在 3180 之后（判定已发生、`resultsPending` 把按键暂停
+  // 当退出，直接跳结算页，`getByTestId('gameplay')` 找不到）。⇒ 目标改成从**本次运行**实测的帧间隔推出：
+  // 离判定点留两帧（`waitForFunction` 自身一帧超调 + 按键投递一帧），但名义上仍不少于 30ms（帧间隔 ≤ 15ms 时
+  // `3180 − 30 = 3150`，与旧值完全一致）；再与 `t0 + 140` 取小，窗口太窄会让 `hyperdashingEntries`/`checked` 掉到判据之下，所以不再多留。`frameMs` 是本次运行页内采样的 rAF 间隔中位数（`sampleFrameMs`，30 帧，见上）。
+  const target = Math.min(t0 + 140, FRUIT2_JUDGE_MS - Math.max(30, 2 * frameMs))
+  test.info().annotations.push({ type: '02g-frame-target', description: `frameMs=${frameMs.toFixed(2)} t0=${t0.toFixed(1)} target=${target.toFixed(1)} nominalMargin=${(FRUIT2_JUDGE_MS - target).toFixed(1)} fruit2=${FRUIT2_JUDGE_MS}` })
   await page.waitForFunction(
     (target) => ((window as unknown as { __owGameplayRuleset?: () => { currentTrackTimeMs: number | null } | null }).__owGameplayRuleset?.()?.currentTrackTimeMs ?? -1) >= target,
     target,
@@ -549,6 +683,7 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
   expect(snapshot.catcherX, '暂停后应该能读到有效的 catcherX').not.toBeNull()
   const trackTimeMs = snapshot.trackTimeMs!
   const catcherX = snapshot.catcherX!
+  const renderTrackTimeMs = snapshot.renderTrackTimeMs
   // 收尾轮删掉这里原有的 `expect(trackTimeMs).toBeLessThan(3180)` 硬门——核实报告第 2 节指出它
   // 只是时序前置条件、不参与判别：残影的 `animation` 种类在生成那一刻就固定写死，fruit2 判定只
   // 重置 `isHyperDashing`（影响之后新生成的条目），不会追溯改写已经存在的 `hyperdashing` 条目，
@@ -607,6 +742,7 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
   expect(glowAtBg, '背景采样点 (5,5) 上的预测发光贡献应 ≤ 1 LSB').toBeLessThanOrEqual(GLOW_MAX_LSB)
   const glowSkipped: string[] = []
   const rows: string[] = []
+  const clockRows: ClockRow[] = []
   let checked = 0
   let worst = 0
   for (const entry of hyperdashingEntries) {
@@ -643,6 +779,7 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
     const bgPixel = await decodeAndSample(png, 5, 5)
     const aRed = (pixel[0] - bgPixel[0]) / GRAY_VALUE
     worst = Math.max(worst, Math.abs(aRed - predicted))
+    clockRows.push({ spawnTimeMs: entry.spawnTimeMs, elapsedMs: elapsed, measured: [aRed], predicted })
     // G/B 都要≈背景（裁定要求的口径）——正确实现下红 tint 的 G/B 分量恒为 0，灰贴图能让这两条
     // 断言真的测到东西：M10（颜色改黑）与"tint 改黄"变异分别会让 R 趋近背景、G 冒出背景。
     expect(Math.abs(pixel[1] - bgPixel[1]), `hyperdashing 不应该冒出绿色分量：pixel=${JSON.stringify(pixel)} bg=${JSON.stringify(bgPixel)}`).toBeLessThan(20)
@@ -651,12 +788,13 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
     checked++
   }
   test.info().annotations.push({ type: 'hyper-alpha-precision-rows', description: `checked=${checked} worst=${worst.toFixed(4)} ${rows.join(' | ')}` })
+  test.info().annotations.push({ type: '02g-alpha-clock-hyper', description: describeAlphaClocks(trackTimeMs, renderTrackTimeMs, clockRows) })
   test.info().annotations.push({
     type: 'hyper-alpha-precision-glow-footprint',
     description: `catcherX=${catcherX} glowAtBg=${glowAtBg.toFixed(3)} hitLighting=${JSON.stringify(snapshot.hitLighting.map((h) => ({ startTimeMs: h.startTimeMs, tint: h.comboColourTint, localOffsetX: h.localOffsetX, combo: h.comboAtJudgement })))} skippedByGlow=${glowSkipped.length} [${glowSkipped.join(' | ')}]`,
   })
 
-  expect(checked, `至少 3 条不与接盘/彼此重叠的 hyperdashing 残影：${rows.join('\n')}`).toBeGreaterThanOrEqual(3)
+  expect(checked, `至少 ${MIN_CHECKED_HYPER} 条不与接盘/彼此重叠的 hyperdashing 残影：${rows.join('\n')}`).toBeGreaterThanOrEqual(MIN_CHECKED_HYPER)
   expect(worst, `逐条 R 通道 α 与 0.4*(1-e/800)^5 的最大偏差应该 <=0.03：\n${rows.join('\n')}`).toBeLessThanOrEqual(0.03)
 
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])

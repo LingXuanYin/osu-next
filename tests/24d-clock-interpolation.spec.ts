@@ -277,6 +277,11 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
   // 后台采样的读取点：`interpolationPromise` 在点击循环开始前就已经被 `page.evaluate()` 创建并被
   // Node 持有引用——点击循环到这里已经真实经过约 18 秒（A→B），远超 200 帧 rAF 需要的约 3.2 秒，
   // 这里 `await` 时应该早已 resolve。
+  //
+  // 02g：上面「约 3.2 秒」是 60 Hz（一帧 16.7ms）时代的说法。本机 `--gpu`（D3D11 / RTX 4060，RDP 会话）
+  // 一帧约 31ms（02g 第二阶段只读探针与 `e2e.mjs --gpu` 同一套启动参数：about:blank 150 帧 p50=31.20；
+  // 24g 的选歌屏同量级：`24g-evidence/raf-cadence.txt` n=96，p50=31.30），
+  // 200 帧要约 6.3 秒——点击循环的约 18 秒对它同样富余，所以这条只订正数字，判定不变。
   const interpolationSamples = await interpolationPromise
   expect(interpolationSamples.length, '200 次 rAF 采样应该在背景的真实点击窗口内跑满（不阻塞点击/判定）').toBe(200)
   // -------------------------------------------------------------------------------------------
@@ -336,6 +341,14 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
     //
     // 新阈值 1.5ms：两侧中位数几何平均 √(0.4×3.75)≈1.22，取 1.5 留一点偏向插值一侧的余量——插值
     // 侧约 3-4.7 倍余量，M1 侧约 2.5 倍余量，比旧阈值（插值侧 6-7 倍、M1 侧仅 1.24 倍）更平衡。
+    //
+    // 02g 订正（2026-10-18，本机 `--gpu`：D3D11 / RTX 4060，RDP 会话，一帧 ≈31ms，不是上面几段的 60 Hz / 16.67ms）：
+    // 上面「≈3.65ms 差频」的前提（rAF≈60Hz）在本机不成立。本机一次运行的 `[24D-JITTER-DIAG]` 读数（本用例各 ×3，n=199 对）：
+    //   插值（HEAD）      median 0.682 / 0.689 / 0.595 ms，p90 1.456 / 1.860 / 1.578，p99 2.326 / 3.640 / 2.469；
+    //   拔插值（M1）      median 1.975 / 2.075 / 1.975 ms，p90 5.532 / 7.735 / 6.632，p99 9.635 / 10.535 / 9.735。
+    // 阈值 1.5ms 对两侧仍是对的（HEAD 3/3 过、M1 3/3 红），但余量变了：插值侧约 2.2 倍（比云端的 3-4.7 倍小），M1 侧只有约 1.3 倍
+    // （云端 2.5 倍）。M1 侧中位数在本机比 60 Hz 时低，原因没有做进一步分析（推断与帧间隔和音频台阶 ≈20.3ms 的拍频关系变了有关，
+    // 未验证）。n=3 不足以排除偶发漏抓，只记下读数、不改阈值；要换阈值需要更多次的 M1 读数。
     expect(
       median,
       `生产判定时钟（ruleset.lastDeliveryKeyMs，即 clock.getCurrentTimeMs() 真正喂给判定循环的值）` +
@@ -343,7 +356,8 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
         `0.403ms、云端真实共租户负载 load 29-35 下 13 样本 0.365-0.445ms、本机人为忙循环负载 5 次` +
         `0.245-0.496ms，三者同量级；拔插值（M1）中位数 3.717-3.817ms，是 rAF≈60Hz 与音频回调` +
         `≈49Hz 的差频 ≈3.65ms，与量化步长 ≈20.317ms 本身不是一回事；阈值取两侧中位数几何平均` +
-        `附近、略偏向插值一侧的 1.5ms）——实际中位数=${median.toFixed(3)}ms，` +
+        `附近、略偏向插值一侧的 1.5ms；02g 本机 --gpu 一帧≈31ms 下的读数：插值 0.595-0.689ms、` +
+        `拔插值 1.975-2.075ms，各 3 次）——实际中位数=${median.toFixed(3)}ms，` +
         `残差样本=${JSON.stringify(residuals.slice(0, 10).map((j) => Number(j.toFixed(2))))}...`,
     ).toBeLessThan(1.5)
   }
@@ -1467,6 +1481,9 @@ async function dbLatencyProbe(page: import('@playwright/test').Page, modChip: 'a
   // （ALLOWABLE_ERROR_MS≈33ms），紧贴点击那一刻采样容易把这层无关的插值噪声也计进 lat 里，稀释掉
   // "是不是真的把延迟基准带进来了"这个判别的信噪比。翻转前、翻转后两段共用这一个实现——两段样本
   // 的采样节奏因此逐字相同，翻转前样本才能当翻转后样本的"无泄漏"对照（见 DB_FLIP_STEP_MS 一节）。
+  //
+  // 02g：50ms 是墙钟，不是帧数——60 Hz 时它约 3 帧，本机 `--gpu` 一帧约 31ms 时约 1.6 帧。真正起作用的是
+  // 「比 ALLOWABLE_ERROR_MS≈33ms 长」这个时间量，帧数只是当年的说法，判定不依赖它。
   const clickThroughSampling = async (subset: readonly CircleFixture[], into: number[]): Promise<void> => {
     for (const c of subset) {
       const actualTrackTimeMs = await waitUntilTrackTimeReal(page, c.timeMs)
