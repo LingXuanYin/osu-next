@@ -21,10 +21,23 @@ export const ScoreRank = {
 export type ScoreRank = (typeof ScoreRank)[keyof typeof ScoreRank];
 
 /**
- * Hidden / Flashlight 把 S/X 升级为银色版本 SH/XH，其余 mod（Muted/NoScope/
- * AccuracyChallenge 等视野干扰类）原样返回——移植自官方三份 `AdjustRank` 实现
- * （ModHidden/ModFlashlight 相同逻辑，ModMuted/ModNoScope/ModAccuracyChallenge 恒等）。
- * 只需要知道"这局是否开了 HD 或 FL"，不需要认识其它 mod。
+ * 触发银色升级（S→SH、X→XH）的 mod。官方四个类都有 `AdjustRank`：HD 与 FL 各自实现（`ModHidden.cs:23-36`、
+ * `ModFlashlight.cs:64-77`，逐字相同）；CO 与 FI 是 mania 的 `ModHidden` 子类（`ManiaModWithPlayfieldCover.cs:17`），
+ * 没有覆写，继承的就是 HD 的那份。AccuracyChallenge、Muted、NoScope 等的 `AdjustRank` 恒等（`ModAccuracyChallenge.cs:91`），不在此列。
+ * 22h 号票（2026-10-18 裁定）把这个集合收成一处；两个调用点（`App.svelte`、`LeaderboardPanel.svelte`）改接这里，
+ * 归 22h-4（见 `.scratch/rebuild/issues/22h-visibility-mods.md` 补充裁定二）。在那之前，CO/FI 打出的 S/X 不会升银。
+ */
+export const SILVER_RANK_MODS: readonly string[] = ['HD', 'FL', 'CO', 'FI'];
+
+/** 这局的 mods（acronym 列表）里是否含有触发银色的 mod。 */
+export function hasSilverRankMod(mods: readonly string[]): boolean {
+  return mods.some((acronym) => SILVER_RANK_MODS.includes(acronym));
+}
+
+/**
+ * 银色升级的纯函数：`hasHiddenOrFlashlight` 为真时把 S/X 升级为 SH/XH，其余评级原样返回。
+ * 调用方用 `hasSilverRankMod(mods)` 算出这个布尔值，不再各自写 `includes('HD') || includes('FL')`。
+ * 签名与 22h-3 之前一致（只换了判定来源，不改语义）。
  */
 export function adjustRankForSilverMods(rank: ScoreRank, hasHiddenOrFlashlight: boolean): ScoreRank {
   if (!hasHiddenOrFlashlight) return rank;
