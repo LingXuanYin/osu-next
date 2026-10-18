@@ -58,3 +58,30 @@
 - 淡入淡出改线性（官方默认 `Easing.None`），时长不动。
 
 leader 回源核过：`SongTicker.cs:32,36-96,104-106`、`MainMenu.cs:183-187`、`ButtonSystem.cs:430-450`。
+
+## 第一段审查（2026-10-19，leader）
+
+交付：[seg1-report.md](../lane-reports-2026-10-01/05d-evidence/seg1-report.md)。源码改动 `MainMenu.svelte`、`MainMenuButton.svelte`（+99/−20），暂存 `05b-main-menu-routing.spec.ts`（只改注释）与新 spec `05d-main-menu-expand-delay.spec.ts`；副本里 check-style-blocks、svelte-check、三份 tsc、全部单测 3670/3670 都过。
+
+**采纳**：
+
+- 第 1–5 条的改法。宽度上限去掉、背衬 `::before`、字号 `--font-size-body` 与 ×1.5、延迟 150 ms、缓动线性，四处官方 `file:line` 都在代码注释里。
+- **背衬的内部填充**：实现方指出票面「只有阴影、没有实心底」不准确。leader 回源核过：`edgeEffectMaskingInfo.Hollow = edgeEffect.Hollow`（框架 `CompositeDrawable.DrawNode.cs` 的 `drawEdgeEffect`），`EdgeEffectParameters.Hollow` 缺省 `false`；`sh_Masking.h` 在非 `DiscardInner` 时 `dist /= g_MaskingBlendRange`、`alphaFactor *= min(fadeStart − dist, 1)`，胶囊内部（`dist ≤ fadeStart`）取 1 ⇒ 内部是均匀的 0.3 黑。所以「没有实心底」= 没有独立的底色元素，胶囊内部那层就是阴影自己的内部。票面措辞据此订正。
+- 空艺术家：`SpriteText.IsPresent` 要求 `!string.IsNullOrEmpty(displayedText)`，`FlowingChildren` 只取 `IsPresent` 的子节点 ⇒ 官方空串不占位。`{#if tickerArtist}` 成立。
+- EdgeEffect 到 CSS 的换算：`Radius = 75` 与 `AlphaExponent = 2` 的剖面推导与源码一致；拟合取 `box-shadow: 0 0 40px 26px`（三种胶囊上平均误差 0.0047 = 峰值 0.3 的 1.6%）。
+- `--mm-expand-delay` 只在 `.menu-stage` 上声明，组件里带 `0ms` 兜底。
+- 两处操作失误如实报了：直接改工作树 `tests/` 后按 `git show` 还原（`git diff` 已核为空）、误建的空文件 `=` 已按名删除（已确认不存在）。
+
+**要补的两处（第二段做）**：
+
+- **第 6 条（新增，并进本票）文字阴影**：官方 `OsuSpriteText` 的构造函数设 `Shadow = true`（`osu.Game/Graphics/Sprites/OsuSpriteText.cs:15-20`），默认 `shadowColour = (0,0,0,0.2)`、`shadowOffset = (0,0.06)`，偏移按 `shadowOffset × Font.Size` 换算（框架 `SpriteText.cs:194,213,508-509`）。`SongTicker` 没有改这两个值 ⇒ 标题与艺术家都带这层阴影。照画到两行文字上（`text-shadow`），文字颜色仍用我方 token。**全站**「每个 `OsuSpriteText` 都带默认阴影」本仓普遍没做，那是另一件事，本票不扩；写进报告。
+- **第 7 条（新增，并进本票）按钮区整块淡入**：官方 `ButtonArea.State` 的 `InternalChild.FadeTo(state == Hidden ? 0 : 1, 300)`（`ButtonArea.cs:76-86`）在 `BeginDelayedSequence` 里 ⇒ 离开 Initial 时整块按钮区 0→1 用 300 ms（默认线性）淡入，回 Initial 时 0 ms 淡出。我方只有搁板的 `scaleY`（`--duration-fast` 300 ms / `--ease-in-sine` 展开，与官方 `ButtonAreaBackground.Flat` 的 `ScaleTo((2,0), 300, InSine)` 对应），按钮本身从来不淡入。第二段补：`.mm-band`（或按钮行）的透明度在展开时 0→1、`--duration-fast`、延迟同 `--mm-expand-delay`；静止态的 `opacity: 0.85` 是我方观察值，保持不动（它同时作用于未展开态，改成 1 会变亮）。
+
+**第二段的额外要求**：
+
+- **`transition-delay` 的收起方向**：现在 `transition-delay` 写在 `.mm-button.is-expanded` 上，CSS 过渡取「变化之后」那一侧的样式 ⇒ 收起时也在属性上保留 150 ms 延迟，结果是回 Initial 时先原地停 150 ms 再动。官方那里是 `lastState == TopLevel` 延迟 0。展开与收起用两个不同的规则把延迟只给展开；第二段用计时读数验证收起不漏。
+- **行距**：官方文本流 `Spacing = (0, 3)`，但两个 `SpriteText` 的行高由框架度量决定；我方 `line-height: 1.5` 会让「间距 3 单位」的实际视觉间距大于官方。第二段先读截图几何 JSON 里两行的盒高与基线，再决定是否把 `line-height` 压到 1 附近；判据是「两行文字的视觉间距接近官方 3 单位」，不要凭感觉。
+- **右缘 15 px**：官方 `MainMenu.cs:183-187` 是相对屏幕 `TopRight` 加 `Margin { Right = 15 }`；我方是相对 `.menu-stage` 的 `right: 15px`。第二段量一次 ticker 右缘与视口右缘的距离，确认舞台本身左右贴边。
+- **保留的偏离要写进代码注释并指向本票**：官方 `buttonArea.FinishTransforms(true)`（150 ms 内再切状态时把未开始的变换直接跳到终态，CSS 是反向过渡）、`ButtonSystem.Update` 里一部分立即生效的属性、我方固定的 `opacity: 0.85`。
+- 第二段的三轮视觉循环里，**Before 必须取 HEAD**（宽度上限 + 卡片背衬 + 1.1rem），After 取 fixed，三种输入各一套；长标题撞到什么的读数与截图写进报告。
+- 拔线补两根：文字阴影去掉（视觉轮次里看是否辨认得出）、按钮区淡入去掉。
