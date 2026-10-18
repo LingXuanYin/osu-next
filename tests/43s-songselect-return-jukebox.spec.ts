@@ -194,7 +194,11 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
 
     const returnedAt = await leaveGameplay(page)
     const after = await expectReturnSoundsOnlyA(page, inGameplay, returnedAt)
-    for (const e of after.filter((x) => x.whose === 'B')) {
+    // 43m-c（R3）原值：`after.filter(…)`（含导入时的元素）→ 新值：`after.slice(elementsBefore).filter(…)`（只看点「甲」之后新建的元素）。
+    // 理由：导入后自动选中的可能是乙（谁先导入完谁被选；HEAD 上 8 次里 3 次点「甲」之前就有一个先开播的元素，只是它活得短、没读到 `duration`、身份是 '?'，滤不进这条）。
+    // 选中改成防抖之后，点「甲」要等 150 ms 才提交，这个导入时的乙元素多活一会儿、读到了时长，身份变成 'B'，就被这条逮住——它不属于本用例要证明的「乙的加载在窗口里就进了游玩」。
+    // 上面 `inGameplay.slice(elementsBefore)` 的前置断言本来就是这个范围。
+    for (const e of after.slice(elementsBefore).filter((x) => x.whose === 'B')) {
       expect(e.playCalls, `乙的元素 #${e.seq} 从头到尾 0 次 play()`).toBe(0)
       expect(e.playedRanges, `乙的元素 #${e.seq} 从来没有真的播过（38e 复跑里这里是 1 段、currentTime 0.0047 s）`).toBe(0)
     }

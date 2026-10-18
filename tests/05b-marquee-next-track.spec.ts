@@ -30,6 +30,7 @@
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
+import { globalSettled } from './helpers/songSelect43m'
 import { buildMenuTestOsz, toneWav } from './helpers/menu05b'
 
 interface TickerFixture {
@@ -103,6 +104,8 @@ test('05b 验收 7 后半句：点唱机点「下一首」后，主菜单跑马�
   const rows = page.getByTestId('beatmap-set')
   await expect(rows).toHaveCount(2, { timeout: 10000 })
   await rows.first().click() // `selectRow()` → `jukebox.ensurePlaying()`：让点唱机确有当前曲目
+  // 43m-c（R3）：`ensurePlaying` 现在在防抖提交时才发生，离开选歌页会丢弃待决项；等落定，上面这条注释的前提才成立。
+  await globalSettled(page)
 
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()

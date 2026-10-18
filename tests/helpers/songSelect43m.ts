@@ -5,7 +5,7 @@
 // 集合标题带两位序号，所以「按标题排序」的集间顺序就是序号顺序；星级各不相同（本文件自己用 `src/difficulty` 的计算器重算，不读页面）。
 //
 // 期望值全部由 spec 与本文件**独立**写出，不 import 产品的 `src/screens/songSelect*.ts`。
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { parseBeatmap } from '../../src/beatmap/parser.ts'
 import { getDifficultyCalculator } from '../../src/difficulty/registry.ts'
@@ -280,6 +280,113 @@ export async function frames(page: Page, n = 2): Promise<void> {
       }),
     n,
   )
+}
+
+// ---- 43m-c：全局选中的探针与注入帧源 ---------------------------------------------------------------------------------
+//
+// 轮播选中立即变（`.ss-row.active`、键盘光标），全局选中（楔形、详情、排行榜、Mods / Options、点唱机）经防抖后才变（官方 `SongSelect.cs:63-69,427-467`）。
+// 探针都在 `<main data-testid="song-select">` 上：`data-global-pending`（有待决项）、`data-global-diff-key`（全局选中的难度，`<集合 id>|<难度文件名>`）、`data-global-commits`（真换了身份的次数）。
+// 难度行带 `data-diff-key`（同一个格式），所以「点哪一行 ⇒ 全局应落到哪一个键」不需要知道随机生成的集合 id。
+
+/** `<main>` 上的三个全局选中探针。 */
+export async function globalProbe(page: Page): Promise<{ pending: boolean; diffKey: string; commits: number }> {
+  return page.getByTestId('song-select').evaluate((main) => ({
+    pending: main.getAttribute('data-global-pending') === 'true',
+    diffKey: main.getAttribute('data-global-diff-key') ?? '',
+    commits: Number(main.getAttribute('data-global-commits') ?? '0'),
+  }))
+}
+
+/**
+ * 等全局选中落定：先让每帧合并槽里排着的遍历执行（遍历键进槽、下一帧才处理，一进来就看 `pending` 会在动作还没被处理时返回），
+ * 再等 `data-global-pending="false"`；给了 `expectedDiffKey` 时还要等 `data-global-diff-key` 等于它（点行的 helper 都传期望值）。
+ * 只用在真实 rAF 的页面上；注入了帧源的用例由用例自己推帧（`stepFrames`）。
+ */
+export async function globalSettled(page: Page, expectedDiffKey?: string): Promise<void> {
+  await frames(page, 2)
+  await page.waitForFunction(
+    (expected) => {
+      const main = document.querySelector('[data-testid="song-select"]')
+      if (!main) return false
+      if (main.getAttribute('data-global-pending') !== 'false') return false
+      return expected === undefined || main.getAttribute('data-global-diff-key') === expected
+    },
+    expectedDiffKey,
+    { timeout: 15_000 },
+  )
+}
+
+/** 一行的全局键（行上的 `data-diff-key` 探针）。 */
+export async function rowDiffKey(row: Locator): Promise<string> {
+  const key = await row.first().getAttribute('data-diff-key')
+  if (key === null) throw new Error('难度行没有 data-diff-key')
+  return key
+}
+
+export interface FrameSourceControl {
+  /** 当前注入时钟（毫秒）。 */
+  clock(): Promise<number>
+  /** 待决的帧请求数（`request` 调用数减去已触发、已取消的）。 */
+  outstanding(): Promise<number>
+  /** `request` / `cancel` 的累计调用数。 */
+  counts(): Promise<{ requested: number; cancelled: number }>
+  /** 推 n 帧，每帧 `dt` 毫秒：每帧先把时钟前进 `dt`，再触发当时登记的全部回调（回调里新请求的帧留到下一次）。 */
+  step(n: number, dt?: number): Promise<void>
+}
+
+/**
+ * 装注入帧源（`globalThis.__ow43mcFrameSource`，产品代码每次启动循环时读一遍）。装在页面已经加载之后：循环只在有待决项时才跑，装之前的循环不受影响。
+ * 时钟与 rAF 的 `time` 是同一个：`now()` 返回注入时钟，回调收到的也是它——与浏览器里 `performance.now()` 同一个时间基的约定一致。
+ */
+export async function installFrameSource(page: Page): Promise<FrameSourceControl> {
+  await page.evaluate(() => {
+    let nextHandle = 1
+    let clock = 1000
+    let requested = 0
+    let cancelled = 0
+    const queue = new Map<number, (time: number) => void>()
+    const control = {
+      clock: () => clock,
+      outstanding: () => queue.size,
+      counts: () => ({ requested, cancelled }),
+      step: (n: number, dt: number) => {
+        for (let i = 0; i < n; i++) {
+          clock += dt
+          const due = [...queue.entries()]
+          queue.clear()
+          for (const [, cb] of due) cb(clock)
+        }
+      },
+    }
+    ;(globalThis as { __ow43mcFrameControl?: unknown }).__ow43mcFrameControl = control
+    ;(globalThis as { __ow43mcFrameSource?: unknown }).__ow43mcFrameSource = {
+      request: (cb: (time: number) => void) => {
+        const handle = nextHandle++
+        queue.set(handle, cb)
+        requested++
+        return handle
+      },
+      cancel: (handle: number) => {
+        if (queue.delete(handle)) cancelled++
+      },
+      now: () => clock,
+    }
+  })
+  type Control = { clock(): number; outstanding(): number; counts(): { requested: number; cancelled: number }; step(n: number, dt: number): void }
+  return {
+    clock: () => page.evaluate(() => (globalThis as unknown as { __ow43mcFrameControl: Control }).__ow43mcFrameControl.clock()),
+    outstanding: () => page.evaluate(() => (globalThis as unknown as { __ow43mcFrameControl: Control }).__ow43mcFrameControl.outstanding()),
+    counts: () => page.evaluate(() => (globalThis as unknown as { __ow43mcFrameControl: Control }).__ow43mcFrameControl.counts()),
+    step: (n, dt = 31.25) =>
+      page.evaluate(([count, delta]) => (globalThis as unknown as { __ow43mcFrameControl: Control }).__ow43mcFrameControl.step(count!, delta!), [n, dt] as const),
+  }
+}
+
+/** 去掉注入帧源（之后新启动的循环走真实 rAF）。 */
+export async function removeFrameSource(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    delete (globalThis as { __ow43mcFrameSource?: unknown }).__ow43mcFrameSource
+  })
 }
 
 /** 等列表滚动停下：连续 8 帧 scrollTop 不变（同 43g 的 `settle`）。 */
