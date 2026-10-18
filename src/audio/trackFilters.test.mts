@@ -1,0 +1,406 @@
+// 16b S1 U6：进场 / 退场扫频与滤镜链的挂接、摘除。用假的 BaseAudioContext 记录「边」与「曲线」，
+// 断言的是链路拓扑与曲线端点，不开真的 AudioContext（浏览器里的听感与实时性不在这里验）。
+//
+// 覆盖：低通首值 22049、末值 1000、单调不增；高通先 300 再线性降到 0 并在 ≤1 Hz 时摘掉；
+// 挂接前后链路逐边相同；退场从中途值起步；放行时立即摘除；源码守卫（不碰判定时钟）。
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import {
+  FILTER_EXIT_MS,
+  FILTER_Q,
+  HIGHPASS_ENTRY_MS,
+  LOWPASS_ENTRY_MS,
+  MAX_LOWPASS_CUTOFF,
+  MIN_HIGHPASS_CUTOFF,
+  WEB_AUDIO_FILTER_Q_DB,
+  createFilterChain,
+  highPassCutoffAt,
+  highPassExitCutoffAt,
+  lowPassCutoffAt,
+  lowPassExitCutoffAt,
+  qDbFromLinearQ,
+  type FilterChain,
+} from './trackFilters.ts'
+
+type Ctx = Parameters<FilterChain['attach']>[0]
+type Node = Parameters<FilterChain['attach']>[1]
+
+/** 记录所有边（按 `from>to` 的字符串）。 */
+class FakeGraph {
+  edges = new Set<string>()
+
+  connect(from: string, to: string): void {
+    this.edges.add(`${from}>${to}`)
+  }
+
+  disconnect(from: string, to: string): void {
+    this.edges.delete(`${from}>${to}`)
+  }
+
+  list(): string[] {
+    return [...this.edges].sort()
+  }
+}
+
+/** 一条自动化曲线的调用记录。 */
+interface CurveCall {
+  values: number[]
+  startTime: number
+  duration: number
+}
+
+class FakeParam {
+  value = 0
+  curves: CurveCall[] = []
+  cancelHolds: number[] = []
+
+  setValueCurveAtTime(values: Float32Array, startTime: number, duration: number): void {
+    this.curves.push({ values: Array.from(values), startTime, duration })
+  }
+
+  cancelAndHoldAtTime(cancelTime: number): void {
+    this.cancelHolds.push(cancelTime)
+  }
+}
+
+/** 普通节点（源、目的地）。 */
+class FakeNode {
+  name: string
+  graph: FakeGraph
+
+  constructor(name: string, graph: FakeGraph) {
+    this.name = name
+    this.graph = graph
+  }
+
+  connect(destination: FakeNode): FakeNode {
+    this.graph.connect(this.name, destination.name)
+    return destination
+  }
+
+  disconnect(destination: FakeNode): void {
+    this.graph.disconnect(this.name, destination.name)
+  }
+}
+
+/** 滤镜节点：名字取它的 `type`（挂接时先设 type，之后才会被连接）。 */
+class FakeBiquad {
+  type = 'allpass'
+  frequency = new FakeParam()
+  Q = new FakeParam()
+  graph: FakeGraph
+
+  constructor(graph: FakeGraph) {
+    this.graph = graph
+  }
+
+  get name(): string {
+    return this.type
+  }
+
+  connect(destination: FakeNode | FakeBiquad): FakeNode | FakeBiquad {
+    this.graph.connect(this.name, destination.name)
+    return destination
+  }
+
+  disconnect(destination: FakeNode | FakeBiquad): void {
+    this.graph.disconnect(this.name, destination.name)
+  }
+}
+
+class FakeContext {
+  currentTime = 0
+  graph = new FakeGraph()
+  filters: FakeBiquad[] = []
+
+  createBiquadFilter(): FakeBiquad {
+    const filter = new FakeBiquad(this.graph)
+    this.filters.push(filter)
+    return filter
+  }
+}
+
+/** 一条新的场景：假的 ctx、源（音乐总线）、目的地（主总线），并按现状连上 source → destination。 */
+function scene() {
+  const ctx = new FakeContext()
+  const source = new FakeNode('source', ctx.graph)
+  const destination = new FakeNode('destination', ctx.graph)
+  source.connect(destination)
+  const chain = createFilterChain()
+  return { ctx, source, destination, graph: ctx.graph, chain }
+}
+
+function attachScene(s: ReturnType<typeof scene>): void {
+  s.chain.attach(s.ctx as unknown as Ctx, s.source as unknown as Node, s.destination as unknown as Node)
+}
+
+function lowFilter(ctx: FakeContext): FakeBiquad {
+  const found = ctx.filters.find((f) => f.type === 'lowpass')
+  assert.ok(found, '应当有一个低通滤镜')
+  return found
+}
+
+function highFilter(ctx: FakeContext): FakeBiquad {
+  const found = ctx.filters.find((f) => f.type === 'highpass')
+  assert.ok(found, '应当有一个高通滤镜')
+  return found
+}
+
+/** 只有 `source → destination` 一条直连时的边集合（挂接前的样子）。 */
+const DIRECT_ONLY = ['source>destination']
+
+/** 浮点比较，容差覆盖 Float32 的舍入（曲线样本存成 Float32Array）。 */
+function near(actual: number, expected: number, tolerance: number, message?: string): void {
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${message ?? ''} 期望 ${expected}，实际 ${actual}`)
+}
+
+// ---- 纯函数：曲线端点与形状 ----
+
+test('U6 lowPassCutoffAt：起点 22049、650 ms 处为 1000，负时间与超过终点时返回端点', () => {
+  assert.equal(lowPassCutoffAt(0), MAX_LOWPASS_CUTOFF)
+  assert.equal(lowPassCutoffAt(LOWPASS_ENTRY_MS), 1000)
+  assert.equal(lowPassCutoffAt(-5), MAX_LOWPASS_CUTOFF)
+  assert.equal(lowPassCutoffAt(99_999), 1000)
+})
+
+test('U6 lowPassCutoffAt：单调不增（每毫秒采样一次）', () => {
+  let previous = lowPassCutoffAt(0)
+  for (let ms = 1; ms <= LOWPASS_ENTRY_MS; ms++) {
+    const current = lowPassCutoffAt(ms)
+    assert.ok(current <= previous, `${ms} ms 处 ${current} 大于前一毫秒的 ${previous}`)
+    previous = current
+  }
+})
+
+test('U6 lowPassCutoffAt：先在赫兹上线性插值再套 OutQuint；325 ms 处 = 22049 + (1000-22049)·0.96875 = 1657.78125', () => {
+  assert.equal(lowPassCutoffAt(325), 1657.78125)
+})
+
+test('U6 highPassCutoffAt：0 时 300、625 ms 时 150（线性）、1250 ms 时 0 且之后保持 0；构造时的负时间为 1 Hz', () => {
+  assert.equal(highPassCutoffAt(0), 300)
+  assert.equal(highPassCutoffAt(625), 150)
+  assert.equal(highPassCutoffAt(312.5), 225)
+  assert.equal(highPassCutoffAt(HIGHPASS_ENTRY_MS), 0)
+  assert.equal(highPassCutoffAt(2000), 0)
+  assert.equal(highPassCutoffAt(-1), MIN_HIGHPASS_CUTOFF)
+})
+
+test('U6 退场曲线：低通从 fromHz 线性回到 22049、高通线性降到 0，都是 300 ms', () => {
+  assert.equal(lowPassExitCutoffAt(150, 1000), 11524.5)
+  assert.equal(lowPassExitCutoffAt(FILTER_EXIT_MS, 1000), MAX_LOWPASS_CUTOFF)
+  assert.equal(lowPassExitCutoffAt(-10, 1000), 1000)
+  assert.equal(highPassExitCutoffAt(150, 228), 114)
+  assert.equal(highPassExitCutoffAt(FILTER_EXIT_MS, 228), 0)
+})
+
+test('U6 Q：线性 0.7 换成 dB 是 20·log10(0.7)，两个滤镜都用它', () => {
+  assert.equal(FILTER_Q, 0.7)
+  near(qDbFromLinearQ(1), 0, 1e-12)
+  near(qDbFromLinearQ(0.7), -3.0980391997148634, 1e-12)
+  assert.equal(WEB_AUDIO_FILTER_Q_DB, qDbFromLinearQ(FILTER_Q))
+})
+
+// ---- 挂接与排程 ----
+
+test('U6 attach：断开原有直连，改接成 source → 低通 → 高通 → destination；两个滤镜的类型、初值与 Q 都已设好', () => {
+  const s = scene()
+  attachScene(s)
+
+  assert.deepEqual(s.graph.list(), ['highpass>destination', 'lowpass>highpass', 'source>lowpass'])
+  assert.equal(s.chain.isAttached, true)
+
+  const low = lowFilter(s.ctx)
+  const high = highFilter(s.ctx)
+  assert.equal(low.frequency.value, MAX_LOWPASS_CUTOFF, '低通要显式设成直通值，否则 BiquadFilterNode 默认 350 Hz 会闷掉整首')
+  assert.equal(high.frequency.value, MIN_HIGHPASS_CUTOFF)
+  assert.equal(low.Q.value, WEB_AUDIO_FILTER_Q_DB)
+  assert.equal(high.Q.value, WEB_AUDIO_FILTER_Q_DB)
+})
+
+test('U6 scheduleEntry：低通 650 ms 曲线从 22049 到 1000、单调不增；高通 1250 ms 曲线从 300 线性降到 0', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+
+  const low = lowFilter(s.ctx)
+  assert.equal(low.frequency.curves.length, 1)
+  const lowCurve = low.frequency.curves[0]
+  assert.equal(lowCurve.startTime, 2, '曲线从给定的 ctx 时间开始')
+  assert.equal(lowCurve.duration, LOWPASS_ENTRY_MS / 1000)
+  assert.equal(lowCurve.values.length, 64)
+  near(lowCurve.values[0], MAX_LOWPASS_CUTOFF, 1e-3, '低通首值')
+  near(lowCurve.values[63], 1000, 1e-3, '低通末值')
+  for (let i = 1; i < lowCurve.values.length; i++) {
+    assert.ok(lowCurve.values[i] <= lowCurve.values[i - 1], `低通第 ${i} 点不应上升`)
+  }
+
+  const high = highFilter(s.ctx)
+  assert.equal(high.frequency.curves.length, 1)
+  const highCurve = high.frequency.curves[0]
+  assert.equal(highCurve.startTime, 2)
+  assert.equal(highCurve.duration, HIGHPASS_ENTRY_MS / 1000)
+  near(highCurve.values[0], 300, 1e-3, '高通首值')
+  near(highCurve.values[63], 0, 1e-3, '高通末值')
+  // 线性：第 32 个采样点应当在 300·(1 - 32/63) 附近。
+  near(highCurve.values[32], 300 * (1 - 32 / 63), 0.01, '高通的线性中段')
+})
+
+test('U6 scheduleEntry 之前挂接后的 detachSettled：还没有排程开始，两个滤镜都不摘', () => {
+  const s = scene()
+  attachScene(s)
+  s.ctx.currentTime = 5
+  s.chain.detachSettled()
+  assert.deepEqual(s.graph.list(), ['highpass>destination', 'lowpass>highpass', 'source>lowpass'])
+})
+
+test('U6 scheduleEntry 排程但还没开始（now 早于 at）时 detachSettled 不摘', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+  s.ctx.currentTime = 1.9
+  s.chain.detachSettled()
+  assert.equal(s.graph.list().length, 3)
+})
+
+test('U6 detachSettled：高通按官方 int 口径，1243 ms 时四舍五入为 2 Hz 仍在，1244 ms 为 1 Hz 摘掉；低通留在链上', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+
+  // 连续值：1243 ms → 300·7/1250 = 1.68 Hz（四舍五入 2，不摘）；1244 ms → 1.44 Hz（四舍五入 1，摘）。
+  s.ctx.currentTime = 2 + 1.243
+  s.chain.detachSettled()
+  assert.ok(s.graph.edges.has('highpass>destination'), '1243 ms 时高通还是 2 Hz，不该摘')
+
+  s.ctx.currentTime = 2 + 1.244
+  s.chain.detachSettled()
+  assert.deepEqual(s.graph.list(), ['lowpass>destination', 'source>lowpass'], '高通摘掉后链路重接为 source → 低通 → destination')
+
+  // 低通在 1000 Hz 停着，很久之后仍然不摘（只有退场才会把它推回直通）。
+  s.ctx.currentTime = 2 + 10
+  s.chain.detachSettled()
+  assert.deepEqual(s.graph.list(), ['lowpass>destination', 'source>lowpass'])
+  assert.equal(s.chain.isAttached, true)
+})
+
+
+// ---- 退场（Esc） ----
+
+test('U6 scheduleExit 从中途值起步：低通从进场 300 ms 处的值起、300 ms 到 22049；高通从它的当前值起、到 0', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+  s.chain.scheduleExit(2.3)
+
+  const low = lowFilter(s.ctx)
+  assert.deepEqual(low.frequency.cancelHolds, [2.3], '退场前先在 2.3 s 截断进场曲线')
+  assert.equal(low.frequency.curves.length, 2)
+  const lowExit = low.frequency.curves[1]
+  assert.equal(lowExit.startTime, 2.3)
+  assert.equal(lowExit.duration, FILTER_EXIT_MS / 1000)
+  near(lowExit.values[0], lowPassCutoffAt(300), 1e-2, '低通退场从 300 ms 处的值起')
+  assert.ok(lowExit.values[0] !== MAX_LOWPASS_CUTOFF && lowExit.values[0] !== 1000, '不是从端点起')
+  near(lowExit.values[63], MAX_LOWPASS_CUTOFF, 1e-3, '低通退场到 22049')
+
+  const high = highFilter(s.ctx)
+  assert.deepEqual(high.frequency.cancelHolds, [2.3])
+  const highExit = high.frequency.curves[1]
+  near(highExit.values[0], highPassCutoffAt(300), 1e-2, '高通退场从 300 ms 处的值起')
+  near(highExit.values[0], 228, 1e-2)
+  near(highExit.values[63], 0, 1e-3, '高通退场到 0')
+})
+
+test('U6 退场走完后 detachSettled：两个滤镜都摘掉，链路与挂接前逐边相同，isAttached 为假', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+  s.chain.scheduleExit(2.3)
+
+  s.ctx.currentTime = 2.3 + FILTER_EXIT_MS / 1000
+  s.chain.detachSettled()
+  assert.deepEqual(s.graph.list(), DIRECT_ONLY, '摘掉后逐边相同')
+  assert.equal(s.chain.isAttached, false)
+})
+
+test('U6 退场还没走完（299 ms）时低通仍在链上；高通从 228 Hz 线性降，约 298 ms 时四舍五入到 1 Hz 以下就已摘掉', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+  s.chain.scheduleExit(2.3)
+  s.ctx.currentTime = 2.3 + 0.299
+  s.chain.detachSettled()
+  assert.deepEqual(s.graph.list(), ['lowpass>destination', 'source>lowpass'], '低通在 299 ms 时还没回到 22048.5（四舍五入前的阈值），不该摘')
+})
+
+test('U6 已经摘掉高通的情况下退场：只排低通，不对已摘的高通排曲线', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+  s.ctx.currentTime = 2 + 1.5
+  s.chain.detachSettled()
+  assert.equal(s.graph.edges.has('highpass>destination'), false, '前提：高通已经摘掉')
+
+  const high = highFilter(s.ctx)
+  const highCurvesBefore = high.frequency.curves.length
+  s.chain.scheduleExit(3.5)
+  assert.equal(high.frequency.curves.length, highCurvesBefore, '已摘掉的高通不再排退场曲线')
+  assert.equal(lowFilter(s.ctx).frequency.curves.length, 2)
+})
+
+// ---- 放行（OnSuspending）与生命周期 ----
+
+test('U6 detachNow：放行时立即摘掉两个滤镜，直连恢复，之后的排程都不生效', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+  s.ctx.currentTime = 2.5
+  s.chain.detachNow()
+
+  assert.deepEqual(s.graph.list(), DIRECT_ONLY)
+  assert.equal(s.chain.isAttached, false)
+
+  const low = lowFilter(s.ctx)
+  const curvesBefore = low.frequency.curves.length
+  s.chain.scheduleExit(2.6)
+  s.chain.scheduleEntry(3)
+  assert.equal(low.frequency.curves.length, curvesBefore, '放行后不再排程')
+  assert.deepEqual(s.graph.list(), DIRECT_ONLY)
+})
+
+test('U6 挂接前后逐边相同：挂接前的边集合，经过完整的进场与退场并放行后一模一样', () => {
+  const s = scene()
+  const before = s.graph.list()
+  assert.deepEqual(before, DIRECT_ONLY)
+
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+  s.chain.scheduleExit(2.3)
+  s.ctx.currentTime = 2.3 + FILTER_EXIT_MS / 1000
+  s.chain.detachSettled()
+  s.chain.detachNow()
+
+  assert.deepEqual(s.graph.list(), before)
+})
+
+test('U6 调用顺序：未挂接就排程抛异常；挂接两次抛异常；未挂接就放行不抛异常', () => {
+  const unattached = scene().chain
+  assert.throws(() => unattached.scheduleEntry(0), /挂接/)
+  assert.throws(() => unattached.scheduleExit(0), /挂接/)
+  assert.doesNotThrow(() => unattached.detachNow())
+
+  const s = scene()
+  attachScene(s)
+  assert.throws(() => attachScene(s), /只能挂接一次/)
+})
+
+// ---- 源码守卫：扫频不碰判定时钟 ----
+
+test('源码守卫：trackFilters.ts 不引用播放速率、不引用游玩时钟（判定时钟与扫频无关）', () => {
+  const source = readFileSync(fileURLToPath(new URL('./trackFilters.ts', import.meta.url)), 'utf8')
+  assert.equal(source.includes('playbackRate'), false, '不许出现 playbackRate')
+  assert.equal(source.includes('setRate'), false, '不许出现 setRate')
+  assert.equal(source.includes('AudioClock'), false, '不许引用游玩时钟 AudioClock')
+})

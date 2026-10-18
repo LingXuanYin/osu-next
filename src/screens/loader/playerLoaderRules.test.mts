@@ -1,0 +1,282 @@
+// 16b S1 U1–U3 与静音判据：推进状态机的每一个边界、就绪判定的每一项、闲置计时。
+// 全部用可注入的 `now` 断言，不真等。每条用例都是一条官方规则的「是 / 否」对照（见 playerLoaderRules.ts 文件头）。
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  CARD_STEP_MS,
+  IDLE_MS,
+  MUTE_RESTORE_MIN_VOLUME,
+  MUTE_WARNING_TEXT,
+  PLAYER_PUSH_DELAY_MS,
+  PUSH_DEBOUNCE_MS,
+  initialLoaderState,
+  isIdle,
+  noteInteraction,
+  pushDelayMs,
+  readyForGameplay,
+  shouldShowMuteWarning,
+  stepLoader,
+  volumesAfterMuteWarning,
+  type LoaderInput,
+  type LoaderState,
+} from './playerLoaderRules.ts'
+
+/** 一组「什么都就绪」的基础输入；每条用例只改自己关心的那一项。 */
+function baseInput(overrides: Partial<LoaderInput> = {}): LoaderInput {
+  return {
+    now: 0,
+    enteredAt: 0,
+    pushDelayMs: PLAYER_PUSH_DELAY_MS,
+    assembled: true,
+    windowActive: true,
+    windowActiveRequired: true,
+    hoveringPane: false,
+    logoHovered: false,
+    idle: false,
+    dragging: false,
+    overlayFocused: false,
+    ...overrides,
+  }
+}
+
+/** 在 `now` 这一刻推进一步。 */
+function at(state: LoaderState, now: number, overrides: Partial<LoaderInput> = {}): LoaderState {
+  return stepLoader(state, baseInput({ now, ...overrides }))
+}
+
+// ---- U1：停留时长 ----
+
+test('U1 pushDelayMs：0/1/2 张卡分别是 1800 / 2300 / 2800', () => {
+  assert.equal(pushDelayMs(0), 1800)
+  assert.equal(pushDelayMs(1), 2300)
+  assert.equal(pushDelayMs(2), 2800)
+  assert.equal(PLAYER_PUSH_DELAY_MS, 1800)
+  assert.equal(CARD_STEP_MS, 500)
+})
+
+test('U1 pushDelayMs：负数、NaN、无穷大都按 0 张卡处理，不抛异常', () => {
+  assert.equal(pushDelayMs(-1), 1800)
+  assert.equal(pushDelayMs(Number.NaN), 1800)
+  assert.equal(pushDelayMs(Number.POSITIVE_INFINITY), 1800)
+  assert.equal(pushDelayMs(Number.NEGATIVE_INFINITY), 1800)
+})
+
+// ---- U2：推进状态机的边界（可注入时钟） ----
+
+test('U2 无卡：1799 仍在等待，1800 进入去抖，2299 仍在去抖，2300 放行', () => {
+  let state = initialLoaderState()
+  const delay = pushDelayMs(0)
+
+  state = at(state, 1799, { pushDelayMs: delay })
+  assert.equal(state.phase, 'waiting')
+
+  state = at(state, 1800, { pushDelayMs: delay })
+  assert.equal(state.phase, 'debouncing')
+  assert.equal(state.debounceStart, 1800)
+
+  state = at(state, 2299, { pushDelayMs: delay })
+  assert.equal(state.phase, 'debouncing')
+
+  state = at(state, 2300, { pushDelayMs: delay })
+  assert.equal(state.phase, 'released')
+})
+
+test('U2 一卡：2299 仍在等待，2300 进入去抖，2799 仍在去抖，2800 放行', () => {
+  let state = initialLoaderState()
+  const delay = pushDelayMs(1)
+
+  state = at(state, 2299, { pushDelayMs: delay })
+  assert.equal(state.phase, 'waiting')
+
+  state = at(state, 2300, { pushDelayMs: delay })
+  assert.equal(state.phase, 'debouncing')
+  assert.equal(state.debounceStart, 2300)
+
+  state = at(state, 2799, { pushDelayMs: delay })
+  assert.equal(state.phase, 'debouncing')
+
+  state = at(state, 2800, { pushDelayMs: delay })
+  assert.equal(state.phase, 'released')
+})
+
+test('U2 首次检查之前，即使已经就绪也保持等待（起点是进场时刻，不是就绪时刻）', () => {
+  const state = at(initialLoaderState(), 1799, { enteredAt: 0, pushDelayMs: 1800 })
+  assert.equal(state.phase, 'waiting')
+  assert.equal(state.debounceStart, null)
+})
+
+test('U2 进场时刻平移：enteredAt 变了，首次检查的时刻跟着变', () => {
+  const state = at(initialLoaderState(), 2800, { enteredAt: 1000, pushDelayMs: 1800 })
+  assert.equal(state.phase, 'debouncing')
+  assert.equal(state.debounceStart, 2800)
+})
+
+test('U2 去抖中变不就绪：回到等待、去抖起点清零；重新就绪后重新计满 500 ms', () => {
+  const delay = pushDelayMs(0)
+  let state = at(initialLoaderState(), 1800, { pushDelayMs: delay })
+  assert.equal(state.phase, 'debouncing')
+
+  // 去抖到一半，指针落在窗格上（不闲置）：取消去抖。
+  state = at(state, 2000, { pushDelayMs: delay, hoveringPane: true, idle: false })
+  assert.equal(state.phase, 'waiting')
+  assert.equal(state.debounceStart, null)
+
+  // 重新就绪：去抖从这一刻重新计时，不是接着原来的 1800 算。
+  state = at(state, 2100, { pushDelayMs: delay })
+  assert.equal(state.phase, 'debouncing')
+  assert.equal(state.debounceStart, 2100)
+
+  state = at(state, 2599, { pushDelayMs: delay })
+  assert.equal(state.phase, 'debouncing')
+
+  state = at(state, 2600, { pushDelayMs: delay })
+  assert.equal(state.phase, 'released')
+})
+
+test('U2 未装配完成（assembled=false）时即使过了时点也不推进；装配完成那一刻才开始去抖', () => {
+  const delay = pushDelayMs(0)
+  let state = at(initialLoaderState(), 2000, { pushDelayMs: delay, assembled: false })
+  assert.equal(state.phase, 'waiting')
+
+  state = at(state, 2500, { pushDelayMs: delay, assembled: true })
+  assert.equal(state.phase, 'debouncing')
+  assert.equal(state.debounceStart, 2500)
+
+  state = at(state, 3000, { pushDelayMs: delay, assembled: true })
+  assert.equal(state.phase, 'released')
+})
+
+test('U2 released 之后不回退：之后即使不就绪也原样返回', () => {
+  const delay = pushDelayMs(0)
+  const released = at(at(initialLoaderState(), 1800, { pushDelayMs: delay }), 2300, { pushDelayMs: delay })
+  assert.equal(released.phase, 'released')
+
+  const after = at(released, 2400, { pushDelayMs: delay, hoveringPane: true, idle: false })
+  assert.equal(after.phase, 'released')
+  assert.equal(after.debounceStart, released.debounceStart)
+})
+
+test('U2 去抖时长常量是 500，且 quickRestart 开关把它变成 0（S1 只留开关，快速重开的完整条件归 16d）', () => {
+  assert.equal(PUSH_DEBOUNCE_MS, 500)
+  const delay = pushDelayMs(0)
+  const debouncing = at(initialLoaderState(), 1800, { pushDelayMs: delay, quickRestart: true })
+  assert.equal(debouncing.phase, 'debouncing')
+  // 去抖时长为 0 时，下一次检查就放行。
+  const next = at(debouncing, 1800, { pushDelayMs: delay, quickRestart: true })
+  assert.equal(next.phase, 'released')
+})
+
+test('U2 去抖时长默认为 500：quickRestart 缺省时 1800 进去抖、2299 仍不放行、2300 放行', () => {
+  const delay = pushDelayMs(0)
+  const debouncing = at(initialLoaderState(), 1800, { pushDelayMs: delay })
+  assert.equal(at(debouncing, 2299, { pushDelayMs: delay }).phase, 'debouncing')
+  assert.equal(at(debouncing, 2300, { pushDelayMs: delay }).phase, 'released')
+})
+
+// ---- U3：就绪判定与闲置 ----
+
+test('U3 就绪判定：默认全部满足时就绪', () => {
+  assert.equal(readyForGameplay(baseInput()), true)
+})
+
+test('U3 悬停窗格、无 logo 悬停、未闲置：不就绪', () => {
+  assert.equal(readyForGameplay(baseInput({ hoveringPane: true, logoHovered: false, idle: false })), false)
+})
+
+test('U3 悬停窗格时 logo 也被悬停：就绪（官方 `osuLogo?.IsHovered` 那一项）', () => {
+  assert.equal(readyForGameplay(baseInput({ hoveringPane: true, logoHovered: true, idle: false })), true)
+})
+
+test('U3 悬停窗格但已闲置：就绪（官方「除非闲置」）', () => {
+  assert.equal(readyForGameplay(baseInput({ hoveringPane: true, idle: true })), true)
+})
+
+test('U3 窗口不激活且要求激活：不就绪；回放入口（不要求激活）：照常就绪', () => {
+  assert.equal(readyForGameplay(baseInput({ windowActive: false, windowActiveRequired: true })), false)
+  assert.equal(readyForGameplay(baseInput({ windowActive: false, windowActiveRequired: false })), true)
+})
+
+test('U3 拖拽中不就绪', () => {
+  assert.equal(readyForGameplay(baseInput({ dragging: true })), false)
+})
+
+test('U3 聚焦浮层（设置、点唱机）打开时永不就绪，即使其它条件全满足', () => {
+  assert.equal(readyForGameplay(baseInput({ overlayFocused: true, idle: true, logoHovered: true })), false)
+})
+
+test('U3 闲置：严格大于 1500 ms；1500 不闲置，1501 闲置', () => {
+  assert.equal(IDLE_MS, 1500)
+  assert.equal(isIdle(0, 1500), false)
+  assert.equal(isIdle(0, 1501), true)
+})
+
+test('U3 闲置的起点是进场：enteredAt=1000 时，2500 不闲置、2501 闲置', () => {
+  const enteredAt = 1000
+  assert.equal(isIdle(enteredAt, enteredAt + 1500), false)
+  assert.equal(isIdle(enteredAt, enteredAt + 1501), true)
+})
+
+test('U3 窗口失焦时的输入不重置闲置计时（官方 IdleTracker.cs:71-77）', () => {
+  const before = { lastInteraction: 100 }
+  const after = noteInteraction(before, 2000, false)
+  assert.equal(after.lastInteraction, 100)
+  assert.equal(isIdle(after.lastInteraction, 2000), true)
+})
+
+test('U3 窗口激活时的输入重置闲置计时', () => {
+  const after = noteInteraction({ lastInteraction: 100 }, 2000, true)
+  assert.equal(after.lastInteraction, 2000)
+  assert.equal(isIdle(after.lastInteraction, 2000), false)
+})
+
+test('U3 悬停窗格且仍有输入：不闲置，因此不就绪（输入一直在更新计时）', () => {
+  let idle = { lastInteraction: 0 }
+  // 指针停在窗格上，每 1000 ms 有一次鼠标移动。
+  idle = noteInteraction(idle, 1000, true)
+  idle = noteInteraction(idle, 2000, true)
+  const now = 2100
+  assert.equal(isIdle(idle.lastInteraction, now), false)
+  assert.equal(readyForGameplay(baseInput({ hoveringPane: true, idle: isIdle(idle.lastInteraction, now) })), false)
+})
+
+test('U3 移开窗格后立即进入去抖，再 500 ms 放行', () => {
+  const delay = pushDelayMs(0)
+  let state = at(initialLoaderState(), 2000, { pushDelayMs: delay, hoveringPane: true, idle: false })
+  assert.equal(state.phase, 'waiting')
+
+  state = at(state, 2100, { pushDelayMs: delay, hoveringPane: false, idle: false })
+  assert.equal(state.phase, 'debouncing')
+  assert.equal(state.debounceStart, 2100)
+
+  state = at(state, 2600, { pushDelayMs: delay, hoveringPane: false, idle: false })
+  assert.equal(state.phase, 'released')
+})
+
+// ---- 静音判据（R7，`:775-784`） ----
+
+test('静音判据：0.6 × 0.6 不警告；0.01 × 1 警告；0 × 0.6 警告', () => {
+  assert.equal(shouldShowMuteWarning({ volumeMaster: 0.6, volumeMusic: 0.6 }), false)
+  assert.equal(shouldShowMuteWarning({ volumeMaster: 0.01, volumeMusic: 1 }), true)
+  assert.equal(shouldShowMuteWarning({ volumeMaster: 0, volumeMusic: 0.6 }), true)
+})
+
+test('静音判据：乘积恰好等于 0.01 时警告（官方 AlmostBigger 包含边界）；略高于 0.01 不警告', () => {
+  assert.equal(shouldShowMuteWarning({ volumeMaster: 0.5, volumeMusic: 0.02 }), true)
+  assert.equal(shouldShowMuteWarning({ volumeMaster: 0.5, volumeMusic: 0.0201 }), false)
+})
+
+test('静音判据：NaN 不警告，不抛异常', () => {
+  assert.equal(shouldShowMuteWarning({ volumeMaster: Number.NaN, volumeMusic: 1 }), false)
+})
+
+test('静音恢复：两档各恢复到至少 0.5，已经更高的不压低（官方 :813-814）', () => {
+  assert.equal(MUTE_RESTORE_MIN_VOLUME, 0.5)
+  assert.deepEqual(volumesAfterMuteWarning({ volumeMaster: 0.1, volumeMusic: 0.8 }), { volumeMaster: 0.5, volumeMusic: 0.8 })
+  assert.deepEqual(volumesAfterMuteWarning({ volumeMaster: 0, volumeMusic: 0 }), { volumeMaster: 0.5, volumeMusic: 0.5 })
+  assert.deepEqual(volumesAfterMuteWarning({ volumeMaster: 0.9, volumeMusic: 0.2 }), { volumeMaster: 0.9, volumeMusic: 0.5 })
+})
+
+test('静音文案非空（原文 NotificationsStrings.cs:40 的中文译文）', () => {
+  assert.ok(MUTE_WARNING_TEXT.length > 0)
+})
