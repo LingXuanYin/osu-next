@@ -175,6 +175,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly drumRim: Sprite
 
   private layout: TaikoLayout
+  /** 画布宽度（CSS 像素）：构造与 `resize()` 传进来的值，是轨道右缘 `layoutStatic()`、音符进场位置 `render()` 的唯一来源。
+   *  18c（D219）之前这个量靠 `bar` 图形的宽度「代表」，首次布局时图形为空、落到占位值 800，`resize()` 又从不更新它，轨道于是恒停在 x = 800。 */
+  private canvasWidth: number
 
   private readonly hitPool: HitVisual[] = []
   private readonly hitAssigned = new Map<number, HitVisual>()
@@ -229,6 +232,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
+    this.canvasWidth = initialWidth
     this.layout = computeTaikoLayout(initialWidth, initialHeight)
     this.optionalTextures = optionalTextures
     this.visibility = visibility
@@ -273,6 +277,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   resize(width: number, height: number): void {
+    this.canvasWidth = width
     this.layout = computeTaikoLayout(width, height)
     this.layoutStatic()
     this.flField?.resize(width, height)
@@ -445,6 +450,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       this.baseScrollPxPerMs = first ? first.scrollPxPerMs : 1
     }
 
+    // 滚动长度 = 轨道右缘 − 判定线：官方 `ScrollingHitObjectContainer.scrollLength` 是 HitObjectContainer 的 `DrawWidth`，
+    // 容器左缘即判定线、右缘即 playfield 右缘（`ScrollingHitObjectContainer.cs:132`、`TaikoPlayfield.cs:134-141`）。
     const trackWidth = Math.max(1, this.currentCanvasWidth - this.layout.hitTargetX)
     const screenPxPerOsuPxMs = trackWidth / Math.max(1e-6, this.baseScrollPxPerMs * this.layout.timeRangeMs)
 
@@ -543,8 +550,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。
-   *  taiko 额外报 `hitTargetX` 与 `trackRightEdgePx`（渲染器用来摆放音符的轨道右缘，D207 的 spec 用它判「出现在进场边缘」）。 */
-  private visibilitySnapshot(): VisibilitySnapshot & { readonly hitTargetX: number; readonly trackRightEdgePx: number } {
+   *  taiko 额外报 `hitTargetX`、`trackRightEdgePx` 与 `barRightEdgePx`：`trackRightEdgePx` 是渲染器用来摆放音符的轨道右缘（D207 的 spec 用它判「出现在进场边缘」），
+   *  `barRightEdgePx` 是轨道条图形**实际画出**的右缘（18c / D219：读真实 Pixi 图形的局部包围盒，不是 `canvasWidth` 字段的副本）。 */
+  private visibilitySnapshot(): VisibilitySnapshot & { readonly hitTargetX: number; readonly trackRightEdgePx: number; readonly barRightEdgePx: number } {
     const objects: VisibilityObjectReading[] = []
     for (const [index, v] of this.hitAssigned) {
       const o = this.lastObjects[index]
@@ -570,27 +578,26 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       cover: null,
       hitTargetX: this.layout.hitTargetX,
       trackRightEdgePx: this.currentCanvasWidth,
+      barRightEdgePx: this.bar.getLocalBounds().maxX,
     }
   }
 
   private get currentCanvasWidth(): number {
-    // `layout.ts` 不单独保留 canvasWidth——由 `resize()`/构造时传入的宽高换算出的
-    // `hitTargetX`/`timeRangeMs` 已经把宽度信息编码进去；这里只需要一个"轨道右边界"，
-    // 用 stage 的 hitArea 或最近一次 resize 的宽度都行，取更简单的：drumWidth 之外的可用宽度
-    // 由 `bar` 的宽度代表（`layoutStatic` 里已经把 `bar.width` 设成画布宽度）。
-    return this.bar.width
+    // 轨道右缘 = 画布右缘：宽度由构造与 `resize()` 存进 `canvasWidth` 字段，`layout.ts` 的 `TaikoLayout` 不带宽度。
+    // 官方对应：`TaikoPlayfieldAdjustmentContainer.cs:58-59` 缩放之后 `Width = 1 / Scale.X`，playfield 在父级空间里正好是满宽，
+    // 物件在 `time − current = timeRange` 处恰好落在满宽的右缘（`OverlappingScrollAlgorithm.cs:36-37`）。
+    return this.canvasWidth
   }
 
   private layoutStatic(): void {
-    const { barTop, barHeight, drumWidth } = this.layout
-    const width = this.bar.width > 0 ? this.bar.width : 800 // 首次布局前的占位，随后 resize() 会覆盖
+    const { barTop, barHeight, drumWidth, hitTargetX } = this.layout
+    const width = this.canvasWidth
 
     this.bar.clear()
     this.bar.rect(0, barTop, Math.max(width, 1), barHeight).fill({ color: 0x14141c, alpha: 0.92 })
-    this.bar.width = width // 记录当前画布宽度供 render() 换算轨道宽度使用（见 currentCanvasWidth）
 
+    // 判定线只有一个来源：`layout.hitTargetX`（物件摆放、闪光灯洞心、钩子读的都是它）。
     this.hitTargetLine.clear()
-    const hitTargetX = drumWidth + barHeight * 0.15
     this.hitTargetLine.rect(hitTargetX - 2, barTop, 4, barHeight).fill({ color: 0xffffff, alpha: 0.6 })
 
     this.drumBody.position.set(drumWidth / 2, barTop + barHeight / 2)

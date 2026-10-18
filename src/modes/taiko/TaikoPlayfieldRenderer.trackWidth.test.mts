@@ -1,0 +1,270 @@
+// 18c（DEBTS D219）：taiko 的轨道宽度随画布，不再恒为 800。
+//
+// 现象（修前）：`layoutStatic()` 把 `bar` 图形的宽度当画布宽度——首次布局时图形为空、宽 0，落到占位值 800；之后 `resize()` 传进来的宽度从没被用来画轨道。
+// 轨道条只画到 x = 800，音符的进场位置（`render()` 里 `trackWidth = 画布宽 − hitTargetX`）也读同一个 800。
+//
+// **测的是哪一层**：真实的 `TaikoPlayfieldRenderer`（`create()` → 真实的构造函数、`resize()`、`render()`、测试钩子 `__owVisibility`），在 Node 里跑。
+// 三处桩，其余全是产品代码：
+//   1. `globalThis.Image` / `HTMLImageElement`：皮肤纹理桥 `decodeImage` 要 `new Image()`，Node 没有；桩只负责触发 `onload`，纹理尺寸无关紧要。
+//   2. `globalThis.window = {}`：`installVisibilityHook` 在没有 `window` 时什么也不装；桩让钩子装到这个对象上，下面直接读 `window.__owVisibility()`。
+//   3. `render()` 的 ruleset：只读 `objectStates`，用最小的 `TaikoHitState` 数组代替真实的 `TaikoRuleset`。
+// 没有 WebGL：所有断言读的是 Pixi 场景图的几何（容器 `position`、`Graphics.getLocalBounds()`），不读像素。像素与整条页面链路由 `tests/18c-taiko-track-width.spec.ts` 覆盖。
+//
+// 预测值纪律：期望由本文件自己的公式算（`officialTimeRangeMs` 从官方 `ComputeTimeRange` 手写，不 import `layout.ts`）。
+
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { Container } from 'pixi.js'
+import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
+import type { TaikoHitState, TaikoRuleset } from './TaikoRuleset.ts'
+
+class FakeImage {
+  width = 64
+  height = 64
+  naturalWidth = 64
+  naturalHeight = 64
+  complete = true
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  set src(_url: string) {
+    queueMicrotask(() => this.onload?.())
+  }
+}
+
+interface TaikoHookReading {
+  readonly trackRightEdgePx: number
+  readonly barRightEdgePx: number
+  readonly hitTargetX: number
+  readonly objects: readonly { readonly time: number; readonly x: number }[]
+}
+
+type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown }
+
+/** 装三处桩，`t.after` 里还原。 */
+function installBrowserStubs(t: TestContext): { readHook: () => TaikoHookReading } {
+  const g = globalThis as StubbedGlobals
+  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window }
+  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g }
+  const fakeWindow: { __owVisibility?: () => TaikoHookReading } = {}
+  g.Image = FakeImage
+  g.HTMLImageElement = FakeImage
+  g.window = fakeWindow
+  t.after(() => {
+    for (const k of ['Image', 'HTMLImageElement', 'window'] as const) {
+      if (had[k]) g[k] = saved[k]
+      else delete g[k]
+    }
+  })
+  return {
+    readHook: () => {
+      const fn = fakeWindow.__owVisibility
+      assert.ok(fn, '渲染器应当已经把 __owVisibility 装到 window 上')
+      return fn()
+    },
+  }
+}
+
+/** 官方 `TaikoPlayfieldAdjustmentContainer.ComputeTimeRange`（:62-90），按 `pinned-b11b274d` 手写。
+ *  `VELOCITY_MULTIPLIER` 在官方是 `float 1.4f`，与 double 相除时提升成 1.39999997615814…（`convert.ts` 里 22c / D113 的说明），所以这里取 `Math.fround(1.4)`。 */
+function officialTimeRangeMs(width: number, height: number): number {
+  const aspect = Math.min(16 / 9, Math.max(5 / 4, width / height))
+  const inLength = aspect * 480 - 160
+  return ((inLength / 100) * 1000) / Math.fround(1.4)
+}
+
+function hit(time: number, index: number, scrollPxPerMs: number): TaikoHitState {
+  return {
+    kind: 'hit',
+    index,
+    time,
+    hitType: 'centre',
+    isStrong: false,
+    scrollPxPerMs,
+    judged: false,
+    result: null,
+    strongJudged: false,
+    strongResult: null,
+    heldAction: null,
+    firstHitTimeMs: null,
+    samples: [],
+  }
+}
+
+function rulesetOf(objects: readonly TaikoHitState[]): TaikoRuleset {
+  return { objectStates: objects } as unknown as TaikoRuleset
+}
+
+async function create(width: number, height: number): Promise<TaikoPlayfieldRenderer> {
+  return TaikoPlayfieldRenderer.create(new Container(), width, height)
+}
+
+const SIZES = [
+  { width: 1280, height: 720 },
+  { width: 1920, height: 1080 },
+  { width: 640, height: 480 }, // 窄于旧占位值 800
+  { width: 800, height: 600 }, // 恰等于旧占位值（对旧实现没有判别力，作为「相等时也对」的对照）
+  { width: 1024, height: 768 },
+  { width: 2560, height: 1080 }, // 比 16:9 更宽
+] as const
+
+for (const { width, height } of SIZES) {
+  test(`18c：${width}×${height} 构造后，轨道右缘（钩子读数）与轨道条实际画出的右缘都等于画布宽`, async (t) => {
+    const { readHook } = installBrowserStubs(t)
+    const renderer = await create(width, height)
+    t.after(() => renderer.dispose())
+    const snap = readHook()
+    assert.equal(snap.trackRightEdgePx, width, '轨道右缘（render 用来摆音符的那个量）应等于画布宽')
+    assert.equal(snap.barRightEdgePx, width, '轨道条图形实际画出的右缘应等于画布宽')
+  })
+}
+
+test('18c：resize 之后轨道右缘与轨道条右缘跟着变（放大、缩小、回到原值）', async (t) => {
+  const { readHook } = installBrowserStubs(t)
+  const renderer = await create(1280, 720)
+  t.after(() => renderer.dispose())
+  for (const { width, height } of [
+    { width: 1920, height: 1080 },
+    { width: 640, height: 360 },
+    { width: 1280, height: 720 },
+    { width: 1000, height: 1000 }, // 竖向更高的窗口：宽高比越界，轨道仍铺满画布宽
+  ]) {
+    renderer.resize(width, height)
+    const snap = readHook()
+    assert.equal(snap.trackRightEdgePx, width, `resize(${width}, ${height}) 之后轨道右缘`)
+    assert.equal(snap.barRightEdgePx, width, `resize(${width}, ${height}) 之后轨道条右缘`)
+  }
+})
+
+test('18c：轨道条从画布左缘铺起（左缘 0），resize 不留旧宽度的残影', async (t) => {
+  installBrowserStubs(t)
+  const renderer = await create(1920, 1080)
+  t.after(() => renderer.dispose())
+  const bar = (renderer as unknown as { bar: { getLocalBounds(): { minX: number; maxX: number } } }).bar
+  assert.equal(bar.getLocalBounds().minX, 0)
+  assert.equal(bar.getLocalBounds().maxX, 1920)
+  renderer.resize(640, 360)
+  assert.equal(bar.getLocalBounds().minX, 0)
+  assert.equal(bar.getLocalBounds().maxX, 640, 'resize 缩小后，旧的 1920 宽矩形应已清掉（`bar.clear()`）')
+})
+
+/** 取时间为 `time` 的那个物件在钩子里的 x；不在场返回 null。 */
+function xOf(snap: TaikoHookReading, time: number): number | null {
+  const o = snap.objects.find((e) => e.time === time)
+  return o ? o.x : null
+}
+
+for (const { width, height } of [
+  { width: 1280, height: 720 },
+  { width: 1920, height: 1080 },
+  { width: 640, height: 480 },
+]) {
+  test(`18c：${width}×${height} 下，物件在进场边缘（x = 画布宽）出现，走到判定线（x = hitTargetX），中点在两者之间`, async (t) => {
+    const { readHook } = installBrowserStubs(t)
+    const renderer = await create(width, height)
+    t.after(() => renderer.dispose())
+    const timeRange = officialTimeRangeMs(width, height)
+    const S = 20_000
+    const ruleset = rulesetOf([hit(S, 0, 0.35)]) // 第一个物件 = 渲染器的基准速度，preempt = timeRange
+
+    renderer.render(ruleset, S - timeRange - 1)
+    assert.equal(xOf(readHook(), S), null, '进场前 1 ms：不在场')
+
+    renderer.render(ruleset, S - timeRange)
+    const atEntry = readHook()
+    assert.ok(Math.abs(xOf(atEntry, S)! - width) < 1e-6, `刚进场：x=${xOf(atEntry, S)}，应在画布右缘 ${width}`)
+
+    renderer.render(ruleset, S - timeRange / 2)
+    const mid = readHook()
+    assert.ok(Math.abs(xOf(mid, S)! - (mid.hitTargetX + (width - mid.hitTargetX) / 2)) < 1e-6, `走一半：x=${xOf(mid, S)}，应在判定线与右缘的中点`)
+
+    renderer.render(ruleset, S)
+    const atTarget = readHook()
+    assert.ok(Math.abs(xOf(atTarget, S)! - atTarget.hitTargetX) < 1e-6, `命中时刻：x=${xOf(atTarget, S)}，应在判定线 ${atTarget.hitTargetX}`)
+  })
+}
+
+test('18c：resize 之后音符的进场位置跟着新宽度（同一个渲染器实例，先 1280 后 1920 再 640）', async (t) => {
+  const { readHook } = installBrowserStubs(t)
+  const renderer = await create(1280, 720)
+  t.after(() => renderer.dispose())
+  const S = 20_000
+  const ruleset = rulesetOf([hit(S, 0, 0.35)])
+  for (const { width, height } of [
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 640, height: 360 },
+  ]) {
+    renderer.resize(width, height)
+    renderer.render(ruleset, S - officialTimeRangeMs(width, height))
+    const x = xOf(readHook(), S)
+    assert.ok(x !== null && Math.abs(x - width) < 1e-6, `resize(${width}, ${height}) 后，刚进场的物件 x=${x}，应在 ${width}`)
+  }
+})
+
+test('18c：慢物件（SV 0.5）按自己的 preempt（2×timeRange）在同一个进场边缘出现——与 D207 的 preempt 公式同一套几何', async (t) => {
+  const { readHook } = installBrowserStubs(t)
+  const width = 1920
+  const height = 1080
+  const renderer = await create(width, height)
+  t.after(() => renderer.dispose())
+  const timeRange = officialTimeRangeMs(width, height)
+  // 第一个物件（SV 1）决定基准速度；第二个（SV 0.5）慢一倍，走完轨道要 2×timeRange。
+  const ruleset = rulesetOf([hit(1000, 0, 0.35), hit(30_000, 1, 0.175)])
+  renderer.render(ruleset, 30_000 - 2 * timeRange)
+  const x = xOf(readHook(), 30_000)
+  assert.ok(x !== null && Math.abs(x - width) < 1e-6, `慢物件刚进场 x=${x}，应在 ${width}`)
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 18c（裁定第 3 条）：判定线照官方放在 256 个局部单位（`TaikoPlayfield.cs:32,95,57-58,138`），即 `barHeight × 256/200`，且**只有一个来源**：
+// 判定线图形（`hitTargetLine`）、物件摆放、钩子读数用的是同一个 `layout.hitTargetX`。
+// 期望值手算：1280×720 → barHeight 187.5 → 240；1920×1080 → 281.25 → 360；1024×768 → 200 → 256（官方 barHeight 公式见 `layout.test.mts`）。
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+type Bounds = { readonly minX: number; readonly maxX: number }
+const lineBounds = (r: TaikoPlayfieldRenderer): Bounds => (r as unknown as { hitTargetLine: { getLocalBounds(): Bounds } }).hitTargetLine.getLocalBounds()
+
+for (const { width, height, want } of [
+  { width: 1280, height: 720, want: 240 },
+  { width: 1920, height: 1080, want: 360 },
+  { width: 1024, height: 768, want: 256 },
+] as const) {
+  test(`18c：${width}×${height} 下钩子的 hitTargetX = ${want}，判定线图形的中心 = hitTargetX`, async (t) => {
+    const { readHook } = installBrowserStubs(t)
+    const renderer = await create(width, height)
+    t.after(() => renderer.dispose())
+    const snap = readHook()
+    assert.ok(Math.abs(snap.hitTargetX - want) < 1e-9, `hitTargetX=${snap.hitTargetX}，应为手算的 ${want}`)
+    const b = lineBounds(renderer)
+    assert.ok(Math.abs((b.minX + b.maxX) / 2 - snap.hitTargetX) < 1e-9, `判定线图形中心 ${(b.minX + b.maxX) / 2} 应等于 hitTargetX ${snap.hitTargetX}`)
+    assert.equal(b.maxX - b.minX, 4, '判定线宽 4 px 不变')
+  })
+}
+
+test('18c：resize 之后判定线图形的中心跟着新的 hitTargetX（1280×720 → 1920×1080 → 1024×768 → 1280×720）', async (t) => {
+  const { readHook } = installBrowserStubs(t)
+  const renderer = await create(1280, 720)
+  t.after(() => renderer.dispose())
+  for (const { width, height, want } of [
+    { width: 1920, height: 1080, want: 360 },
+    { width: 1024, height: 768, want: 256 },
+    { width: 1280, height: 720, want: 240 },
+  ]) {
+    renderer.resize(width, height)
+    const snap = readHook()
+    const b = lineBounds(renderer)
+    assert.ok(Math.abs(snap.hitTargetX - want) < 1e-9, `resize(${width}, ${height}) 后 hitTargetX=${snap.hitTargetX}，应为 ${want}`)
+    assert.ok(Math.abs((b.minX + b.maxX) / 2 - want) < 1e-9, `resize(${width}, ${height}) 后判定线图形中心 ${(b.minX + b.maxX) / 2}，应为 ${want}`)
+  }
+})
+
+test('18c：物件命中时刻的 x = 判定线图形的中心（物件摆放与判定线画的是同一个位置）', async (t) => {
+  const { readHook } = installBrowserStubs(t)
+  const renderer = await create(1920, 1080)
+  t.after(() => renderer.dispose())
+  const S = 20_000
+  renderer.render(rulesetOf([hit(S, 0, 0.35)]), S)
+  const x = xOf(readHook(), S)
+  const b = lineBounds(renderer)
+  assert.ok(x !== null && Math.abs(x - (b.minX + b.maxX) / 2) < 1e-9, `命中时刻物件 x=${x}，判定线图形中心 ${(b.minX + b.maxX) / 2}`)
+})

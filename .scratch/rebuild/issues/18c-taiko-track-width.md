@@ -1,6 +1,7 @@
 # 18c：taiko 轨道宽度恒为 800，不随画布（追加票）
 
 **阻塞**：无。只改 `src/modes/taiko/TaikoPlayfieldRenderer.ts`；若布局常量在 `src/modes/taiko/layout.ts`，一并改。验收要开浏览器（视觉循环 + 端到端），排进浏览器通道。18b 改同一个文件，两张票串行。
+**状态**：✅ 2026-10-18 关票（[第二段报告](../lane-reports-2026-10-01/18c-evidence/stage2-report.md)；证据在 [`18c-evidence/`](../lane-reports-2026-10-01/18c-evidence/)；D219 核销；新登记 D224、D225、D226 → 18d）。
 **性质**：缺陷，用户可见：画布宽于 800 px 时，太鼓的轨道条只画到 x=800，音符从屏幕中段进场。
 **起因**：DEBTS **D219**。2026-10-18，22h-2 实现方在 D207 的 spec 里读到轨道右缘恒为 800、画布 1280×720；leader 读代码确认机制，还没有截图。
 
@@ -56,3 +57,35 @@
    - 单测：三种画布（1280×720、1920×1080、1024×768）下，`hitTargetX` 等于手算值 240、360、256；判定线图形的中心等于 `hitTargetX`。
    - 端到端：钩子读到的 `hitTargetX` 等于测试里独立算出的值，偏差在 0.5 px 以内。独立算法：用页面读到的画布宽高，按官方公式先算 `barHeight`（`TaikoPlayfieldAdjustmentContainer.cs:32-56` 的宽高比夹紧与 1/3 封顶），再乘 256/200。不 import `layout.ts`。
    - 回归时，`39d-taiko-legacy-texture-sizes`、`39d-default-skin-unaffected` 的中心点断言读的是 `computeTaikoLayout().hitTargetX`，应当随之变，不用改期望。如果哪条红了，先查它是不是写死了旧位置。
+
+## 验收（2026-10-18，leader）
+
+交付：[第一段](../lane-reports-2026-10-01/18c-evidence/stage1-report.md)、[判定线追加项](../lane-reports-2026-10-01/18c-evidence/stage1b-hit-target-report.md)、[第二段](../lane-reports-2026-10-01/18c-evidence/stage2-report.md)（sonnet xhigh）。第二段的日志、JSON、单测日志与 9 张截图在 [`stage2/`](../lane-reports-2026-10-01/18c-evidence/stage2/)。
+
+**结论：接受，关票**（`git log --grep '^18c'`）。D219 核销。
+
+- **改法**：
+  - 宽度存成 `canvasWidth` 字段，构造与 `resize()` 都赋值，`layoutStatic()` 与 `currentCanvasWidth` 只读它，800 的占位值与 `bar.width = width` 删掉。
+  - 判定线按官方三个常数算进 `computeTaikoLayout().hitTargetX`（`TaikoPlayfield.cs:32,57-58,95,138`），`layoutStatic()` 里另算的那一份删掉，判定线只剩一个来源。
+  - 钩子新增 `barRightEdgePx`（`bar.getLocalBounds().maxX`），与记账值 `trackRightEdgePx` 同时断言。
+- **实现方读数**（HEAD `28321fd`，`--gpu`）：
+  - head 副本：新 spec 3/3 红。`trackRightEdgePx` 恒为 800（应 1280 / 1920）；`barRightEdgePx` 读不到；`hitTargetX` 196.875 / 295.3125（应 240 / 360）；慢物件第一次可见时 x≈799.98。
+  - fixed 副本：3/3 绿。
+    - 1280×720：`trackRightEdgePx` = `barRightEdgePx` = 1280，`hitTargetX` = 240，第一次可见时 x = 1279.972；
+    - 1920×1080：1920、360、1919.959；
+    - 页面内改窗口 1280→1920→1024：边缘依次 1280 / 1920 / 1024，判定线依次 240 / 360 / 256。
+  - 拔 width（U1–U3）3/3 红，只红 A、B、C；拔 line（U4+U5）3/3 红，只红 D。两组各有判别力。
+- **leader 隔离复核**（`<leader-scratch>/`，HEAD `<pruned>` 的两份副本只差本票 4 个文件）：
+  - fixed 34/34：本票 spec 3、`22h2-taiko-preempt` 1、两个 39d 13、`gameplay-four-modes` 4、`gameplay-real-input` 8、`24b-challenge-mods` 5。
+  - head 副本上本票 spec 3/3 红，读数与实现方一致（1280 / 1920 对 800，`barRightEdgePx` 为 undefined）。
+  - 没有期望值要改：`22h2-taiko-preempt` 的断言都相对钩子读到的边缘；时间范围校准值两边都是 4952.381 ms，慢物件第一次可见都在 t=2191（预测 2190.5）。
+- **视觉循环**：实现方在 head 上复现一轮，fixed 上三轮，读了 15 张里的 10 张。leader 自己看了 4 张：
+  - 修前 1280×720 中段：轨道条在 x=800 截断，右侧只有背景，8 个音符挤在 197–800 之间；
+  - 修后同一帧：轨道条铺满画布，判定线在 240，音符间距约 105 px；
+  - r3 页面内改到 1024×768：判定线在 256，轨道条铺满，没有旧宽度的残影；
+  - r2 的 2560×1080：轨道条一直画到右缘。
+- **`npm run check`**：实现方退出 0（svelte-check 1167 个文件 0 错，单测 3623/3623；`stage2/check3-tail.log.txt`）。
+- **不在本票范围，已登记，承接方都是新票 18d**：
+  - D224：鼓卷偏在轨道上半，端头被拉成椭圆。四张截图上都看得到，修前就有。leader 读代码定位了成因：竖直居中扣了两次。
+  - D225：物件在右缘整块出现。官方按保守包围盒提前出场，物件从画外滑进来。
+  - D226：导入皮肤的鼓卷没读 `taiko-roll-end` 尾盖。
