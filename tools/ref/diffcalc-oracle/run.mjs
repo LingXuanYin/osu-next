@@ -130,8 +130,8 @@ const dll = join(work, 'build', 'bin', 'Release', 'net8.0', 'DiffcalcOracle.dll'
 const common = ['--osu-root', exported, '--repo-root', repoRoot, '--commit', commit, '--tag', TAG, '--sdk', sdk]
 
 // ---------------------------------------------------------------- jobs (mods come from the product's own catalogues)
-const { coreModsForRuleset } = await import(pathToFileURL(join(repoRoot, 'src', 'mods', 'catalogue.ts')).href)
-const { challengeModsForRuleset } = await import(pathToFileURL(join(repoRoot, 'src', 'mods', 'challengeCatalogue.ts')).href)
+const { coreModsForRuleset, EXCLUSION_GROUPS } = await import(pathToFileURL(join(repoRoot, 'src', 'mods', 'catalogue.ts')).href)
+const { challengeModsForRuleset, challengeExclusionGroupsForRuleset } = await import(pathToFileURL(join(repoRoot, 'src', 'mods', 'challengeCatalogue.ts')).href)
 
 const RULESETS = ['osu', 'taiko', 'catch', 'mania']
 const fixturesIn = (dir) => readdirSync(join(repoRoot, dir)).filter((f) => f.endsWith('.osu')).sort().map((f) => `${dir}/${f}`)
@@ -140,11 +140,15 @@ const convertSource = 'src/difficulty/osu/fixtures/diffcalc-test.osu' // ppy's s
 const catchHardRock = fixturesIn('src/mods/fixtures/catch-conversion').filter((f) => /\/hardrock-[^/]*\.osu$/.test(f))
 
 const offered = (r) => [...coreModsForRuleset(r), ...challengeModsForRuleset(r)].map((m) => m.acronym)
+// Mutually exclusive in this ruleset iff one of the product's group tables holds both (e.g. mania's HD/FI/CO/FL, EZ/AC outside taiko).
+const exclusive = (r, a, b) => [...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(r)].some((g) => g.includes(a) && g.includes(b))
 const modSets = (r) => {
   const singles = offered(r)
   const sets = [[], ...singles.map((a) => [a])]
   if (singles.includes('HR') && singles.includes('DT')) sets.push(['HR', 'DT'])
   if (singles.includes('EZ') && singles.includes('HT')) sets.push(['EZ', 'HT'])
+  // 22h-3c: HD+FL, where both are offered and not exclusive (FL's hidden branch only applies with HD on).
+  if (singles.includes('HD') && singles.includes('FL') && !exclusive(r, 'HD', 'FL')) sets.push(['HD', 'FL'])
   return sets
 }
 const job = (fixture, source, target, mods) => ({ fixture, source, target, mods })

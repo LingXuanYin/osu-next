@@ -69,7 +69,7 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 | 项 | 内容 |
 | --- | --- |
 | 夹具 | 原生：`src/difficulty/{osu,taiko,catch,mania}/fixtures/*.osu`（osu 4、taiko 2、catch 1、mania 1，目录内全部 `.osu`）。转谱：`src/difficulty/osu/fixtures/diffcalc-test.osu` 分别转 taiko / catch / mania。catch 的 `playable-catch.json` 另含 `src/mods/fixtures/catch-conversion/hardrock-*.osu`（osu! 谱转 catch）。 |
-| mods（difficulty.json） | 无 mod；该 ruleset 在本仓 mod 面板上的每个 mod 单独一次（`coreModsForRuleset` + `challengeModsForRuleset`）；HR+DT、EZ+HT（四个 ruleset 都有）。 |
+| mods（difficulty.json） | 无 mod；该 ruleset 在本仓 mod 面板上的每个 mod 单独一次（`coreModsForRuleset` + `challengeModsForRuleset`）；HR+DT、EZ+HT（四个 ruleset 都有）；HD+FL（22h-3c 加）：仅当该 ruleset 同时提供 HD 与 FL、且两者不在同一互斥组时加。互斥组取 `EXCLUSION_GROUPS`（`catalogue.ts`）与 `challengeExclusionGroupsForRuleset(ruleset)`（`challengeCatalogue.ts`），`run.mjs` 的 `exclusive()` 直接查表，不按模式写死。当前 osu、taiko、catch 加，mania 的 HD/FL 互斥不加。 |
 | mods（playable-*.json） | taiko：无 mod / HR / EZ / DT；catch、mania、osu：无 mod / HR / EZ；catch 的 `hardrock-*`：无 mod / HR。 |
 | 校准 | 官方 `Osu/Taiko/Catch/ManiaDifficultyCalculatorTest` 的全部 `TestCase` 行（含 DT 与 Classic）、`TestTimedExtended`；以及仓库夹具副本与官方资源的逐字节一致性核对（CRLF 归一化后的 SHA-256）。801165 是官方的真实谱面行，只在校准里读取（取自导出目录），**不提交**。 |
 
