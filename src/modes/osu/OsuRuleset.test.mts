@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
-import { OsuRuleset } from './OsuRuleset.ts'
+import { OsuRuleset, type OsuInputEvent } from './OsuRuleset.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { ScoreRank } from '../../scoring/rank.ts'
 import { odToHitWindows, csToScale } from '../../difficulty/difficultyRanges.ts'
@@ -820,7 +820,7 @@ test('回放保真：heldOnly 帧经录制→编解码→回放，现场与回�
   const recorder = createReplayRecorder('osu', [])
   attachRecordingPatch(live, recorder.record, () => true)
   const endMs = tail.time + 300
-  new ReplayPlayer(scriptFrames, live.applyInput.bind(live)).advanceTo(live, endMs)
+  new ReplayPlayer(scriptFrames, (action) => live.applyInput(action as OsuInputEvent)).advanceTo(live, endMs)
   const liveState = live.getScoreState()
 
   assert.equal(tick.result, HitResult.LargeTickHit, '前提不成立：现场这一局本身就没有靠 heldOnly 命中 tick，测不出重放保真')

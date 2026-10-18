@@ -136,7 +136,7 @@ test('loadOsz: 大包导入让出主线程的次数比小包多（分块预算�
   let yieldCalls = 0
   // yieldToEventLoop 在没有 requestAnimationFrame 的环境（Node）里退回 setTimeout(resolve, 0)——
   // 用这个钩子数"确实让出过几次"，不用真的量墙钟时间。
-  // @ts-expect-error 测试用途的临时替身，签名故意比真实 setTimeout 窄。
+  // 测试用途的临时替身，签名故意比真实 setTimeout 窄。
   globalThis.setTimeout = ((fn: () => void, ms?: number) => {
     if (ms === 0) yieldCalls++
     return originalSetTimeout(fn, ms)
@@ -175,7 +175,7 @@ test('loadOszNarrow: 分块预算对窄解压同样生效——.osb 是窄路径
   // .osb 会被 Pass 1 的窄 filter 选中（只是不解析其内容），是窄路径里唯一能真正撑起预算线的大 entry。
   const originalSetTimeout = globalThis.setTimeout
   let yieldCalls = 0
-  // @ts-expect-error 测试用途的临时替身，签名故意比真实 setTimeout 窄。
+  // 测试用途的临时替身，签名故意比真实 setTimeout 窄。
   globalThis.setTimeout = ((fn: () => void, ms?: number) => {
     if (ms === 0) yieldCalls++
     return originalSetTimeout(fn, ms)

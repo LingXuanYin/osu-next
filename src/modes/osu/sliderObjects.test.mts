@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { buildSliderModel, sliderNestedRelativePosition } from './sliderObjects.ts'
-import { buildOsuBeatmapModel } from '../../difficulty/osu/objectModel.ts'
+import { buildOsuBeatmapModel, type SliderNestedObject } from '../../difficulty/osu/objectModel.ts'
 import { positionAtProgress, computeSliderGeometry, PathType, type PathControlPoint } from '../../beatmap/sliderPath.ts'
 
 function beatmapWith(hitObjectsBlock: string, extraDifficulty = '') {
@@ -61,7 +61,7 @@ function crossCheck(hitObjectsBlock: string, label: string) {
 
     for (let i = 0; i < model.nested.length; i++) {
       const mine = model.nested[i]!
-      const theirs = oracleSlider.nested[i]!
+      const theirs: SliderNestedObject = oracleSlider.nested[i]!
       const theirKind = theirs.kind === 'head' ? 'head' : theirs.kind
       assert.equal(mine.kind, theirKind, `第 ${i} 个事件种类`)
       assert.ok(Math.abs(mine.time - theirs.startTime) < 1e-9, `第 ${i} 个事件时刻: ${mine.time} vs ${theirs.startTime}`)

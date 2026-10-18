@@ -7,6 +7,7 @@ test('positionAt：已知采样点之间线性插值', () => {
   t.recordMove(0, 0, 100)
   t.recordMove(100, 200, 200)
   const mid = t.positionAt(150)
+  assert.ok(mid, 'positionAt(150) 应当有插值结果')
   assert.equal(mid.x, 50)
   assert.equal(mid.y, 100)
 })

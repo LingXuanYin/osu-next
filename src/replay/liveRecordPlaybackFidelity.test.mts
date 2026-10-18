@@ -18,7 +18,7 @@ import { ReplayPlayer } from './player.ts'
 import type { ModeRuleset, ModeRulesetScoreState } from '../modes/types.ts'
 import type { RulesetId } from '../beatmap/types.ts'
 
-import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
+import { OsuRuleset, type OsuInputEvent } from '../modes/osu/OsuRuleset.ts'
 import { generateOsuAutoplayFrames } from './autoplay/osu.ts'
 import { TaikoRuleset } from '../modes/taiko/TaikoRuleset.ts'
 import { generateTaikoAutoplayFrames } from './autoplay/taiko.ts'
@@ -146,7 +146,7 @@ SliderTickRate:1
   const recorder = createReplayRecorder('osu', [])
   attachRecordingPatch(live, recorder.record, () => true)
   const endMs = frames[frames.length - 1]!.timeMs + 300
-  new ReplayPlayer(frames, live.applyInput.bind(live)).advanceTo(live, endMs)
+  new ReplayPlayer(frames, (action) => live.applyInput(action as OsuInputEvent)).advanceTo(live, endMs)
 
   const replayed = new OsuRuleset()
   replayed.loadBeatmap(beatmap)

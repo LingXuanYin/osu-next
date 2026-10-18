@@ -6,8 +6,7 @@
  * 内部只在 `#ensure()` 里 `new AudioContext()`，构造 `AudioManager` 本身不触发（懒加载），
  * 所以每条用例可以先装好假 context 再 `new AudioManager()`，互不干扰。
  *
- * `.mts` 后缀跳过 `tsconfig.app.json` 的静态类型检查，只靠 `node --test` 运行时断言，
- * 与 `src/design/overlayColourProvider.test.mts` 同一套约定。
+ * 类型检查由 `tsconfig.unit.json` 覆盖（`npm run check` 的一步，2026-10-18 起，02j）；`node --test` 运行时只做类型擦除。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

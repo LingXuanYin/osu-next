@@ -153,7 +153,7 @@ test('seek 成本：回退跨度只取决于 (M,T] 区间内的物件数', () =>
   const beatmap = maniaBeatmap({ circleSize: 4, hitObjectLines: lines.join('\n') })
   const ruleset = new ManiaRuleset()
   ruleset.loadBeatmap(beatmap)
-  const objs = ruleset.columnObjects as { time: number }[]
+  const objs = ruleset.columnObjects as readonly { time: number }[]
   for (const o of objs) ruleset.applyInput({ column: 0, action: 'press', timeMs: o.time })
   assert.equal(ruleset.getScoreState().judgedCount, 100)
 
@@ -173,7 +173,7 @@ test('seek 成本（work counter）：seekTo() 内部 advance() 调用次数是 
   const beatmap = maniaBeatmap({ circleSize: 4, hitObjectLines: lines.join('\n') })
   const ruleset = new ManiaRuleset()
   ruleset.loadBeatmap(beatmap)
-  const objs = ruleset.columnObjects as { time: number }[]
+  const objs = ruleset.columnObjects as readonly { time: number }[]
   for (const o of objs) ruleset.applyInput({ column: 0, action: 'press', timeMs: o.time })
   assert.equal(ruleset.getScoreState().judgedCount, 100, '前置条件：100 个物件全部判定完毕')
 

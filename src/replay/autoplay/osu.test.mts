@@ -75,7 +75,7 @@ test('osu! autoplay：圆圈 + 滑条（含 tick/尾）+ 转盘全部命中最�
 
 test('osu! autoplay：带 1 次折返的滑条（跟随球需要沿路径折返一次）全部命中', () => {
   // slides=2 ⇒ 一次折返，路径与「单次滑条」测试用例相同的直线几何。
-  const beatmap = osuBeatmap(['100,100,1000,2,0,L|300:100,2,200'])
+  const beatmap = osuBeatmap('100,100,1000,2,0,L|300:100,2,200')
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(beatmap)
   const slider = ruleset.sliderStates[0]!

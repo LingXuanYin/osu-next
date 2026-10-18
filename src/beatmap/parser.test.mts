@@ -296,7 +296,8 @@ test('TestLegacyDefaultsPreserved: 空文件解析成默认值而不是抛异常
     assert.equal(beatmap.general.samplesMatchPlaybackRate, false)
     assert.equal(beatmap.general.countdown, 'none')
     assert.equal(beatmap.general.countdownOffset, 0)
-    assert.equal(beatmap.metadata.previewTime ?? beatmap.general.previewTime, -1)
+    // previewTime 只挂在 general 上：MetadataSection 没有这个字段，解析器也只写 general。
+    assert.equal(beatmap.general.previewTime, -1)
     assert.equal(beatmap.general.mode, 'osu')
   }
 })

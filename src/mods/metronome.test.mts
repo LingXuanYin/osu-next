@@ -365,7 +365,7 @@ test('24f 窗口随当前速率缩放：同一个距离，高速率的窗口接�
 
 test('24f 速率只用来给窗口定大小：观测步长大于下限时与速率无关（谱面时间已经隐含了速率）', () => {
   const t = tp({ time: 0, beatLength: 4000, timeSignature: 4 })
-  const mk = (rate) => {
+  const mk = (rate: number) => {
     const st = createMetronomeState()
     for (const ms of [0, 300, 600, 900]) advanceMetronome(st, t, 0, ms, 0, rate) // 步长 300ms，观测窗口 600ms，> 任何一个常见速率的下限
     return st

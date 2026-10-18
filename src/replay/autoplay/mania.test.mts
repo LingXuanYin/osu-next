@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
-import { ManiaRuleset } from '../../modes/mania/ManiaRuleset.ts'
+import { ManiaRuleset, type ManiaInputEvent } from '../../modes/mania/ManiaRuleset.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { ScoreRank } from '../../scoring/rank.ts'
 import { generateManiaAutoplayFrames } from './mania.ts'
@@ -46,7 +46,7 @@ test('mania autoplay：混合 tap/hold、跨列，全部命中最高档且不丢
   const frames = generateManiaAutoplayFrames(ruleset)
   assert.equal(frames.length, 8, '3 个 tap（各 press+release=6）+ 1 个 hold（press+release=2）')
 
-  const player = new ReplayPlayer(frames, ruleset.applyInput.bind(ruleset))
+  const player = new ReplayPlayer(frames, (action) => ruleset.applyInput(action as ManiaInputEvent))
   player.advanceTo(ruleset, 4000)
 
   const state = ruleset.getScoreState()

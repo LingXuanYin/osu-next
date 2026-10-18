@@ -12,7 +12,7 @@ function osuWithEvents(eventsBody: string): string {
 function firstSprite(osu: string): StoryboardSprite {
   const sb = parseStoryboard(osu, null)
   const el = sb.layers.flatMap((l) => l.elements).find((e) => e.kind !== 'sample')
-  if (!el || el.kind === 'sample') throw new Error('expected a sprite')
+  if (!el) throw new Error('expected a sprite')
   return el
 }
 

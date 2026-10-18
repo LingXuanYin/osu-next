@@ -168,6 +168,9 @@ class FixedVariableStrainSkill extends VariableLengthStrainSkill<FakeObject> {
   protected calculateInitialStrain(): number {
     return 0
   }
+  difficultyValue(): number {
+    throw new Error('FixedVariableStrainSkill 只测 peaks，不测 difficultyValue')
+  }
   getPeaksPublic() {
     return this.getCurrentStrainPeaks()
   }

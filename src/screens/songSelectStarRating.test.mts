@@ -145,7 +145,7 @@ test('缓存命中：关掉又打开刚算过的那个 mod 集合，同步拿到
 })
 
 test('mods 变化取消一切在途、并对所有跟随方重新请求；被取消的结果永不写回（BDC :270）', async () => {
-  let release: ((value: number) => void) | null = null
+  let release = null as ((value: number) => void) | null
   const clock = manualClock()
   const written: { readonly id: string; readonly value: number }[] = []
   const follower = new StarRatingFollower({

@@ -1,7 +1,7 @@
 /**
  * `sampleResolution.ts` 的纯函数测试——不碰 DOM/AudioContext/SkinSource，只断言候选名优先级、
- * 音量下限、声像公式、断连音真值表。`.mts` 跳过静态类型检查，只靠 `node --test` 运行时断言，
- * 与仓库既有约定一致（见 `src/audio/AudioManager.test.mts` 头注释）。
+ * 音量下限、声像公式、断连音真值表。`.mts` 的类型由 `tsconfig.unit.json` 检查（`npm run check` 会跑），
+ * 断言由 `node --test` 运行。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -106,8 +106,9 @@ test('buildArchiveLookupPlan: lookupNames 标了 skinOnly——不加入归档�
 })
 
 test('buildArchiveLookupPlan: index>=1 与 lookupNames 同时存在——两条探测都要有（bank 探测在前，lookupNames 追加在后）', () => {
+  // name 故意取 HitSampleName 之外的 'spinnerbonus'（这条断言要的正是它的探测名），所以经 unknown 中转。
   const plan = buildArchiveLookupPlan(
-    sample({ index: 1, normalSet: 'soft', name: 'spinnerbonus', lookupNames: ['spinnerbonus'] } as Partial<HitSample>),
+    sample({ index: 1, normalSet: 'soft', name: 'spinnerbonus', lookupNames: ['spinnerbonus'] } as unknown as Partial<HitSample>),
   )
   assert.deepEqual(plan.probeBaseNames, ['soft-spinnerbonus', 'spinnerbonus', 'spinnerbonus'])
 })

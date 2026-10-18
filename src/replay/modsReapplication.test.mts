@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import { applyModsToBeatmap } from '../mods/applyModsToBeatmap.ts'
 import { clockRateForMods } from '../difficulty/rateMods.ts'
-import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
+import { OsuRuleset, type OsuInputEvent } from '../modes/osu/OsuRuleset.ts'
 import { generateOsuAutoplayFrames } from './autoplay/osu.ts'
 import { createReplayRecorder } from './recorder.ts'
 import { attachRecordingPatch, attachPlaybackPatch } from './patch.ts'
@@ -59,7 +59,7 @@ test('开 HR+DT 的局重看时 mods 被重新施加：几何（HR 反射）与�
   const frames = generateOsuAutoplayFrames(liveRuleset)
   const recorder = createReplayRecorder('osu', mods)
   attachRecordingPatch(liveRuleset, recorder.record, () => true)
-  const livePlayer = new ReplayPlayer(frames, liveRuleset.applyInput.bind(liveRuleset))
+  const livePlayer = new ReplayPlayer(frames, (action) => liveRuleset.applyInput(action as OsuInputEvent))
   livePlayer.advanceTo(liveRuleset, frames[frames.length - 1]!.timeMs + 200)
   const liveState = liveRuleset.getScoreState()
   assert.equal(liveState.rank, ScoreRank.X, '前置条件：原局本身应该是一次全 Great 的完美演出')

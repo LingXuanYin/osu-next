@@ -15,7 +15,7 @@ test('parser: depth-based indentation is preserved and drives command grouping',
   assert.equal(fg.elements.length, 1)
   const sprite = fg.elements[0]
   assert.equal(sprite.kind, 'sprite')
-  if (sprite.kind !== 'sample') {
+  if (sprite.kind === 'sprite') {
     assert.equal(sprite.commands.alpha.length, 1)
     assert.equal(sprite.commands.x.length, 1)
     assert.equal(sprite.commands.y.length, 1)
@@ -29,7 +29,7 @@ test('parser: a comment-only or blank line inside [Events] does not break indent
   const sb = parseStoryboard(text, null)
   const sprite = sb.layers.find((l) => l.name === 'Foreground')!.elements[0]
   assert.equal(sprite.kind, 'sprite')
-  if (sprite.kind !== 'sample') assert.equal(sprite.commands.alpha.length, 1)
+  if (sprite.kind === 'sprite') assert.equal(sprite.commands.alpha.length, 1)
 })
 
 test('parser: loop group (L) captures relative times and a repeat count clamped to >=1', () => {
@@ -39,7 +39,7 @@ test('parser: loop group (L) captures relative times and a repeat count clamped 
   const sb = parseStoryboard(text, null)
   const sprite = sb.layers.find((l) => l.name === 'Foreground')!.elements[0]
   assert.equal(sprite.kind, 'sprite')
-  if (sprite.kind === 'sample') return
+  if (sprite.kind !== 'sprite') return
   assert.equal(sprite.loops.length, 1)
   const loop = sprite.loops[0]
   assert.equal(loop.loopStartTime, 500)

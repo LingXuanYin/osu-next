@@ -9,9 +9,8 @@
  *   4. 精确静音用瞬时赋值（`setValueAtTime`），非精确音量用渐近补间（`setTargetAtTime`）。
  * 另外覆盖负数 `trackTimeMs`（前奏/倒计时）的出声延迟调度。
  *
- * 用 `.mts` 而不是 `.ts`：跳过 `tsconfig.app.json` 的静态类型检查（该 tsconfig 没有
- * `types: ["node"]`，也不认识本文件手搭的假 DOM 类型），只靠 `node --test` 的运行时断言——
- * 与 `src/design/overlayColourProvider.test.mts` 同一套约定。
+ * 用 `.mts` 而不是 `.ts`：当初是为了跳过 `tsconfig.app.json` 的静态类型检查（该 tsconfig 没有
+ * `types: ["node"]`）。2026-10-18 起（02j）src 下全部 `.mts` 由 `tsconfig.unit.json` 做类型检查，本文件也在其中。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

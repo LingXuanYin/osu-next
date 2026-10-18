@@ -102,7 +102,7 @@ test('TestDistributedHitsIncrementalRewind：增量算到底后回退到前 2 �
   }
 
   // 倒退：把事件列表截断到前 2 条再次计算，触发"当前列表比上次处理到的索引还短"的重置分支。
-  result = calculateUnstableRate(events.slice(0, 2), result) ?? undefined;
+  result = calculateUnstableRate(events.slice(0, 2), result ?? undefined) ?? undefined;
 
   assert.notEqual(result, undefined);
   assert.ok(Math.abs(unstableRateValue(result!) - 5) < DOUBLE_EPSILON);

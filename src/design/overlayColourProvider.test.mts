@@ -8,13 +8,9 @@
  * 用 Node 内置的 `node:test` + `node:assert/strict`，可直接 `node --test src/design` 运行，
  * 不需要任何构建步骤或额外依赖（Node 24 原生支持直接执行可擦除语法的 .ts/.mts）。
  *
- * 用 `.mts` 而不是 `.ts`：`tsconfig.app.json` 的 include 覆盖 src 目录下所有 .ts 文件
- * （glob 是 src 加双星号加 /*.ts，这里不写成字面 glob——它和本注释块的收尾标记撞字），
- * 会把这个文件也纳入 `svelte-check`/`tsc` 类型检查——但那两处配置都不在本票文件所有权范围内，没法加
- * `types: ["node"]` 或 `allowImportingTsExtensions`，静态类型检查不出 `node:test` 与本文件
- * 相对导入的 `.ts` 后缀。`.mts` 后缀不匹配该 include glob，天然跳过静态检查，只靠 `node --test`
- * 本身的运行时校验——这与仓库既有约定一致：`tests/**` 下的 Playwright spec 同样"不做类型检查，
- * 靠运行时断言"（CLAUDE.md「常用命令」小节）。
+ * 用 `.mts` 而不是 `.ts`：当初 `tsconfig.app.json` 的 include 只匹配 src 下的 .ts 文件，那份配置没有
+ * `types: ["node"]`，用 `.mts` 是为了跳过它的静态检查。2026-10-18 起（02j，DEBTS D222）src 下全部 `.mts`
+ * 由 `tsconfig.unit.json` 做类型检查（`npm run check` 的一步），本文件不再跳过静态检查。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

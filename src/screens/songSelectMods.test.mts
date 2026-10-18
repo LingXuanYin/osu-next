@@ -5,8 +5,8 @@ import { songSelectDisplayAttributes } from './songSelectDetails.ts'
 import { applyModsToDifficulty } from '../mods/applyModsToBeatmap.ts'
 import type { RulesetId } from '../beatmap/types.ts'
 
-function approx(actual: number, expected: number, epsilon = 0.01): void {
-  assert.ok(Math.abs(actual - expected) < epsilon, `expected ${actual} to be within ${epsilon} of ${expected}`)
+function approx(actual: number, expected: number, epsilon = 0.01, message?: string): void {
+  assert.ok(Math.abs(actual - expected) < epsilon, message ?? `expected ${actual} to be within ${epsilon} of ${expected}`)
 }
 
 const BASE: DifficultyStats = { cs: 4, ar: 9, od: 8, hp: 5 }

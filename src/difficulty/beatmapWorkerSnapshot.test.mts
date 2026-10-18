@@ -31,14 +31,15 @@ test('rehydrateBeatmapControlPoints 复原出的 ControlPointInfo 是真正可�
 
   // 模拟结构化克隆：deep-clone 一份 beatmap，剥离掉 controlPoints 原本的方法（用普通对象替换，
   // 只留数据形状），代表 worker 线程收到消息后看到的"死"状态。
-  const deadBeatmap = { ...beatmap, controlPoints: { allControlPoints: [...snapshot] } } as typeof beatmap
+  const deadBeatmap = { ...beatmap, controlPoints: { allControlPoints: [...snapshot] } } as unknown as typeof beatmap
 
   const rehydrated = rehydrateBeatmapControlPoints(deadBeatmap, snapshot)
   assert.equal(typeof rehydrated.controlPoints.timingPointAt, 'function')
   assert.equal(typeof rehydrated.controlPoints.difficultyPointAt, 'function')
 
   // 用复原后的实例真的跑一遍查询，产出应与原始（未经历"跨边界"）beatmap 的同名查询完全一致。
-  const firstObjectTime = beatmap.hitObjects[0].startTime
+  // beatmap/types.ts 的 HitObject 起始时刻字段是 time，没有 startTime。
+  const firstObjectTime = beatmap.hitObjects[0].time
   const originalTiming = beatmap.controlPoints.timingPointAt(firstObjectTime)
   const rehydratedTiming = rehydrated.controlPoints.timingPointAt(firstObjectTime)
   assert.deepEqual(rehydratedTiming, originalTiming)
@@ -48,7 +49,7 @@ test('快照/复原往返后，完整星级计算结果与未经历该往返的�
   const beatmap = loadFixture('diffcalc-test')
   const snapshot = snapshotControlPoints(beatmap)
 
-  const clonedBeatmap = structuredClone({ ...beatmap, controlPoints: undefined }) as typeof beatmap
+  const clonedBeatmap = structuredClone({ ...beatmap, controlPoints: undefined }) as unknown as typeof beatmap
   const rehydrated = rehydrateBeatmapControlPoints(clonedBeatmap, snapshot)
 
   const originalAttrs = await calculateOsuDifficulty(beatmap, [])
