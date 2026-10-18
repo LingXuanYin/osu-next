@@ -42,3 +42,10 @@
 - `src/screens/SongSelect.svelte` 排在 43 系列串行链末尾（43l → 43o → 43m → 43n → 43p → 43i → 43j）；**34c / 34d 也在同一条链上**，开工前确认谁先。
 - **素材边界**：谱面背景来自用户导入的 `.osz`，不进仓库。夹具用本仓自造的合成谱面（**不得提交真实社区谱面**）。
 - 若复用 `BackgroundLayer`，其 URL 生命周期的撤销顺序契约（38c / 37b）必须保持。
+
+## 范围追加（2026-10-19，leader 分拣 46 号票 B 段时，DEBTS D238）
+
+- **本仓**：展开的谱面集面板整块叠一层强调色横向渐变（`src/screens/SongSelect.svelte:4914-4916`：`--accent` 25% → 透明，压在 `--surface-2` 上）。46 号票 B 段报为 `ai-color-palette` 真阳性（[报告](../lane-reports-2026-10-01/46-impeccable/B-seg2-report.md)）。
+- **官方** `PanelBeatmapSet`（leader 回源核过）：底色 `colourProvider.Background5`（`PanelBeatmapSet.cs:104`），上面是这一集的背景图（`PanelSetBackground`，`:117`；取 `OnlineID` 最小的难度，`:201-202`）；展开时只有折角处的白色底块淡入（`chevronBackground.FadeIn(DURATION / 2, Easing.OutQuint)`，`:181`；收起 `FadeOut(DURATION, Easing.OutQuint)`，`:187`）。没有强调色叠底。
+- 这一条与本票的「面板缩略图」（故事 217）是同一块面板背景，一起做：去掉强调色叠底，换成背景图、`Background5` 底色与折角淡入。
+- 端到端：在展开面板的左缘取渲染像素，改 `--accent-h` 前后色相不变；拔线必须红。关票时核销 D238。
