@@ -22,8 +22,8 @@ import { buildWorkerRequest } from './workerClient.ts'
 import { handleDifficultyWorkerRequest } from './worker.ts'
 import { buildTaikoBeatmapModel } from './taiko/objectModel.ts'
 import type { DifficultyAttributes, RulesetId } from './types.ts'
-import { coreModsForRuleset } from '../mods/catalogue.ts'
-import { challengeModsForRuleset } from '../mods/challengeCatalogue.ts'
+import { coreModsForRuleset, EXCLUSION_GROUPS } from '../mods/catalogue.ts'
+import { challengeExclusionGroupsForRuleset, challengeModsForRuleset } from '../mods/challengeCatalogue.ts'
 
 /** ppy `DifficultyCalculatorTest.CHECK_PRECISION`。 */
 const CHECK_PRECISION = 1e-5
@@ -112,12 +112,19 @@ test('转谱行被排除且只排除 osu!→taiko、osu!→mania：所有者 Q4 
   assert.ok(accepted.some((e) => isConvert(e) && e.targetRuleset === 'catch'), 'osu!→catch 的行应当在验收范围内')
 })
 
-test('验收覆盖面：四个 ruleset 的原生谱 × 本仓 mod 面板上的每个 mod，外加 HR+DT、EZ+HT', () => {
+test('验收覆盖面：四个 ruleset 的原生谱 × 本仓 mod 面板上的每个 mod，外加 HR+DT、EZ+HT、HD+FL、HD+HR、HD+DT（互斥的不要求）', () => {
+  // 与 tools/ref/diffcalc-oracle/run.mjs 的 exclusive() 同一写法：两者同在任一张互斥表的一组里即互斥。
+  const exclusive = (r: RulesetId, a: string, b: string): boolean =>
+    [...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(r)].some((g) => g.includes(a) && g.includes(b))
   for (const mode of ['osu', 'taiko', 'catch', 'mania'] as const) {
     const native = accepted.filter((e) => e.targetRuleset === mode && !isConvert(e))
     assert.ok(native.length > 0, `${mode} 没有原生谱的行`)
     const panel = [...coreModsForRuleset(mode), ...challengeModsForRuleset(mode)].map((m) => m.acronym)
-    const required = [[], ...panel.map((a) => [a]), ['HR', 'DT'], ['EZ', 'HT']]
+    const required: string[][] = [[], ...panel.map((a) => [a]), ['HR', 'DT'], ['EZ', 'HT']]
+    // 与 run.mjs 的 modSets 同一条件（22h-3c、22h-3d）：两者都在面板上，且不互斥。
+    if (panel.includes('HD') && panel.includes('FL') && !exclusive(mode, 'HD', 'FL')) required.push(['HD', 'FL'])
+    if (panel.includes('HD') && panel.includes('HR') && !exclusive(mode, 'HD', 'HR')) required.push(['HD', 'HR'])
+    if (panel.includes('HD') && panel.includes('DT') && !exclusive(mode, 'HD', 'DT')) required.push(['HD', 'DT'])
     for (const fixture of new Set(native.map((e) => e.fixture))) {
       for (const mods of required) {
         const key = mods.join('+')

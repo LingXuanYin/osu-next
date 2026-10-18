@@ -16,7 +16,10 @@
 //             OsuDifficultyHitObject / OsuHitObject), the evaluator's intermediates (a line-by-line transcription of
 //             FlashlightEvaluator.EvaluateDifficultyOf, checked bit-for-bit against the official return value
 //             per object: "transcriptionMatches"), the official evaluator result, the strain skill's value
-//             after Process() (Skill.GetObjectDifficulties(), public API) and the D116 factor.
+//             after Process() (Skill.GetObjectDifficulties(), public API) and the D116 factor. 22h-3d adds the
+//             ReadingEvaluator perfect-stack branch's inputs: preemptClock, prevClockStartTime, opacityAtPrevHidden
+//             and the three conditions (condLazyJumpZero, condOpacityAtPrevZero, condPrevStartAfterPreempt) with
+//             their conjunction perfectStackBranch.
 //   summary - the Flashlight skill's `totalObjects` field (read by reflection - it is private readonly), the strain
 //             peaks, the DifficultyValue() pieces, and every input of the star-rating combination.
 //
@@ -280,6 +283,30 @@ internal static class Diagnose
                 w.Num("travelTime", osuObj.TravelTime);
                 WriteNullable(w, "angle", osuObj.Angle);
                 if (obj.BaseObject is Slider s) w.WriteNumber("repeatCount", s.RepeatCount);
+
+                // 22h-3d: ReadingEvaluator.calculateHiddenDifficulty's perfect-stack branch (official line 137), per object:
+                // the three conditions as separate booleans and their conjunction. Reads only; the evaluator is not changed.
+                w.Num("preemptClock", osuObj.Preempt);
+                var prev = osuObj.Previous(0);
+                bool condLazyZero = osuObj.LazyJumpDistance == 0;
+                bool condOpacityZero = false, condPrevAfterPreempt = false;
+                if (prev == null)
+                {
+                    w.WriteNull("prevClockStartTime");
+                    w.WriteNull("opacityAtPrevHidden");
+                }
+                else
+                {
+                    double opacityAtPrev = osuObj.OpacityAt(prev.BaseObject.StartTime, true);
+                    condOpacityZero = opacityAtPrev == 0;
+                    condPrevAfterPreempt = prev.StartTime > osuObj.StartTime - osuObj.Preempt;
+                    w.Num("prevClockStartTime", prev.StartTime);
+                    w.Num("opacityAtPrevHidden", opacityAtPrev);
+                }
+                w.WriteBoolean("condLazyJumpZero", condLazyZero);
+                w.WriteBoolean("condOpacityAtPrevZero", condOpacityZero);
+                w.WriteBoolean("condPrevStartAfterPreempt", condPrevAfterPreempt);
+                w.WriteBoolean("perfectStackBranch", condLazyZero && condOpacityZero && condPrevAfterPreempt);
 
                 w.Num("scalingFactor", probe.ScalingFactor);
                 w.Num("smallDistNerf", probe.SmallDistNerf);

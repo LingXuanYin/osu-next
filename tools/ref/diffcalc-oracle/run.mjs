@@ -149,6 +149,10 @@ const modSets = (r) => {
   if (singles.includes('EZ') && singles.includes('HT')) sets.push(['EZ', 'HT'])
   // 22h-3c: HD+FL, where both are offered and not exclusive (FL's hidden branch only applies with HD on).
   if (singles.includes('HD') && singles.includes('FL') && !exclusive(r, 'HD', 'FL')) sets.push(['HD', 'FL'])
+  // 22h-3d: HD+HR and HD+DT, where both are offered and not exclusive. HR changes AR, hence TimePreempt and HD's
+  // fade-out threshold; DT scales `preempt` but OpacityAt reads unscaled times (OsuDifficultyHitObject.cs:146-175).
+  if (singles.includes('HD') && singles.includes('HR') && !exclusive(r, 'HD', 'HR')) sets.push(['HD', 'HR'])
+  if (singles.includes('HD') && singles.includes('DT') && !exclusive(r, 'HD', 'DT')) sets.push(['HD', 'DT'])
   return sets
 }
 const job = (fixture, source, target, mods) => ({ fixture, source, target, mods })

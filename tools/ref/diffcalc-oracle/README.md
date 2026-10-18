@@ -40,6 +40,7 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 ```
 
 逐物件一行 JSON（评估器的每一步中间量）+ 一行 summary（技能持有的 `totalObjects`、strain 峰值、星级组合的各项输入）。
+`22h-3d` 起，每个物件另有完美叠放分支（`ReadingEvaluator.cs:137`）的输入：`preemptClock`、`prevClockStartTime`、`opacityAtPrevHidden`，三个条件各自一个布尔值（`condLazyJumpZero`、`condOpacityAtPrevZero`、`condPrevStartAfterPreempt`），以及它们的与 `perfectStackBranch`。只读，不改评估器。
 
 `run.mjs` 做的事，按顺序：
 
@@ -68,10 +69,24 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 
 | 项 | 内容 |
 | --- | --- |
-| 夹具 | 原生：`src/difficulty/{osu,taiko,catch,mania}/fixtures/*.osu`（osu 4、taiko 2、catch 1、mania 1，目录内全部 `.osu`）。转谱：`src/difficulty/osu/fixtures/diffcalc-test.osu` 分别转 taiko / catch / mania。catch 的 `playable-catch.json` 另含 `src/mods/fixtures/catch-conversion/hardrock-*.osu`（osu! 谱转 catch）。 |
-| mods（difficulty.json） | 无 mod；该 ruleset 在本仓 mod 面板上的每个 mod 单独一次（`coreModsForRuleset` + `challengeModsForRuleset`）；HR+DT、EZ+HT（四个 ruleset 都有）；HD+FL（22h-3c 加）：仅当该 ruleset 同时提供 HD 与 FL、且两者不在同一互斥组时加。互斥组取 `EXCLUSION_GROUPS`（`catalogue.ts`）与 `challengeExclusionGroupsForRuleset(ruleset)`（`challengeCatalogue.ts`），`run.mjs` 的 `exclusive()` 直接查表，不按模式写死。当前 osu、taiko、catch 加，mania 的 HD/FL 互斥不加。 |
+| 夹具 | 原生：`src/difficulty/{osu,taiko,catch,mania}/fixtures/*.osu`（osu 5、taiko 2、catch 1、mania 1，目录内全部 `.osu`；osu 的第 5 个 `ow-hidden-stack.osu` 是 22h-3d 自造的，见下文「自造夹具」）。转谱：`src/difficulty/osu/fixtures/diffcalc-test.osu` 分别转 taiko / catch / mania。catch 的 `playable-catch.json` 另含 `src/mods/fixtures/catch-conversion/hardrock-*.osu`（osu! 谱转 catch）。 |
+| mods（difficulty.json） | 无 mod；该 ruleset 在本仓 mod 面板上的每个 mod 单独一次（`coreModsForRuleset` + `challengeModsForRuleset`）；HR+DT、EZ+HT（四个 ruleset 都有）；HD+FL（22h-3c 加）：仅当该 ruleset 同时提供 HD 与 FL、且两者不在同一互斥组时加。HD+HR、HD+DT（22h-3d 加）：同样的条件。互斥组取 `EXCLUSION_GROUPS`（`catalogue.ts`）与 `challengeExclusionGroupsForRuleset(ruleset)`（`challengeCatalogue.ts`），`run.mjs` 的 `exclusive()` 直接查表，不按模式写死。当前 HD+FL 在 osu、taiko、catch 加，mania 的 HD/FL 互斥不加；HD+HR、HD+DT 四个 ruleset 都加。 |
 | mods（playable-*.json） | taiko：无 mod / HR / EZ / DT；catch、mania、osu：无 mod / HR / EZ；catch 的 `hardrock-*`：无 mod / HR。 |
-| 校准 | 官方 `Osu/Taiko/Catch/ManiaDifficultyCalculatorTest` 的全部 `TestCase` 行（含 DT 与 Classic）、`TestTimedExtended`；以及仓库夹具副本与官方资源的逐字节一致性核对（CRLF 归一化后的 SHA-256）。801165 是官方的真实谱面行，只在校准里读取（取自导出目录），**不提交**。 |
+| 校准 | 官方 `Osu/Taiko/Catch/ManiaDifficultyCalculatorTest` 的全部 `TestCase` 行（含 DT 与 Classic）、`TestTimedExtended`；以及仓库夹具副本与官方资源的逐字节一致性核对（CRLF 归一化后的 SHA-256）。该核对的列表是显式写死的（`Calibration.cs` 的 `pairs`），只含官方来源的夹具；`ow-hidden-stack.osu` 是本仓自造的，不在列表里，也不需要在。801165 是官方的真实谱面行，只在校准里读取（取自导出目录），**不提交**。 |
+
+### 自造夹具 `ow-hidden-stack.osu`（22h-3d）
+
+不是 ppy 的夹具，也不是社区谱面，是本仓为 HD 的完美叠放分支写的。`ReadingEvaluator.cs:137` 的条件是 `lazyJumpDistance === 0 && opacityAt(prev, true) === 0 && prev.startTime > cur.startTime − preempt`；现有夹具没有一个差分物件走进去（22h-3b 交付报告 ⑧）。
+
+- **AR 9，`TimePreempt` 600 ms**，不是 704。`StackLeniency: 0`：间隔为正的相邻物件不堆叠（官方 `OsuBeatmapProcessor.cs` 的 `calculateStackThreshold` = `(int)TP × StackLeniency` = 0），完全重合的物件保持同一坐标，`lazyJumpDistance` 为精确的 0。
+- **阈值**：HD 下圆的 `TimeFadeIn` 是 0.4·TP = 240 ms，`opacityAt(prev, true) = 0` 当且仅当间隔 ≤ 0.3·TP = 180 ms。滑条的 `TimeFadeIn` 不被 HD 调整（默认 400），阈值只有 20 ms。
+- **HR 与 DT**：HR 把 AR 改成 10，TP 450，圆的阈值 135 ms。DT 不改未缩放的 TimePreempt（600），只缩放 `Preempt`（400）；分支的第二个条件用未缩放的 `OpacityAt`，第三个条件用缩放后的 `Preempt`，`OsuDifficultyHitObject.cs:146-175`。
+
+- **构成**：65 个物件（57 圆、7 滑条、1 转盘），64 个差分物件（差分下标 = 物件序号 − 1，第一个物件没有差分物件）。`lazyJumpDistance === 0` 的差分物件有 18 个：16 个是与前一物件完全重合的圆或滑条；另 2 个（下标 14 是转盘本身，下标 15 是转盘之后的圆）是官方 `setDistances` 遇到转盘时提前返回、留下的默认 0。下标 14 的第二个条件不成立（opacity 0.5），下标 15 的第三个条件不成立。尾部 16 个圆（19800–21675 ms，间隔 125 ms，转角不重复）让无 HD 的 reading 非零：nomod 0.110、HD 1.185、FL 的 flashlight 0.187（`diagnose-osu` 的 summary）。
+- **走进分支的差分下标**（`diagnose-osu --mods HD` 的 `i`）：HD 为 4、8、16、18（滑条，间隔 10 ms）、20、21、43、47，共 8 个；HD+HR 为 16、20、21、43、47；HD+DT 与 HD 相同。
+- **对照**（都不进分支）：间隔 100 ms 的滑条（i = 2、12、23、45）`opacityAt` 为 0.444，证明滑条的 `TimeFadeIn` 没有被调整；间隔 230 ms 的圆（i = 10）为 0.278，超过阈值 50 ms；间隔 700 ms 的圆（i = 25）第三个条件不成立。
+- **判别力**：淡出起点退回读 `rawTimeFadeIn` 时，本夹具的 HD、HD+FL、HD+HR、HD+DT 行与 worker 路径变红；旧夹具的单独 HD 行仍绿（它们没有差分物件走进分支）。
+- **注释行**：本夹具的 `//` 注释放在 `osu file format v14` 之后，官方 diagnose 与生成都实跑通过，读到 65 个物件。放在格式头之前的写法没有实跑，只按源码推断：官方 `Decoder.GetDecoder` 只看第一个非空行的格式头，注释放在它前面会被拒。之后的行由官方 `ShouldSkipLine` 与本仓 `src/beatmap/parser.ts` 的 `shouldSkipLine` 跳过，两边读的都是 `//` 开头的行。
 
 ## 产出字段
 
