@@ -18,8 +18,20 @@
 //   T1  打到结算页：上一首 / 下一首禁用、队列区收起、播放 / 暂停可用且真的操作同一个元素、随机可用；返回选歌页后全部恢复、下一首能换曲。[红]
 //   T2  观看回放到结算页（回放路径）：同上的锁定态；再从结算页点工具栏「首页」（另一条出口）：主菜单上全部恢复、下一首能换曲。[红]
 //   T3  游玩中 Esc → 退出（另一条出口，不经结算页）：选歌页上全部恢复、下一首能换曲。[守卫：HEAD 上本来就是可用的]
-//   T4  点「开始」之后、游玩屏挂载之前的皮肤恢复等待窗口（最长 3 s，工具栏仍显示）：上一首 / 下一首 / 队列 / 播放 / 暂停都已锁，
-//       强行触发播放 / 暂停也不出声；进游玩再退出后全部恢复。[红]
+//   T4  点「开始」之后、游玩屏挂载之前的皮肤恢复等待窗口（最长 3 s，工具栏仍显示；这段时间在过渡屏上）：上一首 / 下一首 / 队列 / 播放 / 暂停都已锁，
+//       强行触发播放 / 暂停也不改变点唱机的状态；**点唱机在这段时间里照常在响（16b 裁定 R5：让位挪到放行时）**，放行进游玩后才让位；
+//       进游玩再退出后全部恢复。[红]
+//
+// 16b S3 改写（T4）：
+//   原值：`:309` 前置「窗口里没有元素在响（App 已让位）」——旧版 `handleStart` 一进入就 `jukebox.pause()`。
+//   新值：窗口里点唱机仍是唯一在响的那一个元素；强行触发后探针不变（`expectProbeUnchangedFor` 同时证明没被暂停）；曲目不变；放行进游玩后无元素在响。
+//   理由：官方 `PlayerLoader` 期间音轨照常在播（`AllowGlobalTrackControl => false` 只挡用户操作，不停轨），系统让位发生在 `PlayerLoader.OnSuspending`
+//   （`PlayerLoader.cs:411-427`，裁定 R5）。本用例要证明的是「锁」（强行触发也动不了点唱机），锁的判据没变，变的只是窗口里点唱机在不在响。
+//   再一处（同一用例，窗口之后）：原值「窗口过后直接 `waitForGameplayPlaying`」→ 新值「先 `closeJukeboxPopover`，再 `waitForGameplayPlaying`」。
+//   理由：过渡屏的就绪条件含「没有浮层在前台」（`PlayerLoader.svelte` 的 `overlayFocused`，官方 `PlayerLoader` 同样要求），点唱机浮层一直开着，
+//   放行就一直不来，游玩屏停在 `loading`（本机实测：不收浮层时 20 s 超时，`data-play-state="loading"`）。收浮层是真实用户的做法，不是放宽断言。
+//   拔线（`.tmp/16b2-m1-mut/` 副本）：`beginPlay` 里点击时就 `jukebox.pause()`（把让位挪回点击）→ 前置「恰有一个元素在响」红；
+//   `handleLoaderRelease` 里的 `jukebox.pause()` 摘掉 → 放行之后「无元素在响」红。
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
@@ -306,18 +318,29 @@ test.describe('38g：游玩与结算期间锁住点唱机换曲与用户的播�
 
     // 强行触发播放 / 暂停 / 上一首 / 下一首：此刻点唱机被「进游玩让位」暂停着，点唱机层不认，不许出声、不许建新元素。
     const base = await readJukeboxAudioProbe(page)
-    expect(base.filter(isSounding), '前置：窗口里没有元素在响（App 已让位）').toEqual([])
+    // 16b S3 改写：原值 `.toEqual([])`（窗口里没有元素在响）→ 新值 `toHaveLength(1)`（点唱机仍在响）。理由见文件头 T4 的改写说明（R5）。
+    expect(base.filter(isSounding), '前置：窗口里点唱机仍在响（过渡屏期间不让位，裁定 R5）').toHaveLength(1)
+    const soundingSeq = base.filter(isSounding)[0]!.seq
     await clickBypassingDisabled(popover.getByTestId('jukebox-play-pause'))
     await clickBypassingDisabled(popover.getByTestId('jukebox-next'))
     await clickBypassingDisabled(popover.getByTestId('jukebox-prev'))
     await expectProbeUnchangedFor(page, base, 400, '窗口里强行点播放 / 下一首 / 上一首')
+    // 16b S3 新增：强行触发之后，还在响的仍是同一个元素（`expectProbeUnchangedFor` 已证明它的 `paused` 没变、也没建新元素；这里直接读「出声」）。
+    const stillSounding = (await readJukeboxAudioProbe(page)).filter(isSounding)
+    expect(stillSounding.map((e) => e.seq), '强行触发之后，在响的仍是同一个元素').toEqual([soundingSeq])
     await expect(popoverTitle(popover), '曲目不变').toHaveText(SET_L.title)
     const elapsed = Date.now() - t0
     console.log(`[38g T4] 窗口内断言用时 ${elapsed} ms（窗口最长 3000 ms）`)
     expect(await page.getByTestId('gameplay').count(), `前置：以上全部发生在游玩屏挂载之前（用时 ${elapsed} ms）`).toBe(0)
 
     // 窗口过后进游玩；放行恢复，退出，回选歌页：全部恢复。
+    // 16b S3 修复轮：浮层开着时过渡屏不放行——官方 `PlayerLoader.cs` 要求浮层不在前台才起玩（本屏的
+    // `playerEntryRules` 把 `overlayFocused` 算进就绪条件；见 `PlayerLoader.svelte:228`）。所以先按真实用户的做法把浮层收起来，
+    // 再等游玩屏挂载（皮肤恢复仍被拖住，最多 3 s 后由产品自己放行）。
+    await closeJukeboxPopover(page)
     await waitForGameplayPlaying(page)
+    // 16b S3 新增：放行进游玩之后点唱机才让位（`handleLoaderRelease` 的 `jukebox.pause()`）——此刻没有任何点唱机元素在响。
+    expect(await soundingCount(page), '放行进游玩后点唱机已让位（让位在放行时，不在点击时）').toBe(0)
     await releaseSkinRestoreHold(page)
     await leaveGameplay(page)
     const after = await openJukeboxPopover(page)

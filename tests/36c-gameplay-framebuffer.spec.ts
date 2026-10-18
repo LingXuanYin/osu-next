@@ -48,6 +48,8 @@ import { fallbackGradientGeometry, FALLBACK_INNER_RGB, FALLBACK_OUTER_RGB } from
 
 /** 默认 dim 0.7 之后的乘数（tint 0x4d = 77）。 */
 const G = 77 / 255
+/** 过渡屏上背景的颜色乘数：`PlayerLoader.cs:132` `OsuColour.Gray(0.8f)`（值写在官方源码里，这里独立写一份，不 import 产品常量）。 */
+const LOADER_BACKGROUND_BRIGHTNESS = 0.8
 
 const whitePng = grayPng(255)
 
@@ -542,9 +544,16 @@ test('用例 11（对照 / 回退守卫）：加载期（主音轨解码被拖�
   test.info().annotations.push({ type: 'loading-frames', description: JSON.stringify(samples) })
   expect(loadingSamples.length, '至少采到 4 帧加载态（主音轨解码被拖慢 4 s）').toBeGreaterThanOrEqual(4)
   for (const s of loadingSamples) for (const c of s.rgb) expect(c, `加载期 t=${s.t}ms 不得是纯黑帧：${s.rgb.join(',')}`).toBeGreaterThan(15)
-  // 背景图解码完成后（几十毫秒内）：加载期 dim 为 0，读到未压暗的灰 120。
+  // 背景图解码完成后（几十毫秒内）：加载期用户 dim 为 0（本用例钉住的 `computeBackgroundVisual` 的 loading 相位），
+  // 再乘上过渡屏的背景压暗（16b S3 改写，原值 → 新值如下）。
+  //   原值：`expectNear(c, 120, 6, …)`（加载期读到未压暗的灰 120）。
+  //   新值：`120 × LOADER_BACKGROUND_BRIGHTNESS`（= 96，容差不变）。
+  //   理由：16b 之后「点开始」先进过渡屏，解码被拖慢的整个加载期都停在过渡屏后面；官方 `PlayerLoader.cs:123-134`、`:536` 在过渡屏上把背景
+  //   `FadeColour(Gray(0.8f), 200)`，放行才回白（`Player.cs:1127-1131`）。采样点读的是 `page.screenshot()`，过渡屏的压暗层本来就在画面里。
+  //   本用例要守住的两件事没变：加载期每一帧都看得到背景（上面的「非纯黑」断言原样保留）、起播后落到 dim 0.7（下面原样保留）。
+  //   拔线（`.tmp/16b2-m1-mut/` 副本）：`playerEntryLayers.ts` 的压暗层不写 alpha（过渡屏不压背景）→ 读到 120，对不上 96，红。
   const last = loadingSamples[loadingSamples.length - 1]
-  for (const c of last.rgb) expectNear(c, 120, 6, '加载期背景图（dim 0、σ 15 的灰均匀图）')
+  for (const c of last.rgb) expectNear(c, 120 * LOADER_BACKGROUND_BRIGHTNESS, 6, '加载期背景图（用户 dim 0、σ 15 的灰均匀图，过渡屏压到 0.8）')
   // 起播之后：800 ms 过渡到默认 dim 0.7 → 120 × 0.3。
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20000 })
   await waitTrackTime(page, 1500)

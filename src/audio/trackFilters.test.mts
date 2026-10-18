@@ -265,6 +265,23 @@ test('U6 scheduleEntry 排程但还没开始（now 早于 at）时 detachSettled
   assert.equal(s.graph.list().length, 3)
 })
 
+test('U6 曲线起点那一刻（now === at，值还停在直通值）不摘：低通进场从 22049 出发，第一帧就把自己摘掉的话整段下扫不会响（16b2 浏览器实测）', () => {
+  const s = scene()
+  attachScene(s)
+  s.chain.scheduleEntry(2)
+
+  // 加载页第一帧：`ctx.currentTime` 还没有前进过，`detachSettled` 读到的就是排程起点。
+  s.ctx.currentTime = 2
+  s.chain.detachSettled()
+  assert.deepEqual(s.graph.list(), ['highpass>destination', 'lowpass>highpass', 'source>lowpass'], '起点那一帧两个滤镜都还在链上')
+  assert.equal(s.chain.isAttached, true)
+
+  // 同一帧稍后（曲线已经走了一点点，低通不再是直通值）也不摘。
+  s.ctx.currentTime = 2 + 0.001
+  s.chain.detachSettled()
+  assert.equal(s.graph.list().length, 3)
+})
+
 test('U6 detachSettled：高通按官方 int 口径，1243 ms 时四舍五入为 2 Hz 仍在，1244 ms 为 1 Hz 摘掉；低通留在链上', () => {
   const s = scene()
   attachScene(s)

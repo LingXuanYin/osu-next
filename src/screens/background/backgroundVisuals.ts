@@ -47,6 +47,22 @@ export const BACKGROUND_FADE_DURATION_MS = 800
 
 export type BackgroundPhase = 'loading' | 'playing'
 
+// ---- 16b：游玩前过渡屏上的背景压暗 ------------------------------------------------------------------------------------
+// 官方 `PlayerLoader.cs:123-134`：`BackgroundBrightnessReduction = true` 时 `background.FadeColour(OsuColour.Gray(0.8f), 200)`
+// （缺省 easing = 线性）；放行 / Esc 时设回 false，再 200 ms 回到白（`:418,:442`）；`Player.OnEntering` 里还有一句
+// `b.FadeColour(Color4.White, 250)`（`Player.cs:1127-1131`），实际接手的是这一句。
+//
+// 它与上面 dim 是**两个独立的颜色乘数**（官方一个是背景自己的 `FadeColour`，一个是 `UserDimContainer` 的灰阶），所以这里不并进
+// `computeBackgroundVisual`（那里 loading 相位的 dim 0、σ15 按票面裁定 12 保持不变）：压暗是背景之上的另一层黑色
+// （`playerEntryLayers.ts`），`(1 - dim) × 亮度` 恰好是两个乘数的乘积。亮度值与时间轴见 `src/screens/loader/loaderTimeline.ts`
+// （加载页进场）与 `playerEntry.ts`（放行后回白），本函数只做「亮度 → 压暗层的不透明度」这一步换算。
+
+/** 亮度乘数（1 = 原样，0.8 = 压暗）→ 黑色压暗层的不透明度。夹紧到 [0, 1]，NaN 当作不压暗。 */
+export function loaderBackgroundDimAlpha(brightness: number): number {
+  if (Number.isNaN(brightness)) return 0
+  return 1 - Math.min(1, Math.max(0, brightness))
+}
+
 export interface BackgroundVisual {
   /** 黑色覆盖层的 `opacity`，恒落在 [0, 1]。 */
   dimOpacity: number

@@ -232,3 +232,38 @@ export function playerEntryVisualAt(tMs: number): PlayerEntryVisual {
     contentAlpha: tween(0, 1, tMs, PLAYER_ENTRY_CONTENT_MS, EASING_OUT_QUINT),
   }
 }
+
+// ---- 16b 修复轮：星级胶囊淡入、全局页脚的退场 --------------------------------------------------------------------
+
+/** `Easing.InQuint`（`Easing.cs` 第 12 项）；`applyEasing` 里的 `// 12 InQuint`（`src/storyboard/easing.ts`）。 */
+export const EASING_IN_QUINT = 12
+
+/** 星级胶囊淡入时长（`BeatmapMetadataDisplay.cs:253-258`：`starRatingDisplay.FadeIn(300, Easing.InQuint)`）。 */
+export const STAR_PILL_FADE_IN_MS = 300
+
+/**
+ * 星级胶囊的 alpha。`elapsedMs` 从**第一次有值**的那一刻起算：官方胶囊初始 `Alpha = 0`（`:196`），
+ * `LoadComplete` 里 `starDifficulty.BindValueChanged(…, true)` 立刻用初值（谱面存下的无 mod 星级）触发 `FadeIn(300, InQuint)`
+ * （`:253-258`）。之后每次值变化都会再调一次 `FadeIn`，但此时 alpha 已是 1，不再有可见变化，所以这里只建模第一次。
+ * 没有值之前（`elapsedMs` 取负）为 0。
+ */
+export function starPillAlphaAt(elapsedMs: number): number {
+  return tween(0, 1, elapsedMs, STAR_PILL_FADE_IN_MS, EASING_IN_QUINT)
+}
+
+/** 全局页脚弹出（`ScreenFooter.PopOut`，`ScreenFooter.cs:178-186`）的位移时长（`:43` `transition_duration = 500`）。 */
+export const FOOTER_POP_OUT_MS = 500
+
+/** 页脚下沉的距离，单位（`ScreenFooterButton.HEIGHT`，与选歌页的 `FOOTER_BUTTON_HEIGHT_UNITS` 同值 75）。 */
+export const FOOTER_POP_OUT_UNITS = 75
+
+/**
+ * 放行进游玩时页脚收起（官方 `Player` 不要页脚：`ShowFooter` 缺省 false，`PlayerLoader` 那一个才是 `!QuickRestart`）：
+ * `this.MoveToY(ScreenFooterButton.HEIGHT, 500, OutQuint)`（`ScreenFooter.cs:183`）。返回的是进度 0 → 1（乘 `FOOTER_POP_OUT_UNITS × u` 得下沉 px）。
+ * `elapsedMs` 从放行那一刻起算。本模块的退场只有 300 ms，OutQuint 在 300 ms 处已走完 99%，页脚此时已经在屏外。
+ * 随后的 `.Then().FadeOut()`（`:185`）没有可见效果（已在屏外），不建模。
+ * Esc 退回选歌页时页脚不动（选歌页自己也显示页脚），所以这个函数只用于放行那一支。
+ */
+export function footerPopOutAt(elapsedMs: number): number {
+  return tween(0, 1, elapsedMs, FOOTER_POP_OUT_MS, EASING_OUT_QUINT)
+}

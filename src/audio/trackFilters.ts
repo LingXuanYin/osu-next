@@ -161,9 +161,16 @@ function hzAt(slot: FilterSlot, sec: number): number {
 /**
  * 能否摘掉：必须有排程已经开始（挂接后、进场前的直通值不算），并且这一刻的值已经直通。
  * 「必须有排程已经开始」这一条防的是：挂接后、进场前调用 `detachSettled()` 把还没开始淡入的滤镜摘掉。
+ *
+ * 16b2 浏览器实测补的一条：**曲线的起点那一刻（`sec` 等于这一段的 `startSec`）不算走完**。低通进场曲线从直通值 22049 出发，
+ * `ctx.currentTime` 在刚创建的 AudioContext 上常常几十毫秒不前进，加载页第一帧的 `detachSettled()` 读到的就是 `sec === startSec`、
+ * 值 = 22049 = 直通，旧的判据把它当成「已经直通」摘掉——低通在扫频开始之前就离开了链路，650 ms 的下扫一次也没有响过
+ * （实测：低通 `frequency.value` 全程 22049，高通同期正常 300 → 0；修复后低通 22049 → 1000）。
  */
 function isSettled(slot: FilterSlot, sec: number): boolean {
-  if (activeSegment(slot, sec) === null) return false
+  const segment = activeSegment(slot, sec)
+  if (segment === null) return false
+  if (!(sec > segment.startSec)) return false
   return slot.isPassThrough(hzAt(slot, sec))
 }
 

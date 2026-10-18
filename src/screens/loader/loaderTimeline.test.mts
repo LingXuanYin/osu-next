@@ -8,12 +8,18 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyEasing } from '../../storyboard/easing.ts'
 import {
+  EASING_IN_QUINT,
   EASING_NONE,
   EASING_OUT,
   EASING_OUT_QUINT,
+  FOOTER_POP_OUT_MS,
+  FOOTER_POP_OUT_UNITS,
+  STAR_PILL_FADE_IN_MS,
   backgroundBrightnessAt,
+  footerPopOutAt,
   loaderVisualAt,
   playerEntryVisualAt,
+  starPillAlphaAt,
 } from './loaderTimeline.ts'
 
 /** 浮点比较：默认容差 1e-9，足够区分任何一个真实的口径错误（比如 OutQuint 与线性之间相差 0.03 以上）。 */
@@ -286,4 +292,30 @@ test('U5 Player 入场：游玩内容 750 ms OutQuint 淡入', () => {
 test('U5 Player 入场：负的 t 与超过终点的 t 都返回端点，不抛异常', () => {
   assert.deepEqual(playerEntryVisualAt(-10), { scale: 0.7, alpha: 0, contentAlpha: 0 })
   assert.deepEqual(playerEntryVisualAt(5000), { scale: 1, alpha: 1, contentAlpha: 1 })
+})
+
+// ---- 16b 修复轮：星级胶囊淡入、页脚下沉 ----
+
+test('U5 星级胶囊：从第一次有值起 300 ms InQuint 淡入（0.5 处 = 0.5^5），之前为 0，之后为 1', () => {
+  assert.equal(EASING_IN_QUINT, 12)
+  assert.equal(STAR_PILL_FADE_IN_MS, 300)
+  near(applyEasing(EASING_IN_QUINT, 0.5), 0.03125, 'InQuint 序号 12 是 t^5')
+  near(starPillAlphaAt(-1), 0)
+  near(starPillAlphaAt(0), 0)
+  near(starPillAlphaAt(150), Math.pow(0.5, 5), '150 ms 处 = 0.5^5')
+  near(starPillAlphaAt(240), Math.pow(0.8, 5), '240 ms 处 = 0.8^5')
+  near(starPillAlphaAt(300), 1)
+  near(starPillAlphaAt(10_000), 1)
+})
+
+test('U5 页脚下沉：500 ms OutQuint，300 ms 处走完 1-0.4^5，之前 0，之后 1', () => {
+  assert.equal(FOOTER_POP_OUT_MS, 500)
+  assert.equal(FOOTER_POP_OUT_UNITS, 75)
+  near(footerPopOutAt(-5), 0)
+  near(footerPopOutAt(0), 0)
+  near(footerPopOutAt(250), outQuint(0.5))
+  near(footerPopOutAt(300), outQuint(0.6))
+  assert.ok(footerPopOutAt(300) > 0.98, '本模块退场只有 300 ms，此刻页脚已下沉 98% 以上')
+  near(footerPopOutAt(500), 1)
+  near(footerPopOutAt(9999), 1)
 })

@@ -1,5 +1,52 @@
 import { expect, type Page } from '@playwright/test'
 
+// ---- 16b S3：过渡屏快进时钟 -----------------------------------------------------------------------------------------
+//
+// 16b 起，点「开始」之后先进游玩前过渡屏（`src/screens/loader/PlayerLoader.svelte`，官方 `PlayerLoader`），最短停留 1800 ms + 去抖 500 ms，
+// 再加进场 650 ms 才挂游玩屏——真实时钟下每条「点开始进游玩」的既有 spec 要多等 2.3 s 以上，也会撞上 `expect` 缺省 5 s 的超时边缘
+// （`playwright.config.ts` 没有覆盖 `expect.timeout`）。所以在 `gotoSongSelect` / `reloadToSongSelect` 这两个唯一入口里统一装一个**快进时钟**：
+// `window.__owLoaderClock`（产品里过渡屏、Player 入场动画、加载指示共用的可注入时钟，见 `src/screens/loader/loaderClock.ts`）。
+//
+// 怎么走：**倍速**，`now() = (performance.now() − 装时刻) × `LOADER_FAST_FORWARD``。过渡屏的每一条规则（进场 650 ms、停留 1800 / 2300 ms、去抖 500 ms、
+// 闲置 1500 ms、退场 300 ms、Player 入场 750 + 250 ms）都按这条时钟量，所以整体按同一倍数压缩，规则之间的先后关系不变。
+//
+// 为什么不会跳过去抖：状态机每帧只读一次时钟、只前进一步（`stepLoader`）。时钟一帧跳过多少，状态机也只走一步——
+// 「等待 → 去抖 → 放行」三个状态必须各经过至少一帧，去抖的 500 ms 是用同一条时钟量的（一帧 ≈ 16 ms × 倍数 ≫ 500 ms，所以去抖恰好在下一帧走满）。
+// 没有任何状态被「推过去」：放行之前，`assembled`（装配完成）、窗口激活、没有悬停挡住、浮层没开这些**真实条件**照常要满足，
+// 它们不受时钟影响；快进只压缩过渡屏自己的时长。16b 自己的 spec 要的是毫秒级边界（1799 / 1800 / 2299 / 2300），装自己的手动时钟，不吃这个快进。
+//
+// 放行之后：Player 入场（1000 ms）与过渡屏退场（300 ms）在放行后的第二帧之内收尾（一帧 ≈ 16 ms × 倍数 ≫ 1000 ms），
+// 不会在 `data-play-state="playing"` 之后留半透明的层压在像素类 spec 上；`waitForGameplayPlaying` 之后还有一次双 rAF，早已过了这一刻。
+
+/** 过渡屏快进倍数。取值依据：一帧（16.7 ms；本机 RDP 会话下 31 ms）× 倍数要大于 Player 入场的 1000 ms，所以 1000 ms 的动画 ≤ 1 帧走完。 */
+export const LOADER_FAST_FORWARD = 1000
+
+const fastClockInstalled = new WeakSet<Page>()
+
+/**
+ * 这个页面用**真实**时钟，不装快进：16b 里量真实时序的 spec（进场扫频读数、Esc 300 ms 内回落）用它。必须在第一次 `gotoSongSelect` 之前调。
+ * 这类用例要么自己装手动时钟（`installLoaderClock`），要么走真实时钟；缺省的快进只给「点开始进游玩」之后不关心过渡屏时长的既有 spec。
+ */
+export function useRealLoaderClock(page: Page): void {
+  fastClockInstalled.add(page)
+}
+
+/**
+ * 往页面装快进时钟（只装一次；`addInitScript` 对这个页面之后的每次导航都生效）。
+ * **测试自己装了就不覆盖**：页内脚本先看 `window.__owLoaderClock`，已经有就退出——16b 的 spec 在调 `gotoSongSelect` 之前先 `addInitScript` 装手动时钟，
+ * 它排在这个脚本前面执行；之后测试若在页面里直接赋值覆盖，也不受影响。
+ */
+export async function installFastLoaderClock(page: Page): Promise<void> {
+  if (fastClockInstalled.has(page)) return
+  fastClockInstalled.add(page)
+  await page.addInitScript((rate: number) => {
+    const w = window as unknown as { __owLoaderClock?: { now(): number } }
+    if (w.__owLoaderClock) return
+    const start = performance.now()
+    w.__owLoaderClock = { now: () => (performance.now() - start) * rate }
+  }, LOADER_FAST_FORWARD)
+}
+
 // 端到端"进到选歌页"的唯一入口（2026-09-13 leader，第 5 批前置；2026-09-23 05b 号票接管落地）。
 //
 // 背景：05b 号票把应用首屏从选歌页换成主菜单（加载 → Intro → 主菜单 → 开始游玩 → 选歌页）。
@@ -14,6 +61,7 @@ import { expect, type Page } from '@playwright/test'
 // 需要停在主菜单或别的首屏状态的用例不要用它，直接写自己的导航。
 
 export async function gotoSongSelect(page: Page): Promise<void> {
+  await installFastLoaderClock(page) // 16b S3：必须排在第一次 `goto` 之前
   await page.goto('/')
 
   const anyFirstScreen = page.locator('[data-testid="song-select"], [data-testid="main-menu"], [data-testid="intro-screen"]')
@@ -77,6 +125,7 @@ export async function clickToolbarHomeAndReachSongSelect(page: Page): Promise<vo
  * 契约同 `gotoSongSelect()`：返回时选歌页已经可见。
  */
 export async function reloadToSongSelect(page: Page): Promise<void> {
+  await installFastLoaderClock(page) // 16b S3：页面没经过 `gotoSongSelect` 就刷新的用例也要有（已装过则什么也不做）
   await page.reload()
 
   const anyFirstScreen = page.locator('[data-testid="song-select"], [data-testid="main-menu"], [data-testid="intro-screen"]')
