@@ -530,3 +530,344 @@ export function pageSizeExpected(items: readonly { kind: PanelKindName; visible:
   for (let i = first; i <= last; i++) if (items[i]!.visible) count++
   return Math.max(1, Math.floor(count / 2))
 }
+
+// ---- 43m-b：滚轮与右键绝对滚动的读法 ------------------------------------------------------------------------------
+//
+// 官方出处：`Graphics/Carousel/Carousel.ScrollContainer.cs:51,104-123,171-231,247`、`Graphics/Containers/OsuScrollContainer.cs:60-82`、`Screens/Select/LeftSideInteractionContainer.cs:27-32`
+// （规则表见 `.scratch/rebuild/lane-reports-2026-10-01/43m-evidence/phase1-design.md` §1.5 与 §4.6）。本文件独立写一遍绝对滚动的公式，不 import 产品的 `src/screens/songSelect*.ts`。
+
+/** 选歌页上各个落点的视口坐标。每个点都是从 DOM 的矩形算出来的（`u` 是官方单位，取自 `official()`）。 */
+export interface PointerPoints {
+  /** 中列：`.ss-body` 的 grid 空轨道，下面没有元素。 */
+  readonly middle: { x: number; y: number }
+  /** 右列右边距：`.ss-col-right` 的 padding 区，在列表盒之外。 */
+  readonly rightEdge: { x: number; y: number }
+  /** 列表盒内的一个集合面板上。 */
+  readonly list: { x: number; y: number }
+  /** 左列矩形（左列去掉右侧 40 单位）内。 */
+  readonly left: { x: number; y: number }
+  /** 筛选栏（`.ss-controls`）里，尽量落在没有可交互控件的空处（找不到取中心）。 */
+  readonly controls: { x: number; y: number }
+  /** 页脚（`.ss-footer`）里没有按钮的空处（按钮上的右键归按钮自己的 `contextmenu` 处理器）。 */
+  readonly footer: { x: number; y: number }
+}
+
+export async function pointerPoints(page: Page, u: number): Promise<PointerPoints> {
+  return page.evaluate((unit) => {
+    const rect = (testid: string) => {
+      const el = document.querySelector<HTMLElement>(`[data-testid="${testid}"]`)
+      if (!el) throw new Error(`找不到 ${testid}`)
+      return el.getBoundingClientRect()
+    }
+    const left = rect('song-select-left')
+    const right = rect('song-select-right')
+    const listEl = document.querySelector<HTMLElement>('[data-testid="beatmap-sets"]')
+    if (!listEl) throw new Error('找不到列表')
+    const list = listEl.getBoundingClientRect()
+    const controlsEl = document.querySelector<HTMLElement>('[data-testid="song-select-controls"]')
+    if (!controlsEl) throw new Error('找不到筛选栏')
+    const controls = controlsEl.getBoundingClientRect()
+    // 筛选栏里没有可交互控件的空处（右键开始条件里「可交互元素」与「筛选栏区」是两道独立的排除，点在控件上会被前一道先挡掉，看不出后一道）：从左起每 6 px 试一次；找不到就取中心点。
+    const interactive = 'button, input, select, textarea, a[href], summary, label, [role="button"], [role="slider"], [contenteditable="true"]'
+    const controlsY = controls.top + controls.height / 2
+    let controlsX = controls.left + controls.width / 2
+    for (let x = controls.left + 4; x < controls.right - 4; x += 6) {
+      const hit = document.elementFromPoint(x, controlsY)
+      if (hit && controlsEl.contains(hit) && !hit.closest(interactive)) {
+        controlsX = x
+        break
+      }
+    }
+    const footerEl = document.querySelector<HTMLElement>('[data-testid="song-select-footer"]')
+    if (!footerEl) throw new Error('找不到页脚')
+    const footer = footerEl.getBoundingClientRect()
+    const centreY = list.top + list.height / 2
+    const panel = listEl.querySelector<HTMLElement>('[data-panel-kind="set"]')
+    if (!panel) throw new Error('列表里没有挂载的集合面板')
+    const pr = panel.getBoundingClientRect()
+    // 页脚的空处：从页脚水平中点起向右每 12 px 试一次，直到最上层元素就是页脚本身。
+    const footerY = footer.top + footer.height / 2
+    let footerX = NaN
+    for (let x = footer.left + footer.width / 2; x < footer.right - 4; x += 12) {
+      if (document.elementFromPoint(x, footerY) === footerEl) {
+        footerX = x
+        break
+      }
+    }
+    if (Number.isNaN(footerX)) throw new Error('页脚里找不到没有按钮的空处')
+    return {
+      middle: { x: (left.right + right.left) / 2, y: centreY },
+      rightEdge: { x: (list.right + right.right) / 2, y: centreY },
+      list: { x: pr.left + pr.width / 2, y: pr.top + pr.height / 2 },
+      left: { x: left.left + (left.width - 40 * unit) / 2, y: centreY },
+      controls: { x: controlsX, y: controlsY },
+      footer: { x: footerX, y: footerY },
+    }
+  }, u)
+}
+
+/** 视口点下的最上层元素属于哪个区（夹具自检：点没落到预期的区里，后面的读数就没有意义）。 */
+export type PointRegion = 'ss-body' | 'ss-col-right' | 'list' | 'left' | 'controls' | 'footer' | 'panel'
+
+export async function elementAt(page: Page, point: { x: number; y: number }, region: PointRegion): Promise<boolean> {
+  return page.evaluate(
+    ([x, y, kind]) => {
+      const el = document.elementFromPoint(x as number, y as number)
+      if (!el) return false
+      switch (kind) {
+        case 'ss-body':
+          return el.classList.contains('ss-body')
+        case 'ss-col-right':
+          return el.classList.contains('ss-col-right')
+        case 'list':
+          return el.closest('[data-testid="beatmap-sets"]') !== null
+        case 'left':
+          return el.closest('.ss-col-left') !== null
+        case 'controls':
+          return el.closest('.ss-controls') !== null
+        case 'footer':
+          return el.closest('.ss-footer') !== null
+        default:
+          return el.closest('[data-panel-kind]') !== null
+      }
+    },
+    [point.x, point.y, region] as const,
+  )
+}
+
+/** 列表当前的 scrollTop、可滚范围（`scrollHeight − clientHeight`）、视口高（`clientHeight`）：全是 DOM 读数。 */
+export async function listScroll(page: Page): Promise<{ scrollTop: number; max: number; clientHeight: number }> {
+  return page.getByTestId('beatmap-sets').evaluate((el) => ({ scrollTop: el.scrollTop, max: el.scrollHeight - el.clientHeight, clientHeight: el.clientHeight }))
+}
+
+export interface WheelRecord {
+  deltaY: number
+  deltaMode: number
+  altKey: boolean
+  defaultPrevented: boolean
+}
+
+/** 窗口冒泡阶段（比 `<main>` 上的处理器晚）的 `wheel` 记录：读到的 `defaultPrevented` 是页面里的处理器都跑完之后的结果。 */
+export async function recordWheels(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const g = globalThis as { __ow43mbWheels?: WheelRecord[] }
+    g.__ow43mbWheels = []
+    window.addEventListener('wheel', (e) => g.__ow43mbWheels!.push({ deltaY: e.deltaY, deltaMode: e.deltaMode, altKey: e.altKey, defaultPrevented: e.defaultPrevented }), { passive: true })
+  })
+}
+
+export async function takeWheels(page: Page): Promise<WheelRecord[]> {
+  return page.evaluate(() => (globalThis as { __ow43mbWheels?: WheelRecord[] }).__ow43mbWheels!.splice(0))
+}
+
+export interface ContextMenuRecord {
+  defaultPrevented: boolean
+  trusted: boolean
+}
+
+/** 窗口冒泡阶段的 `contextmenu` 记录：`defaultPrevented` 为假 ⇒ 原生菜单会出现。 */
+export async function recordContextMenus(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const g = globalThis as { __ow43mbCtx?: ContextMenuRecord[] }
+    g.__ow43mbCtx = []
+    window.addEventListener('contextmenu', (e) => g.__ow43mbCtx!.push({ defaultPrevented: e.defaultPrevented, trusted: e.isTrusted }), { passive: true })
+  })
+}
+
+export async function takeContextMenus(page: Page): Promise<ContextMenuRecord[]> {
+  return page.evaluate(() => (globalThis as { __ow43mbCtx?: ContextMenuRecord[] }).__ow43mbCtx!.splice(0))
+}
+
+/**
+ * 在视口点下的最上层元素（`selector` 给了就在那个元素）上同步派发一个合成 `wheel` 或 `contextmenu`，返回事件有没有被 `preventDefault`。
+ * 合成事件没有原生默认动作，所以「会不会被转发」只看产品的处理器；`deltaMode` 行 / 页、Ctrl / Shift 修饰键用它——真实滚轮（`page.mouse.wheel`）只有像素模式，Ctrl 还会触发浏览器缩放。
+ */
+export async function dispatchSynthetic(
+  page: Page,
+  at: { x: number; y: number },
+  event: { type: 'wheel'; deltaY: number; deltaMode?: number; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; metaKey?: boolean } | { type: 'contextmenu' },
+  selector: string | null = null,
+): Promise<{ prevented: boolean }> {
+  return page.evaluate(
+    ([x, y, spec, target]) => {
+      const el = target ? document.querySelector(target as string) : document.elementFromPoint(x as number, y as number)
+      if (!el) throw new Error('没有可派发事件的元素')
+      const { type, ...rest } = spec as { type: string }
+      const init = { bubbles: true, cancelable: true, composed: true, clientX: x as number, clientY: y as number, ...rest }
+      const ev = type === 'wheel' ? new WheelEvent('wheel', init) : new MouseEvent('contextmenu', init)
+      el.dispatchEvent(ev)
+      return { prevented: ev.defaultPrevented }
+    },
+    [at.x, at.y, event, selector] as const,
+  )
+}
+
+/**
+ * 官方绝对滚动（`OsuScrollContainer.cs:76-82`、`Carousel.ScrollContainer.cs:104-123`、框架 `ScrollContainer.cs:134,142,149,573`）的目标 scrollTop：
+ *   E = max(内容 − 视口, 0)；bar = clamp(视口/内容, min(30u/视口, 1), 1) · 视口；M = max(视口 − bar, 0)；
+ *   F(p) = M ≈ 0 ? 0 : E · (p − 5u) / (M − 75u)（75 = 上留白 5 + 下留白 70）；目标 = clamp(F(localY) − F(bar) / 2, 0, E)。
+ * `viewport` 取列表盒边框盒高 − 上下边框，`content` 取 `scrollHeight`（DOM 读数，整数）。
+ */
+export function absoluteScrollExpected(g: { viewport: number; content: number; u: number }, localY: number): number {
+  const E = Math.max(g.content - g.viewport, 0)
+  const bar = g.viewport * Math.min(Math.max(g.viewport / g.content, Math.min((30 * g.u) / g.viewport, 1)), 1)
+  const M = Math.max(g.viewport - bar, 0)
+  const F = (p: number): number => (Math.abs(M) <= 1e-3 ? 0 : (E * (p - 5 * g.u)) / (M - 75 * g.u))
+  return Math.min(Math.max(F(localY) - F(bar) / 2, 0), E)
+}
+
+/**
+ * 绝对滚动读数的公差（px）：滚动位置写入时取整一次、读回时取整一次（各 0.5）；`scrollHeight` 是整数而产品的内容高是 1/64 px 量化的小数，
+ * 内容高最多差 0.5，它对目标的影响取同一公式对内容高 ±1 的差分的一半，再乘 0.5。
+ */
+export function absoluteScrollTolerance(g: { viewport: number; content: number; u: number }, localY: number): number {
+  const sensitivity = Math.abs(absoluteScrollExpected({ ...g, content: g.content + 1 }, localY) - absoluteScrollExpected({ ...g, content: g.content - 1 }, localY)) / 2
+  return 0.5 + 0.5 + 0.5 * sensitivity
+}
+
+/** 指针在视口 y = `clientY` 时，绝对滚动应落在哪、公差多大：此刻读一次 DOM 几何，算好。 */
+export async function absoluteScrollPrediction(page: Page, u: number, clientY: number): Promise<{ expected: number; tolerance: number }> {
+  const g = await page.getByTestId('beatmap-sets').evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    return { viewport: r.height - 2 * el.clientTop, content: el.scrollHeight, top: r.top + el.clientTop }
+  })
+  const geometry = { viewport: g.viewport, content: g.content, u }
+  const localY = clientY - g.top
+  return { expected: absoluteScrollExpected(geometry, localY), tolerance: absoluteScrollTolerance(geometry, localY) }
+}
+
+// ---- 43m-b（DEBTS D223）：把回放读取拖在手里 ----------------------------------------------------------------------
+//
+// `SongSelect.handleWatch` 先 `await getReplay`（回放库 `osu-web-scores-replays` 的一次 `IDBObjectStore.get`），再 `loadArchive`、`handle.load()`。要证明「入口取一次全局选中的行」，
+// 回放读取必须在用户点了别的难度、全局落定之后才返回。做法（只在测试侧，产品代码一个字节不改；写法同 `jukeboxLoadWindow.ts`）：
+// 页面里包一层 `IDBObjectStore.prototype.get`，**武装之后**对回放库发出的每一次读，success 回调被扣下，直到测试放行。
+// 用法：`page.addInitScript(installReplayReadGate)`（必须在 goto 之前）→ `armReplayReadGate` → 触发读 → 做别的事 → `releaseReplayReadGate`。
+
+interface ReplayGateState {
+  armed: boolean
+  held: number
+  released: number
+  pending: Array<() => void>
+}
+
+/** 序列化后在浏览器里执行，不能引用本文件的任何外部标识符。 */
+export function installReplayReadGate(): void {
+  const state: ReplayGateState = { armed: false, held: 0, released: 0, pending: [] }
+  ;(window as unknown as { __ow43mbReplayGate: ReplayGateState }).__ow43mbReplayGate = state
+  const originalGet = IDBObjectStore.prototype.get
+  IDBObjectStore.prototype.get = function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
+    const request = originalGet.call(this, key)
+    if (!state.armed || this.transaction.db.name !== 'osu-web-scores-replays') return request
+    state.held++
+    let handler: ((this: IDBRequest, ev: Event) => unknown) | null = null
+    Object.defineProperty(request, 'onsuccess', {
+      configurable: true,
+      get: () => handler,
+      set: (fn: ((this: IDBRequest, ev: Event) => unknown) | null) => {
+        handler = fn
+        if (fn === null) return
+        request.addEventListener('success', (ev: Event) => {
+          state.pending.push(() => {
+            state.released++
+            fn.call(request, ev)
+          })
+        })
+      },
+    })
+    return request
+  }
+}
+
+export async function armReplayReadGate(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const s = (window as unknown as { __ow43mbReplayGate?: ReplayGateState }).__ow43mbReplayGate
+    if (!s) throw new Error('没装 installReplayReadGate：要在 page.goto 之前 page.addInitScript(installReplayReadGate)')
+    s.armed = true
+  })
+}
+
+export async function replayReadGateStatus(page: Page): Promise<{ held: number; released: number }> {
+  return page.evaluate(() => {
+    const s = (window as unknown as { __ow43mbReplayGate?: ReplayGateState }).__ow43mbReplayGate
+    return s ? { held: s.held, released: s.released } : { held: -1, released: -1 }
+  })
+}
+
+/** 放行扣下的读（按发出顺序）并解除武装。返回放行了几个。 */
+export async function releaseReplayReadGate(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const s = (window as unknown as { __ow43mbReplayGate?: ReplayGateState }).__ow43mbReplayGate
+    if (!s) throw new Error('没装 installReplayReadGate')
+    s.armed = false
+    const pending = s.pending.splice(0)
+    for (const release of pending) release()
+    return pending.length
+  })
+}
+
+/**
+ * 给 `version` 难度写一条本地成绩与它的回放（直接写 IndexedDB，手法同 `local-scores.spec.ts` 的排序用例：跳过「真打一局」这个与本用例无关的前置）。
+ * 回放没有输入帧、mods 为空。返回成绩 id。
+ */
+export async function seedScore(page: Page, version: string): Promise<string> {
+  const id = `seed-43mb-${version}`
+  await page.evaluate(
+    async ([diffVersion, recordId]) => {
+      const meta = await new Promise<{ title: string; artist: string; version: string; beatmapMd5: string }>((resolve, reject) => {
+        const req = indexedDB.open('osu-web-library-meta')
+        req.onerror = () => reject(req.error)
+        req.onsuccess = () => {
+          const getAll = req.result.transaction('meta', 'readonly').objectStore('meta').getAll()
+          getAll.onerror = () => reject(getAll.error)
+          getAll.onsuccess = () => {
+            const sets = getAll.result as Array<{ sets: Array<{ title: string; artist: string; version: string; beatmapMd5: string }> }>
+            const found = sets.flatMap((s) => s.sets).find((d) => d.version === diffVersion)
+            if (found) resolve(found)
+            else reject(new Error(`库里没有难度 ${diffVersion}`))
+          }
+        }
+      })
+      const open = (dbName: string, storeName: string) =>
+        new Promise<IDBDatabase>((resolve, reject) => {
+          const req = indexedDB.open(dbName, 1)
+          req.onupgradeneeded = () => {
+            if (!req.result.objectStoreNames.contains(storeName)) req.result.createObjectStore(storeName)
+          }
+          req.onsuccess = () => resolve(req.result)
+          req.onerror = () => reject(req.error)
+        })
+      const put = (db: IDBDatabase, storeName: string, key: string, value: unknown) =>
+        new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite')
+          tx.objectStore(storeName).put(value, key)
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => reject(tx.error)
+        })
+      const record = {
+        id: recordId,
+        beatmapMd5: meta.beatmapMd5,
+        mode: 'osu',
+        title: meta.title,
+        artist: meta.artist,
+        version: meta.version,
+        totalScore: 700_000,
+        accuracy: 0.9,
+        highestCombo: 10,
+        rank: 2,
+        mods: [],
+        playedAt: Date.parse('2026-02-01'),
+      }
+      await put(await open('osu-web-scores', 'records'), 'records', recordId, record)
+      await put(await open('osu-web-scores-replays', 'replays'), 'replays', recordId, { formatVersion: 1, mode: 'osu', mods: [], frames: [] })
+    },
+    [version, id] as const,
+  )
+  return id
+}
+
+/** 夹具里某个难度的物件数（全是圆圈，所以也是游玩屏 HUD「已判定 / 总数」的总数）。用它认「游玩屏里加载的是哪个难度」。 */
+export function objectCountOf(version: string): number {
+  const found = SETS.flatMap((s) => s.diffs).find((x) => x.version === version)
+  if (!found) throw new Error(`夹具里没有难度 ${version}`)
+  return found.n
+}

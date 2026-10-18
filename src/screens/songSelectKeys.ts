@@ -18,7 +18,7 @@ import type { PhysicalKey, Slot } from '../settings/keybinds.ts'
 import type { QueuedTraversal, TraversalOp } from './songSelectTraversal.ts'
 import { focusedControlHandlesKey, type KeyTargetLike, type TextKeyEventLike } from './textBoxKeys.ts'
 
-/** 改键表里本票接线的 12 个动作。`absoluteScrollSongList`、`deselectAllMods`、`increase/decreaseModSpeed` 不在这里：归 43m-b、43u、22i。 */
+/** 改键表里接线的 13 个动作（43m-b 把 `absoluteScrollSongList` 并进来）。`deselectAllMods`、`increase/decreaseModSpeed` 不在这里：归 43u、22i。 */
 export type SongSelectAction =
   | 'selectPrevious'
   | 'selectNext'
@@ -32,6 +32,7 @@ export type SongSelectAction =
   | 'toggleBeatmapOptions'
   | 'selectNextRandom'
   | 'selectPreviousRandom'
+  | 'absoluteScrollSongList'
 
 /** 不进改键表的四个键。名字取方向：`listStart` / `listEnd` = Home / End，`pagePrevious` / `pageNext` = PageUp / PageDown。 */
 export type FixedKeyAction = 'listStart' | 'listEnd' | 'pagePrevious' | 'pageNext'
@@ -58,6 +59,7 @@ const ACTION_PRIORITY: readonly SongSelectAction[] = [
   'selectNextRandom',
   'selectPreviousRandom',
   'toggleBeatmapOptions',
+  'absoluteScrollSongList', // 官方默认表里最后一条（`GlobalActionContainer.cs:219`），缺省未绑
 ]
 
 export const MODIFIER_KEYS: readonly PhysicalKey[] = ['control', 'alt', 'shift']
@@ -197,12 +199,14 @@ export function matchFixedKey(event: { readonly code: string; readonly ctrlKey: 
  *   · `now`：同步执行（`Carousel.cs:463-475,481-482,514-541`）：Select（Enter 等）、ToggleCurrentGroup。
  *   · `footer`：页脚热键，调 `toggleFooterPanel(panel)`，`origin` 用默认的 `'other'`。
  *   · `random`：43h 的 `activateRandom(rewind)`。
+ *   · `absoluteScroll`：43m-b 的按住键绝对滚动（按下在最近一次指针位置开始，松开结束；`Carousel.ScrollContainer.cs:171-191`）。
  */
 export type KeyRoute =
   | { readonly route: 'queue'; readonly request: QueuedTraversal }
   | { readonly route: 'now'; readonly op: Extract<TraversalOp, { kind: 'select' | 'toggleGroup' }> }
   | { readonly route: 'footer'; readonly panel: 'mods' | 'options' }
   | { readonly route: 'random'; readonly rewind: boolean }
+  | { readonly route: 'absoluteScroll' }
 
 export function routeOf(action: SongSelectKeyAction): KeyRoute {
   switch (action) {
@@ -238,6 +242,8 @@ export function routeOf(action: SongSelectKeyAction): KeyRoute {
       return { route: 'random', rewind: false }
     case 'selectPreviousRandom':
       return { route: 'random', rewind: true }
+    case 'absoluteScrollSongList':
+      return { route: 'absoluteScroll' }
   }
 }
 
@@ -292,8 +298,9 @@ export function isNativeActivationTarget(target: GateTarget | null | undefined):
   return role === 'button' || role === 'switch' || role === 'checkbox' || role === 'radio' || role === 'menuitem'
 }
 
-/** 重复键只 `preventDefault`、不执行：官方对 F1/F3（`ScreenFooterButton.cs:225-231`）、F2（`FooterButtonRandom.cs:144-146`）显式过滤 `Repeat`；遍历与激活不过滤（裁定第 3 条）。 */
-const REPEAT_CONSUMED: ReadonlySet<SongSelectKeyAction> = new Set<SongSelectKeyAction>(['toggleModSelection', 'toggleBeatmapOptions', 'selectNextRandom', 'selectPreviousRandom'])
+/** 重复键只 `preventDefault`、不执行：官方对 F1/F3（`ScreenFooterButton.cs:225-231`）、F2（`FooterButtonRandom.cs:144-146`）显式过滤 `Repeat`；遍历与激活不过滤（裁定第 3 条）。
+ *  `absoluteScrollSongList` 也在这里：它是按住的键（`Carousel.ScrollContainer.cs:171-191` 按下开始、松开结束），自动重复不重新开始。 */
+const REPEAT_CONSUMED: ReadonlySet<SongSelectKeyAction> = new Set<SongSelectKeyAction>(['toggleModSelection', 'toggleBeatmapOptions', 'selectNextRandom', 'selectPreviousRandom', 'absoluteScrollSongList'])
 
 export function gateSongSelectKey(action: SongSelectKeyAction, event: GateEvent, ctx: GateContext): GateDecision {
   if (isImeKeyEvent(event)) return 'pass'
