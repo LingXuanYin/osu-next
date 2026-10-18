@@ -39,8 +39,12 @@
   let maniaVariant = $state(4)
   let globalCategory = $state<GlobalCategory>('general')
 
-  let rulesetOverrides = $state<RulesetKeyBindingOverrides>(getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
-  let globalOverrides = $state<GlobalShortcutOverrides>(getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
+  // 覆盖表与冲突弹窗必须是 `$state.raw`（32e 追加票，`.scratch/rebuild/issues/32e-keybind-override-clone-error.md`）：
+  // 它们只整体替换、从不原地修改；`$state` 会把其中的数组与槽位对象深代理，代理被 `{ ...overrides, [key]: slots }`
+  // 原样带进下一次写入，`setSetting()` 落盘时 IndexedDB 结构化克隆抛 DataCloneError，改键只在内存里生效。
+  // 同类先例：`App.svelte` 的 `playLoaderBeatmap`、`SongSelect.svelte` 的 `selection`。
+  let rulesetOverrides = $state.raw<RulesetKeyBindingOverrides>(getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
+  let globalOverrides = $state.raw<GlobalShortcutOverrides>(getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
 
   $effect(() => {
     const u1 = subscribeSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, (v) => (rulesetOverrides = v))
@@ -62,7 +66,8 @@
 
   let errorMessage = $state<string | null>(null)
   let capturing = $state<{ actionId: string; slotIndex: number } | null>(null)
-  let conflictDialog = $state<{ actionId: string; slotIndex: number; newSlot: Slot; conflict: { action: string; slotIndex: number } } | null>(null)
+  // 同上：`newSlot` 会被「应用新绑定」原样塞进槽位数组再写进覆盖表，深代理会以 `#<Object> could not be cloned` 抛在 `setSetting()`。
+  let conflictDialog = $state.raw<{ actionId: string; slotIndex: number; newSlot: Slot; conflict: { action: string; slotIndex: number } } | null>(null)
 
   const capture = new ChordCapture()
 
