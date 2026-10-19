@@ -44,3 +44,14 @@
 - port 块：**42410**。
 - **素材边界**：`DefaultHitExplosion` / `ArgonHitExplosion` 里的**数值常量**（在 `.cs` 里字面出现）可抄；指向 `ppy.osu.Game.Resources` 的**贴图名与着色器名**永不可抄。爆炸与小节线全部自绘/合成。
 - `TaikoPlayfieldRenderer.ts` 与 39d 的 taiko 面（`tests/39d-taiko-legacy-texture-sizes.spec.ts`）可能重叠，开工前确认。
+
+## 范围追加（2026-10-19，leader 验收 18d 时，DEBTS D240）：故事 39 的官方机制
+
+- **本仓**：`src/modes/taiko/TaikoPlayfieldRenderer.ts:820-821` 用「已判 tick ÷ 全部 tick」调鼓卷整体的透明度（`0.45 + 0.55 × ratio`），判定后 200 ms 淡出；颜色固定为 `0xffb84d`（`:891-904`）。注释里的「故事 5」应为故事 39。
+- **官方**（leader 回源核过，`pinned-b11b274d`）：
+  - 每个 tick 判定时，命中 `rollingHits++`、漏掉 `rollingHits--`，夹在 0–5（`DrawableDrumRoll.cs:140-153`，`rolling_hits_for_engaged_colour = 5` 在 `:30`）；
+  - 颜色 = 在 `colourIdle = YellowDark` 与 `colourEngaged = YellowDarker` 之间按 `rollingHits / 5` 插值（`:70-71`、`:187-206`），色值 `#eeaa00` / `#cc6600`（`OsuColour.cs:332-333`）；淡变 100 ms；主体与头圆同时换；
+  - 鼓卷判定（命中或漏）后 `FadeOut(100)`（`:165-175`）。
+- **裁定**：照官方机制改，透明度近似删掉；色值用官方的两个 hex（写在 `osu.Game/*.cs` 里，可抄；黄色不受 SPEC §0 蓝系条款约束）。内置胶囊与导入皮肤走同一个颜色出处。
+- 这一项不依赖设置项，可以先于 32c 单独做；与 18e（导入皮肤的头圆，D241）同改 `TaikoPlayfieldRenderer.ts`，两者串行。
+- **验收**：钩子读鼓卷当前颜色——连续命中 5 个 tick 后为 `#cc6600`，再漏 1 个回退五分之一；判定后 100 ms 内淡出完。拔线（改回透明度机制）必须红。视觉循环三轮。关票时核销 D240。

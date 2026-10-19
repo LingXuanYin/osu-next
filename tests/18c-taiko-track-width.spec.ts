@@ -11,8 +11,11 @@
 //       A. `trackRightEdgePx`：渲染器摆放音符用的轨道右缘（钩子读数）；
 //       B. `barRightEdgePx`：轨道条图形**实际画出**的右缘（`Graphics.getLocalBounds().maxX`，真实 Pixi 几何，不是 A 的副本）；
 //       C. 新物件第一次可见时的 x：暂停态 seek 二分「物件第一次在场」的时刻（分辨率 1 ms），读此刻容器的真实 `position.x`；它要落在**页面读到的画布宽**上，不拿钩子的 A 当期望（否则循环论证）。
-//   * C 的容差同 22h-2：`W − v·(1 + SEEK_TOL_MS) − ε ≤ x ≤ W + ε`，`v` 是该物件自己的屏上速度（由 t* 与 t*+40 两次读数量出），ε = 0.05 px。
+//   * C 的容差同 22h-2：`W + margin − v·(1 + SEEK_TOL_MS) − ε ≤ x ≤ W + margin + ε`，`v` 是该物件自己的屏上速度（由 t* 与 t*+40 两次读数量出），ε = 0.05 px。
 //     物件选夹具里的慢物件（SV 0.5，走得最慢，`v` 最小，容差最紧）；旧实现在这里 x = 800，偏离画布宽几百 px，远大于容差。
+//     **18d（D225）的改写**：原 `W − v(1+tol) − ε ≤ x ≤ W + ε`（第一次在场时中心恰在画布右缘）→ 新 `… W + margin …`，`margin = barHeight/2`（官方保守包围盒 `Inflate(100)` 的 100 局部单位，
+//     `ScrollingHitObjectContainer.cs:208-235`；本文件手写的 `officialBarHeight` 算 barHeight）。理由：官方让物件在中心离右缘还有一个余量时就已在场、从画外滑进来，不是在右缘整块出现。
+//     18c 要证的性质（物件的进场位置跟着**画布宽**，而不是写死 800）原样保留：期望值仍由页面读到的 `canvasWidth` 加一个与画布高相关的余量算出，容差一个字没放宽；旧实现的 800 仍然红。
 //
 //   * D. 判定线 `hitTargetX`（裁定第 3 条，18c 并入）：官方判定线在 playfield 局部单位 256 处（`TaikoPlayfield.cs:32,95` 鼓面 180 + `:57-58,138` 物件容器左缘 200/2 − 24 = 76），
 //     一个局部单位 = barHeight / 200 像素。期望值由本文件独立算：用页面读到的画布宽高，按官方 `TaikoPlayfieldAdjustmentContainer.cs:32-56` 的宽高比夹紧与 1/3 封顶算 barHeight，再乘 256/200，
@@ -41,12 +44,22 @@ const HIT_TARGET_TOL_PX = 0.5
 
 /** 官方判定线 x（画布像素）：`TaikoPlayfieldAdjustmentContainer.cs:36-56` 的相对高度（宽高比夹紧、1/3 封顶）× 画布高 = barHeight，再 × 256/200（`TaikoPlayfield.cs:32,95,57-58,138`）。 */
 function officialHitTargetX(canvasWidth: number, canvasHeight: number): number {
+  return (officialBarHeight(canvasWidth, canvasHeight) * 256) / 200
+}
+
+/** `TaikoPlayfieldAdjustmentContainer.cs:36-56`：相对高度（宽高比夹紧、封顶 1/3）× 画布高 = barHeight（= 200 个局部单位）。 */
+function officialBarHeight(canvasWidth: number, canvasHeight: number): number {
   let relativeHeight = 200 / 768
   const aspect = canvasWidth / canvasHeight
   if (aspect > 16 / 9) relativeHeight *= aspect / (16 / 9)
   else if (aspect < 5 / 4) relativeHeight *= aspect / (5 / 4)
   relativeHeight = Math.min(relativeHeight, 1 / 3)
-  return ((canvasHeight * relativeHeight) * 256) / 200
+  return canvasHeight * relativeHeight
+}
+
+/** 官方保守包围盒 `Inflate(100)`（`ScrollingHitObjectContainer.cs:208`）的 100 局部单位；1 局部单位 = barHeight/200 px，所以是 barHeight/2（18d，D225）。 */
+function officialEntryMarginPx(canvasWidth: number, canvasHeight: number): number {
+  return officialBarHeight(canvasWidth, canvasHeight) / 2
 }
 
 interface Edges {
@@ -86,12 +99,13 @@ function expectHitTargetOfficial(e: Edges, label: string): void {
   expect(Math.abs(e.hitTargetX - want), `${label}：D 判定线 hitTargetX=${e.hitTargetX}，官方（barHeight × 256/200，画布 ${e.stageWidth}×${e.stageHeight}）应为 ${want.toFixed(3)}（容差 ${HIT_TARGET_TOL_PX} px）`).toBeLessThanOrEqual(HIT_TARGET_TOL_PX)
 }
 
-/** C：慢物件第一次在场时的 x 落在画布右缘（页面读到的 `canvasWidth`）上。返回读数，供留档。 */
-async function checkFirstVisibleAtEdge(page: Page, canvasWidth: number, label: string, bad: string[]): Promise<Record<string, unknown>> {
+/** C：慢物件第一次在场时的 x 落在画布右缘（页面读到的 `canvasWidth`）之外一个出场余量处（18d 之前：落在右缘上）。返回读数，供留档。 */
+async function checkFirstVisibleAtEdge(page: Page, canvasWidth: number, canvasHeight: number, label: string, bad: string[]): Promise<Record<string, unknown>> {
+  const margin = officialEntryMarginPx(canvasWidth, canvasHeight)
   const c = TAIKO22H
   // 慢物件（SV 0.5，滚动速度是基准物件的 1/4，见 22h-2 的夹具）：S − timeRange/0.25 处进场（16:9 时约 2.2 s，4:3 时约 8.3 s），lo = 0 不在场，hi = S − 500 在场。
   const f: FirstVisible = await findFirstVisible(page, c.slowMs, 0, c.slowMs - 500)
-  const rec: Record<string, unknown> = { label, canvasWidth, objectMs: c.slowMs, firstVisibleMs: f.tMs, note: f.note, probes: f.probes, atFirst: f.atFirst, later: f.later }
+  const rec: Record<string, unknown> = { label, canvasWidth, marginPx: margin, objectMs: c.slowMs, firstVisibleMs: f.tMs, note: f.note, probes: f.probes, atFirst: f.atFirst, later: f.later }
   if (f.tMs === null || !f.atFirst || !f.later || f.atFirst.x === null || f.later.x === null) {
     bad.push(`${label}：二分前提不成立：${f.note}`)
     return rec
@@ -102,10 +116,11 @@ async function checkFirstVisibleAtEdge(page: Page, canvasWidth: number, label: s
     bad.push(`${label}：物件没有向左走（v=${v}）`)
     return rec
   }
-  const lower = canvasWidth - v * (1 + SEEK_TOL_MS) - EPS_PX
-  const upper = canvasWidth + EPS_PX
+  const want = canvasWidth + margin
+  const lower = want - v * (1 + SEEK_TOL_MS) - EPS_PX
+  const upper = want + EPS_PX
   if (!(f.atFirst.x >= lower && f.atFirst.x <= upper)) {
-    bad.push(`${label}：C 慢物件第一次出现（t=${f.tMs} ms）时 x=${f.atFirst.x.toFixed(3)}，应在画布右缘 ${canvasWidth} 上（允许 [${lower.toFixed(3)}, ${upper.toFixed(3)}]）；偏离 ${(canvasWidth - f.atFirst.x).toFixed(1)} px（正 = 在轨道中段）`)
+    bad.push(`${label}：C 慢物件第一次出现（t=${f.tMs} ms）时 x=${f.atFirst.x.toFixed(3)}，应在画布右缘之外一个余量 ${want}（画布宽 ${canvasWidth} + barHeight/2 ${margin}；允许 [${lower.toFixed(3)}, ${upper.toFixed(3)}]）；偏离 ${(want - f.atFirst.x).toFixed(1)} px（正 = 比出场边缘更靠里）`)
   }
   return rec
 }
@@ -141,7 +156,7 @@ VIEWPORTS.forEach((vp, idx) => {
     expect.soft(edges.canvasWidth, 'Pixi canvas 元素应存在').not.toBeNull()
     if (edges.canvasWidth !== null) expect.soft(Math.abs(edges.canvasWidth - edges.stageWidth), `canvas 元素宽 ${edges.canvasWidth} 应等于舞台 clientWidth ${edges.stageWidth}`).toBeLessThan(0.5)
 
-    rec.firstVisible = await checkFirstVisibleAtEdge(page, edges.stageWidth, `${vp.width}×${vp.height}`, bad)
+    rec.firstVisible = await checkFirstVisibleAtEdge(page, edges.stageWidth, edges.stageHeight, `${vp.width}×${vp.height}`, bad)
 
     testInfo.annotations.push({ type: '18c-readings', description: JSON.stringify(rec) })
     await saveJson(testInfo, `18c-readings-${vp.width}x${vp.height}.json`, rec)
@@ -187,7 +202,7 @@ test('18c：游玩中改变窗口大小，轨道右缘与轨道条右缘跟着�
 
   // 最后停在 4:3：时间范围比 16:9 短，物件仍应在新的右缘第一次出现。
   const last = await readEdges(page)
-  rec.firstVisibleAfterResize = await checkFirstVisibleAtEdge(page, last.stageWidth, '改到 4:3 之后', bad)
+  rec.firstVisibleAfterResize = await checkFirstVisibleAtEdge(page, last.stageWidth, last.stageHeight, '改到 4:3 之后', bad)
 
   testInfo.annotations.push({ type: '18c-readings', description: JSON.stringify(rec) })
   await saveJson(testInfo, '18c-readings-resize.json', rec)

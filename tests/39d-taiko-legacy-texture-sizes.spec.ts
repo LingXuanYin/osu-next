@@ -588,19 +588,20 @@ test('taiko 鼓连打 rollbody：官方无裁切上限（Infinity），超过圆
   // trackTime === obj.time ⇒ startX === hitTargetX、endX = hitTargetX + (end-time)*scroll*…
   // 本夹具 300 osu-px、SliderMultiplier=1.4、tickRate=1：duration 由 `computeDrumRollTiming` 定。
   //
-  // ⚠️ 采样几何（2026-10-01 云端首跑修正；原断言在此必红，且经截图像素取证确认**不是**产品缺陷）：
-  // **纵向中心行**：长条 sprite `anchor.set(0, 0.5)`，容器放在 `barTop + barHeight/2 - height/2`
-  // （`TaikoPlayfieldRenderer.ts:600-602`）⇒ 它的**中心行**是 `barTop + barHeight/2 - height/2`，
-  // 本夹具非 strong ⇒ `height = barHeight*0.5` ⇒ 中心行 = `barTop + barHeight*0.25`。
-  // 原代码用的 `barTop + barHeight/2` 是**判定栏中心**，而长条是贴着栏中心**居中**的——对非 strong
-  // 长条那正好是它的**下边缘**（实测截图：长条占 y203–295，中心 y≈249；而 `barTop+barHeight/2`=296
-  // 落在其下方的深色轨道上，故原断言量到 `45,17,33`）。
-  // **横向**：盒子宽 = `endX-startX`，本帧 trackTime==obj.time ⇒ 盒子刚展开、仅约 128px 宽（不是整条
-  // 谱面的长度），贴图是**整张 250×250 拉伸进盒子**；原代码取 `rollLeftX+2` 落在左边缘抗锯齿斜坡上。
-  // 改为沿中心行**扫描游程**：框色与内芯色各扫一条最长游程，两条都存在即证明"边框/内芯两级结构都在"；
+  // 采样几何：
+  // **纵向中心行（18d / D224 改写）**——原值 `barTop + barHeight/2 - height/2`（= `barTop + barHeight*0.25`）→ 新值
+  // `barTop + barHeight/2`（轨道中线）。理由：那个原值当年（2026-10-01 云端首跑）是照着产品**当时的画法**量出来的：
+  // 渲染器把鼓卷容器放在 `barTop + barHeight/2 - height/2`、精灵锚点又是 `0.5`，竖直方向扣了两次，长条中心因此高出轨道中线
+  // `height/2`（实测截图：长条占 y203–295，中心 y≈249，而中线 y=296 落在其下方的深色轨道上，量到 `45,17,33`）。
+  // 当年的注释据此把"中心行不是中线"判成"不是产品缺陷"，让断言迁就了画错的位置；官方（`DrawableTaikoHitObject.cs:129,138-139`
+  // 的 `OriginPosition` / `Anchor = CentreLeft`）里鼓卷与同时刻的打击音符同一条中线，所以那是产品缺陷（D224），18d 已修
+  // （`TaikoPlayfieldRenderer.renderDrumRoll` 的容器 y = `barTop + barHeight/2`）。本断言改回量轨道中线这一行：
+  // 对修后的画法它是长条的真中心行；对修前的画法它正好是长条的下边缘，扫不到两级结构而红——拿它当 D224 的像素级回归，不是迁就。
+  // **横向**：本帧 trackTime==obj.time ⇒ 长条左端在判定线上；导入皮肤的主体拉满 `[头心, 尾心]`（官方 `LegacyDrumRoll` 的
+  // `body` 不向左伸出半径），贴图是**整张 250×250 拉伸进主体**；原代码取 `rollLeftX+2` 落在左边缘抗锯齿斜坡上。
+  // 沿中心行**扫描游程**：框色与内芯色各扫一条最长游程，两条都存在即证明"边框/内芯两级结构都在"；
   // 再断言框色游程左端贴近判定线。通道领先判据与阈值 40 **原样保留，未放松**。
-  const rollHeightPx = layout.barHeight * 0.5 // 非 strong 长条高度（`:603`，夹具未声明 strong）
-  const rollCentreY = Math.round(box.top + layout.barTop + layout.barHeight / 2 - rollHeightPx / 2)
+  const rollCentreY = Math.round(box.top + layout.barTop + layout.barHeight / 2)
   const rollLeftX = Math.round(box.left + layout.hitTargetX)
   const scanXStart = Math.max(0, rollLeftX - 4)
   const scanXEnd = Math.min(decoded.width - 1, rollLeftX + 600)

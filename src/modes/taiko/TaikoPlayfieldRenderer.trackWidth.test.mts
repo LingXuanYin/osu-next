@@ -11,6 +11,10 @@
 // 没有 WebGL：所有断言读的是 Pixi 场景图的几何（容器 `position`、`Graphics.getLocalBounds()`），不读像素。像素与整条页面链路由 `tests/18c-taiko-track-width.spec.ts` 覆盖。
 //
 // 预测值纪律：期望由本文件自己的公式算（`officialTimeRangeMs` 从官方 `ComputeTimeRange` 手写，不 import `layout.ts`）。
+//
+// 18d（D225）：物件第一次在场的时刻不再是「中心到右缘」的 `S − timeRange`，而是官方保守包围盒 `Inflate(100)` 的出场余量
+// （`ScrollingHitObjectContainer.cs:208-235` + `OverlappingScrollAlgorithm.cs:21-27`）：物件中心离右缘还有 100 局部单位 = `barHeight/2` 像素时就已在场。
+// 下面三个进场用例随之改写，每处的「原值 → 新值」见各自注释。`officialBarHeight` / `officialHitTargetX` 同样是本文件手写的官方公式。
 
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -70,6 +74,31 @@ function officialTimeRangeMs(width: number, height: number): number {
   const aspect = Math.min(16 / 9, Math.max(5 / 4, width / height))
   const inLength = aspect * 480 - 160
   return ((inLength / 100) * 1000) / Math.fround(1.4)
+}
+
+/** 官方 `TaikoPlayfieldAdjustmentContainer.cs:36-56`：相对高度（宽高比夹紧、封顶 1/3）× 画布高 = barHeight（= 200 个局部单位）。 */
+function officialBarHeight(width: number, height: number): number {
+  let relativeHeight = 200 / 768
+  const aspect = width / height
+  if (aspect > 16 / 9) relativeHeight *= aspect / (16 / 9)
+  else if (aspect < 5 / 4) relativeHeight *= aspect / (5 / 4)
+  return height * Math.min(relativeHeight, 1 / 3)
+}
+
+/** 官方判定线 x = 256 个局部单位（`TaikoPlayfield.cs:32,95,57-58,138`），1 单位 = barHeight/200 px。 */
+function officialHitTargetX(width: number, height: number): number {
+  return (officialBarHeight(width, height) * 256) / 200
+}
+
+/** 出场余量（px）：保守包围盒 `Inflate(100)` 的 100 个局部单位 = barHeight/2。 */
+function officialEntryMarginPx(width: number, height: number): number {
+  return officialBarHeight(width, height) / 2
+}
+
+/** 同速物件第一次在场比物件时刻早多少 ms：`timeRange·(1 + 余量/轨道宽)`，轨道宽 = 画布宽 − 判定线 x（`OverlappingScrollAlgorithm.cs:21-27`）。 */
+function officialAppearLeadMs(width: number, height: number): number {
+  const trackWidth = width - officialHitTargetX(width, height)
+  return officialTimeRangeMs(width, height) * (1 + officialEntryMarginPx(width, height) / trackWidth)
 }
 
 function hit(time: number, index: number, scrollPxPerMs: number): TaikoHitState {
@@ -158,20 +187,30 @@ for (const { width, height } of [
   { width: 1920, height: 1080 },
   { width: 640, height: 480 },
 ]) {
-  test(`18c：${width}×${height} 下，物件在进场边缘（x = 画布宽）出现，走到判定线（x = hitTargetX），中点在两者之间`, async (t) => {
+  test(`18c：${width}×${height} 下，物件在画布右缘之外一个出场余量处出现，走到右缘（x = 画布宽）、判定线（x = hitTargetX），中点在两者之间`, async (t) => {
     const { readHook } = installBrowserStubs(t)
     const renderer = await create(width, height)
     t.after(() => renderer.dispose())
     const timeRange = officialTimeRangeMs(width, height)
+    const lead = officialAppearLeadMs(width, height)
+    const margin = officialEntryMarginPx(width, height)
     const S = 20_000
     const ruleset = rulesetOf([hit(S, 0, 0.35)]) // 第一个物件 = 渲染器的基准速度，preempt = timeRange
 
-    renderer.render(ruleset, S - timeRange - 1)
-    assert.equal(xOf(readHook(), S), null, '进场前 1 ms：不在场')
+    // 原值：S − timeRange − 1 不在场、S − timeRange 在场且 x = 画布宽（物件中心到右缘的时刻）。
+    // 新值：不在场 / 在场的分界前移到 S − lead（官方 `LifetimeStart`），此刻 x = 画布宽 + 余量（画外）；
+    // 理由：官方出场看保守包围盒的外沿，不是物件中心（D225）。「走到右缘时 x = 画布宽」那条原样保留在下面（物件此时已在场）。
+    renderer.render(ruleset, S - lead - 1)
+    assert.equal(xOf(readHook(), S), null, '出场前 1 ms：不在场')
+
+    renderer.render(ruleset, S - lead)
+    const atAppear = readHook()
+    assert.ok(Math.abs(xOf(atAppear, S)! - (width + margin)) < 1e-6, `刚出场：x=${xOf(atAppear, S)}，应在画布右缘之外一个余量 ${width + margin}`)
+    assert.ok(xOf(atAppear, S)! > width, '刚出场时物件整个在画布之外（x > 画布宽）')
 
     renderer.render(ruleset, S - timeRange)
     const atEntry = readHook()
-    assert.ok(Math.abs(xOf(atEntry, S)! - width) < 1e-6, `刚进场：x=${xOf(atEntry, S)}，应在画布右缘 ${width}`)
+    assert.ok(Math.abs(xOf(atEntry, S)! - width) < 1e-6, `走到右缘：x=${xOf(atEntry, S)}，应在画布右缘 ${width}，且此时早已在场`)
 
     renderer.render(ruleset, S - timeRange / 2)
     const mid = readHook()
@@ -183,7 +222,7 @@ for (const { width, height } of [
   })
 }
 
-test('18c：resize 之后音符的进场位置跟着新宽度（同一个渲染器实例，先 1280 后 1920 再 640）', async (t) => {
+test('18c：resize 之后音符的出场位置与右缘位置跟着新宽度（同一个渲染器实例，先 1280 后 1920 再 640）', async (t) => {
   const { readHook } = installBrowserStubs(t)
   const renderer = await create(1280, 720)
   t.after(() => renderer.dispose())
@@ -195,13 +234,19 @@ test('18c：resize 之后音符的进场位置跟着新宽度（同一个渲染�
     { width: 640, height: 360 },
   ]) {
     renderer.resize(width, height)
+    // 原值：S − timeRange 时「刚进场」x = 画布宽。新值：该时刻物件已在场（x 仍恰为画布宽，断言原样保留，改称「走到右缘」），
+    // 另加 S − lead（官方出场时刻）时 x = 画布宽 + 余量；理由同上（D225）。
     renderer.render(ruleset, S - officialTimeRangeMs(width, height))
     const x = xOf(readHook(), S)
-    assert.ok(x !== null && Math.abs(x - width) < 1e-6, `resize(${width}, ${height}) 后，刚进场的物件 x=${x}，应在 ${width}`)
+    assert.ok(x !== null && Math.abs(x - width) < 1e-6, `resize(${width}, ${height}) 后，走到右缘的物件 x=${x}，应在 ${width}`)
+    renderer.render(ruleset, S - officialAppearLeadMs(width, height))
+    const xAppear = xOf(readHook(), S)
+    const want = width + officialEntryMarginPx(width, height)
+    assert.ok(xAppear !== null && Math.abs(xAppear - want) < 1e-6, `resize(${width}, ${height}) 后，刚出场的物件 x=${xAppear}，应在 ${want}`)
   }
 })
 
-test('18c：慢物件（SV 0.5）按自己的 preempt（2×timeRange）在同一个进场边缘出现——与 D207 的 preempt 公式同一套几何', async (t) => {
+test('18c：慢物件（SV 0.5）按自己的滚速出场：提前量 = 2×timeRange×(1 + 余量/轨道宽)，出场时与同速物件在画布外同样的余量处——D207 的 preempt 公式 + D225 的出场余量', async (t) => {
   const { readHook } = installBrowserStubs(t)
   const width = 1920
   const height = 1080
@@ -210,9 +255,20 @@ test('18c：慢物件（SV 0.5）按自己的 preempt（2×timeRange）在同一
   const timeRange = officialTimeRangeMs(width, height)
   // 第一个物件（SV 1）决定基准速度；第二个（SV 0.5）慢一倍，走完轨道要 2×timeRange。
   const ruleset = rulesetOf([hit(1000, 0, 0.35), hit(30_000, 1, 0.175)])
+  // 原值：S − 2·timeRange 时「刚进场」x = 画布宽。新值：该时刻慢物件已在场、x 仍恰为画布宽（原样保留，改称走到右缘）；出场时刻前移到
+  // S − 2·timeRange·(1 + 比例)，x = 画布宽 + 余量——余量按像素固定，不随 SV 变。理由：D225。
   renderer.render(ruleset, 30_000 - 2 * timeRange)
   const x = xOf(readHook(), 30_000)
-  assert.ok(x !== null && Math.abs(x - width) < 1e-6, `慢物件刚进场 x=${x}，应在 ${width}`)
+  assert.ok(x !== null && Math.abs(x - width) < 1e-6, `慢物件走到右缘 x=${x}，应在 ${width}`)
+
+  const trackWidth = width - officialHitTargetX(width, height)
+  const margin = officialEntryMarginPx(width, height)
+  const slowLead = 2 * timeRange * (1 + margin / trackWidth)
+  renderer.render(ruleset, 30_000 - slowLead - 1)
+  assert.equal(xOf(readHook(), 30_000), null, '慢物件出场前 1 ms：不在场')
+  renderer.render(ruleset, 30_000 - slowLead)
+  const xAppear = xOf(readHook(), 30_000)
+  assert.ok(xAppear !== null && Math.abs(xAppear - (width + margin)) < 1e-6, `慢物件刚出场 x=${xAppear}，应在 ${width + margin}`)
 })
 
 // ---------------------------------------------------------------------------------------------------------------------------------

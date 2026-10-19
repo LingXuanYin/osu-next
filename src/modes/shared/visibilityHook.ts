@@ -10,6 +10,29 @@ import type { RulesetId } from '../../beatmap/types.ts'
 import type { CoverSnapshot } from './coverMask.ts'
 import type { FlashlightSnapshot } from './flashlightField.ts'
 
+/** 画布像素里的矩形（读自 Pixi 世界包围盒）。 */
+export interface DrumRollPixelRect {
+  readonly left: number
+  readonly right: number
+  readonly top: number
+  readonly bottom: number
+}
+
+/**
+ * taiko 鼓卷的几何读数（18d，只有 taiko 的 `drumroll` 物件带）：真实 Pixi 状态，不是公式副本。
+ * `capsule` = 内置胶囊（九宫格）；`legacy` = 导入皮肤（`taiko-roll-middle` 拉满，可选 `taiko-roll-end` 尾盖）。
+ */
+export interface DrumRollReading {
+  readonly style: 'capsule' | 'legacy'
+  /** 当前显示的主体精灵的世界包围盒。 */
+  readonly body: DrumRollPixelRect
+  /** 胶囊两端半圆的屏上半径（九宫格左右切片宽 × 缩放）；`legacy` 时为 null。 */
+  readonly capRadiusLeft: number | null
+  readonly capRadiusRight: number | null
+  /** 尾盖的世界包围盒；没有尾盖（内置胶囊，或导入皮肤缺 `taiko-roll-end`）时为 null。 */
+  readonly tail: DrumRollPixelRect | null
+}
+
 export interface VisibilityObjectReading {
   /** osu!：`circle` / `sliderHead` / `slider` / `spinner`；taiko：`hit` / `drumroll` / `swell`；catch：`fruit` 等；mania：`tap` / `hold`。 */
   readonly kind: string
@@ -30,6 +53,8 @@ export interface VisibilityObjectReading {
   readonly tickAlphas?: readonly number[]
   /** mania：列号。 */
   readonly column?: number
+  /** taiko 鼓卷：主体 / 端头 / 尾盖的真实几何（18d）。 */
+  readonly drumRoll?: DrumRollReading
 }
 
 export interface VisibilitySnapshot {

@@ -1,0 +1,214 @@
+// 18d 的 taiko 渲染器单测共用件（只给 `TaikoPlayfieldRenderer.drumRoll.test.mts` 与 `TaikoPlayfieldRenderer.entry.test.mts` 用，
+// 不是产品代码、不含任何被测常量）。真实的 `TaikoPlayfieldRenderer`（`create()` → 构造函数、`resize()`、`render()`、钩子 `__owVisibility`）在 Node 里跑，
+// 三处桩（同 `TaikoPlayfieldRenderer.trackWidth.test.mts`）：
+//   1. `globalThis.Image` / `HTMLImageElement`：皮肤纹理桥 `decodeImage` 要 `new Image()`。这里的桩比 trackWidth 那份多做一件事——
+//      **按 data URI 读出真实的图像尺寸**（SVG 读 `width/height` 属性，PNG 读 IHDR），所以内置胶囊在这里与浏览器里一样是 576×288，
+//      导入皮肤的尾盖贴图可以指定任意长宽比。
+//   2. `globalThis.window = {}`：钩子装到这个对象上。
+//   2b. `globalThis.indexedDB`：`applyImportedSkin` / `clearImportedSkin`（`currentSkin.ts`）会顺手写生产 IndexedDB store，
+//       Node 里没有这个全局时 `getDB()` **同步**抛 ReferenceError，连它们自己的 try/catch 都进不去。这里装一个一调就失败的假实现：
+//       两条路径都只为「刷新后仍生效」持久化，失败本来就是可以接受的（同上注释），内存里的皮肤状态已经生效。
+//   3. `render()` 的 ruleset 只读 `objectStates`，用最小的状态数组代替真实的 `TaikoRuleset`。
+// 没有 WebGL：断言读的是 Pixi 场景图的几何（容器 `position`、精灵的 `getBounds()`、九宫格切片宽 × 缩放），不读像素；像素由
+// `tests/18d-taiko-drumroll-entry.spec.ts` 覆盖。
+//
+// **预期值纪律**：下面的 `official*` 全是从官方源码手写的公式（出处写在各自注释里），不 import `layout.ts` 或 `taikoPreempt.ts`。
+
+import type { TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { Container } from 'pixi.js'
+import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
+import type { TaikoDrumRollState, TaikoHitState, TaikoRuleset, TaikoSwellState } from './TaikoRuleset.ts'
+import type { VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import type { RendererOptions } from '../shared/visibilityWiring.ts'
+
+export type TaikoHook = VisibilitySnapshot & { readonly hitTargetX: number; readonly trackRightEdgePx: number; readonly barRightEdgePx: number }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 桩
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** data URI → 图像像素尺寸。认不出的类型回 64×64。 */
+function imageSizeOfDataUri(url: string): { width: number; height: number } {
+  const comma = url.indexOf(',')
+  const head = url.slice(0, comma)
+  const bytes = Buffer.from(url.slice(comma + 1), 'base64')
+  if (head.includes('image/svg+xml')) {
+    const m = /<svg [^>]*width="(\d+)" height="(\d+)"/.exec(bytes.toString('latin1'))
+    if (m) return { width: Number(m[1]), height: Number(m[2]) }
+  }
+  if (head.includes('image/png') && bytes.length >= 24) return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+  return { width: 64, height: 64 }
+}
+
+/** 只有 PNG 头（签名 + IHDR）的最小「图片」：桩只读尺寸，从不解码。`LegacySkinLayer` 只把字节原样编成 data URI。 */
+export function pngOfSize(width: number, height: number): Uint8Array {
+  const out = Buffer.alloc(33)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(out, 0)
+  out.writeUInt32BE(13, 8)
+  out.write('IHDR', 12, 'latin1')
+  out.writeUInt32BE(width, 16)
+  out.writeUInt32BE(height, 20)
+  out[24] = 8 // bit depth
+  out[25] = 6 // colour type RGBA
+  return new Uint8Array(out)
+}
+
+class FakeImage {
+  width = 64
+  height = 64
+  naturalWidth = 64
+  naturalHeight = 64
+  complete = true
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  set src(url: string) {
+    const size = imageSizeOfDataUri(url)
+    this.width = this.naturalWidth = size.width
+    this.height = this.naturalHeight = size.height
+    queueMicrotask(() => this.onload?.())
+  }
+}
+
+type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown; indexedDB?: unknown }
+
+/** 一调就失败的 IndexedDB：`open()` 返回的请求在下一个微任务触发 `onerror`，`idb-keyval` 的 `promisifyRequest` 据此 reject，调用方的 `.catch` 吞掉
+ *  （与真实浏览器里「隐私模式 / 配额满」的失败形状一致）。 */
+const failingIndexedDb = {
+  open(): { error: Error; result: undefined; onerror: (() => void) | null; onsuccess: (() => void) | null; onupgradeneeded: (() => void) | null } {
+    const request = { error: new Error('taikoRendererTestKit: indexedDB is stubbed out (node --test)'), result: undefined, onerror: null as (() => void) | null, onsuccess: null as (() => void) | null, onupgradeneeded: null as (() => void) | null }
+    queueMicrotask(() => request.onerror?.())
+    return request
+  },
+}
+
+/** 装三处桩，`t.after` 里还原。 */
+export function installBrowserStubs(t: TestContext): { readHook: () => TaikoHook; onCleanup: (fn: () => void) => void } {
+  const g = globalThis as StubbedGlobals
+  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, indexedDB: g.indexedDB }
+  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, indexedDB: 'indexedDB' in g }
+  const fakeWindow: { __owVisibility?: () => TaikoHook } = {}
+  g.Image = FakeImage
+  g.HTMLImageElement = FakeImage
+  g.window = fakeWindow
+  g.indexedDB = failingIndexedDb
+  // `onCleanup` 登记的清理在桩还装着时先跑（`clearImportedSkin` 要用 `indexedDB` 桩），再还原全局。
+  const cleanups: (() => void)[] = []
+  t.after(() => {
+    for (const fn of cleanups.reverse()) fn()
+    for (const k of ['Image', 'HTMLImageElement', 'window', 'indexedDB'] as const) {
+      if (had[k]) g[k] = saved[k]
+      else delete g[k]
+    }
+  })
+  return {
+    readHook: () => {
+      const fn = fakeWindow.__owVisibility
+      assert.ok(fn, '渲染器应当已经把 __owVisibility 装到 window 上')
+      return fn()
+    },
+    onCleanup: (fn) => {
+      cleanups.push(fn)
+    },
+  }
+}
+
+export async function createRenderer(width: number, height: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {
+  return TaikoPlayfieldRenderer.create(new Container(), width, height, options)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 官方公式（手写，`pinned-b11b274d`）
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** `TaikoPlayfieldAdjustmentContainer.ComputeTimeRange`（:62-90）。`VELOCITY_MULTIPLIER` 是官方 `float 1.4f`，与 double 相除时提升成 1.39999997615814…，取 `Math.fround(1.4)`。 */
+export function officialTimeRangeMs(width: number, height: number): number {
+  const aspect = Math.min(16 / 9, Math.max(5 / 4, width / height))
+  const inLength = aspect * 480 - 160
+  return ((inLength / 100) * 1000) / Math.fround(1.4)
+}
+
+/** `TaikoPlayfieldAdjustmentContainer.cs:36-56`：相对高度（宽高比夹紧、封顶 1/3）× 画布高 = barHeight（= 200 个局部单位）。 */
+export function officialBarHeight(width: number, height: number): number {
+  let relativeHeight = 200 / 768
+  const aspect = width / height
+  if (aspect > 16 / 9) relativeHeight *= aspect / (16 / 9)
+  else if (aspect < 5 / 4) relativeHeight *= aspect / (5 / 4)
+  return height * Math.min(relativeHeight, 1 / 3)
+}
+
+/** `TaikoPlayfieldAdjustmentContainer` 构造函数 `Y = 135f / 480f`（相对父级高）。 */
+export function officialBarTop(height: number): number {
+  return (height * 135) / 480
+}
+
+/** 轨道中线 y = playfield 中线（`DrawableTaikoHitObject` 的 `Anchor = CentreLeft`，playfield 高 200 单位，中线在 100）。 */
+export function officialLaneCentreY(width: number, height: number): number {
+  return officialBarTop(height) + officialBarHeight(width, height) / 2
+}
+
+/** 判定线 x = 256 个局部单位（`TaikoPlayfield.cs:32,95,57-58,138`），1 单位 = barHeight/200 px。 */
+export function officialHitTargetX(width: number, height: number): number {
+  return (officialBarHeight(width, height) * 256) / 200
+}
+
+/** 出场余量（px）：保守包围盒 `Inflate(100)` 的 100 个局部单位（`ScrollingHitObjectContainer.cs:208`）= barHeight/2。 */
+export function officialEntryMarginPx(width: number, height: number): number {
+  return officialBarHeight(width, height) / 2
+}
+
+/** 屏上滚速（px/ms）：与基准同速的物件在 `timeRange` 内走完轨道（画布宽 − 判定线 x）。 */
+export function officialPxPerMs(width: number, height: number): number {
+  return (width - officialHitTargetX(width, height)) / officialTimeRangeMs(width, height)
+}
+
+/** 速度为基准的 `ratio` 倍的物件，第一次在场比物件时刻早多少 ms：`timeRange/ratio · (1 + 余量/轨道宽)`（`OverlappingScrollAlgorithm.cs:21-27`）。 */
+export function officialAppearLeadMs(width: number, height: number, ratio = 1): number {
+  const trackWidth = width - officialHitTargetX(width, height)
+  return (officialTimeRangeMs(width, height) / ratio) * (1 + officialEntryMarginPx(width, height) / trackWidth)
+}
+
+/** HD 淡出起点比物件时刻早多少 ms：`preempt = timeRange / multiplier`（`TaikoModHidden.cs:51-52`）。 */
+export function officialPreemptMs(width: number, height: number, ratio = 1): number {
+  return officialTimeRangeMs(width, height) / ratio
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 状态夹具
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+export function hitState(time: number, index: number, scrollPxPerMs: number, overrides: Partial<TaikoHitState> = {}): TaikoHitState {
+  return {
+    kind: 'hit',
+    index,
+    time,
+    hitType: 'centre',
+    isStrong: false,
+    scrollPxPerMs,
+    judged: false,
+    result: null,
+    strongJudged: false,
+    strongResult: null,
+    heldAction: null,
+    firstHitTimeMs: null,
+    samples: [],
+    ...overrides,
+  }
+}
+
+export function drumRollState(time: number, endTime: number, index: number, scrollPxPerMs: number, overrides: Partial<TaikoDrumRollState> = {}): TaikoDrumRollState {
+  return { kind: 'drumroll', index, time, endTime, isStrong: false, scrollPxPerMs, ticks: [], containerJudged: false, samples: [], ...overrides }
+}
+
+export function swellState(time: number, endTime: number, index: number, scrollPxPerMs: number): TaikoSwellState {
+  return { kind: 'swell', index, time, endTime, requiredHits: 10, scrollPxPerMs, hitsSoFar: 0, lastWasCentre: null, judged: false, result: null, pressLog: [], samples: [] }
+}
+
+export function rulesetOf(objects: readonly (TaikoHitState | TaikoDrumRollState | TaikoSwellState)[]): TaikoRuleset {
+  return { objectStates: objects } as unknown as TaikoRuleset
+}
+
+/** 钩子里按物件时刻取读数；不在场返回 null。 */
+export function readingOf(snap: TaikoHook, time: number): TaikoHook['objects'][number] | null {
+  return snap.objects.find((o) => o.time === time) ?? null
+}

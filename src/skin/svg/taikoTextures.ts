@@ -22,11 +22,15 @@ export function taikoKat(): string {
   return svgDataUri(NOTE_SIZE, NOTE_SIZE, body)
 }
 
-/** 连打（drum roll）主体：整条可拉伸的胶囊形，随 tint 染色，中段由渲染层沿长度重复/拉伸铺满。 */
+/**
+ * 连打（drum roll）主体：满幅胶囊（无彩色，随 tint 染色）。**不是整张拉伸的圆角矩形**：渲染层（`TaikoPlayfieldRenderer`）把它当
+ * 九宫格用——左右各 `h / 2` 宽的半圆端头按屏上半高等比缩放、不随长度变形，中段拉伸铺满（D224）。所以圆角半径必须恰为半高、
+ * 图形必须顶满整张图（不留透明边），切片边界才落在半圆与中段的交界上。宽取 `2h`，只为让左右两个半圆之间留出一段中段。
+ */
 export function taikoRollBody(): string {
-  const w = 128
   const h = 96
-  const body = roundedRect(2, 2, w - 4, h - 4, h / 2 - 2, { fill: TINT_BASE[2], fillOpacity: 0.9 })
+  const w = 2 * h
+  const body = roundedRect(0, 0, w, h, h / 2, { fill: TINT_BASE[2], fillOpacity: 0.9 })
   return svgDataUri(w, h, body)
 }
 

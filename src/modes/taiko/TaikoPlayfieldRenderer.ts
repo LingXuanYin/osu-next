@@ -29,7 +29,7 @@
 //      `InputCapture.ts`/`modes/catch/input.ts`/`modes/mania/input.ts` 共用同一份公式，
 //      不再是"用上一帧 `trackTimeMs` 近似"的至多一帧抖动。
 
-import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
+import { Container, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
@@ -51,16 +51,18 @@ import type { TaikoSingleTapGate, TaikoGateAction } from '../../mods/taikoSingle
  *      第二击还没打时，官方已经把"下一个物件"推进到后面那个普通音符（锁键恢复），本仓现在同样如此。
  *   2. **Alive 与否**：官方只看"已经滚入 playfield"的物件，不是谱面剩余的全部物件。本仓没有
  *      `AliveObjects` 概念，但渲染器算物件"出现"时刻的公式已经有了（见 `renderHit` 里
- *      `appearAt = obj.time - taikoObjectPreemptMs(…)`，三处 `render*` 与本函数共用同一条公式；22h-2 之前是
- *      `obj.time - timeRangeMs`，见 D207）——
+ *      `appearAt = obj.time - taikoObjectAppearLeadMs(…)`，三处 `render*` 与本函数共用同一条公式；22h-2 之前是
+ *      `obj.time - timeRangeMs`（D207），18d（D225）起再加官方保守包围盒的 100 单位出场余量——官方的 `AliveObjects`
+ *      就是按含余量的 `LifetimeStart` 判的，不是按 HD 的淡出起点 `S − preempt`）——
  *      直接复用它当"是否已存活"的判据：`trackTimeMs < obj.time - preempt_i` 时视为还没滚入，
  *      按官方语义此时 `AliveObjects` 里没有它，`FirstOrDefault` 落空 ⇒ 直接放行任意键的通道不成立，
  *      落回下面的同键/换键锁判断——修的正是"谱面中段出现空档时官方仍锁键、本仓误放行"那条偏差。
  *      物件按 `time` 升序排列（`objectStates` 既有不变量），第一个未判定物件不存活时，后面的
  *      物件同样不存活，直接返回 `false` 是安全的。
  */
-export function nextUnjudgedIsStrongNonDrumRoll(objects: readonly TaikoObjectState[], trackTimeMs: number, timeRangeMs: number): boolean {
+export function nextUnjudgedIsStrongNonDrumRoll(objects: readonly TaikoObjectState[], trackTimeMs: number, timeRangeMs: number, entryRatio: number): boolean {
   // 22h-2（D207）：存活起点与渲染器的出现时刻同一条公式（每个物件按自己的滚动速度算 preempt）；基准同渲染器：第一个物件的滚动速度。
+  // 18d（D225）：`entryRatio` = 出场余量 / 轨道宽（`taikoEntryMarginPx(barHeight) / (画布宽 − hitTargetX)`），与渲染器同一个量。
   const baseScrollPxPerMs = objects[0] ? objects[0].scrollPxPerMs : 1
   for (const obj of objects) {
     // `Result?.HasResult`：hit 用主判定 `judged`（不看 `strongJudged`），drumroll 用
@@ -68,7 +70,7 @@ export function nextUnjudgedIsStrongNonDrumRoll(objects: readonly TaikoObjectSta
     // 是刻意的，官方这里没有"强音符第二击"这层区分。
     const resolved = obj.kind === 'hit' ? obj.judged : obj.kind === 'drumroll' ? obj.containerJudged : obj.judged
     if (resolved) continue
-    if (trackTimeMs < obj.time - taikoObjectPreemptMs(timeRangeMs, baseScrollPxPerMs, obj.scrollPxPerMs)) return false
+    if (trackTimeMs < obj.time - taikoObjectAppearLeadMs(timeRangeMs, baseScrollPxPerMs, obj.scrollPxPerMs, entryRatio)) return false
     return obj.kind === 'hit' && obj.isStrong
   }
   return false
@@ -80,12 +82,9 @@ import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { flashlightShapeOf, flashlightSmoothness, taikoHdAlphaForObject, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
 import { FlashlightField } from '../shared/flashlightField.ts'
 import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
-import { installVisibilityHook, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import { installVisibilityHook, type DrumRollPixelRect, type DrumRollReading, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
-import { taikoObjectPreemptMs } from './taikoPreempt.ts'
-
-/** FL 的单位换算：官方 `TaikoPlayfield.BASE_HEIGHT = 200`（`layout.ts` 的同名常量），FL 的 200 个单位对应 `barHeight` 像素（报告 §2.2）。 */
-const TAIKO_PLAYFIELD_BASE_HEIGHT = 200
+import { TAIKO_PLAYFIELD_BASE_HEIGHT, taikoEntryMarginPx, taikoObjectAppearLeadMs, taikoObjectPreemptMs } from './taikoPreempt.ts'
 
 /** `TaikoStrongableHitObject.STRONG_SCALE`——大音符比普通音符放大这个倍率，官方源码字面常量。 */
 const STRONG_SCALE = 1 / 0.65
@@ -119,9 +118,52 @@ interface HitVisual {
   readonly overlaySprite: Sprite
 }
 
+/**
+ * 鼓卷的可视对象（18d）。容器原点 = 头部圆心（物件时刻的位置、轨道中线）；三个子对象互斥地显示：
+ *   - 内置皮肤：`capsule`（九宫格，两端半圆按屏上半高、中段拉伸；官方 `ArgonElongatedCirclePiece` 的胶囊）；
+ *   - 导入皮肤（`taiko-roll-middle` 存在，对应官方 `TaikoLegacySkinTransformer.cs:115-117` 的门）：`legacyBody` 拉满
+ *     `[0, L]`，`legacyTail` 是可选的 `taiko-roll-end` 尾盖（缺图时官方的 `tailCircle` 是空纹理，什么也不画，本仓同样隐藏）。
+ * 三者的 alpha 都挂在 `container` 上（亮暗过渡与淡出一处写）。
+ */
 interface DrumRollVisual {
   readonly container: Container
-  readonly body: Sprite
+  readonly capsule: NineSliceSprite
+  readonly legacyBody: Sprite
+  readonly legacyTail: Sprite
+}
+
+/** 鼓卷的几何（画布像素）：`computeDrumRollShape` 的结果。 */
+export interface DrumRollShape {
+  /** 头部半圆圆心 x = 物件时刻的位置。 */
+  readonly headX: number
+  /** 头尾圆心距离，恒 ≥ 0。 */
+  readonly length: number
+  /** 半径 = 半高；与 `length` 无关（端头不随长度变形）。 */
+  readonly radius: number
+  /** 胶囊的左右缘与总宽（`length + 2·radius` = 官方主件宽 `Parent.DrawSize.X + DrawHeight`）。 */
+  readonly capsuleLeft: number
+  readonly capsuleRight: number
+  readonly capsuleWidth: number
+}
+
+/**
+ * 18d（D224）：鼓卷胶囊的几何。官方：`DrawableTaikoHitObject.cs:129` 的 `OriginPosition => (DrawHeight/2, DrawHeight/2)`、
+ * `DrawableDrumRoll.cs:182` 的 `Content.X = DrawHeight/2`、`ArgonElongatedCirclePiece.cs:30` 的 `Width = Parent.DrawSize.X + DrawHeight`
+ * 三者叠加后，胶囊 = `[X − H/2, X + L + H/2]`，头尾半圆的圆心恰为物件时刻 `X` 与结束时刻 `X + L`（逐行推导见交付报告 ①）。
+ * 竖直方向由容器 y（轨道中线）与精灵锚点 `0.5` 各出一半——**不再**额外减 `height/2`（D224 的双扣）。
+ */
+export function computeDrumRollShape(headX: number, tailX: number, height: number): DrumRollShape {
+  const radius = Math.max(0, height) / 2
+  const length = Math.max(0, tailX - headX)
+  return { headX, length, radius, capsuleLeft: headX - radius, capsuleRight: headX + length + radius, capsuleWidth: length + 2 * radius }
+}
+
+/** 导入皮肤尾盖（`LegacyDrumRoll.cs:49-56`：`FillMode.Fit`、`Anchor = CentreRight`、`Origin = CentreLeft`）的显示尺寸。
+ *  `Fit` 在 `L × H` 的父盒里保持贴图长宽比 `ar`：宽 = `min(L, H·ar)`，高 = 宽 / `ar`（`Drawable.cs:920-927`）。尾盖的左缘落在 `x = L`（结束时刻）。 */
+export function computeLegacyRollTailSize(length: number, height: number, textureAspect: number): { width: number; height: number } {
+  if (!(textureAspect > 0) || !Number.isFinite(textureAspect)) return { width: 0, height: 0 }
+  const width = Math.min(Math.max(0, length), height * textureAspect)
+  return { width, height: width / textureAspect }
 }
 
 interface SwellVisual {
@@ -186,6 +228,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly optionalTextures: Map<string, Texture | null>
   private readonly drumRollPool: DrumRollVisual[] = []
   private readonly drumRollAssigned = new Map<number, DrumRollVisual>()
+  /** 18d：鼓卷是否走导入皮肤的 legacy 形态（`taiko-roll-middle` 存在）。皮肤在构造时就已定，游玩中不会换（换皮肤会让同步取纹理抛错，既有约束）。
+   *  官方对应：`TaikoLegacySkinTransformer.cs:115-117`，`taiko-roll-middle` 存在才返回 `LegacyDrumRoll`，否则回落默认实现。 */
+  private readonly legacyRoll: boolean
+  /** 尾盖贴图（`taiko-roll-end`）；只在 `legacyRoll` 为真且皮肤带这张图时非空。缺图时官方的 `tailCircle` 是空纹理，什么也不画。 */
+  private readonly rollEndTexture: Texture | null
   private readonly swellPool: SwellVisual[] = []
   private readonly swellAssigned = new Map<number, SwellVisual>()
   private readonly floatingTextPool: FloatingTextVisual[] = []
@@ -236,6 +283,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.layout = computeTaikoLayout(initialWidth, initialHeight)
     this.optionalTextures = optionalTextures
     this.visibility = visibility
+    this.legacyRoll = getSkinTextureScale('taiko-rollbody') !== undefined
+    this.rollEndTexture = this.legacyRoll ? optionalTextures.get('taiko-roll-end') ?? null : null
 
     this.bar = new Graphics()
     this.hitTargetLine = new Graphics()
@@ -266,7 +315,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {
     await Promise.all([getSkinTexture('taiko-don'), getSkinTexture('taiko-kat'), getSkinTexture('taiko-rollbody'), getSkinTexture('taiko-swell')])
-    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay']
+    // `taiko-roll-end`：导入皮肤的鼓卷尾盖（`LegacyDrumRoll.cs:54`），内置皮肤没有这张图——解析不到就是 `null`。
+    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay', 'taiko-roll-end']
     const optionalTextures = new Map<string, Texture | null>()
     await Promise.all(
       optionalNames.map(async (name) => {
@@ -333,7 +383,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         if (this.singleTapGate) {
           const correctedTimeMs = correctedTrackTimeMs(timeStampMs, clock)
           const gateAction = action as TaikoGateAction
-          if (!this.singleTapGate.checkAction(gateAction, correctedTimeMs, nextUnjudgedIsStrongNonDrumRoll(ruleset.objectStates, correctedTimeMs, this.layout.timeRangeMs))) {
+          if (!this.singleTapGate.checkAction(gateAction, correctedTimeMs, nextUnjudgedIsStrongNonDrumRoll(ruleset.objectStates, correctedTimeMs, this.layout.timeRangeMs, this.entryRatio()))) {
             continue
           }
         }
@@ -454,6 +504,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // 容器左缘即判定线、右缘即 playfield 右缘（`ScrollingHitObjectContainer.cs:132`、`TaikoPlayfield.cs:134-141`）。
     const trackWidth = Math.max(1, this.currentCanvasWidth - this.layout.hitTargetX)
     const screenPxPerOsuPxMs = trackWidth / Math.max(1e-6, this.baseScrollPxPerMs * this.layout.timeRangeMs)
+    // 18d（D225）：出场余量占轨道宽的比例，三种物件共用（官方保守包围盒 `Inflate(100)`，见 `taikoPreempt.ts` 头注释）。
+    const entryRatio = this.entryRatio()
 
     const stillVisibleHits = this.stillVisibleHits
     const stillVisibleRolls = this.stillVisibleRolls
@@ -463,9 +515,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     stillVisibleSwells.clear()
 
     for (const obj of objects) {
-      if (obj.kind === 'hit') this.renderHit(obj, trackTimeMs, screenPxPerOsuPxMs, stillVisibleHits)
-      else if (obj.kind === 'drumroll') this.renderDrumRoll(obj, trackTimeMs, screenPxPerOsuPxMs, stillVisibleRolls)
-      else this.renderSwell(obj, trackTimeMs, screenPxPerOsuPxMs, stillVisibleSwells)
+      if (obj.kind === 'hit') this.renderHit(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleHits)
+      else if (obj.kind === 'drumroll') this.renderDrumRoll(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleRolls)
+      else this.renderSwell(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleSwells)
     }
 
     for (const [index, visual] of this.hitAssigned) {
@@ -519,7 +571,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     while (this.drumRollPool.length > 0) {
       const v = this.drumRollPool.pop()!
       v.container.destroy({ children: false })
-      v.body.destroy()
+      v.capsule.destroy()
+      v.legacyBody.destroy()
+      v.legacyTail.destroy()
     }
 
     for (const visual of this.swellAssigned.values()) this.releaseSwell(visual)
@@ -562,7 +616,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     for (const [index, v] of this.drumRollAssigned) {
       const o = this.lastObjects[index]
       if (!o) continue
-      objects.push({ kind: 'drumroll', index, time: o.time, alpha: v.body.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y })
+      objects.push({ kind: 'drumroll', index, time: o.time, alpha: v.container.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y, drumRoll: this.drumRollReading(v) })
     }
     for (const [index, v] of this.swellAssigned) {
       const o = this.lastObjects[index]
@@ -580,6 +634,30 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       trackRightEdgePx: this.currentCanvasWidth,
       barRightEdgePx: this.bar.getLocalBounds().maxX,
     }
+  }
+
+  /** 18d 钩子读数：鼓卷主体与尾盖的真实 Pixi 世界包围盒、胶囊两端半圆的屏上半径（九宫格左右切片宽 × 缩放），不是公式副本。 */
+  private drumRollReading(v: DrumRollVisual): DrumRollReading {
+    const rect = (sprite: Sprite | NineSliceSprite): DrumRollPixelRect => {
+      const b = sprite.getBounds()
+      return { left: b.minX, right: b.maxX, top: b.minY, bottom: b.maxY }
+    }
+    if (this.legacyRoll) {
+      return { style: 'legacy', body: rect(v.legacyBody), capRadiusLeft: null, capRadiusRight: null, tail: v.legacyTail.visible ? rect(v.legacyTail) : null }
+    }
+    const k = Math.abs(v.capsule.scale.x)
+    return { style: 'capsule', body: rect(v.capsule), capRadiusLeft: v.capsule.leftWidth * k, capRadiusRight: v.capsule.rightWidth * k, tail: null }
+  }
+
+  /** 18d：出场余量 / 轨道宽。余量是 `barHeight / 2` 像素（官方 100 局部单位），轨道宽 = 画布宽 − 判定线 x（与 `render()` 摆放物件的同一个轨道宽）。 */
+  private entryRatio(): number {
+    const trackWidth = Math.max(1, this.currentCanvasWidth - this.layout.hitTargetX)
+    return taikoEntryMarginPx(this.layout.barHeight) / trackWidth
+  }
+
+  /** 物件第一次在场的谱面时刻（官方 `LifetimeStart` 的显示起点）。**不是** HD 淡出起点——后者仍是 `time − taikoObjectPreemptMs(…)`。 */
+  private appearAtMs(obj: { readonly time: number; readonly scrollPxPerMs: number }, entryRatio: number): number {
+    return obj.time - taikoObjectAppearLeadMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs, entryRatio)
   }
 
   private get currentCanvasWidth(): number {
@@ -607,10 +685,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   // --- 音符 ---
 
-  private renderHit(obj: TaikoHitState, trackTimeMs: number, screenPxPerOsuPxMs: number, visible: Set<number>): void {
-    // D207：出现时刻按该物件自己的滚动速度算（`taikoPreempt.ts`），不再一律 `timeRangeMs`。
+  private renderHit(obj: TaikoHitState, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number, visible: Set<number>): void {
+    // D207：时长按该物件自己的滚动速度算（`taikoPreempt.ts`），不再一律 `timeRangeMs`。
+    // 18d（D225）：`preempt`（HD 的淡出起点 `S − preempt`，下面 `taikoHdAlphaForObject` 用）与 `appearAt`（第一次在场，含官方 100 单位出场余量）是两个量。
     const preempt = taikoObjectPreemptMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs)
-    const appearAt = obj.time - preempt
+    const appearAt = this.appearAtMs(obj, entryRatio)
     const disappearAt = obj.time + HIT_FADE_MS + 100
     if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
     visible.add(obj.index)
@@ -690,8 +769,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.maybeSpawnFloatingText(`hit:${obj.index}`, obj.judged, obj.result, x, this.layout.barTop - 8, trackTimeMs, obj.time)
   }
 
-  private renderDrumRoll(obj: TaikoDrumRollState, trackTimeMs: number, screenPxPerOsuPxMs: number, visible: Set<number>): void {
-    const appearAt = obj.time - taikoObjectPreemptMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs)
+  private renderDrumRoll(obj: TaikoDrumRollState, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number, visible: Set<number>): void {
+    const appearAt = this.appearAtMs(obj, entryRatio)
     const disappearAt = obj.endTime + 200
     if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
     visible.add(obj.index)
@@ -705,18 +784,45 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const startX = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
     const endX = this.layout.hitTargetX + (obj.endTime - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
     const height = this.layout.barHeight * (obj.isStrong ? 0.5 * STRONG_SCALE : 0.5)
-    visual.container.position.set(startX, this.layout.barTop + this.layout.barHeight / 2 - height / 2)
-    visual.body.width = Math.max(2, endX - startX)
-    visual.body.height = height
+    const shape = computeDrumRollShape(startX, endX, height)
+    // 18d（D224）：容器原点 = 头部圆心 = (物件时刻的 x, 轨道中线)——与同一时刻的打击音符同一中线。竖直居中只由精灵锚点 `0.5` 出，
+    // 不再额外 `− height/2`（旧写法扣了两次，鼓卷比音符高半个 height）。
+    visual.container.position.set(shape.headX, this.layout.barTop + this.layout.barHeight / 2)
+
+    if (this.legacyRoll) {
+      // 导入皮肤（`LegacyDrumRoll.cs:57-61`）：`taiko-roll-middle` 拉满 `[头心, 尾心]`，不额外加半径（官方 `Content.X = H/2` 抵掉了原点偏移）。
+      visual.legacyBody.width = shape.length
+      visual.legacyBody.height = height
+      const tail = visual.legacyTail
+      const endTexture = this.rollEndTexture
+      if (endTexture) {
+        // `LegacyDrumRoll.cs:49-56`：`CentreRight` 锚点 + `CentreLeft` 原点 + `FillMode.Fit`——左缘在结束时刻、保持贴图长宽比、不超过 `L × H` 的父盒。
+        const size = computeLegacyRollTailSize(shape.length, height, endTexture.width / endTexture.height)
+        tail.visible = true
+        tail.position.x = shape.length
+        tail.width = size.width
+        tail.height = size.height
+      } else {
+        tail.visible = false
+      }
+    } else {
+      // 内置胶囊：九宫格精灵整体等比放大到屏上高度 `height`（缩放 `k = height / 贴图高`），两端各 `贴图高 / 2` 的半圆因此在屏上恰为半高；
+      // 中段在局部坐标里补足长度，使屏上总宽 = `length + height`。局部高度恒为贴图高，端头不随长度变形。
+      const capsule = visual.capsule
+      const k = height / Math.max(1, capsule.texture.height)
+      capsule.scale.set(k)
+      capsule.position.x = -shape.radius
+      capsule.width = shape.capsuleWidth / Math.max(1e-6, k)
+    }
 
     const hitCount = obj.ticks.filter((t) => t.judged && t.result !== HitResult.IgnoreMiss).length
     const ratio = obj.ticks.length > 0 ? hitCount / obj.ticks.length : 0
     // 故事 5：命中速度是否跟得上节奏，在暗色/亮色之间过渡——用已命中比例近似"当前打得够不够快"。
-    visual.body.alpha = obj.containerJudged ? Math.max(0, 1 - clamp01((trackTimeMs - obj.endTime) / 200)) : 0.45 + 0.55 * ratio
+    visual.container.alpha = obj.containerJudged ? Math.max(0, 1 - clamp01((trackTimeMs - obj.endTime) / 200)) : 0.45 + 0.55 * ratio
   }
 
-  private renderSwell(obj: TaikoSwellState, trackTimeMs: number, screenPxPerOsuPxMs: number, visible: Set<number>): void {
-    const appearAt = obj.time - taikoObjectPreemptMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs)
+  private renderSwell(obj: TaikoSwellState, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number, visible: Set<number>): void {
+    const appearAt = this.appearAtMs(obj, entryRatio)
     const disappearAt = obj.endTime + 300
     if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
     visible.add(obj.index)
@@ -781,17 +887,30 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       return pooled
     }
     const container = new Container()
-    const body = new Sprite(getSkinTextureSync('taiko-rollbody'))
-    body.anchor.set(0, 0.5)
-    body.tint = 0xffb84d
-    container.addChild(body)
+    const texture = getSkinTextureSync('taiko-rollbody')
+    const tint = 0xffb84d
+    // 九宫格：只切左右（`topHeight = bottomHeight = 0`），两端各留 `贴图高 / 2` = 半圆的宽；贴图是满幅胶囊（`taikoRollBody`），
+    // 所以切片边界恰好落在半圆与中段的交界。锚点 `(0, 0.5)`：x 从胶囊左缘起、y 以轨道中线居中。
+    const capsule = new NineSliceSprite({ texture, leftWidth: texture.height / 2, rightWidth: texture.height / 2, topHeight: 0, bottomHeight: 0, width: texture.width, height: texture.height })
+    capsule.anchor.set(0, 0.5)
+    capsule.tint = tint
+    capsule.visible = !this.legacyRoll
+    const legacyBody = new Sprite(texture)
+    legacyBody.anchor.set(0, 0.5)
+    legacyBody.tint = tint
+    legacyBody.visible = this.legacyRoll
+    const legacyTail = new Sprite(this.rollEndTexture ?? texture)
+    legacyTail.anchor.set(0, 0.5)
+    legacyTail.tint = tint
+    legacyTail.visible = this.legacyRoll && this.rollEndTexture !== null
+    container.addChild(capsule, legacyBody, legacyTail)
     this.objectsLayer.addChild(container)
-    return { container, body }
+    return { container, capsule, legacyBody, legacyTail }
   }
 
   private releaseDrumRoll(visual: DrumRollVisual): void {
     visual.container.visible = false
-    visual.body.alpha = 1
+    visual.container.alpha = 1
     this.drumRollPool.push(visual)
   }
 

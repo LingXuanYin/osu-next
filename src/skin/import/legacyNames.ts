@@ -69,9 +69,12 @@ export const LEGACY_TEXTURE_CANDIDATES: Readonly<Record<string, readonly string[
   'taiko-big': ['taikobigcircle'],
   // overlay 同底色一样查帧序列第 0 帧优先。
   'taiko-big-overlay': ['taikobigcircleoverlay-0', 'taikobigcircleoverlay'],
-  // best effort：官方卷轴体由 roll-middle（平铺）+ roll-end（收尾）两张贴图拼接，我们只有一个
-  // 扁平的 rollbody 逻辑名，取中段贴图作代表。
+  // 官方鼓卷由 roll-middle（拉满主体）+ roll-end（尾盖）两张贴图拼成（`LegacyDrumRoll.cs:49-61`）：
+  // `taiko-rollbody` 取中段、`taiko-roll-end` 取尾盖。`taiko-roll-middle` 缺失时官方整个回落默认实现
+  // （`TaikoLegacySkinTransformer.cs:115-117`，尾盖也不单独出现）；`taiko-roll-end` 缺失时尾盖是空纹理、什么也不画
+  // ——两处回落都在渲染器里做（18d），这里每个逻辑名只对应一个官方文件名。
   'taiko-rollbody': ['taiko-roll-middle'],
+  'taiko-roll-end': ['taiko-roll-end'],
   // 摇摆（swell）官方复用 osu! 转盘的贴图（`LegacySwell.cs` 直接 `GetTexture("spinner-osu")`）。
   'taiko-swell': ['spinner-osu'],
 

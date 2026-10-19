@@ -9,12 +9,13 @@ import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
 
 /** 官方 `WithMaximumSize` 的上限——只有 `LegacyCirclePiece` 系（`taiko-don`/`taiko-kat`/
  *  `taiko-hit-overlay`/`taiko-big`/`taiko-big-overlay`）才裁，`max_circle_sprite_size=160`
- *  （`LegacyCirclePiece.cs:26`）；`taiko-rollbody`（→`taiko-roll-middle`）与 `taiko-swell`
- *  （→`spinner-osu`）**完全不裁**（`LegacyDrumRoll.cs:54,60`、`LegacySwell.cs:101` 全部裸
+ *  （`LegacyCirclePiece.cs:26`）；`taiko-rollbody`（→`taiko-roll-middle`）、`taiko-roll-end`（尾盖，18d）与
+ *  `taiko-swell`（→`spinner-osu`）**完全不裁**（`LegacyDrumRoll.cs:54,60`、`LegacySwell.cs:101` 全部裸
  *  `GetTexture`，从未调用 `WithMaximumSize`）。 */
 function maxDisplaySizeFor(elementName: string): number {
   switch (elementName) {
     case 'taiko-rollbody':
+    case 'taiko-roll-end':
     case 'taiko-swell':
       return Infinity
     default:
