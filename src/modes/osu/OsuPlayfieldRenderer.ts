@@ -24,7 +24,7 @@ import { FlashlightField } from '../shared/flashlightField.ts'
 import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
 import { installVisibilityHook, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
-import { OsuFlashlightFollower, osuFlashlightSliderDim } from './osuFlashlight.ts'
+import { OsuFlashlightDimPicker, OsuFlashlightFollower, osuFlashlightCentreCanvas, osuFlashlightElapsedFrameMs, osuFlashlightSliderDim } from './osuFlashlight.ts'
 import { osuSliderTickEntranceAlpha, osuSliderTickPreemptMs } from './osuHdTick.ts'
 
 /** snaking in/out 开关（17 号票验收条件"snaking in/out 可开关"）——本仓目前没有一个全局设置
@@ -132,11 +132,15 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly flField: FlashlightField | null
   private readonly flDriver: FlashlightSizeDriver | null
   private readonly flFollower = new OsuFlashlightFollower()
-  /** 上一帧的墙钟（毫秒）；FL 跟随用帧间隔，由 `clockMs` 注入（默认 `performance.now`）。 */
-  private flLastWallMs: number | null = null
+  /** 22h-4：存活滑条里谁决定 FL 的 dim（官方由开始最早的那条最后写入，见 `osuFlashlight.ts` 的类注释）。 */
+  private readonly flDimPicker = new OsuFlashlightDimPicker()
+  /** 上一帧的游玩时间（`trackTimeMs`）；FL 跟随的帧间增量取自它（官方 FL 读到的 `ElapsedFrameTime` 是游玩时间的增量，见 `osuFlashlight.ts` 头注释）。 */
+  private flLastTrackTimeMs: number | null = null
+  /** 官方初值 (0,0)（覆盖层左上角）换算进 osu!pixel 的位置；第一个光标样本到来的那一帧才刷新，作为第一步的起点。 */
+  private flOriginX = 0
+  private flOriginY = 0
   /** 本帧由存活滑条给出的 FL dim（`renderSliders` 里算）。 */
   private flDim = 0
-  private clockMs: () => number = () => performance.now()
   private lastRuleset: OsuRuleset | null = null
   private lastTrackTimeMs = 0
   private readonly removeVisibilityHook: () => void
@@ -191,11 +195,6 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.flField?.resize(width, height)
   }
 
-  /** 测试用：注入 FL 跟随的墙钟（毫秒）。产品路径用默认的 `performance.now`。 */
-  setFlashlightClock(clockMs: () => number): void {
-    this.clockMs = clockMs
-  }
-
   /** 画布像素 + 已修正谱面时间 + 输入阶段 → `OsuRuleset.applyInput` 需要的 `OsuInputEvent`。
    *  `kind` 是 17 号票为滑条跟踪/转盘旋转留的扩展点，25b 号票把 `InputCapture.ts` 接上之后
    *  三种阶段全部有真实来源（'down'=按下/点击，'move'=光标移动，'up'=松开）。 */
@@ -246,7 +245,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.updateFlashlight(r, trackTimeMs)
   }
 
-  /** 22h-2：FL 层每帧一次。中心跟随光标（`OsuRuleset.cursorPositionAt`，步进用墙钟帧间隔），尺寸由 `FlashlightSizeDriver` 给，
+  /** 22h-2：FL 层每帧一次。中心跟随光标（`OsuRuleset.cursorPositionAt`，步进用游玩时间的帧间增量），尺寸由 `FlashlightSizeDriver` 给，
    *  dim 由存活滑条的跟踪状态给（`renderSliders` 已算好）。没有 FL 时整段不执行。 */
   private updateFlashlight(r: OsuRuleset, trackTimeMs: number): void {
     const field = this.flField
@@ -254,15 +253,22 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const cfg = this.visibility.flashlight
     if (!field || !driver || !cfg) return
 
-    const wallMs = this.clockMs()
-    const elapsedFrameMs = this.flLastWallMs === null ? 0 : wallMs - this.flLastWallMs
-    this.flLastWallMs = wallMs
+    // 22h-4 第一段审查：帧间增量取游玩时间，不取墙钟——暂停时 `trackTimeMs` 不前进，增量为 0，洞心不动；倍速时随之缩放（官方 FL 在 `FrameStabilityContainer` 的时钟下）。
+    const elapsedFrameMs = osuFlashlightElapsedFrameMs(this.flLastTrackTimeMs, trackTimeMs)
+    this.flLastTrackTimeMs = trackTimeMs
     const cursor = r.cursorPositionAt(trackTimeMs)
-    this.flFollower.step(cursor ? cursor.x : null, cursor ? cursor.y : null, elapsedFrameMs, cfg.followDelayMs)
+    // 第一个样本到来的这一帧：官方第一次 `OnMouseMove` 从初值 (0,0)（覆盖层左上角）起步走第一步，不直接落在光标上。
+    if (cursor && !this.flFollower.hasPosition) {
+      const origin = this.transform.toOsuPixel(0, 0)
+      this.flOriginX = origin.x
+      this.flOriginY = origin.y
+    }
+    this.flFollower.step(cursor ? cursor.x : null, cursor ? cursor.y : null, elapsedFrameMs, cfg.followDelayMs, this.flOriginX, this.flOriginY)
 
     const isBreak = visibilityIsBreakTime(this.visibility.breaks, trackTimeMs, this.visibility.gameplayStartTimeMs, r.isComplete())
     const sizeUnits = driver.update(trackTimeMs, r.currentCombo, isBreak)
-    const centre = this.transform.toCanvas(this.flFollower.x, this.flFollower.y)
+    // 22h-4 回源改正：一次指针事件都还没有时，官方洞心在覆盖层左上角（`ModFlashlight.cs:184` 字段初值 (0,0)，见 `osuFlashlight.ts`）。
+    const centre = osuFlashlightCentreCanvas(this.flFollower, (x, y) => this.transform.toCanvas(x, y))
     field.place(centre.x, centre.y, sizeUnits * this.transform.scale, this.flDim)
   }
 
@@ -273,8 +279,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private renderSliders(sliders: readonly OsuSliderState[], trackTimeMs: number, transform: PlayfieldTransform): void {
     const stillVisible = this.stillVisibleSliders
     stillVisible.clear()
-    // 22h-2：FL 的 dim——存活滑条各给一个值，后者覆盖前者（`OsuModFlashlight.cs:51-52,68-72`，见 `osuFlashlight.ts`）；没有存活滑条为 0。
-    let flashlightDim = 0
+    // 22h-2：FL 的 dim——存活滑条各给一个值（`OsuModFlashlight.cs:51-52,68-72`）。22h-4 回源改正：官方由**开始最早**的存活滑条最后写入，
+    // 所以它说了算（`flDimPicker`，见 `osuFlashlight.ts` 的类注释）；没有存活滑条为 0。
+    const dimPicker = this.flDimPicker
+    dimPicker.reset()
 
     for (const s of sliders) {
       const appearAt = s.startTime - s.preemptMs
@@ -298,7 +306,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       }
 
       this.updateSliderVisual(visual, s, trackTimeMs, transform)
-      if (this.flField) flashlightDim = osuFlashlightSliderDim(trackTimeMs, s.startTime, s.tracking)
+      if (this.flField) dimPicker.offer(s.startTime, osuFlashlightSliderDim(trackTimeMs, s.startTime, s.tracking))
     }
 
     for (const [index, visual] of this.sliderAssigned) {
@@ -306,7 +314,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       this.sliderAssigned.delete(index)
       this.releaseSlider(visual)
     }
-    this.flDim = flashlightDim
+    this.flDim = dimPicker.current
   }
 
   private updateSliderVisual(visual: SliderVisual, s: OsuSliderState, trackTimeMs: number, transform: PlayfieldTransform): void {

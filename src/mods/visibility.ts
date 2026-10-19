@@ -342,7 +342,7 @@ export function outQuad(t: number): number {
 
 /**
  * osu! 光斑跟随光标的单轴步进（`OsuModFlashlight.cs:79-80`）：
- * `pos += (dest − pos)·Out(min(|dt|, delay)/delay)`。`elapsedFrameMs` 由调用方注入（墙钟帧间隔，报告 §3.5），本函数不读时钟。
+ * `pos += (dest − pos)·Out(min(|dt|, delay)/delay)`。`elapsedFrameMs` 由调用方注入（游玩时间的帧间增量，见 `osuFlashlightElapsedFrameMs`），本函数不读时钟。
  */
 export function osuFlashlightFollowStep(pos: number, dest: number, elapsedFrameMs: number, followDelayMs: number): number {
   if (followDelayMs <= 0) return dest
