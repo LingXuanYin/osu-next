@@ -85,3 +85,12 @@ leader 回源核过：`SongTicker.cs:32,36-96,104-106`、`MainMenu.cs:183-187`�
 - **保留的偏离要写进代码注释并指向本票**：官方 `buttonArea.FinishTransforms(true)`（150 ms 内再切状态时把未开始的变换直接跳到终态，CSS 是反向过渡）、`ButtonSystem.Update` 里一部分立即生效的属性、我方固定的 `opacity: 0.85`。
 - 第二段的三轮视觉循环里，**Before 必须取 HEAD**（宽度上限 + 卡片背衬 + 1.1rem），After 取 fixed，三种输入各一套；长标题撞到什么的读数与截图写进报告。
 - 拔线补两根：文字阴影去掉（视觉轮次里看是否辨认得出）、按钮区淡入去掉。
+
+## 裁定第 3 条订正（2026-10-19，leader）
+
+第 3 条写的「标题照官方 Light + 斜体」**错了**，订正为 **Light、直体**。
+
+- 官方 `SongTicker.cs:77` 的调用确实写了 `italics: true`，但 `OsuFont.GetFont` 把它交给 `getItalics()`，后者恒返回 false（`osu.Game/Graphics/OsuFont.cs:96-101`：「right now none of our fonts support italics. should add exceptions to this rule if they come up.」）。官方屏幕上画出来的是 `Torus-Light` 直体。46d 第一段实现方查出，leader 回源核过。
+- 我当时只读了调用点，没有读到 `getItalics` 的实现，违反了项目记忆「官方行为从生命周期入口读到底」。
+- 改法：`MainMenu.svelte` 的 `.mm-ticker-title` 去掉 `font-style: italic`（HEAD 里就有，05d 第一段保留了它），注释写「原值 → 新值 + `OsuFont.cs:96-101`」。05d 第二段开头先做这一处，视觉预测随之更新。
+- 同类的三处在过渡屏（`PlayerLoader.svelte`，归 16b，D248）。

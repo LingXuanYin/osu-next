@@ -1,0 +1,28 @@
+# 39j：taiko 导入皮肤的鼓面、判定圈、轨道条、小节线与摇铃（追加票）
+
+**阻塞**：18e、18g（同改 `src/modes/taiko/TaikoPlayfieldRenderer.ts`，串行）。**性质**：功能 parity（玩家自备 `.osk` 是「原味出口」，见 `CLAUDE.md`「项目定位」）。**起因**：18e 第一段实现方「没做的」第 4 条，leader 2026-10-19 回源核实，DEBTS **D247**。
+
+## 现象与官方（leader 已核，`pinned-b11b274d`）
+
+- **本仓**：导入皮肤只接了打击音符（`taikohitcircle` 与 overlay、`taikobigcircle`）、鼓卷（`taiko-roll-middle`、`taiko-roll-end`）与摇铃的一张图（`src/skin/import/legacyNames.ts:58-79`）。鼓面、判定圈、轨道条、小节线导入皮肤后仍画内置外观。
+- **官方** `TaikoLegacySkinTransformer.cs:121-167`：
+  - 鼓面 `LegacyInputDrum`（门 `taiko-bar-left`，`:121-123`）；
+  - 判定圈 `TaikoLegacyHitTarget`（门 `taikobigcircle`，`:146-148`）；
+  - 轨道条 `TaikoLegacyPlayfieldBackgroundRight` / `Left`（门 `taiko-bar-right`，`:152-160`）；
+  - 小节线 `LegacyBarLine`（门 `taiko-barline`，`:165-167`）；
+  - 摇铃 `LegacySwell`（门 `spinner-circle`，`:140-142`）。
+  - 这些组件用贴图自身尺寸，不走 `DEFAULT_SIZE`。
+
+## 要做的
+
+1. 开工时把上面五个组件逐个读全：贴图名、锚点、缩放、相对哪一层容器、缺图时怎么回落（官方的门是「有这张图才用旧版组件，否则回落 Argon」）。写成规则表，每行带 `file:line`。
+2. `legacyNames.ts` 补映射，渲染器照表接；贴图尺寸规则复用 39d 的既有实现（先 grep，写明复用了哪个函数）。
+3. 内置皮肤路径一个像素都不变（`39d-default-skin-unaffected` 的同类断言补 taiko 这几项）。
+
+## 验收
+
+1. 端到端：用自造的合成 `.osk`（纯色 PNG，纯 ASCII 命名，不用社区皮肤），每个组件「有图时画贴图、尺寸照官方」「缺图时回落内置」各一条；拔线必须红。
+2. 视觉循环三轮（导入皮肤的 taiko 整屏、缺一部分贴图的皮肤）。
+3. 回归：39d 两个 spec、`18c`、`18d`、`18e`、`gameplay-four-modes`；`npm run check` 退出 0。
+
+档位 sonnet xhigh；开浏览器。关票时核销 D247。
