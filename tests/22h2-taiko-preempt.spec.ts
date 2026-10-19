@@ -111,9 +111,9 @@ test('D207：慢物件（SV<1）与快物件（SV>1）都在同一个出场边�
     }
   }
 
-  // 慢物件：新实现在 S − timeRange/0.25 ≈ 2 s 处出现，旧实现在 S − timeRange（17 s 左右）；lo = 0 两者都不在场。
+  // 慢物件（SV 0.5，ratio 0.5）：新实现在 S − timeRange/0.5 处出现（timeRange ≈ 5 s 时约 12 s），旧实现在 S − timeRange（17 s 左右）；lo = 0 两者都不在场。
   await check('slow', c.slowMs, ratioSlow, 0, c.slowMs - 500)
-  // 快物件：新实现在 S − timeRange/4 处出现，旧实现在 S − timeRange；lo = 20000 两者都不在场。
+  // 快物件（SV 2，ratio 2）：新实现在 S − timeRange/2 处出现（timeRange ≈ 5 s 时约 25.5 s），旧实现在 S − timeRange（约 23 s）；lo = 20000 两者都不在场。
   await check('fast', c.fastMs, ratioFast, 20_000, c.fastMs - 200)
 
   testInfo.annotations.push({ type: 'd207-readings', description: JSON.stringify(rec) })
