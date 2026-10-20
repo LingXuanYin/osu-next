@@ -488,4 +488,40 @@ export function matchActions(bindings: ReadonlyMap<string, readonly Slot[]>, pre
   return hits
 }
 
+// ---------------------------------------------------------------------------------------------
+// 全局快捷键的槽位匹配：修饰键精确相等（`KeyCombinationMatchingMode.Modifiers`）
+// ---------------------------------------------------------------------------------------------
+
+/** 三个修饰键的物理键名（不分左右，同 `inputEvents.ts` 的 `CODE_TO_PHYSICAL`）。 */
+export const MODIFIER_KEYS: readonly PhysicalKey[] = ['control', 'alt', 'shift']
+
+/** 一组物理键里的修饰键，按固定顺序拼成串，用来比「完全一致」。 */
+export function modifiersOf(keys: Iterable<PhysicalKey>): string {
+  const present = new Set(keys)
+  return MODIFIER_KEYS.filter((k) => present.has(k)).join('+')
+}
+
+/**
+ * 全局快捷键（`GlobalActionContainer`）的槽位匹配，全仓只此一份：选歌页（`songSelectKeys.ts` 的 `slotMatches`）与游玩里的跳过前奏（`Gameplay.svelte`）共用。
+ *
+ * 官方 `GlobalActionContainer` 的匹配模式是 `KeyCombinationMatchingMode.Modifiers`（`osu.Game/Input/Bindings/GlobalActionContainer.cs:22`，`pinned-b11b274d`；
+ * 框架 `KeyCombination.cs:144-152`）：修饰键必须**完全一致**——多按一个修饰键就不命中（Shift+Space 不命中绑在 Space 上的动作），
+ * 少按一个也不命中；其余非修饰键按住不碍事。命中当且仅当：
+ *   1. 槽位非空且含触发键（`matchActions` 同条规则：按住 Ctrl 不放时随便按别的键不应重复触发 Ctrl+F4）；
+ *   2. 槽位的所有成员都按着；
+ *   3. 槽位里的修饰键集合 = 按住的修饰键集合；
+ *   4. 触发键本身是修饰键时，只认「全部成员都是修饰键」的槽位（官方 `KeyBindingContainer.cs:239-247`，`pinned-framework-2026.629.0`）。
+ *
+ * **不带文字键过滤**：选歌页要把「只含一个会产生文字的键」的槽位丢掉（搜索框常驻焦点，那样的键到不了轮播，`songSelectKeys.ts` 的 `isTextProducingSlot`），
+ * 游玩里没有文字框，Space 就是跳过键。文字键过滤是选歌页自己的事，留在 `slotMatches` 里。
+ */
+export function slotMatchesExactModifiers(slot: Slot, pressedKeys: ReadonlySet<PhysicalKey>, triggerKey: PhysicalKey): boolean {
+  if (slot === null) return false
+  if (!slot.keys.includes(triggerKey)) return false
+  if (!slot.keys.every((k) => pressedKeys.has(k))) return false
+  if (modifiersOf(slot.keys) !== modifiersOf(pressedKeys)) return false
+  if (MODIFIER_KEYS.includes(triggerKey) && !slot.keys.every((k) => MODIFIER_KEYS.includes(k))) return false
+  return true
+}
+
 export { chordEquals, slotEquals }

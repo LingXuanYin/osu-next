@@ -14,7 +14,7 @@
 //
 // 守卫的逐条依据见 `gateSongSelectKey` 的注释与报告 §2 的输入表。
 
-import type { PhysicalKey, Slot } from '../settings/keybinds.ts'
+import { MODIFIER_KEYS, slotMatchesExactModifiers, type PhysicalKey, type Slot } from '../settings/keybinds.ts'
 import type { QueuedTraversal, TraversalOp } from './songSelectTraversal.ts'
 import { focusedControlHandlesKey, type KeyTargetLike, type TextKeyEventLike } from './textBoxKeys.ts'
 
@@ -62,14 +62,6 @@ const ACTION_PRIORITY: readonly SongSelectAction[] = [
   'absoluteScrollSongList', // 官方默认表里最后一条（`GlobalActionContainer.cs:219`），缺省未绑
 ]
 
-export const MODIFIER_KEYS: readonly PhysicalKey[] = ['control', 'alt', 'shift']
-
-/** 一组物理键里的修饰键，按固定顺序拼成串，用来比「完全一致」。 */
-export function modifiersOf(keys: Iterable<PhysicalKey>): string {
-  const present = new Set(keys)
-  return MODIFIER_KEYS.filter((k) => present.has(k)).join('+')
-}
-
 /**
  * 单个物理键按下时会不会产生文字（⇒ 永远被常驻焦点的搜索框吃掉，到不了轮播；leader 裁定第 4 条）。
  * 字母、数字在 `PhysicalKey` 里是单字符；其余可打印键是名字（`space`、`semicolon`……），逐个列出。
@@ -108,17 +100,14 @@ function isTextProducingSlot(slot: Slot): boolean {
 }
 
 /**
- * 一个槽位能不能被这次按键命中：含触发键、所有成员都按着、修饰键**完全一致**；触发键本身是修饰键时只认纯修饰键的槽位
- * （官方 `KeyBindingContainer.cs:239-247`，`pinned-framework-2026.629.0`）；文字键槽位已丢弃。
- * `matchRandomAction`（43h）与 `matchSongSelectAction` 共用这一份，修一处同步全部。
+ * 一个槽位能不能被这次按键命中：先丢弃文字键槽位（选歌页自己的规则，见 `isTextProducingSlot`），再走全局快捷键共用的精确修饰键匹配
+ * （`keybinds.ts` 的 `slotMatchesExactModifiers`：含触发键、所有成员都按着、修饰键**完全一致**；触发键本身是修饰键时只认纯修饰键的槽位，
+ * 官方 `KeyBindingContainer.cs:239-247`，`pinned-framework-2026.629.0`）。
+ * `matchRandomAction`（43h）与 `matchSongSelectAction` 共用这一份，修一处同步全部；精确修饰键那一段与游玩里的跳过前奏共用（16c S4b，裁定 F）。
  */
 export function slotMatches(slot: Slot, pressedKeys: ReadonlySet<PhysicalKey>, triggerKey: PhysicalKey): boolean {
   if (slot === null || isTextProducingSlot(slot)) return false
-  if (!slot.keys.includes(triggerKey)) return false
-  if (!slot.keys.every((k) => pressedKeys.has(k))) return false
-  if (modifiersOf(slot.keys) !== modifiersOf(pressedKeys)) return false
-  if (MODIFIER_KEYS.includes(triggerKey) && !slot.keys.every((k) => MODIFIER_KEYS.includes(k))) return false
-  return true
+  return slotMatchesExactModifiers(slot, pressedKeys, triggerKey)
 }
 
 /**

@@ -91,6 +91,13 @@ export class StoryboardSamplePlayer {
    *  `#hitSoundBusConnectCount` 的先例（24b 号票），只在异步解码成功、`gain.connect(destination)`
    *  真的执行之后才自增，作为"采样真的送到了效果总线"这件事本身的只读观测点。 */
   #connectedCount = 0
+  /** 16c S4b：此刻正在响的一次性采样（`source.start()` 之后、`ended` 之前）。跳过前奏时 `stopAll()` 要停的就是它们。 */
+  #playing = new Set<{ source: AudioBufferSourceNode; gain: GainNode }>()
+  /** 16c S4b：`stopAll()` 的世代号。`trigger()` 收到触发时记下当时的世代，异步解码回来、真要 `start()` 之前发现世代变了就放弃——
+   *  解码还在路上的采样在官方里已经「正在响」（`Sample.Play()` 同步），跳过时同样被停掉；这里它们还没开始，只能不让它们之后再响。 */
+  #stopEpoch = 0
+  /** 16c S4b：累计被 `stopAll()` 真的停掉的「正在响」的采样个数（不含被世代号取消的）。只读观测点，见 `getStoppedCount()`。 */
+  #stoppedCount = 0
 
   constructor(context: AudioContext, destination: AudioNode) {
     this.#context = context
@@ -126,18 +133,64 @@ export class StoryboardSamplePlayer {
   trigger(triggers: readonly StoryboardSampleTrigger[]): void {
     for (const t of triggers) {
       this.#triggeredCount++
+      const epoch = this.#stopEpoch
       void this.#decode(t.path).then((buffer) => {
         if (!buffer) return
+        if (epoch !== this.#stopEpoch) return // 触发之后、解码回来之前被 `stopAll()` 停过：不再起播（见 `#stopEpoch`）
         const source = this.#context.createBufferSource()
         source.buffer = buffer
         const gain = this.#context.createGain()
         gain.gain.value = Math.max(0, Math.min(1, t.volume / 100))
         source.connect(gain)
         gain.connect(this.#destination)
+        const playing = { source, gain }
+        this.#playing.add(playing)
+        source.addEventListener('ended', () => {
+          this.#playing.delete(playing)
+          gain.disconnect()
+        })
         source.start()
         this.#connectedCount++
       })
     }
+  }
+
+  /**
+   * 16c S4b：停掉所有正在响的一次性采样——只在跳过前奏时调用（`Gameplay.svelte` 的跳过入口），不是通用的 seek 入口：seek 不停采样
+   * （`requestSeek` 本来就没有这一步；故事板采样的 seek 语义是「落点之后的不补放」，见 `gameplayStoryboardAudio.ts`）。
+   *
+   * 官方出处（`pinned-b11b274d`）：`Player.PerformIntroSkip`（`osu.Game/Screens/Play/Player.cs:722-732`）在 `Skip(false)` 前把
+   * `samplePlaybackDisabled` 置 true、之后复位；`DrawableStoryboardSample.SamplePlaybackDisabledChanged`
+   * （`osu.Game/Storyboards/Drawables/DrawableStoryboardSample.cs:49-61`）对非循环采样直接 `Stop()`——正在响的一次性采样被掐掉，
+   * 落点之后的不补放。官方只停「正在响」的；这里多一步：解码还没回来的触发（官方里那一刻 `Play()` 已同步发出）也作废，否则它们会在落点之后才响出来。
+   *
+   * 返回被停掉的「正在响」的采样个数（`getStoppedCount()` 的增量）。
+   */
+  stopAll(): number {
+    this.#stopEpoch++
+    let stopped = 0
+    for (const { source, gain } of this.#playing) {
+      try {
+        source.stop()
+      } catch {
+        // 已经结束 / 还没 start（理论上进不了 `#playing`）：Web Audio 抛 InvalidStateError，这一个当作已停
+      }
+      gain.disconnect()
+      stopped++
+    }
+    this.#playing.clear()
+    this.#stoppedCount += stopped
+    return stopped
+  }
+
+  /** 只读——此刻正在响的一次性采样个数（`start()` 之后、自然结束或被停之前）。测试读它确认「跳过时有一个采样正在响」。 */
+  getPlayingCount(): number {
+    return this.#playing.size
+  }
+
+  /** 只读——累计被 `stopAll()` 停掉的「正在响」的采样个数。跳过前奏的 e2e 读它证明「正在响的采样被停」真的发生过，而不是它自己放完了。 */
+  getStoppedCount(): number {
+    return this.#stoppedCount
   }
 
   /** 只读——见 `#triggeredCount` 字段头注释。 */
@@ -153,5 +206,6 @@ export class StoryboardSamplePlayer {
   dispose(): void {
     this.#bufferCache.clear()
     this.#archive = null
+    this.#stopEpoch++ // 卸载之后还在路上的解码结果不再起播
   }
 }
