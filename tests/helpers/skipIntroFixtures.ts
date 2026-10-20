@@ -220,6 +220,9 @@ export interface SkipFrameSample {
   readonly scale: number
   readonly hoverMix: number
   readonly buttonState: string
+  readonly progress: number
+  readonly barWidth: number
+  readonly fadeAlpha: number
 }
 
 export async function installSkipFrameSampler(page: Page): Promise<void> {
@@ -235,7 +238,17 @@ export async function installSkipFrameSampler(page: Page): Promise<void> {
       if (w.__skipFrameSamplerStop) return
       const r = w.__owSkipOverlay?.()
       if (r) {
-        w.__skipFrameSamples!.push({ t: performance.now(), skipCount: r.skipCount, flashMix: r.flashMix, scale: r.scale, hoverMix: r.hoverMix, buttonState: r.buttonState })
+        w.__skipFrameSamples!.push({
+          t: performance.now(),
+          skipCount: r.skipCount,
+          flashMix: r.flashMix,
+          scale: r.scale,
+          hoverMix: r.hoverMix,
+          buttonState: r.buttonState,
+          progress: r.progress,
+          barWidth: r.barWidth,
+          fadeAlpha: r.fadeAlpha,
+        })
       }
       requestAnimationFrame(tick)
     }

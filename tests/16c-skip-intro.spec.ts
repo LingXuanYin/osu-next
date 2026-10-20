@@ -94,7 +94,15 @@ async function waitButtonReady(page: Page): Promise<void> {
 
 async function expectLanding(page: Page, label: string, targetMs: number): Promise<number> {
   const landing = await readLandingMs(page)
-  test.info().annotations.push({ type: 'skip-landing', description: JSON.stringify({ label, targetMs, landingMs: landing, toleranceMs: LANDING_TOLERANCE_MS }) })
+  // 落点读数里减掉的 `outputLatency` 与起播参数一并落进 annotation：读数要能回答「误差来自哪里」，容差取值才有依据（见 `LANDING_TOLERANCE_MS`）。
+  const capture = await page.evaluate(() => {
+    const c = (window as unknown as { __owTrackTimeCapture?: Record<string, number | null> }).__owTrackTimeCapture
+    return c ? { trackOffsetMs: c.trackOffsetMs, whenSec: c.whenSec, contextTimeAtStartSec: c.contextTimeAtStartSec, outputLatencySec: c.outputLatencySec, baseLatencySec: c.baseLatencySec } : null
+  })
+  test.info().annotations.push({
+    type: 'skip-landing',
+    description: JSON.stringify({ label, targetMs, landingMs: landing, errorMs: landing - targetMs, toleranceMs: LANDING_TOLERANCE_MS, capture }),
+  })
   expect(
     Math.abs(landing - targetMs),
     `「${label}」：主音轨最近一次 start() 还原的落点 ${landing.toFixed(2)} ms，手算期望 ${targetMs} ms，容差 ${LANDING_TOLERANCE_MS} ms`,
@@ -278,41 +286,134 @@ test('5 键盘跳过：Space → 计数 1、落到 6000；跳过前一刻按钮�
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-// ---- 用例 6：侧键 ----------------------------------------------------------------------------------------------
+// ---- 用例 6：侧键（CDP 真实输入，S4b 第一段审查追加） --------------------------------------------------------------------
+//
+// 合成的 `PointerEvent` 只能证明「监听收到事件并调了 preventDefault」，证明不了浏览器真的没有前进导航。这里用 CDP 的 `Input.dispatchMouseEvent`
+// （`button: 'forward'` / `'back'`）从浏览器输入管线进来。
+//
+// 「不拦就会前进」的历史状态用同文档历史造：pushState 两次再 back 一次，此时 `navigation.canGoBack` 与 `canGoForward` 都为真。浏览器若真的响应了侧键，
+// 要么 `location.hash` 变、要么 popstate 触发（本仓不用 history，没有别的东西会碰它们）；同文档导航不卸载页面，游玩不会被带走，所以导航只能这样观测。
+// 观察监听挂在窗口的冒泡阶段（晚于宿主的捕获监听），读到的 `defaultPrevented` 是宿主处理之后的结果。
 
-test('6 侧键：mouseforward（button 4）→ 跳过且 pointerdown / pointerup / auxclick 都 preventDefault；mouseback（button 3）不跳过也不拦', async ({ page }) => {
+interface SideObserve {
+  events: { type: string; button: number; defaultPrevented: boolean }[]
+  popstate: number
+}
+
+interface SideState extends SideObserve {
+  hash: string
+  canGoBack: boolean | null
+  canGoForward: boolean | null
+}
+
+async function prepareSideButtonHistory(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    history.pushState(null, '', '#side-a')
+    history.pushState(null, '', '#side-b')
+    await new Promise<void>((resolve) => {
+      window.addEventListener('popstate', () => resolve(), { once: true })
+      history.back()
+    })
+    const obs: SideObserve = { events: [], popstate: 0 }
+    ;(window as unknown as { __sideObserve: SideObserve }).__sideObserve = obs
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'auxclick', 'click']) {
+      window.addEventListener(type, (e) => obs.events.push({ type, button: (e as MouseEvent).button, defaultPrevented: e.defaultPrevented }))
+    }
+    window.addEventListener('popstate', () => {
+      obs.popstate++
+    })
+  })
+}
+
+async function readSideState(page: Page): Promise<SideState> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __sideObserve: SideObserve; navigation?: { canGoBack: boolean; canGoForward: boolean } }
+    return {
+      events: w.__sideObserve.events.slice(),
+      popstate: w.__sideObserve.popstate,
+      hash: location.hash,
+      canGoBack: w.navigation?.canGoBack ?? null,
+      canGoForward: w.navigation?.canGoForward ?? null,
+    }
+  })
+}
+
+async function dispatchSideButton(page: Page, button: 'back' | 'forward'): Promise<void> {
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    const mask = button === 'back' ? 8 : 16
+    const base = { x: 120, y: 120, button, clickCount: 1 } as const
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...base, buttons: mask })
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base, buttons: 0 })
+  } finally {
+    await cdp.detach()
+  }
+}
+
+test('6 侧键 mouseforward（CDP 真实输入）：跳过；pointerdown / pointerup / auxclick 都被 preventDefault；浏览器没有前进', async ({ page }) => {
   const errors = collectPageErrors(page)
   await startSkipGameplay(page, FIX_A)
   await waitButtonReady(page)
+  await prepareSideButtonHistory(page)
+  const before = await readSideState(page)
+  expect(before.canGoForward, '造出的历史状态：能前进（不拦的话，侧键 forward 会前进）').toBe(true)
+  expect(before.canGoBack).toBe(true)
+  expect(before.hash).toBe('#side-a')
 
-  // Playwright 的 `page.mouse` 不产生 3 / 4 号键，只能派合成事件：这里验证到「收到事件、执行跳过、返回值表明被 preventDefault」为止，
-  // 浏览器是否真的因此不导航没有在这条用例里证明（设计报告 §6 未验证 3）。
-  const fire = (button: number, buttons: number) =>
-    page.evaluate(
-      ([b, bs]) => {
-        const init = { button: b!, bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 7 }
-        const down = document.body.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: bs! }))
-        const up = document.body.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }))
-        const aux = document.body.dispatchEvent(new MouseEvent('auxclick', { button: b!, bubbles: true, cancelable: true }))
-        return { downNotCanceled: down, upNotCanceled: up, auxNotCanceled: aux }
-      },
-      [button, buttons] as const,
-    )
+  await dispatchSideButton(page, 'forward')
+  await page.waitForTimeout(700)
+  const after = await readSideState(page)
+  test.info().annotations.push({ type: 'side-forward-state', description: JSON.stringify({ before, after }) })
 
-  const back = await fire(3, 8)
-  await page.waitForTimeout(300)
-  expect(await readSkipCount(page), 'mouseback 没有绑定 skipCutscene：不跳过').toBe(0)
-  expect(back, 'mouseback 的事件不该被拦').toEqual({ downNotCanceled: true, upNotCanceled: true, auxNotCanceled: true })
-  expect(await readTrackTimeMs(page), 'mouseback 之后时钟没被挪动').toBeLessThan(A_TARGET - 500)
+  // 先判导航：浏览器没有响应侧键（拔线：去掉 preventDefault 之后，这几条是第一批红的）。
+  expect(after.popstate, '侧键 forward 之后浏览器没有前进：popstate 没触发').toBe(0)
+  expect(after.hash, '侧键 forward 之后地址没有变').toBe('#side-a')
+  expect(after.canGoForward, '前进的历史还在').toBe(true)
+  await expect(page.getByTestId('gameplay'), '页面仍在游玩').toBeVisible()
 
-  const forward = await fire(4, 16)
-  await expect.poll(() => readSkipCount(page), { timeout: 3000, message: 'mouseforward 应触发跳过' }).toBe(1)
-  expect(forward, 'mouseforward 命中绑定：pointerdown / pointerup / auxclick 都被 preventDefault（防浏览器前进导航）').toEqual({
-    downNotCanceled: false,
-    upNotCanceled: false,
-    auxNotCanceled: false,
-  })
+  // 输入真的从浏览器输入管线到了页面（不是空转）：按下与松开各一次，button 4。
+  const downs = after.events.filter((e) => e.type === 'pointerdown' && e.button === 4)
+  const ups = after.events.filter((e) => e.type === 'pointerup' && e.button === 4)
+  const auxclicks = after.events.filter((e) => e.type === 'auxclick' && e.button === 4)
+  expect(downs.length, 'CDP 的 forward 键按下到达页面：pointerdown button 4 一次').toBe(1)
+  expect(ups.length, 'pointerup button 4 一次').toBe(1)
+  expect(await readSkipCount(page), 'mouseforward 命中 skipCutscene 的第二个槽：跳过一次').toBe(1)
+  expect(
+    downs.every((e) => e.defaultPrevented) && ups.every((e) => e.defaultPrevented),
+    'pointerdown 与 pointerup 都被 preventDefault（防浏览器前进导航）',
+  ).toBe(true)
+  // auxclick 是否触发由浏览器决定（读数写进 annotation）；触发了就必须被拦。
+  expect(
+    auxclicks.every((e) => e.defaultPrevented),
+    `auxclick（本次触发 ${auxclicks.length} 次）若触发必须被 preventDefault`,
+  ).toBe(true)
   await expectLanding(page, '侧键跳过 A', A_TARGET)
+  expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+test('6b 侧键 mouseback（CDP 真实输入）：没绑定 skipCutscene——不跳过，事件不被拦', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startSkipGameplay(page, FIX_A)
+  await waitButtonReady(page)
+  await prepareSideButtonHistory(page)
+
+  await dispatchSideButton(page, 'back')
+  await page.waitForTimeout(700)
+  const after = await readSideState(page)
+  // 浏览器是否响应 back 是读数（headless 下 CDP 注入的侧键可能不触发导航）：只记录，不断言。
+  test.info().annotations.push({ type: 'side-back-state', description: JSON.stringify(after) })
+
+  const downs = after.events.filter((e) => e.type === 'pointerdown' && e.button === 3)
+  const ups = after.events.filter((e) => e.type === 'pointerup' && e.button === 3)
+  expect(downs.length, 'CDP 的 back 键按下到达页面：pointerdown button 3 一次').toBe(1)
+  expect(ups.length, 'pointerup button 3 一次').toBe(1)
+  expect(await readSkipCount(page), 'mouseback 没有绑定 skipCutscene：不跳过').toBe(0)
+  expect(
+    after.events.filter((e) => e.button === 3).every((e) => !e.defaultPrevented),
+    'mouseback 的事件不该被拦',
+  ).toBe(true)
+  expect(await readTrackTimeMs(page), 'mouseback 之后时钟没被挪动').toBeLessThan(A_TARGET - 500)
+  await expect(page.getByTestId('gameplay')).toBeVisible()
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
@@ -540,5 +641,66 @@ test('15 修饰键精确相等：Shift+Space 不跳过（计数 0），松开 Sh
   await page.keyboard.press('Space')
   await expect.poll(() => readSkipCount(page), { timeout: 3000, message: '对照：单按 Space 应跳过（证明上面的 0 不是键盘路径整个失效）' }).toBe(1)
   await expectLanding(page, 'Shift+Space 对照 A', A_TARGET)
+  expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ---- 用例 16：长按不重复（官方 `SkipOverlay.OnPressed` 的 `e.Repeat` 守卫，`SkipOverlay.cs:206-226`） -------------------------------------------
+
+test('16 长按不重复：按住 Space 的自动重复（keydown.repeat）不再跳过；松开再按才跳第二次', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startSkipGameplay(page, FIX_TWO)
+
+  // Playwright 对已经按下的键再 `down` 会发 `repeat: true` 的 keydown（浏览器的自动重复）。
+  await page.keyboard.down('Space')
+  await expect.poll(() => readSkipCount(page), { timeout: 3000, message: '按下 Space：第一次跳过（落到 0）' }).toBe(1)
+  await expectLanding(page, '长按·首次按下', 0)
+  await page.keyboard.down('Space')
+  await page.keyboard.down('Space')
+  await page.waitForTimeout(400)
+  expect(await readSkipCount(page), '自动重复的 keydown 不触发跳过').toBe(1)
+  expect((await readSkipOverlay(page))!.inSkipPeriod, '这一刻按钮仍可用（所以计数不动是 repeat 守卫的作用，不是可用期）').toBe(true)
+
+  await page.keyboard.up('Space')
+  await page.keyboard.press('Space')
+  await expect.poll(() => readSkipCount(page), { timeout: 3000, message: '松开再按：第二次跳过' }).toBe(2)
+  await expectLanding(page, '长按·松开再按', 7000)
+  expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ---- 用例 17：剩余时间条的阻尼（官方 `SkipOverlay.cs:192` 的 `DampContinuously`，半衰期 40 ms） -----------------------------------------------
+
+test('17 剩余时间条阻尼：seek 让进度骤降时，条宽不是跳到新进度，而是逐帧衰减靠拢（m6 的判别用例）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startSkipGameplay(page, FIX_A)
+  await waitButtonReady(page)
+  await installSkipFrameSampler(page)
+  await page.waitForTimeout(200)
+  // 进度 = 1 − (t − D) / (T1 − D)，D = 0、T1 = 6000：seek 到 5500，进度从约 0.97 骤降到约 0.083。
+  await page.evaluate((t) => (window as unknown as { __owRequestSeek: (t: number) => void }).__owRequestSeek(t), 5500)
+  await page.waitForTimeout(700)
+  const samples = await readSkipFrameSamples(page)
+
+  const i = samples.findIndex((s, k) => k > 0 && s.progress < 0.3 && samples[k - 1]!.progress > 0.6)
+  expect(i, '应采到进度骤降的那一帧').toBeGreaterThan(0)
+  const first = samples[i]!
+  const prev = samples[i - 1]!
+  const after = samples.slice(i)
+  test.info().annotations.push({
+    type: 'skip-damp-readings',
+    description: JSON.stringify({
+      prev: { t: prev.t, progress: prev.progress, barWidth: prev.barWidth },
+      first: { t: first.t, progress: first.progress, barWidth: first.barWidth },
+      frameDtMs: first.t - prev.t,
+      next5: after.slice(1, 6).map((s) => ({ dt: s.t - first.t, progress: s.progress, barWidth: s.barWidth })),
+      last: { progress: after[after.length - 1]!.progress, barWidth: after[after.length - 1]!.barWidth },
+    }),
+  })
+  expect(first.barWidth - first.progress, '骤降那一帧条宽还停在旧进度附近（阻尼：不会一步到位）').toBeGreaterThanOrEqual(0.15)
+  // 之后逐帧单调靠拢（不回弹）、并在 700 ms 内贴上进度（半衰期 40 ms，10 个半衰期 ≈ 400 ms）。
+  for (let k = 1; k < after.length; k++) {
+    expect(after[k]!.barWidth, `第 ${k} 帧条宽不应比上一帧更宽`).toBeLessThanOrEqual(after[k - 1]!.barWidth + 1e-9)
+  }
+  const last = after[after.length - 1]!
+  expect(Math.abs(last.barWidth - last.progress), '700 ms 后条宽贴上进度').toBeLessThanOrEqual(0.02)
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })

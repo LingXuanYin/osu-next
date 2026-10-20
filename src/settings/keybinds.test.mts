@@ -298,3 +298,58 @@ test('slotEquals：null 与非 null 不相等；两个 null 相等', () => {
   assert.equal(slotEquals(chord('z'), null), false)
   assert.equal(slotEquals(chord('z'), chord('z')), true)
 })
+
+// ---------------------------------------------------------------------------------------------
+// slotMatchesExactModifiers（16c S4b，裁定 F）：全局快捷键的精确修饰键匹配，选歌页与游玩里的跳过前奏共用
+// 出处：官方 `GlobalActionContainer.cs:22`（`KeyCombinationMatchingMode.Modifiers`）、框架 `KeyCombination.cs:144-152`、`KeyBindingContainer.cs:239-247`。
+// ---------------------------------------------------------------------------------------------
+
+import { slotMatchesExactModifiers, modifiersOf, MODIFIER_KEYS } from './keybinds.ts'
+
+test('slotMatchesExactModifiers：单按 Space 命中绑在 Space 上的槽位（skipCutscene 的默认槽）', () => {
+  assert.equal(slotMatchesExactModifiers(chord('space'), new Set(['space']), 'space'), true)
+})
+
+test('slotMatchesExactModifiers：Shift+Space 不命中绑在 Space 上的槽位（多一个修饰键，官方 Modifiers 模式）', () => {
+  assert.equal(slotMatchesExactModifiers(chord('space'), new Set(['shift', 'space']), 'space'), false)
+  assert.equal(slotMatchesExactModifiers(chord('space'), new Set(['control', 'space']), 'space'), false)
+  assert.equal(slotMatchesExactModifiers(chord('space'), new Set(['alt', 'space']), 'space'), false)
+})
+
+test('slotMatchesExactModifiers：只含一个文字键的槽位不被过滤（文字键过滤是选歌页 slotMatches 自己的事）', () => {
+  // 游玩里没有文字框：Space、字母键、标点键都照常命中。
+  assert.equal(slotMatchesExactModifiers(chord('space'), new Set(['space']), 'space'), true)
+  assert.equal(slotMatchesExactModifiers(chord('a'), new Set(['a']), 'a'), true)
+  assert.equal(slotMatchesExactModifiers(chord('semicolon'), new Set(['semicolon']), 'semicolon'), true)
+})
+
+test('slotMatchesExactModifiers：空槽位（null）不命中', () => {
+  assert.equal(slotMatchesExactModifiers(null, new Set(['space']), 'space'), false)
+  assert.equal(slotMatchesExactModifiers(null, new Set<string>(), 'space'), false)
+})
+
+test('slotMatchesExactModifiers：修饰键必须完全一致——带修饰键的槽位少按、多按都不命中，恰好一致才命中', () => {
+  const ctrlSpace = chord('control', 'space')
+  assert.equal(slotMatchesExactModifiers(ctrlSpace, new Set(['control', 'space']), 'space'), true, '完全一致')
+  assert.equal(slotMatchesExactModifiers(ctrlSpace, new Set(['space']), 'space'), false, '少按 Ctrl（槽位成员没按全）')
+  assert.equal(slotMatchesExactModifiers(ctrlSpace, new Set(['control', 'shift', 'space']), 'space'), false, '多按 Shift')
+})
+
+test('slotMatchesExactModifiers：触发键必须是槽位成员；其它非修饰键按着不碍事', () => {
+  assert.equal(slotMatchesExactModifiers(chord('space'), new Set(['space', 'g']), 'g'), false, '触发键 g 不在槽位里，即使 Space 也按着')
+  assert.equal(slotMatchesExactModifiers(chord('space'), new Set(['space', 'z']), 'space'), true, '非修饰键 z 按着不影响（官方只比较修饰键）')
+})
+
+test('slotMatchesExactModifiers：触发键本身是修饰键时，只认全部成员都是修饰键的槽位', () => {
+  // 纯修饰键槽位：按下 Shift 命中 [shift]。
+  assert.equal(slotMatchesExactModifiers(chord('shift'), new Set(['shift']), 'shift'), true)
+  // 槽位含非修饰键：按下 Control 这一下（Control+F4 的 F4 还没按）不命中；先按 F4 再按 Control 同理，不能靠修饰键的按下触发。
+  assert.equal(slotMatchesExactModifiers(chord('control', 'f4'), new Set(['control', 'f4']), 'control'), false)
+  assert.equal(slotMatchesExactModifiers(chord('control', 'f4'), new Set(['control', 'f4']), 'f4'), true, '对照：触发键是 F4 时同一个槽位命中')
+})
+
+test('modifiersOf / MODIFIER_KEYS：只认 control、alt、shift，按固定顺序拼接，与输入顺序无关', () => {
+  assert.deepEqual([...MODIFIER_KEYS], ['control', 'alt', 'shift'])
+  assert.equal(modifiersOf(['shift', 'space', 'control']), 'control+shift')
+  assert.equal(modifiersOf(new Set(['space'])), '')
+})
