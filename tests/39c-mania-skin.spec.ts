@@ -46,6 +46,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
+import { waitForSkipOverlayClear } from './helpers/skipIntroFixtures'
 import { buildManiaSkinOsk, buildManiaSkinOskWithoutManiaSection, buildManiaFixtureOsz, KEY_TEXTURE_COLOUR, decodePng } from './helpers/skin39c-mania'
 import { waitForStartClickable } from './helpers/skin39c-catch'
 
@@ -67,6 +68,8 @@ async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
   await startButton.click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
+  // 16c S4b：跳过前奏的带子在可用期内盖在画面上，下面读像素的用例要等它走完（见 waitForSkipOverlayClear）。
+  await waitForSkipOverlayClear(page)
 }
 
 // 皮肤 `[Mania]` 段解码后的 x768 空间常量（推导见头注释）。

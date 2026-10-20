@@ -13,7 +13,7 @@ import { zipSync } from 'fflate'
 import { buildSolidColorPng } from './pngTools'
 import { gotoSongSelect } from './navigation'
 import { installTrackTimeCapture, rawTrackTimeMsFromAnchors, type TrackTimeCapture } from './trackTime'
-import { waitForGameplayPlaying } from './gameplayReady'
+import { waitForGameplayPlaying, waitForNextRenderFrame } from './gameplayReady'
 
 export const SKIP_TRACK_SAMPLE_RATE_HZ = 8000
 /** 第二个物件比第一个晚多久：读数窗口内这一局不会结算（结算会卸载游玩屏、清掉钩子）。 */
@@ -262,4 +262,34 @@ export async function readSkipFrameSamples(page: Page): Promise<SkipFrameSample[
     w.__skipFrameSamplerStop = true
     return w.__skipFrameSamples ?? []
   })
+}
+
+// ---------------------------------------------------------------------------
+// 16c S4b 修复轮：等跳过带子走完（读像素之前调用）。
+// 跳过按钮是一条整宽的带子（中心在视口 70% 高度，高 100 px），可用期内带子上叠一层黑底（官方 `SkipOverlay`）。在可用期内截图读像素的
+// spec（36c 用例 12、39c）读点可能正好落在带子里，读到的是压暗或别的颜色，而不是被测的背景与皮肤几何，所以读像素之前要等带子不再盖住画面。
+// 三个判据都取自按钮读数（`SkipReading`，字段来自 `skipOverlayModel.ts` 的 `SkipOverlaySnapshot`），任一满足即结束：
+//   · 读数为 null：这一刻没有跳过按钮实例，画面上没有带子；
+//   · `expired`：这一局的按钮在创建时已经过了可用期，从来不显示。过期实例的 `inSkipPeriod` 恒为假、`buttonAlpha` 恒为 0，下一条本来也满足，写出来是为了读的人一眼看懂；
+//   · `inSkipPeriod` 为假且 `buttonAlpha` 为 0：可用期已经结束、按钮淡出完毕（带子的不透明度是 buttonAlpha × fadeAlpha，此时为 0）。
+//     两个条件缺一不可：只看 `buttonAlpha` 为 0 不够，实例刚创建、第一次 `step` 之前按钮还没开始淡入，它也是 0，而那时带子正在可用期内。
+// 不用固定的等待时间：可用期的长短由谱面第一个物件的时刻决定。满足后再等一帧，让合成器交出的是带子已经消失之后的那一帧。
+// ---------------------------------------------------------------------------
+
+/**
+ * 等跳过带子走完（判据见上方注释），返回最后一次读数（可能是 null）。超时抛错，错误里写出最后一次读数。
+ */
+export async function waitForSkipOverlayClear(page: Page, timeoutMs = 15000): Promise<SkipReading | null> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const reading = await readSkipOverlay(page)
+    if (reading === null || reading.expired || (!reading.inSkipPeriod && reading.buttonAlpha === 0)) {
+      await waitForNextRenderFrame(page)
+      return reading
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`waitForSkipOverlayClear：${timeoutMs} ms 内跳过带子没有走完，最后一次读数：${JSON.stringify(reading)}`)
+    }
+    await page.waitForTimeout(50)
+  }
 }

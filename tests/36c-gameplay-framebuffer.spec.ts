@@ -18,6 +18,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { buildPng } from './helpers/pngTools'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { waitForSkipOverlayClear, type SkipReading } from './helpers/skipIntroFixtures'
 import { buildManiaFixtureOsz, buildManiaSkinOsk, KEY_TEXTURE_COLOUR } from './helpers/skin39c-mania'
 import { gotoSongSelect } from './helpers/navigation'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -608,6 +609,7 @@ test('用例 11b（取消路径）：加载中途离开——场景在卸载那�
 // 导入 `[Mania]` 皮肤（ColumnWidth 20,20,20,120 / HitPosition 300，key 贴图是不透明纯色 KEY_TEXTURE_COLOUR），
 // 皮肤几何下列 3 中心的判定线下方 6 个逻辑单位处必是 key 色，布局尺寸错了它就落到别处。
 // 首局读数是对照（HEAD 上绿）；重开后的读数是被测量（HEAD 上预测红）。
+// 读像素前要等跳过前奏的带子走完：可用期内它盖在画面上，读点可能落在带子里（16c S4b，见 `waitForSkipOverlayClear`）。
 async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
@@ -656,6 +658,10 @@ test('用例 12：mania 开局后重开一次——重开后列与判定线的�
     }
     return out
   }
+  const skipDescription = (r: SkipReading | null): string =>
+    JSON.stringify(r === null ? null : { clockTimeMs: r.clockTimeMs, inSkipPeriod: r.inSkipPeriod, buttonAlpha: r.buttonAlpha })
+  const skipFirst = await waitForSkipOverlayClear(page)
+  test.info().annotations.push({ type: 'skip-clear-first', description: skipDescription(skipFirst) })
   const first = await readAll()
   test.info().annotations.push({ type: 'mania-first-run', description: JSON.stringify(first) })
   for (const r of first) expect(r.ok, `首局（对照）：${r.label} 读到 ${r.rgb}`).toBe(true)
@@ -668,6 +674,8 @@ test('用例 12：mania 开局后重开一次——重开后列与判定线的�
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20000 })
   await waitForNextRenderFrame(page)
   await waitForNextRenderFrame(page)
+  const skipAfterRestart = await waitForSkipOverlayClear(page)
+  test.info().annotations.push({ type: 'skip-clear-after-restart', description: skipDescription(skipAfterRestart) })
   const second = await readAll()
   test.info().annotations.push({ type: 'mania-after-restart', description: JSON.stringify(second) })
   for (const r of second) expect(r.ok, `重开后：${r.label} 读到 ${r.rgb}（布局尺寸若退回 960×540，这些点都会错位）`).toBe(true)
