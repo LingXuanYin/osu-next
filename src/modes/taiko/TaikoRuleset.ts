@@ -32,7 +32,6 @@ import type { Beatmap, HitSample, HitSampleName } from '../../beatmap/types.ts'
 import { convertTaikoBeatmap, type TaikoObjectDef, type TaikoHitType } from './convert.ts'
 import { odToTaikoHitWindows, SECOND_HIT_WINDOW_MS, type TaikoHitWindowsMs } from './hitWindows.ts'
 import { createMostValidObjectState, getMostValidObjectIndex, resetMostValidObjectState, type MostValidObjectState } from '../../audio/mostValidObject.ts'
-import { computeTaikoMaxPreemptMs } from './layout.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { TaikoScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { TaikoHealthProcessor } from '../../scoring/healthProcessor.ts'
@@ -378,15 +377,6 @@ export class TaikoRuleset implements ModeRuleset {
     if (dequeuedRate === undefined) return
     this.adaptiveSpeedState = revertHitResult(this.adaptiveSpeedState, dequeuedRate)
     this.adaptiveRatesForRewinding.delete(hitObject)
-  }
-
-  /** 纯逻辑层不知道真实画布宽高比（taiko 的预判提前量随宽高比变化，见 `layout.ts` 头注释），
-   *  用 `MAXIMUM_ASPECT` 算出的安全上界保证起播时间足够早——渲染器用真实宽高比另算一份精确值
-   *  摆放坐标，两者不需要相等。 */
-  getRecommendedStartTimeMs(): number {
-    const first = this.objects[0]
-    if (!first) return 0
-    return Math.min(0, first.time - computeTaikoMaxPreemptMs())
   }
 
   advance(trackTimeMs: number): void {

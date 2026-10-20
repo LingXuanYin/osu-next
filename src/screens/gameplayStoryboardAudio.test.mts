@@ -3,7 +3,12 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createStoryboardAudioCursor, advanceStoryboardAudioCursor, resetStoryboardAudioCursor } from './gameplayStoryboardAudio.ts'
+import {
+  createStoryboardAudioCursor,
+  advanceStoryboardAudioCursor,
+  resetStoryboardAudioCursor,
+  startStoryboardAudioCursor,
+} from './gameplayStoryboardAudio.ts'
 import type { StoryboardSampleTrigger } from '../storyboard/audio.ts'
 
 function trigger(time: number, path = 'sample'): StoryboardSampleTrigger {
@@ -73,4 +78,87 @@ test('resetStoryboardAudioCursor：反复 seek 回同一个落点不会累积触
   assert.equal(state.cursorMs, 0)
   // 直到真正再次正向推进越过 500,x 才应该再触发一次（这是"倒回去重放"的合法场景,不是重复触发同一帧）。
   assert.deepEqual(advanceStoryboardAudioCursor(state, samples, 600).map((t) => t.path), ['x'])
+})
+
+// ---- 16c 号票：起播时刻的采样要响 ----
+// 官方起播时刻取故事板最早事件时，起播值恰好等于这条采样的时刻（`MasterGameplayClockContainer.cs:89-91`）。
+// 起播走 `startStoryboardAudioCursor`（包含起点），seek 仍走 `resetStoryboardAudioCursor`（不补放落点上的采样）。
+
+test('startStoryboardAudioCursor：恰好落在起播时刻的采样响一次（起播值 = 故事板最早事件，起播值为负）', () => {
+  const samples = [trigger(-2500, 'first'), trigger(-1000, 'second')]
+  const state = createStoryboardAudioCursor(0)
+  startStoryboardAudioCursor(state, -2500)
+
+  // 起播后的第一帧：时钟读数恰好等于起播值（游标严格小于起播值，所以这一帧不是 `nowMs <= cursor` 的退化）。
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -2500).map((t) => t.path), ['first'])
+  // 之后的帧：不重复，后面的采样照常按半开区间触发。
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -2490).map((t) => t.path), [])
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -990).map((t) => t.path), ['second'])
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -980).map((t) => t.path), [])
+})
+
+test('startStoryboardAudioCursor：起播值为 0 且采样在 0 上也响一次（正零、负零都一样）', () => {
+  for (const startMs of [0, -0]) {
+    const samples = [trigger(0, 'zero')]
+    const state = createStoryboardAudioCursor(0)
+    startStoryboardAudioCursor(state, startMs)
+    assert.deepEqual(advanceStoryboardAudioCursor(state, samples, 0).map((t) => t.path), ['zero'])
+    assert.deepEqual(advanceStoryboardAudioCursor(state, samples, 16).map((t) => t.path), [])
+  }
+})
+
+test('startStoryboardAudioCursor：起播后第一帧的时钟读数略大于起播值，起播时刻的采样同样只响一次', () => {
+  const samples = [trigger(-1700, 'x')]
+  const state = createStoryboardAudioCursor(0)
+  startStoryboardAudioCursor(state, -1700)
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -1683).map((t) => t.path), ['x'])
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -1666).map((t) => t.path), [])
+})
+
+test('startStoryboardAudioCursor：早于起播时刻的采样不补放（起播不是回放整段历史），晚于起播的照常触发', () => {
+  const samples = [trigger(-5000, 'before'), trigger(-1000, 'at'), trigger(-900, 'after')]
+  const state = createStoryboardAudioCursor(0)
+  startStoryboardAudioCursor(state, -1000)
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -1000).map((t) => t.path), ['at'])
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -900).map((t) => t.path), ['after'])
+})
+
+test('startStoryboardAudioCursor：游标严格小于起播值，且是紧挨着它的那个双精度数（小数毫秒也不多放）', () => {
+  for (const startMs of [-1700, 0, 1234.5, -0.25]) {
+    const state = createStoryboardAudioCursor(0)
+    startStoryboardAudioCursor(state, startMs)
+    assert.ok(state.cursorMs < startMs, `${startMs}：游标应严格小于起播值`)
+    // 起播值与游标之间不存在别的双精度数：取中点只会落回两端之一。
+    const mid = (state.cursorMs + startMs) / 2
+    assert.ok(mid === state.cursorMs || mid === startMs, `${startMs}：游标应紧挨着起播值`)
+  }
+  // 一个比起播值早 0.5 ms 的采样不属于"起播时刻的采样"，不响。
+  const samples = [trigger(-1700.5, 'earlier')]
+  const state = createStoryboardAudioCursor(0)
+  startStoryboardAudioCursor(state, -1700)
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -1700).map((t) => t.path), [])
+})
+
+test('重开路径：重开再次起播时，起播时刻的采样再响一次（重开是一局新的开始）', () => {
+  const samples = [trigger(-800, 'a')]
+  const state = createStoryboardAudioCursor(0)
+  startStoryboardAudioCursor(state, -800)
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -800).map((t) => t.path), ['a'])
+  advanceStoryboardAudioCursor(state, samples, 3000) // 打了一段，游标走远
+  startStoryboardAudioCursor(state, -800) // 重开
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, -790).map((t) => t.path), ['a'])
+})
+
+test('resetStoryboardAudioCursor 的语义不变：seek 落点上的采样不补放（与起播相反，对照用）', () => {
+  const samples = [trigger(500, 'on-target'), trigger(600, 'later')]
+  const state = createStoryboardAudioCursor(0)
+  // seek 落在 500 上：500 这条采样不补放。
+  resetStoryboardAudioCursor(state, 500)
+  assert.equal(state.cursorMs, 500)
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, 500).map((t) => t.path), [])
+  assert.deepEqual(advanceStoryboardAudioCursor(state, samples, 610).map((t) => t.path), ['later'])
+  // 同一个落点，起播则响：两条路径在同一个 500 上结论相反，这是刻意的。
+  const started = createStoryboardAudioCursor(0)
+  startStoryboardAudioCursor(started, 500)
+  assert.deepEqual(advanceStoryboardAudioCursor(started, samples, 500).map((t) => t.path), ['on-target'])
 })

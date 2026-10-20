@@ -1251,6 +1251,24 @@ test('D-A 反面验证：seek 回退与重开之后，节拍器不会被误留�
   // 变异因此测不出来，见 enableSeekTrigger()/__ow24SeekGuard 文档）。offsetMs=15 与 daPauseProbe
   // 的"起播后（早）"那档同量级。
   // offsetMs 同 daPauseProbe 的"起播后（早）"那档改过之后的值——见那边的量化步长注释，理由相同。
+  //
+  // 16c（起播时刻照官方 findEarliestStartTime）改了本用例的前提，改的是前提不是产品：
+  // - 原值：门槛在 `waitForGameplayPlaying` 之后立刻挂上。那时起播点是 -100（夹具首物件 500、AR9 preempt 600，
+  //   旧实现 `first - preempt`），节拍器第一个排到未来的 start() 就是 500 这一拍（`targetBeatMs` 实测 500），
+  //   比 seek 目标 100 晚，构成回退。
+  // - 新值：起播点变成 -1500（`first - max(2000, preempt)` = 500 - 2000），门槛挂上时第一个抓到的是
+  //   -1000 这一拍（实测 `targetBeatMs` = -1000），早于 seek 目标 100，`targetBeatMs > 100` 的前提不成立。
+  // - 理由：官方节拍器从第一个物件前一小节才开始响（`MetronomeBeat.cs:39`：`CurrentTime < firstHitTime -
+  //   BeatLength × TimeSignature` 就 return，本仓 `metronome.ts:328` 同；这里 500 - 500×4 = -1500，之后
+  //   -1500、-1000、-500、0 每拍都响），
+  //   起播点提前后，起播前的预卷里本来就有拍，产品行为照官方；变的只是"挂门槛时抓到的是哪一拍"。
+  // - 做法：先等谱面时间过了 0 再挂门槛。选 200 是看了排定时机：节拍器在拍点前「前瞻 + outputLatencyMs」就把这一拍
+  //   排出去（`metronome.ts` 的触发阈值；前瞻至少 `lookaheadFloorMs(1)` = 114ms）。leader 2026-10-20 实测（D3D11 硬件渲染，
+  //   head 与 fixed 各 ×3）：500 这一拍在测试时钟（`__owCurrentTrackTimeMs`）读到 329.6–340.2ms 时排定，物理提前量
+  //   （`whenSec − ctxAtCall`）95.8–106.4ms；按同一提前量推算，0 这一拍约在 −170ms 排定。200 落在两者之间（离两侧约 370ms
+  //   与 130ms），既保证 0 这一拍已经排完，又早于 500 这一拍。前提断言 `targetBeatMs > 100` 不动、没放宽：真被帧停顿拖到
+  //   晚于约 330ms 才挂上，抓到的是 1000，仍然晚于 100，用例照样成立。
+  await waitUntilTrackTimeReal(page, 200)
   await enableSeekTrigger(page, 25, 100)
   await expect
     .poll(async () => page.evaluate(() => (window as unknown as { __ow24SeekGuard: { triggered: boolean } }).__ow24SeekGuard.triggered), {

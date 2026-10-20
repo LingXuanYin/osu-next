@@ -14,8 +14,8 @@
 //   - `osu.Game.Rulesets.Mania/Judgements/{ManiaJudgement,HoldNoteBodyJudgement}.cs`
 //
 // AR 无关：mania 没有 approach rate 概念，判定窗口只由 OD 决定（`hitWindows.ts`），
-// 音符提前多久出现在屏幕上纯粹是渲染层的滚动速度设置，`getRecommendedStartTimeMs` 因此不读
-// 任何 AR 类字段（20 号票"已经害过人的三个陷阱"里 `DifficultyRange` 参数顺序那条对 mania 判定窗
+// 音符提前多久出现在屏幕上纯粹是渲染层的滚动速度设置，本文件因此不读任何 AR 类字段
+// （起播时刻不归 ruleset 管，见 `src/modes/shared/gameplayStartTime.ts`；20 号票"已经害过人的三个陷阱"里 `DifficultyRange` 参数顺序那条对 mania 判定窗
 // 仍然适用，但 preempt/AR 那条对 mania 完全不适用）。
 //
 // **有意的范围缩减**（未做的部分，供后续票或复核参考）：
@@ -57,13 +57,6 @@ import {
 
 /** 长条尾判定窗口的宽容倍率——官方 `TailNote.RELEASE_WINDOW_LENIENCE`。 */
 const RELEASE_WINDOW_LENIENCE = 1.5
-
-/** 与 `scrollAlgorithm.ts` 的 `DEFAULT_TIME_RANGE_MS` **数值上刻意保持一致但故意不 import**
- *  ——判定核心不能依赖任何"画在哪"的模块，哪怕只是借用它的一个常量（20 号票正文"绝不参与判定
- *  时刻"这条不变量的架构落点，见类头注释；`ManiaRuleset.test.mts` 有一条测试断言本文件源码里
- *  完全不出现 `scrollAlgorithm` 字样）。这里只是借用同一个"没有滚动速度设置面板前的默认提前量"
- *  语义粗估一个 `<= 0` 的推荐开局时间，不是真正的滚动位置计算。 */
-const RECOMMENDED_LEAD_IN_MS = 1500
 
 export interface ManiaTapState {
   readonly kind: 'tap'
@@ -348,14 +341,6 @@ export class ManiaRuleset implements ModeRuleset {
     }
     descriptors.sort((a, b) => (a.endTimeMs ?? 0) - (b.endTimeMs ?? 0))
     return descriptors
-  }
-
-  /** mania 没有 AR/preempt——第一个物件需要多久才会滚动进画面纯粹是渲染层的滚动速度设置，
-   *  这里用固定默认时间范围（`scrollAlgorithm.ts` 的 `DEFAULT_TIME_RANGE_MS`）粗略估计，
-   *  恒 `<= 0`，供 `AudioClock.play()` 的负数谱面时间消费。 */
-  getRecommendedStartTimeMs(): number {
-    if (this.objects.length === 0) return 0
-    return Math.min(0, this.firstObjectTimeMs - RECOMMENDED_LEAD_IN_MS)
   }
 
   advance(trackTimeMs: number): void {

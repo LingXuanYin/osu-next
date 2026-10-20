@@ -23,9 +23,12 @@
 //
 // ## 几何（为什么这些数）
 //
-// 夹具：timing point 在 0、beatLength=500，第一个物件在 `FIRST_CIRCLE_MS`，AR9 的 preempt=600，
-// `getRecommendedStartTimeMs()` = `min(0, first - preempt)` = `-START_TO_BEAT0_MS`——拍点 0 在起播后
-// `START_TO_BEAT0_MS` 处（听到的时间轴）。第 1 次主循环调用在起播后 g1 处（本机 `--gpu` D3D11 实测 P50 1.9ms、
+// 夹具：timing point 在 0、beatLength=500，第一个物件在 `FIRST_CIRCLE_MS` = `2000 - START_TO_BEAT0_MS`。夹具没有 AudioLeadIn、没有故事板，
+// 起播时刻（官方 `findEarliestStartTime` 三项取最小，16c；规则表见 `16c-evidence/phase1-design.md` ①）只剩第一项 `min(0, GameplayStartTime)`，
+// osu! 的 `GameplayStartTime` = `first - max(2000, preempt)`（AR9 的 preempt=600，取 2000），所以起播 = `first - 2000` = `-START_TO_BEAT0_MS`
+// ——拍点 0 在起播后 `START_TO_BEAT0_MS` 处（听到的时间轴）。（16c 之前起播是 `min(0, first - preempt)`，`first` 取 `preempt - START_TO_BEAT0_MS`；
+// 官方的 2000 下限取代 preempt 之后 `first` 随之改成 `2000 - START_TO_BEAT0_MS`，起播仍是 `-START_TO_BEAT0_MS`，下面的几何一字未变。）
+// 第 1 次主循环调用在起播后 g1 处（本机 `--gpu` D3D11 实测 P50 1.9ms、
 // 最大 14ms，n=48），其谱面时间读数是 `-START_TO_BEAT0_MS`（听到的时间在 outputLatency 过去之前不前进），之后忙等
 // `START_STALL_MS`。丢拍（旧代码）⇔ 第 1 次调用时窗口为 0 且第 2 次调用时这一拍已经过去 ≥ 16ms：
 //   第 2 次调用的谱面时间 ≈ `-START_TO_BEAT0_MS + START_STALL_MS + 一帧` ≥ 20。
@@ -62,12 +65,13 @@ import { rawTrackTimeMsFromAnchors } from './helpers/trackTime.ts'
 test.setTimeout(60000)
 
 const BEAT_LENGTH_MS = 500
-/** AR9 的 preempt（`difficultyRanges`：1200 - 750 * (9 - 5) / 5）。 */
-const PREEMPT_AR9_MS = 600
+/** 官方 `GameplayStartTime` 的提前量下限：osu! 取 `max(2000, preempt)`（`DrawableOsuRuleset.cs:87`），AR9 的 preempt=600 < 2000，所以就是 2000。 */
+const GAMEPLAY_START_LEAD_MS = 2000
 /** 拍点 0 在起播之后多久（听到的时间轴，ms）。取 1.0x 下限内侧 4ms：第 1 次调用（无历史）时窗口 = 下限 + outputLatency，
  *  这一拍必须在窗口内；同时 > outputLatency + g1，到达时刻才还在未来（几何见头注释）。 */
 const START_TO_BEAT0_MS = lookaheadFloorMs(1) - 4
-const FIRST_CIRCLE_MS = PREEMPT_AR9_MS - START_TO_BEAT0_MS
+/** 第一个物件的时刻：起播 = `first - GAMEPLAY_START_LEAD_MS`，要让起播恰为 `-START_TO_BEAT0_MS`（16c；原值 `600 - START_TO_BEAT0_MS` = 490）。 */
+const FIRST_CIRCLE_MS = GAMEPLAY_START_LEAD_MS - START_TO_BEAT0_MS
 /** 开局忙等时长（ms）。第 2 次调用的谱面时间 ≈ -START_TO_BEAT0_MS + 这个值 + 一帧，必须 ≥ 16 + 余量，旧代码才一定丢。 */
 const START_STALL_MS = 150
 /** 稳态用例：忙等时长。下一拍在「旧窗口接不住、新窗口（下限）接得住」的距离带里时忙等，忙等要长到这一拍

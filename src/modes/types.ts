@@ -194,11 +194,6 @@ export interface ModeRuleset {
    *  `LoadBeatmapOptions` 文档——22b 号票新增，四个具体实现都必须消费 `mods`/`rawDifficulty`
    *  才能让分数倍率与 mania/catch 的 mod 效果真正生效。 */
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void
-  /** 这一局应该从哪个谱面时间开始播放（喂给 `AudioClock.play()`）——可以是负数：`AudioClock`
-   *  支持负数谱面时间（09 号票，倒计时/前奏建模，`play()` 会把真正出声推迟到虚拟位置到达 0），
-   *  各模式据此给"第一个物件出现前需要多久预判时间"留出足够的前置量，不需要游玩屏认识"预判"
-   *  这个概念本身（那是具体模式的判定细节）。必须在 `loadBeatmap` 之后调用。 */
-  getRecommendedStartTimeMs(): number
   /** 把内部状态推进到给定的谱面时间（毫秒，来自 `AudioClock.getCurrentTimeMs()`）——自动 miss
    *  等"时间流逝本身触发的判定"在这里发生。对应接缝的「推进时间」。主循环每帧调用，与渲染节流
    *  无关（判定分辨率不受渲染限帧影响，见 16 号票正文第 3 条）。 */

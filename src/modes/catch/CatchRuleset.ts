@@ -241,15 +241,6 @@ export class CatchRuleset implements ModeRuleset {
     })
   }
 
-  /** 第一个物件需要完整的下落时间——不早于 `firstObjectTime - timePreemptMs` 开始播放。catch 的
-   *  preempt 纯粹是视觉概念（判定不读它，位置判定不看"提前量"），`timePreemptMs` 由 `catchFallModel` 经 `arToPreemptMs` 给出，
-   *  `DifficultyRange(AR,1800,1200,450)` 这条映射本就是全模式共享的单一来源，不是重新拍板。起播留白策略不在 19h（登记 D202 → 16c）。 */
-  getRecommendedStartTimeMs(): number {
-    const first = this.objects[0]
-    if (!first) return 0
-    return Math.min(0, first.time - this.fall.timePreemptMs)
-  }
-
   advance(trackTimeMs: number): void {
     if (this.lastTrackTimeMs === null) this.lastTrackTimeMs = trackTimeMs
     const dt = trackTimeMs - this.lastTrackTimeMs

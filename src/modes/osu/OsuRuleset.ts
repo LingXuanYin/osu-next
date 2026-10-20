@@ -697,15 +697,6 @@ export class OsuRuleset implements ModeRuleset {
     this.adaptiveRatesForRewinding.delete(hitObject)
   }
 
-  getRecommendedStartTimeMs(): number {
-    let min = 0
-    const firstCircle = this.circles[0]
-    if (firstCircle) min = Math.min(min, firstCircle.time - firstCircle.preemptMs)
-    const firstSpinner = this.spinners[0]
-    if (firstSpinner) min = Math.min(min, firstSpinner.startTime - firstSpinner.preemptMs)
-    return min
-  }
-
   advance(trackTimeMs: number): void {
     // 26c 号票：投递键先推到不早于这一帧——本帧内触发的被动判定（下面的 circle/slider/spinner
     // 循环）用 `deliveryKeyMs(trackTimeMs)` 算出的键因此恒等于 `trackTimeMs` 本身（`raw===

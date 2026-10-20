@@ -65,15 +65,6 @@ export function computeTaikoTimeRangeMs(canvasWidth: number, canvasHeight: numbe
   return inMsLength / VELOCITY_MULTIPLIER
 }
 
-/** 供 `TaikoRuleset.getRecommendedStartTimeMs()` 使用的、不依赖真实画布尺寸的安全上界——
- *  16:9 是 `MAXIMUM_ASPECT`，任何真实宽高比夹紧后的 `computeTaikoTimeRangeMs` 都 `<=` 这个值，
- *  用它保证"起播时间足够早"这条不变量，不需要 ruleset（纯逻辑层，加载谱面时还不知道画布尺寸）
- *  依赖渲染器才能算出的真实宽高比。渲染器自己用真实画布尺寸另算一份精确值用于摆放坐标，
- *  两者不需要相等，只需要这个上界不小于渲染器算出的那份。 */
-export function computeTaikoMaxPreemptMs(): number {
-  return computeTaikoTimeRangeMs(MAXIMUM_ASPECT, 1)
-}
-
 export interface TaikoLayout {
   readonly barTop: number
   readonly barHeight: number

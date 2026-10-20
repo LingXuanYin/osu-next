@@ -226,40 +226,6 @@ ${lines.join('\n')}
   assert.equal(state.combo, 0)
 })
 
-test('getRecommendedStartTimeMs()：给第一个物件留出完整 preempt，恒 <= 0', () => {
-  const beatmap = threeCircleBeatmap()
-  const ruleset = new OsuRuleset()
-  ruleset.loadBeatmap(beatmap)
-  const first = ruleset.circleStates[0]!
-
-  const start = ruleset.getRecommendedStartTimeMs()
-  assert.ok(start <= 0)
-  assert.equal(start, Math.min(0, first.time - first.preemptMs))
-})
-
-test('getRecommendedStartTimeMs()：没有任何物件时返回 0，不抛错', () => {
-  const ruleset = new OsuRuleset()
-  ruleset.loadBeatmap(
-    parseBeatmap(
-      `osu file format v14
-
-[General]
-Mode: 0
-
-[Difficulty]
-HPDrainRate:5
-CircleSize:5
-OverallDifficulty:5
-ApproachRate:5
-SliderMultiplier:1.4
-SliderTickRate:1
-`,
-      { onWarning: () => {} },
-    ),
-  )
-  assert.equal(ruleset.getRecommendedStartTimeMs(), 0)
-})
-
 test('dispose() 清空内部状态', () => {
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(threeCircleBeatmap())

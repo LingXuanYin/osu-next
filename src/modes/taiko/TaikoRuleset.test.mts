@@ -354,20 +354,7 @@ test('HP 分母口径：hitNoteCount 只数纯 Hit，不含鼓卷/摇铃（通�
   assert.equal(ruleset.getScoreState().hasFailed, false)
 })
 
-// --- getRecommendedStartTimeMs / isComplete / dispose ---
-
-test('getRecommendedStartTimeMs()：恒 <= 0，给第一个物件留出足够的预判提前量', () => {
-  const beatmap = taikoBeatmap(circle(1000, DON))
-  const ruleset = new TaikoRuleset()
-  ruleset.loadBeatmap(beatmap)
-  assert.ok(ruleset.getRecommendedStartTimeMs() <= 0)
-})
-
-test('getRecommendedStartTimeMs()：没有任何物件时返回 0，不抛错', () => {
-  const ruleset = new TaikoRuleset()
-  ruleset.loadBeatmap(taikoBeatmap(''))
-  assert.equal(ruleset.getRecommendedStartTimeMs(), 0)
-})
+// --- isComplete / dispose ---
 
 test('rank：全 Great 应该拿到最高档评级', () => {
   const beatmap = taikoBeatmap([circle(1000, DON), circle(1500, DON)].join('\n'))

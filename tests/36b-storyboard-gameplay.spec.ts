@@ -293,13 +293,14 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的画进�
   await importAndStart(page)
   // 36c：故事板（含 Overlay 层）不再是 DOM 节点，而是 `GameplayScene` 里两个 `StoryboardStage` 的 Pixi 精灵，与背景、玩法画进同一个
   // 不透明帧缓冲。结构读 `__owStoryboardState`（`{ underlay, overlay }`，只列**可见层**里的在场精灵），像素读 `page.screenshot()`。
-  // 故事板一进场（trackTimeMs 从 0 起）就在渲染——不需要等特定时刻，F 命令从 t=0 就是 alpha=1。
+  // 故事板的 F 命令从 t=0 起就是 alpha=1。起播是 −1700（16c：`min(0, 300 − max(2000, 600), 故事板最早事件 0)`；旧 −300），trackTimeMs 要走过
+  // 1700 ms 才到 0，精灵到 0 才在场——下面的 poll 因此最多多等 1700 ms（在它自己的 5000 ms 超时之内）；这里的 `early` 读的是起播后头一刻，只看两层的可见性，不看精灵数。
   const early = await storyboardState(page)
   expect(early, '缺少 __owStoryboardState 钩子（36c）').not.toBeNull()
   expect(early!.underlay?.visible, 'underlay（Background / Fail / Pass / Foreground 层）可见').toBe(true)
   expect(early!.overlay?.visible, 'overlay（Overlay 层）可见').toBe(true)
   // fg + pass（underlay，Fail 层在满血时整层隐藏、不列出）+ overlay（overlay）——探针精灵（sb-probe.png）的 F 命令要到 800ms 才开始淡入，
-  // 此刻（trackTime 接近 0）还不在场（alpha=0 时 `isSpriteAlive` 为假，见 `evaluate.ts` 的 `spriteLifetimeStart`）。
+  // 此刻（起播后头一刻，trackTime 约 −1700）还不在场（alpha=0 时 `isSpriteAlive` 为假，见 `evaluate.ts` 的 `spriteLifetimeStart`）。
   const listed = (s: Awaited<ReturnType<typeof storyboardState>>) => [...(s?.underlay?.sprites ?? []), ...(s?.overlay?.sprites ?? [])]
   await expect.poll(async () => listed(await storyboardState(page)).length, { timeout: 5000, message: '起播后在场精灵应为 fg + pass + overlay' }).toBe(3)
   const earlyPaths = listed(await storyboardState(page)).map((s) => s.path).sort()

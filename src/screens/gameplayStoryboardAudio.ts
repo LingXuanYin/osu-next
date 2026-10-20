@@ -15,6 +15,12 @@
 //   - 向前 seek（跳过一大段）：同理不应该把跳过区间里的采样当成这一帧的新触发一次性放出来
 //     （seek 是"跳到一个新时刻"，不是"以极快速度播放过这段区间"）。
 //   `resetStoryboardAudioCursor` 把 `cursorMs` 直接对齐到 seek 落点，两种情形都不补放任何采样。
+//
+// 起播（`clock.play(startTimeMs, …)`：首次起播与重开）必须改走 `startStoryboardAudioCursor(state, startTimeMs)`（16c 号票）：
+// 起播时刻是这一局时间轴的起点，**包含**起点本身。官方起播时刻取故事板最早事件时，起播值就等于这条采样的时刻
+// （`MasterGameplayClockContainer.cs:89-91`），这是常态，这条采样必须响。`resetStoryboardAudioCursor` 把游标放在
+// `startTimeMs` 上，半开区间 `(cursor, now]` 会把恰好落在起播时刻的采样丢掉。
+// 与上面"seek 落点上的采样不补放"不矛盾：seek 是"跳到一个新时刻"，起播是"从这一刻开始"。
 
 import { getStoryboardSamplesInRange, type StoryboardSampleTrigger } from '../storyboard/audio.ts'
 
@@ -44,4 +50,22 @@ export function advanceStoryboardAudioCursor(
  *  时间跳变。不触发任何采样。 */
 export function resetStoryboardAudioCursor(state: StoryboardAudioCursorState, targetMs: number): void {
   state.cursorMs = targetMs
+}
+
+/** 比 `x` 小的最大双精度数（JS 没有 `Math.nextDown`）。`x` 为 `-Infinity` 或 NaN 时原样返回。 */
+function previousDouble(x: number): number {
+  if (Number.isNaN(x) || x === -Infinity) return x
+  if (x === 0) return -Number.MIN_VALUE
+  const f64 = new Float64Array([x])
+  const i64 = new BigInt64Array(f64.buffer)
+  // IEEE 754：同号时，位模式整数加一 = 绝对值变大；所以正数减一、负数加一得到"更小的那个数"。
+  i64[0] += x > 0 ? -1n : 1n
+  return f64[0]!
+}
+
+/** 起播时刻——见文件头注释。游标放在严格早于 `startTimeMs` 的最大双精度数上，下一次 `advanceStoryboardAudioCursor`
+ *  的 `(cursor, now]` 因此包含 `startTimeMs` 本身：恰好落在起播时刻的采样响一次（之后游标越过它，不再重复）；
+ *  早于起播时刻的采样不补放。 */
+export function startStoryboardAudioCursor(state: StoryboardAudioCursorState, startTimeMs: number): void {
+  state.cursorMs = previousDouble(startTimeMs)
 }

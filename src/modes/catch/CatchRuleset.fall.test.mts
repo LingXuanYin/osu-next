@@ -136,16 +136,3 @@ test('DT / HT 不进模型：变速 mod 不烤进谱面，所以 T、P 与不开
     assert.deepEqual(m, catchFallModel(9), `${mods.join('+')} 不应改变 T / P / L`)
   }
 })
-
-test('getRecommendedStartTimeMs 读 P（timePreemptMs，取整的那个量），行为与旧的 preemptMs 相同：min(0, 第一个物件 − P)', () => {
-  const at = (ar: string, first: number, mods: readonly string[] = []): number => loadLikeGameplay(catchBeatmap(ar, first), mods).getRecommendedStartTimeMs()
-  assert.equal(at('9', 5000), 0)
-  assert.equal(at('9', 300), 300 - 600)
-  assert.equal(at('3', 300), 300 - 1440)
-  assert.equal(at('10', 300), 300 - 450)
-  // HR 的 AR 9.8000002：P = 479（取整），不是 T = 479.99997
-  assert.equal(at('7', 300, ['HR']), 300 - 479)
-  // 没有物件时 0
-  const empty = new CatchRuleset()
-  assert.equal(empty.getRecommendedStartTimeMs(), 0)
-})
