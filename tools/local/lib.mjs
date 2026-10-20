@@ -6,8 +6,24 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-export const VITE_CLI = join(REPO_ROOT, 'node_modules', 'vite', 'bin', 'vite.js')
-export const PLAYWRIGHT_CLI = join(REPO_ROOT, 'node_modules', '@playwright', 'test', 'cli.js')
+
+/**
+ * 从 from（默认 REPO_ROOT）起逐级向上，找第一个含 node_modules/<pkg>/package.json 的目录，返回 node_modules/<pkg>。
+ * 查找顺序与 Node 解析裸包名相同：worktree（.claude/worktrees/<名>/）里没有自己的 node_modules 时，落到主仓的那份。
+ */
+export function findPackageDir(pkg, from = REPO_ROOT) {
+  let dir = from
+  for (;;) {
+    const candidate = join(dir, 'node_modules', pkg)
+    if (existsSync(join(candidate, 'package.json'))) return candidate
+    const parent = dirname(dir)
+    if (parent === dir) throw new Error(`找不到包 ${pkg}：从 ${from} 往上到文件系统根都没有 node_modules/${pkg}/package.json`)
+    dir = parent
+  }
+}
+
+export const VITE_CLI = join(findPackageDir('vite'), 'bin', 'vite.js')
+export const PLAYWRIGHT_CLI = join(findPackageDir('@playwright/test'), 'cli.js')
 
 const SLOT_RE = /^[a-z0-9][a-z0-9-]{0,40}$/
 const PORT_MIN = 42000
