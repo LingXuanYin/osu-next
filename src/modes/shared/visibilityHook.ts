@@ -19,6 +19,45 @@ export interface DrumRollPixelRect {
 }
 
 /**
+ * taiko 一个 `LegacyCirclePiece` 形的圆（18e）的读数：底色与 overlay 的世界包围盒（真实 Pixi 状态）。
+ * 打击音符（`VisibilityObjectReading.taikoCircle`）与导入皮肤的鼓卷头圆（`DrumRollReading.head`）共用这个形状，所以两者可以逐边比较。
+ */
+export interface CirclePieceReading {
+  readonly base: DrumRollPixelRect
+  /** overlay 没显示（可选贴图缺失）时为 null。 */
+  readonly overlay: DrumRollPixelRect | null
+}
+
+/** taiko 摇铃的尺寸读数（18e）：环半径与图标直径（像素）。 */
+export interface TaikoSwellReading {
+  readonly ringRadius: number
+  readonly iconDiameter: number
+}
+
+/** taiko 判定圈（官方 Argon `ArgonHitTarget` 的本仓对应物，18e）各件的世界包围盒（真实 Pixi 状态）：外圈、内圈、上下两条短条。 */
+export interface TaikoHitTargetReading {
+  readonly outer: DrumRollPixelRect
+  readonly inner: DrumRollPixelRect
+  readonly barUpper: DrumRollPixelRect
+  readonly barLower: DrumRollPixelRect
+  /** 各件当前的 Pixi 混合模式（官方：内外圈 `Additive`；短条没设 `Blending`，framework 缺省 `Inherit`——Pixi 对应 'inherit'，根是普通混合）。 */
+  readonly blend: { readonly outer: string; readonly inner: string; readonly barUpper: string; readonly barLower: string }
+}
+
+/**
+ * taiko 输入鼓面（官方 Argon `ArgonInputDrum`，18e）的读数，全部是真实 Pixi 状态：
+ * `rim` / `centre`：外圈（咔底）与内盘（咚底）整圆的世界包围盒；`halves`：左右半鼓被遮罩裁开之后的世界包围盒（正在发光时含发光）；
+ * `split`：中缝外圈段、内盘段的世界包围盒；`alpha`：四个象限闪光层当前的 `Alpha`（官方 `rimHit / centreHit`，0..1）。
+ */
+export interface TaikoDrumReading {
+  readonly rim: DrumRollPixelRect
+  readonly centre: DrumRollPixelRect
+  readonly halves: { readonly left: DrumRollPixelRect; readonly right: DrumRollPixelRect }
+  readonly split: { readonly outer: DrumRollPixelRect; readonly inner: DrumRollPixelRect }
+  readonly alpha: { readonly rimLeft: number; readonly centreLeft: number; readonly centreRight: number; readonly rimRight: number }
+}
+
+/**
  * taiko 鼓卷的几何读数（18d，只有 taiko 的 `drumroll` 物件带）：真实 Pixi 状态，不是公式副本。
  * `capsule` = 内置胶囊（九宫格）；`legacy` = 导入皮肤（`taiko-roll-middle` 拉满，可选 `taiko-roll-end` 尾盖）。
  */
@@ -31,6 +70,8 @@ export interface DrumRollReading {
   readonly capRadiusRight: number | null
   /** 尾盖的世界包围盒；没有尾盖（内置胶囊，或导入皮肤缺 `taiko-roll-end`）时为 null。 */
   readonly tail: DrumRollPixelRect | null
+  /** 18e（D241）：导入皮肤的头圆（官方 `DrawableDrumRoll.createHeadPiece`，与打击音符同一套贴图与尺寸规则）；内置胶囊、或导入皮肤缺 `taikohitcircle` 时为 null。 */
+  readonly head?: CirclePieceReading | null
 }
 
 export interface VisibilityObjectReading {
@@ -53,8 +94,12 @@ export interface VisibilityObjectReading {
   readonly tickAlphas?: readonly number[]
   /** mania：列号。 */
   readonly column?: number
-  /** taiko 鼓卷：主体 / 端头 / 尾盖的真实几何（18d）。 */
+  /** taiko 鼓卷：主体 / 端头 / 尾盖的真实几何（18d）；导入皮肤时再带头圆（18e）。 */
   readonly drumRoll?: DrumRollReading
+  /** taiko 打击音符（18e）：底色与 overlay 的世界包围盒。 */
+  readonly taikoCircle?: CirclePieceReading
+  /** taiko 摇铃（18e）：环半径与图标直径。 */
+  readonly taikoSwell?: TaikoSwellReading
 }
 
 export interface VisibilitySnapshot {

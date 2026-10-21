@@ -1,0 +1,451 @@
+// 18e（D250）：输入鼓面照官方 Argon 的样子——左右两个半鼓、中缝、只亮被敲那一象限的闪光，走游玩时间。
+//
+// 现象（修前，`TaikoPlayfieldRenderer`）：鼓面是 `taiko-kat`（蓝）与 `taiko-don`（红）两张贴图叠成的整圆，静止 alpha 0.75；`flashDrum` 把四个动作压成「咚 / 咔」两类，
+// `updateDrumFlash` 让整圈按墙钟（`performance.now()`）亮 120 ms——动作带着的左右被丢掉，暂停与倍速也管不到它。
+//
+// 官方（`osu.Game.Rulesets.Taiko/Skinning/Argon/ArgonInputDrum.cs`，`pinned-b11b274d`）：
+//   - 左右两个 `TaikoHalfDrum`（`:56-73`），各自 `Masking`（`:127`）；半鼓里按顺序是 咔底 `Gray(51)`（`:149`）、咔亮、咚底 `Gray(64)`、大小 `1 − rim_size`（`:171,173`）、咚亮；
+//   - 中缝（`:74-99`）：圆形遮罩里的两条竖条，宽 `middle_split = 6`（`:46`）；外圈段 `Gray(38)`（`:86`），内盘段 `Gray(48)` 且高 `1 − rim_size`（`:94-96`）；
+//   - 亮色（`:22-34`）：水平渐变 + 发光——咔 (227,248,255) → (198,245,255)、发光 (126,215,253) × 0.66（`:162`）；咚 (255,227,236) → (255,198,211)、发光 (255,147,199)；发光半径 50（`:163,185`）；
+//   - 按下（`:195-218`）：只亮那一半的那一圈，`FadeTo(min(alpha + 0.5, 1), 40, OutQuint)` 接 `FadeOut(750, OutQuint)`；
+//   - 时钟：鼓面在 `TaikoPlayfield` 里，`Playfield` 挂在 `FrameStabilityContainer` 之下（`DrawableRuleset.cs:177-187`）⇒ 闪光走游玩时间：暂停冻结，倍速按倍率缩墙钟时长；
+//   - 后一次按下的 `FadeTo` 顶掉前一次还没开始的降段（`TargetGroupingTransformTracker.AddTransform`：「Remove all existing following transforms touching the same property」），
+//     起点是按下那一刻的当前 alpha ⇒ 连按叠加、封顶 1；
+//   - Single Tap：`TaikoModSingleTap.ApplyToDrawableRuleset` 把 `InputInterceptor` `Add` 到 `KeyBindingInputManager` 的末尾（`:49`），`KeyBindingContainer.KeyBindingInputQueue` 是反序的（`:68`），
+//     `PropagatePressed` 用 `FirstOrDefault` 在第一个返回 true 的处理者处停下（`:322-345`）；拦截器 `OnPressed => !checkCorrectAction`（被拦的按键返回 true）排在 `TaikoHalfDrum` 之前 ⇒ 被拦的按键不闪。
+//
+// **预期值纪律**：下面的比例、颜色、时长与曲线全是官方源码字面值手写，不 import 渲染器里的常量；时序的几个关键值是手算的字面数（OutQuint(x) = 1 − (1 − x)⁵）。
+// 读数全是钩子里的真实 Pixi 状态（世界包围盒、象限 alpha），颜色 / 渐变 / 发光读 stage 场景图里 `Graphics.context.instructions` 的填充样式。
+// 拔线（第二段）：象限压回咚 / 咔两类 → 「只亮被敲的那一象限」红；闪光改回墙钟 → 「走游玩时间」红；中缝不画 → 「中缝」红；鼓面改回 drumWidth / 0.62 → size 测试里「输入鼓面」红。
+
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { Container, type FillGradient, type Graphics } from 'pixi.js'
+import type { DrumRollPixelRect, TaikoDrumReading } from '../shared/visibilityHook.ts'
+import { resetSettingsStoreForTest } from '../../settings/store.ts'
+import { createTaikoSingleTapGate } from '../../mods/taikoSingleTapGate.ts'
+import { installBrowserStubs, officialBarHeight, officialLaneCentreY, rulesetOf, type TaikoHook } from './taikoRendererTestKit.mts'
+import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
+import type { TaikoAction } from './TaikoRuleset.ts'
+
+type Hook = TaikoHook & { readonly drum: TaikoDrumReading }
+
+const S = 20_000
+const SIZES = [
+  { width: 1280, height: 720 },
+  { width: 1920, height: 1080 },
+  { width: 1024, height: 768 },
+  { width: 1000, height: 1000 },
+] as const
+const ACTIONS: readonly TaikoAction[] = ['rimLeft', 'centreLeft', 'centreRight', 'rimRight']
+
+function near(actual: number | null | undefined, want: number, tol = 1e-6): boolean {
+  return typeof actual === 'number' && Math.abs(actual - want) <= tol
+}
+const w = (r: DrumRollPixelRect): number => r.right - r.left
+const h = (r: DrumRollPixelRect): number => r.bottom - r.top
+
+/** 一个渲染器 + 它的 stage（读场景图用）。 */
+async function setup(t: TestContext, width = 1280, height = 720): Promise<{ renderer: TaikoPlayfieldRenderer; stage: Container; readHook: () => Hook; onCleanup: (fn: () => void) => void }> {
+  const { readHook, onCleanup } = installBrowserStubs(t)
+  const stage = new Container()
+  const renderer = await TaikoPlayfieldRenderer.create(stage, width, height)
+  t.after(() => renderer.dispose())
+  return { renderer, stage, readHook: () => readHook() as Hook, onCleanup }
+}
+
+/** stage 子层 [2] 是鼓面（轨道条、判定圈、鼓面、物件层）；它的子层顺序：左半、右半、中缝外圈段、中缝内盘段。半鼓的子层：咔底、咔闪光、咚底、咚闪光、遮罩。 */
+function drumTree(stage: Container): { body: Container; left: Container; right: Container; splitOuter: Graphics; splitInner: Graphics } {
+  const body = stage.children[2] as Container
+  assert.equal(body.label, 'taiko-drum', 'stage 子层 [2] 应是鼓面')
+  assert.equal(body.children.length, 4, '左半、右半、中缝外圈段、中缝内盘段')
+  return { body, left: body.children[0] as Container, right: body.children[1] as Container, splitOuter: body.children[2] as Graphics, splitInner: body.children[3] as Graphics }
+}
+
+interface FillRead {
+  readonly color: number
+  readonly alpha: number
+  readonly gradient: FillGradient | null
+  readonly radius: number | null
+}
+/** 一个 Graphics 里全部填充指令：样式（颜色 / 不透明度 / 渐变）与第一个圆的半径。 */
+function fillsOf(g: Graphics): FillRead[] {
+  type Ins = { action: string; data: { style: { color: number; alpha: number; fill?: unknown }; path: { shapePath: { shapePrimitives: { shape: { type?: string; radius?: number } }[] } } } }
+  const out: FillRead[] = []
+  for (const ins of g.context.instructions as unknown as Ins[]) {
+    if (ins.action !== 'fill') continue
+    const prim = ins.data.path.shapePath.shapePrimitives[0]
+    const fill = ins.data.style.fill as { colorStops?: unknown } | undefined
+    out.push({ color: ins.data.style.color, alpha: ins.data.style.alpha, gradient: fill && fill.colorStops ? (fill as FillGradient) : null, radius: prim?.shape.type === 'circle' ? (prim.shape.radius ?? null) : null })
+  }
+  return out
+}
+const hex = (r: number, g: number, b: number): string => '#' + [r, g, b, 255].map((c) => c.toString(16).padStart(2, '0')).join('')
+
+/** 官方 `Easing.OutQuint`：`1 − (1 − x)⁵`。 */
+const outQuint = (x: number): number => 1 - Math.pow(1 - x, 5)
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 结构与静止外观
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+for (const { width, height } of SIZES) {
+  test(`18e（D250）：${width}×${height} 静止时——左右两个半鼓以鼓面圆心为界，各是外圈的一半；中缝宽 6 单位（外圈段通高、内盘段高 0.7 × 外圈）；四个象限 alpha 都是 0`, async (t) => {
+    const { renderer, readHook } = await setup(t, width, height)
+    renderer.render(rulesetOf([]), S)
+    const { drum } = readHook()
+    const bar = officialBarHeight(width, height)
+    const unit = bar / 200
+    const drumUnit = 0.9 * unit // 官方 1 个鼓面局部单位（180 单位铺满 drumWidth，再整体 Scale 0.9）
+    const centreX = 0.45 * bar
+    const centreY = officialLaneCentreY(width, height)
+    const rimR = 90 * drumUnit // 外圈半径 = 90 单位
+    const centreR = rimR * 0.7 // 内盘 = 外圈 × (1 − rim_size)
+    assert.ok(near(rimR, 0.405 * bar, 1e-9), '手算前提：外圈半径 = 0.405 × barHeight')
+
+    // 两半：遮罩裁开之后的包围盒，在 x = 圆心 处相接，各占外圈的一半。
+    assert.ok(near(drum.halves.left.right, centreX) && near(drum.halves.right.left, centreX), `两半应在鼓面圆心 x = ${centreX} 处相接：左半右缘 ${drum.halves.left.right}，右半左缘 ${drum.halves.right.left}`)
+    assert.ok(near(drum.halves.left.left, centreX - rimR) && near(drum.halves.right.right, centreX + rimR), `左半左缘 ${drum.halves.left.left}、右半右缘 ${drum.halves.right.right}，应为 ${centreX} ∓ ${rimR}`)
+    for (const [half, label] of [
+      [drum.halves.left, '左半'],
+      [drum.halves.right, '右半'],
+    ] as const) {
+      assert.ok(near(half.top, centreY - rimR) && near(half.bottom, centreY + rimR), `${label}竖直范围 [${half.top}, ${half.bottom}]，应为 ${centreY} ± ${rimR}`)
+    }
+    assert.ok(near(w(drum.rim), 2 * rimR) && near(w(drum.centre), 2 * centreR), '外圈 / 内盘整圆直径 = 0.81 × barHeight / × 0.7')
+
+    // 中缝：宽 6 单位；外圈段 = 竖条 ∩ 外圈圆（通高，端点落在圆上），内盘段高 = 0.7 × 外圈直径。
+    const splitW = 6 * drumUnit
+    assert.ok(near(w(drum.split.outer), splitW) && near(w(drum.split.inner), splitW), `中缝宽 ${w(drum.split.outer)} / ${w(drum.split.inner)}，应为 6 单位 = ${splitW}`)
+    // 竖条 ∩ 外圈圆：上下边是圆弧，最高 / 最低点在条的中线上（x = 0，y = ∓R），所以包围盒高 = 外圈直径。
+    assert.ok(near(h(drum.split.outer), 2 * rimR), `中缝外圈段高 ${h(drum.split.outer)}，应为外圈直径 = ${2 * rimR}`)
+    assert.ok(near(h(drum.split.inner), 2 * centreR), `中缝内盘段高 ${h(drum.split.inner)}，应为 0.7 × 外圈直径 = ${2 * centreR}`)
+    for (const [r, label] of [
+      [drum.split.outer, '中缝外圈段'],
+      [drum.split.inner, '中缝内盘段'],
+    ] as const) {
+      assert.ok(near((r.left + r.right) / 2, centreX) && near((r.top + r.bottom) / 2, centreY), `${label}应居中于鼓面圆心 (${centreX}, ${centreY})`)
+    }
+
+    assert.deepEqual(drum.alpha, { rimLeft: 0, centreLeft: 0, centreRight: 0, rimRight: 0 }, '静止时四个象限的闪光层 alpha 都是 0')
+  })
+}
+
+test('18e（D250）：静止底色与绘制顺序——咔底 Gray(51)、咚底 Gray(64)、中缝外圈段 Gray(38)、内盘段 Gray(48)；左右半鼓各一份，中缝画在两半之上，不再用 taiko-don / taiko-kat 贴图', async (t) => {
+  const { stage } = await setup(t)
+  const { left, right, splitOuter, splitInner } = drumTree(stage)
+  // 半鼓子层：咔底、咔闪光、咚底、咚闪光、遮罩。
+  for (const [half, label] of [
+    [left, '左半'],
+    [right, '右半'],
+  ] as const) {
+    assert.equal(half.children.length, 5, `${label}：咔底、咔闪光、咚底、咚闪光、遮罩`)
+    assert.ok(half.mask, `${label}应带遮罩（官方 Masking = true）`)
+    const rimBase = fillsOf(half.children[0] as Graphics)
+    const centreBase = fillsOf(half.children[2] as Graphics)
+    assert.deepEqual(rimBase.map((f) => [f.color, f.alpha]), [[51 * 0x010101, 1]], `${label}咔底应是 Gray(51)`)
+    assert.deepEqual(centreBase.map((f) => [f.color, f.alpha]), [[64 * 0x010101, 1]], `${label}咚底应是 Gray(64)`)
+    assert.equal((half.children[0] as Container).children.length, 0, '咔底是单个图形')
+  }
+  assert.deepEqual(fillsOf(splitOuter).map((f) => [f.color, f.alpha]), [[38 * 0x010101, 1]], '中缝外圈段应是 Gray(38)')
+  assert.deepEqual(fillsOf(splitInner).map((f) => [f.color, f.alpha]), [[48 * 0x010101, 1]], '中缝内盘段应是 Gray(48)')
+})
+
+test('18e（D250）：亮色圆盘是水平渐变（咔 227,248,255 → 198,245,255；咚 255,227,236 → 255,198,211），铺满圆自己的包围盒', async (t) => {
+  const { stage } = await setup(t)
+  const { left, right } = drumTree(stage)
+  for (const [half, label] of [
+    [left, '左半'],
+    [right, '右半'],
+  ] as const) {
+    const rimBody = ((half.children[1] as Container).children[1] as Graphics)
+    const centreBody = ((half.children[3] as Container).children[1] as Graphics)
+    for (const [g, from, to, name] of [
+      [rimBody, hex(227, 248, 255), hex(198, 245, 255), '咔'],
+      [centreBody, hex(255, 227, 236), hex(255, 198, 211), '咚'],
+    ] as const) {
+      const fills = fillsOf(g)
+      assert.equal(fills.length, 1, `${label}${name}亮色圆盘是单个填充`)
+      const grad = fills[0]!.gradient as unknown as { type: string; start: { x: number; y: number }; end: { x: number; y: number }; textureSpace: string; colorStops: { offset: number; color: string }[] } | null
+      assert.ok(grad, `${label}${name}亮色圆盘应是渐变填充`)
+      assert.equal(grad.type, 'linear')
+      assert.deepEqual([grad.start, grad.end], [{ x: 0, y: 0 }, { x: 1, y: 0 }], '水平：从包围盒左缘到右缘')
+      assert.equal(grad.textureSpace, 'local', '坐标是相对圆自己的包围盒的比例（官方 ColourInfo.GradientHorizontal 铺在这个 Circle 上）')
+      assert.deepEqual(grad.colorStops, [{ offset: 0, color: from }, { offset: 1, color: to }], `${label}${name}渐变色标`)
+    }
+  }
+})
+
+test('18e（D250）：亮色圆盘的尺寸——咔亮 = 外圈、咚亮 = 内盘；发光是加色混合，颜色（咔 126,215,253 × 0.66；咚 255,147,199 × 1），半径 50 单位，离边缘 d 处累计 alpha ≈ 发光 alpha × (1 − d / 50)²，圈内 = 发光 alpha', async (t) => {
+  const { stage } = await setup(t, 1280, 720)
+  const { left, right } = drumTree(stage)
+  const bar = officialBarHeight(1280, 720)
+  const drumUnit = 0.9 * (bar / 200)
+  const rimR = 90 * drumUnit
+  const centreR = rimR * 0.7
+  const glowR = 50 * drumUnit
+  for (const half of [left, right]) {
+    for (const [flash, bodyR, glowColour, glowAlpha, name] of [
+      [half.children[1] as Container, rimR, 126 * 0x010000 + 215 * 0x0100 + 253, 0.66, '咔'],
+      [half.children[3] as Container, centreR, 255 * 0x010000 + 147 * 0x0100 + 199, 1, '咚'],
+    ] as const) {
+      assert.equal(flash.children.length, 2, `${name}闪光层：发光、亮色圆盘`)
+      const glow = flash.children[0] as Graphics
+      const body = flash.children[1] as Graphics
+      assert.equal(glow.blendMode, 'add', `${name}发光应是加色混合（Glow 边缘效果 BlendingParameters.Additive）`)
+      assert.ok(near(fillsOf(body)[0]!.radius, bodyR), `${name}亮色圆盘半径 ${fillsOf(body)[0]!.radius}，应为 ${bodyR}`)
+
+      const layers = fillsOf(glow)
+      assert.ok(layers.length > 8, `${name}发光应由足够多的同心圆层叠成（${layers.length} 层）`)
+      assert.ok(layers.every((f) => f.color === glowColour), `${name}发光颜色应是 ${glowColour.toString(16)}`)
+      const outer = Math.max(...layers.map((f) => f.radius!))
+      assert.ok(near(outer, bodyR + glowR), `${name}发光外缘半径 ${outer}，应为 ${bodyR} + 50 单位 = ${bodyR + glowR}`)
+      assert.ok(near(Math.min(...layers.map((f) => f.radius!)), bodyR), `${name}发光最里一层在圆边上`)
+      // 离圆边 d 处累计 alpha = 覆盖该处的各层 alpha 之和（加色混合）。
+      const cumulativeAt = (d: number): number => layers.filter((f) => f.radius! >= bodyR + d - 1e-9).reduce((s, f) => s + f.alpha, 0)
+      assert.ok(near(cumulativeAt(0), glowAlpha, 1e-9), `${name}圆内 / 边上累计 alpha ${cumulativeAt(0)}，应为发光 alpha ${glowAlpha}`)
+      for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
+        const want = glowAlpha * Math.pow(1 - fraction, 2)
+        assert.ok(near(cumulativeAt(glowR * fraction), want, 0.04 * glowAlpha), `${name}发光离边 ${fraction} × 50 单位处累计 alpha ${cumulativeAt(glowR * fraction)}，应约为 ${glowAlpha} × (1 − ${fraction})² = ${want}`)
+      }
+      assert.ok(cumulativeAt(glowR + 1) === 0, `${name}发光外缘之外没有 alpha`)
+    }
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 闪光时序（游玩时间）
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** 手算的单按时序：起点 0 → 峰值 0.5（40 ms，OutQuint）→ 0（750 ms，OutQuint）。字面数：
+ *  OutQuint(0.25) = 1 − 0.75⁵ = 0.7626953125；OutQuint(0.5) = 0.96875；降段 (1 − x)⁵：x = 0.1 → 0.59049，x = 0.5 → 0.03125，x = 0.75 → 0.0009765625。 */
+const SINGLE_PRESS: readonly (readonly [elapsedMs: number, alpha: number])[] = [
+  [0, 0],
+  [10, 0.5 * 0.7626953125],
+  [20, 0.5 * 0.96875],
+  [40, 0.5],
+  [40 + 75, 0.5 * 0.59049],
+  [40 + 375, 0.5 * 0.03125],
+  [40 + 562.5, 0.5 * 0.0009765625],
+  [40 + 750, 0],
+  [40 + 751, 0],
+  [10_000, 0],
+]
+
+test('18e（D250）：手算前提——OutQuint 在升段（40 ms）与降段（750 ms）的几个取值', () => {
+  assert.equal(outQuint(0.25), 0.7626953125)
+  assert.equal(outQuint(0.5), 0.96875)
+  assert.ok(near(1 - outQuint(0.1), 0.59049, 1e-12))
+  assert.equal(1 - outQuint(0.5), 0.03125)
+  assert.equal(1 - outQuint(0.75), 0.0009765625)
+})
+
+for (const action of ACTIONS) {
+  test(`18e（D250）：按 ${action} 只亮它自己那一象限——峰值 0.5，40 ms OutQuint 升、750 ms OutQuint 降（读钩子里四个象限的 alpha，按游玩时间推进）；其余三块一直是 0`, async (t) => {
+    const { renderer, readHook } = await setup(t)
+    const start = 5000
+    renderer.render(rulesetOf([]), start - 100)
+    renderer.flashDrum(action, start)
+    for (const [elapsed, want] of SINGLE_PRESS) {
+      renderer.render(rulesetOf([]), start + elapsed)
+      const { alpha } = readHook().drum
+      for (const other of ACTIONS) {
+        if (other === action) continue
+        assert.equal(alpha[other], 0, `按 ${action} 后 +${elapsed} ms：${other} 应保持 0，实为 ${alpha[other]}`)
+      }
+      assert.ok(near(alpha[action], want, 1e-9), `按 ${action} 后 +${elapsed} ms：${action} 的 alpha ${alpha[action]}，应为 ${want}`)
+    }
+  })
+}
+
+test('18e（D250）：回落期间闪光层不可见（visible = false），亮起期间可见——不为 alpha 0 的象限付绘制代价', async (t) => {
+  const { renderer, stage } = await setup(t)
+  const { left } = drumTree(stage)
+  const rimFlash = left.children[1] as Container
+  renderer.render(rulesetOf([]), 1000)
+  assert.equal(rimFlash.visible, false)
+  renderer.flashDrum('rimLeft', 1000)
+  renderer.render(rulesetOf([]), 1020)
+  assert.equal(rimFlash.visible, true)
+  renderer.render(rulesetOf([]), 1000 + 790)
+  assert.equal(rimFlash.visible, false)
+})
+
+test('18e（D250）：连按叠加、封顶 1——升段起点 = 第二次按下那一刻的当前 alpha，终点 = min(起点 + 0.5, 1)；降段从新的峰值起算（顶掉第一次的降段）', async (t) => {
+  const { renderer, readHook } = await setup(t)
+  const alphaAt = (time: number): number => {
+    renderer.render(rulesetOf([]), time)
+    return readHook().drum.alpha.centreLeft
+  }
+  const t0 = 8000
+  renderer.render(rulesetOf([]), t0 - 10)
+  renderer.flashDrum('centreLeft', t0)
+  assert.ok(near(alphaAt(t0 + 40), 0.5, 1e-9), '第一次按下后 40 ms：峰值 0.5')
+
+  // 第二次在第一次的峰值处按下（t0 + 40）：起点 0.5，终点 min(1.0, 1) = 1。
+  renderer.flashDrum('centreLeft', t0 + 40)
+  assert.ok(near(alphaAt(t0 + 40), 0.5, 1e-9), '按下那一刻 alpha 还是 0.5（起点）')
+  assert.ok(near(alphaAt(t0 + 40 + 10), 0.5 + 0.5 * 0.7626953125, 1e-9), '第二次按下后 10 ms：0.5 + 0.5 × OutQuint(0.25)')
+  assert.ok(near(alphaAt(t0 + 80), 1, 1e-9), '第二次按下后 40 ms：峰值 1（两次叠加）')
+  assert.ok(near(alphaAt(t0 + 80 + 75), 1 * 0.59049, 1e-9), '降段从新的峰值 1 起算（峰值在 t0 + 80，降段从那里开始）：+75 ms → 1 × (0.9)⁵')
+
+  // 第三次在峰值 1 处再按：起点 1，终点 min(1.5, 1) = 1——封顶。
+  renderer.flashDrum('centreLeft', t0 + 80)
+  assert.ok(near(alphaAt(t0 + 80 + 20), 1, 1e-9), '封顶：升段起点 = 终点 = 1，一直是 1')
+  assert.ok(near(alphaAt(t0 + 80 + 40), 1, 1e-9))
+
+  // 降段中途再按：第四次在上一次峰值之后 375 ms（降段中点）按下，当前 alpha = 1 × 0.03125，起点 0.03125，终点 0.53125。
+  const t4 = t0 + 80 + 40 + 375
+  assert.ok(near(alphaAt(t4), 0.03125, 1e-9), '第三次峰值之后 375 ms：1 × 0.03125')
+  renderer.flashDrum('centreLeft', t4)
+  assert.ok(near(alphaAt(t4), 0.03125, 1e-9), '按下那一刻：当前 alpha 0.03125（起点）')
+  assert.ok(near(alphaAt(t4 + 40), 0.53125, 1e-9), '40 ms 后：min(0.03125 + 0.5, 1) = 0.53125')
+  assert.ok(near(alphaAt(t4 + 40 + 375), 0.53125 * 0.03125, 1e-9), '降段从 0.53125 起算：+375 ms → 0.53125 × 0.03125')
+})
+
+test('18e（D250）：进度只随游玩时间——墙钟乱跳不影响读数；暂停（trackTimeMs 不动）冻结在当前值', async (t) => {
+  const { renderer, readHook } = await setup(t)
+  const t0 = 3000
+  renderer.render(rulesetOf([]), t0 - 1)
+  renderer.flashDrum('rimRight', t0)
+  // 墙钟：每次读都返回一个无关的、乱跳的值（渲染器若读它，读数会跟着乱）。
+  let wall = 1e9
+  t.mock.method(globalThis.performance, 'now', () => (wall += 123_457))
+  renderer.render(rulesetOf([]), t0 + 20)
+  const at20 = readHook().drum.alpha.rimRight
+  assert.ok(near(at20, 0.5 * 0.96875, 1e-9), `+20 ms：${at20}`)
+  // 暂停：同一个 trackTimeMs 连续渲染许多帧、墙钟过去十几个小时——alpha 不动。
+  for (let i = 0; i < 50; i++) {
+    renderer.render(rulesetOf([]), t0 + 20)
+    assert.equal(readHook().drum.alpha.rimRight, at20, `暂停第 ${i} 帧：alpha 应冻结`)
+  }
+  // 暂停期间在别的时刻继续：只由 trackTimeMs 决定。
+  renderer.render(rulesetOf([]), t0 + 40 + 375)
+  assert.ok(near(readHook().drum.alpha.rimRight, 0.5 * 0.03125, 1e-9))
+})
+
+test('18e（D250）：倍速下墙钟时长按倍率缩——游玩时间走 1.5 倍（DT），升到峰值只要 40 / 1.5 ms 墙钟，降完只要 790 / 1.5 ms 墙钟；0.75 倍（HT）则拉长到 4/3', async (t) => {
+  const { renderer, readHook } = await setup(t)
+  for (const [rate, label] of [
+    [1.5, 'DT'],
+    [0.75, 'HT'],
+  ] as const) {
+    const t0 = 1000
+    renderer.render(rulesetOf([]), t0 - 1)
+    renderer.flashDrum('centreRight', t0)
+    // 游玩时间 = 起点 + 墙钟已过时间 × 倍率；读的是这个函数在给定墙钟时刻的游玩时间。
+    const trackAtWall = (wallMs: number): number => t0 + wallMs * rate
+    renderer.render(rulesetOf([]), trackAtWall(40 / rate))
+    assert.ok(near(readHook().drum.alpha.centreRight, 0.5, 1e-9), `${label}：墙钟 ${40 / rate} ms（= 40 / ${rate}）时应到峰值 0.5`)
+    renderer.render(rulesetOf([]), trackAtWall((40 + 375) / rate))
+    assert.ok(near(readHook().drum.alpha.centreRight, 0.5 * 0.03125, 1e-9), `${label}：降段中点（游玩时间 +375 ms）= 墙钟 ${(40 + 375) / rate} ms`)
+    renderer.render(rulesetOf([]), trackAtWall(790 / rate))
+    assert.equal(readHook().drum.alpha.centreRight, 0, `${label}：墙钟 ${790 / rate} ms 时降完`)
+  }
+  // 比值：DT 的总墙钟时长 = 非 DT 的 2/3。
+  assert.ok(near(790 / 1.5, (790 * 2) / 3, 1e-9))
+})
+
+test('18e（D250）：回退到按下之前（seek 回去）——这次闪光属于未来，丢弃；再走过同一时刻不会重新亮起', async (t) => {
+  const { renderer, readHook } = await setup(t)
+  renderer.render(rulesetOf([]), 4999)
+  renderer.flashDrum('rimLeft', 5000)
+  renderer.render(rulesetOf([]), 5020)
+  assert.ok(readHook().drum.alpha.rimLeft > 0.4)
+  renderer.render(rulesetOf([]), 4000) // 回退
+  assert.equal(readHook().drum.alpha.rimLeft, 0)
+  renderer.render(rulesetOf([]), 5020) // 再走过
+  assert.equal(readHook().drum.alpha.rimLeft, 0, '被丢弃的闪光不应在再次走过时复活')
+})
+
+test('18e（D250）：快进（seek 越过降段）——alpha 直接是 0，且之后不再亮', async (t) => {
+  const { renderer, readHook } = await setup(t)
+  renderer.render(rulesetOf([]), 4999)
+  renderer.flashDrum('rimRight', 5000)
+  renderer.render(rulesetOf([]), 60_000)
+  assert.equal(readHook().drum.alpha.rimRight, 0)
+  renderer.render(rulesetOf([]), 5020)
+  assert.equal(readHook().drum.alpha.rimRight, 0, '越过降段之后这次闪光已结束')
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 真实输入路径：attachInput → 键盘事件 → 象限闪光（含 Single Tap、暂停闸门）
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+function keyEvent(type: 'keydown' | 'keyup', code: string): Event {
+  const e = new Event(type)
+  Object.defineProperty(e, 'code', { value: code })
+  Object.defineProperty(e, 'repeat', { value: false })
+  Object.defineProperty(e, 'timeStamp', { value: performance.now() })
+  return e
+}
+
+/** 装一个真实的 `attachInput`：窗口是桩的 `EventTarget`（`installBrowserStubs`），时钟固定在 `clockMs`、倍率 0（⇒ 事件排队延迟项恒为 0，按下的游玩时间 = `clockMs`）。 */
+async function withInput(t: TestContext): Promise<{ renderer: TaikoPlayfieldRenderer; readHook: () => Hook; press: (code: string) => void; release: (code: string) => void; setClock: (ms: number) => void; detach: () => void }> {
+  const { renderer, readHook, onCleanup } = await setup(t)
+  onCleanup(() => resetSettingsStoreForTest())
+  let clockMs = 0
+  const clock = { getCurrentTimeMs: () => clockMs, currentRate: 0 }
+  const target = Object.assign(new EventTarget(), { getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect }) as unknown as HTMLElement
+  const ruleset = { applyInput() {}, objectStates: [] }
+  const handle = renderer.attachInput(target, clock as never, ruleset as never)
+  onCleanup(() => handle.detach()) // 桩还装着 window 时先摘监听
+  const win = (globalThis as unknown as { window: EventTarget }).window
+  return {
+    renderer,
+    readHook,
+    press: (code) => win.dispatchEvent(keyEvent('keydown', code)),
+    release: (code) => win.dispatchEvent(keyEvent('keyup', code)),
+    setClock: (ms) => {
+      clockMs = ms
+    },
+    detach: () => handle.detach(),
+  }
+}
+
+test('18e（D250）：真实按键 → 对应象限——默认键位 D = rimLeft、F = centreLeft、J = centreRight、K = rimRight；闪光从按下那一刻的游玩时间起算', async (t) => {
+  const { renderer, readHook, press, release, setClock } = await withInput(t)
+  for (const [code, action] of [
+    ['KeyD', 'rimLeft'],
+    ['KeyF', 'centreLeft'],
+    ['KeyJ', 'centreRight'],
+    ['KeyK', 'rimRight'],
+  ] as const) {
+    setClock(10_000)
+    renderer.render(rulesetOf([]), 9_999) // 清掉上一轮
+    renderer.render(rulesetOf([]), 60_000)
+    press(code)
+    renderer.render(rulesetOf([]), 10_040)
+    const { alpha } = readHook().drum
+    assert.ok(near(alpha[action], 0.5, 1e-9), `${code} 后 40 ms：${action} 的 alpha ${alpha[action]}，应为 0.5`)
+    for (const other of ACTIONS) if (other !== action) assert.equal(alpha[other], 0, `${code}：${other} 应保持 0`)
+    release(code)
+  }
+})
+
+test('18e（D250）：暂停闸门——setInputEnabled(false) 期间的按键不闪（与官方暂停时输入不下发一致）', async (t) => {
+  const { renderer, readHook, press, setClock } = await withInput(t)
+  setClock(2000)
+  renderer.render(rulesetOf([]), 1999)
+  renderer.setInputEnabled(false)
+  press('KeyF')
+  renderer.render(rulesetOf([]), 2040)
+  assert.deepEqual(readHook().drum.alpha, { rimLeft: 0, centreLeft: 0, centreRight: 0, rimRight: 0 })
+})
+
+test('18e（D250）：Single Tap 拦下的按键不闪（官方拦截器排在鼓面之前、被拦返回 true）——F 被接受（锁定咚道）后 J 被拦，centreRight 保持 0；咔道独立，D 照常亮', async (t) => {
+  const { renderer, readHook, press, release, setClock } = await withInput(t)
+  renderer.setSingleTapGate(createTaikoSingleTapGate([]))
+  setClock(7000)
+  renderer.render(rulesetOf([]), 6999)
+  press('KeyF')
+  release('KeyF')
+  press('KeyJ') // 咚道已锁在 centreLeft：centreRight 被拦
+  press('KeyD') // 咔道还没锁：rimLeft 被接受
+  renderer.render(rulesetOf([]), 7040)
+  const { alpha } = readHook().drum
+  assert.ok(near(alpha.centreLeft, 0.5, 1e-9), `被接受的 F：centreLeft ${alpha.centreLeft}`)
+  assert.equal(alpha.centreRight, 0, 'Single Tap 拦下的 J 不应闪')
+  assert.ok(near(alpha.rimLeft, 0.5, 1e-9), `咔道独立：D 被接受，rimLeft ${alpha.rimLeft}`)
+  assert.equal(alpha.rimRight, 0)
+})

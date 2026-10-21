@@ -29,9 +29,10 @@
 //      `InputCapture.ts`/`modes/catch/input.ts`/`modes/mania/input.ts` 共用同一份公式，
 //      不再是"用上一帧 `trackTimeMs` 近似"的至多一帧抖动。
 
-import { Container, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
+import { Container, FillGradient, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
+import { applyEasing } from '../../storyboard/easing.ts'
 import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
@@ -82,18 +83,127 @@ import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { flashlightShapeOf, flashlightSmoothness, taikoHdAlphaForObject, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
 import { FlashlightField } from '../shared/flashlightField.ts'
 import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
-import { installVisibilityHook, type DrumRollPixelRect, type DrumRollReading, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import { installVisibilityHook, type CirclePieceReading, type DrumRollPixelRect, type DrumRollReading, type TaikoDrumReading, type TaikoHitTargetReading, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
 import { TAIKO_PLAYFIELD_BASE_HEIGHT, taikoEntryMarginPx, taikoObjectAppearLeadMs, taikoObjectPreemptMs } from './taikoPreempt.ts'
 
-/** `TaikoStrongableHitObject.STRONG_SCALE`——大音符比普通音符放大这个倍率，官方源码字面常量。 */
-const STRONG_SCALE = 1 / 0.65
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 18e（D230）：物件尺寸的唯一出处。官方全部以 playfield 高（200 个局部单位，= 本仓的 `barHeight`）的比例定尺寸：
+//   `DrawableHit.cs:79` `Size = (IsStrong ? DEFAULT_STRONG_SIZE : DEFAULT_SIZE)`（`RelativeSizeAxes = Both` + `FillMode.Fit`：正方形，边长 = 比例 × 容器高）；
+//   `DrawableDrumRoll.cs:91` `Height = (同上)`（`RelativeSizeAxes = Y`）；`DrawableSwell.cs:67` `Size = baseSize = DEFAULT_SIZE`（`Update` 里乘 `Parent.RelativeChildSize`，taiko 里恒 1）；
+//   容器是 `HitObjectContainer`（`TaikoPlayfield.cs:136-141` 的 `"Masked hit objects content"`，`RelativeSizeAxes = Both`，高 = playfield 高）。
+// 本仓之前一律写 `barHeight × 0.5`、转盘 `× 0.42`，比官方大约 5%。官方是 C# `float`（`0.475f`），这里是 double：差异 < 1e-5 px。
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** `TaikoHitObject.DEFAULT_SIZE`（`osu.Game.Rulesets.Taiko/Objects/TaikoHitObject.cs:17`）：普通物件的边长 / playfield 高。 */
+export const TAIKO_DEFAULT_SIZE = 0.475
+/** `TaikoStrongableHitObject.STRONG_SCALE`（`Objects/TaikoStrongableHitObject.cs:20`，`1 / 0.65f`）：大音符比普通音符放大这个倍率。 */
+export const TAIKO_STRONG_SCALE = 1 / 0.65
+/** `TaikoStrongableHitObject.DEFAULT_STRONG_SIZE`（`:25`，`DEFAULT_SIZE * STRONG_SCALE`）：大音符的边长 / playfield 高。 */
+export const TAIKO_DEFAULT_STRONG_SIZE = TAIKO_DEFAULT_SIZE * TAIKO_STRONG_SCALE
+
+/** 打击音符 / 鼓卷（含头圆）/ 判定圈外圈 的边长占 `barHeight` 的比例；强（strong）物件取 `DEFAULT_STRONG_SIZE`。 */
+export function taikoObjectSizeRatio(isStrong: boolean): number {
+  return isStrong ? TAIKO_DEFAULT_STRONG_SIZE : TAIKO_DEFAULT_SIZE
+}
 
 /** 官方 LegacyCirclePiece.cs circle_piece_size.Y——底色/overlay 各自显示尺寸相对这个基准做统一缩放。 */
 const CIRCLE_PIECE_BASE = 128
 
 const DON_TINT = 0xe0334d
 const KAT_TINT = 0x2f9fe0
+/** 鼓卷主体（内置胶囊 / 导入皮肤的主体、尾盖、头圆）的染色：四者同一个出处（官方 `DrawableDrumRoll.cs:199-205`：主体与头圆同一个 `AccentColour`）。 */
+const DRUM_ROLL_TINT = 0xffb84d
+
+/** 判定圈（`ArgonHitTarget.cs`，pinned-b11b274d）：内圈相对外圈的比例（`:57`，`DEFAULT_SIZE * 0.85f`）。 */
+const HIT_TARGET_INNER_SCALE = 0.85
+/** `ArgonHitTarget.cs:23` `border_thickness = 4f`：上下短条的宽（局部单位）；上条 `Y = −4`、下条 `Y = +4`（`:32,66`），超出容器的部分被 `Masking` 裁掉。 */
+const HIT_TARGET_BORDER_UNITS = 4
+/** 判定圈外圈 / 内圈的透明度（`ArgonHitTarget.cs:44,56`，白色、加色混合）。 */
+const HIT_TARGET_CIRCLE_ALPHA = 0.1
+
+/** 18e：输入鼓面（Argon `ArgonInputDrum`）。官方鼓面是 `INPUT_DRUM_WIDTH = 180` 宽的 `AspectContainer`（`TaikoPlayfield.cs:32`、`ArgonInputDrum.cs:20`），
+ *  内容整体 `Scale = 0.9`（`:53`），所以外圈直径 = 180 × 0.9 = 162 单位 = `0.81 × barHeight`；本仓的 `layout.drumWidth` 就是那 180 单位。 */
+const INPUT_DRUM_SCALE = 0.9
+/** `ArgonInputDrum.cs:36` `rim_size = 0.3f`：内盘（咚）直径 = 外圈（咔）直径 × `(1 − rim_size)`（`:173,187` `Size = 1 − rim_size`）。 */
+const INPUT_DRUM_RIM_SIZE = 0.3
+
+/** 官方 `TaikoPlayfield.INPUT_DRUM_WIDTH`（`TaikoPlayfield.cs:32`）：鼓面区域宽 = 180 个局部单位 = 本仓的 `layout.drumWidth`。 */
+const INPUT_DRUM_WIDTH_UNITS = 180
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 18e（D250）：鼓面照官方 Argon 的两半、中缝与象限闪光（`ArgonInputDrum.cs`，pinned-b11b274d）。下列单位都是「鼓面局部单位」：
+// 1 单位 = `drumWidth / 180 × 0.9` 像素（先按 `INPUT_DRUM_WIDTH` 铺 180 单位，再乘整体 `Scale 0.9`，`:53`）。
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const rgb = (r: number, g: number, b: number): number => (r << 16) | (g << 8) | b
+
+/** 静止底色（`OsuColour.Gray(n / 255f)`）：外圈（咔）Gray(51)（`:149`）、内盘（咚）Gray(64)（`:171`）。 */
+const DRUM_RIM_GRAY = rgb(51, 51, 51)
+const DRUM_CENTRE_GRAY = rgb(64, 64, 64)
+/** 中缝（`:46` `middle_split = 6` 单位宽，`:74-99`）：外圈段 Gray(38)（`:86`），内盘段 Gray(48)（`:94`，高 `1 − rim_size`）。 */
+const DRUM_SPLIT_UNITS = 6
+const DRUM_SPLIT_OUTER_GRAY = rgb(38, 38, 38)
+const DRUM_SPLIT_INNER_GRAY = rgb(48, 48, 48)
+/** 亮色（`:22-34`）：水平渐变（左 → 右）+ 发光色。咔：(227,248,255) → (198,245,255)、发光 (126,215,253) × `Opacity(0.66)`（`:162`）；咚：(255,227,236) → (255,198,211)、发光 (255,147,199)（不透明，`:184`）。 */
+const RIM_HIT_FROM = rgb(227, 248, 255)
+const RIM_HIT_TO = rgb(198, 245, 255)
+const RIM_HIT_GLOW = rgb(126, 215, 253)
+const RIM_HIT_GLOW_ALPHA = 0.66
+const CENTRE_HIT_FROM = rgb(255, 227, 236)
+const CENTRE_HIT_TO = rgb(255, 198, 211)
+const CENTRE_HIT_GLOW = rgb(255, 147, 199)
+const CENTRE_HIT_GLOW_ALPHA = 1
+/** 发光半径 50 单位（`:163,185` `EdgeEffectParameters.Radius`）。osu-framework 的 Glow 边缘效果：加色混合（`CompositeDrawable.DrawNode.cs:140`），
+ *  离边缘距离 d 处 alpha = `(1 − d / Radius)²`（`:134-135` 线性混合区 + `AlphaExponent = 2`；`sh_Masking.h:110`），圈内不挖空（`Hollow` 缺省 false）。
+ *  这里用同心加色圆层叠出这条曲线：`DRUM_GLOW_LAYERS` 层，每层 alpha = 相邻两段目标累计 alpha 之差。 */
+const DRUM_GLOW_RADIUS_UNITS = 50
+const DRUM_GLOW_LAYERS = 32
+/** 半鼓的遮罩范围（`:132-134`）：宽 = 鼓面区域宽（180 单位），高 = `Height = 2f`（相对父级高）= 360 单位，给发光留位；以鼓面圆心为界，左半在 x ≤ 0，右半在 x ≥ 0。 */
+const DRUM_HALF_EXTENT_UNITS = 180
+/** 闪光时序（`:206-215`）：`FadeTo(min(alpha + 0.5, 1), 40, OutQuint)` 接 `FadeOut(750, OutQuint)`；走游玩时钟（`DrawableRuleset.cs:177-187`，鼓面在 `FrameStabilityContainer` 之下）。 */
+const DRUM_FLASH_ALPHA_STEP = 0.5
+const DRUM_FLASH_DOWN_MS = 40
+const DRUM_FLASH_UP_MS = 750
+/** `storyboard/easing.ts` `EASING_FUNCTIONS` 的数组下标（逐字对应 `Easing` 枚举序号）：13 = OutQuint。 */
+const EASING_OUT_QUINT = 13
+
+/** 一个象限（半鼓 × 咔 / 咚）的闪光：容器（alpha 就是官方 `rimHit / centreHit` 的 `Alpha`）里先是发光，再是亮色圆盘。 */
+interface DrumQuadrant {
+  readonly flash: Container
+  readonly glow: Graphics
+  readonly body: Graphics
+  /** 最近一次按下的游玩时间、按下那一刻的 alpha（`FadeTo` 的起点）、本次升到的峰值（`min(起点 + 0.5, 1)`）；`active` = 还在时序内。 */
+  startMs: number
+  fromAlpha: number
+  peakAlpha: number
+  active: boolean
+}
+interface DrumHalf {
+  readonly container: Container
+  readonly mask: Graphics
+  readonly rimBase: Graphics
+  readonly centreBase: Graphics
+}
+
+/**
+ * 一个象限在游玩时间 `nowMs` 的 alpha：升段 `from → peak`（40 ms，OutQuint），接降段 `peak → 0`（750 ms，OutQuint）。
+ * `nowMs < startMs` 返回 0（调用方在回退时丢弃这次闪光）。后一次按下的 `FadeTo` 会顶掉前一次尚未开始的降段
+ * （`TargetGroupingTransformTracker.AddTransform`：移除之后开始的同属性变换），起点取按下那一刻的当前 alpha，所以连按叠加、封顶 1。
+ */
+function drumFlashAlpha(startMs: number, fromAlpha: number, peakAlpha: number, nowMs: number): number {
+  const elapsed = nowMs - startMs
+  if (elapsed < 0) return 0
+  if (elapsed < DRUM_FLASH_DOWN_MS) return fromAlpha + (peakAlpha - fromAlpha) * applyEasing(EASING_OUT_QUINT, elapsed / DRUM_FLASH_DOWN_MS)
+  const fade = elapsed - DRUM_FLASH_DOWN_MS
+  if (fade >= DRUM_FLASH_UP_MS) return 0
+  return peakAlpha * (1 - applyEasing(EASING_OUT_QUINT, fade / DRUM_FLASH_UP_MS))
+}
+
+/** 摇铃进度环的描边宽（像素，本仓自己的画法，不是官方量）；钩子读环半径时要从包围盒里扣掉它。 */
+const SWELL_RING_STROKE_PX = 6
+/** 摇铃图标直径 / 环半径（本仓自己的画法，18e 之前就是 1.1）。 */
+const SWELL_ICON_PER_RADIUS = 1.1
 
 /** 命中反馈淡出时长（`HitAnimations` 开启时）——纯观感缓冲，判定早已由 `TaikoRuleset` 定型。 */
 const HIT_FADE_MS = 260
@@ -123,13 +233,35 @@ interface HitVisual {
  *   - 内置皮肤：`capsule`（九宫格，两端半圆按屏上半高、中段拉伸；官方 `ArgonElongatedCirclePiece` 的胶囊）；
  *   - 导入皮肤（`taiko-roll-middle` 存在，对应官方 `TaikoLegacySkinTransformer.cs:115-117` 的门）：`legacyBody` 拉满
  *     `[0, L]`，`legacyTail` 是可选的 `taiko-roll-end` 尾盖（缺图时官方的 `tailCircle` 是空纹理，什么也不画，本仓同样隐藏）。
- * 三者的 alpha 都挂在 `container` 上（亮暗过渡与淡出一处写）。
+ * 18e（D241）：导入皮肤路径再加一个**头圆**（`headSprite` + 可选 `headOverlay`）：官方 `DrawableDrumRoll.cs:132` 的 `createHeadPiece`
+ *   在 `taiko-roll-middle` 存在时是一个 `LegacyCirclePiece`（`TaikoLegacySkinTransformer.cs:109-113`），即与打击音符同一套 `taikohitcircle` /
+ *   overlay 贴图与同一套尺寸规则；圆心在头心（物件时刻、轨道中线），画在主体与尾盖之上（`Depth = -2`）。内置外观（Argon）不画头圆
+ *   （`TaikoArgonSkinTransformer.cs` 不处理 `DrumRollHead`，落到 `Empty()`）。
+ * 各层的 alpha 都挂在 `container` 上（亮暗过渡与淡出一处写）。
  */
 interface DrumRollVisual {
   readonly container: Container
   readonly capsule: NineSliceSprite
   readonly legacyBody: Sprite
   readonly legacyTail: Sprite
+  readonly headSprite: Sprite
+  readonly headOverlay: Sprite
+}
+
+/** `LegacyCirclePiece`（打击音符与鼓卷头圆共用）一次排版的结果：贴图与每层的显示尺寸（画布像素）。渲染器里只有一份可复用的实例（稳态零新分配）。 */
+interface CirclePieceLayout {
+  baseTexture: Texture
+  overlayTexture: Texture | null
+  baseWidth: number
+  baseHeight: number
+  overlayWidth: number
+  overlayHeight: number
+}
+
+/** 任一 Pixi 显示对象的世界包围盒（钩子读数：真实 Pixi 状态，不是公式副本）。 */
+function worldRect(target: Container): DrumRollPixelRect {
+  const b = target.getBounds()
+  return { left: b.minX, right: b.maxX, top: b.minY, bottom: b.maxY }
 }
 
 /** 鼓卷的几何（画布像素）：`computeDrumRollShape` 的结果。 */
@@ -211,10 +343,22 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 22h-2：所有池化物件（音符、鼓卷、摇铃、飘字）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
   private readonly objectsLayer: Container
   private readonly bar: Graphics
-  private readonly hitTargetLine: Graphics
+  /** 18e：判定圈（Argon `ArgonHitTarget` 的本仓对应物）——外圈、内圈、上下两条短条各一个 Graphics，挂在这个容器下（钩子分别读真实包围盒）。 */
+  private readonly hitTarget: Container
+  private readonly hitTargetOuter: Graphics
+  private readonly hitTargetInner: Graphics
+  private readonly hitTargetUpper: Graphics
+  private readonly hitTargetLower: Graphics
+  /** 18e（D250）：输入鼓面（Argon `ArgonInputDrum`）= 左右两个半鼓（遮罩裁成半边）+ 中缝；每个半鼓里有咔（外圈）与咚（内盘）的静止底色与各自的亮色闪光层。 */
   private readonly drumBody: Container
-  private readonly drumCentre: Sprite
-  private readonly drumRim: Sprite
+  private readonly drumLeft: DrumHalf
+  private readonly drumRight: DrumHalf
+  private readonly drumSplitOuter: Graphics
+  private readonly drumSplitInner: Graphics
+  private readonly drumQuadrants = {} as Record<TaikoAction, DrumQuadrant>
+  private readonly drumQuadrantList: DrumQuadrant[] = []
+  private readonly rimHitGradient: FillGradient
+  private readonly centreHitGradient: FillGradient
 
   private layout: TaikoLayout
   /** 画布宽度（CSS 像素）：构造与 `resize()` 传进来的值，是轨道右缘 `layoutStatic()`、音符进场位置 `render()` 的唯一来源。
@@ -231,6 +375,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 18d：鼓卷是否走导入皮肤的 legacy 形态（`taiko-roll-middle` 存在）。皮肤在构造时就已定，游玩中不会换（换皮肤会让同步取纹理抛错，既有约束）。
    *  官方对应：`TaikoLegacySkinTransformer.cs:115-117`，`taiko-roll-middle` 存在才返回 `LegacyDrumRoll`，否则回落默认实现。 */
   private readonly legacyRoll: boolean
+  /** 18e（D241）：鼓卷是否画头圆。官方 `TaikoLegacySkinTransformer.cs:109-113`：`taiko-roll-middle` 存在 → `LegacyCirclePiece`（用 `taikohitcircle` 系贴图）。
+   *  本仓没有官方的分层皮肤回落（导入皮肤缺 `taikohitcircle` 时 `taiko-don` 会解析到内置贴图），那种情形不画头圆，免得在导入皮肤的主体上拼一个内置圆。 */
+  private readonly legacyHead: boolean
+  /** 打击音符与鼓卷头圆共用的排版结果（`layoutCirclePiece` 每次覆写，稳态零新分配）。 */
+  private readonly circleLayout: CirclePieceLayout = { baseTexture: Texture.EMPTY, overlayTexture: null, baseWidth: 0, baseHeight: 0, overlayWidth: 0, overlayHeight: 0 }
   /** 尾盖贴图（`taiko-roll-end`）；只在 `legacyRoll` 为真且皮肤带这张图时非空。缺图时官方的 `tailCircle` 是空纹理，什么也不画。 */
   private readonly rollEndTexture: Texture | null
   private readonly swellPool: SwellVisual[] = []
@@ -253,7 +402,6 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private lastObjects: readonly TaikoObjectState[] = []
   private lastTrackTimeMs = 0
   private readonly removeVisibilityHook: () => void
-  private readonly flashUntilWallMs: Record<'centre' | 'rim', number> = { centre: 0, rim: 0 }
 
   /** 2.10 节：命中动画总开关，默认开。关闭时 miss 淡出缩短、命中态跳过弹跳序列。 */
   hitAnimations = true
@@ -284,22 +432,36 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.optionalTextures = optionalTextures
     this.visibility = visibility
     this.legacyRoll = getSkinTextureScale('taiko-rollbody') !== undefined
+    this.legacyHead = this.legacyRoll && getSkinTextureScale('taiko-don') !== undefined
     this.rollEndTexture = this.legacyRoll ? optionalTextures.get('taiko-roll-end') ?? null : null
 
     this.bar = new Graphics()
-    this.hitTargetLine = new Graphics()
+    this.hitTarget = new Container()
+    this.hitTarget.label = 'taiko-hit-target'
+    this.hitTargetOuter = new Graphics()
+    this.hitTargetInner = new Graphics()
+    this.hitTargetUpper = new Graphics()
+    this.hitTargetLower = new Graphics()
+    // 官方 `ArgonHitTarget`：只有外圈 / 内圈是 `BlendingParameters.Additive` + `Alpha = 0.1`、白色（`:42-44,55-56`）；
+    // 两条短条（`Circle`，`:26-35,61-69`）没设 `Blending`（framework 缺省 `Inherit`，父级一路到根是普通混合）、也没设 `Alpha` / `Colour`：不透明白色。
+    // 短条保持 Pixi 的默认混合模式 'inherit'（同样继承父级，根是普通混合）。
+    for (const circle of [this.hitTargetOuter, this.hitTargetInner]) circle.blendMode = 'add'
+    this.hitTarget.addChild(this.hitTargetUpper, this.hitTargetOuter, this.hitTargetInner, this.hitTargetLower)
+    // 18e（D250）：鼓面纯色几何，不再用 `taiko-don` / `taiko-kat` 贴图（它们仍是打击音符的贴图，见 `layoutCirclePiece`）。
+    // 官方 `ArgonInputDrum.cs:56-99`：左半、右半（各自 `Masking`）→ 中缝（圆形遮罩里的两条竖条）；半鼓里按官方顺序是 咔底（Gray 51）、咔亮、咚底（Gray 64）、咚亮（`:146-189`）。
     this.drumBody = new Container()
-    this.drumCentre = new Sprite(getSkinTextureSync('taiko-don'))
-    this.drumRim = new Sprite(getSkinTextureSync('taiko-kat'))
-    this.drumCentre.anchor.set(0.5)
-    this.drumRim.anchor.set(0.5)
-    this.drumCentre.tint = DON_TINT
-    this.drumRim.tint = KAT_TINT
-    this.drumBody.addChild(this.drumRim, this.drumCentre)
+    this.drumBody.label = 'taiko-drum'
+    this.rimHitGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: RIM_HIT_FROM }, { offset: 1, color: RIM_HIT_TO }] })
+    this.centreHitGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: CENTRE_HIT_FROM }, { offset: 1, color: CENTRE_HIT_TO }] })
+    this.drumLeft = this.createDrumHalf('rimLeft', 'centreLeft')
+    this.drumRight = this.createDrumHalf('rimRight', 'centreRight')
+    this.drumSplitOuter = new Graphics()
+    this.drumSplitInner = new Graphics()
+    this.drumBody.addChild(this.drumLeft.container, this.drumRight.container, this.drumSplitOuter, this.drumSplitInner)
 
     this.objectsLayer = new Container()
     this.objectsLayer.label = 'taiko-objects'
-    this.stage.addChild(this.bar, this.hitTargetLine, this.drumBody, this.objectsLayer)
+    this.stage.addChild(this.bar, this.hitTarget, this.drumBody, this.objectsLayer)
     const fl = visibility.flashlight
     if (fl) {
       this.flField = new FlashlightField(this.stage, flashlightShapeOf('taiko'), flashlightSmoothness('taiko'), initialWidth, initialHeight)
@@ -387,7 +549,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
             continue
           }
         }
-        this.flashDrum(action as TaikoAction)
+        // 18e（D250）：闪光从这次按下的游玩时间起算（与判定用的同一个 `correctedTrackTimeMs`），之后只随渲染收到的 `trackTimeMs` 推进。
+        this.flashDrum(action as TaikoAction, correctedTrackTimeMs(timeStampMs, clock))
         dispatch(action, 'press', timeStampMs)
         onAction?.(action)
       }
@@ -537,7 +700,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
 
     this.updateFloatingText(trackTimeMs)
-    this.updateDrumFlash()
+    this.updateDrumFlash(trackTimeMs)
     this.updateFlashlight(taiko, trackTimeMs)
   }
 
@@ -574,6 +737,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       v.capsule.destroy()
       v.legacyBody.destroy()
       v.legacyTail.destroy()
+      v.headSprite.destroy()
+      v.headOverlay.destroy()
     }
 
     for (const visual of this.swellAssigned.values()) this.releaseSwell(visual)
@@ -594,8 +759,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.spawnedFloatingText.clear()
 
     this.bar.destroy()
-    this.hitTargetLine.destroy()
+    this.hitTarget.destroy({ children: true })
     this.drumBody.destroy({ children: true })
+    this.rimHitGradient.destroy()
+    this.centreHitGradient.destroy()
 
     // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
     this.removeVisibilityHook()
@@ -605,13 +772,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。
    *  taiko 额外报 `hitTargetX`、`trackRightEdgePx` 与 `barRightEdgePx`：`trackRightEdgePx` 是渲染器用来摆放音符的轨道右缘（D207 的 spec 用它判「出现在进场边缘」），
-   *  `barRightEdgePx` 是轨道条图形**实际画出**的右缘（18c / D219：读真实 Pixi 图形的局部包围盒，不是 `canvasWidth` 字段的副本）。 */
-  private visibilitySnapshot(): VisibilitySnapshot & { readonly hitTargetX: number; readonly trackRightEdgePx: number; readonly barRightEdgePx: number } {
+   *  `barRightEdgePx` 是轨道条图形**实际画出**的右缘（18c / D219：读真实 Pixi 图形的局部包围盒，不是 `canvasWidth` 字段的副本）。
+   *  18e：物件读数另带尺寸（打击音符的 `taikoCircle`、摇铃的 `taikoSwell`、鼓卷头圆的 `drumRoll.head`），顶层带判定圈`hitTarget`——全部读真实 Pixi 世界包围盒。 */
+  private visibilitySnapshot(): VisibilitySnapshot & { readonly hitTargetX: number; readonly trackRightEdgePx: number; readonly barRightEdgePx: number; readonly hitTarget: TaikoHitTargetReading; readonly drum: TaikoDrumReading } {
     const objects: VisibilityObjectReading[] = []
     for (const [index, v] of this.hitAssigned) {
       const o = this.lastObjects[index]
       if (!o) continue
-      objects.push({ kind: 'hit', index, time: o.time, alpha: v.sprite.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y })
+      objects.push({ kind: 'hit', index, time: o.time, alpha: v.sprite.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y, taikoCircle: this.circleReading(v.sprite, v.overlaySprite) })
     }
     for (const [index, v] of this.drumRollAssigned) {
       const o = this.lastObjects[index]
@@ -621,7 +789,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     for (const [index, v] of this.swellAssigned) {
       const o = this.lastObjects[index]
       if (!o) continue
-      objects.push({ kind: 'swell', index, time: o.time, alpha: v.container.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y })
+      objects.push({ kind: 'swell', index, time: o.time, alpha: v.container.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y, taikoSwell: this.swellReading(v) })
     }
     return {
       mode: 'taiko',
@@ -633,20 +801,53 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       hitTargetX: this.layout.hitTargetX,
       trackRightEdgePx: this.currentCanvasWidth,
       barRightEdgePx: this.bar.getLocalBounds().maxX,
+      hitTarget: {
+        outer: worldRect(this.hitTargetOuter),
+        inner: worldRect(this.hitTargetInner),
+        barUpper: worldRect(this.hitTargetUpper),
+        barLower: worldRect(this.hitTargetLower),
+        blend: { outer: this.hitTargetOuter.blendMode, inner: this.hitTargetInner.blendMode, barUpper: this.hitTargetUpper.blendMode, barLower: this.hitTargetLower.blendMode },
+      },
+      drum: this.drumReading(),
     }
   }
 
-  /** 18d 钩子读数：鼓卷主体与尾盖的真实 Pixi 世界包围盒、胶囊两端半圆的屏上半径（九宫格左右切片宽 × 缩放），不是公式副本。 */
-  private drumRollReading(v: DrumRollVisual): DrumRollReading {
-    const rect = (sprite: Sprite | NineSliceSprite): DrumRollPixelRect => {
-      const b = sprite.getBounds()
-      return { left: b.minX, right: b.maxX, top: b.minY, bottom: b.maxY }
+  /** 18e（D250）：鼓面读数。`rim` / `centre` 是咔底、咚底（整圆，左右两半各画一个同心同半径的圆，读左半那个）的世界包围盒；`halves` 是遮罩裁剪之后的半鼓包围盒
+   *  （Pixi 的容器包围盒会算上遮罩；正在发光时含发光，静止时就是两个半圆）；`alpha` 是四个象限闪光层当前的 `Alpha`。 */
+  private drumReading(): TaikoDrumReading {
+    return {
+      rim: worldRect(this.drumLeft.rimBase),
+      centre: worldRect(this.drumLeft.centreBase),
+      halves: { left: worldRect(this.drumLeft.container), right: worldRect(this.drumRight.container) },
+      split: { outer: worldRect(this.drumSplitOuter), inner: worldRect(this.drumSplitInner) },
+      alpha: {
+        rimLeft: this.drumQuadrants.rimLeft.flash.alpha,
+        centreLeft: this.drumQuadrants.centreLeft.flash.alpha,
+        centreRight: this.drumQuadrants.centreRight.flash.alpha,
+        rimRight: this.drumQuadrants.rimRight.flash.alpha,
+      },
     }
+  }
+
+  /** 18e：一个 `LegacyCirclePiece` 形的圆（打击音符，或导入皮肤的鼓卷头圆）的底色与 overlay 的世界包围盒；overlay 没显示时为 null。 */
+  private circleReading(base: Sprite, overlay: Sprite): CirclePieceReading {
+    return { base: worldRect(base), overlay: overlay.visible ? worldRect(overlay) : null }
+  }
+
+  /** 18e：摇铃环的半径（环图形的局部包围盒宽扣掉描边，再取半）与图标直径（精灵的显示宽，不含旋转）。 */
+  private swellReading(v: SwellVisual): { readonly ringRadius: number; readonly iconDiameter: number } {
+    const b = v.ring.getLocalBounds()
+    return { ringRadius: (b.maxX - b.minX - SWELL_RING_STROKE_PX) / 2, iconDiameter: v.icon.width }
+  }
+
+  /** 18d 钩子读数：鼓卷主体与尾盖的真实 Pixi 世界包围盒、胶囊两端半圆的屏上半径（九宫格左右切片宽 × 缩放），不是公式副本。18e 起另带头圆（导入皮肤时）。 */
+  private drumRollReading(v: DrumRollVisual): DrumRollReading {
+    const head = v.headSprite.visible ? this.circleReading(v.headSprite, v.headOverlay) : null
     if (this.legacyRoll) {
-      return { style: 'legacy', body: rect(v.legacyBody), capRadiusLeft: null, capRadiusRight: null, tail: v.legacyTail.visible ? rect(v.legacyTail) : null }
+      return { style: 'legacy', body: worldRect(v.legacyBody), capRadiusLeft: null, capRadiusRight: null, tail: v.legacyTail.visible ? worldRect(v.legacyTail) : null, head }
     }
     const k = Math.abs(v.capsule.scale.x)
-    return { style: 'capsule', body: rect(v.capsule), capRadiusLeft: v.capsule.leftWidth * k, capRadiusRight: v.capsule.rightWidth * k, tail: null }
+    return { style: 'capsule', body: worldRect(v.capsule), capRadiusLeft: v.capsule.leftWidth * k, capRadiusRight: v.capsule.rightWidth * k, tail: null, head }
   }
 
   /** 18d：出场余量 / 轨道宽。余量是 `barHeight / 2` 像素（官方 100 局部单位），轨道宽 = 画布宽 − 判定线 x（与 `render()` 摆放物件的同一个轨道宽）。 */
@@ -674,13 +875,117 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.bar.clear()
     this.bar.rect(0, barTop, Math.max(width, 1), barHeight).fill({ color: 0x14141c, alpha: 0.92 })
 
-    // 判定线只有一个来源：`layout.hitTargetX`（物件摆放、闪光灯洞心、钩子读的都是它）。
-    this.hitTargetLine.clear()
-    this.hitTargetLine.rect(hitTargetX - 2, barTop, 4, barHeight).fill({ color: 0xffffff, alpha: 0.6 })
+    // 判定圈的圆心只有一个来源：`layout.hitTargetX`（物件摆放、闪光灯洞心、钩子读的都是它）。
+    // 18e（D230）：此前这里是一根 4 px 宽、通高、alpha 0.6 的竖线，没有「圈」；改成官方 Argon 判定圈（`ArgonHitTarget.cs`，
+    // 容器 = `hit_target_width × playfield 高` = 200 × 200 单位，圆心落在判定线上，`TaikoPlayfield.cs:98-119`）：
+    //   外圈 = `DEFAULT_SIZE` 的圆（`:45`，与一个普通音符同大），内圈 = 外圈 × 0.85（`:57`），
+    //   上下各一条宽 4 单位的短条（`:29-35,62-68`；长 = `1 − DEFAULT_STRONG_SIZE`，上条 `Y = −4`、下条 `Y = +4`，容器 `Masking` 把越界部分裁掉）。
+    this.layoutHitTarget()
 
+    this.layoutDrum()
+  }
+
+  /**
+   * 18e：鼓面中心 = 官方 180 单位区域的中心（`drumWidth / 2`，不变）；画出来的直径照官方 `ArgonInputDrum`：外圈 = `drumWidth × 0.9`（0.81 × barHeight），
+   * 内盘 = 外圈 × 0.7。此前外圈 = `drumWidth`（180 单位）、内盘 = `drumWidth × 0.62`。18e（D250）起鼓面由左右两个半鼓（圆被半平面遮罩裁开）+ 中缝组成。
+   */
+  private layoutDrum(): void {
+    const { barTop, barHeight, drumWidth } = this.layout
+    const unitPx = (drumWidth / INPUT_DRUM_WIDTH_UNITS) * INPUT_DRUM_SCALE // 一个鼓面局部单位的像素数
+    const rimRadius = (drumWidth * INPUT_DRUM_SCALE) / 2
+    const centreRadius = rimRadius * (1 - INPUT_DRUM_RIM_SIZE)
     this.drumBody.position.set(drumWidth / 2, barTop + barHeight / 2)
-    this.drumRim.width = this.drumRim.height = drumWidth
-    this.drumCentre.width = this.drumCentre.height = drumWidth * 0.62
+
+    const extent = DRUM_HALF_EXTENT_UNITS * unitPx
+    for (const [half, side] of [[this.drumLeft, -1], [this.drumRight, 1]] as const) {
+      half.mask.clear().rect(side < 0 ? -extent : 0, -extent, extent, extent * 2).fill(0xffffff)
+      half.rimBase.clear().circle(0, 0, rimRadius).fill(DRUM_RIM_GRAY)
+      half.centreBase.clear().circle(0, 0, centreRadius).fill(DRUM_CENTRE_GRAY)
+    }
+    const glowRadius = DRUM_GLOW_RADIUS_UNITS * unitPx
+    for (const action of ['rimLeft', 'rimRight'] as const) this.layoutDrumFlash(this.drumQuadrants[action], rimRadius, glowRadius, this.rimHitGradient, RIM_HIT_GLOW, RIM_HIT_GLOW_ALPHA)
+    for (const action of ['centreLeft', 'centreRight'] as const) this.layoutDrumFlash(this.drumQuadrants[action], centreRadius, glowRadius, this.centreHitGradient, CENTRE_HIT_GLOW, CENTRE_HIT_GLOW_ALPHA)
+    this.drawDrumSplit(unitPx, rimRadius, centreRadius)
+  }
+
+  /** 一个象限的亮色圆盘（水平渐变，铺在圆自己的包围盒上，被半鼓遮罩裁成半边）与它下面的发光（见 `DRUM_GLOW_RADIUS_UNITS` 的曲线说明）。 */
+  private layoutDrumFlash(quadrant: DrumQuadrant, radius: number, glowRadius: number, gradient: FillGradient, glowColour: number, glowAlpha: number): void {
+    quadrant.body.clear().circle(0, 0, radius).fill(gradient)
+    quadrant.glow.clear()
+    // 第 j 段（离圆边 ((j−1)/K, j/K] × glowRadius）的目标累计 alpha = glowAlpha × (1 − (j − 0.5)/K)²；第 0 层（圆内）= glowAlpha；第 k 层 alpha = 目标(k) − 目标(k+1)。
+    const layers = DRUM_GLOW_LAYERS
+    const target = (j: number): number => (j === 0 ? glowAlpha : j > layers ? 0 : glowAlpha * Math.pow(1 - (j - 0.5) / layers, 2))
+    for (let k = 0; k <= layers; k++) quadrant.glow.circle(0, 0, radius + (glowRadius * k) / layers).fill({ color: glowColour, alpha: target(k) - target(k + 1) })
+  }
+
+  /** 中缝（`ArgonInputDrum.cs:74-99`）：圆形遮罩（鼓面外圈）里的两条竖条，宽 6 单位；外圈段通高（= 竖条 ∩ 外圈圆）Gray(38)，内盘段高 `1 − rim_size` Gray(48)。 */
+  private drawDrumSplit(unitPx: number, rimRadius: number, centreRadius: number): void {
+    const halfWidth = (DRUM_SPLIT_UNITS * unitPx) / 2
+    const edge = Math.sqrt(rimRadius * rimRadius - halfWidth * halfWidth)
+    this.drumSplitOuter
+      .clear()
+      .moveTo(-halfWidth, -edge)
+      .arc(0, 0, rimRadius, Math.atan2(-edge, -halfWidth), Math.atan2(-edge, halfWidth))
+      .lineTo(halfWidth, edge)
+      .arc(0, 0, rimRadius, Math.atan2(edge, halfWidth), Math.atan2(edge, -halfWidth))
+      .closePath()
+      .fill(DRUM_SPLIT_OUTER_GRAY)
+    this.drumSplitInner.clear().rect(-halfWidth, -centreRadius, halfWidth * 2, centreRadius * 2).fill(DRUM_SPLIT_INNER_GRAY)
+  }
+
+  /** 一个半鼓：遮罩（半平面）+ 咔底 → 咔闪光 → 咚底 → 咚闪光（官方绘制顺序）。 */
+  private createDrumHalf(rimAction: TaikoAction, centreAction: TaikoAction): DrumHalf {
+    const container = new Container()
+    const mask = new Graphics()
+    const rimBase = new Graphics()
+    const centreBase = new Graphics()
+    const rim = this.createDrumQuadrant()
+    const centre = this.createDrumQuadrant()
+    container.addChild(rimBase, rim.flash, centreBase, centre.flash, mask)
+    container.mask = mask
+    this.drumQuadrants[rimAction] = rim
+    this.drumQuadrants[centreAction] = centre
+    return { container, mask, rimBase, centreBase }
+  }
+
+  private createDrumQuadrant(): DrumQuadrant {
+    const flash = new Container()
+    const glow = new Graphics()
+    const body = new Graphics()
+    glow.blendMode = 'add'
+    flash.addChild(glow, body)
+    flash.alpha = 0
+    flash.visible = false
+    const quadrant: DrumQuadrant = { flash, glow, body, startMs: 0, fromAlpha: 0, peakAlpha: 0, active: false }
+    this.drumQuadrantList.push(quadrant)
+    return quadrant
+  }
+
+  /** 判定圈的四件图形（见 `layoutStatic` 里的官方出处）。像素单位 = `barHeight / 200`（`TAIKO_PLAYFIELD_BASE_HEIGHT`）。 */
+  private layoutHitTarget(): void {
+    const { barTop, barHeight, hitTargetX } = this.layout
+    const unit = barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
+    const centreY = barTop + barHeight / 2
+    const barBottom = barTop + barHeight
+
+    const outerRadius = (barHeight * TAIKO_DEFAULT_SIZE) / 2
+    this.hitTargetOuter.clear()
+    this.hitTargetOuter.circle(hitTargetX, centreY, outerRadius).fill({ color: 0xffffff, alpha: HIT_TARGET_CIRCLE_ALPHA })
+    this.hitTargetInner.clear()
+    this.hitTargetInner.circle(hitTargetX, centreY, outerRadius * HIT_TARGET_INNER_SCALE).fill({ color: 0xffffff, alpha: HIT_TARGET_CIRCLE_ALPHA })
+
+    // 短条是 `Circle`（两端全圆角），普通混合、不透明白色（见构造函数里的出处）。上条整根位于 [barTop − 4 单位, barTop − 4 单位 + 条长]，
+    // 外层容器 `Masking = true`（`ArgonHitTarget.cs:21`）把 barTop 以上的部分裁掉：上端的圆头完全在 barTop 之上（半径 2 单位 < 偏移 4 单位），
+    // 所以可见部分 = 一段矩形（上缘平切在 barTop）+ 下端的半圆头，可见长 = 条长 − 4 单位。下条镜像。只画可见部分，不用 Pixi 遮罩。
+    const barWidth = HIT_TARGET_BORDER_UNITS * unit
+    const barRadius = barWidth / 2
+    const barLength = (1 - TAIKO_DEFAULT_STRONG_SIZE) * barHeight
+    const upperEnd = barTop - barWidth + barLength
+    this.hitTargetUpper.clear()
+    this.hitTargetUpper.rect(hitTargetX - barRadius, barTop, barWidth, upperEnd - barRadius - barTop).circle(hitTargetX, upperEnd - barRadius, barRadius).fill(0xffffff)
+    const lowerStart = barBottom + barWidth - barLength
+    this.hitTargetLower.clear()
+    this.hitTargetLower.circle(hitTargetX, lowerStart + barRadius, barRadius).rect(hitTargetX - barRadius, lowerStart + barRadius, barWidth, barBottom - (lowerStart + barRadius)).fill(0xffffff)
   }
 
   // --- 音符 ---
@@ -700,39 +1005,18 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       this.hitAssigned.set(obj.index, visual)
     }
 
-    // 39d 修复轮 2：大鼓（strong note）优先用 'taiko-big'/'taiko-big-overlay'，可选贴图缺失时
-    // 回落普通尺寸的 'taiko-don'/'taiko-kat'/'taiko-hit-overlay'（`LegacyCirclePiece.cs:53-64`
-    // "fallback to regular size if big version doesn't exist"）。
-    const normalBaseName = obj.hitType === 'centre' ? 'taiko-don' : 'taiko-kat'
-    const bigBaseTexture = obj.isStrong ? this.optionalTextures.get('taiko-big') ?? null : null
-    const baseElementName = bigBaseTexture ? 'taiko-big' : normalBaseName
-    const baseTexture = bigBaseTexture ?? getSkinTextureSync(normalBaseName)
-    visual.sprite.texture = baseTexture
-    visual.sprite.tint = obj.hitType === 'centre' ? DON_TINT : KAT_TINT
-
-    const overlayElementName = obj.isStrong ? 'taiko-big-overlay' : 'taiko-hit-overlay'
-    let overlayTexture = this.optionalTextures.get(overlayElementName) ?? null
-    // 大鼓的 overlay 也缺失时，跟底色同一条回落链：退到普通尺寸的 overlay。
-    if (obj.isStrong && !overlayTexture) overlayTexture = this.optionalTextures.get('taiko-hit-overlay') ?? null
-    const overlayElementNameForScale = obj.isStrong && this.optionalTextures.get('taiko-big-overlay') ? 'taiko-big-overlay' : 'taiko-hit-overlay'
-
     const x = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
-    const diameter = this.layout.barHeight * (obj.isStrong ? 0.5 * STRONG_SCALE : 0.5)
-    // 39d 修复轮 3：官方 `c.Scale = DrawHeight/128` 是同一个缩放系数统一乘到每一层，但缩放前的
-    // 基准尺寸是这一层贴图自己的宽/高（可以不相等），不是强制正方形（`LegacyCirclePiece.cs`
-    // `Update()`，见 `.tmp/39d-verify-r1.md` 第四节第 1 条）。
-    const scaleFactor = diameter / CIRCLE_PIECE_BASE
-    const drumScale = getSkinTextureScale(baseElementName)
-    const drumBaseWidth = drumScale === undefined ? diameter : (baseTexture.width / drumScale) * scaleFactor
-    const drumBaseHeight = drumScale === undefined ? diameter : (baseTexture.height / drumScale) * scaleFactor
-
-    let overlayWidth = drumBaseWidth
-    let overlayHeight = drumBaseHeight
-    if (overlayTexture) {
-      const overlayScale = getSkinTextureScale(overlayElementNameForScale)
-      overlayWidth = overlayScale === undefined ? drumBaseWidth : (overlayTexture.width / overlayScale) * scaleFactor
-      overlayHeight = overlayScale === undefined ? drumBaseHeight : (overlayTexture.height / overlayScale) * scaleFactor
-      visual.overlaySprite.texture = overlayTexture
+    // 18e（D230）：边长 = 官方 `DEFAULT_SIZE` / `DEFAULT_STRONG_SIZE` × playfield 高（`taikoObjectSizeRatio` 的出处注释），不再是 `barHeight × 0.5`。
+    const diameter = this.layout.barHeight * taikoObjectSizeRatio(obj.isStrong)
+    const circle = this.layoutCirclePiece(obj.hitType === 'centre' ? 'taiko-don' : 'taiko-kat', obj.isStrong, diameter)
+    visual.sprite.texture = circle.baseTexture
+    visual.sprite.tint = obj.hitType === 'centre' ? DON_TINT : KAT_TINT
+    const drumBaseWidth = circle.baseWidth
+    const drumBaseHeight = circle.baseHeight
+    const overlayWidth = circle.overlayWidth
+    const overlayHeight = circle.overlayHeight
+    if (circle.overlayTexture) {
+      visual.overlaySprite.texture = circle.overlayTexture
       visual.overlaySprite.visible = true
     } else {
       visual.overlaySprite.visible = false
@@ -769,6 +1053,49 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.maybeSpawnFloatingText(`hit:${obj.index}`, obj.judged, obj.result, x, this.layout.barTop - 8, trackTimeMs, obj.time)
   }
 
+  /**
+   * `LegacyCirclePiece` 的贴图选择与每层显示尺寸——打击音符（`renderHit`）与导入皮肤的鼓卷头圆（`renderDrumRoll`，D241）共用这一份，结果写进 `this.circleLayout`。
+   * `diameter` 是 `DrawHeight`（边长）。
+   *
+   * 39d 修复轮 2：大鼓（strong）优先用 'taiko-big'/'taiko-big-overlay'，可选贴图缺失时回落普通尺寸的 `normalBaseName`/'taiko-hit-overlay'
+   * （`LegacyCirclePiece.cs:53-64` "fallback to regular size if big version doesn't exist"）。
+   * 39d 修复轮 3：官方 `c.Scale = DrawHeight/128`（`:106-107`）是同一个缩放系数统一乘到每一层，但缩放前的基准尺寸是这一层贴图自己的宽/高
+   * （可以不相等），不是强制正方形。内置皮肤（`getSkinTextureScale` 为 `undefined`）整层就是 `diameter` 的正方形。
+   */
+  private layoutCirclePiece(normalBaseName: string, isStrong: boolean, diameter: number): CirclePieceLayout {
+    const out = this.circleLayout
+    const bigBaseTexture = isStrong ? this.optionalTextures.get('taiko-big') ?? null : null
+    const baseElementName = bigBaseTexture ? 'taiko-big' : normalBaseName
+    const baseTexture = bigBaseTexture ?? getSkinTextureSync(normalBaseName)
+
+    const overlayElementName = isStrong ? 'taiko-big-overlay' : 'taiko-hit-overlay'
+    let overlayTexture = this.optionalTextures.get(overlayElementName) ?? null
+    // 大鼓的 overlay 也缺失时，跟底色同一条回落链：退到普通尺寸的 overlay。
+    if (isStrong && !overlayTexture) overlayTexture = this.optionalTextures.get('taiko-hit-overlay') ?? null
+    const overlayElementNameForScale = isStrong && this.optionalTextures.get('taiko-big-overlay') ? 'taiko-big-overlay' : 'taiko-hit-overlay'
+
+    const scaleFactor = diameter / CIRCLE_PIECE_BASE
+    const drumScale = getSkinTextureScale(baseElementName)
+    const baseWidth = drumScale === undefined ? diameter : (baseTexture.width / drumScale) * scaleFactor
+    const baseHeight = drumScale === undefined ? diameter : (baseTexture.height / drumScale) * scaleFactor
+
+    let overlayWidth = baseWidth
+    let overlayHeight = baseHeight
+    if (overlayTexture) {
+      const overlayScale = getSkinTextureScale(overlayElementNameForScale)
+      overlayWidth = overlayScale === undefined ? baseWidth : (overlayTexture.width / overlayScale) * scaleFactor
+      overlayHeight = overlayScale === undefined ? baseHeight : (overlayTexture.height / overlayScale) * scaleFactor
+    }
+
+    out.baseTexture = baseTexture
+    out.overlayTexture = overlayTexture
+    out.baseWidth = baseWidth
+    out.baseHeight = baseHeight
+    out.overlayWidth = overlayWidth
+    out.overlayHeight = overlayHeight
+    return out
+  }
+
   private renderDrumRoll(obj: TaikoDrumRollState, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number, visible: Set<number>): void {
     const appearAt = this.appearAtMs(obj, entryRatio)
     const disappearAt = obj.endTime + 200
@@ -783,7 +1110,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     const startX = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
     const endX = this.layout.hitTargetX + (obj.endTime - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
-    const height = this.layout.barHeight * (obj.isStrong ? 0.5 * STRONG_SCALE : 0.5)
+    // 18e（D230）：鼓卷高 = 官方 `DrawableDrumRoll.cs:91` 的 `DEFAULT_SIZE` / `DEFAULT_STRONG_SIZE` × playfield 高，与同一时刻的打击音符同高。
+    const height = this.layout.barHeight * taikoObjectSizeRatio(obj.isStrong)
     const shape = computeDrumRollShape(startX, endX, height)
     // 18d（D224）：容器原点 = 头部圆心 = (物件时刻的 x, 轨道中线)——与同一时刻的打击音符同一中线。竖直居中只由精灵锚点 `0.5` 出，
     // 不再额外 `− height/2`（旧写法扣了两次，鼓卷比音符高半个 height）。
@@ -815,6 +1143,27 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       capsule.width = shape.capsuleWidth / Math.max(1e-6, k)
     }
 
+    if (this.legacyHead) {
+      // 18e（D241）：头圆 = 官方 `createHeadPiece`（`DrawableDrumRoll.cs:132`）里的 `LegacyCirclePiece`（`TaikoLegacySkinTransformer.cs:109-113`）：
+      // 与打击音符同一套贴图选择与尺寸规则（`layoutCirclePiece`，边长 = 鼓卷高），圆心在容器原点 = 头心；颜色与主体同一个出处（`DRUM_ROLL_TINT`），overlay 不染色。
+      // 官方 `DrawableTaikoHitObject.cs:129` 的 `OriginPosition` 与 `DrawableDrumRoll.cs:182` 的 `Content.X` 相互抵消，头部 `SkinnableDrawable`（`CentreComponent`）的圆心落在物件时刻。
+      // 只有「导入皮肤带 taiko-roll-middle 与 taikohitcircle」才走到这里（`legacyHead` 的定义）；内置胶囊不画头圆。
+      const circle = this.layoutCirclePiece('taiko-don', obj.isStrong, height)
+      const head = visual.headSprite
+      head.texture = circle.baseTexture
+      head.width = circle.baseWidth
+      head.height = circle.baseHeight
+      const headOverlay = visual.headOverlay
+      if (circle.overlayTexture) {
+        headOverlay.texture = circle.overlayTexture
+        headOverlay.width = circle.overlayWidth
+        headOverlay.height = circle.overlayHeight
+        headOverlay.visible = true
+      } else {
+        headOverlay.visible = false
+      }
+    }
+
     const hitCount = obj.ticks.filter((t) => t.judged && t.result !== HitResult.IgnoreMiss).length
     const ratio = obj.ticks.length > 0 ? hitCount / obj.ticks.length : 0
     // 故事 5：命中速度是否跟得上节奏，在暗色/亮色之间过渡——用已命中比例近似"当前打得够不够快"。
@@ -835,18 +1184,20 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     const x = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
     const clampedX = obj.judged || trackTimeMs >= obj.time ? this.layout.hitTargetX : x // 命中开始后原地不动
-    const radius = this.layout.barHeight * 0.42
+    // 18e（D230）：摇铃本体的边长 = 官方 `DrawableSwell.cs:67` 的 `DEFAULT_SIZE` × playfield 高（与普通音符同大；`DefaultSwell` 的 `bodyContainer` 铺满它），
+    // 环取这个圆的半径。此前是 `barHeight × 0.42`（直径 0.84，比官方本体大 77%）。官方另有一个 5 倍的目标环（`DefaultSwell.cs:166`）与随进度扩张的环，本仓没有。
+    const radius = (this.layout.barHeight * TAIKO_DEFAULT_SIZE) / 2
     visual.container.position.set(clampedX, this.layout.barTop + this.layout.barHeight / 2)
 
     const progress = clamp01(obj.hitsSoFar / Math.max(1, obj.requiredHits))
     visual.ring.clear()
-    visual.ring.circle(0, 0, radius).stroke({ width: 6, color: 0x2f9fe0, alpha: 0.25 })
+    visual.ring.circle(0, 0, radius).stroke({ width: SWELL_RING_STROKE_PX, color: 0x2f9fe0, alpha: 0.25 })
     if (progress > 0) {
       // 官方形状：连续扩张的环形进度（Q19 裁定收敛回官方，不用数字倒计时）。
-      visual.ring.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2).stroke({ width: 6, color: 0xffe066 })
+      visual.ring.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2).stroke({ width: SWELL_RING_STROKE_PX, color: 0xffe066 })
     }
     visual.icon.rotation = (trackTimeMs / 250) % (Math.PI * 2)
-    visual.icon.width = visual.icon.height = radius * 1.1
+    visual.icon.width = visual.icon.height = radius * SWELL_ICON_PER_RADIUS
 
     const fadeOut = obj.judged ? clamp01((trackTimeMs - obj.endTime) / 300) : 0
     visual.container.alpha = 1 - fadeOut
@@ -888,7 +1239,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     const container = new Container()
     const texture = getSkinTextureSync('taiko-rollbody')
-    const tint = 0xffb84d
+    const tint = DRUM_ROLL_TINT
     // 九宫格：只切左右（`topHeight = bottomHeight = 0`），两端各留 `贴图高 / 2` = 半圆的宽；贴图是满幅胶囊（`taikoRollBody`），
     // 所以切片边界恰好落在半圆与中段的交界。锚点 `(0, 0.5)`：x 从胶囊左缘起、y 以轨道中线居中。
     const capsule = new NineSliceSprite({ texture, leftWidth: texture.height / 2, rightWidth: texture.height / 2, topHeight: 0, bottomHeight: 0, width: texture.width, height: texture.height })
@@ -903,9 +1254,17 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     legacyTail.anchor.set(0, 0.5)
     legacyTail.tint = tint
     legacyTail.visible = this.legacyRoll && this.rollEndTexture !== null
-    container.addChild(capsule, legacyBody, legacyTail)
+    // 头圆（D241）：官方 `Depth = -2`，画在主体与尾盖之上——最后加。内置皮肤下恒隐藏。贴图是占位，`renderDrumRoll` 里每帧按打击音符同一套规则替换。
+    const headSprite = new Sprite(texture)
+    headSprite.anchor.set(0.5)
+    headSprite.tint = DRUM_ROLL_TINT
+    headSprite.visible = this.legacyHead
+    const headOverlay = new Sprite(texture)
+    headOverlay.anchor.set(0.5)
+    headOverlay.visible = false
+    container.addChild(capsule, legacyBody, legacyTail, headSprite, headOverlay)
     this.objectsLayer.addChild(container)
-    return { container, capsule, legacyBody, legacyTail }
+    return { container, capsule, legacyBody, legacyTail, headSprite, headOverlay }
   }
 
   private releaseDrumRoll(visual: DrumRollVisual): void {
@@ -977,14 +1336,43 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
   }
 
-  private flashDrum(action: TaikoAction): void {
-    const isCentre = action === 'centreLeft' || action === 'centreRight'
-    this.flashUntilWallMs[isCentre ? 'centre' : 'rim'] = performance.now() + 120
+  /**
+   * 18e（D250）：按下 `action` 时点亮对应象限（官方 `TaikoHalfDrum.OnPressed`，`ArgonInputDrum.cs:195-218`）：
+   * `FadeTo(min(alpha + 0.5, 1), 40, OutQuint)` 接 `FadeOut(750, OutQuint)`——起点取按下那一刻该象限的当前 alpha，所以连按叠加、封顶 1。
+   * `pressTrackTimeMs` 是按下的游玩时间（生产路径来自 `attachInput` 的 `correctedTrackTimeMs`）；进度之后只由 `render()` 的 `trackTimeMs` 推进，不读墙钟。
+   * 公开只为单测直接驱动；生产路径只经 `attachInput`（Single Tap 拦下的按键到不了这里，与官方一致：拦截器排在鼓面之前返回 true，见 `attachInput` 注释）。
+   */
+  flashDrum(action: TaikoAction, pressTrackTimeMs: number = this.lastTrackTimeMs): void {
+    const startMs = pressTrackTimeMs
+    for (const quadrant of this.quadrantsToLight(action)) {
+      const from = quadrant.active ? drumFlashAlpha(quadrant.startMs, quadrant.fromAlpha, quadrant.peakAlpha, startMs) : 0
+      quadrant.fromAlpha = from
+      quadrant.peakAlpha = Math.min(from + DRUM_FLASH_ALPHA_STEP, 1)
+      quadrant.startMs = startMs
+      quadrant.active = true
+    }
   }
 
-  private updateDrumFlash(): void {
-    const now = performance.now()
-    this.drumCentre.alpha = now < this.flashUntilWallMs.centre ? 1 : 0.75
-    this.drumRim.alpha = now < this.flashUntilWallMs.rim ? 1 : 0.75
+  /** 官方每个动作只对应一个象限（`RimAction` / `CentreAction` 各属于一个半鼓）。 */
+  private quadrantsToLight(action: TaikoAction): DrumQuadrant[] {
+    return [this.drumQuadrants[action]]
+  }
+
+  /** 每帧按游玩时间推进四个象限（暂停时 `trackTimeMs` 不动 ⇒ 冻结；倍速时 `trackTimeMs` 走得快 ⇒ 墙钟时长按倍率缩）。回退到按下之前就丢弃这次闪光。 */
+  private updateDrumFlash(trackTimeMs: number): void {
+    const now = trackTimeMs
+    for (const quadrant of this.drumQuadrantList) {
+      let alpha = 0
+      if (quadrant.active) {
+        if (now < quadrant.startMs) {
+          quadrant.active = false
+        } else {
+          alpha = drumFlashAlpha(quadrant.startMs, quadrant.fromAlpha, quadrant.peakAlpha, now)
+          if (now - quadrant.startMs >= DRUM_FLASH_DOWN_MS + DRUM_FLASH_UP_MS) quadrant.active = false
+        }
+      }
+      quadrant.flash.alpha = alpha
+      quadrant.flash.visible = alpha > 0
+    }
   }
 }

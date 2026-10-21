@@ -18,8 +18,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { NineSliceGeometry } from 'pixi.js'
 import { HitResult } from '../../scoring/hitResult.ts'
-import { applyImportedSkin, clearImportedSkin } from '../../skin/currentSkin.ts'
-import { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { taikoRollBody } from '../../skin/svg/taikoTextures.ts'
 import {
   createRenderer,
@@ -34,6 +32,7 @@ import {
   pngOfSize,
   readingOf,
   rulesetOf,
+  withImportedSkin,
 } from './taikoRendererTestKit.mts'
 import type { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
 
@@ -71,23 +70,23 @@ for (const { width, height } of SIZES) {
     const hit = snap.objects.find((o) => o.kind === 'hit')!
     const roll = snap.objects.find((o) => o.kind === 'drumroll')!
     const centre = officialLaneCentreY(width, height)
-    const h = officialBarHeight(width, height) * 0.5 // 非 strong 物件高 = barHeight × 0.5
+    const h = officialBarHeight(width, height) * 0.475 // 非 strong 物件高 = barHeight × 官方 `TaikoHitObject.DEFAULT_SIZE` 0.475（18e：原为 0.5）
     assert.ok(near(hit.y, centre), `打击音符 y=${hit.y}，应在轨道中线 ${centre}`)
     assert.ok(near(roll.y, centre), `鼓卷容器 y=${roll.y}，应在轨道中线 ${centre}（修前是 ${centre - h / 2}，低了半个 height）`)
     const body = roll.drumRoll!.body
     assert.ok(near((body.top + body.bottom) / 2, centre), `鼓卷包围盒的竖直中点 ${(body.top + body.bottom) / 2}，应在轨道中线 ${centre}（真实 Pixi 包围盒，不是容器 y 的副本）`)
-    assert.ok(near(body.bottom - body.top, h), `鼓卷高 ${body.bottom - body.top}，应为 barHeight × 0.5 = ${h}`)
+    assert.ok(near(body.bottom - body.top, h), `鼓卷高 ${body.bottom - body.top}，应为 barHeight × 0.475 = ${h}`)
   })
 }
 
-test('18d（D224）：强（strong）鼓卷同样居中，高 = barHeight × 0.5 / 0.65', async (t) => {
+test('18d（D224）：强（strong）鼓卷同样居中，高 = barHeight × 0.475 / 0.65', async (t) => {
   const { readHook } = installBrowserStubs(t)
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
   renderer.render(rulesetOf([drumRollState(S, S + 1000, 0, 0.35, { isStrong: true })]), S)
   const roll = readingOf(readHook(), S)!
   const body = roll.drumRoll!.body
-  const wantH = (187.5 * 0.5) / 0.65 // 官方 `STRONG_SCALE = 1/0.65`（`TaikoStrongableHitObject.cs:20`）
+  const wantH = (187.5 * 0.475) / 0.65 // 官方 `DEFAULT_STRONG_SIZE = DEFAULT_SIZE × STRONG_SCALE` = 0.475 / 0.65f（`TaikoStrongableHitObject.cs:20,25`；18e：原为 0.5 / 0.65）
   assert.ok(near(body.bottom - body.top, wantH), `strong 鼓卷高 ${body.bottom - body.top}，应为 ${wantH}`)
   assert.ok(near((body.top + body.bottom) / 2, 296.25), 'strong 鼓卷中心 y 在轨道中线')
   assert.ok(near(roll.drumRoll!.capRadiusLeft, wantH / 2), `strong 鼓卷的端头半径 ${roll.drumRoll!.capRadiusLeft}，应为半高 ${wantH / 2}`)
@@ -100,7 +99,7 @@ for (const lengthMs of [200, 1000, 4000]) {
     t.after(() => renderer.dispose())
     renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.35)]), S)
     const roll = readingOf(readHook(), S)!.drumRoll!
-    const H = 93.75 // barHeight 187.5 × 0.5
+    const H = 89.0625 // barHeight 187.5 × 0.475（18e：原 93.75 = 187.5 × 0.5）
     const r = H / 2
     const tailX = 240 + lengthMs * officialPxPerMs(1280, 720) // 判定线 + 结束时刻的屏上距离
     assert.equal(roll.style, 'capsule')
@@ -121,7 +120,7 @@ test('18d（D224）：九宫格在 GPU 里真正画的顶点——两端是半�
     const visuals = (renderer as unknown as { drumRollAssigned: Map<number, { capsule: never }> }).drumRollAssigned
     return [...visuals.values()][0]!.capsule
   }
-  const H = 93.75
+  const H = 89.0625 // 18e：原 93.75
   for (const lengthMs of [200, 4000]) {
     renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.35)]), S)
     readHook()
@@ -182,7 +181,7 @@ test('18d（D224）：resize 之后胶囊的端头半径与中线跟着新的 ba
     renderer.resize(width, height)
     renderer.render(ruleset, S)
     const roll = readingOf(readHook(), S)!
-    const r = (officialBarHeight(width, height) * 0.5) / 2
+    const r = (officialBarHeight(width, height) * 0.475) / 2 // 18e：原 0.5
     assert.ok(near(roll.drumRoll!.capRadiusLeft, r), `resize(${width}, ${height}) 后端头半径 ${roll.drumRoll!.capRadiusLeft}，应为 ${r}`)
     assert.ok(near(roll.y, officialLaneCentreY(width, height)), `resize(${width}, ${height}) 后鼓卷 y ${roll.y}`)
   }
@@ -204,9 +203,9 @@ test('18d：SV 不同的鼓卷各自按自己的滚速摆放尾端（慢一半�
     renderer.render(ruleset, start)
     const roll = readingOf(readHook(), start)!.drumRoll!
     const tailX = 240 + 1000 * pxPerMs * speed
-    assert.ok(near(roll.body.right, tailX + 93.75 / 2, 1e-5), `速度 ×${speed} 的鼓卷右缘 ${roll.body.right}，应为 ${tailX + 93.75 / 2}`)
-    assert.ok(near(roll.body.left, 240 - 93.75 / 2), `速度 ×${speed} 的鼓卷左缘 ${roll.body.left}`)
-    assert.ok(near(roll.capRadiusLeft, 93.75 / 2) && near(roll.capRadiusRight, 93.75 / 2), '端头半径与速度无关')
+    assert.ok(near(roll.body.right, tailX + 89.0625 / 2, 1e-5), `速度 ×${speed} 的鼓卷右缘 ${roll.body.right}，应为 ${tailX + 89.0625 / 2}`)
+    assert.ok(near(roll.body.left, 240 - 89.0625 / 2), `速度 ×${speed} 的鼓卷左缘 ${roll.body.left}`)
+    assert.ok(near(roll.capRadiusLeft, 89.0625 / 2) && near(roll.capRadiusRight, 89.0625 / 2), '端头半径与速度无关')
   }
 })
 
@@ -234,12 +233,6 @@ test('18d：鼓卷的亮暗（alpha）语义不变——静息 0.45，按已命�
 // 导入皮肤：legacy 主体 + 尾盖（D226）
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-async function withImportedSkin(onCleanup: (fn: () => void) => void, files: Record<string, Uint8Array>): Promise<void> {
-  const layer = new LegacySkinLayer({ files: new Map(Object.entries(files)), ini: null, comboColours: null })
-  await applyImportedSkin(new Uint8Array(0), layer, '18d-fixture')
-  onCleanup(() => clearImportedSkin())
-}
-
 async function legacyRoll(
   t: Parameters<typeof installBrowserStubs>[0],
   files: Record<string, Uint8Array>,
@@ -255,21 +248,21 @@ async function legacyRoll(
 
 test('18d（D226）：导入皮肤带 taiko-roll-middle——主体拉满 [头心, 尾心]（不加半径），竖直居中，无尾图时没有尾盖（官方 tailCircle 空纹理什么也不画）', async (t) => {
   const { roll } = await legacyRoll(t, { 'taiko-roll-middle.png': pngOfSize(64, 64) }, 1000)
-  const H = 93.75
+  const H = 89.0625 // 18e：原 93.75
   const tailX = 240 + 1000 * officialPxPerMs(1280, 720)
   assert.equal(roll!.style, 'legacy')
   assert.equal(roll!.capRadiusLeft, null)
   assert.ok(near(roll!.body.left, 240), `主体左缘 ${roll!.body.left}，应为头心 240（官方 \`[X, X+L]\`，不向左伸出半个高）`)
   assert.ok(near(roll!.body.right, tailX, 1e-5), `主体右缘 ${roll!.body.right}，应为尾心 ${tailX}`)
   assert.ok(near((roll!.body.top + roll!.body.bottom) / 2, 296.25), `主体竖直中点 ${(roll!.body.top + roll!.body.bottom) / 2}，应在轨道中线 296.25`)
-  assert.ok(near(roll!.body.bottom - roll!.body.top, H), '主体高 = barHeight × 0.5')
+  assert.ok(near(roll!.body.bottom - roll!.body.top, H), '主体高 = barHeight × 0.475')
   assert.equal(roll!.tail, null, '没有 taiko-roll-end：不画尾盖')
 })
 
 test('18d（D226）：导入皮肤带 taiko-roll-end——尾盖左缘接在主体右缘（结束时刻），FillMode.Fit 保持长宽比，高 = 鼓卷高', async (t) => {
-  // 尾盖贴图 40×80（长宽比 0.5）：长卷下 `Fit` 取 `min(L, H·ar)` = H·ar = 46.875 宽，`宽/ar` = 93.75 高。
+  // 尾盖贴图 40×80（长宽比 0.5）：长卷下 `Fit` 取 `min(L, H·ar)` = H·ar = 44.53125 宽，`宽/ar` = 89.0625 高（18e：原 46.875 / 93.75）。
   const { roll } = await legacyRoll(t, { 'taiko-roll-middle.png': pngOfSize(64, 64), 'taiko-roll-end.png': pngOfSize(40, 80) }, 1000)
-  const H = 93.75
+  const H = 89.0625
   const tailX = 240 + 1000 * officialPxPerMs(1280, 720)
   assert.ok(roll!.tail, '应有尾盖')
   assert.ok(near(roll!.tail!.left, tailX, 1e-5), `尾盖左缘 ${roll!.tail!.left}，应接在结束时刻 ${tailX}`)
@@ -283,7 +276,7 @@ test('18d（D226）：短卷（长度 < H·ar）时尾盖被 Fit 收窄到卷长
   // 尾盖贴图 200×100（ar 2）；卷长 100 ms → L = 100 × 0.21 ≈ 21 px < H·ar = 187.5 → 宽 = L，高 = L/2。
   const { roll } = await legacyRoll(t, { 'taiko-roll-middle.png': pngOfSize(64, 64), 'taiko-roll-end.png': pngOfSize(200, 100) }, 100)
   const length = 100 * officialPxPerMs(1280, 720)
-  assert.ok(length < 93.75 * 2, '前提：卷长小于 H·ar')
+  assert.ok(length < 89.0625 * 2, '前提：卷长小于 H·ar')
   assert.ok(near(roll!.tail!.right - roll!.tail!.left, length, 1e-5), `尾盖宽 ${roll!.tail!.right - roll!.tail!.left}，应收窄到卷长 ${length}`)
   assert.ok(near(roll!.tail!.bottom - roll!.tail!.top, length / 2, 1e-5), `尾盖高 ${roll!.tail!.bottom - roll!.tail!.top}，应为 L/ar = ${length / 2}`)
   assert.ok(near((roll!.tail!.top + roll!.tail!.bottom) / 2, 296.25), '尾盖仍竖直居中')

@@ -21,6 +21,7 @@ import assert from 'node:assert/strict'
 import { Container } from 'pixi.js'
 import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
 import type { TaikoHitState, TaikoRuleset } from './TaikoRuleset.ts'
+import { fakeDocument } from './taikoRendererTestKit.mts'
 
 class FakeImage {
   width = 64
@@ -42,19 +43,20 @@ interface TaikoHookReading {
   readonly objects: readonly { readonly time: number; readonly x: number }[]
 }
 
-type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown }
+type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown; document?: unknown }
 
-/** 装三处桩，`t.after` 里还原。 */
+/** 装四处桩（第四处 `document` 见 `taikoRendererTestKit.mts` 的 `fakeDocument`：18e（D250）鼓面的渐变填充要建 canvas 纹理），`t.after` 里还原。 */
 function installBrowserStubs(t: TestContext): { readHook: () => TaikoHookReading } {
   const g = globalThis as StubbedGlobals
-  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window }
-  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g }
+  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, document: g.document }
+  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, document: 'document' in g }
   const fakeWindow: { __owVisibility?: () => TaikoHookReading } = {}
   g.Image = FakeImage
   g.HTMLImageElement = FakeImage
   g.window = fakeWindow
+  g.document = fakeDocument
   t.after(() => {
-    for (const k of ['Image', 'HTMLImageElement', 'window'] as const) {
+    for (const k of ['Image', 'HTMLImageElement', 'window', 'document'] as const) {
       if (had[k]) g[k] = saved[k]
       else delete g[k]
     }
@@ -273,12 +275,14 @@ test('18c：慢物件（SV 0.5）按自己的滚速出场：提前量 = 2×timeR
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 18c（裁定第 3 条）：判定线照官方放在 256 个局部单位（`TaikoPlayfield.cs:32,95,57-58,138`），即 `barHeight × 256/200`，且**只有一个来源**：
-// 判定线图形（`hitTargetLine`）、物件摆放、钩子读数用的是同一个 `layout.hitTargetX`。
+// 判定线图形、物件摆放、钩子读数用的是同一个 `layout.hitTargetX`。
+// 18e（D230）改写——原值：读私有字段 `hitTargetLine`（一根 4 px 宽的通高竖线）的局部包围盒 → 新值：读判定圈容器 `hitTarget` 的局部包围盒。理由：18e 把竖线换成官方 Argon 判定圈
+// （外圈 / 内圈 / 上下短条，整体左右对称于判定线 x，`ArgonHitTarget.cs`），竖线这个字段不再存在；被断言的性质不变——判定线图形的中心 = `hitTargetX`（容差 1e-9 原样保留）。
 // 期望值手算：1280×720 → barHeight 187.5 → 240；1920×1080 → 281.25 → 360；1024×768 → 200 → 256（官方 barHeight 公式见 `layout.test.mts`）。
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 type Bounds = { readonly minX: number; readonly maxX: number }
-const lineBounds = (r: TaikoPlayfieldRenderer): Bounds => (r as unknown as { hitTargetLine: { getLocalBounds(): Bounds } }).hitTargetLine.getLocalBounds()
+const lineBounds = (r: TaikoPlayfieldRenderer): Bounds => (r as unknown as { hitTarget: { getLocalBounds(): Bounds } }).hitTarget.getLocalBounds()
 
 for (const { width, height, want } of [
   { width: 1280, height: 720, want: 240 },
@@ -293,7 +297,10 @@ for (const { width, height, want } of [
     assert.ok(Math.abs(snap.hitTargetX - want) < 1e-9, `hitTargetX=${snap.hitTargetX}，应为手算的 ${want}`)
     const b = lineBounds(renderer)
     assert.ok(Math.abs((b.minX + b.maxX) / 2 - snap.hitTargetX) < 1e-9, `判定线图形中心 ${(b.minX + b.maxX) / 2} 应等于 hitTargetX ${snap.hitTargetX}`)
-    assert.equal(b.maxX - b.minX, 4, '判定线宽 4 px 不变')
+    // 18e（D230）改写——原值 `b.maxX − b.minX = 4`（旧竖线宽 4 px）→ 新值 = 判定圈外圈直径 = barHeight × 0.475（官方 `TaikoHitObject.DEFAULT_SIZE`，`ArgonHitTarget.cs:45`；
+    // 容器的包围盒宽由外圈撑开，两条 4 单位宽的短条更窄）。1280×720 / 1920×1080 / 1024×768 的 barHeight 都是 画布高 × 200/768。
+    const bar = (height * 200) / 768
+    assert.ok(Math.abs(b.maxX - b.minX - bar * 0.475) < 1e-9, `判定圈宽 ${b.maxX - b.minX}，应为外圈直径 barHeight ${bar} × 0.475 = ${bar * 0.475}（旧竖线是 4）`)
   })
 }
 

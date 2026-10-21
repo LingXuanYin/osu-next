@@ -17,6 +17,8 @@
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { Container } from 'pixi.js'
+import { applyImportedSkin, clearImportedSkin } from '../../skin/currentSkin.ts'
+import { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
 import type { TaikoDrumRollState, TaikoHitState, TaikoRuleset, TaikoSwellState } from './TaikoRuleset.ts'
 import type { VisibilitySnapshot } from '../shared/visibilityHook.ts'
@@ -70,7 +72,12 @@ class FakeImage {
   }
 }
 
-type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown; indexedDB?: unknown }
+type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown; indexedDB?: unknown; document?: unknown }
+
+/** 18e（D250）：鼓面的亮色圆盘用 Pixi 的 `FillGradient`，`Graphics.fill(gradient)` 当场建一张 canvas 纹理（`FillGradient.buildLinearGradient`），Node 里没有 `document`。
+ *  只给到「建得出来」的最小桩：`createElement('canvas')` 返回带宽高与 2d 上下文桩的对象。渲染从不发生，纹理内容无意义。 */
+const canvasContextStub = new Proxy({}, { get: (_t, prop) => (prop === 'createLinearGradient' || prop === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => undefined), set: () => true })
+export const fakeDocument = { createElement: () => ({ width: 1, height: 1, getContext: () => canvasContextStub }) }
 
 /** 一调就失败的 IndexedDB：`open()` 返回的请求在下一个微任务触发 `onerror`，`idb-keyval` 的 `promisifyRequest` 据此 reject，调用方的 `.catch` 吞掉
  *  （与真实浏览器里「隐私模式 / 配额满」的失败形状一致）。 */
@@ -85,18 +92,20 @@ const failingIndexedDb = {
 /** 装三处桩，`t.after` 里还原。 */
 export function installBrowserStubs(t: TestContext): { readHook: () => TaikoHook; onCleanup: (fn: () => void) => void } {
   const g = globalThis as StubbedGlobals
-  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, indexedDB: g.indexedDB }
-  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, indexedDB: 'indexedDB' in g }
-  const fakeWindow: { __owVisibility?: () => TaikoHook } = {}
+  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, indexedDB: g.indexedDB, document: g.document }
+  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, indexedDB: 'indexedDB' in g, document: 'document' in g }
+  // `window` 是真的 `EventTarget`：18e（D250）的单测要经 `attachInput` 派发真实的键盘 / 指针事件（见 `TaikoPlayfieldRenderer.drum.test.mts`）。
+  const fakeWindow = new EventTarget() as EventTarget & { __owVisibility?: () => TaikoHook }
   g.Image = FakeImage
   g.HTMLImageElement = FakeImage
   g.window = fakeWindow
   g.indexedDB = failingIndexedDb
+  g.document = fakeDocument
   // `onCleanup` 登记的清理在桩还装着时先跑（`clearImportedSkin` 要用 `indexedDB` 桩），再还原全局。
   const cleanups: (() => void)[] = []
   t.after(() => {
     for (const fn of cleanups.reverse()) fn()
-    for (const k of ['Image', 'HTMLImageElement', 'window', 'indexedDB'] as const) {
+    for (const k of ['Image', 'HTMLImageElement', 'window', 'indexedDB', 'document'] as const) {
       if (had[k]) g[k] = saved[k]
       else delete g[k]
     }
@@ -115,6 +124,13 @@ export function installBrowserStubs(t: TestContext): { readHook: () => TaikoHook
 
 export async function createRenderer(width: number, height: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {
   return TaikoPlayfieldRenderer.create(new Container(), width, height, options)
+}
+
+/** 把一组「文件名 → 字节」当导入皮肤装上（`installBrowserStubs` 返回的 `onCleanup` 登记清理，桩还装着时先 `clearImportedSkin`）。必须在 `createRenderer` 之前调：渲染器构造时就定下走哪条皮肤路径。 */
+export async function withImportedSkin(onCleanup: (fn: () => void) => void, files: Record<string, Uint8Array>, name = 'taiko-fixture'): Promise<void> {
+  const layer = new LegacySkinLayer({ files: new Map(Object.entries(files)), ini: null, comboColours: null })
+  await applyImportedSkin(new Uint8Array(0), layer, name)
+  onCleanup(() => clearImportedSkin())
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
