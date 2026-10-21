@@ -1,6 +1,6 @@
 # 05f：主菜单按钮的底色与 logo 的阴影照官方（追加票）
 
-**阻塞**：05d（同改 `MainMenuButton.svelte`，`MainMenu.svelte` 也在 05d 的工作树改动里）。与 05e 同改 `MenuLogo.svelte`，两张票谁先开工，另一张等它入库。**性质**：观感 parity。**起因**：46 号票 B 段渲染态扫描的两条真阳性（`ai-color-palette`、`dark-glow`，[报告](../lane-reports-2026-10-01/46-impeccable/B-seg2-report.md)），DEBTS **D237**。
+**阻塞**：~~05d~~（同改 `MainMenuButton.svelte`；✅ 2026-10-21 已关。05d 只改了 `.mm-button.is-expanded` 的过渡与标签的延迟，底色规则没动，现在在 `MainMenuButton.svelte:99-107`）。与 05e 同改 `MenuLogo.svelte`，两张票谁先开工，另一张等它入库。**性质**：观感 parity。**起因**：46 号票 B 段渲染态扫描的两条真阳性（`ai-color-palette`、`dark-glow`，[报告](../lane-reports-2026-10-01/46-impeccable/B-seg2-report.md)），DEBTS **D237**。
 
 ## 现象
 
