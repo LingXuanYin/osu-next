@@ -173,12 +173,21 @@
   }
 </script>
 
+<!-- 46a：live region **常驻挂载**，内容后到（WCAG 4.1.3 Status Messages；46 号票审计 P2「`aria-live` 区域是条件挂载的」）。
+     原来 `aria-live="polite"` 就写在 `{#if visible}` 里面那个托盘容器上：用户在工具栏收起、再展开托盘时，区域与卡片同时新建，多数读屏不会播报
+     「区域创建时已有的内容」。现在 live region 是外面这一层，只要本组件挂着它就在；`visible` 只控制里面的托盘（卡片）出不出现。
+     `data-testid="notification-tray"` 仍在托盘上，收起时整块摘掉（`38b-toast-parity.spec.ts` 的 `toHaveCount(0)` 断言不变）。
+     这一层必须是 `position: fixed`（见样式）：`#app` 是 `display: grid`，一个在流内的零高度 div 会成为额外的隐式网格行，把主屏内容挤偏。
+     已知剩余缺口（不在本文件内）：游玩中 `App.svelte` 整个卸载本组件（官方 `FlushAllToasts` 的等价物），离开游玩后重新挂载时区域与已排队的通知同时出现。 -->
+<div class="notification-live" aria-live="polite" data-testid="notification-live-region">
 {#if visible}
-  <div class="notification-tray" class:toolbar-hidden={toolbarHidden} data-testid="notification-tray" aria-live="polite">
+  <div class="notification-tray" class:toolbar-hidden={toolbarHidden} data-testid="notification-tray">
     {#each items as item (item.id)}
       {@const ongoing = isOngoingProgress(item)}
       <!-- 卡片整体可点（官方 `Notification.OnClick`）：`role="group"` 是它作为「通知」的语义，点击与键盘是
-           附加的快捷关闭；进行中的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。 -->
+           附加的快捷关闭；进行中的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。
+           46a：错误卡改用 `role="alert"`（隐含 assertive + atomic）——「导入失败」这类消息要立刻、完整地念出来，不能排在 polite 队尾（WCAG 4.1.3）。
+           `aria-label` 保留；点击/键盘行为不变。 -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
       <div
         class="notification-item"
@@ -186,7 +195,7 @@
         class:is-progress={item.kind === 'progress'}
         class:is-info={item.kind === 'info'}
         class:is-actionable={!ongoing}
-        role="group"
+        role={item.kind === 'error' ? 'alert' : 'group'}
         aria-label={item.kind === 'error' ? '错误通知' : item.kind === 'progress' ? '进度通知' : '提示通知'}
         tabindex={ongoing ? undefined : 0}
         data-testid="notification-item"
@@ -220,8 +229,22 @@
     {/each}
   </div>
 {/if}
+</div>
 
 <style>
+  /* 46a：常驻的 live region 外壳。零尺寸、固定定位——不占版面、不进 `#app` 的网格流；`z-index` 必须与托盘原来的 60 相同：
+   * `position: fixed` 自己就是一个层叠上下文，里面托盘的 `z-index` 只在它内部比较，外层不写的话托盘会掉到工具栏（50）与设置浮层（40）之下。
+   * `pointer-events: none`：外壳从不接收输入（托盘与卡片各自管自己的 `pointer-events`）。 */
+  .notification-live {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    z-index: 60;
+    pointer-events: none;
+  }
+
   .notification-tray {
     position: fixed;
     /* 第三修复轮：官方几何——`Anchor`/`Origin` 都是 `TopRight`，紧贴工具栏底边、贴视口右边缘，
@@ -279,8 +302,10 @@
     cursor: pointer;
   }
 
+  /* 46a：环色改读全站令牌 `--focus-ring`（原 `--text-secondary`，是灰；全站现在是一种焦点颜色，见 `app.css`「键盘焦点环」）。
+   * 这里仍保留自己的一条（而不是只靠全局默认）：卡片是 `pointer-events: auto` 的浮层，规则就近放着方便读；值与全局默认一致，不会出现双环。 */
   .notification-item:focus-visible {
-    outline: 2px solid var(--text-secondary);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 

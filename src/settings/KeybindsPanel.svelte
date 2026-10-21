@@ -207,9 +207,49 @@
     writeOverride(conflict.action, next.get(conflict.action)!)
     writeOverride(actionId, next.get(actionId)!)
   }
+
+  // 46a：冲突对话框的焦点管理（WCAG 2.4.3 Focus Order / 4.1.2；46 号票审计 P2「`KeybindsPanel.svelte:265-278` 的冲突对话框无 `role`、无 Esc、无焦点」）。
+  // 做法对齐同仓 `ConfirmDialog.svelte`：`role="alertdialog"` + `aria-modal`、容器吞掉键盘事件、Esc = 取消。三件事：
+  //   · 初始焦点落在「保留原绑定」——非破坏性的那一颗（`ConfirmDialog` 的初始焦点也在取消键，理由相同：不让一次误按的 Enter 改掉已有绑定）；
+  //   · Tab 只在对话框内的两颗按钮之间转（背后是被遮住的改键面板，焦点跑进去用户看不见）；
+  //   · 关闭后把焦点还给打开它之前持有焦点的那个槽位按钮；它若已不在文档里（切了标签页），退到面板里第一个槽位按钮。
+  // 用 Svelte action 而不是 `$effect` + `bind:this`：action 在元素连同子节点挂上之后才跑，不依赖 `bind:this` 的赋值时机。
+  let panelEl: HTMLElement | undefined = $state()
+
+  function conflictDialogFocus(node: HTMLElement): { destroy(): void } {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    node.querySelector<HTMLElement>('[data-testid="keybinds-conflict-keep"]')?.focus()
+    return {
+      destroy(): void {
+        const target = opener?.isConnected ? opener : (panelEl?.querySelector<HTMLElement>('[data-testid="keybinds-slot"]') ?? null)
+        target?.focus()
+      },
+    }
+  }
+
+  function onConflictKeydown(e: KeyboardEvent): void {
+    e.stopPropagation()
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      resolveConflictKeep()
+      return
+    }
+    if (e.key !== 'Tab') return
+    const buttons = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('button')]
+    const first = buttons[0]
+    const last = buttons[buttons.length - 1]
+    if (!first || !last) return
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
 </script>
 
-<div class="keybinds-panel" data-testid="keybinds-panel">
+<div class="keybinds-panel" data-testid="keybinds-panel" bind:this={panelEl}>
   <div class="tabs">
     <button type="button" class:active={tab === 'ruleset'} onclick={() => (tab = 'ruleset')} data-testid="keybinds-tab-ruleset">游玩动作</button>
     <button type="button" class:active={tab === 'global'} onclick={() => (tab = 'global')} data-testid="keybinds-tab-global">全局快捷键</button>
@@ -217,14 +257,15 @@
 
   {#if tab === 'ruleset'}
     <div class="scope-select">
-      <select bind:value={ruleset} data-testid="keybinds-ruleset-select">
+      <!-- 46a：三个 `<select>` 补 `aria-label`（WCAG 4.1.2 / 3.3.2）。读屏此前只念选项文字「osu!」「5K」，分不出它们是规则集、键数还是分类；不加可见文字、不改版式。 -->
+      <select bind:value={ruleset} aria-label="规则集" data-testid="keybinds-ruleset-select">
         <option value="osu">osu!</option>
         <option value="taiko">taiko</option>
         <option value="catch">catch</option>
         <option value="mania">mania</option>
       </select>
       {#if ruleset === 'mania'}
-        <select bind:value={maniaVariant} data-testid="keybinds-mania-variant-select">
+        <select bind:value={maniaVariant} aria-label="mania 键数" data-testid="keybinds-mania-variant-select">
           {#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
             <option value={n}>{n}K</option>
           {/each}
@@ -233,7 +274,7 @@
     </div>
   {:else}
     <div class="scope-select">
-      <select bind:value={globalCategory} data-testid="keybinds-global-category-select">
+      <select bind:value={globalCategory} aria-label="全局快捷键分类" data-testid="keybinds-global-category-select">
         {#each GLOBAL_CATEGORIES as category (category)}
           <option value={category}>{category}</option>
         {/each}
@@ -271,8 +312,20 @@
 
   {#if conflictDialog}
     <div class="conflict-dialog-backdrop" data-testid="keybinds-conflict-dialog">
-      <div class="conflict-dialog">
-        <p>
+      <!-- 46a：`role="alertdialog"` + `aria-modal` + 名称/描述（此前是两层无语义的 `div`，读屏不会把它当对话框）；
+           键盘处理与初始焦点/归还见 script 里的 `conflictDialogFocus` / `onConflictKeydown`。`tabindex="-1"` 同 `ConfirmDialog.svelte`：容器本身可被程序聚焦，不进 Tab 序。
+           名称用 `aria-label` 而不是加一个可见标题：不改版式。 -->
+      <div
+        class="conflict-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="按键冲突"
+        aria-describedby="keybinds-conflict-desc"
+        tabindex="-1"
+        use:conflictDialogFocus
+        onkeydown={onConflictKeydown}
+      >
+        <p id="keybinds-conflict-desc">
           {formatSlot(conflictDialog.newSlot)} 已经绑定给「{conflictDialog.conflict.action}」的第 {conflictDialog.conflict.slotIndex + 1} 槽。
         </p>
         <div class="conflict-actions">
@@ -307,9 +360,12 @@
     cursor: pointer;
   }
 
+  /* 46a：选中的标签页。原值 `background: var(--accent)`（#9a5ae2）压 `--text-primary`（#f3f2f7）只有 3.82:1，低于正文线 4.5:1
+   * （WCAG 1.4.3；46 号票 B 段渲染态扫描读到 3.8:1）。新值 `--accent-strong`（#6d1dc9）底：手算 7.06:1。
+   * 描边仍取 `--accent`，所以选中态的「紫」身份不变，只是底更深；这是填充，不是文字，所以不用 `--accent-text`。 */
   .tabs button.active {
-    background: var(--accent, #ff6fa5);
-    border-color: var(--accent, #ff6fa5);
+    background: var(--accent-strong);
+    border-color: var(--accent);
   }
 
   .scope-select {
@@ -317,11 +373,12 @@
     gap: 0.5rem;
   }
 
+  /* 46a：`--danger-surface` / `--danger-text` 现在有定义了（`app.css`）；删掉原来唯一生效的回退字面量 `#4a1d1d` / `#ffb3b3`。 */
   .error {
     padding: 0.5rem 0.75rem;
     border-radius: var(--radius-sm, 0.25rem);
-    background: var(--danger-surface, #4a1d1d);
-    color: var(--danger-text, #ffb3b3);
+    background: var(--danger-surface);
+    color: var(--danger-text);
   }
 
   .action-list {
@@ -368,9 +425,12 @@
     font-size: 0.8rem;
   }
 
+  /* 46a：捕获态的文字。原值 `color: var(--accent)`（#9a5ae2）压 `--surface-3`（#26252c）只有 3.57:1（0.8rem，需 4.5:1；WCAG 1.4.3）。
+   * 新值 `--accent-text`（#c497f7，手算 6.59:1）。描边保留 `--accent`：那是非文字，3:1 已够（对 surface-3 为 3.57:1）。
+   * 玩家要读清楚「现在在等哪个键」，正是这个状态。 */
   .slot.capturing {
     border-color: var(--accent, #ff6fa5);
-    color: var(--accent, #ff6fa5);
+    color: var(--accent-text);
   }
 
   .reset {
@@ -401,6 +461,11 @@
     min-width: 260px;
     border-radius: var(--radius-lg, 1rem);
     background: var(--surface-2, #1a1a1f);
+  }
+
+  /* 46a：容器只是 `tabindex="-1"` 的焦点后备（`conflictDialogFocus` 把焦点放在「保留原绑定」上），不是控件，不画全局焦点环。 */
+  .conflict-dialog:focus-visible {
+    outline: none;
   }
 
   .conflict-actions {

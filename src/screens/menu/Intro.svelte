@@ -96,6 +96,10 @@
     z-index: 100;
     display: grid;
     place-items: center;
+    /* 46a：黑底是**固定值，不进令牌**。开场过渡屏在主题屏之前，没有 `[data-theme]` 可换相；
+     * 官方开场把背景屏染成黑色（`IntroScreen.cs:95-97` `Colour = Color4.Black`、`:242` `FadeColour(Color4.Black, 100)`）
+     * ——它属于「无主题可换」的固定值，与 `Gameplay.svelte` 的播放区黑底同一类。
+     * 同段其余颜色已经挂在 `--accent-h` 上（随品牌色走）。 */
     background: #000;
     overflow: hidden;
   }
@@ -138,6 +142,8 @@
     font-weight: var(--font-weight-light, 300);
     font-size: 2.5rem;
     letter-spacing: 0.2em;
+    /* 46a：同上，黑底上的白字属于「无主题可换」的固定值（官方开场欢迎语是默认白色的 `OsuSpriteText`，
+     * `IntroTriangles.cs:138`），不进令牌；0.92 是在纯白上压一点、留出与故障层的层次。 */
     color: hsl(0 0% 100% / 0.92);
     margin: 0;
   }

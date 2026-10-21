@@ -54,9 +54,11 @@ const TEXT_SECONDARY = colourToken('text-secondary')
 const TEXT_MUTED = colourToken('text-muted')
 const ACCENT = colourToken('accent')
 
-// 悬停层的颜色在 CSS 里是 `var(--surface-hover, rgba(255, 255, 255, 0.06))`；app.css 没有定义 `--surface-hover`，所以走回退值。
-assert.ok(!/^\s*--surface-hover:/m.test(css), '`--surface-hover` 现在有定义了：这条测试的悬停层要读它，不能再写死回退值')
-const HOVER_LAYER = { rgb: [1, 1, 1] as Rgb, alpha: 0.06 }
+// 悬停层的颜色在 CSS 里是 `var(--surface-hover)`；46a 起 app.css 定义了它（此前没有定义、CSS 走回退字面量 `rgba(255, 255, 255, 0.06)`，本测试当时断言「没有定义」来提醒：
+// 一旦有了定义，悬停层要读令牌、不能再写死）。这里照做：从 app.css 读 `--surface-hover`，要求它是「白 + alpha」的写法，再取出 alpha。
+const HOVER_TOKEN = /^hsl\(\s*0\s+0%\s+100%\s*\/\s*([\d.]+)\s*\)$/.exec(token('surface-hover'))
+assert.ok(HOVER_TOKEN, `\`--surface-hover\` 不再是「hsl(0 0% 100% / alpha)」写法：${token('surface-hover')}。这条测试按「白色叠层」模型合成，换了写法要同步改合成函数`)
+const HOVER_LAYER = { rgb: [1, 1, 1] as Rgb, alpha: Number(HOVER_TOKEN[1]) }
 const GRADIENT_ALPHA = 0.25 // `color-mix(in srgb-linear, 星级色 25%, transparent)`
 const ACTIVE_TINT_ALPHA = 0.16 // `color-mix(in srgb, var(--accent) 16%, transparent)`
 

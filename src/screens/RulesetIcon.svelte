@@ -1,7 +1,18 @@
+<script lang="ts" module>
+  import type { RulesetId } from '../beatmap/types.ts'
+
+  /** 46a：四个模式给人读的名字（读屏用；图标本身 `aria-hidden`，只是装饰）。与改键面板 `KeybindsPanel.svelte` 的规则集下拉选项同一套写法。 */
+  export const RULESET_LABEL: Readonly<Record<RulesetId, string>> = {
+    osu: 'osu!',
+    taiko: 'taiko',
+    catch: 'catch',
+    mania: 'mania',
+  }
+</script>
+
 <script lang="ts">
   // 43o：四个 ruleset 的小图标（难度面板的 9 / 12 单位图标、色块条每段开头的 14 单位图标）。自绘的无彩色形状，颜色继承 `currentColor`
   // （难度面板里给星级文字色，`PanelBeatmap.cs:280-283`）。官方图标来自 `ppy.osu.Game.Resources` 的字体/贴图，不抄。
-  import type { RulesetId } from '../beatmap/types.ts'
 
   let { mode }: { mode: RulesetId } = $props()
 </script>

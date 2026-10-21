@@ -128,6 +128,42 @@
     return `0.00ms`
   }
 
+  // 46a：两张统计图的读屏摘要（WCAG 1.1.1 Non-text Content；46 号票审计 P2「结果页的统计图没有文本替代」）。
+  // 柱高与格子明度是这两张图唯一的信息载体，读屏此前只会播报一串没有语义的 `<span>`。摘要写在容器的 `aria-label` 上（容器 `role="img"`，
+  // 里面的柱子/格子对读屏是装饰）。**数值不另算一份**：直方图用每根柱子自己的 `data-count`（柱高就是它）和页面上已有的 UR / 平均偏差读数，
+  // 热力图用每个格子的 `data-count`——都是页面上已经存在的数据副本，e2e 逐一核对过摘要里的总数等于这些副本之和。
+  const histogramLabel = $derived.by((): string => {
+    const total = histogramBins.reduce((sum, bin) => sum + bin.total, 0)
+    const early = histogramBins.slice(0, HISTOGRAM_CENTRE_BIN_INDEX).reduce((sum, bin) => sum + bin.total, 0)
+    const late = histogramBins.slice(HISTOGRAM_CENTRE_BIN_INDEX + 1).reduce((sum, bin) => sum + bin.total, 0)
+    const pct = (n: number): number => Math.round((n / total) * 100)
+    const parts = [`共 ${total} 次命中`, `提前 ${pct(early)}%、落后 ${pct(late)}%`]
+    if (unstableRate !== null) parts.push(`UR ${unstableRate.toFixed(2)}`)
+    if (averageError !== null) parts.push(`平均偏差 ${formatOffset(averageError)}`)
+    return `判定分布：${parts.join('，')}`
+  })
+
+  const heatmapLabel = $derived.by((): string => {
+    let total = 0
+    let inZone = 0
+    let peak: HeatmapCellView | null = null
+    for (const cell of heatmapCells) {
+      total += cell.count
+      if (cell.isHitZone) inZone += cell.count
+      if (peak === null || cell.count > peak.count) peak = cell
+    }
+    if (peak === null || total === 0) return '命中位置热力图：没有可统计的圆圈命中'
+    // 方向按屏幕上看到的格子（行向下增、列向右增）说，不引官方的 Overshoot / Undershoot 斜轴：本页没有画那两个标注。
+    const mid = (HEATMAP_GRID_SIZE - 1) / 2
+    const dRow = peak.row - mid
+    const dCol = peak.col - mid
+    const where =
+      Math.abs(dRow) <= 1 && Math.abs(dCol) <= 1
+        ? '位于正中'
+        : `偏${dRow < -1 ? '上' : dRow > 1 ? '下' : ''}${dCol < -1 ? '左' : dCol > 1 ? '右' : ''}`
+    return `命中位置热力图：共 ${total} 次圆圈命中，${Math.round((inZone / total) * 100)}% 落在命中区内，最密集处${where}`
+  })
+
   // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。
   // **核实方证伪 #7 修复**：节拍源现在是 `controlPoints` prop（"刚打完的这份谱面"，见其头注释），
   // 不是点唱机当前在播的曲目——之前 `App.svelte` 从未传过这个 prop，本文件读 `jukebox`，导致
@@ -212,7 +248,7 @@
     <section class="panel" data-testid="results-timing-stats">
       <h2>判定分布</h2>
       {#if histogramMax > 0}
-        <div class="histogram" data-testid="results-histogram">
+        <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
           {#each histogramBins as bin, i (i)}
             <span
               class="histogram-bar"
@@ -244,6 +280,8 @@
       {#if heatmapMax > 0}
         <div
           class="heatmap"
+          role="img"
+          aria-label={heatmapLabel}
           data-testid="results-heatmap"
           style:grid-template-columns={`repeat(${HEATMAP_GRID_SIZE}, 1fr)`}
         >
@@ -505,11 +543,13 @@
 
   .heatmap-cell {
     aspect-ratio: 1;
-    background: #66ccaa;
+    /* 46a：两色进令牌（`app.css` 的「统计图色」段）。原值 #66ccaa 绿 / #ff6666 红只靠红绿区分，红绿色盲看不出（WCAG 1.4.1）；
+     * 换成蓝—橙这条轴，红绿色盲模拟下两色仍分得开（ΔE 86.5 / 101.0，原值 23.1 / 32.3）。 */
+    background: var(--heatmap-hit);
   }
 
   .heatmap-cell:not(.heatmap-cell-hit-zone) {
-    background: #ff6666;
+    background: var(--heatmap-miss);
   }
 
   .empty-note {
