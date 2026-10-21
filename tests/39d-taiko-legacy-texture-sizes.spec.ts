@@ -10,6 +10,15 @@
 // import 复用。`DON_TINT=0xe0334d` 是渲染器自己的固定染色常量（`TaikoPlayfieldRenderer.ts:84`），
 // 与皮肤配置无关，未导出，这里按字面值抄一份（不是"合理推断"，是抄同一个源码常量）。
 
+// 18e（D230）改动——所有「原值 → 新值 + 理由」（判定的性质一个都不放宽：容差、通道领先判据、阈值原样保留）：
+//   1. 打击音符 / 强音符边长系数 `barHeight * 0.5` → `barHeight * 0.475`（强音符 `0.5 * STRONG_SCALE` → `0.475 * STRONG_SCALE`）。
+//      理由：官方 `TaikoHitObject.DEFAULT_SIZE = 0.475f`（`TaikoHitObject.cs:17`），`DrawableHit.cs:79` 取它作边长比例；本仓此前写 0.5，大约大 5%（D230）。
+//      导入皮肤的每层缩放 `DrawHeight / 128` 以边长为基准（`LegacyCirclePiece.cs:106-107`），所以所有期望直径随之变；基准 128、上限 160 的规则本身没有改。
+//   2. 大音符（swell）图标直径 `barHeight*0.42*1.1` → `barHeight*0.475/2*1.1`，理由见该用例处的注释。
+//   3. 鼓卷 rollbody 用例不变：它扫的是横向游程（只看左缘与两级结构），不依赖高度。
+//   4. 容差 `tolerancePx = 4` 原样保留。注意：4 px 比 0.5 → 0.475 在 100 px 贴图上造成的偏移（约 3.6 px）还大，所以这几条用例本身分不出 0.5 与 0.475；
+//      分辨它们的是 `tests/18e-taiko-object-size.spec.ts`（钩子读真实包围盒、容差 0.5 px）。
+
 import { test, expect, type Page } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 
@@ -96,7 +105,7 @@ test('taiko 鼓点：非标准尺寸贴图按自身显示尺寸参与计算（�
   writeVisualPng('taiko-nonstandard', png)
   const decoded = decodePng(png)
 
-  const diameter = layout.barHeight * 0.5 // isStrong=false（夹具 hitSound=0，没有 finish 音效）
+  const diameter = layout.barHeight * 0.475 // isStrong=false（夹具 hitSound=0，没有 finish 音效）
   const expectedDrumDiameter = NATIVE_SIZE * (diameter / 128)
 
   const expectedRgb = multiplyTint([255, 255, 255], DON_TINT)
@@ -146,7 +155,7 @@ test('taiko 鼓点：超过 160 上限的导入贴图是裁切显示（官方 Wi
   writeVisualPng('taiko-crop', png)
   const decoded = decodePng(png)
 
-  const diameter = layout.barHeight * 0.5
+  const diameter = layout.barHeight * 0.475
   const CAP = 160
   const expectedDrumDiameter = CAP * (diameter / 128)
 
@@ -216,7 +225,7 @@ test('taiko 鼓点 overlay：第二层贴图独立于底色显示尺寸、不吃
   writeVisualPng('taiko-overlay', png)
   const decoded = decodePng(png)
 
-  const diameter = layout.barHeight * 0.5 // 夹具 hitSound=0，非 strong
+  const diameter = layout.barHeight * 0.475 // 夹具 hitSound=0，非 strong
   const expectedBaseDiameter = BASE_NATIVE * (diameter / 128)
   const expectedOverlayDiameter = OVERLAY_NATIVE * (diameter / 128)
 
@@ -287,7 +296,7 @@ test('taiko 大鼓：taiko-big 贴图存在时优先使用它自己的显示尺�
   writeVisualPng('taiko-big-found', png)
   const decoded = decodePng(png)
 
-  const diameter = layout.barHeight * 0.5 * STRONG_SCALE
+  const diameter = layout.barHeight * 0.475 * STRONG_SCALE
   const expectedDiameter = BIG_NATIVE * (diameter / 128)
 
   const expectedRgb = multiplyTint([255, 255, 255], DON_TINT)
@@ -337,7 +346,7 @@ test('taiko 大鼓：taiko-big 贴图缺失时回落到普通尺寸贴图（自�
   writeVisualPng('taiko-big-fallback', png)
   const decoded = decodePng(png)
 
-  const diameter = layout.barHeight * 0.5 * STRONG_SCALE
+  const diameter = layout.barHeight * 0.475 * STRONG_SCALE
   const expectedDiameter = NORMAL_NATIVE * (diameter / 128)
 
   const expectedRgb = multiplyTint([255, 255, 255], DON_TINT)
@@ -388,7 +397,7 @@ test('taiko 鼓点：非正方形贴图按自己的宽/高各自缩放（不再�
   writeVisualPng('taiko-nonsquare', png)
   const decoded = decodePng(png)
 
-  const diameter = layout.barHeight * 0.5 // 夹具 hitSound=0，非 strong
+  const diameter = layout.barHeight * 0.475 // 夹具 hitSound=0，非 strong
   const scaleFactor = diameter / 128
   const expectedWidth = NATIVE_W * scaleFactor
   const expectedHeight = NATIVE_H * scaleFactor
@@ -452,7 +461,7 @@ test('taiko 鼓点 overlay：只提供带帧号的 taikohitcircleoverlay-0（无
   writeVisualPng('taiko-overlay-frame0', png)
   const decoded = decodePng(png)
 
-  const diameter = layout.barHeight * 0.5
+  const diameter = layout.barHeight * 0.475
   const expectedOverlayDiameter = OVERLAY_NATIVE * (diameter / 128)
 
   const isOverlayColour = (p: [number, number, number, number]) =>
@@ -516,7 +525,7 @@ test('taiko 大鼓 overlay：只提供带帧号的 taikobigcircleoverlay-0（无
   writeVisualPng('taiko-big-overlay-frame0', png)
   const decoded = decodePng(png)
 
-  const diameter = layout.barHeight * 0.5 * STRONG_SCALE
+  const diameter = layout.barHeight * 0.475 * STRONG_SCALE
   const expectedOverlayDiameter = OVERLAY_NATIVE * (diameter / 128)
 
   const isOverlayColour = (p: [number, number, number, number]) =>
@@ -552,7 +561,7 @@ test('taiko 大鼓 overlay：只提供带帧号的 taikobigcircleoverlay-0（无
 //
 // 渲染路径（已按工作树逐行核实，不是凭官方源码推断）：
 //  - 鼓连打 `renderDrumRoll`（`TaikoPlayfieldRenderer.ts:587-610`）：`body.width = max(2, endX-startX)`、
-//    `body.height = barHeight*0.5` 都是**纯几何**——裁切只改"贴图哪一段被显示"，不改盒子尺寸；
+//    `body.height = barHeight*0.475`（18e：原 0.5）都是**纯几何**——裁切只改"贴图哪一段被显示"，不改盒子尺寸；
 //    `body.anchor.set(0,0.5)`（`:679`）左对齐。`body.tint = 0xffb84d`（`:679` 固定字面常量）。
 //    未判定且没打过 tick ⇒ `ratio=0` ⇒ `body.alpha = 0.45`（`:608`）——采样像素是
 //    `0.45*贴图×tint + 0.55*其下`，其下是深色轨道条（`this.bar` `0x14141c` alpha 0.92，`:496`）。
@@ -663,9 +672,12 @@ test('taiko 大音符 swell：官方无裁切上限（Infinity），超 160 上�
   writeVisualPng('taiko-swell-nocrop', png)
   const decoded = decodePng(png)
 
-  // icon 显示直径 = radius*1.1 = barHeight*0.42*1.1；居中于 (hitTargetX, barTop+barH/2)（`:626-627,637`）。
+  // icon 显示直径 = radius*1.1，radius = barHeight*0.475/2；居中于 (hitTargetX, barTop+barH/2)。
+  // 18e（D230）改写——原值 `barHeight*0.42*1.1` → 新值 `barHeight*0.475/2*1.1`。理由：官方摇铃本体的边长是 `TaikoHitObject.DEFAULT_SIZE = 0.475` 乘 playfield 高
+  // （`DrawableSwell.cs:67`，`DefaultSwell` 的 `bodyContainer` 铺满它），环取这个圆的半径；0.42 是本仓此前随手写的值，没有官方出处（直径 0.84，比官方本体大 77%）。
+  // 本用例判的性质不变：不裁切的整图贴图（内芯在中心、外环在 0.45 倍直径处），只是图标显示尺寸换成新值。
   // container.alpha=1（未判定），icon.tint=0xffe066 固定。
-  const iconDiameter = layout.barHeight * 0.42 * 1.1
+  const iconDiameter = ((layout.barHeight * 0.475) / 2) * 1.1
   const centreX = Math.round(box.left + layout.hitTargetX)
   const centreY = Math.round(box.top + layout.barTop + layout.barHeight / 2)
 

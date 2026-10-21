@@ -271,7 +271,9 @@ test('18d（D224）：鼓卷中心 y = 轨道中线（与打击音符同一中�
   const centreY = officialLaneCentreY(stage.width, stage.height)
   const hitTargetX = officialHitTargetX(stage.width, stage.height)
   const pxPerMs = officialPxPerMs(stage.width, stage.height)
-  const H = barHeight * 0.5 // 非 strong 物件高
+  // 18e（D230）改写——原值 `barHeight * 0.5` → 新值 `barHeight * 0.475`。理由：官方 `TaikoHitObject.DEFAULT_SIZE = 0.475f`（`TaikoHitObject.cs:17`）、鼓卷高 `DrawableDrumRoll.cs:91`；
+  // 18d 当时按本仓的 0.5 写，D230 登记了这个偏差。本用例判的性质不变（中线、端头半径 = 半高、胶囊两端位置、半圆形状）：容差 0.5 / 2 px 与颜色判据原样保留。
+  const H = barHeight * 0.475 // 非 strong 物件高
   const r = H / 2
   const endTimes = await readEndTimes(page)
   const rec: Record<string, unknown> = { stage, barHeight, centreY, hitTargetX, H, r }
@@ -489,7 +491,7 @@ test('18d（D226）：导入皮肤带 taiko-roll-end——尾盖出现在鼓卷�
   const width = stage.width
   const centreY = officialLaneCentreY(width, stage.height)
   const hitTargetX = officialHitTargetX(width, stage.height)
-  const H = officialBarHeight(width, stage.height) * 0.5
+  const H = officialBarHeight(width, stage.height) * 0.475 // 18e：原 0.5，见上方第一处改写的理由（官方 DEFAULT_SIZE）
   const endMs = (await readEndTimes(page)).get(FX.rollLongMs)
   expect(endMs, 'ruleset 里应有长鼓卷的 endTime').toBeDefined()
 
@@ -554,7 +556,7 @@ test('18d（D226）：导入皮肤缺 taiko-roll-end——不画尾盖（官方 
   const stage = await readStage(page)
   const centreY = officialLaneCentreY(stage.width, stage.height)
   const hitTargetX = officialHitTargetX(stage.width, stage.height)
-  const H = officialBarHeight(stage.width, stage.height) * 0.5
+  const H = officialBarHeight(stage.width, stage.height) * 0.475 // 18e：原 0.5，见上方第一处改写的理由（官方 DEFAULT_SIZE）
   const endMs = (await readEndTimes(page)).get(FX.rollLongMs)
   expect(endMs, 'ruleset 里应有长鼓卷的 endTime').toBeDefined()
   const tailX = hitTargetX + (endMs! - FX.rollLongMs) * officialPxPerMs(stage.width, stage.height)

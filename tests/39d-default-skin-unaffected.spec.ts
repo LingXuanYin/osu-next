@@ -151,7 +151,7 @@ test('默认皮肤（未导入任何 .osk）：osu 命中圈直径仍是改动�
   expect(errors).toEqual([])
 })
 
-test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径仍是改动前的纯几何公式 barHeight*0.5', async ({ page }) => {
+test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径是纯几何公式 barHeight*0.475（官方 DEFAULT_SIZE），不读贴图尺寸', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importOszAndStart(page, buildTaikoFixtureOsz(), 'fixture-39d-taiko-default.osz')
@@ -166,7 +166,9 @@ test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径仍是改动前
   writeVisualPng('default-taiko', png)
   const decoded = decodePng(png)
 
-  const expectedDiameter = layout.barHeight * 0.5
+  // 18e（D230）改写——原值 `layout.barHeight * 0.5` → 新值 `layout.barHeight * 0.475`。理由：官方 `TaikoHitObject.DEFAULT_SIZE = 0.475f`（`TaikoHitObject.cs:17`）× playfield 高；
+  // 此前的 0.5 比官方大约 5%（D230）。本用例判的性质不变：未导入皮肤时 taiko 走「纯几何」路径、不读贴图自身尺寸（容差 4 px、颜色判据、圆形角点反证原样保留）。
+  const expectedDiameter = layout.barHeight * 0.475
 
   // 「与背景不同」这种宽判据会连带扫进左侧静态鼓面控件图（`TaikoPlayfieldRenderer.ts` 的
   // `drumBody`/`drumRim`/`drumCentre`，同样满足"与背景不同"，与鼓点游程连成一片，云端实测过测出
@@ -198,7 +200,7 @@ test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径仍是改动前
   const tolerancePx = 4
   expect(
     Math.abs(actualDiameter - expectedDiameter) <= tolerancePx,
-    `未导入皮肤时鼓点直径应 ≈ ${expectedDiameter.toFixed(1)}px（改动前的几何公式 barHeight*0.5，不变），实际 ${actualDiameter}px（游程 ${run!.start}-${run!.end}）——说明默认皮肤路径被新公式影响了，这是回归`,
+    `未导入皮肤时鼓点直径应 ≈ ${expectedDiameter.toFixed(1)}px（纯几何公式 barHeight*0.475，18e 起系数取官方 DEFAULT_SIZE；原 0.5），实际 ${actualDiameter}px（游程 ${run!.start}-${run!.end}）——说明默认皮肤路径被新公式影响了，这是回归`,
   ).toBe(true)
 
   // 39d 修复轮 3 守护缺口 N1（同 osu 用例头注释同一处道理）：中心行的游程量出的是外接正方形的宽，

@@ -20,7 +20,7 @@
 
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { Container, type FillGradient, type Graphics } from 'pixi.js'
+import { Container, Sprite, type FillGradient, type Graphics } from 'pixi.js'
 import type { DrumRollPixelRect, TaikoDrumReading } from '../shared/visibilityHook.ts'
 import { resetSettingsStoreForTest } from '../../settings/store.ts'
 import { createTaikoSingleTapGate } from '../../mods/taikoSingleTapGate.ts'
@@ -151,7 +151,7 @@ test('18e（D250）：静止底色与绘制顺序——咔底 Gray(51)、咚底 
   assert.deepEqual(fillsOf(splitInner).map((f) => [f.color, f.alpha]), [[48 * 0x010101, 1]], '中缝内盘段应是 Gray(48)')
 })
 
-test('18e（D250）：亮色圆盘是水平渐变（咔 227,248,255 → 198,245,255；咚 255,227,236 → 255,198,211），铺满圆自己的包围盒', async (t) => {
+test('18e（D250）：亮色圆盘是水平渐变（咔 227,248,255 → 198,245,255；咚 255,227,236 → 255,198,211），铺满圆自己的包围盒；右半鼓的图形整体转 π（接缝落到被裁掉的一侧）、色标反过来，屏上看到的仍是 左 → 右 = 起色 → 止色', async (t) => {
   const { stage } = await setup(t)
   const { left, right } = drumTree(stage)
   for (const [half, label] of [
@@ -171,12 +171,15 @@ test('18e（D250）：亮色圆盘是水平渐变（咔 227,248,255 → 198,245,
       assert.equal(grad.type, 'linear')
       assert.deepEqual([grad.start, grad.end], [{ x: 0, y: 0 }, { x: 1, y: 0 }], '水平：从包围盒左缘到右缘')
       assert.equal(grad.textureSpace, 'local', '坐标是相对圆自己的包围盒的比例（官方 ColourInfo.GradientHorizontal 铺在这个 Circle 上）')
-      assert.deepEqual(grad.colorStops, [{ offset: 0, color: from }, { offset: 1, color: to }], `${label}${name}渐变色标`)
+      // 右半：图形转了 π，局部坐标里的「左 → 右」在屏上是「右 → 左」，所以局部色标是 止色 → 起色；屏上（世界坐标）左 → 右 = 起色 → 止色。
+      const want = half === right ? [{ offset: 0, color: to }, { offset: 1, color: from }] : [{ offset: 0, color: from }, { offset: 1, color: to }]
+      assert.deepEqual(grad.colorStops, want, `${label}${name}渐变色标`)
+      assert.ok(near(g.rotation, half === right ? Math.PI : 0, 1e-12), `${label}${name}亮色圆盘的旋转 ${g.rotation}，应为 ${half === right ? 'π（右半，接缝落到被裁掉的一侧）' : '0'}`)
     }
   }
 })
 
-test('18e（D250）：亮色圆盘的尺寸——咔亮 = 外圈、咚亮 = 内盘；发光是加色混合，颜色（咔 126,215,253 × 0.66；咚 255,147,199 × 1），半径 50 单位，离边缘 d 处累计 alpha ≈ 发光 alpha × (1 − d / 50)²，圈内 = 发光 alpha', async (t) => {
+test('18e（D250）：亮色圆盘的尺寸——咔亮 = 外圈、咚亮 = 内盘；发光是一个加色混合的精灵（不是一叠同心圆），颜色（咔 126,215,253 × 0.66；咚 255,147,199 × 1），铺满 [−(R + 50 单位), +(R + 50 单位)]，纹理是按 R / (R + 50) 烘的径向曲线', async (t) => {
   const { stage } = await setup(t, 1280, 720)
   const { left, right } = drumTree(stage)
   const bar = officialBarHeight(1280, 720)
@@ -190,25 +193,29 @@ test('18e（D250）：亮色圆盘的尺寸——咔亮 = 外圈、咚亮 = 内�
       [half.children[3] as Container, centreR, 255 * 0x010000 + 147 * 0x0100 + 199, 1, '咚'],
     ] as const) {
       assert.equal(flash.children.length, 2, `${name}闪光层：发光、亮色圆盘`)
-      const glow = flash.children[0] as Graphics
+      const glow = flash.children[0] as Sprite
       const body = flash.children[1] as Graphics
+      assert.ok(glow instanceof Sprite, `${name}发光应是一个精灵（一次加色混合；不是一叠同心圆，层层四舍五入会把外缘整层丢掉）`)
       assert.equal(glow.blendMode, 'add', `${name}发光应是加色混合（Glow 边缘效果 BlendingParameters.Additive）`)
       assert.ok(near(fillsOf(body)[0]!.radius, bodyR), `${name}亮色圆盘半径 ${fillsOf(body)[0]!.radius}，应为 ${bodyR}`)
-
-      const layers = fillsOf(glow)
-      assert.ok(layers.length > 8, `${name}发光应由足够多的同心圆层叠成（${layers.length} 层）`)
-      assert.ok(layers.every((f) => f.color === glowColour), `${name}发光颜色应是 ${glowColour.toString(16)}`)
-      const outer = Math.max(...layers.map((f) => f.radius!))
-      assert.ok(near(outer, bodyR + glowR), `${name}发光外缘半径 ${outer}，应为 ${bodyR} + 50 单位 = ${bodyR + glowR}`)
-      assert.ok(near(Math.min(...layers.map((f) => f.radius!)), bodyR), `${name}发光最里一层在圆边上`)
-      // 离圆边 d 处累计 alpha = 覆盖该处的各层 alpha 之和（加色混合）。
-      const cumulativeAt = (d: number): number => layers.filter((f) => f.radius! >= bodyR + d - 1e-9).reduce((s, f) => s + f.alpha, 0)
-      assert.ok(near(cumulativeAt(0), glowAlpha, 1e-9), `${name}圆内 / 边上累计 alpha ${cumulativeAt(0)}，应为发光 alpha ${glowAlpha}`)
-      for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
-        const want = glowAlpha * Math.pow(1 - fraction, 2)
-        assert.ok(near(cumulativeAt(glowR * fraction), want, 0.04 * glowAlpha), `${name}发光离边 ${fraction} × 50 单位处累计 alpha ${cumulativeAt(glowR * fraction)}，应约为 ${glowAlpha} × (1 − ${fraction})² = ${want}`)
-      }
-      assert.ok(cumulativeAt(glowR + 1) === 0, `${name}发光外缘之外没有 alpha`)
+      assert.equal(glow.tint, glowColour, `${name}发光颜色应是 ${glowColour.toString(16)}，实为 ${glow.tint.toString(16)}`)
+      assert.ok(near(glow.alpha, glowAlpha, 1e-12), `${name}发光不透明度 ${glow.alpha}，应为 ${glowAlpha}`)
+      // 精灵以圆心为中心、铺满 [−(R + G), +(R + G)]：外缘 = 圆边 + 50 单位。
+      assert.ok(near(glow.anchor.x, 0.5) && near(glow.anchor.y, 0.5) && near(glow.x, 0) && near(glow.y, 0), `${name}发光应以圆心（容器原点）为中心`)
+      assert.ok(near(glow.width, 2 * (bodyR + glowR), 1e-9) && near(glow.height, 2 * (bodyR + glowR), 1e-9), `${name}发光边长 ${glow.width}，应为 2 × (${bodyR} + 50 单位) = ${2 * (bodyR + glowR)}`)
+      // 纹理是 R / (R + G) 的径向曲线：圆心纹素在平台上（255），平台比例之外 ρ = 0.5 × (1 + plateau) 处是 (1 − 0.5)² = 0.25（64），角上（ρ > 1）是 0。
+      const source = glow.texture.source as { resource: Uint8Array; width: number; height: number; alphaMode: string }
+      assert.equal(source.alphaMode, 'premultiplied-alpha', `${name}发光纹理是预乘白`)
+      const n = source.width
+      assert.equal(source.height, n)
+      const px = (x: number, y: number): number => source.resource[(y * n + x) * 4 + 3]!
+      assert.equal(px(n / 2, n / 2), 255, `${name}发光圆心纹素 = 255（圆内 = 发光 alpha 全量）`)
+      assert.equal(px(0, 0), 0, `${name}发光角上纹素 = 0（ρ > 1）`)
+      const plateau = bodyR / (bodyR + glowR)
+      const rhoHalf = (1 + plateau) / 2 // 过渡段一半处：t = 0.5 → (1 − 0.5)² = 0.25
+      const xHalf = Math.round(n / 2 + (rhoHalf * n) / 2 - 0.5) // 纹素中心 (x + 0.5) / n × 2 − 1 ≈ ρ，沿水平中线
+      const want = 255 * 0.25
+      assert.ok(Math.abs(px(xHalf, n / 2) - want) <= 8, `${name}发光 ρ ≈ ${rhoHalf.toFixed(3)} 处纹素 ${px(xHalf, n / 2)}，应约 ${want}（过渡段一半处 alpha = 0.25）`)
     }
   }
 })

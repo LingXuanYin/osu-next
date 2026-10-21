@@ -29,11 +29,12 @@
 //      `InputCapture.ts`/`modes/catch/input.ts`/`modes/mania/input.ts` 共用同一份公式，
 //      不再是"用上一帧 `trackTimeMs` 近似"的至多一帧抖动。
 
-import { Container, FillGradient, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
+import { BufferImageSource, Container, FillGradient, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { applyEasing } from '../../storyboard/easing.ts'
 import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
+import { bakeDrumGlow, DRUM_GLOW_TEXELS } from './drumGlowBake.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
@@ -156,9 +157,12 @@ const CENTRE_HIT_GLOW = rgb(255, 147, 199)
 const CENTRE_HIT_GLOW_ALPHA = 1
 /** 发光半径 50 单位（`:163,185` `EdgeEffectParameters.Radius`）。osu-framework 的 Glow 边缘效果：加色混合（`CompositeDrawable.DrawNode.cs:140`），
  *  离边缘距离 d 处 alpha = `(1 − d / Radius)²`（`:134-135` 线性混合区 + `AlphaExponent = 2`；`sh_Masking.h:110`），圈内不挖空（`Hollow` 缺省 false）。
- *  这里用同心加色圆层叠出这条曲线：`DRUM_GLOW_LAYERS` 层，每层 alpha = 相邻两段目标累计 alpha 之差。 */
+ *  这条曲线烘成一张径向纹理（`drumGlowBake.ts`），一个精灵一次加色混合；圆半径 / 发光半径的两个固定比例（咔 90 : 50、咚 63 : 50 单位）各烘一张。
+ *  （此前用 32 层同心加色圆叠：每层单独在 RGBA8 里四舍五入，外圈的层不到 0.5 级就整层丢掉，真机读到比官方曲线暗约 20% 且在 80% 半径处截断，差分图里有台阶。） */
 const DRUM_GLOW_RADIUS_UNITS = 50
-const DRUM_GLOW_LAYERS = 32
+/** 外圈（咔）半径 = 180 单位区域的一半 = 90 单位；内盘（咚）半径 = 外圈 × `1 − rim_size` = 63 单位。发光纹理的平台比例 = 圆半径 / (圆半径 + 发光半径)。 */
+const DRUM_RIM_RADIUS_UNITS = 90
+const DRUM_CENTRE_RADIUS_UNITS = 63
 /** 半鼓的遮罩范围（`:132-134`）：宽 = 鼓面区域宽（180 单位），高 = `Height = 2f`（相对父级高）= 360 单位，给发光留位；以鼓面圆心为界，左半在 x ≤ 0，右半在 x ≥ 0。 */
 const DRUM_HALF_EXTENT_UNITS = 180
 /** 闪光时序（`:206-215`）：`FadeTo(min(alpha + 0.5, 1), 40, OutQuint)` 接 `FadeOut(750, OutQuint)`；走游玩时钟（`DrawableRuleset.cs:177-187`，鼓面在 `FrameStabilityContainer` 之下）。 */
@@ -168,10 +172,15 @@ const DRUM_FLASH_UP_MS = 750
 /** `storyboard/easing.ts` `EASING_FUNCTIONS` 的数组下标（逐字对应 `Easing` 枚举序号）：13 = OutQuint。 */
 const EASING_OUT_QUINT = 13
 
+/** 把一个平台比例烘成发光纹理（预乘白 RGBA8；与 `flashlightField.ts` / `coverMask.ts` 同一个 `BufferImageSource` + `'premultiplied-alpha'` 写法）。 */
+function bakeGlowTexture(plateau: number): Texture {
+  return new Texture({ source: new BufferImageSource({ resource: bakeDrumGlow(plateau), width: DRUM_GLOW_TEXELS, height: DRUM_GLOW_TEXELS, alphaMode: 'premultiplied-alpha' }) })
+}
+
 /** 一个象限（半鼓 × 咔 / 咚）的闪光：容器（alpha 就是官方 `rimHit / centreHit` 的 `Alpha`）里先是发光，再是亮色圆盘。 */
 interface DrumQuadrant {
   readonly flash: Container
-  readonly glow: Graphics
+  readonly glow: Sprite
   readonly body: Graphics
   /** 最近一次按下的游玩时间、按下那一刻的 alpha（`FadeTo` 的起点）、本次升到的峰值（`min(起点 + 0.5, 1)`）；`active` = 还在时序内。 */
   startMs: number
@@ -357,8 +366,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly drumSplitInner: Graphics
   private readonly drumQuadrants = {} as Record<TaikoAction, DrumQuadrant>
   private readonly drumQuadrantList: DrumQuadrant[] = []
+  /** 亮色渐变（水平，左 → 右）。右半鼓的图形整体转了 π（见 `createDrumHalf`），所以右半用色标反过来的一份，转完之后看到的仍是 左 → 右 = 起色 → 止色。 */
   private readonly rimHitGradient: FillGradient
   private readonly centreHitGradient: FillGradient
+  private readonly rimHitGradientRight: FillGradient
+  private readonly centreHitGradientRight: FillGradient
+  /** 发光的径向纹理（`drumGlowBake.ts`）：咔、咚各一张（平台比例不同），四个象限里的发光精灵共用。 */
+  private readonly rimGlowTexture: Texture
+  private readonly centreGlowTexture: Texture
 
   private layout: TaikoLayout
   /** 画布宽度（CSS 像素）：构造与 `resize()` 传进来的值，是轨道右缘 `layoutStatic()`、音符进场位置 `render()` 的唯一来源。
@@ -453,8 +468,12 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.drumBody.label = 'taiko-drum'
     this.rimHitGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: RIM_HIT_FROM }, { offset: 1, color: RIM_HIT_TO }] })
     this.centreHitGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: CENTRE_HIT_FROM }, { offset: 1, color: CENTRE_HIT_TO }] })
-    this.drumLeft = this.createDrumHalf('rimLeft', 'centreLeft')
-    this.drumRight = this.createDrumHalf('rimRight', 'centreRight')
+    this.rimHitGradientRight = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: RIM_HIT_TO }, { offset: 1, color: RIM_HIT_FROM }] })
+    this.centreHitGradientRight = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: CENTRE_HIT_TO }, { offset: 1, color: CENTRE_HIT_FROM }] })
+    this.rimGlowTexture = bakeGlowTexture(DRUM_RIM_RADIUS_UNITS / (DRUM_RIM_RADIUS_UNITS + DRUM_GLOW_RADIUS_UNITS))
+    this.centreGlowTexture = bakeGlowTexture(DRUM_CENTRE_RADIUS_UNITS / (DRUM_CENTRE_RADIUS_UNITS + DRUM_GLOW_RADIUS_UNITS))
+    this.drumLeft = this.createDrumHalf('rimLeft', 'centreLeft', false)
+    this.drumRight = this.createDrumHalf('rimRight', 'centreRight', true)
     this.drumSplitOuter = new Graphics()
     this.drumSplitInner = new Graphics()
     this.drumBody.addChild(this.drumLeft.container, this.drumRight.container, this.drumSplitOuter, this.drumSplitInner)
@@ -763,6 +782,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.drumBody.destroy({ children: true })
     this.rimHitGradient.destroy()
     this.centreHitGradient.destroy()
+    this.rimHitGradientRight.destroy()
+    this.centreHitGradientRight.destroy()
+    this.rimGlowTexture.destroy(true)
+    this.centreGlowTexture.destroy(true)
 
     // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
     this.removeVisibilityHook()
@@ -903,19 +926,21 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       half.centreBase.clear().circle(0, 0, centreRadius).fill(DRUM_CENTRE_GRAY)
     }
     const glowRadius = DRUM_GLOW_RADIUS_UNITS * unitPx
-    for (const action of ['rimLeft', 'rimRight'] as const) this.layoutDrumFlash(this.drumQuadrants[action], rimRadius, glowRadius, this.rimHitGradient, RIM_HIT_GLOW, RIM_HIT_GLOW_ALPHA)
-    for (const action of ['centreLeft', 'centreRight'] as const) this.layoutDrumFlash(this.drumQuadrants[action], centreRadius, glowRadius, this.centreHitGradient, CENTRE_HIT_GLOW, CENTRE_HIT_GLOW_ALPHA)
+    this.layoutDrumFlash(this.drumQuadrants.rimLeft, rimRadius, glowRadius, this.rimHitGradient, RIM_HIT_GLOW, RIM_HIT_GLOW_ALPHA)
+    this.layoutDrumFlash(this.drumQuadrants.rimRight, rimRadius, glowRadius, this.rimHitGradientRight, RIM_HIT_GLOW, RIM_HIT_GLOW_ALPHA)
+    this.layoutDrumFlash(this.drumQuadrants.centreLeft, centreRadius, glowRadius, this.centreHitGradient, CENTRE_HIT_GLOW, CENTRE_HIT_GLOW_ALPHA)
+    this.layoutDrumFlash(this.drumQuadrants.centreRight, centreRadius, glowRadius, this.centreHitGradientRight, CENTRE_HIT_GLOW, CENTRE_HIT_GLOW_ALPHA)
     this.drawDrumSplit(unitPx, rimRadius, centreRadius)
   }
 
   /** 一个象限的亮色圆盘（水平渐变，铺在圆自己的包围盒上，被半鼓遮罩裁成半边）与它下面的发光（见 `DRUM_GLOW_RADIUS_UNITS` 的曲线说明）。 */
   private layoutDrumFlash(quadrant: DrumQuadrant, radius: number, glowRadius: number, gradient: FillGradient, glowColour: number, glowAlpha: number): void {
     quadrant.body.clear().circle(0, 0, radius).fill(gradient)
-    quadrant.glow.clear()
-    // 第 j 段（离圆边 ((j−1)/K, j/K] × glowRadius）的目标累计 alpha = glowAlpha × (1 − (j − 0.5)/K)²；第 0 层（圆内）= glowAlpha；第 k 层 alpha = 目标(k) − 目标(k+1)。
-    const layers = DRUM_GLOW_LAYERS
-    const target = (j: number): number => (j === 0 ? glowAlpha : j > layers ? 0 : glowAlpha * Math.pow(1 - (j - 0.5) / layers, 2))
-    for (let k = 0; k <= layers; k++) quadrant.glow.circle(0, 0, radius + (glowRadius * k) / layers).fill({ color: glowColour, alpha: target(k) - target(k + 1) })
+    // 发光：一个精灵铺满 `[−(R + G), +(R + G)]`（纹理按 ρ = 距圆心 / (R + G) 烘，平台 = R / (R + G)，见 `drumGlowBake.ts`），颜色 = `tint`，发光不透明度 = `alpha`，加色混合。
+    const extent = 2 * (radius + glowRadius)
+    quadrant.glow.setSize(extent, extent)
+    quadrant.glow.tint = glowColour
+    quadrant.glow.alpha = glowAlpha
   }
 
   /** 中缝（`ArgonInputDrum.cs:74-99`）：圆形遮罩（鼓面外圈）里的两条竖条，宽 6 单位；外圈段通高（= 竖条 ∩ 外圈圆）Gray(38)，内盘段高 `1 − rim_size` Gray(48)。 */
@@ -933,14 +958,21 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.drumSplitInner.clear().rect(-halfWidth, -centreRadius, halfWidth * 2, centreRadius * 2).fill(DRUM_SPLIT_INNER_GRAY)
   }
 
-  /** 一个半鼓：遮罩（半平面）+ 咔底 → 咔闪光 → 咚底 → 咚闪光（官方绘制顺序）。 */
-  private createDrumHalf(rimAction: TaikoAction, centreAction: TaikoAction): DrumHalf {
+  /**
+   * 一个半鼓：遮罩（半平面）+ 咔底 → 咔闪光 → 咚底 → 咚闪光（官方绘制顺序）。
+   *
+   * `mirrored`（右半）：圆形图形整体转 π。Pixi 的圆是以 (r, 0) 为起点的扇形三角剖分，起点那条半径（圆心 → 角度 0，即水平向右）上有一条 1 个设备像素以内的接缝，
+   * 实测（2026-10-21，D3D11，DPR 2）静止内盘上 64 → 60、点亮的外圈上 142 → 133，肉眼在放大图里看得见一道水平细线。左半鼓的接缝落在被遮罩裁掉的右侧，右半鼓转 π 之后
+   * 接缝落到被裁掉的左侧——两半都看不到。转了 π，图形里「左 → 右」的渐变在屏上变成「右 → 左」，所以右半用色标反过来的那份渐变（`layoutDrumFlash` 的调用处选）。
+   */
+  private createDrumHalf(rimAction: TaikoAction, centreAction: TaikoAction, mirrored: boolean): DrumHalf {
     const container = new Container()
     const mask = new Graphics()
     const rimBase = new Graphics()
     const centreBase = new Graphics()
-    const rim = this.createDrumQuadrant()
-    const centre = this.createDrumQuadrant()
+    const rim = this.createDrumQuadrant(this.rimGlowTexture)
+    const centre = this.createDrumQuadrant(this.centreGlowTexture)
+    if (mirrored) for (const g of [rimBase, centreBase, rim.body, centre.body]) g.rotation = Math.PI
     container.addChild(rimBase, rim.flash, centreBase, centre.flash, mask)
     container.mask = mask
     this.drumQuadrants[rimAction] = rim
@@ -948,9 +980,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     return { container, mask, rimBase, centreBase }
   }
 
-  private createDrumQuadrant(): DrumQuadrant {
+  private createDrumQuadrant(glowTexture: Texture): DrumQuadrant {
     const flash = new Container()
-    const glow = new Graphics()
+    const glow = new Sprite(glowTexture)
+    glow.anchor.set(0.5)
     const body = new Graphics()
     glow.blendMode = 'add'
     flash.addChild(glow, body)
