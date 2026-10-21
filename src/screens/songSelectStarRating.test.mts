@@ -1,7 +1,7 @@
 // 43i：跟随器的确定性单测。时钟与计算器都是注入的，所以每条用例都不依赖真实计时。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { StarRatingFollower, formatStarRating, starRatingCacheKey, DIFFICULTY_CALCULATION_DEBOUNCE_MS } from './songSelectStarRating.ts'
+import { StarRatingCache, StarRatingFollower, formatStarRating, starRatingCacheKey, DIFFICULTY_CALCULATION_DEBOUNCE_MS } from './songSelectStarRating.ts'
 import type { Beatmap, RulesetId } from '../beatmap/types.ts'
 
 /** 手动时钟：只在你调用 `advance` 时推进，杜绝时序抖动。 */
@@ -114,7 +114,8 @@ test('缓存命中：不再等延迟、不再调计算器；关掉再打开同�
 })
 
 test('缓存键忽略 mod 顺序（官方按缩写排序，BDC :371-401）', async () => {
-  assert.equal(starRatingCacheKey('h', 'osu', ['DT', 'HR']), starRatingCacheKey('h', 'osu', ['HR', 'DT']))
+  // 16b S4：原值 `starRatingCacheKey('h', 'osu', [...])` → 新值 `starRatingCacheKey('h', 'a.osu', 'osu', [...])`（键里加了难度文件名，见下面「同一集合的两个难度」那条）；断言的性质（与 mods 书写顺序无关）不变。
+  assert.equal(starRatingCacheKey('h', 'a.osu', 'osu', ['DT', 'HR']), starRatingCacheKey('h', 'a.osu', 'osu', ['HR', 'DT']))
   const h = harness({ values: { 'DT,HR': 9.9 } })
   const { id } = h.follower.subscribe({ contentHash: 'h1', difficultyFilename: 'a.osu', mode: 'osu', initialValue: 1 })
   await h.clock.advance()
@@ -282,4 +283,125 @@ test('formatStarRating 43t：官方的浮点尾巴照原样保留、不加容差
   assert.equal(formatStarRating(0.57), '0.56')
   assert.equal(formatStarRating(6.9999), '6.99')
   assert.equal(formatStarRating(7), '7.00')
+})
+
+// ---------------------------------------------------------------------------------------------
+// 16b S4：键里有难度文件名；结果缓存可以由多个跟随器共用（选歌页与过渡屏）
+// ---------------------------------------------------------------------------------------------
+
+test('缓存键的四个组成部分手写核对：谱面集内容身份 | 难度文件名 | 模式 | 按缩写排序的 mods', () => {
+  assert.equal(starRatingCacheKey('setX', 'hard.osu', 'osu', []), 'setX|hard.osu|osu|')
+  assert.equal(starRatingCacheKey('setX', 'hard.osu', 'osu', ['HR']), 'setX|hard.osu|osu|HR')
+  assert.equal(starRatingCacheKey('setX', 'hard.osu', 'taiko', ['HR', 'DT']), 'setX|hard.osu|taiko|DT,HR')
+  assert.notEqual(starRatingCacheKey('setX', 'hard.osu', 'osu', []), starRatingCacheKey('setX', 'easy.osu', 'osu', []), '同一集合的两个难度是两个键')
+  assert.notEqual(starRatingCacheKey('setX', 'hard.osu', 'osu', []), starRatingCacheKey('setY', 'hard.osu', 'osu', []), '重新导入（内容身份变了）是新键')
+})
+
+test('同一集合的两个难度不共用缓存条目：a.osu 算出 3，b.osu 订阅时不得命中 a 的 3（真值 7）；换 mods 再换回来也各回各的值', async () => {
+  // 修复前的缺陷：键只有集合身份，b.osu 在 a.osu 算完之后订阅会命中 a 的结果。单难度集合看不出来。
+  const h = harness({ values: { '': 3, HR: 4 } })
+  const calls: string[] = []
+  const follower = new StarRatingFollower({
+    debounceMs: 0,
+    schedule: h.clock.schedule,
+    cancelScheduled: h.clock.cancelScheduled,
+    loadBeatmap: async (_hash, difficultyFilename) => ({ general: { mode: 'osu' }, name: difficultyFilename }) as unknown as Beatmap,
+    calculate: async (beatmap, _mode, mods) => {
+      const name = (beatmap as unknown as { name: string }).name
+      calls.push(`${name}|${mods.join(',')}`)
+      const table: Record<string, number> = { 'a.osu|': 3, 'b.osu|': 7, 'a.osu|HR': 4, 'b.osu|HR': 9 }
+      return table[`${name}|${mods.join(',')}`]!
+    },
+  })
+  const a = follower.subscribe({ contentHash: 'H', difficultyFilename: 'a.osu', mode: 'osu', initialValue: 1 })
+  await h.clock.advance()
+  const b = follower.subscribe({ contentHash: 'H', difficultyFilename: 'b.osu', mode: 'osu', initialValue: 1 })
+  await h.clock.advance()
+  assert.equal(follower.valueOf(a.id), 3)
+  assert.equal(follower.valueOf(b.id), 7, 'b.osu 的值是自己的 7，不是 a.osu 的 3')
+  assert.deepEqual(calls, ['a.osu|', 'b.osu|'])
+
+  follower.setMods(['HR'])
+  await h.clock.advance()
+  await h.clock.advance()
+  assert.equal(follower.valueOf(a.id), 4)
+  assert.equal(follower.valueOf(b.id), 9)
+
+  // 全部换回无 mod：两个难度都命中缓存，各拿各的；修复前这里会是最后写进去的那一个值给所有难度。
+  follower.setMods([])
+  assert.equal(follower.valueOf(a.id), 3)
+  assert.equal(follower.valueOf(b.id), 7)
+  assert.equal(calls.length, 4, '回到无 mod 是两次缓存命中，不进计算器')
+})
+
+test('两个跟随器共用一份 StarRatingCache：甲算出的值，乙在同一个 (难度, 模式, mods) 上同步命中、不进自己的计算器；乙换 mods 才重算', async () => {
+  const shared = new StarRatingCache()
+  const clockA = manualClock()
+  const clockB = manualClock()
+  const callsA: string[] = []
+  const callsB: string[] = []
+  const make = (calls: string[], clock: ReturnType<typeof manualClock>): StarRatingFollower =>
+    new StarRatingFollower({
+      cache: shared,
+      debounceMs: 0,
+      schedule: clock.schedule,
+      cancelScheduled: clock.cancelScheduled,
+      loadBeatmap: async () => FAKE_BEATMAP,
+      calculate: async (_beatmap, _mode, mods) => {
+        calls.push(mods.join(','))
+        return mods.includes('HR') ? 8.5 : 6.5
+      },
+    })
+  const a = make(callsA, clockA)
+  const b = make(callsB, clockB)
+  a.setMods(['HR'])
+  const ra = a.subscribe({ contentHash: 'h', difficultyFilename: 'x.osu', mode: 'osu', initialValue: 4 })
+  await clockA.advance()
+  assert.equal(a.valueOf(ra.id), 8.5)
+  assert.deepEqual(callsA, ['HR'])
+  assert.equal(shared.size, 1)
+  assert.equal(shared.writes, 1)
+
+  b.setMods(['HR'])
+  const rb = b.subscribe({ contentHash: 'h', difficultyFilename: 'x.osu', mode: 'osu', initialValue: 4 })
+  assert.equal(b.valueOf(rb.id), 8.5, '乙订阅的瞬间就拿到甲算出的值')
+  assert.deepEqual(callsB, [])
+  assert.equal(b.cacheHitCount.value, 1)
+  assert.equal(shared.hits, 1)
+
+  b.setMods([])
+  await clockB.advance()
+  assert.equal(b.valueOf(rb.id), 6.5, '乙换 mods 后取到新值')
+  assert.deepEqual(callsB, [''], '无 mod 这个键还没人算过，乙算一次')
+  assert.equal(shared.size, 2)
+
+  // 甲再换回无 mod：命中乙刚写进去的那一份，不再算。
+  a.setMods([])
+  assert.equal(a.valueOf(ra.id), 6.5)
+  assert.deepEqual(callsA, ['HR'])
+})
+
+test('StarRatingCache 计数：命中 / 未命中 / 写入各算各的；keys() 只给键', () => {
+  const cache = new StarRatingCache()
+  assert.equal(cache.get('k'), undefined)
+  cache.set('k', 2.5)
+  assert.equal(cache.get('k'), 2.5)
+  assert.equal(cache.get('k'), 2.5)
+  assert.equal(cache.size, 1)
+  assert.equal(cache.hits, 2)
+  assert.equal(cache.misses, 1)
+  assert.equal(cache.writes, 1)
+  assert.deepEqual(cache.keys(), ['k'])
+})
+
+test('StarRatingCache.forget：只作废这个谱面集内容身份下的条目（官方 Invalidate），别的身份与前缀相近的身份不受影响', () => {
+  const cache = new StarRatingCache()
+  cache.set(starRatingCacheKey('setA', 'a.osu', 'osu', []), 1)
+  cache.set(starRatingCacheKey('setA', 'b.osu', 'osu', ['HR']), 2)
+  cache.set(starRatingCacheKey('setAB', 'a.osu', 'osu', []), 3)
+  cache.set(starRatingCacheKey('setB', 'a.osu', 'osu', []), 4)
+  assert.equal(cache.forget('setA'), 2, '删掉 setA 下的两条')
+  assert.deepEqual(cache.keys().sort(), ['setAB|a.osu|osu|', 'setB|a.osu|osu|'], 'setAB 虽以 setA 开头，但是另一个身份，不受影响')
+  assert.equal(cache.forget('setA'), 0, '再删一次什么都没有')
+  assert.equal(cache.forget('nothing'), 0)
 })

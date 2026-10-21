@@ -49,6 +49,8 @@ export interface StarRatingFollowerOptions {
   /** 同时最多几条计算在飞。默认 1：worker 侧本来就是一次一条，主线程回退路径（Node / 无 Worker
    *  环境）也不会因为"十几行一起算"把一次事件循环阻塞十几倍。 */
   readonly maxConcurrent?: number
+  /** 结果缓存。不传 = 这个跟随器自带一份私有缓存；传全局那一份（`src/shell/beatmapDifficultyCache.ts`）= 与别的屏幕共用（16b S4）。 */
+  readonly cache?: StarRatingCache
   /** 变化回调：近似值、新算出的值、以及"失败后仍是旧值"都会走这里。 */
   readonly onChange?: (requesterId: string, value: number) => void
   /** 诊断计数（性能与覆盖用，不参与行为）。 */
@@ -61,9 +63,83 @@ export interface FollowerEvent {
   readonly key: string
 }
 
-/** 缓存键：难度内容身份 + 模式 + 按缩写排序的 mods（官方 `DifficultyCacheLookup`，BDC `:371-401`）。 */
-export function starRatingCacheKey(contentHash: string, mode: RulesetId, mods: readonly string[]): string {
-  return `${contentHash}|${mode}|${[...mods].sort().join(',')}`
+/**
+ * 缓存键：难度内容身份 + 模式 + 按缩写排序的 mods（官方 `DifficultyCacheLookup`，BDC `:371-401`：`BeatmapInfo` + `Ruleset` + `OrderedMods`）。
+ *
+ * 「难度内容身份」= `contentHash`（**整个谱面集**的内容身份）+ `difficultyFilename`（集内哪一个难度）。官方的 `BeatmapInfo` 是**一个难度**，
+ * 所以两者缺一不可。16b S4 之前这里只有 `contentHash`，同一集合的几个难度共用一个键：先算完的那个难度的星级会被当成同集合其他难度的缓存命中
+ * （实测：同一集合的 a.osu 算出 3、b.osu 的真值 7，b 却拿到 3）。单难度集合看不出来，所以 43i 的端到端没有发现。
+ *
+ * 原值 → 新值：`${contentHash}|${mode}|${mods}` → `${contentHash}|${difficultyFilename}|${mode}|${mods}`。
+ */
+export function starRatingCacheKey(contentHash: string, difficultyFilename: string, mode: RulesetId, mods: readonly string[]): string {
+  return `${contentHash}|${difficultyFilename}|${mode}|${[...mods].sort().join(',')}`
+}
+
+/**
+ * 星级结果缓存（官方 `BeatmapDifficultyCache` 的 `MemoryCachingComponent` 那一半，`:36`；会话内有效、不落盘，`:33-35`）。
+ *
+ * 官方的缓存是 `OsuGameBase` 注册的全局唯一一份（`OsuGameBase.cs:323`），选歌页与 `PlayerLoader` 向同一份要值。本仓的跟随器（下面的
+ * `StarRatingFollower`）每个屏幕各建一个——取消、防抖、在飞上限是屏幕自己的事——但结果缓存可以经 `options.cache` 共用：
+ * 全局那一份见 `src/shell/beatmapDifficultyCache.ts`。不传时每个跟随器自带一份私有缓存（单测、不需要共享的场合）。
+ *
+ * 失败 / 取消的结果从不写进来（BDC `:196` `CacheNullValues => false`）；这一条由跟随器保证，缓存本身只存值。
+ */
+export class StarRatingCache {
+  private readonly entries = new Map<string, number>()
+  /** 诊断计数：查到值的次数 / 没查到的次数 / 写入次数（= 真正算出并存下的结果数）。 */
+  private hitTotal = 0
+  private missTotal = 0
+  private writeTotal = 0
+
+  get size(): number {
+    return this.entries.size
+  }
+
+  get hits(): number {
+    return this.hitTotal
+  }
+
+  get misses(): number {
+    return this.missTotal
+  }
+
+  get writes(): number {
+    return this.writeTotal
+  }
+
+  get(key: string): number | undefined {
+    const value = this.entries.get(key)
+    if (value === undefined) this.missTotal += 1
+    else this.hitTotal += 1
+    return value
+  }
+
+  set(key: string, value: number): void {
+    this.entries.set(key, value)
+    this.writeTotal += 1
+  }
+
+  /** 当前所有键（诊断用；键里只有内容身份、难度文件名、模式、mods 缩写，没有谱面内容）。 */
+  keys(): string[] {
+    return [...this.entries.keys()]
+  }
+
+  /**
+   * 作废某个谱面集内容身份下的全部条目（官方 `BeatmapDifficultyCache.Invalidate`，`BeatmapDifficultyCache.cs:101-108`：
+   * `base.Invalidate(lookup => lookup.BeatmapInfo.Equals(oldBeatmap))`）。缓存是全局的、活得比选歌页久，删除 / 替换谱面集时要调它，
+   * 否则旧内容身份的条目会一直占着内存（键里带内容身份，所以不会被新内容命中，只是白占）。返回删掉的条数。
+   */
+  forget(contentHash: string): number {
+    const prefix = `${contentHash}|`
+    let removed = 0
+    for (const key of [...this.entries.keys()]) {
+      if (!key.startsWith(prefix)) continue
+      this.entries.delete(key)
+      removed += 1
+    }
+    return removed
+  }
 }
 
 interface Requester {
@@ -83,8 +159,8 @@ interface Requester {
 
 export class StarRatingFollower {
   private readonly options: Required<Pick<StarRatingFollowerOptions, 'debounceMs'>> & StarRatingFollowerOptions
-  /** 会话内结果缓存（BDC `:34`）。失败/取消的结果从不写进来。 */
-  private readonly cache = new Map<string, number>()
+  /** 会话内结果缓存（BDC `:34`）。失败/取消的结果从不写进来。可以与别的跟随器共用（`options.cache`）。 */
+  private readonly cache: StarRatingCache
   private readonly requesters = new Map<string, Requester>()
   private readonly schedule: (callback: () => void, delayMs: number) => unknown
   private readonly cancelScheduled: (handle: unknown) => void
@@ -109,6 +185,7 @@ export class StarRatingFollower {
 
   constructor(options: StarRatingFollowerOptions) {
     this.options = { debounceMs: DIFFICULTY_CALCULATION_DEBOUNCE_MS, ...options }
+    this.cache = options.cache ?? new StarRatingCache()
     this.schedule = options.schedule ?? ((callback, delayMs) => setTimeout(callback, delayMs))
     this.cancelScheduled = options.cancelScheduled ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
   }
@@ -154,7 +231,7 @@ export class StarRatingFollower {
     requester.value = params.initialValue
     requester.inFlight = false
     requester.generation = this.generation
-    this.emit('cancelled', starRatingCacheKey(params.contentHash, params.mode, this.currentMods))
+    this.emit('cancelled', starRatingCacheKey(params.contentHash, params.difficultyFilename, params.mode, this.currentMods))
     this.request(requester)
   }
 
@@ -169,7 +246,7 @@ export class StarRatingFollower {
       this.cancelScheduled(queued.handle)
       this.queued.delete(id)
       this.droppedQueuedCount.value += 1
-      this.emit('cancelled-queued', starRatingCacheKey(requester.contentHash, requester.mode, this.currentMods))
+      this.emit('cancelled-queued', starRatingCacheKey(requester.contentHash, requester.difficultyFilename, requester.mode, this.currentMods))
     }
   }
 
@@ -207,7 +284,7 @@ export class StarRatingFollower {
   }
 
   private request(requester: Requester): void {
-    const key = starRatingCacheKey(requester.contentHash, requester.mode, this.currentMods)
+    const key = starRatingCacheKey(requester.contentHash, requester.difficultyFilename, requester.mode, this.currentMods)
     const cached = this.cache.get(key)
     if (cached !== undefined) {
       // 缓存命中：**没有延迟**，也不算一次计算（BDC `:166-196` 先查缓存）。
