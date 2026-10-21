@@ -28,6 +28,7 @@ import {
   type LoaderFixture,
 } from './helpers/loader16b'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
+import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { songSelectMetrics } from '../src/screens/songSelectLayout.ts'
 import { evaluateStarColour, starColourMix, starTextBand } from '../src/screens/songSelectStarColour.ts'
@@ -203,17 +204,25 @@ test.describe('16b 修复轮 A2：星级胶囊', () => {
     expect(errors).toEqual([])
   })
 
-  // 拔线：算出来的星级不覆盖初值（`onChange` 摘掉）→ 一直是无 mod 的 3.18，HR 那一步红；`modsToFollower` 不传 mods（`setMods` 摘掉）→ 同样红。
+  // 拔线：算出来的星级不覆盖初值（`onChange` 摘掉）→ 一直是无 mod 的 3.18，HR 那一步红；`modsToFollower` 不传 mods（`setMods` 摘掉）→ 同样红；
+  // 库里存的星级读不到（`loadStoredStarRating` 摘掉）→ 4 s 里胶囊不出现，第一条断言红。
+  //
+  // 16b S4 改动（原值 → 新值 + 理由）：`setDifficultyDelay(4_000)` 从「选完 HR 之后、点开始之前」→「选 HR 之前」。
+  // 理由：过渡屏现在与选歌页共用全局星级缓存（官方 `BeatmapDifficultyCache` 唯一一份）。原顺序下选歌页的 HR 计算在拖慢生效之前就算完了，
+  // 过渡屏会直接命中缓存、一上来就显示 HR 值，「先显示库里存的无 mod 值」这一步根本看不到。想验初值，就得让过渡屏**未命中**——
+  // 把拖慢提前到选 HR 之前，选歌页的 HR 请求被拖住、点开始时还没算完（离开选歌页后它的结果不写缓存），过渡屏自己要算，4 s 里只能靠初值。
+  // 所有断言原样保留，没有放宽。命中缓存那一半由 `16b-s4-shared-parts.spec.ts` 的「选歌页算过 HR 之后，过渡屏命中同一份缓存」负责。
   test('HR：先显示库里存下的无 mod 星级（初值），再变成跟随 HR 的值；底色与字色（深字档）随之变', async ({ page }) => {
     const { fixture, errors } = await setup(page)
+    // 把难度 worker 拖 4 s，在选 HR 之前：选歌页的 HR 请求也被拖住，过渡屏不会命中缓存（见上）。
+    await setDifficultyDelay(page, 4_000)
     await chooseMods(page, ['HR'])
     const hr = await expectedDisplay(fixture, ['HR'])
     const unmodded = await expectedDisplay(fixture, [])
     expect(hr.stars).not.toBe(unmodded.stars)
     expect(hr.stars, '夹具 HR 星级').toBe('3.45')
 
-    // 把难度 worker 拖 4 s：这段时间里胶囊只能靠谱面库里存下的无 mod 值。
-    await setDifficultyDelay(page, 4_000)
+    // 这 4 s 里胶囊只能靠谱面库里存下的无 mod 值。
     await startFromSelect(page)
     await expect(page.getByTestId('loader-stars-value')).toHaveText(unmodded.stars, { timeout: 5_000 })
     const before = await readStarPill(page)
@@ -253,10 +262,22 @@ test.describe('16b 修复轮 A2：星级胶囊', () => {
 
   // 拔线：`loadStoredStarRating` 摘掉（初值恒为 null）→ 拖慢 worker 的 4 s 里胶囊不出现，第一条断言红。
   // 这条把「初值」单独钉住：无 mod、worker 被拖慢时，胶囊也要立刻显示库里存的值。
+  //
+  // 16b S4 改动（原值 → 新值 + 理由）：拖慢从「导入完成、点开始之前」→「导入之前」（`setup()` 拆开，在 `gotoSongSelect` 与导入之间设拖慢）。
+  // 理由：全局星级缓存之后，选歌页对选中难度的无 mod 请求在拖慢生效之前就算完，过渡屏会命中缓存，初值（库里存的 3.18）与算出来的 3.18 是同一个数，
+  // 这条用例即使把初值整条摘掉也不会红。导入之前就拖慢：导入时的星级计算与选歌页的无 mod 请求都被拖住（约 4 s），点开始时缓存里还没有，
+  // 过渡屏未命中，4 s 里只能靠库里存的值。断言原样保留，没有放宽。
   test('初值：worker 被拖慢时，胶囊先显示库里存下的无 mod 星级', async ({ page }) => {
-    const { fixture, errors } = await setup(page)
+    await installLoaderClock(page)
+    await installFocusStub(page)
+    await installDifficultyDelayHook(page)
+    const errors = collectPageErrors(page)
+    const fixture = DEFAULT_FIXTURE
     const unmodded = await expectedDisplay(fixture, [])
+    await gotoSongSelect(page)
     await setDifficultyDelay(page, 4_000)
+    await page.getByTestId('osz-file-input').setInputFiles(loaderOsz(fixture))
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 30_000 })
     await startFromSelect(page)
     await expect(page.getByTestId('loader-stars-value')).toHaveText(unmodded.stars, { timeout: 2_000 })
     const pill = await readStarPill(page)
