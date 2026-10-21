@@ -67,14 +67,16 @@ test('点击 logo 展开；Esc 收起；再次点击 logo 进选歌页（官方 
   await page.getByTestId('menu-logo').click()
   await expect(stage).toHaveAttribute('data-stage', 'topLevel')
   // 02e（DEBTS D92）：`data-stage` 变成 topLevel 时，「开始游玩」按钮的 `width` 才从 0 开始过渡到终态 140
-  // （`MainMenuButton.svelte:61-67`：`width 500ms ease-out-expo`，没有 transition-delay；官方
-  // `ButtonSystem.BUTTON_WIDTH = 140`、`MainMenuButton.cs:349-350` 同为 500ms OutExpo）。属性一变就立刻读，
-  // 读到的是过渡起点（本机比云端快：`probe-anim.txt` 的 ROUTING59，0 → 0、61 → 0、126 → 80，437 ms 起稳定在 140）。
+  // （`MainMenuButton.svelte` 的 `.mm-button.is-expanded` 与基础规则：`width 500ms ease-out-expo`；官方
+  // `ButtonSystem.BUTTON_WIDTH = 140`、`MainMenuButton.cs:349-350` 同为 500ms OutExpo）。
+  // 05d 号票（2026-10-19）起，从 Initial 切出时这段过渡整体多 150 ms 延迟（官方 `ButtonSystem.cs:441` 的
+  // `BeginDelayedSequence(150)`，本产品照做：`--mm-expand-delay`），所以本次操作从点击到宽度开始变化会比下面
+  // 这组历史读数晚 150 ms，计时断言另见 `tests/05d-main-menu-expand-delay.spec.ts`。下面这段是 05d 之前
+  // （02e 探针，本机 D3D11，3 次）的读数，留作过渡本身形状的参照：属性一变就立刻读，读到的是过渡起点
+  // （0 → 0、61 → 0、126 → 80，437 ms 起稳定在 140）；样式切换在点击任务里就完成（`data-stage` 在点击后
+  // +0.4 ms 变更）；过渡的起点（`getAnimations()` 的 currentTime 反推）约在 +55～57 ms，即点击之后的第二帧
+  // （帧时刻 +56～59 ms，本机帧间隔约 31 ms），第一个宽度大于 0 的采样在 +87 ms。
   // 所以这里等的是终态 140（「展开落地」），判据不变：下面仍然断言 `width > 0`。
-  // 开头约 60 ms 宽度为 0 的原因（02e 探针，本机 D3D11，3 次）：样式切换在点击任务里就完成（`data-stage` 在点击后
-  // +0.4 ms 变更，产品侧没有延迟）；过渡的起点（`getAnimations()` 的 currentTime 反推）约在 +55～57 ms，即点击之后的
-  // 第二帧（帧时刻 +56～59 ms，本机帧间隔约 31 ms），第一个宽度大于 0 的采样在 +87 ms。官方在状态从 Initial 切出时多一段
-  // 150 ms 延迟（`ButtonSystem.cs:441` 的 `BeginDelayedSequence(150)`），产品没有照做，这是 parity 备注，不是本票要改的测试语义。
   await expect
     .poll(async () => (await page.getByTestId('menu-button-play').boundingBox())?.width ?? 0, {
       message: '展开后「开始游玩」按钮宽度应该过渡到终态 140（02e，DEBTS D92）',

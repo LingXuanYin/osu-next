@@ -670,16 +670,22 @@
        隔离组，频谱环（`LogoVisualiser.svelte` 的 `plus-lighter`）就只能对组内透明底做加法、不再对舞台加法
        （D28 结案的那条性质，`05b-r11-blend-additive.spec.ts` 主菜单对照组守着它）。唯一的 `z-index` 在
        `.mm-row` 上，理由见其样式注释。 -->
-  <div class="mm-band" aria-hidden="true"></div>
+  <!-- 05d 号票第 7 条：官方 `ButtonArea` 的 `InternalChild`（`ButtonArea.cs:31-48`）是一个 `Alpha = 0` 的 `Container`，
+       搁板（`ButtonAreaBackground`）与按钮流（`Flow`）都在它里面，`State` 的 setter 对这一个容器 `FadeTo(…, 300)`
+       （`:75-86`，`:83`）。`.mm-area` 是它的对应物：整块一起淡入淡出，搁板自己的 `opacity: 0.85` 与按钮不动。
+       它自己不画任何东西、不改版面（`inset: 0` 与原来两个兄弟节点共用的包含块同尺寸）。 -->
+  <div class="mm-area">
+    <div class="mm-band" aria-hidden="true"></div>
 
-  <div class="mm-row">
-    <MainMenuButton role="settings" label="设置" expanded={expanded} onActivate={handleActivateSettings} bindEl={bindButtonEl(0)} />
+    <div class="mm-row">
+      <MainMenuButton role="settings" label="设置" expanded={expanded} onActivate={handleActivateSettings} bindEl={bindButtonEl(0)} />
 
-    <!-- 官方 `LogoFacade` 的对应物：只占位、不画任何东西，宽度 = 下面 logo 的 `diameter`（布局宽；
-         展开态的 0.5 缩放是 `transform`，不改布局宽，与此前 logo 直接排在这里时的按钮位置逐像素相同）。 -->
-    <div class="mm-logo-facade" style:width="{MENU_LOGO_DIAMETER}px" aria-hidden="true"></div>
+      <!-- 官方 `LogoFacade` 的对应物：只占位、不画任何东西，宽度 = 下面 logo 的 `diameter`（布局宽；
+           展开态的 0.5 缩放是 `transform`，不改布局宽，与此前 logo 直接排在这里时的按钮位置逐像素相同）。 -->
+      <div class="mm-logo-facade" style:width="{MENU_LOGO_DIAMETER}px" aria-hidden="true"></div>
 
-    <MainMenuButton role="play" label="开始游玩" expanded={expanded} onActivate={handleActivatePlay} bindEl={bindButtonEl(1)} />
+      <MainMenuButton role="play" label="开始游玩" expanded={expanded} onActivate={handleActivatePlay} bindEl={bindButtonEl(1)} />
+    </div>
   </div>
 
   <div
@@ -697,7 +703,9 @@
 
   <div class="mm-ticker" class:is-visible={tickerVisible} data-testid="menu-ticker">
     <div class="mm-ticker-title">{tickerTitle}</div>
-    <div class="mm-ticker-artist">{tickerArtist}</div>
+    {#if tickerArtist}
+      <div class="mm-ticker-artist">{tickerArtist}</div>
+    {/if}
   </div>
 
   <div class="mm-fountain-anchor mm-fountain-anchor-left" style:left="{FOUNTAIN_X_ANCHOR}px">
@@ -731,6 +739,24 @@
 <style>
   .menu-stage {
     --mm-kiai: 0;
+    /* 05d 号票（leader 裁定 2026-10-19，DEBTS D97）：状态从 `Initial` 切出时，按钮区与各按钮的变换推迟 150 ms。
+     * 官方 `ButtonSystem.cs:441` `using (buttonArea.BeginDelayedSequence(lastState == ButtonSystemState.Initial ? 150 : 0))`
+     * 包住 `buttonArea.ButtonSystemState = state` 与逐按钮的 `b.ButtonSystemState = state`；`updateLogoState(lastState)`
+     * 在 `:435`、在 `using`（`:441`）之前 ⇒ logo 不延迟。`BeginDelayedSequence` 第二参数缺省 `recursive = true`
+     * （框架 `Transformable.cs:276`），`CompositeDrawable.AddDelay` 把它加给整棵子树（`CompositeDrawable.cs:1284-1296`）
+     * ⇒ 搁板（`ButtonAreaBackground` 的 `ScaleTo`）与每个 `MainMenuButton.animateState()` 的 `ResizeTo`/`FadeTo` 一起推迟。
+     * 只在这一处声明；`MainMenuButton.svelte` 经 CSS 自定义属性继承拿到（该组件只在本文件里用）。
+     *
+     * 这是我们保留的偏离（05d 号票「保留的偏离」；对应官方与本产品两态模型的差别，不是漏做）：
+     *  1. `buttonArea.FinishTransforms(true)`（`ButtonSystem.cs:439`）：官方在 150 ms 延迟还没走完时又切状态，会先把
+     *     所有未完成的变换直接跳到终态，再开始新的一轮。CSS 过渡是「从当前计算值反向走」，没有跳终态这一步；两态模型里
+     *     只有在展开后 150 ms 内立刻 Esc（或闲置收起）才碰得到，走的是平滑反向，不是官方的瞬跳。
+     *  2. 状态 setter 里立即生效的属性（官方不推迟的那部分，`MainMenuButton.cs:81-83` `IsPresent`、`:296` `HandleNonPositionalInput`、
+     *     `ButtonSystem.cs:435` `updateLogoState`、`:443-446` 的 `State` / `ButtonSystemState` 赋值本身）：本产品里对应
+     *     `tabindex`、键盘焦点转移、logo 缩放，都在 `expanded` 一变的那一刻生效、不进 `--mm-expand-delay`。
+     *  3. 搁板固定的 `opacity: 0.85`（`.mm-band`）：我方观察值。官方 `ButtonAreaBackground` 只设了 `Colour = OsuColour.Gray(50)`
+     *     （`ButtonArea.cs:99-106`），没有单独的透明度；按钮区整块淡入（`.mm-area`）是照官方做的，0.85 与它相乘、不改它。 */
+    --mm-expand-delay: 150ms;
     position: relative;
     isolation: isolate;
     overflow: hidden;
@@ -755,6 +781,23 @@
     background-position: center;
   }
 
+  /* 官方 `ButtonArea.InternalChild`（`ButtonArea.cs:31-48`）：`Alpha = 0`，`State` 的 setter 里 `FadeTo(state == Hidden ? 0 : 1, 300)`
+   * （`:75-86`，默认 `Easing.None` = 线性）。该 setter 在 `ButtonSystem.cs:441` 的 `BeginDelayedSequence(lastState == Initial ? 150 : 0)` 里
+   * 被调用 ⇒ 离开 Initial（展开）时 0→1 用 300 ms、前面多 150 ms；回 Initial（收起）时 1→0 同样 300 ms、不延迟。
+   * 时长 `--duration-fast` = 300 ms（`design/_tokens.css`）。两条规则各写各的过渡：基础规则是收起方向（无延迟），
+   * `.is-expanded` 规则是展开方向（带 `--mm-expand-delay`）——CSS 过渡取「变化之后」那一侧的样式，所以延迟只给展开。
+   * 原值：按钮与搁板没有整块淡入（搁板只有下面的 `scaleY`，按钮宽度从 0 长出）→ 新值：整块 0→1。 */
+  .mm-area {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity var(--duration-fast) linear;
+  }
+  .menu-stage.is-expanded .mm-area {
+    opacity: 1;
+    transition: opacity var(--duration-fast) linear var(--mm-expand-delay);
+  }
+
   /* 官方 ButtonAreaBackground：展开态下logo/按钮所在的水平"搁板"。 */
   .mm-band {
     position: absolute;
@@ -768,11 +811,16 @@
     border-top: 1px solid var(--border-strong);
     border-bottom: 1px solid var(--border-strong);
     opacity: 0.85;
+    /* 收起（回 Initial）：`ScaleTo((2, 0), 300, InSine)`，不延迟。 */
     transition: transform var(--duration-fast) var(--ease-in-sine);
   }
+  /* 展开（离开 Initial）：长出的 400 ms 前面多一段 `--mm-expand-delay`（官方 `ButtonAreaBackground.State` 的
+   * `ScaleTo(Vector2.One, 400, OutQuint)` 在 `BeginDelayedSequence(150)` 里，`ButtonArea.cs:123-124`，经 `:71` 的 `buttonAreaBackground.ButtonSystemState = value` 触发）。
+   * 收起（回 Initial）用上面的基础规则，不延迟——官方 `lastState == TopLevel` 时延迟为 0。CSS 过渡取
+   * 「变化之后」那一侧的样式，所以延迟只写在展开态上，正好对应「只在离开 Initial 时延迟」。 */
   .menu-stage.is-expanded .mm-band {
     transform: translateY(-50%) scaleY(1);
-    transition: transform var(--duration-band-grow) var(--ease-out-quint);
+    transition: transform var(--duration-band-grow) var(--ease-out-quint) var(--mm-expand-delay);
   }
 
   /* `z-index: 0` 让按钮行自成层叠上下文：`MainMenuButton.svelte` 的 `.mm-button` 带 `z-index: 1`，
@@ -851,35 +899,112 @@
      * 额外代码，只需要截图验证（见视觉验证第 4 轮）。 */
     top: calc(var(--toolbar-height, 2.5rem) + 5px);
     right: 15px;
-    /* 43 号票复核（判「保留」，但**这是我们保留的偏离**，不写成 parity）：
+    /* 05d 号票（leader 裁定 2026-10-19）：宽度上限去掉，照官方——推翻 43 号票当时的「保留」（DEBTS D57）。
      * 官方 `SongTicker` 是 `AutoSizeAxes = Axes.Both`（`osu.Game/Screens/Menu/SongTicker.cs:32`、
-     * 内层文本流同为 `Axes.Both` `:68`）——**没有任何宽度上限**，长标题向左生长，只受宿主
-     * `MainMenu.cs:183-187` 的 `Anchor/Origin = TopRight` + `Margin { Right = 15, Top = 5 }` 约束。
-     * 我们这 280px 是官方没有的限制 ⇒ 与 DEBTS D55 **同向**（官方无上限、我方加限）。
-     * 判保留的理由是**对象不同**：这是文本块、不是屏幕级容器（本票判据的界线），
-     * 且此段是 05b 已验收的几何。已知差值（官方无上限 vs 我方 280px）登记为 DEBTS D57。 */
-    max-width: 280px;
-    text-align: right;
-    padding: var(--space-xs) var(--space-md);
-    border-radius: var(--radius-md);
-    background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 8px 20px hsl(245 20% 75% / 0.14);
+     * 内层文本流同为 `Axes.Both` `:68`），`OsuSpriteText` 单行不折行、没有 `MaxWidth`——长标题向左生长，
+     * 只受宿主 `MainMenu.cs:183-187` 的 `Anchor/Origin = TopRight` + `Margin { Right = 15, Top = 5 }` 约束。
+     * 原值 `max-width: 280px`（我方独有）→ 新值：不设上限，`width: max-content` + `white-space: nowrap`。
+     * 超出舞台左缘的部分被 `.menu-stage` 的 `overflow: hidden` 截掉，与官方「超出屏幕即被裁」同构。 */
+    width: max-content;
+    white-space: nowrap;
+    /* 官方 `FillFlowContainer { Direction = Vertical, Spacing = (0, 3) }`（`SongTicker.cs:66-72`），两个
+     * `OsuSpriteText` 都是 `Anchor/Origin = TopRight`（`:75-76`、`:81-82`）⇒ 竖排、靠右对齐。
+     * 原值：块内 `text-align: right`、行距由两个块的 line-height 决定 → 新值：flex 竖排 + `align-items: flex-end`。
+     * 间距 3 单位：间距刻度（`--space-3xs` 2px / `--space-2xs` 4px）里没有 3px，按 `--space-2xs` 的 3/4 换算
+     * （1 单位 = 1px，与刻度注释里「官方 px = rem/16」同一口径）。 */
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: calc(var(--space-2xs) * 3 / 4);
+    /* 行高（05d 号票「第二段的额外要求」，读数见证据 `05d-evidence/`）：原值继承 `line-height: 1.5` → 新值 `1`。
+     * 官方 `SpriteText.UseFullGlyphHeight` 缺省 true（框架 `SpriteText.cs:233`），此时 `TextBuilder` 每一行的高度就是字号
+     * （`osu.Framework/Text/TextBuilder.cs:191`：`useFontSizeAsHeight ? font.Size : glyph.Height`）⇒ 标题盒高 24、艺术家盒高 16，
+     * 两行之间只有 `Spacing = (0, 3)` 的 3 单位（`SongTicker.cs:70`）。继承 1.5 会让盒高变成 36 / 24，
+     * 第 1 轮截图读数里两行的视觉间距（标题 descender 底到艺术家大写字母顶）是 12 px，是官方 3 单位的 4 倍。 */
+    line-height: 1;
+    /* 纯展示：官方 `SongTicker` 没有任何输入处理（`Container` 默认不拦截指针）。`isolation` 让下面 `::before`
+     * 的 `z-index: -1` 圈在跑马灯自己的层叠上下文里，不会钻到舞台背景（皮肤背景层 `.mm-skin-background`）后面。 */
+    pointer-events: none;
+    isolation: isolate;
+    /* 淡入淡出缓动：官方 `FadeInFromZero(fade_duration / 2f)` 与 `FadeOut(fade_duration)` 的 `easing` 默认
+     * `Easing.None`（框架 `osu.Framework/Graphics/TransformableExtensions.cs:299`、`:307`）= 线性。原值 `ease` → 新值 `linear`；
+     * 时长 800 / 400 与 `checkTicker()` 的 `400 + 4000` 不动（票面「计时已核过」）。 */
     opacity: 0;
-    transition: opacity 800ms ease;
+    transition: opacity 800ms linear;
   }
   .mm-ticker.is-visible {
     opacity: 1;
-    transition: opacity 400ms ease;
+    transition: opacity 400ms linear;
   }
+  /* 官方背衬（`SongTicker.cs:35-65`）：只有阴影，没有卡片、没有边框、没有独立的实心底色。
+   *
+   * 结构：外层 `Container { Anchor = TopRight, Origin = TopRight, Position = (5, -5), Padding = -5,
+   * RelativeSizeAxes = Both }`，里面一个 `CircularContainer { RelativeSizeAxes = Both, Masking = true,
+   * EdgeEffect = Shadow }` + 一个 `Alpha = 0` 的 `Box`。文本盒记作 W×H（右上角在宿主右上角）：
+   *   外层容器 = 文本盒平移 (+5, -5)，`Padding = -5` 把内容区向四周各撑开 5 ⇒ 胶囊 = [0, W+10] × [-10, H]，
+   *   即相对文本盒：左、下与文本盒齐，上、右各多出 10。`CircularContainer.CornerRadius = min(w, h) / 2`
+   *   （`CircularContainer.cs`）⇒ 圆角到底的胶囊。这里 `inset: -10px -10px 0 0`（上 右 下 左）+ `border-radius` 取极大值
+   *   （CSS 在圆角重叠时按比例缩到 min(w, h) / 2）。
+   *
+   * EdgeEffect 怎么画（读 `CompositeDrawable.DrawNode.cs:118-140` + `sh_Masking.h`，不是猜的）：
+   *   - 效果矩形 = 胶囊向外扩 `Radius = 75`，圆角半径 = r + 75（r = 胶囊自己的圆角）；`BlendRange = Radius = 75`、
+   *     `AlphaExponent = 2`、`Hollow` 缺省 false。
+   *   - 着色器：d = 到「胶囊缩进 r 之后的脊线」的距离；alpha = A · clamp((r + 75 - d) / 75, 0, 1)²。
+   *     即：**胶囊内部（d ≤ r）是均匀的 A**，往外在 75 px 内按线性再平方衰减到 0。A = `Gray(0.04f).Opacity(0.3f)`
+   *     （`SongTicker.cs:52`；`Radius = 75` 在 `:50`）= rgb(10.2, 10.2, 10.2) × 0.3。
+   *   所以「没有实心底」指的是没有独立的底色元素；胶囊内部那层 0.3 的黑，正是这个阴影自己的内部（`Hollow` 缺省 false，
+   *   框架里专门有 `Hollow` 开关就因为缺省会填内部）。内部这层照画（`background`），外部衰减用 `box-shadow` 逼近。
+   *
+   * 换算：CSS 外阴影不画进自己的 border box，所以内部由 `background` 补 A；外部 `box-shadow: 0 0 B S A`，
+   * B = 模糊半径（高斯 σ = B/2），S = spread。官方外部剖面 A·(1 - x/75)²（x = 离胶囊边缘的距离）不是高斯，
+   * 取 S、B 做数值拟合：在 230×61 / 140×61 / 520×61 三种胶囊上算整个外部区域的平均绝对误差，S=26、B=40 最小
+   * （平均 0.0047，即峰值 0.3 的 1.6%；最大 0.043）。对比直觉值：B=75、S=0 平均 0.034（过糊过淡）；
+   * S=37、B=37.5 平均 0.028。方法：逐像素对比官方场与「胶囊 + 高斯卷积」的 CSS 场，脚本随 05d 号票的证据入库。
+   * 颜色用 `rgb(10.2 10.2 10.2 / 0.3)`——0.04 × 255 = 10.2，不取整。 */
+  .mm-ticker::before {
+    content: '';
+    position: absolute;
+    inset: -10px -10px 0 0;
+    z-index: -1;
+    border-radius: 9999px;
+    background: rgb(10.2 10.2 10.2 / 0.3);
+    box-shadow: 0 0 40px 26px rgb(10.2 10.2 10.2 / 0.3);
+  }
+  /* 字号：官方标题 `size: 24, Light, italics`、艺术家 `size: 16`（`SongTicker.cs:77`、`:83`），比例 3:2。
+   * 原值：标题 `1.1rem`（17.6px）、艺术家 `--font-size-caption1`（14px），比例 1.26 → 新值：
+   *   - 艺术家 = `--font-size-body`（16px = `OsuFont.DEFAULT_FONT_SIZE`，刻度里正是官方 16）；
+   *   - 标题 = `--font-size-body` × 1.5（= 24px）。刻度里没有 24px 这一档；唯一恰好 3:2 的一对是
+   *     `--font-size-heading2` : `--font-size-caption2` = 18 : 12，但那会把两行都缩到官方的 75%，
+   *     所以用 body 做基准按比例算，绝对值与官方一致、随根字号等比、3:2 不依赖具体取值。
+   *
+   * 斜体（05d 号票「裁定第 3 条订正」，2026-10-19）：原值 `font-style: italic` → 新值 `normal`（Light 直体）。
+   * `SongTicker.cs:77` 的调用确实写了 `italics: true`，但 `OsuFont.GetFont` 把它交给 `getItalics()`，后者恒返回 false
+   * （`osu.Game/Graphics/OsuFont.cs:96-101`：「right now none of our fonts support italics」）⇒ 官方屏幕上画出来的是
+   * `Torus-Light` 直体。读到调用点就当成斜体是错的，要读到被调函数的实现。 */
   .mm-ticker-title {
-    font-size: 1.1rem;
+    font-size: calc(var(--font-size-body) * 1.5);
     font-weight: var(--font-weight-light);
-    font-style: italic;
+    font-style: normal;
     color: var(--text-primary);
   }
   .mm-ticker-artist {
-    font-size: var(--font-size-caption1);
+    font-size: var(--font-size-body);
     color: var(--text-secondary);
+  }
+  /* 文字阴影（05d 号票第 6 条，leader 2026-10-19 审查追加）：`OsuSpriteText` 的构造函数设 `Shadow = true`
+   * （`osu.Game/Graphics/Sprites/OsuSpriteText.cs:17-21`），`SongTicker` 的两行都是 `OsuSpriteText` 且没有改阴影参数 ⇒ 两行都带
+   * 框架默认阴影：`shadowColour = (0, 0, 0, 0.2)`、`shadowOffset = (0, 0.06)`（框架 `SpriteText.cs:194`、`:213`），
+   * 偏移按 `shadowOffset × Font.Size` 换算（`:508-509`）；阴影就是把每个字形原样再画一遍、平移这个偏移、没有模糊
+   * （`SpriteText.DrawNode.cs:66-78`）。
+   *   - 偏移：`0 0.06em`（`em` 取本元素字号 ⇒ 标题 24 × 0.06 = 1.44px、艺术家 16 × 0.06 = 0.96px，与官方同一换算）；模糊 0。
+   *   - 颜色：官方 `finalShadowColour = shadowColour.MultiplyAlpha(max(R, G, B)²)`（`SpriteText.DrawNode.cs:55-61`，「避免深色文字出现脏阴影」），
+   *     官方文字是白色（max = 1）⇒ alpha 恰为 0.2。我方文字色用 token（`--text-primary` / `--text-secondary`，不是纯白），
+   *     所以同样按文字色的最大通道平方折算：`0.2 × (max(r, g, b) / 255)²`，用 CSS 相对色语法直接从文字色算，token 变了它自己跟着变。
+   *     第一行是不支持相对色 / `pow()` 的浏览器的退路（官方白字下的 0.2）。
+   * 全站「每个 `OsuSpriteText` 都带默认阴影」本仓普遍没做，那是另一件事，本票不扩（只给跑马灯这两行）。 */
+  .mm-ticker-title,
+  .mm-ticker-artist {
+    text-shadow: 0 0.06em 0 rgb(0 0 0 / 0.2);
+    text-shadow: 0 0.06em 0 rgb(from currentColor 0 0 0 / calc(0.2 * pow(max(r, g, b) / 255, 2)));
   }
 </style>

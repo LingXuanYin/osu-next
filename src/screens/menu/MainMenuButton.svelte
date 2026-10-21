@@ -62,8 +62,24 @@
       width var(--duration-menu-expand) var(--ease-out-expo),
       margin var(--duration-menu-expand) var(--ease-out-expo);
   }
+  /* 05d 号票（DEBTS D97）：离开 Initial 时，按钮的展开变换（宽度与负边距）推迟 `--mm-expand-delay`（150 ms）。
+   * 官方 `ButtonSystem.cs:441` 的 `BeginDelayedSequence(150)` 包住 `b.ButtonSystemState = state`，里面
+   * `MainMenuButton.animateState()`（`MainMenuButton.cs:328-360`）的 `background.ResizeTo(...)`、`FadeIn` 是变换，
+   * 被推迟；`State` / `buttonSystemState` 赋值、`IsPresent`（`:81` 起，`state == Expanded` 即可见）与
+   * `HandleNonPositionalInput`（`:296`）是立即生效的属性，不推迟——对应这里的 `tabindex` 与键盘焦点
+   * （模板里 `expanded` 一变就生效，`MainMenu.svelte` 的 `handleActivateLogo()` 同一刻把焦点送到「开始游玩」）。
+   * 官方 `HandlePositionalInput`（`:297`）要求 `background.Width / initialSize.X >= 0.8`，宽度没动之前本来就点不到；
+   * 这里宽度在延迟期里保持 0，同样点不到。
+   * 延迟只给展开方向，用两条规则各写各的过渡：基础规则 `.mm-button` 的 `transition` 是收起方向（回 Initial，
+   * 官方 `lastState == TopLevel` 时延迟 0），不带延迟；下面 `.is-expanded` 规则重写整条 `transition`、末尾加延迟，是展开方向。
+   * CSS 过渡取「变化之后」那一侧的样式：展开时变化之后 = `.is-expanded` 规则（带延迟），收起时变化之后 = 基础规则（无延迟）。
+   * 变量在 `MainMenu.svelte` 的 `.menu-stage` 上声明；兜底 0ms 让本组件脱离主菜单使用时不带延迟。
+   * 收起不漏延迟的计时读数：`tests/05d-main-menu-expand-delay.spec.ts` 第二条用例（`05d-collapse` annotation）。 */
   .mm-button.is-expanded {
     width: 140px;
+    transition:
+      width var(--duration-menu-expand) var(--ease-out-expo) var(--mm-expand-delay, 0ms),
+      margin var(--duration-menu-expand) var(--ease-out-expo) var(--mm-expand-delay, 0ms);
   }
   /* 官方 `WEDGE_WIDTH=20` 的负向重叠（`Flow.Spacing=(-WEDGE_WIDTH,0)`），让相邻楔形互相咬合。 */
   .mm-button.is-expanded[data-role='settings'] {
@@ -109,9 +125,12 @@
     transition: opacity calc(var(--duration-menu-expand) * 0.6) linear;
     pointer-events: none;
   }
+  /* 官方 `MainMenuButton.Update()`（`:303`）：`content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3, 0, 1)`
+   * ——文字不透明度跟着宽度走，宽度被推迟，文字也跟着推迟。这里文字不透明度是独立的 CSS 过渡（宽度的近似），
+   * 所以在原来的 0.3 × 展开时长之上再加同一个 `--mm-expand-delay`，保持两者的相对关系不变。 */
   .mm-button.is-expanded .mm-button-label {
     opacity: 1;
-    transition-delay: calc(var(--duration-menu-expand) * 0.3);
+    transition-delay: calc(var(--mm-expand-delay, 0ms) + var(--duration-menu-expand) * 0.3);
   }
 
   .mm-button-icon {
