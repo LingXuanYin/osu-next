@@ -1122,6 +1122,9 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
 
   // 02g 第三阶段：`firstHyperSpawn − 3000` = 判定 fruit1 之后第一个被处理的帧离判定点多远（起点前置条件 C2 用的就是它；这里按暂停后的完整快照再记一次，核「第一次残影生成时才建节点」的假设）。
   // 只记账：从判定前后到暂停之间的帧间隔窗口（与起点前置条件同一个函数、窗口终点换成暂停之后）。万一暂停落点或条数异常，能区分「暂停前又卡了一下」与别的原因。
+  // C4 的上界取 `FRUIT2_JUDGE_MS`（02g D259 那一段改，只动这条 annotation，判定不动）：这里的检查点在暂停之后，暂停目标本来就在 `判定 − max(30, 2 帧)`，
+  // 暂停后的谱面时刻正常落在目标之后一帧多一点，会越过起点检查用的 `判定 − 1.5 帧`——此前它因此在全绿的运行里照样写出 `ok=false`
+  // 和「暂停已经来不及落在判定之前」（×40 最终轮 20 次、全文件 ×10 里 5 次）。暂停要落在判定之前，上界就是判定时刻本身。
   const postPause = await readFrameCheckpoint(page)
   test.info().annotations.push({
     type: '02g-window-to-pause',
@@ -1132,7 +1135,7 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
       firstSpawnMs: postPause.spawnTimes.length > 0 ? Math.min(...postPause.spawnTimes) : null,
       t0,
       checkpointTrackMs: postPause.trackTimeMs,
-      latestCheckpointTrackMs: FRUIT2_JUDGE_MS - 1.5 * frameMs,
+      latestCheckpointTrackMs: FRUIT2_JUDGE_MS,
     }).text,
   })
   const spawnTimes = snapshot.trails.filter((e) => e.animation === 'hyperdashing' || e.animation === 'afterimage').map((e) => e.spawnTimeMs)
