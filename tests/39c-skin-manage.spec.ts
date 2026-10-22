@@ -159,9 +159,11 @@ test('设置页显示当前皮肤名，刷新后仍正确；导入过的皮肤�
     `命中圈中心像素应该是夹具皮肤纹理(纯白) × 夹具 Combo1 连击色 = ${JSON.stringify(EXPECTED_FIXTURE_PX)}，实际截图像素 ${JSON.stringify(fixture.circle)}`,
   ).toBe(true)
 
-  // 5. 点「恢复默认外观」：文案与按钮当场消失（不刷新页面）。
+  // 5. 点「删除」（42 第二段起的危险样式入口）→ 确认框 → 按住确认：文案与按钮当场消失（不刷新页面）。
+  //    `click({ delay })` 是按住 650 ms 再松开，过了危险钮的 500 ms 按住确认。
   await openSettings(page)
   await page.getByTestId('settings-skin-restore-default').click()
+  await page.getByTestId('confirm-dialog-confirm').click({ delay: 650 })
   await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：内置默认外观')
   await expect(page.getByTestId('settings-skin-restore-default')).toHaveCount(0)
   await closeSettings(page)
