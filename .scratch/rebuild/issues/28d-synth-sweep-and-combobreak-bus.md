@@ -82,3 +82,15 @@
 **审查中登记**：
 - **D268 → 27-2**：`tests/39c-catch-gameplay.spec.ts:2660-2667` 的注释说预热断连音会消耗 `Math.random`，引用的行号也漂移了。28d 之后噪声不再走 `Math.random`。这条用例在第一次 seek 前重新播种，不依赖这条前提，只是注释过时。
 - **D269 → 28b-2**：失败音效直连 `effectGain`，没经过 pan 0 的 `StereoPanner`。打击音与断连音都经过它：单声道输入在 pan 0 时左右各乘 cos(π/4)。所以失败音效相对它们约响 3 dB。这是按规范推算的，没在浏览器里量。
+
+## 全量门禁与关票（2026-10-23，leader）
+
+[门禁记录](../lane-reports-2026-10-01/gate-2026-10-23/README.md)：受测代码含 28d（`51d7440`，集成 `ed51e55`）。
+
+- 验收第 4 条的端到端回归全绿：`tests/gameplay-hitsounds.spec.ts`、`tests/gameplay-hitsound-loops.spec.ts`、`tests/24bc-muted-hitsound-orphan-up.spec.ts`。
+- 门禁里有两条红，都与 28d 无关：
+  - 43f 的 Options 竞态，见 DEBTS D275；
+  - 46d 的字体路径，见 D276。
+- 门禁跑的时候没有字体文件，见 D276。音频面不受影响。
+
+**结论：关票，核销 D265、D266。**
