@@ -47,6 +47,36 @@ const VOLUME_RAMP_TAU = 0.01
  *  读数抖动。 */
 const CONFIRM_TOLERANCE_MS = 1
 
+/**
+ * 失败演出的频率斜坡（`rampFrequencyTo`）按**无量纲乘数**记录：有效速率 = 基准速率 × m(τ)，τ 为自锚点起算的
+ * `AudioContext` 秒数。
+ *
+ * - 斜坡只作用于锚点之后：`rampFrequencyTo()` 与播放中的 `setRate()` 都把锚点钉在调用那一刻，所以锚点之后的乘数
+ *   就是当前这一条斜坡的乘数；锚点之前按 1 外推。
+ * - m(τ) 从 `fromMul` 线性走到 `toMul`，历时 `durationSec`，之后保持 `toMul`（`durationSec = 0` 即常数）。
+ * - 恒等斜坡 `NO_FREQUENCY_RAMP`（1 → 1，0 秒）表示没有斜坡。
+ *
+ * 对应官方 `Track.Rate => AggregateFrequency.Value * AggregateTempo.Value`（framework
+ * `osu.Framework/Audio/Track/Track.cs:110-112`）：频率调整是音轨速率的乘法因子，游戏时钟以音轨为源。
+ */
+interface FrequencyRamp {
+  readonly fromMul: number
+  readonly toMul: number
+  readonly durationSec: number
+}
+
+const NO_FREQUENCY_RAMP: FrequencyRamp = { fromMul: 1, toMul: 1, durationSec: 0 }
+
+/**
+ * `contextTimeAtTrackTime()` 对「谱面时刻在斜坡降到 0 之后永远到不了」的情形返回的 AudioContext 时刻（秒）。
+ *
+ * 取有限值而不是 `Infinity`：`AudioBufferSourceNode.start(when)` 的 `when` 是 WebIDL `double`，非有限值会抛
+ * TypeError（依 WebIDL 规范；本段没有在浏览器里核过）。`Gameplay.svelte` 的节拍器路径会把返回值原样交给
+ * `start()`（`SamplePlayer.#startMetronomeSource` 的 `contextTimeSec > ctx.currentTime` 分支）。1e9 秒约 31.7 年，
+ * `AudioContext.currentTime` 在任何会话里都走不到它，所以这一拍排定之后永远不会响。
+ */
+export const NEVER_CONTEXT_TIME_SEC = 1e9
+
 export class AudioClock {
   private readonly context: AudioContext
   private buffer: AudioBuffer | null = null
@@ -54,7 +84,7 @@ export class AudioClock {
   private readonly gainNode: GainNode
   private volumeValue: number
 
-  /** 锚点：`play()`/`setRate()` 被调用那一刻的 `context.currentTime`（秒）。 */
+  /** 锚点：`play()`、`setRate()`、`rampFrequencyTo()` 被调用那一刻的 `context.currentTime`（秒）。 */
   private anchorContextTimeSec = 0
   /**
    * 锚点处的**原始 buffer 位置**（未减 offset），单位 ms。
@@ -66,7 +96,10 @@ export class AudioClock {
   /** 暂停时定格的、已修正的谱面时间；也是尚未开始播放前 `getCurrentTimeMs()` 的返回值。 */
   private pausedTrackTimeMs = 0
   private playing = false
+  /** 基准速率（mod 速率、用户倍速）。有效速率 = 它 × `freqRamp` 在此刻的乘数（21d）。 */
   private rate = 1
+  /** 失败演出的频率斜坡，乘数形式，见 `FrequencyRamp`（21d）。没有斜坡时为 `NO_FREQUENCY_RAMP`。 */
+  private freqRamp: FrequencyRamp = NO_FREQUENCY_RAMP
 
   /**
    * 输出管线的延迟估算，单位 ms。
@@ -336,10 +369,13 @@ export class AudioClock {
    * 负数内容，此时会把 `source.start()` 的实际起播时刻往后**延迟**到虚拟位置到达 0 buffer 偏移
    * 的那一刻，而不是提前把开头几秒的音频放掉——`getCurrentTimeMs()` 在这段延迟期间仍然按真实
    * 流逝的墙钟时间平滑地从负数推进到 0。
+   *
+   * 21d：进行中的频率斜坡随 source 一起作废，回到基准速率（`seek()` 播放中与 `resume()` 都走到这里）。
    */
   play(trackTimeMs: number, rate: number): void {
     if (!this.buffer) throw new Error('AudioClock.play called before loadTrack resolved')
     this.stopSource()
+    this.freqRamp = NO_FREQUENCY_RAMP
     // D13 修复：每次重新起锚都当场重读一次活的 outputLatency——见 refreshOutputLatency() 文档。
     // 必须排在下面读 totalOffsetMs 之前，这次 play() 用的就应该是刚刷新的值。
     this.refreshOutputLatency()
@@ -382,12 +418,18 @@ export class AudioClock {
    * （至多 `ALLOWABLE_ERROR_MS ≈ 33ms`）的插值读数。冻结在带误差的插值值上会让下一次 `resume()`
    * 从错误位置重新起播，产生本可避免的可闻跳变——`reanchorInterpolation()`（`play()`/`resume()`
    * 末尾）已经会在恢复播放时把插值状态重新起锚，这里不需要额外调用。
+   *
+   * 21d：定格的是**积分值**（`rawSourceTimeMs()` 已经含了到此刻为止的频率斜坡），不是斜坡起点的基准外推。进行中的
+   * 斜坡随 source 作废：`resume()` 回到基准速率，不接着走完剩下的斜坡。官方 `Player.Pause()` 在失败之后不允许暂停
+   * （`osu.Game/Screens/Play/Player.cs:1060`、`:1066` 的 `!GameplayState.HasFailed`），所以这条分支只在本仓允许暂停的
+   * 情形下才会走到。
    */
   pause(): void {
     if (!this.playing) return
     this.pausedTrackTimeMs = this.rawSourceTimeMs()
     this.stopSource()
     this.playing = false
+    this.freqRamp = NO_FREQUENCY_RAMP
   }
 
   /**
@@ -437,6 +479,10 @@ export class AudioClock {
    *
    * 若尚未播放，只是记下 `rate` 供下一次 `play()`/`resume()` 使用（不影响暂停态的读数）。
    *
+   * 21d：**进行中的频率斜坡在当前积分值上重锚**。锚点钉在此刻的积分值（`rawSourceTimeMs()` 已经含了到此刻为止的斜坡），
+   * 斜坡此刻的乘数原样带进新锚点，只把剩余时长带过去；有效速率从此刻起是新基准 × 剩余乘数。斜坡已经结束时乘数保持终值，
+   * 所以失败演出结束后 `setRate()`（Adaptive Speed 每帧都会调）不会让可听速率或读数重新动起来。
+   *
    * 24d 号票修复轮 2（leader 裁定，核实方 v-24d 缺陷 1）：重锚**必须**用 `rawSourceTimeMs()`
    * （未插值源时钟真值），**不能**用 `getCurrentTimeMs()`（插值读数）——旧实现读插值值重锚，
    * 把"插值值与源值此刻的瞬时差"永久固化进了新锚点，WU/WD 下持续变速会让判定时钟相对音频随机
@@ -467,33 +513,59 @@ export class AudioClock {
       this.rate = rate
       return
     }
-    const trackTimeMs = this.rawSourceTimeMs()
     const now = this.context.currentTime
-    this.source.playbackRate.setValueAtTime(rate, now)
-    this.rate = rate
+    const elapsedSec = now - this.anchorContextTimeSec
+    // 积分到此刻为止（旧基准 × 旧斜坡）固化进新锚点；斜坡的乘数与剩余时长原样带过去（21d）。
+    const trackTimeMs = this.rawSourceTimeMs(now)
+    const multiplierNow = this.frequencyMultiplierAt(elapsedSec)
+    const remainingSec = Math.max(0, this.freqRamp.durationSec - elapsedSec)
     this.anchorContextTimeSec = now
     this.anchorRawTrackTimeMs = trackTimeMs + this.totalOffsetMs
+    this.freqRamp = { fromMul: multiplierNow, toMul: this.freqRamp.toMul, durationSec: remainingSec }
+    this.rate = rate
+    // 可听速率按新基准 × 乘数重排：先取消旧调度（斜坡剩余部分也一并作废），再接上此刻的值与剩余斜坡。
+    const param = this.source.playbackRate
+    param.cancelScheduledValues(now)
+    param.setValueAtTime(rate * multiplierNow, now)
+    if (remainingSec > 0) param.linearRampToValueAtTime(rate * this.freqRamp.toMul, now + remainingSec)
   }
 
   /**
-   * fail 演出专用：把**可听的**播放速率线性斜降到 `targetRate`，历时 `durationMs`。
+   * fail 演出专用：把**可听的**播放速率线性斜降到 `targetRate`，历时 `durationMs`，同时让谱面时间随之减速。
    *
-   * 刻意不碰 `this.rate`：那是 `getCurrentTimeMs()` 用来把流逝的墙钟时间映射成谱面时间的
-   * 判定速率字段。只有可听输出衰减，判定/渲染在这 2.5 秒的 fail 序列里仍按 fail 前的速率继续
-   * 前进——任何音频专属效果都不应该悄悄改变判定时钟的速率。
+   * 21d：斜坡同时作用在谱面时间上，与官方 `Track.Rate => AggregateFrequency.Value * AggregateTempo.Value`
+   * 一致（framework `osu.Framework/Audio/Track/Track.cs:110-112`）：频率调整是音轨速率的乘法因子，游戏时钟以音轨为源
+   * （`osu.Game/Screens/Play/Player.cs:991` 启动演出，`:1020-1022` 演出结束才停钟），所以官方实况失败时物件越走越慢、
+   * 停住。本仓的读数（`getCurrentTimeMs()`、`contextTimeAtTrackTime()`）随之减速：有效速率 = 基准速率 ×
+   * m(τ)，m 从起点乘数线性走到 `targetRate / 基准`，历时 `durationMs`，之后保持终值。谱面位移是闭式积分，不逐帧累加。
    *
-   * 若当前没有正在播放的 source，直接 no-op（没有什么可以衰减）。
+   * 不改 `this.rate`（mod 速率与用户倍速）：斜坡只乘在它上面，`setRate()` 改基准时斜坡继续乘。判定记录的速率
+   * （`HitEvent.gameplayRate`）不受影响：官方 `GetTrueGameplayRate()` 只乘 mod 的频率与速度
+   * （`osu.Game/Screens/Play/GameplayClockExtensions.cs:14-22`），不含音轨上挂的频率调整。
    *
-   * `fromRate`（27-1）：斜坡的起点。缺省时从 `playbackRate` 当前值起算（实况：就是 `play()`/`setRate()`
-   * 设下的基准速率）；回放从扫频中途接着排时，起点是 φ 处的值，必须由调用方给出，否则斜坡会从基准值重新开始。
+   * 若当前没有正在播放的 source，直接 no-op（没有什么可以衰减，暂停中也不改定格值）。
+   *
+   * 端点是**绝对**的可听速率（调用签名不变）。`fromRate`（27-1）：斜坡的起点。缺省时从此刻的有效速率起算（实况：就是
+   * `play()`/`setRate()` 设下的基准速率，若上一条斜坡还在走则是它此刻的值）；回放从扫频中途接着排时，起点是 φ 处的值，
+   * 必须由调用方给出，否则斜坡会从基准值重新开始。调用会把锚点重钉在此刻，积分值不变，读数不跳变；之前的斜坡因此被替换。
    */
   rampFrequencyTo(targetRate: number, durationMs: number, fromRate?: number): void {
     if (!this.playing || !this.source) return
-    const param = this.source.playbackRate
     const now = this.context.currentTime
+    const elapsedSec = now - this.anchorContextTimeSec
+    // 旧斜坡在此刻的积分先固化进锚点（读数连续），再换上新斜坡；起点乘数在换之前按旧斜坡算。
+    const trackTimeMs = this.rawSourceTimeMs(now)
+    const durationSec = Math.max(0, durationMs) / 1000
+    const fromMul = fromRate === undefined ? this.frequencyMultiplierAt(elapsedSec) : this.toMultiplier(fromRate)
+    this.anchorContextTimeSec = now
+    this.anchorRawTrackTimeMs = trackTimeMs + this.totalOffsetMs
+    this.freqRamp = { fromMul, toMul: this.toMultiplier(targetRate), durationSec }
+    // 可听速率：端点用调用方给的绝对值（与改动前逐项相同）；起点缺省时取此刻的有效速率，不读 `param.value`
+    // （它不保证是此刻的值）。
+    const param = this.source.playbackRate
     param.cancelScheduledValues(now)
-    param.setValueAtTime(fromRate ?? param.value, now)
-    param.linearRampToValueAtTime(targetRate, now + durationMs / 1000)
+    param.setValueAtTime(fromRate ?? this.rate * fromMul, now)
+    param.linearRampToValueAtTime(targetRate, now + durationSec)
   }
 
   private stopSource(): void {
@@ -513,9 +585,13 @@ export class AudioClock {
   }
 
   /**
-   * `getCurrentTimeMs()` 当前使用的速率倍率（DT/NC 1.5x、HT/DC 0.75x，否则 1）——与最近一次
-   * `play()`/`resume()`/`setRate()` 传入的值相同。纯只读访问器，供需要把「墙钟时长」换算成
-   * 「谱面时长」的调用方（例如 `InputManager` 回推派发延迟）复用同一个倍率，不需要另外假设 1x。
+   * 判定用的基准速率倍率（DT/NC 1.5x、HT/DC 0.75x，否则 1）——与最近一次 `play()`/`resume()`/`setRate()` 传入的值相同。
+   * 纯只读访问器，供需要把「墙钟时长」换算成「谱面时长」的调用方（例如 `InputManager` 回推派发延迟）复用同一个倍率，
+   * 不需要另外假设 1x。
+   *
+   * 21d：**不含**失败演出的频率斜坡（`rampFrequencyTo`）的乘数——斜坡只改可听速率与谱面时间的走速，不改这个字段
+   * （现有单测「27-1」锁住了这一点）。斜坡进行中读数实际走的是 `currentRate × 斜坡乘数`，需要墙钟→谱面换算的调用方
+   * 在斜坡期间的处理留给接线的那一段决定（见 21d-2）。
    */
   get currentRate(): number {
     return this.rate
@@ -528,28 +604,84 @@ export class AudioClock {
    * 24d 号票修复轮 3：每次调用最先 `confirmPendingOutputLatency()`（见该方法文档）——把
    * `statechange` 触发的 outputLatency 变化当成一帧来推进确认状态，与本类把 `nowMs()` 当帧驱动
    * 插值是同一个设计思路，不需要 `Gameplay.svelte` 额外挂一个 rAF 钩子。
+   *
+   * 21d：读数的走速是**有效速率**（基准 × 失败斜坡在此刻的乘数），插值层与源时钟取的是同一瞬间的值。斜坡结束后有效速率
+   * 为 0，读数停住（官方 `InterpolatingFramedClock.Rate => framedSourceClock.Rate`，即 `Track.Rate` 含频率调整）。
    */
   getCurrentTimeMs(): number {
     this.confirmPendingOutputLatency()
     if (!this.playing) return this.pausedTrackTimeMs
-    const sourceTimeMs = this.rawSourceTimeMs()
+    const nowSec = this.context.currentTime
+    const sourceTimeMs = this.rawSourceTimeMs(nowSec)
     const nowMs = this.nowMs()
     const realElapsedMs = nowMs - this.lastRealTimeMs
     this.lastRealTimeMs = nowMs
     // 24d 号票修复轮 4（核实第 3 轮遗留缺陷 5）：`context.state === 'running'` 就是
     // `stepClockInterpolation()` 要的 `sourceIsRunning`——`suspend()` 期间 `ctx.currentTime`
     // 冻结，源时钟没有在走，见该函数文档"源不走时不插值"一节。
-    return stepClockInterpolation(this.interpolation, sourceTimeMs, realElapsedMs, this.rate, this.context.state === 'running')
+    return stepClockInterpolation(this.interpolation, sourceTimeMs, realElapsedMs, this.effectiveRateAt(nowSec), this.context.state === 'running')
   }
 
   /**
    * 未插值的源时钟真值——原 `getCurrentTimeMs()` 的全部内容，逐字保留，只是改名并抽出来供
    * `stepClockInterpolation()` 当作「源时钟」输入（对应官方 `framedSourceClock.CurrentTime`）。
+   *
+   * 21d：谱面时间 = 锚点处的原始位置 + 基准速率 × ∫₀^τ m(s) ds（秒换算成毫秒）。没有斜坡时 m ≡ 1，积分就是 τ，
+   * 与改动前的 `elapsedSec * 1000 * this.rate` 逐项相同。`nowSec` 缺省取 `context.currentTime`；要与同一瞬间的有效速率
+   * 配对的调用方传入同一个值（见 `getCurrentTimeMs()`）。
    */
-  private rawSourceTimeMs(): number {
-    const elapsedSec = this.context.currentTime - this.anchorContextTimeSec
-    const rawTrackTimeMs = this.anchorRawTrackTimeMs + elapsedSec * 1000 * this.rate
+  private rawSourceTimeMs(nowSec = this.context.currentTime): number {
+    const elapsedSec = nowSec - this.anchorContextTimeSec
+    const rawTrackTimeMs = this.anchorRawTrackTimeMs + this.frequencyIntegralSec(elapsedSec) * 1000 * this.rate
     return rawTrackTimeMs - this.totalOffsetMs
+  }
+
+  /** 有效速率 = 基准速率 × 斜坡在 `nowSec` 这一刻的乘数（21d）。没有斜坡时就是 `rate`。`getCurrentTimeMs()` 的插值层用它
+   *  （与源时钟取同一瞬间的值）：读数走多快，就用同一个速率去换算墙钟。`currentRate` 不用它，见该访问器文档。 */
+  private effectiveRateAt(nowSec: number): number {
+    return this.rate * this.frequencyMultiplierAt(nowSec - this.anchorContextTimeSec)
+  }
+
+  /** 斜坡在锚点之后 `elapsedSec` 秒处的乘数 m(τ)（21d）。锚点之前为 1——斜坡只作用于锚点之后（见 `FrequencyRamp`）。 */
+  private frequencyMultiplierAt(elapsedSec: number): number {
+    if (elapsedSec < 0) return 1
+    const { fromMul, toMul, durationSec } = this.freqRamp
+    if (durationSec > 0 && elapsedSec < durationSec) return fromMul + (toMul - fromMul) * (elapsedSec / durationSec)
+    return toMul
+  }
+
+  /** ∫₀^τ m(s) ds（秒，21d）：斜坡段 `m0·τ + (m1−m0)·τ²/(2D)` 闭式解，不逐帧累加；斜坡结束后按终值线性增长。 */
+  private frequencyIntegralSec(elapsedSec: number): number {
+    if (elapsedSec < 0) return elapsedSec
+    const { fromMul, toMul, durationSec } = this.freqRamp
+    if (durationSec > 0 && elapsedSec <= durationSec) {
+      return fromMul * elapsedSec + ((toMul - fromMul) * elapsedSec * elapsedSec) / (2 * durationSec)
+    }
+    return ((fromMul + toMul) * durationSec) / 2 + toMul * (elapsedSec - durationSec)
+  }
+
+  /** `frequencyIntegralSec()` 的逆（21d）：积分值 `integralSec`（秒）对应的、自锚点起算的秒数。
+   *
+   *  - `integralSec ≤ 0`：锚点之前按乘数 1 外推，返回 `integralSec`（与 `frequencyIntegralSec()` 的锚点之前分支一致）。
+   *  - 斜坡段内（`0 < integralSec ≤ I(D)`，`I(D) = (m0+m1)·D/2`）：解 `(m1−m0)/(2D)·τ² + m0·τ − J = 0`，取从 0 出发的
+   *    那一支，用数值稳定形式 `τ = 2J/(m0 + √Δ)`，`Δ = m0² + 2(m1−m0)·J/D`（`Δ ≥ 0` 在 `[0, I(D)]` 上成立）。
+   *  - 越过斜坡段：终值 `m1 > 0` 时按终值线性外推，`τ = D + (J − I(D))/m1`；`m1 = 0` 时谱面时间在斜坡降到 0 之后再也
+   *    不前进，目标永远到不了，返回 `+∞`（`contextTimeAtTrackTime()` 再换成 `NEVER_CONTEXT_TIME_SEC`）。 */
+  private elapsedForIntegralSec(integralSec: number): number {
+    if (integralSec <= 0) return integralSec
+    const { fromMul: m0, toMul: m1, durationSec: D } = this.freqRamp
+    const rampIntegralSec = ((m0 + m1) * D) / 2
+    if (D > 0 && integralSec <= rampIntegralSec) {
+      const root = Math.sqrt(Math.max(0, m0 * m0 + (2 * (m1 - m0) * integralSec) / D))
+      return (2 * integralSec) / (m0 + root)
+    }
+    if (m1 > 0) return D + (integralSec - rampIntegralSec) / m1
+    return Infinity
+  }
+
+  /** 绝对的可听速率 → 相对基准速率的乘数（21d）。基准速率非正时（真实速率源都为正，不会出现）按基准 1 换算。 */
+  private toMultiplier(absoluteRate: number): number {
+    return this.rate > 0 ? absoluteRate / this.rate : absoluteRate
   }
 
   /**
@@ -566,6 +698,10 @@ export class AudioClock {
    *
    * 未播放（`!this.playing`）时没有正在生效的锚点，返回 `null`——调用方（`playMetronomeClick`
    * 一类）应该退化成"立即播放"，不应该用一个凭空的锚点算出无意义的 `when`。
+   *
+   * 21d：谱面时刻若在失败斜坡降到 0 之后永远到不了，返回 `NEVER_CONTEXT_TIME_SEC`（有限的远未来时刻：`start()` 接受它，
+   * 这一拍永远不响；不返回 `Infinity`，理由见该常量的文档）。`null` 仍然只表示「没有生效中的锚点」，两者不要混用。
+   * 斜坡段内的换算是斜坡的逆（解二次方程），见 `elapsedForIntegralSec()`。
    */
   contextTimeAtTrackTime(trackTimeMs: number): number | null {
     if (!this.playing) return null
@@ -582,7 +718,9 @@ export class AudioClock {
     // `outputLatencyMs` 那么多**（核实方 M8 实测：58/58 拍精确晚 32.000ms）——
     // `AudioClock.test.mts`「不对称」一节的单测专门锁住这条不对称，改动前先看那条测试为什么会红。
     const rawTrackTimeMs = trackTimeMs + this.userOffsetMs
-    const elapsedSec = (rawTrackTimeMs - this.anchorRawTrackTimeMs) / (1000 * this.rate)
+    const integralSec = (rawTrackTimeMs - this.anchorRawTrackTimeMs) / (1000 * this.rate)
+    const elapsedSec = this.elapsedForIntegralSec(integralSec)
+    if (elapsedSec === Infinity) return NEVER_CONTEXT_TIME_SEC
     return this.anchorContextTimeSec + elapsedSec
   }
 

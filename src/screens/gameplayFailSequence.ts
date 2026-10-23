@@ -1,9 +1,8 @@
 // 21 号票：失败演出的**可听**三层叠加——频率补间 + 低通/高通对 + 音量砍半。逐字对照官方
 // `osu.Game/Screens/Play/FailAnimationContainer.cs`（pinned-b11b274d）的 `Start()`：
 //   - `track.AddAdjustment(AdjustableProperty.Frequency, trackFreq)` + `TransformBindableTo(trackFreq, 0, duration)`
-//     → `AudioClock.rampFrequencyTo(0, FAIL_ANIMATION_DURATION_MS)`（09 号票已经建好，专门标注
-//     "刻意不碰 `this.rate`……任何音频专属效果都不应该悄悄改变判定时钟的速率"，本模块只是第一个
-//     真正调用它的地方）。
+//     → `AudioClock.rampFrequencyTo(0, FAIL_ANIMATION_DURATION_MS)`（09 号票建好的口子；21d 起它的斜坡
+//     同时作用在谱面时间上，见 `AudioClock.rampFrequencyTo` 文档）。
 //   - `track.AddAdjustment(AdjustableProperty.Volume, volumeAdjustment(0.5))` → `clock.setVolume(clock.volume * 0.5)`。
 //   - `failHighPassFilter.CutoffTo(300)`（无 duration 参数＝瞬时跳变）→ `highpassFrequency.setValueAtTime(300, now)`。
 //   - `failLowPassFilter.CutoffTo(300, duration, Easing.OutCubic)` → `lowpassFrequency.setValueCurveAtTime(...)`，
@@ -11,9 +10,12 @@
 //     （osu-framework 没有原生的"缓动补间到某个 AudioParam"概念，这是移植到 Web Audio API 必须做的换算，
 //     不是官方行为的一部分）。
 //
-// **判定时钟速率不受影响**：本模块唯一触达"时钟"的方法是 `rampFrequencyTo`，它是 09 号票专门为此
-// 场景开的口子、明确排除对 `getCurrentTimeMs()`/`currentRate` 的影响（见 `AudioClock.ts` 头注释）。
-// 本模块自己不読不写 `AudioClock` 的 `rate`/`play`/`pause`/`resume` 任何一个方法。
+// **判定时钟随斜坡减速**（21d）：本模块唯一触达"时钟"的方法是 `rampFrequencyTo`，它的斜坡同时作用在谱面时间上
+// （`getCurrentTimeMs()`、`contextTimeAtTrackTime()`；`currentRate` 仍是基准速率）。依据官方 `Track.Rate => AggregateFrequency.Value * AggregateTempo.Value`
+// （`pinned-framework-2026.629.0:osu.Framework/Audio/Track/Track.cs:110-112`）：音轨速率含频率调整，游戏时钟以音轨为源；
+// 官方 `Player.cs:991` 启动演出，`:1020-1022` 演出结束才停钟，所以实况失败时物件越走越慢、停住。
+// `HitEvent.gameplayRate` 不受影响：官方 `GetTrueGameplayRate()` 只乘 mod 的频率与速度（`GameplayClockExtensions.cs:14-22`），
+// 不含音轨上挂的频率调整。本模块自己仍不读不写 `AudioClock` 的 `rate`/`play`/`pause`/`resume`/`setRate`。
 //
 // **不碰 `src/engine/AudioClock.ts`**：低通/高通两个 `BiquadFilterNode` 由 `Gameplay.svelte`
 // 在构造 `AudioClock` 时以 `destination` 选项串联进音频图（`AudioClock` 的公开构造选项本来就接受

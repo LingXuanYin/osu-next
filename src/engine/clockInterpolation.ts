@@ -98,7 +98,8 @@ export const DEFAULT_CLOCK_INTERPOLATION_CONFIG: ClockInterpolationConfig = {
  *
  *  - `realElapsedMs`：对应 `realtimeClock.ElapsedFrameTime`——两次调用之间流逝的真实墙钟毫秒数。
  *  - `sourceTimeMs`：对应 `framedSourceClock.CurrentTime`——本次调用时的源时钟真值。
- *  - `rate`：对应 `Rate`（= `framedSourceClock.Rate`）。
+ *  - `rate`：对应 `Rate`（= `framedSourceClock.Rate`）。本仓传入的是 `AudioClock` 此刻的有效速率（基准速率 × 失败斜坡
+ *    的乘数，21d），与官方 `Track.Rate`（含频率调整）同义。
  *  - `sourceIsRunning`：对应 `framedSourceClock.IsRunning`——见下方「源不走时不插值」一节
  *    （24d 号票修复轮 4，核实第 3 轮遗留缺陷 5）。
  *
