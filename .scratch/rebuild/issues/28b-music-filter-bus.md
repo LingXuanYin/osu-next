@@ -88,3 +88,36 @@
 | 28b-2 | 接线：<br>· `ConfirmDialog.svelte` 挂载与卸载时 duck；<br>· D170 选歌页进入时的渐回（`SongSelect.cs:719-735`）；<br>· 实况失败接样本；<br>· 端到端与拔线（验收第 2、3 条与 D170 那条） | 要 | `ConfirmDialog.svelte`、`SongSelect.svelte`、`Gameplay.svelte`。排在 27 第二段之后，并与 `SongSelect.svelte` 链串行 |
 
 4. **D170 的行号**：DEBTS 里写的 `jukebox.ts:431` 已过期（报告里现在的增益写入在 `:485-491`），28b-2 开工时重核。
+
+## 28b-1 审查（2026-10-23，leader）
+
+交付：
+- [首轮报告](../lane-reports-2026-10-01/28b-evidence/28b-1-report.md)、[修复轮报告](../lane-reports-2026-10-01/28b-evidence/28b-1-repair-report.md)：实现方 haiku max 的返回文本，leader 原样落盘；
+- 证据在 [28b-1/](../lane-reports-2026-10-01/28b-evidence/28b-1/)。
+
+**结论：接受，并进集成分支（`90b412f`）。**
+
+**修复轮改的两处**：
+1. 失败音效不受 seek 的静音门控，照官方普通 `SkinnableSound`，见上面验收第 3 条的订正。
+2. 曲线采样复用 `trackFilters.ts` 的 `sampleCurve`：它只加了导出，不改行为。实现方逐点比对 640 个采样点，差为 0。
+
+**接受的偏离**（都照官方，或有官方依据）：
+- duck 每一轴的时长与缓动取那一轴最小者，照 `MusicController.cs:309-310`。brief 原写「取这次增或减的那个操作」，是 brief 写得不准。
+- 入口多一个单位增益节点，用来旁路低通，同时保持上游连接稳定。
+- 失败音效直连音效总线，不经打击音的 dim 总线：官方 MU 压不到失败样本。
+- 换谱面时停掉失败音效：官方 `FailAnimationContainer.Stop()` 与 `ReplayFailIndicator` 的 Dispose 都停。
+
+**leader 复核**：
+- 逐文件重跑三份单测：`SamplePlayer` 108/108、`musicDuck` 14/14、`trackFilters` 20/20；
+- 复现拔线 m7：抑制判断加回调用入口，新单测红；
+- 并入后在集成态跑检查链（单测限并发 4）：退出 0，svelte-check 1180 个文件 0 错误，单测 3955/3955。
+- 读数在 `28b-1/leader/`。
+
+**审查中查出的既有缺陷，挪出本票**：开 [28d](28d-synth-sweep-and-combobreak-bus.md)，对应 DEBTS **D265**、**D266**。
+- `wavSynth` 的扫频实际扫到 `2f1−f0`；噪声层不确定。
+- 断连音错走打击音的 dim 总线，开 MU 时被一起压低。
+- 失败音效兜底的 `sweepToHz = 261.5` 是对扫频缺陷的补偿，28d 修好扫频后要改回 131。
+
+**留给 28b-2 与 27-2**：
+- `musicDuck` 的 `detachSettled()` 要由持有者定期调用；
+- 失败音效没有预热进 `warmRunSamples`，第一次播放时才解码，首播的延迟没量。
