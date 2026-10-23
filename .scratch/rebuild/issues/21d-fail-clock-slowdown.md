@@ -87,3 +87,41 @@
 **审查中查出的新问题**：回放指示器的扫频走游戏时钟，与 21d 的反馈叠加后不是墙钟线性。
 - 本票「现象」与「官方」两处已就地订正。
 - 机制补在 21d-1b，见 27 票面「27-2 开工前的裁定」。
+
+## 21d-1b 审查（2026-10-23，leader）
+
+交付：
+- [首轮报告](../lane-reports-2026-10-01/21d-evidence/21d-1b-report.md)、[修复轮报告](../lane-reports-2026-10-01/21d-evidence/21d-1b-repair-report.md)，都是实现方 haiku max 的返回文本，leader 原样落盘；
+- 证据在 [21d-1b/](../lane-reports-2026-10-01/21d-evidence/21d-1b/)；
+- 代码 `cc7ed21`，并进集成分支 `bcb0435`。
+
+**结论：接受。**
+
+**读 diff**：
+- 新方法 `rampFrequencyByGameTime(spanMs, fromRate?)`。斜坡记录改成两种：`wall`（21d-1）与 `game`（本段），同一时刻只有一条生效。
+- 闭式与推导一致：
+  - 乘数 m₀·e^(−r·τ/D′)；
+  - 积分 m₀·τ·(1 − e^(−x))/x，x = r·τ/D′，用 `expm1` 写；
+  - 逆运算用 `log1p` 写，渐近线之外返回 `NEVER_CONTEXT_TIME_SEC`。
+- `setRate` 先用旧基准算出此刻的积分与乘数，再换基准，时间常数改成 D′/r_new。
+- 21d-1 的 `wall` 斜坡行为不变：原 55 条单测照过。
+
+**leader 复核**：
+- **单测**：逐文件重跑。`AudioClock` 首轮 67/67、修复轮后 69/69；`clockInterpolation` 13/13；`gameplayFailSequence` 4/4、`gameplayFailSequence.replay` 19/19。
+- **读数表**与推导一致：r = 1 时墙钟 1000、3000 ms 分别对应 632.12、950.21 ms。
+- **审查中的拔线**：让 `game` 分支的乘数不随基准速率衰减（指数里去掉 r）。
+  - 首轮 67 条全绿：读乘数本身的用例都在 r = 1 下，插值那条又有 0.5 ms 容差。
+  - DT、HT 回放与 27-3 的用户倍速都会走到这里，所以出修复轮补两条 r = 1.5 的单测：
+    - 斜坡中途 `setRate`；
+    - 斜坡中途不给 `fromRate` 再起一条。
+  - 修复后 leader 在新副本里复现同一根拔线，2 条红。
+- **集成态检查链**：退出 0，svelte-check 1180 个文件 0 错误，单测 3991/3991。
+- 读数在 `21d-1b/leader/`。
+
+**留给 27-2**（报告第 5 节，leader 认可，并已写进 [21d-2 + 27-2 的 brief](../lane-reports-2026-10-01/27-evidence/21d-2-27-2-brief.md)）：
+- **暂停**：官方回放的暂停是停游戏时钟（`ReplayPlayer.cs:190-195`），指示器挂在同一个时钟上，所以暂停时扫频也冻住，恢复后接着走。
+  - 本仓 `AudioClock` 暂停时作废斜坡，所以调用方在恢复播放、`seek` 或 `play` 之后，都要按此刻的相位重新挂上斜坡：`rampFrequencyByGameTime(1000, 基准 × m(g))`，m(g) = 1 − (g − T_fail)/1000。
+  - `seek` 之后缺省的起点乘数是 1，必须显式给 `fromRate`。
+- **结束**：扫频在墙钟上永远不结束，「走完」只能按游戏时间定义。
+  - 低通可以用 `contextTimeAtTrackTime` 把游戏时刻换成墙钟时刻来排曲线；渐近线之外它返回 `NEVER_CONTEXT_TIME_SEC`。
+- **留到浏览器里核**：在进行中的 `setTargetAtTime` 上 `cancelScheduledValues`，以及同一时刻 `setValueAtTime` 接 `setTargetAtTime` 的先后顺序。归 27-2 第二阶段。
