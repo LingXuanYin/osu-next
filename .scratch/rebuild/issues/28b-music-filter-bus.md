@@ -29,7 +29,9 @@
 2. 🔴 **端到端从真实入口**：
    - 打开一个确认对话框（例如删除谱面的确认），读音乐总线上滤波节点的**实际频率参数**被压低、关闭后恢复；拔线必须红。
    - 失败时读失败音效被播放（读播放器状态），且在正确的时序（频率补间开始的同时或之前）；拔线必须红。
-3. 失败音效不叠加在静音期：seek / rewind 静音期不误触发（参照 28 号票的既有约束）。
+3. ~~失败音效不叠加在静音期：seek / rewind 静音期不误触发（参照 28 号票的既有约束）。~~ **2026-10-23 订正（leader，审 28b-1 时）**：失败样本照官方，不受 seek 的静音门控。
+   - 官方实况与回放用的都是普通 `SkinnableSound`（`FailAnimationContainer.cs:80`、`ReplayFailIndicator.cs:36`），它的 `Play()` 不查 `ISamplePlaybackDisabler`（`SkinnableSound.cs:122-134`）；只有 `PausableSkinnableSound` 查。
+   - 实况里没有 seek。回放里越过 `T_fail` 才播、倒回就停，由 27 的 `Update` 逻辑保证（27 票面「第一段审查与裁定」第 1 条）。
 4. 自动重开 mod（22e 落地后）：SD/PF 触发失败时不跑演出。
 5. 回归：`tests/gameplay-pause-fail.spec.ts`、`tests/gameplay-hitsounds.spec.ts`、`tests/05b-confirm-dialog-stacking.spec.ts`（弹层面）；`npm run check` 退出 0。
 6. 视觉循环：不适用（音频面），票面写明。
