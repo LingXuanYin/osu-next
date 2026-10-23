@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AudioClock } from './AudioClock.ts'
+import { AudioClock, NEVER_CONTEXT_TIME_SEC } from './AudioClock.ts'
 
 /** 记录每次调用，供断言「用的是哪个方法」（setValueAtTime 还是 setTargetAtTime）。
  *
@@ -974,4 +974,264 @@ test('contextTimeAtTrackTime：只加 userOffsetMs，不加 outputLatencyMs—�
   // 读到 500——这是 getCurrentTimeMs() 自己的往返自洽，不是 contextTimeAtTrackTime 的性质。
   ctx.currentTime = 0.5
   assert.equal(Math.round(clock.getCurrentTimeMs()), 500, 'getCurrentTimeMs() 自身的换算仍然是完整对称的')
+})
+
+// -------------------------------------------------------------------------------------------
+// 21d：失败演出的频率斜坡同时作用在谱面时间上（依据官方 `Track.Rate` 含频率调整）。
+// 有效速率 = 基准速率 × m(τ)；谱面位移 = 基准速率 × ∫m。1 → 0、D 的斜坡，位移为 τ − τ²/(2D)（τ、D 同单位），
+// τ ≥ D 之后保持 D/2。下面的断言一律与这个闭式解比对，不与逐帧累加的结果比对。
+// -------------------------------------------------------------------------------------------
+
+/** 1 → 0、`durationMs` 的斜坡在 `tauMs` 处的谱面位移（毫秒，基准速率 1）。 */
+function fallDisplacementMs(tauMs: number, durationMs = 2500): number {
+  const t = Math.min(tauMs, durationMs)
+  return t - (t * t) / (2 * durationMs)
+}
+
+test('21d：1 → 0、2500 ms 斜坡：在 0/625/1250/1875/2500/3000 ms 各读一次谱面时间，与闭式积分一致', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0, 2500) // 斜坡从 ctx=0 起算
+  for (const tauMs of [0, 625, 1250, 1875, 2500, 3000]) {
+    ctx.currentTime = tauMs / 1000
+    const reading = clock.getCurrentTimeMs()
+    assert.ok(Math.abs(reading - fallDisplacementMs(tauMs)) < 1e-6, `τ=${tauMs} ms：读数 ${reading}，闭式积分 ${fallDisplacementMs(tauMs)}`)
+  }
+})
+
+test('21d：基准速率 1.5 时同样按 1.5 × 闭式积分', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1.5)
+  clock.rampFrequencyTo(0, 2500)
+  for (const tauMs of [0, 625, 1250, 1875, 2500, 3000]) {
+    ctx.currentTime = tauMs / 1000
+    const reading = clock.getCurrentTimeMs()
+    assert.ok(Math.abs(reading - 1.5 * fallDisplacementMs(tauMs)) < 1e-6, `τ=${tauMs} ms：读数 ${reading}`)
+  }
+})
+
+test('21d：有效速率 = 基准 × 乘数（随斜坡线性下降）；斜坡结束后为 0；currentRate 仍是基准速率', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1.5)
+  clock.rampFrequencyTo(0, 2500)
+  ctx.currentTime = 1.25 // 乘数 0.5，有效速率 0.75
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 1.5 * fallDisplacementMs(1250)) < 1e-6)
+  assert.equal(clock.currentRate, 1.5, 'currentRate 只是基准速率，不含斜坡乘数（判定时钟的速率字段）')
+})
+
+test('21d：从中途起的斜坡（fromRate，27-1 回放用法）：起点有效速率 = fromRate，之后按闭式积分续走，结束后不再前进', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1.5)
+  ctx.currentTime = 1 // 谱面 1500 ms
+  clock.rampFrequencyTo(0, 1000, 0.75) // 起点 0.75 = 1.5 × 0.5，1 s 内线性到 0
+  // 乘数 m(s) = 0.5 − 0.5·s（s 自斜坡起点，秒）。位移 = 1.5 × (m0·τ + (m1−m0)·τ²/(2D))：
+  //   τ = 0.5 s → 1.5 × 0.1875 = 0.28125 s；τ = 1 s → 1.5 × 0.25 = 0.375 s，之后不动。
+  ctx.currentTime = 1.5
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - (1500 + 281.25)) < 1e-6, `实际 ${clock.getCurrentTimeMs()}`)
+  ctx.currentTime = 2
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - (1500 + 375)) < 1e-6, `实际 ${clock.getCurrentTimeMs()}`)
+  ctx.currentTime = 3
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - (1500 + 375)) < 1e-6, '斜坡结束后谱面时间不再前进')
+})
+
+test('21d：斜坡进行中暂停：读数定格在积分值 800 ms（不是基准外推的 1000），墙钟再走也不动；恢复后回到基准速率', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0, 2500)
+  ctx.currentTime = 1 // I(1) = 1 − 1²/5 = 0.8
+  clock.pause()
+  assert.equal(clock.isPlaying, false)
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 800) < 1e-6, `暂停定格应为积分值 800，实际 ${clock.getCurrentTimeMs()}`)
+  ctx.currentTime = 2
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 800) < 1e-6, '暂停后墙钟再走，读数不动')
+
+  // 恢复 = play()：斜坡作废，之后按基准速率走（不接着走完剩下的斜坡）。
+  clock.resume(1)
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 800) < 1e-6, '恢复瞬间不跳变')
+  ctx.currentTime = 3
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 1800) < 1e-6, `恢复后应按基准速率前进，实际 ${clock.getCurrentTimeMs()}`)
+})
+
+test('21d：暂停中调用 rampFrequencyTo 是 no-op：定格值不变，恢复后也不会带着这条斜坡走', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  ctx.currentTime = 1
+  clock.pause()
+  clock.rampFrequencyTo(0, 2500)
+  assert.equal(clock.getCurrentTimeMs(), 1000)
+  clock.resume(1)
+  ctx.currentTime = 2
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 2000) < 1e-6, '恢复后按基准速率前进，斜坡没有被暂停中的调用悄悄挂上')
+})
+
+test('21d：斜坡进行中 seek：斜坡作废，之后回到基准速率（不接着走完剩下的斜坡）', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0, 2500)
+  ctx.currentTime = 1
+  clock.seek(5000, 1)
+  assert.equal(clock.getCurrentTimeMs(), 5000, 'seek 落点瞬间不跳偏')
+  ctx.currentTime = 2
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 6000) < 1e-6, `seek 后应按基准速率前进（斜坡已作废），实际 ${clock.getCurrentTimeMs()}`)
+  assert.equal(ctx.lastBufferSource!.playbackRate.value, 1, '新 source 从基准速率起步')
+})
+
+test('21d：斜坡进行中 setRate：在当前积分值上重锚——读数不跳变，斜坡带着剩余乘数按新基准继续走', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0, 2500)
+  ctx.currentTime = 1 // 积分 800 ms，此刻乘数 0.6
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 800) < 1e-6)
+  clock.setRate(2)
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 800) < 1e-6, 'setRate 那一刻读数不跳变')
+  assert.equal(clock.currentRate, 2, 'currentRate 跟随基准速率')
+  // 重锚后 m(s) = 0.6 − 0.4·(s/1.5)（s 自 ctx=1 起算），基准 2：位移 = 2 × (0.6 − 0.2) = 0.8 s
+  ctx.currentTime = 2
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 1600) < 1e-6, `实际 ${clock.getCurrentTimeMs()}`)
+  // 音频端：重排为「新基准 × 此刻乘数」，并在剩余斜坡末端（ctx=2.5）回到 0
+  const sets = ctx.lastBufferSource!.playbackRate.calls.filter((c) => c.method === 'setValueAtTime')
+  assert.ok(Math.abs(sets[sets.length - 1]!.args[0]! - 1.2) < 1e-12)
+  const ramps = ctx.lastBufferSource!.playbackRate.calls.filter((c) => c.method === 'linearRampToValueAtTime')
+  assert.deepEqual(ramps[ramps.length - 1]!.args, [0, 2.5])
+})
+
+test('21d：斜坡结束后 setRate：有效速率仍为 0，读数不动，音频也不会因此重新响起', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0, 2500)
+  ctx.currentTime = 3
+  assert.equal(clock.getCurrentTimeMs(), 1250)
+  clock.setRate(2)
+  ctx.currentTime = 4
+  assert.equal(clock.getCurrentTimeMs(), 1250, '斜坡结束后谱面时间停住，setRate 不让它重新走')
+  const sets = ctx.lastBufferSource!.playbackRate.calls.filter((c) => c.method === 'setValueAtTime')
+  assert.equal(sets[sets.length - 1]!.args[0], 0, 'setRate 之后可听速率仍为 0')
+})
+
+test('21d：逆运算在斜坡段：contextTimeAtTrackTime 解 τ − τ²/(2D) = 目标，与 getCurrentTimeMs 往返一致', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0, 2500)
+  for (const tau of [0.2, 0.625, 1.0, 1.25, 1.9, 2.5]) {
+    const back = clock.contextTimeAtTrackTime(fallDisplacementMs(tau * 1000))!
+    assert.ok(Math.abs(back - tau) < 1e-9, `谱面位移 ${fallDisplacementMs(tau * 1000)} ms 应对应 ctx ${tau} s，实际 ${back}`)
+  }
+  assert.equal(clock.contextTimeAtTrackTime(0), 0)
+})
+
+test('21d：逆运算越过斜坡降到 0 之后：谱面时刻永远到不了，返回有限的远未来时刻 NEVER_CONTEXT_TIME_SEC（不是 null，也不是 Infinity）', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0, 2500)
+  // 恰好到达停住点的谱面时刻（1250 ms）仍然可达：对应 ctx = D = 2.5 s。
+  assert.ok(Math.abs(clock.contextTimeAtTrackTime(1250)! - 2.5) < 1e-9)
+  assert.equal(clock.contextTimeAtTrackTime(1250.5), NEVER_CONTEXT_TIME_SEC)
+  assert.equal(clock.contextTimeAtTrackTime(99999), NEVER_CONTEXT_TIME_SEC)
+  assert.ok(Number.isFinite(NEVER_CONTEXT_TIME_SEC) && NEVER_CONTEXT_TIME_SEC > 1e8, '有限且远超任何会话的 AudioContext 时刻')
+  // 未播放仍然是 null：null 只表示没有生效中的锚点。
+  clock.pause()
+  assert.equal(clock.contextTimeAtTrackTime(500), null)
+})
+
+test('21d：斜坡终值不为 0：斜坡段内解二次方程，越过斜坡段按终值线性外推；锚点之前按基准速率外推', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0.5, 1000) // 1 → 0.5，历时 1 s：I(τ) = τ − τ²/4，I(1) = 0.75
+  // 斜坡段：解 I(τ) = 0.5 ⇒ τ = 2 − √2
+  assert.ok(Math.abs(clock.contextTimeAtTrackTime(500)! - (2 - Math.SQRT2)) < 1e-9)
+  // 越过斜坡段：终值 0.5 线性外推，I(τ) = 0.75 + 0.5(τ − 1) = 1.0 ⇒ τ = 1.5
+  assert.ok(Math.abs(clock.contextTimeAtTrackTime(1000)! - 1.5) < 1e-9)
+  // 锚点之前：斜坡只作用于锚点之后，按基准速率 1 外推
+  assert.ok(Math.abs(clock.contextTimeAtTrackTime(-250)! - -0.25) < 1e-9)
+  // 与读数往返：ctx 1.5 s 时谱面时间为 1000 ms
+  ctx.currentTime = 1.5
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 1000) < 1e-6)
+})
+
+test('21d：斜坡结束后（有效速率 0）墙钟继续流逝，读数原地不动——插值层用有效速率，不用基准速率外推', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  let fakeNowMs = 0
+  const clock = makeClock(ctx, { now: () => fakeNowMs })
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0, 2500)
+  // 墙钟与音频时钟同步、每 5 ms 读一次，走完斜坡（插值层跟着有效速率走）。
+  for (let ms = 0; ms <= 2500; ms += 5) {
+    ctx.currentTime = ms / 1000
+    fakeNowMs = ms
+    clock.getCurrentTimeMs()
+  }
+  // 斜坡结束后墙钟再走 100 ms：读数必须钉在 1250。用基准速率外推的插值会一路漂到 33 ms 才被拉回，这里能抓住。
+  for (let ms = 2505; ms <= 2600; ms += 5) {
+    ctx.currentTime = ms / 1000
+    fakeNowMs = ms
+    const reading = clock.getCurrentTimeMs()
+    assert.ok(Math.abs(reading - 1250) < 1, `墙钟 ${ms} ms：读数 ${reading}，应停在 1250`)
+  }
+})
+
+test('21d：零长斜坡 rampFrequencyTo(基准, 0, 基准) 撤掉进行中的斜坡，之后按基准速率前进（27-2 倒放越过 T_fail 的复位用法）', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1.5)
+  clock.rampFrequencyTo(0, 2500) // 失败斜坡，从 ctx=0 起算
+  ctx.currentTime = 1 // 积分 0.8 s × 1.5 = 1200 ms
+  clock.rampFrequencyTo(1.5, 0, 1.5) // 撤斜坡：起点与终点都是基准速率
+  const atReset = clock.getCurrentTimeMs()
+  assert.ok(Math.abs(atReset - 1200) < 1e-6, `撤斜坡瞬间读数不跳变，实际 ${atReset}`)
+  ctx.currentTime = 2
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - (atReset + 1500)) < 1e-6, `撤斜坡后应按基准速率 1.5 前进，实际 ${clock.getCurrentTimeMs()}`)
 })
