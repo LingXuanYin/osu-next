@@ -10,6 +10,7 @@
 // 共享 Texture。
 
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
+import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
@@ -168,6 +169,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
    *  await 这一步，不在渲染帧里现加载纹理。 */
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<OsuPlayfieldRenderer> {
     await Promise.all([
+      // 46d 2b（D249）：命中圈数字（1–9）是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。
+      loadCanvasTextFonts('123456789'),
       getSkinTexture('hitcircle'),
       getSkinTexture('hitcircleoverlay'),
       getSkinTexture('approachcircle'),
@@ -663,7 +666,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const approach = new Sprite(getSkinTextureSync('approachcircle'))
     const body = new Sprite(getSkinTextureSync('hitcircle'))
     const overlay = new Sprite(getSkinTextureSync('hitcircleoverlay'))
-    const number = new Text({ text: '', style: { fill: 0xffffff, fontFamily: 'sans-serif', fontWeight: 'bold' } })
+    const number = new Text({ text: '', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: 'bold' } })
     for (const s of [approach, body, overlay, number]) {
       s.anchor.set(0.5)
     }
