@@ -16,8 +16,9 @@ import type { HitObject } from '../beatmap/types.ts'
 import { createJudgementResult, type JudgementResult } from '../scoring/judgementResult.ts'
 import { HitResult } from '../scoring/hitResult.ts'
 import type { SkinSource, RgbColour } from '../skin/types.ts'
+import { decodeWavDataUri, synthSoundDataUri } from '../skin/audio/wavSynth.ts'
 import { AudioManager } from './AudioManager.ts'
-import { SamplePlayer } from './SamplePlayer.ts'
+import { SamplePlayer, failSoundFallbackSpec } from './SamplePlayer.ts'
 
 // ---------------------------------------------------------------------
 // 假 AudioContext（扩展 AudioManager.test.mts 的套路）
@@ -2391,4 +2392,174 @@ test('19c D176：连击本来就是 0 时再 miss（0 → 0）不响断连音；
   player.onJudgement(missAgain)
   await flushMicrotasks()
   assert.equal(sources.length, 1, '再 miss 仍是 0 → 0，不再响')
+})
+
+// ---------------------------------------------------------------------
+// 28b-1：失败音效 playFailSound 与合成兜底 failSoundFallbackSpec
+// ---------------------------------------------------------------------
+
+/** 记下 `createBufferSource` 造出的每一个音源，断言它到底有没有 start / stop。 */
+function recordSources(audio: AudioManager): FakeAudioBufferSourceNode[] {
+  const ctx = audio.context as unknown as FakeAudioContext
+  const created: FakeAudioBufferSourceNode[] = []
+  const original = ctx.createBufferSource.bind(ctx)
+  ctx.createBufferSource = () => {
+    const node = original()
+    created.push(node)
+    return node
+  }
+  return created
+}
+
+test('失败音效：皮肤有 failsound 时用皮肤的字节（皮肤优先于合成兜底）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ failsound: tinyWavDataUri(9) })
+  const player = new SamplePlayer({ skin, audio })
+  player.playFailSound()
+  await flushMicrotasks()
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.equal(ctx.decodedBuffers[0].firstByte, 9, '皮肤有 failsound 应当优先')
+})
+
+test('失败音效：皮肤没有 failsound 时用合成兜底（RIFF 容器，字节长度 = 头 44 + 1500 ms 的 PCM）', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.playFailSound()
+  await flushMicrotasks()
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '皮肤没有 failsound 也应该响一声（内置兜底）')
+  assert.equal(ctx.decodedBuffers[0].firstByte, 'R'.charCodeAt(0), '兜底是 RIFF/WAVE 容器')
+  const sampleCount = Math.round((1500 / 1000) * 44100)
+  assert.equal(ctx.decodedBuffers[0].byteLength, 44 + sampleCount * 2)
+})
+
+test('失败音效：接进音效总线 effectGain，音量口径同断连音（1.0），不经打击音 dim 总线', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.playFailSound()
+  await flushMicrotasks()
+  assert.equal(created.length, 1)
+  const source = created[0]!
+  assert.equal(source.started, true)
+  const gain = source.connectedTo[0] as FakeGainNode
+  assert.equal(gain.gain.value, 1)
+  assert.deepEqual(gain.connectedTo, [audio.effectGain])
+})
+
+test('失败音效：调用时已在抑制中，照样解码、起播（官方失败样本是普通 SkinnableSound，不查 disabler）', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.setSuppressed(true)
+  const handle = player.playFailSound()
+  await flushMicrotasks()
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '抑制中调用也应解码')
+  assert.equal(created.length, 1, '抑制中调用也应起播')
+  assert.equal(created[0]!.started, true)
+  handle.stop()
+})
+
+test('失败音效：解码进行中进入抑制，落地时照样起播', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.playFailSound()
+  player.setSuppressed(true)
+  await flushMicrotasks()
+  assert.equal(created.length, 1, '落地时即使已进入抑制，也应起播')
+})
+
+test('失败音效：句柄在解码完成前 stop()，落地时不起播', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  const handle = player.playFailSound()
+  handle.stop()
+  await flushMicrotasks()
+  assert.equal(created.length, 0)
+})
+
+test('失败音效：起播后 stop() 停掉音源；重复 stop() 无害', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  const handle = player.playFailSound()
+  await flushMicrotasks()
+  assert.equal(created.length, 1)
+  assert.equal(created[0]!.stopped, false)
+  handle.stop()
+  assert.equal(created[0]!.stopped, true)
+  assert.doesNotThrow(() => handle.stop())
+  assert.equal(created[0]!.stopped, true)
+})
+
+test('失败音效：同一播放器再次调用时停掉上一次；更早的句柄 stop() 不误停新的一次', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  const first = player.playFailSound()
+  await flushMicrotasks()
+  player.playFailSound()
+  await flushMicrotasks()
+  assert.equal(created.length, 2)
+  assert.equal(created[0]!.stopped, true, '第二次调用应停掉第一次')
+  assert.equal(created[1]!.stopped, false)
+  first.stop()
+  assert.equal(created[1]!.stopped, false, '旧句柄 stop() 不应停掉新的一次')
+})
+
+test('失败音效：setBeatmap(null)（离开游玩）时停掉在播的那一路', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.playFailSound()
+  await flushMicrotasks()
+  assert.equal(created.length, 1)
+  player.setBeatmap(null)
+  assert.equal(created[0]!.stopped, true)
+})
+
+test('失败音效合成兜底：时长不超过 2500 ms，峰值在 0.5 与 0.9 之间，不削顶（读数写进 diagnostic）', (t) => {
+  const wav = decodeWavDataUri(synthSoundDataUri(failSoundFallbackSpec()))
+  assert.equal(wav.sampleRate, 44100)
+  assert.equal(wav.channels, 1)
+  const durationMs = (wav.samples.length / wav.sampleRate) * 1000
+  let peak = 0
+  for (const s of wav.samples) peak = Math.max(peak, Math.abs(s))
+  const peakRatio = peak / 32767
+  t.diagnostic('failSoundFallbackSpec 时长 ' + durationMs.toFixed(1) + ' ms，峰值 ' + peakRatio.toFixed(4) + '（int16 峰值 ' + peak + '）')
+  assert.ok(durationMs <= 2500, '时长 ' + durationMs + ' ms 超过 2500 ms')
+  assert.ok(peakRatio <= 0.9, '峰值 ' + peakRatio + ' 超过 0.9')
+  assert.ok(peakRatio >= 0.5, '峰值 ' + peakRatio + ' 过低，听不见')
+  assert.ok(peak < 32767, '不削顶')
+})
+
+test('失败音效合成兜底：同样的输入每次生成的字节相同（不含随机噪声层）', () => {
+  assert.equal(synthSoundDataUri(failSoundFallbackSpec()), synthSoundDataUri(failSoundFallbackSpec()))
+})
+
+test('失败音效合成兜底：瞬时频率按过零率读数从约 392 Hz 滑到约 131 Hz（不靠注释的数字）', (t) => {
+  const wav = decodeWavDataUri(synthSoundDataUri(failSoundFallbackSpec()))
+  const hzBetween = (fromMs: number, toMs: number): number => {
+    const i0 = Math.round((fromMs / 1000) * wav.sampleRate)
+    const i1 = Math.round((toMs / 1000) * wav.sampleRate)
+    let crossings = 0
+    for (let i = i0 + 1; i <= i1; i++) {
+      const a = wav.samples[i - 1]!
+      const b = wav.samples[i]!
+      if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) crossings++
+    }
+    return crossings / (2 * ((toMs - fromMs) / 1000))
+  }
+  const head = hzBetween(0, 100)
+  const mid = hzBetween(700, 800)
+  const tail = hzBetween(1400, 1500)
+  t.diagnostic('过零率读数：起点[0,100ms] ' + head.toFixed(1) + ' Hz，中点[700,800ms] ' + mid.toFixed(1) + ' Hz，终点[1400,1500ms] ' + tail.toFixed(1) + ' Hz')
+  assert.ok(head > 350 && head < 410, '起点 ' + head.toFixed(1) + ' Hz 应约 392')
+  // 中点是 262 Hz 的那一段：若把 sweepToHz 写成终点 131，中点会落到 131 Hz，这里就会红。
+  assert.ok(mid > 235 && mid < 290, '中点 ' + mid.toFixed(1) + ' Hz 应约 262')
+  assert.ok(tail > 120 && tail < 160, '终点 ' + tail.toFixed(1) + ' Hz 应约 131')
 })

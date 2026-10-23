@@ -1,0 +1,290 @@
+// 音乐总线的 duck（压低）：官方 `MusicController.Duck` / `DuckMomentarily` 与 `DuckParameters`
+// （`pinned-b11b274d`：`osu.Game/Overlays/MusicController.cs:290-344`、`:594-631`）。
+//
+// 两层，互不依赖：
+//   - 纯状态（`MusicDuckState`）：维护当前生效的操作列表。每增、减一个操作，按官方算出目标，经 `DuckOutput`
+//     发出「过渡到 X、时长 T、缓动 E」的指令。不碰 Web Audio，单测直接断言指令序列。
+//   - Web Audio 薄适配层（`createMusicDuck`）：入口 GainNode → [低通 BiquadFilterNode] → 音量 GainNode（出口）。
+//     把指令排进 AudioParam。低通的挂接与摘除照 `trackFilters.ts` 的既有做法（见 `createMusicDuck`）。
+//
+// 本文件不接进任何界面（28b-2 接线）。
+//
+// 官方出处与本文件的对应：
+//   - `Duck`（:296-312）：样本音量为 0 时整段不做，返回空操作（:298-300）。加入之后，音量目标取最小者的
+//     DuckVolumeTo、截止目标取最小者的 DuckCutoffTo（:304-307）；每一轴的过渡时长与缓动取的是**那一轴最小者**的
+//     DuckDuration / DuckEasing（:309-310）。注意：这与任务书里「这次增或减的那个操作的参数」字面不同。只有新加入的操作
+//     恰好是那一轴的最小者时两者才一致，这里照官方代码写。
+//   - 释放（`restoreDucking`，:314-325）：不在列表里就什么都不做（:316-317）。剩下的操作按最小值重算（:319-320），
+//     没有剩下的回到音量 1、截止 MAX_LOWPASS_CUTOFF（:323-324）。过渡时长与缓动一律取被释放的那个操作的
+//     RestoreDuration / RestoreEasing（:323-324）。
+//   - `DuckMomentarily`（:333-344）：样本音量为 0 时整段跳过（:336-337）；到点调用释放（:343）。
+//   - 并列的最小值取先加入的（LINQ `MinBy`，与官方一致）。
+//   - 官方的释放经 `Schedule` 排到更新线程，JS 单线程，这里同步执行。句柄释放做成幂等：官方 `InvokeOnDisposal` 本身
+//     每次都执行，但 `restoreDucking` 对已经不在列表里的操作直接返回，效果上同样只生效一次。
+//   - 截止频率是 int：官方 `TransformTo` 对 int 做线性插值后四舍五入（`osu.Framework/Utils/Interpolation.cs:316-317`）。
+//     这里保留连续值（与 `trackFilters.ts` 相同），「直通」的判定阈值用同一个整数口径。
+
+import { applyEasing } from '../storyboard/easing.ts'
+import { MAX_LOWPASS_CUTOFF, WEB_AUDIO_FILTER_Q_DB, sampleCurve } from './trackFilters.ts'
+
+/** framework `Easing` 的序号（`osu.Framework/Graphics/Easing.cs`：None 0、Out 1、In 2），与 `src/storyboard/easing.ts`
+ *  的数组下标一致。本文件的默认值只用 Out 与 In；官方的 OutQuint（13）等由调用方经 `Partial<DuckParameters>` 传入。 */
+export const EASING_NONE = 0
+export const EASING_OUT = 1
+export const EASING_IN = 2
+
+/** 官方 `DuckParameters`（`MusicController.cs:594-631`）。时长单位毫秒，截止频率单位 Hz，音量 0..1。 */
+export interface DuckParameters {
+  /** `DuckDuration`：压低过渡的时长（`:600`，缺省 100）。 */
+  duckDuration: number
+  /** `DuckVolumeTo`：压低到的音量，0 静音、1 原音量（`:606`，缺省 0.25）。 */
+  duckVolumeTo: number
+  /** `DuckCutoffTo`：压低到的低通截止频率（`:612`，缺省 300）。 */
+  duckCutoffTo: number
+  /** `DuckEasing`（`:618`，缺省 Out）。 */
+  duckEasing: number
+  /** `RestoreDuration`：恢复过渡的时长（`:624`，缺省 500）。 */
+  restoreDuration: number
+  /** `RestoreEasing`（`:630`，缺省 In）。 */
+  restoreEasing: number
+}
+
+/** 用官方缺省值补全一份部分参数（C# 的对象初始化器加字段缺省）。显式传入的 `undefined` 也按缺省处理。 */
+export function resolveDuckParameters(partial: Partial<DuckParameters> = {}): DuckParameters {
+  return {
+    duckDuration: partial.duckDuration ?? 100,
+    duckVolumeTo: partial.duckVolumeTo ?? 0.25,
+    duckCutoffTo: partial.duckCutoffTo ?? 300,
+    duckEasing: partial.duckEasing ?? EASING_OUT,
+    restoreDuration: partial.restoreDuration ?? 500,
+    restoreEasing: partial.restoreEasing ?? EASING_IN,
+  }
+}
+
+/** 纯状态发出的指令：把对应的目标参数从「当前值」过渡到 `to`。`durationMs <= 0` 时瞬时到位。 */
+export interface DuckOutput {
+  volumeTo(to: number, durationMs: number, easing: number): void
+  cutoffTo(to: number, durationMs: number, easing: number): void
+}
+
+/** `duck()` 返回的句柄：`dispose()` 释放这一次增加的操作（对应官方 `Duck` 返回的 `IDisposable`）。幂等。 */
+export interface DuckHandle {
+  dispose(): void
+}
+
+export interface MusicDuckOptions {
+  /** 样本（效果）音量的当前值，0..1（官方 `sampleVolume.Value`，`MusicController.cs:88`）。为 0 时 duck 整段不做。 */
+  sampleVolume: () => number
+  /** 延迟调度，供 `duckMomentarily` 到点释放（官方 `Scheduler.AddDelayed`）。缺省用 `setTimeout`，单测注入假计时器。 */
+  after?: (delayMs: number, fn: () => void) => void
+}
+
+/** 一次 `duck()` 增加的操作。用对象身份区分，同一份参数对象被加两次也互不影响。 */
+interface DuckEntry {
+  readonly params: DuckParameters
+}
+
+const NO_OP_HANDLE: DuckHandle = { dispose: () => {} }
+
+/** LINQ `MinBy` 语义：键最小的第一个元素（并列取先加入的）。空列表返回 undefined。 */
+function minBy(entries: readonly DuckEntry[], key: (params: DuckParameters) => number): DuckEntry | undefined {
+  let best: DuckEntry | undefined
+  for (const entry of entries) {
+    if (best === undefined || key(entry.params) < key(best.params)) best = entry
+  }
+  return best
+}
+
+/** 纯状态部分：生效中的操作列表与增、减逻辑。不依赖 Web Audio。 */
+export class MusicDuckState {
+  readonly #output: DuckOutput
+  readonly #sampleVolume: () => number
+  readonly #after: (delayMs: number, fn: () => void) => void
+  /** 生效中的操作，按加入顺序。 */
+  #entries: DuckEntry[] = []
+
+  constructor(output: DuckOutput, options: MusicDuckOptions) {
+    this.#output = output
+    this.#sampleVolume = options.sampleVolume
+    this.#after = options.after ?? ((delayMs, fn) => { setTimeout(fn, delayMs) })
+  }
+
+  /** 当前生效的操作数（调试与单测用）。 */
+  get activeCount(): number {
+    return this.#entries.length
+  }
+
+  /** 官方 `Duck`（`:296-312`）。 */
+  duck(partial?: Partial<DuckParameters>): DuckHandle {
+    // 官方 `:298-300`：样本音量为 0 时整段不做。
+    if (this.#sampleVolume() === 0) return NO_OP_HANDLE
+
+    const entry: DuckEntry = { params: resolveDuckParameters(partial) }
+    this.#entries.push(entry)
+
+    // 官方 `:306-310`：音量与截止各自取最小者；每一轴的过渡时长与缓动取那一轴最小者的参数。
+    const volumeOp = minBy(this.#entries, (p) => p.duckVolumeTo)!
+    const cutoffOp = minBy(this.#entries, (p) => p.duckCutoffTo)!
+    this.#output.cutoffTo(cutoffOp.params.duckCutoffTo, cutoffOp.params.duckDuration, cutoffOp.params.duckEasing)
+    this.#output.volumeTo(volumeOp.params.duckVolumeTo, volumeOp.params.duckDuration, volumeOp.params.duckEasing)
+
+    return { dispose: () => this.#restore(entry) }
+  }
+
+  /** 官方 `DuckMomentarily`（`:333-344`）。 */
+  duckMomentarily(delayMs: number, partial?: Partial<DuckParameters>): void {
+    // 官方 `:336-337`。
+    if (this.#sampleVolume() === 0) return
+    const handle = this.duck(partial)
+    // 官方 `:343`。
+    this.#after(delayMs, () => handle.dispose())
+  }
+
+  /** 官方 `restoreDucking`（`:314-325`）。 */
+  #restore(entry: DuckEntry): void {
+    // 官方 `:316-317`：不在列表里（已经释放过）就什么都不做。
+    const index = this.#entries.indexOf(entry)
+    if (index < 0) return
+    this.#entries.splice(index, 1)
+
+    // 官方 `:319-320`：剩下的操作按最小值重算；没有剩下的回到缺省（音量 1、截止上限）。
+    const volumeOp = minBy(this.#entries, (p) => p.duckVolumeTo)
+    const cutoffOp = minBy(this.#entries, (p) => p.duckCutoffTo)
+    // 官方 `:323-324`：过渡时长与缓动一律取被释放的那个操作的 Restore* 字段。
+    const { restoreDuration, restoreEasing } = entry.params
+    this.#output.cutoffTo(cutoffOp?.params.duckCutoffTo ?? MAX_LOWPASS_CUTOFF, restoreDuration, restoreEasing)
+    this.#output.volumeTo(volumeOp?.params.duckVolumeTo ?? 1, restoreDuration, restoreEasing)
+  }
+}
+
+/** 「直通」的判定阈值，与 `trackFilters.ts` 同一整数口径：官方 `AudioFilter.cs:89` 的 `Cutoff >= 22049`，
+ *  `Cutoff` 是 int，连续值 >= 22048.5 即四舍五入到 22049。 */
+const LOWPASS_PASS_THROUGH_HZ = MAX_LOWPASS_CUTOFF - 0.5
+
+/** 一段已经排进 AudioParam 的过渡：从 `startSec`（ctx 时间，秒）起，由 `from` 按 `easing` 走到 `to`，时长 `durationSec`。 */
+interface Transition {
+  readonly startSec: number
+  readonly durationSec: number
+  readonly from: number
+  readonly to: number
+  readonly easing: number
+}
+
+function clamp01(value: number): number {
+  if (!(value > 0)) return 0
+  return value > 1 ? 1 : value
+}
+
+/** 过渡在 `sec` 这一刻的值。没有过渡过（`null`）时是 `idle`，即音量 1 或截止上限。 */
+function valueAt(transition: Transition | null, idle: number, sec: number): number {
+  if (transition === null) return idle
+  if (transition.durationSec <= 0 || sec >= transition.startSec + transition.durationSec) return transition.to
+  if (sec <= transition.startSec) return transition.from
+  const progress = clamp01((sec - transition.startSec) / transition.durationSec)
+  return transition.from + (transition.to - transition.from) * applyEasing(transition.easing, progress)
+}
+
+function scheduleTransition(param: AudioParam, transition: Transition): void {
+  // 与 `trackFilters.ts` 的 `scheduleExit` 同一做法：从这一刻起截断已经排好的曲线、保持当前值，再接新的过渡。
+  param.cancelAndHoldAtTime(transition.startSec)
+  // `setValueCurveAtTime` 要求时长为正，0 时长走瞬时赋值。
+  if (transition.durationSec <= 0) {
+    param.setValueAtTime(transition.to, transition.startSec)
+    return
+  }
+  // 曲线采样用 `trackFilters.ts` 导出的 `sampleCurve`（首点是 `from`，末点是 `to`，中间按缓动取样）。
+  const durationMs = transition.durationSec * 1000
+  const curve = sampleCurve(
+    (elapsedMs) => transition.from + (transition.to - transition.from) * applyEasing(transition.easing, elapsedMs / durationMs),
+    durationMs,
+  )
+  param.setValueCurveAtTime(curve, transition.startSec, transition.durationSec)
+}
+
+export interface MusicDuck {
+  /** 入口：接在音乐总线的上游。它是一个单位增益的 GainNode，低通摘挂时它本身不动，上游连接不用改。 */
+  readonly input: GainNode
+  /** 出口：音量 GainNode（官方 `audio.Tracks` 上的 `audioDuckVolume`，`MusicController.cs:74`、`:87`），接回音乐总线的下游。 */
+  readonly output: GainNode
+  /** 纯状态：`duck` / `duckMomentarily` 从这里进。 */
+  readonly state: MusicDuckState
+  /** 低通当前是否接在链上（官方 `AudioFilter.IsAttached`，`AudioFilter.cs:21`）。 */
+  readonly isLowpassAttached: boolean
+  /**
+   * 直通时摘掉低通（官方 `AudioFilter.updateFilter`：`Cutoff >= 22049` 时 `ensureDetached`，`AudioFilter.cs:87-93`）。
+   * 与 `trackFilters.ts` 的 `detachSettled` 同一约定：由调用方按 `ctx.currentTime` 定期调用，不靠计时器；
+   * 漏调只会让低通多挂一会儿，声音不变（直通值的低通几乎透明）。
+   */
+  detachSettled(): void
+}
+
+/**
+ * Web Audio 适配层。初始状态与官方一致：低通不在链上（`AudioFilter` 构造时就 `ensureDetached`，`AudioFilter.cs:63-65`），
+ * 入口直连出口。截止离开上限时接上低通（`AudioFilter.cs:108-111`）；过渡到上限并直通后，由 `detachSettled` 摘掉，
+ * 摘掉后入口直连出口（与 `trackFilters.ts` 的 `#rewire` 同一种重接）。
+ */
+export function createMusicDuck(ctx: BaseAudioContext, options: MusicDuckOptions): MusicDuck {
+  const input = ctx.createGain()
+  input.gain.value = 1
+  const lowpass = ctx.createBiquadFilter()
+  lowpass.type = 'lowpass'
+  lowpass.frequency.value = MAX_LOWPASS_CUTOFF
+  lowpass.Q.value = WEB_AUDIO_FILTER_Q_DB
+  const output = ctx.createGain()
+  output.gain.value = 1
+  input.connect(output)
+
+  let lowpassAttached = false
+  let volumeTransition: Transition | null = null
+  let cutoffTransition: Transition | null = null
+
+  function setLowpassAttached(attached: boolean): void {
+    if (attached === lowpassAttached) return
+    if (attached) {
+      input.disconnect(output)
+      input.connect(lowpass)
+      lowpass.connect(output)
+    } else {
+      input.disconnect(lowpass)
+      lowpass.disconnect(output)
+      input.connect(output)
+    }
+    lowpassAttached = attached
+  }
+
+  const out: DuckOutput = {
+    volumeTo(to, durationMs, easing) {
+      const now = ctx.currentTime
+      const from = valueAt(volumeTransition, 1, now)
+      volumeTransition = { startSec: now, durationSec: durationMs / 1000, from, to, easing }
+      scheduleTransition(output.gain, volumeTransition)
+    },
+    cutoffTo(to, durationMs, easing) {
+      const now = ctx.currentTime
+      const from = valueAt(cutoffTransition, MAX_LOWPASS_CUTOFF, now)
+      cutoffTransition = { startSec: now, durationSec: durationMs / 1000, from, to, easing }
+      // 官方 `AudioFilter.updateFilter`（:108）：截止一离开上限就挂上。
+      if (from < LOWPASS_PASS_THROUGH_HZ || to < LOWPASS_PASS_THROUGH_HZ) setLowpassAttached(true)
+      scheduleTransition(lowpass.frequency, cutoffTransition)
+    },
+  }
+
+  function detachSettled(): void {
+    if (!lowpassAttached || cutoffTransition === null) return
+    const now = ctx.currentTime
+    // 与 `trackFilters.ts` 的 `isSettled` 同一判据：过渡已经开始（`sec > startSec`，曲线起点那一刻不算走完），
+    // 并且这一刻的值已经直通。
+    if (!(now > cutoffTransition.startSec)) return
+    if (valueAt(cutoffTransition, MAX_LOWPASS_CUTOFF, now) >= LOWPASS_PASS_THROUGH_HZ) setLowpassAttached(false)
+  }
+
+  return {
+    input,
+    output,
+    state: new MusicDuckState(out, options),
+    get isLowpassAttached() {
+      return lowpassAttached
+    },
+    detachSettled,
+  }
+}
