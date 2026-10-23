@@ -716,6 +716,54 @@ test('rampFrequencyTo 只改变可听播放速率，不触碰判定用的 rate �
   assert.equal(rampCall!.args[0], 0)
 })
 
+test('rampFrequencyTo：给出 fromRate 时斜坡从该值起算（27-1 扫频中途续排），缺省仍从播放器当前值起算', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  // 基准速率 1.5：play() 把它写进 source.playbackRate.value。
+  clock.play(0, 1.5)
+  ctx.currentTime = 1
+
+  // 续排：起点 0.75（φ 处的值），斜坡 1000 ms 到 0。
+  clock.rampFrequencyTo(0, 1000, 0.75)
+  const source = ctx.lastBufferSource!
+  assert.deepEqual(
+    source.playbackRate.calls.map((c) => [c.method, ...c.args]),
+    [
+      ['cancelScheduledValues', 1],
+      ['setValueAtTime', 0.75, 1],
+      ['linearRampToValueAtTime', 0, 2],
+    ],
+  )
+  // 判定时钟速率不因续排而变化（27-1 的斜坡只改可听速率）。
+  assert.equal(clock.currentRate, 1.5)
+
+  // 缺省（实况）：起点取播放器当前值 1.5，与改动前的行为一致。
+  const ctx2 = new FakeAudioContext()
+  ctx2.outputLatency = 0
+  const clock2 = makeClock(ctx2)
+  await loaded(clock2)
+  clock2.play(0, 1.5)
+  ctx2.currentTime = 1
+  clock2.rampFrequencyTo(0, 1000)
+  const setCall = ctx2.lastBufferSource!.playbackRate.calls.find((c) => c.method === 'setValueAtTime')
+  assert.deepEqual(setCall!.args, [1.5, 1])
+})
+
+test('rampFrequencyTo：fromRate 为 0 是合法起点（不被当成缺省），用于 φ ≥ 时长的终值', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+  clock.play(0, 1.5)
+  ctx.currentTime = 1
+  clock.rampFrequencyTo(0, 0, 0)
+  const setCall = ctx.lastBufferSource!.playbackRate.calls.find((c) => c.method === 'setValueAtTime')
+  assert.deepEqual(setCall!.args, [0, 1])
+})
+
 test('play 前调用会抛错：不能在 loadTrack 完成前开始播放', () => {
   const ctx = new FakeAudioContext()
   const clock = makeClock(ctx)

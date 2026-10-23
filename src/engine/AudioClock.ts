@@ -483,13 +483,16 @@ export class AudioClock {
    * 前进——任何音频专属效果都不应该悄悄改变判定时钟的速率。
    *
    * 若当前没有正在播放的 source，直接 no-op（没有什么可以衰减）。
+   *
+   * `fromRate`（27-1）：斜坡的起点。缺省时从 `playbackRate` 当前值起算（实况：就是 `play()`/`setRate()`
+   * 设下的基准速率）；回放从扫频中途接着排时，起点是 φ 处的值，必须由调用方给出，否则斜坡会从基准值重新开始。
    */
-  rampFrequencyTo(targetRate: number, durationMs: number): void {
+  rampFrequencyTo(targetRate: number, durationMs: number, fromRate?: number): void {
     if (!this.playing || !this.source) return
     const param = this.source.playbackRate
     const now = this.context.currentTime
     param.cancelScheduledValues(now)
-    param.setValueAtTime(param.value, now)
+    param.setValueAtTime(fromRate ?? param.value, now)
     param.linearRampToValueAtTime(targetRate, now + durationMs / 1000)
   }
 

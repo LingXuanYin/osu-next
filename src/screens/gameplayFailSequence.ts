@@ -19,6 +19,8 @@
 // 在构造 `AudioClock` 时以 `destination` 选项串联进音频图（`AudioClock` 的公开构造选项本来就接受
 // 任意 `AudioNode`），本模块只操作调用方已经建好的两个 `AudioParam`，不需要改 `AudioClock` 的
 // 公开接口——这是本票在"文件所有权不覆盖 `src/engine/`"约束下的解法，细节见最终报告。
+// **27-1 例外**：`AudioClock.rampFrequencyTo` 增加了可选的 `fromRate`（回放扫频从中途续排时必需，见该方法文档）；
+// 实况调用点仍只传两个参数，行为不变。
 
 /** 与官方 `duration = 2500`（`FailAnimationContainer.cs`）逐字相同。 */
 export const FAIL_ANIMATION_DURATION_MS = 2500
@@ -38,21 +40,48 @@ export function outCubic(t: number): number {
 
 /** 按 `Easing.OutCubic` 从 `startHz` 补间到 `endHz` 的离散曲线，供 `AudioParam.setValueCurveAtTime`
  *  使用。`startHz` 应该是调用方算出的"这个采样率下低通滤波器的空档位"（nyquist-1），不是写死的
- *  官方 `MAX_LOWPASS_CUTOFF=22049`——那个常量本身也只是官方在 44.1kHz 输出下的 nyquist-1。 */
-export function buildLowpassCutoffCurve(startHz: number, endHz: number, samples = LOWPASS_CURVE_SAMPLES): Float32Array {
+ *  官方 `MAX_LOWPASS_CUTOFF=22049`——那个常量本身也只是官方在 44.1kHz 输出下的 nyquist-1。
+ *
+ *  `fromFraction`（27-1）：曲线起点在整条补间中的位置（0..1）。缺省 0 即整条曲线；给 φ/时长 时只采样
+ *  `[fromFraction, 1]` 这一段并把它铺满 `samples` 个点，取值与整条曲线在同一时刻逐点相等（同一个
+ *  OutCubic，不是另起一条曲线），所以"从扫频中途接着排"与"从头排"在任何时刻听到的低通值一样。 */
+export function buildLowpassCutoffCurve(startHz: number, endHz: number, samples = LOWPASS_CURVE_SAMPLES, fromFraction = 0): Float32Array {
   const curve = new Float32Array(samples)
   for (let i = 0; i < samples; i++) {
-    const t = samples === 1 ? 1 : i / (samples - 1)
+    const u = samples === 1 ? 1 : i / (samples - 1)
+    const t = fromFraction + (1 - fromFraction) * u
     curve[i] = startHz + (endHz - startHz) * outCubic(t)
   }
   return curve
 }
 
-/** `AudioClock` 暴露的、本模块需要的最小子集——不要求整个类，方便用一个假实现单测。 */
+/** `AudioClock` 暴露的、本模块需要的最小子集——不要求整个类，方便用一个假实现单测。
+ *  `fromRate` 缺省时斜坡从播放器当前的 `playbackRate` 起算（实况的旧行为）；回放从扫频中途接着排时必须给出起点。 */
 export interface FailAudioClock {
-  rampFrequencyTo(targetRate: number, durationMs: number): void
+  rampFrequencyTo(targetRate: number, durationMs: number, fromRate?: number): void
   setVolume(volume: number): void
   readonly volume: number
+}
+
+/** 回放用的失败前基准值（27-1）。实况不传，沿用调用时刻的 `clock.volume` 与播放器当前速率。 */
+export interface FailSequenceBase {
+  /** 失败前的基准播放速率（mod 速率；27-3 再乘用户倍速）。扫频是它的乘数 1 → 0，起点与终点都相对它。 */
+  readonly rate: number
+  /** 失败前的音量。结果是 `volume × 0.5`，与调用次数无关（幂等，不累乘）。 */
+  readonly volume: number
+  /** 失败前的低通截止（Hz）：调用方按采样率算的空档位（nyquist-1），与 `lowpassStartHz` 同一口径。 */
+  readonly lowpassHz: number
+  /** 失败前的高通截止（Hz）：官方初值 1 Hz（`AudioFilter.cs:73`）。 */
+  readonly highpassHz: number
+}
+
+export interface FailSequenceOptions {
+  /** 扫频时长（ms）。缺省 `FAIL_ANIMATION_DURATION_MS`（实况 2500）；回放传 1000（`ReplayFailIndicator.cs:133`）。 */
+  readonly durationMs?: number
+  /** 扫频已经进行到的位置 φ（ms）。缺省 0；负数按 0；φ ≥ `durationMs` 时直接落到终值。φ > 0 必须同时给 `base`。 */
+  readonly phaseMs?: number
+  /** 失败前的基准值。缺省即实况的旧行为。 */
+  readonly base?: FailSequenceBase
 }
 
 /** 一个可调度的音频参数——`AudioParam` 的最小子集，同样只为了能用假实现单测。 */
@@ -71,21 +100,67 @@ export interface FailAudioFilters {
  * 触发一次完整的三重叠加失败演出（副作用：真的去调度这些参数）。`nowSec` 必须是与两个
  * `FailAudioParam` 同一个时间基准的 `AudioContext.currentTime`（调用方传入，本模块不持有 context）。
  * `lowpassStartHz` 是调用时刻低通滤波器的"空档位"（nyquist-1），由调用方按当前采样率算好传入。
+ *
+ * `options` 缺省时的调用与改动前逐项相同（实况调用点不变）：2500 ms、斜坡从播放器当前速率起算、音量取
+ * 调用时刻的 `clock.volume`。回放（27-1）传 `durationMs: 1000` 与 `base`：音量以 `base.volume` 为准、
+ * 频率相对 `base.rate` 起算，`phaseMs` 让扫频从 φ 处接着走完剩下的时长。
  */
-export function startFailAudioSequence(clock: FailAudioClock, filters: FailAudioFilters, nowSec: number, lowpassStartHz: number): void {
+export function startFailAudioSequence(
+  clock: FailAudioClock,
+  filters: FailAudioFilters,
+  nowSec: number,
+  lowpassStartHz: number,
+  options: FailSequenceOptions = {},
+): void {
+  const durationMs = options.durationMs ?? FAIL_ANIMATION_DURATION_MS
+  const phaseMs = Math.max(0, options.phaseMs ?? 0)
+  const base = options.base
+  if (phaseMs > 0 && base === undefined) {
+    throw new Error('startFailAudioSequence：扫频从中途（phaseMs > 0）开始时必须给出 base，起点是相对基准速率的乘数')
+  }
+  const finished = phaseMs >= durationMs
+
   // 频率补间：只影响可听播放速率，见文件头注释——判定时钟的 rate 字段完全不经过这条调用。
-  clock.rampFrequencyTo(0, FAIL_ANIMATION_DURATION_MS)
+  // 实况（无 base）：与改动前一样，`rampFrequencyTo(0, duration)` 从播放器当前值起算。
+  // 回放：扫频是基准速率的乘数 1 → 0（线性），φ 处的值为 base.rate × (1 − φ/duration)，剩下的斜坡从那里走到 0。
+  if (base === undefined) {
+    clock.rampFrequencyTo(0, durationMs)
+  } else if (finished) {
+    clock.rampFrequencyTo(0, 0, 0)
+  } else {
+    clock.rampFrequencyTo(0, durationMs - phaseMs, base.rate * (1 - phaseMs / durationMs))
+  }
 
   // 音量砍半：官方是叠加一个恒 0.5 的乘法调整层，这里用"当前音量 × 0.5"近似同一件事
   // （本站没有官方那套分层 Bindable 音量聚合，`AudioClock.volume` 已经是最终值）。
-  clock.setVolume(clock.volume * FAIL_VOLUME_MULTIPLIER)
+  // 回放以调用方给出的基准音量为准：结果与调用次数无关，重复调用不累乘（音量幂等）。
+  clock.setVolume((base?.volume ?? clock.volume) * FAIL_VOLUME_MULTIPLIER)
 
   // 高通：瞬时跳变到 300Hz，无补间（官方 `CutoffTo(300)` 不传 duration）。
   filters.highpassFrequency.cancelScheduledValues(nowSec)
   filters.highpassFrequency.setValueAtTime(FAIL_FILTER_CUTOFF_HZ, nowSec)
 
-  // 低通：OutCubic 补间到 300Hz，历时 2500ms。
+  // 低通：OutCubic 补间到 300Hz，历时 durationMs。φ > 0 时曲线从 φ 处的值接着走完剩下的时长。
   filters.lowpassFrequency.cancelScheduledValues(nowSec)
-  const curve = buildLowpassCutoffCurve(lowpassStartHz, FAIL_FILTER_CUTOFF_HZ)
-  filters.lowpassFrequency.setValueCurveAtTime(curve, nowSec, FAIL_ANIMATION_DURATION_MS / 1000)
+  if (finished) {
+    filters.lowpassFrequency.setValueAtTime(FAIL_FILTER_CUTOFF_HZ, nowSec)
+  } else {
+    const curve = buildLowpassCutoffCurve(lowpassStartHz, FAIL_FILTER_CUTOFF_HZ, LOWPASS_CURVE_SAMPLES, phaseMs / durationMs)
+    filters.lowpassFrequency.setValueCurveAtTime(curve, nowSec, (durationMs - phaseMs) / 1000)
+  }
+}
+
+/**
+ * 倒放越过 `T_fail` 时用（27-1）：撤掉排好的曲线，频率、低通、高通、音量回到失败前的值。
+ *
+ * 频率用 `rampFrequencyTo(base.rate, 0, base.rate)`：零长斜坡先撤掉原来的斜坡（`cancelScheduledValues`），
+ * 然后立即落到基准速率。`AudioClock` 不为"撤斜坡"另加方法：27-1 对它的唯一改动是 `rampFrequencyTo` 的可选 `fromRate`。
+ */
+export function resetFailAudioSequence(clock: FailAudioClock, filters: FailAudioFilters, nowSec: number, base: FailSequenceBase): void {
+  clock.rampFrequencyTo(base.rate, 0, base.rate)
+  clock.setVolume(base.volume)
+  filters.highpassFrequency.cancelScheduledValues(nowSec)
+  filters.highpassFrequency.setValueAtTime(base.highpassHz, nowSec)
+  filters.lowpassFrequency.cancelScheduledValues(nowSec)
+  filters.lowpassFrequency.setValueAtTime(base.lowpassHz, nowSec)
 }
