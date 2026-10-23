@@ -67,9 +67,12 @@
 
 ### 裁定
 
-1. **失败音效只有一个音源**：
-   - 原创合成，放在 `src/audio/failSample.ts`；
-   - 挂在音效总线上，不进音轨的滤波链；
+1. **失败音效只有一个音源，照断连音 `combobreak` 的先例做**（同日写 28b-1 brief 时订正：原写「放在 `src/audio/failSample.ts`」）：
+   - 官方用的是可换皮的音效（`SkinnableSound`），`failsound.wav` 是公开的皮肤音效名（`docs/FORMATS.md:821`，出处是官方 wiki 的 Skinning/Sounds），所以：
+     - 皮肤优先取 `failsound`；
+     - 皮肤没有，就用本仓原创合成的兜底，用 `src/skin/audio/wavSynth.ts` 合成，与 `comboBreakFallbackUrl` 同一做法（`src/audio/SamplePlayer.ts:106-109`、`:874-885`）。
+   - 播放挂在音效总线上，不进音轨的滤波链。
+   - `SamplePlayer` 加一个播放失败音效的方法，返回可停止的句柄：回放倒放越过 `T_fail` 时要停。
    - 实况由本票接，回放由 27 接（27 票面「第一段审查与裁定」第 4 条）。
 2. **duck**：
    - 独立的低通节点，串在音乐总线上；
@@ -79,7 +82,7 @@
 
 | 段 | 内容 | 浏览器 | 文件 |
 | --- | --- | --- | --- |
-| 28b-1 | 规则表；`failSample.ts`（原创合成，确定性）；duck 的纯状态机与 Web Audio 薄适配层；全部单测 + 拔线 | 不要 | `src/audio/` 下的新文件与单测 |
+| 28b-1 | 规则表；失败音效（皮肤 `failsound` 优先，原创合成兜底，`SamplePlayer` 的播放方法与停止句柄）；duck 的纯状态机与 Web Audio 薄适配层；全部单测 + 拔线 | 不要 | `src/audio/SamplePlayer.ts` 与它的单测；`src/audio/` 下 duck 的新文件与单测 |
 | 28b-2 | 接线：<br>· `ConfirmDialog.svelte` 挂载与卸载时 duck；<br>· D170 选歌页进入时的渐回（`SongSelect.cs:719-735`）；<br>· 实况失败接样本；<br>· 端到端与拔线（验收第 2、3 条与 D170 那条） | 要 | `ConfirmDialog.svelte`、`SongSelect.svelte`、`Gameplay.svelte`。排在 27 第二段之后，并与 `SongSelect.svelte` 链串行 |
 
 4. **D170 的行号**：DEBTS 里写的 `jukebox.ts:431` 已过期（报告里现在的增益写入在 `:485-491`），28b-2 开工时重核。
