@@ -51,3 +51,34 @@
    - 端到端 `tests/gameplay-hitsounds.spec.ts` 与 MU 相关的 spec（开工时按 testid 列全）；
    - `npm run check` 退出 0。
 5. 视觉循环不适用（音频面），票面写明。
+
+## 审查（2026-10-23，leader）
+
+交付：[报告](../lane-reports-2026-10-01/28d-evidence/28d-report.md)（实现方 haiku max 的返回文本，leader 原样落盘），证据在 [28d/](../lane-reports-2026-10-01/28d-evidence/28d/)。代码 `51d7440`，并进集成分支 `ed51e55`。
+
+**结论：接受。端到端回归（验收第 4 条）随下一次全量门禁跑，过了就关票，核销 D265、D266。**
+
+**leader 复核**：
+- **单测**：逐文件重跑三份，通过数与报告一致：`wavSynth` 12/12、`hitSounds` 10/10、`SamplePlayer` 111/111。
+- **拔线**：在自建副本里复现 m1（相位改回旧公式），4 条红，与报告的拔线表一致：
+  - `wavSynth` 中段读到 1600 Hz（应为 1000）；
+  - `normal-hitwhistle` 中段读到 1700 Hz（应为 1450）；
+  - 失败音效兜底起点读到 370 Hz（应为 392）；
+  - 断连音兜底中点读到 225 Hz（应为 360）。
+- **集成态检查链**（并进 28d 与 21d-1 之后）：退出 0，svelte-check 1180 个文件 0 错误，单测 3977/3977。
+- 读数在 `28d/leader/`。
+
+**读 diff**：
+- 无扫频的层仍是 `2π·f0·t`，字节不变。报告列了 14 个音，改前改后哈希相同。
+- 失败音效兜底：`sweepToHz` 261.5 配旧公式、131 配新公式，两者的相位表达式代数上相同，字节也相同，所以听感不变。
+- 断连音：新的起播路径与旧的只差最后一跳，不再经过 dim 总线。
+  - 旧路径调用 `#startOneShotSource` 时没传 `key`，断连音本来就没登记进 `#activeByKey`。所以换谱面时不停它，前后一致。
+  - `#hitSoundBusConnectCount` 不再计入断连音。`tests/24bc-muted-hitsound-orphan-up.spec.ts` 只要求局内有命中、计数大于 0，不受影响。
+
+**听感变化**（照「要做」第 4 条）：
+- 三组 `hitwhistle`、三组 `sliderwhistle`、`spinnerspin`、断连音兜底，现在都扫到声明的终点。
+- 这是回到注释写明的设计，不是重新设计，所以没有交所有者试听。
+
+**审查中登记**：
+- **D268 → 27-2**：`tests/39c-catch-gameplay.spec.ts:2660-2667` 的注释说预热断连音会消耗 `Math.random`，引用的行号也漂移了。28d 之后噪声不再走 `Math.random`。这条用例在第一次 seek 前重新播种，不依赖这条前提，只是注释过时。
+- **D269 → 28b-2**：失败音效直连 `effectGain`，没经过 pan 0 的 `StereoPanner`。打击音与断连音都经过它：单声道输入在 pan 0 时左右各乘 cos(π/4)。所以失败音效相对它们约响 3 dB。这是按规范推算的，没在浏览器里量。

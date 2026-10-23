@@ -6,7 +6,7 @@
 
 官方失败演出把音轨的频率从 1 斜降到 0，游戏时钟也跟着慢下来：
 - 实况：2.5 s 里物件越走越慢，最后停住。
-- 回放：1 s 里停住。
+- ~~回放：1 s 里停住。~~ **2026-10-23 订正（leader，审 21d-1 时）**：回放的扫频按游戏时钟走。时钟随频率减速之后，墙钟上是指数衰减，谱面时间逼近失败时刻后 1000 ms，不会停住。见 27 票面「27-2 开工前的裁定」第 1 条。
 
 本仓只降了可听的音高，游戏时钟照常走。`src/engine/AudioClock.ts` 的 `rampFrequencyTo` 刻意不碰 `this.rate`，文档原话是「判定/渲染在这 2.5 秒的 fail 序列里仍按 fail 前的速率继续前进——任何音频专属效果都不应该悄悄改变判定时钟的速率」。`src/screens/Gameplay.svelte` 失败分支的注释也写着「失败演出期间时钟仍在正常流逝」。
 
@@ -19,7 +19,7 @@
   - `Player.cs:991` 启动 `failAnimationContainer.Start()`；
   - 直到演出结束的回调 `onFailComplete` 才 `GameplayClockContainer.Stop()`（`:1020-1022`）。
 - **实况**：`FailAnimationContainer.cs:118` `TransformBindableTo(trackFreq, 0, duration)`，`duration = 2500`（`:50`）；`:129` 把 `trackFreq` 作为 Frequency 调整挂到音轨上。
-- **回放**：`ReplayFailIndicator.cs:137` 1000 ms 线性到 0；`:123` 挂到音轨上。
+- **回放**：`ReplayFailIndicator.cs:137` 1000 ms 线性到 0；`:123` 挂到音轨上。这 1000 ms 是**游戏时钟**上的时长（2026-10-23 补，见 27 票面「27-2 开工前的裁定」第 1 条）。
 - **判定记录不受影响**：`GetTrueGameplayRate()` 只乘 mod 的频率与速度（`GameplayClockExtensions.cs:14-22`），判定记录的速率不含这个调整。
 
 ## 要做
@@ -48,4 +48,42 @@
 | 段 | 内容 | 浏览器 | 依赖 |
 | --- | --- | --- | --- |
 | 21d-1 | `AudioClock`：频率斜坡同时作用在谱面时间上（闭式积分、逆运算、插值层），以及暂停 / seek / play / setRate 碰到斜坡的语义；单测与拔线；文档与 `gameplayFailSequence.ts` 的注释。[brief](../lane-reports-2026-10-01/21d-evidence/21d-1-brief.md) | 不要 | 无 |
-| 21d-2 | 实况接线（`Gameplay.svelte` 那条注释与需要的调整）、端到端（验收第 2、3 条）、回归、视觉循环 | 要 | 21d-1；46d 并进（同改 `Gameplay.svelte`） |
+| 21d-1b | `AudioClock` 的第二种斜坡：乘数按**谱面时间**线性降到 0，墙钟上是指数衰减，给 27-2 的回放指示器用；单测与拔线（2026-10-23 加，依据见 27 票面「27-2 开工前的裁定」第 1、2 条） | 不要 | 21d-1；由 21d-1 的实现方续做 |
+| 21d-2 | 实况接线（`Gameplay.svelte` 那条注释与需要的调整）、端到端（验收第 2、3 条）、回归、视觉循环 | 要 | 21d-1；46d 并进（同改 `Gameplay.svelte`）。与 27-2 由同一实现方按顺序做（27 票面「27-2 开工前的裁定」第 4 条） |
+
+## 21d-1 审查（2026-10-23，leader）
+
+交付：[报告](../lane-reports-2026-10-01/21d-evidence/21d-1-report.md)（实现方 haiku max 的返回文本，leader 原样落盘），证据在 [21d-1/](../lane-reports-2026-10-01/21d-evidence/21d-1/)。代码 `f667d9a`，并进集成分支 `ed51e55`。
+
+**结论：接受。**
+
+**leader 复核**：
+- **单测**：逐文件重跑四份，通过数与报告一致：`AudioClock` 55/55（新增 14，原 41 条未改）、`clockInterpolation` 13/13、`gameplayFailSequence` 4/4、`gameplayFailSequence.replay` 19/19。
+- **拔线**：在自建副本里复现 m6：`setRate` 只把可听速率设回新基准，不带乘数和剩余斜坡。2 条红，其中一条的消息是「setRate 之后可听速率仍为 0」。
+- **集成态检查链**（并进 28d 与 21d-1 之后）：退出 0，单测 3977/3977。
+- 读数在 `21d-1/leader/`。
+
+**读 diff**：
+- **积分**：`m0·τ + (m1−m0)·τ²/(2D)`。
+- **逆运算**：解二次方程，取从 0 出发的那一支。实现用的是数值稳定形式 `τ = 2J/(m0 + √Δ)`，与求根公式代数上相同；`m1 = m0` 时退化成 `J/m0`。
+- **插值层**：用同一瞬间的有效速率。
+- **产品路径**：失败演出期间 `loop()` 每帧都调 `syncGameplayRate`（`Gameplay.svelte:1668`）。WU、WD、AS 下速率逐帧变化，所以 `setRate` 会在斜坡进行中被反复调用。
+  - `setRate` 在当前积分上重锚，乘数和剩余时长都带过去。所以这些 mod 下失败演出照样减速，上面的 m6 拔线证明了这一点。
+
+**接受的两项决定**：
+1. 时刻在斜坡降到 0 之后永远到不了时，返回有限的 `NEVER_CONTEXT_TIME_SEC`（1e9 s）。
+   - 理由：节拍器路径把返回值原样交给 `start()`，非有限值会抛错。
+   - 代价：到不了的拍会留在 `#pendingMetronomeByBeat` 里，直到这一局结束。
+2. `currentRate` 仍是基准速率，即判定速率，27-1 的单测锁住了这一点。
+   - 需要有效速率的调用方另开访问器，21d-2 或 27-2 用到时再加。
+   - 目前用到 `currentRate` 的两处，在失败演出期间都无害：
+     - `InputCapture.correctedTrackTimeMs`：`playState` 不是 `playing` 时，输入不往下转发。
+     - 节拍器的前瞻窗口：会多排几拍，多出来的拍拿到上面那个永不到达的时刻，不响。
+
+**留给 21d-2**：
+- 并入之后实况已经在减速：`startFailAudioSequence` 早就调用 `rampFrequencyTo`。
+- 端到端（验收第 2、3 条）、`Gameplay.svelte:1654` 那条注释、视觉循环，都还没做。
+
+**审查中查出的新问题**：回放指示器的扫频走游戏时钟，与 21d 的反馈叠加后不是墙钟线性。
+- 本票「现象」与「官方」两处已就地订正。
+- 机制补在 21d-1b，见 27 票面「27-2 开工前的裁定」。
