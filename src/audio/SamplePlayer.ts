@@ -27,7 +27,7 @@ import { judgedAtMsOf } from '../modes/judgementStack.ts'
 import { isHit } from '../scoring/hitResult.ts'
 import type { SkinSource } from '../skin/types.ts'
 import { currentSkin } from '../skin/currentSkin.ts'
-import { synthSoundDataUri } from '../skin/audio/wavSynth.ts'
+import { synthSoundDataUri, type SoundSpec } from '../skin/audio/wavSynth.ts'
 import { audioManager } from './AudioManager.ts'
 import {
   buildArchiveLookupPlan,
@@ -108,6 +108,37 @@ function comboBreakFallbackUrl(): string {
   return cachedComboBreakFallbackUrl
 }
 
+/** 皮肤没有提供 `failsound` 时的本地合成兜底（原创，不是对官方 `Gameplay/failsound` 的任何复刻）。
+ *  设计依据（写法照 `hitSounds.ts`）：
+ *  - 音高：下行滑移，瞬时频率从 392 Hz（G4）降到 131 Hz（C3），约 1.6 个八度。"能量泄掉"的听感就来自
+ *    这个下行。方向与断连音（500 → 220 Hz）同向，但起点更低、降幅更大、时长更长，两者耳朵能分开。
+ *    起点 392 Hz 低于 `normal-hitnormal` 的 900 Hz，不与一次性打击音混在一起。
+ *  - 波形：三角波。奇次谐波按 1/n² 衰减，比方波柔和、比正弦多一点泛音，小喇叭上也能听清滑移。不加噪声层：
+ *    `wavSynth` 的噪声层用 `Math.random()`，同一输入每次字节不同，违反"同样的输入字节相同"；也与断连音的
+ *    "噎住"噪声收尾撞车。
+ *  - 包络：沿用默认 3 ms 起音（打击感，不是渐入）。衰减速率 2：`exp(-2·progress)` 在整段 1500 ms 内把振幅
+ *    降到峰值的约 13%，是"泄掉"，不是"切断"。
+ *  - 时长 1500 ms，不超过实况失败演出的总长 2500 ms（`FailAnimationContainer.cs:50`）。
+ *  - 峰值 0.8：`wavSynth` 归一化后峰值恒等于 `volume`，0.8 留出 0.9 以下的余量，不削顶。
+ *  - sweepToHz 的补偿（注意）：`wavSynth.ts` 的 `sweepToHz` 实际计算的是 `phase = 2π·f(p)·t`，瞬时频率是
+ *    `f0 + 2(f1−f0)·p`，不是注释里写的 f0→f1 线性滑移（过零率实测：断连音末段约 25 Hz，哨声末段约 2125 Hz）。
+ *    这里取 sweepToHz = (392+131)/2 = 261.5，让瞬时频率真正从 392 走到 131。`wavSynth` 修正后，这里要改回 131，
+ *    `SamplePlayer.test.mts` 的过零率测试会先红，提醒同步改。 */
+export function failSoundFallbackSpec(): SoundSpec {
+  return {
+    durationMs: 1500,
+    decayRate: 2,
+    volume: 0.8,
+    layers: [{ waveform: 'triangle', freqHz: 392, sweepToHz: 261.5, weight: 1 }],
+  }
+}
+
+let cachedFailSoundFallbackUrl: string | null = null
+function failSoundFallbackUrl(): string {
+  if (cachedFailSoundFallbackUrl === null) cachedFailSoundFallbackUrl = synthSoundDataUri(failSoundFallbackSpec())
+  return cachedFailSoundFallbackUrl
+}
+
 /** 24b 号票：Muted mod 节拍器点击——自绘合成，音色与官方 `Gameplay/catch-banana` 无关（那是
  *  指向 `ppy.osu.Game.Resources` 的采样名，永不可抄，见 CLAUDE.md 素材版权判据）。设计：短促的
  *  方波"嗒"声，起音极快、衰减快，听感接近节拍器/军鼓 rimshot，不与任何一款既有打击音（三角波为主）
@@ -169,6 +200,11 @@ export interface LoopHandle {
   fadeOutAndStop(ms: number): void
 }
 
+/** `playFailSound()` 返回的句柄。回放倒放越过 `T_fail` 时由调用方 `stop()`；多次调用无害。 */
+export interface FailSoundHandle {
+  stop(): void
+}
+
 function normalizeCandidate(name: string): string {
   return name.trim().toLowerCase()
 }
@@ -214,6 +250,11 @@ export class SamplePlayer {
    *  是被失败演出刚强制停掉的",当成一次正常的"重新起播"处理,把已经停掉的滑条/转盘循环音
    *  在结算前的演出画面里重新拉起。 */
   #loopsSuppressed = false
+
+  /** 失败音效：每次 `playFailSound()` 递增。解码落地时若世代已经不是自己（之后又调过一次，或离开了游玩），就不起播。 */
+  #failSoundGeneration = 0
+  /** 失败音效当前在播的那一路（同一时刻最多一路，见 `playFailSound`）。 */
+  #failSoundSource: AudioBufferSourceNode | null = null
 
   /** 解码结果缓存，key 见 `Resolved.key`（皮肤 URL 天然全局唯一；归档候选名前缀了
    *  `#archiveGeneration`，见 `setBeatmap`——避免两份不同谱面里同名的自带采样文件互相串味）。 */
@@ -891,6 +932,69 @@ export class SamplePlayer {
     return this.#cachedDecode(url, () => this.#decodeDataUri(url, (error) => this.#decodeFailureCause.set(url, error)))
   }
 
+  /** 失败音效（实况失败演出 `FailAnimationContainer.cs:127` 的 `failSample.Play()`；回放由 27 号票接）。
+   *
+   *  - 音源：皮肤优先（`failsound`，`docs/FORMATS.md:821`），皮肤没有就用本类自带的合成兜底 `failSoundFallbackSpec()`，
+   *    与 `playComboBreak` 同一做法。
+   *  - 音量与总线：音量口径同断连音（`effectiveSampleVolume(100)`），接进音效总线 `effectGain`，**不经** `#connectHitSoundDimBus`。
+   *    依据（结构读法，未运行验证）：失败样本是 `FailAnimationContainer` 自己的子节点（`FailAnimationContainer.cs:80`），
+   *    而 `FailAnimationContainer` 挂在 `rulesetSkinProvider` 下面（`Player.cs:311`），不在 `drawableRuleset.Audio`
+   *    （即 `audioContainer`，`DrawableRuleset.cs:77`）的子树里，所以官方 `ModMuted.cs:78-79` 的 `AffectsHitSounds` 压不到它。
+   *    断连音官方挂在 `FrameStableComponents`（`Player.cs:470`，与 `audioContainer` 是兄弟节点，`DrawableRuleset.cs:182-183`），
+   *    同样不被 MU 压制；本地断连音却经 dim 总线，与官方不一致。断连音不在本票范围，本票不改。
+   *  - 不做 `SamplePlaybackDisabled` 门控，与官方一致：实况与回放的失败样本都是普通 `SkinnableSound`
+   *    （`FailAnimationContainer.cs:80`、`ReplayFailIndicator.cs:36`、`:64`）。`SkinnableSound.Play()`（`SkinnableSound.cs:122-134`）
+   *    只看音量是否为 0，不查 `ISamplePlaybackDisabler`，`SkinnableSound.cs` 里也没有任何对它的引用，所以 `setSuppressed` 对失败音效不起作用。
+   *    回放里 seek 越过 `T_fail` 之后官方照样播，倒回就停，这由 27 的 `Update` 逻辑承担（`ReplayFailIndicator.cs:152-162`）。
+   *    因此调用瞬间与解码落地时都不看抑制：被抑制时调用照样起播，解码期间进入抑制也照样起播。
+   *  - 换谱面（`setBeatmap` → `#stopAllActive`）：停掉在播的那一路，并作废还没落地的解码结果。官方 `FailAnimationContainer.Stop()`
+   *    （`FailAnimationContainer.cs:158-162`）与 `ReplayFailIndicator` 的 Dispose（`:165-167`）都 `failSample.Stop()`。
+   *  - 同一播放器再次调用：先停掉上一次，更早的、还没起播的解码结果作废（官方 `SkinnableSound.Play()` 对同一个样本先
+   *    `Stop()` 再 `Play()`，`SkinnableSound.cs:126-131`）。
+   *  - 句柄 `stop()`：幂等。解码完成前调用，落地时不起播。 */
+  playFailSound(): FailSoundHandle {
+    const generation = ++this.#failSoundGeneration
+    let stopped = false
+    let started: AudioBufferSourceNode | null = null
+    void this.#decodeFailSound().then((buffer) => {
+      if (!buffer || stopped || generation !== this.#failSoundGeneration) return
+      if (this.#failSoundSource) stopQuietly(this.#failSoundSource)
+      started = this.#startFailSoundSource(buffer)
+      this.#failSoundSource = started
+    })
+    return {
+      stop: () => {
+        stopped = true
+        if (started) stopQuietly(started)
+      },
+    }
+  }
+
+  /** 失败音效的 URL：皮肤优先（`failsound`），没有就是本类自带的合成兜底。 */
+  #failSoundUrl(): string {
+    return this.#skin.getSampleUrl('failsound') ?? failSoundFallbackUrl()
+  }
+
+  #decodeFailSound(): Promise<AudioBuffer | null> {
+    const url = this.#failSoundUrl()
+    return this.#cachedDecode(url, () => this.#decodeDataUri(url, (error) => this.#decodeFailureCause.set(url, error)))
+  }
+
+  #startFailSoundSource(buffer: AudioBuffer): AudioBufferSourceNode {
+    const ctx = this.#audio.context
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    const gain = ctx.createGain()
+    gain.gain.value = effectiveSampleVolume(100)
+    source.connect(gain)
+    gain.connect(this.#audio.effectGain)
+    source.onended = () => {
+      if (this.#failSoundSource === source) this.#failSoundSource = null
+    }
+    source.start()
+    return source
+  }
+
   /**
    * 19c：预热一局会用到的全部打击音采样的解码，并保证它们在 resolve 时已经写进 `#bufferCache`——之后
    * `playHitSamples`/`playWhiffSamples`/`setLoopState`/`playComboBreak` 对这些采样不再发起任何 `decodeAudioData`。
@@ -1111,6 +1215,12 @@ export class SamplePlayer {
     for (const bucket of this.#activeByKey.values()) for (const entry of bucket) stopQuietly(entry.source)
     this.#activeByKey.clear()
     for (const channel of this.#whiffPools.keys()) this.flushChannel(channel)
+    // 失败音效随"离开游玩/换谱面"一起停：官方 `FailAnimationContainer.Stop()`（`FailAnimationContainer.cs:158-162`）
+    // 与 `ReplayFailIndicator` 的 Dispose（`ReplayFailIndicator.cs:165-167`）都 `failSample.Stop()`。
+    // 同时让还没落地的解码结果作废。
+    this.#failSoundGeneration += 1
+    if (this.#failSoundSource) stopQuietly(this.#failSoundSource)
+    this.#failSoundSource = null
     this.stopAllLoops()
   }
 

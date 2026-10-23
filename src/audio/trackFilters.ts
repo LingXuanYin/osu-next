@@ -117,7 +117,7 @@ export function highPassExitCutoffAt(elapsedMs: number, fromHz: number): number 
 }
 
 /** 把一段「经过毫秒 → 频率」的函数采样成 `setValueCurveAtTime` 要的数组。首点是 `elapsed=0` 的值，末点是 `durationMs` 的值。 */
-function sampleCurve(valueAtMs: (elapsedMs: number) => number, durationMs: number): Float32Array {
+export function sampleCurve(valueAtMs: (elapsedMs: number) => number, durationMs: number): Float32Array {
   const samples = new Float32Array(CURVE_SAMPLES)
   for (let i = 0; i < CURVE_SAMPLES; i++) {
     samples[i] = valueAtMs((durationMs * i) / (CURVE_SAMPLES - 1))
