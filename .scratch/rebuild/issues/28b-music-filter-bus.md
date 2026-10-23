@@ -44,3 +44,42 @@
 
 - DEBTS **D170**：进入选歌页时音乐没在播，官方用 `DuckMomentarily` 让音量从 0 以 800 ms OutQuint 渐回（`osu.Game/Screens/Select/SongSelect.cs:721-732`，`OnEntering` 与 `OnResuming` 都走）。它与本票的 `Duck()` 是同一套 `MusicController` 机制。`DuckParameters` 的音量、低通两项都要逐项核实，写进规则表。
 - 验收追加：从主菜单进入、从游玩回来，这两种进入方式下音乐没在播时，开播的增益曲线照官方；拔线必须红。关票核销 D170。
+
+## 裁定（2026-10-23，leader，审 27 第一段时）
+
+27 第一段的只读调研顺带核了本票的官方事实（[报告](../lane-reports-2026-10-01/27-evidence/seg1-report.md)第四节）。leader 回参照树（`pinned-b11b274d`）核过下面引用的每一处。
+
+### 票面订正
+
+- **没有 `Unduck()`**。官方的接口是两个：
+  - `Duck(DuckParameters)` 返回一个 `IDisposable`，释放即恢复（`MusicController.cs:296-326`）；
+  - `DuckMomentarily(delay, params)` 到点自动恢复（`:333-344`）。
+- **duck 的滤波是独立的一个节点**：`audioDuckFilter = new AudioFilter(audio.TrackMixer)`（`:86`）。
+  - 它与游玩加载的那一对滤波（`PlayerLoader.cs:634-635`）、回放失败指示器的那一对（`ReplayFailIndicator.cs:65-66`）各自独立，串在同一个 TrackMixer 上。
+  - 串联的滤波是相乘的关系，不会「互相打架」。所以「要什么做」第 2 条的「与 16b 共用一套滤波节点」改为：**同一条音乐总线，各自一个节点，串联**。不改 16b 的 `trackFilters.ts` 单例。
+- **参数**：
+  - `DuckParameters` 缺省（`:594-631`）：时长 100、音量到 0.25、低通 300 Hz、缓动 Out；恢复 500、缓动 In。
+  - `AudioFilter`：Q 0.7（`AudioFilter.cs:60`）；低通初值 22049（`:16`、`:76`），到 22049 时整个节点旁路（`:89`）。
+  - 多个 duck 同时生效时：音量取最小的、截止频率取最小的（`MusicController.cs:304-310`）；释放时按剩下的重算（`:316-324`）。
+  - 样本音量为 0 时整段不做（`:298-300`、`:336-337`）。
+- **弹层**：`DialogOverlay.PopIn` 调 `Duck`，参数是音量到 1、时长 100、恢复 100（`DialogOverlay.cs:116-124`）；`PopOut` 释放（`:126-134`）。所以弹层只压低音色，不降音量。
+- **失败音效**：样本走 SampleMixer，音轨的频率与滤波不作用在它身上（framework `AudioManager.cs:203-204`、`:214-216`）。实况与回放用同一个样本名（`FailAnimationContainer.cs:80`、`ReplayFailIndicator.cs:64`）。
+
+### 裁定
+
+1. **失败音效只有一个音源**：
+   - 原创合成，放在 `src/audio/failSample.ts`；
+   - 挂在音效总线上，不进音轨的滤波链；
+   - 实况由本票接，回放由 27 接（27 票面「第一段审查与裁定」第 4 条）。
+2. **duck**：
+   - 独立的低通节点，串在音乐总线上；
+   - 接口照官方：可撤销句柄 + `duckMomentarily`，多个同时生效时按官方取最小值；
+   - 弹层的挂接点放在 `ConfirmDialog.svelte` 的挂载与卸载，一处覆盖全部调用方，对应官方的 `DialogOverlay` 单点。
+3. **分两段**：
+
+| 段 | 内容 | 浏览器 | 文件 |
+| --- | --- | --- | --- |
+| 28b-1 | 规则表；`failSample.ts`（原创合成，确定性）；duck 的纯状态机与 Web Audio 薄适配层；全部单测 + 拔线 | 不要 | `src/audio/` 下的新文件与单测 |
+| 28b-2 | 接线：<br>· `ConfirmDialog.svelte` 挂载与卸载时 duck；<br>· D170 选歌页进入时的渐回（`SongSelect.cs:719-735`）；<br>· 实况失败接样本；<br>· 端到端与拔线（验收第 2、3 条与 D170 那条） | 要 | `ConfirmDialog.svelte`、`SongSelect.svelte`、`Gameplay.svelte`。排在 27 第二段之后，并与 `SongSelect.svelte` 链串行 |
+
+4. **D170 的行号**：DEBTS 里写的 `jukebox.ts:431` 已过期（报告里现在的增益写入在 `:485-491`），28b-2 开工时重核。
