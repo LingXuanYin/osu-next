@@ -42,3 +42,10 @@
 3. 判定、HP 与计分在失败演出期间的行为不变：官方 `HasFailed` 闩锁之后 HP 不再变。
 4. **回归**：`tests/gameplay-pause-fail.spec.ts`、失败相关的其余 spec（开工时按 testid 列全）、`src/engine/AudioClock.test.mts`、`src/screens/gameplayFailSequence*.test.mts`；`npm run check` 退出 0。
 5. **视觉循环 ≥ 3 轮**：失败演出开始后 0.5 s、1.5 s、2.5 s 各截一张，物件越来越慢、最后停住。
+
+## 分段（2026-10-23，leader）
+
+| 段 | 内容 | 浏览器 | 依赖 |
+| --- | --- | --- | --- |
+| 21d-1 | `AudioClock`：频率斜坡同时作用在谱面时间上（闭式积分、逆运算、插值层），以及暂停 / seek / play / setRate 碰到斜坡的语义；单测与拔线；文档与 `gameplayFailSequence.ts` 的注释。[brief](../lane-reports-2026-10-01/21d-evidence/21d-1-brief.md) | 不要 | 无 |
+| 21d-2 | 实况接线（`Gameplay.svelte` 那条注释与需要的调整）、端到端（验收第 2、3 条）、回归、视觉循环 | 要 | 21d-1；46d 并进（同改 `Gameplay.svelte`） |
