@@ -23,7 +23,7 @@
 //   - hitnormal：短促正弦"点击"，基频 900Hz、时长 65ms、指数衰减速率 6（很快衰减）——单一正弦波
 //     是最基础、听感最"干净"的打击音，作为四种类型里最高频出现的一种（几乎每个物件都会响），
 //     刻意不加任何噪声层以免密集播放时糊成一片白噪声。
-//   - hitwhistle：三角波从 1200Hz 线性上滑到 1700Hz、时长 140ms、衰减速率 3.5——上扬的音高滑移
+//   - hitwhistle：三角波的瞬时频率从 1200Hz 线性上滑到 1700Hz、时长 140ms、衰减速率 3.5——上扬的音高滑移
 //     是合成"哨声"最基础的技巧（真实哨声的空气动力学振荡本就带一定的音高游移感），三角波比正弦波
 //     多一点谐波、更"尖"，与 hitnormal 的纯正弦形成音色对比，便于耳朵区分。
 //   - hitfinish：双层混音——140Hz 正弦"低音"（weight 0.7）+ 经一阶低通滤波（`noiseFilter=0.55`）
@@ -133,8 +133,8 @@ const EXTRA_SPECS: Record<string, SoundSpec> = {
 const HIT_NAME_RE = /^(normal|soft|drum)-(hitnormal|hitwhistle|hitfinish|hitclap)$/
 
 /** 单个候选采样名 → `SoundSpec`，找不到已知模式时返回 `null`（未知名字，交给调用方当"没有这个
- *  音效"处理，不是错误）。 */
-function specFor(name: string): SoundSpec | null {
+ *  音效"处理，不是错误）。导出给测试：逐层核对声明（扫频、噪声），而不只看合成出来的字节。 */
+export function specFor(name: string): SoundSpec | null {
   const direct = EXTRA_SPECS[name]
   if (direct) return direct
   const match = HIT_NAME_RE.exec(name)

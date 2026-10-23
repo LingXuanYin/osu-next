@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { KNOWN_SAMPLE_NAMES, resolveSampleUrl } from './hitSounds.ts'
-import { decodeWavDataUri } from './wavSynth.ts'
+import { KNOWN_SAMPLE_NAMES, resolveSampleUrl, specFor } from './hitSounds.ts'
+import { decodeWavDataUri, synthSoundDataUri, zeroCrossingHz, zeroCrossingToleranceHz, type SoundSpec } from './wavSynth.ts'
 
 test('12 元打击音矩阵（{normal,soft,drum} × {hitnormal,hitwhistle,hitfinish,hitclap}）全部可解析', () => {
   for (const set of ['normal', 'soft', 'drum']) {
@@ -74,4 +74,58 @@ test('相同名字重复解析返回同一个 data URI 字符串（内部缓存�
   assert.equal(a, b)
   assert.equal(resolveSampleUrl('does-not-exist'), null)
   assert.equal(resolveSampleUrl('does-not-exist'), null)
+})
+
+// ---------------------------------------------------------------------
+// 28d：扫频的过零率读数、噪声的确定性（逐个 KNOWN_SAMPLE_NAMES 核对声明，不只看合成出来的字节）
+// ---------------------------------------------------------------------
+
+// 量法：窗口 W = 20 ms（882 个采样，端点取在采样点上）。每个带 sweepToHz 的层单独合成（去掉同音的其它层），
+// 测头段 [0, W]、中段 [D/2 − W/2, D/2 + W/2]、尾段 [D − W, D]。头段与尾段是端点窗口：线性扫频在窗口内的平均频率
+// 偏离端点 |Δf|·(W/2)/D，这一项计入容差；中段窗口对称，平均频率恰为 (f0 + f1)/2，不计。单层音上线的字节与单独合成
+// 的这一层逐字相同（下面有断言），所以量的就是上线的音。
+test('KNOWN_SAMPLE_NAMES 中每一个带 sweepToHz 的层：头段与尾段的过零率读数落在声明的起点与终点附近，中段落在中点附近', () => {
+  const W = 20
+  let swept = 0
+  for (const name of KNOWN_SAMPLE_NAMES) {
+    const spec = specFor(name)!
+    for (const layer of spec.layers) {
+      if (layer.sweepToHz === undefined) continue
+      swept++
+      const f0 = layer.freqHz ?? 440
+      const f1 = layer.sweepToHz
+      const D = spec.durationMs
+      const alone: SoundSpec = { ...spec, layers: [layer] }
+      if (spec.layers.length === 1) {
+        assert.equal(synthSoundDataUri(alone), resolveSampleUrl(name), `${name} 是单层音，单独合成的字节应与上线的相同`)
+      }
+      const { samples, sampleRate } = decodeWavDataUri(synthSoundDataUri(alone))
+      const head = zeroCrossingHz(samples, sampleRate, 0, W)
+      const mid = zeroCrossingHz(samples, sampleRate, D / 2 - W / 2, D / 2 + W / 2)
+      const tail = zeroCrossingHz(samples, sampleRate, D - W, D)
+      const maxHz = Math.max(f0, f1)
+      const tolEnd = zeroCrossingToleranceHz(W, sampleRate, maxHz, (Math.abs(f1 - f0) * (W / 2)) / D)
+      const tolMid = zeroCrossingToleranceHz(W, sampleRate, maxHz)
+      assert.ok(Math.abs(head - f0) <= tolEnd, `${name} 头段 ${head.toFixed(1)} Hz 应在 ${f0} ± ${tolEnd.toFixed(1)} Hz 内`)
+      assert.ok(
+        Math.abs(mid - (f0 + f1) / 2) <= tolMid,
+        `${name} 中段 ${mid.toFixed(1)} Hz 应在 ${((f0 + f1) / 2).toFixed(1)} ± ${tolMid.toFixed(1)} Hz 内`,
+      )
+      assert.ok(Math.abs(tail - f1) <= tolEnd, `${name} 尾段 ${tail.toFixed(1)} Hz 应在 ${f1} ± ${tolEnd.toFixed(1)} Hz 内`)
+    }
+  }
+  // 下限是防止空跑：3 组 hitwhistle、3 组 sliderwhistle、spinnerspin 共 7 个带扫频的层。
+  assert.ok(swept >= 7, `带 sweepToHz 的层应至少有 7 个，实际 ${swept}`)
+})
+
+test('KNOWN_SAMPLE_NAMES 中每一个含噪声层的音：两次直接合成字节相同（不走 resolveSampleUrl，它的缓存会把差异藏起来）', () => {
+  let noisy = 0
+  for (const name of KNOWN_SAMPLE_NAMES) {
+    const spec = specFor(name)!
+    if (!spec.layers.some((layer) => layer.waveform === 'noise')) continue
+    noisy++
+    assert.equal(synthSoundDataUri(spec), synthSoundDataUri(spec), `${name} 两次合成的字节不同`)
+  }
+  // 下限是防止空跑：hitfinish 与 hitclap 各 3 组。
+  assert.ok(noisy >= 6, `含噪声层的音应至少有 6 个，实际 ${noisy}`)
 })

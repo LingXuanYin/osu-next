@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodeWavDataUri, synthSoundDataUri } from './wavSynth.ts'
+import { createHash } from 'node:crypto'
+import { decodeWavDataUri, synthSoundDataUri, zeroCrossingHz, zeroCrossingToleranceHz, type SoundSpec } from './wavSynth.ts'
 
 test('容器头：RIFF/WAVE/fmt /data 四个 chunk 齐全，16-bit / mono / 采样率透传', () => {
   const uri = synthSoundDataUri({ durationMs: 50, volume: 0.5, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }] })
@@ -101,4 +102,75 @@ test('同一份 SoundSpec 的确定性部分（时长/包络/混音）不受 noi
   const b = decodeWavDataUri(synthSoundDataUri(spec))
   assert.equal(a.samples.length, b.samples.length)
   assert.deepEqual([...a.samples], [...b.samples], '不含 noise 层时应逐样本确定性相等')
+})
+
+// ---------------------------------------------------------------------
+// 28d：扫频的相位（瞬时频率的积分）、噪声的确定性、无扫频层的字节不变
+// ---------------------------------------------------------------------
+
+const sha16 = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
+
+test('无扫频、无噪声的层：字节与扫频修正前逐位相同（黄金哈希取自修正前的输出）', () => {
+  const cases: Array<[string, SoundSpec, string]> = [
+    ['sine440', { durationMs: 50, volume: 0.5, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }] }, '0204080559a3fcba'],
+    ['triangle1200', { durationMs: 140, decayRate: 3.5, volume: 0.8, layers: [{ waveform: 'triangle', freqHz: 1200, weight: 1 }] }, '6c5ac6e9f507c1fc'],
+    ['square1200', { durationMs: 60, decayRate: 8, volume: 0.6, layers: [{ waveform: 'square', freqHz: 1200, weight: 1 }] }, '709cbfb2e1493334'],
+    [
+      'twoLayerSine',
+      {
+        durationMs: 65,
+        decayRate: 6,
+        volume: 1,
+        layers: [
+          { waveform: 'sine', freqHz: 150, weight: 0.7 },
+          { waveform: 'triangle', freqHz: 300, weight: 0.3 },
+        ],
+      },
+      '95aa6a1bc0015621',
+    ],
+  ]
+  for (const [name, spec, golden] of cases) assert.equal(sha16(synthSoundDataUri(spec)), golden, `${name} 的字节变了`)
+})
+
+test('noise 层：同一份 SoundSpec 两次合成字节相同，且与 Math.random 无关（种子固定）', () => {
+  const spec: SoundSpec = {
+    durationMs: 60,
+    volume: 0.7,
+    layers: [
+      { waveform: 'noise', weight: 0.5, noiseFilter: 0.5 },
+      { waveform: 'sine', freqHz: 300, weight: 0.5 },
+    ],
+  }
+  const realRandom = Math.random
+  try {
+    // 两次合成各喂一条不同的"随机数"序列：只要噪声还走 Math.random，两份字节必然不同。
+    let a = 0
+    Math.random = () => (a++ * 0.618) % 1
+    const first = synthSoundDataUri(spec)
+    let b = 0
+    Math.random = () => (b++ * 0.382 + 0.25) % 1
+    const second = synthSoundDataUri(spec)
+    assert.equal(first, second)
+  } finally {
+    Math.random = realRandom
+  }
+})
+
+test('扫频的相位是瞬时频率的积分：400→1600 Hz、100 ms 的中段与尾段读数落在窗口中心的瞬时频率附近（容差见 zeroCrossingToleranceHz）', () => {
+  const spec: SoundSpec = {
+    durationMs: 100,
+    volume: 1,
+    decayRate: 0,
+    attackMs: 1,
+    layers: [{ waveform: 'sine', freqHz: 400, sweepToHz: 1600, weight: 1 }],
+  }
+  const { samples, sampleRate } = decodeWavDataUri(synthSoundDataUri(spec))
+  const W = 20
+  // 瞬时频率 f(t) = 400 + 1200·t/100ms。窗口读数 = 窗口内平均频率：中段窗口对称，等于 f(50ms) = 1000 Hz；
+  // 尾段窗口 [80, 100] 的中心在 90 ms，等于 f(90ms) = 1480 Hz。
+  const midHz = zeroCrossingHz(samples, sampleRate, 50 - W / 2, 50 + W / 2)
+  const tailHz = zeroCrossingHz(samples, sampleRate, 100 - W, 100)
+  const tol = zeroCrossingToleranceHz(W, sampleRate, 1600)
+  assert.ok(Math.abs(midHz - 1000) <= tol, `中段 ${midHz.toFixed(1)} Hz 应在 1000 ± ${tol.toFixed(1)} Hz 内`)
+  assert.ok(Math.abs(tailHz - 1480) <= tol, `尾段 ${tailHz.toFixed(1)} Hz 应在 1480 ± ${tol.toFixed(1)} Hz 内`)
 })

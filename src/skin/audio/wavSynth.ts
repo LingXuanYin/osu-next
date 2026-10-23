@@ -10,13 +10,38 @@ const SAMPLE_RATE = 44100
 const BITS_PER_SAMPLE = 16
 const BYTES_PER_SAMPLE = BITS_PER_SAMPLE / 8
 
+/** 噪声层的确定性种子：第 i 层用 `NOISE_SEED_BASE + i`，i 是它在 `SoundSpec.layers` 里的序号。每次合成都从这个
+ *  种子重新开始，所以同一份 `SoundSpec` 恒得同一段字节（缓存与测试断言都依赖这一点）。同一份 spec 内各噪声层的
+ *  种子不同，序列互不相关；不同 spec 的同序号噪声层会得到相同的白噪声序列，只影响"两个音逐样本是否相同"，
+ *  包络与滤波各不相同，听感上不构成问题。 */
+const NOISE_SEED_BASE = 0x6f0c3a91
+
+/** 每个噪声层的运行状态：一阶低通的上一个输出值，以及它自己的白噪声源。 */
+interface NoiseState {
+  prev: number
+  white: () => number
+}
+
+/** xorshift32（Marsaglia 2003）：确定性的白噪声源，输出落在 [-1, 1)，与原来 `Math.random() * 2 - 1` 同一值域。
+ *  种子不能为 0（为 0 时序列恒为 0）。 */
+function makeNoiseSource(seed: number): () => number {
+  let x = seed >>> 0
+  return () => {
+    x ^= x << 13
+    x ^= x >>> 17
+    x ^= x << 5
+    x >>>= 0
+    return (x / 0x100000000) * 2 - 1
+  }
+}
+
 export type Waveform = 'sine' | 'triangle' | 'square' | 'noise'
 
 export interface ToneLayer {
   waveform: Waveform
   /** 起始频率（Hz）。`noise` 波形忽略此字段。 */
   freqHz?: number
-  /** 若给出，频率在音符时值内线性滑向这个目标（用于类似"哨声"的上扬音高）。 */
+  /** 若给出，瞬时频率在音符时值内线性滑向这个目标（用于类似"哨声"的上扬音高）。相位是瞬时频率的积分，见 `layerSample`。 */
   sweepToHz?: number
   /** 这一层在混音里的相对峰值权重，0..1；多层叠加后整体按 `SoundSpec.volume` 归一化。 */
   weight: number
@@ -45,8 +70,9 @@ export function synthSoundDataUri(spec: SoundSpec): string {
   const decayRate = spec.decayRate ?? 5
   const samples = new Int16Array(sampleCount)
 
-  // 每个 noise 层各自持有一份一阶低通的运行状态（层与层之间不共享滤波器历史）。
-  const noiseState = spec.layers.map(() => 0)
+  // 每个 noise 层各自持有一份一阶低通的运行状态（层与层之间不共享滤波器历史）与一个确定性白噪声源（种子见
+  // `NOISE_SEED_BASE`）。两者都在这一次调用里从零开始，所以同一份 `SoundSpec` 恒得同一段字节。
+  const noiseState: NoiseState[] = spec.layers.map((_, li) => ({ prev: 0, white: makeNoiseSource(NOISE_SEED_BASE + li) }))
 
   let peak = 0
   const raw = new Float64Array(sampleCount)
@@ -80,19 +106,22 @@ export function synthSoundDataUri(spec: SoundSpec): string {
   return pcmToWavDataUri(samples, SAMPLE_RATE)
 }
 
-function layerSample(layer: ToneLayer, t: number, progress: number, noiseState: number[], layerIndex: number): number {
+function layerSample(layer: ToneLayer, t: number, progress: number, noiseState: NoiseState[], layerIndex: number): number {
   if (layer.waveform === 'noise') {
-    const white = Math.random() * 2 - 1
+    const state = noiseState[layerIndex]!
+    const white = state.white()
     const k = layer.noiseFilter ?? 0
-    const prev = noiseState[layerIndex]
-    const filtered = prev + (white - prev) * (1 - k)
-    noiseState[layerIndex] = filtered
+    const filtered = state.prev + (white - state.prev) * (1 - k)
+    state.prev = filtered
     return filtered
   }
 
   const f0 = layer.freqHz ?? 440
-  const freq = layer.sweepToHz !== undefined ? f0 + (layer.sweepToHz - f0) * progress : f0
-  const phase = 2 * Math.PI * freq * t
+  // 相位 = 瞬时频率对时间的积分。无扫频时瞬时频率恒为 f0，相位就是 2π·f0·t（与扫频修正前逐位相同）。
+  // 有扫频时瞬时频率 f(t) = f0 + (f1 − f0)·t/T（T 为音符时值），积分得 f0·t + (f1 − f0)·t²/(2T)；
+  // `progress` = t/T，所以 t²/(2T) = t·progress/2。
+  const phase =
+    layer.sweepToHz !== undefined ? 2 * Math.PI * (f0 * t + ((layer.sweepToHz - f0) * t * progress) / 2) : 2 * Math.PI * f0 * t
 
   switch (layer.waveform) {
     case 'sine':
@@ -178,6 +207,31 @@ export function decodeWavDataUri(dataUri: string): {
   for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(44 + i * 2, true)
 
   return { sampleRate, bitsPerSample, channels, samples }
+}
+
+/** 测试专用：窗口 [fromMs, toMs] 内的过零率折算成频率（Hz），量法同 28b-1 的读数：窗口内的过零点数 / (2 × 窗口秒数)。
+ *  窗口取在采样点上时，读数是窗口内瞬时频率的平均；对称窗口（中段）等于窗口中心的瞬时频率。 */
+export function zeroCrossingHz(samples: Int16Array, sampleRate: number, fromMs: number, toMs: number): number {
+  const i0 = Math.round((fromMs / 1000) * sampleRate)
+  const i1 = Math.min(samples.length - 1, Math.round((toMs / 1000) * sampleRate))
+  let crossings = 0
+  for (let i = i0 + 1; i <= i1; i++) {
+    const a = samples[i - 1]!
+    const b = samples[i]!
+    if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) crossings++
+  }
+  return crossings / (2 * ((toMs - fromMs) / 1000))
+}
+
+/** 测试专用：`zeroCrossingHz` 读数的容差（Hz），三项相加：
+ *  1. 计数量化：窗口内过零点数是整数。真实相位推进 Φ 满足 |N − Φ/π| < 1，而 Φ/π = 2·f̄·W，故读数偏差 < 1/(2W)。
+ *  2. 采样网格：窗口端点取在采样点上，端点挪动一个采样点等于窗口长度变 1/SR，读数相对偏差 ≤ 1/(SR·W)，
+ *     即 `maxHz / (SR·W)`（`maxHz` 取窗口内最高的瞬时频率）。
+ *  3. 斜坡 `rampHz`，由调用方给：端点窗口的平均频率偏离端点 |Δf|·(W/2)/T（线性扫频）；对称的中段窗口取 0。
+ *  @param windowMs 窗口长度 W（毫秒）。 */
+export function zeroCrossingToleranceHz(windowMs: number, sampleRate: number, maxHz: number, rampHz = 0): number {
+  const w = windowMs / 1000
+  return 1 / (2 * w) + maxHz / (sampleRate * w) + rampHz
 }
 
 function readAscii(view: DataView, offset: number, length: number): string {

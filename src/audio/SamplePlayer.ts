@@ -90,7 +90,7 @@ const METRONOME_ENDED_RETENTION_SEC = 5
  *  这里只是让「四模式都要响一声断连音」这条验收条在默认皮肤补上这个键之前也能通过。
  *  音色设计：短促、下滑的三角波 + 一层噎住般的噪声收尾，与 `hitwhistle`（上扬）方向相反，
  *  避免被听成"又一次哨声"。 */
-function comboBreakFallbackSpec() {
+export function comboBreakFallbackSpec(): SoundSpec {
   return {
     durationMs: 260,
     decayRate: 2.5,
@@ -113,23 +113,18 @@ function comboBreakFallbackUrl(): string {
  *  - 音高：下行滑移，瞬时频率从 392 Hz（G4）降到 131 Hz（C3），约 1.6 个八度。"能量泄掉"的听感就来自
  *    这个下行。方向与断连音（500 → 220 Hz）同向，但起点更低、降幅更大、时长更长，两者耳朵能分开。
  *    起点 392 Hz 低于 `normal-hitnormal` 的 900 Hz，不与一次性打击音混在一起。
- *  - 波形：三角波。奇次谐波按 1/n² 衰减，比方波柔和、比正弦多一点泛音，小喇叭上也能听清滑移。不加噪声层：
- *    `wavSynth` 的噪声层用 `Math.random()`，同一输入每次字节不同，违反"同样的输入字节相同"；也与断连音的
- *    "噎住"噪声收尾撞车。
+ *  - 波形：三角波。奇次谐波按 1/n² 衰减，比方波柔和、比正弦多一点泛音，小喇叭上也能听清滑移。不加噪声层，
+ *    与断连音的"噎住"噪声收尾撞车，失败音效只靠音高滑移区分。
  *  - 包络：沿用默认 3 ms 起音（打击感，不是渐入）。衰减速率 2：`exp(-2·progress)` 在整段 1500 ms 内把振幅
  *    降到峰值的约 13%，是"泄掉"，不是"切断"。
  *  - 时长 1500 ms，不超过实况失败演出的总长 2500 ms（`FailAnimationContainer.cs:50`）。
- *  - 峰值 0.8：`wavSynth` 归一化后峰值恒等于 `volume`，0.8 留出 0.9 以下的余量，不削顶。
- *  - sweepToHz 的补偿（注意）：`wavSynth.ts` 的 `sweepToHz` 实际计算的是 `phase = 2π·f(p)·t`，瞬时频率是
- *    `f0 + 2(f1−f0)·p`，不是注释里写的 f0→f1 线性滑移（过零率实测：断连音末段约 25 Hz，哨声末段约 2125 Hz）。
- *    这里取 sweepToHz = (392+131)/2 = 261.5，让瞬时频率真正从 392 走到 131。`wavSynth` 修正后，这里要改回 131，
- *    `SamplePlayer.test.mts` 的过零率测试会先红，提醒同步改。 */
+ *  - 峰值 0.8：`wavSynth` 归一化后峰值恒等于 `volume`，0.8 留出 0.9 以下的余量，不削顶。 */
 export function failSoundFallbackSpec(): SoundSpec {
   return {
     durationMs: 1500,
     decayRate: 2,
     volume: 0.8,
-    layers: [{ waveform: 'triangle', freqHz: 392, sweepToHz: 261.5, weight: 1 }],
+    layers: [{ waveform: 'triangle', freqHz: 392, sweepToHz: 131, weight: 1 }],
   }
 }
 
@@ -911,13 +906,40 @@ export class SamplePlayer {
   // 不留两套并行的循环音起播实现。
 
   /** 跨模式统一的断连音——独立于任何物件音效。皮肤优先（`combobreak`），皮肤没有就用本类自带的
-   *  合成兜底（见文件顶部 `comboBreakFallbackUrl`）。 */
+   *  合成兜底（见文件顶部 `comboBreakFallbackUrl`）。
+   *
+   *  - 抑制：调用时与解码落地时都看 `#suppressed`（seek/回放重建期间不响）。官方 `ComboEffects.cs:56-57` 在
+   *    `IsRewinding` 时直接返回；`:63-66` 注释写明"断连音本身不可暂停、让它放完；但 seek 期间仍需禁用"，然后检查
+   *    `SamplePlaybackDisabled` 再 `Play()`。两处都是触发时刻判断，被挡下的不会排队到之后补播。
+   *  - 总线：直连音效总线，不经打击音的 MU dim 总线（见 `#startComboBreakSource`）。 */
   playComboBreak(): void {
     if (this.#suppressed) return
     void this.#decodeComboBreak().then((buffer) => {
       if (!buffer || this.#suppressed) return
-      this.#startOneShotSource(buffer, effectiveSampleVolume(100), 0)
+      this.#startComboBreakSource(buffer)
     })
+  }
+
+  /** 断连音的起播：直连音效总线 `effectGain`，**不经** `#connectHitSoundDimBus`。
+   *
+   *  依据（结构读法，未运行验证）：官方断连音挂在 `FrameStableComponents`（`Player.cs:465-472`），它与 `audioContainer`
+   *  是兄弟节点（`DrawableRuleset.cs:182-183`）；MU 的「影响打击音」只给 `drawableRuleset.Audio`（即 `audioContainer`，
+   *  `DrawableRuleset.cs:77`）加音量调整（`ModMuted.cs:78-79`），所以官方断连音不被压低。本仓此前经 dim 总线，开 MU 时
+   *  会被一起压低，与官方不一致（D266）。
+   *
+   *  保留 StereoPanner（pan 0）这一跳：关 MU 时 dim 总线恒为 1，音量与改动前一致，只改最后一跳的去向。 */
+  #startComboBreakSource(buffer: AudioBuffer): void {
+    const ctx = this.#audio.context
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    const gain = ctx.createGain()
+    gain.gain.value = effectiveSampleVolume(100)
+    const panner = ctx.createStereoPanner()
+    panner.pan.value = 0
+    source.connect(gain)
+    gain.connect(panner)
+    panner.connect(this.#audio.effectGain)
+    source.start()
   }
 
   /** 断连音的 URL：皮肤优先（`combobreak`），没有就是本类自带的合成兜底。 */
@@ -941,7 +963,7 @@ export class SamplePlayer {
    *    而 `FailAnimationContainer` 挂在 `rulesetSkinProvider` 下面（`Player.cs:311`），不在 `drawableRuleset.Audio`
    *    （即 `audioContainer`，`DrawableRuleset.cs:77`）的子树里，所以官方 `ModMuted.cs:78-79` 的 `AffectsHitSounds` 压不到它。
    *    断连音官方挂在 `FrameStableComponents`（`Player.cs:470`，与 `audioContainer` 是兄弟节点，`DrawableRuleset.cs:182-183`），
-   *    同样不被 MU 压制；本地断连音却经 dim 总线，与官方不一致。断连音不在本票范围，本票不改。
+   *    同样不被 MU 压制；本地断连音的总线与此对齐（见 `#startComboBreakSource`）。
    *  - 不做 `SamplePlaybackDisabled` 门控，与官方一致：实况与回放的失败样本都是普通 `SkinnableSound`
    *    （`FailAnimationContainer.cs:80`、`ReplayFailIndicator.cs:36`、`:64`）。`SkinnableSound.Play()`（`SkinnableSound.cs:122-134`）
    *    只看音量是否为 0，不查 `ISamplePlaybackDisabler`，`SkinnableSound.cs` 里也没有任何对它的引用，所以 `setSuppressed` 对失败音效不起作用。

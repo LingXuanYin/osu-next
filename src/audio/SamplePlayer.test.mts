@@ -16,9 +16,9 @@ import type { HitObject } from '../beatmap/types.ts'
 import { createJudgementResult, type JudgementResult } from '../scoring/judgementResult.ts'
 import { HitResult } from '../scoring/hitResult.ts'
 import type { SkinSource, RgbColour } from '../skin/types.ts'
-import { decodeWavDataUri, synthSoundDataUri } from '../skin/audio/wavSynth.ts'
+import { decodeWavDataUri, synthSoundDataUri, zeroCrossingHz, zeroCrossingToleranceHz } from '../skin/audio/wavSynth.ts'
 import { AudioManager } from './AudioManager.ts'
-import { SamplePlayer, failSoundFallbackSpec } from './SamplePlayer.ts'
+import { SamplePlayer, comboBreakFallbackSpec, failSoundFallbackSpec } from './SamplePlayer.ts'
 
 // ---------------------------------------------------------------------
 // 假 AudioContext（扩展 AudioManager.test.mts 的套路）
@@ -2541,25 +2541,89 @@ test('失败音效合成兜底：同样的输入每次生成的字节相同（�
   assert.equal(synthSoundDataUri(failSoundFallbackSpec()), synthSoundDataUri(failSoundFallbackSpec()))
 })
 
-test('失败音效合成兜底：瞬时频率按过零率读数从约 392 Hz 滑到约 131 Hz（不靠注释的数字）', (t) => {
-  const wav = decodeWavDataUri(synthSoundDataUri(failSoundFallbackSpec()))
-  const hzBetween = (fromMs: number, toMs: number): number => {
-    const i0 = Math.round((fromMs / 1000) * wav.sampleRate)
-    const i1 = Math.round((toMs / 1000) * wav.sampleRate)
-    let crossings = 0
-    for (let i = i0 + 1; i <= i1; i++) {
-      const a = wav.samples[i - 1]!
-      const b = wav.samples[i]!
-      if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) crossings++
-    }
-    return crossings / (2 * ((toMs - fromMs) / 1000))
+test('失败音效合成兜底：瞬时频率从 392 Hz 滑到 131 Hz（过零率读数，窗口 100 ms，容差见 zeroCrossingToleranceHz）', (t) => {
+  const spec = failSoundFallbackSpec()
+  const { samples, sampleRate } = decodeWavDataUri(synthSoundDataUri(spec))
+  const W = 100
+  const D = spec.durationMs
+  const f0 = 392
+  const f1 = 131
+  const head = zeroCrossingHz(samples, sampleRate, 0, W)
+  const mid = zeroCrossingHz(samples, sampleRate, D / 2 - W / 2, D / 2 + W / 2)
+  const tail = zeroCrossingHz(samples, sampleRate, D - W, D)
+  const tolEnd = zeroCrossingToleranceHz(W, sampleRate, f0, (Math.abs(f1 - f0) * (W / 2)) / D)
+  const tolMid = zeroCrossingToleranceHz(W, sampleRate, f0)
+  t.diagnostic(
+    `过零率读数：起点[0,100ms] ${head.toFixed(1)} Hz（392 ± ${tolEnd.toFixed(1)}），中点[700,800ms] ${mid.toFixed(1)} Hz（261.5 ± ${tolMid.toFixed(1)}），终点[1400,1500ms] ${tail.toFixed(1)} Hz（131 ± ${tolEnd.toFixed(1)}）`,
+  )
+  assert.ok(Math.abs(head - f0) <= tolEnd, `起点 ${head.toFixed(1)} Hz 应在 392 ± ${tolEnd.toFixed(1)} 内`)
+  // 中段落在 (392+131)/2 = 261.5 Hz。旧相位公式下中段会落到 131 Hz，这里就会红。
+  assert.ok(Math.abs(mid - (f0 + f1) / 2) <= tolMid, `中点 ${mid.toFixed(1)} Hz 应在 261.5 ± ${tolMid.toFixed(1)} 内`)
+  assert.ok(Math.abs(tail - f1) <= tolEnd, `终点 ${tail.toFixed(1)} Hz 应在 131 ± ${tolEnd.toFixed(1)} 内`)
+})
+
+// ---------------------------------------------------------------------
+// 28d：断连音的合成兜底（过零率、确定性）与直连音效总线
+// ---------------------------------------------------------------------
+
+test('断连音合成兜底：三角层的过零率读数从 500 Hz 滑到 220 Hz（隔离噪声层，窗口 20 ms，容差见 zeroCrossingToleranceHz）', () => {
+  const spec = comboBreakFallbackSpec()
+  const triangle = spec.layers.find((layer) => layer.waveform === 'triangle')!
+  // 噪声层会盖住音高，所以只量三角层：同一份时长与包络，只保留这一层（包络是正的乘子，不改过零点）。
+  const { samples, sampleRate } = decodeWavDataUri(synthSoundDataUri({ ...spec, layers: [triangle] }))
+  const W = 20
+  const D = spec.durationMs
+  const f0 = 500
+  const f1 = 220
+  const head = zeroCrossingHz(samples, sampleRate, 0, W)
+  const mid = zeroCrossingHz(samples, sampleRate, D / 2 - W / 2, D / 2 + W / 2)
+  const tail = zeroCrossingHz(samples, sampleRate, D - W, D)
+  const tolEnd = zeroCrossingToleranceHz(W, sampleRate, f0, (Math.abs(f1 - f0) * (W / 2)) / D)
+  const tolMid = zeroCrossingToleranceHz(W, sampleRate, f0)
+  assert.ok(Math.abs(head - f0) <= tolEnd, `起点 ${head.toFixed(1)} Hz 应在 500 ± ${tolEnd.toFixed(1)} 内`)
+  assert.ok(Math.abs(mid - (f0 + f1) / 2) <= tolMid, `中点 ${mid.toFixed(1)} Hz 应在 360 ± ${tolMid.toFixed(1)} 内`)
+  assert.ok(Math.abs(tail - f1) <= tolEnd, `终点 ${tail.toFixed(1)} Hz 应在 220 ± ${tolEnd.toFixed(1)} 内`)
+})
+
+test('断连音合成兜底：含噪声层，两次合成字节相同（噪声种子固定）', () => {
+  const spec = comboBreakFallbackSpec()
+  assert.ok(spec.layers.some((layer) => layer.waveform === 'noise'), '断连音兜底本来就带噪声层，这条确定性断言才有意义')
+  assert.equal(synthSoundDataUri(spec), synthSoundDataUri(spec))
+})
+
+/** 沿 `connectedTo[0]` 从音源一路走到 `end`（不含 `end`），返回途经的节点：断言"某个音经过了哪些总线"用。 */
+function nodesBefore(start: unknown, end: unknown): unknown[] {
+  const out: unknown[] = []
+  let node = start as { connectedTo?: unknown[] } | undefined
+  while (node && node !== end) {
+    out.push(node)
+    node = node.connectedTo?.[0] as { connectedTo?: unknown[] } | undefined
   }
-  const head = hzBetween(0, 100)
-  const mid = hzBetween(700, 800)
-  const tail = hzBetween(1400, 1500)
-  t.diagnostic('过零率读数：起点[0,100ms] ' + head.toFixed(1) + ' Hz，中点[700,800ms] ' + mid.toFixed(1) + ' Hz，终点[1400,1500ms] ' + tail.toFixed(1) + ' Hz')
-  assert.ok(head > 350 && head < 410, '起点 ' + head.toFixed(1) + ' Hz 应约 392')
-  // 中点是 262 Hz 的那一段：若把 sweepToHz 写成终点 131，中点会落到 131 Hz，这里就会红。
-  assert.ok(mid > 235 && mid < 290, '中点 ' + mid.toFixed(1) + ' Hz 应约 262')
-  assert.ok(tail > 120 && tail < 160, '终点 ' + tail.toFixed(1) + ' Hz 应约 131')
+  return out
+}
+
+test('断连音直连音效总线：开 MU 压低打击音（dim 总线）时，打击音经过 dim 总线，断连音的增益链上没有它', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), combobreak: tinyWavDataUri(3) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  const created = recordSources(audio)
+  // MU 的「影响打击音」把打击音压到 0.25（这一步惰性创建 dim 总线节点）。
+  player.setHitSoundDimGain(0.25)
+  player.playHitSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }])
+  await flushMicrotasks()
+  player.playComboBreak()
+  await flushMicrotasks()
+  assert.equal(created.length, 2, '一次打击音、一次断连音，各起播一个音源')
+  const effectGain = audio.effectGain as unknown
+  const hitChain = nodesBefore(created[0], effectGain)
+  const dimBus = hitChain.at(-1)
+  assert.equal(hitChain.length, 4, '打击音的链：source → gain → panner → dim 总线（再到 effectGain）')
+  assert.equal((dimBus as FakeGainNode).gain.value, 0.25, '打击音确实被 dim 总线压到 0.25')
+  const comboChain = nodesBefore(created[1], effectGain)
+  assert.ok(!comboChain.includes(dimBus), '断连音的增益链上不得经过 dim 总线')
+  assert.equal(comboChain.length, 3, '断连音的链：source → gain → panner → effectGain')
+  assert.equal((comboChain[1] as FakeGainNode).gain.value, 1, '断连音的音量口径不变（effectiveSampleVolume(100) = 1）')
+  assert.deepEqual((comboChain[2] as FakeStereoPannerNode).connectedTo, [audio.effectGain], '断连音的最后一跳直接是 effectGain')
+  assert.equal(player.getHitSoundBusConnectCount(), 1, '只有打击音经过了 #connectHitSoundDimBus，断连音不计入')
 })
