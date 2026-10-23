@@ -30,6 +30,7 @@
 //      不再是"用上一帧 `trackTimeMs` 近似"的至多一帧抖动。
 
 import { BufferImageSource, Container, FillGradient, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
+import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { applyEasing } from '../../storyboard/easing.ts'
@@ -495,7 +496,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {
-    await Promise.all([getSkinTexture('taiko-don'), getSkinTexture('taiko-kat'), getSkinTexture('taiko-rollbody'), getSkinTexture('taiko-swell')])
+    // 46d 2b（D249）：判定词与其数字是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。
+    await Promise.all([
+      loadCanvasTextFonts('0123456789 PERFECT GREAT GOOD OK MEH MISS'),
+      getSkinTexture('taiko-don'),
+      getSkinTexture('taiko-kat'),
+      getSkinTexture('taiko-rollbody'),
+      getSkinTexture('taiko-swell'),
+    ])
     // `taiko-roll-end`：导入皮肤的鼓卷尾盖（`LegacyDrumRoll.cs:54`），内置皮肤没有这张图——解析不到就是 `null`。
     const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay', 'taiko-roll-end']
     const optionalTextures = new Map<string, Texture | null>()
@@ -1335,7 +1343,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       pooled.text.visible = true
       return pooled
     }
-    const text = new Text({ text: '', style: { fill: 0xffffff, fontFamily: 'sans-serif', fontWeight: 'bold', fontSize: 20 } })
+    const text = new Text({ text: '', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: 'bold', fontSize: 20 } })
     text.anchor.set(0.5)
     this.objectsLayer.addChild(text)
     return { text }

@@ -11,6 +11,7 @@
   import { FpsCounter } from './fpsCounter.ts'
   import { getSetting, subscribeSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
+  import FixedWidthText from '../shell/FixedWidthText.svelte'
 
   interface Props {
     /** 由挂载方（渲染主循环）持有并调用 `.markRender()`；组件只读它、不创建它，
@@ -52,8 +53,8 @@
 
 {#if visible}
   <div class="fps-meter" data-testid="fps-meter">
-    <span data-testid="fps-meter-render">render {renderFps.toFixed(0)}fps</span>
-    <span data-testid="fps-meter-raf">raf {rafFps.toFixed(0)}fps</span>
+    <span data-testid="fps-meter-render">render <FixedWidthText text={renderFps.toFixed(0)} />fps</span>
+    <span data-testid="fps-meter-raf">raf <FixedWidthText text={rafFps.toFixed(0)} />fps</span>
   </div>
 {/if}
 

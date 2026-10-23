@@ -34,6 +34,8 @@
   } from './resultsHeatmap.ts'
   import { computeUnstableRate, calculateAverageHitError } from '../scoring/unstableRate.ts'
   import { formatAccuracy } from '../scoring/formatUtils.ts'
+  import FixedWidthText from '../shell/FixedWidthText.svelte'
+  import { NEVER_FIXED_WIDTH_X_SUFFIX } from '../shell/fixedWidth.ts'
   import { csToRadius } from '../difficulty/difficultyRanges.ts'
 
   interface Props {
@@ -199,20 +201,20 @@
   <h1>结算</h1>
 
   <div class="rank" class:silver={rankDisplay.silver} style:color={`var(${rankDisplay.cssVar})`} data-testid="results-rank">
-    {rankDisplay.text}
+    <FixedWidthText text={rankDisplay.text} />
   </div>
 
   <dl class="stats">
     <dt>分数</dt>
-    <dd data-testid="results-score">{Math.round(state.totalScore).toLocaleString()}</dd>
+    <dd data-testid="results-score"><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></dd>
     <dt>准确率</dt>
     <!-- 43p（N6）：官方 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），
          向下取整、永不进位；旧写法 `(x*100).toFixed(2)` 会把 89.9999% 显示成 90.00%。 -->
-    <dd data-testid="results-accuracy">{formatAccuracy(state.accuracy)}</dd>
+    <dd data-testid="results-accuracy"><FixedWidthText text={formatAccuracy(state.accuracy)} /></dd>
     <dt>最大连击</dt>
-    <dd data-testid="results-max-combo">{state.highestCombo}x</dd>
+    <dd data-testid="results-max-combo"><FixedWidthText text={`${state.highestCombo}x`} exclude={NEVER_FIXED_WIDTH_X_SUFFIX} /></dd>
     <dt>判定物件</dt>
-    <dd data-testid="results-judged">{state.judgedCount} / {state.totalCount}</dd>
+    <dd data-testid="results-judged"><FixedWidthText text={`${state.judgedCount} / ${state.totalCount}`} /></dd>
   </dl>
 
   {#if breakdown.length > 0}
@@ -232,7 +234,7 @@
               ></span>
             </span>
             <span class="breakdown-count" data-testid={`results-breakdown-count-${judgementSlug(row.result)}`}
-              >{row.count}</span
+              ><FixedWidthText text={String(row.count)} /></span
             >
             <span class="breakdown-percent" data-testid={`results-breakdown-percent-${judgementSlug(row.result)}`}
               >{(row.percentage * 100).toFixed(0)}%</span
@@ -374,6 +376,8 @@
     margin-inline: auto;
   }
 
+  /* 46d 2b：评级字母逐字定宽（FixedWidthText，缺省参考字符 0；官方 `GlowingSpriteText.cs:28` 对它强制 fixedWidth）。
+   * 官方 `RankText.cs:45` 的 `Spacing = (-15, 0)` 配的是 `m` 的格宽；本仓格宽是 `0` 的前进宽，不再加负字距，否则字母互相压住。 */
   .rank {
     max-width: var(--results-content-width);
     margin: 1rem auto 2rem;
@@ -425,10 +429,12 @@
     color: var(--text-secondary, #999);
   }
 
+  /* 46d 2b：字距照官方统计计数器（StatisticCounter.cs:21-22、AccuracyStatistic.cs:54-55：Torus 20、Spacing -2）
+   * 换成字号比例 -2 / 20 = -0.1em。分数行对应的 TotalScoreCounter（Torus 60、-5）字号不同，这里取同一行的 -0.1em。 */
   .stats dd {
     text-align: left;
     margin: 0;
-    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.1em;
   }
 
   .panel {
@@ -478,15 +484,17 @@
     height: 100%;
   }
 
+  /* 46d 2b：判定计数用 FixedWidthText 定宽（官方 `HitResultStatistic` → `CounterStatistic` → `StatisticCounter`，fixedWidth）。
+   * 数字的字距取 `StatisticCounter` 的 Spacing -2、字号 20，即 -0.1em，与上面 `.stats dd` 同一比例。 */
   .breakdown-count {
     text-align: right;
-    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.1em;
   }
 
+  /* 46d 2b：百分比与时间数字原先带 `font-variant-numeric: tabular-nums`；Poppins 没有 tnum，这个声明没有效果，已删（定宽只走 FixedWidthText）。 */
   .breakdown-percent {
     text-align: right;
     color: var(--text-secondary, #999);
-    font-variant-numeric: tabular-nums;
   }
 
   .breakdown-total {
@@ -518,7 +526,6 @@
     justify-content: space-around;
     margin-top: 0.75rem;
     font-size: 1.1rem;
-    font-variant-numeric: tabular-nums;
   }
 
   .timing-numbers small {

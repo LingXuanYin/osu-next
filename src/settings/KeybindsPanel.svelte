@@ -401,9 +401,10 @@
     background: var(--surface-1, #121216);
   }
 
+  /* 46d 2b：改键面板的动作名与按键名用基础字族，不用等宽（官方 `KeyBindingRow.cs:214`，`OsuFont.Style.Caption1` 默认字族）。 */
   .action-name {
     flex: 1;
-    font-family: var(--font-family-mono, monospace);
+    font-family: var(--font-family-base, sans-serif);
     font-size: 0.85rem;
     opacity: 0.85;
   }
@@ -421,7 +422,7 @@
     background: var(--surface-3, #232329);
     color: inherit;
     cursor: pointer;
-    font-family: var(--font-family-mono, monospace);
+    font-family: var(--font-family-base, sans-serif);
     font-size: 0.8rem;
   }
 
