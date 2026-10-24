@@ -1,0 +1,73 @@
+# 28e：打断正在走的 Web Audio 曲线，不再用 cancelAndHoldAtTime（追加票）
+
+**阻塞于**：无。**性质**：缺陷修复（浏览器兼容；可听）。**起因**：2026-10-24 全量门禁 C 段 `tests/16b-loader-footer-stars.spec.ts:84` 的 pageerror，leader 诊断（DEBTS **D278**；[门禁与诊断](../lane-reports-2026-10-01/gate-2026-10-24/)）。
+
+## 现象
+
+- 过渡屏退场（Esc、返回钮）时，`src/audio/trackFilters.ts` 的 `scheduleExit` 先 `cancelAndHoldAtTime(t)`，再在 t 接一条 300 ms 的曲线。
+- 在 Chromium 149.0.7827.55 里，这第二步偶尔抛 `NotSupportedError: setValueCurveAtTime(..., t, 0.3) overlaps setValueCurveAtTime(..., t, 截短后的时长)`。异常没人接，成了 pageerror。
+- 抛错之后的后果（读代码，推断）：`exitLoaderSweep` 来不及设收尾计时器，两个滤镜一直挂在音乐通路上，停在截断时的截止频率，直到下一次进过渡屏或放行。低通停住时，选歌页的音乐一直发闷。
+
+## 机制（leader 已核，证据在门禁目录的 `diag/`）
+
+- **Chromium 149 的做法**：
+  - `cancelAndHoldAtTime` 打断正在走的曲线时，把截短的曲线当作新事件重新插入（`audio_param_handler.cc:1185-1217`）。
+  - 音频线程下一次渲染，`ClampNewEventsToCurrentTime`（`:1567-1584`）把起点在过去的新事件挪到当前时刻，曲线也不例外。
+  - 上游 main 分支已经改成跳过曲线。
+- **直接证据**：`curve-shift2` 把截断点放到 120 ms 之后。30 ms 后截止频率从 18196 回升到 21016，按规格应当继续往 1000 走。也就是说，截短的曲线被挪到当前时刻，从头重放。三次结果相同。
+- **门禁里那次**：截断点就是当前时刻。渲染若恰好插在主线程的两次调用之间，被挪过的那段盖住了 t，接着排的曲线就撞上了。
+  - 窗口不到一个渲染量子，所以很少见。照原用例的流程跑 20 次，0 次复现；主线程空转强制交错，3 次也没撞上。
+- **`cancelScheduledValues` 不受影响**：它把跨过截断点的曲线整条删掉，不产生截短的曲线。门禁目录里 `curve-race` 的对照，三次都不抛。
+
+## 本仓的调用点（leader grep，2026-10-24）
+
+| 文件 | 打断的做法 | 本票 |
+| --- | --- | --- |
+| `src/audio/trackFilters.ts` `scheduleExit` | `cancelAndHoldAtTime` + 曲线 | 改 |
+| `src/audio/musicDuck.ts` `scheduleTransition` | `cancelAndHoldAtTime` + 曲线或 `setValueAtTime` | 改（还没接线，28b-2 接） |
+| `src/engine/AudioClock.ts` `rampVolumeToCurve` | `cancelScheduledValues` + 曲线 | 改用共用函数，行为不变 |
+| `src/audio/SamplePlayer.ts` `setHitSoundDimGainCurve`、`setMetronomeGainCurve` | `cancelScheduledValues` + 曲线 | 改用共用函数，行为不变 |
+| `src/screens/gameplayFailSequence.ts` 低通 | `cancelScheduledValues` + 曲线 | 不改（归 27-2，还没并入），见「不做」 |
+
+## 要做
+
+1. **一个共用函数**，放在 `src/audio/` 下的新文件里，名字由你定。它做一件事：从此刻起，用一条新曲线替换参数上已经排着的一切。
+   - **做法**：先算好曲线数组，再连着调 `cancelScheduledValues(now)` 和 `setValueCurveAtTime(curve, now, 时长)`。时长不大于 0 时，改用 `setValueAtTime(末值, now)`。
+   - **调用方的责任**：`now` 必须是这个 AudioContext 的 `currentTime`；曲线首点是此刻的值，由调用方自己的模型算出（`trackFilters` 的 `hzAt`、`musicDuck` 的 `valueAt` 都已经这样算）。
+   - **文件头注释写明三件事**：
+     - 为什么不用 `cancelAndHoldAtTime`，附上面的机制和门禁目录的路径；
+     - `cancelScheduledValues` 与下一次调用之间若插进一次渲染，这一个量子用的是参数上一个事件的值，参数上没有别的事件时是它的内在值；
+     - 调用方的责任。
+2. **改用共用函数**：上表里标「改」和「改用共用函数」的五处。`trackFilters`、`musicDuck` 的头注释里「截断并保持」的说法一起改掉。
+3. **守卫单测**：`src/` 下除了这个共用函数的注释，不得出现 `cancelAndHoldAtTime`。
+   - 做法照 `src/design/fontFaceSrc.test.mts` 读源文件。
+   - 要能对空判据报错：扫到的文件数不为 0。
+4. **`src/screens/loader/loaderSweep.ts` 的 `exitLoaderSweep`**：排程抛错时，收尾计时器照样设上，滤镜照样按时摘掉。
+   - 用 `try/finally`，异常照常往外抛，不吞。
+   - 单测用一个会抛的假滤镜链来证明。
+5. **现有单测**：断言调用了 `cancelAndHoldAtTime` 的，改成断言新的调用序列（`trackFilters.test.mts`、`musicDuck.test.mts`，以及 grep 出来的其余文件）。
+
+## 验收
+
+- **单测**（直接）：
+  - 共用函数：调用顺序、参数，时长为 0 的分支；
+  - 五个调用点各自的调用序列；
+  - 守卫单测；
+  - `exitLoaderSweep` 抛错时，计时器仍在，到时摘链。
+- **浏览器里的直接证据**（第二阶段，等 leader 放行浏览器通道）：写一个 spec，在真实的 `AudioContext` 里对一个正在走的曲线：
+  - **用共用函数打断**：之后 30、100、200 ms 读 `param.value`，从首点单调走向末值，不回升，不抛错。
+  - **对照**：同一夹具改成截断点在将来的 `cancelAndHoldAtTime`，读到回升。这一条证明夹具测得出 Chromium 的这个行为。将来浏览器升级、对照不再回升时，用例要报告出来（写成标注），不要静默通过。
+- **拔线**：在 `mut-copy` 的副本里改，工作树源码不为变异而改。
+  - 共用函数改回 `cancelAndHoldAtTime` → 守卫单测红，浏览器 spec 的单调断言红；
+  - `exitLoaderSweep` 去掉 `finally` → 计时器单测红。
+- **端到端回归**：
+  - `tests/16b-*.spec.ts` 全部；
+  - 用到 MU、打击音压低、节拍器增益的 spec，grep `rampVolumeToCurve|HitSoundDimGain|MetronomeGain|__owHitSoundDimGainTarget` 列全；
+  - 28b 已有的 spec。
+  - 清单写进报告。
+- **检查链**退出码 0。
+
+## 不做
+
+- **`gameplayFailSequence.ts`**：它在 27-2 的工作树里有未提交的改动。它本来就是 `cancelScheduledValues` 加曲线，不受这个问题影响。27-2 并入之后，由 leader 审查时决定改不改用共用函数。
+- **不把曲线换成多段线性斜坡**。那样能连「一个量子的上一事件值」也去掉，但要改所有用曲线的地方，包括进场。上一事件值只在渲染恰好插进两次调用之间时出现，一次最多一个量子（约 3 ms），本票不为它改写全部曲线。
