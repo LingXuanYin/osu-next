@@ -58,7 +58,8 @@
   - **用共用函数打断**：之后 30、100、200 ms 读 `param.value`，从首点单调走向末值，不回升，不抛错。
   - **对照**：同一夹具改成截断点在将来的 `cancelAndHoldAtTime`，读到回升。这一条证明夹具测得出 Chromium 的这个行为。将来浏览器升级、对照不再回升时，用例要报告出来（写成标注），不要静默通过。
 - **拔线**：在 `mut-copy` 的副本里改，工作树源码不为变异而改。
-  - 共用函数改回 `cancelAndHoldAtTime` → 守卫单测红，浏览器 spec 的单调断言红；
+  - 共用函数改回 `cancelAndHoldAtTime` → 守卫单测红。浏览器 spec 测不出这一根：截断点就在当前时刻时，被挪的那段长度为零，只有罕见的交错才会撞上（第一阶段审查订正，原来写的「浏览器 spec 的单调断言红」不成立）；
+  - 共用函数去掉 `cancelScheduledValues`，直接在此刻排曲线 → 新曲线撞上正在走的进场曲线，每次都抛，浏览器 spec 的「页面错误为空」红；
   - `exitLoaderSweep` 去掉 `finally` → 计时器单测红。
 - **端到端回归**：
   - `tests/16b-*.spec.ts` 全部；
@@ -71,3 +72,34 @@
 
 - **`gameplayFailSequence.ts`**：它在 27-2 的工作树里有未提交的改动。它本来就是 `cancelScheduledValues` 加曲线，不受这个问题影响。27-2 并入之后，由 leader 审查时决定改不改用共用函数。
 - **不把曲线换成多段线性斜坡**。那样能连「一个量子的上一事件值」也去掉，但要改所有用曲线的地方，包括进场。上一事件值只在渲染恰好插进两次调用之间时出现，一次最多一个量子（约 3 ms），本票不为它改写全部曲线。
+
+## 第一阶段审查（2026-10-24，leader）
+
+交付：[报告](../lane-reports-2026-10-01/28e-evidence/seg1-report.md)，实现方 haiku max 的返回文本，leader 原样落盘。代码在工作树 `.claude/worktrees/28e` 里，还没提交。
+
+**结论：接受。第二阶段等浏览器通道。**
+
+**读 diff**（leader 抽读：`paramCurve.ts`、`loaderSweep.ts`、浏览器 spec 的主用例）：
+- **共用函数**：`replaceParamCurve(param, now, durationSec, curve)`，先 `cancelScheduledValues(now)`，再排曲线；时长不大于 0 时只做一次赋值。头注释写了机制、证据路径、残留的一个量子与调用方的责任。
+- **`exitLoaderSweep`**：排程放进 `try`，收尾计时器放进 `finally`，异常照常往外抛。
+- **浏览器 spec 的主用例**：
+  - 走产品的 Esc 路径；
+  - 用 16b 已有的探针（`tests/helpers/loader16b.ts` 的 `__owReadSweep`）读高通，没有给产品加测试钩子；
+  - 断言 Esc 之后单调不增、页面错误为空。
+
+**读数**（实现方，直接）：
+- 七个单测文件逐个跑都全过；检查链退出 0，单测 4021/4021。
+- 单测层三根拔线都红。
+
+**对报告里五个问题的裁定**：
+1. **`src/screens/loader/loaderSweep.test.mts` 补进可改清单**：票面验收要它，brief 漏写了。
+2. **会抛的假滤镜链，接受实现方的做法**：用真的 `trackFilters` 链，底下挂会抛的假节点，不为测试给产品代码加注入口。
+3. **拔线第三根的局限，接受**：`AudioClock`、`SamplePlayer` 原来就是 `cancelScheduledValues` 加曲线，与共用函数逐调用相同，调用序列单测分不出内联还是共用。真正要守住的「不用 `cancelAndHoldAtTime`」由守卫单测管。
+   - **要补一处**：拔线 1、3 变红，原因是假参数没有 `cancelAndHoldAtTime` 这个方法，抛的是 `TypeError`，不是序列断言本身。假参数补上这个方法并记录调用，让红的是序列断言。
+4. **引用的路径**：leader 已把 `lane/28e` 快进到 `<pruned>`，门禁目录、票面与 D278 在本分支里都有了。
+5. **浏览器主用例测不出拔线 1**：截断点就是当前时刻时，被挪的那段长度为零（`curve-race` 三次不撞），主用例在拔线 1 下多半照样绿。
+   - 端到端拔线改用「共用函数去掉 `cancelScheduledValues`」：新曲线每次都撞上进场曲线，主用例的「页面错误为空」红。
+   - 拔线 1 在端到端也跑一次，照实记下结果，作为「测不出」的读数。
+   - 验收里那一行已订正。
+
+**回归清单补一个**：开 MU 的 spec 有四个（leader grep `mod-chip-mu|'MU'`）：`24b-challenge-mods`、`24bc-muted-hitsound-orphan-up`、`24d-clock-interpolation`、`24f-metronome-start-gap`。实现方的清单漏了 `24f`。
