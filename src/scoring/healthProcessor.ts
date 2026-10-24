@@ -11,7 +11,7 @@
 
 import { HitResult, isBonus, isHit, defaultHealthIncreaseFor } from './hitResult.ts';
 import type { JudgementResult, JudgementResultInit, JudgementDescriptor } from './judgementResult.ts';
-import { createJudgementResult } from './judgementResult.ts';
+import { createJudgementResult, judgementProcessedTimeMs } from './judgementResult.ts';
 import { difficultyRange } from './difficultyInterpolation.ts';
 import { clamp } from './mathUtils.ts';
 
@@ -20,21 +20,64 @@ import { clamp } from './mathUtils.ts';
  *  本区域只暴露这两个钩子，钩子里挂什么由 MODS 区域决定。 */
 export type FailCondition = (processor: HealthProcessor, result: JudgementResult) => boolean;
 
+/** 失败否决钩子（回放的门，27-2）：让 `hasFailed` 从 false 变成 true 的那次判定，以它被处理时的谱面时刻
+ *  （处理时刻 `judgementProcessedTimeMs`：被动结果为 End+被动阈值，主动结果为钳位后的输入时刻；`judgedAtMsOf` 是未钳位的 `RawTime`，不用于此）调用；返回 false 即否决。
+ *  官方对应 `Player.onFail()` 的 `CheckModsAllowFailure()`（`Player.cs:963-968`），但官方读的是主时钟，
+ *  这里读判定自己的时刻，理由见 `src/replay/failGate.ts` 头注释。 */
+export type FailVeto = (processedAtMs: number) => boolean;
+
 const FAIL_HEALTH_EPSILON = 1e-7;
+
+/**
+ * 一帧 `advance()` 内的被动判定批（27-2 第一阶段 c，前跳与逐帧等价）。
+ *
+ * 被动判定在帧内收集、帧末统一应用：按规范时刻（`judgementProcessedTimeMs`）稳定排序，逐个先把掉血推进到它的规范时刻，
+ * 再应用它，最后推进到帧末。与官方 `FrameStabilityContainer` 把一次前跳拆成至多 1000/60 ms 的追赶步、掉血
+ * （`DrainingHealthProcessor.Update`，pinned-b11b274d 的 `DrainingHealthProcessor.cs:85-98`）与判定交替生效等价
+ * （`FrameStabilityContainer.cs:34,107-122,256-277`）。不这样做的话，一次 advance 的整段掉血先于它里面的全部判定生效，
+ * 前跳与逐帧的 HP 与失败时刻就会不同（根因 B）。
+ */
+export class PassiveJudgementBatch {
+  private readonly pending: Array<{ readonly atMs: number; readonly apply: () => void }> = [];
+
+  add(atMs: number, apply: () => void): void {
+    this.pending.push({ atMs, apply });
+  }
+
+  /** 从 `fromMs` 掉血到 `toMs`，中途按规范时刻应用待定判定。`fromMs` 是上一次掉血的终点（首帧取 drainStartTime，根因 A）。`drain` 为 null 的模式（taiko、mania 当前不掉血）只做排序应用。 */
+  flush(drain: ((fromMs: number, toMs: number) => void) | null, fromMs: number, toMs: number): void {
+    const ordered = [...this.pending].sort((a, b) => a.atMs - b.atMs); // Array.prototype.sort 稳定
+    this.pending.length = 0;
+    let cursor = fromMs;
+    for (const item of ordered) {
+      // 不往回掉血：规范时刻早于游标的判定（只在边界情况下出现）按游标时刻应用；不晚于帧末。
+      const at = Math.min(Math.max(item.atMs, cursor), toMs);
+      if (at > cursor) {
+        drain?.(cursor, at);
+        cursor = at;
+      }
+      item.apply();
+    }
+    drain?.(cursor, toMs);
+  }
+}
 
 export class HealthProcessor {
   health = 1;
   hasFailed = false;
+  /** 让 `hasFailed` 变成 true 的那次判定被处理时的谱面时刻（ms）；未失败时为 `null`。倒放时由
+   *  `revertResultInternal` 随 `hasFailed` 一起撤销（回退到失败之前时清空），再前进时由同一次判定重新写入。 */
+  failTimeMs: number | null = null;
 
   protected judgedHits = 0;
   protected maxHits = 0;
   protected isSimulating = false;
 
-  private failVetoes: Array<() => boolean> = [];
+  private failVetoes: FailVeto[] = [];
   private failConditions: FailCondition[] = [];
 
   /** 注册一个失败否决钩子：任一否决返回 false 就不触发失败（等价 NoFail 的 `PerformFail() => false`）。 */
-  addFailVeto(veto: () => boolean): void {
+  addFailVeto(veto: FailVeto): void {
     this.failVetoes.push(veto);
   }
 
@@ -43,11 +86,14 @@ export class HealthProcessor {
     this.failConditions.push(condition);
   }
 
-  /** 立即触发失败（供 `addFailCondition` 里主动调用的 mod 使用，如 Accuracy Challenge 自己的 TriggerFailure）。 */
-  triggerFailure(): void {
+  /** 触发失败。`processedAtMs` 是让失败成立的那次判定被处理时的谱面时刻，原样交给每个否决钩子，并在放行时记入 `failTimeMs`。 */
+  triggerFailure(processedAtMs: number): void {
     if (this.hasFailed) return;
-    const permitted = this.failVetoes.every((veto) => veto());
-    if (permitted) this.hasFailed = true;
+    const permitted = this.failVetoes.every((veto) => veto(processedAtMs));
+    if (permitted) {
+      this.hasFailed = true;
+      this.failTimeMs = processedAtMs;
+    }
   }
 
   /** 等价官方 `ApplyBeatmap`：先模拟一次满分 pass（供 taiko 的 maxHits 与各模式的掉血拟合消费），
@@ -81,11 +127,16 @@ export class HealthProcessor {
 
     this.health = clamp(this.health + this.getHealthIncreaseFor(result), 0, 1);
 
-    if (this.meetsAnyFailCondition(result)) this.triggerFailure();
+    // 处理时刻 = 规范时刻，只在 `judgementProcessedTimeMs` 里算一次（被动结果取 End+阈值，主动结果取钳位后的输入时刻）。
+    // 它不同于 `judgedAtMsOf`（`src/modes/judgementStack.ts`，未钳位的 `RawTime`）；失败门与 `failTimeMs` 都用它。
+    if (this.meetsAnyFailCondition(result)) this.triggerFailure(judgementProcessedTimeMs(result));
   }
 
   protected revertResultInternal(result: JudgementResult): void {
     this.hasFailed = result.failedAtJudgement;
+    // 回退到失败之前：`failedAtJudgement` 为 false 说明这次判定之前还没有失败，失败时刻随之撤销。
+    // 官方 `HealthProcessor.RevertResultInternal` 同样只靠 `HasFailed = result.FailedAtJudgement` 一句恢复（`HealthProcessor.cs:62`）。
+    if (!this.hasFailed) this.failTimeMs = null;
     if (this.hasFailed) return;
     this.health = result.healthAtJudgement;
   }
@@ -110,6 +161,7 @@ export class HealthProcessor {
     this.judgedHits = 0;
     this.health = 1;
     this.hasFailed = false;
+    this.failTimeMs = null;
   }
 }
 
@@ -245,7 +297,12 @@ export class DrainingHealthProcessor extends HealthProcessor {
    * `previousTimeMs <= currentTimeMs`**：调用方倒放/seek 回退时会传入 `previousTimeMs > currentTimeMs`，
    * 此时 `currentGameplayTime - lastGameplayTime` 是负数,掉血公式自然反向（回血）——这正是票面
    * "倒放时掉血自然反向"的地基,不需要调用方自己判断"这是不是在倒放"。 */
-  updateDrain(previousTimeMs: number, currentTimeMs: number): void {
+  /**
+   * `record`（默认 true）为 false 时只推进掉血量、不写日志：一帧内按判定时刻分段推进时用（根因 B），
+   * 整帧的日志由 `recordDrainFrame()` 记一条（帧末时刻，帧开始前的健康值）。否则同一帧内的分段日志会在
+   * `mergeRevertSteps` 里排到判定之前，倒放顺序错位（见 judgementStack.ts 的归并注释）。
+   */
+  updateDrain(previousTimeMs: number, currentTimeMs: number, record = true): void {
     const healthBefore = this.health;
     if (!this.isWithinNoDrainPeriod(currentTimeMs) && this.drainLenience < 1) {
       const clampToGameplay = (t: number): number => clamp(t, this.drainStartTime, this.gameplayEndTime);
@@ -256,7 +313,12 @@ export class DrainingHealthProcessor extends HealthProcessor {
     // 26b-fix 号：无论这一步是否真的改了血量（noDrain 区间内的调用也记）都要记账——`popDrainLogAbove`
     // 靠 `atMs` 与 `JudgementStack` 的 `judgedAtMs` 合并排序（`mergeRevertSteps`），漏记一步会让
     // 归并顺序出现空洞，回退时会误把更早一步的快照当成"这一步之前"的值。
-    this.drainLog.push({ atMs: currentTimeMs, healthBefore });
+    if (record) this.drainLog.push({ atMs: currentTimeMs, healthBefore });
+  }
+
+  /** 记一条整帧的掉血日志：atMs 为帧末时刻，healthBefore 为帧开始、掉血与判定生效之前的健康值（见 updateDrain 的 record 参数）。 */
+  recordDrainFrame(atMs: number, healthBefore: number): void {
+    this.drainLog.push({ atMs, healthBefore });
   }
 
   private isWithinNoDrainPeriod(t: number): boolean {

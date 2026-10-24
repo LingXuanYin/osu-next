@@ -35,7 +35,8 @@ import { createMostValidObjectState, getMostValidObjectIndex, resetMostValidObje
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { TaikoScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { TaikoHealthProcessor } from '../../scoring/healthProcessor.ts'
-import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
+import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
+import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
 import { TaikoScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack } from '../judgementStack.ts'
@@ -180,6 +181,12 @@ export class TaikoRuleset implements ModeRuleset {
   private windows: TaikoHitWindowsMs = odToTaikoHitWindows(5)
   private scoreProcessor = new TaikoScoreProcessor()
   private healthProcessor = new TaikoHealthProcessor()
+  /** 27-2/AC：每次判定提交后调用（两个 applyResult 都跑完之后）；见 LoadBeatmapOptions.onJudgementCommitted。 */
+  private onJudgementCommitted: ((processedTimeMs: number) => void) | null = null
+  /** 27-2/AC：Accuracy Challenge 命中时经 HP 闩锁失败（同一道回放门）。 */
+  triggerAccuracyFailure(processedAtMs: number): void {
+    this.healthProcessor.triggerFailure(processedAtMs)
+  }
   /** 供未来 Relax mod 消费的开关位（2.9 节）：本票没有 mod 接线，恒为 true。 */
   swellMustAlternate = true
   /** 23b 号票：`setGameplayRate` 推入的当前速率，见 `OsuRuleset.ts` 同名字段注释。 */
@@ -329,14 +336,11 @@ export class TaikoRuleset implements ModeRuleset {
     }
 
     this.healthProcessor = new TaikoHealthProcessor()
-    // **与 `OsuRuleset.ts` 故意不同**：那边给 `addFailVeto` 恒返回 false 是因为
-    // `DrainingHealthProcessor` 可能在歌曲中途任意一点触发失败，而没有真正的失败流程/结算页
-    // （21 号票范围）时，若不否决，`ScoreProcessor.applyResultInternal` 会在 `failedAtJudgement`
-    // 为真后对后续几百个物件提前 return、卡死分数展示。taiko 的 `AccumulatingHealthProcessor`
-    // 恒在"最后一个物件判完的那一刻"才检查一次（`judgedHits===maxHits`），此时已经没有"后续物件"
-    // 会被卡分——本票验收条件明确要求"只在最后检查失败"这条机制本身要成立，否决它会让
-    // `hasFailed` 永远读不出真实结果，直接违反验收条件，所以这里不加否决。
     this.healthProcessor.applyBeatmapWithDifficulty(descriptors, beatmap.difficulty.hpDrainRate)
+    // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传，这里不挂否决；失败流程已由 21 号票落地。
+    // taiko 的 `AccumulatingHealthProcessor` 只在最后一个物件判完时检查一次，门的时刻是那次判定的处理时刻。
+    if (options?.failVeto) this.healthProcessor.addFailVeto(options.failVeto)
+    this.onJudgementCommitted = options?.onJudgementCommitted ?? null
   }
 
   setGameplayRate(rate: number): void {
@@ -379,7 +383,22 @@ export class TaikoRuleset implements ModeRuleset {
     this.adaptiveRatesForRewinding.delete(hitObject)
   }
 
+  /** 当前 advance() 帧内收集被动判定的批（根因 B，见 PassiveJudgementBatch）；非 advance 期间为 null，输入判定立即应用。 */
+  private passiveBatch: PassiveJudgementBatch | null = null
+
   advance(trackTimeMs: number): void {
+    // 帧内被动判定进批，帧末按规范时刻排序应用（根因 B）。taiko 当前不掉血（AccumulatingHealthProcessor），故 drain 为 null。
+    const batch = new PassiveJudgementBatch()
+    this.passiveBatch = batch
+    try {
+      this.advanceNow(trackTimeMs)
+    } finally {
+      this.passiveBatch = null
+    }
+    batch.flush(null, trackTimeMs, trackTimeMs)
+  }
+
+  private advanceNow(trackTimeMs: number): void {
     // 26c 号票：见 `OsuRuleset.advance` 同一处注释——投递键先推到不早于这一帧。
     this.lastDeliveryKeyMs = this.lastDeliveryKeyMs === null ? trackTimeMs : Math.max(this.lastDeliveryKeyMs, trackTimeMs)
     if (this.adaptiveSpeedState) {
@@ -395,13 +414,13 @@ export class TaikoRuleset implements ModeRuleset {
           // `HitWindows.CanBeHit`：taiko 的 `LowestSuccessfulHitResult` 是 Ok（Great/Ok/Miss 里
           // 第一个 IsHit===true 的，按枚举升序找），所以被动过期检查用 ok 窗口而不是 miss 窗口——
           // 结果恒为 Miss，两个窗口对 taiko（只有 Great/Ok/Miss 三档）殊途同归。
-          if (timeOffsetMs > this.windows.ok) this.resolveHit(obj, HitResult.Miss, timeOffsetMs, null)
+          if (timeOffsetMs > this.windows.ok) this.resolveHit(obj, HitResult.Miss, timeOffsetMs, null, this.windows.ok)
         } else if (obj.isStrong && !obj.strongJudged && obj.firstHitTimeMs !== null) {
-          if (trackTimeMs - obj.firstHitTimeMs > SECOND_HIT_WINDOW_MS) this.resolveStrong(obj, false, trackTimeMs)
+          if (trackTimeMs - obj.firstHitTimeMs > SECOND_HIT_WINDOW_MS) this.resolveStrong(obj, false, trackTimeMs, obj.firstHitTimeMs - obj.time + SECOND_HIT_WINDOW_MS)
         }
       } else if (obj.kind === 'drumroll') {
         for (const tick of obj.ticks) {
-          if (!tick.judged && trackTimeMs - tick.time > tick.hitWindowMs) this.resolveTick(obj, tick, false, trackTimeMs)
+          if (!tick.judged && trackTimeMs - tick.time > tick.hitWindowMs) this.resolveTick(obj, tick, false, trackTimeMs, tick.hitWindowMs)
         }
         if (!obj.containerJudged && trackTimeMs > obj.endTime && obj.ticks.every((t) => t.judged)) {
           // 26 号票：`timeOffsetMs` 用"这次 `advance()` 调用的真实时刻 - `obj.endTime`"而不是
@@ -419,7 +438,7 @@ export class TaikoRuleset implements ModeRuleset {
             HitResult.IgnoreHit,
             HitResult.IgnoreHit,
             trackTimeMs - obj.endTime,
-            { taikoObjectKind: 'ignore', hasHitWindows: false, endTimeMs: obj.endTime },
+            { taikoObjectKind: 'ignore', hasHitWindows: false, endTimeMs: obj.endTime, maxJudgementOffsetMs: 0, passiveThresholdMs: 0 }, // 官方 DrumRoll.cs:95 / Swell.cs:44：HitWindows.Empty，上限 0。
             judgedAtMs,
             () => {
               obj.containerJudged = false
@@ -427,7 +446,7 @@ export class TaikoRuleset implements ModeRuleset {
           )
         }
       } else {
-        if (!obj.judged && trackTimeMs >= obj.endTime) this.finalizeSwell(obj, obj.hitsSoFar >= obj.requiredHits, trackTimeMs)
+        if (!obj.judged && trackTimeMs >= obj.endTime) this.finalizeSwell(obj, obj.hitsSoFar >= obj.requiredHits, trackTimeMs, 0)
       }
     }
   }
@@ -514,6 +533,7 @@ export class TaikoRuleset implements ModeRuleset {
       highestCombo: this.scoreProcessor.highestCombo,
       health: this.healthProcessor.health,
       hasFailed: this.healthProcessor.hasFailed,
+      failTimeMs: this.healthProcessor.failTimeMs,
       rank: this.scoreProcessor.getRank(),
       judgedCount,
       totalCount: this.objects.length,
@@ -617,7 +637,7 @@ export class TaikoRuleset implements ModeRuleset {
     this.soundListener?.({ kind: 'press', samples: [base, extra], position, channel, flushChannel, randomPanJitter: true })
   }
 
-  private resolveHit(target: TaikoHitState, result: HitResult, timeOffsetMs: number, action: TaikoAction | null): void {
+  private resolveHit(target: TaikoHitState, result: HitResult, timeOffsetMs: number, action: TaikoAction | null, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(target.time + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
@@ -628,7 +648,7 @@ export class TaikoRuleset implements ModeRuleset {
       result,
       HitResult.Great,
       timeOffsetMs,
-      { taikoObjectKind: 'normal', hasHitWindows: true, endTimeMs: target.time, hitObject: target },
+      { taikoObjectKind: 'normal', hasHitWindows: true, endTimeMs: target.time, hitObject: target, maxJudgementOffsetMs: this.windows.miss, passiveThresholdMs }, // 官方 TaikoHitObject.cs:21 → TaikoHitWindows 的 miss 窗（Scoring/TaikoHitWindows.cs:37）。
       judgedAtMs,
       () => {
         target.judged = false
@@ -656,11 +676,11 @@ export class TaikoRuleset implements ModeRuleset {
       // CheckForResult` 内部同步调用 `ApplyResult`,随后 `OnNewResult` 事件同步派发,没有异步/
       // 队列插队余地），`Time.Current` 与主判定完全相同——即 `target.time + timeOffsetMs`
       // （`resolveHit` 自己的真实判定时刻，见 26b 号票"共同根因"）。
-      this.resolveStrong(target, false, target.time + timeOffsetMs)
+      this.resolveStrong(target, false, target.time + timeOffsetMs, passiveThresholdMs)
     }
   }
 
-  private resolveStrong(target: TaikoHitState, success: boolean, atTimeMs: number): void {
+  private resolveStrong(target: TaikoHitState, success: boolean, atTimeMs: number, passiveThresholdMs?: number): void {
     if (target.strongJudged) return
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     // `endTimeMs+timeOffsetMs` = `target.time + (atTimeMs-target.time)` = `atTimeMs` 本身。
@@ -682,7 +702,7 @@ export class TaikoRuleset implements ModeRuleset {
       result,
       HitResult.LargeBonus,
       atTimeMs - target.time,
-      { taikoObjectKind: 'strong', taikoStrongParentIsDrumRollTick: false, hasHitWindows: false, endTimeMs: target.time },
+      { taikoObjectKind: 'strong', taikoStrongParentIsDrumRollTick: false, hasHitWindows: false, endTimeMs: target.time, maxJudgementOffsetMs: 0, passiveThresholdMs }, // 官方 StrongNestedHitObject.cs:25：HitWindows.Empty，上限 0。
       judgedAtMs,
       () => {
         target.strongJudged = false
@@ -708,7 +728,7 @@ export class TaikoRuleset implements ModeRuleset {
    * 判定与主 tick 判定同一真实时刻（官方 `StrongNestedHit.CheckForResult` 在
    * `!ParentHitObject.Judged` 检查后同步落地，无额外延迟）。
    */
-  private resolveTick(obj: TaikoDrumRollState, tick: TaikoDrumRollTickState, success: boolean, atTimeMs: number): void {
+  private resolveTick(obj: TaikoDrumRollState, tick: TaikoDrumRollTickState, success: boolean, atTimeMs: number, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     // 主 tick 与强击附加判定同一真实时刻（见方法头注释），只需要算一次、检查一次。
     const judgedAtMs = this.deliveryKeyMs(atTimeMs)
@@ -722,7 +742,7 @@ export class TaikoRuleset implements ModeRuleset {
       result,
       HitResult.SmallBonus,
       timeOffsetMs,
-      { taikoObjectKind: 'drumRollTick', hasHitWindows: false, endTimeMs: tick.time },
+      { taikoObjectKind: 'drumRollTick', hasHitWindows: false, endTimeMs: tick.time, maxJudgementOffsetMs: tick.hitWindowMs, passiveThresholdMs }, // 官方 DrumRollTick.cs:39：上限即 HitWindow（TickSpacing/2）。
       judgedAtMs,
       () => {
         tick.judged = false
@@ -735,7 +755,7 @@ export class TaikoRuleset implements ModeRuleset {
         strongResult,
         HitResult.LargeBonus,
         timeOffsetMs,
-        { taikoObjectKind: 'strong', taikoStrongParentIsDrumRollTick: true, hasHitWindows: false, endTimeMs: tick.time },
+        { taikoObjectKind: 'strong', taikoStrongParentIsDrumRollTick: true, hasHitWindows: false, endTimeMs: tick.time, maxJudgementOffsetMs: 0, passiveThresholdMs }, // 官方 StrongNestedHitObject.cs:25：上限 0。
         judgedAtMs,
         () => {
           // 鼓点连打 tick 的强击附加判定没有独立于 `tick.judged` 的物件侧状态字段（两条判定共享
@@ -756,7 +776,7 @@ export class TaikoRuleset implements ModeRuleset {
     if (obj.hitsSoFar >= obj.requiredHits) this.finalizeSwell(obj, true, timeMs)
   }
 
-  private finalizeSwell(obj: TaikoSwellState, success: boolean, atTimeMs: number): void {
+  private finalizeSwell(obj: TaikoSwellState, success: boolean, atTimeMs: number, passiveThresholdMs?: number): void {
     if (obj.judged) return
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(atTimeMs)
@@ -775,7 +795,7 @@ export class TaikoRuleset implements ModeRuleset {
       result,
       HitResult.LargeBonus,
       atTimeMs - obj.endTime,
-      { taikoObjectKind: 'swell', hasHitWindows: false, endTimeMs: obj.endTime },
+      { taikoObjectKind: 'swell', hasHitWindows: false, endTimeMs: obj.endTime, maxJudgementOffsetMs: 0, passiveThresholdMs }, // 官方 Swell.cs:44：HitWindows.Empty，上限 0。
       judgedAtMs,
       () => {
         obj.judged = false
@@ -809,6 +829,22 @@ export class TaikoRuleset implements ModeRuleset {
     judgedAtMs: number,
     undo: () => void,
   ): void {
+    // 被动判定在 advance 帧内进批，帧末按规范时刻统一应用（根因 B）；输入判定立即应用。规范时刻 = End + 被动阈值（judgementProcessedTimeMs）。
+    if (this.passiveBatch !== null && extra.passiveThresholdMs !== undefined) {
+      this.passiveBatch.add((extra.endTimeMs ?? 0) + extra.passiveThresholdMs, () => this.judgeNow(type, maxResult, timeOffsetMs, extra, judgedAtMs, undo))
+      return
+    }
+    this.judgeNow(type, maxResult, timeOffsetMs, extra, judgedAtMs, undo)
+  }
+
+  private judgeNow(
+    type: HitResult,
+    maxResult: HitResult,
+    timeOffsetMs: number,
+    extra: Partial<JudgementResultInit>,
+    judgedAtMs: number,
+    undo: () => void,
+  ): void {
     const init: JudgementResultInit = { type, maxResult, timeOffsetMs, gameplayRate: this.getGameplayRate(), ...extra }
     const jr: JudgementResult = createJudgementResult(init)
     // 固定顺序，对照官方 Player.cs：HealthProcessor 先跑（ScoreProcessor 要读它写入的
@@ -816,6 +852,7 @@ export class TaikoRuleset implements ModeRuleset {
     this.healthProcessor.applyResult(jr)
     this.scoreProcessor.applyResult(jr)
     this.judgementStack.push({ judgedAtMs, result: jr, undo })
+    this.onJudgementCommitted?.(judgementProcessedTimeMs(jr))
     // 28b 号票：taiko 的真正打击音走 `triggerDrumFeedback`（按键驱动，与判定结果无关）,这里
     // `samples:[]` 只用来让 `SamplePlayer.onJudgement` 的断连音真值表检查跑到——见
     // `RulesetSoundEvent` 文档"两种事件对应官方两条完全不同的发声路径"。

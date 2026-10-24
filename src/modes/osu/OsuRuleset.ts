@@ -64,8 +64,8 @@ import {
 import { difficultyRange } from '../../scoring/difficultyInterpolation.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { OsuScoreProcessor } from '../../scoring/scoreProcessor.ts'
-import { OsuHealthProcessor } from '../../scoring/healthProcessor.ts'
-import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
+import { OsuHealthProcessor, PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
+import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import { buildSliderModel, sliderNestedRelativePosition } from './sliderObjects.ts'
 import { CursorTrack, type OsuTrackedAction } from './cursorTrack.ts'
 import type { HitSamplePlayback, LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
@@ -367,6 +367,12 @@ export class OsuRuleset implements ModeRuleset {
   private cursor = new CursorTrack()
   private scoreProcessor = new OsuScoreProcessor()
   private healthProcessor = new OsuHealthProcessor(0, 0)
+  /** 27-2/AC：每次判定提交后调用（两个 applyResult 都跑完之后）；见 LoadBeatmapOptions.onJudgementCommitted。 */
+  private onJudgementCommitted: ((processedTimeMs: number) => void) | null = null
+  /** 27-2/AC：Accuracy Challenge 命中时经 HP 闩锁失败（同一道回放门）。 */
+  triggerAccuracyFailure(processedAtMs: number): void {
+    this.healthProcessor.triggerFailure(processedAtMs)
+  }
   /** 23b 号票：由 `Gameplay.svelte` 每帧 `setGameplayRate()` 推入的当前速率——Adaptive Speed
    *  启用后不再读它（`getGameplayRate()` 改读 `adaptiveSpeedState.speedChange`），但仍然接受
    *  写入（无害的死写），不需要为了忽略它而在调用方加特判。 */
@@ -636,6 +642,9 @@ export class OsuRuleset implements ModeRuleset {
       breaks: beatmap.breaks.map((b) => ({ startTime: b.startTime, endTime: b.endTime })),
       topLevelObjects,
     })
+    // 27-2：回放的失败门。装在模拟之后（模拟用满分判定，不过门）；实况与 autoplay 不传，HP 保持无否决。
+    if (options?.failVeto) this.healthProcessor.addFailVeto(options.failVeto)
+    this.onJudgementCommitted = options?.onJudgementCommitted ?? null
 
     // Adaptive Speed：对应官方 `ModAdaptiveSpeed.ApplyToBeatmap`——只有圆圈/滑条头
     // （`judgeCircle` 的 `hasHitWindows:true`）参与，见类字段注释。
@@ -697,6 +706,9 @@ export class OsuRuleset implements ModeRuleset {
     this.adaptiveRatesForRewinding.delete(hitObject)
   }
 
+  /** 当前 advance() 帧内收集被动判定的批（根因 B，见 PassiveJudgementBatch）；非 advance 期间为 null，输入判定立即应用。 */
+  private passiveBatch: PassiveJudgementBatch | null = null
+
   advance(trackTimeMs: number): void {
     // 26c 号票：投递键先推到不早于这一帧——本帧内触发的被动判定（下面的 circle/slider/spinner
     // 循环）用 `deliveryKeyMs(trackTimeMs)` 算出的键因此恒等于 `trackTimeMs` 本身（`raw===
@@ -719,19 +731,35 @@ export class OsuRuleset implements ModeRuleset {
     // 官方 `DrainingHealthProcessor.Update()`——见 `healthProcessor.ts` 头注释与本票报告
     // "osu 被动掉血"一条（"本轮补上"）。`updateDrain` 内部已经处理 `noDrainPeriod`/两端钳位/
     // `drainLenience` 判据，这里不需要重复判断。
-    this.healthProcessor.updateDrain(previousTrackTimeMs, trackTimeMs)
+    // 根因 A（27-2 第一阶段 c）：首帧（lastAdvanceTimeMs===null）的掉血起点取 drainStartTime，不取本帧。
+    // 官方 DrainingHealthProcessor.Update 的起点是 Clamp(Time.Current − Time.Elapsed, DrainStartTime, gameplayEndTime)
+    // （DrainingHealthProcessor.cs:93）。原来按 previousTrackTimeMs（即本帧）起算，前跳的首帧 [drainStartTime, 本帧] 整段掉血丢失。
+    // Adaptive Speed 的帧间阻尼仍用 previousTrackTimeMs（上面已算），不受影响。
+    const healthBeforeFrame = this.healthProcessor.health
+    const drainFromMs = this.lastAdvanceTimeMs === null ? this.healthProcessor.drainStartTimeMs : previousTrackTimeMs
     this.lastAdvanceTimeMs = trackTimeMs
 
-    for (const c of this.circles) {
-      if (c.judged) continue
-      const timeOffsetMs = trackTimeMs - c.time
-      if (!canBeHit(timeOffsetMs, c.windows)) {
-        this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, null)
+    // 根因 B（27-2 第一阶段 c）：被动判定在帧内收集，帧末按规范时刻统一应用，应用前先把掉血推进到它的规范时刻
+    // （见 PassiveJudgementBatch）。原来整段掉血先于全部判定生效，一次前跳的每个判定都吃到帧末的血量。
+    const batch = new PassiveJudgementBatch()
+    this.passiveBatch = batch
+    try {
+      for (const c of this.circles) {
+        if (c.judged) continue
+        const timeOffsetMs = trackTimeMs - c.time
+        if (!canBeHit(timeOffsetMs, c.windows)) {
+          // 被动阈值 = meh 窗：DrawableHitCircle.cs:131-137 的 !CanBeHit(timeOffset) 判 Miss；CanBeHit 即 timeOffset <= WindowFor(Meh)（HitWindows.cs:109；OsuHitWindows.cs:25 允许 Meh）。
+          this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, null, c.windows.meh)
+        }
       }
-    }
 
-    for (const slider of this.sliders) this.advanceSlider(slider, trackTimeMs)
-    for (const spinner of this.spinners) this.advanceSpinner(spinner, trackTimeMs)
+      for (const slider of this.sliders) this.advanceSlider(slider, trackTimeMs)
+      for (const spinner of this.spinners) this.advanceSpinner(spinner, trackTimeMs)
+    } finally {
+      this.passiveBatch = null
+    }
+    batch.flush((from, to) => this.healthProcessor.updateDrain(from, to, false), drainFromMs, trackTimeMs)
+    this.healthProcessor.recordDrainFrame(trackTimeMs, healthBeforeFrame)
   }
 
   /**
@@ -1002,7 +1030,7 @@ export class OsuRuleset implements ModeRuleset {
 
     for (const c of this.circles) {
       if (c.time >= target.time) break
-      if (!c.judged) this.judgeCircle(c, HitResult.Miss, timeMs - c.time, null)
+      if (!c.judged) this.judgeCircle(c, HitResult.Miss, timeMs - c.time, null, c.windows.meh)
     }
   }
 
@@ -1015,6 +1043,7 @@ export class OsuRuleset implements ModeRuleset {
       highestCombo: this.scoreProcessor.highestCombo,
       health: this.healthProcessor.health,
       hasFailed: this.healthProcessor.hasFailed,
+      failTimeMs: this.healthProcessor.failTimeMs,
       rank: this.scoreProcessor.getRank(),
       judgedCount: this.judgedCount,
       totalCount: this.totalJudgeableCount,
@@ -1111,19 +1140,27 @@ export class OsuRuleset implements ModeRuleset {
     judgedAtMs: number,
     undo: () => void,
     sound: { samples: readonly HitSamplePlayback[]; positionX: number },
+    afterApply?: () => void,
   ): void {
     // 26b-fix 号：验证在前、改状态在后——`checkMonotonic` 是纯函数,不产生副作用,调用方
     // （`judgeCircle`/`judgeSliderNested`/`judgeSpinnerTick`/`judgeSpinner`）在这之前已经把
     // `judgedAtMs` 钳过、且**在任何物件/处理器状态被这次判定改动之前**就调用过一次同样的检查
     // （见各调用点头部），这里的 `push()` 内部再检查一次是防御性的、保证不会因为调用方漏掉检查
     // 而真的写坏状态——两次检查用的是同一个已经算好的 `judgedAtMs`,不会有不一致。
-    this.healthProcessor.applyResult(jr)
-    this.scoreProcessor.applyResult(jr)
-    this.judgementStack.push({ judgedAtMs, result: jr, undo })
-    this.soundListener?.({ kind: 'judgement', result: jr, samples: sound.samples, position: clamp01(sound.positionX / 512) })
+    const apply = (): void => {
+      this.healthProcessor.applyResult(jr)
+      this.scoreProcessor.applyResult(jr)
+      this.judgementStack.push({ judgedAtMs, result: jr, undo })
+      this.onJudgementCommitted?.(judgementProcessedTimeMs(jr))
+      this.soundListener?.({ kind: 'judgement', result: jr, samples: sound.samples, position: clamp01(sound.positionX / 512) })
+      afterApply?.()
+    }
+    // 被动判定在 advance 帧内进批，帧末按规范时刻统一应用（根因 B）；其余（输入判定）立即应用。
+    if (this.passiveBatch !== null && jr.passiveThresholdMs !== undefined) this.passiveBatch.add(judgementProcessedTimeMs(jr), apply)
+    else apply()
   }
 
-  private judgeCircle(circle: OsuCircleState, result: HitResult, timeOffsetMs: number, position: { x: number; y: number } | null): void {
+  private judgeCircle(circle: OsuCircleState, result: HitResult, timeOffsetMs: number, position: { x: number; y: number } | null, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态（物件字段、
     // health/score）。`judgedAtMsOf` 的定义是 `endTimeMs+timeOffsetMs`,这里内联算成
     // `circle.time+timeOffsetMs` 是同一个值,只是提前到 `createJudgementResult` 之前算出来,
@@ -1147,6 +1184,11 @@ export class OsuRuleset implements ModeRuleset {
       maxResult: HitResult.Great,
       timeOffsetMs,
       endTimeMs: circle.time,
+      // 官方 `HitObject.MaximumJudgementOffset`（HitObject.cs:203）：圆圈与滑条头用 OsuHitWindows（OsuHitObject.cs:211），
+      // 其 Miss 窗是常量 400（OsuHitWindows.cs:19），即本文件的 MISS_WINDOW_MS。被动 Miss 的钳位在这里生效。
+      maxJudgementOffsetMs: MISS_WINDOW_MS,
+      // 被动阈值（仅被动判定传入，即 advance 与 applyInput 的自动 Miss）：meh 窗，见 advance() 处的注释。
+      passiveThresholdMs,
       gameplayRate: this.getGameplayRate(),
       position,
       hitObject: circle,
@@ -1164,8 +1206,8 @@ export class OsuRuleset implements ModeRuleset {
         // 顶部注释，它们现在是 `headHitPresses` 的镜像，只由 `seekTo()` 按 `timeMs` 过滤维护。
       },
       { samples: isHit(result) ? circle.samples : [], positionX: circle.x },
+      () => this.feedAdaptiveSpeed(circle, circle.time, timeOffsetMs, result),
     )
-    this.feedAdaptiveSpeed(circle, circle.time, timeOffsetMs, result)
 
     if (circle.sliderRef && position && isHit(result)) {
       this.postProcessHeadJudgement(circle.sliderRef, position, circle.time + timeOffsetMs)
@@ -1258,7 +1300,7 @@ export class OsuRuleset implements ModeRuleset {
         if (!slider.head.judged) break // 头还没判定：等下一帧（官方同样如此）
         const evalTime = Math.min(n.time, trackTimeMs)
         const hit = this.isTrackingAt(slider, evalTime)
-        this.judgeSliderNested(n, hit ? HitResult.LargeTickHit : HitResult.LargeTickMiss, timeOffset)
+        this.judgeSliderNested(n, hit ? HitResult.LargeTickHit : HitResult.LargeTickMiss, timeOffset, 0)
       } else {
         // tail：允许提前 TAIL_LENIENCY_MS 命中，但不提前 miss（见 SliderEventGenerator.TAIL_LENIENCY 注释）。
         const timeOffset = trackTimeMs - n.time
@@ -1268,9 +1310,9 @@ export class OsuRuleset implements ModeRuleset {
         if (!slider.head.judged) break
         const evalTime = Math.min(n.time, trackTimeMs)
         if (this.isTrackingAt(slider, evalTime)) {
-          this.judgeSliderNested(n, HitResult.SliderTailHit, timeOffset)
+          this.judgeSliderNested(n, HitResult.SliderTailHit, timeOffset, TAIL_LENIENCY_MS)
         } else if (timeOffset >= 0) {
-          this.judgeSliderNested(n, defaultMinResultFor(HitResult.SliderTailHit), timeOffset)
+          this.judgeSliderNested(n, defaultMinResultFor(HitResult.SliderTailHit), timeOffset, 0)
         }
         // 否则：仍在宽限窗内且未跟踪——本帧不判，等下一帧再试。
       }
@@ -1335,14 +1377,14 @@ export class OsuRuleset implements ModeRuleset {
     for (const n of due) {
       const timeOffsetMs = hitTimeMs - n.time
       if (allInRange) {
-        this.judgeSliderNested(n, n.kind === 'tail' ? HitResult.SliderTailHit : HitResult.LargeTickHit, timeOffsetMs)
+        this.judgeSliderNested(n, n.kind === 'tail' ? HitResult.SliderTailHit : HitResult.LargeTickHit, timeOffsetMs, n.kind === 'tail' ? TAIL_LENIENCY_MS : 0)
       } else {
-        this.judgeSliderNested(n, n.kind === 'tail' ? defaultMinResultFor(HitResult.SliderTailHit) : HitResult.LargeTickMiss, timeOffsetMs)
+        this.judgeSliderNested(n, n.kind === 'tail' ? defaultMinResultFor(HitResult.SliderTailHit) : HitResult.LargeTickMiss, timeOffsetMs, 0)
       }
     }
   }
 
-  private judgeSliderNested(n: OsuSliderNestedState, result: HitResult, timeOffsetMs: number): void {
+  private judgeSliderNested(n: OsuSliderNestedState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number): void {
     const judgedAtMs = this.deliveryKeyMs(n.time + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
@@ -1356,6 +1398,11 @@ export class OsuRuleset implements ModeRuleset {
       maxResult,
       timeOffsetMs,
       endTimeMs: n.time,
+      // 官方 SliderTick.cs:34 与 SliderEndCircle.cs:47 为 HitWindows.Empty，MaximumJudgementOffset 默认 WindowFor(Miss) ?? 0 即 0。
+      maxJudgementOffsetMs: 0,
+      // 被动阈值（仅被动判定传入）：tick/repeat 为 0（SliderInputManager.cs:142-147，timeOffset < 0 不判，到点即判）；
+      // tail 命中为 TAIL_LENIENCY_MS（tail 在 timeOffset >= -36 时即可命中，SliderEventGenerator.cs:24，故判定时刻可早于 End），未命中为 0。
+      passiveThresholdMs,
       gameplayRate: this.getGameplayRate(),
       hitObject: n,
       hasHitWindows: false,
@@ -1457,7 +1504,7 @@ export class OsuRuleset implements ModeRuleset {
     for (const t of spinner.ticks) {
       if (t.judged) continue
       const maxResult = t.kind === 'bonus' ? HitResult.LargeBonus : HitResult.SmallBonus
-      this.judgeSpinnerTick(t, defaultMinResultFor(maxResult), trackTimeMs - t.nominalTime)
+      this.judgeSpinnerTick(t, defaultMinResultFor(maxResult), trackTimeMs - t.nominalTime, spinner.endTime - t.nominalTime)
     }
 
     const progress = this.spinnerProgress(spinner)
@@ -1466,7 +1513,7 @@ export class OsuRuleset implements ModeRuleset {
     else if (progress > 0.9) result = HitResult.Ok
     else if (progress > 0.75) result = HitResult.Meh
     else result = defaultMinResultFor(HitResult.Great)
-    this.judgeSpinner(spinner, result, trackTimeMs - spinner.endTime)
+    this.judgeSpinner(spinner, result, trackTimeMs - spinner.endTime, 0)
   }
 
   /** 官方 `SpinnerSpinHistory.ReportDelta`：累积绝对旋转量，每凑满 360° 记一整圈（方向由这一整
@@ -1542,7 +1589,7 @@ export class OsuRuleset implements ModeRuleset {
     return clamp01(spinner.totalRotationDeg / 360 / spinner.spinsRequired)
   }
 
-  private judgeSpinnerTick(t: OsuSpinnerTickState, result: HitResult, timeOffsetMs: number): void {
+  private judgeSpinnerTick(t: OsuSpinnerTickState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number): void {
     const judgedAtMs = this.deliveryKeyMs(t.nominalTime + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
@@ -1550,11 +1597,17 @@ export class OsuRuleset implements ModeRuleset {
     t.result = result
     this.judgedCount++
     const maxResult = t.kind === 'bonus' ? HitResult.LargeBonus : HitResult.SmallBonus
+    // 官方 `SpinnerTick.MaximumJudgementOffset => SpinnerDuration`（SpinnerTick.cs:21，SpinnerBonusTick 继承）；
+    // SpinnerDuration 即 Spinner.Duration（Spinner.cs:37），本地为 endTime − startTime。没有对应转盘时不钳位（不会发生：每个 tick 都登记过）。
+    const tickSpinner = this.tickToSpinner.get(t) ?? null
     const jr = createJudgementResult({
       type: result,
       maxResult,
       timeOffsetMs,
       endTimeMs: t.nominalTime,
+      maxJudgementOffsetMs: tickSpinner ? tickSpinner.endTime - tickSpinner.startTime : undefined,
+      // 被动阈值（仅转盘结束时对未判定 tick 的 TriggerResult(false) 传入，DrawableSpinner.cs:257-259）：确定时刻即 spinner.endTime。
+      passiveThresholdMs,
       gameplayRate: this.getGameplayRate(),
       hitObject: t,
       hasHitWindows: false,
@@ -1581,7 +1634,7 @@ export class OsuRuleset implements ModeRuleset {
     )
   }
 
-  private judgeSpinner(spinner: OsuSpinnerState, result: HitResult, timeOffsetMs: number): void {
+  private judgeSpinner(spinner: OsuSpinnerState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number): void {
     const judgedAtMs = this.deliveryKeyMs(spinner.endTime + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
@@ -1593,6 +1646,10 @@ export class OsuRuleset implements ModeRuleset {
       maxResult: HitResult.Great,
       timeOffsetMs,
       endTimeMs: spinner.endTime,
+      // 官方 Spinner.cs:100 为 HitWindows.Empty，MaximumJudgementOffset = 0。
+      maxJudgementOffsetMs: 0,
+      // 被动阈值（DrawableSpinner.cs:247-256，Time.Current < EndTime 不判，到点即判）：0。
+      passiveThresholdMs,
       gameplayRate: this.getGameplayRate(),
       hitObject: spinner,
       hasHitWindows: false,

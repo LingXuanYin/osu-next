@@ -1,0 +1,270 @@
+// 27-2：回放失败的墙钟音频（`gameplayFailSequence.ts` 的墙钟曲线与扫频排法）单测。
+//
+// 验收（27 票面「验收」第 5 条与 27-2 开工前裁定第 1 条）：任一墙钟时刻的截止频率等于 OutCubic(p(t))，
+// p(t) = 1 − m₀·e^(−r·t/1000)；这里用**闭式**逐点对照，不借 AudioClock 自己的逆运算，所以两边不是同一套代码。
+// 容差 = `REPLAY_LOWPASS_TOLERANCE_HZ`（分段线性插值的上界，推导写在 gameplayFailSequence.ts）。
+//
+// 假的 `AudioParam` 按 Web Audio 的规则求值：`setValueAtTime` 定格，`linearRampToValueAtTime` 从上一个事件的
+// 值与时刻线性接到自己，`cancelScheduledValues(t)` 删掉时刻 ≥ t 的事件。`AudioClock` 用的是它自己的真实类，
+// 假的只是 AudioContext 与它的 AudioParam。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AudioClock } from '../engine/AudioClock.ts'
+import {
+  applyReplayLowpassWallCurve,
+  buildReplayLowpassWallCurve,
+  engageReplayFailAudio,
+  holdReplayLowpass,
+  outCubic,
+  replaySweepMultiplier,
+  REPLAY_LOWPASS_TOLERANCE_HZ,
+  FAIL_FILTER_CUTOFF_HZ,
+  FAIL_VOLUME_MULTIPLIER,
+} from './gameplayFailSequence.ts'
+
+type AutoEvent = { type: 'set' | 'lin' | 'target'; time: number; value: number }
+
+class FakeAudioParam {
+  value: number
+  private events: AutoEvent[] = []
+
+  constructor(initial: number) {
+    this.value = initial
+  }
+
+  private push(event: AutoEvent): void {
+    const last = this.events.at(-1)
+    if (last && event.time < last.time) throw new Error(`automation event out of order: ${event.time} < ${last.time}`)
+    this.events.push(event)
+  }
+
+  setValueAtTime(value: number, time: number): void {
+    this.push({ type: 'set', time, value })
+  }
+
+  linearRampToValueAtTime(value: number, time: number): void {
+    this.push({ type: 'lin', time, value })
+  }
+
+  setValueCurveAtTime(): void {
+    // 墙钟曲线全部走 `linearRampToValueAtTime` 分段线性；若有代码改用曲线自动化，这里直接报错，不静默求值。
+    throw new Error('wall test: setValueCurveAtTime is not modelled')
+  }
+
+  setTargetAtTime(value: number, time: number): void {
+    // 本文件只对照低通 / 音量的墙钟曲线，`setTargetAtTime` 不参与求值，记下即可。
+    this.push({ type: 'target', time, value })
+  }
+
+  cancelScheduledValues(time: number): void {
+    this.events = this.events.filter((e) => e.time < time)
+  }
+
+  /** 按 Web Audio 求值：最后一个时刻 ≤ t 的事件 A；若 A 之后紧跟线性斜坡 B，则在 [A.time, B.time] 上线性插值，否则保持 A.value。 */
+  valueAt(t: number): number {
+    let a = -1
+    for (let i = 0; i < this.events.length; i++) if (this.events[i]!.time <= t) a = i
+    if (a < 0) return this.value
+    const from = this.events[a]!
+    const to = this.events[a + 1]
+    if (!to || to.type !== 'lin') return from.value
+    const span = to.time - from.time
+    if (span <= 0) return to.value
+    return from.value + (to.value - from.value) * ((t - from.time) / span)
+  }
+}
+
+class FakeGainNode {
+  gain = new FakeAudioParam(1)
+  connect(): void {}
+  disconnect(): void {}
+}
+
+class FakeBufferSource {
+  buffer: unknown = null
+  playbackRate = new FakeAudioParam(1)
+  connect(): void {}
+  disconnect(): void {}
+  start(): void {}
+  stop(): void {}
+}
+
+class FakeAudioContext {
+  currentTime = 0
+  outputLatency: number | undefined = undefined
+  baseLatency = 0
+  destination = {}
+  state: 'running' = 'running'
+  createGain(): FakeGainNode {
+    return new FakeGainNode()
+  }
+  createBufferSource(): FakeBufferSource {
+    return new FakeBufferSource()
+  }
+  decodeAudioData(): Promise<{ duration: number }> {
+    return Promise.resolve({ duration: 120 })
+  }
+  addEventListener(): void {}
+  removeEventListener(): void {}
+}
+
+/** 与 `AudioClock.test.mts` 的 `makeClock` 同一套约定：注入的墙钟钉死在 0，读数就是源时钟的值（不走插值的阻尼）。 */
+function makeClock(ctx: FakeAudioContext): AudioClock {
+  return new AudioClock(ctx as unknown as AudioContext, { now: () => 0 })
+}
+
+/** 闭式：墙钟上失败后经过 τ 秒，p(τ) = 1 − m₀·e^(−rτ)，截止频率 = S + (300 − S)·OutCubic(p)。 */
+function closedFormHz(startHz: number, m0: number, rate: number, tauSec: number): number {
+  const p = 1 - m0 * Math.exp(-rate * tauSec)
+  return startHz + (FAIL_FILTER_CUTOFF_HZ - startHz) * outCubic(p)
+}
+
+/** 闭式：墙钟上经过 τ 秒，游戏时刻 g = T + 1000·(1 − m₀·e^(−rτ))（21d-1b 的读数表）。 */
+function closedFormGameMs(failTimeMs: number, m0: number, rate: number, tauSec: number): number {
+  return failTimeMs + 1000 * (1 - m0 * Math.exp(-rate * tauSec))
+}
+
+const START_HZ = 22049
+
+test('扫频乘数 m(g)：T 之前为 1，T 处为 1，T + 500 为 0.5，T + 1000 及之后为 0', () => {
+  assert.equal(replaySweepMultiplier(900, 1000), 1)
+  assert.equal(replaySweepMultiplier(1000, 1000), 1)
+  assert.equal(replaySweepMultiplier(1500, 1000), 0.5)
+  assert.equal(replaySweepMultiplier(2000, 1000), 0)
+  assert.equal(replaySweepMultiplier(3000, 1000), 0)
+})
+
+test('AudioClock 的扫频在墙钟上按闭式走：墙钟 1 s、3 s 的谱面推进约 632.12 ms、950.21 ms（r = 1，m₀ = 1）', async () => {
+  const ctx = new FakeAudioContext()
+  const clock = makeClock(ctx)
+  await clock.loadTrack(new ArrayBuffer(0))
+  ctx.currentTime = 1
+  clock.play(1000, 1) // 墙钟 1 s 起播，谱面 1000 ms
+  clock.rampFrequencyByGameTime(1000, 1) // T_fail = 1000，m₀ = 1
+  ctx.currentTime = 2 // 墙钟 1 s 之后
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - (1000 + 632.12)) < 0.01, `墙钟 1 s：应为 1632.12，实际 ${clock.getCurrentTimeMs()}`)
+  ctx.currentTime = 4 // 墙钟 3 s 之后
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - (1000 + 950.21)) < 0.01, `墙钟 3 s：应为 1950.21，实际 ${clock.getCurrentTimeMs()}`)
+})
+
+test('墙钟低通曲线（m₀ = 1，r = 1）：任一墙钟时刻的截止频率等于 OutCubic(p(t))，容差 REPLAY_LOWPASS_TOLERANCE_HZ', async () => {
+  const ctx = new FakeAudioContext()
+  const clock = makeClock(ctx)
+  await clock.loadTrack(new ArrayBuffer(0))
+  ctx.currentTime = 1
+  clock.play(1000, 1)
+  clock.rampFrequencyByGameTime(1000, 1)
+  const lowpass = new FakeAudioParam(START_HZ)
+  const nowSec = 1
+  const points = buildReplayLowpassWallCurve({
+    nowMs: 1000,
+    failTimeMs: 1000,
+    startHz: START_HZ,
+    contextTimeOfGameMs: (g) => clock.contextTimeAtTrackTime(g),
+  })
+  applyReplayLowpassWallCurve(lowpass, nowSec, points)
+  let worst = 0
+  for (let tau = 0; tau <= 4; tau += 0.002) {
+    const wall = nowSec + tau
+    const expected = closedFormHz(START_HZ, 1, 1, tau)
+    worst = Math.max(worst, Math.abs(lowpass.valueAt(wall) - expected))
+  }
+  assert.ok(worst <= REPLAY_LOWPASS_TOLERANCE_HZ, `最大偏差 ${worst.toFixed(3)} Hz 超过容差 ${REPLAY_LOWPASS_TOLERANCE_HZ} Hz`)
+  assert.ok(lowpass.valueAt(nowSec + 8) - FAIL_FILTER_CUTOFF_HZ < 1e-3, '渐近线之外保持在 300 Hz 附近')
+})
+
+test('墙钟低通曲线（中途接上：m₀ = 0.7，r = 1.5）：闭式对照仍成立，斜坡从 φ 处的 OutCubic 值接着走', async () => {
+  const ctx = new FakeAudioContext()
+  const clock = makeClock(ctx)
+  await clock.loadTrack(new ArrayBuffer(0))
+  ctx.currentTime = 1
+  clock.play(1300, 1.5) // 谱面 1300 ms 处恢复，基准 1.5
+  clock.rampFrequencyByGameTime(1000, 1.5 * 0.7) // m₀ = 0.7（g = 1300，T = 1000）
+  const lowpass = new FakeAudioParam(START_HZ)
+  const points = buildReplayLowpassWallCurve({
+    nowMs: 1300,
+    failTimeMs: 1000,
+    startHz: START_HZ,
+    contextTimeOfGameMs: (g) => clock.contextTimeAtTrackTime(g),
+  })
+  applyReplayLowpassWallCurve(lowpass, 1, points)
+  let worst = 0
+  for (let tau = 0; tau <= 3; tau += 0.002) {
+    worst = Math.max(worst, Math.abs(lowpass.valueAt(1 + tau) - closedFormHz(START_HZ, 0.7, 1.5, tau)))
+  }
+  assert.ok(worst <= REPLAY_LOWPASS_TOLERANCE_HZ, `最大偏差 ${worst.toFixed(3)} Hz 超过容差`)
+  // 起点就是 φ 处的值：OutCubic(0.3) 对应的截止频率
+  assert.ok(Math.abs(lowpass.valueAt(1) - closedFormHz(START_HZ, 0.7, 1.5, 0)) < 1e-6)
+})
+
+test('游戏时钟读数与闭式一致（m₀ = 0.7，r = 1.5）：墙钟 τ 秒后 g = T + 1000·(1 − m₀·e^(−rτ))', async () => {
+  const ctx = new FakeAudioContext()
+  const clock = makeClock(ctx)
+  await clock.loadTrack(new ArrayBuffer(0))
+  ctx.currentTime = 1
+  clock.play(1300, 1.5)
+  clock.rampFrequencyByGameTime(1000, 1.5 * 0.7)
+  for (const tau of [0.25, 1, 2.5]) {
+    ctx.currentTime = 1 + tau
+    const got = clock.getCurrentTimeMs()
+    const want = closedFormGameMs(1000, 0.7, 1.5, tau)
+    assert.ok(Math.abs(got - want) < 0.01, `τ = ${tau}：应为 ${want}，实际 ${got}`)
+  }
+})
+
+test('曲线的墙钟时刻随游戏时间单调；渐近线之外（时钟停止在 contextTimeAtTrackTime 给出 NEVER 时）截断', async () => {
+  const ctx = new FakeAudioContext()
+  const clock = makeClock(ctx)
+  await clock.loadTrack(new ArrayBuffer(0))
+  ctx.currentTime = 1
+  clock.play(1000, 1)
+  clock.rampFrequencyByGameTime(1000, 1)
+  const points = buildReplayLowpassWallCurve({
+    nowMs: 1000,
+    failTimeMs: 1000,
+    startHz: START_HZ,
+    contextTimeOfGameMs: (g) => clock.contextTimeAtTrackTime(g),
+  })
+  for (let i = 1; i < points.length; i++) assert.ok(points[i]!.ctxTimeSec >= points[i - 1]!.ctxTimeSec, `第 ${i} 个点的墙钟时刻回退`)
+  assert.equal(points.length, 128, '默认 128 个采样点，全部落在渐近线之内')
+  const truncated = buildReplayLowpassWallCurve({
+    nowMs: 1000,
+    failTimeMs: 1000,
+    startHz: START_HZ,
+    contextTimeOfGameMs: (g) => (g > 1500 ? null : clock.contextTimeAtTrackTime(g)),
+  })
+  assert.ok(truncated.length < points.length && truncated.length > 0, '返回 null 的样本直接截断，之前的点保留')
+})
+
+test('applyReplayLowpassWallCurve：先定格在 nowSec 的值，时刻已经过去的点跳过，每次调用都撤掉之前排的自动化', () => {
+  const param = new FakeAudioParam(START_HZ)
+  applyReplayLowpassWallCurve(param, 5, [
+    { ctxTimeSec: 4.9, hz: 1000 }, // 已经过去
+    { ctxTimeSec: 5.5, hz: 500 },
+    { ctxTimeSec: 6, hz: 300 },
+  ])
+  assert.equal(param.valueAt(5), 1000, '起点是第一个点的值（它的时刻已经过去，取它的 hz 定格在 nowSec）')
+  assert.ok(Math.abs(param.valueAt(5.75) - 400) < 1e-9, '线性接到 5.5 s 的 500 Hz 与 6 s 的 300 Hz 之间')
+  // 每帧重排：5.2 s 时撤掉 5.5 s 与 6 s 的旧事件（时刻 ≥ 5.2 的全部删除），从 5.2 s 的 800 Hz 重新起排。
+  applyReplayLowpassWallCurve(param, 5.2, [{ ctxTimeSec: 5.3, hz: 800 }])
+  assert.equal(param.valueAt(5.25), 800, '重排之后旧的 5.5 s 与 6 s 的事件已撤掉，5.2 s 起保持 800 Hz')
+  assert.equal(param.valueAt(5.75), 800, '6 s 那个 300 Hz 的点不再生效')
+})
+
+test('holdReplayLowpass 撤掉曲线并定格在给定值；engageReplayFailAudio 音量乘 0.5（以基准为准）、高通瞬时到 300', () => {
+  const low = new FakeAudioParam(START_HZ)
+  applyReplayLowpassWallCurve(low, 1, [
+    { ctxTimeSec: 1, hz: START_HZ },
+    { ctxTimeSec: 3, hz: 300 },
+  ])
+  holdReplayLowpass(low, 2, 9000)
+  assert.equal(low.valueAt(2.5), 9000, '定格：之后的墙钟时刻都是定格值，不再沿旧曲线走')
+  assert.equal(low.valueAt(4), 9000)
+
+  const high = new FakeAudioParam(1)
+  const gain = new FakeGainNode()
+  const clock = { setVolume: (v: number) => gain.gain.setValueAtTime(v, 0) }
+  engageReplayFailAudio(clock, high, 0, 0.8)
+  assert.equal(high.valueAt(0), FAIL_FILTER_CUTOFF_HZ)
+  assert.ok(Math.abs(gain.gain.valueAt(0) - 0.8 * FAIL_VOLUME_MULTIPLIER) < 1e-12)
+})

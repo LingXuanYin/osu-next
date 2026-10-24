@@ -80,6 +80,9 @@ export type GameplayPlayEvent =
   | { type: 'failAnimationComplete' }
   /** `RESULTS_DISPLAY_DELAY_MS` 计时到点（真实时间，`window.setTimeout`）。 */
   | { type: 'resultsDelayElapsed' }
+  /** 27-2：回放失败指示器的「前往结算」按钮，照官方 `ReplayPlayer.cs:132-141` 的 `GoToResults`。回放失败不进实况的失败演出，
+   *  状态仍是 `playing`；这个事件是失败之后结束这一局的入口（回放自己打完则走 `complete` → `resultsPending`）。 */
+  | { type: 'replayGoToResults' }
   /** 镜像官方 `!ScoreProcessor.HasCompleted.Value`（`Player.cs:818`）：已排队等结算期间
    *  `ModeRuleset.isComplete()` 本帧翻回 false（回放被倒回/seek 到完成点之前）。 */
   | { type: 'incomplete' }
@@ -192,6 +195,11 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
     case 'gateResumeClicked':
       if (state !== 'resumeGate') return NO_OP(state)
       return { state: 'playing', effects: ['hideResumeGate', 'resumeClock'] }
+
+    case 'replayGoToResults':
+      // 按钮挂在游戏画面上：游玩中与暂停中可按；恢复确认门、失败演出、结算延迟期间不露出，不响应。
+      if (state !== 'playing' && state !== 'paused') return NO_OP(state)
+      return { state: 'finished', effects: ['finishRun'] }
 
     default: {
       const _exhaustive: never = event

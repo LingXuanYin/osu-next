@@ -18,11 +18,14 @@
 // 的值，天生落后一拍，不是官方"这次判定后立刻检查"的语义。`src/modes/*.ts` 不在本票范围内，
 // 这两行调用顺序换不了，所以**没有**把 AC 接成 `FailCondition`。
 //
-// 正确的接入点是 `Gameplay.svelte`（25 号票）渲染循环里 `ruleset.advance(nowMs)` 之后、
-// `scoreState = ruleset.getScoreState()` 之后——那时两个 `applyResult` 都已经跑完，`scoreState`
-// 是这次判定后的真实快照。见本票报告"需要 leader 代为接线的确切代码"一节：紧挨着现有的
-// `if (scoreState?.hasFailed) dispatch({ type: 'fail' })` 加一条等价判断，直接复用同一条
-// 'fail' 状态迁移，不需要往 `ModeRuleset`/`HealthProcessor` 加任何新接口去外部触发失败。
+// 27-2 的接入点（取代 24 号票"渲染循环里求值"的接线）：`Gameplay.svelte` 经
+// `LoadBeatmapOptions.onJudgementCommitted` 在**每次判定提交之后**（两个 `applyResult` 都已跑完）求值本模块的
+// `shouldTriggerAccuracyChallengeFailure`，命中则调 `ModeRuleset.triggerAccuracyFailure`，经 HealthProcessor 的
+// 闩锁失败（同一道回放门）。`addFailCondition` 仍不用：HP 先于分数处理器更新，那里读到的准确率落后一拍；
+// 提交之后的回调读到的是这次判定后的真实快照。时机与官方 `BindValueChanged`（分数变化即求值）一致；失败闩锁
+// 落在使准确率跌破门槛的那次判定上，回退到它之前即撤销。
+// parity 修正（不是回归；裁定 2026-10-23）：AC 失败设置 hasFailed，与官方经 HP 闩锁一致（ModAccuracyChallenge 的失败走 HealthProcessor，
+// ModFailCondition.cs:27-28）。因此结果页显示 F，回放不保存（App.svelte 的 recordedReplay && !hasFailed）。
 
 export type AccuracyChallengeMode = 'standard' | 'maximumAchievable'
 
@@ -72,12 +75,9 @@ export function shouldTriggerAccuracyChallengeFailure(currentAccuracy: number, m
 /**
  * `settings.mode` → 从成绩快照里该读哪个字段。
  *
- * ⚠️ **`maximumAccuracy` 目前不在 `src/modes/types.ts` 的 `ModeRulesetScoreState` 里**——本票不
- * 拥有该文件，这是需要 leader/25 号票扩接口的地方：四个 ruleset 的 `getScoreState()` 内部都已经
- * 持有 `scoreProcessor.maximumAccuracy`（`src/scoring/scoreProcessor.ts` 第 50 行的字段），只是
- * 没有透传到 `ModeRulesetScoreState` 上。在接口补上之前，`maximumAccuracy` 缺席时本函数退回
- * `accuracy`（不是"更宽松"就是"更严格"，取决于具体成绩曲线，纯粹是"没有更好的输入就不算"的
- * 退化，不代表这是正确行为）——见报告。
+ * `maximumAccuracy` 已由 `ModeRulesetScoreState` 透传（`src/modes/types.ts`，23b 号票补齐；四个 ruleset 的
+ * `getScoreState()` 都返回它）。本函数的参数类型仍把它标成可选，缺席时退回 `accuracy`，这只是类型层面的兜底，
+ * 正常路径不会走到。
  */
 export function pickAccuracyForMode(
   mode: AccuracyChallengeMode,

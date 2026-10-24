@@ -143,6 +143,8 @@ export interface ModeRulesetScoreState {
   /** 0..1。 */
   health: number
   hasFailed: boolean
+  /** 让 `hasFailed` 变成 true 的那次判定被处理时的谱面时刻（ms）；未失败为 `null`。回放的失败指示器以它为零点（27-2）。 */
+  failTimeMs: number | null
   rank: ScoreRank
   /** 已经产生判定结果的物件数（含自动 miss）。 */
   judgedCount: number
@@ -187,6 +189,12 @@ export interface LoadBeatmapOptions {
    *  WorkingBeatmap.cs:298,308-313`），taiko 的鼓卷时长与 swell 所需击打数、mania 的列数都读它；
    *  开了 HR/EZ 却不传，taiko 会按改后难度转谱（D111）。 */
   readonly rawDifficulty?: DifficultySection
+  /** 27-2：非 autoplay 回放的失败门（`src/replay/failGate.ts` 的 `replayFailVeto`）。挂在 `loadBeatmap` 里
+   *  模拟满分之后才装上的 `HealthProcessor` 上，所以模拟本身不过门。省略即普通判据（实况、autoplay）。 */
+  readonly failVeto?: (processedAtMs: number) => boolean
+  /** 27-2/AC：每次判定提交之后调用一次（两个 applyResult 都已跑完，同一次 advance 内、下一次提交之前），参数是该判定的规范时刻（judgementProcessedTimeMs：被动结果为 End+被动阈值，主动结果为钳位后的输入时刻）。
+   *  Accuracy Challenge 的谓词在 Gameplay.svelte 里对 `getScoreState()` 求值，命中则调 `triggerAccuracyFailure`。省略即不回调。 */
+  readonly onJudgementCommitted?: (processedTimeMs: number) => void
 }
 
 export interface ModeRuleset {
@@ -203,6 +211,8 @@ export interface ModeRuleset {
   applyInput(input: unknown): void
   /** 读取当前成绩状态快照。对应接缝的「读取成绩状态」。 */
   getScoreState(): ModeRulesetScoreState
+  /** 27-2/AC：Accuracy Challenge 命中时经 HealthProcessor 的闩锁失败（同一道回放门，`triggerFailure`）。 */
+  triggerAccuracyFailure(processedAtMs: number): void
   /** 这一局是否已经打完（最后一个可判定物件已经有结果，无论是命中还是自动 miss）。 */
   isComplete(): boolean
   /**

@@ -40,7 +40,8 @@ import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindow
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor } from '../../scoring/healthProcessor.ts'
-import { createJudgementResult, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
+import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
+import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
 import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
 import { ManiaScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { maniaHitWindowDifficultyMultiplierForMods, maniaHitWindowSpeedMultiplierForMods } from '../../mods/applyModsToBeatmap.ts'
@@ -137,6 +138,12 @@ export class ManiaRuleset implements ModeRuleset {
 
   private scoreProcessor = new ManiaScoreProcessor()
   private healthProcessor = new ManiaHealthProcessor(0, 0)
+  /** 27-2/AC：每次判定提交后调用（两个 applyResult 都跑完之后）；见 LoadBeatmapOptions.onJudgementCommitted。 */
+  private onJudgementCommitted: ((processedTimeMs: number) => void) | null = null
+  /** 27-2/AC：Accuracy Challenge 命中时经 HP 闩锁失败（同一道回放门）。 */
+  triggerAccuracyFailure(processedAtMs: number): void {
+    this.healthProcessor.triggerFailure(processedAtMs)
+  }
   /** 23b 号票：`setGameplayRate` 推入的当前速率，见 `OsuRuleset.ts` 同名字段注释。 */
   private externalGameplayRate = 1
   private adaptiveSpeedState: AdaptiveSpeedState | null = null
@@ -236,8 +243,10 @@ export class ManiaRuleset implements ModeRuleset {
     // 拟合搜索——目的不是拿掉血率，是拿副产的 `hpMultiplierNormal`，见 healthProcessor.ts 头注释
     // 与本模块类头引用的官方源码。
     this.healthProcessor = new ManiaHealthProcessor(this.firstObjectTimeMs, 0)
-    // NoFail 等价否决：真正的失败流程属于 21 号票，同 `OsuRuleset.ts` 的范围缩减理由。
     this.healthProcessor.applyBeatmap(descriptors, { hpSetting: beatmap.difficulty.hpDrainRate })
+    // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
+    if (options?.failVeto) this.healthProcessor.addFailVeto(options.failVeto)
+    this.onJudgementCommitted = options?.onJudgementCommitted ?? null
 
     // Adaptive Speed：tap/长条头/长条尾都参与（见 `adaptivePrecedingEndTimes` 字段注释）。
     const adaptiveApplicable: { hitObject: string; endTimeMs: number }[] = []
@@ -343,7 +352,22 @@ export class ManiaRuleset implements ModeRuleset {
     return descriptors
   }
 
+  /** 当前 advance() 帧内收集被动判定的批（根因 B，见 PassiveJudgementBatch）；非 advance 期间为 null，输入判定立即应用。 */
+  private passiveBatch: PassiveJudgementBatch | null = null
+
   advance(trackTimeMs: number): void {
+    // 帧内被动判定进批，帧末按规范时刻排序应用（根因 B）。mania 当前不调 updateDrain，故 drain 为 null（见 27-2 报告）。
+    const batch = new PassiveJudgementBatch()
+    this.passiveBatch = batch
+    try {
+      this.advanceNow(trackTimeMs)
+    } finally {
+      this.passiveBatch = null
+    }
+    batch.flush(null, trackTimeMs, trackTimeMs)
+  }
+
+  private advanceNow(trackTimeMs: number): void {
     // 26c 号票：见 `OsuRuleset.advance` 同一处注释——投递键先推到不早于这一帧。
     this.lastDeliveryKeyMs = this.lastDeliveryKeyMs === null ? trackTimeMs : Math.max(this.lastDeliveryKeyMs, trackTimeMs)
     if (this.adaptiveSpeedState) {
@@ -356,14 +380,14 @@ export class ManiaRuleset implements ModeRuleset {
       if (o.kind === 'tap') {
         if (o.judged) continue
         if (!canBeHitMania(trackTimeMs - o.time, this.windows)) {
-          this.judgeTap(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.time)
+          this.judgeTap(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.time, this.windows.meh)
         }
         continue
       }
 
       if (!o.headJudged) {
         if (!canBeHitMania(trackTimeMs - o.headTime, this.windows)) {
-          this.judgeHead(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.headTime)
+          this.judgeHead(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.headTime, this.windows.meh)
         }
         continue
       }
@@ -455,10 +479,10 @@ export class ManiaRuleset implements ModeRuleset {
 
   /** 长条尾到期仍未判定——`advance()` 的被动路径，等价官方 `!userTriggered` 分支。 */
   private finishTailForcefully(hold: ManiaHoldState, rawOffset: number): void {
-    this.judgeTailAndBody(hold, defaultMinResultFor(HitResult.Perfect), rawOffset)
+    this.judgeTailAndBody(hold, defaultMinResultFor(HitResult.Perfect), rawOffset, this.tailWindows.meh * RELEASE_WINDOW_LENIENCE)
   }
 
-  private judgeTailAndBody(hold: ManiaHoldState, result: HitResult, rawOffset: number): void {
+  private judgeTailAndBody(hold: ManiaHoldState, result: HitResult, rawOffset: number, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(hold.tailTime + rawOffset)
     this.judgementStack.checkMonotonic(judgedAtMs)
@@ -481,6 +505,11 @@ export class ManiaRuleset implements ModeRuleset {
         maxResult: HitResult.Perfect,
         timeOffsetMs: rawOffset,
         endTimeMs: hold.tailTime,
+        // 官方 TailNote.cs:23：`base.MaximumJudgementOffset * RELEASE_WINDOW_LENIENCE`（RELEASE_WINDOW_LENIENCE 见 TailNote.cs:14-26）。
+        // 本地尾判定窗与头同 OD（tailWindows），取其 miss 窗乘同一倍率。
+        maxJudgementOffsetMs: this.tailWindows.miss * RELEASE_WINDOW_LENIENCE,
+        // 被动阈值（仅被动到期时传入）：DrawableHoldNoteTail.cs:58-60 收到 timeOffset / RELEASE_WINDOW_LENIENCE，即 1.5 倍尾 meh（TailNote.cs:23）。
+        passiveThresholdMs,
         gameplayRate: this.getGameplayRate(),
         hasHitWindows: true,
         maniaIsHeadOrTail: true,
@@ -504,7 +533,7 @@ export class ManiaRuleset implements ModeRuleset {
     if (!hold.bodyJudged) {
       if (capped === HitResult.Miss) {
         // 与尾判定同一个真实时刻——body break 是尾判定的直接后果，不是独立发生的事件。
-        this.applyBodyComboBreak(hold, hold.tailTime + rawOffset)
+        this.applyBodyComboBreak(hold, hold.tailTime + rawOffset, passiveThresholdMs)
       } else {
         // 官方 IgnoreHit：数值上纯 no-op，见类头注释，不生成 JudgementResult。
         hold.bodyJudged = true
@@ -530,7 +559,7 @@ export class ManiaRuleset implements ModeRuleset {
    * timeOffsetMs`）精确等于 `atTimeMs`，与 `judgementStack.ts` 头注释"`RawTime`=ApplyResult 真正
    * 被调用时的谱面时间"这条不变量对齐。
    */
-  private applyBodyComboBreak(hold: ManiaHoldState, atTimeMs: number): void {
+  private applyBodyComboBreak(hold: ManiaHoldState, atTimeMs: number, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(atTimeMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
@@ -543,6 +572,10 @@ export class ManiaRuleset implements ModeRuleset {
         maxResult: HitResult.IgnoreHit,
         timeOffsetMs: atTimeMs - hold.tailTime,
         endTimeMs: hold.tailTime,
+        // 官方 HoldNoteBody.cs:20：HitWindows.Empty，上限 0。
+        maxJudgementOffsetMs: 0,
+        // 与尾判定同一时刻（DrawableHoldNote.cs:278-291，Body.TriggerResult(Tail.IsHit) 与尾判定同步）：传入尾的被动阈值；上限 0 不钳它（见 judgementProcessedTimeMs）。
+        passiveThresholdMs,
         gameplayRate: this.getGameplayRate(),
         hasHitWindows: false,
       }),
@@ -572,7 +605,7 @@ export class ManiaRuleset implements ModeRuleset {
     }
   }
 
-  private judgeTap(tap: ManiaTapState, result: HitResult, offset: number): void {
+  private judgeTap(tap: ManiaTapState, result: HitResult, offset: number, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(tap.time + offset)
     this.judgementStack.checkMonotonic(judgedAtMs)
@@ -586,6 +619,10 @@ export class ManiaRuleset implements ModeRuleset {
         maxResult: HitResult.Perfect,
         timeOffsetMs: offset,
         endTimeMs: tap.time,
+        // 官方 ManiaHitObject.cs:24 → ManiaHitWindows 的 miss 窗（ManiaHitWindows.cs:17）；本地 this.windows.miss 同源。
+        maxJudgementOffsetMs: this.windows.miss,
+        // 被动阈值（仅 advance 到期时传入）：DrawableNote.cs:85-91 的 !CanBeHit；ManiaHitWindows.cs:105-112 允许 Meh，即 meh 窗。
+        passiveThresholdMs,
         gameplayRate: this.getGameplayRate(),
         hasHitWindows: true,
       }),
@@ -602,7 +639,7 @@ export class ManiaRuleset implements ModeRuleset {
     this.maybeAdvanceCursor(tap.column)
   }
 
-  private judgeHead(hold: ManiaHoldState, result: HitResult, offset: number): void {
+  private judgeHead(hold: ManiaHoldState, result: HitResult, offset: number, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(hold.headTime + offset)
     this.judgementStack.checkMonotonic(judgedAtMs)
@@ -616,6 +653,10 @@ export class ManiaRuleset implements ModeRuleset {
         maxResult: HitResult.Perfect,
         timeOffsetMs: offset,
         endTimeMs: hold.headTime,
+        // 官方 ManiaHitObject.cs:24 → ManiaHitWindows 的 miss 窗（ManiaHitWindows.cs:17）；长条头与单键同源，本地 this.windows.miss。
+        maxJudgementOffsetMs: this.windows.miss,
+        // 被动阈值（仅 advance 到期时传入）：长条头同 DrawableNote（DrawableNote.cs:85-91），即 meh 窗。
+        passiveThresholdMs,
         gameplayRate: this.getGameplayRate(),
         hasHitWindows: true,
         maniaIsHeadOrTail: true,
@@ -657,10 +698,20 @@ export class ManiaRuleset implements ModeRuleset {
    *  按键反馈之上（同一次命中官方确实会响两次,不是本 port 的缺陷）。`isHit(jr.type)` gate 与
    *  osu!/catch 同一条件——miss 恒不发声。 */
   private applyAndTrack(jr: JudgementResult, adaptiveKey: string | undefined, judgedAtMs: number, undo: () => void, samples: readonly HitSample[], column: number): void {
+    // 被动判定在 advance 帧内进批，帧末按规范时刻统一应用（根因 B）；输入判定立即应用。
+    if (this.passiveBatch !== null && jr.passiveThresholdMs !== undefined) {
+      this.passiveBatch.add(judgementProcessedTimeMs(jr), () => this.applyAndTrackNow(jr, adaptiveKey, judgedAtMs, undo, samples, column))
+      return
+    }
+    this.applyAndTrackNow(jr, adaptiveKey, judgedAtMs, undo, samples, column)
+  }
+
+  private applyAndTrackNow(jr: JudgementResult, adaptiveKey: string | undefined, judgedAtMs: number, undo: () => void, samples: readonly HitSample[], column: number): void {
     // 固定顺序，对照官方 Player.cs 与 `OsuRuleset.ts` 同一条注释：HealthProcessor 先跑。
     this.healthProcessor.applyResult(jr)
     this.scoreProcessor.applyResult(jr)
     this.judgementStack.push({ judgedAtMs, result: jr, undo })
+    this.onJudgementCommitted?.(judgementProcessedTimeMs(jr))
     // 28b-fix 号：`SamplePlaybackPosition`（`DrawableManiaHitObject.cs:29-36`）=
     // `HitObject.Column / playfield.TotalColumns`——不是 `triggerColumnFeedback` 那条
     // `(effectiveTotalColumns-1)` 公式（那条公式本身也已经改成不声像,见该方法注释）。
@@ -766,6 +817,7 @@ export class ManiaRuleset implements ModeRuleset {
       highestCombo: this.scoreProcessor.highestCombo,
       health: this.healthProcessor.health,
       hasFailed: this.healthProcessor.hasFailed,
+      failTimeMs: this.healthProcessor.failTimeMs,
       rank: this.scoreProcessor.getRank(),
       judgedCount: this.judgedCount,
       totalCount: this.totalCount,
