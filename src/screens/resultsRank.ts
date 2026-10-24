@@ -20,6 +20,13 @@
 
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 
+/**
+ * 评级字母的字距，字号比例（46e，DEBTS D271）：官方 `osu.Game/Screens/Ranking/Expanded/Accuracy/RankText.cs` 的
+ * `Spacing = new Vector2(-15, 0)`（`:49`）配字号 76（`:51`），换算成 −15/76 em。
+ * 注意：本仓格宽取的是 `0` 的前进宽（`FixedWidthText.svelte` 头注释），不是官方的 `m`，压字的观感要在第二阶段的 SS 截图里看。
+ */
+export const RANK_LETTER_SPACING_EM = -15 / 76
+
 export interface RankDisplay {
   /** 展示文本。 */
   readonly text: string
