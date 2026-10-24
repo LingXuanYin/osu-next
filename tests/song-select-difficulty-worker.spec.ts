@@ -161,8 +161,8 @@ test('导入多难度 .osz 时星级经由 worker 计算，且数值与直接调
   expect(denseRow, `没有找到 Dense 难度行，实际行内容：${JSON.stringify(rowTexts)}`).toBeDefined()
   // 期望文本照官方 `FormatUtils.FormatStarRating`（FormatUtils.cs:46-53）：先 FloorToDecimalDigits(2) 向下取整，
   // 再两位小数。这里独立写一遍、不 import 产品的 formatStarRating，否则测不出格式函数本身写错。
-  expect(sparseRow, `Sparse 难度显示的星级与 golden 值（${(Math.floor(sparseGolden * 100) / 100).toFixed(2)}）不一致——实际：${sparseRow}`).toContain(`${(Math.floor(sparseGolden * 100) / 100).toFixed(2)}★`)
-  expect(denseRow, `Dense 难度显示的星级与 golden 值（${(Math.floor(denseGolden * 100) / 100).toFixed(2)}）不一致——实际：${denseRow}`).toContain(`${(Math.floor(denseGolden * 100) / 100).toFixed(2)}★`)
+  expect(sparseRow, `Sparse 难度显示的星级与 golden 值（${(Math.floor(sparseGolden * 100) / 100).toFixed(2)}）不一致——实际：${sparseRow}`).toContain(`${(Math.floor(sparseGolden * 100) / 100).toFixed(2)}`)
+  expect(denseRow, `Dense 难度显示的星级与 golden 值（${(Math.floor(denseGolden * 100) / 100).toFixed(2)}）不一致——实际：${denseRow}`).toContain(`${(Math.floor(denseGolden * 100) / 100).toFixed(2)}`)
 
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })

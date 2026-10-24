@@ -17,6 +17,7 @@
   // 本组件（模块级变量随整页刷新自然重置，天然实现"刷新会再放、同会话内不重复"）。
   import { onMount, onDestroy } from 'svelte'
   import { introFrameAt, INTRO_TOTAL_MS, type IntroFrame } from './introTimeline.ts'
+  import RulesetIcon from '../RulesetIcon.svelte'
 
   interface Props {
     onComplete: () => void
@@ -72,13 +73,13 @@
   {/if}
 
   {#if frame.rulesetsVisible}
-    <!-- 官方 RulesetFlow：四模式图标横排飞向镜头（Scale 从 0.8 涨到 4）。图标自绘（简单几何符号，
-         不使用官方 OsuIcon 字体字形）。 -->
+    <!-- 官方 RulesetFlow：四模式图标横排飞向镜头（Scale 从 0.8 涨到 4）。图标与难度面板共用同一套自绘形状（RulesetIcon.svelte），
+         不使用官方 OsuIcon 字体字形。 -->
     <div class="intro-rulesets" data-testid="intro-rulesets" style:--intro-ruleset-scale={frame.rulesetsScale}>
-      <span class="intro-ruleset-icon" aria-hidden="true">●</span>
-      <span class="intro-ruleset-icon" aria-hidden="true">◆</span>
-      <span class="intro-ruleset-icon" aria-hidden="true">▲</span>
-      <span class="intro-ruleset-icon" aria-hidden="true">▮</span>
+      <span class="intro-ruleset-icon" aria-hidden="true"><RulesetIcon mode="osu" /></span>
+      <span class="intro-ruleset-icon" aria-hidden="true"><RulesetIcon mode="taiko" /></span>
+      <span class="intro-ruleset-icon" aria-hidden="true"><RulesetIcon mode="catch" /></span>
+      <span class="intro-ruleset-icon" aria-hidden="true"><RulesetIcon mode="mania" /></span>
     </div>
   {/if}
 
@@ -157,6 +158,13 @@
     color: hsl(var(--accent-h) 75% 68%);
     transform: scale(var(--intro-ruleset-scale, 1));
     transition: transform 200ms linear;
+  }
+
+  /* 46f：RulesetIcon 撑满这个盒子。盒子取 0.8em，让四个形状的大小接近原来的字形；视觉上是否合适留给视觉循环。 */
+  .intro-ruleset-icon {
+    display: block;
+    width: 0.8em;
+    height: 0.8em;
   }
 
   .intro-lazer-logo {

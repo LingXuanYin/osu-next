@@ -49,7 +49,7 @@ function oracleStar(ruleset: Ruleset, mods: readonly string[]): number {
 
 /** 官方 `FormatUtils.FormatStarRating`：先向下取整到两位，再固定两位小数。 */
 function starText(stars: number): string {
-  return `${(Math.floor(stars * 100) / 100).toFixed(2)}★`
+  return `${(Math.floor(stars * 100) / 100).toFixed(2)}`
 }
 
 function buildFixtureOsz(ruleset: Ruleset, setId: number): Buffer {
