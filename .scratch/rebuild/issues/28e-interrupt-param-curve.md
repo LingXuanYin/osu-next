@@ -103,3 +103,11 @@
    - 验收里那一行已订正。
 
 **回归清单补一个**：开 MU 的 spec 有四个（leader grep `mod-chip-mu|'MU'`）：`24b-challenge-mods`、`24bc-muted-hitsound-orphan-up`、`24d-clock-interpolation`、`24f-metronome-start-gap`。实现方的清单漏了 `24f`。
+
+### 第一阶段补修（2026-10-24，leader 审）
+
+交付：[报告](../lane-reports-2026-10-01/28e-evidence/seg1b-report.md)。**接受。**
+- 假参数补上了打断 API（只记进调用序列，不抛）。拔线 1、3 红的都是序列断言，失败明细里没有 `TypeError`：拔线 1 红 10 条，拔线 3 红 4 条。
+- m4 副本建好了（共用函数去掉 `cancelScheduledValues`），单测层红 9 条。浏览器里的读数等第二阶段。
+- 检查链退出 0，单测 4021/4021。
+- **实现方顺带查出的工具问题**：`tools/local/mut-copy.mjs` 不拷仓库根的 `design/`，副本里跑全量单测时，`src/design/fontFaceSrc.test.mts` 报 `ENOENT`，4 条假红。46d 的守卫单测读 `design/_tokens.css` 之后才有这个问题。第二阶段由本票顺手修：拷贝清单加上 `design`，文件头说明同步。
