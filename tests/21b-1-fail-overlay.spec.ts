@@ -89,6 +89,18 @@ function blockColour(locator: Locator): Promise<string> {
   return locator.evaluate((el) => getComputedStyle(el, '::after').backgroundColor)
 }
 
+/** 令牌的计算值（`rgb(...)`）：借一个临时元素让浏览器把 `var()` 解成颜色再读，读完即删。断言里用它，不写死 rgb。 */
+function tokenColour(page: Page, token: string): Promise<string> {
+  return page.evaluate((name) => {
+    const probe = document.createElement('span')
+    probe.style.color = `var(${name})`
+    document.body.append(probe)
+    const rgb = getComputedStyle(probe).color
+    probe.remove()
+    return rgb
+  }, token)
+}
+
 /** 按一下鼠标后退侧键：CDP 发真实的按下与松开（Playwright 的 `mouse` 类型不接受 `back`）。`buttons: 8` 是第四个键。 */
 async function clickBackSideButton(page: Page): Promise<void> {
   const cdp = await page.context().newCDPSession(page)
@@ -129,8 +141,8 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('results')).toHaveCount(0)
     // 失败层露出时音效没有被停（只在重试、退出、卸载时停）。
     expect((await liveFailProbe(page)).soundStops).toBe(atFailing.soundStops)
-    // 失败层的按钮色：重试 `YellowDark`、退出 `#aa1b27`（照官方 `GameplayMenuOverlay.cs:148-150`）。
-    expect(await blockColour(page.getByTestId('fail-retry'))).toBe('rgb(238, 170, 0)')
+    // 失败层的按钮色：重试读令牌 `--dialog-button-retry`（偏离官方 `YellowDark`，理由见 app.css）；退出照官方 `#aa1b27`（GameplayMenuOverlay.cs:150）。
+    expect(await blockColour(page.getByTestId('fail-retry'))).toBe(await tokenColour(page, '--dialog-button-retry'))
     expect(await blockColour(page.getByTestId('fail-quit'))).toBe('rgb(170, 27, 39)')
 
     await page.getByTestId('fail-retry').click()
@@ -250,6 +262,19 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
   })
 
+  test('暂停层：程序发出的点击（dispatchEvent，detail 为 0）点「继续」，恢复游玩、只触发一次（重试次数不变，裁定 3）', async ({ page }) => {
+    await startFromSongSelect(page, failerOsz(), 'nf')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    const retriesBefore = await page.getByTestId('pause-retry-count').innerText()
+    await page.getByTestId('pause-resume').dispatchEvent('click')
+    await expect(page.getByTestId('pause-menu')).toHaveCount(0)
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await expect(page.getByTestId('pause-retry-count')).toHaveText(retriesBefore)
+  })
+
   test('暂停层：Enter 触发「重试」，只触发一次（重试次数为 1，不是 2）', async ({ page }) => {
     await startFromSongSelect(page, failerOsz(), 'nf')
     await page.keyboard.press('Escape')
@@ -299,13 +324,13 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('pause-retry-count')).toHaveText('1')
   })
 
-  test('暂停层：按钮外观照官方 DialogButton（行底 #222222，色块 #88b300 / #eeaa00 / #aa1b27）；鼠标悬停即选中（16f）', async ({ page }) => {
+  test('暂停层：按钮外观（行底 #222222；继续、重试的色块读令牌，退出照官方 #aa1b27）；鼠标悬停即选中（16f）', async ({ page }) => {
     await startFromSongSelect(page, failerOsz(), 'nf')
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     expect(await rowColour(page.getByTestId('pause-resume'))).toBe('rgb(34, 34, 34)')
-    expect(await blockColour(page.getByTestId('pause-resume'))).toBe('rgb(136, 179, 0)')
-    expect(await blockColour(page.getByTestId('pause-restart'))).toBe('rgb(238, 170, 0)')
+    expect(await blockColour(page.getByTestId('pause-resume'))).toBe(await tokenColour(page, '--dialog-button-continue'))
+    expect(await blockColour(page.getByTestId('pause-restart'))).toBe(await tokenColour(page, '--dialog-button-retry'))
     expect(await blockColour(page.getByTestId('pause-quit'))).toBe('rgb(170, 27, 39)')
     await page.getByTestId('pause-quit').hover()
     await expect(page.getByTestId('pause-quit')).toHaveAttribute('data-selected', 'true')

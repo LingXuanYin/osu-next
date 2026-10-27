@@ -45,8 +45,8 @@
     <h2>{title}</h2>
     <div class="buttons">
       {#each buttons as button, index (button.id)}
-        <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。Enter、Space 的原生点击由 `Gameplay.svelte` 的窗口级监听接管
-             （`menuSelectOutcome` 吞掉默认行为）；`detail === 0` 的点击是键盘或程序触发的，不作数，免得同一次按键触发两次。 -->
+        <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。`onclick` 任何点击都触发一次（读屏软件与程序发出的点击也算）。
+             键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。 -->
         <button
           bind:this={buttonEls[index]}
           type="button"
@@ -57,9 +57,7 @@
           onfocus={() => onSelect(index)}
           onmousedown={(event) => event.preventDefault()}
           onmousemove={() => onSelect(index)}
-          onclick={(event) => {
-            if (event.detail > 0) onActivate(button.id)
-          }}><span class="label">{button.label}</span></button
+          onclick={() => onActivate(button.id)}><span class="label">{button.label}</span></button
         >
       {/each}
     </div>
