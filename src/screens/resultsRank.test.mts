@@ -1,7 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ScoreRank } from '../scoring/rank.ts'
-import { computeRankDisplay } from './resultsRank.ts'
+import { RANK_LETTER_SPACING_EM, computeRankDisplay } from './resultsRank.ts'
+
+test('评级字距 = 官方 RankText 的 Spacing(-15) / 字号(76)，约 −0.2em（46e，D271）', () => {
+  assert.ok(Math.abs(RANK_LETTER_SPACING_EM - -15 / 76) < 1e-12)
+  assert.ok(RANK_LETTER_SPACING_EM < -0.19 && RANK_LETTER_SPACING_EM > -0.2)
+})
 
 test('失败恒显示 F，不看 rank/mods', () => {
   assert.deepEqual(computeRankDisplay(ScoreRank.X, true, true), { text: 'F', silver: false, cssVar: '--rank-f' })

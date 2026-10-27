@@ -32,5 +32,16 @@ export interface ResultsExtraState {
   readonly hitEvents?: readonly HitEvent[]
 }
 
+/**
+ * 结算页头部的谱面信息（46e，官方 `ExpandedPanelMiddleContent` 的标题、艺术家、谱师、难度名，`:289`、`:297`、`:170`）。
+ * 由 `App.svelte` 从 `beatmap.metadata` 取；标题与艺术家优先 Unicode 名，与选歌页同一规则。
+ */
+export interface ResultsBeatmapInfo {
+  readonly title: string
+  readonly artist: string
+  readonly creator: string
+  readonly version: string
+}
+
 /** `Results.svelte` 实际接受的 `state` prop 形状。 */
 export type ResultsScoreState = import('../modes/types.ts').ModeRulesetScoreState & Partial<ResultsExtraState>
