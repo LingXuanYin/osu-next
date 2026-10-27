@@ -71,6 +71,7 @@
   // `notifications.ts` 单例状态——不需要由父组件传入任何数据，`onMount` 自己订阅。
   import { onMount } from 'svelte'
   import { subscribe, dismiss, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, type NotificationItem } from './notifications.ts'
+  import Icon from './Icon.svelte'
 
   interface Props {
     /** **第四修复轮修复**：官方 `OsuGame.cs:183` `toolbarOffset = Toolbar.Position.Y +
@@ -215,6 +216,7 @@
           </div>
         {/if}
         {#if item.kind !== 'progress' || item.done}
+          <!-- 46f（D3）：关闭钮的图标按官方分状态：进行中的进度通知用 times，其余用 check。下面的 #if 只渲染「非进度」与「已完成的进度」，所以这里实际只会是 check；times 这一支要等 leader 定进行中的进度通知是否显示关闭钮（官方 ProgressNotification.cs:78 用 Times）。 -->
           <button
             type="button"
             class="dismiss"
@@ -223,7 +225,7 @@
               dismiss(item.id)
             }}
             data-testid="notification-dismiss"
-            aria-label="关闭通知">×</button>
+            aria-label="关闭通知"><span class="dismiss-icon"><Icon name={isOngoingProgress(item) ? 'times' : 'check'} /></span></button>
         {/if}
       </div>
     {/each}
@@ -350,5 +352,11 @@
 
   .dismiss:hover {
     color: var(--text-primary);
+  }
+
+  /* 46f（视觉循环第一轮）：对勾比 16px 的字号略大（1.2em），与 20px 的圆钮之间留出呼吸。 */
+  .dismiss-icon {
+    display: inline-block;
+    font-size: 1.2em;
   }
 </style>
