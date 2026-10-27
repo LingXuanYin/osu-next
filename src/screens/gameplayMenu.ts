@@ -52,6 +52,14 @@ export function nextMenuSelection(current: number | null, count: number, directi
   return current === 0 ? count - 1 : current - 1
 }
 
+/** 确认键在露出中的菜单里的结果（裁定 g：Space、Enter 不能让同一个按钮触发两次）。
+ *  有选中：触发选中项，并吞掉这次按下——焦点在按钮上时，不吞就会再由浏览器发一次原生点击（Enter 的 keydown 默认动作、Space 的 keyup 点击）。
+ *  自动重复（按住不放）：吞掉，但不触发。没有选中：什么都不做，也不吞（原生行为照旧）。 */
+export function menuSelectOutcome(selection: number | null, repeat: boolean): { readonly activate: number | null; readonly preventDefault: boolean } {
+  if (selection === null) return { activate: null, preventDefault: false }
+  return { activate: repeat ? null : selection, preventDefault: true }
+}
+
 /** 返回键落在哪个按钮上（索引）：暂停层是第一个（继续），失败层是最后一个（退出）。 */
 export function backButtonIndex(kind: GameplayMenuKind, count: number): number {
   return kind === 'pause' ? 0 : count - 1
@@ -67,7 +75,8 @@ export interface MenuBindings {
   readonly back: readonly Slot[]
 }
 
-/** 一次按下对应的菜单命令；没有命中任何槽时为 null。`pressedKeys` 是按下时的全部键（修饰键精确相等要用）。 */
+/** 一次按下对应的菜单命令；没有命中任何槽时为 null。`pressedKeys` 是按下时的全部键（修饰键精确相等要用）。
+ *  侧键（缺省 back 槽里的 `mouseback`）与键盘走同一套匹配（裁定 f）：`Gameplay.svelte` 的 `onGlobalPointerdown` 直接调它。 */
 export function menuCommandFor(key: PhysicalKey, pressedKeys: ReadonlySet<PhysicalKey>, bindings: MenuBindings): MenuCommand | null {
   const hit = (slots: readonly Slot[]): boolean => slots.some((slot) => slotMatchesExactModifiers(slot, pressedKeys, key))
   if (hit(bindings.selectPrevious)) return 'previous'

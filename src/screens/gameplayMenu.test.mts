@@ -6,6 +6,7 @@ import {
   backButtonIndex,
   menuButtonsFor,
   menuCommandFor,
+  menuSelectOutcome,
   nextMenuSelection,
   retryCountAfterRestart,
   songProgressPercent,
@@ -127,4 +128,29 @@ test('歌曲进度：(时钟 − 第一个物件开始) / (最后一个物件结
 test('歌曲进度：区间长为 0（没有物件或只有一个瞬间的物件）时为 0，不除零（官方 playableLength == 0 → 0）', () => {
   assert.equal(songProgressPercent(0, { startMs: 0, endMs: 0 }), 0)
   assert.equal(songProgressPercent(5000, { startMs: 1000, endMs: 1000 }), 0)
+})
+
+test('确认键（裁定 g）：有选中时触发选中项一次，并吞掉这次按下，免得焦点按钮再收一次原生点击', () => {
+  assert.deepEqual(menuSelectOutcome(1, false), { activate: 1, preventDefault: true })
+})
+
+test('确认键（裁定 g）：自动重复的按下（按住不放）吞掉但不触发，按住的 Enter 不会连续确认', () => {
+  assert.deepEqual(menuSelectOutcome(1, true), { activate: null, preventDefault: true })
+})
+
+test('确认键（裁定 g）：没有选中时什么都不做，也不吞（原生行为照旧）', () => {
+  assert.deepEqual(menuSelectOutcome(null, false), { activate: null, preventDefault: false })
+})
+
+test('侧键（裁定 f）：缺省 back 槽里有 mouseback，侧键后退命中返回键；侧键前进不是菜单键', () => {
+  const bindings = bindingsFrom()
+  assert.equal(menuCommandFor('mouseback', new Set(['mouseback']), bindings), 'back')
+  assert.equal(menuCommandFor('mouseforward', new Set(['mouseforward']), bindings), null)
+})
+
+test('侧键（裁定 f）：改了 back 的第一个槽（Escape → F9）之后，第二个槽（缺省 mouseback）仍生效：按槽位逐个覆盖（keybinds.ts 的 reconcileSlots）', () => {
+  const bindings = bindingsFrom({ [globalOverrideKey('general', 'back')]: [chord('f9')] })
+  assert.equal(menuCommandFor('f9', new Set(['f9']), bindings), 'back')
+  assert.equal(menuCommandFor('escape', new Set(['escape']), bindings), null)
+  assert.equal(menuCommandFor('mouseback', new Set(['mouseback']), bindings), 'back')
 })
