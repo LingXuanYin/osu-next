@@ -10,7 +10,7 @@
 // mods 用 EZ：它不改谱面几何（不镜像、不变速），24e 的时间线与坐标在 EZ 下仍然成立。
 //
 // 断言对应票面验收：
-//   第 1 条（两种视口）：成绩卡读得到谱面标题、难度名、星级、mods；回放、重试、返回三个按钮在视口内；「判定次数」x / y 在成绩卡上，本局全中时 x = y（裁定 11：页脚已删）。
+//   第 1 条（两种视口）：成绩卡读得到谱面标题、难度名、星级、mods；回放、重试、返回三个按钮在视口内；「判定次数」x / y 在成绩卡上，本局全中时 x = y（裁定 11：页脚已删）；歌名框的中心点命中歌名自己，框在工具栏下沿与底栏上沿之间（第 6 轮）。
 //   第 2 条：回放按钮进入的是本局刚录下的回放；重试开的是同一张谱面、同一组 mods，并更新这张谱面的最近游玩时间（裁定 3）；重看后的结算页回放钮仍可用，再点是同一份回放（裁定 8）；重看局的重试再看同一份回放、不更新最近游玩时间（裁定 10）。
 //   第 3 条的拔线由第二阶段用 `node tools/local/mut-copy.mjs` 的副本跑（不在本文件里）：
 //     · 判定明细去掉滑条尾一项 → 「全中的局，各显示行之和应等于 x」红；
@@ -20,10 +20,13 @@
 //     · 重试时不调标记函数（裁定的新拔线）→ 「重试之后最近游玩时间应当有更新」红；
 //     · 判定次数 x 改回显示行之和（不加隐藏的 tick miss）→ tick miss 通过局的「各显示行之和 + 隐藏的 tick miss = x」红；
 //     · 重看局的回放钮改回 `recordedReplay !== undefined` → 「重看后回放钮可用」红。
-//     · 重看局的重试改成写最近游玩时间（调 `markPlayed`）→ 「重看局的重试不应当更新最近游玩时间」红。
+//     · 重看局的重试写最近游玩时间（副本里把直播局的 md5 带进重看局，重试时再调 `markPlayed`）→ 「重看局的重试不应当更新最近游玩时间」红（第二阶段实测）。
+//       产品里重看局没有 md5（`handleWatch` 不带），所以产品不写。第二阶段先跑过一版空变异（只加 `markPlayed`，md5 是 undefined，断言绿，读数留在报告里）。
 // 第 4 条（回归）：`results-screen`、`local-scores`、`22h4-silver-rank` 与结算相关的其余 spec，由第二阶段跑全（清单见交付报告）。
 
 import { test, expect, type Page } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -185,7 +188,7 @@ async function countScoreRecords(page: Page): Promise<number> {
  * 打一局滑条。三种打法（都是真实按键，不 seek）：
  *   · `hold`：Z 在头前 60ms 按下打头，一路按住越过 tick（4000ms）与尾（6000ms），6300ms 松开。头键不松开，tick 与尾判命中。
  *   · `tickMiss`：24e 的时间线。X 在头外早按（1500ms），Z 在头前 60ms 打头，Z 在 2800ms 单独松开、X 一路按住到 6300ms。
- *     24e 的修复检测器：头键松开后另一键从未松开过 ⇒ tick miss。头判 Great、尾判命中，所以这是一局通过、tick 没中的局。
+ *     实测（2026-10-27 第一次实跑）：tick 与尾都判 miss（24e 的 tick miss 时间线，尾同样没中），头判 Great，所以这是一局通过。
  *   · `none`：什么都不按，三个判定全部 miss。第二局故意打得不一样，让「回放的分数 = 本局分数」能分辨出「回放进了别的回放」。
  */
 type SliderScript = 'hold' | 'tickMiss' | 'none'
@@ -239,7 +242,7 @@ for (const viewport of VIEWPORTS) {
   test.describe(`视口 ${viewport.width}×${viewport.height}`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } })
 
-    test('成绩卡读得到谱面标题、难度名、星级、mods；底栏三个按钮在视口内；判定次数 x = y，三判定全中时各显示行之和等于 x，滑条尾与 tick 以「x / 满数」出现', async ({ page }) => {
+    test('成绩卡读得到谱面标题、难度名、星级、mods；底栏三个按钮在视口内；判定次数 x = y，三判定全中时各显示行之和等于 x，滑条尾与 tick 以「x / 满数」出现', async ({ page }, testInfo) => {
       test.setTimeout(150_000)
       const errors = collectPageErrors(page)
       await installTrackTimeCapture(page)
@@ -255,6 +258,35 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByTestId('results-stars')).toContainText(/★\s*\d+\.\d{2}/)
       await expect(page.getByTestId('results-mods')).toHaveText('EZ')
       for (const testid of IN_VIEWPORT_TESTIDS) await expectInViewport(page, testid, viewport)
+
+      // 歌名不被顶栏压住（46e 第 6 轮）：歌名框的中心点，最上层的元素必须是歌名自己，不是工具栏；框的上沿在工具栏下沿之下，
+      // 下沿在底栏上沿之上——顶部截图的那一刻，底栏也不能盖住它。等入场动画（`.enter`，600 ms）走完再量。
+      await page.waitForTimeout(800)
+      const titleGeometry = await page.evaluate(() => {
+        const title = document.querySelector<HTMLElement>('[data-testid="results-title"]')
+        const toolbar = document.querySelector<HTMLElement>('[data-testid="toolbar"]')
+        const bar = document.querySelector<HTMLElement>('[data-testid="results-bottom-bar"]')
+        if (!title || !toolbar || !bar) return null
+        const t = title.getBoundingClientRect()
+        const tb = toolbar.getBoundingClientRect()
+        const bb = bar.getBoundingClientRect()
+        const hit = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2)
+        const hitTid = hit ? hit.getAttribute('data-testid') : null
+        return {
+          hitIsTitle: hit !== null && title.contains(hit),
+          hitDescribe: hit ? `${hit.tagName.toLowerCase()}${hitTid ? `[${hitTid}]` : ''}` : null,
+          titleTop: t.top,
+          titleBottom: t.bottom,
+          toolbarBottom: tb.bottom,
+          barTop: bb.top,
+        }
+      })
+      expect(titleGeometry, '结算页应有歌名框、工具栏与底栏').not.toBeNull()
+      const tg = titleGeometry!
+      testInfo.annotations.push({ type: 'title-geometry', description: JSON.stringify({ viewport: `${viewport.width}x${viewport.height}`, ...tg }) })
+      expect(tg.hitIsTitle, `歌名框中心点被别的元素盖住：最上层是 ${tg.hitDescribe}`).toBe(true)
+      expect(tg.titleTop, `歌名框上沿（${tg.titleTop}）应在工具栏下沿（${tg.toolbarBottom}）之下`).toBeGreaterThanOrEqual(tg.toolbarBottom)
+      expect(tg.titleBottom, `歌名框下沿（${tg.titleBottom}）应在底栏上沿（${tg.barTop}）之上`).toBeLessThanOrEqual(tg.barTop)
 
       // 通过的局（成绩卡不是 F；`resultsRank.ts` 的 computeRankDisplay：hasFailed 时才显示 F）。
       await expect(page.getByTestId('results-rank')).not.toHaveText('F')
@@ -313,6 +345,7 @@ test('底栏「重试」开同一张谱面、同一组 mods，并更新最近游
   expect(await readLastPlayedMs(page, md5), '重试之后这张谱面的最近游玩时间应当有更新').toBeGreaterThan(firstPlayedMs!)
 
   // 回放：进入本局（第二局）刚录下的回放。重放结束后回到结算页，分数必须与第二局一致。
+  await resetTrackTimeCapture(page) // 重看也是一局开始：先重置主音轨捕获（跨局边界不重置，装配时会报「捕获仍认定上一局的 buffer」）
   await page.getByTestId('results-replay').click()
   await expect(page.getByTestId('results')).toHaveCount(0)
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
@@ -321,7 +354,186 @@ test('底栏「重试」开同一张谱面、同一组 mods，并更新最近游
   expect(errors).toEqual([])
 })
 
-test('tick miss 的通过局：判定次数 x = y（tick miss 也算已判）；各显示行之和 + 隐藏的 tick miss = x；tick 行以「0 / 1」出现', async ({ page }) => {
+// 视觉取证用的失败谱面：HP 10，每个 Miss 扣血，不按键就约 5 个圆之后失败，结算页显示 F（与 46a 的 failerOsz 同一原理）。
+function buildFailOsz(setId: number): Buffer {
+  const circles: string[] = []
+  for (let i = 0; i < 12; i++) circles.push(`${100 + (i % 4) * 100},${150 + (i % 3) * 100},${1000 + i * 500},1,0,0:0:0:0:`)
+  const osu = `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 0
+StackLeniency: 0.7
+
+[TimingPoints]
+0,2000,4,2,0,100,1,0
+
+[Metadata]
+Title:46e fail
+TitleUnicode:46e fail
+Artist:46e-artist
+ArtistUnicode:46e-artist
+Creator:46e-mapper
+Version:46e fail
+Tags:
+BeatmapID:0
+BeatmapSetID:${setId}
+
+[Difficulty]
+HPDrainRate:10
+CircleSize:4
+OverallDifficulty:0
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[HitObjects]
+${circles.join('\n')}
+`
+  const wavDataUri = synthSoundDataUri({ durationMs: 10000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
+  const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
+  return Buffer.from(zipSync({ '46e-fail.osu': new TextEncoder().encode(osu), 'audio.wav': wavBytes }))
+}
+
+/** 视觉取证的几何探针（只读 DOM，不改页面）：标题、顶栏、底栏、滚动区的矩形；标题中心与顶边上面是哪个元素；滚动区底边上面是谁。写进 `<名字>.probe.json`。 */
+const writeGeometryProbe = async (page: Page, dir: string, name: string): Promise<void> => {
+  const probe = await page.evaluate(() => {
+    const rect = (el: Element | null) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }
+    }
+    const nameOf = (el: Element | null): string | null => {
+      if (!el) return null
+      const tid = el.getAttribute('data-testid')
+      return tid ? `${el.tagName.toLowerCase()}[${tid}]` : el.tagName.toLowerCase()
+    }
+    const inside = (hit: Element | null, sel: string): boolean | null => (hit ? hit.closest(sel) !== null : null)
+    const q = (sel: string): Element | null => document.querySelector(sel)
+    const title = q('[data-testid="results-title"]')
+    const scroll = q('[data-testid="results-scroll"]')
+    let centreHit: Element | null = null
+    let topHit: Element | null = null
+    if (title) {
+      const r = title.getBoundingClientRect()
+      centreHit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      topHit = document.elementFromPoint(r.left + r.width / 2, r.top + 0.5)
+    }
+    let edgeHit: Element | null = null
+    if (scroll) {
+      const r = scroll.getBoundingClientRect()
+      edgeHit = document.elementFromPoint(r.left + r.width / 2, r.bottom - 2)
+    }
+    const lastChild = scroll ? scroll.lastElementChild : null
+    return {
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      toolbar: rect(q('[data-testid="toolbar"]')),
+      title: rect(title),
+      titleCentreHit: nameOf(centreHit),
+      titleCentreInToolbar: inside(centreHit, '[data-testid="toolbar"]'),
+      titleTopHit: nameOf(topHit),
+      titleTopInToolbar: inside(topHit, '[data-testid="toolbar"]'),
+      card: rect(q('[data-testid="results-card"]')),
+      scroll: scroll
+        ? { ...rect(scroll), scrollTop: scroll.scrollTop, scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight }
+        : null,
+      scrollEdgeHit: nameOf(edgeHit),
+      scrollEdgeInBottomBar: inside(edgeHit, '[data-testid="results-bottom-bar"]'),
+      lastChild: nameOf(lastChild),
+      lastChildBottom: lastChild ? lastChild.getBoundingClientRect().bottom : null,
+      bottomBar: rect(q('[data-testid="results-bottom-bar"]')),
+      breakdownPanel: rect(q('[data-testid="results-breakdown"]')),
+      greatRow: rect(q('[data-testid="results-breakdown-row-great"]')),
+      missRow: rect(q('[data-testid="results-breakdown-row-miss"]')),
+      sliderEndRow: rect(q('[data-testid="results-breakdown-row-slider-tail-hit"]')),
+    }
+  })
+  writeFileSync(join(dir, `${name}.probe.json`), JSON.stringify(probe, null, 2))
+}
+
+// 视觉取证（只在设了 OW_46E_SHOTS 时跑）：一局失败，结算页评级为 F，两种视口各一张。
+test('视觉取证 F：失败的一局，结算页评级字母为 F（1280×720 与 1920×1080）', async ({ page }) => {
+  test.skip(!process.env.OW_46E_SHOTS, '视觉取证只在 OW_46E_SHOTS 设了时跑')
+  test.setTimeout(300_000)
+  const dir = process.env.OW_SHOT_DIR ?? '.tmp/46e-shots'
+  mkdirSync(dir, { recursive: true })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: '46e-fail.osz', mimeType: 'application/octet-stream', buffer: buildFailOsz(946002) })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+  await resetTrackTimeCapture(page)
+  await page.getByTestId('start-difficulty').first().click()
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByTestId('results-rank')).toHaveText('F')
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: join(dir, 'f-fail-1280-top.png'), animations: 'disabled' })
+  await writeGeometryProbe(page, dir, 'f-fail-1280-top')
+  await page.getByTestId('results-scroll').evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: join(dir, 'f-fail-1280-bottom.png'), animations: 'disabled' })
+  await writeGeometryProbe(page, dir, 'f-fail-1280-bottom')
+  await page.getByTestId('results-scroll').evaluate((el) => { el.scrollTop = 0 })
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: join(dir, 'f-fail-1920-top.png'), animations: 'disabled' })
+  await writeGeometryProbe(page, dir, 'f-fail-1920-top')
+  await page.getByTestId('results-scroll').evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: join(dir, 'f-fail-1920-bottom.png'), animations: 'disabled' })
+  await writeGeometryProbe(page, dir, 'f-fail-1920-bottom')
+})
+
+// 视觉取证（只在设了 OW_46E_SHOTS 时跑）：两种视口的结算页截图（全中 SS、底部）。
+test('视觉取证：1280×720 与 1920×1080 的结算页截图（全中 SS、底部）', async ({ page }) => {
+  test.skip(!process.env.OW_46E_SHOTS, '视觉取证只在 OW_46E_SHOTS 设了时跑')
+  test.setTimeout(600_000)
+  const dir = process.env.OW_SHOT_DIR ?? '.tmp/46e-shots'
+  mkdirSync(dir, { recursive: true })
+  const shot = async (name: string): Promise<void> => {
+    await page.waitForTimeout(800) // 入场动画与评级的节拍光晕稳定后再截
+    await page.screenshot({ path: join(dir, `${name}.png`), animations: 'disabled' })
+    await writeGeometryProbe(page, dir, name)
+  }
+  const scrollTo = async (where: 'top' | 'bottom'): Promise<void> => {
+    await page.getByTestId('results-scroll').evaluate((el, w) => {
+      el.scrollTop = w === 'top' ? 0 : el.scrollHeight
+    }, where)
+  }
+
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await installTrackTimeCapture(page)
+  await importAndPickEz(page)
+  await resetTrackTimeCapture(page)
+  await page.getByTestId('start-difficulty').first().click()
+  await playSliderRound(page, 'hold')
+  await shot('ss-1280-top')
+  await scrollTo('bottom')
+  await shot('ss-1280-bottom')
+  await scrollTo('top')
+
+  await resetTrackTimeCapture(page)
+  await page.getByTestId('results-retry').click()
+  await playSliderRound(page, 'none')
+  await shot('f-1280-top')
+
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await shot('f-1920-top')
+  await scrollTo('bottom')
+  await shot('f-1920-bottom')
+  await scrollTo('top')
+
+  await page.getByTestId('results-back').click()
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+  await resetTrackTimeCapture(page)
+  await page.getByTestId('start-difficulty').first().click()
+  await playSliderRound(page, 'hold')
+  await shot('ss-1920-top')
+  await scrollTo('bottom')
+  await shot('ss-1920-bottom')
+})
+
+test('tick miss 的通过局：判定次数 x = y（tick miss 与尾都算已判）；各显示行之和 + 隐藏的判定 = x；tick 行与尾行都以「0 / 1」出现', async ({ page }) => {
   test.setTimeout(150_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
@@ -330,16 +542,17 @@ test('tick miss 的通过局：判定次数 x = y（tick miss 也算已判）；
   await page.getByTestId('start-difficulty').first().click()
   await playSliderRound(page, 'tickMiss')
 
-  // 头 Great、尾命中、tick 没中：这一局仍然通过。
+  // 头 Great，tick 与尾都没中：这一局仍然通过。
   await expect(page.getByTestId('results-rank')).not.toHaveText('F')
   await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('0 / 1')
+  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('0 / 1')
 
   // 三个判定都已判（tick miss 也是已判的一次）：通过且全部判完，所以 x = y。
   const { judged, max } = await readJudged(page)
   expect(judged, '三个判定都已判、通过：x = y').toBe(max)
-  // 各显示行之和 + 被隐藏的 tick miss = x。本夹具只有这一个 tick miss，它不进任何显示行。
-  const hiddenTickMisses = 1
-  expect(await readDisplayRowSum(page) + hiddenTickMisses, '各显示行之和 + 隐藏的 tick miss = x').toBe(judged)
+  // 各显示行之和 + 隐藏的判定 = x。本夹具隐藏的判定有两个，都不进任何显示行：没中的 tick（LargeTickMiss），与没中的尾（不进明细的一类）。
+  const hiddenJudgements = 2
+  expect(await readDisplayRowSum(page) + hiddenJudgements, '各显示行之和 + 隐藏的判定 = x').toBe(judged)
 
   expect(errors).toEqual([])
 })
@@ -358,6 +571,7 @@ test('重看后的结算页：回放钮可用，再点一次是同一份回放�
   await expect.poll(async () => countScoreRecords(page)).toBe(1)
 
   // 第一次重看：进入本局刚录下的回放。
+  await resetTrackTimeCapture(page) // 重看也是一局开始：先重置主音轨捕获（跨局边界不重置，装配时会报「捕获仍认定上一局的 buffer」）
   await page.getByTestId('results-replay').click()
   await expect(page.getByTestId('results')).toHaveCount(0)
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
@@ -366,6 +580,7 @@ test('重看后的结算页：回放钮可用，再点一次是同一份回放�
   await expect(page.getByTestId('results-score')).toHaveText(liveScore!)
 
   // 再点一次：仍是同一份回放，分数不变。
+  await resetTrackTimeCapture(page) // 重看也是一局开始：先重置主音轨捕获（跨局边界不重置，装配时会报「捕获仍认定上一局的 buffer」）
   await page.getByTestId('results-replay').click()
   await expect(page.getByTestId('results')).toHaveCount(0)
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
@@ -379,6 +594,7 @@ test('重看后的结算页：回放钮可用，再点一次是同一份回放�
   const md5 = await readBeatmapMd5(page)
   const playedBeforeRetry = await readLastPlayedMs(page, md5)
   expect(typeof playedBeforeRetry, '真人局开始时应当写下最近游玩时间').toBe('number')
+  await resetTrackTimeCapture(page) // 重看局的重试也是一局开始：先重置主音轨捕获
   await page.getByTestId('results-retry').click()
   await expect(page.getByTestId('results')).toHaveCount(0)
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })

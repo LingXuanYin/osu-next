@@ -218,7 +218,7 @@
 
 <main data-testid="results" class="enter" bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">
-    <h1>结算</h1>
+    <h1 class="visually-hidden">结算</h1>
 
     <article class="card" data-testid="results-card">
       {#if beatmapInfo}
@@ -236,14 +236,15 @@
         </header>
       {/if}
 
-      <div
-        class="rank"
-        class:silver={rankDisplay.silver}
-        style:color={`var(${rankDisplay.cssVar})`}
-        style:letter-spacing={rankLetterSpacing}
-        data-testid="results-rank"
-      >
-        <FixedWidthText text={rankDisplay.text} />
+      <div class="rank-wrap" style:letter-spacing={rankLetterSpacing}>
+        <!-- 46e（DEBTS D282）：官方 `RankText.cs:44-52` 是 `GlowingSpriteText`，光晕是字的一份副本，画在字的下面（见 `.rank-glow` 的样式注释）。
+             这份副本 aria-hidden，且不在 `results-rank` 里，所以 `results-rank` 的 textContent 仍是评级本身。 -->
+        <div class="rank-glow" aria-hidden="true" data-testid="results-rank-glow" style:color={`var(${rankDisplay.cssVar})`}>
+          <FixedWidthText text={rankDisplay.text} />
+        </div>
+        <div class="rank" data-testid="results-rank">
+          <FixedWidthText text={rankDisplay.text} />
+        </div>
       </div>
 
       <dl class="stats">
@@ -263,8 +264,12 @@
         <section class="panel" data-testid="results-breakdown">
           <h2>判定明细</h2>
           <ul class="breakdown-list">
-            {#each breakdownRows as item (item.row.result)}
-              <li class="breakdown-row" data-testid={`results-breakdown-row-${item.slug}`}>
+            {#each breakdownRows as item, i (item.row.result)}
+              <li
+                class="breakdown-row"
+                class:breakdown-row-group-start={item.row.maxCount != null && i > 0 && breakdownRows[i - 1].row.maxCount == null}
+                data-testid={`results-breakdown-row-${item.slug}`}
+              >
                 <span class="breakdown-label" style:color={item.colour}>{item.label}</span>
                 <span class="breakdown-bar-track">
                   <span
@@ -395,17 +400,24 @@
    *  必要声明（同 `SongSelect.svelte` 的 D54 同一处根因、同一处修法）。 */
   main {
     --results-content-width: 360px;
+    box-sizing: border-box;
     width: 100%;
     height: 100vh;
+    /* 工具栏（固定，高 `--toolbar-height`）盖在视口顶上：内容从它下面起。写法同 `SongSelect.svelte` 的 `main`、`App.svelte` 的 `.settings-overlay`。
+     * `box-sizing: border-box` 让这份让位不把 `height: 100vh` 撑出视口。 */
+    padding-top: var(--toolbar-height, 2.5rem);
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
     text-align: center;
   }
 
+  /* 上下留白收紧（DEBTS D253 的视觉第 2 轮）：1280×720 下判定明细要在底栏之上，不用滚动；这是这一屏最要扫读的一块。
+   * 第 6 轮：`main` 为工具栏让出 40px。这里顶内边距 1.5rem → 0.75rem（歌名与工具栏之间留 12px），`.card-info`、`.rank-wrap`、`.stats` 的底外边距各收 8–12px，
+   * 合计 −40px，与让出的 40px 抵消：判定明细的位置与第 5 轮相同。 */
   .results-scroll {
     min-height: 0;
     overflow-y: auto;
-    padding: 3rem 30px 2rem;
+    padding: 0.75rem 30px 2rem;
   }
 
   .card {
@@ -434,14 +446,23 @@
     }
   }
 
-  /* 页面标题：`main` 的纵向间距来自 UA 默认的 `0.67em` 上下外边距（`main` 也刻意只给 `padding-top`），这里只改横轴。 */
-  h1 {
-    margin-inline: auto;
+  /* 页面标题「结算」视觉上不显示：官方结算页没有这个标题，它只是本仓自加的。读屏的页面结构（唯一的 `h1`）要留着它。
+   * 写法与 `SongSelect.svelte` 的 `.ss-visually-hidden` 逐条相同（同一约定两份写法保持一致）：移出文档流，不占版面。 */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14 / 难度名 16 / 谱师 12，这里取相对字号）。 */
   .card-info {
-    margin: 0 0 1rem;
+    margin: 0 0 0.5rem;
   }
 
   .info-title {
@@ -481,34 +502,43 @@
   }
 
   /* 46d 2b：评级字母逐字定宽（FixedWidthText，缺省参考字符 0；官方 `GlowingSpriteText.cs:28` 对它强制 fixedWidth）。
-   * 46e（DEBTS D271）：字距在 `style:letter-spacing` 上，取自 `resultsRank.ts` 的 `RANK_LETTER_SPACING_EM`（官方 `RankText.cs:49` 的
+   * 46e（DEBTS D271）：字距在 `.rank-wrap` 的 `style:letter-spacing` 上（两层都继承），取自 `resultsRank.ts` 的 `RANK_LETTER_SPACING_EM`（官方 `RankText.cs:49` 的
    * `Spacing (-15, 0)` ÷ 字号 76，见 `RankText.cs:51`）。字距随字母的前进宽走，所以对定宽格同样生效。 */
-  .rank {
-    margin: 1rem auto 2rem;
+  .rank-wrap {
+    position: relative;
+    margin: 0 auto 0.5rem;
     font-size: 4rem;
     font-weight: 800;
   }
 
-  /* 核实方证伪 #7a 修复：`--rank-glow` 是静态基线，`.silver` 把它抬到官方等价的 12px，非银色评级恒为 0——这一条**永远生效**，
-   * 不会被下面的节拍效果盖掉。节拍强度（`--beat-pulse`）只是在这个静态基线上**叠加**，谷底=只剩基线，不会归零。 */
+  /* 46e（DEBTS D282）：评级字母照官方 `RankText.cs:44-52`（`GlowingSpriteText`）：字是白的（`OsuSpriteText` 缺省白字，`Colour4.White`），
+   * 后面叠一层等级色的模糊光晕，加法混合（`GlowingSpriteText.cs:63-65`：`BlurSigma = blur_sigma`，`blur_sigma = 3f`（`:15`），`EffectBlending = Additive`）。
+   * 所有等级都这样，银色等级的光晕色是它自己的 `--rank-xh` / `--rank-sh`。光晕是 `.rank-glow`（同排版的副本，画在字的下面），`--rank-glow` 是它的模糊半径。
+   * 节拍效果（`--beat-pulse`）叠在这个基线上，谷底只剩基线，不会归零。 */
   .rank {
-    --rank-glow: 0px;
-    text-shadow: 0 0 var(--rank-glow) currentColor;
+    position: relative;
+    color: #fff;
   }
 
-  .rank.silver {
-    --rank-glow: 12px;
+  .rank-glow {
+    --rank-glow: 3px;
+    position: absolute;
+    inset: 0;
+    filter: blur(var(--rank-glow));
+    mix-blend-mode: plus-lighter;
+    pointer-events: none;
+    user-select: none;
   }
 
   /* beatSync 挂载（38 号票）：`beat-live`/`idle`/`kiai` 由 `attachBeatSync` 写入 `<main>`，模板里永远不会字面出现这几个类名——
    * `:global()` 告诉编译器这是故意的动态选择器（同 `Toolbar.svelte`/`SettingsScreen.svelte` 的注释）。
    * `prefers-reduced-motion: no-preference` 反选：默认只有静态的 `--rank-glow` 基线。 */
   @media (prefers-reduced-motion: no-preference) {
-    main:global(.beat-live) .rank {
-      text-shadow: 0 0 calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)) currentColor;
+    main:global(.beat-live) .rank-glow {
+      filter: blur(calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)));
     }
-    main:global(.idle) .rank {
-      text-shadow: 0 0 calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)) currentColor;
+    main:global(.idle) .rank-glow {
+      filter: blur(calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)));
     }
   }
 
@@ -518,7 +548,7 @@
     justify-content: center;
     column-gap: 1.5rem;
     row-gap: 0.5rem;
-    margin: 0 auto 2rem;
+    margin: 0 auto 0.5rem;
   }
 
   .stats dt {
@@ -532,6 +562,7 @@
     text-align: left;
     margin: 0;
     letter-spacing: -0.1em;
+    font-variant-numeric: tabular-nums;
   }
 
   .panel {
@@ -553,7 +584,7 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 0.4rem;
+    gap: 0.3rem;
   }
 
   .breakdown-row {
@@ -561,6 +592,11 @@
     grid-template-columns: 7rem minmax(0, 1fr) 4.5rem 3rem;
     align-items: center;
     gap: 0.6rem;
+  }
+
+  /* 基础判定与「x / 满数」两组（后者是官方 `GetStatisticsForDisplay` 里满数大于 0 才列出的滑条 tick、滑条尾等）：组内紧，组之间留出一段。 */
+  .breakdown-row-group-start {
+    margin-top: 0.6rem;
   }
 
   .breakdown-label {
@@ -586,11 +622,13 @@
   .breakdown-count {
     text-align: right;
     letter-spacing: -0.1em;
+    font-variant-numeric: tabular-nums;
   }
 
   .breakdown-percent {
     text-align: right;
     color: var(--text-secondary, #999);
+    font-variant-numeric: tabular-nums;
   }
 
   .histogram {
