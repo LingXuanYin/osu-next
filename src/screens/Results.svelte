@@ -38,6 +38,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   } from './resultsBreakdown.ts'
   import { computeHistogramBins, histogramGrowthAt, histogramPeak, histogramSegments, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
+  import { resultsNow } from './results/resultsClock.ts'
   import { accuracyCutoffsForMode } from '../scoring/scoreProcessor.ts'
   import {
     HEATMAP_GRID_SIZE,
@@ -135,7 +136,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     })),
   )
 
-  // 成绩面板数值与直方图的时钟：挂载时刻起算，每一帧在同一个回调里取 `performance.now()`。
+  // 成绩面板数值与直方图的时钟：挂载时刻起算，每一帧在同一个回调里取 `resultsNow()`（可注入，见 `results/resultsClock.ts`）。
+  // `data-elapsed` 写在根节点上，就是当前用的经过时间（减弱动效时为 "Infinity"），给测试在同一次 `page.evaluate` 里连同样式一起读。
   // 直方图的载入动画（46g 裁定 6）不看 `playTimeline`；数值的淡入（裁定 5）只在 `playTimeline` 时播。
   // 减弱动效时停在终态（读数为 `Infinity`）。这里用 store 而不是 `$state`：本组件的 prop 叫 `state`，`$state` 会被当成它的订阅。
   const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -146,10 +148,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       return
     }
     clock.set(0)
-    const startMs = performance.now()
+    const startMs = resultsNow()
     let frame = 0
     const tick = (): void => {
-      const elapsed = performance.now() - startMs
+      const elapsed = resultsNow() - startMs
       if (elapsed < TIMELINE_END) {
         clock.set(elapsed)
         frame = requestAnimationFrame(tick)
@@ -263,7 +265,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   })
 </script>
 
-<main data-testid="results" class="enter" bind:this={rootEl}>
+<main data-testid="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">结算</h1>
 
@@ -362,6 +364,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
                   {#each bar.segments as seg, j (j)}
                     <span
                       class="histogram-seg"
+                      data-result={seg.result}
+                      data-count={seg.count}
                       style:bottom={`${seg.offsetFraction * histogramGrowth * 100}%`}
                       style:height={`${seg.heightFraction * histogramGrowth * 100}%`}
                       style:background={`var(${seg.colourVar})`}

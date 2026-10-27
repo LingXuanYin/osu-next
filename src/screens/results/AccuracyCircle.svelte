@@ -18,6 +18,7 @@
     gradeRevealFraction,
     gradeSegments,
   } from '../resultsAccuracyTimeline.ts'
+  import { resultsNow } from './resultsClock.ts'
 
   interface Props {
     /** 本局评级（已经过银色升级；失败为 `ScoreRank.F`）。 */
@@ -52,7 +53,8 @@
   const GRADE_OUTER = (0.8 * SIZE - 2 * 2.5) / 2
   const GRADE_INNER = GRADE_OUTER * (1 - RANK_CIRCLE_RADIUS)
 
-  // 时间线的时钟：挂载时刻起算，每一帧在同一个回调里取 `performance.now()`，再算状态（按时刻读数的契约）。
+  // 时间线的时钟：挂载时刻起算，每一帧在同一个回调里取 `resultsNow()`（可注入，见 `resultsClock.ts`），再算状态（按时刻读数的契约）。
+  // `data-elapsed` 把当前用的经过时间写到 DOM 上，测试在同一次 `page.evaluate` 里连同样式一起读。终态（不播、减弱动效、或时间线已走完）写 `Infinity`，属性值即 "Infinity"。
   const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   let elapsed = $state(Number.POSITIVE_INFINITY)
 
@@ -62,10 +64,10 @@
       return
     }
     elapsed = 0
-    const startMs = performance.now()
+    const startMs = resultsNow()
     let frame = 0
     const tick = (): void => {
-      const nowMs = performance.now()
+      const nowMs = resultsNow()
       elapsed = nowMs - startMs
       if (elapsed < TIMELINE_END) frame = requestAnimationFrame(tick)
       else elapsed = Number.POSITIVE_INFINITY
@@ -135,6 +137,8 @@
   const gradePaths = $derived(
     segments.map((seg) => ({
       rank: seg.rank,
+      start: seg.start,
+      end: seg.end,
       d: ringPath(GRADE_OUTER, GRADE_INNER, seg.start, seg.start + gradeRevealFraction(seg, timeline.gradeProgress)),
       colourVar: badgeColourVar(seg.rank),
     })),
@@ -150,6 +154,7 @@
 <div
   class="accuracy-circle"
   data-testid="results-accuracy-circle"
+  data-elapsed={elapsed}
   data-fill={timeline.fill}
   data-grade-progress={timeline.gradeProgress}
   data-circle-scale={timeline.circleScale}
@@ -165,7 +170,7 @@
     <path class="ring-background" d={bgPath} data-testid="results-accuracy-background" />
     <path class="ring-accuracy" d={accPath} fill="url(#results-accuracy-gradient)" data-testid="results-accuracy-fill" />
     {#each gradePaths as seg (seg.rank)}
-      <path class="ring-grade" d={seg.d} style:fill={`var(${seg.colourVar})`} data-rank={seg.rank} />
+      <path class="ring-grade" d={seg.d} style:fill={`var(${seg.colourVar})`} data-rank={seg.rank} data-start={seg.start} data-end={seg.end} />
     {/each}
   </svg>
 

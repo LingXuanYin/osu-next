@@ -1,0 +1,720 @@
+// 46g 端到端：结算页的入场时间线、成绩面板的淡入、直方图与滚动条（票面 46g「验收」的端到端部分）。
+//
+// ⚠️ 修复轮 B 只写、不跑：本轮没有开浏览器，只过了 `tsc -p tsconfig.tests.json`。第二阶段由 leader 放行后这样跑（前台加 `--global-timeout`，取值低于 Bash 超时）：
+//   node tools/local/e2e.mjs 46g <端口> --gpu --trace off --global-timeout <毫秒> tests/46g-results-look.spec.ts
+//
+// 入口：导入合成谱面（真实的 `osz-file-input`）→ 选歌页点「开始」（`start-difficulty`）→ 游玩（`playCirclesPreciselyUntilTimedIn` 精确点击）→ 结算页。
+// 不直接改屏幕状态，也不 seek 结算页。
+//
+// 按时刻读数：`window.__owResultsClock` 是手动时钟（`installResultsClock`），结算页挂载时它是 0。`freezeResultsAt(page, t)` 把它推到
+// 挂载后 t 毫秒并等三帧；然后在**同一次 `page.evaluate`** 里读 `data-elapsed` 与各层的计算样式。先断言 `data-elapsed` 就是定格的那一刻，
+// 再拿每一层与纯函数的期望值比残差。终态（t ≥ TIMELINE_END，或减弱动效）两处的 `data-elapsed` 都是 "Infinity"。
+//
+// 期望值全部由 `src/screens/resultsAccuracyTimeline.ts`、`resultsHistogram.ts`、`scoreProcessor.ts`、`resultsRank.ts` 导出的纯函数算出，这里不重抄常数。
+// 只有徽章的几何（盒子半宽半高、环比圈多出的半径）是组件自己的，写在下面 `BADGE_*` 旁边并注明出处。
+//
+// 容差（事先定，不按读数反推）：
+//   · 不透明度与缩放：1/255，8 位 alpha 与合成的量化；
+//   · 位置：0.5 px，布局按 1/64 px 取整，再加半个设备像素的余量（视口 DPR = 1）；
+//   · 旋转：0.5°。字母的旋转半径约 40 px，0.5° 的弧长约 0.35 px，在半像素之内；
+//   · 颜色通道：2/255，`color-mix` 与 rgb 的取整。
+//
+// 四档评级怎么打出来（40 个圆，第 i 个在 2000 + 400·i ms，位置见 `circleAt`；判定只由按下时刻相对圆的时刻决定）：
+//   · X（SS）：40 个全中（偏差 0）。准确率 1，X。
+//   · S：38 个全中，另 2 个晚按 110 ms。110 落在 `odToHitWindows(0)` 的 great 与 ok 之间（test 里核过），判 Good。准确率 (300·38 + 100·2)/(300·40)，S，没有 miss。
+//   · A（普通）：37 个全中，3 个漏（不按）。准确率 0.925，A。
+//   · A 以下（B）：35 个全中，5 个漏。准确率 0.875，B。
+//   · 准确率够 S、只因 miss 拿到 A：39 个全中，1 个漏。准确率 0.975，有 miss 所以评级 A；`failedS` 那层 S 出现。
+//   · catch 一局：4 个果子，不接，全部 miss，D。只读分级圈的分界（对照 `CATCH_ACCURACY_CUTOFFS` 与 `BASE_ACCURACY_CUTOFFS`）。
+//
+// 没写的：「autoplay 进结算不播时间线，第一帧就是终态」。产品里没有开 autoplay 的入口（D211），`App.svelte` 的 `playTimeline: false` 没有端到端入口，
+// 见 D296（归 22g）。这里用 `prefers-reduced-motion: reduce` 的第一帧终态代替（裁定 5：不播或减弱动效时直接是终态）。
+//
+// 滚动条：`::-webkit-scrollbar*` 的计算样式。⚠️ 未在本机验证：第二阶段先确认 Chromium 对伪元素的 `getComputedStyle` 有返回值。
+// Playwright 的 headless 带 `--hide-scrollbars`，那只影响绘制；它不影响样式读数，这是推断，未实测。
+
+import { test, expect, type Page, type TestInfo } from '@playwright/test'
+import { zipSync } from 'fflate'
+import { collectPageErrors } from './helpers/pageErrors'
+import { installTrackTimeCapture } from './helpers/trackTime'
+import { playCirclesPreciselyUntilTimedIn, waitForGameplayPlaying, type PreciseActionTarget } from './helpers/gameplayReady'
+import { nextFrames, openLibraryWith, startFromSelect, type OszFile } from './helpers/loader16b'
+import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
+import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
+import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
+import { HitResult } from '../src/scoring/hitResult.ts'
+import { ScoreRank } from '../src/scoring/rank.ts'
+import { BASE_ACCURACY_CUTOFFS, CATCH_ACCURACY_CUTOFFS } from '../src/scoring/scoreProcessor.ts'
+import { computeRankDisplay, rankLetter } from '../src/screens/resultsRank.ts'
+import {
+  TIMELINE_END,
+  accuracyFillTarget,
+  accuracyTimelineAt,
+  gradeSegments,
+  scoreOpacityAt,
+  statOpacityAt,
+  type AccuracyTimelineInput,
+} from '../src/screens/resultsAccuracyTimeline.ts'
+import {
+  HISTOGRAM_CENTRE_BIN_INDEX,
+  histogramGrowthAt,
+  histogramSegments,
+  type HistogramBin,
+  type HistogramSegment,
+} from '../src/screens/resultsHistogram.ts'
+
+type Rgb = [number, number, number]
+type Hit = 'great' | 'late' | 'miss'
+
+const TITLE = '46g look'
+const VERSION = '46g playfield'
+const CIRCLE_COUNT = 40
+const FIRST_CIRCLE_MS = 2000
+const CIRCLE_SPACING_MS = 400
+const LATE_PRESS_MS = 110
+const GREAT_WINDOW_MS = odToHitWindows(0).great
+const OK_WINDOW_MS = odToHitWindows(0).ok
+
+/** 徽章盒的半宽、半高：`AccuracyCircle.svelte` 的 `BADGE_W / 2`、`BADGE_H / 2`，盒子中心 = 左上角 + 半宽、半高。 */
+const BADGE_HALF_W = 14
+const BADGE_HALF_H = 7
+/** 徽章环比圈多出的半径：官方 `AccuracyCircle.cs:181`（Horizontal −20、Vertical −15）。 */
+const BADGE_RING_PAD_X = 20
+const BADGE_RING_PAD_Y = 15
+
+const TOL_OPACITY = 1 / 255
+const TOL_SCALE = 1 / 255
+const TOL_PX = 0.5
+const TOL_DEG = 0.5
+const TOL_COLOUR = 2
+
+// ---- 谱面 ----------------------------------------------------------------------------------------------------------------
+
+/** 第 i 个圆的位置（osu 坐标）与判定时刻（谱面时间，ms）。6 列 4 行，相邻两个圆的中心相距 80 px，不重叠。 */
+function circleAt(i: number): { x: number; y: number; timeMs: number } {
+  return {
+    x: 64 + (i % 6) * 80,
+    y: 80 + (Math.floor(i / 6) % 4) * 80,
+    timeMs: FIRST_CIRCLE_MS + i * CIRCLE_SPACING_MS,
+  }
+}
+
+function buildOsu(setId: number, mode: 0 | 2, objects: readonly string[]): string {
+  return `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: ${mode}
+StackLeniency: 0.7
+
+[TimingPoints]
+0,2000,4,2,0,100,1,0
+
+[Metadata]
+Title:${TITLE}
+TitleUnicode:${TITLE}
+Artist:46g-artist
+ArtistUnicode:46g-artist
+Creator:46g-mapper
+Version:${VERSION}
+Tags:
+BeatmapID:0
+BeatmapSetID:${setId}
+
+[Difficulty]
+HPDrainRate:0
+CircleSize:4
+OverallDifficulty:0
+ApproachRate:9
+SliderMultiplier:0.4
+SliderTickRate:1
+
+[HitObjects]
+${objects.join('\n')}
+`
+}
+
+function oszOf(name: string, osuText: string): OszFile {
+  const wavDataUri = synthSoundDataUri({ durationMs: 20000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
+  const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
+  const zipped = zipSync({ [`${name}.osu`]: new TextEncoder().encode(osuText), 'audio.wav': wavBytes })
+  return { name: `${name}.osz`, mimeType: 'application/octet-stream', buffer: Buffer.from(zipped) }
+}
+
+const CIRCLE_OBJECTS: string[] = Array.from({ length: CIRCLE_COUNT }, (_, i) => {
+  const c = circleAt(i)
+  return `${c.x},${c.y},${c.timeMs},1,0,0:0:0:0:`
+})
+
+/** catch 的 4 个果子：不接，全部 miss。 */
+const CATCH_OBJECTS: string[] = Array.from({ length: 4 }, (_, i) => `${64 + i * 100},192,${2000 + i * 800},1,0,0:0:0:0:`)
+
+const OSZ_X = oszOf('46g-x', buildOsu(946101, 0, CIRCLE_OBJECTS))
+const OSZ_S = oszOf('46g-s', buildOsu(946102, 0, CIRCLE_OBJECTS))
+const OSZ_A = oszOf('46g-a', buildOsu(946103, 0, CIRCLE_OBJECTS))
+const OSZ_B = oszOf('46g-b', buildOsu(946104, 0, CIRCLE_OBJECTS))
+const OSZ_FAILED_S = oszOf('46g-fs', buildOsu(946105, 0, CIRCLE_OBJECTS))
+const OSZ_CATCH = oszOf('46g-catch', buildOsu(946106, 2, CATCH_OBJECTS))
+const OSZ_REDUCED = oszOf('46g-rm', buildOsu(946107, 0, CIRCLE_OBJECTS))
+
+/** 按 `lates`（晚按 110 ms）与 `misses`（不按）给 40 个圆的打法；其余全中。 */
+function plan(lates: readonly number[], misses: readonly number[]): Hit[] {
+  return Array.from({ length: CIRCLE_COUNT }, (_, i): Hit => (misses.includes(i) ? 'miss' : lates.includes(i) ? 'late' : 'great'))
+}
+
+const PLAN_X = plan([], [])
+const PLAN_S = plan([36, 37], [])
+const PLAN_A = plan([], [37, 38, 39])
+const PLAN_B = plan([], [35, 36, 37, 38, 39])
+const PLAN_FAILED_S = plan([], [39])
+
+/** 准确率 = (300·n300 + 100·n100) / (300·总圈数)，与计分处理器同一公式（miss 计入总数）。 */
+function accuracyOf(hits: readonly Hit[]): number {
+  const n300 = hits.filter((h) => h === 'great').length
+  const n100 = hits.filter((h) => h === 'late').length
+  return (300 * n300 + 100 * n100) / (300 * hits.length)
+}
+
+// ---- 可注入时钟与游玩 -------------------------------------------------------------------------------------------------------
+
+/** 结算页的手动时钟：挂载前冻结在 0（`window.__owResultsClockState.t`）。`freezeResultsAt` 只往前推。 */
+async function installResultsClock(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const state = { t: 0 }
+    const w = window as unknown as { __owResultsClockState: { t: number }; __owResultsClock: { now(): number } }
+    w.__owResultsClockState = state
+    w.__owResultsClock = { now: () => state.t }
+  })
+}
+
+/** 把结算页的时钟推到挂载后 `ms` 毫秒，等三帧让 rAF 与 Svelte 的刷新都走完。 */
+async function freezeResultsAt(page: Page, ms: number): Promise<void> {
+  await page.evaluate((t: number) => {
+    const w = window as unknown as { __owResultsClockState: { t: number } }
+    w.__owResultsClockState.t = t
+  }, ms)
+  await nextFrames(page, 3)
+}
+
+/** 真实入口：导入 → 选歌页开局。之后由调用方等游玩屏或结算页。 */
+async function importAndStart(page: Page, osz: OszFile): Promise<void> {
+  await installTrackTimeCapture(page)
+  await installResultsClock(page)
+  await openLibraryWith(page, osz)
+  await startFromSelect(page)
+}
+
+/** 游玩一局（osu 谱面）：按 `hits` 精确点击，返回时结算页已经可见。 */
+async function playOsuRound(page: Page, testInfo: TestInfo, osz: OszFile, hits: readonly Hit[]): Promise<void> {
+  await importAndStart(page, osz)
+  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
+  await waitForGameplayPlaying(page)
+  const stage = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
+    const rect = el.getBoundingClientRect()
+    return { left: rect.left, top: rect.top, width: el.clientWidth, height: el.clientHeight }
+  })
+  const transform = createOsuPlayfieldTransform(stage.width, stage.height)
+  const targets: PreciseActionTarget[] = []
+  hits.forEach((hit, i) => {
+    if (hit === 'miss') return
+    const c = circleAt(i)
+    const p = transform.toCanvas(c.x, c.y)
+    targets.push({
+      kind: 'click',
+      timeMs: c.timeMs + (hit === 'late' ? LATE_PRESS_MS : 0),
+      clientX: stage.left + p.x,
+      clientY: stage.top + p.y,
+    })
+  })
+  await playCirclesPreciselyUntilTimedIn(page, targets, testInfo, { maxOvershootMs: GREAT_WINDOW_MS - 15 })
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+}
+
+/** 游玩一局（catch）：不接任何果子，等结算页出现。 */
+async function playCatchRound(page: Page, osz: OszFile): Promise<void> {
+  await importAndStart(page, osz)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 60_000 })
+}
+
+// ---- 读数（每个时刻一次 page.evaluate）---------------------------------------------------------------------------------------
+
+interface SceneRaw {
+  title: string
+  circleElapsed: string
+  panelElapsed: string
+  fill: number
+  gradeProgress: number
+  circleScale: number
+  circleW: number
+  circleH: number
+  rankText: string
+  letter: { opacity: number; a: number; b: number; f: number; textScale: number; flash: number; superFlash: number }
+  failedS: { opacity: number; colour: string; a: number; b: number; f: number } | null
+  badges: { label: string; left: number; top: number; opacity: number; glow: number; appearAt: number }[]
+  grades: { rank: number; start: number; end: number }[]
+  stats: { score: number; accuracy: number; maxCombo: number; judged: number }
+  breakdown: number[]
+  histogram: {
+    barHeightPx: number
+    bars: {
+      total: number
+      empty: boolean
+      centre: boolean
+      segments: { result: string | null; count: number; heightPx: number; bottomPx: number; colour: string; radius: string }[]
+    }[]
+  } | null
+}
+
+async function readScene(page: Page): Promise<SceneRaw> {
+  return page.evaluate((): SceneRaw => {
+    const circle = document.querySelector('[data-testid="results-accuracy-circle"]') as HTMLElement
+    const root = document.querySelector('[data-testid="results"]') as HTMLElement
+    const num = (s: string): number => Number.parseFloat(s)
+    // 2D 的 computed transform 是 matrix(a, b, c, d, e, f)；没有变换时是 none。
+    const matrix = (el: Element): number[] => {
+      const t = getComputedStyle(el).transform
+      return t === 'none' ? [1, 0, 0, 1, 0, 0] : t.slice(7, -1).split(',').map((x) => Number.parseFloat(x))
+    }
+    const letter = circle.querySelector('.letter') as HTMLElement
+    const lm = matrix(letter)
+    const textM = matrix(circle.querySelector('.letter-text') as HTMLElement)
+    const failed = circle.querySelector('.failed-s') as HTMLElement | null
+    const failedM = failed ? matrix(failed) : [1, 0, 0, 1, 0, 0]
+    const histEl = document.querySelector('[data-testid="results-histogram"]') as HTMLElement | null
+    const histogram = histEl
+      ? {
+          barHeightPx: num(getComputedStyle(histEl.querySelector('.histogram-bar') as Element).height),
+          bars: Array.from(histEl.querySelectorAll('.histogram-bar')).map((bar) => ({
+            total: Number(bar.getAttribute('data-count')),
+            empty: bar.classList.contains('histogram-bar-empty'),
+            centre: bar.classList.contains('histogram-bar-centre'),
+            segments: Array.from(bar.querySelectorAll('.histogram-seg')).map((seg) => {
+              const cs = getComputedStyle(seg)
+              return {
+                result: seg.getAttribute('data-result'),
+                count: Number(seg.getAttribute('data-count')),
+                heightPx: num(cs.height),
+                bottomPx: num(cs.bottom),
+                colour: cs.backgroundColor,
+                radius: cs.borderTopLeftRadius,
+              }
+            }),
+          })),
+        }
+      : null
+    const opacityOf = (sel: string): number => num(getComputedStyle(document.querySelector(sel) as Element).opacity)
+    return {
+      title: (document.querySelector('[data-testid="results-title"]') as HTMLElement).textContent?.trim() ?? '',
+      circleElapsed: circle.getAttribute('data-elapsed') ?? '',
+      panelElapsed: root.getAttribute('data-elapsed') ?? '',
+      fill: num(circle.getAttribute('data-fill') ?? ''),
+      gradeProgress: num(circle.getAttribute('data-grade-progress') ?? ''),
+      circleScale: num(circle.getAttribute('data-circle-scale') ?? ''),
+      circleW: circle.offsetWidth,
+      circleH: circle.offsetHeight,
+      rankText: (circle.querySelector('[data-testid="results-rank"]') as HTMLElement).textContent?.trim() ?? '',
+      letter: {
+        opacity: num(getComputedStyle(letter).opacity),
+        a: lm[0],
+        b: lm[1],
+        f: lm[5],
+        textScale: textM[0],
+        flash: num(getComputedStyle(circle.querySelector('.flash') as Element).opacity),
+        superFlash: num(getComputedStyle(circle.querySelector('.super-flash') as Element).opacity),
+      },
+      failedS: failed
+        ? { opacity: num(getComputedStyle(failed).opacity), colour: getComputedStyle(failed).color, a: failedM[0], b: failedM[1], f: failedM[5] }
+        : null,
+      badges: Array.from(circle.querySelectorAll('[data-testid^="results-rank-badge-"]')).map((el) => {
+        const e = el as HTMLElement
+        const cs = getComputedStyle(e)
+        return {
+          label: (e.dataset.testid ?? '').replace('results-rank-badge-', ''),
+          left: num(cs.left),
+          top: num(cs.top),
+          opacity: num(cs.opacity),
+          glow: num(getComputedStyle(e.querySelector('.badge-glow') as Element).opacity),
+          appearAt: Number(e.getAttribute('data-appear-at')),
+        }
+      }),
+      grades: Array.from(circle.querySelectorAll('path.ring-grade')).map((p) => ({
+        rank: Number(p.getAttribute('data-rank')),
+        start: Number(p.getAttribute('data-start')),
+        end: Number(p.getAttribute('data-end')),
+      })),
+      stats: {
+        score: opacityOf('[data-testid="results-score"]'),
+        accuracy: opacityOf('[data-testid="results-accuracy"]'),
+        maxCombo: opacityOf('[data-testid="results-max-combo"]'),
+        judged: opacityOf('[data-testid="results-judged"]'),
+      },
+      breakdown: Array.from(document.querySelectorAll('[data-testid^="results-breakdown-count-"]')).map((el) =>
+        num(getComputedStyle(el).opacity),
+      ),
+      histogram,
+    }
+  })
+}
+
+/** 滚动条：`.results-scroll` 的 `::-webkit-scrollbar*` 计算样式（未在本机验证，见文件头）。 */
+interface ScrollbarRaw {
+  scrollbar: { width: string }
+  thumb: { minHeight: string; radius: string; borderTop: string; background: string }
+  track: { background: string }
+}
+
+async function readScrollbar(page: Page): Promise<ScrollbarRaw> {
+  return page.evaluate((): ScrollbarRaw => {
+    const el = document.querySelector('[data-testid="results-scroll"]') as HTMLElement
+    const pick = (pseudo: string): CSSStyleDeclaration => getComputedStyle(el, pseudo)
+    const sb = pick('::-webkit-scrollbar')
+    const thumb = pick('::-webkit-scrollbar-thumb')
+    const track = pick('::-webkit-scrollbar-track')
+    return {
+      scrollbar: { width: sb.width },
+      thumb: {
+        minHeight: thumb.minHeight,
+        radius: thumb.borderTopLeftRadius,
+        borderTop: thumb.borderTopWidth,
+        background: thumb.backgroundColor,
+      },
+      track: { background: track.backgroundColor },
+    }
+  })
+}
+
+/** 把 CSS 颜色字符串读成 0..255 的 rgb（兼容 `rgb()` / `rgba()` 与 `color(srgb …)`）。 */
+function parseColour(s: string): Rgb {
+  if (s.startsWith('color(')) {
+    const [r = 0, g = 0, b = 0] = s.slice(6, -1).trim().split(/\s+/).slice(1, 4).map(Number)
+    return [r * 255, g * 255, b * 255]
+  }
+  const [r = 0, g = 0, b = 0] = (s.match(/[\d.]+/g) ?? []).map(Number)
+  return [r, g, b]
+}
+
+/** 在页面里把一组 CSS 颜色表达式解析成 rgb（探针元素，用完即删）。 */
+async function resolveColours(page: Page, exprs: readonly string[]): Promise<Rgb[]> {
+  const raw = await page.evaluate(
+    (list: string[]): string[] =>
+      list.map((expr) => {
+        const probe = document.createElement('span')
+        probe.style.color = expr
+        document.body.append(probe)
+        const colour = getComputedStyle(probe).color
+        probe.remove()
+        return colour
+      }),
+    [...exprs],
+  )
+  return raw.map(parseColour)
+}
+
+// ---- 对照纯函数 -------------------------------------------------------------------------------------------------------------
+
+interface Ctx {
+  /** `var(--danger)` 解析出的 rgb：失败的 S 变红时用。 */
+  danger: Rgb
+}
+
+async function contextOf(page: Page): Promise<Ctx> {
+  const resolved = await resolveColours(page, ['var(--danger)'])
+  return { danger: resolved[0] ?? [0, 0, 0] }
+}
+
+/** `resolveColours` 的结果按变量名对上号。 */
+function coloursByVar(varNames: readonly string[], resolved: readonly Rgb[]): Map<string, Rgb> {
+  return new Map(varNames.map((v, k): [string, Rgb] => [v, resolved[k] ?? [0, 0, 0]]))
+}
+
+function nearly(actual: number, expected: number, tol: number, what: string): void {
+  expect(Math.abs(actual - expected), `${what}：读到 ${actual}，期望 ${expected}（容差 ${tol}）`).toBeLessThanOrEqual(tol)
+}
+
+function nearlyRgb(actual: Rgb, expected: Rgb, what: string): void {
+  actual.forEach((v, k) => nearly(v, expected[k] ?? 0, TOL_COLOUR, `${what}（通道 ${k}）`))
+}
+
+/** `t` 是挂载后的毫秒；`t ≥ TIMELINE_END` 时期望值按终态算，DOM 的 data-elapsed 应当是 "Infinity"。 */
+function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, where: string, ctx: Ctx): void {
+  const at = `${where}（t=${t}）`
+  const terminal = t >= TIMELINE_END
+  const exp = accuracyTimelineAt(input, terminal ? Number.POSITIVE_INFINITY : t)
+  const expectedAttr = terminal ? 'Infinity' : String(t)
+  expect(s.circleElapsed, `${at}：准确率圈的 data-elapsed 应当是定格的那一刻`).toBe(expectedAttr)
+  expect(s.panelElapsed, `${at}：结算页根节点的 data-elapsed 应当是定格的那一刻`).toBe(expectedAttr)
+  expect(s.rankText, `${at}：圈心的字母`).toBe(computeRankDisplay(input.rank, false, false).text)
+
+  nearly(s.fill, exp.fill, 1e-9, `${at}：准确率圈的填充`)
+  nearly(s.gradeProgress, exp.gradeProgress, 1e-9, `${at}：分级圈的展开进度`)
+  nearly(s.circleScale, exp.circleScale, TOL_SCALE, `${at}：圈的缩放`)
+
+  nearly(s.letter.opacity, exp.rankText.alpha, TOL_OPACITY, `${at}：字母的不透明度`)
+  nearly(s.letter.f, exp.rankText.offsetY, TOL_PX, `${at}：字母的竖直位移`)
+  nearly((Math.atan2(s.letter.b, s.letter.a) * 180) / Math.PI, exp.rankText.rotation, TOL_DEG, `${at}：字母的旋转`)
+  nearly(s.letter.textScale, exp.rankText.scale, TOL_SCALE, `${at}：字母的缩放`)
+  nearly(s.letter.flash, exp.rankText.flashAlpha, TOL_OPACITY, `${at}：闪光层的不透明度`)
+  nearly(s.letter.superFlash, exp.rankText.superFlashAlpha, TOL_OPACITY, `${at}：白色大光晕的不透明度`)
+
+  const f = s.failedS
+  if (exp.failedS === null) {
+    expect(f, `${at}：只有「够 S、只因 miss 拿到 A」才有叠在字母上的那层 S`).toBeNull()
+  } else if (f === null) {
+    throw new Error(`${at}：这一层应当在（failedS），DOM 里没有 .failed-s`)
+  } else {
+    nearly(f.opacity, exp.failedS.alpha, TOL_OPACITY, `${at}：失败的 S 的不透明度`)
+    nearly(f.f, exp.failedS.offsetY, TOL_PX, `${at}：失败的 S 的竖直位移`)
+    nearly((Math.atan2(f.b, f.a) * 180) / Math.PI, exp.failedS.rotation, TOL_DEG, `${at}：失败的 S 的旋转`)
+    // color-mix(in srgb, var(--danger) P%, #fff)：P = red × 100。
+    const red = exp.failedS.red
+    const mixed: Rgb = [0, 1, 2].map((k) => red * (ctx.danger[k] ?? 0) + (1 - red) * 255) as Rgb
+    nearlyRgb(parseColour(f.colour), mixed, `${at}：失败的 S 的颜色`)
+  }
+
+  // 徽章：DOM 里六个都在，按 rank 的字母找。个数 = 有出现时刻（有限）的那几个。
+  expect(s.badges.length, `${at}：徽章的个数（六个都在 DOM 里，不该出现的隐藏）`).toBe(exp.badges.length)
+  for (const b of exp.badges) {
+    const label = rankLetter(b.rank)
+    const dom = s.badges.find((x) => x.label === label)
+    expect(dom, `${at}：徽章 ${label} 在 DOM 里`).toBeDefined()
+    if (dom === undefined) continue
+    if (Number.isFinite(b.appearAt)) {
+      nearly(dom.appearAt, b.appearAt, 1e-6, `${at}：徽章 ${label} 的出现时刻（官方 inverseEasing 算出）`)
+    } else {
+      expect(dom.appearAt, `${at}：徽章 ${label} 隐藏，出现时刻应为 Infinity`).toBe(Infinity)
+    }
+    nearly(dom.opacity, b.alpha, TOL_OPACITY, `${at}：徽章 ${label} 的不透明度`)
+    nearly(dom.glow, b.overlayAlpha, TOL_OPACITY, `${at}：徽章 ${label} 的光晕`)
+    if (Number.isFinite(b.appearAt)) {
+      // 位置：圈心为容器的一半，徽章的环比圈大出 BADGE_RING_PAD（官方 :181）；角度按 RankBadge 的 position 转。
+      const cx = s.circleW / 2
+      const cy = s.circleH / 2
+      const theta = -Math.PI / 2 - (1 - b.position) * Math.PI * 2
+      nearly(dom.left + BADGE_HALF_W, cx + (cx + BADGE_RING_PAD_X) * Math.cos(theta), TOL_PX, `${at}：徽章 ${label} 的 x`)
+      nearly(dom.top + BADGE_HALF_H, cy + (cy + BADGE_RING_PAD_Y) * Math.sin(theta), TOL_PX, `${at}：徽章 ${label} 的 y`)
+    }
+  }
+
+  // 分级圈：六段的起止对照当前模式的截断（`gradeSegments`）。
+  const expGrades = gradeSegments(input.cutoffs)
+  expect(s.grades.length, `${at}：分级圈段数`).toBe(expGrades.length)
+  expGrades.forEach((e, k) => {
+    const g = s.grades[k]
+    expect(g, `${at}：分级圈第 ${k} 段`).toBeDefined()
+    if (g === undefined) return
+    expect(g.rank, `${at}：分级圈第 ${k} 段的评级`).toBe(e.rank)
+    nearly(g.start, e.start, 1e-9, `${at}：分级圈第 ${k} 段的起点`)
+    nearly(g.end, e.end, 1e-9, `${at}：分级圈第 ${k} 段的终点`)
+  })
+}
+
+/** 分数与统计项的淡入（裁定 5）：`results-score` 在 450 ms 直接显示，统计项每隔 200 ms 一项，各自淡入 100 ms。 */
+function expectStatsAt(s: SceneRaw, t: number, where: string): void {
+  const at = `${where}（t=${t}）`
+  nearly(s.stats.score, scoreOpacityAt(t), TOL_OPACITY, `${at}：分数的不透明度`)
+  nearly(s.stats.accuracy, statOpacityAt(0, t), TOL_OPACITY, `${at}：准确率的不透明度`)
+  nearly(s.stats.maxCombo, statOpacityAt(1, t), TOL_OPACITY, `${at}：最大连击的不透明度`)
+  nearly(s.stats.judged, statOpacityAt(2, t), TOL_OPACITY, `${at}：判定次数的不透明度`)
+  expect(s.breakdown.length, `${at}：判定明细的行数`).toBeGreaterThan(0)
+  s.breakdown.forEach((op, k) => nearly(op, statOpacityAt(3 + k, t), TOL_OPACITY, `${at}：判定明细第 ${k} 行的不透明度`))
+}
+
+/**
+ * 直方图：每根柱子的分段对照 `histogramSegments`（bin 由 DOM 的 data-result / data-count 还原），高与上移量乘载入进度。
+ * `colours` 是 `colourVar` 解析出的 rgb。空桶的形状：圆角 999px（官方 `Circle`）。
+ */
+function expectHistogramAt(
+  s: SceneRaw,
+  expectedBars: readonly (readonly HistogramSegment[])[],
+  t: number,
+  colours: ReadonlyMap<string, Rgb>,
+  where: string,
+): void {
+  const at = `${where}（t=${t}）`
+  const hist = s.histogram
+  expect(hist, `${at}：直方图应当在（osu 模式）`).not.toBeNull()
+  if (hist === null) return
+  const growth = histogramGrowthAt(t)
+  expect(hist.bars.length, `${at}：柱子数`).toBe(expectedBars.length)
+  hist.bars.forEach((bar, i) => {
+    const segs = expectedBars[i] ?? []
+    expect(bar.segments.length, `${at}：第 ${i} 根柱子的段数`).toBe(segs.length)
+    bar.segments.forEach((seg, j) => {
+      const e = segs[j]
+      if (e === undefined) return
+      const what = `${at}：第 ${i} 根柱子第 ${j} 段`
+      expect(seg.result, `${what}的判定`).toBe(e.result === null ? null : String(e.result))
+      expect(seg.count, `${what}的计数`).toBe(e.count)
+      nearly(seg.heightPx, e.heightFraction * growth * hist.barHeightPx, TOL_PX, `${what}的高`)
+      nearly(seg.bottomPx, e.offsetFraction * growth * hist.barHeightPx, TOL_PX, `${what}的上移`)
+      const want = colours.get(e.colourVar)
+      if (want === undefined) throw new Error(`${what}：颜色 ${e.colourVar} 没有解析`)
+      nearlyRgb(parseColour(seg.colour), want, `${what}的颜色（${e.colourVar}）`)
+      if (bar.empty) expect(seg.radius, `${what}：空桶是圆形端点`).toBe('999px')
+    })
+  })
+}
+
+/** 用 DOM 里的 data-result / data-count 还原每根柱子的 bin，再算期望的分段（颜色变量名由调用方解析）。 */
+function expectedBarsFrom(s: SceneRaw): HistogramSegment[][] {
+  const hist = s.histogram
+  if (hist === null) return []
+  const maxTotal = Math.max(0, ...hist.bars.map((b) => b.total))
+  return hist.bars.map((bar, i) => {
+    const counts = new Map<HitResult, number>()
+    for (const seg of bar.segments) {
+      if (seg.result === null) continue
+      const value = (Object.values(HitResult) as HitResult[]).find((v) => String(v) === seg.result)
+      if (value === undefined) throw new Error(`data-result=${seg.result} 不是 HitResult 的值`)
+      counts.set(value, seg.count)
+    }
+    const bin: HistogramBin = { counts, total: bar.total }
+    return histogramSegments(bin, maxTotal, i === HISTOGRAM_CENTRE_BIN_INDEX)
+  })
+}
+
+// ---- 测试 -----------------------------------------------------------------------------------------------------------------
+
+const X_INPUT: AccuracyTimelineInput = { rank: ScoreRank.X, accuracy: accuracyOf(PLAN_X), silver: false, cutoffs: BASE_ACCURACY_CUTOFFS }
+
+test('全中一局（X）：从游玩进结算，几个时刻读圈的缩放、分级圈、填充、徽章与字母，对照官方曲线；终态的填充与徽章的个数与位置', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playOsuRound(page, testInfo, OSZ_X, PLAN_X)
+  const ctx = await contextOf(page)
+  const first = await readScene(page)
+  expect(first.title, '真实入口进来的应当是这份谱面').toBe(TITLE)
+  for (const t of [0, 150, 900, 1700, 1950, 2300, 3000, 3900, TIMELINE_END - 1, TIMELINE_END, 5200]) {
+    await freezeResultsAt(page, t)
+    expectSceneAt(await readScene(page), X_INPUT, t, '全中', ctx)
+  }
+  // 终态：圈填到修正后的目标值（accuracyFillTarget 的三处修正），徽章六个都出现（X 不隐藏任何一个）。
+  const terminal = await readScene(page)
+  nearly(terminal.fill, accuracyFillTarget(X_INPUT.accuracy, X_INPUT.rank, X_INPUT.cutoffs), 1e-9, '终态：填充')
+  expect(terminal.badges.filter((b) => Number.isFinite(b.appearAt)).length, '终态：X 的六个徽章都出现').toBe(6)
+  expect(errors).toEqual([])
+})
+
+test('全中一局（X）：分数与统计项的淡入（裁定 5），各时刻读透明度', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playOsuRound(page, testInfo, OSZ_X, PLAN_X)
+  for (const t of [0, 440, 450, 540, 550, 650, 750, 850, 1050, 1250, 1450, 2000, TIMELINE_END]) {
+    await freezeResultsAt(page, t)
+    expectStatsAt(await readScene(page), t, '全中')
+  }
+  expect(errors).toEqual([])
+})
+
+test('全中一局（X）：直方图（空桶的颜色、高度与形状；有计数的桶各段对照 histogramSegments；300 ms 的载入增长）与滚动条的计算样式', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playOsuRound(page, testInfo, OSZ_X, PLAN_X)
+  const probe = await readScene(page)
+  const bars = expectedBarsFrom(probe)
+  const varNames = [...new Set(bars.flat().map((seg) => seg.colourVar))]
+  const colours = coloursByVar(varNames, await resolveColours(page, varNames.map((v) => `var(${v})`)))
+  // 空桶必须存在（全中的局只有一个中心桶有计数），否则「空桶」这条断言没有对象。
+  expect(probe.histogram?.bars.filter((b) => b.empty).length ?? 0, '全中的局应当有空桶').toBeGreaterThan(0)
+  for (const t of [0, 75, 150, 300, 600, TIMELINE_END]) {
+    await freezeResultsAt(page, t)
+    expectHistogramAt(await readScene(page), bars, t, colours, '全中')
+  }
+  const sb = await readScrollbar(page)
+  expect(sb.scrollbar.width, '滚动条宽 16px（轨道 = 10 + 2×3）').toBe('16px')
+  expect(sb.thumb.minHeight, '滑块最短 30px').toBe('30px')
+  expect(sb.thumb.radius, '滑块圆角 999px').toBe('999px')
+  expect(sb.thumb.borderTop, '滑块 3px 透明边框').toBe('3px')
+  expect(sb.track.background, '轨道透明').toBe('rgba(0, 0, 0, 0)')
+  const [gray400] = await resolveColours(page, ['var(--gray-400, #8a8a95)'])
+  nearlyRgb(parseColour(sb.thumb.background), gray400 ?? [0, 0, 0], '滑块颜色（var(--gray-400)）')
+  expect(errors).toEqual([])
+})
+
+test('S 档（38 全中、2 个晚按 Good）：字母的出场（缩放 1.05 → 1，闪光层淡出），对照官方曲线', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  // 核过：110 ms 晚按落在 Great 与 Ok 窗口之间，判 Good。
+  expect(LATE_PRESS_MS, 'Good 的按法要落在 great 与 ok 之间').toBeGreaterThan(GREAT_WINDOW_MS)
+  expect(LATE_PRESS_MS, 'Good 的按法要落在 great 与 ok 之间').toBeLessThan(OK_WINDOW_MS)
+  await playOsuRound(page, testInfo, OSZ_S, PLAN_S)
+  const ctx = await contextOf(page)
+  const input: AccuracyTimelineInput = { rank: ScoreRank.S, accuracy: accuracyOf(PLAN_S), silver: false, cutoffs: BASE_ACCURACY_CUTOFFS }
+  for (const t of [1950, 2100, 2500, 3000, TIMELINE_END - 1, TIMELINE_END]) {
+    await freezeResultsAt(page, t)
+    expectSceneAt(await readScene(page), input, t, 'S', ctx)
+  }
+  expect(errors).toEqual([])
+})
+
+test('A 档（37 全中、3 个漏）：字母与圈的出场，没有叠 S', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playOsuRound(page, testInfo, OSZ_A, PLAN_A)
+  const ctx = await contextOf(page)
+  const input: AccuracyTimelineInput = { rank: ScoreRank.A, accuracy: accuracyOf(PLAN_A), silver: false, cutoffs: BASE_ACCURACY_CUTOFFS }
+  for (const t of [1950, 2400, 3300, TIMELINE_END - 1, TIMELINE_END]) {
+    await freezeResultsAt(page, t)
+    expectSceneAt(await readScene(page), input, t, 'A', ctx)
+  }
+  expect(errors).toEqual([])
+})
+
+test('A 以下（B 档，35 全中、5 个漏）：字母的弹落、D 以下的倾斜（这里是 B 的弹落段与 700 ms 后的转动）', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playOsuRound(page, testInfo, OSZ_B, PLAN_B)
+  const ctx = await contextOf(page)
+  const input: AccuracyTimelineInput = { rank: ScoreRank.B, accuracy: accuracyOf(PLAN_B), silver: false, cutoffs: BASE_ACCURACY_CUTOFFS }
+  for (const t of [1950, 2000, 2100, 2300, 2650, 2800, 3100, TIMELINE_END - 1, TIMELINE_END]) {
+    await freezeResultsAt(page, t)
+    expectSceneAt(await readScene(page), input, t, 'B', ctx)
+  }
+  expect(errors).toEqual([])
+})
+
+test('准确率够 S、因为 miss 只拿到 A（39 全中、1 个漏）：叠在字母上的那层 S 的出现（1750 ms 淡入）、变红与掉落（1950 ms 起）', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playOsuRound(page, testInfo, OSZ_FAILED_S, PLAN_FAILED_S)
+  const ctx = await contextOf(page)
+  const input: AccuracyTimelineInput = { rank: ScoreRank.A, accuracy: accuracyOf(PLAN_FAILED_S), silver: false, cutoffs: BASE_ACCURACY_CUTOFFS }
+  for (const t of [1700, 1750, 1800, 1900, 1950, 2000, 2100, 2400, 2950, 3000, TIMELINE_END - 1, TIMELINE_END]) {
+    await freezeResultsAt(page, t)
+    expectSceneAt(await readScene(page), input, t, '够 S 只因 miss', ctx)
+  }
+  expect(errors).toEqual([])
+})
+
+test('catch 一局：分级圈各段的分界按 catch 的截断（CATCH_ACCURACY_CUTOFFS），不是基类的；徽章只有 D', async ({ page }) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playCatchRound(page, OSZ_CATCH)
+  const ctx = await contextOf(page)
+  // 结算页按模式取截断：catch 的 S 段起点与基类的不同，两边都从模块里算，不写死数字。
+  const catchS = gradeSegments(CATCH_ACCURACY_CUTOFFS).find((g) => g.rank === ScoreRank.S)
+  const baseS = gradeSegments(BASE_ACCURACY_CUTOFFS).find((g) => g.rank === ScoreRank.S)
+  expect(catchS?.start, 'catch 与基类的 S 段起点应当不同（否则这条测不出按模式取）').not.toBe(baseS?.start)
+  const input: AccuracyTimelineInput = { rank: ScoreRank.D, accuracy: 0, silver: false, cutoffs: CATCH_ACCURACY_CUTOFFS }
+  await freezeResultsAt(page, TIMELINE_END)
+  expectSceneAt(await readScene(page), input, TIMELINE_END, 'catch', ctx)
+  expect(errors).toEqual([])
+})
+
+test('减弱动效（reduce）下第一帧就是终态：圈、字母、统计与直方图都不播（autoplay 那条见 D296）', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  // 「不播时间线的入口」（autoplay 局）产品里没有入口，见 D296；这里走 prefers-reduced-motion，它也让两处时钟读 Infinity。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await playOsuRound(page, testInfo, OSZ_REDUCED, PLAN_X)
+  const ctx = await contextOf(page)
+  const first = await readScene(page)
+  expectSceneAt(first, X_INPUT, TIMELINE_END, '减弱动效', ctx)
+  expectStatsAt(first, TIMELINE_END, '减弱动效')
+  const bars = expectedBarsFrom(first)
+  const varNames = [...new Set(bars.flat().map((seg) => seg.colourVar))]
+  const colours = coloursByVar(varNames, await resolveColours(page, varNames.map((v) => `var(${v})`)))
+  expectHistogramAt(first, bars, TIMELINE_END, colours, '减弱动效')
+  expect(errors).toEqual([])
+})
