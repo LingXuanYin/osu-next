@@ -44,7 +44,7 @@ import type { TaikoDrumRollState, TaikoHitState } from './TaikoRuleset.ts'
 type Hook = TaikoHook & { readonly hitTarget: TaikoHitTargetReading; readonly drum: TaikoDrumReading }
 
 const S = 20_000
-const SPEED = 0.35
+const SPEED = 0.1
 const SIZES = [
   { width: 1280, height: 720 },
   { width: 1920, height: 1080 },
