@@ -135,10 +135,12 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
   await expect(page.getByTestId('results-breakdown-count-great')).toHaveText('4')
   await expect(page.getByTestId('results-breakdown-percent-great')).toHaveText('100%')
 
-  // 完美演奏没有任何 miss 行——maximumResultCounts 里也不会有 Miss 键（applyBeatmap 模拟全 Great），
-  // 所以 miss 行不应该出现（跟"即使 0 次也显示"那条只在 maximumResultCounts 真的包含该键时生效
-  // 的语义一致）。
-  await expect(page.getByTestId('results-breakdown-row-miss')).toHaveCount(0)
+  // Miss 行。原值：`results-breakdown-row-miss` toHaveCount(0)（完美局隐藏 Miss 行，依据是 maximumResultCounts 里没有 Miss 键）
+  //   → 新值：Miss 行恒显示，`results-breakdown-count-miss` 的 data-count 为 0。
+  //   理由：官方 `Ruleset.cs` 的 `GetHitResultsForDisplay`（`:384`）里 `if (result == HitResult.Miss || validResults.Contains(result))`，
+  //   Miss 不论计数是不是 0 都 yield，所以它恒显示（票 46e 第一阶段审查，leader 裁定 1）。
+  await expect(page.getByTestId('results-breakdown-row-miss')).toHaveCount(1)
+  await expect(page.getByTestId('results-breakdown-count-miss')).toHaveAttribute('data-count', '0')
 
   // 时间分布 / UR / 平均偏差。
   //
