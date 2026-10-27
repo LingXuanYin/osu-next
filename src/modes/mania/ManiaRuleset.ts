@@ -33,8 +33,8 @@
 //     进判定栈。理由：结算页的「判定次数 x / y」是 `scoreResultCounts`/`maximumResultCounts` 之和（46e 票面裁定 11），
 //     每个长条的四次判定（头、尾、身体、长条本身）都要计数，通过且全判完的局才会 x = y。`IgnoreHit`/`IgnoreMiss`
 //     对分数、连击、HP 都是数值上的 no-op（`isScorable`/`affectsCombo` 都为假，`ManiaHealthProcessor` 的表里是 0），
-//     只进计数。三次判定的先后照官方 `DrawableHoldNote.cs`，两条路径不同，见 `judgeTailAndBody`。HP 模拟不收这两条
-//     描述符，见 `buildDescriptors`。
+//     只进计数。三次判定的先后照官方 `DrawableHoldNote.cs`，两条路径不同，见 `judgeTailAndBody`。HP 的判定模拟也收这两条
+//     （`maxHits` 要等于实际判定数）；拟合的顶层物件另由 `buildLegacyDrainObjects` 照官方构造（一个长条一个），见 `buildDescriptors`。
 
 import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
 import { createMostValidObjectState, resetMostValidObjectState, resolveMostValidPiece, type MostValidObjectState, type MostValidPieceCandidate } from '../../audio/mostValidObject.ts'
@@ -42,7 +42,7 @@ import { totalColumnsFromCircleSize, maniaStageSplit, columnFromX, type ManiaSta
 import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindowsMs } from './hitWindows.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
-import { ManiaHealthProcessor } from '../../scoring/healthProcessor.ts'
+import { ManiaHealthProcessor, type LegacyDrainObject } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
 import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
@@ -224,9 +224,9 @@ export class ManiaRuleset implements ModeRuleset {
     this.judgementStack = new JudgementStack()
     this.holdInputLog = []
 
-    // 全中模拟两份（见 `buildDescriptors` 的 `withHoldAux`）：计分的满数要含身体与长条本身，HP 的不含。
+    // 全中模拟：计分与 HP 各一份，都含身体与长条本身（见 `buildDescriptors`），满数才等于实际发出的判定数。
     this.scoreProcessor = new ManiaScoreProcessor()
-    this.scoreProcessor.applyBeatmap(this.buildDescriptors(objects, { withHoldAux: true }))
+    this.scoreProcessor.applyBeatmap(this.buildDescriptors(objects))
     // 22b 号票：见 `OsuRuleset.loadBeatmap` 同一处注释——分数倍率的官方上下文用未烤 HR/EZ 的
     // 原始难度。
     {
@@ -245,9 +245,14 @@ export class ManiaRuleset implements ModeRuleset {
     // drainStartTime = 第一个物件的开始时间，对照官方 Player.cs（与 OsuRuleset 同一条注释）。
     // mania 掉血速率恒为 0（`ManiaHealthProcessor.computeDrainRate` override），这里仍然要跑一遍
     // 拟合搜索——目的不是拿掉血率，是拿副产的 `hpMultiplierNormal`，见 healthProcessor.ts 头注释
-    // 与本模块类头引用的官方源码。
+    // 与本模块类头引用的官方源码。拟合的顶层物件照官方 `Beatmap.HitObjects` 构造（见 `buildLegacyDrainObjects`），
+    // 休息段照官方 `Beatmap.Breaks` 传入（写法同 `CatchRuleset.ts`）。
     this.healthProcessor = new ManiaHealthProcessor(this.firstObjectTimeMs, 0)
-    this.healthProcessor.applyBeatmap(this.buildDescriptors(objects, { withHoldAux: false }), { hpSetting: beatmap.difficulty.hpDrainRate })
+    this.healthProcessor.applyBeatmap(this.buildDescriptors(objects), {
+      hpSetting: beatmap.difficulty.hpDrainRate,
+      breaks: beatmap.breaks.map((b) => ({ startTime: b.startTime, endTime: b.endTime })),
+      topLevelObjects: this.buildLegacyDrainObjects(objects),
+    })
     // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
     if (options?.failVeto) this.healthProcessor.addFailVeto(options.failVeto)
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
@@ -342,11 +347,10 @@ export class ManiaRuleset implements ModeRuleset {
    *  `HealthProcessor` 的 `applyBeatmap` 模拟需要按真实判定顺序喂，不是按物件在谱面里的原始顺序
    *  （原始顺序里尾可能排在别的物件的头之前，取决于长条长度）。
    *
-   *  `withHoldAux`：计分的全中模拟要为每个长条再加身体与长条本身各一条（`IgnoreHit`，与尾同一时刻），
-   *  否则 `maximumResultCounts` 比实际发出的判定少（见 `judgeTailAndBody`）。HP 模拟不收这两条：
-   *  `LegacyDrainingHealthProcessor.computeDrainRate` 的 `recovery` 项按 `topLevelObjects` 的个数取平均，
-   *  而那个列表由描述符派生，多两条就会改掉 `hpMultiplierNormal`，进而改游戏中 Good/Great/Perfect 的血量增量。 */
-  private buildDescriptors(objects: readonly ManiaColumnObject[], opts: { withHoldAux: boolean }): JudgementDescriptor[] {
+   *  每个长条除头、尾外再加身体与长条本身各一条（`IgnoreHit`，与尾同一时刻）：全中模拟要它们，否则
+   *  `maximumResultCounts` 与 HP 的 `maxHits` 都比实际发出的判定少（见 `judgeTailAndBody`）。计分与 HP 都收这两条。
+   *  拟合的顶层物件不从这里派生（见 `buildLegacyDrainObjects`），所以多出的两条不改 `hpMultiplierNormal`。 */
+  private buildDescriptors(objects: readonly ManiaColumnObject[]): JudgementDescriptor[] {
     const descriptors: JudgementDescriptor[] = []
     for (const o of objects) {
       if (o.kind === 'tap') {
@@ -354,15 +358,34 @@ export class ManiaRuleset implements ModeRuleset {
       } else {
         descriptors.push({ maxResult: HitResult.Perfect, hasHitWindows: true, endTimeMs: o.headTime, gameplayRate: 1, maniaIsHeadOrTail: true })
         descriptors.push({ maxResult: HitResult.Perfect, hasHitWindows: true, endTimeMs: o.tailTime, gameplayRate: 1, maniaIsHeadOrTail: true })
-        if (opts.withHoldAux) {
-          // 身体（`HoldNoteBodyJudgement`）与长条本身（`IgnoreJudgement`）：`HitWindows.Empty`，上限 0（官方 HoldNoteBody.cs:20、HoldNote.cs:128）。
-          descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: 0 })
-          descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: 0 })
-        }
+        // 身体（`HoldNoteBodyJudgement`）与长条本身（`IgnoreJudgement`）：`HitWindows.Empty`，上限 0（官方 HoldNoteBody.cs:20、HoldNote.cs:128）。
+        descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: 0 })
+        descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: 0 })
       }
     }
     descriptors.sort((a, b) => (a.endTimeMs ?? 0) - (b.endTimeMs ?? 0))
     return descriptors
+  }
+
+  /** 拟合（`LegacyDrainingHealthProcessor.computeDrainRate`）的顶层物件，照官方 `Beatmap.HitObjects` 构造：
+   *  音符一个（起止都是它的时刻，满结果 Perfect，无嵌套）；长条一个（起止是头、尾的时刻，满结果 `IgnoreHit`，
+   *  嵌套满结果依次为头 Perfect、尾 Perfect、身体 `IgnoreHit`，官方 `HoldNote.cs:104-126`）。
+   *  长条不拆成头、尾两个瞬时物件：那会让 `recovery` 的除数（顶层物件数）翻倍，也会让扣长条整段血的先后错位。
+   *  按开始时间稳定排序（官方 `BeatmapConverter.cs:73` 的 `OrderBy(s => s.StartTime)`），同一时刻保持谱面里的先后。 */
+  private buildLegacyDrainObjects(objects: readonly ManiaColumnObject[]): LegacyDrainObject[] {
+    const drainObjects: LegacyDrainObject[] = objects.map((o) =>
+      o.kind === 'tap'
+        ? { startTimeMs: o.time, endTimeMs: o.time, maxResult: HitResult.Perfect }
+        : {
+            startTimeMs: o.headTime,
+            endTimeMs: o.tailTime,
+            maxResult: HitResult.IgnoreHit,
+            nestedMaxResults: [HitResult.Perfect, HitResult.Perfect, HitResult.IgnoreHit],
+          },
+    )
+    // `Array.prototype.sort` 是稳定排序（ES2019 起），同一开始时间保持 `objects`（谱面）里的先后。
+    drainObjects.sort((a, b) => a.startTimeMs - b.startTimeMs)
+    return drainObjects
   }
 
   /** 当前 advance() 帧内收集被动判定的批（根因 B，见 PassiveJudgementBatch）；非 advance 期间为 null，输入判定立即应用。 */
