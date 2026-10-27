@@ -61,3 +61,12 @@
 - 18h 把 taiko 的屏上标度换成了官方的绝对值：`src/modes/taiko/convert.ts` 的 `TAIKO_BASE_SCROLL_PX_PER_MS`，渲染器每帧的 `screenPxPerOsuPxMs`。
 - 小节线的屏上位置用同一个量：`x = hitTargetX + (小节线时刻 − 当前时刻) × 该时刻的 scrollPxPerMs × screenPxPerOsuPxMs`，与物件同一套滚动。官方出处：`BarLine : TaikoHitObject`（`osu.Game.Rulesets.Taiko/Objects/BarLine.cs:10`），进 `BarLinePlayfield`（`UI/TaikoPlayfield.cs:131`、`:226-227`）。
 - 本票改 `TaikoPlayfieldRenderer.ts`，排在 18h 之后。
+
+## 范围追加（2026-10-28，leader，DEBTS D298）
+
+- **本仓**：`src/modes/taiko/TaikoPlayfieldRenderer.ts:1080-1092`。判定之后的淡出从物件时刻起算；命中动画开着时，命中与漏判都按 `HIT_FADE_MS = 260`（`:219`）淡出。命中另加 `1 + 0.25·sin(πp)` 的缩放与最多 24 px 的上移。
+- **官方**（leader 回源核过，`pinned-b11b274d`）：`DrawableHit.UpdateHitStateTransforms`（`osu.Game.Rulesets.Taiko/Objects/Drawables/DrawableHit.cs:157-196`），从判定时刻起算。
+  - 漏判：`FadeOut(100)`（`:169-171`）。
+  - 命中：`ScaleTo(0.8, 2·length, OutQuad)`；`MoveToY(−200, length, Out)` 接 `MoveToY(400, 2·length, In)`；`FadeOut(800)`。其中 `length = 300 × (rateAdjustedHitAnimations ? 1 : rate)`（`:177-193`）。这就是「验收」里「命中不再弹跳」「DT 下弹跳时长按倍速改变」要对照的官方动作。
+  - 漏判的判定时刻是 S 加 miss 窗（`TaikoHitWindows.cs:14`、`:37`；OD 5 时为 94.5 ms），不是 S。
+- **验收**：用钩子读已判音符在判定之后几个时刻的 alpha、缩放与 y，对照上面的曲线。漏判那条要读到判定后 100 ms 时 alpha 为 0。拔线（改回从物件时刻起算）必须红。并进本票的视觉循环。关票时核销 D298。
