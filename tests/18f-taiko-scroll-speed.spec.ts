@@ -28,11 +28,14 @@ function officialMultiplier(scrollSpeed: number, beatLength: number): number {
 
 /**
  * 用例 B 的夹具。三个 SV 段紧挨着，三个物件落在一个 ~200 ms 的窗口里。
- * 出现窗口：物件第一次在场的时刻 = `S − timeRange·(base/s)·(1 + 余量/轨道宽)`（`taikoPreempt.ts`），其中 base 是第一个物件的滚速。
- * 第一个物件是慢物件（s/base = 1），于是 SV1 物件的 preempt = T/2，SV2 物件的 preempt = T/4。
+ * 出现窗口：物件第一次在场的时刻 = `S − (timeRange/Multiplier)·(1 + 余量/轨道宽)`（`taikoPreempt.ts`）。
+ * 18h（D258）：`Multiplier` 是官方的绝对值（不再对第一个物件归一化）。本 spec 的 ratio 断言（`base` 取基准物件）只是比值，在 18h 之后仍成立；
+ * 绝对值（首物件屏上速度 = Multiplier × 轨道宽 / timeRange）由 `TaikoPlayfieldRenderer.scale.test.mts` 与 18h 的端到端 spec 管。
+ * 按绝对 Multiplier：SV 0.5 的物件 preempt = 2T，SV 1 的 = T，SV 2 的 = T/2（18h 之前，base 是慢物件，三者分别是 T、T/2、T/4，已废止）。
  * timeRange T 由画布宽高决定：`computeTaikoTimeRangeMs` 把宽高比夹在 [5/4, 16/9]，T ∈ [3143, 4952] ms（layout.ts:15-18,60-66）。
- * 读数时刻 t* = 9900：最晚出现的是 SV2 物件，出现时刻 = 10200 − (T/4)(1 + 余量/轨道宽) ≤ 10200 − 3143/4 ≈ 9414（T ≥ 3143、余量 ≥ 0），
- * 所以三者在 9900 都在场；用例内的「应在场」断言会把不成立的情况报出来。
+ * 读数时刻 t* = 9900：最晚出现的是 SV 2 的物件（基准物件之后），它的出现时刻 = 10200 − (T/2)(1 + 余量/轨道宽)；
+ * 三个物件里出现最晚的那个必须在 t* 已在场。T ≤ 4952 时，该时刻 ≤ 10200 − T/2 ≈ 7724，早于 9900，所以三者在 9900 都在场；
+ * 用例内的「应在场」断言会把不成立的情况报出来。
  * 三个物件的屏上 x 都在判定线右侧（Δt > 0）。
  */
 const FX = {

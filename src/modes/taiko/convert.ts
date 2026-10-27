@@ -35,6 +35,20 @@ import { computeSliderGeometry } from '../../beatmap/sliderPath.ts'
  *  （oracle `src/difficulty/fixtures/oracle/playable-taiko.json`）。 */
 export const VELOCITY_MULTIPLIER = Math.fround(1.4)
 
+/**
+ * 18h（D258）：本仓滚速标度里，官方 `Multiplier = 1` 对应的 `scrollPxPerMs`。
+ *
+ * 官方 `Multiplier_i = Velocity × ScrollSpeed × BaseBeatLength / BeatLength`（`osu.Game/Rulesets/Timing/MultiplierControlPoint.cs:24`），
+ * taiko 的 `BaseBeatLength` 取默认 1000（`MultiplierControlPoint.cs:30` ← `TimingControlPoint.cs:60`；taiko 不覆写 `RelativeScaleBeatLengths`，`DrawableScrollingRuleset.cs:80`）。
+ * 本仓 `scrollPxPerMsAt` 写的是 `SM × 100 × SV / BeatLength`（100 是本仓的标度），所以 `Multiplier_i = scrollPxPerMs_i × 1000 / 100 = scrollPxPerMs_i × 10`，
+ * 反过来 `Multiplier = 1` ⇔ `scrollPxPerMs = 100 / 1000 = 0.1`。
+ *
+ * 渲染器的屏上标度、preempt、出场余量、Single Tap 的在场判断都用这一个常数当基准，**不取第一个物件的滚速**（D258 之前的做法：
+ * 所有物件的屏上速度与 preempt 都按第一个物件的 Multiplier 归一化，常见谱面慢约 4 倍）。
+ * 官方 `Multiplier` 的本仓对应值 = `scrollPxPerMs / TAIKO_BASE_SCROLL_PX_PER_MS`（= `scrollPxPerMs × 10`）。
+ */
+export const TAIKO_BASE_SCROLL_PX_PER_MS = 100 / 1000
+
 /** `TaikoBeatmapConverter.swell_hit_multiplier`：官方同样是 `private const float swell_hit_multiplier = 1.65f`
  *  （`:36`），与 `DifficultyRange` 的 double 结果相乘时提升成 double（22c 号票与 D113 同类的修正；
  *  oracle 夹具在 1.65 与 float 1.65 下给出相同的所需击打数，这里按官方声明取值）。 */
@@ -139,8 +153,9 @@ const SCROLL_SPEED_MAX = 10
  *  `RelativeScaleBeatLengths`，taiko 不开）。taiko 的 `ScrollSpeed` = 绿线的 speedMultiplier（`LegacyBeatmapDecoder.cs:493,558`）。
  *  新值 `SM × 100 × clamp(sv, 0.01, 10) / beatLength`：对 sv 线性，`beatLength` 用原值。
  *  常数 100 沿用本仓既有标度（与下面 `constantSpeed` 分支一致）；官方的 `BaseBeatLength = 1000` 只差一个常数 10。
- *  渲染与出场门控只读滚速之比（`screenPxPerOsuPxMs` 与 `preempt` 都由基准物件推出），绝对标度不影响任何输出；判定本身不读滚速。
- *  SV 1 的物件（绝大多数）新旧两式逐位相同：`precisionAdjustedBeatLength(1, bl) === bl`。 */
+ *  18h（D258）：渲染读的是绝对标度——屏上速度 = `scrollPxPerMs / TAIKO_BASE_SCROLL_PX_PER_MS` × 轨道宽 / timeRange（`TaikoPlayfieldRenderer.render` 的
+ *  `screenPxPerOsuPxMs`），preempt 与出场余量同理（`taikoPreempt.ts`）。绝对标度因此进入屏上位置，改它就改了速度。D258 之前渲染器按第一个物件归一化、只读比值，已废止。
+ *  判定本身不读滚速。SV 1 的物件（绝大多数）新旧两式逐位相同：`precisionAdjustedBeatLength(1, bl) === bl`。 */
 function scrollPxPerMsAt(beatmap: Beatmap, time: number, constantSpeed: boolean): number {
   if (constantSpeed) {
     const first = beatmap.timingPoints[0]

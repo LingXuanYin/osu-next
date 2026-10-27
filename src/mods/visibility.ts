@@ -105,8 +105,8 @@ export const TAIKO_HD_FADE_OUT_START = 1
 export const TAIKO_HD_FADE_OUT_DURATION = 0.375
 
 /**
- * taiko 鼓面物件（鼓卷 tick 与击打）的 HD alpha。`preempt` 由调用方给：本仓的对应物是
- * `timeRangeMs × baseScrollPxPerMs / obj.scrollPxPerMs`（推断，见报告 §3.8 与票面裁定第 5 条）。
+ * taiko 鼓面物件（鼓卷 tick 与击打）的 HD alpha。`preempt` 由调用方给：官方 `preempt = TimeRange / multiplier`（`TaikoModHidden.cs:51`），
+ * 本仓由 `taikoObjectPreemptMs(timeRangeMs, scrollPxPerMs)`（`taikoPreempt.ts`）算出，滚速是绝对标度（18h，D258；此前对第一个物件归一化，已废止）。
  * 淡出自 `S−preempt` 起，时长 0.375·preempt（`TaikoModHidden.cs:51-57`）。
  */
 export function taikoHdAlpha(t: number, S: number, preempt: number): number {
