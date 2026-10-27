@@ -161,8 +161,15 @@ test('导入多难度 .osz 时星级经由 worker 计算，且数值与直接调
   expect(denseRow, `没有找到 Dense 难度行，实际行内容：${JSON.stringify(rowTexts)}`).toBeDefined()
   // 期望文本照官方 `FormatUtils.FormatStarRating`（FormatUtils.cs:46-53）：先 FloorToDecimalDigits(2) 向下取整，
   // 再两位小数。这里独立写一遍、不 import 产品的 formatStarRating，否则测不出格式函数本身写错。
-  expect(sparseRow, `Sparse 难度显示的星级与 golden 值（${(Math.floor(sparseGolden * 100) / 100).toFixed(2)}）不一致——实际：${sparseRow}`).toContain(`${(Math.floor(sparseGolden * 100) / 100).toFixed(2)}★`)
-  expect(denseRow, `Dense 难度显示的星级与 golden 值（${(Math.floor(denseGolden * 100) / 100).toFixed(2)}）不一致——实际：${denseRow}`).toContain(`${(Math.floor(denseGolden * 100) / 100).toFixed(2)}★`)
+  // 46f：星号不再是文字，星级胶囊的文字恰好是 golden 值，胶囊里另有星形图标（`Icon` 的 star）。两处都核：Sparse 与 Dense 各一个胶囊。
+  const sparseText = (Math.floor(sparseGolden * 100) / 100).toFixed(2)
+  const denseText = (Math.floor(denseGolden * 100) / 100).toFixed(2)
+  const sparsePill = rows.filter({ hasText: 'Sparse' }).getByTestId('row-star')
+  const densePill = rows.filter({ hasText: 'Dense' }).getByTestId('row-star')
+  await expect(sparsePill, `Sparse 星级胶囊的文字应恰好是 golden 值 ${sparseText}`).toHaveText(sparseText)
+  await expect(densePill, `Dense 星级胶囊的文字应恰好是 golden 值 ${denseText}`).toHaveText(denseText)
+  await expect(sparsePill.locator('svg[data-icon="star"]'), 'Sparse 星级胶囊里有星形图标').toHaveCount(1)
+  await expect(densePill.locator('svg[data-icon="star"]'), 'Dense 星级胶囊里有星形图标').toHaveCount(1)
 
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
