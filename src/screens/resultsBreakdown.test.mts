@@ -249,7 +249,7 @@ test('判定次数（裁定 11）：失败局只计失败之前的判定：各�
 })
 
 // 下面几条直接驱动真实的 ruleset（与 `TaikoRuleset.test.mts` / `ManiaRuleset.test.mts` 同一套输入），
-// 检查「判定次数」的 x 与各显示行的关系（裁定 11）：各显示行之和 + 被隐藏的判定 = x；通过且全部判完 → x = y（mania 断体局的 x = y 标 todo，见 D277）。
+// 检查「判定次数」的 x 与各显示行的关系（裁定 11）：各显示行之和 + 被隐藏的判定 = x；通过且全部判完 → x = y（mania 断体局的 x = y 见 D277，20e 已补）。
 
 function taikoBeatmap(objects: string) {
   return parseBeatmap(
@@ -339,8 +339,8 @@ test('判定次数（裁定 11）· mania：断开的 hold 身体：各显示行
   assert.equal(statisticsTotal(rows) + hiddenJudgementCount(state.scoreResultCounts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
 })
 
-// 通过局的 x = y 留给 D277 / 20e：本地 mania 不给身体与长条本身发判定，断体局的 x 比 y 多一次。
-test('判定次数（裁定 11）· mania：断开的 hold 身体的通过局：x = y', { todo: 'D277 → 20e：本地 mania 不给身体与长条本身发判定' }, () => {
+// 通过局的 x = y（D277，20e 已补）：身体与长条本身按官方各判一次，断体局的 x 与 y 同单位相等。
+test('判定次数（裁定 11）· mania：断开的 hold 身体的通过局：x = y', () => {
   const progress = judgementProgress(brokenHoldState())
   assert.equal(progress.judged, progress.total, '通过且全部判完：x = y')
 })

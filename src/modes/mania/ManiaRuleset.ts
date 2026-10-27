@@ -28,10 +28,13 @@
 //     做下界，本实现统一成"只要头已判定（无论命中还是自动 miss）且尾未判定，任意按下都能把
 //     `isHolding` 置真"，不单独复刻头 miss 那条更紧的下界——这条路径极其边缘（先漏头、还想博尾），
 //     差异只发生在"漏头之后隔了很久才重新按下"这种反常操作，写进了最终报告的"最不确定的两处"。
-//   - **`HoldNoteBody` 命中（`IgnoreHit`）从不生成 `JudgementResult`**：`IgnoreHit` 对
-//     `ScoreProcessor`/`HealthProcessor` 双方都是数值上的纯 no-op（`isScorable(IgnoreHit)===false`，
-//     `ManiaHealthProcessor` 的表里也没有它），生成它除了让调用序列看起来更像官方之外没有任何
-//     可观察效果；只有 `ComboBreak`（真正打断连击）才会真的调用处理器。
+//   - **长条的身体与长条本身各发一次判定**：身体尾命中时发 `IgnoreHit`（尾失误时仍是原有的 `ComboBreak`），
+//     长条本身尾命中发 `IgnoreHit`、否则 `IgnoreMiss`；这些判定都是 `hasHitWindows:false`，与尾判定同一真实时刻，
+//     进判定栈。理由：结算页的「判定次数 x / y」是 `scoreResultCounts`/`maximumResultCounts` 之和（46e 票面裁定 11），
+//     每个长条的四次判定（头、尾、身体、长条本身）都要计数，通过且全判完的局才会 x = y。`IgnoreHit`/`IgnoreMiss`
+//     对分数、连击、HP 都是数值上的 no-op（`isScorable`/`affectsCombo` 都为假，`ManiaHealthProcessor` 的表里是 0），
+//     只进计数。三次判定的先后照官方 `DrawableHoldNote.cs`，两条路径不同，见 `judgeTailAndBody`。HP 模拟不收这两条
+//     描述符，见 `buildDescriptors`。
 
 import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
 import { createMostValidObjectState, resetMostValidObjectState, resolveMostValidPiece, type MostValidObjectState, type MostValidPieceCandidate } from '../../audio/mostValidObject.ts'
@@ -81,6 +84,7 @@ export interface ManiaHoldState {
   headResult: HitResult | null
   tailJudged: boolean
   tailResult: HitResult | null
+  /** 身体是否已判（至多一次：`IgnoreHit` 或 `ComboBreak`，见 `applyBodyJudgement`）；撤销由身体判定自己的 undo 复原。 */
   bodyJudged: boolean
   /** 是否发生过至少一次"提前松手"——决定尾判定是否要封顶到 Meh（官方 `GetCappedResult`）。 */
   bodyBroken: boolean
@@ -220,9 +224,9 @@ export class ManiaRuleset implements ModeRuleset {
     this.judgementStack = new JudgementStack()
     this.holdInputLog = []
 
-    const descriptors = this.buildDescriptors(objects)
+    // 全中模拟两份（见 `buildDescriptors` 的 `withHoldAux`）：计分的满数要含身体与长条本身，HP 的不含。
     this.scoreProcessor = new ManiaScoreProcessor()
-    this.scoreProcessor.applyBeatmap(descriptors)
+    this.scoreProcessor.applyBeatmap(this.buildDescriptors(objects, { withHoldAux: true }))
     // 22b 号票：见 `OsuRuleset.loadBeatmap` 同一处注释——分数倍率的官方上下文用未烤 HR/EZ 的
     // 原始难度。
     {
@@ -243,7 +247,7 @@ export class ManiaRuleset implements ModeRuleset {
     // 拟合搜索——目的不是拿掉血率，是拿副产的 `hpMultiplierNormal`，见 healthProcessor.ts 头注释
     // 与本模块类头引用的官方源码。
     this.healthProcessor = new ManiaHealthProcessor(this.firstObjectTimeMs, 0)
-    this.healthProcessor.applyBeatmap(descriptors, { hpSetting: beatmap.difficulty.hpDrainRate })
+    this.healthProcessor.applyBeatmap(this.buildDescriptors(objects, { withHoldAux: false }), { hpSetting: beatmap.difficulty.hpDrainRate })
     // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
     if (options?.failVeto) this.healthProcessor.addFailVeto(options.failVeto)
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
@@ -336,9 +340,13 @@ export class ManiaRuleset implements ModeRuleset {
 
   /** 按判定发生时刻（头=开始时间，尾=结束时间）排序——mania 多列同时出判定是常态，`ScoreProcessor`/
    *  `HealthProcessor` 的 `applyBeatmap` 模拟需要按真实判定顺序喂，不是按物件在谱面里的原始顺序
-   *  （原始顺序里尾可能排在别的物件的头之前，取决于长条长度）。`HoldNoteBody` 不参与模拟，
-   *  见类头注释。 */
-  private buildDescriptors(objects: readonly ManiaColumnObject[]): JudgementDescriptor[] {
+   *  （原始顺序里尾可能排在别的物件的头之前，取决于长条长度）。
+   *
+   *  `withHoldAux`：计分的全中模拟要为每个长条再加身体与长条本身各一条（`IgnoreHit`，与尾同一时刻），
+   *  否则 `maximumResultCounts` 比实际发出的判定少（见 `judgeTailAndBody`）。HP 模拟不收这两条：
+   *  `LegacyDrainingHealthProcessor.computeDrainRate` 的 `recovery` 项按 `topLevelObjects` 的个数取平均，
+   *  而那个列表由描述符派生，多两条就会改掉 `hpMultiplierNormal`，进而改游戏中 Good/Great/Perfect 的血量增量。 */
+  private buildDescriptors(objects: readonly ManiaColumnObject[], opts: { withHoldAux: boolean }): JudgementDescriptor[] {
     const descriptors: JudgementDescriptor[] = []
     for (const o of objects) {
       if (o.kind === 'tap') {
@@ -346,6 +354,11 @@ export class ManiaRuleset implements ModeRuleset {
       } else {
         descriptors.push({ maxResult: HitResult.Perfect, hasHitWindows: true, endTimeMs: o.headTime, gameplayRate: 1, maniaIsHeadOrTail: true })
         descriptors.push({ maxResult: HitResult.Perfect, hasHitWindows: true, endTimeMs: o.tailTime, gameplayRate: 1, maniaIsHeadOrTail: true })
+        if (opts.withHoldAux) {
+          // 身体（`HoldNoteBodyJudgement`）与长条本身（`IgnoreJudgement`）：`HitWindows.Empty`，上限 0（官方 HoldNoteBody.cs:20、HoldNote.cs:128）。
+          descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: 0 })
+          descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: 0 })
+        }
       }
     }
     descriptors.sort((a, b) => (a.endTimeMs ?? 0) - (b.endTimeMs ?? 0))
@@ -515,11 +528,6 @@ export class ManiaRuleset implements ModeRuleset {
     const hasBreak = !headWasHit || hold.bodyBroken
     const capped = result > HitResult.Meh && hasBreak ? HitResult.Meh : result
 
-    // 26 号票：`bodyJudged` 在本方法末尾可能被就地置 true（"官方 IgnoreHit 是数值上纯 no-op、不
-    // 生成 JudgementResult"那条分支，见下方与类头注释）——这个副作用没有自己独立的判定栈条目，
-    // 必须由尾判定自己的 `undo()` 一并复原，所以先把"进方法前"的值存下来。
-    const bodyJudgedBefore = hold.bodyJudged
-
     hold.tailJudged = true
     hold.tailResult = capped
     this.judgedCount++
@@ -544,7 +552,6 @@ export class ManiaRuleset implements ModeRuleset {
         hold.tailJudged = false
         hold.tailResult = null
         this.judgedCount--
-        hold.bodyJudged = bodyJudgedBefore
       },
       // 28b-fix 号：尾恒为空——官方 `HoldNote.CreateDefaultNodeSamples`（未被 `ManiaBeatmapConverter`/
       // `ConvertHitObjectParser` 覆写,mania 长条不是 `IHasPathWithRepeats`,永远吃不到 `NodeSamples`
@@ -554,14 +561,28 @@ export class ManiaRuleset implements ModeRuleset {
       hold.column,
     )
 
-    if (!hold.bodyJudged) {
-      if (capped === HitResult.Miss) {
-        // 与尾判定同一个真实时刻——body break 是尾判定的直接后果，不是独立发生的事件。
-        this.applyBodyComboBreak(hold, hold.tailTime + rawOffset, passiveThresholdMs)
-      } else {
-        // 官方 IgnoreHit：数值上纯 no-op，见类头注释，不生成 JudgementResult。
-        hold.bodyJudged = true
-      }
+    // 身体与长条本身，与尾判定同一个真实时刻（`atMs` = `hold.tailTime+rawOffset`）。先后照官方
+    // `DrawableHoldNote.cs`，两条路径不同：
+    //   - 主动松手（`passiveThresholdMs` 未传，即 `handleRelease`，官方 `OnReleased` :338-360）：`Tail.UpdateResult()`
+    //     同步判尾，紧接着 `Body.TriggerResult(Tail.IsHit)` 同步判身体；长条本身要等父物件下一次 `CheckForResult`
+    //     （:278-293，父物件自己的 `UpdateAfterChildren` 里调用）才判。→ 尾、身体、长条本身。
+    //   - 被动到期（`passiveThresholdMs` 已传，即 `finishTailForcefully`，官方 `CheckForResult` :278-293）：同一次调用里
+    //     先 `ApplyMaxResult()`/`MissForcefully()`（:283/:285，长条本身），再 `Body.TriggerResult(Tail.IsHit)`（:289，身体）。
+    //     → 尾、长条本身、身体。
+    // 主动松手路径上尾只可能判 Meh 及以上（或不判）：尾的 meh 窗之外，输入前的被动扫描（`sweepPassiveBefore`，判据
+    // `canBeHitMania`）已先把它判成被动 Miss。所以那条路径上身体与长条本身实际都是 IgnoreHit，两者的先后在结果上
+    // 不可分，仍照官方排。
+    // 被动到期时尾必为 Miss（`finishTailForcefully` 只传 `defaultMinResultFor`），所以那条路径上长条本身恒为
+    // IgnoreMiss；身体若已判（早松手时已发过 ComboBreak）则跳过，与官方 `TriggerResult` 的 `AllJudged` 早退一致。
+    const bodyAtMs = hold.tailTime + rawOffset
+    const bodyType = capped === HitResult.Miss ? HitResult.ComboBreak : HitResult.IgnoreHit
+    const holdType = capped === HitResult.Miss ? HitResult.IgnoreMiss : HitResult.IgnoreHit
+    if (passiveThresholdMs === undefined) {
+      if (!hold.bodyJudged) this.applyBodyJudgement(hold, bodyAtMs, bodyType)
+      this.applyHoldJudgement(hold, bodyAtMs, holdType)
+    } else {
+      this.applyHoldJudgement(hold, bodyAtMs, holdType, passiveThresholdMs)
+      if (!hold.bodyJudged) this.applyBodyJudgement(hold, bodyAtMs, bodyType, passiveThresholdMs)
     }
 
     this.maybeAdvanceCursor(hold.column)
@@ -569,12 +590,12 @@ export class ManiaRuleset implements ModeRuleset {
 
   private breakBodyOnce(hold: ManiaHoldState, atTimeMs: number): void {
     if (hold.bodyJudged) return
-    this.applyBodyComboBreak(hold, atTimeMs)
+    this.applyBodyJudgement(hold, atTimeMs, HitResult.ComboBreak)
   }
 
   /**
-   * 26 号票：`atTimeMs` 是这次 break 真实发生的谱面时间——早松手时是松手那一刻（`handleRelease`
-   * 传入 `timeMs`，可能远早于 `hold.tailTime`），尾判定判成 Miss 时是尾判定自己的真实时刻
+   * 26 号票：`atTimeMs` 是这次判定真实发生的谱面时间——早松手时是松手那一刻（`handleRelease`
+   * 传入 `timeMs`，可能远早于 `hold.tailTime`），尾判定判成 Miss/命中时是尾判定自己的真实时刻
    * （`judgeTailAndBody` 传入 `hold.tailTime+rawOffset`）。旧实现固定用 `timeOffsetMs=0`（即
    * `judgedAtMs` 恒等于 `hold.tailTime`），这对"松手时刻远早于尾判定时刻"的早松手场景是错的：
    * seek 到"早松手之后、尾判定之前"的任意 M 时，`judgedAtMs` 若仍钉在 `hold.tailTime`（>M）会
@@ -582,17 +603,21 @@ export class ManiaRuleset implements ModeRuleset {
    * 发生过）。改成 `timeOffsetMs = atTimeMs - hold.tailTime` 让 `judgedAtMs`（=`endTimeMs+
    * timeOffsetMs`）精确等于 `atTimeMs`，与 `judgementStack.ts` 头注释"`RawTime`=ApplyResult 真正
    * 被调用时的谱面时间"这条不变量对齐。
+   *
+   * 身体判定（官方 `HoldNoteBodyJudgement`：满 IgnoreHit，最低 ComboBreak；`HitWindows.Empty`，上限 0）。
+   * `type` 由尾判定的结果定（尾 Miss → ComboBreak，否则 IgnoreHit），或由早松手定（`breakBodyOnce` → ComboBreak）。
+   * 撤销（undo）复原身体自己的两个字段；尾判定的撤销不再碰它（`bodyJudged` 不靠尾判定顺带复原）。
    */
-  private applyBodyComboBreak(hold: ManiaHoldState, atTimeMs: number, passiveThresholdMs?: number): void {
+  private applyBodyJudgement(hold: ManiaHoldState, atTimeMs: number, type: HitResult, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(atTimeMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     hold.bodyJudged = true
-    hold.bodyBroken = true
+    hold.bodyBroken = type === HitResult.ComboBreak
     this.applyAndTrack(
       createJudgementResult({
-        type: HitResult.ComboBreak,
+        type,
         maxResult: HitResult.IgnoreHit,
         timeOffsetMs: atTimeMs - hold.tailTime,
         endTimeMs: hold.tailTime,
@@ -609,8 +634,37 @@ export class ManiaRuleset implements ModeRuleset {
         hold.bodyJudged = false
         hold.bodyBroken = false
       },
-      // ComboBreak：`isHit(ComboBreak)` 恒为 false（见 `hitResult.ts`），samples 参数不影响播放，
-      // 传空表即可。
+      // 身体判定不带打击音：传空表（`applyAndTrackNow` 对 `IgnoreHit` 也会把事件交给 soundListener，空表即不发声）。
+      [],
+      hold.column,
+    )
+  }
+
+  /**
+   * 长条本身的判定（官方 `HoldNote.CreateJudgement()` = `IgnoreJudgement`：满 IgnoreHit，最低 IgnoreMiss；
+   * `HitWindows.Empty`，上限 0，`HoldNote.cs:126-128`）。时刻与尾判定相同；`type` 由尾判定结果定（尾命中 → IgnoreHit，
+   * 否则 IgnoreMiss，见 `judgeTailAndBody`）。它不改任何物件字段，撤销只需要 ScoreProcessor/HealthProcessor 的 revertResult。
+   */
+  private applyHoldJudgement(hold: ManiaHoldState, atTimeMs: number, type: HitResult, passiveThresholdMs?: number): void {
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    const judgedAtMs = this.deliveryKeyMs(atTimeMs)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
+    this.applyAndTrack(
+      createJudgementResult({
+        type,
+        maxResult: HitResult.IgnoreHit,
+        timeOffsetMs: atTimeMs - hold.tailTime,
+        endTimeMs: hold.tailTime,
+        // 官方 HoldNote.cs:128：HitWindows.Empty，上限 0。
+        maxJudgementOffsetMs: 0,
+        passiveThresholdMs,
+        gameplayRate: this.getGameplayRate(),
+        hasHitWindows: false,
+      }),
+      undefined,
+      judgedAtMs,
+      () => {},
       [],
       hold.column,
     )
