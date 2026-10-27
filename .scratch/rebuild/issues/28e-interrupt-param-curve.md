@@ -111,3 +111,21 @@
 - m4 副本建好了（共用函数去掉 `cancelScheduledValues`），单测层红 9 条。浏览器里的读数等第二阶段。
 - 检查链退出 0，单测 4021/4021。
 - **实现方顺带查出的工具问题**：`tools/local/mut-copy.mjs` 不拷仓库根的 `design/`，副本里跑全量单测时，`src/design/fontFaceSrc.test.mts` 报 `ENOENT`，4 条假红。46d 的守卫单测读 `design/_tokens.css` 之后才有这个问题。第二阶段由本票顺手修：拷贝清单加上 `design`，文件头说明同步。
+
+## 第二阶段放行（2026-10-27，leader）
+
+浏览器通道交给本票。27-2 第二阶段 c 先做单测层，等本票跑完再开浏览器。
+
+1. **先修两个本机工具，再开浏览器**（都在 `tools/local/`，没有别的道在改）：
+   - `mut-copy.mjs`：拷贝清单加上 `design`，文件头同步（第一阶段补修已定）。
+     - **核对**：新建一份副本，`src/design/fontFaceSrc.test.mts` 在副本里跑通。
+   - `gpu-adapter.mjs`（D279）：探测没读到独显时不写缓存，下次重新探测；本次用的是哪个适配器，要在运行输出里看得到。
+     - **核对**：先删掉自己工作树里的 `.tmp/local-gpu-adapter.json`（有就删），跑一次，缓存里的 LUID 不是空的，运行输出里有适配器。
+     - 失败分支能不能在不开浏览器的情况下验证，由实现方提出做法；做不到就照实写「只读代码核对」。
+2. **浏览器 spec**：验收「浏览器里的直接证据」两条。用共用函数打断之后单调走向末值；对照组改用 `cancelAndHoldAtTime`，读到回升。
+3. **端到端拔线**：
+   - m4（共用函数去掉 `cancelScheduledValues`）→ 主用例「页面错误为空」红；
+   - m1（共用函数改回 `cancelAndHoldAtTime`）跑一次，照实记下读数（第一阶段审查第 5 条：多半测不出）。
+4. **回归**：验收「端到端回归」的清单，加上第一阶段审查补的 `24f-metronome-start-gap`。清单与通过数写进报告。
+5. **跑法**：端口 42295，`--gpu`；前台调用加 `--global-timeout`，取值低于那次 Bash 的超时。每次跑完读 `.tmp/local-gpu-adapter.json`，LUID 不是空的才算在独显上跑过。
+6. 检查链退出码 0。
