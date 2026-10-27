@@ -39,7 +39,10 @@
    - 前 1.25 s 墙钟里，谱面时间推进约 `1.25 × (1 − 1.25 / 5) = 0.94` s，按本次实测帧间隔定容差；
    - 2.5 s 时谱面时间停住；
    - 拔线必须红。
-3. 判定、HP 与计分在失败演出期间的行为不变：官方 `HasFailed` 闩锁之后 HP 不再变。
+3. 判定、HP 与计分在失败演出期间的行为与官方一致（2026-10-27 leader 订正，原句「`HasFailed` 闩锁之后 HP 不再变」不准）：
+   - 闩锁之后的判定不再改 HP，也不再计分（`osu.Game/Rulesets/Scoring/HealthProcessor.cs:49-52`、`ScoreProcessor.cs:244`）；
+   - 掉血不看 `HasFailed`（`DrainingHealthProcessor.cs:85-97`）。`HealthProcessor` 挂在 `FrameStableComponents` 下（`osu.Game/Screens/Play/Player.cs:466-469`），失败演出期间游戏时钟还在走，所以 HP 照常按谱面时间往下掉，直到时钟停住；
+   - 端到端的夹具要让失败那一刻 HP > 0、分数 > 0（例如开 SD），否则读数全是 0，分不出闩锁有没有起作用。
 4. **回归**：`tests/gameplay-pause-fail.spec.ts`、失败相关的其余 spec（开工时按 testid 列全）、`src/engine/AudioClock.test.mts`、`src/screens/gameplayFailSequence*.test.mts`；`npm run check` 退出 0。
 5. **视觉循环 ≥ 3 轮**：失败演出开始后 0.5 s、1.5 s、2.5 s 各截一张，物件越来越慢、最后停住。
 
