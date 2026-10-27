@@ -76,7 +76,7 @@ test('D207：慢物件（SV<1）与快物件（SV>1）都在同一个出场边�
   expect(ratioSlow, 'B（SV 0.5）的 s/base 应 < 1，否则夹具的 SV 没有生效').toBeLessThan(1)
   expect(ratioFast, 'F（SV 2）的 s/base 应 > 1').toBeGreaterThan(1)
 
-  // 标定 timeRange：基准物件在 S_0 − 1500 ms 时的位置（已知 s = base）。
+  // 标定基准物件的 preempt（18h 之后 = timeRange / Multiplier_base；`tw / 屏上速度` 与绝对标度无关）：基准物件在 S_0 − 1500 ms 时的位置（已知 s = base）。
   const cal = await readPresenceAt(page, c.baseMs - 1500, c.baseMs)
   expect(cal.present, '基准物件在 S_0 − 1500 ms 时应在场').toBe(true)
   const tw = cal.edge - cal.hitTargetX
@@ -89,7 +89,7 @@ test('D207：慢物件（SV<1）与快物件（SV>1）都在同一个出场边�
 
   async function check(label: string, objectMs: number, ratio: number, loMs: number, hiMs: number): Promise<void> {
     const f: FirstVisible = await findFirstVisible(page, objectMs, loMs, hiMs)
-    const predicted = objectMs - (timeRangeMs / ratio) * (1 + marginPx / tw) // preempt_i = timeRange × base / s_i = timeRange / ratio；18d：再加官方出场余量折成的时间
+    const predicted = objectMs - (timeRangeMs / ratio) * (1 + marginPx / tw) // preempt_i = preempt_base / ratio_i = timeRange / Multiplier_i（18h）；18d：再加官方出场余量折成的时间
     const entry: Record<string, unknown> = { objectMs, ratio, loMs, hiMs, predictedFirstVisibleMs: predicted, firstVisibleMs: f.tMs, note: f.note, probes: f.probes, atFirst: f.atFirst, later: f.later }
     rec[label] = entry
     if (f.tMs === null || !f.atFirst || !f.later || f.atFirst.x === null || f.later.x === null) {
