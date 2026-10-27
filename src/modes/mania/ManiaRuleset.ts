@@ -26,12 +26,14 @@
 //     也过可击检查。命中（`Column.cs:178` 的 `result.IsHit`，含头与尾的命中）之后，`forceMissBefore` 把结束时刻早于
 //     它起点、还没判的物件强制判 Miss；长条依次为长条本身 IgnoreMiss、头 Miss、尾 Miss、身体 ComboBreak
 //     （`DrawableHoldNote.cs:296-302`）。规则表与出处见 20f 票面与报告。
-//   - **续按长条的其余检查没有照官方**（票面没有要求，改前即如此，本票保持不变）：不查尾的宽容判定
-//     （`DrawableHoldNote.cs:322-323`）与头的下界（`:332-333`）；续按判中后也不把按下继续传给后面的物件（`:327`）。
-//   - **头未命中后仍可重新按住去博尾判定**：官方 `beginHoldAt` 用 `-Head.HitWindows.WindowFor(Miss)`
-//     做下界，本实现统一成"只要头已判定（无论命中还是自动 miss）且尾未判定，任意按下都能把
-//     `isHolding` 置真"，不单独复刻头 miss 那条更紧的下界——这条路径极其边缘（先漏头、还想博尾），
-//     差异只发生在"漏头之后隔了很久才重新按下"这种反常操作，写进了最终报告的"最不确定的两处"。
+//   - **续按长条（头已判、尾未判）照官方 `OnPressed`**（`DrawableHoldNote.cs:316-327`，20f 修复轮）：先过可击检查（`:316`）；
+//     按下时刻已过尾的起点、且超出尾的 Meh 窗（`CanBeHit`，用原始偏移，不除宽容系数）的，不续按，按下交给后面的物件（`:322-323`）；
+//     否则续按（置按住、记 `holdInputLog`），然后按下照样交给后面的物件，不就此停下（`:327`，`Head.UpdateResult()` 对已判的头返回假）。
+//   - **头的下界不写代码**（官方 `beginHoldAt` 的 `-Head.HitWindows.WindowFor(Miss)`，`:330-336`）：头已判时，按下时刻不会早于头的判定时刻——
+//     被动判定发生在头的 Meh 窗关闭之后，主动判定的头的时刻不早于它的 Miss 窗下界，之后的按下都更晚。所以下界自动满足，
+//     "头未命中（已判 Miss）之后仍可重新按住去博尾"与官方一致。
+//   - **判定落定之后结束按住**（`DrawableHoldNote.cs:292`、`:301`，`ReportHoldState(false)`）：长条本身的判定落定（被动到期、强制 miss、
+//     松手判尾）时，`applyHoldJudgement` 里置 `isHolding` 为假，并记进 `holdInputLog`，倒回时由 `seekTo` 的推导复原。
 //   - **长条的身体与长条本身各发一次判定**：身体尾命中时发 `IgnoreHit`（尾失误时仍是原有的 `ComboBreak`），
 //     长条本身尾命中发 `IgnoreHit`、否则 `IgnoreMiss`；这些判定都是 `hasHitWindows:false`，与尾判定同一真实时刻，
 //     进判定栈。理由：结算页的「判定次数 x / y」是 `scoreResultCounts`/`maximumResultCounts` 之和（46e 票面裁定 11），
@@ -362,9 +364,10 @@ export class ManiaRuleset implements ModeRuleset {
       } else {
         descriptors.push({ maxResult: HitResult.Perfect, hasHitWindows: true, endTimeMs: o.headTime, gameplayRate: 1, maniaIsHeadOrTail: true })
         descriptors.push({ maxResult: HitResult.Perfect, hasHitWindows: true, endTimeMs: o.tailTime, gameplayRate: 1, maniaIsHeadOrTail: true })
-        // 身体（`HoldNoteBodyJudgement`）与长条本身（`IgnoreJudgement`）：`HitWindows.Empty`，上限 0（官方 HoldNoteBody.cs:20、HoldNote.cs:128）。
+        // 身体（`HoldNoteBodyJudgement`）：`HitWindows.Empty`，上限 0（官方 HoldNoteBody.cs:20）。长条本身（`IgnoreJudgement`）：上限取尾的
+        // （官方 HoldNote.cs:94 → TailNote.cs:23，同 `applyHoldJudgement`）。模拟里偏移为 0，上限不改变处理时刻，两处只为与逐帧路径写同一个值。
         descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: 0 })
-        descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: 0 })
+        descriptors.push({ maxResult: HitResult.IgnoreHit, hasHitWindows: false, endTimeMs: o.tailTime, gameplayRate: 1, maxJudgementOffsetMs: this.tailWindows.miss * RELEASE_WINDOW_LENIENCE })
       }
     }
     descriptors.sort((a, b) => (a.endTimeMs ?? 0) - (b.endTimeMs ?? 0))
@@ -488,7 +491,8 @@ export class ManiaRuleset implements ModeRuleset {
   /**
    * 按下（官方 `KeyBindingContainer.PropagatePressed`：队列里第一个收下的为止，见类头注释的 note lock 一条）：
    * 从本列游标起，依开始时刻的先后逐个问。不可击（下一个物件已经开始，`OrderedHitPolicy.IsHittable`）、或判不了
-   * （`resultForMania` 为 None）的，交给后面的物件。
+   * （`resultForMania` 为 None）的，交给后面的物件。续按长条（头已判、尾未判）过官方 `OnPressed` 的尾宽容检查（`DrawableHoldNote.cs:322-323`），
+   * 续按之后按下照样交给后面的物件（`:327`）。
    */
   private handlePress(column: number, queue: readonly ManiaColumnObject[], timeMs: number, deliveredAtMs: number): void {
     for (let i = this.columnCursor[column]!; i < queue.length; i++) {
@@ -514,11 +518,13 @@ export class ManiaRuleset implements ModeRuleset {
       // 长条尾已判 = 整个长条判完（官方 `DrawableHoldNote.cs:306` 的 AllJudged），按下不收。
       if (o.tailJudged) continue
       if (o.headJudged) {
-        // 续按（范围缩减，见类头注释）：这条分支完全不产生 `JudgementResult`（没有可回退的判定），
-        // 只把 `isHolding` 翻转记进 `holdInputLog` 供 `seekTo()` 重新推导——见该字段注释。
+        // 续按（官方 `DrawableHoldNote.cs:322-327`）：按下时刻已过尾的起点、且超出尾的 Meh 窗（`CanBeHit`，原始偏移）的，不续按，交给后面。
+        if (timeMs > o.tailTime && !canBeHitMania(timeMs - o.tailTime, this.tailWindows)) continue
+        // 否则续按：这条分支完全不产生 `JudgementResult`（没有可回退的判定），只把 `isHolding` 翻转记进 `holdInputLog`，
+        // 供 `seekTo()` 重新推导——见该字段注释。然后按下照样交给后面的物件，不就此停下（`Head.UpdateResult()` 对已判的头返回假）。
         o.isHolding = true
         this.holdInputLog.push({ index: o.index, timeMs, deliveredAtMs, holding: true })
-        return
+        continue
       }
       const offset = timeMs - o.headTime
       const result = resultForMania(offset, this.windows)
@@ -746,9 +752,11 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   /**
-   * 长条本身的判定（官方 `HoldNote.CreateJudgement()` = `IgnoreJudgement`：满 IgnoreHit，最低 IgnoreMiss；
-   * `HitWindows.Empty`，上限 0，`HoldNote.cs:126-128`）。时刻与尾判定相同；`type` 由尾判定结果定（尾命中 → IgnoreHit，
-   * 否则 IgnoreMiss，见 `judgeTailAndBody`）。它不改任何物件字段，撤销只需要 ScoreProcessor/HealthProcessor 的 revertResult。
+   * 长条本身的判定（官方 `HoldNote.CreateJudgement()` = `IgnoreJudgement`：满 IgnoreHit，最低 IgnoreMiss；`HitWindows.Empty`，
+   * `HoldNote.cs:126-128`）。上限取尾的（`HoldNote.cs:94` 覆写 `MaximumJudgementOffset => Tail.MaximumJudgementOffset`，即
+   * `TailNote.cs:23` 的 miss 窗 × `RELEASE_WINDOW_LENIENCE`，与 `judgeTailAndBody` 的尾判定同一个式子）。时刻与尾判定相同；
+   * `type` 由尾判定结果定（尾命中 → IgnoreHit，否则 IgnoreMiss，见 `judgeTailAndBody`）。它不改任何物件字段，撤销只需要
+   * ScoreProcessor/HealthProcessor 的 revertResult。判定落定时结束按住（`settleHolding`）。
    */
   private applyHoldJudgement(hold: ManiaHoldState, atTimeMs: number, type: HitResult, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
@@ -761,8 +769,8 @@ export class ManiaRuleset implements ModeRuleset {
         maxResult: HitResult.IgnoreHit,
         timeOffsetMs: atTimeMs - hold.tailTime,
         endTimeMs: hold.tailTime,
-        // 官方 HoldNote.cs:128：HitWindows.Empty，上限 0。
-        maxJudgementOffsetMs: 0,
+        // 官方 HoldNote.cs:94 → TailNote.cs:23：取尾的上限（与 judgeTailAndBody 的尾判定同一个式子）。
+        maxJudgementOffsetMs: this.tailWindows.miss * RELEASE_WINDOW_LENIENCE,
         passiveThresholdMs,
         gameplayRate: this.getGameplayRate(),
         hasHitWindows: false,
@@ -773,6 +781,18 @@ export class ManiaRuleset implements ModeRuleset {
       [],
       hold.column,
     )
+    this.settleHolding(hold, atTimeMs, judgedAtMs)
+  }
+
+  /**
+   * 长条本身的判定落定：结束按住（官方 `DrawableHoldNote.cs:292` 的 `CheckForResult` 与 `:301` 的 `MissForcefully`，
+   * 都在判定之后 `ReportHoldState(Time.Current, false)`）。翻转记进 `holdInputLog`，与 `seekTo` 的 `recomputeHoldingState`
+   * 走同一条推导路径，不另起一套（见 `holdInputLog` 字段注释）。主动松手路径（`handleRelease`）已先置假，这里是空操作。
+   */
+  private settleHolding(hold: ManiaHoldState, atTimeMs: number, judgedAtMs: number): void {
+    if (!hold.isHolding) return
+    hold.isHolding = false
+    this.holdInputLog.push({ index: hold.index, timeMs: atTimeMs, deliveredAtMs: judgedAtMs, holding: false })
   }
 
   private isHitResult(result: HitResult): boolean {

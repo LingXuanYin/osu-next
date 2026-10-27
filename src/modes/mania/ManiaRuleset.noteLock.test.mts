@@ -6,6 +6,13 @@
 //   (a) 头未判、下一个音符已开始，按下落到音符，长条照规则表强制 miss；
 //   (b) 头已被动 Miss、尾未判、下一个音符已开始，按下落到音符，不续按长条；
 //   (c) 下一个物件还没开始时，现有行为不变；倒回到按下之前再前进，与从零播放逐项相同。
+// 20f 修复轮（裁定 2、3、4）：续按照官方 `DrawableHoldNote.cs:316-327`；长条本身的判定上限取尾的（`HoldNote.cs:94`）；
+// 判定落定之后结束按住（`DrawableHoldNote.cs:292`、`:301`）。用例：
+//   (d) 续按后按下交给后面的音符：音符被这一下判中，长条同一下被强制 miss，按住随之结束；
+//   (e) 尾的宽容期里按下（超出尾的 Meh 窗，尾未被动判）：不续按，按下没有被收下；
+//   (f) 续按（正向）：早松手后重新按住，被动到期判定落定之后结束按住；
+//   读（改前改后各跑一遍，原文存在 evidence/fix1）：被动到期与晚松手时三条判定的处理时刻与应用顺序；
+//   倒回：被动到期与 (d) 的判定落定之前再前进，isHolding 与从零播放逐项相同。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -225,5 +232,201 @@ test('倒回到 (b) 的按下之前再前进：判定与计数和从零播放逐
     ['press', 1400, 0],
     ['advance', 1500],
   ])
+  assert.deepEqual(snapshot(rewound), expected)
+})
+
+// ---- 20f 修复轮 ----
+
+type Steps = Parameters<typeof run>[1]
+
+/** 长条的按住状态（`isHolding`），`index` 是它在 `columnObjects` 里的位置。 */
+function held(ruleset: ManiaRuleset, index = 0): boolean {
+  return (ruleset.columnObjects[index] as { isHolding: boolean }).isHolding
+}
+
+/** 每次判定的结果与处理时刻，按应用顺序逐项配对：`onJudgementCommitted` 与判定事件在同一处、按同一顺序发出。 */
+function appliedInOrder(beatmapText: string, steps: Steps): Array<{ result: HitResult; processedMs: number | undefined }> {
+  const processed: number[] = []
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(maniaBeatmap(beatmapText), { onJudgementCommitted: (ms) => processed.push(ms) })
+  run(ruleset, steps)
+  return ruleset.getScoreState().hitEvents.map((e, i) => ({ result: e.result, processedMs: processed[i] }))
+}
+
+/** 官方 `TailNote.cs:19` 的 `RELEASE_WINDOW_LENIENCE`。 */
+const LENIENCE = 1.5
+
+// 读（改前改后各跑一遍）：被动到期那一帧，尾、长条本身、身体的处理时刻与应用顺序。被动结果的处理时刻是
+// endTimeMs + passiveThresholdMs（`judgementResult.ts` 的 `judgementProcessedTimeMs`），不经上限钳位，所以三者同一时刻；
+// 应用顺序由稳定排序定为 尾、长条本身、身体（规则表 R6）。
+test('读：被动到期时，尾、长条本身、身体的处理时刻相同，应用顺序为 尾、长条本身、身体', (t) => {
+  const rows = appliedInOrder('64,192,1000,128,0,1300:0:0:0:0:', [['advance', 1000], ['press', 1000, 0], ['advance', 1510]])
+  t.diagnostic(`passive-expiry rows=${JSON.stringify(rows)}`)
+  const expiredAt = 1300 + W.meh * LENIENCE
+  assert.deepEqual(
+    rows.map((r) => r.result),
+    [HitResult.Perfect, HitResult.Miss, HitResult.IgnoreMiss, HitResult.ComboBreak],
+  )
+  assert.deepEqual(
+    rows.slice(1).map((r) => r.processedMs),
+    [expiredAt, expiredAt, expiredAt],
+  )
+})
+
+// 读（改前改后各跑一遍）：主动晚松手、尾在放宽内判中。尾的处理时刻 = 尾 + min(偏移, 尾的上限)；长条本身的上限应取尾的
+// （`HoldNote.cs:94` → `TailNote.cs:23`），所以与尾同一处理时刻；身体上限 0（`HoldNoteBody.cs:20`）。应用顺序照 R6 主动路径：尾、身体、长条本身。
+test('读：主动晚松手时，长条本身的处理时刻等于尾的（上限取尾的）；身体上限 0；应用顺序 尾、身体、长条本身', (t) => {
+  const rows = appliedInOrder('64,192,1000,128,0,1300:0:0:0:0:', [
+    ['advance', 1000],
+    ['press', 1000, 0],
+    ['advance', 1010],
+    ['release', 1310, 0],
+    ['advance', 1400],
+  ])
+  t.diagnostic(`late-release rows=${JSON.stringify(rows)}`)
+  assert.deepEqual(
+    rows.map((r) => r.result),
+    [HitResult.Perfect, resultForMania(10 / LENIENCE, W), HitResult.IgnoreHit, HitResult.IgnoreHit],
+  )
+  assert.equal(rows[2]!.processedMs, 1300, '身体：上限 0')
+  assert.equal(rows[3]!.processedMs, rows[1]!.processedMs, '长条本身：上限取尾的，与尾同一处理时刻')
+})
+
+// (d) 头已命中、早松手、尾未判；长条快结束时重新按下，同列下一个音符还没开始、判定窗已开。
+// 官方：长条先 beginHoldAt（按住），按下照样交给后面的音符（`DrawableHoldNote.cs:327`）；音符命中之后
+// `HandleHit` 把结束时刻更早、还没判的长条强制 miss（`OrderedHitPolicy.cs:44-53`），`MissForcefully` 里 `ReportHoldState(false)`（`:301`）。
+// 所以这一下按下里长条是"先按住、随即被音符的命中强制判掉"：按住结束，音符和长条都在这一下判定。
+test('(d) 续按后按下交给后面的音符：音符被这一下判中，长条同一下被强制 miss，结束按住', () => {
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(maniaBeatmap('64,192,1000,128,0,1300:0:0:0:0:\n64,192,1310,1,0,0:0:0:0:0:'))
+  run(ruleset, [
+    ['advance', 1000],
+    ['press', 1000, 0],
+    ['advance', 1010],
+    ['release', 1020, 0],
+    ['advance', 1100],
+    ['press', 1305, 0],
+    ['advance', 1400],
+  ])
+
+  assert.deepEqual(sequence(ruleset), [
+    [resultForMania(0, W), true],
+    [HitResult.ComboBreak, false],
+    [resultForMania(-5, W), true],
+    [HitResult.IgnoreMiss, false],
+    [HitResult.Miss, true],
+  ])
+  assert.equal((ruleset.columnObjects[1] as { judged: boolean }).judged, true, '音符被这一下判了')
+  assert.equal(held(ruleset), false, '判定落定之后结束按住')
+})
+
+// (e) 早松手之后，按下落在尾的宽容期里：已过尾的起点，超出尾的 Meh 窗（`CanBeHit`，原始偏移，不除宽容系数），尾还没被动判掉。
+// 官方 `DrawableHoldNote.cs:322-323` 不续按，按下交给后面的物件；后面的音符 2000 还没开窗，所以按下没有被任何物件收下。
+test('(e) 尾的宽容期里按下：不续按，按下交给后面的物件（没有被收下），长条不按住', () => {
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(maniaBeatmap('64,192,1000,128,0,1300:0:0:0:0:\n64,192,2000,1,0,0:0:0:0:0:'))
+  run(ruleset, [
+    ['advance', 1000],
+    ['press', 1000, 0],
+    ['advance', 1010],
+    ['release', 1020, 0],
+    ['advance', 1290],
+    ['press', 1450, 0],
+  ])
+  assert.equal(held(ruleset), false, '不续按')
+  assert.equal(ruleset.getScoreState().hitEvents.length, 2, '按下没有判任何东西（头、早松手的身体）')
+  assert.equal((ruleset.columnObjects[1] as { judged: boolean }).judged, false, '后面的音符没有被这一下收下')
+
+  run(ruleset, [['advance', 1700]])
+  assert.deepEqual(sequence(ruleset), [
+    [resultForMania(0, W), true],
+    [HitResult.ComboBreak, false],
+    [HitResult.Miss, true],
+    [HitResult.IgnoreMiss, false],
+  ])
+})
+
+// (f) 续按（正向）：早松手之后，下一个音符还没开始、尾的宽容期也还没到，按下照常重新按住长条，没有被后面的物件收下。
+// 随后按住着，直到尾的被动判定落定（裁定 4，`DrawableHoldNote.cs:292`）才结束按住。
+test('(f) 续按（正向）：早松手后重新按住，按住直到尾的被动判定落定，之后结束按住', () => {
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(maniaBeatmap('64,192,1000,128,0,1300:0:0:0:0:\n64,192,2000,1,0,0:0:0:0:0:'))
+  run(ruleset, [
+    ['advance', 1000],
+    ['press', 1000, 0],
+    ['advance', 1010],
+    ['release', 1020, 0],
+    ['advance', 1100],
+    ['press', 1100, 0],
+  ])
+  assert.equal(held(ruleset), true, '重新按住')
+  assert.equal(ruleset.getScoreState().hitEvents.length, 2, '按下只有续按，没有新判定（头、早松手的身体）')
+
+  run(ruleset, [['advance', 1400]])
+  assert.equal(held(ruleset), true, '尾还没到期，按住继续')
+
+  run(ruleset, [['advance', 1510]])
+  assert.equal(held(ruleset), false, '尾被动判 Miss，判定落定之后结束按住')
+  assert.deepEqual(sequence(ruleset), [
+    [resultForMania(0, W), true],
+    [HitResult.ComboBreak, false],
+    [HitResult.Miss, true],
+    [HitResult.IgnoreMiss, false],
+  ])
+})
+
+// 倒回：被动到期的判定落定之前再前进，isHolding 与从零播放逐项相同（到期前为按住，到期后为不按住）。
+test('倒回到被动到期之前再前进：isHolding 与从零播放逐项相同', () => {
+  const beatmapText = '64,192,1000,128,0,1300:0:0:0:0:'
+
+  // 从零播放也经过倒回点那一帧（1450）。
+  const fresh = new ManiaRuleset()
+  fresh.loadBeatmap(maniaBeatmap(beatmapText))
+  run(fresh, [['advance', 1000], ['press', 1000, 0], ['advance', 1450]])
+  const heldBeforeExpiry = held(fresh)
+  run(fresh, [['advance', 1510]])
+  const heldAfterExpiry = held(fresh)
+  const expected = snapshot(fresh)
+  assert.deepEqual([heldBeforeExpiry, heldAfterExpiry], [true, false])
+
+  const rewound = new ManiaRuleset()
+  rewound.loadBeatmap(maniaBeatmap(beatmapText))
+  run(rewound, [['advance', 1000], ['press', 1000, 0], ['advance', 1510]])
+  rewound.seekTo(1450)
+  assert.equal(held(rewound), heldBeforeExpiry, '回到到期之前：按住由 holdInputLog 复原')
+  run(rewound, [['advance', 1510]])
+  assert.equal(held(rewound), heldAfterExpiry, '再前进到到期之后：结束按住')
+  assert.deepEqual(snapshot(rewound), expected)
+})
+
+// 倒回：(d) 的按下之前再前进，判定、计数与 isHolding 和从零播放逐项相同（强制 miss 的结束按住随判定栈撤销并重放）。
+test('倒回到 (d) 的按下之前再前进：判定、计数与 isHolding 和从零播放逐项相同', () => {
+  const beatmapText = '64,192,1000,128,0,1300:0:0:0:0:\n64,192,1310,1,0,0:0:0:0:0:'
+  const before: Steps = [
+    ['advance', 1000],
+    ['press', 1000, 0],
+    ['advance', 1010],
+    ['release', 1020, 0],
+    ['advance', 1100],
+  ]
+  const after: Steps = [
+    ['press', 1305, 0],
+    ['advance', 1400],
+  ]
+
+  // 从零播放也经过倒回点那一帧（1304）。
+  const fresh = new ManiaRuleset()
+  fresh.loadBeatmap(maniaBeatmap(beatmapText))
+  run(fresh, [...before, ['advance', 1304], ...after])
+  const expected = snapshot(fresh)
+  assert.equal(held(fresh), false)
+
+  const rewound = new ManiaRuleset()
+  rewound.loadBeatmap(maniaBeatmap(beatmapText))
+  run(rewound, [...before, ...after])
+  rewound.seekTo(1304)
+  assert.equal(held(rewound), false, '回到按下之前：按住与从零播放一致')
+  run(rewound, after)
+  assert.equal(held(rewound), false)
   assert.deepEqual(snapshot(rewound), expected)
 })
