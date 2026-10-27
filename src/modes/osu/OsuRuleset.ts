@@ -1032,18 +1032,23 @@ export class OsuRuleset implements ModeRuleset {
     // `OsuInputEvent.heldOnly` 头注释的官方出处。
     if (input.heldOnly) return
 
+    // 目标选择照官方的输入队列，而不是"时间上离这次按下最近的"：光标下、还没判完的圆圈里，开始得早的先收，
+    // 收下了就停，不管这一下有没有判出结果（官方出处，pinned-b11b274d / pinned-framework-2026.629.0）：
+    //   - `HitObjectContainer.Compare`（osu.Game/Rulesets/UI/HitObjectContainer.cs:184-186）把开始得早的物件
+    //     排在列表尾，输入队列由它的子树顺序建出，`KeyBindingContainer` 反转后（framework
+    //     Input/Bindings/KeyBindingContainer.cs:62-72）`PropagatePressed` 对队列 `FirstOrDefault`（:322-348）；
+    //   - `HitReceptor.OnPressed`（osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs:268-299）：没判完
+    //     （`CanBeHit` = `!AllJudged`）且光标在它上面，就 `Hit()` 并返回 true，之后不再往后传。
+    // `this.circles` 按时间升序（谱面物件按时间稳定排序，`computeStacking` 保持该次序），所以取第一个满足条件的即可。
+    // note lock 与强制 miss 不在这里改，仍在下面，只换"选哪个"。
     let target: OsuCircleState | null = null
-    let bestAbsOffset = Number.POSITIVE_INFINITY
     for (const c of this.circles) {
       if (c.judged) continue
       const dx = x - c.x
       const dy = y - c.y
       if (dx * dx + dy * dy > c.radius * c.radius) continue
-      const offset = Math.abs(timeMs - c.time)
-      if (offset < bestAbsOffset) {
-        bestAbsOffset = offset
-        target = c
-      }
+      target = c
+      break
     }
     if (!target) return
 
