@@ -127,3 +127,17 @@
 `musicDuck.ts` 的 `scheduleTransition` 打断正在走的曲线时用的是 `cancelAndHoldAtTime`，在 Chromium 149 上会偶发 overlaps 异常（DEBTS D278，机制见 [28e](28e-interrupt-param-curve.md)）。
 - 28e 把它改成共用函数（`cancelScheduledValues` 加从此刻值起的曲线），只改打断的做法，不改 `MusicDuck` 的对外接口。
 - 28b-2 接线时以 28e 并入后的版本为准。两张票的文件不重叠：28b-2 改 `ConfirmDialog.svelte`、`SongSelect.svelte`、`Gameplay.svelte`。
+
+## 28b-2 范围调整（2026-10-27，leader）
+
+- **实况失败音效挪给 21b-1**：
+  - 它就在 21b-1 要改的失败流程里（演出开始、离开游玩屏时停）。挪过去之后，本段不再碰 `Gameplay.svelte`，可以与 21b-1 并行。
+  - 验收第 2 条的第二点（失败音效被播放、时序在频率补间开始的同时或之前）与「失败音效预热」由 21b-1 交付，见 [21b-1 brief](../lane-reports-2026-10-01/21b-evidence/21b-1-brief.md) 要做 5。
+- **本段剩下的**：
+  - duck 挂上音乐总线，与载入屏的扫频链串联共存；
+  - 确认框压低音色；
+  - D170（进入选歌页时音量从 0 渐回）；
+  - `detachSettled()` 的定期调用。
+  - [brief](../lane-reports-2026-10-01/28b-evidence/28b-2-brief.md)。
+- **排期**：46f 也在改 `SongSelect.svelte`，本段排在 46f 并入之后派。
+- **关票条件**：本段交付，加上 21b-1 交付失败音效，D148 才核销。
