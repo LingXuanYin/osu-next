@@ -55,3 +55,9 @@
 - **裁定**：照官方机制改，透明度近似删掉；色值用官方的两个 hex（写在 `osu.Game/*.cs` 里，可抄；黄色不受 SPEC §0 蓝系条款约束）。内置胶囊与导入皮肤走同一个颜色出处。
 - 这一项不依赖设置项，可以先于 32c 单独做；与 18e（导入皮肤的头圆，D241）同改 `TaikoPlayfieldRenderer.ts`，两者串行。
 - **验收**：钩子读鼓卷当前颜色——连续命中 5 个 tick 后为 `#cc6600`，再漏 1 个回退五分之一；判定后 100 ms 内淡出完。拔线（改回透明度机制）必须红。视觉循环三轮。关票时核销 D240。
+
+## 范围追加（2026-10-27，leader，DEBTS D294）
+
+- 18h 把 taiko 的屏上标度换成了官方的绝对值：`src/modes/taiko/convert.ts` 的 `TAIKO_BASE_SCROLL_PX_PER_MS`，渲染器每帧的 `screenPxPerOsuPxMs`。
+- 小节线的屏上位置用同一个量：`x = hitTargetX + (小节线时刻 − 当前时刻) × 该时刻的 scrollPxPerMs × screenPxPerOsuPxMs`，与物件同一套滚动。官方出处：`BarLine : TaikoHitObject`（`osu.Game.Rulesets.Taiko/Objects/BarLine.cs:10`），进 `BarLinePlayfield`（`UI/TaikoPlayfield.cs:131`、`:226-227`）。
+- 本票改 `TaikoPlayfieldRenderer.ts`，排在 18h 之后。
