@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ScoreRank } from '../scoring/rank.ts'
-import { RANK_LETTER_SPACING_EM, computeRankDisplay } from './resultsRank.ts'
+import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
+import { RANK_LETTER_SPACING_EM, computeRankDisplay, rankLetter } from './resultsRank.ts'
 
 test('评级字距 = 官方 RankText 的 Spacing(-15) / 字号(76)，约 −0.2em（46e，D271）', () => {
   assert.ok(Math.abs(RANK_LETTER_SPACING_EM - -15 / 76) < 1e-12)
@@ -48,4 +48,21 @@ test('已经是 ScoreRank.XH/SH 输入（未来若上游直接产出银色 rank�
   const xh = computeRankDisplay(ScoreRank.XH, false, false)
   assert.equal(xh.text, 'XH')
   assert.equal(xh.silver, true)
+})
+
+test('评级字母只有一份（46g 裁定 4）：computeRankDisplay 的 text 恒等于 rankLetter 的结果，字母表照 Q31 的 XH/SH', () => {
+  assert.equal(rankLetter(ScoreRank.X), 'SS')
+  assert.equal(rankLetter(ScoreRank.XH), 'XH')
+  assert.equal(rankLetter(ScoreRank.S), 'S')
+  assert.equal(rankLetter(ScoreRank.SH), 'SH')
+  assert.equal(rankLetter(ScoreRank.A), 'A')
+  assert.equal(rankLetter(ScoreRank.B), 'B')
+  assert.equal(rankLetter(ScoreRank.C), 'C')
+  assert.equal(rankLetter(ScoreRank.D), 'D')
+  assert.equal(rankLetter(ScoreRank.F), 'F')
+  for (const r of [ScoreRank.X, ScoreRank.S, ScoreRank.A, ScoreRank.B, ScoreRank.C, ScoreRank.D]) {
+    for (const mods of [false, true]) {
+      assert.equal(computeRankDisplay(r, false, mods).text, rankLetter(adjustRankForSilverMods(r, mods)))
+    }
+  }
 })

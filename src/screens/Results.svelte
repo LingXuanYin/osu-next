@@ -18,6 +18,7 @@
   // `<script>` 里同时看到局部变量 `state` 与任何 `$state(...)` 调用，会把后者误判成对名为 state 的 store 做自动订阅（`store_rune_conflict`）。
   // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onMount } from 'svelte'
+  import { writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
   import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
@@ -35,7 +36,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     statisticsForDisplay,
     statisticsTotal,
   } from './resultsBreakdown.ts'
-  import { computeHistogramBins, histogramBarHeightFraction, histogramPeak, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
+  import { computeHistogramBins, histogramGrowthAt, histogramPeak, histogramSegments, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
+  import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
+  import { accuracyCutoffsForMode } from '../scoring/scoreProcessor.ts'
   import {
     HEATMAP_GRID_SIZE,
     isHeatmapCellInHitZone,
@@ -124,6 +127,43 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   const hitEvents = $derived(state.hitEvents ?? [])
   const histogramBins = $derived(showTimingStats ? computeHistogramBins(hitEvents) : [])
   const histogramMax = $derived(histogramPeak(histogramBins))
+  const histogramBars = $derived(
+    histogramBins.map((bin, i) => ({
+      total: bin.total,
+      centre: i === HISTOGRAM_CENTRE_BIN_INDEX,
+      segments: histogramSegments(bin, histogramMax, i === HISTOGRAM_CENTRE_BIN_INDEX),
+    })),
+  )
+
+  // 成绩面板数值与直方图的时钟：挂载时刻起算，每一帧在同一个回调里取 `performance.now()`。
+  // 直方图的载入动画（46g 裁定 6）不看 `playTimeline`；数值的淡入（裁定 5）只在 `playTimeline` 时播。
+  // 减弱动效时停在终态（读数为 `Infinity`）。这里用 store 而不是 `$state`：本组件的 prop 叫 `state`，`$state` 会被当成它的订阅。
+  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const clock = writable(Number.POSITIVE_INFINITY)
+  $effect.pre(() => {
+    if (reduceMotion) {
+      clock.set(Number.POSITIVE_INFINITY)
+      return
+    }
+    clock.set(0)
+    const startMs = performance.now()
+    let frame = 0
+    const tick = (): void => {
+      const elapsed = performance.now() - startMs
+      if (elapsed < TIMELINE_END) {
+        clock.set(elapsed)
+        frame = requestAnimationFrame(tick)
+      } else {
+        clock.set(Number.POSITIVE_INFINITY)
+      }
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  })
+  const statElapsed = $derived(playTimeline ? $clock : Number.POSITIVE_INFINITY)
+  const histogramGrowth = $derived(histogramGrowthAt($clock))
+  /** 本局模式的截断准确率（46g 裁定 2）：catch 用 catch 的，其余用基类的。 */
+  const cutoffs = $derived(accuracyCutoffsForMode(mode))
   const unstableRate = $derived(showTimingStats ? computeUnstableRate(hitEvents) : null)
   const averageError = $derived(showTimingStats ? calculateAverageHitError(hitEvents) : null)
 
@@ -250,19 +290,20 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         text={rankDisplay.text}
         cssVar={rankDisplay.cssVar}
         {playTimeline}
+        {cutoffs}
       />
 
       <dl class="stats">
         <dt>分数</dt>
-        <dd data-testid="results-score"><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></dd>
+        <dd data-testid="results-score" style:opacity={scoreOpacityAt(statElapsed)}><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></dd>
         <dt>准确率</dt>
         <!-- 43p（N6）：官方 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），
              向下取整、永不进位；旧写法 `(x*100).toFixed(2)` 会把 89.9999% 显示成 90.00%。 -->
-        <dd data-testid="results-accuracy"><FixedWidthText text={formatAccuracy(state.accuracy)} /></dd>
+        <dd data-testid="results-accuracy" style:opacity={statOpacityAt(0, statElapsed)}><FixedWidthText text={formatAccuracy(state.accuracy)} /></dd>
         <dt>最大连击</dt>
-        <dd data-testid="results-max-combo"><FixedWidthText text={`${state.highestCombo}x`} exclude={NEVER_FIXED_WIDTH_X_SUFFIX} /></dd>
+        <dd data-testid="results-max-combo" style:opacity={statOpacityAt(1, statElapsed)}><FixedWidthText text={`${state.highestCombo}x`} exclude={NEVER_FIXED_WIDTH_X_SUFFIX} /></dd>
         <dt>判定次数</dt>
-        <dd data-testid="results-judged"><FixedWidthText text={`${progress.judged} / ${progress.total}`} /></dd>
+        <dd data-testid="results-judged" style:opacity={statOpacityAt(2, statElapsed)}><FixedWidthText text={`${progress.judged} / ${progress.total}`} /></dd>
       </dl>
 
       {#if breakdownRows.length > 0}
@@ -281,6 +322,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
                     class="breakdown-bar-fill"
                     style:width={`${(item.percentage * 100).toFixed(2)}%`}
                     style:background={item.colour}
+                    style:opacity={statOpacityAt(3 + i, statElapsed)}
                   ></span>
                 </span>
                 <span
@@ -288,9 +330,13 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
                   data-testid={`results-breakdown-count-${item.slug}`}
                   data-count={item.row.count}
                   data-max={item.row.maxCount ?? undefined}
+                  style:opacity={statOpacityAt(3 + i, statElapsed)}
                   ><FixedWidthText text={item.countText} /></span
                 >
-                <span class="breakdown-percent" data-testid={`results-breakdown-percent-${item.slug}`}
+                <span
+                  class="breakdown-percent"
+                  data-testid={`results-breakdown-percent-${item.slug}`}
+                  style:opacity={statOpacityAt(3 + i, statElapsed)}
                   >{(item.percentage * 100).toFixed(0)}%</span
                 >
               </li>
@@ -306,14 +352,22 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
           <h2>判定分布</h2>
           {#if histogramMax > 0}
             <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
-              {#each histogramBins as bin, i (i)}
+              {#each histogramBars as bar, i (i)}
                 <span
                   class="histogram-bar"
-                  class:histogram-bar-empty={bin.total === 0}
-                  class:histogram-bar-centre={i === HISTOGRAM_CENTRE_BIN_INDEX}
-                  style:height={`${histogramBarHeightFraction(bin.total, histogramMax) * 100}%`}
-                  data-count={bin.total}
-                ></span>
+                  class:histogram-bar-empty={bar.total === 0}
+                  class:histogram-bar-centre={bar.centre}
+                  data-count={bar.total}
+                >
+                  {#each bar.segments as seg, j (j)}
+                    <span
+                      class="histogram-seg"
+                      style:bottom={`${seg.offsetFraction * histogramGrowth * 100}%`}
+                      style:height={`${seg.heightFraction * histogramGrowth * 100}%`}
+                      style:background={`var(${seg.colourVar})`}
+                    ></span>
+                  {/each}
+                </span>
               {/each}
             </div>
             <div class="timing-numbers">
@@ -644,19 +698,19 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     gap: 1px;
   }
 
-  /* 46g（D286）：柱子最矮 2% 图高，圆角（官方 `Circle` 即 CircularContainer，半径是短边的一半）；空桶是 2% 的灰点（`HitEventTimingDistributionGraph.cs:213、:258-271`）。 */
+  /* 46g（D286、D295）：每根柱子是一列（图高），里面按判定结果分段堆叠（官方 `Bar`，`HitEventTimingDistributionGraph.cs:206-335`）。
+     段是圆角的 `Circle`（`:245-251`）；高与上移量、颜色由脚本里的 histogramSegments 给出。 */
   .histogram-bar {
+    position: relative;
     flex: 1;
+    height: 100%;
+  }
+
+  .histogram-seg {
+    position: absolute;
+    left: 0;
+    right: 0;
     border-radius: 999px;
-    background: var(--hud-accent, #4dd0c4);
-  }
-
-  .histogram-bar-empty {
-    background: var(--gray-500, #75757b);
-  }
-
-  .histogram-bar-centre {
-    background: var(--text-primary, #fff);
   }
 
   /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，英文取自 MIT 源码），

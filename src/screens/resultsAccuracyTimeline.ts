@@ -2,12 +2,13 @@
 //
 // 纯函数：给定评级、准确率、经过的毫秒数，算出圈、分级圈、准确率圈、徽章、评级字母各层的状态。
 // 时间零点 = 官方 `AccuracyCircle.LoadComplete`（组件挂载）。注释里的 `:行号` 指
-// `osu.Game/Screens/Ranking/Expanded/Accuracy/` 下的文件（pinned-b11b274d），
-// 截断阈值指 `osu.Game/Rulesets/Scoring/ScoreProcessor.cs:34-39`。
+// `osu.Game/Screens/Ranking/Expanded/Accuracy/` 下的文件（pinned-b11b274d）。
+// 截断准确率不在这里写死：调用方按该局模式把 `AccuracyCutoffs` 传进来（46g 裁定 2，catch 与基类各一份）。
 // 缓动一律走 `src/storyboard/easing.ts`，数组下标即官方 `Easing` 序号（下面的 EASE_* 常量）。
 
 import { applyEasing } from '../storyboard/easing.ts'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
+import type { AccuracyCutoffs } from '../scoring/scoreProcessor.ts'
 
 /** 官方 `Easing` 序号（`osu.Framework/Graphics/Easing.cs`）。 */
 const EASE_LINEAR = 0
@@ -67,32 +68,25 @@ export const TEXT_APPEAR_AT = ACCURACY_TRANSFORM_DELAY + TEXT_APPEAR_DELAY
 /** 组件里最晚结束的变换（X 闪光 1950 + 3000）；超过它之后各层都是终态。 */
 export const TIMELINE_END = TEXT_APPEAR_AT + FLASH_DURATION_X
 
-// ---- ScoreProcessor.cs:34-39 的截断准确率 ----
+// ---- 截断准确率：由调用方按该局模式传入（`scoreProcessor.ts` 的 `accuracyCutoffsForMode`），这里不写常数 ----
 
-const CUTOFF_X = 1
-const CUTOFF_S = 0.95
-const CUTOFF_A = 0.9
-const CUTOFF_B = 0.8
-const CUTOFF_C = 0.7
-const CUTOFF_D = 0
-
-/** 官方 `ScoreProcessor.AccuracyCutoffFromRank`（`ScoreProcessor.cs:579-606`）。F 不在官方表里，这里给 0。 */
-export function accuracyCutoff(rank: ScoreRank): number {
+/** 某一档评级的截断（官方 `AccuracyCutoffFromRank`）。F 不在官方表里，落到 `d`（= 0）。 */
+export function accuracyCutoff(cutoffs: AccuracyCutoffs, rank: ScoreRank): number {
   switch (rank) {
     case ScoreRank.X:
     case ScoreRank.XH:
-      return CUTOFF_X
+      return cutoffs.x
     case ScoreRank.S:
     case ScoreRank.SH:
-      return CUTOFF_S
+      return cutoffs.s
     case ScoreRank.A:
-      return CUTOFF_A
+      return cutoffs.a
     case ScoreRank.B:
-      return CUTOFF_B
+      return cutoffs.b
     case ScoreRank.C:
-      return CUTOFF_C
+      return cutoffs.c
     default:
-      return CUTOFF_D
+      return cutoffs.d
   }
 }
 
@@ -130,10 +124,10 @@ export function inverseEasing(easing: number, targetValue: number): number {
  * 2. X / XH 填满到 1；其余封顶在 SS 段之前（`X - VIRTUAL_SS - 半个缝`）；
  * 3. 目标值小于 1 且不小于视觉偏移时，减去 `VISUAL_ALIGNMENT_OFFSET`（`:264-267`）。
  */
-export function accuracyFillTarget(accuracy: number, rank: ScoreRank): number {
+export function accuracyFillTarget(accuracy: number, rank: ScoreRank, cutoffs: AccuracyCutoffs): number {
   const half = GRADE_SPACING_PERCENTAGE / 2
   let target = accuracy
-  for (const p of [CUTOFF_S, CUTOFF_A, CUTOFF_B, CUTOFF_C]) {
+  for (const p of [cutoffs.s, cutoffs.a, cutoffs.b, cutoffs.c]) {
     if (Math.abs(p - target) <= half) {
       const tipping = target - p >= 0 ? 1 : -1
       target = p + tipping * half
@@ -143,7 +137,7 @@ export function accuracyFillTarget(accuracy: number, rank: ScoreRank): number {
   if (rank === ScoreRank.X || rank === ScoreRank.XH) {
     target = 1
   } else {
-    target = Math.min(CUTOFF_X - VIRTUAL_SS_PERCENTAGE - half, target)
+    target = Math.min(cutoffs.x - VIRTUAL_SS_PERCENTAGE - half, target)
   }
   if (target < 1 && target >= VISUAL_ALIGNMENT_OFFSET) {
     target -= VISUAL_ALIGNMENT_OFFSET
@@ -160,14 +154,14 @@ export interface BadgeSpec {
 }
 
 /** 六个徽章的位置参数（`AccuracyCircle.cs:177-192`）。silver 时 S / X 徽章分别显示为 SH / XH。 */
-export function accuracyBadges(silver: boolean): readonly BadgeSpec[] {
+export function accuracyBadges(silver: boolean, cutoffs: AccuracyCutoffs): readonly BadgeSpec[] {
   const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
-  const cD = accuracyCutoff(ScoreRank.D)
-  const cC = accuracyCutoff(ScoreRank.C)
-  const cB = accuracyCutoff(ScoreRank.B)
-  const cA = accuracyCutoff(ScoreRank.A)
-  const cS = accuracyCutoff(ScoreRank.S)
-  const cX = accuracyCutoff(ScoreRank.X)
+  const cD = accuracyCutoff(cutoffs, ScoreRank.D)
+  const cC = accuracyCutoff(cutoffs, ScoreRank.C)
+  const cB = accuracyCutoff(cutoffs, ScoreRank.B)
+  const cA = accuracyCutoff(cutoffs, ScoreRank.A)
+  const cS = accuracyCutoff(cutoffs, ScoreRank.S)
+  const cX = accuracyCutoff(cutoffs, ScoreRank.X)
   return [
     { rank: ScoreRank.D, accuracy: cD, position: lerp(cD, cC, 0.5) },
     { rank: ScoreRank.C, accuracy: cC, position: lerp(cC, cB, 0.5) },
@@ -190,13 +184,13 @@ export interface GradeSegment {
 }
 
 /** 六段分级圈（`GradedCircles.cs:38-61`）：D、C、B、A、S、X（SS 段是 X - VIRTUAL 到 1）。 */
-export function gradeSegments(): readonly GradeSegment[] {
+export function gradeSegments(cutoffs: AccuracyCutoffs): readonly GradeSegment[] {
   const half = GRADE_SPACING_PERCENTAGE / 2
-  const cX = CUTOFF_X
-  const cS = CUTOFF_S
-  const cA = CUTOFF_A
-  const cB = CUTOFF_B
-  const cC = CUTOFF_C
+  const cX = cutoffs.x
+  const cS = cutoffs.s
+  const cA = cutoffs.a
+  const cB = cutoffs.b
+  const cC = cutoffs.c
   const raw: ReadonlyArray<readonly [ScoreRank, number, number]> = [
     [ScoreRank.D, 0, cC],
     [ScoreRank.C, cC, cB],
@@ -219,12 +213,12 @@ export function circleScaleAt(elapsed: number): number {
 }
 
 /** 准确率圈的填充（0..1）。`failedS` 时在评级字母出现那一刻改拉回到 S 线下方（`:353-354`）。 */
-export function accuracyFillAt(elapsed: number, target: number, failedS: boolean): number {
+export function accuracyFillAt(elapsed: number, target: number, failedS: boolean, cutoffs: AccuracyCutoffs): number {
   const base = (e: number): number =>
     target * easeAt(EASE_OUT_POW10, e, ACCURACY_TRANSFORM_DELAY, ACCURACY_TRANSFORM_DURATION)
   if (!failedS || elapsed < TEXT_APPEAR_AT) return base(elapsed)
   const from = base(TEXT_APPEAR_AT)
-  const to = CUTOFF_S - GRADE_SPACING_PERCENTAGE / 2 - VISUAL_ALIGNMENT_OFFSET
+  const to = cutoffs.s - GRADE_SPACING_PERCENTAGE / 2 - VISUAL_ALIGNMENT_OFFSET
   return from + (to - from) * easeAt(EASE_OUT_QUINT, elapsed, TEXT_APPEAR_AT, FAILED_S_PULL_BACK_DURATION)
 }
 
@@ -243,16 +237,22 @@ export interface BadgeState {
  * 六个徽章各自的状态。只有 `rank <= 本局评级` 的徽章会出现（`:296-297`），F 一个都不出（`:292`）。
  * 出现时刻 = 450 + inverseEasing(OutPow10, min(X - VIRTUAL, 徽章准确率) / 目标值) × 3000（`:299-300`）。
  */
-export function badgeStates(rank: ScoreRank, accuracy: number, silver: boolean, elapsed: number): BadgeState[] {
-  const target = accuracyFillTarget(accuracy, rank)
-  return accuracyBadges(silver).map((badge) => {
+export function badgeStates(
+  rank: ScoreRank,
+  accuracy: number,
+  silver: boolean,
+  elapsed: number,
+  cutoffs: AccuracyCutoffs,
+): BadgeState[] {
+  const target = accuracyFillTarget(accuracy, rank, cutoffs)
+  return accuracyBadges(silver, cutoffs).map((badge) => {
     const hidden = rank === ScoreRank.F || badge.rank > rank
     if (hidden) {
       return { rank: badge.rank, position: badge.position, alpha: 0, overlayAlpha: 0, appearAt: Infinity }
     }
     const appearAt =
       ACCURACY_TRANSFORM_DELAY +
-      inverseEasing(EASE_OUT_POW10, Math.min(CUTOFF_X - VIRTUAL_SS_PERCENTAGE, badge.accuracy) / target) *
+      inverseEasing(EASE_OUT_POW10, Math.min(cutoffs.x - VIRTUAL_SS_PERCENTAGE, badge.accuracy) / target) *
         ACCURACY_TRANSFORM_DURATION
     const alpha = elapsed < appearAt ? 0 : clamp01((elapsed - appearAt) / BADGE_FADE_IN)
     const overlayAlpha = elapsed < appearAt ? 1 : 1 - easeAt(EASE_IN, elapsed, appearAt, BADGE_OVERLAY_FADE_OUT)
@@ -342,6 +342,8 @@ export interface AccuracyTimelineInput {
   readonly accuracy: number
   /** 本局是否开了 HD / FL（只影响徽章的 SH / XH 显示）。 */
   readonly silver: boolean
+  /** 本局模式的截断准确率（`accuracyCutoffsForMode`）。 */
+  readonly cutoffs: AccuracyCutoffs
 }
 
 export interface AccuracyTimelineState {
@@ -361,16 +363,41 @@ export interface AccuracyTimelineState {
  * 官方 `ExpandedPanelMiddleContent.cs:262-263` 的 `FinishTransforms(true)` 等价于把所有变换直接跳到结束。
  */
 export function accuracyTimelineAt(input: AccuracyTimelineInput, elapsed: number): AccuracyTimelineState {
-  const { rank, accuracy, silver } = input
-  const target = accuracyFillTarget(accuracy, rank)
+  const { rank, accuracy, silver, cutoffs } = input
+  const target = accuracyFillTarget(accuracy, rank, cutoffs)
   // 官方 `isFailedSDueToMisses`（`AccuracyCircle.cs:137`）：准确率够 S、评级却是 A。
-  const failedS = rank === ScoreRank.A && accuracy >= CUTOFF_S
+  const failedS = rank === ScoreRank.A && accuracy >= cutoffs.s
   return {
     circleScale: circleScaleAt(elapsed),
     gradeProgress: easeAt(EASE_OUT_POW10, elapsed, RANK_CIRCLE_TRANSFORM_DELAY, RANK_CIRCLE_TRANSFORM_DURATION),
-    fill: accuracyFillAt(elapsed, target, failedS),
-    badges: badgeStates(rank, accuracy, silver, elapsed),
+    fill: accuracyFillAt(elapsed, target, failedS, cutoffs),
+    badges: badgeStates(rank, accuracy, silver, elapsed, cutoffs),
     rankText: rankTextAt(rank, elapsed),
     failedS: failedS ? failedSAt(elapsed) : null,
   }
+}
+
+// ---- 成绩面板的数值淡入（46g 裁定 5：`ExpandedPanelMiddleContent.cs:244-258`、`Statistics/StatisticDisplay.cs:92`） ----
+// 只改透明度：文本从第一帧起就是终值（Q31、spec 故事 235）。不播（`elapsed` 为 `Infinity`）时全部是终态。
+
+/** 分数直接显示的时刻（官方 `FadeIn()` 无时长，450 ms 起）。 */
+export const SCORE_APPEAR_AT = ACCURACY_TRANSFORM_DELAY
+
+/** 统计项第 0 项（准确率）的出现时刻；之后每隔 `STAT_APPEAR_INTERVAL` 一项。 */
+export const STAT_APPEAR_AT = 450
+export const STAT_APPEAR_INTERVAL = 200
+/** 每项数值的淡入时长（`StatisticDisplay.cs:92` 的 `content.FadeIn(100)`，缓动取框架 `FadeIn` 的默认参数）。 */
+export const STAT_FADE_IN = 100
+
+/** 分数的不透明度：450 ms 起为 1（直接显示），之前为 0。 */
+export function scoreOpacityAt(elapsed: number): number {
+  return elapsed >= SCORE_APPEAR_AT ? 1 : 0
+}
+
+/**
+ * 统计项 `index` 的数值不透明度。序号：0 准确率、1 最大连击、2 判定次数（官方 pp 的位置，本仓不做 pp）、
+ * 3 起为判定明细的各行。第 i 项从 `450 + 200 × i` ms 起淡入 100 ms。
+ */
+export function statOpacityAt(index: number, elapsed: number): number {
+  return clamp01((elapsed - (STAT_APPEAR_AT + STAT_APPEAR_INTERVAL * index)) / STAT_FADE_IN)
 }

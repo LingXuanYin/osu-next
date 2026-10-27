@@ -7,7 +7,9 @@
   // 占外半径的比例（`CircularProgress.cs:61-63`），所以环的内半径 = 外半径 × (1 − InnerRadius)。
   import { ScoreRank } from '../../scoring/rank.ts'
   import FixedWidthText from '../../shell/FixedWidthText.svelte'
-  import { RANK_LETTER_SPACING_EM } from '../resultsRank.ts'
+  import { RANK_LETTER_SPACING_EM, rankLetter } from '../resultsRank.ts'
+  import DrawableRank from '../../scores/DrawableRank.svelte'
+  import type { AccuracyCutoffs } from '../../scoring/scoreProcessor.ts'
   import {
     ACCURACY_CIRCLE_RADIUS,
     RANK_CIRCLE_RADIUS,
@@ -29,9 +31,11 @@
     cssVar: string
     /** 是否播入场时间线。false 时直接是终态（官方：从排行榜等不播的入口进来，`ExpandedPanelMiddleContent.cs:262-263`）。 */
     playTimeline: boolean
+    /** 本局模式的截断准确率（`accuracyCutoffsForMode`）：分级圈、填充目标与徽章位置都按它算。 */
+    cutoffs: AccuracyCutoffs
   }
 
-  let { rank, accuracy, silver, text, cssVar, playTimeline }: Props = $props()
+  let { rank, accuracy, silver, text, cssVar, playTimeline, cutoffs }: Props = $props()
 
   const SIZE = 230
   const CENTRE = SIZE / 2
@@ -70,8 +74,8 @@
     return () => cancelAnimationFrame(frame)
   })
 
-  const timeline = $derived(accuracyTimelineAt({ rank, accuracy, silver }, elapsed))
-  const segments = gradeSegments()
+  const timeline = $derived(accuracyTimelineAt({ rank, accuracy, silver, cutoffs }, elapsed))
+  const segments = $derived(gradeSegments(cutoffs))
   const badges = $derived(
     timeline.badges.map((b) => {
       const t = -Math.PI / 2 - (1 - b.position) * Math.PI * 2
@@ -79,32 +83,11 @@
         ...b,
         x: CENTRE + BADGE_RX * Math.cos(t),
         y: CENTRE + BADGE_RY * Math.sin(t),
-        label: badgeLabel(b.rank),
+        label: rankLetter(b.rank),
         colourVar: badgeColourVar(b.rank),
       }
     }),
   )
-
-  function badgeLabel(r: ScoreRank): string {
-    switch (r) {
-      case ScoreRank.X:
-        return 'SS'
-      case ScoreRank.XH:
-        return 'XH'
-      case ScoreRank.SH:
-        return 'SH'
-      case ScoreRank.S:
-        return 'S'
-      case ScoreRank.A:
-        return 'A'
-      case ScoreRank.B:
-        return 'B'
-      case ScoreRank.C:
-        return 'C'
-      default:
-        return 'D'
-    }
-  }
 
   function badgeColourVar(r: ScoreRank): string {
     switch (r) {
@@ -195,7 +178,7 @@
       style:top={`${b.y - BADGE_H / 2}px`}
       style:opacity={b.alpha}
     >
-      <span class="badge-core" style:background={`var(${b.colourVar})`}>{b.label}</span>
+      <DrawableRank label={b.label} colourVar={b.colourVar} />
       <span
         class="badge-glow"
         style:opacity={b.overlayAlpha}
@@ -220,7 +203,7 @@
         class="failed-s"
         aria-hidden="true"
         style:opacity={failed.alpha}
-        style:color={`color-mix(in srgb, hsl(0 85% 60%) ${failed.red * 100}%, #fff)`}
+        style:color={`color-mix(in srgb, var(--danger) ${failed.red * 100}%, #fff)`}
         style:transform={`translateY(${failed.offsetY}px) rotate(${failed.rotation}deg)`}>S</span
       >
     {/if}
@@ -256,18 +239,6 @@
     position: absolute;
     width: 28px;
     height: 14px;
-  }
-
-  .badge-core {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 100%;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 800;
-    color: var(--surface-1);
   }
 
   .badge-glow {

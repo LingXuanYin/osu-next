@@ -12,9 +12,10 @@
 // 逐事件按处理顺序变化，不是每次都用同一个方向，必须原样复刻这个状态机，不能简化成
 // 一次性的 `Math.round`。
 
-import { isBasic, isHit } from '../scoring/hitResult.ts'
-import type { HitResult } from '../scoring/hitResult.ts'
+import { HitResult, isBasic, isHit } from '../scoring/hitResult.ts'
 import type { HitEvent } from '../scoring/hitEvent.ts'
+import { applyEasing } from '../storyboard/easing.ts'
+import { judgementColourVar } from './resultsBreakdown.ts'
 
 /** 官方 `timing_distribution_bins`：轴每一侧的格数。 */
 export const HISTOGRAM_BINS_PER_SIDE = 50
@@ -96,11 +97,92 @@ export function histogramPeak(bins: readonly HistogramBin[]): number {
 export const HISTOGRAM_MINIMUM_HEIGHT = 0.02
 
 /**
- * 柱子高度占图高的比例（0..1）。官方 `Bar.heightForValue`（`:351-353`）：
- * `minimum_height + (1 - minimum_height) * value / maxValue`；`maxValue` 为 0 时偏移为 0（`:95`）。
+ * 上移量（占图高的比例）。官方 `Bar.offsetForValue`（`:351`）：`(1 - minimum_height) × value / maxValue`；
+ * `maxValue` 为 0 时为 0。
+ */
+export function histogramOffsetFraction(value: number, maxValue: number): number {
+  return maxValue === 0 ? 0 : ((1 - HISTOGRAM_MINIMUM_HEIGHT) * value) / maxValue
+}
+
+/**
+ * 柱子高度占图高的比例（0..1）。官方 `Bar.heightForValue`（`:353`）：`minimum_height + offsetForValue(value)`。
  * 空桶也走这条公式，高度恰好是 `minimum_height`，即官方画的那个灰点（`:258-271`）；颜色由调用方决定。
  */
 export function histogramBarHeightFraction(total: number, maxValue: number): number {
-  const offset = maxValue === 0 ? 0 : ((1 - HISTOGRAM_MINIMUM_HEIGHT) * total) / maxValue
-  return HISTOGRAM_MINIMUM_HEIGHT + offset
+  return HISTOGRAM_MINIMUM_HEIGHT + histogramOffsetFraction(total, maxValue)
+}
+
+/** 官方判定显示顺序（`osu.Game/Rulesets/Scoring/HitResult.cs` 的 `[Order]`：Perfect 0、Great 1、Good 2、Ok 3、Meh 4、Miss 5）。 */
+const ORDERED_DISPLAY: readonly HitResult[] = [
+  HitResult.Perfect,
+  HitResult.Great,
+  HitResult.Good,
+  HitResult.Ok,
+  HitResult.Meh,
+  HitResult.Miss,
+]
+
+function displayIndex(result: HitResult): number {
+  const i = ORDERED_DISPLAY.indexOf(result)
+  return i < 0 ? ORDERED_DISPLAY.length : i
+}
+
+export interface HistogramSegment {
+  /** 判定档；空桶的那一个灰点（正中为白点）为 null。 */
+  readonly result: HitResult | null
+  /** 该段的计数（空桶为 0）。 */
+  readonly count: number
+  /** 段高，占图高的比例（官方 `heightForValue(count)`）。 */
+  readonly heightFraction: number
+  /** 段底的上移量，占图高的比例（官方 `offsetForValue`，取前面各段的累计值）。 */
+  readonly offsetFraction: number
+  /** 段的颜色变量：判定色 `--judgement-*`；正中那一桶的第一段与正中的空点为白色 `--text-primary`；其余空桶 `--gray-500`。 */
+  readonly colourVar: string
+}
+
+/**
+ * 一根柱子分段堆叠后的各段（官方 `Bar.updateMetrics`，`:319-335`）：按判定显示顺序，第 i 段高 `heightForValue(count_i)`，
+ * 底部上移前面各段的累计值。正中那一桶的第一段（显示顺序最前，即最底下的一段）是白色（`:250`）。
+ * 空桶只有一个灰点，正中的是白点（`:258-271`）。
+ */
+export function histogramSegments(bin: HistogramBin, maxValue: number, isCentre: boolean): HistogramSegment[] {
+  if (bin.total === 0) {
+    return [
+      {
+        result: null,
+        count: 0,
+        heightFraction: histogramBarHeightFraction(0, maxValue),
+        offsetFraction: 0,
+        colourVar: isCentre ? '--text-primary' : '--gray-500',
+      },
+    ]
+  }
+  const present = [...bin.counts.entries()]
+    .filter(([, count]) => count > 0)
+    .sort(([a], [b]) => displayIndex(a) - displayIndex(b))
+  let below = 0
+  return present.map(([result, count], i) => {
+    const segment: HistogramSegment = {
+      result,
+      count,
+      heightFraction: histogramBarHeightFraction(count, maxValue),
+      offsetFraction: histogramOffsetFraction(below, maxValue),
+      colourVar: isCentre && i === 0 ? '--text-primary' : judgementColourVar(result),
+    }
+    below += count
+    return segment
+  })
+}
+
+/** 载入时各段从 0 长到终值的时长（官方 `Bar` 的 `duration`，`HitEventTimingDistributionGraph.cs:226`、`:279`、`:329-330`）。 */
+export const HISTOGRAM_LOAD_DURATION = 300
+/** 官方 `Easing.OutQuint` 序号（与 `resultsAccuracyTimeline.ts` 的 `EASE_OUT_QUINT` 同值）。 */
+const EASE_OUT_QUINT = 13
+
+/**
+ * 载入动画的进度（0..1，已缓动）。`elapsed` 是挂载后的毫秒数，`Infinity` 为终态（减弱动效时用）。
+ * 柱段的高与上移量都从 0 变到终值，乘上这个进度即可。
+ */
+export function histogramGrowthAt(elapsed: number): number {
+  return applyEasing(EASE_OUT_QUINT, Math.min(1, Math.max(0, elapsed / HISTOGRAM_LOAD_DURATION)))
 }

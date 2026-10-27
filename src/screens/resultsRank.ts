@@ -39,6 +39,35 @@ export interface RankDisplay {
 }
 
 /**
+ * 评级的展示字母，全仓只这一份（46g 裁定 4）：圈心字母、评级徽章、结算文本都经它。
+ * X/S 显示成 SS/S；银色的 XH/SH 照 Q31 字面写成两个字母（银色视觉由调用方另加，读法待所有者答复）。
+ * F 与未知值落到 F。
+ */
+export function rankLetter(rank: ScoreRank): string {
+  switch (rank) {
+    case ScoreRank.X:
+      return 'SS'
+    case ScoreRank.XH:
+      return 'XH'
+    case ScoreRank.S:
+      return 'S'
+    case ScoreRank.SH:
+      return 'SH'
+    case ScoreRank.A:
+      return 'A'
+    case ScoreRank.B:
+      return 'B'
+    case ScoreRank.C:
+      return 'C'
+    case ScoreRank.D:
+      return 'D'
+    default:
+      // ScoreRank.F 本身（-1）或任何未来新增值：结算页不应该走到这里（`getRank()`/`rankFromScore` 从不产出 F），保险落回 F。
+      return 'F'
+  }
+}
+
+/**
  * 给定"非失败态下的评级"（通常来自 `ScoreProcessor.getRank()`）、是否失败、是否开了 HD/FL，
  * 算出结算页应该显示的文本与颜色变量名。
  *
@@ -46,29 +75,36 @@ export interface RankDisplay {
  * "评级字母整体显示为 F，不再叠加独立的 FAILED 角标"）。
  */
 export function computeRankDisplay(rank: ScoreRank, hasFailed: boolean, hasHiddenOrFlashlight: boolean): RankDisplay {
-  if (hasFailed) return { text: 'F', silver: false, cssVar: '--rank-f' }
+  if (hasFailed) return { text: rankLetter(ScoreRank.F), silver: false, cssVar: '--rank-f' }
 
   const adjusted = adjustRankForSilverMods(rank, hasHiddenOrFlashlight)
-  switch (adjusted) {
+  return {
+    text: rankLetter(adjusted),
+    silver: adjusted === ScoreRank.XH || adjusted === ScoreRank.SH,
+    cssVar: rankCssVar(adjusted),
+  }
+}
+
+/** 评级的颜色变量（`--rank-*`，名字见 `RankDisplay.cssVar`）。 */
+function rankCssVar(rank: ScoreRank): string {
+  switch (rank) {
     case ScoreRank.X:
-      return { text: 'SS', silver: false, cssVar: '--rank-x' }
+      return '--rank-x'
     case ScoreRank.XH:
-      return { text: 'XH', silver: true, cssVar: '--rank-xh' }
+      return '--rank-xh'
     case ScoreRank.S:
-      return { text: 'S', silver: false, cssVar: '--rank-s' }
+      return '--rank-s'
     case ScoreRank.SH:
-      return { text: 'SH', silver: true, cssVar: '--rank-sh' }
+      return '--rank-sh'
     case ScoreRank.A:
-      return { text: 'A', silver: false, cssVar: '--rank-a' }
+      return '--rank-a'
     case ScoreRank.B:
-      return { text: 'B', silver: false, cssVar: '--rank-b' }
+      return '--rank-b'
     case ScoreRank.C:
-      return { text: 'C', silver: false, cssVar: '--rank-c' }
+      return '--rank-c'
     case ScoreRank.D:
-      return { text: 'D', silver: false, cssVar: '--rank-d' }
+      return '--rank-d'
     default:
-      // ScoreRank.F 本身（-1）或任何未来新增值：结算页不应该走到这里
-      // （`getRank()`/`rankFromScore` 从不产出 F，F 恒来自 `hasFailed` 分支），保险落回 F。
-      return { text: 'F', silver: false, cssVar: '--rank-f' }
+      return '--rank-f'
   }
 }
