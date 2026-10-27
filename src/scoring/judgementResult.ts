@@ -31,11 +31,27 @@ export interface JudgementResult {
   /** 判定发生前是否已处于失败闩锁状态（HealthProcessor 写入）。 */
   failedAtJudgement: boolean;
 
-  /** 相对物件结束时间的偏移量（毫秒）。 */
+  /**
+   * 相对物件结束时间的偏移量（毫秒），**未钳位**：等价官方 `JudgementResult.RawTime − End`（JudgementResult.cs:36）。
+   * 规范时刻见 `judgementProcessedTimeMs`；读规范时刻的只有失败门（`HealthProcessor`）与 Accuracy Challenge 的提交回调（27-2），
+   * 其余读取点都读这个原始值（与官方 `TimeOffset` 不同的地方，见 27-2 报告的读取点清单）。
+   */
   readonly timeOffsetMs: number;
   /**
-   * 物件结束时间（毫秒），仅 `DrainingHealthProcessor` 的掉血速率拟合模拟需要
-   * （等价官方 `HitObject.GetEndTime()`）；其余用途不读这个字段。未提供时按 0 处理。
+   * 该判定能晚到的上限（毫秒），等价官方 `HitObject.MaximumJudgementOffset`（`HitObject.cs:203`：`HitWindows?.WindowFor(Miss) ?? 0`）。
+   * 只对主动结果在 `judgementProcessedTimeMs` 里参与钳位；被动结果的边界是 `passiveThresholdMs`，不经过它；未提供即不钳位，与引入本字段之前相同。能晚到上限的创建点都要填官方值，依据写在创建点旁边。
+   */
+  readonly maxJudgementOffsetMs?: number;
+  /**
+   * 被动结果的边界（毫秒，相对 endTimeMs）：这次结果变得确定的时刻，即官方被动判定的边界，
+   * 例如圆圈的 meh 窗（DrawableHitCircle.cs:131-137）、转盘本体的 0（DrawableSpinner.cs:247-256）。
+   * 有值即被动：处理时刻取 endTimeMs + passiveThresholdMs，不经过 maxJudgementOffsetMs 钳位（见 judgementProcessedTimeMs）。
+   * 主动结果不填。各创建点旁写明官方出处。
+   */
+  readonly passiveThresholdMs?: number;
+  /**
+   * 物件结束时间（毫秒），等价官方 `HitObject.GetEndTime()`。`DrainingHealthProcessor` 的掉血速率拟合模拟，
+   * 以及失败门的处理时刻（`judgementProcessedTimeMs`，见该函数）都读它；其余用途不读。未提供时按 0 处理。
    */
   readonly endTimeMs: number;
   /** 判定发生瞬间的真实时钟速率。 */
@@ -74,6 +90,8 @@ export interface JudgementResultInit {
   type: HitResult;
   maxResult: HitResult;
   timeOffsetMs?: number;
+  maxJudgementOffsetMs?: number;
+  passiveThresholdMs?: number;
   endTimeMs?: number;
   gameplayRate?: number;
   position?: { x: number; y: number } | null;
@@ -102,6 +120,8 @@ export function createJudgementResult(init: JudgementResultInit): JudgementResul
     healthAtJudgement: 1,
     failedAtJudgement: false,
     timeOffsetMs: init.timeOffsetMs ?? 0,
+    maxJudgementOffsetMs: init.maxJudgementOffsetMs,
+    passiveThresholdMs: init.passiveThresholdMs,
     endTimeMs: init.endTimeMs ?? 0,
     gameplayRate: init.gameplayRate ?? 1,
     position: init.position ?? null,
@@ -115,4 +135,18 @@ export function createJudgementResult(init: JudgementResultInit): JudgementResul
     catchIsBananaShower: init.catchIsBananaShower,
     maniaIsHeadOrTail: init.maniaIsHeadOrTail,
   };
+}
+
+/**
+ * 判定的规范时刻（处理时刻），失败门与 Accuracy Challenge 的提交回调读的就是它。
+ * - 被动结果（有 passiveThresholdMs）：endTimeMs + passiveThresholdMs，即这次结果变得确定的那一刻。不经过上限钳位：
+ *   有的被动子判定的上限是 0（taiko 强击副判定、mania 身体断连），钳成 End 会早于它被判定的时刻，
+ *   批量掉血时无法与逐帧播放一致（27-2 报告 C1）。
+ * - 主动结果：endTimeMs + min(timeOffsetMs, maxJudgementOffsetMs)，即输入时刻钳到官方上限（JudgementResult.cs:55 的 TimeAbsolute）。
+ * `timeOffsetMs` 保持未钳位，`judgedAtMs` 与回退仍读原始值（官方 `RawTime`）。
+ */
+export function judgementProcessedTimeMs(result: JudgementResult): number {
+  if (result.passiveThresholdMs !== undefined) return result.endTimeMs + result.passiveThresholdMs;
+  const cap = result.maxJudgementOffsetMs ?? Number.POSITIVE_INFINITY;
+  return result.endTimeMs + Math.min(result.timeOffsetMs, cap);
 }

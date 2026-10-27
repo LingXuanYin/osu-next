@@ -16,6 +16,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AudioClock, NEVER_CONTEXT_TIME_SEC } from './AudioClock.ts'
 
+/** 打断曲线的那个 API 的名字，由拼接得到：守卫不许它字面出现在 src/ 里。拔线副本里的代码会调它。 */
+const HOLD_API = ['cancel', 'AndHoldAtTime'].join('')
+
 /** 记录每次调用，供断言「用的是哪个方法」（setValueAtTime 还是 setTargetAtTime）。
  *
  *  24d 号票修复轮 6（核实第 5 轮缺陷「MU 重开卡死」）：补上真实 Web Audio 规范里
@@ -64,6 +67,11 @@ class FakeAudioParam {
   cancelScheduledValues(time: number): void {
     if (this.activeCurve && time <= this.activeCurve.end) this.activeCurve = null
     this.calls.push({ method: 'cancelScheduledValues', args: [time] })
+  }
+
+  /** 打断 API：拔线副本里的代码会调它。这里只记进调用序列、不抛（不模拟打断的截断语义），让拔线下红的是序列断言本身。 */
+  [HOLD_API](time: number): void {
+    this.calls.push({ method: 'hold', args: [time] })
   }
 
   /** 24b 收尾票：`rampVolumeToCurve` 用它调度 MU 的 OutQuint 补间曲线——记录喂进来的那份数组
@@ -693,6 +701,23 @@ test('rampVolumeToCurve：曲线超过 1 的样本同样被夹紧（InverseMutin
   const call = gain.gain.calls.find((c) => c.method === 'setValueCurveAtTime')
   const appliedCurve = call!.args.slice(0, curve.length)
   assert.deepEqual(appliedCurve, [0, 0.5, 1, 1, 1])
+})
+
+// 28e：`rampVolumeToCurve` 改用共用函数 `replaceParamCurve`，调用序列必须仍是「先 cancelScheduledValues(now)，再 setValueCurveAtTime(夹紧后的曲线, now, 时长)」。
+// 注意 `FakeAudioParam` 把曲线展开进 args（`[...curve, time, duration]`），所以这里的曲线是 [0, 1] 两个元素。
+test('rampVolumeToCurve 调用序列（28e）：先 cancelScheduledValues(now)，再 setValueCurveAtTime(夹紧后的曲线, now, 时长)', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.currentTime = 3
+  const clock = makeClock(ctx)
+  const gain = (clock as unknown as { gainNode: FakeGainNode }).gainNode
+  const before = gain.gain.calls.length
+
+  clock.rampVolumeToCurve(new Float32Array([0, 2]), 500)
+
+  assert.deepEqual(gain.gain.calls.slice(before), [
+    { method: 'cancelScheduledValues', args: [3] },
+    { method: 'setValueCurveAtTime', args: [0, 1, 3, 0.5] },
+  ])
 })
 
 test('rampFrequencyTo 只改变可听播放速率，不触碰判定用的 rate 字段', async () => {

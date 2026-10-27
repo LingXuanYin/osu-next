@@ -47,9 +47,18 @@ async function discover() {
     }
     await page.waitForFunction(`(${readAll.toString()})().includes('LUID={')`, null, { timeout: 15_000 })
     const text = await page.evaluate(readAll)
+    const seen = []
     for (const m of text.matchAll(/VENDOR=\s*(0x[0-9a-f]+)[^\n]*?LUID=\{(-?\d+),(\d+)\}/gi)) {
-      if (DISCRETE_VENDORS.includes(m[1].toLowerCase())) return `${m[2]},${m[3]}`
+      const vendor = m[1].toLowerCase()
+      const luid = `${m[2]},${m[3]}`
+      if (DISCRETE_VENDORS.includes(vendor)) {
+        process.stderr.write(`[gpu-adapter] 探测到独显 VENDOR=${vendor} LUID=${luid}\n`)
+        return luid
+      }
+      seen.push(`VENDOR=${vendor} LUID=${luid}`)
     }
+    // 没读到独显：把看到的适配器写出来，运行输出里能看见这次探测到了什么（D279）。
+    process.stderr.write(`[gpu-adapter] 探测没读到独显，看到的适配器：${seen.join('；') || '（无）'}\n`)
     return ''
   } finally {
     await browser.close()
@@ -60,16 +69,23 @@ function readCache() {
   if (!existsSync(CACHE)) return undefined
   try {
     const c = JSON.parse(readFileSync(CACHE, 'utf8'))
-    return c.bootKey === bootKey() ? c.luid : undefined
+    // 空串不算命中：D279 之前写下的空缓存（探测没读到独显）要重新探测。
+    return c.bootKey === bootKey() && c.luid ? c.luid : undefined
   } catch {
     return undefined
   }
 }
 
-/** Chromium 启动参数：找到独显就是 `['--use-adapter-luid=…']`，否则空数组（并在 stderr 说明）。 */
+/**
+ * Chromium 启动参数：找到独显就是 `['--use-adapter-luid=…']`，否则空数组（并在 stderr 说明）。
+ * 只缓存读到了独显的结果（D279）：探测没读到时写空串，同一次开机之后的 `--gpu` 运行都不带 LUID、落到核显，
+ * 而且看不出来。运行输出里每次都写一行，说明这次用的是哪个 LUID、来自缓存还是本次探测。
+ */
 export function discreteAdapterArgsSync() {
   let luid = readCache()
+  let source = '缓存，同一次开机'
   if (luid === undefined) {
+    source = '本次探测'
     mkdirSync(TEMP_DIR, { recursive: true })
     const r = spawnSync(process.execPath, [HERE], {
       cwd: REPO_ROOT,
@@ -78,17 +94,23 @@ export function discreteAdapterArgsSync() {
       env: { ...process.env, TEMP: TEMP_DIR, TMP: TEMP_DIR, TMPDIR: TEMP_DIR },
     })
     if (r.status !== 0) {
-      process.stderr.write(`[gpu-adapter] 探测失败（exit ${r.status}），D3D11 会用默认适配器：${(r.stderr || '').split('\n')[0]}\n`)
+      process.stderr.write(`[gpu-adapter] 探测失败（exit ${r.status}，未写缓存），D3D11 会用默认适配器：${(r.stderr || '').split('\n')[0]}\n`)
       return []
     }
+    // 子进程的探测说明（看到的适配器）原样转到这里的 stderr。
+    for (const line of (r.stderr || '').split('\n')) if (line.startsWith('[gpu-adapter]')) process.stderr.write(`${line}\n`)
     luid = r.stdout.trim()
-    mkdirSync(dirname(CACHE), { recursive: true })
-    writeFileSync(CACHE, JSON.stringify({ bootKey: bootKey(), luid }))
+    if (luid) {
+      mkdirSync(dirname(CACHE), { recursive: true })
+      writeFileSync(CACHE, JSON.stringify({ bootKey: bootKey(), luid }))
+      source = '本次探测，已写缓存'
+    }
   }
   if (!luid) {
-    process.stderr.write('[gpu-adapter] 没找到独显，D3D11 会用默认适配器（通常是核显）\n')
+    process.stderr.write('[gpu-adapter] 没找到独显，未写缓存（下次 --gpu 运行重新探测），D3D11 会用默认适配器（通常是核显）\n')
     return []
   }
+  process.stderr.write(`[gpu-adapter] 本次用独显 LUID=${luid}（${source}）\n`)
   return [`--use-adapter-luid=${luid}`]
 }
 

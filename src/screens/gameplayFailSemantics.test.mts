@@ -65,7 +65,9 @@ ${lines.join('\n')}
   // 官方逐帧数值向量可对）。这条断言的价值是**回归快照**：M8（去掉 osu! 被动掉血）会让轨迹变成
   // 纯 Miss 递减（0.8/0.6/0.4/0.2/0），与这里的精确值在第 2 次 Miss 起就能立刻分辨——不是
   // parity 证据，写清楚以免被误读成"官方数值核对过"。
-  const expectedHealthAfterMiss = [0.8, 0.48784790039062503, 0.17569580078125002, 0, 0, 0, 0, 0]
+  // 27-2 第一阶段 c（根因 A）：首帧的掉血从 drainStartTime 起算（官方 DrainingHealthProcessor.Update 的起点），
+  // 第 1 次 Miss 后由 0.8 变为 0.7719（此前首帧 [drainStartTime, 本帧] 的掉血整段丢失）。新值与 0.5 ms 逐步播放逐次相等（27-2 验证）。
+  const expectedHealthAfterMiss = [0.7718685150146485, 0.45971641540527347, 0.14756431579589846, 0, 0, 0, 0, 0]
   const circles = ruleset.circleStates
   let lastHealth = 1
   for (let i = 0; i < circles.length; i++) {

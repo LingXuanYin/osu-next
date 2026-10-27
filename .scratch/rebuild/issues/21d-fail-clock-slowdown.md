@@ -39,7 +39,10 @@
    - 前 1.25 s 墙钟里，谱面时间推进约 `1.25 × (1 − 1.25 / 5) = 0.94` s，按本次实测帧间隔定容差；
    - 2.5 s 时谱面时间停住；
    - 拔线必须红。
-3. 判定、HP 与计分在失败演出期间的行为不变：官方 `HasFailed` 闩锁之后 HP 不再变。
+3. 判定、HP 与计分在失败演出期间的行为与官方一致（2026-10-27 leader 订正，原句「`HasFailed` 闩锁之后 HP 不再变」不准）：
+   - 闩锁之后的判定不再改 HP，也不再计分（`osu.Game/Rulesets/Scoring/HealthProcessor.cs:49-52`、`ScoreProcessor.cs:244`）；
+   - 掉血不看 `HasFailed`（`DrainingHealthProcessor.cs:85-97`）。`HealthProcessor` 挂在 `FrameStableComponents` 下（`osu.Game/Screens/Play/Player.cs:466-469`），失败演出期间游戏时钟还在走，所以 HP 照常按谱面时间往下掉，直到时钟停住；
+   - 端到端的夹具要让失败那一刻 HP > 0、分数 > 0（例如开 SD），否则读数全是 0，分不出闩锁有没有起作用。
 4. **回归**：`tests/gameplay-pause-fail.spec.ts`、失败相关的其余 spec（开工时按 testid 列全）、`src/engine/AudioClock.test.mts`、`src/screens/gameplayFailSequence*.test.mts`；`npm run check` 退出 0。
 5. **视觉循环 ≥ 3 轮**：失败演出开始后 0.5 s、1.5 s、2.5 s 各截一张，物件越来越慢、最后停住。
 
@@ -125,3 +128,23 @@
 - **结束**：扫频在墙钟上永远不结束，「走完」只能按游戏时间定义。
   - 低通可以用 `contextTimeAtTrackTime` 把游戏时刻换成墙钟时刻来排曲线；渐近线之外它返回 `NEVER_CONTEXT_TIME_SEC`。
 - **留到浏览器里核**：在进行中的 `setTargetAtTime` 上 `cancelScheduledValues`，以及同一时刻 `setValueAtTime` 接 `setTargetAtTime` 的先后顺序。归 27-2 第二阶段。
+
+## 关票（2026-10-27，leader）
+
+21d-2 与 27-2 由同一实现方按顺序交付，审查记在 27 票面：「27-2 第二阶段审查」「第二阶段 b 审查」「第二阶段 c 审查」「第二阶段 c 端到端审查与并入」。并进集成分支 `<pruned>`。
+
+**验收逐条**：
+1. 单测：21d-1、21d-1b 已审（见上）。
+2. 端到端从真实入口：`tests/21d-2-fail-clock.spec.ts` 3/3，直接。
+   - 读到前 1.25 s 墙钟里谱面时间推进约 0.94 s，2.5 s 时停住。
+   - 拔线红，见 27 票面「第二阶段 b 审查」第 5 条。
+3. 判定、HP 与计分在失败演出期间的行为：闩锁之后判定不改分数与计数，掉血照常。
+   - 直接证据在回放路径上：`tests/27-2-replay-fail.spec.ts` 用 AC 夹具测。
+   - 闩锁在 `HealthProcessor`、`ScoreProcessor` 里，实况与回放走同一份代码，所以对实况是间接证据。
+4. 回归：
+   - 第二阶段 19 个 spec、121 条全过；
+   - 第二阶段 c 40 个 spec、196 条全过；
+   - 检查链退出 0。
+5. 视觉循环：0.5 s、1.5 s 两张，加上 2.45 s 第 1 轮那张，看得出物件越来越慢，最后停住。2.5 s 那张截到的是结算页，那是 D280 的事，归 21b。
+
+**核销**：D267。

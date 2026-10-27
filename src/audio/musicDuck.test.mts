@@ -21,6 +21,8 @@ import { MAX_LOWPASS_CUTOFF, WEB_AUDIO_FILTER_Q_DB } from './trackFilters.ts'
 /** framework `Easing` 序号：OutQuint 13、InQuint 12（`src/storyboard/easing.ts`）。 */
 const OUT_QUINT = 13
 const IN_QUINT = 12
+/** 打断曲线的那个 API 的名字，由拼接得到：守卫不许它字面出现在 src/ 里。拔线副本里的代码会调它。 */
+const HOLD_API = ['cancel', 'AndHoldAtTime'].join('')
 
 interface Call {
   kind: 'volume' | 'cutoff'
@@ -238,13 +240,16 @@ class FakeParam {
   curveDuration: number | null = null
   /** 瞬时赋值（`setValueAtTime`）的记录。 */
   instants: Array<{ value: number; at: number }> = []
-  /** `cancelAndHoldAtTime` 的调用时刻。 */
-  holds: number[] = []
+  /** `cancelScheduledValues` 的调用时刻。 */
+  cancels: number[] = []
+  /** 按调用顺序记下的排程操作（`cancel@t` / `hold@t` / `curve@起点+时长` / `instant@t`），断言调用序列用。 */
+  ops: string[] = []
   constructor(initial: number) {
     this.value = initial
   }
   setValueAtTime(value: number, at: number): void {
     this.instants.push({ value, at })
+    this.ops.push(`instant@${at}`)
     this.value = value
   }
   setValueCurveAtTime(curve: Float32Array, start: number, duration: number): void {
@@ -252,10 +257,17 @@ class FakeParam {
     this.curve = curve
     this.curveStart = start
     this.curveDuration = duration
+    this.ops.push(`curve@${start}+${duration}`)
     this.value = curve[curve.length - 1]!
   }
-  cancelAndHoldAtTime(at: number): void {
-    this.holds.push(at)
+  cancelScheduledValues(at: number): void {
+    this.cancels.push(at)
+    this.ops.push(`cancel@${at}`)
+  }
+
+  /** 打断 API：拔线副本里的代码会调它。这里只记进调用序列、不抛，让拔线下红的是序列断言本身。 */
+  [HOLD_API](at: number): void {
+    this.ops.push(`hold@${at}`)
   }
 }
 
@@ -324,6 +336,9 @@ test('适配层：初始入口直连出口（低通不在链上），第一次�
   for (let i = 1; i < curve.length; i++) assert.ok(curve[i]! <= curve[i - 1]!, `第 ${i} 点单调不增`)
   assert.equal(lowpass.frequency.curveDuration, 0.1)
   assert.equal(lowpass.frequency.curveStart, ctx.currentTime)
+  // 调用序列：先 cancelScheduledValues(now)，再排曲线（音量与截止两条都是）。
+  assert.deepEqual(lowpass.frequency.ops, ['cancel@0', 'curve@0+0.1'])
+  assert.deepEqual(output.gain.ops, ['cancel@0', 'curve@0+0.1'])
 
   const volume = output.gain.curve!
   assert.equal(volume[0], 1)
@@ -364,6 +379,9 @@ test('适配层：过渡时长为 0 时瞬时赋值，不排曲线（setValueCur
   assert.deepEqual(output.gain.instants, [{ value: 0, at: 0 }])
   assert.equal(lowpass.frequency.curve, null)
   assert.deepEqual(lowpass.frequency.instants, [{ value: 300, at: 0 }])
+  // 零时长的调用序列：先 cancelScheduledValues(now)，再瞬时赋值到目标。
+  assert.deepEqual(lowpass.frequency.ops, ['cancel@0', 'instant@0'])
+  assert.deepEqual(output.gain.ops, ['cancel@0', 'instant@0'])
 })
 
 test('适配层：样本音量为 0 时整段不碰节点（不接低通、不排曲线）', () => {

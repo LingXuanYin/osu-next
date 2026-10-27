@@ -29,6 +29,7 @@ import type { SkinSource } from '../skin/types.ts'
 import { currentSkin } from '../skin/currentSkin.ts'
 import { synthSoundDataUri, type SoundSpec } from '../skin/audio/wavSynth.ts'
 import { audioManager } from './AudioManager.ts'
+import { replaceParamCurve } from './paramCurve.ts'
 import {
   buildArchiveLookupPlan,
   buildSkinCandidateNames,
@@ -446,8 +447,7 @@ export class SamplePlayer {
     this.#hitSoundDimGainTarget = clamped[clamped.length - 1]!
     const ctx = this.#audio.context
     const param = this.#getHitSoundDimGain().gain
-    param.cancelScheduledValues(ctx.currentTime)
-    param.setValueCurveAtTime(clamped, ctx.currentTime, durationMs / 1000)
+    replaceParamCurve(param, ctx.currentTime, durationMs / 1000, clamped)
   }
 
   /** 瞬时设定（不补间）——用于"关闭 MU/关闭 AffectsHitSounds 时立刻恢复满音量"。同样夹紧到 [0,1]。 */
@@ -473,8 +473,7 @@ export class SamplePlayer {
     this.#metronomeGainTarget = clamped[clamped.length - 1]!
     const ctx = this.#audio.context
     const param = this.#getMetronomeGain().gain
-    param.cancelScheduledValues(ctx.currentTime)
-    param.setValueCurveAtTime(clamped, ctx.currentTime, durationMs / 1000)
+    replaceParamCurve(param, ctx.currentTime, durationMs / 1000, clamped)
   }
 
   /** 24b 收尾票测试专用只读钩子：节拍器总线夹紧后的目标增益。 */

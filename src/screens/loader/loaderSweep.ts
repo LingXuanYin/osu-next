@@ -63,16 +63,21 @@ export function releaseLoaderSweep(): void {
 export function exitLoaderSweep(): void {
   const active = chain
   if (active === null) return
-  active.scheduleExit(audioManager.context.currentTime)
-  clearSettleTimer()
-  const started = Date.now()
-  settleTimer = setInterval(() => {
-    active.detachSettled()
-    // 退场走完（再留一点余量）无论如何摘掉：低通回到 22049、高通到 0 都已经直通，摘掉不改声音。
-    if (!active.isAttached || Date.now() - started > FILTER_EXIT_MS + 400) {
-      clearSettleTimer()
-      active.detachNow()
-      if (chain === active) chain = null
-    }
-  }, 50)
+  try {
+    active.scheduleExit(audioManager.context.currentTime)
+  } finally {
+    // 排程抛错（DEBTS D278：Chromium 的 NotSupportedError）时，收尾计时器也要照样设上，否则两个滤镜会一直挂在音乐通路上。
+    // 异常照常往外抛，不在这里吞掉。
+    clearSettleTimer()
+    const started = Date.now()
+    settleTimer = setInterval(() => {
+      active.detachSettled()
+      // 退场走完（再留一点余量）无论如何摘掉：低通回到 22049、高通到 0 都已经直通，摘掉不改声音。
+      if (!active.isAttached || Date.now() - started > FILTER_EXIT_MS + 400) {
+        clearSettleTimer()
+        active.detachNow()
+        if (chain === active) chain = null
+      }
+    }, 50)
+  }
 }

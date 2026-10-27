@@ -45,7 +45,7 @@ import type { Beatmap } from '../../beatmap/types.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { CatchScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { CatchHealthProcessor } from '../../scoring/healthProcessor.ts'
-import { createJudgementResult, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
+import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
 import { CatchScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStack.ts'
@@ -74,13 +74,13 @@ export interface CatchObjectState extends CatchGameplayObject {
   judged: boolean
   result: HitResult | null
   /** 26c 号票：这次判定真实发生的谱面时间（=检测到它的那次 `advance()` 的 `trackTimeMs`，
-   *  `judge()` 内部算好的 `judgedAtMsOf(judgementResult)`），`null` 表示尚未判定。`o.time`
-   *  是物件的名义时刻,与真实判定时刻可能差一帧（`judge()` 头注释"共同根因"）——
-   *  `resyncCatcherPosition` 用这个字段而不是 `o.time` 排序"接住"这类事件在时间轴上的位置，
-   *  与 `moveInputLog` 的 `deliveredAtMs` 用同一个时间基准，修"旁路输入日志与判定栈用的时间键
-   *  不一致"一条在 catch 判定事件自己身上的残留（property test 用 backdated 输入实测出的
-   *  discrepancy，见 `seekProperty.test.mts` catch 用例）。 */
+   *  `judge()` 内部算好的 `judgedAtMsOf(judgementResult)`），`null` 表示尚未判定。`seekTo()` 的判定栈
+   *  撤销按它弹出；接盘重建的排序键不用它，用 `catchAtMs`（27-2 第二阶段 c，根因 C）。 */
   judgedAtMs: number | null
+  /** 27-2 第二阶段 c（根因 C，裁定 1）：`advance()` 为这次判定把接盘积分推进到的那个时刻（=`max(o.time, 上一个分段点)`），
+   *  `null` 表示尚未判定。接盘在它之前已经按这个分段点积分过，所以"接住"事件排在它上面，而不是 `judgedAtMs`（帧末）；
+   *  首帧与 seek 之后的第一帧，它不是物件时刻。判定撤销时随 `judged` 一起清回 `null`。 */
+  catchAtMs: number | null
   /** 19e 号票：官方 `JudgementResult.ComboAtJudgement`（`JudgementResult.cs:62-65`，"The combo prior to
    *  this JudgementResult occurring"），由 ScoreProcessor 在加连击**之前**写入（官方
    *  `ScoreProcessor.cs:241`；本仓 `scoreProcessor.ts:134` 同序）。唯一消费方是打击发光：Argon 的
@@ -99,6 +99,12 @@ export class CatchRuleset implements ModeRuleset {
 
   private scoreProcessor = new CatchScoreProcessor()
   private healthProcessor = new CatchHealthProcessor(0, 0)
+  /** 27-2/AC：每次判定提交后调用（两个 applyResult 都跑完之后）；见 LoadBeatmapOptions.onJudgementCommitted。 */
+  private onJudgementCommitted: ((processedTimeMs: number) => void) | null = null
+  /** 27-2/AC：Accuracy Challenge 命中时经 HP 闩锁失败（同一道回放门）。 */
+  triggerAccuracyFailure(processedAtMs: number): void {
+    this.healthProcessor.triggerFailure(processedAtMs)
+  }
   private drainStartTimeMs = 0
 
   /** 23b 号票：`setGameplayRate` 推入的当前速率——catch 没有时间判定窗（`hasHitWindows` 恒
@@ -180,7 +186,7 @@ export class CatchRuleset implements ModeRuleset {
     // 只差调用点没传这个开关）。22c 号票：判定改由 `catchHardRockOffsetsForMods` 单一出处给出，
     // 难度计算（`src/difficulty/catch/calculator.ts`）读同一个函数。
     const { objects, legacyDrainObjects } = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: catchHardRockOffsetsForMods(mods) })
-    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, comboAtJudgement: null }))
+    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, catchAtMs: null, comboAtJudgement: null }))
     this.judgedCount = 0
     this.judgementStack = new JudgementStack()
 
@@ -233,20 +239,24 @@ export class CatchRuleset implements ModeRuleset {
     this.drainStartTimeMs = this.objects.length > 0 ? this.objects[0]!.time : 0
 
     this.healthProcessor = new CatchHealthProcessor(this.drainStartTimeMs, 0)
-    // NoFail 等价否决——见类头注释，与 `OsuRuleset` 同理。
     this.healthProcessor.applyBeatmap(descriptors, {
       hpSetting: beatmap.difficulty.hpDrainRate,
       breaks: beatmap.breaks.map((b) => ({ startTime: b.startTime, endTime: b.endTime })),
       topLevelObjects: legacyDrainObjects,
     })
+    // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
+    if (options?.failVeto) this.healthProcessor.addFailVeto(options.failVeto)
+    this.onJudgementCommitted = options?.onJudgementCommitted ?? null
   }
 
   advance(trackTimeMs: number): void {
+    // 根因 A（27-2 第一阶段 c）：首帧的掉血起点取 drainStartTime，不取本帧（DrainingHealthProcessor.cs:93）。
+    const drainFromMs = this.lastTrackTimeMs === null ? this.healthProcessor.drainStartTimeMs : this.lastTrackTimeMs
     if (this.lastTrackTimeMs === null) this.lastTrackTimeMs = trackTimeMs
-    const dt = trackTimeMs - this.lastTrackTimeMs
-    const previousTrackTimeMs = this.lastTrackTimeMs
-
-    if (dt > 0) this.moveCatcher(dt, trackTimeMs)
+    // 27-2 第二阶段（接盘按物件时刻）：接盘积分与掉血一样按物件时刻分段推进（见下方循环），判定读到的是
+    // 物件时刻的接盘位置，不是帧末位置。整帧先积分到帧末再判定时，同一个水果在 16 ms 网格下会比 1 ms 网格下
+    // 多接住或漏接几次（边缘水果：接盘以 0.5 px/ms 移动，帧内漂移最多 8 px）。
+    let moveCursor = this.lastTrackTimeMs
     // 26b 号票：改调 `DrainingHealthProcessor.updateDrain()`（官方 `Update()` 的共享可回退移植，
     // 见 `healthProcessor.ts` 头注释）——旧版本在这里直接改 `healthProcessor.health` 字段，不产生
     // 任何可回退记录,`seekTo()` 只能靠"最早弹栈条目的 healthAtJudgement"近似回退,永远追不回
@@ -258,18 +268,36 @@ export class CatchRuleset implements ModeRuleset {
     // 兜底分支因此被错误触发。与 `OsuRuleset.advance()` 同款——`updateDrain()` 内部对 `dt<=0`
     // 天然是零长度步（`currentGameplayTime===lastGameplayTime` 时扣血量为 0），无条件调用不改变
     // 掉血结果，只是把"这一刻发生过一次真实推进"如实记进日志。
-    this.healthProcessor.updateDrain(previousTrackTimeMs, trackTimeMs)
+    // 根因 B（27-2 第一阶段 c）：掉血改为随判定逐个推进（见下方循环），不再整段先于全部判定生效。
     this.lastTrackTimeMs = trackTimeMs
 
     // `objects` 按时间升序排好（`convertBeatmapToCatchObjects` 的产出契约），一旦遇到还没到时刻的
     // 物件后面全部也没到，`break` 是安全的（不是 `OsuRuleset.advance()` 那种"任意物件都可能提前
     // 自动 miss"的场景——catch 的判定只在物件到达接盘高度那一刻发生，不存在"跳过更早物件先判后面
     // 的"情况）。
+    // 根因 B（27-2 第一阶段 c）：每个物件在其规范时刻（catch 的被动阈值为 0，即物件时刻，见 judge() 的 passiveThresholdMs）之前，
+    // 先把掉血推进到该时刻。物件按时间升序，游标单调；与逐帧播放的 HP 序列一致（前跳与逐帧等价）。
+    const healthBeforeFrame = this.healthProcessor.health
+    let drainCursor = drainFromMs
     for (const o of this.objects) {
       if (o.judged) continue
       if (o.time > trackTimeMs) break
-      this.judge(o, trackTimeMs)
+      const at = Math.max(o.time, drainCursor)
+      if (at > drainCursor) {
+        this.healthProcessor.updateDrain(drainCursor, at, false)
+        drainCursor = at
+      }
+      // 接盘积分同样推进到物件时刻，再判定（判定读的就是该时刻的接盘位置）。
+      const catchAt = Math.max(o.time, moveCursor)
+      if (catchAt > moveCursor) {
+        this.moveCatcher(catchAt - moveCursor, catchAt)
+        moveCursor = catchAt
+      }
+      this.judge(o, trackTimeMs, catchAt)
     }
+    if (trackTimeMs > moveCursor) this.moveCatcher(trackTimeMs - moveCursor, trackTimeMs)
+    this.healthProcessor.updateDrain(drainCursor, trackTimeMs, false)
+    this.healthProcessor.recordDrainFrame(trackTimeMs, healthBeforeFrame)
   }
 
   applyInput(input: CatchInputEvent): void {
@@ -291,6 +319,7 @@ export class CatchRuleset implements ModeRuleset {
       highestCombo: this.scoreProcessor.highestCombo,
       health: this.healthProcessor.health,
       hasFailed: this.healthProcessor.hasFailed,
+      failTimeMs: this.healthProcessor.failTimeMs,
       rank: this.scoreProcessor.getRank(),
       judgedCount: this.judgedCount,
       // 含 tinyDroplet/banana——进度条/"是否打完"用的是"全部会产生判定的物件"这个恒等语义，
@@ -444,16 +473,14 @@ export class CatchRuleset implements ModeRuleset {
     // （投递键）而不是 `entry.timeMs`（原始修正时间戳）——两者在没有回溯/乱序输入时恒等，
     // 差异场景见 `moveInputLog` 字段头注释"旁路输入日志与判定栈用的时间键不一致"一条。
     for (const entry of this.moveInputLog) events.push({ timeMs: entry.deliveredAtMs, kind: 'move', action: entry.action, pressed: entry.pressed })
-    // 26c 号票：排序键改用 `o.judgedAtMs`（真实判定发生时刻）而不是 `o.time`（物件名义时刻）——
-    // `judge()` 是 `advance(trackTimeMs)` 里被动检测到物件到期触发的，真实判定时刻是那次
-    // `advance()` 的 `trackTimeMs`，与物件名义时刻可能差一帧（`judge()` 头注释"共同根因"）。用
-    // 名义时刻排序会让"接住"事件在时间轴上的位置和 `moveInputLog` 的 `deliveredAtMs` 不在同一个
-    // 基准上，`seekProperty.test.mts` 的 catch 用例（backdated 输入）实测出过 catcherX 分歧。
-    // `o.judged` 恒说明 `o.judgedAtMs<=targetMs`（`seekTo()` 已经用 `judgementStack.popAbove`
-    // 撤销了 judgedAtMs>targetMs 的条目），这里不需要重复判断。
+    // 27-2 第二阶段 c（根因 C，裁定 1）：排序键用 `o.catchAtMs`——`advance()` 把接盘积分推进到这个分段点之后才判定，
+    // "接住"发生在这个时刻的接盘位置。原来用 `o.judgedAtMs`（帧末），接盘在帧末之前已经按分段点积分过，
+    // 两条路径的超冲转移因此不在同一时刻（seekProperty 种子 4018 第 33 步）。
+    // `o.judged` 恒说明 `o.judgedAtMs<=targetMs`（`seekTo()` 已经用 `judgementStack.popAbove` 撤销了 judgedAtMs>targetMs 的条目），
+    // 而 `catchAtMs<=judgedAtMs`（分段点不晚于帧末），所以这里的 `break` 不会漏掉已判定的物件。
     for (const o of this.objects) {
       if (!o.judged) continue
-      if (o.kind === 'fruit' || o.kind === 'droplet') events.push({ timeMs: o.judgedAtMs!, kind: 'catch', object: o })
+      if (o.kind === 'fruit' || o.kind === 'droplet') events.push({ timeMs: o.catchAtMs!, kind: 'catch', object: o })
     }
     events.sort((a, b) => a.timeMs - b.timeMs)
 
@@ -681,7 +708,7 @@ export class CatchRuleset implements ModeRuleset {
     }
   }
 
-  private judge(o: CatchObjectState, trackTimeMs: number): void {
+  private judge(o: CatchObjectState, trackTimeMs: number, catchAtMs: number): void {
     const canCatch = o.x >= this.catcherXState - this.catchWidthHalf && o.x <= this.catcherXState + this.catchWidthHalf
     const result = canCatch ? o.maxResult : defaultMinResultFor(o.maxResult)
 
@@ -703,6 +730,10 @@ export class CatchRuleset implements ModeRuleset {
       // "catch drain" 复现，见本票报告）。
       timeOffsetMs: trackTimeMs - o.time,
       endTimeMs: o.time,
+      // 官方 CatchHitObject.cs:184：HitWindows.Empty，MaximumJudgementOffset = 0（失败门取物件时刻）。
+      maxJudgementOffsetMs: 0,
+      // 被动阈值 0：catch 的判定只在 advance 到点时给出（DrawableCatchHitObject.cs:61-72，timeOffset >= 0 才 ApplyResult）。
+      passiveThresholdMs: 0,
       gameplayRate: this.getGameplayRate(),
       position: { x: o.x, y: 0 },
       hitObject: o,
@@ -710,10 +741,12 @@ export class CatchRuleset implements ModeRuleset {
     }
     const judgementResult: JudgementResult = createJudgementResult(init)
     o.judgedAtMs = judgedAtMsOf(judgementResult)
+    o.catchAtMs = catchAtMs
     // 固定顺序（对照官方 Player.cs，见 `src/scoring/scoreProcessor.ts` 头注释）：HealthProcessor
     // 先跑，ScoreProcessor 要读它写入的 failedAtJudgement。
     this.healthProcessor.applyResult(judgementResult)
     this.scoreProcessor.applyResult(judgementResult)
+    this.onJudgementCommitted?.(judgementProcessedTimeMs(judgementResult))
     // 19e 号票：`applyResult` 已把加连击之前的连击数写进 `judgementResult.comboAtJudgement`
     // （`scoreProcessor.ts:134`）——拷到物件状态上，供渲染器的打击发光读取（见字段头注释）。
     o.comboAtJudgement = judgementResult.comboAtJudgement
@@ -766,6 +799,7 @@ export class CatchRuleset implements ModeRuleset {
         o.judged = false
         o.result = null
         o.judgedAtMs = null
+        o.catchAtMs = null
         o.comboAtJudgement = null
         this.judgedCount--
         this.hyperDashModifier = previousModifier
