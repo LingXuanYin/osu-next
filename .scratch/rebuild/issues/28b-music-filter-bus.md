@@ -121,3 +121,9 @@
 **留给 28b-2 与 27-2**：
 - `musicDuck` 的 `detachSettled()` 要由持有者定期调用；
 - 失败音效没有预热进 `warmRunSamples`，第一次播放时才解码，首播的延迟没量。
+
+## 来自 28e（2026-10-24，leader）
+
+`musicDuck.ts` 的 `scheduleTransition` 打断正在走的曲线时用的是 `cancelAndHoldAtTime`，在 Chromium 149 上会偶发 overlaps 异常（DEBTS D278，机制见 [28e](28e-interrupt-param-curve.md)）。
+- 28e 把它改成共用函数（`cancelScheduledValues` 加从此刻值起的曲线），只改打断的做法，不改 `MusicDuck` 的对外接口。
+- 28b-2 接线时以 28e 并入后的版本为准。两张票的文件不重叠：28b-2 改 `ConfirmDialog.svelte`、`SongSelect.svelte`、`Gameplay.svelte`。
