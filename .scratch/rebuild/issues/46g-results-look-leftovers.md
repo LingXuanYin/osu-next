@@ -65,3 +65,34 @@
 - 视觉循环 ≥ 3 轮，1280×720 与 1920×1080，亲眼看 PNG。截图要有：时间线中途的一张；终态四档各一张。
 - 拔线（在 `mut-copy` 的副本里改）：每项各一根，对应的断言必须红；第 4 项另加一根「不播时间线的入口也播」。
 - 检查链退出码 0。
+
+## 第一阶段审查（2026-10-27，leader）
+
+[报告](../lane-reports-2026-10-01/46-impeccable/46g/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/46-impeccable/46g/seg1/)：单测与拔线的运行原文、检查链首尾。实现方抄出的官方源码（`off-*.cs`、`fw-*.cs`）没入库，用 `git show pinned-b11b274d:<路径>` 看。代码由 leader 按路径提交在 `lane/46g`（`62dd62c`）。这一次的实现方是第二次派出的；第一次的上下文过大、停住，由 leader 停掉。
+
+**leader 复核**
+- 直接：在工作树里逐文件重跑单测，`resultsAccuracyTimeline` 16/16、`resultsHistogramBars` 4/4、`resultsHistogram` 8/8（`seg1/leader/`）。三根单测层拔线的运行原文逐份读过：m1 红 2、m2 红 1、m3 红 4，与报告一致。
+- 直接，回源（`pinned-b11b274d`）：
+  - 目标值的三处修正：`AccuracyCircle.cs:243-267`。`Precision.AlmostEquals(p, target, 半个缝)` 就是 `|p − target| ≤ 半个缝`，与 `accuracyFillTarget` 一致。`inverseEasing`（`:409-426`）逐行一致。
+  - 失败的 S（`:337-357`）：1750 ms 起 200 ms 淡入；1950 ms 起变红、转 10°、下移 100、淡出；准确率圈 70 ms 拉回到 S 线以下；S 徽章 70 ms 淡出。与单测一致。
+  - 字号 76：`RankText.cs:51`。
+- 间接（读 diff）：`results-rank`、`results-rank-glow` 两个 testid 还在，挪进了 `AccuracyCircle.svelte`。`App.svelte` 只加了 `playTimeline` 一个字段：`lastPlay` 为空或 autoplay 时为假。本仓从排行榜点成绩是先看回放、再进结算，走的是同一个入口，所以「从排行榜打开成绩」这条官方路径本仓确实没有。
+
+**裁定**
+1. **准确率圈、时间线纯函数、字母出场、直方图空桶与最矮 2%、滚动条、播放条件：接受。**
+2. **截断准确率要按模式取，而且只能有一份。** 官方 `AccuracyCircle` 从该局 ruleset 的 `ScoreProcessor` 取各档截断（`AccuracyCircle.cs:127-135`）。catch 覆写了 `AccuracyCutoffFromRank`（`osu.Game.Rulesets.Catch/Scoring/CatchScoreProcessor.cs:14-19`、`:108-135`）：S 0.98、A 0.94、B 0.9、C 0.85。本仓的时间线写死了基类的值，catch 局的分级圈、缝的修正、徽章位置都会错。本仓 catch 的评级是 `src/scoring/scoreProcessor.ts:411-416` 里的内联数字，与新模块各写一份。修复轮照官方：计分处理器给出 `accuracyCutoffFromRank`，基类与 catch 各一份，`rankFromScore` 用同一组常数；时间线的截断由调用方按该局的模式传入。
+3. **评级小牌：新做一份，接受，但要单独成组件。** 官方排行榜的成绩行（`osu.Game/Screens/Select/BeatmapLeaderboardScore.cs`）不用 `DrawableRank`，所以本仓排行榜的 `.lb-grade` 本来就不是它，无从复用。官方用 `DrawableRank` 的地方还有选歌页面板的本地成绩（`PanelLocalRankDisplay.cs`，归 43v）、结算页收起的面板、HUD。修复轮把徽章抽成 `src/scores/DrawableRank.svelte`，以后这些地方复用它。
+4. **评级字母只能有一份。** `AccuracyCircle.svelte` 的 `badgeLabel` 与 `resultsRank.ts` 的 `computeRankDisplay` 各写了一份 rank → 字母，修复轮收成 `resultsRank.ts` 里的一个导出函数，三处都用它：圈心字母、徽章、排行榜。
+   - 银色评级显示什么字母：本仓照 Q31 的字面写成 XH/SH（`resultsRank.ts` 头注释）。官方 `DrawableRank.GetRankLetter`（`DrawableRank.cs:70-84`）在圈心、徽章上都显示 SS/S，只换成银色。要换读法，得所有者定，2026-10-27 已经问了。答复之前保持 XH/SH。
+5. **分数与统计项的淡入，照下面对应：**
+   - 官方：450 ms 时分数直接显示（`FadeIn()` 没有时长）；统计项从 450 ms 起每隔 200 ms 一项（`ExpandedPanelMiddleContent.cs:244-258`）。每项只淡入数值，100 ms；标题一直显示，数值隐藏时仍占位（`StatisticDisplay.cs:80-81`、`:92`）。顺序是准确率、最大连击、pp，然后是各判定结果。
+   - 本仓：`results-score` 在 450 ms 直接显示。`dl.stats` 里的准确率 450、最大连击 650。判定次数排在官方 pp 的位置，850。本仓不做 pp，这一格给判定次数，后面的时刻就与官方相同。判定明细的各行（官方的 `HitResultStatistic`，顺序相同）从 1050 起，每行加 200。
+   - 只动透明度：文本从第一帧起就是终值（Q31、spec 故事 235）。不播时间线、或 `prefers-reduced-motion: reduce` 时，直接是终态。
+6. **直方图按判定结果分色堆叠，并进本票（D295）。** 官方每根柱子按判定结果分段，颜色取判定色，正中那一桶的第一段是白色（`HitEventTimingDistributionGraph.cs` 的 `Bar`，`:206`；分色 `:250`，空桶 `:260`）。每段高度 `0.02 + 0.98 × 值 / 最大值`，按前面各段的累计值上移（`:319-335`、`:351-353`）。载入时各段用 300 ms、OutQuint 长到终值（`:226`、`:279`、`:329-330`）。本仓的桶里已经有逐判定的计数（`resultsHistogram.ts` 的 `HistogramBin.counts`）。
+7. 失败的 S 变红，用本仓令牌里的红色，不写字面色值。官方是 `Color4.Red`，不抄。
+8. **端到端 spec 没写**：实现方说从 46e 的 spec 里搬谱面构造与滑条脚本，上下文不够。修复轮 B 先把它们抽成 `tests/helpers/` 下的 helper，46e 的 spec 改为 import，断言不动，再写本票的 spec。
+
+**修复轮**（都不开浏览器；为控制上下文，分两轮，各派一个新的实现方）
+- **A**：裁定 2、3、4、5、6、7，加上它们的单测与单测层拔线，检查链。[brief](../lane-reports-2026-10-01/46-impeccable/46g/fix-a-brief.md)。
+- **B**：裁定 8，抽 helper，写好端到端 spec，不跑。
+- 第二阶段：端到端、端到端拔线、回归、视觉循环，按票面「验收」。

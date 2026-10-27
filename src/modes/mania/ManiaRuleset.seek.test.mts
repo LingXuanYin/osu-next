@@ -1,9 +1,9 @@
 // 26 号票：seek（逐物件判定回退）—— mania ruleset 的 `seekTo()` 单元测试。
 //
 // 验收条第 1 条（回退等于只播放到 M；前进回 T 等于回退前快照）在这里覆盖三类场景：普通 tap、
-// 完整长条（头+尾）、"提前松手打断连击后重新博尾"（这条路径同时练到 `applyBodyComboBreak` 的
+// 完整长条（头+尾）、"提前松手打断连击后重新博尾"（这条路径同时练到 `applyBodyJudgement` 的
 // `atTimeMs` 修正——旧实现固定用 `hold.tailTime` 当 `judgedAtMs`，早松手场景下是错的，见
-// `ManiaRuleset.ts` 的 `applyBodyComboBreak` 头注释）。
+// `ManiaRuleset.ts` 的 `applyBodyJudgement` 头注释）。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -93,7 +93,7 @@ test('seek：长条头+尾——回退到"头已判、尾未判"的中途，isHo
 
   const M = 1500
   const popped = rsT.seekTo(M)
-  assert.equal(popped, 1, '只应该弹出尾判定这一条')
+  assert.equal(popped, 3, '弹出尾判定，以及与它同一时刻发出的身体与长条本身（IgnoreHit，26 号票判定栈的每条都可撤销）')
   const hold = rsT.columnObjects[0] as {
     headJudged: boolean
     tailJudged: boolean
@@ -114,7 +114,7 @@ test('seek：长条头+尾——回退到"头已判、尾未判"的中途，isHo
 })
 
 test('seek：早松手打断连击（ComboBreak 发生在 tailTime 之前）——回退到"早松手之后、尾判定之前"的 M 应保留 ComboBreak', () => {
-  // 这条用例专门核实 `applyBodyComboBreak` 的 `atTimeMs` 修正：早松手发生在 1200，远早于
+  // 这条用例专门核实 `applyBodyJudgement` 的 `atTimeMs` 修正：早松手发生在 1200，远早于
   // `tailTime=2000`；M=1600 严格晚于 1200、严格早于 2000——如果 `judgedAtMs` 仍然错误地钉在
   // `tailTime`（旧实现），`popAbove(1600)` 会把这条已经发生的 ComboBreak 也撤销掉，
   // 与"从零只播放到 1600"的状态（ComboBreak 已发生）不符。
