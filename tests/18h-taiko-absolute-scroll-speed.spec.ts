@@ -8,16 +8,17 @@
 // 读数：`window.__owVisibility()` 里物件的屏上 x（`snap.objects[].x`，真实 Pixi 容器位置）。读数时刻与 x 在同一个钩子回调里取，
 // 同一次 `seekPaused` 之后的一帧——两个物件（或同一物件两次）的 x 来自同一帧，不是两次独立 seek 的拼接。
 //
-// 容差：第二阶段校准，数值留到第二阶段定（第一阶段审查裁定 3，leader 2026-10-27）。下面的 `SPEED_TOL_PX_PER_MS` 是占位，不是校准结果。
-// 校准计划（第二阶段照做，不是已完成的校准）：
-//   1. 仪器基线：在 `18h-m0` 副本（修复前，`TaikoPlayfieldRenderer.ts` 与 `taikoPreempt.ts` 换回 `HEAD`）上跑 (c)。
-//      旧式下首物件的屏上速度在解析上就是 `trackWidth / timeRange` = 1040 / 4952.38 ≈ 0.2100 px/ms，与 Multiplier 无关；
-//      这是同一条测量路径上的已知量，读数与它的残差就是仪器误差。这不是拿被测公式校准它自己。
-//   2. 重复测量：在工作树上 `--repeat-each 3`，逐次读 (a)(b)(c) 的残差（annotations 或 `saveJson` 的文件）。
-//   3. 取值：容差要盖住第 1、2 步实测的残差，同时小于新旧两式之差的一半（(c) 是 0.588 对 0.210 px/ms，一半约 0.189）。
-//      读数与取值写进报告与本头注释。
-//   4. 已知的重复计入：`measuredSpeed` 的 Δt 取的是两帧钩子回报的 `trackTimeMs` 之差，seek 落点的误差已经在这个 Δt 里（钩子读的就是落点）。
-//      `SPEED_TOL_PX_PER_MS` 中的 seek 项因此是重复计入，最终以第 1、2 步的实测为准，不以这个公式为准。
+// 容差（第二阶段校准，2026-10-27，第一阶段审查裁定 3）：
+//   1. 仪器基线（修复前副本）：`18h-m0` 把 `TaikoPlayfieldRenderer.ts`、`convert.ts`、`taikoPreempt.ts`、`visibility.ts` 换回 `bbc7e0b`（18h 之前）。
+//      旧式下首物件的屏上速度在解析上就是 1040 / 4952.38 = 0.21 px/ms，与 Multiplier 无关；(c) 读到 0.2099999964，残差 3.6e-9；
+//      (a) 比值 1，(b) 比值 1，三条都红。证据 `.tmp/18h/evidence/seg2/m0-baseline-v2.json`。
+//   2. 重复测量（修复后，工作树 `--repeat-each 3`，共 9 次全绿，逐次读 annotations）：(c) 两个 Δt 的残差 ≤ 4.4e-16 px/ms；
+//      (a) 比值 2.0000，残差 0；(b) 比值 1.8666666666666656，残差 ≤ 8.9e-16。证据 `.tmp/18h/evidence/seg2/work-repeat3-v2.json`。
+//   3. 取值：`SPEED_TOL_PX_PER_MS` = 1e-6 px/ms，比值相对容差 1e-6。它盖住两处实测残差（最大 3.6e-9，约为 1e-6 的 1/280），
+//      且远小于新旧两式之差的一半：(c) 为 0.189 px/ms；(a) 为相对 25%；(b) 为相对 23%。
+//   4. Δt 取的是两帧钩子回报的 `trackTimeMs` 之差，seek 落点已经在它里面，所以不另加 seek 项（早先的公式里 seek 项是重复计入，已去掉）。
+//   5. 选歌（修复）：导入不切换选中。修复前 (a) 的第二局实测开的是 BPM 120 那张（`.tmp/18h/evidence/seg2/diag-a-import.json`），
+//      (b) 的 HR 局同一机制下也开的是第一张（未单独测）。现在每张谱按标题选中（`selectSetByTitle`），并断言详情面板的标题对得上。
 //
 // 拔线（端到端）：在 `18h-m0` 的副本里把 `TaikoPlayfieldRenderer.ts` 与 `taikoPreempt.ts` 换回 `git show HEAD:<path>`，
 // 本 spec 的 (a)(b)(c) 必须全红——票面要求「修复前的副本上两个比值都是 1」。
@@ -52,8 +53,10 @@ const OFFICIAL_TRACK_WIDTH = W - OFFICIAL_HIT_TARGET_X
  * 自造谱面（纯 ASCII）：一张谱一个物件，`beatLength` 与 `sliderMultiplier` 决定官方 Multiplier，读数时刻 `t*` 之前的一段由同一个物件承载。
  * 三个谱面共用这一套：只差 BPM（a）、只差 HR（b，未完成，见下）、以及绝对值（c）。
  */
-function buildSpeedFixture(beatmapSetId: number, options: { beatLength: number; sliderMultiplier: number }): Buffer {
+function buildSpeedFixture(beatmapSetId: number, options: { beatLength: number; sliderMultiplier: number; title?: string }): Buffer {
   const hit = (t: number): string => `256,192,${t},1,0,0:0:0:0:`
+  // 标题各不相同：选歌页按标题点名选中（见 `selectSetByTitle`），两张谱不能靠同一个标题混在一起。
+  const title = options.title ?? '18h Speed'
   const text = `osu file format v14
 
 [General]
@@ -61,8 +64,8 @@ AudioFilename: audio.wav
 Mode: 1
 
 [Metadata]
-Title:18h Speed
-TitleUnicode:18h Speed
+Title:${title}
+TitleUnicode:${title}
 Artist:18h
 ArtistUnicode:18h
 Creator:18h
@@ -94,10 +97,11 @@ ${[hit(9000), hit(9100), hit(9200), hit(16000)].join('\n')}
  * 与 `tests/helpers/visibility22h4.ts` 的 `startWithMods` 同一手法（导入 → 开面板点芯片 → 关面板），只把「读选中」和「开局」拆开。
  * 面板选择走真实 testid：`mod-chip-<acronym>`（`SongSelect.svelte:3314`），`.active` 表示选中。
  */
-async function importAndSelectChips(page: Page, osz: Buffer, fixtureName: string, chips: readonly string[]): Promise<string[]> {
+async function importAndSelectChips(page: Page, osz: Buffer, fixtureName: string, chips: readonly string[], title: string): Promise<string[]> {
   await expect(page.getByTestId('song-select')).toBeVisible()
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${fixtureName}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
+  await selectSetByTitle(page, title)
   for (const chip of chips) {
     await openSongSelectMods(page)
     const el = page.getByTestId(`mod-chip-${chip}`)
@@ -109,6 +113,19 @@ async function importAndSelectChips(page: Page, osz: Buffer, fixtureName: string
   const selected = await activeChips(page)
   await closeSongSelectMods(page)
   return selected
+}
+
+/**
+ * 选中标题为 `title` 的集合（导入之后、开局之前）。导入不切换选中：选歌页上第二次导入的谱，`start-difficulty` 仍属于先前选中的集合。
+ * 诊断（`.tmp/18h/evidence/seg2/diag-a-import.json`）：导入 BPM 240 之后详情面板仍是 BPM 120，`start-difficulty.first()` 开的是 BPM 120。
+ * 所以每张谱都按标题点名选中，再断言详情面板的标题对得上，不然开局开的是别的谱。
+ */
+async function selectSetByTitle(page: Page, title: string): Promise<void> {
+  const current = await page.getByTestId('selected-title').textContent({ timeout: 5000 }).catch(() => null)
+  if (current?.trim() !== title) {
+    await page.getByTestId('beatmap-set').filter({ hasText: title }).first().click()
+  }
+  await expect(page.getByTestId('selected-title')).toHaveText(title)
 }
 
 /** 开局（选中的芯片已在 `importAndSelectChips` 里确认）。与 `importOszAndStart` 的末段相同。 */
@@ -154,14 +171,9 @@ async function measuredSpeed(page: Page, objectTimeMs: number, t1: number, t2: n
   return { speed: dx / dt, dx, dt }
 }
 
-/**
- * 速度容差（px/ms）——占位，第二阶段校准（见文件头）。不是校准结果，不要当作已验证的容差。
- * 占位取法只是为了让断言有一个确定的数：像素量化 1 px / Δt 加上 seek 项 v·2·SEEK_TOL_MS / Δt，取 Δt = 200 ms（最保守）。
- * seek 项与 `measuredSpeed` 的 Δt 取的是钩子回报的 trackTimeMs 之差重复计入（见文件头第 4 点），第二阶段以实测为准。
- */
-const CALIBRATION_DT_MS = 200
-const OFFICIAL_SPEED_FOR_TOL = (officialMultiplier(1.4, 1, 500) * OFFICIAL_TRACK_WIDTH) / OFFICIAL_TIME_RANGE_MS
-const SPEED_TOL_PX_PER_MS = 1 / CALIBRATION_DT_MS + (OFFICIAL_SPEED_FOR_TOL * 2 * SEEK_TOL_MS) / CALIBRATION_DT_MS
+/** 速度容差（px/ms）与比值的相对容差：取值与依据见文件头「容差」第 3 点。 */
+const SPEED_TOL_PX_PER_MS = 1e-6
+const RATIO_REL_TOL = 1e-6
 
 test('18h 端到端 (c)：1280×720 下 SM 1.4、拍长 500、SV 1 的首物件屏上速度 = 官方 Multiplier × 1040 / timeRange（绝对值，不是 0.21 px/ms）', async ({ page }, testInfo) => {
   test.setTimeout(300_000)
@@ -177,6 +189,8 @@ test('18h 端到端 (c)：1280×720 下 SM 1.4、拍长 500、SV 1 的首物件�
   const s200 = await measuredSpeed(page, 9000, 8100, 8300)
   const s400 = await measuredSpeed(page, 9000, 8100, 8500)
   await saveJson(testInfo, '18h-c-speed.json', { officialSpeed, s200, s400, tol: SPEED_TOL_PX_PER_MS })
+  // 读数进 JSON reporter 的 annotations（`--repeat-each` 每次一条，不依赖输出目录名）。
+  testInfo.annotations.push({ type: 'reading', description: JSON.stringify({ officialSpeed, s200: s200.speed, s400: s400.speed, dt200: s200.dt, dt400: s400.dt, tol: SPEED_TOL_PX_PER_MS }) })
   expect(Math.abs(s200.speed - officialSpeed), `Δt=200 的屏上速度 ${s200.speed} 应等于官方 ${officialSpeed}（容差 ${SPEED_TOL_PX_PER_MS}）`).toBeLessThanOrEqual(SPEED_TOL_PX_PER_MS)
   expect(Math.abs(s400.speed - officialSpeed), `Δt=400 的屏上速度 ${s400.speed} 应等于官方 ${officialSpeed}（容差 ${SPEED_TOL_PX_PER_MS}）`).toBeLessThanOrEqual(SPEED_TOL_PX_PER_MS)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
@@ -188,20 +202,26 @@ test('18h 端到端 (a)：两张只差 BPM 的谱（120 与 240），同一时�
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
 
-  await importOszAndStart(page, buildSpeedFixture(-18811, { beatLength: 500, sliderMultiplier: 1.4 }), 'fixture-18h-a120')
+  // 两张谱各自导入、按标题选中、开局（`importAndSelectChips` 在开局前选中刚导入的那一张）。
+  const sel120 = await importAndSelectChips(page, buildSpeedFixture(-18811, { beatLength: 500, sliderMultiplier: 1.4, title: '18h Speed BPM120' }), 'fixture-18h-a120', [], '18h Speed BPM120')
+  expect(sel120, '(a) BPM 120 的一局：开局前选中的芯片应为空').toEqual([])
+  await startSelected(page)
   await pauseOnce(page)
   const v120 = await measuredSpeed(page, 9000, 8100, 8500)
 
   // 第一局是暂停态（`pauseOnce` 把 pause-menu 藏了），不能用 Escape 退回选歌页；用 `gotoSongSelect` 重新进入选歌页（同一条入口，每个用例都用它）。
   await gotoSongSelect(page)
-  await importOszAndStart(page, buildSpeedFixture(-18812, { beatLength: 250, sliderMultiplier: 1.4 }), 'fixture-18h-a240')
+  const sel240 = await importAndSelectChips(page, buildSpeedFixture(-18812, { beatLength: 250, sliderMultiplier: 1.4, title: '18h Speed BPM240' }), 'fixture-18h-a240', [], '18h Speed BPM240')
+  expect(sel240, '(a) BPM 240 的一局：开局前选中的芯片应为空').toEqual([])
+  await startSelected(page)
   await pauseOnce(page)
   const v240 = await measuredSpeed(page, 9000, 8100, 8500)
 
   const ratio = v240.speed / v120.speed
-  // 比值容差：两边各自的量化误差相对速度的比（不是绝对容差）。
-  const relTol = 0.02
+  // 比值的相对容差（取值见文件头「容差」第 3 点）。
+  const relTol = RATIO_REL_TOL
   await saveJson(testInfo, '18h-a-ratio.json', { v120, v240, ratio })
+  testInfo.annotations.push({ type: 'reading', description: JSON.stringify({ v120: v120.speed, v240: v240.speed, ratio, want: 2 }) })
   expect(Math.abs(ratio - 2) / 2, `屏上速度之比 ${ratio}，官方应为 2（相对容差 ${relTol}）；旧式（按第一个物件归一化）恒为 1`).toBeLessThanOrEqual(relTol)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
@@ -213,7 +233,7 @@ test('18h 端到端 (b)：同一张谱，开 HR 与不开，屏上速度之比 =
   await gotoSongSelect(page)
 
   // 不开 mod 的一局：开局前断言选中集合为空。22m 并入后选中的 mod 会跨局保留，所以这里不假定初始为空，而是读出来断言。
-  const selectedNoHr = await importAndSelectChips(page, buildSpeedFixture(-18813, { beatLength: 500, sliderMultiplier: 1.4 }), 'fixture-18h-b-nomod', [])
+  const selectedNoHr = await importAndSelectChips(page, buildSpeedFixture(-18813, { beatLength: 500, sliderMultiplier: 1.4, title: '18h Speed nomod' }), 'fixture-18h-b-nomod', [], '18h Speed nomod')
   expect(selectedNoHr, '不开 mod 的一局：开局前选中的芯片应为空').toEqual([])
   await startSelected(page)
   await pauseOnce(page)
@@ -222,8 +242,8 @@ test('18h 端到端 (b)：同一张谱，开 HR 与不开，屏上速度之比 =
   // 第一局是暂停态，不能用 Escape 退回（见 (a)）；用 `gotoSongSelect` 重新进入选歌页，mod 选中集合由下面的 `importAndSelectChips` 从这一刻起读。
   await gotoSongSelect(page)
 
-  // 开 HR 的一局：内容与上一张相同、BeatmapSetID 不同。开局前断言选中集合恰为 ['HR']。
-  const selectedHr = await importAndSelectChips(page, buildSpeedFixture(-18814, { beatLength: 500, sliderMultiplier: 1.4 }), 'fixture-18h-b-hr', ['hr'])
+  // 开 HR 的一局：内容与上一张相同、BeatmapSetID 与标题不同，按标题选中它自己（不是上一张）。开局前断言选中集合恰为 ['HR']。
+  const selectedHr = await importAndSelectChips(page, buildSpeedFixture(-18814, { beatLength: 500, sliderMultiplier: 1.4, title: '18h Speed HR' }), 'fixture-18h-b-hr', ['hr'], '18h Speed HR')
   expect(selectedHr, '开 HR 的一局：开局前选中的芯片应恰为 HR').toEqual(['HR'])
   await startSelected(page)
   await pauseOnce(page)
@@ -231,8 +251,9 @@ test('18h 端到端 (b)：同一张谱，开 HR 与不开，屏上速度之比 =
 
   const ratio = vHr.speed / vNoHr.speed
   const want = officialHrRatio()
-  const relTol = 0.02
+  const relTol = RATIO_REL_TOL
   await saveJson(testInfo, '18h-b-ratio.json', { vNoHr, vHr, ratio, want })
+  testInfo.annotations.push({ type: 'reading', description: JSON.stringify({ vNoHr: vNoHr.speed, vHr: vHr.speed, ratio, want }) })
   expect(Math.abs(ratio - want) / want, `HR 屏上速度之比 ${ratio}，官方应为 ${want}（相对容差 ${relTol}）`).toBeLessThanOrEqual(relTol)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })

@@ -47,14 +47,18 @@ const PIXEL_TOL_PX = 2
 // 夹具（自造，非社区谱面）：一行红线 120 BPM（一拍 500 ms），SV 1 → 0.7（15000 起）→ 2（24000 起）。
 // taiko 谱里的滑条被转成鼓卷（`src/modes/taiko/convert.ts`）；时长 = `length / (SliderMultiplier 1.4 × 100 × SV) × 500 ms`
 // （140 → 500 ms，560 → 2000 ms）。鼓卷的结束时刻在用例里直接从 ruleset 读，不靠这里的心算。
+// 18h（D258）之后屏上速度是官方绝对标度：屏上速度 = Multiplier × 轨道宽 / timeRange，Multiplier = SM × SV × 1000 / 拍长。
+// 本文件的绝对值期望（滚速、出场时刻、preempt）用 `officialMultiplier(sv)` 从夹具常量算出，不手抄；旧版按「相对基准 1 倍」写的值作废。
 // **各物件相对基准的滚速比不由这里的 SV 心算**：本仓 `scrollPxPerMsAt`（`convert.ts`，18f 之后对 SV 线性）算出的 `s` 与 SV 成正比（SV 2 → ×2、SV 0.5 → ×0.5），
 // 用例一律从 ruleset 读 `scrollPxPerMs`、取 `s/base`（同 22h-2 的做法），不把 SV 当作比值。慢段取 SV 0.7（s/base = 0.7；18f 之前平方律下是 0.49）：
 // 比值太小会使 `preempt = timeRange/ratio` 长到慢物件在 t=0 之前就已在场（ratio 约 0.2–0.4 以下，视 timeRange），二分没有「不在场」的下界。
 // 长鼓卷（10000–12000）的尾心处不放任何打击音符：音符（红色）会盖住尾盖，且红色的通道领先判据与尾盖洋红相近，扫描会量到音符而不是尾盖。
 // ---------------------------------------------------------------------------------------------------------------------------------
 
+const FIX_SM = 1.4 // 夹具的 SliderMultiplier
+const FIX_BEAT_MS = 500 // 夹具的基准拍长（BPM 120）
 const FX = {
-  hitMs: 3000, // 基准物件：渲染器取第一个物件的滚动速度为基准
+  hitMs: 3000, // 基准物件：SV 1，官方 Multiplier 2.8（见 `officialMultiplier`）
   rollShortMs: 6000,
   rollShortLen: 140,
   rollLongMs: 10000,
@@ -72,7 +76,7 @@ const FX = {
   fastSv: 2,
 } as const
 
-function buildFixtureTaiko18dOsz(beatmapSetId: number): Buffer {
+function buildFixtureTaiko18dOsz(beatmapSetId: number, longRollLen: number = FX.rollLongLen): Buffer {
   const hit = (t: number): string => `256,192,${t},1,0,0:0:0:0:`
   const roll = (t: number, length: number): string => `256,192,${t},2,0,L|${256 + length}:192,1,${length}`
   const text = `osu file format v14
@@ -97,16 +101,16 @@ HPDrainRate:0
 CircleSize:5
 OverallDifficulty:5
 ApproachRate:5
-SliderMultiplier:1.4
+SliderMultiplier:${FIX_SM}
 SliderTickRate:1
 
 [TimingPoints]
-0,500,4,1,0,100,1,0
+0,${FIX_BEAT_MS},4,1,0,100,1,0
 ${FX.svSlowAtMs},${-100 / FX.slowSv},4,1,0,100,0,0
 ${FX.svFastAtMs},${-100 / FX.fastSv},4,1,0,100,0,0
 
 [HitObjects]
-${[hit(FX.hitMs), roll(FX.rollShortMs, FX.rollShortLen), roll(FX.rollLongMs, FX.rollLongLen), hit(FX.hitForCentreMs), hit(FX.slowHitMs), roll(FX.slowRollMs, FX.slowRollLen), hit(FX.fastHitMs), hit(FX.tailMs)].join('\n')}
+${[hit(FX.hitMs), roll(FX.rollShortMs, FX.rollShortLen), roll(FX.rollLongMs, longRollLen), hit(FX.hitForCentreMs), hit(FX.slowHitMs), roll(FX.slowRollMs, FX.slowRollLen), hit(FX.fastHitMs), hit(FX.tailMs)].join('\n')}
 `
   return buildOsz('fixture-taiko18d-drumroll', text, FX.audioMs)
 }
@@ -145,15 +149,20 @@ function officialTimeRangeMs(width: number, height: number): number {
   return (((aspect * 480 - 160) / 100) * 1000) / Math.fround(1.4)
 }
 
-/** 速度为基准 `ratio` 倍的物件的屏上滚速（px/ms）：在 `timeRange/ratio` 内走完轨道宽（画布宽 − 判定线）。 */
-function officialPxPerMs(width: number, height: number, ratio = 1): number {
-  return (width - officialHitTargetX(width, height)) / (officialTimeRangeMs(width, height) / ratio)
+/** 官方 `Multiplier = SM × SV × BaseBeatLength(1000) / 拍长`（`MultiplierControlPoint.cs:24`）。夹具的 SM 与拍长是 `FIX_SM`、`FIX_BEAT_MS`。 */
+function officialMultiplier(sv: number): number {
+  return (FIX_SM * sv * 1000) / FIX_BEAT_MS
+}
+
+/** Multiplier 为 `multiplier` 的物件的屏上滚速（px/ms）：屏上速度 = Multiplier × 轨道宽 / timeRange，即在 `timeRange/multiplier` 内走完轨道宽（画布宽 − 判定线）。 */
+function officialPxPerMs(width: number, height: number, multiplier: number): number {
+  return (width - officialHitTargetX(width, height)) / (officialTimeRangeMs(width, height) / multiplier)
 }
 
 /** 第一次在场比物件时刻早多少 ms（`OverlappingScrollAlgorithm.cs:21-27`：`(len + offset)/len × timeRange/multiplier`）。 */
-function officialAppearLeadMs(width: number, height: number, ratio = 1): number {
+function officialAppearLeadMs(width: number, height: number, multiplier: number): number {
   const margin = officialEntryMarginPx(width, height)
-  return (officialTimeRangeMs(width, height) / ratio) * (1 + margin / (width - officialHitTargetX(width, height)))
+  return (officialTimeRangeMs(width, height) / multiplier) * (1 + margin / (width - officialHitTargetX(width, height)))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -248,8 +257,8 @@ function scanCol(d: Decoded, stage: Stage, x: number, y0: number, y1: number, is
   return run ? { start: cy(stage, run.start), end: cy(stage, run.end) } : null
 }
 
-async function startFixture(page: Page, beatmapSetId: number): Promise<void> {
-  await importOszAndStart(page, buildFixtureTaiko18dOsz(beatmapSetId), 'fixture-taiko18d-drumroll')
+async function startFixture(page: Page, beatmapSetId: number, longRollLen: number = FX.rollLongLen): Promise<void> {
+  await importOszAndStart(page, buildFixtureTaiko18dOsz(beatmapSetId, longRollLen), 'fixture-taiko18d-drumroll')
   // `ResizeObserver` 追加纠正画布尺寸是异步的（同 39d）：等它落定再读舞台尺寸，否则读到的宽高与渲染器用的不是同一份。
   await page.waitForTimeout(400)
   await pauseOnce(page)
@@ -270,7 +279,7 @@ test('18d（D224）：鼓卷中心 y = 轨道中线（与打击音符同一中�
   const barHeight = officialBarHeight(stage.width, stage.height)
   const centreY = officialLaneCentreY(stage.width, stage.height)
   const hitTargetX = officialHitTargetX(stage.width, stage.height)
-  const pxPerMs = officialPxPerMs(stage.width, stage.height)
+  const pxPerMs = officialPxPerMs(stage.width, stage.height, officialMultiplier(1))
   // 18e（D230）改写——原值 `barHeight * 0.5` → 新值 `barHeight * 0.475`。理由：官方 `TaikoHitObject.DEFAULT_SIZE = 0.475f`（`TaikoHitObject.cs:17`）、鼓卷高 `DrawableDrumRoll.cs:91`；
   // 18d 当时按本仓的 0.5 写，D230 登记了这个偏差。本用例判的性质不变（中线、端头半径 = 半高、胶囊两端位置、半圆形状）：容差 0.5 / 2 px 与颜色判据原样保留。
   const H = barHeight * 0.475 // 非 strong 物件高
@@ -383,7 +392,7 @@ test('18d（D225）：物件第一次在场时整个在画布右缘之外（中�
   const edge = (await snapshot(page)).trackRightEdgePx
   expect(edge, '轨道右缘（渲染器用来摆物件的那个量）应等于画布宽').toBe(width)
   const margin = officialEntryMarginPx(width, stage.height)
-  const rec: Record<string, unknown> = { stage, edge, margin, pxPerMsBase: officialPxPerMs(width, stage.height) }
+  const rec: Record<string, unknown> = { stage, edge, margin, pxPerMsBase: officialPxPerMs(width, stage.height, officialMultiplier(1)) }
   currentRec = rec
 
   // 各物件相对基准（第一个物件）的滚速比：从 ruleset 读，不把 SV 当比值（见夹具头注释）。
@@ -399,16 +408,17 @@ test('18d（D225）：物件第一次在场时整个在画布右缘之外（中�
   expect(ratioOf(FX.slowHitMs), '慢物件的 s/base 应 < 1（夹具的慢段 SV 要生效）').toBeLessThan(1)
   expect(ratioOf(FX.fastHitMs), '快物件的 s/base 应 > 1').toBeGreaterThan(1)
 
+  // 期望的屏上速度由官方 Multiplier 算（SM 与拍长是夹具常量，SV 是夹具的 SV 段），不由 ruleset 的比值推；ruleset 的比值只做上面的符号检查。
   const cases = [
-    { label: 'SV 1 的鼓卷（短）', timeMs: FX.rollShortMs, ratio: 1 },
-    { label: 'SV 1 的音符', timeMs: FX.hitForCentreMs, ratio: 1 },
-    { label: '慢段（SV 0.7）的音符', timeMs: FX.slowHitMs, ratio: ratioOf(FX.slowHitMs) },
-    { label: '慢段（SV 0.7）的鼓卷', timeMs: FX.slowRollMs, ratio: ratioOf(FX.slowRollMs) },
-    { label: '快段（SV 2）的音符', timeMs: FX.fastHitMs, ratio: ratioOf(FX.fastHitMs) },
+    { label: 'SV 1 的鼓卷（短）', timeMs: FX.rollShortMs, multiplier: officialMultiplier(1) },
+    { label: 'SV 1 的音符', timeMs: FX.hitForCentreMs, multiplier: officialMultiplier(1) },
+    { label: '慢段（SV 0.7）的音符', timeMs: FX.slowHitMs, multiplier: officialMultiplier(FX.slowSv) },
+    { label: '慢段（SV 0.7）的鼓卷', timeMs: FX.slowRollMs, multiplier: officialMultiplier(FX.slowSv) },
+    { label: '快段（SV 2）的音符', timeMs: FX.fastHitMs, multiplier: officialMultiplier(FX.fastSv) },
   ]
   const bad: string[] = []
   for (const c of cases) {
-    const lead = officialAppearLeadMs(width, stage.height, c.ratio)
+    const lead = officialAppearLeadMs(width, stage.height, c.multiplier)
     const predicted = c.timeMs - lead
     // 二分下界 0：所有物件的出场时刻都晚于 0（最早的鼓卷 6000 − 5399 = 601 ms）；上界 S − 500：此时物件已走过右缘、必然在场。
     const f: FirstVisible = await findFirstVisible(page, c.timeMs, 0, c.timeMs - 500)
@@ -432,7 +442,7 @@ test('18d（D225）：物件第一次在场时整个在画布右缘之外（中�
     if (!(f.atFirst.x > width + 1)) bad.push(`${c.label}：第一次出现时 x=${f.atFirst.x.toFixed(3)} 没有在画布右缘 ${width} 之外`)
 
     // 到右缘之前一直在场：从出场时刻到「中心到右缘」（S − preempt）之间取若干采样点，逐一在场且 x 单调向左。
-    const preempt = officialTimeRangeMs(width, stage.height) / c.ratio
+    const preempt = officialTimeRangeMs(width, stage.height) / c.multiplier
     const toEdgeMs = c.timeMs - preempt - f.tMs
     let previous = f.atFirst.x
     let samples = 0
@@ -485,7 +495,10 @@ test('18d（D226）：导入皮肤带 taiko-roll-end——尾盖出现在鼓卷�
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   await importSkin(page, buildImportedSkin(true), 'fixture-18d-tail.osk')
-  await startFixture(page, -18420)
+  // 长鼓卷在官方标度下的尾心 x = 240 + 2000 ms × 0.588 px/ms = 1416 > 画布宽 1280：尾盖整个在屏外，像素扫描看不到（18h 第二阶段，2026-10-27）。
+  // 这里只把这条鼓卷缩到 1200 ms（length 336：336 / (SM 1.4 × 100 × SV 1) × 500 = 1200），尾心 ≈ 946，尾盖在屏内。
+  // 测的仍是同一件事（尾盖在鼓卷尾部、左缘 = 主体右缘 = 结束时刻）；时长与 `FX.rollLongLen` 的区别只在这一条用例里。
+  await startFixture(page, -18420, 336)
 
   const stage = await readStage(page)
   const width = stage.width
@@ -503,7 +516,7 @@ test('18d（D226）：导入皮肤带 taiko-roll-end——尾盖出现在鼓卷�
   expect(dr!.style, '导入皮肤应走 legacy 形态（taiko-roll-middle 存在）').toBe('legacy')
   expect.soft(dr!.tail, '导入皮肤带 taiko-roll-end：应有尾盖').not.toBeNull() // soft：钩子读不到尾盖时仍继续跑像素扫描（两条独立证据各自红各自的）
 
-  const tailX = hitTargetX + (endMs! - FX.rollLongMs) * officialPxPerMs(width, stage.height)
+  const tailX = hitTargetX + (endMs! - FX.rollLongMs) * officialPxPerMs(width, stage.height, officialMultiplier(1))
   const rec: Record<string, unknown> = { stage, H, centreY, hitTargetX, tailX, endMs, reading: { x: reading!.x, y: reading!.y, drumRoll: dr } }
   currentRec = rec
   expect(Math.abs(dr!.body.left - hitTargetX), `主体左缘 ${dr!.body.left}，应为头心 ${hitTargetX}（legacy 主体拉满 [头心, 尾心]，不向左伸出半高）`).toBeLessThanOrEqual(GEOMETRY_TOL_PX)
@@ -559,7 +572,7 @@ test('18d（D226）：导入皮肤缺 taiko-roll-end——不画尾盖（官方 
   const H = officialBarHeight(stage.width, stage.height) * 0.475 // 18e：原 0.5，见上方第一处改写的理由（官方 DEFAULT_SIZE）
   const endMs = (await readEndTimes(page)).get(FX.rollLongMs)
   expect(endMs, 'ruleset 里应有长鼓卷的 endTime').toBeDefined()
-  const tailX = hitTargetX + (endMs! - FX.rollLongMs) * officialPxPerMs(stage.width, stage.height)
+  const tailX = hitTargetX + (endMs! - FX.rollLongMs) * officialPxPerMs(stage.width, stage.height, officialMultiplier(1))
 
   await seekPaused(page, FX.rollLongMs)
   const dr = (await objectAt(page, FX.rollLongMs))?.drumRoll
@@ -605,15 +618,19 @@ test('18d（D225）：HD 下物件出场后先保持不透明，淡出从 S − 
   currentRec = rec
   expect((await snapshot(page)).hidden, '前提：HD 已生效（钩子 hidden = true）').toBe(true)
 
-  // 被测物件：时刻 13500 的音符（SV 1，ratio 1；下标 3——增强可见只管第一个物件）。
+  // 被测物件：时刻 13500 的音符（SV 1，Multiplier 2.8；下标 3——增强可见只管第一个物件）。
   const S = FX.hitForCentreMs
-  const preempt = officialTimeRangeMs(stage.width, stage.height)
-  const lead = officialAppearLeadMs(stage.width, stage.height, 1)
+  const multiplier = officialMultiplier(1)
+  const preempt = officialTimeRangeMs(stage.width, stage.height) / multiplier
+  const lead = officialAppearLeadMs(stage.width, stage.height, multiplier)
   const fadeMs = 0.375 * preempt
   rec.preempt = preempt
   rec.lead = lead
   rec.fadeMs = fadeMs
-  expect(lead - preempt, '前提：出场比淡出起点早得足够多（≈ 446 ms），下面的断言才有判别力').toBeGreaterThan(300)
+  // 门槛：出场与淡出起点之差 = preempt × (余量/轨道宽)，与 Multiplier 成反比。Multiplier 2.8 下约 159 ms（旧值 446 ms 是 Multiplier 1 算的）。
+  // 门槛从 300 ms 改成 20 个 seek 容差（40 ms）：夹具里任何物件的差都到不了 300 ms（SV 0.7 的慢段也只有约 228 ms），
+  // 40 ms 仍远大于 seek 误差，下面三个采样（出场后、中点、淡出起点前）的判别力不变。
+  expect(lead - preempt, `前提：出场比淡出起点早得足够多（SV 1 下约 ${(lead - preempt).toFixed(1)} ms），下面的断言才有判别力`).toBeGreaterThan(20 * SEEK_TOL_MS)
 
   const alphaAt = async (t: number): Promise<number> => {
     await seekPaused(page, t)
