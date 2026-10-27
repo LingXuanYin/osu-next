@@ -294,10 +294,11 @@ test('倒回：长条中间与尾之后各倒回一次再前进，计数与从�
 })
 
 // 改动前基线（场景与数值由同一段脚本在改动前录得）：八个物件的混合谱面，头/尾的命中、早松手、被动 miss、
-// 不松手到期、头失误后的尾到期、晚按的 tap；逐帧 8 ms 推进。分数、连击、血量、判定事件与非 IgnoreHit/
+// 不松手到期、头失误后的尾到期、晚按的 tap；逐帧 8 ms 推进。分数、连击、判定事件与非 IgnoreHit/
 // IgnoreMiss 的计数都不得变。血量会随 Good/Great/Perfect 的增量读到 hpMultiplierNormal，所以它间接固定
-// 了 HP 拟合（见 `buildDescriptors` 的 `withHoldAux`）。
-test('改动前基线：分数、连击、血量、判定事件与非 IgnoreHit/IgnoreMiss 计数逐项不变，只多出身体与长条本身的计数', () => {
+// 了 HP 拟合（见 `buildLegacyDrainObjects`）。20g 起拟合的顶层物件照官方（一个长条一个），血量由 0.9702039382910044
+// 变为 0.9504361641249133（hpMultiplierNormal 6.689326476778263 → 4.492907124990358），其余不变。
+test('改动前基线：分数、连击、判定事件与计数逐项不变（血量 20g 起由拟合改动，见断言），只多出身体与长条本身的计数', () => {
   const lines = [
     '64,192,1000,1,0,0:0:0:0:',
     '192,192,1500,128,0,2500:0:0:0:0:',
@@ -331,7 +332,7 @@ test('改动前基线：分数、连击、血量、判定事件与非 IgnoreHit/
   const s = ruleset.getScoreState()
   assert.equal(s.totalScore, 302658)
   assert.equal(s.combo, 3)
-  assert.equal(s.health, 0.9702039382910044)
+  assert.equal(s.health, 0.9504361641249133)
   assert.equal(s.judgedCount, 12)
   assert.equal(s.totalCount, 12)
   assert.equal(s.hasFailed, false)
