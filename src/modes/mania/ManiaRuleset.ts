@@ -19,11 +19,15 @@
 // 仍然适用，但 preempt/AR 那条对 mania 完全不适用）。
 //
 // **有意的范围缩减**（未做的部分，供后续票或复核参考）：
-//   - **note lock 退化成"每列独立"**：官方 `OrderedHitPolicy` 按列各自的 `HitObjectContainer`
-//     工作，不同列互不影响；单列内部因为谱面合法性保证"同列物件不重叠"，`IsHittable` 的"下一个
-//     物件已经开始"检查在本实现里等价于"永远瞄准本列当前游标指向的那个物件"，`HandleHit` 的
-//     "命中后强制 miss 更早的未判定物件"因此天然是 no-op（游标策略保证不存在"更早的未判定物件"）
-//     ——这不是省略了这条规则，是这条规则在"同列不重叠"的前提下退化成了恒成立。
+//   - **note lock 按列独立，按下的分配照官方 `OrderedHitPolicy`**（20f 号票）。官方 `Column.cs:173` 给每个
+//     物件挂 `CheckHittable = IsHittable`（下一个存活物件已经开始，这个物件就不可击）；按下的先后照输入队列
+//     （早的物件先收到，`KeyBindingContainer.cs:62-72`、`HitObjectContainer.cs:179-187`），第一个收下的为止。
+//     本实现：`handlePress` 从本列游标起逐个问，不可击或判不了（`resultForMania` 为 None）就交给后面的；续按长条
+//     也过可击检查。命中（`Column.cs:178` 的 `result.IsHit`，含头与尾的命中）之后，`forceMissBefore` 把结束时刻早于
+//     它起点、还没判的物件强制判 Miss；长条依次为长条本身 IgnoreMiss、头 Miss、尾 Miss、身体 ComboBreak
+//     （`DrawableHoldNote.cs:296-302`）。规则表与出处见 20f 票面与报告。
+//   - **续按长条的其余检查没有照官方**（票面没有要求，改前即如此，本票保持不变）：不查尾的宽容判定
+//     （`DrawableHoldNote.cs:322-323`）与头的下界（`:332-333`）；续按判中后也不把按下继续传给后面的物件（`:327`）。
 //   - **头未命中后仍可重新按住去博尾判定**：官方 `beginHoldAt` 用 `-Head.HitWindows.WindowFor(Miss)`
 //     做下界，本实现统一成"只要头已判定（无论命中还是自动 miss）且尾未判定，任意按下都能把
 //     `isHolding` 置真"，不单独复刻头 miss 那条更紧的下界——这条路径极其边缘（先漏头、还想博尾），
@@ -472,49 +476,58 @@ export class ManiaRuleset implements ModeRuleset {
     // `LastOrDefault()` 回退，见 `triggerColumnFeedback`）。
     if (action === 'press') this.triggerColumnFeedback(column, timeMs)
     const queue = this.columnQueues[column]!
-    const current = queue[this.columnCursor[column]!]
-    if (!current) return
-
-    if (action === 'press') this.handlePress(column, current, queue, timeMs, deliveredAtMs)
-    else this.handleRelease(current, timeMs, deliveredAtMs)
-  }
-
-  private handlePress(
-    column: number,
-    current: ManiaColumnObject,
-    queue: readonly ManiaColumnObject[],
-    timeMs: number,
-    deliveredAtMs: number,
-  ): void {
-    // 恢复一个"头已判定、尾未判定"的长条——重新按住继续博尾判定（范围缩减：见类头注释）。
-    // 这条分支完全不产生 `JudgementResult`（没有可回退的判定），`isHolding` 翻转记进
-    // `holdInputLog` 供 `seekTo()` 重新推导——见该字段注释。
-    if (current.kind === 'hold' && current.headJudged && !current.tailJudged) {
-      current.isHolding = true
-      this.holdInputLog.push({ index: current.index, timeMs, deliveredAtMs, holding: true })
+    if (action === 'press') {
+      this.handlePress(column, queue, timeMs, deliveredAtMs)
       return
     }
+    const current = queue[this.columnCursor[column]!]
+    if (!current) return
+    this.handleRelease(current, timeMs, deliveredAtMs)
+  }
 
-    // note lock（本模式退化成"每列独立"，见类头注释）：本列下一个物件已经开始，说明这次按下
-    // 已经晚到了，不再瞄准游标指向的这个物件（它会被 `advance()` 自然自动 miss）。
-    const next = queue[this.columnCursor[column]! + 1]
-    const nextStartTime = next ? (next.kind === 'tap' ? next.time : next.headTime) : null
-    if (nextStartTime !== null && timeMs >= nextStartTime) return
+  /**
+   * 按下（官方 `KeyBindingContainer.PropagatePressed`：队列里第一个收下的为止，见类头注释的 note lock 一条）：
+   * 从本列游标起，依开始时刻的先后逐个问。不可击（下一个物件已经开始，`OrderedHitPolicy.IsHittable`）、或判不了
+   * （`resultForMania` 为 None）的，交给后面的物件。
+   */
+  private handlePress(column: number, queue: readonly ManiaColumnObject[], timeMs: number, deliveredAtMs: number): void {
+    for (let i = this.columnCursor[column]!; i < queue.length; i++) {
+      const o = queue[i]!
+      const startMs = o.kind === 'tap' ? o.time : o.headTime
+      // 同列物件不重叠，队列即时间序：判定窗还没开的这个，和它之后的都判不了，可以停。
+      if (startMs - this.windows.miss > timeMs) break
+      // CheckHittable（官方 `OrderedHitPolicy.cs:34-38`）：下一个物件已经开始，这个物件就不可击。
+      const next = queue[i + 1]
+      const nextStartTime = next ? (next.kind === 'tap' ? next.time : next.headTime) : null
+      if (nextStartTime !== null && timeMs >= nextStartTime) continue
 
-    if (current.kind === 'tap') {
-      if (current.judged) return
-      const offset = timeMs - current.time
+      if (o.kind === 'tap') {
+        if (o.judged) continue
+        const offset = timeMs - o.time
+        const result = resultForMania(offset, this.windows)
+        if (result === HitResult.None) continue
+        this.judgeTap(o, result, offset)
+        if (this.isHitResult(result)) this.forceMissBefore(column, o.time, timeMs)
+        return
+      }
+
+      // 长条尾已判 = 整个长条判完（官方 `DrawableHoldNote.cs:306` 的 AllJudged），按下不收。
+      if (o.tailJudged) continue
+      if (o.headJudged) {
+        // 续按（范围缩减，见类头注释）：这条分支完全不产生 `JudgementResult`（没有可回退的判定），
+        // 只把 `isHolding` 翻转记进 `holdInputLog` 供 `seekTo()` 重新推导——见该字段注释。
+        o.isHolding = true
+        this.holdInputLog.push({ index: o.index, timeMs, deliveredAtMs, holding: true })
+        return
+      }
+      const offset = timeMs - o.headTime
       const result = resultForMania(offset, this.windows)
-      if (result === HitResult.None) return
-      this.judgeTap(current, result, offset)
-    } else {
-      if (current.headJudged) return
-      const offset = timeMs - current.headTime
-      const result = resultForMania(offset, this.windows)
-      if (result === HitResult.None) return
-      this.judgeHead(current, result, offset)
-      current.isHolding = true
-      this.holdInputLog.push({ index: current.index, timeMs, deliveredAtMs, holding: true })
+      if (result === HitResult.None) continue
+      this.judgeHead(o, result, offset)
+      o.isHolding = true
+      this.holdInputLog.push({ index: o.index, timeMs, deliveredAtMs, holding: true })
+      if (this.isHitResult(result)) this.forceMissBefore(column, o.headTime, timeMs)
+      return
     }
   }
 
@@ -535,6 +548,75 @@ export class ManiaRuleset implements ModeRuleset {
     }
 
     this.judgeTailAndBody(current, result, rawOffset)
+    // 尾命中 → 强制 miss 更早的未判物件（官方 `Column.cs:178`，在尾的 ApplyResult 里调用）；Miss 不触发。
+    if (this.isHitResult(result)) this.forceMissBefore(current.column, current.tailTime, timeMs)
+  }
+
+  /**
+   * 官方 `OrderedHitPolicy.HandleHit`（`osu.Game.Rulesets.Mania/UI/OrderedHitPolicy.cs:44-72`，由 `Column.cs:178`
+   * 在 `result.IsHit` 时调用）：命中物件（起点 `hitStartMs`）之后，本列结束时刻早于它起点、还没判的物件强制判 Miss。
+   * 游标之前的物件都已判完，从游标起扫；遇到结束时刻不早于 `hitStartMs` 的就停（官方 `yield break`）。
+   * `atMs` 是这次按下或松手的输入时刻（官方 `RawTime = Time.Current`，`DrawableHitObject.cs:739`）；处理时刻由
+   * `judgementProcessedTimeMs` 钳到 end + 该物件的上限（`JudgementResult.cs:55`）。
+   */
+  private forceMissBefore(column: number, hitStartMs: number, atMs: number): void {
+    const queue = this.columnQueues[column]!
+    for (let i = this.columnCursor[column]!; i < queue.length; i++) {
+      const o = queue[i]!
+      const endMs = o.kind === 'tap' ? o.time : o.tailTime
+      if (endMs >= hitStartMs) break
+      if (o.kind === 'tap') {
+        if (!o.judged) this.judgeTap(o, HitResult.Miss, atMs - o.time)
+      } else if (!o.tailJudged) {
+        this.forceMissHold(o, atMs)
+      }
+    }
+  }
+
+  /**
+   * 长条被强制判 Miss：顺序照官方 `enumerateHitObjectsUpTo`——长条本身先（`DrawableHoldNote.cs:296-302` 的
+   * `MissForcefully`，IgnoreMiss），再是嵌套的头、尾、身体（`DrawableManiaHitObject.cs:90` 的 `MissForcefully` =
+   * `ApplyMinResult`：头 Miss、尾 Miss、身体 ComboBreak）。只判还没判的。
+   */
+  private forceMissHold(hold: ManiaHoldState, atMs: number): void {
+    this.applyHoldJudgement(hold, atMs, HitResult.IgnoreMiss)
+    if (!hold.headJudged) this.judgeHead(hold, HitResult.Miss, atMs - hold.headTime)
+    this.judgeTailForcefully(hold, atMs)
+    if (!hold.bodyJudged) this.applyBodyJudgement(hold, atMs, HitResult.ComboBreak)
+    this.maybeAdvanceCursor(hold.column)
+  }
+
+  /** 尾强制判 Miss：字段与 `judgeTailAndBody` 的尾判定一致（同一套 `maxJudgementOffsetMs`、`hasHitWindows`），身体与长条本身由 `forceMissHold` 另判。 */
+  private judgeTailForcefully(hold: ManiaHoldState, atMs: number): void {
+    // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
+    const judgedAtMs = this.deliveryKeyMs(atMs)
+    this.judgementStack.checkMonotonic(judgedAtMs)
+
+    hold.tailJudged = true
+    hold.tailResult = HitResult.Miss
+    this.judgedCount++
+    this.applyAndTrack(
+      createJudgementResult({
+        type: HitResult.Miss,
+        maxResult: HitResult.Perfect,
+        timeOffsetMs: atMs - hold.tailTime,
+        endTimeMs: hold.tailTime,
+        // 与 `judgeTailAndBody` 同源：官方 TailNote.cs:23 的 `base.MaximumJudgementOffset * RELEASE_WINDOW_LENIENCE`。
+        maxJudgementOffsetMs: this.tailWindows.miss * RELEASE_WINDOW_LENIENCE,
+        gameplayRate: this.getGameplayRate(),
+        hasHitWindows: true,
+        maniaIsHeadOrTail: true,
+      }),
+      adaptiveHoldTailKey(hold.index),
+      judgedAtMs,
+      () => {
+        hold.tailJudged = false
+        hold.tailResult = null
+        this.judgedCount--
+      },
+      [],
+      hold.column,
+    )
   }
 
   /** 长条尾到期仍未判定——`advance()` 的被动路径，等价官方 `!userTriggered` 分支。 */
