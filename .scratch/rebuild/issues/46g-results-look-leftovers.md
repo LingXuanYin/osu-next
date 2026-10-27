@@ -115,3 +115,24 @@
 
 **修复轮 B**：[brief](../lane-reports-2026-10-01/46-impeccable/46g/fix-b-brief.md)。结算页的时钟改成可注入（照 `src/screens/loader/loaderClock.ts`），抽 helper，写端到端 spec，不跑。D293 一并做。
 - autoplay 进结算不播时间线：产品里没有开 autoplay 的入口（D211）。端到端与「不播时间线的入口也播」那根拔线做不了，登记 **D296 → 22g**。
+
+## 修复轮 B 审查（2026-10-27，leader）
+
+[报告](../lane-reports-2026-10-01/46-impeccable/46g/fix-b-report.md)原样落盘。代码由 leader 按路径提交在 `lane/46g`（`3996e37`）。没开浏览器，新 spec 没跑。
+
+**leader 复核**
+- 直接：`src/screens/results/resultsClock.test.mts` 2/2；`tsc -p tsconfig.tests.json` 退出 0。
+- 读 diff：
+  - 两个组件只把 `performance.now()` 换成 `resultsNow()`，另加读数用的 `data-elapsed`、`data-start`、`data-end`、`data-result`、`data-count`。没注入时行为不变。
+  - 46e 的 spec 只有删掉的函数体、常量、随之不用的 import，加一行 helper 的 import。删掉的两行 `expect` 在搬走的 `playSliderRound` 里，helper 里原样都在。用例与断言没改。
+  - `results-screen.spec.ts` 只改了头注释（D293）。
+
+**裁定**
+1. **新 spec 的设计：接受。** 时钟冻结后在同一次 `page.evaluate` 里读 `data-elapsed` 与计算样式，先断言 `data-elapsed` 就是定格的时刻，再比残差。四档评级与「够 S 只因 miss 拿 A」都是从真实游玩打出来的，打法写在 spec 头注释里。
+2. **拔线打在组件接线上：接受。** spec 的期望值由同一批纯函数算出，拔纯函数本身，期望值跟着变，spec 不会红；纯函数本身由单测与单测层拔线把守。
+3. **直方图的两处覆盖缺口，第二阶段处理：**
+   - 正中桶为空时的白点：加一局，所有物件都晚按约 40 ms。这一局正中那一桶没有计数，读那个点的颜色。
+   - 一根柱子里有两种判定（多段堆叠）：两种判定要落进同一个桶，打点时刻得准到约 1 ms，端到端做不到。多段的高度与上移量由 `histogramSegments` 的单测把守；DOM 的接线与单段是同一条代码路径。这一项在第二阶段的报告里记为 PARTIAL。
+4. brief 里说 `advanceLoaderClock` 在 `navigation.ts`，写错了，实际在 `tests/helpers/loader16b.ts`。这次没用到，不影响。
+
+**第二阶段**（浏览器通道排到时）：跑新 spec，加上裁定 3 的那一局；回归跑报告第 3 节的清单；端到端拔线跑报告第 4 节的七根；视觉循环 ≥ 3 轮，1280×720 与 1920×1080，含「修复轮 A 审查」留下的 `DrawableRank` 结构，用 impeccable 定样式。
