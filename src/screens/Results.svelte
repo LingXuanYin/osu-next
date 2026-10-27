@@ -1,29 +1,38 @@
 <script lang="ts">
-  // 结算页：评级/分数/准确率/最大连击/判定分档计数/命中误差分布/（osu!）命中位置热力图。
-  // 票 31。pp 完全不做（19 号票 Q5=ii 裁定）——本文件不引用任何 pp 相关概念，catch 的额外统计区
-  // 因此明确留白（官方 `CatchRuleset.CreateStatisticsForScore` 唯一内容就是 pp 分项图，已用
-  // pinned-b11b274d 源码核实；taiko/mania 官方还各自带 Timing Distribution + AverageHitError/
-  // UnstableRate，这两项与 pp 无关，裁掉 pp 不连带裁掉它们——draft 07-scoring-hp-results.md §2.8
-  // 的表格与这次核实结果一致，spec.md 故事 68 说"taiko 结算面板本来就只有 pp 一项"是不准确的，
-  // 已用官方源码原文推翻，见本票报告）。
+  // 结算页：成绩卡（谱面信息、星级、mods、评级、分数/准确率/最大连击/判定次数、判定明细）、卡下的统计（判定分布、
+  // 命中位置热力图），底栏常驻（回放、重试、返回）。票 31 起；46e 照官方结构重排。
   //
-  // **冻结契约**：结算页文本从第一帧起就是终值，不做总分/准确率从 0 滚动到终值的揭晓动画
-  // （spec 2.9）——本文件里唯一允许动的是透明度/位移/模糊/缩放（下面 `.enter` 系列纯 CSS
-  // animation，不用任何 tween/interval 驱动数字），所有数字/文本都来自 `$derived` 的同步计算。
+  // 官方结构（`osu.Game/Screens/Ranking/ResultsScreen.cs`，参照树 `pinned-b11b274d`）：
+  //   - 成绩面板写谱面标题、艺术家、谱师、难度名、星级、mods（`Expanded/ExpandedPanelMiddleContent.cs:136-297`）；
+  //   - 判定明细照 `ScoreInfo.GetStatisticsForDisplay`（`resultsBreakdown.ts`）；
+  //   - 底栏常驻：回放与重试（`ResultsScreen.cs:148-166`、`:198`、`:213`），进场淡入（`:405`）；
+  //   - 统计面板在成绩面板旁边的全宽容器里（`Statistics/StatisticsPanel.cs`）。这里统计放在卡之下（46e 票面第 1 条）。
   //
-  // **数据契约缺口（票面允许："确实需要扩接口就在报告里说明理由，不要动手"）**：
-  // `ModeRulesetScoreState`（`src/modes/types.ts`）目前不带判定分布/命中事件/mods 信息，
-  // 本文件用 `ResultsScoreState = ModeRulesetScoreState & Partial<ResultsExtraState>` 接（见
-  // `./resultsTypes.ts`），三个新字段全部可选——今天不改 `src/modes/`/`Gameplay.svelte`/
-  // `App.svelte` 也能编译通过、正常显示核心数字，接线代码在本票最终报告里给 leader。
+  // **冻结契约**：结算页文本从第一帧起就是终值，不做总分/准确率从 0 滚动到终值的揭晓动画（spec 2.9）——本文件里唯一允许动的是
+  // 透明度/位移/模糊/缩放（下面 `.enter` 系列纯 CSS animation），所有数字/文本都来自 `$derived` 的同步计算。
+  //
+  // **数据契约**：`ModeRulesetScoreState` 目前带判定分布、满数分布、命中事件（`src/modes/types.ts`）；谱面信息、mods、星级、
+  // 回放与重试入口由 `App.svelte` 原样传进来（它是路由方，见其头注释）。缺省时对应区块不渲染。
+  //
+  // 注意：这里不能用 `$state(null)`——本文件的 props 里已经有一个叫 `state` 的变量（`ResultsScoreState`），Svelte 5 编译器一旦在同一个
+  // `<script>` 里同时看到局部变量 `state` 与任何 `$state(...)` 调用，会把后者误判成对名为 state 的 store 做自动订阅（`store_rune_conflict`）。
+  // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onMount } from 'svelte'
   import type { RulesetId } from '../beatmap/types.ts'
   import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
-  import type { ResultsScoreState } from './resultsTypes.ts'
+  import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
   import { jukebox } from '../shell/jukebox.ts'
   import { attachBeatSync, type BeatSyncHandle } from '../shell/beatSync.ts'
-  import { computeRankDisplay } from './resultsRank.ts'
-  import { computeBreakdown, judgementLabel, judgementSlug, judgementColourVar } from './resultsBreakdown.ts'
+  import { RANK_LETTER_SPACING_EM, computeRankDisplay } from './resultsRank.ts'
+  import {
+    formatStatisticCount,
+    judgementProgress,
+    judgementSlug,
+    statisticColourVar,
+    statisticLabel,
+    statisticsForDisplay,
+    statisticsTotal,
+  } from './resultsBreakdown.ts'
   import { computeHistogramBins, histogramPeak, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
   import {
     HEATMAP_GRID_SIZE,
@@ -34,56 +43,78 @@
   } from './resultsHeatmap.ts'
   import { computeUnstableRate, calculateAverageHitError } from '../scoring/unstableRate.ts'
   import { formatAccuracy } from '../scoring/formatUtils.ts'
+  import { formatStarRating } from './songSelectStarRating.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import { NEVER_FIXED_WIDTH_X_SUFFIX } from '../shell/fixedWidth.ts'
   import { csToRadius } from '../difficulty/difficultyRanges.ts'
 
   interface Props {
     state: ResultsScoreState
-    /** 本局模式——决定统计面板展示哪几项（draft 07 §2.8 表格）。缺省时只显示核心数字，
-     *  不渲染任何模式相关统计面板（早期接线阶段的兼容路径）。 */
+    /** 本局模式——决定判定明细的行（`ScoreInfo.GetStatisticsForDisplay`）与统计区展示哪几项（draft 07 §2.8 表格）。缺省时不渲染模式相关内容。 */
     mode?: RulesetId
     /** osu! 热力图需要的 CS（换算成物件半径）；非 osu! 模式忽略。 */
     circleSize?: number
     /** 本局是否开启 Hidden 或 Flashlight——评级银色化用（22 号票"核心 mod"落地前恒 false）。 */
     hasHiddenOrFlashlight?: boolean
-    /** 38 号票核实方证伪 #7：draft `12-shell-navigation.md` §2.8 说结算页的节拍源是"刚打完的那张
-     *  谱面"，不是点唱机当前在播的曲目——这两者可能是完全不同的两首歌（点唱机自选歌页起就可能在
-     *  放别的预览曲）。`App.svelte` 是路由方，从 `handleFinish` 拿到的 `screen.beatmap.controlPoints`
-     *  原样传下来。
-     *
-     *  **刻意不通过 `jukebox.setQueue()/play()` 把这首刚打完的谱面接进点唱机再读
-     *  `jukebox.beatSyncSource()`**：draft §2.3「退出游玩回到壳层屏幕后点唱机从暂停处恢复或换下
-     *  一首……不得产生两条同时播放的音轨」是"恢复此前在选歌页选的那份点唱机队列"，不是"把刚打完
-     *  的谱面塞进去顶替它"；结算页也不需要真的放这首歌的音频（`Gameplay.svelte` 卸载时已经
-     *  `clock.dispose()`），只需要它的节拍数据用于视觉呼吸。这里没有播放任何音频，只用一个从挂载
-     *  时刻起算的合成时钟（见下面 `onMount`）配这份 `controlPoints` 算相位——不产生第二路音轨，
-     *  也不打断点唱机原有的队列/播放状态。
-     *
-     *  缺省时（例如未来有调用方还没升级）回退到 `jukebox.beatSyncSource()`，与旧行为一致，
-     *  不是破坏性变更。 */
+    /** 38 号票核实方证伪 #7：节拍源是"刚打完的那张谱面"，不是点唱机当前在播的曲目（见下面 `onMount`）。 */
     controlPoints?: ControlPointInfo
+    /** 谱面信息（标题、艺术家、谱师、难度名）。缺省时不渲染头部信息块。 */
+    beatmapInfo?: ResultsBeatmapInfo
+    /** 本局的 mods（缩写，如 `'DT'`）。 */
+    mods?: readonly string[]
+    /** 本局在该模式、该组 mods 下的星级；`null` = 还没有值，显示「—」。 */
+    starRating?: number | null
+    /** 本局能不能重看：录下了回放（真人游玩），或是重看 / autoplay 进入的（裁定 8）。没有时「回放」不可用。 */
+    canWatchReplay?: boolean
+    /** 底栏「回放」：重看本局的回放（真人局是刚录下的那份，重看局是同一份，autoplay 局是重开一局；由 `App.svelte` 负责）。 */
+    onWatchReplay?: () => void
+    /** 底栏「重试」：照官方重开同一类局。实况走选歌页的同一条开局路径（并写最近游玩时间）；重看与 autoplay 再看一遍、不写（由 `App.svelte` 负责）。缺省时不可用。 */
+    onRetry?: () => void
     onBack: () => void
   }
-  let { state, mode, circleSize, hasHiddenOrFlashlight = false, controlPoints, onBack }: Props = $props()
+  let {
+    state,
+    mode,
+    circleSize,
+    hasHiddenOrFlashlight = false,
+    controlPoints,
+    beatmapInfo,
+    mods = [],
+    starRating = null,
+    canWatchReplay = false,
+    onWatchReplay,
+    onRetry,
+    onBack,
+  }: Props = $props()
 
   const rankDisplay = $derived(computeRankDisplay(state.rank, state.hasFailed, hasHiddenOrFlashlight))
+  const rankLetterSpacing = `${RANK_LETTER_SPACING_EM}em`
+  const starText = $derived(starRating === null ? '—' : formatStarRating(starRating))
 
-  const breakdown = $derived(
-    state.scoreResultCounts ? computeBreakdown(state.scoreResultCounts, state.maximumResultCounts) : [],
+  // 判定明细：`ScoreInfo.GetStatisticsForDisplay` 的行（见 `resultsBreakdown.ts`）。
+  // 「判定次数」的 x / y 取 `judgementProgress`（裁定 9、11：x 是 `scoreResultCounts` 之和，y 是 `maximumResultCounts` 之和，同一来源；页脚已删）。
+  // 百分比的分母仍是显示行之和，所以各行百分比加起来是 100%。
+  const statistics = $derived(mode === undefined ? [] : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts))
+  const statisticsSum = $derived(statisticsTotal(statistics))
+  const progress = $derived(judgementProgress(state))
+  const breakdownRows = $derived(
+    statistics.map((row) => ({
+      row,
+      label: statisticLabel(row),
+      slug: judgementSlug(row.result),
+      colour: `var(${statisticColourVar(row.result)})`,
+      countText: formatStatisticCount(row),
+      percentage: statisticsSum > 0 ? row.count / statisticsSum : 0,
+    })),
   )
-  const breakdownTotal = $derived(breakdown.reduce((sum, row) => sum + row.count, 0))
 
-  const hitEvents = $derived(state.hitEvents ?? [])
-
-  // draft 07 §2.8（已用 pinned-b11b274d 的四份 `{Osu,Taiko,Catch,Mania}Ruleset.
-  // CreateStatisticsForScore` 源码核实，spec.md 故事 68 对 taiko 的描述有误，不采用）：
-  // 时间分布直方图 / UR / 平均偏差三项 osu!/taiko/mania 都有，只有 catch 没有（无时间判定窗）；
-  // 热力图只有 osu! 有。
+  // draft 07 §2.8（已用 pinned-b11b274d 的四份 `{Osu,Taiko,Catch,Mania}Ruleset.CreateStatisticsForScore` 源码核实）：
+  // 时间分布直方图 / UR / 平均偏差三项 osu!/taiko/mania 都有，只有 catch 没有（无时间判定窗）；热力图只有 osu! 有。
   const showTimingStats = $derived(mode === 'osu' || mode === 'taiko' || mode === 'mania')
   const showHeatmap = $derived(mode === 'osu')
   const showEmptyStatsNotice = $derived(mode === 'catch')
 
+  const hitEvents = $derived(state.hitEvents ?? [])
   const histogramBins = $derived(showTimingStats ? computeHistogramBins(hitEvents) : [])
   const histogramMax = $derived(histogramPeak(histogramBins))
   const unstableRate = $derived(showTimingStats ? computeUnstableRate(hitEvents) : null)
@@ -131,9 +162,8 @@
   }
 
   // 46a：两张统计图的读屏摘要（WCAG 1.1.1 Non-text Content；46 号票审计 P2「结果页的统计图没有文本替代」）。
-  // 柱高与格子明度是这两张图唯一的信息载体，读屏此前只会播报一串没有语义的 `<span>`。摘要写在容器的 `aria-label` 上（容器 `role="img"`，
-  // 里面的柱子/格子对读屏是装饰）。**数值不另算一份**：直方图用每根柱子自己的 `data-count`（柱高就是它）和页面上已有的 UR / 平均偏差读数，
-  // 热力图用每个格子的 `data-count`——都是页面上已经存在的数据副本，e2e 逐一核对过摘要里的总数等于这些副本之和。
+  // 柱高与格子明度是这两张图唯一的信息载体，摘要写在容器的 `aria-label` 上（容器 `role="img"`，里面的柱子/格子对读屏是装饰）。
+  // **数值不另算一份**：直方图用每根柱子自己的 `data-count`，UR / 平均偏差用页面上已有的读数，热力图用每个格子的 `data-count`。
   const histogramLabel = $derived.by((): string => {
     const total = histogramBins.reduce((sum, bin) => sum + bin.total, 0)
     const early = histogramBins.slice(0, HISTOGRAM_CENTRE_BIN_INDEX).reduce((sum, bin) => sum + bin.total, 0)
@@ -166,22 +196,11 @@
     return `命中位置热力图：共 ${total} 次圆圈命中，${Math.round((inZone / total) * 100)}% 落在命中区内，最密集处${where}`
   })
 
-  // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。
-  // **核实方证伪 #7 修复**：节拍源现在是 `controlPoints` prop（"刚打完的这份谱面"，见其头注释），
-  // 不是点唱机当前在播的曲目——之前 `App.svelte` 从未传过这个 prop，本文件读 `jukebox`，导致
-  // 结算页恒为静息态（点唱机默认没在任何东西上播放）。没有传 `controlPoints` 时回退到
-  // `jukebox.beatSyncSource()`，保持向后兼容。
+  // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。节拍源是 `controlPoints`
+  // prop（"刚打完的这份谱面"）；没有传时回退到 `jukebox.beatSyncSource()`，保持向后兼容。
   //
-  // 相位需要一个"此刻播放到谱面的第几毫秒"——结算页没有真的在放这份谱面的音频（游玩已经结束，
-  // `Gameplay.svelte` 卸载时已经 `clock.dispose()`），这里用一个从组件挂载时刻起算的合成时钟
-  // （`performance.now() - mountedAtMs`），配合 `controlPoints` 的真实 timing points 算出节拍相位
-  // ——效果是"这份谱面的鼓点节奏"，不要求与游玩时具体停在哪个时间点对齐（结算页本来就没有一个
-  // 有意义的"当前播放位置"可言）。
-  // 注意：这里不能用 `$state(null)`——本文件的 props 里已经有一个叫 `state` 的变量
-  // （`ResultsScoreState`），Svelte 5 编译器一旦在同一个 `<script>` 里同时看到局部变量 `state`
-  // 与任何 `$state(...)` 调用，会把后者的 `$state` 误判成"对名为 state 的 store 做自动订阅"
-  // （`store_rune_conflict`），导致全文件所有 `state.xxx` 属性访问都编译失败。`rootEl` 只在
-  // `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
+  // 相位需要一个"此刻播放到谱面的第几毫秒"——结算页没有真的在放这份谱面的音频（游玩已经结束），这里用一个从组件挂载时刻起算的合成时钟
+  // （`performance.now() - mountedAtMs`），配合 `controlPoints` 的真实 timing points 算出节拍相位。这里没有播放任何音频，不产生第二路音轨。
   let rootEl: HTMLElement | null = null
   let beatHandle: BeatSyncHandle | null = null
 
@@ -198,152 +217,216 @@
 </script>
 
 <main data-testid="results" class="enter" bind:this={rootEl}>
-  <h1>结算</h1>
+  <div class="results-scroll" data-testid="results-scroll">
+    <h1 class="visually-hidden">结算</h1>
 
-  <div class="rank" class:silver={rankDisplay.silver} style:color={`var(${rankDisplay.cssVar})`} data-testid="results-rank">
-    <FixedWidthText text={rankDisplay.text} />
+    <article class="card" data-testid="results-card">
+      {#if beatmapInfo}
+        <header class="card-info">
+          <p class="info-title" data-testid="results-title">{beatmapInfo.title}</p>
+          <p class="info-artist" data-testid="results-artist">{beatmapInfo.artist}</p>
+          <p class="info-version">
+            <span data-testid="results-difficulty">{beatmapInfo.version}</span>
+          </p>
+          <p class="info-creator">谱师 <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
+          <p class="info-line">
+            <span class="info-stars" data-testid="results-stars">★ {starText}</span>
+            <span class="info-mods" data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : '无 Mod'}</span>
+          </p>
+        </header>
+      {/if}
+
+      <div class="rank-wrap" style:letter-spacing={rankLetterSpacing}>
+        <!-- 46e（DEBTS D282）：官方 `RankText.cs:44-52` 是 `GlowingSpriteText`，光晕是字的一份副本，画在字的下面（见 `.rank-glow` 的样式注释）。
+             这份副本 aria-hidden，且不在 `results-rank` 里，所以 `results-rank` 的 textContent 仍是评级本身。 -->
+        <div class="rank-glow" aria-hidden="true" data-testid="results-rank-glow" style:color={`var(${rankDisplay.cssVar})`}>
+          <FixedWidthText text={rankDisplay.text} />
+        </div>
+        <div class="rank" data-testid="results-rank">
+          <FixedWidthText text={rankDisplay.text} />
+        </div>
+      </div>
+
+      <dl class="stats">
+        <dt>分数</dt>
+        <dd data-testid="results-score"><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></dd>
+        <dt>准确率</dt>
+        <!-- 43p（N6）：官方 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），
+             向下取整、永不进位；旧写法 `(x*100).toFixed(2)` 会把 89.9999% 显示成 90.00%。 -->
+        <dd data-testid="results-accuracy"><FixedWidthText text={formatAccuracy(state.accuracy)} /></dd>
+        <dt>最大连击</dt>
+        <dd data-testid="results-max-combo"><FixedWidthText text={`${state.highestCombo}x`} exclude={NEVER_FIXED_WIDTH_X_SUFFIX} /></dd>
+        <dt>判定次数</dt>
+        <dd data-testid="results-judged"><FixedWidthText text={`${progress.judged} / ${progress.total}`} /></dd>
+      </dl>
+
+      {#if breakdownRows.length > 0}
+        <section class="panel" data-testid="results-breakdown">
+          <h2>判定明细</h2>
+          <ul class="breakdown-list">
+            {#each breakdownRows as item, i (item.row.result)}
+              <li
+                class="breakdown-row"
+                class:breakdown-row-group-start={item.row.maxCount != null && i > 0 && breakdownRows[i - 1].row.maxCount == null}
+                data-testid={`results-breakdown-row-${item.slug}`}
+              >
+                <span class="breakdown-label" style:color={item.colour}>{item.label}</span>
+                <span class="breakdown-bar-track">
+                  <span
+                    class="breakdown-bar-fill"
+                    style:width={`${(item.percentage * 100).toFixed(2)}%`}
+                    style:background={item.colour}
+                  ></span>
+                </span>
+                <span
+                  class="breakdown-count"
+                  data-testid={`results-breakdown-count-${item.slug}`}
+                  data-count={item.row.count}
+                  data-max={item.row.maxCount ?? undefined}
+                  ><FixedWidthText text={item.countText} /></span
+                >
+                <span class="breakdown-percent" data-testid={`results-breakdown-percent-${item.slug}`}
+                  >{(item.percentage * 100).toFixed(0)}%</span
+                >
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+    </article>
+
+    <div class="stats-area">
+      {#if showTimingStats}
+        <section class="panel" data-testid="results-timing-stats">
+          <h2>判定分布</h2>
+          {#if histogramMax > 0}
+            <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
+              {#each histogramBins as bin, i (i)}
+                <span
+                  class="histogram-bar"
+                  class:histogram-bar-centre={i === HISTOGRAM_CENTRE_BIN_INDEX}
+                  style:height={`${histogramMax > 0 ? (bin.total / histogramMax) * 100 : 0}%`}
+                  data-count={bin.total}
+                ></span>
+              {/each}
+            </div>
+            <div class="timing-numbers">
+              <div class="timing-item">
+                <span class="timing-title">Unstable Rate <small class="timing-abbr">UR</small></span>
+                <span class="timing-gloss">判定时间偏差的标准差 ×10，越小越稳</span>
+                <span class="timing-value" data-testid="results-unstable-rate">{unstableRate === null ? '—' : unstableRate.toFixed(2)}</span>
+              </div>
+              <div class="timing-item">
+                <span class="timing-title">Average Hit Error <small class="timing-abbr">平均偏差</small></span>
+                <span class="timing-gloss">判定偏差的平均值：负为偏早，正为偏晚</span>
+                <span class="timing-value" data-testid="results-average-error">{averageError === null ? '—' : formatOffset(averageError)}</span>
+              </div>
+            </div>
+          {:else}
+            <p class="empty-note" data-testid="results-timing-empty">本局没有可统计的计时判定。</p>
+          {/if}
+        </section>
+      {/if}
+
+      {#if showHeatmap && heatmapGrid}
+        <section class="panel" data-testid="results-heatmap-panel">
+          <h2>命中位置热力图</h2>
+          {#if heatmapMax > 0}
+            <div
+              class="heatmap"
+              role="img"
+              aria-label={heatmapLabel}
+              data-testid="results-heatmap"
+              style:grid-template-columns={`repeat(${HEATMAP_GRID_SIZE}, 1fr)`}
+            >
+              {#each heatmapCells as cell (cell.key)}
+                <span
+                  class="heatmap-cell"
+                  class:heatmap-cell-hit-zone={cell.isHitZone}
+                  style:opacity={cell.opacity}
+                  data-row={cell.row}
+                  data-col={cell.col}
+                  data-count={cell.count}
+                ></span>
+              {/each}
+            </div>
+          {:else}
+            <p class="empty-note" data-testid="results-heatmap-empty">本局没有可统计的圆圈命中坐标。</p>
+          {/if}
+        </section>
+      {/if}
+
+      {#if showEmptyStatsNotice}
+        <section class="panel" data-testid="results-stats-empty">
+          <h2>统计</h2>
+          <p class="empty-note">
+            catch 没有额外的结算统计图表——官方 catch 结算统计面板本来就只有 pp 分项对比图这一项内容，
+            本项目不做 pp（见项目说明），所以这里没有替代内容可放。判定明细（果实/水滴/miss 计数）见上方。
+          </p>
+        </section>
+      {/if}
+    </div>
   </div>
 
-  <dl class="stats">
-    <dt>分数</dt>
-    <dd data-testid="results-score"><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></dd>
-    <dt>准确率</dt>
-    <!-- 43p（N6）：官方 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），
-         向下取整、永不进位；旧写法 `(x*100).toFixed(2)` 会把 89.9999% 显示成 90.00%。 -->
-    <dd data-testid="results-accuracy"><FixedWidthText text={formatAccuracy(state.accuracy)} /></dd>
-    <dt>最大连击</dt>
-    <dd data-testid="results-max-combo"><FixedWidthText text={`${state.highestCombo}x`} exclude={NEVER_FIXED_WIDTH_X_SUFFIX} /></dd>
-    <dt>判定物件</dt>
-    <dd data-testid="results-judged"><FixedWidthText text={`${state.judgedCount} / ${state.totalCount}`} /></dd>
-  </dl>
-
-  {#if breakdown.length > 0}
-    <section class="panel" data-testid="results-breakdown">
-      <h2>判定明细</h2>
-      <ul class="breakdown-list">
-        {#each breakdown as row (row.result)}
-          <li class="breakdown-row" data-testid={`results-breakdown-row-${judgementSlug(row.result)}`}>
-            <span class="breakdown-label" style:color={`var(${judgementColourVar(row.result)})`}>
-              {judgementLabel(row.result)}
-            </span>
-            <span class="breakdown-bar-track">
-              <span
-                class="breakdown-bar-fill"
-                style:width={`${(row.percentage * 100).toFixed(2)}%`}
-                style:background={`var(${judgementColourVar(row.result)})`}
-              ></span>
-            </span>
-            <span class="breakdown-count" data-testid={`results-breakdown-count-${judgementSlug(row.result)}`}
-              ><FixedWidthText text={String(row.count)} /></span
-            >
-            <span class="breakdown-percent" data-testid={`results-breakdown-percent-${judgementSlug(row.result)}`}
-              >{(row.percentage * 100).toFixed(0)}%</span
-            >
-          </li>
-        {/each}
-      </ul>
-      <p class="breakdown-total">共 {breakdownTotal} 次判定</p>
-    </section>
-  {/if}
-
-  {#if showTimingStats}
-    <section class="panel" data-testid="results-timing-stats">
-      <h2>判定分布</h2>
-      {#if histogramMax > 0}
-        <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
-          {#each histogramBins as bin, i (i)}
-            <span
-              class="histogram-bar"
-              class:histogram-bar-centre={i === HISTOGRAM_CENTRE_BIN_INDEX}
-              style:height={`${histogramMax > 0 ? (bin.total / histogramMax) * 100 : 0}%`}
-              data-count={bin.total}
-            ></span>
-          {/each}
-        </div>
-        <div class="timing-numbers">
-          <span data-testid="results-unstable-rate">
-            {unstableRate === null ? '—' : unstableRate.toFixed(2)}
-            <small>UR</small>
-          </span>
-          <span data-testid="results-average-error">
-            {averageError === null ? '—' : formatOffset(averageError)}
-            <small>平均偏差</small>
-          </span>
-        </div>
-      {:else}
-        <p class="empty-note" data-testid="results-timing-empty">本局没有可统计的计时判定。</p>
-      {/if}
-    </section>
-  {/if}
-
-  {#if showHeatmap && heatmapGrid}
-    <section class="panel" data-testid="results-heatmap-panel">
-      <h2>命中位置热力图</h2>
-      {#if heatmapMax > 0}
-        <div
-          class="heatmap"
-          role="img"
-          aria-label={heatmapLabel}
-          data-testid="results-heatmap"
-          style:grid-template-columns={`repeat(${HEATMAP_GRID_SIZE}, 1fr)`}
-        >
-          {#each heatmapCells as cell (cell.key)}
-            <span
-              class="heatmap-cell"
-              class:heatmap-cell-hit-zone={cell.isHitZone}
-              style:opacity={cell.opacity}
-              data-row={cell.row}
-              data-col={cell.col}
-              data-count={cell.count}
-            ></span>
-          {/each}
-        </div>
-      {:else}
-        <p class="empty-note" data-testid="results-heatmap-empty">本局没有可统计的圆圈命中坐标。</p>
-      {/if}
-    </section>
-  {/if}
-
-  {#if showEmptyStatsNotice}
-    <section class="panel" data-testid="results-stats-empty">
-      <h2>统计</h2>
-      <p class="empty-note">
-        catch 没有额外的结算统计图表——官方 catch 结算统计面板本来就只有 pp 分项对比图这一项内容，
-        本项目不做 pp（见项目说明），所以这里没有替代内容可放。判定明细（果实/水滴/miss 计数）见上方。
-      </p>
-    </section>
-  {/if}
-
-  <button type="button" data-testid="results-back" onclick={onBack}>返回选歌</button>
+  <footer class="bottom-bar" data-testid="results-bottom-bar">
+    <button
+      type="button"
+      class="bottom-button"
+      data-testid="results-replay"
+      disabled={!canWatchReplay}
+      title={canWatchReplay ? '重看这一局的回放' : '这一局没有可以重看的回放'}
+      onclick={() => onWatchReplay?.()}>回放</button
+    >
+    <button
+      type="button"
+      class="bottom-button"
+      data-testid="results-retry"
+      disabled={onRetry === undefined}
+      title="同一张谱面、同一组 mods，重新开始"
+      onclick={() => onRetry?.()}>重试</button
+    >
+    <button type="button" class="bottom-button" data-testid="results-back" onclick={onBack}>返回选歌</button>
+  </footer>
 </main>
 
 <style>
-  /* 容器全宽 + 内容组居中（43 号票）：官方结果页没有任何屏幕级 `max-width`——外框
-   * `PopoverContainer` 是 `RelativeSizeAxes = Axes.Both`（`osu.Game/Screens/Ranking/ResultsScreen.cs:108`）、
-   * 纵向滚动容器同为 `Axes.Both`（`:118`）、底部按钮条是 `Axes.X` 铺满整宽而按钮组靠
-   * `Anchor/Origin = Centre` + `AutoSizeAxes = Axes.Both` 居中（`:150-166`）。
-   * 更要紧的是官方全宽容器里装着 `Ranking/Statistics/StatisticsPanel`（`:126-131`），它同样是
-   * `Axes.Both` 全宽（`Statistics/StatisticsPanel.cs:68`），而**里面装的正是本方向页也有的东西**
-   * （`HitEventTimingDistributionGraph` / `UnstableRate` / `AverageHitError` / `SimpleStatisticTable`）
-   * —— 那个面板的做法是「容器全宽、内容逐项居中」：内部 `FillFlowContainer` 是
-   * `RelativeSizeAxes = Axes.X`（`:157`），每条内容 `Anchor/Origin = Anchor.TopCentre`（`:177-178`）。
-   * ⇒ 官方是「全宽容器 + 居中的内容组」，不是「窄容器」。本节照这个机制改：`main` 全宽（下面的
-   * `--results-content-width` 不再挂在 `main` 上），各信息块各自封顶并 `margin: 0 auto` 居中。
-   * ⚠️ 这不是「官方也窄」——官方 `ResultsScreen.cs` 确实全宽，`640px` 是我方原有的收窄。 */
+  /* 版式（46e，照官方 `ResultsScreen.cs`）：
+   *  - `main` 全宽、占满视口高，纵向两行：上行是可滚动的内容，下行是底栏。底栏是 grid 的固定行（官方 `:150-153`、`:177` 的 AutoSize 行），
+   *    所以永远在视口底部，不随内容滚走。
+   *  - 成绩卡宽 360 = 官方 `ScorePanel.EXPANDED_WIDTH`（`ScorePanel.cs:41`），卡居中（官方 `ScorePanelList` 的 `Anchor.Centre`，`:85-88`）。
+   *  - 卡下的统计区两侧留 30 = 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:34`），统计区不再封顶：删去了票 43 留下的
+   *    `max-width: 640px`（票 46e 第一阶段审查 Q2 裁定：官方结算页没有屏幕级宽度封顶）。
+   *  ⚠️ `#app` 是 `display: grid; place-items: center`（`src/app.css`）：`main` 的 `width: 100%` 与 `height: 100vh` 是让它真的占满视口的
+   *  必要声明（同 `SongSelect.svelte` 的 D54 同一处根因、同一处修法）。 */
   main {
-    --results-content-width: 640px;
-    /* 与 `SongSelect.svelte` 的 D54 修法同一处根因、同一处修法（35c 提交 `7a1a175`）：
-     * `#app` 是 `display: grid; place-items: center`（`src/app.css:562-566`）⇒ `justify-items: center`
-     * 让隐式网格项按**内容宽**收缩再居中，`main` 因此既不是全宽、`max-width` 也无从生效
-     * （1920 视口下实测 `main` = [805, 96.2, **309.9**, 887.5]：computed `max-width` 已是 `none`、
-     * 信息块却只有 245.9px 宽——上限把 640 让给了内容收缩，等于没生效）。
-     * `width: 100%` 让格子填满轨道（`#app` 的 `justify-content` 是默认 `normal`、在 grid 里按 stretch
-     * 处理 ⇒ 隐式列轨道撑满容器，百分比解到的是轨道宽，不是内容的收缩宽）。
-     * ⚠️ 这不是"顺手加一条"：不加它，上面「`main` 全宽 + 内容组居中」的机制在本项目里根本不成立
-     * （`place-items: center` 会把它抵掉）。加完之后才是官方那种「容器全宽 + 内容居中」。 */
+    --results-content-width: 360px;
+    box-sizing: border-box;
     width: 100%;
-    padding: 3rem 2rem;
+    height: 100vh;
+    /* 工具栏（固定，高 `--toolbar-height`）盖在视口顶上：内容从它下面起。写法同 `SongSelect.svelte` 的 `main`、`App.svelte` 的 `.settings-overlay`。
+     * `box-sizing: border-box` 让这份让位不把 `height: 100vh` 撑出视口。 */
+    padding-top: var(--toolbar-height, 2.5rem);
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
     text-align: center;
+  }
+
+  /* 上下留白收紧（DEBTS D253 的视觉第 2 轮）：1280×720 下判定明细要在底栏之上，不用滚动；这是这一屏最要扫读的一块。
+   * 第 6 轮：`main` 为工具栏让出 40px。这里顶内边距 1.5rem → 0.75rem（歌名与工具栏之间留 12px），`.card-info`、`.rank-wrap`、`.stats` 的底外边距各收 8–12px，
+   * 合计 −40px，与让出的 40px 抵消：判定明细的位置与第 5 轮相同。 */
+  .results-scroll {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.75rem 30px 2rem;
+  }
+
+  .card {
+    width: var(--results-content-width);
+    margin: 0 auto 2rem;
+  }
+
+  .stats-area {
+    width: 100%;
   }
 
   /* 冻结契约：文本本身从第一帧起就是终值，这里只用透明度/位移/缩放做入场，不碰任何文字节点。
@@ -363,54 +446,99 @@
     }
   }
 
-  /* 页面标题与评级同各信息块一样：容器已全宽，内容靠自身封顶 + 水平居中
-   * （官方 `StatisticsPanel` 的 `TopCentre` 机制，见上面 `main` 注释）。
-   * ⚠️ 用 `margin-inline: auto` 而**不是** `margin: 0 auto`：本文件在 43 号票之前
-   * **没有** `h1` 规则，标题的纵向间距一直来自 UA 默认的 `0.67em` 上下外边距
-   * （`main` 也刻意只给 `padding-top: 3rem`、不模仿 UA 那份 margin）。
-   * 写 `margin: 0 auto` 会把那份纵向间距一并清零 —— 那是本票引入的静默回归，
-   * 只改横轴就不会碰到它。下面 `.rank` / `.stats` / `.panel` 本来就有自己的纵向 margin，
-   * 不受这条影响。 */
-  h1 {
-    max-width: var(--results-content-width);
-    margin-inline: auto;
+  /* 页面标题「结算」视觉上不显示：官方结算页没有这个标题，它只是本仓自加的。读屏的页面结构（唯一的 `h1`）要留着它。
+   * 写法与 `SongSelect.svelte` 的 `.ss-visually-hidden` 逐条相同（同一约定两份写法保持一致）：移出文档流，不占版面。 */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14 / 难度名 16 / 谱师 12，这里取相对字号）。 */
+  .card-info {
+    margin: 0 0 0.5rem;
+  }
+
+  .info-title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  .info-artist {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--text-secondary, #999);
+    overflow-wrap: anywhere;
+  }
+
+  .info-version,
+  .info-creator {
+    margin: 0.25rem 0 0;
+    font-size: 0.85rem;
+  }
+
+  .info-line {
+    display: flex;
+    justify-content: center;
+    gap: 0.75rem;
+    margin: 0.5rem 0 0;
+    font-size: 0.85rem;
+  }
+
+  .info-stars {
+    font-weight: 700;
+  }
+
+  .info-mods {
+    color: var(--text-secondary, #999);
   }
 
   /* 46d 2b：评级字母逐字定宽（FixedWidthText，缺省参考字符 0；官方 `GlowingSpriteText.cs:28` 对它强制 fixedWidth）。
-   * 官方 `RankText.cs:45` 的 `Spacing = (-15, 0)` 配的是 `m` 的格宽；本仓格宽是 `0` 的前进宽，不再加负字距，否则字母互相压住。 */
-  .rank {
-    max-width: var(--results-content-width);
-    margin: 1rem auto 2rem;
+   * 46e（DEBTS D271）：字距在 `.rank-wrap` 的 `style:letter-spacing` 上（两层都继承），取自 `resultsRank.ts` 的 `RANK_LETTER_SPACING_EM`（官方 `RankText.cs:49` 的
+   * `Spacing (-15, 0)` ÷ 字号 76，见 `RankText.cs:51`）。字距随字母的前进宽走，所以对定宽格同样生效。 */
+  .rank-wrap {
+    position: relative;
+    margin: 0 auto 0.5rem;
     font-size: 4rem;
     font-weight: 800;
   }
 
-  /* 核实方证伪 #7a 修复：`--rank-glow` 是静态基线，`.silver` 把它抬到官方等价的 12px，非银色
-   * 评级恒为 0——这一条**永远生效**，不会被下面的节拍效果盖掉。旧版本用一条独立的
-   * `animation: ... infinite` 直接动 `text-shadow`，`animation` 的优先级高于普通声明，
-   * 于是拍子的"暗处"（`0 0 0 transparent`）会整体覆盖掉 `.rank.silver` 的静态光晕——
-   * SH/XH 的银色光晕在每次动画谷底都会消失。现在两者合并成同一条 `text-shadow` 声明，
-   * 节拍强度（`--beat-pulse`）只是在这个静态基线上**叠加**，谷底=只剩基线，不会归零。 */
+  /* 46e（DEBTS D282）：评级字母照官方 `RankText.cs:44-52`（`GlowingSpriteText`）：字是白的（`OsuSpriteText` 缺省白字，`Colour4.White`），
+   * 后面叠一层等级色的模糊光晕，加法混合（`GlowingSpriteText.cs:63-65`：`BlurSigma = blur_sigma`，`blur_sigma = 3f`（`:15`），`EffectBlending = Additive`）。
+   * 所有等级都这样，银色等级的光晕色是它自己的 `--rank-xh` / `--rank-sh`。光晕是 `.rank-glow`（同排版的副本，画在字的下面），`--rank-glow` 是它的模糊半径。
+   * 节拍效果（`--beat-pulse`）叠在这个基线上，谷底只剩基线，不会归零。 */
   .rank {
-    --rank-glow: 0px;
-    text-shadow: 0 0 var(--rank-glow) currentColor;
+    position: relative;
+    color: #fff;
   }
 
-  .rank.silver {
-    --rank-glow: 12px;
+  .rank-glow {
+    --rank-glow: 3px;
+    position: absolute;
+    inset: 0;
+    filter: blur(var(--rank-glow));
+    mix-blend-mode: plus-lighter;
+    pointer-events: none;
+    user-select: none;
   }
 
-  /* beatSync 挂载（38 号票）：`beat-live`/`idle`/`kiai` 由 `attachBeatSync` 写入 `<main>`，模板里
-   * 永远不会字面出现这几个类名——`:global()` 告诉编译器这是故意的动态选择器（同
-   * `Toolbar.svelte`/`SettingsScreen.svelte` 的注释）。`--beat-pulse` 见 `beatSync.ts` 头注释，
-   * 每帧由 JS 算出真实相位强度，不再靠一条独立的 CSS `animation` 自起时钟（核实方证伪 #3）。
+  /* beatSync 挂载（38 号票）：`beat-live`/`idle`/`kiai` 由 `attachBeatSync` 写入 `<main>`，模板里永远不会字面出现这几个类名——
+   * `:global()` 告诉编译器这是故意的动态选择器（同 `Toolbar.svelte`/`SettingsScreen.svelte` 的注释）。
    * `prefers-reduced-motion: no-preference` 反选：默认只有静态的 `--rank-glow` 基线。 */
   @media (prefers-reduced-motion: no-preference) {
-    main:global(.beat-live) .rank {
-      text-shadow: 0 0 calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)) currentColor;
+    main:global(.beat-live) .rank-glow {
+      filter: blur(calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)));
     }
-    main:global(.idle) .rank {
-      text-shadow: 0 0 calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)) currentColor;
+    main:global(.idle) .rank-glow {
+      filter: blur(calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)));
     }
   }
 
@@ -420,8 +548,7 @@
     justify-content: center;
     column-gap: 1.5rem;
     row-gap: 0.5rem;
-    margin: 0 auto 2rem;
-    max-width: var(--results-content-width);
+    margin: 0 auto 0.5rem;
   }
 
   .stats dt {
@@ -435,12 +562,12 @@
     text-align: left;
     margin: 0;
     letter-spacing: -0.1em;
+    font-variant-numeric: tabular-nums;
   }
 
   .panel {
     text-align: left;
     margin: 0 auto 1.5rem;
-    max-width: var(--results-content-width);
     padding: 1rem 1.25rem;
     border: 1px solid var(--border-default, #333);
     border-radius: 0.75rem;
@@ -457,19 +584,25 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 0.4rem;
+    gap: 0.3rem;
   }
 
   .breakdown-row {
     display: grid;
-    grid-template-columns: 4.5rem 1fr 2.5rem 3rem;
+    grid-template-columns: 7rem minmax(0, 1fr) 4.5rem 3rem;
     align-items: center;
     gap: 0.6rem;
+  }
+
+  /* 基础判定与「x / 满数」两组（后者是官方 `GetStatisticsForDisplay` 里满数大于 0 才列出的滑条 tick、滑条尾等）：组内紧，组之间留出一段。 */
+  .breakdown-row-group-start {
+    margin-top: 0.6rem;
   }
 
   .breakdown-label {
     font-weight: 700;
     font-size: 0.8rem;
+    text-align: left;
   }
 
   .breakdown-bar-track {
@@ -489,19 +622,13 @@
   .breakdown-count {
     text-align: right;
     letter-spacing: -0.1em;
+    font-variant-numeric: tabular-nums;
   }
 
-  /* 46d 2b：百分比与时间数字原先带 `font-variant-numeric: tabular-nums`；Poppins 没有 tnum，这个声明没有效果，已删（定宽只走 FixedWidthText）。 */
   .breakdown-percent {
     text-align: right;
     color: var(--text-secondary, #999);
-  }
-
-  .breakdown-total {
-    margin: 0.75rem 0 0;
-    text-align: right;
-    font-size: 0.8rem;
-    color: var(--text-secondary, #999);
+    font-variant-numeric: tabular-nums;
   }
 
   .histogram {
@@ -521,26 +648,44 @@
     background: var(--text-primary, #fff);
   }
 
+  /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，英文取自 MIT 源码），
+   * 缩写或中文释义放在全称旁边。读数本身只在 `timing-value` 里，它的 `data-testid` 不含标题文字。 */
   .timing-numbers {
     display: flex;
     justify-content: space-around;
     margin-top: 0.75rem;
-    font-size: 1.1rem;
   }
 
-  .timing-numbers small {
-    display: block;
+  .timing-item {
+    display: grid;
+    justify-items: center;
+    gap: 0.25rem;
+  }
+
+  .timing-title {
+    font-size: 0.8rem;
+    color: var(--text-secondary, #999);
+  }
+
+  .timing-abbr {
+    margin-left: 0.35rem;
+    font-size: 0.7rem;
+  }
+
+  .timing-gloss {
     font-size: 0.7rem;
     color: var(--text-secondary, #999);
   }
 
+  .timing-value {
+    font-size: 1.1rem;
+  }
+
   .heatmap {
-    /* 43 号票复核（判「保留」——按「官方无对应容器」）：官方没有"命中位置热力图"这个对象，
-     * `Ranking/Statistics/` 下的 `HitEventTimingDistributionGraph` 是直方图、尺寸走
-     * `RelativeSizeAxes = Axes.Both` / `Axes.X`（`HitEventTimingDistributionGraph.cs:137/152`），
-     * 不存在这个正方形边长。⚠️ 官方 `ResultsScreen.cs:201`/`:213` 确有 `Width = 300`，但那是
-     * `ReplayDownloadButton` / `RetryButton` 的**按钮**宽，数值撞上纯属巧合，**不能**当本处出处。
-     * `300px` 是这个正方形容器自身的边长限制（外面还有一层 `.panel` 的 640 上限）。 */
+    /* 43 号票复核（判「保留」——按「官方无对应容器」）：官方没有"命中位置热力图"这个对象，`Ranking/Statistics/` 下的
+     * `HitEventTimingDistributionGraph` 是直方图、尺寸走 `RelativeSizeAxes`，不存在这个正方形边长。
+     * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 确有 `Width = 300`，但那是 `ReplayDownloadButton` / `RetryButton` 的**按钮**宽，数值撞上纯属巧合，
+     * **不能**当本处出处。`300px` 是这个正方形容器自身的边长限制。 */
     display: grid;
     aspect-ratio: 1;
     max-width: 300px;
@@ -550,8 +695,7 @@
 
   .heatmap-cell {
     aspect-ratio: 1;
-    /* 46a：两色进令牌（`app.css` 的「统计图色」段）。原值 #66ccaa 绿 / #ff6666 红只靠红绿区分，红绿色盲看不出（WCAG 1.4.1）；
-     * 换成蓝—橙这条轴，红绿色盲模拟下两色仍分得开（ΔE 86.5 / 101.0，原值 23.1 / 32.3）。 */
+    /* 46a：两色进令牌（`app.css` 的「统计图色」段）。红绿色盲看不出原值的对比，换成蓝—橙这条轴（WCAG 1.4.1）。 */
     background: var(--heatmap-hit);
   }
 
@@ -565,17 +709,31 @@
     font-size: 0.85rem;
   }
 
-  button {
-    /* 与各信息块同一处置：`main` 全宽后按钮自身封顶 + 居中（官方底部按钮条是全宽的，
-     * 按钮组靠 `Anchor/Origin = Centre` 居中——`ResultsScreen.cs:152/164-165`）。 */
-    max-width: var(--results-content-width);
-    margin-left: auto;
-    margin-right: auto;
-    padding: 0.6rem 1.5rem;
+  /* 底栏（官方 `ResultsScreen.cs:148-166`）：高 50 = `TwoLayerButton.SIZE_EXTENDED.Y`（`TwoLayerButton.cs:38`），底色 `#333`（`:160`），
+   * 按钮组居中（`:162-169`，间距 5）；回放与重试各 300 宽（`:201`、`:213`）。 */
+  .bottom-bar {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 5px;
+    height: 50px;
+    background: #333;
+  }
+
+  .bottom-button {
+    flex: 0 1 300px;
+    min-width: 0;
+    height: 40px;
+    padding: 0 1rem;
     border-radius: 6px;
     border: 1px solid var(--border-default, #444);
     background: transparent;
     color: inherit;
     cursor: pointer;
+  }
+
+  .bottom-button:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
 </style>

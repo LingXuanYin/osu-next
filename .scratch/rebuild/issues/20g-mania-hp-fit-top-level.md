@@ -62,3 +62,22 @@
 
 - `src/scoring/` 里拟合的循环本身：它与官方逐行对应，osu、catch 已经在用。
 - 其余三个 ruleset 的 HP。
+
+## 第一阶段审查（2026-10-27，leader）
+
+[报告](../lane-reports-2026-10-01/20g-evidence/seg1-report.md)与[修复轮报告](../lane-reports-2026-10-01/20g-evidence/seg1-fix1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/20g-evidence/seg1/)。换构造之前的 r2、r3 两批读数已作废，没有入库。代码提交在 `lane/20g`（`4777ce2`）。
+
+**leader 复核**
+- 直接：在工作树里逐文件重跑单测，hpTopLevel 8/8、holdJudgements 11/11、seek 7/7、ManiaRuleset 13/13、judgementCountSymmetry 12/12、healthProcessor 32/32（TAP 在 `seg1/leader/`）。
+- 间接（读 diff）：顶层物件照票面构造。按开始时间稳定排序，同一时刻保持 `beatmap.hitObjects` 的先后（`loadBeatmap` 按谱面顺序建 `objects`），与官方 `BeatmapConverter.cs:73` 的稳定排序一致。
+
+**结论：接受。**
+- golden 谱面的拟合系数 6.689 → 4.493，血量 0.9702… → 0.9504…。实现方用独立公式回放判定序列，新旧两个值都逐位对上（`seg1/probe-golden-hp.out.txt`）。方向也对：顶层物件少了，每个物件分到的 `recovery` 多，满足条件所需的系数就小。
+- 参照树里没有 `HpMultiplierNormal` 的数值向量（grep 无输出）。拟合按上面「验收」验：照官方结构手写顶层物件喂给处理器，与接线后的值相等。
+- 修复轮（leader 加的两条）：
+  - 休息段也传给拟合：官方 `LegacyDrainingHealthProcessor.cs:67-74` 读 `Beatmap.Breaks`。实现方造了一份照编辑器规则合规的谱面（`EditorBeatmapProcessor.cs:70-95`、`BreakPeriod.cs:9-31`），休息段确实改了系数（4.5378 → 4.4929），离阈值的余量远大于浮点误差，断言进了单测。
+  - 删掉 `withHoldAux`：计分与 HP 收同一份描述符，HP 的 `maxHits` 等于实际判定数（20e 裁定 1 留下的代价就此消掉）。
+- 拔线 M1–M4 全红。
+- D284 等第二阶段端到端过了再核销。
+
+**第二阶段**：端到端回归，清单见报告第 5 节：核心是 `gameplay-real-input`，另有 8 个只查游玩屏就绪的 spec。排在 20e 第二阶段之后（`lane/20g` 含 20e 的代码）。
