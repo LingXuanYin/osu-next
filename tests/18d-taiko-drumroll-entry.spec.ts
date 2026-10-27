@@ -537,6 +537,10 @@ test('18d（D226）：导入皮肤带 taiko-roll-end——尾盖出现在鼓卷�
     tail: pxAt(decoded, stage, tailX + (H * TAIL_ASPECT) / 2, centreY),
     track: pxAt(decoded, stage, tailX + H * TAIL_ASPECT + 20, centreY),
   }
+  // 前提：扫描区间整个落在画布内（越界会被静默夹到截图边缘，扫描空转）。
+  expect(hitTargetX + 4 >= 0 && tailX - 4 < stage.width, `主体行扫描区间 [${hitTargetX + 4}, ${tailX - 4}] 没有整个落在画布内（画布宽 ${stage.width}）`).toBe(true)
+  expect(tailX - 4 >= 0 && tailX + H * TAIL_ASPECT + 8 < stage.width, `尾盖行扫描区间 [${tailX - 4}, ${tailX + H * TAIL_ASPECT + 8}] 没有整个落在画布内（画布宽 ${stage.width}）`).toBe(true)
+  expect(centreY - H >= 0 && centreY + H < stage.height, `尾盖列扫描区间 [${centreY - H}, ${centreY + H}] 没有整个落在画布内（纵向扫描，画布高 ${stage.height}）`).toBe(true)
   // 主体：中线那一行从判定线到尾心是主体色（绿）。
   const bodyRow = scanRow(decoded, stage, centreY, hitTargetX + 4, tailX - 4, isBodyColour)
   expect(bodyRow, '主体那一行应扫到主体色（绿）').not.toBeNull()
@@ -564,7 +568,8 @@ test('18d（D226）：导入皮肤缺 taiko-roll-end——不画尾盖（官方 
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   await importSkin(page, buildImportedSkin(false), 'fixture-18d-notail.osk')
-  await startFixture(page, -18430)
+  // 夹具长度同「带尾盖」那条，理由见那条里 startFixture 上方的注释。
+  await startFixture(page, -18430, 336)
 
   const stage = await readStage(page)
   const centreY = officialLaneCentreY(stage.width, stage.height)
@@ -582,6 +587,9 @@ test('18d（D226）：导入皮肤缺 taiko-roll-end——不画尾盖（官方 
 
   const decoded = await shot(page, testInfo, 'drumroll-imported-notail')
   currentRec = { stage, centreY, hitTargetX, H, tailX, drumRoll: dr, pixelSamples: { body: pxAt(decoded, stage, hitTargetX + 100, centreY), afterTail: pxAt(decoded, stage, tailX + 20, centreY), afterTail2: pxAt(decoded, stage, tailX + H * TAIL_ASPECT / 2, centreY) } }
+  // 前提：扫描区间整个落在画布内（越界会被静默夹到截图边缘，扫描空转）。
+  expect(hitTargetX + 4 >= 0 && tailX - 4 < stage.width, `主体行扫描区间 [${hitTargetX + 4}, ${tailX - 4}] 没有整个落在画布内（画布宽 ${stage.width}）`).toBe(true)
+  expect(tailX + 2 >= 0 && tailX + H * TAIL_ASPECT + 40 < stage.width, `尾盖负对照扫描区间 [${tailX + 2}, ${tailX + H * TAIL_ASPECT + 40}] 没有整个落在画布内（画布宽 ${stage.width}）`).toBe(true)
   const bodyRow = scanRow(decoded, stage, centreY, hitTargetX + 4, tailX - 4, isBodyColour)
   expect(bodyRow, '正对照：主体那一行仍应是主体色（绿）——同一帧里证明扫描与判据本身有效').not.toBeNull()
   const strayTail = scanRow(decoded, stage, centreY, tailX + 2, tailX + H * TAIL_ASPECT + 40, isTailColour)
@@ -639,8 +647,8 @@ test('18d（D225）：HD 下物件出场后先保持不透明，淡出从 S − 
     return reading!.alpha
   }
   const samples: Record<string, number> = {}
-  const appearAt = S - lead // ≈ 8101.2
-  const fadeStart = S - preempt // ≈ 8547.6
+  const appearAt = S - lead // S − lead
+  const fadeStart = S - preempt // S − preempt
   samples.justAppeared = await alphaAt(Math.ceil(appearAt) + 2)
   samples.midBetween = await alphaAt(Math.round((appearAt + fadeStart) / 2))
   samples.beforeFadeStart = await alphaAt(Math.floor(fadeStart) - 2)
