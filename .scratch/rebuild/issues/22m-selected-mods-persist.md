@@ -27,3 +27,31 @@
 - 拔线（在 `mut-copy` 的副本里改）：回到选歌页时把 mod 清空 → 上面的断言红。
 - 回归：选歌页与 mod 面板相关的 spec，由实现方 grep 出来写进报告。
 - 检查链退出码 0。
+
+## 第一阶段审查（2026-10-27，leader）
+
+[报告](../lane-reports-2026-10-01/22m-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/22m-evidence/seg1/)：检查链与单测的输出、单测层拔线、回归清单。两份全量单测日志各 600 KB，只留末尾。代码由 leader 按路径提交在 `lane/22m`（`976fe5b`）。
+
+**leader 复核**
+- 直接：在工作树里重跑 `src/mods/activeMods.test.mts`，12/12（`seg1/leader/unit-activeMods.txt`）。
+- 直接，回源（`pinned-b11b274d`）：
+  - 回放借用 mods，退出时复原。`ReplayPlayerLoader.cs:24-31` 写入回放的 mods；`OsuScreenDependencies.cs:48` 对 `Mods` 用 `BeginLease(true)`，归还时复原。
+  - 不跨重启：`OsuConfigManager.cs` 里与 mod 有关的只有面板设置（`BeatmapDetailModsFilter`、`ModSelectHotkeyStyle` 等），没有选中的 mod。
+  - 换模式（`OsuGameBase.cs:743-756`）：按 acronym 重建，再用 `ModUtils.CheckValidForGameplay` 移除 invalid 的。`CheckCompatibleSet`（`ModUtils.cs:52-90`）把每个 mod 的 `IncompatibleMods` 列出的**对方**标成 invalid，所以双向声明的两个都会被移除。
+  - 实现方说本仓的互斥组在官方都是双向声明的团。leader 逐组核过，成立：
+    - EZ/HR：`ModEasy.cs:17`、`ModHardRock.cs:19`；
+    - 变速组：`ModRateAdjust.cs:28` 列 `ModRateAdjust` 自身，`ModTimeRamp.cs:36`；
+    - osu 的 AL/SG：`OsuModAlternate.cs:18`、`OsuModSingleTap.cs:18`；
+    - 非 taiko 的 EZ/AC：`ModEasyWithExtraLives.cs:35`、`ModAccuracyChallenge.cs:33`，taiko 的 EZ 是 `ModEasy`，不互斥；
+    - mania 的 FI/HD/CO/FL：`ManiaModFadeIn.cs`、`ManiaModHidden.cs`、`ManiaModCover.cs` 互列；`ManiaModWithPlayfieldCover.cs:17-19` 继承 `ModHidden` 并列 `ModFlashlight<ManiaHitObject>`；`ManiaModFlashlight.cs:16` 列 `ModHidden`。
+- 间接（读 diff）：`SongSelect.svelte` 里写 `activeMods` 的三处都改走 `setActiveMods`，没有就地改数组的写法（grep `activeMods.push|splice|…` 无结果）。
+
+**裁定**
+1. **状态放在模块级 store，接受。** 本仓第一次用 `svelte/store`。别的共享状态（`settings/store.ts`、`shell/notifications.ts`）是自写的订阅表，`svelte/store` 的订阅约定与它们同形，`$store` 写法省掉手写订阅，不加依赖。
+2. **换模式的转换与开局前的同步，接受。** 本仓没有官方那样的全局模式选择器，模式跟着选中的难度走，所以「选中的难度换了模式」就是官方的「换模式」。
+3. **不跨刷新保留，接受**（见上面回源）。票面要做 3 就此定论。
+4. **修复轮（不开浏览器）**：
+   - **a. 选 mod 的测试 helper 与 22m 冲突，必须改。** `tests/helpers/visibility22h4.ts` 的 `reapplyChips`（`:382-392`）与 `tests/24b-challenge-mods.spec.ts:499-507` 的回调，在整局重开、选歌页重新挂载之后把芯片再点一次。原来那时 mod 已经清空，点一下就是选上；22m 之后 mod 保留，点一下反而取消选中，紧接着的 `toHaveClass(/active/)` 就红。只在精确打击需要重开时才触发，所以会是偶发红。这类改成「确保选中」：已经是选中的不再点，再断言选中。`tests/helpers/gameplayReady.ts:275-283` 那段说「重开会让 `activeMods` 回到空」的注释，一并改。
+   - **b. 普查同类。** 列出测试里所有点 `mod-chip-*` 的地方（helper 与 spec），逐处判断：同一次页面加载里，点之前芯片会不会因为前面选过、又回到选歌页而已经是选中的。会的，照 a 改；本意就是取消选中的，不改。逐处写进报告。
+   - **c. 回放那条不留 `test.skip`。** 夹具在用例里自己造：用 EZ 打完一局，产生一条带回放的本地成绩；回到选歌页，改选 HR；从排行榜看这条 EZ 成绩的回放；退出回到选歌页，断言 HR 仍选中、EZ 没选中。依据就是上面的 `BeginLease(true)`。拔线：副本里让回放路径把回放的 mods 写进 store、不复原，这条要红。
+   - **d. 回归清单补上经 helper 选 mod 的 spec**（例如 `22h4-silver-rank` 经 `reapplyChips`、经 `startWithMods` / `beginPlay` 的那些）：先在 `tests/helpers/` 里找点芯片的函数，再找 import 它们的 spec。第二阶段跑 A、B 两级加这一批；开局路径那 33 个不在第二阶段跑，由并入后的全量门禁覆盖。
