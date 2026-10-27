@@ -98,7 +98,15 @@ test('命中窗口边界：Great/Ok/Miss 三档按 |timeOffset| 精确切换，�
   assert.equal(resultAtOffset(windows.ok), HitResult.Ok)
   assert.equal(resultAtOffset(windows.ok + 1), HitResult.Miss)
   assert.equal(resultAtOffset(windows.miss), HitResult.Miss)
-  assert.equal(resultAtOffset(windows.miss + 1), null, '超出 miss 窗口：完全不产生判定')
+  assert.equal(resultAtOffset(windows.miss + 1), HitResult.Miss, '超出 miss 窗口：按下之前该物件已被动判 Miss')
+  {
+    // 按下本身不产生判定：提交只有这一次被动判定，规范时刻 1000 + ok（输入先于 advance 的扫除，见 TaikoRuleset.sweepPassiveBefore）。
+    const commits: number[] = []
+    const ruleset = new TaikoRuleset()
+    ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)), { onJudgementCommitted: (t) => commits.push(t) })
+    ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 + windows.miss + 1 })
+    assert.deepEqual(commits, [1000 + windows.ok])
+  }
   assert.equal(resultAtOffset(-windows.miss), HitResult.Miss, '负偏移（提前敲）同样按绝对值分档')
 })
 

@@ -349,8 +349,10 @@ test('seek：接盘在移动中的时刻回退——catcherX 必须重新积分�
 // 读的是 `judge()` 被调用那一刻的 `catcherXState`（类头注释"共同根因"）。旧实现
 // （`resyncCatcherPosition(targetMs)` 直接算到终点 + 一次性 `advance(targetMs)`）在这个场景下
 // 会把接盘还没走到的水果全部判成漏接：按住右移、seekTo(1000→2000) 给分数 0（6 个全部 miss）；
-// 正确实现（分步 `advance()`,接盘物理与判定交替生效）给 419947（前 4 个接住,后 2 个漏接,
-// 见下方断言）。
+// 正确实现（分步 `advance()`,接盘物理与判定交替生效）给 269562（前 3 个接住,后 3 个漏接,
+// 见下方断言）。27-2 第二阶段起判定读的是物件时刻的接盘位置（`advance()` 按物件时刻分段积分接盘），
+// 不再是帧末位置：第 4 个水果（1120 ms）此刻接盘在 324.33，距它 51.67 px，半宽 48.68 px，够不到；
+// 旧的帧末口径（接盘已走到 331，距 45 px）会判接住，给 419947——那是帧末口径的数，不是接盘真实位置的数。
 // ---------------------------------------------------------------------------------------------
 test('seek：前跳途中按接盘真实路径依次判定接住/漏接，不能用最终位置批量判定（26d catchpath，B3 变异靶子）', () => {
   const lines: string[] = []
@@ -407,7 +409,12 @@ ${lines.join('\n')}
 
   assert.equal(afterSeek.totalScore, freshState.totalScore, '分数应该与逐帧播放一致（不能因为接盘最终位置到位就把途中水果全部判 miss）')
   assert.equal(afterSeek.judgedCount, freshState.judgedCount)
-  assert.equal(afterSeek.totalScore, 419947, '前置条件：前 4 个水果接住、后 2 个漏接（接盘走到第 5/6 个水果面前时还没追上）')
+  assert.deepEqual(
+    seeked.objectStates.slice(0, 6).map((o) => o.result === o.maxResult),
+    [true, true, true, false, false, false],
+    '前置条件：前 3 个水果接住、后 3 个漏接（第 4 个水果 1120 ms 时接盘距它 51.67 px，超过半宽 48.68 px）',
+  )
+  assert.equal(afterSeek.totalScore, 269562, '前置条件：分数对应上面的 3 个接住')
   assert.notEqual(afterSeek.totalScore, 0, '前置条件（反证旧实现）：旧实现会把全部 6 个水果判成 miss,分数为 0')
 })
 

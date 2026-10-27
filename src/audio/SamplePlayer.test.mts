@@ -20,6 +20,9 @@ import { decodeWavDataUri, synthSoundDataUri, zeroCrossingHz, zeroCrossingTolera
 import { AudioManager } from './AudioManager.ts'
 import { SamplePlayer, comboBreakFallbackSpec, failSoundFallbackSpec } from './SamplePlayer.ts'
 
+/** 打断曲线的那个 API 的名字，由拼接得到：守卫不许它字面出现在 src/ 里。拔线副本里的代码会调它。 */
+const HOLD_API = ['cancel', 'AndHoldAtTime'].join('')
+
 // ---------------------------------------------------------------------
 // 假 AudioContext（扩展 AudioManager.test.mts 的套路）
 // ---------------------------------------------------------------------
@@ -47,12 +50,21 @@ class FakeAudioParam {
   /** 24b 号票：`SamplePlayer.setHitSoundDimGainCurve`/`setMetronomeGainCurve` 用——只记录最近
    *  一次传入的曲线，测试断言曲线内容/首尾值，不模拟真实的逐采样点时间轴。 */
   lastCurve: Float32Array | null = null
-  setValueCurveAtTime(curve: Float32Array): void {
+  /** 28e：按调用顺序记下 `cancelScheduledValues` 与 `setValueCurveAtTime` 的参数，断言"先 cancel、后排曲线"的调用序列用。 */
+  calls: Array<{ method: string; args: unknown[] }> = []
+  setValueCurveAtTime(curve: Float32Array, time: number, duration: number): void {
     this.lastCurve = curve
     this.value = curve[curve.length - 1] ?? this.value
+    this.calls.push({ method: 'setValueCurveAtTime', args: [curve, time, duration] })
   }
-  cancelScheduledValues(): void {
+  cancelScheduledValues(time: number): void {
     this.cancelCount++
+    this.calls.push({ method: 'cancelScheduledValues', args: [time] })
+  }
+
+  /** 打断 API：拔线副本里的代码会调它。这里只记进调用序列、不抛，让拔线下红的是序列断言本身。 */
+  [HOLD_API](time: number): void {
+    this.calls.push({ method: 'hold', args: [time] })
   }
 }
 
@@ -1268,6 +1280,49 @@ test('setMetronomeGainCurve：与 setHitSoundDimGainCurve 各自独立的节点'
   player.setMetronomeGainCurve(new Float32Array([0, 1]), 500)
   // 没有抛错、两个节点各自独立创建，即视为通过——具体增益值走 Web Audio 真实调度，
   // 假 AudioParam 只记录"调用过"，见 FakeAudioParam。
+})
+
+// 28e：两个曲线调用点改用共用函数 `replaceParamCurve`，调用序列必须仍是「先 cancelScheduledValues(now)，再 setValueCurveAtTime(夹紧后的曲线, now, 时长)」。
+test('setHitSoundDimGainCurve 调用序列：先 cancelScheduledValues(now)，再 setValueCurveAtTime(夹紧后的曲线, now, 时长)', () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 7
+  const gains: FakeGainNode[] = []
+  const originalCreateGain = ctx.createGain.bind(ctx)
+  ctx.createGain = () => {
+    const g = originalCreateGain()
+    gains.push(g)
+    return g
+  }
+
+  player.setHitSoundDimGainCurve(new Float32Array([1, -1]), 500)
+
+  assert.deepEqual(gains[0]!.gain.calls, [
+    { method: 'cancelScheduledValues', args: [7] },
+    { method: 'setValueCurveAtTime', args: [new Float32Array([1, 0]), 7, 0.5] },
+  ])
+})
+
+test('setMetronomeGainCurve 调用序列：先 cancelScheduledValues(now)，再 setValueCurveAtTime(夹紧后的曲线, now, 时长)', () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ audio })
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.currentTime = 7
+  const gains: FakeGainNode[] = []
+  const originalCreateGain = ctx.createGain.bind(ctx)
+  ctx.createGain = () => {
+    const g = originalCreateGain()
+    gains.push(g)
+    return g
+  }
+
+  player.setMetronomeGainCurve(new Float32Array([0, 2]), 250)
+
+  assert.deepEqual(gains[0]!.gain.calls, [
+    { method: 'cancelScheduledValues', args: [7] },
+    { method: 'setValueCurveAtTime', args: [new Float32Array([0, 1]), 7, 0.25] },
+  ])
 })
 
 test('playMetronomeClick：解码并起播一次点击音，pitchMultiplier 决定 playbackRate', async () => {

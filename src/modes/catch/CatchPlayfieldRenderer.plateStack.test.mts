@@ -49,6 +49,7 @@ function makeObj(kind: CatchObjectKind, comboColourIndex: number): CatchObjectSt
     judged: true,
     result: HitResult.Great,
     judgedAtMs: 0,
+    catchAtMs: 0,
     comboAtJudgement: 0,
   }
 }

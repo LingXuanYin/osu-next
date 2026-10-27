@@ -30,3 +30,12 @@ export function replayMayFailAt(input: {
   // 帧用完之后才允许（:66-67）；恰好等于最后一帧的时刻也算用完。
   return input.processedAtMs >= input.lastFrameTimeMs
 }
+
+/**
+ * 27-2：挂在 `HealthProcessor` 上的回放否决（`loadBeatmap` 的 `failVeto` 选项）。非 autoplay 回放用它；
+ * autoplay 不挂（普通判据，见 `replayMayFailAt`）。`frames` 是这份回放的帧，最后一帧的时刻在挂钩时读一次。
+ */
+export function replayFailVeto(frames: readonly { readonly timeMs: number }[]): (processedAtMs: number) => boolean {
+  const lastFrameTimeMs = replayLastFrameTimeMs(frames)
+  return (processedAtMs) => replayMayFailAt({ autoplay: false, lastFrameTimeMs, processedAtMs })
+}
