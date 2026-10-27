@@ -12,17 +12,20 @@
   // 样式照 `ScreenBackButton.cs`：宽 240 单位、高 = 页脚高、左内边距 = 屏幕边距、圆角 7 单位、字号 17 单位；
   // `::before` 是官方 `ReceivePositionalInputAt`（`ScreenBackButton.cs:24-33`）的命中区外扩——向左、向下各延伸一个屏幕边距，
   // 这样点屏幕最左下角的那一个像素也算点中它。
+  import Icon from './Icon.svelte'
+
   interface Props {
     /** `data-testid`：端到端按它认两个屏幕上的这一个按钮（选歌页 `footer-back`，过渡屏 `loader-back`）。 */
     testid: string
     onclick: () => void
+    /** 文字，缺省「返回」。左侧的箭头是 chevron-left 图标（46f：原先的「‹」字符由系统字体画，改为矢量图标）。 */
     label?: string
   }
 
-  let { testid, onclick, label = '‹ 返回' }: Props = $props()
+  let { testid, onclick, label = '返回' }: Props = $props()
 </script>
 
-<button type="button" class="screen-back-button" data-testid={testid} {onclick}>{label}</button>
+<button type="button" class="screen-back-button" data-testid={testid} {onclick}><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label}</button>
 
 <style>
   .screen-back-button {
@@ -40,6 +43,12 @@
     cursor: pointer;
     /* 过渡屏的根元素 `pointer-events: none`（整层穿透，只有卡片、logo、返回钮自己要指针）；选歌页里这一行等于缺省值。 */
     pointer-events: auto;
+  }
+
+  /* 46f（视觉循环第二轮）：箭头与「返回」之间的间距从 0.4em 收到 0.3em：0.4 时间距与箭头同宽，读成两样东西。 */
+  .screen-back-button-icon {
+    display: inline-block;
+    margin-right: 0.3em;
   }
 
   .screen-back-button::before {

@@ -87,7 +87,7 @@ for (const viewport of [
       // 左下角（不是右上）。
       expect(loader.x, '返回钮在左半边').toBeLessThan(viewport.width / 2)
       expect(loader.y, '返回钮在下半边').toBeGreaterThan(viewport.height / 2)
-      expect(await loaderBackLabel(page)).toBe('‹ 返回')
+      expect(await loaderBackLabel(page)).toBe('返回')
 
       // 页脚条：贴底、全宽、高 = 50 单位（`FOOTER_HEIGHT_UNITS`，与选歌页 `--ss-footer-h` 同一函数算出）。
       const metrics = songSelectMetrics(viewport.width, viewport.height)

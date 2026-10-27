@@ -107,7 +107,7 @@ function oraclePlayableDifficulty(mods: readonly string[], ruleset: Ruleset = 'o
 
 /** 官方 `FormatUtils.FormatStarRating`：先 `FloorToDecimalDigits(2)`（向下取整），再固定两位小数。 */
 function officialStarText(stars: number): string {
-  return `${(Math.floor(stars * 100) / 100).toFixed(2)}★`
+  return `${(Math.floor(stars * 100) / 100).toFixed(2)}`
 }
 
 /** 官方 `BeatmapTitleWedge.StatisticDifficulty.cs:158` 的 `"0.##"`：至多两位、去掉尾随零。 */
