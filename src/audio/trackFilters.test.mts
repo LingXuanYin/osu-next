@@ -27,6 +27,8 @@ import {
 
 type Ctx = Parameters<FilterChain['attach']>[0]
 type Node = Parameters<FilterChain['attach']>[1]
+/** 打断曲线的那个 API 的名字，由拼接得到：守卫不许它字面出现在 src/ 里。拔线副本里的代码会调它。 */
+const HOLD_API = ['cancel', 'AndHoldAtTime'].join('')
 
 /** 记录所有边（按 `from>to` 的字符串）。 */
 class FakeGraph {
@@ -55,14 +57,24 @@ interface CurveCall {
 class FakeParam {
   value = 0
   curves: CurveCall[] = []
-  cancelHolds: number[] = []
+  /** `cancelScheduledValues` 的调用时刻。 */
+  cancels: number[] = []
+  /** 按调用顺序记下的排程操作（`cancel@t` / `curve@起点+时长`），断言调用序列用。 */
+  ops: string[] = []
 
   setValueCurveAtTime(values: Float32Array, startTime: number, duration: number): void {
     this.curves.push({ values: Array.from(values), startTime, duration })
+    this.ops.push(`curve@${startTime}+${duration}`)
   }
 
-  cancelAndHoldAtTime(cancelTime: number): void {
-    this.cancelHolds.push(cancelTime)
+  cancelScheduledValues(time: number): void {
+    this.cancels.push(time)
+    this.ops.push(`cancel@${time}`)
+  }
+
+  /** 打断 API：拔线副本里的代码会调它。这里只记进调用序列、不抛，让拔线下红的是序列断言本身。 */
+  [HOLD_API](time: number): void {
+    this.ops.push(`hold@${time}`)
   }
 }
 
@@ -313,7 +325,8 @@ test('U6 scheduleExit 从中途值起步：低通从进场 300 ms 处的值起�
   s.chain.scheduleExit(2.3)
 
   const low = lowFilter(s.ctx)
-  assert.deepEqual(low.frequency.cancelHolds, [2.3], '退场前先在 2.3 s 截断进场曲线')
+  assert.deepEqual(low.frequency.cancels, [2.3], '退场前先在 2.3 s 删掉跨过它的进场曲线')
+  assert.deepEqual(low.frequency.ops, ['curve@2+0.65', 'cancel@2.3', 'curve@2.3+0.3'], '调用序列：进场曲线 → cancelScheduledValues(2.3) → 退场曲线')
   assert.equal(low.frequency.curves.length, 2)
   const lowExit = low.frequency.curves[1]
   assert.equal(lowExit.startTime, 2.3)
@@ -323,7 +336,8 @@ test('U6 scheduleExit 从中途值起步：低通从进场 300 ms 处的值起�
   near(lowExit.values[63], MAX_LOWPASS_CUTOFF, 1e-3, '低通退场到 22049')
 
   const high = highFilter(s.ctx)
-  assert.deepEqual(high.frequency.cancelHolds, [2.3])
+  assert.deepEqual(high.frequency.cancels, [2.3])
+  assert.deepEqual(high.frequency.ops, ['curve@2+1.25', 'cancel@2.3', 'curve@2.3+0.3'], '调用序列同低通')
   const highExit = high.frequency.curves[1]
   near(highExit.values[0], highPassCutoffAt(300), 1e-2, '高通退场从 300 ms 处的值起')
   near(highExit.values[0], 228, 1e-2)

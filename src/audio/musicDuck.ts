@@ -26,6 +26,7 @@
 
 import { applyEasing } from '../storyboard/easing.ts'
 import { MAX_LOWPASS_CUTOFF, WEB_AUDIO_FILTER_Q_DB, sampleCurve } from './trackFilters.ts'
+import { replaceParamCurve } from './paramCurve.ts'
 
 /** framework `Easing` 的序号（`osu.Framework/Graphics/Easing.cs`：None 0、Out 1、In 2），与 `src/storyboard/easing.ts`
  *  的数组下标一致。本文件的默认值只用 Out 与 In；官方的 OutQuint（13）等由调用方经 `Partial<DuckParameters>` 传入。 */
@@ -185,20 +186,18 @@ function valueAt(transition: Transition | null, idle: number, sec: number): numb
 }
 
 function scheduleTransition(param: AudioParam, transition: Transition): void {
-  // 与 `trackFilters.ts` 的 `scheduleExit` 同一做法：从这一刻起截断已经排好的曲线、保持当前值，再接新的过渡。
-  param.cancelAndHoldAtTime(transition.startSec)
-  // `setValueCurveAtTime` 要求时长为正，0 时长走瞬时赋值。
-  if (transition.durationSec <= 0) {
-    param.setValueAtTime(transition.to, transition.startSec)
-    return
-  }
+  // 与 `trackFilters.ts` 的 `scheduleExit` 同一做法（见 `paramCurve.ts`）：从这一刻起用新过渡替换参数上已经排好的一切。
   // 曲线采样用 `trackFilters.ts` 导出的 `sampleCurve`（首点是 `from`，末点是 `to`，中间按缓动取样）。
+  // 时长为 0 时 `replaceParamCurve` 只取末点做瞬时赋值，所以这里只给一个元素，末点是 `to`。
   const durationMs = transition.durationSec * 1000
-  const curve = sampleCurve(
-    (elapsedMs) => transition.from + (transition.to - transition.from) * applyEasing(transition.easing, elapsedMs / durationMs),
-    durationMs,
-  )
-  param.setValueCurveAtTime(curve, transition.startSec, transition.durationSec)
+  const curve =
+    transition.durationSec > 0
+      ? sampleCurve(
+          (elapsedMs) => transition.from + (transition.to - transition.from) * applyEasing(transition.easing, elapsedMs / durationMs),
+          durationMs,
+        )
+      : Float32Array.of(transition.to)
+  replaceParamCurve(param, transition.startSec, transition.durationSec, curve)
 }
 
 export interface MusicDuck {

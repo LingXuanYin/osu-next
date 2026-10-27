@@ -38,6 +38,7 @@
 
 import { applyEasing } from '../storyboard/easing.ts'
 import { EASING_OUT_QUINT } from '../engine/backdrop/dimTransition.ts'
+import { replaceParamCurve } from './paramCurve.ts'
 
 /** `AudioFilter.cs:16`。 */
 export const MAX_LOWPASS_CUTOFF = 22049
@@ -195,7 +196,7 @@ export interface FilterChain {
   scheduleEntry(atSeconds: number): void
   /**
    * 退场（Esc，`PlayerLoader.cs:429-448`）：从 `atSeconds` 那一刻的当前值起，300 ms 回到不生效。
-   * 进场排程里晚于 `atSeconds` 的部分会被截断。
+   * 进场排程里跨过 `atSeconds` 的那一条整条删掉（不截短），`atSeconds` 之前已经走过的部分不受影响。
    */
   scheduleExit(atSeconds: number): void
   /**
@@ -279,9 +280,8 @@ class TrackFilterChain implements FilterChain {
         ? (elapsedMs: number) => lowPassExitCutoffAt(elapsedMs, fromHz)
         : (elapsedMs: number) => highPassExitCutoffAt(elapsedMs, fromHz)
 
-      // 从 atSeconds 起截断已经排好的进场曲线，再接退场曲线。
-      slot.node.frequency.cancelAndHoldAtTime(atSeconds)
-      slot.node.frequency.setValueCurveAtTime(sampleCurve(valueAtMs, FILTER_EXIT_MS), atSeconds, FILTER_EXIT_MS / 1000)
+      // 从 atSeconds 起删掉已经排好的进场曲线（见 paramCurve.ts），再接退场曲线。
+      replaceParamCurve(slot.node.frequency, atSeconds, FILTER_EXIT_MS / 1000, sampleCurve(valueAtMs, FILTER_EXIT_MS))
       slot.exit = { startSec: atSeconds, valueAtMs }
     }
   }

@@ -17,6 +17,7 @@
 // 基准可以喂错。
 
 import { createClockInterpolationState, resetClockInterpolation, stepClockInterpolation, type ClockInterpolationState } from './clockInterpolation.ts'
+import { replaceParamCurve } from '../audio/paramCurve.ts'
 
 export interface AudioClockOptions {
   /**
@@ -356,8 +357,7 @@ export class AudioClock {
     for (let i = 0; i < curve.length; i++) clamped[i] = clamp01(curve[i]!)
     this.volumeValue = clamped[clamped.length - 1]!
     const now = this.context.currentTime
-    this.gainNode.gain.cancelScheduledValues(now)
-    this.gainNode.gain.setValueCurveAtTime(clamped, now, durationMs / 1000)
+    replaceParamCurve(this.gainNode.gain, now, durationMs / 1000, clamped)
   }
 
   async loadTrack(encoded: ArrayBuffer): Promise<void> {

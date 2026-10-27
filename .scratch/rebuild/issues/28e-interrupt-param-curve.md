@@ -129,3 +129,35 @@
 4. **回归**：验收「端到端回归」的清单，加上第一阶段审查补的 `24f-metronome-start-gap`。清单与通过数写进报告。
 5. **跑法**：端口 42295，`--gpu`；前台调用加 `--global-timeout`，取值低于那次 Bash 的超时。每次跑完读 `.tmp/local-gpu-adapter.json`，LUID 不是空的才算在独显上跑过。
 6. 检查链退出码 0。
+
+## 第二阶段审查与关票（2026-10-27，leader）
+
+交付：[报告](../lane-reports-2026-10-01/28e-evidence/seg2-report.md)，实现方 haiku max 的返回文本，leader 原样落盘。证据入库在 [seg2/](../lane-reports-2026-10-01/28e-evidence/seg2/)；`.gitignore` 忽略 `.log`，入库时改名成 `.log.txt`。代码 `dedf5c0`，并进集成分支 `<pruned>`。
+
+**结论：接受，关票。** D278、D279 核销。
+
+**leader 复核**：
+- **读 diff**：
+  - `gpu-adapter.mjs`：空缓存不算命中；只缓存读到独显的结果；每次运行写出用的 LUID 与来源。
+  - `mut-copy.mjs`：拷贝清单加上 `design`。
+  - 浏览器 spec 两处：采样器提前到装配之前开；annotation 写出实际取样的偏移。
+- **回归清单**：照票面规则重新 grep，16b 四个、MU 与增益四个、28b 三个，共 11 个，与报告一致。
+- **集成态检查链**（并进 `<pruned>` 之后）：退出 0，单测 4021/4021。读数在 [seg2/leader/](../lane-reports-2026-10-01/28e-evidence/seg2/leader/)。
+- 并入后的源码与 `lane/28e` 逐字节相同（`git diff lane/28e <pruned>` 在 `.scratch` 之外为空）。浏览器读数沿用实现方在 `lane/28e` 上的运行，leader 没有另跑。
+
+**读数**（实现方，直接；每次运行都在独显 `LUID=0,86649` 上）：
+- **浏览器 spec 3/3**：
+  - Esc 之后 30、100、200 ms 的高通单调下降，与 300 ms 线性退场的预测相差在 4 Hz 以内；
+  - 对照组（截断点在将来的 `cancelAndHoldAtTime`）30 ms 后从 16504.2 回升到 21109.8 Hz。
+- **拔线**：
+  - 端到端 m4 红在「页面错误为空」，overlaps 异常原文在报告里；
+  - m1 照预判测不出（3/3 绿），由守卫单测负责；
+  - 单测层第 1–4 根各红 10、1、4、9 条，全是 AssertionError。
+- **回归**：11 个 spec，81 过、0 红、1 跳过。跳过的是 `16b-loader-flow.spec.ts:300` 的 `test.fixme`，HEAD 里就有。
+  - 门禁里红的 `16b-loader-footer-stars:84` 这次绿。这个竞态很少见，一次绿不算修好的证据；修好的依据是守卫单测加上页面读数。下一次全量门禁照常跑它。
+- **检查链**：退出 0，单测 4021/4021。
+
+**「不做」第一条的裁定：`gameplayFailSequence.ts` 不改用共用函数。**
+- 它对 AudioParam 的调用全是 `cancelScheduledValues` 打头，没有 D278 的问题。
+- 守卫单测扫的是整个 `src/`：以后任何地方再用打断 API，都会红。
+- 只有实况低通那一处与 `replaceParamCurve` 是同一份契约；其余几处是瞬时赋值，或者回放用的分段线性斜坡。只换一处，并不能让这个模块只剩一种写法。
