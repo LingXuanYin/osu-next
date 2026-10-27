@@ -76,10 +76,11 @@ test.describe('28e 进场扫频途中按 Esc：共用函数打断正在走的曲
   for (const delayMs of [120, 240]) {
     test(`进场 ${delayMs} ms 时按 Esc：不抛；高通在 Esc 之后 30/100/200 ms 的读数单调不增、不高于 Esc 那一刻`, async ({ page }) => {
       const errors = await openFixture(page)
+      // 采样器在进入装配之前就开：Esc 之前必须已经有读数（进场 120 ms 时，装配之后几帧内就到 Esc，晚开的采样器会一个都没采到）。
+      await startSweepSampler(page)
       await startFromSelect(page)
       await expect(loaderRoot(page)).toBeVisible({ timeout: 15_000 })
       await expect.poll(async () => (await readSweepFilters(page)).low !== null, { timeout: 5_000 }).toBe(true)
-      await startSweepSampler(page)
 
       // 等到进场后 delayMs（滤镜自己的 ctx 时间），然后在同一帧里发 Esc（与 16b 的 Esc 用例同一做法）。
       const escElapsed = await page.evaluate(
@@ -120,7 +121,13 @@ test.describe('28e 进场扫频途中按 Esc：共用函数打断正在走的曲
       // 从首点走向末值：退场是 300 ms 线性到 0，所以 Esc 后 200 ms 的读数应明显低于 Esc 那一刻。
       const at200 = nearest(after, escElapsed + 200)
       expect(at200!.hz, 'Esc 后 200 ms 高通已经在往 0 走').toBeLessThan(escHz! - HZ_TOLERANCE)
-      const readings = [30, 100, 200].map((ms) => `${ms} ms ${nearest(after, escElapsed + ms)?.hz.toFixed(1)} Hz`).join('，')
+      // 读数取离目标时刻最近的一帧（容差 TIME_TOLERANCE_MS 之内）。annotation 里写出实际取到的偏移，读数才能对上时间。
+      const readings = [30, 100, 200]
+        .map((ms) => {
+          const p = nearest(after, escElapsed + ms)
+          return `${ms} ms 实取 ${p ? (p.elapsedMs - escElapsed).toFixed(0) : '无'} ms 后 ${p?.hz.toFixed(1) ?? '无'} Hz`
+        })
+        .join('，')
       test.info().annotations.push({ type: 'esc-interrupt', description: `Esc @${escElapsed.toFixed(0)} ms，Esc 那一刻高通 ${escHz!.toFixed(1)} Hz；${readings}` })
       expect(errors, '页面错误为空（不抛 NotSupportedError）').toEqual([])
     })
