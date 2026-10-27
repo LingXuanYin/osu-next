@@ -41,3 +41,9 @@
 
 - mania 的按下分配（20f）。
 - note lock 本身的规则：已与官方一致，只在规则表里写明它在哪一步。
+
+## 派发（2026-10-28，leader）
+
+- 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/17d`（分支 `lane/17d`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/17d-evidence/brief.md)。
+- 档位 haiku max：先用最便宜的档，审查不过再升档。
+- 与 20f 修复轮、21b-1 b1 段同时进行：三者的文件没有重叠，20f 改 `ManiaRuleset.ts`，21b-1 改 `GameplayMenu.svelte`、`Gameplay.svelte`。
