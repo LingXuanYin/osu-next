@@ -375,7 +375,27 @@ export class ManiaRuleset implements ModeRuleset {
       this.adaptiveSpeedState = stepFrame(this.adaptiveSpeedState, elapsedMs)
     }
     this.lastAdvanceTimeMs = trackTimeMs
+    this.passivePass(trackTimeMs)
+  }
 
+  /**
+   * 27-2 第二阶段 c（根因 B，裁定 3）：输入在 `timeMs` 生效之前，先判完规范时刻早于它的被动结果。与 advance(timeMs) 的被动部分
+   * 同一套判据、同一个批，只是不推进帧级状态（投递键、自适应速度、`lastAdvanceTimeMs`）。回放路径里输入紧跟在它所在帧的
+   * advance 之后、时刻不晚于那次 advance，所以这里对回放是 no-op。
+   */
+  private sweepPassiveBefore(timeMs: number): void {
+    if (this.lastAdvanceTimeMs !== null && timeMs <= this.lastAdvanceTimeMs) return
+    const batch = new PassiveJudgementBatch()
+    this.passiveBatch = batch
+    try {
+      this.passivePass(timeMs)
+    } finally {
+      this.passiveBatch = null
+    }
+    batch.flush(null, timeMs, timeMs)
+  }
+
+  private passivePass(trackTimeMs: number): void {
     for (const o of this.objects) {
       if (o.kind === 'tap') {
         if (o.judged) continue
@@ -389,7 +409,10 @@ export class ManiaRuleset implements ModeRuleset {
         if (!canBeHitMania(trackTimeMs - o.headTime, this.windows)) {
           this.judgeHead(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.headTime, this.windows.meh)
         }
-        continue
+        // 27-2 第二阶段 c（裁定 2）：头还没判（窗口未关）才结束这个物件；头在这次调用里判掉了，接着查尾。
+        // 官方头、尾各自每帧查一次（`osu.Game/Rulesets/UI/FrameStabilityContainer.cs:256-277`，帧稳定时每一步至多 1000/60 ms），
+        // 一次前跳要和逐帧的判定序列相同，尾的漏判与断体不能留到下一次 advance。
+        if (!o.headJudged) continue
       }
       if (!o.tailJudged) {
         const scaledOffset = (trackTimeMs - o.tailTime) / RELEASE_WINDOW_LENIENCE
@@ -403,6 +426,7 @@ export class ManiaRuleset implements ModeRuleset {
   applyInput(input: ManiaInputEvent): void {
     const { column, action, timeMs } = input
     if (column < 0 || column >= this.split.effectiveTotalColumns) return
+    this.sweepPassiveBefore(timeMs)
     // 26c 号票：每一次输入先经 `deliveryKeyMs()` 算出投递键——`holdInputLog` 记的就是这个值，
     // 不是原始 `timeMs`，见该字段注释。
     const deliveredAtMs = this.deliveryKeyMs(timeMs)

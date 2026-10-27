@@ -54,8 +54,11 @@ export type ReplayFailAction =
   | { readonly kind: 'engage'; readonly baseVolume: number }
   /** 回退越过 T_fail（或 T_fail 消失）：撤掉扫频斜坡与曲线，频率、音量、高通、低通回到失败前的值。 */
   | { readonly kind: 'reset'; readonly baseVolume: number }
-  /** 在 `fromRate`（= 基准 × m(g)）上排游戏时钟的扫频斜坡，时长 1000 ms（`AudioClock.rampFrequencyByGameTime`）。 */
-  | { readonly kind: 'rampFrequency'; readonly fromRate: number }
+  /**
+   * 在 `fromRate`（= 基准 × m(g)，按 `nowMs` 估计的起点）上排游戏时钟的扫频斜坡，时长 1000 ms（`AudioClock.rampFrequencyByGameTime`）。
+   * `failTimeMs` 是零点。调用方在真正排斜坡的那一刻（音频时钟的当前时刻）按那一刻的音频源谱面时间重算起点，`fromRate` 只是估计。
+   */
+  | { readonly kind: 'rampFrequency'; readonly fromRate: number; readonly failTimeMs: number }
   /** 播放中：按当前游戏时间重排墙钟低通曲线（`failTimeMs` 为零点）。 */
   | { readonly kind: 'lowpassFollow'; readonly failTimeMs: number }
   /** 暂停中：低通定格在当前游戏时间的值（`AudioContext` 仍在走，不定格的话曲线会在无声时继续演）。 */
@@ -123,7 +126,7 @@ export function stepReplayFailSequence(prev: ReplayFailTrack, input: ReplayFailS
   if (input.playing) {
     if (rampGeneration !== input.clockGeneration) {
       const multiplier = failIndicatorStateAt({ nowMs: input.nowMs, failTimeMs, lowpassStartHz: 0 }).trackFrequencyMultiplier
-      if (multiplier > 0) actions.push({ kind: 'rampFrequency', fromRate: input.baseRate * multiplier })
+      if (multiplier > 0) actions.push({ kind: 'rampFrequency', fromRate: input.baseRate * multiplier, failTimeMs })
       rampGeneration = input.clockGeneration
     }
     actions.push({ kind: 'lowpassFollow', failTimeMs })

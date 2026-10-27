@@ -220,8 +220,9 @@ export interface ReplayLowpassPoint {
 }
 
 /**
- * 回放低通的墙钟曲线（27 票面「27-2 开工前的裁定」第 1 条）：在游戏时间上取样，用 `contextTimeOfGameMs`（即
- * `AudioClock.contextTimeAtTrackTime`，与节拍器共用同一套谱面时刻 → AudioContext 时刻的换算）换成墙钟时刻。
+ * 回放低通的墙钟曲线（27 票面「27-2 开工前的裁定」第 1 条）：在游戏时间上取样，用调用方给的 `contextTimeOfGameMs`
+ * 换成墙钟时刻。调用方必须传与扫频同一个游戏时间基的映射（Gameplay 里是 `contextTimeAtTrackTime(g + outputLatencyMs)`：
+ * `AudioClock.contextTimeAtTrackTime` 只加用户偏移，扫频的游戏时间则减去了 totalOffset，见 Gameplay 的 `lowpassFollow`）。
  *
  * 截止频率与游戏时间的关系与 `failIndicatorStateAt().lowpassHz` 逐点相同：q = (g − T_fail)/D，
  * hz = S + (300 − S)·OutCubic(q)；所以墙钟上 hz(t) = OutCubic(p(t)) 中的 p(t) = q(g(t))，p 就是
@@ -284,4 +285,31 @@ export function engageReplayFailAudio(
   clock.setVolume(baseVolume * FAIL_VOLUME_MULTIPLIER)
   highpass.cancelScheduledValues(nowSec)
   highpass.setValueAtTime(FAIL_FILTER_CUTOFF_HZ, nowSec)
+}
+
+/**
+ * 音频时刻 → 游戏时间的逆映射（二分）：求 g 使 `ctxOfGameMs(g)` 等于 `ctxSec`。`ctxOfGameMs` 单调递增（`AudioClock.contextTimeAtTrackTime`
+ * 在播放中如此），区间两端没有夹住 `ctxSec` 时返回 `null`。用来把「此刻的音频时刻」换回与扫频同一个音频时钟映射下的游戏时间，
+ * 不取视图的插值读数（那个读数与音频映射之间有偏差，见 Gameplay 的 `lowpassFollow`）。
+ */
+export function gameMsAtContextTime(
+  ctxSec: number,
+  ctxOfGameMs: (gameMs: number) => number | null,
+  loMs: number,
+  hiMs: number,
+  iterations = 48,
+): number | null {
+  const loCtx = ctxOfGameMs(loMs)
+  const hiCtx = ctxOfGameMs(hiMs)
+  if (loCtx === null || hiCtx === null || !(loCtx <= ctxSec && ctxSec <= hiCtx)) return null
+  let lo = loMs
+  let hi = hiMs
+  for (let i = 0; i < iterations; i++) {
+    const mid = (lo + hi) / 2
+    const c = ctxOfGameMs(mid)
+    if (c === null) return null
+    if (c < ctxSec) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) / 2
 }

@@ -46,7 +46,7 @@ test('恰好越过 T_fail（播放中）：挂上、起播音效、按 m=1 排�
   assert.deepEqual(step.actions, [
     { kind: 'engage', baseVolume: VOLUME },
     { kind: 'playSound' },
-    { kind: 'rampFrequency', fromRate: BASE_RATE },
+    { kind: 'rampFrequency', fromRate: BASE_RATE, failTimeMs: T },
     { kind: 'lowpassFollow', failTimeMs: T },
   ])
   assert.equal(step.next.engagedFailTimeMs, T)
@@ -66,6 +66,7 @@ test('扫频斜坡的起点乘数 = 基准 × m(g)，m(g) = 1 − (g − T)/1000
   const ramp = step.actions.find((a) => a.kind === 'rampFrequency')
   assert.ok(ramp && ramp.kind === 'rampFrequency')
   assert.ok(Math.abs(ramp.fromRate - BASE_RATE * 0.5) < 1e-12, `应为 ${BASE_RATE * 0.5}，实际 ${ramp.fromRate}`)
+  assert.equal(ramp.failTimeMs, T, "rampFrequency 带上零点 T_fail（调用方在排斜坡的那一刻重算起点）")
 })
 
 test('m = 0（越过 T + 1000）：不再排扫频斜坡，低通照常跟随', () => {

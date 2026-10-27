@@ -125,13 +125,21 @@ test('note lock：更早的圆圈仍未判定且未到其开始时间时，点�
   assert.equal(ruleset.getScoreState().judgedCount, 0)
 })
 
+/** note lock 夹具：first 1000 ms、second 1100 ms，间隔 100 ms 短于 first 的 meh 窗（149.5 ms），点中 second 时 first 仍未判定。 */
+const TWO_CIRCLE_NOTE_LOCK_BM = [
+  'osu file format v14', '', '[General]', 'Mode: 0', 'StackLeniency: 0.7', '', '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5',
+  'SliderMultiplier:1.4', 'SliderTickRate:1', '', '[TimingPoints]', '0,500,4,1,1,100,1,0', '', '[HitObjects]',
+  '100,100,1000,1,0,0:0:0:0:', '300,100,1100,1,0,0:0:0:0:', '',
+].join(String.fromCharCode(10))
+
 test('note lock：命中更晚的圆圈会回溯强制 miss 所有更早、仍未判定的圆圈', () => {
-  const beatmap = threeCircleBeatmap()
+  // 若两圆间隔超过 first 的 meh 窗（如 threeCircleBeatmap 的 500 ms），first 在按下之前就已被动判 Miss（规范时刻早于按下），
+  // 回溯强制 miss 不会发生；那条路径由 replayFailGate 的 "输入先于 advance" 用例覆盖。
   const ruleset = new OsuRuleset()
-  ruleset.loadBeatmap(beatmap)
+  ruleset.loadBeatmap(parseBeatmap(TWO_CIRCLE_NOTE_LOCK_BM, { onWarning: () => {} }))
   const [first, second] = ruleset.circleStates
 
-  // 时间已经过了 first 的开始时间，此时点击 second——按官方 HandleHit，first 被强制 miss。
+  // 点击 second 时 first 仍未判定——按官方 HandleHit，first 被强制 miss。
   ruleset.applyInput({ x: second!.x, y: second!.y, timeMs: second!.time })
 
   assert.equal(second!.judged, true)

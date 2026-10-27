@@ -406,7 +406,27 @@ export class TaikoRuleset implements ModeRuleset {
       this.adaptiveSpeedState = stepFrame(this.adaptiveSpeedState, elapsedMs)
     }
     this.lastAdvanceTimeMs = trackTimeMs
+    this.passivePass(trackTimeMs)
+  }
 
+  /**
+   * 27-2 第二阶段 c（根因 B，裁定 3）：输入在 `timeMs` 生效之前，先判完规范时刻早于它的被动结果。与 advance(timeMs) 的被动部分
+   * 同一套判据、同一个批，只是不推进帧级状态（投递键、自适应速度、`lastAdvanceTimeMs`）。回放路径里输入紧跟在它所在帧的
+   * advance 之后、时刻不晚于那次 advance，所以这里对回放是 no-op。
+   */
+  private sweepPassiveBefore(timeMs: number): void {
+    if (this.lastAdvanceTimeMs !== null && timeMs <= this.lastAdvanceTimeMs) return
+    const batch = new PassiveJudgementBatch()
+    this.passiveBatch = batch
+    try {
+      this.passivePass(timeMs)
+    } finally {
+      this.passiveBatch = null
+    }
+    batch.flush(null, timeMs, timeMs)
+  }
+
+  private passivePass(trackTimeMs: number): void {
     for (const obj of this.objects) {
       if (obj.kind === 'hit') {
         if (!obj.judged) {
@@ -452,6 +472,7 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   applyInput(input: TaikoInputEvent): void {
+    this.sweepPassiveBefore(input.timeMs)
     if (input.type === 'release') {
       for (const obj of this.objects) {
         if (obj.kind === 'hit' && obj.heldAction === input.action) obj.heldAction = null

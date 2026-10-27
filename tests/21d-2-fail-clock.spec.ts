@@ -116,13 +116,14 @@ test('直播失败：进入 failing 之后游戏时钟随频率斜坡减速—�
 
   expect(Math.abs(at1250 - EXPECT_AT_1250_MS), `墙钟 1.25 s 前进 ${at1250.toFixed(1)} ms，应约 ${EXPECT_AT_1250_MS} ms`).toBeLessThan(TOLERANCE_MS)
   expect(Math.abs(total - EXPECT_TOTAL_MS), `墙钟 2.45 s 前进 ${total.toFixed(1)} ms，应约 ${EXPECT_TOTAL_MS} ms（2.5 s 停住）`).toBeLessThan(TOLERANCE_MS)
-  // 验收 3：失败演出期间血量与计分不变（官方 HasFailed 闩锁之后 HP 不再变）。失败开始的第一帧与 2.4 s 处的最后一帧比较。
+  // 验收 3（2026-10-27 订正）：闩锁之后的判定不再改 HP 与计分，掉血照常按谱面时间进行。这条夹具全是 miss、失败时 HP 已为 0，
+  // 所以 HP 的读数只说明「不升」；HP > 0 的闩锁检查见下面 AC 用例。失败开始的第一帧与 2.4 s 处的最后一帧比较。
   const failing = samples.filter((s) => s.state === 'failing' && s.w <= w0 + 2400)
   const hp0 = failing[0]?.health ?? Number.NaN
   const hp1 = failing.at(-1)?.health ?? Number.NaN
   const score0 = failing[0]?.score ?? Number.NaN
   const score1 = failing.at(-1)?.score ?? Number.NaN
-  expect(hp1, `失败演出期间血量 ${hp0} → ${hp1}`).toBeCloseTo(hp0, 9)
+  expect(hp1, `失败演出期间血量 ${hp0} → ${hp1}（不升）`).toBeLessThanOrEqual(hp0 + 1e-12)
   expect(score1, `失败演出期间计分 ${score0} → ${score1}`).toBe(score0)
   const gaps = samples.slice(1).map((x, i) => x.w - samples[i]!.w).sort((a, b) => a - b)
   const frameMs = gaps[Math.floor(gaps.length / 2)] ?? Number.NaN
@@ -151,6 +152,10 @@ test('WD 变体：失败斜坡乘在 WD 的基准速率上——墙钟 1.25 s �
   const at1250 = trackAt(samples, w0 + 1250) - g0
   expect(base, `WD 应已使基准速率低于 1（实测 ${base.toFixed(3)}）`).toBeLessThan(0.99)
   expect(Math.abs(at1250 - base * EXPECT_AT_1250_MS), `墙钟 1.25 s 前进 ${at1250.toFixed(1)} ms，应约 ${(base * EXPECT_AT_1250_MS).toFixed(1)} ms`).toBeLessThan(TOLERANCE_MS)
+  test.info().annotations.push({
+    type: 'reading',
+    description: `WD 变体：基准速率 ${base.toFixed(4)}（失败前 1 s 的游戏速率）；墙钟 1.25 s 前进 ${at1250.toFixed(1)} ms，预期 base × ${EXPECT_AT_1250_MS} = ${(base * EXPECT_AT_1250_MS).toFixed(1)} ms；容差 ${TOLERANCE_MS} ms`,
+  })
   expect(errors).toEqual([])
 })
 
@@ -200,3 +205,4 @@ test('Web Audio（21d-1b 第 5 节）：进行中的 setTargetAtTime 被 cancelS
     description: `a（cancel 进行中的 setTarget 后接 setValueAtTime 0.5 @0.7 + setTarget τ=0.5）：t=0.6/0.75/1.0/1.2 → ${got.a.map((v) => v.toFixed(4)).join(' / ')}；b（同时刻 setValueAtTime 0.25 再 setTarget τ=0.3）：t=0.6005/0.9/1.2 → ${got.b.map((v) => v.toFixed(4)).join(' / ')}`,
   })
 })
+

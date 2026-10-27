@@ -387,6 +387,9 @@ export class OsuRuleset implements ModeRuleset {
    *  Speed 帧阻尼与被动掉血的"上一帧时刻"语义使用；这个字段在 `advance()` **与** `applyInput()`
    *  两处都会被推高，专门吸收"同一帧间隙内多次输入、修正时间戳可能倒序"这类现场时序噪声。 */
   private lastDeliveryKeyMs: number | null = null
+  /** 27-2 第二阶段 c（根因 B，裁定 3）：掉血已经积分到的谱面时刻。`advance()` 与输入前的被动扫除（`sweepPassiveBefore`）共用，
+   *  保证同一段掉血不会被积分两次；`null` 表示还没有任何推进（掉血从 `drainStartTimeMs` 起算）。 */
+  private drainCursorMs: number | null = null
   /** 对应官方 `ModAdaptiveSpeed.precedingEndTimes`：只登记 `hasHitWindows` 的物件（圆圈/滑条头，
    *  见 `judgeCircle` 调用点），键就是 `OsuCircleState` 引用本身——`loadBeatmap` 时随 `circles`
    *  一起建好，不随 Adaptive Speed 是否启用而变化（启用与否只影响要不要读它）。 */
@@ -652,6 +655,7 @@ export class OsuRuleset implements ModeRuleset {
     this.adaptiveRatesForRewinding = new Map()
     this.adaptiveSpeedState = null
     this.lastAdvanceTimeMs = null
+    this.drainCursorMs = null
     this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
   }
@@ -667,6 +671,7 @@ export class OsuRuleset implements ModeRuleset {
   enableAdaptiveSpeed(initialRate: number): void {
     this.adaptiveSpeedState = createAdaptiveSpeedState(initialRate)
     this.lastAdvanceTimeMs = null
+    this.drainCursorMs = null
   }
 
   /** 对应官方 `ModAdaptiveSpeed.ApplyToDrawableHitObject` 的 `OnNewResult` 分支——只有登记在
@@ -736,7 +741,7 @@ export class OsuRuleset implements ModeRuleset {
     // （DrainingHealthProcessor.cs:93）。原来按 previousTrackTimeMs（即本帧）起算，前跳的首帧 [drainStartTime, 本帧] 整段掉血丢失。
     // Adaptive Speed 的帧间阻尼仍用 previousTrackTimeMs（上面已算），不受影响。
     const healthBeforeFrame = this.healthProcessor.health
-    const drainFromMs = this.lastAdvanceTimeMs === null ? this.healthProcessor.drainStartTimeMs : previousTrackTimeMs
+    const drainFromMs = this.drainCursorMs ?? this.healthProcessor.drainStartTimeMs
     this.lastAdvanceTimeMs = trackTimeMs
 
     // 根因 B（27-2 第一阶段 c）：被动判定在帧内收集，帧末按规范时刻统一应用，应用前先把掉血推进到它的规范时刻
@@ -744,22 +749,72 @@ export class OsuRuleset implements ModeRuleset {
     const batch = new PassiveJudgementBatch()
     this.passiveBatch = batch
     try {
-      for (const c of this.circles) {
-        if (c.judged) continue
-        const timeOffsetMs = trackTimeMs - c.time
-        if (!canBeHit(timeOffsetMs, c.windows)) {
-          // 被动阈值 = meh 窗：DrawableHitCircle.cs:131-137 的 !CanBeHit(timeOffset) 判 Miss；CanBeHit 即 timeOffset <= WindowFor(Meh)（HitWindows.cs:109；OsuHitWindows.cs:25 允许 Meh）。
-          this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, null, c.windows.meh)
-        }
-      }
-
-      for (const slider of this.sliders) this.advanceSlider(slider, trackTimeMs)
-      for (const spinner of this.spinners) this.advanceSpinner(spinner, trackTimeMs)
+      this.passivePass(trackTimeMs, false)
     } finally {
       this.passiveBatch = null
     }
-    batch.flush((from, to) => this.healthProcessor.updateDrain(from, to, false), drainFromMs, trackTimeMs)
-    this.healthProcessor.recordDrainFrame(trackTimeMs, healthBeforeFrame)
+    // 掉血游标已经超过本帧（输入先行推进过掉血，见 sweepPassiveBefore）：这段掉血与日志都已覆盖，不再积分、不再记日志（日志须单调）。
+    const lagging = trackTimeMs < drainFromMs
+    batch.flush(lagging ? null : (from, to) => this.healthProcessor.updateDrain(from, to, false), drainFromMs, trackTimeMs)
+    if (!lagging) {
+      this.healthProcessor.recordDrainFrame(trackTimeMs, healthBeforeFrame)
+      this.drainCursorMs = trackTimeMs
+    }
+  }
+
+  /**
+   * 27-2 第二阶段 c（根因 B，裁定 3）：输入在 `timeMs` 生效之前，先判完规范时刻早于它的被动结果。与 advance(timeMs) 的被动部分
+   * 同一套判据、同一个批与掉血积分；`lastAdvanceTimeMs`、自适应速度不动。只有确有判定到期时才推进掉血游标并记一条日志，
+   * 所以没有到期判定的输入（含全部回放输入，它们紧跟在所在帧的 advance 之后）不改任何状态。
+   */
+  private sweepPassiveBefore(timeMs: number): void {
+    const from = this.drainCursorMs ?? this.healthProcessor.drainStartTimeMs
+    if (timeMs <= from) return
+    const judgedBefore = this.judgedCount
+    const healthBefore = this.healthProcessor.health
+    const batch = new PassiveJudgementBatch()
+    this.passiveBatch = batch
+    try {
+      this.passivePass(timeMs, true)
+    } finally {
+      this.passiveBatch = null
+    }
+    if (this.judgedCount === judgedBefore) return
+    batch.flush((f, t) => this.healthProcessor.updateDrain(f, t, false), from, timeMs)
+    this.healthProcessor.recordDrainFrame(timeMs, healthBefore)
+    this.drainCursorMs = timeMs
+  }
+
+  /**
+   * 被动判定的一次扫描（`advance` 与 `sweepPassiveBefore` 共用）。扫除模式下，滑条与转盘只在该时刻确有到期判定时才调用：
+   * 调用本身会推进音效循环与转盘的光标消费，没有判定时不应产生这些副作用。
+   */
+  private passivePass(trackTimeMs: number, sweep: boolean): void {
+    for (const c of this.circles) {
+      if (c.judged) continue
+      const timeOffsetMs = trackTimeMs - c.time
+      if (!canBeHit(timeOffsetMs, c.windows)) {
+        // 被动阈值 = meh 窗：DrawableHitCircle.cs:131-137 的 !CanBeHit(timeOffset) 判 Miss；CanBeHit 即 timeOffset <= WindowFor(Meh)（HitWindows.cs:109；OsuHitWindows.cs:25 允许 Meh）。
+        this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, null, c.windows.meh)
+      }
+    }
+    for (const slider of this.sliders) {
+      if (!sweep || this.sliderPassiveDueAt(slider, trackTimeMs)) this.advanceSlider(slider, trackTimeMs, sweep)
+    }
+    for (const spinner of this.spinners) {
+      if (!sweep || this.spinnerPassiveDueAt(spinner, trackTimeMs)) this.advanceSpinner(spinner, trackTimeMs)
+    }
+  }
+
+  /** 滑条在 `trackTimeMs` 严格晚于某个到期时刻时才算"有到期的被动判定"（扫除模式：同一时刻的输入先于被动判定，与 `advanceSlider(…, exclusive)` 一致）。 */
+  private sliderPassiveDueAt(slider: OsuSliderState, trackTimeMs: number): boolean {
+    if (trackTimeMs < slider.startTime) return false
+    return slider.nested.some((n) => !n.judged && trackTimeMs - n.time > (n.kind === 'tail' ? TAIL_LENIENCY_MS : 0))
+  }
+
+  /** 转盘在 `trackTimeMs` 严格晚于 `endTime` 才算有到期的被动判定（`advanceSpinner` 在 `endTime` 当刻起判定；扫除模式下同刻输入先行）。 */
+  private spinnerPassiveDueAt(spinner: OsuSpinnerState, trackTimeMs: number): boolean {
+    return !spinner.judged && trackTimeMs > spinner.endTime
   }
 
   /**
@@ -874,6 +929,7 @@ export class OsuRuleset implements ModeRuleset {
     // 开始（不是 `null`）：循环内第一次 `advance()` 因此把 `[drainReferenceTimeMs, 第一步]` 当
     // 正常的一帧处理，而不是"新的第一帧"（`lastAdvanceTimeMs===null` 会把这一步的帧间隔算成 0）。
     this.lastAdvanceTimeMs = drainReferenceTimeMs
+    this.drainCursorMs = drainReferenceTimeMs
     // 26c 号票：投递键同样要在这里归零——不然回退/前跳落点的键会继续背着"跳变之前"的运行时
     // 最大值，让紧接着分步 `advance()` 触发的被动判定（以及此后现场输入）的键被错误地
     // 钳到一个与新落点无关的旧值上。
@@ -941,6 +997,7 @@ export class OsuRuleset implements ModeRuleset {
   }
 
   applyInput(input: OsuInputEvent): void {
+    this.sweepPassiveBefore(input.timeMs)
     const kind = input.kind ?? 'down'
     // 26c 号票：每一次输入先经 `deliveryKeyMs()` 算出投递键——move/up 这两种从不触发判定的
     // 输入不会走 `judgeCircle` 等方法内部的 `deliveryKeyMs()` 调用，必须在这里显式算一次，
@@ -1069,6 +1126,7 @@ export class OsuRuleset implements ModeRuleset {
     this.adaptivePrecedingEndTimes = new Map()
     this.adaptiveRatesForRewinding = new Map()
     this.lastAdvanceTimeMs = null
+    this.drainCursorMs = null
     this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
     this.judgementStack.clear()
@@ -1273,7 +1331,7 @@ export class OsuRuleset implements ModeRuleset {
     return dx * dx + dy * dy <= slider.followRadius * slider.followRadius
   }
 
-  private advanceSlider(slider: OsuSliderState, trackTimeMs: number): void {
+  private advanceSlider(slider: OsuSliderState, trackTimeMs: number, exclusive = false): void {
     slider.tracking = this.isTrackingAt(slider, trackTimeMs)
     // 28b-fix 号：`DrawableSlider.Update()` 每帧重新断言"现在该不该在响"（不是边缘触发）——
     // `soundListener` 缺席（未装配/已卸载）时不做无意义的位置计算。
@@ -1296,7 +1354,7 @@ export class OsuRuleset implements ModeRuleset {
 
       if (n.kind === 'tick' || n.kind === 'repeat') {
         const timeOffset = trackTimeMs - n.time
-        if (timeOffset < 0) break // 后续条目按时间升序排列，还没到期，直接停止扫描
+        if (exclusive ? timeOffset <= 0 : timeOffset < 0) break // 后续条目按时间升序排列，还没到期，直接停止扫描
         if (!slider.head.judged) break // 头还没判定：等下一帧（官方同样如此）
         const evalTime = Math.min(n.time, trackTimeMs)
         const hit = this.isTrackingAt(slider, evalTime)
@@ -1304,7 +1362,7 @@ export class OsuRuleset implements ModeRuleset {
       } else {
         // tail：允许提前 TAIL_LENIENCY_MS 命中，但不提前 miss（见 SliderEventGenerator.TAIL_LENIENCY 注释）。
         const timeOffset = trackTimeMs - n.time
-        if (timeOffset < TAIL_LENIENCY_MS) break
+        if (exclusive ? timeOffset <= TAIL_LENIENCY_MS : timeOffset < TAIL_LENIENCY_MS) break
         const priorUnjudged = nested.slice(0, i).some((p) => !p.judged)
         if (priorUnjudged) break // 前面的 tick/repeat 必须先判定，官方 TryJudgeNestedObject 同款约束
         if (!slider.head.judged) break

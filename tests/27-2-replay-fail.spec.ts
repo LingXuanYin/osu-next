@@ -31,6 +31,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { reloadAndSelectFirst, startReplayFromRanking } from './helpers/loader16b'
 import { sampleFailClock, trackAt, firstWallWhere } from './helpers/failClock'
+import { FAIL_FILTER_CUTOFF_HZ, REPLAY_LOWPASS_TOLERANCE_HZ } from '../src/screens/gameplayFailSequence.ts'
 
 const FIRST_MS = 1000
 const SPACING_MS = 200
@@ -60,15 +61,15 @@ const FRAMES = {
   B: [...pressFrames(PRESS_A_MS, 256, 192), ...pressFrames(PRESS_B_MS, 0, 0)],
 } as const
 
-function buildOsu(setId: number, label: string): string {
+function buildOsu(setId: number, label: string, stackLeniency = 0.7, count = COUNT): string {
   const lines: string[] = []
-  for (let i = 0; i < COUNT; i++) lines.push(`256,192,${FIRST_MS + i * SPACING_MS},1,0,0:0:0:0:`)
+  for (let i = 0; i < count; i++) lines.push(`256,192,${FIRST_MS + i * SPACING_MS},1,0,0:0:0:0:`)
   return `osu file format v14
 
 [General]
 AudioFilename: audio.wav
 Mode: 0
-StackLeniency: 0.7
+StackLeniency: ${stackLeniency}
 
 [TimingPoints]
 0,500,4,1,1,100,1,0
@@ -97,17 +98,17 @@ ${lines.join('\n')}
 `
 }
 
-function buildOsz(setId: number, label: string): Buffer {
+function buildOsz(setId: number, label: string, stackLeniency = 0.7, count = COUNT): Buffer {
   const wavDataUri = synthSoundDataUri({ durationMs: AUDIO_MS, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
   const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
-  return Buffer.from(zipSync({ [`${label}.osu`]: new TextEncoder().encode(buildOsu(setId, label)), 'audio.wav': wavBytes }))
+  return Buffer.from(zipSync({ [`${label}.osu`]: new TextEncoder().encode(buildOsu(setId, label, stackLeniency, count)), 'audio.wav': wavBytes }))
 }
 
-async function importFixture(page: Page, setId: number, label: string): Promise<void> {
+async function importFixture(page: Page, setId: number, label: string, stackLeniency = 0.7, count = COUNT): Promise<void> {
   await page.getByTestId('osz-file-input').setInputFiles({
     name: `${label}.osz`,
     mimeType: 'application/octet-stream',
-    buffer: buildOsz(setId, label),
+    buffer: buildOsz(setId, label, stackLeniency, count),
   })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 }
@@ -116,7 +117,7 @@ async function importFixture(page: Page, setId: number, label: string): Promise<
  * 播种一条判负的成绩与它的回放。形状与 `src/scores/scoreStore.ts` 一致；md5、标题、艺术家、难度名从导入后的库元数据读
  *（与 `seedReplayScore` 同一写法）。`rank: -1` 即 `ScoreRank.F`（展示层会按同一份帧与 mods 重算，这里只是占位）。
  */
-async function seedFailedReplay(page: Page, frames: readonly FrameAction[]): Promise<void> {
+async function seedFailedReplay(page: Page, frames: readonly FrameAction[], mods: readonly string[] = []): Promise<void> {
   const meta = await page.evaluate(async () => {
     return new Promise<{ title: string; artist: string; version: string; beatmapMd5: string } | null>((resolve) => {
       const req = indexedDB.open('osu-web-library-meta')
@@ -134,7 +135,7 @@ async function seedFailedReplay(page: Page, frames: readonly FrameAction[]): Pro
   })
   if (!meta) throw new Error('导入后读不到库元数据')
   await page.evaluate(
-    async ({ meta, frames }) => {
+    async ({ meta, frames, mods }) => {
       function openWithStore(dbName: string, storeName: string): Promise<IDBDatabase> {
         return new Promise((resolve, reject) => {
           const req = indexedDB.open(dbName, 1)
@@ -165,22 +166,22 @@ async function seedFailedReplay(page: Page, frames: readonly FrameAction[]): Pro
         accuracy: 0.5,
         highestCombo: 1,
         rank: -1,
-        mods: [],
+        mods: [...mods],
         totalScore: 1000,
         playedAt: Date.parse('2026-02-01'),
       }
       await putKv(recordsDb, 'records', record.id, record)
-      await putKv(replaysDb, 'replays', record.id, { formatVersion: 1, mode: 'osu', mods: [], frames })
+      await putKv(replaysDb, 'replays', record.id, { formatVersion: 1, mode: 'osu', mods: [...mods], frames })
     },
-    { meta, frames },
+    { meta, frames, mods },
   )
 }
 
 /** 导入夹具、播种回放、重载选歌页，再从排行榜打开这条回放，等它进入播放。 */
-async function openSeededWatch(page: Page, setId: number, label: string, frames: readonly FrameAction[]): Promise<void> {
+async function openSeededWatch(page: Page, setId: number, label: string, frames: readonly FrameAction[], mods: readonly string[] = [], stackLeniency = 0.7, count = COUNT): Promise<void> {
   await gotoSongSelect(page)
-  await importFixture(page, setId, label)
-  await seedFailedReplay(page, frames)
+  await importFixture(page, setId, label, stackLeniency, count)
+  await seedFailedReplay(page, frames, mods)
   await reloadAndSelectFirst(page)
   await startReplayFromRanking(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
@@ -342,5 +343,190 @@ test('回放失败后游戏时钟按墙钟指数衰减：墙钟 1 s、3 s 后前
     type: 'reading',
     description: `墙钟 1 s 前进 ${adv1.toFixed(1)} ms（预期 ${EXP_1S_MS.toFixed(1)}）；墙钟 3 s 前进 ${adv3.toFixed(1)} ms（预期 ${EXP_3S_MS.toFixed(1)}）；rAF 中位帧间隔 ${frameMs.toFixed(2)} ms（${samples.length} 帧）；容差 60 ms ≈ ${(60 / frameMs).toFixed(2)} 帧；GPU：${gpu}`,
   })
+  expect(errors).toEqual([])
+})
+
+test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次调用读低通与播放速率，截止频率逐点等于 300 + (S − 300)·m³（= OutCubic(1 − m)），容差 = 一个渲染量子的斜率 + REPLAY_LOWPASS_TOLERANCE_HZ；m 的对数斜率 = −基准速率', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await openSeededWatch(page, 271007, 'f', FRAMES.A)
+  await waitForVisible(page)
+  const samples = await page.evaluate(async () => {
+    const w = window as unknown as {
+      __owReplayFailAudioProbe: () => Record<string, number | null>
+      __owReplayFailAudioCtx: () => AudioContext
+    }
+    const sampleRate = w.__owReplayFailAudioCtx().sampleRate
+    const out: Array<Record<string, number | null>> = []
+    const t0 = performance.now()
+    while (performance.now() - t0 < 3000) {
+      out.push({ ...w.__owReplayFailAudioProbe(), sampleRate })
+      await new Promise((r) => setTimeout(r, 4))
+    }
+    return out
+  })
+  const swept = samples.filter((s) => s.playbackRate !== null && s.baseRate !== null && (s.baseRate as number) > 0 && s.lowpassHz !== null)
+  expect(swept.length, '采样里要有扫频期间的读数').toBeGreaterThan(100)
+  const quantum = 128 / (swept[0]!.sampleRate as number) // 一个渲染量子（128 帧）的秒数
+  let worstRatio = 0
+  let maxRes = 0
+  let maxTol = 0
+  for (const s of swept) {
+    const S = s.lowpassStartHz as number
+    const r = s.baseRate as number
+    const m = (s.playbackRate as number) / r
+    const expected = FAIL_FILTER_CUTOFF_HZ + (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3
+    // 斜率：d/dt [300 + (S − 300)·m³]，m' = −r·m（每秒，span = 1 s），即 3·r·(S − 300)·m³ Hz/s。
+    const slope = Math.abs(3 * r * (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3)
+    const tol = slope * quantum + REPLAY_LOWPASS_TOLERANCE_HZ
+    const res = Math.abs((s.lowpassHz as number) - expected)
+    worstRatio = Math.max(worstRatio, res / tol)
+    maxRes = Math.max(maxRes, res)
+    maxTol = Math.max(maxTol, tol)
+  }
+  // 对数斜率：m 的衰减率（中段 0.15 < m < 0.95 的最小二乘斜率，ctx 秒为自变量）。
+  const mid = swept.filter((s) => { const m = (s.playbackRate as number) / (s.baseRate as number); return m > 0.15 && m < 0.95 })
+  const xs = mid.map((s) => s.ctxTimeSec as number)
+  const ys = mid.map((s) => Math.log((s.playbackRate as number) / (s.baseRate as number)))
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length
+  const my = ys.reduce((a, b) => a + b, 0) / ys.length
+  const slopeLog = xs.reduce((a, x, i) => a + (x - mx) * (ys[i]! - my), 0) / xs.reduce((a, x) => a + (x - mx) ** 2, 0)
+  const baseRate = swept[0]!.baseRate as number
+  const last = swept.at(-1)!
+  const mEnd = (last.playbackRate as number) / (last.baseRate as number)
+  test.info().annotations.push({
+    type: 'reading',
+    description: `低通：${swept.length} 个扫频读数；最大偏差 ${maxRes.toFixed(2)} Hz，最大容差 ${maxTol.toFixed(2)} Hz（= 斜率 × 一个渲染量子 ${(quantum * 1000).toFixed(3)} ms + ${REPLAY_LOWPASS_TOLERANCE_HZ} Hz）；最坏比值 ${worstRatio.toFixed(3)}；音轨对数斜率 ${slopeLog.toFixed(4)} /s（基准速率 ${baseRate}）；末读数 m = ${mEnd.toFixed(4)}，低通 ${(last.lowpassHz as number).toFixed(2)} Hz`,
+  })
+  expect(worstRatio, '每个读数都在容差之内（最坏比值 ≤ 1）').toBeLessThanOrEqual(1)
+  expect(Math.abs(slopeLog + baseRate), `音轨对数斜率 ${slopeLog.toFixed(4)} 应约为 −基准速率 ${-baseRate}`).toBeLessThan(0.02 * baseRate)
+  expect(mEnd, '音轨频率被拉向 0').toBeLessThan(0.1)
+  expect(errors).toEqual([])
+})
+
+// 验收 3（21d 订正，leader 2026-10-27 裁定第 5 条）：闩锁之后的判定不再改分数、连击、判定计数；血量只按谱面时间下降。
+// 夹具用 AC：本仓里 SD 没有失败逻辑（src/scoring/scoreMultiplier.ts 第 12 行注释：平表 mod 不注册 acronym），
+// AC 是唯一会在血量仍大于 0 时判负的失败条件（src/mods/accuracyChallenge.ts：默认 0.9，maximumAchievable）。
+// 夹具 25 个圆（圆 i 在 1000 + 200·i ms，不叠盘：StackLeniency 0，否则圆会被错开，按压落不到圆上）：
+//   打中圆 0–18；漏掉圆 19、20、21；圆 22、23、24 不打（失败之后的漏判，用来看闩锁）。
+//   可达准确率：漏 2 个为 (25 − 2) / 25 = 0.92，漏 3 个为 0.88 < 0.9，所以第 3 个漏判（圆 21，处理于 5349.5 ms）时 AC 失败。
+//   按压帧在 4650 ms 结束，早于失败，失败门不推迟它。
+const AC_HIT_COUNT = 19
+const AC_COUNT = 25
+const AC_FAIL_MS = 5349.5
+/** 失败之后读到的谱面时刻：圆 24 的漏判（5949.5 ms）之后 150 ms。 */
+const AC_LATER_MS = 6100
+
+/** 与 `pressFrames` 不同：按下与松开的写法和自动挡一致（src/replay/autoplay/osu.ts:56、66），`{ kind, x, y, timeMs }`。 */
+function acPressFrames(atMs: number): FrameAction[] {
+  return [
+    { timeMs: atMs, action: { kind: 'down', x: 256, y: 192, timeMs: atMs } },
+    { timeMs: atMs + RELEASE_OFFSET_MS, action: { kind: 'up', x: 256, y: 192, timeMs: atMs + RELEASE_OFFSET_MS } },
+  ]
+}
+const AC_FRAMES: FrameAction[] = Array.from({ length: AC_HIT_COUNT }, (_, i) => acPressFrames(FIRST_MS + i * SPACING_MS)).flat()
+
+interface AcReading {
+  t: number
+  hasFailed: boolean
+  failTimeMs: number | null
+  health: number | null
+  drainRate: number | null
+  drainStartMs: number | null
+  gameplayEndMs: number | null
+  totalScore: number | null
+  combo: number | null
+  highestCombo: number | null
+  counts: Record<string, number>
+}
+
+/**
+ * 读一次状态（页面内执行）。`waitForFailure` 为真时在 rAF 里等到 `hasFailed` 变真再读：失败那一帧就读，不经过 Playwright 的往返。
+ * 往返期间谱面会继续走（mut 副本里实测一次读到了失败之后 1.4 s 的状态，见 .tmp/27-2/evidence/mut-u3-27-2.json），
+ * 那样「失败那一刻」的读数里已经包含失败之后的判定，前后比较就会空过。谱面时刻、血量与掉血率、计分与计数在同一次读取里一起读。
+ */
+function acRead(waitForFailure: boolean): Promise<AcReading> {
+  return new Promise((resolve) => {
+    const w = window as unknown as {
+      __owGameplayTrackTimeMs: () => number
+      __owGameplayRuleset: () => {
+        healthProcessor?: { hasFailed: boolean; failTimeMs: number | null; health: number; drainRate: number; drainStartTimeMs: number; gameplayEndTime?: number }
+        scoreProcessor?: { totalScore: number; combo: number; highestCombo: number; scoreResultCounts: Map<unknown, number> }
+      } | null
+    }
+    const snap = (): AcReading => {
+      const r = w.__owGameplayRuleset()
+      const hp = r?.healthProcessor
+      const sp = r?.scoreProcessor
+      const counts: Record<string, number> = {}
+      sp?.scoreResultCounts.forEach((v, k) => {
+        counts[String(k)] = v
+      })
+      return {
+        t: w.__owGameplayTrackTimeMs(),
+        hasFailed: hp?.hasFailed === true,
+        failTimeMs: hp?.failTimeMs ?? null,
+        health: hp?.health ?? null,
+        drainRate: hp?.drainRate ?? null,
+        drainStartMs: hp?.drainStartTimeMs ?? null,
+        gameplayEndMs: hp?.gameplayEndTime ?? null,
+        totalScore: sp?.totalScore ?? null,
+        combo: sp?.combo ?? null,
+        highestCombo: sp?.highestCombo ?? null,
+        counts,
+      }
+    }
+    if (!waitForFailure) {
+      resolve(snap())
+      return
+    }
+    const t0 = performance.now()
+    const tick = (): void => {
+      const hp = w.__owGameplayRuleset()?.healthProcessor
+      if (hp?.hasFailed === true || performance.now() - t0 > 60_000) resolve(snap())
+      else requestAnimationFrame(tick)
+    }
+    tick()
+  })
+}
+
+test('验收 3（21d 订正）：AC 失败（血量闩锁）：失败那一刻血量与分数都大于 0；之后分数、连击、判定计数不变，血量只按谱面时间下降', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await openSeededWatch(page, 271008, 'ac', AC_FRAMES, ['AC'], 0, AC_COUNT)
+  const atFail = await page.evaluate(acRead, true)
+  expect(atFail.hasFailed, '等到了失败').toBe(true)
+  const failT = atFail.failTimeMs ?? Number.NaN
+  expect(atFail.t - failT, `读数的谱面时刻 ${atFail.t} 离失败时刻 ${failT} 太远（应在失败那一帧读）`).toBeLessThan(100)
+  // 失败之后走到圆 24 的漏判之后：圆 22–24 的漏判照常到达，闩锁应当把它们挡在计分与计数之外。
+  let later = await page.evaluate(acRead, false)
+  const deadline = Date.now() + 60_000
+  while (later.t < AC_LATER_MS && Date.now() < deadline) {
+    await page.waitForTimeout(50)
+    later = await page.evaluate(acRead, false)
+  }
+  const drainPerMs = atFail.drainRate ?? Number.NaN
+  // 掉血只在 [drainStartTimeMs, gameplayEndTime] 里结算（healthProcessor.ts:311 的两端钳位，官方 DrainingHealthProcessor 同款）：
+  // 圆 24 之后不掉血，所以 Δg 先夹到这个区间。gameplayEndTime 是私有字段，这里读的是运行时的属性。
+  const clampDrain = (t: number): number => Math.min(Math.max(t, atFail.drainStartMs ?? Number.NaN), atFail.gameplayEndMs ?? Number.NaN)
+  const dt = clampDrain(later.t) - clampDrain(atFail.t)
+  const drop = (atFail.health ?? Number.NaN) - (later.health ?? Number.NaN)
+  const expectedDrop = drainPerMs * dt
+  // 容差依据：血量按 `drainRate × Δg` 逐帧结算，两次读数各自最多落后一帧，渲染帧不超过 40 ms（本机 RDP 下约 31 ms），
+  // 所以容差 = 2 × 掉血率 × 40 ms。
+  const tol = 2 * drainPerMs * 40
+  test.info().annotations.push({
+    type: 'reading',
+    description: `失败时刻 ${failT.toFixed(1)} ms（预期 ${AC_FAIL_MS}），读数在 ${atFail.t.toFixed(1)} ms；失败那一刻：血量 ${atFail.health}、分数 ${atFail.totalScore}、连击 ${atFail.combo}、计数 ${JSON.stringify(atFail.counts)}；${later.t.toFixed(1)} ms 时：血量 ${later.health}、分数 ${later.totalScore}、连击 ${later.combo}、计数 ${JSON.stringify(later.counts)}；血量下降 ${drop.toFixed(5)}，掉血率 × Δg = ${expectedDrop.toFixed(5)}（夹到 [${atFail.drainStartMs}, ${atFail.gameplayEndMs}] 后的 Δg ${dt.toFixed(1)} ms），容差 ${tol.toFixed(5)}`,
+  })
+  expect(Math.abs(failT - AC_FAIL_MS), `失败时刻 ${failT} ms，应为圆 21 的漏判 ${AC_FAIL_MS} ms`).toBeLessThan(1)
+  expect(atFail.health ?? 0, `失败那一刻血量 ${atFail.health}，应大于 0（AC 失败不靠血量）`).toBeGreaterThan(0)
+  expect(atFail.totalScore ?? 0, `失败那一刻分数 ${atFail.totalScore}，应大于 0`).toBeGreaterThan(0)
+  expect(later.totalScore, '失败之后分数变了').toBe(atFail.totalScore)
+  expect(later.combo, '失败之后连击变了').toBe(atFail.combo)
+  expect(later.highestCombo, '失败之后最高连击变了').toBe(atFail.highestCombo)
+  expect(later.counts, '失败之后判定计数变了').toEqual(atFail.counts)
+  expect(later.health ?? Number.NaN, '失败之后血量升了').toBeLessThanOrEqual(atFail.health ?? Number.NaN)
+  expect(Math.abs(drop - expectedDrop), `血量下降 ${drop.toFixed(5)} 与掉血率 × Δg ${expectedDrop.toFixed(5)} 相差超过容差 ${tol.toFixed(5)}`).toBeLessThan(tol)
   expect(errors).toEqual([])
 })

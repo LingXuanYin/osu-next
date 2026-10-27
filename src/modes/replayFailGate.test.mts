@@ -7,7 +7,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import { OsuRuleset } from './osu/OsuRuleset.ts'
-import { TaikoRuleset, type TaikoDrumRollState } from './taiko/TaikoRuleset.ts'
+import { TaikoRuleset, type TaikoDrumRollState, type TaikoInputEvent } from './taiko/TaikoRuleset.ts'
+import { odToTaikoHitWindows } from './taiko/hitWindows.ts'
+import { odToManiaHitWindows } from './mania/hitWindows.ts'
 import { CatchRuleset, type CatchInputEvent } from './catch/CatchRuleset.ts'
 import { BASE_WALK_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX } from './catch/geometry.ts'
 import { ManiaRuleset } from './mania/ManiaRuleset.ts'
@@ -434,20 +436,266 @@ test('mania：被动判定按规范时刻应用，失败时刻是规范顺序最
   assert.equal(rs.getScoreState().failTimeMs, 1304.75)
 })
 
-// 27-2 第二阶段（缺口 1c）：四个模式、同一实例：逐帧到 6100 ms、倒回 5000 ms、一次前跳到末尾，失败时刻与一次逐帧相同。
+// 27-2 第二阶段（缺口 1c）：同一实例：逐帧到检查点、倒回、再前跳到检查点（血量与逐帧相同），再前跳到末尾（失败时刻与逐帧相同）。
+// 检查点取在血量既不是 0 也不是 1 的地方：osu、catch 约 2500 ms 见底，mania 约 6000 ms 见底（osu、catch 倒回 1000、检查 1800；mania 倒回 3000、检查 4000）。
+// taiko 这份全漏夹具的血量恒为 0，血量检查在它上面是空的，只剩失败时刻那一条。
+// 只比失败时刻不够：倒回时被动掉血的血量若没有复原，之后的失败时刻可能仍然一样（拔线 `restoreHealthAbsolute` → 血量那一条红）。
+const REWIND_1C: Record<string, { rewindMs: number; checkMs: number }> = {
+  'osu!': { rewindMs: 1000, checkMs: 1800 },
+  taiko: { rewindMs: 1000, checkMs: 1800 },
+  catch: { rewindMs: 1000, checkMs: 1800 },
+  mania: { rewindMs: 3000, checkMs: 4000 },
+}
 for (const { name, mode, create } of MODES) {
-  test(name + '：同一实例逐帧到 6100 ms、倒回 5000 ms、一次前跳到末尾，失败时刻与一次逐帧播放相同', () => {
+  const { rewindMs, checkMs } = REWIND_1C[name]!
+  test(`${name}：同一实例逐帧到 ${checkMs} ms、倒回 ${rewindMs} ms、前跳到 ${checkMs} ms 时血量与逐帧相同，前跳到末尾时失败时刻与一次逐帧播放相同`, () => {
     const fresh = create()
     fresh.loadBeatmap(beatmapFor(mode), { failVeto: stepVeto() })
-    for (let t = 0; t <= END_MS; t += 1) fresh.advance(t)
+    let freshHealthAtCheck = Number.NaN
+    for (let t = 0; t <= END_MS; t += 1) {
+      fresh.advance(t)
+      if (t === checkMs) freshHealthAtCheck = fresh.getScoreState().health
+    }
     assert.notEqual(fresh.getScoreState().failTimeMs, null, '前提：逐帧播放会失败')
     const rewound = create()
     rewound.loadBeatmap(beatmapFor(mode), { failVeto: stepVeto() })
-    for (let t = 0; t <= 6100; t += 1) rewound.advance(t)
+    for (let t = 0; t <= checkMs; t += 1) rewound.advance(t)
     const seekable = rewound as ModeRuleset & { seekTo(targetMs: number): number }
-    seekable.seekTo(5000)
+    seekable.seekTo(rewindMs)
     assert.equal(rewound.getScoreState().hasFailed, false, '倒回失败之前：失败撤销')
+    rewound.advance(checkMs)
+    assert.ok(Math.abs(rewound.getScoreState().health - freshHealthAtCheck) < 1e-9, `前跳到 ${checkMs} ms：血量 ${rewound.getScoreState().health}，逐帧 ${freshHealthAtCheck}`)
     rewound.advance(END_MS)
     assert.equal(rewound.getScoreState().failTimeMs, fresh.getScoreState().failTimeMs)
   })
 }
+
+// ---- 27-2 第二阶段 b，单测缺口（leader 裁定第 4 条）：每条的夹具、断言与拔线写在它上面 ----
+
+/** 缺口 (b)：批量排序。一次 advance 里被动判定按检测顺序进批，应用前按规范时刻排序。
+ *  夹具让检测顺序与规范顺序相反：taiko 的滑条先检测、它的规范时刻 1812.5 晚于后面圆的漏判 1249.5；
+ *  mania 的 LN 尾部（检测顺序靠前，规范时刻 1304.75）晚于音符的漏判（规范时刻 1269.5）。
+ *  断言：一次前跳的提交序列单调不减，并与逐帧 1 ms 的提交序列相同。拔线：`PassiveJudgementBatch.flush` 去掉排序 → 红。 */
+const TAIKO_SORT_BM = [
+  'osu file format v14', '', '[General]', 'Mode: 1', '', '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5',
+  'SliderMultiplier:1.4', 'SliderTickRate:1', '', '[TimingPoints]', '0,500,4,1,1,100,1,0', '', '[HitObjects]',
+  '256,192,1000,2,0,B|300:192,1,200', '256,192,1100,1,0,0:0:0:0:', '',
+].join(String.fromCharCode(10))
+const MANIA_SORT_BM = [
+  'osu file format v14', '', '[General]', 'Mode: 3', '', '[Difficulty]', 'HPDrainRate:5', 'CircleSize:4', 'OverallDifficulty:5', 'ApproachRate:5',
+  'SliderMultiplier:1.4', 'SliderTickRate:1', '', '[TimingPoints]', '0,500,4,1,1,100,1,0', '', '[HitObjects]',
+  '64,192,1000,128,0,1100:0:0:0:0:', '192,192,1120,1,0,0:0:0:0:', '',
+].join(String.fromCharCode(10))
+
+/** 一次运行的提交序列（规范时刻）。`jump`：一次 advance 到 END；`step1`：逐 1 ms 到 END。 */
+function commitTimesOf(create: () => ModeRuleset, text: string, path: 'step1' | 'jump'): number[] {
+  const times: number[] = []
+  const rs = create()
+  rs.loadBeatmap(parseBeatmap(text, { onWarning: () => {} }), { onJudgementCommitted: (processedTimeMs) => times.push(processedTimeMs) })
+  if (path === 'jump') rs.advance(END_MS)
+  else for (let t = 0; t <= END_MS; t += 1) rs.advance(t)
+  return times
+}
+
+test('taiko：一次前跳的提交按规范时刻排序（滑条的被动判定先检测，规范时刻 1812.5 晚于圆的漏判 1249.5）', () => {
+  const stepped = commitTimesOf(() => new TaikoRuleset(), TAIKO_SORT_BM, 'step1')
+  const jumped = commitTimesOf(() => new TaikoRuleset(), TAIKO_SORT_BM, 'jump')
+  assert.ok(stepped.length >= 2, '前提：至少两次提交')
+  assert.deepEqual(jumped, [...jumped].sort((a, b) => a - b), '提交序列的规范时刻单调不减')
+  assert.deepEqual(jumped, stepped, '前跳与逐帧的提交序列相同')
+})
+
+test('mania：一次前跳的提交按规范时刻排序（LN 尾部 1304.75 先检测，音符的 1269.5 后检测）', () => {
+  const stepped = commitTimesOf(() => new ManiaRuleset(), MANIA_SORT_BM, 'step1')
+  const jumped = commitTimesOf(() => new ManiaRuleset(), MANIA_SORT_BM, 'jump')
+  assert.ok(stepped.length >= 2, '前提：至少两次提交')
+  assert.deepEqual(jumped, [...jumped].sort((a, b) => a - b), '提交序列的规范时刻单调不减')
+  assert.deepEqual(jumped, stepped, '前跳与逐帧的提交序列相同')
+})
+
+/** 缺口 (d1)：输入先于 advance。夹具：圆 A 1000 ms、圆 B 1400 ms，同一位置。A 的漏判窗在 1149.5 ms 关闭（规范时刻 1149.5）；
+ *  1160 ms 的按下离 A 的时刻更近（160 < 240），若 A 还没被 advance 判掉，输入会把它当成候选。
+ *  断言：先 advance 到 1160 再施加按下，与先施加按下再 advance 到 1160，判定提交序列与失败时刻相同。 */
+const OSU_INPUT_BM = [
+  'osu file format v14', '', '[General]', 'Mode: 0', 'StackLeniency: 0', '', '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5',
+  'SliderMultiplier:1.4', 'SliderTickRate:1', '', '[TimingPoints]', '0,500,4,1,1,100,1,0', '', '[HitObjects]',
+  '256,192,1000,1,0,0:0:0:0:', '256,192,1400,1,0,0:0:0:0:', '',
+].join(String.fromCharCode(10))
+
+function inputOrderTrace(liveOrder: boolean): { seq: number[]; failTime: number | null } {
+  const seq: number[] = []
+  const rs = new OsuRuleset()
+  rs.loadBeatmap(parseBeatmap(OSU_INPUT_BM, { onWarning: () => {} }), { onJudgementCommitted: (processedTimeMs) => seq.push(processedTimeMs) })
+  for (let t = 0; t <= 1100; t += 100) rs.advance(t)
+  const press = { kind: 'down' as const, x: 256, y: 192, timeMs: 1160 }
+  if (liveOrder) {
+    rs.applyInput(press)
+    rs.advance(1160)
+  } else {
+    rs.advance(1160)
+    rs.applyInput(press)
+  }
+  rs.applyInput({ kind: 'up', x: 256, y: 192, timeMs: 1200 })
+  for (let t = 1200; t <= END_MS; t += 16) rs.advance(t)
+  return { seq, failTime: rs.getScoreState().failTimeMs }
+}
+
+test('osu：输入先于 advance 到达（A 的漏判窗已关、尚未被 advance 判定）：判定序列与失败时刻与先 advance 再输入相同', () => {
+  const ref = inputOrderTrace(false)
+  assert.ok(ref.seq.length > 0, '前提：有判定提交')
+  assert.deepEqual(ref.seq, [1149.5, 1160], '规范时刻序列：A 的漏判 1149.5，按下的 Miss 1160（F5：输入时刻的判定取输入时刻）')
+  const live = inputOrderTrace(true)
+  assert.deepEqual(live.seq, ref.seq, '提交序列相同')
+  assert.equal(live.failTime, ref.failTime, '失败时刻相同')
+})
+
+/** 缺口 (d1-taiko)：输入先于 advance（taiko）。夹具：咚 X 1000 ms、咚 Y 1600 ms。X 的漏判窗在 1000 + ok 关闭；
+ *  1000 + ok + 5 ms 的咚离 X 还在 miss 窗内，若 X 还没被 advance 判掉，输入会把它当成候选，判成 Miss（提交于输入时刻）。
+ *  断言：先 advance 到输入时刻再施加输入，与先施加输入再 advance 到同一时刻，提交序列相同，且第一次提交是 X 的规范时刻 1000 + ok。 */
+const TAIKO_INPUT_BM = [
+  'osu file format v14', '', '[General]', 'Mode: 1', '', '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5',
+  'SliderMultiplier:1.4', 'SliderTickRate:1', '', '[TimingPoints]', '0,500,4,1,1,100,1,0', '', '[HitObjects]',
+  '256,192,1000,1,0,0:0:0:0:', '256,192,1600,1,0,0:0:0:0:', '',
+].join(String.fromCharCode(10))
+const TAIKO_OK_MS = odToTaikoHitWindows(5).ok
+const TAIKO_PRESS_MS = 1000 + TAIKO_OK_MS + 5
+
+function taikoInputOrderTrace(liveOrder: boolean): { seq: number[]; failTime: number | null } {
+  const seq: number[] = []
+  const rs = new TaikoRuleset()
+  rs.loadBeatmap(parseBeatmap(TAIKO_INPUT_BM, { onWarning: () => {} }), { onJudgementCommitted: (processedTimeMs) => seq.push(processedTimeMs) })
+  for (let t = 0; t <= 1000; t += 100) rs.advance(t)
+  const press = { type: 'press' as const, action: 'centreLeft' as const, timeMs: TAIKO_PRESS_MS }
+  if (liveOrder) {
+    rs.applyInput(press)
+    rs.advance(TAIKO_PRESS_MS)
+  } else {
+    rs.advance(TAIKO_PRESS_MS)
+    rs.applyInput(press)
+  }
+  for (let t = TAIKO_PRESS_MS; t <= END_MS; t += 16) rs.advance(t)
+  return { seq, failTime: rs.getScoreState().failTimeMs }
+}
+
+test('taiko：输入先于 advance 到达（X 的漏判窗已关、尚未被 advance 判定）：判定序列与先 advance 再输入相同', () => {
+  assert.ok(TAIKO_PRESS_MS - 1000 <= odToTaikoHitWindows(5).miss, '前提：输入落在 X 的 miss 窗内')
+  const ref = taikoInputOrderTrace(false)
+  assert.equal(ref.seq[0], 1000 + TAIKO_OK_MS, '前提：X 的被动漏判在规范时刻 1000 + ok 提交')
+  const live = taikoInputOrderTrace(true)
+  assert.deepEqual(live.seq, ref.seq, '提交序列相同')
+  assert.equal(live.failTime, ref.failTime, '失败时刻相同')
+})
+
+/** 缺口 (d1-mania)：输入先于 advance（mania）。夹具：同一列两个音符 X 1000 ms、Y 1600 ms。X 的漏判窗在 1000 + meh 关闭；
+ *  1000 + meh + 10 ms 的按下落在 X 的 (meh, miss] 之间，若 X 还没被 advance 判掉，按下会判 X 为 Miss（提交于输入时刻），
+ *  之后游标才前移。断言同上：两种到达顺序提交序列相同，第一次提交是 X 的规范时刻 1000 + meh。 */
+const MANIA_INPUT_BM = [
+  'osu file format v14', '', '[General]', 'Mode: 3', '', '[Difficulty]', 'HPDrainRate:5', 'CircleSize:4', 'OverallDifficulty:5', 'ApproachRate:5',
+  'SliderMultiplier:1.4', 'SliderTickRate:1', '', '[TimingPoints]', '0,500,4,1,1,100,1,0', '', '[HitObjects]',
+  '64,192,1000,1,0,0:0:0:0:', '64,192,1600,1,0,0:0:0:0:', '',
+].join(String.fromCharCode(10))
+const MANIA_MEH_MS = odToManiaHitWindows(5).meh
+const MANIA_PRESS_MS = 1000 + MANIA_MEH_MS + 10
+
+function maniaInputOrderTrace(liveOrder: boolean): { seq: number[]; failTime: number | null } {
+  const seq: number[] = []
+  const rs = new ManiaRuleset()
+  rs.loadBeatmap(parseBeatmap(MANIA_INPUT_BM, { onWarning: () => {} }), { onJudgementCommitted: (processedTimeMs) => seq.push(processedTimeMs) })
+  for (let t = 0; t <= 1000; t += 100) rs.advance(t)
+  const press = { column: 0, action: 'press' as const, timeMs: MANIA_PRESS_MS }
+  if (liveOrder) {
+    rs.applyInput(press)
+    rs.advance(MANIA_PRESS_MS)
+  } else {
+    rs.advance(MANIA_PRESS_MS)
+    rs.applyInput(press)
+  }
+  for (let t = MANIA_PRESS_MS; t <= END_MS; t += 16) rs.advance(t)
+  return { seq, failTime: rs.getScoreState().failTimeMs }
+}
+
+test('mania：输入先于 advance 到达（X 的漏判窗已关、尚未被 advance 判定）：判定序列与先 advance 再输入相同', () => {
+  assert.ok(MANIA_PRESS_MS - 1000 <= odToManiaHitWindows(5).miss, '前提：按下落在 X 的 miss 窗内')
+  const ref = maniaInputOrderTrace(false)
+  assert.equal(ref.seq[0], 1000 + MANIA_MEH_MS, '前提：X 的被动漏判在规范时刻 1000 + meh 提交')
+  const live = maniaInputOrderTrace(true)
+  assert.deepEqual(live.seq, ref.seq, '提交序列相同')
+  assert.equal(live.failTime, ref.failTime, '失败时刻相同')
+})
+
+/** 缺口 (c)：taiko 夹具的血量恒为 0（全漏），判定级复原没被拔线覆盖。夹具：咚、咔、咚依次击中，1600 ms 的咔不按（漏判），1800 ms 咚再击中。
+ *  断言：1500 ms 时血量严格在 0 与 1 之间；在 2000 ms 逐帧播放之后倒回 1500 ms，血量与只播放到 1500 ms 相同。拔线 uc2（判定级复原不回血）→ 红。 */
+const TAIKO_HP_BM = [
+  'osu file format v14', '', '[General]', 'Mode: 1', '', '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5',
+  'SliderMultiplier:1.4', 'SliderTickRate:1', '', '[TimingPoints]', '0,500,4,1,1,100,1,0', '', '[HitObjects]',
+  '256,192,1000,1,0,0:0:0:0:', '256,192,1200,1,2,0:0:0:0:', '256,192,1400,1,0,0:0:0:0:', '256,192,1600,1,2,0:0:0:0:', '256,192,1800,1,0,0:0:0:0:', '',
+].join(String.fromCharCode(10))
+const TAIKO_HP_INPUTS: ReadonlyArray<TaikoInputEvent> = [
+  { type: 'press', action: 'centreLeft', timeMs: 1000 },
+  { type: 'press', action: 'rimLeft', timeMs: 1200 },
+  { type: 'press', action: 'centreLeft', timeMs: 1400 },
+  { type: 'press', action: 'centreLeft', timeMs: 1800 },
+]
+
+function taikoHpPlay(rs: TaikoRuleset, toMs: number): void {
+  let next = 0
+  for (let t = 0; t <= toMs; t += 10) {
+    rs.advance(t)
+    while (next < TAIKO_HP_INPUTS.length && TAIKO_HP_INPUTS[next]!.timeMs <= t) rs.applyInput(TAIKO_HP_INPUTS[next++]!)
+  }
+}
+
+test('taiko：血量在 0 与 1 之间（击中夹着漏判）时，倒回与只播放到同一时刻的血量相同（判定级复原）', () => {
+  const fresh = new TaikoRuleset()
+  fresh.loadBeatmap(parseBeatmap(TAIKO_HP_BM, { onWarning: () => {} }))
+  taikoHpPlay(fresh, 1500)
+  const expected = fresh.getScoreState().health
+  assert.ok(expected > 0 && expected < 1, `前提：1500 ms 时血量在 0 与 1 之间（实得 ${expected}）`)
+
+  const rs = new TaikoRuleset()
+  rs.loadBeatmap(parseBeatmap(TAIKO_HP_BM, { onWarning: () => {} }))
+  taikoHpPlay(rs, 2000)
+  assert.ok(rs.getScoreState().health !== expected, '前提：2000 ms 的血量与 1500 ms 不同（倒回确实改变了血量）')
+  rs.seekTo(1500)
+  assert.ok(Math.abs(rs.getScoreState().health - expected) < 1e-9, `倒回到 1500 ms 的血量 ${rs.getScoreState().health} 与只播放到 1500 ms 的 ${expected} 相同`)
+})
+
+/** 缺口 (d2)：滑条尾提前命中的网格依赖。夹具：滑条 1000 ms 起、长 100 px、500 ms 拍 ⇒ 尾在 1357.1 ms，提前窗 −36 ⇒ 1321.1 ms。
+ *  光标要跟着球，否则尾判为 IgnoreMiss，什么都测不到：1000 ms 在头（256,192）按下，1010 ms 移到 (300,192)（球在 258.8，离 41 px），
+ *  一直待到 1325 ms 松开（球在 347，离 47 px，仍在跟随圈内）。松开时仍在按住、落在提前窗内，尾判为 SliderTailHit，规范时刻 1321.1。
+ *  断言：1 ms 与 16 ms 网格的提交序列与失败时刻相同，且其中有规范时刻 1321.1 的那条。拔线：TAIL_LENIENCY_MS 改成 0 → 尾判为 IgnoreMiss（规范时刻 1357.1）→ 红。 */
+const OSU_SLIDER_TAIL_BM = [
+  'osu file format v14', '', '[General]', 'Mode: 0', 'StackLeniency: 0', '', '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5',
+  'SliderMultiplier:1.4', 'SliderTickRate:1', '', '[TimingPoints]', '0,500,4,1,1,100,1,0', '', '[HitObjects]',
+  '256,192,1000,2,0,L|356:192,1,100', '256,192,2000,1,0,0:0:0:0:', '',
+].join(String.fromCharCode(10))
+
+function sliderTailTrace(step: number): { seq: number[]; failTime: number | null } {
+  const seq: number[] = []
+  const rs = new OsuRuleset()
+  rs.loadBeatmap(parseBeatmap(OSU_SLIDER_TAIL_BM, { onWarning: () => {} }), { onJudgementCommitted: (processedTimeMs) => seq.push(processedTimeMs) })
+  const events = [
+    { timeMs: 1000, input: { kind: 'down' as const, x: 256, y: 192, timeMs: 1000 } },
+    { timeMs: 1010, input: { kind: 'move' as const, x: 300, y: 192, timeMs: 1010 } },
+    { timeMs: 1325, input: { kind: 'up' as const, x: 300, y: 192, timeMs: 1325 } },
+  ]
+  let next = 0
+  for (let t = 0; t <= END_MS; t += step) {
+    while (next < events.length && events[next]!.timeMs <= t) {
+      rs.advance(events[next]!.timeMs)
+      rs.applyInput(events[next]!.input)
+      next++
+    }
+    rs.advance(t)
+  }
+  return { seq, failTime: rs.getScoreState().failTimeMs }
+}
+
+test('osu：滑条尾提前命中与网格无关：光标跟着球、按住到 1325 ms（尾 1357.1 ms）时，规范时刻记 1321.1，1 ms 与 16 ms 网格的提交序列与失败时刻相同', () => {
+  const fine = sliderTailTrace(1)
+  const earlyTail = 1357.142857 - 36
+  assert.ok(fine.seq.some((t) => Math.abs(t - earlyTail) < 0.01), `前提：尾在提前窗内被追认命中，规范时刻应为 ${earlyTail}`)
+  const coarse = sliderTailTrace(16)
+  assert.deepEqual(coarse.seq, fine.seq, '提交序列相同')
+  assert.equal(coarse.failTime, fine.failTime, '失败时刻相同')
+})
