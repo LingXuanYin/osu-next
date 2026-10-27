@@ -89,3 +89,18 @@ export function histogramPeak(bins: readonly HistogramBin[]): number {
   for (const b of bins) peak = Math.max(peak, b.total)
   return peak
 }
+
+/**
+ * 官方 `HitEventTimingDistributionGraph.cs:213`：`minimum_height = 0.02f`，柱子最矮也有图高的 2%（46g，D286）。
+ */
+export const HISTOGRAM_MINIMUM_HEIGHT = 0.02
+
+/**
+ * 柱子高度占图高的比例（0..1）。官方 `Bar.heightForValue`（`:351-353`）：
+ * `minimum_height + (1 - minimum_height) * value / maxValue`；`maxValue` 为 0 时偏移为 0（`:95`）。
+ * 空桶也走这条公式，高度恰好是 `minimum_height`，即官方画的那个灰点（`:258-271`）；颜色由调用方决定。
+ */
+export function histogramBarHeightFraction(total: number, maxValue: number): number {
+  const offset = maxValue === 0 ? 0 : ((1 - HISTOGRAM_MINIMUM_HEIGHT) * total) / maxValue
+  return HISTOGRAM_MINIMUM_HEIGHT + offset
+}

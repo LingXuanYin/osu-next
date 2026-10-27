@@ -23,7 +23,9 @@
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
   import { jukebox } from '../shell/jukebox.ts'
   import { attachBeatSync, type BeatSyncHandle } from '../shell/beatSync.ts'
-  import { RANK_LETTER_SPACING_EM, computeRankDisplay } from './resultsRank.ts'
+  import { computeRankDisplay } from './resultsRank.ts'
+import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
+import AccuracyCircle from './results/AccuracyCircle.svelte'
   import {
     formatStatisticCount,
     judgementProgress,
@@ -33,7 +35,7 @@
     statisticsForDisplay,
     statisticsTotal,
   } from './resultsBreakdown.ts'
-  import { computeHistogramBins, histogramPeak, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
+  import { computeHistogramBins, histogramBarHeightFraction, histogramPeak, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
   import {
     HEATMAP_GRID_SIZE,
     isHeatmapCellInHitZone,
@@ -71,6 +73,8 @@
     onWatchReplay?: () => void
     /** 底栏「重试」：照官方重开同一类局。实况走选歌页的同一条开局路径（并写最近游玩时间）；重看与 autoplay 再看一遍、不写（由 `App.svelte` 负责）。缺省时不可用。 */
     onRetry?: () => void
+    /** 是否播准确率圈与评级字母的入场时间线（46g，D290）。`App.svelte` 按官方 `ResultsScreen.cs:184-187` 的条件传入：游玩或非 autoplay 的回放进来才播。 */
+    playTimeline?: boolean
     onBack: () => void
   }
   let {
@@ -85,11 +89,13 @@
     canWatchReplay = false,
     onWatchReplay,
     onRetry,
+    playTimeline = false,
     onBack,
   }: Props = $props()
 
   const rankDisplay = $derived(computeRankDisplay(state.rank, state.hasFailed, hasHiddenOrFlashlight))
-  const rankLetterSpacing = `${RANK_LETTER_SPACING_EM}em`
+  /** 准确率圈与时间线用的评级：失败恒为 F（官方 `score.Rank`），否则按银色 mod 升级。 */
+  const displayRank = $derived(state.hasFailed ? ScoreRank.F : adjustRankForSilverMods(state.rank, hasHiddenOrFlashlight))
   const starText = $derived(starRating === null ? '—' : formatStarRating(starRating))
 
   // 判定明细：`ScoreInfo.GetStatisticsForDisplay` 的行（见 `resultsBreakdown.ts`）。
@@ -237,16 +243,14 @@
         </header>
       {/if}
 
-      <div class="rank-wrap" style:letter-spacing={rankLetterSpacing}>
-        <!-- 46e（DEBTS D282）：官方 `RankText.cs:44-52` 是 `GlowingSpriteText`，光晕是字的一份副本，画在字的下面（见 `.rank-glow` 的样式注释）。
-             这份副本 aria-hidden，且不在 `results-rank` 里，所以 `results-rank` 的 textContent 仍是评级本身。 -->
-        <div class="rank-glow" aria-hidden="true" data-testid="results-rank-glow" style:color={`var(${rankDisplay.cssVar})`}>
-          <FixedWidthText text={rankDisplay.text} />
-        </div>
-        <div class="rank" data-testid="results-rank">
-          <FixedWidthText text={rankDisplay.text} />
-        </div>
-      </div>
+      <AccuracyCircle
+        rank={displayRank}
+        accuracy={state.accuracy}
+        silver={hasHiddenOrFlashlight}
+        text={rankDisplay.text}
+        cssVar={rankDisplay.cssVar}
+        {playTimeline}
+      />
 
       <dl class="stats">
         <dt>分数</dt>
@@ -305,8 +309,9 @@
               {#each histogramBins as bin, i (i)}
                 <span
                   class="histogram-bar"
+                  class:histogram-bar-empty={bin.total === 0}
                   class:histogram-bar-centre={i === HISTOGRAM_CENTRE_BIN_INDEX}
-                  style:height={`${histogramMax > 0 ? (bin.total / histogramMax) * 100 : 0}%`}
+                  style:height={`${histogramBarHeightFraction(bin.total, histogramMax) * 100}%`}
                   data-count={bin.total}
                 ></span>
               {/each}
@@ -415,10 +420,44 @@
   /* 上下留白收紧（DEBTS D253 的视觉第 2 轮）：1280×720 下判定明细要在底栏之上，不用滚动；这是这一屏最要扫读的一块。
    * 第 6 轮：`main` 为工具栏让出 40px。这里顶内边距 1.5rem → 0.75rem（歌名与工具栏之间留 12px），`.card-info`、`.rank-wrap`、`.stats` 的底外边距各收 8–12px，
    * 合计 −40px，与让出的 40px 抵消：判定明细的位置与第 5 轮相同。 */
+  /* 46g：评级光晕的模糊半径，由 AccuracyCircle 的 .rank-glow 读取（自定义属性沿 DOM 继承）。 */
+  main {
+    --rank-glow: 3px;
+  }
+
   .results-scroll {
     min-height: 0;
     overflow-y: auto;
     padding: 0.75rem 30px 2rem;
+  }
+
+  /* 46g（D288）：官方 `OsuScrollbar`（`OsuScrollContainer.cs:88-127`）：宽 10（`:32` SCROLL_BAR_WIDTH）、两侧各留 3 的 margin（`:23-31`）、圆角 5（`:103`）、
+   * 最短 30（`:96`，SCROLL_BAR_WIDTH * 3）；平时 Gray8、悬停 GrayF、拖动时高亮。颜色取本仓令牌。
+   * 16 px 轨道 = 10 + 2×3；3 px 透明边框 + content-box 裁剪，得到 10 px 宽的可见滑块。 */
+  .results-scroll::-webkit-scrollbar {
+    width: 16px;
+  }
+
+  .results-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .results-scroll::-webkit-scrollbar-thumb {
+    min-height: 30px;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: var(--gray-400, #8a8a95) content-box;
+    background-clip: content-box;
+  }
+
+  .results-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--gray-50, #f4f4f8) content-box;
+    background-clip: content-box;
+  }
+
+  .results-scroll::-webkit-scrollbar-thumb:active {
+    background: var(--hud-accent, #4dd0c4) content-box;
+    background-clip: content-box;
   }
 
   .card {
@@ -507,47 +546,6 @@
 
   .info-mods {
     color: var(--text-secondary, #999);
-  }
-
-  /* 46d 2b：评级字母逐字定宽（FixedWidthText，缺省参考字符 0；官方 `GlowingSpriteText.cs:28` 对它强制 fixedWidth）。
-   * 46e（DEBTS D271）：字距在 `.rank-wrap` 的 `style:letter-spacing` 上（两层都继承），取自 `resultsRank.ts` 的 `RANK_LETTER_SPACING_EM`（官方 `RankText.cs:49` 的
-   * `Spacing (-15, 0)` ÷ 字号 76，见 `RankText.cs:51`）。字距随字母的前进宽走，所以对定宽格同样生效。 */
-  .rank-wrap {
-    position: relative;
-    margin: 0 auto 0.5rem;
-    font-size: 4rem;
-    font-weight: 800;
-  }
-
-  /* 46e（DEBTS D282）：评级字母照官方 `RankText.cs:44-52`（`GlowingSpriteText`）：字是白的（`OsuSpriteText` 缺省白字，`Colour4.White`），
-   * 后面叠一层等级色的模糊光晕，加法混合（`GlowingSpriteText.cs:63-65`：`BlurSigma = blur_sigma`，`blur_sigma = 3f`（`:15`），`EffectBlending = Additive`）。
-   * 所有等级都这样，银色等级的光晕色是它自己的 `--rank-xh` / `--rank-sh`。光晕是 `.rank-glow`（同排版的副本，画在字的下面），`--rank-glow` 是它的模糊半径。
-   * 节拍效果（`--beat-pulse`）叠在这个基线上，谷底只剩基线，不会归零。 */
-  .rank {
-    position: relative;
-    color: #fff;
-  }
-
-  .rank-glow {
-    --rank-glow: 3px;
-    position: absolute;
-    inset: 0;
-    filter: blur(var(--rank-glow));
-    mix-blend-mode: plus-lighter;
-    pointer-events: none;
-    user-select: none;
-  }
-
-  /* beatSync 挂载（38 号票）：`beat-live`/`idle`/`kiai` 由 `attachBeatSync` 写入 `<main>`，模板里永远不会字面出现这几个类名——
-   * `:global()` 告诉编译器这是故意的动态选择器（同 `Toolbar.svelte`/`SettingsScreen.svelte` 的注释）。
-   * `prefers-reduced-motion: no-preference` 反选：默认只有静态的 `--rank-glow` 基线。 */
-  @media (prefers-reduced-motion: no-preference) {
-    main:global(.beat-live) .rank-glow {
-      filter: blur(calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)));
-    }
-    main:global(.idle) .rank-glow {
-      filter: blur(calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)));
-    }
   }
 
   .stats {
@@ -646,10 +644,15 @@
     gap: 1px;
   }
 
+  /* 46g（D286）：柱子最矮 2% 图高，圆角（官方 `Circle` 即 CircularContainer，半径是短边的一半）；空桶是 2% 的灰点（`HitEventTimingDistributionGraph.cs:213、:258-271`）。 */
   .histogram-bar {
     flex: 1;
-    min-height: 1px;
+    border-radius: 999px;
     background: var(--hud-accent, #4dd0c4);
+  }
+
+  .histogram-bar-empty {
+    background: var(--gray-500, #75757b);
   }
 
   .histogram-bar-centre {
