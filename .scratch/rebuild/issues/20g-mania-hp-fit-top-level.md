@@ -65,7 +65,7 @@
 
 ## 第一阶段审查（2026-10-27，leader）
 
-[报告](../lane-reports-2026-10-01/20g-evidence/seg1-report.md)与[修复轮报告](../lane-reports-2026-10-01/20g-evidence/seg1-fix1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/20g-evidence/seg1/)。换构造之前的 r2、r3 两批读数已作废，没有入库。代码提交在 `lane/20g`（`4777ce2`）。
+[报告](../lane-reports-2026-10-01/20g-evidence/seg1-report.md)与[修复轮报告](../lane-reports-2026-10-01/20g-evidence/seg1-fix1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/20g-evidence/seg1/)。换构造之前的 r2、r3 两批读数已作废，没有入库。代码提交在 `lane/20g`（`d57511e`）。
 
 **leader 复核**
 - 直接：在工作树里逐文件重跑单测，hpTopLevel 8/8、holdJudgements 11/11、seek 7/7、ManiaRuleset 13/13、judgementCountSymmetry 12/12、healthProcessor 32/32（TAP 在 `seg1/leader/`）。
@@ -81,3 +81,18 @@
 - D284 等第二阶段端到端过了再核销。
 
 **第二阶段**：端到端回归，清单见报告第 5 节：核心是 `gameplay-real-input`，另有 8 个只查游玩屏就绪的 spec。排在 20e 第二阶段之后（`lane/20g` 含 20e 的代码）。
+
+## 第二阶段审查与关票（2026-10-27，leader）
+
+[报告](../lane-reports-2026-10-01/20g-evidence/seg2-report.md)原样落盘，证据在 [seg2/](../lane-reports-2026-10-01/20g-evidence/seg2/)：27 个 spec 逐个跑的 JSON、日志与 GPU 记录（`e2e/`），合并后逐文件重跑的单测（`unit/`），检查链首尾，驱动与汇总脚本。这一段没有改代码，`lane/20g` 仍是 `0e18cc9`，并进集成分支 `5b1b748`。
+
+**leader 复核**
+- 直接：逐个读 27 份 JSON 的 `stats`：expected 合计 257，unexpected 0，flaky 0，skipped 2，读数在 `seg2/leader-json-counts.txt`。skip 的两条是 46e 的视觉取证，只在设了 `OW_46E_SHOTS` 时跑，与 20e 那次相同。27 份 GPU 记录的 LUID 都是 `0,86649`。
+- 直接：集成态（`5b1b748`）检查链退出码 0，svelte-check 0 错误，单测 4140 条全过、todo 0（`seg2/leader/check-chain-27a3f19.txt`）。
+- 间接：实现方逐文件对照了 20e 第二阶段同一批 spec 的 JSON，27/27 计数相同。
+
+**裁定**
+1. **端到端回归：接受。** 这批 spec 里没有读 mania 血量数值的断言，所以端到端只证明没有回归。HP 拟合本身由第一阶段的单测与拔线证明（「第一阶段审查」）。
+2. **第一阶段报告第 5 节的归类，实现方订正一处：接受。** `22h4-mania-exclusion` 不进游玩屏，只在选歌页的 mod 面板里点芯片，不算「只查游玩屏就绪」。逐个核过、真的跑了 mania 游玩屏的有 7 个：16c、19c、22d、22h4-flashlight、22h4-silver-rank、39b、gameplay-four-modes。另外 22h4-mania-cover 也进了。
+
+**关票**：要做 1–4 与验收全部满足。D284 核销。`ManiaRuleset.ts` 交给 20f（README「文件归属」）。

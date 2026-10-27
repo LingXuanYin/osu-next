@@ -96,3 +96,22 @@
 - **A**：裁定 2、3、4、5、6、7，加上它们的单测与单测层拔线，检查链。[brief](../lane-reports-2026-10-01/46-impeccable/46g/fix-a-brief.md)。
 - **B**：裁定 8，抽 helper，写好端到端 spec，不跑。
 - 第二阶段：端到端、端到端拔线、回归、视觉循环，按票面「验收」。
+
+## 修复轮 A 审查（2026-10-27，leader）
+
+实现方报告写在返回文本里，leader 没有单独落盘，要点记在这里；证据是 `lane/46g` 工作树里的 `.tmp/46g/evidence/fix-a/`。代码由 leader 按路径提交在 `lane/46g`（`793b36a`）。没开浏览器。
+
+**leader 复核**
+- 直接：逐文件重跑单测：`scoreProcessor` 20/20、`resultsAccuracyTimeline` 23/23、`resultsHistogramBars` 11/11、`resultsRank` 7/7、`resultsHistogram` 8/8、`resultsBreakdown` 16/16。三根单测层拔线的运行原文逐份读过：a1（按模式取截断永远给基类的）红 2，a4（统计项不错开）红 1，a5（分段上移量写成 0）红 2。
+- 直接，回源：官方基类 `RankFromScore`（`osu.Game/Rulesets/Scoring/ScoreProcessor.cs:559-572`）只按截断分档，catch 的覆写同一形状、换一组截断。本仓 catch 现在只覆写 `accuracyCutoffs()`，沿用基类的 `rankFromScore`，与官方等价。
+- 间接（读 diff）：
+  - 直方图每段的高与上移量照 `heightForValue` / `offsetForValue`。正中那一桶的第一段与正中的空点是白色，其余空桶灰色。载入时高与上移量乘同一个缓动进度，等价于官方两个变换同时从 0 开始走。
+  - `Results.svelte` 的时钟用了 `svelte/store`，不用 `$state`：这个组件的 prop 叫 `state`，`$state` 会被编译器当成对它的订阅（Svelte 的 `store_rune_conflict`）。接受。
+  - 按模式取截断，结算页的接线（`Results.svelte` 传 `accuracyCutoffsForMode(mode)`）没有单测，由修复轮 B 的 catch 端到端证明。
+
+**留给第二阶段的**
+- `DrawableRank` 现在只是一个色块配一个字母。官方 `osu.Game/Online/Leaderboards/DrawableRank.cs:25-62`：64×32 的胶囊，底色是评级色，上面一层 Triangles 纹理，字母按评级取色（`:89-115`：S、X 是竖直的金色渐变，银色评级是银白渐变，A–D 各一色），Numeric 字、字距 −3、阴影。第二阶段的视觉循环照这个结构做（用 impeccable），颜色进令牌。
+- `46a-a11y` 在结算页按渲染像素读对比度。统计项现在会淡入，读数的时机可能落在淡入中途。第二阶段先跑它，红了就看读数时刻。
+
+**修复轮 B**：[brief](../lane-reports-2026-10-01/46-impeccable/46g/fix-b-brief.md)。结算页的时钟改成可注入（照 `src/screens/loader/loaderClock.ts`），抽 helper，写端到端 spec，不跑。D293 一并做。
+- autoplay 进结算不播时间线：产品里没有开 autoplay 的入口（D211）。端到端与「不播时间线的入口也播」那根拔线做不了，登记 **D296 → 22g**。
