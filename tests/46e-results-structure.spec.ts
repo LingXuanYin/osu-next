@@ -255,7 +255,9 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByTestId('results-title')).toHaveText(TITLE)
       await expect(page.getByTestId('results-difficulty')).toHaveText(VERSION)
       await expect(page.getByTestId('results-creator')).toHaveText('46e-mapper')
-      await expect(page.getByTestId('results-stars')).toContainText(/★\s*\d+\.\d{2}/)
+      // 46f：星号不再是文字，是 `Icon`（star）；这里只改字符，读的仍是「两位小数的星级」。
+      await expect(page.getByTestId('results-stars')).toHaveText(/^\d+\.\d{2}$/)
+      await expect(page.getByTestId('results-stars').locator('svg[data-icon="star"]')).toHaveCount(1)
       await expect(page.getByTestId('results-mods')).toHaveText('EZ')
       for (const testid of IN_VIEWPORT_TESTIDS) await expectInViewport(page, testid, viewport)
 

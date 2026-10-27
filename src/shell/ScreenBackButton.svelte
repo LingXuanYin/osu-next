@@ -45,9 +45,10 @@
     pointer-events: auto;
   }
 
+  /* 46f（视觉循环第二轮）：箭头与「返回」之间的间距从 0.4em 收到 0.3em：0.4 时间距与箭头同宽，读成两样东西。 */
   .screen-back-button-icon {
     display: inline-block;
-    margin-right: 0.4em;
+    margin-right: 0.3em;
   }
 
   .screen-back-button::before {

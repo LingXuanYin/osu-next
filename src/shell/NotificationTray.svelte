@@ -225,7 +225,7 @@
               dismiss(item.id)
             }}
             data-testid="notification-dismiss"
-            aria-label="关闭通知"><Icon name={isOngoingProgress(item) ? 'times' : 'check'} /></button>
+            aria-label="关闭通知"><span class="dismiss-icon"><Icon name={isOngoingProgress(item) ? 'times' : 'check'} /></span></button>
         {/if}
       </div>
     {/each}
@@ -352,5 +352,11 @@
 
   .dismiss:hover {
     color: var(--text-primary);
+  }
+
+  /* 46f（视觉循环第一轮）：对勾比 16px 的字号略大（1.2em），与 20px 的圆钮之间留出呼吸。 */
+  .dismiss-icon {
+    display: inline-block;
+    font-size: 1.2em;
   }
 </style>

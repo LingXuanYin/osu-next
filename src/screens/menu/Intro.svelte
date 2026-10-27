@@ -76,10 +76,10 @@
     <!-- 官方 RulesetFlow：四模式图标横排飞向镜头（Scale 从 0.8 涨到 4）。图标与难度面板共用同一套自绘形状（RulesetIcon.svelte），
          不使用官方 OsuIcon 字体字形。 -->
     <div class="intro-rulesets" data-testid="intro-rulesets" style:--intro-ruleset-scale={frame.rulesetsScale}>
-      <span class="intro-ruleset-icon" aria-hidden="true"><RulesetIcon mode="osu" /></span>
-      <span class="intro-ruleset-icon" aria-hidden="true"><RulesetIcon mode="taiko" /></span>
-      <span class="intro-ruleset-icon" aria-hidden="true"><RulesetIcon mode="catch" /></span>
-      <span class="intro-ruleset-icon" aria-hidden="true"><RulesetIcon mode="mania" /></span>
+      <span class="intro-ruleset-icon" data-mode="osu" aria-hidden="true"><RulesetIcon mode="osu" /></span>
+      <span class="intro-ruleset-icon" data-mode="taiko" aria-hidden="true"><RulesetIcon mode="taiko" /></span>
+      <span class="intro-ruleset-icon" data-mode="catch" aria-hidden="true"><RulesetIcon mode="catch" /></span>
+      <span class="intro-ruleset-icon" data-mode="mania" aria-hidden="true"><RulesetIcon mode="mania" /></span>
     </div>
   {/if}
 
@@ -160,11 +160,22 @@
     transition: transform 200ms linear;
   }
 
-  /* 46f：RulesetIcon 撑满这个盒子。盒子取 0.8em，让四个形状的大小接近原来的字形；视觉上是否合适留给视觉循环。 */
+  /* 46f：RulesetIcon 撑满这个盒子。盒子取 0.8em（osu 环外径 13.8/16 个单位，taiko 圆环 13/16，二者同高）；
+     catch 水滴高 12/16、mania 柱高 11/16，按可见高度放大到与环同高（视觉循环第一轮定）。 */
   .intro-ruleset-icon {
     display: block;
     width: 0.8em;
     height: 0.8em;
+  }
+
+  .intro-ruleset-icon[data-mode='catch'] {
+    width: 0.92em;
+    height: 0.92em;
+  }
+
+  .intro-ruleset-icon[data-mode='mania'] {
+    width: 1em;
+    height: 1em;
   }
 
   .intro-lazer-logo {

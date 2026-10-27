@@ -45,6 +45,7 @@
   import { formatAccuracy } from '../scoring/formatUtils.ts'
   import { formatStarRating } from './songSelectStarRating.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
+  import Icon from '../shell/Icon.svelte'
   import { NEVER_FIXED_WIDTH_X_SUFFIX } from '../shell/fixedWidth.ts'
   import { csToRadius } from '../difficulty/difficultyRanges.ts'
 
@@ -230,7 +231,7 @@
           </p>
           <p class="info-creator">谱师 <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
           <p class="info-line">
-            <span class="info-stars" data-testid="results-stars">★ {starText}</span>
+            <span class="info-stars" data-testid="results-stars"><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
             <span class="info-mods" data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : '无 Mod'}</span>
           </p>
         </header>
@@ -495,6 +496,13 @@
 
   .info-stars {
     font-weight: 700;
+  }
+
+  /* 46f：星号是 `Icon`（star），跟随所在行的字色；与数字等高（视觉循环第一轮：0.85em 时比数字矮），与数字之间留一个字距。 */
+  .info-stars-icon {
+    display: inline-block;
+    font-size: 1em;
+    margin-right: 0.3em;
   }
 
   .info-mods {

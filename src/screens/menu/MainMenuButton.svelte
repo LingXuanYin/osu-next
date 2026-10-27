@@ -43,10 +43,10 @@
   <span class="mm-button-label">
     <span class="mm-button-icon" aria-hidden="true">
       {#if role === 'play'}
-        <!-- 46f（D2）：开始游玩用原创几何的圆形标志（实心圆加一圈环）。官方这一格是 OsuIcon.Logo（ButtonSystem.cs:178），字形不可抄；本仓的标志也是圆形。 -->
+        <!-- 46f（D2）：开始游玩用原创几何的圆形标志（实心圆加一圈环）。官方这一格是 OsuIcon.Logo（ButtonSystem.cs:178），字形不可抄；本仓的标志也是圆形。环宽 2.5 与 FA 实心图标的笔画同重（视觉循环第一轮定），盘径 3.5 让环与盘之间的空隙与环宽相称（第二轮定）。 -->
         <svg class="mm-play-mark" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
-          <circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5" />
-          <circle cx="8" cy="8" r="4" />
+          <circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" />
+          <circle cx="8" cy="8" r="3.5" />
         </svg>
       {:else}
         <Icon name="cog" />
