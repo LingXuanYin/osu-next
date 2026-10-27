@@ -47,3 +47,42 @@
 - 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/17d`（分支 `lane/17d`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/17d-evidence/brief.md)。
 - 档位 haiku max：先用最便宜的档，审查不过再升档。
 - 与 20f 修复轮、21b-1 b1 段同时进行：三者的文件没有重叠，20f 改 `ManiaRuleset.ts`，21b-1 改 `GameplayMenu.svelte`、`Gameplay.svelte`。
+
+## 第一阶段审查（2026-10-28，leader）
+
+[报告](../lane-reports-2026-10-01/17d-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/17d-evidence/seg1/)：改前改后逐文件的单测原文、拔线的 diff 与运行原文、端到端清单的 grep 脚本与结果。全量单测日志只留首尾。代码由 leader 按路径提交在 `lane/17d`（`f6aaf83`）。
+
+**leader 复核**
+- 直接：在工作树里重跑 `OsuRuleset.stackedPress.test.mts`，4/4（`seg1/leader-unit-stackedPress.txt`）。拔线 m1 的运行原文：红 3，绿 1，绿的是不叠的那一条，本来就不该红。
+- 直接（回源，`pinned-b11b274d`）：
+  - `HitObjectContainer.cs:184-186`（开始得早的先收输入）；
+  - `DrawableHitCircle.cs:69-70`（`CanBeHit`、`Hit`）、`:268-299`（`HitReceptor.OnPressed`：光标在圆上就收下，不论判没判出结果）。
+- 间接（读 diff）：改动只换了选哪个圆圈。循环升序走 `this.circles`，取第一个还没判、光标在圆内的，然后停下。note lock、强制 miss、24e 的 `headHitPresses` 都没动，挂在新选中的目标上。
+- 存活门：本仓不做存活过滤。实现方推断这与官方等价，依据是 preempt 最短 450 ms，大于 miss 窗 400 ms：还没进存活期的圆圈判不出结果，被选中也不会判。leader 核过推理，接受。
+
+**裁定**
+1. **目标选择与单测：接受。**
+2. **命中位置照官方的 `ClosestPressPosition`：并进本票**（实现方的「范围外的观察」第 1 条），登记 **D301 → 17d**，做法见下面的「范围追加」。这是同一条按下路径：按下送到哪些圆圈、哪个圆圈收下。
+3. **倒回之后计数表里留下计数为 0 的键**（观察第 2 条）：这是 26 号以来就有的行为，不是本票引入的。结算页的明细行从固定的 `DISPLAY_ORDER` 出，计数取 `get(...) ?? 0`，满数为 0 的行不出（`src/screens/resultsBreakdown.ts:164-185`，leader 读过）。所以计数为 0 的键与没有这个键显示一样；判定次数的 x / y 是求和，也不受影响。不登记。
+4. **旧回放在叠圈处会重放出不同的判定**（观察第 3 条）：回放存的是输入帧，按新的、照官方的规则重放就该如此。不登记。
+5. **第二阶段的回归清单**：实现方的 29 个是宽口径 grep，其中选歌、结算、a11y 一类大多不进游玩。第二阶段的 brief 里写明：先逐个确认它们会不会进游玩并按下，再定跑哪些；另加实现方列出的筛选外的游玩、回放 spec。
+
+**修复轮（不开浏览器）**：做「范围追加」，并照第一阶段报告第 4 节的设计写好新的端到端 spec，不跑。[brief](../lane-reports-2026-10-01/17d-evidence/fix1-brief.md)。
+
+## 范围追加（2026-10-28，leader，DEBTS D301）
+
+- **官方**（leader 回源核过）：
+  - 圆圈还没判完时，每一次送到它这里的左右键按下，都会更新离圆心最近的按下位置 `ClosestPressPosition`，不论光标在不在圆上（`DrawableHitCircle.cs:270-271`、`:277-286`）。按下送到哪里，照本票的先后：开始得早的先收到，有一个圆圈收下就不再往后送。
+  - 判定时，主动（`:160-166`）与被动 miss（`:139-145`）都把这个位置记进 `CursorPositionAtHit`（`:169-175`）。没有按下送到过的记 null。
+  - 热力图收所有带位置的事件（`osu.Game.Rulesets.Osu/Statistics/AccuracyHeatmap.cs:221-226`）。
+- **本仓**：`judgeCircle` 记的是判出结果的那一下的位置；被动 miss 记 null。
+- **验收**（单测）：
+  - 先在圆外按一下（按下送到了它但没收下），再在圆内按下判中：记的是离圆心更近的那一下；
+  - 太早按在圆内（判不出结果、被收下），再按在圆内靠边处判中：记更近的那一次；
+  - 没有按下送到过的被动 miss，位置为 null；有按下送到过的被动 miss，位置是那次按下；
+  - `extractHeatmapSourcePoints` 收进了被动 miss 的点；
+  - 倒回到按下之前再前进，位置与从零播放逐项相同。
+- **拔线**：
+  - 改回只记判出结果那一下的位置，前两条要红；
+  - 被动 miss 不记位置，第三条要红。
+- 关票时核销 D301。
