@@ -123,3 +123,7 @@
   - 端到端拔线；
   - 回归：先逐个核第一阶段点名的 12 个，再跑会进游玩或结算页的那些。
   - 关票时核销 D300、D301。
+
+## 第二阶段派发（2026-10-29，leader）
+
+浏览器通道放行。leader 先把集成分支 `ac09855` 并进 `lane/17d`（`1ea4f6b`）：集成分支这段时间没碰 `OsuRuleset.ts`，没有冲突。haiku max，[brief](../lane-reports-2026-10-01/17d-evidence/seg2-brief.md)。对照用的集成分支提交是 `ac09855`。`shell-toolbar-jukebox` 的 `:964` 与 `:1204` 都属于 D315，只有这两条红时不用对照。

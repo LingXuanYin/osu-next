@@ -76,3 +76,9 @@
 - **过渡屏上的滚轮调音量**：官方加载页挂了 `GlobalScrollAdjustsVolume`（`osu.Game/Screens/Play/PlayerLoader.cs:212`），滚轮改主音量并出 OSD。
 - 16b 的过渡屏不带这一项（它的 `AllowGlobalTrackControl => false` 只管音轨选择，不管音量）。本票做完滚轮与 OSD 之后接进过渡屏，**注意与选歌页的同一手势不要冲突**：过渡屏期间选歌页已卸载。
 - 16b 的裁定表把这行记为 38f（16b 票面「裁定（审第一阶段报告后）」第 10 条）。
+
+## 范围追加（2026-10-28，leader，DEBTS D303）
+
+- 三个全局动作登记了默认键、没有处理器：`toggleNotifications`（Ctrl+N）、`toggleFpsDisplay`、`takeScreenshot`（F12）。官方出处见 D303。
+- 一并纳入「全局动作分发」那张动作表。`toggleSettings` 已由 32c 第一阶段补上（工具栏设置按钮的热键），`toggleNotifications` 照同一个写法（工具栏通知按钮的热键）。
+- `takeScreenshot` 在浏览器里怎么落（下载 PNG 还是不做），开工时照官方 `ScreenshotManager.cs` 定，写明裁定。

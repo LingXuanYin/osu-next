@@ -73,3 +73,71 @@
 6. **第二阶段的回归清单：接受。** 两份 39d 与 `22h4-hd-alpha` 都跑。
 
 **修复轮（不开浏览器）**：裁定 2–5，[brief](../lane-reports-2026-10-01/18g-evidence/fix1-brief.md)。
+
+## 蓝屏后接手（2026-10-28，leader）
+
+- 机器 2026-10-28T01:36:39Z、02:02:42Z 两次蓝屏重启（System 日志 Kernel-Power 41），修复轮的实现方停在取 Font Awesome 包之后（01:59:42Z `npm pack` 进 `.tmp/18g/fa/`），还没改代码，`lane/18g` 工作树干净。
+- 接不回原来的实现方，派了新的（haiku max，同一份 [brief](../lane-reports-2026-10-01/18g-evidence/fix1-brief.md)）。先核那个包：`tar -tzf` 完整、两个字形文件非空无 NUL、tgz 的 sha512 等于 npm 登记的 integrity；不对就重取。
+- 上一个实现方读材料的记录压成摘要，放在 `.tmp/18g/evidence/fix1/prior-agent-digest.txt`（不入库）。
+
+## 修复轮中途裁定（2026-10-28，leader）
+
+实现方报了三处要 leader 定的（`.tmp/18g/evidence/fix1/progress.txt`）。
+
+1. **`src/modes/taiko/size.test.mts:127-128`**：它断言图标直径 = 环半径 × 1.1，这是我方自绘图标的比例。中心圆照官方 Argon 改了以后它会按设计变红。允许改，断言的用意保留，数值换成官方的，逐个写出处：`ArgonSwellCirclePiece.cs:23-31` 的 `ICON_SIZE` 与缩放 (0.8, 1)，`ICON_SIZE` 的定义处也写上。
+2. **`tests/18e-*.spec.ts:316-317`**：同理，按官方改断言，这一轮只过类型检查，第二阶段跑。
+3. **39d 的 spec、渲染器预加载的 `taiko-swell` 纹理**：这一轮不动。报告里写清改完之后这张纹理还被哪条路径用到，删不删留给 39j（导入皮肤的摇铃归它）。
+
+## 修复轮审查（2026-10-28，leader）
+
+**接受。** 代码提交在 `lane/18g` = `2e5d059`。[报告](../lane-reports-2026-10-01/18g-evidence/fix1-report.md)原样落盘，证据在 [`fix1/`](../lane-reports-2026-10-01/18g-evidence/fix1/)（含 Font Awesome 字形的比对脚本 `icon-compare.mjs.txt` 与两次运行的原文；包本身留在工作树的 `.tmp/18g/fa/`，不入库）。
+
+leader 核了什么：
+
+- **检查链**：`check-chain-run1.txt` 写于 03:49:27Z，退出 0，单测 4220/4220。源码最后一次改动是 03:45:08Z，早于这一轮，所以读数覆盖终态。
+- **`ICON_SIZE = 20 / 70`**：回源核了 `ArgonCirclePiece.cs:20`。
+- **星号图标**：`ArgonSwellCirclePiece.cs:23-31` 里图标相对中心圆铺满，大小 `ICON_SIZE`、缩放 (0.8, 1)，与 size.test 的新断言一致。
+
+裁定：
+
+1. **导入皮肤的摇铃贴图这一轮被去掉了，39d 会红：这是本轮引入的回归，进修复轮 2。**
+   - 改法：只有内置皮肤画 Argon 中心圆。导入的皮肤提供了 `taiko-swell` 贴图（`getSkinTextureScale('taiko-swell') !== undefined`，与 `legacyRoll` 的判法相同）时，照修复轮之前（`26e7f19`）的样子画它。
+   - 进度弧哪种皮肤都不画。
+   - 39d 不改，第二阶段跑，要绿。
+   - 官方导入皮肤的摇铃是 `LegacySwell`，按 `spinner-circle` 判（`TaikoLegacySkinTransformer.cs:140-144`），归 39j，已写进 39j 票面。
+2. **`swellRings.centre.test.mts` 的「两段与一段」那条**：期望值写的是字面 500，所以 m5 把它弄红是为了错的理由。改用模块常量，让它只测「阻尼可以分段相加」，进修复轮 2。
+3. **HD 下判定后生命周期 +30 ms**（`TaikoModHidden.cs:61-65`）没有建模：不登记。HD 下 tick 在判定前就已淡到 alpha 0，生命周期早结束 30 ms 与否在画面上没有差别。T8 断言的是画面上的性质（命中前后 alpha 都是 0），不受它影响。
+4. **T7 的判定时刻与按键时刻对齐**、T9 拔线会红：都是推断，第二阶段跑了再定。
+5. 实现方自己查出并修掉了 T7 读一个不存在的全局量（`__owTrackTimeMs`）、判定时刻断言因此被静默跳过的问题。第二阶段跑 T7 时核一遍：这条断言确实执行了。
+
+## 修复轮 2 审查（2026-10-28，leader）
+
+**接受。** 代码提交在 `lane/18g` = `712c43b`。[报告](../lane-reports-2026-10-01/18g-evidence/fix2-report.md)原样落盘，证据在 [`fix2/`](../lane-reports-2026-10-01/18g-evidence/fix2/)。
+
+leader 核了什么：
+
+- **改动面**：工作树里只有四个文件：渲染器、两份改过的单测、一份新单测。读了 diff。
+- **导入皮肤的摇铃照修复轮之前画**：逐项对了 `git show 26e7f19:src/modes/taiko/TaikoPlayfieldRenderer.ts`。
+  - 直径 = 本体半径 × 1.1（`:219`、`:1414`）；
+  - 每 250 ms 转一圈（`:1413`）；
+  - tint `0xffe066`（`:1515`）；
+  - 读数的 `iconDiameter` 取贴图的显示宽（`:924`）。
+  - 判法 `getSkinTextureScale('taiko-swell') !== undefined` 与 `legacyRoll` 同一套，构造时定。
+- **新单测读的是真实状态**：导入那条读渲染器里摇铃的子节点、贴图、tint、尺寸、旋转与钩子读数；内置那条反过来。
+- **拔线**（两根都核了「改到了」的记录 `mut-m5-all-applied.txt`、`mut-m6-all-applied.txt`，红的条数按运行原文数过）：
+  - m5（半衰期 500 改 250）红 4 条，都是钉官方 500 的；「两段与一段」那条在 m5 下仍绿，裁定 2 要的就是这个。
+  - m6（`legacySwell` 恒 false）红导入那条。
+- **检查链**：svelte-check 04:12:08Z 开跑，逐文件单测 04:11:20Z 起，都晚于源码最后一次改动（04:10:53Z），读数覆盖终态。检查链退出 0，单测 4222/4222；逐文件 24 个，271/271。
+- **39d 摇铃那条的推断**：读了 `tests/39d-taiko-legacy-texture-sizes.spec.ts:651-720`。
+  - 它算的图标直径（`:680`）与中心（`:681-682`）和渲染器一致；两个采样点（中心、0.45 倍图标直径处）都落在贴图里。
+  - tint 之后两种颜色仍过它的主导通道判据（`:689-690`；`:684-685` 的注释里自己算过）。
+  - 两环画在贴图之前，贴图不透明，盖得住。
+  - 推断成立，第二阶段照样要跑。
+
+裁定：
+
+1. **第二阶段的回归加四份**：`18f-taiko-scroll-speed`、`18h-taiko-absolute-scroll-speed`、`22c-mod-composition`、`22h4-flashlight`。它们都读摇铃或鼓卷的状态；第一阶段报告的清单只按票面「验收」3 列，没有它们。
+2. **第二阶段加一根端到端拔线**：`legacySwell` 恒 false，39d 摇铃那条要红，证明导入皮肤的摇铃贴图接在真实入口上。m6 只在单测层红过。
+3. **不跑 Impeccable 检测器**：本票只改 Pixi 绘制，不在交付规则 3 的适用范围内（README「从 4.5 批起的交付规则」3）。视觉循环照票面「验收」2 与 CLAUDE.md 做。
+
+**第二阶段**：开浏览器，排在浏览器通道里，[brief](../lane-reports-2026-10-01/18g-evidence/seg2-brief.md)。

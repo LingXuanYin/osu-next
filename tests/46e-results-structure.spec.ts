@@ -27,19 +27,11 @@
 import { test, expect, type Page } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { waitForGameplayPlaying, waitUntilTrackTime } from './helpers/gameplayReady'
-import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
-import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
-
-const TITLE = '46e results structure'
-const VERSION = '46e slider'
-const HEAD_TIME_MS = 2000
-const FINAL_READ_MS = 6300
+import { TITLE, VERSION, buildFailOsz, buildOsz, playSliderRound } from './helpers/results46'
 
 const VIEWPORTS: ReadonlyArray<{ width: number; height: number }> = [
   { width: 1280, height: 720 },
@@ -56,47 +48,6 @@ const IN_VIEWPORT_TESTIDS: readonly string[] = [
   'results-retry',
   'results-back',
 ]
-
-function buildOsu(setId: number): string {
-  return `osu file format v14
-
-[General]
-AudioFilename: audio.wav
-Mode: 0
-StackLeniency: 0.7
-
-[TimingPoints]
-0,2000,4,2,0,100,1,0
-
-[Metadata]
-Title:${TITLE}
-TitleUnicode:${TITLE}
-Artist:46e-artist
-ArtistUnicode:46e-artist
-Creator:46e-mapper
-Version:${VERSION}
-Tags:
-BeatmapID:0
-BeatmapSetID:${setId}
-
-[Difficulty]
-HPDrainRate:0
-CircleSize:4
-OverallDifficulty:0
-ApproachRate:9
-SliderMultiplier:0.4
-SliderTickRate:1
-
-[HitObjects]
-256,192,${HEAD_TIME_MS},2,0,L|336:192,1,80
-`
-}
-
-function buildOsz(setId: number): Buffer {
-  const wavDataUri = synthSoundDataUri({ durationMs: 10000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
-  const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
-  return Buffer.from(zipSync({ '46e.osu': new TextEncoder().encode(buildOsu(setId)), 'audio.wav': wavBytes }))
-}
 
 /** 导入夹具、勾上 EZ、回到可开始的状态（不开局）。 */
 async function importAndPickEz(page: Page): Promise<void> {
@@ -182,51 +133,6 @@ async function countScoreRecords(page: Page): Promise<number> {
         }
       }),
   )
-}
-
-/**
- * 打一局滑条。三种打法（都是真实按键，不 seek）：
- *   · `hold`：Z 在头前 60ms 按下打头，一路按住越过 tick（4000ms）与尾（6000ms），6300ms 松开。头键不松开，tick 与尾判命中。
- *   · `tickMiss`：24e 的时间线。X 在头外早按（1500ms），Z 在头前 60ms 打头，Z 在 2800ms 单独松开、X 一路按住到 6300ms。
- *     实测（2026-10-27 第一次实跑）：tick 与尾都判 miss（24e 的 tick miss 时间线，尾同样没中），头判 Great，所以这是一局通过。
- *   · `none`：什么都不按，三个判定全部 miss。第二局故意打得不一样，让「回放的分数 = 本局分数」能分辨出「回放进了别的回放」。
- */
-type SliderScript = 'hold' | 'tickMiss' | 'none'
-
-async function playSliderRound(page: Page, script: SliderScript): Promise<void> {
-  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
-  await waitForGameplayPlaying(page)
-
-  const box = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-    const rect = el.getBoundingClientRect()
-    return { width: el.clientWidth, height: el.clientHeight, left: rect.left, top: rect.top }
-  })
-  const transform = createOsuPlayfieldTransform(box.width, box.height)
-  const head = transform.toCanvas(256, 192)
-
-  if (script === 'tickMiss') {
-    const away = transform.toCanvas(256, 360) // 头外：X 的早按落在这里，不会被记成 headHitAction（24e 同一理由）
-    await page.mouse.move(box.left + away.x, box.top + away.y)
-    await waitUntilTrackTime(page, HEAD_TIME_MS - 500)
-    await page.keyboard.down('x')
-  }
-
-  await page.mouse.move(box.left + head.x, box.top + head.y)
-  await waitUntilTrackTime(page, HEAD_TIME_MS - 60)
-  if (script !== 'none') await page.keyboard.down('z')
-
-  if (script === 'tickMiss') {
-    await waitUntilTrackTime(page, HEAD_TIME_MS + 800)
-    await page.keyboard.up('z')
-    await waitUntilTrackTime(page, FINAL_READ_MS)
-    await page.keyboard.up('x')
-  } else {
-    await waitUntilTrackTime(page, FINAL_READ_MS)
-    if (script === 'hold') await page.keyboard.up('z')
-  }
-
-  await expect(page.getByTestId('results')).toBeVisible({ timeout: 15_000 })
 }
 
 /** 断言元素的整个包围盒落在视口之内（CSS 像素，相对视口左上角）。 */
@@ -355,47 +261,6 @@ test('底栏「重试」开同一张谱面、同一组 mods，并更新最近游
 
   expect(errors).toEqual([])
 })
-
-// 视觉取证用的失败谱面：HP 10，每个 Miss 扣血，不按键就约 5 个圆之后失败，结算页显示 F（与 46a 的 failerOsz 同一原理）。
-function buildFailOsz(setId: number): Buffer {
-  const circles: string[] = []
-  for (let i = 0; i < 12; i++) circles.push(`${100 + (i % 4) * 100},${150 + (i % 3) * 100},${1000 + i * 500},1,0,0:0:0:0:`)
-  const osu = `osu file format v14
-
-[General]
-AudioFilename: audio.wav
-Mode: 0
-StackLeniency: 0.7
-
-[TimingPoints]
-0,2000,4,2,0,100,1,0
-
-[Metadata]
-Title:46e fail
-TitleUnicode:46e fail
-Artist:46e-artist
-ArtistUnicode:46e-artist
-Creator:46e-mapper
-Version:46e fail
-Tags:
-BeatmapID:0
-BeatmapSetID:${setId}
-
-[Difficulty]
-HPDrainRate:10
-CircleSize:4
-OverallDifficulty:0
-ApproachRate:9
-SliderMultiplier:1.4
-SliderTickRate:1
-
-[HitObjects]
-${circles.join('\n')}
-`
-  const wavDataUri = synthSoundDataUri({ durationMs: 10000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
-  const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
-  return Buffer.from(zipSync({ '46e-fail.osu': new TextEncoder().encode(osu), 'audio.wav': wavBytes }))
-}
 
 /** 视觉取证的几何探针（只读 DOM，不改页面）：标题、顶栏、底栏、滚动区的矩形；标题中心与顶边上面是哪个元素；滚动区底边上面是谁。写进 `<名字>.probe.json`。 */
 const writeGeometryProbe = async (page: Page, dir: string, name: string): Promise<void> => {

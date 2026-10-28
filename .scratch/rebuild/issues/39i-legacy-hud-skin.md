@@ -39,3 +39,8 @@
 - port 块：**42470**。
 - **素材边界**：位图来自用户导入的 `.osk`，不进仓库；组件的位置/尺寸**常量**若在 `.cs` 里字面出现则可抄，指向 `ppy.osu.Game.Resources` 的贴图名永不可抄。
 - `src/screens/Gameplay.svelte` 与 16b / 37b / 40 / 05c /**07b** 串行。
+
+## 范围追加（2026-10-28，leader，DEBTS D305）
+
+- mania 旧版皮肤的连击数：官方是主 HUD 组件 `LegacyManiaComboCounter`（`osu.Game.Rulesets.Mania/Skinning/Legacy/ManiaLegacySkinTransformer.cs:98-130`），Y 取 `[Mania]` 段的 `ComboPosition`（`:109`）。本仓解码了它（`src/skin/ini/legacyManiaSkinDecoder.ts` 的 `comboPosition`），没人读。本票做旧版皮肤替换 HUD 组件时一并做。
+- 来源：39h 划范围时划出（39h 票面「派发」裁定 2）。

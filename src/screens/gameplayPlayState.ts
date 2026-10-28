@@ -12,7 +12,7 @@
 //     fail/complete 事件时静默吃掉"代替断言崩溃（生产环境防御性写法，测试里穷举过两者不会同时
 //     发生的所有可达路径）。
 //   - `onFailComplete()`：`GameplayClockContainer.Stop()` 在动画结束后才发生，不是失败瞬间——
-//     对应 `failing --failAnimationComplete--> finished` 才产出 `pauseClock` 效果。
+//     对应 `failing --failAnimationComplete--> failed` 才产出 `pauseClock` 效果（21b-1 起转到失败层，见下）。
 //   - `PauseCooldownDuration = 1000`：`playing` 状态下若距上次暂停不足 1000ms 谱面时间，
 //     `requestPause` 被拒绝（`pauseCooldownActive` 由调用方算好传入，本模块不认识时钟）。
 //
@@ -55,7 +55,22 @@
 //   - 本仓 `Gameplay.svelte` 未接入 storyboard/skip（`progressToResults(false)`，`Player.cs:516`
 //     的 skip 分支），所以本模块没有对应"跳过不延迟"的事件——留给接入 storyboard 的后续票。
 
-export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'failing' | 'resultsPending' | 'finished'
+// 21b-1 号票（失败层与失败后的流程）：失败演出结束不再进结算，改进 `failed`——失败层（官方 `FailOverlay`，
+// 与暂停层共用 `GameplayMenuOverlay`）露出，时钟停住（`onFailComplete`，`Player.cs:1020-1025`：`Stop()`、
+// `FailOverlay.Retries = RestartCount`、`FailOverlay.Show()`）。失败的一局走 `failed`，不走 `finishRun`，
+// 所以不进结算、也不入库（`App.svelte` 的 `handleFinish` 不会被调用）。
+//   - `failing --failAnimationComplete--> failed`：`pauseClock` + `showFailMenu`，取代原来的 `finished` + `finishRun`。
+//   - `failing --requestPause(key)--> failed`：演出中按返回键，演出直接跳到结束、弹出失败层，不退出
+//     （官方 `PerformExitWithConfirmation()` 的 `if (ValidForResume && HasFailed) FinishTransforms(true)`，`Player.cs:650-653`）：
+//     效果 `finishFailAnimation` + `pauseClock` + `showFailMenu`。`source: 'focus'` 仍是 NO_OP（官方
+//     `updatePauseOnFocusLostState` 经 `pausingSupportedByCurrentState` 挡掉，`!HasFailed` 那一项，`Player.cs:1055-1060`）。
+//   - `failed`：暂停与失焦都不响应（官方 `Player.cs:1055-1060` 的 `!GameplayState.HasFailed`；恢复同理，`:1062-1066`）。
+//     失败层上的重试走 `Gameplay.svelte` 的 `requestRestart()`（守卫见 `canRestartFrom`），退出走 `onQuit`，都不改这里的状态。
+//   - `fail` 的效果多一个 `playFailSound`，排在 `startFailSequence` 之前：失败样本与演出同时开始（`FailAnimationContainer.cs:80`、
+//     `:127`，`Start()` 里播 `failSample`），频率补间开始的同时或之前。
+// 失败层不算「游玩中」：`localPlayingState.ts` 的 `inGameplay` 只认 playing/paused/resumeGate，`failed` 自动落进 notPlaying。
+
+export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'failing' | 'failed' | 'resultsPending' | 'finished'
 
 /** `Player.cs:51`：`RESULTS_DISPLAY_DELAY`——通关后到结算画面出现前的固定延迟，真实时间。 */
 export const RESULTS_DISPLAY_DELAY_MS = 1000
@@ -94,7 +109,10 @@ export type PlayStateEffect =
   | 'hidePauseMenu'
   | 'showResumeGate'
   | 'hideResumeGate'
+  | 'playFailSound'
   | 'startFailSequence'
+  | 'finishFailAnimation'
+  | 'showFailMenu'
   | 'finishRun'
   | 'scheduleResults'
   | 'cancelScheduledResults'
@@ -136,7 +154,8 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
 
     case 'fail':
       if (state !== 'playing') return NO_OP(state)
-      return { state: 'failing', effects: ['startFailSequence'] }
+      // 21b-1：失败样本与演出同时开始（`FailAnimationContainer.cs:80`、`:127`）：先播样本，再开频率补间。
+      return { state: 'failing', effects: ['playFailSound', 'startFailSequence'] }
 
     case 'complete':
       // 21c 号票：不再直接进 `finished`——官方 `checkScoreCompleted` 把 `HasPassed=true` 后
@@ -157,7 +176,8 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
 
     case 'failAnimationComplete':
       if (state !== 'failing') return NO_OP(state)
-      return { state: 'finished', effects: ['pauseClock', 'finishRun'] }
+      // 21b-1：`onFailComplete()`（`Player.cs:1020-1025`）：停钟、弹失败层。失败的一局不进结算（不走 `finishRun`）。
+      return { state: 'failed', effects: ['pauseClock', 'showFailMenu'] }
 
     case 'requestPause':
       if (state === 'playing') {
@@ -168,6 +188,12 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
         // 官方 Pause()：IsResuming → CancelResume() → 回到"暂停中"，时钟本就还没重新启动，
         // 不需要再停一次；只需要收起确认门、重新亮出暂停菜单。
         return { state: 'paused', effects: ['hideResumeGate', 'showPauseMenu'] }
+      }
+      if (state === 'failing') {
+        // 21b-1：演出中按返回键（`source: 'key'`）：演出直接跳到结束、停钟、弹失败层，不退出（见文件头注释）。
+        // 失焦（`source: 'focus'`）：失败后 `pausingSupportedByCurrentState` 为假，直接吃掉，仍是 NO_OP。
+        if (event.source === 'focus') return NO_OP(state)
+        return { state: 'failed', effects: ['finishFailAnimation', 'pauseClock', 'showFailMenu'] }
       }
       if (state === 'resultsPending') {
         // 21c 号票补 + 核实修复：Esc（`source==='key'`）的官方链路（见文件头注释详细行号）最终
@@ -185,7 +211,7 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
         if (event.source === 'focus') return NO_OP(state)
         return { state: 'finished', effects: ['cancelScheduledResults', 'finishRun'] }
       }
-      return NO_OP(state) // loading/paused/failing/finished：不响应
+      return NO_OP(state) // loading/paused/failed/finished：不响应（failed 的暂停与失焦见 `Player.cs:1055-1060`）
 
     case 'requestResume':
       if (state !== 'paused') return NO_OP(state)
@@ -206,4 +232,20 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       return _exhaustive
     }
   }
+}
+
+/** 21b-1：哪一层游戏内菜单露出来。暂停层（`paused`）与失败层（`failed`）共用 `GameplayMenu` 组件，两者互斥；
+ *  恢复确认门（`resumeGate`）不是菜单，返回 null。 */
+export type GameplayMenuKind = 'pause' | 'fail'
+
+export function menuKindFor(state: GameplayPlayState): GameplayMenuKind | null {
+  if (state === 'paused') return 'pause'
+  if (state === 'failed') return 'fail'
+  return null
+}
+
+/** 21b-1：`Gameplay.svelte` 的 `requestRestart()` 守卫。暂停层的重试（官方 `PauseOverlay` 的 Retry）与失败层的重试
+ *  （官方 `FailOverlay.OnRetry`，`Player.cs:324`）走同一条重开。 */
+export function canRestartFrom(state: GameplayPlayState): boolean {
+  return state === 'paused' || state === 'failed'
 }

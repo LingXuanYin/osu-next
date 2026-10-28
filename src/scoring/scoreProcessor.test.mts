@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HitResult, defaultMinResultFor } from './hitResult.ts';
 import { createJudgementResult, type JudgementDescriptor } from './judgementResult.ts';
-import { ScoreProcessor, TaikoScoreProcessor } from './scoreProcessor.ts';
+import { ScoreProcessor, TaikoScoreProcessor, CatchScoreProcessor, BASE_ACCURACY_CUTOFFS, CATCH_ACCURACY_CUTOFFS, accuracyCutoffsForMode } from './scoreProcessor.ts';
 import { ScoreRank, adjustRankForSilverMods } from './rank.ts';
 import { ManiaScoreProcessor } from './scoreProcessor.ts';
 
@@ -356,4 +356,53 @@ test('apply/revert 对称性（Q12 自建回归）：ScoreProcessor 回退 N 步
     [...full.scoreResultCounts.entries()].sort(),
     [...partial.scoreResultCounts.entries()].sort(),
   );
+});
+
+// --- 截断准确率按模式取（46g 裁定 2）：官方 AccuracyCutoffFromRank，基类一份、catch 覆写一份 ---
+
+test('截断常数：基类与官方 ScoreProcessor.cs:34-39 一致；catch 与官方 CatchScoreProcessor.cs:14-19 一致', () => {
+  assert.deepEqual(BASE_ACCURACY_CUTOFFS, { x: 1, s: 0.95, a: 0.9, b: 0.8, c: 0.7, d: 0 });
+  assert.deepEqual(CATCH_ACCURACY_CUTOFFS, { x: 1, s: 0.98, a: 0.94, b: 0.9, c: 0.85, d: 0 });
+});
+
+test('accuracyCutoffsForMode：catch 取 catch 的截断，其余模式取基类的', () => {
+  assert.equal(accuracyCutoffsForMode('catch'), CATCH_ACCURACY_CUTOFFS);
+  assert.equal(accuracyCutoffsForMode('osu'), BASE_ACCURACY_CUTOFFS);
+  assert.equal(accuracyCutoffsForMode('taiko'), BASE_ACCURACY_CUTOFFS);
+  assert.equal(accuracyCutoffsForMode('mania'), BASE_ACCURACY_CUTOFFS);
+  assert.equal(accuracyCutoffsForMode(undefined), BASE_ACCURACY_CUTOFFS);
+});
+
+test('处理器的 accuracyCutoffs() 与模式函数给出同一份常数（结算页只拿模式，处理器的 rank 也必须一致）', () => {
+  assert.equal(new ScoreProcessor().accuracyCutoffs(), accuracyCutoffsForMode('osu'));
+  assert.equal(new CatchScoreProcessor().accuracyCutoffs(), accuracyCutoffsForMode('catch'));
+});
+
+test('rankFromScore 用同一份截断：基类在 0.95 给 S、catch 在 0.95 给 A（catch 的 S 线是 0.98）', () => {
+  const counts = new Map<HitResult, number>();
+  const base = new ScoreProcessor();
+  const catchSp = new CatchScoreProcessor();
+  assert.equal(base.rankFromScore(0.95, counts), ScoreRank.S);
+  assert.equal(catchSp.rankFromScore(0.95, counts), ScoreRank.A);
+  assert.equal(catchSp.rankFromScore(0.98, counts), ScoreRank.S);
+  assert.equal(catchSp.rankFromScore(0.9499, counts), ScoreRank.A);
+  assert.equal(catchSp.rankFromScore(0.9399, counts), ScoreRank.B);
+  assert.equal(catchSp.rankFromScore(0.85, counts), ScoreRank.C);
+  assert.equal(catchSp.rankFromScore(0.8499, counts), ScoreRank.D);
+  assert.equal(catchSp.rankFromScore(1, counts), ScoreRank.X);
+});
+
+test('rankFromScore 的每一档边界与截断常数一致（基类与 catch 各跑一遍，常数只写一次）', () => {
+  const counts = new Map<HitResult, number>();
+  for (const [sp, c] of [
+    [new ScoreProcessor(), BASE_ACCURACY_CUTOFFS],
+    [new CatchScoreProcessor(), CATCH_ACCURACY_CUTOFFS],
+  ] as const) {
+    assert.equal(sp.rankFromScore(c.s, counts), ScoreRank.S);
+    assert.equal(sp.rankFromScore(c.a, counts), ScoreRank.A);
+    assert.equal(sp.rankFromScore(c.b, counts), ScoreRank.B);
+    assert.equal(sp.rankFromScore(c.c, counts), ScoreRank.C);
+    assert.equal(sp.rankFromScore(c.d, counts), ScoreRank.D);
+    assert.equal(sp.rankFromScore(c.s - 1e-9, counts), ScoreRank.A);
+  }
 });
