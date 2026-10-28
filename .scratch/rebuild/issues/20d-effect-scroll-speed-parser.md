@@ -32,3 +32,10 @@
 
 - 18f 让 taiko 的 `scrollPxPerMsAt` 读 difficulty 点的 SV 并按 [0.01, 10] 夹紧。本仓 parser 写进 difficulty 点的 SV 与官方一样**不夹紧**（官方 `DifficultyControlPoint` 的 bindable 是 `Disabled = true`），所以这组数值与官方 effect 点的 `ScrollSpeed`（同样来自绿线、同样按 [0.01, 10] 夹紧，`EffectControlPoint.cs:22-26`）在全部取值上一致。
 - 本票把 effect 点补上之后，`scrollPxPerMsAt` 顺手改成读 `effectPointAt(...).scrollSpeed`——不是修缺陷，是让「读哪个控制点」与官方同源，免得以后两条路径再分叉。18f 的单测保留。
+
+## 第一段派发（2026-10-29，leader）
+
+- 档位改成 haiku max（票面原写 sonnet xhigh）：要做的 1–4 条与验收已经逐条写清，第一段是照规格写代码与单测，不需要判断；第二段的端到端与视觉另派。
+- 第一段写代码、不开浏览器：解析器、taiko 两处改读 effect 点、经解析器的 mania 单测、golden 逐条比对、spec 只写。[brief](../lane-reports-2026-10-01/20d-evidence/seg1-brief.md)，工作树 `.claude/worktrees/20d`，起点 `lane/20d` = `<pruned>`。
+- 冲突面（leader 核过各道对集成分支的三点 diff）：在制的道都不改 `parser.ts`、`controlPoints.ts`、`difficulty/taiko/preprocessing.ts`、`modes/taiko/convert.ts`、`modes/mania/scrollAlgorithm.ts`。
+- 端口块 **42610–42619**。
