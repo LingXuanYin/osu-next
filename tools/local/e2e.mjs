@@ -16,7 +16,7 @@ const pwArgs = rest.filter((a) => a !== '--gpu' && a !== '--no-build')
 console.log(`SESSIONNAME=${process.env.SESSIONNAME ?? 'unset'}`)
 
 await assertPortFree(port)
-const outDir = noBuild ? requireBuilt(slot) : build(slot, fromDir)
+const outDir = noBuild ? requireBuilt(slot, fromDir) : build(slot, fromDir)
 const resultsDir = join('.tmp', `${slot}-results`)
 
 console.log(`[local ${slot}] playwright（isolated，:${port}${gpu ? '，GPU' : ''}，失败现场 → ${resultsDir}）${pwArgs.join(' ')}`)
