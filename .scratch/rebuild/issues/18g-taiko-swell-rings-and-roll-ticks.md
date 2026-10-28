@@ -73,3 +73,9 @@
 6. **第二阶段的回归清单：接受。** 两份 39d 与 `22h4-hd-alpha` 都跑。
 
 **修复轮（不开浏览器）**：裁定 2–5，[brief](../lane-reports-2026-10-01/18g-evidence/fix1-brief.md)。
+
+## 蓝屏后接手（2026-10-28，leader）
+
+- 机器 2026-10-28T01:36:39Z、02:02:42Z 两次蓝屏重启（System 日志 Kernel-Power 41），修复轮的实现方停在取 Font Awesome 包之后（01:59:42Z `npm pack` 进 `.tmp/18g/fa/`），还没改代码，`lane/18g` 工作树干净。
+- 接不回原来的实现方，派了新的（haiku max，同一份 [brief](../lane-reports-2026-10-01/18g-evidence/fix1-brief.md)）。先核那个包：`tar -tzf` 完整、两个字形文件非空无 NUL、tgz 的 sha512 等于 npm 登记的 integrity；不对就重取。
+- 上一个实现方读材料的记录压成摘要，放在 `.tmp/18g/evidence/fix1/prior-agent-digest.txt`（不入库）。
