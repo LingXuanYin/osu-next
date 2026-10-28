@@ -33,3 +33,43 @@
 - 与 17d 修复轮、21b-1 b1 段同时进行，文件不重叠：本票改 `TaikoPlayfieldRenderer.ts` 与 `visibilityHook.ts`；17d 改 `OsuRuleset.ts`；21b-1 改 `GameplayMenu.svelte`、`Gameplay.svelte`。
 - 阻尼直接用 `src/engine/clockInterpolation.ts` 的 `dampContinuously`（已逐字对应官方 `Interpolation.DampContinuously`），不另写一份。
 - 同改 `TaikoPlayfieldRenderer.ts` 的 39j、25e、18b 排在本票入库之后。
+
+## 第一阶段审查（2026-10-28，leader）
+
+[报告](../lane-reports-2026-10-01/18g-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/18g-evidence/seg1/)：逐文件的单测原文、拔线的改法与运行原文、检查链。代码与新 spec 由 leader 按路径提交在 `lane/18g`（`67c3c35`）。
+
+**leader 复核**
+- 直接：在工作树里逐文件重跑单测（`seg1/leader/`）：`swellRings` 30/30、`drumRollTick` 6/6、`TaikoPlayfieldRenderer.swellRings` 5/5、`TaikoPlayfieldRenderer.drumRollTicks` 8/8，旁边的 `drumRoll` 19/19、`size` 31/31。
+- 直接（读运行原文）：
+  - m1（半衰期 35 改 70）：两个文件各红 1；
+  - m2（去掉 100 ms 延迟）：红 2、红 1；
+  - m3（去掉命中变换）：纯函数那份红 3，渲染器那份全绿。渲染器还没接命中变换，见裁定 2。
+- 回源（`pinned-b11b274d`）：
+  - `DefaultSwell.cs:131-150`：命中时加 alpha；每帧阻尼扩张环的尺度、alpha，**以及中心圆的旋转**。
+  - `DefaultSwell.cs:152-176`：目标环的时间线、判定后本体淡出放大。
+  - `ArgonSwell.cs:11-18` 只换中心圆；`ArgonSwellCirclePiece.cs:13-32`：继承 `ArgonCirclePiece`，强调色是竖直渐变 (240, 201, 0) → (167, 139, 0)，图标是 `FontAwesome.Solid.Asterisk`，大小 `ICON_SIZE`，缩放 (0.8, 1)。
+  - `DrawableDrumRollTick.cs:51`（尺寸）、`:54-67`（判定）、`:77-86`（只有命中分支：`ScaleTo(1.4, 200, OutQuint)`、`FadeOut(200, OutQuint)`）。
+  - `ArgonTickPiece.cs:21-66`：第一个 tick 画实心圆，其余是 `FontAwesome.Solid.AngleLeft`，缩放 (0.8, 1)。
+  - `TaikoModHidden.cs:45-70`：tick 与打击音符从 `StartTime − preempt` 起淡出，时长 `0.375 × preempt`。判完之后生命期止于 `HitStateUpdateTime + 30`。
+
+**裁定**
+1. **两环、本体淡出放大、tick 的位置与尺寸、未命中隐藏、HD 淡出、钩子：接受。** 实现方的推断 4、5、6、9 接受。
+   - 4：失败的摇铃以 endTime 为判定时刻，与官方最多差一帧。
+   - 5：阻尼用游玩时间的帧间增量，与官方的 `Time.Elapsed` 等价；暂停时增量为 0；倒回、跳转直接到目标。
+   - 6：可见的结束时刻由本体的 300 ms 决定。
+   - 9：每次命中加的 alpha 恒为 0.1，是公式的下限。
+2. **命中的 tick 没有判定时刻（阻塞 1）：放开 `TaikoRuleset.ts`，在修复轮做。**
+   - `TaikoDrumRollTickState` 加判定时刻，判定处写入，倒回时照这份文件现有的做法清掉。
+   - 渲染器接上 `tickHitTransform`，渲染器那份单测的 m3 要红。
+   - 现在没有别的票在改 `TaikoRuleset.ts`。
+3. **摇铃的中心圆照官方 Argon 做，并进本票。**
+   - `DefaultSwell` 的本体有三个子层：扩张环、目标环、中心圆，本票「三层」说的就是它们。本仓自绘的进度弧，官方没有对应的东西，去掉。
+   - 中心圆：照官方 `ArgonCirclePiece` 的画法，强调色用摇铃的竖直渐变，中间画星号图标。
+   - 中心圆每帧阻尼旋转，趋向 `completion × Duration / 8` 度，半衰期 500（`DefaultSwell.cs:145-146`）。
+4. **tick 与星号的字形用 Font Awesome 的原 path（阻塞 3）。**
+   - 46f 已定：图标用 Font Awesome Free 5.15.4 的 path，随源码入库（`src/shell/icons.ts` 头注释）。
+   - `angle-left` 与 `asterisk` 照同样的出处逐字抄进 `icons.ts`，渲染器从那里取。折线的近似不再用。
+5. **HD 下命中的 tick（推断 7、8）**：照官方，tick 在它的时刻之前已经淡到 0（淡出止于 `time − 0.625 × preempt`），命中之后的放大淡出是从 0 开始的，看不见。端到端 T8 断言：命中之后 alpha 始终为 0。
+6. **第二阶段的回归清单：接受。** 两份 39d 与 `22h4-hd-alpha` 都跑。
+
+**修复轮（不开浏览器）**：裁定 2–5，[brief](../lane-reports-2026-10-01/18g-evidence/fix1-brief.md)。
