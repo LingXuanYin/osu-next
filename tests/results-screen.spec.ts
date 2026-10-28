@@ -1,11 +1,7 @@
 // 31 号票：结算页判定明细/时间分布/热力图/跨两局冻结文本契约。
 //
-// ⚠️ **本文件按票面所有权约束只写、不跑**（31 号票报告："🚫 不要跑 npx playwright test /
-// npm run preview / npm run dev——多个 agent 并发会抢 4173 端口互相顶下线"，端到端由 leader
-// 事后统一跑）。且这份 spec 依赖的接线（`mode`/`circleSize`/`scoreResultCounts`/
-// `maximumResultCounts`/`hitEvents` 传进 `<Results>`）**尚未落地**——本文件描述的是接线完成后
-// 应该成立的契约，leader 接线前跑这份 spec 会红在"结果面板没有渲染"这一步，不是本票逻辑的 bug。
-// 接线内容见 31 号票最终报告的 wiringForLeader。
+// 接线（`mode`/`circleSize`/`scoreResultCounts`/`maximumResultCounts`/`hitEvents` 传进 `<Results>`）早已落地：这份 spec 现在照常跑、而且过（20e 第二阶段 2/2，DEBTS D293）。
+// 它不是「只写、不跑」的票面所有权约束留下的，旧的说明已作废；46g 第二阶段的回归清单里有它，读这份注释的人不要以为它不在回归里。
 //
 // 沿用 `gameplay-osu-tracer.spec.ts` 的合成谱面手法（不用真实社区谱面，不违反素材边界）。
 import { test, expect } from '@playwright/test'
