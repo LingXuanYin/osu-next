@@ -10,12 +10,14 @@
 // 的地方，且只在各自的池空时才发生；`release*` 把对象放回池前先做同步重置。销毁遵守"皮肤纹理
 // 共享、自烘几何自毁"——这里全部是皮肤纹理 Sprite（无自烘 Graphics），`destroy()` 用默认参数。
 
-import { Container, Sprite } from 'pixi.js'
+import { Container, Graphics, Sprite, Texture } from 'pixi.js'
 import { ManiaRuleset, type ManiaColumnObject, type ManiaInputEvent } from './ManiaRuleset.ts'
-import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
-import { columnScreenXFromWidths, sliceStageColumnWidths, stageAndLocalColumn, stageWidthFromColumnWidths } from './columns.ts'
+import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, hasSkinTexture, tryGetSkinTextureSync, ensureSkinTexture, skinTextureGeneration } from './skinTextureBridge.ts'
+import { columnMarginsFromSpacing, columnScreenXWithMargins, columnSpanWithMargins, sliceStageColumnWidths, stageAndLocalColumn, stageWidthWithMargins, type ColumnMarginLogical } from './columns.ts'
+import { maniaColumnKind, pickManiaColumnTexture, type ManiaColumnElement, type ManiaColumnPick } from './maniaColumnTextures.ts'
 import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
 import type { LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
+import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
 import { createScrollPositioner, type ScrollPositioner } from './scrollAlgorithm.ts'
 import { generateBarLines, type BarLine } from './barLines.ts'
 import { closestBeatDivisor, divisorTint } from './beatSnapColour.ts'
@@ -55,6 +57,83 @@ interface StageBox {
    *  （`sliceStageColumnWidths` 长度对不上会返回 `null` 并整体回落），否则是 `columns` 份
    *  `LOGICAL_COLUMN_WIDTH`（20 号票默认等宽版式）。 */
   readonly columnWidthsLogical: readonly number[]
+  /** 该舞台每一列两侧的逻辑间距（官方 `ColumnFlow.cs:135` 的 `Margin`，见 `columns.ts` 「皮肤声明列距」一节）。
+   *  没有导入皮肤时全零，版式与改动前逐字相同。 */
+  readonly columnMarginsLogical: readonly ColumnMarginLogical[]
+}
+
+/** 39h 第一阶段：某列某元素的贴图挑选结果（导入皮肤里的挑选；内置回落由 `builtinNameOf` 按元素取）。 */
+interface ColumnTexturePlan {
+  readonly pick: ManiaColumnPick
+}
+
+/** 某次绘制此刻实际用的纹理：`name` 是导入皮肤的文件名或内置逻辑名，`null` 表示官方的"空"。 */
+interface ColumnTexture {
+  readonly texture: Texture
+  readonly scale: number | undefined
+  readonly visible: boolean
+  readonly name: string | null
+}
+
+/** 渲染器自己记下的列读数（列背景 `Graphics` 写进 Pixi 的矩形与颜色），供测试钩子读。 */
+interface ColumnReadingRecord {
+  readonly stage: 0 | 1
+  readonly localColumn: number
+  readonly kind: 'S' | '1' | '2'
+  readonly x: number
+  readonly width: number
+  readonly background: { readonly r: number; readonly g: number; readonly b: number; readonly a: number } | null
+  readonly backgroundAlpha: number
+}
+
+/**
+ * 内置图（`TEXTURE_CATALOGUE` 里的逻辑名）：导入皮肤缺某个文件、或官方画空以外的情形回落到这里。
+ * 音符一律用 `mania-note-normal`，包括中间特殊列：改动前渲染器对每个音符都取这一张
+ * （`git show HEAD:src/modes/mania/ManiaPlayfieldRenderer.ts`，`mania-note-special` 只在预加载里出现），
+ * 没导入皮肤时贴图必须与之不变。
+ */
+function builtinNameOf(element: ManiaColumnElement): string {
+  switch (element) {
+    case 'note':
+      return 'mania-note-normal'
+    case 'head':
+      return 'mania-note-head'
+    case 'tail':
+      return 'mania-note-tail'
+    case 'body':
+      return 'mania-note-body'
+    case 'key':
+      return 'mania-key'
+    case 'keyDown':
+      return 'mania-key-pressed'
+  }
+}
+
+/** 官方 `LegacyStageBackground.cs:104` 的列背景色缺省 `Color4.Black`（查询本身见 `LegacySkin.cs:177-179`）。 */
+const BLACK_COLUMN = { r: 0, g: 0, b: 0, a: 255 } as const
+
+/** 测试钩子 `window.__owManiaColumns` 每一列的读数（全部是渲染器实际写进 Pixi 的值，不是另算的）。 */
+export interface ManiaColumnReading {
+  /** 全局列下标（0 起，跨舞台）。 */
+  readonly column: number
+  readonly stage: 0 | 1
+  /** 舞台内局部下标（官方 `ColumnFlow` 与 `LegacyStageBackground` 用的下标）。 */
+  readonly localColumn: number
+  readonly kind: 'S' | '1' | '2'
+  /** 列背景左边缘与宽度（画布像素），即渲染器写进列背景 `Graphics` 的矩形。 */
+  readonly x: number
+  readonly width: number
+  /** 列背景色（0..255），没有列背景（未导入皮肤、或导入但缺导入层的键位数）时为 `null`。 */
+  readonly background: { readonly r: number; readonly g: number; readonly b: number; readonly a: number } | null
+  /** 列背景实际的 Pixi `alpha`（官方 `ApplyWithDoubledAlpha`，即 `a²`）；没有列背景时为 0。 */
+  readonly backgroundAlpha: number
+  /** 这一列音符、长条三段、按键（上 / 下）此刻在 Pixi 里用的贴图名；`null` 表示官方的"空"（不画）。 */
+  readonly note: string | null
+  readonly holdHead: string | null
+  readonly holdBody: string | null
+  readonly holdTail: string | null
+  readonly keyUp: string | null
+  readonly keyDown: string | null
 }
 
 interface Layout {
@@ -95,14 +174,26 @@ function createLayout(
   const stage1Widths = skinManiaConfig
     ? (sliceStageColumnWidths(skinManiaConfig.columnWidth, 1, perStageColumns) ?? defaultColumnWidths())
     : defaultColumnWidths()
+  // 列距（39h 第一阶段）：官方 `ColumnFlow` 两个舞台各自按舞台局部下标查同一份 `ColumnSpacing`，所以两个舞台
+  // 用同一份切片规则。没有皮肤时数组为空、全零，宽度与起点与改动前逐字相同。
+  const stageMargins = skinManiaConfig
+    ? columnMarginsFromSpacing(skinManiaConfig.columnSpacing, perStageColumns)
+    : columnMarginsFromSpacing([], perStageColumns)
 
-  const stage0WidthLogical = stageWidthFromColumnWidths(stage0Widths)
-  const stage1WidthLogical = stageWidthFromColumnWidths(stage1Widths)
+  const stage0WidthLogical = stageWidthWithMargins(stage0Widths, stageMargins)
+  const stage1WidthLogical = stageWidthWithMargins(stage1Widths, stageMargins)
   const totalWidthLogical = stageCount === 2 ? stage0WidthLogical + stage1WidthLogical + STAGE_GAP : stage0WidthLogical
   const startXLogical = (GAME_AREA_SIZE.width - totalWidthLogical) / 2
 
   const stages: StageBox[] = [
-    { leftLogical: startXLogical, widthLogical: stage0WidthLogical, columns: perStageColumns, stageIndex: 0, columnWidthsLogical: stage0Widths },
+    {
+      leftLogical: startXLogical,
+      widthLogical: stage0WidthLogical,
+      columns: perStageColumns,
+      stageIndex: 0,
+      columnWidthsLogical: stage0Widths,
+      columnMarginsLogical: stageMargins,
+    },
   ]
   if (stageCount === 2) {
     stages.push({
@@ -111,6 +202,7 @@ function createLayout(
       columns: perStageColumns,
       stageIndex: 1,
       columnWidthsLogical: stage1Widths,
+      columnMarginsLogical: stageMargins,
     })
   }
 
@@ -171,6 +263,19 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private assignedBarLines: BarLineVisual[] = []
   private readonly keyStrips: Sprite[] = []
 
+  /** 39h 第一阶段：逐列贴图的挑选结果，按 `(全局列, 元素种类)` 缓存。皮肤切换（`skinTextureGeneration`）、
+   *  皮肤配置对象本身或舞台拆分变化时整张表作废。 */
+  private columnPlanGeneration = -1
+  private columnPlanConfig: LegacyManiaSkinConfig | null = null
+  private columnPlanPerStage = -1
+  private readonly columnPlan = new Map<string, ColumnTexturePlan>()
+  /** 列背景图层（官方 `LegacyStageBackground` 的 `ColumnBackground`）：每列一个 `Graphics`，画在音符与按键之下。 */
+  private readonly columnLayer: Container
+  private readonly columnGraphics: Graphics[] = []
+  private readonly columnSignature: string[] = []
+  private readonly columnReadings: ColumnReadingRecord[] = []
+  private lastPerStageColumns = 4
+
   private scrollPositioner: ScrollPositioner | null = null
   private barLines: readonly BarLine[] = []
   private lastBeatmap: unknown = null
@@ -192,6 +297,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private constructor(stage: Container, initialWidth: number, initialHeight: number, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
     this.visibility = visibility
+    this.columnLayer = new Container()
+    this.columnLayer.label = 'mania-column-backgrounds'
+    this.stage.addChild(this.columnLayer)
     this.notesLayer = new Container()
     this.notesLayer.label = 'mania-notes'
     this.stage.addChild(this.notesLayer)
@@ -206,6 +314,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       this.flDriver = null
     }
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
+    // 39h 第一阶段：mania 专用的只读测试钩子，写法照 `CatchPlayfieldRenderer.ts` 的 `__owCatchTrails`：构造时挂，`dispose()` 里删。
+    // 返回的是每次调用时现拼的快照（每列的矩形、背景色、贴图名），调用方改它不影响渲染。
+    if (typeof window !== 'undefined') {
+      ;(window as unknown as { __owManiaColumns?: () => readonly ManiaColumnReading[] }).__owManiaColumns = () => this.readColumns()
+    }
     this.layout = createLayout(initialWidth, initialHeight, 4, 1, null)
     // 36c 2b：`render()` 每帧用 `layoutCanvasSize` 重建布局，而它的字段初值是 960×540，只有 `resize()` 会更新。
     // 此前新建渲染器之后全靠调用方随后补一次 `resize()`：首局是 `ResizeObserver.observe()` 的首次回调碰巧补上，
@@ -239,10 +352,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // `perStageColumns ?? 4`/`stageCount ?? 1` 缺省分支）。`render()` 每帧都会用当时已知的真实
     // `split` 与皮肤重算一次布局，所以这里给出的过渡布局哪怕暂时不准确也不会被用户观察到。
     const skinConfig = split ? resolveManiaSkinConfig(split.effectiveTotalColumns) : null
+    this.currentSkinConfig = skinConfig
     this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig)
   }
 
   private currentRulesetForLayout: ManiaRuleset | null = null
+  /** 39h 第一阶段：最近一次布局用的皮肤 `[Mania]` 段（`null` = 没有导入皮肤），逐列贴图与列背景色从它取。 */
+  private currentSkinConfig: LegacyManiaSkinConfig | null = null
 
   /** **恒返回 `null`——25c 号票第 2 条收口**：这里曾经是"鼠标点击→猜光标所在列"的降级后备
    *  （25b 号票正文第 5 条），但核实官方 `osu.Game.Rulesets.Mania/UI/ManiaTouchInputArea.cs`
@@ -274,6 +390,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 避免"resize 之后忘了重建" 这类状态陈旧问题（对齐 `OsuPlayfieldRenderer` 每帧读同一份
     // transform 的写法，只是这里的 transform 还依赖谱面本身）。
     const skinConfig = resolveManiaSkinConfig(split.effectiveTotalColumns)
+    this.currentSkinConfig = skinConfig
     this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig)
 
     const beatmap = ruleset.beatmap
@@ -284,6 +401,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
 
     this.ensureKeyStrips(split.effectiveTotalColumns)
+    this.lastPerStageColumns = split.perStageColumns
+    this.renderColumnBackgrounds(split.effectiveTotalColumns, split.perStageColumns)
     this.renderBarLines(trackTimeMs, split.perStageColumns, split.stageCount)
     this.renderObjects(ruleset, trackTimeMs, beatmap, split.perStageColumns)
     this.updateCover(ruleset, trackTimeMs)
@@ -393,6 +512,146 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.assignedBarLines = stillVisible
   }
 
+  /**
+   * 39h 第一阶段：导入的 `[Mania]` 皮肤是否启用逐列的列贴图与列背景。官方 `ManiaLegacySkinTransformer.cs:142-143`：
+   * 只有 `isLegacySkin && hasKeyTexture` 才返回旧版组件（列背景、音符、按键都在里面），否则整块退回默认皮肤的组件。
+   * `hasKeyTexture` 查的是 `KeyImage0`（缺省 `mania-key1`，`ManiaLegacySkinTransformer.cs:76-80`）。
+   * 版式（列宽、列距、判定线）不受它影响：官方 `ColumnFlow` 与 `HitPositionPaddedContainer` 直接读皮肤配置。
+   */
+  private legacyColumnsActive(): boolean {
+    const config = this.currentSkinConfig
+    if (config === null) return false
+    return hasSkinTexture(config.imageLookups['KeyImage0'] ?? 'mania-key1')
+  }
+
+  /** 缓存失效：皮肤代数、配置对象或舞台拆分变了，整张挑选表作废。 */
+  private ensureColumnPlanFresh(perStageColumns: number): void {
+    const generation = skinTextureGeneration()
+    const config = this.currentSkinConfig
+    if (this.columnPlanGeneration === generation && this.columnPlanConfig === config && this.columnPlanPerStage === perStageColumns) return
+    this.columnPlan.clear()
+    this.columnPlanGeneration = generation
+    this.columnPlanConfig = config
+    this.columnPlanPerStage = perStageColumns
+  }
+
+  private planFor(globalColumn: number, perStageColumns: number, element: ManiaColumnElement): ColumnTexturePlan {
+    this.ensureColumnPlanFresh(perStageColumns)
+    const cacheKey = `${globalColumn}:${element}`
+    const cached = this.columnPlan.get(cacheKey)
+    if (cached) return cached
+    const { localColumn } = stageAndLocalColumn(globalColumn, perStageColumns)
+    const kind = maniaColumnKind(localColumn, perStageColumns)
+    const config = this.currentSkinConfig
+    // 官方 `GetColumnSkinConfig` 用的是全局列下标（`Column.Index`），所以逐列的 `NoteImageN` / `KeyImageN` 按全局下标查。
+    const pick: ManiaColumnPick =
+      config !== null && this.legacyColumnsActive()
+        ? pickManiaColumnTexture(element, globalColumn, kind, config.imageLookups, hasSkinTexture)
+        : { kind: 'builtin' }
+    const plan: ColumnTexturePlan = { pick }
+    // 挑出导入的文件就立刻催加载：不等到第一个音符出现才加载，所以渲染与钩子读数都不依赖"哪次绘制先碰到它"。
+    if (pick.kind === 'texture') ensureSkinTexture(pick.name)
+    this.columnPlan.set(cacheKey, plan)
+    return plan
+  }
+
+  /** 绘制用：此刻要画的纹理。导入的文件已解码则用它；未解码先顶内置图并催加载；声明了却缺文件则为官方的空。 */
+  private columnTextureOf(globalColumn: number, perStageColumns: number, element: ManiaColumnElement): ColumnTexture {
+    const { pick } = this.planFor(globalColumn, perStageColumns, element)
+    if (pick.kind === 'hidden') return { texture: Texture.EMPTY, scale: undefined, visible: false, name: null }
+    if (pick.kind === 'texture') {
+      const texture = tryGetSkinTextureSync(pick.name)
+      if (texture) return { texture, scale: getSkinTextureScale(pick.name), visible: true, name: pick.name }
+      ensureSkinTexture(pick.name)
+    }
+    const builtin = builtinNameOf(element)
+    return { texture: getSkinTextureSync(builtin), scale: undefined, visible: true, name: builtin }
+  }
+
+  /** 测试钩子用：与 `columnTextureOf` 同一套判定，但没有任何副作用（不催加载）。 */
+  private columnNameOf(globalColumn: number, perStageColumns: number, element: ManiaColumnElement): string | null {
+    const { pick } = this.planFor(globalColumn, perStageColumns, element)
+    if (pick.kind === 'hidden') return null
+    if (pick.kind === 'texture' && tryGetSkinTextureSync(pick.name)) return pick.name
+    return builtinNameOf(element)
+  }
+
+  /**
+   * 列背景色（官方 `LegacyStageBackground.cs:104`）：`Colour{N}` 按舞台局部下标查（`N = 局部下标 + 1`），
+   * 缺省 `Color4.Black`（同文件 `:104` 的 `?? Color4.Black`）。只在旧版组件启用时有。
+   */
+  private columnBackgroundOf(localColumn: number): { readonly r: number; readonly g: number; readonly b: number; readonly a: number } | null {
+    if (!this.legacyColumnsActive()) return null
+    const config = this.currentSkinConfig
+    const declared: LegacyColour | undefined = config?.customColours[`Colour${localColumn + 1}`]
+    return declared ?? BLACK_COLUMN
+  }
+
+  private columnGraphicsAt(globalColumn: number): Graphics {
+    while (this.columnGraphics.length <= globalColumn) {
+      const g = new Graphics()
+      this.columnLayer.addChild(g)
+      this.columnGraphics.push(g)
+    }
+    return this.columnGraphics[globalColumn]!
+  }
+
+  /**
+   * 列背景（官方 `LegacyStageBackground.ColumnBackground`：`Box` 铺满列宽、整舞台高，`ApplyWithDoubledAlpha`）。
+   * 只把矩形与颜色写进 Pixi 的 `Graphics`，签名不变则不重画（不在每帧分配）。
+   */
+  private renderColumnBackgrounds(keys: number, perStageColumns: number): void {
+    const top = toCanvas(this.layout, 0, 0).y
+    const height = toCanvas(this.layout, 0, GAME_AREA_SIZE.height).y - top
+    this.columnReadings.length = keys
+    for (let c = 0; c < keys; c++) {
+      const { box, local } = this.stageBoxFor(c, perStageColumns)
+      const span = columnSpanWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
+      const x = toCanvas(this.layout, box.leftLogical + span.left, 0).x
+      const width = toCanvas(this.layout, box.leftLogical + span.right, 0).x - x
+      const background = this.columnBackgroundOf(local)
+      const alpha = background ? (background.a / 255) ** 2 : 0
+      const signature = background ? `${x},${top},${width},${height},${background.r},${background.g},${background.b},${background.a}` : ''
+      const g = this.columnGraphicsAt(c)
+      if (signature !== this.columnSignature[c]) {
+        this.columnSignature[c] = signature
+        g.clear()
+        if (background) g.rect(x, top, width, height).fill({ color: (background.r << 16) | (background.g << 8) | background.b, alpha })
+      }
+      // 可见性每帧都核：键位数缩减时超出部分被藏起来，之后键位数变回来而签名没变，不能留在隐藏状态。
+      g.visible = background !== null
+      this.columnReadings[c] = { stage: box.stageIndex, localColumn: local, kind: maniaColumnKind(local, perStageColumns), x, width, background, backgroundAlpha: alpha }
+    }
+    for (let c = keys; c < this.columnGraphics.length; c++) this.columnGraphics[c]!.visible = false
+  }
+
+  /** 测试钩子 `window.__owManiaColumns` 的读数：列背景的矩形与颜色取渲染器写进 Pixi 的记录，贴图名取同一套判定。 */
+  private readColumns(): readonly ManiaColumnReading[] {
+    const out: ManiaColumnReading[] = []
+    const perStage = this.lastPerStageColumns
+    for (let c = 0; c < this.columnReadings.length; c++) {
+      const r = this.columnReadings[c]
+      if (!r) continue
+      out.push({
+        column: c,
+        stage: r.stage,
+        localColumn: r.localColumn,
+        kind: r.kind,
+        x: r.x,
+        width: r.width,
+        background: r.background,
+        backgroundAlpha: r.backgroundAlpha,
+        note: this.columnNameOf(c, perStage, 'note'),
+        holdHead: this.columnNameOf(c, perStage, 'head'),
+        holdBody: this.columnNameOf(c, perStage, 'body'),
+        holdTail: this.columnNameOf(c, perStage, 'tail'),
+        keyUp: this.columnNameOf(c, perStage, 'key'),
+        keyDown: this.columnNameOf(c, perStage, 'keyDown'),
+      })
+    }
+    return out
+  }
+
   private renderObjects(ruleset: ManiaRuleset, trackTimeMs: number, beatmap: Beatmap | null, perStageColumns: number): void {
     const positioner = this.scrollPositioner
     const stillTaps = this.stillTaps
@@ -402,7 +661,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
     for (const o of ruleset.columnObjects) {
       const { box, local } = this.stageBoxFor(o.column, perStageColumns)
-      const centreXLogical = box.leftLogical + columnScreenXFromWidths(local, box.columnWidthsLogical)
+      const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
       const columnWidthLogical = box.columnWidthsLogical[local] ?? 0
       const tint = beatmap ? divisorTint(closestBeatDivisor(beatmap.controlPoints.timingPointAt(this.objectTime(o)), this.objectTime(o))) : 0xffffff
 
@@ -421,8 +680,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
         const pos = toCanvas(this.layout, centreXLogical, yLogical)
         visual.sprite.position.set(pos.x, pos.y)
-        const tapScale = getSkinTextureScale('mania-note-normal')
-        const tapTexture = visual.sprite.texture
+        const noteTexture = this.columnTextureOf(o.column, perStageColumns, 'note')
+        visual.sprite.texture = noteTexture.texture
+        visual.sprite.visible = noteTexture.visible
+        const tapScale = noteTexture.scale
+        const tapTexture = noteTexture.texture
         // 39d 修复轮 2：导入 legacy 皮肤时官方 note 宽度恒等于列宽（`LegacyNotePiece.cs` 的
         // `DrawWidth`，见本文件 createLayout() 附近头注释），本仓的 0.9 系数没有官方出处，只在
         // "没有导入皮肤"（tapScale undefined，走原有默认几何）时保留，避免改变默认皮肤观感。
@@ -460,8 +722,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         const tailPos = toCanvas(this.layout, centreXLogical, tailYLogical)
         const bodyHeight = Math.max(HOLD_MIN_HEIGHT, Math.abs(headPos.y - tailPos.y))
 
-        const headScale = getSkinTextureScale('mania-note-head')
-        const headTexture = visual.head.texture
+        const headVisual = this.columnTextureOf(o.column, perStageColumns, 'head')
+        visual.head.texture = headVisual.texture
+        visual.head.visible = headVisual.visible
+        const headScale = headVisual.scale
+        const headTexture = headVisual.texture
         const headWidth = headScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.9 : columnWidthLogical * this.layout.gameScale
         visual.head.position.set(headPos.x, headPos.y)
         visual.head.width = headWidth
@@ -471,8 +736,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           const headHeightBasisLogical = this.layout.noteHeightScaleOverrideLogical ?? columnWidthLogical
           visual.head.height = headHeightBasisLogical * this.layout.gameScale * (headTexture.height / headTexture.width)
         }
-        const tailScale = getSkinTextureScale('mania-note-tail')
-        const tailTexture = visual.tail.texture
+        const tailVisual = this.columnTextureOf(o.column, perStageColumns, 'tail')
+        visual.tail.texture = tailVisual.texture
+        visual.tail.visible = tailVisual.visible
+        const tailScale = tailVisual.scale
+        const tailTexture = tailVisual.texture
         const tailWidth = tailScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.9 : columnWidthLogical * this.layout.gameScale
         visual.tail.position.set(tailPos.x, tailPos.y)
         visual.tail.width = tailWidth
@@ -485,7 +753,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         visual.body.position.set(headPos.x, Math.min(headPos.y, tailPos.y))
         // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.8 折扣，`LegacyBodyPiece.cs:90-92` +
         // `DrawableHoldNote.cs:106-112`），默认皮肤保留既有的 ×0.8（本仓自己的默认几何设计）。
-        const bodyScale = getSkinTextureScale('mania-note-body')
+        const bodyVisual = this.columnTextureOf(o.column, perStageColumns, 'body')
+        visual.body.texture = bodyVisual.texture
+        visual.body.visible = bodyVisual.visible
+        const bodyScale = bodyVisual.scale
         visual.body.width = bodyScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.8 : columnWidthLogical * this.layout.gameScale
         visual.body.height = bodyHeight
         const alpha = o.tailJudged ? Math.max(0, 1 - (trackTimeMs - o.tailTime) / FADE_OUT_MS) : o.isHolding ? 1 : 0.85
@@ -526,13 +797,14 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       const sprite = this.keyStrips[column]
       if (!sprite) continue
       const { box, local } = this.stageBoxFor(column, perStageColumns)
-      const centreXLogical = box.leftLogical + columnScreenXFromWidths(local, box.columnWidthsLogical)
+      const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
       const pos = toCanvas(this.layout, centreXLogical, this.layout.hitLineYLogical)
       sprite.position.set(pos.x, pos.y)
       const pressed = holding.has(column)
-      const keyElementName = pressed ? 'mania-key-pressed' : 'mania-key'
-      sprite.texture = getSkinTextureSync(keyElementName)
-      const keyScale = getSkinTextureScale(keyElementName)
+      const keyVisual = this.columnTextureOf(column, perStageColumns, pressed ? 'keyDown' : 'key')
+      sprite.texture = keyVisual.texture
+      sprite.visible = keyVisual.visible
+      const keyScale = keyVisual.scale
       const keyColumnWidthLogical = box.columnWidthsLogical[local] ?? 0
       // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.9 折扣，`LegacyKeyArea.cs:55-56`），默认皮肤
       // 保留既有的 ×0.9（本仓自己的默认几何设计，非官方数字）。
@@ -637,6 +909,14 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.cover?.dispose()
     this.flField?.dispose()
     this.notesLayer.destroy({ children: false })
+    // 39h 第一阶段：列背景层与测试钩子成对拆（钩子在构造函数里挂）。
+    this.columnLayer.destroy({ children: true })
+    this.columnGraphics.length = 0
+    this.columnSignature.length = 0
+    this.columnReadings.length = 0
+    if (typeof window !== 'undefined') {
+      delete (window as unknown as { __owManiaColumns?: unknown }).__owManiaColumns
+    }
   }
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。 */
