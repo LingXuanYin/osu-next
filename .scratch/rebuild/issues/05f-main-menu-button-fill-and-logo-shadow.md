@@ -38,3 +38,34 @@
 - leader 回源补核（`pinned-b11b274d`）：
   - 按下时，官方让白色悬停层淡到 0.1，松开回 0，各 1000 ms OutQuint（`MainMenuButton.cs:252-261`）；点击时悬停层直接到 0.9，再 800 ms OutExpo 淡出（`:291-293`）。本仓按下是 `filter: brightness(0.92)`（变暗），方向相反，一并照官方改。
   - logo 另有一层拍上的彩色泛光（`MenuLogo.svelte` 的 `.menu-logo-pulse` 带 `kiai` 类时）。票面没提它；第一阶段先读官方 `OsuLogo.cs` 在拍点与 kiai 时做什么，报给 leader 再定。
+
+## 第一阶段中途裁定（2026-10-28，leader）
+
+实现方回源查出：官方悬停不碰白色层（`osu.Game/Screens/Menu/MainMenuButton.cs:218-232`）。leader 复核属实，票面「要做的」2 里「悬停照官方用白色加法层淡入」是写错了，作废。裁定原文发给了实现方，这里是同一份。
+
+1. **白色加法层只用在三处**：
+   - 按下：淡到 0.1，1000 ms OutQuint（`:252-256`）；
+   - 松开：淡回 0，1000 ms OutQuint（`:258-262`）；
+   - 触发：直接到 0.9，再 800 ms OutExpo 淡出（`trigger()`，`:284-294`）。
+   - 我方悬停的 `brightness(1.12)`、按下的 `brightness(0.92)` 都去掉。
+2. **范围追加：悬停照官方**（本仓三样都没有，同一个组件、同一个文件，并进本票）：
+   - 只在展开态响应（`:220`）。
+   - 背景横向拉到 1.5 倍宽，500 ms OutElastic（`:229`）；离开时回原宽，同样 500 ms OutElastic（`:241-242`）。OutElastic 复用 `src/storyboard/easing.ts:121-122`，它已逐字对应框架 `DefaultEasingFunction.cs:126-127`。
+   - 文字与图标那层的透明度随背景宽度变：`clamp((宽 / 原宽 − 0.5) / 0.3, 0, 1)`（`:301-305`）。
+   - 图标随拍点弹跳（`OnNewBeat`，`:197-216`）：
+     - 前半拍上移 10、放大到 1.2，后半拍回落、压到 (1.2, 1.08)；
+     - 每拍左右摆 ±8°，方向交替；
+     - 刚进入悬停的第一下按 `TimeUntilNextBeat` 算（`:222-226`）；
+     - 离开时复原（`:236-239`）。
+     - 拍点用 `src/shell/beatSync.ts`。
+   - 减少动效时不弹跳、不摆，宽度直接到位。
+   - **按钮行以 logo 占位为原点排**：官方 `ButtonArea` 的 `Flow` 是 `FlowContainerWithOrigin`，`CentreTarget` 定原点（`osu.Game/Screens/Menu/FlowContainerWithOrigin.cs`）。按钮变宽时只朝远离 logo 的方向长，logo 占位不动。
+     - 本仓 `MainMenu.svelte` 的 `.mm-row` 是整行居中，按钮一变宽 logo 占位就会偏，所以放开它的 `.mm-row`、`.mm-logo-facade` 两条样式。
+     - 不悬停时，按钮位置与现在逐像素相同。
+3. **键盘触发也要闪**：官方 `trigger()` 在点击（`:264-268`）和按热键（`:270-282`）时都会调用。我方热键走 `MainMenu.svelte` 的 `handleStageKeydown` → `handleActivatePlay` / `handleActivateSettings`，不经过按钮的 `onclick`，所以放开 `MainMenu.svelte` 里把「触发」传给按钮的那几行。
+4. **悬停音与点击音不在本票**（`:228`、`:248-249`、`:286-287`）：本仓还没有界面音效，登记 D307 → 44。
+5. **端到端补用例**，每条写拔线：
+   - 悬停时按钮宽度在两三个时刻等于官方公式，logo 占位不动；
+   - 按下、触发时白色层的不透明度；
+   - 键盘触发也闪。
+6. **文件归属**：`MainMenu.svelte` 只限第 2、3 条那几处。脚本区里 32c 改过的两处（`overlayGate` 的 import、`handleStageKeydown` 开头那一行门）不碰，合并时冲突面小。
