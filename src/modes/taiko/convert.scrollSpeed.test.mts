@@ -11,13 +11,14 @@
 //   ScrollSpeed = clamp(绿线的 speedMultiplier, 0.01, 10)
 //            （`LegacyBeatmapDecoder.cs:493,558` 写入、`EffectControlPoint.cs:22-26` 夹紧）
 //
-// 本仓的 `scrollPxPerMs` 与官方 Multiplier 只差一个常数标度（本仓乘 100、官方 BaseBeatLength 是 1000），而所有
-// 消费点（渲染位置、preempt、HD 淡出）都只用比值，所以这里比对**比值**，标度不进断言。
+// 本仓的 `scrollPxPerMs` 与官方 Multiplier 只差一个常数标度（本仓乘 100、官方 BaseBeatLength 是 1000，`TAIKO_BASE_SCROLL_PX_PER_MS` = 0.1）。
+// 18h（D258）：渲染器的屏上标度与 preempt 用的是绝对值（不再对第一个物件归一化），所以标度现在进入屏上位置。
+// 因此文件里既有比值断言（SV / BPM 之间的比），也有绝对值断言（`scrollPxPerMs / TAIKO_BASE_SCROLL_PX_PER_MS` = 官方 Multiplier，见 18h 两条）。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
-import { convertTaikoBeatmap } from './convert.ts'
+import { convertTaikoBeatmap, TAIKO_BASE_SCROLL_PX_PER_MS } from './convert.ts'
 
 /** 官方 `MultiplierControlPoint.Multiplier`；`baseBeatLength` 取 taiko 的默认值 1000。 */
 function officialMultiplier(sliderMultiplier: number, scrollSpeed: number, beatLength: number): number {
@@ -184,3 +185,32 @@ test('18f：SV 同在界内时不做任何夹紧（0.5 / 1 / 2 与公式一致�
   }
 })
 
+
+// 18h（D258）：绝对标度。渲染器的屏上标度不再对第一个物件归一化，所以物件上的 `scrollPxPerMs` 必须是官方 Multiplier 的 `× TAIKO_BASE_SCROLL_PX_PER_MS`（= × 0.1）。
+// 比值断言（上面几条）测不出「整体乘一个常数」的错，这里用官方绝对值逐个比。期望值由 `officialMultiplier` 算出，不手抄。
+test('18h：物件的 scrollPxPerMs / TAIKO_BASE_SCROLL_PX_PER_MS 就是官方 Multiplier（绝对值，不只是比值）', () => {
+  const beatmap = taikoBeatmap({
+    redBeatLength: RED_BEAT_LENGTH,
+    sections: [
+      { time: 10000, sv: 0.5 },
+      { time: 20000, sv: 2 },
+    ],
+    hitTimes: [5000, 15000, 25000],
+  })
+  const sm = beatmap.difficulty.sliderMultiplier
+  for (const [time, sv] of [
+    [5000, 1],
+    [15000, 0.5],
+    [25000, 2],
+  ] as const) {
+    const multiplier = scrollSpeedAt(beatmap, time) / TAIKO_BASE_SCROLL_PX_PER_MS
+    assertRatio(multiplier, officialMultiplier(sm, sv, RED_BEAT_LENGTH), `SV ${sv} @ ${time} ms 的官方 Multiplier（绝对值）`)
+  }
+})
+
+test('18h：18f 夹具（SM 1.4、拍长 500、首物件 SV 0.5）的首物件官方 Multiplier = 1.4，本仓 scrollPxPerMs = 0.14', () => {
+  const beatmap = taikoBeatmap({ redBeatLength: RED_BEAT_LENGTH, sections: [{ time: 0, sv: 0.5 }], hitTimes: [1000] })
+  const speed = scrollSpeedAt(beatmap, 1000)
+  assertRatio(speed / TAIKO_BASE_SCROLL_PX_PER_MS, 1.4, '官方 Multiplier = 1.4 × 0.5 × 1000 / 500')
+  assertRatio(speed, 0.14, '本仓 scrollPxPerMs = 1.4 × 0.1')
+})

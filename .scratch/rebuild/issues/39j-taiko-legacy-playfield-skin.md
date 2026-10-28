@@ -26,3 +26,8 @@
 3. 回归：39d 两个 spec、`18c`、`18d`、`18e`、`gameplay-four-modes`；`npm run check` 退出 0。
 
 档位 sonnet xhigh；开浏览器。关票时核销 D247。
+
+## 交接（2026-10-28，leader，来自 18g 修复轮）
+
+- 18g 把内置皮肤的摇铃中心圆照官方 Argon 重画了。导入皮肤的摇铃保留 18g 之前的画法：`taiko-swell` 经 `src/skin/import/legacyNames.ts:79` 映射到导入的 `spinner-osu`，渲染器预加载它（`TaikoPlayfieldRenderer.ts` 的 `getSkinTexture('taiko-swell')`），尺寸上限见 `src/modes/taiko/skinTextureBridge.ts:19`。
+- 官方导入皮肤的摇铃是 `LegacySwell`，皮肤里有 `spinner-circle` 时才用它（`osu.Game.Rulesets.Taiko/Skinning/Legacy/TaikoLegacySkinTransformer.cs:140-144`），用的是 `spinner-*` 一组贴图。本票照它做时，连同上面的映射和预加载一起改；`tests/39d-taiko-legacy-texture-sizes.spec.ts` 那条摇铃用例跟着改。

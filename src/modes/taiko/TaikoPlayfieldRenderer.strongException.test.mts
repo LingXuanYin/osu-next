@@ -22,7 +22,7 @@ function hit(overrides: Partial<TaikoHitState>): TaikoHitState {
     time: 0,
     hitType: 'centre',
     isStrong: false,
-    scrollPxPerMs: 1,
+    scrollPxPerMs: 0.1,
     judged: false,
     result: null,
     strongJudged: false,

@@ -27,3 +27,49 @@
 - 拔线（在 `mut-copy` 的副本里改）：回到选歌页时把 mod 清空 → 上面的断言红。
 - 回归：选歌页与 mod 面板相关的 spec，由实现方 grep 出来写进报告。
 - 检查链退出码 0。
+
+## 第一阶段审查（2026-10-27，leader）
+
+[报告](../lane-reports-2026-10-01/22m-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/22m-evidence/seg1/)：检查链与单测的输出、单测层拔线、回归清单。两份全量单测日志各 600 KB，只留末尾。代码由 leader 按路径提交在 `lane/22m`（`976fe5b`）。
+
+**leader 复核**
+- 直接：在工作树里重跑 `src/mods/activeMods.test.mts`，12/12（`seg1/leader/unit-activeMods.txt`）。
+- 直接，回源（`pinned-b11b274d`）：
+  - 回放借用 mods，退出时复原。`ReplayPlayerLoader.cs:24-31` 写入回放的 mods；`OsuScreenDependencies.cs:48` 对 `Mods` 用 `BeginLease(true)`，归还时复原。
+  - 不跨重启：`OsuConfigManager.cs` 里与 mod 有关的只有面板设置（`BeatmapDetailModsFilter`、`ModSelectHotkeyStyle` 等），没有选中的 mod。
+  - 换模式（`OsuGameBase.cs:743-756`）：按 acronym 重建，再用 `ModUtils.CheckValidForGameplay` 移除 invalid 的。`CheckCompatibleSet`（`ModUtils.cs:52-90`）把每个 mod 的 `IncompatibleMods` 列出的**对方**标成 invalid，所以双向声明的两个都会被移除。
+  - 实现方说本仓的互斥组在官方都是双向声明的团。leader 逐组核过，成立：
+    - EZ/HR：`ModEasy.cs:17`、`ModHardRock.cs:19`；
+    - 变速组：`ModRateAdjust.cs:28` 列 `ModRateAdjust` 自身，`ModTimeRamp.cs:36`；
+    - osu 的 AL/SG：`OsuModAlternate.cs:18`、`OsuModSingleTap.cs:18`；
+    - 非 taiko 的 EZ/AC：`ModEasyWithExtraLives.cs:35`、`ModAccuracyChallenge.cs:33`，taiko 的 EZ 是 `ModEasy`，不互斥；
+    - mania 的 FI/HD/CO/FL：`ManiaModFadeIn.cs`、`ManiaModHidden.cs`、`ManiaModCover.cs` 互列；`ManiaModWithPlayfieldCover.cs:17-19` 继承 `ModHidden` 并列 `ModFlashlight<ManiaHitObject>`；`ManiaModFlashlight.cs:16` 列 `ModHidden`。
+- 间接（读 diff）：`SongSelect.svelte` 里写 `activeMods` 的三处都改走 `setActiveMods`，没有就地改数组的写法（grep `activeMods.push|splice|…` 无结果）。
+
+**裁定**
+1. **状态放在模块级 store，接受。** 本仓第一次用 `svelte/store`。别的共享状态（`settings/store.ts`、`shell/notifications.ts`）是自写的订阅表，`svelte/store` 的订阅约定与它们同形，`$store` 写法省掉手写订阅，不加依赖。
+2. **换模式的转换与开局前的同步，接受。** 本仓没有官方那样的全局模式选择器，模式跟着选中的难度走，所以「选中的难度换了模式」就是官方的「换模式」。
+3. **不跨刷新保留，接受**（见上面回源）。票面要做 3 就此定论。
+4. **修复轮（不开浏览器）**：
+   - **a. 选 mod 的测试 helper 与 22m 冲突，必须改。** `tests/helpers/visibility22h4.ts` 的 `reapplyChips`（`:382-392`）与 `tests/24b-challenge-mods.spec.ts:499-507` 的回调，在整局重开、选歌页重新挂载之后把芯片再点一次。原来那时 mod 已经清空，点一下就是选上；22m 之后 mod 保留，点一下反而取消选中，紧接着的 `toHaveClass(/active/)` 就红。只在精确打击需要重开时才触发，所以会是偶发红。这类改成「确保选中」：已经是选中的不再点，再断言选中。`tests/helpers/gameplayReady.ts:275-283` 那段说「重开会让 `activeMods` 回到空」的注释，一并改。
+   - **b. 普查同类。** 列出测试里所有点 `mod-chip-*` 的地方（helper 与 spec），逐处判断：同一次页面加载里，点之前芯片会不会因为前面选过、又回到选歌页而已经是选中的。会的，照 a 改；本意就是取消选中的，不改。逐处写进报告。
+   - **c. 回放那条不留 `test.skip`。** 夹具在用例里自己造：用 EZ 打完一局，产生一条带回放的本地成绩；回到选歌页，改选 HR；从排行榜看这条 EZ 成绩的回放；退出回到选歌页，断言 HR 仍选中、EZ 没选中。依据就是上面的 `BeginLease(true)`。拔线：副本里让回放路径把回放的 mods 写进 store、不复原，这条要红。
+   - **d. 回归清单补上经 helper 选 mod 的 spec**（例如 `22h4-silver-rank` 经 `reapplyChips`、经 `startWithMods` / `beginPlay` 的那些）：先在 `tests/helpers/` 里找点芯片的函数，再找 import 它们的 spec。第二阶段跑 A、B 两级加这一批；开局路径那 33 个不在第二阶段跑，由并入后的全量门禁覆盖。
+
+## 修复轮审查（2026-10-27，leader）
+
+[报告](../lane-reports-2026-10-01/22m-evidence/fix1-report.md)原样落盘，证据在 [fix1/](../lane-reports-2026-10-01/22m-evidence/fix1/)：普查脚本与逐处清单、Playwright 收集清单（`--list`）、检查链的首尾。只改了 `tests/` 下五个文件，由 leader 按路径提交在 `lane/22m`（`9df0251`）。实现方报告检查链退出 0，单测 4120 过、1 todo。那条 todo 是 D277，已随 20e 关掉，这条道还没并进来。
+
+**leader 复核**
+- 读 diff：`reapplyChips`（`tests/helpers/visibility22h4.ts`）与 24b 的 SG 重开回调都改成「确保选中」：先读 class，已经选中就不点，最后断言选中。`gameplayReady.ts` 的头注释随之改。
+- 读 `tests/16b-s4-shared-parts.spec.ts` 第二条用例全文。它测的是全局星级缓存跨选歌页重新挂载：末尾两条断言是 HR 与无 mod 都命中，没有新的计算。
+
+**裁定**
+1. **16b-s4 的改法：接受。** 回选歌页后 HR 还选着，所以先断言它仍选中（新增，正好测 22m），再点掉它看无 mod 的星级，再用 `ensureMods` 选回 HR 看 HR 的星级。HR 与无 mod 两次命中的断言照旧，用例的用意不变。
+2. **第一阶段的缺陷，实现方自己查出并改正：接受。** mod 面板是条件挂载的，关上以后芯片不在 DOM 里，第一阶段几条「回来之后断言芯片」的断言会超时，或者什么也没断言就通过了。现在一律经 `expectChip`：打开面板，读芯片，再关上。
+3. **回放用例：接受。** 夹具在用例里自造，不再 `skip`。端到端拔线 E4 在副本的 `App.svelte` 里让回放写进 store、不复原，预期红在「HR 仍选中」那一条。工作树的 `App.svelte` 不动（46g 在改）。
+4. **普查：接受，是静态的。** 32 个文件里 131 处点芯片，逐处的判断在 `fix1/census12-chip-sites-all.txt`；A 级的几处实现方逐处读过。B 级的判断靠的是文件级的「先离开选歌页、再点芯片」检查，没有逐处读。第二阶段跑完 A、B 两级，就能证实或推翻这个判断。
+
+**第二阶段**（浏览器通道排在 21b-1 之后，与 18h、46g 按交第一阶段的先后）
+- 端到端 E1–E4 与它们的拔线（副本里做），回放用例的 30 s 超时实测。
+- 回归：A 级 4 个、B 级 31 个，逐文件记 JSON 计数（清单在报告 (d)）。不跑的 33 个开局路径 spec 由并入后的全量门禁覆盖。
