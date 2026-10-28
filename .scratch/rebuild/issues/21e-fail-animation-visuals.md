@@ -47,3 +47,10 @@
 - 失败层、失败后的流程、失败音效：21b-1。
 - 时钟减速：21d（已关）。
 - 回放的失败画面：官方没有，见上。
+
+## 范围追加（2026-10-28，leader）：D316
+
+- 21b-1 已关票，本票的阻塞解除。
+- 离开游玩时「先停帧循环再交出」现在只在 `requestQuit` 里（21b-1 b2 段的修复，见 21b 票面「21b-1 b2 段审查与关票」）。把它收成离开游玩的唯一出口：`finishRun` 调 `onFinish` 之前同样先 `cancelAnimationFrame`、断开 resize 观察。
+- 同时改正两处注释里「这一刻必然不在游玩里」的说法：`src/skin/currentSkin.ts` 的 `setSkinApplyDeferred`、`src/App.svelte:558-560`。`GameplayMenu` 淡出的 200 ms 里 `Gameplay` 还挂着。
+- 验收：看回放失败之后暂停，在暂停层开着时对「前往结算」派一次点击（读屏点击的等价物），皮肤恢复挂起的情况下不出页面错误。拔线：去掉 `finishRun` 里新加的停止，要红。
