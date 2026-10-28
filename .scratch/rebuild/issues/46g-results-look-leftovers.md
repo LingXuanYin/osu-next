@@ -180,3 +180,33 @@
 7. **统计项与判定明细的样式、游玩日期，不在本票做**：官方是 `StatisticDisplay` 的三行网格，标题写在小牌上（`ExpandedPanelMiddleContent.cs:192-233`）。新开 [46h](46h-results-statistics-display.md)，登记 **D322 → 46h**。
 
 **修复轮 C**（开浏览器，排进浏览器通道）：裁定 3 的 `aria-hidden`，裁定 4、5，视觉循环 ≥ 3 轮（用 impeccable），回归。[brief](../lane-reports-2026-10-01/46-impeccable/46g/fix-c-brief.md)。
+
+## 修复轮 C 审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，证据在 `lane/46g` 工作树的 `.tmp/46g/evidence/fix-c/`（`visual/round-1..3/`、`mut/c1..c5`、`reg/summary.txt`、`probe/`）。代码由 leader 按路径提交在 `lane/46g`（`916159d`）。
+
+**做到了**（实现方的数，leader 抽看了截图）
+- 成绩卡照官方顺序：标题、艺术家 → 上边距 40 → 圈 → 总分（60 px Light、等宽、千分位）→ 星数与 mods → 难度名、谱师 → 统计项。实现方读数：艺术家下缘到圈上缘 40.00 px。
+- 小牌整层 `aria-hidden`；小牌与圈心字母用新令牌 `--font-family-rank`（基础字族，字重 700，两份令牌文件一致）。
+- spec 新增一条用例（各块上下顺序、圈上边距 40、小牌不与标题、艺术家、星数一行、总分相交，小牌字族），11/11；拔线 c1–c5 都红。
+- 回归 12 份：11 份全过，`shell-toolbar-jukebox` 红在 `:964`、`:1204`（D315）。检查链退出 0，单测 4232 全过。
+
+**leader 看图查出的**：圈心字母的阴影没去干净。
+- 现象：`fix-c/visual/round-3/X-1280x720-terminal-4x.png` 里，第二个 S 的左下缘在第一个 S 的字面上留了一道灰弧；两个 S 的下方各有一道暗带。`X-1920x1080-terminal.png` 原尺寸就看得出。
+- 原因（leader 读码）：字面是 `FixedWidthText` 渲染的，每个字形在自己的 `.fw-glyph` 里（`src/shell/FixedWidthText.svelte`）。全站阴影写在 `:where(*)` 上，逐元素声明（`app.css:1816-1819`），不靠继承。修复轮 C 只在 `.rank`、`.rank-glow` 本身写了 `text-shadow: none`，里面的 `.fw-glyph` 仍各自带阴影，后一个字形的阴影照旧压在前一个字形的字面上。实现方报告说探针 E6 消除了暗楔，与最终代码不一致，要查明。
+- 这一条进修复轮 D。
+
+**裁定**
+1. **字面颜色**：用 `--text-primary`，接受。brief 写的「字面纯白」指字面不被别的颜色污染，不是要 #fff；色值照设计规则走令牌。
+2. **1280×720 下判定明细被底栏截掉**（实现方第 9 节）：起因是圈上的 40 px 与 60 px 的总分把它往下推了，和 46e 定的「判定明细在底栏之上、不用滚动」冲突（`Results.svelte:484` 的注释，D253 的视觉第 2 轮）。
+   - 官方的判定结果在成绩面板自己的统计网格里（`ExpandedPanelMiddleContent.cs:192-229`），整块在 1280×720 下不用滚动。
+   - 这一块由 46h 重做，本票不再挤间距：D322 补上这一条，46h 的验收加「1280×720 下三行统计全在底栏之上」。
+3. 总分的字距 −5、`.super-flash` 的 `#fff` 不改（官方的值；闪光层不在本票的令牌清单里）。
+4. impeccable 那次没改写环境变量的 `context` 调用：leader 查过 `~/.impeccable` 下没有 2026-10-28 以后的文件。
+
+### 修复轮 D（浏览器，接着修复轮 C 的 agent）
+
+- 圈心字面、光晕层里的每个字形都不带阴影；
+- spec 加一条：`results-rank` 与 `results-rank-glow` 之下每个元素的计算 `text-shadow` 都是 `none`，配拔线；
+- 视觉三轮，只截圈心字母（X、S、A 的 4 倍与 1920×1080）；
+- 回归：46g、46e、results-screen、46a、shell-toolbar-jukebox。

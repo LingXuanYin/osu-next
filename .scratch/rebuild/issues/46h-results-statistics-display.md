@@ -33,3 +33,7 @@
 - 拔线：每一项各一根，对应断言必须红。
 - 回归：`46e-results-structure`、`46g-results-look`、`results-screen`、`46a-a11y`、`local-scores`。
 - 检查链退出码 0。
+
+## 补充（2026-10-29，leader，46g 修复轮 C 审查裁定 2）
+
+- 验收加一条：1280×720 下，三行统计与判定结果全在底栏之上，不用滚动（46e 定的「判定明细在底栏之上」，`Results.svelte:484`）。46g 修复轮 C 之后判定明细被底栏截掉，起因见 DEBTS D322 的补记。
