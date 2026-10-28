@@ -14,14 +14,14 @@
 //
 // 用例与端到端拔线（每根在 `node tools/local/mut-copy.mjs 18g-<槽位>` 建的副本里改，再 `node tools/local/e2e.mjs <槽位> <端口> --from .tmp/<槽位>-mut tests/18g-*.spec.ts`）：
 //   T1 目标环时间线：副本 `src/modes/taiko/swellRings.ts` 把 `SWELL_TARGET_RING_DELAY_MS = 100` 改成 `0` → T1 红（6100 ms 时的尺度与官方不符）。
-//   T2 判定后本体淡出：副本把 `SWELL_BODY_FADE_MS = 300` 改成 `600` → T2 红（8300 ms 时 alpha 不为 0）。
+//   T2 判定后本体淡出：副本把 `SWELL_BODY_FADE_MS = 300` 改成 `600` → T2 红（150 ms 时 alpha 偏离 0.25 超出 0.08；拔线实测先红在这一条）。
 //   T3 鼓卷 tick 位置：副本 `src/modes/taiko/TaikoPlayfieldRenderer.ts` 把 `tv.graphics.position.set((tick.time - obj.time) * obj.scrollPxPerMs * screenPxPerOsuPxMs, 0)` 改成
 //      `tv.graphics.position.set(i * 20, 0)` → T3 红（tick 相对头心的偏移斜率不再等于头的滚速）。
 //   T4 未命中的 tick：副本把 `inWindow` 的上界 `tick.time + tick.hitWindowMs` 改成 `tick.time + 10000` → T4 红（首个 tick 过了判定窗口，在第二个 tick 时刻之后仍画着）。
 //   T5 HD 淡出：副本 `TaikoPlayfieldRenderer.ts` 把 `const hdAlpha = this.visibility.hidden ? taikoHdAlphaForObject(trackTimeMs, tick.time, preempt, increased) : 1` 改成 `const hdAlpha = 1` → T5 红（未命中的 tick 在 HD 下不淡出）。
 //   T6 扩张环：副本 `src/modes/taiko/swellRings.ts` 的 `advanceSwellExpanding` 直接 `return state`（阻尼不走）→ T6 红（扩张环尺度停在 1，连打中的最大读数不超过 1.5）。
 //   T7 命中的 tick 200 ms 放大淡出、判定时刻（两根拔线，各自红）：(a) 副本 `src/modes/taiko/TaikoRuleset.ts` 把 `tick.judgedAtMs = atTimeMs` 改成 `tick.judgedAtMs = tick.time` → T7 红（判定时刻落在 tick 时刻，离按键约 30 ms，超出 ±15 ms 容差）；(b) 副本 `TaikoPlayfieldRenderer.ts` 把 `tv.graphics.scale.set(hitState ? hitState.scale : 1)` 改成 `tv.graphics.scale.set(1)` → T7 红（尺度读 1，不是 1 + 0.4·OutQuint）。
-//   T8 HD 下命中 tick 的 alpha：副本 `TaikoPlayfieldRenderer.ts` 把 `tv.graphics.alpha = hdAlpha * (hitState ? hitState.alpha : 1)` 改成 `tv.graphics.alpha = hitState ? hitState.alpha : 1` → T8 红（HD 下命中后 alpha 变回 1 − OutQuint，不是 0）。
+//   T8 HD 下命中 tick 的 alpha：副本 `TaikoPlayfieldRenderer.ts` 把 `tv.graphics.alpha = hdAlpha * (hitState ? hitState.alpha : 1)` 改成 `tv.graphics.alpha = hitState ? hitState.alpha : 1` → T8 红（HD 下命中前 tick 的 alpha 应为 0，读数为 1；拔线实测先红在这一条）。
 //   T9 中心圆旋转：副本 `src/modes/taiko/swellRings.ts` 的 `advanceSwellCentreRotation` 直接 `return currentDeg` → T9 红（旋转停在 0，`max > 0` 不成立）。
 
 import { test, expect, type Page } from '@playwright/test'
@@ -152,6 +152,28 @@ async function currentTrackTimeMs(page: Page): Promise<number> {
   return t
 }
 
+/**
+ * T7 专用的按键定时：页面里用 setTimeout 轮询 `__owCurrentTrackTimeMs`（读的是 AudioContext 时钟，不随帧走），到点即返回。
+ * `waitUntilTrackTime` 用 rAF 轮询，本机 rAF 约 32 Hz（CLAUDE.md），超调可达一帧 31 ms，按键会落到 tick 判定窗（半宽 62.5 ms）之外，
+ * 2026-10-28 第二次运行就这样红在「tick 不在读数里」。
+ */
+async function waitUntilTrackTimePrecise(page: Page, targetMs: number): Promise<number> {
+  return page.evaluate(
+    (t) =>
+      new Promise<number>((resolve, reject) => {
+        const w = window as unknown as { __owCurrentTrackTimeMs: () => number }
+        const poll = (): void => {
+          const now = w.__owCurrentTrackTimeMs()
+          if (!Number.isFinite(now)) reject(new Error('waitUntilTrackTimePrecise：__owCurrentTrackTimeMs 没有有限读数'))
+          else if (now >= t) resolve(now)
+          else setTimeout(poll, 1)
+        }
+        poll()
+      }),
+    targetMs,
+  )
+}
+
 /** 鼓卷（`FX.rollStart`）里时刻为 `time` 的 tick 的读数；不在读数里则为 undefined。 */
 function tickAt(snap: TaikoVisibilitySnapshot, time: number) {
   return snap.objects.find((o) => o.kind === 'drumroll' && o.time === FX.rollStart)?.drumRoll?.ticks?.find((t) => t.time === time)
@@ -196,7 +218,9 @@ test('18g（D245）T2：判定后本体 300 ms 内淡出、放大到 1.4（失�
   // 失败判定的时刻在 endTime 之后的第一帧（至多差一帧），所以这里只断言量级：150 ms 时 alpha 约 0.25、尺度约 1.2。
   expect(Math.abs(swell.alpha - 0.25)).toBeLessThan(0.08)
   expect(Math.abs(swell.taikoSwell!.bodyScale - 1.2)).toBeLessThan(0.03)
-  await seekPaused(page, FX.swellAEnd + 300 + SEEK_TOL_MS)
+  // 移除时刻是 endTime + 300（TaikoPlayfieldRenderer.ts 的 renderSwell，disappearAt）：过了它，本体已淡完并被释放，读数里就没有它了。
+  // 所以探测放在移除之前：读数的 trackTimeMs 在 ±SEEK_TOL_MS 内，最大不超过 endTime + 300，不会过 disappearAt。
+  await seekPaused(page, FX.swellAEnd + 300 - SEEK_TOL_MS)
   snap = await readSnap(page)
   swell = snap.objects.find((o) => o.kind === 'swell' && o.time === FX.swellAStart)!
   expect(swell.alpha).toBeLessThan(0.02)
@@ -344,7 +368,7 @@ test('18g（D246）T7：命中一个 tick，判定后 200 ms 内放大到 1.4 �
   // tick 的时刻取自钩子读数，不靠心算。
   const tick0 = (await readSnap(page)).objects.find((o) => o.kind === 'drumroll' && o.time === FX.rollStart)!.drumRoll!.ticks![0]!
   // 按键在第一个 tick 之后 30 ms：判定窗口半宽 62.5 ms（TickSpacing/2，间距 125 ms，convert.ts:286）。离 tick 足够远，判定时刻与 tick 时刻才分得开。
-  await waitUntilTrackTime(page, tick0.time + 30)
+  await waitUntilTrackTimePrecise(page, tick0.time + 30)
   const before = await currentTrackTimeMs(page)
   await page.keyboard.press('d')
   const after = await currentTrackTimeMs(page)
@@ -352,6 +376,21 @@ test('18g（D246）T7：命中一个 tick，判定后 200 ms 内放大到 1.4 �
   await waitUntilTrackTime(page, tick0.time + 130)
   const snap = await readSnap(page)
   const hit = tickAt(snap, tick0.time)
+  // 判定时刻的实测记录（修复轮审查裁定 5）：按键前后读到的时刻、读数里的判定时刻、两者之差。先于断言写进 annotations（JSON 里每次运行一份），断言失败时也留得下读数。
+  const judgedRead = hit?.judgedAtMs ?? null
+  test.info().annotations.push({
+    type: 'T7-judgement-timing',
+    description: JSON.stringify({
+      keyBeforeMs: before,
+      keyAfterMs: after,
+      readTrackTimeMs: snap.trackTimeMs,
+      tickTimeMs: tick0.time,
+      tickReadingFound: hit !== undefined,
+      judgedAtMs: judgedRead,
+      judgedMinusKeyBefore: judgedRead === null ? null : judgedRead - before,
+      judgedMinusKeyAfter: judgedRead === null ? null : judgedRead - after,
+    }),
+  })
   expect(hit, '判定后 100 ms 时命中的 tick 应当仍在场（200 ms 内）').toBeDefined()
   expect(hit!.judgedAtMs, '命中后判定时刻不应为 null').not.toBeNull()
   const judged = hit!.judgedAtMs!
