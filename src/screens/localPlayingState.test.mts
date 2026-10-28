@@ -32,8 +32,8 @@ test('paused/resumeGate 恒 break（IsPaused 等价）', () => {
   assert.equal(deriveLocalPlayingState({ playState: 'resumeGate', isWatching: false, breaks: [], trackTimeMs: 0 }), 'break')
 })
 
-test('failing/resultsPending/finished 恒 notPlaying（HasFailed/HasPassed 等价）', () => {
-  for (const playState of ['failing', 'resultsPending', 'finished'] as const) {
+test('failing/failed/resultsPending/finished 恒 notPlaying（HasFailed/HasPassed 等价；失败层 21b-1 不算游玩中）', () => {
+  for (const playState of ['failing', 'failed', 'resultsPending', 'finished'] as const) {
     assert.equal(deriveLocalPlayingState({ playState, isWatching: false, breaks: [], trackTimeMs: 0 }), 'notPlaying')
   }
 })

@@ -1,7 +1,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -60,6 +60,15 @@ export function slotDist(slot) {
   return join('.tmp', `${slot}-dist`)
 }
 
+// 构建来源记录：每次构建在 dist 里写一份，`--no-build` 只复用同一来源的构建。
+// 起因（2026-10-28，21b-1 b2 段）：带 `--from` 的副本构建与工作树的构建写进同一个 `.tmp/<槽位>-dist`，
+// 之后不带 `--from` 的 `--no-build` 跑的是副本，结论作废了一批。副本请用独立槽位（`<票号>-m1` 一类）。
+const BUILD_SOURCE_FILE = '.ow-build-source.json'
+
+function buildSourceOf(fromDir) {
+  return fromDir ? resolve(REPO_ROOT, fromDir).split('\\').join('/') : null
+}
+
 /** 子进程的 TEMP、TMP、TMPDIR 指进 .tmp/<槽位>-tmp（先建好目录）。 */
 export function slotTempEnv(slot) {
   const dir = join(REPO_ROOT, '.tmp', `${slot}-tmp`)
@@ -76,6 +85,7 @@ export function build(slot, fromDir) {
   console.log(`[local ${slot}] vite build${fromDir ? `（副本 ${fromDir}）` : ''} → ${outDir}`)
   const r = spawnSync(process.execPath, args, { cwd: REPO_ROOT, stdio: 'inherit', env: { ...process.env, ...slotTempEnv(slot) } })
   if (r.status !== 0) die(`[local ${slot}] 构建失败（exit ${r.status}）`, r.status ?? 1)
+  writeFileSync(join(REPO_ROOT, outDir, BUILD_SOURCE_FILE), JSON.stringify({ from: buildSourceOf(fromDir), builtAt: new Date().toISOString() }) + '\n')
   return outDir
 }
 
@@ -88,9 +98,17 @@ export function takeFrom(args) {
   return { fromDir, rest: [...args.slice(0, i), ...args.slice(i + 2)] }
 }
 
-export function requireBuilt(slot) {
+/** `--no-build`：复用 `.tmp/<槽位>-dist`，但只在上一次构建的来源与这次相同时（都是工作树，或是同一个 `--from` 副本）。 */
+export function requireBuilt(slot, fromDir) {
   const outDir = slotDist(slot)
   if (!existsSync(join(REPO_ROOT, outDir, 'index.html'))) die(`没有 ${outDir}/index.html，去掉 --no-build 先构建一次`)
+  const stampPath = join(REPO_ROOT, outDir, BUILD_SOURCE_FILE)
+  if (!existsSync(stampPath)) die(`${outDir} 没有构建来源记录（${BUILD_SOURCE_FILE}，旧版工具建的），去掉 --no-build 重建一次`)
+  const built = JSON.parse(readFileSync(stampPath, 'utf8')).from ?? null
+  const want = buildSourceOf(fromDir)
+  if (built !== want) {
+    die(`${outDir} 上一次构建的是${built ? `副本 ${built}` : '工作树'}，这次要的是${want ? `副本 ${want}` : '工作树'}：--no-build 会测到别的代码。去掉 --no-build 重建；副本用独立槽位（<票号>-m1 一类）`)
+  }
   return outDir
 }
 
