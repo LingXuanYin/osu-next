@@ -41,3 +41,7 @@
 - port 块：**42200**（`node tools/local/e2e.mjs 22e 42200 --gpu tests/<spec>`；拔线槽位 `22e-mN` 另取同块内的端口，如 42201/42202/42203）。
 - mods 目录（`src/mods/catalogue.ts`）与 22f/22h/22i/22k/22l **同一批文件**，五票之间必须串行。
 - 面板不得出现可勾选但无效的 mod：三个 mod 的**行为**与**面板项**同一次提交。
+
+## 第一段派发（2026-10-29，leader）
+
+只读：官方规则表（NF、SD、PF、EZ 额外命、失败入口、重开与失败演出）、本仓失败链路与 mod 目录普查、设计、与在制道的冲突面。[brief](../lane-reports-2026-10-01/22e-evidence/seg1-brief.md)，haiku max，工作树 `.claude/worktrees/22e`，起点 `lane/22e` = `8c97f3d`。22d 已关，阻塞解除。
