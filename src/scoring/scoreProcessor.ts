@@ -37,10 +37,38 @@ import { createJudgementResult } from './judgementResult.ts';
 import { createHitEvent, type HitEvent } from './hitEvent.ts';
 import { ScoreRank } from './rank.ts';
 import { roundHalfToEven, clamp, log4 } from './mathUtils.ts';
+import type { RulesetId } from '../beatmap/types.ts';
 
 /** GetComboScoreChange 默认实现里的连击指数（官方 `ScoreProcessor.COMBO_EXPONENT`）。 */
 const COMBO_EXPONENT = 0.5;
 export const MAX_SCORE = 1_000_000;
+
+/**
+ * 各档评级的截断准确率（官方 `ScoreProcessor.AccuracyCutoffFromRank`）：准确率不低于截断才够该档评级。
+ * `x` 为 1（满准确率）；`d` 为 0，D 是下限。结算页的准确率圈与 `rankFromScore` 都从这里取同一份数。
+ */
+export interface AccuracyCutoffs {
+  readonly x: number;
+  readonly s: number;
+  readonly a: number;
+  readonly b: number;
+  readonly c: number;
+  readonly d: number;
+}
+
+/** 基类（官方 `ScoreProcessor.cs:34-39`）：osu / taiko / mania 沿用。 */
+export const BASE_ACCURACY_CUTOFFS: AccuracyCutoffs = { x: 1, s: 0.95, a: 0.9, b: 0.8, c: 0.7, d: 0 };
+
+/** catch 覆写（官方 `CatchScoreProcessor.cs:14-19`）：截断比基类高。 */
+export const CATCH_ACCURACY_CUTOFFS: AccuracyCutoffs = { x: 1, s: 0.98, a: 0.94, b: 0.9, c: 0.85, d: 0 };
+
+/**
+ * 按模式取该局的截断，与 `src/modes/*Ruleset.ts` 构造的计分处理器一致：catch 用 catch 的，其余用基类的。
+ * 结算页只拿得到模式（没有处理器实例），所以这里给的就是处理器 `accuracyCutoffs()` 返回的同一份常数。
+ */
+export function accuracyCutoffsForMode(mode: RulesetId | undefined): AccuracyCutoffs {
+  return mode === 'catch' ? CATCH_ACCURACY_CUTOFFS : BASE_ACCURACY_CUTOFFS;
+}
 
 export class ScoreProcessor {
   totalScoreWithoutMods = 0;
@@ -227,13 +255,19 @@ export class ScoreProcessor {
     );
   }
 
-  /** 官方基类 `RankFromScore`（X/S/A/B/C/D 边界，osu! 未覆写，直接沿用）。 */
+  /** 官方 `AccuracyCutoffFromRank`：基类一份，catch 覆写。`rankFromScore` 与结算页都从这里取截断。 */
+  accuracyCutoffs(): AccuracyCutoffs {
+    return BASE_ACCURACY_CUTOFFS;
+  }
+
+  /** 官方基类 `RankFromScore`（X/S/A/B/C/D 边界，按 `accuracyCutoffs()` 取截断；osu/taiko/mania 在它之上再做 miss 降级）。 */
   rankFromScore(accuracy: number, _counts: ReadonlyMap<HitResult, number>): ScoreRank {
-    if (accuracy === 1) return ScoreRank.X;
-    if (accuracy >= 0.95) return ScoreRank.S;
-    if (accuracy >= 0.9) return ScoreRank.A;
-    if (accuracy >= 0.8) return ScoreRank.B;
-    if (accuracy >= 0.7) return ScoreRank.C;
+    const cutoffs = this.accuracyCutoffs();
+    if (accuracy === cutoffs.x) return ScoreRank.X;
+    if (accuracy >= cutoffs.s) return ScoreRank.S;
+    if (accuracy >= cutoffs.a) return ScoreRank.A;
+    if (accuracy >= cutoffs.b) return ScoreRank.B;
+    if (accuracy >= cutoffs.c) return ScoreRank.C;
     return ScoreRank.D;
   }
 
@@ -408,13 +442,9 @@ export class CatchScoreProcessor extends ScoreProcessor {
     return baseIncrease * clamp(log4(result.comboAfterJudgement), 0.5, log4(CatchScoreProcessor.comboCap));
   }
 
-  override rankFromScore(accuracy: number, _counts: ReadonlyMap<HitResult, number>): ScoreRank {
-    if (accuracy === 1) return ScoreRank.X;
-    if (accuracy >= 0.98) return ScoreRank.S;
-    if (accuracy >= 0.94) return ScoreRank.A;
-    if (accuracy >= 0.9) return ScoreRank.B;
-    if (accuracy >= 0.85) return ScoreRank.C;
-    return ScoreRank.D;
+  /** 官方 `CatchScoreProcessor.AccuracyCutoffFromRank`（`:108-135`）：只换截断，`rankFromScore` 沿用基类。 */
+  override accuracyCutoffs(): AccuracyCutoffs {
+    return CATCH_ACCURACY_CUTOFFS;
   }
 
   protected override createHitEvent(result: JudgementResult): HitEvent {

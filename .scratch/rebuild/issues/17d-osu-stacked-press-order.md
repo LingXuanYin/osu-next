@@ -50,7 +50,7 @@
 
 ## 第一阶段审查（2026-10-28，leader）
 
-[报告](../lane-reports-2026-10-01/17d-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/17d-evidence/seg1/)：改前改后逐文件的单测原文、拔线的 diff 与运行原文、端到端清单的 grep 脚本与结果。全量单测日志只留首尾。代码由 leader 按路径提交在 `lane/17d`（`f6aaf83`）。
+[报告](../lane-reports-2026-10-01/17d-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/17d-evidence/seg1/)：改前改后逐文件的单测原文、拔线的 diff 与运行原文、端到端清单的 grep 脚本与结果。全量单测日志只留首尾。代码由 leader 按路径提交在 `lane/17d`（`0135867`）。
 
 **leader 复核**
 - 直接：在工作树里重跑 `OsuRuleset.stackedPress.test.mts`，4/4（`seg1/leader-unit-stackedPress.txt`）。拔线 m1 的运行原文：红 3，绿 1，绿的是不叠的那一条，本来就不该红。
@@ -89,7 +89,7 @@
 
 ## 修复轮审查（2026-10-28，leader）
 
-[报告](../lane-reports-2026-10-01/17d-evidence/fix1-report.md)原样落盘，证据在 [fix1/](../lane-reports-2026-10-01/17d-evidence/fix1/)：五根拔线的 diff 与运行原文、逐文件的单测原文、端到端回归的候选清单。全量单测日志只留首尾。代码与新 spec 由 leader 按路径提交在 `lane/17d`（`05dff45`）。
+[报告](../lane-reports-2026-10-01/17d-evidence/fix1-report.md)原样落盘，证据在 [fix1/](../lane-reports-2026-10-01/17d-evidence/fix1/)：五根拔线的 diff 与运行原文、逐文件的单测原文、端到端回归的候选清单。全量单测日志只留首尾。代码与新 spec 由 leader 按路径提交在 `lane/17d`（`83020d6`）。
 
 **leader 复核**
 - 直接：在工作树里逐文件重跑单测（`fix1/leader/`）：`OsuRuleset.stackedPress` 11/11、`OsuRuleset.seek` 13/13、`OsuRuleset.test` 33/33、`resultsHeatmap` 10/10。
@@ -123,3 +123,47 @@
   - 端到端拔线；
   - 回归：先逐个核第一阶段点名的 12 个，再跑会进游玩或结算页的那些。
   - 关票时核销 D300、D301。
+
+## 第二阶段派发（2026-10-29，leader）
+
+浏览器通道放行。leader 先把集成分支 `ac09855` 并进 `lane/17d`（`a1baf20`）：集成分支这段时间没碰 `OsuRuleset.ts`，没有冲突。haiku max，[brief](../lane-reports-2026-10-01/17d-evidence/seg2-brief.md)。对照用的集成分支提交是 `ac09855`。`shell-toolbar-jukebox` 的 `:964` 与 `:1204` 都属于 D315，只有这两条红时不用对照。
+
+## 第二阶段审查与关票（2026-10-29，leader）
+
+实现方的报告写在返回文本里，要点记在这里。证据入库在 [seg2/](../lane-reports-2026-10-01/17d-evidence/seg2/)：
+- 检查链日志只留首尾（`check-chain-head-tail.log.txt`）；
+- `.log` 被 `.gitignore` 忽略，改名为 `.log.txt` 入库；
+- `shell-toolbar-jukebox` 的失败现场只留 `error-context.md`。
+
+spec 的改动由 leader 按路径提交在 `lane/17d`（`d32df1f`），`src/` 没动。
+
+**leader 复核**
+- 直接，读 JSON：
+  - `new-spec-repeat5-r2.json`：通过 5、失败 0、跳过 0、flaky 0。
+  - `mut-e1.json`：失败 1，消息是「A 应判 Ok…实际 result=1」。1 就是 `HitResult.Miss`：旧逻辑把第一下给了 B，A 被强制 miss。
+- 直接，读 annotations（`new-spec-repeat5-r2.json`，5 次逐次）：
+  - 第一下用了 2–7 次派发，最终超出 9.6–18.3 ms，即落在 1079.6–1088.3，A 的 ok 窗内，离 B 比离 A 近；
+  - 第二下用了 1–3 次派发，最终超出 14.0–16.9 ms，在 B 的 great 窗内；
+  - 没有一次用尽 8 次重试。
+- 读 diff：
+  - 拔线副本（`mut-e1.diff`）只改了 `applyInput()` 的目标循环：从「取第一个光标在圆内的」改成「取 |c.time − timeMs| 最小的」，与第一阶段之前的写法等价。
+  - spec 的改动只有派发方式、常量、第二下不移光标与头注释。
+- 回归：4 批 32 个 spec 的汇总逐行读过（`seg2/reg-b1..b4/summary.txt`），每个都是 `luid=set`。31 个 rc=0；`shell-toolbar-jukebox` 28 过 2 红（`:964`、`:1204`，D315）。
+- 检查链：各步退出 0，单测 4257 全过（`check-chain-steps.txt`）。
+- 合并：集成分支自 `ac09855` 以来只改了 `.scratch/`。并入后（`ef8644b`）`git diff lane/17d HEAD -- . ':!.scratch'` 为空，第二阶段跑的就是合并后的代码。
+
+**裁定**
+1. **spec 的三处改动：接受。**
+   - 派发改成一整下（`press`）：
+     - 原写法只按下不松开。helper 派发超阈值会倒回重试，重试时 Z 还按着，Playwright 把它标成 repeat。
+     - 游戏忽略重复键（`src/engine/InputCapture.ts:378`），这一下就没进去。
+     - 是写法的问题，产品不变。
+   - 阈值 20 ms 由判定窗推出：
+     - 第一下落在 [1070, 1090]：离 A 70–90，在 ok 窗 (49.5, 99.5] 内；离 B 10–30，比离 A 近。整段都在「取最近」与「取最早」的分界 1050 之后，两种逻辑在整段上都分得开。
+     - 第二下落在 [1125, 1145]：离 B 25–45，在 great 窗 49.5 内。
+   - 第二下倒回 15 ms（到 1110）：第一下最晚 1090，倒回点在它之后，第一下不会被撤掉。光标不移，叠合中心在 B 圆内，由前置断言把守。
+2. **拔线下 (b) 没读到：接受，不另做软断言。** (a) 红已经证明 spec 拦得住旧逻辑。(b) 是结算页计数的独立读数，在产品代码上 5 次都过。
+3. **派发成功率**：5 次里最多用到第 7 次派发，没测过失败率。全量门禁若出现「用尽重试」，先调 `maxRetries`，不放宽阈值，阈值是判定窗定的。
+4. 43d、library-management 进游玩但不按圆圈，实现方照「进游玩就跑」的口径跑了：接受。
+
+**关票**：D300、D301 核销。

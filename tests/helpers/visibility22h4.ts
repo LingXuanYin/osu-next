@@ -379,13 +379,20 @@ export async function importOnly(page: Page, osz: Buffer, fixtureName: string): 
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
 }
 
-/** 整局重开后重新点回 mod 芯片（`playCirclesPreciselyUntilTimedIn` 的 `beforeRestartClick` 要的形状）。 */
+/**
+ * 整局重开后让 `chips` 处于选中（`playCirclesPreciselyUntilTimedIn` 的 `beforeRestartClick` 要的形状）。
+ *
+ * 语义是「**确保选中**」，不是「点一下」：22m 之后 `activeMods` 在离开选歌页之后保留（`src/mods/activeMods.ts`），
+ * 重开回到选歌页时芯片可能已经是选中的，再点一下就是取消选中。所以已经选中的不再点，只断言它选中。
+ * 返回时 `chips` 全部选中；面板已经关闭。
+ */
 export function reapplyChips(chips: readonly string[]): (page: Page) => Promise<void> {
   return async (page) => {
     for (const chip of chips) {
       await openSongSelectMods(page)
       const el = page.getByTestId(`mod-chip-${chip}`)
-      await el.click()
+      const alreadyActive = await el.evaluate((node) => node.classList.contains('active'))
+      if (!alreadyActive) await el.click()
       await expect(el).toHaveClass(/active/)
     }
     await closeSongSelectMods(page)

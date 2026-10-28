@@ -76,3 +76,15 @@
 - **过渡屏上的滚轮调音量**：官方加载页挂了 `GlobalScrollAdjustsVolume`（`osu.Game/Screens/Play/PlayerLoader.cs:212`），滚轮改主音量并出 OSD。
 - 16b 的过渡屏不带这一项（它的 `AllowGlobalTrackControl => false` 只管音轨选择，不管音量）。本票做完滚轮与 OSD 之后接进过渡屏，**注意与选歌页的同一手势不要冲突**：过渡屏期间选歌页已卸载。
 - 16b 的裁定表把这行记为 38f（16b 票面「裁定（审第一阶段报告后）」第 10 条）。
+
+## 范围追加（2026-10-28，leader，DEBTS D303）
+
+- 三个全局动作登记了默认键、没有处理器：`toggleNotifications`（Ctrl+N）、`toggleFpsDisplay`、`takeScreenshot`（F12）。官方出处见 D303。
+- 一并纳入「全局动作分发」那张动作表。`toggleSettings` 已由 32c 第一阶段补上（工具栏设置按钮的热键），`toggleNotifications` 照同一个写法（工具栏通知按钮的热键）。
+- `takeScreenshot` 在浏览器里怎么落（下载 PNG 还是不做），开工时照官方 `ScreenshotManager.cs` 定，写明裁定。
+
+## 派发（2026-10-29，leader）
+
+- 第一阶段派出，不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/38f-evidence/seg1-brief.md)。工作树 `.claude/worktrees/38f`，分支 `lane/38f`，起于集成分支 `1b308d00`。
+- 拆段：`App.svelte` 现在归 32c、21e，`SongSelect.svelte`、`Gameplay.svelte`、`PlayerLoader.svelte` 也有别的道在改。第一阶段只做逻辑层（音量步长与加速、全局动作分发表、皮肤切换、音乐热键、提示条改替换式、追踪集），不写界面、不碰这几个文件。第二阶段等 `App.svelte` 轮到本票，接线、界面（impeccable 加视觉循环）、端到端一起做。
+- `takeScreenshot` 的浏览器落法由实现方照 `ScreenshotManager.cs` 给建议，leader 裁定。

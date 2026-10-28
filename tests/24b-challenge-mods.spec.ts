@@ -496,12 +496,14 @@ ${objects}
   const taikoTargets = noteTimesMs.map((t, i) => ({ kind: 'key' as const, timeMs: t, code: keys[i]!.code, key: keys[i]!.key }))
   await playCirclesPreciselyUntilTimedIn(page, taikoTargets, test.info(), {
     maxOvershootMs: taikoOvershootMs,
-    // `playCirclesPreciselyUntilTimedIn()` 头注释「beforeRestartClick」段：整局重开会让 SongSelect
-    // 的 activeMods 回到空——没有这个回调，第 2 次尝试会在 SG 根本没开的状态下打这条谱面。
+    // `playCirclesPreciselyUntilTimedIn()` 头注释「beforeRestartClick」段：重开回到选歌页后 SG 可能仍是选中的
+    // （22m 起 `activeMods` 离开选歌页后保留，见 `src/mods/activeMods.ts`）；没有这个回调，第 2 次尝试在 SG 未开的状态下打这条谱面。
+    // 所以这里是「确保选中」：已经选中就不再点（点了是取消），只断言它选中。
     beforeRestartClick: async (p) => {
       await openSongSelectMods(p)
       const chip = p.getByTestId('mod-chip-sg')
-      await chip.click()
+      const alreadyActive = await chip.evaluate((node) => node.classList.contains('active'))
+      if (!alreadyActive) await chip.click()
       await expect(chip).toHaveClass(/active/)
       await closeSongSelectMods(p)
     },

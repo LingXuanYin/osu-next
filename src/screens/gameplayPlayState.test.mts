@@ -1,7 +1,7 @@
 // 21 号票：`gameplayPlayState.ts` 的穷举转移测试——纯函数，不需要 DOM/AudioContext。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { transitionPlayState, RESULTS_DISPLAY_DELAY_MS, type GameplayPlayState } from './gameplayPlayState.ts'
+import { transitionPlayState, RESULTS_DISPLAY_DELAY_MS, menuKindFor, canRestartFrom, type GameplayPlayState } from './gameplayPlayState.ts'
 
 function step(state: GameplayPlayState, event: Parameters<typeof transitionPlayState>[0]['event'], opts: { usesResumeGate?: boolean; pauseCooldownActive?: boolean } = {}) {
   return transitionPlayState({
@@ -56,12 +56,12 @@ test('resumeGate 阶段再次 requestPause：取消恢复，回到 paused 并重
   assert.ok(!result.effects.includes('pauseClock'), '时钟本就还没重新启动，不应该再停一次')
 })
 
-test('fail：playing → failing，触发失败演出；非 playing 状态收到 fail 静默忽略', () => {
+test('fail：playing → failing，先播失败样本再开失败演出（21b-1）；非 playing 状态收到 fail 静默忽略', () => {
   const result = step('playing', { type: 'fail' })
   assert.equal(result.state, 'failing')
-  assert.deepEqual(result.effects, ['startFailSequence'])
+  assert.deepEqual(result.effects, ['playFailSound', 'startFailSequence'])
 
-  for (const s of ['loading', 'paused', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
+  for (const s of ['loading', 'paused', 'resumeGate', 'failing', 'failed', 'resultsPending', 'finished'] as const) {
     assert.deepEqual(step(s, { type: 'fail' }), { state: s, effects: [] }, `${s} 状态不应该响应 fail`)
   }
 })
@@ -121,8 +121,8 @@ test('resultsPending 期间 requestPause（source: focus，即窗口失焦/文�
   assert.deepEqual(result, { state: 'resultsPending', effects: [] })
 })
 
-test('requestPause 的 key/focus 两种来源在 resultsPending 之外的状态下行为完全一致', () => {
-  for (const s of ['loading', 'playing', 'paused', 'resumeGate', 'failing', 'finished'] as const) {
+test('requestPause 的 key/focus 两种来源在 resultsPending 与 failing 之外的状态下行为完全一致', () => {
+  for (const s of ['loading', 'playing', 'paused', 'resumeGate', 'failed', 'finished'] as const) {
     assert.deepEqual(
       step(s, { type: 'requestPause', source: 'key' }),
       step(s, { type: 'requestPause', source: 'focus' }),
@@ -131,22 +131,23 @@ test('requestPause 的 key/focus 两种来源在 resultsPending 之外的状态�
   }
 })
 
-test('failAnimationComplete：failing → finished，停时钟 + finishRun；非 failing 状态是 no-op', () => {
+test('failAnimationComplete：failing → failed，停时钟 + 弹失败层，不进结算（21b-1，取代 finished + finishRun）；非 failing 状态是 no-op', () => {
   const result = step('failing', { type: 'failAnimationComplete' })
-  assert.equal(result.state, 'finished')
-  assert.deepEqual(result.effects, ['pauseClock', 'finishRun'])
+  assert.equal(result.state, 'failed')
+  assert.deepEqual(result.effects, ['pauseClock', 'showFailMenu'])
+  assert.ok(!result.effects.includes('finishRun'), '失败的一局不进结算——官方 onFailComplete 只停钟、弹失败层（Player.cs:1020-1025）')
 
   assert.deepEqual(step('playing', { type: 'failAnimationComplete' }), { state: 'playing', effects: [] })
 })
 
-test('requestPause 在 loading/paused/failing/finished 状态下都是 no-op（resultsPending 不是 no-op，见专门用例）', () => {
-  for (const s of ['loading', 'paused', 'failing', 'finished'] as const) {
+test('requestPause 在 loading/paused/failed/finished 状态下都是 no-op（resultsPending 与 failing 不是 no-op，见专门用例）', () => {
+  for (const s of ['loading', 'paused', 'failed', 'finished'] as const) {
     assert.deepEqual(step(s, { type: 'requestPause', source: 'key' }), { state: s, effects: [] }, `${s} 不应该响应 requestPause`)
   }
 })
 
-test('requestResume 在 loading/playing/resumeGate/failing/resultsPending/finished 状态下都是 no-op', () => {
-  for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
+test('requestResume 在 loading/playing/resumeGate/failing/failed/resultsPending/finished 状态下都是 no-op', () => {
+  for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'failed', 'resultsPending', 'finished'] as const) {
     assert.deepEqual(step(s, { type: 'requestResume' }), { state: s, effects: [] }, `${s} 不应该响应 requestResume`)
   }
 })
@@ -154,3 +155,56 @@ test('requestResume 在 loading/playing/resumeGate/failing/resultsPending/finish
 test('RESULTS_DISPLAY_DELAY_MS === 1000（Player.cs:51 RESULTS_DISPLAY_DELAY）', () => {
   assert.equal(RESULTS_DISPLAY_DELAY_MS, 1000)
 })
+
+// 21b-1 号票：失败层与失败后的流程。
+test('failing 中按返回键（source: key）：演出直接跳到结束、停钟、弹失败层，不进结算、不退出（官方 PerformExitWithConfirmation 的 FinishTransforms(true)，Player.cs:650-653）', () => {
+  const result = step('failing', { type: 'requestPause', source: 'key' })
+  assert.equal(result.state, 'failed')
+  assert.deepEqual(result.effects, ['finishFailAnimation', 'pauseClock', 'showFailMenu'])
+  assert.ok(!result.effects.includes('finishRun'), '失败层不是结算')
+})
+
+test('failing 中失焦（source: focus）是 NO_OP：失败后 pausingSupportedByCurrentState 为假（Player.cs:1055-1060），演出照常走完', () => {
+  assert.deepEqual(step('failing', { type: 'requestPause', source: 'focus' }), { state: 'failing', effects: [] })
+})
+
+test('failed 状态：暂停（key/focus）、恢复、恢复确认门、失败、完成、结算延迟、判定回退全部不响应（Player.cs:1055-1066）', () => {
+  const events = [
+    { type: 'requestPause', source: 'key' },
+    { type: 'requestPause', source: 'focus' },
+    { type: 'requestResume' },
+    { type: 'gateResumeClicked' },
+    { type: 'fail' },
+    { type: 'complete' },
+    { type: 'failAnimationComplete' },
+    { type: 'resultsDelayElapsed' },
+    { type: 'incomplete' },
+    { type: 'ready' },
+  ] as const
+  for (const event of events) {
+    assert.deepEqual(step('failed', event), { state: 'failed', effects: [] }, `failed 不应该响应 ${event.type}`)
+  }
+})
+
+test('fail 的效果顺序：失败样本排在频率补间之前（21b-1；28b 验收第 2 条：时序在补间开始的同时或之前）', () => {
+  const effects = step('playing', { type: 'fail' }).effects
+  assert.ok(effects.indexOf('playFailSound') >= 0, '进入失败演出时必须播失败样本')
+  assert.ok(effects.indexOf('playFailSound') < effects.indexOf('startFailSequence'))
+})
+
+test('menuKindFor：暂停层与失败层分开，其余状态不露菜单（恢复确认门不是菜单）', () => {
+  assert.equal(menuKindFor('paused'), 'pause')
+  assert.equal(menuKindFor('failed'), 'fail')
+  for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
+    assert.equal(menuKindFor(s), null, `${s} 不露菜单`)
+  }
+})
+
+test('canRestartFrom：暂停中与失败层上都能重开（同一条重开），其余状态不行', () => {
+  assert.equal(canRestartFrom('paused'), true)
+  assert.equal(canRestartFrom('failed'), true)
+  for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
+    assert.equal(canRestartFrom(s), false, `${s} 不能重开`)
+  }
+})
+
