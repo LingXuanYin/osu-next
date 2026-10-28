@@ -91,6 +91,17 @@ export interface BackdropState {
   imageSize: { width: number; height: number } | null
 }
 
+/**
+ * 背景的 tint：dim 的灰阶（`dimToTint`）再逐通道乘上失败乘子。`factor = 1` 时与 `dimToTint(dim)` 完全相同。
+ * 乘在灰阶上而不是替换 dim，对应官方 `FadeColour` 的乘色语义（`FailAnimationContainer.cs:152` 与 dim 相乘）。
+ */
+export function backdropTint(dim: number, factor: number): number {
+  const base = dimToTint(dim) & 0xff
+  const f = Math.min(1, Math.max(0, factor))
+  const g = Math.round(base * f)
+  return (g << 16) | (g << 8) | g
+}
+
 export class Backdrop {
   /** 加进场景树的根；`tint` 即 dim。 */
   readonly root = new Container({ label: 'backdrop' })
@@ -117,6 +128,8 @@ export class Backdrop {
   #redrawCount = 0
   #lastPlan: BlurPlan | null = null
   #lastDim = 0
+  /** 失败演出的背景乘子（`failBackdropFactorAt`），默认 1。与 dim 相乘，不替换 dim（`FailAnimationContainer.cs:152`）。 */
+  #failFactor = 1
   #layoutVersion = 0
   #lastFrameKey = ''
   #disposed = false
@@ -173,6 +186,15 @@ export class Backdrop {
     }
   }
 
+  /**
+   * 失败演出的背景乘子（`failBackdropFactorAt`，`FailAnimationContainer.cs:152` 的 `Background?.FadeColour(Gray(0.3), 60)`）。
+   * 与 dim 相乘：`update` 里 tint 先由 dim 算出，再逐通道乘上它。`1` 即无乘子（平时的值）。夹到 [0, 1]。
+   */
+  setFailFactor(factor: number): void {
+    if (this.#disposed) return
+    this.#failFactor = Math.min(1, Math.max(0, factor))
+  }
+
   resize(width: number, height: number, dpr: number = this.#dpr): void {
     if (this.#disposed) return
     const w = Math.max(1, width)
@@ -195,7 +217,7 @@ export class Backdrop {
   update(nowMs: number): boolean {
     if (this.#disposed) return false
     this.#lastDim = this.#dim.valueAt(nowMs)
-    this.root.tint = dimToTint(this.#lastDim)
+    this.root.tint = backdropTint(this.#lastDim, this.#failFactor)
 
     const sigma = this.#blurSigma.valueAt(nowMs)
     const plan = planBlur(sigma)
