@@ -30,7 +30,7 @@
 
 ## 与 18f 的接口（2026-10-19，leader 审 18f 第一段时记下）
 
-- 18f 让 taiko 的 `scrollPxPerMsAt` 读 difficulty 点的 SV 并按 [0.01, 10] 夹紧。本仓 parser 写进 difficulty 点的 SV 与官方一样**不夹紧**（官方 `DifficultyControlPoint` 的 bindable 是 `Disabled = true`），所以这组数值与官方 effect 点的 `ScrollSpeed`（同样来自绿线、同样按 [0.01, 10] 夹紧，`EffectControlPoint.cs:22-26`）在全部取值上一致。
+- 18f 让 taiko 的 `scrollPxPerMsAt` 读 difficulty 点的 SV 并按 [0.01, 10] 夹紧。~~本仓 parser 写进 difficulty 点的 SV 与官方一样**不夹紧**（官方 `DifficultyControlPoint` 的 bindable 是 `Disabled = true`）~~（**2026-10-29 更正**，见「第一段中途裁定」1：官方 difficulty 点按 [0.1, 10] 夹紧，`Disabled = true` 只在 `DEFAULT` 实例上；本仓不夹紧，与官方不一致）。18f 的结论仍然成立，理由是：本仓 difficulty 点存的是原始 SV，18f 把它夹到 [0.01, 10]，与官方 effect 点的 `ScrollSpeed`（同一个原始 SV、同样夹到 [0.01, 10]，`EffectControlPoint.cs:22-26`）逐值相同。
 - 本票把 effect 点补上之后，`scrollPxPerMsAt` 顺手改成读 `effectPointAt(...).scrollSpeed`——不是修缺陷，是让「读哪个控制点」与官方同源，免得以后两条路径再分叉。18f 的单测保留。
 
 ## 第一段派发（2026-10-29，leader）
@@ -39,3 +39,18 @@
 - 第一段写代码、不开浏览器：解析器、taiko 两处改读 effect 点、经解析器的 mania 单测、golden 逐条比对、spec 只写。[brief](../lane-reports-2026-10-01/20d-evidence/seg1-brief.md)，工作树 `.claude/worktrees/20d`，起点 `lane/20d` = `<pruned>`。
 - 冲突面（leader 核过各道对集成分支的三点 diff）：在制的道都不改 `parser.ts`、`controlPoints.ts`、`difficulty/taiko/preprocessing.ts`、`modes/taiko/convert.ts`、`modes/mania/scrollAlgorithm.ts`。
 - 端口块 **42610–42619**。
+
+## 第一段中途裁定（2026-10-29，leader）
+
+实现方读官方时查出票面一处前提错误，按 brief 停下报告（笔记在 `lane/20d` 工作树的 `.tmp/20d/evidence/seg1/`：`notes-01-rules.txt`、`notes-02-discrepancy-and-consumers.txt`，改前的 golden 输出在 `golden-before/`，16 个文件 314 条全过）。leader 回源核过（`pinned-b11b274d`）：
+
+1. **官方 difficulty 点夹紧到 [0.1, 10]**：`DifficultyControlPoint.cs:24-28` 的 `SliderVelocityBindable` 是 `MinValue = 0.1, MaxValue = 10`，`Disabled = true` 只在 `:16-19` 的 `DEFAULT` 上；`LegacyBeatmapDecoder.cs:545-549` 经 `SliderVelocity` 的 setter 写入，写的时候就夹住了。本仓 `parser.ts:634` 写原始值。「与 18f 的接口」第 1 条已就地更正。
+2. **difficulty 点的夹紧并进本票**：和 effect 点是同一个函数的相邻一行、同一个来源（绿线的 `speedMultiplier`），本票本来就要跑全部 golden。
+   - 受影响的消费点（实现方普查，leader 读过其中三处）：
+     - `parser.ts:846`、`stacking.ts:23` 的 `scoringDistance` 直接乘 SV，越界时与官方不同；
+     - `difficulty/taiko/objectModel.ts:59-61, 83` 的 precision-adjusted 拍长按 [10, 10000] 夹，等于 SV 的 [0.01, 10]，原始 SV 落在 [0.01, 0.1) 时与官方（先夹到 0.1）不同；
+     - `difficulty/osu/objectModel.ts:132-134, 283`、`catch/objectModel.ts:60-62` 的拍长按 [10, 1000] 夹，等于 SV 的 [0.1, 10]，夹不夹结果都一样。
+   - 做法：`parser.ts:634` 写 `clamp(speedMultiplier, 0.1, 10)`，照官方在写入处夹，消费点不改。
+   - golden：夹具里原始 SV 落在 [0.1, 10] 之外的行，逐条列出来；有变化的写「原值 → 新值 + 理由」。
+3. **影响范围更正**：`effectiveScrollSpeedAt` 改读 effect 点之后，只在原始 SV 落在 [0.01, 10] 之外时结果才变（不是票面「现象」第 2 条写的 < 0.1）。
+4. Mode 写在 `[TimingPoints]` 之后的非标准文件：本仓与官方都是逐行处理，行为一致，不登记。
