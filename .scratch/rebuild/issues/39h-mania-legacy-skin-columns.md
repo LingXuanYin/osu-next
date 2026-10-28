@@ -119,3 +119,5 @@
 - 每条用例在副本里做端到端拔线，必须红。音符读像素那条的拔线照修复轮 1 brief：把给音符 Sprite 赋纹理的那一行改回内置图。
 - 视觉循环 ≥ 3 轮：4K 列色与列线、7K 中间列、带列距与 Version 2.5 的皮肤；对照官方的结构（黑底白线、线止于判定线、最后一列右线伸出舞台）。
 - 回归：`39b-imported-skin-gameplay`、`39c-mania-skin`、`39d-mania-legacy-texture-sizes`、`39d-default-skin-unaffected`、`36c-gameplay-framebuffer`、`gameplay-four-modes`、`22d-mania-rate-hit-windows`、`22h4-mania-cover`、`22h4-mania-exclusion`、`22h4-silver-rank`、`16c-gameplay-start-time`、`43p-songselect-leaderboard-look`，一个 spec 一份 JSON；检查链退出 0。
+
+第二阶段 [brief](../lane-reports-2026-10-01/39h-evidence/seg2-brief.md) 已写好（2026-10-28，leader），派发时给绝对路径。
