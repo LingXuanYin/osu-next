@@ -145,7 +145,7 @@ export async function installMetronomeStartCapture(page: import('@playwright/tes
             var ctx = window.__owAudioContext;
             G.pauseCtxTime = ctx ? ctx.currentTime : null;
             G.triggered = true;
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
           }, 0);
         }
         var D = window.__ow24DAGuard;
@@ -160,7 +160,7 @@ export async function installMetronomeStartCapture(page: import('@playwright/tes
               clearInterval(pollD);
               D.pauseCtxTime = nowCtx;
               D.triggered = true;
-              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
             }
           }, 1);
         }

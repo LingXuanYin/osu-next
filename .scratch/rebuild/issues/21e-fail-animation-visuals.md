@@ -47,3 +47,96 @@
 - 失败层、失败后的流程、失败音效：21b-1。
 - 时钟减速：21d（已关）。
 - 回放的失败画面：官方没有，见上。
+
+## 范围追加（2026-10-28，leader）：D316
+
+- 21b-1 已关票，本票的阻塞解除。
+- 离开游玩时「先停帧循环再交出」现在只在 `requestQuit` 里（21b-1 b2 段的修复，见 21b 票面「21b-1 b2 段审查与关票」）。把它收成离开游玩的唯一出口：`finishRun` 调 `onFinish` 之前同样先 `cancelAnimationFrame`、断开 resize 观察。
+- 同时改正两处注释里「这一刻必然不在游玩里」的说法：`src/skin/currentSkin.ts` 的 `setSkinApplyDeferred`、`src/App.svelte:558-560`。`GameplayMenu` 淡出的 200 ms 里 `Gameplay` 还挂着。
+- 验收：看回放失败之后暂停，在暂停层开着时对「前往结算」派一次点击（读屏点击的等价物），皮肤恢复挂起的情况下不出页面错误。拔线：去掉 `finishRun` 里新加的停止，要红。
+
+## 派发（2026-10-28，leader）
+
+- 第一阶段只读，haiku max，工作树 `.claude/worktrees/21e`（`lane/21e`，起点是集成分支 `e38c920` 之后的这一次提交）。交规则表与设计，leader 审过再派实现，[brief](../lane-reports-2026-10-01/21e-evidence/seg1-brief.md)。
+- 只读是因为物件掉落要碰四个渲染器，其中 `TaikoPlayfieldRenderer.ts` 归 18g、`ManiaPlayfieldRenderer.ts` 归 39h，两张的第二阶段都在排队。先定钩子落点，把这两个文件的改动收到最小。
+- 不开浏览器。
+
+## 第一阶段审查（2026-10-28，leader）
+
+实现方报告：[seg1-report.md](../lane-reports-2026-10-01/21e-evidence/seg1-report.md)，笔记 [seg1/](../lane-reports-2026-10-01/21e-evidence/seg1/)。只读，工作树没有改动。规则表与改动清单接受，下面是裁定与分段。
+
+leader 回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
+- `FailAnimationContainer.cs` 全文（`:1-231`）：
+  - 内容层居中（`:57-62`），开遮罩，最底下垫黑（`:138-145`）；
+  - 缩放 0.85、旋转 1°，OutQuart；颜色线性淡到 `Color4.Gray`（`:147-149`）；
+  - 背景 60 ms 到 `Gray(0.3)`（`:152`）；
+  - 物件层 `FadeOut(duration / 2)`（`:133`）；
+  - 物件掉落在 `BeginAbsoluteSequence(failTime)` 里（`:221-229`）。
+- `Player.cs:309-327`、`:366`、`:438-528`：内容层里有底层（故事板、letterbox、kiai 喷泉）、玩法、叠加层（HUD、休息层、光标、跳过、恢复层、暂停层）。失败层是它的兄弟（`:321-326`），不受影响。
+- `Color4.Gray` 是 (128, 128, 128)：osuTK 不在参照树里，取上游 `ppy/osuTK` master（`af742f1a`）的 `src/osuTK/Graphics/Color4.cs:440`。
+
+### 裁定
+
+1. **物件掉落按游戏时间走，自然结束时只走到一半**（实现方未决 1）：
+   - 照官方。物件的变换挂在游戏时钟上；21d 让游戏时钟在 2500 ms 墙钟里线性降到 0，游戏时间只走 1250 ms（`G(w) = w − w² / 5000`）。所以演出自然结束时，物件停在进度 0.5。
+   - 演出中按返回键（`FinishTransforms(true)`）才把物件跳到进度 1。
+   - 票面「官方」一节写的「在 `duration` 内线性地转到」说的是变换本身，没错；「验收」读数的期望值按 `G(w)` 算。
+   - 物件层淡出同样挂在游戏时钟上，1250 ms 游戏时间正好在墙钟 2500 ms 走完，所以自然结束时物件层透明度是 0。
+2. **变灰是乘色**（未决 2）：
+   - 照官方，乘 `128 / 255`，线性。Pixi 的容器 tint 沿父链相乘，用它；不用 `ColorMatrixFilter`。
+   - HUD 等 DOM 叠加层用 CSS `filter: brightness()`，同一个乘子。
+   - 官方在线性空间相乘，Pixi 与 CSS 在 sRGB 里乘，差的是像素值，结构一致，不追。
+3. **加 `contentRoot`，批准**（未决 3）：`GameplayScene.ts` 不在票面列的范围里，这一项并进本票。
+   - 把 `under`、`playfieldRoot`、`over` 收进去；背景 `backdrop.root` 留在外面，照官方，背景不在内容层里。
+   - 遮罩与垫黑只在失败开始时加，平时不开模板缓冲。
+4. **红闪要做，推翻票面「要做」第 4 条**：
+   - 官方这个设置默认开（`osu.Game/Configuration/OsuConfigManager.cs:151`）。本仓没有这个设置，产品就该照默认行为走，不是不做。
+   - 红色层是内容层的兄弟（`FailAnimationContainer.cs:93-100`），不缩放、不变灰，盖在 HUD 上面：红 0.6、加法混合，1000 ms 从 1 线性淡出（`:135-136`）。
+   - 同一个设置还管着游玩中血量低时的红边（`osu.Game/Screens/Play/HUD/FailingLayer.cs`，`HUDOverlay.cs:124`），本仓也没有，登记 **D318 → [07b](07b-hud-argon-alignment.md)**。
+5. **重开时的定时器「缺口」不成立**：
+   - `canRestartFrom` 只放行 `paused`、`failed`（`src/screens/gameplayPlayState.ts:249-251`）。
+   - `failing` 只有两个出口：定时器到点（消耗掉它），或返回键（`finishFailAnimation` 清掉它）。
+   - 所以重开时它不可能还挂着，不用改。
+6. **mania 的物件不淡出**：mania 的音符在嵌套的 stage 里（`ManiaPlayfield.cs:80`），顶层 `HitObjectContainer` 是空的，`:133` 的淡出淡的是空层。落到 mania 那一段再回源核实，照官方做。
+
+### 分段
+
+物件掉落要碰四个渲染器。`TaikoPlayfieldRenderer.ts` 在 18g、`ManiaPlayfieldRenderer.ts` 在 39h，两张的第二阶段都在浏览器通道里排着。所以分三段，同一条 `lane/21e`，串行：
+
+- **1b-A1（现在派，haiku max，不开浏览器）**：画面一层与 D316。
+  - 内容：`contentRoot` 的缩放、旋转、变灰、垫黑、遮罩；DOM 叠加层同步；背景 `Gray(0.3)`；红闪；返回键跳终态；重开复原；D316 收成一个出口；两处注释；只读钩子；spec 只写不跑。
+  - [brief](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-brief.md)。
+- **1b-A2（A1 审过之后）**：物件掉落与物件层淡出的公共部分，加 osu、catch 两个渲染器。
+  - osu 的滑条与转盘现在没有逐物件的容器，要在对象池里改结构。档位到时候按 A1 的结果定。
+- **1b-B（18g、39h 并进集成分支之后）**：taiko、mania 两个渲染器。
+
+第二阶段（开浏览器）在 A2 之后跑一次画面与 osu、catch，B 之后再补 taiko、mania。
+
+## 1b-A1 审查（2026-10-28，leader）
+
+实现方报告：[第一轮](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-report.md)、[补做](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-fix-report.md)，证据 [seg1b-a1/](../lane-reports-2026-10-01/21e-evidence/seg1b-a1/)。接受，代码提交在 `lane/21e`（`9544fb4`）。
+
+leader 审了 diff（`GameplayScene.ts`、`Backdrop.ts`、`Gameplay.svelte` 的接线与钩子、`failVisual.ts`、spec 与 helper），裁定与补做：
+
+1. **入场层改成只挂 `contentRoot`**（实现方报的阻塞，批准改 `src/screens/loader/playerEntryLayers.ts`）：
+   - 原来入场层把故事板垫层、玩法根、故事板覆盖层分别挂进自己，会把它们从 `contentRoot` 上摘走，正常进游玩时失败的缩放、旋转、变灰只作用在黑块与遮罩上。
+   - 官方是入场（`PlayerLoader` 移动整个 `Player`）包着失败内容层（`Player` 里的 `FailAnimationContainer`），所以入场层在外、内容层在内。
+   - 入场层的 pivot 与 position 保留：两层都把屏幕中心映到屏幕中心，合起来是 `c + Ls·Cs·R·(p − c)`，不是两次偏移（实现方原来提议去掉，那样入场缩放会绕左上角）。
+   - 新单测 `playerEntryLayers.test.mts` 3 条（层序、`toGlobal` 合成坐标、销毁）；拔线 u2（改回分别挂三个）打红层序与坐标两条。
+2. **钩子加 `playfieldInContent`**：沿 `playfieldRoot` 的父链找 `contentRoot`。S1、S4 断言它为真，堵住同类问题。
+3. **容差改成一整帧**：页面 rAF 里读钩子时，产品的帧循环可能还没跑这一帧，读到的是上一帧的值。实现方据此把各断言的判定窗改成 `[e − dt, e]`。
+4. **`GameplayScene` 的单测拔线补做**：u1a（`setFailContent` 不写缩放）、u1b（`beginFail` 不挂遮罩）各红 1 条。第一轮说副本里解析不到 `pixi.js` 是误判，实现方已更正。
+
+检查：检查链 EXIT 0，`node --test` 4193/4193；逐文件 `failVisual` 7/7、`Backdrop` 22/22、`GameplayScene` 22/22、`playerEntryLayers` 3/3。
+
+第二阶段（开浏览器）要直接看的，本段只有读码：
+- spec S1–S5 没跑过。
+- 故事板图层开了 render group（`layerRenderGroups`），`contentRoot` 的 tint 能不能乘进去，截图时看。
+- 红闪的加法混合；`.hud` 与内容层同一帧写入（S1 的 `.hud` 段假定了这一点）。
+- 读数滞后一帧是按 rAF 注册顺序推的，看注解里的 `frame-interval-median-ms` 与 e 的分布。
+
+### 1b-A2 派发
+
+[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-brief.md)，sonnet xhigh（理由写在 brief 头：osu 对象池改结构、catch 按父物件分组）。leader 回源核过的两点：
+- **catch 的物件只转、只缩，不往下掉**：`ScrollingHitObjectContainer.cs:181-193` 每帧在变换之后重设滚动轴的坐标（`:281-289`），`MoveTo` 的下移每帧被覆盖。osu 的物件容器不滚动，下移 400 照常生效。
+- **果实串、香蕉雨整串绕物件区左边缘、开始时刻那一高度转**（`DrawableJuiceStream.cs:22-23`、`DrawableBananaShower.cs:22-23`、`DrawableCatchHitObject.cs:32`、`ScrollingHitObjectContainer.cs:262-268`）；分组用既有的 `indexInBeatmap`。滑条绕滑条头（`DrawableSlider.cs:273-274`），圆与转盘绕中心。

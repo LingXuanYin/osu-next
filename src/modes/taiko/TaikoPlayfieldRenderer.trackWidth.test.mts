@@ -197,7 +197,7 @@ for (const { width, height } of [
     const lead = officialAppearLeadMs(width, height)
     const margin = officialEntryMarginPx(width, height)
     const S = 20_000
-    const ruleset = rulesetOf([hit(S, 0, 0.35)]) // 第一个物件 = 渲染器的基准速度，preempt = timeRange
+    const ruleset = rulesetOf([hit(S, 0, 0.1)]) // 18h（D258）：Multiplier 1，preempt = timeRange（绝对标度，不由第一个物件归一化）
 
     // 原值：S − timeRange − 1 不在场、S − timeRange 在场且 x = 画布宽（物件中心到右缘的时刻）。
     // 新值：不在场 / 在场的分界前移到 S − lead（官方 `LifetimeStart`），此刻 x = 画布宽 + 余量（画外）；
@@ -229,7 +229,7 @@ test('18c：resize 之后音符的出场位置与右缘位置跟着新宽度（�
   const renderer = await create(1280, 720)
   t.after(() => renderer.dispose())
   const S = 20_000
-  const ruleset = rulesetOf([hit(S, 0, 0.35)])
+  const ruleset = rulesetOf([hit(S, 0, 0.1)])
   for (const { width, height } of [
     { width: 1280, height: 720 },
     { width: 1920, height: 1080 },
@@ -255,8 +255,8 @@ test('18c：慢物件（SV 0.5）按自己的滚速出场：提前量 = 2×timeR
   const renderer = await create(width, height)
   t.after(() => renderer.dispose())
   const timeRange = officialTimeRangeMs(width, height)
-  // 第一个物件（SV 1）决定基准速度；第二个（SV 0.5）慢一倍，走完轨道要 2×timeRange。
-  const ruleset = rulesetOf([hit(1000, 0, 0.35), hit(30_000, 1, 0.175)])
+  // 18h（D258）：滚速是绝对标度，第一个物件不再定基准；第二个（Multiplier 0.5）慢一倍，走完轨道要 2×timeRange。
+  const ruleset = rulesetOf([hit(1000, 0, 0.1), hit(30_000, 1, 0.05)])
   // 原值：S − 2·timeRange 时「刚进场」x = 画布宽。新值：该时刻慢物件已在场、x 仍恰为画布宽（原样保留，改称走到右缘）；出场时刻前移到
   // S − 2·timeRange·(1 + 比例)，x = 画布宽 + 余量——余量按像素固定，不随 SV 变。理由：D225。
   renderer.render(ruleset, 30_000 - 2 * timeRange)
@@ -326,7 +326,7 @@ test('18c：物件命中时刻的 x = 判定线图形的中心（物件摆放与
   const renderer = await create(1920, 1080)
   t.after(() => renderer.dispose())
   const S = 20_000
-  renderer.render(rulesetOf([hit(S, 0, 0.35)]), S)
+  renderer.render(rulesetOf([hit(S, 0, 0.1)]), S)
   const x = xOf(readHook(), S)
   const b = lineBounds(renderer)
   assert.ok(x !== null && Math.abs(x - (b.minX + b.maxX) / 2) < 1e-9, `命中时刻物件 x=${x}，判定线图形中心 ${(b.minX + b.maxX) / 2}`)

@@ -49,6 +49,13 @@ import {
 const ALPHA_TOL = 1e-4
 /** taiko：预测只依赖 preempt 公式与钩子回报的 trackTimeMs（和 pixi 的 float 存储），取 1e-3。 */
 const TAIKO_ALPHA_TOL = 1e-3
+/** taiko HD 夹具的官方 Multiplier：`taikoMap` 的 SM 1.4（mapText 默认）、拍长 500、全程 SV 1 ⇒ SM × SV × 1000 / 拍长 = 2.8（`MultiplierControlPoint.cs:24`）。 */
+const TAIKO_MULTIPLIER = (1.4 * 1 * 1000) / 500
+/** 两条 taiko HD 用例共用的读数时刻（按 preempt 算，不写死）：a 在第一个物件（S=12000）的轨道上（测速用）；b、c 在 S=13000、S=21000 的淡出 20% 处，二者都在场。 */
+function taikoReadTimes(pre: number): { a: number; b: number; c: number } {
+  const fadeAt = (S: number): number => Math.round(S - pre + 0.2 * 0.375 * pre)
+  return { a: Math.round(TAIKO.firstMs - 0.6 * pre), b: fadeAt(13000), c: fadeAt(21000) }
+}
 
 interface Row {
   readonly label: string
@@ -182,9 +189,13 @@ test('E1 taiko HD：自 S−preempt 起淡出、时长 0.375·preempt；第一�
   const bad: string[] = []
   const rows: Row[] = []
 
+  // 读数时刻按官方 preempt 算（见 `taikoReadTimes`），不写死。
+  const stage = await stageBox(page)
+  const preempt = taikoTimeRangeMs(stage.width, stage.height) / TAIKO_MULTIPLIER
+  const times = taikoReadTimes(preempt)
   // 诊断：第一个物件（不淡出，一直可读）在两个已知时刻的位置，量出它的屏上速度与「轨道右缘到判定线」的走时；只记录，不进断言。
-  const a = await readAt<TaikoVisibilitySnapshot>(page, 9000)
-  const b = await readAt<TaikoVisibilitySnapshot>(page, 11000)
+  const a = await readAt<TaikoVisibilitySnapshot>(page, times.a)
+  const b = await readAt<TaikoVisibilitySnapshot>(page, times.b)
   expect(a.hidden, '钩子回报 hidden 应为真').toBe(true)
   const oa = findObject(a, 'hit', TAIKO.firstMs)
   const ob = findObject(b, 'hit', TAIKO.firstMs)
@@ -192,15 +203,13 @@ test('E1 taiko HD：自 S−preempt 起淡出、时长 0.375·preempt；第一�
   const speed = (oa!.x - ob!.x) / (b.trackTimeMs - a.trackTimeMs) // px/ms，物件向左走
   const trackWidth = b.trackRightEdgePx - b.hitTargetX
   expect(speed, '物件应向判定线运动').toBeGreaterThan(0)
-  const stage = await stageBox(page)
-  const preempt = taikoTimeRangeMs(stage.width, stage.height) // SV 1 ⇒ preempt = timeRange
-  const edgeTravelMs = trackWidth / speed // 诊断：右缘到判定线的走时（18d 之后可能与 preempt 不再相等）
+  const edgeTravelMs = trackWidth / speed // 诊断：右缘到判定线的走时，应等于 preempt（= timeRange / Multiplier）
 
-  // 读数 1：第一个物件 alpha 恒 1（增强可见）；第二个物件（S=13000）在 t=11000 的预测值由公式给（在淡出区间内、或已淡完）。
+  // 读数 1：第一个物件 alpha 恒 1（增强可见）；第二个物件（S=13000）在 times.b（淡出 20% 处）的预测值由公式给。
   const first = effectiveAlpha(b, 'hit', TAIKO.firstMs, 1)
-  judge(bad, rows, { label: '第一个物件 S=12000', requestedMs: 11000, trackTimeMs: b.trackTimeMs, want: 1, got: first }, 1e-9)
+  judge(bad, rows, { label: '第一个物件 S=12000', requestedMs: times.b, trackTimeMs: b.trackTimeMs, want: 1, got: first }, 1e-9)
   const wantSecond = expectTaikoHd(b.trackTimeMs, 13000, preempt)
-  judge(bad, rows, { label: '第二个物件 S=13000', requestedMs: 11000, trackTimeMs: b.trackTimeMs, want: wantSecond, got: effectiveAlpha(b, 'hit', 13000, wantSecond) }, TAIKO_ALPHA_TOL)
+  judge(bad, rows, { label: '第二个物件 S=13000', requestedMs: times.b, trackTimeMs: b.trackTimeMs, want: wantSecond, got: effectiveAlpha(b, 'hit', 13000, wantSecond) }, TAIKO_ALPHA_TOL)
 
   // 读数 2：S=21000、S=23000 各取 4 点：淡出区间 [S−preempt, S−preempt+0.375·preempt] 的 10% / 40% / 70% / 95%。升序。
   for (const S of [21000, 23000] as const) {
@@ -223,11 +232,15 @@ test('E1 taiko nomod 对照：同样的读数时刻物件 alpha 恒为 1', async
   const m = taikoMap(-22412)
   await beginPlay(page, m.osz, m.name, [])
   const bad: string[] = []
-  // 17200 在 S=21000 的淡出区间内（preempt 在 4000–5000 ms 量级，S−preempt ≈ 16000–17000），HD 时 alpha < 1；nomod 必须是 1。
-  for (const t of [11000, 17200]) {
+  // 读数时刻与 HD 用例同一套（`taikoReadTimes`）：times.c 在 S=21000 的淡出 20% 处，HD 时 alpha < 1；nomod 必须是 1。
+  const stage = await stageBox(page)
+  const times = taikoReadTimes(taikoTimeRangeMs(stage.width, stage.height) / TAIKO_MULTIPLIER)
+  for (const [t, target] of [
+    [times.b, 13000],
+    [times.c, 21000],
+  ] as const) {
     const snap = await readAt(page, t)
     expect(snap.hidden, 'nomod：hidden 应为假').toBe(false)
-    const target = t === 11000 ? 13000 : 21000
     const o = findObject(snap, 'hit', target)
     if (!o) bad.push(`nomod t=${snap.trackTimeMs}：S=${target} 的物件应在场`)
     else if (Math.abs(o.alpha - 1) > ALPHA_TOL) bad.push(`nomod t=${snap.trackTimeMs}：S=${target} 的 alpha 应为 1，实际 ${o.alpha}`)

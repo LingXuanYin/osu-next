@@ -11,11 +11,10 @@
 
 import { test, expect } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
-import { zipSync } from 'fflate'
+import { buildRateFixtureOsz, type CircleFixture } from './helpers/failFixtures'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { computeUnstableRate } from '../src/scoring/unstableRate.ts'
 
@@ -27,55 +26,6 @@ interface SerializableHitEvent {
   readonly gameplayRate: number
   readonly hasHitWindows: boolean
   readonly result: number
-}
-
-interface CircleFixture {
-  x: number
-  y: number
-  timeMs: number
-}
-
-/** OD=0（最宽 Great 半窗 79.5ms）：留出足够容差去主动打偏几毫秒而不掉出 Great 档，
- *  这是本文件"逐事件 gameplayRate 不同"用例需要的（偏差为 0 时 UR 恒为 0，测不出速率换算）。 */
-function buildRateFixtureOsu(circles: readonly CircleFixture[]): string {
-  const objects = circles.map((c, i) => `${c.x},${c.y},${c.timeMs},${i === 0 ? 5 : 1},0,0:0:0:0:`).join('\n')
-  return `osu file format v14
-
-[General]
-AudioFilename: audio.wav
-Mode: 0
-StackLeniency: 0.7
-
-[Metadata]
-Title:Rate Wiring Fixture
-TitleUnicode:Rate Wiring Fixture
-Artist:23b 号票
-ArtistUnicode:23b 号票
-Creator:23b 号票
-Version:RateWiring
-Tags:
-BeatmapID:0
-BeatmapSetID:-1
-
-[Difficulty]
-HPDrainRate:5
-CircleSize:4
-OverallDifficulty:0
-ApproachRate:9
-SliderMultiplier:1.4
-SliderTickRate:1
-
-[HitObjects]
-${objects}
-`
-}
-
-function buildRateFixtureOsz(circles: readonly CircleFixture[], name: string): Buffer {
-  const osuText = buildRateFixtureOsu(circles)
-  const wavDataUri = synthSoundDataUri({ durationMs: 6000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
-  const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
-  const zipped = zipSync({ [`${name}.osu`]: new TextEncoder().encode(osuText), 'audio.wav': wavBytes })
-  return Buffer.from(zipped)
 }
 
 async function importAndOpenSongSelect(page: import('@playwright/test').Page, oszBuffer: Buffer, name: string): Promise<void> {
@@ -271,7 +221,7 @@ test('Wind Up：同一局里前后两次判定记录到的 gameplayRate 不同�
 // 验收条件 5：AC 的最低准确率跌破阈值会真的判失败，进 2.5 秒失败演出。
 // ---------------------------------------------------------------------------------------------
 
-test('Accuracy Challenge：连续不点（全部自动 miss）触发失败演出，最终落在结算页', async ({ page }) => {
+test('Accuracy Challenge：连续不点（全部自动 miss）触发失败演出，最终落在失败层（21b-1：不进结算页）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
 
@@ -291,7 +241,9 @@ test('Accuracy Challenge：连续不点（全部自动 miss）触发失败演出
 
   // 不点任何圆圈——全部自动 miss。
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'failing', { timeout: 15_000 })
-  await expect(page.getByTestId('results')).toBeVisible({ timeout: 10_000 })
+  // 21b-1：失败演出播完露出失败层，不进结算页（`Player.cs:1020-1025`，`onFailComplete`）。
+  await expect(page.getByTestId('fail-menu')).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByTestId('results')).toHaveCount(0)
 
   expect(errors).toEqual([])
 })
