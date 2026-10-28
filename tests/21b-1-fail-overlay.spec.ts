@@ -9,16 +9,22 @@ import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildRateFixtureOsz, failerOsz } from './helpers/failFixtures'
+import { measureBrightTextOnBlock, type Rgb } from './helpers/renderedContrast'
 
 type OszUpload = { name: string; mimeType: string; buffer: Buffer }
 
-/** 实况失败音效的计数（`window.__owLiveFailProbe`，见 `Gameplay.svelte`）。 */
+/** 实况失败音效的计数（`window.__owLiveFailProbe`，见 `Gameplay.svelte`）。`lowpassHz` 是低通的读数（null 为读不到）；`clockPlaying` 为 1 时钟还在播、0 已停。 */
 interface LiveFailProbe {
   soundStarts: number
   soundStops: number
   soundCalledAtMs: number | null
   sequenceStartedAtMs: number | null
+  clockPlaying: number | null
+  lowpassHz: number | null
 }
+
+/** 失败演出的时长（`FAIL_ANIMATION_DURATION_MS`，`src/screens/gameplayFailSequence.ts:30`）。 */
+const FAIL_ANIMATION_MS = 2500
 
 /** AC 失败用的谱面：5 个圆、间隔 600 ms，一个都不点（与 `gameplay-rate-wiring.spec.ts` 的 AC 用例同一份做法）。 */
 function acFailerOsz(): OszUpload {
@@ -226,12 +232,24 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   })
 
-  test('演出中按返回键：失败层马上出现，不等 2.5 秒的演出；失败层上返回键等于退出', async ({ page }) => {
+  test('演出中按返回键：失败层马上出现，不等 2.5 秒的演出；音频当场落到终态；原来的计时到点不再触发第二次；失败层上返回键等于退出', async ({ page }) => {
     await startFromSongSelect(page, failerOsz())
     await waitForFailing(page)
+    expect((await liveFailProbe(page)).soundStarts).toBe(1)
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('fail-menu')).toBeVisible({ timeout: 1_000 })
     await expect(page.getByTestId('results')).toHaveCount(0)
+    // 音频当场落到终态（`finishFailAudioNow`）：低通瞬时落到 300 Hz（按键前是 2.5 秒曲线上的高频端），时钟随即停了（`pauseClock`）。
+    // 不做 `finishFailAudioNow` 的话，低通还在扫频曲线上，这一条就红。可听速率的斜坡在停源之后读不到，不在这里断言。
+    await expect.poll(async () => (await liveFailProbe(page)).lowpassHz, { timeout: 500 }).toBe(300)
+    await expect.poll(async () => (await liveFailProbe(page)).clockPlaying, { timeout: 500 }).toBe(0)
+    // 原来 2.5 秒的计时到点时不再触发第二次：失败层上选中一个按钮，等过演出原本结束的时刻，选中还在，失败音效起播仍是 1 次。
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByTestId('fail-retry')).toHaveAttribute('data-selected', 'true')
+    const { sequenceStartedAtMs } = await liveFailProbe(page)
+    await page.waitForFunction((endMs) => performance.now() > endMs + 300, sequenceStartedAtMs! + FAIL_ANIMATION_MS)
+    await expect(page.getByTestId('fail-retry')).toHaveAttribute('data-selected', 'true')
+    expect((await liveFailProbe(page)).soundStarts).toBe(1)
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   })
@@ -391,6 +409,32 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   })
 
+  test('露出菜单时清空选中（裁定 6）：暂停层里选中，恢复（过恢复门），再暂停，没有按钮是选中的（e12）', async ({ page }) => {
+    await startFromSongSelect(page, failerOsz())
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByTestId('pause-resume')).toHaveAttribute('data-selected', 'true')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toHaveCount(0)
+    await confirmResumeGate(page)
+    await pauseAgainAfterResume(page)
+    await expect(page.locator('[data-testid="pause-menu"] [data-selected="true"]')).toHaveCount(0)
+  })
+
+  test('露出菜单时清空选中（裁定 6）：暂停层里选中，恢复，等失败层露出，失败层上没有按钮是选中的（e12）', async ({ page }) => {
+    await startFromSongSelect(page, failerOsz())
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByTestId('pause-resume')).toHaveAttribute('data-selected', 'true')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toHaveCount(0)
+    await confirmResumeGate(page)
+    await waitForFailMenu(page)
+    await expect(page.locator('[data-testid="fail-menu"] [data-selected="true"]')).toHaveCount(0)
+  })
+
   test('暂停层：Tab 进入按钮，焦点与选中落在同一个按钮上，焦点环是全局的 2 px 实线环；Space 只触发一次（裁定 g）', async ({ page }) => {
     await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
@@ -415,15 +459,89 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('pause-retry-count')).toHaveText('1')
   })
 
-  test('暂停层：按钮外观（行底 #222222；继续、重试的色块读令牌，退出照官方 #aa1b27）；鼠标悬停即选中（16f）', async ({ page }) => {
+  test('暂停层：菜单外观照官方（遮罩铺满视口、黑 0.75；没有卡片；三块间距 50；标题 48 px 黄色；信息文字 18 px 白字、数字加粗；按钮行与视口同宽、高 70；行底 #222222；色块读令牌，退出照官方 #aa1b27）；鼠标悬停即选中（16f，b2）', async ({ page }) => {
     await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
-    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    const menu = page.getByTestId('pause-menu')
+    await expect(menu).toBeVisible()
+    const viewport = page.viewportSize()!
+    // 遮罩：铺满视口，黑色，不透明度 0.75（官方 `background_alpha`，GameplayMenuOverlay.cs:40）。
+    expect(await menu.boundingBox()).toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height })
+    expect(await menu.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0.75)')
+    // 没有卡片：列没有底色、圆角、阴影，横向占满（官方外层 `RelativeSizeAxes = Axes.X`）。
+    expect(
+      await menu.locator('.panel').evaluate((el) => {
+        const s = getComputedStyle(el)
+        return { background: s.backgroundColor, radius: s.borderRadius, shadow: s.boxShadow, width: el.getBoundingClientRect().width }
+      }),
+    ).toEqual({ background: 'rgba(0, 0, 0, 0)', radius: '0px', shadow: 'none', width: viewport.width })
+    // 标题：48 px，黄色 #ffcc22（官方 `OsuFont.GetFont(size: 48)`、`colours.Yellow`）。
+    expect(await menu.locator('h2').evaluate((el) => ({ size: getComputedStyle(el).fontSize, color: getComputedStyle(el).color }))).toEqual({
+      size: '48px',
+      color: 'rgb(255, 204, 34)',
+    })
+    // 三块之间的间距 50 px（官方 `Spacing = new Vector2(0, 50)`）；按钮行与视口同宽。
+    const title = await menu.locator('h2').boundingBox()
+    const buttonRow = await menu.locator('.buttons').boundingBox()
+    const info = await menu.locator('.info').boundingBox()
+    expect(buttonRow!.y - (title!.y + title!.height)).toBeCloseTo(50, 1)
+    expect(info!.y - (buttonRow!.y + buttonRow!.height)).toBeCloseTo(50, 1)
+    expect(buttonRow!.width).toBe(viewport.width)
+    // 按钮：高 70 px；整行灰底 #222222；色块读令牌，退出照官方 #aa1b27。
+    expect(await page.getByTestId('pause-resume').evaluate((el) => el.getBoundingClientRect().height)).toBe(70)
     expect(await rowColour(page.getByTestId('pause-resume'))).toBe('rgb(34, 34, 34)')
     expect(await blockColour(page.getByTestId('pause-resume'))).toBe(await tokenColour(page, '--dialog-button-continue'))
     expect(await blockColour(page.getByTestId('pause-restart'))).toBe(await tokenColour(page, '--dialog-button-retry'))
     expect(await blockColour(page.getByTestId('pause-quit'))).toBe('rgb(170, 27, 39)')
+    // 信息文字：18 px，白字；数字加粗（官方 `OsuFont.GetFont(size: 18)`，数字 `FontWeight.Bold`，GameplayMenuOverlay.cs:243-263）。
+    expect(await menu.locator('.info p').first().evaluate((el) => ({ size: getComputedStyle(el).fontSize, color: getComputedStyle(el).color }))).toEqual({
+      size: '18px',
+      color: 'rgb(255, 255, 255)',
+    })
+    expect(await menu.locator('.info strong').first().evaluate((el) => getComputedStyle(el).fontWeight)).toBe('700')
     await page.getByTestId('pause-quit').hover()
     await expect(page.getByTestId('pause-quit')).toHaveAttribute('data-selected', 'true')
+  })
+
+  // 按钮文字的渲染对比度（b2 第 2 条，判据 ≥ 3:1：按钮字是 28 号粗体，属于 WCAG 1.4.3 大字）。
+  // 三个按钮各量静止与选中两态。量法见 `tests/helpers/renderedContrast.ts`，DPR 与 46a 相同（3）。
+  test.describe('按钮文字的渲染对比度（b2）', () => {
+    test.use({ deviceScaleFactor: 3, viewport: { width: 1366, height: 768 } })
+
+    test('三个按钮的白字在两态下都 ≥ 3:1（渲染像素）', async ({ page }) => {
+      await startFromSongSelect(page, failerOsz())
+      await page.keyboard.press('Escape')
+      const menu = page.getByTestId('pause-menu')
+      await expect(menu).toBeVisible()
+      const readings: string[] = []
+      // 每个按钮的色块令牌（`.menu-button.continue` 等的 `color`，`::after` 用 currentColor 画色块）。
+      const blockToken = { 'pause-resume': '--dialog-button-continue', 'pause-restart': '--dialog-button-retry', 'pause-quit': '--dialog-button-quit' } as const
+      for (const id of ['pause-resume', 'pause-restart', 'pause-quit'] as const) {
+        // 静止：先把选中移开（鼠标移到一边，键盘没有选中），读的是没有悬停、没有选中的色块。
+        await page.mouse.move(5, 5)
+        await expect(page.getByTestId(id)).toHaveAttribute('data-selected', 'false')
+        await page.waitForTimeout(400)
+        // 字色取 `.label` 盒子里最亮的像素；底色只在按钮中间 50%（满高）的色块里取（字的盒子紧贴字形，不能在它里面取底色）。
+        const idle = await measureBrightTextOnBlock(page, page.getByTestId(id).locator('.label'), page.getByTestId(id))
+        // 选中：悬停即选中，读的是选中的外观（色块放宽、两侧渐变光亮起）。
+        await page.getByTestId(id).hover()
+        await expect(page.getByTestId(id)).toHaveAttribute('data-selected', 'true')
+        await page.waitForTimeout(400)
+        const selected = await measureBrightTextOnBlock(page, page.getByTestId(id).locator('.label'), page.getByTestId(id))
+        readings.push(`${id} 静止 ${idle.ratio.toFixed(2)}:1（字 ${idle.fg.join(',')} 底 ${idle.bg.join(',')}）；选中 ${selected.ratio.toFixed(2)}:1（字 ${selected.fg.join(',')} 底 ${selected.bg.join(',')}）`)
+        test.info().annotations.push({ type: 'contrast', description: readings[readings.length - 1] })
+        // 校准：量到的底色必须就是该按钮的令牌色（每个通道相差不超过 1），证明量的是色块，不是字，也不是行底。
+        const token = (await tokenColour(page, blockToken[id])).match(/\d+/g)!.slice(0, 3).map(Number)
+        for (const [state, m] of [
+          ['静止', idle],
+          ['选中', selected],
+        ] as const) {
+          const diff = Math.max(...m.bg.map((c, i) => Math.abs(c - token[i]!)))
+          expect(diff, `${id} ${state} 底色 ${m.bg.join(',')} 对令牌 ${token.join(',')}`).toBeLessThanOrEqual(1)
+        }
+        expect(idle.ratio, `${id} 静止`).toBeGreaterThanOrEqual(3)
+        expect(selected.ratio, `${id} 选中`).toBeGreaterThanOrEqual(3)
+      }
+    })
   })
 })

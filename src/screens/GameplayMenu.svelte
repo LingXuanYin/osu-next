@@ -30,9 +30,6 @@
   let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate }: Props =
     $props()
 
-  /** 淡出开始（`onoutrostart`）起为 true：根节点设 inert，淡出的 200 ms 里点不到、聚焦不到，读屏也跳过。再进入（`onintrostart`）时撤掉。 */
-  let closing = $state(false)
-
   /** 各按钮的 DOM 节点，下标与 `buttons` 相同。焦点跟随选中时用。 */
   const buttonEls: (HTMLButtonElement | undefined)[] = []
 
@@ -43,14 +40,9 @@
   })
 </script>
 
-<div
-  class="game-menu"
-  data-testid={rootTestId}
-  inert={closing}
-  onoutrostart={() => (closing = true)}
-  onintrostart={() => (closing = false)}
-  transition:fade|global={{ duration: 200, easing: quadIn }}
->
+<!-- 淡出期间的 inert（点不到、聚焦不到，读屏也跳过）由 Svelte 的过渡运行时设：`out()` 在淡出开始时设 `element.inert = true`，
+     `in()` 复原（`node_modules/svelte/src/internal/client/dom/elements/transitions.js`）。这里不再显式绑定，见 21b 票面「b1 段审查」裁定 1。 -->
+<div class="game-menu" data-testid={rootTestId} transition:fade|global={{ duration: 200, easing: quadIn }}>
   <div class="panel">
     <h2>{title}</h2>
     <div class="buttons">
@@ -87,32 +79,34 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.75); /* 官方 `background_alpha = 0.75f`（GameplayMenuOverlay.cs:40） */
+    background: var(--gameplay-menu-scrim); /* 全屏黑底，不透明度 0.75：官方 `background_alpha = 0.75f`（GameplayMenuOverlay.cs:40），令牌见 src/app.css */
   }
 
+  /* 一列居中、横向占满（官方外层 `FillFlowContainer` 的 `RelativeSizeAxes = Axes.X`，GameplayMenuOverlay.cs:99-106），
+     三块（标题、按钮组、信息文字）之间间距 50 px。没有卡片：不要底色、圆角、阴影，官方没有这些。 */
   .panel {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
-    width: min(24rem, 86vw); /* 列宽是本仓取值：官方的列宽由外层 FillFlowContainer 决定，源码里没有直接数值 */
-    min-width: 220px;
-    padding: 2rem;
-    border-radius: var(--radius-lg, 1.25rem);
-    background: var(--surface-2, #1a1a1f);
-    box-shadow: var(--shadow-lg, 0 0 20px rgba(0, 0, 0, 0.4));
+    gap: 50px;
+    width: 100%;
     text-align: center;
   }
 
+  /* 标题：官方 `OsuFont.GetFont(size: 48)`，字重取默认（常规），颜色 `colours.Yellow`（GameplayMenuOverlay.cs:109-116）。
+     字族用仓库的 `--font-family-base`（Poppins，OFL，46d 选定）：官方字族指向 ppy 资源，永不可抄。 */
   h2 {
-    margin: 0 0 0.5rem;
-    color: var(--text-primary, #fff);
-    font-family: var(--font-family-base, sans-serif);
+    margin: 0;
+    color: var(--gameplay-menu-title);
+    font: 400 48px/1.1 var(--font-family-base, sans-serif);
   }
 
+  /* 按钮组：`Masking` 与黑 0.6、半径 50 的阴影（GameplayMenuOverlay.cs:117-131）。不加 `overflow: hidden`：按钮不超出行，
+     而裁切会把键盘焦点环的 2 px 切掉（46a 的焦点环要求）。 */
   .buttons {
     display: flex;
     flex-direction: column;
     gap: 0; /* 官方 `InternalButtons` 没有 Spacing（GameplayMenuOverlay.cs:117-131），按钮行首尾相接 */
+    box-shadow: 0 0 50px rgba(0, 0, 0, 0.6);
   }
 
   /* 按钮 = 官方 `DialogButton`：整行灰底，高 70（GameplayMenuOverlay.cs:39 的 `button_height`）。
@@ -124,7 +118,7 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    height: 4.375rem;
+    height: 70px; /* 官方 `button_height = 70`（GameplayMenuOverlay.cs:39） */
     margin: 0;
     padding: 0;
     border: 0;
@@ -175,6 +169,13 @@
     transition: width 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  /* 焦点环：全局 `:focus-visible` 的环向外画 2 px（`outline-offset: 2px`，app.css）。按钮挨着排、行与行之间没有间距，
+     中间按钮的下沿环会落进下一个按钮的盒子里，被它盖住（b2 视觉循环第 1 轮，键盘选中「重试」时底边看不见）。
+     改成内嵌（`outline-offset: -2px`，同 SongSelect 的 `.ss-options-action:focus-visible`），环整圈画在本按钮里。颜色、粗细不变。 */
+  .menu-button:focus-visible {
+    outline-offset: -2px;
+  }
+
   /* 悬停与键盘选中是同一个外观。官方 hover_duration = 300，OutQuint；离开用一半时长（DialogButton.cs:28、:283-291）。 */
   .menu-button:hover::before,
   .menu-button.selected::before {
@@ -204,7 +205,7 @@
     position: relative; /* 盖在色块与渐变光之上 */
     z-index: 1;
     color: #fff; /* 白色粗体字（DialogButton.cs:163-169，`Color4.White`） */
-    font: 700 1.75rem/1 var(--font-family-base, sans-serif); /* 28 */
+    font: 700 28px/1 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 28, weight: Bold)`（DialogButton.cs:161-169） */
     letter-spacing: 0;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1); /* 官方 `ShadowColour = (0, 0, 0, 0.1)` */
     transition: letter-spacing 150ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -219,17 +220,15 @@
   }
 
   .info {
-    margin-top: 0.5rem;
-    color: var(--text-secondary, #aaa);
-    font-family: var(--font-family-base, sans-serif);
-    font-size: 0.9rem;
+    color: #fff; /* 官方信息文字是白字（DefaultColour 即 `Color4.White`），数字加粗（GameplayMenuOverlay.cs:243-263） */
+    font: 400 18px/1.5 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 18)`，GameplayMenuOverlay.cs:132 */
   }
 
   .info p {
-    margin: 0.25rem 0;
+    margin: 0;
   }
 
   .info strong {
-    color: var(--text-primary, #fff);
+    font-weight: 700;
   }
 </style>
