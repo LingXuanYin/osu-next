@@ -87,3 +87,25 @@
 1. **`src/modes/taiko/size.test.mts:127-128`**：它断言图标直径 = 环半径 × 1.1，这是我方自绘图标的比例。中心圆照官方 Argon 改了以后它会按设计变红。允许改，断言的用意保留，数值换成官方的，逐个写出处：`ArgonSwellCirclePiece.cs:23-31` 的 `ICON_SIZE` 与缩放 (0.8, 1)，`ICON_SIZE` 的定义处也写上。
 2. **`tests/18e-*.spec.ts:316-317`**：同理，按官方改断言，这一轮只过类型检查，第二阶段跑。
 3. **39d 的 spec、渲染器预加载的 `taiko-swell` 纹理**：这一轮不动。报告里写清改完之后这张纹理还被哪条路径用到，删不删留给 39j（导入皮肤的摇铃归它）。
+
+## 修复轮审查（2026-10-28，leader）
+
+**接受。** 代码提交在 `lane/18g` = `2e5d059`。[报告](../lane-reports-2026-10-01/18g-evidence/fix1-report.md)原样落盘，证据在 [`fix1/`](../lane-reports-2026-10-01/18g-evidence/fix1/)（含 Font Awesome 字形的比对脚本 `icon-compare.mjs.txt` 与两次运行的原文；包本身留在工作树的 `.tmp/18g/fa/`，不入库）。
+
+leader 核了什么：
+
+- **检查链**：`check-chain-run1.txt` 写于 03:49:27Z，退出 0，单测 4220/4220。源码最后一次改动是 03:45:08Z，早于这一轮，所以读数覆盖终态。
+- **`ICON_SIZE = 20 / 70`**：回源核了 `ArgonCirclePiece.cs:20`。
+- **星号图标**：`ArgonSwellCirclePiece.cs:23-31` 里图标相对中心圆铺满，大小 `ICON_SIZE`、缩放 (0.8, 1)，与 size.test 的新断言一致。
+
+裁定：
+
+1. **导入皮肤的摇铃贴图这一轮被去掉了，39d 会红：这是本轮引入的回归，进修复轮 2。**
+   - 改法：只有内置皮肤画 Argon 中心圆。导入的皮肤提供了 `taiko-swell` 贴图（`getSkinTextureScale('taiko-swell') !== undefined`，与 `legacyRoll` 的判法相同）时，照修复轮之前（`26e7f19`）的样子画它。
+   - 进度弧哪种皮肤都不画。
+   - 39d 不改，第二阶段跑，要绿。
+   - 官方导入皮肤的摇铃是 `LegacySwell`，按 `spinner-circle` 判（`TaikoLegacySkinTransformer.cs:140-144`），归 39j，已写进 39j 票面。
+2. **`swellRings.centre.test.mts` 的「两段与一段」那条**：期望值写的是字面 500，所以 m5 把它弄红是为了错的理由。改用模块常量，让它只测「阻尼可以分段相加」，进修复轮 2。
+3. **HD 下判定后生命周期 +30 ms**（`TaikoModHidden.cs:61-65`）没有建模：不登记。HD 下 tick 在判定前就已淡到 alpha 0，生命周期早结束 30 ms 与否在画面上没有差别。T8 断言的是画面上的性质（命中前后 alpha 都是 0），不受它影响。
+4. **T7 的判定时刻与按键时刻对齐**、T9 拔线会红：都是推断，第二阶段跑了再定。
+5. 实现方自己查出并修掉了 T7 读一个不存在的全局量（`__owTrackTimeMs`）、判定时刻断言因此被静默跳过的问题。第二阶段跑 T7 时核一遍：这条断言确实执行了。
