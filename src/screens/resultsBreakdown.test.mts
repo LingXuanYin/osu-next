@@ -152,7 +152,7 @@ test('tick miss 永不单独成行：它在对应 tick 行的「x / 满数」里
   assert.equal(tick.maxCount, 5, '满数（网格里显示为「 / 5」）')
 })
 
-test('statisticLabel / statisticColourVar：基础判定沿用短标签与判定色；滑条等用官方显示名与次要文字色', () => {
+test('statisticLabel / statisticColourVar：基础判定沿用短标签与判定色；滑条等用官方显示名，颜色照 ForHitResult 落在 great 档', () => {
   const rows = statisticsForDisplay(
     'osu',
     new Map<HitResult, number>([[HitResult.Great, 1]]),
@@ -163,7 +163,13 @@ test('statisticLabel / statisticColourVar：基础判定沿用短标签与判定
   assert.equal(statisticLabel(great), 'GREAT')
   assert.equal(statisticColourVar(HitResult.Great), '--judgement-great')
   assert.equal(statisticLabel(tail), 'slider end')
-  assert.equal(statisticColourVar(HitResult.SliderTailHit), '--text-secondary')
+  assert.equal(statisticColourVar(HitResult.SliderTailHit), '--judgement-great')
+})
+
+test('statisticColourVar：tick、滑条尾、bonus 五项都落在 --judgement-great（官方 OsuColour.ForHitResult：tick 与尾同 Great、bonus 同 Perfect，本仓 Perfect 并进 great 档）', () => {
+  for (const result of [HitResult.SmallTickHit, HitResult.LargeTickHit, HitResult.SliderTailHit, HitResult.SmallBonus, HitResult.LargeBonus]) {
+    assert.equal(statisticColourVar(result), '--judgement-great', `HitResult ${result}`)
+  }
 })
 
 test('judgementLabel/judgementSlug/judgementColourVar：六个基础档次都有明确映射，展示的非基础判定也都有唯一的片段名', () => {

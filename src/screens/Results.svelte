@@ -28,7 +28,7 @@
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import AccuracyCircle from './results/AccuracyCircle.svelte'
   import { judgementProgress, judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
-  import { isComboPerfect, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
+  import { comboMaxCount, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import StatisticDisplay from './results/StatisticDisplay.svelte'
   import { computeHistogramBins, histogramGrowthAt, histogramPeak, histogramSegments, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
@@ -46,7 +46,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   import { formatStarRating } from './songSelectStarRating.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { NEVER_FIXED_WIDTH_X_SUFFIX } from '../shell/fixedWidth.ts'
   import { csToRadius } from '../difficulty/difficultyRanges.ts'
 
   interface Props {
@@ -114,12 +113,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       slug: judgementSlug(row.result),
       colour: `var(${statisticColourVar(row.result)})`,
       value: String(row.count),
-      max: row.maxCount === null ? undefined : ` / ${row.maxCount}`,
+      max: maxCountLabel(row.maxCount),
     })),
   )
   const statSplit = $derived(splitStatisticRows(statItems))
   /** 最大连击等于本局可达的最大连击时亮 PERFECT（`ComboStatistic.cs:33`）。 */
   const comboPerfect = $derived(isComboPerfect(state.highestCombo, state.maximumResultCounts))
+  /** 最大连击的满数（没有依据时缺省，`comboMaxCount`）与它的「/N」文本（`maxCountLabel`，官方 `CounterStatistic.cs:64`）。 */
+  const comboMax = $derived(comboMaxCount(state.maximumResultCounts))
+  const comboMaxText = $derived(maxCountLabel(comboMax))
   /** 「游玩于 …」（46h 裁定 5）：`playedAt` 缺省时为 `null`，整行不显示。 */
   const playedOnText = $derived(playedOnLabel(playedAt))
 
@@ -316,11 +318,13 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
           <StatisticDisplay header="准确率" value={formatAccuracy(state.accuracy)} opacity={statOpacityAt(0, statElapsed)} valueTestId="results-accuracy" />
           <StatisticDisplay
             header="最大连击"
-            value={`${state.highestCombo}x`}
-            exclude={NEVER_FIXED_WIDTH_X_SUFFIX}
+            value={String(state.highestCombo)}
+            max={comboMaxText}
             opacity={statOpacityAt(1, statElapsed)}
             perfectOpacity={comboPerfect ? perfectMarkOpacityAt(statElapsed, true) : undefined}
             valueTestId="results-max-combo"
+            dataCount={state.highestCombo}
+            dataMax={comboMax}
           />
           <StatisticDisplay header="判定次数" value={`${progress.judged} / ${progress.total}`} opacity={statOpacityAt(2, statElapsed)} valueTestId="results-judged" />
         </div>

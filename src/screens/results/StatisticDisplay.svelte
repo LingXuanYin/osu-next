@@ -20,7 +20,7 @@
     value: string
     /** 数值里不定宽的字符（如 `x` 后缀，见 `fixedWidth.ts` 的 `NEVER_FIXED_WIDTH_X_SUFFIX`）。缺省用 `FixedWidthText` 的默认排除表。 */
     exclude?: readonly string[]
-    /** 满数的文本（带前导空格，如 ` / 4`；`CounterStatistic.cs:64` 的 `/{maxCount}` 在这里写成「 / 」以保持文本与 46e 的断言一致）。缺省不显示。 */
+    /** 满数的文本（如 `/4`，照 `CounterStatistic.cs:64` 的 `/{maxCount}`：斜杠与数字之间没有空格；由 `statisticGrid.ts` 的 `maxCountLabel` 给出）。缺省不显示。 */
     max?: string
     /** 数值的不透明度（由 `statOpacityAt` 给出）。 */
     opacity: number

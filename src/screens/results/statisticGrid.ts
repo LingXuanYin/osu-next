@@ -47,6 +47,23 @@ export function isComboPerfect(highestCombo: number, maximumCounts: ReadonlyMap<
   return max > 0 && highestCombo === max
 }
 
+/**
+ * 最大连击的满数（官方 `ComboStatistic(score.MaxCombo, score.GetMaximumAchievableCombo())`，`ExpandedPanelMiddleContent.cs:77`）。
+ * 本仓没有依据（可达连击为 0，即没有满分模拟）时为 `undefined`，只显示数字；口径与 `isComboPerfect` 相同。
+ */
+export function comboMaxCount(maximumCounts: ReadonlyMap<HitResult, number>): number | undefined {
+  const max = maxAchievableCombo(maximumCounts)
+  return max > 0 ? max : undefined
+}
+
+/**
+ * 满数的显示文本：官方 `CounterStatistic.cs:64` 的 `Text = $"/{maxCount}"`，斜杠与数字之间没有空格。
+ * 没有满数（`null` 或 `undefined`）时为 `undefined`，整段不显示。判定项与最大连击共用这一处。
+ */
+export function maxCountLabel(maxCount: number | null | undefined): string | undefined {
+  return maxCount === null || maxCount === undefined ? undefined : `/${maxCount}`
+}
+
 /** 最大连击项的序号（与 `resultsAccuracyTimeline.ts` 的 `statOpacityAt` 一致：0 准确率、1 最大连击、2 判定次数、3 起为判定行）。 */
 const COMBO_STAT_INDEX = 1
 

@@ -281,7 +281,21 @@ export function statisticLabel(row: DisplayStatistic): string {
   return BASIC_RESULTS.has(row.result) ? judgementLabel(row.result) : row.displayName
 }
 
-/** 明细行的语义色：基础判定走 `judgementColourVar`；滑条、转盘、接住的奖励分用中性的次要文字色（它们不是准确率里的判定档）。 */
+/**
+ * 明细行（标题）的语义色：按判定结果给，不按算不算准确率给。基础判定走 `judgementColourVar`。
+ * tick、滑条尾、bonus 照官方 `OsuColour.ForHitResult`（`OsuColour.cs:114-145`）：tick 与滑条尾同 Great（Blue），bonus 落在 default，同 Perfect（BlueLight）。
+ * 本仓的令牌只有四档，Perfect 本来就并进 great 档（`judgementColourVar`），所以这五项都落在 `--judgement-great`。
+ * 其余非基础判定不进明细（见 `HARD_BLOCKED`、`VALID_RESULTS`），沿用次要文字色。
+ */
+const GREAT_TIER_STATISTICS: ReadonlySet<HitResult> = new Set<HitResult>([
+  HitResult.SmallTickHit,
+  HitResult.LargeTickHit,
+  HitResult.SliderTailHit,
+  HitResult.SmallBonus,
+  HitResult.LargeBonus,
+])
+
 export function statisticColourVar(result: HitResult): string {
-  return BASIC_RESULTS.has(result) ? judgementColourVar(result) : '--text-secondary'
+  if (BASIC_RESULTS.has(result)) return judgementColourVar(result)
+  return GREAT_TIER_STATISTICS.has(result) ? '--judgement-great' : '--text-secondary'
 }

@@ -207,8 +207,8 @@ for (const viewport of VIEWPORTS) {
       expect(await readDisplayRowSum(page), `全中的局，各显示行之和应等于 x（${judged}）`).toBe(judged)
 
       // 滑条尾与 tick 带满数，写成「x / 满数」（满数各为 1）。
-      await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1 / 1')
-      await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1 / 1')
+      await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1/1')
+      await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1/1')
       // 满数为 0 的滑条小 tick 与奖励分不出现；基础判定 Miss 恒在。
       await expect(page.getByTestId('results-breakdown-row-small-tick-hit')).toHaveCount(0)
       await expect(page.getByTestId('results-breakdown-row-large-bonus')).toHaveCount(0)
@@ -400,7 +400,7 @@ test('视觉取证：1280×720 与 1920×1080 的结算页截图（全中 SS、�
   await shot('ss-1920-bottom')
 })
 
-test('tick miss 的通过局：判定次数 x = y（tick miss 与尾都算已判）；各显示行之和 + 隐藏的判定 = x；tick 行与尾行都以「0 / 1」出现', async ({ page }) => {
+test('tick miss 的通过局：判定次数 x = y（tick miss 与尾都算已判）；各显示行之和 + 隐藏的判定 = x；tick 行与尾行都以「0/1」出现', async ({ page }) => {
   test.setTimeout(150_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
@@ -411,8 +411,8 @@ test('tick miss 的通过局：判定次数 x = y（tick miss 与尾都算已判
 
   // 头 Great，tick 与尾都没中：这一局仍然通过。
   await expect(page.getByTestId('results-rank')).not.toHaveText('F')
-  await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('0 / 1')
-  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('0 / 1')
+  await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('0/1')
+  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('0/1')
 
   // 三个判定都已判（tick miss 也是已判的一次）：通过且全部判完，所以 x = y。
   const { judged, max } = await readJudged(page)

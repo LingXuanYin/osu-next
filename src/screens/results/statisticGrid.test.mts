@@ -5,8 +5,10 @@ import { formatAbsoluteDateTime } from '../../scores/scoreTimeLabel.ts'
 import { statisticsForDisplay } from '../resultsBreakdown.ts'
 import {
   PERFECT_MARK_AT,
+  comboMaxCount,
   isComboPerfect,
   maxAchievableCombo,
+  maxCountLabel,
   perfectMarkOpacityAt,
   playedOnLabel,
   splitStatisticRows,
@@ -108,6 +110,26 @@ test('最大可达连击：只累加 AffectsCombo 的判定（官方 GetMaximumA
     [HitResult.LargeBonus, 5], // bonus 不影响连击
   ])
   assert.equal(maxAchievableCombo(maximum), 7)
+})
+
+test('满数文本：斜杠后面不留空格（官方 CounterStatistic.cs:64 的 /{maxCount}）；没有满数时缺省', () => {
+  assert.equal(maxCountLabel(1), '/1')
+  assert.equal(maxCountLabel(12), '/12')
+  assert.equal(maxCountLabel(null), undefined)
+  assert.equal(maxCountLabel(undefined), undefined)
+})
+
+test('最大连击的满数：等于可达连击并拼成「/N」；可达连击为 0（没有满分模拟的依据）时缺省，只显示数字', () => {
+  const maximum = new Map<HitResult, number>([
+    [HitResult.Great, 4],
+    [HitResult.SliderTailHit, 1],
+    [HitResult.LargeBonus, 3], // bonus 不影响连击
+  ])
+  assert.equal(comboMaxCount(maximum), 5)
+  assert.equal(maxCountLabel(comboMaxCount(maximum)), '/5')
+  assert.equal(comboMaxCount(new Map<HitResult, number>()), undefined)
+  assert.equal(comboMaxCount(new Map<HitResult, number>([[HitResult.SmallBonus, 9]])), undefined)
+  assert.equal(maxCountLabel(comboMaxCount(new Map<HitResult, number>())), undefined)
 })
 
 test('PERFECT：最大连击等于可达连击时为真，不等于（漏掉一个）时为假', () => {

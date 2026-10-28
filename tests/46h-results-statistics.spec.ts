@@ -3,8 +3,8 @@
 //
 // 第一阶段（2026-10-28）：本文件只写、不跑（浏览器通道归第二阶段）。期望值从官方规则直接推出：
 //   - 各模式的基础判定（`VALID_RESULTS`，`resultsBreakdown.ts`）与满数大于 0 才出现的项（`WITH_MAX`）；
-//   - osu 滑条局的数值（大 tick、滑条尾各 `1 / 1`，全中）沿用 46e 已核过的 `tests/46e-results-structure.spec.ts:209-216`。
-// 谱面构造复用 `tests/helpers/results46.ts`（46e，osu）与 `tests/helpers/visibility22h4-fixtures.ts`（taiko、catch、mania）。
+//   - osu 滑条局的数值（大 tick、滑条尾各 `1/1`，全中）沿用 46e 已核过的 `tests/46e-results-structure.spec.ts:209-216`。
+// 谱面构造复用 `tests/helpers/results46.ts`（46e，osu）与 `tests/helpers/visibility22h4-fixtures.ts`（catch、mania）；taiko 用 `tests/helpers/results46h.ts` 的 swell 夹具（不按键也不会因血量失败，原因见那里）。
 // 46g 没有把构造与打法抽进 helper（它们写在 `tests/46g-results-look.spec.ts:99-245`），这里不复制它们。
 //
 // 每条用例末尾的「拔线」注释写：在副本里改哪一行、哪条断言会红（副本用 `node tools/local/mut-copy.mjs <槽位>`）。
@@ -14,7 +14,8 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { buildOsz, playSliderRound } from './helpers/results46'
-import { catchMap, maniaMap, taikoMap } from './helpers/visibility22h4-fixtures'
+import { catchMap, maniaMap } from './helpers/visibility22h4-fixtures'
+import { taikoSwellMap } from './helpers/results46h'
 
 const ROUND_TIMEOUT_MS = 180_000
 
@@ -67,7 +68,8 @@ test('osu（滑条一局，全中）：三行的项目、顺序、标题与数�
   // 第一行：准确率、最大连击、判定次数（占官方 pp 的格，46g 裁定 5）。
   await expect(page.locator('[data-testid="results-stats"] > .stat-row').first().locator('.stat-header')).toHaveText(['准确率', '最大连击', '判定次数'])
   await expect(page.getByTestId('results-accuracy')).toHaveText(/^\d{1,3}\.\d{2}%$/)
-  await expect(page.getByTestId('results-max-combo')).toHaveText(/^\d+x$/)
+  // 最大连击写成「连击/满数」（官方 `ComboStatistic` 走 `CounterStatistic`，`CounterStatistic.cs:64` 的 `/{maxCount}` 不留空格）。
+  await expect(page.getByTestId('results-max-combo')).toHaveText(/^\d+\/\d+$/)
   await expect(page.getByTestId('results-judged')).toHaveText(/^\d+ \/ \d+$/)
 
   // 第二、三行：osu 的基础判定；第三行的滑条大 tick、滑条尾带满数（各 1 个，全中）。
@@ -77,8 +79,8 @@ test('osu（滑条一局，全中）：三行的项目、顺序、标题与数�
     absent: ['perfect', 'good', 'small-tick-hit', 'large-bonus', 'small-bonus'],
   })
   expect(await breakdownRowSlugs(page, 1), '第三行：滑条大 tick 与滑条尾（满数各为 1）').toEqual(['large-tick-hit', 'slider-tail-hit'])
-  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1 / 1')
-  await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1 / 1')
+  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1/1')
+  await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1/1')
 
   // 标题：判定结果用短标签（大写）；滑条项用官方显示名（`OsuRuleset` 的覆写，大写显示）。
   await expect(page.getByTestId('results-breakdown-row-great').locator('.stat-header')).toHaveText('GREAT')
@@ -123,10 +125,10 @@ test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌
   //       `src/screens/results/statisticGrid.ts:70` 的 `if (!perfect) return 0` 去掉：PERFECT 恒显示，本用例 toHaveCount(0) 红。
 })
 
-test('taiko（不按键，判定记为 Miss）：第二行只有 Great、Ok、Miss，第三行只有两种 bonus', async ({ page }) => {
+test('taiko（不按键，谱面只有 swell，见 results46h.ts）：第二行只有 Great、Ok、Miss，第三行只出自两种 bonus', async ({ page }) => {
   test.setTimeout(ROUND_TIMEOUT_MS)
   const errors = collectPageErrors(page)
-  await importAndStart(page, '46h-taiko.osz', taikoMap(946303).osz)
+  await importAndStart(page, '46h-taiko.osz', taikoSwellMap(946303).osz)
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
 
   await expectRulesetRows(page, {
