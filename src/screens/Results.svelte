@@ -365,7 +365,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
                     <span
                       class="histogram-seg"
                       data-result={seg.result}
-                      data-count={seg.count}
+                      data-seg-count={seg.count}
                       style:bottom={`${seg.offsetFraction * histogramGrowth * 100}%`}
                       style:height={`${seg.heightFraction * histogramGrowth * 100}%`}
                       style:background={`var(${seg.colourVar})`}

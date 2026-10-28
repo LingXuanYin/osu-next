@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
-import { RANK_LETTER_SPACING_EM, computeRankDisplay, rankLetter } from './resultsRank.ts'
+import { RANK_LETTER_SPACING_EM, computeRankDisplay, rankLetter, scoreRankName } from './resultsRank.ts'
 
 test('评级字距 = 官方 RankText 的 Spacing(-15) / 字号(76)，约 −0.2em（46e，D271）', () => {
   assert.ok(Math.abs(RANK_LETTER_SPACING_EM - -15 / 76) < 1e-12)
@@ -25,14 +25,14 @@ test('非失败态、无 HD/FL：X→SS、S→S，其余原样', () => {
   }
 })
 
-test('非失败态、开 HD/FL：X→XH、S→SH，且标记 silver', () => {
+test('非失败态、开 HD/FL：X→XH、S→SH，字母照官方仍是 SS、S（46g 裁定补记），且标记 silver、颜色取银色', () => {
   const xh = computeRankDisplay(ScoreRank.X, false, true)
-  assert.equal(xh.text, 'XH')
+  assert.equal(xh.text, 'SS')
   assert.equal(xh.silver, true)
   assert.equal(xh.cssVar, '--rank-xh')
 
   const sh = computeRankDisplay(ScoreRank.S, false, true)
-  assert.equal(sh.text, 'SH')
+  assert.equal(sh.text, 'S')
   assert.equal(sh.silver, true)
   assert.equal(sh.cssVar, '--rank-sh')
 })
@@ -46,15 +46,25 @@ test('开 HD/FL 但评级本身不是 S/X：不受影响、不标 silver（adjus
 test('已经是 ScoreRank.XH/SH 输入（未来若上游直接产出银色 rank）也能正确识别', () => {
   // adjustRankForSilverMods(XH, false) === XH（非 X/S 时原样返回），确认幂等。
   const xh = computeRankDisplay(ScoreRank.XH, false, false)
-  assert.equal(xh.text, 'XH')
+  assert.equal(xh.text, 'SS')
   assert.equal(xh.silver, true)
 })
 
-test('评级字母只有一份（46g 裁定 4）：computeRankDisplay 的 text 恒等于 rankLetter 的结果，字母表照 Q31 的 XH/SH', () => {
+test('枚举名给 data-rank 用：银色的 SH、XH 与普通的 S、X 文本相同，只能靠枚举名区分', () => {
+  assert.equal(scoreRankName(ScoreRank.XH), 'XH')
+  assert.equal(scoreRankName(ScoreRank.SH), 'SH')
+  assert.equal(scoreRankName(ScoreRank.X), 'X')
+  assert.equal(scoreRankName(ScoreRank.S), 'S')
+  assert.equal(scoreRankName(ScoreRank.F), 'F')
+  assert.equal(rankLetter(ScoreRank.XH), rankLetter(ScoreRank.X))
+  assert.equal(rankLetter(ScoreRank.SH), rankLetter(ScoreRank.S))
+})
+
+test('评级字母只有一份（46g 裁定 4）：computeRankDisplay 的 text 恒等于 rankLetter 的结果，字母表照官方 DrawableRank.GetRankLetter', () => {
   assert.equal(rankLetter(ScoreRank.X), 'SS')
-  assert.equal(rankLetter(ScoreRank.XH), 'XH')
+  assert.equal(rankLetter(ScoreRank.XH), 'SS')
   assert.equal(rankLetter(ScoreRank.S), 'S')
-  assert.equal(rankLetter(ScoreRank.SH), 'SH')
+  assert.equal(rankLetter(ScoreRank.SH), 'S')
   assert.equal(rankLetter(ScoreRank.A), 'A')
   assert.equal(rankLetter(ScoreRank.B), 'B')
   assert.equal(rankLetter(ScoreRank.C), 'C')

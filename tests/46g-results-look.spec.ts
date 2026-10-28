@@ -26,6 +26,7 @@
 //   · A 以下（B）：35 个全中，5 个漏。准确率 0.875，B。
 //   · 准确率够 S、只因 miss 拿到 A：39 个全中，1 个漏。准确率 0.975，有 miss 所以评级 A；`failedS` 那层 S 出现。
 //   · catch 一局：4 个果子，不接，全部 miss，D。只读分级圈的分界（对照 `CATCH_ACCURACY_CUTOFFS` 与 `BASE_ACCURACY_CUTOFFS`）。
+//   · 正中桶为空（裁定 3）：40 个圆都晚按 40 ms（都是 Great），偏差 40 落进 +40 那一桶，正中那一桶没有计数，它的空点是白色（官方 `HitEventTimingDistributionGraph.cs:268`）。
 //
 // 没写的：「autoplay 进结算不播时间线，第一帧就是终态」。产品里没有开 autoplay 的入口（D211），`App.svelte` 的 `playTimeline: false` 没有端到端入口，
 // 见 D296（归 22g）。这里用 `prefers-reduced-motion: reduce` 的第一帧终态代替（裁定 5：不播或减弱动效时直接是终态）。
@@ -72,6 +73,10 @@ const CIRCLE_COUNT = 40
 const FIRST_CIRCLE_MS = 2000
 const CIRCLE_SPACING_MS = 400
 const LATE_PRESS_MS = 110
+/** 正中桶为空那一局：40 个圆都晚按这么多（都判 Great，偏差 40 落进 +40 那一桶，正中（偏差 0）那一桶没有计数）。 */
+const CENTRE_EMPTY_SHIFT_MS = 40
+/** 官方 `HitEventTimingDistributionGraph.cs:213` 的 `minimum_height`：柱子最矮的高度占图高的比例。 */
+const OFFICIAL_MINIMUM_HEIGHT = 0.02
 const GREAT_WINDOW_MS = odToHitWindows(0).great
 const OK_WINDOW_MS = odToHitWindows(0).ok
 
@@ -146,8 +151,10 @@ const CIRCLE_OBJECTS: string[] = Array.from({ length: CIRCLE_COUNT }, (_, i) => 
   return `${c.x},${c.y},${c.timeMs},1,0,0:0:0:0:`
 })
 
-/** catch 的 4 个果子：不接，全部 miss。 */
-const CATCH_OBJECTS: string[] = Array.from({ length: 4 }, (_, i) => `${64 + i * 100},192,${2000 + i * 800},1,0,0:0:0:0:`)
+/** catch 的 4 个果子：不接，全部 miss。接盘默认停在中央（`catcherXState = PLAYFIELD_WIDTH / 2` = 256，无输入就不动），
+ *  CS 4 的捕获半宽约 48.7（`catchHalfWidth(4)`），所以果子放在离中央 60 以上的地方（x = 24、80、432、488），一个都接不到。
+ *  旧的位置 64、164、264、364 里 264 离中央只有 8，会被接到（accuracy 0.25，2026-10-28 第一次实跑读到 fill 0.249）。 */
+const CATCH_OBJECTS: string[] = [24, 80, 432, 488].map((x, i) => `${x},192,${2000 + i * 800},1,0,0:0:0:0:`)
 
 const OSZ_X = oszOf('46g-x', buildOsu(946101, 0, CIRCLE_OBJECTS))
 const OSZ_S = oszOf('46g-s', buildOsu(946102, 0, CIRCLE_OBJECTS))
@@ -156,6 +163,7 @@ const OSZ_B = oszOf('46g-b', buildOsu(946104, 0, CIRCLE_OBJECTS))
 const OSZ_FAILED_S = oszOf('46g-fs', buildOsu(946105, 0, CIRCLE_OBJECTS))
 const OSZ_CATCH = oszOf('46g-catch', buildOsu(946106, 2, CATCH_OBJECTS))
 const OSZ_REDUCED = oszOf('46g-rm', buildOsu(946107, 0, CIRCLE_OBJECTS))
+const OSZ_CENTRE_EMPTY = oszOf('46g-ce', buildOsu(946108, 0, CIRCLE_OBJECTS))
 
 /** 按 `lates`（晚按 110 ms）与 `misses`（不按）给 40 个圆的打法；其余全中。 */
 function plan(lates: readonly number[], misses: readonly number[]): Hit[] {
@@ -204,8 +212,8 @@ async function importAndStart(page: Page, osz: OszFile): Promise<void> {
   await startFromSelect(page)
 }
 
-/** 游玩一局（osu 谱面）：按 `hits` 精确点击，返回时结算页已经可见。 */
-async function playOsuRound(page: Page, testInfo: TestInfo, osz: OszFile, hits: readonly Hit[]): Promise<void> {
+/** 游玩一局（osu 谱面）：按 `hits` 精确点击，返回时结算页已经可见。`shiftMs`：判 great 的按键都晚按这么多（默认 0；正中桶为空那一局用 40）。 */
+async function playOsuRound(page: Page, testInfo: TestInfo, osz: OszFile, hits: readonly Hit[], shiftMs = 0): Promise<void> {
   await importAndStart(page, osz)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
@@ -222,7 +230,7 @@ async function playOsuRound(page: Page, testInfo: TestInfo, osz: OszFile, hits: 
     const p = transform.toCanvas(c.x, c.y)
     targets.push({
       kind: 'click',
-      timeMs: c.timeMs + (hit === 'late' ? LATE_PRESS_MS : 0),
+      timeMs: c.timeMs + (hit === 'late' ? LATE_PRESS_MS : shiftMs),
       clientX: stage.left + p.x,
       clientY: stage.top + p.y,
     })
@@ -251,7 +259,7 @@ interface SceneRaw {
   rankText: string
   letter: { opacity: number; a: number; b: number; f: number; textScale: number; flash: number; superFlash: number }
   failedS: { opacity: number; colour: string; a: number; b: number; f: number } | null
-  badges: { label: string; left: number; top: number; opacity: number; glow: number; appearAt: number }[]
+  badges: { label: string; left: number; top: number; w: number; h: number; opacity: number; glow: number; appearAt: number }[]
   grades: { rank: number; start: number; end: number }[]
   stats: { score: number; accuracy: number; maxCombo: number; judged: number }
   breakdown: number[]
@@ -293,7 +301,7 @@ async function readScene(page: Page): Promise<SceneRaw> {
               const cs = getComputedStyle(seg)
               return {
                 result: seg.getAttribute('data-result'),
-                count: Number(seg.getAttribute('data-count')),
+                count: Number(seg.getAttribute('data-seg-count')),
                 heightPx: num(cs.height),
                 bottomPx: num(cs.bottom),
                 colour: cs.backgroundColor,
@@ -333,6 +341,8 @@ async function readScene(page: Page): Promise<SceneRaw> {
           label: (e.dataset.testid ?? '').replace('results-rank-badge-', ''),
           left: num(cs.left),
           top: num(cs.top),
+          w: e.offsetWidth,
+          h: e.offsetHeight,
           opacity: num(cs.opacity),
           glow: num(getComputedStyle(e.querySelector('.badge-glow') as Element).opacity),
           appearAt: Number(e.getAttribute('data-appear-at')),
@@ -365,6 +375,9 @@ interface ScrollbarRaw {
 }
 
 async function readScrollbar(page: Page): Promise<ScrollbarRaw> {
+  // 先把指针挪到页面外：指针停在滑块上时滑块是 `:hover` 色（`--gray-50`），读到的不是静止色（2026-10-28 第一次实跑：243 而不是 141）。
+  await page.mouse.move(0, 0)
+  await nextFrames(page, 2)
   return page.evaluate((): ScrollbarRaw => {
     const el = document.querySelector('[data-testid="results-scroll"]') as HTMLElement
     const pick = (pseudo: string): CSSStyleDeclaration => getComputedStyle(el, pseudo)
@@ -487,6 +500,9 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
     nearly(dom.opacity, b.alpha, TOL_OPACITY, `${at}：徽章 ${label} 的不透明度`)
     nearly(dom.glow, b.overlayAlpha, TOL_OPACITY, `${at}：徽章 ${label} 的光晕`)
     if (Number.isFinite(b.appearAt)) {
+      // 盒子的实际尺寸（offsetWidth/Height，不受 transform 影响）应当是 2 × BADGE_HALF_*：常量是推断的，这里量一次（2026-10-28 补）。
+      expect(dom.w, `${at}：徽章 ${label} 的盒宽`).toBe(2 * BADGE_HALF_W)
+      expect(dom.h, `${at}：徽章 ${label} 的盒高`).toBe(2 * BADGE_HALF_H)
       // 位置：圈心为容器的一半，徽章的环比圈大出 BADGE_RING_PAD（官方 :181）；角度按 RankBadge 的 position 转。
       const cx = s.circleW / 2
       const cy = s.circleH / 2
@@ -521,7 +537,7 @@ function expectStatsAt(s: SceneRaw, t: number, where: string): void {
 }
 
 /**
- * 直方图：每根柱子的分段对照 `histogramSegments`（bin 由 DOM 的 data-result / data-count 还原），高与上移量乘载入进度。
+ * 直方图：每根柱子的分段对照 `histogramSegments`（bin 由 DOM 的 data-result / data-seg-count 还原），高与上移量乘载入进度。
  * `colours` 是 `colourVar` 解析出的 rgb。空桶的形状：圆角 999px（官方 `Circle`）。
  */
 function expectHistogramAt(
@@ -556,7 +572,7 @@ function expectHistogramAt(
   })
 }
 
-/** 用 DOM 里的 data-result / data-count 还原每根柱子的 bin，再算期望的分段（颜色变量名由调用方解析）。 */
+/** 用 DOM 里的 data-result / data-seg-count 还原每根柱子的 bin，再算期望的分段（颜色变量名由调用方解析）。 */
 function expectedBarsFrom(s: SceneRaw): HistogramSegment[][] {
   const hist = s.histogram
   if (hist === null) return []
@@ -716,5 +732,64 @@ test('减弱动效（reduce）下第一帧就是终态：圈、字母、统计�
   const varNames = [...new Set(bars.flat().map((seg) => seg.colourVar))]
   const colours = coloursByVar(varNames, await resolveColours(page, varNames.map((v) => `var(${v})`)))
   expectHistogramAt(first, bars, TIMELINE_END, colours, '减弱动效')
+  expect(errors).toEqual([])
+})
+
+// 正中桶为空（修复轮 B 审查裁定 3）：40 个圆都晚按 40 ms（都判 Great）。偏差 40 落进 +40 那一桶，正中（偏差 0）那一桶没有计数。
+// 官方：没有计数的桶画一个灰点，正中那个是白点（`HitEventTimingDistributionGraph.cs:258-271`，`Color4.White`）。
+// 「一根柱子里有两种判定（多段堆叠）」端到端做不到：两种判定要落进同一个桶，打点时刻要准到约 1 ms。这一局没有覆盖它，报告里记为 PARTIAL。
+test('正中桶为空（40 个圆都晚按 40 ms，都是 Great）：正中那一桶没有计数，它的空点是白色、高 2%、圆形、贴底；其余空桶是灰点；40 ms 落在 great 窗内', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  expect(CENTRE_EMPTY_SHIFT_MS, '40 ms 要落在 great 窗内（OD 0 的 great 为 79.5 ms）').toBeLessThan(GREAT_WINDOW_MS)
+  expect(CENTRE_EMPTY_SHIFT_MS, '偏差要不为 0，否则正中那一桶有计数').toBeGreaterThan(0)
+  await playOsuRound(page, testInfo, OSZ_CENTRE_EMPTY, PLAN_X, CENTRE_EMPTY_SHIFT_MS)
+  // 时钟只能往前推（`freezeResultsAt`）：先按时刻从 0 推到终态，逐段对照 histogramSegments；终态那一次同时做结构与几何的检查。
+  const probeAt0 = await readScene(page)
+  const bars = expectedBarsFrom(probeAt0)
+  const varNames = [...new Set(bars.flat().map((seg) => seg.colourVar))]
+  const colours = coloursByVar(varNames, await resolveColours(page, varNames.map((v) => `var(${v})`)))
+  for (const t of [0, 150, 300]) {
+    await freezeResultsAt(page, t)
+    expectHistogramAt(await readScene(page), bars, t, colours, '正中桶为空')
+  }
+  await freezeResultsAt(page, TIMELINE_END)
+  const probe = await readScene(page)
+  expectHistogramAt(probe, bars, TIMELINE_END, colours, '正中桶为空')
+  const hist = probe.histogram
+  expect(hist, '直方图应当在（osu 模式）').not.toBeNull()
+  if (hist === null) return
+  const centre = hist.bars[HISTOGRAM_CENTRE_BIN_INDEX]
+  expect(centre, '正中那一根柱子').toBeDefined()
+  if (centre === undefined) return
+  expect(centre.centre, '正中柱的标记').toBe(true)
+  expect(centre.total, '正中桶没有计数').toBe(0)
+  expect(centre.empty, '正中桶为空').toBe(true)
+  expect(
+    hist.bars.reduce((sum, bar) => sum + bar.total, 0),
+    '40 个圆都落在正中以外的桶里（偏差约 +40 ms）',
+  ).toBe(CIRCLE_COUNT)
+
+  // 正中空点：一段，判定为 null，高为图高的 2%（官方 minimum_height），贴底，圆形，白色。
+  expect(centre.segments.length, '正中空点只有一段').toBe(1)
+  const dot = centre.segments[0]!
+  expect(dot.result, '空点没有判定').toBeNull()
+  nearly(dot.heightPx, OFFICIAL_MINIMUM_HEIGHT * hist.barHeightPx, TOL_PX, '正中空点的高（官方 minimum_height 0.02）')
+  nearly(dot.bottomPx, 0, TOL_PX, '正中空点贴底')
+  expect(dot.radius, '正中空点是圆形').toBe('999px')
+  // 白色：官方 Color4.White。本仓用 --text-primary（≈ hsl(245 24% 96%)，各通道约 242–247），三个通道都 ≥ 240 即按白色判。
+  const [r, g, b] = parseColour(dot.colour)
+  expect(Math.min(r, g, b), `正中空点应是白色，读到 ${dot.colour}`).toBeGreaterThanOrEqual(240)
+  testInfo.annotations.push({
+    type: 'centre-empty-dot',
+    description: JSON.stringify({
+      heightPx: dot.heightPx,
+      bottomPx: dot.bottomPx,
+      radius: dot.radius,
+      colour: dot.colour,
+      barHeightPx: hist.barHeightPx,
+      nonEmptyBins: hist.bars.map((bar, i) => [i, bar.total]).filter(([, n]) => n > 0),
+    }),
+  })
   expect(errors).toEqual([])
 })

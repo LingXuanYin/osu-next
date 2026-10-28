@@ -7,7 +7,7 @@
   // 占外半径的比例（`CircularProgress.cs:61-63`），所以环的内半径 = 外半径 × (1 − InnerRadius)。
   import { ScoreRank } from '../../scoring/rank.ts'
   import FixedWidthText from '../../shell/FixedWidthText.svelte'
-  import { RANK_LETTER_SPACING_EM, rankLetter } from '../resultsRank.ts'
+  import { RANK_LETTER_SPACING_EM, rankLetter, scoreRankName } from '../resultsRank.ts'
   import DrawableRank from '../../scores/DrawableRank.svelte'
   import type { AccuracyCutoffs } from '../../scoring/scoreProcessor.ts'
   import {
@@ -183,7 +183,7 @@
       style:top={`${b.y - BADGE_H / 2}px`}
       style:opacity={b.alpha}
     >
-      <DrawableRank label={b.label} colourVar={b.colourVar} />
+      <DrawableRank rank={b.rank} colourVar={b.colourVar} />
       <span
         class="badge-glow"
         style:opacity={b.overlayAlpha}
@@ -199,7 +199,7 @@
       <div class="rank-glow" aria-hidden="true" data-testid="results-rank-glow" style:color={`var(${cssVar})`}>
         <FixedWidthText text={text} />
       </div>
-      <div class="rank" data-testid="results-rank">
+      <div class="rank" data-testid="results-rank" data-rank={scoreRankName(rank)}>
         <FixedWidthText text={text} />
       </div>
     </div>
