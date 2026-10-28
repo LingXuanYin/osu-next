@@ -64,3 +64,40 @@
    - 官方在成绩带日期时显示 `PlayedOnText`（`ExpandedPanelMiddleContent.cs:232-233`）：底部居中，10、SemiBold。实况局的日期在进结算页前取（`SubmittingPlayer.cs:196`），看回放时是那条成绩的日期。
    - 本仓的文字用中文，与界面其余部分一致：「游玩于」接 `formatAbsoluteDateTime`。这个函数已经是官方 `d MMMM yyyy HH:mm` 的中文写法，排行榜悬停提示也在用，不另写一份。
    - 官方 12/24 小时制跟设置 `Prefer24HourTime` 走，默认值看系统区域（`OsuConfigManager.cs:138`）。本仓还没有这个设置，沿用 `formatAbsoluteDateTime` 的 24 小时制。这个设置已登记在 D154，归 33；33 做的时候，`formatAbsoluteDateTime` 一处改，结算页与排行榜跟着变。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，要点记在这里；证据在 `lane/46h` 工作树的 `.tmp/46h/evidence/seg1/`。中途中断，第一个实现方停在删旧样式那一步，换了一个新的实现方从 `progress.txt` 接着做。代码由 leader 按路径提交在 `lane/46h`（`e03ba6f9`）。没开浏览器，新 spec 没跑。
+
+**leader 复核**
+- 直接：逐文件重跑单测，`statisticGrid` 13/13、`resultsBreakdown` 14/14。
+- 读 diff：
+  - `App.svelte` 只有四处：类型字段、取时刻、构造、挂载，外加 `saveScore` 的 `now`，共 +8 行。
+  - `results-accuracy`、`results-max-combo`、`results-judged`、`results-breakdown`、`results-breakdown-row-*`、`results-breakdown-count-*`（含 `data-count`、`data-max`）都还在。
+  - `results-screen.spec.ts:132` 删了读百分比的那一条；同一判定的计数断言 `:131` 还在。
+- 回源（`pinned-b11b274d`）：
+  - `ScoreInfoExtensions.cs:69` 的 `GetMaximumAchievableCombo` 就是满数里影响连击的判定之和，`maxAchievableCombo` 照它算，接受。
+  - `RollingCounter` 的默认 `FormatCount` 只写数字，`StatisticCounter` 没有覆写；`CounterStatistic.cs:64` 满数写成 `/{maxCount}`，中间没有空格。
+  - `OsuColour.ForHitResult`（`OsuColour.cs:114-145`）：tick 与滑条尾跟 Great 同色（Blue），bonus 跟 Perfect 同色（BlueLight）。
+
+**裁定**
+1. **最大连击照官方写成「连击 /满数」，去掉 `x`。**
+   - 官方 `ComboStatistic(score.MaxCombo, score.GetMaximumAchievableCombo())` 走 `CounterStatistic`：数字后面跟一个小号的「/满数」。本仓的 `Nx` 是 31 号票时的写法，没有出处。
+   - 读 `Nx` 的现有断言照改：`local-scores.spec.ts:183`、`gameplay-osu-tracer.spec.ts:214`，以及新 spec 的 `:70`。
+2. **满数写成 `/N`，不带空格**，照 `CounterStatistic.cs:64`。读 `1 / 1` 的现有断言照改：`46e-results-structure.spec.ts:210-211`、`:414-415`。判定次数那一格是本仓占 pp 的格，没有官方对应，`a / b` 不改。
+3. **tick、滑条尾、bonus 的标题颜色照官方分组。**
+   - 官方 tick 与滑条尾跟 Great 同色，bonus 跟 Perfect 同色。本仓的令牌只有四档，Perfect 本来就并进 great 档（`judgementColourVar`），所以这几项都用 `--judgement-great`。
+   - 46e 给它们定的是 `--text-secondary`，理由是它们不算准确率里的判定档。官方的颜色按判定结果给，不按算不算准确率给，所以改判。
+   - `statisticColourVar` 与它的单测照改。计时直方图用的是 `judgementColourVar`，不受影响。
+4. **不按键的 taiko、catch、mania 局未必进得了结算页。**
+   - 21b-1 之后，失败会弹失败层，不再进结算页。新 spec 第 3–5 条与第 2 条都是不按键的局，实现方假定它们会失败后进结算页，这条假定已经不成立。
+   - 修复轮先在 node 里核：拿夹具走各模式的 ruleset，全部漏判，看 HP 会不会掉到 0。写法参照现有的 `*Ruleset.hpTopLevel.test.mts` 一类。
+   - 会失败的局，改成通过的局：新夹具写进新的 helper，现有 helper 不改。
+5. `formatStatisticCount` 删掉（已无引用）、PERFECT 多一条「可达连击大于 0」的守卫、没有复用 46g 的构造：接受。
+6. **看回放进结算页的游玩日期，等 32c 并入后做（修复轮 B）**：
+   - 从排行榜看已存的成绩，要让 `SongSelect.svelte` 的 `onWatch` 带上那条记录的 `playedAt`。这个文件现在归 32c。
+   - 实况局打完后，在结算页点「回放」再看一遍，回来时也要显示同一个日期：`App.svelte` 的 `lastPlay` 记下实况局的 `playedAt`。
+   - 两处都在 32c 并入集成分支之后、46h 第二阶段之前做。
+7. 第二阶段的回归加三份：`gameplay-osu-tracer`、`17d-osu-stacked-press`、`43p-songselect-leaderboard-look`。
+
+**修复轮 A**（不开浏览器，现在派）：裁定 1–4，[brief](../lane-reports-2026-10-01/46-impeccable/46h/fix-a-brief.md)。
