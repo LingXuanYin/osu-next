@@ -17,6 +17,7 @@ import { Container } from 'pixi.js'
 import { applyImportedSkin, clearImportedSkin } from '../../skin/currentSkin.ts'
 import { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { parseManiaSkinIni } from '../../skin/ini/legacyManiaSkinDecoder.ts'
+import { parseSkinIni } from '../../skin/ini/legacySkinDecoder.ts'
 import { ManiaPlayfieldRenderer, type ManiaColumnReading } from './ManiaPlayfieldRenderer.ts'
 import type { ManiaRuleset } from './ManiaRuleset.ts'
 
@@ -99,17 +100,27 @@ export function installManiaStubs(t: TestContext): { onCleanup: (fn: () => void)
 /**
  * 把一组「文件名 → 字节」与一段 `skin.ini` 文本当导入皮肤装上。`[Mania]` 段走真实的 `parseManiaSkinIni`，
  * 与 `loadOsk` 的解析路径同一份代码。必须在 `createManiaRenderer` 之前调（渲染器构造时就定下皮肤路径）。
+ * `options.version`：`[General] Version` 的值（如 `'2.5'`，走真实的 `parseSkinIni`）。不写时 `ini` 为 `null`，
+ * `getConfig('Version')` 为 `undefined`，渲染器按缺省 1.0 处理（`LegacySkinDecoder.cs:66-72`）：没有 `Version >= 2.4`。
  */
-export async function withManiaSkin(onCleanup: (fn: () => void) => void, files: Record<string, Uint8Array>, skinIni: string, name = 'mania-fixture'): Promise<void> {
+export async function withManiaSkin(
+  onCleanup: (fn: () => void) => void,
+  files: Record<string, Uint8Array>,
+  skinIni: string,
+  name = 'mania-fixture',
+  options: { readonly version?: string } = {},
+): Promise<void> {
+  const ini = options.version === undefined ? null : parseSkinIni(`[General]\nVersion: ${options.version}\n`)
   const layer = new LegacySkinLayer({
     files: new Map(Object.entries(files)),
-    ini: null,
+    ini,
     comboColours: null,
     maniaConfigs: parseManiaSkinIni(skinIni),
   })
   await applyImportedSkin(new Uint8Array(0), layer, name)
   onCleanup(() => clearImportedSkin())
 }
+
 
 export async function createManiaRenderer(width: number, height: number): Promise<ManiaPlayfieldRenderer> {
   return ManiaPlayfieldRenderer.create(new Container(), width, height)

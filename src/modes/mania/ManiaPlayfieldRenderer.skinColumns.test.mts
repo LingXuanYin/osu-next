@@ -15,7 +15,9 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type ManiaColumnReading, type ManiaPlayfieldRenderer } from './ManiaPlayfieldRenderer.ts'
+import { Container, Graphics, Sprite } from 'pixi.js'
+import { clearImportedSkin } from '../../skin/currentSkin.ts'
+import { columnPlanPickCount, type ManiaColumnReading, type ManiaPlayfieldRenderer } from './ManiaPlayfieldRenderer.ts'
 import { createManiaRenderer, fakePng, installManiaStubs, readColumnsHook, settleTextures, stubRuleset, withManiaSkin } from './maniaRendererTestKit.mts'
 
 const PNG = fakePng()
@@ -82,7 +84,7 @@ test('列色：半透明的 Colour{N}（R,G,B,A）按官方 ApplyWithDoubledAlph
   assert.equal(cols[1]!.backgroundAlpha, 1)
 })
 
-test('整块退回（本仓判据，未核官方默认皮肤是否也有 mania-key1，见交付报告）：导入皮肤没有 mania-key1 时，列背景不画、音符不取导入的 mania-note1', async (t) => {
+test('导入皮肤缺 mania-key1 时照样走逐列路径（39h 修复轮 1 R1）：列背景取 ColourN，音符取导入的 mania-note1/2，不退回内置图；官方 SkinManager.cs:329-345 的 classic 回落自带 mania-key1，ManiaLegacySkinTransformer.cs:142-143 的门对它成立', async (t) => {
   const { onCleanup } = installManiaStubs(t)
   await withManiaSkin(onCleanup, pngs('mania-note1', 'mania-note2'), '[Mania]\nKeys: 4\nColour1: 255,0,0\nColour2: 0,255,0\nColour3: 0,0,255\nColour4: 255,255,0\n')
   const renderer = await createManiaRenderer(800, 600)
@@ -90,17 +92,30 @@ test('整块退回（本仓判据，未核官方默认皮肤是否也有 mania-k
   const cols = await settledReadings(renderer, 4)
   assert.deepEqual(
     cols.map((c) => c.background),
-    [null, null, null, null],
-  )
-  assert.deepEqual(
-    cols.map((c) => c.backgroundAlpha),
-    [0, 0, 0, 0],
+    [
+      { r: 255, g: 0, b: 0, a: 255 },
+      { r: 0, g: 255, b: 0, a: 255 },
+      { r: 0, g: 0, b: 255, a: 255 },
+      { r: 255, g: 255, b: 0, a: 255 },
+    ],
   )
   assert.deepEqual(
     cols.map((c) => c.note),
-    ['mania-note-normal', 'mania-note-normal', 'mania-note-normal', 'mania-note-normal'],
+    ['mania-note1', 'mania-note2', 'mania-note2', 'mania-note1'],
   )
 })
+
+test('R1 的单测层守卫：缺 mania-key1 的导入皮肤仍有列背景（官方 classic 回落自带 mania-key1）。把门改回「查 mania-key1」时本条与上一条一起红', async (t) => {
+  // 本条是门本身的守卫：只断言列背景非空。副本里把 `legacyColumnsActive()` 改回 `hasSkinTexture(... ?? 'mania-key1')`，
+  // 缺 `mania-key1` 的皮肤返回 `false`，列背景为 `null`，本条红。拔线输出见 .tmp/39h/evidence/fix1/mut-m5.txt。
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(onCleanup, pngs('mania-note1', 'mania-note2'), '[Mania]\nKeys: 4\nColour1: 255,0,0\n')
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  assert.ok(cols[0]!.background !== null, '缺 mania-key1 的导入皮肤仍应有列背景（官方 classic 回落自带 mania-key1）')
+})
+
 
 test('逐列贴图：4K 每列的音符取自己的 NoteImageN，四列各不相同（官方 LegacyNotePiece.cs:84-102，GetColumnSkinConfig 按全局列下标）', async (t) => {
   const { onCleanup } = installManiaStubs(t)
@@ -261,4 +276,156 @@ test('没导入皮肤：版式与贴图与改之前一样（列背景不画，�
   for (let i = 0; i < 6; i++) {
     assert.ok(Math.abs(cols[i + 1]!.x - (cols[i]!.x + cols[i]!.width)) < 1e-6, `无皮肤时列 ${i} 与列 ${i + 1} 之间不应有空隙`)
   }
+})
+
+// ---- 39h 修复轮 1 R2：列线（官方 LegacyStageBackground.ColumnBackground，LegacyStageBackground.cs:81-153）----
+
+/** 列线的像素宽：官方 `Scale.X = 0.740`（`:121`、`:134`）乘线宽，线宽不乘 1.6（`LegacyManiaSkinDecoder.cs:77-78`）；再乘 `gameScale`。 */
+function lineWidthPx(logicalWidth: number, gameScale: number): number {
+  return logicalWidth * 0.74 * gameScale
+}
+
+test('列线（R2 缺省）：没声明 ColumnLineWidth 时解码器填 2（LegacyManiaSkinDecoder.cs 缺省）；左线白、宽 2×0.74×gameScale；只有最后一列有右线（:101 的 Version 缺省 1.0 < 2.4）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(onCleanup, pngs(...BASE), '[Mania]\nKeys: 4\nColour1: 255,0,0\nColour2: 0,255,0\nColour3: 0,0,255\nColour4: 255,255,0\n')
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  const scale = Math.min(800 / 1024, 600 / 768)
+  for (const c of cols) {
+    assert.equal(c.leftLine.visible, true, `列 ${c.column} 左线应当画出（宽 2 > 0）`)
+    assert.deepEqual(c.leftLine.colour, { r: 255, g: 255, b: 255, a: 255 }, `列 ${c.column} 左线缺省白（LegacyStageBackground.cs:103）`)
+    assert.ok(Math.abs(c.leftLine.width - lineWidthPx(2, scale)) < 1e-6, `列 ${c.column} 左线宽应为 2×0.74×gameScale，实际 ${c.leftLine.width}`)
+    assert.equal(c.leftLine.alpha, 1, `列 ${c.column} 线色满不透明，Pixi alpha 为 1（ApplyWithDoubledAlpha）`)
+  }
+  // 右线：Version 缺省时只有最后一列画（LegacyStageBackground.cs:101 的 `|| isLastColumn`）。
+  assert.deepEqual(
+    cols.map((c) => c.rightLine.visible),
+    [false, false, false, true],
+  )
+  // 最后一列右线左移 0.16 逻辑单位（LegacyStageBackground.cs:130）：它的左缘比列的右缘还靠左。
+  const last = cols[3]!
+  const rightEdge = last.x + last.width
+  assert.ok(last.rightLine.x < rightEdge, `最后一列右线应当左移，x=${last.rightLine.x} 右缘=${rightEdge}`)
+})
+
+test('列线（R2）：声明了 ColumnLineWidth 与 ColourColumnLine，逐列取各自的线宽（左 [i]、右 [i+1]，LegacySkin.cs:279、:283）与线色（LegacySkin.cs:171-172）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(
+    onCleanup,
+    pngs(...BASE),
+    '[Mania]\nKeys: 4\nColumnLineWidth: 1,2,3,4,5\nColourColumnLine: 10,20,30,128\nColour1: 255,0,0\nColour2: 0,255,0\nColour3: 0,0,255\nColour4: 255,255,0\n',
+  )
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  const scale = Math.min(800 / 1024, 600 / 768)
+  // 列 i：左线宽 = ColumnLineWidth[i]，右线宽 = ColumnLineWidth[i+1]（= 列 i+1 的左线宽）。
+  assert.deepEqual(
+    cols.map((c) => Math.round(c.leftLine.width / (0.74 * scale))),
+    [1, 2, 3, 4],
+  )
+  assert.ok(Math.abs(cols[0]!.leftLine.width - lineWidthPx(1, scale)) < 1e-6)
+  assert.ok(Math.abs(cols[2]!.leftLine.width - lineWidthPx(3, scale)) < 1e-6)
+  // 线色：声明的 (10,20,30,128)，Pixi alpha 为 (128/255)²（官方 ApplyWithDoubledAlpha，LegacyColourCompatibility.cs:38-44）。
+  assert.deepEqual(cols[1]!.leftLine.colour, { r: 10, g: 20, b: 30, a: 128 })
+  assert.ok(Math.abs(cols[1]!.leftLine.alpha - (128 / 255) ** 2) < 1e-9, `线 alpha 应为 (128/255)²，实际 ${cols[1]!.leftLine.alpha}`)
+})
+
+test('列线（R2）：Version 2.5 时每列都有右线（LegacyStageBackground.cs:101，Version >= 2.4）；没写 Version 的同一份皮肤只有最后一列有右线（LegacySkinDecoder.cs:69 缺省 1.0）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  const ini = '[Mania]\nKeys: 4\nColumnLineWidth: 2,2,2,2,2\n'
+  // 没有 Version：`[General]` 段缺省 1.0（`LegacySkinDecoder.cs:69`）。
+  await withManiaSkin(onCleanup, pngs(...BASE), ini, 'no-version')
+  const noVersion = await createManiaRenderer(800, 600)
+  onCleanup(() => noVersion.dispose())
+  const without = await settledReadings(noVersion, 4)
+  assert.deepEqual(without.map((c) => c.rightLine.visible), [false, false, false, true])
+  noVersion.dispose()
+  clearImportedSkin()
+  // Version 2.5：每列都有右线。
+  await withManiaSkin(onCleanup, pngs(...BASE), ini, 'version-2-5', { version: '2.5' })
+  const withVersion = await createManiaRenderer(800, 600)
+  onCleanup(() => withVersion.dispose())
+  const withV = await settledReadings(withVersion, 4)
+  assert.deepEqual(withV.map((c) => c.rightLine.visible), [true, true, true, true])
+})
+
+test('列线（R2）：左线宽为 0 时不画左线（LegacyStageBackground.cs:100、:122），右线照常', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(onCleanup, pngs(...BASE), '[Mania]\nKeys: 4\nColumnLineWidth: 0,2,2,2,2\n')
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  assert.equal(cols[0]!.leftLine.visible, false, '列 0 的左线宽 0，不画')
+  assert.equal(cols[1]!.leftLine.visible, true, '列 1 的左线宽 2，画')
+})
+
+test('列线（R2）：两条线的下端在判定线处（HitTargetInsetContainer.cs:41-43，底部内边距 = HitPosition）；线顶从舞台顶开始', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(onCleanup, pngs(...BASE), '[Mania]\nKeys: 4\nHitPosition: 300\n')
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  // 官方 `HitPosition` 解码：(480 - clamp(300, 240, 480)) × 1.6 = 180 × 1.6 = 288（LegacyManiaSkinDecoder.cs:94）。
+  // 判定线的 y = 768 - 288 = 480（逻辑单位，`createLayout` 的 `hitLineYLogical`）。画布像素 = 480 × gameScale + gameOffsetY。
+  const scale = Math.min(800 / 1024, 600 / 768)
+  const offsetY = (600 - 768 * scale) / 2
+  const expectedBottom = offsetY + 480 * scale
+  for (const c of cols) {
+    assert.ok(Math.abs(c.lineBottomY - expectedBottom) < 1e-6, `列 ${c.column} 的线底应在判定线 ${expectedBottom}，实际 ${c.lineBottomY}`)
+  }
+})
+
+
+// ---- 39h 修复轮 1 R3：稳态每帧零新分配（文件头「稳态每帧零新分配」不变量）----
+
+/**
+ * 渲染器的 Pixi 对象计数：遍历它的舞台树，数出每个 `Graphics` 与 `Sprite` 的对象标识。只读，不改产品代码。
+ * 「第二次绘制不新建」的意思是：第二次 `render` 之后，树里的对象标识集合与第一次之后逐个相同（没有新对象进来，也没有旧对象被换掉）。
+ */
+function pixiObjectIds(root: Container): { graphics: Set<unknown>; sprites: Set<unknown> } {
+  const graphics = new Set<unknown>()
+  const sprites = new Set<unknown>()
+  const walk = (node: Container): void => {
+    if (node instanceof Graphics) graphics.add(node)
+    if (node instanceof Sprite) sprites.add(node)
+    for (const child of node.children) walk(child as Container)
+  }
+  walk(root)
+  return { graphics, sprites }
+}
+
+test('稳态零新分配（R3）：同一帧连画两次，第二次不新建任何 Graphics 或 Sprite，且 planFor 的挑选次数为 0（文件头不变量；官方 LegacyStageBackground.cs:81-153 的列背景是一次性建好的 Box，每帧只改值）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(onCleanup, pngs(...BASE), '[Mania]\nKeys: 4\nColumnLineWidth: 2,2,2,2,2\nColour1: 255,0,0\nColour2: 0,255,0\nColour3: 0,0,255\nColour4: 255,255,0\n')
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const ruleset = stubRuleset(4)
+  renderer.render(ruleset, 0)
+  readColumnsHook()
+  await settleTextures()
+  renderer.render(ruleset, 0)
+  // 第二次之前的树：这时对象都已经建好。
+  const before = pixiObjectIds(renderer.stageForTest())
+  const picksBefore = columnPlanPickCount()
+  renderer.render(ruleset, 0)
+  const after = pixiObjectIds(renderer.stageForTest())
+  assert.equal(after.graphics.size, before.graphics.size, `第二次绘制新建了 Graphics：${after.graphics.size - before.graphics.size}`)
+  assert.equal(after.sprites.size, before.sprites.size, `第二次绘制新建了 Sprite：${after.sprites.size - before.sprites.size}`)
+  for (const g of after.graphics) assert.ok(before.graphics.has(g), '第二次绘制换掉了一个已有的 Graphics')
+  assert.equal(columnPlanPickCount() - picksBefore, 0, '稳态下 planFor 不应再挑选（缓存命中）')
+})
+
+test('稳态零新分配（R3）：钩子读数每次调用现拼——改一次读数对象不影响渲染器的下一次读数（读数不是渲染器内部记录的别名）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(onCleanup, pngs(...BASE), '[Mania]\nKeys: 4\nColour1: 255,0,0\n')
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  const firstWidth = cols[0]!.leftLine.width
+  // 读数对象是只读类型；这里故意绕过类型去改，验证渲染器内部记录没有被这条引用牵连。
+  ;(cols[0]!.leftLine as { width: number }).width = -999
+  const again = readColumnsHook()
+  assert.equal(again[0]!.leftLine.width, firstWidth, '改读数对象不应影响渲染器的下一次读数（每次调用现拼，不是内部记录的别名）')
 })
