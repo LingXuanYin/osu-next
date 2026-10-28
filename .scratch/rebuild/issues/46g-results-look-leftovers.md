@@ -68,7 +68,7 @@
 
 ## 第一阶段审查（2026-10-27，leader）
 
-[报告](../lane-reports-2026-10-01/46-impeccable/46g/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/46-impeccable/46g/seg1/)：单测与拔线的运行原文、检查链首尾。实现方抄出的官方源码（`off-*.cs`、`fw-*.cs`）没入库，用 `git show pinned-b11b274d:<路径>` 看。代码由 leader 按路径提交在 `lane/46g`（`62dd62c`）。这一次的实现方是第二次派出的；第一次的上下文过大、停住，由 leader 停掉。
+[报告](../lane-reports-2026-10-01/46-impeccable/46g/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/46-impeccable/46g/seg1/)：单测与拔线的运行原文、检查链首尾。实现方抄出的官方源码（`off-*.cs`、`fw-*.cs`）没入库，用 `git show pinned-b11b274d:<路径>` 看。代码由 leader 按路径提交在 `lane/46g`（`6d43025`）。这一次的实现方是第二次派出的；第一次的上下文过大、停住，由 leader 停掉。
 
 **leader 复核**
 - 直接：在工作树里逐文件重跑单测，`resultsAccuracyTimeline` 16/16、`resultsHistogramBars` 4/4、`resultsHistogram` 8/8（`seg1/leader/`）。三根单测层拔线的运行原文逐份读过：m1 红 2、m2 红 1、m3 红 4，与报告一致。
@@ -99,7 +99,7 @@
 
 ## 修复轮 A 审查（2026-10-27，leader）
 
-实现方报告写在返回文本里，leader 没有单独落盘，要点记在这里；证据是 `lane/46g` 工作树里的 `.tmp/46g/evidence/fix-a/`。代码由 leader 按路径提交在 `lane/46g`（`793b36a`）。没开浏览器。
+实现方报告写在返回文本里，leader 没有单独落盘，要点记在这里；证据是 `lane/46g` 工作树里的 `.tmp/46g/evidence/fix-a/`。代码由 leader 按路径提交在 `lane/46g`（`cc3dbe6`）。没开浏览器。
 
 **leader 复核**
 - 直接：逐文件重跑单测：`scoreProcessor` 20/20、`resultsAccuracyTimeline` 23/23、`resultsHistogramBars` 11/11、`resultsRank` 7/7、`resultsHistogram` 8/8、`resultsBreakdown` 16/16。三根单测层拔线的运行原文逐份读过：a1（按模式取截断永远给基类的）红 2，a4（统计项不错开）红 1，a5（分段上移量写成 0）红 2。
@@ -118,7 +118,7 @@
 
 ## 修复轮 B 审查（2026-10-27，leader）
 
-[报告](../lane-reports-2026-10-01/46-impeccable/46g/fix-b-report.md)原样落盘。代码由 leader 按路径提交在 `lane/46g`（`3996e37`）。没开浏览器，新 spec 没跑。
+[报告](../lane-reports-2026-10-01/46-impeccable/46g/fix-b-report.md)原样落盘。代码由 leader 按路径提交在 `lane/46g`（`fe7295c`）。没开浏览器，新 spec 没跑。
 
 **leader 复核**
 - 直接：`src/screens/results/resultsClock.test.mts` 2/2；`tsc -p tsconfig.tests.json` 退出 0。
@@ -151,7 +151,7 @@
 
 ## 第二阶段审查（2026-10-28，leader）
 
-[报告](../lane-reports-2026-10-01/46-impeccable/46g/seg2-report.md)原样落盘，证据在 [seg2/](../lane-reports-2026-10-01/46-impeccable/46g/seg2/)（视觉循环只入库第 1、4 轮）。代码由 leader 按路径提交在 `lane/46g`（`95e11c4`）。
+[报告](../lane-reports-2026-10-01/46-impeccable/46g/seg2-report.md)原样落盘，证据在 [seg2/](../lane-reports-2026-10-01/46-impeccable/46g/seg2/)（视觉循环只入库第 1、4 轮）。代码由 leader 按路径提交在 `lane/46g`（`9627c14`）。
 
 **leader 复核**
 - 直接：最终构建上 `46g-results-look` 10/10、`46a-a11y` 23/23（JSON 计数，`seg2/final/`）；端到端拔线 8 根的 JSON 逐份看过，都红。
@@ -183,7 +183,7 @@
 
 ## 修复轮 C 审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里，证据在 `lane/46g` 工作树的 `.tmp/46g/evidence/fix-c/`（`visual/round-1..3/`、`mut/c1..c5`、`reg/summary.txt`、`probe/`）。代码由 leader 按路径提交在 `lane/46g`（`916159d`）。
+实现方的报告写在返回文本里，证据在 `lane/46g` 工作树的 `.tmp/46g/evidence/fix-c/`（`visual/round-1..3/`、`mut/c1..c5`、`reg/summary.txt`、`probe/`）。代码由 leader 按路径提交在 `lane/46g`（`f49f3a7`）。
 
 **做到了**（实现方的数，leader 抽看了截图）
 - 成绩卡照官方顺序：标题、艺术家 → 上边距 40 → 圈 → 总分（60 px Light、等宽、千分位）→ 星数与 mods → 难度名、谱师 → 统计项。实现方读数：艺术家下缘到圈上缘 40.00 px。
@@ -210,3 +210,22 @@
 - spec 加一条：`results-rank` 与 `results-rank-glow` 之下每个元素的计算 `text-shadow` 都是 `none`，配拔线；
 - 视觉三轮，只截圈心字母（X、S、A 的 4 倍与 1920×1080）；
 - 回归：46g、46e、results-screen、46a、shell-toolbar-jukebox。
+
+## 修复轮 D 审查与关票（2026-10-29，leader）
+
+实现方的报告写在返回文本里，证据入库在 [46-impeccable/46g/fix-d/](../lane-reports-2026-10-01/46-impeccable/46g/fix-d/)（修复轮 C 的要件在同级的 `fix-c/`）。代码由 leader 按路径提交在 `lane/46g`（`69d6dd5`）。
+
+**做到了**
+- `AccuracyCircle.svelte:307-310`：`.rank :global(*)`、`.rank-glow :global(*)` 写 `text-shadow: none`，`FixedWidthText` 的每个后代都不带阴影；上面的注释写明为什么容器上的 none 不够。
+- spec 加一条：`results-rank`、`results-rank-glow` 之下每个元素（含伪元素）的计算 `text-shadow` 都是 `none`。拔线 c6（删掉这条规则）红在 `results-rank-glow 之下的 span.fixed-width`，读到 `color(srgb 0 0 0 / 0.164125) 0px 4.56px 0px`（`fix-d/mut/c6-red.txt`、`c6.diff`）。
+- 修复前后的探针（`fix-d/probe/before`、`after`）：光晕隐藏时，X 交界窗口里的中性灰像素从 152 降到 12（剩下的是字形轮廓的抗锯齿），字下比背景暗的像素从 11,699 降到 0。
+- 视觉三轮（`fix-d/visual/round-1..3/`，每轮先落预测）：X、S、A 圈心 4 倍，FS 2050 ms，第三轮光晕隐藏再量一次，外加 X 的 1920×1080 终态。
+- 回归（`fix-d/reg/summary.txt`）：46g 12/12，46e 5 过 2 跳（`OW_46E_SHOTS` 的截图用例），results-screen 2/2，46a 23/23；shell-toolbar-jukebox 红在 `:964`、`:1204`（D315，集成分支上本来就时红时绿）。检查链退出 0。
+
+**修复轮 C 那句「探针 E6 消除了暗楔」**：实现方查明是探针的问题。第一次探针每张图沿用同一个裁切框，字母在两张图之间挪了 8 px；第二、三次每张图重取裁切框，却又把视口从 1280×720 改成了 1264×625，或在截图后被重置。第四次换成不改视口的截法（`Page.captureScreenshot` 的 `clip.scale = 4`），第五次加了光晕隐藏的一组，就是入库的 `before`。前三次留在 lane 工作树的 `fix-d/probe/run*`，没入库。实现方在修复轮 C 第 3 轮的笔记末尾补了更正。
+
+**leader 看图**：X、S、A 的 4 倍图各看了一遍，字面是一种颜色，交界没有灰弧，字下没有暗带，光晕只在字的外面。
+
+**并入集成分支后**（`a082cd3`，leader 在合并后的树上跑，独显，[merged/summary.txt](../lane-reports-2026-10-01/46-impeccable/46g/merged/summary.txt)）：检查链退出 0，单测 4246 全过；46g 12/12、46e 5 过 2 跳、results-screen 2/2、46a 23/23。合并只多出 20f 的 `ManiaRuleset.ts` 与它的单测，与结算页无交集（`git diff --stat lane/46g a082cd3 -- src`）。
+
+**关票**：D286、D287、D288、D290、D293、D295 核销。1280×720 下判定明细被底栏截掉，转给 46h（D322，见修复轮 C 审查的裁定 2）。46h 的阻塞解除；46b、46c 还要等 32c。
