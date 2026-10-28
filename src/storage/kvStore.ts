@@ -12,6 +12,11 @@
 
 import { get, set, del, keys, values, createStore } from 'idb-keyval'
 import type { UseStore } from 'idb-keyval'
+import {
+  StorageOpenError,
+  classifyStorageError,
+  reportStorageFailure,
+} from './storageFailure.ts'
 
 export interface KvStore<T> {
   get(key: string): Promise<T | undefined>
@@ -25,13 +30,58 @@ export interface KvStore<T> {
  *  不同 `dbName` 是完全独立的 IndexedDB 数据库，跨库写入因此不可能原子（CLAUDE.md 记录的既有事实，
  *  library.ts 的 `reconcileLibrary` 就是应对它的自愈机制）。 */
 export function createIdbStore<T>(dbName: string, storeName: string): KvStore<T> {
-  const store: UseStore = createStore(dbName, storeName)
+  return wrapKvOps<T>(markOpenPhase(createStore(dbName, storeName)), `${dbName}/${storeName}`)
+}
+
+/**
+ * 打开阶段透传（10b 裁定 2）。idb-keyval 的 `createStore` 是惰性打开的（`node_modules/idb-keyval/dist/index.js`
+ * :9-27）：`indexedDB.open` 在第一次调用 UseStore 时才执行（:14；`getDB()` 在 :26 的 UseStore 里同步调用），
+ * `db.transaction` 在 `.then` 里执行（:26）。这两步都发生在回调 `callback` 进去之前。这里记下回调有没有进去：
+ * 没进去就失败的（包括同步抛错），包成 `StorageOpenError`；进去之后的失败原样透传，由边界按名字分类。
+ * 不改 `createStore` 与事务本身，只看回调进没进去。
+ */
+export function markOpenPhase(useStore: UseStore): UseStore {
+  return <T>(txMode: IDBTransactionMode, callback: (store: IDBObjectStore) => T | PromiseLike<T>): Promise<T> => {
+    let entered = false
+    let pending: Promise<T>
+    try {
+      pending = useStore(txMode, (store) => {
+        entered = true
+        return callback(store)
+      })
+    } catch (err) {
+      throw entered ? err : new StorageOpenError(err)
+    }
+    return pending.catch((err: unknown) => {
+      throw entered ? err : new StorageOpenError(err)
+    })
+  }
+}
+
+/**
+ * 边界（10b 裁定 1）：五个操作包成 async，失败时分类、上报，再把原始错误原样抛出去——调用方 catch 到的东西
+ * 与改前一样。`useStore` 通常是 `markOpenPhase(createStore(...))`；`where` 是 `dbName/storeName`，上报时拼上操作名。
+ * 单独导出，让 node 测试用假的 UseStore 直接测这层（生产实现见 createIdbStore）。
+ */
+export function wrapKvOps<T>(useStore: UseStore, where: string): KvStore<T> {
   return {
-    get: (key) => get<T>(key, store),
-    set: (key, value) => set(key, value, store),
-    del: (key) => del(key, store),
-    keys: () => keys(store) as Promise<string[]>,
-    values: () => values(store) as Promise<T[]>,
+    get: async (key) => guarded(`${where}.get`, () => get<T>(key, useStore)),
+    set: async (key, value) => guarded(`${where}.set`, () => set(key, value, useStore)),
+    del: async (key) => guarded(`${where}.del`, () => del(key, useStore)),
+    keys: async () => guarded(`${where}.keys`, () => keys(useStore) as Promise<string[]>),
+    values: async () => guarded(`${where}.values`, () => values(useStore) as Promise<T[]>),
+  }
+}
+
+/** 一次操作的失败处理：分类、上报，再把原始错误原样抛出去。`indexedDB` 缺失没有单独的预检：idb-keyval 在打开阶段
+ *  同步抛错，markOpenPhase 把它包成 StorageOpenError，这里归成不可用，只上报这一次。 */
+async function guarded<R>(where: string, op: () => Promise<R>): Promise<R> {
+  try {
+    return await op()
+  } catch (err) {
+    const raw = err instanceof StorageOpenError ? err.cause : err
+    reportStorageFailure(classifyStorageError(err), where, raw)
+    throw raw
   }
 }
 
