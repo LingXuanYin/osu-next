@@ -148,3 +148,35 @@
   - 改 `rankLetter` 与 `resultsRank.ts` 的头注释，以及 `resultsRank.test.mts` 里断言 XH/SH 文本的地方。
   - 银色不能再靠文本认出来。圈心字母（`results-rank`）与排行榜行（`score-rank`）加 `data-rank`，写枚举名（如 `SH`），供 spec 读。
   - `tests/22h4-silver-rank.spec.ts` 改成断言 `data-rank` 是 SH/XH、文本是 S/SS、颜色取银色的令牌；`tests/43p-songselect-leaderboard-look.spec.ts` 里断言字母文本的地方照改。
+
+## 第二阶段审查（2026-10-28，leader）
+
+[报告](../lane-reports-2026-10-01/46-impeccable/46g/seg2-report.md)原样落盘，证据在 [seg2/](../lane-reports-2026-10-01/46-impeccable/46g/seg2/)（视觉循环只入库第 1、4 轮）。代码由 leader 按路径提交在 `lane/46g`（`95e11c4`）。
+
+**leader 复核**
+- 直接：最终构建上 `46g-results-look` 10/10、`46a-a11y` 23/23（JSON 计数，`seg2/final/`）；端到端拔线 8 根的 JSON 逐份看过，都红。
+- 直接：亲眼看了第 4 轮的 `S-1280x720-terminal.png` 与 `X-1280x720-terminal-4x.png`，下面第 4、5 条就是从这两张里看出来的。
+- 回归：两遍的汇总（`seg2/reg/summary.txt`、`seg2/reg-final/summary.txt`）。`shell-toolbar-jukebox:1204` 红一次，属于 D315。`:964` 第一遍红、第二遍过，同属 D315（02k 票面「D315 同一写法还有两处」）。
+- 回源（`pinned-b11b274d`）：`AccuracyCircle.cs:177-192`（徽章容器内边距上下 −15、左右 −20）、`RankBadge.cs:97-104`、`ExpandedPanelMiddleContent.cs:96-229`、`TotalScoreCounter.cs:60-68`、`RankText.cs`、`osu.Game/Graphics/Sprites/GlowingDrawable.cs:30-37`、`GlowingSpriteText.cs:67-71`。
+
+**裁定**
+1. **接受**：评级小牌按官方结构重写、直方图分段改用 `data-seg-count`（46a 回归）、银色评级显示 SS/S、正中空点那一局、两份 spec 照改、`LeaderboardPanel.svelte` 多出的两行 import。
+2. **正中空点的颜色用令牌，接受。** 产品用 `--text-primary`，官方是白色。「要做」第 1 条定的是颜色用本仓令牌、不抄官方色值，官方的白在本仓就对应这个令牌。spec 断言的是令牌，不改。
+3. **评级小牌的配色照官方，不为对比度改色。**
+   - 在结算页上，小牌是准确率圈这张图的一部分，评级由圈心的字母表达。
+   - 现在小牌没有设 `aria-hidden`，读屏会把六个字母读出来，修复轮 C 补上。
+   - 以后在选歌页面板的本地成绩那里复用它时，它是评级唯一的载体，可读名称与对比度到那里再定：登记 **D321 → 43v**。
+4. **评级字母：字距照官方，字族和画法要改**（修复轮 C）：
+   - 字距：46e「第一阶段审查」裁定 5 已经定了照官方的负字距，官方的 SS 本来就叠着，不改。
+   - 字族：官方圈心字母与小牌用的是同一个字族（`OsuFont.Numeric`，`RankText.cs:51`、`DrawableRank.cs` 的字母）。本仓的圈心用基础字族、800，小牌用 `ui-monospace`：后者各平台解析不同，本机是 Consolas。两处统一成基础字族，用本仓打包的最粗字重。
+   - 画法：第 4 轮 `X-1280x720-terminal-4x.png` 里，第二个 S 的颜色盖到了第一个 S 的字面上。官方的光晕是整串字模糊后画在字的下面（`GlowingDrawable` 是 `BufferedContainer`，`DrawOriginal = true`），字本身不带阴影（`GlowingSpriteText.cs:71`），所以字面是纯白的，重叠处也是白的。照这个改。`.rank` 的 `#fff`、失败 S 里的 `#fff` 改用令牌。
+5. **成绩面板的上下顺序照官方**（修复轮 C；顶上的 S/SS 小牌压住星数那一行，根子在这里）：
+   - 官方顺序（`ExpandedPanelMiddleContent.cs:96-190`）：标题与艺术家 → 上边距 40 → 高 230 的准确率圈 → 总分（大号计数）→ 星数、难度图标、mods 一行 → 难度名与谱师 → 统计项。
+   - 本仓现在是：标题、艺术家、难度名、谱师、星数与 mods → 准确率圈 → 统计项（分数在统计项第一行）。
+   - 小牌的轨道在圈外上下 15、左右 20（`AccuracyCircle.cs:180`）。最上面的 SS 小牌伸到圈顶上方约 22，官方靠那 40 的上边距放下它。本票「现象与官方」第 4 项写的「在成绩面板的谱面信息下面」不准，以这一条为准。
+   - 总分照 `TotalScoreCounter.cs:60-68`：Torus 60、Light、等宽、字距 −5、千分位。字族与字重用本仓令牌，`results-score` 挪到这里。
+   - 星数那一行与难度、谱师挪到总分下面。`data-testid` 一律不变。
+6. **多段堆叠记 PARTIAL**：照「修复轮 B 审查」裁定 3，接受。
+7. **统计项与判定明细的样式、游玩日期，不在本票做**：官方是 `StatisticDisplay` 的三行网格，标题写在小牌上（`ExpandedPanelMiddleContent.cs:192-233`）。新开 [46h](46h-results-statistics-display.md)，登记 **D322 → 46h**。
+
+**修复轮 C**（开浏览器，排进浏览器通道）：裁定 3 的 `aria-hidden`，裁定 4、5，视觉循环 ≥ 3 轮（用 impeccable），回归。[brief](../lane-reports-2026-10-01/46-impeccable/46g/fix-c-brief.md)。
