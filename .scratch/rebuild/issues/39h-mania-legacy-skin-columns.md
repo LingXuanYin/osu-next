@@ -95,3 +95,27 @@
   - 只补夹具，不改测量与判据：补上对应列类型的文件，例如 `mania-note2.png`，尺寸、颜色与 `mania-note1` 相同；或者把列背景、列线的颜色算进背景。
   - 每处写明对应哪条官方出处。
   - 其余的红，停下来报给 leader。
+
+## 修复轮 1 审查（2026-10-28，leader）
+
+实现方报告：[fix1-report.md](../lane-reports-2026-10-01/39h-evidence/fix1-report.md)（原样落盘），证据 [fix1/](../lane-reports-2026-10-01/39h-evidence/fix1/)。代码提交在 `lane/39h`（`88f1df8`）。实现方没找到 brief（派发时没给绝对路径，它照派发消息做的），leader 对照 [fix1-brief.md](../lane-reports-2026-10-01/39h-evidence/fix1-brief.md) 逐条核过，要做的都做了。
+
+**leader 复核**
+- 读 diff：门只剩 `this.currentSkinConfig !== null`；列线画在每列自己的 `Graphics` 里，底色之后；挑选结果按 `[全局列][元素序号]` 数组缓存；列背景的签名是 `Float64Array` 逐个比；读数记录预建、原地改；`paintColumnTexture` 直接写进 Sprite。
+- 检查链：最后一次改源码 08:16:33Z，检查链 08:17Z 跑在最终树上，六步退出 0，单测 4190 全过；`ManiaPlayfieldRenderer.skinColumns.test.mts` 单独跑 20/20。单测层拔线 m1–m9 各红在预测处（`fix1/mutants-summary.tsv`）。
+- 回源核右列线的位置与遮挡（`pinned-b11b274d`）：
+  - 右线容器 `Anchor = TopRight`、原点缺省左上（`LegacyStageBackground.cs:128-139`，`:131`），所以贴在列的右缘外侧、向右伸出，与实现一致。
+  - `ColumnFlow` 每列一个不裁剪的 `Container`，按列序画（`osu.Game.Rulesets.Mania/UI/ColumnFlow.cs:53-61`）；列背景那一份还把整体裁剪关掉（`LegacyStageBackground.cs:55-59`，`:58` `Masking = false`）。
+  - ⇒ 不是最后一列的右线落在下一列的范围里，被下一列的底色盖住；只有列距的空隙里、下一列底色半透明时、以及最后一列（伸出舞台右缘）看得见。本仓每列一个 `Graphics`、按列序加进同一层，遮挡关系相同。
+
+**裁定**
+1. R1–R3 接受。
+2. 文件头的「稳态每帧零新分配」：20 号票这条讲的是可视对象（`acquire*` 才 `new` Pixi 对象）。逐音符的 `stageBoxFor`、`toCanvas` 返回小对象是 39h 之前就有的写法，实现方在头注释里写明了范围，接受，不另登记。
+3. 没有 `skin.ini` 时 `Version` 的缺省（报告「未决」）：官方是 2.7（导入时写成 `Version: latest`），本仓一律 1.0，所有按 `Version` 分支的行为都受影响，不只本票的右线。登记 **D313 → 39g**。本票 spec 的皮肤都带 `skin.ini`，不受影响。
+4. spec 里「Version 2.5 与不写 Version」那条只读钩子。按上面的遮挡关系，第二阶段改读像素：皮肤声明列距（空隙宽于 2 × 0.74 × gameScale），Version 2.5 时每个空隙的左端有白线，不写 Version 时空隙里是舞台底色；最后一列的右线两份皮肤都在。钩子断言留作辅助。
+
+**第二阶段**（开浏览器，排在浏览器通道第 17 项）：开工前 leader 把集成分支并进 `lane/39h`。brief 照下面写：
+- spec 在本机跑通，×3 稳定；上面第 4 条改成读像素。
+- 每条用例在副本里做端到端拔线，必须红。音符读像素那条的拔线照修复轮 1 brief：把给音符 Sprite 赋纹理的那一行改回内置图。
+- 视觉循环 ≥ 3 轮：4K 列色与列线、7K 中间列、带列距与 Version 2.5 的皮肤；对照官方的结构（黑底白线、线止于判定线、最后一列右线伸出舞台）。
+- 回归：`39b-imported-skin-gameplay`、`39c-mania-skin`、`39d-mania-legacy-texture-sizes`、`39d-default-skin-unaffected`、`36c-gameplay-framebuffer`、`gameplay-four-modes`、`22d-mania-rate-hit-windows`、`22h4-mania-cover`、`22h4-mania-exclusion`、`22h4-silver-rank`、`16c-gameplay-start-time`、`43p-songselect-leaderboard-look`，一个 spec 一份 JSON；检查链退出 0。
