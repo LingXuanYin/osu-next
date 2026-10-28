@@ -10,10 +10,12 @@
 // 与 `arToPreemptMs(5)` 算出：great 49.5、ok 99.5、meh 149.5、miss 400；preempt 1200 ms，即 A 的存活期从 −200 ms 起，两下按下都在其中。
 //
 // 操作（真实键盘 + 鼠标，不走合成指针事件）：
-//   1. 1080 ms（派发允许超出 12 ms）：光标移到叠合中心，按 Z。此时 A 还没判，离 A 80 ms、离 B 20 ms。
-//      官方（开始得早的先收输入）：A 先收到这一下，判 Ok（偏移约 +80，在 ok 窗内）；B 不被判。
-//      旧逻辑（取时间上离这次按下最近的）：B 更近，判 Great，A 被强制 miss。分界点是 1050，这里离它 30 ms。
-//   2. 1120 ms（派发允许超出 12 ms）：光标移到 B 的圆心，按 Z。B 判 Great（偏移约 +20）。
+//   1. 1070 ms（派发允许超出 20 ms）：光标移到叠合中心，按 Z。此时 A 还没判，离 A 70 ms、离 B 30 ms。
+//      官方（开始得早的先收输入）：A 先收到这一下，判 Ok（偏移约 +70，在 ok 窗内）；B 不被判。
+//      旧逻辑（取时间上离这次按下最近的）：B 更近，判 Great，A 被强制 miss。分界点是 1050，这里离它 20 ms。
+//   2. 1125 ms（派发允许超出 20 ms）：光标不动（叠合中心仍在 B 圆内），按 Z。A 已判，B 判 Great（偏移约 +25）。
+//   派发超出阈值时 helper 倒回重试：每次都是一整下（press），第二下的倒回点取 1110（SECOND_SEEK_BACK_MS），
+//   早于它的第一下保留；默认的 150 ms 倒回会把第一下撤掉。
 //
 // 两条独立读数：
 //   (a) 游玩页钩子 `window.__owGameplayRuleset()`（`src/screens/Gameplay.svelte:1545`）的 `circleStates`：第一下之后，
@@ -22,11 +24,12 @@
 //       miss 为 0，great 与 ok 各 1。旧逻辑下 miss 为 1，这一条会红。
 //
 // 端到端拔线（只在副本里改，工作树源码不动）：
-//   node tools/local/mut-copy.mjs 17d-m1-e2e
-//   在 .tmp/17d-m1-e2e-mut/src/modes/osu/OsuRuleset.ts 的 `applyInput()` 里，把目标选择改回「取时间上离这次按下最近的」
-//   （第一阶段之前的写法：遍历整表取 |offset| 最小且光标在圆内的那个）。
-//   node tools/local/e2e.mjs 17d <端口，42000-42999> --from .tmp/17d-m1-e2e-mut tests/17d-osu-stacked-press.spec.ts
-//   期望：(a) 与 (b) 都红。第一下改判 B（Great），A 被强制 miss，结算页 miss 计数为 1。
+//   node tools/local/mut-copy.mjs 17d-e1
+//   在 .tmp/17d-e1-mut/src/modes/osu/OsuRuleset.ts 的 `applyInput()` 里，把目标选择改回「取时间上离这次按下最近的」
+//   （光标下、未判、已进存活期的圆圈里，|c.time - timeMs| 最小的那个）。
+//   node tools/local/e2e.mjs 17d-e1 <端口，42000-42999> --from .tmp/17d-e1-mut tests/17d-osu-stacked-press.spec.ts
+//   期望：(a) 红。第一下改判 B（Great），A 被强制 miss，A.result 为 Miss。(a) 失败后测试停在那里，(b) 不会被读到；
+//   要看 (b) 得另外把 (a) 改成软断言。
 
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
@@ -42,12 +45,14 @@ import { HitResult } from '../src/scoring/hitResult.ts'
 
 const A_TIME_MS = 1000
 const B_TIME_MS = 1100
-/** 第一下的目标派发时刻：离 A 80 ms（ok 窗内）、离 B 20 ms；离「取最近」与「取最早」的分界 1050 有 30 ms 余量。 */
-const FIRST_PRESS_MS = 1080
-/** 第二下：B 的圆心，判 Great。 */
-const SECOND_PRESS_MS = 1120
-/** 派发允许超出目标的毫秒数：第一下落在 [1080, 1092]，偏移仍在 ok 窗（99.5 ms）内，不会翻成 meh。 */
-const MAX_OVERSHOOT_MS = 12
+/** 第一下的目标派发时刻：离 A 70 ms（ok 窗 (49.5, 99.5] 内）、离 B 30 ms；「取最近」与「取最早」的分界 1050 在它之前 20 ms。 */
+const FIRST_PRESS_MS = 1070
+/** 第二下的目标派发时刻：离 B 25 ms（great 窗内）。 */
+const SECOND_PRESS_MS = 1125
+/** 派发允许超出目标的毫秒数。由判定窗推出，不由帧间隔推出：第一下落在 [1070, 1090]（仍在 ok 窗内），第二下落在 [1125, 1145]（仍在 great 窗 49.5 内）。 */
+const MAX_OVERSHOOT_MS = 20
+/** 第二下派发超阈值、倒回重试时的倒回量：倒回到 1110，早于它的第一下（最晚 1090）保留。默认 150 ms 会把第一下撤掉，第二下就落到 A 上。 */
+const SECOND_SEEK_BACK_MS = 15
 
 interface CircleSnapshot {
   x: number
@@ -154,11 +159,12 @@ test('叠圈：前一个没判时在叠合处按下，判定落在 A（开始得
   expect(FIRST_PRESS_MS + MAX_OVERSHOOT_MS - A_TIME_MS, '前提不成立：第一下（含派发余量）应落在 A 的 ok 窗内').toBeLessThanOrEqual(windows.ok)
   expect(SECOND_PRESS_MS + MAX_OVERSHOOT_MS - B_TIME_MS, '前提不成立：第二下（含派发余量）应落在 B 的 great 窗内').toBeLessThanOrEqual(windows.great)
 
-  // 第一下：叠合中心，1080 ms 派发。
+  // 第一下：叠合中心，1070 ms 派发。光标留在这里，第二下不再移动（见下）。
   const midScreen = transform.toCanvas(mid.x, mid.y)
   await page.mouse.move(box.left + midScreen.x, box.top + midScreen.y)
-  await dispatchRealtimeInputUntilTimedIn(page, FIRST_PRESS_MS, () => page.keyboard.down('z'), test.info(), { maxOvershootMs: MAX_OVERSHOOT_MS })
-  await page.keyboard.up('z')
+  // 动作必须是一整下（press = down + up）。helper 派发超阈值会倒回重试；只按下不松开的话，重试时 Z 还按着，
+  // Playwright 把它标成 repeat，游戏忽略重复键（`src/engine/InputCapture.ts:378`），这一下就没进去。
+  await dispatchRealtimeInputUntilTimedIn(page, FIRST_PRESS_MS, () => page.keyboard.press('z'), test.info(), { maxOvershootMs: MAX_OVERSHOOT_MS, maxRetries: 8 })
 
   // 读数 (a)：第一下之后，A 已判且结果是 Ok，B 未判。
   await expect.poll(async () => (await readCircles(page))[0]?.judged ?? false, {
@@ -169,11 +175,12 @@ test('叠圈：前一个没判时在叠合处按下，判定落在 A（开始得
   expect(afterFirst[0]?.result, `A 应判 Ok（偏移约 ${FIRST_PRESS_MS - A_TIME_MS} ms 落在 ok 窗内），实际 result=${afterFirst[0]?.result}`).toBe(HitResult.Ok)
   expect(afterFirst[1]?.judged, 'B 不应被第一下判定：第一下只归 A，B 留给下一下按下').toBe(false)
 
-  // 第二下：B 的圆心，1120 ms 派发。
-  const bScreen = transform.toCanvas(b0!.x, b0!.y)
-  await page.mouse.move(box.left + bScreen.x, box.top + bScreen.y)
-  await dispatchRealtimeInputUntilTimedIn(page, SECOND_PRESS_MS, () => page.keyboard.down('z'), test.info(), { maxOvershootMs: MAX_OVERSHOOT_MS })
-  await page.keyboard.up('z')
+  // 第二下：光标不动（叠合中心在 B 圆内，前置断言已核），1125 ms 派发。A 已判，目标只剩 B。
+  await dispatchRealtimeInputUntilTimedIn(page, SECOND_PRESS_MS, () => page.keyboard.press('z'), test.info(), {
+    maxOvershootMs: MAX_OVERSHOOT_MS,
+    seekBackMs: SECOND_SEEK_BACK_MS,
+    maxRetries: 8,
+  })
   await expect.poll(async () => (await readCircles(page))[1]?.judged ?? false, {
     timeout: 3000,
     message: 'A 判完之后的第二下应判 B',
