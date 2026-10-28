@@ -13,9 +13,10 @@
   },
   "fixtures": {
     "src/difficulty/mania/fixtures/diffcalc-test.osu": "3348b119b076d68f1de2fb9e5c932365e7d9ea0730839aea2a622ca45d84bf7c",
+    "src/difficulty/mania/fixtures/mania-slider.osu": "32c7f71e29260a18f8ba0589ef76ee2b77a1e474a542c718677371de64086ca6",
     "src/difficulty/osu/fixtures/diffcalc-test.osu": "fb4586ae5fda057a19a578e1f3a0949b896231f7a789e795cab6fba9a12dda49"
   },
-  "jobCount": 6,
+  "jobCount": 9,
   "jobs": [
     {
       "fixture": "src/difficulty/mania/fixtures/diffcalc-test.osu",
@@ -495,6 +496,78 @@
         {"type":"Note","startTime":30375,"endTime":30375,"column":3},
         {"type":"Note","startTime":30500,"endTime":30500,"column":0},
         {"type":"Note","startTime":30500,"endTime":30500,"column":1}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-slider.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 5,
+        "approachRate": 2,
+        "overallDifficulty": 2,
+        "drainRate": 2,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 2
+      },
+      "columns": 5,
+      "stages": 1,
+      "objectCount": 1,
+      "objects": [
+        {"type":"HoldNote","startTime":500,"endTime":2499.999999999999,"column":2}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-slider.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5,
+        "approachRate": 2,
+        "overallDifficulty": 2,
+        "drainRate": 2.8,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 2
+      },
+      "columns": 5,
+      "stages": 1,
+      "objectCount": 1,
+      "objects": [
+        {"type":"HoldNote","startTime":500,"endTime":2499.999999999999,"column":2}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-slider.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2.5,
+        "approachRate": 1,
+        "overallDifficulty": 2,
+        "drainRate": 1,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 2
+      },
+      "columns": 5,
+      "stages": 1,
+      "objectCount": 1,
+      "objects": [
+        {"type":"HoldNote","startTime":500,"endTime":2499.999999999999,"column":2}
       ]
     },
     {

@@ -840,7 +840,11 @@ function buildHitSamples(soundType: number, bank: RawSampleBankInfo, controlPoin
   return samples
 }
 
-function sliderDurationMs(beatmap: Beatmap, raw: RawHitObject): number {
+/**
+ * 滑条一次完整行程的时长（毫秒）。解析器的 `finalizeHitObject` 与 mania 转谱（`modes/mania/columnObjects.ts`）共用，
+ * 只读这四个字段；官方对应 `ConvertSlider.cs:41-46,66-73`（`SpanCount × Distance / Velocity`）。
+ */
+export function sliderDurationMs(beatmap: Beatmap, raw: Pick<RawHitObject, 'time' | 'controlPoints' | 'expectedDistance' | 'slides'>): number {
   const timingPoint = beatmap.controlPoints.timingPointAt(raw.time)
   const difficultyPoint = beatmap.controlPoints.difficultyPointAt(raw.time)
   const scoringDistance = 100 * beatmap.difficulty.sliderMultiplier * difficultyPoint.sliderVelocity

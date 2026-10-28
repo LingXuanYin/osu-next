@@ -10,9 +10,10 @@
 // 跨模式转谱（osu!/taiko/catch → mania）不做，`Dual`（双面 8K+ 供有 stage）与 HR/EZ 的 CS 调整同样
 // 不做——三个官方 golden 用例（nomod + DT）都不触发这些分支。
 
-import type { Beatmap, HitObject } from '../../beatmap/types.ts'
+import type { Beatmap } from '../../beatmap/types.ts'
 import { fround32 } from '../difficultyRanges.ts'
 import { legacySort } from './legacySortHelper.ts'
+import { toColumnObjects, type ColumnObject } from '../../modes/mania/columnObjects.ts'
 
 export interface ManiaObject {
   readonly kind: 'note' | 'hold'
@@ -48,31 +49,28 @@ function totalColumnsFor(beatmap: Beatmap): number {
   return Math.max(1, roundedCircleSize)
 }
 
-/** `LegacyPatternGenerator.GetColumn(position, allowSpecial: false)`：`localXDivisor` 是 float32 除法。 */
-function columnOf(x: number, totalColumns: number): number {
-  const localXDivisor = Math.fround(512 / totalColumns)
-  const ratio = Math.fround(Math.fround(x) / localXDivisor)
-  return Math.min(totalColumns - 1, Math.max(0, Math.floor(ratio)))
-}
-
 /** `ManiaDifficultyCalculator.maxComboForObject`：用**原始**（未按 clockRate 缩放）的物件时长。 */
-function maxComboForObject(object: HitObject): number {
-  if (object.kind === 'maniaHold') return 1 + Math.trunc((object.endTime - object.time) / 100)
+function maxComboForObject(object: ColumnObject): number {
+  if (object.kind === 'hold') return 1 + Math.trunc((object.tailTime - object.headTime) / 100)
   return 1
 }
 
 export function buildManiaBeatmapModel(beatmap: Beatmap): ManiaBeatmapModel {
   const totalColumns = totalColumnsFor(beatmap)
 
-  const sorted = [...beatmap.hitObjects]
-  legacySort(sorted, (a, b) => roundToEven(a.time) - roundToEven(b.time))
+  // 20c 号票：与游玩同一个转谱函数（`modes/mania/columnObjects.ts`）。滑条行是长条，止 = 起 + 滑条时长（官方
+  // `PassThroughPatternGenerator.cs:33-47` 对带时长物件都生成 `HoldNote`）。转谱输出与 `beatmap.hitObjects` 一一对应，
+  // `legacySort` 按原始序排序后再取值，排序键与之前一致（物件起点，`roundToEven`）。
+  const converted = toColumnObjects(beatmap, totalColumns)
+  const startOf = (object: ColumnObject): number => (object.kind === 'hold' ? object.headTime : object.time)
+  const sorted = [...converted]
+  legacySort(sorted, (a, b) => roundToEven(startOf(a)) - roundToEven(startOf(b)))
 
-  const objects: ManiaObject[] = sorted.map((object) => ({
-    kind: object.kind === 'maniaHold' ? 'hold' : 'note',
-    column: columnOf(object.x, totalColumns),
-    startTime: object.time,
-    endTime: object.kind === 'maniaHold' ? object.endTime : object.time,
-  }))
+  const objects: ManiaObject[] = sorted.map((object) =>
+    object.kind === 'hold'
+      ? { kind: 'hold', column: object.column, startTime: object.headTime, endTime: object.tailTime }
+      : { kind: 'note', column: object.column, startTime: object.time, endTime: object.time },
+  )
 
   let maxCombo = 0
   for (const object of sorted) maxCombo += maxComboForObject(object)
