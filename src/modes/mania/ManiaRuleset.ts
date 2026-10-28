@@ -236,7 +236,7 @@ export class ManiaRuleset implements ModeRuleset {
     const columnQueues: ManiaColumnObject[][] = Array.from({ length: this.totalColumns }, () => [])
     // 20c 号票：转谱（单点/长条）与游玩、难度共用 `toColumnObjects`（`columnObjects.ts`），顺序与 `beatmap.hitObjects` 一一对应。
     let index = 0
-    for (const converted of toColumnObjects(beatmap, this.totalColumns)) {
+    for (const converted of toColumnObjects(beatmap, this.totalColumns, { seedDifficulty: options?.rawDifficulty ?? beatmap.difficulty })) {
       const unit = this.toManiaColumnObject(converted, index++)
       objects.push(unit)
       columnQueues[unit.column]!.push(unit)

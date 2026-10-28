@@ -52,9 +52,9 @@ test('mania：长条数数转谱后的长条——128 行与原生谱面里的�
   assert.deepEqual(summary.objectStats, [{ label: '音符', value: 1 }, { label: '长条', value: 2 }])
 })
 
-test('mania：音符数转谱后的单点，转盘行算在音符里（官方 ManiaBeatmap.cs:38-39 数 Note；20i 之前转盘行是单点）；拔线：改回 count(circle) ⇒ 音符只剩 1，这里红', () => {
+test('mania：音符数与长条数都数转谱后的物件；转盘行时长 ≥ 100 ms 转成长条，这里 1000 ms 的转盘算长条（官方 ManiaBeatmap.cs:38-39 数 Note 与 HoldNote，转盘照 SpinnerPatternGenerator.cs:42）；拔线：转盘一律单点（`spinnerIsHold` 恒假）⇒ 音符 2、长条 0，这里红', () => {
   const summary = buildSongSelectDetails(map(3, '64,192,1000,12,0,2000,0:0:0:0:\n192,192,3000,1,0,0:0:0:0:'))
-  assert.deepEqual(summary.objectStats, [{ label: '音符', value: 2 }, { label: '长条', value: 0 }])
+  assert.deepEqual(summary.objectStats, [{ label: '音符', value: 1 }, { label: '长条', value: 1 }])
 })
 
 test('slider duration includes every span and top-level catch stats exclude nested droplets', () => {

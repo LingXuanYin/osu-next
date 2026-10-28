@@ -44,10 +44,10 @@ function loadExpected(): ExpectedJson {
 }
 
 /**
- * 一张只有指定物件行的 4 键谱（HP 5、CS 4、OD 5、AR 5）。`hitLines` 直接是 `[HitObjects]` 里的行。
+ * 一张只有指定物件行的谱（默认 4 键，HP 5、CS 4、OD 5、AR 5；`opts` 只改给出的项）。`hitLines` 直接是 `[HitObjects]` 里的行。
  * 注意：种子由 HP、CS、OD、AR 决定，这里的 AR 与夹具不同，所以需要 RNG 快照的用例只用夹具本身。
  */
-function beatmapWith(hitLines: string, opts: { circleSize?: number } = {}): Beatmap {
+function beatmapWith(hitLines: string, opts: { circleSize?: number; hp?: number; od?: number; ar?: number } = {}): Beatmap {
   const text = [
     'osu file format v14',
     '',
@@ -55,10 +55,10 @@ function beatmapWith(hitLines: string, opts: { circleSize?: number } = {}): Beat
     'Mode: 3',
     '',
     '[Difficulty]',
-    'HPDrainRate:5',
+    `HPDrainRate:${opts.hp ?? 5}`,
     `CircleSize:${opts.circleSize ?? 4}`,
-    'OverallDifficulty:5',
-    'ApproachRate:5',
+    `OverallDifficulty:${opts.od ?? 5}`,
+    `ApproachRate:${opts.ar ?? 5}`,
     'SliderMultiplier:1',
     'SliderTickRate:1',
     '',
@@ -154,8 +154,8 @@ test('烤 HR 的谱面：种子用原谱难度（seedDifficulty）时，快照�
   // 拔线：`toColumnObjects` 忽略 `seedDifficulty`、一律用 `beatmap.difficulty`，本条红（烤 HR 后 HP 7 ⇒ 种子 426，快照偏离官方）。
 })
 
-test('烤 HR 的谱面，缺省种子取烤后的难度：种子 426（官方 386），快照偏离官方，列号仍一致——本夹具上只有快照能分辨（已知偏差，见 20i 票面 C1）', () => {
-  // 这是 `ManiaRuleset.ts:239` 没有传 `seedDifficulty` 时的行为：游玩的烤谱种子与官方不同。
+test('烤 HR 的谱面，toColumnObjects 缺省种子取烤后的难度：种子 426（官方 386），快照偏离官方，列号仍一致——本夹具上只有快照能分辨（缺省路径的偏差；游玩路径已传 seedDifficulty，见下面「游玩」用例）', () => {
+  // 这是 `toColumnObjects` 不传 `seedDifficulty` 时的行为：种子取谱面自己的难度，烤过 mod 就是烤后的值。游玩路径（`ManiaRuleset.ts:239`）传了原谱的难度，不走这里。
   // 4 键取列只看随机数的高两位，种子只改低位，所以列号不变；快照（RNG 状态）会变。
   const raw = loadFixture()
   const hr = applyModsToBeatmap(raw, ['HR'])
@@ -170,7 +170,33 @@ test('烤 HR 的谱面，缺省种子取烤后的难度：种子 426（官方 38
     expected.Mappings.map((m) => m.Objects[0]!.Column),
     '列号仍与官方一致',
   )
-  // 拔线：无（这是偏差的记录）。调用方改传 `rawDifficulty` 之后，本条的第一个断言应改为与上一条等价。
+  // 拔线：无（这是缺省行为的记录）。游玩路径的拔线见下面「游玩」用例。
+})
+
+/**
+ * 游玩用的 7 键谱物件行：圆圈 1 个（列 0，不抽随机数）+ 转盘 12 个：前 10 个长条（各 1000 ms），第 11 个 50 ms 单点，第 12 个长条。
+ * 转盘要有这么多。探针实测：只有 3 个转盘时，HP 1–10、OD 0–10、AR 0–10、HR 与 EZ 共 2420 组合里没有一个让烤后的种子改列；
+ * 推断（未逐步核对 PRNG）：种子只影响随机数的低位，前几次输出的列不随它变，要抽到更后面的输出列才会变。
+ */
+const SEVEN_KEY_HITS = [
+  '64,192,500,1,0,0:0:0:0:',
+  ...Array.from({ length: 10 }, (_, k) => spinnerLine(1000 + k * 2000, 2000 + k * 2000)),
+  spinnerLine(21000, 21050),
+  spinnerLine(23000, 24000),
+].join('\n')
+
+test('游玩：烤 HR 的 7 键谱（HP 5 ⇒ 7）传 rawDifficulty 时，转盘的列等于原谱种子选出的列（`ManiaRuleset.ts:239`；官方转谱在 mod 之前，`WorkingBeatmap.cs:284`）', async () => {
+  const { ManiaRuleset } = await import('./ManiaRuleset.ts')
+  const raw = beatmapWith(SEVEN_KEY_HITS, { circleSize: 7, hp: 5, od: 8, ar: 9 })
+  const baked = applyModsToBeatmap(raw, ['HR'])
+  const correct = columnsOf(raw, 7)
+  // 前提：烤 HR 确实改了种子，烤后的种子选出的列也与原谱不同；否则下一条断言分不出游玩用的是哪个种子。
+  assert.notEqual(maniaConversionSeed(baked.difficulty), maniaConversionSeed(raw.difficulty), '前提：烤 HR 改了种子')
+  assert.notDeepEqual(columnsOf(baked, 7), correct, '前提：烤后的种子选出的列与原谱不同')
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(baked, { mods: ['HR'], rawDifficulty: raw.difficulty })
+  assert.deepEqual(ruleset.columnObjects.map((o) => o.column), correct, '游玩的列 = 原谱种子选出的列')
+  // 拔线：`ManiaRuleset.ts:239` 去掉 `{ seedDifficulty: … }`，游玩改用烤后的种子，列变成 `columnsOf(baked, 7)`，本条红（最后一个断言）。
 })
 
 // ------------------------------------------------------------------------------------------ 时长门槛 99 / 100 ms
