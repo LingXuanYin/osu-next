@@ -50,6 +50,33 @@ function sliderTailSamples(slider: Slider): readonly HitSample[] {
   return nodes.length > 0 ? nodes[nodes.length - 1]! : []
 }
 
+/** 一个物件的采样组（转谱后的采样）。 */
+export interface ColumnSamples {
+  /** 物件自己的采样组（按键反馈的"整个长条"候选用它）。 */
+  readonly samples: readonly HitSample[]
+  /** 头判定播放的采样。 */
+  readonly headSamples: readonly HitSample[]
+  /** 尾判定播放的采样（类型 128 与单点为空）。 */
+  readonly tailSamples: readonly HitSample[]
+  /** 是否发滑行音（只有滑条行为真）。 */
+  readonly playSlidingSamples: boolean
+}
+
+/**
+ * 采样规则只有这一份：`toColumnObjects` 与游玩的预加载（`audio/runSamples.ts` 的 mania 分支）都调它，只看物件本身，
+ * 不需要谱面与列数。
+ *
+ * - 滑条（原生谱面里的滑条行，转成长条）：头 = `nodeSamples[0]`，尾 = 末组，发滑行音（`HoldNote.cs:102-115`）。
+ * - 类型 128 长条：头 = 物件采样，尾为空，不发滑行音（`HoldNote.CreateDefaultNodeSamples`，`HoldNote.cs:140-144`）。
+ * - 圆圈与转盘（单点）：头 = 物件采样，尾为空，不发滑行音。
+ */
+export function columnSamples(object: HitObject): ColumnSamples {
+  if (object.kind === 'slider') {
+    return { samples: object.samples, headSamples: object.nodeSamples[0] ?? [], tailSamples: sliderTailSamples(object), playSlidingSamples: true }
+  }
+  return { samples: object.samples, headSamples: object.samples, tailSamples: [], playSlidingSamples: false }
+}
+
 /**
  * 滑条的时长：直接用解析器的 `sliderDurationMs`，不再写一份。它只读 `time`、`controlPoints`、`expectedDistance`、`slides`
  * 四个字段，而这四个字段在定形后的 `Slider` 上取值不变（`parser.ts` 的 `finalizeHitObject` 原样存入）。
@@ -77,29 +104,17 @@ export function toColumnObjects(beatmap: Beatmap, totalColumns: number): ColumnO
 
 function toColumnObject(beatmap: Beatmap, object: HitObject, totalColumns: number): ColumnObject {
   const column = columnFromX(object.x, totalColumns)
-  if (object.kind === 'maniaHold') {
+  if (object.kind === 'maniaHold' || object.kind === 'slider') {
+    const sampling = columnSamples(object)
     return {
       kind: 'hold',
       column,
       headTime: object.time,
-      tailTime: object.endTime,
-      playSlidingSamples: false,
-      samples: object.samples,
-      headSamples: object.samples,
-      tailSamples: [],
-    }
-  }
-  if (object.kind === 'slider') {
-    const head = object.nodeSamples[0] ?? []
-    return {
-      kind: 'hold',
-      column,
-      headTime: object.time,
-      tailTime: sliderRowEndTime(beatmap, object),
-      playSlidingSamples: true,
-      samples: object.samples,
-      headSamples: head,
-      tailSamples: sliderTailSamples(object),
+      tailTime: object.kind === 'slider' ? sliderRowEndTime(beatmap, object) : object.endTime,
+      playSlidingSamples: sampling.playSlidingSamples,
+      samples: sampling.samples,
+      headSamples: sampling.headSamples,
+      tailSamples: sampling.tailSamples,
     }
   }
   return { kind: 'tap', column, time: object.time, samples: object.samples }

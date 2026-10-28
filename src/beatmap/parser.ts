@@ -1032,13 +1032,14 @@ function stableSortByTime(objects: RawHitObject[]): RawHitObject[] {
  * 谱面里最后一个物件结束的时刻——不一定等于最后一个物件的开始时刻，见 mania-last-object-not-latest.osu。
  * 官方 `IBeatmap.GetLastObjectTime()` = `HitObjects.Max(h => h.GetEndTime())`（`IBeatmap.cs:179`）：滑条的结束是起点加一次
  * 完整行程（`sliderDurationMs`，与 `finalizeHitObject` 同一个函数），转盘与长条取 `endTime`，单点取起点。
+ * 取真最大值，不从 0 起算（物件全在负时刻时结果为负）。没有物件时为 0（调用方都先判了空；结束时刻全是 NaN 时也返回 0，不返回 -Infinity）。
  */
 export function getLastObjectTime(beatmap: Beatmap): number {
-  let latest = 0
+  let latest = Number.NEGATIVE_INFINITY
   for (const obj of beatmap.hitObjects) {
     const end =
       obj.kind === 'spinner' || obj.kind === 'maniaHold' ? obj.endTime : obj.kind === 'slider' ? obj.time + sliderDurationMs(beatmap, obj) : obj.time
     if (end > latest) latest = end
   }
-  return latest
+  return latest === Number.NEGATIVE_INFINITY ? 0 : latest
 }

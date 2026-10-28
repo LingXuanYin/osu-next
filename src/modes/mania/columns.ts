@@ -48,6 +48,16 @@ export function totalColumnsFromCircleSize(circleSize: number): number {
   return Math.max(1, roundToEven(fround32(circleSize)))
 }
 
+/**
+ * 原谱 CS → 转谱用的总列数：`maniaStageSplit(totalColumnsFromCircleSize(cs)).effectiveTotalColumns`（双舞台拆分之后的有效列数）。
+ * 列数只从这一处取：游玩（`ManiaRuleset.ts`）、难度（`difficulty/mania/objectModel.ts`，转谱与 Strain 都用这个数）、
+ * 满连击（`scores/scoreMaxCombo.ts`）与选歌页（`screens/songSelectDetails.ts`）都调它。
+ * CS 11 → 10：官方 `ManiaBeatmapConverter` 把 11K 拆成两个 5 列舞台，`ManiaBeatmap.TotalColumns` = 10（oracle 的 `columns: 10`）。
+ */
+export function effectiveTotalColumnsFromCircleSize(circleSize: number): number {
+  return maniaStageSplit(totalColumnsFromCircleSize(circleSize)).effectiveTotalColumns
+}
+
 export interface ManiaStageSplit {
   /** 拆分后每个舞台的列数（未拆分时等于 `effectiveTotalColumns`）。 */
   readonly perStageColumns: number

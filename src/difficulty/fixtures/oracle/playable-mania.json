@@ -13,10 +13,11 @@
   },
   "fixtures": {
     "src/difficulty/mania/fixtures/diffcalc-test.osu": "3348b119b076d68f1de2fb9e5c932365e7d9ea0730839aea2a622ca45d84bf7c",
+    "src/difficulty/mania/fixtures/mania-dual-stage-cs11.osu": "5f8dbef54338bc2c04ea14165496c9408673d9c995e952fa7bfcbcf0cb3110ed",
     "src/difficulty/mania/fixtures/mania-slider.osu": "32c7f71e29260a18f8ba0589ef76ee2b77a1e474a542c718677371de64086ca6",
     "src/difficulty/osu/fixtures/diffcalc-test.osu": "fb4586ae5fda057a19a578e1f3a0949b896231f7a789e795cab6fba9a12dda49"
   },
-  "jobCount": 9,
+  "jobCount": 12,
   "jobs": [
     {
       "fixture": "src/difficulty/mania/fixtures/diffcalc-test.osu",
@@ -496,6 +497,120 @@
         {"type":"Note","startTime":30375,"endTime":30375,"column":3},
         {"type":"Note","startTime":30500,"endTime":30500,"column":0},
         {"type":"Note","startTime":30500,"endTime":30500,"column":1}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-dual-stage-cs11.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 11,
+        "approachRate": 5,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1.4,
+        "sliderTickRate": 1
+      },
+      "columns": 10,
+      "stages": 2,
+      "objectCount": 15,
+      "objects": [
+        {"type":"Note","startTime":1000,"endTime":1000,"column":1},
+        {"type":"Note","startTime":1100,"endTime":1100,"column":1},
+        {"type":"Note","startTime":1200,"endTime":1200,"column":1},
+        {"type":"Note","startTime":1300,"endTime":1300,"column":1},
+        {"type":"Note","startTime":1400,"endTime":1400,"column":1},
+        {"type":"Note","startTime":1500,"endTime":1500,"column":1},
+        {"type":"Note","startTime":2200,"endTime":2200,"column":5},
+        {"type":"HoldNote","startTime":2700,"endTime":3100,"column":9},
+        {"type":"Note","startTime":3300,"endTime":3300,"column":0},
+        {"type":"Note","startTime":3800,"endTime":3800,"column":3},
+        {"type":"Note","startTime":4300,"endTime":4300,"column":8},
+        {"type":"HoldNote","startTime":4800,"endTime":5157.142857142857,"column":4},
+        {"type":"Note","startTime":5600,"endTime":5600,"column":7},
+        {"type":"Note","startTime":6100,"endTime":6100,"column":2},
+        {"type":"Note","startTime":6600,"endTime":6600,"column":6}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-dual-stage-cs11.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 11,
+        "approachRate": 5,
+        "overallDifficulty": 5,
+        "drainRate": 7,
+        "sliderMultiplier": 1.4,
+        "sliderTickRate": 1
+      },
+      "columns": 10,
+      "stages": 2,
+      "objectCount": 15,
+      "objects": [
+        {"type":"Note","startTime":1000,"endTime":1000,"column":1},
+        {"type":"Note","startTime":1100,"endTime":1100,"column":1},
+        {"type":"Note","startTime":1200,"endTime":1200,"column":1},
+        {"type":"Note","startTime":1300,"endTime":1300,"column":1},
+        {"type":"Note","startTime":1400,"endTime":1400,"column":1},
+        {"type":"Note","startTime":1500,"endTime":1500,"column":1},
+        {"type":"Note","startTime":2200,"endTime":2200,"column":5},
+        {"type":"HoldNote","startTime":2700,"endTime":3100,"column":9},
+        {"type":"Note","startTime":3300,"endTime":3300,"column":0},
+        {"type":"Note","startTime":3800,"endTime":3800,"column":3},
+        {"type":"Note","startTime":4300,"endTime":4300,"column":8},
+        {"type":"HoldNote","startTime":4800,"endTime":5157.142857142857,"column":4},
+        {"type":"Note","startTime":5600,"endTime":5600,"column":7},
+        {"type":"Note","startTime":6100,"endTime":6100,"column":2},
+        {"type":"Note","startTime":6600,"endTime":6600,"column":6}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-dual-stage-cs11.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5.5,
+        "approachRate": 2.5,
+        "overallDifficulty": 5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 1.4,
+        "sliderTickRate": 1
+      },
+      "columns": 10,
+      "stages": 2,
+      "objectCount": 15,
+      "objects": [
+        {"type":"Note","startTime":1000,"endTime":1000,"column":1},
+        {"type":"Note","startTime":1100,"endTime":1100,"column":1},
+        {"type":"Note","startTime":1200,"endTime":1200,"column":1},
+        {"type":"Note","startTime":1300,"endTime":1300,"column":1},
+        {"type":"Note","startTime":1400,"endTime":1400,"column":1},
+        {"type":"Note","startTime":1500,"endTime":1500,"column":1},
+        {"type":"Note","startTime":2200,"endTime":2200,"column":5},
+        {"type":"HoldNote","startTime":2700,"endTime":3100,"column":9},
+        {"type":"Note","startTime":3300,"endTime":3300,"column":0},
+        {"type":"Note","startTime":3800,"endTime":3800,"column":3},
+        {"type":"Note","startTime":4300,"endTime":4300,"column":8},
+        {"type":"HoldNote","startTime":4800,"endTime":5157.142857142857,"column":4},
+        {"type":"Note","startTime":5600,"endTime":5600,"column":7},
+        {"type":"Note","startTime":6100,"endTime":6100,"column":2},
+        {"type":"Note","startTime":6600,"endTime":6600,"column":6}
       ]
     },
     {

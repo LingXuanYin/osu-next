@@ -170,6 +170,16 @@ test('getLastObjectTime：osu 滑条同样取 起点 + 行程（SliderMultiplier
   assert.ok(Math.abs(getLastObjectTime(beatmap) - (1000 + 100 / 0.28)) < 1e-6, `实际 ${getLastObjectTime(beatmap)}`)
 })
 
+test('getLastObjectTime：物件全在负时刻时返回真最大值（负数），不从 0 起算（官方 Max(GetEndTime)，IBeatmap.cs:179）；拔线：起算改回 0 ⇒ 这里得 0，红', () => {
+  const beatmap = parseBeatmap('osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,50,1,0\n[HitObjects]\n64,192,-500,1,0,0:0:0:0:\n192,192,-200,1,0,0:0:0:0:\n', { onWarning: () => {} })
+  assert.equal(getLastObjectTime(beatmap), -200)
+})
+
+test('getLastObjectTime：没有物件时为 0', () => {
+  const beatmap = parseBeatmap('osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,50,1,0\n[HitObjects]\n', { onWarning: () => {} })
+  assert.equal(getLastObjectTime(beatmap), 0)
+})
+
 test('TestDecodeBeatmapHitObjectCoordinatesLegacy: 旧格式坐标截断为整数', () => {
   const beatmap = parseFixture('hitobject-coordinates-legacy.osu')
   assert.deepEqual([beatmap.hitObjects[0].x, beatmap.hitObjects[0].y], [256, 256])

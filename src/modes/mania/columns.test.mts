@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  effectiveTotalColumnsFromCircleSize,
   totalColumnsFromCircleSize,
   maniaStageSplit,
   columnFromX,
@@ -63,6 +64,23 @@ test('奇数键位 >10K 照抄官方整数截断（损失一列，逐字复刻�
 test('解码器已把列数钳在 [1,18]，10K 恰好是单/双舞台的分界（不拆分）', () => {
   const split10 = maniaStageSplit(totalColumnsFromCircleSize(10))
   assert.deepEqual(split10, { perStageColumns: 10, stageCount: 1, effectiveTotalColumns: 10 })
+})
+
+test('effectiveTotalColumnsFromCircleSize：CS 11 → 10（双舞台拆分后的有效列数，官方 ManiaBeatmap.TotalColumns；oracle 的 columns 10）；拔线：去掉拆分（退回只取 CS）⇒ 这里得 11，红', () => {
+  assert.equal(effectiveTotalColumnsFromCircleSize(11), 10)
+})
+
+test('effectiveTotalColumnsFromCircleSize：CS 4、10、12 不变；CS 13 → 12（官方 13K 拆成 6+6）', () => {
+  assert.equal(effectiveTotalColumnsFromCircleSize(4), 4)
+  assert.equal(effectiveTotalColumnsFromCircleSize(10), 10)
+  assert.equal(effectiveTotalColumnsFromCircleSize(12), 12)
+  assert.equal(effectiveTotalColumnsFromCircleSize(13), 12)
+})
+
+test('effectiveTotalColumnsFromCircleSize 与 maniaStageSplit(totalColumnsFromCircleSize(cs)).effectiveTotalColumns 逐个 CS 相等（含小数 CS 的舍入）', () => {
+  for (const cs of [1, 4, 7, 9, 10, 10.5, 11, 11.5, 12, 12.4, 13, 14, 15, 17, 18]) {
+    assert.equal(effectiveTotalColumnsFromCircleSize(cs), maniaStageSplit(totalColumnsFromCircleSize(cs)).effectiveTotalColumns, `CS ${cs}`)
+  }
 })
 
 test('columnFromX 与 columnScreenX 是两个互不相交的函数——参数不能互换喂入', () => {

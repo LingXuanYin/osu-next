@@ -7,13 +7,13 @@
 //
 // **范围边界**：只做原生 mania 谱面的「列号必经换算」——.osu 文件存的是像素 X 坐标，不是列号，
 // 这一步哪怕谱面本就是 mania（`IsForCurrentRuleset == true`）也要做（`PassThroughPatternGenerator`）。
-// 跨模式转谱（osu!/taiko/catch → mania）不做，`Dual`（双面 8K+ 供有 stage）与 HR/EZ 的 CS 调整同样
-// 不做——三个官方 golden 用例（nomod + DT）都不触发这些分支。
+// 跨模式转谱（osu!/taiko/catch → mania）不做，HR/EZ 的 CS 调整同样不做（本模型读原谱的 CS）。
+// CS > 10 的双舞台拆分照官方做：总列数只由 `effectiveTotalColumnsFromCircleSize`（`modes/mania/columns.ts`）给出（20c 修复轮 2）。
 
 import type { Beatmap } from '../../beatmap/types.ts'
-import { fround32 } from '../difficultyRanges.ts'
 import { legacySort } from './legacySortHelper.ts'
 import { toColumnObjects, type ColumnObject } from '../../modes/mania/columnObjects.ts'
+import { effectiveTotalColumnsFromCircleSize } from '../../modes/mania/columns.ts'
 
 export interface ManiaObject {
   readonly kind: 'note' | 'hold'
@@ -43,12 +43,6 @@ function roundToEven(x: number): number {
   return floor % 2 === 0 ? floor : floor + 1
 }
 
-/** `ManiaBeatmapConverter.getColumnCount`（`SourceRuleset.ShortName == "mania"` 分支，本仓库恒成立）。 */
-function totalColumnsFor(beatmap: Beatmap): number {
-  const roundedCircleSize = roundToEven(fround32(beatmap.difficulty.circleSize))
-  return Math.max(1, roundedCircleSize)
-}
-
 /** `ManiaDifficultyCalculator.maxComboForObject`：用**原始**（未按 clockRate 缩放）的物件时长。 */
 function maxComboForObject(object: ColumnObject): number {
   if (object.kind === 'hold') return 1 + Math.trunc((object.tailTime - object.headTime) / 100)
@@ -56,7 +50,7 @@ function maxComboForObject(object: ColumnObject): number {
 }
 
 export function buildManiaBeatmapModel(beatmap: Beatmap): ManiaBeatmapModel {
-  const totalColumns = totalColumnsFor(beatmap)
+  const totalColumns = effectiveTotalColumnsFromCircleSize(beatmap.difficulty.circleSize)
 
   // 20c 号票：与游玩同一个转谱函数（`modes/mania/columnObjects.ts`）。滑条行是长条，止 = 起 + 滑条时长（官方
   // `PassThroughPatternGenerator.cs:33-47` 对带时长物件都生成 `HoldNote`）。转谱输出与 `beatmap.hitObjects` 一一对应，

@@ -44,7 +44,7 @@
 
 import type { Beatmap, HitSample } from '../../beatmap/types.ts'
 import { createMostValidObjectState, resetMostValidObjectState, resolveMostValidPiece, type MostValidObjectState, type MostValidPieceCandidate } from '../../audio/mostValidObject.ts'
-import { totalColumnsFromCircleSize, maniaStageSplit, type ManiaStageSplit } from './columns.ts'
+import { effectiveTotalColumnsFromCircleSize, totalColumnsFromCircleSize, maniaStageSplit, type ManiaStageSplit } from './columns.ts'
 import { toColumnObjects, type ColumnObject } from './columnObjects.ts'
 import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindowsMs } from './hitWindows.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
@@ -152,6 +152,8 @@ export class ManiaRuleset implements ModeRuleset {
    *  能被单独读到、单独验证（`holdTailHitWindowsMs`）。 */
   private tailWindows: ManiaHitWindowsMs = odToManiaHitWindows(5)
   private split: ManiaStageSplit = { perStageColumns: 4, stageCount: 1, effectiveTotalColumns: 4 }
+  /** 转谱与游玩用的总列数：经 `effectiveTotalColumnsFromCircleSize`，与难度、满连击、选歌页是同一个函数。 */
+  private totalColumns = 4
 
   private objects: ManiaColumnObject[] = []
   private columnQueues: ManiaColumnObject[][] = []
@@ -225,14 +227,16 @@ export class ManiaRuleset implements ModeRuleset {
     // （D118），开 EZ 时 `beatmap.difficulty.circleSize` 不再等于原谱 CS——这里读 `rawDifficulty` 是
     // 必须的，不再只是"按官方阶段取值"。回退到 `beatmap.difficulty` 只在调用方没传 `rawDifficulty`
     // （没有 mod 的单测）时才安全。
-    const totalColumnsFromCS = totalColumnsFromCircleSize((options?.rawDifficulty ?? beatmap.difficulty).circleSize)
-    this.split = maniaStageSplit(totalColumnsFromCS)
+    const circleSize = (options?.rawDifficulty ?? beatmap.difficulty).circleSize
+    // 总列数只经 `effectiveTotalColumnsFromCircleSize`（难度、满连击、选歌页用的也是它）。`split` 用拆分前的列数算，只为渲染的舞台切分。
+    this.totalColumns = effectiveTotalColumnsFromCircleSize(circleSize)
+    this.split = maniaStageSplit(totalColumnsFromCircleSize(circleSize))
 
     const objects: ManiaColumnObject[] = []
-    const columnQueues: ManiaColumnObject[][] = Array.from({ length: this.split.effectiveTotalColumns }, () => [])
+    const columnQueues: ManiaColumnObject[][] = Array.from({ length: this.totalColumns }, () => [])
     // 20c 号票：转谱（单点/长条）与游玩、难度共用 `toColumnObjects`（`columnObjects.ts`），顺序与 `beatmap.hitObjects` 一一对应。
     let index = 0
-    for (const converted of toColumnObjects(beatmap, this.split.effectiveTotalColumns)) {
+    for (const converted of toColumnObjects(beatmap, this.totalColumns)) {
       const unit = this.toManiaColumnObject(converted, index++)
       objects.push(unit)
       columnQueues[unit.column]!.push(unit)
@@ -240,9 +244,9 @@ export class ManiaRuleset implements ModeRuleset {
 
     this.objects = objects
     this.columnQueues = columnQueues
-    this.columnCursor = new Array(this.split.effectiveTotalColumns).fill(0)
+    this.columnCursor = new Array(this.totalColumns).fill(0)
     this.firstObjectTimeMs = beatmap.hitObjects.length > 0 ? beatmap.hitObjects[0]!.time : 0
-    this.mostValidStates = Array.from({ length: this.split.effectiveTotalColumns }, () => createMostValidObjectState())
+    this.mostValidStates = Array.from({ length: this.totalColumns }, () => createMostValidObjectState())
 
     this.totalCount = objects.reduce((sum, o) => sum + (o.kind === 'tap' ? 1 : 2), 0)
     this.judgedCount = 0
@@ -539,7 +543,7 @@ export class ManiaRuleset implements ModeRuleset {
 
   private applyInputNow(input: ManiaInputEvent): void {
     const { column, action, timeMs } = input
-    if (column < 0 || column >= this.split.effectiveTotalColumns) return
+    if (column < 0 || column >= this.totalColumns) return
     this.sweepPassiveBefore(timeMs)
     // 26c 号票：每一次输入先经 `deliveryKeyMs()` 算出投递键——`holdInputLog` 记的就是这个值，
     // 不是原始 `timeMs`，见该字段注释。
@@ -987,7 +991,7 @@ export class ManiaRuleset implements ModeRuleset {
     // 28b-fix 号：`SamplePlaybackPosition`（`DrawableManiaHitObject.cs:29-36`）=
     // `HitObject.Column / playfield.TotalColumns`——不是 `triggerColumnFeedback` 那条
     // `(effectiveTotalColumns-1)` 公式（那条公式本身也已经改成不声像,见该方法注释）。
-    const position = this.split.effectiveTotalColumns > 0 ? column / this.split.effectiveTotalColumns : 0.5
+    const position = this.totalColumns > 0 ? column / this.totalColumns : 0.5
     this.soundListener?.({ kind: 'judgement', result: jr, samples: isHit(jr.type) ? samples : [], position })
     if (adaptiveKey !== undefined && jr.hasHitWindows) {
       this.feedAdaptiveSpeed(jr, adaptiveKey, jr.endTimeMs, jr.timeOffsetMs, jr.type)
