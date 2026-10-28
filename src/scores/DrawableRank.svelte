@@ -7,7 +7,7 @@
   // 下面所有尺寸都是「64×32 里的值 ÷ 32 × 高」，写成 `cqh`（相对本元素的高）。
   // 圆角：官方 `CircularContainer`，全圆角。
   // 底色：评级色（`colourVar`，本仓的 `--rank-*`）。
-  // 字母（`DrawableRank.cs:49-61`）：本仓的数字字体（`--font-family-mono`，同排行榜的评级字母）；字号 25、字距 −3、上内边距 5；
+  // 字母（`DrawableRank.cs:49-61`）：字族用基础字族的令牌（`--font-family-rank`，46g 修复轮 C 裁定 4；官方 `OsuFont.Numeric`，`DrawableRank.cs:56`），字重 700（打包的最粗）；字号 25、字距 −3、上内边距 5；
   //   阴影黑 0.3、偏移 (0, 0.08)（官方 `ShadowColour`、`ShadowOffset`）。阴影用 `filter: drop-shadow`，画在字的下面，不压字。
   // 字母颜色（`:89-117`，按评级取）：X、S 金色竖直渐变；XH、SH 白到银蓝竖直渐变；A、B、C、D 各一色；颜色进令牌（`--rank-letter-*`，见 app.css）。
   // 不做 Triangles 纹理（D297，归 43n）。字体不用官方的 Venera：字族名指向 `ppy.osu.Game.Resources`，`CLAUDE.md`「素材版权边界」写明永不可抄。
@@ -66,7 +66,7 @@
   }
 
   .drawable-rank-letter {
-    font-family: var(--font-family-mono, monospace);
+    font-family: var(--font-family-rank);
     font-weight: var(--font-weight-bold, 700);
     font-size: 78.125cqh; /* 25 ÷ 32 */
     letter-spacing: -9.375cqh; /* −3 ÷ 32 */

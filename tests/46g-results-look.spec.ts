@@ -429,11 +429,13 @@ async function resolveColours(page: Page, exprs: readonly string[]): Promise<Rgb
 interface Ctx {
   /** `var(--danger)` 解析出的 rgb：失败的 S 变红时用。 */
   danger: Rgb
+  /** `var(--text-primary)` 解析出的 rgb：失败的 S 的白端（46g 修复轮 C 裁定 2：官方的白在本仓对应这个令牌）。 */
+  textPrimary: Rgb
 }
 
 async function contextOf(page: Page): Promise<Ctx> {
-  const resolved = await resolveColours(page, ['var(--danger)'])
-  return { danger: resolved[0] ?? [0, 0, 0] }
+  const resolved = await resolveColours(page, ['var(--danger)', 'var(--text-primary)'])
+  return { danger: resolved[0] ?? [0, 0, 0], textPrimary: resolved[1] ?? [0, 0, 0] }
 }
 
 /** `resolveColours` 的结果按变量名对上号。 */
@@ -479,9 +481,9 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
     nearly(f.opacity, exp.failedS.alpha, TOL_OPACITY, `${at}：失败的 S 的不透明度`)
     nearly(f.f, exp.failedS.offsetY, TOL_PX, `${at}：失败的 S 的竖直位移`)
     nearly((Math.atan2(f.b, f.a) * 180) / Math.PI, exp.failedS.rotation, TOL_DEG, `${at}：失败的 S 的旋转`)
-    // color-mix(in srgb, var(--danger) P%, #fff)：P = red × 100。
+    // color-mix(in srgb, var(--danger) P%, var(--text-primary))：P = red × 100（46g 修复轮 C：白端从 #fff 改为令牌）。
     const red = exp.failedS.red
-    const mixed: Rgb = [0, 1, 2].map((k) => red * (ctx.danger[k] ?? 0) + (1 - red) * 255) as Rgb
+    const mixed: Rgb = [0, 1, 2].map((k) => red * (ctx.danger[k] ?? 0) + (1 - red) * (ctx.textPrimary[k] ?? 0)) as Rgb
     nearlyRgb(parseColour(f.colour), mixed, `${at}：失败的 S 的颜色`)
   }
 
@@ -620,6 +622,103 @@ test('全中一局（X）：分数与统计项的淡入（裁定 5），各时�
     await freezeResultsAt(page, t)
     expectStatsAt(await readScene(page), t, '全中')
   }
+  expect(errors).toEqual([])
+})
+
+// ---- 修复轮 C（46g 裁定 3、4、5）：成绩卡的顺序、圈的上边距与小牌的盒子 -----------------------------------------------
+
+interface Box {
+  top: number
+  bottom: number
+  left: number
+  right: number
+}
+
+function needBox(b: Box | null, what: string): Box {
+  expect(b, `${what} 应当在 DOM 里`).not.toBeNull()
+  return b ?? { top: 0, bottom: 0, left: 0, right: 0 }
+}
+
+/** 下面的块不压住上面的块：它的 top 在上面的 top 之下，且不早于上面的 bottom（容差 TOL_PX）。 */
+function expectBelow(upper: { name: string; box: Box }, lower: { name: string; box: Box }): void {
+  expect(lower.box.top, `顺序：${lower.name}（top ${lower.box.top}）应当在${upper.name}（top ${upper.box.top}）下面`).toBeGreaterThan(upper.box.top)
+  expect(lower.box.top, `顺序：${lower.name} 压住了${upper.name}（${upper.name} 的 bottom ${upper.box.bottom}）`).toBeGreaterThanOrEqual(upper.box.bottom - TOL_PX)
+}
+
+function intersects(a: Box, b: Box): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+// 修复轮 C：成绩卡从上到下照官方 `ExpandedPanelMiddleContent.cs:96-190`（标题、艺术家 → 上边距 40 → 圈 → 总分 → 星数、mods → 难度名、谱师 → 统计项），
+// 六个小牌（这一局六个都显示）的盒子不与标题、艺术家、星数一行、总分相交，小牌字母用基础字族（`--font-family-rank`）。
+test('全中一局（X）终态（修复轮 C）：成绩卡的上下顺序与圈的上边距 40；六个小牌的盒子不压标题、艺术家、星数一行、总分；小牌字母用基础字族', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playOsuRound(page, testInfo, OSZ_X, PLAN_X)
+  await freezeResultsAt(page, TIMELINE_END)
+  const layout = await page.evaluate(() => {
+    const rect = (el: Element | null): { top: number; bottom: number; left: number; right: number } | null => {
+      if (el === null) return null
+      const r = el.getBoundingClientRect()
+      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }
+    }
+    const q = (sel: string): Element | null => document.querySelector(sel)
+    const stars = q('[data-testid="results-stars"]')
+    const letter = q('.drawable-rank-letter')
+    return {
+      title: rect(q('[data-testid="results-title"]')),
+      artist: rect(q('[data-testid="results-artist"]')),
+      circle: rect(q('[data-testid="results-accuracy-circle"]')),
+      score: rect(q('[data-testid="results-score"]')),
+      starsRow: rect(stars === null ? null : stars.parentElement),
+      difficulty: rect(q('[data-testid="results-difficulty"]')),
+      creator: rect(q('[data-testid="results-creator"]')),
+      stats: rect(q('dl.stats')),
+      badges: Array.from(document.querySelectorAll('[data-testid="results-accuracy-circle"] [data-testid^="results-rank-badge-"]')).map((b) => ({
+        label: (b as HTMLElement).dataset.testid ?? '',
+        opacity: getComputedStyle(b).opacity,
+        box: rect(b),
+      })),
+      badgeLetterFont: letter === null ? '' : getComputedStyle(letter).fontFamily,
+    }
+  })
+
+  const title = { name: '标题', box: needBox(layout.title, '标题') }
+  const artist = { name: '艺术家', box: needBox(layout.artist, '艺术家') }
+  const circle = { name: '准确率圈', box: needBox(layout.circle, '准确率圈') }
+  const score = { name: '总分', box: needBox(layout.score, '总分') }
+  const starsRow = { name: '星数与 mods 一行', box: needBox(layout.starsRow, '星数一行') }
+  const difficulty = { name: '难度名', box: needBox(layout.difficulty, '难度名') }
+  const creator = { name: '谱师', box: needBox(layout.creator, '谱师') }
+  const stats = { name: '统计项', box: needBox(layout.stats, '统计项') }
+
+  // 顺序（裁定 5）。拔线：① 把 <AccuracyCircle> 挪回星数那一行下面（Results.svelte），本段红（c1）；② 把 data-testid="results-score" 放回 dl.stats，本段红（c2）。
+  expectBelow(title, artist)
+  expectBelow(artist, circle)
+  expectBelow(circle, score)
+  expectBelow(score, starsRow)
+  expectBelow(starsRow, difficulty)
+  expectBelow(difficulty, creator)
+  expectBelow(creator, stats)
+  // 圈的上边距 40（官方 `ExpandedPanelMiddleContent.cs:110`，`Margin Top 40`），量从艺术家的下缘到圈的上缘。
+  // 拔线：把 `.accuracy-circle` 的 margin 上边距 40 改成 0（AccuracyCircle.svelte，即 c5），本段红（读到 0，期望 40）。
+  nearly(circle.box.top - artist.box.bottom, 40, TOL_PX, '圈的上边距（艺术家下缘到圈的上缘）')
+
+  // 小牌的盒子（裁定 3、5）：六个都显示的那一局，盒子不与标题、艺术家、星数一行、总分相交。
+  // 拔线：把 `.badge-layer` 上移 30 px（AccuracyCircle.svelte 的 top: -30px，即 c4），小牌压住艺术家，本段红。
+  expect(layout.badges.length, '六个小牌都在 DOM 里').toBe(6)
+  for (const badge of layout.badges) {
+    expect(badge.opacity, `小牌 ${badge.label} 应当显示`).toBe('1')
+    const box = needBox(badge.box, `小牌 ${badge.label}`)
+    for (const other of [title, artist, starsRow, score]) {
+      expect(intersects(box, other.box), `小牌 ${badge.label}（${JSON.stringify(box)}）与${other.name}（${JSON.stringify(other.box)}）相交`).toBe(false)
+    }
+  }
+
+  // 小牌字母的字族（裁定 4）：基础字族的令牌（--font-family-rank），不是等宽。
+  // 拔线：DrawableRank.svelte 的 .drawable-rank-letter 字族改回 var(--font-family-mono, monospace)，本段红（c3）。
+  expect(layout.badgeLetterFont.startsWith('Poppins'), `小牌字母的字族（${layout.badgeLetterFont}）应当是基础字族（--font-family-rank），不是等宽`).toBe(true)
+
   expect(errors).toEqual([])
 })
 

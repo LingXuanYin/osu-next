@@ -274,17 +274,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         <header class="card-info">
           <p class="info-title" data-testid="results-title">{beatmapInfo.title}</p>
           <p class="info-artist" data-testid="results-artist">{beatmapInfo.artist}</p>
-          <p class="info-version">
-            <span data-testid="results-difficulty">{beatmapInfo.version}</span>
-          </p>
-          <p class="info-creator">谱师 <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
-          <p class="info-line">
-            <span class="info-stars" data-testid="results-stars"><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
-            <span class="info-mods" data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : '无 Mod'}</span>
-          </p>
         </header>
       {/if}
 
+      <!-- 46g 修复轮 C 裁定 5（官方 `ExpandedPanelMiddleContent.cs:96-190`）：标题、艺术家 → 上边距 40 → 圈（高 230）→ 总分 → 星数、mods → 难度名、谱师 → 统计项。 -->
       <AccuracyCircle
         rank={displayRank}
         accuracy={state.accuracy}
@@ -295,9 +288,22 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         {cutoffs}
       />
 
+      <p class="total-score" data-testid="results-score" style:opacity={scoreOpacityAt(statElapsed)}><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></p>
+
+      {#if beatmapInfo}
+        <div class="card-meta">
+          <p class="info-line">
+            <span class="info-stars" data-testid="results-stars"><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
+            <span class="info-mods" data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : '无 Mod'}</span>
+          </p>
+          <p class="info-version">
+            <span data-testid="results-difficulty">{beatmapInfo.version}</span>
+          </p>
+          <p class="info-creator">谱师 <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
+        </div>
+      {/if}
+
       <dl class="stats">
-        <dt>分数</dt>
-        <dd data-testid="results-score" style:opacity={scoreOpacityAt(statElapsed)}><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></dd>
         <dt>准确率</dt>
         <!-- 43p（N6）：官方 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），
              向下取整、永不进位；旧写法 `(x*100).toFixed(2)` 会把 89.9999% 显示成 90.00%。 -->
@@ -558,9 +564,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     white-space: nowrap;
   }
 
-  /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14 / 难度名 16 / 谱师 12，这里取相对字号）。 */
+  /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14 / 难度名 16 / 谱师 12，这里取相对字号）。
+   * 46g 修复轮 C（裁定 5）：各块之间没有额外间距，照官方的 `FillFlowContainer`（无 Spacing）；标题、艺术家之下的 40 是圈的上边距，写在 `AccuracyCircle.svelte`。 */
   .card-info {
-    margin: 0 0 0.5rem;
+    margin: 0;
   }
 
   .info-title {
@@ -579,7 +586,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   .info-version,
   .info-creator {
-    margin: 0.25rem 0 0;
+    margin: 0;
     font-size: 0.85rem;
   }
 
@@ -587,7 +594,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     display: flex;
     justify-content: center;
     gap: 0.75rem;
-    margin: 0.5rem 0 0;
+    margin: 0;
     font-size: 0.85rem;
   }
 
@@ -606,13 +613,26 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     color: var(--text-secondary, #999);
   }
 
+  /* 总分（官方 `TotalScoreCounter.cs:60-68`：Torus 60、Light、等宽数字（`FixedWidthText`）、字距 −5、千分位）。
+   * 字族与字重用本仓令牌。位于圈下面，底外边距 5（官方 `ExpandedPanelMiddleContent.cs:121-124`）。 */
+  .total-score {
+    margin: 0 0 5px;
+    font-family: var(--font-family-base);
+    font-size: 60px;
+    font-weight: var(--font-weight-light);
+    line-height: 1;
+    letter-spacing: -5px;
+    text-align: center;
+  }
+
+  /* 统计项在谱面信息下面 20（官方外层 `FillFlowContainer` 的 `Spacing = 20`，`ExpandedPanelMiddleContent.cs:93`）。 */
   .stats {
     display: grid;
     grid-template-columns: auto auto;
     justify-content: center;
     column-gap: 1.5rem;
     row-gap: 0.5rem;
-    margin: 0 auto 0.5rem;
+    margin: 20px auto 0.5rem;
   }
 
   .stats dt {
@@ -621,7 +641,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   /* 46d 2b：字距照官方统计计数器（StatisticCounter.cs:21-22、AccuracyStatistic.cs:54-55：Torus 20、Spacing -2）
-   * 换成字号比例 -2 / 20 = -0.1em。分数行对应的 TotalScoreCounter（Torus 60、-5）字号不同，这里取同一行的 -0.1em。 */
+   * 换成字号比例 -2 / 20 = -0.1em。总分已不在统计项里，它的字距见 `.total-score`。 */
   .stats dd {
     text-align: left;
     margin: 0;

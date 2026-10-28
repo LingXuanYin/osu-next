@@ -174,27 +174,30 @@
     {/each}
   </svg>
 
-  {#each badges as b, i (i)}
-    <div
-      class="badge"
-      data-testid={`results-rank-badge-${b.label}`}
-      data-appear-at={b.appearAt}
-      style:left={`${b.x - BADGE_W / 2}px`}
-      style:top={`${b.y - BADGE_H / 2}px`}
-      style:opacity={b.alpha}
-    >
-      <DrawableRank rank={b.rank} colourVar={b.colourVar} />
-      <span
-        class="badge-glow"
-        style:opacity={b.overlayAlpha}
-        style:box-shadow={`0 0 10px color-mix(in srgb, var(${b.colourVar}) 20%, transparent)`}
-      ></span>
-    </div>
-  {/each}
+  <!-- 46g 裁定 3：评级小牌整层 aria-hidden。圈心字母与成绩卡的可读名称不变，读屏不再把六个小牌的字母读出来。 -->
+  <div class="badge-layer" aria-hidden="true">
+    {#each badges as b, i (i)}
+      <div
+        class="badge"
+        data-testid={`results-rank-badge-${b.label}`}
+        data-appear-at={b.appearAt}
+        style:left={`${b.x - BADGE_W / 2}px`}
+        style:top={`${b.y - BADGE_H / 2}px`}
+        style:opacity={b.alpha}
+      >
+        <DrawableRank rank={b.rank} colourVar={b.colourVar} />
+        <span
+          class="badge-glow"
+          style:opacity={b.overlayAlpha}
+          style:box-shadow={`0 0 10px color-mix(in srgb, var(${b.colourVar}) 20%, transparent)`}
+        ></span>
+      </div>
+    {/each}
+  </div>
 
   <div class="letter" style={letterStyle}>
     <div class="super-flash" style:opacity={timeline.rankText.superFlashAlpha} aria-hidden="true"></div>
-    <span class="flash" style:opacity={timeline.rankText.flashAlpha} style:color={`var(${cssVar})`} aria-hidden="true">{text}</span>
+    <span class="flash" style:opacity={timeline.rankText.flashAlpha} style:color={`var(${cssVar})`} style:letter-spacing={`${RANK_LETTER_SPACING_EM}em`} aria-hidden="true">{text}</span>
     <div class="letter-text" style={textStyle}>
       <div class="rank-glow" aria-hidden="true" data-testid="results-rank-glow" style:color={`var(${cssVar})`}>
         <FixedWidthText text={text} />
@@ -208,7 +211,7 @@
         class="failed-s"
         aria-hidden="true"
         style:opacity={failed.alpha}
-        style:color={`color-mix(in srgb, var(--danger) ${failed.red * 100}%, #fff)`}
+        style:color={`color-mix(in srgb, var(--danger) ${failed.red * 100}%, var(--text-primary))`}
         style:transform={`translateY(${failed.offsetY}px) rotate(${failed.rotation}deg)`}>S</span
       >
     {/if}
@@ -216,11 +219,12 @@
 </div>
 
 <style>
+  /* 上边距 40、高 230：官方 `ExpandedPanelMiddleContent.cs:106-119`（容器 `Margin Top 40`、`Height 230`）。小牌的轨道伸到圈顶上方约 22，靠这 40 放下它。 */
   .accuracy-circle {
     position: relative;
     width: min(100%, 230px);
     aspect-ratio: 1;
-    margin: 0 auto 0.5rem;
+    margin: 40px auto 0;
   }
 
   .ring {
@@ -238,6 +242,12 @@
 
   .ring-accuracy {
     stroke: none;
+  }
+
+  .badge-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
   }
 
   .badge {
@@ -263,20 +273,24 @@
     pointer-events: none;
   }
 
-  /* 评级字母：官方 `RankText.cs:51` 字号 76。字距在 `letter-spacing` 上（`RankText.cs:49`，见 `resultsRank.ts`）。 */
+  /* 评级字母：官方 `RankText.cs:51` 字号 76、`OsuFont.Numeric`。字族用基础字族的令牌（46g 修复轮 C 裁定 4）；字重取打包的最粗（700）。字距在 `letter-spacing` 上（`RankText.cs:49`，见 `resultsRank.ts`）。 */
   .letter-text {
     position: relative;
+    font-family: var(--font-family-rank);
     font-size: 76px;
-    font-weight: 800;
+    font-weight: var(--font-weight-bold);
     line-height: 1;
   }
 
+  /* 字面：官方的白在本仓对应 `--text-primary`（46g 裁定 2）。不加阴影：官方 `RankText` 的字是 `Shadow = false`（`GlowingSpriteText.cs:71`、`RankText.cs:93`）。
+     全站默认阴影（`app.css` 的 `:where(*)`）若落在这里，后一个字母的阴影会压在前一个字母的字面上（46g 修复轮 C 探针，见进度日志）。 */
   .rank {
     position: relative;
-    color: #fff;
+    color: var(--text-primary);
+    text-shadow: none;
   }
 
-  /* 光晕是字的一份副本，画在字的下面（46e，DEBTS D282）。 */
+  /* 光晕是字的一份模糊副本，画在字的下面（官方 `GlowingDrawable`：整串字模糊后 `DrawOriginal`，字本身不带阴影，`GlowingSpriteText.cs:71`；46e，DEBTS D282）。 */
   .rank-glow {
     position: absolute;
     inset: 0;
@@ -284,6 +298,7 @@
     mix-blend-mode: plus-lighter;
     pointer-events: none;
     user-select: none;
+    text-shadow: none;
   }
 
   /* beatSync 挂载（38 号票）：`beat-live`/`idle` 由 `attachBeatSync` 写入 `<main>`，见 `Results.svelte` 原注释。 */
@@ -296,18 +311,20 @@
     }
   }
 
-  /* 闪光层：官方 `RankText.cs:73-96`，模糊 35、放大 1.8、加法混合。 */
+  /* 闪光层：官方 `RankText.cs:73-96`，模糊 35、放大 1.8、加法混合；字 `Shadow = false`（`RankText.cs:93`）。 */
   .flash {
     position: absolute;
     left: 50%;
     top: 50%;
+    font-family: var(--font-family-rank);
     font-size: 76px;
-    font-weight: 800;
+    font-weight: var(--font-weight-bold);
     white-space: nowrap;
     transform: translate(-50%, -50%) scale(1.8);
     filter: blur(35px);
     mix-blend-mode: plus-lighter;
     pointer-events: none;
+    text-shadow: none;
   }
 
   /* 白色大光晕：官方 `RankText.cs:54-72`，150 见方、模糊 85、加法混合。 */
@@ -324,10 +341,13 @@
     pointer-events: none;
   }
 
+  /* 失败的 S（官方 `RankText(ScoreRank.S)`，`Shadow = false`）：字族、字重同圈心字母，不加阴影。 */
   .failed-s {
     position: absolute;
+    font-family: var(--font-family-rank);
     font-size: 76px;
-    font-weight: 800;
+    font-weight: var(--font-weight-bold);
     line-height: 1;
+    text-shadow: none;
   }
 </style>
