@@ -101,3 +101,21 @@
 7. 第二阶段的回归加三份：`gameplay-osu-tracer`、`17d-osu-stacked-press`、`43p-songselect-leaderboard-look`。
 
 **修复轮 A**（不开浏览器，现在派）：裁定 1–4，[brief](../lane-reports-2026-10-01/46-impeccable/46h/fix-a-brief.md)。
+
+## 修复轮 A 审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里；证据在 `lane/46h` 工作树的 `.tmp/46h/evidence/fix-a/`。代码由 leader 按路径提交在 `lane/46h`（`ca368195`）。没开浏览器。
+
+**leader 复核**
+- 直接：逐文件重跑单测，`statisticGrid` 15/15、`resultsBreakdown` 15/15。
+- 读 diff：`App.svelte`、`SongSelect.svelte` 没动。现有断言照「第一阶段审查」裁定 1、2 改了七处。读「判定次数」的 `4 / 4` 没动。
+- 回源：官方摇铃的 tick 是 `IgnoreJudgement`（`osu.Game.Rulesets.Taiko/Objects/SwellTick.cs:11`），不进结算页的判定行。所以本仓摇铃只出一个 LargeBonus，与官方一致。
+
+**不按键的局**（实现方在 node 里推进 ruleset，全程不输入，读 `hasFailed`）：
+- osu、catch、mania 的夹具都不失败。
+- taiko 的原夹具（5 个 don）会失败。taiko 的血量从 0 往上攒（`AccumulatingHealthProcessor`），一下不按，判完最后一个物件就失败。
+- 改用只有一个摇铃的新夹具：官方在整谱没有加血物件时把血拉满（`TaikoHealthProcessor.cs:34-38`），所以不失败。
+
+**裁定**
+1. 接受。
+2. `tests/helpers/visibility22h4-fixtures.ts` 的注释说「HP 0：整局全漏接也不会失败」，对 taiko 不成立。第二阶段顺手改这一句注释，只改注释。
