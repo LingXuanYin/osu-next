@@ -1,6 +1,6 @@
 // 18g（D245 / D246）：摇铃的目标环与扩张环、判定后本体淡出，鼓卷 tick 的位置 / 未命中形状 / HD 淡出——端到端 spec（钩子读数）。
 //
-// **本 spec 在第一阶段没有运行**（不开浏览器）。第二阶段由 leader 跑；失败时看断言消息（每条的读数写在消息里）。
+// **本 spec 在第一阶段和 fix1 轮都没有运行**（不开浏览器）。第二阶段由 leader 跑；失败时看断言消息（每条的读数写在消息里）。
 //
 // 夹具（自造，非社区谱面，纯 ASCII）：一行红线 120 BPM（拍长 500 ms），SM 1.4，SV 1（Multiplier 2.8）。
 //   - 3000  hit（don）；
@@ -18,13 +18,11 @@
 //   T3 鼓卷 tick 位置：副本 `src/modes/taiko/TaikoPlayfieldRenderer.ts` 把 `tv.graphics.position.set((tick.time - obj.time) * obj.scrollPxPerMs * screenPxPerOsuPxMs, 0)` 改成
 //      `tv.graphics.position.set(i * 20, 0)` → T3 红（tick 相对头心的偏移斜率不再等于头的滚速）。
 //   T4 未命中的 tick：副本把 `inWindow` 的上界 `tick.time + tick.hitWindowMs` 改成 `tick.time + 10000` → T4 红（首个 tick 过了判定窗口，在第二个 tick 时刻之后仍画着）。
-//   T5 HD 淡出：副本把 `tv.graphics.alpha = this.visibility.hidden ? ... : 1` 整行改成 `tv.graphics.alpha = 1` → T5 红。
+//   T5 HD 淡出：副本 `TaikoPlayfieldRenderer.ts` 把 `const hdAlpha = this.visibility.hidden ? taikoHdAlphaForObject(trackTimeMs, tick.time, preempt, increased) : 1` 改成 `const hdAlpha = 1` → T5 红（未命中的 tick 在 HD 下不淡出）。
 //   T6 扩张环：副本 `src/modes/taiko/swellRings.ts` 的 `advanceSwellExpanding` 直接 `return state`（阻尼不走）→ T6 红（扩张环尺度停在 1，连打中的最大读数不超过 1.5）。
-//   T7（阻塞，未接，见下）命中的 tick 200 ms 放大淡出。
-//   T8（阻塞，未接，见下）HD 下命中的 tick 淡出。
-//
-// 阻塞：命中后的 tick 变换（`DrawableDrumRollTick.cs:81-83`）需要每个 tick 的判定时刻，`TaikoDrumRollTickState` 没有这个字段，本票不改 `TaikoRuleset.ts`。
-// T7、T8 用 `test.skip` 占位，接上字段后再写正文。
+//   T7 命中的 tick 200 ms 放大淡出、判定时刻（两根拔线，各自红）：(a) 副本 `src/modes/taiko/TaikoRuleset.ts` 把 `tick.judgedAtMs = atTimeMs` 改成 `tick.judgedAtMs = tick.time` → T7 红（判定时刻落在 tick 时刻，离按键约 30 ms，超出 ±15 ms 容差）；(b) 副本 `TaikoPlayfieldRenderer.ts` 把 `tv.graphics.scale.set(hitState ? hitState.scale : 1)` 改成 `tv.graphics.scale.set(1)` → T7 红（尺度读 1，不是 1 + 0.4·OutQuint）。
+//   T8 HD 下命中 tick 的 alpha：副本 `TaikoPlayfieldRenderer.ts` 把 `tv.graphics.alpha = hdAlpha * (hitState ? hitState.alpha : 1)` 改成 `tv.graphics.alpha = hitState ? hitState.alpha : 1` → T8 红（HD 下命中后 alpha 变回 1 − OutQuint，不是 0）。
+//   T9 中心圆旋转：副本 `src/modes/taiko/swellRings.ts` 的 `advanceSwellCentreRotation` 直接 `return currentDeg` → T9 红（旋转停在 0，`max > 0` 不成立）。
 
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
@@ -115,7 +113,8 @@ ${[
 }
 
 /** 导入、开局（播放中），等 400 ms 让画布尺寸落定（同 18d），再暂停。 */
-async function startFixture(page: Page, hd = false): Promise<void> {
+/** 开始播放（不暂停）。HD 与 `startFixture(page, true)` 同一套选 mod 的步骤；非 HD 直接导入并开始。 */
+async function startPlaying(page: Page, hd = false): Promise<void> {
   await gotoSongSelect(page)
   if (hd) {
     await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-taiko18g.osz', mimeType: 'application/octet-stream', buffer: buildFixtureTaiko18gOsz() })
@@ -132,6 +131,10 @@ async function startFixture(page: Page, hd = false): Promise<void> {
   } else {
     await importOszAndStart(page, buildFixtureTaiko18gOsz(), 'fixture-taiko18g')
   }
+}
+
+async function startFixture(page: Page, hd = false): Promise<void> {
+  await startPlaying(page, hd)
   await page.waitForTimeout(400)
   await pauseOnce(page)
 }
@@ -140,6 +143,18 @@ async function readSnap(page: Page): Promise<TaikoVisibilitySnapshot> {
   const snap = await readVisibility<TaikoVisibilitySnapshot>(page)
   expect(snap, '钩子 __owVisibility 应当存在').not.toBeNull()
   return snap!
+}
+
+/** 页面里现在的谱面时刻（`tests/helpers/trackTime.ts` 装的 `__owCurrentTrackTimeMs`）。读不到有限值就失败，不静默跳过。 */
+async function currentTrackTimeMs(page: Page): Promise<number> {
+  const t = await page.evaluate(() => (window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? NaN)
+  expect(Number.isFinite(t), '__owCurrentTrackTimeMs 应当返回有限的谱面时刻').toBe(true)
+  return t
+}
+
+/** 鼓卷（`FX.rollStart`）里时刻为 `time` 的 tick 的读数；不在读数里则为 undefined。 */
+function tickAt(snap: TaikoVisibilitySnapshot, time: number) {
+  return snap.objects.find((o) => o.kind === 'drumroll' && o.time === FX.rollStart)?.drumRoll?.ticks?.find((t) => t.time === time)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -316,15 +331,105 @@ test('18g（D245）T6：连打过程中扩张环尺度随完成度单调增、�
 })
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// T7、T8：阻塞（未接，见文件头）。占位，不写正文。
+// T7 命中的 tick 的变换（DrawableDrumRollTick.cs:81-83）：判定后 200 ms 内以 OutQuint 放大到 1.4 并淡出；读数是真实 Pixi 状态。
+// 端到端拔线：副本 `src/modes/taiko/drumRollTick.ts` 把 `tickHitTransform` 改成恒返回 `{ scale: 1, alpha: 1 }` → T7 红（100 ms 时尺度不是 1.3875）。
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-test.skip('18g（D246）T7：命中的 tick 200 ms 内放大到 1.4 并淡出（阻塞：TaikoDrumRollTickState 没有判定时刻字段）', async () => {
-  // 接上判定时刻字段后补：按 tick 的命中时刻断言 `tickHitTransform`（`drumRollTick.ts`）的 scale 与 alpha。
+test('18g（D246）T7：命中一个 tick，判定后 200 ms 内放大到 1.4 并淡出；读数的判定时刻与按键时刻一致', async ({ page }) => {
+  test.setTimeout(300_000)
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await startPlaying(page)
+  await waitUntilTrackTime(page, FX.rollStart - 200)
+  // tick 的时刻取自钩子读数，不靠心算。
+  const tick0 = (await readSnap(page)).objects.find((o) => o.kind === 'drumroll' && o.time === FX.rollStart)!.drumRoll!.ticks![0]!
+  // 按键在第一个 tick 之后 30 ms：判定窗口半宽 62.5 ms（TickSpacing/2，间距 125 ms，convert.ts:286）。离 tick 足够远，判定时刻与 tick 时刻才分得开。
+  await waitUntilTrackTime(page, tick0.time + 30)
+  const before = await currentTrackTimeMs(page)
+  await page.keyboard.press('d')
+  const after = await currentTrackTimeMs(page)
+  // 判定之后 100 ms 读，不暂停：暂停会晚到，命中的 tick 在判定后 200 ms 就移除。
+  await waitUntilTrackTime(page, tick0.time + 130)
+  const snap = await readSnap(page)
+  const hit = tickAt(snap, tick0.time)
+  expect(hit, '判定后 100 ms 时命中的 tick 应当仍在场（200 ms 内）').toBeDefined()
+  expect(hit!.judgedAtMs, '命中后判定时刻不应为 null').not.toBeNull()
+  const judged = hit!.judgedAtMs!
+  const bracket = `判定时刻 ${judged} 应落在按键前后的谱面时刻之间（按键前 ${before}，按键后 ${after}，容差 15 ms；tick 时刻 ${tick0.time}）`
+  expect(judged, bracket).toBeGreaterThanOrEqual(before - 15)
+  expect(judged, bracket).toBeLessThanOrEqual(after + 15)
+  // 读数的尺度与 alpha 应当等于 `tickHitTransform(读数的时刻 − 判定时刻)`：OutQuint，200 ms 内放大到 1.4 并淡出。
+  const elapsed = snap.trackTimeMs - judged
+  expect(elapsed, `读数时刻 ${snap.trackTimeMs} 与判定时刻 ${judged} 之差 ${elapsed} 应在 (20, 200) ms 内，否则这一读不在变换之中`).toBeGreaterThan(20)
+  expect(elapsed).toBeLessThan(200)
+  const p = Math.min(1, Math.max(0, elapsed / 200))
+  const eased = 1 - Math.pow(1 - p, 5)
+  expect(Math.abs(hit!.scale - (1 + 0.4 * eased)), `尺度 ${hit!.scale} 应为 1 + 0.4·OutQuint(${p.toFixed(3)}) = ${1 + 0.4 * eased}`).toBeLessThan(1e-3)
+  expect(Math.abs(hit!.alpha - (1 - eased)), `alpha ${hit!.alpha} 应为 1 − OutQuint(${p.toFixed(3)}) = ${1 - eased}`).toBeLessThan(1e-3)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test.skip('18g（D246）T8：HD 下命中的 tick 照 22h 的规则淡出（阻塞：同 T7）', async () => {
-  // 接上判定时刻字段后补：HD 下命中的 tick 的 alpha 由命中变换接管（`DrawableDrumRollTick.cs:81-83` 以 HitStateUpdateTime 起算）。
-  // 注意（代码推出，未运行核实）：官方 HD 路径把命中的 tick 的生命期终点设为命中时刻 + SECOND_HIT_WINDOW（TaikoModHidden.cs:61-65，DrawableHit.cs:208 为 30 ms），
-  // 200 ms 的放大淡出会被截到约 30 ms，断言要按这个写，不能照 22h 的淡出写。
+// ---------------------------------------------------------------------------------------------------------------------------------
+// T8 HD 下命中的 tick（裁定 5，TaikoModHidden.cs:45-57）：tick 在命中前已淡到 0，命中之后 alpha 始终为 0，命中的变换不会让它重新出现。
+// 端到端拔线：副本把 `TaikoPlayfieldRenderer.ts` 的 `tv.graphics.alpha = hdAlpha * (…)` 改成 `tv.graphics.alpha = hitState ? hitState.alpha : 1` → T8 红
+// （HD 下命中后 alpha 变回 1 − OutQuint，不是 0）。
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+test('18g（D246）T8：HD 下命中一个 tick，命中前后 alpha 始终为 0', async ({ page }) => {
+  test.setTimeout(300_000)
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await startPlaying(page, true)
+  await waitUntilTrackTime(page, FX.rollStart - 200)
+  const tick0 = (await readSnap(page)).objects.find((o) => o.kind === 'drumroll' && o.time === FX.rollStart)!.drumRoll!.ticks![0]!
+  await waitUntilTrackTime(page, tick0.time - 20)
+  const beforeTick = tickAt(await readSnap(page), tick0.time)
+  expect(beforeTick, 'HD 下命中前 tick 仍应在读数里（alpha 为 0，不是不在场）').toBeDefined()
+  expect(beforeTick!.alpha, `命中前 HD 下 tick 的 alpha 应为 0（HD 淡出已在 tick − 0.625·preempt 之后完成），实际 ${beforeTick!.alpha}`).toBeLessThan(1e-6)
+  await waitUntilTrackTime(page, tick0.time + 30)
+  await page.keyboard.press('d')
+  // 按键后 60 ms 读，不暂停：暂停会晚到，命中的 tick 在判定后 200 ms 就移除。
+  await waitUntilTrackTime(page, tick0.time + 90)
+  const afterTick = tickAt(await readSnap(page), tick0.time)
+  expect(afterTick, '按键后 60 ms 时命中的 tick 应仍在读数里（判定后 200 ms 内）').toBeDefined()
+  expect(afterTick!.scale, `按键后 60 ms 尺度 ${afterTick!.scale} 应大于 1（说明这一下是命中，不是被动未命中）`).toBeGreaterThan(1)
+  expect(afterTick!.alpha, `HD 下命中后 alpha 应仍为 0，实际 ${afterTick!.alpha}`).toBeLessThan(1e-6)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// T9 摇铃中心圆的旋转（DefaultSwell.cs:145-146）：连打时旋转角单调增、不超过目标 completion·Duration/8 度；暂停 300 ms 内不变。
+// 端到端拔线：副本 `src/modes/taiko/swellRings.ts` 把 `advanceSwellCentreRotation` 直接 `return currentDeg` → T9 红（旋转停在 0）。
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+test('18g（D245）T9：连打时摇铃中心圆的旋转角单调增，不超过目标；暂停 300 ms 内不变', async ({ page }) => {
+  test.setTimeout(300_000)
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await startPlaying(page)
+  await waitUntilTrackTime(page, FX.swellBStart + 50)
+  const angles: number[] = []
+  const requiredHits = 16
+  const durationMs = FX.swellBEnd - FX.swellBStart
+  for (let i = 0; i < 20; i++) {
+    await page.keyboard.press(i % 2 === 0 ? 'f' : 'd')
+    await waitForNextRenderFrame(page)
+    const snap = await readVisibility<TaikoVisibilitySnapshot>(page)
+    const swell = snap?.objects.find((o) => o.kind === 'swell' && o.time === FX.swellBStart)
+    if (!swell?.taikoSwell) break
+    angles.push(swell.taikoSwell.centreRotationDeg)
+  }
+  expect(angles.length, '摇铃 B 应当在按键过程中仍在场').toBeGreaterThanOrEqual(2)
+  for (let i = 1; i < angles.length; i++) expect(angles[i], `第 ${i} 次读数不应比上一次小`).toBeGreaterThanOrEqual(angles[i - 1]! - 1e-9)
+  const ceiling = (durationMs / 8) * 1 + 1e-6
+  for (const a of angles) expect(a, `旋转角 ${a} 不应超过满进度的目标 ${durationMs / 8} 度（requiredHits=${requiredHits}）`).toBeLessThanOrEqual(ceiling)
+  expect(Math.max(...angles), '连打后中心圆应当转起来（停在 0 说明阻尼没接上）').toBeGreaterThan(0)
+  await pauseOnce(page)
+  const a = await readSnap(page)
+  await page.waitForTimeout(300)
+  const b = await readSnap(page)
+  const sa = a.objects.find((o) => o.kind === 'swell' && o.time === FX.swellBStart)?.taikoSwell
+  const sb = b.objects.find((o) => o.kind === 'swell' && o.time === FX.swellBStart)?.taikoSwell
+  if (sa && sb) expect(sb.centreRotationDeg, '暂停 300 ms 内中心圆的旋转角不动').toBe(sa.centreRotationDeg)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })

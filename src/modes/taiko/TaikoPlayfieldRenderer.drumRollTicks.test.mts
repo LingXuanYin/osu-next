@@ -24,7 +24,7 @@ const STRONG_SCALE = 1 / 0.65
 const HD_FADE_DURATION = 0.375
 
 function tick(time: number, judged = false, result: HitResult | null = null, hitWindowMs = 50): TaikoDrumRollTickState {
-  return { time, hitWindowMs, judged, result }
+  return { time, hitWindowMs, judged, result, judgedAtMs: judged ? time : null }
 }
 
 test('18g（D246）：tick 的位置与 ruleset 的 tick 时刻一一对应（同一条滚动轴，以鼓卷时刻为原点）', async (t) => {

@@ -213,7 +213,7 @@ test('18d：鼓卷的亮暗（alpha）语义不变——静息 0.45，按已命�
   const { readHook } = installBrowserStubs(t)
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
-  const tick = (judged: boolean) => ({ time: S + 100, hitWindowMs: 50, judged, result: judged ? HitResult.Great : null })
+  const tick = (judged: boolean) => ({ time: S + 100, hitWindowMs: 50, judged, result: judged ? HitResult.Great : null, judgedAtMs: judged ? S + 100 : null })
   const roll = drumRollState(S, S + 1000, 0, 0.1, { ticks: [tick(true), tick(false)] })
   const ruleset = rulesetOf([roll])
   renderer.render(ruleset, S)

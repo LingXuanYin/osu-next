@@ -36,6 +36,9 @@ export const SWELL_EXPANDING_INNER_ALPHA = 0.65
 /** `DefaultSwell.cs:171`、`:174`：判定后本体的淡出 / 放大时长与放大倍率。 */
 export const SWELL_BODY_FADE_MS = 300
 export const SWELL_BODY_FADE_SCALE = 1.4
+/** `DefaultSwell.cs:145-146`：中心圆旋转的阻尼半衰期（毫秒），目标 `completion × Duration / 8`（度）。 */
+export const SWELL_CENTRE_ROTATION_HALF_LIFE_MS = 500
+export const SWELL_CENTRE_ROTATION_DIVISOR = 8
 
 /** 扩张环的目标尺度（`DefaultSwell.cs:147-148`）：`1 + min(4, 4 · completion · 1.3)`。`completion ≥ 1 / 1.3` 时封顶到 `SWELL_TARGET_RING_SCALE`。 */
 export function swellExpandingTargetScale(completion: number): number {
@@ -95,3 +98,22 @@ export function swellBodyJudgementFade(elapsedMs: number): { readonly alpha: num
 function clamp01(x: number): number {
   return Math.min(1, Math.max(0, x))
 }
+
+/**
+ * 18g（D245）：摇铃中心圆（`ArgonSwellCirclePiece` 的星号所在的那一层）的旋转目标，单位是度（osu 的 `Drawable.Rotation` 以度计）。
+ * `DefaultSwell.cs:145-146`：`completion × Duration / 8`，`Duration` 是这根摇铃自己的时长（毫秒，`endTime − time`）。
+ */
+export function swellCentreRotationTargetDeg(completion: number, durationMs: number): number {
+  return (completion * durationMs) / SWELL_CENTRE_ROTATION_DIVISOR
+}
+
+/**
+ * 中心圆旋转的每帧阻尼（`DefaultSwell.cs:145-146`）：`DampContinuously(当前角度, 目标, 500, |Time.Elapsed|)`。
+ * `deltaMs` 是游玩时间的帧间增量（暂停时为 0，角度原样保留）。`deltaMs < 0`（回退 / seek）直接到目标，与扩张环同一条规则。
+ */
+export function advanceSwellCentreRotation(currentDeg: number, completion: number, durationMs: number, deltaMs: number): number {
+  const target = swellCentreRotationTargetDeg(completion, durationMs)
+  if (deltaMs < 0) return target
+  return dampContinuously(currentDeg, target, SWELL_CENTRE_ROTATION_HALF_LIFE_MS, deltaMs)
+}
+
