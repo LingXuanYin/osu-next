@@ -4,7 +4,13 @@
   // 版式取自 `design/screen-main-menu.html` 的 `.mm-button` 一节（该稿已把官方常量与像素/色值
   // 自绘边界梳理清楚，这里按它落地成真实组件）。本项目只剩两个目的地按钮（设置/开始游玩），
   // 见 05 号票面末尾"按钮只有 2 个"的记录与 `.scratch/rebuild/issues/05b-main-menu-screen.md`。
+  // 05f 号票：底色与投影、白色加法层（按下/触发）、悬停放大、标签透明度随宽度、图标跟拍——
+  // 逐条照官方 `MainMenuButton.cs`，出处写在对应代码旁边。
+  import { untrack } from 'svelte'
   import Icon from '../../shell/Icon.svelte'
+  import { resolveBeatSyncFrame, type BeatSyncSource } from '../../shell/beatSync.ts'
+  import { applyEasing } from '../../storyboard/easing.ts'
+
   interface Props {
     role: 'settings' | 'play'
     label: string
@@ -15,8 +21,13 @@
     /** 用回调而不是 `bind:this` 转发 DOM 节点——父组件需要把两个按钮的引用收进一个数组做方向键
      *  导航，`null` 代表组件即将卸载（清理引用）。 */
     bindEl?: (el: HTMLButtonElement | null) => void
+    /** 节拍来源（与 `MenuLogo` 同一个）：悬停时图标跟拍，官方 `OnNewBeat`（`MainMenuButton.cs:197-216`）。 */
+    getBeatSyncSource?: () => BeatSyncSource | null
+    /** 触发计数：父组件每走一次「触发」（点击、键盘回车/空格、logo 转发）就 +1，按钮闪一下
+     *  （官方 `trigger()`，`MainMenuButton.cs:284-294`）。 */
+    triggerCount?: number
   }
-  let { role, label, expanded, onActivate, bindEl }: Props = $props()
+  let { role, label, expanded, onActivate, bindEl, getBeatSyncSource = () => null, triggerCount = 0 }: Props = $props()
 
   function refAction(node: HTMLButtonElement): { destroy(): void } {
     bindEl?.(node)
@@ -26,8 +37,268 @@
       },
     }
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // 官方数值（逐条的出处写在用处旁边）。缓动序号是 `src/storyboard/easing.ts` 逐字照抄的数组下标，
+  // 即 osu-framework `Easing` 枚举的序号（`applyEasing(序号, 归一化进度)`）。
+  // ---------------------------------------------------------------------------------------------
+
+  /** 官方 `ButtonSystem.BUTTON_WIDTH`，与 CSS `.mm-button.is-expanded` 的 `140px` 同值。 */
+  const BUTTON_WIDTH = 140
+  /** `MainMenuButton.cs:229`：悬停时 `ResizeTo(initialSize * (1.5, 1), 500, OutElastic)`。 */
+  const HOVER_WIDTH_RATIO = 1.5
+  /** `MainMenuButton.cs:229`、`:241-242`：宽度变化时长。 */
+  const RESIZE_MS = 500
+  /** `MainMenuButton.cs:35`：`HOVER_SCALE`。 */
+  const HOVER_SCALE = 1.2
+  /** `MainMenuButton.cs:34`：`BOUNCE_COMPRESSION`；`HOVER_SCALE * BOUNCE_COMPRESSION` = 1.08。 */
+  const BOUNCE_COMPRESSION = 0.9
+  /** `MainMenuButton.cs:36`：`BOUNCE_ROTATION`（度）。 */
+  const BOUNCE_ROTATION = 8
+  /** `MainMenuButton.cs:208`：`MoveToY(-10, duration, Easing.Out)`。 */
+  const BOUNCE_LIFT = -10
+  /** `MainMenuButton.cs:237-239`：离开悬停时图标的复位时长（旋转与位移 500，缩放 200）。 */
+  const ICON_RESET_MS = 500
+  const ICON_SCALE_RESET_MS = 200
+
+  /** osu-framework `Easing.Out`（序号 1，即 OutQuad）。 */
+  const EASE_OUT = 1
+  /** osu-framework `Easing.In`（序号 2，即 InQuad）。 */
+  const EASE_IN = 2
+  /** `Easing.InOutSine`（序号 17）。 */
+  const EASE_IN_OUT_SINE = 17
+  /** `Easing.OutElastic`（序号 25）。 */
+  const EASE_OUT_ELASTIC = 25
+
+  // ---------------------------------------------------------------------------------------------
+  // 变换队列：每个可动属性一条 `Chan`，语义照官方 `Transformable`——一段变换是 `[t0, t1)` 内
+  // 从 `from` 按缓动走到 `to`；`settle()` 相当于 `ClearTransforms()`（停在当前值）。时间轴是
+  // `performance.now()`，与 `beatSync.ts` 的 `attachBeatSync` 默认时钟同源。
+  // ---------------------------------------------------------------------------------------------
+
+  interface Seg {
+    readonly t0: number
+    readonly t1: number
+    readonly from: number
+    readonly to: number
+    readonly ease: number
+  }
+  interface Chan {
+    /** 没有活动段时的值。 */
+    base: number
+    segs: Seg[]
+  }
+  function chan(value: number): Chan {
+    return { base: value, segs: [] }
+  }
+  function sample(c: Chan, now: number): number {
+    let value = c.base
+    for (const s of c.segs) {
+      if (now < s.t0) break
+      if (now < s.t1) return s.from + (s.to - s.from) * applyEasing(s.ease, (now - s.t0) / (s.t1 - s.t0))
+      value = s.to
+    }
+    return value
+  }
+  /** 官方 `ClearTransforms()`：正在走的变换停在当前值，之后的段从这里起。 */
+  function settle(c: Chan, now: number): void {
+    c.base = sample(c, now)
+    c.segs = []
+  }
+  /** 官方 `TransformTo(to, duration, easing)`：先 settle，再加一段。 */
+  function tweenTo(c: Chan, now: number, to: number, duration: number, ease: number): void {
+    settle(c, now)
+    c.segs.push({ t0: now, t1: now + duration, from: c.base, to, ease })
+  }
+  /** 官方 `Animate(a).Then(b)`：先 settle，再连两段（各 `duration`，第二段紧接第一段结束）。 */
+  function tweenThen(c: Chan, now: number, duration: number, mid: number, end: number, easeA: number, easeB: number): void {
+    settle(c, now)
+    c.segs.push({ t0: now, t1: now + duration, from: c.base, to: mid, ease: easeA })
+    c.segs.push({ t0: now + duration, t1: now + 2 * duration, from: mid, to: end, ease: easeB })
+  }
+
+  // 图标的四条变换（官方 `icon` 上的 MoveToY / ScaleTo / RotateTo，`:205-213`、`:224-226`、`:236-239`）。
+  const iconLift = chan(0)
+  const iconScaleX = chan(1)
+  const iconScaleY = chan(1)
+  const iconRotation = chan(0)
+  // 宽度（官方 `background.Width`）：只在 JS 接管的那几段里用，平时宽度由 CSS 决定（见 `resizeTo()`）。
+  const widthChan = chan(BUTTON_WIDTH)
+  let widthTarget = BUTTON_WIDTH
+  let widthOwned = false
+
+  // 官方 `MainMenuButton` 的几个私有字段：`IsHovered`、`rightward`（`:195`）。
+  let hovered = false
+  let rightward = false
+  /** 上一帧的节拍相位；相位回绕（变小）即新的一拍，对应官方 `OnNewBeat`。`-1` = 还没采样。 */
+  let prevPhase = -1
+
+  let buttonEl: HTMLButtonElement | null = null
+  let labelEl: HTMLSpanElement | null = null
+  let iconEl: HTMLSpanElement | null = null
+  let flashing = $state(false)
+
+  /** 与 `MenuLogo.svelte`、`Toolbar.svelte` 同款的 `prefers-reduced-motion` 反选：只有用户没有要求减少动效时才动。 */
+  let motionQuery: MediaQueryList | null = null
+  function motionAllowed(): boolean {
+    motionQuery ??= matchMedia('(prefers-reduced-motion: no-preference)')
+    return motionQuery.matches
+  }
+
+  function clamp01(v: number): number {
+    return Math.min(1, Math.max(0, v))
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 宽度：悬停放大与复原（官方 `:229`、`:241-242`）。JS 接管的那段时间给按钮加 `is-resizing`，
+  // CSS 的宽度过渡此时让位（否则每一帧的内联宽度都会被 CSS 再插值一次，弹性曲线就失真了）。
+  // 减少动效时不走段，宽度直接到位（票面：减少动效时宽度直接到位）。
+  // ---------------------------------------------------------------------------------------------
+
+  function resizeTo(target: number, now: number): void {
+    if (!buttonEl) return
+    // 先读当前（可能还在 CSS 过渡中途的）宽度，再关掉 CSS 过渡：顺序反了会读到已经被冻结的值。
+    const current = buttonEl.getBoundingClientRect().width
+    widthTarget = target
+    widthOwned = true
+    buttonEl.classList.add('is-resizing')
+    if (!motionAllowed()) {
+      widthChan.base = target
+      widthChan.segs = []
+      buttonEl.style.width = `${target}px`
+      return
+    }
+    widthChan.base = current
+    widthChan.segs = [{ t0: now, t1: now + RESIZE_MS, from: current, to: target, ease: EASE_OUT_ELASTIC }]
+  }
+
+  function releaseWidth(): void {
+    widthOwned = false
+    if (!buttonEl) return
+    buttonEl.style.removeProperty('width')
+    buttonEl.classList.remove('is-resizing')
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 悬停、离开、新拍（官方 `OnHover`、`OnHoverLost`、`OnNewBeat`）。
+  // ---------------------------------------------------------------------------------------------
+
+  function clearIcon(now: number): void {
+    settle(iconLift, now)
+    settle(iconScaleX, now)
+    settle(iconScaleY, now)
+    settle(iconRotation, now)
+  }
+
+  /** 官方 `OnHover`（`:218-232`）：只在展开态响应；图标转到下一拍的姿态，宽度放大。 */
+  function handleEnter(): void {
+    hovered = true
+    prevPhase = -1
+    if (!expanded) return
+    const now = performance.now()
+    resizeTo(BUTTON_WIDTH * HOVER_WIDTH_RATIO, now) // `:229`
+    if (!motionAllowed()) return
+    const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
+    const untilNextBeat = (1 - beat.phase) * beat.beatLength // 官方 `TimeUntilNextBeat`
+    clearIcon(now) // `:224` ClearTransforms
+    tweenTo(iconRotation, now, rightward ? -BOUNCE_ROTATION : BOUNCE_ROTATION, untilNextBeat, EASE_IN_OUT_SINE) // `:225`
+    tweenTo(iconScaleX, now, HOVER_SCALE, untilNextBeat, EASE_OUT) // `:226`
+    tweenTo(iconScaleY, now, HOVER_SCALE * BOUNCE_COMPRESSION, untilNextBeat, EASE_OUT)
+  }
+
+  /** 官方 `OnHoverLost`（`:234-243`）：图标复位（任何状态都做），展开态才把宽度收回。 */
+  function handleLeave(): void {
+    hovered = false
+    prevPhase = -1
+    const now = performance.now()
+    if (motionAllowed()) {
+      clearIcon(now) // `:236` ClearTransforms
+      tweenTo(iconRotation, now, 0, ICON_RESET_MS, EASE_OUT) // `:237`
+      tweenTo(iconLift, now, 0, ICON_RESET_MS, EASE_OUT) // `:238` MoveTo(Zero, 500, Out)
+      tweenTo(iconScaleX, now, 1, ICON_SCALE_RESET_MS, EASE_OUT) // `:239` ScaleTo(One, 200, Out)
+      tweenTo(iconScaleY, now, 1, ICON_SCALE_RESET_MS, EASE_OUT)
+    }
+    if (expanded) resizeTo(BUTTON_WIDTH, now) // `:241-242`
+  }
+
+  /** 官方 `OnNewBeat`（`:197-216`）：悬停时每拍一次。`rightward` 每拍翻转（`:215`）。 */
+  function startBeat(now: number, beatLength: number): void {
+    const d = beatLength / 2 // 官方 `duration = timingPoint.BeatLength / 2`（`:203`）
+    tweenTo(iconRotation, now, rightward ? BOUNCE_ROTATION : -BOUNCE_ROTATION, d * 2, EASE_IN_OUT_SINE) // `:205`
+    // `:207-213`：先上移 10、放大到 1.2（Out），再回落、压到 (1.2, 1.08)（In）。
+    tweenThen(iconLift, now, d, BOUNCE_LIFT, 0, EASE_OUT, EASE_IN)
+    tweenThen(iconScaleX, now, d, HOVER_SCALE, HOVER_SCALE, EASE_OUT, EASE_IN)
+    tweenThen(iconScaleY, now, d, HOVER_SCALE, HOVER_SCALE * BOUNCE_COMPRESSION, EASE_OUT, EASE_IN)
+    rightward = !rightward // `:215`
+  }
+
+  function writeIcon(now: number): void {
+    if (!iconEl) return
+    iconEl.style.setProperty('translate', `0px ${sample(iconLift, now)}px`)
+    iconEl.style.setProperty('scale', `${sample(iconScaleX, now)} ${sample(iconScaleY, now)}`)
+    iconEl.style.setProperty('rotate', `${sample(iconRotation, now)}deg`)
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 每帧：宽度（JS 接管时）→ 标签透明度（官方 `Update()` `:301-305`）→ 跟拍与图标。
+  // ---------------------------------------------------------------------------------------------
+
+  function frame(now: number): void {
+    if (!buttonEl) return
+    const animate = motionAllowed()
+
+    if (widthOwned) {
+      const last = widthChan.segs[widthChan.segs.length - 1]
+      const finished = last === undefined || now >= last.t1
+      if (!expanded || (finished && widthTarget === BUTTON_WIDTH)) releaseWidth()
+      else buttonEl.style.width = `${sample(widthChan, now)}px`
+    }
+
+    // 官方 `content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3, 0, 1)`（`:301-305`）。
+    // 这里的 `background.Width` 就是按钮的布局宽；透明度每帧按它写入，展开/收起时跟着宽度走。
+    const width = buttonEl.getBoundingClientRect().width
+    if (labelEl) labelEl.style.opacity = String(clamp01((width / BUTTON_WIDTH - 0.5) / 0.3))
+
+    if (hovered && animate) {
+      const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
+      if (prevPhase >= 0 && beat.phase < prevPhase) startBeat(now, beat.beatLength)
+      prevPhase = beat.phase
+    } else {
+      prevPhase = -1
+    }
+    if (animate) writeIcon(now)
+  }
+
+  $effect(() => {
+    let handle = 0
+    const tick = (): void => {
+      frame(performance.now())
+      handle = requestAnimationFrame(tick)
+    }
+    handle = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(handle)
+  })
+
+  // ---------------------------------------------------------------------------------------------
+  // 触发（官方 `trigger()`，`:284-294`）：白色层直接到 0.9，再 800 ms OutExpo 淡出。CSS 负责
+  // 淡出（`.mm-button-fill.is-firing::after`）；这里只负责「一次性」地重新置位。
+  // 点击与键盘回车/空格都会走父组件的 `onActivate`，父组件同时把 `triggerCount` +1。
+  // ---------------------------------------------------------------------------------------------
+
+  let lastTrigger = untrack(() => triggerCount)
+  $effect(() => {
+    const n = triggerCount
+    if (n === lastTrigger) return
+    lastTrigger = n
+    // 同 `MenuLogo.svelte` 的 `fireFlash()`：先清、下一帧再置位，让一次性动画能重新播放。
+    flashing = false
+    requestAnimationFrame(() => {
+      flashing = true
+    })
+  })
 </script>
 
+<!-- 键盘与点击的触发路径都经过 `onActivate`（见 `MainMenu.svelte` 的 `handleActivatePlay()` / `handleActivateSettings()`）。 -->
 <button
   type="button"
   class="mm-button"
@@ -36,12 +307,15 @@
   data-testid="menu-button-{role}"
   tabindex={expanded ? 0 : -1}
   onclick={onActivate}
+  onpointerenter={handleEnter}
+  onpointerleave={handleLeave}
   aria-label={label}
   use:refAction
+  bind:this={buttonEl}
 >
-  <span class="mm-button-fill" aria-hidden="true"></span>
-  <span class="mm-button-label">
-    <span class="mm-button-icon" aria-hidden="true">
+  <span class="mm-button-fill" class:is-firing={flashing} aria-hidden="true"></span>
+  <span class="mm-button-label" bind:this={labelEl}>
+    <span class="mm-button-icon" bind:this={iconEl} aria-hidden="true">
       {#if role === 'play'}
         <!-- 46f（D2）：开始游玩用原创几何的圆形标志（实心圆加一圈环）。官方这一格是 OsuIcon.Logo（ButtonSystem.cs:178），字形不可抄；本仓的标志也是圆形。环宽 2.5 与 FA 实心图标的笔画同重（视觉循环第一轮定），盘径 3.5 让环与盘之间的空隙与环宽相称（第二轮定）。 -->
         <svg class="mm-play-mark" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
@@ -73,6 +347,14 @@
       width var(--duration-menu-expand) var(--ease-out-expo),
       margin var(--duration-menu-expand) var(--ease-out-expo);
   }
+  /* 05f：按钮行以 logo 占位为原点排（官方 `FlowContainerWithOrigin`，`CentreTarget = LogoFacade`，`ButtonSystem.cs:134/137`）。
+   * 设置贴占位的左缘外侧、只向左长；开始游玩贴右缘外侧、只向右长。`.mm-row` 是网格，列宽见 `MainMenu.svelte`。 */
+  .mm-button[data-role='settings'] {
+    justify-self: end;
+  }
+  .mm-button[data-role='play'] {
+    justify-self: start;
+  }
   /* 05d 号票（DEBTS D97）：离开 Initial 时，按钮的展开变换（宽度与负边距）推迟 `--mm-expand-delay`（150 ms）。
    * 官方 `ButtonSystem.cs:441` 的 `BeginDelayedSequence(150)` 包住 `b.ButtonSystemState = state`，里面
    * `MainMenuButton.animateState()`（`MainMenuButton.cs:328-360`）的 `background.ResizeTo(...)`、`FadeIn` 是变换，
@@ -99,28 +381,64 @@
   .mm-button.is-expanded[data-role='play'] {
     margin-left: -20px;
   }
+  /* 05f：JS 接管宽度的那几段（悬停放大与复原，见脚本里的 `resizeTo()`）时，CSS 的宽度过渡让位。 */
+  /* `is-resizing` 由脚本的 `classList` 命令式加减（见 `resizeTo()` / `releaseWidth()`），模板里看不见，所以用 `:global`。 */
+  .mm-button:global(.is-resizing) {
+    transition: none;
+  }
 
   .mm-button-fill {
     position: absolute;
     inset: 0;
     z-index: -1;
+    border-radius: 5px;
     transform: skewX(calc(var(--shear-angle) * -1));
     transform-origin: center;
+    /* 官方 `MainMenuButton.cs:104-110`：背景容器的 EdgeEffect——黑色 0.2、`Radius = 8`、`Roundness = 5`。
+     * Radius 是阴影向外延伸的距离，对应 CSS 模糊半径 8px；Roundness 是阴影形状的圆角，这里给了同一元素（填充）的 border-radius，
+     * 所以填充角也圆 5px（官方填充本身是直角，见报告中的偏离说明）。 */
+    box-shadow: 0 0 8px hsl(0 0% 0% / 0.2);
   }
+  /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`），没有渐变、没有彩色投影。 */
   .mm-button[data-role='play'] .mm-button-fill {
-    background: linear-gradient(180deg, hsl(var(--accent-h) 78% 72%), var(--accent) 45%, var(--accent-strong));
-    box-shadow: var(--shadow-inset-highlight), 0 8px 24px hsl(var(--accent-h) 70% 50% / 0.28);
+    background: var(--accent);
   }
+  /* 设置：官方 `ButtonSystem.cs:112` 的 `Color4(85, 85, 85)`（#555555），令牌 `--menu-button-neutral`（见 app.css）。 */
   .mm-button[data-role='settings'] .mm-button-fill {
-    background: linear-gradient(180deg, var(--surface-5), var(--surface-3) 55%, var(--surface-2));
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-inset-highlight), 0 8px 24px hsl(245 20% 75% / 0.16);
+    background: var(--menu-button-neutral);
   }
-  .mm-button:hover .mm-button-fill {
-    filter: brightness(1.12);
+
+  /* 白色加法层（官方 `boxHoverLayer`，`MainMenuButton.cs:121-129`：白、`Blending = Additive`、平时 `Alpha = 0`）。
+   * `mix-blend-mode: plus-lighter` 即加法混合（与 `MenuLogo.svelte` 的白色闪光同款写法）。 */
+  .mm-button-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: hsl(0 0% 100%);
+    mix-blend-mode: plus-lighter;
+    opacity: 0;
+    pointer-events: none;
+    /* 官方 `OnMouseDown` 的 `FadeTo(0.1, 1000, Easing.OutQuint)`（`:252-256`）与 `OnMouseUp` 的
+     * `FadeTo(0, 1000, Easing.OutQuint)`（`:258-262`）都用这一条过渡。 */
+    transition: opacity var(--duration-press-layer) var(--ease-out-quint);
   }
-  .mm-button:active .mm-button-fill {
-    filter: brightness(0.92);
+  /* 按下：层淡到 0.1（`:254`）；松开时过渡回 0（`:260`）。 */
+  .mm-button:active .mm-button-fill::after {
+    opacity: 0.1;
+  }
+  /* 触发：官方 `trigger()` 直接把层设到 0.9，再 `FadeOut(800, Easing.OutExpo)`（`:291-293`）。
+   * 不写 `fill-mode`：动画播完后回到基础值（0，或按住时的 0.1），不压住 `:active`。 */
+  .mm-button-fill.is-firing::after {
+    animation: mm-button-trigger var(--duration-click-flash) var(--ease-out-expo);
+  }
+  @keyframes mm-button-trigger {
+    from {
+      opacity: 0.9;
+    }
+    to {
+      opacity: 0;
+    }
   }
 
   .mm-button-label {
@@ -132,16 +450,9 @@
     justify-content: center;
     gap: var(--space-3xs);
     white-space: nowrap;
+    /* 透明度不写在 CSS 里：脚本每帧按宽度写入（官方 `Update()` `:301-305`），见 `frame()`。 */
     opacity: 0;
-    transition: opacity calc(var(--duration-menu-expand) * 0.6) linear;
     pointer-events: none;
-  }
-  /* 官方 `MainMenuButton.Update()`（`:303`）：`content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3, 0, 1)`
-   * ——文字不透明度跟着宽度走，宽度被推迟，文字也跟着推迟。这里文字不透明度是独立的 CSS 过渡（宽度的近似），
-   * 所以在原来的 0.3 × 展开时长之上再加同一个 `--mm-expand-delay`，保持两者的相对关系不变。 */
-  .mm-button.is-expanded .mm-button-label {
-    opacity: 1;
-    transition-delay: calc(var(--mm-expand-delay, 0ms) + var(--duration-menu-expand) * 0.3);
   }
 
   .mm-button-icon {
