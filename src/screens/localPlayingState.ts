@@ -24,8 +24,8 @@
 //     （闭区间——`osu.Game/Utils/PeriodTracker.cs` 的 `IsInAny` 两端都是 `>=`/`<=`，逐行核对）。
 //
 // 本仓与官方 `GameplayPlayState`（`gameplayPlayState.ts`）的映射：`playing`/`paused`/`resumeGate`
-// 三态才算 `inGameplay`（`loading` 还没进局、`failing`/`resultsPending`/`finished` 分别对应官方
-// `HasFailed`/`HasPassed` 已经为真）；`paused`/`resumeGate` 视作官方 `DrawableRuleset.IsPaused`
+// 三态才算 `inGameplay`（`loading` 还没进局、`failing`/`failed`/`resultsPending`/`finished` 分别对应官方
+// `HasFailed`/`HasPassed` 已经为真；`failed` 是 21b-1 的失败层，同样 HasFailed）；`paused`/`resumeGate` 视作官方 `DrawableRuleset.IsPaused`
 // （恢复确认门期间 ruleset 尚未真正恢复运行，与暂停中同属"没有真的在玩"）。观看回放/autoplay
 // （`isWatching`）恒为 `NotPlaying`，与官方文档注释一致。
 

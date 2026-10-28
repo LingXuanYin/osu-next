@@ -2682,3 +2682,41 @@ test('断连音直连音效总线：开 MU 压低打击音（dim 总线）时，
   assert.deepEqual((comboChain[2] as FakeStereoPannerNode).connectedTo, [audio.effectGain], '断连音的最后一跳直接是 effectGain')
   assert.equal(player.getHitSoundBusConnectCount(), 1, '只有打击音经过了 #connectHitSoundDimBus，断连音不计入')
 })
+
+// ---------------------------------------------------------------------
+// 21b-1 第二阶段 a 段（裁定 a）：失败音效的开局预热 warmFailSound（与 warmRunSamples 并排，不并进它）
+// ---------------------------------------------------------------------
+
+test('21b-1 warmFailSound：失败音效只解码一次，预热之后 playFailSound 不再发起解码', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  await player.warmFailSound()
+  const afterWarm = decodedCount(audio)
+  assert.equal(afterWarm, 1, `预热只解码一份（皮肤没有 failsound，用合成兜底），实际 ${afterWarm}`)
+  player.playFailSound()
+  await flushMicrotasks()
+  assert.equal(decodedCount(audio), afterWarm, '预热之后播放失败音效不应再发起 decodeAudioData')
+})
+
+test('21b-1 warmFailSound：第二次预热走解码缓存，不再 decodeAudioData', async () => {
+  const audio = makeAudioBus()
+  const player = new SamplePlayer({ skin: new FakeSkin({ failsound: tinyWavDataUri(9) }), audio })
+  await player.warmFailSound()
+  const afterFirst = decodedCount(audio)
+  await player.warmFailSound()
+  assert.equal(afterFirst, 1)
+  assert.equal(decodedCount(audio), afterFirst, '第二次预热命中缓存')
+})
+
+test('21b-1 warmFailSound：皮肤与合成兜底都解不出时 reject，原因挂在 Error.cause 上', async () => {
+  const audio = makeAudioBus()
+  const ctx = audio.context as unknown as FakeAudioContext
+  const original = new Error('decode failed: failsound')
+  ctx.decodeAudioData = () => Promise.reject(original)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  await assert.rejects(player.warmFailSound(), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.equal((error as Error & { cause?: unknown }).cause, original, '带上 decodeAudioData 抛出的原始异常')
+    return true
+  })
+})

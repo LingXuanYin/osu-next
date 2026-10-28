@@ -509,6 +509,9 @@ Sprite,Overlay,Centre,"red.png",200,100
     perEntry.push({ ...(c as unknown as Record<string, number>) })
     await quitViaPauseMenu(page)
   }
+  // 退出菜单有 200 ms 淡出（`GameplayMenu.svelte` 的 `transition:fade`，duration 200，21b-1 第一阶段起）：场景与纹理在淡出结束后才释放，
+  // 所以离开后要轮询到归零，不能在 song-select 出现的那一刻读（探针实测离开后约 116 ms 归零，之后一直为 0）。
+  await expect.poll(() => resourceCounts(page), { timeout: 5000, message: '最后一次离开之后 5 秒内回到 0' }).toEqual({ scenes: 0, renderTextures: 0, fallbackTextures: 0, imageTextures: 0, stageSprites: 0 })
   const after = await resourceCounts(page)
   test.info().annotations.push({ type: 'resource-counts', description: `进入时：${JSON.stringify(perEntry)}；最后一次离开后：${JSON.stringify(after)}` })
   expect(perEntry[0].scenes, '第 1 次进入：一个场景').toBe(1)

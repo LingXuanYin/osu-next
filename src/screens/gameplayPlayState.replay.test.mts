@@ -15,8 +15,8 @@ test('暂停中按「前往结算」同样进 finished', () => {
   assert.deepEqual(goToResults('paused'), { state: 'finished', effects: ['finishRun'] })
 })
 
-test('恢复确认门、loading、失败演出、结算延迟、已结束期间不响应：状态与效果都不变', () => {
-  for (const state of ['loading', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
+test('恢复确认门、loading、失败演出、失败层、结算延迟、已结束期间不响应：状态与效果都不变', () => {
+  for (const state of ['loading', 'resumeGate', 'failing', 'failed', 'resultsPending', 'finished'] as const) {
     assert.deepEqual(goToResults(state), { state, effects: [] }, `状态 ${state} 下不应响应`)
   }
 })
