@@ -103,7 +103,7 @@ function expectHitTargetOfficial(e: Edges, label: string): void {
 async function checkFirstVisibleAtEdge(page: Page, canvasWidth: number, canvasHeight: number, label: string, bad: string[]): Promise<Record<string, unknown>> {
   const margin = officialEntryMarginPx(canvasWidth, canvasHeight)
   const c = TAIKO22H
-  // 慢物件（SV 0.5，滚动速度是基准物件的 1/4，见 22h-2 的夹具）：S − timeRange/0.25 处进场（16:9 时约 2.2 s，4:3 时约 8.3 s），lo = 0 不在场，hi = S − 500 在场。
+  // 慢物件（SV 0.5，滚动速度是基准物件的 1/2，见 22h-2 的夹具）：S − preempt·(1 + 余量/轨道宽) 处进场，preempt = timeRange / Multiplier（18h 之后；旧注释的 timeRange/0.25 是 18f 之前的平方律，早已不对）。lo = 0 不在场，hi = S − 500 在场。
   const f: FirstVisible = await findFirstVisible(page, c.slowMs, 0, c.slowMs - 500)
   const rec: Record<string, unknown> = { label, canvasWidth, marginPx: margin, objectMs: c.slowMs, firstVisibleMs: f.tMs, note: f.note, probes: f.probes, atFirst: f.atFirst, later: f.later }
   if (f.tMs === null || !f.atFirst || !f.later || f.atFirst.x === null || f.later.x === null) {

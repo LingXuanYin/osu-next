@@ -173,7 +173,7 @@ export function officialEntryMarginPx(width: number, height: number): number {
   return officialBarHeight(width, height) / 2
 }
 
-/** 屏上滚速（px/ms）：与基准同速的物件在 `timeRange` 内走完轨道（画布宽 − 判定线 x）。 */
+/** 屏上滚速（px/ms）：Multiplier 1（本仓 0.1）的物件在 `timeRange` 内走完轨道（画布宽 − 判定线 x）。18h（D258）：绝对标度，不再以第一个物件为基准。 */
 export function officialPxPerMs(width: number, height: number): number {
   return (width - officialHitTargetX(width, height)) / officialTimeRangeMs(width, height)
 }

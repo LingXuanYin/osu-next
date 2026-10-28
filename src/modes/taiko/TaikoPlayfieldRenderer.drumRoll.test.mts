@@ -64,8 +64,8 @@ for (const { width, height } of SIZES) {
     const { readHook } = installBrowserStubs(t)
     const renderer = await createRenderer(width, height)
     t.after(() => renderer.dispose())
-    // 第一个物件是 hit（基准速度），鼓卷与它同一时刻同速。
-    renderer.render(rulesetOf([hitState(S, 0, 0.35), drumRollState(S, S + 1000, 1, 0.35)]), S)
+    // 18h（D258）：滚速是绝对标度（0.1 = 官方 Multiplier 1），鼓卷与同一时刻的音符同速。
+    renderer.render(rulesetOf([hitState(S, 0, 0.1), drumRollState(S, S + 1000, 1, 0.1)]), S)
     const snap = readHook()
     const hit = snap.objects.find((o) => o.kind === 'hit')!
     const roll = snap.objects.find((o) => o.kind === 'drumroll')!
@@ -83,7 +83,7 @@ test('18d（D224）：强（strong）鼓卷同样居中，高 = barHeight × 0.4
   const { readHook } = installBrowserStubs(t)
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
-  renderer.render(rulesetOf([drumRollState(S, S + 1000, 0, 0.35, { isStrong: true })]), S)
+  renderer.render(rulesetOf([drumRollState(S, S + 1000, 0, 0.1, { isStrong: true })]), S)
   const roll = readingOf(readHook(), S)!
   const body = roll.drumRoll!.body
   const wantH = (187.5 * 0.475) / 0.65 // 官方 `DEFAULT_STRONG_SIZE = DEFAULT_SIZE × STRONG_SCALE` = 0.475 / 0.65f（`TaikoStrongableHitObject.cs:20,25`；18e：原为 0.5 / 0.65）
@@ -97,7 +97,7 @@ for (const lengthMs of [200, 1000, 4000]) {
     const { readHook } = installBrowserStubs(t)
     const renderer = await createRenderer(1280, 720)
     t.after(() => renderer.dispose())
-    renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.35)]), S)
+    renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.1)]), S)
     const roll = readingOf(readHook(), S)!.drumRoll!
     const H = 89.0625 // barHeight 187.5 × 0.475（18e：原 93.75 = 187.5 × 0.5）
     const r = H / 2
@@ -122,7 +122,7 @@ test('18d（D224）：九宫格在 GPU 里真正画的顶点——两端是半�
   }
   const H = 89.0625 // 18e：原 93.75
   for (const lengthMs of [200, 4000]) {
-    renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.35)]), S)
+    renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.1)]), S)
     readHook()
     const cap = capsuleOf()
     // 与渲染管线同一份调用：`NineSliceSpritePipe._updateBatchableSprite` → `geometry.update(sprite)`。
@@ -172,7 +172,7 @@ test('18d（D224）：resize 之后胶囊的端头半径与中线跟着新的 ba
   const { readHook } = installBrowserStubs(t)
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
-  const ruleset = rulesetOf([drumRollState(S, S + 1000, 0, 0.35)])
+  const ruleset = rulesetOf([drumRollState(S, S + 1000, 0, 0.1)])
   for (const { width, height } of [
     { width: 1920, height: 1080 },
     { width: 1024, height: 768 },
@@ -191,9 +191,9 @@ test('18d：SV 不同的鼓卷各自按自己的滚速摆放尾端（慢一半�
   const { readHook } = installBrowserStubs(t)
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
-  const pxPerMs = officialPxPerMs(1280, 720) // 与第一个物件同速的屏上滚速
-  // 第一个物件（SV 1，s = 0.35）决定基准；后面两个鼓卷速度为基准的 0.5 / 2 倍，时长都是 1000 ms。
-  const objects = [hitState(1000, 0, 0.35), drumRollState(30_000, 31_000, 1, 0.175), drumRollState(40_000, 41_000, 2, 0.7)]
+  const pxPerMs = officialPxPerMs(1280, 720) // 与 Multiplier 1（0.1）同速的屏上滚速
+  // 18h（D258）：三个物件的滚速分别是官方 Multiplier 1 / 0.5 / 2，时长都是 1000 ms（绝对标度，不由第一个物件归一化）。
+  const objects = [hitState(1000, 0, 0.1), drumRollState(30_000, 31_000, 1, 0.05), drumRollState(40_000, 41_000, 2, 0.2)]
   const ruleset = rulesetOf(objects)
   const cases = [
     { start: 30_000, speed: 0.5 },
@@ -214,7 +214,7 @@ test('18d：鼓卷的亮暗（alpha）语义不变——静息 0.45，按已命�
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
   const tick = (judged: boolean) => ({ time: S + 100, hitWindowMs: 50, judged, result: judged ? HitResult.Great : null })
-  const roll = drumRollState(S, S + 1000, 0, 0.35, { ticks: [tick(true), tick(false)] })
+  const roll = drumRollState(S, S + 1000, 0, 0.1, { ticks: [tick(true), tick(false)] })
   const ruleset = rulesetOf([roll])
   renderer.render(ruleset, S)
   assert.ok(near(readingOf(readHook(), S)!.alpha, 0.45 + 0.55 * 0.5), '一半 tick 命中：alpha = 0.45 + 0.55 × 0.5')
@@ -242,7 +242,7 @@ async function legacyRoll(
   await withImportedSkin(onCleanup, files)
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
-  renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.35)]), S)
+  renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.1)]), S)
   return { renderer, roll: readingOf(readHook(), S)!.drumRoll }
 }
 
@@ -293,7 +293,7 @@ test('18d（D226）：同一个渲染器里尾盖随时间前进（尾盖左缘�
   await withImportedSkin(onCleanup, { 'taiko-roll-middle.png': pngOfSize(64, 64), 'taiko-roll-end.png': pngOfSize(40, 80) })
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
-  const ruleset = rulesetOf([drumRollState(S, S + 2000, 0, 0.35)])
+  const ruleset = rulesetOf([drumRollState(S, S + 2000, 0, 0.1)])
   const pxPerMs = officialPxPerMs(1280, 720)
   for (const dt of [-3000, -1000, 0, 500]) {
     renderer.render(ruleset, S + dt)

@@ -58,7 +58,7 @@ for (const { width, height } of SIZES) {
       const { readHook } = installBrowserStubs(t)
       const renderer = await createRenderer(width, height)
       t.after(() => renderer.dispose())
-      const object = kind === 'hit' ? hitState(S, 0, 0.35) : kind === 'drumroll' ? drumRollState(S, S + 1000, 0, 0.35) : swellState(S, S + 1000, 0, 0.35)
+      const object = kind === 'hit' ? hitState(S, 0, 0.1) : kind === 'drumroll' ? drumRollState(S, S + 1000, 0, 0.1) : swellState(S, S + 1000, 0, 0.1)
       const ruleset = rulesetOf([object])
       const lead = officialAppearLeadMs(width, height)
       const margin = officialEntryMarginPx(width, height)
@@ -80,7 +80,7 @@ test('18d（D225）：出场后到走出右缘之前一直在场，x 单调向�
   const height = 720
   const renderer = await createRenderer(width, height)
   t.after(() => renderer.dispose())
-  const ruleset = rulesetOf([hitState(S, 0, 0.35)])
+  const ruleset = rulesetOf([hitState(S, 0, 0.1)])
   const lead = officialAppearLeadMs(width, height)
   const pxPerMs = officialPxPerMs(width, height)
   let previousX = Number.POSITIVE_INFINITY
@@ -105,12 +105,12 @@ test('18d（D225）：SV 不同的物件各自按自己的滚速出场——提�
   const renderer = await createRenderer(width, height)
   t.after(() => renderer.dispose())
   const margin = officialEntryMarginPx(width, height)
-  // 第一个物件（s = 0.35）决定基准；其余：SV 0.5（s = 0.175）与 SV 2（s = 0.7）。
-  const slow = hitState(40_000, 1, 0.175)
-  const fast = hitState(60_000, 2, 0.7)
-  const roll = drumRollState(80_000, 81_000, 3, 0.175)
-  const swell = swellState(100_000, 101_000, 4, 0.7)
-  const ruleset = rulesetOf([hitState(1000, 0, 0.35), slow, fast, roll, swell])
+  // 18h（D258）：滚速是绝对标度（Multiplier 1 = 0.1、0.5 = 0.05、2 = 0.2），其余两个物件分别是 Multiplier 0.5 与 2。
+  const slow = hitState(40_000, 1, 0.05)
+  const fast = hitState(60_000, 2, 0.2)
+  const roll = drumRollState(80_000, 81_000, 3, 0.05)
+  const swell = swellState(100_000, 101_000, 4, 0.2)
+  const ruleset = rulesetOf([hitState(1000, 0, 0.1), slow, fast, roll, swell])
   const cases = [
     { time: 40_000, ratio: 0.5, label: 'SV 0.5 的音符' },
     { time: 60_000, ratio: 2, label: 'SV 2 的音符' },
@@ -140,8 +140,8 @@ test('18d（D225）：HD 下物件出场后先保持不透明，淡出仍从 S �
   assert.equal(visibility.hidden, true, '前提：HD 开着')
   const renderer = await createRenderer(width, height, { visibility })
   t.after(() => renderer.dispose())
-  // 物件 0 是「第一个物件」：增强可见（默认开）下永不淡出，它只负责定基准速度；被测的是物件 1。
-  const ruleset = rulesetOf([hitState(1000, 0, 0.35), hitState(S, 1, 0.35)])
+  // 物件 0 是「第一个物件」：增强可见（默认开）下永不淡出，它与被测的物件 1 同为 Multiplier 1（18h 之后不再负责定基准速度）。
+  const ruleset = rulesetOf([hitState(1000, 0, 0.1), hitState(S, 1, 0.1)])
   const lead = officialAppearLeadMs(width, height)
   const preempt = officialPreemptMs(width, height)
   assert.ok(lead > preempt + 100, '前提：出场比淡出起点早得足够多（≈ 446 ms），下面的断言才有判别力')
@@ -166,7 +166,7 @@ test('18d（D225）：HD 下 SV 不同的物件各自用自己的 preempt 作淡
   const renderer = await createRenderer(width, height, { visibility: buildVisibilityConfig('taiko', ['HD']) })
   t.after(() => renderer.dispose())
   const time = 40_000
-  const ruleset = rulesetOf([hitState(1000, 0, 0.35), hitState(time, 1, 0.175)])
+  const ruleset = rulesetOf([hitState(1000, 0, 0.1), hitState(time, 1, 0.05)])
   const preempt = officialPreemptMs(width, height, 0.5) // 2·timeRange
   const lead = officialAppearLeadMs(width, height, 0.5)
   const fadeMs = 0.375 * preempt

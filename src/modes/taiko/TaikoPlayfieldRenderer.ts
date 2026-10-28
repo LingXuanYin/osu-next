@@ -64,16 +64,16 @@ import type { TaikoSingleTapGate, TaikoGateAction } from '../../mods/taikoSingle
  *      物件同样不存活，直接返回 `false` 是安全的。
  */
 export function nextUnjudgedIsStrongNonDrumRoll(objects: readonly TaikoObjectState[], trackTimeMs: number, timeRangeMs: number, entryRatio: number): boolean {
-  // 22h-2（D207）：存活起点与渲染器的出现时刻同一条公式（每个物件按自己的滚动速度算 preempt）；基准同渲染器：第一个物件的滚动速度。
+  // 22h-2（D207）：存活起点与渲染器的出现时刻同一条公式（每个物件按自己的滚动速度算 preempt）。
+  // 18h（D258）：滚速是绝对标度（`TAIKO_BASE_SCROLL_PX_PER_MS`），不再以第一个物件为基准。
   // 18d（D225）：`entryRatio` = 出场余量 / 轨道宽（`taikoEntryMarginPx(barHeight) / (画布宽 − hitTargetX)`），与渲染器同一个量。
-  const baseScrollPxPerMs = objects[0] ? objects[0].scrollPxPerMs : 1
   for (const obj of objects) {
     // `Result?.HasResult`：hit 用主判定 `judged`（不看 `strongJudged`），drumroll 用
     // `containerJudged`，swell 用 `judged`——与 `TaikoRuleset.ts` 的 `isFullyResolved` 不再同形状
     // 是刻意的，官方这里没有"强音符第二击"这层区分。
     const resolved = obj.kind === 'hit' ? obj.judged : obj.kind === 'drumroll' ? obj.containerJudged : obj.judged
     if (resolved) continue
-    if (trackTimeMs < obj.time - taikoObjectAppearLeadMs(timeRangeMs, baseScrollPxPerMs, obj.scrollPxPerMs, entryRatio)) return false
+    if (trackTimeMs < obj.time - taikoObjectAppearLeadMs(timeRangeMs, obj.scrollPxPerMs, entryRatio)) return false
     return obj.kind === 'hit' && obj.isStrong
   }
   return false
@@ -88,6 +88,7 @@ import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
 import { installVisibilityHook, type CirclePieceReading, type DrumRollPixelRect, type DrumRollReading, type TaikoDrumReading, type TaikoHitTargetReading, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
 import { TAIKO_PLAYFIELD_BASE_HEIGHT, taikoEntryMarginPx, taikoObjectAppearLeadMs, taikoObjectPreemptMs } from './taikoPreempt.ts'
+import { TAIKO_BASE_SCROLL_PX_PER_MS } from './convert.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 18e（D230）：物件尺寸的唯一出处。官方全部以 playfield 高（200 个局部单位，= 本仓的 `barHeight`）的比例定尺寸：
@@ -404,8 +405,6 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly floatingTextActive: { visual: FloatingTextVisual; spawnedAtMs: number; baseY: number }[] = []
   private readonly spawnedFloatingText = new Set<string>()
 
-  private baseScrollPxPerMs = 1
-  private lastObjectsRef: readonly TaikoObjectState[] | null = null
   /** D208：每帧复用的「本帧仍可见」集合（`render()` 开头 `.clear()`），不再每帧 `new Set`。 */
   private readonly stillVisibleHits = new Set<number>()
   private readonly stillVisibleRolls = new Set<number>()
@@ -684,16 +683,13 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const objects = taiko.objectStates
     this.lastObjects = objects
     this.lastTrackTimeMs = trackTimeMs
-    if (objects !== this.lastObjectsRef) {
-      this.lastObjectsRef = objects
-      const first = objects[0]
-      this.baseScrollPxPerMs = first ? first.scrollPxPerMs : 1
-    }
 
     // 滚动长度 = 轨道右缘 − 判定线：官方 `ScrollingHitObjectContainer.scrollLength` 是 HitObjectContainer 的 `DrawWidth`，
     // 容器左缘即判定线、右缘即 playfield 右缘（`ScrollingHitObjectContainer.cs:132`、`TaikoPlayfield.cs:134-141`）。
+    // 18h（D258）：屏上位置 = `(time − currentTime) / timeRange × Multiplier × scrollLength`（`OverlappingScrollAlgorithm.cs:36-37`），
+    // Multiplier_i = scrollPxPerMs_i / `TAIKO_BASE_SCROLL_PX_PER_MS`，所以 `screenPxPerOsuPxMs` 是绝对标度的常数，不依赖任何物件。
     const trackWidth = Math.max(1, this.currentCanvasWidth - this.layout.hitTargetX)
-    const screenPxPerOsuPxMs = trackWidth / Math.max(1e-6, this.baseScrollPxPerMs * this.layout.timeRangeMs)
+    const screenPxPerOsuPxMs = trackWidth / Math.max(1e-6, TAIKO_BASE_SCROLL_PX_PER_MS * this.layout.timeRangeMs)
     // 18d（D225）：出场余量占轨道宽的比例，三种物件共用（官方保守包围盒 `Inflate(100)`，见 `taikoPreempt.ts` 头注释）。
     const entryRatio = this.entryRatio()
 
@@ -889,7 +885,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   /** 物件第一次在场的谱面时刻（官方 `LifetimeStart` 的显示起点）。**不是** HD 淡出起点——后者仍是 `time − taikoObjectPreemptMs(…)`。 */
   private appearAtMs(obj: { readonly time: number; readonly scrollPxPerMs: number }, entryRatio: number): number {
-    return obj.time - taikoObjectAppearLeadMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs, entryRatio)
+    return obj.time - taikoObjectAppearLeadMs(this.layout.timeRangeMs, obj.scrollPxPerMs, entryRatio)
   }
 
   private get currentCanvasWidth(): number {
@@ -1034,7 +1030,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private renderHit(obj: TaikoHitState, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number, visible: Set<number>): void {
     // D207：时长按该物件自己的滚动速度算（`taikoPreempt.ts`），不再一律 `timeRangeMs`。
     // 18d（D225）：`preempt`（HD 的淡出起点 `S − preempt`，下面 `taikoHdAlphaForObject` 用）与 `appearAt`（第一次在场，含官方 100 单位出场余量）是两个量。
-    const preempt = taikoObjectPreemptMs(this.layout.timeRangeMs, this.baseScrollPxPerMs, obj.scrollPxPerMs)
+    const preempt = taikoObjectPreemptMs(this.layout.timeRangeMs, obj.scrollPxPerMs)
     const appearAt = this.appearAtMs(obj, entryRatio)
     const disappearAt = obj.time + HIT_FADE_MS + 100
     if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
