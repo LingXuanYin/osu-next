@@ -28,3 +28,13 @@
 3. 视觉循环最少三轮（主菜单初始、展开、悬停在开始游玩上），1280×720 与 1920×1080，预测先落盘。
 4. 回归：`tests/05b-*`、`tests/05d-*`（05d 入库后）逐文件记通过数；`npm run check` 退出 0。
 5. Impeccable 检测器（交付规则第 3 条）：用 46 号票 B 段的渲染态注入跑法，主菜单两屏的 `ai-color-palette` 与 `dark-glow` 清零（工具栏点唱机那一条除外，理由见上）。
+
+## 派发（2026-10-28，leader）
+
+- 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/05f`（分支 `lane/05f`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/05f-evidence/seg1-brief.md)。第二阶段开浏览器：跑新 spec、端到端拔线、渲染态检测器、视觉循环、回归。
+- 档位 haiku max（所有者 2026-10-19：派出去的活先用最便宜的档，审查不过再升档）。
+- 本票先开工，05e（同改 `MenuLogo.svelte`）等它入库。
+- 「现象」里的行号已经挪了：两个按钮的底色现在在 `MainMenuButton.svelte` 的 `.mm-button[data-role=…] .mm-button-fill`（2026-10-28 在 `:110-118`）。
+- leader 回源补核（`pinned-b11b274d`）：
+  - 按下时，官方让白色悬停层淡到 0.1，松开回 0，各 1000 ms OutQuint（`MainMenuButton.cs:252-261`）；点击时悬停层直接到 0.9，再 800 ms OutExpo 淡出（`:291-293`）。本仓按下是 `filter: brightness(0.92)`（变暗），方向相反，一并照官方改。
+  - logo 另有一层拍上的彩色泛光（`MenuLogo.svelte` 的 `.menu-logo-pulse` 带 `kiai` 类时）。票面没提它；第一阶段先读官方 `OsuLogo.cs` 在拍点与 kiai 时做什么，报给 leader 再定。

@@ -41,3 +41,19 @@
 - port 块：**42460**。
 - **素材边界**：配置项名与数值可抄；皮肤贴图来自用户导入，不进仓库。
 - `ManiaPlayfieldRenderer.ts` 与 20b / 39c / 39d 可能重叠，开工前确认。
+
+## 派发（2026-10-28，leader）
+
+- 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/39h`（分支 `lane/39h`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/39h-evidence/seg1-brief.md)。第二阶段开浏览器：跑新 spec、端到端拔线、视觉循环、回归。
+- 档位 haiku max：所有者 2026-10-19 要求派出去的活先用最便宜的档，审查不过再升档。
+- 与 21b-1 b2 段、05f 第一阶段同时进行，文件不重叠。同改 `ManiaPlayfieldRenderer.ts` 的 20h、20b 排在本票入库之后。
+
+**范围裁定**：
+
+1. 做：列色、逐列贴图（含奇数键的中间列）、列间距。
+2. 不做计分与连击位置：
+   - `ComboPosition` 摆的是旧版皮肤的连击数，官方把它做成主 HUD 组件（`osu.Game.Rulesets.Mania/Skinning/Legacy/ManiaLegacySkinTransformer.cs:98-130`，`:109` 读 `ComboPosition`）。本仓的连击数是全模式共用的 DOM HUD（`src/screens/Gameplay.svelte:2064`）。登记 D305 → 39i。
+   - `ScorePosition` 摆的是判定字（`LegacyManiaJudgementPiece.cs:53-65`），本仓 mania 还没有判定字。新开 [20h](20h-mania-judgement-display.md)，登记 D306。
+3. 导入皮肤的贴图名映射写死了第一列（`src/skin/import/legacyNames.ts:97-106`：`mania-note-normal` 只映射到 `mania-note1`，`mania-key` 只映射到 `mania-key1`，等等）。逐列贴图从这里改起：`legacyNames.ts` 的 mania 那几行与 `src/modes/mania/skinTextureBridge.ts` 划进本票。
+4. `Keys:` 的精确键数匹配已经有了（`src/modes/mania/maniaSkinConfig.ts` 的 `resolveManiaSkinConfig`，39b、39c 做的）。本票复用它，规则表里照官方核一遍，端到端照「验收条件」3 的最后一条测。
+5. 不改 `src/modes/shared/visibilityHook.ts`（18g 在改）。端到端读像素，照 `tests/39c-mania-skin.spec.ts`；要结构化读数时，照 `CatchPlayfieldRenderer.ts` 的 `__owCatchTrails`，在 `ManiaPlayfieldRenderer.ts` 里挂一个 mania 专用的只读钩子。
