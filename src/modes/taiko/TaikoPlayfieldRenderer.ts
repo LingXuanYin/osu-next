@@ -85,10 +85,12 @@ import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { flashlightShapeOf, flashlightSmoothness, taikoHdAlphaForObject, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
 import { FlashlightField } from '../shared/flashlightField.ts'
 import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
-import { installVisibilityHook, type CirclePieceReading, type DrumRollPixelRect, type DrumRollReading, type TaikoDrumReading, type TaikoHitTargetReading, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import { installVisibilityHook, type CirclePieceReading, type DrumRollPixelRect, type DrumRollReading, type DrumRollTickReading, type TaikoDrumReading, type TaikoHitTargetReading, type TaikoSwellReading, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
 import { TAIKO_PLAYFIELD_BASE_HEIGHT, taikoEntryMarginPx, taikoObjectAppearLeadMs, taikoObjectPreemptMs } from './taikoPreempt.ts'
 import { TAIKO_BASE_SCROLL_PX_PER_MS } from './convert.ts'
+import { advanceSwellExpanding, swellBodyJudgementFade, swellExpandingAlphaTarget, swellExpandingTargetScale, swellHitAlphaBump, swellTargetRingScale, SWELL_EXPANDING_INNER_ALPHA, SWELL_TARGET_RING_THICK_ALPHA, SWELL_TARGET_RING_THICK_BORDER, SWELL_TARGET_RING_THIN_BORDER } from './swellRings.ts'
+import { argonTickPieceDiameter } from './drumRollTick.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 18e（D230）：物件尺寸的唯一出处。官方全部以 playfield 高（200 个局部单位，= 本仓的 `barHeight`）的比例定尺寸：
@@ -215,6 +217,13 @@ function drumFlashAlpha(startMs: number, fromAlpha: number, peakAlpha: number, n
 const SWELL_RING_STROKE_PX = 6
 /** 摇铃图标直径 / 环半径（本仓自己的画法，18e 之前就是 1.1）。 */
 const SWELL_ICON_PER_RADIUS = 1.1
+/** 18g（D245）：扩张环的颜色（`OsuColour.cs:330` `YellowLight`，`DefaultSwell.cs:118`）与目标环粗边框的颜色（`OsuColour.cs:332` `YellowDark`，`DefaultSwell.cs:119`）。 */
+const SWELL_EXPANDING_COLOUR = 0xffdd55
+const SWELL_TARGET_COLOUR = 0xeeaa00
+/** 18g（D246）：鼓卷 tick 的颜色。`ArgonTickPiece.cs` 与 `DrawableDrumRoll.cs` 都没给 tick 设颜色，取 Drawable 缺省的白色。 */
+const DRUM_ROLL_TICK_COLOUR = 0xffffff
+/** 18g（D246）：`ArgonTickPiece.cs:62` 非首个 tick 的 angle-left 图标 `Scale = (0.8, 1)`（横向压窄）。 */
+const TICK_CHEVRON_SCALE_X = 0.8
 
 /** 命中反馈淡出时长（`HitAnimations` 开启时）——纯观感缓冲，判定早已由 `TaikoRuleset` 定型。 */
 const HIT_FADE_MS = 260
@@ -257,6 +266,16 @@ interface DrumRollVisual {
   readonly legacyTail: Sprite
   readonly headSprite: Sprite
   readonly headOverlay: Sprite
+  /** 18g（D246）：tick 的图层（官方 `tickContainer`，`Depth = -1`：画在主体之上、头圆之下）与这一鼓卷自己的 tick 图形池（与鼓卷同生命周期）。 */
+  readonly ticksLayer: Container
+  readonly ticks: TickVisual[]
+}
+
+/** 18g（D246）：一个 Argon tick 图形（首个 tick 是圆，其余是 angle-left 的 V 形）。`drawn*` 记录上一次画出来的尺寸与形状，变了才重画。 */
+interface TickVisual {
+  readonly graphics: Graphics
+  drawnDiameter: number
+  drawnFirst: boolean
 }
 
 /** `LegacyCirclePiece`（打击音符与鼓卷头圆共用）一次排版的结果：贴图与每层的显示尺寸（画布像素）。渲染器里只有一份可复用的实例（稳态零新分配）。 */
@@ -273,6 +292,21 @@ interface CirclePieceLayout {
 function worldRect(target: Container): DrumRollPixelRect {
   const b = target.getBounds()
   return { left: b.minX, right: b.maxX, top: b.minY, bottom: b.maxY }
+}
+
+/**
+ * 18g（D245）：摇铃的判定时刻（官方 `HitStateUpdateTime`，`DrawableHitObject.cs:688`）。`TaikoSwellState` 没有判定时刻字段，这里从现有状态读：
+ *   - 成功：完成摇铃的那一次按键。`TaikoRuleset.handleSwellPress` 先写 `pressLog` 再 `finalizeSwell(obj, true, timeMs)`，所以 `pressLog` 末尾的 `timeMs` 就是判定时刻；
+ *   - 失败：官方在 `endTime` 之后的第一帧判定（`DrawableSwell.cs:135-155`）。这里取 `endTime`，与真实判定时刻至多相差一帧。
+ * 未判定返回 null。
+ */
+function swellJudgedAtMs(obj: TaikoSwellState): number | null {
+  if (!obj.judged) return null
+  if (obj.result === HitResult.LargeBonus) {
+    const last = obj.pressLog[obj.pressLog.length - 1]
+    if (last) return last.timeMs
+  }
+  return obj.endTime
 }
 
 /** 鼓卷的几何（画布像素）：`computeDrumRollShape` 的结果。 */
@@ -311,6 +345,16 @@ export function computeLegacyRollTailSize(length: number, height: number, textur
 
 interface SwellVisual {
   readonly container: Container
+  /** 18g（D245）：官方 `DefaultSwell` 的扩张环（底层）与目标环（中层）；本体（进度环 + 图标）在最上层。 */
+  readonly expandingRing: Graphics
+  readonly targetRing: Graphics
+  /** 扩张环的阻尼状态（官方 `expandingRing.Scale.X` / `Alpha`）：每帧按游玩时间的增量推进，回退时直接到目标。 */
+  expandingScale: number
+  expandingAlpha: number
+  /** 已经折进 `expandingAlpha` 的命中数（官方 `animateSwellProgress` 每次按键加一次）。 */
+  hitsSeen: number
+  /** 两环上一次画出来的半径（局部像素）；半径变了（resize）才重画。 */
+  drawnRadius: number
   readonly ring: Graphics
   readonly icon: Sprite
 }
@@ -416,6 +460,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 最近一次 `render()` 收到的 ruleset 与谱面时间，只供测试钩子读。 */
   private lastObjects: readonly TaikoObjectState[] = []
   private lastTrackTimeMs = 0
+  /** 18g（D245）：上一次 `render()` 收到的游玩时间，用来算摇铃扩张环阻尼的帧间增量（官方 `Math.Abs(Time.Elapsed)`）。第一帧为 null（增量记 0）；暂停时两帧相等，增量为 0。 */
+  private lastDampTrackTimeMs: number | null = null
   private readonly removeVisibilityHook: () => void
 
   /** 2.10 节：命中动画总开关，默认开。关闭时 miss 淡出缩短、命中态跳过弹跳序列。 */
@@ -700,10 +746,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     stillVisibleRolls.clear()
     stillVisibleSwells.clear()
 
+    // 18g（D245）：阻尼的帧间增量（游玩时间）。暂停时 `trackTimeMs` 不走，增量为 0，阻尼不推进。
+    const dampDeltaMs = this.lastDampTrackTimeMs === null ? 0 : trackTimeMs - this.lastDampTrackTimeMs
+    this.lastDampTrackTimeMs = trackTimeMs
+
     for (const obj of objects) {
       if (obj.kind === 'hit') this.renderHit(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleHits)
       else if (obj.kind === 'drumroll') this.renderDrumRoll(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleRolls)
-      else this.renderSwell(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleSwells)
+      else this.renderSwell(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleSwells, dampDeltaMs)
     }
 
     for (const [index, visual] of this.hitAssigned) {
@@ -762,6 +812,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       v.legacyTail.destroy()
       v.headSprite.destroy()
       v.headOverlay.destroy()
+      v.ticksLayer.destroy({ children: false })
+      for (const t of v.ticks) t.graphics.destroy() // 自烘几何，必须销毁
     }
 
     for (const visual of this.swellAssigned.values()) this.releaseSwell(visual)
@@ -770,6 +822,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       const v = this.swellPool.pop()!
       v.container.destroy({ children: false })
       v.ring.destroy() // 自烘几何，必须销毁
+      v.expandingRing.destroy() // 同上
+      v.targetRing.destroy() // 同上
       v.icon.destroy()
     }
 
@@ -811,7 +865,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     for (const [index, v] of this.drumRollAssigned) {
       const o = this.lastObjects[index]
       if (!o) continue
-      objects.push({ kind: 'drumroll', index, time: o.time, alpha: v.container.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y, drumRoll: this.drumRollReading(v) })
+      objects.push({ kind: 'drumroll', index, time: o.time, alpha: v.container.alpha, visible: v.container.visible, x: v.container.position.x, y: v.container.position.y, drumRoll: { ...this.drumRollReading(v), ticks: this.tickReadings(v, o) } })
     }
     for (const [index, v] of this.swellAssigned) {
       const o = this.lastObjects[index]
@@ -861,10 +915,31 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     return { base: worldRect(base), overlay: overlay.visible ? worldRect(overlay) : null }
   }
 
-  /** 18e：摇铃环的半径（环图形的局部包围盒宽扣掉描边，再取半）与图标直径（精灵的显示宽，不含旋转）。 */
-  private swellReading(v: SwellVisual): { readonly ringRadius: number; readonly iconDiameter: number } {
+  /** 18e：摇铃环的半径（环图形的局部包围盒宽扣掉描边，再取半）与图标直径（精灵的显示宽，不含旋转）。
+   *  18g（D245）：另带两环的尺度与 alpha（容器上的真实 Pixi 状态；环的局部包围盒不受本体淡出的缩放影响，所以 `ringRadius` 不变）。 */
+  private swellReading(v: SwellVisual): TaikoSwellReading {
     const b = v.ring.getLocalBounds()
-    return { ringRadius: (b.maxX - b.minX - SWELL_RING_STROKE_PX) / 2, iconDiameter: v.icon.width }
+    return {
+      ringRadius: (b.maxX - b.minX - SWELL_RING_STROKE_PX) / 2,
+      iconDiameter: v.icon.width,
+      targetRingScale: v.targetRing.scale.x,
+      targetRingAlpha: v.targetRing.alpha,
+      expandingRingScale: v.expandingRing.scale.x,
+      expandingRingAlpha: v.expandingRing.alpha,
+      bodyScale: v.container.scale.x,
+    }
+  }
+
+  /** 18g（D246）：可见的 tick 的读数。位置 = 鼓卷容器原点 + 图形的局部坐标；`alpha` 是图形自己的 alpha（HD 淡出），不含鼓卷容器的 alpha。 */
+  private tickReadings(v: DrumRollVisual, o: TaikoObjectState): readonly DrumRollTickReading[] {
+    if (o.kind !== 'drumroll') return []
+    const out: DrumRollTickReading[] = []
+    for (let i = 0; i < v.ticks.length && i < o.ticks.length; i++) {
+      const tv = v.ticks[i]
+      if (!tv.graphics.visible) continue
+      out.push({ time: o.ticks[i].time, x: v.container.position.x + tv.graphics.position.x, y: v.container.position.y + tv.graphics.position.y, alpha: tv.graphics.alpha, bounds: worldRect(tv.graphics) })
+    }
+    return out
   }
 
   /** 18d 钩子读数：鼓卷主体与尾盖的真实 Pixi 世界包围盒、胶囊两端半圆的屏上半径（九宫格左右切片宽 × 缩放），不是公式副本。18e 起另带头圆（导入皮肤时）。 */
@@ -1205,18 +1280,80 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const ratio = obj.ticks.length > 0 ? hitCount / obj.ticks.length : 0
     // 故事 5：命中速度是否跟得上节奏，在暗色/亮色之间过渡——用已命中比例近似"当前打得够不够快"。
     visual.container.alpha = obj.containerJudged ? Math.max(0, 1 - clamp01((trackTimeMs - obj.endTime) / 200)) : 0.45 + 0.55 * ratio
+    this.renderDrumRollTicks(obj, visual, trackTimeMs, screenPxPerOsuPxMs, entryRatio)
   }
 
-  private renderSwell(obj: TaikoSwellState, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number, visible: Set<number>): void {
+  /**
+   * 18g（D246）：鼓卷的 tick。官方 `DrawableDrumRoll` 把 tick 挂在 `tickContainer` 里（`DrawableDrumRoll.cs:60-64`，`Depth = -1`），
+   * 位置由滚动布局按 tick 自己的时刻定：嵌套物件以父物件的时刻为原点，斜率与主物件相同（`ScrollingHitObjectContainer.cs:271-276,281-288`，
+   * `OverlappingScrollAlgorithm.cs:36-37`）。所以容器原点就是头心（物件时刻），tick 的局部 x = (tick.time − obj.time) × 屏上滚速。
+   * 可见窗口：tick 的入场（`appearAtMs` 按 tick 自己的时刻）到 `tick.time + HitWindow`——未命中的判定发生在这一刻（`DrawableDrumRollTick.cs:58-59`），之后原样移除（`DrawableHitObject.cs:487-488`）。
+   * HD：`TaikoModHidden.cs:47-57`，与 hit 同一条规则（`taikoHdAlphaForObject`，preempt 取鼓卷的滚速）。
+   * **未接**：命中后的 200 ms 变换（`DrawableDrumRollTick.cs:81-83`，`tickHitTransform`）需要判定时刻，`TaikoDrumRollTickState` 没有这个字段，本次不改 `TaikoRuleset.ts`，命中的 tick 暂按未命中的规则画（见交付报告的阻塞项）。
+   */
+  private renderDrumRollTicks(obj: TaikoDrumRollState, visual: DrumRollVisual, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number): void {
+    const preempt = taikoObjectPreemptMs(this.layout.timeRangeMs, obj.scrollPxPerMs)
+    const tickDiameter = this.layout.barHeight * taikoObjectSizeRatio(obj.isStrong)
+    const pieceDiameter = argonTickPieceDiameter(tickDiameter, TAIKO_DEFAULT_SIZE)
+    const increased = this.visibility.increaseFirstObjectVisibility && obj.index === 0
+    for (let i = 0; i < obj.ticks.length; i++) {
+      const tick = obj.ticks[i]
+      const tv = this.tickVisualAt(visual, i)
+      const appearAt = this.appearAtMs({ time: tick.time, scrollPxPerMs: obj.scrollPxPerMs }, entryRatio)
+      const inWindow = trackTimeMs >= appearAt && trackTimeMs <= tick.time + tick.hitWindowMs
+      tv.graphics.visible = inWindow
+      if (!inWindow) continue
+      tv.graphics.position.set((tick.time - obj.time) * obj.scrollPxPerMs * screenPxPerOsuPxMs, 0)
+      tv.graphics.alpha = this.visibility.hidden ? taikoHdAlphaForObject(trackTimeMs, tick.time, preempt, increased) : 1
+      const isFirst = i === 0
+      if (tv.drawnDiameter !== pieceDiameter || tv.drawnFirst !== isFirst) this.drawTick(tv, pieceDiameter, isFirst)
+    }
+    for (let i = obj.ticks.length; i < visual.ticks.length; i++) visual.ticks[i].graphics.visible = false
+  }
+
+  /** 18g：鼓卷自己的第 `i` 个 tick 图形（不够就在本鼓卷的池里新建；与鼓卷同生命周期，见 `releaseDrumRoll`）。 */
+  private tickVisualAt(visual: DrumRollVisual, i: number): TickVisual {
+    const existing = visual.ticks[i]
+    if (existing) return existing
+    const graphics = new Graphics()
+    visual.ticksLayer.addChild(graphics)
+    const created: TickVisual = { graphics, drawnDiameter: -1, drawnFirst: false }
+    visual.ticks.push(created)
+    return created
+  }
+
+  /** 18g（D246）：画一个 Argon tick 图形。首个 tick 是实心圆（`ArgonTickPiece.cs:47-52`）；其余是 angle-left 图标（`:56-63`）。
+   *  图标字形不用，这里画同尺寸的 V 形描边：线宽（直径的 0.22）是本仓的近似，不是官方量，视觉循环里要核。 */
+  private drawTick(tv: TickVisual, diameter: number, isFirst: boolean): void {
+    const g = tv.graphics
+    g.clear()
+    if (isFirst) {
+      g.circle(0, 0, diameter / 2).fill({ color: DRUM_ROLL_TICK_COLOUR })
+    } else {
+      const w = diameter * TICK_CHEVRON_SCALE_X
+      const h = diameter
+      const stroke = diameter * 0.22
+      g.moveTo(w * 0.25, -h / 2 + stroke / 2)
+        .lineTo(-w * 0.25, 0)
+        .lineTo(w * 0.25, h / 2 - stroke / 2)
+        .stroke({ width: stroke, color: DRUM_ROLL_TICK_COLOUR, join: 'round', cap: 'round' })
+    }
+    tv.drawnDiameter = diameter
+    tv.drawnFirst = isFirst
+  }
+
+  private renderSwell(obj: TaikoSwellState, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number, visible: Set<number>, dampDeltaMs: number): void {
     const appearAt = this.appearAtMs(obj, entryRatio)
     const disappearAt = obj.endTime + 300
     if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
     visible.add(obj.index)
 
     let visual = this.swellAssigned.get(obj.index)
+    let fresh = false
     if (!visual) {
       visual = this.acquireSwell()
       this.swellAssigned.set(obj.index, visual)
+      fresh = true
     }
 
     const x = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
@@ -1227,6 +1364,46 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     visual.container.position.set(clampedX, this.layout.barTop + this.layout.barHeight / 2)
 
     const progress = clamp01(obj.hitsSoFar / Math.max(1, obj.requiredHits))
+
+    // 18g（D245）：扩张环。completion 与官方 `DefaultSwell` 同式（`numHits / RequiredHits`，不夹紧）。
+    // 初次出现、回退（dampDeltaMs < 0）、或命中数变少（seek）：直接到目标，不做阻尼。
+    const requiredHits = Math.max(1, obj.requiredHits)
+    const completion = obj.hitsSoFar / requiredHits
+    if (fresh || dampDeltaMs < 0 || obj.hitsSoFar < visual.hitsSeen) {
+      visual.expandingScale = swellExpandingTargetScale(completion)
+      visual.expandingAlpha = swellExpandingAlphaTarget(completion)
+      visual.hitsSeen = obj.hitsSoFar
+    } else {
+      // 每次命中先加 alpha（`DefaultSwell.cs:136`，用加之后的 numHits 算），再做这一帧的阻尼（`:145-149`）。
+      while (visual.hitsSeen < obj.hitsSoFar) {
+        visual.hitsSeen++
+        visual.expandingAlpha += swellHitAlphaBump(visual.hitsSeen / requiredHits)
+      }
+      const next = advanceSwellExpanding({ scale: visual.expandingScale, alpha: visual.expandingAlpha }, completion, dampDeltaMs)
+      visual.expandingScale = next.scale
+      visual.expandingAlpha = next.alpha
+    }
+
+    if (visual.drawnRadius !== radius) {
+      // 扩张环：官方 `CircularContainer` 铺满本体（`DefaultSwell.cs:56`），内层方块 alpha 0.65（`:64`），颜色 `YellowLight`（`:118`）。
+      visual.expandingRing.clear().circle(0, 0, radius).fill({ color: SWELL_EXPANDING_COLOUR, alpha: SWELL_EXPANDING_INNER_ALPHA })
+      // 目标环：粗边框 1.4（`YellowDark` α0.25，`:23,119`）与细边框 1（白，`:24,93`）。描边画在圆的内侧（官方边框画在 `CircularContainer` 的边缘内）。
+      // 1 局部单位 = barHeight / 200 px（playfield 基准高，见 `taikoPreempt.ts`）。
+      const unit = this.layout.barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
+      visual.targetRing
+        .clear()
+        .circle(0, 0, radius - (SWELL_TARGET_RING_THICK_BORDER * unit) / 2)
+        .stroke({ width: SWELL_TARGET_RING_THICK_BORDER * unit, color: SWELL_TARGET_COLOUR, alpha: SWELL_TARGET_RING_THICK_ALPHA })
+        .circle(0, 0, radius - (SWELL_TARGET_RING_THIN_BORDER * unit) / 2)
+        .stroke({ width: SWELL_TARGET_RING_THIN_BORDER * unit, color: 0xffffff })
+      visual.drawnRadius = radius
+    }
+    // 目标环的尺度是时间线（`DefaultSwell.cs:164-166`，相对 StartTime，不随判定停下）；扩张环的尺度与 alpha 是上面的阻尼状态。
+    // Pixi 的 alpha 只认 [0, 1]；官方的 `Alpha` 不夹紧，但画出来的颜色本来就夹到 1，这里先夹一下，两者看到的一致。
+    visual.targetRing.scale.set(swellTargetRingScale(trackTimeMs - obj.time))
+    visual.expandingRing.scale.set(visual.expandingScale)
+    visual.expandingRing.alpha = clamp01(visual.expandingAlpha)
+
     visual.ring.clear()
     visual.ring.circle(0, 0, radius).stroke({ width: SWELL_RING_STROKE_PX, color: 0x2f9fe0, alpha: 0.25 })
     if (progress > 0) {
@@ -1236,8 +1413,16 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     visual.icon.rotation = (trackTimeMs / 250) % (Math.PI * 2)
     visual.icon.width = visual.icon.height = radius * SWELL_ICON_PER_RADIUS
 
-    const fadeOut = obj.judged ? clamp01((trackTimeMs - obj.endTime) / 300) : 0
-    visual.container.alpha = 1 - fadeOut
+    // 18g（D245）：判定后本体 300 ms 内淡出、放大到 1.4，以判定时刻起算（`DefaultSwell.cs:169-175`）。本体（进度环、图标）与两环同在 container 里，一起淡出。
+    const judgedAt = swellJudgedAtMs(obj)
+    if (judgedAt === null) {
+      visual.container.alpha = 1
+      visual.container.scale.set(1)
+    } else {
+      const fade = swellBodyJudgementFade(trackTimeMs - judgedAt)
+      visual.container.alpha = fade.alpha
+      visual.container.scale.set(fade.scale)
+    }
   }
 
   // --- 池 ---
@@ -1299,9 +1484,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const headOverlay = new Sprite(texture)
     headOverlay.anchor.set(0.5)
     headOverlay.visible = false
-    container.addChild(capsule, legacyBody, legacyTail, headSprite, headOverlay)
+    // 18g（D246）：tick 图层夹在尾盖与头圆之间（官方 `tickContainer` 的 `Depth = -1`：画在主体之上，头圆 `Depth = -2` 之下）。
+    const ticksLayer = new Container()
+    container.addChild(capsule, legacyBody, legacyTail, ticksLayer, headSprite, headOverlay)
     this.objectsLayer.addChild(container)
-    return { container, capsule, legacyBody, legacyTail, headSprite, headOverlay }
+    return { container, capsule, legacyBody, legacyTail, headSprite, headOverlay, ticksLayer, ticks: [] }
   }
 
   private releaseDrumRoll(visual: DrumRollVisual): void {
@@ -1317,19 +1504,28 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       return pooled
     }
     const container = new Container()
+    // 18g（D245）：官方 `DefaultSwell` 的层序，自下而上：扩张环（`:50-67`）、目标环（`:68-105`）、本体（`:106`）。两环都是 `Blending = Additive`（`:57,76`）。
+    const expandingRing = new Graphics()
+    expandingRing.blendMode = 'add'
+    const targetRing = new Graphics()
+    targetRing.blendMode = 'add'
     const ring = new Graphics()
     const icon = new Sprite(getSkinTextureSync('taiko-swell'))
     icon.anchor.set(0.5)
     icon.tint = 0xffe066
-    container.addChild(ring, icon)
+    container.addChild(expandingRing, targetRing, ring, icon)
     this.objectsLayer.addChild(container)
-    return { container, ring, icon }
+    return { container, expandingRing, targetRing, expandingScale: 1, expandingAlpha: 0, hitsSeen: 0, drawnRadius: -1, ring, icon }
   }
 
   private releaseSwell(visual: SwellVisual): void {
     visual.container.visible = false
     visual.container.alpha = 1
+    visual.container.scale.set(1)
     visual.ring.clear()
+    visual.expandingRing.clear()
+    visual.targetRing.clear()
+    visual.drawnRadius = -1
     this.swellPool.push(visual)
   }
 
