@@ -283,7 +283,7 @@
   }
 
   /* 字面：官方的白在本仓对应 `--text-primary`（46g 裁定 2）。不加阴影：官方 `RankText` 的字是 `Shadow = false`（`GlowingSpriteText.cs:71`、`RankText.cs:93`）。
-     全站默认阴影（`app.css` 的 `:where(*)`）若落在这里，后一个字母的阴影会压在前一个字母的字面上（46g 修复轮 C 探针，见进度日志）。 */
+     这里的 none 只管 `.rank` 本身；字形在 `FixedWidthText` 的子元素里，由下面的后代规则关掉（46g 修复轮 D）。 */
   .rank {
     position: relative;
     color: var(--text-primary);
@@ -298,6 +298,14 @@
     mix-blend-mode: plus-lighter;
     pointer-events: none;
     user-select: none;
+    text-shadow: none;
+  }
+
+  /* 字形在 `FixedWidthText` 的子元素里（`.fw-cell`、其中的 `.fw-glyph`）。全站默认阴影 `:where(*)` 逐元素声明，容器上的 none 不往下传：
+     实测字形的计算 text-shadow 是 0 4.56px 的黑（α≈0.19），光晕副本是 α≈0.16。后一个字形的阴影压在前一个字形的字面上，并在两字形下方留下暗带。
+     这里关掉容器下的每个元素（46g 修复轮 D）。 */
+  .rank :global(*),
+  .rank-glow :global(*) {
     text-shadow: none;
   }
 

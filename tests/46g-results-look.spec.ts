@@ -722,6 +722,43 @@ test('全中一局（X）终态（修复轮 C）：成绩卡的上下顺序与�
   expect(errors).toEqual([])
 })
 
+// 修复轮 D（46g 修复轮 C 审查）：字形的阴影。字形在 `FixedWidthText` 的子元素里，容器上的 none 不往下传，所以逐个元素核计算值（含 ::before、::after）。
+test('全中一局（X）终态（修复轮 D）：results-rank 与 results-rank-glow 之下每个元素（含伪元素）的计算 text-shadow 都是 none', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await playOsuRound(page, testInfo, OSZ_X, PLAN_X)
+  await freezeResultsAt(page, TIMELINE_END)
+  const rows = await page.evaluate(() => {
+    const out: { root: string; tag: string; cls: string; textShadow: string; before: string; after: string }[] = []
+    for (const tid of ['results-rank-glow', 'results-rank']) {
+      const root = document.querySelector(`[data-testid="${tid}"]`)
+      if (root === null) continue
+      for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
+        out.push({
+          root: tid,
+          tag: el.tagName.toLowerCase(),
+          cls: el.getAttribute('class') ?? '',
+          textShadow: getComputedStyle(el).textShadow,
+          before: getComputedStyle(el, '::before').textShadow,
+          after: getComputedStyle(el, '::after').textShadow,
+        })
+      }
+    }
+    return out
+  })
+  // 覆盖：X 局是两个字形（SS），每一层各应有两个 .fw-glyph，核对的是字形本身，不只是容器。
+  for (const tid of ['results-rank-glow', 'results-rank']) {
+    expect(rows.filter((r) => r.root === tid && r.cls.includes('fw-glyph')).length, `${tid} 之下应有两个字形（SS）`).toBe(2)
+  }
+  // 拔线：删掉 AccuracyCircle.svelte 里 `.rank :global(*)`、`.rank-glow :global(*)` 的后代规则，字形回到全站默认阴影，本条红（c6）。
+  for (const r of rows) {
+    expect(r.textShadow, `${r.root} 之下的 ${r.tag}.${r.cls} 的计算 text-shadow`).toBe('none')
+    expect(r.before, `${r.root} 之下的 ${r.tag}.${r.cls} 的 ::before`).toBe('none')
+    expect(r.after, `${r.root} 之下的 ${r.tag}.${r.cls} 的 ::after`).toBe('none')
+  }
+  expect(errors).toEqual([])
+})
+
 test('全中一局（X）：直方图（空桶的颜色、高度与形状；有计数的桶各段对照 histogramSegments；300 ms 的载入增长）与滚动条的计算样式', async ({ page }, testInfo) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
