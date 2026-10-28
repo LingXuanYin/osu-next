@@ -1,7 +1,7 @@
 // 05f 第一阶段：主菜单按钮的底色与投影、白色加法层（按下 / 触发）、悬停放大与占位、标签透明度随宽度、
 // 图标随拍；logo 的阴影无彩色。逐条照官方，行号经 `.tmp/05f/evidence/seg1/official-*.txt` 核过。
 //
-// **本文件第一阶段只写、不跑**（brief：这一阶段不开浏览器）。第二阶段由 leader 跑。每条用例下面的 `拔线：`
+// **本文件修复轮 1 之后仍不跑**（brief：这一轮不开浏览器）。第二阶段由 leader 跑。每条用例下面的 `拔线：`
 // 行是端到端的变异：在 `.tmp` 副本里只改那一处，对应用例必须红，改回去必须绿。不要在工作树里拔。
 //
 // 官方出处（`osu.Game/Screens/Menu/`，pinned-b11b274d）：
@@ -16,7 +16,7 @@
 //   MainMenuButton.cs:258-262  OnMouseUp：FadeTo(0, 1000, OutQuint)（:260）
 //   MainMenuButton.cs:264-294  OnClick（:266）、OnKeyDown（:277）都调 trigger()：Alpha = 0.9（:292），FadeOut(800, OutExpo)（:293）
 //   MainMenuButton.cs:301-305  Update：content.Alpha = clamp((宽 / 初始宽 - 0.5) / 0.3, 0, 1)（:303）
-//   ButtonSystem.cs:38-39      BUTTON_WIDTH 140、WEDGE_WIDTH 20
+//   ButtonSystem.cs:38-39      BUTTON_WIDTH 140、WEDGE_WIDTH 20（原始宽 = 140 + 20 = 160，见 MainMenuButton.cs:74）
 //   ButtonSystem.cs:112        设置按钮 Color4(85, 85, 85) = #555555
 //   ButtonSystem.cs:134        LogoFacade.With(Scale 0.74) 作为按钮区子项（本实现的占位宽取满直径，见报告）
 //   ButtonSystem.cs:137        buttonArea.Flow.CentreTarget = LogoFacade（按钮围着 logo 占位排）
@@ -34,8 +34,10 @@ const EASE_OUT_ELASTIC = 25
 const EASE_OUT = 1
 /** `MainMenuButton.cs:229`、`:241-242`。 */
 const RESIZE_MS = 500
-const BUTTON_WIDTH = 140
-const HOVER_WIDTH = 210
+/** 原始（展开）宽 = 官方 `initialSize` = `BUTTON_WIDTH` 140 + `WEDGE_WIDTH` 20（`MainMenuButton.cs:74`、`ButtonSystem.cs:38-39`）。 */
+const INITIAL_WIDTH = 160
+/** 悬停宽 = `INITIAL_WIDTH` × 1.5（`MainMenuButton.cs:229`）。 */
+const HOVER_WIDTH = 240
 const FRAME_MS = 1000 / 60
 /** 布局读到的宽度可能落后两帧（写入与读取不在同一帧），容差按两帧的斜率算。 */
 const LAG_MS = 2 * FRAME_MS
@@ -130,13 +132,13 @@ async function enterMenu(page: Page): Promise<void> {
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
 }
 
-/** 点 logo 展开，等 150 ms 延迟与 500 ms 过渡落定（宽度到 140），再把指针移开。 */
+/** 点 logo 展开，等 150 ms 延迟与 500 ms 过渡落定（宽度到原始宽 160），再把指针移开。 */
 async function expandMenu(page: Page): Promise<void> {
   await page.getByTestId('menu-logo').click()
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
   await expect
     .poll(() => page.evaluate(() => document.querySelector('[data-testid="menu-button-play"]')!.getBoundingClientRect().width))
-    .toBeGreaterThan(BUTTON_WIDTH - 1)
+    .toBeGreaterThan(INITIAL_WIDTH - 1)
   await page.mouse.move(2, 2)
   await page.waitForTimeout(700)
 }
@@ -160,7 +162,7 @@ function widthTolerance(elapsed: number, from: number, to: number): number {
 
 /** 官方标签透明度公式（`MainMenuButton.cs:303`）。 */
 function expectedLabelOpacity(width: number): number {
-  return Math.min(1, Math.max(0, (width / BUTTON_WIDTH - 0.5) / 0.3))
+  return Math.min(1, Math.max(0, (width / INITIAL_WIDTH - 0.5) / 0.3))
 }
 
 function hueOf(rgb: readonly [number, number, number]): number {
@@ -188,20 +190,7 @@ async function afterOpacity(page: Page, role: 'settings' | 'play'): Promise<numb
   }, role)
 }
 
-/** 白层闪光（官方 `trigger()`）的检查：点击后闪起、800 ms OutExpo 淡出，900 ms 后应已到 0。 */
-function expectFlash(rec: Recording, label: string): void {
-  expect(rec.clickT, `${label}：应收到 click 事件`).not.toBeNull()
-  const t0 = rec.clickT!
-  const hit = rec.frames.find((f) => f.t >= t0 && f.after >= 0.8)
-  expect(hit, `${label}：点击后应出现白层 ≥ 0.8 的帧`).toBeDefined()
-  // 实现里闪光要等一两帧（rAF 重启 CSS 动画，与 MenuLogo.fireFlash 同一写法），官方是同步置位，这里放宽到 100 ms。
-  expect(hit!.t - t0, `${label}：点击到闪起的延迟（ms）`).toBeLessThanOrEqual(100)
-  const tail = rec.frames.filter((f) => f.t >= hit!.t + 900)
-  expect(tail.length, `${label}：应采到闪后 900 ms 的帧`).toBeGreaterThan(0)
-  for (const f of tail) expect(f.after, `${label}：闪后 900 ms 白层应已到 0，实际 ${f.after.toFixed(3)}`).toBeLessThan(0.05)
-}
-
-test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未跑）', () => {
+test.describe('05f 主菜单按钮底色、投影与悬停（修复轮 1，未跑）', () => {
   test('U1 底色与投影（计算样式）：背景图 none；设置 #555555；开始游玩 --accent；黑 0.2、模糊 8px', async ({ page }) => {
     // 拔线：MainMenuButton.svelte 的 `.mm-button[data-role='play'] .mm-button-fill` 底色改回 linear-gradient → 应红。
     const errors = collectPageErrors(page)
@@ -289,7 +278,7 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未�
     expect(errors).toEqual([])
   })
 
-  test('U4 不悬停时布局对称：占位居中，按钮咬进占位 20px（宽 140）', async ({ page }) => {
+  test('U4 不悬停时布局对称：占位居中，按钮咬进占位 20px（宽 160）', async ({ page }) => {
     // 拔线：MainMenuButton.svelte 的两条 `justify-self` 删掉 → 应红（两个按钮都从左缘排，占位偏开）。
     const errors = collectPageErrors(page)
     await enterMenu(page)
@@ -300,15 +289,15 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未�
     const settings = await rectOf(page, '[data-testid="menu-button-settings"]')
     const play = await rectOf(page, '[data-testid="menu-button-play"]')
 
-    expect(settings.width).toBeCloseTo(BUTTON_WIDTH, 0)
-    expect(play.width).toBeCloseTo(BUTTON_WIDTH, 0)
+    expect(settings.width).toBeCloseTo(INITIAL_WIDTH, 0)
+    expect(play.width).toBeCloseTo(INITIAL_WIDTH, 0)
     expect(facade.centre, '占位中心 = 舞台中心').toBeCloseTo(stage.centre, 0)
     expect(settings.right, '设置右缘咬进占位 20px（WEDGE_WIDTH）').toBeCloseTo(facade.left + 20, 0)
     expect(play.left, '开始游玩左缘咬进占位 20px').toBeCloseTo(facade.right - 20, 0)
     expect(errors).toEqual([])
   })
 
-  test('U5 悬停放大：只朝远离占位的方向长到 210，OutElastic 500 ms；占位不动', async ({ page }) => {
+  test('U5 悬停放大：只朝远离占位的方向长到 240，OutElastic 500 ms；占位不动', async ({ page }) => {
     // 拔线 A：MainMenu.svelte 的 `.mm-row` 改回 flex + justify-content: center → 应红（占位随宽度移动）。
     // 拔线 B：MainMenuButton.svelte 的 HOVER_WIDTH_RATIO 改 1.3 → 应红。
     // 拔线 C：expectedWidth 的缓动换成 EASE_OUT（OutQuad）后、实现不变 → 仪器自检或曲线检查应红（两种曲线被分开）。
@@ -325,36 +314,36 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未�
     const t0 = rec.enterT!
 
     for (const f of rec.frames.filter((f) => f.t < t0)) {
-      expect(Math.abs(f.w - BUTTON_WIDTH), `悬停前宽度应是 140，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(f.w - INITIAL_WIDTH), `悬停前宽度应是 160，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
     }
     let discriminating = 0
     for (const f of rec.frames.filter((f) => f.t >= t0)) {
       const e = f.t - t0
       if (e > RESIZE_MS + 100) continue
-      const exact = expectedWidth(e, BUTTON_WIDTH, HOVER_WIDTH)
-      const tol = widthTolerance(e, BUTTON_WIDTH, HOVER_WIDTH)
+      const exact = expectedWidth(e, INITIAL_WIDTH, HOVER_WIDTH)
+      const tol = widthTolerance(e, INITIAL_WIDTH, HOVER_WIDTH)
       expect(Math.abs(f.w - exact), `t=${e.toFixed(0)} ms 宽度 ${f.w.toFixed(1)}，官方 ${exact.toFixed(1)}`).toBeLessThanOrEqual(tol)
-      const quad = BUTTON_WIDTH + (HOVER_WIDTH - BUTTON_WIDTH) * applyEasing(EASE_OUT, Math.min(1, e / RESIZE_MS))
+      const quad = INITIAL_WIDTH + (HOVER_WIDTH - INITIAL_WIDTH) * applyEasing(EASE_OUT, Math.min(1, e / RESIZE_MS))
       if (Math.abs(exact - quad) > tol) discriminating += 1
     }
     expect(discriminating, '仪器自检：这些采样能把 OutElastic 与 OutQuad 分开（否则换了缓动也会过）').toBeGreaterThanOrEqual(3)
     for (const f of rec.frames.filter((f) => f.t - t0 >= RESIZE_MS + 100)) {
-      expect(Math.abs(f.w - HOVER_WIDTH), `悬停稳定后宽度应是 210，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(f.w - HOVER_WIDTH), `悬停稳定后宽度应是 240，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
     }
 
     const settingsAfter = await rectOf(page, '[data-testid="menu-button-settings"]')
     const playAfter = await rectOf(page, '[data-testid="menu-button-play"]')
     const facadeAfter = await rectOf(page, '.mm-logo-facade')
     expect(settingsAfter.width).toBeCloseTo(HOVER_WIDTH, 0)
-    expect(settingsAfter.left, '设置只向左长 70').toBeCloseTo(settingsBefore.left - 70, 0)
+    expect(settingsAfter.left, '设置只向左长 80（240 − 160）').toBeCloseTo(settingsBefore.left - (HOVER_WIDTH - INITIAL_WIDTH), 0)
     expect(settingsAfter.right, '设置右缘（靠占位那一侧）不动').toBeCloseTo(settingsBefore.right, 0)
     expect(playAfter.width, '开始游玩宽度不变').toBeCloseTo(playBefore.width, 0)
     expect(facadeAfter.centre, '占位不动').toBeCloseTo(facadeBefore.centre, 0)
     expect(errors).toEqual([])
   })
 
-  test('U6 离开悬停收回：OutElastic 500 ms 回到 140', async ({ page }) => {
-    // 拔线：MainMenuButton.svelte 的 handleLeave 里删掉 `if (expanded) resizeTo(BUTTON_WIDTH, now)` → 应红。
+  test('U6 离开悬停收回：OutElastic 500 ms 回到 160', async ({ page }) => {
+    // 拔线：MainMenuButton.svelte 的 handleLeave 里删掉 `if (expanded) resizeTo(INITIAL_WIDTH, now)` → 应红。
     const errors = collectPageErrors(page)
     await enterMenu(page)
     await expandMenu(page)
@@ -367,14 +356,14 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未�
     for (const f of rec.frames.filter((f) => f.t >= t0)) {
       const e = f.t - t0
       if (e > RESIZE_MS + 100) continue
-      const exact = expectedWidth(e, HOVER_WIDTH, BUTTON_WIDTH)
+      const exact = expectedWidth(e, HOVER_WIDTH, INITIAL_WIDTH)
       expect(
         Math.abs(f.w - exact),
         `离开 t=${e.toFixed(0)} ms 宽度 ${f.w.toFixed(1)}，官方 ${exact.toFixed(1)}`,
-      ).toBeLessThanOrEqual(widthTolerance(e, HOVER_WIDTH, BUTTON_WIDTH))
+      ).toBeLessThanOrEqual(widthTolerance(e, HOVER_WIDTH, INITIAL_WIDTH))
     }
     const settingsEnd = await rectOf(page, '[data-testid="menu-button-settings"]')
-    expect(settingsEnd.width).toBeCloseTo(BUTTON_WIDTH, 0)
+    expect(settingsEnd.width).toBeCloseTo(INITIAL_WIDTH, 0)
     expect(errors).toEqual([])
   })
 
@@ -423,29 +412,61 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未�
     expect(errors).toEqual([])
   })
 
-  test('U9 点击闪：点击「设置」后白层 ≥ 0.8 闪起，900 ms 后淡到 0（官方 trigger()）', async ({ page }) => {
-    // 拔线 A：MainMenuButton.svelte 的 `.mm-button-fill.is-firing::after` 的 animation 删掉 → 应红。
-    // 拔线 B：MainMenu.svelte 的 handleActivateSettings 里删掉 `settingsTriggers += 1` → 应红（点击仍会开设置，但不闪）。
+  test('U9 点击闪：点击「设置」后，点击之后的第一个宏任务里白层 ≥ 0.8；闪后 900 ms 淡到 0（官方 trigger()）', async ({ page }) => {
+    // 拔线 A：MainMenuButton.svelte 的触发效果里 `fillEl.animate(...)` 删掉 → 应红（白层不闪）。
+    // 拔线 B：把触发效果改回「先清类、下一帧再起播」（`animate()` 包进 requestAnimationFrame）→ 应红（第一个宏任务时还没起播）。
+    // 拔线 C：MainMenu.svelte 的 handleActivateSettings 里删掉 `settingsTriggers += 1` → 应红（点击仍会开设置，但不闪）。
     const errors = collectPageErrors(page)
     await enterMenu(page)
     await expandMenu(page)
 
-    const rec = await record(page, 'settings', 1800, () => page.getByTestId('menu-button-settings').click())
-    expectFlash(rec, '点击')
+    // 一次 page.evaluate：派发点击，`await` 一个 setTimeout(0)，读第一个宏任务里的白层；再等 900 ms 读尾部。
+    const flash = await page.evaluate(async (role) => {
+      const el = document.querySelector(`[data-testid="menu-button-${role}"]`) as HTMLElement
+      const fill = el.querySelector('.mm-button-fill') as HTMLElement
+      const layer = (): number => Number(getComputedStyle(fill, '::after').opacity)
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+      await new Promise((r) => setTimeout(r, 0))
+      const first = layer()
+      await new Promise((r) => setTimeout(r, 900))
+      return { first, tail: layer() }
+    }, 'settings')
+    expect(flash.first, '点击后的第一个宏任务里白层应已 ≥ 0.8（官方同步置位 0.9）').toBeGreaterThanOrEqual(0.8)
+    expect(flash.tail, '闪后 900 ms 白层应已到 0（800 ms OutExpo 淡出）').toBeLessThan(0.05)
     expect(errors).toEqual([])
   })
 
   test('U10 键盘回车也闪（聚焦「设置」按回车，同 U9 的判据）', async ({ page }) => {
-    // 拔线：MainMenu.svelte 的 handleActivateSettings 里删掉 `settingsTriggers += 1` → 应红（回车仍开设置，白层不闪）。
+    // 拔线 A：MainMenuButton.svelte 的触发效果里 `fillEl.animate(...)` 删掉 → 应红（回车仍开设置，白层不闪）。
+    // 拔线 B：MainMenu.svelte 的 handleActivateSettings 里删掉 `settingsTriggers += 1` → 应红（回车仍开设置，白层不闪）。
+    // 回车是真按键，浏览器在它上面合成 click（detail 0），不能用 page.evaluate 里派发的合成事件代替；
+    // 所以探针装在按钮上，读的是 click 之后的第一个宏任务（判据同 U9），按键由 Playwright 发出。
     const errors = collectPageErrors(page)
     await enterMenu(page)
     await expandMenu(page)
 
-    const rec = await record(page, 'settings', 1800, async () => {
-      await page.getByTestId('menu-button-settings').focus()
-      await page.keyboard.press('Enter')
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="menu-button-settings"]') as HTMLElement
+      const fill = el.querySelector('.mm-button-fill') as HTMLElement
+      const w = window as unknown as { __flashFirst?: number }
+      w.__flashFirst = undefined
+      el.addEventListener(
+        'click',
+        () => {
+          setTimeout(() => {
+            w.__flashFirst = Number(getComputedStyle(fill, '::after').opacity)
+          }, 0)
+        },
+        { once: true },
+      )
     })
-    expectFlash(rec, '回车')
+    await page.getByTestId('menu-button-settings').focus()
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => (window as unknown as { __flashFirst?: number }).__flashFirst !== undefined, undefined, {
+      timeout: 5000,
+    })
+    const first = await page.evaluate(() => (window as unknown as { __flashFirst?: number }).__flashFirst)
+    expect(first, '回车后的第一个宏任务里白层应已 ≥ 0.8').toBeGreaterThanOrEqual(0.8)
     expect(errors).toEqual([])
   })
 
@@ -468,9 +489,8 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未�
   })
 
   test('U13 按钮投影不被祖先裁掉（结构检查：投影模糊半径 8 px 之内的祖先不得有 overflow 裁剪）', async ({ page }) => {
-    // 预期：当前实现红。`.mm-button { overflow: hidden }`（来自 design 稿）把填充的投影裁成按钮矩形；
-    // 官方 background 是 Masking 容器，阴影画在遮罩之外（MainMenuButton.cs:102、:104-110）。
-    // 这是报告里未决项 1：leader 定方案（去掉 overflow 裁剪，或把阴影挪到不被裁的元素上）之后，这条随之定。
+    // 官方 background 是 Masking 容器，阴影画在遮罩之外（MainMenuButton.cs:102、:104-110）；本仓的 `.mm-button` 不裁剪（票面 R1），
+    // 所以投影外缘之内的祖先都不得有非 visible 的 overflow。拔线：给 `.mm-button` 加回 `overflow: hidden` → 应红。
     const errors = collectPageErrors(page)
     await enterMenu(page)
     await expandMenu(page)
@@ -498,7 +518,7 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未�
     expect(errors).toEqual([])
   })
 
-  test('U12 减少动效：悬停时宽度直接到 210，图标不动（不弹跳、不摆）', async ({ page }) => {
+  test('U12 减少动效：悬停时宽度直接到 240，图标不动（不弹跳、不摆）', async ({ page }) => {
     // 拔线：MainMenuButton.svelte 的 motionAllowed() 判断删掉（reduce 下照样走段）→ 应红。
     const errors = collectPageErrors(page)
     await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -508,12 +528,164 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第一阶段，未�
     const rec = await record(page, 'settings', 500, () => page.getByTestId('menu-button-settings').hover({ force: true }))
     expect(rec.enterT, '悬停事件应被页面捕获').not.toBeNull()
     for (const f of rec.frames.filter((f) => f.t >= rec.enterT! + 2 * FRAME_MS)) {
-      expect(Math.abs(f.w - HOVER_WIDTH), `减少动效时宽度应直接是 210，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(f.w - HOVER_WIDTH), `减少动效时宽度应直接是 240，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
     }
     for (const f of rec.frames) {
       expect(Math.abs(f.iY), `减少动效时图标不应上移，t=${f.t.toFixed(0)} ms`).toBeLessThanOrEqual(0.01)
       expect(Math.abs(f.rot), `减少动效时图标不应旋转，t=${f.t.toFixed(0)} ms`).toBeLessThanOrEqual(0.01)
     }
+    expect(errors).toEqual([])
+  })
+
+  test('U14 整体透明度：收起为 0、展开落定为 1；收起时 500 ms 线性淡出（官方 FadeOut(500)），展开 500/6 ms 线性淡入', async ({ page }) => {
+    // 拔线：MainMenuButton.svelte 的基础规则 `.mm-button` 的 `transition` 里删掉 `opacity var(--duration-menu-expand) linear` → 应红
+    // （收起时透明度瞬间为 0，采样点全部落在 0，与线性淡出不符）。
+    const errors = collectPageErrors(page)
+    await enterMenu(page)
+    const opacityOf = (role: 'settings' | 'play'): Promise<number> =>
+      page.evaluate((r) => Number(getComputedStyle(document.querySelector(`[data-testid="menu-button-${r}"]`)!).opacity), role)
+    expect(await opacityOf('settings'), '收起态按钮整体不透明度为 0（官方 Alpha = 0，MainMenuButton.cs:94）').toBe(0)
+
+    await expandMenu(page)
+    expect(await opacityOf('settings'), '展开落定后不透明度为 1（设置）').toBe(1)
+    expect(await opacityOf('play'), '展开落定后不透明度为 1（开始游玩）').toBe(1)
+
+    // 收起：Escape 走 topLevel → initial。页内每帧记录设置按钮的不透明度，keydown 时记下时刻（过渡起点在它之后一帧内）。
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="menu-button-settings"]') as HTMLElement
+      const rec = {
+        t0: performance.now(),
+        keyT: null as number | null,
+        frames: [] as Array<{ t: number; op: number }>,
+        done: false,
+      }
+      window.addEventListener(
+        'keydown',
+        (e) => {
+          if (e.key === 'Escape' && rec.keyT === null) rec.keyT = performance.now() - rec.t0
+        },
+        { capture: true },
+      )
+      const step = (): void => {
+        const now = performance.now()
+        rec.frames.push({ t: now - rec.t0, op: Number(getComputedStyle(el).opacity) })
+        if (now - rec.t0 < 900) requestAnimationFrame(step)
+        else rec.done = true
+      }
+      ;(window as unknown as { __fade?: typeof rec }).__fade = rec
+      requestAnimationFrame(step)
+    })
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => (window as unknown as { __fade?: { done: boolean } }).__fade?.done === true, undefined, {
+      timeout: 5000,
+    })
+    const rec = await page.evaluate(
+      () => (window as unknown as { __fade: { keyT: number | null; frames: Array<{ t: number; op: number }> } }).__fade,
+    )
+    expect(rec.keyT, '应收到 Escape 的 keydown').not.toBeNull()
+    const keyT = rec.keyT!
+    // 本次运行实测的帧间隔（相邻采样时间差的中位数）：容差按它推出，不写死 16.7 或 31.3。
+    const ts = rec.frames.map((f) => f.t)
+    const gaps = ts.slice(1).map((t, i) => t - ts[i]!).sort((a, b) => a - b)
+    const frameMs = gaps[Math.floor(gaps.length / 2)]!
+    // 线性淡出的斜率是 1 / 500 每毫秒；读数落后与过渡起点落后各一帧，所以容差取两帧的斜率，再加 0.01 的取值余量。
+    const tol = (2 * frameMs) / 500 + 0.01
+    for (const target of [100, 250, 400]) {
+      const sampled = rec.frames.filter((f) => f.t >= keyT)
+      const f = sampled.reduce((best, cur) => (Math.abs(cur.t - keyT - target) < Math.abs(best.t - keyT - target) ? cur : best))
+      const e = f.t - keyT
+      const expected = Math.max(0, 1 - e / 500)
+      expect(
+        Math.abs(f.op - expected),
+        `收起 t=${e.toFixed(0)} ms：不透明度 ${f.op.toFixed(3)}，线性 500 ms 应为 ${expected.toFixed(3)}（容差 ${tol.toFixed(3)}，帧间隔 ${frameMs.toFixed(1)} ms）`,
+      ).toBeLessThanOrEqual(tol)
+    }
+    expect(await opacityOf('settings'), '收起落定后不透明度为 0').toBeLessThan(0.01)
+    expect(errors).toEqual([])
+  })
+
+  test('U15 内容版式：图标 32 px、中心比内容层中心高 2 px；文字底边距内容层底 7 px、水平中心比图标左移 1.5 px；挨着 logo 的 20 px 内边距（设置的内容中心偏左 10 px，开始游玩偏右 10 px）', async ({ page }) => {
+    // 拔线：MainMenuButton.svelte 的 `.mm-button[data-role='settings'] .mm-button-label` 的 padding-right: 20px（及 play 的 padding-left）删掉
+    // → 应红（内容中心回到按钮中心，水平偏移为 0）。
+    const errors = collectPageErrors(page)
+    await enterMenu(page)
+    await expandMenu(page)
+
+    const boxOf = async (sel: string): Promise<{ x: number; y: number; w: number; h: number }> => {
+      const b = await page.locator(sel).boundingBox()
+      if (!b) throw new Error(`no box for ${sel}`)
+      return { x: b.x, y: b.y, w: b.width, h: b.height }
+    }
+    const cx = (b: { x: number; w: number }): number => b.x + b.w / 2
+    const cy = (b: { y: number; h: number }): number => b.y + b.h / 2
+    for (const role of ['settings', 'play'] as const) {
+      const btn = `[data-testid="menu-button-${role}"]`
+      const button = await boxOf(btn)
+      const label = await boxOf(`${btn} .mm-button-label`)
+      const icon = await boxOf(`${btn} .mm-button-icon`)
+      const text = await boxOf(`${btn} .mm-button-text`)
+
+      expect(Math.abs(icon.w - 32), `${role}：图标宽应是 32，实际 ${icon.w.toFixed(2)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(icon.h - 32), `${role}：图标高应是 32，实际 ${icon.h.toFixed(2)}`).toBeLessThanOrEqual(1)
+      const iconDy = cy(icon) - cy(label)
+      expect(Math.abs(iconDy + 2), `${role}：图标中心应比内容层中心高 2 px，实际 ${iconDy.toFixed(2)}`).toBeLessThanOrEqual(1)
+      const textBottomGap = label.y + label.h - (text.y + text.h)
+      expect(Math.abs(textBottomGap - 7), `${role}：文字底边应距内容层底 7 px，实际 ${textBottomGap.toFixed(2)}`).toBeLessThanOrEqual(1)
+      const iconDx = cx(icon) - cx(button)
+      const expectedDx = role === 'settings' ? -10 : 10
+      expect(
+        Math.abs(iconDx - expectedDx),
+        `${role}：内容中心应偏 ${expectedDx} px（挨着 logo 的 20 px 内边距），实际 ${iconDx.toFixed(2)}`,
+      ).toBeLessThanOrEqual(1)
+      const textDx = cx(text) - cx(icon)
+      expect(Math.abs(textDx + 1.5), `${role}：文字水平中心应比图标中心偏左 1.5 px，实际 ${textDx.toFixed(2)}`).toBeLessThanOrEqual(1)
+    }
+    expect(errors).toEqual([])
+  })
+
+  test('U16 点击门槛：收起中宽度在 (0, 128) 之间的真实指针点击（detail > 0）不触发；回车照常进选歌页', async ({ page }) => {
+    // 拔线：MainMenuButton.svelte 的 handleClick 里删掉 `event.detail > 0 && width / INITIAL_WIDTH < POSITIONAL_MIN_RATIO` 的判断 → 应红
+    // （设置面板会开，settings-screen 可见）。
+    const errors = collectPageErrors(page)
+    await enterMenu(page)
+    await expandMenu(page)
+
+    // 收起过程中每帧读宽度；读到 0 < 宽 < 128 的那一帧，对按钮派一次 detail = 1 的点击（官方 HandlePositionalInput 在这一刻不收）。
+    // 先装好探针，再按 Escape（按键在探针之后发出）。
+    const probe = page.evaluate(
+      () =>
+        new Promise<number>((resolve, reject) => {
+          const el = document.querySelector('[data-testid="menu-button-settings"]') as HTMLElement
+          const started = performance.now()
+          const tick = (): void => {
+            const w = el.getBoundingClientRect().width
+            if (w > 0 && w < 128) {
+              el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+              resolve(w)
+              return
+            }
+            if (performance.now() - started > 3000) {
+              reject(new Error('收起过程中没有读到 0 < 宽 < 128 的帧'))
+              return
+            }
+            requestAnimationFrame(tick)
+          }
+          requestAnimationFrame(tick)
+        }),
+    )
+    await page.keyboard.press('Escape')
+    const widthAtClick = await probe
+    expect(widthAtClick, '派发点击时宽度应大于 0').toBeGreaterThan(0)
+    expect(widthAtClick, '派发点击时宽度应小于 128（0.8 × 160）').toBeLessThan(128)
+    await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
+    await expect(page.getByTestId('song-select')).toBeHidden()
+
+    // 再展开，聚焦「开始游玩」按回车：键盘路径（detail = 0）不受门槛限制，照常进选歌页。
+    await expandMenu(page)
+    await page.getByTestId('menu-button-play').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10000 })
     expect(errors).toEqual([])
   })
 })

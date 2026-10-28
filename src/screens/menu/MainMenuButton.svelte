@@ -1,6 +1,6 @@
 <script lang="ts">
   // 05b 号票：主菜单目的地按钮（官方 `osu.Game/Screens/Menu/MainMenuButton.cs` + `ButtonArea.cs`
-  // 的结构等价物）——斜切楔形，闲置态宽度收到 0，展开态撑到 `ButtonSystem.BUTTON_WIDTH`。
+  // 的结构等价物）——斜切楔形，闲置态宽度收到 0，展开态撑到原始宽 `initialSize`（BUTTON_WIDTH + 楔形 Padding，`MainMenuButton.cs:74`）。
   // 版式取自 `design/screen-main-menu.html` 的 `.mm-button` 一节（该稿已把官方常量与像素/色值
   // 自绘边界梳理清楚，这里按它落地成真实组件）。本项目只剩两个目的地按钮（设置/开始游玩），
   // 见 05 号票面末尾"按钮只有 2 个"的记录与 `.scratch/rebuild/issues/05b-main-menu-screen.md`。
@@ -43,8 +43,17 @@
   // 即 osu-framework `Easing` 枚举的序号（`applyEasing(序号, 归一化进度)`）。
   // ---------------------------------------------------------------------------------------------
 
-  /** 官方 `ButtonSystem.BUTTON_WIDTH`，与 CSS `.mm-button.is-expanded` 的 `140px` 同值。 */
+  /** 官方 `ButtonSystem.BUTTON_WIDTH`（`ButtonSystem.cs:38`）= 140。 */
   const BUTTON_WIDTH = 140
+  /** 官方 `ButtonSystem.WEDGE_WIDTH`（`ButtonSystem.cs:39`）= 20。 */
+  const WEDGE_WIDTH = 20
+  /**
+   * 按钮的原始（展开）宽度，官方 `initialSize = BaseSize + Padding.Total`（`MainMenuButton.cs:74`）：
+   * `BaseSize.X` 是 `BUTTON_WIDTH`（`:65`），`Padding` 只有挨着 logo 那一侧有 `WEDGE_WIDTH`
+   * （设置 `Padding.Right`，`ButtonSystem.cs:113-115`；开始游玩 `Padding.Left`，`:179-181`）。所以是 160，不是 140。
+   * 宽度、悬停宽、标签透明度的分母、点击门槛（`:297`）都按它算；`BUTTON_WIDTH` 只留作它的组成部分。
+   */
+  const INITIAL_WIDTH = BUTTON_WIDTH + WEDGE_WIDTH
   /** `MainMenuButton.cs:229`：悬停时 `ResizeTo(initialSize * (1.5, 1), 500, OutElastic)`。 */
   const HOVER_WIDTH_RATIO = 1.5
   /** `MainMenuButton.cs:229`、`:241-242`：宽度变化时长。 */
@@ -123,8 +132,8 @@
   const iconScaleY = chan(1)
   const iconRotation = chan(0)
   // 宽度（官方 `background.Width`）：只在 JS 接管的那几段里用，平时宽度由 CSS 决定（见 `resizeTo()`）。
-  const widthChan = chan(BUTTON_WIDTH)
-  let widthTarget = BUTTON_WIDTH
+  const widthChan = chan(INITIAL_WIDTH)
+  let widthTarget = INITIAL_WIDTH
   let widthOwned = false
 
   // 官方 `MainMenuButton` 的几个私有字段：`IsHovered`、`rightward`（`:195`）。
@@ -136,7 +145,10 @@
   let buttonEl: HTMLButtonElement | null = null
   let labelEl: HTMLSpanElement | null = null
   let iconEl: HTMLSpanElement | null = null
-  let flashing = $state(false)
+  /** 白色加法层所在的元素（`.mm-button-fill`，层本身是它的 `::after`）。 */
+  let fillEl: HTMLSpanElement | null = null
+  /** 当前这次触发闪光的 Web Animation；新的触发先取消它（官方 `ClearTransforms()`，`:291`）。 */
+  let flashAnim: Animation | null = null
 
   /** 与 `MenuLogo.svelte`、`Toolbar.svelte` 同款的 `prefers-reduced-motion` 反选：只有用户没有要求减少动效时才动。 */
   let motionQuery: MediaQueryList | null = null
@@ -147,6 +159,14 @@
 
   function clamp01(v: number): number {
     return Math.min(1, Math.max(0, v))
+  }
+
+  /** 把计算样式里的时间值（`800ms` 或 `0.8s`）换成毫秒数；取不到就是 0，动画立即结束。 */
+  function cssMs(value: string): number {
+    const v = value.trim()
+    if (v.endsWith('ms')) return parseFloat(v) || 0
+    if (v.endsWith('s')) return (parseFloat(v) || 0) * 1000
+    return 0
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -196,7 +216,7 @@
     prevPhase = -1
     if (!expanded) return
     const now = performance.now()
-    resizeTo(BUTTON_WIDTH * HOVER_WIDTH_RATIO, now) // `:229`
+    resizeTo(INITIAL_WIDTH * HOVER_WIDTH_RATIO, now) // `:229`
     if (!motionAllowed()) return
     const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
     const untilNextBeat = (1 - beat.phase) * beat.beatLength // 官方 `TimeUntilNextBeat`
@@ -218,7 +238,19 @@
       tweenTo(iconScaleX, now, 1, ICON_SCALE_RESET_MS, EASE_OUT) // `:239` ScaleTo(One, 200, Out)
       tweenTo(iconScaleY, now, 1, ICON_SCALE_RESET_MS, EASE_OUT)
     }
-    if (expanded) resizeTo(BUTTON_WIDTH, now) // `:241-242`
+    if (expanded) resizeTo(INITIAL_WIDTH, now) // `:241-242`
+  }
+
+  /**
+   * 官方 `HandlePositionalInput`（`MainMenuButton.cs:297`）：指针输入只在 `宽 / 初始宽 ≥ 0.8` 时才送到按钮；
+   * 键盘走 `HandleNonPositionalInput`（`:296`），不受它限制。`event.detail > 0` 是真实指针点击，
+   * 回车、空格合成的点击 `detail` 是 0，照常触发。
+   */
+  const POSITIONAL_MIN_RATIO = 0.8
+  function handleClick(event: MouseEvent): void {
+    const width = buttonEl?.getBoundingClientRect().width ?? INITIAL_WIDTH
+    if (event.detail > 0 && width / INITIAL_WIDTH < POSITIONAL_MIN_RATIO) return
+    onActivate()
   }
 
   /** 官方 `OnNewBeat`（`:197-216`）：悬停时每拍一次。`rightward` 每拍翻转（`:215`）。 */
@@ -250,14 +282,14 @@
     if (widthOwned) {
       const last = widthChan.segs[widthChan.segs.length - 1]
       const finished = last === undefined || now >= last.t1
-      if (!expanded || (finished && widthTarget === BUTTON_WIDTH)) releaseWidth()
+      if (!expanded || (finished && widthTarget === INITIAL_WIDTH)) releaseWidth()
       else buttonEl.style.width = `${sample(widthChan, now)}px`
     }
 
     // 官方 `content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3, 0, 1)`（`:301-305`）。
     // 这里的 `background.Width` 就是按钮的布局宽；透明度每帧按它写入，展开/收起时跟着宽度走。
     const width = buttonEl.getBoundingClientRect().width
-    if (labelEl) labelEl.style.opacity = String(clamp01((width / BUTTON_WIDTH - 0.5) / 0.3))
+    if (labelEl) labelEl.style.opacity = String(clamp01((width / INITIAL_WIDTH - 0.5) / 0.3))
 
     if (hovered && animate) {
       const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
@@ -280,8 +312,11 @@
   })
 
   // ---------------------------------------------------------------------------------------------
-  // 触发（官方 `trigger()`，`:284-294`）：白色层直接到 0.9，再 800 ms OutExpo 淡出。CSS 负责
-  // 淡出（`.mm-button-fill.is-firing::after`）；这里只负责「一次性」地重新置位。
+  // 触发（官方 `trigger()`，`:284-294`）：白色层直接到 0.9，再 800 ms OutExpo 淡出。
+  // 官方是在输入处理里同步置位（`:291-293`），同一帧就画出来。这里照做：在 `triggerCount` 的效果里
+  // 直接对白色层调 `animate()`，不经过 `requestAnimationFrame`，也不用「先清类、下一帧加回」的写法。
+  // 白色层是 `.mm-button-fill` 的 `::after`，用 `pseudoElement` 选它（写 `::after` 字符串即可）。
+  // 动画的时长与缓动从计算样式读（`--duration-click-flash`、`--ease-out-expo`），不在脚本里写死。
   // 点击与键盘回车/空格都会走父组件的 `onActivate`，父组件同时把 `triggerCount` +1。
   // ---------------------------------------------------------------------------------------------
 
@@ -290,11 +325,15 @@
     const n = triggerCount
     if (n === lastTrigger) return
     lastTrigger = n
-    // 同 `MenuLogo.svelte` 的 `fireFlash()`：先清、下一帧再置位，让一次性动画能重新播放。
-    flashing = false
-    requestAnimationFrame(() => {
-      flashing = true
-    })
+    if (!fillEl) return
+    // 官方 `ClearTransforms()`（`:291`）：正在走的淡出先停掉，再从 0.9 重新开始。
+    flashAnim?.cancel()
+    const cs = getComputedStyle(fillEl)
+    flashAnim = fillEl.animate([{ opacity: 0.9 }, { opacity: 0 }], {
+      pseudoElement: '::after',
+      duration: cssMs(cs.getPropertyValue('--duration-click-flash')),
+      easing: cs.getPropertyValue('--ease-out-expo').trim(),
+    }) // 不写 fill：动画结束后回到 CSS 的值（0，或按住时的 0.1），不压住 `:active`
   })
 </script>
 
@@ -306,14 +345,14 @@
   data-role={role}
   data-testid="menu-button-{role}"
   tabindex={expanded ? 0 : -1}
-  onclick={onActivate}
+  onclick={handleClick}
   onpointerenter={handleEnter}
   onpointerleave={handleLeave}
   aria-label={label}
   use:refAction
   bind:this={buttonEl}
 >
-  <span class="mm-button-fill" class:is-firing={flashing} aria-hidden="true"></span>
+  <span class="mm-button-fill" bind:this={fillEl} aria-hidden="true"></span>
   <span class="mm-button-label" bind:this={labelEl}>
     <span class="mm-button-icon" bind:this={iconEl} aria-hidden="true">
       {#if role === 'play'}
@@ -331,21 +370,25 @@
 </button>
 
 <style>
-  /* 官方 `ButtonArea.BUTTON_AREA_HEIGHT`（高）与 `ButtonSystem.BUTTON_WIDTH`（展开宽），逐字。 */
+  /* 官方 `ButtonArea.BUTTON_AREA_HEIGHT`（高，`ButtonArea.cs:26`）；宽度见下面 `.is-expanded`（`ButtonSystem.cs:38-39`、`MainMenuButton.cs:74`）。
+   * 不裁剪（票面 R1）：官方背景是 Masking 容器，但阴影是它的 edge effect，画在遮罩之外（`MainMenuButton.cs:102`、`:104-110`），
+   * 所以这里不写 `overflow: hidden`，阴影才露得出来。 */
   .mm-button {
     flex: none;
     position: relative;
     isolation: isolate;
-    overflow: hidden;
     height: 100px;
     width: 0;
     z-index: 1;
     cursor: pointer;
     border: none;
     padding: 0;
+    /* 收起：整体透明度为 0。官方 `animateState()` 的收起分支是 `this.FadeOut(500)`（`MainMenuButton.cs:337`），默认缓动即线性。 */
+    opacity: 0;
     transition:
       width var(--duration-menu-expand) var(--ease-out-expo),
-      margin var(--duration-menu-expand) var(--ease-out-expo);
+      margin var(--duration-menu-expand) var(--ease-out-expo),
+      opacity var(--duration-menu-expand) linear;
   }
   /* 05f：按钮行以 logo 占位为原点排（官方 `FlowContainerWithOrigin`，`CentreTarget = LogoFacade`，`ButtonSystem.cs:134/137`）。
    * 设置贴占位的左缘外侧、只向左长；开始游玩贴右缘外侧、只向右长。`.mm-row` 是网格，列宽见 `MainMenu.svelte`。 */
@@ -369,10 +412,12 @@
    * 变量在 `MainMenu.svelte` 的 `.menu-stage` 上声明；兜底 0ms 让本组件脱离主菜单使用时不带延迟。
    * 收起不漏延迟的计时读数：`tests/05d-main-menu-expand-delay.spec.ts` 第二条用例（`05d-collapse` annotation）。 */
   .mm-button.is-expanded {
-    width: 140px;
+    width: 160px; /* INITIAL_WIDTH（脚本），即 BUTTON_WIDTH 140 + WEDGE_WIDTH 20，`MainMenuButton.cs:74` */
+    opacity: 1; /* 展开：整体透明度淡入到 1，官方 `FadeIn(expand_duration / 6f)`（`MainMenuButton.cs:351`），见 `--duration-menu-expand-fade` */
     transition:
       width var(--duration-menu-expand) var(--ease-out-expo) var(--mm-expand-delay, 0ms),
-      margin var(--duration-menu-expand) var(--ease-out-expo) var(--mm-expand-delay, 0ms);
+      margin var(--duration-menu-expand) var(--ease-out-expo) var(--mm-expand-delay, 0ms),
+      opacity var(--duration-menu-expand-fade) linear var(--mm-expand-delay, 0ms);
   }
   /* 官方 `WEDGE_WIDTH=20` 的负向重叠（`Flow.Spacing=(-WEDGE_WIDTH,0)`），让相邻楔形互相咬合。 */
   .mm-button.is-expanded[data-role='settings'] {
@@ -391,12 +436,13 @@
     position: absolute;
     inset: 0;
     z-index: -1;
-    border-radius: 5px;
     transform: skewX(calc(var(--shear-angle) * -1));
     transform-origin: center;
-    /* 官方 `MainMenuButton.cs:104-110`：背景容器的 EdgeEffect——黑色 0.2、`Radius = 8`、`Roundness = 5`。
-     * Radius 是阴影向外延伸的距离，对应 CSS 模糊半径 8px；Roundness 是阴影形状的圆角，这里给了同一元素（填充）的 border-radius，
-     * 所以填充角也圆 5px（官方填充本身是直角，见报告中的偏离说明）。 */
+    /* 官方 `MainMenuButton.cs:104-110`：背景容器的 EdgeEffect，黑 0.2、`Radius = 8`、`Roundness = 5`。
+     * 官方的填充本身是直角（容器没有圆角），阴影形状由 `CompositeDrawable.DrawNode.cs:118-138` 决定：
+     * 外扩 `Radius`（8）、圆角 = 容器圆角 0 + `Radius` + `Roundness` = 13、透明度在这 8 px 里衰减（`BlendRange = Radius`）。
+     * CSS 的 `box-shadow` 模糊 8px 也是「向外 8 px、边缘渐隐」，结构一致；这里不追圆角 13 的像素形状（票面 R2）。
+     * 填充去掉了 `border-radius`，所以填充角是直的。 */
     box-shadow: 0 0 8px hsl(0 0% 0% / 0.2);
   }
   /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`），没有渐变、没有彩色投影。 */
@@ -427,37 +473,48 @@
   .mm-button:active .mm-button-fill::after {
     opacity: 0.1;
   }
-  /* 触发：官方 `trigger()` 直接把层设到 0.9，再 `FadeOut(800, Easing.OutExpo)`（`:291-293`）。
-   * 不写 `fill-mode`：动画播完后回到基础值（0，或按住时的 0.1），不压住 `:active`。 */
-  .mm-button-fill.is-firing::after {
-    animation: mm-button-trigger var(--duration-click-flash) var(--ease-out-expo);
-  }
-  @keyframes mm-button-trigger {
-    from {
-      opacity: 0.9;
-    }
-    to {
-      opacity: 0;
-    }
-  }
+  /* 触发闪光（官方 `trigger()`，`:291-293`）不写在这里：脚本的触发效果对 `::after` 调 `animate()`，同一帧起播，结束后回到这里的 CSS 值。 */
 
+  /* 内容层（官方 `content` 容器，`MainMenuButton.cs:132-138`）。Padding 落在它上面（`:41`、`:59-63`），挨着 logo 的一侧留 20 px：
+   * 设置 `Padding.Right = WEDGE_WIDTH`（`ButtonSystem.cs:113-115`），开始游玩 `Padding.Left = WEDGE_WIDTH`（`:179-181`）。
+   * 图标与文字都放在这一格的同一个单元里，靠外边距定位（见下面两条），所以内边距就是它们居中的那个区域。 */
   .mm-button-label {
     position: relative;
     height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3xs);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     white-space: nowrap;
     /* 透明度不写在 CSS 里：脚本每帧按宽度写入（官方 `Update()` `:301-305`），见 `frame()`。 */
     opacity: 0;
     pointer-events: none;
   }
+  .mm-button[data-role='settings'] .mm-button-label {
+    padding-right: 20px;
+  }
+  .mm-button[data-role='play'] .mm-button-label {
+    padding-left: 20px;
+  }
 
+  /* 图标（官方 `SpriteIcon`，`MainMenuButton.cs:152-161`）：`Anchor = Origin = Centre`、`Size = 32`、`Margin.Top = -4`。
+   * 框架的布局原点 = 锚点位置 − 外边距的左、上（`Drawable.cs:1169-1171`），所以中心上移 4 / 2 = 2 px（`LayoutSize` 把外边距
+   * 算进布局尺寸，`:868`、`:887-892`）。旋转、缩放的支点是 `OriginPosition`（`:1159-1171`）= (16, 18)，比几何中心低 2 px，
+   * 所以 `transform-origin: 16px 18px`。`Shadow = true` 时阴影取 `SpriteIcon` 的默认参数：颜色 (0,0,0,0.2)（`SpriteIcon.cs:73`）、
+   * 偏移 (0,2)（`:91`），即 `drop-shadow(0 2px 0 rgb(0 0 0 / 0.2))`，没有模糊。 */
   .mm-button-icon {
-    font-size: 1.5rem;
+    grid-area: 1 / 1;
+    align-self: center;
+    justify-self: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1em;
+    height: 1em;
+    font-size: 2rem; /* 32 px */
     line-height: 1;
+    margin-top: -4px;
+    transform-origin: 16px 18px;
+    filter: drop-shadow(0 2px 0 hsl(0 0% 0% / 0.2));
   }
   .mm-play-mark {
     display: block;
@@ -465,7 +522,14 @@
     height: 1em;
     overflow: visible;
   }
+  /* 文字（官方 `OsuSpriteText`，`MainMenuButton.cs:139-151`）：`Anchor = Origin = BottomCentre`、`Margin = (Left -3, Bottom 7)`。
+   * 底边距内容层底 7 px，水平中心左移 3 / 2 = 1.5 px。`Shadow = true`（`OsuSpriteText.cs:19`）的阴影由全局 `:where(*)` 给出（46d2b 验过）。
+   * 字号 16 px = `OsuFont.DEFAULT_FONT_SIZE`（`OsuFont.cs:16`，`Default` 用它，`:62`）；字重沿用 600，官方 `Default` 是 Medium（`:62`），本票未对齐。 */
   .mm-button-text {
+    grid-area: 1 / 1;
+    align-self: end;
+    justify-self: center;
+    margin: 0 0 7px -3px;
     font-size: var(--font-size-body);
     font-weight: var(--font-weight-semibold);
     color: var(--surface-1);
