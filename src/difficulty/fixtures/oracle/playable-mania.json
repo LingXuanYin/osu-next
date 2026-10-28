@@ -15,9 +15,10 @@
     "src/difficulty/mania/fixtures/diffcalc-test.osu": "3348b119b076d68f1de2fb9e5c932365e7d9ea0730839aea2a622ca45d84bf7c",
     "src/difficulty/mania/fixtures/mania-dual-stage-cs11.osu": "5f8dbef54338bc2c04ea14165496c9408673d9c995e952fa7bfcbcf0cb3110ed",
     "src/difficulty/mania/fixtures/mania-slider.osu": "32c7f71e29260a18f8ba0589ef76ee2b77a1e474a542c718677371de64086ca6",
+    "src/difficulty/mania/fixtures/mania-specific-spinner.osu": "76d2ef1e6a5c0402c02c1ddcc06289855a4a76d93c7095f24064de437fbca912",
     "src/difficulty/osu/fixtures/diffcalc-test.osu": "fb4586ae5fda057a19a578e1f3a0949b896231f7a789e795cab6fba9a12dda49"
   },
-  "jobCount": 12,
+  "jobCount": 15,
   "jobs": [
     {
       "fixture": "src/difficulty/mania/fixtures/diffcalc-test.osu",
@@ -683,6 +684,87 @@
       "objectCount": 1,
       "objects": [
         {"type":"HoldNote","startTime":500,"endTime":2499.999999999999,"column":2}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-specific-spinner.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 0,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 2.6,
+        "sliderTickRate": 1
+      },
+      "columns": 4,
+      "stages": 1,
+      "objectCount": 4,
+      "objects": [
+        {"type":"HoldNote","startTime":11783,"endTime":15116,"column":0},
+        {"type":"HoldNote","startTime":91545,"endTime":92735,"column":0},
+        {"type":"HoldNote","startTime":152497,"endTime":153687,"column":1},
+        {"type":"HoldNote","startTime":231545,"endTime":232974,"column":3}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-specific-spinner.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 0,
+        "overallDifficulty": 5,
+        "drainRate": 7,
+        "sliderMultiplier": 2.6,
+        "sliderTickRate": 1
+      },
+      "columns": 4,
+      "stages": 1,
+      "objectCount": 4,
+      "objects": [
+        {"type":"HoldNote","startTime":11783,"endTime":15116,"column":0},
+        {"type":"HoldNote","startTime":91545,"endTime":92735,"column":0},
+        {"type":"HoldNote","startTime":152497,"endTime":153687,"column":1},
+        {"type":"HoldNote","startTime":231545,"endTime":232974,"column":3}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/mania/fixtures/mania-specific-spinner.osu",
+      "sourceRuleset": "mania",
+      "targetRuleset": "mania",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2,
+        "approachRate": 0,
+        "overallDifficulty": 5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 2.6,
+        "sliderTickRate": 1
+      },
+      "columns": 4,
+      "stages": 1,
+      "objectCount": 4,
+      "objects": [
+        {"type":"HoldNote","startTime":11783,"endTime":15116,"column":0},
+        {"type":"HoldNote","startTime":91545,"endTime":92735,"column":0},
+        {"type":"HoldNote","startTime":152497,"endTime":153687,"column":1},
+        {"type":"HoldNote","startTime":231545,"endTime":232974,"column":3}
       ]
     },
     {

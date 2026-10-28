@@ -11,7 +11,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import type { Beatmap, HitSample, Slider } from '../../beatmap/types.ts'
-import { toColumnObjects, type ColumnHoldObject } from './columnObjects.ts'
+import { LegacyRandom } from '../catch/legacyRandom.ts'
+import { toColumnObjects, maniaConversionSeed, type ColumnHoldObject } from './columnObjects.ts'
 
 const MANIA_SLIDER = fileURLToPath(new URL('../../difficulty/mania/fixtures/mania-slider.osu', import.meta.url))
 const EXPECTED = fileURLToPath(new URL('./fixtures/mania-slider-expected-conversion.json', import.meta.url))
@@ -116,14 +117,17 @@ test('零长度滑条行：止 = 起（官方 ConvertHitObjectParser.cs:491-495 
   assert.equal(hold!.playSlidingSamples, true)
 })
 
-test('圆圈与转盘：单点，顺序与谱面一致（转盘照旧单点，20i 再改）', () => {
+test('圆圈与转盘：圆圈单点；时长 ≥ 100 ms 的转盘转成长条，顺序与谱面一致（20i：转盘的列见 spinnerLines.test.mts）', () => {
   const beatmap = beatmapWith(['64,192,1000,1,0', '256,192,1200,8,0,1500', '64,192,1600,128,0,2000:0:0:0:0:'].join('\n'))
   const columns = toColumnObjects(beatmap, 4)
-  assert.deepEqual(columns.map((c) => c.kind), ['tap', 'tap', 'hold'])
+  assert.deepEqual(columns.map((c) => c.kind), ['tap', 'hold', 'hold'])
   const [circle, spinner] = columns
   assert.equal(circle!.kind === 'tap' ? circle!.time : -1, 1000)
   assert.equal(circle!.column, 0)
-  assert.equal(spinner!.kind === 'tap' ? spinner!.column : -1, 2)
+  // 转盘 1200→1500（300 ms）转成长条；圆圈不消耗随机数，所以转盘的列是种子的第一次 Next(0, 4)（官方 RandomStart = 0，4 键）。
+  assert.equal(spinner!.kind === 'hold' ? spinner!.headTime : -1, 1200)
+  assert.equal(spinner!.kind === 'hold' ? spinner!.tailTime : -1, 1500)
+  assert.equal(spinner!.column, new LegacyRandom(maniaConversionSeed(beatmap.difficulty)).nextRange(0, 4))
 })
 
 test('滑条的头与尾采样不同时：头取首组（normal），尾取末组（clap），不互换（官方 NodeSamples 首、末，HoldNote.cs:102-115）', () => {
