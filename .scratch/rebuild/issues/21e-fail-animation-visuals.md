@@ -140,3 +140,28 @@ leader 审了 diff（`GameplayScene.ts`、`Backdrop.ts`、`Gameplay.svelte` 的�
 [brief](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-brief.md)，sonnet xhigh（理由写在 brief 头：osu 对象池改结构、catch 按父物件分组）。leader 回源核过的两点：
 - **catch 的物件被套用之后停止随滚动下落，原地下移 400**（2026-10-28 更正：派发时写成「只转、只缩，不往下掉」，是 leader 读错了帧内顺序；实现方回源读出，leader 复核）：`CompositeDrawable.cs:907-949`（`pinned-framework-2026.629.0`）里 `UpdateAfterChildrenLife()`（`:920`）在子物件的 `UpdateSubTree()`（`:924-936`）之前跑。滚动容器先写滚动轴的坐标（`ScrollingHitObjectContainer.cs:181-193`、`:281-289`），物件自己的 `MoveTo` 后写整个 Position，没到终点之前每帧重写。所以被套用的物件位置冻结在套用那一帧，再按进度下移 400。osu 的物件容器不滚动，下移 400 同样生效。
 - **果实串、香蕉雨整串绕物件区左边缘、开始时刻那一高度转**（`DrawableJuiceStream.cs:22-23`、`DrawableBananaShower.cs:22-23`、`DrawableCatchHitObject.cs:32`、`ScrollingHitObjectContainer.cs:262-268`）；分组用既有的 `indexInBeatmap`。滑条绕滑条头（`DrawableSlider.cs:273-274`），圆与转盘绕中心。
+
+## 1b-A2 审查（2026-10-28，leader）
+
+实现方报告：[seg1b-a2-report.md](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-report.md)，证据 [seg1b-a2/](../lane-reports-2026-10-01/21e-evidence/seg1b-a2/)。接受，代码提交在 `lane/21e`（`b1285dc`）。
+
+leader 审了 diff（`failDrop.ts`、`failDropHook.ts`、两个渲染器的套用与复原、`Gameplay.svelte` 的接线、spec 与 helper），结论：
+
+1. **catch 冻结再下移**：照更正后的官方做。套用那一帧冻结枢轴，之后位置 = 冻结枢轴 + (0, 400 × 画布缩放 × p) + s·R(θp)·(这一帧的原位置 − 这一帧的枢轴)。单测 u4（去掉下移、枢轴照常随滚动）打红 3 条。
+2. **osu 物件层结构**：滑条拆成主体容器（物件层最底）与部件容器（最上），转盘一个容器。叶子绘制顺序与改前一致，单测按叶子类型序列比对。回池复原变换，不清纹理、几何引用。
+3. **只淡物件层**：catch 的接盘、盘上的果实、掉落的果实、命中光效、残影都不淡，单测逐层断言；u5（淡出带上盘上的果实）打红。
+4. **重开靠重建渲染器**（`Gameplay.svelte` `requestRestart` 里 `dispose` 旧的、`createModeRenderer` 新建），不调 `setFailDrop(null)`。
+5. **S4 的 catch 夹具 x 从 256 改成 40**：原来的夹具接盘站在原地就接得住，不会失败。接受。
+6. **spec 从 `src` 引 `createOsuPlayfieldTransform`**，用来把 osu px 的枢轴换成画布坐标。它不是被测对象（被测的是掉落的套用），接受。
+
+检查：检查链 EXIT 0，`node --test` 4227 通过；逐文件 `failDrop` 21/21、osu 6/6、catch 7/7；单测拔线 u1–u5 全红。
+
+第二阶段要直接看的，本段只有读码或推断：
+- S6、S6b、S7、S8 没跑过；spec 层的拔线没跑。
+- 自然播完时物件进度 0.5、物件层透明度 0：按 21d 的减速曲线推出，终点容差 0.03、0.05 没校准。
+- 香蕉雨：分组规则覆盖它，夹具里没有，没测。
+- 失败期间改窗口大小：补画帧用同一个游戏时间再套一次，推断幂等，没有用例。
+
+## 第二阶段派发（准备好，2026-10-28，leader）
+
+[brief](../lane-reports-2026-10-01/21e-evidence/seg2-brief.md)，haiku max，浏览器通道（README 队列里排在 32c 第二阶段之后）。内容：跑 spec 与 `--repeat-each 3`；spec 头注释里每根拔线在浏览器里各跑一次；视觉循环至少三轮，含故事板一张；回归按改动面分五组。派发前 leader 先把集成分支并进 `lane/21e`。
