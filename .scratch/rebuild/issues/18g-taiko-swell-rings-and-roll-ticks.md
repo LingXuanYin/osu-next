@@ -141,3 +141,13 @@ leader 核了什么：
 3. **不跑 Impeccable 检测器**：本票只改 Pixi 绘制，不在交付规则 3 的适用范围内（README「从 4.5 批起的交付规则」3）。视觉循环照票面「验收」2 与 CLAUDE.md 做。
 
 **第二阶段**：开浏览器，排在浏览器通道里，[brief](../lane-reports-2026-10-01/18g-evidence/seg2-brief.md)。
+
+## 第二阶段派发（2026-10-29，leader）
+
+- 浏览器通道在 17d 关票后放行。
+- leader 先把集成分支并进 `lane/18g`，两次都没有冲突：
+  - `<pruned>` 并入后是 `fa7de97`；
+  - 17d 关票后再并 `ef8644b`，得到 `f50dd79`。17d 只改 osu 的文件，与本票不重叠。
+- 在 `f50dd79` 上跑过检查链，退出 0，单测 4329 全过。
+- 派出 haiku max，[brief](../lane-reports-2026-10-01/18g-evidence/seg2-brief.md)。对照用的集成分支提交是 `ef8644b`。
+- brief 订正一处：可改清单里 visibilityHook 的路径原写成 `src/modes/taiko/`。实际在 `src/modes/shared/`，四个模式共用，所以只许改 taiko 读数的类型与字段。
