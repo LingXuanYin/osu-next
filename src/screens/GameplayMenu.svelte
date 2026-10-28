@@ -6,7 +6,7 @@
   //
   // 按钮外观（16f 范围追加，D239）照官方 `DialogButton`（pinned-b11b274d `osu.Game/Graphics/UserInterface/DialogButton.cs`）：
   // 整行灰底、中间斜切色块、白色粗体字、悬停时两侧渐变光。三个角色色的令牌在 `src/app.css`，取值与官方 hex 写在那边。
-  // 白字压在继续、重试的色上对比度低于 4.5:1（官方配色本身的结果），待 16f 验收定。
+  // 对比度的判据与取值见 `src/app.css` 的按钮令牌注释。
   //
   // 焦点（裁定 g）：按钮可以 Tab 聚焦，焦点环用全局 `:focus-visible`（46a 的约定，`app.css`）。选中与焦点只有一个值：
   // 方向键、悬停改了选中，焦点跟过去（`$effect`）；Tab 进入某个按钮，选中改成它（`onfocus`）。
@@ -30,6 +30,9 @@
   let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate }: Props =
     $props()
 
+  /** 淡出开始（`onoutrostart`）起为 true：根节点设 inert，淡出的 200 ms 里点不到、聚焦不到，读屏也跳过。再进入（`onintrostart`）时撤掉。 */
+  let closing = $state(false)
+
   /** 各按钮的 DOM 节点，下标与 `buttons` 相同。焦点跟随选中时用。 */
   const buttonEls: (HTMLButtonElement | undefined)[] = []
 
@@ -40,7 +43,14 @@
   })
 </script>
 
-<div class="game-menu" data-testid={rootTestId} transition:fade|global={{ duration: 200, easing: quadIn }}>
+<div
+  class="game-menu"
+  data-testid={rootTestId}
+  inert={closing}
+  onoutrostart={() => (closing = true)}
+  onintrostart={() => (closing = false)}
+  transition:fade|global={{ duration: 200, easing: quadIn }}
+>
   <div class="panel">
     <h2>{title}</h2>
     <div class="buttons">

@@ -22,6 +22,8 @@ const SLIDER_COUNT = 4
 const SPINNER_COUNT = 2
 const OBJECT_SPACING_MS = 1400
 
+// 21b-1 b1 段：`HPDrainRate` 由 5 改为 0。本用例全部物件自动 miss、不点击，HP 5 时会在整局结束前判失败、进失败层，
+// 而本用例要等的是结算页（`results`）；HP 0 让 miss 的扣血与被动掉血都最轻（`healthProcessor.ts` 的 `difficultyRange`）。
 function buildSliderSpinnerPoolingOsu(): string {
   const lines: string[] = []
   let t = 500
@@ -56,7 +58,7 @@ BeatmapID:0
 BeatmapSetID:-1
 
 [Difficulty]
-HPDrainRate:5
+HPDrainRate:0
 CircleSize:5
 OverallDifficulty:5
 ApproachRate:9

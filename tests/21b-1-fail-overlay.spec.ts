@@ -1,4 +1,4 @@
-// 21b-1 第二阶段 a 段写下的 b 段端到端（本段不跑，b 段放行浏览器通道后再跑）。
+// 21b-1 第二阶段 b1 段的端到端（a 段写下，b1 段跑过）。
 // 全部从真实入口开始：导入谱面 → 选难度 → 开始（夹具在 `tests/helpers/failFixtures.ts`）。
 // 覆盖：失败层（血量归零、AC 两份夹具）、演出中按返回键、失败层上的键盘、改 back 槽、侧键（裁定 f）、
 // 暂停层（16f：返回键恢复、上下键、Enter 的三个按钮、暂停打开时的焦点）、焦点与 Space 只触发一次（裁定 g）、按钮外观、失败音效。
@@ -26,8 +26,9 @@ function acFailerOsz(): OszUpload {
   return { name: 'ac-fail.osz', mimeType: 'application/octet-stream', buffer: buildRateFixtureOsz(circles, 'ac-fail') }
 }
 
-/** 从选歌页导入谱面、选中难度，可选地先开一个 mod（`nf` 不会失败，用来做暂停层的用例），然后开始，等到 `playing`。 */
-async function startFromSongSelect(page: Page, osz: OszUpload, mod?: 'ac' | 'nf'): Promise<void> {
+/** 从选歌页导入谱面、选中难度，可选地先开一个 mod（`ac`），然后开始，等到 `playing`。
+ *  暂停层的用例不开 mod：NF 不在本构建的 mod 面板里（`src/mods/catalogue.ts`，本批不暴露没有实现的 mod），失败夹具照用。 */
+async function startFromSongSelect(page: Page, osz: OszUpload, mod?: 'ac'): Promise<void> {
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles(osz)
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
@@ -50,6 +51,25 @@ async function waitForFailing(page: Page): Promise<void> {
 /** 等到失败层露出（演出播完，或者演出中按了返回键）。 */
 async function waitForFailMenu(page: Page): Promise<void> {
   await expect(page.getByTestId('fail-menu')).toBeVisible({ timeout: 30_000 })
+}
+
+/** osu! 的恢复门（`ResumeGate.svelte`，官方 `OsuResumeOverlay`）：从暂停点「继续」或按返回键之后先露出，点橙色光标才回到游玩。 */
+async function confirmResumeGate(page: Page): Promise<void> {
+  await expect(page.getByTestId('resume-gate')).toBeVisible()
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'resumeGate')
+  await page.getByTestId('resume-cursor').click()
+  await expect(page.getByTestId('resume-gate')).toHaveCount(0)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
+}
+
+/** 恢复之后再暂停：暂停冷却（`Gameplay.svelte` 的 `PAUSE_COOLDOWN_MS`，1000 ms 曲目时间，镜像官方 `PauseCooldownDuration`）期间的 Escape 会被拒绝，
+ *  所以按到暂停层出现为止（每 300 ms 再按一次）。只用于恢复之后；重开之后的暂停不用它，那里要测的正是冷却会不会残留。 */
+async function pauseAgainAfterResume(page: Page): Promise<void> {
+  const menu = page.getByTestId('pause-menu')
+  await expect(async () => {
+    if ((await menu.count()) === 0) await page.keyboard.press('Escape')
+    await expect(menu).toBeVisible({ timeout: 300 })
+  }).toPass({ timeout: 10_000, intervals: [300] })
 }
 
 async function liveFailProbe(page: Page): Promise<LiveFailProbe> {
@@ -109,6 +129,36 @@ async function clickBackSideButton(page: Page): Promise<void> {
   await cdp.detach()
 }
 
+/** 等改键落盘：设置存在 IndexedDB `settings` 的 `kv` 里（读法照 `32e-keybind-override-persist.spec.ts`）。不等就刷新，改键可能丢。 */
+async function waitForPersistedKey(page: Page, key: string): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          (want) =>
+            new Promise<boolean>((resolve, reject) => {
+              const open = indexedDB.open('settings')
+              open.onerror = () => reject(open.error)
+              open.onsuccess = () => {
+                const db = open.result
+                const req = db.transaction('kv', 'readonly').objectStore('kv').getAll()
+                req.onerror = () => {
+                  db.close()
+                  reject(req.error)
+                }
+                req.onsuccess = () => {
+                  db.close()
+                  resolve(JSON.stringify(req.result).includes(`"${want}"`))
+                }
+              }
+            }),
+          key,
+        ),
+      { timeout: 5_000 },
+    )
+    .toBe(true)
+}
+
 /** 把 general 的 back 槽（第一个槽，缺省 Escape）改成 F9，然后刷新回选歌页（改键要落盘，照 `32e-keybind-override-persist.spec.ts`）。 */
 async function rebindBackToF9(page: Page): Promise<void> {
   await gotoSongSelect(page)
@@ -119,6 +169,7 @@ async function rebindBackToF9(page: Page): Promise<void> {
   await slot.click()
   await page.keyboard.press('F9')
   await expect(slot).toHaveText('F9')
+  await waitForPersistedKey(page, 'f9')
   await reloadToSongSelect(page)
 }
 
@@ -198,7 +249,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
 
   test('改了 back 槽（Escape → F9）之后：F9 暂停，Escape 不再生效；改键刷新后仍然生效（裁定 Q1）', async ({ page }) => {
     await rebindBackToF9(page)
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     // 负向断言：给一个短窗口（远大于一帧），确认 Escape 没有暂停。
     await page.waitForTimeout(400)
@@ -207,16 +258,16 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await page.keyboard.press('F9')
     await expect(page.getByTestId('pause-menu')).toHaveCount(0)
-    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
+    await confirmResumeGate(page)
   })
 
   test('鼠标侧键（裁定 f）：游玩中按后退侧键暂停，再按恢复', async ({ page }) => {
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await clickBackSideButton(page)
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await clickBackSideButton(page)
     await expect(page.getByTestId('pause-menu')).toHaveCount(0)
-    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
+    await confirmResumeGate(page)
   })
 
   test('鼠标侧键（裁定 f）：演出中按后退侧键，失败层马上出现；失败层上再按侧键退出', async ({ page }) => {
@@ -229,7 +280,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
   })
 
   test('暂停层：Escape 暂停、再按 Escape 继续；打开时没有初始焦点与选中；上下键循环改变选中（16f）', async ({ page }) => {
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     const menu = page.getByTestId('pause-menu')
     await expect(menu).toBeVisible()
@@ -248,35 +299,75 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('pause-quit')).toHaveAttribute('data-selected', 'true')
     await page.keyboard.press('Escape') // 暂停中按返回键：继续（`PauseOverlay.cs:17-23`）
     await expect(menu).toHaveCount(0)
-    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
+    await confirmResumeGate(page)
+    // 再次露出也从无选中开始（官方 `GameplayMenuOverlay.cs:152`）：上一次停在「退出」上，这次不能还留着。
+    await pauseAgainAfterResume(page)
   })
 
   test('暂停层：Enter 触发「继续」', async ({ page }) => {
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await page.keyboard.press('ArrowDown')
     await expect(page.getByTestId('pause-resume')).toHaveAttribute('data-selected', 'true')
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('pause-menu')).toHaveCount(0)
-    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
+    await confirmResumeGate(page)
+  })
+
+  test('暂停层：Enter 选「继续」之后，淡出的 200 ms 里再按 Enter、再点「继续」、再程序点「退出」，都不触发：恢复门照常露出，不暂停、不重开、不退出，重试次数不变（修复轮裁定 1）', async ({ page }) => {
+    await startFromSongSelect(page, failerOsz())
+    await page.keyboard.press('Escape')
+    const menu = page.getByTestId('pause-menu')
+    await expect(menu).toBeVisible()
+    const retriesBefore = await page.getByTestId('pause-retry-count').innerText()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByTestId('pause-resume')).toHaveAttribute('data-selected', 'true')
+    await page.keyboard.press('Enter')
+    // 淡出中：菜单还在 DOM 里、根节点已 inert，osu! 的恢复门随即露出（resumeGate）。下面的动作要落在这 200 ms 里，
+    // 所以先用一次 evaluate 读状态，紧接着做动作，中间不穿插等待。
+    const fading = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="pause-menu"]')
+      return {
+        present: el !== null,
+        inert: el?.inert === true,
+        state: document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') ?? null,
+      }
+    })
+    expect(fading).toEqual({ present: true, inert: true, state: 'resumeGate' })
+    await page.keyboard.press('Enter')
+    // 程序发出的点击不经过 hit-test，直接落到按钮的 onclick，所以能覆盖「点击也过状态检查」这条路。
+    const clicked = await page.evaluate(() => {
+      for (const id of ['pause-resume', 'pause-quit']) {
+        const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+        if (!el) return false
+        el.click()
+      }
+      return true
+    })
+    expect(clicked).toBe(true)
+    await expect(menu).toHaveCount(0)
+    // 淡出之后仍是恢复门：没有回到暂停，也没有退出或重开（退出会离开游玩屏，重开会把次数加一）。
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'resumeGate')
+    await confirmResumeGate(page)
+    await pauseAgainAfterResume(page)
+    await expect(page.getByTestId('pause-retry-count')).toHaveText(retriesBefore)
   })
 
   test('暂停层：程序发出的点击（dispatchEvent，detail 为 0）点「继续」，恢复游玩、只触发一次（重试次数不变，裁定 3）', async ({ page }) => {
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     const retriesBefore = await page.getByTestId('pause-retry-count').innerText()
     await page.getByTestId('pause-resume').dispatchEvent('click')
     await expect(page.getByTestId('pause-menu')).toHaveCount(0)
-    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await confirmResumeGate(page)
+    await pauseAgainAfterResume(page)
     await expect(page.getByTestId('pause-retry-count')).toHaveText(retriesBefore)
   })
 
   test('暂停层：Enter 触发「重试」，只触发一次（重试次数为 1，不是 2）', async ({ page }) => {
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await page.keyboard.press('ArrowDown')
@@ -291,7 +382,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
   })
 
   test('暂停层：Enter 触发「退出」，回到选歌页', async ({ page }) => {
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await page.keyboard.press('ArrowUp') // 无选中时上键落到最后一个（退出）
@@ -301,7 +392,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
   })
 
   test('暂停层：Tab 进入按钮，焦点与选中落在同一个按钮上，焦点环是全局的 2 px 实线环；Space 只触发一次（裁定 g）', async ({ page }) => {
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await page.keyboard.press('Tab')
@@ -325,7 +416,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
   })
 
   test('暂停层：按钮外观（行底 #222222；继续、重试的色块读令牌，退出照官方 #aa1b27）；鼠标悬停即选中（16f）', async ({ page }) => {
-    await startFromSongSelect(page, failerOsz(), 'nf')
+    await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     expect(await rowColour(page.getByTestId('pause-resume'))).toBe('rgb(34, 34, 34)')
