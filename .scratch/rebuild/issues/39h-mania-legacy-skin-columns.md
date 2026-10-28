@@ -57,3 +57,41 @@
 3. 导入皮肤的贴图名映射写死了第一列（`src/skin/import/legacyNames.ts:97-106`：`mania-note-normal` 只映射到 `mania-note1`，`mania-key` 只映射到 `mania-key1`，等等）。逐列贴图从这里改起：`legacyNames.ts` 的 mania 那几行与 `src/modes/mania/skinTextureBridge.ts` 划进本票。
 4. `Keys:` 的精确键数匹配已经有了（`src/modes/mania/maniaSkinConfig.ts` 的 `resolveManiaSkinConfig`，39b、39c 做的）。本票复用它，规则表里照官方核一遍，端到端照「验收条件」3 的最后一条测。
 5. 不改 `src/modes/shared/visibilityHook.ts`（18g 在改）。端到端读像素，照 `tests/39c-mania-skin.spec.ts`；要结构化读数时，照 `CatchPlayfieldRenderer.ts` 的 `__owCatchTrails`，在 `ManiaPlayfieldRenderer.ts` 里挂一个 mania 专用的只读钩子。
+
+## 第一阶段审查（2026-10-28，leader）
+
+实现方报告：[seg1-report.md](../lane-reports-2026-10-01/39h-evidence/seg1-report.md)，证据 [seg1/](../lane-reports-2026-10-01/39h-evidence/seg1/)。代码提交在 `lane/39h`（`c8a142d`）。检查链退出 0（单测 4182 全过），mania 与皮肤的 34 个单测文件 279 条全过，单测层拔线 m1–m4 各红在预测处，新 spec 只过类型检查。
+
+规则表接受：逐列贴图的回落链、列类型 1/2/S、中间特殊列、列距的左右半距、透明度平方，leader 抽核了 `LegacyManiaColumnElement.cs`、`StageDefinition.cs:32`、`LegacySkin.cs:263-275`，与报告一致。下面的裁定进修复轮 1，不开浏览器，[brief](../lane-reports-2026-10-01/39h-evidence/fix1-brief.md)。
+
+- **R1 去掉 `mania-key1` 的门**（报告「只靠推断」两条）：实现方的 `legacyColumnsActive()` 在导入皮肤缺 `mania-key1` 时整块退回内置。官方不是这样，leader 回源核过：
+  - 用户皮肤是旧版皮肤时，皮肤源依次是用户皮肤、classic 默认皮肤、Triangles（`osu.Game/Skinning/SkinManager.cs:329-345`），每一个都包一层 ruleset 的转换器（`osu.Game/Skinning/RulesetSkinProvidingContainer.cs:79-111`）。
+  - classic 默认皮肤自带 `mania-key1`、`mania-key2`、`mania-keyS` 与按下态，还有 `mania-note1/2/S` 与 `H`、`L` 变体（[目录列表](../lane-reports-2026-10-01/39h-evidence/seg1-leader-osu-resources-legacy-mania.md)，osu-resources 默认分支，未钉版本）。
+  - 所以用户皮肤缺 `mania-key1` 时，旧版组件由 classic 那一层的转换器给出（`ManiaLegacySkinTransformer.cs:142-143` 的门对它成立）。组件内部查配置与贴图时照样先问用户皮肤：列色、列距、逐列贴图都照常生效，用户缺的文件回落到 classic 的同名文件。
+  - 本仓的内置图就是 classic 回落的替身（版权边界）。⇒ 只要导入了 `.osk`（`resolveManiaSkinConfig` 不为 `null`，键位数没有 `[Mania]` 段时也会给出官方的缺省配置），就走旧版的逐列路径。
+- **R2 列线并进本票**：官方的列背景是一个组件 `LegacyStageBackground.ColumnBackground`（`osu.Game.Rulesets.Mania/Skinning/Legacy/LegacyStageBackground.cs:81-153`）：整列高的底色，加上左右两条列线。
+  - 列线宽取 `ColumnLineWidth`，左线 `[i]`，右线 `[i + 1]`（`LegacySkin.cs:277-283`）。解码时不乘 1.6（`LegacyManiaSkinDecoder.cs:77-78`），缺省全填 2；画的时候横向再乘 0.74（`:121`、`:134`）。
+  - 线色取 `ColourColumnLine`，缺省白（`LegacySkin.cs:171-172`、`LegacyStageBackground.cs:103`），透明度同样平方。
+  - 左线：宽大于 0 就画（`:100`）。右线：宽大于 0 且皮肤 `Version` ≥ 2.4 才画，最后一列总画（`:101`）。右线贴在列的右缘外侧；最后一列左移 0.16（`:130`）。
+  - 两条线在 `HitTargetInsetContainer` 里，只画到判定线为止（`HitTargetInsetContainer.cs`：向下滚动时底部内边距 = `HitPosition`）。底色不在里面，铺满整列高。
+  - 理由：R1 之后，每个导入的皮肤都会画出缺省的不透明黑色列背景。官方的旧版舞台是黑底加白色列线，只画底色的话，各列会连成一整块黑板。
+- **R3 守住渲染器的「稳态每帧零新分配」**：文件头注释写着这条，它是 20 号票的验收条件。第一阶段的代码每帧都有新分配：
+  - `planFor` 每次调用拼一个模板字符串当键；
+  - `columnTextureOf` 每次返回一个新对象；
+  - `renderColumnBackgrounds` 每列每帧拼一个签名字符串、建一个读数对象。
+
+  改成按下标取数组缓存，只在变化时重建。文件头注释补上列背景层的 `Graphics`：自烘几何，随层一起销毁。
+- **R4 列光不在本票**（报告未决：`ColourLight{N}`）：`ColourLight{N}` 唯一的消费方是按键时的列光（`LegacyColumnBackground.cs:30-104`）。本仓没有列光这个元素，左右舞台边（`LegacyStageBackground.cs:33-50`）也没有。新开 [39k](39k-mania-legacy-stage-pieces.md)，登记 D311。故事 135 的 `ColourLight-N` 那一半随 39k 交付。
+- **R5 谱面自带的 mania 贴图**：
+  - 第一阶段删掉了 `legacyNames.ts` 的 mania 映射，没导入 `.osk` 时，谱面自带的 `mania-note1` 不再显示。改之前它被当成全列的音符，本来也不对。
+  - 官方的做法：用户皮肤不是旧版、谱面带旧版资源时，谱面皮肤后面插一层 classic 回落（`osu.Game/Skinning/BeatmapSkinProvidingContainer.cs:51-65`）。谱面不答 mania 配置（`maniaSkinConfig.ts` 头注释），所以用的是 classic 的缺省配置。
+  - 登记 D312 → 39k。
+- **R6 内置替身不分列类型**：缺文件时，三种列类型都回落到同一张内置图，接受。官方的 classic 回落三种列类型各有一张，本仓内置只有一套音符、长条、按键。
+
+**第二阶段的预期变化**（R1 之后，照官方）：
+- 导入了 `.osk` 的 mania 局，列背景是缺省的不透明黑，列之间有白色列线。
+- 只放了 `mania-note1` 的皮肤，第 1、2 列（类型 2）的音符回落到内置图。
+- 39b、39c、39d 的 spec 里，凡是因为这两条变红的断言：
+  - 只补夹具，不改测量与判据：补上对应列类型的文件，例如 `mania-note2.png`，尺寸、颜色与 `mania-note1` 相同；或者把列背景、列线的颜色算进背景。
+  - 每处写明对应哪条官方出处。
+  - 其余的红，停下来报给 leader。
