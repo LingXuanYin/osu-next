@@ -52,7 +52,7 @@ import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor, type LegacyDrainObject } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
-import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, HitSamplePlayback, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
 import { deriveSlidingSamples } from '../hitSampleDerive.ts'
 
 /** 滑行音的声像位置：官方滑行音不设 `Balance`，居中（`panFor(0.5)` = 0）。见 `ManiaRuleset.emitSlidingLoops`。 */
@@ -112,6 +112,12 @@ export interface ManiaHoldState {
 }
 
 export type ManiaColumnObject = ManiaTapState | ManiaHoldState
+
+/** 20c 号票：一条滑行音长条（`playSlidingSamples` 为真），`loadBeatmap` 里列好；`samples` 是 `deriveSlidingSamples(hold.samples)`，每条只算一次。 */
+export interface SlidingHoldEntry {
+  readonly hold: ManiaHoldState
+  readonly samples: HitSamplePlayback[]
+}
 
 /** Adaptive Speed 的物件识别键——见 `ManiaRuleset.adaptivePrecedingEndTimes` 字段注释。 */
 function adaptiveTapKey(index: number): string {
@@ -198,6 +204,8 @@ export class ManiaRuleset implements ModeRuleset {
   private holdInputLog: Array<{ index: number; timeMs: number; deliveredAtMs: number; holding: boolean }> = []
   /** 20c 号票：上一次发出 `active:true` 的滑行音长条（按 `ManiaHoldState.index`）。见 `emitSlidingLoops`。 */
   private slidingLoopOn = new Set<number>()
+  /** 20c 号票：滑行音长条的列表，`loadBeatmap` 里列好，`emitSlidingLoops` 只扫它、不扫全部物件。 */
+  private slidingHoldList: SlidingHoldEntry[] = []
 
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.beatmapRef = beatmap
@@ -241,6 +249,10 @@ export class ManiaRuleset implements ModeRuleset {
     this.judgementStack = new JudgementStack()
     this.holdInputLog = []
     this.slidingLoopOn = new Set()
+    this.slidingHoldList = []
+    for (const o of objects) {
+      if (o.kind === 'hold' && o.playSlidingSamples) this.slidingHoldList.push({ hold: o, samples: deriveSlidingSamples(o.samples) })
+    }
 
     // 全中模拟：计分与 HP 各一份，都含身体与长条本身（见 `buildDescriptors`），满数才等于实际发出的判定数。
     this.scoreProcessor = new ManiaScoreProcessor()
@@ -443,11 +455,12 @@ export class ManiaRuleset implements ModeRuleset {
    * `DrawableHitObject.cs:612-619`，而长条的 `PlaySamples` 是空的，`DrawableHoldNote.cs:203-206`），所以滑行音居中，
    * 位置取 0.5。音量下限：官方 `MinimumSampleVolume = MINIMUM_SAMPLE_VOLUME`（`DrawableHoldNote.cs:117`），本仓
    * `SamplePlayer.#startLoopSample` 对每条循环音都调 `effectiveSampleVolume`（下限 5%）。
+   *
+   * 扫的是 `slidingHoldList`（`loadBeatmap` 里列好的滑行长条，每条的派生采样也在那时算好），不扫全部物件。
    */
   private emitSlidingLoops(): void {
     if (!this.soundListener) return
-    for (const o of this.objects) {
-      if (o.kind !== 'hold' || !o.playSlidingSamples) continue
+    for (const { hold: o, samples } of this.slidingHoldList) {
       const wasOn = this.slidingLoopOn.has(o.index)
       if (!o.isHolding && !wasOn) continue
       if (o.isHolding) this.slidingLoopOn.add(o.index)
@@ -456,7 +469,7 @@ export class ManiaRuleset implements ModeRuleset {
         kind: 'loop',
         loopId: `hold-${o.index}`,
         active: o.isHolding,
-        samples: deriveSlidingSamples(o.samples),
+        samples,
         position: SLIDING_LOOP_POSITION,
       })
     }
@@ -1143,6 +1156,7 @@ export class ManiaRuleset implements ModeRuleset {
   dispose(): void {
     this.beatmapRef = null
     this.objects = []
+    this.slidingHoldList = []
     this.columnQueues = []
     this.columnCursor = []
     this.judgedCount = 0
@@ -1171,6 +1185,11 @@ export class ManiaRuleset implements ModeRuleset {
   /** 渲染器只读消费——同 `OsuRuleset.circleStates` 的接线方式。 */
   get columnObjects(): readonly ManiaColumnObject[] {
     return this.objects
+  }
+
+  /** 20c 号票：滑行音长条的列表（只读）。单测用它核对「只列滑行长条」与「派生采样只算一次」。 */
+  get slidingHolds(): readonly SlidingHoldEntry[] {
+    return this.slidingHoldList
   }
 
   /** 22h-2：当前连击（`ScoreProcessor.Combo`），无分配。HD / FI 的覆盖量与 FL 的尺寸缩放读它；`getScoreState()` 每次返回新对象，不能每帧调用。 */

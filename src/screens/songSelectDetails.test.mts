@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import { buildSongSelectDetails, formatScoreMultiplier, formatSongLength, formatSongBpm, formatStatValue, roundDisplayValue, scoreMultiplierForMods, songSelectDisplayAttributes } from './songSelectDetails.ts'
 
@@ -37,6 +39,17 @@ test('playable length uses the latest end, including concurrent holds; drain sub
   assert.equal(summary.drainLengthMs, 3000)
   assert.deepEqual(summary.objectStats, [{ label: '音符', value: 1 }, { label: '长条', value: 1 }])
   assert.equal(summary.source, 'Local source')
+})
+
+test('mania：mania-slider.osu 的长条数是 1（原生谱面里的滑条行，官方 ManiaBeatmap.cs:39 数转谱后的长条；拔线：改回 count(maniaHold) ⇒ 这里得 0，红）', () => {
+  const fixture = fileURLToPath(new URL('../difficulty/mania/fixtures/mania-slider.osu', import.meta.url))
+  const summary = buildSongSelectDetails(parseBeatmap(readFileSync(fixture, 'utf8'), { onWarning: () => {} }))
+  assert.deepEqual(summary.objectStats, [{ label: '音符', value: 0 }, { label: '长条', value: 1 }])
+})
+
+test('mania：长条数数转谱后的长条——128 行与原生谱面里的滑条行都算（官方 ManiaBeatmap.cs:39）；拔线：改回 count(maniaHold) ⇒ 长条只剩 1，这里红', () => {
+  const summary = buildSongSelectDetails(map(3, '64,192,1000,128,0,5000:0:0:0:0:\n192,192,2000,2,0,L|192:100,1,100\n320,192,3000,1,0,0:0:0:0:'))
+  assert.deepEqual(summary.objectStats, [{ label: '音符', value: 1 }, { label: '长条', value: 2 }])
 })
 
 test('slider duration includes every span and top-level catch stats exclude nested droplets', () => {

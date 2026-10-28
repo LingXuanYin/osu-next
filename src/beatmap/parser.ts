@@ -1028,11 +1028,16 @@ function stableSortByTime(objects: RawHitObject[]): RawHitObject[] {
   return objects.map((obj, index) => ({ obj, index })).sort((a, b) => a.obj.time - b.obj.time || a.index - b.index).map((entry) => entry.obj)
 }
 
-/** 谱面里最后一个物件结束的时刻——不一定等于最后一个物件的开始时刻，见 mania-last-object-not-latest.osu。 */
+/**
+ * 谱面里最后一个物件结束的时刻——不一定等于最后一个物件的开始时刻，见 mania-last-object-not-latest.osu。
+ * 官方 `IBeatmap.GetLastObjectTime()` = `HitObjects.Max(h => h.GetEndTime())`（`IBeatmap.cs:179`）：滑条的结束是起点加一次
+ * 完整行程（`sliderDurationMs`，与 `finalizeHitObject` 同一个函数），转盘与长条取 `endTime`，单点取起点。
+ */
 export function getLastObjectTime(beatmap: Beatmap): number {
   let latest = 0
   for (const obj of beatmap.hitObjects) {
-    const end = obj.kind === 'spinner' || obj.kind === 'maniaHold' ? obj.endTime : obj.time
+    const end =
+      obj.kind === 'spinner' || obj.kind === 'maniaHold' ? obj.endTime : obj.kind === 'slider' ? obj.time + sliderDurationMs(beatmap, obj) : obj.time
     if (end > latest) latest = end
   }
   return latest

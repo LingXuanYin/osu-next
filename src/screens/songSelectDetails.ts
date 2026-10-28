@@ -6,6 +6,7 @@ import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
 import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
 import { convertTaikoBeatmap } from '../modes/taiko/convert.ts'
 import { totalColumnsFromCircleSize } from '../modes/mania/columns.ts'
+import { toColumnObjects } from '../modes/mania/columnObjects.ts'
 import { modeShowsOverallDifficulty, type DifficultyStats } from './songSelectMods.ts'
 import { CatchScoreMultiplierCalculator, ManiaScoreMultiplierCalculator, OsuScoreMultiplierCalculator, TaikoScoreMultiplierCalculator } from '../scoring/modScoreMultiplier.ts'
 
@@ -94,7 +95,10 @@ export function buildSongSelectDetails(beatmap: Beatmap): SongSelectDetailsSnaps
       { label: '摇铃', value: converted.filter((object) => object.kind === 'swell').length },
     ]
   } else if (mode === 'mania') {
-    statistics = [{ label: '音符', value: count('circle') }, { label: '长条', value: count('maniaHold') }]
+    // 官方 `ManiaBeatmap.cs:39` 数的是转谱后的 HoldNote：原生谱面里写成滑条的行也算（转谱与游玩共用 `toColumnObjects`）。
+    // 列数只决定列号、不影响个数，这里取 CS 的列数。
+    const holds = toColumnObjects(beatmap, totalColumnsFromCircleSize(beatmap.difficulty.circleSize)).filter((object) => object.kind === 'hold').length
+    statistics = [{ label: '音符', value: count('circle') }, { label: '长条', value: holds }]
   } else if (mode === 'catch') {
     // Official CatchBeatmap.GetStatistics counts top-level Fruit/JuiceStream/BananaShower.
     statistics = [{ label: '水果', value: count('circle') }, { label: '果汁流', value: count('slider') }, { label: '香蕉雨', value: count('spinner') }]

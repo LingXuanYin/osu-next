@@ -141,6 +141,35 @@ test('TestGetLastObjectTime: 文件里最后一个物件不一定最晚结束', 
   assert.equal(getLastObjectTime(beatmap), 2582)
 })
 
+// 官方 `IBeatmap.GetLastObjectTime()` = `Max(GetEndTime)`（`IBeatmap.cs:179`）：滑条的结束是起点加一次行程，不是起点。
+test('getLastObjectTime：mania 原生谱面里的滑条行止 = 起点 + sliderDurationMs（mania-slider.osu：500 → 2500；官方可玩谱面止 2499.999999999999，oracle 逐项相等）', () => {
+  const maniaSlider = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'difficulty', 'mania', 'fixtures', 'mania-slider.osu')
+  const beatmap = parseBeatmap(readFileSync(maniaSlider, 'utf8'), { onWarning: () => {} })
+  assert.ok(Math.abs(getLastObjectTime(beatmap) - 2500) < 1e-6, `实际 ${getLastObjectTime(beatmap)}`)
+})
+
+test('getLastObjectTime：osu 滑条同样取 起点 + 行程（SliderMultiplier 1.4、节拍 500 ms、100 px 单程 ⇒ 时长 100 / 0.28 ms）', () => {
+  const text = [
+    'osu file format v14',
+    '',
+    '[General]',
+    'Mode: 0',
+    '',
+    '[Difficulty]',
+    'SliderMultiplier:1.4',
+    'SliderTickRate:1',
+    '',
+    '[TimingPoints]',
+    '0,500,4,1,0,50,1,0',
+    '',
+    '[HitObjects]',
+    '256,192,1000,2,0,L|356:192,1,100',
+    '',
+  ].join('\n')
+  const beatmap = parseBeatmap(text, { onWarning: () => {} })
+  assert.ok(Math.abs(getLastObjectTime(beatmap) - (1000 + 100 / 0.28)) < 1e-6, `实际 ${getLastObjectTime(beatmap)}`)
+})
+
 test('TestDecodeBeatmapHitObjectCoordinatesLegacy: 旧格式坐标截断为整数', () => {
   const beatmap = parseFixture('hitobject-coordinates-legacy.osu')
   assert.deepEqual([beatmap.hitObjects[0].x, beatmap.hitObjects[0].y], [256, 256])

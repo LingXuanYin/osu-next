@@ -1,5 +1,6 @@
 // 20c 号票：mania 长条的滑行音（`ManiaRuleset.emitSlidingLoops`）与滑条来的长条的头、尾采样。
 // U1–U6 对应 `.tmp/20c/evidence/seg1/notes-03-design.txt` §7.1；另加两条：滑条来的长条尾判定播放尾的采样，类型 128 的尾判定照旧不出声。
+// U7、U8 是修复轮 1 加的：派生采样每条长条只算一次（引用相等）；滑行音的列表只含滑行长条。
 //
 // 每条用例末尾的 `拔线：` 写明改哪一处会让它红（实际拔线结果见 `.tmp/20c/evidence/seg2/mut-*`）。
 
@@ -102,6 +103,33 @@ test('U3：playSlidingSamples 为真的长条 ⇒ 循环音的采样含 slidersl
   assert.ok(during.length > 0)
   assert.ok(during.every((e) => e.samples.some((s) => s.name === 'sliderslide')), '每一次按住的事件都带 sliderslide')
   // 拔线：`deriveSlidingSamples` 换成空表 ⇒ 这里红（samples 为空，循环音不进入播放）。
+})
+
+test('U7：滑行音的派生采样每条长条只算一次：每次推进发出的 samples 都是构造时列好的那一个数组（引用相等）', () => {
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmapWith(SLIDER_ROW))
+  const listed = ruleset.slidingHolds
+  assert.equal(listed.length, 1)
+  const events = recordSounds(ruleset)
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  ruleset.advance(1100)
+  ruleset.advance(1200)
+  const during = loopEventsFor(events, 'hold-0')
+  assert.ok(during.length >= 2, `按住期间应该每次推进都发，实际 ${during.length} 次`)
+  for (const e of during) assert.ok(e.samples === listed[0]!.samples, '每一次发出的都是同一个数组，不是每次重新派生')
+  // 拔线：`emitSlidingLoops` 里 `samples` 换回 `deriveSlidingSamples(hold.samples)` ⇒ 这里红（每次都是新数组）。
+})
+
+test('U8：滑行音的列表只含滑行长条：类型 128 与单点不在内，列表项的派生采样就是长条自己的 hitnormal 派生的', () => {
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(beatmapWith(['64,192,1000,1,0,0:0:0:0:', '192,192,1500,128,0,2350:0:0:0:0:', '320,192,2000,2,0,L|320:100,1,100'].join('\n')))
+  assert.deepEqual(
+    ruleset.slidingHolds.map((e) => e.hold.index),
+    [2],
+    '物件顺序：0 单点、1 类型 128、2 滑条行',
+  )
+  assert.deepEqual(ruleset.slidingHolds[0]!.samples.map((s) => s.name), ['sliderslide'])
+  // 拔线：`loadBeatmap` 里的过滤去掉 `playSlidingSamples` ⇒ 列表含 index 1，这里红（U2 也红）。
 })
 
 test('U4：长条判完之后只发一次停止，之后不再发（松手判尾 ⇒ 一次；按住到窗口关、被动判尾 ⇒ 也是一次）', () => {
