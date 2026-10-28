@@ -15,17 +15,16 @@
 // 窗口取 OD 0（miss 188、meh 151，`src/modes/mania/hitWindows.ts`）：头的被动到期在 HEAD_MS + 151，所以按键在音符开始后
 // 30 ms 发出（页内等到该谱面时刻再按；按键往返约 10~40 ms，只会让它更晚，仍在音符的窗口之内、头的到期之前）。
 //
-// 拔线（本轮未跑，给跑 e2e 的人）：`node tools/local/mut-copy.mjs 20f-e2e` 建副本，把副本里 `ManiaRuleset.ts` 的 `handlePress`
-// 改回只瞄准游标（旧行为：只看 `columnCursor` 处的物件，不做可击检查、不往后传）。则按下先被长条的头吃掉（头命中），音符不被判，
-// 下面的「长条的头没有被这一下命中」与「音符被这一下判中」两条断言都红。
-//
-// 本轮不跑（20f 修复轮不开浏览器）：leader 统一跑 e2e 时纳入，结果写回票面。
+// 拔线：`node tools/local/mut-copy.mjs 20f-e1` 建副本，副本里 `ManiaRuleset.ts` 的 `handlePress` 改回只瞄准游标
+// （旧行为：只看 `columnCursor` 处的物件，循环上界到游标 +1，并去掉可击检查）。`--from` 跑本 spec：按下先被长条的头吃掉，
+// 音符没有被这一下判中（读数时已被动 Miss），「音符被这一下判中」断言红（第二阶段实测）。
 
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { gotoSongSelect } from './helpers/navigation'
+import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { HitResult, isHit } from '../src/scoring/hitResult.ts'
 
@@ -154,6 +153,8 @@ test('长条 note lock：列 0 长条的头不按，音符开始之后按下，�
   await expect(startButton).toBeVisible({ timeout: 20000 })
   await startButton.click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
+  // `playfield-stage` 在装配（loadBeatmap、时钟起步）完成之前就已可见；不等 playState 变成 playing，读到的判定核心是空的。
+  await waitForGameplayPlaying(page)
 
   // 前提：谱面解析成列 0 的一个长条（头 HEAD_MS）接一个音符（NOTE_MS）。时刻从判定核心读，不在测试里重推转换链。
   const layout = await page.evaluate(() => {
