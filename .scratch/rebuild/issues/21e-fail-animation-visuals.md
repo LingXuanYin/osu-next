@@ -111,3 +111,32 @@ leader 回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
 - **1b-B（18g、39h 并进集成分支之后）**：taiko、mania 两个渲染器。
 
 第二阶段（开浏览器）在 A2 之后跑一次画面与 osu、catch，B 之后再补 taiko、mania。
+
+## 1b-A1 审查（2026-10-28，leader）
+
+实现方报告：[第一轮](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-report.md)、[补做](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-fix-report.md)，证据 [seg1b-a1/](../lane-reports-2026-10-01/21e-evidence/seg1b-a1/)。接受，代码提交在 `lane/21e`（`9544fb4`）。
+
+leader 审了 diff（`GameplayScene.ts`、`Backdrop.ts`、`Gameplay.svelte` 的接线与钩子、`failVisual.ts`、spec 与 helper），裁定与补做：
+
+1. **入场层改成只挂 `contentRoot`**（实现方报的阻塞，批准改 `src/screens/loader/playerEntryLayers.ts`）：
+   - 原来入场层把故事板垫层、玩法根、故事板覆盖层分别挂进自己，会把它们从 `contentRoot` 上摘走，正常进游玩时失败的缩放、旋转、变灰只作用在黑块与遮罩上。
+   - 官方是入场（`PlayerLoader` 移动整个 `Player`）包着失败内容层（`Player` 里的 `FailAnimationContainer`），所以入场层在外、内容层在内。
+   - 入场层的 pivot 与 position 保留：两层都把屏幕中心映到屏幕中心，合起来是 `c + Ls·Cs·R·(p − c)`，不是两次偏移（实现方原来提议去掉，那样入场缩放会绕左上角）。
+   - 新单测 `playerEntryLayers.test.mts` 3 条（层序、`toGlobal` 合成坐标、销毁）；拔线 u2（改回分别挂三个）打红层序与坐标两条。
+2. **钩子加 `playfieldInContent`**：沿 `playfieldRoot` 的父链找 `contentRoot`。S1、S4 断言它为真，堵住同类问题。
+3. **容差改成一整帧**：页面 rAF 里读钩子时，产品的帧循环可能还没跑这一帧，读到的是上一帧的值。实现方据此把各断言的判定窗改成 `[e − dt, e]`。
+4. **`GameplayScene` 的单测拔线补做**：u1a（`setFailContent` 不写缩放）、u1b（`beginFail` 不挂遮罩）各红 1 条。第一轮说副本里解析不到 `pixi.js` 是误判，实现方已更正。
+
+检查：检查链 EXIT 0，`node --test` 4193/4193；逐文件 `failVisual` 7/7、`Backdrop` 22/22、`GameplayScene` 22/22、`playerEntryLayers` 3/3。
+
+第二阶段（开浏览器）要直接看的，本段只有读码：
+- spec S1–S5 没跑过。
+- 故事板图层开了 render group（`layerRenderGroups`），`contentRoot` 的 tint 能不能乘进去，截图时看。
+- 红闪的加法混合；`.hud` 与内容层同一帧写入（S1 的 `.hud` 段假定了这一点）。
+- 读数滞后一帧是按 rAF 注册顺序推的，看注解里的 `frame-interval-median-ms` 与 e 的分布。
+
+### 1b-A2 派发
+
+[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-brief.md)，sonnet xhigh（理由写在 brief 头：osu 对象池改结构、catch 按父物件分组）。leader 回源核过的两点：
+- **catch 的物件只转、只缩，不往下掉**：`ScrollingHitObjectContainer.cs:181-193` 每帧在变换之后重设滚动轴的坐标（`:281-289`），`MoveTo` 的下移每帧被覆盖。osu 的物件容器不滚动，下移 400 照常生效。
+- **果实串、香蕉雨整串绕物件区左边缘、开始时刻那一高度转**（`DrawableJuiceStream.cs:22-23`、`DrawableBananaShower.cs:22-23`、`DrawableCatchHitObject.cs:32`、`ScrollingHitObjectContainer.cs:262-268`）；分组用既有的 `indexInBeatmap`。滑条绕滑条头（`DrawableSlider.cs:273-274`），圆与转盘绕中心。
