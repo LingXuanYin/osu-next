@@ -40,3 +40,8 @@
 - port 块：**42260**。
 - `applyModsToBeatmap.ts` 与 22d/22e/22f 同一文件，串行。
 - 面板不得出现可勾选但无效的 mod。
+
+## 补充（2026-10-29，leader，20c 第一段审查裁定 6）
+
+- NR 换出来的长条要保留原长条的 `PlaySlidingSamples`（`ManiaModNoRelease.cs:87`）。这个属性由 20c 加在 mania 的列物件上。
+- HO、IN 换出或补出的物件同样照官方带不带这个属性，开工时一并核。
