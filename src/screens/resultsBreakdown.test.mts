@@ -6,7 +6,6 @@ import { ManiaRuleset } from '../modes/mania/ManiaRuleset.ts'
 import { SECOND_HIT_WINDOW_MS } from '../modes/taiko/hitWindows.ts'
 import { TaikoRuleset } from '../modes/taiko/TaikoRuleset.ts'
 import {
-  formatStatisticCount,
   judgementColourVar,
   judgementLabel,
   judgementProgress,
@@ -14,7 +13,6 @@ import {
   statisticColourVar,
   statisticLabel,
   statisticsForDisplay,
-  statisticsTotal,
 } from './resultsBreakdown.ts'
 
 type Counts = Map<HitResult, number>
@@ -22,6 +20,14 @@ type Counts = Map<HitResult, number>
 /** 把一行压成可读的元组，便于整行比较：[判定, 计数, 满数, 显示名]。 */
 function rowsOf(mode: Parameters<typeof statisticsForDisplay>[0], counts: Counts, max: Counts) {
   return statisticsForDisplay(mode, counts, max).map((r) => [r.result, r.count, r.maxCount, r.displayName])
+}
+
+/**
+ * 显示行的计数之和。测试里的算式，用来核对「各显示行之和 + 隐藏的判定 = x」这条不变量（46h 之前是产品里的 `statisticsTotal`，
+ * 只为百分比服务，产品代码已删，算式留在这里）。
+ */
+function sumCounts(rows: ReturnType<typeof statisticsForDisplay>): number {
+  return rows.reduce((sum, row) => sum + row.count, 0)
 }
 
 /**
@@ -142,30 +148,8 @@ test('tick miss 永不单独成行：它在对应 tick 行的「x / 满数」里
   assert.ok(!rows.some((r) => r.result === HitResult.LargeTickMiss))
   const tick = rows.find((r) => r.result === HitResult.LargeTickHit)
   assert.ok(tick !== undefined)
-  assert.equal(formatStatisticCount(tick), '2 / 5')
-})
-
-test('合计 = 各行计数之和；带满数的行只计 count，不计 maxCount', () => {
-  const rows = statisticsForDisplay(
-    'osu',
-    new Map<HitResult, number>([
-      [HitResult.Great, 4],
-      [HitResult.SliderTailHit, 1],
-    ]),
-    new Map<HitResult, number>([[HitResult.SliderTailHit, 2]]),
-  )
-  assert.equal(statisticsTotal(rows), 5)
-})
-
-test('formatStatisticCount：带满数写「x / 满数」，基础判定只写计数', () => {
-  const basic = statisticsForDisplay('osu', new Map<HitResult, number>([[HitResult.Great, 7]]), new Map<HitResult, number>())[0]!
-  assert.equal(formatStatisticCount(basic), '7')
-  const withMax = statisticsForDisplay(
-    'osu',
-    new Map<HitResult, number>([[HitResult.SliderTailHit, 1]]),
-    new Map<HitResult, number>([[HitResult.SliderTailHit, 1]]),
-  ).find((r) => r.result === HitResult.SliderTailHit)!
-  assert.equal(formatStatisticCount(withMax), '1 / 1')
+  assert.equal(tick.count, 2, '计数')
+  assert.equal(tick.maxCount, 5, '满数（网格里显示为「 / 5」）')
 })
 
 test('statisticLabel / statisticColourVar：基础判定沿用短标签与判定色；滑条等用官方显示名与次要文字色', () => {
@@ -221,12 +205,14 @@ test('判定次数（裁定 11）：通过、tick miss 的局：各显示行之�
   ])
   const rows = statisticsForDisplay('osu', counts, max)
   // tick 行以「0 / 1」出现；隐藏的 tick miss 不单独成行。
-  assert.equal(formatStatisticCount(rows.find((r) => r.result === HitResult.LargeTickHit)!), '0 / 1')
-  assert.equal(statisticsTotal(rows), 2, '显示行之和不含隐藏的 tick miss')
+  const tickRow = rows.find((r) => r.result === HitResult.LargeTickHit)!
+  assert.equal(tickRow.count, 0, 'tick 行的计数')
+  assert.equal(tickRow.maxCount, 1, 'tick 行的满数（网格里显示为「0 / 1」）')
+  assert.equal(sumCounts(rows), 2, '显示行之和不含隐藏的 tick miss')
   const progress = judgementProgress({ scoreResultCounts: counts, maximumResultCounts: max })
   assert.equal(progress.judged, 3, 'x = scoreResultCounts 之和（含 tick miss）')
   assert.equal(progress.total, 3, 'y = maximumResultCounts 之和')
-  assert.equal(statisticsTotal(rows) + hiddenJudgementCount(counts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
+  assert.equal(sumCounts(rows) + hiddenJudgementCount(counts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
   assert.equal(progress.judged, progress.total, '通过且全部判完：x = y')
 })
 
@@ -243,7 +229,7 @@ test('判定次数（裁定 11）：失败局只计失败之前的判定：各�
   ])
   const rows = statisticsForDisplay('osu', counts, max)
   const progress = judgementProgress({ scoreResultCounts: counts, maximumResultCounts: max })
-  assert.equal(statisticsTotal(rows) + hiddenJudgementCount(counts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
+  assert.equal(sumCounts(rows) + hiddenJudgementCount(counts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
   assert.equal(progress.judged, 3)
   assert.equal(progress.total, 6, 'y 是全中的满数（3 + 1 + 2），不随失败截断')
 })
@@ -314,7 +300,7 @@ test('判定次数（裁定 11）· taiko：强音符的第二击没中（Ignore
   assert.equal(progress.judged, 2)
   // 满数：主击 Great + 强击奖励 LargeBonus = 2。
   assert.equal(progress.total, 2)
-  assert.equal(statisticsTotal(rows) + hiddenJudgementCount(state.scoreResultCounts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
+  assert.equal(sumCounts(rows) + hiddenJudgementCount(state.scoreResultCounts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
   assert.equal(progress.judged, progress.total, '通过且全部判完：x = y')
 })
 
@@ -335,8 +321,8 @@ test('判定次数（裁定 11）· mania：断开的 hold 身体：各显示行
   assert.ok((state.scoreResultCounts.get(HitResult.ComboBreak) ?? 0) > 0, '这局确实断了身体')
   const rows = statisticsForDisplay('mania', state.scoreResultCounts, state.maximumResultCounts)
   const progress = judgementProgress(state)
-  assert.equal(statisticsTotal(rows), 2, '显示行：头 Perfect + 尾 Meh')
-  assert.equal(statisticsTotal(rows) + hiddenJudgementCount(state.scoreResultCounts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
+  assert.equal(sumCounts(rows), 2, '显示行：头 Perfect + 尾 Meh')
+  assert.equal(sumCounts(rows) + hiddenJudgementCount(state.scoreResultCounts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
 })
 
 // 通过局的 x = y（D277，20e 已补）：身体与长条本身按官方各判一次，断体局的 x 与 y 同单位相等。
@@ -356,5 +342,5 @@ test('判定次数（裁定 11）· mania：全中、全部判完的通过局：
   const progress = judgementProgress(state)
   assert.ok(progress.judged > 0, '确实判了')
   assert.equal(progress.judged, progress.total, '通过且全部判完：x = y')
-  assert.equal(statisticsTotal(rows) + hiddenJudgementCount(state.scoreResultCounts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
+  assert.equal(sumCounts(rows) + hiddenJudgementCount(state.scoreResultCounts, rows), progress.judged, '各显示行之和 + 隐藏的判定 = x')
 })

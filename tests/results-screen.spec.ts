@@ -127,9 +127,8 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
 
   await playOnePerfectRound(page, test.info())
 
-  // 判定明细：4 个物件全部 Great，占比 100%。
+  // 判定明细：4 个物件全部 Great（46h 去掉了占比与进度条，原 `results-breakdown-percent-great` toHaveText('100%') 删除，计数断言保留）。
   await expect(page.getByTestId('results-breakdown-count-great')).toHaveText('4')
-  await expect(page.getByTestId('results-breakdown-percent-great')).toHaveText('100%')
 
   // Miss 行。原值：`results-breakdown-row-miss` toHaveCount(0)（完美局隐藏 Miss 行，依据是 maximumResultCounts 里没有 Miss 键）
   //   → 新值：Miss 行恒显示，`results-breakdown-count-miss` 的 data-count 为 0。

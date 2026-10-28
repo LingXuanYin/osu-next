@@ -27,15 +27,9 @@
   import { computeRankDisplay } from './resultsRank.ts'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import AccuracyCircle from './results/AccuracyCircle.svelte'
-  import {
-    formatStatisticCount,
-    judgementProgress,
-    judgementSlug,
-    statisticColourVar,
-    statisticLabel,
-    statisticsForDisplay,
-    statisticsTotal,
-  } from './resultsBreakdown.ts'
+  import { judgementProgress, judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
+  import { isComboPerfect, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
+  import StatisticDisplay from './results/StatisticDisplay.svelte'
   import { computeHistogramBins, histogramGrowthAt, histogramPeak, histogramSegments, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
   import { resultsNow } from './results/resultsClock.ts'
@@ -79,6 +73,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     onRetry?: () => void
     /** 是否播准确率圈与评级字母的入场时间线（46g，D290）。`App.svelte` 按官方 `ResultsScreen.cs:184-187` 的条件传入：游玩或非 autoplay 的回放进来才播。 */
     playTimeline?: boolean
+    /** 46h（裁定 5）：游玩时间（epoch 毫秒），成绩面板底部显示「游玩于 …」。缺省不显示。实况局是进结算页时取的那一刻（与落库同一个值），由 `App.svelte` 传入。 */
+    playedAt?: number
     onBack: () => void
   }
   let {
@@ -94,6 +90,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     onWatchReplay,
     onRetry,
     playTimeline = false,
+    playedAt,
     onBack,
   }: Props = $props()
 
@@ -102,22 +99,29 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   const displayRank = $derived(state.hasFailed ? ScoreRank.F : adjustRankForSilverMods(state.rank, hasHiddenOrFlashlight))
   const starText = $derived(starRating === null ? '—' : formatStarRating(starRating))
 
-  // 判定明细：`ScoreInfo.GetStatisticsForDisplay` 的行（见 `resultsBreakdown.ts`）。
-  // 「判定次数」的 x / y 取 `judgementProgress`（裁定 9、11：x 是 `scoreResultCounts` 之和，y 是 `maximumResultCounts` 之和，同一来源；页脚已删）。
-  // 百分比的分母仍是显示行之和，所以各行百分比加起来是 100%。
+  // 统计网格（46h，照官方 `ExpandedPanelMiddleContent.cs:192-229`）：`ScoreInfo.GetStatisticsForDisplay` 的行（见 `resultsBreakdown.ts`），
+  // 第二、三行按「不高于 Perfect」切开（`results/statisticGrid.ts`）。每一项带它在 `statistics` 里的序号：淡入时刻是 `statOpacityAt(3 + index)`，
+  // 与 46g 裁定 5 的顺序相同。
+  // 「判定次数」的 x / y 取 `judgementProgress`（裁定 9、11：x 是 `scoreResultCounts` 之和，y 是 `maximumResultCounts` 之和，同一来源）。
   const statistics = $derived(mode === undefined ? [] : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts))
-  const statisticsSum = $derived(statisticsTotal(statistics))
   const progress = $derived(judgementProgress(state))
-  const breakdownRows = $derived(
-    statistics.map((row) => ({
+  const statItems = $derived(
+    statistics.map((row, index) => ({
       row,
+      result: row.result,
+      index,
       label: statisticLabel(row),
       slug: judgementSlug(row.result),
       colour: `var(${statisticColourVar(row.result)})`,
-      countText: formatStatisticCount(row),
-      percentage: statisticsSum > 0 ? row.count / statisticsSum : 0,
+      value: String(row.count),
+      max: row.maxCount === null ? undefined : ` / ${row.maxCount}`,
     })),
   )
+  const statSplit = $derived(splitStatisticRows(statItems))
+  /** 最大连击等于本局可达的最大连击时亮 PERFECT（`ComboStatistic.cs:33`）。 */
+  const comboPerfect = $derived(isComboPerfect(state.highestCombo, state.maximumResultCounts))
+  /** 「游玩于 …」（46h 裁定 5）：`playedAt` 缺省时为 `null`，整行不显示。 */
+  const playedOnText = $derived(playedOnLabel(playedAt))
 
   // draft 07 §2.8（已用 pinned-b11b274d 的四份 `{Osu,Taiko,Catch,Mania}Ruleset.CreateStatisticsForScore` 源码核实）：
   // 时间分布直方图 / UR / 平均偏差三项 osu!/taiko/mania 都有，只有 catch 没有（无时间判定窗）；热力图只有 osu! 有。
@@ -303,54 +307,62 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         </div>
       {/if}
 
-      <dl class="stats">
-        <dt>准确率</dt>
-        <!-- 43p（N6）：官方 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），
-             向下取整、永不进位；旧写法 `(x*100).toFixed(2)` 会把 89.9999% 显示成 90.00%。 -->
-        <dd data-testid="results-accuracy" style:opacity={statOpacityAt(0, statElapsed)}><FixedWidthText text={formatAccuracy(state.accuracy)} /></dd>
-        <dt>最大连击</dt>
-        <dd data-testid="results-max-combo" style:opacity={statOpacityAt(1, statElapsed)}><FixedWidthText text={`${state.highestCombo}x`} exclude={NEVER_FIXED_WIDTH_X_SUFFIX} /></dd>
-        <dt>判定次数</dt>
-        <dd data-testid="results-judged" style:opacity={statOpacityAt(2, statElapsed)}><FixedWidthText text={`${progress.judged} / ${progress.total}`} /></dd>
-      </dl>
+      <!-- 46h（照官方 `ExpandedPanelMiddleContent.cs:192-229`）：成绩面板下部是竖排（行距 5）的三行网格，每行的项在行宽里均分。
+           第一行 = 准确率、最大连击、判定次数（占官方 pp 的格，裁定 1）；第二、三行 = 判定结果（不高于 / 高于 Perfect）。
+           准确率的读数照 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），向下取整、永不进位。
+           数值只淡入，文本从第一帧起就是终值（46g 裁定 5）。 -->
+      <div class="stat-grid" data-testid="results-stats">
+        <div class="stat-row">
+          <StatisticDisplay header="准确率" value={formatAccuracy(state.accuracy)} opacity={statOpacityAt(0, statElapsed)} valueTestId="results-accuracy" />
+          <StatisticDisplay
+            header="最大连击"
+            value={`${state.highestCombo}x`}
+            exclude={NEVER_FIXED_WIDTH_X_SUFFIX}
+            opacity={statOpacityAt(1, statElapsed)}
+            perfectOpacity={comboPerfect ? perfectMarkOpacityAt(statElapsed, true) : undefined}
+            valueTestId="results-max-combo"
+          />
+          <StatisticDisplay header="判定次数" value={`${progress.judged} / ${progress.total}`} opacity={statOpacityAt(2, statElapsed)} valueTestId="results-judged" />
+        </div>
 
-      {#if breakdownRows.length > 0}
-        <section class="panel" data-testid="results-breakdown">
-          <h2>判定明细</h2>
-          <ul class="breakdown-list">
-            {#each breakdownRows as item, i (item.row.result)}
-              <li
-                class="breakdown-row"
-                class:breakdown-row-group-start={item.row.maxCount != null && i > 0 && breakdownRows[i - 1].row.maxCount == null}
-                data-testid={`results-breakdown-row-${item.slug}`}
-              >
-                <span class="breakdown-label" style:color={item.colour}>{item.label}</span>
-                <span class="breakdown-bar-track">
-                  <span
-                    class="breakdown-bar-fill"
-                    style:width={`${(item.percentage * 100).toFixed(2)}%`}
-                    style:background={item.colour}
-                    style:opacity={statOpacityAt(3 + i, statElapsed)}
-                  ></span>
-                </span>
-                <span
-                  class="breakdown-count"
-                  data-testid={`results-breakdown-count-${item.slug}`}
-                  data-count={item.row.count}
-                  data-max={item.row.maxCount ?? undefined}
-                  style:opacity={statOpacityAt(3 + i, statElapsed)}
-                  ><FixedWidthText text={item.countText} /></span
-                >
-                <span
-                  class="breakdown-percent"
-                  data-testid={`results-breakdown-percent-${item.slug}`}
-                  style:opacity={statOpacityAt(3 + i, statElapsed)}
-                  >{(item.percentage * 100).toFixed(0)}%</span
-                >
-              </li>
-            {/each}
-          </ul>
-        </section>
+        {#if statItems.length > 0}
+          <div class="stat-breakdown" data-testid="results-breakdown">
+            <div class="stat-row">
+              {#each statSplit.second as item (item.result)}
+                <StatisticDisplay
+                  header={item.label}
+                  headerColour={item.colour}
+                  value={item.value}
+                  max={item.max}
+                  opacity={statOpacityAt(3 + item.index, statElapsed)}
+                  valueTestId={`results-breakdown-count-${item.slug}`}
+                  rowTestId={`results-breakdown-row-${item.slug}`}
+                  dataCount={item.row.count}
+                  dataMax={item.row.maxCount ?? undefined}
+                />
+              {/each}
+            </div>
+            <div class="stat-row">
+              {#each statSplit.third as item (item.result)}
+                <StatisticDisplay
+                  header={item.label}
+                  headerColour={item.colour}
+                  value={item.value}
+                  max={item.max}
+                  opacity={statOpacityAt(3 + item.index, statElapsed)}
+                  valueTestId={`results-breakdown-count-${item.slug}`}
+                  rowTestId={`results-breakdown-row-${item.slug}`}
+                  dataCount={item.row.count}
+                  dataMax={item.row.maxCount ?? undefined}
+                />
+              {/each}
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      {#if playedOnText !== null}
+        <p class="played-on" data-testid="results-played-on">{playedOnText}</p>
       {/if}
     </article>
 
@@ -625,28 +637,32 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     text-align: center;
   }
 
-  /* 统计项在谱面信息下面 20（官方外层 `FillFlowContainer` 的 `Spacing = 20`，`ExpandedPanelMiddleContent.cs:93`）。 */
-  .stats {
-    display: grid;
-    grid-template-columns: auto auto;
-    justify-content: center;
-    column-gap: 1.5rem;
-    row-gap: 0.5rem;
+  /* 统计项在谱面信息下面 20（官方外层 `FillFlowContainer` 的 `Spacing = 20`，`ExpandedPanelMiddleContent.cs:93`）。
+   * 46h：统计网格（官方 `ExpandedPanelMiddleContent.cs:192-229`）是竖排的三行，行距 5（`:197`）。每一项的样式在 `results/StatisticDisplay.svelte`。 */
+  .stat-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
     margin: 20px auto 0.5rem;
   }
 
-  .stats dt {
-    text-align: right;
-    color: var(--text-secondary, #999);
+  .stat-row {
+    display: flex;
+    width: 100%;
   }
 
-  /* 46d 2b：字距照官方统计计数器（StatisticCounter.cs:21-22、AccuracyStatistic.cs:54-55：Torus 20、Spacing -2）
-   * 换成字号比例 -2 / 20 = -0.1em。总分已不在统计项里，它的字距见 `.total-score`。 */
-  .stats dd {
-    text-align: left;
-    margin: 0;
-    letter-spacing: -0.1em;
-    font-variant-numeric: tabular-nums;
+  .stat-breakdown {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  /* 游玩日期（官方 `PlayedOnText.cs:27-29`：底部居中、10、SemiBold）。位于统计网格之下。 */
+  .played-on {
+    margin: 0.5rem 0 0;
+    font-size: 10px;
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-secondary, #999);
   }
 
   .panel {
@@ -661,58 +677,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     margin: 0 0 0.75rem;
     font-size: 1rem;
     color: var(--text-secondary, #ccc);
-  }
-
-  .breakdown-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.3rem;
-  }
-
-  .breakdown-row {
-    display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr) 4.5rem 3rem;
-    align-items: center;
-    gap: 0.6rem;
-  }
-
-  /* 基础判定与「x / 满数」两组（后者是官方 `GetStatisticsForDisplay` 里满数大于 0 才列出的滑条 tick、滑条尾等）：组内紧，组之间留出一段。 */
-  .breakdown-row-group-start {
-    margin-top: 0.6rem;
-  }
-
-  .breakdown-label {
-    font-weight: 700;
-    font-size: 0.8rem;
-    text-align: left;
-  }
-
-  .breakdown-bar-track {
-    height: 8px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.08);
-    overflow: hidden;
-  }
-
-  .breakdown-bar-fill {
-    display: block;
-    height: 100%;
-  }
-
-  /* 46d 2b：判定计数用 FixedWidthText 定宽（官方 `HitResultStatistic` → `CounterStatistic` → `StatisticCounter`，fixedWidth）。
-   * 数字的字距取 `StatisticCounter` 的 Spacing -2、字号 20，即 -0.1em，与上面 `.stats dd` 同一比例。 */
-  .breakdown-count {
-    text-align: right;
-    letter-spacing: -0.1em;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .breakdown-percent {
-    text-align: right;
-    color: var(--text-secondary, #999);
-    font-variant-numeric: tabular-nums;
   }
 
   .histogram {
