@@ -69,3 +69,37 @@
    - 按下、触发时白色层的不透明度；
    - 键盘触发也闪。
 6. **文件归属**：`MainMenu.svelte` 只限第 2、3 条那几处。脚本区里 32c 改过的两处（`overlayGate` 的 import、`handleStageKeydown` 开头那一行门）不碰，合并时冲突面小。
+
+## 第一阶段审查（2026-10-28，leader）
+
+实现方报告：[seg1-report.md](../lane-reports-2026-10-01/05f-evidence/seg1-report.md)，证据 [seg1/](../lane-reports-2026-10-01/05f-evidence/seg1/)。代码提交在 `lane/05f`（`4b301e0`）。检查链退出 0（单测 4150 全过），新 spec 只过类型检查，没有跑。规则表与改动清单接受；下面的裁定进修复轮 1，不开浏览器，[brief](../lane-reports-2026-10-01/05f-evidence/fix1-brief.md)。
+
+leader 回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
+
+- **投影画在遮罩外，填充本身是直角**：官方按钮背景是开了遮罩的斜切容器，投影是这个容器的 edge effect。阴影矩形 = 遮罩矩形向外扩 `Radius`（8）；圆角 = 容器圆角 0 + `Radius` + `Roundness` = 13；透明度在这 8 px 里衰减（框架 `osu.Framework/Graphics/Containers/CompositeDrawable.DrawNode.cs:118-138`）。
+- **原始尺寸是 160 × 100**：`initialSize = BaseSize + Padding.Total`（`MainMenuButton.cs:65`、`:74`），`Padding` 落在图标与文字那一层上（`:41`、`:59-63`）。设置 `Padding.Right = WEDGE_WIDTH`（`ButtonSystem.cs:113-115`），开始游玩 `Padding.Left = WEDGE_WIDTH`（`:179-181`）。展开宽、悬停宽（×1.5 = 240）、标签透明度的分母、点击门槛（`:297`）都按 160 算。
+- **按钮整体淡入淡出**：收起 `FadeOut(500)`，展开 `FadeIn(500 / 6)`，都不带缓动（`animateState()`，`:328-360`）。展开那一段落在 05d 的 150 ms 延迟里。
+
+裁定：
+
+- **R1 去掉裁剪**（实现方报告未决 1，取方案 A）：删掉 `.mm-button` 的 `overflow: hidden`，楔形补完整，投影露出来。同时补官方的按钮整体透明度：收起 500 ms 线性淡出；展开约 83 ms 线性淡入，带 05d 的展开延迟。不补的话，宽度为 0 的收起态会在色带上留一道投影竖线。
+- **R2 填充直角**（未决 2）：填充去掉 `border-radius`。投影保留 `0 0 8px` 黑 0.2。官方阴影圆角 13、在 8 px 内衰减；CSS 模糊本身就是圆角加渐隐，结构一致，不追像素，注释写明这层对应关系。
+- **R3 原始尺寸 160**：展开宽 160，悬停 240，标签透明度 `clamp((宽 / 160 − 0.5) / 0.3, 0, 1)`，挨着 logo 的一侧给内容层 20 px 内边距。
+  - 这一条推翻「第一阶段中途裁定」第 2 条末尾的「不悬停时，按钮位置与现在逐像素相同」：外缘往外挪 20 px，内容中心离 logo 远 20 px。这是照官方的预期变化，当时 leader 没核 `Padding`。
+  - `tests/05b-main-menu-routing.spec.ts`、`tests/05d-main-menu-expand-delay.spec.ts` 里断言 140 的那几行跟着改成 160。
+- **R4 内容版式照官方**（`MainMenuButton.cs:139-161`）：图标 32 px，中心在内容层中心上方 2 px；文字底边距内容层底 7 px，水平中心偏左 1.5 px。
+  - 推导依据框架 `osu.Framework/Graphics/Drawable.cs`：布局尺寸 = 绘制尺寸 + 外边距（`:868`、`:887-892`）；原点 = 按布局尺寸算出的锚点位置 − 外边距的左、上（`:1169-1171`）。
+  - 图标居中、`Margin.Top = -4`，所以中心上移 2。文字底部居中、`Margin = (Left -3, Bottom 7)`，所以底边上移 7、中心左移 1.5。
+  - 文字的默认阴影已由全局 `:where(*)` 规则给出（46d2b 验过），不再加。图标的 `Shadow = true` 照框架 `SpriteIcon` 的默认参数做。
+  - 字号取官方 `OsuSpriteText` 的默认字号：有相同的令牌就用，没有取最接近的一档，报告里写差值。
+- **R5 点击门槛**：官方 `HandlePositionalInput` 要求 `宽 / 160 ≥ 0.8`（`:297`），只管指针；键盘走 `HandleNonPositionalInput`（`:296`），不受它限制。本仓在 `onclick` 里判：真实指针点击（`event.detail > 0`）且宽度不到 128 时不触发；回车、空格合成的点击照常。
+- **R6 占位宽**（未决 3）：不在本票，登记 D308 → 05e。05e 的共享 logo 层由各屏提供占位的位置与尺寸，这正是官方 `LogoTrackingContainer` 的职责。本票保持 200。
+- **R7 触发闪光同帧起播**（未决 5）：官方 `trigger()` 在输入处理里直接置 0.9（`:291-293`），同一帧就画出来。
+  - 改用 Web Animations（`animate()`，0.9 → 0，800 ms，缓动用 `--ease-out-expo` 那一条），在效果里直接调，不经 `requestAnimationFrame`。
+  - spec 判据改成：点击后的第一个宏任务里读到的不透明度 ≥ 0.8；撤掉 100 ms 的放宽。
+  - logo 的 `fireFlash()` 是同一个毛病，登记 D310 → 05e。
+- **R8 logo 的 kiai 拍**（未决 4）：不在本票，登记 D309 → 05e。第二阶段的渲染态检测器在 kiai 态命中 `.menu-logo-pulse.kiai` 的那一条豁免，理由同 D309；其余照验收 5 清零。
+- **R9 U3 的两个假定**（未决 6）：第二阶段 U3 如果误红，先查侧闪光与喷泉粒子。
+- **R10 每帧读两次按钮宽度**：接受。宽度在过渡中本来就要重新布局，不改。
+
+修复轮 1 之后是第二阶段（开浏览器）：跑 spec 与端到端拔线、渲染态检测器、视觉循环至少三轮、回归（实现方列的 15 个直接用到菜单选择器的 spec，加上 `helpers/navigation.ts` 一类入口的抽样）。
