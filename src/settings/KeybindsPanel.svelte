@@ -31,6 +31,8 @@
   import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton, physicalKeyFromWheelEvent } from './inputEvents.ts'
   import { getSetting, setSetting, subscribeSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
+  // 32c（D254 前半）：改键行显示动作的中文描述，不显示内部 id；描述与出处见 `actionDescriptions.ts`。
+  import { actionDescription } from './actionDescriptions.ts'
 
   type Tab = 'ruleset' | 'global'
 
@@ -289,7 +291,7 @@
   <ul class="action-list">
     {#each actionIds as actionId (actionId)}
       <li class="action-row" data-testid="keybinds-action-row" data-action={actionId}>
-        <span class="action-name">{actionId}</span>
+        <span class="action-name">{actionDescription(actionId)}</span>
         <div class="slots">
           {#each bindings.get(actionId) ?? [] as slot, slotIndex (slotIndex)}
             <button

@@ -14,6 +14,8 @@
   import { onMount } from 'svelte'
   import { focusedControlHandlesKey, textKeyEventOf } from '../textBoxKeys.ts'
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
+  // 32c 第一阶段（D109）：浮层打开时屏幕热键不响应（`overlayGate.ts`）。
+  import { screenHotkeysEnabled } from '../../shell/overlayGate.ts'
   import { setSetting } from '../../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   // 修复轮 3 item 2 / 05b 关票修复轮 item 3：从曲库垫底（整库入队、随机起播一首）——只读 storage 层，
@@ -276,6 +278,8 @@
   }
 
   function handleStageKeydown(e: KeyboardEvent): void {
+    // 32c 第一阶段（D109）：浮层（设置抽屉、点唱机、通知）打开时，主菜单自己的热键不响应（`overlayGate.ts`）。
+    if (!screenHotkeysEnabled()) return
     // 修复轮 4 item 1：事件目标不属于本组件（舞台外/body 以外）——一律不处理，见上面
     // `isWithinMenuStage` 头注释。这条检查在 `overlayOpen` 之前，因为它本身就与"有没有浮层打开"
     // 无关：舞台外的按钮任何时候按键都不该被主菜单截走。

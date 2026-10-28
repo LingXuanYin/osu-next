@@ -42,8 +42,10 @@
      *  调用方（`App.svelte`），调用方自己决定怎么折叠进全局的 `overlayOpen`。不传时（例如测试里
      *  单独挂载本组件）本组件行为不变，纯粹是可选的对外广播。 */
     onJukeboxOpenChange?: (open: boolean) => void
+    /** 32c 第一阶段：设置抽屉是否开着，只用来给「设置」按钮报 `aria-expanded`。按钮本身不加 `inert`（再点一次要能关抽屉，票面「要建什么」5）。 */
+    settingsOpen?: boolean
   }
-  let { hidden = false, onHome, onSettings, onJukeboxOpenChange }: Props = $props()
+  let { hidden = false, onHome, onSettings, onJukeboxOpenChange, settingsOpen = false }: Props = $props()
 
   let pending = $state(pendingCount())
   let trayVisible = $state(isTrayVisible())
@@ -398,7 +400,7 @@
 
       <div class="toolbar-spacer"></div>
 
-      <button type="button" class="toolbar-btn" onclick={onSettings} data-testid="toolbar-settings">设置</button>
+      <button type="button" class="toolbar-btn" onclick={onSettings} aria-expanded={settingsOpen} data-testid="toolbar-settings">设置</button>
 
       <button
         type="button"
