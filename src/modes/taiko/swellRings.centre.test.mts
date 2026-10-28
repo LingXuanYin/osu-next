@@ -42,7 +42,8 @@ test('18g（D245）：经过 500 ms（一个半衰期）从 0 出发，角度到
 test('18g（D245）：两段各 500 ms 与一段 1000 ms 的阻尼结果一致（阻尼按时间累加，与切分无关）', () => {
   const target = swellCentreRotationTargetDeg(1, DURATION_MS)
   const twoSteps = advanceSwellCentreRotation(advanceSwellCentreRotation(0, 1, DURATION_MS, 500), 1, DURATION_MS, 500)
-  const oneStep = dampContinuously(0, target, 500, 1000)
+  // 期望值用模块里的半衰期常量：这条测的是分段相加的性质，与半衰期取什么值无关（半衰期被改时它不应因此变红）。
+  const oneStep = dampContinuously(0, target, SWELL_CENTRE_ROTATION_HALF_LIFE_MS, 1000)
   assert.ok(Math.abs(twoSteps - oneStep) < 1e-9, `两段 ${twoSteps} 应等于一段 ${oneStep}`)
 })
 

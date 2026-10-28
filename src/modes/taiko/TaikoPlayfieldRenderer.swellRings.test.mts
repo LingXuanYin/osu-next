@@ -153,7 +153,7 @@ test('18g（D245）：判定失败时以 endTime 为判定时刻（官方在 end
   assert.ok(Math.abs(reading.taikoSwell!.bodyScale - 1.2) < 1e-9, '失败：endTime 后 150 ms 尺度为 1.2')
 })
 
-test('18g（D245）：环半径的读数不因两环和本体淡出而改变（ringRadius 只读进度环的局部包围盒）', async (t) => {
+test('18g（D245）：环半径的读数不因两环和本体淡出而改变（ringRadius 读中心圆底盘 `centreBase` 的局部包围盒）', async (t) => {
   const { readHook } = installBrowserStubs(t)
   const renderer = await createRenderer(W, H)
   t.after(() => renderer.dispose())

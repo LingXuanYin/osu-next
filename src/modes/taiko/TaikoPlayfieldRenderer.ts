@@ -7,7 +7,7 @@
 // `acquireFloatingText` 是各自唯一会 `new` 出新 Pixi 对象的地方，只在各自池空时才发生；
 // `release*` 把对象放回池前先做同步重置。销毁遵守"皮肤纹理共享、自烘几何自毁"：note/鼓面用的
 // 是 `skinTextureBridge` 缓存的共享 Texture，`sprite.destroy()` 用默认参数（不销毁纹理本身）；
-// 摇铃的进度环是本实例自己烘的 `Graphics`，必须显式销毁。
+// 摇铃的扩张环、目标环、中心圆是本实例自己烘的 `Graphics`，必须显式销毁。
 //
 // **25b 号票收口了此前的输入接缝缺口**（原头注释描述的"两条并行通道、taiko 键盘监听整局只挂一次、
 // 时间戳没有排队延迟修正"）：
@@ -230,6 +230,9 @@ const ARGON_ICON_SCALE_X = 0.8
 /** 18g（D245）：扩张环的颜色（`OsuColour.cs:330` `YellowLight`，`DefaultSwell.cs:118`）与目标环粗边框的颜色（`OsuColour.cs:332` `YellowDark`，`DefaultSwell.cs:119`）。 */
 const SWELL_EXPANDING_COLOUR = 0xffdd55
 const SWELL_TARGET_COLOUR = 0xeeaa00
+/** 修复轮 2：导入皮肤的摇铃贴图（`taiko-swell`，即导入的 `spinner-osu`）按修复轮之前的画法：图标直径 = 本体半径 × 1.1（本仓自己的画法，18e 之前就是 1.1），tint 为修复轮之前的 `0xffe066`。 */
+const SWELL_LEGACY_ICON_PER_RADIUS = 1.1
+const SWELL_LEGACY_ICON_TINT = 0xffe066
 /** 18g（D246）：鼓卷 tick 的颜色。`ArgonTickPiece.cs` 与 `DrawableDrumRoll.cs` 都没给 tick 设颜色，取 Drawable 缺省的白色。 */
 const DRUM_ROLL_TICK_COLOUR = 0xffffff
 /** 18g（D246）：`ArgonTickPiece.cs:62` 非首个 tick 的 angle-left 图标 `Scale = (0.8, 1)`（横向压窄）。 */
@@ -396,6 +399,8 @@ interface SwellVisual {
   readonly centreRingInner: Graphics
   readonly centreStar: Graphics
   centreRotationDeg: number
+  /** 修复轮 2：导入皮肤的摇铃贴图（`taiko-swell`）；内置皮肤为 null（画中心圆）。与 `centre` 二选一挂在 `container` 上，子节点数都是 3。 */
+  readonly icon: Sprite | null
 }
 
 interface FloatingTextVisual {
@@ -477,6 +482,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 18d：鼓卷是否走导入皮肤的 legacy 形态（`taiko-roll-middle` 存在）。皮肤在构造时就已定，游玩中不会换（换皮肤会让同步取纹理抛错，既有约束）。
    *  官方对应：`TaikoLegacySkinTransformer.cs:115-117`，`taiko-roll-middle` 存在才返回 `LegacyDrumRoll`，否则回落默认实现。 */
   private readonly legacyRoll: boolean
+  /** 修复轮 2：摇铃是否画导入皮肤的贴图（`taiko-swell`，即导入的 `spinner-osu`）。有定义值时画贴图、不画 Argon 中心圆；判法与 `legacyRoll` 同一套（`getSkinTextureScale`），构造时定。 */
+  private readonly legacySwell: boolean
   /** 18e（D241）：鼓卷是否画头圆。官方 `TaikoLegacySkinTransformer.cs:109-113`：`taiko-roll-middle` 存在 → `LegacyCirclePiece`（用 `taikohitcircle` 系贴图）。
    *  本仓没有官方的分层皮肤回落（导入皮肤缺 `taikohitcircle` 时 `taiko-don` 会解析到内置贴图），那种情形不画头圆，免得在导入皮肤的主体上拼一个内置圆。 */
   private readonly legacyHead: boolean
@@ -534,6 +541,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.optionalTextures = optionalTextures
     this.visibility = visibility
     this.legacyRoll = getSkinTextureScale('taiko-rollbody') !== undefined
+    this.legacySwell = getSkinTextureScale('taiko-swell') !== undefined
     this.legacyHead = this.legacyRoll && getSkinTextureScale('taiko-don') !== undefined
     this.rollEndTexture = this.legacyRoll ? optionalTextures.get('taiko-roll-end') ?? null : null
 
@@ -870,6 +878,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       v.centreRingOuter.destroy()
       v.centreRingInner.destroy()
       v.centreStar.destroy()
+      v.icon?.destroy() // 贴图是共享的，`destroy()` 缺省不销毁纹理
     }
 
     for (const entry of this.floatingTextActive) this.floatingTextPool.push(entry.visual)
@@ -965,6 +974,20 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
    *  图标直径取星号墨迹的显示高（= `ICON_SIZE` × 本体直径）。另带两环的尺度 / alpha 与中心圆的旋转角（真实 Pixi 状态）。
    *  局部包围盒不受本体淡出的缩放影响，所以 `ringRadius` 不变。 */
   private swellReading(v: SwellVisual): TaikoSwellReading {
+    const icon = v.icon
+    if (icon !== null) {
+      // 修复轮 2：导入皮肤画的是贴图，没有中心圆。环半径取本体半径（`drawnRadius`，与内置皮肤的黑底半径同义），图标直径取贴图的显示宽（修复轮之前的 `iconDiameter`），中心圆的旋转角为 0。
+      return {
+        ringRadius: v.drawnRadius,
+        iconDiameter: icon.width,
+        targetRingScale: v.targetRing.scale.x,
+        targetRingAlpha: v.targetRing.alpha,
+        expandingRingScale: v.expandingRing.scale.x,
+        expandingRingAlpha: v.expandingRing.alpha,
+        bodyScale: v.container.scale.x,
+        centreRotationDeg: 0,
+      }
+    }
     const base = v.centreBase.getLocalBounds()
     const star = v.centreStar.getLocalBounds()
     return {
@@ -1424,7 +1447,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const x = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
     const clampedX = obj.judged || trackTimeMs >= obj.time ? this.layout.hitTargetX : x // 命中开始后原地不动
     // 18e（D230）：摇铃本体的边长 = 官方 `DrawableSwell.cs:67` 的 `DEFAULT_SIZE` × playfield 高（与普通音符同大；`DefaultSwell` 的 `bodyContainer` 铺满它），
-    // 环取这个圆的半径。此前是 `barHeight × 0.42`（直径 0.84，比官方本体大 77%）。官方另有一个 5 倍的目标环（`DefaultSwell.cs:166`）与随进度扩张的环，本仓没有。
+    // 环取这个圆的半径。此前是 `barHeight × 0.42`（直径 0.84，比官方本体大 77%）。官方另有一个 5 倍的目标环（`DefaultSwell.cs:166`）与随进度扩张的环；18e 时本仓没有，18g（D245）补上了（见下文 `expandingRing` 与 `targetRing`）。
     const radius = (this.layout.barHeight * TAIKO_DEFAULT_SIZE) / 2
     visual.container.position.set(clampedX, this.layout.barTop + this.layout.barHeight / 2)
 
@@ -1459,20 +1482,22 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         .stroke({ width: SWELL_TARGET_RING_THICK_BORDER * unit, color: SWELL_TARGET_COLOUR, alpha: SWELL_TARGET_RING_THICK_ALPHA })
         .circle(0, 0, radius - (SWELL_TARGET_RING_THIN_BORDER * unit) / 2)
         .stroke({ width: SWELL_TARGET_RING_THIN_BORDER * unit, color: 0xffffff })
-      // 中心圆（`ArgonCirclePiece.cs:51-65` 的层序，`ArgonSwellCirclePiece.cs:18-21` 的强调色）：黑底 α190/255 铺满本体；
-      // 外圈厚 20/70、内圈厚 5/70，都是圆环（`RingPiece` 的边框画在圆的边缘内，`RingPiece.cs:37`），外圈颜色 accent × 0.5 alpha（`:38`），内圈 accent。
-      const d = radius * 2
-      visual.centreBase.clear().circle(0, 0, radius).fill({ color: 0x000000, alpha: ARGON_CENTRE_BASE_ALPHA })
-      visual.centreRingOuter
-        .clear()
-        .circle(0, 0, radius - (ARGON_RING_OUTER_RELATIVE * d) / 2)
-        .stroke({ width: ARGON_RING_OUTER_RELATIVE * d, fill: this.swellAccentFill, alpha: ARGON_RING_OUTER_ALPHA })
-      visual.centreRingInner
-        .clear()
-        .circle(0, 0, radius - (ARGON_RING_INNER_RELATIVE * d) / 2)
-        .stroke({ width: ARGON_RING_INNER_RELATIVE * d, fill: this.swellAccentFill })
-      // 星号（`ArgonSwellCirclePiece.cs:23-31`：`SpriteIcon` 大小 `ICON_SIZE`，缩放 (0.8, 1)）。墨迹框按 `SpriteIcon` 的规则等比适配进方框，见 `drawGlyphFitted`。
-      drawGlyphFitted(visual.centreStar, ICONS.asterisk.path, d * ARGON_ICON_SIZE, ARGON_ICON_SCALE_X, SWELL_CENTRE_STAR_COLOUR)
+      if (!this.legacySwell) {
+        // 中心圆（`ArgonCirclePiece.cs:51-65` 的层序，`ArgonSwellCirclePiece.cs:18-21` 的强调色）：黑底 α190/255 铺满本体；
+        // 外圈厚 20/70、内圈厚 5/70，都是圆环（`RingPiece` 的边框画在圆的边缘内，`RingPiece.cs:37`），外圈颜色 accent × 0.5 alpha（`:38`），内圈 accent。
+        const d = radius * 2
+        visual.centreBase.clear().circle(0, 0, radius).fill({ color: 0x000000, alpha: ARGON_CENTRE_BASE_ALPHA })
+        visual.centreRingOuter
+          .clear()
+          .circle(0, 0, radius - (ARGON_RING_OUTER_RELATIVE * d) / 2)
+          .stroke({ width: ARGON_RING_OUTER_RELATIVE * d, fill: this.swellAccentFill, alpha: ARGON_RING_OUTER_ALPHA })
+        visual.centreRingInner
+          .clear()
+          .circle(0, 0, radius - (ARGON_RING_INNER_RELATIVE * d) / 2)
+          .stroke({ width: ARGON_RING_INNER_RELATIVE * d, fill: this.swellAccentFill })
+        // 星号（`ArgonSwellCirclePiece.cs:23-31`：`SpriteIcon` 大小 `ICON_SIZE`，缩放 (0.8, 1)）。墨迹框按 `SpriteIcon` 的规则等比适配进方框，见 `drawGlyphFitted`。
+        drawGlyphFitted(visual.centreStar, ICONS.asterisk.path, d * ARGON_ICON_SIZE, ARGON_ICON_SCALE_X, SWELL_CENTRE_STAR_COLOUR)
+      }
       visual.drawnRadius = radius
     }
     // 目标环的尺度是时间线（`DefaultSwell.cs:164-166`，相对 StartTime，不随判定停下）；扩张环的尺度与 alpha 是上面的阻尼状态。
@@ -1481,15 +1506,22 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     visual.expandingRing.scale.set(visual.expandingScale)
     visual.expandingRing.alpha = clamp01(visual.expandingAlpha)
 
-    // 18g（D245）：中心圆的旋转（`DefaultSwell.cs:145-146`，阻尼到 completion·Duration/8 度，半衰期 500）。与扩张环同一套规则：
-    // 新出现、回退、seek 直接到目标；暂停（增量 0）时原样保留。Pixi 的 rotation 是弧度，状态存度数。
-    const durationMs = obj.endTime - obj.time
-    if (fresh || dampDeltaMs < 0 || obj.hitsSoFar < visual.hitsSeen) {
-      visual.centreRotationDeg = swellCentreRotationTargetDeg(completion, durationMs)
+    // 修复轮 2：导入皮肤的摇铃贴图按修复轮之前的画法：居中，直径 = 本体半径 × 1.1，每 250 ms 转一圈（`(trackTimeMs / 250) % 2π`，即修复轮之前的 `icon.rotation`）。
+    // 内置皮肤的中心圆：18g（D245）的旋转（`DefaultSwell.cs:145-146`，阻尼到 completion·Duration/8 度，半衰期 500）。两者都在这一帧更新。
+    const icon = visual.icon
+    if (icon !== null) {
+      icon.rotation = (trackTimeMs / 250) % (Math.PI * 2)
+      icon.width = icon.height = radius * SWELL_LEGACY_ICON_PER_RADIUS
     } else {
-      visual.centreRotationDeg = advanceSwellCentreRotation(visual.centreRotationDeg, completion, durationMs, dampDeltaMs)
+      // 新出现、回退、seek 直接到目标；暂停（增量 0）时原样保留。Pixi 的 rotation 是弧度，状态存度数。
+      const durationMs = obj.endTime - obj.time
+      if (fresh || dampDeltaMs < 0 || obj.hitsSoFar < visual.hitsSeen) {
+        visual.centreRotationDeg = swellCentreRotationTargetDeg(completion, durationMs)
+      } else {
+        visual.centreRotationDeg = advanceSwellCentreRotation(visual.centreRotationDeg, completion, durationMs, dampDeltaMs)
+      }
+      visual.centre.rotation = (visual.centreRotationDeg * Math.PI) / 180
     }
-    visual.centre.rotation = (visual.centreRotationDeg * Math.PI) / 180
 
     // 18g（D245）：判定后本体 300 ms 内淡出、放大到 1.4，以判定时刻起算（`DefaultSwell.cs:169-175`）。本体（中心圆）与两环同在 container 里，一起淡出。
     const judgedAt = swellJudgedAtMs(obj)
@@ -1587,14 +1619,23 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     expandingRing.blendMode = 'add'
     const targetRing = new Graphics()
     targetRing.blendMode = 'add'
-    // 中心圆（`ArgonSwellCirclePiece`）：`centre` 原点在本体中心；黑底、外圈（accent × 0.5 alpha）、内圈（accent）、星号。
+    // 中心圆（`ArgonSwellCirclePiece`）：`centre` 原点在本体中心；黑底、外圈（accent × 0.5 alpha）、内圈（accent）、星号。只在内置皮肤里挂上（修复轮 2）。
     const centre = new Container()
     const centreBase = new Graphics()
     const centreRingOuter = new Graphics()
     const centreRingInner = new Graphics()
     const centreStar = new Graphics()
     centre.addChild(centreBase, centreRingOuter, centreRingInner, centreStar)
-    container.addChild(expandingRing, targetRing, centre)
+    // 修复轮 2：导入皮肤带摇铃贴图时挂贴图（修复轮之前的画法：居中、tint），不挂中心圆；内置皮肤反过来。两者占同一个位置。
+    let icon: Sprite | null = null
+    if (this.legacySwell) {
+      icon = new Sprite(getSkinTextureSync('taiko-swell'))
+      icon.anchor.set(0.5)
+      icon.tint = SWELL_LEGACY_ICON_TINT
+      container.addChild(expandingRing, targetRing, icon)
+    } else {
+      container.addChild(expandingRing, targetRing, centre)
+    }
     this.objectsLayer.addChild(container)
     return {
       container,
@@ -1610,6 +1651,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       centreRingInner,
       centreStar,
       centreRotationDeg: 0,
+      icon,
     }
   }
 
