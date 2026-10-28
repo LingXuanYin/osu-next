@@ -4,15 +4,10 @@ import type { Beatmap, HitObject } from '../../beatmap/types.ts'
 import { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import { createScrollPositioner, mostCommonBeatLength, DEFAULT_TIME_RANGE_MS } from './scrollAlgorithm.ts'
 
-// **不经过 `parseBeatmap`**：`src/beatmap/parser.ts`（08 号票所有，本票不越界修改）目前把
-// `EffectControlPoint.scrollSpeed` 硬编码成 1（`handleTimingPoint` 里 `{ kind: 'effect', ...,
-// scrollSpeed: 1 }`），没有像官方 `LegacyBeatmapDecoder`（`effectPoint.ScrollSpeed =
-// speedMultiplier`，`git show pinned-b11b274d:osu.Game/Beatmaps/Formats/LegacyBeatmapDecoder.cs`
-// 第 558 行核对）那样把 SV 值接进去——这是解析器侧一处尚未发现的缺口，已经在本票最终报告里
-// 单独报告给 leader，不在本票文件所有权范围内修（会影响 mania **以及未来 taiko** 的绿线效果，
-// 不是 mania 专属 bug）。为了不让本模块的测试被这处上游缺口挡住，这里直接构造 `ControlPointInfo`
-// （绕开 parser），验证 `scrollAlgorithm.ts` 自己在拿到正确 `scrollSpeed` 时的行为是对的——
-// 缺口修好之后，端到端（parseBeatmap → 本模块）自然获得同样正确的结果，不需要再回来改这个测试。
+// **不经过 `parseBeatmap`**：这里直接构造 `ControlPointInfo`，测的是 `scrollAlgorithm.ts` 自己在拿到
+// 给定 `scrollSpeed` 时的行为（算法本身）。经解析器的端到端路径（`parseBeatmap` → `buildMultiplierControlPoints`）
+// 由 `src/modes/mania/greenLineSv.test.mts` 覆盖。20d 之前解析器把 `EffectControlPoint.scrollSpeed` 恒写成 1，
+// 这里曾是绕开那处缺口的唯一测试；缺口已补（`parser.ts` 写入处，官方 `LegacyBeatmapDecoder.cs:556-558`）。
 function fakeBeatmap(controlPoints: ControlPointInfo, sliderMultiplier: number, hitObjects: readonly Pick<HitObject, 'kind' | 'time'>[]): Beatmap {
   return {
     difficulty: { sliderMultiplier } as Beatmap['difficulty'],

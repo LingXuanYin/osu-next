@@ -312,3 +312,50 @@ test('TestBinarySearchRightMostDuplicateScenarios', () => {
     assert.equal(binarySearchByTime(values, search, (v) => v, 'rightmost'), expected, `values=${values}`)
   }
 })
+
+// 20d：连续几条相同 SV 的绿线（effect 点的 scrollSpeed 与 difficulty 点的 sliderVelocity 同值）应只保留
+// 第一条；SV 变了或 kiai 变了，新点必须保留。官方 `EffectControlPoint.IsRedundant`（EffectControlPoint.cs:59-62）
+// 与 `DifficultyControlPoint.IsRedundant`（DifficultyControlPoint.cs:52-55）的比较口径即此处的
+// `isRedundant`（controlPoints.ts:61-78）。
+test('20d：连续相同 scrollSpeed 的 effect 点只保留第一条，中间的冗余点被去掉', () => {
+  const cpi = new ControlPointInfo()
+  cpi.add(0, effect(0, { scrollSpeed: 2 }))
+  cpi.add(1000, effect(1000, { scrollSpeed: 2 })) // 与 0 时刻生效的点同 scrollSpeed，冗余
+  cpi.add(2000, effect(2000, { scrollSpeed: 2 })) // 同样冗余
+  cpi.add(3000, effect(3000, { scrollSpeed: 0.5 })) // SV 变了，保留
+  cpi.add(4000, effect(4000, { scrollSpeed: 0.5 })) // 与 3000 同值，冗余
+
+  assert.deepEqual(
+    cpi.effectPoints.map((p) => [p.time, p.scrollSpeed]),
+    [
+      [0, 2],
+      [3000, 0.5],
+    ],
+  )
+  assert.equal(cpi.effectPointAt(1500).scrollSpeed, 2)
+  assert.equal(cpi.effectPointAt(3500).scrollSpeed, 0.5)
+})
+
+test('20d：相同 scrollSpeed 但 kiai 不同的 effect 点不冗余，必须保留', () => {
+  const cpi = new ControlPointInfo()
+  cpi.add(0, effect(0, { scrollSpeed: 2, kiaiMode: false }))
+  cpi.add(1000, effect(1000, { scrollSpeed: 2, kiaiMode: true }))
+
+  assert.equal(cpi.effectPoints.length, 2)
+  assert.equal(cpi.effectPointAt(1500).kiaiMode, true)
+})
+
+test('20d：连续相同 sliderVelocity 的 difficulty 点只保留第一条（口径不因 effect 点改动而变）', () => {
+  const cpi = new ControlPointInfo()
+  cpi.add(0, difficulty(0, { sliderVelocity: 0.1 }))
+  cpi.add(1000, difficulty(1000, { sliderVelocity: 0.1 })) // 冗余
+  cpi.add(2000, difficulty(2000, { sliderVelocity: 10 })) // 保留
+
+  assert.deepEqual(
+    cpi.difficultyPoints.map((p) => [p.time, p.sliderVelocity]),
+    [
+      [0, 0.1],
+      [2000, 10],
+    ],
+  )
+})
