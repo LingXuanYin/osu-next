@@ -25,3 +25,11 @@
 3. 回归：`18c`、`18d`、`18e`、两个 39d、`22h2`、22h-4 的 taiko HD 用例、`gameplay-four-modes`，逐文件记通过数；`npm run check` 退出 0。
 
 档位 sonnet xhigh；开浏览器，排进浏览器通道。关票时核销 D245、D246。
+
+## 派发（2026-10-28，leader）
+
+- 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/18g`（分支 `lane/18g`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/18g-evidence/seg1-brief.md)。第二阶段开浏览器：跑新 spec、端到端拔线、视觉循环、回归。
+- 档位 haiku max，不照上面写的 sonnet xhigh：所有者 2026-10-19 要求派出去的活先用最便宜的档，审查不过再升档。17d、20f 也是这样派的。
+- 与 17d 修复轮、21b-1 b1 段同时进行，文件不重叠：本票改 `TaikoPlayfieldRenderer.ts` 与 `visibilityHook.ts`；17d 改 `OsuRuleset.ts`；21b-1 改 `GameplayMenu.svelte`、`Gameplay.svelte`。
+- 阻尼直接用 `src/engine/clockInterpolation.ts` 的 `dampContinuously`（已逐字对应官方 `Interpolation.DampContinuously`），不另写一份。
+- 同改 `TaikoPlayfieldRenderer.ts` 的 39j、25e、18b 排在本票入库之后。
