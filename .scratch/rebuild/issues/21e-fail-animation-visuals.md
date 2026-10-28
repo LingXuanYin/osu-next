@@ -138,5 +138,5 @@ leader 审了 diff（`GameplayScene.ts`、`Backdrop.ts`、`Gameplay.svelte` 的�
 ### 1b-A2 派发
 
 [brief](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-brief.md)，sonnet xhigh（理由写在 brief 头：osu 对象池改结构、catch 按父物件分组）。leader 回源核过的两点：
-- **catch 的物件只转、只缩，不往下掉**：`ScrollingHitObjectContainer.cs:181-193` 每帧在变换之后重设滚动轴的坐标（`:281-289`），`MoveTo` 的下移每帧被覆盖。osu 的物件容器不滚动，下移 400 照常生效。
+- **catch 的物件被套用之后停止随滚动下落，原地下移 400**（2026-10-28 更正：派发时写成「只转、只缩，不往下掉」，是 leader 读错了帧内顺序；实现方回源读出，leader 复核）：`CompositeDrawable.cs:907-949`（`pinned-framework-2026.629.0`）里 `UpdateAfterChildrenLife()`（`:920`）在子物件的 `UpdateSubTree()`（`:924-936`）之前跑。滚动容器先写滚动轴的坐标（`ScrollingHitObjectContainer.cs:181-193`、`:281-289`），物件自己的 `MoveTo` 后写整个 Position，没到终点之前每帧重写。所以被套用的物件位置冻结在套用那一帧，再按进度下移 400。osu 的物件容器不滚动，下移 400 同样生效。
 - **果实串、香蕉雨整串绕物件区左边缘、开始时刻那一高度转**（`DrawableJuiceStream.cs:22-23`、`DrawableBananaShower.cs:22-23`、`DrawableCatchHitObject.cs:32`、`ScrollingHitObjectContainer.cs:262-268`）；分组用既有的 `indexInBeatmap`。滑条绕滑条头（`DrawableSlider.cs:273-274`），圆与转盘绕中心。
