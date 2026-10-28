@@ -31,7 +31,7 @@
 
 ## 派发（2026-10-28，leader）
 
-- 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/05f`（分支 `lane/05f`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/05f-evidence/seg1-brief.md)。第二阶段开浏览器：跑新 spec、端到端拔线、渲染态检测器、视觉循环、回归。
+- 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/05f`（分支 `lane/05f`），起点是带这份 brief 的集成分支提交 `8eae408`，[brief](../lane-reports-2026-10-01/05f-evidence/seg1-brief.md)。第二阶段开浏览器：跑新 spec、端到端拔线、渲染态检测器、视觉循环、回归。
 - 档位 haiku max（所有者 2026-10-19：派出去的活先用最便宜的档，审查不过再升档）。
 - 本票先开工，05e（同改 `MenuLogo.svelte`）等它入库。
 - 「现象」里的行号已经挪了：两个按钮的底色现在在 `MainMenuButton.svelte` 的 `.mm-button[data-role=…] .mm-button-fill`（2026-10-28 在 `:110-118`）。

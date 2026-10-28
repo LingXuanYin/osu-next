@@ -44,7 +44,7 @@
 
 ## 派发（2026-10-28，leader）
 
-- 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/39h`（分支 `lane/39h`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/39h-evidence/seg1-brief.md)。第二阶段开浏览器：跑新 spec、端到端拔线、视觉循环、回归。
+- 第一阶段派出，不开浏览器：工作树 `.claude/worktrees/39h`（分支 `lane/39h`），起点是带这份 brief 的集成分支提交 `8eae408`，[brief](../lane-reports-2026-10-01/39h-evidence/seg1-brief.md)。第二阶段开浏览器：跑新 spec、端到端拔线、视觉循环、回归。
 - 档位 haiku max：所有者 2026-10-19 要求派出去的活先用最便宜的档，审查不过再升档。
 - 与 21b-1 b2 段、05f 第一阶段同时进行，文件不重叠。同改 `ManiaPlayfieldRenderer.ts` 的 20h、20b 排在本票入库之后。
 
