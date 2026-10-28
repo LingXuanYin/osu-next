@@ -79,3 +79,11 @@
 - 机器 2026-10-28T01:36:39Z、02:02:42Z 两次蓝屏重启（System 日志 Kernel-Power 41），修复轮的实现方停在取 Font Awesome 包之后（01:59:42Z `npm pack` 进 `.tmp/18g/fa/`），还没改代码，`lane/18g` 工作树干净。
 - 接不回原来的实现方，派了新的（haiku max，同一份 [brief](../lane-reports-2026-10-01/18g-evidence/fix1-brief.md)）。先核那个包：`tar -tzf` 完整、两个字形文件非空无 NUL、tgz 的 sha512 等于 npm 登记的 integrity；不对就重取。
 - 上一个实现方读材料的记录压成摘要，放在 `.tmp/18g/evidence/fix1/prior-agent-digest.txt`（不入库）。
+
+## 修复轮中途裁定（2026-10-28，leader）
+
+实现方报了三处要 leader 定的（`.tmp/18g/evidence/fix1/progress.txt`）。
+
+1. **`src/modes/taiko/size.test.mts:127-128`**：它断言图标直径 = 环半径 × 1.1，这是我方自绘图标的比例。中心圆照官方 Argon 改了以后它会按设计变红。允许改，断言的用意保留，数值换成官方的，逐个写出处：`ArgonSwellCirclePiece.cs:23-31` 的 `ICON_SIZE` 与缩放 (0.8, 1)，`ICON_SIZE` 的定义处也写上。
+2. **`tests/18e-*.spec.ts:316-317`**：同理，按官方改断言，这一轮只过类型检查，第二阶段跑。
+3. **39d 的 spec、渲染器预加载的 `taiko-swell` 纹理**：这一轮不动。报告里写清改完之后这张纹理还被哪条路径用到，删不删留给 39j（导入皮肤的摇铃归它）。
