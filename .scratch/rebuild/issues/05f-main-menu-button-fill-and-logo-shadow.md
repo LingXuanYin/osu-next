@@ -103,3 +103,47 @@ leader 回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
 - **R10 每帧读两次按钮宽度**：接受。宽度在过渡中本来就要重新布局，不改。
 
 修复轮 1 之后是第二阶段（开浏览器）：跑 spec 与端到端拔线、渲染态检测器、视觉循环至少三轮、回归（实现方列的 15 个直接用到菜单选择器的 spec，加上 `helpers/navigation.ts` 一类入口的抽样）。
+
+## 修复轮 1 审查（2026-10-28，leader）
+
+实现方报告：[fix1-report.md](../lane-reports-2026-10-01/05f-evidence/fix1-report.md)，证据 [fix1/](../lane-reports-2026-10-01/05f-evidence/fix1/)。重启后接回的实现方中途中断，leader 停掉它，另派新的实现方（haiku max）从 `4b301e0` 做完。代码提交在 `lane/05f`（`cf636f1`）。检查链退出 0：svelte-check 1188 个文件 0 错误 0 警告，单测 4150 条全过（`fix1/check-run3-final.log.txt`）。新 spec 只过了类型检查，没有跑。
+
+leader 审 diff，回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
+
+- **R1**：`.mm-button` 去掉了 `overflow: hidden`。收起时透明度 500 ms 线性淡出；展开时用新令牌 `--duration-menu-expand-fade`（500/6 ms）线性淡入，带 `--mm-expand-delay`。对上 `MainMenuButton.cs:337`、`:349-351`。
+  - 官方的内容层不在背景的遮罩里：`background` 与 `content` 是兄弟（`:96-164`），内容只靠随宽度变的透明度藏住（`:303`）。所以去掉裁剪与官方一致。
+- **R2**：填充改成直角，投影保留。
+- **R3**：`INITIAL_WIDTH = 160`。内容层是 `RelativeSizeAxes = Both`，`Padding` 落在它上面（`:41`、`:59-63`、`:132-138`），挨着 logo 的一侧 20 px。
+- **R4**：
+  - 图标：`Margin.Top = -4`（`:159`），中心上移 2 px，支点 (16, 18)。
+  - 文字：`Margin = (Left -3, Bottom 7)`（`:145-149`）。
+  - leader 按网格里外边距盒居中的规则把 CSS 重算了一遍：图标中心在格子中心上方 2 px；文字中心偏左 1.5 px，底边在格子底上方 7 px。与官方一致。
+  - 图标阴影：颜色 (0,0,0,0.2)，偏移 (0,2)，平移一份、不模糊（框架 `SpriteIcon.cs:73`、`:91`、`:165`）。
+- **R5**：`handleClick` 里判 `event.detail > 0 && 宽 / 160 < 0.8`。
+- **R7**：对 `::after` 调 `animate()`，不经 rAF，不写 `fill`。
+- **spec**：
+  - U9：一次 `page.evaluate` 派发点击，读第一个宏任务里的值。
+  - U10：真回车加页内探针。真按键不能在 `evaluate` 里发，接受这个写法。
+  - U14–U16 是新增的。U5 左移 80、U15 额外断言的图标 32 px 与文字 −1.5 px，都接受。
+  - U16 的拔线会红：`MainMenu.svelte` 的 `handleActivateSettings` 不看菜单状态（`:180-188`），去掉门槛后，收起中的那一下点击会打开设置。
+
+### 裁定（进第二阶段）
+
+- **R11 文字字重 400**：
+  - 官方文字是 `OsuSpriteText`，没设 `Font`，用 `OsuFont.Default`（`OsuSpriteText.cs:20`），也就是 `GetFont(weight: Medium)`（`OsuFont.cs:62`）。
+  - Torus 没有 Medium，退回 Regular（`OsuFont.cs:134-141`）。实现方报告写的「官方 Medium（500）」只读到了 `:62`。
+  - 改成 `var(--font-weight-regular)`。21b-1 游戏内菜单的标题与说明是同一个裁定。
+  - U15 加一条：计算字重为 400。拔线：改回 600。
+- **R12 悬停与按下也受宽度门槛**：
+  - `HandlePositionalInput`（`MainMenuButton.cs:297`）管的是全部指针输入，R5 只做了点击。框架每帧按它重建指针队列（`Drawable.cs:2483-2492`）：进队列才发 `HoverEvent`，出队列就发 `HoverLostEvent`（`InputManager.cs:657-704`）。按下（`:252-256`）同样要过这道门。
+  - 照做：悬停开始需要三者同时成立：指针在按钮里、按钮展开（`:220`）、宽 ≥ 128。悬停中宽度跌到 128 以下（收起时），算离开，走 `OnHoverLost`（`:234-243`）。
+  - 按下的 0.1 白层只在宽 ≥ 128 时出现。
+  - 新增 U17：指针停在展开后按钮所在的位置，用键盘展开。悬停（宽度目标 240）只在宽 ≥ 128 之后才开始。拔线：去掉悬停的门槛。
+- **`ContractStyle = 1` 不在本票，登记 D319 → [05e](05e-shared-logo-handoff.md)**：
+  - `ContractStyle = 1` 只在 `ButtonSystemState.EnteringMode` 下用（`MainMenuButton.cs:387-389`）。`EnteringMode` 由 `MainMenu.OnSuspending` 在主菜单进选歌页时设（`MainMenu.cs:361-368`），同时整屏 400 ms InSine 淡出、按钮行左移 800。
+  - 本仓切屏时主菜单立即卸载（`App.svelte:800-802`）。`mainMenuState.ts:16` 把 `EnteringMode` 读成「进入更深的子菜单」，读错了。
+- **R5 对既有 helper 的影响**：`helpers/navigation.ts` 的三个入口（`:81`、`:108`、`:141`）与 `helpers/jukeboxFlow.ts:111`，都在展开后紧接着点「开始游玩」。
+  - Playwright 点击前先等元素稳定（连续两帧边框不变）。所以要等宽度过渡结束才点，那时宽 160，过门槛。
+  - 这是推断，第二阶段回归时点名跑这几个入口来证实。
+
+接受。第二阶段开浏览器，[brief](../lane-reports-2026-10-01/05f-evidence/seg2-brief.md)，在浏览器通道里的位置不变。派发前 leader 先把集成分支并进 `lane/05f`。

@@ -38,3 +38,11 @@
 - **素材边界**：数字字形**自绘**，不得使用官方位图。位置常量可从 `.cs` 抄；贴图/字体族名不可抄。
 - `src/screens/Gameplay.svelte` 排在 16b / 37b / 40 / 05c 之后串行。
 - 设计稿 `design/screen-gameplay-hud-*.html` 是**起点不是终稿**：Q24 说游玩 + HUD 对齐 Argon，遇到稿子与官方冲突时以官方为准，并在票面写明冲突点。
+
+## 范围追加（2026-10-28，leader 审 21e 第一阶段时）：D318
+
+- 血量低时的红边照官方 `FailingLayer`（`osu.Game/Screens/Play/HUD/FailingLayer.cs`，由 `HUDOverlay.cs:124` 挂进 HUD）：
+  - 血量低于 0.2 时，左右两侧红色渐变（渐变宽 0.2）淡入，透明度上限 0.4，按 `Interpolation.Lerp` 每帧跟随（`:34-41`、`:97-107`）；
+  - 只在掉血式的血量处理（`DrainingHealthProcessor`）下出现。
+- 它由设置 `FadePlayfieldWhenHealthLow` 控制，官方默认开（`OsuConfigManager.cs:151`）。本仓没有这个设置，产品照默认行为做；要不要加这个设置不在本票。
+- 验收：端到端把血量压到 0.2 以下，读红边的透明度随血量变化；拔线必须红。
