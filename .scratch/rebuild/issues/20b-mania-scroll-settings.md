@@ -57,3 +57,9 @@
 
 - 设置抽屉的分区与小节由 32d 照官方重排（D345）。本票的 mania 三项（滚动速度、滚动方向、时值染色）放进「规则集 → osu!mania」，与官方 `osu.Game.Rulesets.Mania/ManiaSettingsSubsection.cs:34-53` 一致；官方分区顺序见 `osu.Game/Overlays/SettingsOverlay.cs:37-47`。
 - 开工时先看 32d 是否已并进集成分支，分区的写法照它的。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 32c 已关票，设置的分区结构由 32d 照官方重排（D345）。第一阶段做只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/20b-evidence/seg1-brief.md)。
+- D 盘紧，这一段不新开工作树，借 leader 工作树只读，笔记写在它的 `.tmp/20b/`（第一阶段审查时入库）。
+- 范围：三个设置项、游玩中改滚动速度的热键、方向的三处联动、长条高光、时值染色默认关、D220；与开着的 mania 分支（39h、21e 1b-B2）怎么排。
