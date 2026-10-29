@@ -88,3 +88,7 @@
 - leader 回源核了：换图 `BackgroundScreenBeatmap.cs:104-118`（`FadeOut(250)`、`FadeInFromZero(500, Easing.OutQuint)`）；揭示 `SongSelect.cs:970-986`（拖动中到点取消；宽与缩放 1.2、600 ms，淡出 200 ms，都是 OutQuint；页脚隐藏；延迟 200 ms）；模糊过渡 `BackgroundScreenBeatmap.cs:202` 的 `BlurTo(…, BACKGROUND_FADE_DURATION, Easing.OutQuint)`，常量 800（`Graphics/Containers/UserDimContainer.cs:24`）。
 - leader 逐文件重跑单测：`songSelectBackground` 23/23、`backgroundVisuals` 17/17。实现方的拔线 M1–M7 都红在对应用例上（揭示不清模糊、`fire` 不看拖动、触屏进 `pending`、条带取顶部、并列取最后、ceil 改 floor、缺 id 按 Infinity）；检查链退出 0，单测 4580 过、1 跳过。证据入库在 [43q-evidence/seg0/](../lane-reports-2026-10-01/43q-evidence/seg0/)（检查链输出入库时裁到首尾）。
 - **实现方的问题：谱面 id 为 0 要不要当「没有 id」**。裁定：不另作处理，照 `MinBy` 字面比较。本仓解析器缺 `BeatmapID` 时默认 −1（`src/beatmap/parser.ts:171`），与官方本地谱面的 `OnlineID` 相同；文件里写着 `BeatmapID:0` 时两边都解析成 0，官方也按 0 比较。`import.ts` 里 `<= 0` 的判据是集合替换用的（`beatmapSetId`），不是选图规则。
+
+## 05e 转来（2026-10-29，leader 审 05e 第一阶段时）
+
+- 官方的 logo 跟踪页脚，按住揭示把页脚隐藏时 logo 跟着走（`SongSelect.cs:768-785` 的 `StartTrackingLogo`）。05e 的共享 logo 每帧重读选歌页登记的占位；段 2 做页脚隐藏时，让 logo 的占位随页脚一起移动。若段 2 先于 05e 段 C 并入，就在现有的 `ss-logo-facade` 上同样处理，并写进交接说明。
