@@ -89,8 +89,8 @@ const DUCK_DETACH_POLL_MS = 50
 const NO_DUCK: DuckHandle = { dispose: () => {} }
 
 interface DuckWindow {
-  /** 只读测试钩子：duck 的实际音量（出口增益）、截止频率（低通节点）与低通是否接在链上。duck 还没挂上时没有这个钩子。 */
-  __owMusicDuckState?: () => { volume: number; cutoffHz: number; lowpassAttached: boolean }
+  /** 只读测试钩子：duck 的实际音量（出口增益）、截止频率（低通节点）、低通是否接在链上，以及读的那一刻的 `ctxSec`（`AudioContext.currentTime`，秒）。duck 还没挂上时没有这个钩子。 */
+  __owMusicDuckState?: () => { volume: number; cutoffHz: number; lowpassAttached: boolean; ctxSec: number }
 }
 
 /**
@@ -297,7 +297,7 @@ export class AudioManager {
     musicBusOut.connect(duck.input)
     duck.output.connect(masterGain)
     this.#duck = duck
-    installDuckHook(duck)
+    installDuckHook(duck, context)
     return duck
   }
 
@@ -349,12 +349,13 @@ export class AudioManager {
   }
 }
 
-/** 只读测试钩子（同 `loaderSweep.ts` 的 `__owLoaderFilterAttached`）：挂上 duck 时注册，读的是此刻的实际参数。 */
-function installDuckHook(duck: MusicDuck): void {
+/** 只读测试钩子（同 `loaderSweep.ts` 的 `__owLoaderFilterAttached`）：挂上 duck 时注册，读的是此刻的实际参数与 `ctxSec`（读的那一刻的 `ctx.currentTime`）。 */
+function installDuckHook(duck: MusicDuck, ctx: BaseAudioContext): void {
   ;(globalThis as unknown as DuckWindow).__owMusicDuckState = () => ({
     volume: duck.output.gain.value,
     cutoffHz: duck.lowpass.frequency.value,
     lowpassAttached: duck.isLowpassAttached,
+    ctxSec: ctx.currentTime,
   })
 }
 

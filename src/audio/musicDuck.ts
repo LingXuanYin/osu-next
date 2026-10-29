@@ -316,3 +316,16 @@ export const SONG_SELECT_ARRIVAL_DUCK: Readonly<Partial<DuckParameters>> = Objec
   restoreEasing: EASING_OUT_QUINT,
 })
 
+/**
+ * 选歌页筛选从有结果变成没结果（占位从隐藏变成显示）时压低音色（官方 `SongSelect.updateNoResultsPlaceholder`，`SongSelect.cs:920-926`：
+ * `music.DuckMomentarily(400, new DuckParameters { DuckVolumeTo = 1, DuckCutoffTo = 500, DuckDuration = 250, RestoreDuration = 2000 })`）。
+ * 400 ms 是调用方传的延迟（`SongSelect.svelte` 里的 `audioManager.duckMusicMomentarily(400, …)`），这里只放参数；
+ * 没写的 `DuckEasing`（Out）与 `RestoreEasing`（In）取官方缺省（`MusicController.cs:618`、`:630`）。
+ */
+export const SONG_SELECT_NO_RESULTS_DUCK: Readonly<Partial<DuckParameters>> = Object.freeze({
+  duckVolumeTo: 1,
+  duckCutoffTo: 500,
+  duckDuration: 250,
+  restoreDuration: 2000,
+})
+

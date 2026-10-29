@@ -14,7 +14,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AudioManager, type AudioTimers } from './AudioManager.ts'
 import { createFilterChain } from './trackFilters.ts'
-import { DIALOG_OVERLAY_DUCK, SONG_SELECT_ARRIVAL_DUCK, resolveDuckParameters, type DuckHandle } from './musicDuck.ts'
+import { DIALOG_OVERLAY_DUCK, SONG_SELECT_ARRIVAL_DUCK, SONG_SELECT_NO_RESULTS_DUCK, resolveDuckParameters, type DuckHandle } from './musicDuck.ts'
 
 // 节点标签（见 `FakeAudioContext.tag`）。
 const MASTER = 'bus:g0'
@@ -175,6 +175,7 @@ interface DuckHook {
   volume: number
   cutoffHz: number
   lowpassAttached: boolean
+  ctxSec: number
 }
 
 /** 装一份假 `AudioContext`，然后建一个 `AudioManager`（它的 `#ensure` 惰性建图）。 */
@@ -378,6 +379,15 @@ test('确认框 duck 的实际参数：音量保持 1（只压低音色），低
   assert.equal(lowpass.frequency.curveDuration, 0.1, '截止过渡 100 ms')
 })
 
+test('钩子的 ctxSec 是读的那一刻的 AudioContext.currentTime（秒）：时钟推进之后再读，读到的是新值', () => {
+  const { manager, ctx } = rig()
+  ctx.currentTime = 1.25
+  duckAttach(ctx, manager, DIALOG_OVERLAY_DUCK)
+  assert.equal(duckState().ctxSec, 1.25)
+  ctx.currentTime = 3.5
+  assert.equal(duckState().ctxSec, 3.5)
+})
+
 test('进选歌页预设解析成官方值：音量瞬时到 0、截止缺省 300 Hz，800 ms OutQuint 渐回（SongSelect.cs:721-732）', () => {
   assert.deepEqual(resolveDuckParameters(SONG_SELECT_ARRIVAL_DUCK), {
     duckDuration: 0,
@@ -386,6 +396,17 @@ test('进选歌页预设解析成官方值：音量瞬时到 0、截止缺省 30
     duckEasing: 1,
     restoreDuration: 800,
     restoreEasing: 13,
+  })
+})
+
+test('选歌页无结果预设解析成官方值：音量到 1、截止 500、压低 250 ms、恢复 2000；缓动取缺省 Out、In（SongSelect.cs:920-926，MusicController.cs:618、630）', () => {
+  assert.deepEqual(resolveDuckParameters(SONG_SELECT_NO_RESULTS_DUCK), {
+    duckDuration: 250,
+    duckVolumeTo: 1,
+    duckCutoffTo: 500,
+    duckEasing: 1,
+    restoreDuration: 2000,
+    restoreEasing: 2,
   })
 })
 
