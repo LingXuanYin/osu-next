@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import { Container, Sprite } from 'pixi.js'
 import { StoryboardStage } from './StoryboardStage.ts'
 import { StoryboardTextureCache } from './textureCache.ts'
-import { makeTexture, makeLayer, makeSprite, makeStoryboard, cmd, type SpriteSpec } from './fixtures.ts'
+import { makeTexture, makeLayer, makeSprite, makeStoryboard, makeVideoElement, makeVideoHost, cmd, type SpriteSpec } from './fixtures.ts'
+import type { StoryboardVideoOptions } from './storyboardVideoEntity.ts'
 import { dimToTint } from '../backdrop/dimTransition.ts'
 import type { Storyboard } from '../../storyboard/types.ts'
 import { computeCanvas } from '../../storyboard/layout.ts'
@@ -46,7 +47,7 @@ function makeCache(sizes: Record<string, [number, number]> = {}, fallback: [numb
 
 async function readyStage(
   storyboard: Storyboard,
-  options: { scope?: 'underlay' | 'overlay'; width?: number; height?: number; sizes?: Record<string, [number, number]>; layerRenderGroups?: boolean } = {},
+  options: { scope?: 'underlay' | 'overlay'; width?: number; height?: number; sizes?: Record<string, [number, number]>; layerRenderGroups?: boolean; video?: StoryboardVideoOptions } = {},
 ) {
   const { cache, handles, requested } = makeCache(options.sizes)
   const paths = new Set<string>()
@@ -59,6 +60,7 @@ async function readyStage(
     width: options.width ?? 640,
     height: options.height ?? 480,
     layerRenderGroups: options.layerRenderGroups,
+    video: options.video,
   })
   return { stage, cache, handles, requested }
 }
@@ -97,7 +99,8 @@ test('图层：按 depth 降序摆在根下；underlay 不含 Overlay，overlay 
 })
 
 test('遮罩：普通层的 holder 挂着遮罩，Video 层没有；遮罩矩形 = 外层画布（1920×1080 视口 + 4:3 故事板 → x=240,w=1440）', async () => {
-  const sb = makeStoryboard([makeLayer('Video', []), makeLayer('Background', []), makeLayer('Foreground', [])])
+  // Foreground 里放一个精灵：官方 onlyHasVideoElements 对空故事板为真（All() 对空集），空的会是 16:9 画布（DrawableStoryboard.cs:68-70）
+  const sb = makeStoryboard([makeLayer('Video', []), makeLayer('Background', []), makeLayer('Foreground', [makeSprite({ commands: visibleFrom(0, 100) })])])
   const { stage } = await readyStage(sb, { width: 1920, height: 1080 })
   assert.ok(!layerHolder(stage, 'Video').mask, 'Video 层不遮罩')
   assert.ok(layerHolder(stage, 'Background').mask)
@@ -134,7 +137,7 @@ test('渲染组：每层内容容器默认是渲染组，layerRenderGroups=false
 })
 
 test('Video 槽：underlay 实例有，在 Video 层 holder 里、位于内容容器之前；overlay 实例没有', async () => {
-  const sb = makeStoryboard([makeLayer('Video', []), makeLayer('Foreground', []), makeLayer('Overlay', [])])
+  const sb = makeStoryboard([makeLayer('Video', []), makeLayer('Foreground', [makeSprite({ commands: visibleFrom(0, 100) })]), makeLayer('Overlay', [])])
   const under = await readyStage(sb, { scope: 'underlay' })
   const slot = under.stage.videoSlot
   assert.ok(slot)
@@ -690,4 +693,303 @@ test('资源计数：精灵壳按「曾同时在场的最大数」创建（池�
   assert.equal(resourceCounts().stageSprites - base, 3, '之后来回进出场全部从池里取，不再新建')
   stage.dispose()
   assert.equal(resourceCounts().stageSprites - base, 0)
+})
+
+// ---------------------------------------------------------------------------
+// 37b 段 B：视频实体。`<video>` 与 blob URL 是注入的假实现（`fixtures.ts` 的 `makeVideoHost`），纹理是 BufferImageSource。
+// 官方出处见 `storyboardVideo.ts` 头注释与 `37b-evidence/segB/rules.txt`；断言值来自官方规则，不来自本仓现状。
+// ---------------------------------------------------------------------------
+
+const VIDEO_START = 1000
+const VIDEO_SECONDS = 10
+const VIDEO_PIXELS = { width: 64, height: 36 } // 16:9
+
+/** 只含一条视频的故事板（官方：所有元素都是视频 → 画布 16:9）+ 一个假宿主；元数据已读到（时长 10 s，64×36）。 */
+async function videoStage(spec: Parameters<typeof makeVideoElement>[0] = {}, options: { width?: number; height?: number; load?: boolean; sprites?: boolean } = {}) {
+  const host = makeVideoHost()
+  const video = makeVideoElement({ startTime: VIDEO_START, ...spec })
+  const elements = [makeLayer('Video', [video])]
+  if (options.sprites) elements.push(makeLayer('Foreground', [makeSprite({ commands: visibleFrom(0, 100) })]))
+  const sb = makeStoryboard(elements)
+  const bytes = new Uint8Array([1, 2, 3, 4])
+  const { stage } = await readyStage(sb, { width: options.width ?? 1280, height: options.height ?? 720, video: { source: bytes, mime: 'video/mp4', host } })
+  const element = host.videos[0]
+  if (element && options.load !== false) element.loadMetadata(VIDEO_SECONDS, VIDEO_PIXELS.width, VIDEO_PIXELS.height)
+  return { stage, host, video: element, bytes }
+}
+
+/** 视口坐标下的包围盒 [x, y, 宽, 高]，容许浮点误差。 */
+function closeBounds(actual: { x: number; y: number; width: number; height: number }, expected: [number, number, number, number]): void {
+  const got = [actual.x, actual.y, actual.width, actual.height]
+  for (let i = 0; i < 4; i++) assert.ok(Math.abs(got[i] - expected[i]) < 1e-6, `包围盒 ${JSON.stringify(got)} 与期望 ${JSON.stringify(expected)} 不符`)
+}
+
+function videoSprite(stage: StoryboardStage): Sprite {
+  const sprite = stage.videoSlot?.children[0]
+  assert.ok(sprite instanceof Sprite, '视频槽里没有视频精灵')
+  return sprite
+}
+
+const TEARDOWN = ['pause', 'removeAttribute:src', 'load', 'revoke:blob:fake-1', 'texture.destroy']
+
+test('视频：没有视频来源时不建实体（状态里 video 为 null，槽是空的）', async () => {
+  const sb = makeStoryboard([makeLayer('Video', [makeVideoElement({ startTime: VIDEO_START })])])
+  const { stage } = await readyStage(sb, { width: 1280, height: 720 })
+  assert.equal(stage.getState().video, null)
+  assert.equal(stage.videoSlot?.children.length, 0)
+})
+
+test('视频：给了来源但故事板里没有视频元素时不建实体，也不创建 <video> 与 blob URL', async () => {
+  const host = makeVideoHost()
+  const sb = makeStoryboard([makeLayer('Video', []), makeLayer('Foreground', [makeSprite({ commands: visibleFrom(0, 100) })])])
+  const { stage } = await readyStage(sb, { video: { source: new Uint8Array([1]), mime: 'video/mp4', host } })
+  assert.equal(stage.getState().video, null)
+  assert.equal(host.videos.length, 0)
+  assert.equal(host.urls.length, 0)
+})
+
+test('视频：创建时静音、内联播放、preload=auto、不循环，src 是 blob URL，blob 带字节与 MIME；不用 autoplay 之类的自动播放（还没播）', async () => {
+  const { host, video, bytes } = await videoStage({ path: 'sb/clip.mp4' })
+  assert.equal(video.muted, true)
+  assert.equal(video.playsInline, true)
+  assert.equal(video.preload, 'auto')
+  assert.equal(video.loop, false)
+  assert.equal(video.src, 'blob:fake-1')
+  assert.equal(host.blobs[0].type, 'video/mp4')
+  assert.deepEqual(new Uint8Array(await host.blobs[0].arrayBuffer()), bytes)
+  assert.equal(video.playCalls, 0)
+})
+
+test('视频：元数据读到之前不控制元素（不 seek、不 play），状态里 alpha 为 0', async () => {
+  const { stage, video } = await videoStage({}, { load: false })
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.equal(video.playCalls, 0)
+  assert.deepEqual(video.seeks, [])
+  assert.equal(stage.getState().video?.alpha, 0)
+})
+
+test('视频：起点之前不播（停在 0 秒），起点之后才播（DrawableStoryboardVideo.cs:70 位置 = 时钟 − 起点；videoShouldPlay）', async () => {
+  const { stage, video } = await videoStage()
+  stage.update(VIDEO_START - 500, true, 0)
+  assert.equal(video.playCalls, 0)
+  assert.equal(video.paused, true)
+  assert.equal(stage.getState().video?.started, false)
+  assert.equal(stage.getState().video?.targetS, 0)
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.equal(video.playCalls, 1)
+  const state = stage.getState().video
+  assert.equal(state?.started, true)
+  assert.equal(state?.targetS, 2)
+  assert.equal(state?.currentS, 2, '起点后第一帧元素还在 0 秒，偏差超过门槛，seek 到 2 秒')
+})
+
+test('视频：偏差不超过 0.3 s 不 seek，超过才 seek（本仓门槛，videoNeedsResync）', async () => {
+  const { stage, video } = await videoStage()
+  stage.update(VIDEO_START + 2000, true, 0)
+  video.seeks.length = 0
+  video.currentTime = 2.2 // 偏差 0.2
+  video.seeks.length = 0
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.deepEqual(video.seeks, [], '偏差 0.2 s 不动元素')
+  video.currentTime = 2.5 // 偏差 0.5
+  video.seeks.length = 0
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.deepEqual(video.seeks, [2], '偏差 0.5 s seek 回目标时刻')
+})
+
+test('视频：播放速率跟游玩速率（调用方给的 rate），读回来的值进状态；缺省 1', async () => {
+  const { stage, video } = await videoStage()
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.equal(video.playbackRate, 1)
+  stage.update(VIDEO_START + 2100, true, 0, { playing: true, rate: 1.5 })
+  assert.equal(video.playbackRate, 1.5)
+  assert.equal(stage.getState().video?.playbackRate, 1.5)
+  stage.update(VIDEO_START + 2200, true, 0, { playing: true, rate: 0.75 })
+  assert.equal(video.playbackRate, 0.75)
+})
+
+test('视频：音轨暂停（playing=false）时暂停元素，恢复后再播', async () => {
+  const { stage, video } = await videoStage()
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.equal(video.paused, false)
+  stage.update(VIDEO_START + 2000, true, 0, { playing: false, rate: 1 })
+  assert.equal(video.paused, true)
+  assert.equal(video.playCalls, 1)
+  stage.update(VIDEO_START + 2100, true, 0, { playing: true, rate: 1 })
+  assert.equal(video.paused, false)
+  assert.equal(video.playCalls, 2)
+})
+
+test('视频：放完不循环不重播（Video.cs:32-42 Loop 默认假；位置夹在时长），之后每帧都不再 play、不再 seek', async () => {
+  const { stage, video } = await videoStage()
+  stage.update(VIDEO_START + 5000, true, 0)
+  assert.equal(video.playCalls, 1)
+  video.seeks.length = 0
+  stage.update(VIDEO_START + VIDEO_SECONDS * 1000, true, 0)
+  assert.equal(video.paused, true, '到时长即停')
+  assert.equal(stage.getState().video?.targetS, VIDEO_SECONDS)
+  video.currentTime = VIDEO_SECONDS // 元素自己播到末尾
+  video.ended = true
+  video.seeks.length = 0
+  for (const t of [11_100, 12_000, 20_000, 60_000]) stage.update(t + VIDEO_START, true, 0)
+  assert.equal(video.playCalls, 1, '放完之后不再 play')
+  assert.deepEqual(video.seeks, [], '放完之后不再 seek')
+  assert.equal(stage.getState().video?.alpha, 0)
+})
+
+test('视频：元素比时钟先播完（ended 先为真）也不 play（play 会跳回 0 重播）', async () => {
+  const { stage, video } = await videoStage()
+  stage.update(VIDEO_START + 9900, true, 0)
+  assert.equal(video.playCalls, 1)
+  video.currentTime = VIDEO_SECONDS
+  video.paused = true
+  video.ended = true // 元素已到末尾，时钟还差 0.1 s
+  video.seeks.length = 0
+  stage.update(VIDEO_START + 9950, true, 0)
+  assert.equal(video.playCalls, 1)
+  assert.deepEqual(video.seeks, [])
+})
+
+test('视频：音轨倒回起点前（重开一局）后元素回到 0 并重新播', async () => {
+  const { stage, video } = await videoStage()
+  stage.update(VIDEO_START + VIDEO_SECONDS * 1000 + 500, true, 0)
+  video.currentTime = VIDEO_SECONDS
+  video.paused = true
+  video.ended = true
+  stage.update(VIDEO_START + 2000, true, 0) // 倒回
+  assert.equal(video.currentTime, 2)
+  assert.equal(video.paused, false)
+})
+
+test('视频：淡入淡出的不透明度进状态（线性 500 ms；终点前 500 ms 起淡出）', async () => {
+  const { stage } = await videoStage()
+  stage.update(VIDEO_START + 250, true, 0)
+  assert.equal(stage.getState().video?.alpha, 0.5)
+  stage.update(VIDEO_START + 3000, true, 0)
+  assert.equal(stage.getState().video?.alpha, 1)
+  stage.update(VIDEO_START + VIDEO_SECONDS * 1000 - 250, true, 0)
+  assert.equal(stage.getState().video?.alpha, 0.5)
+  stage.update(VIDEO_START + VIDEO_SECONDS * 1000, true, 0)
+  assert.equal(stage.getState().video?.alpha, 0)
+})
+
+test('视频：error 事件 → 撤销（pause → removeAttribute(src) → load → revoke → 纹理），不再播，不 console.error，槽里的精灵摘掉', async () => {
+  const { stage, host, video } = await videoStage()
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.equal(video.playCalls, 1)
+  const seen: unknown[][] = []
+  const originalError = console.error
+  console.error = (...args: unknown[]) => void seen.push(args)
+  try {
+    host.log.length = 0
+    video.fire('error')
+    assert.deepEqual(host.log, TEARDOWN)
+    const state = stage.getState().video
+    assert.equal(state?.errored, true)
+    assert.equal(state?.revoked, true)
+    for (const t of [3000, 4000, 8000]) stage.update(t, true, 0)
+    assert.equal(video.playCalls, 1, '失败后不再尝试')
+    assert.equal(stage.videoSlot?.children.length, 0)
+  } finally {
+    console.error = originalError
+  }
+  assert.deepEqual(seen, [], '失败不报 console.error')
+})
+
+test('视频：play() 被拒（NotAllowedError）→ 撤销并标记失败；自己 pause() 打断的 AbortError 不算失败', async () => {
+  const denied = await videoStage()
+  denied.video.playResult = 'NotAllowedError'
+  denied.stage.update(VIDEO_START + 2000, true, 0)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(denied.stage.getState().video?.errored, true)
+  assert.equal(denied.stage.getState().video?.revoked, true)
+
+  const aborted = await videoStage()
+  aborted.video.playResult = 'AbortError'
+  aborted.stage.update(VIDEO_START + 2000, true, 0)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(aborted.stage.getState().video?.errored, false)
+  assert.equal(aborted.stage.getState().video?.revoked, false)
+})
+
+test('视频：dispose 的撤销顺序与 jukebox 一致：pause → removeAttribute(src) → load → revokeObjectURL（最后），随后销毁纹理', async () => {
+  const { stage, host, video } = await videoStage()
+  stage.update(VIDEO_START + 2000, true, 0)
+  host.log.length = 0
+  stage.dispose()
+  assert.deepEqual(host.log, TEARDOWN)
+  assert.equal(video.src, '')
+  assert.deepEqual(host.revoked, ['blob:fake-1'])
+  stage.dispose()
+  assert.deepEqual(host.revoked, ['blob:fake-1'], '重复 dispose 不二次撤销')
+})
+
+test('视频：加载中途 dispose（元数据未到、从未播过）也撤销干净，之后迟到的事件被忽略', async () => {
+  const { stage, host, video } = await videoStage({}, { load: false })
+  host.log.length = 0
+  stage.dispose()
+  assert.deepEqual(host.log, TEARDOWN)
+  assert.equal(video.playCalls, 0)
+  video.fire('error')
+  video.fire('loadedmetadata')
+  assert.deepEqual(host.revoked, ['blob:fake-1'])
+  assert.equal(stage.update(VIDEO_START + 2000, true, 0), false)
+})
+
+test('视频：只有视频的故事板，画布是 16:9；加了普通元素的非宽屏故事板是 4:3（DrawableStoryboard.cs:68-70）', async () => {
+  const only = await videoStage({}, { width: 1600, height: 900 })
+  const onlyCanvas = only.stage.getState().canvas
+  assert.deepEqual([onlyCanvas?.widthPx, onlyCanvas?.heightPx], [1600, 900])
+  const mixed = await videoStage({}, { width: 1600, height: 900, sprites: true })
+  const mixedCanvas = mixed.stage.getState().canvas
+  assert.deepEqual([mixedCanvas?.widthPx, mixedCanvas?.heightPx], [1200, 900])
+})
+
+test('视频摆放：无缩放命令时按 Fill 铺满画布（16:9 视频、16:9 画布 → 1280×720，居中），起点之前不显示', async () => {
+  const { stage } = await videoStage()
+  const sprite = videoSprite(stage)
+  stage.update(VIDEO_START - 100, true, 0)
+  assert.equal(sprite.visible, false)
+  stage.update(VIDEO_START + 3000, true, 0)
+  assert.equal(sprite.visible, true)
+  closeBounds(sprite.getBounds(), [0, 0, 1280, 720])
+  assert.equal(sprite.alpha, 1)
+})
+
+test('视频摆放：有缩放命令时不 Fill，按视频像素 × 单位(=画布高/480=1.5) × 缩放：64×36 × 1.5 × 0.5 = 48×27，居中', async () => {
+  const { stage } = await videoStage({ commands: { scale: [cmd(0, 0, 0.5, 0.5)] } })
+  stage.update(VIDEO_START + 3000, true, 0)
+  closeBounds(videoSprite(stage).getBounds(), [640 - 24, 360 - 13.5, 48, 27])
+})
+
+test('视频摆放：位置命令相对画布中心（锚点 Centre、初始 (0,0)）；翻转取负', async () => {
+  const { stage } = await videoStage({ commands: { x: [cmd(0, 0, 100, 100)], y: [cmd(0, 0, -40, -40)], flipH: [cmd(0, 0, true, true)] } })
+  stage.update(VIDEO_START + 3000, true, 0)
+  const sprite = videoSprite(stage)
+  assert.ok(Math.abs(sprite.position.x - (640 + 150)) < 1e-9 && Math.abs(sprite.position.y - (360 - 60)) < 1e-9)
+  assert.ok(sprite.scale.x < 0 && sprite.scale.y > 0, 'FlipH 取负 x 缩放')
+})
+
+test('视频摆放：视频槽里的精灵随视口缩放而重新摆放（下一帧）', async () => {
+  const { stage } = await videoStage()
+  stage.update(VIDEO_START + 3000, true, 0)
+  stage.resize(640, 360)
+  stage.update(VIDEO_START + 3100, true, 0)
+  closeBounds(videoSprite(stage).getBounds(), [0, 0, 640, 360])
+})
+
+test('视频：多条 Video 事件只播第一条（Storyboard.PrimaryVideo），只创建一个 <video>', async () => {
+  const host = makeVideoHost()
+  const sb = makeStoryboard([makeLayer('Video', [makeVideoElement({ startTime: 1000, path: 'a.mp4' }), makeVideoElement({ startTime: 2000, path: 'b.mp4' })])])
+  const { stage } = await readyStage(sb, { video: { source: new Uint8Array([1]), mime: 'video/mp4', host } })
+  assert.equal(host.videos.length, 1)
+  assert.equal(stage.getState().video?.path, 'a.mp4')
+})
+
+test('视频：update 的返回值——视频在播且可见时为真（画面每帧都在变），放完淡出后为假', async () => {
+  const { stage } = await videoStage()
+  assert.equal(stage.update(VIDEO_START + 3000, true, 0), true)
+  assert.equal(stage.update(VIDEO_START + 3100, true, 0), true)
+  stage.update(VIDEO_START + VIDEO_SECONDS * 1000 + 100, true, 0)
+  assert.equal(stage.update(VIDEO_START + VIDEO_SECONDS * 1000 + 200, true, 0), false)
 })
