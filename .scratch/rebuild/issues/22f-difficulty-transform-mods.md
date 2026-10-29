@@ -36,3 +36,12 @@
 - port 块：**42210**。
 - `applyModsToBeatmap.ts` 与 22d（EZ 的 CS/AR）、22e（EZ 额外命）**同一文件**，必须串行。
 - 面板不得出现可勾选但无效的 mod。
+
+## 22k 第一阶段转来（2026-10-29，leader）
+
+- 22k 第一阶段审查裁定 6：Random、Mirror 四个模式都归本票，含 taiko 的 RD（spec 故事 60）与 mania 的 RD、MR（故事 125）。
+- 22k 实现方读到的事实（[22k-evidence/seg1/notes-02-mania-NR-CS-RD-MR.txt](../lane-reports-2026-10-01/22k-evidence/seg1/notes-02-mania-NR-CS-RD-MR.txt)、[notes-03-taiko.txt](../lane-reports-2026-10-01/22k-evidence/seg1/notes-03-taiko.txt)、[notes-06-findings.txt](../lane-reports-2026-10-01/22k-evidence/seg1/notes-06-findings.txt)，开工时回源再核）：
+  - taiko 与 mania 的 Random 的 acronym 都是 `RD`（`ModRandom.cs:15`）；种子是 `Seed ?? RNG.Next()`（`TaikoModRandom.cs:24`、`ManiaModRandom.cs:22`），设置项 `Seed` 在 `ModRandom.cs:19-20`。spec 60 写的「按内容哈希」与官方不符。
+  - 随机数用的是 .NET 的 `System.Random(int)`，算法不在参照树里。同种子要得到与官方相同的序列，得照 .NET 源码移植；开工时定。
+  - taiko 的 SW 与 RD 互斥（`TaikoModSwap.cs:23`）。SW 归 22k，谁后上谁加互斥组。
+  - 解析出来的种子要随回放存下（本票「要建什么」第 4 条），设置项走 22i 的模型。
