@@ -108,3 +108,8 @@
 - 单测：谱面层写了 `Version: 2.0`、没写 `Version` 都不答；叠上玩家皮肤 2.7 之后合成出 2.7；`HyperDash` 照常从谱面层取。拔线：不传这个选项，4 条红。
 - leader 逐文件复跑：`beatmapSkinLayer.test.mts` 9/9、`LegacySkinLayer.test.mts` 25/25、`loadOsk.test.mts` 11/11；检查链 4412 条全过（实现方报）。
 - D339 在本道上修好，关票并入时核销。
+
+## 范围追加（2026-10-29，leader，DEBTS D342）
+
+- 旧版皮肤的音符圈有 kiai 闪：`osu.Game.Rulesets.Taiko/Skinning/Legacy/LegacyCirclePiece.cs:64` 的底层是 `LegacyKiaiFlashingDrawable`，kiai 拍上闪一下。18b 第一阶段查出（`lane-reports-2026-10-01/18b-evidence/seg1/notes-02-barline-kiai.txt` §8）。
+- 放进 2d，与右条光、`LegacyKiaiGlow` 用同一个 kiai 通道。拍用 `beatSync.ts` 的 `latestTriggeredBeat`；控制点用 18b 段 A 加在 `TaikoRuleset.ts` 的只读访问器（18b「第一阶段审查」裁定 11）。

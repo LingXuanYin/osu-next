@@ -100,3 +100,33 @@
 
 - 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/17b-evidence/s1-brief.md)。工作树 `.claude/worktrees/17b`，起点 `lane/17b` = `d60f4795`。
 - 查过各道的三点 diff：`OsuRuleset.ts` 只有 `lane/22e` 改了 3 行，S1 不碰那两处；`src/shell/beatSync.ts` 没有别的道在改。
+
+## S1 审查（2026-10-29，leader）
+
+实现方交了 S1，接受。提交为 `lane/17b` `592520ea`，证据在该工作树 `.tmp/17b/evidence/s1/`，S2 收尾时入库。没开浏览器。
+
+**leader 复核**
+- 直接：逐文件复跑单测，`osuFeedbackCurves` 32/32、`OsuRuleset.feedback` 14/14、`beatSync` 20/20、`OsuRuleset` 33/33。实现方报的检查链 4438 条全过。
+- 回源：
+  - `SpinnerSpmCalculator.cs:37-57`：时间倒退清空、同一时刻不重算、超过 595 ms 逐条出队、用最后出队的那条。
+  - `DrawableSpinner.cs:318-331`：`SetRotation` 在 `UpdateAfterChildren` 里每帧调，直到 `EndTime`。停转 595 ms 后读数归 0 是官方的行为，不是推断。
+  - `BeatSyncedContainer.cs:93-157`、`StartTimeOrderedHitPolicy.cs:26-52`、`:84-105`、`OsuPlayfield.cs:78-87`、`:189-197`。
+  - `OsuArgonSkinTransformer.cs:20-42`、`ArgonJudgementPieceSliderTickMiss.cs`、`FollowPointConnection.cs:69-72`。
+- `beatSync.ts` 只加导出，没有删改。
+
+**裁定**
+1. **note lock 的挡者照现在的写法，不改**。本仓取「最后一个没判的圆」，官方取「最后一个还活着的圆」，再看它判没判。两者只在这种情形下不同：最后一个挡者 J 已判，更早的圆 E 没判，按下时刻又早于 J 的开始时刻（否则不挡）。
+   - J 在按下之前已判、又早于它的开始时刻，只能是被提前点中。
+   - 点中会把更早的圆都判成 miss（`StartTimeOrderedHitPolicy.cs:61-77`），E 就不会还没判。
+   - 别的判法（超时 miss、滑条结束时补判滑条头）都发生在 J 的开始时刻之后，晚于这次按下。
+   - 所以这种情形到不了，两种写法结果相同。
+2. **Classic 的 `LegacyHitPolicy` 不做**：决策地图 Q6 裁定不做 Classic（`restart-2026-09/decision-sheet.md` Q6）。
+3. **`kiai` 取拍点时刻，不改**。官方在触发 `OnNewBeat` 的那一帧查 effect 点。那一帧的 `currentTrackTime`（时钟 + 提前量）刚越过拍点，落在 `[拍点, 拍点 + 一帧)` 里（`:110`、`:142`）。取拍点时刻是一帧趋于 0 的极限。实现方提的「换成 `trackTimeMs`」不对：`trackTimeMs` 是现在 + 80，可以落在这一拍里的任何地方，不是触发那一帧。注释照这条改写。
+4. **`resolveBeatSyncFrame` 没直接调用，接受**：它不给拍号与拍点时刻；相位复用的是它底下的 `beatPhase`。
+5. **倍速比（`:107-108`）不做**：游玩时两边的时钟是同一个带倍速的游玩时钟，比值为 1。调用方传的是谱面时间。
+6. **判定文字**：osu 只给 8 种判定建了池（`OsuPlayfield.cs:78-87`：Great、Ok、Meh、Miss、LargeTickHit、SliderTailHit、LargeTickMiss、IgnoreMiss），池里没有的判定 `Get` 返回 null（`JudgementPooler.cs:33-38`），不出东西。实现方报告第六节第 5 条「没有 Description 的判定出不出字」就此定下：这 8 种以外都不出。注释改成这条出处，去掉「未核」。
+7. **Argon 的 tick miss 圆点**（`ArgonJudgementPieceSliderTickMiss.cs`）：判定结果色、加法混合、直径 `ArgonSliderScorePoint.SIZE`；`ScaleTo(1.4)` 瞬时，`ScaleTo(1, 150, Out)`，`FadeOutFromOne(600)`。Argon 是目标外观，曲线补进 `osuFeedbackCurves.ts`，修复轮做。
+8. 转盘那条已有单测名「RPM 为正数」与新断言不符，改名。
+9. Argon 命中环的爆炸（`ArgonJudgementPiece.cs:96-169`）留给 S2，照第一阶段的分段。
+
+**修复轮**（不开浏览器，haiku max）：裁定 3、6 的注释；裁定 7 的曲线与单测；裁定 8 的改名。[brief](../lane-reports-2026-10-01/17b-evidence/s1-fix1-brief.md)。
