@@ -101,3 +101,22 @@
 3. 刻度位置铺满滑条轨道、与滑条值的位置一致：接受，乙段视觉循环里对照官方的版式再看一次。
 4. 「偏离最近一拍超过半拍就丢」在等距拍上只在拍列两端起作用（最近一拍的误差本来不超过半拍）：接受，稳健性靠中位数。
 5. **D352 的改法（`notes-d352.txt`）接受**，派甲段 2 实现，档位 sonnet xhigh：时钟锚点、插值层与连续速率斜坡上的不变量，改错了每一局都受影响。范围：`AudioClock.ts`、`gameplayFailSequence.ts`、`metronome.ts`、`pitchPreservation.ts` 的注释、`Gameplay.svelte` 里读 `outputLatencyMs` 的三处（同一个契约同一次改完）。端到端的 helper 与 spec（`tests/helpers/trackTime.ts` 等）放乙段，甲段 2 列清单。[brief](../lane-reports-2026-10-01/09b-evidence/segA2-brief.md)。
+
+## 甲段 2 审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里（两轮），证据在 `lane/09b` 工作树的 `.tmp/09b/evidence/segA2/`（拔线 M-D1–M-D13 的 diff 与输出、两次检查链、`notes-e2e-todo.txt` 乙段清单、数值模拟），关票时入库。代码由 leader 按路径提交在 `lane/09b`（`560d95e1`）。
+
+**leader 复核**
+- 直接：八份单测逐个重跑，`AudioClock` 84、`gameplayFailSequence.wall` 9、`.replay` 19、`gameplayFailSequence` 4、`metronome` 29、`metronomeSchedule` 5、`offsetSuggestion` 32、`pitchPreservation` 3，全过；读了 `Gameplay.svelte` 的 diff，只有回放失败扫频那两处 `toCtx`。
+- 实现方的数：检查链退出 0，单测 4581 条全过；新测放在旧的 `AudioClock` 上，82 条里 11 条红；拔线 M-D1–M-D12 都红，M-D13 不红（见裁定 3）。
+
+**裁定**
+1. 改法接受：读数 = 不含偏移的谱面位置 − 偏移 × 此刻有效速率；锚点存谱面位置；起播位置加偏移 × 入参速率；`contextTimeAtTrackTime` 只把用户偏移乘速率，输出延迟仍不加（D13 的不对称保留）。斜坡中用闭式解第一次到达，不用迭代（线性斜坡末端迭代会发散）。底稿 §5 的两组数值有误，以实现方重算的为准。
+2. **回放失败扫频的低通改用新加的 `contextTimeAtReading`**（读数的精确逆）。底稿的「谱面时刻 + 输出延迟 × 基准速率」在扫频中有斜坡乘数，m ≈ 0.3、输出延迟 64 ms 时偏约 150 ms 墙钟；精确逆没有这个偏差，单测钉住了两者的差。
+3. M-D13（`Gameplay.svelte` 那两行改回近似式）单测不红：那两行是胶水，没有单测接缝。乙段的端到端量一次低通相对扫频的偏差，要能抓到它。
+4. 离散变速（`setRate`、斜坡带 `fromRate`）时读数有一个台阶 T × (旧速率 − 新速率)，与官方每帧按 `Offset × Rate` 算同形；AS 逐帧变速的台阶在单测里有界（≤ 0.052 ms）。插值层不改：连续变速时读数滞后远小于硬对齐阈值（实测 0.44 ms 与 3.24 ms，阈值 ≥ 16.7 ms）。
+5. **甲段 2 不单独并进集成分支**：恒速下读数不变，但起播的谱面位置、节拍器的提前量、变速后的读数都变了。端到端的 helper（`tests/helpers/trackTime.ts` 等）还按旧模型还原，DT 用例（16c、24d、24f）会红。`notes-e2e-todo.txt` 列了要改的 helper 与 spec。
+6. **乙段拆成两段**：
+   - 乙 1：开浏览器，不等 32d。只改端到端的 helper 与 spec，跟上 D352；重跑受影响的 spec（DT、HT、AS、WU 的局，回放失败扫频），带拔线。之后连同甲段、甲段 2 一起并进集成分支。
+   - 乙 2：设置页的偏移控件、建议值、向导，等 32d 并入。
+   - 乙 1 排进浏览器队列。
