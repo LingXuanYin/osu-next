@@ -128,3 +128,48 @@
 - oracle 的作业清单加上 mod 设置，可玩谱面摘要补上位置、咚咔、有效 x、列；新产出写进 `src/mods/fixtures/oracle-22f/`，已有的产出不动。
 - 用 oracle 的产出比对 osu 的 RD 和段 A1 的四个模块；osu 的 MR 与 DA 只出 golden，比对放到段 B。
 - 磁盘只剩约 5 GB，oracle 的 NuGet 包缓存复用主仓那份（加一个环境变量覆盖，不设时行为不变）。
+
+## 段 A2 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/22f`（`428093a6`）。证据入库在 [segA2/](../lane-reports-2026-10-01/22f-evidence/segA2/)。
+- `src/modes/osu/osuRandom.ts`：`applyOsuRandom(beatmap, stacked, { seed, angleSharpness })`，照 `OsuModRandom` 与 `OsuHitObjectGenerationUtils` 移植。
+  - float32 的地方套 `Math.fround`。
+  - 场地对角线照官方取 `LengthFast`，值是 640.99506，不是 640。
+- oracle 加 `--profile 22f`：
+  - mod 经官方 `APIMod.ToMod` 构造，再逐项读回 bindable 核对；
+  - 46 个作业，加一份自写夹具 `src/mods/fixtures/oracle-22f/ow-rd-stack.osu`（堆叠、圆叠在滑条末端、3/4 拍、过长的滑条）；
+  - 产出写进 `src/mods/fixtures/oracle-22f/`。
+  - NuGet 包目录可以用 `OW_ORACLE_NUGET_DIR` 指到别处；不设时行为不变。
+- 段 A1 四个模块的单测加了 oracle 比对。
+
+**leader 核过的**
+- 逐文件重跑单测：`osuRandom` 20/20，`taikoRandom` 16/16，`columnTransforms` 18/18，`catchMirror` 14/14。
+- 默认行为不变：`.tmp/diffcalc-oracle/out/` 下不带新选项跑出的六份产出，与 `src/difficulty/fixtures/oracle/` 逐个 `cmp` 相同；工作树里已有的产出没有改动。
+- 读了 `run.mjs` 的 diff：新选项与环境变量不设时，路径与目录都和原来一样。
+- 抽了 `max-deviations.txt` 的读数：
+  - osu RD 1121 个物件，919 个位置精确相等；
+  - 非 Catmull 滑条的位置最大差 7.5e-4、控制点 1.2e-3；
+  - Catmull 滑条的位置差 6.1e-5，控制点差 2.4e-2；
+  - catch MR 的位置差 3.3e-5。
+- 实现方报告的检查链退出 0、单测 4774 全过（`segA2/check.txt`），拔线 M1–M8 都红在对应用例上。
+
+**实现方核实的推断**（出处见实现方报告，leader 抽读了 `OsuHitObject.cs:77-98`、`Slider.cs:41`、`:45`）
+- I2 成立：RD 只改位置与路径，不改堆叠高度。堆叠后的位置在读的时候才用当时的高度算。
+- I6 成立：滑条的嵌套物件随路径同步。
+- I10：官方的次序是 HR、堆叠、RD。本仓的堆叠在 `OsuRuleset.ts:491` 与 `difficulty/osu/objectModel.ts:333` 两处，都在拿到谱面之后才算。所以 RD 不能放进 `applyModsToBeatmap`，要接在这两处堆叠的结果后面。
+
+**实现方查出、leader 核实的两处缺陷**
+1. **堆叠里滑条末端的位置漏加了滑条头**（`src/beatmap/stacking.ts:45`），「圆叠在滑条末端」的布局高度算错。
+   - leader 直接复现：`ow-rd-stack.osu` 不带 mod 时，官方第 5、6 个物件是 −1、−2，本仓是 1、0。
+   - 副本里补上滑条头之后，三份夹具都与官方逐个相同。
+   - 新开 **08c**（D358），现在派。
+2. **osu 滑条没有做 `OptimiseCatmull`**：官方在 `Slider.cs:45` 打开它，本仓 `sliderPath.ts` 没有这一步。
+   - 新开 **12c**（D359）。
+   - Catmull 控制点那 2.4e-2 的差是不是它造成的，实现方没有单独验证，由 12c 重测。
+
+**裁定**
+1. 接受。容差 3e-3（Catmull 滑条 5e-2）按实测偏差加余量定，接受。12c 并入之后，Catmull 的容差按重测结果收紧。
+2. 段 B 接线：
+   - RD 接在 `OsuRuleset.ts` 与难度物件模型两处的 `computeStacking` 之后；
+   - 08c 先并入，段 B 的单测改用 `computeStacking` 的结果，不再借 oracle 的堆叠高度。
+3. 段 B 的阻塞加上 08c。

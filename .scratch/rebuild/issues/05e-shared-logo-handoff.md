@@ -113,3 +113,33 @@
   - 选歌页、过渡屏的占位与悬停，`LOGO_*` 常量迁到一处；
   - 选歌页 → 过渡屏与两个返回方向的端到端与拔线。
 - **段 D**（开浏览器）：受影响的约 17 个既有 spec 回归，视觉循环 ≥ 3 轮，检查链。
+
+## 段 A 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/05e`（`<pruned>`），只新建文件。证据入库在 [segA/](../lane-reports-2026-10-01/05e-evidence/segA/)。
+- `src/screens/sharedLogo/logoHandoff.ts`：`planLogoHandoff`、`logoFrameAt`。
+- `src/screens/sharedLogo/logoPulse.ts`：Impact 与 ripple。
+- `src/screens/sharedLogo/logoSlot.ts`：`claimLogo`、`reportLogoFrame`、`acceptsLogoClick`。
+- `src/screens/sharedLogo/handoffClock.ts`。
+- `src/screens/menu/menuExitTimeline.ts`：`menuExitAt`。
+- 各带单测。
+
+**leader 核过的**
+- 逐文件重跑单测：`menuExitTimeline` 8，`handoffClock` 4，`logoHandoff` 24，`logoPulse` 17，`logoSlot` 10，全过。
+- 回源抽查：
+  - 选歌页 `LogoArriving`（`osu.Game/Screens/Select/SongSelect.cs:768-785`）与 `logo_scale = 0.4f`（`:78`）与规则表一致；
+  - 基类 `LogoArriving` 是 `FadeOut(300, OutQuint)`（`OsuScreen.cs:270-273`）。
+- 实现方的检查链退出 0，单测 4738 全过；拔线 m1–m7 都红在对应用例上。
+
+**实现方的结论**
+- 本仓 05b 的片头是官方默认的 IntroTriangles。片头结束时 logo 在屏心、缩放 1、不透明，主菜单的到达是原地淡入。
+- H2 的透明度：生效的是过渡屏的 `FadeIn`，起点取进入时的透明度（`TargetGroupingTransformTracker` 的 `:128-157`、`:225-256`）。非快速重开时进入时已是 1，没有可见的淡入。
+
+**裁定**
+1. 接受。
+2. **片头要占位**：`planLogoHandoff(null, …)` 会抛错。段 B 让片头在结束时以 `intro` 的身份占位，并报告它最后一帧（屏心、缩放 1、透明度 1）。官方的片头用的就是同一个 logo（第一阶段裁定 9）。
+3. **快速重开的前一屏不是选歌页**：
+   - 官方是游玩屏（或结算页），它们走基类的 `LogoArriving`，已经把 logo 淡到 0。
+   - 现在的 `select>loader:quickRestart` 从透明度 1 起，与官方不符。
+   - 段 C 改成从游玩屏（结算页）出发，起点透明度取上一个占位者最后一帧的值，并用单测锁住。
+4. 实现方列的接线注意点（按钮行左移约 494 px、页脚占位的真实几何、跟踪起点差一帧）由段 B、C 照官方核实。
