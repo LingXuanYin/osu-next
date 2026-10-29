@@ -14,14 +14,17 @@
 // - CATMULL 每相邻四个控制点一组（首尾各自用线性外推补一个虚拟点），每组用 catmullFindPoint
 //   均匀采样 CATMULL_DETAIL=50 段；这里的 catmull-rom 实际是 uniform 参数化，不是 centripetal——
 //   继承自上游的措辞（"centripetalCatmullRom"是误名，见 CLAUDE.md），照官方实现走，不要"修正"。
+//   折线化之后的精简（OptimiseCatmull，SliderPath.cs:371-420）由 computeSliderGeometry 的 optimiseCatmull 选项控制，默认关。
 // - PERFECT_CURVE 只在恰好 3 个控制点、且三点不(近似)共线时拟合外接圆弧，容差
 //   CIRCULAR_ARC_TOLERANCE=0.1；其余情况（点数不为 3、三点共线、拟合出的采样点数达到病态量级）
 //   一律回退到 BEZIER 路径，逐字对应 SliderPath.calculateSubPath 里的这条回退分支。
 //
 // calculatePath() 对 LINEAR 分段、以及任意退化成两个控制点的分段（不论声明的类型是什么）依旧是
 // **精确**的——两点之间无论用哪种样条插值都收敛到同一条直线，这只是上面通用算法在两点输入下的
-// 特例，不再是本文件单独维护的简化路径。stacking.ts 用到的滑条端点位置全部来自线性(L)滑条，
-// 不受本文件曲线求值实现的影响。
+// 特例，不再是本文件单独维护的简化路径。stacking.ts 用到的滑条端点：线性(L)滑条的端点不受本文件
+// 曲线求值实现的影响；Catmull(C) 滑条在 osu 物件的各处调用（堆叠、难度、判定、游玩时长）里开启
+// optimiseCatmull（官方 osu Slider 的 Path 为开，Slider.cs:45），对照见 catmullOptimise.test.mts；其余曲线
+// 类型的端点仍取决于本文件的求值实现。
 
 export interface Vec2 {
   x: number
@@ -194,6 +197,11 @@ export function parseSliderPath(pointString: string, headPosition: Vec2, formatV
 
 const BEZIER_TOLERANCE = 0.25
 const CATMULL_DETAIL = 50
+/**
+ * 官方 `SliderPath.calculateSubPath` 的 `catmull_segment_length = catmull_detail * 2`（SliderPath.cs:406）：
+ * 每个结点区间的细分点数（50 × 2 = 100）。OptimiseCatmull 每隔这么多顶点保留一个点，即结点末端。
+ */
+const CATMULL_SEGMENT_LENGTH = CATMULL_DETAIL * 2
 const CIRCULAR_ARC_TOLERANCE = 0.1
 
 /** LinearToPiecewiseLinear：LINEAR 分段本来就是精确曲线，原样返回一份拷贝。 */
@@ -422,13 +430,54 @@ function circularArcToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
 }
 
 /**
+ * OptimiseCatmull 的精简（逐行对应 SliderPath.cs:385-419，即 osu!stable 绘制时的 6 px 精简的基础版本）。
+ * 保留的点：离上一个保留点超过 6 px 的顶点、每 `catmull_detail × 2` = 100 个顶点的结点末端、路径终点。
+ * 被删的那段长度不丢掉：返回值是要从路径长度里扣掉的 `optimisedLength` 增量，`computeSliderGeometry` 据此把
+ * 路径长度算回官方的值，`ExpectedDistance` 的延长/截断因此不会把路径拉长。
+ */
+function optimiseCatmullPath(subPath: readonly Vec2[]): { path: Vec2[]; removedLength: number } {
+  const optimisedPath: Vec2[] = []
+  let lastStart: Vec2 | null = null
+  let lengthRemovedSinceStart = 0
+  let removedLength = 0
+
+  for (let i = 0; i < subPath.length; i++) {
+    if (lastStart === null) {
+      optimisedPath.push(subPath[i])
+      lastStart = subPath[i]
+      continue
+    }
+
+    const distFromStart = Math.hypot(lastStart.x - subPath[i].x, lastStart.y - subPath[i].y)
+    lengthRemovedSinceStart += Math.hypot(subPath[i - 1].x - subPath[i].x, subPath[i - 1].y - subPath[i].y)
+
+    // 官方注释：Either 6px from the start, the last vertex at every knot, or the end of the path.
+    if (distFromStart > 6 || (i + 1) % CATMULL_SEGMENT_LENGTH === 0 || i === subPath.length - 1) {
+      optimisedPath.push(subPath[i])
+      removedLength += lengthRemovedSinceStart - distFromStart
+      lastStart = null
+      lengthRemovedSinceStart = 0
+    }
+  }
+
+  return { path: optimisedPath, removedLength }
+}
+
+/**
  * 逐字对应 SliderPath.calculateSubPath：按分段类型分派到具体的曲线求值。PERFECT_CURVE 只在
  * 恰好 3 个控制点、三点不共线、且预计采样点数低于 1000（官方对病态超长圆弧的保护性上限）时才
  * 真正拟合圆弧，其余一律回退到 BEZIER 路径（degree = 控制点数，clamp 后等价于整段贝塞尔）。
+ *
+ * `optimiseCatmull` 对应官方 `SliderPath.OptimiseCatmull`：只影响 Catmull 分段；返回的 `removedLength` 是这一段
+ * 被精简掉的长度（官方的 `optimisedLength` 增量），其余类型恒为 0。
  */
-function calculateSubPath(segmentVertices: readonly Vec2[], type: PathType): Vec2[] {
-  if (type.kind === 'linear') return linearToPiecewiseLinear(segmentVertices)
-  if (type.kind === 'catmull') return catmullToPiecewiseLinear(segmentVertices)
+function calculateSubPath(segmentVertices: readonly Vec2[], type: PathType, optimiseCatmull: boolean): { path: Vec2[]; removedLength: number } {
+  if (type.kind === 'linear') return { path: linearToPiecewiseLinear(segmentVertices), removedLength: 0 }
+  if (type.kind === 'catmull') {
+    const subPath = catmullToPiecewiseLinear(segmentVertices)
+    if (!optimiseCatmull) return { path: subPath, removedLength: 0 }
+    return optimiseCatmullPath(subPath)
+  }
 
   if (type.kind === 'perfectCurve' && segmentVertices.length === 3) {
     const pr = computeCircularArcProperties(segmentVertices[0], segmentVertices[1], segmentVertices[2])
@@ -436,13 +485,13 @@ function calculateSubPath(segmentVertices: readonly Vec2[], type: PathType): Vec
       const amountPoints = circularArcAmountPoints(pr)
       if (amountPoints < 1000) {
         const subPath = circularArcToPiecewiseLinear(segmentVertices)
-        if (subPath.length > 0) return subPath
+        if (subPath.length > 0) return { path: subPath, removedLength: 0 }
       }
     }
   }
 
   const degree = type.kind === 'bSpline' ? type.degree : undefined
-  return bSplineToPiecewiseLinear(segmentVertices, degree ?? segmentVertices.length)
+  return { path: bSplineToPiecewiseLinear(segmentVertices, degree ?? segmentVertices.length), removedLength: 0 }
 }
 
 export interface SliderGeometry {
@@ -458,11 +507,22 @@ export interface SliderGeometry {
  * 计算滑条路径的折线化结果与弧长，含 ExpectedDistance 的延伸/截断规则。
  * 逐字对应 SliderPath.calculatePath() + calculateLength()。
  */
-export function computeSliderGeometry(controlPoints: readonly PathControlPoint[], expectedDistance: number | null): SliderGeometry {
-  if (controlPoints.length === 0) return { calculatedPath: [], cumulativeLength: [0], distance: 0 }
+export interface SliderGeometryOptions {
+  /**
+   * 对应官方 `SliderPath.OptimiseCatmull`（SliderPath.cs:160）。官方只在 osu! 的 `Slider` 上打开
+   * （`osu.Game.Rulesets.Osu/Objects/Slider.cs:45`）；catch 的 JuiceStream 与 legacy 的 ConvertSlider 都是关的。
+   * 默认 false，调用方逐个写明开或关。
+   */
+  readonly optimiseCatmull?: boolean
+}
 
-  // calculatePath()
+export function computeSliderGeometry(controlPoints: readonly PathControlPoint[], expectedDistance: number | null, options: SliderGeometryOptions = {}): SliderGeometry {
+  if (controlPoints.length === 0) return { calculatedPath: [], cumulativeLength: [0], distance: 0 }
+  const optimiseCatmull = options.optimiseCatmull ?? false
+
+  // calculatePath()：官方 `optimisedLength` 在这里累积（SliderPath.cs:291 清零，:412 每次精简时 += ）。
   const calculatedPath: Vec2[] = []
+  let optimisedLength = 0
   let start = 0
   for (let i = 0; i < controlPoints.length; i++) {
     if (controlPoints[i].type === null && i < controlPoints.length - 1) continue
@@ -473,7 +533,8 @@ export function computeSliderGeometry(controlPoints: readonly PathControlPoint[]
       calculatedPath.push(segmentVertices[0])
     } else if (segmentVertices.length > 1) {
       const segmentType = controlPoints[start].type ?? PathType.LINEAR
-      const subPath = calculateSubPath(segmentVertices, segmentType)
+      const { path: subPath, removedLength } = calculateSubPath(segmentVertices, segmentType, optimiseCatmull)
+      optimisedLength += removedLength
       const skipFirst = calculatedPath.length > 0 && subPath.length > 0 && vecEquals(calculatedPath[calculatedPath.length - 1], subPath[0])
       for (let j = skipFirst ? 1 : 0; j < subPath.length; j++) calculatedPath.push(subPath[j])
     }
@@ -481,9 +542,10 @@ export function computeSliderGeometry(controlPoints: readonly PathControlPoint[]
     start = i
   }
 
-  // calculateLength()
+  // calculateLength()：官方 `calculatedLength = optimisedLength`（SliderPath.cs:428），即精简掉的长度先计入，
+  // 之后 ExpectedDistance 的延长/截断才以这个总长为准，所以路径不会因为精简而被延长。
   const cumulativeLength: number[] = [0]
-  let calculatedLength = 0
+  let calculatedLength = optimisedLength
   for (let i = 0; i < calculatedPath.length - 1; i++) {
     calculatedLength += Math.hypot(calculatedPath[i + 1].x - calculatedPath[i].x, calculatedPath[i + 1].y - calculatedPath[i].y)
     cumulativeLength.push(calculatedLength)

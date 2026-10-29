@@ -131,6 +131,22 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 **判别力**（官方 oracle 实跑，`playable-osu.json`）：不带 mod 与 HR 时，v5 与 v6 的 `stackHeight` 在物件 7、8、9、10、19 上不同；EZ（阈值 882 ms）时在 7、8、9、19 上不同。
 拔线（08d 段一，`stacking.ts` 的副本）：版本 < 6 也走新算法，v5 的 oracle 作业在 7–10、19 红；旧算法的滑条末端改看来回次数，在 7 红；旧算法内层改用 EndTime，在 10 红（只有 oracle 作业红，`stacking.test.mts` 的内联用例没有这个场景）。
 
+### 自造夹具 `ow-catmull-bulb.osu`（12c）
+
+不是 ppy 的夹具，也不是社区谱面，是本仓为 osu! 滑条的 OptimiseCatmull（`SliderPath.cs:371-420`）写的：官方在 Catmull 分段折线化之后再精简一遍，结点重合时曲线会鼓出一个「泡」（bulb）；精简掉的那段长度从 `optimisedLength` 扣掉，`ExpectedDistance` 因此不拉长路径。ppy 的夹具里没有 Catmull 滑条带重合结点的，所以自写。每根滑条单独放在自己的位置、彼此远离，堆叠不进入画面（`StackLeniency: 0.7`，AR 9）。5 根滑条，下标从 0 起算：
+
+- 0：鼓泡，相邻两个重合结点（`C|150:60|150:60|200:100`），一段。
+- 1：鼓泡，头部三个重合结点（`C|300:100|300:100|360:60`），一段。
+- 2：鼓泡，两对重合结点（`C|460:60|460:60|520:100|520:100`），一段。
+- 3：对照，无重合结点的 Catmull（`C|160:250|220:200`），一段。
+- 4：对照，无重合结点的 Catmull（`C|160:300|220:260|280:300|340:260`），两段。
+
+**判别力**（官方 oracle 实跑，`playable-osu.json`，mods 为空的作业，`endX/endY`，本仓 `computeSliderGeometry` 取路径末端）：不开 OptimiseCatmull 时，鼓泡 2 的终点最大分量偏差 8.9 px，对照 3 最大分量偏差 3.2e-3 px；开了之后 5 根的终点残差（最大分量）分别为 9.45e-5、1.3e-5、3.0e-6、1.0e-5、0 px，最大 9.45e-5 px（剩余差的逐步来源未追到底）。鼓泡 0、1 的终点在开与关时于 5 位小数内相同（精简只减少折线点数：0 从 300 点到 42 点，1 从 200 到 24），所以它们不区分精简的开与关，只作为一致性的检查。判别靠鼓泡 2 与对照 3。
+
+**官方星级**：原生谱的星级与最大连击由 `playable-osu.json`（作业）与 `difficulty.json`（nomod 与各 mod 行）读出，本仓星级 golden 与之逐行对照（`src/difficulty/oracle.test.mts` 自动覆盖）。
+
+**注释行**：本夹具的 `//` 注释放在 `osu file format v14` 之后，同 `ow-hidden-stack.osu`（官方 diagnose 与生成实跑通过）。
+
 ## 产出字段
 
 所有产出文件的头部一致：
