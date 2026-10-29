@@ -82,7 +82,21 @@ export interface StoryboardSample {
   readonly volume: number
 }
 
-export type StoryboardElement = StoryboardSprite | StoryboardSample
+/** 对应官方 `StoryboardVideo`（`osu.Game/Storyboards/StoryboardVideo.cs:10-25`）：`Video` 事件行建成的元素，放在 `Video` 层。
+ *  官方视频固定在画布中心、没有坐标与缩放参数（`StoryboardVideo.cs:13` 的 `Anchor.Centre` / `Vector2.Zero`），所以这里不存位置。
+ *  淡入淡出与播放位置不在这里算：官方在 `DrawableStoryboardVideo.cs:68-75` 里做，渲染层按 `startTime` 与视频时长算。 */
+export interface StoryboardVideo {
+  readonly kind: 'video'
+  /** 官方 `StoryboardVideo.StartTime`：`Video` 行的第二个字段，原始毫秒值。官方故事板解码器不加版本偏移（`LegacyStoryboardDecoder.cs:139`）。 */
+  readonly startTime: number
+  /** 归档内相对路径（同 `StoryboardSprite.path`）。扩展名已在解析时过了官方白名单。 */
+  readonly path: string
+  /** 挂在视频上的命令：官方 `DrawableStoryboardVideo.cs:59` 对视频应用全部故事板命令（`Video.ApplyTransforms`）。 */
+  readonly commands: CommandGroup
+  readonly loops: LoopGroup[]
+}
+
+export type StoryboardElement = StoryboardSprite | StoryboardSample | StoryboardVideo
 
 export interface StoryboardLayer {
   readonly name: string
@@ -102,8 +116,11 @@ export interface Storyboard {
    *  没有任何元素时为 `null`（`outro.ts` 据此判定"没有故事板可等"）。 */
   readonly latestEventTime: number | null
   /** 官方 `Storyboard.EarliestEventTime`（`Storyboard.cs:40-42`）——用于起播时刻：所有非 Video 元素里最早开始的时刻，
-   *  没有任何元素时为 `null`。精灵取官方 `StoryboardSprite.StartTime`，采样取 `time`。视频不算，而且本仓解析器不为 Video 事件建元素（见 `parser.ts`）。
+   *  没有任何元素时为 `null`。精灵取官方 `StoryboardSprite.StartTime`，采样取 `time`。视频元素不算（官方过滤 `StoryboardVideo` 类型，见 `parser.ts`）。
    *  一个命令都没有的精灵，官方 `StartTime` 是 `double.MaxValue`（`StoryboardCommandGroup.cs:60`），这里同取 `Number.MAX_VALUE`：
    *  `MinBy` 不会选它，除非所有元素都是这种精灵。 */
   readonly earliestEventTime: number | null
+  /** 官方 `Storyboard.PrimaryVideo`（`Storyboard.cs:57`）：`Video` 图层里第一个 `StoryboardVideo`，没有时为 `null`。
+   *  多条 `Video` 事件逐条保留（`LegacyStoryboardDecoder.cs:150`），这里只取第一条。 */
+  readonly primaryVideo: StoryboardVideo | null
 }
