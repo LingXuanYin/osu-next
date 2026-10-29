@@ -75,3 +75,9 @@
 
 - 转盘读数的分工：17b 做内置外观（Argon）的 RPM 显示；本票做旧版转盘自带的 RPM 计数（`osu.Game.Rulesets.Osu/Skinning/Legacy/LegacySpinner.cs:73-86`、`:140-142`，`spinner-rpm` 底图加分数字体），并把 RPM 接进 `SpinnerFrequencyModulate`。两边读同一个 `OsuRuleset` 的 `rpm`。17b S1 把 `rpm` 的窗口起点照官方改了（`osu.Game.Rulesets.Osu/Skinning/Default/SpinnerSpmCalculator.cs:47-53`）。17b 票面原来写的「谁先落地谁接 RPM」作废。
 - 旧版 RPM 计数的数字用皮肤的分数字体（`LegacyFont.Score`），与 39e 的字形查找同一条路。
+
+## 范围追加（2026-10-30，leader，DEBTS D377）
+
+- 旧版转盘的 bonus 读数与 SPM 读数用皮肤的分数字体：`LegacySpriteText(LegacyFont.Score)`，缩放 `SPRITE_SCALE`（`osu.Game.Rulesets.Osu/Skinning/Legacy/LegacySpinner.cs:65-87`）。
+- 字形排版与贴图的取法用 39e 段 1 建的字体层，不另写。
+- 来源：39e 第一阶段（`rebuild/issues/39e-skin-number-fonts.md`「第一阶段审查」裁定 4）。
