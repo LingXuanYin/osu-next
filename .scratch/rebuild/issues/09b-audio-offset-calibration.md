@@ -43,3 +43,10 @@
 - port 块：**42520**。
 - `src/settings/SettingsScreen.svelte` 排在 32c 之后串行。
 - **素材边界**：节拍器音源是自写合成的 16-bit PCM WAV（`CLAUDE.md`），不得引用官方音效名。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 只读，不开浏览器，haiku max；借 leader 的工作树，笔记写在 `.tmp/09b/`。[brief](../lane-reports-2026-10-01/09b-evidence/seg1-brief.md)。
+- 阻塞改写：32c 已关；设置页的分区与搜索正在 **32d** 照官方重排（`lane/32d`），本票改 `SettingsScreen.svelte`、`settingsSearch.ts` 的那一段排在 32d 并入之后。
+- 票面「要建什么」第 1 条把 `osu.Game/Screens/Utility/LatencyCertifierScreen.cs` 当成节拍器敲击向导，这一点没核过。第一阶段先核它是什么；官方没有敲击向导的话，向导照 spec 故事 341、369、520 设计，并写明哪些是推的。
+- 建议值的统计在官方是 `osu.Game/Configuration/SessionAverageHitErrorTracker.cs`，票面没点名，补进规则表。
