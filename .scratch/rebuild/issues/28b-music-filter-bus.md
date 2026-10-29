@@ -141,3 +141,8 @@
   - [brief](../lane-reports-2026-10-01/28b-evidence/28b-2-brief.md)。
 - **排期**：46f 也在改 `SongSelect.svelte`，本段排在 46f 并入之后派。
 - **关票条件**：本段交付，加上 21b-1 交付失败音效，D148 才核销。
+
+## 28b-2 第一阶段派发（2026-10-29，leader）
+
+- 不开浏览器，haiku max，照 [brief](../lane-reports-2026-10-01/28b-evidence/28b-2-brief.md) 的第一阶段。工作树 `.claude/worktrees/28b-2`，分支 `lane/28b-2` 起于集成分支 `4ae0312b`（46f、32c、21b-1 都已并入）。
+- `SongSelect.svelte` 另有 `lane/10b`（导入结果）、`lane/46h`（`onWatch`）在改，本段只为 D170 动它；后并入的那一道由 leader 合并。
