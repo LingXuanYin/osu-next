@@ -117,3 +117,39 @@ test('toggleCoreMod（22e）：选 PF 顶掉同组的 NF，组外的已选 mod�
   assert.deepEqual(toggleCoreMod(['EZ', 'NF', 'DT'], 'PF').sort(), ['DT', 'EZ', 'PF'])
 })
 
+// ---- 22e-2b：选中列表的顺序照官方 ----
+// 期望值手写：官方 `UserModSelectOverlay.ComputeNewModsFromSelection`（UserModSelectOverlay.cs:32-51）把面板顺序的候选
+// 交给「新加的先移除、再 Append」的算法，所以加入后是「其余按面板顺序，新加的在最后」，移除后是纯面板顺序。
+// 面板顺序（CORE_MODS）：EZ、NF、HT、DC、HR、SD、PF、DT、NC、FI、HD、CO、FL、WU、WD、AS。
+
+test('顺序（22e-2b）：NF 后点 EZ → [NF, EZ]：新加的在最后（EZ 在面板上排在前面，但它是新加的）', () => {
+  assert.deepEqual(toggleCoreMod(['NF'], 'EZ'), ['NF', 'EZ'])
+})
+
+test('顺序（22e-2b）：先 NF、再 EZ、再 HT → [EZ, NF, HT]：其余（NF、EZ）按面板顺序，HT 在最后（点击先后不算）', () => {
+  let selected = toggleCoreMod([], 'NF')
+  selected = toggleCoreMod(selected, 'EZ')
+  assert.deepEqual(selected, ['NF', 'EZ'])
+  selected = toggleCoreMod(selected, 'HT')
+  assert.deepEqual(selected, ['EZ', 'NF', 'HT'])
+})
+
+test('顺序（22e-2b）：先 HT、再 NF、再 EZ → [NF, HT, EZ]：每点一次，其余按面板顺序重排，新加的在最后', () => {
+  let selected = toggleCoreMod([], 'HT')
+  selected = toggleCoreMod(selected, 'NF')
+  assert.deepEqual(selected, ['HT', 'NF'])
+  selected = toggleCoreMod(selected, 'EZ')
+  assert.deepEqual(selected, ['NF', 'HT', 'EZ'])
+})
+
+test('顺序（22e-2b）：EZ 与 HR 互斥（EXCLUSION_GROUPS），先 NF、再 EZ、再 HR → [NF, HR]：HR 顶掉 EZ，其余按面板顺序，HR 在最后', () => {
+  let selected = toggleCoreMod([], 'NF')
+  selected = toggleCoreMod(selected, 'EZ')
+  selected = toggleCoreMod(selected, 'HR')
+  assert.deepEqual(selected, ['NF', 'HR'])
+})
+
+test('顺序（22e-2b）：移除后回到面板顺序：[NF, HT, EZ] 点 NF 取消 → [EZ, HT]（不是点击先后剩下的 [HT, EZ]）', () => {
+  assert.deepEqual(toggleCoreMod(['NF', 'HT', 'EZ'], 'NF'), ['EZ', 'HT'])
+})
+

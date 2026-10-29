@@ -9,6 +9,7 @@ import { HitResult } from '../scoring/hitResult.ts'
 import { createJudgementResult, type JudgementResult } from '../scoring/judgementResult.ts'
 import { HealthProcessor } from '../scoring/healthProcessor.ts'
 import { replayFailVeto } from '../replay/failGate.ts'
+import { toggleCoreMod } from './catalogue.ts'
 import {
   AC_RESTART_ON_FAIL,
   EZ_EXTRA_LIVES_DEFAULT,
@@ -20,6 +21,7 @@ import {
   SD_RESTART_ON_FAIL,
   attachFailMods,
   perfectCondition,
+  restartOnFail,
   suddenDeathCondition,
 } from './failMods.ts'
 
@@ -340,8 +342,37 @@ test('未知 acronym 与空列表不挂任何钩子：两次归零即失败', ()
   assert.equal(hp.hasFailed, true)
 })
 
-test('SD_RESTART_ON_FAIL、PF_RESTART_ON_FAIL、AC_RESTART_ON_FAIL 的写死默认值（22e-2b 接线，本票只定义）', () => {
+test('SD_RESTART_ON_FAIL、PF_RESTART_ON_FAIL、AC_RESTART_ON_FAIL 的写死默认值（官方 ModFailCondition.cs:17、ModPerfect.cs:28；restartOnFail() 读它们）', () => {
   assert.equal(SD_RESTART_ON_FAIL, false)
   assert.equal(PF_RESTART_ON_FAIL, true)
   assert.equal(AC_RESTART_ON_FAIL, false)
+})
+
+// ---- 22e-2b：失败即重开 ----
+
+test('restartOnFail（22e-2b）：空列表与 NF、EZ、SD、AC 默认假；PF 默认真（官方 Player.cs:989 的 Any(m => m.RestartOnFail)）', () => {
+  assert.equal(restartOnFail([]), false)
+  assert.equal(restartOnFail(['NF']), false, 'NF：ModNoFail.cs:32 RestartOnFail => false')
+  assert.equal(restartOnFail(['EZ']), false, 'EZ：ModEasyWithExtraLives.cs:65 RestartOnFail => false')
+  assert.equal(restartOnFail(['SD']), false, 'SD：ModFailCondition.cs:17 Restart 默认 false')
+  assert.equal(restartOnFail(['AC']), false, 'AC：继承 ModFailCondition，默认 false')
+  assert.equal(restartOnFail(['PF']), true, 'PF：ModPerfect.cs:28 Restart 默认 true')
+})
+
+test('restartOnFail（22e-2b）：任何一个为真即为真，与顺序无关（Any）', () => {
+  assert.equal(restartOnFail(['SD', 'PF']), true)
+  assert.equal(restartOnFail(['PF', 'SD']), true)
+  assert.equal(restartOnFail(['NF', 'PF']), true)
+  assert.equal(restartOnFail(['EZ', 'NF', 'HR', 'DT', 'SD']), false, '没有 PF 时其余都假')
+})
+
+test('顺序（22e-2b）：点击路径的输出直接喂给 attachFailMods：先 NF、再 EZ、再 HT → [EZ, NF, HT]，EZ 先扣一条、回满血（官方 Player.cs:178）', () => {
+  const hp = new FixedDropHealthProcessor()
+  const selected = toggleCoreMod(toggleCoreMod(toggleCoreMod([], 'NF'), 'EZ'), 'HT')
+  assert.deepEqual(selected, ['EZ', 'NF', 'HT'])
+  attachFailMods(hp, selected, 'osu')
+  hp.applyResult(judge(HitResult.Miss, HitResult.Great, 1000))
+  hp.applyResult(judge(HitResult.Miss, HitResult.Great, 2000))
+  assert.equal(hp.hasFailed, false)
+  assert.equal(hp.health, 1, 'EZ 先扣一条、回满血（NF 在后，不挡）')
 })

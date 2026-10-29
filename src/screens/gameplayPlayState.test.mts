@@ -3,12 +3,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { transitionPlayState, RESULTS_DISPLAY_DELAY_MS, menuKindFor, canRestartFrom, type GameplayPlayState } from './gameplayPlayState.ts'
 
-function step(state: GameplayPlayState, event: Parameters<typeof transitionPlayState>[0]['event'], opts: { usesResumeGate?: boolean; pauseCooldownActive?: boolean } = {}) {
+function step(
+  state: GameplayPlayState,
+  event: Parameters<typeof transitionPlayState>[0]['event'],
+  opts: { usesResumeGate?: boolean; pauseCooldownActive?: boolean; restartOnFail?: boolean } = {},
+) {
   return transitionPlayState({
     state,
     event,
     usesResumeGate: opts.usesResumeGate ?? false,
     pauseCooldownActive: opts.pauseCooldownActive ?? false,
+    restartOnFail: opts.restartOnFail ?? false,
   })
 }
 
@@ -61,9 +66,32 @@ test('fail：playing → failing，先播失败样本再开失败演出（21b-1�
   assert.equal(result.state, 'failing')
   assert.deepEqual(result.effects, ['playFailSound', 'startFailSequence'])
 
-  for (const s of ['loading', 'paused', 'resumeGate', 'failing', 'failed', 'resultsPending', 'finished'] as const) {
+  for (const s of ['loading', 'paused', 'resumeGate', 'failing', 'failed', 'restarting', 'resultsPending', 'finished'] as const) {
     assert.deepEqual(step(s, { type: 'fail' }), { state: s, effects: [] }, `${s} 状态不应该响应 fail`)
   }
+})
+
+test('fail（22e-2b）：SD 默认（restartOnFail 假）照旧进 failing，演出两个效果都在', () => {
+  const result = step('playing', { type: 'fail' }, { restartOnFail: false })
+  assert.equal(result.state, 'failing')
+  assert.deepEqual(result.effects, ['playFailSound', 'startFailSequence'])
+})
+
+test('fail（22e-2b）：PF 默认（restartOnFail 真）playing → restarting，停循环音并重开；不产出 playFailSound、startFailSequence（官方 Player.cs:991）', () => {
+  const result = step('playing', { type: 'fail' }, { restartOnFail: true })
+  assert.deepEqual(result, { state: 'restarting', effects: ['suppressLoops', 'restartRun'] })
+  assert.ok(!result.effects.includes('playFailSound'), '失败样本不应该起播')
+  assert.ok(!result.effects.includes('startFailSequence'), '失败演出不应该开始')
+  assert.ok(!result.effects.includes('showFailMenu'), '不露出失败层：重开直接接在后面')
+})
+
+test('restarting（22e-2b）：只有 playing 能进入；在 restarting 里 requestPause/fail/complete 都被吃掉，ready 不回到 playing（重建完成由 requestRestart 派发 ready，那时已是 loading）', () => {
+  assert.deepEqual(step('restarting', { type: 'requestPause', source: 'key' }), { state: 'restarting', effects: [] })
+  assert.deepEqual(step('restarting', { type: 'complete' }), { state: 'restarting', effects: [] })
+  assert.deepEqual(step('restarting', { type: 'ready' }), { state: 'restarting', effects: [] })
+  assert.deepEqual(step('restarting', { type: 'failAnimationComplete' }), { state: 'restarting', effects: [] })
+  assert.deepEqual(step('restarting', { type: 'requestResume' }), { state: 'restarting', effects: [] })
+  assert.deepEqual(step('loading', { type: 'fail' }, { restartOnFail: true }), { state: 'loading', effects: [] })
 })
 
 test('complete：playing → resultsPending + scheduleResults（21c：通关不立即进结算，官方 progressToResults(true) 带 1000ms 延迟）；failing 状态收到 complete 被吃掉（fail 演出优先）', () => {
@@ -200,9 +228,10 @@ test('menuKindFor：暂停层与失败层分开，其余状态不露菜单（恢
   }
 })
 
-test('canRestartFrom：暂停中与失败层上都能重开（同一条重开），其余状态不行', () => {
+test('canRestartFrom：暂停中、失败层上与失败即重开的过渡态都能重开（同一条重开），其余状态不行', () => {
   assert.equal(canRestartFrom('paused'), true)
   assert.equal(canRestartFrom('failed'), true)
+  assert.equal(canRestartFrom('restarting'), true)
   for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
     assert.equal(canRestartFrom(s), false, `${s} 不能重开`)
   }
