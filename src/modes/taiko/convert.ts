@@ -134,12 +134,6 @@ function precisionAdjustedBeatLength(sliderVelocityMultiplier: number, beatLengt
   return beatLength * bpmMultiplier
 }
 
-/** taiko 滚动速度读的 `EffectControlPoint.ScrollSpeedBindable` 上下限（`EffectControlPoint.cs:22-26`：`MinValue = 0.01`，
- *  `MaxValue = 10`）。注意它不是 `DifficultyControlPoint.SliderVelocityBindable` 的 `[0.1, 10]`（`DifficultyControlPoint.cs:24-28`，
- *  osu!/catch 滑条用）。解析器（`parser.ts:634`）把 SV 原样放进 difficulty 点，不在那里夹紧，所以在这里夹。 */
-const SCROLL_SPEED_MIN = 0.01
-const SCROLL_SPEED_MAX = 10
-
 /** 当前时刻的滚动速度（osu!px/ms）——纯渲染量，不参与判定。`constantSpeed` 对应 taiko 版
  *  Constant Speed mod（本票不接 mod 系统，形参先留着占位，恒 false）。
  *
@@ -151,7 +145,7 @@ const SCROLL_SPEED_MAX = 10
  *  `Multiplier = Velocity × EffectPoint.ScrollSpeed × BaseBeatLength / TimingPoint.BeatLength`（`MultiplierControlPoint.cs:24`），
  *  `Velocity = SliderMultiplier`，taiko 的 `BaseBeatLength` 是默认 1000（`DrawableScrollingRuleset.cs:109,145`；只有 mania 覆写
  *  `RelativeScaleBeatLengths`，taiko 不开）。taiko 的 `ScrollSpeed` = 绿线的 speedMultiplier（`LegacyBeatmapDecoder.cs:493,558`）。
- *  新值 `SM × 100 × clamp(sv, 0.01, 10) / beatLength`：对 sv 线性，`beatLength` 用原值。
+ *  新值 `SM × 100 × EffectPoint.ScrollSpeed / beatLength`（effect 点的值在解析器写入处已夹到 [0.01, 10]）：对 sv 线性，`beatLength` 用原值。
  *  常数 100 沿用本仓既有标度（与下面 `constantSpeed` 分支一致）；官方的 `BaseBeatLength = 1000` 只差一个常数 10。
  *  18h（D258）：渲染读的是绝对标度——屏上速度 = `scrollPxPerMs / TAIKO_BASE_SCROLL_PX_PER_MS` × 轨道宽 / timeRange（`TaikoPlayfieldRenderer.render` 的
  *  `screenPxPerOsuPxMs`），preempt 与出场余量同理（`taikoPreempt.ts`）。绝对标度因此进入屏上位置，改它就改了速度。D258 之前渲染器按第一个物件归一化、只读比值，已废止。
@@ -163,8 +157,9 @@ function scrollPxPerMsAt(beatmap: Beatmap, time: number, constantSpeed: boolean)
     return (beatmap.difficulty.sliderMultiplier * 100) / beatLength
   }
   const timingPoint = beatmap.controlPoints.timingPointAt(time)
-  const difficultyPoint = beatmap.controlPoints.difficultyPointAt(time)
-  const scrollSpeed = Math.min(SCROLL_SPEED_MAX, Math.max(SCROLL_SPEED_MIN, difficultyPoint.sliderVelocity))
+  // 读 effect 点（官方 `MultiplierControlPoint.cs:24` 的 `EffectPoint.ScrollSpeed`，写入处已夹到 [0.01, 10]）。
+  // 18f 号票时读的是 difficulty 点的 SV 并在此夹紧；20d 把出处改成与官方同源，夹紧移到解析器。
+  const scrollSpeed = beatmap.controlPoints.effectPointAt(time).scrollSpeed
   return (beatmap.difficulty.sliderMultiplier * 100 * scrollSpeed) / timingPoint.beatLength
 }
 

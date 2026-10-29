@@ -631,8 +631,20 @@ function handleTimingPoint(beatmap: Beatmap, line: string, ctx: ParseContext): v
     addPendingControlPoint(beatmap, ctx, time, { kind: 'timing', time, beatLength, timeSignature, omitFirstBarLine }, true)
   }
 
-  addPendingControlPoint(beatmap, ctx, time, { kind: 'difficulty', time, sliderVelocity: speedMultiplier, generateTicks: !Number.isNaN(beatLength) }, timingChange)
-  addPendingControlPoint(beatmap, ctx, time, { kind: 'effect', time, kiaiMode, scrollSpeed: 1 }, timingChange)
+  // difficulty 点的 SV 在写入处夹到 [0.1, 10]：原值 → clamp(原值, 0.1, 10)。官方
+  // LegacyBeatmapDecoder.cs:548 经 SliderVelocity 的 setter 写入，setter 按
+  // DifficultyControlPoint.cs:24-28 的 MinValue=0.1、MaxValue=10 夹紧（设值路径见
+  // osu-framework RangeConstrainedBindable.cs:256）。消费点（parser.ts 的 scoringDistance、
+  // stacking.ts、各 objectModel 的拍长夹紧）一律不改。NaN 行的 speedMultiplier 为 1，夹紧不变。
+  addPendingControlPoint(beatmap, ctx, time, { kind: 'difficulty', time, sliderVelocity: clamp(speedMultiplier, 0.1, 10), generateTicks: !Number.isNaN(beatLength) }, timingChange)
+  // effect 点的 ScrollSpeed 只有 taiko(1)、mania(3) 写入：原值 → clamp(原值, 0.01, 10)。官方
+  // LegacyBeatmapDecoder.cs:556-558 的 `if (onlineRulesetID == 1 || onlineRulesetID == 3) effectPoint.ScrollSpeed = speedMultiplier`，
+  // 上下限来自 EffectControlPoint.cs:22-26（MinValue=0.01、MaxValue=10），设值路径同上。
+  // osu(0)、catch(2) 与 Mode 缺省的 effect 点保持缺省 1（EffectControlPoint.cs:22 的 BindableDouble(1)）。
+  // 红线与 NaN 行的 speedMultiplier 为 1，写进去也是 1。
+  const writesScrollSpeed = beatmap.general.mode === 'taiko' || beatmap.general.mode === 'mania'
+  const scrollSpeed = writesScrollSpeed ? clamp(speedMultiplier, 0.01, 10) : 1
+  addPendingControlPoint(beatmap, ctx, time, { kind: 'effect', time, kiaiMode, scrollSpeed }, timingChange)
   addPendingControlPoint(beatmap, ctx, time, { kind: 'sample', time, sampleBank: sampleBankName, sampleVolume, customSampleBank }, timingChange)
 }
 
