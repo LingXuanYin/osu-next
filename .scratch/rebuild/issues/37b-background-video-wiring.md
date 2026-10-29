@@ -106,3 +106,51 @@
   - 本仓现状与在制分支的文件重叠；
   - 浏览器能播哪些视频格式，播不了时怎么办，视频夹具怎么在本仓自己生成；
   - 设计与分段。
+
+## 第一阶段审查（2026-10-30，leader）
+
+**交付**：三份只读笔记，入库在 [37b-evidence/seg1/](../lane-reports-2026-10-01/37b-evidence/seg1/)：`notes-01-official.txt`（官方规则表）、`notes-02-local.txt`（本仓现状与在制重叠）、`notes-03-design.txt`（格式、设计、测试、分段，§8 是待定事项）。
+
+**leader 回源核过的**（`git show pinned-b11b274d:…`）
+- 视频事件的偏移：故事板解码器直接取 `Parsing.ParseInt(split[1])`，不加早期版本的 24 ms（`LegacyStoryboardDecoder.cs:137-150`）。24 ms 只加在谱面解码器的物件、控制点、间奏、预览时刻上（`LegacyBeatmapDecoder.cs:74`、`:612-616`）。
+- 视频的淡入淡出：起点开始 500 ms 线性淡入；在「起点 + 时长 − 500」处开始 500 ms 淡出；视频应用故事板命令（`DrawableStoryboardVideo.cs:44-76`）。
+- 起止时刻：最早、最晚事件时刻都不算视频（`Storyboard.cs:31-55`）。只有视频元素时画布取 16:9（`DrawableStoryboard.cs:68-70`）。
+- 压暗：有效压暗 = `max(用户压暗 − 间奏减弱, 0)`，减弱量 0.3，过渡 800 ms OutQuint（`UserDimContainer.cs:22-24`、`:56-58`、`:100-107`）。
+- 间奏的判定：除了谱面的间奏区间，开场之前、计分完成之后也算（`BreakTracker.cs:54-68`）。
+- 同名背景的判据（`Storyboard.cs:84-100`）。
+- 设置默认值：故事板开关开、压暗 0.7、模糊 0、间奏减弱开（`OsuConfigManager.cs:128`、`:142-144`）。
+- framework 的视频只在偏差超过 2500 ms 时 seek，显示的帧总是不晚于播放位置的那一帧（`osu.Framework/Graphics/Video/Video.cs:75`、`:138-155`、`:198-205`）。
+- 本仓故事板解析器不加 24 ms；只有谱面解析器在 `videoOffsetMs` 上加了（`src/beatmap/parser.ts:509`）。
+
+**裁定**
+1. **播不了的格式**：退回静态背景，不显示提示，console 不报错。官方对解码失败也是这样处理的（`DrawableStoryboardVideo.cs:46-47`）。
+   - 官方用 ffmpeg，什么格式都能播；本仓靠浏览器，AVI、FLV、WMV、MPG 播不了，H.264 在不带专有编解码的 Chromium 构建里也可能播不了。
+   - 不引入任何解码器：ffmpeg.wasm 一类是 copyleft，本仓许可证禁止。登记偏离 **D367**。
+   - 段 D 在 Playwright 的 chromium 上实测各格式的 `canPlayType` 与实际解码，读数写进 D367。
+2. **同步**：视频应在的时刻 = 音轨时刻减视频起点，视频元素的播放速率跟游玩速率；偏差超过 0.3 s 就 seek。两者都复用 `src/screens/background/backgroundVisuals.ts` 已有的 `videoTimeSecondsFor`、`videoNeedsResync`。
+   - 官方画面帧总是跟着播放位置走；浏览器的视频元素用自己的时钟，所以要设一个重新对齐的门槛。0.3 s 是本仓的选择，不来自官方，规则表里照实写。
+   - 端到端的容差也用 ±0.3 s。
+3. **故事板总开关**放「游玩 → 谱面」，照官方 `BeatmapSettings.cs:48-52`。压暗、模糊、间奏减弱放「游玩 → 背景」（2026-10-29 已定）。设置页的「背景」小节由本票在 32d 并入后加。
+4. **视频的来源**：照官方，从故事板模型里来。
+   - 故事板解析器把 Video 行建成视频元素，放进 Video 层，带上它下面的命令与原始偏移。官方 `StoryboardVideo` 应用命令，所以故事 435 照做，不是「不适用」。
+   - 多条 Video 事件逐条保留，播放取第一条（官方 `PrimaryVideo`）。
+   - 谱面模型的 `videoOffsetMs`（带 24 ms）不再用于播放；段 C 接完后没有消费者就删掉。`videoFile` 保留，选歌页的「有视频」标记用它。
+5. **压暗与间奏**照官方，间奏包括开场之前与计分完成之后。故事 443 写的是「break 段」，按官方的语义做。
+6. **票面订正**：
+   - `BackgroundLayer.svelte` 已由 36c 删掉；
+   - 不改 `App.svelte`，`Gameplay.svelte` 直接读设置；死掉的 `videoBytes` 属性删掉；
+   - 「接入点」一节的行号以 `notes-02` §9 为准。
+7. **视频夹具**：用 ffmpeg 现做、提交进仓库。首选 AV1，备选 VP9，装在 `.mp4` 里，因为扩展名白名单里没有 `.webm`。不用 `MediaRecorder`：它产出 WebM，而且每次生成的字节都不同。生成命令写进夹具旁边的说明。
+
+**分段**
+- **段 A**（不开浏览器，haiku max，现在派）：纯函数（视频淡入淡出、画布比例、同名背景、有效压暗、间奏判定），以及故事板解析器里的视频元素。`backgroundVisuals.ts` 已有的四个视频函数复用，不另写；这个文件 43q 在改，段 A 不碰。也不碰 `Gameplay.svelte` 与设置。
+- **段 B**（不开浏览器）：视频实体，即 `HTMLVideoElement` 加 Pixi 的 `VideoSource` 挂到视频槽；同步、淡入淡出、撤销顺序、失败回退。只改 `src/engine/storyboardStage/`。
+- **段 C**（不开浏览器）：设置键、设置页、`Gameplay.svelte` 接线。要等 32d、22e-2b、09b 都并入；`Gameplay.svelte` 一次只给一张票改。
+- **段 D**（开浏览器）：
+  - 先做格式探针，再生成夹具；
+  - 端到端 E1–E12 与拔线，视觉循环 ≥3 轮；
+  - 回归：两档 48 份，加 36c 的 spec。
+
+## 段 A 派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，工作树 `lane/37b`，起点是集成分支。[brief](../lane-reports-2026-10-01/37b-evidence/segA-brief.md)。
