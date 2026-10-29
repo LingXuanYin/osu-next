@@ -38,3 +38,14 @@
 - 不开浏览器，haiku max，一段。工作树 `lane/08e`，起点是集成分支 `<pruned>`。[brief](../lane-reports-2026-10-01/08e-evidence/seg1-brief.md)。
 - 故事板坐标的上限这一段只列进规则表，不改：`src/storyboard/parser.ts` 在 37b 段 A 手里。差异由 leader 在审查时登记。
 - `lane/20c`、`lane/20i` 也改 `parser.ts`（`buildHitSamples`、`stableSortByTime` 一带）和 oracle 产出。后并入的一方要在合并后的树上重跑 oracle。
+
+## 派发补记（2026-10-30，leader）
+
+- `lane/08e` 的实际起点是 `088000b7`（带 brief 的那次提交），不是上一节与 README 写的 `<pruned>`。
+- 滑条路径顶点的数值解析在 `src/beatmap/sliderPath.ts:168` 的 `readPoint` 一带，不在 `parser.ts`。已放行改它，只限顶点坐标的解析与上限（`ConvertHitObjectParser.cs:343-344`），曲线求值、Catmull 精简、长度不动。
+- **第二段**（D368，37b 段 A 已并入 `04c526ac`，`src/storyboard/parser.ts` 空出来了）：故事板解析器的数值字段照官方。
+  - `num()` 换成带上限、照 `.NET` 写法的解析；
+  - 精灵、动画坐标的上限 131072（`LegacyStoryboardDecoder.cs:159-160`、`:171-172`），其余字段默认 `int.MaxValue`；
+  - 不合格整行丢；
+  - 和第一段共用同一组解析函数。
+  - Video 偏移 37b 段 A 已照官方改好，第二段不动。

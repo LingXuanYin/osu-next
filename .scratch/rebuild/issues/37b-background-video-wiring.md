@@ -154,3 +154,56 @@
 ## 段 A 派发（2026-10-30，leader）
 
 - 不开浏览器，haiku max，工作树 `lane/37b`，起点是集成分支。[brief](../lane-reports-2026-10-01/37b-evidence/segA-brief.md)。
+
+## 段 A 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/37b`（`38475241`，含修复轮 A1），先并进集成分支 `04c526ac`，好让 08e 第二段接着改故事板解析器。证据入库在 [37b-evidence/segA/](../lane-reports-2026-10-01/37b-evidence/segA/)，规则表 `rules.txt`。
+- 故事板模型：
+  - 新类型 `StoryboardVideo`（`kind: 'video'`，起点、路径、命令、循环组）；
+  - `Storyboard.primaryVideo`。
+- 解析器：
+  - Video 行建成视频元素，放进 Video 层，后面的命令行挂到它上面；
+  - 偏移照官方 `Parsing.ParseInt` 取原始整数，不加 24 ms。不是整数或超出 ±2147483647 的整行丢掉，后面的命令行没处挂；
+  - 扩展名不在白名单的整行丢掉；
+  - 起止时刻不算视频。
+- `compiledSpritesFor` 只编译精灵与动画。视频由段 B 单独画。
+- 新文件：
+  - `src/storyboard/storyboardQueries.ts`：`storyboardHasDrawable`、`storyboardOnlyHasVideo`、`storyboardReplacesBackground`；
+  - `src/engine/storyboardStage/storyboardVideo.ts`：`videoAlpha`、`storyboardCanvasAspect`；
+  - `src/screens/background/dimLighten.ts`：`BREAK_LIGHTEN_AMOUNT`、`effectiveDim`。
+- `src/screens/localPlayingState.ts` 加 `isBreakTimeFor`：谱面间奏、开场之前、计分完成之后三支。
+
+**修复轮 A1**（leader 审第一版后发）
+- 两处测试辅助跟着类型改：`fixtures.ts` 补 `primaryVideo: null`，`StoryboardStage.test.mts:53` 只收精灵与动画。
+- 偏移改成严格整数。第一版用的是宽松的 `num()`，`1000.5` 和空串都会建出元素。
+- 拔线 M3（`compiledSpritesFor` 不跳过视频）第一版没有用例能测出来。`compiledSpritesFor` 是 `src/storyboard/index.ts` 导出的公开接口，在它上面补了一条，M3 变红。
+- `localPlayingState.ts` 文件头一句过时的注释改成照实。
+
+**leader 核过的**
+- 读了全部 diff。对照官方：
+  - `LegacyStoryboardDecoder.cs:112-151`：depth 0 先清空当前元素；`ParseInt` 在扩展名判断之前，所以偏移不合格时整行丢，扩展名不合格时后面的命令行也落空；
+  - `StoryboardVideo.cs`：起点就是偏移；
+  - `Storyboard.cs:40-57`、`:86-100`；
+  - `UserDimContainer.cs:56-58`。
+- 已有消费方普查：生产代码里遍历故事板元素的只有 `audio.ts`（只收采样）、`evaluate.ts`（已改）、`parser.ts` 自己。
+- 逐文件重跑 9 份，都绿：
+  - 段 A 相关的 6 份：`parser` 45、`evaluate` 19、`storyboardQueries` 15、`storyboardVideo` 7、`dimLighten` 8、`localPlayingState` 16；
+  - 邻居 3 份：`StoryboardStage` 34、`audio` 5、`outro` 4。
+- 拔线抽看了 M3、M7 的运行输出与 M3 的 diff，红在对应用例。
+- 合并态（`04c526ac`）的检查链结果见 [segA-close/check.txt](../lane-reports-2026-10-01/37b-evidence/segA-close/check.txt)。
+
+**实现方的读数**（没有逐条重跑）
+- 拔线 M1–M7 各红 4、2、1、1、2、1、2 条。副本每次先整棵还原再变异。第一轮没有还原，结果互相污染，已重跑。
+- 偏移解析只剥 ASCII 空白，不剥 NBSP。依据是 Microsoft Learn 的 `NumberStyles` 页（WebFetch 转述，没有核 .NET 源码）。
+
+**留给后面几段的**
+- **段 B**：
+  - `videoAlpha` 在视频时长不到 1000 ms（淡入淡出重叠）时的取值，是实现方按 framework 的 transform 语义推的。
+  - 不到 500 ms 时淡出排在淡入之前开始，官方的结果没查；现在返回 0，不可信。
+  - 段 B 读 `osu.Framework/Graphics/Transforms/` 里同一属性上多段 transform 的取舍规则，照官方改，并补用例。
+  - 时长还没拿到时只有淡入，这是实现上的选择：视频元数据在播放前就能读到，看不出差别。
+- **段 C**：`isBreakTimeFor`、`effectiveDim` 目前只有单测在调用，由段 C 接进 `Gameplay.svelte`。
+
+**本段范围外、登记的两处**
+- **D368** → 08e 第二段：故事板解析器其余的数值字段仍用宽松的 `num()`。它是 `parseFloat`，取不到数就当 0，也不查上限。官方是 `Parsing.ParseFloat`、`ParseDouble`、`ParseInt`（精灵、动画坐标上限 131072），不合格就整行丢。
+- **D369** → 本票段 C：视频扩展名白名单有三份，在 `src/beatmap/parser.ts:62`、`src/storyboard/parser.ts:102`、`src/screens/background/backgroundVisuals.ts` 的 MIME 表里。段 C 收成一处，另外两处 import 它。
