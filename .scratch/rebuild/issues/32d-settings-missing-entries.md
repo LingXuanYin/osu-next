@@ -130,3 +130,32 @@
 
 - 工作树 `.claude/worktrees/32d`（分支 `lane/32d`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/32d-evidence/seg2a-brief.md)。档位 haiku max，不开浏览器。
 - 开着的分支里 `lane/18b` 也往 `src/settings/schema.ts` 加键（taiko 的两个命中动画开关），`lane/17b`、`lane/21e`、`lane/39j`、`lane/20i`、`lane/18b` 改 `Gameplay.svelte`、`currentSkin.ts` 的别处。本票只动 `Gameplay.svelte:250` 与头注释、皮肤的一处订阅，合并时由 leader 处理。
+
+## 2a 审查（2026-10-29，leader）
+
+代码由 leader 按路径提交在 `lane/32d`（`fb0bd17b`，13 个文件）。证据在 `lane/32d` 工作树的 `.tmp/32d/evidence/seg2a/`（`placement.txt` 是每个条目的官方位置）。
+
+**leader 复核**
+- 读了接线部分的 diff：`src/skin/currentSkin.ts` 的三处同步（建好时、订阅、换皮肤与恢复收尾），`Gameplay.svelte:252` 传第四个参数。
+- 回源抽查 `placement.txt`：`Input/MouseSettings.cs:84-94`、`Audio/VolumeSettings.cs`（主、失焦、音效、音乐）、`Gameplay/HUDSettings.cs:25`、`:38`、`SkinSection.cs`。
+- 单独重跑 6 个单测文件全过：settingsSearch 20、store 12、currentSkin 8、visibilityWiring 8、keybindSubPanel 8、noBareStringKeys 1。
+- 检查链末轮在 08:55Z，晚于最后一次改源码（08:54Z），退出 0，单测 4417 条。
+
+**裁定**
+1. **分区与小节接受**，偏离照实记：
+   - 「皮肤」分区不建小节。官方 `SkinSection` 直接放控件，没有小节，2a 自拟的「皮肤包」去掉，导入 `.osk` 直接放在分区下。官方没有导入项，记为偏离。当前皮肤下拉与改名、导出、删除（`SkinSection.cs:66`、`:147`、`:178`、`:219`）归 39l。
+   - 「游玩中滚轮不调音量」与 FPS 表是近似项，照 `placement.txt` 记为偏离。
+2. **搜「fps」「帧率」**：照票面，能找到帧率上限即可。官方帧率上限的关键词有 fps（`RendererSettings.cs:58`），「Show FPS」的标签也含 FPS（`:65-72`），官方搜 fps 时两项都在。brief 写的「只剩帧率上限一项」是 leader 写错了。E5 断言：帧率上限与 FPS 表可见，其余条目隐藏。
+3. **设置变更提示的文字**：2b 往 `src/settings/osd.ts` 的 `DISPLAY_NAMES` 与 `ENUM_VALUE_LABELS` 各加帧率上限一项，文字与设置页下拉一致。`osd.ts` 归 38f，`lane/38f` 改过它，两边都是往同两张表里追加，合并时由 leader 处理；38f 票面加了一行。
+4. **`store.ts` 不改**：`src/main.ts:7-20` 定的是「先灌入、再挂载」，模块加载时就建好的单例要在挂载之后再读一次。`currentSkin.ts` 在恢复皮肤的收尾补读，有单测覆盖，接受。
+5. **E3 加方向**：设成 0 时与原连击色相同；设成 1 时感知亮度在 0.6 ± 0.01。读数仍用 `__owComboColourAt`，渲染器取色走同一个函数（`OsuPlayfieldRenderer.ts:231`）。
+6. **搜索时不匹配的条目怎么消失**：现在用 `hidden` 立即收起。官方是淡出，淡完后不再占位。2b 回源读 `SearchContainer`、`SettingsItem`、`SettingsSubsection` 的淡出时长与缓动，照做。
+
+**2b 要做**（开浏览器，用 impeccable）：
+- D304 子面板：「配置」按钮、子面板标记、进出动效（用 2a 的 `keybindSubPanel.ts` 常量）、焦点、子面板自带的搜索；
+- 小节标题；帧率说明行（票面裁定 1）；皮肤分区去掉小节；
+- `osd.ts` 两项（第 3 条）；E3 加方向（第 5 条）；搜索淡出（第 6 条）；
+- 跑 `tests/32d-settings-entries.spec.ts` 与新写的 E6，拔线逐根；
+- 视觉循环 ≥ 3 轮，亲眼看 PNG。
+
+2b 排进浏览器队列，排在 28b-2 第二阶段之后。
