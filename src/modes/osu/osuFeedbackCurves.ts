@@ -1,0 +1,616 @@
+// 17b S1：osu 游玩反馈视觉的纯曲线（不 import Pixi、不碰 DOM；渲染层 S2 只做映射）。
+//
+// 每个导出旁的 `出处` 是官方 `pinned-b11b274d`（osu.Game.Rulesets.Osu 等）或 `pinned-framework-2026.629.0`
+// 的 file:line，`git show` 回源核过（副本在 .tmp/17b/evidence/seg1/src-*.cs.txt、fw-*.cs.txt，行号即原文行号）。
+// 缓动一律经 `applyEasing`（src/storyboard/easing.ts，序号对齐 framework `Easing` 枚举，本文件的 EASE_* 常量照抄序号）。
+//
+// 单位：时间毫秒（谱面时间）；位置 osu!pixel（512x384 playfield）；透明度 0..1；缩放为倍数。
+// 「过渡」语义照 framework：`tweenValue` 早于起点取 from、到终点及以后取 to；多条同属性过渡按
+// `TargetGroupingTransformTracker` 的替换规则处理（新过渡到来时，旧过渡在那一刻冻结，新过渡从冻结值读起点）。
+
+import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
+import { applyEasing } from '../../storyboard/easing.ts'
+import { HitResult, isHit, isMiss, isTick } from '../../scoring/hitResult.ts'
+import { latestTriggeredBeat } from '../../shell/beatSync.ts'
+
+// framework `osu.Framework/Graphics/Easing.cs` 的枚举序号（逐字核过，见 easing.ts 头注释）
+const EASE_NONE = 0
+const EASE_OUT = 1 // Easing.Out：二次缓出（DefaultEasingFunction.cs:50-52）
+const EASE_IN = 2 // Easing.In：二次缓入
+const EASE_OUT_QUAD = 4
+const EASE_IN_QUINT = 12
+const EASE_OUT_QUINT = 13
+const EASE_IN_SINE = 15
+const EASE_OUT_SINE = 16
+const EASE_IN_OUT_SINE = 17
+const EASE_OUT_ELASTIC_HALF = 26
+
+/** `Precision.DOUBLE_EPSILON`（osu.Framework/Utils/Precision.cs:23，= 1e-7），`Precision.AlmostEquals` 的默认容差。 */
+const PRECISION_EPS = 1e-7
+
+/**
+ * 一条过渡在 `tMs` 的值：早于起点取 `from`，到终点及以后取 `to`，中间按缓动插值。`durationMs <= 0` 即瞬时。
+ * framework 的 `Transform.Apply` 语义（`Transform.cs` 的 `Apply` 与 `DefaultEasingFunction`）。
+ */
+export function tweenValue(from: number, to: number, startMs: number, durationMs: number, easing: number, tMs: number): number {
+  if (tMs < startMs) return from
+  if (!(durationMs > 0) || tMs >= startMs + durationMs) return to
+  return from + (to - from) * applyEasing(easing, (tMs - startMs) / durationMs)
+}
+
+// ---------------------------------------------------------------------------------------------
+// 摇晃（miss / 被挡住的按下）
+// ---------------------------------------------------------------------------------------------
+
+/** `DrawableHitCircle.cs:72-74` 的摇晃容器 `ShakeDuration = 30`。 */
+export const SHAKE_DURATION_MS = 30
+/** `DrawableExtensions.cs:19` 的 `shakeMagnitude = 8`（osu!px，容器局部坐标，只动 X 轴）。 */
+export const SHAKE_MAGNITUDE_PX = 8
+
+/**
+ * 一条摇晃链在 `dtMs`（相对链开始）处的 X 位移。`startX` 是链开始时的位移（替掉旧链时为旧链冻结的值）。
+ * 出处 `DrawableExtensions.cs:25-36`（`dur` = 30）：
+ *   :25 MoveToX(+m, dur/2, OutSine)   [0, 15]
+ *   :26 MoveToX(-m, dur, InOutSine)   [15, 45]
+ *   :32 MoveToX(+m, dur, InOutSine)   [45, 75]
+ *   :33 MoveToX(-m, dur, InOutSine)   [75, 105]
+ *   :36 MoveToX(0, dur/2, InSine)     [105, 120]
+ * 总长 4·dur = 120 ms。`:29` 的 maximumLength 为 null 时走满四段（`DrawableHitCircle` 的调用不传上限）。
+ */
+function shakeChainValue(startX: number, dtMs: number, duration: number, magnitude: number): number {
+  const half = duration / 2
+  const segments = [
+    { offsetMs: 0, durationMs: half, easing: EASE_OUT_SINE, target: magnitude },
+    { offsetMs: half, durationMs: duration, easing: EASE_IN_OUT_SINE, target: -magnitude },
+    { offsetMs: half + duration, durationMs: duration, easing: EASE_IN_OUT_SINE, target: magnitude },
+    { offsetMs: half + 2 * duration, durationMs: duration, easing: EASE_IN_OUT_SINE, target: -magnitude },
+    { offsetMs: half + 3 * duration, durationMs: half, easing: EASE_IN_SINE, target: 0 },
+  ]
+  let from = startX
+  for (const s of segments) {
+    if (dtMs < s.offsetMs) return from
+    if (dtMs < s.offsetMs + s.durationMs) return tweenValue(from, s.target, s.offsetMs, s.durationMs, s.easing, dtMs)
+    from = s.target
+  }
+  return from
+}
+
+/**
+ * 摇晃位移（X，osu!px）在 `nowMs`：`pressesMs` 是这个圆圈上每一次被挡住/太早的按下时刻。
+ *
+ * 连着两次摇晃时，新的这次替掉旧的（`osu.Framework/Graphics/Transforms/TargetGroupingTransformTracker.cs`）：
+ *   - `:225-256` AddTransform：新过渡插入后，把排在它之后、同属性的过渡全部移除（排序键 `Transform.cs:72-82`：
+ *     先 StartTime、再 TransformID）；此时还没开始的旧段在这里就被丢掉。
+ *   - `:121-151` 新过渡第一次 apply 时（`:128-150`），排在前面、还没走完的同属性旧过渡被 `Apply(新起点)` 冻结到
+ *     新起点的值，然后移除（`RemoveCompletedTransforms` 默认 true，`Transformable.cs:86`，所以 tCanRewind 为假）。
+ *   - `:153-157` 新过渡 `ReadIntoStartValue` 读到的正是那个冻结值。
+ * 所以新链从旧链在按下时刻的位移接着走，旧链不再继续；新链完整走 120 ms。第一次按下的起点是 0。
+ */
+export function shakeOffsetAt(pressesMs: readonly number[], nowMs: number, duration = SHAKE_DURATION_MS, magnitude = SHAKE_MAGNITUDE_PX): number {
+  const presses = [...pressesMs].sort((a, b) => a - b)
+  let activeStart = 0 // 最近一次按下的链的起始位移
+  let activePress = -Infinity
+  for (const p of presses) {
+    if (p > nowMs) break
+    // 新链的起点 = 旧链在 p 时刻的值（旧链不存在时为 0）
+    const frozen = activePress === -Infinity ? 0 : shakeChainValue(activeStart, p - activePress, duration, magnitude)
+    activeStart = frozen
+    activePress = p
+  }
+  if (activePress === -Infinity) return 0
+  return shakeChainValue(activeStart, nowMs - activePress, duration, magnitude)
+}
+
+// ---------------------------------------------------------------------------------------------
+// 跟随点（滑条之间的 follow point）
+// ---------------------------------------------------------------------------------------------
+
+/** `FollowPointConnection.cs:20` SPACING = 32。 */
+export const FOLLOW_POINT_SPACING_PX = 32
+/** `FollowPointConnection.cs:21` PREEMPT = 800。 */
+export const FOLLOW_POINT_PREEMPT_MS = 800
+/** `OsuHitObject.cs:37` PREEMPT_MIN = 450（AR 上限对应的 preempt）。 */
+const PREEMPT_MIN_MS = 450
+
+export type FollowPointKind = 'circle' | 'slider' | 'spinner'
+
+/** 连线的起点。时间取 `GetEndTime()`，位置取 `StackedEndPosition`（`FollowPointConnection.cs:58-61`）；`timePreemptMs` 即 `OsuHitObject.TimePreempt`。 */
+export interface FollowPointStart {
+  readonly kind: FollowPointKind
+  readonly endTimeMs: number
+  readonly endX: number
+  readonly endY: number
+  readonly timePreemptMs: number
+}
+
+/** 连线的终点。时间取 `StartTime`，位置取 `StackedPosition`（`FollowPointConnection.cs:60`）；`timeFadeInMs` 即 `OsuHitObject.TimeFadeIn`，`scale` 即 `HitObject.Scale`。 */
+export interface FollowPointEnd {
+  readonly kind: FollowPointKind
+  readonly startTimeMs: number
+  readonly x: number
+  readonly y: number
+  readonly timeFadeInMs: number
+  readonly scale: number
+  readonly newCombo: boolean
+}
+
+/** 一个跟随点的静态参数（几何与时间）；动画用 `followPointStateAt`。 */
+export interface FollowPoint {
+  readonly startX: number
+  readonly startY: number
+  readonly endX: number
+  readonly endY: number
+  readonly rotationDeg: number
+  /** 出现时刻 = fadeOutTime − preempt（`FollowPointConnection.cs:122`）。 */
+  readonly fadeInMs: number
+  /** 开始消失的时刻 = startTime + fraction × duration（`:121`）。 */
+  readonly fadeOutMs: number
+  readonly timeFadeInMs: number
+  readonly endScale: number
+}
+
+/**
+ * 跳过判定（`FollowPointLifetimeEntry.cs:82`）：没有终点、终点是新连击、两端任一是转盘，都不画。
+ * 滑条两端都照画（官方只跳过转盘，不跳过滑条）。
+ */
+export function followPointLinkSkipped(start: FollowPointStart, end: FollowPointEnd | null): boolean {
+  return end === null || end.newCombo || start.kind === 'spinner' || end.kind === 'spinner'
+}
+
+/**
+ * 一条连线上的全部跟随点（`FollowPointConnection.cs`）：
+ *   :63-65 `distance = (int)length`（截断成整数），`rotation = atan2(dy, dx)` 转成度；
+ *   :69   `for (d = (int)(SPACING*1.5) = 48; d < distance - SPACING; d += SPACING)`：首点距起点 48 px，之后每 32 px，
+ *         末点距终点仍大于 32 px；
+ *   :71-73 `fraction = d / distance`，点从 `start + (fraction-0.1)·vec` 滑到 `start + fraction·vec`；
+ *   :114-122 `duration = end.StartTime - startTime`，`preempt = 800 · min(1, start.TimePreempt / 450)`，
+ *         `fadeOut = startTime + fraction·duration`，`fadeIn = fadeOut - preempt`。
+ */
+export function followPointsBetween(start: FollowPointStart, end: FollowPointEnd | null): FollowPoint[] {
+  if (end === null || followPointLinkSkipped(start, end)) return []
+  const dx = end.x - start.endX
+  const dy = end.y - start.endY
+  const distance = Math.trunc(Math.hypot(dx, dy))
+  const rotationDeg = Math.atan2(dy, dx) * (180 / Math.PI)
+  const startTime = start.endTimeMs
+  const duration = end.startTimeMs - startTime
+  const preempt = FOLLOW_POINT_PREEMPT_MS * Math.min(1, start.timePreemptMs / PREEMPT_MIN_MS)
+  const points: FollowPoint[] = []
+  for (let d = Math.trunc(FOLLOW_POINT_SPACING_PX * 1.5); d < distance - FOLLOW_POINT_SPACING_PX; d += FOLLOW_POINT_SPACING_PX) {
+    const fraction = d / distance
+    const fadeOutMs = startTime + fraction * duration
+    points.push({
+      startX: start.endX + (fraction - 0.1) * dx,
+      startY: start.endY + (fraction - 0.1) * dy,
+      endX: start.endX + fraction * dx,
+      endY: start.endY + fraction * dy,
+      rotationDeg,
+      fadeInMs: fadeOutMs - preempt,
+      fadeOutMs,
+      timeFadeInMs: end.timeFadeInMs,
+      endScale: end.scale,
+    })
+  }
+  return points
+}
+
+/**
+ * 单个跟随点在 `tMs` 的状态；还没出生、或已经消失（`fadeOut + TimeFadeIn` 之后 `Expire`）时为 null。
+ *   :82-93 `fp.Position = start`，`fp.Scale = 1.5·S`，`fp.Alpha = 0`，之后在 fadeIn 起：
+ *          FadeIn(TimeFadeIn)（线性，`:91`）、ScaleTo(S, TimeFadeIn, Out)（`:92`）、MoveTo(end, TimeFadeIn, Out)（`:93`）；
+ *   :94    在 fadeOut 起 FadeOut(TimeFadeIn)（线性），然后 Expire。
+ */
+export function followPointStateAt(p: FollowPoint, tMs: number): { x: number; y: number; alpha: number; scale: number } | null {
+  if (tMs < p.fadeInMs || tMs >= p.fadeOutMs + p.timeFadeInMs) return null
+  const x = tweenValue(p.startX, p.endX, p.fadeInMs, p.timeFadeInMs, EASE_OUT, tMs)
+  const y = tweenValue(p.startY, p.endY, p.fadeInMs, p.timeFadeInMs, EASE_OUT, tMs)
+  const scale = tweenValue(1.5 * p.endScale, p.endScale, p.fadeInMs, p.timeFadeInMs, EASE_OUT, tMs)
+  const alpha =
+    tMs < p.fadeOutMs
+      ? tweenValue(0, 1, p.fadeInMs, p.timeFadeInMs, EASE_NONE, tMs)
+      : tweenValue(1, 0, p.fadeOutMs, p.timeFadeInMs, EASE_NONE, tMs)
+  return { x, y, alpha, scale }
+}
+
+// ---------------------------------------------------------------------------------------------
+// kiai 闪光（KiaiFlash）
+// ---------------------------------------------------------------------------------------------
+
+/** `KiaiFlash.cs:22` EarlyActivationMilliseconds = 80：拍前 80 ms 就开始淡入，使峰值落在拍点上。 */
+export const KIAI_EARLY_MS = 80
+/** `KiaiFlash.cs:16` fade_length = 80。 */
+export const KIAI_FADE_MS = 80
+/** `KiaiFlash.cs:18` flash_opacity = 0.25f。 */
+export const KIAI_FLASH_OPACITY = 0.25
+
+/** 一拍的时刻、拍长与 kiai（`beatSync.ts` 的 `TriggeredBeat` 同形，这里只要这三项）。 */
+export interface KiaiBeat {
+  readonly timeMs: number
+  readonly beatLengthMs: number
+  readonly kiai: boolean
+}
+
+/** 一拍的淡出段：`KiaiFlash.cs:41` FadeOut(max(80, BL − 80), OutSine)，即 0.25 → 0。早于拍点时为 0。 */
+function kiaiFallOpacity(beat: KiaiBeat, tMs: number): number {
+  if (tMs < beat.timeMs) return 0
+  const span = Math.max(KIAI_FADE_MS, beat.beatLengthMs - KIAI_FADE_MS)
+  return tweenValue(KIAI_FLASH_OPACITY, 0, beat.timeMs, span, EASE_OUT_SINE, tMs)
+}
+
+/**
+ * kiai 闪光的透明度（`KiaiFlash.cs:33-41`）：每个 kiai 拍开一条 `FadeTo(0.25, 80, OutQuint).Then().FadeOut(D, OutSine)`，
+ * 其中淡入起点是 `拍点 − 80`（`:39`，经 `BeatSyncedContainer.cs:110` 提前量），拍点到峰值，`D = max(80, BL − 80)`（`:41`）。
+ *
+ * 前一拍的淡出可能还没走完（BL < 160 时会重叠）：新一拍的淡入开始时，旧的淡出被切断、冻结在那一刻的值，新淡入从那里读起点
+ * （`TargetGroupingTransformTracker.cs:121-151` + `:153-157`，与 `shakeOffsetAt` 同一条替换规则）。
+ * 只有 `latest` 与 `previous` 两拍能在 `tMs` 处有值（BL ≥ 80 时成立）。非 kiai 的拍不触发淡入（`:33-35`），
+ * 所以 `latest` 不是 kiai 时，前一拍的淡出照常走完，不被切断。
+ *
+ * @param latest 最近一次触发的那一拍（拍点不晚于 `tMs + KIAI_EARLY_MS`）
+ * @param previous 它之前的那一拍，没有则为 null
+ */
+export function kiaiFlashAlpha(tMs: number, latest: KiaiBeat, previous: KiaiBeat | null): number {
+  const previousAt = (t: number): number => (previous !== null && previous.kiai ? kiaiFallOpacity(previous, t) : 0)
+  const riseStart = latest.timeMs - KIAI_EARLY_MS
+  if (latest.kiai && tMs >= riseStart && tMs < latest.timeMs) {
+    return tweenValue(previousAt(riseStart), KIAI_FLASH_OPACITY, riseStart, KIAI_EARLY_MS, EASE_OUT_QUINT, tMs)
+  }
+  if (latest.kiai && tMs >= latest.timeMs) return kiaiFallOpacity(latest, tMs)
+  return previousAt(tMs)
+}
+
+/**
+ * 按谱面在 `tMs` 的拍算 kiai 闪光透明度（`beatSync.ts` 的 `latestTriggeredBeat` 给出最近一拍，再取它之前一拍）。
+ * 暂停时调用方不要用这个值（官方暂停时用 `EffectControlPoint.DEFAULT`，不闪，`BeatSyncedContainer.cs:119-122`）。
+ */
+export function kiaiFlashAlphaAt(controlPoints: ControlPointInfo, tMs: number): number {
+  const latest = latestTriggeredBeat(controlPoints, tMs, KIAI_EARLY_MS)
+  // 拍点之前一点点的时刻触发的那一拍，就是 latest 的前一拍
+  const before = latestTriggeredBeat(controlPoints, latest.beatTimeMs - KIAI_EARLY_MS - 1e-6, KIAI_EARLY_MS)
+  return kiaiFlashAlpha(
+    tMs,
+    { timeMs: latest.beatTimeMs, beatLengthMs: latest.beatLengthMs, kiai: latest.kiai },
+    { timeMs: before.beatTimeMs, beatLengthMs: before.beatLengthMs, kiai: before.kiai },
+  )
+}
+
+// ---------------------------------------------------------------------------------------------
+// 跟随圈（滑条球上的 follow circle）：未抓取 / 追踪 / 脱手 / 结束 + tick 脉冲
+// ---------------------------------------------------------------------------------------------
+
+/** `DrawableSliderBall.cs:19` FOLLOW_AREA = 2.4。 */
+export const FOLLOW_CIRCLE_AREA = 2.4
+
+export type FollowCircleEventKind = 'press' | 'release' | 'end' | 'tick'
+
+/**
+ * 跟随圈的事件：`press`/`release` 是追踪状态的切换（`FollowCircle.cs:34-46`，时刻取 `max(Time.Current, StartTime)`），
+ * `tick` 是滑条 tick / 折返点命中（`FollowCircle.cs:91-95`，取该物件的 `HitStateUpdateTime`），
+ * `end` 是滑条尾命中（`FollowCircle.cs:83-88`，取 `DrawableObject.HitStateUpdateTime`，见该处注释）。
+ */
+export interface FollowCircleEvent {
+  readonly kind: FollowCircleEventKind
+  readonly timeMs: number
+}
+
+export interface FollowCircleState {
+  readonly scale: number
+  readonly alpha: number
+}
+
+interface TweenSegment {
+  readonly startMs: number
+  readonly durationMs: number
+  readonly easing: number
+  readonly to: number
+}
+
+/** 一组过渡在 `tMs` 的值：从 `from`（组开始时冻结的值）起，依次执行各段；早于某段起点时停在它之前的值。 */
+function evalSegments(from: number, segments: readonly TweenSegment[], tMs: number): number {
+  let value = from
+  for (const s of segments) {
+    if (tMs < s.startMs) return value
+    if (tMs < s.startMs + s.durationMs) return tweenValue(value, s.to, s.startMs, s.durationMs, s.easing, tMs)
+    value = s.to
+  }
+  return value
+}
+
+/**
+ * 跟随圈在 `tMs` 的缩放与透明度。无事件时为「未抓取」：scale 1、alpha 0（`FollowCircle.cs:64-71`，`onHitObjectApplied` 的 ScaleTo(1).FadeOut()）。
+ * 事件按时间逐个折叠：每个事件只冻结并替换它实际改动的属性（替换规则同 `shakeOffsetAt`，framework 按属性分组：`TargetGroupingTransformTracker.cs:121-151`）。
+ *   press / release / end 同时改 scale 与 alpha，各自先冻结两条属性的当前值；tick 只在脉冲时改 scale（`DefaultFollowCircle.cs:62` 的 `if` 不成立时不调用 ScaleTo，
+ *   所以不脉冲的 tick 不切断在途的 scale，也不动 alpha）。
+ *   press   `DefaultFollowCircle.cs:33-41` / `ArgonFollowCircle.cs:62-70`：若 alpha≈0 先瞬时 ScaleTo(1)（`Precision.AlmostEquals`），
+ *           再 ScaleTo(2.4, 300, OutQuint) 与 FadeIn(300, OutQuint)。
+ *   release `DefaultFollowCircle.cs:44-50` / `ArgonFollowCircle.cs:73-79`：ScaleTo(2.4·1.2, 150, OutQuint) 与 FadeTo(0, 150, OutQuint)。
+ *   end     `DefaultFollowCircle.cs:52-58` / `ArgonFollowCircle.cs:81-87`：ScaleTo(1, 300, OutQuint) 与 FadeOut(150, OutQuint)。
+ *           结束之后不再响应追踪切换（`FollowCircle.cs:36-37` 的 `DrawableObject.Judged` 早退）。
+ *   tick    `DefaultFollowCircle.cs:60-68` / `ArgonFollowCircle.cs:89-97`：只有当前 Scale.X ≥ 2.4·0.98 才脉冲：
+ *           ScaleTo(2.4·1.08, 40, OutQuint).Then().ScaleTo(2.4, 200, OutQuint)。
+ */
+export function followCircleAt(events: readonly FollowCircleEvent[], tMs: number): FollowCircleState {
+  const ordered = events
+    .map((event, index) => ({ event, index }))
+    .sort((a, b) => a.event.timeMs - b.event.timeMs || a.index - b.index)
+    .map((x) => x.event)
+  let scaleFrom = 1
+  let alphaFrom = 0
+  let scaleSegments: TweenSegment[] = []
+  let alphaSegments: TweenSegment[] = []
+  let ended = false
+  for (const ev of ordered) {
+    if (ev.timeMs > tMs) break
+    if (ended) continue
+    const t = ev.timeMs
+    const scaleNow = evalSegments(scaleFrom, scaleSegments, t)
+    const alphaNow = evalSegments(alphaFrom, alphaSegments, t)
+    // 只切断本事件真正要改的属性（官方 ScaleTo 只替换 Scale，FadeIn/FadeOut 只替换 Alpha；framework 的替换按属性分组）。
+    // tick 只在脉冲时才动 Scale，不脉冲时什么都不切。
+    const pulses = ev.kind === 'tick' && scaleNow >= FOLLOW_CIRCLE_AREA * 0.98
+    const touchesScale = ev.kind !== 'tick' || pulses
+    const touchesAlpha = ev.kind === 'press' || ev.kind === 'release' || ev.kind === 'end'
+    if (touchesScale) {
+      scaleFrom = scaleNow
+      scaleSegments = []
+    }
+    if (touchesAlpha) {
+      alphaFrom = alphaNow
+      alphaSegments = []
+    }
+    switch (ev.kind) {
+      case 'press':
+        if (Math.abs(alphaNow) <= PRECISION_EPS) scaleSegments.push({ startMs: t, durationMs: 0, easing: EASE_NONE, to: 1 })
+        scaleSegments.push({ startMs: t, durationMs: 300, easing: EASE_OUT_QUINT, to: FOLLOW_CIRCLE_AREA })
+        alphaSegments.push({ startMs: t, durationMs: 300, easing: EASE_OUT_QUINT, to: 1 })
+        break
+      case 'release':
+        scaleSegments.push({ startMs: t, durationMs: 150, easing: EASE_OUT_QUINT, to: FOLLOW_CIRCLE_AREA * 1.2 })
+        alphaSegments.push({ startMs: t, durationMs: 150, easing: EASE_OUT_QUINT, to: 0 })
+        break
+      case 'end':
+        scaleSegments.push({ startMs: t, durationMs: 300, easing: EASE_OUT_QUINT, to: 1 })
+        alphaSegments.push({ startMs: t, durationMs: 150, easing: EASE_OUT_QUINT, to: 0 })
+        ended = true
+        break
+      case 'tick':
+        if (pulses) {
+          scaleSegments.push({ startMs: t, durationMs: 40, easing: EASE_OUT_QUINT, to: FOLLOW_CIRCLE_AREA * 1.08 })
+          scaleSegments.push({ startMs: t + 40, durationMs: 200, easing: EASE_OUT_QUINT, to: FOLLOW_CIRCLE_AREA })
+        }
+        break
+    }
+  }
+  return { scale: evalSegments(scaleFrom, scaleSegments, tMs), alpha: evalSegments(alphaFrom, alphaSegments, tMs) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 判定文字
+// ---------------------------------------------------------------------------------------------
+
+export type JudgementVariant = 'default' | 'argon'
+
+/**
+ * 这个判定出什么字；`null` = 不出字。
+ *   default：`DrawableOsuJudgement.cs:92-94`，`IsHit && IsTick` 不出字（`IsTick` 包含滑条尾，`HitResult.cs:248-258`）。
+ *   argon：`OsuArgonSkinTransformer.cs:32-34` LargeTickHit / SliderTailHit 不出字；`:36-38` IgnoreMiss / LargeTickMiss
+ *          换成 `ArgonJudgementPieceSliderTickMiss`，那是一个圆点（`ArgonJudgementPieceSliderTickMiss.cs:31-38`），不是文字。
+ * 文字内容：`TextJudgementPiece.cs:32-33`，`Result.GetDescription().ToUpperInvariant()`，描述见 `HitResult.cs` 的 `[Description]`。
+ * 没有 `[Description]` 的枚举值（SmallTickMiss、LargeTickMiss、IgnoreMiss、IgnoreHit、ComboBreak、SliderTailHit、None）
+ * 框架回退到枚举名（`ExtensionMethods.cs:239-246`）；它们在 DrawableJudgement 里是否出字，本段未核，统一按「不出字」（报告列出）。
+ */
+export function judgementTextFor(variant: JudgementVariant, result: HitResult): string | null {
+  if (variant === 'default') {
+    if (isHit(result) && isTick(result)) return null
+  } else {
+    if (result === HitResult.LargeTickHit || result === HitResult.SliderTailHit) return null
+    if (result === HitResult.IgnoreMiss || result === HitResult.LargeTickMiss) return null
+  }
+  switch (result) {
+    case HitResult.Miss:
+      return 'MISS'
+    case HitResult.Meh:
+      return 'MEH'
+    case HitResult.Ok:
+      return 'OK'
+    case HitResult.Good:
+      return 'GOOD'
+    case HitResult.Great:
+      return 'GREAT'
+    case HitResult.Perfect:
+      return 'PERFECT'
+    case HitResult.SmallTickHit:
+      return 'S TICK'
+    case HitResult.SmallBonus:
+      return 'S BONUS'
+    case HitResult.LargeBonus:
+      return 'L BONUS'
+    default:
+      return null
+  }
+}
+
+export interface JudgementTextState {
+  readonly text: string
+  /** 判定组件本体（文字 + 背景）的透明度、缩放、纵向偏移（osu!px）与旋转（度）。 */
+  readonly pieceAlpha: number
+  readonly pieceScale: number
+  readonly pieceOffsetY: number
+  readonly pieceRotationDeg: number
+  /** 文字自身的透明度与缩放。默认皮肤命中只动 X 轴，Argon 两轴一起动。 */
+  readonly textAlpha: number
+  readonly textScaleX: number
+  readonly textScaleY: number
+}
+
+/**
+ * 判定文字在 `tMs` 的状态；没有文字或 `tMs < hitMs` 时为 null。`hitMs` 是判定时刻（`DrawableJudgement.cs:123`
+ * `BeginAbsoluteSequence(Result.TimeAbsolute)`）。
+ *   本体 alpha（两个皮肤都一样）：FadeOutFromOne(800) 线性（`DefaultJudgementPiece.cs:53`、`ArgonJudgementPiece.cs:75,88`）。
+ *   default 命中：`DrawableOsuJudgement.cs:105-109` 文字 X 瞬时 0.8，再 ScaleTo(1.2, 1800, OutQuint)。
+ *   default miss：`DefaultJudgementPiece.cs:41-50`：ScaleTo(1.6) 瞬时，ScaleTo(1, 100, In)，MoveTo(0)，MoveToOffset((0,100), 800, InQuint)，
+ *                 RotateTo(0)，RotateTo(40, 800, InQuint)。文字 X 保持基础缩放 0.85（`DefaultJudgementPiece.cs:29`）。
+ *   argon 命中：`ArgonJudgementPiece.cs:88-93` 文字 FadeInFromZero(300, OutQuint)，ScaleTo(1) 瞬时，ScaleTo(1.2, 1800, OutQuint)。
+ *   argon miss：`ArgonJudgementPiece.cs:73-85`，动作同 default miss，但 Argon 的 miss 直接在本体上做（不改文字透明度）。
+ */
+export function judgementTextAt(variant: JudgementVariant, result: HitResult, hitMs: number, tMs: number): JudgementTextState | null {
+  const text = judgementTextFor(variant, result)
+  if (text === null || tMs < hitMs) return null
+  const pieceAlpha = tweenValue(1, 0, hitMs, 800, EASE_NONE, tMs)
+  if (isMiss(result)) {
+    const pieceScale = tweenValue(1.6, 1, hitMs, 100, EASE_IN, tMs)
+    const pieceOffsetY = tweenValue(0, 100, hitMs, 800, EASE_IN_QUINT, tMs)
+    const pieceRotationDeg = tweenValue(0, 40, hitMs, 800, EASE_IN_QUINT, tMs)
+    if (variant === 'argon') {
+      return { text, pieceAlpha, pieceScale, pieceOffsetY, pieceRotationDeg, textAlpha: 1, textScaleX: 1, textScaleY: 1 }
+    }
+    return { text, pieceAlpha, pieceScale, pieceOffsetY, pieceRotationDeg, textAlpha: 1, textScaleX: 0.85, textScaleY: 1 }
+  }
+  if (variant === 'argon') {
+    const textScale = tweenValue(1, 1.2, hitMs, 1800, EASE_OUT_QUINT, tMs)
+    return {
+      text,
+      pieceAlpha,
+      pieceScale: 1,
+      pieceOffsetY: 0,
+      pieceRotationDeg: 0,
+      textAlpha: tweenValue(0, 1, hitMs, 300, EASE_OUT_QUINT, tMs),
+      textScaleX: textScale,
+      textScaleY: textScale,
+    }
+  }
+  return {
+    text,
+    pieceAlpha,
+    pieceScale: 1,
+    pieceOffsetY: 0,
+    pieceRotationDeg: 0,
+    textAlpha: 1,
+    textScaleX: tweenValue(0.8, 1.2, hitMs, 1800, EASE_OUT_QUINT, tMs),
+    textScaleY: 1,
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// miss：物件本体的淡出（没有旋转、没有缩放）
+// ---------------------------------------------------------------------------------------------
+
+export type MissPart = 'circle' | 'sliderBody' | 'sliderTail' | 'sliderRepeat' | 'sliderTick'
+
+/**
+ * 物件 miss 时的透明度（1 → 0）。官方物件本体没有旋转、没有位移、没有缩放（逐条核过，见报告）：
+ *   circle      `DrawableHitCircle.cs:220-222` FadeOut(100)，线性
+ *   sliderBody  `DrawableSlider.cs:351-355` FadeOut(240)，线性
+ *   sliderTail  `DrawableSliderTail.cs:104-106` FadeOut(100)，线性
+ *   sliderRepeat `DrawableSliderRepeat.cs:96,106-108` FadeOut(min(300, SpanDuration))，线性
+ *   sliderTick  `DrawableSliderTick.cs:19,90-91` FadeOut(150, OutQuint)
+ * 「旋转 250 ms」只在判定文字上（`DefaultJudgementPiece.cs:49-50`，见 `judgementTextAt`），不在物件上。
+ */
+export function missAlphaAt(part: MissPart, missMs: number, tMs: number, spanDurationMs = Infinity): number {
+  switch (part) {
+    case 'circle':
+      return tweenValue(1, 0, missMs, 100, EASE_NONE, tMs)
+    case 'sliderBody':
+      return tweenValue(1, 0, missMs, 240, EASE_NONE, tMs)
+    case 'sliderTail':
+      return tweenValue(1, 0, missMs, 100, EASE_NONE, tMs)
+    case 'sliderRepeat':
+      return tweenValue(1, 0, missMs, Math.min(300, spanDurationMs), EASE_NONE, tMs)
+    case 'sliderTick':
+      return tweenValue(1, 0, missMs, 150, EASE_OUT_QUINT, tMs)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Argon 命中圈命中后的变换
+// ---------------------------------------------------------------------------------------------
+
+export interface ArgonHitCircleState {
+  /** 圈内数字（`:174` FadeOut(75)）。 */
+  readonly numberAlpha: number
+  /** 外层填充、内层填充与内层渐变（`:178-183` FadeOut(150, OutQuint)）。 */
+  readonly fillAlpha: number
+  /** 边框尺寸比例（`:195` ResizeTo(Size·0.8 + 边框厚度, 400, OutElasticHalf)；边框厚度部分由渲染层补）。 */
+  readonly borderSizeRatio: number
+  /** kiai 圆（`:199-200`）的尺寸比例与透明度。 */
+  readonly kiaiSizeRatio: number
+  readonly kiaiAlpha: number
+  /** 外层渐变（`:204-211`，延迟 150/12 ms）：尺寸比例、白化程度（FadeColour(White, 80)）与透明度（之后 FadeOut(150)）。 */
+  readonly outerGradientSizeRatio: number
+  readonly outerGradientWhite: number
+  readonly outerGradientAlpha: number
+  /** 闪光层（`:214-229`）：开启击中光效时 FadeTo(1, 150, OutQuint)；关闭时再 FadeOut(150, OutQuint)。 */
+  readonly flashAlpha: number
+  /** 整个圈（`:219` FadeOut(800, OutQuad) 或 `:228` FadeOut(640, OutQuad)）。 */
+  readonly wholeAlpha: number
+}
+
+/** `ArgonMainCirclePiece.cs:158-233` 的击中分支（`BeginAbsoluteSequence(HitStateUpdateTime)` 起算，`:160`）。 */
+export function argonHitCircleAt(hitMs: number, hitLighting: boolean, tMs: number): ArgonHitCircleState {
+  const shrink = 0.8 // :170 shrink_size
+  const outerDelay = 150 / 12 // :204 BeginDelayedSequence(flash_in_duration / 12)
+  const flashAlpha = hitLighting
+    ? tweenValue(0, 1, hitMs, 150, EASE_OUT_QUINT, tMs) // :216-217
+    : tMs < hitMs + 150
+      ? tweenValue(0, 1, hitMs, 150, EASE_OUT_QUINT, tMs) // :224
+      : tweenValue(1, 0, hitMs + 150, 150, EASE_OUT_QUINT, tMs) // :225-226
+  return {
+    numberAlpha: tweenValue(1, 0, hitMs, 75, EASE_NONE, tMs),
+    fillAlpha: tweenValue(1, 0, hitMs, 150, EASE_OUT_QUINT, tMs),
+    borderSizeRatio: tweenValue(1, shrink, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs),
+    kiaiSizeRatio: tweenValue(1, shrink, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs),
+    kiaiAlpha: tweenValue(1, 0, hitMs, 150, EASE_OUT_QUINT, tMs),
+    outerGradientSizeRatio: tweenValue(1, shrink, hitMs + outerDelay, 400, EASE_OUT_ELASTIC_HALF, tMs),
+    outerGradientWhite: tweenValue(0, 1, hitMs + outerDelay, 80, EASE_NONE, tMs),
+    outerGradientAlpha: tweenValue(1, 0, hitMs + outerDelay + 80, 150, EASE_NONE, tMs),
+    flashAlpha,
+    wholeAlpha: tweenValue(1, 0, hitMs, hitLighting ? 800 : 640, EASE_OUT_QUAD, tMs),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 转盘：RPM 读数、淡入、完成态
+// ---------------------------------------------------------------------------------------------
+
+/** `DefaultSpinner.cs:117`、`ArgonSpinner.cs:111`：`Math.Truncate(spm).ToString("#0")`，取整（向零截断）。 */
+export function spinnerRpmText(rpm: number): string {
+  if (!Number.isFinite(rpm)) return '0'
+  return String(Math.trunc(rpm) + 0) // + 0 把 -0 归成 0
+}
+
+/**
+ * RPM 数字的淡入（`DefaultSpinner.cs:121-134`、`ArgonSpinner.cs:122-128`）：`Result.TimeStarted` 之后按
+ * `HitObject.TimeFadeIn` 线性淡入（`Clamp`，不超过 1）；还没开始转时为 0。
+ */
+export function spinnerRpmAlpha(timeStartedMs: number | null, tMs: number, timeFadeInMs: number): number {
+  if (timeStartedMs === null) return 0
+  if (!(timeFadeInMs > 0)) return tMs >= timeStartedMs ? 1 : 0
+  return Math.min(1, Math.max(0, (tMs - timeStartedMs) / timeFadeInMs))
+}
+
+export interface ArgonSpinnerGeometry {
+  readonly ringFill: number
+  readonly ringInnerRadius: number
+  readonly progressBackgroundAlpha: number
+}
+
+/**
+ * Argon 转盘的完成态几何（`ArgonSpinnerRingArc.cs:17-20` 的常数，`:47-48` 的目标值；`ArgonSpinnerProgressArc.cs:71` 的背景透明度）。
+ * 目标值由 `Interpolation.DampContinuously(…, 40)` 逐帧逼近（`ArgonSpinnerRingArc.cs:47-48`），那一步由渲染层做。
+ * 官方没有「还没转够 / 已转够」文字（b11b274d 全库无此文案），完成态只用几何与颜色。
+ */
+export function argonSpinnerGeometry(complete: boolean): ArgonSpinnerGeometry {
+  return {
+    ringFill: complete ? 0.5 : 0.31, // arc_fill_complete / arc_fill（:17-18）
+    ringInnerRadius: complete ? 0.02 * 2.2 : 0.02, // arc_radius（:20）与 :48 的 * 2.2
+    progressBackgroundAlpha: complete ? 0 : 1, // ArgonSpinnerProgressArc.cs:71
+  }
+}
+
+/** `DefaultSpinnerDisc.cs:92`：完成时盘的颜色在这么多毫秒内过渡。 */
+export const DEFAULT_SPINNER_COMPLETE_FADE_MS = 200
+
+/** `DefaultSpinnerDisc.cs:54-55` 的 normalColour = BlueDark、completeColour = YellowLight（`:188-196` 取值）。 */
+export function defaultSpinnerDiscColourKey(complete: boolean): 'yellowLight' | 'blueDark' {
+  return complete ? 'yellowLight' : 'blueDark'
+}
