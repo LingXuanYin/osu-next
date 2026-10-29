@@ -49,3 +49,7 @@
 - **官方** `PanelBeatmapSet`（leader 回源核过）：底色 `colourProvider.Background5`（`PanelBeatmapSet.cs:104`），上面是这一集的背景图（`PanelSetBackground`，`:117`；取 `OnlineID` 最小的难度，`:201-202`）；展开时只有折角处的白色底块淡入（`chevronBackground.FadeIn(DURATION / 2, Easing.OutQuint)`，`:181`；收起 `FadeOut(DURATION, Easing.OutQuint)`，`:187`）。没有强调色叠底。
 - 这一条与本票的「面板缩略图」（故事 217）是同一块面板背景，一起做：去掉强调色叠底，换成背景图、`Background5` 底色与折角淡入。
 - 端到端：在展开面板的左缘取渲染像素，改 `--accent-h` 前后色相不变；拔线必须红。关票时核销 D238。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 第一阶段只读、只写笔记，haiku max，借 leader 的工作树：现行选歌页（参照树里的新选歌页目录）的背景、模糊与压暗、按住揭示、面板背景图（D238）的官方规则，本仓 `BackgroundLayer` 与 URL 契约的现状，设计与分段，与在制分支的文件重叠。[brief](../lane-reports-2026-10-01/43q-evidence/seg1-brief.md)。
