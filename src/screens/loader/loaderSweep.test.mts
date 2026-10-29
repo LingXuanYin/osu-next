@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { audioManager } from '../../audio/AudioManager.ts'
 import { FILTER_EXIT_MS } from '../../audio/trackFilters.ts'
+import { DIALOG_OVERLAY_DUCK } from '../../audio/musicDuck.ts'
 import { beginLoaderSweep, exitLoaderSweep, releaseLoaderSweep } from './loaderSweep.ts'
 
 /** 打断曲线的那个 API 的名字，由拼接得到：守卫不许它字面出现在 src/ 里。拔线副本里的代码会调它。 */
@@ -102,14 +103,17 @@ class FakeAudioContext {
 interface Scene {
   ctx: FakeAudioContext
   musicGain: FakeGain
+  /** 音乐总线的出口（扫频链的目的地，`AudioManager.musicBusOut`）。 */
+  busOut: FakeGain
   masterGain: FakeGain
 }
 
-/** `audioManager` 惰性创建的那一份假 context 与它的两条总线。 */
+/** `audioManager` 惰性创建的那一份假 context 与它的总线。 */
 function scene(): Scene {
   return {
     ctx: audioManager.context as unknown as FakeAudioContext,
     musicGain: audioManager.musicGain as unknown as FakeGain,
+    busOut: audioManager.musicBusOut as unknown as FakeGain,
     masterGain: audioManager.masterGain as unknown as FakeGain,
   }
 }
@@ -165,11 +169,12 @@ function installTimerDoubles(): TimerDoubles {
 test('exitLoaderSweep 排程抛错：异常照常往外抛；收尾计时器照样设上（50 ms）；到时滤镜摘掉、直连恢复', () => {
   const doubles = installTimerDoubles()
   try {
-    const { ctx, musicGain, masterGain } = scene()
+    const { ctx, musicGain, busOut, masterGain } = scene()
     ctx.env.failCurves = false
     ctx.currentTime = 5
     beginLoaderSweep()
     assert.equal(attached(), true, '挂接后两个滤镜在链上')
+    assert.equal(musicGain.outs.has(busOut), false, '挂接后音乐总线不再直连出口：扫频链串在 musicGain 与出口之间')
 
     ctx.env.failCurves = true
     assert.throws(() => exitLoaderSweep(), /NotSupportedError/, '排程抛的错照常往外抛，不吞')
@@ -182,7 +187,7 @@ test('exitLoaderSweep 排程抛错：异常照常往外抛；收尾计时器照�
     doubles.clock.now += FILTER_EXIT_MS + 400 + 1
     doubles.timers[0]!.fn()
     assert.equal(attached(), false, '到时滤镜摘掉')
-    assert.ok(musicGain.outs.has(masterGain), '直连恢复：音乐总线重新接到主总线')
+    assert.ok(musicGain.outs.has(busOut) && busOut.outs.has(masterGain), '直连恢复：音乐总线重新接到出口，出口接主总线')
     assert.deepEqual(doubles.cleared, [doubles.timers[0]!.handle], '到时计时器清掉')
   } finally {
     releaseLoaderSweep()
@@ -204,6 +209,32 @@ test('对照：排程没抛错时，计时器照样设上，到时摘掉（同�
     doubles.clock.now += FILTER_EXIT_MS + 400 + 1
     doubles.timers[0]!.fn()
     assert.equal(attached(), false, '到时摘掉')
+  } finally {
+    releaseLoaderSweep()
+    doubles.restore()
+  }
+})
+
+test('duck 已经挂上时开扫频：出口的出边（duck 入口）不动，扫频只插在 musicGain 与出口之间（串联共存，28b-2）', () => {
+  const doubles = installTimerDoubles()
+  try {
+    const { ctx, musicGain, busOut } = scene()
+    ctx.env.failCurves = false
+    ctx.currentTime = 5
+    const handle = audioManager.duckMusic(DIALOG_OVERLAY_DUCK)
+    const duckInputs = [...busOut.outs]
+    assert.equal(duckInputs.length, 1, '挂上 duck 之后出口只接 duck 的入口')
+
+    beginLoaderSweep()
+    assert.equal(attached(), true)
+    assert.deepEqual([...busOut.outs], duckInputs, '扫频挂上不改出口的出边：duck 的入口还在')
+    assert.equal(musicGain.outs.has(busOut), false, '扫频串在 musicGain 与出口之间')
+    assert.equal(musicGain.outs.size, 1, 'musicGain 只接扫频链的第一个滤镜')
+
+    releaseLoaderSweep()
+    assert.deepEqual([...busOut.outs], duckInputs, '扫频放行也不动出口的出边')
+    assert.ok(musicGain.outs.has(busOut), '放行后音乐总线重新直接接到出口')
+    handle.dispose()
   } finally {
     releaseLoaderSweep()
     doubles.restore()

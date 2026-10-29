@@ -27,6 +27,7 @@
 // 点唱机的播放打断而不是叠音。
 
 import { audioManager } from '../audio/AudioManager.ts'
+import { SONG_SELECT_ARRIVAL_DUCK } from '../audio/musicDuck.ts'
 import { previewPlayer as songSelectPreviewPlayer, previewStartMs } from '../screens/songSelectPreview.ts'
 import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
 
@@ -725,6 +726,18 @@ export class JukeboxPlayer {
     void this.#startTrack(track)
     this.#emit()
     return true
+  }
+
+  /**
+   * 进选歌页的渐回（D170）。官方 `SongSelect.onArrivingAtScreen`（`SongSelect.cs:721-732`）：`OnEntering`（`:663-668`）与
+   * `OnResuming`（`:671-676`）都走，`!music.IsPlaying` 时 `DuckMomentarily(0, …)`，音量从 0 以 800 ms OutQuint 渐回，
+   * 开播不突然出声。调用方要在开播（`resume` / `play`）之前调用，否则读到的已经是在播。
+   * `#playing` 对应官方 `IsPlaying`（`MusicController.cs:120`）。duck 落在音乐总线上（`audioManager`），与官方 `TrackMixer` 一致；
+   * 这里的单位增益（`#ensureGain`）不动。
+   */
+  duckForArrival(): void {
+    if (this.#playing) return
+    audioManager.duckMusicMomentarily(0, SONG_SELECT_ARRIVAL_DUCK)
   }
 
   /** 播放 `queue` 中的某一首（按 id）；不在队列里则是空操作。**这是一次用户显式的"就放这首"
