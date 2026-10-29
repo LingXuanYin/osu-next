@@ -1558,3 +1558,358 @@ test('21d-1b 修复轮：基准 1.5、谱面斜坡进行到 τ = 0.5 s 时不给
   const expected = before + 1000 * Math.exp(-0.75) * (1 - Math.exp(-1.5))
   assert.ok(Math.abs(clock.getCurrentTimeMs() - expected) < 1e-6, `新斜坡 σ = 1 s 读数应为 ${expected}，实际 ${clock.getCurrentTimeMs()}`)
 })
+
+// -------------------------------------------------------------------------------------------
+// D352（09b 甲段 2）：偏移是真实毫秒，读数 R = track − T × r（T = 输出延迟 L + 用户偏移 U，r = 此刻的有效速率）。
+//
+// 夹具：L = 32 ms（`ctx.outputLatency = 0.032`）、U = 20 ms（`userOffsetMs: 20`），T = 52 真实毫秒；墙钟 0 时 `play(1000, r)`。
+// 记号：A = 起播的 buffer 位置 = 1000 + T·r；track(t) = A + 1000·∫r；读数 R(t) = track(t) − T·r(t)。
+//
+// **恒速时读数与 T 无关**：`play(trackTimeMs, r)` 的入参说的是读数的语言，起播瞬间读数就是 trackTimeMs，之后读数按 r 前进，
+// T 只出现在 buffer 位置（A = trackTimeMs + T·r）里。所以恒速的读数断言看不出 D352；看得出的是：
+//   - buffer 的起播位置（假源记录的 `startedOffsetSec`）：1000 + T·r；
+//   - 「实际补偿的真实毫秒」= (buffer 位置 − 读数) / r：旧实现是 T / r（1.5× 时 34.67，0.75× 时 69.33），新实现恒为 T = 52；
+//   - 速率变化之后的读数、斜坡中的读数、`contextTimeAtTrackTime()`。
+// -------------------------------------------------------------------------------------------
+
+const D352_L_MS = 32
+const D352_U_MS = 20
+const D352_T_MS = D352_L_MS + D352_U_MS
+
+function near(actual: number | null, expected: number, tolerance: number, message?: string): void {
+  assert.ok(actual !== null && Math.abs(actual - expected) <= tolerance, `${message ?? ''} 期望 ${expected}（容差 ${tolerance}），实际 ${actual}`)
+}
+
+/** 夹具时钟：L = 32、U = 20。`wallClock` 为 true 时 `now` 跟着 `ctx.currentTime` 走（逐帧插值用例），否则固定为 0（默认，见 `makeClock`）。 */
+async function makeD352Clock(options: { wallClock?: boolean } = {}) {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = D352_L_MS / 1000
+  const clock = makeClock(ctx, { userOffsetMs: D352_U_MS, ...(options.wallClock ? { now: () => ctx.currentTime * 1000 } : {}) })
+  await loaded(clock)
+  return { ctx, clock }
+}
+
+/** 假源此刻在 buffer 里的位置（毫秒）：起播位置 + 起播之后按 `playbackRate` 线性前进（只在没有改过速率时成立）。 */
+function bufferPositionMs(ctx: FakeAudioContext): number {
+  const source = ctx.lastBufferSource!
+  return source.startedOffsetSec! * 1000 + (ctx.currentTime - source.startedWhenSec!) * 1000 * source.playbackRate.value
+}
+
+test('D352：play() 的起播 buffer 位置 = 起播读数 + T × 入参速率（1.0、1.5、0.75）', async () => {
+  // 手算：T = 52。r = 1：1000 + 52 = 1052；r = 1.5：1000 + 52·1.5 = 1078；r = 0.75：1000 + 52·0.75 = 1039。
+  // 旧实现三个速率都给 1052（把 T 当谱面毫秒），1.5、0.75 红。
+  for (const [rate, expectedOffsetSec] of [[1, 1.052], [1.5, 1.078], [0.75, 1.039]] as const) {
+    const { ctx, clock } = await makeD352Clock()
+    clock.play(1000, rate)
+    near(ctx.lastBufferSource!.startedOffsetSec, expectedOffsetSec, 1e-12, `速率 ${rate} 的起播位置`)
+    assert.equal(ctx.lastBufferSource!.startedWhenSec, 0, '起播读数 ≥ 0 时立即起播')
+    assert.equal(clock.getCurrentTimeMs(), 1000, '起播瞬间读数就是 trackTimeMs（与 T、速率无关）')
+  }
+})
+
+test('D352：恒速读数与 T 无关；实际补偿的真实毫秒 = (buffer 位置 − 读数) / r 在 1.0、1.5、0.75 下都是 T = 52（旧实现 52 / r）', async () => {
+  // 墙钟 2 s。手算：
+  //   r = 1   ：A = 1052，buffer = 1052 + 2000 = 3052，读数 = 1000 + 2000 = 3000，补偿 = (3052 − 3000)/1    = 52
+  //   r = 1.5 ：A = 1078，buffer = 1078 + 3000 = 4078，读数 = 1000 + 3000 = 4000，补偿 = (4078 − 4000)/1.5  = 78/1.5 = 52
+  //   r = 0.75：A = 1039，buffer = 1039 + 1500 = 2539，读数 = 1000 + 1500 = 2500，补偿 = (2539 − 2500)/0.75 = 39/0.75 = 52
+  // 旧实现（A 恒为 1052）：r = 1.5 时 buffer = 4052、补偿 52/1.5 = 34.667；r = 0.75 时 buffer = 2552、补偿 52/0.75 = 69.333。
+  for (const [rate, expectedReadingMs, expectedBufferMs] of [[1, 3000, 3052], [1.5, 4000, 4078], [0.75, 2500, 2539]] as const) {
+    const { ctx, clock } = await makeD352Clock()
+    clock.play(1000, rate)
+    ctx.currentTime = 2
+    const reading = clock.getCurrentTimeMs()
+    near(reading, expectedReadingMs, 1e-9, `速率 ${rate} 的读数`)
+    near(bufferPositionMs(ctx), expectedBufferMs, 1e-9, `速率 ${rate} 的 buffer 位置`)
+    near((bufferPositionMs(ctx) - reading) / rate, 52, 1e-9, `速率 ${rate} 下实际补偿的真实毫秒`)
+  }
+})
+
+test('D352：暂停 → 以另一个速率恢复：读数连续，起播位置按新速率重算，恢复后的实际补偿仍是 52', async () => {
+  // play(1000, 1)，墙钟 2 s：读数 3000。pause 定格 3000；resume(1.5)：A = 3000 + 52·1.5 = 3078，起播读数 3000。
+  // 墙钟 4 s（恢复后 2 s）：读数 3000 + 3000 = 6000，buffer = 3078 + 3000 = 6078，补偿 (6078 − 6000)/1.5 = 52。
+  const { ctx, clock } = await makeD352Clock()
+  clock.play(1000, 1)
+  ctx.currentTime = 2
+  assert.equal(clock.getCurrentTimeMs(), 3000)
+  clock.pause()
+  clock.resume(1.5)
+  assert.equal(clock.getCurrentTimeMs(), 3000, '暂停 → 恢复读数连续，换速率不改读数')
+  near(ctx.lastBufferSource!.startedOffsetSec, 3.078, 1e-12, '恢复的起播位置按新速率 1.5 重算：3000 + 78')
+  ctx.currentTime = 4
+  near(clock.getCurrentTimeMs(), 6000, 1e-9, '恢复后 2 s 的读数')
+  near((bufferPositionMs(ctx) - 6000) / 1.5, 52, 1e-9, '恢复后实际补偿的真实毫秒')
+})
+
+test('D352：setRate 有效速率不变（1.5 → 1.5）：读数连续，之后的读数与不调用时一样', async () => {
+  // play(1000, 1.5)，墙钟 2 s：读数 1000 + 3000 = 4000，track = 1078 + 3000 = 4078。setRate(1.5)：锚点 = track 4078（不是读数 + T）。
+  // 墙钟 4 s：读数 4000 + 3000 = 7000。拔线 M-D3（锚点存「读数 + T」= 4052）：读数 = 4052 + 3000 − 78 = 6974。
+  const { ctx, clock } = await makeD352Clock()
+  clock.play(1000, 1.5)
+  ctx.currentTime = 2
+  assert.equal(clock.getCurrentTimeMs(), 4000)
+  clock.setRate(1.5)
+  ctx.currentTime = 4
+  near(clock.getCurrentTimeMs(), 7000, 1e-9, 'setRate 到同一个速率之后 2 s 的读数')
+})
+
+test('D352：setRate 改速率（1 → 1.5）：track 连续，读数台阶 T × (r旧 − r新) = −26，之后实际补偿仍是 52（旧实现读数 6000）', async () => {
+  // play(1000, 1)：A = 1052。墙钟 2 s：track = 3052。setRate(1.5)：锚点 = 3052（track 连续）。
+  // 墙钟 4 s：track = 3052 + 1500·2 = 6052，读数 = 6052 − 52·1.5 = 5974。若读数不跟着速率换算（旧实现）：6052 − 52 = 6000。
+  // 与「读数在 setRate 瞬间连续」的模型比：5974 比旧实现低 26 = T·(1.5 − 1)——偏移补偿跟着速率变多了。实际补偿 (6052 − 5974)/1.5 = 52。
+  const { ctx, clock } = await makeD352Clock()
+  clock.play(1000, 1)
+  ctx.currentTime = 2
+  assert.equal(clock.getCurrentTimeMs(), 3000)
+  clock.setRate(1.5)
+  ctx.currentTime = 4
+  const reading = clock.getCurrentTimeMs()
+  near(reading, 5974, 1e-9, 'setRate(1.5) 之后 2 s 的读数')
+  near((6052 - reading) / 1.5, 52, 1e-9, '实际补偿的真实毫秒')
+})
+
+test('D352：线性斜坡进行中 setRate（T ≠ 0）：锚点存 track，斜坡带着剩余乘数按新基准走完，之后读数与闭式一致', async () => {
+  // play(0, 1)：A = 52。rampFrequencyTo(0.5, 1000)：m 从 1 线性到 0.5，D = 1 s。
+  // 墙钟 0.5 s：m = 0.75，I = 0.5 − 0.25·0.25 = 0.4375，track = 52 + 437.5 = 489.5。setRate(1.5)：锚点 489.5；
+  //   新斜坡 m0 = 0.75 → m1 = 0.5，剩余 D = 0.5 s；有效速率 1.5·0.75 = 1.125 → 1.5·0.5 = 0.75。
+  //   读数台阶：旧 489.5 − 52·0.75 = 450.5，新 489.5 − 52·1.125 = 431（−19.5 = T·(0.75 − 1.125)）。
+  // 墙钟 1.0 s（τ′ = 0.5）：I′ = 0.75·0.5 + (0.5 − 0.75)·0.25/(2·0.5) = 0.3125，track = 489.5 + 1500·0.3125 = 958.25，r = 0.75，读数 = 958.25 − 39 = 919.25。
+  // 墙钟 2.0 s（τ′ = 1.5）：I′ = 0.3125 + 0.5·1.0 = 0.8125，track = 489.5 + 1218.75 = 1708.25，读数 = 1708.25 − 39 = 1669.25。
+  const { ctx, clock } = await makeD352Clock()
+  clock.play(0, 1)
+  clock.rampFrequencyTo(0.5, 1000)
+  ctx.currentTime = 0.5
+  clock.setRate(1.5)
+  near(clock.getCurrentTimeMs(), 431, 1e-9, 'setRate 之后第一次读数（含台阶）')
+  ctx.currentTime = 1
+  near(clock.getCurrentTimeMs(), 919.25, 1e-9, '斜坡刚走完')
+  ctx.currentTime = 2
+  near(clock.getCurrentTimeMs(), 1669.25, 1e-9, '斜坡走完之后 1 s')
+})
+
+test('D352：斜坡起点：缺省起点读数连续（线性斜坡、谱面斜坡）；给 fromRate 时台阶 T × (r旧 − r新)', async () => {
+  // play(1000, 1.5)：A = 1078。墙钟 2 s：读数 4000，track = 4078，r = 1.5。
+  // 线性斜坡 rampFrequencyTo(0.75, 1000)，缺省起点 m0 = 1：r 不变，读数 = 4078 − 78 = 4000（连续）。拔线 M-D3（锚点 = 读数 + T = 4052）：3974。
+  // 同样的谱面斜坡 rampFrequencyByGameTime(1000)：起点 m0 = 1，读数 4000。
+  // 给 fromRate = 0.75（m0 = 0.5）：r 从 1.5 跳到 0.75，读数 = 4078 − 52·0.75 = 4039 = 4000 + T·(1.5 − 0.75) = 4000 + 39。
+  const wallDefault = await makeD352Clock()
+  wallDefault.clock.play(1000, 1.5)
+  wallDefault.ctx.currentTime = 2
+  wallDefault.clock.rampFrequencyTo(0.75, 1000)
+  near(wallDefault.clock.getCurrentTimeMs(), 4000, 1e-9, '线性斜坡缺省起点')
+
+  const gameDefault = await makeD352Clock()
+  gameDefault.clock.play(1000, 1.5)
+  gameDefault.ctx.currentTime = 2
+  gameDefault.clock.rampFrequencyByGameTime(1000)
+  near(gameDefault.clock.getCurrentTimeMs(), 4000, 1e-9, '谱面斜坡缺省起点')
+
+  const wallFrom = await makeD352Clock()
+  wallFrom.clock.play(1000, 1.5)
+  wallFrom.ctx.currentTime = 2
+  wallFrom.clock.rampFrequencyTo(0.75, 1000, 0.75)
+  near(wallFrom.clock.getCurrentTimeMs(), 4039, 1e-9, '线性斜坡带 fromRate 的起点台阶')
+
+  const gameFrom = await makeD352Clock()
+  gameFrom.clock.play(1000, 1.5)
+  gameFrom.ctx.currentTime = 2
+  gameFrom.clock.rampFrequencyByGameTime(1000, 0.75)
+  near(gameFrom.clock.getCurrentTimeMs(), 4039, 1e-9, '谱面斜坡带 fromRate 的起点台阶')
+})
+
+test('D352：线性斜坡逐帧（1/60 s）采样：读数严格单调，相邻差与 r·Δt 的偏差 ≤ T·Δr_帧 量级，读数贴着闭式、离硬对齐阈值很远', async () => {
+  // play(1000, 1)：A = 1052；rampFrequencyTo(0.5, 1000)：m = 1 − 0.5τ，I = τ − 0.25τ²。
+  // 源读数 R(τ) = 1052 + 1000·(τ − 0.25τ²) − 52·(1 − 0.5τ) = 1000 + 1026τ − 250τ²（τ ≤ 1），τ = 1 时 1776，之后 r = 0.5 → +500 ms/s。
+  // 每帧 Δτ = 1/60：源读数的帧差 = 1000·Δτ·r_中点 + 26·Δτ，多出来的 26/60 = 0.4333 = T·Δr_帧（Δr_帧 = 0.5/60）。
+  // 插值层每帧按帧末的速率外推再向源阻尼：差值与 r_中点·Δt 的偏差 ≤ T·Δr_帧 + 1000·Δt·Δr_帧/2 = 0.4333 + 0.0694 = 0.5028，取 0.51。
+  // 读数与源读数闭式的滞后：稳态 T·Δr_帧/λ，λ = 1 − 0.5^(16.667/80) ≈ 0.1344，即 3.22 ms（实测上界 3.24），取 3.5；
+  // 硬对齐阈值是 33.33·r ≥ 16.67 ms，所以这一路没有一帧触发硬对齐（偏差达到阈值才会触发）。
+  const { ctx, clock } = await makeD352Clock({ wallClock: true })
+  clock.play(1000, 1)
+  clock.rampFrequencyTo(0.5, 1000)
+  let previous = clock.getCurrentTimeMs()
+  assert.equal(previous, 1000, '斜坡起点（缺省起点）读数连续')
+  const frameMs = 1000 / 60
+  for (let k = 1; k <= 90; k++) {
+    ctx.currentTime = k / 60
+    const reading = clock.getCurrentTimeMs()
+    const tau = Math.min(k / 60, 1)
+    const tauPrevious = Math.min((k - 1) / 60, 1)
+    const rateMid = k / 60 <= 1 ? 1 - (0.5 * (tau + tauPrevious)) / 2 : 0.5
+    const sourceMs = k / 60 <= 1 ? 1000 + 1026 * tau - 250 * tau * tau : 1776 + 500 * (k / 60 - 1)
+    assert.ok(reading > previous, `第 ${k} 帧读数必须严格单调`)
+    assert.ok(Math.abs(reading - previous - rateMid * frameMs) <= 0.51, `第 ${k} 帧相邻差 ${reading - previous} 与 r·Δt = ${rateMid * frameMs} 的偏差超界`)
+    assert.ok(Math.abs(reading - sourceMs) <= 3.5, `第 ${k} 帧读数 ${reading} 偏离源读数闭式 ${sourceMs} 超过 3.5 ms`)
+    previous = reading
+  }
+})
+
+test('D352：AS 式逐帧 setRate（每帧 +0.001，共 120 帧）：读数严格单调、相邻差与 r·Δt 的偏差 ≤ T·Δr = 0.052、总读数落在闭式上', async () => {
+  // 帧 k（k = 1..120）：墙钟 k/60 s，setRate(r_k = 1 + 0.001·k)，读一次。play(1000, 1)：A = 1052，r_0 = 1。
+  // 第 k 帧之前 track 以 r_{k−1} 走了 Δt = 1000/60 ms：track_k = 1052 + (1000/60)·Σ_{j=1..k} r_{j−1}；读数 R_k = track_k − 52·r_k。
+  // 帧差 = (1000/60)·r_{k−1} − 52·Δr，Δr = 0.001：偏差 T·Δr = 52 × 0.001 = 0.052（插值层稳态下相邻差等于源的帧差，不放大台阶）。
+  // k = 120：Σ r_{j−1} = 120 + 0.001·(119·120/2) = 127.14，track = 1052 + 127.14·1000/60 = 1052 + 2119 = 3171，r = 1.12，读数 = 3171 − 58.24 = 3112.76。
+  //   对照旧实现（偏移不随速率）：1000 + 2119 = 3119，差 6.24 = T·(1.12 − 1)，所以 0.5 的容差分得开新旧。
+  // 读数与每帧源读数的滞后：稳态 T·Δr/λ ≈ 0.39 ms（λ ≈ 0.1344），实测上界 0.442，取 0.5，远小于硬对齐阈值 33.33·r。
+  const { ctx, clock } = await makeD352Clock({ wallClock: true })
+  clock.play(1000, 1)
+  let previous = clock.getCurrentTimeMs()
+  const frameMs = 1000 / 60
+  let trackAdvanceMs = 0
+  for (let k = 1; k <= 120; k++) {
+    ctx.currentTime = k / 60
+    const ratePrevious = 1 + 0.001 * (k - 1)
+    const rate = 1 + 0.001 * k
+    clock.setRate(rate)
+    const reading = clock.getCurrentTimeMs()
+    trackAdvanceMs += frameMs * ratePrevious
+    const sourceMs = 1052 + trackAdvanceMs - D352_T_MS * rate
+    assert.ok(reading > previous, `第 ${k} 帧读数必须严格单调`)
+    assert.ok(Math.abs(reading - previous - frameMs * ratePrevious) <= 0.0521, `第 ${k} 帧相邻差 ${reading - previous} 与 r·Δt = ${frameMs * ratePrevious} 的偏差超过 T·Δr = 0.052`)
+    assert.ok(Math.abs(reading - sourceMs) <= 0.5, `第 ${k} 帧读数 ${reading} 偏离源读数 ${sourceMs} 超过 0.5 ms`)
+    previous = reading
+  }
+  near(previous, 3112.76, 0.5, '120 帧之后的读数（旧实现是 3119）')
+})
+
+test('D352：contextTimeAtTrackTime 速率版：x = 1500 在 1.0、1.5、0.75 下排在 x/(1000·r) − L/1000，往回读读数 = x − L·r（旧实现 L/r）', async () => {
+  // play(0, r)：读数 = 1000·r·τ（恒速读数与 T 无关）。点击音要在「读数到 x 之前 L 个真实毫秒」排定（L 不随速率缩放，U 被两边约掉）：
+  //   r = 1   ：1500/1000  − 0.032 = 1.468
+  //   r = 1.5 ：1500/1500  − 0.032 = 0.968
+  //   r = 0.75：1500/750   − 0.032 = 1.968
+  // 旧实现：1.5 时 (1500 + 20 − 52)/1500 = 0.97867，0.75 时 (1500 + 20 − 52)/750 = 1.95733（L 被除了一次速率），1.5、0.75 红。
+  // 往回读：墙钟走到这个 τ，读数 = 1000·r·τ = x − L·r：r = 1.5 → 1452，r = 0.75 → 1476，r = 1 → 1468。
+  for (const [rate, expectedCtxSec, expectedReadingMs] of [[1, 1.468, 1468], [1.5, 0.968, 1452], [0.75, 1.968, 1476]] as const) {
+    const { ctx, clock } = await makeD352Clock()
+    clock.play(0, rate)
+    const when = clock.contextTimeAtTrackTime(1500)
+    near(when, expectedCtxSec, 1e-9, `速率 ${rate} 的排定时刻`)
+    ctx.currentTime = when!
+    near(clock.getCurrentTimeMs(), expectedReadingMs, 1e-6, `速率 ${rate} 在排定时刻的读数 = x − L·r`)
+  }
+})
+
+test('D352：contextTimeAtTrackTime 在斜坡中：线性斜坡段内、斜坡之后、谱面斜坡各取一个值，闭式解与读数往返一致', async () => {
+  // 线性斜坡：play(0, 1)，rampFrequencyTo(0.5, 1000)，L = 32、U = 20。A = 52，m = 1 − 0.5τ，I = τ − 0.25τ²，track = 52 + 1000·I。
+  //   τ = 0.8：I = 0.64，m = 0.6，track = 692。contextTimeAtTrackTime(x) 要 track − U·r = x，r = m = 0.6：x = 692 − 20·0.6 = 680 → 期望 0.8。
+  //   闭式：K = (680 − 52)/1000 = 0.628，u = 0.02，J = K + u·m0 = 0.648，a = −0.25，b = 1 + 0.02·0.5 = 1.01，
+  //   √(b² + 4aJ) = √(1.0201 − 0.648) = √0.3721 = 0.61，τ = 2J/(b + 0.61) = 1.296/1.62 = 0.8。
+  //   往回读：读数 = track − T·r = 692 − 52·0.6 = 660.8 = x − L·r = 680 − 19.2。
+  //   斜坡之后 τ = 2：I = 0.75 + 0.5·1 = 1.25，m = 0.5，track = 1302，x = 1302 − 10 = 1292 → 期望 2；读数 = 1302 − 26 = 1276。
+  const wall = await makeD352Clock()
+  wall.clock.play(0, 1)
+  wall.clock.rampFrequencyTo(0.5, 1000)
+  near(wall.clock.contextTimeAtTrackTime(680), 0.8, 1e-9, '线性斜坡段内')
+  near(wall.clock.contextTimeAtTrackTime(1292), 2, 1e-9, '线性斜坡之后')
+  wall.ctx.currentTime = 0.8
+  near(wall.clock.getCurrentTimeMs(), 660.8, 1e-9, '线性斜坡段内的读数')
+  wall.ctx.currentTime = 2
+  near(wall.clock.getCurrentTimeMs(), 1276, 1e-9, '线性斜坡之后的读数')
+
+  // 谱面斜坡：play(0, 1)，rampFrequencyByGameTime(1000)：m = e^(−τ)，I = 1 − e^(−τ)。τ = ln 2：I = 0.5，m = 0.5，track = 552，
+  //   x = 552 − 20·0.5 = 542 → 期望 ln 2 = 0.6931471805599453。闭式：K = 0.49，J = 0.49 + 0.02 = 0.51，D′ + r·u = 1.02，比值 0.5，τ = −ln(0.5)。
+  //   往回读：读数 = 552 − 52·0.5 = 526 = x − L·r = 542 − 16。
+  const game = await makeD352Clock()
+  game.clock.play(0, 1)
+  game.clock.rampFrequencyByGameTime(1000)
+  near(game.clock.contextTimeAtTrackTime(542), Math.LN2, 1e-9, '谱面斜坡段内')
+  game.ctx.currentTime = Math.LN2
+  near(game.clock.getCurrentTimeMs(), 526, 1e-9, '谱面斜坡段内的读数')
+  // 渐近线：track(∞) = 52 + 1000，r → 0，x = 1052 够不着（比值恰为 1）；x = 1051 够得着（比值 1.019/1.02）。
+  assert.equal(game.clock.contextTimeAtTrackTime(1052), NEVER_CONTEXT_TIME_SEC)
+  near(game.clock.contextTimeAtTrackTime(1051), -Math.log1p(-1.019 / 1.02), 1e-9, 'x = 1051 在渐近线之内')
+})
+
+test('D352：contextTimeAtReading（读数的逆，含完整 T）：恒速、线性斜坡、谱面斜坡下与 getCurrentTimeMs 往返一致；未播放为 null', async () => {
+  // 恒速 play(0, 1.5)：读数 = 1500·τ，与 L、U 无关：x = 1452 → 0.968。
+  // 线性斜坡（同上一条夹具）：τ = 0.8 时读数 660.8 → 0.8；闭式：K = (660.8 − 52)/1000 = 0.6088，u = T/1000 = 0.052，J = 0.6608，
+  //   a = −0.25，b = 1 + 0.052·0.5 = 1.026，√(b² + 4aJ) = √(1.052676 − 0.6608) = √0.391876 = 0.626，τ = 2J/(b + 0.626) = 1.3216/1.652 = 0.8。
+  // 谱面斜坡：τ = ln 2 时读数 526 → ln 2。
+  const idle = await makeD352Clock()
+  assert.equal(idle.clock.contextTimeAtReading(1000), null, '未播放没有生效中的锚点')
+
+  const constant = await makeD352Clock()
+  constant.clock.play(0, 1.5)
+  near(constant.clock.contextTimeAtReading(1452), 0.968, 1e-9, '恒速')
+
+  const wall = await makeD352Clock()
+  wall.clock.play(0, 1)
+  wall.clock.rampFrequencyTo(0.5, 1000)
+  near(wall.clock.contextTimeAtReading(660.8), 0.8, 1e-9, '线性斜坡段内')
+  wall.ctx.currentTime = wall.clock.contextTimeAtReading(660.8)!
+  near(wall.clock.getCurrentTimeMs(), 660.8, 1e-9, '线性斜坡往返')
+
+  const game = await makeD352Clock()
+  game.clock.play(0, 1)
+  game.clock.rampFrequencyByGameTime(1000)
+  near(game.clock.contextTimeAtReading(526), Math.LN2, 1e-9, '谱面斜坡段内')
+})
+
+test('D352：读数 B（contextTimeAtReading）与 A 式（contextTimeAtTrackTime(g + L·currentRate)）在斜坡里不同：线性斜坡晚 21.17 ms、谱面斜坡晚 31.9 ms；B 往返精确', async () => {
+  // A 式是「把读数 g 当作 track − U·r 的目标，再补 L × 基准速率」，只在恒速（r = 基准）下等于读数的逆；斜坡里 r(t) = 基准 × m(t) < 基准，
+  // A 补多了 L·(1 − m) 个谱面毫秒。回放失败扫频里的 `toCtx`（Gameplay.svelte）用 B，这条单测把 A、B 的差钉在公开接口上。
+  // 线性斜坡（夹具 L = 32、U = 20；play(0, 1)，rampFrequencyTo(0.5, 1000)）：τ = 0.8 时读数 660.8（见上一条）。
+  //   B：contextTimeAtReading(660.8) = 0.8。
+  //   A：x = 660.8 + 32·1 = 692.8，要 track − 20·m = 692.8，track = 52 + 1000(τ − 0.25τ²)，m = 1 − 0.5τ：
+  //      52 + 1000τ − 250τ² − 20 + 10τ = 692.8 → 250τ² − 1010τ + 660.8 = 0 → τ = (1010 − √(1020100 − 660800))/500 = (1010 − √359300)/500 = 0.8211672343483433。
+  //      比 B 晚 21.17 ms（量级 L·(1 − m)/m = 32·0.4/0.6 = 21.3）。
+  const wall = await makeD352Clock()
+  wall.clock.play(0, 1)
+  wall.clock.rampFrequencyTo(0.5, 1000)
+  near(wall.clock.contextTimeAtReading(660.8), 0.8, 1e-9, '线性斜坡：B')
+  near(wall.clock.contextTimeAtTrackTime(660.8 + wall.clock.outputLatencyMs * wall.clock.currentRate), 0.8211672343483433, 1e-9, '线性斜坡：A 式的值')
+  // 谱面斜坡（play(0, 1)，rampFrequencyByGameTime(1000)）：τ = ln 2 时读数 526（见上一条）。
+  //   B：ln 2 = 0.6931471805599453。
+  //   A：x = 526 + 32 = 558，K = (558 − 52)/1000 = 0.506，J = K + 0.02 = 0.526，比值 J/(D′ + r·u) = 0.526/1.02，τ = −ln(1 − 0.526/1.02) = 0.7250223890903944，晚 31.9 ms。
+  const game = await makeD352Clock()
+  game.clock.play(0, 1)
+  game.clock.rampFrequencyByGameTime(1000)
+  near(game.clock.contextTimeAtReading(526), Math.LN2, 1e-9, '谱面斜坡：B')
+  near(game.clock.contextTimeAtTrackTime(526 + game.clock.outputLatencyMs * game.clock.currentRate), 0.7250223890903944, 1e-9, '谱面斜坡：A 式的值')
+  // B 的往返：把 ctx 推到 B 给出的时刻，读数就是 g。
+  wall.ctx.currentTime = wall.clock.contextTimeAtReading(660.8)!
+  near(wall.clock.getCurrentTimeMs(), 660.8, 1e-9, '线性斜坡：B 往返')
+  game.ctx.currentTime = game.clock.contextTimeAtReading(526)!
+  near(game.clock.getCurrentTimeMs(), 526, 1e-9, '谱面斜坡：B 往返')
+})
+
+test('D352：负偏移加陡斜坡，读数不单调：contextTimeAtTrackTime、contextTimeAtReading 都取第一次到达；峰值之上的目标永远到不了（NEVER）', async () => {
+  // 夹具：L = 32、U = −100（T = −68），play(1000, 1)：buffer 起点 A = 1000 + T = 932；rampFrequencyTo(0, 500)：m = 1 − 2τ（τ ≤ 0.5），之后 m = 0（读数不再前进）。
+  //   I(τ) = τ − τ²，track(τ) = 932 + 1000(τ − τ²)。
+  // （1）contextTimeAtTrackTime 解 track − U·r = x，即 F(τ) = track + 100·m = 1032 + 800τ − 1000τ²：开口向下，峰值在 τ = 0.4，F = 1192；F(0.5) = 1182，之后恒为 1182。
+  //   x = 1185：1000τ² − 800τ + 153 = 0 → τ = (800 ∓ √28000)/2000 = 0.31633399734659245（第一次）、0.48366600265340753（回退段上再过一次，不取）。
+  //   x = 1182（= 斜坡末端的值）：1000τ² − 800τ + 150 = 0 → τ = (800 − 200)/2000 = 0.3（第一次，不是斜坡末端 0.5）。
+  //   x = 1191.9（略低于峰值）：判别式 640000 − 4000·159.9 = 400，τ = (800 − 20)/2000 = 0.39。
+  //   x = 1192.5、1195（高于峰值 1192）：判别式 −2000、−12000 < 0，段内无根；斜坡之后读数停在 1182，到不了 → NEVER_CONTEXT_TIME_SEC。
+  //   旧写法 `max(0, 判别式)` 在 x = 1195 时算出 τ = 2J/b = 0.326/0.8 = 0.4075（F(0.4075) = 1191.9 ≠ 1195，一个假时刻），这条 NEVER 断言红。
+  async function makeNegativeOffsetClock() {
+    const ctx = new FakeAudioContext()
+    ctx.outputLatency = D352_L_MS / 1000
+    const clock = makeClock(ctx, { userOffsetMs: -100 })
+    await loaded(clock)
+    clock.play(1000, 1)
+    clock.rampFrequencyTo(0, 500)
+    return { ctx, clock }
+  }
+  const { clock } = await makeNegativeOffsetClock()
+  near(clock.contextTimeAtTrackTime(1185), 0.31633399734659245, 1e-12, 'x = 1185 取第一次到达')
+  near(clock.contextTimeAtTrackTime(1182), 0.3, 1e-12, 'x = 1182 取第一次到达，不是斜坡末端')
+  near(clock.contextTimeAtTrackTime(1191.9), 0.39, 1e-9, 'x = 1191.9 略低于峰值')
+  assert.equal(clock.contextTimeAtTrackTime(1192.5), NEVER_CONTEXT_TIME_SEC, '高于峰值 1192')
+  assert.equal(clock.contextTimeAtTrackTime(1195), NEVER_CONTEXT_TIME_SEC, '高于峰值 1192，旧写法在这里给出 0.4075')
+  // 读数确实不单调：G(τ) = track − T·m = 932 + 1000(τ − τ²) + 68(1 − 2τ) = 1000 + 864τ − 1000τ²，峰值在 τ = 0.432、G = 1186.624，G(0.5) = 1182。
+  //   τ = 0.2：1000 + 172.8 − 40 = 1132.8；τ = 0.432：1186.624；τ = 0.5：1000 + 432 − 250 = 1182（比峰值低 4.624）。
+  for (const [tau, expected] of [[0.2, 1132.8], [0.432, 1186.624], [0.5, 1182]] as const) {
+    const probe = await makeNegativeOffsetClock()
+    probe.ctx.currentTime = tau
+    near(probe.clock.getCurrentTimeMs(), expected, 1e-9, `τ = ${tau} 的读数`)
+  }
+  // （2）contextTimeAtReading 解 G(τ) = x（完整 T = −68）：
+  //   x = 1180：1000τ² − 864τ + 180 = 0 → τ = (864 − √26496)/2000 = 0.3506120402024968（第一次）。
+  //   x = 1182（= 斜坡末端的值）：判别式 18496 = 136²，τ = (864 − 136)/2000 = 0.364（第一次，不是 0.5）。
+  //   x = 1186（峰值 1186.624 之下）：判别式 2496，τ = (864 − √2496)/2000 = 0.40702000800640636。
+  //   x = 1190：判别式 −13504 < 0 → NEVER。
+  near(clock.contextTimeAtReading(1180), 0.3506120402024968, 1e-12, '读数 x = 1180')
+  near(clock.contextTimeAtReading(1182), 0.364, 1e-12, '读数 x = 1182')
+  near(clock.contextTimeAtReading(1186), 0.40702000800640636, 1e-12, '读数 x = 1186')
+  assert.equal(clock.contextTimeAtReading(1190), NEVER_CONTEXT_TIME_SEC, '读数 x = 1190 高于峰值')
+})

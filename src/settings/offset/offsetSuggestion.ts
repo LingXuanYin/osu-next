@@ -11,16 +11,17 @@ import { EXPANDED_RATE_EXCLUSION_GROUP } from '../../mods/rateModDefs.ts'
 import { medianOf, offsetTickPosition, roundHalfEven, settleOffsetMs } from './offsetMath.ts'
 
 /**
- * 「计时类」mod 的排除表。两部分，分别登记来源：
+ * 被排除的 mod 表，两部分，分别登记来源：
  *  - 变速类：DT、HT、NC、DC、WU、WD、AS。本仓的定义是 `rateModDefs.ts` 的 `EXPANDED_RATE_EXCLUSION_GROUP`（:81），
  *    与 `modScoreMultiplier.ts` 里的变速分支一致。官方不排（它们不覆写 UserPlayable，也不实现 IHasNoTimedInputs），
  *    这是 spec 370「不受计时类 mod 干扰」加的，登记为对官方的偏离（票面 D4）。
- *  - 票面裁定 2 写的「官方两类（不可游玩、没有计时输入）在本仓对应 AP 一类」：**核实不符**。官方 `OsuModAutopilot.cs:19-22`
- *    是 UserPlayable 默认 true、且不实现 IHasNoTimedInputs（唯一实现者是 `OsuModRelax.cs:21`），官方 tracker 也不排它
- *    （`SessionAverageHitErrorTracker.cs:40`）；不可游玩的只有 ModAutoplay（AT）、ModScoreV2、UnknownMod，本仓的 mod 目录里都没有。
- *    这里先按票面留着 AP，等 leader 定（交付报告第 1 条）；去掉它只删这一行，并删 offsetSuggestion.test.mts 里的 AP 用例。
+ *  - 官方的两类（不可游玩、没有计时输入，`SessionAverageHitErrorTracker.cs:40`）：**本仓没有对应的 mod，所以这一部分是空的**
+ *    （票面「甲段审查」裁定 1）。不可游玩的只有 ModAutoplay（AT）、ModScoreV2、UnknownMod；没有计时输入的只有 `OsuModRelax`（RX，
+ *    `OsuModRelax.cs:21` 实现 IHasNoTimedInputs）。本仓的 mod 目录里都没有。AP 不在其中：官方 `OsuModAutopilot.cs:19-22`
+ *    是 UserPlayable 默认 true、不实现 IHasNoTimedInputs，官方 tracker 也不排它，AP 的局照常取点。
+ *    以后本仓加了 RX 一类的 mod，把它的 acronym 加进这个数组。
  */
-export const UNTIMED_CLASS_MOD_ACRONYMS: readonly string[] = ['AP']
+export const UNTIMED_CLASS_MOD_ACRONYMS: readonly string[] = []
 export const SPEED_CHANGING_MOD_ACRONYMS: readonly string[] = EXPANDED_RATE_EXCLUSION_GROUP
 
 const EXCLUDED_MOD_ACRONYMS: ReadonlySet<string> = new Set([...UNTIMED_CLASS_MOD_ACRONYMS, ...SPEED_CHANGING_MOD_ACRONYMS])

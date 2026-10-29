@@ -1,7 +1,7 @@
 // 建议偏移的单测（09b 甲段）。
 // 官方向量逐条对应 osu.Game.Tests/Visual/Settings/TestSceneAudioOffsetAdjustControl.cs（pinned-b11b274d），
 // 行号写在每条的名字里。期望值是字面量；手算写在注释里；不用被测模块的常数来算期望。
-// 「官方没有」的条目（.5 的中点取偶的 2.5/3.5、变速 mod 排除、AP）在名字里标明。
+// 「官方没有」的条目（.5 的中点取偶的 2.5/3.5、变速 mod 排除）在名字里标明。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -222,12 +222,14 @@ test('excludedModFor 认得变速 mod（集合取自 rateModDefs.ts:81）', () =
   assert.equal(excludedModFor(['HR']), null)
 })
 
-test('AP 一条（票面裁定 2；官方不排 AP，见 offsetSuggestion.ts 的说明，等 leader 定）：AP 不取，原因 excluded-mod', () => {
-  assert.deepEqual(decideOffsetPoint({ hitEvents: createHitEvents(0), mods: ['AP'], globalOffsetMs: 0 }), {
-    taken: false,
-    reason: 'excluded-mod',
-    mod: 'AP',
-  })
+test('AP 的局照常取点（甲段审查裁定 1：官方 OsuModAutopilot 可游玩、有计时输入，SessionAverageHitErrorTracker.cs:40 不排它）', () => {
+  assert.equal(excludedModFor(['AP']), null)
+  // o = 20、命中误差 40：和 NM 的局一样取点，建议 20 − 40 = −20。
+  const decision = decideOffsetPoint({ hitEvents: createHitEvents(40), mods: ['AP'], globalOffsetMs: 20 })
+  assert.ok(decision.taken)
+  assert.equal(decision.point.globalOffsetMs, 20)
+  assert.equal(decision.point.medianHitErrorMs, 40)
+  assert.equal(decision.point.suggestedOffsetMs, -20)
 })
 
 test('不排除的 mod：NM（空）、HR、EZ、HD、FL、FI、CO、AC、MU、AL、SG 与 HR+HD 组合都取', () => {
