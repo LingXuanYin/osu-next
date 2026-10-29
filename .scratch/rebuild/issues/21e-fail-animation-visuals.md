@@ -177,3 +177,15 @@ leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
 - 小节线在 `BarLinePlayfield` 里，没有 `AddNested`（`TaikoPlayfield.cs:47-52`），不掉、不淡；判定文字、鼓卷飞出物、命中光效各在自己的容器里（`:110`、`:149-157`），也不淡。本仓的判定文字现在挂在物件层里，这一段挪到物件层之后的新层。
 - 打击音符、摇铃、鼓卷都绕头部圆心：`DrawableTaikoHitObject<T>` 只覆盖了 `OriginPosition` 的 getter，恒为 `(DrawHeight/2, DrawHeight/2)`（`DrawableTaikoHitObject.cs:129`）；`DrawableDrumRoll.Update` 赋的 `(DrawHeight, DrawHeight)`（`DrawableDrumRoll.cs:181`）写进基类字段，读不出来（`osu-framework` `Drawable.cs:1159-1181`）。实现方动手前再核一遍继承链。
 - taiko 横向滚动，被套用的物件同 catch 一样冻结在套用那一帧再下移 400（单位换算见 brief）。
+
+### 1b-B1 中途裁定（2026-10-29，leader）
+
+实现方读完源码和本仓渲染器，在动手改代码之前停下，报了一处与 brief 不一致的地方（X1）和两处补充（X2、X3）。笔记在 `lane/21e` 工作树的 `.tmp/21e/evidence/seg1b-b1/notes-1.txt`。
+
+1. **X1 判定文字的层序：照 brief 做（判定文字挪到物件层之后的新层），代理层不在本票做。** 官方判定文字之后还有一层 `topLevelHitContainer`（`TaikoPlayfield.cs:168`），命中的音符与起始前的摇铃代理进去，画在判定文字之上（`DrawableHit.cs:173-175`、`DrawableSwell.cs:187-190`）。这一处与失败演出无关，是命中之后的层序。本仓命中后的变换在 18b 名下（D298），一并交给 18b，登记 **D329 → 18b**。本票只管：判定文字不随物件层淡出、不掉落。
+2. **X2 鼓卷用 `applyFailDropAtCentre`**：本仓鼓卷容器的原点就在头部圆心（`TaikoPlayfieldRenderer.ts:1310`），接受。
+3. **X3 本仓没有小节线、鼓卷飞出物、命中光效**：小节线与命中光效在 18b 的范围里，本票不管。
+4. **命中弹跳中的枢轴**：失败那一刻正在弹跳的音符，枢轴冻在弹跳中的位置，照官方。官方的命中动画写在物件自身上（`DrawableHit.cs:187-191` 的 `MoveToY`、`ScaleTo`），`FailAnimationContainer.cs:209-210` 记下的 `originalPosition`、`originalScale` 是套用那一刻的值，含命中动画的偏移。
+5. 下移照实现方核的换算：`400 × barHeight / 200` 画布像素（`TaikoPlayfieldAdjustmentContainer.cs:58`，本仓 `layout.ts:46-54`、`:79-80`）。
+
+接着派一位新的实现方，从 `progress.txt` 与 `notes-1.txt` 接着做 brief 第 2–8 条。

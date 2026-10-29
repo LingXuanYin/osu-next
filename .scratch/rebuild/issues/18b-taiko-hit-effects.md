@@ -70,3 +70,10 @@
   - 命中：`ScaleTo(0.8, 2·length, OutQuad)`；`MoveToY(−200, length, Out)` 接 `MoveToY(400, 2·length, In)`；`FadeOut(800)`。其中 `length = 300 × (rateAdjustedHitAnimations ? 1 : rate)`（`:177-193`）。这就是「验收」里「命中不再弹跳」「DT 下弹跳时长按倍速改变」要对照的官方动作。
   - 漏判的判定时刻是 S 加 miss 窗（`TaikoHitWindows.cs:14`、`:37`；OD 5 时为 94.5 ms），不是 S。
 - **验收**：用钩子读已判音符在判定之后几个时刻的 alpha、缩放与 y，对照上面的曲线。漏判那条要读到判定后 100 ms 时 alpha 为 0。拔线（改回从物件时刻起算）必须红。并进本票的视觉循环。关票时核销 D298。
+
+## 范围追加（2026-10-29，leader，DEBTS D329）：已命中的音符与摇铃画在判定文字之上
+
+- **官方**：`osu.Game.Rulesets.Taiko/UI/TaikoPlayfield.cs:168` 在判定文字的容器（`:157`）之后挂了 `topLevelHitContainer`。音符判定为命中时把内容代理进去（`DrawableHit.cs:173-175` `ProxyContent()`），回到 Idle 时撤回（`:163-166`）；摇铃在起始前 `ring_appear_offset` 起代理（`DrawableSwell.cs:26`、`:187-190`）。代理画的是原物件的 DrawNode（`osu-framework` `Drawable.ProxyDrawable.cs:84-111`），透明度仍沿原物件的父链相乘（`Drawable.cs:1640`、`:1651`），所以失败时物件层的淡出对代理出去的内容同样生效。
+- **本仓**：21e 1b-B1 把判定文字挪到物件层之后的新层（为了失败时判定文字不随物件层淡出），已命中的音符与摇铃的环因此画在判定文字之下。
+- **要做**：加一层代理层，放在判定文字层之上；命中时把音符容器搬进去，Idle 或回池时搬回；摇铃在起始前 `ring_appear_offset` 搬进去。代理层的透明度乘物件层的透明度（失败淡出照样生效），21e 的失败掉落照样套在搬出去的容器上。
+- **验收**：钩子读层序，命中前后音符容器所在的层；失败期间代理层里的音符照样淡出、掉落。拔线：不搬（命中的音符留在物件层）要红。
