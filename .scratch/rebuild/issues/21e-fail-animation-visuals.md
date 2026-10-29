@@ -189,3 +189,16 @@ leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
 5. 下移照实现方核的换算：`400 × barHeight / 200` 画布像素（`TaikoPlayfieldAdjustmentContainer.cs:58`，本仓 `layout.ts:46-54`、`:79-80`）。
 
 接着派一位新的实现方，从 `progress.txt` 与 `notes-1.txt` 接着做 brief 第 2–8 条。
+
+## 1b-B1 审查（2026-10-29，leader）
+
+接手的实现方交了 1b-B1，报告写在返回文本里，证据入库在 [seg1b-b1/](../lane-reports-2026-10-01/21e-evidence/seg1b-b1/)（`progress.txt`、`notes-1.txt`、三根拔线的 diff 与输出、node 探针）。接受，代码提交在 `lane/21e`（`d60f4795`）。
+
+**leader 复核**
+- 读了 `applyFailDrop`、`renderSwell` 的套用与判定文字层的接线。三种物件的枢轴、冻结与下移照票面「1b-B1 中途裁定」。
+- **摇铃的缩放相乘是对的**：实现方标了「乘法是自己的选择，没逐行核」。官方判定后的放大与淡出写在皮肤组件里的 `bodyContainer` 上（`osu.Game.Rulesets.Taiko/Skinning/Default/DefaultSwell.cs:169-175`），掉落的 `ScaleTo` 写在 `DrawableSwell` 自身上，父子缩放相乘。本仓两者在同一个容器里，所以每帧用判定后的缩放乘掉落系数。
+- **检查链原来红一条**：`TaikoPlayfieldRenderer.size.test.mts:350` 断言 stage 有 4 个子层，判定文字层是第 5 个，是本段的预期变化，实现方按清单没改。leader 改成 5 个，并补断言第 5 层是 `taiko-judgement`（D230 的层序断言照旧）。
+- 直接：逐文件复跑 `TaikoPlayfieldRenderer.size.test.mts` 31/31、`TaikoPlayfieldRenderer.failDrop.test.mts` 6/6、`failDrop.test.mts` 21/21；检查链退出 0，单测 4385 全过（`seg1b-b1/leader-chain.txt`）。单测拔线 u1（枢轴每帧重冻）、u2（鼓卷枢轴左移）、u3（判定文字挂回物件层）各自红。
+- 只靠推断、第二阶段要看的：S9 没跑过；失败时刻 3562.5 ms 与失败时在场的物件来自 node 探针；自然结束时进度 0.5、物件层透明度 0 依赖 21d 的减速曲线（同 S8）。
+
+1b-B2（mania）等 39h 并入后再派。第二阶段（开浏览器）的 brief 加跑 S9 与它的三根 spec 拔线。
