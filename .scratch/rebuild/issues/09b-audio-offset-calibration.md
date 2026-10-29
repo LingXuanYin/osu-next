@@ -86,3 +86,18 @@
 - **甲（不开浏览器，现在派）**：新工作树 `lane/09b`。纯模块与单测：建议值（每局的点、筛选、窗口、平均与取整、采纳清空）、向导的敲击分析、符号换算；`SamplePlayer.ts` 导出合成函数；官方测试向量（`TestSceneAudioOffsetAdjustControl`）换算成单测。D352 只写改法与单测设计，不改 `AudioClock.ts`。不碰 `schema.ts`、设置页、`Gameplay.svelte`、`App.svelte`。
 - **甲 2（不开浏览器）**：leader 审过 D352 的改法后，改 `AudioClock.ts` 与单测。
 - **乙（开浏览器）**：等 32d 并进集成分支。设置键、偏移一节的控件与刻度、向导屏、`Gameplay.svelte` 的接线（建时钟时换号读偏移、局末交一个点），端到端 E1–E4 与拔线，视觉循环 ≥ 3 轮。
+
+## 甲段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，证据在 `lane/09b` 工作树的 `.tmp/09b/evidence/segA/`（七根拔线的 diff 与输出、检查链、`notes-d352.txt`），关票时入库。代码由 leader 按路径提交在 `lane/09b`（`8898f158`）：`src/settings/offset/` 下三个模块与单测，`SamplePlayer.ts` 导出节拍器的合成函数。
+
+**leader 复核**
+- 直接：三份单测逐个重跑，`offsetMath` 14/14、`offsetSuggestion` 32/32、`offsetWizard` 13/13；读了 `SamplePlayer.ts` 的 diff（只加 `export`）。
+- 实现方的数：检查链退出 0，单测 4509 条全过；拔线 m1–m7 都红。官方测试向量 `TestSceneAudioOffsetAdjustControl.cs` 八组逐条换算成单测。
+
+**裁定**
+1. **AP 不排除**：裁定 2 写的「官方两类对应 AP 一类」不对。官方 `OsuModAutopilot` 可游玩、有计时输入，`SessionAverageHitErrorTracker.cs:40` 不排它；本仓没有官方那两类 mod 的对应项。排除表只剩变速 mod（照 spec 370）。甲段 2 顺手改。
+2. 取值时点（开局的 o 还是局末的 o）：本仓游玩中打不开设置抽屉（`App.svelte:1065`），两者相同，接受开局值。
+3. 刻度位置铺满滑条轨道、与滑条值的位置一致：接受，乙段视觉循环里对照官方的版式再看一次。
+4. 「偏离最近一拍超过半拍就丢」在等距拍上只在拍列两端起作用（最近一拍的误差本来不超过半拍）：接受，稳健性靠中位数。
+5. **D352 的改法（`notes-d352.txt`）接受**，派甲段 2 实现，档位 sonnet xhigh：时钟锚点、插值层与连续速率斜坡上的不变量，改错了每一局都受影响。范围：`AudioClock.ts`、`gameplayFailSequence.ts`、`metronome.ts`、`pitchPreservation.ts` 的注释、`Gameplay.svelte` 里读 `outputLatencyMs` 的三处（同一个契约同一次改完）。端到端的 helper 与 spec（`tests/helpers/trackTime.ts` 等）放乙段，甲段 2 列清单。[brief](../lane-reports-2026-10-01/09b-evidence/segA2-brief.md)。
