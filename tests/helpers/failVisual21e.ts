@@ -424,21 +424,90 @@ export function rotateVec(dx: number, dy: number, rad: number): { x: number; y: 
   return { x: Math.cos(rad) * dx - Math.sin(rad) * dy, y: Math.sin(rad) * dx + Math.cos(rad) * dy }
 }
 
-/** 一个采样：墙钟 `w`（相对采样开始）、`__owGameplayTrackTimeMs()` 的读数 `track`、`__owFailObjects()` 的整份读数 `snap`。 */
+/**
+ * taiko 静态部件（轨道条、判定圈、鼓面）的真实 Pixi 状态：`alpha`、舞台内的局部位置（`position`，不含任何上层变换）、局部包围盒宽度（> 0 说明确实画了东西）。
+ * 读数来自测试侧挂的 Pixi 应用（`installPixiAppCapture`），不改产品代码。
+ */
+export interface StaticPartReading {
+  readonly alpha: number
+  readonly x: number
+  readonly y: number
+  readonly width: number
+}
+export interface StaticPartsReading {
+  readonly bar: StaticPartReading
+  readonly hitTarget: StaticPartReading
+  readonly drum: StaticPartReading
+}
+
+/** 一个采样：墙钟 `w`（相对采样开始）、`__owGameplayTrackTimeMs()` 的读数 `track`、`__owFailObjects()` 的整份读数 `snap`。
+ *  `parts` 与 `onScreen` 只在 `sampleFailDrop(…, { taikoParts: true })` 时有（同一帧读）：`onScreen` 是 `__owVisibility().objects` 的条数，即真的被渲染的打击物件。 */
 export interface FailDropSample {
   readonly w: number
   readonly track: number
   readonly snap: FailDropSnapshot
+  readonly parts?: StaticPartsReading
+  readonly onScreen?: number
+}
+
+/**
+ * 测试侧挂 Pixi 的应用初始化钩子（pixi.js 8.19 的 `globalThis.__PIXI_APP_INIT__`，`ApplicationInitHook` 在应用初始化之后调用）：
+ * 页面里的 `Application` 实例就存进 `window.__owTestPixiApp`。只读：读场景树，不写任何东西。必须在页面加载前装（`addInitScript`）。
+ */
+export async function installPixiAppCapture(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    ;(globalThis as unknown as { __PIXI_APP_INIT__?: (app: unknown) => void }).__PIXI_APP_INIT__ = (app: unknown) => {
+      ;(window as unknown as { __owTestPixiApp?: unknown }).__owTestPixiApp = app
+    }
+  })
 }
 
 /**
  * 页内 rAF 逐帧读 `__owFailObjects()` 与 `__owGameplayTrackTimeMs()`：失败之前的只留最近一个（`pre`），失败开始（`failStartTrackMs` 非 null）之后的全留（`samples`），
  * 从第一个失败后的采样起再读 `afterFailWallMs` 毫秒墙钟，或者读满 `maxWallMs`（防死等）。要在失败之前就调用（`startFromSongSelect` 之后立刻），这样第一帧不丢。
  */
-export async function sampleFailDrop(page: Page, afterFailWallMs: number, maxWallMs = 40_000): Promise<{ pre: FailDropSample | null; samples: FailDropSample[] }> {
+export async function sampleFailDrop(
+  page: Page,
+  afterFailWallMs: number,
+  maxWallMs = 40_000,
+  opts: { taikoParts?: boolean } = {},
+): Promise<{ pre: FailDropSample | null; samples: FailDropSample[] }> {
   return page.evaluate(
-    ({ after, maxWall }: { after: number; maxWall: number }) =>
-      new Promise<{ pre: FailDropSample | null; samples: FailDropSample[] }>((resolve) => {
+    ({ after, maxWall, taikoParts }: { after: number; maxWall: number; taikoParts: boolean }) => {
+      type PixiLike = {
+        label?: string
+        alpha: number
+        position: { x: number; y: number }
+        children?: PixiLike[]
+        getChildIndex: (c: PixiLike) => number
+        getChildAt: (i: number) => PixiLike
+        getLocalBounds: () => { width: number }
+      }
+      // 沿场景树找 taiko 舞台：直接子节点里有 `taiko-objects` 层的那个容器（渲染器把静态部件与两层都挂在它下面）。
+      const findStage = (node: PixiLike): PixiLike | null => {
+        if ((node.children ?? []).some((c) => c.label === 'taiko-objects')) return node
+        for (const c of node.children ?? []) {
+          const hit = findStage(c)
+          if (hit) return hit
+        }
+        return null
+      }
+      const readParts = (): { parts: StaticPartsReading; onScreen: number } | undefined => {
+        const app = (window as unknown as { __owTestPixiApp?: { stage: PixiLike } }).__owTestPixiApp
+        if (!app) return undefined
+        const stage = findStage(app.stage)
+        if (!stage) return undefined
+        const kids = stage.children ?? []
+        const hitTarget = kids.find((c) => c.label === 'taiko-hit-target')
+        const drum = kids.find((c) => c.label === 'taiko-drum')
+        if (!hitTarget || !drum) return undefined
+        // 渲染器的构造里 `stage.addChild(this.bar, this.hitTarget, …)`：轨道条紧挨在判定圈前面。
+        const bar = stage.getChildAt(stage.getChildIndex(hitTarget) - 1)
+        const part = (c: PixiLike): StaticPartReading => ({ alpha: c.alpha, x: c.position.x, y: c.position.y, width: c.getLocalBounds().width })
+        const vis = (window as unknown as { __owVisibility?: () => { objects: readonly unknown[] } }).__owVisibility
+        return { parts: { bar: part(bar), hitTarget: part(hitTarget), drum: part(drum) }, onScreen: vis ? vis().objects.length : -1 }
+      }
+      return new Promise<{ pre: FailDropSample | null; samples: FailDropSample[] }>((resolve) => {
         const w = window as unknown as { __owFailObjects?: () => FailDropSnapshot; __owGameplayTrackTimeMs?: () => number }
         const samples: FailDropSample[] = []
         let pre: FailDropSample | null = null
@@ -448,7 +517,8 @@ export async function sampleFailDrop(page: Page, afterFailWallMs: number, maxWal
           const now = performance.now() - t0
           if (w.__owFailObjects && w.__owGameplayTrackTimeMs) {
             const snap = w.__owFailObjects()
-            const sample: FailDropSample = { w: now, track: w.__owGameplayTrackTimeMs(), snap }
+            const extra = taikoParts ? readParts() : undefined
+            const sample: FailDropSample = { w: now, track: w.__owGameplayTrackTimeMs(), snap, parts: extra?.parts, onScreen: extra?.onScreen }
             if (snap.failStartTrackMs === null) pre = sample
             else {
               if (wFail === null) wFail = now
@@ -460,8 +530,9 @@ export async function sampleFailDrop(page: Page, afterFailWallMs: number, maxWal
           else requestAnimationFrame(tick)
         }
         requestAnimationFrame(tick)
-      }),
-    { after: afterFailWallMs, maxWall: maxWallMs },
+      })
+    },
+    { after: afterFailWallMs, maxWall: maxWallMs, taikoParts: opts.taikoParts === true },
   )
 }
 
@@ -719,6 +790,9 @@ export function checkTaikoDropSample(sample: FailDropSample, state: DropCheckSta
     if (o.containers.length === 0) throw new Error(`${label} ${o.key}：live 但没有容器读数`)
     if (o.progress > 0 && o.pivotFrozen === null) throw new Error(`${label} ${o.key}：进度 ${o.progress} > 0 但没有冻结枢轴（掉落没套上）`)
     const frozen = o.pivotFrozen
+    // 失败起点已记下、渲染器还没在这一帧套用（进度 0，上面已核）：套用是恒等，容器仍是判定后的正常缩放，这里不核。
+    // 第一次跑（S9）在 e ≈ 3.5 ms 的采样里遇到：摇铃的正常缩放是 1.23，不是 1，按 `base = 1` 核会误红。
+    if (frozen === null) continue
     if (frozen !== null) {
       const seen = state.frozen.get(o.key)
       if (seen === undefined) state.frozen.set(o.key, { x: frozen.x, y: frozen.y })

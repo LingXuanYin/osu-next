@@ -28,7 +28,7 @@
 //   S1、S4：副本里入场层改回分别挂 under / playfieldRoot / over 三个子节点（不挂 contentRoot）→ S1 的 `playfieldInContent` 断言红（第二阶段跑）。
 //   S2：`finishFailAnimation` 分支不写终态（去掉 `applyFailVisual(..., true)`）→ S2 的终态断言红。
 //   S3：重开不复原（`requestRestart` 里的 `clearFailVisual()` 去掉）→ S3 红（内容层不恒等、背景不回去）。
-//   D316 / S5：去掉 `finishRun` 里新加的 `stopFrameLoop()` → S5 红（卸载窗口里仍有帧读已清空的纹理桥，页面错误非空）。
+//   （D316 / S5 的 `stopFrameLoop()` 不列为拔线：等价变异，读代码的推断，见 S5 用例旁的注释。）
 //   S6：渲染器不套掉落（`OsuPlayfieldRenderer.render` 里 `applyCircleFailDrop` 调用去掉）→ 旋转 / 缩放 / 位置断言红；物件层不淡出（`objectsLayer.alpha = …` 去掉）→ 物件层 alpha 断言红。
 //   S6b：滑条只套主体容器不套其余部件容器 → 滑条 `parts` 读数红；转盘不套 → 转盘读数红。
 //   S7：`finishFailAnimation` 不传 `terminal: true` → 终态读数的进度、物件层 alpha 断言红。
@@ -69,6 +69,7 @@ import {
   MAX_SLOPE_TRACK_PER_WALL,
   sampleFailDrop,
   readFailDrop,
+  installPixiAppCapture,
   medianDropFrameIntervalMs,
   newDropCheckState,
   checkOsuDropSample,
@@ -85,14 +86,17 @@ import {
 import { installSkinRestoreHold, armSkinRestoreHold, importManageFixtureSkin, skinRestoreHoldState } from './helpers/skin39c-manage'
 
 // ---------------------------------------------------------------------------------------------
-// 本地夹具：S4 的三个模式。照 `failerOsz`（`tests/helpers/failFixtures.ts`）的结构：HP 10、12 个物件、间隔 400 ms、一个都不点。
-// 只换 `Mode` 与物件的 x（mania 的列由 x 决定；taiko、catch 的位置不影响血量耗尽）。
+// 本地夹具：S4 的三个模式。照 `failerOsz`（`tests/helpers/failFixtures.ts`）的结构：HP 10、一个都不点。taiko、catch 是 12 个物件、间隔 400 ms。
+// 只换 `Mode`、物件的 x 与个数（mania 的列由 x 决定；taiko、catch 的位置不影响血量耗尽）。
 // ---------------------------------------------------------------------------------------------
 
 function modeFailerOsz(mode: 1 | 2 | 3, label: string): { name: string; mimeType: string; buffer: Buffer } {
   // catch 的 x 取 40：接盘初始在 256 附近，x = 256 的果实会被接住、血量不会归零（1b-A2 在 Node 里直接推进 `CatchRuleset` 核过：x = 256 不失败，x = 40 在 2608 ms 失败）。
   const x = mode === 3 ? 64 : mode === 2 ? 40 : 256
-  const objects = Array.from({ length: 12 }, (_, i) => `${x},192,${1000 + i * 400},${i === 0 ? 5 : 1},0,0:0:0:0:`).join('\n')
+  // mania 的 12 个物件（间隔 400 ms）在 Node 里直接推进 `ManiaRuleset`，12 s 内都不失败（第一次浏览器跑：演出没开始，结果页先出来了）。
+  // 改成 60 个、间隔 80 ms：失败在 2111.5 ms（同一探针）。taiko、catch 的 12 个不动（第一次跑两者都失败了）。
+  const [count, gap] = mode === 3 ? [60, 80] : [12, 400]
+  const objects = Array.from({ length: count }, (_, i) => `${x},192,${1000 + i * gap},${i === 0 ? 5 : 1},0,0:0:0:0:`).join('\n')
   const osu = `osu file format v14
 
 [General]
@@ -203,12 +207,15 @@ test('S1 osu 实况失败：内容层（缩放、旋转、变灰、垫黑与遮�
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await startFromSongSelect(page, failerOsz())
+  // 背景有 800 ms 的淡入（相位切到 playing 时开始，`BACKGROUND_FADE_DURATION_MS`）：等它落定再读。第一次跑在 playing 之后立即读，读到的是中途值（0xbcbcbc；落定后是 0x4d4d4d）。
+  await page.waitForTimeout(1000)
   // 失败前的背景 tint（factor = 1）。失败之后它应为这个值的 0.3 倍（每通道 ±1）。
   const beforeFail = await page.evaluate(() => (window as unknown as { __owFailStage: () => { backdropTint: number | null } }).__owFailStage().backdropTint)
   expect(beforeFail, '失败前应能读到背景 tint').not.toBeNull()
+  // 采样先开始，再等失败：`waitForFailing` 的轮询有延迟，第一次跑最早的采样在 e ≈ 468 ms，0 ms 附近没有读数。
+  const samplesP = sampleFailStageUntilElapsed(page, 3000)
   await waitForFailing(page)
-
-  const samples = await sampleFailStageUntilElapsed(page, 3000)
+  const samples = await samplesP
   const dt = medianFrameIntervalMs(samples)
   test.info().annotations.push({ type: 'frame-interval-median-ms', description: dt.toFixed(3) })
   expect(Number.isFinite(dt), '应有至少两个采样').toBe(true)
@@ -264,13 +271,29 @@ test('S1 osu 实况失败：内容层（缩放、旋转、变灰、垫黑与遮�
 // ---------------------------------------------------------------------------------------------
 
 test('S2 演出中按返回键：按下后下一帧内容层为终态、红闪不在、失败层出现（背景照走 60 ms，不跳）', async ({ page }) => {
-  // 拔线：`finishFailAnimation` 分支不写终态（去掉 `applyFailVisual(..., true)`）→ 下面的终态断言红。
+  // 拔线：`finishFailAnimation` 分支不写终态（去掉 `applyFailVisual(..., true)`）→ 同一个按键事件里的读数红（「当场」）。
+  // 只读下一帧看不出来：每帧循环（`Gameplay.svelte` 的 `loop` 里的 `applyFailVisual(…, failVisualTerminal)`）也会写终态。
   test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await startFailingRun(page)
   // 失败后约 500 ms 按返回键（Escape，`back` 槽的缺省键）。
   await sampleFailStageUntilElapsed(page, 500)
+  // 「当场」：在同一个键盘事件里读一次（window 冒泡阶段，应用自己的 keydown 处理之后，下一帧之前）。
+  await page.evaluate(() => {
+    window.addEventListener(
+      'keydown',
+      (ev: KeyboardEvent) => {
+        if (ev.key !== 'Escape') return
+        const w = window as unknown as { __owFailStage: () => FailStageReading; __owSameEvent?: FailStageReading }
+        w.__owSameEvent = w.__owFailStage()
+      },
+      { once: true },
+    )
+  })
   await page.keyboard.press('Escape')
+  const same = await page.evaluate(() => (window as unknown as { __owSameEvent?: FailStageReading }).__owSameEvent ?? null)
+  expect(same, '按键事件处理之后应读到失败舞台（同一个事件里）').not.toBeNull()
+  assertContentTerminal(same!)
   await nextFrame(page)
   const after = await page.evaluate(() => (window as unknown as { __owFailStage: () => FailStageReading }).__owFailStage())
   assertContentTerminal(after)
@@ -288,6 +311,8 @@ test('S3 重试：新的一局画面复原——内容层恒等、背景 tint �
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await startFromSongSelect(page, failerOsz())
+  // 背景淡入落定之后再读（见 S1）。
+  await page.waitForTimeout(1000)
   const beforeFail = await page.evaluate(() => (window as unknown as { __owFailStage: () => FailStageReading }).__owFailStage().backdropTint)
   await waitForFailing(page)
   await waitForFailMenu(page)
@@ -322,7 +347,7 @@ for (const [mode, label] of [
   [3, 'mania'],
 ] as const) {
   test(`S4 ${label}：实况失败后 e ≥ 2500 ms 时内容层为终态（缩放 0.85、旋转 1°、tint 0x808080、遮罩与黑块在）`, async ({ page }) => {
-    // 拔线：同 S1（内容层不写变换 → 终态断言红）。夹具：HP 10、12 个物件、不按；它能否在该模式下归零未实跑验证（第二阶段确认）。
+    // 拔线：同 S1（内容层不写变换 → 终态断言红）。夹具：HP 10、不按；mania 是 60 个 80 ms 间隔的物件（见 `modeFailerOsz`），taiko、catch 是 12 个 400 ms 间隔的。
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     await startFromSongSelect(page, modeFailerOsz(mode, label))
@@ -346,7 +371,9 @@ for (const [mode, label] of [
 // ---------------------------------------------------------------------------------------------
 
 test('S5 D316：失败回放暂停、皮肤恢复挂起时点「前往结算」，之后没有页面错误（离开游玩的唯一出口先停帧循环）', async ({ page }) => {
-  // 拔线：去掉 `finishRun` 里新加的 `stopFrameLoop()` → 卸载窗口里仍有帧读已清空的纹理桥，页面错误非空，本条红。
+  // 不列为拔线（等价变异）：读代码的推断，未直接测量。`finishRun` 里 `onFinish` 之后到卸载之前不跑帧；卸载（`Gameplay.svelte` onMount 的清理，约 2259–2294 行）
+  // 里 `cancelAnimationFrame` 取消了 rAF。所以去掉 `stopFrameLoop()` 这一行，在本用例的时间线里没有可观察的差别（第二阶段 e9：去掉后本条仍过）。
+  // 本条的通过不是这一行的覆盖，是等价的结果。
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   // 皮肤恢复挂起（照 39c R1 (b)）：挂起在进游玩之前装好，reload 之后仍生效。
@@ -460,6 +487,24 @@ ${objectLines.join('\n')}
   const zipped = zipSync({ [`21e-${label}.osu`]: new TextEncoder().encode(osu), 'audio.wav': silentWav(8) })
   return { name: `21e-${label}.osz`, mimeType: 'application/octet-stream', buffer: Buffer.from(zipped) }
 }
+/**
+ * S6 / S7 的夹具：`failerOsz()` 的 12 个圆全在 (256, 192)、间隔 400 ms。AR 9 时堆叠阈值是 600 × 0.7 = 420 ms，它们会堆叠（StackLeniency 0.7），
+ * 圆的位置离开 (256, 192)（第一次跑 circle:4 的枢轴偏了 38 像素）。这里改成交替放在 x = 128 与 384：间距 256 远大于堆叠距离，不堆叠；
+ * 不按键、HP 只看 miss 的次数与时刻，失败时刻不变（Node 探针：2399.5 ms）。
+ */
+function spreadFailerOsz(label: string): { name: string; mimeType: string; buffer: Buffer } {
+  const objectLines = Array.from({ length: 12 }, (_, i) => `${i % 2 === 0 ? 128 : 384},192,${1000 + i * 400},${i === 0 ? 5 : 1},0,0:0:0:0:`)
+  return customFailerOsz({ mode: 0, label, setId: -2164, ar: 9, objectLines })
+}
+
+/** `spreadFailerOsz` 的圆在画布上的枢轴（键 `circle:<序号>`，序号即物件先后）。 */
+function spreadCentreOf(transform: { toCanvas: (x: number, y: number) => { x: number; y: number } }): (key: string) => { x: number; y: number } | undefined {
+  return (key) => {
+    if (!key.startsWith('circle:')) return undefined
+    const index = Number(key.slice('circle:'.length))
+    return transform.toCanvas(index % 2 === 0 ? 128 : 384, 192)
+  }
+}
 
 // ---------------------------------------------------------------------------------------------
 // S6 osu 实况失败：失败夹具（圆），从失败起读到自然播完之后。
@@ -470,11 +515,11 @@ test('S6 osu 实况失败：失败那一刻在场与之后才进场的圆各按�
   //       `this.objectsLayer.alpha = this.failBook.layerAlpha(...)` 去掉（物件层不淡出）→ 物件层 alpha 断言红。
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
-  await startFromSongSelect(page, failerOsz())
+  await startFromSongSelect(page, spreadFailerOsz('osu-spread'))
   const box = await stageSize(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
-  // 失败夹具的圆全在 (256, 192)：枢轴 = 圆心 = 独立换算的画布坐标。
-  const centre = transform.toCanvas(256, 192)
+  // 圆的枢轴 = 圆心（不堆叠，见 `spreadFailerOsz`）。
+  const centreOf = spreadCentreOf(transform)
 
   const { pre, samples } = await sampleFailDrop(page, 3600)
   expectNoDropBeforeFailure(pre)
@@ -488,11 +533,11 @@ test('S6 osu 实况失败：失败那一刻在场与之后才进场的圆各按�
   let maxProgress = 0
   for (const sample of samples) {
     expect(Math.abs(sample.snap.canvasScale / transform.scale - 1), 'canvasScale 应等于独立换算的画布缩放').toBeLessThan(1e-3)
-    checkOsuDropSample(sample, state, { dt }, (key) => (key.startsWith('circle:') ? centre : undefined))
+    checkOsuDropSample(sample, state, { dt }, centreOf)
     for (const o of sample.snap.objects) {
-      if (!o.live) continue
-      liveReadings += 1
+      // 进度取记录（离场之后记录仍在，`checkOsuDropSample` 每个采样都对独立时钟核过）；在场读数只数在场的。
       maxProgress = Math.max(maxProgress, o.progress)
+      if (o.live) liveReadings += 1
     }
   }
   expectFailStartNearFirstSample(state, samples[0]!, dt)
@@ -521,14 +566,17 @@ test('S6b osu 实况失败：滑条（三个容器同一组值）、转盘、圆
   // 拔线：同 S6；另：`applySliderFailDrop` 只套主体容器不套其余部件容器 → 滑条 `parts` 读数的旋转断言红；`applySpinnerFailDrop` 去掉 → 转盘读数红。
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
-  // 圆 idx0 (100,100)@1000、idx1 (400,100)@1400、idx2 (100,300)@1800；滑条 idx0 头 (200,300)@2200（头圈是圆 idx3）；圆 idx4 (400,300)@2600；
-  // 转盘 idx0 (256,192)@2700–8700；圆 idx5 (256,100)@3500、idx6 (256,300)@6500。一个都不按，HP 10：Node 里直接推进 ruleset，失败在 2400 ms 左右（滑条头之前）。
+  // 圆 idx0 (100,100)@1000、idx1 (400,100)@1400、idx2 (100,300)@1800、idx3 (400,300)@2200、idx4 (300,100)@2400；滑条 idx0 头 (200,300)@2700（头圈是圆 idx5）；
+  // 转盘 idx0 (256,192)@2700–8700；圆 idx6 (256,100)@3500、idx7 (256,300)@6500。一个都不按，HP 10。
+  // 失败时刻由第五次 miss 定：圆 idx4 的 miss（2400 + 199.5），Node 探针 2599.5 ms。头圈要在场：它的可见窗口是 [2700 − 600, 2700 + 200]，失败时在窗口里，余量约 300 ms。
+  // 第一版（头圈 2200、圆 2600）失败在 2700 ms，头圈 2400 ms 就消失了，head 容器读不到；失败时刻由头圈自己的 miss 决定，离它消失只差 0.5 ms，也不行。
   const objectLines = [
     '100,100,1000,5,0,0:0:0:0:',
     '400,100,1400,1,0,0:0:0:0:',
     '100,300,1800,1,0,0:0:0:0:',
-    '200,300,2200,2,0,L|350:300,1,150',
-    '400,300,2600,1,0,0:0:0:0:',
+    '400,300,2200,1,0,0:0:0:0:',
+    '300,100,2400,1,0,0:0:0:0:',
+    '200,300,2700,2,0,L|350:300,1,150',
     '256,192,2700,12,0,8700,0:0:0:0:',
     '256,100,3500,1,0,0:0:0:0:',
     '256,300,6500,5,0,0:0:0:0:',
@@ -537,13 +585,14 @@ test('S6b osu 实况失败：滑条（三个容器同一组值）、转盘、圆
   const box = await stageSize(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
   const circles = [
-    [100, 100],
-    [400, 100],
-    [100, 300],
-    [200, 300],
-    [400, 300],
-    [256, 100],
-    [256, 300],
+    [100, 100], // 圆 0
+    [400, 100], // 圆 1
+    [100, 300], // 圆 2
+    [400, 300], // 圆 3
+    [300, 100], // 圆 4（第五次 miss，失败时刻）
+    [200, 300], // 圆 5：滑条头圈（枢轴按滑条头算，键是 slider:0）
+    [256, 100], // 圆 6
+    [256, 300], // 圆 7
   ] as const
   const pivotOf = (key: string): { x: number; y: number } | undefined => {
     const [kind, indexText] = key.split(':') as [string, string]
@@ -595,10 +644,10 @@ test('S7 osu 演出中按返回键：约 500 ms 时按 Escape，之后每个物�
   // 拔线：`Gameplay.svelte` 的 `finishFailAnimation` 分支不传 `terminal: true`（去掉那一行 `setFailDrop`）→ 终态读数的进度、物件层 alpha 断言红。
   test.setTimeout(90_000)
   const errors = collectPageErrors(page)
-  await startFromSongSelect(page, failerOsz())
+  await startFromSongSelect(page, spreadFailerOsz('osu-spread-s7'))
   const box = await stageSize(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
-  const centre = transform.toCanvas(256, 192)
+  const centreOf = spreadCentreOf(transform)
 
   const { pre, samples } = await sampleFailDrop(page, 500)
   expectNoDropBeforeFailure(pre)
@@ -617,7 +666,7 @@ test('S7 osu 演出中按返回键：约 500 ms 时按 Escape，之后每个物�
   expect(after!.snap.terminal, '按返回键之后钩子应报 terminal').toBe(true)
   expect(after!.snap.failStartTrackMs, '起点还是失败那一刻').toBe(before.snap.failStartTrackMs)
   const state = newDropCheckState()
-  checkOsuDropSample(after!, state, { dt, terminal: true }, (key) => (key.startsWith('circle:') ? centre : undefined))
+  checkOsuDropSample(after!, state, { dt, terminal: true }, centreOf)
   expect(after!.snap.objects.filter((o) => o.live).length, '终态时应有在场的物件被检查').toBeGreaterThanOrEqual(1)
   expect(after!.snap.layerAlpha, '终态物件层 alpha').toBe(0)
   for (const o of after!.snap.objects) expect(o.progress, `${o.key} 终态进度`).toBe(1)
@@ -750,14 +799,17 @@ test('S9 taiko 实况失败：失败那一刻在场的打击音符、鼓卷、�
   //   `TaikoPlayfieldRenderer` 的三处 `applyFailDrop` 调用（`renderHit` / `renderDrumRoll` / `renderSwell` 末尾）去掉（不套掉落）→ 三种物件的旋转、缩放、位置断言红；
   //   `applyFailDrop` 每帧把冻结枢轴重置成这一帧的位置（枢轴不冻结，跟着滚动走）→ 冻结枢轴在采样之间不变的断言红，位置 x 也跟着滚动走；
   //   判定文字挂回物件层（`acquireFloatingText` 里 `judgementLayer.addChild` 改成 `objectsLayer.addChild`）→ 判定文字的世界 alpha 随物件层淡，与它自己的 alpha 不等 → 红；
-  //   物件层不淡（`render` 里 `objectsLayer.alpha = failBook.layerAlpha(…)` 去掉）→ 物件层 alpha 断言红。
+  //   物件层不淡（`render` 里 `objectsLayer.alpha = failBook.layerAlpha(…)` 去掉）→ 物件层 alpha 断言红；
+  //   静态部件跟着物件层淡（`render` 里 `objectsLayer.alpha` 那一行后面把 `bar`、`hitTarget`、`drumBody` 的 alpha 也设成物件层的）→ 下面的静态部件断言红。
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
+  // 静态部件的读数要 Pixi 应用的初始化钩子，必须在页面加载前装上（见 `installPixiAppCapture`）。
+  await installPixiAppCapture(page)
   await startFromSongSelect(page, customFailerOsz({ mode: 1, label: 'taiko-drop', setId: -2163, ar: 5, objectLines: TAIKO_DROP_LINES }))
   const box = await stageSize(page)
   // 1 个官方单位 = barHeight / 200 个画布像素：下移 400 个单位就是 400 × 它。
   const unit = taikoBarHeightOf(box.width, box.height) / 200
-  const { pre, samples } = await sampleFailDrop(page, 3600)
+  const { pre, samples } = await sampleFailDrop(page, 3600, undefined, { taikoParts: true })
   expectNoDropBeforeFailure(pre)
   expect(samples.length, '失败后应有足够的采样').toBeGreaterThan(20)
   const dt = medianDropFrameIntervalMs(samples)
@@ -772,9 +824,10 @@ test('S9 taiko 实况失败：失败那一刻在场的打击音符、鼓卷、�
     near(sample.snap.canvasScale, unit, 1e-3 * unit, 'canvasScale 应等于 barHeight / 200（手写公式）')
     checkTaikoDropSample(sample, state, { dt })
     for (const o of sample.snap.objects) {
+      // 进度取记录（同 S6：`checkTaikoDropSample` 每个采样都对独立时钟核过）。在场读数只数在场的。
+      maxProgress = Math.max(maxProgress, o.progress)
       if (!o.live) continue
       liveReadings += 1
-      maxProgress = Math.max(maxProgress, o.progress)
       // 不失败时的枢轴还在滚；冻结枢轴与它之间的距离说明冻结确实在起作用（否则冻结没被检验到）。
       if (o.pivot !== null && o.pivotFrozen !== null) maxPivotShift = Math.max(maxPivotShift, Math.hypot(o.pivot.x - o.pivotFrozen.x, o.pivot.y - o.pivotFrozen.y))
     }
@@ -786,10 +839,56 @@ test('S9 taiko 实况失败：失败那一刻在场的打击音符、鼓卷、�
   expect(kinds.has('hit'), '失败那一刻应有在场的打击音符').toBe(true)
   expect(kinds.has('drumRoll'), '失败那一刻应有在场的鼓卷').toBe(true)
   expect(kinds.has('swell'), '失败那一刻应有在场的摇铃').toBe(true)
-  expect(liveReadings, '应检查过足够多的（采样, 在场物件）读数').toBeGreaterThan(20)
-  expect(maxProgress, '应观察到明显的掉落进度').toBeGreaterThan(0.4)
+  // 在场窗口短：鼓卷、摇铃在结束 +200 / +300 ms 之后释放，失败时刻是鼓卷结束后 62.5 ms（探针），所以在场只剩约 140 ms 游戏时间、13 个读数。
+  expect(liveReadings, '应检查过足够多的（采样, 在场物件）读数').toBeGreaterThan(5)
+  expect(maxProgress, '应观察到明显的掉落进度（记录里的进度，自然播完时为 0.5）').toBeGreaterThan(0.4)
   expect(maxPivotShift, '套用之后不失败时的枢轴还在滚，冻结枢轴应与它分开').toBeGreaterThan(5)
   expect(textReadings, '应有仍在飘的判定文字（物件层淡出期间核它的世界 alpha）').toBeGreaterThan(0)
+
+  // 静态部件（leader 2026-10-29 裁定 1）：轨道条、判定圈、鼓面不淡出、不移动。失败之后两个窗口（墙钟 e≈1250、e≈2400，从第一个失败采样起算）里，
+  // 每个采样的 alpha 与舞台内的局部位置都等于失败前的读数，且窗口里没有渲染中的打击物件（`__owVisibility().objects` 为空，`live` 全为假）。
+  // 读数是真实 Pixi 状态（`installPixiAppCapture` 拿到的应用，沿场景树找 `taiko-objects` 所在的舞台）。官方里判定区与鼓面不随失败淡出（失败只作用于物件层，
+  // `FailAnimationContainer.cs:133`），所以它们的 alpha 与局部位置在失败前后应是同一个值。
+  // 拔线（第二阶段 e21）：`render` 里让这三件跟着物件层淡（`bar`、`hitTarget`、`drumBody` 的 alpha 设成 `objectsLayer.alpha`）→ 下面的 alpha 断言红。
+  const base = pre?.parts
+  expect(base, '失败前应读到 taiko 静态部件（需要 installPixiAppCapture 装上的 Pixi 应用）').toBeDefined()
+  for (const key of ['bar', 'hitTarget', 'drum'] as const) {
+    expect(base![key].width, `${key} 失败前应画出了东西（局部包围盒宽度 > 0）`).toBeGreaterThan(0)
+    expect(base![key].alpha, `${key} 失败前 alpha 应为正`).toBeGreaterThan(0)
+  }
+  const origin = samples[0]!.w
+  const staticWindows: Array<{ name: string; lo: number; hi: number }> = [
+    { name: 'e≈1250', lo: 1150, hi: 1350 },
+    { name: 'e≈2400', lo: 2300, hi: 2500 },
+  ]
+  const staticCounts: Record<string, number> = {}
+  let maxAlphaDev = 0
+  let maxPosDev = 0
+  for (const win of staticWindows) {
+    const inWin = samples.filter((s) => s.w - origin >= win.lo && s.w - origin <= win.hi)
+    staticCounts[win.name] = inWin.length
+    expect(inWin.length, `${win.name} 窗口里应有采样`).toBeGreaterThan(0)
+    for (const s of inWin) {
+      expect(s.parts, `${win.name} 采样应读到静态部件`).toBeDefined()
+      for (const key of ['bar', 'hitTarget', 'drum'] as const) {
+        const want = base![key]
+        const got = s.parts![key]
+        const dAlpha = Math.abs(got.alpha - want.alpha)
+        const dPos = Math.max(Math.abs(got.x - want.x), Math.abs(got.y - want.y))
+        maxAlphaDev = Math.max(maxAlphaDev, dAlpha)
+        maxPosDev = Math.max(maxPosDev, dPos)
+        expect(dAlpha, `${win.name} ${key} alpha：失败前 ${want.alpha}，实际 ${got.alpha}`).toBeLessThanOrEqual(1e-6)
+        expect(dPos, `${win.name} ${key} 局部位置：失败前 (${want.x}, ${want.y})，实际 (${got.x}, ${got.y})`).toBeLessThanOrEqual(1e-6)
+      }
+      expect(s.onScreen, `${win.name} 不应有渲染中的打击物件（实际 ${s.onScreen} 个）`).toBe(0)
+      expect(s.snap.objects.filter((o) => o.live).map((o) => o.key), `${win.name} 不应有在场的物件`).toEqual([])
+    }
+  }
+  const fmtPart = (p: { alpha: number; x: number; y: number; width: number }): string => `alpha ${p.alpha}, 局部 (${p.x.toFixed(1)}, ${p.y.toFixed(1)}), 包围宽 ${p.width.toFixed(1)}`
+  test.info().annotations.push({
+    type: 'static-parts',
+    description: `失败前 bar: ${fmtPart(base!.bar)}；hitTarget: ${fmtPart(base!.hitTarget)}；drum: ${fmtPart(base!.drum)}；窗口采样 ${JSON.stringify(staticCounts)}；窗口内最大 alpha 偏差 ${maxAlphaDev}、最大位置偏差 ${maxPosDev}`,
+  })
 
   // 自然播完：失败那一刻在场的物件进度 ≈ 0.5，物件层 alpha ≈ 0。
   const last = samples[samples.length - 1]!
@@ -800,3 +899,4 @@ test('S9 taiko 实况失败：失败那一刻在场的打击音符、鼓卷、�
   await waitForFailMenu(page)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
+
