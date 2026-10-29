@@ -119,3 +119,8 @@
 **裁定**
 1. 接受。
 2. `tests/helpers/visibility22h4-fixtures.ts` 的注释说「HP 0：整局全漏接也不会失败」，对 taiko 不成立。第二阶段顺手改这一句注释，只改注释。
+
+## 修复轮 B 派发（2026-10-29，leader）
+
+- 32c 关票，集成分支 `<pruned>` 已并进 `lane/46h`（合并提交 `46740820`，自动合并）。
+- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/46-impeccable/46h/fix-b-brief.md)：看回放进结算页时显示那条成绩的日期（`onWatch` 带 `playedAt`），实况局在结算页点「回放」看完回来也显示同一个日期（`lastPlay` 记下）；结算页 screen 的日期只在构造处一处决定；spec 补两条用例，第二阶段再跑。

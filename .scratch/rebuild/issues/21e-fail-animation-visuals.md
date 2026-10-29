@@ -202,3 +202,9 @@ leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
 - 只靠推断、第二阶段要看的：S9 没跑过；失败时刻 3562.5 ms 与失败时在场的物件来自 node 探针；自然结束时进度 0.5、物件层透明度 0 依赖 21d 的减速曲线（同 S8）。
 
 1b-B2（mania）等 39h 并入后再派。第二阶段（开浏览器）的 brief 加跑 S9 与它的三根 spec 拔线。
+
+## 第二阶段派发（2026-10-29，leader）
+
+- 32c 关票后浏览器通道交给本票。集成分支 `<pruned>` 已并进 `lane/21e`（合并提交 `37609cb9`，`App.svelte`、`app.css`、`design/_tokens.css` 自动合并）；合并态检查链退出 0，单测 4450 条全过。
+- 照 [brief](../lane-reports-2026-10-01/21e-evidence/seg2-brief.md) 与它的「追加」做，haiku max。对照用的集成分支提交是 `<pruned>`。
+- 回归加 `32c-settings-drawer`：32c 与本票都改了 `App.svelte`（32c 进入游玩时关抽屉，本票离开游玩的顺序）。
