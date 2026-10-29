@@ -173,3 +173,8 @@
    - RD 接在 `OsuRuleset.ts` 与难度物件模型两处的 `computeStacking` 之后；
    - 08c 先并入，段 B 的单测改用 `computeStacking` 的结果，不再借 oracle 的堆叠高度。
 3. 段 B 的阻塞加上 08c。
+
+## 12c 转来（2026-10-30，leader）
+
+- 段 B 并入时，`osuRandom.test.mts` 的 Catmull 滑条比对要在含 12c（OptimiseCatmull）的集成分支上重跑。记下控制点差改前、改后的最大值，Catmull 的容差照重跑结果收紧。
+- 控制点差如果没有降到其他路径类型的量级（1.2e-3），说明那 2.4e-2 的差另有原因。查清楚，写进票面。

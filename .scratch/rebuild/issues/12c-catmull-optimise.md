@@ -30,3 +30,17 @@
 - 星级 golden 仍全过。如果 golden 夹具里有 Catmull 滑条、星级随之变了，逐条写出「原值 → 新值 + 理由」。
 - 拔线：去掉精简这一步，鼓泡夹具那条要红。
 - `npm run check` 退出 0。档位 haiku max，一段，不开浏览器（oracle 照 README 跑，NuGet 包目录复用主仓那份）。
+
+## 范围追加（2026-10-30，leader 关 08d 时，DEBTS D361）
+
+- `src/difficulty/osu/objectModel.ts:124` 的 `stackOffsetOf` 改成与官方 float32 相乘一致：常量取 `Math.fround(-6.4)`。官方是 `OsuHitObject.cs:92` 的 `StackHeight * Scale * -6.4f`。
+- 08d 的扫描在 606 组乘积里找到 110 组差 1 ulp（`08d-evidence/seg1/fround-check.txt`）。
+- 单测写在难度物件模型导出的接口上：选一组会差 1 ulp 的 CS 与堆叠高度（从那份扫描里挑），断言堆叠后的位置等于按官方 float32 算出的值。
+- 拔线：常量改回 double 的 `-6.4`，这条要红。
+- **阻塞解除**：08d 已并入（`3e5846b6`）。开工时以集成分支为起点。
+
+## 第一段派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，工作树 `lane/12c`，起点是集成分支（含 08d）。[brief](../lane-reports-2026-10-01/12c-evidence/seg1-brief.md)。
+- 验收第 2 条要重跑 22f 段 A2 的 Catmull 比对，但 `osuRandom.test.mts` 还在 `lane/22f` 上，没有并进集成分支。所以本票不跑，由 22f 段 B 并入时照这条重跑：记下 Catmull 控制点前后的最大差，再收紧容差。22f 票面已记一笔。
+- 跑 oracle 要显式设 `OW_REF_ROOT='$OW_REF_ROOT'`（08d 实测），NuGet 包目录复用主仓那份。
