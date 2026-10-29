@@ -277,27 +277,36 @@
   {#if tab === 'ruleset'}
     <div class="scope-select">
       <!-- 46a：三个 `<select>` 补 `aria-label`（WCAG 4.1.2 / 3.3.2）。读屏此前只念选项文字「osu!」「5K」，分不出它们是规则集、键数还是分类；不加可见文字、不改版式。 -->
-      <select bind:value={ruleset} aria-label="规则集" data-testid="keybinds-ruleset-select">
-        <option value="osu">osu!</option>
-        <option value="taiko">taiko</option>
-        <option value="catch">catch</option>
-        <option value="mania">mania</option>
-      </select>
-      {#if ruleset === 'mania'}
-        <select bind:value={maniaVariant} aria-label="mania 键数" data-testid="keybinds-mania-variant-select">
-          {#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
-            <option value={n}>{n}K</option>
-          {/each}
+      <span class="select-field">
+        <select bind:value={ruleset} aria-label="规则集" data-testid="keybinds-ruleset-select">
+          <option value="osu">osu!</option>
+          <option value="taiko">taiko</option>
+          <option value="catch">catch</option>
+          <option value="mania">mania</option>
         </select>
+        <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+      </span>
+      {#if ruleset === 'mania'}
+        <span class="select-field">
+          <select bind:value={maniaVariant} aria-label="mania 键数" data-testid="keybinds-mania-variant-select">
+            {#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
+              <option value={n}>{n}K</option>
+            {/each}
+          </select>
+          <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+        </span>
       {/if}
     </div>
   {:else}
     <div class="scope-select">
-      <select bind:value={globalCategory} aria-label="全局快捷键分类" data-testid="keybinds-global-category-select">
-        {#each GLOBAL_CATEGORIES as category (category)}
-          <option value={category}>{category}</option>
-        {/each}
-      </select>
+      <span class="select-field">
+        <select bind:value={globalCategory} aria-label="全局快捷键分类" data-testid="keybinds-global-category-select">
+          {#each GLOBAL_CATEGORIES as category (category)}
+            <option value={category}>{category}</option>
+          {/each}
+        </select>
+        <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+      </span>
     </div>
   {/if}
 
@@ -418,8 +427,11 @@
     overflow-y: auto;
   }
 
+  /* 32c 第二阶段 2b（视觉循环第 1 轮）：录入态多出「取消 / 清除」，整行放不下，原来会把「左键」「恢复默认」挤成竖排。
+   * 修法：行可以换行；「恢复默认」与槽位留在第一行，录入控件单占第二行、右对齐。非录入态只有一行，版式与之前一样。 */
   .action-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem;
     padding: 0.35rem 0.5rem;
@@ -430,6 +442,7 @@
   /* 46d 2b：改键面板的动作名与按键名用基础字族，不用等宽（官方 `KeyBindingRow.cs:214`，`OsuFont.Style.Caption1` 默认字族）。 */
   .action-name {
     flex: 1;
+    white-space: nowrap;
     font-family: var(--font-family-base, sans-serif);
     font-size: 0.85rem;
     opacity: 0.85;
@@ -450,6 +463,7 @@
     cursor: pointer;
     font-family: var(--font-family-base, sans-serif);
     font-size: 0.8rem;
+    white-space: nowrap;
   }
 
   /* 46a：捕获态的文字。原值 `color: var(--accent)`（#9a5ae2）压 `--surface-3`（#26252c）只有 3.57:1（0.8rem，需 4.5:1；WCAG 1.4.3）。
@@ -461,6 +475,7 @@
   }
 
   .reset {
+    order: 1;
     padding: 0.3rem 0.6rem;
     border-radius: var(--radius-sm, 0.25rem);
     border: 1px solid transparent;
@@ -468,11 +483,16 @@
     color: var(--text-secondary, #aaa);
     cursor: pointer;
     font-size: 0.75rem;
+    white-space: nowrap;
   }
 
-  /* 32c 第二阶段（D302）：录入行上的「取消 / 清除」。样式沿用槽位按钮的描边与底色（`.slot`），不新增令牌。 */
+  /* 32c 第二阶段（D302）：录入行上的「取消 / 清除」。样式沿用槽位按钮的描边与底色（`.slot`），不新增令牌。
+   * 单占第二行、右对齐（`order: 2` 让它排在「恢复默认」之后，见上面 `.action-row` 的注释）。 */
   .capture-controls {
+    order: 2;
+    flex-basis: 100%;
     display: flex;
+    justify-content: flex-end;
     gap: 0.35rem;
   }
 
@@ -485,6 +505,7 @@
     cursor: pointer;
     font-family: var(--font-family-base, sans-serif);
     font-size: 0.75rem;
+    white-space: nowrap;
   }
 
   .conflict-dialog-backdrop {

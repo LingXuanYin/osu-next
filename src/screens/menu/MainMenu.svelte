@@ -16,6 +16,8 @@
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
   // 32c 第一阶段（D109）：浮层打开时屏幕热键不响应（`overlayGate.ts`）。
   import { screenHotkeysEnabled } from '../../shell/overlayGate.ts'
+  // 32c 第二阶段 H3：工具栏按钮上的方向键与打字归主菜单（规则在 `screenKeyScope.ts`，见 `isKeyInMenuScope`）。
+  import { keyInScreenScope, keyTargetPlaceOf } from '../../shell/screenKeyScope.ts'
   import { setSetting } from '../../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   // 修复轮 3 item 2 / 05b 关票修复轮 item 3：从曲库垫底（整库入队、随机起播一首）——只读 storage 层，
@@ -259,7 +261,7 @@
    * 修法是判断事件真实目标的几何归属而不是标签名单：只处理目标是 `document.body`（尚未有任何
    * 元素持有焦点时，键盘事件的默认落点，Initial 态"随便按一个键展开"这条路径依赖它）或者落在
    * `.menu-stage` 这棵子树内部（logo/设置/开始游玩三个按钮都在这棵子树里，方向键在它们之间移动
-   * 焦点的既有行为不受影响）的按键，舞台外的一切可聚焦元素一律放行、不 `preventDefault`——
+   * 焦点的既有行为不受影响）的按键，舞台外的可聚焦元素一律放行、不 `preventDefault`（工具栏按钮例外，见 `isKeyInMenuScope`）——
    * 不需要为"点唱机浮层""通知面板"这些具体浮层类型各写一条特例，新增的任何浮层只要不挂在
    * `.menu-stage` 内部就自动享有同样的保护。
    */
@@ -270,20 +272,28 @@
     if (target === document.body || target === document || target == null) return true
     // 目标是别的什么非 Node 值（理论上键盘事件不会发生，防御性放行，不误伤）。
     if (!(target instanceof Node)) return true
-    // 真正需要拦截的只有一种情形：目标是一个确实存在、确实落在 `.menu-stage` 子树之外的节点
-    // （工具栏按钮、点唱机浮层内部控件、通知面板……）。`stageEl` 理论上在任何用户交互发生前就
-    // 已经绑定好，但仍防御性地在它意外为空时选择放行（回退到修复前的行为，而不是让主菜单彻底
-    // 哑掉）。
+    // 只回答「在不在舞台之内」：确实落在 `.menu-stage` 子树之外的节点（工具栏按钮、点唱机浮层内部控件、通知面板……）返回假。
+    // `stageEl` 理论上在任何用户交互发生前就已经绑定好，但仍防御性地在它意外为空时选择放行（回退到修复前的行为，而不是让主菜单彻底
+    // 哑掉）。工具栏按钮上的方向键与打字要归主菜单，由 `isKeyInMenuScope` 补上（32c 第二阶段 H3）。
     return stageEl?.contains(target) ?? true
+  }
+
+  /**
+   * 32c 第二阶段 H3（2a 审查裁定 2）：这次按键归不归主菜单的热键。舞台之内（`isWithinMenuStage`）归；工具栏按钮上的按键归，
+   * 但按钮自己处理的 Enter、空格交给按钮（浏览器把它们翻译成 click，否则 Initial 态的展开会先 `preventDefault` 掉它们）。
+   * 规则与出处在 `shell/screenKeyScope.ts`，选歌页用的是同一个判断。
+   */
+  function isKeyInMenuScope(e: KeyboardEvent): boolean {
+    return keyInScreenScope(keyTargetPlaceOf(e.target, isWithinMenuStage(e.target)), e.key)
   }
 
   function handleStageKeydown(e: KeyboardEvent): void {
     // 32c 第一阶段（D109）：浮层（设置抽屉、点唱机、通知）打开时，主菜单自己的热键不响应（`overlayGate.ts`）。
     if (!screenHotkeysEnabled()) return
-    // 修复轮 4 item 1：事件目标不属于本组件（舞台外/body 以外）——一律不处理，见上面
-    // `isWithinMenuStage` 头注释。这条检查在 `overlayOpen` 之前，因为它本身就与"有没有浮层打开"
+    // 修复轮 4 item 1：事件目标不属于本组件的作用域（舞台外，工具栏按钮的 Enter、空格除外）——一律不处理，见上面
+    // `isWithinMenuStage` 与 `isKeyInMenuScope` 的头注释。这条检查在 `overlayOpen` 之前，因为它本身就与"有没有浮层打开"
     // 无关：舞台外的按钮任何时候按键都不该被主菜单截走。
-    if (!isWithinMenuStage(e.target)) return
+    if (!isKeyInMenuScope(e)) return
     // 修复轮 3（leader 裁定 2026-09-23 item 1）：浮层（设置页/点唱机浮层）打开时，主菜单
     // 完全不处理键盘——不展开/不收起/不移动焦点，对应官方 `FocusedOverlayContainer` 独占输入
     // 焦点的语义（`overlayOpen` 折叠的是这两者，见 `App.svelte:179`；通知面板不折入，理由见

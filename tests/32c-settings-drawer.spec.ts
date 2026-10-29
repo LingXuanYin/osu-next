@@ -25,7 +25,10 @@
 //   S. 搜索框常驻焦点（第一阶段审查裁定 4，第二阶段）：抽屉里点空白处再打字，字进设置的搜索框；录入期间打的字不进搜索框。
 //      拔线：`SettingsScreen.svelte` 的 `onWindowKeydown` 去掉 `searchEl.focus()` ⇒ S1 红。
 //
-//   H / H2 / H3：选歌页方向键的浮层门（H 抽屉开着不切换、H2 关掉后切换）。H3 是已知缺口：关抽屉后焦点在工具栏按钮上，方向键被作用域门挡住，当前红，待 leader 裁定。
+//   H / H2 / H3：选歌页方向键的浮层门（H 抽屉开着不切换、H2 关掉后切换）。H3：关抽屉后焦点在工具栏「设置」按钮上，方向键照常切换（第二阶段 2b，裁定 2：作用域把工具栏按钮算进来，`src/shell/screenKeyScope.ts`）。
+//      拔线：`screenKeyScope.ts` 的 `keyTargetPlaceOf` 里 `inToolbar` 恒为假 ⇒ H3 与 M1 都红。
+//   M1 / M2：主菜单（第二阶段 2b，裁定 2 的第二处）。M1：关抽屉后焦点在工具栏「设置」按钮上，主菜单的热键照常展开；M2：同一按钮上按 Enter 打开抽屉，主菜单不展开。
+//      拔线：同上（M1 红）；`keyInScreenScope` 去掉 `BUTTON_ACTIVATION_KEYS` 的判断 ⇒ M2 红（主菜单先 preventDefault 掉 Enter，按钮的 click 不发生）。
 //   I8（票面第 8 条）：抽屉开着时进入游玩。找到的真实入口是装载过渡屏，过渡屏被浮层挡住，游玩放不过去。
 //
 // 入口说明：工具栏「设置」按钮（A–K、S、I8）与 Ctrl+O（O1–O3，第一阶段补上）。主菜单的设置入口由 `MainMenu.svelte` 的 `onSettings` 触发，没有稳定的 testid，这里不覆盖。
@@ -268,9 +271,9 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('selected-title')).not.toHaveText(before ?? '')
   })
 
-  // 已知缺口，待 leader 裁定（2a 报告）：关抽屉后焦点归位到工具栏「设置」按钮（票面 D236 验收），按钮在选歌页根节点之外，
-  // `gateSongSelectKey` 的作用域门放行方向键，选歌页不动。官方关闭后焦点清空（`FocusedOverlayContainer.cs:23-26`），键照常到屏幕。
-  test('H3 选歌页热键：关抽屉后焦点在工具栏「设置」按钮上，ArrowRight 应照常切换选中（待 leader 裁定，当前红）', async ({ page }) => {
+  // H3（2a 审查裁定 2）：关抽屉后焦点归位到工具栏「设置」按钮（票面 D236 验收）。官方关闭后焦点清空（`FocusedOverlayContainer.cs:23-26`），
+  // 键照常到屏幕；我方的按钮在选歌页根节点之外，作用域判断把它算进来之后方向键照常切换。
+  test('H3 选歌页热键：关抽屉后焦点在工具栏「设置」按钮上，ArrowRight 照常切换选中', async ({ page }) => {
     await gotoSongSelect(page)
     await addTwoSetsForArrowKeys(page)
 
@@ -280,6 +283,33 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('toolbar-settings')).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await expect(page.getByTestId('selected-title')).not.toHaveText(before ?? '')
+  })
+
+  // M1 / M2（2a 审查裁定 2，主菜单）：同一个作用域判断，主菜单的热键照样要认工具栏按钮。M1：方向键照常展开；M2：按钮上的 Enter 归按钮，
+  // 抽屉照常打开，主菜单不因为 Initial 态「任意键展开」先 preventDefault 掉它。
+  async function gotoMainMenuInitial(page: Page): Promise<void> {
+    await gotoSongSelect(page)
+    await page.getByTestId('toolbar-home').click()
+    await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
+  }
+
+  test('M1 主菜单热键：关抽屉后焦点在工具栏「设置」按钮上，ArrowRight 照常把主菜单展开（不是被当成背后的按钮）', async ({ page }) => {
+    await gotoMainMenuInitial(page)
+    await openSettingsFromToolbar(page)
+    await closeSettingsWithButton(page)
+    await expect(page.getByTestId('toolbar-settings')).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
+  })
+
+  test('M2 主菜单热键：工具栏「设置」按钮上按 Enter 打开抽屉，主菜单不展开（Enter 归按钮）', async ({ page }) => {
+    await gotoMainMenuInitial(page)
+    await openSettingsFromToolbar(page)
+    await closeSettingsWithButton(page)
+    await expect(page.getByTestId('toolbar-settings')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('settings-screen')).toBeVisible()
+    await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
   })
 
   test('O1 Ctrl+O 打开设置抽屉，再按一次关闭（官方 ToolbarButton.cs:197：快捷键等于点一下设置按钮）', async ({ page }) => {
