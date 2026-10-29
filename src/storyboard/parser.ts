@@ -27,6 +27,7 @@ import type {
 } from './types.ts'
 import { spriteLifetimeStart } from './evaluate.ts'
 import { spriteHasCommands } from './storyboardQueries.ts'
+import { MAX_COORDINATE_VALUE, officialParseDouble, officialParseEventType, officialParseFloat, officialParseInt } from '../beatmap/legacyNumber.ts'
 
 /** 命令行挂靠的元素：精灵与视频都有 `commands` 与 `loops`（官方 `StoryboardVideo` 继承自 `StoryboardSprite`，`StoryboardVideo.cs:10`）。 */
 type CommandHost = StoryboardSprite | StoryboardVideo
@@ -108,10 +109,12 @@ function videoExtension(path: string): string {
   return dot < 0 ? '' : name.slice(dot).toLowerCase()
 }
 
-function num(token: string | undefined, fallback = 0): number {
-  if (token === undefined || token === '') return fallback
-  const n = Number.parseFloat(token)
-  return Number.isFinite(n) ? n : fallback
+/** 官方 `split[i]` 的索引访问（LegacyStoryboardDecoder.cs 各处）：字段不存在就抛错，由逐行 catch 丢掉这一行（LegacyDecoder.cs:66-73）。
+ *  空串照常返回，是否合格交给调用方的数值解析。 */
+function field(split: readonly string[], index: number): string {
+  const token = split[index]
+  if (token === undefined) throw new Error(`storyboard: missing field ${index}`)
+  return token
 }
 
 /** osu.Game `Parsing.MAX_PARSE_VALUE` = `int.MaxValue`（`Parsing.cs:16`），`ParseInt` 的默认上限。 */
@@ -121,7 +124,7 @@ const PARSE_INT_LIMIT = 2147483647
  *  `int.Parse(input, CultureInfo.InvariantCulture)`（`Parsing.cs:44`）的默认样式是 NumberStyles.Integer：
  *  允许首尾空白与正负号，不允许小数点、科学计数法、千分位。之后 `Parsing.cs:46-47` 再查 ±PARSE_INT_LIMIT（两侧对称）。
  *  不合格就抛错，由 `parseEventLinesInto` 的逐行 catch 丢掉这一行（官方 `LegacyDecoder.cs:66-72` 同样逐行丢弃）。
- *  故事板的其余数字字段仍用宽松的 `num()`，那部分由 leader 登记的票另行处理，这里不动。 */
+ *  故事板的其余数字字段也已改用 `legacyNumber.ts` 的官方解析（D368），见 `applyCommandLine` 与 `parseEventLinesInto`。 */
 function parseVideoOffset(token: string | undefined): number {
   // 空白只剥 .NET NumberStyles.Integer 认的那一组：U+0009–U+000D 与 U+0020（MS Learn，NumberStyles.AllowLeadingWhite 条目）。
   // 不用 JS 的 trim()：它还会剥 NBSP（U+00A0）等字符，.NET 会把这样的串判成非法。
@@ -231,75 +234,74 @@ function applyCommandLine(group: CommandGroup | null, split: string[]): void {
   if (type === 'L' || type === 'T') return // 这两种在上一层（parseEvents）处理，走不到这里
   if (!group) return
 
-  const easing = Number.parseInt(split[1] ?? '0', 10) || 0
-  const startTime = num(split[2])
-  // 官方：EndTime 字段留空时退化成 StartTime（大量压缩写法的常见省略）。
-  const endTimeToken = split[3] === '' || split[3] === undefined ? split[2] : split[3]
-  const endTime = num(endTimeToken, startTime)
+  // 官方 :227 `if (string.IsNullOrEmpty(split[3])) split[3] = split[2];`：split[3] 不存在是索引越界（抛错），空串退化成开始时间。
+  const easing = officialParseInt(field(split, 1))
+  const startTime = officialParseDouble(field(split, 2))
+  const endTime = split[3] === '' ? startTime : officialParseDouble(field(split, 3))
 
   switch (type) {
     case 'F': {
-      const startValue = num(split[4])
-      const endValue = split.length > 5 ? num(split[5]) : startValue
+      const startValue = officialParseFloat(field(split, 4))
+      const endValue = split.length > 5 ? officialParseFloat(split[5]) : startValue
       addNumberCommand(group.alpha, easing, startTime, endTime, startValue, endValue)
       break
     }
     case 'S': {
-      const startValue = num(split[4])
-      const endValue = split.length > 5 ? num(split[5]) : startValue
+      const startValue = officialParseFloat(field(split, 4))
+      const endValue = split.length > 5 ? officialParseFloat(split[5]) : startValue
       addNumberCommand(group.scale, easing, startTime, endTime, startValue, endValue)
       break
     }
     case 'V': {
-      const startX = num(split[4])
-      const startY = num(split[5])
-      const endX = split.length > 6 ? num(split[6]) : startX
-      const endY = split.length > 7 ? num(split[7]) : startY
+      const startX = officialParseFloat(field(split, 4))
+      const startY = officialParseFloat(field(split, 5))
+      const endX = split.length > 6 ? officialParseFloat(split[6]) : startX
+      const endY = split.length > 7 ? officialParseFloat(split[7]) : startY
       group.vectorScale.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue: { x: startX, y: startY }, endValue: { x: endX, y: endY } })
       break
     }
     case 'R': {
-      const startRad = num(split[4])
-      const endRad = split.length > 5 ? num(split[5]) : startRad
+      const startRad = officialParseFloat(field(split, 4))
+      const endRad = split.length > 5 ? officialParseFloat(split[5]) : startRad
       // 官方在解析时就把弧度转成角度（`float.RadiansToDegrees`），求值层不再关心单位。
       addNumberCommand(group.rotation, easing, startTime, endTime, (startRad * 180) / Math.PI, (endRad * 180) / Math.PI)
       break
     }
     case 'M': {
-      const startX = num(split[4])
-      const startY = num(split[5])
-      const endX = split.length > 6 ? num(split[6]) : startX
-      const endY = split.length > 7 ? num(split[7]) : startY
+      const startX = officialParseFloat(field(split, 4))
+      const startY = officialParseFloat(field(split, 5))
+      const endX = split.length > 6 ? officialParseFloat(split[6]) : startX
+      const endY = split.length > 7 ? officialParseFloat(split[7]) : startY
       addNumberCommand(group.x, easing, startTime, endTime, startX, endX)
       addNumberCommand(group.y, easing, startTime, endTime, startY, endY)
       break
     }
     case 'MX': {
-      const startValue = num(split[4])
-      const endValue = split.length > 5 ? num(split[5]) : startValue
+      const startValue = officialParseFloat(field(split, 4))
+      const endValue = split.length > 5 ? officialParseFloat(split[5]) : startValue
       addNumberCommand(group.x, easing, startTime, endTime, startValue, endValue)
       break
     }
     case 'MY': {
-      const startValue = num(split[4])
-      const endValue = split.length > 5 ? num(split[5]) : startValue
+      const startValue = officialParseFloat(field(split, 4))
+      const endValue = split.length > 5 ? officialParseFloat(split[5]) : startValue
       addNumberCommand(group.y, easing, startTime, endTime, startValue, endValue)
       break
     }
     case 'C': {
-      const startR = num(split[4])
-      const startG = num(split[5])
-      const startB = num(split[6])
-      const endR = split.length > 7 ? num(split[7]) : startR
-      const endG = split.length > 8 ? num(split[8]) : startG
-      const endB = split.length > 9 ? num(split[9]) : startB
+      const startR = officialParseFloat(field(split, 4))
+      const startG = officialParseFloat(field(split, 5))
+      const startB = officialParseFloat(field(split, 6))
+      const endR = split.length > 7 ? officialParseFloat(split[7]) : startR
+      const endG = split.length > 8 ? officialParseFloat(split[8]) : startG
+      const endB = split.length > 9 ? officialParseFloat(split[9]) : startB
       const startValue: Colour = { r: startR, g: startG, b: startB }
       const endValue: Colour = { r: endR, g: endG, b: endB }
       group.colour.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue, endValue })
       break
     }
     case 'P': {
-      const kind = split[4]
+      const kind = field(split, 4)
       const instant = startTime === endTime
       if (kind === 'A') {
         group.additive.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue: true, endValue: instant })
@@ -350,16 +352,18 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
       const split = content.split(',')
 
       if (depth === 0) {
+        // 官方 LegacyStoryboardDecoder.cs:114 只清 storyboardSprite，不清 currentCommandsGroup（:199 只在深度 1 重置它）。
         currentElement = null
-        currentGroup = null
-        const typeToken = split[0]
+        // 官方 LegacyStoryboardDecoder.cs:116 的 Enum.TryParse(split[0], out LegacyEventType)：名字与数字两种写法都认，匹配不到就什么都不建。
+        const type = officialParseEventType(split[0])
 
-        if (typeToken === 'Sprite' || typeToken === '4') {
-          const layer = layers.get(parseLayerName(split[1] ?? ''))
-          const origin = parseOrigin(split[2] ?? '')
-          const path = cleanFilename(split[3] ?? '')
-          const x = num(split[4])
-          const y = num(split[5])
+        if (type === 4) {
+          // 官方 :156-162：layer、origin、path、x、y 都是必需字段（索引访问），坐标按 MAX_COORDINATE_VALUE 限制（:159-160）。
+          const layer = layers.get(parseLayerName(field(split, 1)))
+          const origin = parseOrigin(field(split, 2))
+          const path = cleanFilename(field(split, 3))
+          const x = officialParseFloat(field(split, 4), MAX_COORDINATE_VALUE)
+          const y = officialParseFloat(field(split, 5), MAX_COORDINATE_VALUE)
           const sprite: StoryboardSprite = {
             kind: 'sprite',
             layer: layer.name,
@@ -374,14 +378,15 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
           }
           layer.elements.push(sprite)
           currentElement = sprite
-        } else if (typeToken === 'Animation' || typeToken === '6') {
-          const layer = layers.get(parseLayerName(split[1] ?? ''))
-          const origin = parseOrigin(split[2] ?? '')
-          const path = cleanFilename(split[3] ?? '')
-          const x = num(split[4])
-          const y = num(split[5])
-          const frameCount = Math.max(1, Number.parseInt(split[6] ?? '1', 10) || 1)
-          const frameDelayMs = num(split[7], 0)
+        } else if (type === 6) {
+          // 官方 :171-174：坐标 MAX_COORDINATE_VALUE；帧数 ParseInt（官方允许 0 与负数，本仓渲染侧夹到至少一帧，见 rules.txt F 节）；帧延迟 ParseDouble。
+          const layer = layers.get(parseLayerName(field(split, 1)))
+          const origin = parseOrigin(field(split, 2))
+          const path = cleanFilename(field(split, 3))
+          const x = officialParseFloat(field(split, 4), MAX_COORDINATE_VALUE)
+          const y = officialParseFloat(field(split, 5), MAX_COORDINATE_VALUE)
+          const frameCount = Math.max(1, officialParseInt(field(split, 6)))
+          const frameDelayMs = officialParseDouble(field(split, 7))
           const sprite: StoryboardSprite = {
             kind: 'animation',
             layer: layer.name,
@@ -396,26 +401,27 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
           }
           layer.elements.push(sprite)
           currentElement = sprite
-        } else if (typeToken === 'Video' || typeToken === '1') {
+        } else if (type === 1) {
           // 官方 LegacyStoryboardDecoder.cs:137-151。偏移按官方 Parsing.ParseInt 读（:139，见 parseVideoOffset），不加 24 ms。
           // 偏移不合格时 parseVideoOffset 抛错，整行由逐行 catch 丢掉（官方 LegacyDecoder.cs:66-72 同样逐行丢弃）。
           // 扩展名不在白名单时整行丢弃（:147-148）。depth 0 行开头已把 currentElement 清成 null（官方 :114），
           // 所以后面的命令行没有地方挂，照官方落空。
           const offset = parseVideoOffset(split[1])
-          const path = cleanFilename(split[2] ?? '')
+          const path = cleanFilename(field(split, 2))
           if (VIDEO_EXTENSIONS.has(videoExtension(path))) {
             const video: StoryboardVideo = { kind: 'video', startTime: offset, path, commands: emptyCommandGroup(), loops: [] }
             layers.get('Video').elements.push(video)
             currentElement = video
           }
-        } else if (typeToken === 'Sample' || typeToken === '5') {
-          const layer = layers.get(parseLayerName(split[2] ?? ''))
+        } else if (type === 5) {
+          // 官方 :188-192：time、layer、path 必需；音量 ParseFloat（缺省 100），存 (int)volume，C# 截断向零。
+          const layer = layers.get(parseLayerName(field(split, 2)))
           const sample: StoryboardSample = {
             kind: 'sample',
             layer: layer.name,
-            time: num(split[1]),
-            path: cleanFilename(split[3] ?? ''),
-            volume: split.length > 4 ? num(split[4], 100) : 100,
+            time: officialParseDouble(field(split, 1)),
+            path: cleanFilename(field(split, 3)),
+            volume: split.length > 4 ? Math.trunc(Math.fround(officialParseFloat(split[4]))) : 100,
           }
           layer.elements.push(sample)
         }
@@ -429,13 +435,20 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
 
       const commandType = split[0]
       if (commandType === 'L') {
-        const loopStartTime = num(split[1])
-        const repeatCount = Number.parseInt(split[2] ?? '1', 10) || 0
+        // 官方 :219-220：ParseDouble(split[1])、ParseInt(split[2])；不合格抛错，currentGroup 保持为元素自身（:199）。
+        const loopStartTime = officialParseDouble(field(split, 1))
+        const repeatCount = officialParseInt(field(split, 2))
         const loop: LoopGroup = { loopStartTime, totalIterations: Math.max(1, repeatCount), commands: emptyCommandGroup() }
         currentElement?.loops.push(loop)
         currentGroup = loop.commands
       } else if (commandType === 'T') {
-        // 触发组：显式忽略——消费掉这一行与它名下的嵌套命令行，不建模、不报错。
+        // 触发组：官方 :207-212 的字段解析照做（split[1] 必需，split[2..4] 存在时按数解析，不合格抛错）。
+        // 合法的触发组：显式忽略——消费掉这一行与它名下的嵌套命令行，不建模（文件头说明）。
+        // 不合格的触发组抛错，currentGroup 保持为元素自身（官方 :199，子命令挂回精灵）。
+        if (split.length < 2) throw new Error('storyboard: trigger line without a name')
+        if (split.length > 2) officialParseDouble(split[2])
+        if (split.length > 3) officialParseDouble(split[3])
+        if (split.length > 4) officialParseInt(split[4])
         currentGroup = null
       } else {
         applyCommandLine(currentGroup, split)

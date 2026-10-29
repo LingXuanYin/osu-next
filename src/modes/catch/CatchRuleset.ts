@@ -709,7 +709,13 @@ export class CatchRuleset implements ModeRuleset {
   }
 
   private judge(o: CatchObjectState, trackTimeMs: number, catchAtMs: number): void {
-    const canCatch = o.x >= this.catcherXState - this.catchWidthHalf && o.x <= this.catcherXState + this.catchWidthHalf
+    // 官方 `Catcher.cs:197-202` CanCatch：`X`、`halfCatchWidth`、`EffectiveX` 都是 float，比较在 float 上做。
+    // 本仓的接盘位置在 double 里累积，物件 x 也可能是 double 算术的结果（convert.ts 的滑条、转盘偏移）；
+    // 判定前统一按 float 舍入，否则边界上的物件会差一个 float ulp 而漏接（`CatchRuleset.test.mts` 的「可捕获宽度边界」）。
+    const catcherX = Math.fround(this.catcherXState)
+    const halfCatchWidth = Math.fround(this.catchWidthHalf)
+    const objectX = Math.fround(o.x)
+    const canCatch = objectX >= Math.fround(catcherX - halfCatchWidth) && objectX <= Math.fround(catcherX + halfCatchWidth)
     const result = canCatch ? o.maxResult : defaultMinResultFor(o.maxResult)
 
     o.judged = true
