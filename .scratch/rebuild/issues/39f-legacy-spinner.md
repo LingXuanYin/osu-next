@@ -70,3 +70,8 @@
 
 - 本票原范围是「新旧两套转盘贴图的渲染」。**本条补的是同一批皮肤开关的语义消费**，与原范围共用同一个渲染函数，因此并进本票而不是另开票。
 - 故事 22 的「转盘 RPM 与状态文字显示」**不归本票**——它并入了 **17b**（osu 游玩反馈视觉）。本票只负责 `SpinnerFrequencyModulate` 这条音轨通道。
+
+## 补充（2026-10-29，leader，17b 第一阶段审查）
+
+- 转盘读数的分工：17b 做内置外观（Argon）的 RPM 显示；本票做旧版转盘自带的 RPM 计数（`osu.Game.Rulesets.Osu/Skinning/Legacy/LegacySpinner.cs:73-86`、`:140-142`，`spinner-rpm` 底图加分数字体），并把 RPM 接进 `SpinnerFrequencyModulate`。两边读同一个 `OsuRuleset` 的 `rpm`。17b S1 把 `rpm` 的窗口起点照官方改了（`osu.Game.Rulesets.Osu/Skinning/Default/SpinnerSpmCalculator.cs:47-53`）。17b 票面原来写的「谁先落地谁接 RPM」作废。
+- 旧版 RPM 计数的数字用皮肤的分数字体（`LegacyFont.Score`），与 39e 的字形查找同一条路。

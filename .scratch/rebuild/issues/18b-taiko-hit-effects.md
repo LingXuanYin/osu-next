@@ -86,3 +86,9 @@
 - **D335 旧版命中爆炸与判定文字隐藏**：导入皮肤有 `taiko-hit0` / `taiko-hit100` / `taiko-hit300`（强击另有 `k` 图）时，命中爆炸换成 `LegacyHitExplosion`（`TaikoLegacySkinTransformer.cs:171-190`）；有 `taiko-hit300` 时 kiai 爆炸换成空（`:192-198`），判定文字整个隐藏（`:96-103`）。
 - 门的判法、贴图名映射与显示上限照 39j 2a 的写法（`src/skin/import/legacyNames.ts` 的 taiko 段、`src/modes/taiko/skinTextureBridge.ts`）。
 - kiai 的读法见 39j「第一阶段审查」第 4 条：17b、18b、39j 用同一个 kiai 通道，审 17b 第一阶段时定。
+
+## kiai 通道定下（2026-10-29，leader，审 17b 第一阶段）
+
+- 拍点与 kiai 复用 `src/shell/beatSync.ts`。官方 `BeatSyncedContainer` 的语义（提前量、`OnNewBeat` 在哪一拍触发、取哪个时刻的 effect 点）由 17b S1 补进 `beatSync.ts`，配单测，taiko 这边直接用。
+- 谱面控制点由各 ruleset 只读暴露：osu 由 17b S1 加；`TaikoRuleset.ts` 由 18b、39j 里先动它的那张加，另一张复用。
+- 见 `rebuild/issues/17b-osu-play-feedback-visual.md`「第一阶段审查」裁定 5。

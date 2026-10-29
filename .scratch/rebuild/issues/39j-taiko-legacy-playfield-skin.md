@@ -77,3 +77,9 @@
 - 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/39j-evidence/seg2a-brief.md)。工作树 `.claude/worktrees/39j`，起点 `lane/39j` = `d60f4795`。
 - 内容：D313（没有 `skin.ini` 时版本号取最新版，改在导入层，列出全部消费方与 2b 的回归清单）；`legacyNames.ts` taiko 段的映射；`skinTextureBridge.ts` 的显示上限；新的纯函数模块 `src/modes/taiko/legacyPlayfield.ts`（鼓面位置表两支、镜像、按键透明度曲线、判定圈缩放、右条几何）与单测；单测层面的拔线三根。
 - 查过各道的三点 diff：`loadOsk.ts`、`skinTextureBridge.ts` 没有别的道在改；`legacyNames.ts` 只有 `lane/39h` 改 mania 那一段。
+
+## kiai 通道定下（2026-10-29，leader，审 17b 第一阶段）
+
+- 拍点与 kiai 复用 `src/shell/beatSync.ts`。官方 `BeatSyncedContainer` 的语义（提前量、`OnNewBeat` 在哪一拍触发、取哪个时刻的 effect 点）由 17b S1 补进 `beatSync.ts`，配单测，taiko 这边直接用。
+- 谱面控制点由各 ruleset 只读暴露：osu 由 17b S1 加；`TaikoRuleset.ts` 由 18b、39j 里先动它的那张加，另一张复用。
+- 见 `rebuild/issues/17b-osu-play-feedback-visual.md`「第一阶段审查」裁定 5。
