@@ -5,9 +5,13 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { parseBeatmap } from '../../beatmap/parser.ts'
 import type { HitSample } from '../../beatmap/types.ts'
+import { applyModsToBeatmap } from '../../mods/applyModsToBeatmap.ts'
 import { DotNetRandom } from '../../mods/dotnetRandom.ts'
-import type { TaikoDrumRollDef, TaikoHitDef, TaikoHitType, TaikoObjectDef, TaikoSwellDef } from './convert.ts'
+import { convertTaikoBeatmap, type TaikoDrumRollDef, type TaikoHitDef, type TaikoHitType, type TaikoObjectDef, type TaikoSwellDef } from './convert.ts'
 import { applyTaikoRandom, setTaikoHitType } from './taikoRandom.ts'
 
 function sample(name: HitSample['name'], volume = 100, extra: Partial<HitSample> = {}): HitSample {
@@ -121,3 +125,63 @@ test('同种子两次结果逐项相等，不同种子不同', () => {
   assert.equal(a, b)
   assert.notEqual(a, c)
 })
+
+// ---------------------------------------------------------------------------------------------------------------- 对照官方 oracle（22f 段 A2）
+//
+// 期望值来自 `src/mods/fixtures/oracle-22f/playable-taiko.json`：pinned-b11b274d 的官方 `TaikoModRandom` 对 ppy 的合成夹具实跑，种子经官方
+// `APIMod` 写进 mod（`node tools/ref/diffcalc-oracle/run.mjs --profile 22f`）。测试里不抄任何一个值。比对的是每个物件的类型、起始时间，
+// 以及每个 Hit 的咚咔、强击与采样名列表（官方 `Hit.Type` 的 setter 同步改采样：改成咔追加 hitclap，改成咚去掉 hitclap 与 hitwhistle）。
+// 不涉及浮点，所以精确相等，没有容差。
+
+interface OracleTaikoObject {
+  readonly type: 'Hit' | 'DrumRoll' | 'Swell'
+  readonly startTime: number
+  readonly endTime: number
+  readonly hitType?: 'Centre' | 'Rim'
+  readonly strong?: boolean
+  readonly samples?: readonly string[]
+}
+
+interface OracleTaikoJob {
+  readonly fixture: string
+  readonly mods: readonly { readonly acronym: string; readonly settings: Record<string, number | boolean | string | null> }[]
+  readonly objects: readonly OracleTaikoObject[]
+}
+
+const taikoOracle = JSON.parse(readFileSync(fileURLToPath(new URL('../../mods/fixtures/oracle-22f/playable-taiko.json', import.meta.url)), 'utf8')) as { readonly jobs: readonly OracleTaikoJob[] }
+const taikoRandomJobs = taikoOracle.jobs.filter((j) => j.mods.some((m) => m.acronym === 'RD'))
+const TAIKO_KIND = { Hit: 'hit', DrumRoll: 'drumroll', Swell: 'swell' } as const
+
+test('oracle 里有 taiko 的 RD 作业：三个以上的种子，含带强击的夹具', () => {
+  assert.ok(new Set(taikoRandomJobs.map((j) => j.mods[0]!.settings['seed'])).size >= 3)
+  assert.ok(taikoRandomJobs.some((j) => j.fixture.endsWith('diffcalc-test-strong.osu')))
+})
+
+for (const job of taikoRandomJobs) {
+  const seed = job.mods.find((m) => m.acronym === 'RD')!.settings['seed'] as number
+  test(`taiko ${job.fixture.split('/').pop()} [RD seed=${seed}]：每个 Hit 的咚咔、强击与采样名、每个物件的类型与时间等于官方`, () => {
+    const raw = parseBeatmap(readFileSync(fileURLToPath(new URL(job.fixture, new URL('../../../', import.meta.url))), 'utf8'), { onWarning: () => {} })
+    const played = applyModsToBeatmap(raw, [])
+    const before = convertTaikoBeatmap(played, { rawDifficulty: raw.difficulty }).objects
+    const out = applyTaikoRandom(before, new DotNetRandom(seed))
+    assert.equal(out.length, job.objects.length, '物件数')
+
+    let changedType = 0
+    let changedSamples = 0
+    job.objects.forEach((o, i) => {
+      const u = out[i]!
+      assert.equal(u.kind, TAIKO_KIND[o.type], `#${i} 类型`)
+      assert.equal(u.time, o.startTime, `#${i} 起始时间`)
+      if (u.kind !== 'hit') return
+      assert.equal(u.hitType, o.hitType === 'Centre' ? 'centre' : 'rim', `#${i} 咚咔`)
+      assert.equal(u.isStrong, o.strong, `#${i} 强击`)
+      assert.deepEqual(u.samples.map((s) => s.name), o.samples, `#${i} 采样名`)
+      const b = before[i] as TaikoHitDef
+      if (b.hitType !== u.hitType) changedType++
+      if (b.samples.length !== u.samples.length) changedSamples++
+    })
+    // 前提：这个种子确实改了一部分音符（否则对 oracle 的相等什么也没证明），也改了采样。
+    assert.ok(changedType > 0, '前提：RD 改了一部分咚咔')
+    assert.ok(changedSamples > 0, '前提：RD 同步改了采样')
+  })
+}

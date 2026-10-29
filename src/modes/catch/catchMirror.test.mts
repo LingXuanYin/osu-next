@@ -6,8 +6,13 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { parseBeatmap } from '../../beatmap/parser.ts'
+import { applyModsToBeatmap } from '../../mods/applyModsToBeatmap.ts'
+import { catchHardRockOffsetsForMods } from '../../mods/catchHardRockOffset.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
-import type { CatchGameplayObject, CatchObjectKind } from './convert.ts'
+import { convertBeatmapToCatchObjects, type CatchGameplayObject, type CatchObjectKind } from './convert.ts'
 import { mirrorCatchJuiceStreamPath, mirrorCatchObjects, mirrorCatchX } from './catchMirror.ts'
 
 /** `CatchPlayfield.WIDTH`（CatchPlayfield.cs:24）。 */
@@ -140,3 +145,83 @@ test('果汁流镜像后，嵌套物件的位置（起点 + 路径点）与镜�
   assert.ok(mirroredPoint)
   assert.equal(WIDTH - O + mirroredPoint.x, mirrorCatchX(O + p.x))
 })
+
+// ---------------------------------------------------------------------------------------------------------------- 对照官方 oracle（22f 段 A2）
+//
+// 期望值来自 `src/mods/fixtures/oracle-22f/playable-catch.json`：pinned-b11b274d 的官方 `CatchModMirror` 对 ppy 的合成夹具实跑
+// （`node tools/ref/diffcalc-oracle/run.mjs --profile 22f`），含 osu!→catch 转谱的 ppy 谱面（水果、果汁流、香蕉）与开 HR 偏移的一份（MR 在 P9，
+// 晚于 HR 的偏移）。输入是本仓转谱之后的物件流（`convertBeatmapToCatchObjects`，HR 偏移已施加），官方的 JuiceStream / BananaShower 展开成嵌套物件、
+// 按开始时间稳定排序（与 `src/modes/oraclePlayable.test.mts` 的 catch 比对同一写法）。
+//
+// 容差：位置 `CATCH_X_TOLERANCE = 1e-4` osu!px。官方的镜像是 float 的两步（`512 - OriginalX`、`-XOffset`，再 `EffectiveX = clamp(OriginalX + XOffset)`），
+// 本端口是对有效位置的一步 double 运算（`512 - x`），两者等价（I4，A1 已核），差只在 float32 舍入的最后一位；在 [256, 512) 里一个 ULP 是 3.05e-5，
+// 两步舍入最多差两个。时间 `1e-9` ms（与 oraclePlayable 同，一个 repeat 滑条里有 1e-13 ms 的加法顺序差）。
+
+const CATCH_X_TOLERANCE = 1e-4
+const CATCH_TIME_TOLERANCE = 1e-9
+
+interface OracleCatchObject {
+  readonly type: 'Fruit' | 'Droplet' | 'TinyDroplet' | 'Banana' | 'JuiceStream' | 'BananaShower'
+  readonly startTime: number
+  readonly x: number
+  readonly hyperDash?: boolean
+  readonly hyperDashTarget?: { readonly x: number; readonly startTime: number } | null
+  readonly nested?: readonly OracleCatchObject[]
+}
+
+interface OracleCatchJob {
+  readonly fixture: string
+  readonly sourceRuleset: string
+  readonly mods: readonly { readonly acronym: string; readonly settings: Record<string, number | boolean | string | null> }[]
+  readonly objects: readonly OracleCatchObject[]
+}
+
+const catchOracle = JSON.parse(readFileSync(fileURLToPath(new URL('../../mods/fixtures/oracle-22f/playable-catch.json', import.meta.url)), 'utf8')) as { readonly jobs: readonly OracleCatchJob[] }
+const catchMirrorJobs = catchOracle.jobs.filter((j) => j.mods.some((m) => m.acronym === 'MR'))
+const CATCH_KIND = { Fruit: 'fruit', Droplet: 'droplet', TinyDroplet: 'tinyDroplet', Banana: 'banana' } as const
+
+function flattenCatchOracle(objects: readonly OracleCatchObject[]): OracleCatchObject[] {
+  return objects
+    .flatMap((o) => (o.nested ? [...o.nested] : [o]))
+    .map((o, i) => ({ o, i }))
+    .sort((a, b) => a.o.startTime - b.o.startTime || a.i - b.i)
+    .map((e) => e.o)
+}
+
+test('oracle 里有 catch 的 MR 作业：原生谱、osu!→catch 转谱（含果汁流与香蕉）、开 HR 偏移的一份', () => {
+  assert.ok(catchMirrorJobs.some((j) => j.sourceRuleset === 'catch'))
+  assert.ok(catchMirrorJobs.some((j) => j.sourceRuleset === 'osu' && j.fixture.endsWith('/osu/fixtures/diffcalc-test.osu')))
+  assert.ok(catchMirrorJobs.some((j) => j.mods.some((m) => m.acronym === 'HR')))
+  const kinds = new Set(catchMirrorJobs.flatMap((j) => flattenCatchOracle(j.objects).map((o) => o.type)))
+  for (const k of ['Fruit', 'Droplet', 'TinyDroplet', 'Banana']) assert.ok(kinds.has(k as OracleCatchObject['type']), `前提：夹具里有 ${k}`)
+})
+
+for (const job of catchMirrorJobs) {
+  const names = job.mods.map((m) => m.acronym)
+  test(`catch ${job.fixture.split('/').pop()} (${job.sourceRuleset}) [${names.join('+')}]：镜像之后每个物件的有效位置与 hyper dash 目标等于官方`, () => {
+    const raw = parseBeatmap(readFileSync(fileURLToPath(new URL(job.fixture, new URL('../../../', import.meta.url))), 'utf8'), { onWarning: () => {} })
+    const asCatch = { ...raw, general: { ...raw.general, mode: 'catch' as const } }
+    const others = names.filter((a) => a !== 'MR')
+    const played = applyModsToBeatmap(asCatch, others)
+    const converted = convertBeatmapToCatchObjects(played, { hardRockOffsets: catchHardRockOffsetsForMods(others) }).objects
+    const out = mirrorCatchObjects(converted)
+    const expected = flattenCatchOracle(job.objects)
+    assert.equal(out.length, expected.length, '物件数')
+
+    expected.forEach((o, i) => {
+      const u = out[i]!
+      assert.equal(u.kind, CATCH_KIND[o.type as keyof typeof CATCH_KIND], `#${i} 类型`)
+      assert.ok(Math.abs(u.time - o.startTime) <= CATCH_TIME_TOLERANCE, `#${i} 时间 ours=${u.time} oracle=${o.startTime}`)
+      assert.ok(Math.abs(u.x - Math.fround(o.x)) <= CATCH_X_TOLERANCE, `#${i}（${o.type}）x ours=${u.x} oracle=${o.x}`)
+      if (o.hyperDash !== undefined) assert.equal(u.hyperDashTarget !== null, o.hyperDash, `#${i} hyperdash`)
+      if (o.hyperDashTarget) {
+        assert.ok(u.hyperDashTarget, `#${i} hyperdash 目标`)
+        assert.ok(Math.abs(u.hyperDashTarget.x - Math.fround(o.hyperDashTarget.x)) <= CATCH_X_TOLERANCE, `#${i} hyperdash 目标 x ours=${u.hyperDashTarget.x} oracle=${o.hyperDashTarget.x}`)
+        assert.ok(Math.abs(u.hyperDashTarget.time - o.hyperDashTarget.startTime) <= CATCH_TIME_TOLERANCE, `#${i} hyperdash 目标时间`)
+      }
+    })
+
+    // 前提：镜像确实挪动了物件。
+    assert.ok(out.some((u, i) => Math.abs(u.x - converted[i]!.x) > 1), '前提：MR 挪动了物件')
+  })
+}

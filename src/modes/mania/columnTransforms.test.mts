@@ -7,8 +7,13 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { parseBeatmap } from '../../beatmap/parser.ts'
+import { applyModsToBeatmap } from '../../mods/applyModsToBeatmap.ts'
 import { DotNetRandom } from '../../mods/dotnetRandom.ts'
 import { applyManiaMirror, applyManiaRandom, maniaMirrorColumn, maniaRandomColumnMap } from './columnTransforms.ts'
+import { ManiaRuleset } from './ManiaRuleset.ts'
 
 interface Note {
   readonly kind: 'tap' | 'hold'
@@ -111,3 +116,66 @@ test('applyManiaRandom 同一种子的结果逐字节相同', () => {
   const notes: Note[] = Array.from({ length: 8 }, (_, c) => ({ kind: 'tap', column: c % 4, time: c, tag: 't' }))
   assert.equal(JSON.stringify(applyManiaRandom(notes, 4, new DotNetRandom(9))), JSON.stringify(applyManiaRandom(notes, 4, new DotNetRandom(9))))
 })
+
+// ---------------------------------------------------------------------------------------------------------------- 对照官方 oracle（22f 段 A2）
+//
+// 期望值来自 `src/mods/fixtures/oracle-22f/playable-mania.json`：pinned-b11b274d 的官方 `ManiaModRandom`（种子经官方 `APIMod` 写进 mod）与
+// `ManiaModMirror` 对 ppy 的合成夹具实跑（`node tools/ref/diffcalc-oracle/run.mjs --profile 22f`）。输入是本仓转谱之后的物件（`ManiaRuleset.columnObjects`），
+// 列数取 `stageSplit.effectiveTotalColumns`。比对每个物件的列：纯整数，精确相等，没有容差。
+
+interface OracleManiaObject {
+  readonly type: 'Note' | 'HoldNote'
+  readonly startTime: number
+  readonly column: number
+}
+
+interface OracleManiaJob {
+  readonly fixture: string
+  readonly mods: readonly { readonly acronym: string; readonly settings: Record<string, number | boolean | string | null> }[]
+  readonly columns: number
+  readonly objects: readonly OracleManiaObject[]
+}
+
+const maniaOracle = JSON.parse(readFileSync(fileURLToPath(new URL('../../mods/fixtures/oracle-22f/playable-mania.json', import.meta.url)), 'utf8')) as { readonly jobs: readonly OracleManiaJob[] }
+
+function loadManiaColumns(job: OracleManiaJob): { objects: ManiaRuleset['columnObjects']; total: number } {
+  const raw = parseBeatmap(readFileSync(fileURLToPath(new URL(job.fixture, new URL('../../../', import.meta.url))), 'utf8'), { onWarning: () => {} })
+  const played = applyModsToBeatmap(raw, [])
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(played, { mods: [], rawDifficulty: raw.difficulty })
+  return { objects: ruleset.columnObjects, total: ruleset.stageSplit.effectiveTotalColumns }
+}
+
+const maniaRandomJobs = maniaOracle.jobs.filter((j) => j.mods.some((m) => m.acronym === 'RD'))
+const maniaMirrorJobs = maniaOracle.jobs.filter((j) => j.mods.some((m) => m.acronym === 'MR'))
+
+test('oracle 里有 mania 的 RD 与 MR 作业：四个种子', () => {
+  assert.equal(new Set(maniaRandomJobs.map((j) => j.mods[0]!.settings['seed'])).size, 4)
+  assert.ok(maniaMirrorJobs.length >= 1)
+})
+
+for (const job of maniaRandomJobs) {
+  const seed = job.mods.find((m) => m.acronym === 'RD')!.settings['seed'] as number
+  test(`mania [RD seed=${seed}]：每个物件的列等于官方（列的置换由 ${job.columns} 次 next() 键排序得到）`, () => {
+    const { objects, total } = loadManiaColumns(job)
+    assert.equal(total, job.columns, '列数')
+    const out = applyManiaRandom(objects, total, new DotNetRandom(seed))
+    assert.equal(out.length, job.objects.length, '物件数')
+    job.objects.forEach((o, i) => {
+      assert.equal(out[i]!.column, o.column, `#${i} 列`)
+      assert.equal(out[i]!.kind, o.type === 'Note' ? 'tap' : 'hold', `#${i} 类型`)
+    })
+    // 前提：置换不是恒等，且确实有物件换了列。
+    assert.ok(out.some((u, i) => u.column !== objects[i]!.column), '前提：RD 改了一部分列')
+  })
+}
+
+for (const job of maniaMirrorJobs) {
+  test('mania [MR]：每个物件的列等于官方（总列数 - 1 - 旧列）', () => {
+    const { objects, total } = loadManiaColumns(job)
+    const out = applyManiaMirror(objects, total)
+    assert.equal(out.length, job.objects.length, '物件数')
+    job.objects.forEach((o, i) => assert.equal(out[i]!.column, o.column, `#${i} 列`))
+    assert.ok(out.some((u, i) => u.column !== objects[i]!.column), '前提：MR 改了一部分列')
+  })
+}

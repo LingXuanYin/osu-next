@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 // Official difficulty oracle runner (see README.md).
 //
-//   node tools/ref/diffcalc-oracle/run.mjs [--clean] [--no-copy] [--calibrate-only] [--tag <tag>]
+//   node tools/ref/diffcalc-oracle/run.mjs [--clean] [--no-copy] [--calibrate-only] [--tag <tag>] [--profile 22f]
+//
+// --profile 22f (ticket 22f): run ONLY the mod-settings job list (Random / Mirror / Difficulty Adjust with settings, jobs below) and write it to
+// src/mods/fixtures/oracle-22f/ (built in .tmp/diffcalc-oracle/out-22f/). Without the option nothing below changes.
+// OW_ORACLE_NUGET_DIR (env): use that directory as the NuGet package cache instead of .tmp/diffcalc-oracle/nuget (disk-saving: point it at
+// another checkout's cache). Unset, nothing changes.
 //
 // 1. exports the pinned ppy/osu tree once (`git archive`, never a checkout) into
 //    .tmp/diffcalc-oracle/osu-<shortsha>/ ;
@@ -28,17 +33,22 @@ const option = (name, fallback) => {
 }
 
 const TAG = option('--tag', 'pinned-b11b274d')
+const PROFILE = option('--profile', null)
+if (PROFILE !== null && PROFILE !== '22f') {
+  console.error(`[oracle] unknown --profile ${PROFILE} (only 22f)`)
+  process.exit(1)
+}
 const refRoot = resolve(process.env.OW_REF_ROOT ?? join(repoRoot, '..', 'ppy-osu-ref'))
 const refOsu = join(refRoot, 'osu')
 const work = join(repoRoot, '.tmp', 'diffcalc-oracle')
-const outDirRepo = join(repoRoot, 'src', 'difficulty', 'fixtures', 'oracle')
-const outDirWork = join(work, 'out')
+const outDirRepo = PROFILE === '22f' ? join(repoRoot, 'src', 'mods', 'fixtures', 'oracle-22f') : join(repoRoot, 'src', 'difficulty', 'fixtures', 'oracle')
+const outDirWork = PROFILE === '22f' ? join(work, 'out-22f') : join(work, 'out')
 const csproj = join(here, 'DiffcalcOracle.csproj')
 
 const env = {
   ...process.env,
   // Keep every file the toolchain writes inside the workspace.
-  NUGET_PACKAGES: join(work, 'nuget'),
+  NUGET_PACKAGES: process.env.OW_ORACLE_NUGET_DIR ? resolve(process.env.OW_ORACLE_NUGET_DIR) : join(work, 'nuget'),
   NUGET_HTTP_CACHE_PATH: join(work, 'nuget-http-cache'),
   NUGET_PLUGINS_CACHE_PATH: join(work, 'nuget-plugins-cache'),
   DOTNET_CLI_HOME: join(work, 'dotnet-home'),
@@ -68,7 +78,7 @@ function capture(cmd, cmdArgs, opts = {}) {
   return r.stdout.trim()
 }
 
-for (const d of ['', 'nuget', 'nuget-http-cache', 'nuget-plugins-cache', 'dotnet-home', 'tmp', 'out']) mkdirSync(join(work, d), { recursive: true })
+for (const d of ['', process.env.OW_ORACLE_NUGET_DIR ? null : 'nuget', 'nuget-http-cache', 'nuget-plugins-cache', 'dotnet-home', 'tmp', PROFILE === '22f' ? 'out-22f' : 'out']) if (d !== null) mkdirSync(join(work, d), { recursive: true })
 
 // ---------------------------------------------------------------- 1. export the pinned tree
 const t0 = performance.now()
@@ -178,9 +188,69 @@ jobs.playable.catch = playable('catch', { mods: [[], ['HR'], ['EZ']], hardRock: 
 jobs.playable.mania = playable('mania', { mods: [[], ['HR'], ['EZ']] })
 jobs.playable.osu = playable('osu', { mods: [[], ['HR'], ['EZ']] })
 
-const jobsPath = join(work, 'jobs.json')
-writeFileSync(jobsPath, JSON.stringify(jobs, null, 1) + '\n')
-console.log(`[oracle] jobs: difficulty ${jobs.difficulty.length}; playable ${Object.entries(jobs.playable).map(([k, v]) => `${k} ${v.length}`).join(', ')}`)
+// ---- 22f profile: the mod-settings job list. A mod is { acronym, settings } with the official APIMod snake_case setting names (the
+// oracle applies them through APIMod.ToMod and fails the job if the official bindable does not hold the requested value). Fixtures are ppy's
+// synthetic ones plus one written for this ticket (ow-rd-stack.osu, see its header). Nothing here is a community map.
+function jobs22f() {
+  const OSU = 'src/difficulty/osu/fixtures'
+  const mod = (acronym, settings) => ({ acronym, settings })
+  const rd = (seed, extra = {}) => mod('RD', { seed, ...extra })
+  const list = { difficulty: [], playable: { osu: [], taiko: [], catch: [], mania: [] } }
+  const add = (target, fixture, mods, source = target) => list.playable[target].push({ fixture, source, target, mods })
+
+  // osu RD: seeds x AngleSharpness (7 is the default, 3 and 10 are inside [1, 10] with precision 0.1), on a ppy fixture (33 sliders of all
+  // path types, 12 spinners) and on the fixture written for this ticket (stacks, 3/4 meter, over-long sliders). One RD+HR job: HR is
+  // applied (P6) before RD (P9), and stacking (P8) sits between them.
+  for (const seed of [1, 42, 2147483647]) for (const angle_sharpness of [7, 3]) add('osu', `${OSU}/diffcalc-test.osu`, [rd(seed, { angle_sharpness })])
+  for (const [seed, angle_sharpness] of [[7, 7], [-123456789, 10], [2024, 1]]) add('osu', 'src/mods/fixtures/oracle-22f/ow-rd-stack.osu', [rd(seed, { angle_sharpness })])
+  for (const angle_sharpness of [7, 3.5]) add('osu', `${OSU}/ow-hidden-stack.osu`, [rd(5, { angle_sharpness })])
+  add('osu', `${OSU}/diffcalc-test.osu`, ['HR', rd(42, { angle_sharpness: 7 })])
+  // The pre-RD state of the same maps: RD must leave StackHeight as stacking (P8) computed it, so the RD jobs' stackHeight is compared with these.
+  add('osu', `${OSU}/diffcalc-test.osu`, [])
+  add('osu', `${OSU}/diffcalc-test.osu`, ['HR'])
+  add('osu', 'src/mods/fixtures/oracle-22f/ow-rd-stack.osu', [])
+  add('osu', `${OSU}/ow-hidden-stack.osu`, [])
+
+  // osu MR: the three reflection axes (MirrorType 0 horizontal, 1 vertical, 2 both). Golden only: the comparison is segment B's.
+  for (const reflection of [0, 1, 2]) {
+    add('osu', `${OSU}/diffcalc-test.osu`, [mod('MR', { reflection })])
+    add('osu', 'src/mods/fixtures/oracle-22f/ow-rd-stack.osu', [mod('MR', { reflection })])
+  }
+
+  // DA, four rulesets. Golden only (segment B compares). Settings left out stay at their default (null = the beatmap's value).
+  add('osu', `${OSU}/diffcalc-test.osu`, [mod('DA', { circle_size: 6, approach_rate: 9.5, overall_difficulty: 8, drain_rate: 4 })])
+  add('osu', `${OSU}/diffcalc-test.osu`, [mod('DA', { approach_rate: 9 })])
+  add('osu', `${OSU}/diffcalc-test.osu`, [mod('DA', { extended_limits: true, approach_rate: 11, circle_size: 9.5 })])
+  add('taiko', 'src/difficulty/taiko/fixtures/diffcalc-test.osu', [mod('DA', { scroll_speed: 2 })])
+  add('taiko', 'src/difficulty/taiko/fixtures/diffcalc-test.osu', [mod('DA', { overall_difficulty: 3.5, drain_rate: 2, scroll_speed: 0.5 })])
+  add('taiko', 'src/difficulty/taiko/fixtures/diffcalc-test.osu', [mod('DA', { extended_limits: true, overall_difficulty: 11 })])
+  add('catch', 'src/difficulty/catch/fixtures/diffcalc-test.osu', [mod('DA', { circle_size: 3, approach_rate: 9, overall_difficulty: 6, drain_rate: 4 })])
+  add('catch', 'src/mods/fixtures/catch-conversion/hardrock-stream.osu', [mod('DA', { hard_rock_offsets: true })], 'osu')
+  add('catch', 'src/mods/fixtures/catch-conversion/hardrock-stream.osu', [mod('DA', { hard_rock_offsets: true, approach_rate: 10, circle_size: 5 })], 'osu')
+  add('mania', 'src/difficulty/mania/fixtures/diffcalc-test.osu', [mod('DA', { overall_difficulty: 9, drain_rate: 3 })])
+  add('mania', 'src/difficulty/mania/fixtures/diffcalc-test.osu', [mod('DA', { extended_limits: true, overall_difficulty: 14 })])
+
+  // taiko RD (native taiko fixtures only: the product does not convert osu! maps to taiko or mania), strong hits included.
+  for (const seed of [1, 42, 2147483647]) add('taiko', 'src/difficulty/taiko/fixtures/diffcalc-test.osu', [rd(seed)])
+  add('taiko', 'src/difficulty/taiko/fixtures/diffcalc-test-strong.osu', [rd(42)])
+
+  // mania RD and MR.
+  for (const seed of [1, 42, 2147483647, -5]) add('mania', 'src/difficulty/mania/fixtures/diffcalc-test.osu', [rd(seed)])
+  add('mania', 'src/difficulty/mania/fixtures/diffcalc-test.osu', [mod('MR', {})])
+
+  // catch MR: the native fixture, the osu!->catch conversion of the same ppy map (fruits, juice streams, bananas), and the HR fixture
+  // with and without HR offsets (MR runs in P9, after the HR offsets).
+  add('catch', 'src/difficulty/catch/fixtures/diffcalc-test.osu', [mod('MR', {})])
+  add('catch', `${OSU}/diffcalc-test.osu`, [mod('MR', {})], 'osu')
+  add('catch', 'src/mods/fixtures/catch-conversion/hardrock-stream.osu', [mod('MR', {})], 'osu')
+  add('catch', 'src/mods/fixtures/catch-conversion/hardrock-stream.osu', ['HR', mod('MR', {})], 'osu')
+  return list
+}
+
+const jobsToRun = PROFILE === '22f' ? jobs22f() : jobs
+const jobsPath = join(work, PROFILE === '22f' ? 'jobs-22f.json' : 'jobs.json')
+writeFileSync(jobsPath, JSON.stringify(jobsToRun, null, 1) + '\n')
+console.log(`[oracle] jobs${PROFILE ? ` (profile ${PROFILE})` : ''}: difficulty ${jobsToRun.difficulty.length}; playable ${Object.entries(jobsToRun.playable).map(([k, v]) => `${k} ${v.length}`).join(', ')}`)
 
 // ---------------------------------------------------------------- 3. calibrate (stop on any miss)
 const t2 = performance.now()
@@ -196,7 +266,7 @@ if (flag('--calibrate-only')) process.exit(0)
 
 // ---------------------------------------------------------------- 4. generate
 const t3 = performance.now()
-const genStatus = run('dotnet', [dll, 'generate', ...common, '--jobs', jobsPath, '--out-dir', outDirWork])
+const genStatus = run('dotnet', [dll, 'generate', ...common, '--jobs', jobsPath, '--out-dir', outDirWork, ...(PROFILE ? ['--profile', PROFILE] : [])])
 stamp('generation done', t3)
 if (genStatus !== 0) {
   console.error(`[oracle] generation reported failing jobs (exit ${genStatus}); outputs are in ${outDirWork} but were NOT copied into the repository.`)

@@ -29,7 +29,11 @@ node tools/ref/diffcalc-oracle/run.mjs              # 导出 → 构建 → 校�
 node tools/ref/diffcalc-oracle/run.mjs --clean      # 先删构建产物（保留 NuGet 缓存）再全流程重跑
 node tools/ref/diffcalc-oracle/run.mjs --no-copy    # 产出只留在 .tmp/diffcalc-oracle/out/
 node tools/ref/diffcalc-oracle/run.mjs --calibrate-only
+node tools/ref/diffcalc-oracle/run.mjs --profile 22f   # 22f：只跑「带 mod 设置」的作业清单，产出写进 src/mods/fixtures/oracle-22f/
 ```
+
+环境变量 `OW_ORACLE_NUGET_DIR`（可选）：用这个目录当 NuGet 包缓存，代替 `.tmp/diffcalc-oracle/nuget`（省磁盘：指向另一份检出里已有的缓存）。不设时行为不变。
+`--profile 22f` 与默认运行互不影响：默认运行（不带这个选项）的清单、字段、产出路径与产出字节都不变（22f 段 A2 前后各跑一遍，六个产出文件逐字节相同）。
 
 诊断（`22h-3b` 加，不改变 `run.mjs` 的任何行为；要现成的编译产物，先跑一次 `run.mjs` 或 `run.mjs --no-copy`）：
 
@@ -88,6 +92,25 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 - **判别力**：淡出起点退回读 `rawTimeFadeIn` 时，本夹具的 HD、HD+FL、HD+HR、HD+DT 行与 worker 路径变红；旧夹具的单独 HD 行仍绿（它们没有差分物件走进分支）。
 - **注释行**：本夹具的 `//` 注释放在 `osu file format v14` 之后，官方 diagnose 与生成都实跑通过，读到 65 个物件。放在格式头之前的写法没有实跑，只按源码推断：官方 `Decoder.GetDecoder` 只看第一个非空行的格式头，注释放在它前面会被拒。之后的行由官方 `ShouldSkipLine` 与本仓 `src/beatmap/parser.ts` 的 `shouldSkipLine` 跳过，两边读的都是 `//` 开头的行。
 
+### `--profile 22f`：带 mod 设置的作业（22f 段 A2）
+
+只跑 Random / Mirror / Difficulty Adjust（RD / MR / DA）的 `playable-*.json`，不跑星级，产出写进 `src/mods/fixtures/oracle-22f/`（含校准结果 `calibration.json` 与自造夹具 `ow-rd-stack.osu`）。清单在 `run.mjs` 的 `jobs22f()`。
+
+- **mod 设置**：作业里的一个 mod 可以写成 `{ "acronym": "RD", "settings": { "seed": 42, "angle_sharpness": 3 } }`，键是官方 `APIMod` 的 snake_case 设置名，值是 JSON 基本类型。`Common.cs` 的 `ModFactory.Create(ruleset, acronyms, settings)` 经官方 `APIMod.ToMod` 构造 mod（游戏读回成绩里的 mod 走的就是这条路）；`ToMod` 只在设置拷贝失败时写日志，所以再逐项读回官方 bindable 的值：键不存在、值被拒绝或被精度舍掉，都让这个作业失败，不会悄悄用默认值。枚举（`reflection`）写数值即可（0 水平、1 垂直、2 两者）。数组形式的 mod（`"HR"`）仍然可用，两种写法可以混写。
+- **额外的物件字段**（只在 `--profile 22f` 时输出，见「产出字段」）。
+- **作业**（共 osu 25、taiko 7、catch 7、mania 7）：
+  - osu RD：`diffcalc-test.osu`（3 个种子 × AngleSharpness 7 与 3）、`ow-rd-stack.osu`（3 组种子与 AngleSharpness，含 1 与 10 两端与负种子）、`ow-hidden-stack.osu`（AngleSharpness 7 与 3.5）、HR + RD；以及上述谱面不带 RD 的作业（RD 之前的状态：HR 之后、堆叠之后，用来核对「RD 不改堆叠高度」）。
+  - osu MR：三种反射轴 × 两份谱面（只出 golden，比对在 22f 段 B）。
+  - 四个模式的 DA：osu（CS/AR/OD/HP 各设、只设 AR、扩展域）、taiko（Scroll Speed 2 与 0.5、OD 扩展域）、catch（四项、`hard_rock_offsets`）、mania（OD/HP、扩展域 OD 14）（只出 golden）。
+  - taiko RD：`diffcalc-test.osu` 3 个种子、`diffcalc-test-strong.osu`。
+  - mania RD：4 个种子；mania MR。
+  - catch MR：原生谱、osu!→catch 转谱的 ppy 谱面（水果、果汁流、香蕉）、`hardrock-stream.osu` 加与不加 HR。
+- 所有谱面都是 ppy 的合成夹具或本仓自写的夹具，没有社区谱面。taiko、mania 只用原生夹具（本产品不做 osu!→taiko、osu!→mania 的转谱）。
+
+### 自造夹具 `ow-rd-stack.osu`（22f 段 A2）
+
+不是 ppy 的夹具，是本仓为 osu! 的 Random 写的：ppy 的夹具里没有 3/4 拍时间点、没有「圆叠在滑条末端」、没有够长的滑条。内容见文件头注释。40 个物件：叠放的圆（高度 2、1、0）、一个滑条与叠在它末端的圆（官方堆叠高度 −1、−2）、perfect curve / bezier（两个 span）/ linear（三个 span）/ catmull 滑条、一个转盘夹在圆之间、连续的「3 个以上物件后换连击」、跳到场地边缘的圆、3/4 拍时间点之后的物件（downbeat 与 beat 判断读拍号分子）、放不进场地的长滑条（水平 480 px、垂直 320 px）、四分之一拍的串。Catmull 滑条放在最后：本仓 `src/beatmap/sliderPath.ts` 没有官方 `OptimiseCatmull` 的那一步（推断，见 `src/modes/osu/osuRandom.test.mts` 文件头），它之后不能再跟别的物件，否则偏差会带进后面。
+
 ## 产出字段
 
 所有产出文件的头部一致：
@@ -119,6 +142,14 @@ mod 记录：`{"acronym": "DT", "settings": {…}}`，`settings` 是该 mod **�
 | catch | `x`（`EffectiveX`，已含偏移）、`originalX`、`xOffset`、`hyperDash`（可接住的物件才有）；`JuiceStream` / `BananaShower` 另有 `nested[]`（同样字段；水滴、小水滴、香蕉）。 |
 | mania | 作业级 `columns`（`ManiaBeatmap.TotalColumns`）、`stages`；物件 `type`（`Note`/`HoldNote`）、`column`。 |
 | osu | `x`、`y`（HR 翻转之后的 `Position`）、`stackHeight`、`radius`；`Slider` 另有 `endX`、`endY`（`EndPosition`）。 |
+
+`--profile 22f` 的产出另有：头部多一个 `profile` 字符串，作业的 `mods[].settings` 是该 mod 的全部设置（`DA` 的数值项未设时为 `null`）；`playable-osu.json` 头部多 `constants`（`OsuModRandom.playfield_diagonal` 用反射读出的值，与 `BASE_SIZE.LengthFast`、`BASE_SIZE.Length` 并列）。物件字段：
+
+| 文件 | 额外字段（只在 `--profile 22f`） |
+| --- | --- |
+| osu | `stackedX`、`stackedY`（`StackedPosition`，读的时候由 `Position` 与 `StackHeight` 算出）、`scale`、`timePreempt`、`newCombo`、`indexInCurrentCombo`；`Slider` 另有 `repeatCount`、`distance`（`Path.Distance`）、`expectedDistance`、`controlPoints[]`（`x`、`y`、`type`，`Linear`/`PerfectCurve`/`Catmull`/`BSpline`，`BSpline` 带 `degree` 时是 B 样条，不带是 Bézier；`null` 表示沿用上一段）、`nested[]`（头、尾、重复点、tick：`type`、`startTime`、`x`、`y`、`stackedX`、`stackedY`、`stackHeight`，重复点与 tick 有 `pathProgress`）。 |
+| taiko | `Hit` 另有 `samples[]`（采样名，`hitnormal`/`hitclap`/`hitwhistle`/`hitfinish`）。 |
+| catch | 可接住的物件另有 `hyperDashTarget`（`x`、`startTime`，没有则 `null`）。 |
 
 ### `calibration.json`
 
