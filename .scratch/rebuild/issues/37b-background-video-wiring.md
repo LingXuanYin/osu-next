@@ -213,3 +213,11 @@
 - 不开浏览器，haiku max，工作树 `lane/37b`（已并入集成分支）。[brief](../lane-reports-2026-10-01/37b-evidence/segB-brief.md)。
 - 做的是视频实体：`<video>` 经 Pixi `VideoSource` 画进 `StoryboardStage` 的视频槽，同步、摆放、淡入淡出、失败与撤销、状态钩子。短视频的淡入淡出照 framework 的 transform 规则核。画布比例改成「只有视频时也是 16:9」。
 - 不改 `GameplayScene.ts`（`lane/18b` 在改）、`Gameplay.svelte`、设置。
+
+## 段 B 重派（2026-10-30，leader）
+
+- 第一个实现方（haiku max）从 19:58Z 读到 21:05Z，之后 40 多分钟没有任何动作，规则表一行没写、`src/` 没动。leader 在 21:49Z 停掉了它。
+- 它的结论（同一属性多段 transform 怎么取舍）留在 `segB/progress.txt`。brief 加了「接手说明」，要求先落规则表。
+- 重派升到 **sonnet xhigh**：
+  - 这一段要读懂 framework 的 transform 调度、`VideoSource` 的生命周期，并设计可注入的假 `<video>`，是比较复杂的实现；
+  - haiku 这一回在读源码这一步停住了。
