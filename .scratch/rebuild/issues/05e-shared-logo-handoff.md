@@ -48,3 +48,8 @@
 - 这一段与 logo 移向选歌页页脚是同一次切屏，要求主菜单在切屏期间还挂着；本仓现在是立即卸载（`App.svelte:800-802`）。
 - `src/screens/menu/mainMenuState.ts:16` 那句「`EnteringMode` 没有对应物」一并改正。
 - 验收：端到端读按钮的宽度与透明度、整屏透明度、按钮行的位移，在 0、200、400 ms 附近对照官方曲线；拔线必须红。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 阻塞的 16b 已关。第一阶段只读、不开浏览器（haiku max）：规则表（每屏三个钩子，推进与返回两个方向，含 D308–D310、D319 的数值）、本仓三个 logo 与切屏挂卸的现状、既有 spec 的影响面、共享层与占位登记的设计、时钟注入、分段建议。[brief](../lane-reports-2026-10-01/05e-evidence/seg1-brief.md)；借 leader 工作树只读，笔记写在它的 `.tmp/05e/`。
+- 实现要等哪些在制分支并入（`App.svelte`、`MenuLogo.svelte`、`SongSelect.svelte`、`PlayerLoader.svelte`），审第一阶段时按实现方列的重叠定。

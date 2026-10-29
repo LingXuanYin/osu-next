@@ -36,3 +36,55 @@
 - port 块：**42210**。
 - `applyModsToBeatmap.ts` 与 22d（EZ 的 CS/AR）、22e（EZ 额外命）**同一文件**，必须串行。
 - 面板不得出现可勾选但无效的 mod。
+
+## 22k 第一阶段转来（2026-10-29，leader）
+
+- 22k 第一阶段审查裁定 6：Random、Mirror 四个模式都归本票，含 taiko 的 RD（spec 故事 60）与 mania 的 RD、MR（故事 125）。
+- 22k 实现方读到的事实（[22k-evidence/seg1/notes-02-mania-NR-CS-RD-MR.txt](../lane-reports-2026-10-01/22k-evidence/seg1/notes-02-mania-NR-CS-RD-MR.txt)、[notes-03-taiko.txt](../lane-reports-2026-10-01/22k-evidence/seg1/notes-03-taiko.txt)、[notes-06-findings.txt](../lane-reports-2026-10-01/22k-evidence/seg1/notes-06-findings.txt)，开工时回源再核）：
+  - taiko 与 mania 的 Random 的 acronym 都是 `RD`（`ModRandom.cs:15`）；种子是 `Seed ?? RNG.Next()`（`TaikoModRandom.cs:24`、`ManiaModRandom.cs:22`），设置项 `Seed` 在 `ModRandom.cs:19-20`。spec 60 写的「按内容哈希」与官方不符。
+  - 随机数用的是 .NET 的 `System.Random(int)`，算法不在参照树里。同种子要得到与官方相同的序列，得照 .NET 源码移植；开工时定。
+  - taiko 的 SW 与 RD 互斥（`TaikoModSwap.cs:23`）。SW 归 22k，谁后上谁加互斥组。
+  - 解析出来的种子要随回放存下（本票「要建什么」第 4 条），设置项走 22i 的模型。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 第一阶段只读、不开浏览器（haiku max），不等 22i：DA、MR、RD 四个模式的官方规则表（taiko 没有 MR、catch 没有 RD 要回源核实），RD 每个模式用随机数的调用序列，.NET 8 `System.Random(int)` 的算法与有没有现成的期望向量（从 dotnet/runtime v8.0.0 取源码，不在本机跑 `dotnet`），组合顺序里的相位，本仓现状与在制分支的重叠，分段建议。[brief](../lane-reports-2026-10-01/22f-evidence/seg1-brief.md)；借 leader 工作树只读，笔记写在它的 `.tmp/22f/`。
+- 实现照票面「阻塞于」：DA 的设置项等 22i 并入；`applyModsToBeatmap.ts` 与 22e 串行。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，笔记与官方源码副本入库在 [22f-evidence/seg1/](../lane-reports-2026-10-01/22f-evidence/seg1/)（`notes-01-DA.txt` 到 `notes-06-design.txt`）。
+
+**leader 回源核过的**
+- taiko 的 RD：顶层的 `Hit` 各抽一次 `rng.Next(2)`，0 为咚（`TaikoModRandom.cs:22-31`）；种子 `Seed.Value ??= RNG.Next()`，与 SW 互斥（`:18`）。
+- mania 的 RD：`Enumerable.Range(0, n).OrderBy(_ => rng.Next())` 得到列的置换，物件的列 = `shuffledColumns[旧列]`（`ManiaModRandom.cs:20-28`）。
+- osu 的 MR：设置 `Flipped axes`（水平、垂直、两者），与 HR 互斥（`OsuModMirror.cs:18-46`）；`Bindable<MirrorType>` 没给默认，取枚举的 0 值，即水平（笔记里的推断 I7 成立）。
+- taiko 的 DA 多一项 Scroll Speed：精度 0.05、域 [0.25, 4]，是对 `SliderMultiplier` 的乘子，不是绝对值（`TaikoModDifficultyAdjust.cs:15-22`、`:56-58`）。
+- 选中要配置的 mod 时，官方把它标成「待配置」，自动展开定制区（`Overlays/Mods/ModPanel.cs:79-83`），mod 本身照常生效。
+- .NET 的期望值：leader 从 dotnet/runtime v8.0.0 取到微软自己的单测 `src/libraries/System.Runtime.Extensions/tests/System/Random.cs`，其中 `ExpectedValues`（:299-336）列了种子 0–19 各前 10 个 `Next()`。副本入库为 `seg1/dotnet-Random-tests-v8.0.0.cs.txt`。
+
+**裁定**（编号对应实现方报告第 5 节）
+1. **DA 的数值项默认为空**，空表示沿用谱面（照官方 `DifficultyBindable`）。22i 的规则表加可空默认，由本票段 B 在 22i 并入后做；22i 票面已记一笔。
+2. **只选 DA、不改任何项，照官方**：它是一个生效的 mod（计分倍率、不计排名照算）；选中时自动展开定制区（`ModPanel.cs:81`）。这不是红线说的「可勾选但无效」：那条指没有实现的 mod。
+3. **RD 的种子照官方**：设置项 `Seed` 为空时开局取一个随机数，写回 mod 设置，随成绩与回放存下，重放用同一个种子。spec 60 写的「按内容哈希」以本票为准（票 > spec）。
+4. **随机数照 .NET 8 精确移植**（`Net5CompatSeedImpl` / `CompatPrng`）：
+   - 核心序列用微软的 `ExpectedValues` 验，种子 0–19 共 200 个值逐个相等；`Next(max)`、`Next(a, b)`、`NextDouble()` 按源码由核心序列推出。不在本机另起 .NET 探针，也不用 Docker。
+   - 变换的结果（RD、MR、DA 之后的可玩谱面）用 22c 的 `tools/ref/diffcalc-oracle/` 实跑官方取 golden：工具链写的东西都在 `.tmp/diffcalc-oracle/` 下，见它的 README。作业清单要加上 mod 设置（种子、反射轴、DA 各项），这一步在段 A2 做。
+5. **面板露出的设置照官方**：RD 的 `Seed`（osu 另有 `AngleSharpness`），osu 的 MR 的 `Flipped axes`，DA 各模式的项与 `ExtendedLimits`，catch 的 `HardRockOffsets`。
+6. **taiko 的 Scroll Speed 照官方是乘子**，spec 148 的「绝对值」以本票为准。
+7. **票面更正**：
+   - MR 只有 osu、catch、mania 三个模式（taiko 没有）；
+   - RD 只有 osu、taiko、mania 三个模式（catch 没有）；
+   - RD 的设置是 `Seed` 与 osu 的 `AngleSharpness`，没有「Shuffle」。
+   - 上面「要建什么」「验收」里写「四个模式」的地方，都按这条读。
+8. spec 60、125 标的「已完整实现」与本仓不符：面板上没有这几个 mod，变换也没有。以本票为准，不另登记。
+9. **串行**：22e 先并入（`catalogue.ts`），22k 段 A 再并入（目录按模式取），本票段 B 最后。taiko 改咚咔的那个函数由本票段 A1 新建并导出，22k 的 SW 复用它；22k 票面已记一笔。
+10. **osu 的 RD 之后，堆叠偏移照官方**。笔记里的推断 I2（仍按 RD 之前的位置算）要在段 A2 回源核实，核实之前不写进实现。
+- 另：`modScoreMultiplier.ts` 里 osu 的 DA 读驼峰键（`circleSize`），22i 的模型是下划线键。段 B 接线时统一成 22i 的键，并用单测锁住，否则 DA 的倍率会静默地走默认值。
+- 笔记里的其余推断（I1、I3–I6、I8–I11）由用到它们的那一段回源核实：I1、I3、I4 在段 A1，I2、I6、I10 在段 A2，I5、I8、I9、I11 在段 B。
+
+**分段**
+- **段 A1**（不开浏览器，现在派，haiku max）：只新建文件——.NET 随机数的移植（微软向量验）、mania 的 RD 与 MR、taiko 的 RD（改咚咔的导出函数）、catch 的 MR，各带单测与拔线。[brief](../lane-reports-2026-10-01/22f-evidence/segA1-brief.md)，工作树 `lane/22f`。
+- **段 A2**（不开浏览器，A1 之后，sonnet xhigh：要移植 `OsuHitObjectGenerationUtils` 的重定位，并扩展 C# 的 oracle）：osu 的 RD；diffcalc-oracle 的作业清单加 mod 设置，实跑官方，给 RD、MR、DA 出 golden，与本仓的纯函数逐项比。
+- **段 B**（不开浏览器，等 22e 并入、22k 段 A、22i 第二阶段）：目录与互斥、规则表（可空默认）、`applyModsToBeatmap.ts` 接线（DA 走 HR/EZ 的同一条属性路径，osu 的 MR 与 HR 共用反射函数）、倍率的键、种子随回放存下。
+- **段 C**（开浏览器，段 B 之后，再等 20c、20i、18b 并入）：验收 3 的端到端与拔线、视觉循环。

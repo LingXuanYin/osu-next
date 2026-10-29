@@ -66,3 +66,7 @@
 
 - 没有 `skin.ini` 的 `.osk`：官方 `Version` 是最新版 2.7（`osu.Game/Skinning/Skin.cs:108-116`；导入时 `SkinImporter.cs:157-188` 把它写成 `Version: latest`），本仓 `src/skin/import/loadOsk.ts:53` 一律走 `parseSkinIni`，得 1.0（官方只在 `skin.ini` 在、没写 `Version` 时才是 1.0，`LegacySkinDecoder.cs:66-72`）。
 - 改在解码与导入这一层，不在各个消费方各补一处。所有按 `Version` 分支的行为跟着变，验收时逐个列出受影响的消费方（39h 的右列线 `LegacyStageBackground.cs:101` 是其中一处），各加一条没有 `skin.ini` 的用例。
+
+## D313 转出（2026-10-29，leader）
+
+- D313 转给 39j 第二段 2a：39j 的鼓面按 `Version` 分两支（`osu.Game.Rulesets.Taiko/Skinning/Legacy/LegacyInputDrum.cs:69`），本票阻塞于 17c、39f，排得远。上面「范围追加 D313」的要求照旧由 39j 执行，本票不再承接。见 `rebuild/issues/39j-taiko-legacy-playfield-skin.md`「第一阶段审查」第 1 条。

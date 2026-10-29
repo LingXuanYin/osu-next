@@ -1,0 +1,367 @@
+// 21e 1b-A2：osu 渲染器的失败掉落与物件层淡出——真实 `OsuPlayfieldRenderer` + 真实 `OsuRuleset`，在 Node 里渲染（不读像素，断言读 Pixi 场景图的真实状态）。
+//
+// 三处桩同 taiko 的渲染器单测（`taikoRendererTestKit.mts`：Image / window / indexedDB / document），另把 `document` 换成带 `fonts` 与 `documentElement` 的版本、补 `getComputedStyle`
+// （命中圈数字是 Pixi `Text`，构造时要读字体族）。随机源经渲染器的状态簿注入定值。
+//
+// 期望值全是手算的字面数字，式子写在注释里；画布像素的换算用 `createOsuPlayfieldTransform`（全仓唯一的 osu pixel ↔ 画布像素换算点）。
+// 出处：`FailAnimationContainer.cs`（`pinned-b11b274d`）`:133`（物件层淡出 1250）、`:194-229`（顶层物件、2500 ms、0.5 倍、下移 400、线性）、`:213-215`（状态变化后重套）；
+// `DrawableHitCircle.cs:56`（圆绕圆心）、`DrawableSlider.cs:273-274`（滑条绕头）、`DrawableSpinner.cs:86-87`（转盘绕中心）。
+//
+// 拔线（在 mut-copy 副本里做，见 21e 1b-A2 报告）：u2 渲染器回池不复原（`release*` 去掉 `resetFailDropTarget`）→ 「回池复原」红。
+
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { Container, Graphics, Sprite, Text } from 'pixi.js'
+import { parseBeatmap } from '../../beatmap/parser.ts'
+import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
+import type { FailDropSnapshot } from '../shared/failDropHook.ts'
+import { fakeDocument, installBrowserStubs } from '../taiko/taikoRendererTestKit.mts'
+import { OsuPlayfieldRenderer } from './OsuPlayfieldRenderer.ts'
+import { OsuRuleset } from './OsuRuleset.ts'
+
+const WIDTH = 1280
+const HEIGHT = 720
+
+/** AR 5（预出现 1200 ms）。五个物件：圆 A@3000、圆 B@3200、滑条@3400、转盘@3500–8000、圆 C@4000（t = 2500 时 C 还没出现，是「失败之后才进场」的那个）。 */
+const MAP = `osu file format v14
+
+[General]
+Mode: 0
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,1,100,1,0
+
+[HitObjects]
+100,100,3000,5,0,0:0:0:0:
+300,200,3200,1,0,0:0:0:0:
+200,300,3400,2,0,L|300:300,1,100
+256,192,3500,12,0,8000,0:0:0:0:
+400,100,4000,1,0,0:0:0:0:
+`
+
+interface Setup {
+  readonly stage: Container
+  readonly renderer: OsuPlayfieldRenderer
+  readonly ruleset: OsuRuleset
+  readonly hook: () => FailDropSnapshot
+  readonly layer: Container
+}
+
+/** 装桩、造渲染器与真实 ruleset。`randoms` 依次作为状态簿的随机源（用完就抛，防止悄悄多抽）。 */
+async function setup(t: TestContext, randoms: readonly number[]): Promise<Setup> {
+  installBrowserStubs(t)
+  const g = globalThis as unknown as Record<string, unknown>
+  // 命中圈数字是 Pixi `Text`：`canvasFontFamily()` 在有 `document` 时读 `getComputedStyle`，字体加载走 `document.fonts`。
+  g.document = { createElement: fakeDocument.createElement, fonts: { load: async () => [] }, documentElement: {} }
+  g.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  t.after(() => {
+    delete g.getComputedStyle
+  })
+  const stage = new Container()
+  const renderer = await OsuPlayfieldRenderer.create(stage, WIDTH, HEIGHT)
+  t.after(() => renderer.dispose())
+  let i = 0
+  ;(renderer as unknown as { failBook: { random: () => number } }).failBook.random = () => {
+    const v = randoms[i++]
+    if (v === undefined) throw new Error('随机源用完了')
+    return v
+  }
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(parseBeatmap(MAP, { onWarning: () => {} }))
+  const hook = (globalThis as unknown as { window: { __owFailObjects?: () => FailDropSnapshot } }).window.__owFailObjects
+  assert.ok(hook, '渲染器应当已经把 __owFailObjects 装到 window 上')
+  const layer = stage.children.find((c) => c.label === 'osu-objects')
+  assert.ok(layer, '舞台上应有物件层')
+  return { stage, renderer, ruleset, hook, layer }
+}
+
+function assertClose(actual: number, expected: number, label: string, tolerance = 1e-9): void {
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${label}：期望 ${expected}，实际 ${actual}（容差 ${tolerance}）`)
+}
+
+/** 深度优先展开成叶子（不是 Container 的节点；Pixi 的 `Text`、`Sprite`、`Graphics` 都没有子节点，这里只展开有孩子的 Container）。 */
+function leavesOf(node: Container): Container[] {
+  if (node.children.length === 0) return [node]
+  return node.children.flatMap((c) => leavesOf(c as Container))
+}
+
+test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条主体在最底，圆，滑条其余部件，转盘 glow / disc / ring）', async (t) => {
+  const { renderer, ruleset, layer } = await setup(t, [])
+  renderer.render(ruleset, 2500)
+
+  // 改前（`addChildAt(body, 0)` + `addChild(ticks, tail, tailOverlay, ball, follow, arrow)` + `addChild(glow, disc, ring)`，圆是 `[approach, body, overlay, number]` 一个容器）的叶子顺序：
+  //   Graphics(滑条 body)
+  //   圆 A、圆 B、滑条头圈各 [Sprite, Sprite, Sprite, Text]
+  //   Graphics(ticks), Sprite(tail), Sprite(tailOverlay), Sprite(ball), Sprite(follow), Sprite(arrow)
+  //   Sprite(glow), Sprite(disc), Sprite(ring)
+  const want = [
+    Graphics,
+    ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Text]),
+    Graphics,
+    Sprite,
+    Sprite,
+    Sprite,
+    Sprite,
+    Sprite,
+    Sprite,
+    Sprite,
+    Sprite,
+  ]
+  const leaves = leavesOf(layer)
+  assert.deepEqual(
+    leaves.map((n) => n.constructor.name),
+    want.map((c) => c.name),
+    '叶子类型序列',
+  )
+
+  // 改后的结构：物件层的直接孩子是 [滑条主体容器, 圆 A, 圆 B, 滑条头圈, 滑条其余部件容器, 转盘容器]。
+  assert.deepEqual(
+    layer.children.map((c) => (c as Container).label || 'circle'),
+    ['osu-slider-body', 'circle', 'circle', 'circle', 'osu-slider-parts', 'osu-spinner'],
+  )
+  const [body, , , , parts, spinner] = layer.children as Container[]
+  assert.equal(body!.children.length, 1)
+  assert.ok(body!.children[0] instanceof Graphics)
+  assert.deepEqual(
+    parts!.children.map((c) => c.constructor.name),
+    ['Graphics', 'Sprite', 'Sprite', 'Sprite', 'Sprite', 'Sprite'],
+  )
+  assert.equal(spinner!.children.length, 3)
+  // 失败前所有逐物件容器都是恒等（不在失败里就不碰）。
+  for (const c of [body!, parts!, spinner!, ...layer.children.slice(1, 4)] as Container[]) {
+    assert.equal(c.rotation, 0)
+    assert.equal(c.scale.x, 1)
+    assert.equal(c.scale.y, 1)
+    assert.equal(c.pivot.x, 0)
+    assert.equal(c.pivot.y, 0)
+  }
+  assert.equal(layer.alpha, 1)
+})
+
+test('掉落：失败那一刻在场的顶层物件各按自己的 θ 与枢轴转、缩、下移；滑条的两个容器与头圈同一组值；物件层淡出', async (t) => {
+  // 随机源依次给：圆 A、圆 B、滑条（头圈用它的）、转盘 → θ = −90 + 180 × [0, 0.25, 0.875, 0.75] = [−90, −45, 67.5, 45]；之后进场的圆 C 取 0.625 → 22.5。
+  const { stage, renderer, ruleset, hook, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625])
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  renderer.render(ruleset, 2500)
+  assert.equal(hook().failStartTrackMs, null, '失败前钩子读不到起点')
+  assert.deepEqual(hook().objects, [], '失败前钩子没有任何记录')
+
+  renderer.setFailDrop({ failStartTrackMs: 2500, terminal: false })
+  // 失败后 625 ms（游戏时间）：进度 625/2500 = 0.25；缩放 1 − 0.5 × 0.25 = 0.875；物件层 alpha 1 − 625/1250 = 0.5。
+  renderer.render(ruleset, 3125)
+  const snap = hook()
+  assert.equal(snap.failStartTrackMs, 2500)
+  assert.equal(snap.terminal, false)
+  assertClose(snap.layerAlpha, 0.5, '钩子里的物件层透明度')
+  assertClose(layer.alpha, 0.5, '物件层真实透明度')
+  assert.equal(snap.canvasScale, transform.scale)
+
+  const byKey = new Map(snap.objects.map((o) => [o.key, o]))
+  // 序号：圆状态数组里依次是 A(0)、B(1)、滑条头(2)、C(3)。
+  const circles = ruleset.circleStates
+  const sliders = ruleset.sliderStates
+  const spinners = ruleset.spinnerStates
+  assert.equal(circles.length, 4)
+  const thetas: Array<[string, number]> = [
+    [`circle:${circles[0]!.index}`, -90],
+    [`circle:${circles[1]!.index}`, -45],
+    [`slider:${sliders[0]!.index}`, 67.5],
+    [`spinner:${spinners[0]!.index}`, 45],
+    [`circle:${circles[3]!.index}`, 22.5],
+  ]
+  assert.equal(snap.objects.length, thetas.length, `记录的键 ${[...byKey.keys()].join(',')}`)
+  const dropPx = 400 * transform.scale
+  const p = 0.25
+  for (const [key, theta] of thetas) {
+    const o = byKey.get(key)
+    assert.ok(o, `应有记录 ${key}`)
+    assert.equal(o.thetaDeg, theta, `${key} 的 θ`)
+  }
+  // 失败那一刻在场的四个物件：起点 2500，进度 0.25。
+  for (const [key] of thetas.slice(0, 4)) {
+    const o = byKey.get(key)!
+    assert.equal(o.dropStartTrackMs, 2500, `${key} 的起点`)
+    assertClose(o.progress, p, `${key} 的进度`)
+    assert.equal(o.live, true)
+  }
+  // 圆 C（失败之后才进场）：起点是它第一次被渲染的那一帧（3125），进度 0。
+  const c = byKey.get(`circle:${circles[3]!.index}`)!
+  assert.equal(c.dropStartTrackMs, 3125)
+  assertClose(c.progress, 0, '圆 C 的进度')
+
+  // 圆 A、B：绕圆心——position = 圆心 + (0, 400 × 缩放 × 0.25)，pivot 0，旋转 θ × 0.25，缩放 0.875。
+  for (const [i, theta] of [[0, -90], [1, -45]] as const) {
+    const state = circles[i]!
+    const centre = transform.toCanvas(state.x, state.y)
+    const container = layer.children[i + 1] as Container
+    assertClose(container.position.x, centre.x, `圆 ${i} 的 x`)
+    assertClose(container.position.y, centre.y + dropPx * p, `圆 ${i} 的 y`)
+    assert.equal(container.pivot.x, 0)
+    assert.equal(container.pivot.y, 0)
+    assertClose(container.rotation, (theta * p * Math.PI) / 180, `圆 ${i} 的旋转`)
+    assertClose(container.scale.x, 1 - 0.5 * p, `圆 ${i} 的缩放`)
+    const reading = byKey.get(`circle:${state.index}`)!
+    assertClose(reading.pivot!.x, centre.x, `圆 ${i} 钩子里的枢轴 x`)
+    assertClose(reading.pivot!.y, centre.y, `圆 ${i} 钩子里的枢轴 y`)
+  }
+
+  // 滑条：枢轴是头在画布上的位置；主体容器、其余部件容器、头圈三个容器同一组值（θ = 67.5）。
+  const slider = sliders[0]!
+  const head = transform.toCanvas(slider.head.x, slider.head.y)
+  const sliderReading = byKey.get(`slider:${slider.index}`)!
+  assert.deepEqual(
+    sliderReading.containers.map((x) => x.name),
+    ['body', 'parts', 'head'],
+  )
+  assertClose(sliderReading.pivot!.x, head.x, '滑条枢轴 x')
+  assertClose(sliderReading.pivot!.y, head.y, '滑条枢轴 y')
+  for (const reading of sliderReading.containers) {
+    assertClose(reading.rotationDeg, 67.5 * p, `滑条 ${reading.name} 的旋转（度）`, 1e-9)
+    assertClose(reading.scaleX, 1 - 0.5 * p, `滑条 ${reading.name} 的缩放`)
+    assertClose(reading.x, head.x, `滑条 ${reading.name} 的 x`)
+    assertClose(reading.y, head.y + dropPx * p, `滑条 ${reading.name} 的 y`)
+    // 头圈本来就摆在头上、pivot 为 0；主体与其余部件的 pivot 在头上。
+    assertClose(reading.pivotX, reading.name === 'head' ? 0 : head.x, `滑条 ${reading.name} 的 pivot x`)
+    assertClose(reading.pivotY, reading.name === 'head' ? 0 : head.y, `滑条 ${reading.name} 的 pivot y`)
+  }
+  // 滑条尾（其余部件容器里的第二个孩子）的全局位置：枢轴 + (0, 下移) + s·R(θp)·(尾 − 枢轴)。
+  const parts = layer.children.find((n) => (n as Container).label === 'osu-slider-parts') as Container
+  const tail = parts.children[1]!
+  const tailEvent = slider.nested.find((n) => n.kind === 'tail')!
+  const tailCanvas = transform.toCanvas(tailEvent.x, tailEvent.y)
+  const rot = (67.5 * p * Math.PI) / 180
+  const s = 1 - 0.5 * p
+  const dx = tailCanvas.x - head.x
+  const dy = tailCanvas.y - head.y
+  const wantTailX = head.x + s * (Math.cos(rot) * dx - Math.sin(rot) * dy)
+  const wantTailY = head.y + dropPx * p + s * (Math.sin(rot) * dx + Math.cos(rot) * dy)
+  const tailGlobal = tail.toGlobal({ x: 0, y: 0 })
+  assertClose(tailGlobal.x, wantTailX, '滑条尾的全局 x', 1e-6)
+  assertClose(tailGlobal.y, wantTailY, '滑条尾的全局 y', 1e-6)
+
+  // 转盘：绕转盘中心。
+  const spinner = spinners[0]!
+  const centre = transform.toCanvas(spinner.x, spinner.y)
+  const spinnerReading = byKey.get(`spinner:${spinner.index}`)!
+  assert.equal(spinnerReading.containers.length, 1)
+  const sr = spinnerReading.containers[0]!
+  assertClose(sr.rotationDeg, 45 * p, '转盘旋转（度）')
+  assertClose(sr.scaleX, 1 - 0.5 * p, '转盘缩放')
+  assertClose(sr.pivotX, centre.x, '转盘 pivot x')
+  assertClose(sr.pivotY, centre.y, '转盘 pivot y')
+  assertClose(sr.x, centre.x, '转盘 x')
+  assertClose(sr.y, centre.y + dropPx * p, '转盘 y')
+
+  // 再走 625 ms：失败后 1250 ms（游戏时间）——失败那一刻在场的物件进度 0.5，物件层 alpha 0（自然结束时的读数）。
+  renderer.render(ruleset, 3750)
+  const later = hook()
+  assertClose(layer.alpha, 0, '1250 ms 后物件层 alpha')
+  for (const key of thetas.slice(0, 4).map(([k]) => k)) {
+    const o = later.objects.find((x) => x.key === key)!
+    assertClose(o.progress, 0.5, `${key} 在 1250 ms 后的进度`)
+  }
+  // 圆 C 起点 3125：3750 − 3125 = 625 → 0.25。
+  assertClose(later.objects.find((x) => x.key === c.key)!.progress, 0.25, '圆 C 的进度')
+  void stage
+})
+
+test('返回键：terminal 之后所有物件（含之后才进场的）进度 1：旋转 θ、缩放 0.5、下移 400；物件层 alpha 0', async (t) => {
+  const { renderer, ruleset, hook, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625])
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  renderer.render(ruleset, 2500)
+  renderer.setFailDrop({ failStartTrackMs: 2500, terminal: false })
+  renderer.render(ruleset, 2900)
+  // 同一个起点，terminal: true。
+  renderer.setFailDrop({ failStartTrackMs: 2500, terminal: true })
+  renderer.render(ruleset, 2916)
+  const snap = hook()
+  assert.equal(snap.terminal, true)
+  assert.equal(snap.failStartTrackMs, 2500)
+  assert.equal(layer.alpha, 0)
+  for (const o of snap.objects) assert.equal(o.progress, 1, `${o.key} 的进度`)
+  const dropPx = 400 * transform.scale
+  const circleA = ruleset.circleStates[0]!
+  const centre = transform.toCanvas(circleA.x, circleA.y)
+  const container = layer.children[1] as Container
+  assertClose(container.position.y, centre.y + dropPx, '圆 A 终点 y')
+  assertClose(container.rotation, (-90 * Math.PI) / 180, '圆 A 终点旋转')
+  assertClose(container.scale.x, 0.5, '圆 A 终点缩放')
+
+  // 之后才进场的圆 C（出现在 2800）：已在 2900 那一帧进场、起点 2900，terminal 之后直接是终点。
+  const c = snap.objects.find((o) => o.key === `circle:${ruleset.circleStates[3]!.index}`)!
+  assert.equal(c.progress, 1)
+  assert.equal(c.dropStartTrackMs, 2900)
+})
+
+test('回池复原：物件出窗回池后，圆、滑条、转盘的逐物件容器回恒等（pivot / position / rotation / scale），再取出时不带着失败姿态', async (t) => {
+  const { renderer, ruleset, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625, 0.5])
+  renderer.render(ruleset, 2500)
+  renderer.setFailDrop({ failStartTrackMs: 2500, terminal: false })
+  renderer.render(ruleset, 3125)
+  // 出窗：转盘 8000 + 200、滑条 end 之后 200、圆 C 4000 + 200 之后都该回池。取 9000，全部出窗。
+  renderer.render(ruleset, 9000)
+  const containers = layer.children as Container[]
+  assert.equal(containers.length, 7, '池里的容器还在物件层上（回池不销毁）：滑条主体、圆 A、圆 B、滑条头圈、滑条其余部件、转盘，加后来进场的圆 C')
+  for (const c of containers) {
+    // 圆的容器回池时被藏起来；滑条与转盘的容器不藏（里面的部件各自藏）。
+    assert.equal(c.rotation, 0, `${c.label || 'circle'} 的旋转`)
+    assert.equal(c.scale.x, 1, `${c.label || 'circle'} 的缩放`)
+    assert.equal(c.scale.y, 1)
+    assert.equal(c.pivot.x, 0, `${c.label || 'circle'} 的 pivot x`)
+    assert.equal(c.pivot.y, 0)
+    assert.equal(c.position.x, 0, `${c.label || 'circle'} 的 x`)
+    assert.equal(c.position.y, 0, `${c.label || 'circle'} 的 y`)
+  }
+})
+
+test('setFailDrop(null)：在场物件的容器当场复原（圆回到圆心），物件层透明度回到 1，钩子没有记录；再开始时重新抽 θ', async (t) => {
+  const { renderer, ruleset, hook, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.5, 0.5, 0.5, 0.5, 0.5])
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  renderer.render(ruleset, 2500)
+  renderer.setFailDrop({ failStartTrackMs: 2500, terminal: false })
+  renderer.render(ruleset, 3125)
+  assert.equal(layer.alpha, 0.5)
+  renderer.setFailDrop(null)
+  assert.equal(layer.alpha, 1)
+  assert.equal(hook().failStartTrackMs, null)
+  assert.deepEqual(hook().objects, [])
+  const circleA = ruleset.circleStates[0]!
+  const centre = transform.toCanvas(circleA.x, circleA.y)
+  const container = layer.children[1] as Container
+  assert.equal(container.rotation, 0)
+  assert.equal(container.scale.x, 1)
+  assert.equal(container.position.x, centre.x)
+  assert.equal(container.position.y, centre.y)
+  for (const c of layer.children as Container[]) {
+    assert.equal(c.rotation, 0)
+    assert.equal(c.scale.x, 1)
+  }
+  // 复原之后下一帧渲染不再套掉落（物件层 alpha 保持 1）。
+  renderer.render(ruleset, 3200)
+  assert.equal(layer.alpha, 1)
+  assert.equal(container.rotation, 0)
+})
+
+test('钩子：构造时装、dispose 时摘（成对）', async (t) => {
+  installBrowserStubs(t)
+  const g = globalThis as unknown as Record<string, unknown>
+  g.document = { createElement: fakeDocument.createElement, fonts: { load: async () => [] }, documentElement: {} }
+  g.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  t.after(() => {
+    delete g.getComputedStyle
+  })
+  const w = (globalThis as unknown as { window: { __owFailObjects?: unknown } }).window
+  const renderer = await OsuPlayfieldRenderer.create(new Container(), WIDTH, HEIGHT)
+  assert.equal(typeof w.__owFailObjects, 'function')
+  renderer.dispose()
+  assert.equal(w.__owFailObjects, undefined)
+})

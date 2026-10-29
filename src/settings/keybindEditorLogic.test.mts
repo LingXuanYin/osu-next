@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chord } from './keybinds.ts'
-import { ChordCapture, evaluateBinding, formatSlot, withSlotCleared, withSlotReplaced } from './keybindEditorLogic.ts'
+import { ChordCapture, capturePointerEffect, evaluateBinding, formatSlot, withSlotCleared, withSlotReplaced } from './keybindEditorLogic.ts'
 
 test('formatSlot：空槽位与组合键的展示文本', () => {
   assert.equal(formatSlot(null), '(空)')
@@ -97,4 +97,23 @@ test('ChordCapture：鼠标点击可以复用同一套按下/释放语义', () =
   const capture = new ChordCapture()
   capture.press('mouseleft')
   assert.deepEqual(capture.release(), chord('mouseleft'))
+})
+
+// 32c 第二阶段（D302）：录入期间按下的 Escape、Tab 录成绑定；指针落在别处是失焦，不录（`capturePointerEffect`）。
+test('ChordCapture：录入期间的 Escape 录成绑定（不再是取消）', () => {
+  const capture = new ChordCapture()
+  capture.press('escape')
+  assert.deepEqual(capture.release(), chord('escape'))
+})
+
+test('ChordCapture：录入期间的 Tab 录成绑定', () => {
+  const capture = new ChordCapture()
+  capture.press('tab')
+  assert.deepEqual(capture.release(), chord('tab'))
+})
+
+test('capturePointerEffect：正在录入的那一格录鼠标键；取消/清除按钮交给点击；其余一律失焦、不录', () => {
+  assert.equal(capturePointerEffect('slot'), 'record')
+  assert.equal(capturePointerEffect('control'), 'pass')
+  assert.equal(capturePointerEffect('elsewhere'), 'blur')
 })

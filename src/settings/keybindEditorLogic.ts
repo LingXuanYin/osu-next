@@ -103,3 +103,17 @@ export function withSlotReplaced(
 export function withSlotCleared(bindings: ReadonlyMap<string, readonly Slot[]>, actionId: string, slotIndex: number): Map<string, Slot[]> {
   return withSlotReplaced(bindings, actionId, slotIndex, null)
 }
+
+/** 录入期间指针按下落在哪（32c 第二阶段，D302）：`slot` 是正在录入的那一格，`control` 是录入行上的「取消 / 清除」，`elsewhere` 是其余一切。 */
+export type CapturePointerTarget = 'slot' | 'control' | 'elsewhere'
+
+/**
+ * 录入期间的指针怎么办（D302）。`record`：这一格的鼠标键录成绑定；`pass`：交给按钮自己的点击；`blur`：失焦，结束录入、什么都不录。
+ * 官方 `KeyBindingRow.OnMouseDown`（`KeyBindingRow.cs:301-323`）只在 `bindTarget.IsHovered` 时录鼠标键；
+ * 点到别处焦点离开了这一行，`OnFocusLost`（`:542-545`）调 `finalise(false)`，即取消。
+ */
+export function capturePointerEffect(target: CapturePointerTarget): 'record' | 'pass' | 'blur' {
+  if (target === 'slot') return 'record'
+  if (target === 'control') return 'pass'
+  return 'blur'
+}

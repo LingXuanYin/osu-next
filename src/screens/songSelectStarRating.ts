@@ -32,6 +32,7 @@
 
 import type { Beatmap, RulesetId } from '../beatmap/types.ts'
 import { floorToDecimalDigits } from '../scoring/formatUtils.ts'
+import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
 
 /** 官方 `SongSelect.DIFFICULTY_CALCULATION_DEBOUNCE`（`SongSelect.cs:76`）。 */
 export const DIFFICULTY_CALCULATION_DEBOUNCE_MS = 150
@@ -309,7 +310,7 @@ export class StarRatingFollower {
     const generation = requester.generation
     const handle = this.schedule(() => {
       this.queued.delete(requester.id)
-      void this.run(requester.id, generation, key)
+      this.run(requester.id, generation, key).catch(ignoreReportedStorageFailure)
     }, this.options.debounceMs)
     this.queued.set(requester.id, { generation, handle })
   }
@@ -376,7 +377,7 @@ export class StarRatingFollower {
         this.emit('superseded', next.key)
         continue
       }
-      void this.perform(next.requesterId, next.generation, next.key)
+      this.perform(next.requesterId, next.generation, next.key).catch(ignoreReportedStorageFailure)
       return
     }
   }
