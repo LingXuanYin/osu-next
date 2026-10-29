@@ -37,6 +37,14 @@ async function breakdownRowSlugs(page: Page, row: number): Promise<string[]> {
     .evaluateAll((els) => els.map((el) => (el.getAttribute('data-testid') ?? '').replace('results-breakdown-row-', '')))
 }
 
+/**
+ * 换局之前重置主音轨捕获（`tests/helpers/trackTime.ts` 的 `__owResetTrackTimeCapture`）。46e:64 与 24c:137 各有同样的一行，没导出，这里照抄一份。
+ * 跨局边界不重置，装配时会报「捕获仍认定上一局的 buffer」。
+ */
+async function resetTrackTimeCapture(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+}
+
 /** 某个元素的计算不透明度（淡入的数值与 PERFECT 都靠它）。 */
 function opacityOf(page: Page, testId: string): Promise<string> {
   return page.getByTestId(testId).evaluate((el) => getComputedStyle(el).opacity)
@@ -205,6 +213,49 @@ test('实况局的游玩日期：结算页「游玩于」与排行榜那条记�
   expect(errors, '页面报错').toEqual([])
   // 拔线：`src/App.svelte` 的 `saveScore` 里 `now: () => playedAt` 改成 `now: () => Date.now() + 120000`：两边日期差 2 分钟，本用例红。
   //       `src/App.svelte` 的挂载处 `playedAt={screen.playedAt}` 去掉：结算页不显示日期，本用例第一条断言红。
+})
+
+test('实况局的游玩日期在结算页点「回放」后不变：看完回到结算页，「游玩于」与第一次相同', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-replay-date.osz', buildOsz(946308))
+  await playSliderRound(page, 'hold')
+
+  const first = (await page.getByTestId('results-played-on').textContent()) ?? ''
+  expect(first, '实况局应显示「游玩于 …」').toMatch(/^游玩于 /)
+
+  // 点「回放」：重放本局刚录下的回放。看回放的结算页显示的是 `lastPlay` 里记的实况时刻，不是重放的现在。
+  await resetTrackTimeCapture(page)
+  await page.getByTestId('results-replay').click()
+  await expect(page.getByTestId('results')).toHaveCount(0)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('results-played-on'), '看回放的结算页应显示同一个游玩日期').toHaveText(first)
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/App.svelte` 的 `handleFinish` 里 `if (lastPlay !== null && lastPlay.kind === 'live') lastPlay.playedAt = playedAt` 去掉：看回放的结算页没有「游玩于」这一行，本用例第二条断言红。
+})
+
+test('排行榜点开已存的成绩、看完进结算页：「游玩于」与第一次的结算页相同（取那条记录的日期）', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-lb-replay-date.osz', buildOsz(946309))
+  await playSliderRound(page, 'hold')
+
+  const first = (await page.getByTestId('results-played-on').textContent()) ?? ''
+  expect(first, '实况局应显示「游玩于 …」').toMatch(/^游玩于 /)
+
+  // 回选歌页，从排行榜点开这条成绩：「游玩于」取的是那条记录的 `playedAt`（`SongSelect.svelte` 的 `handleWatch` 经 `onWatch` 带给 `App.svelte`）。
+  await page.getByTestId('results-back').click()
+  const row = page.getByTestId('score-row').first()
+  await expect(row).toBeVisible({ timeout: 20_000 })
+  await resetTrackTimeCapture(page)
+  await row.click()
+  await expect(page.getByTestId('results')).toHaveCount(0)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('results-played-on'), '从排行榜重看的结算页应显示那条记录的游玩日期').toHaveText(first)
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/screens/SongSelect.svelte` 的 `handleWatch` 里 `onWatch` 的 `playedAt: record.playedAt,` 去掉（副本里 esbuild 不查类型，照常构建）：`App.svelte` 收到 undefined，从排行榜重看的结算页没有「游玩于」这一行，本用例第二条断言红。
 })
 
 test('1280×720：三行统计与游玩日期的下缘都在底栏上缘之上，结算页不滚动', async ({ page }) => {
