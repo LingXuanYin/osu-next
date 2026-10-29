@@ -1,0 +1,58 @@
+osu file format v6
+
+// Written for this repository (08d): not ppy's fixture, not a community map. The v5 and v6 twins share this body; only line 1 differs.
+// Purpose: tell apart the two stacking branches, applyStackingOld (format version < 6) and applyStacking (>= 6). AR 9, StackLeniency 0.7: threshold 420 ms (315 ms with HR).
+// Groups, by 0-based index in [HitObjects]:
+//   0-2    three circles on one spot, 150 ms apart: heights 2, 1, 0 under both branches.
+//   3-5    circles on the path end of a one-slide slider (3): -1, -2 under both branches.
+//   6-7    two-slide slider (6), circle 7 on its path end, 100 ms after it ends: -1 under the old branch (path end), 0 under the new (start).
+//   8-9    two-slide slider (8), circle 9 on its head, 50 ms after it ends: old 1 / 0, new 0 / -1.
+//   10-12  circle 10, one-slide slider 11 on the same spot, circle 12 at 6700 ms (600 ms after 11 starts, 200 ms after it ends): old 1 / 1 / 0, new 2 / 1 / 0.
+//   13-16  circles 13 and 14 on one spot, 1500 ms apart; slider 15 with circle 16 on its path end, 600 ms after it ends: no stacking.
+//   17-18  circle 17 and one-slide slider 18 on one spot, 200 ms apart: 1 / 0 under both branches.
+//   19-20  two one-slide sliders on one spot, starts 450 ms apart (ends 50 ms before the next start): old 1 / 0, new 0 / 0.
+//   21-23  circles 2 px apart (21, 22) and 4 px apart (22, 23): only 21 stacks.
+//   24-25  three-slide slider (24), circle 25 on its path end: -1 under both branches.
+
+[General]
+StackLeniency: 0.7
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:7
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,400,4,2,1,50,1,0
+
+[HitObjects]
+60,60,1000,1,0,0:0:0:0:
+60,60,1150,1,0,0:0:0:0:
+60,60,1300,1,0,0:0:0:0:
+200,60,2000,2,0,L|300:60,1,100,2|0,0:0|0:0,0:0:0:0:
+300,60,2450,1,0,0:0:0:0:
+300,60,2600,1,0,0:0:0:0:
+100,160,3000,2,0,L|200:160,2,100,2|0|0,0:0|0:0|0:0,0:0:0:0:
+200,160,3900,1,0,0:0:0:0:
+100,260,4500,2,0,L|200:260,2,100,2|0|0,0:0|0:0|0:0,0:0:0:0:
+100,260,5350,1,0,0:0:0:0:
+400,160,6000,1,0,0:0:0:0:
+400,160,6100,2,0,L|500:160,1,100,2|0,0:0|0:0,0:0:0:0:
+400,160,6700,1,0,0:0:0:0:
+300,300,7500,1,0,0:0:0:0:
+300,300,9000,1,0,0:0:0:0:
+500,300,9500,2,0,L|600:300,1,100,2|0,0:0|0:0,0:0:0:0:
+600,300,10500,1,0,0:0:0:0:
+700,100,11000,1,0,0:0:0:0:
+700,100,11200,2,0,L|800:100,1,100,2|0,0:0|0:0,0:0:0:0:
+100,400,12000,2,0,L|200:400,1,100,2|0,0:0|0:0,0:0:0:0:
+100,400,12450,2,0,L|200:400,1,100,2|0,0:0|0:0,0:0:0:0:
+900,100,13000,1,0,0:0:0:0:
+902,100,13150,1,0,0:0:0:0:
+906,100,13300,1,0,0:0:0:0:
+100,500,14000,2,0,L|200:500,3,100,2|0|0|0,0:0|0:0|0:0|0:0,0:0:0:0:
+200,500,15250,1,0,0:0:0:0:
