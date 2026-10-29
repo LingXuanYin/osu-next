@@ -9,6 +9,9 @@
 //     以 `transaction.error` 拒绝，所以拒绝对象就是注入的那一个。挂点必须在 put **之后**：若在 `db.transaction()` 之后、
 //     `put()` 之前 abort，put 会抛 InvalidStateError，拒绝对象就变成另一种错误（notes-05 §1 L3 的更正）。
 //     只对指定的 db/store 生效，并且只在 `armStorageFault` 之后生效。
+//   - put-throw：`IDBObjectStore.prototype.put` 同步抛出注入的 DOMException（E-K1，DataCloneError）。真实的 DataCloneError
+//     就是 put 同步抛出的（不是事务失败），所以这里不 abort：idb-keyval 的 `set` 在回调里 put，回调抛错，拒绝对象就是它。
+//     同样只对指定的 db/store 生效，并且只在 `armStorageFault` 之后生效。
 //
 // `open-*` 与 `no-indexeddb` 从启动就生效（打开阶段的失败只有启动期才能干净地触发）；`put` 注入默认不生效，
 // 测试在进入要测的屏幕、做完准备动作之后再调 `armStorageFault`，免得启动期的读写被误伤。
@@ -23,6 +26,12 @@ export type StorageFault =
   | {
       readonly kind: 'put'
       readonly error: 'QuotaExceededError' | 'UnknownError'
+      readonly db: string
+      readonly store: string
+    }
+  | {
+      readonly kind: 'put-throw'
+      readonly error: 'DataCloneError'
       readonly db: string
       readonly store: string
     }
@@ -86,10 +95,13 @@ function installStorageFault(fault: StorageFault): void {
   const targetDb = fault.db
   const targetStore = fault.store
   const errorName = fault.error
+  const throwSync = fault.kind === 'put-throw'
   const originalPut = IDBObjectStore.prototype.put
   IDBObjectStore.prototype.put = function putWithFault(this: IDBObjectStore, value: unknown, key?: IDBValidKey): IDBRequest<IDBValidKey> {
+    const armed = flags.__ow10bArmed && this.name === targetStore && this.transaction.db.name === targetDb
+    if (armed && throwSync) throw new DOMException(`10b 注入：${errorName}`, errorName)
     const request = originalPut.call(this, value, key)
-    if (flags.__ow10bArmed && this.name === targetStore && this.transaction.db.name === targetDb) {
+    if (armed && !throwSync) {
       const injected = new DOMException(`10b 注入：${errorName}`, errorName)
       Object.defineProperty(this.transaction, 'error', { get: () => injected, configurable: true })
       this.transaction.abort()
