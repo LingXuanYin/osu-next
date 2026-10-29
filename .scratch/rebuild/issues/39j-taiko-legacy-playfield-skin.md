@@ -37,3 +37,43 @@
 - 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/39j-evidence/seg1-brief.md)。工作树 `.claude/worktrees/39j`，分支 `lane/39j`，起于 `lane/21e` 的 `d60f4795`（taiko 渲染器已含 18g 与 21e 1b-B1）。`TaikoPlayfieldRenderer.ts` 现在归 21e，本票写代码要等 21e 并进集成分支；先把规则表与设计做出来。
 - 要实现方另做一张「组件覆盖表」：`TaikoLegacySkinTransformer.cs` 的每个 `case`、本仓接没接、归哪张票，找不到承接票的列出来，leader 登记。
 - **小节线的依赖**：本仓现在不画小节线（`convert.ts` 生成了 `barLines`，没有渲染方），内置小节线在 18b。旧版小节线 `LegacyBarLine` 要依赖它，设计里写明本票能不能先做。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方交了组件覆盖表、五个组件的规则表、本仓现状与设计（只读，没改 `src/`、`tests/`）。证据入库在 [`39j-evidence/seg1/`](../lane-reports-2026-10-01/39j-evidence/seg1/)。leader 回源核过：鼓面的位置表与按键动效（`LegacyInputDrum.cs:69-82`、`:138-150`）、判定圈的两张图与缩放（`TaikoLegacyHitTarget.cs:28-43`）、右条与 kiai 光（`TaikoLegacyPlayfieldBackgroundRight.cs:29-58`）、主 HUD 分支与判定文字隐藏（`TaikoLegacySkinTransformer.cs:37-103`）、`LegacyKiaiGlow.cs`、`LegacySwell.cs:24`、`:63`、`:90`、`:109`。
+
+### 票面更正
+
+1. 「这些组件用贴图自身尺寸」只对鼓面、判定圈、摇铃成立。右条铺满整个播放场（`RelativeSizeAxes = Both`，`TaikoLegacyPlayfieldBackgroundRight.cs:29-34`），贴图只决定图案；小节线高 0.88 倍播放场（`LegacyBarLine.cs:19-24`）。
+2. 左侧轨道条的门是 `taiko-bar-right`，不是 `taiko-bar-left`（`TaikoLegacySkinTransformer.cs:158-161`）：有右条时左侧换成空。
+3. 门满足、组件内部缺图时官方不回落，那一张就是空的（例如有 `taikobigcircle`、缺 `approachcircle`）。
+4. **鼓面按键的淡出从按下后 100 ms 开始**，不是淡入结束后再等 100 ms：`.FadeTo(1, 80 × (1 − α), Out).Delay(100).FadeOut(50)` 里的 `Delay` 从这串变换的起点算（框架 `osu.Framework/Graphics/Transforms/TransformSequence.cs:387-391`，`Then` 才从末尾算，`:369-377`）。连按时新的淡入会替掉还没开始的淡出，替换规则开工时读框架 `Transformable` 同属性变换的处理，写进单测。设计笔记 §3.1 的写法要照这条改。
+
+### 裁定
+
+1. **D313 转给本票，放进 2a**。鼓面的位置分两支（`LegacyInputDrum.cs:69`，`Version >= 2.1`），没有 `skin.ini` 的皮肤官方是 2.7，本仓读成 1.0，不修鼓面就摆错。原承接方 39g 阻塞于 17c、39f，排得远。改在解码与导入这一层（39g 票面「范围追加 D313」的要求照旧）；`skin.ini` 里写 `Version: latest` 的也照官方解成最新版。消费方逐个列出：集成分支上是 catch 的接盘手新旧形（`src/modes/catch/CatchPlayfieldRenderer.ts:182-184`、`:1740`、`:2386`）；39h 的右列线（`LegacyStageBackground.cs:101`）在 `lane/39h` 上，39h 合并时照新默认值核。
+2. **摇铃做，单列 2c**。显示位置照源码算出来落在播放场底缘附近（`LegacySwell.cs:24`、`:63`，源码注释写的是「按 4:3 分辨率大致居中」），2c 开工先读 `DrawableSwell` 的布局与 `osu.Game.Rulesets.Taiko.Tests/Skinning/TestSceneDrawableSwell.cs` 把位置定下来，再截图核。清除音 `spinner-osu`（`:109`）照本仓已有的 taiko 音效前缀（`src/audio/SamplePlayer.ts:705` 一带）接。剩余次数的数字用皮肤的分数字体（`:90`，`LegacyFont.Score`），归 39e（**D337**）；39e 没做之前不画这串数字。
+3. **小节线的旧版外观转给 18b（D334）**。本仓没有小节线的渲染方，内置小节线在 18b；旧版外观跟着渲染方一起做。设计要点留在入库的 `notes-04-design.txt` §3.6，失败时的行为见 `notes-02-rules.txt` §J（官方小节线不在嵌套播放场里，失败不淡不掉，18b 开工时核）。本票关票时 D247 按「四个组件 + D334 转出」核销。
+4. **kiai 光（右条的 `taiko-bar-right-glow`、`taiko-glow` 的 `LegacyKiaiGlow`）放 2d**。渲染器现在拿不到谱面的 kiai。17b（osu 的 KiaiFlash）、18b（taiko 的 kiai 三层）、本票都要同一个 kiai 通道，17b 第一阶段正在看这件事（`lane/17b` 的 `notes-06-local.txt` [K]）。通道建在哪、谁先建，审 17b 第一阶段时一并定，2d 照那时的裁定接。`TaikoRuleset.ts` 现在归 `lane/22e`，2a 不碰它。
+5. **新登记、归本票**：
+   - **D331** 卷轴 `taiko-slider` / `taiko-slider-fail`（`LegacyTaikoScroller.cs`，挂在 `DrawableTaikoRuleset.cs:68`）：放 2d；
+   - **D332** `taiko-glow` 的 `LegacyKiaiGlow`（`TaikoLegacySkinTransformer.cs:209-213`，挂在 `TaikoPlayfield.cs:106`；kiai 中每次命中放大到 0.95 再 80 ms 收回，`LegacyKiaiGlow.cs`）：放 2d；
+   - **D333** 导入皮肤的鼓卷 tick `sliderscorepoint`（`TaikoLegacySkinTransformer.cs:137-138`；D246 只做了内置的 tick）：放 2b。
+6. **新登记、归别的票**：
+   - **D334** 小节线的旧版外观 → 18b（上面第 3 条）；
+   - **D335** 导入皮肤的命中爆炸（`taiko-hit0` / `taiko-hit100` / `taiko-hit300` 与强击的 `k` 图，`LegacyHitExplosion.cs`，`TaikoLegacySkinTransformer.cs:171-190`），以及皮肤有 `taiko-hit300` 时 kiai 爆炸换成空（`:192-198`）、判定文字整个隐藏（`:96-103`）→ 18b（命中爆炸本来在 18b，票面没写旧版这一支）；
+   - **D336** taiko 的主 HUD 旧版分支（`TaikoLegacySkinTransformer.cs:37-94`：有 `taikohitcircle` 或 `taiko-bar-left` 时换成旧版连击数，改排行榜与观众名单的位置）→ 39i；
+   - **D337** 摇铃剩余次数用皮肤分数字体（`LegacySwell.cs:90`）→ 39e。
+   - 吉祥物不登记：决策地图 `restart-2026-09/decision-sheet.md` Q21 裁定不做，DEBTS 表头说永久不做的不进表。
+7. **分段**：
+   - **2a**（不开浏览器，现在就能做，不碰渲染器）：D313；`legacyNames.ts` 的 taiko 映射（鼓面、判定圈、`approachcircle` 用新的 taiko 逻辑名、左右条与右条光、摇铃四张、卷轴两张、`taiko-glow`、`sliderscorepoint`）；`skinTextureBridge.ts` 的显示上限（这些都不裁，官方都没有 `WithMaximumSize`）；新的纯函数模块与单测（鼓面位置表两支、镜像、按键透明度曲线、判定圈缩放、右条几何）。
+   - **2b**（开浏览器，21e 并进集成分支之后）：渲染器接鼓面、判定圈、左右条、导入的鼓卷 tick；内置外观的像素基线先截、改完再比；端到端每个组件有图、缺图各一条，拔线；视觉循环三轮；回归加 catch 的皮肤 spec（D313）。
+   - **2c**（开浏览器）：摇铃。
+   - **2d**（开浏览器，kiai 通道定下之后）：右条光、`LegacyKiaiGlow`、卷轴。
+8. `legacyNames.ts` 在 `lane/39h` 上也改了（mania 那一段），本票只动 taiko 那一段，两边合并时不冲突；39h 先并入的话，2a 起点跟着换。
+
+## 2a 派发（2026-10-29，leader）
+
+- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/39j-evidence/seg2a-brief.md)。工作树 `.claude/worktrees/39j`，起点 `lane/39j` = `d60f4795`。
+- 内容：D313（没有 `skin.ini` 时版本号取最新版，改在导入层，列出全部消费方与 2b 的回归清单）；`legacyNames.ts` taiko 段的映射；`skinTextureBridge.ts` 的显示上限；新的纯函数模块 `src/modes/taiko/legacyPlayfield.ts`（鼓面位置表两支、镜像、按键透明度曲线、判定圈缩放、右条几何）与单测；单测层面的拔线三根。
+- 查过各道的三点 diff：`loadOsk.ts`、`skinTextureBridge.ts` 没有别的道在改；`legacyNames.ts` 只有 `lane/39h` 改 mania 那一段。

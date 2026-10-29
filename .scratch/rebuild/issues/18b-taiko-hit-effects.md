@@ -77,3 +77,12 @@
 - **本仓**：21e 1b-B1 把判定文字挪到物件层之后的新层（为了失败时判定文字不随物件层淡出），已命中的音符与摇铃的环因此画在判定文字之下。
 - **要做**：加一层代理层，放在判定文字层之上；命中时把音符容器搬进去，Idle 或回池时搬回；摇铃在起始前 `ring_appear_offset` 搬进去。代理层的透明度乘物件层的透明度（失败淡出照样生效），21e 的失败掉落照样套在搬出去的容器上。
 - **验收**：钩子读层序，命中前后音符容器所在的层；失败期间代理层里的音符照样淡出、掉落。拔线：不搬（命中的音符留在物件层）要红。
+
+## 范围追加（2026-10-29，leader，DEBTS D334、D335）
+
+来源：39j 第一阶段的组件覆盖表（`rebuild/issues/39j-taiko-legacy-playfield-skin.md`「第一阶段审查」第 3、6 条）。
+
+- **D334 小节线的旧版外观**：导入皮肤有 `taiko-barline` 时换成 `LegacyBarLine`（`osu.Game.Rulesets.Taiko/Skinning/Legacy/TaikoLegacySkinTransformer.cs:165-167`，`LegacyBarLine.cs:19-24`）。原属 39j，本票建小节线的渲染方时一起做。设计要点见 `lane-reports-2026-10-01/39j-evidence/seg1/notes-04-design.txt` §3.6。那份笔记 `notes-02-rules.txt` §J 说官方小节线不在嵌套播放场里，失败时不淡不掉，开工时回源核（`UI/TaikoPlayfield.cs:49-53`、`Screens/Play/FailAnimationContainer.cs`）。
+- **D335 旧版命中爆炸与判定文字隐藏**：导入皮肤有 `taiko-hit0` / `taiko-hit100` / `taiko-hit300`（强击另有 `k` 图）时，命中爆炸换成 `LegacyHitExplosion`（`TaikoLegacySkinTransformer.cs:171-190`）；有 `taiko-hit300` 时 kiai 爆炸换成空（`:192-198`），判定文字整个隐藏（`:96-103`）。
+- 门的判法、贴图名映射与显示上限照 39j 2a 的写法（`src/skin/import/legacyNames.ts` 的 taiko 段、`src/modes/taiko/skinTextureBridge.ts`）。
+- kiai 的读法见 39j「第一阶段审查」第 4 条：17b、18b、39j 用同一个 kiai 通道，审 17b 第一阶段时定。
