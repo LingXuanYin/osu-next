@@ -178,14 +178,19 @@ function computeDrumRollTiming(
   conversionDifficulty: DifficultySection,
   playableDifficulty: DifficultySection,
 ): { duration: number; tickSpacing: number } {
+  // 距离取 `.osu` 里写的原始长度，不取算出的路径长度：官方 `TaikoBeatmapConverter.shouldConvertSliderToHits`
+  // 的 `double distance = pathData.Path.ExpectedDistance.Value ?? 0`（TaikoBeatmapConverter.cs:186）。
+  // 缺省、0、负数在解析层都成了 null（parser.ts 与 ConvertHitObjectParser.cs:95-100），这里取 0。
   const geometry = computeSliderGeometry(sliderObj.controlPoints, sliderObj.expectedDistance)
   const pathDistance = geometry.distance
 
+  // 零长度判断仍按路径长度（调整之后的 Distance）：官方在解析层 `createSlider` 按 `path.Distance`
+  // 把来回次数归零（ConvertHitObjectParser.cs:491-495），与这里的 `isZeroLength` 等价。
   const isZeroLength = Math.abs(pathDistance) < 1e-7
   const repeatCount = isZeroLength ? 0 : Math.max(0, sliderObj.slides - 1)
   const spanCount = repeatCount + 1
 
-  let distance = pathDistance * VELOCITY_MULTIPLIER
+  let distance = (sliderObj.expectedDistance ?? 0) * VELOCITY_MULTIPLIER
   distance *= spanCount
 
   const timingPoint = beatmap.controlPoints.timingPointAt(sliderObj.time)

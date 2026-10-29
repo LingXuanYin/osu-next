@@ -14,9 +14,10 @@
   "fixtures": {
     "src/difficulty/osu/fixtures/diffcalc-test.osu": "fb4586ae5fda057a19a578e1f3a0949b896231f7a789e795cab6fba9a12dda49",
     "src/difficulty/taiko/fixtures/diffcalc-test-strong.osu": "3ce55f06b2bbbf977d99504e6414778a0ce20d2bb24b106af6b4d114da7a6b03",
-    "src/difficulty/taiko/fixtures/diffcalc-test.osu": "42bb1b88f492512a11160279a20ddb509d703971d3f322224ee875e6caa16fda"
+    "src/difficulty/taiko/fixtures/diffcalc-test.osu": "42bb1b88f492512a11160279a20ddb509d703971d3f322224ee875e6caa16fda",
+    "src/difficulty/taiko/fixtures/ow-drumroll-raw-length.osu": "b580aaf34a68bcaa0c08a91395ac6d0625faf2b48372a442aecf5211306a88aa"
   },
-  "jobCount": 12,
+  "jobCount": 16,
   "jobs": [
     {
       "fixture": "src/difficulty/taiko/fixtures/diffcalc-test-strong.osu",
@@ -2092,6 +2093,112 @@
         {"type":"Hit","startTime":52250,"endTime":52250,"hitType":"Centre","strong":false},
         {"type":"Swell","startTime":52375,"endTime":52875,"requiredHits":4},
         {"type":"Hit","startTime":53000,"endTime":53000,"hitType":"Centre","strong":false}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/taiko/fixtures/ow-drumroll-raw-length.osu",
+      "sourceRuleset": "taiko",
+      "targetRuleset": "taiko",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 7,
+        "drainRate": 5,
+        "sliderMultiplier": 1.4,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"DrumRoll","startTime":1000,"endTime":1000,"strong":false,"velocity":0.3919999933242797,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":2000,"endTime":3428,"strong":false,"velocity":0.3919999933242797,"ticks":12,"nested":12},
+        {"type":"DrumRoll","startTime":3000,"endTime":3000,"strong":false,"velocity":0.3919999933242797,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":4000,"endTime":4000,"strong":false,"velocity":0.3919999933242797,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":5000,"endTime":5357,"strong":false,"velocity":0.3919999933242797,"ticks":4,"nested":4}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/taiko/fixtures/ow-drumroll-raw-length.osu",
+      "sourceRuleset": "taiko",
+      "targetRuleset": "taiko",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 9.8,
+        "drainRate": 7,
+        "sliderMultiplier": 2.613333333333333,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"DrumRoll","startTime":1000,"endTime":1000,"strong":false,"velocity":0.7317333208719888,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":2000,"endTime":3428,"strong":false,"velocity":0.7317333208719888,"ticks":12,"nested":12},
+        {"type":"DrumRoll","startTime":3000,"endTime":3000,"strong":false,"velocity":0.7317333208719888,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":4000,"endTime":4000,"strong":false,"velocity":0.7317333208719888,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":5000,"endTime":5357,"strong":false,"velocity":0.7317333208719888,"ticks":4,"nested":4}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/taiko/fixtures/ow-drumroll-raw-length.osu",
+      "sourceRuleset": "taiko",
+      "targetRuleset": "taiko",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2,
+        "approachRate": 4.5,
+        "overallDifficulty": 3.5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 1.1199999999999999,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"DrumRoll","startTime":1000,"endTime":1000,"strong":false,"velocity":0.31359999465942384,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":2000,"endTime":3428,"strong":false,"velocity":0.31359999465942384,"ticks":12,"nested":12},
+        {"type":"DrumRoll","startTime":3000,"endTime":3000,"strong":false,"velocity":0.31359999465942384,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":4000,"endTime":4000,"strong":false,"velocity":0.31359999465942384,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":5000,"endTime":5357,"strong":false,"velocity":0.31359999465942384,"ticks":4,"nested":4}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/taiko/fixtures/ow-drumroll-raw-length.osu",
+      "sourceRuleset": "taiko",
+      "targetRuleset": "taiko",
+      "mods": [
+        {
+          "acronym": "DT",
+          "settings": {
+            "speed_change": 1.5,
+            "adjust_pitch": false
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 7,
+        "drainRate": 5,
+        "sliderMultiplier": 1.4,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"DrumRoll","startTime":1000,"endTime":1000,"strong":false,"velocity":0.3919999933242797,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":2000,"endTime":3428,"strong":false,"velocity":0.3919999933242797,"ticks":12,"nested":12},
+        {"type":"DrumRoll","startTime":3000,"endTime":3000,"strong":false,"velocity":0.3919999933242797,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":4000,"endTime":4000,"strong":false,"velocity":0.3919999933242797,"ticks":1,"nested":1},
+        {"type":"DrumRoll","startTime":5000,"endTime":5357,"strong":false,"velocity":0.3919999933242797,"ticks":4,"nested":4}
       ]
     },
     {
