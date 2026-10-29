@@ -26,3 +26,30 @@
 - 拔线：去掉这次的修复，`ow-rd-stack.osu` 那条要红。
 - 星级 golden 仍全过，`npm run check` 退出 0。
 - 档位 haiku max，一段，不开浏览器。
+
+## 审查与关票（2026-10-30，leader）
+
+**代码**：
+- 08c 开工时，leader 先从 `lane/22f`（`428093a6`）取来两个文件：夹具 `ow-rd-stack.osu` 与 oracle 产出 `playable-osu.json`（`7825fffa`）。
+- 实现方的改动由 leader 按路径提交在 `lane/08c`（`c233631c`），并进集成分支 `7b397b8c`：
+  - `src/beatmap/stacking.ts:44-49`：滑条末端补上滑条头的位置，注释写了官方出处（`Slider.cs:41`、`IHasPathWithRepeats.cs` 的 `ProgressAt`）；
+  - 新增 `src/beatmap/stackingOracle22f.test.mts`：`computeStacking` 对 oracle 的四个作业，不带 mod 三个、带 HR 一个；
+  - 新增 `src/difficulty/osu/stackedPositionOracle22f.test.mts`：难度物件模型 `buildOsuBeatmapModel` 的堆叠后位置对 oracle 的 `stackedX/Y`，套 `Math.fround` 后逐位相等，708 个坐标。
+- 证据入库在 [08c-evidence/seg1/](../lane-reports-2026-10-01/08c-evidence/seg1/)。
+
+**leader 核过的**
+- 读了 diff。逐文件重跑：
+  - `stackingOracle22f` 4/4、`stackedPositionOracle22f` 4/4、`stacking` 6/6；
+  - `difficulty/oracle` 213/213，星级 golden 不变。
+- 合并态（`7b397b8c`）：检查链退出 0，单测 4704 全过（[close/check.txt](../lane-reports-2026-10-01/08c-evidence/close/check.txt)）。
+- 实现方的拔线：
+  - M1（撤掉修复）红在 `ow-rd-stack` 上，堆叠后的位置差 7.3 px；
+  - M2（偶数次滑条也取路径终点）在四个作业上都不红，没有区分力，如实记下。
+- 普查（`callers.txt`）：其余 14 个调用方都加了滑条头，没有别处要改。
+
+**更正**：本票「要做」第 1 条写的「新旧两种堆叠算法都用这个 `endPos`」不对。
+- 本仓只实现了格式版本 ≥ 6 的算法（`applyStacking`）。旧算法 `applyStackingOld` 根本没有移植，版本 < 6 的谱面也按新算法堆叠。
+- 实现方查出，leader 回源核实（`OsuBeatmapProcessor.cs:52-66`、`:224-266`）。
+- 开 **08d**（D360）。`stacking.test.mts` 文件头那句「分支与官方逐行一致」也归 08d 改。
+
+**DEBTS**：承接方是本票的只有 D358，核销。
