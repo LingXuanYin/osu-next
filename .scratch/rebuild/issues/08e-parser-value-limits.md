@@ -32,3 +32,9 @@
 - golden：夹具进 diffcalc-oracle 默认作业，物件数与官方一致；已有作业逐个不变。
 - 拔线：去掉上限，夹具那几条要红。
 - `npm run check` 退出 0。档位 haiku max，一段，不开浏览器。
+
+## 派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，一段。工作树 `lane/08e`，起点是集成分支 `<pruned>`。[brief](../lane-reports-2026-10-01/08e-evidence/seg1-brief.md)。
+- 故事板坐标的上限这一段只列进规则表，不改：`src/storyboard/parser.ts` 在 37b 段 A 手里。差异由 leader 在审查时登记。
+- `lane/20c`、`lane/20i` 也改 `parser.ts`（`buildHitSamples`、`stableSortByTime` 一带）和 oracle 产出。后并入的一方要在合并后的树上重跑 oracle。
