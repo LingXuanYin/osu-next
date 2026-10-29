@@ -315,11 +315,13 @@
     border-color: var(--judgement-miss, #ff4d6d);
   }
 
+  /* 10b-2c 裁定 4：正文只在这一处用 balance（去掉行首「——」与末行孤字）。全局 pretty（app.css:1829）对这张卡不起作用。 */
   .message {
     margin: 0;
     font-size: 0.875rem;
     padding-right: var(--space-lg);
     position: relative;
+    text-wrap: balance;
   }
 
   .progress-track {

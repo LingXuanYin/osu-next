@@ -129,7 +129,8 @@ export async function bindPersistence(kv: SettingsKvStore, options: BindPersiste
         key,
         schedule(() => {
           pending.delete(key)
-          void kv.set(key, value)
+          // 写回失败已由存储边界上报（出卡片），这里只接住拒绝、不再重复提示。
+          void kv.set(key, value).catch(() => {})
         }, debounceMs),
       )
     }),
