@@ -38,6 +38,16 @@ import type {
 } from './types.ts'
 import { ControlPointInfo, type ControlPoint } from './controlPoints.ts'
 import { computeSliderGeometry, parseSliderPath, type PathControlPoint } from './sliderPath.ts'
+import {
+  MAX_COORDINATE_VALUE,
+  MAX_PARSE_VALUE,
+  officialParseByte,
+  officialParseCoordinate,
+  officialParseDouble,
+  officialParseFloat,
+  officialParseInt,
+  officialTryParseInt,
+} from './legacyNumber.ts'
 
 const LATEST_VERSION = 14
 const FIRST_LAZER_VERSION = 128
@@ -101,41 +111,9 @@ function cleanFilename(path: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// 数值解析——总函数的关键：非法输入一律抛错，交给调用方的 per-line try/catch 吞掉、跳过整行。
-// 对齐官方 Parsing.ParseInt/ParseFloat/ParseDouble 的"整串必须是合法数字"语义（JS 的
-// Number.parseInt/parseFloat 会在第一个非法字符处截断返回，比 C# 宽松，这里改用整串正则校验）。
+// 数值字段：一律经 ./legacyNumber.ts 的 officialParse*（对照 Parsing.ParseInt/ParseFloat/ParseDouble 的上限与
+// .NET 的数字写法）。非法或越界直接抛错，由调用方的 per-line try/catch 吞掉、跳过整行。
 // ---------------------------------------------------------------------------
-
-function parseIntStrict(input: string): number {
-  const trimmed = input.trim()
-  if (!/^[+-]?\d+$/.test(trimmed)) throw new Error(`invalid integer: "${input}"`)
-  return Number.parseInt(trimmed, 10)
-}
-
-/** 官方 `Parsing.ParseInt`（`osu.Game/Beatmaps/Formats/Parsing.cs:42-50`，parseLimit = int.MaxValue）的范围部分：
- *  在 `parseIntStrict` 之上，超出 ±int.MaxValue 的整数也抛错（官方 `int.MinValue` 同样被 `output < -parseLimit` 拒绝）。
- *  只给 `AudioLeadIn` 用：`parseIntStrict` 还有别的调用者，它的行为不动。 */
-function parseAudioLeadIn(input: string): number {
-  const value = parseIntStrict(input)
-  if (value < -2147483647 || value > 2147483647) throw new Error(`AudioLeadIn out of range: "${input}"`)
-  return value === 0 ? 0 : value // int 没有负零：`-0` 归一成 0
-}
-
-function parseDoubleMaybeNaN(input: string, allowNaN: boolean): number {
-  const trimmed = input.trim()
-  if (trimmed.length === 0) throw new Error('empty number')
-  if (/^nan$/i.test(trimmed)) {
-    if (!allowNaN) throw new Error('NaN not allowed here')
-    return Number.NaN
-  }
-  const value = Number(trimmed)
-  if (Number.isNaN(value)) throw new Error(`invalid number: "${input}"`)
-  return value
-}
-
-function parseDoubleStrict(input: string): number {
-  return parseDoubleMaybeNaN(input, false)
-}
 
 // ---------------------------------------------------------------------------
 // 默认谱面（对齐官方 ApplyLegacyDefaults + 各字段的字面初始值,由 TestLegacyDefaultsPreserved 钉死）
@@ -263,10 +241,10 @@ function handleGeneral(beatmap: Beatmap, line: string, ctx: ParseContext): void 
       break
     case 'AudioLeadIn':
       // 官方 `LegacyBeatmapDecoder.cs:255-256` 用 `Parsing.ParseInt`。非整数、空串、超范围都整行报废（字段保持默认 0）。
-      beatmap.general.audioLeadIn = parseAudioLeadIn(value)
+      beatmap.general.audioLeadIn = officialParseInt(value)
       break
     case 'PreviewTime': {
-      const time = parseIntStrict(value)
+      const time = officialParseInt(value)
       beatmap.general.previewTime = time === -1 ? time : getOffsetTime(time, ctx)
       break
     }
@@ -275,38 +253,38 @@ function handleGeneral(beatmap: Beatmap, line: string, ctx: ParseContext): void 
       ctx.defaultSampleBankValue = legacySampleBankValue(beatmap.general.sampleSet)
       break
     case 'SampleVolume':
-      ctx.defaultSampleVolume = parseIntStrict(value)
+      ctx.defaultSampleVolume = officialParseInt(value)
       break
     case 'StackLeniency':
-      beatmap.general.stackLeniency = parseDoubleStrict(value)
+      beatmap.general.stackLeniency = officialParseFloat(value)
       break
     case 'Mode': {
-      const modeNumber = parseIntStrict(value)
+      const modeNumber = officialParseInt(value)
       const mode = rulesetIdFromMode(modeNumber)
       if (mode === null) throw new Error(`unknown ruleset: ${value}`)
       beatmap.general.mode = mode
       break
     }
     case 'LetterboxInBreaks':
-      beatmap.general.letterboxInBreaks = parseIntStrict(value) === 1
+      beatmap.general.letterboxInBreaks = officialParseInt(value) === 1
       break
     case 'SpecialStyle':
-      beatmap.general.specialStyle = parseIntStrict(value) === 1
+      beatmap.general.specialStyle = officialParseInt(value) === 1
       break
     case 'WidescreenStoryboard':
-      beatmap.general.widescreenStoryboard = parseIntStrict(value) === 1
+      beatmap.general.widescreenStoryboard = officialParseInt(value) === 1
       break
     case 'EpilepsyWarning':
-      beatmap.general.epilepsyWarning = parseIntStrict(value) === 1
+      beatmap.general.epilepsyWarning = officialParseInt(value) === 1
       break
     case 'SamplesMatchPlaybackRate':
-      beatmap.general.samplesMatchPlaybackRate = parseIntStrict(value) === 1
+      beatmap.general.samplesMatchPlaybackRate = officialParseInt(value) === 1
       break
     case 'Countdown':
-      beatmap.general.countdown = countdownFromValue(parseIntStrict(value))
+      beatmap.general.countdown = countdownFromValue(officialParseInt(value))
       break
     case 'CountdownOffset':
-      beatmap.general.countdownOffset = parseIntStrict(value)
+      beatmap.general.countdownOffset = officialParseInt(value)
       break
     default:
       // 未知键（含格式版本魔术行本身，例如 "osu file format v14"）静默忽略，对齐官方行为。
@@ -348,20 +326,20 @@ function handleEditor(beatmap: Beatmap, line: string): void {
     case 'Bookmarks':
       beatmap.editor.bookmarks = value
         .split(',')
-        .map((v) => Number.parseInt(v, 10))
-        .filter((v) => Number.isFinite(v))
+        .map((v) => officialTryParseInt(v))
+        .filter((v): v is number => v !== null)
       break
     case 'DistanceSpacing':
-      beatmap.editor.distanceSpacing = Math.max(0, parseDoubleStrict(value))
+      beatmap.editor.distanceSpacing = Math.max(0, officialParseDouble(value))
       break
     case 'BeatDivisor':
-      beatmap.editor.beatDivisor = Math.min(64, Math.max(1, parseIntStrict(value)))
+      beatmap.editor.beatDivisor = Math.min(64, Math.max(1, officialParseInt(value)))
       break
     case 'GridSize':
-      beatmap.editor.gridSize = parseIntStrict(value)
+      beatmap.editor.gridSize = officialParseInt(value)
       break
     case 'TimelineZoom':
-      beatmap.editor.timelineZoom = Math.max(0, parseDoubleStrict(value))
+      beatmap.editor.timelineZoom = Math.max(0, officialParseDouble(value))
       break
     default:
       break
@@ -396,10 +374,10 @@ function handleMetadata(beatmap: Beatmap, line: string): void {
       beatmap.metadata.tags = value.length > 0 ? value.split(' ').filter((t) => t.length > 0) : []
       break
     case 'BeatmapID':
-      beatmap.metadata.beatmapId = parseIntStrict(value)
+      beatmap.metadata.beatmapId = officialParseInt(value)
       break
     case 'BeatmapSetID':
-      beatmap.metadata.beatmapSetId = parseIntStrict(value)
+      beatmap.metadata.beatmapSetId = officialParseInt(value)
       break
     default:
       break
@@ -410,24 +388,24 @@ function handleDifficulty(beatmap: Beatmap, line: string, ctx: ParseContext): vo
   const [key, value] = splitKeyVal(line)
   switch (key) {
     case 'HPDrainRate':
-      beatmap.difficulty.hpDrainRate = parseDoubleStrict(value)
+      beatmap.difficulty.hpDrainRate = officialParseFloat(value)
       break
     case 'CircleSize':
-      beatmap.difficulty.circleSize = parseDoubleStrict(value)
+      beatmap.difficulty.circleSize = officialParseFloat(value)
       break
     case 'OverallDifficulty':
-      beatmap.difficulty.overallDifficulty = parseDoubleStrict(value)
+      beatmap.difficulty.overallDifficulty = officialParseFloat(value)
       if (!ctx.hasApproachRate) beatmap.difficulty.approachRate = beatmap.difficulty.overallDifficulty
       break
     case 'ApproachRate':
-      beatmap.difficulty.approachRate = parseDoubleStrict(value)
+      beatmap.difficulty.approachRate = officialParseFloat(value)
       ctx.hasApproachRate = true
       break
     case 'SliderMultiplier':
-      beatmap.difficulty.sliderMultiplier = parseDoubleStrict(value)
+      beatmap.difficulty.sliderMultiplier = officialParseDouble(value)
       break
     case 'SliderTickRate':
-      beatmap.difficulty.sliderTickRate = parseDoubleStrict(value)
+      beatmap.difficulty.sliderTickRate = officialParseDouble(value)
       break
     default:
       break
@@ -506,7 +484,7 @@ function handleEvent(beatmap: Beatmap, line: string, ctx: ParseContext): void {
         beatmap.backgroundFile = filename
       } else {
         beatmap.videoFile = filename
-        beatmap.videoOffsetMs = split.length > 1 ? getOffsetTime(parseIntStrict(split[1]), ctx) : 0
+        beatmap.videoOffsetMs = split.length > 1 ? getOffsetTime(officialParseInt(split[1]), ctx) : 0
       }
       break
     }
@@ -517,8 +495,8 @@ function handleEvent(beatmap: Beatmap, line: string, ctx: ParseContext): void {
 
     case 2: {
       // Break
-      const start = getOffsetTime(parseDoubleStrict(split[1]), ctx)
-      const end = Math.max(start, getOffsetTime(parseDoubleStrict(split[2]), ctx))
+      const start = getOffsetTime(officialParseDouble(split[1]), ctx)
+      const end = Math.max(start, getOffsetTime(officialParseDouble(split[2]), ctx))
       beatmap.breaks.push({ startTime: start, endTime: end })
       break
     }
@@ -534,15 +512,16 @@ function handleEvent(beatmap: Beatmap, line: string, ctx: ParseContext): void {
 
 function handleColours(beatmap: Beatmap, line: string): void {
   const [key, value] = splitKeyVal(line)
-  const parts = value.split(',').map((s) => Number.parseInt(s.trim(), 10))
-  if (parts.length !== 3 && parts.length !== 4) throw new Error(`malformed colour: "${line}"`)
-  if (parts.some((n) => Number.isNaN(n))) throw new Error(`malformed colour: "${line}"`)
+  // 对照官方 LegacyDecoder.convertSettingStringToColor4（LegacyDecoder.cs:108-116）：分量个数只能是 3 或 4，
+  // 前三个各用 byte.Parse（0–255）；第四个只在允许 alpha 时解析，Colours 段不允许，所以不解析。
+  const split = value.split(',')
+  if (split.length !== 3 && split.length !== 4) throw new Error(`malformed colour: "${line}"`)
+  const parts = [officialParseByte(split[0]), officialParseByte(split[1]), officialParseByte(split[2])]
 
-  const match = /^Combo(\d+)$/.exec(key)
-  if (!match) return // 非 combo 的自定义颜色（滑条边框等）不在本票范围内。
-
-  const comboIndex = Number.parseInt(match[1], 10)
-  if (comboIndex < 1 || comboIndex > 8) return
+  // 官方 isCombo（LegacyDecoder.cs:133-135）：`Combo` 前缀后的序号用 int.TryParse，序号须在 1–8 之间。
+  if (!key.startsWith('Combo')) return // 非 combo 的自定义颜色（滑条边框等）不在本票范围内。
+  const comboIndex = officialTryParseInt(key.slice(5))
+  if (comboIndex === null || comboIndex < 1 || comboIndex > 8) return
 
   const colour: ComboColour = { r: parts[0], g: parts[1], b: parts[2] }
   beatmap.comboColours.push(colour)
@@ -603,22 +582,33 @@ function flushPendingControlPoints(beatmap: Beatmap, ctx: ParseContext): void {
 
 function handleTimingPoint(beatmap: Beatmap, line: string, ctx: ParseContext): void {
   const split = line.split(',')
-  const time = getOffsetTime(parseDoubleStrict(split[0]), ctx)
+  const time = getOffsetTime(officialParseDouble(split[0]), ctx)
 
   // beatLength 允许是 NaN——某些谱面靠 NaN 滑条速度关闭 tick 生成（见 nan-control-points.osu）。
-  const beatLength = parseDoubleMaybeNaN(split[1], true)
+  const beatLength = officialParseDouble(split[1], MAX_PARSE_VALUE, true)
   const speedMultiplier = beatLength < 0 ? 100 / -beatLength : 1
 
-  const timeSignature = split.length >= 3 ? (split[2][0] === '0' ? 4 : parseIntStrict(split[2])) : 4
-  const sampleSetValue = split.length >= 4 ? parseIntStrict(split[3]) : ctx.defaultSampleBankValue
-  const customSampleBank = split.length >= 5 ? parseIntStrict(split[4]) : 0
-  const sampleVolume = split.length >= 6 ? parseIntStrict(split[5]) : ctx.defaultSampleVolume
+  // 官方 LegacyBeatmapDecoder.cs:497：split[2][0] 为 '0' 时是 SimpleQuadruple，否则 new TimeSignature(ParseInt(split[2]))；
+  // TimeSignature 的构造函数拒绝 ≤ 0（osu.Game/Beatmaps/Timing/TimeSignature.cs:26），整行丢弃。
+  let timeSignature = 4
+  if (split.length >= 3) {
+    if (split[2].length === 0) throw new Error('empty time signature')
+    if (split[2][0] !== '0') {
+      timeSignature = officialParseInt(split[2])
+      if (timeSignature <= 0) throw new Error(`time signature must be positive: "${split[2]}"`)
+    }
+  }
+  const sampleSetValue = split.length >= 4 ? officialParseInt(split[3]) : ctx.defaultSampleBankValue
+  const customSampleBank = split.length >= 5 ? officialParseInt(split[4]) : 0
+  const sampleVolume = split.length >= 6 ? officialParseInt(split[5]) : ctx.defaultSampleVolume
+  // 官方 LegacyBeatmapDecoder.cs:513 的 `split[6][0] == '1'`：空串按索引越界抛错，整行丢弃。
+  if (split.length >= 7 && split[6].length === 0) throw new Error('empty timing change flag')
   const timingChange = split.length >= 7 ? split[6][0] === '1' : true
 
   let kiaiMode = false
   let omitFirstBarLine = false
   if (split.length >= 8) {
-    const flags = parseIntStrict(split[7])
+    const flags = officialParseInt(split[7])
     kiaiMode = (flags & 1) !== 0
     omitFirstBarLine = (flags & 8) !== 0
   }
@@ -657,8 +647,8 @@ function readCustomSampleBanks(str: string, info: RawSampleBankInfo, banksOnly =
   if (!str) return
   const split = str.split(':')
 
-  const bankName = legacySampleBankNameFromValue(parseIntStrict(split[0]))
-  const addBankName = legacySampleBankNameFromValue(split.length > 1 ? parseIntStrict(split[1]) : 0)
+  const bankName = legacySampleBankNameFromValue(officialParseInt(split[0]))
+  const addBankName = legacySampleBankNameFromValue(officialParseInt(split[1]))
 
   let stringBank: string | null = bankName.toLowerCase()
   let stringAddBank: string | null = addBankName.toLowerCase()
@@ -670,25 +660,27 @@ function readCustomSampleBanks(str: string, info: RawSampleBankInfo, banksOnly =
 
   if (banksOnly) return
 
-  if (split.length > 2) info.customSampleBank = parseIntStrict(split[2])
-  if (split.length > 3) info.volume = Math.max(0, parseIntStrict(split[3]))
+  if (split.length > 2) info.customSampleBank = officialParseInt(split[2])
+  if (split.length > 3) info.volume = Math.max(0, officialParseInt(split[3]))
   info.filename = split.length > 4 ? split[4] : null
 }
 
 function handleHitObjectLine(line: string, ctx: ParseContext): RawHitObject | null {
   const split = line.split(',')
 
-  const x = ctx.formatVersion >= FIRST_LAZER_VERSION ? Number.parseFloat(split[0]) : Math.trunc(Number.parseFloat(split[0]))
-  const y = ctx.formatVersion >= FIRST_LAZER_VERSION ? Number.parseFloat(split[1]) : Math.trunc(Number.parseFloat(split[1]))
-  const startTime = parseDoubleStrict(split[2]) + (ctx.applyOffsets ? ctx.offset : 0)
+  // 官方 ConvertHitObjectParser.cs:58-59：x 先于 y 解析，两者都是 ParseFloat(…, MAX_COORDINATE_VALUE)；v128 之前再 (int) 截断。
+  const keepFloat = ctx.formatVersion >= FIRST_LAZER_VERSION
+  const x = officialParseCoordinate(split[0], keepFloat)
+  const y = officialParseCoordinate(split[1], keepFloat)
+  const startTime = officialParseDouble(split[2]) + (ctx.applyOffsets ? ctx.offset : 0)
 
-  let type = parseIntStrict(split[3])
+  let type = officialParseInt(split[3])
   const comboOffsetBits = (type & HIT_OBJECT_COMBO_OFFSET) >> 4
   type &= ~HIT_OBJECT_COMBO_OFFSET
   const comboFlag = (type & HIT_OBJECT_NEW_COMBO) !== 0
   type &= ~HIT_OBJECT_NEW_COMBO
 
-  const soundType = parseIntStrict(split[4])
+  const soundType = officialParseInt(split[4])
   const bank = freshBankInfo()
 
   const firstObject = !ctx.firstObjectSeen
@@ -709,14 +701,14 @@ function handleHitObjectLine(line: string, ctx: ParseContext): RawHitObject | nu
       kind: 'circle',
     }
   } else if ((type & HIT_OBJECT_SLIDER) !== 0) {
-    let repeatCount = parseIntStrict(split[6])
+    let repeatCount = officialParseInt(split[6])
     if (repeatCount > 9000) throw new Error('repeat count is way too high')
     // osu!stable 把滑条的第一段也算作一次 repeat，这里换算成真正的重复次数。
     repeatCount = Math.max(0, repeatCount - 1)
 
     let expectedDistance: number | null = null
     if (split.length > 7) {
-      expectedDistance = Math.max(0, parseDoubleStrict(split[7]))
+      expectedDistance = Math.max(0, officialParseDouble(split[7], MAX_COORDINATE_VALUE))
       if (expectedDistance === 0) expectedDistance = null
     }
 
@@ -733,8 +725,7 @@ function handleHitObjectLine(line: string, ctx: ParseContext): RawHitObject | nu
     if (split.length > 8 && split[8].length > 0) {
       const adds = split[8].split('|')
       for (let i = 0; i < nodes && i < adds.length; i++) {
-        const parsed = Number.parseInt(adds[i], 10)
-        nodeSoundTypes[i] = Number.isNaN(parsed) ? 0 : parsed
+        nodeSoundTypes[i] = officialTryParseInt(adds[i]) ?? 0
       }
     }
 
@@ -757,7 +748,7 @@ function handleHitObjectLine(line: string, ctx: ParseContext): RawHitObject | nu
       nodeBanks,
     }
   } else if ((type & HIT_OBJECT_SPINNER) !== 0) {
-    const duration = Math.max(0, parseDoubleStrict(split[5]) + (ctx.applyOffsets ? ctx.offset : 0) - startTime)
+    const duration = Math.max(0, officialParseDouble(split[5]) + (ctx.applyOffsets ? ctx.offset : 0) - startTime)
     if (split.length > 6) readCustomSampleBanks(split[6], bank)
     raw = {
       x: 256,
@@ -775,10 +766,10 @@ function handleHitObjectLine(line: string, ctx: ParseContext): RawHitObject | nu
     // 官方的 endTime 是用还没加偏移的 startTime 比较得出的，最终 Duration 再统一补一次偏移
     // （见 LegacyBeatmapDecoder 对应代码——两次相减抵消掉重复的 startTime 偏移，这里直接算等价的
     // 最终结果：holdEndTime 一律按未偏移口径算，最后统一 +offset）。
-    let holdEndTime = Math.max(startTime, parseDoubleStrict(split[2]))
+    let holdEndTime = Math.max(startTime, officialParseDouble(split[2]))
     if (split.length > 5 && split[5].length > 0) {
       const ss = split[5].split(':')
-      holdEndTime = Math.max(startTime, parseDoubleStrict(ss[0]))
+      holdEndTime = Math.max(startTime, officialParseDouble(ss[0]))
       readCustomSampleBanks(ss.slice(1).join(':'), bank)
     }
     raw = {
