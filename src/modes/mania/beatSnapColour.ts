@@ -26,8 +26,18 @@ function closestPositiveSnappedTime(timingPoint: TimingControlPoint, time: numbe
 }
 
 /**
+ * 距离比较的容差（毫秒）。官方 `Precision.DOUBLE_EPSILON`（framework `osu.Framework/Utils/Precision.cs:23`），
+ * 经同文件 :41 的 `Precision.DefinitelyBigger` 用于 `ControlPointInfo.GetClosestBeatDivisor`。
+ */
+const DOUBLE_EPSILON = 1e-7
+
+/**
  * 官方 `ControlPointInfo.GetClosestBeatDivisor(time)`：在 `PREDEFINED_DIVISORS` 里找一个跟 `time`
- * 最近的节拍网格点所属的除数，两个一样近取更小的那个（遍历顺序 1..16，`>` 才更新，天然满足）。
+ * 最近的节拍网格点所属的除数，两个一样近取更小的那个（遍历顺序 1..16）。
+ *
+ * 更新条件必须带 `DOUBLE_EPSILON` 容差，不能写成裸的 `>`：同一个网格点常同时属于多个除数（1/3 拍的整数倍同时属于
+ * 3、6、9、12），它们的距离只差浮点噪声。裸比较会让噪声更小的后来者（如 9）覆盖先遍历到的较小除数（3）：
+ * 拍长 500、时刻 10670 处官方给 3，裸比较给 9。
  */
 export function closestBeatDivisor(timingPoint: TimingControlPoint, time: number): number {
   let adjustedTime = time
@@ -37,10 +47,10 @@ export function closestBeatDivisor(timingPoint: TimingControlPoint, time: number
   }
 
   let closestDivisor = 0
-  let closestDistance = Number.POSITIVE_INFINITY
+  let closestDistance = Number.MAX_VALUE // 官方 double.MaxValue（不用 Infinity：两者结果相同，这里为与官方逐行对应）
   for (const divisor of PREDEFINED_DIVISORS) {
     const distance = Math.abs(adjustedTime - closestPositiveSnappedTime(timingPoint, adjustedTime, divisor))
-    if (closestDistance > distance) {
+    if (closestDistance - DOUBLE_EPSILON > distance) { // 官方 Precision.DefinitelyBigger(closestTime, distanceFromSnap)
       closestDivisor = divisor
       closestDistance = distance
     }
