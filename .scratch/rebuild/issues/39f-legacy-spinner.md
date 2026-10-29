@@ -81,3 +81,8 @@
 - 旧版转盘的 bonus 读数与 SPM 读数用皮肤的分数字体：`LegacySpriteText(LegacyFont.Score)`，缩放 `SPRITE_SCALE`（`osu.Game.Rulesets.Osu/Skinning/Legacy/LegacySpinner.cs:65-87`）。
 - 字形排版与贴图的取法用 39e 段 1 建的字体层，不另写。
 - 来源：39e 第一阶段（`rebuild/issues/39e-skin-number-fonts.md`「第一阶段审查」裁定 4）。
+
+## 第一阶段派发（2026-10-30，leader）
+
+- 只读：官方规则表、本仓现状、设计与分段。haiku max，借 leader 工作树只读，笔记写进 `.tmp/39f/`。[brief](../lane-reports-2026-10-01/39f-evidence/seg1-brief.md)。
+- bonus 与 SPM 读数用 39e 段 1 的字体层（已在集成分支上）。
