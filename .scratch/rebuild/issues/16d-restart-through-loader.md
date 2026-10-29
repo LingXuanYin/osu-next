@@ -97,3 +97,7 @@
   - 文件 `playerLoaderRules.ts`、`holdToConfirm.ts`、`skipOverlayModel.ts` 不在任何在制分支里。`holdToConfirm.ts` 的接口要兼容现有调用方（`ConfirmDialog.svelte` 在 `lane/28b-2` 手里，不改它）。
 - **段 3**（开浏览器）：接线（`Gameplay.svelte`、`PlayerLoader.svelte`、`App.svelte`）、压低音量、设置项、结算页、端到端与拔线、改写会作废的既有 spec、视觉循环 ≥ 3 轮。
   - 前置：22e 并入（失败即重开走快速支）；`Gameplay.svelte` 上 09b、18b、20c、20i、32d 的先后由 leader 排；28b-2、46h、32d 并入。
+
+## 段 2 派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，工作树 `lane/16d`，起点是集成分支 `07640050`。[brief](../lane-reports-2026-10-01/16d-evidence/seg2-brief.md)。
