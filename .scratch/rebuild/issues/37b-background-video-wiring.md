@@ -221,3 +221,58 @@
 - 重派升到 **sonnet xhigh**：
   - 这一段要读懂 framework 的 transform 调度、`VideoSource` 的生命周期，并设计可注入的假 `<video>`，是比较复杂的实现；
   - haiku 这一回在读源码这一步停住了。
+
+## 段 B 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/37b`（`e47a3e1d`），再把集成分支并进来（`9aef1ffb`，含 36d 的故事板解析器改动）。这一段先不并入集成分支：`StoryboardStage` 的画布比例在只有视频的故事板上变成 16:9，要等段 D 在浏览器里跑过再一起并。证据入库在 [37b-evidence/segB/](../lane-reports-2026-10-01/37b-evidence/segB/)，规则表是 `rules.txt`。
+
+**做了什么**
+- `storyboardVideo.ts`：
+  - `createVideoAlphaPlan`、`videoAlphaAt`：视频 Alpha 照官方的 transform 取舍；
+  - `placeVideo`：视频在视口里的位置、尺寸、翻转、旋转。
+- 新文件 `storyboardVideoEntity.ts`：`<video>` 经 Pixi `VideoSource` 画成精灵，挂在视频槽下。
+  - 播放位置、速率、seek 门槛复用 `backgroundVisuals.ts` 的三个函数；
+  - 失败（`error`、`play()` 被拒）就撤销，不再尝试；
+  - 撤销顺序与 `jukebox.ts` 相同；
+  - 创建元素、blob URL、纹理都经可注入的宿主，node 单测用假 `<video>`。
+- `StoryboardStage`：
+  - 选项加 `video`，状态加 `video`；
+  - `update` 加可选的第 4 参 `playback`（缺省一直播放、速率 1，现有调用不用改）；
+  - 画布比例改用 `storyboardCanvasAspect` 加 `storyboardOnlyHasVideo`。
+- `evaluate.ts`：导出 `compileCommandGroup`，精灵与视频共用，行为不变。
+
+**leader 核过的**（读官方原文）
+- 尺寸：有没有顶层 Scale 命令决定铺满还是按视频像素（`DrawableStoryboardVideo.cs:29-36`）。只看顶层，循环组里的不算（`Commands.Scale.Any()`）。
+- 容器：视频的容器是整个故事板画布（`StoryboardVideoLayer.cs:25-28`）。
+- 位置：按视频像素时，外层自动尺寸的算法让居中的子元素对称撑开（framework `Drawable.computeRequiredParentSizeToFit`、`CompositeDrawable` 的 autosize），所以两种模式下位置都是画布中心加 (x, y)。
+- Alpha 初值：官方 `ApplyTransforms` 对每个属性先 `ApplyInitialValue`（`StoryboardSprite.cs:148-151`、`StoryboardAlphaCommand.cs:18`）。有 F 命令时初值是最早那条的起始值，盖掉内层的 `Alpha = 0`。
+- transform 取舍：加入时删掉排在后面的同属性 transform（framework `TargetGroupingTransformTracker.cs:242-253`）。加入顺序是命令、FadeIn、FadeOut（`DrawableStoryboardVideo.cs:59`、`:72-75`）。
+- 读了全部 diff，包括 `storyboardVideoEntity.ts` 全文。
+- 逐文件重跑 16 份单测，都绿：
+  - `storyboardStage/` 下 5 份：`StoryboardStage` 57、`storyboardVideo` 25、`GameplayScene` 22、`math` 12、`textureCache` 14；
+  - `storyboard/` 下 9 份；
+  - `screens/background/` 下 2 份。
+- 同步后（`9aef1ffb`）检查链退出 0，单测 4984/4984，svelte-check 0 错，日志在 [segB-close/check.txt](../lane-reports-2026-10-01/37b-evidence/segB-close/check.txt)。
+
+**实现方的读数**（没有逐条重跑）
+- 改之前红的消息在 `red/`：`storyboardVideo` 14 条、`StoryboardStage` 23 条，都是新增用例。
+- 拔线 M1–M9 都红（`mutations.txt`）：
+  - M1–M6 是 brief 指定的；
+  - M7 放完仍重播、M8 加入淡入淡出时不删后面的 transform、M9 AbortError 也算失败，是实现方自己加的。
+- 旧测试改了 2 条：它们用空故事板代表 4:3，官方空故事板算「只有视频」，画布是 16:9，改成放一个精灵。
+
+**本仓的选择**（不来自官方，照实记下）
+- seek 门槛 0.3 s。官方 `Video.cs:75` 是 2500 ms，但官方的帧跟着播放位置走；浏览器的 `<video>` 用自己的时钟，要更紧的门槛。
+- 时长还没读到时只有淡入。官方的时长在加载时同步取得，没有这个状态。
+
+**要到段 D 在浏览器里才能证实的**
+- 真 `VideoSource`：
+  - `autoLoad: false` 再自己接住 `load()`，能不能免掉没人接的 promise 拒绝；
+  - 纹理尺寸跟上 `videoWidth`、`videoHeight` 之前视频不显示，这一点依赖它在就绪事件里 resize；
+  - 暂停后 seek，纹理会不会更新；
+  - 撤销时 `VideoSource.destroy` 再置一次 `src`，有没有残留报错。
+- 静音 + `play()` 的自动播放放行，`playbackRate` 的范围钳制。
+
+**留给段 C 的接线**
+- `GameplayScene.ts` 把 `video` 选项转给 underlay 的 `StoryboardStage`；`update` 传 `{ playing, rate }`。不传就是一直播放，暂停时视频不会停。这个文件在 `lane/18b` 手里，段 C 照 `Gameplay.svelte` 的串行链排。
+- `Gameplay.svelte` 读视频字节并给出 MIME。
