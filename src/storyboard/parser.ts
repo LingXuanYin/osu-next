@@ -22,9 +22,14 @@ import type {
   StoryboardOrigin,
   StoryboardSample,
   StoryboardSprite,
+  StoryboardVideo,
   Vec2,
 } from './types.ts'
 import { spriteLifetimeStart } from './evaluate.ts'
+import { spriteHasCommands } from './storyboardQueries.ts'
+
+/** 命令行挂靠的元素：精灵与视频都有 `commands` 与 `loops`（官方 `StoryboardVideo` 继承自 `StoryboardSprite`，`StoryboardVideo.cs:10`）。 */
+type CommandHost = StoryboardSprite | StoryboardVideo
 
 function emptyCommandGroup(): CommandGroup {
   return { x: [], y: [], scale: [], vectorScale: [], rotation: [], colour: [], alpha: [], additive: [], flipH: [], flipV: [] }
@@ -92,10 +97,39 @@ function cleanFilename(path: string): string {
   return path.replace(/\\\\/g, '\\').replace(/^"+|"+$/g, '').replace(/\\/g, '/')
 }
 
+/** 官方 `SupportedExtensions.VIDEO_EXTENSIONS`（`osu.Game/Utils/SupportedExtensions.cs:8`）。
+ *  `src/beatmap/parser.ts:62` 有同一份，但没有导出，而且 `src/beatmap/` 不在 37b 段 A 的可改范围，所以这里各抄一份；两处改动要同步。 */
+const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['.mp4', '.mov', '.avi', '.flv', '.mpg', '.wmv', '.m4v'])
+
+/** 官方 `Path.GetExtension(path).ToLowerInvariant()`（`LegacyStoryboardDecoder.cs:147`）：文件名里最后一个点起的部分，没有点时为空串。 */
+function videoExtension(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot < 0 ? '' : name.slice(dot).toLowerCase()
+}
+
 function num(token: string | undefined, fallback = 0): number {
   if (token === undefined || token === '') return fallback
   const n = Number.parseFloat(token)
   return Number.isFinite(n) ? n : fallback
+}
+
+/** osu.Game `Parsing.MAX_PARSE_VALUE` = `int.MaxValue`（`Parsing.cs:16`），`ParseInt` 的默认上限。 */
+const PARSE_INT_LIMIT = 2147483647
+
+/** 官方 `Parsing.ParseInt(split[1])`（`LegacyStoryboardDecoder.cs:139`），只给 Video 偏移用。
+ *  `int.Parse(input, CultureInfo.InvariantCulture)`（`Parsing.cs:44`）的默认样式是 NumberStyles.Integer：
+ *  允许首尾空白与正负号，不允许小数点、科学计数法、千分位。之后 `Parsing.cs:46-47` 再查 ±PARSE_INT_LIMIT（两侧对称）。
+ *  不合格就抛错，由 `parseEventLinesInto` 的逐行 catch 丢掉这一行（官方 `LegacyDecoder.cs:66-72` 同样逐行丢弃）。
+ *  故事板的其余数字字段仍用宽松的 `num()`，那部分由 leader 登记的票另行处理，这里不动。 */
+function parseVideoOffset(token: string | undefined): number {
+  // 空白只剥 .NET NumberStyles.Integer 认的那一组：U+0009–U+000D 与 U+0020（MS Learn，NumberStyles.AllowLeadingWhite 条目）。
+  // 不用 JS 的 trim()：它还会剥 NBSP（U+00A0）等字符，.NET 会把这样的串判成非法。
+  const trimmed = (token ?? '').replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '')
+  if (!/^[+-]?\d+$/.test(trimmed)) throw new Error(`Video offset is not an integer: "${token ?? ''}"`)
+  const value = Number(trimmed)
+  if (Math.abs(value) > PARSE_INT_LIMIT) throw new Error(`Video offset is outside ±${PARSE_INT_LIMIT}: "${trimmed}"`)
+  return value === 0 ? 0 : value // "-0" 归一成 0，官方 int 没有负零
 }
 
 // ---------------------------------------------------------------------------
@@ -303,7 +337,7 @@ function sortCommandGroup(group: CommandGroup): void {
 // ---------------------------------------------------------------------------
 
 function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<string, string>, layers: LayerRegistry, warn: (message: string) => void): void {
-  let currentSprite: StoryboardSprite | null = null
+  let currentElement: CommandHost | null = null
   /** depth1 的 L/T 行会把它改成"当前命令要落进哪一组"；depth>=2 的命令行都往这里塞。
    *  `null` 代表"落进一个被忽略的触发组"。 */
   let currentGroup: CommandGroup | null = null
@@ -316,7 +350,7 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
       const split = content.split(',')
 
       if (depth === 0) {
-        currentSprite = null
+        currentElement = null
         currentGroup = null
         const typeToken = split[0]
 
@@ -339,7 +373,7 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
             loopType: 'LoopForever',
           }
           layer.elements.push(sprite)
-          currentSprite = sprite
+          currentElement = sprite
         } else if (typeToken === 'Animation' || typeToken === '6') {
           const layer = layers.get(parseLayerName(split[1] ?? ''))
           const origin = parseOrigin(split[2] ?? '')
@@ -361,7 +395,19 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
             loopType: parseAnimationLoopType(split[8]),
           }
           layer.elements.push(sprite)
-          currentSprite = sprite
+          currentElement = sprite
+        } else if (typeToken === 'Video' || typeToken === '1') {
+          // 官方 LegacyStoryboardDecoder.cs:137-151。偏移按官方 Parsing.ParseInt 读（:139，见 parseVideoOffset），不加 24 ms。
+          // 偏移不合格时 parseVideoOffset 抛错，整行由逐行 catch 丢掉（官方 LegacyDecoder.cs:66-72 同样逐行丢弃）。
+          // 扩展名不在白名单时整行丢弃（:147-148）。depth 0 行开头已把 currentElement 清成 null（官方 :114），
+          // 所以后面的命令行没有地方挂，照官方落空。
+          const offset = parseVideoOffset(split[1])
+          const path = cleanFilename(split[2] ?? '')
+          if (VIDEO_EXTENSIONS.has(videoExtension(path))) {
+            const video: StoryboardVideo = { kind: 'video', startTime: offset, path, commands: emptyCommandGroup(), loops: [] }
+            layers.get('Video').elements.push(video)
+            currentElement = video
+          }
         } else if (typeToken === 'Sample' || typeToken === '5') {
           const layer = layers.get(parseLayerName(split[2] ?? ''))
           const sample: StoryboardSample = {
@@ -373,21 +419,20 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
           }
           layer.elements.push(sample)
         }
-        // Background(0)/Video(1)/Break(2)/Colour(3)：不在本票范围——背景/视频/断点已由
-        // `beatmap/parser.ts` 处理，Colour(3) 是极少使用的皮肤配色覆盖事件，不影响可播放性。
-        // Video(1) 行在这里整行丢弃、不建元素：所以本仓图层里没有官方 `StoryboardVideo` 那种元素，`earliestEventTime` 不需要按视频过滤（见 `parseStoryboard` 里的注释）。
+        // Background(0)/Break(2)/Colour(3)：不在本票范围——背景/断点已由 `beatmap/parser.ts` 处理，
+        // Colour(3) 是极少使用的皮肤配色覆盖事件，不影响可播放性。Video(1) 在上面的分支里建成 `StoryboardVideo` 元素（37b 段 A）。
         continue
       }
 
       // depth >= 1：命令行。
-      if (depth < 2) currentGroup = currentSprite?.commands ?? null
+      if (depth < 2) currentGroup = currentElement?.commands ?? null
 
       const commandType = split[0]
       if (commandType === 'L') {
         const loopStartTime = num(split[1])
         const repeatCount = Number.parseInt(split[2] ?? '1', 10) || 0
         const loop: LoopGroup = { loopStartTime, totalIterations: Math.max(1, repeatCount), commands: emptyCommandGroup() }
-        currentSprite?.loops.push(loop)
+        currentElement?.loops.push(loop)
         currentGroup = loop.commands
       } else if (commandType === 'T') {
         // 触发组：显式忽略——消费掉这一行与它名下的嵌套命令行，不建模、不报错。
@@ -453,9 +498,11 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
     }
   }
 
+  // 官方 `Storyboard.LatestEventTime`（`Storyboard.cs:53-55`）：过滤 `StoryboardVideo` 元素，视频不算。
   let latestEventTime: number | null = null
   for (const layer of allLayers) {
     for (const element of layer.elements) {
+      if (element.kind === 'video') continue
       const end = elementEndTime(element)
       if (end === null) continue
       if (latestEventTime === null || end > latestEventTime) latestEventTime = end
@@ -463,28 +510,24 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
   }
 
   // 官方 `Storyboard.EarliestEventTime`（`Storyboard.cs:40-42`）：所有图层元素里最早的 StartTime。
-  // - 视频不算。官方过滤的是 `StoryboardVideo` 元素类型，不是图层名。本仓解析器对 Video 事件行整行丢弃
-  //   （`parseEventLinesInto` 的 depth 0 分支末尾），从不为它建元素，所以这里不需要过滤。
-  //   `Sprite,Video,…` 这种显式放进 Video 图层的精灵，官方是普通 StoryboardSprite，会计入，本仓同样计入。
+  // - 视频不算。官方过滤的是 `StoryboardVideo` 元素类型，不是图层名：`Sprite,Video,…` 这种显式放进 Video 图层的精灵，
+  //   官方是普通 StoryboardSprite，会计入，本仓同样计入（按 kind 过滤，不按图层名过滤）。
   // - 精灵：官方 `StoryboardSprite.StartTime`，直接复用 `spriteLifetimeStart`（与 `evaluate.ts` 的求值共用一份）。
   //   没有任何命令的精灵：官方 `StartTime` 是 `double.MaxValue`（`StoryboardCommandGroup.cs:60`），这里同取 `Number.MAX_VALUE`。
   // - 采样：官方 `StoryboardSampleInfo.StartTime` 就是 `time`（`StoryboardSample.cs:17,28-34`）。
   let earliestEventTime: number | null = null
   for (const layer of allLayers) {
     for (const element of layer.elements) {
-      const start = element.kind === 'sample' ? element.time : hasAnyCommand(element) ? spriteLifetimeStart(element) : Number.MAX_VALUE
+      if (element.kind === 'video') continue
+      const start = element.kind === 'sample' ? element.time : spriteHasCommands(element) ? spriteLifetimeStart(element) : Number.MAX_VALUE
       if (earliestEventTime === null || start < earliestEventTime) earliestEventTime = start
     }
   }
 
-  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime, earliestEventTime }
-}
+  // 官方 `Storyboard.PrimaryVideo`（`Storyboard.cs:57`）：`Video` 图层里的第一个 `StoryboardVideo`。
+  const primaryVideo = layers.get('Video').elements.find((e): e is StoryboardVideo => e.kind === 'video') ?? null
 
-/** 精灵（自身或任一循环组）是否有任何命令。官方 `StoryboardCommandGroup.StartTime` 只在 `AddCommand` 时才会被下调
- *  （`StoryboardCommandGroup.cs:118-124`），没有命令时保持 `double.MaxValue`。 */
-function hasAnyCommand(sprite: StoryboardSprite): boolean {
-  const groupHasAny = (group: CommandGroup): boolean => (Object.values(group) as readonly (readonly unknown[])[]).some((list) => list.length > 0)
-  return groupHasAny(sprite.commands) || sprite.loops.some((loop) => groupHasAny(loop.commands))
+  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime, earliestEventTime, primaryVideo }
 }
 
 /** 单个元素的"结束时刻"——采样事件用自己的触发时刻当结束时刻（对齐官方
