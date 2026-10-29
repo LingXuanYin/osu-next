@@ -130,3 +130,14 @@
 9. Argon 命中环的爆炸（`ArgonJudgementPiece.cs:96-169`）留给 S2，照第一阶段的分段。
 
 **修复轮**（不开浏览器，haiku max）：裁定 3、6 的注释；裁定 7 的曲线与单测；裁定 8 的改名。[brief](../lane-reports-2026-10-01/17b-evidence/s1-fix1-brief.md)。
+
+## S1 修复轮 1 审查（2026-10-29，leader）
+
+- 接受，提交为 `lane/17b` `b7d21b46`。证据在该工作树 `.tmp/17b/evidence/s1-fix1/`。
+- leader 复跑 `osuFeedbackCurves.test.mts` 35/35。实现方报的检查链 4441 条全过。读 diff：`beatSync.ts` 只改了注释。
+- 与 brief 字面不同的两处，接受：
+  - `argonTickMissAt` 多收一个判定结果参数，由函数自己判断只对 `LargeTickMiss`、`IgnoreMiss` 成立。
+  - `:150` 那条注释照实写了：计时点变了也会触发（`BeatSyncedContainer.cs:142`），那一帧不一定在拍点上。纯函数只模拟拍号触发那一支。
+- `judgementTextFor` 照裁定 6 去掉了池外的五个分支（Good、Perfect、SmallTickHit、SmallBonus、LargeBonus），两条旧断言照改。
+- 实现方另查出：默认皮肤（Triangles）的 tick miss 也是圆点，直径 16（`DefaultJudgementPieceSliderTickMiss.cs:44-47`、`DrawableSliderTick.cs:21`）。不做：没导入皮肤时目标外观是 Argon。
+- **S1 并入的时机**：照 18b「第一阶段审查」裁定 8，21e 并入集成分支后，leader 把 `lane/17b`（S1 与本修复轮）先并进集成分支，不等 17b 关票。18b 段 B 与 39j 2d 要用 `latestTriggeredBeat`。
