@@ -86,3 +86,46 @@ taiko / mania 对应物）何时用皮肤字体。**只认源码，出处写进�
 
 - 不开浏览器，haiku max，工作树 `lane/39e`，起点是集成分支 `fb503fd6`。[brief](../lane-reports-2026-10-01/39e-evidence/seg1b-brief.md)。
 - 只建新文件：字体层、字形贴图的取法、连击内序号，各带单测；不接线。
+
+## 段 1 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/39e`（`714ab77e`），并进集成分支 `72050339`。都是新文件，没有调用方，并进来是为了让 39i、39f 用同一个字体层。证据入库在 [39e-evidence/seg1b/](../lane-reports-2026-10-01/39e-evidence/seg1b/)，规则表是 `rules.txt`（R1–R26）。
+
+**做了什么**
+- `src/skin/legacyFont.ts`：
+  - 三种字体的前缀与字距，缺省照官方；
+  - 字符到贴图名；
+  - `layoutLegacyText`：回落到 `{prefix}-?`、全缺就跳过，字距不加在行首，定宽居中与排除表，算出整行宽高。
+  - 定宽作参数，不跟字体走：官方只有分数、准确率两个组件定宽，转盘读数同样用分数字体却不定宽。
+- `src/skin/legacyGlyphTexture.ts`：经皮肤的 `getTextureUrl` 取字形，`@2x` 按 ScaleAdjust 缩，按字体上限裁切（命中圈 320）；加载经可注入的函数。
+- `src/modes/osu/osuComboIndex.ts`：连击内序号，照 `OsuHitObject.cs:185-209`。
+- leader 把 `legacyFont.ts` 头注释里规则表的路径改指入库目录。
+
+**leader 核过的**
+- 读了三个模块的实现：
+  - `layoutLegacyText` 逐步对照 `TextBuilder` 的行首字距、跳过、定宽偏移；
+  - `osuIndexInCurrentCombo` 逐行对照 `OsuHitObject.cs:186-208`。
+- 逐文件重跑 4 份单测，都绿：`legacyFont` 20、`legacyGlyphTexture` 10、`osuComboIndex` 8、`legacyTextureSize` 2。
+- 合并态（`72050339`）检查链退出 0，单测 4981/4981，svelte-check 0 错。日志在 [seg1b-close/check.txt](../lane-reports-2026-10-01/39e-evidence/seg1b-close/check.txt)。
+- 断点后强制新连击：本仓解析器只对圆圈、滑条置位，官方对所有物件置位（`LegacyBeatmapDecoder.cs:138-150`）。转盘、香蕉雨的新连击位在官方也不算新连击，它们后面的物件解码时照样强制新连击，所以连击序号与颜色没有可见差别。leader 照原文重推过，不登记。
+
+**实现方的读数**（没有逐条重跑）
+- 改之前三份单测都因模块不存在而红，这是模块缺失的红；断言级的红由拔线给出。
+- 拔线 M1–M5 都红（`mutations.txt`）：
+  - M1：去掉 `-?` 回落；
+  - M2：字距加在行首；
+  - M3：排除表里的字符也定宽；
+  - M4：`@2x` 不缩；
+  - M5：连击内序号回到 `index % 9`。
+
+**实现方查出、登记了的**
+- **D378** → 本票段 2：连击颜色的序号与官方不一致。
+  - 转盘、香蕉雨带着新连击位时，本仓照样把颜色往后推一格（osu `OsuRuleset.ts:487`、catch `convert.ts:556`），官方不推（`OsuHitObject.cs:196`、`CatchHitObject.cs:169`）。
+  - osu 第一个物件的 `comboColourSkip` 本仓不算，官方算（`:200` 的 `ComboOffset + 1`）。
+  - 官方注释写明 osu 与 catch 共用这段算法；段 2 把它和连击内序号收成一个函数，两个模式都用。
+
+**留给段 2 的**
+- 整套字体缺 `-0` 时，官方不换这个组件（`LegacySkinExtensions.cs:135-138`、`OsuLegacySkinTransformer.cs:256-257`）。
+- 命中圈的 0.8 与圈身的 CS 缩放由父层乘，纯函数只给局部尺寸。
+- 加载出的纹理 resolution 必须是 1，宽才等于原生像素。
+- `[Fonts]` 由哪一层皮肤提供（谱面自带的 `skin.ini` 盖不盖用户皮肤），照官方 `GetConfig` 的分层核。
