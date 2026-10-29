@@ -99,6 +99,32 @@ test('规则表：本仓目录里没有 SettingSource 的 mod 没有设置项（
 
 // ---- 默认值与域 ---------------------------------------------------------------------------------
 
+test('规则表：SD / PF 的四项设置：布尔，默认值照官方钉住（这里不从规则表读；表里改错了这里要红）', () => {
+  // 官方默认：ModFailCondition.cs:16-17 的 Restart 是 new BindableBool()，即关；ModPerfect.cs:28 在构造里改成开。
+  // OsuModSuddenDeath.cs:22-23 的 FailOnSliderTail 与 ManiaModPerfect.cs:14-15 的 RequirePerfectHits 都是 new BindableBool()，即关。
+  for (const mode of MODES) {
+    const sdRestart = settingOf(mode, 'SD', 'restart')
+    assert.equal(sdRestart.kind, 'bool', `${mode}/SD.restart 类型`)
+    assert.equal(sdRestart.default, false, `${mode}/SD.restart 默认值`)
+    const pfRestart = settingOf(mode, 'PF', 'restart')
+    assert.equal(pfRestart.kind, 'bool', `${mode}/PF.restart 类型`)
+    assert.equal(pfRestart.default, true, `${mode}/PF.restart 默认值`)
+  }
+  const sliderTail = settingOf('osu', 'SD', 'fail_on_slider_tail')
+  assert.equal(sliderTail.kind, 'bool', 'osu/SD.fail_on_slider_tail 类型')
+  assert.equal(sliderTail.default, false, 'osu/SD.fail_on_slider_tail 默认值')
+  const perfectHits = settingOf('mania', 'PF', 'require_perfect_hits')
+  assert.equal(perfectHits.kind, 'bool', 'mania/PF.require_perfect_hits 类型')
+  assert.equal(perfectHits.default, false, 'mania/PF.require_perfect_hits 默认值')
+})
+
+test('规则表：SD 的 fail_on_slider_tail 只在 osu，PF 的 require_perfect_hits 只在 mania（其余子类的 SD / PF 没有 SettingSource）', () => {
+  assert.deepEqual(settingRulesFor('osu', 'SD').map((r) => r.key), ['fail_on_slider_tail', 'restart'])
+  for (const mode of ['taiko', 'catch', 'mania'] as const) assert.deepEqual(settingRulesFor(mode, 'SD').map((r) => r.key), ['restart'], `${mode}/SD`)
+  assert.deepEqual(settingRulesFor('mania', 'PF').map((r) => r.key), ['require_perfect_hits', 'restart'])
+  for (const mode of ['osu', 'taiko', 'catch'] as const) assert.deepEqual(settingRulesFor(mode, 'PF').map((r) => r.key), ['restart'], `${mode}/PF`)
+})
+
 test('每个设置项的默认值等于规则表（模型的默认值接线）', () => {
   for (const { mode, acronym, settings } of pairs()) {
     const values = defaultModSettings(mode, acronym)
@@ -244,6 +270,28 @@ test('序列化：枚举写官方底层整数（APIMod 写的是 GetUnderlyingSe
   assert.deepEqual(serializeModSettings('osu', 'AC', ac), { accuracy_judge_mode: 1 })
   const cover = setModSetting('mania', 'CO', defaultModSettings('mania', 'CO'), 'direction', 'againstScroll')
   assert.deepEqual(serializeModSettings('mania', 'CO', cover), { direction: 1 })
+})
+
+test('序列化：PF 全默认时线上形状为 {}；restart 关掉时写出 {"restart":false}（官方默认开，ModPerfect.cs:28）', () => {
+  for (const mode of MODES) {
+    assert.deepEqual(serializeModSettings(mode, 'PF', defaultModSettings(mode, 'PF')), {}, `${mode}/PF 全默认`)
+    const off = setModSetting(mode, 'PF', defaultModSettings(mode, 'PF'), 'restart', false)
+    assert.equal(JSON.stringify(serializeModSettings(mode, 'PF', off)), '{"restart":false}', `${mode}/PF restart=false`)
+  }
+})
+
+test('序列化：SD 的 restart 开时写出；osu 的 fail_on_slider_tail 与 restart 都开时按规则表顺序（派生类先于基类）', () => {
+  const restartOnly = setModSetting('taiko', 'SD', defaultModSettings('taiko', 'SD'), 'restart', true)
+  assert.deepEqual(serializeModSettings('taiko', 'SD', restartOnly), { restart: true })
+  const both = setModSetting('osu', 'SD', setModSetting('osu', 'SD', defaultModSettings('osu', 'SD'), 'restart', true), 'fail_on_slider_tail', true)
+  assert.deepEqual(Object.keys(serializeModSettings('osu', 'SD', both)), ['fail_on_slider_tail', 'restart'])
+  assert.deepEqual(serializeModSettings('osu', 'SD', both), { fail_on_slider_tail: true, restart: true })
+})
+
+test('反序列化：PF 缺 restart 键时取默认开；{"restart":false} 读回为关；mania 缺 require_perfect_hits 时取默认关', () => {
+  assert.equal(deserializeModSettings('osu', 'PF', {}).restart, true)
+  assert.equal(deserializeModSettings('osu', 'PF', { restart: false }).restart, false)
+  assert.equal(deserializeModSettings('mania', 'PF', { restart: false }).require_perfect_hits, false)
 })
 
 test('序列化往返：每个设置项都改成非默认值，序列化 → JSON → 反序列化后逐键相等', () => {
