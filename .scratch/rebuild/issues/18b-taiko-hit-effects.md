@@ -165,3 +165,22 @@
 
 - 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/18b-evidence/segA-brief.md)。工作树 `.claude/worktrees/18b`，分支 `lane/18b` 起于 `lane/39j` `08b2ccf1`，再并入集成分支（派发消息里写提交号）。
 - 内容：判定时刻与只读访问器、七个纯函数模块与单测、两个设置键、旧版名表；单测层面的拔线七根。不碰渲染器。
+
+## 段 A 审查（2026-10-29，leader）
+
+实现方交了段 A，接受。提交为 `lane/18b` `d09a68eb`，证据在该工作树 `.tmp/18b/evidence/segA/`，段 B 收尾时入库。没开浏览器，没碰渲染器。
+
+**leader 复核**
+- 直接：逐文件复跑 `TaikoRuleset.judgedAt` 8/8、`hitTransform` 10/10、`kiaiFlash` 7/7、`drumRollColour` 9/9、`flyingHit` 6/6、`hitExplosion` 7/7。实现方报的检查链 4539 条全过。
+- 读 `TaikoRuleset.ts` 的 diff：只加字段、写入点与撤销点、两个只读访问器。判定栈的投递键没动，22e 改的两处没碰。
+- 回源确认实现方中途自己查出的一处：大音符第二击的判定时刻要夹到 S。
+  - 第二击这个嵌套物件的时刻是主音符的结束时刻，也就是 S（`TaikoStrongableHitObject.cs:73`）。
+  - 它的判定窗是空的，`WindowFor` 恒为 0（`StrongNestedHitObject.cs:25`、`HitWindows.cs:111-118`）。
+  - `TimeAbsolute` 取 `min(按下, S)`（`JudgementResult.cs:55`），第二击的外环动画从这一刻起（`UI/HitExplosion.cs:117-121`）。
+
+**实现方要定的几条**
+1. 命中动画开关的版本：第一阶段审查裁定 1 已定，照 `fetched-fc819e0`。
+2. 旧版皮肤画不画漏判爆炸：要画。裁定 4 的「不画」只管 Argon。旧版照官方，有 `taiko-hit0` 就画（`TaikoLegacySkinTransformer.cs:172`）。这是 D335 的一部分，放段 C。
+3. 命中动画关掉时，音符判定后还要再活 30 ms，等大音符第二击（`fetched-fc819e0` 的 `DrawableHit.cs:182`）。这是渲染层的事，段 B 接。
+4. 鼓卷颜色在线性光里插值（`Interpolation.cs`，实现方已核），4/5 档是 `#d37800`。第一阶段设计笔记 §2 B5 写的「sRGB 逐通道」与 `#d37400` 作废。
+5. 经典预设把「随倍速调整」默认关（`TaikoSettingsSubsection.cs:52`）：Classic 不做（决策地图 Q6），默认值照 schema 的 true。
