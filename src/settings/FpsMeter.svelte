@@ -77,7 +77,18 @@
     background: rgba(0, 0, 0, 0.6);
     color: var(--text-primary, #fff);
     font-family: var(--font-family-mono, monospace);
-    font-size: 0.75rem;
     pointer-events: none;
+  }
+
+  /* 32c（D273）：字号与字距照官方 `FPSCounter.cs`（`pinned-b11b274d`）：帧时间行 `counterUpdateFrameTime` 16 px、字距 −1
+   * （`:106-107`）；绘制帧率行 `counterDrawFPS` 13 px、字距 −2（`:115-116`）。我方两行都是帧率：`render`（渲染循环）对应绘制
+   * 帧率行，`raf`（浏览器 rAF）对应帧时间行——这是近似对应，不是逐项等价（官方的帧时间是 update 线程的，我方没有这一项）。 */
+  .fps-meter [data-testid='fps-meter-render'] {
+    font-size: 13px;
+    letter-spacing: -2px;
+  }
+  .fps-meter [data-testid='fps-meter-raf'] {
+    font-size: 16px;
+    letter-spacing: -1px;
   }
 </style>

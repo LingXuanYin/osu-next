@@ -70,3 +70,31 @@
   - 命中：`ScaleTo(0.8, 2·length, OutQuad)`；`MoveToY(−200, length, Out)` 接 `MoveToY(400, 2·length, In)`；`FadeOut(800)`。其中 `length = 300 × (rateAdjustedHitAnimations ? 1 : rate)`（`:177-193`）。这就是「验收」里「命中不再弹跳」「DT 下弹跳时长按倍速改变」要对照的官方动作。
   - 漏判的判定时刻是 S 加 miss 窗（`TaikoHitWindows.cs:14`、`:37`；OD 5 时为 94.5 ms），不是 S。
 - **验收**：用钩子读已判音符在判定之后几个时刻的 alpha、缩放与 y，对照上面的曲线。漏判那条要读到判定后 100 ms 时 alpha 为 0。拔线（改回从物件时刻起算）必须红。并进本票的视觉循环。关票时核销 D298。
+
+## 范围追加（2026-10-29，leader，DEBTS D329）：已命中的音符与摇铃画在判定文字之上
+
+- **官方**：`osu.Game.Rulesets.Taiko/UI/TaikoPlayfield.cs:168` 在判定文字的容器（`:157`）之后挂了 `topLevelHitContainer`。音符判定为命中时把内容代理进去（`DrawableHit.cs:173-175` `ProxyContent()`），回到 Idle 时撤回（`:163-166`）；摇铃在起始前 `ring_appear_offset` 起代理（`DrawableSwell.cs:26`、`:187-190`）。代理画的是原物件的 DrawNode（`osu-framework` `Drawable.ProxyDrawable.cs:84-111`），透明度仍沿原物件的父链相乘（`Drawable.cs:1640`、`:1651`），所以失败时物件层的淡出对代理出去的内容同样生效。
+- **本仓**：21e 1b-B1 把判定文字挪到物件层之后的新层（为了失败时判定文字不随物件层淡出），已命中的音符与摇铃的环因此画在判定文字之下。
+- **要做**：加一层代理层，放在判定文字层之上；命中时把音符容器搬进去，Idle 或回池时搬回；摇铃在起始前 `ring_appear_offset` 搬进去。代理层的透明度乘物件层的透明度（失败淡出照样生效），21e 的失败掉落照样套在搬出去的容器上。
+- **验收**：钩子读层序，命中前后音符容器所在的层；失败期间代理层里的音符照样淡出、掉落。拔线：不搬（命中的音符留在物件层）要红。
+
+## 范围追加（2026-10-29，leader，DEBTS D334、D335）
+
+来源：39j 第一阶段的组件覆盖表（`rebuild/issues/39j-taiko-legacy-playfield-skin.md`「第一阶段审查」第 3、6 条）。
+
+- **D334 小节线的旧版外观**：导入皮肤有 `taiko-barline` 时换成 `LegacyBarLine`（`osu.Game.Rulesets.Taiko/Skinning/Legacy/TaikoLegacySkinTransformer.cs:165-167`，`LegacyBarLine.cs:19-24`）。原属 39j，本票建小节线的渲染方时一起做。设计要点见 `lane-reports-2026-10-01/39j-evidence/seg1/notes-04-design.txt` §3.6。那份笔记 `notes-02-rules.txt` §J 说官方小节线不在嵌套播放场里，失败时不淡不掉，开工时回源核（`UI/TaikoPlayfield.cs:49-53`、`Screens/Play/FailAnimationContainer.cs`）。
+- **D335 旧版命中爆炸与判定文字隐藏**：导入皮肤有 `taiko-hit0` / `taiko-hit100` / `taiko-hit300`（强击另有 `k` 图）时，命中爆炸换成 `LegacyHitExplosion`（`TaikoLegacySkinTransformer.cs:171-190`）；有 `taiko-hit300` 时 kiai 爆炸换成空（`:192-198`），判定文字整个隐藏（`:96-103`）。
+- 门的判法、贴图名映射与显示上限照 39j 2a 的写法（`src/skin/import/legacyNames.ts` 的 taiko 段、`src/modes/taiko/skinTextureBridge.ts`）。
+- kiai 的读法见 39j「第一阶段审查」第 4 条：17b、18b、39j 用同一个 kiai 通道，审 17b 第一阶段时定。
+
+## kiai 通道定下（2026-10-29，leader，审 17b 第一阶段）
+
+- 拍点与 kiai 复用 `src/shell/beatSync.ts`。官方 `BeatSyncedContainer` 的语义（提前量、`OnNewBeat` 在哪一拍触发、取哪个时刻的 effect 点）由 17b S1 补进 `beatSync.ts`，配单测，taiko 这边直接用。
+- 谱面控制点由各 ruleset 只读暴露：osu 由 17b S1 加；`TaikoRuleset.ts` 由 18b、39j 里先动它的那张加，另一张复用。
+- 见 `rebuild/issues/17b-osu-play-feedback-visual.md`「第一阶段审查」裁定 5。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/18b-evidence/seg1-brief.md)。
+- D 盘只剩 4.6 GB，这一段不新开工作树，借 `.claude/worktrees/39j` 只读，笔记写在它的 `.tmp/18b/`（第一阶段收尾时入库）。39j 的渲染器底子（18g、21e 1b-B1、39j 2a）正是本票将来动手的起点。本票写代码时再开自己的工作树，排在 39j 之后（`TaikoPlayfieldRenderer.ts` 串行：21e → 39j → 25e → 18b）。
+- 要实现方逐个在官方里找票面写的 kiai 三层的对应物，找不到就照实写，不凭名字推断。
