@@ -133,3 +133,11 @@
    - 修复轮 1：`actualTimeRangeMs` 的参数改成判定线位置；单测钉住 124.8 → 正好 1435.625、150、110 三个值；拔线 m2 反过来做（分子用滚动长度，要红）。
 3. **票面引文更正**：第一阶段审查「leader 回源核过」第 4 条写的「注释原话是『判定线挪了，滚动速度保持不变』」不是原文，是转述。原文是 `:172` 的 "This scaling factor preserves the scroll speed as the scroll length varies from changes to the hit position."
 4. 实现方报告的其余几处：`MIN_TIME_RANGE = 290`（`:38`）在参照树里没有读者，不用；颜色固定、循环的是层的透明度，照官方做了。
+
+## A 段修复轮 1 审查（2026-10-29，leader）
+
+- 代码由 leader 按路径提交在 `lane/20b`（`ad7e0163`）。`actualTimeRangeMs` 的参数改成判定线位置，分子 `768 − 判定线位置`，注释引官方 `:172` 原句。leader 读了 diff，重跑 `scrollSpeed.test.mts` 24/24。
+- 实现方的数：检查链退出 0，单测 4444 条全过；拔线 m2 反做（分子用滚动长度）红 8 条，两条夹取用例在副本下仍绿，是因为两边都夹到上下界，预期之内。
+- 证据入库在 [20b-evidence/segA/](../lane-reports-2026-10-01/20b-evidence/segA/)（A 段与修复轮 1；三份检查链输出按头尾节选入库）。
+- **B 段接线时要记的**：本仓无皮肤时判定线位置是 150（`ManiaPlayfieldRenderer.ts:120`），官方是 110，速度 8 时跨度 1379 ms 对官方 1469 ms。这是 D348（内置几何 → 20j）的一部分，B 段照渲染器的实际值传，不在公式里改。
+- **A 段完成**。B 段等 39h 第二阶段与 32d 并进集成分支。
