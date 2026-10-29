@@ -23,3 +23,8 @@
 - golden：新夹具的鼓棒时长与星级与官方一致；已有作业逐个不变。
 - 拔线：改回用路径长度，新夹具那几条要红。
 - 星级 golden 全过，`npm run check` 退出 0。档位 haiku max，一段，不开浏览器（oracle 照 README 跑，NuGet 包目录复用主仓那份，跑 oracle 要显式设 `OW_REF_ROOT`）。
+
+## 派发（2026-10-30，leader）
+
+- 一段，不开浏览器，haiku max，工作树 `lane/18i`，起点是集成分支。[brief](../lane-reports-2026-10-01/18i-evidence/seg1-brief.md)。
+- 夹具是 `Mode: 1` 的原生 taiko 谱，放 `src/difficulty/taiko/fixtures/`，进 taiko 的默认作业。
