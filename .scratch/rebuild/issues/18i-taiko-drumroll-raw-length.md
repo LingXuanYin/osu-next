@@ -28,3 +28,37 @@
 
 - 一段，不开浏览器，haiku max，工作树 `lane/18i`，起点是集成分支。[brief](../lane-reports-2026-10-01/18i-evidence/seg1-brief.md)。
 - 夹具是 `Mode: 1` 的原生 taiko 谱，放 `src/difficulty/taiko/fixtures/`，进 taiko 的默认作业。
+
+## 审查与关票（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/18i`（`2579a710`），并进集成分支 `0778cb61`。证据入库在 [18i-evidence/seg1/](../lane-reports-2026-10-01/18i-evidence/seg1/)。
+- `src/modes/taiko/convert.ts` 的 `computeDrumRollTiming`、`src/difficulty/taiko/objectModel.ts` 的 `drumRollDuration`：距离改为 `(expectedDistance ?? 0) × VELOCITY_MULTIPLIER × 来回次数`。
+- 来回次数不改。官方在解析层按路径长度（调整之后的 `Distance`）判断零长度、把来回次数归零（`ConvertHitObjectParser.cs:491-495`），本仓两处按同一个路径长度判断，两者等价。票面「要做」第 2 条的「来回次数照官方」因此不用改。
+- 夹具 `src/difficulty/taiko/fixtures/ow-drumroll-raw-length.osu`，原生 taiko 谱，5 根鼓棒：长度缺省、末两点重合且长度更长、长度 0、长度为负、对照。官方全部接受。README「自造夹具」下加了一节。
+- 新单测：转谱入口、难度入口各 1 条（`drumRollRawLength.test.mts`）。
+
+**leader 核过的**
+- 读了 diff，对照官方：
+  - `TaikoBeatmapConverter.cs:185-190`（距离）；
+  - `ConvertHitObjectParser.cs:95-100`：长度先 `Math.Max(0, …)`，等于 0 再置 null。本仓 `parser.ts:719-720` 同样处理，所以「0 与负数都成了 null」成立；
+  - `:478-495`（零长度归零）。
+- oracle 重跑后已有作业逐个不变（配对深比较）：
+  - `difficulty.json` 312/312 相同，新增 20 行；
+  - `playable-taiko.json` 12/12 相同，新增 4 行；
+  - `playable-osu`、`playable-catch`、`playable-mania` 逐个相同，没有新增；
+  - `calibration.json` 没变；
+  - 新增的行只来自新夹具。
+- 逐文件重跑：两份新单测各 1/1；`difficulty/oracle` 300/300；`modes/oraclePlayable` 56/56。
+- 合并态（`0778cb61`）的检查链结果见 [close/check.txt](../lane-reports-2026-10-01/18i-evidence/close/check.txt)。
+
+**实现方的读数**（没有逐条重跑）
+- 改之前：新夹具的鼓棒时长按路径长算，0–3 四根都是 357，官方是 0 / 1428 / 0 / 0；`oraclePlayable` 4 条红。
+- 改之后与官方一致。
+- 拔线 M1–M3 都红：转谱改回路径长度、难度改回路径长度、缺省改成取路径长度。
+- 星级 golden 没有变：原生 taiko 的 60 行，修前修后逐位相同（`star-compare.txt`）。鼓棒时长不进 taiko 的星级，只影响可玩谱面。
+
+**没覆盖的一支**：路径长为 0、来回多次、长度字段非零的滑条（来回次数归零那一支）。夹具五根的路径都是 100 px。这一支本票没改，只读源码核对过等价。不另开票。
+
+**实现方查出、本票范围外的一处**：解析器没有官方的数值上限。登记 **D366**，开 [08e](08e-parser-value-limits.md)。
+
+**DEBTS**：承接方是本票的只有 D364，核销。
