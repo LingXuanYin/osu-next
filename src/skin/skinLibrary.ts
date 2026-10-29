@@ -1,13 +1,18 @@
-// 39l 皮肤库的纯函数（A 段）：列表、随机、上一个与下一个、判重的键、迁移的步骤计划。
+// 39l 皮肤库的纯函数（A 段，修复轮 A2 改了判重）：列表、随机、上一个与下一个、导入的名字、判重的键与判定、迁移的步骤计划。
 //
 // 不 import Svelte、Pixi、IndexedDB：输入全部由调用方传入（列表项、随机数、旧记录的键、库里已有的条目、
-// 设置里的选中 id、写入/回读/删除/设选中的端口）。每个导出旁边写了出处：`SkinManager.cs:x-y` 是
-// pinned-b11b274d 下的官方行号，「裁定 n」指 `.scratch/rebuild/issues/39l-skin-library-and-cycle.md`
-// 的「第一阶段审查」一节。
+// 设置里的选中 id、写入/回读/删除/设选中的端口）。SHA-256 经 `src/storage/sha256.ts`（Web Crypto 优先，
+// 非安全上下文退到纯 JS）。每个导出旁边写了出处：`SkinManager.cs:x-y` 是 pinned-b11b274d 下的官方行号，
+// 「裁定 n」指票面 `.scratch/rebuild/issues/39l-skin-library-and-cycle.md` 的「第一阶段审查」一节；「A 段审查裁定 n」指它的「A 段审查」一节
+// （那里的裁定 2 取代第一阶段的裁定 8，名字规则、判重的键与判定都在它里面）。
 //
 // 调用方（B 段的存储、C 段的快捷键）要守一条约定：「当前选中」的设置项默认值是 ''（从未选过）。
 // 用户明确选了内置时存 BUILTIN_SKIN_ID，不存 ''。迁移靠这一点区分「还没选」与「用户选过」，
 // 默认值写成 BUILTIN_SKIN_ID 的话，迁移会把每个用户都当成「已选内置」，迁来的那套就不会被设为当前。
+// 替换（判定为同键、文件不等）的顺序与迁移相同：写新的、回读、设选中、最后删旧的；任何一步失败，旧的保留。
+// 本文件只给判定（dedupeDecision），这几步由 B 段实现。
+
+import { sha256Hex } from '../storage/sha256.ts'
 
 /** 内置皮肤的 id（裁定 7，照 Argon）：官方 `SkinInfo.ARGON_SKIN`（SkinInfo.cs:20），`ArgonSkin.CreateInfo` 用的也是它（ArgonSkin.cs:28）。 */
 export const BUILTIN_SKIN_ID = 'CFFA69DE-B3E3-4DEE-8563-3C4F425C05D0'
@@ -96,115 +101,174 @@ export function cycleSkinId(list: readonly SkinEntry[], currentId: string, dir: 
   return currentId
 }
 
-// FIPS 180-4 §4.2.2 的常数：前 64 个素数立方根的小数部分的前 32 位。
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-])
+// ---- 导入的名字（A 段审查裁定 2）----
 
-const SHA256_H0 = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19])
+/**
+ * 官方 `invalid_filename_chars`（ModelExtensions.cs:158-162），逐个照抄：`"`、`<`、`>`、`|`、NUL，U+0001 至 U+001F，
+ * `:`、`*`、`?`、`\`、`/`，共 41 个。
+ */
+const INVALID_FILENAME_CHARS: readonly string[] = [
+  '"', '<', '>', '|', '\u0000',
+  '\u0001', '\u0002', '\u0003', '\u0004', '\u0005', '\u0006', '\u0007', '\u0008', '\u0009', '\u000a', '\u000b', '\u000c', '\u000d', '\u000e', '\u000f', '\u0010', '\u0011',
+  '\u0012', '\u0013', '\u0014', '\u0015', '\u0016', '\u0017', '\u0018', '\u0019', '\u001a', '\u001b', '\u001c', '\u001d', '\u001e', '\u001f',
+  ':', '*', '?', '\\', '/',
+]
 
-function rotr(x: number, n: number): number {
-  return (x >>> n) | (x << (32 - n))
+/** 官方 `GetValidFilename`（ModelExtensions.cs:179-184）：每个非法字符的所有出现都去掉。 */
+function validFilename(s: string): string {
+  let out = s
+  for (const c of INVALID_FILENAME_CHARS) out = out.split(c).join('')
+  return out
 }
 
 /**
- * 纯 JS 的 SHA-256（FIPS 180-4），输出与 `crypto.subtle.digest('SHA-256', …)` 逐字节相同，小写十六进制。
- * 只为 `crypto.subtle` 不存在的环境准备：它只在安全上下文（https 或 localhost）里提供，局域网 http 的验收路径上没有。
- * 单测用 NIST 的向量与 Node 的 crypto 核过。
+ * 官方 `SkinInfo.ToString`（SkinInfo.cs:87-91）：`名字 (作者)`，作者为空时只有名字，两端去空白。
+ * 官方的 `GetDisplayString()` 对 SkinInfo 没有专门分支，落到 `ToString()`（ModelExtensions.cs:37、:68-70）。
+ * C# 的 Trim 与 JS 的 trim 去掉的空白字符集不完全相同，这里不处理这个差别。
  */
-export function sha256HexPure(input: ArrayBuffer): string {
-  const msg = new Uint8Array(input)
-  const padded = new Uint8Array(Math.ceil((msg.length + 9) / 64) * 64)
-  padded.set(msg)
-  padded[msg.length] = 0x80
-  const view = new DataView(padded.buffer)
-  const bits = msg.length * 8
-  view.setUint32(padded.length - 8, Math.floor(bits / 0x100000000))
-  view.setUint32(padded.length - 4, bits % 0x100000000)
+function skinDisplayString(name: string, creator: string): string {
+  const author = creator === '' ? '' : `(${creator})` // SkinInfo.cs:89，string.IsNullOrEmpty
+  return `${name} ${author}`.trim() // SkinInfo.cs:90
+}
 
-  const H = new Uint32Array(SHA256_H0)
-  const W = new Uint32Array(64)
-  for (let off = 0; off < padded.length; off += 64) {
-    for (let t = 0; t < 16; t++) W[t] = view.getUint32(off + 4 * t)
-    for (let t = 16; t < 64; t++) {
-      const x = W[t - 15]
-      const y = W[t - 2]
-      const s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)
-      const s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10)
-      W[t] = W[t - 16] + s0 + W[t - 7] + s1
-    }
-    let a = H[0]
-    let b = H[1]
-    let c = H[2]
-    let d = H[3]
-    let e = H[4]
-    let f = H[5]
-    let g = H[6]
-    let h = H[7]
-    for (let t = 0; t < 64; t++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
-      const ch = (e & f) ^ (~e & g)
-      const T1 = h + S1 + ch + SHA256_K[t] + W[t]
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
-      const maj = (a & b) ^ (a & c) ^ (b & c)
-      const T2 = S0 + maj
-      h = g
-      g = f
-      f = e
-      e = (d + T1) >>> 0
-      d = c
-      c = b
-      b = a
-      a = (T1 + T2) >>> 0
-    }
-    H[0] += a
-    H[1] += b
-    H[2] += c
-    H[3] += d
-    H[4] += e
-    H[5] += f
-    H[6] += g
-    H[7] += h
-  }
-  return Array.from(H, (word) => word.toString(16).padStart(8, '0')).join('')
+/** 官方的作者缺省值：`unknown_creator_string`（SkinImporter.cs:47）。 */
+const UNKNOWN_CREATOR = 'Unknown'
+
+/** `skinImportName` 的输入。 */
+export interface SkinImportNameInput {
+  /** skin.ini 里的名字（官方 `instance.Configuration.SkinInfo.Name`，SkinImporter.cs:135）；缺省、null、空串都算没有。 */
+  readonly iniName?: string | null
+  /** skin.ini 里的作者（官方 `instance.Configuration.SkinInfo.Creator`，SkinImporter.cs:136）；缺省、null、空串都算没有。 */
+  readonly iniCreator?: string | null
+  /** 压缩包的文件名，如 `Foo.osk`（官方的 `item.Name`，即 ArchiveReader.Name，SkinImporter.cs:45、:137）。 */
+  readonly archiveFileName: string
 }
 
 /**
- * 判重的键（裁定 8）：`.osk` 原始字节的 SHA-256，小写十六进制（64 位）。
- * 官方用的是另一种算法：`ComputeHash` 对 HashableFileTypes（SkinImporter.cs:41，只有 .ini 与 .json）按文件名排序后
- * 拼接，再做 SHA-2（RealmArchiveModelImporter.cs:482-499；小写 hex，framework ExtensionMethods.cs:264-271）。
- * 本仓按裁定 8 用整个字节。
- * 优先用 `crypto.subtle.digest`（brief 指定的 Web Crypto）；它不存在时（非安全上下文）退到 `sha256HexPure`，结果相同。
+ * 导入时的名字与作者（官方 `SkinImporter.checkSkinIniMetadata`，SkinImporter.cs:129-153；A 段审查裁定 2）。
+ * 名字：skin.ini 的名字，没有就用文件名去掉 `.osk`。名字与文件名不同、也不是 lazer 导出的 `名字 (作者)` 时，
+ * 名字后面加 ` [文件名]`。作者：skin.ini 的作者，没有就是 `Unknown`。
  */
-export async function skinKeyOf(bytes: ArrayBuffer): Promise<string> {
-  if (globalThis.crypto?.subtle) {
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
-    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+export function skinImportName(input: SkinImportNameInput): { name: string; creator: string } {
+  const { iniName, iniCreator, archiveFileName } = input
+  const archiveName = archiveFileName.replace(/\.osk/gi, '') // SkinImporter.cs:137，Replace(".osk", "", OrdinalIgnoreCase)：全部出现都去掉
+  let name = iniName ? iniName : archiveName // SkinImporter.cs:143
+  const creator = iniCreator ? iniCreator : UNKNOWN_CREATOR // SkinImporter.cs:144
+  // SkinImporter.cs:149-152。:150-151 的注释写明：lazer 导出的文件名就是这样来的，GetValidFilename 也兼顾了非 ASCII 的名字。
+  if (archiveName !== name && archiveName !== validFilename(skinDisplayString(name, creator))) {
+    name = `${name} [${archiveName}]` // SkinImporter.cs:153
   }
-  return sha256HexPure(bytes)
+  return { name, creator }
 }
 
-/** 库里一条带键的记录（id 与判重的键，裁定 8）。 */
+// ---- 判重：键与判定（A 段审查裁定 2，取代第一阶段的裁定 8）----
+
+/** 库里一条带键的记录（id 与判重的键）。 */
 export interface LibraryKeyed {
   readonly id: string
   readonly key: string
 }
 
+/** 一个文件的路径与内容的 SHA-256（小写十六进制）。官方 `File.Hash` 的算法相同：RealmFileStore.cs:46，ComputeSHA2Hash 见 framework ExtensionMethods.cs:264-271。 */
+export interface FileDigest {
+  readonly path: string
+  readonly sha: string
+}
+
+/** 库里一条判重用的记录：id、键、文件摘要（A 段审查裁定 2）。 */
+export interface LibraryEntry extends LibraryKeyed {
+  readonly files: readonly FileDigest[]
+}
+
+/** 导入中的一条：键与文件摘要（A 段审查裁定 2）。 */
+export interface IncomingEntry {
+  readonly key: string
+  readonly files: readonly FileDigest[]
+}
+
 /**
- * 判重（裁定 8）：库里已有同键的条目，就复用它的 id，不新增。官方 `CheckForExisting` 按 Hash 查
- * （RealmArchiveModelImporter.cs:571-572），命中后复用已有项（:412-419）。没有同键的返回 null。
+ * 判定的结果（A 段审查裁定 2）：新增；复用库里 id 对应的那条；替换 id 对应的那条（写新的、回读、设选中、最后删旧的，由 B 段实现）。
+ */
+export type DedupeDecision =
+  | { readonly kind: 'new' }
+  | { readonly kind: 'reuse'; readonly id: string }
+  | { readonly kind: 'replace'; readonly id: string }
+
+/** 名字与作者之后、文件内容之前的分隔符（A 段审查裁定 2 的键格式）。 */
+const NEWLINE = new Uint8Array([0x0a])
+
+/** 参与键的文件（官方 `HashableFileTypes` = `.ini`、`.json`，SkinImporter.cs:41；RealmArchiveModelImporter.cs:487 的 `EndsWith(…, OrdinalIgnoreCase)`）。 */
+const HASHABLE_FILE_RE = /\.(?:ini|json)$/i
+
+/**
+ * 皮肤的身份键（A 段审查裁定 2）：名字的 UTF-8、`\n`、作者的 UTF-8、`\n`，再接上路径以 .ini 或 .json 结尾（不区分大小写）的文件
+ * 按路径排序后的内容，整体做 SHA-256，输出小写十六进制。图片等其它文件不进键。
+ *
+ * 对应官方 `ComputeHash`（RealmArchiveModelImporter.cs:482-499）：只哈希 `HashableFileTypes`（SkinImporter.cs:41），按文件名排序后拼接。
+ * 偏离（A 段审查裁定 2）：官方的名字是通过重写 skin.ini 进入哈希的（SkinImporter.cs:159-160、:163-195、:194），本仓不重写 skin.ini，
+ * 名字与作者直接进键。排序按 UTF-16 码元（`compareText`）：官方 :487 的 `OrderBy(f => f.Filename)` 没有指定比较器，取的是
+ * .NET 默认的字符串比较（与文化相关），两边的顺序在大小写、符号上可能不同。本仓的键只在本仓内比较，这个差别不影响判重。
+ */
+export async function skinIdentityKey(input: {
+  readonly name: string
+  readonly creator: string
+  readonly files: readonly { readonly path: string; readonly bytes: Uint8Array<ArrayBuffer> }[]
+}): Promise<string> {
+  const enc = new TextEncoder()
+  const hashable = input.files.filter((f) => HASHABLE_FILE_RE.test(f.path)).sort((a, b) => compareText(a.path, b.path))
+  return sha256Hex(concatBytes([enc.encode(input.name), NEWLINE, enc.encode(input.creator), NEWLINE, ...hashable.map((f) => f.bytes)]))
+}
+
+/** 逐个文件算 `FileDigest`，输出的顺序与输入相同。 */
+export async function fileDigests(files: readonly { readonly path: string; readonly bytes: Uint8Array<ArrayBuffer> }[]): Promise<FileDigest[]> {
+  return Promise.all(files.map(async (f) => ({ path: f.path, sha: await sha256Hex(f.bytes) })))
+}
+
+/**
+ * 判定（A 段审查裁定 2）：
+ * - 库里没有同键的 → new（官方 RealmArchiveModelImporter.cs:408-410，existing 为空就直接导入）；
+ * - 同键、且两边文件按路径排序后，路径与摘要逐个相等 → reuse（:412-419；CanReuseExisting :590-594，getIDs/getFilenames :644-654）；
+ * - 同键但不等 → replace（:422-424，旧的标待删，导入新的）。
+ * 同键有多条时取数组里靠前的一条。官方 CheckForExisting（:571-572）还按 DeletePending 排序，本仓的库里没有待删标记，不建模。
+ */
+export function dedupeDecision(library: readonly LibraryEntry[], incoming: IncomingEntry): DedupeDecision {
+  const hit = library.find((e) => e.key === incoming.key)
+  if (hit === undefined) return { kind: 'new' }
+  return sameFiles(hit.files, incoming.files) ? { kind: 'reuse', id: hit.id } : { kind: 'replace', id: hit.id }
+}
+
+/** 两边的文件按路径排序后，路径与摘要逐个相等。 */
+function sameFiles(a: readonly FileDigest[], b: readonly FileDigest[]): boolean {
+  if (a.length !== b.length) return false
+  const sa = [...a].sort(byPath)
+  const sb = [...b].sort(byPath)
+  return sa.every((f, i) => f.path === sb[i].path && f.sha === sb[i].sha)
+}
+
+function byPath(x: { readonly path: string }, y: { readonly path: string }): number {
+  return compareText(x.path, y.path)
+}
+
+function concatBytes(parts: readonly Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let off = 0
+  for (const p of parts) {
+    out.set(p, off)
+    off += p.length
+  }
+  return out
+}
+
+/**
+ * 迁移时库里同键的那条的 id；没有返回 null（裁定 10）。判重改用 dedupeDecision（A 段审查裁定 2），这里只剩迁移在用。
+ * 官方 CheckForExisting 按 Hash 查：RealmArchiveModelImporter.cs:571-572。
  */
 export function reuseIdForKey(existing: readonly LibraryKeyed[], key: string): string | null {
   const hit = existing.find((e) => e.key === key)
   return hit ? hit.id : null
 }
+
+// ---- 迁移（裁定 10）----
 
 /** 迁移计划的一步（裁定 10）：写入库、回读核对、设选中、删旧记录，按这个顺序。 */
 export type MigrationStep =
@@ -215,7 +279,10 @@ export type MigrationStep =
 
 /** `planMigration` 的输入（裁定 10：旧记录有没有、库里已有哪些、设置里的选中 id）。 */
 export interface MigrationInput {
-  /** 旧的单条记录的键（`skinKeyOf` 算出来的）；没有旧记录为 null。 */
+  /**
+   * 旧的单条记录的键。调用方用 `skinIdentityKey` 算：名字用旧记录存下的名字（旧记录没有原文件名，不走名字规则，A 段审查裁定 2）。
+   * 没有旧记录为 null。
+   */
   readonly legacyKey: string | null
   /** 库里已有的条目（id 与键）。 */
   readonly library: readonly LibraryKeyed[]

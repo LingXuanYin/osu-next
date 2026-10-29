@@ -1,17 +1,16 @@
-/** 39l 的 A 段单测：列表、随机、上一个与下一个、判重的键、迁移的步骤计划（纯函数，见 skinLibrary.ts）。
- *  期望值一律写成字面量（id、名字、步骤序列、哈希向量），不 import 被测模块的常数来算期望。 */
+/** 39l 的 A 段单测（修复轮 A2 起含导入的名字与判重）：列表、随机、上一个与下一个、导入的名字、判重的键与判定、迁移的步骤计划（纯函数，见 skinLibrary.ts）。
+ *  期望值一律写成字面量（id、名字、步骤序列、哈希向量），不 import 被测模块的常数来算期望。
+ *  键的字面量用 node:crypto 对每个用例注释里写明的字节串算出；SHA-256 本身的单测在 src/storage/sha256.test.mts。 */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cycleSkinId, listSkins, pickRandomSkinId, planMigration, reuseIdForKey, runMigrationPlan, sha256HexPure, skinKeyOf } from './skinLibrary.ts'
+import { cycleSkinId, dedupeDecision, fileDigests, listSkins, pickRandomSkinId, planMigration, reuseIdForKey, runMigrationPlan, skinIdentityKey, skinImportName } from './skinLibrary.ts'
 import type { MigrationOutcome, MigrationPorts } from './skinLibrary.ts'
 
 // 字面量：内置（SkinInfo.cs:20）与「随机」（SkinInfo.cs:24）的 id。
 const BUILTIN = 'CFFA69DE-B3E3-4DEE-8563-3C4F425C05D0'
 const RANDOM = 'D39DFEFB-477C-4372-B1EA-2BCEA5FB8908'
 
-function enc(s: string): ArrayBuffer {
-  return new TextEncoder().encode(s).buffer as ArrayBuffer
-}
+const bytesOf = (s: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(s)
 
 // 用户皮肤 A、B（都是字面名字），列表是 [内置, 随机, A, B]。
 const twoUsers = listSkins([
@@ -103,38 +102,149 @@ test('上一个、下一个：只有内置时停在内置', () => {
   assert.equal(cycleSkinId(only, 'X', -1), BUILTIN)
 })
 
-// ---- 判重的键 ----
+// ---- 导入的名字（A 段审查裁定 2；官方 SkinImporter.cs:129-153）----
 
-test('sha256HexPure 与 NIST 向量一致（含两块的消息与一百万个 a）', () => {
-  assert.equal(sha256HexPure(enc('')), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
-  assert.equal(sha256HexPure(enc('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
-  assert.equal(
-    sha256HexPure(enc('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq')),
-    '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
-  )
-  assert.equal(sha256HexPure(enc('a'.repeat(1000000))), 'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0')
+test('导入的名字：skin.ini 有名字且与文件名相同，不加后缀', () => {
+  assert.deepEqual(skinImportName({ iniName: 'Foo', iniCreator: 'Bar', archiveFileName: 'Foo.osk' }), { name: 'Foo', creator: 'Bar' })
 })
 
-test('判重的键：skinKeyOf 对 .osk 字节算 SHA-256（小写十六进制）', async () => {
-  assert.equal(await skinKeyOf(enc('')), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
-  assert.equal(await skinKeyOf(enc('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+test('导入的名字：skin.ini 的名字与文件名不同，名字后面加 " [文件名]"', () => {
+  assert.deepEqual(skinImportName({ iniName: 'Foo', iniCreator: 'Bar', archiveFileName: 'Other.osk' }), { name: 'Foo [Other]', creator: 'Bar' })
 })
 
-test('判重的键：同字节同键，改一个字节不同键', async () => {
-  const k1 = await skinKeyOf(enc('skin-bytes'))
-  assert.equal(await skinKeyOf(enc('skin-bytes')), k1)
-  assert.notEqual(await skinKeyOf(enc('skin-bytez')), k1)
-  const bin = new Uint8Array([1, 2, 3, 4])
-  const bin2 = new Uint8Array([1, 2, 3, 5])
-  assert.notEqual(await skinKeyOf(bin.buffer as ArrayBuffer), await skinKeyOf(bin2.buffer as ArrayBuffer))
+test('导入的名字：skin.ini 没有名字（缺省或空串）就用文件名去掉 .osk', () => {
+  assert.deepEqual(skinImportName({ iniName: undefined, iniCreator: 'Bar', archiveFileName: 'Other.osk' }), { name: 'Other', creator: 'Bar' })
+  assert.deepEqual(skinImportName({ iniName: '', iniCreator: 'Bar', archiveFileName: 'Other.osk' }), { name: 'Other', creator: 'Bar' })
 })
 
-test('判重：库里已有同键的条目就复用它的 id，没有同键的返回 null', async () => {
-  const k1 = await skinKeyOf(enc('skin-one'))
-  const k2 = await skinKeyOf(enc('skin-two'))
-  const library = [{ id: 'id-one', key: k1 }]
-  assert.equal(reuseIdForKey(library, k1), 'id-one')
-  assert.equal(reuseIdForKey(library, k2), null)
+test('导入的名字：lazer 导出的文件名 "名字 (作者).osk" 不加后缀', () => {
+  assert.deepEqual(skinImportName({ iniName: 'Foo', iniCreator: 'Bar', archiveFileName: 'Foo (Bar).osk' }), { name: 'Foo', creator: 'Bar' })
+})
+
+test('导入的名字：名字里有非法字符时，去掉非法字符后与文件名一致，不加后缀', () => {
+  // 显示串 'a:b? (C)' 去掉 ':' 与 '?' 后是 'ab (C)'，与文件名相同（ModelExtensions.cs:158-162、:179-184）。
+  assert.deepEqual(skinImportName({ iniName: 'a:b?', iniCreator: 'C', archiveFileName: 'ab (C).osk' }), { name: 'a:b?', creator: 'C' })
+  // U+0001 也在非法字符表里（ModelExtensions.cs:160）。
+  assert.deepEqual(skinImportName({ iniName: 'a\u0001b', iniCreator: 'C', archiveFileName: 'ab (C).osk' }), { name: 'a\u0001b', creator: 'C' })
+})
+
+test('导入的名字：没有作者（缺省或空串）为 Unknown', () => {
+  assert.deepEqual(skinImportName({ iniName: 'Foo', iniCreator: undefined, archiveFileName: 'Foo.osk' }), { name: 'Foo', creator: 'Unknown' })
+  assert.deepEqual(skinImportName({ iniName: 'Foo', iniCreator: '', archiveFileName: 'Foo.osk' }), { name: 'Foo', creator: 'Unknown' })
+})
+
+test('导入的名字：文件名大写的 .OSK 也去掉', () => {
+  assert.deepEqual(skinImportName({ iniName: undefined, iniCreator: undefined, archiveFileName: 'Foo.OSK' }), { name: 'Foo', creator: 'Unknown' })
+  assert.deepEqual(skinImportName({ iniName: 'Foo', iniCreator: 'Bar', archiveFileName: 'Foo.OSK' }), { name: 'Foo', creator: 'Bar' })
+})
+
+test('导入的名字：文件名中间也出现 .osk 时全部去掉（Replace 不只去第一个）', () => {
+  assert.deepEqual(skinImportName({ iniName: undefined, iniCreator: 'Bar', archiveFileName: 'Foo.osk.Bar.osk' }), { name: 'Foo.Bar', creator: 'Bar' })
+  assert.deepEqual(skinImportName({ iniName: 'Foo.Bar', iniCreator: 'Bar', archiveFileName: 'Foo.osk.Bar.osk' }), { name: 'Foo.Bar', creator: 'Bar' })
+})
+
+// ---- 判重的键（A 段审查裁定 2；官方 RealmArchiveModelImporter.cs:482-499、SkinImporter.cs:41）----
+// 键的输入 = 名字的 UTF-8 + "\n" + 作者的 UTF-8 + "\n" + 排序后的 .ini/.json 内容。
+// 每个字面量都是 node:crypto 对该用例注释里写明的字节串算出的 SHA-256（小写 hex）。
+
+const SKIN_INI = '[General]\nName: Foo\nAuthor: Bar\n'
+
+test('判重的键：字面量（名字 Foo、作者 Bar，一个 skin.ini）', async () => {
+  // 字节串：'Foo\nBar\n' + SKIN_INI
+  const files = [{ path: 'skin.ini', bytes: bytesOf(SKIN_INI) }]
+  assert.equal(await skinIdentityKey({ name: 'Foo', creator: 'Bar', files }), '3d70953b151e03b93f39fd8c222907a0495b75dcd8a6e71b9f4eb183f5d0a7c7')
+})
+
+test('判重的键：只改一个图片文件，键不变（图片不进键）', async () => {
+  const ini = { path: 'skin.ini', bytes: bytesOf(SKIN_INI) }
+  const k1 = await skinIdentityKey({ name: 'Foo', creator: 'Bar', files: [ini, { path: 'hit.png', bytes: bytesOf('png-1') }] })
+  const k2 = await skinIdentityKey({ name: 'Foo', creator: 'Bar', files: [ini, { path: 'hit.png', bytes: bytesOf('png-2') }] })
+  assert.equal(k1, '3d70953b151e03b93f39fd8c222907a0495b75dcd8a6e71b9f4eb183f5d0a7c7')
+  assert.equal(k2, k1)
+})
+
+test('判重的键：文件顺序打乱，键不变；.JSON 大写扩展名也进键', async () => {
+  // SKIN.JSON 的 'S'（0x53）小于 skin.ini 的 's'（0x73），排序后 SKIN.JSON 在前：字节串 'Foo\nBar\n' + '{"a":1}' + SKIN_INI
+  const ini = { path: 'skin.ini', bytes: bytesOf(SKIN_INI) }
+  const json = { path: 'SKIN.JSON', bytes: bytesOf('{"a":1}') }
+  const k = await skinIdentityKey({ name: 'Foo', creator: 'Bar', files: [ini, json] })
+  assert.equal(k, '06b9abc2ec48d77c155618c912000a0ddbbe82965c0fa6b94a136a40a6de6748')
+  assert.equal(await skinIdentityKey({ name: 'Foo', creator: 'Bar', files: [json, ini] }), k)
+  assert.notEqual(await skinIdentityKey({ name: 'Foo', creator: 'Bar', files: [ini] }), k)
+  assert.notEqual(await skinIdentityKey({ name: 'Foo', creator: 'Bar', files: [ini, { path: 'SKIN.JSON', bytes: bytesOf('{"a":2}') }] }), k)
+})
+
+test('判重的键：skin.ini 改一个字节（Bar 改成 Baz），键不同', async () => {
+  // 字节串：'Foo\nBar\n' + '[General]\nName: Foo\nAuthor: Baz\n'
+  const k = await skinIdentityKey({ name: 'Foo', creator: 'Bar', files: [{ path: 'skin.ini', bytes: bytesOf('[General]\nName: Foo\nAuthor: Baz\n') }] })
+  assert.equal(k, 'ebebaf2ca9cd8e869178910b8d4c811b0d71b04300fa6df126b14461a57ae798')
+  assert.notEqual(k, '3d70953b151e03b93f39fd8c222907a0495b75dcd8a6e71b9f4eb183f5d0a7c7')
+})
+
+test('判重的键：名字不同（文件名不同，A 段审查裁定 2 加的 [文件名] 不同）→ 不同键', async () => {
+  const files = [{ path: 'skin.ini', bytes: bytesOf(SKIN_INI) }]
+  const a = skinImportName({ iniName: 'Foo', iniCreator: 'Bar', archiveFileName: 'A.osk' })
+  const b = skinImportName({ iniName: 'Foo', iniCreator: 'Bar', archiveFileName: 'B.osk' })
+  assert.deepEqual([a.name, b.name], ['Foo [A]', 'Foo [B]'])
+  assert.notEqual(await skinIdentityKey({ ...a, files }), await skinIdentityKey({ ...b, files }))
+})
+
+test('判重的键：名字与作者按 UTF-8 进键（中文名，无 .ini/.json）', async () => {
+  // 字节串：'皮肤\nBar\n'
+  assert.equal(await skinIdentityKey({ name: '皮肤', creator: 'Bar', files: [] }), '786f8e4ae6ab5f4224990455ef9dccfed2686155f8d8f1155c699cc920c1be5f')
+})
+
+// ---- 文件摘要与判定（A 段审查裁定 2；官方 RealmArchiveModelImporter.cs:408-424、:590-594、:644-654）----
+
+const SHA_ABC = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' // NIST：SHA-256('abc')
+const SHA_EMPTY = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' // NIST：SHA-256('')
+
+test('文件摘要：fileDigests 逐个算 SHA-256，输出顺序与输入相同', async () => {
+  assert.deepEqual(await fileDigests([{ path: 'skin.ini', bytes: bytesOf('abc') }, { path: 'hit.png', bytes: bytesOf('') }]), [
+    { path: 'skin.ini', sha: SHA_ABC },
+    { path: 'hit.png', sha: SHA_EMPTY },
+  ])
+})
+
+const library = [
+  {
+    id: 'L1',
+    key: 'K1',
+    files: [
+      { path: 'skin.ini', sha: SHA_ABC },
+      { path: 'hit.png', sha: SHA_EMPTY },
+    ],
+  },
+]
+
+test('判定：库里没有同键的 → 新增', () => {
+  assert.deepEqual(dedupeDecision([], { key: 'K1', files: library[0].files }), { kind: 'new' })
+  assert.deepEqual(dedupeDecision(library, { key: 'K2', files: library[0].files }), { kind: 'new' })
+})
+
+test('判定：同键、两边文件按路径排序后逐个相等（与顺序无关）→ 复用', () => {
+  const incoming = { key: 'K1', files: [{ path: 'hit.png', sha: SHA_EMPTY }, { path: 'skin.ini', sha: SHA_ABC }] }
+  assert.deepEqual(dedupeDecision(library, incoming), { kind: 'reuse', id: 'L1' })
+})
+
+test('判定：同键但多一个文件 → 替换', () => {
+  const incoming = { key: 'K1', files: [...library[0].files, { path: 'extra.png', sha: SHA_ABC }] }
+  assert.deepEqual(dedupeDecision(library, incoming), { kind: 'replace', id: 'L1' })
+})
+
+test('判定：同键、文件名相同但内容不同 → 替换；同键、内容相同但文件名不同 → 也是替换', () => {
+  const changed = { key: 'K1', files: [{ path: 'skin.ini', sha: SHA_EMPTY }, { path: 'hit.png', sha: SHA_EMPTY }] }
+  assert.deepEqual(dedupeDecision(library, changed), { kind: 'replace', id: 'L1' })
+  const renamed = { key: 'K1', files: [{ path: 'skin.ini', sha: SHA_ABC }, { path: 'other.png', sha: SHA_EMPTY }] }
+  assert.deepEqual(dedupeDecision(library, renamed), { kind: 'replace', id: 'L1' })
+})
+
+// ---- 迁移时库里同键的那条（裁定 10）----
+
+test('迁移时库里同键的那条：reuseIdForKey 按键查，没有同键的返回 null', () => {
+  const lib = [{ id: 'id-one', key: 'K1' }]
+  assert.equal(reuseIdForKey(lib, 'K1'), 'id-one')
+  assert.equal(reuseIdForKey(lib, 'K2'), null)
 })
 
 // ---- 迁移 ----
