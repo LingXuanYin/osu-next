@@ -83,3 +83,21 @@
 - 拍点与 kiai 复用 `src/shell/beatSync.ts`。官方 `BeatSyncedContainer` 的语义（提前量、`OnNewBeat` 在哪一拍触发、取哪个时刻的 effect 点）由 17b S1 补进 `beatSync.ts`，配单测，taiko 这边直接用。
 - 谱面控制点由各 ruleset 只读暴露：osu 由 17b S1 加；`TaikoRuleset.ts` 由 18b、39j 里先动它的那张加，另一张复用。
 - 见 `rebuild/issues/17b-osu-play-feedback-visual.md`「第一阶段审查」裁定 5。
+
+## 2a 审查（2026-10-29，leader）
+
+实现方交了 2a，接受。提交为 `lane/39j` `d1f145c5`，证据在该工作树 `.tmp/39j/evidence/seg2a/`，2b 收尾时入库。
+- leader 逐文件复跑：`loadOsk.test.mts` 11/11、`legacyPlayfield.test.mts` 17/17、`LegacySkinLayer.test.mts` 24/24。
+- 实现方报的检查链 4407 条全过。
+
+1. **D313**：包里没有 `skin.ini` 条目时，用 `Version: latest` 的既有解析得到 2.7。文件在、解不出来时按「在、内容为空」处理，得 1.0。官方 `osu.Game/Skinning/Skin.cs:108-117`、`osu.Game/Skinning/LegacySkinDecoder.cs:69-70`（brief 里把后者写成 `Beatmaps/Formats/`，写错了）。
+2. **按键透明度曲线**，leader 照框架源码手算了两组：
+   - 在 0、50 两次按下：在 50 处 α = Out(0.625) = 0.859375；第二次淡入 11.25 ms；第一串的淡出被删；α(175) = 0.5。
+   - 在 0、120 两次按下：在 120 处 α = 0.6；第二次淡入 32 ms；α(136) = 0.6 + 0.4 × Out(0.5) = 0.9。
+   两组都与单测期望值一致。单测测的是模型，不是 Pixi 逐帧采样；2b 端到端时容差留一帧。
+3. **消费方**：只有 catch 的接盘手新旧形与残影两处（`lane/39j` 上 `CatchPlayfieldRenderer.ts:1930-1931`、`:2576-2614`，brief 给的行号是集成分支上的）。现有 catch 夹具都带 `skin.ini`，预计不变。没有一条 spec 走「没有 `skin.ini` → 版本消费方」。**2b 补两条**：
+   - catch：没有 `skin.ini`，同时有 `fruit-ryuuta` 与 `fruit-catcher-idle`，应取新形；
+   - taiko 鼓面：没有 `skin.ini`，应走 2.1 以上那一支。
+4. 拔线三根都红：没有 `skin.ini` 退回 1.0；位置表两支对调；按键淡出改从淡入结束后算。
+5. **新查出、登记 D339**：谱面自带的 `skin.ini` 没写 `Version` 时，谱面层把 1.0 报上来。谱面皮肤开着时，`ComposedSkin.getConfig`（`src/skin/import/ComposedSkin.ts:139-142`）先问谱面层，盖掉了玩家皮肤的版本。官方谱面皮肤对 `Version` 一律不答（`osu.Game/Skinning/LegacyBeatmapSkin.cs:71-87`），落到玩家皮肤。`LegacySkinLayer.ts` 头注释已经写了官方这条特判，代码没跟上。同属版本号语义，归本票，2a 修复轮做（不开浏览器）。
+- 2a 修复轮派出（不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/39j-evidence/seg2a-fix1-brief.md)）：谱面自带皮肤层不答 `Version`（D339）。
