@@ -288,7 +288,8 @@ test('TestLegacyDefaultsPreserved: 空文件解析成默认值而不是抛异常
   for (const applyOffsets of [false, true]) {
     const beatmap = parseBeatmap('', { applyOffsets, onWarning: () => {} })
     assert.equal(beatmap.general.audioLeadIn, 0)
-    assert.equal(beatmap.general.stackLeniency, 0.7)
+    // StackLeniency 默认值是官方的 0.7f（Beatmap.cs:125），按 float32 存（D370）：断言改为 Math.fround(0.7)，原先的 0.7 是 double。
+    assert.equal(beatmap.general.stackLeniency, Math.fround(0.7))
     assert.equal(beatmap.general.specialStyle, false)
     assert.equal(beatmap.general.letterboxInBreaks, false)
     assert.equal(beatmap.general.widescreenStoryboard, false)

@@ -143,3 +143,48 @@ test('[Editor] Bookmarks 逐项解析：非法项或超 int32 的项单独跳过
   const beatmap = parse(osu({ objects: ['256,192,1000,1,0'], editor: ['Bookmarks: 1,2abc,3,99999999999,-5'] }))
   assert.deepEqual(beatmap.editor.bookmarks, [1, 3, -5])
 })
+
+// ---- 08e 第二段（D370、D371）：格式版本、B 样条次数、float32 存储 ----
+
+function withVersion(versionLine: string): string {
+  return osu({ objects: ['256,192,1000,1,0'] }).replace('osu file format v14', versionLine)
+}
+
+function firstPathType(curve: string): unknown {
+  const hit = parse(osu({ objects: [`256,192,1000,2,0,${curve},1,200`] })).hitObjects[0]
+  assert.equal(hit.kind, 'slider')
+  return (hit as Slider).controlPoints[0].type
+}
+
+test('格式版本头不合格（尾随字符、超出 int32）整个谱面解析失败（官方 GetDecoder 调用工厂时 ParseInt 不在逐行 try 里）', () => {
+  assert.throws(() => parse(withVersion('osu file format v128abc')))
+  assert.throws(() => parse(withVersion('osu file format v99999999999')))
+})
+
+test('格式版本头：前后空白与正号照官方 ParseInt 接受（LegacyBeatmapDecoder.cs:54，取最后一个 v 之后的部分）', () => {
+  assert.equal(parse(withVersion('osu file format v14 ')).formatVersion, 14)
+  assert.equal(parse(withVersion('osu file format v+5')).formatVersion, 5)
+})
+
+test('B 样条次数：官方 int.TryParse 接受正号；尾随字符与超出 int32 的次数都落回 BEZIER（ConvertHitObjectParser.cs:245-249）', () => {
+  assert.deepEqual(firstPathType('B+2|300:192|300:100'), { kind: 'bSpline', degree: 2 })
+  assert.deepEqual(firstPathType('B2abc|300:192|300:100'), { kind: 'bezier' })
+  assert.deepEqual(firstPathType('B99999999999|300:192|300:100'), { kind: 'bezier' })
+})
+
+test('v128 起物件位置存 float32（官方 Vector2 是 float，ConvertHitObjectParser.cs:58）', () => {
+  const text = osu({ objects: ['100.1,192,1000,1,0'] }).replace('osu file format v14', 'osu file format v128')
+  assert.equal(parse(text).hitObjects[0].x, Math.fround(100.1))
+})
+
+test('StackLeniency 存 float32：默认值是 0.7f，写出的值也是 float（Beatmap.cs:125，LegacyBeatmapDecoder.cs:273）', () => {
+  assert.equal(parse(osu({ objects: ['256,192,1000,1,0'] })).general.stackLeniency, Math.fround(0.7))
+  const text = osu({ objects: ['256,192,1000,1,0'] }).replace('Mode: 0', 'Mode: 0\nStackLeniency: 0.1')
+  assert.equal(parse(text).general.stackLeniency, Math.fround(0.1))
+})
+
+test('v128 滑条顶点存 float32，相对头部的差也按 float 舍入（ConvertHitObjectParser.cs:342-345）', () => {
+  const text = osu({ objects: ['100,100,1000,2,0,L|100.1:100,1,200'] }).replace('osu file format v14', 'osu file format v128')
+  const slider = parse(text).hitObjects[0] as Slider
+  assert.equal(slider.controlPoints[1].position.x, Math.fround(Math.fround(100.1) - 100))
+})

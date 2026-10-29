@@ -44,8 +44,9 @@ import {
   officialParseByte,
   officialParseCoordinate,
   officialParseDouble,
-  officialParseFloat,
+  officialParseEventType,
   officialParseInt,
+  officialParseSingle,
   officialTryParseInt,
 } from './legacyNumber.ts'
 
@@ -126,7 +127,7 @@ function createDefaultBeatmap(): Beatmap {
     audioLeadIn: 0,
     previewTime: -1,
     sampleSet: 'Normal',
-    stackLeniency: 0.7,
+    stackLeniency: Math.fround(0.7), // Beatmap.cs:125 `public float StackLeniency = 0.7f`，存 float32（D370）
     mode: 'osu',
     letterboxInBreaks: false,
     specialStyle: false,
@@ -256,7 +257,7 @@ function handleGeneral(beatmap: Beatmap, line: string, ctx: ParseContext): void 
       ctx.defaultSampleVolume = officialParseInt(value)
       break
     case 'StackLeniency':
-      beatmap.general.stackLeniency = officialParseFloat(value)
+      beatmap.general.stackLeniency = officialParseSingle(value)
       break
     case 'Mode': {
       const modeNumber = officialParseInt(value)
@@ -388,17 +389,17 @@ function handleDifficulty(beatmap: Beatmap, line: string, ctx: ParseContext): vo
   const [key, value] = splitKeyVal(line)
   switch (key) {
     case 'HPDrainRate':
-      beatmap.difficulty.hpDrainRate = officialParseFloat(value)
+      beatmap.difficulty.hpDrainRate = officialParseSingle(value)
       break
     case 'CircleSize':
-      beatmap.difficulty.circleSize = officialParseFloat(value)
+      beatmap.difficulty.circleSize = officialParseSingle(value)
       break
     case 'OverallDifficulty':
-      beatmap.difficulty.overallDifficulty = officialParseFloat(value)
+      beatmap.difficulty.overallDifficulty = officialParseSingle(value)
       if (!ctx.hasApproachRate) beatmap.difficulty.approachRate = beatmap.difficulty.overallDifficulty
       break
     case 'ApproachRate':
-      beatmap.difficulty.approachRate = officialParseFloat(value)
+      beatmap.difficulty.approachRate = officialParseSingle(value)
       ctx.hasApproachRate = true
       break
     case 'SliderMultiplier':
@@ -446,13 +447,7 @@ function clamp(value: number, min: number, max: number): number {
 // [Events]
 // ---------------------------------------------------------------------------
 
-const LEGACY_EVENT_NAMES = ['Background', 'Video', 'Break', 'Colour', 'Sprite', 'Sample', 'Animation']
-
-function parseLegacyEventType(token: string): number | null {
-  if (/^-?\d+$/.test(token)) return Number.parseInt(token, 10)
-  const idx = LEGACY_EVENT_NAMES.indexOf(token)
-  return idx >= 0 ? idx : null
-}
+// 事件类型的解析见 legacyNumber.ts 的 officialParseEventType（LegacyBeatmapDecoder.cs:441 的 Enum.TryParse，D371）。
 
 function handleEvent(beatmap: Beatmap, line: string, ctx: ParseContext): void {
   // 36 号票追加：内联 storyboard 探测——缩进的命令行（Sprite/Animation 身上的 F/M/S/.../L/T，
@@ -464,7 +459,7 @@ function handleEvent(beatmap: Beatmap, line: string, ctx: ParseContext): void {
   }
 
   const split = line.split(',')
-  const type = parseLegacyEventType(split[0].trim())
+  const type = officialParseEventType(split[0])
   if (type === null) return
   // Sprite(4) / Sample(5) / Animation(6)——顶层内联事件本身也算数,即使它一条命令都没有
   // （没有命令的精灵官方也解析进 Storyboard,只是 IsDrawable 恒为 false,不影响"有没有"）。
@@ -898,14 +893,18 @@ function finalizeHitObject(beatmap: Beatmap, raw: RawHitObject): HitObject {
 // 主入口
 // ---------------------------------------------------------------------------
 
+const FORMAT_MAGIC = 'osu file format v'
+
 function detectFormatVersion(lines: string[]): number {
   for (const line of lines) {
     const trimmed = line.trim()
     if (trimmed.length === 0) continue
-    const match = /^osu file format v(\d+)/.exec(trimmed)
-    // 只看第一条非空行；不管匹不匹配都到此为止——这一行本身会照常喂进 General 段解析
-    // （没有匹配上任何已知键，静默忽略），不需要单独"消费"掉它，见文件头说明。
-    return match ? Number.parseInt(match[1], 10) : LATEST_VERSION
+    // 只看第一条非空行；不管匹不匹配都到此为止。没有头行时官方走 SetFallbackDecoder（LegacyBeatmapDecoder.cs:55），
+    // 版本取构造函数默认值 LATEST_VERSION（:65）。
+    if (!trimmed.startsWith(FORMAT_MAGIC)) return LATEST_VERSION
+    // 头行存在时，官方 AddDecoder 的工厂做 Parsing.ParseInt(m.Split('v').Last())（LegacyBeatmapDecoder.cs:54）。
+    // 工厂在 Decoder.GetDecoder 里调用、不在逐行 try 里，所以不合格（尾随字符、超出 int32）整个文件失败：这里抛错。
+    return officialParseInt(trimmed.slice(trimmed.lastIndexOf('v') + 1))
   }
   return LATEST_VERSION
 }

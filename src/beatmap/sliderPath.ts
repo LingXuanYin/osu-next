@@ -26,7 +26,7 @@
 // optimiseCatmull（官方 osu Slider 的 Path 为开，Slider.cs:45），对照见 catmullOptimise.test.mts；其余曲线
 // 类型的端点仍取决于本文件的求值实现。
 
-import { officialParseCoordinate } from './legacyNumber.ts'
+import { officialParseCoordinate, officialTryParseInt } from './legacyNumber.ts'
 
 export interface Vec2 {
   x: number
@@ -82,11 +82,9 @@ function isLinear(p0: Vec2, p1: Vec2, p2: Vec2): boolean {
 function convertPathType(token: string): PathType {
   switch (token[0]) {
     case 'B': {
-      const rest = token.slice(1)
-      if (/^[0-9]+$/.test(rest)) {
-        const degree = Number.parseInt(rest, 10)
-        if (degree > 0) return PathType.bSpline(degree)
-      }
+      // 官方 ConvertHitObjectParser.cs:245-249：input.Length > 1 && int.TryParse(input.AsSpan(1), out degree) && degree > 0，否则 BEZIER。
+      const degree = officialTryParseInt(token.slice(1))
+      if (degree !== null && degree > 0) return PathType.bSpline(degree)
       return PathType.BEZIER
     }
     case 'L':
@@ -108,7 +106,8 @@ function readPoint(token: string, head: Vec2, formatVersion: number): Vec2 {
   const keepFloat = formatVersion >= FIRST_LAZER_VERSION
   const x = officialParseCoordinate(parts[0], keepFloat)
   const y = officialParseCoordinate(parts[1], keepFloat)
-  return { x: x - head.x, y: y - head.y }
+  // 官方 :345 pos -= startPos 是 float 减法，结果存成 float（D370）。
+  return { x: Math.fround(x - head.x), y: Math.fround(y - head.y) }
 }
 
 /**

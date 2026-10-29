@@ -95,8 +95,8 @@ export function officialParseDouble(input: string, parseLimit = MAX_PARSE_VALUE,
 
 /**
  * Parsing.ParseFloat（Parsing.cs:18-28）：float.Parse，超限判断在 float32 值上做（先 Math.fround 再比较）。
- * 返回值保持双精度，不做 float32 舍入。官方 x、y 存的是 float，两者的差别（边界附近的个别值相差一个 float ulp）是存储精度的另一件事，
- * 列在 08e 段一报告的遗留项里，本票不改。
+ * 返回双精度，不做 float32 舍入：故事板的 float 字段仍按双精度存（D370 只登记谱面字段，见 seg2 rules.txt 的 D6）。
+ * 谱面里存成 float 的字段改用 officialParseSingle。
  */
 export function officialParseFloat(input: string, parseLimit = FLOAT_MAX_PARSE_VALUE, allowNaN = false): number {
   const value = realOrNaN(input)
@@ -104,11 +104,32 @@ export function officialParseFloat(input: string, parseLimit = FLOAT_MAX_PARSE_V
   return value
 }
 
+/** 存进官方 float 字段的谱面值（Beatmap.cs:125 StackLeniency、BeatmapDifficulty.cs:16-19 四个难度值）：先解析，再 float 舍入（D370）。 */
+export function officialParseSingle(input: string, parseLimit = FLOAT_MAX_PARSE_VALUE, allowNaN = false): number {
+  return Math.fround(officialParseFloat(input, parseLimit, allowNaN))
+}
+
 /**
- * 物件与滑条顶点的坐标分量（ConvertHitObjectParser.cs:58-59、:343-344）：两个分量各用 ParseFloat(…, MAX_COORDINATE_VALUE)。
- * keepFloat 为真（v128 起）时保留浮点；否则是 (int)ParseFloat，先 float 舍入再截断（C# 的 (int) 对 float 截断向零）。
+ * 物件与滑条顶点的坐标分量（ConvertHitObjectParser.cs:58-59、:342-344）：两个分量各用 ParseFloat(…, MAX_COORDINATE_VALUE)。
+ * keepFloat 为真（v128 起）时是 Vector2 的 float 分量（D370，先 float 舍入）；否则是 (int)ParseFloat，C# 的 (int) 对 float 截断向零。
  */
 export function officialParseCoordinate(input: string, keepFloat: boolean, parseLimit = MAX_COORDINATE_VALUE): number {
   const value = officialParseFloat(input, parseLimit)
-  return keepFloat ? value : Math.trunc(Math.fround(value))
+  return keepFloat ? Math.fround(value) : Math.trunc(Math.fround(value))
+}
+
+/** 官方 LegacyEventType 的名字，顺序即数值 0..6（osu.Game/Beatmaps/Legacy/LegacyEventType.cs:8-14）。 */
+const LEGACY_EVENT_NAMES: readonly string[] = ['Background', 'Video', 'Break', 'Colour', 'Sprite', 'Sample', 'Animation']
+
+/**
+ * Enum.TryParse(split[0], out LegacyEventType type)（LegacyBeatmapDecoder.cs:441、LegacyStoryboardDecoder.cs:116）。
+ * 名字区分大小写；前后空白剥掉（MS Learn Enum.TryParse 的 Remarks：值、名字、逗号前后都可以有空白）。
+ * 数字形式按 int32 解析（同 int.TryParse 的 NumberStyles.Integer），超出 int32 或匹配不到返回 null。
+ * 数字形式的正号写法依据：按 int32 的写法推断，未直接核对 Enum 的源码（seg2 rules.txt H1）。
+ */
+export function officialParseEventType(input: string): number | null {
+  const trimmed = input.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '')
+  const index = LEGACY_EVENT_NAMES.indexOf(trimmed)
+  if (index >= 0) return index
+  return officialTryParseInt(trimmed)
 }
