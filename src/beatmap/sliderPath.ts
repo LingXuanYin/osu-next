@@ -26,6 +26,8 @@
 // optimiseCatmull（官方 osu Slider 的 Path 为开，Slider.cs:45），对照见 catmullOptimise.test.mts；其余曲线
 // 类型的端点仍取决于本文件的求值实现。
 
+import { officialParseCoordinate } from './legacyNumber.ts'
+
 export interface Vec2 {
   x: number
   y: number
@@ -98,15 +100,14 @@ function convertPathType(token: string): PathType {
 }
 
 function readPoint(token: string, head: Vec2, formatVersion: number): Vec2 {
+  // 对照官方 ConvertHitObjectParser.readPoint（:343-344）：两个分量各用 ParseFloat(…, MAX_COORDINATE_VALUE)，
+  // v128 起保留浮点，之前是 (int)ParseFloat。整串不合法、超出 ±131072、或缺第二个分量（vertexSplit[1] 越界）都抛错，
+  // 由 parser.ts 的逐行 try/catch 整行丢弃（官方同样如此）。
   const parts = token.split(':')
-  let x = Number.parseFloat(parts[0])
-  let y = Number.parseFloat(parts[1])
-  if (formatVersion < FIRST_LAZER_VERSION) {
-    // 老格式坐标是整数——先各自截断到整数，再减去(同样已截断过的)头位置，见 Parse() 里
-    // `(int)Parsing.ParseFloat(...)` 的转换点。
-    x = Math.trunc(x)
-    y = Math.trunc(y)
-  }
+  if (parts.length < 2) throw new Error(`slider vertex without y component: "${token}"`)
+  const keepFloat = formatVersion >= FIRST_LAZER_VERSION
+  const x = officialParseCoordinate(parts[0], keepFloat)
+  const y = officialParseCoordinate(parts[1], keepFloat)
   return { x: x - head.x, y: y - head.y }
 }
 
