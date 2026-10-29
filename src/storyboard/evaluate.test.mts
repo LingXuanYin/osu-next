@@ -11,7 +11,7 @@ function osuWithEvents(eventsBody: string): string {
 
 function firstSprite(osu: string): StoryboardSprite {
   const sb = parseStoryboard(osu, null)
-  const el = sb.layers.flatMap((l) => l.elements).find((e) => e.kind !== 'sample')
+  const el = sb.layers.flatMap((l) => l.elements).find((e): e is StoryboardSprite => e.kind === 'sprite' || e.kind === 'animation')
   if (!el) throw new Error('expected a sprite')
   return el
 }
@@ -217,4 +217,15 @@ test('没有任何 F 命令的精灵默认全不透明——官方 Drawable.alph
   const state = evaluateElementAt(entry.compiled, 1500, sprite.initialPosition)
   assert.equal(state.alpha, 1, '没有 F 命令时 alpha 应为 1')
   assert.equal(state.visible, true, '没有 F 命令的精灵应该可见')
+})
+
+test('compiledSpritesFor：视频不进精灵编译——带命令的 Video 行，Video 层没有编译出的精灵；同一故事板里的 Foreground 精灵照常编译（对照）', () => {
+  // 官方视频由 DrawableStoryboardVideo 单独画（DrawableStoryboardVideo.cs:50-59），不走 StoryboardSprite 的贴图路径。
+  const sb = parseStoryboard(
+    osuWithEvents(['Video,0,"v.mp4"', ' F,0,0,1000,0,1', 'Sprite,Foreground,Centre,"a.png",0,0', ' F,0,0,1000,0,1'].join('\n')),
+    null,
+  )
+  const compiled = compiledSpritesFor(sb.layers)
+  assert.equal(compiled.get('Video')!.length, 0, 'Video 层不编译任何精灵')
+  assert.equal(compiled.get('Foreground')!.length, 1, '对照：Foreground 精灵照常编译')
 })

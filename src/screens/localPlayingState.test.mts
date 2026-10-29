@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { deriveLocalPlayingState, isBreakTimeAt } from './localPlayingState.ts'
+import { deriveLocalPlayingState, isBreakTimeAt, isBreakTimeFor } from './localPlayingState.ts'
 
 test('loading 状态恒 notPlaying', () => {
   assert.equal(deriveLocalPlayingState({ playState: 'loading', isWatching: false, breaks: [], trackTimeMs: 0 }), 'notPlaying')
@@ -49,4 +49,38 @@ test('isBreakTimeAt 边界：起点与终点减淡出时长均闭区间算在内
   assert.equal(isBreakTimeAt(breaks, 774), true)
   assert.equal(isBreakTimeAt(breaks, 775), true)
   assert.equal(isBreakTimeAt(breaks, 776), false)
+})
+
+// isBreakTimeFor：官方 BreakTracker.updateBreakTime（BreakTracker.cs:54-68）的完整判据，
+// 三支 = 有效间奏区间 || time < gameplayStartTime || scoreProcessor.HasCompleted。
+test('isBreakTimeFor：开场之前算 break，即使谱面没有间奏（BreakTracker.cs:66 的 time < gameplayStartTime）', () => {
+  assert.equal(isBreakTimeFor([], 999, { gameplayStartMs: 1000, scoreCompleted: false }), true)
+})
+
+test('isBreakTimeFor：开场时刻本身不算 break（官方是严格小于）', () => {
+  assert.equal(isBreakTimeFor([], 1000, { gameplayStartMs: 1000, scoreCompleted: false }), false)
+})
+
+test('isBreakTimeFor：计分完成之后算 break（BreakTracker.cs:66 的 HasCompleted）', () => {
+  assert.equal(isBreakTimeFor([], 5000, { gameplayStartMs: 1000, scoreCompleted: true }), true)
+})
+
+test('isBreakTimeFor：落在谱面间奏内算 break，与开场、计分状态无关（BreakTracker.cs:58-60）', () => {
+  const breaks = [{ startTime: 1000, endTime: 3000 }]
+  assert.equal(isBreakTimeFor(breaks, 1500, { gameplayStartMs: 0, scoreCompleted: false }), true)
+})
+
+test('isBreakTimeFor：开场后、未计分、不在间奏内时为 false', () => {
+  assert.equal(isBreakTimeFor([], 2000, { gameplayStartMs: 1000, scoreCompleted: false }), false)
+})
+
+test('isBreakTimeFor：时长不足 650ms 的间奏不算（沿用 isBreakTimeAt 的 HasEffect）', () => {
+  const breaks = [{ startTime: 1000, endTime: 1400 }]
+  assert.equal(isBreakTimeFor(breaks, 1200, { gameplayStartMs: 0, scoreCompleted: false }), false)
+})
+
+test('isBreakTimeFor：间奏末尾闭区间沿用 isBreakTimeAt（2675 仍算，2676 不算）', () => {
+  const breaks = [{ startTime: 1000, endTime: 3000 }]
+  assert.equal(isBreakTimeFor(breaks, 2675, { gameplayStartMs: 0, scoreCompleted: false }), true)
+  assert.equal(isBreakTimeFor(breaks, 2676, { gameplayStartMs: 0, scoreCompleted: false }), false)
 })
