@@ -37,3 +37,22 @@
 
 - 阻塞复核：22h 已关。
 - 第一阶段只读、只写笔记，haiku max，借 leader 的工作树（D 盘空间紧，不另开工作树）：官方规则表（时值分数的算法、色板出处与版权判定、覆盖的物件）、本仓现状（mania 的 `beatSnapColour.ts`，osu!/catch 渲染器的上色与资源池）、设计与分段、与 `lane/20b`、`lane/17b`、`lane/22e`、`lane/22i` 的文件重叠。[brief](../lane-reports-2026-10-01/22l-evidence/seg1-brief.md)。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，笔记、官方源码副本、对比脚本与输出入库在 [22l-evidence/seg1/](../lane-reports-2026-10-01/22l-evidence/seg1/)（`notes-01-official-rules.txt`、`notes-02-local-status.txt`、`notes-03-design.txt`）。
+
+**leader 回源核过的**
+- `osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs:193-222` 用 `Precision.DefinitelyBigger(closestTime, distanceFromSnap)` 更新最近的除数（framework `Precision.cs:23`、`:41`：`a − 1e-7 > b`）；本仓 `src/modes/mania/beatSnapColour.ts:45` 是严格的 `>`。实现方的扫描：148800 个时刻里 3860 个与官方不一致，加容差后 0 个。登记 **D354** → 20b（它正在改这个文件），修复轮 2 派出。
+- 本仓倍率表已有 SY：osu 0.99（`src/scoring/modScoreMultiplier.ts:163`），catch 0.8（`:249`），与官方 V2、catch 的值一致。
+
+**裁定**
+1. 规则表接受。spec 177 的「判定时值」照官方读成物件起始时刻所在的节拍分数（osu 的滑条尾取结束时刻）；转盘与香蕉不受 SY 影响；catch 的水滴与小水滴固定一色。
+2. **色板与 mania 同一出处**：用 mania 时值染色现有的色值（本仓自选，SPEC §0 的设计规则；分组照官方 `BindableBeatDivisor.GetColourFor`，6 与 12 分开，`lane/20b` 已改）。设计系统里没有节拍色板，mania 这份就是交付物；以后设计系统给出新色板时两边一起换。水滴的固定色用 osuTK 的 `Color4.LightGreen`（X11 标准色 #90EE90；osuTK 是 MIT，不是 ppy 资源名，也不是蓝色系；色值是标准值，没有在参照树里核过）。
+3. **共享模块**：时值函数与色板挪到 `src/modes/shared/beatDivisorColour.ts`，mania、osu、catch 都调它，`beatSnapColour.ts` 删掉。挪动在本票段 1 做，排在 20b 并入之后（D354 的容差先在 `lane/20b` 修好）。
+4. **滑条 tick、反向箭头、滑条身体**：照本仓用的皮肤在官方的那条路径。没导入皮肤时是 Argon（spec 309、473），导入旧版皮肤时走 Legacy。段 2 的实现方逐个部件回源读 Argon 与 Legacy 的可绘制物件，写进票面再接线。
+5. **面板图标**：与面板上别的 mod 同一做法（46f 的图标字形），不用资源名。
+
+**分段与先后**
+- 段 1（不开浏览器）：共享模块（从 mania 挪过来，带容差）、每个物件在载入谱面时算好的除数、面板项（osu 与 catch 的桶）。等 20b、22e 并入（同改面板文件）。
+- 段 2（开浏览器）：渲染接线（零分配，只改 `tint`）、真实入口的端到端（1/1、1/2、1/3 三种颜色）、拔线（恒为 1、用错 timing 点、滑条尾不取结束时刻、水滴不固定色、比较改回严格）、视觉循环 ≥ 3 轮。排在 17b S2 之后（同改 `OsuPlayfieldRenderer.ts`）。
