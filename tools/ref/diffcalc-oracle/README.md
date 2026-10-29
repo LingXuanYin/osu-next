@@ -147,6 +147,22 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 
 **注释行**：本夹具的 `//` 注释放在 `osu file format v14` 之后，同 `ow-hidden-stack.osu`（官方 diagnose 与生成实跑通过）。
 
+### 自造夹具 `ow-drumroll-raw-length.osu`（18i）
+
+不是 ppy 的夹具，也不是社区谱面，是本仓为原生 taiko 的鼓棒（滑条）时长写的。`Mode: 1`，滑条就是鼓棒（原生谱恒走 DrumRoll 分支，`TaikoBeatmapConverter.cs:207-211` 早退）。官方取 `.osu` 里写的原始长度 `ExpectedDistance.Value ?? 0`（`TaikoBeatmapConverter.cs:186`），不取路径长度。`//` 注释放在 `osu file format v14` 之后，同 `ow-hidden-stack.osu`。AR 9、CS 4、`SliderMultiplier` 1.4、`SliderTickRate` 1，一个时间点（BPM 120）。5 根滑条，下标从 0 起算：
+
+- 0：长度字段缺省（只有 5 段）。官方解析后 `ExpectedDistance = null`，鼓棒距离取 0，时长 0；路径长 100。
+- 1：路径最后两点重合（`L|200:200|200:200`），长度字段 400 比路径长 100。官方 `SliderPath.cs:450-454` 不延长路径，但鼓棒距离取原始 400，时长 1428。
+- 2：长度字段为 0。`ConvertHitObjectParser.cs:97-99` 把它变成 null，时长 0。
+- 3：长度字段为负数。`ConvertHitObjectParser.cs:97` 的 `Math.Max(0, …)` 把它变成 0，再变成 null，时长 0。
+- 4：普通滑条，长度字段与路径长一致（100），时长 357（对照）。
+
+**官方接受**：`playable-taiko.json` 的 nomod 作业里 5 根都保留为 `DrumRoll`，时长 0 / 1428 / 0 / 0 / 357，没有解析报错或丢弃。
+
+**判别力**（18i 拔线，副本）：转谱入口（`src/modes/taiko/convert.ts`）或难度入口（`src/difficulty/taiko/objectModel.ts`）的距离改回路径长度，0–3 四根的时长都变成 357；缺省分支改成取路径长度（`?? pathDistance`），缺省那根变成 357。`oraclePlayable.test.mts` 的新夹具四个 taiko 作业（nomod / HR / EZ / DT）变红，两个 18i 单测变红。
+
+**星级**：这份夹具上，鼓棒时长对星级没有可观测影响。修前、修后与两处拔线下，它的 20 个星级作业都在 1e-5 内、最大连击精确。
+
 ## 产出字段
 
 所有产出文件的头部一致：
