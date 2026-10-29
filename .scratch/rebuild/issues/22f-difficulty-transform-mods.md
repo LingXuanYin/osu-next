@@ -88,3 +88,43 @@
 - **段 A2**（不开浏览器，A1 之后，sonnet xhigh：要移植 `OsuHitObjectGenerationUtils` 的重定位，并扩展 C# 的 oracle）：osu 的 RD；diffcalc-oracle 的作业清单加 mod 设置，实跑官方，给 RD、MR、DA 出 golden，与本仓的纯函数逐项比。
 - **段 B**（不开浏览器，等 22e 并入、22k 段 A、22i 第二阶段）：目录与互斥、规则表（可空默认）、`applyModsToBeatmap.ts` 接线（DA 走 HR/EZ 的同一条属性路径，osu 的 MR 与 HR 共用反射函数）、倍率的键、种子随回放存下。
 - **段 C**（开浏览器，段 B 之后，再等 20c、20i、18b 并入）：验收 3 的端到端与拔线、视觉循环。
+
+## 段 A1 审查（2026-10-29，leader）
+
+**代码**：leader 按路径提交在 `lane/22f`（`961c4989`），只新建了 8 个文件，没有改已有文件。
+- `src/mods/dotnetRandom.ts`：`DotNetRandom`。
+- `src/modes/taiko/taikoRandom.ts`：`setTaikoHitType`、`applyTaikoRandom`。
+- `src/modes/mania/columnTransforms.ts`：RD 的列置换与 MR。
+- `src/modes/catch/catchMirror.ts`。
+- 各带单测。证据入库在 [segA1/](../lane-reports-2026-10-01/22f-evidence/segA1/)。
+
+**leader 核过的**
+- 逐文件重跑单测：`dotnetRandom` 31/31，`taikoRandom` 11/11，`columnTransforms` 12/12，`catchMirror` 9/9。
+- 微软 `ExpectedValues` 的 200 个值逐个相等。
+- `setTaikoHitType` 对照官方 `Hit.cs:23-71`：
+  - 类型没变时什么都不做；
+  - 改成咚时去掉所有 clap、whistle；
+  - 改成咔且没有咔的采样时，加一个 clap。
+  - 三条与官方的 setter 和 `updateSamplesFromType` 一致。
+- `catchMirror` 对照官方 `CatchModMirror.cs:40-89`：
+  - 水果与嵌套物件：`OriginalX → 512 − OriginalX`，`XOffset` 取负；
+  - 果汁流路径：控制点的 x 取负；
+  - 香蕉雨里的香蕉：`XOffset → 512 − XOffset`。
+  - 三条与官方一致。
+- 实现方的拔线 M1–M6 都红在对应用例上；检查链退出 0，单测 4738 全过。
+
+**实现方核实的推断**
+- I1 成立：`OrderBy` 先按源顺序取键（`OrderedEnumerable.cs:364-372`），并列按下标，是稳定排序（`:389-399`），出自 dotnet/runtime v8.0.0。
+- I3 成立：香蕉与香蕉雨不给 X 赋值，`OriginalX` 是 0。
+- I4 成立：镜像之后的有效位置 = 512 − 镜像之前的有效位置。官方是 float32 两步舍入，本端口是 double，最大差 6.1e-5 px，不处理。
+
+**记下的偏离**
+- `taikoRandom.ts` 是先写实现、后写单测的，没有先看红。拔线 M5 补证了单测能抓住那一处，接受。
+- 列号越界时，本端口的 RD 与 MR 抛 `RangeError`；官方不检查。只在越界输入上不同。
+- mania 的列数应取官方的 `ManiaBeatmap.TotalColumns`（几个舞台的列数之和）。它对应本仓哪个值，在段 B 接线时核。
+
+**段 A2 派发**：现在派，sonnet xhigh。[brief](../lane-reports-2026-10-01/22f-evidence/segA2-brief.md)。
+- osu 的 RD 照官方逐行移植，推断 I2、I6、I10 在这一段回源核实。
+- oracle 的作业清单加上 mod 设置，可玩谱面摘要补上位置、咚咔、有效 x、列；新产出写进 `src/mods/fixtures/oracle-22f/`，已有的产出不动。
+- 用 oracle 的产出比对 osu 的 RD 和段 A1 的四个模块；osu 的 MR 与 DA 只出 golden，比对放到段 B。
+- 磁盘只剩约 5 GB，oracle 的 NuGet 包缓存复用主仓那份（加一个环境变量覆盖，不设时行为不变）。
