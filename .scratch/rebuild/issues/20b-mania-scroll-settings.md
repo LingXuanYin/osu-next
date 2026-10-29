@@ -63,3 +63,54 @@
 - 32c 已关票，设置的分区结构由 32d 照官方重排（D345）。第一阶段做只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/20b-evidence/seg1-brief.md)。
 - D 盘紧，这一段不新开工作树，借 leader 工作树只读，笔记写在它的 `.tmp/20b/`（第一阶段审查时入库）。
 - 范围：三个设置项、游玩中改滚动速度的热键、方向的三处联动、长条高光、时值染色默认关、D220；与开着的 mania 分支（39h、21e 1b-B2）怎么排。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里。笔记与官方源码副本入库在 [`20b-evidence/seg1/`](../lane-reports-2026-10-01/20b-evidence/seg1/)：`notes-01` 设置与换算，`notes-02` 方向，`notes-03` 本仓现状，`notes-04` 设计。
+
+**leader 回源核过**
+- `osu.Game.Rulesets.Mania/UI/DrawableManiaRuleset.cs`：
+  - `:43` `MAX_TIME_RANGE = 11485`，`:74-75` TimeRange 夹在 [1, 11485]；
+  - `:105-115` 设置改值即重算目标跨度；
+  - `:139` F3、F4 写回设置，步长 ±1；
+  - `:168-176` 按判定线位置缩放，注释原话是「判定线挪了，滚动速度保持不变」；
+  - `:183` `ComputeScrollTime = 11485 / 速度`。
+- `osu.Game/Skinning/LegacyManiaSkinConfiguration.cs:24` `DEFAULT_HIT_POSITION = (480 − 402) × 1.6`；`osu.Game.Rulesets.Mania/UI/Stage.cs:38` `HIT_TARGET_POSITION = 110`。
+- `osu.Game/Rulesets/UI/Scrolling/DrawableScrollingRuleset.cs:69`、`:75`、`:215-222`：只有 mania 允许玩家改滚动速度（`DrawableTaikoRuleset.cs:44`、`DrawableCatchRuleset.cs:26` 都关掉了）。
+- `osu.Game.Rulesets.Mania/Skinning/Argon/ArgonHoldNoteHittingLayer.cs:20-53`：
+  - 颜色固定为 accent `Lighten(0.2)`、透明度 0.3，Additive；
+  - 透明度在 1 与 0.5 之间循环（OutSine、InSine 各 80 ms）；
+  - 按住后等到游玩时间的下一个 160 倍数才开始，松手 80 ms 线性淡出。
+- `osu.Game.Rulesets.Mania/Skinning/Argon/ManiaArgonSkinTransformer.cs:142-160`：舞台上下各留 30，不定判定线位置（回落到 110）。
+- `osu.Game.Rulesets.Mania/Objects/HoldNote.cs:37`、`:52`：长条尾的时刻等于长条结束时刻。
+- `osu.Game/Screens/Edit/BindableBeatDivisor.cs:104-136`：6 是 YellowDark，12 是 YellowDarker，两者不同组。
+
+**票面更正**
+1. 方向的设置类型是 `ManiaScrollingDirection`，默认 Down。
+2. 1500 是滚动规则集基类的缺省（`DrawableScrollingRuleset.cs:37`），不是 mania 的；`scrollAlgorithm.ts:30` 的注释跟着改。
+3. Argon 的长条高光动的是透明度，颜色不循环；80/160 ms 只对 Argon 成立。默认皮肤是 50/100 ms，旧版皮肤是 lightingL 动画。
+4. 时值染色只作用于单键、长条头、长条尾，长条身不上色；长条尾按自己的时刻（长条结束时刻）查色。
+
+**裁定**
+1. **内置外观照 Argon，登记 D348 → 新开 20j。**
+   - spec 故事 309、473（Q8/Q24）定了内置外观对齐 Argon。本仓 mania 的内置几何是 39d 自定的（判定线 150、顶部留 60、0.9/0.8 系数），也没有 Argon 的键区、判定条、打击爆点、长条身、舞台背景，这处偏离没登记过。
+   - 20j 照 `osu.Game.Rulesets.Mania/Skinning/Argon/` 下的部件与 `ManiaArgonSkinTransformer.cs` 做。判定字归 20h。
+   - 本票不改内置几何，方向、高光、时值染色都做在现有几何上；20j 改几何时照本票的写法接方向与高光。
+2. **时间跨度照官方的意图：每毫秒下落的像素与官方相同。**
+   - TimeRange = 11485 / 速度 × 倍速 × 实际滚动长度 / (768 − 124.8)，再夹到 [1, 11485]。
+   - 实际滚动长度取渲染器当前几何的值（现在是 558）。不用 768 − 判定线位置，因为本仓舞台顶上留了 60，滚动长度不等于 768 − 判定线位置。20j 改几何后公式不变，跟着实际长度走。
+3. **F3、F4 只给 mania**：写回设置，步长 1，夹到 [1, 40]，立即生效，没有过渡。官方 `AllowCriticalSettingsAdjustment` 什么时候为假，B 段回源读 `Player` 再照做。滚动速度是 tracked 设置（`ManiaRulesetConfigManager.cs` 的 `CreateTrackedSettings`），提示条走 38f。
+4. **方向**：本票做现有的部件：音符、长条、小节线的纵向位置，判定线的位置，旧版皮肤贴图的翻转（`LegacyNotePiece.cs:68-78`、`LegacyHoldNoteTailPiece.cs:47-53`、`LegacyBodyPiece.cs:189-216`）。本仓 mania 没有打击爆点：Argon 的爆点归 20j，旧版皮肤的 lightingN 归 39k（**D349**），两者的方向由各自的票照官方做。
+5. **长条高光**：照 Argon 做纯函数，B 段把它叠在内置路径现有的长条身上，20j 重做长条身时复用。默认皮肤的 50/100 ms 不做，内置外观照 Argon。旧版皮肤的 lightingL 归 39k（D349）。
+6. **时值染色**：
+   - 默认关，作用对象照更正 4；本仓现在给长条身上色（`ManiaPlayfieldRenderer.ts:492-494`），整条长条按长条头的时刻查色（`:515-517`），两处都改。
+   - 色板保留本仓自选的色值：SPEC §0 的设计规则与 `CLAUDE.md` 观感 parity「具体像素自绘」。分组照官方改：12 单独一组，不再与 6 同色。
+   - `beatSnapColour.ts` 文件头的「需要 leader 复核」由这条裁定关掉；版权那句改成按设计规则自选。
+7. **D220** 在 B 段改渲染器时做。
+8. **分段**：
+   - **A（不开浏览器，现在做）**：纯模块与单测：滚动时间换算、方向的坐标变换、Argon 长条高光、时值染色的作用对象与色板分组。不碰渲染器、`scrollAlgorithm.ts` 及其单测（`lane/20d` 在改那个单测）、`schema.ts`。
+   - **B（开浏览器）**：等 39h 第二阶段与 32d 并进集成分支。内容：设置键与「规则集 → osu!mania」的条目、渲染器接线、F3/F4、D220、端到端、视觉循环 ≥ 3 轮。
+
+## A 段派发（2026-10-29，leader）
+
+- 工作树 `.claude/worktrees/20b`（分支 `lane/20b`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/20b-evidence/segA-brief.md)。档位 haiku max，不开浏览器，只做纯模块与单测，外加 `beatSnapColour.ts` 的分组与文件头。
