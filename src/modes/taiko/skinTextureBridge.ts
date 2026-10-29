@@ -7,16 +7,37 @@ import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
 
-/** 官方 `WithMaximumSize` 的上限——只有 `LegacyCirclePiece` 系（`taiko-don`/`taiko-kat`/
- *  `taiko-hit-overlay`/`taiko-big`/`taiko-big-overlay`）才裁，`max_circle_sprite_size=160`
- *  （`LegacyCirclePiece.cs:26`）；`taiko-rollbody`（→`taiko-roll-middle`）、`taiko-roll-end`（尾盖，18d）与
- *  `taiko-swell`（→`spinner-osu`）**完全不裁**（`LegacyDrumRoll.cs:54,60`、`LegacySwell.cs:101` 全部裸
- *  `GetTexture`，从未调用 `WithMaximumSize`）。 */
+/** 官方 `maxSize` 的上限（`LegacySkinExtensions.cs:86-87`、`:102-103` 的 `WithMaximumSize`）——只有 `LegacyCirclePiece` 系
+ *  （`taiko-don`/`taiko-kat`/`taiko-hit-overlay`/`taiko-big`/`taiko-big-overlay`）才裁，`max_circle_sprite_size=160`
+ *  （`LegacyCirclePiece.cs:26`，经 `GetAnimation(…, maxSize:)` 传入）。下面这些**完全不裁**（`Infinity`）：官方只调用
+ *  裸 `GetTexture`（不传 `maxSize`，裁切只在 `GetTextures` 收到 `maxSize` 时发生）：
+ *  - 既有：`taiko-rollbody`（→`taiko-roll-middle`）、`taiko-roll-end`（尾盖，18d）、`taiko-swell`（→`spinner-osu`），
+ *    `LegacyDrumRoll.cs:54,60`、`LegacySwell.cs:101`；
+ *  - 39j 2a 新增：鼓面 `taiko-bar-left`/`taiko-drum-outer`/`taiko-drum-inner`（`LegacyInputDrum.cs:39,126,127`），
+ *    判定圈 `taiko-hit-target`（`TaikoLegacyHitTarget.cs:38`）与 `taiko-approach`（`:30`），轨道条 `taiko-bar-right`
+ *    与 `taiko-bar-right-glow`（`TaikoLegacyPlayfieldBackgroundRight.cs:31`、`:37`），摇铃 `taiko-swell-warning`/
+ *    `taiko-swell-circle`/`taiko-swell-approach`（`LegacySwell.cs:54`、`:77`、`:84`），卷轴 `taiko-slider`/
+ *    `taiko-slider-fail`（`LegacyTaikoScroller.cs:122`、`:123`），kiai 光 `taiko-glow`（`LegacyKiaiGlow.cs:31`），
+ *    鼓卷 tick `taiko-roll-tick`（`sliderscorepoint`，`GetAnimation(…, false, false)` 不传 `maxSize`，`TaikoLegacySkinTransformer.cs:138`）。 */
 function maxDisplaySizeFor(elementName: string): number {
   switch (elementName) {
     case 'taiko-rollbody':
     case 'taiko-roll-end':
     case 'taiko-swell':
+    case 'taiko-bar-left':
+    case 'taiko-drum-outer':
+    case 'taiko-drum-inner':
+    case 'taiko-hit-target':
+    case 'taiko-approach':
+    case 'taiko-bar-right':
+    case 'taiko-bar-right-glow':
+    case 'taiko-swell-warning':
+    case 'taiko-swell-circle':
+    case 'taiko-swell-approach':
+    case 'taiko-slider':
+    case 'taiko-slider-fail':
+    case 'taiko-glow':
+    case 'taiko-roll-tick':
       return Infinity
     default:
       return 160
