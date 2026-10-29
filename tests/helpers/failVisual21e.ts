@@ -704,3 +704,41 @@ export function checkCatchScrollUnderneath(state: DropCheckState, canvasScale: n
   }
   if (checked === 0) throw new Error('没有任何一组被观察超过 200 ms 游戏时间，无法核对滚动照常走')
 }
+
+/**
+ * taiko 逐采样检查（21e 1b-B1）。物件的枢轴是套用那一帧的画布位置（打击音符、摇铃是圆心，鼓卷是头心）：容器位置 = 冻结枢轴 + (0, 400 × 画布缩放 × 进度)，
+ * 旋转 = θ·进度，缩放 = 基数 × (1 − 0.5·进度)，基数是渲染器报的这一帧不失败时的缩放（命中与鼓卷恒 1；摇铃在判定后 300 ms 内淡出、放大，这份夹具里它在 3400 判定、失败时正在淡出，基数不为 1）。冻结枢轴在采样之间不变（`state.frozen`）；
+ * `pivot`（这一帧不失败时的枢轴）随滚动变，所以它与冻结枢轴不必相等。判定文字不在物件层里：它的世界 alpha（父链连乘）等于它自己的 alpha。
+ */
+export function checkTaikoDropSample(sample: FailDropSample, state: DropCheckState, opts: DropCheckOptions): void {
+  const label = `[taiko w=${sample.w.toFixed(0)} track=${sample.track.toFixed(1)}]`
+  checkCommon(sample, state, opts, label)
+  const { snap } = sample
+  for (const o of snap.objects) {
+    if (!o.live) continue
+    if (o.containers.length === 0) throw new Error(`${label} ${o.key}：live 但没有容器读数`)
+    if (o.progress > 0 && o.pivotFrozen === null) throw new Error(`${label} ${o.key}：进度 ${o.progress} > 0 但没有冻结枢轴（掉落没套上）`)
+    const frozen = o.pivotFrozen
+    if (frozen !== null) {
+      const seen = state.frozen.get(o.key)
+      if (seen === undefined) state.frozen.set(o.key, { x: frozen.x, y: frozen.y })
+      else {
+        near(frozen.x, seen.x, 1e-6, `${label} ${o.key} 冻结枢轴 x 在采样之间不变`)
+        near(frozen.y, seen.y, 1e-6, `${label} ${o.key} 冻结枢轴 y 在采样之间不变`)
+      }
+    }
+    const base = o.baseScale ?? 1
+    for (const c of o.containers) {
+      const name = `${label} ${o.key} ${c.name}`
+      near(c.rotationDeg, o.thetaDeg * o.progress, 1e-6, `${name} 旋转（度）`)
+      near(c.scaleX, base * expectedDropScaleFactor(o.progress), 1e-9, `${name} 缩放 X`)
+      near(c.scaleY, base * expectedDropScaleFactor(o.progress), 1e-9, `${name} 缩放 Y`)
+      if (frozen !== null) {
+        near(c.x, frozen.x, 1e-6, `${name} x（冻结枢轴）`)
+        near(c.y, frozen.y + expectedDropOffsetPx(o.progress, snap.canvasScale), 1e-6, `${name} y（冻结枢轴 + 下移）`)
+      }
+    }
+  }
+  for (const t of snap.judgementTexts ?? []) near(t.worldAlpha, t.alpha, 1e-6, `${label} 判定文字的世界 alpha（不随物件层淡）`)
+  state.previous = sample
+}

@@ -10,7 +10,7 @@ import type { RulesetId } from '../../beatmap/types.ts'
 
 /** 一个容器当前的真实 Pixi 状态（旋转换成度）。 */
 export interface FailDropContainerReading {
-  /** 这个容器在物件里的角色：osu 圆 `circle`；滑条 `body` / `parts` / `head`（头圈，圆池里的那个）；转盘 `spinner`；catch 一个部件的两条链 `normal` / `add`。 */
+  /** 这个容器在物件里的角色：osu 圆 `circle`；滑条 `body` / `parts` / `head`（头圈，圆池里的那个）；转盘 `spinner`；catch 一个部件的两条链 `normal` / `add`；taiko 的顶层物件同 `kind`（`hit` / `drumRoll` / `swell`）。 */
   readonly name: string
   readonly rotationDeg: number
   readonly scaleX: number
@@ -34,9 +34,9 @@ export interface FailDropPartReading {
 
 /** 一个顶层物件（catch 是一组）。 */
 export interface FailDropObjectReading {
-  /** osu：`circle:<序号>`、`slider:<序号>`、`spinner:<序号>`；catch：`fruit:<顶层序号>`（单个果实）、`group:<顶层序号>`（果实串 / 香蕉雨）。 */
+  /** osu：`circle:<序号>`、`slider:<序号>`、`spinner:<序号>`；catch：`fruit:<顶层序号>`（单个果实）、`group:<顶层序号>`（果实串 / 香蕉雨）；taiko：`hit:<序号>`、`drumRoll:<序号>`、`swell:<序号>`。 */
   readonly key: string
-  /** osu：`circle` / `slider` / `spinner`；catch：`fruit`（单个）/ `group`（整串）。 */
+  /** osu：`circle` / `slider` / `spinner`；catch：`fruit`（单个）/ `group`（整串）；taiko：`hit` / `drumRoll` / `swell`。 */
   readonly kind: string
   /** 终点旋转，度，`[−90, 90)`。 */
   readonly thetaDeg: number
@@ -60,6 +60,8 @@ export interface FailDropObjectReading {
   readonly containers: readonly FailDropContainerReading[]
   /** catch：组里现在在场的部件们的读数；osu 为空数组。 */
   readonly parts: readonly FailDropPartReading[]
+  /** taiko：这一帧不失败时的缩放（命中、鼓卷恒 1；摇铃是判定后淡出的缩放）；掉落乘在它上面。非 taiko 或没渲染过时为 undefined。 */
+  readonly baseScale?: number
 }
 
 export interface FailDropSnapshot {
@@ -74,6 +76,17 @@ export interface FailDropSnapshot {
   /** osu pixel → 画布像素的缩放系数（渲染器当前的 `PlayfieldTransform.scale`），下移量 = 400 × 它 × 进度。 */
   readonly canvasScale: number
   readonly objects: readonly FailDropObjectReading[]
+  /**
+   * taiko：仍在飘的判定文字（飘字）各一条——自己的 `alpha` 与场景图里的世界 alpha（父链上 alpha 的连乘）。判定文字不随物件层淡出时两者相等。
+   * 只有 taiko 报（21e 1b-B1）；其它模式没有这一项。
+   */
+  readonly judgementTexts?: readonly FailDropTextReading[]
+}
+
+/** 一条判定文字的读数（见 `FailDropSnapshot.judgementTexts`）。 */
+export interface FailDropTextReading {
+  readonly alpha: number
+  readonly worldAlpha: number
 }
 
 /** Pixi `Container` 结构上满足的最小形状（只读用到的成员）。 */

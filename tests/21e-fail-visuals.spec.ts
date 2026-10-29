@@ -17,6 +17,7 @@
 //   S6 / S6b osu 物件掉落与物件层淡出（1b-A2）：失败夹具（圆）与混合夹具（圆 + 滑条 + 转盘），自然播完。
 //   S7 osu 演出中按返回键：物件终态（进度 1、物件层 alpha 0）。
 //   S8 catch 物件掉落与物件层淡出（1b-A2）：单个果实与果实串，自然播完；包括「套用之后枢轴不再随滚动变」。
+//   S9 taiko 物件掉落与物件层淡出（1b-B1）：打击音符、鼓卷、摇铃，自然播完；枢轴冻在套用那一帧；判定文字的世界 alpha 不随物件层淡。
 //
 // 拔线（只写，第二阶段在 `mut-copy` 副本里做；工作树源码不为变异而改）：
 //   S1：`Gameplay.svelte` 的 `applyFailVisual` 不写内容层（不调 `scene.setFailContent`）→ S1 的内容层断言红。
@@ -73,6 +74,7 @@ import {
   checkOsuDropSample,
   checkCatchDropSample,
   checkCatchScrollUnderneath,
+  checkTaikoDropSample,
   expectedDropScaleFactor,
   near,
   type DropCheckState,
@@ -421,7 +423,7 @@ function expectFailStartNearFirstSample(state: DropCheckState, first: FailDropSa
 }
 
 /** 自定义夹具：HP 10、AR 指定、物件行指定、不按键。音轨 8 秒。 */
-function customFailerOsz(options: { mode: 0 | 2; label: string; setId: number; ar: number; objectLines: readonly string[] }): { name: string; mimeType: string; buffer: Buffer } {
+function customFailerOsz(options: { mode: 0 | 1 | 2; label: string; setId: number; ar: number; objectLines: readonly string[] }): { name: string; mimeType: string; buffer: Buffer } {
   const { mode, label, setId, ar, objectLines } = options
   const osu = `osu file format v14
 
@@ -708,6 +710,88 @@ test('S8 catch 实况失败：单个果实停在套用那一帧的位置、绕�
   checkCatchScrollUnderneath(state, canvasScale, 1200)
 
   // 自然播完：失败那一刻在场的顶层物件进度 ≈ 0.5，物件层 alpha ≈ 0。
+  const last = samples[samples.length - 1]!
+  expect(last.snap.layerAlpha, '自然播完之后物件层 alpha').toBeLessThanOrEqual(NATURAL_END_ALPHA_TOL)
+  for (const o of last.snap.objects.filter((x) => state.atFailure.has(x.key))) {
+    expect(Math.abs(o.progress - NATURAL_END_PROGRESS), `${o.key} 自然播完时进度 ${o.progress}`).toBeLessThanOrEqual(NATURAL_END_PROGRESS_TOL)
+  }
+  await waitForFailMenu(page)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ---------------------------------------------------------------------------------------------
+// S9 taiko 实况失败（1b-B1）：失败那一刻在场的打击音符、鼓卷、摇铃各按自己的 θ 绕枢轴转、缩、下移，枢轴冻在套用那一帧；物件层 1250 ms 淡出；
+// 判定文字的世界 alpha 等于它自己的 alpha（它不在物件层里）。
+// ---------------------------------------------------------------------------------------------
+
+/** taiko 的 barHeight（画布像素），手写的官方公式（`TaikoPlayfieldAdjustmentContainer.cs:36-56`）：高 × min(200/768 × 宽高比修正, 1/3)。 */
+function taikoBarHeightOf(width: number, height: number): number {
+  let relativeHeight = 200 / 768
+  const aspect = width / height
+  if (aspect > 16 / 9) relativeHeight *= aspect / (16 / 9)
+  else if (aspect < 5 / 4) relativeHeight *= aspect / (5 / 4)
+  return height * Math.min(relativeHeight, 1 / 3)
+}
+
+/**
+ * S9 夹具（taiko，HP 10，不按键）：鼓卷 1000 起、长 700 px，时长 700 / (1.4 × 100) × 500 = 2500 ms（滑条时长公式；probe 的 endTime 3500 与之一致），结束于 3500；摇铃 1000–3400；
+ * 打击音符 1000、1400、…、3000 与 3300。失败时刻由 `TaikoRuleset.advance` 推进定出（约 3562 ms，即鼓卷结束之后）；那一刻鼓卷、摇铃、3300 的音符都在场；
+ * 自然播完的游戏时间约 4812 ms，在 8 秒音轨之内。第二阶段实跑确认失败时刻与在场物件（「失败那一刻在场」的断言会报）。
+ */
+const TAIKO_DROP_LINES = [
+  '256,192,1000,2,0,L|956:192,1,700',
+  '256,192,1000,12,0,3400,0:0:0:0:',
+  ...Array.from({ length: 6 }, (_, i) => `256,192,${1000 + i * 400},${i === 0 ? 5 : 1},0,0:0:0:0:`),
+  '256,192,3300,1,0,0:0:0:0:',
+]
+
+test('S9 taiko 实况失败：失败那一刻在场的打击音符、鼓卷、摇铃各绕自己的枢轴转、缩、下移（枢轴冻在套用那一帧）；物件层 1250 ms 淡出；判定文字的世界 alpha 等于自己的 alpha', async ({ page }) => {
+  // 拔线：
+  //   `TaikoPlayfieldRenderer` 的三处 `applyFailDrop` 调用（`renderHit` / `renderDrumRoll` / `renderSwell` 末尾）去掉（不套掉落）→ 三种物件的旋转、缩放、位置断言红；
+  //   `applyFailDrop` 每帧把冻结枢轴重置成这一帧的位置（枢轴不冻结，跟着滚动走）→ 冻结枢轴在采样之间不变的断言红，位置 x 也跟着滚动走；
+  //   判定文字挂回物件层（`acquireFloatingText` 里 `judgementLayer.addChild` 改成 `objectsLayer.addChild`）→ 判定文字的世界 alpha 随物件层淡，与它自己的 alpha 不等 → 红；
+  //   物件层不淡（`render` 里 `objectsLayer.alpha = failBook.layerAlpha(…)` 去掉）→ 物件层 alpha 断言红。
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await startFromSongSelect(page, customFailerOsz({ mode: 1, label: 'taiko-drop', setId: -2163, ar: 5, objectLines: TAIKO_DROP_LINES }))
+  const box = await stageSize(page)
+  // 1 个官方单位 = barHeight / 200 个画布像素：下移 400 个单位就是 400 × 它。
+  const unit = taikoBarHeightOf(box.width, box.height) / 200
+  const { pre, samples } = await sampleFailDrop(page, 3600)
+  expectNoDropBeforeFailure(pre)
+  expect(samples.length, '失败后应有足够的采样').toBeGreaterThan(20)
+  const dt = medianDropFrameIntervalMs(samples)
+  test.info().annotations.push({ type: 'frame-interval-median-ms', description: dt.toFixed(3) })
+
+  const state = newDropCheckState()
+  let liveReadings = 0
+  let maxProgress = 0
+  let maxPivotShift = 0
+  let textReadings = 0
+  for (const sample of samples) {
+    near(sample.snap.canvasScale, unit, 1e-3 * unit, 'canvasScale 应等于 barHeight / 200（手写公式）')
+    checkTaikoDropSample(sample, state, { dt })
+    for (const o of sample.snap.objects) {
+      if (!o.live) continue
+      liveReadings += 1
+      maxProgress = Math.max(maxProgress, o.progress)
+      // 不失败时的枢轴还在滚；冻结枢轴与它之间的距离说明冻结确实在起作用（否则冻结没被检验到）。
+      if (o.pivot !== null && o.pivotFrozen !== null) maxPivotShift = Math.max(maxPivotShift, Math.hypot(o.pivot.x - o.pivotFrozen.x, o.pivot.y - o.pivotFrozen.y))
+    }
+    textReadings += sample.snap.judgementTexts?.length ?? 0
+  }
+  expectFailStartNearFirstSample(state, samples[0]!, dt)
+  const kinds = new Set([...state.atFailure].map((k) => k.slice(0, k.indexOf(':'))))
+  test.info().annotations.push({ type: 'objects', description: `atFailure=${[...state.atFailure].join(',')} liveReadings=${liveReadings} maxProgress=${maxProgress.toFixed(3)} maxPivotShift=${maxPivotShift.toFixed(1)} textReadings=${textReadings}` })
+  expect(kinds.has('hit'), '失败那一刻应有在场的打击音符').toBe(true)
+  expect(kinds.has('drumRoll'), '失败那一刻应有在场的鼓卷').toBe(true)
+  expect(kinds.has('swell'), '失败那一刻应有在场的摇铃').toBe(true)
+  expect(liveReadings, '应检查过足够多的（采样, 在场物件）读数').toBeGreaterThan(20)
+  expect(maxProgress, '应观察到明显的掉落进度').toBeGreaterThan(0.4)
+  expect(maxPivotShift, '套用之后不失败时的枢轴还在滚，冻结枢轴应与它分开').toBeGreaterThan(5)
+  expect(textReadings, '应有仍在飘的判定文字（物件层淡出期间核它的世界 alpha）').toBeGreaterThan(0)
+
+  // 自然播完：失败那一刻在场的物件进度 ≈ 0.5，物件层 alpha ≈ 0。
   const last = samples[samples.length - 1]!
   expect(last.snap.layerAlpha, '自然播完之后物件层 alpha').toBeLessThanOrEqual(NATURAL_END_ALPHA_TOL)
   for (const o of last.snap.objects.filter((x) => state.atFailure.has(x.key))) {
