@@ -1,11 +1,15 @@
 // hit-object 堆叠：当圆圈/滑条头在时间和位置上都挨得足够近时，沿 (1,1) 对角线错开，
 // 让密集图案里重叠的物件仍然可读（osu! 里常见的"楼梯"效果）。
-// 算法与常数对齐 docs/ALGORITHMS.md / docs/FORMATS.md §1.5
-// （osu.Game.Rulesets.Osu.Beatmaps.OsuBeatmapProcessor.applyStacking，format version >= 6）。
+// 算法与常数对齐 docs/ALGORITHMS.md / docs/FORMATS.md §1.5，按谱面格式版本分两路，对应官方
+// osu.Game.Rulesets.Osu.Beatmaps.OsuBeatmapProcessor.ApplyStacking（OsuBeatmapProcessor.cs:52-66）：
+//   - format version >= 6：applyStacking（倒序遍历；滑条末端取 ProgressAt(1)，偶数次回到滑条头）；
+//   - format version < 6：applyStackingOld（正序遍历；滑条末端取 Path.PositionAt(1)，不看来回次数；
+//     圆叠在滑条末端时往右下推；内层比较用 StartTime）。08d 之前本仓只有前一条。
+// 两路共用 calculateStackThreshold（官方 :280）。
 //
-// 简化：官方为了增量处理超大谱面，把处理过程拆成"按 chunk 分批的 pass 1"（只扩宽 chunk 的工作
+// 简化：官方为了增量处理超大谱面，把 applyStacking 拆成"按 chunk 分批的 pass 1"（只扩宽 chunk 的工作
 // 窗口）与真正做高度分配的 pass 2（倒序遍历）。这里一次性处理整个谱面，pass 1 因此是无操作，
-// 只搬了 pass 2（真正的堆叠算法）。
+// 只搬了 pass 2（真正的堆叠算法）。applyStackingOld 没有 pass 1，整段照官方逐行移植。
 
 import type { Beatmap, HitObject } from './types.ts'
 import { computeSliderGeometry, positionAtProgress, type Vec2 } from './sliderPath.ts'
@@ -32,7 +36,10 @@ interface Resolved {
   startTime: number
   endTime: number
   pos: Vec2
+  /** format version >= 6 的滑条末端（applyStacking 的 EndPosition）：Position + ProgressAt(1)，偶数次回到滑条头。 */
   endPos: Vec2
+  /** format version < 6 的滑条末端（applyStackingOld 的 position2）：Position + Path.PositionAt(1)，不看来回次数。 */
+  pathEndPos: Vec2
   stackHeight: number
 }
 
@@ -47,10 +54,22 @@ function resolve(beatmap: Beatmap): Resolved[] {
       // positionAtProgress 返回的是相对滑条头的路径坐标，所以要再加上滑条头的位置。
       const tail = positionAtProgress(geometry, object.slides % 2 === 1 ? 1 : 0)
       const endPos = { x: pos.x + tail.x, y: pos.y + tail.y }
-      return { object, startTime: object.time, endTime: object.time + sliderDurationMs(beatmap, object), pos, endPos, stackHeight: 0 }
+      // 官方 applyStackingOld 的 `currSlider.Position + currSlider.Path.PositionAt(1)`（OsuBeatmapProcessor.cs:244-246）：
+      // 总取路径终点，不看来回次数。
+      const path = positionAtProgress(geometry, 1)
+      const pathEndPos = { x: pos.x + path.x, y: pos.y + path.y }
+      return {
+        object,
+        startTime: object.time,
+        endTime: object.time + sliderDurationMs(beatmap, object),
+        pos,
+        endPos,
+        pathEndPos,
+        stackHeight: 0,
+      }
     }
     const endTime = object.kind === 'spinner' || object.kind === 'maniaHold' ? object.endTime : object.time
-    return { object, startTime: object.time, endTime, pos, endPos: pos, stackHeight: 0 }
+    return { object, startTime: object.time, endTime, pos, endPos: pos, pathEndPos: pos, stackHeight: 0 }
   })
 }
 
@@ -65,14 +84,27 @@ function arToPreemptMs(ar: number): number {
 }
 
 /**
- * 计算 osu! 标准模式 hit object 的堆叠高度，沿用 osu!(stable/lazer) format version >= 6 的
- * 倒序遍历算法。
+ * 官方 `calculateStackThreshold`（OsuBeatmapProcessor.cs:280）：`(int)TimePreempt * StackLeniency`。两路共用。
+ * 官方逐个外层 i 现算；AR 是谱面级单值，这里在外层算一次，数值恒等。
+ */
+function calculateStackThreshold(beatmap: Beatmap): number {
+  const preempt = arToPreemptMs(beatmap.difficulty.approachRate)
+  return Math.floor(preempt) * beatmap.general.stackLeniency
+}
+
+/**
+ * 计算 osu! 标准模式 hit object 的堆叠高度。format version >= 6 走倒序的 applyStacking，< 6 走正序的 applyStackingOld。
  */
 export function computeStacking(beatmap: Beatmap): StackedObject[] {
   const objs = resolve(beatmap)
-  const preempt = arToPreemptMs(beatmap.difficulty.approachRate)
-  const threshold = Math.floor(preempt) * beatmap.general.stackLeniency
+  const threshold = calculateStackThreshold(beatmap)
+  if (beatmap.formatVersion < 6) applyStackingOld(objs, threshold)
+  else applyStacking(objs, threshold)
+  return objs.map(({ object, stackHeight }) => ({ object, stackHeight }))
+}
 
+/** format version >= 6：官方 `applyStacking` 的 pass 2（OsuBeatmapProcessor.cs:119-221），倒序遍历。 */
+function applyStacking(objs: Resolved[], threshold: number): void {
   for (let i = objs.length - 1; i > 0; i--) {
     let objectI = objs[i]
     if (objectI.stackHeight !== 0 || objectI.object.kind === 'spinner') continue
@@ -109,6 +141,39 @@ export function computeStacking(beatmap: Beatmap): StackedObject[] {
       }
     }
   }
+}
 
-  return objs.map(({ object, stackHeight }) => ({ object, stackHeight }))
+/**
+ * format version < 6：官方 `applyStackingOld`（OsuBeatmapProcessor.cs:224-269）逐行移植。08d 之前本仓没有这条分支。
+ * - 正序遍历：物件 i 向后扫 j。扫描窗口的起点是 i 的 EndTime（官方 `GetEndTime()`），每次匹配后移到 j 的 StartTime。
+ * - 滑条末端是 Position + Path.PositionAt(1)（pathEndPos），不看来回次数。
+ * - 圆叠在滑条末端：sliderStack 逐个递增，stackHeight 减去它，往右下推（负的高度）。
+ * - 内层比较用 StartTime，不用 EndTime（官方注释 :248-253：稳定版里内层物件的 EndTime 是默认值）。
+ * - 与 applyStacking 不同：这里不跳过转盘（官方 applyStackingOld 没有 spinner 判断），
+ *   也不因为滑条已有高度而跳过（官方 `if (StackHeight != 0 && !(currHitObject is Slider)) continue;`）。
+ */
+function applyStackingOld(objs: Resolved[], threshold: number): void {
+  for (let i = 0; i < objs.length; i++) {
+    const cur = objs[i]
+    if (cur.stackHeight !== 0 && cur.object.kind !== 'slider') continue
+
+    let startTime = cur.endTime
+    let sliderStack = 0
+    for (let j = i + 1; j < objs.length; j++) {
+      const other = objs[j]
+      if (other.startTime - threshold > startTime) break
+
+      // 官方 `currHitObject is Slider ? Position + Path.PositionAt(1) : Position`
+      const position2 = cur.object.kind === 'slider' ? cur.pathEndPos : cur.pos
+      if (dist(other.pos, cur.pos) < STACK_DISTANCE) {
+        cur.stackHeight++
+        startTime = other.startTime
+      } else if (dist(other.pos, position2) < STACK_DISTANCE) {
+        // 滑条末端：往右下推（case for sliders - bump notes down and right, rather than up and left）
+        sliderStack++
+        other.stackHeight -= sliderStack
+        startTime = other.startTime
+      }
+    }
+  }
 }
