@@ -92,3 +92,9 @@
 - 拍点与 kiai 复用 `src/shell/beatSync.ts`。官方 `BeatSyncedContainer` 的语义（提前量、`OnNewBeat` 在哪一拍触发、取哪个时刻的 effect 点）由 17b S1 补进 `beatSync.ts`，配单测，taiko 这边直接用。
 - 谱面控制点由各 ruleset 只读暴露：osu 由 17b S1 加；`TaikoRuleset.ts` 由 18b、39j 里先动它的那张加，另一张复用。
 - 见 `rebuild/issues/17b-osu-play-feedback-visual.md`「第一阶段审查」裁定 5。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/18b-evidence/seg1-brief.md)。
+- D 盘只剩 4.6 GB，这一段不新开工作树，借 `.claude/worktrees/39j` 只读，笔记写在它的 `.tmp/18b/`（第一阶段收尾时入库）。39j 的渲染器底子（18g、21e 1b-B1、39j 2a）正是本票将来动手的起点。本票写代码时再开自己的工作树，排在 39j 之后（`TaikoPlayfieldRenderer.ts` 串行：21e → 39j → 25e → 18b）。
+- 要实现方逐个在官方里找票面写的 kiai 三层的对应物，找不到就照实写，不凭名字推断。

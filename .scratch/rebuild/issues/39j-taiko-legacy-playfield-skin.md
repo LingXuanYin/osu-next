@@ -101,3 +101,10 @@
 4. 拔线三根都红：没有 `skin.ini` 退回 1.0；位置表两支对调；按键淡出改从淡入结束后算。
 5. **新查出、登记 D339**：谱面自带的 `skin.ini` 没写 `Version` 时，谱面层把 1.0 报上来。谱面皮肤开着时，`ComposedSkin.getConfig`（`src/skin/import/ComposedSkin.ts:139-142`）先问谱面层，盖掉了玩家皮肤的版本。官方谱面皮肤对 `Version` 一律不答（`osu.Game/Skinning/LegacyBeatmapSkin.cs:71-87`），落到玩家皮肤。`LegacySkinLayer.ts` 头注释已经写了官方这条特判，代码没跟上。同属版本号语义，归本票，2a 修复轮做（不开浏览器）。
 - 2a 修复轮派出（不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/39j-evidence/seg2a-fix1-brief.md)）：谱面自带皮肤层不答 `Version`（D339）。
+
+## 2a 修复轮审查（2026-10-29，leader）
+
+- 接受，提交为 `lane/39j` `08b2ccf1`。`LegacySkinLayer` 加选项 `allowVersionLookups`（默认真），`buildBeatmapSkinLayer` 传假，照官方 `LegacyBeatmapSkin.cs:71-87`。
+- 单测：谱面层写了 `Version: 2.0`、没写 `Version` 都不答；叠上玩家皮肤 2.7 之后合成出 2.7；`HyperDash` 照常从谱面层取。拔线：不传这个选项，4 条红。
+- leader 逐文件复跑：`beatmapSkinLayer.test.mts` 9/9、`LegacySkinLayer.test.mts` 25/25、`loadOsk.test.mts` 11/11；检查链 4412 条全过（实现方报）。
+- D339 在本道上修好，关票并入时核销。
