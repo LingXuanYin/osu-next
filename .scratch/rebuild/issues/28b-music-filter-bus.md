@@ -172,3 +172,29 @@
 - 同一个机制，放进本段的修复轮。
 
 **修复轮 1**（不开浏览器，haiku max）：上面第 1、2、4 条与 D344。[brief](../lane-reports-2026-10-01/28b-evidence/28b-2-fix1-brief.md)。
+
+## 28b-2 修复轮 1 审查（2026-10-29，leader）
+
+代码由 leader 按路径提交在 `lane/28b-2`（`20938c88`）。leader 读了 diff，单独重跑了单测：`songSelectNoResultsDuck.test.mts` 5/5、`musicBusWiring.test.mts` 15/15，`musicDuck.test.mts`、`AudioManager.test.mts` 退出 0。
+
+接受：
+- 16b 探针只认扫频那一对（`tests/helpers/loader16b.ts:449-465`）；
+- `tests/16b-loader-audio.spec.ts:134` 的说明文字；
+- 压低钩子的 `ctxSec`；
+- 预设 `SONG_SELECT_NO_RESULTS_DUCK` 与参数逐项。缺省的 `DuckEasing` 为 Out、`RestoreEasing` 为 In（`MusicController.cs:618`、`:630`）。官方的条件在 `SongSelect.cs:912-914`，调用在 `:920-926`，D344 原文写的 `:912-928` 偏了。
+
+### 裁定
+
+1. **D344 照官方占位的显示语义压，不照「有结果变没结果」的边沿**（实现方的 (b) 案）。
+   - 官方：占位初始隐藏。每次筛选完成（`newItemsPresented`）时，结果数为 0 且占位隐藏，就压一次再显示占位；有结果就隐藏（`SongSelect.cs:908-927`）。
+   - 空库也是同一个占位，显示「没有谱面」那一套文字（`osu.Game/Screens/Select/NoResultsPlaceholder.cs:141`），所以空库进选歌页也压一次。
+   - 本仓的两个元素都对应官方这一个占位：`empty-library`（库是空的）与 `no-search-results`（筛选没结果）。加载中两者都不显示，与官方「筛选完成之前不更新占位」一致。
+   - 改法：「占位显示中」= 不在加载中，且库是空的或可见项为 0。它从假变真的那一刻压一次，初值为假。写成纯函数，单测覆盖：进场时库是空的、进场筛选即无结果、加载中、有→无、无→有、一直无、无→有→无。
+   - 报告里写清从游玩回来时选歌页是不是重新挂载。重新挂载且仍无结果时会再压一次；官方选歌页只是被游玩盖住，回来时不重建，不会再压。无结果时能不能开局，由实现方读代码判断，照实记下。
+2. **16b 的冻结窗口开在扫频那一对建出来的时候。**
+   - 现在 `installBiquadProbe` 的冻结开在页面第一个 `createBiquadFilter` 上。没音乐时进选歌页，先建的是压低用的低通（`jukebox.ts` 的 `duckForArrival`），窗口就落在进场时。加载页扫频建立时时钟不再停住，16b「扫频建立时时钟停 80 ms」的前提不成立。
+   - 改成认出扫频那一对时再开窗口：低通紧跟高通，两者都是扫频 Q。类型与 Q 在建出来之后的同一段同步代码里才设，所以在微任务里判断。冻结值取那一对低通建出来时的读数。
+   - 用与探针相同的离线 harness 证明三种情形下窗口都开在扫频那一对上：压低先建、只有扫频、两者都有。
+3. 第二阶段的端到端照报告的设计，再加第 1 条的两条进场用例（库是空的、进场筛选即无结果）。
+
+[修复轮 2 brief](../lane-reports-2026-10-01/28b-evidence/28b-2-fix2-brief.md)，haiku max，不开浏览器。
