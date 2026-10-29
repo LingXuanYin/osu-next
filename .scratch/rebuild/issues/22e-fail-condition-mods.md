@@ -111,3 +111,8 @@
    - `scoreMaxCombo.test.mts:116` 的 mod 清单从 18 个改成 21 个，下面那组「每个 mod 的 maxCombo 与无 mod 相同」会自动把 NF、SD、PF 算进去。
 4. **mania 的 AC 没有按序号给的键**：官方 mania 加难那一栏是 HR、SD、PF、DT、NC、FI、HD、CO、FL、AC，十块面板、九个键（`SequentialModHotkeyHandler.cs` 的 A–L），官方的 AC 同样拿不到键。本仓与官方一致，不改。osu 那一栏官方还有 TC、BL、ST，本仓没有，AC 的键位本来就与官方不同，不在本票。
 5. 报告第 5 节：`24b-challenge-mods.spec.ts` 里没有 AC 与 NF 的断言。22e-3 的端到端补上（E6）。
+
+## 22e-2b 派发（2026-10-29，leader）
+
+- 21e 已并进集成分支（`d1cdcd47`）。集成分支 `80c3eb01` 已并进 `lane/22e`（合并提交 `08c609f8`，`OsuRuleset.ts`、`TaikoRuleset.ts` 自动合并）。合并态检查链：svelte-check 与三个 tsc 0 错误，单测 4494 条红 2 条，正是「22e-2a 审查」裁定 3 交给本段的那两条（oracle 覆盖面、`scoreMaxCombo` 的 mod 清单）。
+- 照 [brief](../lane-reports-2026-10-01/22e-evidence/seg2b-brief.md) 做，haiku max，不开浏览器：失败即重开（裁定 2）、选中列表的顺序照官方（2a 审查裁定 2）、检查链两条。
