@@ -8,10 +8,12 @@
 //     再在 decimal 上 `Math.Round(x / Precision) * Precision`。`Math.Round` 不带 MidpointRounding 参数时取偶（.NET 标准库行为，
 //     参照树外，记为外部事实）。结论：四舍五入、中点取偶，先夹后取整。
 //   - 目标跨度：osu.Game.Rulesets.Mania/UI/DrawableManiaRuleset.cs:43（MAX_TIME_RANGE = 11485）、:183（ComputeScrollTime = 11485 / 速度）。
-//   - 实际跨度：同文件 :167-176 `updateTimeRange`：TimeRange = 目标 × 倍速 × (768 − hitPosition) / (768 − DEFAULT_HIT_POSITION)。
-//     本仓把分子换成「实际滚动长度」参数（票面裁定 2：本仓舞台顶上留了 60，滚动长度不等于 768 − 判定线位置）。
-//     分母 768 − 124.8，其中 124.8 = (480 − 402) × POSITION_SCALE_FACTOR（1.6f）：
+//   - 实际跨度：同文件 :168-176 `updateTimeRange`，逐式照抄（见 actualTimeRangeMs）：
+//     TimeRange = 目标 × 倍速 × (768 − hitPosition) / (768 − DEFAULT_HIT_POSITION)，再夹到 [1, 11485]。
+//     分母 DEFAULT_HIT_POSITION = (480 − 402) × POSITION_SCALE_FACTOR（1.6f）= 124.8，
 //     osu.Game/Skinning/LegacyManiaSkinConfiguration.cs:17、:24。
+//     hitPosition 由调用方传入：皮肤给的判定线位置，没有就是 Stage.HIT_TARGET_POSITION = 110（:158-162，Stage.cs:38）。
+//     本仓舞台留白（顶上 60）不进公式：那是几何的偏离，由几何票改，公式不补偿（票面裁定 2 修订，leader 修复轮 1）。
 //   - 夹取 [1, 11485]：同文件 :74-75（TimeRange.MinValue = 1，MaxValue = MAX_TIME_RANGE）。
 //   - 热键：同文件 :139 `AdjustScrollSpeed(int amount) => configScrollSpeed.Value += amount`，步长 ±1。
 //     写回的是设置值，经 setter 走夹取与落值。
@@ -28,9 +30,12 @@ export const SCROLL_SPEED_MIN = 1
 export const SCROLL_SPEED_MAX = 40
 export const SCROLL_SPEED_PRECISION = 0.1
 
-/** `768 − DEFAULT_HIT_POSITION`，`DEFAULT_HIT_POSITION = (480 − 402) × 1.6`（LegacyManiaSkinConfiguration.cs:24）。
+/** 官方 `DEFAULT_HIT_POSITION = (480 − 402) × POSITION_SCALE_FACTOR`（LegacyManiaSkinConfiguration.cs:17、:24）。
  *  官方是 float 运算（1.6f），这里是 double：相对差约 3e-9，远低于一毫秒的任何判据。 */
-const LENGTH_TO_DEFAULT_HIT_POSITION = 768 - (480 - 402) * 1.6
+const DEFAULT_HIT_POSITION = (480 - 402) * 1.6
+
+/** 官方 `length_to_default_hit_position = 768 − DEFAULT_HIT_POSITION`（DrawableManiaRuleset.cs:169）。 */
+const LENGTH_TO_DEFAULT_HIT_POSITION = 768 - DEFAULT_HIT_POSITION
 
 /**
  * 速度 → 目标跨度（毫秒）。官方 `DrawableManiaRuleset.ComputeScrollTime`（DrawableManiaRuleset.cs:183）。
@@ -40,19 +45,28 @@ export function targetTimeRangeMs(speed: number): number {
 }
 
 /**
- * 速度 → 实际跨度（毫秒），即渲染器里 TimeRange 的值。
+ * 速度 → 实际跨度（毫秒），即渲染器里 TimeRange 的值。逐式照抄官方 `DrawableManiaRuleset.updateTimeRange`
+ * （DrawableManiaRuleset.cs:167-176）：
+ *
+ *   // This scaling factor preserves the scroll speed as the scroll length varies from changes to the hit position.
+ *   （DrawableManiaRuleset.cs:172）
  *
  * - `rate` = 倍速，官方是 `AggregateTempo × AggregateFrequency`（DrawableManiaRuleset.cs:175）；
  *   RateAdjustModHelper 只会设置其中一个，乘积即速率。
- * - `scrollLength` = 本仓渲染器当前几何的滚动长度（逻辑单位，现在是 558）。票面裁定 2 要它做分子，不写死。
- * - 结果夹到 [1, 11485]（DrawableManiaRuleset.cs:74-75）。
+ * - `hitPosition` = 判定线距 768 画布底边的距离（与渲染器 ManiaPlayfieldRenderer.ts:120 的 `hitPositionLogical` 同一含义）。
+ *   皮肤没给时取 Stage.HIT_TARGET_POSITION = 110（DrawableManiaRuleset.cs:158-162，Stage.cs:38）。
+ * - 公式：目标 × 倍速 × (768 − hitPosition) / (768 − 124.8)（DrawableManiaRuleset.cs:169-173），
+ *   结果夹到 [1, 11485]（DrawableManiaRuleset.cs:74-75）。
  *
- * 手算（速度 8、倍速 1、滚动长度 558）：1435.625 × 558 / 643.2 = 801078.75 / 643.2 ≈ 1245.4582556 ms。
+ * 舞台留白不进这里：本仓顶上留 60 是几何偏离，由几何票改（D348 → 20j），公式照官方原式，几何对齐后逐值相同。
+ *
+ * 手算（速度 8、倍速 1、hitPosition 150）：1435.625 × 618 / 643.2 ≈ 1379.3784981 ms。
  */
-export function actualTimeRangeMs(args: { speed: number; rate: number; scrollLength: number }): number {
-  const raw = (targetTimeRangeMs(args.speed) * args.rate * args.scrollLength) / LENGTH_TO_DEFAULT_HIT_POSITION
+export function actualTimeRangeMs(args: { speed: number; rate: number; hitPosition: number }): number {
+  const raw = (targetTimeRangeMs(args.speed) * args.rate * (768 - args.hitPosition)) / LENGTH_TO_DEFAULT_HIT_POSITION
   return Math.min(MAX_TIME_RANGE_MS, Math.max(MIN_TIME_RANGE_MS, raw))
 }
+
 
 /** 精度 0.1 对应的整数格数：一个单位内 10 格。 */
 const STEPS_PER_UNIT = Math.round(1 / SCROLL_SPEED_PRECISION)

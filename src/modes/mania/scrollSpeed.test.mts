@@ -3,53 +3,77 @@ import assert from 'node:assert/strict'
 import { actualTimeRangeMs, adjustScrollSpeed, normaliseScrollSpeed, targetTimeRangeMs } from './scrollSpeed.ts'
 
 // 期望值一律写成字面量。手算过程写在每条注释里，不 import 被测模块的常数来算期望。
+// 分母 643.2 = 768 − (480 − 402) × 1.6，即官方 DEFAULT_HIT_POSITION 的 124.8 对应的 768 − 124.8
+// （LegacyManiaSkinConfiguration.cs:24）。分子 768 − hitPosition：判定线取 124.8 时分子分母相同。
 const EPS = 1e-6
 
 test('速度 8 的目标跨度是 11485 / 8 = 1435.625 ms', () => {
   assert.ok(Math.abs(targetTimeRangeMs(8) - 1435.625) < EPS)
 })
 
-test('速度 1 的目标跨度是 11485 ms（下界边界，无夹取）', () => {
+test('速度 1（速度域下界）的目标跨度是 11485 ms', () => {
   assert.equal(targetTimeRangeMs(1), 11485)
 })
 
-test('速度 40 的目标跨度是 11485 / 40 = 287.125 ms（上界边界）', () => {
+test('速度 40（速度域上界）的目标跨度是 11485 / 40 = 287.125 ms', () => {
   assert.equal(targetTimeRangeMs(40), 287.125)
 })
 
-test('速度 8、倍速 1、滚动长度 558 的实际跨度 ≈ 1245.4582556 ms', () => {
-  // 手算：1435.625 × 1 × 558 / (768 − 124.8) = 801078.75 / 643.2 = 5340525 / 4288 ≈ 1245.4582556
-  // 643.2 = 768 − (480 − 402) × 1.6，即官方 DEFAULT_HIT_POSITION 的分母（LegacyManiaSkinConfiguration.cs:24）。
-  const got = actualTimeRangeMs({ speed: 8, rate: 1, scrollLength: 558 })
-  assert.ok(Math.abs(got - 1245.4582556) < 1e-6, `got ${got}`)
+test('速度 8、倍速 1、判定线 124.8（官方默认）→ 正好 1435.625 ms', () => {
+  // 手算：1435.625 × (768 − 124.8) / (768 − 124.8) = 1435.625。
+  const got = actualTimeRangeMs({ speed: 8, rate: 1, hitPosition: 124.8 })
+  assert.ok(Math.abs(got - 1435.625) < EPS, `got ${got}`)
 })
 
-test('速度 1、滚动长度 558 的实际跨度 ≈ 9963.66604478 ms（未夹取）', () => {
-  // 手算：11485 × 558 / 643.2 = 6408630 / 643.2 ≈ 9963.666
-  const got = actualTimeRangeMs({ speed: 1, rate: 1, scrollLength: 558 })
-  assert.ok(Math.abs(got - 9963.66604478) < 1e-6, `got ${got}`)
+test('速度 8、倍速 1、判定线 150 → 1435.625 × 618 / 643.2 ≈ 1379.37849813 ms', () => {
+  // 手算：768 − 150 = 618；1435.625 × 618 = 887216.25；887216.25 / 643.2 ≈ 1379.37849813。
+  const got = actualTimeRangeMs({ speed: 8, rate: 1, hitPosition: 150 })
+  assert.ok(Math.abs(got - 1379.37849813) < EPS, `got ${got}`)
 })
 
-test('速度 40、滚动长度 558 的实际跨度 ≈ 249.091651119 ms（未夹取）', () => {
-  // 手算：287.125 × 558 / 643.2 ≈ 249.0917
-  const got = actualTimeRangeMs({ speed: 40, rate: 1, scrollLength: 558 })
-  assert.ok(Math.abs(got - 249.091651119) < 1e-6, `got ${got}`)
+test('速度 8、倍速 1、判定线 110 → 1435.625 × 658 / 643.2 ≈ 1468.65865983 ms', () => {
+  // 手算：768 − 110 = 658；1435.625 × 658 = 944641.25；944641.25 / 643.2 ≈ 1468.65865983。
+  // 110 是官方 Stage.HIT_TARGET_POSITION（Stage.cs:38），皮肤没给判定线位置时的回落值。
+  const got = actualTimeRangeMs({ speed: 8, rate: 1, hitPosition: 110 })
+  assert.ok(Math.abs(got - 1468.65865983) < EPS, `got ${got}`)
+})
+
+test('速度 8、倍速 1.5、判定线 124.8 → 1435.625 × 1.5 = 2153.4375 ms', () => {
+  // 手算：1435.625 × 1.5 × (643.2 / 643.2) = 2153.4375。
+  const got = actualTimeRangeMs({ speed: 8, rate: 1.5, hitPosition: 124.8 })
+  assert.ok(Math.abs(got - 2153.4375) < EPS, `got ${got}`)
+})
+
+test('速度 1（下界）、判定线 124.8 → 正好 11485 ms，恰在上界，夹取不改它', () => {
+  // 手算：11485 × 643.2 / 643.2 = 11485。
+  assert.ok(Math.abs(actualTimeRangeMs({ speed: 1, rate: 1, hitPosition: 124.8 }) - 11485) < EPS)
+})
+
+test('速度 40（上界）、判定线 124.8 → 正好 287.125 ms', () => {
+  // 手算：287.125 × 643.2 / 643.2 = 287.125。
+  assert.ok(Math.abs(actualTimeRangeMs({ speed: 40, rate: 1, hitPosition: 124.8 }) - 287.125) < EPS)
+})
+
+test('速度 1、判定线 150 → 11485 × 618 / 643.2 ≈ 11035.02798507 ms（未夹取）', () => {
+  // 手算：11485 × 618 = 7097730；7097730 / 643.2 ≈ 11035.02798507。
+  const got = actualTimeRangeMs({ speed: 1, rate: 1, hitPosition: 150 })
+  assert.ok(Math.abs(got - 11035.02798507) < EPS, `got ${got}`)
+})
+
+test('速度 40、判定线 150 → 287.125 × 618 / 643.2 ≈ 275.87569963 ms（未夹取）', () => {
+  // 手算：287.125 × 618 = 177443.25；177443.25 / 643.2 ≈ 275.87569963。
+  const got = actualTimeRangeMs({ speed: 40, rate: 1, hitPosition: 150 })
+  assert.ok(Math.abs(got - 275.87569963) < EPS, `got ${got}`)
 })
 
 test('倍速 2 且结果超过 11485 时夹到上界 11485', () => {
-  // 手算：11485 × 2 × 558 / 643.2 ≈ 19927.33 > 11485 → 11485
-  assert.equal(actualTimeRangeMs({ speed: 1, rate: 2, scrollLength: 558 }), 11485)
+  // 手算：11485 × 2 × 618 / 643.2 ≈ 22070.06 > 11485 → 11485
+  assert.equal(actualTimeRangeMs({ speed: 1, rate: 2, hitPosition: 150 }), 11485)
 })
 
 test('结果低于 1 时夹到下界 1', () => {
-  // 手算：287.125 × 0.001 × 558 / 643.2 ≈ 0.249 < 1 → 1
-  assert.equal(actualTimeRangeMs({ speed: 40, rate: 0.001, scrollLength: 558 }), 1)
-})
-
-test('滚动长度是参数：长度翻倍，实际跨度也翻倍（不写死 558）', () => {
-  const a = actualTimeRangeMs({ speed: 8, rate: 1, scrollLength: 558 })
-  const b = actualTimeRangeMs({ speed: 8, rate: 1, scrollLength: 1116 })
-  assert.ok(Math.abs(b - 2 * a) < 1e-6, `a=${a} b=${b}`)
+  // 手算：287.125 × 0.001 × 618 / 643.2 ≈ 0.2759 < 1 → 1
+  assert.equal(actualTimeRangeMs({ speed: 40, rate: 0.001, hitPosition: 150 }), 1)
 })
 
 test('落值：1.25 中点取偶 → 1.2', () => {
