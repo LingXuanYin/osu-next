@@ -27,7 +27,7 @@
     type RulesetKeyBindingOverrides,
     type GlobalShortcutOverrides,
   } from './keybinds.ts'
-  import { ChordCapture, evaluateBinding, formatSlot, withSlotCleared, withSlotReplaced } from './keybindEditorLogic.ts'
+  import { ChordCapture, capturePointerEffect, evaluateBinding, formatSlot, withSlotCleared, withSlotReplaced } from './keybindEditorLogic.ts'
   import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton, physicalKeyFromWheelEvent } from './inputEvents.ts'
   import { getSetting, setSetting, subscribeSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
@@ -112,6 +112,14 @@
     capturing = null
   }
 
+  // 32c 第二阶段（D302）：「清除」按钮（官方 `KeyBindingRow.cs:224-231` 的 `clear()`，`:496-503`）。把这一格写成空，并结束录入。
+  function clearCapturedSlot(): void {
+    if (!capturing) return
+    const { actionId, slotIndex } = capturing
+    cancelCapture()
+    writeOverride(actionId, withSlotCleared(bindings, actionId, slotIndex).get(actionId)!)
+  }
+
   function applyChord(actionId: string, slotIndex: number, newChord: KeyChord): void {
     const scopeKind = tab === 'ruleset' ? 'ruleset' : 'global'
     const outcome = evaluateBinding(scopeKind, bindings, actionId, slotIndex, newChord)
@@ -135,13 +143,11 @@
     applyChord(actionId, slotIndex, newChord)
   }
 
+  // 32c 第二阶段（D302）：录入期间按下的任何键都录成绑定，Escape、Tab 也一样（官方 `KeyBindingRow.cs:360-372`，焦点行先于全局容器收到键，
+  // `InputManager.cs:616-625`）。取消只能靠「取消」按钮与失焦，见 `onPointerDownCapture`。
   function onKeyDown(e: KeyboardEvent): void {
     if (!capturing) return
     e.preventDefault()
-    if (e.key === 'Escape') {
-      cancelCapture()
-      return
-    }
     if (e.repeat) return
     const key = physicalKeyFromKeyboardEvent(e)
     if (key) capture.press(key)
@@ -155,8 +161,19 @@
     if (finished) onCaptureFinished(finished)
   }
 
+  // 32c 第二阶段（D302）：指针落在哪决定录入会怎样。落在正在录入的那一格上，鼠标键录成绑定（官方 `KeyBindingRow.OnMouseDown`，
+  // `KeyBindingRow.cs:301-323`，只认 `bindTarget.IsHovered`）；落在「取消 / 清除」上，交给按钮的点击；落在别处就是失焦，结束录入、不录
+  // （官方 `OnFocusLost`，`KeyBindingRow.cs:542-545`）。判定本身在 `keybindEditorLogic.ts` 的 `capturePointerEffect`。
   function onPointerDownCapture(e: PointerEvent): void {
     if (!capturing) return
+    const target = e.target instanceof Element ? e.target : null
+    const where = target?.closest('.slot.capturing') ? 'slot' : target?.closest('[data-keybind-capture-control]') ? 'control' : 'elsewhere'
+    const effect = capturePointerEffect(where)
+    if (effect === 'pass') return
+    if (effect === 'blur') {
+      cancelCapture()
+      return
+    }
     e.preventDefault()
     const key = physicalKeyFromMouseButton(e.button)
     if (key) capture.press(key)
@@ -303,10 +320,17 @@
               data-action={actionId}
               data-slot-index={slotIndex}
             >
-              {capturing?.actionId === actionId && capturing?.slotIndex === slotIndex ? '按下新键…（Esc 取消）' : formatSlot(slot)}
+              {capturing?.actionId === actionId && capturing?.slotIndex === slotIndex ? '按下新键…' : formatSlot(slot)}
             </button>
           {/each}
         </div>
+        {#if capturing?.actionId === actionId}
+          <!-- 32c 第二阶段（D302）：录入行上的「取消 / 清除」，只在这一行录入时出现（官方 `KeyBindingRow.cs:216-231`，`cancelAndClearButtons` 随焦点淡入）。 -->
+          <div class="capture-controls">
+            <button type="button" class="capture-control" onclick={() => cancelCapture()} data-keybind-capture-control data-testid="keybinds-capture-cancel">取消</button>
+            <button type="button" class="capture-control" onclick={() => clearCapturedSlot()} data-keybind-capture-control data-testid="keybinds-capture-clear">清除</button>
+          </div>
+        {/if}
         <button type="button" class="reset" onclick={() => clearOverride(actionId)} data-testid="keybinds-reset-action">恢复默认</button>
       </li>
     {/each}
@@ -443,6 +467,23 @@
     background: transparent;
     color: var(--text-secondary, #aaa);
     cursor: pointer;
+    font-size: 0.75rem;
+  }
+
+  /* 32c 第二阶段（D302）：录入行上的「取消 / 清除」。样式沿用槽位按钮的描边与底色（`.slot`），不新增令牌。 */
+  .capture-controls {
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  .capture-control {
+    padding: 0.3rem 0.6rem;
+    border-radius: var(--radius-sm, 0.25rem);
+    border: 1px solid var(--surface-4, #444);
+    background: var(--surface-3, #232329);
+    color: inherit;
+    cursor: pointer;
+    font-family: var(--font-family-base, sans-serif);
     font-size: 0.75rem;
   }
 

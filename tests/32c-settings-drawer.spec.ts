@@ -1,5 +1,4 @@
-// 32c 第一阶段：设置抽屉的端到端 spec。**本阶段只写不跑**（brief：第一阶段不开浏览器；第二阶段用 impeccable 定版式后再跑）。
-// 这里只保证它能过 `tsc -p tsconfig.tests.json`，断言的每一条都写了端到端拔线（副本里改什么、哪条要红）。
+// 32c：设置抽屉的端到端 spec。第一阶段写（当时只写不跑）；第二阶段 2a 起在本机独显上跑（2026-10-29），断言的每一条都写了端到端拔线。
 //
 // 覆盖的票面验收（`.scratch/rebuild/issues/32c-settings-side-drawer.md`）与范围追加：
 //   A. 入口与几何：工具栏「设置」按钮打开；抽屉贴左、宽 570（官方 `SettingsPanel.WIDTH`）；压暗屏幕；推屏到 28.5 px。
@@ -21,12 +20,32 @@
 //   K. 不回归：第二阶段回归清单见 32c 报告（`ls tests | grep -i setting` 为 `32b-settings-reach-game`、`32c-settings-drawer` 两个，
 //      加上 `grep -rln settings tests/*.spec.ts` 的 33 个，共 33 个文件，逐个列在报告里）。
 //
-// 入口说明：`App.svelte` 没有接 Ctrl+O（`toggleSettings`）；主菜单的设置入口由 `MainMenu.svelte` 的 `onSettings` 触发，没有稳定的 testid。
-// 所以本 spec 只从工具栏「设置」按钮进；快捷键入口与主菜单入口不在这里覆盖（写进报告）。
+//   K. 改键录入（D302，第二阶段）：录入期间 Escape、Tab 录成绑定，抽屉还开着；「取消」与失焦（点到录入之外）不录；「清除」把这一格写成空。
+//      拔线：`KeybindsPanel.svelte` 的 `onKeyDown` 把 Escape 再当成取消 ⇒ K1 红；`keybindEditorLogic.ts` 的 `capturePointerEffect` 的 'elsewhere' 改成 'record' ⇒ K3 红。
+//   S. 搜索框常驻焦点（第一阶段审查裁定 4，第二阶段）：抽屉里点空白处再打字，字进设置的搜索框；录入期间打的字不进搜索框。
+//      拔线：`SettingsScreen.svelte` 的 `onWindowKeydown` 去掉 `searchEl.focus()` ⇒ S1 红。
+//
+//   H / H2 / H3：选歌页方向键的浮层门（H 抽屉开着不切换、H2 关掉后切换）。H3 是已知缺口：关抽屉后焦点在工具栏按钮上，方向键被作用域门挡住，当前红，待 leader 裁定。
+//   I8（票面第 8 条）：抽屉开着时进入游玩。找到的真实入口是装载过渡屏，过渡屏被浮层挡住，游玩放不过去。
+//
+// 入口说明：工具栏「设置」按钮（A–K、S、I8）与 Ctrl+O（O1–O3，第一阶段补上）。主菜单的设置入口由 `MainMenu.svelte` 的 `onSettings` 触发，没有稳定的 testid，这里不覆盖。
 
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
+import { blurToBody, songSelectWithLibrary } from './helpers/songSelect43l'
+import {
+  DEFAULT_FIXTURE,
+  advanceLoaderClock,
+  advanceToAssembled,
+  installFocusStub,
+  installLoaderClock,
+  loaderOsz,
+  loaderRoot,
+  openLibraryWith,
+  startFromSelect,
+} from './helpers/loader16b'
+import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 
 /** 官方常数（字面量，不从实现里导入，改实现常数时这里的期望不跟着变）。 */
@@ -208,20 +227,57 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('toolbar')).toBeVisible()
   })
 
-  test('H 选歌页热键：抽屉打开时 ArrowRight 不切换选中；关闭后切换', async ({ page }) => {
-    await gotoSongSelect(page)
+  // H 系列：选歌页的方向键在抽屉开着时不响应（D109 浮层门），关掉之后响应。焦点先 blur 到 body：焦点在搜索框里时方向键属于文本框，证明不了门。
+  async function addTwoSetsForArrowKeys(page: Page): Promise<void> {
     const first = buildOsz(buildOsu('gate-a', 832101, 2000), 'ga.osu')
     const second = buildOsz(buildOsu('gate-b', 832102, 2000), 'gb.osu')
     await page.getByTestId('osz-file-input').setInputFiles({ name: 'ga.osz', mimeType: 'application/octet-stream', buffer: first })
     await page.getByTestId('osz-file-input').setInputFiles({ name: 'gb.osz', mimeType: 'application/octet-stream', buffer: second })
     await expect(page.getByTestId('beatmap-set')).toHaveCount(2, { timeout: 20000 })
+  }
+
+  test('H 选歌页热键：抽屉打开时 ArrowRight 不切换选中（焦点在 body 上，证明的是浮层门）', async ({ page }) => {
+    await gotoSongSelect(page)
+    await addTwoSetsForArrowKeys(page)
 
     const before = await page.getByTestId('selected-title').textContent()
     await openSettingsFromToolbar(page)
+    await blurToBody(page)
+    // 守卫放行的键不 preventDefault：这一条在 keydown 派发的同一刻就定下来，同步读，拔掉任何一道门都立即红。
+    await page.evaluate(() => {
+      const w = window as unknown as { __hPrevented: boolean | null }
+      w.__hPrevented = null
+      window.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') w.__hPrevented = e.defaultPrevented }, { once: true })
+    })
     await page.keyboard.press('ArrowRight')
+    expect(await page.evaluate(() => (window as unknown as { __hPrevented: boolean | null }).__hPrevented)).toBe(false)
+    // 轮播的选中是 rAF 之后才落下的：实测（拔掉两道门的副本）按键后 75–400 ms 才变，所以负向断言要等够，不能按键后立即读。
+    await page.waitForTimeout(1000)
     await expect(page.getByTestId('selected-title')).toHaveText(before ?? '')
+  })
 
+  test('H2 选歌页热键：抽屉关掉之后，焦点在 body 上 ArrowRight 照常切换选中', async ({ page }) => {
+    await gotoSongSelect(page)
+    await addTwoSetsForArrowKeys(page)
+
+    const before = await page.getByTestId('selected-title').textContent()
+    await openSettingsFromToolbar(page)
     await closeSettingsWithButton(page)
+    await blurToBody(page)
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByTestId('selected-title')).not.toHaveText(before ?? '')
+  })
+
+  // 已知缺口，待 leader 裁定（2a 报告）：关抽屉后焦点归位到工具栏「设置」按钮（票面 D236 验收），按钮在选歌页根节点之外，
+  // `gateSongSelectKey` 的作用域门放行方向键，选歌页不动。官方关闭后焦点清空（`FocusedOverlayContainer.cs:23-26`），键照常到屏幕。
+  test('H3 选歌页热键：关抽屉后焦点在工具栏「设置」按钮上，ArrowRight 应照常切换选中（待 leader 裁定，当前红）', async ({ page }) => {
+    await gotoSongSelect(page)
+    await addTwoSetsForArrowKeys(page)
+
+    const before = await page.getByTestId('selected-title').textContent()
+    await openSettingsFromToolbar(page)
+    await closeSettingsWithButton(page)
+    await expect(page.getByTestId('toolbar-settings')).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await expect(page.getByTestId('selected-title')).not.toHaveText(before ?? '')
   })
@@ -294,5 +350,99 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     expect(await render.evaluate((el) => getComputedStyle(el).letterSpacing)).toBe('-2px')
     expect(await raf.evaluate((el) => getComputedStyle(el).fontSize)).toBe('16px')
     expect(await raf.evaluate((el) => getComputedStyle(el).letterSpacing)).toBe('-1px')
+  })
+
+  // K 系列（D302）：改键录入照官方。`KeyBindingRow.cs:360-372`：录入期间任何键都录成绑定（Escape、Tab 也是）；
+  // `:216-223` 取消按钮、`:224-231` 清除按钮、`:542-545` 失焦（取消录入）。
+  async function startCaptureOnLeftButton(page: Page) {
+    await openSettingsFromToolbar(page)
+    await page.getByTestId('keybinds-tab-ruleset').click()
+    const slot = page.locator('[data-testid="keybinds-slot"][data-action="leftButton"][data-slot-index="0"]')
+    const before = (await slot.textContent())?.trim() ?? ''
+    await slot.click()
+    await expect(slot).toContainText('按下新键')
+    return { slot, before }
+  }
+
+  test('K1 改键录入：录入期间按 Escape 录成绑定，抽屉还开着（官方 KeyBindingRow.cs:360-372）', async ({ page }) => {
+    // 拔线：`KeybindsPanel.svelte` 的 `onKeyDown` 留着 `if (e.key === 'Escape') { cancelCapture(); return }` ⇒ 槽位仍是「按下新键…」，红。
+    await gotoSongSelect(page)
+    const { slot } = await startCaptureOnLeftButton(page)
+    await page.keyboard.press('Escape')
+    await expect(slot).toHaveText('Escape')
+    await expect(page.getByTestId('settings-screen')).toBeVisible()
+  })
+
+  test('K2 改键录入：点「取消」，绑定不变（官方 KeyBindingRow.cs:216-223）', async ({ page }) => {
+    // 拔线：取消按钮不 `cancelCapture()` ⇒ 录入态一直挂着，`keybinds-capture-cancel` 不消失，红。
+    await gotoSongSelect(page)
+    const { slot, before } = await startCaptureOnLeftButton(page)
+    await page.getByTestId('keybinds-capture-cancel').click()
+    await expect(page.getByTestId('keybinds-capture-cancel')).toHaveCount(0)
+    await expect(slot).toHaveText(before)
+  })
+
+  test('K3 改键录入：点到录入之外是失焦，取消录入、绑定不变（官方 KeyBindingRow.cs:542-545）', async ({ page }) => {
+    // 拔线：`capturePointerEffect` 的 'elsewhere' 改成 'record' ⇒ 点标题把鼠标左键录给这一格：要么槽位变了，要么弹出冲突框（左键已绑在第 2 槽），两种都红。
+    await gotoSongSelect(page)
+    const { slot, before } = await startCaptureOnLeftButton(page)
+    await page.getByTestId('settings-screen').locator('h1').click()
+    await expect(page.getByTestId('keybinds-capture-cancel')).toHaveCount(0)
+    await expect(page.getByTestId('keybinds-conflict-dialog')).toHaveCount(0)
+    await expect(slot).toHaveText(before)
+  })
+
+  test('K4 改键录入：点「清除」，这一格写成空（(空)）（官方 KeyBindingRow.cs:224-231、:496-503）', async ({ page }) => {
+    // 拔线：`clearCapturedSlot` 不写 `withSlotCleared` ⇒ 槽位仍是原值，红。
+    await gotoSongSelect(page)
+    const { slot } = await startCaptureOnLeftButton(page)
+    await page.getByTestId('keybinds-capture-clear').click()
+    await expect(slot).toHaveText('(空)')
+    await expect(page.getByTestId('keybinds-capture-clear')).toHaveCount(0)
+  })
+
+  // S 系列（第一阶段审查裁定 4，官方 `SettingsPanel.cs:190-191` HoldFocus）：搜索框常驻焦点。
+  test('S1 搜索框常驻焦点：抽屉里点一下空白处再打字，字进设置的搜索框，不进选歌页的搜索框', async ({ page }) => {
+    // 拔线：`SettingsScreen.svelte` 的 `onWindowKeydown` 去掉 `searchEl.focus()` ⇒ 字没有进设置搜索框，红。
+    await songSelectWithLibrary(page)
+    await openSettingsFromToolbar(page)
+    await page.getByTestId('settings-screen').locator('h1').click()
+    await page.keyboard.type('zzz')
+    await expect(page.getByTestId('settings-search')).toHaveValue('zzz')
+    await expect(page.getByTestId('search-input')).toHaveValue('')
+  })
+
+  test('S2 改键录入期间打的字不进搜索框：录入的是绑定，焦点不交还（改键录入不交还，见 settingsSearchFocus.ts）', async ({ page }) => {
+    // 拔线：`onWindowKeydown` 不看 `defaultPrevented` ⇒ 录入中按下 q（还没松开），焦点被交给设置搜索框，下面「焦点仍在录入的那一格」红。
+    // 注意：只断言字没进搜索框证明不了什么——录入在 keydown 上 `preventDefault`，字本来就不会插入，所以断言的是焦点。
+    await songSelectWithLibrary(page)
+    const { slot } = await startCaptureOnLeftButton(page)
+    await page.keyboard.down('q')
+    await expect(slot).toBeFocused()
+    await page.keyboard.up('q')
+    await expect(slot).toHaveText('Q')
+    await expect(page.getByTestId('settings-search')).toHaveValue('')
+    await expect(page.getByTestId('search-input')).toHaveValue('')
+  })
+
+  // I8（票面第 8 条，第一阶段审查裁定 7「抽屉开着时进入游玩」）。找到的真实入口：装载过渡屏。选歌页点「开始」之后、游玩挂上之前，
+  // 工具栏仍可点。浮层有焦点时过渡屏停在 waiting（16b 的 `overlayFocused`），放不过去，所以抽屉开着时进不了游玩；关掉抽屉后才放行。
+  // 其余入口在抽屉开着时都被门或 inert 挡住（选歌页开局、主菜单开始、结算页），见 2a 报告。
+  test('I8 抽屉开着时过渡屏放不过去，游玩不开始；关掉抽屉后才放行，抽屉不留在游玩里', async ({ page }) => {
+    // 拔线：`PlayerLoader.svelte` 的 `overlayFocused: overlayOpen` 改成 false ⇒ 抽屉开着时过渡屏照样放行，下面「仍在 waiting」红。
+    await installLoaderClock(page)
+    await installFocusStub(page)
+    await openLibraryWith(page, loaderOsz(DEFAULT_FIXTURE))
+    await startFromSelect(page)
+    await advanceToAssembled(page)
+    await openSettingsFromToolbar(page)
+    await advanceLoaderClock(page, 5000)
+    await expect(loaderRoot(page)).toHaveAttribute('data-loader-phase', 'waiting')
+    await expect(page.getByTestId('settings-screen')).toBeVisible()
+
+    await closeSettingsWithButton(page)
+    await advanceLoaderClock(page, 3000)
+    await waitForGameplayPlaying(page)
+    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
   })
 })
