@@ -27,7 +27,7 @@ import type {
 } from './types.ts'
 import { spriteLifetimeStart } from './evaluate.ts'
 import { spriteHasCommands } from './storyboardQueries.ts'
-import { MAX_COORDINATE_VALUE, officialParseDouble, officialParseEventType, officialParseFloat, officialParseInt } from '../beatmap/legacyNumber.ts'
+import { MAX_COORDINATE_VALUE, officialParseDouble, officialParseEventType, officialParseFloat, officialParseInt, officialTryParseInt } from '../beatmap/legacyNumber.ts'
 
 /** 命令行挂靠的元素：精灵与视频都有 `commands` 与 `loops`（官方 `StoryboardVideo` 继承自 `StoryboardSprite`，`StoryboardVideo.cs:10`）。 */
 type CommandHost = StoryboardSprite | StoryboardVideo
@@ -56,42 +56,80 @@ const KNOWN_LAYER_VISIBILITY: Record<string, { visibleWhenPassing: boolean; visi
   Pass: { visibleWhenPassing: true, visibleWhenFailing: false },
 }
 
-const KNOWN_ORIGIN_NAMES: StoryboardOrigin[] = [
+/** 官方 `LegacyOrigins` 声明顺序（LegacyOrigins.cs:8-17），下标即枚举数值。`Custom`（6）在 `parseOrigin` 的 switch 里落到 default。 */
+const LEGACY_ORIGIN_NAMES: readonly (StoryboardOrigin | 'Custom')[] = [
   'TopLeft',
   'Centre',
   'CentreLeft',
   'TopRight',
   'BottomCentre',
   'TopCentre',
-  // 索引 6 = 官方 LegacyOrigins.Custom——parseOrigin 的 default 分支同样落到 TopLeft，这里占位。
-  'TopLeft',
+  'Custom',
   'CentreRight',
   'BottomLeft',
   'BottomRight',
 ]
 
+/** 官方 `LegacyDecoder.LATEST_VERSION`（LegacyDecoder.cs:21）：没有头行的 .osu 与 .osb 解码器取它（LegacyStoryboardDecoder.cs:37-38）。 */
+const LATEST_FORMAT_VERSION = 14
+
+/** .NET `Math.Round(double)` 的默认舍入：MidpointRounding.ToEven（中点舍入到偶数）。JS 的 Math.round 在中点上向 +∞ 舍入，两者不同。 */
+function roundHalfToEven(value: number): number {
+  const floor = Math.floor(value)
+  const fraction = value - floor
+  if (fraction < 0.5) return floor
+  if (fraction > 0.5) return floor + 1
+  return floor % 2 === 0 ? floor : floor + 1
+}
+
+/** `Enum.Parse` 的首尾空白（Learn Enum.Parse Remarks：名字、数字与逗号前后可以有空白）。字符集与 legacyNumber.ts 的数字空白一致；Learn 没有列字符集，这一点未核源码。 */
+const ENUM_EDGE_WHITESPACE = /^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g
+
+/** 故事板字段里不会出现逗号：行先 `split(',')` 再取字段，所以 `Enum.Parse` 的逗号组合写法走不到这里。 */
+function enumToken(token: string): string {
+  return token.replace(ENUM_EDGE_WHITESPACE, '')
+}
+
+/**
+ * 官方 `parseLayer`（LegacyStoryboardDecoder.cs:344）：`Enum.Parse<LegacyStoryLayer>(value).ToString()`。
+ * 名字区分大小写；数字形式收任何 int32——枚举里没有的数字，ToString 得到的十进制串就是图层名（自定义图层，`Storyboard.GetLayer` 照常建）。
+ * 认不出抛错，由 `parseEventLinesInto` 的逐行 catch 整行丢掉（LegacyDecoder.cs:66-73）。
+ */
 function parseLayerName(token: string): string {
-  const trimmed = token.trim()
-  if (KNOWN_LAYER_NAMES.includes(trimmed)) return trimmed
-  const numeric = Number.parseInt(trimmed, 10)
-  if (Number.isFinite(numeric) && numeric >= 0 && numeric < KNOWN_LAYER_NAMES.length) return KNOWN_LAYER_NAMES[numeric]
-  return 'Foreground' // 官方 Enum.Parse 在这里会抛异常、整行报废；本项目是总函数，退化成前景层。
+  const value = enumToken(token)
+  if (KNOWN_LAYER_NAMES.includes(value)) return value
+  const numeric = officialTryParseInt(value)
+  if (numeric === null) throw new Error(`storyboard: unknown layer name "${token}"`)
+  return numeric >= 0 && numeric < KNOWN_LAYER_NAMES.length ? KNOWN_LAYER_NAMES[numeric] : String(numeric)
 }
 
+/**
+ * 官方 `parseOrigin`（LegacyStoryboardDecoder.cs:346-382）：`Enum.Parse<LegacyOrigins>` 后走 switch。
+ * 名字区分大小写；数字形式收任何 int32；`Custom` 与 switch 的 default（枚举外的数字）都落到 TopLeft。
+ * 认不出抛错（:348 的 Enum.Parse 在这里抛），整行丢掉。
+ */
 function parseOrigin(token: string): StoryboardOrigin {
-  const trimmed = token.trim()
-  const byName = KNOWN_ORIGIN_NAMES.find((name) => name === trimmed)
-  if (byName) return byName
-  const numeric = Number.parseInt(trimmed, 10)
-  if (Number.isFinite(numeric) && numeric >= 0 && numeric < KNOWN_ORIGIN_NAMES.length) return KNOWN_ORIGIN_NAMES[numeric]
-  return 'TopLeft'
+  const value = enumToken(token)
+  let index = LEGACY_ORIGIN_NAMES.findIndex((name) => name === value)
+  if (index < 0) {
+    const numeric = officialTryParseInt(value)
+    if (numeric === null) throw new Error(`storyboard: unknown origin "${token}"`)
+    index = numeric
+  }
+  const name = index >= 0 && index < LEGACY_ORIGIN_NAMES.length ? LEGACY_ORIGIN_NAMES[index] : 'Custom'
+  return name === 'Custom' ? 'TopLeft' : name
 }
 
-function parseAnimationLoopType(token: string | undefined): AnimationLoopType {
-  if (token === undefined) return 'LoopForever'
-  const trimmed = token.trim()
-  if (trimmed === 'LoopOnce' || trimmed === '1') return 'LoopOnce'
-  return 'LoopForever'
+/**
+ * 官方 `parseAnimationLoopType`（LegacyStoryboardDecoder.cs:384-388）：`Enum.Parse<AnimationLoopType>`，再用 `Enum.IsDefined` 判断，
+ * 枚举外的数字落到 LoopForever。名字区分大小写；认不出抛错，整行丢掉。
+ */
+function parseAnimationLoopType(token: string): AnimationLoopType {
+  const value = enumToken(token)
+  if (value === 'LoopForever' || value === 'LoopOnce') return value
+  const numeric = officialTryParseInt(value)
+  if (numeric === null) throw new Error(`storyboard: unknown loop type "${token}"`)
+  return numeric === 1 ? 'LoopOnce' : 'LoopForever' // LoopForever = 0、LoopOnce = 1（StoryboardAnimation.cs:29-30）；其余数字落到 default
 }
 
 function cleanFilename(path: string): string {
@@ -338,7 +376,7 @@ function sortCommandGroup(group: CommandGroup): void {
 // 主解析循环
 // ---------------------------------------------------------------------------
 
-function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<string, string>, layers: LayerRegistry, warn: (message: string) => void): void {
+function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<string, string>, layers: LayerRegistry, formatVersion: number, warn: (message: string) => void): void {
   let currentElement: CommandHost | null = null
   /** depth1 的 L/T 行会把它改成"当前命令要落进哪一组"；depth>=2 的命令行都往这里塞。
    *  `null` 代表"落进一个被忽略的触发组"。 */
@@ -359,14 +397,15 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
 
         if (type === 4) {
           // 官方 :156-162：layer、origin、path、x、y 都是必需字段（索引访问），坐标按 MAX_COORDINATE_VALUE 限制（:159-160）。
-          const layer = layers.get(parseLayerName(field(split, 1)))
+          // 图层名与原点都在建对象之前解析；图层本身在最后取（官方 :162 的 GetLayer 在对象建好之后），整行失败时不留下空图层。
+          const layerName = parseLayerName(field(split, 1))
           const origin = parseOrigin(field(split, 2))
           const path = cleanFilename(field(split, 3))
           const x = officialParseFloat(field(split, 4), MAX_COORDINATE_VALUE)
           const y = officialParseFloat(field(split, 5), MAX_COORDINATE_VALUE)
           const sprite: StoryboardSprite = {
             kind: 'sprite',
-            layer: layer.name,
+            layer: layerName,
             origin,
             path,
             initialPosition: { x, y },
@@ -376,20 +415,23 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
             frameDelayMs: 0,
             loopType: 'LoopForever',
           }
-          layer.elements.push(sprite)
+          layers.get(layerName).elements.push(sprite)
           currentElement = sprite
         } else if (type === 6) {
-          // 官方 :171-174：坐标 MAX_COORDINATE_VALUE；帧数 ParseInt（官方允许 0 与负数，本仓渲染侧夹到至少一帧，见 rules.txt F 节）；帧延迟 ParseDouble。
-          const layer = layers.get(parseLayerName(field(split, 1)))
+          // 官方 :171-180：坐标 MAX_COORDINATE_VALUE；帧数 ParseInt（0 与负数照收，:173）；帧延迟 ParseDouble；
+          // 版本 < 6 时按 :176-178 换算；循环类型 :180（认不出抛错，整行丢掉）。
+          const layerName = parseLayerName(field(split, 1))
           const origin = parseOrigin(field(split, 2))
           const path = cleanFilename(field(split, 3))
           const x = officialParseFloat(field(split, 4), MAX_COORDINATE_VALUE)
           const y = officialParseFloat(field(split, 5), MAX_COORDINATE_VALUE)
-          const frameCount = Math.max(1, officialParseInt(field(split, 6)))
-          const frameDelayMs = officialParseDouble(field(split, 7))
+          const frameCount = officialParseInt(field(split, 6))
+          let frameDelayMs = officialParseDouble(field(split, 7))
+          if (formatVersion < 6) frameDelayMs = roundHalfToEven(0.015 * frameDelayMs) * 1.186 * Math.fround(1000 / 60)
+          const loopType = split.length > 8 ? parseAnimationLoopType(split[8]) : 'LoopForever'
           const sprite: StoryboardSprite = {
             kind: 'animation',
-            layer: layer.name,
+            layer: layerName,
             origin,
             path,
             initialPosition: { x, y },
@@ -397,9 +439,9 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
             loops: [],
             frameCount,
             frameDelayMs,
-            loopType: parseAnimationLoopType(split[8]),
+            loopType,
           }
-          layer.elements.push(sprite)
+          layers.get(layerName).elements.push(sprite)
           currentElement = sprite
         } else if (type === 1) {
           // 官方 LegacyStoryboardDecoder.cs:137-151。偏移按官方 Parsing.ParseInt 读（:139，见 parseVideoOffset），不加 24 ms。
@@ -415,15 +457,16 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
           }
         } else if (type === 5) {
           // 官方 :188-192：time、layer、path 必需；音量 ParseFloat（缺省 100），存 (int)volume，C# 截断向零。
-          const layer = layers.get(parseLayerName(field(split, 2)))
+          const time = officialParseDouble(field(split, 1))
+          const layerName = parseLayerName(field(split, 2))
           const sample: StoryboardSample = {
             kind: 'sample',
-            layer: layer.name,
-            time: officialParseDouble(field(split, 1)),
+            layer: layerName,
+            time,
             path: cleanFilename(field(split, 3)),
             volume: split.length > 4 ? Math.trunc(Math.fround(officialParseFloat(split[4]))) : 100,
           }
-          layer.elements.push(sample)
+          layers.get(layerName).elements.push(sample)
         }
         // Background(0)/Break(2)/Colour(3)：不在本票范围——背景/断点已由 `beatmap/parser.ts` 处理，
         // Colour(3) 是极少使用的皮肤配色覆盖事件，不影响可播放性。Video(1) 在上面的分支里建成 `StoryboardVideo` 元素（37b 段 A）。
@@ -461,6 +504,11 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
 
 export interface ParseStoryboardOptions {
   onWarning?: (message: string) => void
+  /**
+   * 谱面的 .osu 格式版本，官方 `LegacyStoryboardDecoder.FormatVersion`：取自 .osu 的头行，没有头行时为 14（LegacyDecoder.cs:21）。
+   * `.osb` 与 `.osu` 共用这一个版本（WorkingBeatmapCache.cs:302、:322）。版本 < 6 时动画帧延迟按官方换算（:176-178）。缺省按 14 处理，不换算。
+   */
+  formatVersion?: number
 }
 
 /**
@@ -473,6 +521,7 @@ export interface ParseStoryboardOptions {
  */
 export function parseStoryboard(osuText: string, osbText: string | null, options: ParseStoryboardOptions = {}): Storyboard {
   const warn = options.onWarning ?? ((message: string) => console.warn(`[storyboard parser] ${message}`))
+  const formatVersion = options.formatVersion ?? LATEST_FORMAT_VERSION
   const layers = new LayerRegistry()
   // 对齐官方 `Storyboard()` 构造函数：Video/Background/Fail/Pass/Foreground/Overlay 六个图层
   // 无论有没有元素落在里面都要存在（下游渲染器按图层枚举、不是按"有没有东西"枚举）。
@@ -483,7 +532,7 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
   const osuSections = extractSections(osuText)
   // `.osu` 的 [General] 段可能带 WidescreenStoryboard——但那已经在 `beatmap/parser.ts` 里解析成
   // `beatmap.general.widescreenStoryboard` 了，调用方（`index.ts`）负责把它传进来，这里不重复扫。
-  parseEventLinesInto(osuSections.eventLines, osuSections.variables, layers, warn)
+  parseEventLinesInto(osuSections.eventLines, osuSections.variables, layers, formatVersion, warn)
 
   if (osbText) {
     const osbSections = extractSections(osbText)
@@ -498,7 +547,7 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
         if (idx >= 0 && trimmed.slice(idx + 1).trim() === '1') widescreenStoryboard = true
       }
     }
-    parseEventLinesInto(osbSections.eventLines, osbSections.variables, layers, warn)
+    parseEventLinesInto(osbSections.eventLines, osbSections.variables, layers, formatVersion, warn)
   }
 
   const allLayers = layers.all()
