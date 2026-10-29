@@ -105,3 +105,29 @@
 ## 段 A 派发（2026-10-30，leader）
 
 - 不开浏览器，haiku max，工作树 `lane/17c`，起点是集成分支。[brief](../lane-reports-2026-10-01/17c-evidence/segA-brief.md)。
+
+## 段 A 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/17c`（`c7f4b178`），只有新文件，暂不并入集成分支，等段 B 一起并。证据入库在 [17c-evidence/segA/](../lane-reports-2026-10-01/17c-evidence/segA/)。
+- `src/modes/osu/cursorVisuals.ts`：光标缩放、按下放大与收回、叠层盖住时的淡入淡出、涟漪、拖尾一片的透明度与间距、边框几何与样式过渡、系统指针与游玩光标的判定。缓动经 `applyEasing`，按官方 `Easing` 序号调用。
+- `src/modes/osu/inputResampler.ts`：逐行移植 framework 的 `InputResampler`，「带小数就当原始输入、之后原样返回」那一支照实保留。
+- `src/modes/osu/cursorTrailModel.ts`：拖尾片段的环形缓冲，容量 2048，构造时一次分配；加片照官方 `AddTrail`，先过重采样，再按间距沿线段插片。
+
+**leader 核过的**
+- 读了三个模块全文，对照官方逐条看：
+  - `CursorTrail.cs` 的 `AddTrail`：插片后 `lastPosition` 停在最后一片上，不是新点；
+  - framework `InputResampler.cs` 的各分支；
+  - 涟漪、边框、光标缩放、淡入淡出的常数与缓动。
+- 单测里缓动的期望值用测试内抄写的官方公式算，不调用被测的 `applyEasing`。
+- 逐文件重跑：`cursorVisuals` 42/42、`inputResampler` 8/8、`cursorTrailModel` 8/8。
+- 实现方的检查链退出 0，单测 4822 全过（[check.txt](../lane-reports-2026-10-01/17c-evidence/segA/check.txt)）。
+- 拔线七根都红，没有逐根重跑，读数见 `mutations.txt`。
+  - M5（去掉重采样里「直线上不足 10」的条件）只在重采样这一层红，拖尾模型的输出不变。实现方没给原因。leader 推测：被略过的点在同一条直线上，沿线插出的片位置不变。没有验证。
+
+**偏离官方、接受的两处**
+- 间距不大于 0 时不插片。官方这里会死循环。
+- 倒带后出生在「现在」之后的片不显示。官方怎么显示取决于着色器。
+
+**留给段 B 的要点**（实现方核过）
+- 拖尾间距用光标缩放的 X 分量；新片的缩放用 `CurrentExpandedScale`（`OsuCursorContainer.cs:62-68`、`:93`）。两者不是同一个值，接线时分开传。
+- 间距与片宽都在拖尾的局部坐标里算，不含拖尾自身的 `Scale`（`ArgonCursorTrail.cs:22`）。位置与贴图宽要按同一个坐标系传。
