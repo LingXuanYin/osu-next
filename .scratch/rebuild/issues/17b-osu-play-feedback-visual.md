@@ -49,3 +49,54 @@
 - **素材边界**：官方 `osu-resources` 的贴图不可抄、不可按名字引用。`followpoint` 等纹理本仓已有自绘 SVG（`src/skin/svg/osuTextures.ts`）；新元素自绘。
 - `OsuPlayfieldRenderer.ts` 与 **39f**（转盘的旧版皮肤渲染）**同一文件**，必须串行。**39f 的 scope 第 3 条已经要接转盘进度接线**（故事 22 的 RPM 显示），本票与它协调：谁先落地谁接 RPM，两边都不重复实现。
 - `OsuRuleset.ts` 与 17c / 22h 可能重叠，开工前按串行链确认。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/17b-evidence/seg1-brief.md)。工作树 `.claude/worktrees/17b`，分支 `lane/17b`，起于 `lane/21e` 的 `d60f4795`（osu 渲染器已含 21e 1b-A2 的对象池结构）。`OsuPlayfieldRenderer.ts` 现在归 21e，本票写代码要等 21e 并进集成分支；先把七块规则表与设计做出来。
+- 要实现方核对每一块的 Argon 分支（没导入皮肤时目标是 Argon），并写清与 39f 谁接转盘 RPM。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方交了七块规则表、本仓现状与设计（只读）。证据入库在 [`17b-evidence/seg1/`](../lane-reports-2026-10-01/17b-evidence/seg1/)（`notes-01`～`notes-07` 与官方源码副本 `src-*.cs.txt`）。leader 回源核过这几处：
+- osu 命中圈 miss 只有 `FadeOut(100)`（`osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs:220-222`）；catch 是 `FadeOut(250).RotateTo(Rotation * 2, 250, Out)`（`osu.Game.Rulesets.Catch/Objects/Drawables/DrawableCatchHitObject.cs:78-79`）。
+- 摇晃由 `CheckHittable` 返回 `Shake` 触发，作用在被点的那个圆上（`DrawableHitCircle.cs:151-155`；`UI/StartTimeOrderedHitPolicy.cs:46-52` 两处：被挡住、太早）。
+- KiaiFlash 的常数与曲线（`Skinning/Default/KiaiFlash.cs:16-42`）。
+- Argon 跟随点的渐变色（`Skinning/Argon/ArgonFollowPoint.cs:19`）。
+- 旧版转盘自己的 RPM 计数（`Skinning/Legacy/LegacySpinner.cs:73-86`、`:140-142`）。
+
+### 票面更正
+
+1. **miss 不旋转**。票面「现象」第 14 行和验收第 40 行写的「原地淡出并旋转 250ms」是 catch 的变换，osu 官方没有旋转。Q33 是所有者裁定（「漏接改成官方的」），19f 已经按「照官方」执行过一次（`rebuild/issues/19f-catch-argon-pieces.md`「裁定（2026-10-16）」A：「原地」「旋转」是对官方源码的误读）。本票照同一读法：osu 物件 miss 照官方做。命中圈、滑条头尾 100 ms 原地线性淡出；滑条身体 240 ms；折返 `min(300, span)`；tick 150 ms OutQuint；不旋转、不缩放（规则表 `notes-04` 第 5 块，开工时逐行核）。spec 故事 10 与 500 关于 osu 的「旋转」被本票覆盖（票 > spec）。命中后的 1.08 倍放大（`OsuPlayfieldRenderer.ts:683-689`）官方没有，换成 Argon 的命中变换。
+2. **KiaiFlash**：拍前 80 ms 用 OutQuint 淡入到 0.25，拍点到峰值，然后用 OutSine 淡出，时长 `max(80, BeatLength − 80)`。票面写的「淡出到 0.25 峰值」写反了。
+3. **摇晃还有「太早」这一路**（`StartTimeOrderedHitPolicy.cs:51-52`），滑条头被拒时连滑条身体一起摇（`DrawableSliderHead.cs:75-79`）。官方 Classic 的 `LegacyHitPolicy` 返回 `Shake` 的地方另有一套，本仓的 note lock 照哪一套，S1 开工时核。
+4. **「OsuRuleset.ts 只暴露一个新事件」不成立**。跟随点要 newCombo，kiai 要谱面的控制点，跟随圈要追踪状态的切换时刻，判定文字要判定时刻，转盘要开始转、转够的时刻。都由 ruleset 只读暴露（设计 `notes-07` §2.1）。
+5. 票面里的行号过时：`:322-324` 现为 `OsuPlayfieldRenderer.ts:447-464`，`:488-501` 现为 `:683-689`，`rpm` 字段在 `OsuRuleset.ts:276`。
+
+### 裁定
+
+1. **没导入皮肤时目标是 Argon**（spec 故事 309、473）。Default 分支只在 Argon 直接复用 Default 的类时照搬，例如 KiaiFlash（`ArgonMainCirclePiece.cs:97`）。
+2. **转盘读数**：
+   - 本票做内置外观的 RPM 显示，照 Argon 转盘（`ArgonSpinner.cs:51-75`，取整用 `Math.Truncate`）。
+   - 39f 做旧版皮肤转盘自带的 RPM 计数（`LegacySpinner.cs:73-86`、`:140-142`），并把 RPM 接进音轨通道 `SpinnerFrequencyModulate`。
+   - 两边读同一个 `OsuRuleset` 的 `rpm`，都不另算。39f 票面第 20 行与第 72 行不矛盾：第 20 行是旧版外观的计数，第 72 行把内置读数划给本票。原「谁先落地谁接 RPM」作废。
+   - `rpm` 的窗口起点照官方改：取最后一条超过 595 ms 的记录，窗口里没有更早的才取最早一条（`osu.Game.Rulesets.Osu/Skinning/Default/SpinnerSpmCalculator.cs:47-53`），本仓现在取窗口里最早的一条（`OsuRuleset.ts:1697-1699`），放进 S1。
+3. **「还没转够 / 已转够」的文字不做**。官方没有这段文案，完成态是 Argon 环弧的几何变化（`notes-05`）。照官方做完成态，spec 故事 22 关于文字的那一句被本票覆盖。
+4. **D133 的光标部分归 17c**。故事 287、290 的光标那一半在 17c 的光标层里，本票不做。DEBTS 那一行的承接方栏改写。
+5. **kiai 通道**（17b、18b、39j 共用，39j「第一阶段审查」第 4 条留到这里定）：
+   - 每个 ruleset 只读暴露谱面的控制点，osu 由本票 S1 加，taiko 由先动 `TaikoRuleset.ts` 的 18b 或 39j 加。
+   - 拍点与 kiai 的计算复用 `src/shell/beatSync.ts` 的 `resolveBeatSyncFrame` / `beatPhase`，不另写一份。
+   - 官方 `BeatSyncedContainer` 的语义（`EarlyActivationMilliseconds`、`OnNewBeat` 在哪一拍触发、取哪个时刻的 effect 点）由本票 S1 逐行读全，照它补进 `beatSync.ts`，配单测。18b 与 39j 的 kiai 光直接用它。
+6. **摇晃不碰物件容器的位置**：每个圆加一层内容器只管摇晃位移。物件容器的位置留给 21e 的失败掉落（设计 `notes-07` §2.3）。
+7. **池化判据**：渲染器里所有新建的 Pixi 节点经同一个计数工厂，挂在测试钩子上；稳态第二轮新建数为 0，池不增长（设计 §2.4）。
+
+### 分段
+
+- **S1**（不开浏览器，现在派）：ruleset 侧的只读字段与事件（§2.1 a–g，含 `rpm` 起点）；`beatSync.ts` 补官方 `BeatSyncedContainer` 的语义；新纯模块 `src/modes/osu/osuFeedbackCurves.ts`（摇晃、跟随点、kiai、跟随圈、判定文字选择、转盘完成态、miss 曲线）与单测；单测层面的拔线。
+  - `OsuRuleset.ts` 在 `lane/22e` 上也改了 3 行（import 一行、`:647` 一带），S1 不碰那两处，合并时不冲突。
+- **S2**（不开浏览器，21e 并进集成分支之后）：渲染器各层、节点测试、计数工厂、Argon 箭头等自绘纹理。
+- **S3**（开浏览器）：E1–E5、回归、池化 spec 补断言、视觉循环。
+
+## S1 派发（2026-10-29，leader）
+
+- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/17b-evidence/s1-brief.md)。工作树 `.claude/worktrees/17b`，起点 `lane/17b` = `d60f4795`。
+- 查过各道的三点 diff：`OsuRuleset.ts` 只有 `lane/22e` 改了 3 行，S1 不碰那两处；`src/shell/beatSync.ts` 没有别的道在改。

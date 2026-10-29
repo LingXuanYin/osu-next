@@ -36,7 +36,7 @@
 
 ## 第一阶段审查（2026-10-28，leader）
 
-[报告](../lane-reports-2026-10-01/18g-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/18g-evidence/seg1/)：逐文件的单测原文、拔线的改法与运行原文、检查链。代码与新 spec 由 leader 按路径提交在 `lane/18g`（`67c3c35`）。
+[报告](../lane-reports-2026-10-01/18g-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/18g-evidence/seg1/)：逐文件的单测原文、拔线的改法与运行原文、检查链。代码与新 spec 由 leader 按路径提交在 `lane/18g`（`e1f77b5`）。
 
 **leader 复核**
 - 直接：在工作树里逐文件重跑单测（`seg1/leader/`）：`swellRings` 30/30、`drumRollTick` 6/6、`TaikoPlayfieldRenderer.swellRings` 5/5、`TaikoPlayfieldRenderer.drumRollTicks` 8/8，旁边的 `drumRoll` 19/19、`size` 31/31。
@@ -90,7 +90,7 @@
 
 ## 修复轮审查（2026-10-28，leader）
 
-**接受。** 代码提交在 `lane/18g` = `2e5d059`。[报告](../lane-reports-2026-10-01/18g-evidence/fix1-report.md)原样落盘，证据在 [`fix1/`](../lane-reports-2026-10-01/18g-evidence/fix1/)（含 Font Awesome 字形的比对脚本 `icon-compare.mjs.txt` 与两次运行的原文；包本身留在工作树的 `.tmp/18g/fa/`，不入库）。
+**接受。** 代码提交在 `lane/18g` = `d57478e`。[报告](../lane-reports-2026-10-01/18g-evidence/fix1-report.md)原样落盘，证据在 [`fix1/`](../lane-reports-2026-10-01/18g-evidence/fix1/)（含 Font Awesome 字形的比对脚本 `icon-compare.mjs.txt` 与两次运行的原文；包本身留在工作树的 `.tmp/18g/fa/`，不入库）。
 
 leader 核了什么：
 
@@ -101,7 +101,7 @@ leader 核了什么：
 裁定：
 
 1. **导入皮肤的摇铃贴图这一轮被去掉了，39d 会红：这是本轮引入的回归，进修复轮 2。**
-   - 改法：只有内置皮肤画 Argon 中心圆。导入的皮肤提供了 `taiko-swell` 贴图（`getSkinTextureScale('taiko-swell') !== undefined`，与 `legacyRoll` 的判法相同）时，照修复轮之前（`26e7f19`）的样子画它。
+   - 改法：只有内置皮肤画 Argon 中心圆。导入的皮肤提供了 `taiko-swell` 贴图（`getSkinTextureScale('taiko-swell') !== undefined`，与 `legacyRoll` 的判法相同）时，照修复轮之前（`8de7182`）的样子画它。
    - 进度弧哪种皮肤都不画。
    - 39d 不改，第二阶段跑，要绿。
    - 官方导入皮肤的摇铃是 `LegacySwell`，按 `spinner-circle` 判（`TaikoLegacySkinTransformer.cs:140-144`），归 39j，已写进 39j 票面。
@@ -112,12 +112,12 @@ leader 核了什么：
 
 ## 修复轮 2 审查（2026-10-28，leader）
 
-**接受。** 代码提交在 `lane/18g` = `712c43b`。[报告](../lane-reports-2026-10-01/18g-evidence/fix2-report.md)原样落盘，证据在 [`fix2/`](../lane-reports-2026-10-01/18g-evidence/fix2/)。
+**接受。** 代码提交在 `lane/18g` = `dab6e74`。[报告](../lane-reports-2026-10-01/18g-evidence/fix2-report.md)原样落盘，证据在 [`fix2/`](../lane-reports-2026-10-01/18g-evidence/fix2/)。
 
 leader 核了什么：
 
 - **改动面**：工作树里只有四个文件：渲染器、两份改过的单测、一份新单测。读了 diff。
-- **导入皮肤的摇铃照修复轮之前画**：逐项对了 `git show 26e7f19:src/modes/taiko/TaikoPlayfieldRenderer.ts`。
+- **导入皮肤的摇铃照修复轮之前画**：逐项对了 `git show 8de7182:src/modes/taiko/TaikoPlayfieldRenderer.ts`。
   - 直径 = 本体半径 × 1.1（`:219`、`:1414`）；
   - 每 250 ms 转一圈（`:1413`）；
   - tint `0xffe066`（`:1515`）；
@@ -146,8 +146,53 @@ leader 核了什么：
 
 - 浏览器通道在 17d 关票后放行。
 - leader 先把集成分支并进 `lane/18g`，两次都没有冲突：
-  - `<pruned>` 并入后是 `fa7de97`；
-  - 17d 关票后再并 `ef8644b`，得到 `f50dd79`。17d 只改 osu 的文件，与本票不重叠。
-- 在 `f50dd79` 上跑过检查链，退出 0，单测 4329 全过。
+  - `<pruned>` 并入后是 `e4e9a88`；
+  - 17d 关票后再并 `ef8644b`，得到 `8ba9e56`。17d 只改 osu 的文件，与本票不重叠。
+- 在 `8ba9e56` 上跑过检查链，退出 0，单测 4329 全过。
 - 派出 haiku max，[brief](../lane-reports-2026-10-01/18g-evidence/seg2-brief.md)。对照用的集成分支提交是 `ef8644b`。
 - brief 订正一处：可改清单里 visibilityHook 的路径原写成 `src/modes/taiko/`。实际在 `src/modes/shared/`，四个模式共用，所以只许改 taiko 读数的类型与字段。
+
+## 第二阶段审查（2026-10-29，leader）
+
+两位实现方先后中途中断，第二位从 `progress.txt` 接手，做到复跑 18d 为止，报告没取回。leader 按工作树、`progress.txt` 与证据复核。证据在 `lane/18g` 工作树的 `.tmp/18g/evidence/seg2/`，截图在 `.tmp/18g-shots/`。spec 的改动由 leader 按路径提交在 `lane/18g`（`3203bda1`）。
+
+**leader 复核**
+- 直接，读运行的 JSON：
+  - 新 spec 最后一次 9 过；`--repeat-each 3` 27 过。
+  - T7 每次的判定时刻减按键前的时刻：−3.17、−0.82、+7.26、+1.81 ms，容差 ±15。
+  - 拔线 e1–e11 每根只改一行，各跑对应用例，11 根都红。抽看了 e6、e7、e10 的 diff，与 spec 头注释写的改法一致。
+  - 回归 13 份：12 份全过；18d 红 1 条，复跑一次照样红，是确定性的。
+  - 检查链退出 0，单测 4329 全过。
+- 读 spec 的 diff：
+  - T2 的第二个探测从 endTime + 302 挪到 + 298。移除时刻是 + 300，过了它读数里就没有摇铃了。
+  - 本体淡出在 150 ms 时 alpha 约 0.25，即 (1 − t)²。判定最多晚一帧（31 ms），+ 298 处 alpha 不超过 0.013，断言 < 0.02 站得住。
+  - T7 的按键改用 setTimeout 轮询音频时钟，不随 32 Hz 的帧走。
+- 亲眼看图：三轮视觉里看了 r3 的内置摇铃（1920×1080）、内置鼓卷命中后 100 ms（1280×720）、导入皮肤摇铃三张，未见缺陷。另看了 18d 的失败截图。
+- **18d 红的原因**（leader 读失败截图中线那一行的像素）：
+  - 鼓卷色在 196–213，214–265 是第一个 tick 的实心圆，266–292 又是鼓卷色。左缘 196 与期望 195.47 一致，产品画得对。
+  - 第一个 tick 画成实心圆、叠在本体之上，都照官方：`ArgonTickPiece.cs:45-53`，`DrawableDrumRoll.cs:60-64`（tick 容器 `Depth = -1`）。
+  - 18d 的扫描取窗口里最长的一段（`tests/helpers/skin39d.ts:193`）。实心圆把这一行切成两段，右段更长，左缘就读成了 266。同一个用例后面的端头采样和头心那一列也会被切开，只是没跑到。
+
+**裁定**
+1. **18d 的鼓卷形状用例改用外沿扫描（修复轮 1，开浏览器）。** 行取从左数第一段的起点，列取第一段的起点和最后一段的终点。断言、期望值、容差都不改，只改 D224 那个用例的四处调用，共用的 helper 不动。拔线两根：端头半径改成 0、鼓卷往下挪 10 px，各自要红。
+2. **导入皮肤下头圆盖住第一个 tick、命中后头圆不淡出：照官方，不是缺陷。** 实现方报来请 leader 定。头圆 `Depth = -2`，在 tick 容器之上（`DrawableDrumRoll.cs:129-136`），而且它不是 tick，tick 命中时它不变。不登记欠账。
+3. 导入皮肤下钩子读到的摇铃中心旋转恒为 0，是读数口径：导入皮肤的旋转照修复轮 2 画在图标上，`centreRotationDeg` 只在内置路径更新。不改。
+4. spec 的两处改动与头注释接受。
+
+**修复轮 1**（开浏览器，现在派）：[brief](../lane-reports-2026-10-01/18g-evidence/seg2-fix1-brief.md)。第一阶段修复轮的 brief 叫 `fix1-brief.md`，这一轮另起名字，证据放 `seg2-fix1/`。
+
+## 修复轮 1 审查与关票（2026-10-29，leader）
+
+实现方的报告写在返回文本里；证据入库在 [`18g-evidence/seg2-fix1/`](../lane-reports-2026-10-01/18g-evidence/seg2-fix1/)，第二阶段的证据在 [`seg2/`](../lane-reports-2026-10-01/18g-evidence/seg2/)（round 3 截图在 `seg2/visual-r3/`）。spec 的改动由 leader 按路径提交在 `lane/18g`（`89952e3c`）。
+
+**leader 复核**
+- 读 diff：只改 `tests/18d-taiko-drumroll-entry.spec.ts`，加两个外沿扫描函数，D224 用例的四处调用换成它们，断言、期望、容差不变；导入皮肤用例照旧用最长段。
+- 直接，读运行的 JSON：18d 整份三次各 5 过；拔线 f1（端头半径改 0）、f2（鼓卷下挪 10 px）各 1 条红。
+- 实测值三次一致：中线左缘 196，期望 195.47；头心那一列 252–340，期望 251.72–340.78；端头采样最大偏差约 1.5 px，容差 2.5。
+- 实现方补查到：头心那一列也被实心圆切成上下两段，老的扫描取第一段，下缘读成 269，这条原来也会红。
+
+**裁定**
+1. 接受。
+2. f2 先红在钩子读的竖直位置（硬断言），像素的上下外沿没被单独拔到。竖直位置已有钩子与像素两条证据里的一条红，够用，不另加拔线。
+3. **关票**。`lane/18g` 并进集成分支（`a02c0cf2`）。`ef8644b` 之后集成分支上没有代码改动，并入后的代码与本道跑过回归的代码相同；集成态检查链见下。核销 D245、D246。
+- 集成态检查链（`a02c0cf2`）：退出 0，单测 4329 全过。

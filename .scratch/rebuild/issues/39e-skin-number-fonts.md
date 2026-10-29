@@ -18,3 +18,8 @@ taiko / mania 对应物）何时用皮肤字体。**只认源码，出处写进�
    用可区分的纯色字形夹具）；缺字形时按官方回落；未导入皮肤时不受影响。每个挂载点各一次拔线红。
 2. 视觉验证 ≥3 轮、独立目录、预测看图前落盘。
 3. 既有 39b / 39c / 39d spec 保持绿；`npm run check` 退出 0。
+
+## 范围追加（2026-10-29，leader，DEBTS D337）
+
+- taiko 旧版摇铃的剩余次数用皮肤的分数字体：`LegacySpriteText(LegacyFont.Score)`（`osu.Game.Rulesets.Taiko/Skinning/Legacy/LegacySwell.cs:90`）。39j 2c 做旧版摇铃时先不画这串数字，本票做字形查找时接上。
+- 来源：39j 第一阶段（`rebuild/issues/39j-taiko-legacy-playfield-skin.md`「第一阶段审查」第 2 条）。

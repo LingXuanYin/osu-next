@@ -165,3 +165,40 @@ leader 审了 diff（`failDrop.ts`、`failDropHook.ts`、两个渲染器的套�
 ## 第二阶段派发（准备好，2026-10-28，leader）
 
 [brief](../lane-reports-2026-10-01/21e-evidence/seg2-brief.md)，haiku max，浏览器通道（README 队列里排在 32c 第二阶段之后）。内容：跑 spec 与 `--repeat-each 3`；spec 头注释里每根拔线在浏览器里各跑一次；视觉循环至少三轮，含故事板一张；回归按改动面分五组。派发前 leader 先把集成分支并进 `lane/21e`。
+
+## 1b-B 分拆与 1b-B1 派发（2026-10-29，leader）
+
+18g 已并进集成分支（`a02c0cf2`），39h 还在浏览器队列里。1b-B 拆成两段：
+
+- **1b-B1 taiko**（[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b1-brief.md)，haiku max，不开浏览器）。派发前 leader 把集成分支 `<pruned>` 并进 `lane/21e`（`93ea9f2c`）。
+- **1b-B2 mania**：等 39h 并进集成分支之后再派。
+
+leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
+- 小节线在 `BarLinePlayfield` 里，没有 `AddNested`（`TaikoPlayfield.cs:47-52`），不掉、不淡；判定文字、鼓卷飞出物、命中光效各在自己的容器里（`:110`、`:149-157`），也不淡。本仓的判定文字现在挂在物件层里，这一段挪到物件层之后的新层。
+- 打击音符、摇铃、鼓卷都绕头部圆心：`DrawableTaikoHitObject<T>` 只覆盖了 `OriginPosition` 的 getter，恒为 `(DrawHeight/2, DrawHeight/2)`（`DrawableTaikoHitObject.cs:129`）；`DrawableDrumRoll.Update` 赋的 `(DrawHeight, DrawHeight)`（`DrawableDrumRoll.cs:181`）写进基类字段，读不出来（`osu-framework` `Drawable.cs:1159-1181`）。实现方动手前再核一遍继承链。
+- taiko 横向滚动，被套用的物件同 catch 一样冻结在套用那一帧再下移 400（单位换算见 brief）。
+
+### 1b-B1 中途裁定（2026-10-29，leader）
+
+实现方读完源码和本仓渲染器，在动手改代码之前停下，报了一处与 brief 不一致的地方（X1）和两处补充（X2、X3）。笔记在 `lane/21e` 工作树的 `.tmp/21e/evidence/seg1b-b1/notes-1.txt`。
+
+1. **X1 判定文字的层序：照 brief 做（判定文字挪到物件层之后的新层），代理层不在本票做。** 官方判定文字之后还有一层 `topLevelHitContainer`（`TaikoPlayfield.cs:168`），命中的音符与起始前的摇铃代理进去，画在判定文字之上（`DrawableHit.cs:173-175`、`DrawableSwell.cs:187-190`）。这一处与失败演出无关，是命中之后的层序。本仓命中后的变换在 18b 名下（D298），一并交给 18b，登记 **D329 → 18b**。本票只管：判定文字不随物件层淡出、不掉落。
+2. **X2 鼓卷用 `applyFailDropAtCentre`**：本仓鼓卷容器的原点就在头部圆心（`TaikoPlayfieldRenderer.ts:1310`），接受。
+3. **X3 本仓没有小节线、鼓卷飞出物、命中光效**：小节线与命中光效在 18b 的范围里，本票不管。
+4. **命中弹跳中的枢轴**：失败那一刻正在弹跳的音符，枢轴冻在弹跳中的位置，照官方。官方的命中动画写在物件自身上（`DrawableHit.cs:187-191` 的 `MoveToY`、`ScaleTo`），`FailAnimationContainer.cs:209-210` 记下的 `originalPosition`、`originalScale` 是套用那一刻的值，含命中动画的偏移。
+5. 下移照实现方核的换算：`400 × barHeight / 200` 画布像素（`TaikoPlayfieldAdjustmentContainer.cs:58`，本仓 `layout.ts:46-54`、`:79-80`）。
+
+接着派一位新的实现方，从 `progress.txt` 与 `notes-1.txt` 接着做 brief 第 2–8 条。
+
+## 1b-B1 审查（2026-10-29，leader）
+
+接手的实现方交了 1b-B1，报告写在返回文本里，证据入库在 [seg1b-b1/](../lane-reports-2026-10-01/21e-evidence/seg1b-b1/)（`progress.txt`、`notes-1.txt`、三根拔线的 diff 与输出、node 探针）。接受，代码提交在 `lane/21e`（`d60f4795`）。
+
+**leader 复核**
+- 读了 `applyFailDrop`、`renderSwell` 的套用与判定文字层的接线。三种物件的枢轴、冻结与下移照票面「1b-B1 中途裁定」。
+- **摇铃的缩放相乘是对的**：实现方标了「乘法是自己的选择，没逐行核」。官方判定后的放大与淡出写在皮肤组件里的 `bodyContainer` 上（`osu.Game.Rulesets.Taiko/Skinning/Default/DefaultSwell.cs:169-175`），掉落的 `ScaleTo` 写在 `DrawableSwell` 自身上，父子缩放相乘。本仓两者在同一个容器里，所以每帧用判定后的缩放乘掉落系数。
+- **检查链原来红一条**：`TaikoPlayfieldRenderer.size.test.mts:350` 断言 stage 有 4 个子层，判定文字层是第 5 个，是本段的预期变化，实现方按清单没改。leader 改成 5 个，并补断言第 5 层是 `taiko-judgement`（D230 的层序断言照旧）。
+- 直接：逐文件复跑 `TaikoPlayfieldRenderer.size.test.mts` 31/31、`TaikoPlayfieldRenderer.failDrop.test.mts` 6/6、`failDrop.test.mts` 21/21；检查链退出 0，单测 4385 全过（`seg1b-b1/leader-chain.txt`）。单测拔线 u1（枢轴每帧重冻）、u2（鼓卷枢轴左移）、u3（判定文字挂回物件层）各自红。
+- 只靠推断、第二阶段要看的：S9 没跑过；失败时刻 3562.5 ms 与失败时在场的物件来自 node 探针；自然结束时进度 0.5、物件层透明度 0 依赖 21d 的减速曲线（同 S8）。
+
+1b-B2（mania）等 39h 并入后再派。第二阶段（开浏览器）的 brief 加跑 S9 与它的三根 spec 拔线。

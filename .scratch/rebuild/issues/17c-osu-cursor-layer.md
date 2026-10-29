@@ -41,3 +41,8 @@
 - **素材边界**：`cursor` / `cursortrail` 用本仓已自绘的 SVG（`src/skin/svg/cursorTextures.ts`）；边框与涟漪自绘。不得引用官方贴图名。
 - `OsuPlayfieldRenderer.ts` 与 17b / 39f / 39g **同一文件**，必须串行（17b 先，39f 其次，本票与 39g 协调）。
 - `src/settings/SettingsScreen.svelte` 归 32c 串行链；`schema.ts` 与 32d / 37b 可能重叠。
+
+## 范围追加（2026-10-29，leader，DEBTS D133 的光标部分）
+
+- spec 故事 287、290 的光标那一半原先记在 17b 名下（DEBTS D133），17b 票面不含光标，转到本票：光标层里照官方做。故事 287、290 的皮肤消费那一半仍归 39g。见 `rebuild/issues/17b-osu-play-feedback-visual.md`「第一阶段审查」裁定 4。
+- 17b 新加的层（跟随点、kiai、判定文字）都在光标层之下。
