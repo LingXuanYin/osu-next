@@ -45,3 +45,8 @@
 
 - NR 换出来的长条要保留原长条的 `PlaySlidingSamples`（`ManiaModNoRelease.cs:87`）。这个属性由 20c 加在 mania 的列物件上。
 - HO、IN 换出或补出的物件同样照官方带不带这个属性，开工时一并核。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 阻塞复核：22c、22d 已关；22i 只管 mania Cover 的设置值，本票不做 Cover，不挡第一阶段。
+- 第一阶段只读、只写笔记，haiku max，借 leader 的工作树（D 盘空间紧，不另开工作树）：官方规则表（每个 mod 的实现层与公式，HO 的绿线缩放、IN 的时长公式回源核）、本仓现状、设计与分段、与 `lane/22e`、`lane/22i`、`lane/20c`、`lane/20i`、`lane/20d` 的文件重叠。[brief](../lane-reports-2026-10-01/22k-evidence/seg1-brief.md)。
