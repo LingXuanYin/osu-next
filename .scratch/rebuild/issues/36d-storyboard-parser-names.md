@@ -26,3 +26,44 @@
 
 - 不开浏览器，haiku max，一段，工作树 `lane/36d`，起点是集成分支。[brief](../lane-reports-2026-10-01/36d-evidence/seg1-brief.md)。
 - 渲染侧对 0 帧、负帧的防护只列不改：`src/engine/storyboardStage/` 在 37b 段 B 手里。
+
+## 审查与关票（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/36d`（`3aa36918`），并进集成分支 `691e7a62`。证据入库在 [36d-evidence/seg1/](../lane-reports-2026-10-01/36d-evidence/seg1/)，规则表是 `rules.txt`。
+
+**改了什么**（`src/storyboard/parser.ts`、`index.ts`）
+- 图层、原点、循环类型三个名字照 `Enum.Parse`：
+  - 区分大小写，首尾空白照收，认不出就抛错，由逐行 catch 丢掉这一行；
+  - 数字形式照收：枚举外的图层数字成为同名的自定义图层（官方 `Enum.Parse(...).ToString()` 给出 `"6"`，再由 `GetLayer` 新建）；
+  - 原点 `Custom`（6）与枚举外的数字落到 TopLeft；循环类型枚举外的数字落到 LoopForever（`LegacyStoryboardDecoder.cs:344-386`）。
+- 格式版本：`ParseStoryboardOptions.formatVersion`（缺省 14），`loadStoryboard` 传谱面的版本；`.osb` 与 `.osu` 共用谱面的版本（`WorkingBeatmapCache.cs:302`、`:322`）。
+- 版本 < 6 时帧延迟换算成 `Math.Round(0.015 * d) * 1.186 * (1000 / 60f)`，取整取偶（`:176-178`）。
+- 帧数照 `Parsing.ParseInt` 保留 0 与负数，不再夹到 1。
+
+**leader 核过的**
+- 读了全部 diff。对照官方 `LegacyStoryboardDecoder.cs:173-181`、`:344-386`，`Storyboard.cs:62-78`（自定义图层的深度从 0 往下减，本仓 `LayerRegistry.get` 一样）。
+- 两条 .NET 行为读了 Microsoft Learn 原文：
+  - `Math.Round(Double)` 默认 ToEven（Learn 页 Math.Round 的重载表「Round(Double) | ToEven」）。本仓 `0.015 * 300` 在 double 里正好是 4.5，用例能区分取偶与四舍五入。
+  - `Enum.Parse`：「One or more blank spaces can precede or follow each value」、「This operation is case-sensitive」、枚举外的整数原样返回。
+- 逐文件重跑故事板 10 份单测，都绿：`parseOfficialNames` 9、`parser` 45、`parseNumericLimits` 13、`evaluate` 19、`storyboardQueries` 15、`audio` 5、`easing` 8、`evaluate.into` 3、`layout` 7、`outro` 4。
+- 合并态（`691e7a62`）检查链退出 0，单测 4943/4943，svelte-check 0 错。日志在 [seg1-close/check.txt](../lane-reports-2026-10-01/36d-evidence/seg1-close/check.txt)。
+
+**实现方的读数**（没有逐条重跑）
+- 改之前 `parseOfficialNames` 红的消息在 `red-parseOfficialNames.txt`。
+- 拔线 M1–M4 都红（`mutations.txt`）：
+  - M1：图层名认不出时退回默认；
+  - M2：原点名认不出时退回默认；
+  - M3：去掉版本 < 6 的换算；
+  - M4：换算里的版本恒为最新。
+
+**没核到的**
+- `Enum.Parse` 认哪些字符算空白，Learn 只写 blank spaces。本仓只剥 ASCII 空白，和数值解析一致。
+- 0 帧、负帧时官方不画，是读 framework 源码推的（`TextureAnimation` 没有帧，精灵没有贴图），没有运行。
+
+**本票范围外的**（登记了）
+- **D374** → [37c](37c-storyboard-outro-skip-and-skin-sprites.md)：0 帧、负帧的动画，本仓渲染侧画第 0 帧，官方不画。
+  - 位置：`src/engine/storyboardStage/math.ts:112` 的 `animationFrameIndex` 返回 0，`:180` 的 `spriteFramePaths` 至少预载一帧。
+  - 渲染侧有卫语句，不会除以零，也没有负下标。票面原来写的「会出错」不成立，错的是画了不该画的东西。
+  - 解析改之前帧数夹到 1，画的也是第 0 帧，所以这一处没有因为本票变差。
+
+**DEBTS**：承接方是本票的 D372，核销。
