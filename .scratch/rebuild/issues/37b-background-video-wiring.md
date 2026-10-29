@@ -207,3 +207,9 @@
 **本段范围外、登记的两处**
 - **D368** → 08e 第二段：故事板解析器其余的数值字段仍用宽松的 `num()`。它是 `parseFloat`，取不到数就当 0，也不查上限。官方是 `Parsing.ParseFloat`、`ParseDouble`、`ParseInt`（精灵、动画坐标上限 131072），不合格就整行丢。
 - **D369** → 本票段 C：视频扩展名白名单有三份，在 `src/beatmap/parser.ts:62`、`src/storyboard/parser.ts:102`、`src/screens/background/backgroundVisuals.ts` 的 MIME 表里。段 C 收成一处，另外两处 import 它。
+
+## 段 B 派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，工作树 `lane/37b`（已并入集成分支）。[brief](../lane-reports-2026-10-01/37b-evidence/segB-brief.md)。
+- 做的是视频实体：`<video>` 经 Pixi `VideoSource` 画进 `StoryboardStage` 的视频槽，同步、摆放、淡入淡出、失败与撤销、状态钩子。短视频的淡入淡出照 framework 的 transform 规则核。画布比例改成「只有视频时也是 16:9」。
+- 不改 `GameplayScene.ts`（`lane/18b` 在改）、`Gameplay.svelte`、设置。
