@@ -29,3 +29,10 @@
 - 上行与下行各一遍。
 - 视觉循环 ≥ 3 轮，亲眼看 PNG。
 - 回归：39c、39d、39h、20b 的 spec，`gameplay-four-modes`；`npm run check` 退出 0。
+
+## 20d 转来（2026-10-30，leader 关 20d 时，DEBTS D357）
+
+- 本仓 mania 的物件在相对位置到 1 时才画（`ManiaPlayfieldRenderer.ts` 的 `appearAt = 1`，长条同理），也就是在滚动长度的顶端（舞台顶上留 60 的那条边）整块出现。
+- 官方按保守包围盒外扩 100 算出场时刻（`osu.Game/Rulesets/UI/Scrolling/ScrollingHitObjectContainer.cs:208-235`，mania 没有覆写），物件是从上方滑进来的。
+- 重做舞台几何时一起改；开工时回源核官方 `Stage`、`Column` 有没有遮罩，确定滑进来的那一段从哪里开始可见。
+- 20d 的视觉循环第 2 轮见到过一例：顶边行的相对位置按浮点算是 1.0000000000000009，没画出来（`20d-evidence/seg2/visual/round-2/edge-check.txt`）。
