@@ -10,7 +10,10 @@
 //   D. 背景 inert：屏幕区域带 `inert`；「设置」按钮与抽屉不在 inert 之下。拔线：`App.svelte` 的 `inert={settingsOpen}` 删掉 ⇒ 红。
 //   E. 搜索（故事 315）：搜「打击音」只剩「谱面打击音」一项，所在分区是唯一可见的皮肤分区；无匹配给空状态；清空后全部可见。
 //      拔线：`settingsSearch.ts` 的 `searchSettings` 恒返回全可见 ⇒ 「只剩一项」与空状态两条都红（这是票面要求的拔线）。
-//   F. 互斥：抽屉打开时托盘收起；托盘重新打开时抽屉关闭。拔线：`App.svelte` 的 `subscribeTrayVisible` 回调删掉 ⇒ 红。
+//   F. 互斥（2c 裁定 1，官方 `OsuGame.cs:1259-1260`）：开抽屉不收托盘；开着时切一项被跟踪的设置，提示进托盘；开着时点通知按钮，
+//      抽屉关、托盘展开、焦点留在按钮上；关着时点通知按钮照旧收起。
+//      拔线 F1：`App.svelte` 的 `openSettings` 加回 `if (isTrayVisible()) toggleTrayVisible()` ⇒ 开抽屉后托盘收起，F 红。
+//      拔线 F2：`handleToolbarNotifications` 去掉 `settingsOpen = false` ⇒ 抽屉不关，F 红。
 //   G. 全局动作照样生效：抽屉打开时 Ctrl+T 仍切换工具栏（官方 GlobalActionContainer 是 Prioritised，OsuGame 的全局动作照样收到）。
 //      拔线：`App.svelte` 的 `handleGlobalKeydown` 加上 `if (settingsOpen) return` ⇒ 红。
 //   H. 选歌页热键不响应：抽屉打开时 ArrowRight（选中下一个谱面集）不切换选中；关闭后切换。拔线：`SongSelect.svelte` 的
@@ -210,15 +213,25 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('settings-search-empty')).toHaveCount(0)
   })
 
-  test('F 互斥：抽屉打开时托盘收起；托盘重新打开时抽屉关闭', async ({ page }) => {
+  test('F 互斥（2c 裁定 1）：开抽屉不收托盘；开着时切一项设置，提示进托盘；开着时点通知按钮，抽屉关、托盘展开、焦点留在按钮上；关着时点通知按钮照旧收起', async ({ page }) => {
     await gotoSongSelect(page)
-    await expect(page.getByTestId('toolbar-notifications')).toHaveAttribute('aria-expanded', 'true')
+    const tray = page.getByTestId('toolbar-notifications')
+    await expect(tray).toHaveAttribute('aria-expanded', 'true')
     await openSettingsFromToolbar(page)
-    await expect(page.getByTestId('toolbar-notifications')).toHaveAttribute('aria-expanded', 'false')
+    await expect(tray).toHaveAttribute('aria-expanded', 'true')
 
-    await page.getByTestId('toolbar-notifications').click()
+    await page.getByTestId('settings-fps-toggle').check()
+    const toast = page.getByTestId('notification-item').first()
+    await expect(toast).toBeVisible({ timeout: 5000 })
+    await expect(toast).toContainText('FPS 表')
+
+    await tray.click()
     await expect(page.getByTestId('settings-screen')).toHaveCount(0)
-    await expect(page.getByTestId('toolbar-notifications')).toHaveAttribute('aria-expanded', 'true')
+    await expect(tray).toHaveAttribute('aria-expanded', 'true')
+    await expect(tray).toBeFocused()
+
+    await tray.click()
+    await expect(tray).toHaveAttribute('aria-expanded', 'false')
   })
 
   test('G 全局动作照样生效：抽屉打开时 Ctrl+T 仍切换工具栏', async ({ page }) => {
