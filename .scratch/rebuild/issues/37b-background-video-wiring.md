@@ -97,3 +97,12 @@
 
 - 设置抽屉的分区与小节由 32d 照官方重排（D345）。本票的背景设置（dim、模糊等）放进「游玩 → 背景」，与官方 `osu.Game/Overlays/Settings/Sections/Gameplay/BackgroundSettings.cs` 一致。
 - 开工时先看 32d 是否已并进集成分支，分区的写法照它的。
+
+## 第一阶段派发（2026-10-30，leader）
+
+- 只读、只写笔记，haiku max，借 leader 工作树只读。[brief](../lane-reports-2026-10-01/37b-evidence/seg1-brief.md)。
+- 要交的：
+  - 官方规则表：视频、故事板总开关、压暗与模糊、间奏减弱、同名背景隐藏；
+  - 本仓现状与在制分支的文件重叠；
+  - 浏览器能播哪些视频格式，播不了时怎么办，视频夹具怎么在本仓自己生成；
+  - 设计与分段。
