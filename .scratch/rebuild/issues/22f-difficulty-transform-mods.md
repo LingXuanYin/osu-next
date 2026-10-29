@@ -178,3 +178,8 @@
 
 - 段 B 并入时，`osuRandom.test.mts` 的 Catmull 滑条比对要在含 12c（OptimiseCatmull）的集成分支上重跑。记下控制点差改前、改后的最大值，Catmull 的容差照重跑结果收紧。
 - 控制点差如果没有降到其他路径类型的量级（1.2e-3），说明那 2.4e-2 的差另有原因。查清楚，写进票面。
+
+## 12c 关票后补（2026-10-30，leader）
+
+- 12c 已并入。实现方查了不带 mod 的 3 个作业：解析层 47 根滑条、127 个控制点逐点一致。精简本身不改控制点，但 Random 推算位置时读滑条终点，可能间接影响后面的物件。上面「12c 转来」两条照做，由段 B 定论。
+- **D365**：把 `src/difficulty/osu/fixtures/ow-catmull-bulb.osu` 加进 `--profile 22f` 的作业清单（`stackedPositionOracle22f.test.mts` 里 `stackJobs.length === 4` 之类的断言跟着改），比对每根滑条的长度与嵌套位置。
