@@ -102,3 +102,73 @@
   - D370：float 字段存 float32；
   - D371：剩下三处解析宽松。
 - 要重跑 oracle。星级如果离官方更远，就停下来报给 leader。
+
+## 第二段审查与关票（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/08e`（`2e2ec0c5`，含修复轮 A2），并进集成分支 `637e1ea1`。证据入库在 [08e-evidence/seg2/](../lane-reports-2026-10-01/08e-evidence/seg2/)，规则表是 `rules.txt`。
+
+**故事板解析器**（D368）
+- `num()` 删掉了。缺字段或数值不合格时抛错，由逐行 catch 丢掉这一行。
+- 精灵、动画坐标上限 131072，其余字段默认上限。
+- 照官方 `LegacyStoryboardDecoder.cs`：
+  - 命令行出错只丢这一条命令；
+  - 结束时间为空串时取开始时间；
+  - depth 0 只清当前元素，命令组在深度 1 才重置（`:114`、`:199`）；
+  - 事件类型照 `Enum.TryParse`；
+  - 采样音量按 `(int)` 截断。
+
+**float32 存储**（D370）
+- 官方存成 float 的谱面字段，本仓解析后用 `Math.fround` 存：v128 的物件位置、滑条顶点相对起点的偏移、`StackLeniency`（缺省值是 `0.7f`）、HP/CS/OD/AR。
+- 订正 D370 原文：HP/CS/OD/AR 在解析末尾本来就 fround 过，输出没变，只是改在解析点做。滑条顶点是本段补上的。
+
+**剩下三处**（D371）
+- 格式版本：头行在时照 `Parsing.ParseInt` 解析，不合格整个文件失败。官方的工厂不在逐行 try 里（`LegacyBeatmapDecoder.cs:54`），这一条是按调用路径推的。
+- 事件类型：照 `Enum.TryParse`，名字和数字都认。
+- B 样条次数：照 `int.TryParse` 加 `degree > 0`，否则按 BEZIER。
+- 订正 D371 原文：B 样条原来已经用正则挡住了尾随字符，真正的缺口是正号、首尾空白、超出 int32。
+
+**修复轮 A2：catch 判定**
+- 物件 x 存成 float32 以后，`CatchRuleset.test.mts:88`「刚好落在半宽处命中」变红：`298.70001220703125` 比 double 算出的边界 `298.70000076293945` 大。
+- 官方 `Catcher.cs:197-202` 在 float 上比较，所以改成在 float 上比：接盘位置、半宽、物件 x 各自 fround，两侧边界也 fround。测试的期望没改。
+
+**leader 核过的**
+- 读了全部 diff。对照官方：
+  - `LegacyStoryboardDecoder.cs:112-275`（字段与上限）、`:344-386`（名字解析）；
+  - `ConvertHitObjectParser.cs:245-249`、`:342-345`；
+  - `Catcher.cs:185-202`；
+  - `OsuBeatmapProcessor.cs:281`。
+- 逐文件重跑 9 份，都绿：
+  - 故事板 `parseNumericLimits` 13、谱面 `parseNumericLimits` 22；
+  - 故事板 `parser` 45、谱面 `parser` 47、`sliderPath` 8、`evaluate` 19；
+  - `CatchRuleset` 20、`difficulty/oracle` 322、`modes/oraclePlayable` 59。
+- oracle 产出逐字节不变（`git diff` 为空），五份可玩谱面与难度配对比较都没有差异。
+- 合并态（`637e1ea1`）的检查链结果见 [seg2-close/check.txt](../lane-reports-2026-10-01/08e-evidence/seg2-close/check.txt)。
+
+**实现方的读数**（没有逐条重跑）
+- oracle 重跑后星级 314 行，没有一行变。与官方的最大差改前改后都是 1.408e-7。
+- 拔线 M1–M5 都红：
+  - M1：故事板坐标去掉上限；
+  - M2：命令行改回 `parseFloat` 加回落；
+  - M3：B 样条改回旧写法，`B99999999999` 变成次数 99999999999；
+  - M4：去掉 float32；
+  - M5：catch 判定去掉 fround。
+
+**没核到的**
+- `.NET` 的 `Enum.TryParse` 收不收前导正号（`+4`），没核到源码。本仓按 int 的写法收，影响面只有写成 `+4` 的事件行。
+
+**leader 裁定**
+- 故事板的 float 字段（精灵位置、命令值、音量）不存 float32。故事板只影响画面，一个 float ulp 的位置差远小于一个像素；观感 parity 照结构不照像素。
+
+**实现方查出、本票范围外的**（都登记了）
+- **D372** → [36d](36d-storyboard-parser-names.md)：故事板解析器的非数值项。
+  - 图层、原点、循环类型的名字认不出时，官方 `Enum.Parse` 抛错整行丢，本仓退回默认值；
+  - 格式版本 < 6 的动画帧延迟换算没做（`:176-178`）；
+  - 帧数 ≤ 0 本仓夹到 1；
+  - `.osb` 头行没核。
+- **D373** → [19i](19i-float-arithmetic-in-judgement.md)：判定链上还在 double 里做的 float 运算。
+  - catch 接盘位置在 double 里累积，官方 `X` 每次赋值都存成 float；
+  - catch 转谱的 `clampX`、超级冲刺的比较与距离（`convert.ts:158`、`:476-478`）；
+  - osu 堆叠阈值 `(int)TimePreempt * StackLeniency` 官方是 float 乘法（`OsuBeatmapProcessor.cs:281`），本仓 `stacking.ts:92` 在 double 上算。
+  - 现有 oracle 与单测都没测出差别，只在边界上差一个 ulp。
+
+**DEBTS**：承接方是本票的 D366、D368、D370、D371，全部核销。
