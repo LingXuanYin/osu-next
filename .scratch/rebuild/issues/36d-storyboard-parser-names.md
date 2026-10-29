@@ -21,3 +21,8 @@
 - 单测全绿，改之前红的那几条有记录。
 - 拔线：名字解析改回退回默认值、去掉版本换算，对应的用例要红。
 - `npm run check` 退出 0。档位 haiku max，一段，不开浏览器。
+
+## 派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，一段，工作树 `lane/36d`，起点是集成分支。[brief](../lane-reports-2026-10-01/36d-evidence/seg1-brief.md)。
+- 渲染侧对 0 帧、负帧的防护只列不改：`src/engine/storyboardStage/` 在 37b 段 B 手里。
