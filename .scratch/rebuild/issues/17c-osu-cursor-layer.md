@@ -56,3 +56,52 @@
   - 与在制分支的文件重叠；
   - 设计与分段。
 - 「要建什么」第 3 条写涟漪默认关，第 1 条写官方默认开，两处不一致。第一阶段按官方源码定，审查时裁定。
+
+## 第一阶段审查（2026-10-30，leader）
+
+**交付**：三份只读笔记，入库在 [17c-evidence/seg1/](../lane-reports-2026-10-01/17c-evidence/seg1/)：`notes-01-official.txt`（官方规则表）、`notes-02-local.txt`（本仓现状与在制重叠）、`notes-03-design.txt`（设计与分段，§10 是待定的 A–K）。
+
+**leader 回源核过的**（`git show pinned-b11b274d:…`）
+- 涟漪默认关：`OsuRulesetConfigManager.cs:23` 是 `SetDefault(ShowCursorRipples, false)`。`CursorRippleVisualiser.cs:22` 的 `new Bindable<bool>(true)` 在 `:35` `BindWith` 到配置上，取的是配置的值。「要建什么」第 1 条写的「官方默认开」作废。
+- 拖尾默认开（`:22`），边框默认 None（`:24`）。
+- 边框是 `OsuPlayfield` 的第一个子节点（`OsuPlayfield.cs:62-65`），在所有物件之下。外扩量是 `OBJECT_RADIUS × CalculateScaleFromCircleSize(CS, true)`（`:170-172`），随谱面 CS 变，不是常数。
+- 系统指针：`OsuGame.cs:369` 在应用启动时就隐藏。
+- 光标缩放 `OsuCursor.cs:103-114`、`:133-134`；按下放大 `SkinnableCursor.cs:11-23`；叠层盖住时淡出缩小 `OsuCursorContainer.cs:129-139`；Argon 拖尾参数 `ArgonCursorTrail.cs:14-26`；拖尾缓冲 2048（`CursorTrail.cs:30`），淡出 300 ms（`:129`）。
+- 回放：`DrawableRuleset.cs:322-325` 回放时直接显示游玩光标；`:390` 回放时 `ProvidingUserCursor` 为假，用户自己的指针由菜单光标表示。
+- 拖尾淡出：C# 这边每片记的是「完全淡掉的时刻」，即当前时刻加 1（以 `FadeDuration` 为单位，`CursorTrail.cs:141`、`:221`），再连同 `FadeExponent` 交给着色器（`:297-298`）。着色器不在两棵参照树里。
+
+**裁定**
+- **A 系统指针**：三个条件同时满足才隐藏：在游玩区 `.stage` 上、正在游玩、不是回放。暂停、恢复、跳过这些叠层上保留系统指针。
+  - 依据：官方叠层盖住游玩区时，游玩光标淡出，换成菜单光标（`GlobalCursorDisplay.cs:60-92`）；回放时用户的指针也由菜单光标表示。本仓还没有菜单光标，系统指针暂代它。
+  - 应用级菜单光标（启动就隐藏系统指针、全站自绘光标，以及设置里的光标旋转与菜单光标大小）spec 没有故事。按功能 parity 开 [17e](17e-menu-cursor.md)，登记 **D363**。
+- **B 设置键**：照官方全收。
+  - osu! 规则集：`ShowCursorTrail`（开）、`ShowCursorRipples`（关）、`PlayfieldBorderStyle`（None）。
+  - 游玩 → 输入：`GameplayCursorSize`（1.0）、`AutoCursorSize`（关）、`GameplayCursorDuringTouch`（关）。
+  - 官方 osu! 小节里还有滑条的 snaking in / out（`OsuSettingsSubsection.cs:31-44`，默认都开）。本仓只在渲染器里放了一个可变对象 `osuSliderSettings`（`OsuPlayfieldRenderer.ts:33-37`），既没有设置键，设置页上也没有。登记 **D362**，归本票段 C。
+- **C 光标颜色**：结构照官方 Argon：外环是渐变填充加粗边框，内环白色，中心一个光点（`ArgonCursor.cs`）。色值取本仓自己的令牌（主题色系，`app.css`），不用官方的粉红。
+  - 依据：观感 parity「照结构不照像素」；SPEC §0「具体色值原创选取」是设计规则；整站主题色已改为蓝色系。
+- **D 位置源**：`cursorPositionAt(trackTime)`，与 FL、AP、回放同源。光标比真实指针慢多少，段 D 实测。
+- **E 层次**照官方：边框在最底，在物件之下；光标层在物件之上、FL 之下。「要建什么」第 2 条把边框列进光标层，作废。
+- **F 涟漪**只在左右两个点击动作上出现。Smoke 在 spec 的「不做」里（Q35），本票不考虑。
+- **H 拖尾淡出曲线**取 `0.8 × (1 − 片龄 / 300)^4`。C# 交给着色器的是剩余比例与指数，曲线的形状是推断出来的。验收靠视觉循环，不算数值 parity。
+- **I 设置页**照官方分区，要等 32d 并入：
+  - 「游玩」下加「输入」小节，放尺寸三键。官方 `GameplaySection.cs:26-32` 里它在 HUD 与 Mods 之间。
+  - 「游玩」与「音频」之间加「规则集」分区，下设 osu! 小节，放 snaking 两键、拖尾、涟漪、边框（`SettingsOverlay.cs:41-43`、`OsuSettingsSubsection.cs`）。
+- **J 池**：涟漪预建 20、可增长，稳态新建为 0。拖尾缓冲照官方 2048，不自定 512：没有偏离的理由，段 D 量出性能问题再议。
+- **K** PopIn / PopOut 纳入本票。
+- **L 拖尾的重采样**照官方移植 framework 的 `InputResampler`（`osu.Framework/Input/InputResampler.cs`，在钉住的 framework 树里），不自写按段线性的版本。
+- **串行**：39f 还没开工，本票不等它。`OsuPlayfieldRenderer.ts` 的顺序改为 17b S2 → 本票段 B → 39f。
+
+**分段**
+- **段 A**（不开浏览器，haiku max，现在派）：纯函数与纯模型，只新建文件。
+- **段 B**（不开浏览器）：`OsuCursorLayer` 与渲染器接线、纹理改成两层、预加载。等 17b S2 并入。
+- **段 C**（不开浏览器）：设置键（含 D362 的 snaking 两键，换掉 `osuSliderSettings`）；设置页「游玩 → 输入」与「规则集 → osu!」。等 32d 并入。
+- **段 D**（开浏览器）：
+  - 端到端 E1–E5，另加一条回放；
+  - 拔线；池化断言；
+  - 视觉循环 ≥3 轮；
+  - 设置页改动跑 Impeccable 检测器。
+
+## 段 A 派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，工作树 `lane/17c`，起点是集成分支。[brief](../lane-reports-2026-10-01/17c-evidence/segA-brief.md)。
