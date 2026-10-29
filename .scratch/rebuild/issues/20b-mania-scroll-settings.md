@@ -52,3 +52,8 @@
   - 稳态每帧零新分配（16、20 号票的验收条件）。
   - 用 `gameplay-osu-pooling` 同类的池化 spec 回归 mania。
   - 这是本票改 mania 渲染器时顺带的范围；D208 只改了 `new Set`。
+
+## 设置条目的位置（2026-10-29，leader，32d 第一阶段审查第 2 条）
+
+- 设置抽屉的分区与小节由 32d 照官方重排（D345）。本票的 mania 三项（滚动速度、滚动方向、时值染色）放进「规则集 → osu!mania」，与官方 `osu.Game.Rulesets.Mania/ManiaSettingsSubsection.cs:34-53` 一致；官方分区顺序见 `osu.Game/Overlays/SettingsOverlay.cs:37-47`。
+- 开工时先看 32d 是否已并进集成分支，分区的写法照它的。
