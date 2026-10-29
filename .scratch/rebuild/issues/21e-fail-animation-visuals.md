@@ -165,3 +165,15 @@ leader 审了 diff（`failDrop.ts`、`failDropHook.ts`、两个渲染器的套�
 ## 第二阶段派发（准备好，2026-10-28，leader）
 
 [brief](../lane-reports-2026-10-01/21e-evidence/seg2-brief.md)，haiku max，浏览器通道（README 队列里排在 32c 第二阶段之后）。内容：跑 spec 与 `--repeat-each 3`；spec 头注释里每根拔线在浏览器里各跑一次；视觉循环至少三轮，含故事板一张；回归按改动面分五组。派发前 leader 先把集成分支并进 `lane/21e`。
+
+## 1b-B 分拆与 1b-B1 派发（2026-10-29，leader）
+
+18g 已并进集成分支（`a02c0cf2`），39h 还在浏览器队列里。1b-B 拆成两段：
+
+- **1b-B1 taiko**（[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b1-brief.md)，haiku max，不开浏览器）。派发前 leader 把集成分支 `<pruned>` 并进 `lane/21e`（`93ea9f2c`）。
+- **1b-B2 mania**：等 39h 并进集成分支之后再派。
+
+leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
+- 小节线在 `BarLinePlayfield` 里，没有 `AddNested`（`TaikoPlayfield.cs:47-52`），不掉、不淡；判定文字、鼓卷飞出物、命中光效各在自己的容器里（`:110`、`:149-157`），也不淡。本仓的判定文字现在挂在物件层里，这一段挪到物件层之后的新层。
+- 打击音符、摇铃、鼓卷都绕头部圆心：`DrawableTaikoHitObject<T>` 只覆盖了 `OriginPosition` 的 getter，恒为 `(DrawHeight/2, DrawHeight/2)`（`DrawableTaikoHitObject.cs:129`）；`DrawableDrumRoll.Update` 赋的 `(DrawHeight, DrawHeight)`（`DrawableDrumRoll.cs:181`）写进基类字段，读不出来（`osu-framework` `Drawable.cs:1159-1181`）。实现方动手前再核一遍继承链。
+- taiko 横向滚动，被套用的物件同 catch 一样冻结在套用那一帧再下移 400（单位换算见 brief）。
