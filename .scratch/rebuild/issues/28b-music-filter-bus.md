@@ -198,3 +198,12 @@
 3. 第二阶段的端到端照报告的设计，再加第 1 条的两条进场用例（库是空的、进场筛选即无结果）。
 
 [修复轮 2 brief](../lane-reports-2026-10-01/28b-evidence/28b-2-fix2-brief.md)，haiku max，不开浏览器。
+
+## 28b-2 修复轮 2 审查（2026-10-29，leader）
+
+代码由 leader 按路径提交在 `lane/28b-2`（`02ae5d55`）。leader 读了 diff，单独重跑 `songSelectNoResultsDuck.test.mts` 8/8；实现方的检查链末轮退出 0，单测 4420 条全过。
+
+- **接受**：「占位显示中」= 不在加载中，且库是空的或可见项为 0（`src/screens/songSelectNoResultsDuck.ts`），从假变真的那一刻压一次。三个输入与 `list-loading`、`empty-library`、`no-search-results` 三个分支的条件一致（`SongSelect.svelte:3757-3790`）。拔线两根都红。
+- **接受**：16b 的冻结窗口改为在微任务里认出扫频那一对再开，与探针的 `pick` 共用一个判断（`tests/helpers/loader16b.ts:434-459`）。离线 harness 四种情形工作树版全过；HEAD 版在「压低先建」「只有压低」「扫频低通加缺省 Q 高通」三种情形下失败。浏览器里的时序留给第二阶段实跑。
+- **无结果时能开局**（之前选中的那一行被筛掉时）：与官方一致，官方 `SongSelect.cs:1038-1044` 的注释写的就是用环境选中的谱面开局，不改。
+- **回选歌页重新挂载**：实现方查出回来时选歌页是新实例（`App.svelte:942-943`），搜索与筛选回到初值，官方原样还在（`SongSelect.cs:671-690`）。不在本票范围，登记 **D347** → 新开 **43y**。连带的「回来仍无结果时再压一次」一并归 43y。
