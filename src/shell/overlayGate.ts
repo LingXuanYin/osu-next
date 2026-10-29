@@ -1,0 +1,47 @@
+// 32c 第一阶段（「要建什么」5）：浮层门。记下现在开着哪些浮层，给出「屏幕自己的热键该不该响应」的判断。
+//
+// 只管屏幕的热键（选歌页、主菜单、选择器这些挂在 window 上的 keydown 监听）。壳层的全局动作（Ctrl+T 等，`App.svelte` 的
+// `handleGlobalKeydown`）不经过这里——官方 `GlobalActionContainer` 是 Prioritised 的，全局动作照样生效（`GlobalActionContainer.cs:17`）。
+//
+// 已登记的浮层：
+//   · 'settings'  设置抽屉（`App.svelte` 的 `settingsOpen`）；
+//   · 'jukebox'   点唱机浮层（`Toolbar.svelte` 的 `jukeboxOpen`，经 `onJukeboxOpenChange` 镜像到 `App.svelte`）；
+//   · 'notifications' 通知面板——**本仓没有会抢焦点的通知面板**：`notifications.ts` 的 `trayVisible` 默认 true，
+//     是托盘「是否展开」，不是「有没有浮层盖在上面」（`App.svelte` 里的注释已写明，`mainMenuOverlayOpen` 就是因为误把它折进来才
+//     彻底停摆）。若把它计入，开局就会屏蔽全部屏幕热键。所以 `App.svelte` 不设这一项；它在这里保留，给将来真有抢焦点面板时用。
+
+export type OverlayKind = 'settings' | 'jukebox' | 'notifications'
+
+/** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
+export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boolean {
+  return openOverlays.size === 0
+}
+
+/**
+ * 纯判断：设置抽屉是否必须被关掉。游玩中（`inGameplay`）抽屉开着就是不变量被破坏——抽屉不渲染，但 `inert` 与压暗还在。
+ * `App.svelte` 的 `$effect` 读它，一为真就把 `settingsOpen` 置假。
+ */
+export function drawerMustCloseFor(settingsOpen: boolean, inGameplay: boolean): boolean {
+  return settingsOpen && inGameplay
+}
+
+const openOverlays = new Set<OverlayKind>()
+
+export function setOverlayOpen(kind: OverlayKind, isOpen: boolean): void {
+  if (isOpen) openOverlays.add(kind)
+  else openOverlays.delete(kind)
+}
+
+export function isOverlayOpen(kind: OverlayKind): boolean {
+  return openOverlays.has(kind)
+}
+
+/** 屏幕各 keydown 监听开头调这一行：`if (!screenHotkeysEnabled()) return`。 */
+export function screenHotkeysEnabled(): boolean {
+  return hotkeysAllowedFor(openOverlays)
+}
+
+/** 单测用：清空记录。 */
+export function resetOverlayGateForTest(): void {
+  openOverlays.clear()
+}

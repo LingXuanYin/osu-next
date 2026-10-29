@@ -119,3 +119,19 @@
 **裁定**
 1. 接受。
 2. `tests/helpers/visibility22h4-fixtures.ts` 的注释说「HP 0：整局全漏接也不会失败」，对 taiko 不成立。第二阶段顺手改这一句注释，只改注释。
+
+## 修复轮 B 派发（2026-10-29，leader）
+
+- 32c 关票，集成分支 `<pruned>` 已并进 `lane/46h`（合并提交 `46740820`，自动合并）。
+- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/46-impeccable/46h/fix-b-brief.md)：看回放进结算页时显示那条成绩的日期（`onWatch` 带 `playedAt`），实况局在结算页点「回放」看完回来也显示同一个日期（`lastPlay` 记下）；结算页 screen 的日期只在构造处一处决定；spec 补两条用例，第二阶段再跑。
+
+## 修复轮 B 审查（2026-10-29，leader）
+
+- 接受，提交为 `lane/46h` `ef302eac`。证据在该工作树 `.tmp/46h/evidence/fix-b/`。
+- 读 diff：
+  - `SongSelect.svelte` 只加两行：`onWatch` 的类型、`handleWatch` 传 `record.playedAt`。
+  - `App.svelte`：`lastPlay` 记 `playedAt`。实况局在 `handleFinish` 取的那一刻，与落库同一个值。看回放取 `onWatch` 带来的那个。结算页「回放」再看时，把 `lastPlay` 记的值传给 `handleWatch`。
+  - 结算页 screen 的日期只在构造处一处决定。
+- 检查链：改前、改后都退出 0，单测 4408 条。
+- spec 两条只写不跑，第二阶段跑：`tests/46h-results-statistics.spec.ts:218`（实况局、结算页「回放」、回来日期相同）、`:238`（排行榜点开、日期相同），各带一根拔线。
+- **出处更正**：官方显示日期在 `ExpandedPanelMiddleContent.cs:235-236`，不是上面「要做」裁定 5 写的 `:232-233`（实现方核出，leader 回源确认）。
