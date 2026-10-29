@@ -81,3 +81,10 @@
 - **段 1**（开浏览器，等 10b、28b-2 并入，同改 `SongSelect.svelte`）：共用的背景组件（从过渡屏抽出）、选歌页挂上大背景与交叉淡化、兜底；端到端（显示所选谱面的图、无图兜底、快速切换 10 次后资源回到基线且无控制台错误）与拔线；视觉循环 ≥ 3 轮。端口 42510。
 - **段 2**（开浏览器，段 1 之后，等 32d 并入）：模糊设置项、按住揭示；端到端（模糊开关、揭示与它的反例：右键、面板上按、拖动）与拔线；视觉循环。
 - **段 3**（开浏览器，段 1 之后）：面板背景条带与缓存、D238 与分组标题；端到端（条带与大图同源、展开面板左缘色相不随 `--accent-h` 变）与拔线；视觉循环；关票时核销 D238。
+
+## 段 0 审查（2026-10-29，leader）
+
+- 代码由 leader 按路径提交在 `lane/43q`（`860e3c7c`）：`backgroundVisuals.ts` 加 `selectBackgroundVisual`（压暗恒 0.1，模糊 = 开关开且未揭示时 20，否则 0）与换图的四个常量（旧图淡出 250 ms 线性，新图从 0 淡入 500 ms OutQuint）；新文件 `src/screens/songSelectBackground.ts`：`createRevealMachine`（`idle` / `pending` / `revealed`，转移返回效果、不起计时器；模糊的过渡用 800 ms OutQuint）、`panelStripRect`、`pickPanelBackgroundDifficulty`。
+- leader 回源核了：换图 `BackgroundScreenBeatmap.cs:104-118`（`FadeOut(250)`、`FadeInFromZero(500, Easing.OutQuint)`）；揭示 `SongSelect.cs:970-986`（拖动中到点取消；宽与缩放 1.2、600 ms，淡出 200 ms，都是 OutQuint；页脚隐藏；延迟 200 ms）；模糊过渡 `BackgroundScreenBeatmap.cs:202` 的 `BlurTo(…, BACKGROUND_FADE_DURATION, Easing.OutQuint)`，常量 800（`Graphics/Containers/UserDimContainer.cs:24`）。
+- leader 逐文件重跑单测：`songSelectBackground` 23/23、`backgroundVisuals` 17/17。实现方的拔线 M1–M7 都红在对应用例上（揭示不清模糊、`fire` 不看拖动、触屏进 `pending`、条带取顶部、并列取最后、ceil 改 floor、缺 id 按 Infinity）；检查链退出 0，单测 4580 过、1 跳过。证据在工作树的 `.tmp/43q/evidence/seg0/`，关票时入库。
+- **实现方的问题：谱面 id 为 0 要不要当「没有 id」**。裁定：不另作处理，照 `MinBy` 字面比较。本仓解析器缺 `BeatmapID` 时默认 −1（`src/beatmap/parser.ts:171`），与官方本地谱面的 `OnlineID` 相同；文件里写着 `BeatmapID:0` 时两边都解析成 0，官方也按 0 比较。`import.ts` 里 `<= 0` 的判据是集合替换用的（`beatmapSetId`），不是选图规则。
