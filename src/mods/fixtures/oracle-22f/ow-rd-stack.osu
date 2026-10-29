@@ -1,0 +1,78 @@
+osu file format v14
+
+// Written for this repository (22f, segment A2): not ppy's fixture, not a community map. It exists because no ppy fixture has enough
+// stacked objects, new-combo runs and off-centre jumps to exercise osu!'s Random (OsuModRandom): chains of circles stacked on each other,
+// circles stacked on a slider's end, combos of three and more followed by a new combo (the "section" and "flow change" draws), objects
+// on beats, on downbeats and between beats, a second timing point with a 3/4 meter, jumps to the playfield edges, a spinner between
+// circles, sliders of every path type (linear, perfect curve, bezier, catmull) with one, two and three spans, and sliders too long to
+// fit in the playfield. Design: tools/ref/diffcalc-oracle/README.md.
+
+[General]
+StackLeniency: 0.7
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:7
+ApproachRate:9
+SliderMultiplier:1.6
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,50,1,0
+10000,400,3,2,1,50,1,0
+16000,-50,3,2,1,50,0,0
+17000,-100,3,2,1,50,0,0
+
+[HitObjects]
+// A: circles stacked on each other (250 ms apart, within 3 px), then a separate one
+200,150,500,5,0,0:0:0:0:
+201,151,750,1,0,0:0:0:0:
+200,150,1000,1,0,0:0:0:0:
+300,250,1500,1,0,0:0:0:0:
+// B: a slider with a circle stacked on its end
+100,300,2000,6,0,L|260:300,1,160
+260,301,2500,1,0,0:0:0:0:
+260,300,2750,1,0,0:0:0:0:
+// C: perfect curve, bezier with a repeat
+400,100,3500,6,0,P|450:150|400:200,1,120
+350,250,4500,2,0,B|300:300|250:250|200:300,2,150
+// D: a spinner between circles
+300,200,7000,5,0,0:0:0:0:
+256,192,7500,12,0,8000
+220,220,8250,1,0,0:0:0:0:
+// E: a run of combos (three or more objects followed by a new combo), jumps to the edges
+10,10,8500,5,0,0:0:0:0:
+500,20,8750,1,0,0:0:0:0:
+30,370,9000,1,0,0:0:0:0:
+480,360,9250,5,0,0:0:0:0:
+250,190,9500,1,0,0:0:0:0:
+60,200,9750,1,0,0:0:0:0:
+440,180,9875,1,0,0:0:0:0:
+// F: after the 3/4 timing point (beats every 400 ms, downbeats every 1200 ms)
+200,100,10000,5,0,0:0:0:0:
+260,140,10400,1,0,0:0:0:0:
+320,100,10800,1,0,0:0:0:0:
+380,140,11200,5,0,0:0:0:0:
+320,200,11500,1,0,0:0:0:0:
+260,160,11800,1,0,0:0:0:0:
+200,200,12100,1,0,0:0:0:0:
+140,160,12400,5,0,0:0:0:0:
+80,120,12700,1,0,0:0:0:0:
+140,80,13000,1,0,0:0:0:0:
+// G: sliders too long to fit (480 px horizontal; 320 px vertical), then a short three-span slider
+20,192,14000,6,0,L|500:192,1,480
+256,30,15000,6,0,L|256:350,1,320
+400,300,16000,6,0,L|440:340,3,56.5685424949238
+// H: dense quarter-beat streams
+200,200,17000,5,0,0:0:0:0:
+230,210,17100,1,0,0:0:0:0:
+260,220,17200,1,0,0:0:0:0:
+290,230,17300,1,0,0:0:0:0:
+320,240,17400,5,0,0:0:0:0:
+350,250,17500,1,0,0:0:0:0:
+380,260,17600,1,0,0:0:0:0:
+410,270,17700,5,0,0:0:0:0:
+// I: a catmull slider, last, because lazer optimises catmull paths (Slider sets OptimiseCatmull) and src/beatmap/sliderPath.ts does not
+120,60,19000,6,0,C|170:90|230:60|290:110,1,170
