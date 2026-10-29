@@ -163,6 +163,20 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 
 **星级**：这份夹具上，鼓棒时长对星级没有可观测影响。修前、修后与两处拔线下，它的 20 个星级作业都在 1e-5 内、最大连击精确。
 
+### 自造夹具 `ow-parse-limits.osu`（08e）
+
+不是 ppy 的夹具，也不是社区谱面，是本仓为 `.osu` 数值字段的上限与数字写法（照官方 `Parsing.cs` 与 .NET 的 `NumberStyles`）写的。`Mode: 0`，AR 9、CS 4、OD 7、HP 5。`[Difficulty]` 的 `SliderMultiplier:0,3`（千分位写法，官方得 3）与 `SliderTickRate:1e400`（官方丢弃，得默认 1）；`[TimingPoints]` 第二条的 `TimeSignature` 是 -3（官方整条丢弃）。`//` 注释放在 `osu file format v14` 之后，同 `ow-hidden-stack.osu`。
+
+23 个物件行，官方保留 8 个（1000、2000、3000、4000、20000、21000、22000、23000 ms），其余 15 行每行测一条越界或非法写法：
+
+- 5000、6000：x = ±131073（超上界、超下界）；7000、8000：y = ±131073；
+- 9000：x = `256abc`（尾随字符）；10000：x = `0x10`；11000：x = `Infinity`；12000：y = `NaN`；13000：x 为空；14000：y = `1e400`（溢出）；
+- 15000：时间 = 2147483648（超 int.MaxValue）；16000：采样组没有冒号；
+- 17000：滑条长度 131073；18000、19000：滑条路径顶点 x = ±131073。
+- 边界与保留：3000、4000 的 x = ±131072 官方保留；20000、21000、22000 的 `" 300 "`、`"+200"`、`"1.5E2"` 官方保留（x = 300、200、150）。
+
+物件数与星级由 `src/difficulty/oracle.test.mts`（22 个难度作业）与 `src/modes/oraclePlayable.test.mts`（3 个可玩作业）对照官方覆盖；解析边界的单测在 `src/beatmap/parseNumericLimits.test.mts`。拔线（08e 段一，副本）：去掉 x、y 上限、去掉滑条长度上限、去掉顶点上限、x、y 改回 `Number.parseFloat`，各自都使对应单测与 oracle 作业变红。
+
 ## 产出字段
 
 所有产出文件的头部一致：
