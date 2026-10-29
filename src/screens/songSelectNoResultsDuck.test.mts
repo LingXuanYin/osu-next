@@ -1,41 +1,69 @@
 /**
- * D344：「有结果 → 没结果」的边沿（`songSelectNoResultsDuck.ts`）。
+ * D344：没有结果占位的压低时机（`songSelectNoResultsDuck.ts`）。
  *
- * 调用方的做法：每次看到结果数之后把「这一次有没有结果」记下来（初值 false），再用它判断这一次要不要压。
- * `edgesOver` 照这个做法把一串结果喂进去，逐次返回是否该压。
+ * 调用方的做法（`SongSelect.svelte`）：每次看到输入之后，用 `isNoResultsPlaceholderShown` 算出这一次占位显示着没有，
+ * 再用 `isNoResultsPlaceholderAppearing` 与上一次比，从隐藏变成显示才压；然后把这一次记下来（初值为 false）。
+ * `edgesOver` 照这个做法把一串输入喂进去，逐次返回是否该压。期望值都写成字面量。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isNoResultsEdge } from './songSelectNoResultsDuck.ts'
+import { isNoResultsPlaceholderAppearing, isNoResultsPlaceholderShown } from './songSelectNoResultsDuck.ts'
 
-function edgesOver(samples: readonly boolean[]): boolean[] {
-  let had = false
-  return samples.map((has) => {
-    const edge = isNoResultsEdge(had, has)
-    had = has
+interface Input {
+  loading: boolean
+  /** 库里谱面集的数量（`sets.length`）。 */
+  sets: number
+  /** 可见项的数量（`visible.length`）。 */
+  visible: number
+}
+
+function at(loading: boolean, sets: number, visible: number): Input {
+  return { loading, sets, visible }
+}
+
+function edgesOver(inputs: readonly Input[]): boolean[] {
+  let wasShown = false
+  return inputs.map(({ loading, sets, visible }) => {
+    const isShown = isNoResultsPlaceholderShown(loading, sets, visible)
+    const edge = isNoResultsPlaceholderAppearing(wasShown, isShown)
+    wasShown = isShown
     return edge
   })
 }
 
-test('进场时列表还没有结果（还在加载、或库是空的）：不压。官方在这种时候会压一次（占位初始隐藏），本仓有意不压', () => {
-  assert.equal(isNoResultsEdge(false, false), false)
-  assert.deepEqual(edgesOver([false, false]), [false, false])
+test('占位显示中的判定：加载中一律不显示；库是空的或可见项为 0 才显示', () => {
+  assert.equal(isNoResultsPlaceholderShown(true, 0, 0), false)
+  assert.equal(isNoResultsPlaceholderShown(true, 3, 0), false)
+  assert.equal(isNoResultsPlaceholderShown(false, 0, 0), true)
+  assert.equal(isNoResultsPlaceholderShown(false, 3, 0), true)
+  assert.equal(isNoResultsPlaceholderShown(false, 3, 2), false)
 })
 
-test('从有结果变成没结果：这一刻压一次', () => {
-  assert.equal(isNoResultsEdge(true, false), true)
-  assert.deepEqual(edgesOver([true, false]), [false, true])
+test('进场时库是空的：加载中不压，加载完那一刻压一次（占位初始隐藏，空库也是这个占位）', () => {
+  assert.deepEqual(edgesOver([at(true, 0, 0), at(false, 0, 0), at(false, 0, 0)]), [false, true, false])
 })
 
-test('一直没结果：之后每一次都不压（占位已经显示着，官方也不再压）', () => {
-  assert.deepEqual(edgesOver([true, false, false, false]), [false, true, false, false])
+test('进场筛选即无结果：加载完、第一次筛选没有结果，压一次', () => {
+  assert.deepEqual(edgesOver([at(true, 3, 0), at(false, 3, 0)]), [false, true])
 })
 
-test('从没结果变成有结果：不压；有结果期间也不压', () => {
-  assert.equal(isNoResultsEdge(false, true), false)
-  assert.deepEqual(edgesOver([false, true, true]), [false, false, false])
+test('加载中：即使库是空的或可见项为 0 也不压', () => {
+  assert.deepEqual(edgesOver([at(true, 0, 0), at(true, 3, 0), at(true, 3, 0)]), [false, false, false])
 })
 
-test('有 → 无 → 有 → 无：每一次从有到无的那一刻各压一次', () => {
-  assert.deepEqual(edgesOver([true, false, true, false, false, true, false]), [false, true, false, true, false, false, true])
+test('有 → 无：从有结果变成没结果的那一刻压一次', () => {
+  assert.deepEqual(edgesOver([at(false, 3, 2), at(false, 3, 0)]), [false, true])
+})
+
+test('无 → 有：不压（进场即无结果那一次压过了，之后变成有结果不压）', () => {
+  assert.equal(isNoResultsPlaceholderAppearing(true, false), false)
+  assert.deepEqual(edgesOver([at(false, 3, 0), at(false, 3, 2)]), [true, false])
+})
+
+test('一直无：只压一次（占位已经显示着，官方也不再压）', () => {
+  assert.deepEqual(edgesOver([at(false, 3, 2), at(false, 3, 0), at(false, 3, 0), at(false, 3, 0)]), [false, true, false, false])
+})
+
+test('无 → 有 → 无：压两次（进场即无结果压一次，变成有结果之后再变无结果压一次）', () => {
+  assert.deepEqual(edgesOver([at(false, 3, 0), at(false, 3, 2), at(false, 3, 0)]), [true, false, true])
 })
