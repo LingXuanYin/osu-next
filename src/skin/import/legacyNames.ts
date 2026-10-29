@@ -103,6 +103,17 @@ export const LEGACY_TEXTURE_CANDIDATES: Readonly<Record<string, readonly string[
   'taiko-glow': ['taiko-glow'], // LegacyKiaiGlow.cs:31
   // 鼓卷 tick（D333）：逻辑名自定为 `taiko-roll-tick`；官方是 `GetAnimation("sliderscorepoint", false, false)`（`TaikoLegacySkinTransformer.cs:137-138`）。
   'taiko-roll-tick': ['sliderscorepoint'],
+  // 18b 段 A：旧版命中/漏判动画与小节线。命中精灵是 `GetAnimation(name, animatable: true, looping: false)`
+  // （`TaikoLegacySkinTransformer.cs:172`、`:181`、`:185`）：`animatable` 时先找帧序列第 0 帧 `name-0`，
+  // 找不到才退到裸名（`LegacySkinExtensions.cs:66-84`），与 `taiko-hit-overlay` 同一约定；这里只登记第 0 帧，
+  // 逐帧播放不在这张表里表达。小节线是裸 `GetTexture("taiko-barline")`，不查帧（`LegacyBarLine.cs:17`；
+  // 门 `TaikoLegacySkinTransformer.cs:166`）。
+  'taiko-barline': ['taiko-barline'],
+  'taiko-hit0': ['taiko-hit0-0', 'taiko-hit0'], // 漏判（`getHitName`，`TaikoLegacySkinTransformer.cs:229`）
+  'taiko-hit100': ['taiko-hit100-0', 'taiko-hit100'], // 第 100 档（`:232`）
+  'taiko-hit300': ['taiko-hit300-0', 'taiko-hit300'], // 第 300 档（`:235`）
+  'taiko-hit100k': ['taiko-hit100k-0', 'taiko-hit100k'], // 强击的第二次命中，`$"{hitName}k"`（`:185`）
+  'taiko-hit300k': ['taiko-hit300k-0', 'taiko-hit300k'], // 同上（`:185`）
 
   // catch —— CatchLegacySkinTransformer.cs / LegacyFruitPiece.cs（`FruitVisualRepresentation` 的
   // Pear/Grape/Pineapple/Raspberry 四态分别对应文件名 pear/grapes/apple/orange——官方那两个"apple"/

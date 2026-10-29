@@ -51,6 +51,39 @@ test('getTextureUrl：未映射的逻辑名回退到原样文件名探测', () =
   assert.equal(decodeDataUri(url!), 'fake-bytes:custom')
 })
 
+test('getTextureUrl：旧版 taiko 命中精灵先取帧序列第 0 帧 `name-0`，找不到才退到裸名（TaikoLegacySkinTransformer.cs:181；LegacySkinExtensions.cs:66-84）', () => {
+  const both = new Map([
+    ['taiko-hit100-0.png', bytesOf('frame0')],
+    ['taiko-hit100.png', bytesOf('bare')],
+  ])
+  const frameFirst = new LegacySkinLayer({ files: both, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(frameFirst.getTextureUrl('taiko-hit100')!), 'fake-bytes:frame0')
+
+  const bareOnly = new Map([['taiko-hit100.png', bytesOf('bare')]])
+  const bareFallback = new LegacySkinLayer({ files: bareOnly, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(bareFallback.getTextureUrl('taiko-hit100')!), 'fake-bytes:bare')
+})
+
+test('getTextureUrl：强击 taiko-hit300k 与漏判 taiko-hit0 各自按官方文件名解析；缺的强击图不回落到别的档（TaikoLegacySkinTransformer.cs:172、:185）', () => {
+  const files = new Map([
+    ['taiko-hit300k-0.png', bytesOf('strong300')],
+    ['taiko-hit0.png', bytesOf('miss')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('taiko-hit300k')!), 'fake-bytes:strong300')
+  assert.equal(decodeDataUri(layer.getTextureUrl('taiko-hit0')!), 'fake-bytes:miss')
+  assert.equal(layer.getTextureUrl('taiko-hit100k'), null)
+})
+
+test('getTextureUrl：旧版小节线 taiko-barline 是裸名，不查帧序列（LegacyBarLine.cs:17，GetTexture 裸调用）', () => {
+  const files = new Map([
+    ['taiko-barline-0.png', bytesOf('frame-not-used')],
+    ['taiko-barline.png', bytesOf('barline')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('taiko-barline')!), 'fake-bytes:barline')
+})
+
 test('getSampleUrl：接受候选名列表，按顺序取第一个能解析的，返回 data:audio/wav', () => {
   const files = new Map([['normal-hitnormal.wav', bytesOf('sample')]])
   const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })

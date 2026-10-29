@@ -18,8 +18,11 @@ import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
  *    与 `taiko-bar-right-glow`（`TaikoLegacyPlayfieldBackgroundRight.cs:31`、`:37`），摇铃 `taiko-swell-warning`/
  *    `taiko-swell-circle`/`taiko-swell-approach`（`LegacySwell.cs:54`、`:77`、`:84`），卷轴 `taiko-slider`/
  *    `taiko-slider-fail`（`LegacyTaikoScroller.cs:122`、`:123`），kiai 光 `taiko-glow`（`LegacyKiaiGlow.cs:31`），
- *    鼓卷 tick `taiko-roll-tick`（`sliderscorepoint`，`GetAnimation(…, false, false)` 不传 `maxSize`，`TaikoLegacySkinTransformer.cs:138`）。 */
-function maxDisplaySizeFor(elementName: string): number {
+ *    鼓卷 tick `taiko-roll-tick`（`sliderscorepoint`，`GetAnimation(…, false, false)` 不传 `maxSize`，`TaikoLegacySkinTransformer.cs:138`）；
+ *    18b 段 A 新增的旧版命中与小节线：小节线 `taiko-barline`（`LegacyBarLine.cs:17`，裸 `GetTexture`），漏判 `taiko-hit0`、
+ *    第 100/300 档 `taiko-hit100`/`taiko-hit300` 与强击 `…k`（`GetAnimation(…, true, false)`，`TaikoLegacySkinTransformer.cs:172、:181、:185`），都不传 `maxSize`。 */
+// 导出只为单测（`skinTextureBridge.test.mts`）；生产代码只在本文件内调用。
+export function maxDisplaySizeFor(elementName: string): number {
   switch (elementName) {
     case 'taiko-rollbody':
     case 'taiko-roll-end':
@@ -38,6 +41,12 @@ function maxDisplaySizeFor(elementName: string): number {
     case 'taiko-slider-fail':
     case 'taiko-glow':
     case 'taiko-roll-tick':
+    case 'taiko-barline':
+    case 'taiko-hit0':
+    case 'taiko-hit100':
+    case 'taiko-hit300':
+    case 'taiko-hit100k':
+    case 'taiko-hit300k':
       return Infinity
     default:
       return 160
