@@ -104,7 +104,7 @@
 2. **选中列表的顺序与官方不同**（实现方未核项 i，leader 读码查明）：
    - 官方点一个 mod 时，`UserModSelectOverlay.ComputeNewModsFromSelection` 从面板顺序的候选列表出发，把新加的那个当作重复项移除，再放到末尾（`ModUtils.cs:56-70` 的重复检查）。所以加入后的顺序是「其余按面板顺序，新加的在最后」，移除后是纯面板顺序。
    - 本仓 `activeMods` 一直按点击先后排，移除后保留原来的先后。
-   - 只在 NF 与 EZ 同开时看得出来：官方 EZ 排在 NF 前面时，EZ 先扣命、回满血，HP 条会回满两次。例：先点 NF、再点 EZ、最后点 HR，官方是 EZ 在前，本仓是 NF 在前。
+   - 只在 NF 与 EZ 同开时看得出来：官方 EZ 排在 NF 前面时，EZ 先扣命、回满血，HP 条会回满两次。例：先点 NF、再点 EZ、最后点 HR，官方是 EZ 在前，本仓是 NF 在前。（这个例子错了：EZ 与 HR 互斥，点 HR 会把 EZ 去掉。更正见「22e-2b 审查」。）
    - 进 22e-2b：选中列表的顺序照官方。先普查读 `acronyms` 先后的地方（成绩、回放、底栏的 mod 显示一类），写清每处变不变。
 3. **检查链红的两条，进 22e-2b**：
    - `oracle.test.mts:115` 的覆盖面要每个面板 mod 都有 oracle 行，NF、SD、PF 还没有。2b 在并入最新集成分支之后跑一次 oracle 补上。20c 也在改 oracle 的产物，先并进集成分支的那一方之后，另一方重跑。
@@ -116,3 +116,18 @@
 
 - 21e 已并进集成分支（`d1cdcd47`）。集成分支 `80c3eb01` 已并进 `lane/22e`（合并提交 `08c609f8`，`OsuRuleset.ts`、`TaikoRuleset.ts` 自动合并）。合并态检查链：svelte-check 与三个 tsc 0 错误，单测 4494 条红 2 条，正是「22e-2a 审查」裁定 3 交给本段的那两条（oracle 覆盖面、`scoreMaxCombo` 的 mod 清单）。
 - 照 [brief](../lane-reports-2026-10-01/22e-evidence/seg2b-brief.md) 做，haiku max，不开浏览器：失败即重开（裁定 2）、选中列表的顺序照官方（2a 审查裁定 2）、检查链两条。
+
+## 22e-2b 审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，证据入库在 [22e-evidence/seg2b/](../lane-reports-2026-10-01/22e-evidence/seg2b/)：两份普查笔记、四根拔线、oracle 的运行日志与新旧比对、官方源码副本、检查链（截断）。代码由 leader 按路径提交在 `lane/22e`（`c9a965a5`）。
+
+**leader 复核**
+- 直接：六份单测逐个重跑，`oracle` 243/243、`failMods` 26/26、`catalogue` 23/23、`challengeCatalogue` 23/23、`gameplayPlayState` 28/28、`scoreMaxCombo` 14/14；`difficulty.json` 的 diff 是 37 行加、1 行改（`jobCount` 246 → 282）；读了 `Gameplay.svelte` 与 `failMods.ts` 的 diff。
+- 回源（`pinned-b11b274d`）：`Player.cs:988-1005`：选中的 mod 里有 `RestartOnFail` 为真的，就不起失败演出，下一帧先结算失败的成绩再 `Restart(true)`。`UserModSelectOverlay.cs:32-51` 从面板顺序的候选出发；新加的那个因为在候选里重复出现，被 `ModUtils.cs:51-89` 的重复检查判为无效，先移掉再追加到末尾。`ModEasy.cs:17`：EZ 与 HR 互斥。
+- 实现方的数：拔线 m1–m4 都红；oracle 用官方工具重跑，校准全过，旧的 246 行逐字节不变，新增 36 行都是 NF、SD、PF 单开，星级与最大连击都等于同一夹具的无 mod 行；检查链退出 0，单测 4537 条全过（第一次 `tsc -p tsconfig.tests.json` 段错误退出 139，单独重跑 0，整链重跑 0）。
+
+**裁定**
+1. 失败即重开接受。状态机多一个 `restarting` 状态，效果是停循环音、发起重开，不出失败层、不放失败音效。偏离 1：状态机收一个布尔（`restartOnFail`），由 `Gameplay.svelte` 用选中的 mod 算出，与 `usesResumeGate` 同一写法。偏离 2：官方用 `Schedule` 推到下一帧再重开，本仓在失败那一帧同步发起；当帧的判定已经处理完，没有待处理的判定，看得到的结果相同。
+2. 选中顺序接受。**例子更正**：「先 NF、再 EZ、最后 HR」不成立，EZ 与 HR 互斥，官方结果是 NF、HR。换成「先 NF、再 EZ、最后 HT」：官方是 EZ、NF、HT（第二步之后是 NF、EZ），本仓改前是 NF、EZ、HT，单测钉住了。
+3. oracle 覆盖面：照官方工具重跑补齐，不手写期望值。工具缓存是 leader 从 `20i` 的工作树挪进 `22e` 的工作树的（避免再下载约 2 GB），记在 `<leader-scratch>/moves.txt`。
+4. 22e-3（开浏览器）照实现方列的用例补端到端：PF 打出非最高判定立即重开、不出失败层与失败音效；SD 照旧失败；先 NF、再 EZ、再 HT 时底栏显示 `EZ NF HT`；回放里的 PF 不重开；mania 的 PF：Great 不失败，Good 及以下重开。另加 2a 审查第 5 条的 AC、NF 断言。排在浏览器队列里。
