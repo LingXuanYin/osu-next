@@ -111,3 +111,57 @@ leader 回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
 - **1b-B（18g、39h 并进集成分支之后）**：taiko、mania 两个渲染器。
 
 第二阶段（开浏览器）在 A2 之后跑一次画面与 osu、catch，B 之后再补 taiko、mania。
+
+## 1b-A1 审查（2026-10-28，leader）
+
+实现方报告：[第一轮](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-report.md)、[补做](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-fix-report.md)，证据 [seg1b-a1/](../lane-reports-2026-10-01/21e-evidence/seg1b-a1/)。接受，代码提交在 `lane/21e`（`9544fb4`）。
+
+leader 审了 diff（`GameplayScene.ts`、`Backdrop.ts`、`Gameplay.svelte` 的接线与钩子、`failVisual.ts`、spec 与 helper），裁定与补做：
+
+1. **入场层改成只挂 `contentRoot`**（实现方报的阻塞，批准改 `src/screens/loader/playerEntryLayers.ts`）：
+   - 原来入场层把故事板垫层、玩法根、故事板覆盖层分别挂进自己，会把它们从 `contentRoot` 上摘走，正常进游玩时失败的缩放、旋转、变灰只作用在黑块与遮罩上。
+   - 官方是入场（`PlayerLoader` 移动整个 `Player`）包着失败内容层（`Player` 里的 `FailAnimationContainer`），所以入场层在外、内容层在内。
+   - 入场层的 pivot 与 position 保留：两层都把屏幕中心映到屏幕中心，合起来是 `c + Ls·Cs·R·(p − c)`，不是两次偏移（实现方原来提议去掉，那样入场缩放会绕左上角）。
+   - 新单测 `playerEntryLayers.test.mts` 3 条（层序、`toGlobal` 合成坐标、销毁）；拔线 u2（改回分别挂三个）打红层序与坐标两条。
+2. **钩子加 `playfieldInContent`**：沿 `playfieldRoot` 的父链找 `contentRoot`。S1、S4 断言它为真，堵住同类问题。
+3. **容差改成一整帧**：页面 rAF 里读钩子时，产品的帧循环可能还没跑这一帧，读到的是上一帧的值。实现方据此把各断言的判定窗改成 `[e − dt, e]`。
+4. **`GameplayScene` 的单测拔线补做**：u1a（`setFailContent` 不写缩放）、u1b（`beginFail` 不挂遮罩）各红 1 条。第一轮说副本里解析不到 `pixi.js` 是误判，实现方已更正。
+
+检查：检查链 EXIT 0，`node --test` 4193/4193；逐文件 `failVisual` 7/7、`Backdrop` 22/22、`GameplayScene` 22/22、`playerEntryLayers` 3/3。
+
+第二阶段（开浏览器）要直接看的，本段只有读码：
+- spec S1–S5 没跑过。
+- 故事板图层开了 render group（`layerRenderGroups`），`contentRoot` 的 tint 能不能乘进去，截图时看。
+- 红闪的加法混合；`.hud` 与内容层同一帧写入（S1 的 `.hud` 段假定了这一点）。
+- 读数滞后一帧是按 rAF 注册顺序推的，看注解里的 `frame-interval-median-ms` 与 e 的分布。
+
+### 1b-A2 派发
+
+[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-brief.md)，sonnet xhigh（理由写在 brief 头：osu 对象池改结构、catch 按父物件分组）。leader 回源核过的两点：
+- **catch 的物件被套用之后停止随滚动下落，原地下移 400**（2026-10-28 更正：派发时写成「只转、只缩，不往下掉」，是 leader 读错了帧内顺序；实现方回源读出，leader 复核）：`CompositeDrawable.cs:907-949`（`pinned-framework-2026.629.0`）里 `UpdateAfterChildrenLife()`（`:920`）在子物件的 `UpdateSubTree()`（`:924-936`）之前跑。滚动容器先写滚动轴的坐标（`ScrollingHitObjectContainer.cs:181-193`、`:281-289`），物件自己的 `MoveTo` 后写整个 Position，没到终点之前每帧重写。所以被套用的物件位置冻结在套用那一帧，再按进度下移 400。osu 的物件容器不滚动，下移 400 同样生效。
+- **果实串、香蕉雨整串绕物件区左边缘、开始时刻那一高度转**（`DrawableJuiceStream.cs:22-23`、`DrawableBananaShower.cs:22-23`、`DrawableCatchHitObject.cs:32`、`ScrollingHitObjectContainer.cs:262-268`）；分组用既有的 `indexInBeatmap`。滑条绕滑条头（`DrawableSlider.cs:273-274`），圆与转盘绕中心。
+
+## 1b-A2 审查（2026-10-28，leader）
+
+实现方报告：[seg1b-a2-report.md](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-report.md)，证据 [seg1b-a2/](../lane-reports-2026-10-01/21e-evidence/seg1b-a2/)。接受，代码提交在 `lane/21e`（`b1285dc`）。
+
+leader 审了 diff（`failDrop.ts`、`failDropHook.ts`、两个渲染器的套用与复原、`Gameplay.svelte` 的接线、spec 与 helper），结论：
+
+1. **catch 冻结再下移**：照更正后的官方做。套用那一帧冻结枢轴，之后位置 = 冻结枢轴 + (0, 400 × 画布缩放 × p) + s·R(θp)·(这一帧的原位置 − 这一帧的枢轴)。单测 u4（去掉下移、枢轴照常随滚动）打红 3 条。
+2. **osu 物件层结构**：滑条拆成主体容器（物件层最底）与部件容器（最上），转盘一个容器。叶子绘制顺序与改前一致，单测按叶子类型序列比对。回池复原变换，不清纹理、几何引用。
+3. **只淡物件层**：catch 的接盘、盘上的果实、掉落的果实、命中光效、残影都不淡，单测逐层断言；u5（淡出带上盘上的果实）打红。
+4. **重开靠重建渲染器**（`Gameplay.svelte` `requestRestart` 里 `dispose` 旧的、`createModeRenderer` 新建），不调 `setFailDrop(null)`。
+5. **S4 的 catch 夹具 x 从 256 改成 40**：原来的夹具接盘站在原地就接得住，不会失败。接受。
+6. **spec 从 `src` 引 `createOsuPlayfieldTransform`**，用来把 osu px 的枢轴换成画布坐标。它不是被测对象（被测的是掉落的套用），接受。
+
+检查：检查链 EXIT 0，`node --test` 4227 通过；逐文件 `failDrop` 21/21、osu 6/6、catch 7/7；单测拔线 u1–u5 全红。
+
+第二阶段要直接看的，本段只有读码或推断：
+- S6、S6b、S7、S8 没跑过；spec 层的拔线没跑。
+- 自然播完时物件进度 0.5、物件层透明度 0：按 21d 的减速曲线推出，终点容差 0.03、0.05 没校准。
+- 香蕉雨：分组规则覆盖它，夹具里没有，没测。
+- 失败期间改窗口大小：补画帧用同一个游戏时间再套一次，推断幂等，没有用例。
+
+## 第二阶段派发（准备好，2026-10-28，leader）
+
+[brief](../lane-reports-2026-10-01/21e-evidence/seg2-brief.md)，haiku max，浏览器通道（README 队列里排在 32c 第二阶段之后）。内容：跑 spec 与 `--repeat-each 3`；spec 头注释里每根拔线在浏览器里各跑一次；视觉循环至少三轮，含故事板一张；回归按改动面分五组。派发前 leader 先把集成分支并进 `lane/21e`。

@@ -272,13 +272,10 @@ export async function playCirclesPreciselyUntilTimedIn(
     maxRestarts?: number
     extraDelayMsBeforeClick?: number
     /**
-     * taiko SG 泛化时新增：`SongSelect.svelte` 的 `activeMods`（勾选的 mod 列表）是组件本地
-     * `$state`，`App.svelte` 用 `{#if screen.name === 'select'}` 切屏——整局重开经过
-     * `pause-quit → 'select'` 会让 `SongSelect` 整个卸载重挂载，`activeMods` 回到 `[]`
-     * （`App.svelte` 传回选歌页的 `initialSelection` 只带 `{ setId, difficultyFilename }`，
-     * 不带 mods，见 `App.svelte` `lastSelection` 头注释）。有 mod 勾选前提的调用点（例如 24b
-     * taiko SG）必须传这个回调，在落地选歌页之后、点 `start-difficulty` 之前把 mod 重新勾选回去，
-     * 否则重开后的第 2 次尝试会在"mod 其实没开"的状态下打，测出来的东西就不是原来要测的东西了。
+     * 重开之后的选歌页上，要用到的 mod 可能已经处于选中（22m 起 `activeMods` 在离开选歌页之后保留，
+     * 见 `src/mods/activeMods.ts`）。有 mod 前提的调用点（例如 24b taiko SG）传这个回调，在落地选歌页之后、
+     * 点 `start-difficulty` 之前把 mod 「确保选中」：已经选中的不再点（点了就是取消）。
+     * 否则重开后的那一次尝试会在「mod 其实没开」的状态下打，测出来的东西就不是原来要测的东西了。
      * 不传（默认）保持之前的行为——tracer/results-screen/local-scores 三个既有调用点都不选 mod，
      * 不受影响。
      */

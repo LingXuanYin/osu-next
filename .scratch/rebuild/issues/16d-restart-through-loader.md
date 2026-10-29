@@ -41,3 +41,7 @@
 3. 回归：所有触发重开的既有 spec（开工时 grep `pause-restart`、`requestRestart`），以及 16b、16c 的 spec。
 4. 视觉循环至少 3 轮：普通重开、快速重开的黑层、按住确认的进度。
 5. `npm run check` 退出 0。
+
+## 补记（2026-10-29，leader 审 22e 第一段时）
+
+22e-2b 接上失败时自动重开（PF 默认、开了 Restart 的 SD），走现有的 `requestRestart`，原地重建。本票把重开改成经过渡屏时，这一条照官方是 `Restart(true)`（`Player.cs:1004-1005`），按快速重开处理；接线点见 22e 票面「第一段审查」裁定 2。
