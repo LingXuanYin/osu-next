@@ -1,13 +1,21 @@
 // 16b S2：Player 入场动画的 Pixi 层（数值见 `playerEntry.ts`，层级论证见它的文件头）。
 //
 // 做三件事，全部只在过渡屏流程里发生（`Gameplay.svelte` 收到 `startGate` 才会建这个对象；不传时一个字节都不变）：
-//   1. **入场层**：把故事板垫层、玩法根、故事板覆盖层（`GameplayScene` 里背景之后的三个子节点，顺序不变）重新挂到一个
-//      `Container` 下面，整体缩放（绕画布中心）与淡入。背景不进这一层，所以不缩放、不跟着淡入。
+//   1. **入场层**：把 `GameplayScene` 的内容层（`contentRoot`，21e：故事板垫层 + 玩法根 + 故事板覆盖层 + 失败演出的黑块与遮罩）
+//      整个挂到一个 `Container` 下面，整体缩放（绕画布中心）与淡入。背景不进这一层，所以不缩放、不跟着淡入。
+//      官方结构：`PlayerLoader` 移动的是整个 `Player`，`Player` 里才有 `FailAnimationContainer`（失败内容层），所以入场层在外、内容层在内。
 //   2. **背景压暗层**：背景之上的一块黑色 `Sprite`，`alpha = 1 - 亮度`。它与 `Backdrop` 自己的 dim 是相乘的两层
 //      （`(1 - dim) × 亮度`），对应官方 `FadeColour(Gray(0.8))` 与 `UserDimContainer` 的灰阶是两个独立的颜色乘数。
 //   3. 每帧 `apply(tMs)`：`tMs < 0` = 还在加载页后面等放行（整屏不可见、背景压暗）；`tMs >= 0` 起按 `playerEntryFrameAt` 走。
 //
-// 销毁：入场层的子节点由 `GameplayScene.dispose()` 销毁（销毁子节点会把它从父节点摘掉），所以本对象的 `dispose()` 必须在
+// 层序（stage 上）：`[backdrop.root, loader-background-dim, player-entry[contentRoot]]`。`GameplayScene` 先把 `contentRoot` 加到
+// stage 上，本对象随后 `addChild(dim)`、`addChild(layer)`，再把 `contentRoot` 挪进 `layer`（Pixi 的 `addChild` 会先从原父节点摘掉）。
+//
+// 坐标：`layer` 的 pivot 与 position 都在画布中心，保留——它把入场缩放绕中心做。`contentRoot` 自己也绕中心做失败缩放与旋转，
+// 两层都把屏幕中心映到屏幕中心，合起来是 `c + Ls·Cs·R·(p − c)`（c = 画布中心），不是两次偏移。去掉 `layer` 的 pivot / position，
+// 入场缩放就会绕左上角。
+//
+// 销毁：内容层的销毁由 `GameplayScene.dispose()` 负责（销毁它时会把它从 `layer` 上摘掉），所以本对象的 `dispose()` 必须在
 // `scene.dispose()` **之后**调用，只销毁自己建的两个节点（先摘空再销毁，见项目记忆 feedback-pixi-resource-cleanup-order）。
 
 import { Container, Sprite, Texture } from 'pixi.js'
@@ -24,8 +32,8 @@ export class PlayerEntryLayers {
   #disposed = false
 
   /**
-   * @param stage `pixiApp.app.stage`：`backdrop.root` 已经是它的第一个子节点。
-   * @param scene 已经建好的场景；它的 `under.root` / `playfieldRoot` / `over.root` 被重新挂到入场层下面。
+   * @param stage `pixiApp.app.stage`：`backdrop.root` 已经是它的第一个子节点，`scene.contentRoot` 是第二个（本对象会把它挪进入场层）。
+   * @param scene 已经建好的场景；它的内容层 `contentRoot`（故事板垫层、玩法根、故事板覆盖层）被挂到入场层下面，入场层只挂这一个子节点。
    */
   constructor(stage: Container, scene: GameplayScene, width: number, height: number) {
     this.#width = width
@@ -34,10 +42,7 @@ export class PlayerEntryLayers {
     this.#dim.tint = 0x000000
     stage.addChild(this.#dim)
     stage.addChild(this.#layer)
-    // 与 `GameplayScene` 构造时的顺序一致：故事板垫层 → 玩法根 → 故事板覆盖层。
-    if (scene.under) this.#layer.addChild(scene.under.root)
-    this.#layer.addChild(scene.playfieldRoot)
-    if (scene.over) this.#layer.addChild(scene.over.root)
+    this.#layer.addChild(scene.contentRoot)
     this.resize(width, height)
     this.apply(-1)
   }
