@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {
   argonHitCircleAt,
   argonSpinnerGeometry,
+  argonTickMissAt,
   defaultSpinnerDiscColourKey,
   followCircleAt,
   followPointLinkSkipped,
@@ -335,8 +336,8 @@ test('judgementTextFor：tick 命中与滑条尾不出字（default 与 argon �
   assert.equal(judgementTextFor('default', HitResult.SmallTickHit), null)
   assert.equal(judgementTextFor('argon', HitResult.LargeTickHit), null)
   assert.equal(judgementTextFor('argon', HitResult.SliderTailHit), null)
-  // argon 的 small tick hit 不在 transformer 的 null 列表里，走 ArgonJudgementPiece，描述 "S Tick"
-  assert.equal(judgementTextFor('argon', HitResult.SmallTickHit), 'S TICK')
+  // argon 的 small tick hit 不在 osu 的 8 种池里（OsuPlayfield.cs:78-87），池外不出字（见下面的池外用例）
+  assert.equal(judgementTextFor('argon', HitResult.SmallTickHit), null)
   // LargeTickMiss / IgnoreMiss 在 argon 是圆点，不出字
   assert.equal(judgementTextFor('argon', HitResult.LargeTickMiss), null)
   assert.equal(judgementTextFor('argon', HitResult.IgnoreMiss), null)
@@ -347,7 +348,19 @@ test('judgementTextFor：普通判定的描述（HitResult.cs 的 [Description]�
   assert.equal(judgementTextFor('argon', HitResult.Ok), 'OK')
   assert.equal(judgementTextFor('default', HitResult.Meh), 'MEH')
   assert.equal(judgementTextFor('default', HitResult.Miss), 'MISS')
-  assert.equal(judgementTextFor('argon', HitResult.LargeBonus), 'L BONUS')
+  assert.equal(judgementTextFor('argon', HitResult.Great), 'GREAT')
+})
+
+test('judgementTextFor：osu 只给 8 种判定建池，池外的判定两个皮肤都不出字', () => {
+  // 建池的 8 种：OsuPlayfield.cs:78-87；池外的判定 JudgementPooler.Get 返回 null（JudgementPooler.cs:33-38），
+  // 判定文字只在 OsuPlayfield.cs:197 经池取得，所以池外的判定不出字。Good、Perfect、SmallBonus、LargeBonus 原先会返回文字。
+  for (const variant of ['default', 'argon'] as const) {
+    assert.equal(judgementTextFor(variant, HitResult.Good), null)
+    assert.equal(judgementTextFor(variant, HitResult.Perfect), null)
+    assert.equal(judgementTextFor(variant, HitResult.SmallTickHit), null)
+    assert.equal(judgementTextFor(variant, HitResult.SmallBonus), null)
+    assert.equal(judgementTextFor(variant, HitResult.LargeBonus), null)
+  }
 })
 
 test('judgementTextAt：默认皮肤命中，文字 X 0.8→1.2（1800ms OutQuint），本体 800ms 线性淡出', () => {
@@ -429,6 +442,47 @@ test('argonHitCircleAt：光效关时闪光在 150ms 到峰值、再 150ms 淡�
   near(argonHitCircleAt(1000, false, 1225).flashAlpha, 0.03125)
   near(argonHitCircleAt(1000, false, 1320).wholeAlpha, 0.25) // 640ms 的中点
   near(argonHitCircleAt(1000, false, 1640).wholeAlpha, 0)
+})
+
+// ---------------------------------------------------------------------------------------------
+// Argon 滑条 tick miss 圆点：ArgonJudgementPieceSliderTickMiss.cs:41-47；OsuArgonSkinTransformer.cs:36-38
+// ---------------------------------------------------------------------------------------------
+
+test('argonTickMissAt：τ=0、75、150、300、600、601 的缩放与透明度，判定前为 null', () => {
+  // 手算（官方常数）：
+  //   缩放：ScaleTo(1.4f) 瞬时，ScaleTo(1f, 150, Easing.Out)。Easing.Out(t) = t·(2−t)（DefaultEasingFunction.cs:52）。
+  //         缩放 = 1.4 + (1 − 1.4)·Out(τ/150)，τ ≥ 150 时为 1。
+  //   透明度：FadeOutFromOne(600)，默认 Easing.None（线性，TransformableExtensions.cs:315）。透明度 = 1 − τ/600，τ ≥ 600 时为 0。
+  const at = (tMs: number) => argonTickMissAt(HitResult.LargeTickMiss, 1000, tMs)!
+  // τ=0：Out(0)=0 → 缩放 1.4；透明度 1
+  near(at(1000).scale, 1.4)
+  near(at(1000).alpha, 1)
+  // τ=75：t=0.5，Out(0.5)=0.5·1.5=0.75 → 缩放 1.4 − 0.4·0.75 = 1.1；透明度 1 − 75/600 = 0.875
+  near(at(1075).scale, 1.1)
+  near(at(1075).alpha, 0.875)
+  // τ=150：t=1，Out(1)=1 → 缩放 1.4 − 0.4 = 1；透明度 1 − 150/600 = 0.75
+  near(at(1150).scale, 1)
+  near(at(1150).alpha, 0.75)
+  // τ=300：缩放 1；透明度 1 − 300/600 = 0.5
+  near(at(1300).scale, 1)
+  near(at(1300).alpha, 0.5)
+  // τ=600：透明度到 0；τ=601：仍为 0，缩放 1
+  near(at(1600).alpha, 0)
+  near(at(1601).alpha, 0)
+  near(at(1601).scale, 1)
+  // 判定时刻之前为 null
+  assert.equal(argonTickMissAt(HitResult.LargeTickMiss, 1000, 999), null)
+})
+
+test('argonTickMissAt：IgnoreMiss 同一条曲线；其他判定返回 null（只对 LargeTickMiss、IgnoreMiss 成立）', () => {
+  // IgnoreMiss 与 LargeTickMiss 走同一个 PlayAnimation：τ=75 缩放 1.1、透明度 0.875（手算同上）
+  const ignore = argonTickMissAt(HitResult.IgnoreMiss, 1000, 1075)!
+  near(ignore.scale, 1.1)
+  near(ignore.alpha, 0.875)
+  // 普通 Miss、普通命中、tick 命中都不是圆点
+  assert.equal(argonTickMissAt(HitResult.Miss, 1000, 1075), null)
+  assert.equal(argonTickMissAt(HitResult.Great, 1000, 1075), null)
+  assert.equal(argonTickMissAt(HitResult.LargeTickHit, 1000, 1075), null)
 })
 
 // ---------------------------------------------------------------------------------------------

@@ -113,7 +113,8 @@ export function resolveBeatSyncFrame(source: BeatSyncSource | null, nowMs: numbe
  *   - `:110` 提前量：`currentTrackTime = BeatSyncSource.Clock.CurrentTime + early`，即拍点在时钟到达
  *     `拍点 - early` 时就被「触发」；`early` 在本函数里就是参数 `earlyActivationMs`（`KiaiFlash` 用 80，
  *     `KiaiFlash.cs:22`）。`:107-108` 的倍速修正（`Clock.Rate` 之比）这里不做，等于比值为 1，调用方
- *     的时钟与谱面同速时成立；变速时要由调用方自己换算。
+ *     的时钟与谱面同速时成立；变速时要由调用方自己换算。游玩时两边是同一个带倍速的游玩时钟，比值为 1，
+ *     与官方一致（裁定 5，见票面 17b S1 审查）。
  *   - `:112-113` 计时点与 effect 点都在 `currentTrackTime`（= 时钟 + early）上查：`TimingPointAt` /
  *     `EffectPointAt`，与 `controlPoints.ts` 的同名函数一致（时间早于第一个计时点时取第一个）。
  *   - `:125-128` 拍长 = `TimingPoint.BeatLength / Divisor`，再按 `MinimumBeatLength` 翻倍。两个属性在
@@ -124,9 +125,10 @@ export function resolveBeatSyncFrame(source: BeatSyncSource | null, nowMs: numbe
  *   - `:136-140` `TimeUntilNextBeat = (TimingPoint.Time - t) % beatLength`（C# 取模，符号随被除数），
  *     `<= 0` 时加一拍；`TimeSinceLastBeat = beatLength - TimeUntilNextBeat`。两者等价于「最近一拍不晚于
  *     `t` 的那一拍」，本函数用 `beatPhase()`（JS 取模，结果落在 `[0,1)`）算相位，拍点 = `t - phase * beatLength`。
- *   - `:150` 传给 `OnNewBeat` 的 `effectPoint` 是触发那一帧（`t` 接近拍点，差不到一帧）查到的 effect 点。
- *     纯函数没有触发帧，这里取拍点时刻查 effect 点（`effectPointAt(beatTimeMs)`），差异只在 effect 点的
- *     边界正好落在这一帧之内的情形。
+ *   - `:150` 传给 `OnNewBeat` 的 `effectPoint`，是在触发那一帧查到的（`:113` 每帧查，`:150` 用触发帧的值）。
+ *     拍号变了触发时，那一帧的 `currentTrackTime`（= 时钟 + early，`:110`）刚越过拍点，落在 `[拍点, 拍点 + 一帧)` 里，
+ *     所以取拍点时刻查 effect 点，是一帧趋于 0 的极限。`:142` 在计时点变了时也会触发，那一帧不一定在拍点上；
+ *     本函数只算拍号触发的那一拍，不模拟这种情形。纯函数没有触发帧，这里取 `effectPointAt(beatTimeMs)`。
  *   - `:95` 与 `:119-122`：时钟没在跑（暂停）时官方改用 `TimingControlPoint.DEFAULT` 与 `EffectControlPoint.DEFAULT`
  *     （非 kiai）。纯函数不知道时钟状态，调用方暂停时应当不用这个返回值（或视为 kiai 为假）。
  *
@@ -139,7 +141,7 @@ export interface TriggeredBeat {
   readonly beatTimeMs: number
   /** 这一拍的拍长（毫秒）。 */
   readonly beatLengthMs: number
-  /** 这一拍的 kiai（拍点时刻的 effect 点，见上面 `:150` 那条）。 */
+  /** 这一拍的 kiai：拍点时刻查到的 effect 点（官方在触发那一帧查，取拍点时刻是一帧趋于 0 的极限，见上面 `:150` 那条）。 */
   readonly kiai: boolean
 }
 

@@ -393,11 +393,15 @@ export type JudgementVariant = 'default' | 'argon'
 /**
  * 这个判定出什么字；`null` = 不出字。
  *   default：`DrawableOsuJudgement.cs:92-94`，`IsHit && IsTick` 不出字（`IsTick` 包含滑条尾，`HitResult.cs:248-258`）。
+ *            LargeTickMiss / IgnoreMiss 在默认（Triangles）皮肤下走 `OsuTrianglesSkinTransformer.cs:26-29` 的圆点
+ *            `DefaultJudgementPieceSliderTickMiss`，不是文字。
  *   argon：`OsuArgonSkinTransformer.cs:32-34` LargeTickHit / SliderTailHit 不出字；`:36-38` IgnoreMiss / LargeTickMiss
  *          换成 `ArgonJudgementPieceSliderTickMiss`，那是一个圆点（`ArgonJudgementPieceSliderTickMiss.cs:31-38`），不是文字。
+ * 池：osu 只给 8 种判定建了池（`osu.Game.Rulesets.Osu/UI/OsuPlayfield.cs:78-87`：Great、Ok、Meh、Miss、LargeTickHit、
+ *     SliderTailHit、LargeTickMiss、IgnoreMiss）。判定文字只在 `OsuPlayfield.cs:197` 经池取得；池里没有的判定
+ *     `JudgementPooler.Get` 返回 null（`osu.Game/Rulesets/UI/JudgementPooler.cs:33-38`），不出东西。
+ *     所以 8 种以外的判定（Good、Perfect、SmallTickHit、SmallBonus、LargeBonus 等）一律返回 null。
  * 文字内容：`TextJudgementPiece.cs:32-33`，`Result.GetDescription().ToUpperInvariant()`，描述见 `HitResult.cs` 的 `[Description]`。
- * 没有 `[Description]` 的枚举值（SmallTickMiss、LargeTickMiss、IgnoreMiss、IgnoreHit、ComboBreak、SliderTailHit、None）
- * 框架回退到枚举名（`ExtensionMethods.cs:239-246`）；它们在 DrawableJudgement 里是否出字，本段未核，统一按「不出字」（报告列出）。
  */
 export function judgementTextFor(variant: JudgementVariant, result: HitResult): string | null {
   if (variant === 'default') {
@@ -413,18 +417,8 @@ export function judgementTextFor(variant: JudgementVariant, result: HitResult): 
       return 'MEH'
     case HitResult.Ok:
       return 'OK'
-    case HitResult.Good:
-      return 'GOOD'
     case HitResult.Great:
       return 'GREAT'
-    case HitResult.Perfect:
-      return 'PERFECT'
-    case HitResult.SmallTickHit:
-      return 'S TICK'
-    case HitResult.SmallBonus:
-      return 'S BONUS'
-    case HitResult.LargeBonus:
-      return 'L BONUS'
     default:
       return null
   }
@@ -518,6 +512,39 @@ export function missAlphaAt(part: MissPart, missMs: number, tMs: number, spanDur
       return tweenValue(1, 0, missMs, Math.min(300, spanDurationMs), EASE_NONE, tMs)
     case 'sliderTick':
       return tweenValue(1, 0, missMs, 150, EASE_OUT_QUINT, tMs)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Argon 滑条 tick miss 圆点（LargeTickMiss / IgnoreMiss）：缩放与淡出。圆点颜色由渲染层按判定结果取。
+// ---------------------------------------------------------------------------------------------
+
+/** `ArgonSliderScorePoint.cs:19` 的 `SIZE = 12`；`ArgonJudgementPieceSliderTickMiss.cs:37` 用它作圆点直径（osu!px）。 */
+export const ARGON_TICK_MISS_DIAMETER_PX = 12
+/** `ArgonJudgementPieceSliderTickMiss.cs:35` `Blending = BlendingParameters.Additive`：圆点用加法混合，渲染层据此设混合模式。 */
+export const ARGON_TICK_MISS_BLENDING = 'additive' as const
+
+export interface ArgonTickMissState {
+  /** 圆点缩放倍数：判定瞬间 1.4，之后 150 ms 内 Out 缓动回 1。 */
+  readonly scale: number
+  /** 圆点透明度：600 ms 线性淡出。 */
+  readonly alpha: number
+}
+
+/**
+ * Argon 的 tick miss 圆点在 `tMs` 的状态（`ArgonJudgementPieceSliderTickMiss.cs:41-47` 的 `PlayAnimation`）。
+ *   - `ScaleTo(1.4f)` 瞬时，`ScaleTo(1f, 150, Easing.Out)`：`tweenValue(1.4, 1, missMs, 150, EASE_OUT, tMs)`。
+ *   - `FadeOutFromOne(600)`：默认缓动 `Easing.None`（`TransformableExtensions.cs:315`），线性。
+ *   - 圆点颜色是 `colours.ForHitResult(result)`（`:36`），由渲染层按判定结果取色，这里不写色值；混合方式见 `ARGON_TICK_MISS_BLENDING`。
+ *   - 只对 LargeTickMiss、IgnoreMiss 成立（`OsuArgonSkinTransformer.cs:36-38` 的路由），其他判定返回 null。
+ *   - `tMs < missMs`（判定时刻之前）返回 null。
+ */
+export function argonTickMissAt(result: HitResult, missMs: number, tMs: number): ArgonTickMissState | null {
+  if (result !== HitResult.LargeTickMiss && result !== HitResult.IgnoreMiss) return null
+  if (tMs < missMs) return null
+  return {
+    scale: tweenValue(1.4, 1, missMs, 150, EASE_OUT, tMs),
+    alpha: tweenValue(1, 0, missMs, 600, EASE_NONE, tMs),
   }
 }
 

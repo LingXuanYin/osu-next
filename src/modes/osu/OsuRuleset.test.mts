@@ -496,7 +496,7 @@ function spinAround(ruleset: OsuRuleset, centerX: number, centerY: number, start
   return startMs + totalSteps * stepMs
 }
 
-test('转盘：转够 SpinsRequired 圈 ⇒ Great，RPM 为正数', () => {
+test('转盘：转够 SpinsRequired 圈 ⇒ Great；转动末帧 RPM 约 416.67；判定时刻停转超过 595 ms 后 RPM 归 0', () => {
   const beatmap = singleSpinnerBeatmap()
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(beatmap)
