@@ -49,6 +49,30 @@ export async function armStorageFault(page: Page): Promise<void> {
 }
 
 /**
+ * 读文件失败注入（10b-2c 裁定 2，E-F1）：`Blob.prototype.arrayBuffer` 对名字为 `name` 的文件以 NotReadableError 拒绝，
+ * 模拟「选了之后文件被移走或改动」。只影响那一个文件，其它文件照常读。在 `page.goto` 之前调用。
+ */
+export async function addReadFault10b(page: Page, name: string): Promise<void> {
+  await page.addInitScript(installReadFault10b, name)
+}
+
+/** 页面里执行的读文件注入体，同样只能引用参数。 */
+function installReadFault10b(name: string): void {
+  const original = Blob.prototype.arrayBuffer
+  Blob.prototype.arrayBuffer = function patchedArrayBuffer(this: Blob): Promise<ArrayBuffer> {
+    if ((this as File).name === name) {
+      return Promise.reject(
+        new DOMException(
+          'The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.',
+          'NotReadableError',
+        ),
+      )
+    }
+    return original.call(this)
+  }
+}
+
+/**
  * 页面里执行的注入体。Playwright 把它序列化后在页面里跑，所以不能引用本文件里的任何别的东西——
  * 需要的值全部经 `fault` 参数传进来。
  */
