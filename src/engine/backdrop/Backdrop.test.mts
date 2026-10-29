@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Container, RenderTexture, Sprite } from 'pixi.js'
-import { Backdrop, type BackdropRenderer, type BlurFilterHandle } from './Backdrop.ts'
+import { Backdrop, backdropTint, type BackdropRenderer, type BlurFilterHandle } from './Backdrop.ts'
 import { dimToTint } from './dimTransition.ts'
 import { planBlur, type BlurPlan } from './officialBlur.ts'
 import { makeTexture } from '../storyboardStage/fixtures.ts'
@@ -205,6 +205,43 @@ test('dim：root.tint = Gray(1-dim)；snap 立即到位，retarget 走 OutQuint 
   backdrop.update(1800)
   assert.equal(backdrop.root.tint, 0xffffff)
   assert.equal(backdrop.getState(1800).dim, 0)
+})
+
+test('失败乘子：f = 0.3 时 tint 是 dim 灰阶的 0.3 倍（与 dim 相乘，不替换），回到 1 时复原', () => {
+  const { backdrop } = setup()
+  backdrop.setTargets({ dim: 0.7, blurSigma: 0 }, 0, { snap: true })
+  backdrop.update(0)
+  assert.equal(backdrop.root.tint, 0x4d4d4d)
+  // 手算：dim 0.7 的灰阶 round(0.3 × 255) = 77（0x4d）；77 × 0.3 = 23.1 → 23（0x17）。
+  backdrop.setFailFactor(0.3)
+  backdrop.update(0)
+  assert.equal(backdrop.root.tint, 0x171717)
+  // getState 不含失败乘子：dim 与 tint 仍是平时的值（别的钩子读它们）。
+  assert.equal(backdrop.getState(0).dim, 0.7)
+  assert.equal(backdrop.getState(0).tint, 0x4d4d4d)
+  backdrop.setFailFactor(1)
+  backdrop.update(0)
+  assert.equal(backdrop.root.tint, 0x4d4d4d)
+})
+
+test('失败乘子夹到 [0, 1]：负数当 0，大于 1 当 1', () => {
+  const { backdrop } = setup()
+  backdrop.setTargets({ dim: 0, blurSigma: 0 }, 0, { snap: true })
+  backdrop.setFailFactor(-2)
+  backdrop.update(0)
+  assert.equal(backdrop.root.tint, 0x000000)
+  backdrop.setFailFactor(5)
+  backdrop.update(0)
+  assert.equal(backdrop.root.tint, 0xffffff)
+})
+
+test('backdropTint：factor = 1 时与 dimToTint 逐位相同；dim 0 / 0.5 下乘 0.3 的手算值', () => {
+  assert.equal(backdropTint(0.7, 1), dimToTint(0.7))
+  assert.equal(backdropTint(0, 1), 0xffffff)
+  // dim 0：灰阶 255，× 0.3 = 76.5 → 77（0x4d）。
+  assert.equal(backdropTint(0, 0.3), 0x4d4d4d)
+  // dim 0.5：灰阶 round(127.5) = 128，× 0.3 = 38.4 → 38（0x26）。
+  assert.equal(backdropTint(0.5, 0.3), 0x262626)
 })
 
 test('update 的返回值：画面没变化时为 false，过渡期与脏变更为 true', () => {

@@ -92,3 +92,8 @@
 - **dim 与模糊的设置项**：接到 `Backdrop.setTargets`（`src/engine/backdrop/Backdrop.ts:163`）。
 - **漂移校正**：纯函数还在 `src/screens/background/backgroundVisuals.ts:106-148`。
 - **视频数据**：游玩里的 `videoBytes` 仍未接线（D99）。
+
+## 设置条目的位置（2026-10-29，leader，32d 第一阶段审查第 2 条）
+
+- 设置抽屉的分区与小节由 32d 照官方重排（D345）。本票的背景设置（dim、模糊等）放进「游玩 → 背景」，与官方 `osu.Game/Overlays/Settings/Sections/Gameplay/BackgroundSettings.cs` 一致。
+- 开工时先看 32d 是否已并进集成分支，分区的写法照它的。

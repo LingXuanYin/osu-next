@@ -257,6 +257,53 @@ function scanCol(d: Decoded, stage: Stage, x: number, y0: number, y1: number, is
   return run ? { start: cy(stage, run.start), end: cy(stage, run.end) } : null
 }
 
+/**
+ * 画布坐标 `y` 这一行、`x ∈ [x0, x1]` 里**从左往右第一段**满足 `isColour` 的游程（画布坐标），没有则 null。
+ * 「段」沿用 `scanHorizontalRun` 的口径（相邻命中之间空隙不超过 2 px 算同一段），另加一条：一段至少 2 px 宽才算（抗锯齿孤点不算）。
+ *
+ * 为什么不用最长段（`scanRow`）：鼓卷的第一个 tick 是实心圆，叠在本体之上——官方 `ArgonTickPiece.cs:45-53`（`IsFirstTick` 时是 `Circle`）、
+ * `DrawableDrumRoll.cs:60-64`（tick 容器 `Depth = -1`，在本体之上）。它把头心处的中线切成两段：左段是端头的弧，左缘就是要量的外沿；
+ * 右段是圆右边的本体，窗口里它常比左段长，取最长段就读到了它的左缘，也就是第一个 tick 圆的右缘（18d 失败截图的中线，窗口 [187.5, 292.5]：
+ * 196–213 端头、214–265 实心圆（像素约 (176,165,151)，不满足鼓卷色判据）、266–292 本体；最长段读成 266）。
+ */
+function scanRowOuter(d: Decoded, stage: Stage, y: number, x0: number, x1: number, isColour: (p: Rgba) => boolean): { start: number; end: number } | null {
+  const py = sy(stage, y)
+  let run: { start: number; end: number } | null = null
+  for (let px = Math.max(0, sx(stage, x0)); px <= Math.min(d.width - 1, sx(stage, x1)); px++) {
+    if (isColour(d.getPixel(px, py))) {
+      if (run === null) run = { start: px, end: px }
+      else run.end = px
+    } else if (run !== null && px - run.end > 2) {
+      if (run.end > run.start) return { start: cx(stage, run.start), end: cx(stage, run.end) }
+      run = null
+    }
+  }
+  return run !== null && run.end > run.start ? { start: cx(stage, run.start), end: cx(stage, run.end) } : null
+}
+
+/**
+ * 画布坐标 `x` 这一列、`y ∈ [y0, y1]` 里的鼓卷竖直外沿：**第一段的起点**（上缘）与**最后一段的终点**（下缘）。段的口径同 `scanRowOuter`。
+ * 为什么不用最长段（`scanCol`）：头心处的列被第一个 tick 的实心圆切成上下两段（出处同 `scanRowOuter`），取最长段只会量到其中一段的边。
+ */
+function scanColOuter(d: Decoded, stage: Stage, x: number, y0: number, y1: number, isColour: (p: Rgba) => boolean): { start: number; end: number } | null {
+  const px = sx(stage, x)
+  const segs: { start: number; end: number }[] = []
+  let run: { start: number; end: number } | null = null
+  for (let py = Math.max(0, sy(stage, y0)); py <= Math.min(d.height - 1, sy(stage, y1)); py++) {
+    if (isColour(d.getPixel(px, py))) {
+      if (run === null) run = { start: py, end: py }
+      else run.end = py
+    } else if (run !== null && py - run.end > 2) {
+      if (run.end > run.start) segs.push(run)
+      run = null
+    }
+  }
+  if (run !== null && run.end > run.start) segs.push(run)
+  const first = segs[0]
+  const last = segs[segs.length - 1]
+  return first && last ? { start: cy(stage, first.start), end: cy(stage, last.end) } : null
+}
+
 async function startFixture(page: Page, beatmapSetId: number, longRollLen: number = FX.rollLongLen): Promise<void> {
   await importOszAndStart(page, buildFixtureTaiko18dOsz(beatmapSetId, longRollLen), 'fixture-taiko18d-drumroll')
   // `ResizeObserver` 追加纠正画布尺寸是异步的（同 39d）：等它落定再读舞台尺寸，否则读到的宽高与渲染器用的不是同一份。
@@ -334,7 +381,7 @@ test('18d（D224）：鼓卷中心 y = 轨道中线（与打击音符同一中�
   const decoded = await shot(page, testInfo, 'drumroll-short')
   const headCentreX = hitTargetX
   rec.pixelSamples = { body: pxAt(decoded, stage, headCentreX + r / 2, centreY), track: pxAt(decoded, stage, 500, centreY), aboveRoll: pxAt(decoded, stage, headCentreX + r / 2, centreY - H / 2 - 6) }
-  const centreRow = scanRow(decoded, stage, centreY, headCentreX - r - 8, headCentreX + r + 8, isRollColour)
+  const centreRow = scanRowOuter(decoded, stage, centreY, headCentreX - r - 8, headCentreX + r + 8, isRollColour)
   expect(centreRow, `y=${centreY}（轨道中线）应扫到鼓卷色`).not.toBeNull()
   rec.centreRow = centreRow
   expect(Math.abs(centreRow!.start - (headCentreX - r)), `像素：中线处鼓卷左缘 ${centreRow!.start}，应为头心 ${headCentreX} − 半径 ${r}（半圆的最左点）`).toBeLessThanOrEqual(PIXEL_TOL_PX)
@@ -343,7 +390,7 @@ test('18d（D224）：鼓卷中心 y = 轨道中线（与打击音符同一中�
   const capSamples: { dy: number; expected: number; measured: number | null }[] = []
   for (const frac of [-0.75, -0.5, -0.25, 0.25, 0.5, 0.75]) {
     const dy = frac * r
-    const row = scanRow(decoded, stage, centreY + dy, headCentreX - r - 8, headCentreX + r + 8, isRollColour)
+    const row = scanRowOuter(decoded, stage, centreY + dy, headCentreX - r - 8, headCentreX + r + 8, isRollColour)
     const expected = headCentreX - Math.sqrt(r * r - dy * dy)
     capSamples.push({ dy, expected, measured: row ? row.start : null })
     expect(row, `dy=${dy.toFixed(1)}：应扫到鼓卷色`).not.toBeNull()
@@ -358,7 +405,7 @@ test('18d（D224）：鼓卷中心 y = 轨道中线（与打击音符同一中�
   const capSamplesLong: { dy: number; expected: number; measured: number | null }[] = []
   for (const frac of [-0.75, -0.5, -0.25, 0.25, 0.5, 0.75]) {
     const dy = frac * r
-    const row = scanRow(decodedLong, stage, centreY + dy, headCentreX - r - 8, headCentreX + r + 8, isRollColour)
+    const row = scanRowOuter(decodedLong, stage, centreY + dy, headCentreX - r - 8, headCentreX + r + 8, isRollColour)
     const expected = headCentreX - Math.sqrt(r * r - dy * dy)
     capSamplesLong.push({ dy, expected, measured: row ? row.start : null })
     expect(row, `长卷 dy=${dy.toFixed(1)}：应扫到鼓卷色`).not.toBeNull()
@@ -366,7 +413,7 @@ test('18d（D224）：鼓卷中心 y = 轨道中线（与打击音符同一中�
   }
   rec.capSamplesLong = capSamplesLong
   // 竖直跨度：沿头心所在的列扫，鼓卷占 [中线 − H/2, 中线 + H/2]。
-  const column = scanCol(decoded, stage, headCentreX, centreY - H, centreY + H, isRollColour)
+  const column = scanColOuter(decoded, stage, headCentreX, centreY - H, centreY + H, isRollColour)
   expect(column, '头心处的竖直列应扫到鼓卷色').not.toBeNull()
   rec.column = column
   expect(Math.abs(column!.start - (centreY - H / 2)), `鼓卷上缘 ${column!.start}，应为 ${centreY - H / 2}`).toBeLessThanOrEqual(PIXEL_TOL_PX)
