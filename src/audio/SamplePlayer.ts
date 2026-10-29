@@ -140,7 +140,7 @@ function failSoundFallbackUrl(): string {
  *  方波"嗒"声，起音极快、衰减快，听感接近节拍器/军鼓 rimshot，不与任何一款既有打击音（三角波为主）
  *  混淆。downbeat/非 downbeat 的音高差异由 `playMetronomeClick` 的 `playbackRate` 负责，不在这里
  *  分两个音色。 */
-function metronomeClickSpec() {
+export function metronomeClickSpec() {
   return {
     durationMs: 60,
     decayRate: 8,
