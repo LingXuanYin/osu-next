@@ -15,6 +15,7 @@ import type { UseStore } from 'idb-keyval'
 import {
   StorageOpenError,
   classifyStorageError,
+  isReportedStorageError,
   reportStorageFailure,
 } from './storageFailure.ts'
 
@@ -74,7 +75,9 @@ export function wrapKvOps<T>(useStore: UseStore, where: string): KvStore<T> {
 }
 
 /** 一次操作的失败处理：分类、上报，再把原始错误原样抛出去。`indexedDB` 缺失没有单独的预检：idb-keyval 在打开阶段
- *  同步抛错，markOpenPhase 把它包成 StorageOpenError，这里归成不可用，只上报这一次。 */
+ *  同步抛错，markOpenPhase 把它包成 StorageOpenError，这里归成不可用，只上报这一次。
+ *  上报时 `raw`（原样抛出的那个对象）经 reportStorageFailure 登记为「已上报」（storageFailure.ts 的 reportedErrors，
+ *  WeakSet，只记对象）；`ignoreReportedStorageFailure` 靠这份登记认出它。 */
 async function guarded<R>(where: string, op: () => Promise<R>): Promise<R> {
   try {
     return await op()
@@ -83,6 +86,16 @@ async function guarded<R>(where: string, op: () => Promise<R>): Promise<R> {
     reportStorageFailure(classifyStorageError(err), where, raw)
     throw raw
   }
+}
+
+/**
+ * 「发出去不等」的调用接存储失败用（10b 修复轮 2d 裁定 2）：`attemptAutoplay().catch(ignoreReportedStorageFailure)`。
+ * 分类器已经上报过的原始错误（`guarded` 抛出的那个对象）静默返回——卡片已经在屏幕上了，再抛就是未处理的拒绝（pageerror）；
+ * 其余一律原样 `throw`，不把非存储的错误吞掉。不改存储的契约：读写照样抛，由调用方决定接不接。
+ */
+export function ignoreReportedStorageFailure(err: unknown): void {
+  if (isReportedStorageError(err)) return
+  throw err
 }
 
 /**

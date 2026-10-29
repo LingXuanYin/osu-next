@@ -62,6 +62,7 @@
   import MainMenuButton from './MainMenuButton.svelte'
   import StarFountain from './StarFountain.svelte'
   import MenuTipDisplay from './MenuTipDisplay.svelte'
+  import { ignoreReportedStorageFailure } from '../../storage/kvStore.ts'
 
   /** 主菜单 logo 直径（px）。logo 本体与按钮行里的 `LogoFacade` 占位共用这一个数，见模板注释；
    *  数值定义在 `MenuLogo.svelte`（外发光按它换算比例）。 */
@@ -447,14 +448,14 @@
     // 里再调一次——`attemptAutoplay()` 本身是幂等的（已经在播/用户主动暂停过时都是空操作），
     // 不会因为重复调用产生副作用，恰好覆盖"首次加载时自动播放被浏览器拦截，第一次真实手势后
     // 再启动"这个场景。
-    void attemptAutoplay()
+    attemptAutoplay().catch(ignoreReportedStorageFailure)
 
     // `pointermove` 不是浏览器自动播放策略认可的"用户手势"（且逐帧触发，不适合挂开销），
     // 重试只挂在 `pointerdown`/`keydown`——两者都是浏览器承认的离散手势事件。
     const onActivity = (): void => recordActivity()
     const onGestureActivity = (): void => {
       recordActivity()
-      void attemptAutoplay()
+      attemptAutoplay().catch(ignoreReportedStorageFailure)
     }
     window.addEventListener('pointermove', onActivity)
     window.addEventListener('pointerdown', onGestureActivity)

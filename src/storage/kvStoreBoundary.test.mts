@@ -8,7 +8,7 @@ import { test, afterEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { createStore, promisifyRequest } from 'idb-keyval'
 import type { UseStore } from 'idb-keyval'
-import { createIdbStore, markOpenPhase, wrapKvOps } from './kvStore.ts'
+import { createIdbStore, ignoreReportedStorageFailure, markOpenPhase, wrapKvOps } from './kvStore.ts'
 import { isStorageFailure, setStorageFailureSink } from './storageFailure.ts'
 import type { StorageFailureCategory } from './storageFailure.ts'
 
@@ -212,6 +212,65 @@ test('wrapKvOps：每次失败上报一次（两次失败 = 两条上报）', as
     ['quota', `${WHERE}.set`],
     ['quota', `${WHERE}.set`],
   ])
+})
+
+// ---------------------------------------------------------------------------------------------
+// ignoreReportedStorageFailure（10b 修复轮 2d 裁定 2）：只吞边界已经上报过的原始对象，其余原样抛出。
+// ---------------------------------------------------------------------------------------------
+
+test('ignoreReportedStorageFailure：边界上报过的写失败被吞掉（.catch 之后不再有拒绝），上报只有那一条', async () => {
+  recordReports()
+  const err = new DOMException('quota', 'QuotaExceededError')
+  const kv = wrapKvOps<string>(fakeUseStore(new Map(), { writeError: err }), WHERE)
+  await assert.doesNotReject(kv.set('a', 'v').catch(ignoreReportedStorageFailure))
+  assert.deepEqual(reports, [['quota', `${WHERE}.set`]])
+})
+
+test('ignoreReportedStorageFailure：边界上报过的读失败同样被吞掉（readwrite）', async () => {
+  recordReports()
+  const err = new DOMException('aborted', 'AbortError')
+  const kv = wrapKvOps<string>(fakeUseStore(new Map([['a', 'v']]), { getError: err }), WHERE)
+  await assert.doesNotReject(kv.get('a').catch(ignoreReportedStorageFailure))
+  assert.deepEqual(reports, [['readwrite', `${WHERE}.get`]])
+})
+
+test('ignoreReportedStorageFailure：打开阶段失败（createIdbStore 的 StorageOpenError 之下的原始对象）也被认出并吞掉', async () => {
+  recordReports()
+  const err = new DOMException('denied', 'UnknownError')
+  installFakeIndexedDB({ openAsync: err }, new Map())
+  const kv = createIdbStore<string>('test-db', 'test-store')
+  await assert.doesNotReject(kv.get('a').catch(ignoreReportedStorageFailure))
+  assert.deepEqual(reports, [['unavailable', `${WHERE}.get`]])
+})
+
+test('ignoreReportedStorageFailure：没经过边界的普通 Error 原样抛出（同一个对象）', () => {
+  const err = new Error('not a storage failure')
+  assert.throws(() => ignoreReportedStorageFailure(err), (e: unknown) => e === err)
+})
+
+test('ignoreReportedStorageFailure：没经过边界的 DOMException（名字像存储错误）也照抛——只认上报过的那个对象', () => {
+  const err = new DOMException('x', 'QuotaExceededError')
+  assert.throws(() => ignoreReportedStorageFailure(err), (e: unknown) => e === err)
+})
+
+test('ignoreReportedStorageFailure：非对象（字符串、数字、undefined、null）原样抛出', () => {
+  for (const value of ['boom', 42, undefined, null]) {
+    assert.throws(() => ignoreReportedStorageFailure(value), (e: unknown) => e === value)
+  }
+})
+
+test('ignoreReportedStorageFailure：只认精确的那个对象——包了一层 cause 的新错误不被吞，已上报的那个仍被吞', async () => {
+  recordReports()
+  const raw = new DOMException('quota', 'QuotaExceededError')
+  const kv = wrapKvOps<string>(fakeUseStore(new Map(), { writeError: raw }), WHERE)
+  const thrown = await kv.set('a', 'v').then(
+    () => undefined,
+    (e: unknown) => e,
+  )
+  assert.equal(thrown, raw)
+  const wrapper = new Error('wrapper', { cause: raw })
+  assert.throws(() => ignoreReportedStorageFailure(wrapper), (e: unknown) => e === wrapper)
+  assert.doesNotThrow(() => ignoreReportedStorageFailure(raw))
 })
 
 // ---------------------------------------------------------------------------------------------
