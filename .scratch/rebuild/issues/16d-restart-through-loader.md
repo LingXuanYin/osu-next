@@ -101,3 +101,47 @@
 ## 段 2 派发（2026-10-30，leader）
 
 - 不开浏览器，haiku max，工作树 `lane/16d`，起点是集成分支 `07640050`。[brief](../lane-reports-2026-10-01/16d-evidence/seg2-brief.md)。
+
+## 段 2 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/16d`（`e635502e`）。**先不并入集成分支**：危险确认框（`ConfirmDialog.svelte`）用的同一份按住曲线，松开时照官方多停 200 ms，42 的端到端（`tests/42-confirm-dialog.spec.ts` 的模型曲线与回落段）按旧曲线写。段 3 一起改、一起跑，再并入。证据入库在 [16d-evidence/seg2/](../lane-reports-2026-10-01/16d-evidence/seg2/)，规则表是 `rules.txt`。
+
+**做了什么**
+- `playerLoaderRules.ts`：
+  - 去抖照官方，进入去抖的那一帧定值；
+  - 快速重开的黑层不透明度、内容不透明度、返回钮可见，输入是重开以来的时刻。
+- `holdToConfirm.ts`：
+  - 激活时长作参数，缺省 500（危险档，`ConfirmDialog` 不传参，按下曲线不变），快速重开、快速退出传 200（`OsuConfigManager.cs:191`）；
+  - 松开先停 200 ms，再 200 ms InSine 回落；已触发不回落；
+  - 覆盖层不透明度与音量压低都是 `progress × finalFillAlpha`（两个按住覆盖层取缺省 1）。
+- `skipOverlayModel.ts`：自动跳过前奏的 200 ms 循环，第一次检查就不可用则作废。
+- spec：故事 400 照官方改写；「裁定措辞与官方实现不符，按官方写」一节加一条。
+
+**leader 核过的**
+- 读了 `holdToConfirm.ts` 的全部 diff，对照官方：
+  - `HoldToConfirmContainer.cs`：激活时长 `:79-82`、按下 `:97`、松开 `:103-114`、`fadeout_delay` `:29`；
+  - `OsuConfigManager.cs:191` 的缺省 200。
+  - 停住期间再按下，从停住的值接着走，与官方 `BeginConfirm` 读当时的 `progress.Value` 一致。
+- 逐文件重跑 4 份单测，都绿：`holdToConfirm` 18、`playerLoaderRules` 36、`skipOverlayModel` 51、`loaderTimeline` 32。
+- 读了 spec 的两处改动。
+
+**实现方的读数**（没有逐条重跑）
+- 改之前红的消息在 `red-A-*`、`red-B-*`。
+- 拔线 M1–M5 都红（`mutations.txt`）：
+  - M1：去抖回到「快速即 0」；
+  - M2：黑层不等 50 ms；
+  - M3：松开不停 200 ms；
+  - M4：压低量不乘 `finalFillAlpha`；
+  - M5：第一次就不可用时不作废。
+- `npm run check` 退出 0，单测 4962/4962。第一次后台跑时 npm 包装进程段错误（exit 139），前台重跑没有复现。
+- D-OPEN：暂停层开着时按住快速重开键照样生效。依据是源码推断：暂停只停游戏时钟，不挡快捷键，按住覆盖层不跟游戏时钟走。段 3 的端到端要有一条断言它。
+
+**改了的已有断言**（理由都是裁定 3 与 `PlayerLoader.cs:734`）
+- `holdToConfirm`：「中途松开」「pending」改成先停 200 ms；「进度已经到 1」加了不回落的断言。
+- `playerLoaderRules`：「快速即 0」换成两条：内容没淡入时 0，已淡入时 500。
+
+**留给段 3 的**
+- `gameplayPlayState.ts:250` 的 `canRestartFrom` 现在只认暂停与失败，要加游玩中（按住快速重开），单测 `gameplayPlayState.test.mts:203-207` 跟着改。
+- `loaderTimeline.ts:114` 忽略 `quickRestart`，单测 `loaderTimeline.test.mts:265-266` 锁着「等同普通」；`PlayerLoader.svelte:240` 写死 `quickRestart: false`。
+- `sinceRestartMs` 的零点取过渡屏恢复的时刻（`PlayerLoader.cs:408`），不取 `Restart()` 的时刻。
+- 42 的端到端按新曲线改并复跑；压低音量（等 28b-2）、结算页（等 46h）、设置项（等 32d、18b）、闲置计时、重开音效照第一阶段审查的裁定。
