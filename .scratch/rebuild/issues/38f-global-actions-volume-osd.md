@@ -99,3 +99,31 @@
    - 本票的分发表先不给这三个动作登记处理器，单测与 spec 都不写。「要建什么」第 2 条的皮肤部分、「验收」第 2 条「按皮肤切换键」作废，由 39l 承接。
 2. **三条音量键照官方不进追踪集。** 官方的音量不是 `TrackedSetting`，调音量的反馈走音量浮层，不走设置变更提示条。「要建什么」第 5 条的音量部分作废。皮肤切换进追踪集也随第 1 条挪到 39l。
 3. 静音：本仓没有静音。照实现方核过的做法，写 `volumeMaster = 0` 并记住原值，取消静音时还原；不改 `src/audio/audioSettingsBridge.ts`。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里；规则表与证据在 `lane/38f` 工作树的 `.tmp/38f/evidence/seg1/`（`notes-01-rules.txt` R1–R60）。代码由 leader 按路径提交在 `lane/38f`（`68864901`，9 个文件）。没开浏览器，spec 没跑。
+
+**leader 复核**
+- 直接：逐文件重跑单测，`volumeControl` 29/29、`globalActions` 11/11、`musicHotkeys` 10/10、`osd` 8/8。实现方的检查链第 4 次退出 0，单测 4315 全过。
+- 回源：
+  - `VolumeMeter.cs:311-385`：步长 0.01，乘子先用后乘 1.8、封顶 5，150 ms 不动就复位；`adjustVolume` 与它一致，连按序列 0.01、0.018、0.0324、0.05。
+  - `GameplayScrollWheelHandling.cs`、`OsuConfigManager.cs:120`：官方 `MouseDisableWheel` 默认关，游玩中滚轮默认调音量。
+  - `OsuGame.cs:1624`：F10（`ToggleGameplayMouseButtons`）由 `OsuGame` 处理；`ToolbarMusicButton.cs:105-110`：工具栏音乐按钮上滚轮调音量。
+- 拔线 u1–u5 全红，读了表与红的消息。
+
+**裁定**
+1. 接受。
+2. **首个音量键只出浮层、不改音量**：照官方（`VolumeOverlay.cs:100-112`）。票面「按 Alt+↑ → 音量变化且提示条出现」是写票时的简写，作废；T2 照官方。
+3. **静音照官方不落盘**：官方静音在输出端乘 0，存储的音量不变，也不持久化。第一阶段写 `volumeMaster = 0` 的做法刷新后会丢原值，第二阶段改：静音是运行时状态，在音频桥的输出端乘 0。授权第二阶段改 `src/audio/audioSettingsBridge.ts`（只加静音的乘数），`volumeControl.ts` 的静音同步改。第一阶段中途裁定第 3 条作废。
+4. **游玩中全局键**：`App.svelte:271` 的 `if (inGameplay) return` 让全局键在游玩中整体让位，官方 `OsuGame.OnPressed` 不按屏幕挡，游玩中音量键照常。第二阶段照官方：分发器不带这条守卫；游玩里有别的绑定与全局键冲突的，照官方的处理顺序核一遍，写进报告。
+5. **截图**（D303 的 `takeScreenshot`）：采用实现方的建议。画布这一帧存成 PNG 下载，文件名照官方 `osu_yyyy-MM-dd_HH-mm-ss.png`（重名加序号），再走通知托盘。不写剪贴板。截图只含画布、不含 DOM 层，写进票面作为浏览器里的偏离。快门音照官方播。
+6. **设置变更提示照官方走独立的 OSD 通道，不进通知托盘**（票面「红线」：不并入 38b）。第二阶段做 OSD 界面（时序照官方 500 + 1500 ms），`osd.ts` 不再往托盘推；`tests/32b-settings-reach-game.spec.ts:305` 读托盘文字的断言照这条改。
+7. 同一个值再写不出提示（官方 `ValueChanged`）：接受。文案接受。
+8. **三处票外的偏离并进本票第二阶段**，登记 D327：
+   - F10 切换游玩鼠标按键：设置项与消费者都在，缺处理器，照 D303 那几条一并接进分发表；
+   - 工具栏音乐按钮上滚轮调音量；
+   - `gameplayScrollLocksVolume` 默认开，官方默认关（`OsuConfigManager.cs:120`），改成默认关。
+9. 浏览器滚轮的 `deltaY`、`deltaMode` 到官方 `ScrollDelta`、`IsPrecise` 的映射，第二阶段实测后定，写进报告。
+
+**第二阶段**：要改 `App.svelte`（32c、21e 在改）、`SongSelect.svelte`、`Gameplay.svelte`、`PlayerLoader.svelte`，排在 32c、21e 并入之后，开浏览器。
