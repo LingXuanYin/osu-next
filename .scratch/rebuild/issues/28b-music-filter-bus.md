@@ -146,3 +146,29 @@
 
 - 不开浏览器，haiku max，照 [brief](../lane-reports-2026-10-01/28b-evidence/28b-2-brief.md) 的第一阶段。工作树 `.claude/worktrees/28b-2`，分支 `lane/28b-2` 起于集成分支 `4ae0312b`（46f、32c、21b-1 都已并入）。
 - `SongSelect.svelte` 另有 `lane/10b`（导入结果）、`lane/46h`（`onWatch`）在改，本段只为 D170 动它；后并入的那一道由 leader 合并。
+
+## 28b-2 第一阶段审查（2026-10-29，leader）
+
+实现方交了第一阶段，接受。提交为 `lane/28b-2` `253313b2`，证据在该工作树 `.tmp/28b-2/evidence/`，第二阶段收尾时入库。没开浏览器。
+
+**leader 复核**
+- 直接：逐文件复跑 `musicBusWiring` 13/13、`AudioManager` 9/9、`jukebox` 84/84、`loaderSweep` 3/3。实现方报的检查链 4410 条全过。
+- 回源：`SongSelect.cs:718-734`（没在播才 `DuckMomentarily(0, …)`，音量 0、`DuckDuration` 0、恢复 800 ms OutQuint）；`DialogOverlay.cs:116-134`。
+- 读 diff：
+  - 接线是 `musicGain → 扫频链 → musicBusOut → duck → masterGain`，扫频与 duck 各动各的边。
+  - `ConfirmDialog.svelte` 跟着 `open` 压低：选歌页的清空成绩框一直挂着，只切 `open`，跟 `open` 才对得上官方的 `PopIn`、`PopOut`。
+  - `SongSelect.svelte` 只加两行。
+
+**实现方要定的几条**
+1. **16b 的探针要改**（`tests/helpers/loader16b.ts` 的 `pick`）：批准。duck 的低通与扫频的低通 Q 相同，进选歌页就建了 duck，探针会先拿到它。按「紧跟一个高通、两者都是扫频 Q」认扫频的低通，产品代码不动。
+2. **`tests/16b-loader-audio.spec.ts:134` 的说明文字**：批准，照新接线改，断言不动。
+3. **打开确认框时会不会断音**：先照现在的做法（惰性建 duck、低通按需挂）。第二阶段在播放中开关确认框，用 `AnalyserNode` 读输出，看有没有一段全零或突跳。量出来再改。
+4. **钩子加 `ctxSec`**：批准，曲线按 AudioContext 时间断言。
+5. 第二阶段端口照 brief：42541。
+
+**新登记 D344 → 28b**：选歌页筛选结果从有变成没有时，官方压低音色。
+- `SongSelect.cs:912-928`：没结果的占位从隐藏变成显示时，调 `DuckMomentarily(400, …)`，参数是音量 1、截止 500、压低 250、恢复 2000。
+- 本仓有这个占位（`SongSelect.svelte:3778` 的 `no-search-results`），没有压低。
+- 同一个机制，放进本段的修复轮。
+
+**修复轮 1**（不开浏览器，haiku max）：上面第 1、2、4 条与 D344。[brief](../lane-reports-2026-10-01/28b-evidence/28b-2-fix1-brief.md)。
