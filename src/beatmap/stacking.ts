@@ -27,7 +27,7 @@ function sliderDurationMs(beatmap: Beatmap, slider: Extract<HitObject, { kind: '
   const scoringDistance = 100 * beatmap.difficulty.sliderMultiplier * difficultyPoint.sliderVelocity
   const velocity = scoringDistance / timingPoint.beatLength
   if (velocity <= 0 || !Number.isFinite(velocity)) return 0
-  const geometry = computeSliderGeometry(slider.controlPoints, slider.expectedDistance)
+  const geometry = computeSliderGeometry(slider.controlPoints, slider.expectedDistance, { optimiseCatmull: true })
   return (slider.slides * geometry.distance) / velocity
 }
 
@@ -47,7 +47,7 @@ function resolve(beatmap: Beatmap): Resolved[] {
   return beatmap.hitObjects.map((object) => {
     const pos = { x: object.x, y: object.y }
     if (object.kind === 'slider') {
-      const geometry = computeSliderGeometry(object.controlPoints, object.expectedDistance)
+      const geometry = computeSliderGeometry(object.controlPoints, object.expectedDistance, { optimiseCatmull: true })
       // 官方 `Slider.EndPosition = Position + CurvePositionAt(1)`（osu.Game.Rulesets.Osu/Objects/Slider.cs:41）：
       // 滑条头位置加上「走完全部 slides 次之后停在哪」的路径坐标。奇数次停在路径终点，偶数次弹回路径起点
       // （`ProgressAt(1)`，osu.Game/Rulesets/Objects/Types/IHasPathWithRepeats.cs）。

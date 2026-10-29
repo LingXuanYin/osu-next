@@ -120,8 +120,10 @@ export interface OsuBeatmapModel {
 // 放心直接调用 `.timingPointAt`/`.difficultyPointAt`，不需要为跨线程场景另开一套查询接口。
 
 function stackOffsetOf(stackHeight: number, scale: number): Vec2f {
-  // `OsuHitObject.StackOffset => new Vector2(StackHeight * Scale * -6.4f)`：int*float*float，逐步 fround。
-  const c = Math.fround(Math.fround(stackHeight * scale) * -6.4)
+  // `OsuHitObject.StackOffset => new Vector2(StackHeight * Scale * -6.4f)`（OsuHitObject.cs:92）：int*float*float，
+  // 逐步 fround。`-6.4f` 是 float32 常数，所以常数也要 fround（12c D361：不 fround 时 double 的 -6.4 让结果与官方差 1 ulp，
+  // 例：CS 1、堆叠高度 2，见 stackOffsetF32.test.mts）。
+  const c = Math.fround(Math.fround(stackHeight * scale) * Math.fround(-6.4))
   return vec2f(c, c)
 }
 
@@ -263,7 +265,7 @@ function buildSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'sl
   const unstackedPos = vec2f(sliderObj.x, sliderObj.y)
   const stackedPos = addF(unstackedPos, stackOffset)
 
-  const geometry = computeSliderGeometry(sliderObj.controlPoints, sliderObj.expectedDistance)
+  const geometry = computeSliderGeometry(sliderObj.controlPoints, sliderObj.expectedDistance, { optimiseCatmull: true })
   const pathDistance = geometry.distance
 
   // 官方 `ConvertHitObjectParser.createSlider`：零长度滑条的 repeatCount 重置为 0（`Precision
