@@ -146,3 +146,9 @@
 
 - 22l 第一阶段查出：`closestBeatDivisor` 用严格比较，官方带 1e-7 容差，约 2.6% 的时刻给出不同的除数（例：拍长 500、时刻 10670，官方 3，本仓 9）。本票正在改 `beatSnapColour.ts`，所以在这里修。
 - haiku max，不开浏览器；官方测试向量、22l 的夹具与扫描都进单测，带拔线。[brief](../lane-reports-2026-10-01/20b-evidence/segA2-brief.md)。工作树重建，起点是集成分支并进 `lane/20b` 之后。
+
+## A 段修复轮 2 审查（2026-10-29，leader）
+
+- 代码由 leader 按路径提交在 `lane/20b`（`07f63d27`）。leader 读了 `beatSnapColour.ts` 的 diff（容差常量、`MAX_VALUE` 初值、比较式各带官方出处），重跑 `beatSnapColour.test.mts` 19/19。
+- 实现方的数：官方 `ClosestBeatDivisorTest.cs` 五组向量、22l 的 11 条夹具、约 8.7k 点的扫描都进了单测；拔线（改回严格比较）红 3 条：官方近似除数那组的 t=7337.84、夹具的 t=167、扫描的 t=166.67，都是官方 3、严格比较 9。检查链退出 0，单测 4611 条全过。证据在工作树的 `.tmp/20b/evidence/segA2/`，关票时入库。
+- **A 段与修复轮提前并入集成分支**（不等 B 段）：A 段的模块大多还没有调用方，只有 `beatSnapColour.ts` 被 mania 渲染器用着，改动是色板分组（6 与 12 分开）和这次的容差，都是向官方靠。并入前在浏览器通道里跑一次用到它的 spec（`39d-mania-legacy-texture-sizes`）与 mania 的游玩 spec，排在 10b 修复轮 2c 之后。并入后 22l 段 1 就可以从集成分支取它。
