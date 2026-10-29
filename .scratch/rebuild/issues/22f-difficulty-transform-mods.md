@@ -45,3 +45,8 @@
   - 随机数用的是 .NET 的 `System.Random(int)`，算法不在参照树里。同种子要得到与官方相同的序列，得照 .NET 源码移植；开工时定。
   - taiko 的 SW 与 RD 互斥（`TaikoModSwap.cs:23`）。SW 归 22k，谁后上谁加互斥组。
   - 解析出来的种子要随回放存下（本票「要建什么」第 4 条），设置项走 22i 的模型。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 第一阶段只读、不开浏览器（haiku max），不等 22i：DA、MR、RD 四个模式的官方规则表（taiko 没有 MR、catch 没有 RD 要回源核实），RD 每个模式用随机数的调用序列，.NET 8 `System.Random(int)` 的算法与有没有现成的期望向量（从 dotnet/runtime v8.0.0 取源码，不在本机跑 `dotnet`），组合顺序里的相位，本仓现状与在制分支的重叠，分段建议。[brief](../lane-reports-2026-10-01/22f-evidence/seg1-brief.md)；借 leader 工作树只读，笔记写在它的 `.tmp/22f/`。
+- 实现照票面「阻塞于」：DA 的设置项等 22i 并入；`applyModsToBeatmap.ts` 与 22e 串行。
