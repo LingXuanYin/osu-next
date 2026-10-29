@@ -117,7 +117,7 @@
 
 ## A 段审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里，证据在 `lane/20b` 工作树的 `.tmp/20b/evidence/segA/`（拔线 m1–m6 的 diff 与输出、检查链终检），关票时入库。代码由 leader 按路径提交在 `lane/20b`（`2c95dc0d`）。
+实现方的报告写在返回文本里，证据在 `lane/20b` 工作树的 `.tmp/20b/evidence/segA/`（拔线 m1–m6 的 diff 与输出、检查链终检），关票时入库。代码由 leader 按路径提交在 `lane/20b`（`6fc09785`）。
 
 **leader 复核**
 - 直接：四个单测文件逐个重跑，`scrollSpeed` 20/20、`scrollDirection` 8/8、`argonHoldHighlight` 12/12、`beatSnapColour` 12/12。
@@ -136,7 +136,7 @@
 
 ## A 段修复轮 1 审查（2026-10-29，leader）
 
-- 代码由 leader 按路径提交在 `lane/20b`（`ad7e0163`）。`actualTimeRangeMs` 的参数改成判定线位置，分子 `768 − 判定线位置`，注释引官方 `:172` 原句。leader 读了 diff，重跑 `scrollSpeed.test.mts` 24/24。
+- 代码由 leader 按路径提交在 `lane/20b`（`e4eb681d`）。`actualTimeRangeMs` 的参数改成判定线位置，分子 `768 − 判定线位置`，注释引官方 `:172` 原句。leader 读了 diff，重跑 `scrollSpeed.test.mts` 24/24。
 - 实现方的数：检查链退出 0，单测 4444 条全过；拔线 m2 反做（分子用滚动长度）红 8 条，两条夹取用例在副本下仍绿，是因为两边都夹到上下界，预期之内。
 - 证据入库在 [20b-evidence/segA/](../lane-reports-2026-10-01/20b-evidence/segA/)（A 段与修复轮 1；三份检查链输出按头尾节选入库）。
 - **B 段接线时要记的**：本仓无皮肤时判定线位置是 150（`ManiaPlayfieldRenderer.ts:120`），官方是 110，速度 8 时跨度 1379 ms 对官方 1469 ms。这是 D348（内置几何 → 20j）的一部分，B 段照渲染器的实际值传，不在公式里改。
@@ -149,6 +149,12 @@
 
 ## A 段修复轮 2 审查（2026-10-29，leader）
 
-- 代码由 leader 按路径提交在 `lane/20b`（`07f63d27`）。leader 读了 `beatSnapColour.ts` 的 diff（容差常量、`MAX_VALUE` 初值、比较式各带官方出处），重跑 `beatSnapColour.test.mts` 19/19。
+- 代码由 leader 按路径提交在 `lane/20b`（`bf2a970e`）。leader 读了 `beatSnapColour.ts` 的 diff（容差常量、`MAX_VALUE` 初值、比较式各带官方出处），重跑 `beatSnapColour.test.mts` 19/19。
 - 实现方的数：官方 `ClosestBeatDivisorTest.cs` 五组向量、22l 的 11 条夹具、约 8.7k 点的扫描都进了单测；拔线（改回严格比较）红 3 条：官方近似除数那组的 t=7337.84、夹具的 t=167、扫描的 t=166.67，都是官方 3、严格比较 9。检查链退出 0，单测 4611 条全过。证据在工作树的 `.tmp/20b/evidence/segA2/`，关票时入库。
 - **A 段与修复轮提前并入集成分支**（不等 B 段）：A 段的模块大多还没有调用方，只有 `beatSnapColour.ts` 被 mania 渲染器用着，改动是色板分组（6 与 12 分开）和这次的容差，都是向官方靠。并入前在浏览器通道里跑一次用到它的 spec（`39d-mania-legacy-texture-sizes`）与 mania 的游玩 spec，排在 10b 修复轮 2c 之后。并入后 22l 段 1 就可以从集成分支取它。
+
+## A 段提前并入（2026-10-29，leader）
+
+- 并入前在 `lane/20b`（`bf2a970e`）上跑浏览器检查：`39d-mania-legacy-texture-sizes`、`39c-mania-skin`、`20f-mania-note-lock`、`22d-mania-rate-hit-windows`、两份 `22h4-mania`、`39b-imported-skin-gameplay`，31/31（[a-premerge/run.txt](../lane-reports-2026-10-01/20b-evidence/a-premerge/run.txt)）。
+- 并进集成分支 `e84c0077`：A 段只改了 mania 的四个纯函数模块与单测，与集成分支在合并基 `b4903c36` 之后的改动没有重叠。合并态检查链退出 0，单测 4675 全过（[a-merge/](../lane-reports-2026-10-01/20b-evidence/a-merge/)）。
+- B 段仍等 39h、32d；`lane/20b` 留着，B 段从它接着做。
