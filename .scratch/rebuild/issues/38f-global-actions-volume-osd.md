@@ -127,3 +127,5 @@
 9. 浏览器滚轮的 `deltaY`、`deltaMode` 到官方 `ScrollDelta`、`IsPrecise` 的映射，第二阶段实测后定，写进报告。
 
 **第二阶段**：要改 `App.svelte`（32c、21e 在改）、`SongSelect.svelte`、`Gameplay.svelte`、`PlayerLoader.svelte`，排在 32c、21e 并入之后，开浏览器。
+
+**第二阶段补一条（2026-10-29，leader，32c 2b 审查时查出）**：`src/settings/osd.ts` 头注释里的官方路径 `osu.Game/Overlays/OSD/OnScreenDisplay.cs` 在 `pinned-b11b274d` 里不存在，应为 `osu.Game/Overlays/OnScreenDisplay.cs`（`TrackedSettingToast` 才在 `Overlays/OSD/`）。`lane/38f` 重写过这个文件，第二阶段核一遍，错的一并改。
