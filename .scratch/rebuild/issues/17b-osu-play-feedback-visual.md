@@ -52,7 +52,7 @@
 
 ## 第一阶段派发（2026-10-29，leader）
 
-- 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/17b-evidence/seg1-brief.md)。工作树 `.claude/worktrees/17b`，分支 `lane/17b`，起于 `lane/21e` 的 `d60f4795`（osu 渲染器已含 21e 1b-A2 的对象池结构）。`OsuPlayfieldRenderer.ts` 现在归 21e，本票写代码要等 21e 并进集成分支；先把七块规则表与设计做出来。
+- 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/17b-evidence/seg1-brief.md)。工作树 `.claude/worktrees/17b`，分支 `lane/17b`，起于 `lane/21e` 的 `9f597fa6`（osu 渲染器已含 21e 1b-A2 的对象池结构）。`OsuPlayfieldRenderer.ts` 现在归 21e，本票写代码要等 21e 并进集成分支；先把七块规则表与设计做出来。
 - 要实现方核对每一块的 Argon 分支（没导入皮肤时目标是 Argon），并写清与 39f 谁接转盘 RPM。
 
 ## 第一阶段审查（2026-10-29，leader）
@@ -98,12 +98,12 @@
 
 ## S1 派发（2026-10-29，leader）
 
-- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/17b-evidence/s1-brief.md)。工作树 `.claude/worktrees/17b`，起点 `lane/17b` = `d60f4795`。
+- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/17b-evidence/s1-brief.md)。工作树 `.claude/worktrees/17b`，起点 `lane/17b` = `9f597fa6`。
 - 查过各道的三点 diff：`OsuRuleset.ts` 只有 `lane/22e` 改了 3 行，S1 不碰那两处；`src/shell/beatSync.ts` 没有别的道在改。
 
 ## S1 审查（2026-10-29，leader）
 
-实现方交了 S1，接受。提交为 `lane/17b` `592520ea`，证据在该工作树 `.tmp/17b/evidence/s1/`，S2 收尾时入库。没开浏览器。
+实现方交了 S1，接受。提交为 `lane/17b` `19cc3fad`，证据在该工作树 `.tmp/17b/evidence/s1/`，S2 收尾时入库。没开浏览器。
 
 **leader 复核**
 - 直接：逐文件复跑单测，`osuFeedbackCurves` 32/32、`OsuRuleset.feedback` 14/14、`beatSync` 20/20、`OsuRuleset` 33/33。实现方报的检查链 4438 条全过。
@@ -133,7 +133,7 @@
 
 ## S1 修复轮 1 审查（2026-10-29，leader）
 
-- 接受，提交为 `lane/17b` `b7d21b46`。证据在该工作树 `.tmp/17b/evidence/s1-fix1/`。
+- 接受，提交为 `lane/17b` `c296a108`。证据在该工作树 `.tmp/17b/evidence/s1-fix1/`。
 - leader 复跑 `osuFeedbackCurves.test.mts` 35/35。实现方报的检查链 4441 条全过。读 diff：`beatSync.ts` 只改了注释。
 - 与 brief 字面不同的两处，接受：
   - `argonTickMissAt` 多收一个判定结果参数，由函数自己判断只对 `LargeTickMiss`、`IgnoreMiss` 成立。
@@ -141,3 +141,9 @@
 - `judgementTextFor` 照裁定 6 去掉了池外的五个分支（Good、Perfect、SmallTickHit、SmallBonus、LargeBonus），两条旧断言照改。
 - 实现方另查出：默认皮肤（Triangles）的 tick miss 也是圆点，直径 16（`DefaultJudgementPieceSliderTickMiss.cs:44-47`、`DrawableSliderTick.cs:21`）。不做：没导入皮肤时目标外观是 Argon。
 - **S1 并入的时机**：照 18b「第一阶段审查」裁定 8，21e 并入集成分支后，leader 把 `lane/17b`（S1 与本修复轮）先并进集成分支，不等 17b 关票。18b 段 B 与 39j 2d 要用 `latestTriggeredBeat`。
+
+## S1 并入集成分支（2026-10-29，leader）
+
+- 21e 并入后，照「S1 修复轮 1 审查」的时机，`lane/17b`（`c296a108`）并进集成分支（合并提交 `fcbd3b40`）。合并态检查链退出 0：svelte-check 1211 个文件 0 错误，单测 4506 条全过。
+- 并进去的只有纯函数、曲线、`OsuRuleset` 的反馈事件与 `beatSync` 的 `latestTriggeredBeat`，渲染器还没接，界面上看不到变化。18b 段 B、39j 2d 从集成分支取拍函数。
+- S2（渲染器接线，开浏览器）排在浏览器队列里；派发前把集成分支并进 `lane/17b`。

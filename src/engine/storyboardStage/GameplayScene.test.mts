@@ -94,11 +94,13 @@ function makeScene(options: { storyboard?: ReturnType<typeof storyboard> | null;
   return { scene, stage, d, resolved }
 }
 
-test('场景树：背景 < 故事板(underlay) < 玩法根 < 故事板(overlay)；没有故事板时只有背景与玩法根', () => {
+test('场景树：背景在舞台上；内容层（contentRoot）里是 underlay 故事板 < 玩法根 < overlay 故事板；没有故事板时只有玩法根', () => {
   const { scene, stage } = makeScene()
-  assert.deepEqual(stage.children, [scene.backdrop.root, scene.under!.root, scene.playfieldRoot, scene.over!.root])
+  assert.deepEqual(stage.children, [scene.backdrop.root, scene.contentRoot])
+  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.playfieldRoot, scene.over!.root])
   const bare = makeScene({ storyboard: null })
-  assert.deepEqual(bare.stage.children, [bare.scene.backdrop.root, bare.scene.playfieldRoot])
+  assert.deepEqual(bare.stage.children, [bare.scene.backdrop.root, bare.scene.contentRoot])
+  assert.deepEqual(bare.scene.contentRoot.children, [bare.scene.playfieldRoot])
   assert.equal(bare.scene.under, null)
   assert.equal(bare.scene.over, null)
   assert.equal(bare.scene.textures, null)
@@ -110,7 +112,7 @@ test('playfieldRoot 把模式渲染器的 addChildAt(body, 0) 关在自己里面
   const other = new Sprite()
   scene.playfieldRoot.addChild(other)
   scene.playfieldRoot.addChildAt(body, 0) // OsuPlayfieldRenderer.ts:359 的写法
-  assert.equal(stage.children.indexOf(scene.playfieldRoot), 2)
+  assert.equal(scene.contentRoot.children.indexOf(scene.playfieldRoot), 1)
   assert.deepEqual(scene.playfieldRoot.children, [body, other])
   // 舞台根上仍然是背景在最底。
   assert.equal(stage.children[0], scene.backdrop.root)
@@ -247,6 +249,51 @@ test('resize 同时转给背景与两个故事板', () => {
   assert.deepEqual(scene.over!.getCanvasRect(), { x: 160, y: 0, width: 960, height: 720 })
 })
 
+test('内容层中心：pivot 与 position 都在画布中心，resize 之后跟着变（官方 Content 的 Anchor/Origin = Centre）', () => {
+  const { scene } = makeScene()
+  assert.deepEqual([scene.contentRoot.pivot.x, scene.contentRoot.pivot.y], [320, 240])
+  assert.deepEqual([scene.contentRoot.position.x, scene.contentRoot.position.y], [320, 240])
+  scene.resize(1280, 720)
+  assert.deepEqual([scene.contentRoot.pivot.x, scene.contentRoot.pivot.y], [640, 360])
+  assert.deepEqual([scene.contentRoot.position.x, scene.contentRoot.position.y], [640, 360])
+})
+
+test('失败演出：beginFail 之后黑块在内容层第 0 位、遮罩挂上并跟着 resize 改尺寸；setFailContent(null) 之后全部复原', () => {
+  const { scene } = makeScene()
+  scene.beginFail()
+  const black = scene.contentRoot.children[0]
+  assert.equal(black.label, 'fail-black')
+  // Pixi 的 `mask` 类型是 `number | Container | null`，这里按 label 取遮罩子节点，再断言它就是内容层的遮罩。
+  const maskShape = scene.contentRoot.getChildByLabel('fail-mask')
+  assert.ok(maskShape, '遮罩作为内容层的子节点在树上')
+  assert.equal(scene.contentRoot.mask, maskShape, '内容层的遮罩就是那个子节点')
+  // 黑块与遮罩都铺满画布（640 × 480）。
+  assert.deepEqual([black.getLocalBounds().width, black.getLocalBounds().height], [640, 480])
+  scene.resize(1280, 720)
+  assert.deepEqual([black.getLocalBounds().width, black.getLocalBounds().height], [1280, 720])
+  assert.deepEqual([maskShape!.getLocalBounds().width, maskShape!.getLocalBounds().height], [1280, 720])
+
+  scene.setFailContent({ scale: 0.85, rotationDeg: 1, colour: 128 / 255 })
+  assert.equal(scene.contentRoot.scale.x, 0.85)
+  assert.equal(scene.contentRoot.tint, 0x808080)
+  scene.setFailContent(null)
+  assert.equal(scene.contentRoot.scale.x, 1)
+  assert.equal(scene.contentRoot.scale.y, 1)
+  assert.equal(scene.contentRoot.rotation, 0)
+  assert.equal(scene.contentRoot.tint, 0xffffff)
+  // Pixi 的 `mask` 读数是 `_maskEffect?.mask`：摘掉之后是 undefined（不是 null）。判据是「不再是那个遮罩」。
+  assert.ok(scene.contentRoot.mask == null, '遮罩摘掉')
+  assert.equal(scene.contentRoot.children.some((c) => c.label === 'fail-black' || c.label === 'fail-mask'), false, '黑块与遮罩销毁、不再在树上')
+  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.playfieldRoot, scene.over!.root])
+})
+
+test('失败演出的旋转以弧度写进 Pixi（1° = π/180 弧度）', () => {
+  const { scene } = makeScene()
+  scene.setFailContent({ scale: 1, rotationDeg: 1, colour: 1 })
+  assert.ok(Math.abs(scene.contentRoot.rotation - Math.PI / 180) < 1e-12)
+  assert.equal(scene.contentRoot.tint, 0xffffff)
+})
+
 test('测试钩子：读 + 写 + 摘除；dispose 也会摘；覆盖经钩子生效', () => {
   const { scene } = makeScene()
   const host: HookHost = {}
@@ -285,13 +332,17 @@ test('dispose：舞台清空、故事板精灵与纹理缓存、背景图句柄�
   const under = scene.under!
   const over = scene.over!
   const playfield = scene.playfieldRoot
+  const content = scene.contentRoot
   const textureHandles = [...d.handles]
+  scene.beginFail()
   scene.dispose()
   scene.dispose()
   assert.equal(stage.children.length, 0)
   assert.equal(under.root.destroyed, true)
   assert.equal(over.root.destroyed, true)
   assert.equal(playfield.destroyed, true)
+  assert.equal(content.destroyed, true, '内容层在最后销毁')
+  assert.ok(content.mask == null, '销毁前遮罩引用已摘掉（Pixi 读数为 undefined）')
   assert.equal(scene.backdrop.root.destroyed, true)
   assert.ok(textureHandles.length >= 6)
   assert.ok(textureHandles.every((h) => h.disposed), '故事板纹理与背景图纹理都要销毁')

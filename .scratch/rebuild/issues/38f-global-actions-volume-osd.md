@@ -133,3 +133,8 @@
 ## 补充（2026-10-29，leader，32c 2c 审查）
 
 - Ctrl+N（`toggleNotifications`）的处理器走 `src/App.svelte` 的 `handleToolbarNotifications`，与点工具栏通知按钮是同一条路：抽屉开着时关抽屉、展开托盘（官方热键就是点这个按钮，`osu.Game/Overlays/Toolbar/ToolbarNotificationButton.cs:27` 的 `Hotkey`）。见 `rebuild/issues/32c-settings-side-drawer.md`「第二阶段 2c 审查」第 3 条。
+
+## 与 32d 的合并约定（2026-10-29，leader）
+
+- 32d 2b 会往 `src/settings/osd.ts` 的 `DISPLAY_NAMES` 与 `ENUM_VALUE_LABELS` 各加一项帧率上限（键 `frameSync`，tracked，照 `osu.Framework/Configuration/FrameworkConfigManager.cs:62`）。本票重写 `osd.ts` 时保留这两项；两边谁先并入，后并的一方由 leader 合并时补上。
+- Ctrl+F7 循环切换帧率上限是 D346，归本票第二阶段（32d 第一阶段审查裁定 1）。

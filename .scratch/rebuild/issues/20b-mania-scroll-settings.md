@@ -114,3 +114,35 @@
 ## A 段派发（2026-10-29，leader）
 
 - 工作树 `.claude/worktrees/20b`（分支 `lane/20b`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/20b-evidence/segA-brief.md)。档位 haiku max，不开浏览器，只做纯模块与单测，外加 `beatSnapColour.ts` 的分组与文件头。
+
+## A 段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，证据在 `lane/20b` 工作树的 `.tmp/20b/evidence/segA/`（拔线 m1–m6 的 diff 与输出、检查链终检），关票时入库。代码由 leader 按路径提交在 `lane/20b`（`2c95dc0d`）。
+
+**leader 复核**
+- 直接：四个单测文件逐个重跑，`scrollSpeed` 20/20、`scrollDirection` 8/8、`argonHoldHighlight` 12/12、`beatSnapColour` 12/12。
+- 实现方的数：检查链退出 0，单测 4440 条全过；拔线 m1–m6 都红。
+- 回源：`ArgonHoldNoteHittingLayer.cs:28-54`（等下一个 160 倍数、OutSine 升到 1 再 InSine 降到 0.5 循环、松手 `FadeOut(80)`）；`Color4Extensions.cs` 的 `Lighten` = RGB 乘 1 + amount、截到 1、alpha 不动；`BindableNumber.cs:75-86` 在 `decimal` 上先夹再 `Math.Round(值 / 精度) × 精度`；`DrawableManiaRuleset.cs:168-176`；`Stage.cs:176-183`。
+
+**裁定**
+1. **接受**：方向的坐标变换（下行与现有公式逐值相同，上行在 768 内镜像）、旧版贴图的纵向翻转符号（长条尾与音符相反）、Argon 长条高光与 `Lighten`、速度落值（先夹到 [1, 40]，再在十进制上四舍五入到 0.1，中点取偶）、热键步长、时值染色的作用对象与 12 单独一组。
+2. **更正第一阶段审查裁定 2：时间跨度的缩放照官方原式。**
+   - TimeRange = 11485 / 速度 × 倍速 × (768 − 判定线位置) / (768 − 124.8)，再夹到 [1, 11485]。判定线位置是皮肤给的值（距 768 画布底边，本仓 `ManiaPlayfieldRenderer.ts:120` 的 `hitPositionLogical`），没有皮肤值时官方是 `Stage.HIT_TARGET_POSITION` = 110。
+   - 原裁定用「实际滚动长度」，是想替本仓舞台顶上那 60 补偿每毫秒的像素。但官方自己也不补偿留白：Argon 上下各留 30 时仍用 768 − 110（`ManiaArgonSkinTransformer.cs:146-148`）。照原裁定，20j 把内置几何改成 Argon 之后，本仓的时间跨度会比官方短约 9%。
+   - 留白的偏离由几何的票改：内置路径归 20j（D348），导入旧版皮肤的路径登记 **D351 → 39k**（官方旧版皮肤留白是 0）。几何对齐之后，原式与官方逐值相同。
+   - 修复轮 1：`actualTimeRangeMs` 的参数改成判定线位置；单测钉住 124.8 → 正好 1435.625、150、110 三个值；拔线 m2 反过来做（分子用滚动长度，要红）。
+3. **票面引文更正**：第一阶段审查「leader 回源核过」第 4 条写的「注释原话是『判定线挪了，滚动速度保持不变』」不是原文，是转述。原文是 `:172` 的 "This scaling factor preserves the scroll speed as the scroll length varies from changes to the hit position."
+4. 实现方报告的其余几处：`MIN_TIME_RANGE = 290`（`:38`）在参照树里没有读者，不用；颜色固定、循环的是层的透明度，照官方做了。
+
+## A 段修复轮 1 审查（2026-10-29，leader）
+
+- 代码由 leader 按路径提交在 `lane/20b`（`ad7e0163`）。`actualTimeRangeMs` 的参数改成判定线位置，分子 `768 − 判定线位置`，注释引官方 `:172` 原句。leader 读了 diff，重跑 `scrollSpeed.test.mts` 24/24。
+- 实现方的数：检查链退出 0，单测 4444 条全过；拔线 m2 反做（分子用滚动长度）红 8 条，两条夹取用例在副本下仍绿，是因为两边都夹到上下界，预期之内。
+- 证据入库在 [20b-evidence/segA/](../lane-reports-2026-10-01/20b-evidence/segA/)（A 段与修复轮 1；三份检查链输出按头尾节选入库）。
+- **B 段接线时要记的**：本仓无皮肤时判定线位置是 150（`ManiaPlayfieldRenderer.ts:120`），官方是 110，速度 8 时跨度 1379 ms 对官方 1469 ms。这是 D348（内置几何 → 20j）的一部分，B 段照渲染器的实际值传，不在公式里改。
+- **A 段完成**。B 段等 39h 第二阶段与 32d 并进集成分支。
+
+## A 段修复轮 2 派发（2026-10-29，leader，D354）
+
+- 22l 第一阶段查出：`closestBeatDivisor` 用严格比较，官方带 1e-7 容差，约 2.6% 的时刻给出不同的除数（例：拍长 500、时刻 10670，官方 3，本仓 9）。本票正在改 `beatSnapColour.ts`，所以在这里修。
+- haiku max，不开浏览器；官方测试向量、22l 的夹具与扫描都进单测，带拔线。[brief](../lane-reports-2026-10-01/20b-evidence/segA2-brief.md)。工作树重建，起点是集成分支并进 `lane/20b` 之后。
