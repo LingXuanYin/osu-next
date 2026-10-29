@@ -49,3 +49,8 @@
 - **素材边界**：官方 `osu-resources` 的贴图不可抄、不可按名字引用。`followpoint` 等纹理本仓已有自绘 SVG（`src/skin/svg/osuTextures.ts`）；新元素自绘。
 - `OsuPlayfieldRenderer.ts` 与 **39f**（转盘的旧版皮肤渲染）**同一文件**，必须串行。**39f 的 scope 第 3 条已经要接转盘进度接线**（故事 22 的 RPM 显示），本票与它协调：谁先落地谁接 RPM，两边都不重复实现。
 - `OsuRuleset.ts` 与 17c / 22h 可能重叠，开工前按串行链确认。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/17b-evidence/seg1-brief.md)。工作树 `.claude/worktrees/17b`，分支 `lane/17b`，起于 `lane/21e` 的 `d60f4795`（osu 渲染器已含 21e 1b-A2 的对象池结构）。`OsuPlayfieldRenderer.ts` 现在归 21e，本票写代码要等 21e 并进集成分支；先把七块规则表与设计做出来。
+- 要实现方核对每一块的 Argon 分支（没导入皮肤时目标是 Argon），并写清与 39f 谁接转盘 RPM。
