@@ -88,3 +88,14 @@
 - 第一阶段派出，不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/38f-evidence/seg1-brief.md)。工作树 `.claude/worktrees/38f`，分支 `lane/38f`，起于集成分支 `1b308d00`。
 - 拆段：`App.svelte` 现在归 32c、21e，`SongSelect.svelte`、`Gameplay.svelte`、`PlayerLoader.svelte` 也有别的道在改。第一阶段只做逻辑层（音量步长与加速、全局动作分发表、皮肤切换、音乐热键、提示条改替换式、追踪集），不写界面、不碰这几个文件。第二阶段等 `App.svelte` 轮到本票，接线、界面（impeccable 加视觉循环）、端到端一起做。
 - `takeScreenshot` 的浏览器落法由实现方照 `ScreenshotManager.cs` 给建议，leader 裁定。
+
+## 第一阶段中途裁定（2026-10-29，leader）
+
+第一位实现方中途中断（读完官方与本仓、还没写代码，工作树干净），派了第二位从 `progress.txt` 接着做。第二位报来两件，leader 裁定后经消息发给它：
+
+1. **切皮肤的三个快捷键不在本票做，挪到 [39l](39l-skin-library-and-cycle.md)（DEBTS D326）。**
+   - 本仓只存一套导入皮肤（`src/skin/currentSkin.ts:119`），「恢复默认外观」删记录（`:126-131`），没有可循环的列表。
+   - 官方的三个动作在已装皮肤的列表上循环（`osu.Game/Skinning/SkinManager.cs:145-232`），要先有多套皮肤的库，这是 spec 故事 283 没交付的那一半。
+   - 本票的分发表先不给这三个动作登记处理器，单测与 spec 都不写。「要建什么」第 2 条的皮肤部分、「验收」第 2 条「按皮肤切换键」作废，由 39l 承接。
+2. **三条音量键照官方不进追踪集。** 官方的音量不是 `TrackedSetting`，调音量的反馈走音量浮层，不走设置变更提示条。「要建什么」第 5 条的音量部分作废。皮肤切换进追踪集也随第 1 条挪到 39l。
+3. 静音：本仓没有静音。照实现方核过的做法，写 `volumeMaster = 0` 并记住原值，取消静音时还原；不改 `src/audio/audioSettingsBridge.ts`。
