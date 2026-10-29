@@ -246,3 +246,17 @@ test('getConfig：Version: latest 解析成 LATEST_SKIN_VERSION', () => {
   const layer = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[General]\nVersion: latest\n'), comboColours: null })
   assert.equal(layer.getConfig<number>('Version'), LATEST_SKIN_VERSION)
 })
+
+// 39j 2a 修复轮（D339）：谱面自带层不答 `Version`，官方 `LegacyBeatmapSkin.GetConfig`（`LegacyBeatmapSkin.cs:71-87`）
+// 对 `LegacySetting.Version` 一律返回 null。`allowVersionLookups: false` 复现这个特判；默认 `true` 不变。
+test('getConfig：allowVersionLookups=false 时 Version 一律不答（谱面层语义，LegacyBeatmapSkin.cs:71-87），其余键照常', () => {
+  const ini = parseSkinIni('[General]\nVersion: 2.0\nCursorExpand: 0\n[CatchTheBeat]\nHyperDash: 255,140,0\n')
+  const beatmapLike = new LegacySkinLayer({ files: new Map(), ini, comboColours: null, allowVersionLookups: false })
+  assert.equal(beatmapLike.getConfig<number>('Version'), undefined)
+  assert.equal(beatmapLike.getConfig<boolean>('CursorExpand'), false)
+  assert.deepEqual(beatmapLike.getConfig('HyperDash'), { r: 255, g: 140, b: 0 })
+
+  // 默认（不传选项，即 `.osk` 导入层）照常答版本。
+  const userLike = new LegacySkinLayer({ files: new Map(), ini, comboColours: null })
+  assert.equal(userLike.getConfig<number>('Version'), 2.0)
+})
