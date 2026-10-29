@@ -45,3 +45,8 @@
 ## 补记（2026-10-29，leader 审 22e 第一段时）
 
 22e-2b 接上失败时自动重开（PF 默认、开了 Restart 的 SD），走现有的 `requestRestart`，原地重建。本票把重开改成经过渡屏时，这一条照官方是 `Restart(true)`（`Player.cs:1004-1005`），按快速重开处理；接线点见 22e 票面「第一段审查」裁定 2。
+
+## 第一阶段派发（2026-10-30，leader）
+
+- 只读：官方规则表、本仓现状、设计与分段。haiku max，借 leader 工作树只读，笔记写进 `.tmp/16d/`。[brief](../lane-reports-2026-10-01/16d-evidence/seg1-brief.md)。
+- 实现等第一阶段审完再定分段与工作树。`Gameplay.svelte` 一次只给一张票改，先后在审查时排。
