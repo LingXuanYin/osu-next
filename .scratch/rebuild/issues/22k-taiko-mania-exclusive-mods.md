@@ -82,3 +82,8 @@
 - A（不开浏览器）：纯函数与单测（HO、IN、NR 的判定规则、SW、两个 CS），目录改成 (模式, acronym)，面板项、倍率、互斥组。等 22e、20c、20i、20d 并进集成分支：HO、IN、NR 落在 20c/20i 新建的 `columnObjects.ts` 上，SW、taiko CS 改 20d 改过的 `convert.ts`。
 - B（开浏览器）：真实入口的端到端（HO 开局后没有长条、SW 开局后咚咔互换，各带拔线），回归（22c、gameplay-four-modes、mania 与 taiko 的 spec），视觉循环 ≥ 3 轮（HO、IN 的谱面形状，CS 恒速，SW 的音效与颜色）。
 - 与 22f 同改 `applyModsToBeatmap.ts`，两票串行，谁先开工谁先做，另一张开工前并入集成分支。
+
+## 22f 转来（2026-10-29，leader 审 22f 第一阶段时）
+
+- taiko 改咚咔（照官方 `Hit.Type` 的 setter 同步改采样）的函数由 22f 段 A1 新建并导出；SW 复用它，不另写一份。谁先并入，另一方就改成调用它。
+- 串行：22e 先并入，本票段 A 再并入（目录按模式取），22f 段 B 最后。
