@@ -15,7 +15,10 @@
 //             初次记录发生在 `LoadComplete`（也就是进场那一刻）；`IdleTracker.cs:71-77` 窗口不激活时的输入不重置。
 //   - `:775,784` 静音警告：`Precision.AlmostBigger(0.01, Volume * VolumeTrack)`。
 //
-// S1 不做快速重开的黑层与「内容还没开始淡入」那一支（归 16d）；`quickRestart` 参数留着，缺省 false。
+// 快速重开（16d 段 2）：去抖按「内容还没开始淡入」取 0（`:734`）；黑层、内容、返回钮的时刻函数见文件后半。
+// `quickRestart` 缺省 false，普通进场不传。
+
+import { applyEasing } from '../../storyboard/easing.ts'
 
 /** `:57`：无卡片时首次就绪检查的时刻（进场后毫秒）。 */
 export const PLAYER_PUSH_DELAY_MS = 1800
@@ -70,7 +73,11 @@ export type LoaderPhase = 'waiting' | 'debouncing' | 'released'
  *   拖 logo 允许，拖别的拦截。本仓的 logo 是静态的，没有可拖的东西，所以只留一个布尔。
  * - `overlayFocused`：官方的两项合成一个（`:143-145`）：焦点在自己身上或是 `OsuFocusedOverlayContainer`，
  *   或者焦点在某个 `OsuFocusedOverlayContainer` 的子元素里（设置里的搜索框）。
- * - `quickRestart`：`S1` 恒 false，见文件头。
+ * - `quickRestart`：本次是快速重开（官方 `prepareForRestart` 的 `QuickRestart = …`，`:572`）。缺省 false。
+ * - `restarted`：本次是重开（`OnResuming`，`:393-409`）。`:387` 只在首次进场排一次检查，重开后它继续每帧跑，
+ *   所以重开时停留时长不再等（时间门已开）。缺省 false。
+ * - `sinceRestartMs`：重开以来的毫秒数（调用方算 `now − 重开时刻`）。快速重开的内容淡入（`:604-607`）与去抖（`:734`）按它算。
+ *   普通进场不传。
  */
 export interface LoaderInput {
   now: number
@@ -85,17 +92,23 @@ export interface LoaderInput {
   dragging: boolean
   overlayFocused: boolean
   quickRestart?: boolean
+  restarted?: boolean
+  sinceRestartMs?: number
 }
 
-/** 状态机的全部状态。`debounceStart` 只有在 `debouncing` 时非空。 */
+/**
+ * 状态机的全部状态。`debounceStart` 与 `debounceMs` 在进入去抖的那一帧一起填上，回到等待时清空。
+ */
 export interface LoaderState {
   phase: LoaderPhase
   debounceStart: number | null
+  /** 进入去抖那一帧定下的去抖时长（`:702` 排程时算一次，之后不变）。 */
+  debounceMs: number | null
 }
 
 /** 进场时的初始状态：等待首次检查。 */
 export function initialLoaderState(): LoaderState {
-  return { phase: 'waiting', debounceStart: null }
+  return { phase: 'waiting', debounceStart: null, debounceMs: null }
 }
 
 /**
@@ -137,23 +150,73 @@ export function stepLoader(state: LoaderState, input: LoaderInput): LoaderState 
   // 停留时长不是有限数时退回无卡的 1800：NaN 不能让 `now < …` 变成假，否则会在首次检查前就放行。
   const delayMs = Number.isFinite(input.pushDelayMs) ? Math.max(0, input.pushDelayMs) : PLAYER_PUSH_DELAY_MS
 
-  // 首次就绪检查的时刻之前，一切保持 waiting。
-  if (input.now < input.enteredAt + delayMs) return initialLoaderState()
+  // 首次就绪检查的时刻之前，一切保持 waiting。重开时这个时刻已经过了（`:387` 只排一次，之后每帧检查），不再等。
+  if (input.restarted !== true && input.now < input.enteredAt + delayMs) return initialLoaderState()
 
   if (!input.assembled || !readyForGameplay(input)) return initialLoaderState()
 
-  // `:734`：`QuickRestart && content.Alpha == 0 ? 0 : 500`。S1 不建模 content.Alpha（快速重开归 16d），
-  // 只留 quickRestart 这个开关。
-  const debounceMs = input.quickRestart === true ? 0 : PUSH_DEBOUNCE_MS
+  if (state.debounceStart === null || state.debounceMs === null) {
+    // 进入去抖的这一帧取值（`:702` 排程时算一次，之后不变）。
+    const debounceMs = debounceMsFor({
+      quickRestart: input.quickRestart === true,
+      contentAlpha: quickContentAlphaAt(input.sinceRestartMs ?? 0),
+    })
+    return { phase: 'debouncing', debounceStart: input.now, debounceMs }
+  }
 
-  if (state.debounceStart === null) return { phase: 'debouncing', debounceStart: input.now }
-
-  if (input.now - state.debounceStart >= debounceMs) {
-    return { phase: 'released', debounceStart: state.debounceStart }
+  if (input.now - state.debounceStart >= state.debounceMs) {
+    return { phase: 'released', debounceStart: state.debounceStart, debounceMs: state.debounceMs }
   }
 
   return state
 }
+
+// ── 快速重开的去抖与画面（16d 段 2）─────────────────────────────────────────────────────────
+
+/** `:121`：`quick_restart_initial_delay`。快速重开时内容与返回钮都等这么久。 */
+export const QUICK_RESTART_INITIAL_DELAY_MS = 500
+/** `:598-600`：黑层 `Delay(50)` 之后才开始淡出。 */
+export const QUICK_RESTART_BLACK_HOLD_MS = 50
+/** `:600`：黑层 `FadeOut(5000, Easing.OutQuint)`。 */
+export const QUICK_RESTART_BLACK_FADE_MS = 5000
+/** `:607`：内容 `FadeInFromZero(500, Easing.OutQuint)`。 */
+export const QUICK_RESTART_CONTENT_FADE_MS = 500
+
+/** `Easing.OutQuint` 的序号（`osu.Framework/Graphics/Easing.cs`，`storyboard/easing.ts` 数组下标 13）。 */
+const EASING_OUT_QUINT = 13
+
+/**
+ * 黑层不透明度（`:591-600`）：`new Box` 初始 alpha 1，`Delay(50).FadeOut(5000, OutQuint)`。
+ * 取值 `1 − OutQuint((t − 50) / 5000)`，即 `(1 − p)^5`。`sinceRestartMs` 以重开为 0。
+ */
+export function quickBlackAlphaAt(sinceRestartMs: number): number {
+  const t = sinceRestartMs - QUICK_RESTART_BLACK_HOLD_MS
+  if (!(t > 0)) return 1
+  return 1 - applyEasing(EASING_OUT_QUINT, Math.min(1, t / QUICK_RESTART_BLACK_FADE_MS))
+}
+
+/**
+ * 快速重开的内容不透明度（`:604-607`）：`Delay(500)` 后 `FadeInFromZero(500, OutQuint)`。
+ * 500 ms 之前是 0；`FadeInFromZero` 在 500 处先写 0 再补间，所以 500 那一刻就是 0。
+ */
+export function quickContentAlphaAt(sinceRestartMs: number): number {
+  const t = sinceRestartMs - QUICK_RESTART_INITIAL_DELAY_MS
+  if (!(t > 0)) return 0
+  return applyEasing(EASING_OUT_QUINT, Math.min(1, t / QUICK_RESTART_CONTENT_FADE_MS))
+}
+
+/** 快速重开的返回钮（`:588` 先藏，`:609-610` 在 500 ms 后恢复）。 */
+export function quickBackButtonVisibleAt(sinceRestartMs: number): boolean {
+  return sinceRestartMs >= QUICK_RESTART_INITIAL_DELAY_MS
+}
+
+/**
+ * 去抖时长（`:734`）：`QuickRestart && content.Alpha == 0 ? 0 : 500`。
+ */
+function debounceMsFor(input: { quickRestart: boolean; contentAlpha: number }): number {
+  return input.quickRestart && input.contentAlpha === 0 ? 0 : PUSH_DEBOUNCE_MS
+}
+
 
 /**
  * 闲置判定所需的唯一状态：最后一次交互的时刻。

@@ -502,3 +502,40 @@ export function createSkipOverlayModel(init: SkipOverlayInit): SkipOverlayModel 
     },
   }
 }
+
+// ── 自动跳过（官方 `SkipOverlay.SkipWhenReady`，`SkipOverlay.cs:161-179`；16d 段 2）─────────────
+// 游玩前的前奏在 `AutomaticallySkipIntro` 打开时（快速重开一律打开，`PlayerLoader.cs:555`），`Player.StartGameplay`
+// 调一次 `SkipWhenReady()`（`Player.cs:1176-1177`）。它不是一次性的：每 200 ms 尝试一次，直到按钮不可用。
+//   · 排队：`if (skipQueued) return`（`:163`）；`skipQueued = true`，第一次尝试在 200 ms 后（`:165-166`）。
+//   · 到点：按钮不可用 → `skipQueued = false`，作废（`:170-173`）；可用 → `TriggerClick()`，并按这一刻再排 200 ms（`:176-177`）。
+// 按钮的可用 = `button.Enabled` = `inSkipPeriod`（`:116`）。这里是纯函数：宿主每帧调 `autoSkipStep`，`fire` 为真时调 `requestSkip(nowMs)`
+//（键盘路径同一个 `TriggerClick`，见上面的 `requestSkip` 注释），`enabled` 传 `snapshot().inSkipPeriod`。
+
+/** `:178`：每次尝试之间的间隔（实时毫秒）。 */
+export const AUTO_SKIP_INTERVAL_MS = 200
+
+/** `skipQueued`（`:163`）与下一次尝试的时刻。`dueAtMs` 只在 `queued` 时有意义。 */
+export interface AutoSkipState {
+  readonly queued: boolean
+  readonly dueAtMs: number
+}
+
+/** 没有排队。 */
+export const AUTO_SKIP_IDLE: AutoSkipState = { queued: false, dueAtMs: 0 }
+
+/** `SkipWhenReady()`：已排队则原样返回（`:163`）；否则排队，第一次尝试在 `nowMs + 200`（`:165-166`）。 */
+export function autoSkipRequest(state: AutoSkipState, nowMs: number): AutoSkipState {
+  if (state.queued) return state
+  return { queued: true, dueAtMs: nowMs + AUTO_SKIP_INTERVAL_MS }
+}
+
+/**
+ * 每帧推进一次。没到点、或没有排队：原样返回，`fire` 为 false。
+ * 到点：按钮不可用就作废（回到空闲，`:170-173`）；可用就 `fire`，并排下一次在 `nowMs + 200`（`:176-177`，取的是这一刻，不是计划时刻）。
+ */
+export function autoSkipStep(state: AutoSkipState, nowMs: number, enabled: boolean): { state: AutoSkipState; fire: boolean } {
+  if (!state.queued || nowMs < state.dueAtMs) return { state, fire: false }
+  if (!enabled) return { state: AUTO_SKIP_IDLE, fire: false }
+  return { state: { queued: true, dueAtMs: nowMs + AUTO_SKIP_INTERVAL_MS }, fire: true }
+}
+

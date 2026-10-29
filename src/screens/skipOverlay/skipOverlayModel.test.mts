@@ -8,7 +8,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createSkipOverlayModel, type SkipOverlayModel, type SkipOverlaySnapshot } from './skipOverlayModel.ts'
+import { AUTO_SKIP_IDLE, AUTO_SKIP_INTERVAL_MS, autoSkipRequest, autoSkipStep, createSkipOverlayModel, type AutoSkipState, type SkipOverlayModel, type SkipOverlaySnapshot } from './skipOverlayModel.ts'
 
 // ── 手算用的参考缓动（框架公式）──────────────────────────────────────────────────────────
 
@@ -727,4 +727,58 @@ test('抬起会 Show 已隐藏的渐隐容器（`OnMouseUp → Show()`）：官�
   m.pointerUp(2000)
   assert.equal(m.snapshot().fadeState, 'visible')
 })
+
+// ---- 自动跳过（官方 `SkipWhenReady`，SkipOverlay.cs:161-179；16d 段 2 的纯函数） ----
+// 排队时第一次尝试在 200 ms 后（`:165-166`）。到点：按钮不可用 → 作废、不点（`:170-173`）；可用 → 点一下，并按这一刻再排 200 ms（`:176-177`）。
+// 时间用的是 `Scheduler.AddDelayed` 的时钟（`SkipOverlay` 没给自己设 `Clock`，见文件头的「两条时间轴」）。
+
+test('自动跳过：排队后第一次尝试在 200 ms 后，可用就点；点完按这一刻再排 200 ms，之后每 200 ms 一次（:165-166、:176-177）', () => {
+  assert.equal(AUTO_SKIP_INTERVAL_MS, 200)
+  const queued: AutoSkipState = autoSkipRequest(AUTO_SKIP_IDLE, 1000)
+  assert.equal(autoSkipStep(queued, 1199, true).fire, false, '199 ms 时还没到点')
+  const first = autoSkipStep(queued, 1200, true)
+  assert.equal(first.fire, true, '200 ms 时可用：点')
+  const second = autoSkipStep(first.state, 1400, true)
+  assert.equal(second.fire, true, '点完之后 200 ms 再点')
+})
+
+test('自动跳过：第一次尝试时按钮不可用 → 作废（:170-173），之后即使可用也不再点', () => {
+  const queued = autoSkipRequest(AUTO_SKIP_IDLE, 0)
+  const first = autoSkipStep(queued, 200, false)
+  assert.equal(first.fire, false)
+  assert.equal(first.state.queued, false)
+  const later = autoSkipStep(first.state, 400, true)
+  assert.equal(later.fire, false)
+  assert.equal(later.state.queued, false)
+})
+
+test('自动跳过：点过之后按钮变得不可用 → 停（:170-173），之后即使再可用也不点', () => {
+  const queued = autoSkipRequest(AUTO_SKIP_IDLE, 0)
+  const clicked = autoSkipStep(queued, 200, true)
+  assert.equal(clicked.fire, true)
+  const stopped = autoSkipStep(clicked.state, 400, false)
+  assert.equal(stopped.fire, false)
+  assert.equal(stopped.state.queued, false)
+  assert.equal(autoSkipStep(stopped.state, 600, true).fire, false)
+})
+
+test('自动跳过：已在排队中再请求不改节奏（:163 `if (skipQueued) return`）', () => {
+  const first = autoSkipRequest(AUTO_SKIP_IDLE, 0)
+  const again = autoSkipRequest(first, 100)
+  assert.equal(autoSkipStep(again, 199, true).fire, false)
+  assert.equal(autoSkipStep(again, 200, true).fire, true)
+})
+
+test('自动跳过：尝试晚到（帧慢）时，下一次从实际跑的那一刻起算 200 ms（官方在任务里 AddDelayed，取 Clock.CurrentTime）', () => {
+  const queued = autoSkipRequest(AUTO_SKIP_IDLE, 0)
+  const late = autoSkipStep(queued, 250, true)
+  assert.equal(late.fire, true)
+  assert.equal(autoSkipStep(late.state, 449, true).fire, false)
+  assert.equal(autoSkipStep(late.state, 450, true).fire, true)
+})
+
+test('自动跳过：没有排队时，任何时刻 step 都什么也不做', () => {
+  assert.deepEqual(autoSkipStep(AUTO_SKIP_IDLE, 10_000, true), { state: AUTO_SKIP_IDLE, fire: false })
+})
+
 
