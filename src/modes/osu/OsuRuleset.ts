@@ -132,6 +132,12 @@ export interface OsuCircleState {
    *  `Slider.NodeSamples[0]`（`Slider.cs:283 HeadCircle.Samples = this.GetNodeSamples(0)`），
    *  只在真正命中时喂给 `RulesetSoundEvent`（miss 传 `[]`,见 `judgeCircle`）。 */
   readonly samples: readonly HitSample[]
+  /** 17d 号票（DEBTS D301）：送到这个圆圈的按下。圆圈还没判完、且按下已进入存活期（`timeMs >= time − preemptMs`）时，
+   *  `applyInput()` 每一次都追加一条，判不判得出结果、收不收下都算——官方 `HitReceptor.OnPressed` 在 `CanBeHit` 为真时
+   *  先更新 `ClosestPressPosition`（`DrawableHitCircle.cs:270-286`），之后才判光标是否在圆上。只追加、按 `timeMs`
+   *  非降序（同 `OsuSliderState.headHitPresses`）；`closestPressOf()` 从它取离圆心最近的那一下；`seekTo()` 按
+   *  `timeMs <= targetMs` 过滤。 */
+  deliveredPresses: { readonly x: number; readonly y: number; readonly timeMs: number }[]
 }
 
 export type SliderNestedKind = 'tick' | 'repeat' | 'tail'
@@ -461,6 +467,7 @@ export class OsuRuleset implements ModeRuleset {
           result: null,
           sliderRef: null,
           samples: object.samples,
+          deliveredPresses: [],
         }
         circles.push(c)
         descriptors.push({ maxResult: HitResult.Great, hasHitWindows: true, endTimeMs: c.time, gameplayRate: 1 })
@@ -484,6 +491,7 @@ export class OsuRuleset implements ModeRuleset {
           result: null,
           sliderRef: null,
           samples: object.nodeSamples[0] ?? object.samples,
+          deliveredPresses: [],
         }
 
         const pathPoints = model.geometry.calculatedPath.map((p) => ({ x: headX + p.x, y: headY + p.y }))
@@ -796,7 +804,8 @@ export class OsuRuleset implements ModeRuleset {
       const timeOffsetMs = trackTimeMs - c.time
       if (!canBeHit(timeOffsetMs, c.windows)) {
         // 被动阈值 = meh 窗：DrawableHitCircle.cs:131-137 的 !CanBeHit(timeOffset) 判 Miss；CanBeHit 即 timeOffset <= WindowFor(Meh)（HitWindows.cs:109；OsuHitWindows.cs:25 允许 Meh）。
-        this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, null, c.windows.meh)
+        // 17d（D301）：被动 miss 也记 `ClosestPressPosition`——官方 `CheckForResult(false)` 的 `ApplyResult` 带 `computeHitPosition()`（DrawableHitCircle.cs:139-145）。
+        this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, { press: null, cursorAtHit: this.closestPressOf(c) }, c.windows.meh)
       }
     }
     for (const slider of this.sliders) {
@@ -917,6 +926,12 @@ export class OsuRuleset implements ModeRuleset {
       slider.headHitAction = slider.headHitPresses[0]?.action ?? null
       slider.headHitTimeMs = slider.headHitPresses[0]?.timeMs ?? null
     }
+    // 17d（DEBTS D301）：圆圈的按下记录（`OsuCircleState.deliveredPresses`）与上面的 `headHitPresses` 同款——只追加、按 `timeMs`
+    // 非降序，回退/前跳都按 `timeMs <= targetMs` 过滤。被弹栈撤销判定的圆圈回到未判，它的"离圆心最近"只能看回退点之前送到过的按下。
+    for (const c of this.circles) {
+      if (c.deliveredPresses.length === 0) continue
+      c.deliveredPresses = c.deliveredPresses.filter((p) => p.timeMs <= targetMs)
+    }
     for (const spinner of affectedSpinners) this.resetSpinnerAccumulator(spinner)
     // 26d 号票：合并回放之后到 `targetMs` 的尾巴——不再单独分步掉血再一次性判定（`stepDrainTo`
     // 已删除，见 `healthProcessor.ts` 注释），改成直接分步调用 `this.advance()`，让掉血与判定
@@ -1033,18 +1048,28 @@ export class OsuRuleset implements ModeRuleset {
     // `OsuInputEvent.heldOnly` 头注释的官方出处。
     if (input.heldOnly) return
 
+    // 目标选择照官方的输入队列，而不是"时间上离这次按下最近的"：光标下、还没判完的圆圈里，开始得早的先收，
+    // 收下了就停，不管这一下有没有判出结果（官方出处，pinned-b11b274d / pinned-framework-2026.629.0）：
+    //   - `HitObjectContainer.Compare`（osu.Game/Rulesets/UI/HitObjectContainer.cs:184-186）把开始得早的物件
+    //     排在列表尾，输入队列由它的子树顺序建出，`KeyBindingContainer` 反转后（framework
+    //     Input/Bindings/KeyBindingContainer.cs:62-72）`PropagatePressed` 对队列 `FirstOrDefault`（:322-348）；
+    //   - `HitReceptor.OnPressed`（osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs:268-299）：没判完
+    //     （`CanBeHit` = `!AllJudged`，:69）就先更新 `ClosestPressPosition`（:277-286），光标在它上面则 `Hit()` 并返回 true，之后不再往后传。
+    // 送到的范围只含已进入存活期的子节点（framework `CompositeDrawable.cs:1423-1431` 只把 alive 子节点放进输入队列；
+    // 存活从 `time − preempt` 起，`DrawableOsuHitObject.cs:124`）。
+    // `this.circles` 按时间升序（谱面物件按时间稳定排序，`computeStacking` 保持该次序），所以按序走、取第一个光标在圆内的即可。
+    // 17d（D301）：送到的每一下都记进那个圆圈的 `deliveredPresses`（官方 `ClosestPressPosition` 的输入）；目标之前的圆圈在这里记完、不停。
+    // note lock 与强制 miss 不在这里改，仍在下面，只换"选哪个"。
     let target: OsuCircleState | null = null
-    let bestAbsOffset = Number.POSITIVE_INFINITY
     for (const c of this.circles) {
       if (c.judged) continue
+      if (timeMs < c.time - c.preemptMs) continue
+      c.deliveredPresses.push({ x, y, timeMs })
       const dx = x - c.x
       const dy = y - c.y
       if (dx * dx + dy * dy > c.radius * c.radius) continue
-      const offset = Math.abs(timeMs - c.time)
-      if (offset < bestAbsOffset) {
-        bestAbsOffset = offset
-        target = c
-      }
+      target = c
+      break
     }
     if (!target) return
 
@@ -1084,11 +1109,12 @@ export class OsuRuleset implements ModeRuleset {
     if (blocking && timeMs < blocking.time) return
     if (result === HitResult.None) return
 
-    this.judgeCircle(target, result, timeOffsetMs, { x, y })
+    this.judgeCircle(target, result, timeOffsetMs, { press: { x, y }, cursorAtHit: this.closestPressOf(target) })
 
     for (const c of this.circles) {
       if (c.time >= target.time) break
-      if (!c.judged) this.judgeCircle(c, HitResult.Miss, timeMs - c.time, null, c.windows.meh)
+      // 强制 miss 不记位置（17d，D301）：官方 `DrawableOsuHitObject.MissForcefully()` 只调 `ApplyMinResult()`（DrawableOsuHitObject.cs:142），不设 `CursorPositionAtHit`。
+      if (!c.judged) this.judgeCircle(c, HitResult.Miss, timeMs - c.time, { press: null, cursorAtHit: null }, c.windows.meh)
     }
   }
 
@@ -1219,7 +1245,22 @@ export class OsuRuleset implements ModeRuleset {
     else apply()
   }
 
-  private judgeCircle(circle: OsuCircleState, result: HitResult, timeOffsetMs: number, position: { x: number; y: number } | null, passiveThresholdMs?: number): void {
+  /**
+   * 圆圈判定的统一入口。`positions` 带两个坐标，别合并（17d，DEBTS D301）：
+   * - `cursorAtHit`：官方 `OsuHitCircleJudgementResult.CursorPositionAtHit`，即 `computeHitPosition()` 取的
+   *   `HitArea.ClosestPressPosition`（`DrawableHitCircle.cs:169-175`）。主动与被动判定都记；强制 miss 传 null，
+   *   官方 `MissForcefully` 只调 `ApplyMinResult()`（`DrawableOsuHitObject.cs:142`），不设它。写进 `JudgementResult.position`，热力图读这个。
+   * - `press`：触发这次判定的那一下按下，只给滑条头的 `postProcessHeadJudgement` 当点击位置用。官方那边读的是当前鼠标
+   *   （`SliderInputManager.cs:78` `PostProcessHeadJudgement` 的 `screenSpaceMousePosition`），不是 `ClosestPressPosition`。
+   *   被动与强制 miss 传 null（它们也不走 `isHit` 分支）。
+   */
+  private judgeCircle(
+    circle: OsuCircleState,
+    result: HitResult,
+    timeOffsetMs: number,
+    positions: { press: { x: number; y: number } | null; cursorAtHit: { x: number; y: number } | null },
+    passiveThresholdMs?: number,
+  ): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态（物件字段、
     // health/score）。`judgedAtMsOf` 的定义是 `endTimeMs+timeOffsetMs`,这里内联算成
     // `circle.time+timeOffsetMs` 是同一个值,只是提前到 `createJudgementResult` 之前算出来,
@@ -1249,7 +1290,7 @@ export class OsuRuleset implements ModeRuleset {
       // 被动阈值（仅被动判定传入，即 advance 与 applyInput 的自动 Miss）：meh 窗，见 advance() 处的注释。
       passiveThresholdMs,
       gameplayRate: this.getGameplayRate(),
-      position,
+      position: positions.cursorAtHit,
       hitObject: circle,
       hasHitWindows: true,
     }
@@ -1268,9 +1309,28 @@ export class OsuRuleset implements ModeRuleset {
       () => this.feedAdaptiveSpeed(circle, circle.time, timeOffsetMs, result),
     )
 
-    if (circle.sliderRef && position && isHit(result)) {
-      this.postProcessHeadJudgement(circle.sliderRef, position, circle.time + timeOffsetMs)
+    if (circle.sliderRef && positions.press && isHit(result)) {
+      this.postProcessHeadJudgement(circle.sliderRef, positions.press, circle.time + timeOffsetMs)
     }
+  }
+
+  /**
+   * 17d（DEBTS D301）：官方 `HitReceptor.ClosestPressPosition` 的等价物——送到这个圆圈的按下里，离圆心最近的那一下。
+   * 官方 `OnPressed` 只在 `newDist < oldDist` 时替换（严格小于，`DrawableHitCircle.cs:277-286`），所以距离相等时先到的那一下留着；
+   * 这里按时间顺序取第一个最小值，语义相同。没有按下送到过时为 null（官方 `ClosestPressPosition` 初始为 null，`Reset()` 也清成 null）。
+   * 按下记录只追加，回退由 `seekTo()` 按时刻过滤，所以这里每次从记录现算，不另存一份镜像。
+   */
+  private closestPressOf(circle: OsuCircleState): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null
+    let bestD2 = Infinity
+    for (const p of circle.deliveredPresses) {
+      const d2 = (p.x - circle.x) ** 2 + (p.y - circle.y) ** 2
+      if (best === null || d2 < bestD2) {
+        best = { x: p.x, y: p.y }
+        bestD2 = d2
+      }
+    }
+    return best
   }
 
   // ---------------------------------------------------------------------------------------------

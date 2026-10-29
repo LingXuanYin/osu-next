@@ -28,10 +28,20 @@ export interface CirclePieceReading {
   readonly overlay: DrumRollPixelRect | null
 }
 
-/** taiko 摇铃的尺寸读数（18e）：环半径与图标直径（像素）。 */
+/** taiko 摇铃的尺寸读数（18e）：环半径与图标直径（像素）。18g（D245）：另带目标环与扩张环的尺度 / alpha（真实 Pixi 状态）。 */
 export interface TaikoSwellReading {
   readonly ringRadius: number
   readonly iconDiameter: number
+  /** 目标环的尺度（`DefaultSwell.cs:164-166` 的时间线：到达判定位置 100 ms 后放大，500 ms 时为 5）与 alpha。 */
+  readonly targetRingScale: number
+  readonly targetRingAlpha: number
+  /** 扩张环的尺度（`DefaultSwell.cs:147-148` 的阻尼）与 alpha（已夹到 [0, 1]）。 */
+  readonly expandingRingScale: number
+  readonly expandingRingAlpha: number
+  /** 判定后本体的尺度（容器的 `scale.x`，`DefaultSwell.cs:174` 的 `ScaleTo(1.4, 300)`；判定前为 1）。物件的 `alpha` 就是本体的淡出。 */
+  readonly bodyScale: number
+  /** 18g（D245）：中心圆（星号所在的那一层）的旋转角，单位度（`DefaultSwell.cs:145-146` 的阻尼，`Drawable.Rotation` 的约定）。真实 Pixi 状态。 */
+  readonly centreRotationDeg: number
 }
 
 /** taiko 判定圈（官方 Argon `ArgonHitTarget` 的本仓对应物，18e）各件的世界包围盒（真实 Pixi 状态）：外圈、内圈、上下两条短条。 */
@@ -72,6 +82,22 @@ export interface DrumRollReading {
   readonly tail: DrumRollPixelRect | null
   /** 18e（D241）：导入皮肤的头圆（官方 `DrawableDrumRoll.createHeadPiece`，与打击音符同一套贴图与尺寸规则）；内置胶囊、或导入皮肤缺 `taikohitcircle` 时为 null。 */
   readonly head?: CirclePieceReading | null
+  /** 18g（D246）：可见的鼓卷 tick（真实 Pixi 状态），按 tick 的下标顺序；没有 tick 或全都不在窗口内时为空数组。 */
+  readonly ticks?: readonly DrumRollTickReading[]
+}
+
+/** taiko 鼓卷的一个 tick 的读数（18g）：谱面时刻、画布位置（像素，容器原点 + 图形局部坐标）、图形自己的 alpha（HD 淡出；不含鼓卷容器的 alpha）与世界包围盒。 */
+export interface DrumRollTickReading {
+  readonly time: number
+  readonly x: number
+  readonly y: number
+  /** tick 图形的 alpha（HD 淡出与命中变换的 alpha 相乘之后的结果）。 */
+  readonly alpha: number
+  readonly bounds: DrumRollPixelRect
+  /** 18g（D246）：tick 图形的尺度（命中变换 `tickHitTransform` 的 scale，未命中为 1）。 */
+  readonly scale: number
+  /** 18g（D246）：判定 tick 的时刻（`TaikoDrumRollTickState.judgedAtMs`，官方 `HitStateUpdateTime`）；未判定为 null。 */
+  readonly judgedAtMs: number | null
 }
 
 export interface VisibilityObjectReading {

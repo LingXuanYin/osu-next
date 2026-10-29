@@ -33,3 +33,20 @@
    - 没导入 `.osk`、谱面自带 mania 贴图：照官方回落显示。
 3. 视觉循环 ≥ 3 轮：按下与松开的列光、舞台边、谱面皮肤回落。
 4. 回归：39b、39c、39d、39h 的 spec；`npm run check` 退出 0。
+
+## 范围追加（2026-10-29，leader，DEBTS D349）
+
+- **旧版皮肤的打击光与长条光**：
+  - 官方命中时显示 `lightingN`（`osu.Game.Rulesets.Mania/Skinning/Legacy/LegacyHitExplosion.cs`）；
+  - 按住长条时显示 `lightingL`（`LegacyBodyPiece.cs:56-59`、`:129-137`：淡入 80、淡出 120，帧长 max(1000/60, 170/帧数)）；
+  - 上行时跟着翻转（`LegacyHitExplosion.cs:60-64`）。
+  - 本仓 mania 没有任何打击爆点。
+- 贴图名只能经皮肤查找取用，不抄进内置素材（`CLAUDE.md`「素材版权边界」）。
+- 方向的写法照 20b（第一阶段审查裁定 4）。内置路径的 Argon 爆点不归本票，归 20j。
+- 验收：导入带 `lightingN`、`lightingL` 的皮肤，命中与按住各读一次动画帧与透明度；上行、下行各一遍；拔线各一根。关票时核销 D349。
+
+## 范围追加（2026-10-29，leader，DEBTS D351）
+
+- 导入旧版皮肤时，舞台的上下留白照官方取皮肤的 `StagePaddingTop`、`StagePaddingBottom`，没有就是 0（`osu.Game.Rulesets.Mania/UI/Stage.cs:176-183`）。本仓现在内置与导入共用 `STAGE_TOP_MARGIN = 60`（`ManiaPlayfieldRenderer.ts:38`、`:122`）。
+- 只改导入皮肤的路径；内置路径的几何归 20j（D348）。
+- 验收：导入不带留白的旧版皮肤，读音符路径的起点与长度，与官方一致；滚动速度 8 时音符每毫秒下落的像素与官方相同（时间跨度的公式见 20b「A 段审查」）。

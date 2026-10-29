@@ -44,3 +44,8 @@
 
 - mania 旧版皮肤的连击数：官方是主 HUD 组件 `LegacyManiaComboCounter`（`osu.Game.Rulesets.Mania/Skinning/Legacy/ManiaLegacySkinTransformer.cs:98-130`），Y 取 `[Mania]` 段的 `ComboPosition`（`:109`）。本仓解码了它（`src/skin/ini/legacyManiaSkinDecoder.ts` 的 `comboPosition`），没人读。本票做旧版皮肤替换 HUD 组件时一并做。
 - 来源：39h 划范围时划出（39h 票面「派发」裁定 2）。
+
+## 范围追加（2026-10-29，leader，DEBTS D336）
+
+- taiko 的主 HUD 旧版分支：官方 taiko 旧版皮肤（有 `taikohitcircle` 或 `taiko-bar-left`，`osu.Game.Rulesets.Taiko/Skinning/Legacy/TaikoLegacySkinTransformer.cs:20`）把主 HUD 换成旧版连击数 `LegacyDefaultComboCounter`，并改排行榜与观众名单的位置和缩放（`:37-94`）。
+- 来源：39j 第一阶段的组件覆盖表（`rebuild/issues/39j-taiko-legacy-playfield-skin.md`「第一阶段审查」第 6 条）。

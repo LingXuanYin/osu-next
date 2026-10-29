@@ -116,6 +116,12 @@ export interface TaikoDrumRollTickState {
   readonly hitWindowMs: number
   judged: boolean
   result: HitResult | null
+  /**
+   * 18g（D246）：判定这个 tick 的时刻，即官方 `HitStateUpdateTime`（`DrawableHitObject.cs:482-483`，命中后的 tick 变换以它为起点）。
+   * `resolveTick` 在判定处写入：命中时是那一下按键的时刻，被动判 miss 时是检测到它的那一次 `advance()` 的时刻。
+   * 撤销判定（`resolveTick` 的 undo）时清回 null，与 `judged` / `result` 同步。渲染器只对命中（`SmallBonus`）读它。
+   */
+  judgedAtMs: number | null
 }
 
 export interface TaikoDrumRollState {
@@ -265,7 +271,7 @@ export class TaikoRuleset implements ModeRuleset {
           endTime: def.endTime,
           isStrong: def.isStrong,
           scrollPxPerMs: def.scrollPxPerMs,
-          ticks: def.ticks.map((t) => ({ time: t.time, hitWindowMs: t.hitWindowMs, judged: false, result: null })),
+          ticks: def.ticks.map((t) => ({ time: t.time, hitWindowMs: t.hitWindowMs, judged: false, result: null, judgedAtMs: null })),
           containerJudged: false,
           samples: def.samples,
         })
@@ -759,6 +765,8 @@ export class TaikoRuleset implements ModeRuleset {
     tick.judged = true
     const result = success ? HitResult.SmallBonus : HitResult.IgnoreMiss
     tick.result = result
+    // 18g（D246）：判定时刻取真实发生的时刻（`atTimeMs`），不取投递键（`judgedAtMs`，单调夹过，只服务判定栈排序）。
+    tick.judgedAtMs = atTimeMs
     const timeOffsetMs = atTimeMs - tick.time
     this.judge(
       result,
@@ -769,6 +777,7 @@ export class TaikoRuleset implements ModeRuleset {
       () => {
         tick.judged = false
         tick.result = null
+        tick.judgedAtMs = null
       },
     )
     if (obj.isStrong) {

@@ -89,3 +89,25 @@
 - **22e-2a（写代码，不开浏览器，现在派）**：裁定 3–9 里不碰 `Gameplay.svelte`、`gameplayPlayState.ts`、`SongSelect.svelte` 的部分：`catalogue.ts`、`challengeCatalogue.ts`、`failMods.ts`、四个 ruleset 各一行、单测。PF 的自动重开不在这一份，代码留在 `lane/22e`，三份都做完才并入集成分支（面板上不出现行为不全的 mod）。
 - **22e-2b（写代码，不开浏览器）**：裁定 2 的 `restartOnFail`，改 `gameplayPlayState.ts` 与 `Gameplay.svelte`。排在 21e 并入集成分支之后（21e 正在改失败演出的同一段）。
 - **22e-3（浏览器）**：端到端 E1–E7、回归、视觉循环 ≥ 3 轮。排在 22e-2b 与 32c 之后（32c 改选歌页的热键入口）。
+
+## 22e-2a 审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，证据入库在 [22e-evidence/seg2a/](../lane-reports-2026-10-01/22e-evidence/seg2a/)（`notes-01-minresult.txt`、`notes-02-readers.txt`、`keys-before-after.txt`、拔线 u1–u8 的 diff 与红的用例、检查链摘要）。代码由 leader 按路径提交在 `lane/22e`（`d2bc87e`），不并入集成分支。
+
+**leader 复核**
+- 直接：逐文件重跑，`failMods` 23/23、`healthProcessor.failCondition`（新）10/10、`healthProcessor.failVeto` 7/7、`catalogue` 18/18、`challengeCatalogue` 21/21、`modRanked` 10/10。读了 `failMods.ts` 全文与 `catalogue.ts`、`OsuRuleset.ts` 的 diff。
+- 实现方的数：检查链退出 1，单测 4290 里红 2 条（下面第 3 条）；svelte-check 与三个 tsc 0 错误。拔线 u1–u8 都红。
+- 回源：`ModUtils.cs:51-88` 的 `CheckCompatibleSet` 先查同类型的重复，再查互斥（下面第 2 条用到）。
+
+**裁定**
+1. **接受**：`attachFailMods` 的挂法与顺序、SD 用 `SliderTailHit` 认滑条尾、PF 的最低判定现算（mania 长条身体与官方的 `MinResult` 不同，实现方逐类推出对 PF 的结果相同，单测钉住两种 type）、点击路径收成 `toggleModInGroups` 一份、面板顺序与经典热键、`MOD_RANKED` 三项、改过的精确断言（报告第 3 节逐条列了）。
+2. **选中列表的顺序与官方不同**（实现方未核项 i，leader 读码查明）：
+   - 官方点一个 mod 时，`UserModSelectOverlay.ComputeNewModsFromSelection` 从面板顺序的候选列表出发，把新加的那个当作重复项移除，再放到末尾（`ModUtils.cs:56-70` 的重复检查）。所以加入后的顺序是「其余按面板顺序，新加的在最后」，移除后是纯面板顺序。
+   - 本仓 `activeMods` 一直按点击先后排，移除后保留原来的先后。
+   - 只在 NF 与 EZ 同开时看得出来：官方 EZ 排在 NF 前面时，EZ 先扣命、回满血，HP 条会回满两次。例：先点 NF、再点 EZ、最后点 HR，官方是 EZ 在前，本仓是 NF 在前。
+   - 进 22e-2b：选中列表的顺序照官方。先普查读 `acronyms` 先后的地方（成绩、回放、底栏的 mod 显示一类），写清每处变不变。
+3. **检查链红的两条，进 22e-2b**：
+   - `oracle.test.mts:115` 的覆盖面要每个面板 mod 都有 oracle 行，NF、SD、PF 还没有。2b 在并入最新集成分支之后跑一次 oracle 补上。20c 也在改 oracle 的产物，先并进集成分支的那一方之后，另一方重跑。
+   - `scoreMaxCombo.test.mts:116` 的 mod 清单从 18 个改成 21 个，下面那组「每个 mod 的 maxCombo 与无 mod 相同」会自动把 NF、SD、PF 算进去。
+4. **mania 的 AC 没有按序号给的键**：官方 mania 加难那一栏是 HR、SD、PF、DT、NC、FI、HD、CO、FL、AC，十块面板、九个键（`SequentialModHotkeyHandler.cs` 的 A–L），官方的 AC 同样拿不到键。本仓与官方一致，不改。osu 那一栏官方还有 TC、BL、ST，本仓没有，AC 的键位本来就与官方不同，不在本票。
+5. 报告第 5 节：`24b-challenge-mods.spec.ts` 里没有 AC 与 NF 的断言。22e-3 的端到端补上（E6）。
