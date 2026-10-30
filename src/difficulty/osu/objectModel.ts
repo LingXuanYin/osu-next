@@ -224,7 +224,12 @@ function computeLazyTravel(
   let endTimeMin = lazyTravelTime / spanDuration
   endTimeMin = endTimeMin % 2 >= 1 ? 1 - (endTimeMin % 1) : endTimeMin % 1
 
-  let lazyEndPosition = nestedPositionAt(endTimeMin, geometry, unstackedPos, stackOffset)
+  // 官方 OsuDifficultyHitObject.cs:333：`LazyEndPosition = slider.StackedPosition + slider.Path.PositionAt(endTimeMin)`，
+  // 即 (Position + StackOffset) + PositionAt。嵌套物件位置是 (Position + PositionAt) + StackOffset（见 `nestedPositionAt`），
+  // 只有 LazyEndPosition 是另一个结合顺序；两种顺序的 float 结果会不同（osu 夹具的 76 个滑条里只有 ow-old-stack-v5 的一个滑条不同，
+  // 差 2 个 float ulp，19i 段 C2 测得），所以这里单独写，不复用 `nestedPositionAt`。
+  const lazyPathPoint = positionAtProgress(geometry, endTimeMin)
+  let lazyEndPosition = addF(addF(unstackedPos, stackOffset), vec2f(lazyPathPoint.x, lazyPathPoint.y))
 
   let currCursorPosition = addF(unstackedPos, stackOffset)
   // 官方这里的 scalingFactor 是 `NORMALISED_RADIUS / slider.Radius`（int / double = double 除法），

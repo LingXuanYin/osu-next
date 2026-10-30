@@ -626,9 +626,12 @@ export function computeSliderGeometry(controlPoints: readonly PathControlPoint[]
     }
 
     // 官方 SliderPath.cs:480、482：`dir = (…).Normalized()`、`dir * (float)(expectedDistance - cumulativeLength[^1])`、
-    // `p + …`，全是 float；extend 的 `(float)` 截断在这里 fround。`Normalized()` 来自 osuTK（不在两棵参照树里，本仓也没有源码），
-    // 所以下面的 `v * (1/len)`（倒数先 fround 再乘分量）是从官方读数反推的，不是读到的源码。
-    // 依据是官方实跑的 oracle：换成 `v / len` 时 228 个滑条终点里 X 有 9 个、Y 有 6 个逐位不等，2842 个 catch 嵌套 X 里 84 个不等，
+    // `p + …`，全是 float；extend 的 `(float)` 截断在这里 fround。`Normalized()` 来自 osuTK（ppy/osuTK，不在两棵参照树里）：
+    // `src/osuTK/Math/Vector2.cs:171-176` 的 `Normalized()` 调 `Normalize()`，`:180-185` 的 `Normalize()` 是
+    // `float scale = 1.0f / this.Length; X *= scale; Y *= scale;`；`Length`（:103-109）是 `(float)System.Math.Sqrt(X * X + Y * Y)`。
+    // 该文件最后一次改动是 2018-11-01；osu-framework 2026.629.0 的 csproj 引用 `ppy.osuTK.NS20` 1.0.211。
+    // 所以下面的 `v * (1/len)`（倒数先 fround 再乘分量）就是官方的步骤，`len` 同样是 float 的 `Length`。
+    // oracle 读数与之一致：换成 `v / len` 时 228 个滑条终点里 X 有 9 个、Y 有 6 个逐位不等，2842 个 catch 嵌套 X 里 84 个不等，
     // 72 个 catch 星级里 18 个不等（都在 1e-5 内）；换成 `v * (1/len)` 后三组全部逐位相等（19i 段 C2 的 H1 副本）。
     // 倒数改在 double 里算（H1b）时读数与 `v / len` 原版逐个相同，被否决。
     const dirX = Math.fround(calculatedPath[pathEndIndex].x - calculatedPath[pathEndIndex - 1].x)
