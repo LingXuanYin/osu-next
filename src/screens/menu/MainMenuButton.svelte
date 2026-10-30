@@ -54,6 +54,11 @@
    * 宽度、悬停宽、标签透明度的分母、点击门槛（`:297`）都按它算；`BUTTON_WIDTH` 只留作它的组成部分。
    */
   const INITIAL_WIDTH = BUTTON_WIDTH + WEDGE_WIDTH
+  /**
+   * 指针输入的宽度门槛（官方 `HandlePositionalInput`，`MainMenuButton.cs:297`：`background.Width / initialSize.X >= 0.8f`）。
+   * 悬停开始（`syncHover()`）、按下白层（`frame()` 的 `is-pressable`）、点击（`handleClick()`）都过它。
+   */
+  const POSITIONAL_MIN_RATIO = 0.8
   /** `MainMenuButton.cs:229`：悬停时 `ResizeTo(initialSize * (1.5, 1), 500, OutElastic)`。 */
   const HOVER_WIDTH_RATIO = 1.5
   /** `MainMenuButton.cs:229`、`:241-242`：宽度变化时长。 */
@@ -181,6 +186,9 @@
     const current = buttonEl.getBoundingClientRect().width
     widthTarget = target
     widthOwned = true
+    // 先把当前宽度钉在内联样式上，再加 `is-resizing`（它关掉 CSS 过渡）：否则宽度会跳到 CSS 的目标值（展开 160、收起 0）。
+    // 悬停门槛是 128，所以悬停可以在展开过渡中途开始，当前宽度远小于 160 也是常见的。
+    buttonEl.style.width = `${current}px`
     buttonEl.classList.add('is-resizing')
     if (!motionAllowed()) {
       widthChan.base = target
@@ -210,12 +218,23 @@
     settle(iconRotation, now)
   }
 
-  /** 官方 `OnHover`（`:218-232`）：只在展开态响应；图标转到下一拍的姿态，宽度放大。 */
-  function handleEnter(): void {
+  /** 指针是否在按钮里：由 `pointerenter` / `pointerleave` 记（R12）。 */
+  let pointerInside = false
+
+  /**
+   * 悬停开始的门槛（R12）：三者同时成立才算悬停中——指针在按钮里、按钮展开（官方 `OnHover` 的 `:220`）、
+   * 宽 ≥ 128（`POSITIONAL_MIN_RATIO` × 初始宽，官方 `HandlePositionalInput`，`MainMenuButton.cs:297`）。
+   * 框架按这条门槛建指针队列（`Drawable.cs:2483-2492`），进队列才发 `HoverEvent`，出队列发 `HoverLostEvent`
+   * （`InputManager.cs:657-704`），所以宽度跌到门槛以下，官方同样当作离开。
+   */
+  function hoverGateOpen(width: number): boolean {
+    return pointerInside && expanded && width >= POSITIONAL_MIN_RATIO * INITIAL_WIDTH
+  }
+
+  /** 官方 `OnHover` 的开始部分（`:218-232`）：宽度放大；图标转到下一拍的姿态。 */
+  function startHover(now: number): void {
     hovered = true
     prevPhase = -1
-    if (!expanded) return
-    const now = performance.now()
     resizeTo(INITIAL_WIDTH * HOVER_WIDTH_RATIO, now) // `:229`
     if (!motionAllowed()) return
     const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
@@ -226,11 +245,13 @@
     tweenTo(iconScaleY, now, HOVER_SCALE * BOUNCE_COMPRESSION, untilNextBeat, EASE_OUT)
   }
 
-  /** 官方 `OnHoverLost`（`:234-243`）：图标复位（任何状态都做），展开态才把宽度收回。 */
-  function handleLeave(): void {
+  /**
+   * 官方 `OnHoverLost`（`:234-243`）：图标复位（任何状态都做），展开态才把宽度收回。
+   * 宽度跌破门槛时若已收起（不展开），这里不改回宽度，与 `:241` 一致。
+   */
+  function endHover(now: number): void {
     hovered = false
     prevPhase = -1
-    const now = performance.now()
     if (motionAllowed()) {
       clearIcon(now) // `:236` ClearTransforms
       tweenTo(iconRotation, now, 0, ICON_RESET_MS, EASE_OUT) // `:237`
@@ -241,12 +262,29 @@
     if (expanded) resizeTo(INITIAL_WIDTH, now) // `:241-242`
   }
 
+  /** 每帧与指针进入时判一次门槛：首次同时成立走悬停开始；悬停中不再成立（宽度跌破 128、收起）走悬停结束。 */
+  function syncHover(now: number, width: number): void {
+    const open = hoverGateOpen(width)
+    if (open && !hovered) startHover(now)
+    else if (!open && hovered) endHover(now)
+  }
+
+  function handleEnter(): void {
+    pointerInside = true
+    syncHover(performance.now(), buttonEl?.getBoundingClientRect().width ?? 0)
+  }
+
+  /** 指针离开：记下不在里面，再判一次。已悬停才有悬停结束（`:234-243`）；没开始过的悬停不发 `OnHoverLost`（框架只对收到过 `HoverEvent` 的按钮发）。 */
+  function handleLeave(): void {
+    pointerInside = false
+    syncHover(performance.now(), buttonEl?.getBoundingClientRect().width ?? 0)
+  }
+
   /**
-   * 官方 `HandlePositionalInput`（`MainMenuButton.cs:297`）：指针输入只在 `宽 / 初始宽 ≥ 0.8` 时才送到按钮；
+   * 官方 `HandlePositionalInput`（`MainMenuButton.cs:297`）：指针点击同样过宽度门槛（`宽 / 初始宽 ≥ 0.8`）；
    * 键盘走 `HandleNonPositionalInput`（`:296`），不受它限制。`event.detail > 0` 是真实指针点击，
    * 回车、空格合成的点击 `detail` 是 0，照常触发。
    */
-  const POSITIONAL_MIN_RATIO = 0.8
   function handleClick(event: MouseEvent): void {
     const width = buttonEl?.getBoundingClientRect().width ?? INITIAL_WIDTH
     if (event.detail > 0 && width / INITIAL_WIDTH < POSITIONAL_MIN_RATIO) return
@@ -272,7 +310,7 @@
   }
 
   // ---------------------------------------------------------------------------------------------
-  // 每帧：宽度（JS 接管时）→ 标签透明度（官方 `Update()` `:301-305`）→ 跟拍与图标。
+  // 每帧：宽度（JS 接管时）→ 标签透明度（官方 `Update()` `:301-305`）→ 按下层的门槛 → 悬停门槛 → 跟拍与图标。
   // ---------------------------------------------------------------------------------------------
 
   function frame(now: number): void {
@@ -290,6 +328,11 @@
     // 这里的 `background.Width` 就是按钮的布局宽；透明度每帧按它写入，展开/收起时跟着宽度走。
     const width = buttonEl.getBoundingClientRect().width
     if (labelEl) labelEl.style.opacity = String(clamp01((width / INITIAL_WIDTH - 0.5) / 0.3))
+    // 按下的白层只在宽 ≥ 0.8 × 初始宽时出现（官方 `OnMouseDown` 是指针输入，过 `HandlePositionalInput` 的门槛，`:297`）；
+    // `:active` 的规则只在带这个类时生效（见样式）。
+    buttonEl.classList.toggle('is-pressable', width >= POSITIONAL_MIN_RATIO * INITIAL_WIDTH)
+    // 悬停门槛每帧判一次：宽度在展开或收起的过渡里跨过 128 的那一帧，悬停就在那一帧开始或结束（R12）。
+    syncHover(now, width)
 
     if (hovered && animate) {
       const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
@@ -469,8 +512,9 @@
      * `FadeTo(0, 1000, Easing.OutQuint)`（`:258-262`）都用这一条过渡。 */
     transition: opacity var(--duration-press-layer) var(--ease-out-quint);
   }
-  /* 按下：层淡到 0.1（`:254`）；松开时过渡回 0（`:260`）。 */
-  .mm-button:active .mm-button-fill::after {
+  /* 按下：层淡到 0.1（`:254`）；松开时过渡回 0（`:260`）。只在宽 ≥ 0.8 × 初始宽时生效（脚本按宽度给按钮加 `is-pressable`，见 `frame()`）。
+   * `is-pressable` 由脚本命令式加减，模板里看不见，Svelte 会把这条选择器当成没用的删掉，所以用 `:global`（同 `is-resizing`，见上）。 */
+  .mm-button:global(.is-pressable):active .mm-button-fill::after {
     opacity: 0.1;
   }
   /* 触发闪光（官方 `trigger()`，`:291-293`）不写在这里：脚本的触发效果对 `::after` 调 `animate()`，同一帧起播，结束后回到这里的 CSS 值。 */
@@ -524,14 +568,16 @@
   }
   /* 文字（官方 `OsuSpriteText`，`MainMenuButton.cs:139-151`）：`Anchor = Origin = BottomCentre`、`Margin = (Left -3, Bottom 7)`。
    * 底边距内容层底 7 px，水平中心左移 3 / 2 = 1.5 px。`Shadow = true`（`OsuSpriteText.cs:19`）的阴影由全局 `:where(*)` 给出（46d2b 验过）。
-   * 字号 16 px = `OsuFont.DEFAULT_FONT_SIZE`（`OsuFont.cs:16`，`Default` 用它，`:62`）；字重沿用 600，官方 `Default` 是 Medium（`:62`），本票未对齐。 */
+   * 字号 16 px = `OsuFont.DEFAULT_FONT_SIZE`（`OsuFont.cs:16`，`Default` 用它，`:62`）。
+   * 字重（R11）：`OsuSpriteText` 没设 `Font`，用 `OsuFont.Default`（`OsuSpriteText.cs:20`），即 `GetFont(weight: Medium)`（`OsuFont.cs:62`）；
+   * Torus 没有 Medium，退回 Regular（`OsuFont.cs:134-141`），所以取 400。 */
   .mm-button-text {
     grid-area: 1 / 1;
     align-self: end;
     justify-self: center;
     margin: 0 0 7px -3px;
     font-size: var(--font-size-body);
-    font-weight: var(--font-weight-semibold);
+    font-weight: var(--font-weight-regular);
     color: var(--surface-1);
   }
   .mm-button[data-role='settings'] .mm-button-text {
