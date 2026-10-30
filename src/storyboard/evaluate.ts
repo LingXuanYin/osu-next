@@ -257,11 +257,12 @@ export function isSpriteAlive(compiledSprite: CompiledSprite, t: number): boolea
 const compiledCache = new WeakMap<StoryboardLayer, CompiledSprite[]>()
 
 /** 懒缓存：同一个（不可变的）`Storyboard` 反复求值不用重新展开循环——缓存键是图层对象本身
- *  （`Storyboard` 解析一次后不会变），不是任何"这一帧"相关的东西，所以不违反"无累积状态"。 */
+ *  （`Storyboard` 解析一次后不会变），不是任何"这一帧"相关的东西，所以不违反"无累积状态"。
+ *  只有精灵与动画进这里：采样（`sample`）是音效，不画；视频（`video`）由段 B 的视频实体单独画，不走精灵的贴图路径（37b）。 */
 function compiledSpritesForLayer(layer: StoryboardLayer): CompiledSprite[] {
   let cached = compiledCache.get(layer)
   if (!cached) {
-    cached = layer.elements.filter((e): e is StoryboardSprite => e.kind !== 'sample').map(compileSprite)
+    cached = layer.elements.filter((e): e is StoryboardSprite => e.kind === 'sprite' || e.kind === 'animation').map(compileSprite)
     compiledCache.set(layer, cached)
   }
   return cached

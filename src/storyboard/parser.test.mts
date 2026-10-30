@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { parseBeatmap } from '../beatmap/parser.ts'
 import { parseStoryboard } from './parser.ts'
+import { loadStoryboard } from './index.ts'
 
 function osuWithEvents(eventsBody: string): string {
   return `osu file format v14\n\n[General]\nAudioFilename: a.mp3\n\n[Events]\n${eventsBody}\n`
@@ -190,7 +192,7 @@ test('parser: Animation frame count/delay/loop type are parsed', () => {
   }
 })
 
-test('parser: unknown top-level event type (Background/Video/Break/Colour) does not create a sprite/sample element', () => {
+test('parser: unknown top-level event type (Background/Break) does not create a sprite/sample element', () => {
   const text = osuWithEvents(['0,0,"bg.jpg",0,0', '2,1000,2000'].join('\n'))
   const sb = parseStoryboard(text, null)
   const totalElements = sb.layers.reduce((n, l) => n + l.elements.length, 0)
@@ -206,8 +208,8 @@ test('earliestEventTime: 没有任何元素时为 null', () => {
   assert.equal(parseStoryboard(osuWithEvents(''), null).earliestEventTime, null)
 })
 
-test('earliestEventTime: Video 事件行不建元素，视频的时刻不计入（官方过滤 StoryboardVideo；本仓从不建这种元素）', () => {
-  // 只有视频：没有任何元素，所以是 null。Video 写法 `Video,` 与数字 `1,` 都一样。
+test('earliestEventTime: 视频元素不计入（官方 Storyboard.cs:40-42 过滤 StoryboardVideo 类型）', () => {
+  // 只有视频：视频不计入，所以是 null。Video 写法 `Video,` 与数字 `1,` 都一样。
   assert.equal(parseStoryboard(osuWithEvents('Video,-5000,"v.mp4"'), null).earliestEventTime, null)
   assert.equal(parseStoryboard(osuWithEvents('1,-5000,"v.mp4"'), null).earliestEventTime, null)
   // 与一个晚开始的精灵并存：视频的 -5000 不计入，结果是精灵的 500。
@@ -279,4 +281,119 @@ test('earliestEventTime: 精灵与采样同时存在时取最小值（官方 Min
 test('earliestEventTime: .osb 里的元素与 .osu 内联事件一起参与比较（官方两份文件写进同一个 Storyboard）', () => {
   const osb = ['[Events]', 'Sprite,Foreground,Centre,"a.png",0,0', ' F,0,-1500,-1000,0,1'].join('\n')
   assert.equal(parseStoryboard(osuWithEvents(''), osb).earliestEventTime, -1500)
+})
+
+// ---------------------------------------------------------------------------
+// 视频元素（37b 段 A）。出处（pinned-b11b274d）：LegacyStoryboardDecoder.cs:137-151（Video 事件）、
+// :197-200（命令行挂到 storyboardSprite 上）；StoryboardVideo.cs:12-22；Storyboard.cs:40-57（起止时刻排除视频、PrimaryVideo）。
+// ---------------------------------------------------------------------------
+
+test('video: Video 行建成视频元素放进 Video 层，偏移取原始值、不加 24 ms（LegacyStoryboardDecoder.cs:139）', () => {
+  const sb = parseStoryboard(osuWithEvents('Video,-5000,"v.mp4"'), null)
+  const layer = sb.layers.find((l) => l.name === 'Video')!
+  assert.equal(layer.elements.length, 1)
+  const video = layer.elements[0]
+  assert.equal(video.kind, 'video')
+  if (video.kind !== 'video') return
+  assert.equal(video.startTime, -5000)
+  assert.equal(video.path, 'v.mp4')
+  assert.equal(sb.primaryVideo, video)
+})
+
+test('video: Video 行后面的命令行挂到视频元素上（LegacyStoryboardDecoder.cs:197-200）', () => {
+  const sb = parseStoryboard(osuWithEvents(['Video,1000,"v.mp4"', ' F,0,1000,2000,0,1'].join('\n')), null)
+  assert.ok(sb.primaryVideo)
+  assert.deepEqual(sb.primaryVideo.commands.alpha, [{ easing: 0, startTime: 1000, endTime: 2000, startValue: 0, endValue: 1 }])
+})
+
+test('video: 两条 Video 事件逐条保留、命令各挂各的，PrimaryVideo 取第一条（Storyboard.cs:57，LegacyStoryboardDecoder.cs:150）', () => {
+  const text = osuWithEvents(['Video,0,"a.mp4"', 'Video,500,"b.mp4"', ' F,0,500,1000,0,1'].join('\n'))
+  const sb = parseStoryboard(text, null)
+  const videos = sb.layers.find((l) => l.name === 'Video')!.elements
+  assert.equal(videos.length, 2)
+  const [a, b] = videos
+  if (a.kind !== 'video' || b.kind !== 'video') throw new Error('unexpected')
+  assert.equal(a.path, 'a.mp4')
+  assert.equal(a.commands.alpha.length, 0)
+  assert.equal(b.path, 'b.mp4')
+  assert.equal(b.startTime, 500)
+  assert.equal(b.commands.alpha.length, 1)
+  assert.equal(sb.primaryVideo?.path, 'a.mp4')
+})
+
+test('video: 白名单与官方 VIDEO_EXTENSIONS 相同，扩展名大小写不敏感（SupportedExtensions.cs:8、LegacyStoryboardDecoder.cs:147）', () => {
+  for (const ext of ['.mp4', '.mov', '.avi', '.flv', '.mpg', '.wmv', '.m4v']) {
+    assert.equal(parseStoryboard(osuWithEvents(`Video,0,"v${ext}"`), null).primaryVideo?.path, `v${ext}`, ext)
+  }
+  assert.equal(parseStoryboard(osuWithEvents('Video,0,"V.MP4"'), null).primaryVideo?.path, 'V.MP4')
+})
+
+test('video: 扩展名不在白名单（.webm、无扩展名）时不建元素（LegacyStoryboardDecoder.cs:147-148）', () => {
+  for (const name of ['v.webm', 'v.mkv', 'v.ogv', 'v']) {
+    assert.equal(parseStoryboard(osuWithEvents(`Video,0,"${name}"`), null).primaryVideo, null, name)
+  }
+})
+
+test('video: 扩展名不在白名单时，后面的命令行不挂到前面的精灵上（LegacyStoryboardDecoder.cs:114、:148）', () => {
+  const text = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', 'Video,0,"v.webm"', ' F,0,0,1000,0,1'].join('\n'))
+  const sprite = parseStoryboard(text, null).layers.find((l) => l.name === 'Foreground')!.elements[0]
+  if (sprite.kind !== 'sprite') throw new Error('unexpected')
+  assert.equal(sprite.commands.alpha.length, 0)
+})
+
+test('video: 只有视频的故事板起止时刻都是 null，即便视频带命令（Storyboard.cs:40-55）', () => {
+  const sb = parseStoryboard(osuWithEvents(['Video,-5000,"v.mp4"', ' F,0,0,5000,0,1'].join('\n')), null)
+  assert.equal(sb.earliestEventTime, null)
+  assert.equal(sb.latestEventTime, null)
+})
+
+test('video: Video 图层里的普通精灵照旧计入起止时刻（只过滤 StoryboardVideo 类型）', () => {
+  const sb = parseStoryboard(osuWithEvents(['Sprite,Video,Centre,"bg.png",320,240', ' F,0,-2000,3000,0,1'].join('\n')), null)
+  assert.equal(sb.earliestEventTime, -2000)
+  assert.equal(sb.latestEventTime, 3000)
+})
+
+test('video: 没有 Video 事件时 primaryVideo 为 null', () => {
+  assert.equal(parseStoryboard(osuWithEvents(''), null).primaryVideo, null)
+})
+
+test('loadStoryboard: PrimaryVideo 原样透传，WidescreenStoryboard 从谱面 [General] 并入', () => {
+  const osu = 'osu file format v14\n\n[General]\nMode: 0\nWidescreenStoryboard: 1\n\n[Events]\nVideo,0,"v.mp4"\n'
+  const sb = loadStoryboard(osu, null, parseBeatmap(osu))
+  assert.equal(sb.widescreenStoryboard, true)
+  assert.equal(sb.primaryVideo?.path, 'v.mp4')
+})
+
+// Video 偏移的严格整数解析（官方 LegacyStoryboardDecoder.cs:139：Parsing.ParseInt(split[1])）。
+// 不合格的 Video 行抛错，由逐行 catch 丢掉这一行（官方 LegacyDecoder.cs:66-72）。
+test('video offset: 小数的 Video 行不建元素，整行丢掉并报一条警告（Parsing.ParseInt 只收整数，LegacyStoryboardDecoder.cs:139）', () => {
+  const warnings: string[] = []
+  const sb = parseStoryboard(osuWithEvents('Video,1000.5,"a.mp4"'), null, { onWarning: (m) => warnings.push(m) })
+  assert.equal(sb.primaryVideo, null)
+  assert.equal(sb.layers.find((l) => l.name === 'Video')!.elements.length, 0)
+  assert.equal(warnings.length, 1)
+})
+
+test('video offset: 负整数照常读入，startTime 为 -500', () => {
+  const sb = parseStoryboard(osuWithEvents('Video,-500,"a.mp4"'), null)
+  assert.equal(sb.primaryVideo?.startTime, -500)
+})
+
+test('video offset: 与 int.Parse（NumberStyles.Integer）加 Parsing.cs:46-47 的 ±int.MaxValue 上限一致（首尾 ASCII 空白与正号可以；空串、非数字、科学计数法、超限、NBSP 等非 ASCII 空白都丢行）', () => {
+  const accepted: [string, number][] = [
+    ['Video, 1000 ,"a.mp4"', 1000],
+    ['Video,+7,"a.mp4"', 7],
+    ['Video,2147483647,"a.mp4"', 2147483647],
+    ['Video,-2147483647,"a.mp4"', -2147483647],
+  ]
+  for (const [line, offset] of accepted) {
+    assert.equal(parseStoryboard(osuWithEvents(line), null).primaryVideo?.startTime, offset, line)
+  }
+  const rejected = ['Video,,"a.mp4"', 'Video,1e3,"a.mp4"', 'Video,0x10,"a.mp4"', 'Video,abc,"a.mp4"', 'Video,2147483648,"a.mp4"', 'Video,-2147483648,"a.mp4"', 'Video,\u00A01000,"a.mp4"']
+  for (const line of rejected) {
+    const warnings: string[] = []
+    const sb = parseStoryboard(osuWithEvents(line), null, { onWarning: (m) => warnings.push(m) })
+    assert.equal(sb.primaryVideo, null, line)
+    assert.equal(warnings.length, 1, line)
+  }
 })

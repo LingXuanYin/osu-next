@@ -62,9 +62,11 @@ export function catcherPlateHalfWidth(circleSize: number): number {
   return calculateCatchWidth(circleSize) / 2 / ALLOWED_CATCH_RANGE
 }
 
-/** 判定用：可捕获宽度的一半（`calculateCatchWidth` 已经乘过 `ALLOWED_CATCH_RANGE`）。 */
+/** 判定用：可捕获宽度的一半（`calculateCatchWidth` 已经乘过 `ALLOWED_CATCH_RANGE`）。
+ *  官方 `Catcher.cs:200` 的 `halfCatchWidth = CatchWidth * 0.5f` 是 float，这里同样舍入；
+ *  `calculateCatchWidth` 每一步已经是 float32，所以这一步不改数值（D370）。 */
 export function catchHalfWidth(circleSize: number): number {
-  return calculateCatchWidth(circleSize) / 2
+  return Math.fround(calculateCatchWidth(circleSize) / 2)
 }
 
 export function clampCatcherX(x: number): number {

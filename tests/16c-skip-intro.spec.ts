@@ -391,7 +391,7 @@ test('6 侧键 mouseforward（CDP 真实输入）：跳过；pointerdown / point
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('6b 侧键 mouseback（CDP 真实输入）：没绑定 skipCutscene——不跳过，事件不被拦', async ({ page }) => {
+test('6b 侧键 mouseback（CDP 真实输入）：后退侧键是 Back（官方 GlobalActionContainer.cs:97），不跳过（没绑定 skipCutscene）、暂停游玩；pointerdown / pointerup 都被 preventDefault（防浏览器后退导航）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await startSkipGameplay(page, FIX_A)
   await waitButtonReady(page)
@@ -403,16 +403,24 @@ test('6b 侧键 mouseback（CDP 真实输入）：没绑定 skipCutscene——�
   // 浏览器是否响应 back 是读数（headless 下 CDP 注入的侧键可能不触发导航）：只记录，不断言。
   test.info().annotations.push({ type: 'side-back-state', description: JSON.stringify(after) })
 
+  // 与用例 6 同一套读法：downs / ups / auxclicks 分开断言。
   const downs = after.events.filter((e) => e.type === 'pointerdown' && e.button === 3)
   const ups = after.events.filter((e) => e.type === 'pointerup' && e.button === 3)
+  const auxclicks = after.events.filter((e) => e.type === 'auxclick' && e.button === 3)
   expect(downs.length, 'CDP 的 back 键按下到达页面：pointerdown button 3 一次').toBe(1)
   expect(ups.length, 'pointerup button 3 一次').toBe(1)
-  expect(await readSkipCount(page), 'mouseback 没有绑定 skipCutscene：不跳过').toBe(0)
+  expect(await readSkipCount(page), '后退侧键没有绑定 skipCutscene：不跳过').toBe(0)
+  expect(await readTrackTimeMs(page), '后退侧键之后时钟没被挪到跳过目标').toBeLessThan(A_TARGET - 500)
   expect(
-    after.events.filter((e) => e.button === 3).every((e) => !e.defaultPrevented),
-    'mouseback 的事件不该被拦',
+    downs.every((e) => e.defaultPrevented) && ups.every((e) => e.defaultPrevented),
+    'pointerdown 与 pointerup 都被 preventDefault（防浏览器后退导航；back 命中返回键，见 Gameplay.svelte 的 onGlobalPointerdown）',
   ).toBe(true)
-  expect(await readTrackTimeMs(page), 'mouseback 之后时钟没被挪动').toBeLessThan(A_TARGET - 500)
+  expect(
+    auxclicks.every((e) => e.defaultPrevented),
+    `auxclick（本次触发 ${auxclicks.length} 次）若触发必须被 preventDefault`,
+  ).toBe(true)
+  // 后退侧键即 Back：游玩中暂停（裁定 f）。
+  await expect(page.getByTestId('pause-menu'), '后退侧键暂停游玩：暂停层出现').toBeVisible()
   await expect(page.getByTestId('gameplay')).toBeVisible()
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })

@@ -13,7 +13,9 @@ using osu.Game.Rulesets.Mania.Objects;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Objects;
 using osu.Game.Rulesets.Objects.Types;
+using osu.Game.Rulesets.Osu.Mods;
 using osu.Game.Rulesets.Osu.Objects;
+using osu.Game.Rulesets.Osu.UI;
 using osu.Game.Rulesets.Taiko.Objects;
 
 namespace DiffcalcOracle;
@@ -24,6 +26,12 @@ internal sealed class Job
     public string Source { get; init; } = "";
     public string Target { get; init; } = "";
     public string[] Mods { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// 22f: per-mod settings, keyed by acronym (official APIMod snake_case setting names). Empty for every job of the default job list,
+    /// where <c>mods</c> is a plain array of acronyms. A job list may also write a mod as <c>{ "acronym": "RD", "settings": { "seed": 1 } }</c>.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, object?>> Settings { get; init; } = new();
 }
 
 internal sealed class JobFile
@@ -34,17 +42,51 @@ internal sealed class JobFile
 
 internal static class Generate
 {
+    /// <summary>
+    /// 22f: write the extra per-object fields of the mod-settings profile (osu: stacked position, slider control points and nested positions;
+    /// taiko: hit samples; catch: hyper dash target). False for the default job list, whose output stays byte-identical.
+    /// </summary>
+    public static bool Extended;
+
     public static JobFile ReadJobs(string path)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
         var root = doc.RootElement;
+
+        static string ModAcronym(JsonElement m) => m.ValueKind == JsonValueKind.String ? m.GetString()! : m.GetProperty("acronym").GetString()!;
+
+        static object? Primitive(JsonElement v) => v.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Null => null,
+            JsonValueKind.String => v.GetString(),
+            JsonValueKind.Number => v.TryGetInt64(out long l) ? l : v.GetDouble(),
+            _ => throw new InvalidOperationException($"mod setting values must be JSON primitives, got {v.ValueKind}"),
+        };
+
+        static Dictionary<string, Dictionary<string, object?>> ModSettings(JsonElement mods)
+        {
+            var result = new Dictionary<string, Dictionary<string, object?>>();
+
+            foreach (var m in mods.EnumerateArray())
+            {
+                if (m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("settings", out var s))
+                    continue;
+
+                result[ModAcronym(m)] = s.EnumerateObject().ToDictionary(p => p.Name, p => Primitive(p.Value));
+            }
+
+            return result;
+        }
 
         Job ReadJob(JsonElement e) => new()
         {
             Fixture = e.GetProperty("fixture").GetString()!,
             Source = e.GetProperty("source").GetString()!,
             Target = e.GetProperty("target").GetString()!,
-            Mods = e.GetProperty("mods").EnumerateArray().Select(m => m.GetString()!).ToArray(),
+            Mods = e.GetProperty("mods").EnumerateArray().Select(ModAcronym).ToArray(),
+            Settings = ModSettings(e.GetProperty("mods")),
         };
 
         var file = new JobFile();
@@ -156,7 +198,7 @@ internal static class Generate
         try
         {
             var target = Rulesets.Create(job.Target);
-            result.Mods = ModFactory.Create(target, job.Mods);
+            result.Mods = job.Settings.Count > 0 ? ModFactory.Create(target, job.Mods, job.Settings) : ModFactory.Create(target, job.Mods);
             var working = Fixtures.Load(Path.Combine(repoRoot, job.Fixture), job.Source);
 
             // DifficultyCalculator deep-clones the mods before handing them to GetPlayableBeatmap; do the same.
@@ -234,6 +276,14 @@ internal static class Generate
             case Hit h:
                 w.WriteString("hitType", h.Type.ToString());
                 w.WriteBoolean("strong", h.IsStrong);
+
+                // 22f: hit samples by name. A Centre/Rim change also changes the samples (Hit.cs updateSamplesFromType), which RD relies on.
+                if (Extended)
+                {
+                    w.WriteStartArray("samples");
+                    foreach (var sample in h.Samples) w.WriteStringValue(sample.Name);
+                    w.WriteEndArray();
+                }
                 break;
 
             case DrumRoll d:
@@ -264,7 +314,23 @@ internal static class Generate
         }
 
         if (o is PalpableCatchHitObject p)
+        {
             w.WriteBoolean("hyperDash", p.HyperDash);
+
+            // 22f: where the object's hyper dash points to (a mirror moves the target with the object).
+            if (Extended)
+            {
+                if (p.HyperDashTarget is { } target)
+                {
+                    w.WriteStartObject("hyperDashTarget");
+                    w.Num("x", target.EffectiveX);
+                    w.Num("startTime", target.StartTime);
+                    w.WriteEndObject();
+                }
+                else
+                    w.WriteNull("hyperDashTarget");
+            }
+        }
 
         if (withNested && (o is JuiceStream || o is BananaShower))
         {
@@ -303,8 +369,96 @@ internal static class Generate
                 w.Num("endX", h.EndPosition.X);
                 w.Num("endY", h.EndPosition.Y);
             }
+
+            if (Extended)
+                OsuExtended(w, h);
         }
 
+        w.WriteEndObject();
+    }
+
+    /// <summary>
+    /// 22f fields (only with <see cref="Extended"/>): what an RD / MR / DA comparison needs beyond the position. <c>stackedX/Y</c> =
+    /// <c>StackedPosition</c> (computed on read from <c>Position</c> and <c>StackHeight</c>, so it shows whether the stack offset follows a
+    /// moved object); a slider's control points (the path RD rotates and flips) and every nested object's position (what must follow the path).
+    /// </summary>
+    private static void OsuExtended(Utf8JsonWriter w, OsuHitObject h)
+    {
+        w.Num("stackedX", h.StackedPosition.X);
+        w.Num("stackedY", h.StackedPosition.Y);
+        w.Num("scale", h.Scale);
+        w.Num("timePreempt", h.TimePreempt);
+        w.WriteBoolean("newCombo", h.NewCombo);
+        w.WriteNumber("indexInCurrentCombo", h.IndexInCurrentCombo);
+
+        if (h is not Slider s)
+            return;
+
+        w.WriteNumber("repeatCount", s.RepeatCount);
+        w.Num("distance", s.Path.Distance);
+
+        if (s.Path.ExpectedDistance.Value is double expected) w.Num("expectedDistance", expected);
+        else w.WriteNull("expectedDistance");
+
+        w.WriteStartArray("controlPoints");
+        foreach (var p in s.Path.ControlPoints)
+        {
+            w.WriteStartObject();
+            w.Num("x", p.Position.X);
+            w.Num("y", p.Position.Y);
+
+            if (p.Type is { } t)
+            {
+                w.WriteString("type", t.Type.ToString());
+                if (t.Degree is int degree) w.WriteNumber("degree", degree);
+            }
+            else
+                w.WriteNull("type");
+
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+
+        w.WriteStartArray("nested");
+        foreach (var n in s.NestedHitObjects)
+        {
+            if (n is not OsuHitObject nested)
+                continue;
+
+            w.WriteStartObject();
+            w.WriteString("type", n.GetType().Name);
+            w.Num("startTime", n.StartTime);
+            w.Num("x", nested.Position.X);
+            w.Num("y", nested.Position.Y);
+            w.Num("stackedX", nested.StackedPosition.X);
+            w.Num("stackedY", nested.StackedPosition.Y);
+            w.WriteNumber("stackHeight", nested.StackHeight);
+
+            // Where on the path the nested object sits (0..1): its position is Position + Path.PositionAt(PathProgress).
+            switch (n)
+            {
+                case SliderTick tick: w.Num("pathProgress", tick.PathProgress); break;
+                case SliderRepeat repeat: w.Num("pathProgress", repeat.PathProgress); break;
+            }
+
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
+
+    /// <summary>
+    /// 22f: constants of the official code that the comparison needs and that are private or computed: <c>OsuModRandom.playfield_diagonal</c>
+    /// (read by reflection, so it is the value the mod really uses; <c>BASE_SIZE.LengthFast</c>, not 640) next to the exact lengths.
+    /// </summary>
+    public static void OsuConstants(Utf8JsonWriter w)
+    {
+        var field = typeof(OsuModRandom).GetField("playfield_diagonal", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                    ?? throw new InvalidOperationException("OsuModRandom.playfield_diagonal not found");
+
+        w.WriteStartObject("constants");
+        w.Num("osuModRandomPlayfieldDiagonal", (float)field.GetValue(null)!);
+        w.Num("osuPlayfieldBaseSizeLengthFast", OsuPlayfield.BASE_SIZE.LengthFast);
+        w.Num("osuPlayfieldBaseSizeLength", OsuPlayfield.BASE_SIZE.Length);
         w.WriteEndObject();
     }
 }

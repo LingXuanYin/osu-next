@@ -50,7 +50,7 @@ async function readyStage(
 ) {
   const { cache, handles, requested } = makeCache(options.sizes)
   const paths = new Set<string>()
-  for (const layer of storyboard.layers) for (const e of layer.elements) if (e.kind !== 'sample') for (const p of spriteFramePaths(e)) paths.add(p)
+  for (const layer of storyboard.layers) for (const e of layer.elements) if (e.kind === 'sprite' || e.kind === 'animation') for (const p of spriteFramePaths(e)) paths.add(p)
   await cache.prefetch(paths)
   const stage = new StoryboardStage({
     storyboard,

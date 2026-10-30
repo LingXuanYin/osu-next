@@ -3,7 +3,7 @@
 // deterministic JSON. See README.md.
 //
 //   dotnet DiffcalcOracle.dll calibrate --osu-root <dir> --repo-root <dir> --out <file> --commit <sha> --tag <tag> --sdk <ver>
-//   dotnet DiffcalcOracle.dll generate  --osu-root <dir> --repo-root <dir> --jobs <jobs.json> --out-dir <dir> --commit <sha> --tag <tag> --sdk <ver>
+//   dotnet DiffcalcOracle.dll generate  --osu-root <dir> --repo-root <dir> --jobs <jobs.json> --out-dir <dir> --commit <sha> --tag <tag> --sdk <ver> [--profile 22f]
 //   dotnet DiffcalcOracle.dll diagnose-osu --osu-root <dir> --repo-root <dir> --commit <sha> --tag <tag> --sdk <ver> --fixture <repo-relative .osu> --mods FL[,..] --out <file>   (diagnostics only, see Diagnose.cs)
 //
 // Exit codes: 0 ok, 1 usage error, 2 calibration failed, 3 one or more jobs failed (outputs are still written, failing jobs carry an "error" field).
@@ -46,7 +46,8 @@ internal static class Program
                 return Calibration.Run(osuRoot, repoRoot, Path.GetFullPath(Opt("out")), Header) ? 0 : 2;
 
             case "generate":
-                return RunGenerate(repoRoot, Path.GetFullPath(Opt("jobs")), Path.GetFullPath(Opt("out-dir")), Header);
+                // --profile 22f (mod-settings profile): jobs may carry mod settings, playable-*.json gets the extra per-object fields (Generate.Extended).
+                return RunGenerate(repoRoot, Path.GetFullPath(Opt("jobs")), Path.GetFullPath(Opt("out-dir")), Header, options.GetValueOrDefault("profile") == "22f");
 
             // Diagnostic only (22h-3b): per-object dump of the official osu! Flashlight pipeline. Writes only --out; never touches the fixtures.
             case "diagnose-osu":
@@ -79,8 +80,9 @@ internal static class Program
         w.WriteEndObject();
     }
 
-    private static int RunGenerate(string repoRoot, string jobsPath, string outDir, Action<Utf8JsonWriter> header)
+    private static int RunGenerate(string repoRoot, string jobsPath, string outDir, Action<Utf8JsonWriter> header, bool extended)
     {
+        Generate.Extended = extended;
         var jobs = Generate.ReadJobs(jobsPath);
         int failed = 0;
 
@@ -96,7 +98,8 @@ internal static class Program
             w.WriteEndObject();
         }
 
-        // difficulty.json
+        // difficulty.json (the 22f profile has no difficulty jobs and writes no difficulty.json)
+        if (!extended || jobs.Difficulty.Count > 0)
         {
             var entries = new List<string>();
 
@@ -139,6 +142,8 @@ internal static class Program
             {
                 w.WriteStartObject();
                 header(w);
+                if (extended) w.WriteString("profile", "22f: jobs carry mod settings; objects carry the extra fields listed in README.md (output fields)");
+                if (extended && ruleset == "osu") Generate.OsuConstants(w);
                 WriteFixtures(w, list);
                 w.WriteNumber("jobCount", results.Count);
                 w.WriteStartArray("jobs");

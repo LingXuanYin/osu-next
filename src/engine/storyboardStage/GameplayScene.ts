@@ -6,16 +6,20 @@
 //
 // 场景树（对应官方 `Player.cs:438-537`；官方背景在 Player 之下的背景屏幕栈里，故事板在垫层，Overlay 在覆盖层最前）：
 //   stage
-//    ├ backdrop.root         背景图 / 渐变兜底 + dim + 官方模糊
-//    ├ under.root            故事板（除 Overlay 外的全部图层）
-//    ├ playfieldRoot         各模式渲染器的根（`createModeRenderer` 收的那个 Container，不再是 `app.stage`）
-//    └ over.root             故事板 Overlay 层（官方 `OverlayLayerContainer.CreateProxy()` 画在玩法之前面）
+//    ├ backdrop.root         背景图 / 渐变兜底 + dim + 官方模糊（不在内容层里，失败演出里它自己变暗）
+//    └ contentRoot           「内容层」（21e）：官方 `FailAnimationContainer.Content`，失败演出的缩放、旋转、变灰作用在它上面
+//       ├ [黑块]             仅失败演出期间：最底下铺满的黑色矩形（`FailAnimationContainer.cs:140-145`）
+//       ├ under.root         故事板（除 Overlay 外的全部图层）
+//       ├ playfieldRoot      各模式渲染器的根（`createModeRenderer` 收的那个 Container，不再是 `app.stage`）
+//       └ over.root          故事板 Overlay 层（官方 `OverlayLayerContainer.CreateProxy()` 画在玩法之前面）
+//   遮罩：仅失败演出期间，挂在 `contentRoot` 上，跟着它的缩放与旋转一起变（`:138` `Content.Masking = true`）。
 //
 // 销毁顺序（项目记忆 feedback-pixi-resource-cleanup-order）：调用方先 `modeRenderer.dispose()`（清空 `playfieldRoot`
 // 里它自己加的东西），再 `scene.dispose()`，最后 `pixiApp.dispose()`。本类内部：先销毁故事板精灵（over → under），
-// 再销毁它们共用的纹理缓存，再销毁背景（含背景图纹理），最后摘掉 `playfieldRoot`。
+// 再销毁它们共用的纹理缓存，再销毁背景（含背景图纹理），再销毁失败演出的黑块与遮罩，最后销毁 `contentRoot`
+// （它的子节点此时已经都被销毁或摘掉，`destroy()` 默认不销毁子节点）。
 
-import { Container } from 'pixi.js'
+import { Container, Graphics } from 'pixi.js'
 import { Backdrop, type BackdropRenderer, type BackdropTargets } from '../backdrop/Backdrop.ts'
 import { BACKDROP_SET_VISUAL_HOOK, BACKDROP_STATE_HOOK, registerBackdropHooks, registerHook, type BackdropVisualOverride, type HookHost } from '../backdrop/hooks.ts'
 import { decodeImageTexture, guessImageMime, type ImageTextureHandle } from '../backdrop/imageTexture.ts'
@@ -55,6 +59,19 @@ export interface GameplaySceneOptions {
   layerRenderGroups?: boolean
 }
 
+/**
+ * 失败演出的内容层取值（与 `src/screens/failVisual.ts` 的 `failContentAt` 返回值同形；这里只要形状，不 import 屏幕层）。
+ * `setFailContent(null)` 复原。
+ */
+export interface FailContentState {
+  /** 缩放（等比）。 */
+  scale: number
+  /** 旋转，单位度（顺时针）。 */
+  rotationDeg: number
+  /** 乘色灰度 0..1，三个通道都是 `round(colour × 255)`。 */
+  colour: number
+}
+
 /** 产品算出来的视觉目标（`computeBackgroundVisual` 的结果 + 故事板自己的 dim 与显示开关）。 */
 export interface ProductVisual {
   /** 背景的 dim（0..1）。 */
@@ -70,6 +87,8 @@ export interface ProductVisual {
 export class GameplayScene {
   /** 交给 `createModeRenderer` 的根；各模式渲染器只往里加子节点。 */
   readonly playfieldRoot: Container
+  /** 内容层（21e，官方 `FailAnimationContainer.Content`）：故事板、玩法、故事板 Overlay 都在它里面；背景不在。 */
+  readonly contentRoot: Container
   readonly backdrop: Backdrop
   readonly under: StoryboardStage | null
   readonly over: StoryboardStage | null
@@ -84,6 +103,9 @@ export class GameplayScene {
   #height: number
   #disposed = false
   #unhook: Array<() => void> = []
+  /** 失败演出的黑块与遮罩（仅 `beginFail` 之后存在）。 */
+  #failBlack: Graphics | null = null
+  #failMask: Graphics | null = null
 
   constructor(options: GameplaySceneOptions) {
     this.#storyboard = options.storyboard
@@ -91,6 +113,7 @@ export class GameplayScene {
     this.#height = options.height
     trackResource('scenes', 1)
     this.playfieldRoot = new Container({ label: 'playfield-root' })
+    this.contentRoot = new Container({ label: 'fail-content' })
     this.backdrop = new Backdrop({
       renderer: options.renderer,
       width: options.width,
@@ -100,20 +123,22 @@ export class GameplayScene {
       createFallbackTexture: options.createFallbackTexture,
     })
     options.stage.addChild(this.backdrop.root)
+    options.stage.addChild(this.contentRoot)
+    this.#centerContent(options.width, options.height)
 
     const sb = options.storyboard
     if (sb && options.resolveAsset) {
       this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture })
       this.under = new StoryboardStage({ storyboard: sb, scope: 'underlay', cache: this.textures, width: options.width, height: options.height, layerRenderGroups: options.layerRenderGroups })
-      options.stage.addChild(this.under.root)
+      this.contentRoot.addChild(this.under.root)
     } else {
       this.textures = null
       this.under = null
     }
-    options.stage.addChild(this.playfieldRoot)
+    this.contentRoot.addChild(this.playfieldRoot)
     if (sb && this.textures) {
       this.over = new StoryboardStage({ storyboard: sb, scope: 'overlay', cache: this.textures, width: options.width, height: options.height, layerRenderGroups: options.layerRenderGroups })
-      options.stage.addChild(this.over.root)
+      this.contentRoot.addChild(this.over.root)
     } else {
       this.over = null
     }
@@ -191,6 +216,45 @@ export class GameplayScene {
     this.backdrop.resize(width, height)
     this.under?.resize(width, height)
     this.over?.resize(width, height)
+    this.#centerContent(width, height)
+    this.#sizeFailShapes(width, height)
+  }
+
+  /**
+   * 失败演出开始（官方 `FailAnimationContainer.Start()` 的 `:138-145`：`Content.Masking = true`，最底下垫一块黑 Box）。
+   * 黑块在 `contentRoot` 的第 0 位（Pixi 后画的在上面，所以它在最底），遮罩挂在 `contentRoot` 上并作为它的子节点，
+   * 跟着它一起缩放、旋转。重复调用先清掉上一次的。
+   */
+  beginFail(): void {
+    if (this.#disposed) return
+    this.#dropFailShapes()
+    const black = new Graphics({ label: 'fail-black' })
+    const mask = new Graphics({ label: 'fail-mask' })
+    this.contentRoot.addChildAt(black, 0)
+    this.contentRoot.addChild(mask)
+    this.contentRoot.mask = mask
+    this.#failBlack = black
+    this.#failMask = mask
+    this.#sizeFailShapes(this.#width, this.#height)
+  }
+
+  /**
+   * 写入内容层的失败演出取值；`null` 复原（缩放 1、旋转 0、tint 白，摘掉黑块与遮罩并销毁它们）。
+   * 旋转以弧度写进 Pixi（`rotation`），颜色三个通道都是 `round(colour × 255)`。
+   */
+  setFailContent(v: FailContentState | null): void {
+    if (this.#disposed) return
+    if (v === null) {
+      this.contentRoot.scale.set(1)
+      this.contentRoot.rotation = 0
+      this.contentRoot.tint = 0xffffff
+      this.#dropFailShapes()
+      return
+    }
+    this.contentRoot.scale.set(v.scale)
+    this.contentRoot.rotation = (v.rotationDeg * Math.PI) / 180
+    const g = Math.round(v.colour * 255)
+    this.contentRoot.tint = (g << 16) | (g << 8) | g
   }
 
   /** 挂上全部测试钩子；返回摘除函数（`dispose` 也会调用）。 */
@@ -221,8 +285,35 @@ export class GameplayScene {
     this.textures?.dispose()
     this.backdrop.dispose()
     this.#releaseBackground()
+    this.#dropFailShapes()
     this.playfieldRoot.destroy()
+    this.contentRoot.destroy()
     trackResource('scenes', -1)
+  }
+
+  /** 失败演出的几何：黑块与遮罩都铺满当前的宽高（本地坐标 (0, 0, w, h)，`contentRoot` 的 pivot 在中心）。 */
+  #sizeFailShapes(width: number, height: number): void {
+    if (this.#failBlack) this.#failBlack.clear().rect(0, 0, width, height).fill(0x000000)
+    if (this.#failMask) this.#failMask.clear().rect(0, 0, width, height).fill(0xffffff)
+  }
+
+  /** 把内容层的中心放到画布中心：pivot 与 position 都在 (w/2, h/2)，于是 `scale` / `rotation` 绕屏幕中心（`:57-62`）。 */
+  #centerContent(width: number, height: number): void {
+    this.contentRoot.pivot.set(width / 2, height / 2)
+    this.contentRoot.position.set(width / 2, height / 2)
+  }
+
+  /**
+   * 摘掉失败演出的遮罩并销毁黑块与遮罩。先把 `mask` 引用清成 null，再销毁（项目记忆：清引用用 null）。
+   * 没有失败演出时是空操作。
+   */
+  #dropFailShapes(): void {
+    if (!this.#failBlack && !this.#failMask) return
+    this.contentRoot.mask = null
+    this.#failMask?.destroy()
+    this.#failMask = null
+    this.#failBlack?.destroy()
+    this.#failBlack = null
   }
 
   #releaseBackground(): void {

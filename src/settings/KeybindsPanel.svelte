@@ -27,10 +27,12 @@
     type RulesetKeyBindingOverrides,
     type GlobalShortcutOverrides,
   } from './keybinds.ts'
-  import { ChordCapture, evaluateBinding, formatSlot, withSlotCleared, withSlotReplaced } from './keybindEditorLogic.ts'
+  import { ChordCapture, capturePointerEffect, evaluateBinding, formatSlot, withSlotCleared, withSlotReplaced } from './keybindEditorLogic.ts'
   import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton, physicalKeyFromWheelEvent } from './inputEvents.ts'
   import { getSetting, setSetting, subscribeSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
+  // 32c（D254 前半）：改键行显示动作的中文描述，不显示内部 id；描述与出处见 `actionDescriptions.ts`。
+  import { actionDescription } from './actionDescriptions.ts'
 
   type Tab = 'ruleset' | 'global'
 
@@ -110,6 +112,14 @@
     capturing = null
   }
 
+  // 32c 第二阶段（D302）：「清除」按钮（官方 `KeyBindingRow.cs:224-231` 的 `clear()`，`:496-503`）。把这一格写成空，并结束录入。
+  function clearCapturedSlot(): void {
+    if (!capturing) return
+    const { actionId, slotIndex } = capturing
+    cancelCapture()
+    writeOverride(actionId, withSlotCleared(bindings, actionId, slotIndex).get(actionId)!)
+  }
+
   function applyChord(actionId: string, slotIndex: number, newChord: KeyChord): void {
     const scopeKind = tab === 'ruleset' ? 'ruleset' : 'global'
     const outcome = evaluateBinding(scopeKind, bindings, actionId, slotIndex, newChord)
@@ -133,13 +143,11 @@
     applyChord(actionId, slotIndex, newChord)
   }
 
+  // 32c 第二阶段（D302）：录入期间按下的任何键都录成绑定，Escape、Tab 也一样（官方 `KeyBindingRow.cs:360-372`，焦点行先于全局容器收到键，
+  // `InputManager.cs:616-625`）。取消只能靠「取消」按钮与失焦，见 `onPointerDownCapture`。
   function onKeyDown(e: KeyboardEvent): void {
     if (!capturing) return
     e.preventDefault()
-    if (e.key === 'Escape') {
-      cancelCapture()
-      return
-    }
     if (e.repeat) return
     const key = physicalKeyFromKeyboardEvent(e)
     if (key) capture.press(key)
@@ -153,8 +161,19 @@
     if (finished) onCaptureFinished(finished)
   }
 
+  // 32c 第二阶段（D302）：指针落在哪决定录入会怎样。落在正在录入的那一格上，鼠标键录成绑定（官方 `KeyBindingRow.OnMouseDown`，
+  // `KeyBindingRow.cs:301-323`，只认 `bindTarget.IsHovered`）；落在「取消 / 清除」上，交给按钮的点击；落在别处就是失焦，结束录入、不录
+  // （官方 `OnFocusLost`，`KeyBindingRow.cs:542-545`）。判定本身在 `keybindEditorLogic.ts` 的 `capturePointerEffect`。
   function onPointerDownCapture(e: PointerEvent): void {
     if (!capturing) return
+    const target = e.target instanceof Element ? e.target : null
+    const where = target?.closest('.slot.capturing') ? 'slot' : target?.closest('[data-keybind-capture-control]') ? 'control' : 'elsewhere'
+    const effect = capturePointerEffect(where)
+    if (effect === 'pass') return
+    if (effect === 'blur') {
+      cancelCapture()
+      return
+    }
     e.preventDefault()
     const key = physicalKeyFromMouseButton(e.button)
     if (key) capture.press(key)
@@ -258,27 +277,36 @@
   {#if tab === 'ruleset'}
     <div class="scope-select">
       <!-- 46a：三个 `<select>` 补 `aria-label`（WCAG 4.1.2 / 3.3.2）。读屏此前只念选项文字「osu!」「5K」，分不出它们是规则集、键数还是分类；不加可见文字、不改版式。 -->
-      <select bind:value={ruleset} aria-label="规则集" data-testid="keybinds-ruleset-select">
-        <option value="osu">osu!</option>
-        <option value="taiko">taiko</option>
-        <option value="catch">catch</option>
-        <option value="mania">mania</option>
-      </select>
-      {#if ruleset === 'mania'}
-        <select bind:value={maniaVariant} aria-label="mania 键数" data-testid="keybinds-mania-variant-select">
-          {#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
-            <option value={n}>{n}K</option>
-          {/each}
+      <span class="select-field">
+        <select bind:value={ruleset} aria-label="规则集" data-testid="keybinds-ruleset-select">
+          <option value="osu">osu!</option>
+          <option value="taiko">taiko</option>
+          <option value="catch">catch</option>
+          <option value="mania">mania</option>
         </select>
+        <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+      </span>
+      {#if ruleset === 'mania'}
+        <span class="select-field">
+          <select bind:value={maniaVariant} aria-label="mania 键数" data-testid="keybinds-mania-variant-select">
+            {#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
+              <option value={n}>{n}K</option>
+            {/each}
+          </select>
+          <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+        </span>
       {/if}
     </div>
   {:else}
     <div class="scope-select">
-      <select bind:value={globalCategory} aria-label="全局快捷键分类" data-testid="keybinds-global-category-select">
-        {#each GLOBAL_CATEGORIES as category (category)}
-          <option value={category}>{category}</option>
-        {/each}
-      </select>
+      <span class="select-field">
+        <select bind:value={globalCategory} aria-label="全局快捷键分类" data-testid="keybinds-global-category-select">
+          {#each GLOBAL_CATEGORIES as category (category)}
+            <option value={category}>{category}</option>
+          {/each}
+        </select>
+        <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+      </span>
     </div>
   {/if}
 
@@ -289,7 +317,7 @@
   <ul class="action-list">
     {#each actionIds as actionId (actionId)}
       <li class="action-row" data-testid="keybinds-action-row" data-action={actionId}>
-        <span class="action-name">{actionId}</span>
+        <span class="action-name">{actionDescription(actionId)}</span>
         <div class="slots">
           {#each bindings.get(actionId) ?? [] as slot, slotIndex (slotIndex)}
             <button
@@ -301,10 +329,17 @@
               data-action={actionId}
               data-slot-index={slotIndex}
             >
-              {capturing?.actionId === actionId && capturing?.slotIndex === slotIndex ? '按下新键…（Esc 取消）' : formatSlot(slot)}
+              {capturing?.actionId === actionId && capturing?.slotIndex === slotIndex ? '按下新键…' : formatSlot(slot)}
             </button>
           {/each}
         </div>
+        {#if capturing?.actionId === actionId}
+          <!-- 32c 第二阶段（D302）：录入行上的「取消 / 清除」，只在这一行录入时出现（官方 `KeyBindingRow.cs:216-231`，`cancelAndClearButtons` 随焦点淡入）。 -->
+          <div class="capture-controls">
+            <button type="button" class="capture-control" onclick={() => cancelCapture()} data-keybind-capture-control data-testid="keybinds-capture-cancel">取消</button>
+            <button type="button" class="capture-control" onclick={() => clearCapturedSlot()} data-keybind-capture-control data-testid="keybinds-capture-clear">清除</button>
+          </div>
+        {/if}
         <button type="button" class="reset" onclick={() => clearOverride(actionId)} data-testid="keybinds-reset-action">恢复默认</button>
       </li>
     {/each}
@@ -392,8 +427,11 @@
     overflow-y: auto;
   }
 
+  /* 32c 第二阶段 2b（视觉循环第 1 轮）：录入态多出「取消 / 清除」，整行放不下，原来会把「左键」「恢复默认」挤成竖排。
+   * 修法：行可以换行；「恢复默认」与槽位留在第一行，录入控件单占第二行、右对齐。非录入态只有一行，版式与之前一样。 */
   .action-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem;
     padding: 0.35rem 0.5rem;
@@ -404,6 +442,7 @@
   /* 46d 2b：改键面板的动作名与按键名用基础字族，不用等宽（官方 `KeyBindingRow.cs:214`，`OsuFont.Style.Caption1` 默认字族）。 */
   .action-name {
     flex: 1;
+    white-space: nowrap;
     font-family: var(--font-family-base, sans-serif);
     font-size: 0.85rem;
     opacity: 0.85;
@@ -424,6 +463,7 @@
     cursor: pointer;
     font-family: var(--font-family-base, sans-serif);
     font-size: 0.8rem;
+    white-space: nowrap;
   }
 
   /* 46a：捕获态的文字。原值 `color: var(--accent)`（#9a5ae2）压 `--surface-3`（#26252c）只有 3.57:1（0.8rem，需 4.5:1；WCAG 1.4.3）。
@@ -435,6 +475,7 @@
   }
 
   .reset {
+    order: 1;
     padding: 0.3rem 0.6rem;
     border-radius: var(--radius-sm, 0.25rem);
     border: 1px solid transparent;
@@ -442,6 +483,29 @@
     color: var(--text-secondary, #aaa);
     cursor: pointer;
     font-size: 0.75rem;
+    white-space: nowrap;
+  }
+
+  /* 32c 第二阶段（D302）：录入行上的「取消 / 清除」。样式沿用槽位按钮的描边与底色（`.slot`），不新增令牌。
+   * 单占第二行、右对齐（`order: 2` 让它排在「恢复默认」之后，见上面 `.action-row` 的注释）。 */
+  .capture-controls {
+    order: 2;
+    flex-basis: 100%;
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.35rem;
+  }
+
+  .capture-control {
+    padding: 0.3rem 0.6rem;
+    border-radius: var(--radius-sm, 0.25rem);
+    border: 1px solid var(--surface-4, #444);
+    background: var(--surface-3, #232329);
+    color: inherit;
+    cursor: pointer;
+    font-family: var(--font-family-base, sans-serif);
+    font-size: 0.75rem;
+    white-space: nowrap;
   }
 
   .conflict-dialog-backdrop {

@@ -92,3 +92,187 @@
 - **dim 与模糊的设置项**：接到 `Backdrop.setTargets`（`src/engine/backdrop/Backdrop.ts:163`）。
 - **漂移校正**：纯函数还在 `src/screens/background/backgroundVisuals.ts:106-148`。
 - **视频数据**：游玩里的 `videoBytes` 仍未接线（D99）。
+
+## 设置条目的位置（2026-10-29，leader，32d 第一阶段审查第 2 条）
+
+- 设置抽屉的分区与小节由 32d 照官方重排（D345）。本票的背景设置（dim、模糊等）放进「游玩 → 背景」，与官方 `osu.Game/Overlays/Settings/Sections/Gameplay/BackgroundSettings.cs` 一致。
+- 开工时先看 32d 是否已并进集成分支，分区的写法照它的。
+
+## 第一阶段派发（2026-10-30，leader）
+
+- 只读、只写笔记，haiku max，借 leader 工作树只读。[brief](../lane-reports-2026-10-01/37b-evidence/seg1-brief.md)。
+- 要交的：
+  - 官方规则表：视频、故事板总开关、压暗与模糊、间奏减弱、同名背景隐藏；
+  - 本仓现状与在制分支的文件重叠；
+  - 浏览器能播哪些视频格式，播不了时怎么办，视频夹具怎么在本仓自己生成；
+  - 设计与分段。
+
+## 第一阶段审查（2026-10-30，leader）
+
+**交付**：三份只读笔记，入库在 [37b-evidence/seg1/](../lane-reports-2026-10-01/37b-evidence/seg1/)：`notes-01-official.txt`（官方规则表）、`notes-02-local.txt`（本仓现状与在制重叠）、`notes-03-design.txt`（格式、设计、测试、分段，§8 是待定事项）。
+
+**leader 回源核过的**（`git show pinned-b11b274d:…`）
+- 视频事件的偏移：故事板解码器直接取 `Parsing.ParseInt(split[1])`，不加早期版本的 24 ms（`LegacyStoryboardDecoder.cs:137-150`）。24 ms 只加在谱面解码器的物件、控制点、间奏、预览时刻上（`LegacyBeatmapDecoder.cs:74`、`:612-616`）。
+- 视频的淡入淡出：起点开始 500 ms 线性淡入；在「起点 + 时长 − 500」处开始 500 ms 淡出；视频应用故事板命令（`DrawableStoryboardVideo.cs:44-76`）。
+- 起止时刻：最早、最晚事件时刻都不算视频（`Storyboard.cs:31-55`）。只有视频元素时画布取 16:9（`DrawableStoryboard.cs:68-70`）。
+- 压暗：有效压暗 = `max(用户压暗 − 间奏减弱, 0)`，减弱量 0.3，过渡 800 ms OutQuint（`UserDimContainer.cs:22-24`、`:56-58`、`:100-107`）。
+- 间奏的判定：除了谱面的间奏区间，开场之前、计分完成之后也算（`BreakTracker.cs:54-68`）。
+- 同名背景的判据（`Storyboard.cs:84-100`）。
+- 设置默认值：故事板开关开、压暗 0.7、模糊 0、间奏减弱开（`OsuConfigManager.cs:128`、`:142-144`）。
+- framework 的视频只在偏差超过 2500 ms 时 seek，显示的帧总是不晚于播放位置的那一帧（`osu.Framework/Graphics/Video/Video.cs:75`、`:138-155`、`:198-205`）。
+- 本仓故事板解析器不加 24 ms；只有谱面解析器在 `videoOffsetMs` 上加了（`src/beatmap/parser.ts:509`）。
+
+**裁定**
+1. **播不了的格式**：退回静态背景，不显示提示，console 不报错。官方对解码失败也是这样处理的（`DrawableStoryboardVideo.cs:46-47`）。
+   - 官方用 ffmpeg，什么格式都能播；本仓靠浏览器，AVI、FLV、WMV、MPG 播不了，H.264 在不带专有编解码的 Chromium 构建里也可能播不了。
+   - 不引入任何解码器：ffmpeg.wasm 一类是 copyleft，本仓许可证禁止。登记偏离 **D367**。
+   - 段 D 在 Playwright 的 chromium 上实测各格式的 `canPlayType` 与实际解码，读数写进 D367。
+2. **同步**：视频应在的时刻 = 音轨时刻减视频起点，视频元素的播放速率跟游玩速率；偏差超过 0.3 s 就 seek。两者都复用 `src/screens/background/backgroundVisuals.ts` 已有的 `videoTimeSecondsFor`、`videoNeedsResync`。
+   - 官方画面帧总是跟着播放位置走；浏览器的视频元素用自己的时钟，所以要设一个重新对齐的门槛。0.3 s 是本仓的选择，不来自官方，规则表里照实写。
+   - 端到端的容差也用 ±0.3 s。
+3. **故事板总开关**放「游玩 → 谱面」，照官方 `BeatmapSettings.cs:48-52`。压暗、模糊、间奏减弱放「游玩 → 背景」（2026-10-29 已定）。设置页的「背景」小节由本票在 32d 并入后加。
+4. **视频的来源**：照官方，从故事板模型里来。
+   - 故事板解析器把 Video 行建成视频元素，放进 Video 层，带上它下面的命令与原始偏移。官方 `StoryboardVideo` 应用命令，所以故事 435 照做，不是「不适用」。
+   - 多条 Video 事件逐条保留，播放取第一条（官方 `PrimaryVideo`）。
+   - 谱面模型的 `videoOffsetMs`（带 24 ms）不再用于播放；段 C 接完后没有消费者就删掉。`videoFile` 保留，选歌页的「有视频」标记用它。
+5. **压暗与间奏**照官方，间奏包括开场之前与计分完成之后。故事 443 写的是「break 段」，按官方的语义做。
+6. **票面订正**：
+   - `BackgroundLayer.svelte` 已由 36c 删掉；
+   - 不改 `App.svelte`，`Gameplay.svelte` 直接读设置；死掉的 `videoBytes` 属性删掉；
+   - 「接入点」一节的行号以 `notes-02` §9 为准。
+7. **视频夹具**：用 ffmpeg 现做、提交进仓库。首选 AV1，备选 VP9，装在 `.mp4` 里，因为扩展名白名单里没有 `.webm`。不用 `MediaRecorder`：它产出 WebM，而且每次生成的字节都不同。生成命令写进夹具旁边的说明。
+
+**分段**
+- **段 A**（不开浏览器，haiku max，现在派）：纯函数（视频淡入淡出、画布比例、同名背景、有效压暗、间奏判定），以及故事板解析器里的视频元素。`backgroundVisuals.ts` 已有的四个视频函数复用，不另写；这个文件 43q 在改，段 A 不碰。也不碰 `Gameplay.svelte` 与设置。
+- **段 B**（不开浏览器）：视频实体，即 `HTMLVideoElement` 加 Pixi 的 `VideoSource` 挂到视频槽；同步、淡入淡出、撤销顺序、失败回退。只改 `src/engine/storyboardStage/`。
+- **段 C**（不开浏览器）：设置键、设置页、`Gameplay.svelte` 接线。要等 32d、22e-2b、09b 都并入；`Gameplay.svelte` 一次只给一张票改。
+- **段 D**（开浏览器）：
+  - 先做格式探针，再生成夹具；
+  - 端到端 E1–E12 与拔线，视觉循环 ≥3 轮；
+  - 回归：两档 48 份，加 36c 的 spec。
+
+## 段 A 派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，工作树 `lane/37b`，起点是集成分支。[brief](../lane-reports-2026-10-01/37b-evidence/segA-brief.md)。
+
+## 段 A 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/37b`（`38475241`，含修复轮 A1），先并进集成分支 `04c526ac`，好让 08e 第二段接着改故事板解析器。证据入库在 [37b-evidence/segA/](../lane-reports-2026-10-01/37b-evidence/segA/)，规则表 `rules.txt`。
+- 故事板模型：
+  - 新类型 `StoryboardVideo`（`kind: 'video'`，起点、路径、命令、循环组）；
+  - `Storyboard.primaryVideo`。
+- 解析器：
+  - Video 行建成视频元素，放进 Video 层，后面的命令行挂到它上面；
+  - 偏移照官方 `Parsing.ParseInt` 取原始整数，不加 24 ms。不是整数或超出 ±2147483647 的整行丢掉，后面的命令行没处挂；
+  - 扩展名不在白名单的整行丢掉；
+  - 起止时刻不算视频。
+- `compiledSpritesFor` 只编译精灵与动画。视频由段 B 单独画。
+- 新文件：
+  - `src/storyboard/storyboardQueries.ts`：`storyboardHasDrawable`、`storyboardOnlyHasVideo`、`storyboardReplacesBackground`；
+  - `src/engine/storyboardStage/storyboardVideo.ts`：`videoAlpha`、`storyboardCanvasAspect`；
+  - `src/screens/background/dimLighten.ts`：`BREAK_LIGHTEN_AMOUNT`、`effectiveDim`。
+- `src/screens/localPlayingState.ts` 加 `isBreakTimeFor`：谱面间奏、开场之前、计分完成之后三支。
+
+**修复轮 A1**（leader 审第一版后发）
+- 两处测试辅助跟着类型改：`fixtures.ts` 补 `primaryVideo: null`，`StoryboardStage.test.mts:53` 只收精灵与动画。
+- 偏移改成严格整数。第一版用的是宽松的 `num()`，`1000.5` 和空串都会建出元素。
+- 拔线 M3（`compiledSpritesFor` 不跳过视频）第一版没有用例能测出来。`compiledSpritesFor` 是 `src/storyboard/index.ts` 导出的公开接口，在它上面补了一条，M3 变红。
+- `localPlayingState.ts` 文件头一句过时的注释改成照实。
+
+**leader 核过的**
+- 读了全部 diff。对照官方：
+  - `LegacyStoryboardDecoder.cs:112-151`：depth 0 先清空当前元素；`ParseInt` 在扩展名判断之前，所以偏移不合格时整行丢，扩展名不合格时后面的命令行也落空；
+  - `StoryboardVideo.cs`：起点就是偏移；
+  - `Storyboard.cs:40-57`、`:86-100`；
+  - `UserDimContainer.cs:56-58`。
+- 已有消费方普查：生产代码里遍历故事板元素的只有 `audio.ts`（只收采样）、`evaluate.ts`（已改）、`parser.ts` 自己。
+- 逐文件重跑 9 份，都绿：
+  - 段 A 相关的 6 份：`parser` 45、`evaluate` 19、`storyboardQueries` 15、`storyboardVideo` 7、`dimLighten` 8、`localPlayingState` 16；
+  - 邻居 3 份：`StoryboardStage` 34、`audio` 5、`outro` 4。
+- 拔线抽看了 M3、M7 的运行输出与 M3 的 diff，红在对应用例。
+- 合并态（`04c526ac`）的检查链结果见 [segA-close/check.txt](../lane-reports-2026-10-01/37b-evidence/segA-close/check.txt)。
+
+**实现方的读数**（没有逐条重跑）
+- 拔线 M1–M7 各红 4、2、1、1、2、1、2 条。副本每次先整棵还原再变异。第一轮没有还原，结果互相污染，已重跑。
+- 偏移解析只剥 ASCII 空白，不剥 NBSP。依据是 Microsoft Learn 的 `NumberStyles` 页（WebFetch 转述，没有核 .NET 源码）。
+
+**留给后面几段的**
+- **段 B**：
+  - `videoAlpha` 在视频时长不到 1000 ms（淡入淡出重叠）时的取值，是实现方按 framework 的 transform 语义推的。
+  - 不到 500 ms 时淡出排在淡入之前开始，官方的结果没查；现在返回 0，不可信。
+  - 段 B 读 `osu.Framework/Graphics/Transforms/` 里同一属性上多段 transform 的取舍规则，照官方改，并补用例。
+  - 时长还没拿到时只有淡入，这是实现上的选择：视频元数据在播放前就能读到，看不出差别。
+- **段 C**：`isBreakTimeFor`、`effectiveDim` 目前只有单测在调用，由段 C 接进 `Gameplay.svelte`。
+
+**本段范围外、登记的两处**
+- **D368** → 08e 第二段：故事板解析器其余的数值字段仍用宽松的 `num()`。它是 `parseFloat`，取不到数就当 0，也不查上限。官方是 `Parsing.ParseFloat`、`ParseDouble`、`ParseInt`（精灵、动画坐标上限 131072），不合格就整行丢。
+- **D369** → 本票段 C：视频扩展名白名单有三份，在 `src/beatmap/parser.ts:62`、`src/storyboard/parser.ts:102`、`src/screens/background/backgroundVisuals.ts` 的 MIME 表里。段 C 收成一处，另外两处 import 它。
+
+## 段 B 派发（2026-10-30，leader）
+
+- 不开浏览器，haiku max，工作树 `lane/37b`（已并入集成分支）。[brief](../lane-reports-2026-10-01/37b-evidence/segB-brief.md)。
+- 做的是视频实体：`<video>` 经 Pixi `VideoSource` 画进 `StoryboardStage` 的视频槽，同步、摆放、淡入淡出、失败与撤销、状态钩子。短视频的淡入淡出照 framework 的 transform 规则核。画布比例改成「只有视频时也是 16:9」。
+- 不改 `GameplayScene.ts`（`lane/18b` 在改）、`Gameplay.svelte`、设置。
+
+## 段 B 重派（2026-10-30，leader）
+
+- 第一个实现方（haiku max）从 19:58Z 读到 21:05Z，之后 40 多分钟没有任何动作，规则表一行没写、`src/` 没动。leader 在 21:49Z 停掉了它。
+- 它的结论（同一属性多段 transform 怎么取舍）留在 `segB/progress.txt`。brief 加了「接手说明」，要求先落规则表。
+- 重派升到 **sonnet xhigh**：
+  - 这一段要读懂 framework 的 transform 调度、`VideoSource` 的生命周期，并设计可注入的假 `<video>`，是比较复杂的实现；
+  - haiku 这一回在读源码这一步停住了。
+
+## 段 B 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/37b`（`e47a3e1d`），再把集成分支并进来（`9aef1ffb`，含 36d 的故事板解析器改动）。这一段先不并入集成分支：`StoryboardStage` 的画布比例在只有视频的故事板上变成 16:9，要等段 D 在浏览器里跑过再一起并。证据入库在 [37b-evidence/segB/](../lane-reports-2026-10-01/37b-evidence/segB/)，规则表是 `rules.txt`。
+
+**做了什么**
+- `storyboardVideo.ts`：
+  - `createVideoAlphaPlan`、`videoAlphaAt`：视频 Alpha 照官方的 transform 取舍；
+  - `placeVideo`：视频在视口里的位置、尺寸、翻转、旋转。
+- 新文件 `storyboardVideoEntity.ts`：`<video>` 经 Pixi `VideoSource` 画成精灵，挂在视频槽下。
+  - 播放位置、速率、seek 门槛复用 `backgroundVisuals.ts` 的三个函数；
+  - 失败（`error`、`play()` 被拒）就撤销，不再尝试；
+  - 撤销顺序与 `jukebox.ts` 相同；
+  - 创建元素、blob URL、纹理都经可注入的宿主，node 单测用假 `<video>`。
+- `StoryboardStage`：
+  - 选项加 `video`，状态加 `video`；
+  - `update` 加可选的第 4 参 `playback`（缺省一直播放、速率 1，现有调用不用改）；
+  - 画布比例改用 `storyboardCanvasAspect` 加 `storyboardOnlyHasVideo`。
+- `evaluate.ts`：导出 `compileCommandGroup`，精灵与视频共用，行为不变。
+
+**leader 核过的**（读官方原文）
+- 尺寸：有没有顶层 Scale 命令决定铺满还是按视频像素（`DrawableStoryboardVideo.cs:29-36`）。只看顶层，循环组里的不算（`Commands.Scale.Any()`）。
+- 容器：视频的容器是整个故事板画布（`StoryboardVideoLayer.cs:25-28`）。
+- 位置：按视频像素时，外层自动尺寸的算法让居中的子元素对称撑开（framework `Drawable.computeRequiredParentSizeToFit`、`CompositeDrawable` 的 autosize），所以两种模式下位置都是画布中心加 (x, y)。
+- Alpha 初值：官方 `ApplyTransforms` 对每个属性先 `ApplyInitialValue`（`StoryboardSprite.cs:148-151`、`StoryboardAlphaCommand.cs:18`）。有 F 命令时初值是最早那条的起始值，盖掉内层的 `Alpha = 0`。
+- transform 取舍：加入时删掉排在后面的同属性 transform（framework `TargetGroupingTransformTracker.cs:242-253`）。加入顺序是命令、FadeIn、FadeOut（`DrawableStoryboardVideo.cs:59`、`:72-75`）。
+- 读了全部 diff，包括 `storyboardVideoEntity.ts` 全文。
+- 逐文件重跑 16 份单测，都绿：
+  - `storyboardStage/` 下 5 份：`StoryboardStage` 57、`storyboardVideo` 25、`GameplayScene` 22、`math` 12、`textureCache` 14；
+  - `storyboard/` 下 9 份；
+  - `screens/background/` 下 2 份。
+- 同步后（`9aef1ffb`）检查链退出 0，单测 4984/4984，svelte-check 0 错，日志在 [segB-close/check.txt](../lane-reports-2026-10-01/37b-evidence/segB-close/check.txt)。
+
+**实现方的读数**（没有逐条重跑）
+- 改之前红的消息在 `red/`：`storyboardVideo` 14 条、`StoryboardStage` 23 条，都是新增用例。
+- 拔线 M1–M9 都红（`mutations.txt`）：
+  - M1–M6 是 brief 指定的；
+  - M7 放完仍重播、M8 加入淡入淡出时不删后面的 transform、M9 AbortError 也算失败，是实现方自己加的。
+- 旧测试改了 2 条：它们用空故事板代表 4:3，官方空故事板算「只有视频」，画布是 16:9，改成放一个精灵。
+
+**本仓的选择**（不来自官方，照实记下）
+- seek 门槛 0.3 s。官方 `Video.cs:75` 是 2500 ms，但官方的帧跟着播放位置走；浏览器的 `<video>` 用自己的时钟，要更紧的门槛。
+- 时长还没读到时只有淡入。官方的时长在加载时同步取得，没有这个状态。
+
+**要到段 D 在浏览器里才能证实的**
+- 真 `VideoSource`：
+  - `autoLoad: false` 再自己接住 `load()`，能不能免掉没人接的 promise 拒绝；
+  - 纹理尺寸跟上 `videoWidth`、`videoHeight` 之前视频不显示，这一点依赖它在就绪事件里 resize；
+  - 暂停后 seek，纹理会不会更新；
+  - 撤销时 `VideoSource.destroy` 再置一次 `src`，有没有残留报错。
+- 静音 + `play()` 的自动播放放行，`playbackRate` 的范围钳制。
+
+**留给段 C 的接线**
+- `GameplayScene.ts` 把 `video` 选项转给 underlay 的 `StoryboardStage`；`update` 传 `{ playing, rate }`。不传就是一直播放，暂停时视频不会停。这个文件在 `lane/18b` 手里，段 C 照 `Gameplay.svelte` 的串行链排。
+- `Gameplay.svelte` 读视频字节并给出 MIME。

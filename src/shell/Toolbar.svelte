@@ -23,7 +23,7 @@
   // 分组"浏览，选中其它模式的谱面本身就等效于切换模式，这条路径继续有效。
 
   import { onMount } from 'svelte'
-  import { subscribe as subscribeNotifications, pendingCount, toggleTrayVisible, isTrayVisible, subscribeTrayVisible } from './notifications.ts'
+  import { subscribe as subscribeNotifications, pendingCount, isTrayVisible, subscribeTrayVisible } from './notifications.ts'
   import { jukebox } from './jukebox.ts'
   import { attachBeatSync, type BeatSyncHandle } from './beatSync.ts'
   import JukeboxPopover from './JukeboxPopover.svelte'
@@ -34,6 +34,9 @@
     hidden?: boolean
     onHome: () => void
     onSettings: () => void
+    /** 2c 裁定 1：通知按钮的点击交给调用方。抽屉开着时要关抽屉、托盘展开（见 `App.svelte` 的 `handleToolbarNotifications`）；
+     *  参数是按钮本身，调用方把焦点留在它上面。 */
+    onNotifications: (anchor: HTMLElement) => void
     /** 05b 修复轮 4（leader 裁定 2026-09-24 item 1，核实方核实第 3 轮 N1）：点唱机浮层
      *  （`JukeboxPopover`）与官方 `NowPlayingOverlay` 同为 `OsuFocusedOverlayContainer`——
      *  `MainMenu.svelte` 的闲置收起计时器需要知道这个浮层是不是开着，才能在用户正读着浮层内容时
@@ -42,8 +45,10 @@
      *  调用方（`App.svelte`），调用方自己决定怎么折叠进全局的 `overlayOpen`。不传时（例如测试里
      *  单独挂载本组件）本组件行为不变，纯粹是可选的对外广播。 */
     onJukeboxOpenChange?: (open: boolean) => void
+    /** 32c 第一阶段：设置抽屉是否开着，只用来给「设置」按钮报 `aria-expanded`。按钮本身不加 `inert`（再点一次要能关抽屉，票面「要建什么」5）。 */
+    settingsOpen?: boolean
   }
-  let { hidden = false, onHome, onSettings, onJukeboxOpenChange }: Props = $props()
+  let { hidden = false, onHome, onSettings, onNotifications, onJukeboxOpenChange, settingsOpen = false }: Props = $props()
 
   let pending = $state(pendingCount())
   let trayVisible = $state(isTrayVisible())
@@ -398,14 +403,14 @@
 
       <div class="toolbar-spacer"></div>
 
-      <button type="button" class="toolbar-btn" onclick={onSettings} data-testid="toolbar-settings">设置</button>
+      <button type="button" class="toolbar-btn" onclick={onSettings} aria-expanded={settingsOpen} data-testid="toolbar-settings">设置</button>
 
       <button
         type="button"
         class="toolbar-btn notification-indicator"
         aria-expanded={trayVisible}
         aria-label="通知"
-        onclick={toggleTrayVisible}
+        onclick={(e) => onNotifications(e.currentTarget)}
         data-testid="toolbar-notifications"
       >
         通知

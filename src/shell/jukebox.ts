@@ -29,6 +29,7 @@
 import { audioManager } from '../audio/AudioManager.ts'
 import { previewPlayer as songSelectPreviewPlayer, previewStartMs } from '../screens/songSelectPreview.ts'
 import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
+import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
 
 // -----------------------------------------------------------------------------------------------
 // 纯函数：洗牌与队列导航——不碰任何 DOM/Audio API，可独立单测。
@@ -722,7 +723,7 @@ export class JukeboxPlayer {
     this.#currentPos = orderPos
     this.#roundSteps = 0
     const track = this.#queue[queueIndex]!
-    void this.#startTrack(track)
+    void this.#startTrack(track).catch(ignoreReportedStorageFailure)
     this.#emit()
     return true
   }
@@ -811,7 +812,7 @@ export class JukeboxPlayer {
         .catch(() => {})
     } else {
       const track = this.currentTrack
-      if (track) void this.#startTrack(track)
+      if (track) void this.#startTrack(track).catch(ignoreReportedStorageFailure)
     }
   }
 
@@ -906,7 +907,7 @@ export class JukeboxPlayer {
     this.#roundSteps++
     const queueIndex = this.#order[this.#currentPos]
     const track = queueIndex !== undefined ? this.#queue[queueIndex] : undefined
-    if (track) void this.#startTrack(track)
+    if (track) void this.#startTrack(track).catch(ignoreReportedStorageFailure)
     this.#emit()
   }
 
