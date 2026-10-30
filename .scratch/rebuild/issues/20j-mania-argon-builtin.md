@@ -95,3 +95,32 @@
 - **段 A**（现在开工）：`argonStage.ts`、`argonPalette.ts`、`argonCurves.ts` 与单测，不开浏览器，不碰渲染器。[brief](../lane-reports-2026-10-01/20j-evidence/segA-brief.md)。`lane/20j` 起于记下本节的那次提交。
 - **段 B**（排在 L13 的顺序里）：接线、贴图、层级。
 - **段 C**（浏览器）：端到端、拔线、视觉循环至少三轮，配色令牌用 impeccable 定。
+
+## 段 A 审查（2026-10-30，leader）
+
+提交 `45b97d55`（`lane/20j`），只加六个新文件：`argonStage.ts`、`argonPalette.ts`、`argonCurves.ts` 与各自的单测。证据入库在 [20j-evidence/segA/](../lane-reports-2026-10-01/20j-evidence/segA/)：
+- `red-01-*.txt` / `green-final-*.txt`：先红后绿；
+- `mutations.txt`：M1–M9；
+- `tsc-unit.txt`。
+
+**修复轮 A2**：第一轮没做键区的光晕。光晕半径与透明度的变换在 `ArgonKeyArea.cs:198-222`（按下，70 ms OutQuint）与 `:242-266`（松开，800 ms OutQuint），补成 `argonGlowRadius`、`argonGlowAlpha`，从当前值起算。
+
+**接受的偏离与取舍**
+- 上图标的缩放加了起点参数。官方 `topIcon.ScaleTo` 从当前值起算（`:205`、`:241`）。
+- 颜色类的四个函数只返回进度，段 B 在事件时刻记下当前颜色再插值。
+- 列数为 0 时不取余。官方在那里取余会抛错（`ManiaArgonSkinTransformer.cs:170`）；本仓走回落表，单测钉住。
+- 爆点走游玩时钟。leader 核过：`Column.cs:113-114` 只给背景与键区挂了全局时钟。
+
+**段 B 要记的**（实现方查出，leader 读 framework 核过）
+- 颜色插值在线性光里做：`osu.Framework/Utils/Interpolation.cs:258-278` 先 `ToLinear()`，再插值，最后 `ToSRGB()`。
+  - 键区的闪色、灰线变白、下图标变色都照这样做。
+  - 光晕颜色 `lightingColour = Interpolation.ValueAt(0.2, accent, 白, 0, 1)`（`ArgonKeyArea.cs:270`）走的是同一个函数，也在线性光里混。
+- framework 的自定义变换两端都钳（`TransformCustom.cs:174-180`），与纯函数的钳一致。
+
+**leader 复核**
+- 复跑三份单测：10/10、16/16、19/19。
+- 读了 `argonStage.ts`：常数与出处、Up 经 `hitLineYFor` 镜像。
+- 读了 `argonCurves.ts` 的光晕部分。
+- 拔线 M1–M9 各至少红一条。
+
+**未做**：并入集成分支与合并后的 `npm run check`，放到门禁跑完之后。三个新文件还没有调用方。段 B、C 的顺序照「第一阶段审查」裁定 L13。
