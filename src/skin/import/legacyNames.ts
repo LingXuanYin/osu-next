@@ -90,19 +90,11 @@ export const LEGACY_TEXTURE_CANDIDATES: Readonly<Record<string, readonly string[
   'catch-banana': ['fruit-bananas'],
   'catch-catcher': ['fruit-catcher-idle'],
 
-  // mania —— LegacyNotePiece.cs / LegacyBodyPiece.cs / LegacyKeyArea.cs / LegacyColumnBackground.cs /
-  // LegacyHitTarget.cs。`FallbackColumnIndex` 官方按列序号奇偶（"1"/"2"）与是否特殊列（"S"）区分，
-  // 我们的内部逻辑名是扁平的（不带列序号），best effort 统一取"1"档代表；特殊列独立一档（"S"）。
-  // 逐列精确取用是 mania 舞台版式票（未落地）的职责，这里只保证"有对应文件就能显示点什么"。
-  'mania-note-normal': ['mania-note1'],
-  // 39d 修复轮 3：hold 头/尾贴图回落链（`LegacyHoldNoteHeadPiece.cs`/`LegacyHoldNoteTailPiece.cs`
-  // 的 `GetAnimation` 用 `??` 串联多级回落）——头找不到专属图退到普通 note 贴图；尾找不到专属图先
-  // 退头的图，再退普通 note 贴图。顺序不能变。
-  'mania-note-head': ['mania-note1H', 'mania-note1'],
-  'mania-note-body': ['mania-note1L'],
-  'mania-note-tail': ['mania-note1T', 'mania-note1H', 'mania-note1'],
-  'mania-note-special': ['mania-noteS'],
-  'mania-key': ['mania-key1'],
-  'mania-key-pressed': ['mania-key1D'],
+  // mania —— 音符、长条、按键的文件名不再登记在这里（39h 第一阶段）：由 `src/modes/mania/maniaColumnTextures.ts`
+  // 按官方 `LegacyNotePiece.cs` / `LegacyHoldNoteHeadPiece.cs` / `LegacyHoldNoteTailPiece.cs` /
+  // `LegacyBodyPiece.cs` / `LegacyKeyArea.cs` 的回落链逐列给出（`NoteImageN*` / `KeyImageN*` 声明，回落到
+  // `mania-note{1|2|S}{,H,T,L}` 与 `mania-key{1|2|S}{,D}`，中间特殊列走 `S`）。原先把 `mania-note-normal` 等
+  // 固定逻辑名映射到 `mania-note1`，会让 2 号列也取 1 号图，已删除。`mania-stage-hint` 不是逐列元素，保留。
   'mania-stage-hint': ['mania-stage-hint'],
 })
+

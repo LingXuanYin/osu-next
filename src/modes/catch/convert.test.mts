@@ -3,6 +3,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { convertBeatmapToCatchObjects } from './convert.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
@@ -149,6 +151,89 @@ test('indexInBeatmap：四个连续 circle 依次是 0,1,2,3', () => {
 
 // 39c 修复轮 2：官方 `HitObject.Kiai`——每个物件（含嵌套）按**自己的** StartTime 各自求值，
 // 不是从父物件/前一个物件继承。
+// 19i 段 A：官方 `OriginalX`、`XOffset`、`EffectiveX`、juice 的 `lastPosition` 都是 C# float，嵌套物件的 X 是 float 加法的结果
+// （CatchHitObject.cs:34-72、JuiceStream.cs:103-134、CatchBeatmapProcessor.cs:83、:93、:240-242）。小数坐标只在 v128 下保留
+// （v14 按 int 截断），所以这里用 v128 的头。
+function catchBeatmapF32(hitObjectsBlock: string, extra: { circleSize?: number } = {}) {
+  return parseBeatmap(
+    `osu file format v128
+
+[General]
+Mode: 2
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:${extra.circleSize ?? 5}
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+${hitObjectsBlock}
+`,
+    { onWarning: () => {} },
+  )
+}
+
+test('超级冲刺（19i 段 A）：CS5 下果实 0.5 与 118.708336 相距 69ms，float 上 distanceToHyper = 1.58e-7 ≥ 0，不标记冲刺（CatchBeatmapProcessor.cs:240-242：timeToNext 是 int 减 int 再减 float，distanceToNext 的 EffectiveX 差是 float 减）', () => {
+  const beatmap = catchBeatmapF32('0.5,0,1000,1,0,0:0:0:0:\n118.708336,0,1069,1,0,0:0:0:0:')
+  const { objects } = convertBeatmapToCatchObjects(beatmap)
+  assert.equal(objects[0]!.time, 1000)
+  assert.equal(objects[0]!.hyperDashTarget, null)
+})
+
+test('小水滴的偏移夹取顺序（19i 段 A，D384）：滑条 500,192 L|700:192 在 1125ms 的小水滴 OriginalX = 500 + 25 = 525，不夹；偏移 -10 夹到 [-525, 512-525] 得 -13（CatchBeatmapProcessor.cs:104）；EffectiveX = clamp(525 - 13) = 512（CatchHitObject.cs:72）', () => {
+  const beatmap = catchBeatmapF32('500,192,1000,2,0,L|700:192,1,200')
+  const { objects } = convertBeatmapToCatchObjects(beatmap)
+  const tiny = objects.find((o) => o.kind === 'tinyDroplet' && o.time === 1125)
+  assert.ok(tiny, '应有 1125ms 的小水滴')
+  assert.equal(tiny.x, 512)
+})
+
+test('香蕉的 X 是 float（19i 段 A）：CatchBeatmapProcessor.cs:83 的 (float)(rng.NextDouble() × WIDTH)，EffectiveX = Clamp(0 + XOffset, 0, 512) 不改值', () => {
+  const beatmap = catchBeatmapF32('256,200,1000,8,0,1300')
+  const { objects } = convertBeatmapToCatchObjects(beatmap)
+  const bananas = objects.filter((o) => o.kind === 'banana')
+  assert.ok(bananas.length > 0)
+  for (const b of bananas) assert.equal(b.x, Math.fround(b.x))
+})
+
+test('juice 的 lastPosition 是 float 和（19i 段 A）：滑条 0.1 的最后控制点 rel = f(300.3f − 0.1f)，OriginalX + rel 在 float 上舍入得 300.29998779296875（CatchBeatmapProcessor.cs:93），与紧随其后 4ms 的果实 X 相等，positionDiff == 0；随机上限 timeDiff/4 = 1 使偏移恒为 0，果实 X 仍是 300.29998779296875（这个输入上双精度与 float 的 lastPosition 输出相同，所以这条不杀 J1；J1 的见证见文件末尾）', () => {
+  const beatmap = catchBeatmapF32('0.1,192,1000,2,0,L|300.3:192,1,200\n300.29998779296875,192,1004,1,0,0:0:0:0:')
+  const { objects } = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: true })
+  const fruit = objects.find((o) => o.kind === 'fruit' && o.indexInBeatmap === 1)
+  assert.ok(fruit, '应有顶层果实')
+  assert.equal(fruit.x, 300.29998779296875)
+})
+
+test('EffectiveX 是 float（19i 段 A）：滑条的嵌套物件（水滴、果实、小水滴）与顶层果实的 x 都是 C# float 的值，双精度和（juice.x + 路径点 x）不得残留', () => {
+  const beatmap = catchBeatmapF32('0.1,192,1000,2,0,L|300.3:192,1,200')
+  const { objects } = convertBeatmapToCatchObjects(beatmap)
+  assert.ok(objects.length > 3)
+  for (const o of objects) assert.equal(o.x, Math.fround(o.x), `${o.kind} @${o.time}`)
+})
+
+test('HR 的输入是未夹的 circle x（19i 段 A 8b，D387）：-40 与 560 不先夹，HR 状态（lastPosition）按未夹值走，写进对象的 x 才夹到 [0,512]（CatchBeatmapConverter.cs:69，Fruit 的 X 不夹；CatchHitObject.cs:72 最后夹）', () => {
+  // 圆之间相隔 900ms，x 互不相同（堆叠不生效）。HR：timeDiff = 900，trunc(900 / 3) = 300。
+  // 1000ms x=-40：第一个物件，OriginalX = -40，EffectiveX = clamp(-40) = 0，lastPosition = -40（≠ 0）。
+  // 1900ms x=10：positionDiff = 10 − (−40) = 50，|50| < 300，applyOffset：10 + 50 = 60 < 512，挪到 60；EffectiveX = 60，lastPosition = 60。
+  // 2800ms x=560：positionDiff = 560 − 60 = 500，|500| ≥ 300，不挪；EffectiveX = clamp(560) = 512，lastPosition = 560（未夹）。
+  // 3700ms x=300：positionDiff = 300 − 560 = −260，|−260| < 300，applyOffset：300 − 260 = 40 > 0，挪到 40；EffectiveX = 40。
+  // 若先夹输入：1000ms 的 lastPosition 变成 0，被当作“没有上一个”，1900ms 得 10；2800ms 的 lastPosition 变成 512，
+  // 3700ms 的 positionDiff = 300 − 512 = −212，得 300 − 212 = 88。
+  // 不开 HR：每个果实 x = clamp(x)，即 [0, 10, 512, 300]。
+  const beatmap = catchBeatmapF32('-40,192,1000,1,0,0:0:0:0:\n10,192,1900,1,0,0:0:0:0:\n560,192,2800,1,0,0:0:0:0:\n300,192,3700,1,0,0:0:0:0:')
+  const fruitXs = (hardRockOffsets: boolean) =>
+    convertBeatmapToCatchObjects(beatmap, { hardRockOffsets }).objects.filter((o) => o.kind === 'fruit').map((o) => o.x)
+  assert.deepEqual(fruitXs(true), [0, 60, 512, 40])
+  assert.deepEqual(fruitXs(false), [0, 10, 512, 300])
+})
+
 test('kiai：按物件自己的时间求值，同一滑条跨越 kiai 边界时前后嵌套物件的 kiai 不同', () => {
   // 第一段 [0,2000) 非 kiai，第二段 [2000,∞) kiai（effects 位掩码 bit0=1）。
   const timingPointsBlock = ['0,1000,4,0,0,50,1,0', '2000,-100,4,0,0,50,0,1'].join('\n')
@@ -170,3 +255,44 @@ test('kiai：按物件自己的时间求值，同一滑条跨越 kiai 边界时�
   for (const o of beforeBoundary) assert.equal(o.kiai, false, `time=${o.time} 应该在 kiai 开始之前`)
   for (const o of afterBoundary) assert.equal(o.kiai, true, `time=${o.time} 应该已经进入 kiai`)
 })
+
+// 19i 段 A2：下面四条是 float 见证的精确断言。官方值读自 `src/difficulty/fixtures/oracle/playable-catch.json`
+// （`jobs[]` 按 fixture 与 mods 选作业；取 `objects[i].x`，或 JuiceStream 的 `nested[j].x`）。JSON 里的 float 是能还原
+// float32 的最短十进制，这里写的是它 `Math.fround` 之后的精确值。不套容差：容差 1e-4 会掩盖一个 ulp 的 float/double 差，
+// oraclePlayable 对嵌套 X 用的就是这个容差，对顶层果实两边都套 fround，因此这四处只能在这里精确断言。
+
+const CATCH_CONVERSION_FIXTURES = '../../mods/fixtures/catch-conversion/'
+const OSU_FIXTURES = '../../difficulty/osu/fixtures/'
+
+function readBeatmapFixture(relativeUrl: string) {
+  return parseBeatmap(readFileSync(fileURLToPath(new URL(relativeUrl, import.meta.url)), 'utf8'), { onWarning: () => {} })
+}
+
+test('H9：HR 偏移链的最终 EffectiveX 是 float 和（19i 段 A2）：hardrock-f32-chain.osu、HR，indexInBeatmap 2 的果实 X 等于官方 5.059658（playable-catch.json，job hardrock-f32-chain.osu [HR]，objects[2].x）', () => {
+  const { objects } = convertBeatmapToCatchObjects(readBeatmapFixture(CATCH_CONVERSION_FIXTURES + 'hardrock-f32-chain.osu'), { hardRockOffsets: true })
+  const fruit = objects.find((o) => o.kind === 'fruit' && o.indexInBeatmap === 2)
+  assert.ok(fruit, '应有 indexInBeatmap 2 的果实')
+  assert.equal(fruit.x, Math.fround(5.059658))
+})
+
+test('T4：小水滴的 OriginalX 是 float 和（19i 段 A2）：hardrock-f32-tiny-t4.osu、HR，起始 1712.5 ms 的嵌套小水滴 X 等于官方 60.594208（playable-catch.json，job hardrock-f32-tiny-t4.osu [HR]，JuiceStream 的 nested 里 startTime 1712.5 的 TinyDroplet 的 x）', () => {
+  const { objects } = convertBeatmapToCatchObjects(readBeatmapFixture(CATCH_CONVERSION_FIXTURES + 'hardrock-f32-tiny-t4.osu'), { hardRockOffsets: true })
+  const droplets = objects.filter((o) => o.kind === 'tinyDroplet' && Math.abs(o.time - 1712.5) < 1e-6)
+  assert.equal(droplets.length, 1)
+  assert.equal(droplets[0]!.x, Math.fround(60.594208))
+})
+
+test('T3：小水滴的最终 X 是 float 和（19i 段 A2）：diffcalc-test.osu（osu 源，nomod）起始 26616 ms 的嵌套小水滴 X 等于官方 77.11934（playable-catch.json，job src/difficulty/osu/fixtures/diffcalc-test.osu []，JuiceStream 的 nested 里 startTime 26616 的 TinyDroplet 的 x）', () => {
+  const { objects } = convertBeatmapToCatchObjects(readBeatmapFixture(OSU_FIXTURES + 'diffcalc-test.osu'))
+  const droplets = objects.filter((o) => o.kind === 'tinyDroplet' && Math.abs(o.time - 26616) < 1e-6)
+  assert.equal(droplets.length, 1)
+  assert.equal(droplets[0]!.x, Math.fround(77.11934))
+})
+
+test('J1：juice 的 lastPosition 是 float 和（19i 段 A2）：hardrock-f32-lastpos.osu、HR，indexInBeatmap 1 的果实 X 等于官方 3.7189178（playable-catch.json，job hardrock-f32-lastpos.osu [HR]，objects[1].x）', () => {
+  const { objects } = convertBeatmapToCatchObjects(readBeatmapFixture(CATCH_CONVERSION_FIXTURES + 'hardrock-f32-lastpos.osu'), { hardRockOffsets: true })
+  const fruit = objects.find((o) => o.kind === 'fruit' && o.indexInBeatmap === 1)
+  assert.ok(fruit, '应有 indexInBeatmap 1 的果实')
+  assert.equal(fruit.x, Math.fround(3.7189178))
+})
+

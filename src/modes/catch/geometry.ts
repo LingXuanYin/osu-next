@@ -46,7 +46,9 @@ export { calculateCatchWidth, ALLOWED_CATCH_RANGE }
 export function csScaleNoFudge(circleSize: number): number {
   const cs = fround32(circleSize)
   const ratio = (cs - 5) / 5
-  const innerFloat = fround32(1.0 - 0.7 * ratio)
+  // 19i 段 A：`0.7f` 是 Math.fround(0.7)（LegacyRulesetExtensions.cs:58），与 `difficulty/catch/scale.ts` 与
+  // `difficulty/difficultyRanges.ts` 的 `csToScale` 逐行一致。
+  const innerFloat = fround32(1.0 - Math.fround(0.7) * ratio)
   return fround32(innerFloat / 2)
 }
 
@@ -62,9 +64,11 @@ export function catcherPlateHalfWidth(circleSize: number): number {
   return calculateCatchWidth(circleSize) / 2 / ALLOWED_CATCH_RANGE
 }
 
-/** 判定用：可捕获宽度的一半（`calculateCatchWidth` 已经乘过 `ALLOWED_CATCH_RANGE`）。 */
+/** 判定用：可捕获宽度的一半（`calculateCatchWidth` 已经乘过 `ALLOWED_CATCH_RANGE`）。
+ *  官方 `Catcher.cs:200` 的 `halfCatchWidth = CatchWidth * 0.5f` 是 float，这里同样舍入；
+ *  `calculateCatchWidth` 每一步已经是 float32，所以这一步不改数值（D370）。 */
 export function catchHalfWidth(circleSize: number): number {
-  return calculateCatchWidth(circleSize) / 2
+  return Math.fround(calculateCatchWidth(circleSize) / 2)
 }
 
 export function clampCatcherX(x: number): number {

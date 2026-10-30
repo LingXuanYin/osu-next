@@ -195,3 +195,20 @@ test('BEZIER：曲线弧长严格介于首尾弦长与控制多边形周长之�
   assert.ok(geometry.distance > chordLength, `弧长 ${geometry.distance} 应大于弦长 ${chordLength}`)
   assert.ok(geometry.distance < controlPolygonPerimeter, `弧长 ${geometry.distance} 应小于控制多边形周长 ${controlPolygonPerimeter}`)
 })
+
+// 19i 段 C2（拔线 m5）：贝塞尔细分的中点公式 `0.25 * ((l[i-1] + 2*l[i]) + l[i+1])` 每一步都是 float 运算，中间和逐步舍入（PathApproximator.cs:892-893）。
+// 这条 4 点曲线（绝对坐标，首点即滑条头）的第 5 个折线顶点：按 float 步算得 x = 144.75244140625；去掉中间舍入会得到 144.75245666503906，
+// 差一个 float ulp。这里用逐位相等，因为星级和物件位置对这一个 ulp 都不敏感。
+test('贝塞尔中点公式按 float 逐步舍入（19i 段 C2）：4 点曲线的第 5 个折线顶点逐位等于官方 float 步的结果', () => {
+  const points: Vec2[] = [
+    { x: 122.52999877929688, y: 398.95001220703125 },
+    { x: 269.3500061035156, y: 353.9700012207031 },
+    { x: 331.7099914550781, y: 135.8000030517578 },
+    { x: 77.37999725341797, y: 93.69999694824219 },
+  ]
+  const controlPoints = points.map((position, i) => ({ position, type: i === 0 ? PathType.BEZIER : null }))
+  const { calculatedPath } = computeSliderGeometry(controlPoints, null, { optimiseCatmull: false })
+  assert.equal(calculatedPath[5]!.x, 144.75244140625)
+  assert.equal(calculatedPath[5]!.y, 390.56494140625)
+})
+

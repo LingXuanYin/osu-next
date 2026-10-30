@@ -18,11 +18,13 @@ const BASE_SIZE = 106.75
 export const ALLOWED_CATCH_RANGE = Math.fround(0.8)
 
 /** `LegacyRulesetExtensions.CalculateScaleFromCircleSize(cs, applyFudge: false)`：单参数
- *  `DifficultyRange(cs) = (cs - 5) / 5` 用 double 精度算，外层显式 `(float)` 转型才 fround。 */
+ *  `DifficultyRange(cs) = (cs - 5) / 5` 用 double 精度算，外层显式 `(float)` 转型才 fround。
+ *  19i 段 A：`0.7f` 与 double 的 ratio 相乘时是 Math.fround(0.7)（LegacyRulesetExtensions.cs:58），不是字面量 0.7。
+ *  与 `difficultyRanges.ts` 的 `csToScale` 逐行一致，差别只在 applyFudge（那边乘 1.00041f）。 */
 function csToScaleNoFudge(circleSize: number): number {
   const cs = fround32(circleSize)
   const ratio = (cs - 5) / 5
-  const innerFloat = fround32(1.0 - 0.7 * ratio)
+  const innerFloat = fround32(1.0 - Math.fround(0.7) * ratio)
   return fround32(innerFloat / 2)
 }
 

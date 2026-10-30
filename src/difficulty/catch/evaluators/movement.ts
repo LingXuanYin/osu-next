@@ -24,8 +24,10 @@ export function evaluateMovementDifficultyOf(current: CatchDifficultyHitObject):
   // 变向加成。
   if (Math.abs(current.distanceMoved) > 0.1) {
     if (current.index >= 1 && catchLast !== null && Math.abs(catchLast.distanceMoved) > 0.1 && Math.sign(current.distanceMoved) !== Math.sign(catchLast.distanceMoved)) {
-      const bonusFactor = Math.min(50, Math.abs(current.distanceMoved)) / 50
-      const antiflowFactor = Math.max(Math.min(70, Math.abs(catchLast.distanceMoved)) / 70, 0.38)
+      // 官方 MovementEvaluator.cs:37-38：`Math.Min(50, |DistanceMoved|) / 50` 与 `Math.Min(70, …) / 70` 是 float 重载（DistanceMoved 是 float），
+      // 结果再赋给 double；`Math.Max(…, 0.38)` 之后才是 double。
+      const bonusFactor = Math.fround(Math.min(50, Math.abs(current.distanceMoved)) / 50)
+      const antiflowFactor = Math.max(Math.fround(Math.min(70, Math.abs(catchLast.distanceMoved)) / 70), 0.38)
 
       distanceAddition += (DIRECTION_CHANGE_BONUS / Math.sqrt(catchLast.strainTime + 16)) * bonusFactor * antiflowFactor * Math.max(1 - pow(weightedStrainTime / 1000, 3), 0)
     }
@@ -58,7 +60,9 @@ export function evaluateMovementDifficultyOf(current: CatchDifficultyHitObject):
   if (current.lastObject.distanceToHyperDash <= 20.0) {
     if (current.lastObject.hyperDashTarget === null) edgeDashBonus += 5.7
 
-    distanceAddition *= 1.0 + edgeDashBonus * ((20 - current.lastObject.distanceToHyperDash) / 20) * pow(Math.min(current.strainTime * catcherSpeedMultiplier, 265) / 265, 1.5)
+    // 官方 MovementEvaluator.cs:78：`(20 - DistanceToHyperDash) / 20` 是 float（DistanceToHyperDash 是 float，PalpableCatchHitObject.cs:24），
+    // 乘到 double 上时已经是 f32 值。
+    distanceAddition *= 1.0 + edgeDashBonus * Math.fround(Math.fround(20 - current.lastObject.distanceToHyperDash) / 20) * pow(Math.min(current.strainTime * catcherSpeedMultiplier, 265) / 265, 1.5)
   }
 
   // "buzz" 模式：左右来回的距离小于接住者宽度但因为定位误差偏移量仍被判定为一次移动——只算第一次

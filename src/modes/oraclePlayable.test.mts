@@ -8,9 +8,9 @@
 //
 // 不能逐字节一致的字段与官方原因：
 // - catch 的 X：官方 `CatchHitObject.OriginalX` / `XOffset` / `EffectiveX` 是 C# `float`，JuiceStream 嵌套物件的
-//   位置来自 `SliderPath.PositionAt`（`Vector2`，float32 的路径近似）；本仓路径求值全程 double。差值上限按
-//   1e-4 osu!px 判（playfield 宽 512，float32 在 [256,512) 的一个 ULP 是 3.05e-5）。顶层 Fruit（含 HR 偏移）
-//   与香蕉（`(float)(rng.NextDouble() * WIDTH)`，套 fround 后）要求精确相等。
+//   位置是 `EffectiveX + SliderPath.PositionAt(…).X`（float 和）。19i 段 C2 把路径求值与这两步的 float 运算照官方改了
+//   （`sliderPath.ts` 的 f32 步、`Slider` 的 `Vector2.Normalized()` 等），嵌套物件 X 因此与官方逐位相等，残差表为空，不需要容差。
+//   顶层 Fruit（含 HR 偏移）与香蕉（`(float)(rng.NextDouble() * WIDTH)`，套 fround 后）同样要求精确相等。
 // - catch 的时间：一个 repeat 滑条里有一处 1e-13 ms 的加法顺序差，按 1e-9 ms 判。
 // - taiko / mania 开 EZ 时可玩难度的 CS / AR：官方 `ModEasy` 基类（`osu.Game/Rulesets/Mods/ModEasy.cs:23-27`）把四个
 //   ruleset 的 CS、AR 都减半。22c 时本仓烤谱只对 osu! / catch 减半，这一项偏离曾在 `assertPlayableDifficulty`
@@ -36,8 +36,6 @@ import { OsuRuleset } from './osu/OsuRuleset.ts'
 const REPO_ROOT = new URL('../../', import.meta.url)
 const ORACLE_DIR = new URL('../difficulty/fixtures/oracle/', import.meta.url)
 
-/** catch X 的容差，原因见文件头。 */
-const CATCH_X_TOLERANCE = 1e-4
 /** catch 时间的容差，原因见文件头。 */
 const CATCH_TIME_TOLERANCE = 1e-9
 
@@ -215,12 +213,11 @@ for (const job of catchJobs) {
     const ours = ruleset.objectStates
     const expected = flattenCatch(job.objects)
     assert.equal(ours.length, expected.length, '物件数')
-    expected.forEach(({ object: o, topLevel }, i) => {
+    expected.forEach(({ object: o }, i) => {
       const u = ours[i]!
       assert.equal(u.kind, CATCH_KIND[o.type as keyof typeof CATCH_KIND], `#${i} 类型`)
       assert.ok(Math.abs(u.time - o.startTime) <= CATCH_TIME_TOLERANCE, `#${i} 时间 ours=${u.time} oracle=${o.startTime}`)
-      if (topLevel || o.type === 'Banana') assert.equal(Math.fround(u.x), Math.fround(o.x), `#${i}（${o.type}）X 要精确`)
-      else assert.ok(Math.abs(u.x - Math.fround(o.x)) <= CATCH_X_TOLERANCE, `#${i}（${o.type}）X ours=${u.x} oracle=${o.x}`)
+      assert.equal(Math.fround(u.x), Math.fround(o.x), `#${i}（${o.type}）X 要精确`)
       if (o.hyperDash !== undefined) assert.equal(u.hyperDashTarget !== null, o.hyperDash, `#${i} hyperdash`)
     })
     assertPlayableDifficulty(job, played.difficulty)

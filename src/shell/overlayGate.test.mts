@@ -1,0 +1,49 @@
+// 32c 第一阶段：浮层门的判断（「要建什么」5）。开着设置、点唱机、通知时屏幕热键都不响应；全关时响应。
+
+import { test, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { drawerMustCloseFor, hotkeysAllowedFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
+
+const ALL_KINDS: readonly OverlayKind[] = ['settings', 'jukebox', 'notifications']
+
+beforeEach(() => resetOverlayGateForTest())
+
+test('全关时响应（纯判断与有状态入口一致）', () => {
+  assert.equal(hotkeysAllowedFor(new Set()), true)
+  assert.equal(screenHotkeysEnabled(), true)
+})
+
+test('开着设置、点唱机、通知任何一个时，屏幕热键都不响应', () => {
+  for (const kind of ALL_KINDS) {
+    assert.equal(hotkeysAllowedFor(new Set([kind])), false, `只开着 ${kind}`)
+    setOverlayOpen(kind, true)
+    assert.equal(isOverlayOpen(kind), true)
+    assert.equal(screenHotkeysEnabled(), false, `有状态入口：${kind} 开着`)
+    setOverlayOpen(kind, false)
+    assert.equal(screenHotkeysEnabled(), true, `${kind} 关掉之后恢复`)
+  }
+})
+
+test('多个浮层同时开着：关掉其中一个，只要还有开着的就不响应', () => {
+  setOverlayOpen('settings', true)
+  setOverlayOpen('jukebox', true)
+  setOverlayOpen('settings', false)
+  assert.equal(screenHotkeysEnabled(), false)
+  setOverlayOpen('jukebox', false)
+  assert.equal(screenHotkeysEnabled(), true)
+})
+
+test('同一浮层重复打开、重复关闭是幂等的', () => {
+  setOverlayOpen('settings', true)
+  setOverlayOpen('settings', true)
+  setOverlayOpen('settings', false)
+  assert.equal(screenHotkeysEnabled(), true)
+})
+
+// 游玩中抽屉不能开着（App.svelte 的不变量 effect 读它）。真值表：只有「抽屉开着且在游玩中」才要关。
+test('drawerMustCloseFor：只有抽屉开着且在游玩中才为真，四种组合逐一核', () => {
+  assert.equal(drawerMustCloseFor(true, true), true, '游玩中抽屉开着：必须关')
+  assert.equal(drawerMustCloseFor(true, false), false, '选歌页/菜单开着：正常，不关')
+  assert.equal(drawerMustCloseFor(false, true), false, '游玩中但抽屉没开：无事')
+  assert.equal(drawerMustCloseFor(false, false), false, '全关：无事')
+})

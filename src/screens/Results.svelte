@@ -18,12 +18,15 @@
   // `<script>` 里同时看到局部变量 `state` 与任何 `$state(...)` 调用，会把后者误判成对名为 state 的 store 做自动订阅（`store_rune_conflict`）。
   // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onMount } from 'svelte'
+  import { writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
   import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
   import { jukebox } from '../shell/jukebox.ts'
   import { attachBeatSync, type BeatSyncHandle } from '../shell/beatSync.ts'
-  import { RANK_LETTER_SPACING_EM, computeRankDisplay } from './resultsRank.ts'
+  import { computeRankDisplay } from './resultsRank.ts'
+import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
+import AccuracyCircle from './results/AccuracyCircle.svelte'
   import {
     formatStatisticCount,
     judgementProgress,
@@ -33,7 +36,10 @@
     statisticsForDisplay,
     statisticsTotal,
   } from './resultsBreakdown.ts'
-  import { computeHistogramBins, histogramPeak, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
+  import { computeHistogramBins, histogramGrowthAt, histogramPeak, histogramSegments, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
+  import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
+  import { resultsNow } from './results/resultsClock.ts'
+  import { accuracyCutoffsForMode } from '../scoring/scoreProcessor.ts'
   import {
     HEATMAP_GRID_SIZE,
     isHeatmapCellInHitZone,
@@ -71,6 +77,8 @@
     onWatchReplay?: () => void
     /** 底栏「重试」：照官方重开同一类局。实况走选歌页的同一条开局路径（并写最近游玩时间）；重看与 autoplay 再看一遍、不写（由 `App.svelte` 负责）。缺省时不可用。 */
     onRetry?: () => void
+    /** 是否播准确率圈与评级字母的入场时间线（46g，D290）。`App.svelte` 按官方 `ResultsScreen.cs:184-187` 的条件传入：游玩或非 autoplay 的回放进来才播。 */
+    playTimeline?: boolean
     onBack: () => void
   }
   let {
@@ -85,11 +93,13 @@
     canWatchReplay = false,
     onWatchReplay,
     onRetry,
+    playTimeline = false,
     onBack,
   }: Props = $props()
 
   const rankDisplay = $derived(computeRankDisplay(state.rank, state.hasFailed, hasHiddenOrFlashlight))
-  const rankLetterSpacing = `${RANK_LETTER_SPACING_EM}em`
+  /** 准确率圈与时间线用的评级：失败恒为 F（官方 `score.Rank`），否则按银色 mod 升级。 */
+  const displayRank = $derived(state.hasFailed ? ScoreRank.F : adjustRankForSilverMods(state.rank, hasHiddenOrFlashlight))
   const starText = $derived(starRating === null ? '—' : formatStarRating(starRating))
 
   // 判定明细：`ScoreInfo.GetStatisticsForDisplay` 的行（见 `resultsBreakdown.ts`）。
@@ -118,6 +128,44 @@
   const hitEvents = $derived(state.hitEvents ?? [])
   const histogramBins = $derived(showTimingStats ? computeHistogramBins(hitEvents) : [])
   const histogramMax = $derived(histogramPeak(histogramBins))
+  const histogramBars = $derived(
+    histogramBins.map((bin, i) => ({
+      total: bin.total,
+      centre: i === HISTOGRAM_CENTRE_BIN_INDEX,
+      segments: histogramSegments(bin, histogramMax, i === HISTOGRAM_CENTRE_BIN_INDEX),
+    })),
+  )
+
+  // 成绩面板数值与直方图的时钟：挂载时刻起算，每一帧在同一个回调里取 `resultsNow()`（可注入，见 `results/resultsClock.ts`）。
+  // `data-elapsed` 写在根节点上，就是当前用的经过时间（减弱动效时为 "Infinity"），给测试在同一次 `page.evaluate` 里连同样式一起读。
+  // 直方图的载入动画（46g 裁定 6）不看 `playTimeline`；数值的淡入（裁定 5）只在 `playTimeline` 时播。
+  // 减弱动效时停在终态（读数为 `Infinity`）。这里用 store 而不是 `$state`：本组件的 prop 叫 `state`，`$state` 会被当成它的订阅。
+  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const clock = writable(Number.POSITIVE_INFINITY)
+  $effect.pre(() => {
+    if (reduceMotion) {
+      clock.set(Number.POSITIVE_INFINITY)
+      return
+    }
+    clock.set(0)
+    const startMs = resultsNow()
+    let frame = 0
+    const tick = (): void => {
+      const elapsed = resultsNow() - startMs
+      if (elapsed < TIMELINE_END) {
+        clock.set(elapsed)
+        frame = requestAnimationFrame(tick)
+      } else {
+        clock.set(Number.POSITIVE_INFINITY)
+      }
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  })
+  const statElapsed = $derived(playTimeline ? $clock : Number.POSITIVE_INFINITY)
+  const histogramGrowth = $derived(histogramGrowthAt($clock))
+  /** 本局模式的截断准确率（46g 裁定 2）：catch 用 catch 的，其余用基类的。 */
+  const cutoffs = $derived(accuracyCutoffsForMode(mode))
   const unstableRate = $derived(showTimingStats ? computeUnstableRate(hitEvents) : null)
   const averageError = $derived(showTimingStats ? calculateAverageHitError(hitEvents) : null)
 
@@ -217,7 +265,7 @@
   })
 </script>
 
-<main data-testid="results" class="enter" bind:this={rootEl}>
+<main data-testid="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">结算</h1>
 
@@ -226,39 +274,44 @@
         <header class="card-info">
           <p class="info-title" data-testid="results-title">{beatmapInfo.title}</p>
           <p class="info-artist" data-testid="results-artist">{beatmapInfo.artist}</p>
-          <p class="info-version">
-            <span data-testid="results-difficulty">{beatmapInfo.version}</span>
-          </p>
-          <p class="info-creator">谱师 <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
+        </header>
+      {/if}
+
+      <!-- 46g 修复轮 C 裁定 5（官方 `ExpandedPanelMiddleContent.cs:96-190`）：标题、艺术家 → 上边距 40 → 圈（高 230）→ 总分 → 星数、mods → 难度名、谱师 → 统计项。 -->
+      <AccuracyCircle
+        rank={displayRank}
+        accuracy={state.accuracy}
+        silver={hasHiddenOrFlashlight}
+        text={rankDisplay.text}
+        cssVar={rankDisplay.cssVar}
+        {playTimeline}
+        {cutoffs}
+      />
+
+      <p class="total-score" data-testid="results-score" style:opacity={scoreOpacityAt(statElapsed)}><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></p>
+
+      {#if beatmapInfo}
+        <div class="card-meta">
           <p class="info-line">
             <span class="info-stars" data-testid="results-stars"><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
             <span class="info-mods" data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : '无 Mod'}</span>
           </p>
-        </header>
+          <p class="info-version">
+            <span data-testid="results-difficulty">{beatmapInfo.version}</span>
+          </p>
+          <p class="info-creator">谱师 <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
+        </div>
       {/if}
 
-      <div class="rank-wrap" style:letter-spacing={rankLetterSpacing}>
-        <!-- 46e（DEBTS D282）：官方 `RankText.cs:44-52` 是 `GlowingSpriteText`，光晕是字的一份副本，画在字的下面（见 `.rank-glow` 的样式注释）。
-             这份副本 aria-hidden，且不在 `results-rank` 里，所以 `results-rank` 的 textContent 仍是评级本身。 -->
-        <div class="rank-glow" aria-hidden="true" data-testid="results-rank-glow" style:color={`var(${rankDisplay.cssVar})`}>
-          <FixedWidthText text={rankDisplay.text} />
-        </div>
-        <div class="rank" data-testid="results-rank">
-          <FixedWidthText text={rankDisplay.text} />
-        </div>
-      </div>
-
       <dl class="stats">
-        <dt>分数</dt>
-        <dd data-testid="results-score"><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></dd>
         <dt>准确率</dt>
         <!-- 43p（N6）：官方 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），
              向下取整、永不进位；旧写法 `(x*100).toFixed(2)` 会把 89.9999% 显示成 90.00%。 -->
-        <dd data-testid="results-accuracy"><FixedWidthText text={formatAccuracy(state.accuracy)} /></dd>
+        <dd data-testid="results-accuracy" style:opacity={statOpacityAt(0, statElapsed)}><FixedWidthText text={formatAccuracy(state.accuracy)} /></dd>
         <dt>最大连击</dt>
-        <dd data-testid="results-max-combo"><FixedWidthText text={`${state.highestCombo}x`} exclude={NEVER_FIXED_WIDTH_X_SUFFIX} /></dd>
+        <dd data-testid="results-max-combo" style:opacity={statOpacityAt(1, statElapsed)}><FixedWidthText text={`${state.highestCombo}x`} exclude={NEVER_FIXED_WIDTH_X_SUFFIX} /></dd>
         <dt>判定次数</dt>
-        <dd data-testid="results-judged"><FixedWidthText text={`${progress.judged} / ${progress.total}`} /></dd>
+        <dd data-testid="results-judged" style:opacity={statOpacityAt(2, statElapsed)}><FixedWidthText text={`${progress.judged} / ${progress.total}`} /></dd>
       </dl>
 
       {#if breakdownRows.length > 0}
@@ -277,6 +330,7 @@
                     class="breakdown-bar-fill"
                     style:width={`${(item.percentage * 100).toFixed(2)}%`}
                     style:background={item.colour}
+                    style:opacity={statOpacityAt(3 + i, statElapsed)}
                   ></span>
                 </span>
                 <span
@@ -284,9 +338,13 @@
                   data-testid={`results-breakdown-count-${item.slug}`}
                   data-count={item.row.count}
                   data-max={item.row.maxCount ?? undefined}
+                  style:opacity={statOpacityAt(3 + i, statElapsed)}
                   ><FixedWidthText text={item.countText} /></span
                 >
-                <span class="breakdown-percent" data-testid={`results-breakdown-percent-${item.slug}`}
+                <span
+                  class="breakdown-percent"
+                  data-testid={`results-breakdown-percent-${item.slug}`}
+                  style:opacity={statOpacityAt(3 + i, statElapsed)}
                   >{(item.percentage * 100).toFixed(0)}%</span
                 >
               </li>
@@ -302,13 +360,24 @@
           <h2>判定分布</h2>
           {#if histogramMax > 0}
             <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
-              {#each histogramBins as bin, i (i)}
+              {#each histogramBars as bar, i (i)}
                 <span
                   class="histogram-bar"
-                  class:histogram-bar-centre={i === HISTOGRAM_CENTRE_BIN_INDEX}
-                  style:height={`${histogramMax > 0 ? (bin.total / histogramMax) * 100 : 0}%`}
-                  data-count={bin.total}
-                ></span>
+                  class:histogram-bar-empty={bar.total === 0}
+                  class:histogram-bar-centre={bar.centre}
+                  data-count={bar.total}
+                >
+                  {#each bar.segments as seg, j (j)}
+                    <span
+                      class="histogram-seg"
+                      data-result={seg.result}
+                      data-seg-count={seg.count}
+                      style:bottom={`${seg.offsetFraction * histogramGrowth * 100}%`}
+                      style:height={`${seg.heightFraction * histogramGrowth * 100}%`}
+                      style:background={`var(${seg.colourVar})`}
+                    ></span>
+                  {/each}
+                </span>
               {/each}
             </div>
             <div class="timing-numbers">
@@ -415,10 +484,44 @@
   /* 上下留白收紧（DEBTS D253 的视觉第 2 轮）：1280×720 下判定明细要在底栏之上，不用滚动；这是这一屏最要扫读的一块。
    * 第 6 轮：`main` 为工具栏让出 40px。这里顶内边距 1.5rem → 0.75rem（歌名与工具栏之间留 12px），`.card-info`、`.rank-wrap`、`.stats` 的底外边距各收 8–12px，
    * 合计 −40px，与让出的 40px 抵消：判定明细的位置与第 5 轮相同。 */
+  /* 46g：评级光晕的模糊半径，由 AccuracyCircle 的 .rank-glow 读取（自定义属性沿 DOM 继承）。 */
+  main {
+    --rank-glow: 3px;
+  }
+
   .results-scroll {
     min-height: 0;
     overflow-y: auto;
     padding: 0.75rem 30px 2rem;
+  }
+
+  /* 46g（D288）：官方 `OsuScrollbar`（`OsuScrollContainer.cs:88-127`）：宽 10（`:32` SCROLL_BAR_WIDTH）、两侧各留 3 的 margin（`:23-31`）、圆角 5（`:103`）、
+   * 最短 30（`:96`，SCROLL_BAR_WIDTH * 3）；平时 Gray8、悬停 GrayF、拖动时高亮。颜色取本仓令牌。
+   * 16 px 轨道 = 10 + 2×3；3 px 透明边框 + content-box 裁剪，得到 10 px 宽的可见滑块。 */
+  .results-scroll::-webkit-scrollbar {
+    width: 16px;
+  }
+
+  .results-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .results-scroll::-webkit-scrollbar-thumb {
+    min-height: 30px;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: var(--gray-400, #8a8a95) content-box;
+    background-clip: content-box;
+  }
+
+  .results-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--gray-50, #f4f4f8) content-box;
+    background-clip: content-box;
+  }
+
+  .results-scroll::-webkit-scrollbar-thumb:active {
+    background: var(--hud-accent, #4dd0c4) content-box;
+    background-clip: content-box;
   }
 
   .card {
@@ -461,9 +564,10 @@
     white-space: nowrap;
   }
 
-  /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14 / 难度名 16 / 谱师 12，这里取相对字号）。 */
+  /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14 / 难度名 16 / 谱师 12，这里取相对字号）。
+   * 46g 修复轮 C（裁定 5）：各块之间没有额外间距，照官方的 `FillFlowContainer`（无 Spacing）；标题、艺术家之下的 40 是圈的上边距，写在 `AccuracyCircle.svelte`。 */
   .card-info {
-    margin: 0 0 0.5rem;
+    margin: 0;
   }
 
   .info-title {
@@ -482,7 +586,7 @@
 
   .info-version,
   .info-creator {
-    margin: 0.25rem 0 0;
+    margin: 0;
     font-size: 0.85rem;
   }
 
@@ -490,7 +594,7 @@
     display: flex;
     justify-content: center;
     gap: 0.75rem;
-    margin: 0.5rem 0 0;
+    margin: 0;
     font-size: 0.85rem;
   }
 
@@ -509,54 +613,26 @@
     color: var(--text-secondary, #999);
   }
 
-  /* 46d 2b：评级字母逐字定宽（FixedWidthText，缺省参考字符 0；官方 `GlowingSpriteText.cs:28` 对它强制 fixedWidth）。
-   * 46e（DEBTS D271）：字距在 `.rank-wrap` 的 `style:letter-spacing` 上（两层都继承），取自 `resultsRank.ts` 的 `RANK_LETTER_SPACING_EM`（官方 `RankText.cs:49` 的
-   * `Spacing (-15, 0)` ÷ 字号 76，见 `RankText.cs:51`）。字距随字母的前进宽走，所以对定宽格同样生效。 */
-  .rank-wrap {
-    position: relative;
-    margin: 0 auto 0.5rem;
-    font-size: 4rem;
-    font-weight: 800;
+  /* 总分（官方 `TotalScoreCounter.cs:60-68`：Torus 60、Light、等宽数字（`FixedWidthText`）、字距 −5、千分位）。
+   * 字族与字重用本仓令牌。位于圈下面，底外边距 5（官方 `ExpandedPanelMiddleContent.cs:121-124`）。 */
+  .total-score {
+    margin: 0 0 5px;
+    font-family: var(--font-family-base);
+    font-size: 60px;
+    font-weight: var(--font-weight-light);
+    line-height: 1;
+    letter-spacing: -5px;
+    text-align: center;
   }
 
-  /* 46e（DEBTS D282）：评级字母照官方 `RankText.cs:44-52`（`GlowingSpriteText`）：字是白的（`OsuSpriteText` 缺省白字，`Colour4.White`），
-   * 后面叠一层等级色的模糊光晕，加法混合（`GlowingSpriteText.cs:63-65`：`BlurSigma = blur_sigma`，`blur_sigma = 3f`（`:15`），`EffectBlending = Additive`）。
-   * 所有等级都这样，银色等级的光晕色是它自己的 `--rank-xh` / `--rank-sh`。光晕是 `.rank-glow`（同排版的副本，画在字的下面），`--rank-glow` 是它的模糊半径。
-   * 节拍效果（`--beat-pulse`）叠在这个基线上，谷底只剩基线，不会归零。 */
-  .rank {
-    position: relative;
-    color: #fff;
-  }
-
-  .rank-glow {
-    --rank-glow: 3px;
-    position: absolute;
-    inset: 0;
-    filter: blur(var(--rank-glow));
-    mix-blend-mode: plus-lighter;
-    pointer-events: none;
-    user-select: none;
-  }
-
-  /* beatSync 挂载（38 号票）：`beat-live`/`idle`/`kiai` 由 `attachBeatSync` 写入 `<main>`，模板里永远不会字面出现这几个类名——
-   * `:global()` 告诉编译器这是故意的动态选择器（同 `Toolbar.svelte`/`SettingsScreen.svelte` 的注释）。
-   * `prefers-reduced-motion: no-preference` 反选：默认只有静态的 `--rank-glow` 基线。 */
-  @media (prefers-reduced-motion: no-preference) {
-    main:global(.beat-live) .rank-glow {
-      filter: blur(calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)));
-    }
-    main:global(.idle) .rank-glow {
-      filter: blur(calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)));
-    }
-  }
-
+  /* 统计项在谱面信息下面 20（官方外层 `FillFlowContainer` 的 `Spacing = 20`，`ExpandedPanelMiddleContent.cs:93`）。 */
   .stats {
     display: grid;
     grid-template-columns: auto auto;
     justify-content: center;
     column-gap: 1.5rem;
     row-gap: 0.5rem;
-    margin: 0 auto 0.5rem;
+    margin: 20px auto 0.5rem;
   }
 
   .stats dt {
@@ -565,7 +641,7 @@
   }
 
   /* 46d 2b：字距照官方统计计数器（StatisticCounter.cs:21-22、AccuracyStatistic.cs:54-55：Torus 20、Spacing -2）
-   * 换成字号比例 -2 / 20 = -0.1em。分数行对应的 TotalScoreCounter（Torus 60、-5）字号不同，这里取同一行的 -0.1em。 */
+   * 换成字号比例 -2 / 20 = -0.1em。总分已不在统计项里，它的字距见 `.total-score`。 */
   .stats dd {
     text-align: left;
     margin: 0;
@@ -646,14 +722,19 @@
     gap: 1px;
   }
 
+  /* 46g（D286、D295）：每根柱子是一列（图高），里面按判定结果分段堆叠（官方 `Bar`，`HitEventTimingDistributionGraph.cs:206-335`）。
+     段是圆角的 `Circle`（`:245-251`）；高与上移量、颜色由脚本里的 histogramSegments 给出。 */
   .histogram-bar {
+    position: relative;
     flex: 1;
-    min-height: 1px;
-    background: var(--hud-accent, #4dd0c4);
+    height: 100%;
   }
 
-  .histogram-bar-centre {
-    background: var(--text-primary, #fff);
+  .histogram-seg {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-radius: 999px;
   }
 
   /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，英文取自 MIT 源码），

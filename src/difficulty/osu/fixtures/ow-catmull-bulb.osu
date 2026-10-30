@@ -1,0 +1,33 @@
+osu file format v14
+
+// Written for this repository (12c): not ppy's fixture, not a community map. It exists because the Catmull path of a slider whose
+// control points repeat (a "bulb"; ppy's SliderPath.cs:371-420 trims it under OptimiseCatmull) needs a fixture that no ppy map provides.
+// Every slider stands alone, far from the others, so no stacking enters the picture.
+// Groups, by 0-based index in [HitObjects] (control points as written; the head is the first point, then the listed points):
+//   0  bulb: one coincident pair (150,60) (150,60) after the head (100,100), then (200,100); one slide.
+//   1  bulb: three coincident points at the head, (300,100) (300,100) (300,100), then (360,60); one slide.
+//   2  bulb: two coincident pairs, (460,60) (460,60) and (520,100) (520,100) after the head (400,100); one slide.
+//   3  control: plain Catmull, three points, no coincident points: (100,250) (160,250) (220,200); one slide.
+//   4  control: plain Catmull, five points, no coincident points: (100,300) (160,300) (220,260) (280,300) (340,260); two slides.
+
+[General]
+StackLeniency: 0.7
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:7
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,400,4,2,1,50,1,0
+
+[HitObjects]
+100,100,1000,2,0,C|150:60|150:60|200:100,1,200
+300,100,3000,2,0,C|300:100|300:100|360:60,1,120
+400,100,5000,2,0,C|460:60|460:60|520:100|520:100,1,120
+100,250,7000,2,0,C|160:250|220:200,1,120
+100,300,9000,2,0,C|160:300|220:260|280:300|340:260,2,240

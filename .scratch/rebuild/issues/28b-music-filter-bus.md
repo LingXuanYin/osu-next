@@ -141,3 +141,82 @@
   - [brief](../lane-reports-2026-10-01/28b-evidence/28b-2-brief.md)。
 - **排期**：46f 也在改 `SongSelect.svelte`，本段排在 46f 并入之后派。
 - **关票条件**：本段交付，加上 21b-1 交付失败音效，D148 才核销。
+
+## 28b-2 第一阶段派发（2026-10-29，leader）
+
+- 不开浏览器，haiku max，照 [brief](../lane-reports-2026-10-01/28b-evidence/28b-2-brief.md) 的第一阶段。工作树 `.claude/worktrees/28b-2`，分支 `lane/28b-2` 起于集成分支 `4ae0312b`（46f、32c、21b-1 都已并入）。
+- `SongSelect.svelte` 另有 `lane/10b`（导入结果）、`lane/46h`（`onWatch`）在改，本段只为 D170 动它；后并入的那一道由 leader 合并。
+
+## 28b-2 第一阶段审查（2026-10-29，leader）
+
+实现方交了第一阶段，接受。提交为 `lane/28b-2` `253313b2`，证据在该工作树 `.tmp/28b-2/evidence/`，第二阶段收尾时入库。没开浏览器。
+
+**leader 复核**
+- 直接：逐文件复跑 `musicBusWiring` 13/13、`AudioManager` 9/9、`jukebox` 84/84、`loaderSweep` 3/3。实现方报的检查链 4410 条全过。
+- 回源：`SongSelect.cs:718-734`（没在播才 `DuckMomentarily(0, …)`，音量 0、`DuckDuration` 0、恢复 800 ms OutQuint）；`DialogOverlay.cs:116-134`。
+- 读 diff：
+  - 接线是 `musicGain → 扫频链 → musicBusOut → duck → masterGain`，扫频与 duck 各动各的边。
+  - `ConfirmDialog.svelte` 跟着 `open` 压低：选歌页的清空成绩框一直挂着，只切 `open`，跟 `open` 才对得上官方的 `PopIn`、`PopOut`。
+  - `SongSelect.svelte` 只加两行。
+
+**实现方要定的几条**
+1. **16b 的探针要改**（`tests/helpers/loader16b.ts` 的 `pick`）：批准。duck 的低通与扫频的低通 Q 相同，进选歌页就建了 duck，探针会先拿到它。按「紧跟一个高通、两者都是扫频 Q」认扫频的低通，产品代码不动。
+2. **`tests/16b-loader-audio.spec.ts:134` 的说明文字**：批准，照新接线改，断言不动。
+3. **打开确认框时会不会断音**：先照现在的做法（惰性建 duck、低通按需挂）。第二阶段在播放中开关确认框，用 `AnalyserNode` 读输出，看有没有一段全零或突跳。量出来再改。
+4. **钩子加 `ctxSec`**：批准，曲线按 AudioContext 时间断言。
+5. 第二阶段端口照 brief：42541。
+
+**新登记 D344 → 28b**：选歌页筛选结果从有变成没有时，官方压低音色。
+- `SongSelect.cs:912-928`：没结果的占位从隐藏变成显示时，调 `DuckMomentarily(400, …)`，参数是音量 1、截止 500、压低 250、恢复 2000。
+- 本仓有这个占位（`SongSelect.svelte:3778` 的 `no-search-results`），没有压低。
+- 同一个机制，放进本段的修复轮。
+
+**修复轮 1**（不开浏览器，haiku max）：上面第 1、2、4 条与 D344。[brief](../lane-reports-2026-10-01/28b-evidence/28b-2-fix1-brief.md)。
+
+## 28b-2 修复轮 1 审查（2026-10-29，leader）
+
+代码由 leader 按路径提交在 `lane/28b-2`（`20938c88`）。leader 读了 diff，单独重跑了单测：`songSelectNoResultsDuck.test.mts` 5/5、`musicBusWiring.test.mts` 15/15，`musicDuck.test.mts`、`AudioManager.test.mts` 退出 0。
+
+接受：
+- 16b 探针只认扫频那一对（`tests/helpers/loader16b.ts:449-465`）；
+- `tests/16b-loader-audio.spec.ts:134` 的说明文字；
+- 压低钩子的 `ctxSec`；
+- 预设 `SONG_SELECT_NO_RESULTS_DUCK` 与参数逐项。缺省的 `DuckEasing` 为 Out、`RestoreEasing` 为 In（`MusicController.cs:618`、`:630`）。官方的条件在 `SongSelect.cs:912-914`，调用在 `:920-926`，D344 原文写的 `:912-928` 偏了。
+
+### 裁定
+
+1. **D344 照官方占位的显示语义压，不照「有结果变没结果」的边沿**（实现方的 (b) 案）。
+   - 官方：占位初始隐藏。每次筛选完成（`newItemsPresented`）时，结果数为 0 且占位隐藏，就压一次再显示占位；有结果就隐藏（`SongSelect.cs:908-927`）。
+   - 空库也是同一个占位，显示「没有谱面」那一套文字（`osu.Game/Screens/Select/NoResultsPlaceholder.cs:141`），所以空库进选歌页也压一次。
+   - 本仓的两个元素都对应官方这一个占位：`empty-library`（库是空的）与 `no-search-results`（筛选没结果）。加载中两者都不显示，与官方「筛选完成之前不更新占位」一致。
+   - 改法：「占位显示中」= 不在加载中，且库是空的或可见项为 0。它从假变真的那一刻压一次，初值为假。写成纯函数，单测覆盖：进场时库是空的、进场筛选即无结果、加载中、有→无、无→有、一直无、无→有→无。
+   - 报告里写清从游玩回来时选歌页是不是重新挂载。重新挂载且仍无结果时会再压一次；官方选歌页只是被游玩盖住，回来时不重建，不会再压。无结果时能不能开局，由实现方读代码判断，照实记下。
+2. **16b 的冻结窗口开在扫频那一对建出来的时候。**
+   - 现在 `installBiquadProbe` 的冻结开在页面第一个 `createBiquadFilter` 上。没音乐时进选歌页，先建的是压低用的低通（`jukebox.ts` 的 `duckForArrival`），窗口就落在进场时。加载页扫频建立时时钟不再停住，16b「扫频建立时时钟停 80 ms」的前提不成立。
+   - 改成认出扫频那一对时再开窗口：低通紧跟高通，两者都是扫频 Q。类型与 Q 在建出来之后的同一段同步代码里才设，所以在微任务里判断。冻结值取那一对低通建出来时的读数。
+   - 用与探针相同的离线 harness 证明三种情形下窗口都开在扫频那一对上：压低先建、只有扫频、两者都有。
+3. 第二阶段的端到端照报告的设计，再加第 1 条的两条进场用例（库是空的、进场筛选即无结果）。
+
+[修复轮 2 brief](../lane-reports-2026-10-01/28b-evidence/28b-2-fix2-brief.md)，haiku max，不开浏览器。
+
+## 28b-2 修复轮 2 审查（2026-10-29，leader）
+
+代码由 leader 按路径提交在 `lane/28b-2`（`02ae5d55`）。leader 读了 diff，单独重跑 `songSelectNoResultsDuck.test.mts` 8/8；实现方的检查链末轮退出 0，单测 4420 条全过。
+
+- **接受**：「占位显示中」= 不在加载中，且库是空的或可见项为 0（`src/screens/songSelectNoResultsDuck.ts`），从假变真的那一刻压一次。三个输入与 `list-loading`、`empty-library`、`no-search-results` 三个分支的条件一致（`SongSelect.svelte:3757-3790`）。拔线两根都红。
+- **接受**：16b 的冻结窗口改为在微任务里认出扫频那一对再开，与探针的 `pick` 共用一个判断（`tests/helpers/loader16b.ts:434-459`）。离线 harness 四种情形工作树版全过；HEAD 版在「压低先建」「只有压低」「扫频低通加缺省 Q 高通」三种情形下失败。浏览器里的时序留给第二阶段实跑。
+- **无结果时能开局**（之前选中的那一行被筛掉时）：与官方一致，官方 `SongSelect.cs:1038-1044` 的注释写的就是用环境选中的谱面开局，不改。
+- **回选歌页重新挂载**：实现方查出回来时选歌页是新实例（`App.svelte:942-943`），搜索与筛选回到初值，官方原样还在（`SongSelect.cs:671-690`）。不在本票范围，登记 **D347** → 新开 **43y**。连带的「回来仍无结果时再压一次」一并归 43y。
+
+## 28b-2 第二阶段 brief（2026-10-30，leader）
+
+[brief](../lane-reports-2026-10-01/28b-evidence/28b-2-seg2-brief.md) 已写好。只写测试、跑测试，不改产品代码。
+
+- 新 spec 写 E1–E10：
+  - 第一阶段 brief 验收里的三条：确认框、两种进入方式、扫频与 duck 共存；
+  - 在播不压；
+  - D344 的三条（含修复轮 1 裁定 3 的两条进场用例）；
+  - 播放中开关确认框不断音（第一阶段审查第 3 条，先测基线再判）；
+  - 16b 冻结窗口在浏览器里的时序（修复轮 2 留下的）。
+- 每条一根拔线，加上回归。
+- 派发前 leader 用 `git worktree add .claude/worktrees/28b-2 lane/28b-2` 重建工作树，再把集成分支并进来。

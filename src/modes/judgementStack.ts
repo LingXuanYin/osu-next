@@ -28,6 +28,13 @@
 // 四个 `*Ruleset.ts` 各自持有一份实例：每次真实判定（非 `applyBeatmap` 模拟）调用
 // `healthProcessor.applyResult`/`scoreProcessor.applyResult` 之后，紧接着 `push()` 一条对应条目；
 // `seekTo()` 用 `popAbove(targetMs)` 取出需要撤销的条目，逐条 `revertResult` + `undo()`。
+//
+// **读取栈里的条目**（20h 段 2 起，mania 的判定字用）：`at(index)` 下标 0 是栈底，`length − 1` 是栈顶；
+// 越界、负下标、非整数返回 `undefined`，不支持从栈顶数。返回的是栈里那条的**引用**，不复制、不分配，
+// 每帧读取不产生垃圾。改栈只经 `push` / `popAbove` / `clear`；访问器不交出内部数组。
+// `JudgementStackEntry` 自己的字段 `judgedAtMs`、`result`、`column` 类型上是 `readonly`，改它们是编译错误；
+// 但 `result` 指向的 `JudgementResult` 对象及其字段、以及 `undo()`，类型上仍可改，这里不保护它们（`tsc` 实测）。
+// 运行时不冻结条目：冻结要改 `push()` 的行为，本文件不做。
 
 import type { JudgementResult } from '../scoring/judgementResult.ts'
 
@@ -36,6 +43,8 @@ export interface JudgementStackEntry {
    *  的等价物，本仓库统一取 `result.endTimeMs + result.timeOffsetMs`，不是物件的名义到期时间。 */
   readonly judgedAtMs: number
   readonly result: JudgementResult
+  /** mania 填：判定所在的轨道序号（0 起）。其余模式不填。 */
+  readonly column?: number
   /** 把物件自身状态（`judged`/`result` 等字段、非 `HealthProcessor`/`ScoreProcessor` 持有的
    *  内部累积进度）改回这次判定发生前的样子。不负责调用 `revertResult`——那由调用方在
    *  `popAbove` 之外统一做，`undo()` 只管物件自己的字段。 */
@@ -43,7 +52,8 @@ export interface JudgementStackEntry {
 }
 
 export class JudgementStack {
-  private entries: JudgementStackEntry[] = []
+  /** 已入栈的条目，下标小的先入栈。只经 push / popAbove / clear 改；对外只经 at() 与 length 读。 */
+  private items: JudgementStackEntry[] = []
 
   /**
    * 26b 号票：单调性不变量——`judgedAtMs` 必须不早于栈顶（=不早于上一次真正发生的判定）。
@@ -61,7 +71,7 @@ export class JudgementStack {
    */
   push(entry: JudgementStackEntry): void {
     this.checkMonotonic(entry.judgedAtMs)
-    this.entries.push(entry)
+    this.items.push(entry)
   }
 
   /**
@@ -73,7 +83,7 @@ export class JudgementStack {
    * improve 到位、但判定栈里没有对应条目——`seekTo()` 后续任何一次弹栈都会读到与实际状态不一致
    * 的历史（26b-fix 号票报告"现场输入撞单调性检查"一条复现）。 */
   checkMonotonic(judgedAtMs: number): void {
-    const top = this.entries[this.entries.length - 1]
+    const top = this.items[this.items.length - 1]
     if (top && judgedAtMs < top.judgedAtMs) {
       throw new Error(
         `JudgementStack 单调性被违反：新入栈条目 judgedAtMs=${judgedAtMs} 早于栈顶 judgedAtMs=${top.judgedAtMs}——` +
@@ -83,11 +93,20 @@ export class JudgementStack {
   }
 
   get length(): number {
-    return this.entries.length
+    return this.items.length
+  }
+
+  /**
+   * 第 index 条的引用：下标 0 是栈底，`length − 1` 是栈顶。越界、负下标、非整数返回 `undefined`。
+   * 不复制、不分配（见文件头注释「读取栈里的条目」）。
+   */
+  at(index: number): JudgementStackEntry | undefined {
+    if (!Number.isInteger(index) || index < 0 || index >= this.items.length) return undefined
+    return this.items[index]
   }
 
   clear(): void {
-    this.entries = []
+    this.items = []
   }
 
   /**
@@ -96,15 +115,15 @@ export class JudgementStack {
    * `healthProcessor.revertResult(entry.result)` → `entry.undo()`（顺序对照
    * `src/scoring/scoreProcessor.ts` 头注释：apply 时 Health 先跑，revert 时反过来 Score 先跑）。
    *
-   * 只检查栈顶（`entries[length-1]`），不额外校验全栈按 `judgedAtMs` 严格单调——见文件头注释,
+   * 只检查栈顶（`items[length-1]`），不额外校验全栈按 `judgedAtMs` 严格单调——见文件头注释,
    * 这是官方 `Playfield.Update()` 同款算法，包含同款的潜在边界情况（多个判定几乎同时发生、
    * 内部生成的子判定可能带有与外层判定不同的名义时间戳时，栈序仍然按"真实调用顺序"而非"名义
    * 时间顺序"生效）。
    */
   popAbove(targetMs: number): JudgementStackEntry[] {
     const popped: JudgementStackEntry[] = []
-    while (this.entries.length > 0 && this.entries[this.entries.length - 1]!.judgedAtMs > targetMs) {
-      popped.push(this.entries.pop()!)
+    while (this.items.length > 0 && this.items[this.items.length - 1]!.judgedAtMs > targetMs) {
+      popped.push(this.items.pop()!)
     }
     return popped
   }

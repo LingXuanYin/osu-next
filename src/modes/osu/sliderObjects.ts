@@ -92,7 +92,7 @@ function generateSliderEvents(startTime: number, spanDuration: number, velocity:
  * 堆叠系数来源）。
  */
 export function buildSliderModel(beatmap: Beatmap, slider: Extract<HitObject, { kind: 'slider' }>): SliderModel {
-  const geometry = computeSliderGeometry(slider.controlPoints, slider.expectedDistance)
+  const geometry = computeSliderGeometry(slider.controlPoints, slider.expectedDistance, { optimiseCatmull: true })
   const pathDistance = geometry.distance
 
   const isZeroLength = Math.abs(pathDistance) < 1e-7

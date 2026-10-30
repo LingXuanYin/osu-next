@@ -8,14 +8,22 @@
 // **可视对象一律池化复用，稳态每帧零新分配**（20 号票正文验收条件，逐条对齐 `OsuPlayfieldRenderer.ts`
 // 头注释同一套不变量）：`acquireTap`/`acquireHold`/`acquireBarLine` 是仅有的会 `new` 出 Pixi 对象
 // 的地方，且只在各自的池空时才发生；`release*` 把对象放回池前先做同步重置。销毁遵守"皮肤纹理
-// 共享、自烘几何自毁"——这里全部是皮肤纹理 Sprite（无自烘 Graphics），`destroy()` 用默认参数。
+// 共享、自烘几何自毁"——音符、长条、按键、小节线全部是皮肤纹理 Sprite，`destroy()` 用默认参数。列背景层的
+// `Graphics` 是自烘几何（底色与列线的矩形、颜色由渲染器自己写进去），随列背景层 `columnLayer.destroy({ children: true })`
+// 一起销毁（39h 修复轮 1）。列背景与列线只在数值签名变了才重画，稳态每帧不新建 `Graphics`、`Sprite`；逐列贴图的挑选结果
+// 按 `[全局列][元素序号]` 数组缓存（`planFor`），稳态下不再挑选，也不为每次绘制新建结果对象（`paintColumnTexture` 直接写进 Sprite）。
+// 列背景层（39h 修复轮 1 R3）的范围：稳态下它不新建 Pixi 对象、不挑选、不拼字符串，每列的舞台盒与左右边界内联计算，不新建 JS 结果对象；
+// 逐音符与按键的既有几何（`renderObjects`、`renderKeyStrips` 里的 `stageBoxFor` 与 `toCanvas`）仍沿用改动前的写法，本轮不动。
 
-import { Container, Sprite } from 'pixi.js'
+import { Container, Graphics, Sprite, Texture } from 'pixi.js'
 import { ManiaRuleset, type ManiaColumnObject, type ManiaInputEvent } from './ManiaRuleset.ts'
-import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
-import { columnScreenXFromWidths, sliceStageColumnWidths, stageAndLocalColumn, stageWidthFromColumnWidths } from './columns.ts'
+import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, hasSkinTexture, tryGetSkinTextureSync, ensureSkinTexture, skinTextureGeneration } from './skinTextureBridge.ts'
+import { columnMarginsFromSpacing, columnScreenXWithMargins, sliceStageColumnWidths, stageAndLocalColumn, stageWidthWithMargins, type ColumnMarginLogical } from './columns.ts'
+import { maniaColumnKind, pickManiaColumnTexture, type ManiaColumnElement, type ManiaColumnKind, type ManiaColumnPick } from './maniaColumnTextures.ts'
 import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
+import { currentSkin } from '../../skin/currentSkin.ts'
 import type { LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
+import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
 import { createScrollPositioner, type ScrollPositioner } from './scrollAlgorithm.ts'
 import { generateBarLines, type BarLine } from './barLines.ts'
 import { closestBeatDivisor, divisorTint } from './beatSnapColour.ts'
@@ -29,6 +37,8 @@ import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
 import { CoverMask } from '../shared/coverMask.ts'
 import { installVisibilityHook, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
+import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAbout, failDropPose, resetFailDropTarget } from '../shared/failDrop.ts'
+import { installFailDropHook, readFailDropContainer, type FailDropObjectReading, type FailDropSnapshot } from '../shared/failDropHook.ts'
 
 /** 逻辑单位：与 `PlayfieldTransform.ts` 的 `GAME_AREA_SIZE`（1024x768）同一套虚拟坐标系，
  *  但 mania 自己的舞台盒子——这是本模块"从零写"的版式（`columns.ts` 头注释同一条理由：
@@ -55,6 +65,138 @@ interface StageBox {
    *  （`sliceStageColumnWidths` 长度对不上会返回 `null` 并整体回落），否则是 `columns` 份
    *  `LOGICAL_COLUMN_WIDTH`（20 号票默认等宽版式）。 */
   readonly columnWidthsLogical: readonly number[]
+  /** 该舞台每一列两侧的逻辑间距（官方 `ColumnFlow.cs:135` 的 `Margin`，见 `columns.ts` 「皮肤声明列距」一节）。
+   *  没有导入皮肤时全零，版式与改动前逐字相同。 */
+  readonly columnMarginsLogical: readonly ColumnMarginLogical[]
+}
+
+/** 颜色（0..255 的 RGBA），与 `LegacyColour` 同形。 */
+export type ManiaColourValue = { readonly r: number; readonly g: number; readonly b: number; readonly a: number }
+
+/** 渲染器写进列背景 `Graphics` 的一条列线的读数（39h 修复轮 1 R2）。 */
+interface LineRecord {
+  visible: boolean
+  x: number
+  width: number
+  colour: ManiaColourValue
+  alpha: number
+}
+
+/** 渲染器自己记下的列读数：预先建好、每帧原地改（39h 修复轮 1 R3），供测试钩子读。 */
+interface ColumnReadingRecord {
+  stage: 0 | 1
+  localColumn: number
+  kind: ManiaColumnKind
+  x: number
+  width: number
+  background: ManiaColourValue | null
+  backgroundAlpha: number
+  lineBottomY: number
+  readonly left: LineRecord
+  readonly right: LineRecord
+}
+
+function newLineRecord(): LineRecord {
+  return { visible: false, x: 0, width: 0, colour: WHITE_LINE, alpha: 0 }
+}
+
+function newColumnRecord(): ColumnReadingRecord {
+  return { stage: 0, localColumn: 0, kind: '1', x: 0, width: 0, background: null, backgroundAlpha: 0, lineBottomY: 0, left: newLineRecord(), right: newLineRecord() }
+}
+
+/** 颜色打包成 `0xRRGGBB`（Pixi `fill` 的 `color`），不分配。 */
+function packRgb(colour: ManiaColourValue): number {
+  return (colour.r << 16) | (colour.g << 8) | colour.b
+}
+
+/** 钩子读数：把记录里的一条列线拷成只读对象（只在钩子被调用时分配）。 */
+function lineReadingOf(line: LineRecord): ManiaColumnLineReading {
+  return { visible: line.visible, x: line.x, width: line.width, colour: line.colour, alpha: line.alpha }
+}
+
+/**
+ * 内置图（`TEXTURE_CATALOGUE` 里的逻辑名）：导入皮肤缺某个文件、或官方画空以外的情形回落到这里。
+ * 音符一律用 `mania-note-normal`，包括中间特殊列：改动前渲染器对每个音符都取这一张
+ * （`git show HEAD:src/modes/mania/ManiaPlayfieldRenderer.ts`，`mania-note-special` 只在预加载里出现），
+ * 没导入皮肤时贴图必须与之不变。
+ */
+function builtinNameOf(element: ManiaColumnElement): string {
+  switch (element) {
+    case 'note':
+      return 'mania-note-normal'
+    case 'head':
+      return 'mania-note-head'
+    case 'tail':
+      return 'mania-note-tail'
+    case 'body':
+      return 'mania-note-body'
+    case 'key':
+      return 'mania-key'
+    case 'keyDown':
+      return 'mania-key-pressed'
+  }
+}
+
+/** 官方 `LegacyStageBackground.cs:104` 的列背景色缺省 `Color4.Black`（查询本身见 `LegacySkin.cs:177-179`）。 */
+const BLACK_COLUMN: ManiaColourValue = { r: 0, g: 0, b: 0, a: 255 }
+/** 官方 `LegacyStageBackground.cs:103` 的列线色缺省 `Color4.White`（查询见 `LegacySkin.cs:171-172`）。 */
+const WHITE_LINE: ManiaColourValue = { r: 255, g: 255, b: 255, a: 255 }
+/** 官方 `LegacyStageBackground.cs:121`、`:134` 的横向缩放 `Scale.X = 0.740`；线宽本身不乘解码器的 1.6（`LegacyManiaSkinDecoder.cs:77-78`）。 */
+const COLUMN_LINE_SCALE_X = 0.74
+/** 官方 `LegacyStageBackground.cs:130`：最后一列的右线左移 0.16（逻辑单位，`X = -0.16f`）。 */
+const LAST_COLUMN_RIGHT_LINE_SHIFT = -0.16
+/** 官方 `LegacyStageBackground.cs:101`：右线在 `Version >= 2.4` 时才画（最后一列总画）。 */
+const RIGHT_LINE_MIN_VERSION = 2.4
+/** `planFor` 的 `[全局列][元素序号]` 数组缓存里元素的序号。 */
+const COLUMN_ELEMENT_INDEX: Readonly<Record<ManiaColumnElement, number>> = { note: 0, head: 1, tail: 2, body: 3, key: 4, keyDown: 5 }
+/** `renderColumnBackgrounds` 的数值签名字段：每列一段 `PAINT_FIELDS` 个 `Float64`，比较时逐个比数值，不拼字符串。 */
+const PAINT = { HAS_BG: 0, X: 1, TOP: 2, WIDTH: 3, HEIGHT: 4, BG_RGB: 5, BG_ALPHA: 6, LEFT_ON: 7, LEFT_W: 8, RIGHT_ON: 9, RIGHT_X: 10, RIGHT_W: 11, LINE_RGB: 12, LINE_ALPHA: 13, LINE_HEIGHT: 14 } as const
+const PAINT_FIELDS = 15
+/** 逐列贴图挑选的次数（`planFor` 缓存未命中才加一）。只给单测读：渲染路径本身不用它。 */
+let columnPlanPicks = 0
+export function columnPlanPickCount(): number {
+  return columnPlanPicks
+}
+
+/** 一条列线的读数（39h 修复轮 1 R2）：渲染器写进列背景 `Graphics` 的矩形（画布像素）与颜色。 */
+export interface ManiaColumnLineReading {
+  /** 这条线画不画（官方 `Alpha = hasLeftLine ? 1 : 0` 与 `hasRightLine`，`LegacyStageBackground.cs:122`、`:135`）。 */
+  readonly visible: boolean
+  /** 左缘（画布像素）与宽（画布像素，已含 0.74 横向缩放）。 */
+  readonly x: number
+  readonly width: number
+  /** 线色（0..255）与 Pixi alpha（官方 `ApplyWithDoubledAlpha`，即 `a²`，`LegacyColourCompatibility.cs:38-44`）。 */
+  readonly colour: ManiaColourValue
+  readonly alpha: number
+}
+
+
+/** 测试钩子 `window.__owManiaColumns` 每一列的读数（全部是渲染器实际写进 Pixi 的值，不是另算的）。 */
+export interface ManiaColumnReading {
+  /** 全局列下标（0 起，跨舞台）。 */
+  readonly column: number
+  readonly stage: 0 | 1
+  /** 舞台内局部下标（官方 `ColumnFlow` 与 `LegacyStageBackground` 用的下标）。 */
+  readonly localColumn: number
+  readonly kind: 'S' | '1' | '2'
+  /** 列背景左边缘与宽度（画布像素），即渲染器写进列背景 `Graphics` 的矩形。 */
+  readonly x: number
+  readonly width: number
+  /** 列背景色（0..255），没有列背景（未导入皮肤、或导入但缺导入层的键位数）时为 `null`。 */
+  readonly background: { readonly r: number; readonly g: number; readonly b: number; readonly a: number } | null
+  /** 列背景实际的 Pixi `alpha`（官方 `ApplyWithDoubledAlpha`，即 `a²`）；没有列背景时为 0。 */
+  readonly backgroundAlpha: number
+  /** 左列线（官方 `ColumnBackground` 的 `leftLineWidth`，`LegacyStageBackground.cs:97`、`:100`）与右列线（`:98`、`:101`、`:130`）。没有列背景时两条都不画。 */
+  readonly leftLine: ManiaColumnLineReading
+  readonly rightLine: ManiaColumnLineReading
+  /** 两条列线的下端 y（画布像素）：判定线处（官方 `HitTargetInsetContainer` 的底部内边距 = `HitPosition`，`HitTargetInsetContainer.cs:41-43`）。 */
+  readonly lineBottomY: number
+  readonly note: string | null
+  readonly holdHead: string | null
+  readonly holdBody: string | null
+  readonly holdTail: string | null
+  readonly keyUp: string | null
+  readonly keyDown: string | null
 }
 
 interface Layout {
@@ -95,14 +237,26 @@ function createLayout(
   const stage1Widths = skinManiaConfig
     ? (sliceStageColumnWidths(skinManiaConfig.columnWidth, 1, perStageColumns) ?? defaultColumnWidths())
     : defaultColumnWidths()
+  // 列距（39h 第一阶段）：官方 `ColumnFlow` 两个舞台各自按舞台局部下标查同一份 `ColumnSpacing`，所以两个舞台
+  // 用同一份切片规则。没有皮肤时数组为空、全零，宽度与起点与改动前逐字相同。
+  const stageMargins = skinManiaConfig
+    ? columnMarginsFromSpacing(skinManiaConfig.columnSpacing, perStageColumns)
+    : columnMarginsFromSpacing([], perStageColumns)
 
-  const stage0WidthLogical = stageWidthFromColumnWidths(stage0Widths)
-  const stage1WidthLogical = stageWidthFromColumnWidths(stage1Widths)
+  const stage0WidthLogical = stageWidthWithMargins(stage0Widths, stageMargins)
+  const stage1WidthLogical = stageWidthWithMargins(stage1Widths, stageMargins)
   const totalWidthLogical = stageCount === 2 ? stage0WidthLogical + stage1WidthLogical + STAGE_GAP : stage0WidthLogical
   const startXLogical = (GAME_AREA_SIZE.width - totalWidthLogical) / 2
 
   const stages: StageBox[] = [
-    { leftLogical: startXLogical, widthLogical: stage0WidthLogical, columns: perStageColumns, stageIndex: 0, columnWidthsLogical: stage0Widths },
+    {
+      leftLogical: startXLogical,
+      widthLogical: stage0WidthLogical,
+      columns: perStageColumns,
+      stageIndex: 0,
+      columnWidthsLogical: stage0Widths,
+      columnMarginsLogical: stageMargins,
+    },
   ]
   if (stageCount === 2) {
     stages.push({
@@ -111,6 +265,7 @@ function createLayout(
       columns: perStageColumns,
       stageIndex: 1,
       columnWidthsLogical: stage1Widths,
+      columnMarginsLogical: stageMargins,
     })
   }
 
@@ -154,6 +309,53 @@ interface HoldVisual {
 }
 interface BarLineVisual {
   readonly sprite: Sprite
+  /** 21e 1b-B2：这个精灵当前分配给的小节线（`barLines` 的下标）与舞台。分配时写；回池不清，`assignedBarLines` 的键由它们算出。 */
+  lineIndex: number
+  stageIndex: number
+}
+
+/** 21e 1b-B2：套过掉落的物件的枢轴与复原用的数。`frozenX/Y` 是套用那一帧绘制出的底边中点（画布像素），之后不变（官方 `originalPosition`，`FailAnimationContainer.cs:209`）。
+ *  `x/y` 是这一帧不失败时的枢轴，`baseScaleX/Y` 是套用那一帧的基础缩放（宽高换算出来的），`parts` 只给长条：头、身、尾在套用那一帧的位置与缩放。 */
+interface FailDropPivot {
+  readonly kind: 'note' | 'hold' | 'barLine'
+  /** 套过掉落时的显示对象（精灵，或长条容器）；同一个键换了对象（池里回收的另一件）时重新冻结。 */
+  target: Sprite | Container
+  frozenX: number
+  frozenY: number
+  /** 精灵的半高（画布像素，套用那一帧冻结）；长条为 0。 */
+  halfHeight: number
+  baseScaleX: number
+  baseScaleY: number
+  parts: FailHoldParts | null
+  x: number
+  y: number
+}
+
+interface FailHoldPart {
+  readonly x: number
+  readonly y: number
+  readonly scaleX: number
+  readonly scaleY: number
+}
+
+interface FailHoldParts {
+  readonly head: FailHoldPart
+  readonly body: FailHoldPart
+  readonly tail: FailHoldPart
+}
+
+/** 小节线在失败掉落里的键（`FailDropBook` 与快照读数用）：`barLine:<行下标>:<舞台>`。 */
+function barLineFailKey(line: number, stage: number): string {
+  return `barLine:${line}:${stage}`
+}
+
+function snapshotPart(sprite: Sprite): FailHoldPart {
+  return { x: sprite.position.x, y: sprite.position.y, scaleX: sprite.scale.x, scaleY: sprite.scale.y }
+}
+
+function restorePart(sprite: Sprite, part: FailHoldPart): void {
+  sprite.position.set(part.x, part.y)
+  sprite.scale.set(part.scaleX, part.scaleY)
 }
 
 export class ManiaPlayfieldRenderer implements ModeRenderer {
@@ -168,8 +370,27 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly holdPool: HoldVisual[] = []
   private readonly assignedHolds = new Map<number, HoldVisual>()
   private readonly barLinePool: BarLineVisual[] = []
-  private assignedBarLines: BarLineVisual[] = []
+  /** 21e 1b-B2：小节线按（行下标 × 2 + 舞台）稳定分配，失败掉落的枢轴要跨帧认得住同一条线。 */
+  private readonly assignedBarLines = new Map<number, BarLineVisual>()
+  private readonly stillBarLineKeys = new Set<number>()
   private readonly keyStrips: Sprite[] = []
+
+  /** 39h 第一阶段：逐列贴图的挑选结果，按 `[全局列][元素序号]` 数组缓存（39h 修复轮 1 R3：不再拼字符串当键）。皮肤切换
+   *  （`skinTextureGeneration`）、皮肤配置对象本身或舞台拆分变化时整张表作废。 */
+  private columnPlanGeneration = -1
+  private columnPlanConfig: LegacyManiaSkinConfig | null = null
+  private columnPlanPerStage = -1
+  private readonly columnPlan: (ManiaColumnPick | undefined)[][] = []
+  /** 列背景图层（官方 `LegacyStageBackground` 的 `ColumnBackground`）：每列一个 `Graphics`，画在音符与按键之下。 */
+  private readonly columnLayer: Container
+  private readonly columnGraphics: Graphics[] = []
+  /** 每列上一次画进 `Graphics` 的数值（`PAINT` 下标），与本帧算出的值逐个比，不同才重画（不拼字符串）。 */
+  private paintDrawn = new Float64Array(0)
+  private readonly paintScratch = new Float64Array(PAINT_FIELDS)
+  private readonly columnReadings: ColumnReadingRecord[] = []
+  /** 本帧有效的列数（键位数）；`columnReadings` 可能比它长（键位数缩减后保留记录，不再读它们）。 */
+  private activeColumns = 0
+  private lastPerStageColumns = 4
 
   private scrollPositioner: ScrollPositioner | null = null
   private barLines: readonly BarLine[] = []
@@ -188,10 +409,18 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private lastRuleset: ManiaRuleset | null = null
   private lastTrackTimeMs = 0
   private readonly removeVisibilityHook: () => void
+  /** 21e 1b-B2：失败掉落的状态簿（起点、终态、每个顶层物件的 θ 与起点）。见 `shared/failDrop.ts`。 */
+  private readonly failBook = new FailDropBook()
+  /** 21e 1b-B2：套过掉落的物件的枢轴与复原数，键同 `failBook`（`note:<序号>`、`hold:<序号>`、`barLine:<行下标>:<舞台>`）。 */
+  private readonly failPivots = new Map<string, FailDropPivot>()
+  private readonly removeFailDropHook: () => void
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
     this.visibility = visibility
+    this.columnLayer = new Container()
+    this.columnLayer.label = 'mania-column-backgrounds'
+    this.stage.addChild(this.columnLayer)
     this.notesLayer = new Container()
     this.notesLayer.label = 'mania-notes'
     this.stage.addChild(this.notesLayer)
@@ -206,6 +435,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       this.flDriver = null
     }
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
+    // 21e 1b-B2：失败掉落的测试钩子 `window.__owFailObjects()`，成对的卸载在 `dispose()` 里。
+    this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
+    // 39h 第一阶段：mania 专用的只读测试钩子，写法照 `CatchPlayfieldRenderer.ts` 的 `__owCatchTrails`：构造时挂，`dispose()` 里删。
+    // 返回的是每次调用时现拼的快照（每列的矩形、背景色、贴图名），调用方改它不影响渲染。
+    if (typeof window !== 'undefined') {
+      ;(window as unknown as { __owManiaColumns?: () => readonly ManiaColumnReading[] }).__owManiaColumns = () => this.readColumns()
+    }
     this.layout = createLayout(initialWidth, initialHeight, 4, 1, null)
     // 36c 2b：`render()` 每帧用 `layoutCanvasSize` 重建布局，而它的字段初值是 960×540，只有 `resize()` 会更新。
     // 此前新建渲染器之后全靠调用方随后补一次 `resize()`：首局是 `ResizeObserver.observe()` 的首次回调碰巧补上，
@@ -239,10 +475,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // `perStageColumns ?? 4`/`stageCount ?? 1` 缺省分支）。`render()` 每帧都会用当时已知的真实
     // `split` 与皮肤重算一次布局，所以这里给出的过渡布局哪怕暂时不准确也不会被用户观察到。
     const skinConfig = split ? resolveManiaSkinConfig(split.effectiveTotalColumns) : null
+    this.currentSkinConfig = skinConfig
     this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig)
   }
 
   private currentRulesetForLayout: ManiaRuleset | null = null
+  /** 39h 第一阶段：最近一次布局用的皮肤 `[Mania]` 段（`null` = 没有导入皮肤），逐列贴图与列背景色从它取。 */
+  private currentSkinConfig: LegacyManiaSkinConfig | null = null
 
   /** **恒返回 `null`——25c 号票第 2 条收口**：这里曾经是"鼠标点击→猜光标所在列"的降级后备
    *  （25b 号票正文第 5 条），但核实官方 `osu.Game.Rulesets.Mania/UI/ManiaTouchInputArea.cs`
@@ -274,6 +513,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 避免"resize 之后忘了重建" 这类状态陈旧问题（对齐 `OsuPlayfieldRenderer` 每帧读同一份
     // transform 的写法，只是这里的 transform 还依赖谱面本身）。
     const skinConfig = resolveManiaSkinConfig(split.effectiveTotalColumns)
+    this.currentSkinConfig = skinConfig
     this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig)
 
     const beatmap = ruleset.beatmap
@@ -284,6 +524,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
 
     this.ensureKeyStrips(split.effectiveTotalColumns)
+    this.lastPerStageColumns = split.perStageColumns
+    this.renderColumnBackgrounds(split.effectiveTotalColumns, split.perStageColumns)
     this.renderBarLines(trackTimeMs, split.perStageColumns, split.stageCount)
     this.renderObjects(ruleset, trackTimeMs, beatmap, split.perStageColumns)
     this.updateCover(ruleset, trackTimeMs)
@@ -355,46 +597,456 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   private renderBarLines(trackTimeMs: number, perStageColumns: number, stageCount: 1 | 2): void {
     const positioner = this.scrollPositioner
-    const stillVisible: BarLineVisual[] = []
+    const stillKeys = this.stillBarLineKeys
+    stillKeys.clear()
     if (positioner) {
-      for (const line of this.barLines) {
-        const relative = positioner.positionAt(line.time, trackTimeMs)
-        if (relative < 0 || relative > 1) continue
-        const visual = this.acquireBarLine()
-        for (const box of this.layout.stages) {
+      const failing = this.failBook.active
+      for (let line = 0; line < this.barLines.length; line++) {
+        const barLine = this.barLines[line]!
+        const relative = positioner.positionAt(barLine.time, trackTimeMs)
+        // 每个舞台各一份：多舞台时整体复制视觉对象（池只按"当前占用数量"界定，与改动前一致）。
+        for (let stage = 0; stage < stageCount; stage++) {
+          // 21e 1b-B2：失败掉落中的小节线不按滚动位置剔除（与音符、长条同一条理由，见 `renderObjects`）。
+          const dropping = failing && this.failPivots.has(barLineFailKey(line, stage))
+          if (!dropping && (relative < 0 || relative > 1)) continue
+          const key = line * 2 + stage
+          let visual = this.assignedBarLines.get(key)
+          if (!visual) {
+            visual = this.acquireBarLine()
+            visual.lineIndex = line
+            visual.stageIndex = stage
+            this.assignedBarLines.set(key, visual)
+          }
+          const box = this.layout.stages[stage]!
           const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
           const pos = toCanvas(this.layout, box.leftLogical + box.widthLogical / 2, yLogical)
           visual.sprite.position.set(pos.x, pos.y)
           visual.sprite.width = box.widthLogical * this.layout.gameScale
-          visual.sprite.alpha = line.major ? 0.5 : 0.22
-          break // 一条 BarLineVisual 只画一个舞台；多舞台在下面整体复制视觉对象，保持池化不变量简单。
+          visual.sprite.alpha = barLine.major ? 0.5 : 0.22
+          stillKeys.add(key)
+          if (failing) this.applyFailDropSprite('barLine', barLineFailKey(line, stage), visual.sprite, trackTimeMs)
         }
-        stillVisible.push(visual)
       }
     }
-    // 多舞台：为第二个舞台再画一份（复用同一份 pool 的语义不变——池只按"当前占用数量"界定）。
-    if (stageCount === 2 && positioner) {
-      for (const line of this.barLines) {
-        const relative = positioner.positionAt(line.time, trackTimeMs)
-        if (relative < 0 || relative > 1) continue
-        const box = this.layout.stages[1]!
-        const visual = this.acquireBarLine()
-        const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
-        const pos = toCanvas(this.layout, box.leftLogical + box.widthLogical / 2, yLogical)
-        visual.sprite.position.set(pos.x, pos.y)
-        visual.sprite.width = box.widthLogical * this.layout.gameScale
-        visual.sprite.alpha = line.major ? 0.5 : 0.22
-        stillVisible.push(visual)
+    for (const [key, visual] of this.assignedBarLines) {
+      if (!stillKeys.has(key)) {
+        this.assignedBarLines.delete(key)
+        this.releaseBarLine(visual)
       }
     }
-    for (const v of this.assignedBarLines) {
-      if (!stillVisible.includes(v)) this.releaseBarLine(v)
+  }
+
+  /** 21e 1b-B2：`ModeRenderer.setFailDrop`。第一次传非 null 时，失败那一刻在场的顶层物件（音符、长条、小节线）各记一条；之后才进场的，在它第一次被画出来那一帧记。
+   *  返回键（`terminal`）只更新终态。`null` 时清掉记下的枢轴，套过掉落的对象当场复原（回池时的复原见 `releaseTap` 等）。
+   *  **不淡出**：`notesLayer` 与小节线的 alpha 不动（不调用 `failObjectLayerAlpha`）。官方 `FailAnimationContainer.cs:133` 的 `FadeOut` 只作用在顶层
+   *  `ManiaPlayfield.HitObjectContainer` 上（`Playfield.cs:258-260` 在 `LoadComplete` 里把它补进子元素）；mania 的物件都交给了 stage
+   *  （`ManiaPlayfield.cs:89` 的 `Add(HitObject)`、`:97` 的小节线），那个容器是空的，所以音符、长条、小节线都不淡出，只掉落。 */
+  setFailDrop(state: { failStartTrackMs: number; terminal: boolean } | null): void {
+    if (state === null) {
+      this.failBook.set(null)
+      for (const [key, pivot] of this.failPivots) {
+        if (this.liveTargetOf(key) !== pivot.target) continue
+        resetFailDropTarget(pivot.target)
+      }
+      this.failPivots.clear()
+      return
     }
-    this.assignedBarLines = stillVisible
+    this.failBook.set(state, this.failBook.active ? undefined : this.presentFailKeys())
+  }
+
+  /** 失败开始那一刻要记下的顶层物件：最近一次渲染里分配到显示对象的（即在场的）。 */
+  private presentFailKeys(): string[] {
+    const keys: string[] = []
+    for (const index of this.assignedTaps.keys()) keys.push(`note:${index}`)
+    for (const index of this.assignedHolds.keys()) keys.push(`hold:${index}`)
+    for (const key of this.assignedBarLines.keys()) keys.push(barLineFailKey(key >> 1, key & 1))
+    return keys
+  }
+
+  /** 按掉落键找它现在分配着的显示对象（音符精灵、长条容器、小节线精灵）；回池或没在场时为 null。 */
+  private liveTargetOf(key: string): Sprite | Container | null {
+    const parts = key.split(':')
+    if (parts[0] === 'note') return this.assignedTaps.get(Number(parts[1]))?.sprite ?? null
+    if (parts[0] === 'hold') return this.assignedHolds.get(Number(parts[1]))?.container ?? null
+    return this.assignedBarLines.get(Number(parts[1]) * 2 + Number(parts[2]))?.sprite ?? null
+  }
+
+  /**
+   * 21e 1b-B2：失败进行中给一个精灵（音符或小节线）套掉落，官方 `FailAnimationContainer.cs:208-227`。调用方在它自己的画面写完之后调，所以每帧都在
+   * 自然值之上重写，判定状态变化后的重新套用天然满足（官方 `:213-214`）。
+   *
+   * 枢轴：向下滚动时是物件底边中点（`DrawableManiaHitObject.cs:68-70`，`BottomCentre`；小节线同一个基类，`DrawableBarLine.cs:16`）。本仓精灵锚在中心，
+   * 所以它的底边中点在局部坐标 `(0, 半高 ÷ 基础缩放y)`，画布上是 `(x, y + 半高)`。套用那一帧记下画布枢轴并冻结（`:209` 的 `originalPosition`），之后：
+   * `pivot` 设成那个局部点，`position` 设成冻结枢轴加下移，`rotation` 与 `scale` 按进度写；绕枢轴转、缩放，枢轴不跟滚动走。
+   * 基础缩放在套用那一帧冻结：小节线的高度只在建的时候设一次，每帧的自然写入不会把它重写回去。
+   */
+  private applyFailDropSprite(kind: 'note' | 'barLine', key: string, sprite: Sprite, trackTimeMs: number): void {
+    const record = this.failBook.recordFor(key, trackTimeMs)
+    let pivot = this.failPivots.get(key)
+    if (pivot === undefined || pivot.target !== sprite) {
+      // 第一次套用（或同一个键换了精灵）：这一帧的画面就是不失败时的画面（回池时 `resetFailDropTarget` 已复原）。
+      const halfHeight = sprite.height / 2
+      pivot = {
+        kind,
+        target: sprite,
+        frozenX: sprite.position.x,
+        frozenY: sprite.position.y + halfHeight,
+        halfHeight,
+        baseScaleX: sprite.scale.x,
+        baseScaleY: sprite.scale.y,
+        parts: null,
+        x: sprite.position.x,
+        y: sprite.position.y + halfHeight,
+      }
+      this.failPivots.set(key, pivot)
+    }
+    pivot.x = sprite.position.x
+    pivot.y = sprite.position.y + pivot.halfHeight
+    const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * this.layout.gameScale)
+    const localPivotY = pivot.baseScaleY === 0 ? 0 : pivot.halfHeight / pivot.baseScaleY
+    sprite.pivot.set(0, localPivotY)
+    sprite.position.set(pivot.frozenX, pivot.frozenY + pose.offsetY)
+    sprite.rotation = pose.rotationRad
+    sprite.scale.set(pivot.baseScaleX * pose.scaleFactor, pivot.baseScaleY * pose.scaleFactor)
+  }
+
+  /**
+   * 21e 1b-B2：失败进行中给一个长条套掉落。枢轴是头那一端的底边中点（向下滚动时头在最下面，`DrawableHoldNote.cs:187-199` 只调内部部件、整体仍是
+   * `BottomCentre`，`DrawableManiaHitObject.cs:68-70`）：本仓的头帽锚在顶边、向下画，所以它的底边中点是 `(头 x, 头 y + 头高)`。
+   * 长条是一个容器，子件用画布坐标；容器原点不在枢轴上，用 `applyFailDropAbout` 绕冻结的枢轴套，不挪原点。头、身、尾跟着长条一起转、缩、下移，
+   * 不单独套（官方 `FailAnimationContainer.cs:202-205`）：子件的位置与缩放在套用那一帧快照，之后每帧自然写入之后先恢复快照，再写容器的变换。
+   */
+  private applyFailDropHold(key: string, visual: HoldVisual, trackTimeMs: number): void {
+    const record = this.failBook.recordFor(key, trackTimeMs)
+    const x = visual.head.position.x
+    const y = visual.head.position.y + visual.head.height
+    let pivot = this.failPivots.get(key)
+    if (pivot === undefined || pivot.target !== visual.container) {
+      pivot = {
+        kind: 'hold',
+        target: visual.container,
+        frozenX: x,
+        frozenY: y,
+        halfHeight: 0,
+        baseScaleX: 1,
+        baseScaleY: 1,
+        parts: { head: snapshotPart(visual.head), body: snapshotPart(visual.body), tail: snapshotPart(visual.tail) },
+        x,
+        y,
+      }
+      this.failPivots.set(key, pivot)
+    } else if (pivot.parts) {
+      restorePart(visual.head, pivot.parts.head)
+      restorePart(visual.body, pivot.parts.body)
+      restorePart(visual.tail, pivot.parts.tail)
+    }
+    pivot.x = x
+    pivot.y = y
+    const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * this.layout.gameScale)
+    applyFailDropAbout(visual.container, pivot.frozenX, pivot.frozenY, pose)
+  }
+
+  /** 21e 1b-B2 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；`containers` 读真实的 Pixi 对象。 */
+  private failDropSnapshot(): FailDropSnapshot {
+    const book = this.failBook
+    const objects: FailDropObjectReading[] = []
+    for (const [key, record] of book.entries()) {
+      const pivot = this.failPivots.get(key)
+      const live = pivot !== undefined && this.liveTargetOf(key) === pivot.target
+      const kind = key.slice(0, key.indexOf(':')) as FailDropObjectReading['kind']
+      objects.push({
+        key,
+        kind,
+        thetaDeg: record.thetaDeg,
+        dropStartTrackMs: record.dropStartTrackMs,
+        progress: book.progressOf(record, this.lastTrackTimeMs),
+        pivot: pivot ? { x: pivot.x, y: pivot.y } : null,
+        pivotFrozen: pivot ? { x: pivot.frozenX, y: pivot.frozenY } : null,
+        live,
+        // 21e 1b-B2 修复轮：在场与「套上了掉落」分开。`live` 要求有枢轴记录，掉落没套上的物件它为假，检查会跳过它；`onStage` 只看有没有分配显示对象。
+        onStage: this.liveTargetOf(key) !== null,
+        containers: live && pivot ? [readFailDropContainer(kind, pivot.target)] : [],
+        parts: [],
+        baseScaleX: pivot ? pivot.baseScaleX : undefined,
+        baseScaleY: pivot ? pivot.baseScaleY : undefined,
+      })
+    }
+    return {
+      mode: 'mania',
+      trackTimeMs: this.lastTrackTimeMs,
+      failStartTrackMs: book.failStartTrackMs,
+      terminal: book.terminal,
+      layerAlpha: this.notesLayer.alpha,
+      canvasScale: this.layout.gameScale,
+      objects,
+    }
+  }
+
+
+  /**
+   * 导入的 `.osk` 是否启用逐列的列贴图与列背景（39h 修复轮 1 R1：去掉 `mania-key1` 的门，门只剩「有没有导入皮肤」）。
+   * 官方的皮肤源依次是用户皮肤、classic 默认皮肤、Triangles（`osu.Game/Skinning/SkinManager.cs:329-345`），每一个都包一层
+   * ruleset 的转换器（`osu.Game/Skinning/RulesetSkinProvidingContainer.cs:79-111`）。旧版组件的门是 `isLegacySkin && hasKeyTexture`
+   * （`ManiaLegacySkinTransformer.cs:142-143`），`hasKeyTexture` 查 `KeyImage0`，缺省 `mania-key1`（`:76-80`）。用户皮肤缺
+   * `mania-key1` 时，这一级在用户皮肤那层为假，classic 那层自带 `mania-key1` 为真，旧版组件由 classic 那层的转换器给出；
+   * 组件内部的配置与贴图查询照样先问用户皮肤（列色 `LegacySkin.cs:177-179`，列距与列线 `:263-283`，逐列贴图）。
+   * 所以只要导入了 `.osk`（`resolveManiaSkinConfig` 不为 `null`），就走逐列路径；缺的文件回落 classic 的同名文件，本仓对应为
+   * 内置图（版权边界，见 `maniaColumnTextures.ts` 头注释）。版式（列宽、列距、判定线）不受它影响：官方 `ColumnFlow` 与
+   * `HitPositionPaddedContainer` 直接读皮肤配置。
+   */
+  private legacyColumnsActive(): boolean {
+    return this.currentSkinConfig !== null
+  }
+
+
+  /** 缓存失效：皮肤代数、配置对象或舞台拆分变了，整张挑选表作废。 */
+  private ensureColumnPlanFresh(perStageColumns: number): void {
+    const generation = skinTextureGeneration()
+    const config = this.currentSkinConfig
+    if (this.columnPlanGeneration === generation && this.columnPlanConfig === config && this.columnPlanPerStage === perStageColumns) return
+    this.columnPlan.length = 0
+    this.columnPlanGeneration = generation
+    this.columnPlanConfig = config
+    this.columnPlanPerStage = perStageColumns
+  }
+
+  /** 某列某元素的挑选结果：缓存未命中才挑，缓存是 `[全局列][元素序号]` 的数组（不拼字符串当键，稳态不挑选）。 */
+  private planFor(globalColumn: number, perStageColumns: number, element: ManiaColumnElement): ManiaColumnPick {
+    this.ensureColumnPlanFresh(perStageColumns)
+    let row = this.columnPlan[globalColumn]
+    if (row === undefined) {
+      row = []
+      this.columnPlan[globalColumn] = row
+    }
+    const index = COLUMN_ELEMENT_INDEX[element]
+    const cached = row[index]
+    if (cached !== undefined) return cached
+    columnPlanPicks += 1
+    const { localColumn } = stageAndLocalColumn(globalColumn, perStageColumns)
+    const kind = maniaColumnKind(localColumn, perStageColumns)
+    const config = this.currentSkinConfig
+    // 官方 `GetColumnSkinConfig` 用的是全局列下标（`Column.Index`），所以逐列的 `NoteImageN` / `KeyImageN` 按全局下标查。
+    const pick: ManiaColumnPick =
+      config !== null && this.legacyColumnsActive()
+        ? pickManiaColumnTexture(element, globalColumn, kind, config.imageLookups, hasSkinTexture)
+        : { kind: 'builtin' }
+    // 挑出导入的文件就立刻催加载：不等到第一个音符出现才加载，所以渲染与钩子读数都不依赖"哪次绘制先碰到它"。
+    if (pick.kind === 'texture') ensureSkinTexture(pick.name)
+    row[index] = pick
+    return pick
+  }
+
+  /**
+   * 绘制用：把此刻要画的纹理直接写进调用方的 `sprite`（`texture`、`visible`），返回缩放（`undefined` 表示没有导入的缩放，
+   * 走默认几何）。导入的文件已解码则用它；未解码先顶内置图并催加载；声明了却缺文件则为官方的空（`Texture.EMPTY`、不可见）。
+   * 纹理与可见性直接写进 Sprite、只返回一个数，不为每次调用新建结果对象（39h 修复轮 1 R3）。
+   */
+  private paintColumnTexture(sprite: Sprite, globalColumn: number, perStageColumns: number, element: ManiaColumnElement): number | undefined {
+    const pick = this.planFor(globalColumn, perStageColumns, element)
+    if (pick.kind === 'hidden') {
+      sprite.texture = Texture.EMPTY
+      sprite.visible = false
+      return undefined
+    }
+    if (pick.kind === 'texture') {
+      const texture = tryGetSkinTextureSync(pick.name)
+      if (texture) {
+        sprite.texture = texture
+        sprite.visible = true
+        return getSkinTextureScale(pick.name)
+      }
+      ensureSkinTexture(pick.name)
+    }
+    sprite.texture = getSkinTextureSync(builtinNameOf(element))
+    sprite.visible = true
+    return undefined
+  }
+
+  /**
+   * 测试钩子用：与 `paintColumnTexture` 同一套判定，不写任何绘制状态（Sprite、Graphics 都不碰）。
+   * 缓存未命中时 `planFor` 会催加载，与绘制走的是同一条路，不是这里多出来的副作用。
+   */
+  private columnNameOf(globalColumn: number, perStageColumns: number, element: ManiaColumnElement): string | null {
+    const pick = this.planFor(globalColumn, perStageColumns, element)
+    if (pick.kind === 'hidden') return null
+    if (pick.kind === 'texture' && tryGetSkinTextureSync(pick.name)) return pick.name
+    return builtinNameOf(element)
+  }
+
+
+  /**
+   * 列背景色（官方 `LegacyStageBackground.cs:104`）：`Colour{N}` 按舞台局部下标查（`N = 局部下标 + 1`），
+   * 缺省 `Color4.Black`（同文件 `:104` 的 `?? Color4.Black`）。只在旧版组件启用时有。
+   */
+  private columnBackgroundOf(localColumn: number): { readonly r: number; readonly g: number; readonly b: number; readonly a: number } | null {
+    if (!this.legacyColumnsActive()) return null
+    const config = this.currentSkinConfig
+    const declared: LegacyColour | undefined = config?.customColours[`Colour${localColumn + 1}`]
+    return declared ?? BLACK_COLUMN
+  }
+
+  private columnGraphicsAt(globalColumn: number): Graphics {
+    while (this.columnGraphics.length <= globalColumn) {
+      const g = new Graphics()
+      this.columnLayer.addChild(g)
+      this.columnGraphics.push(g)
+    }
+    return this.columnGraphics[globalColumn]!
+  }
+
+  /** 按键位数扩大读数记录与数值签名（只在键位数变大时分配；稳态每帧不分配）。 */
+  private ensureColumnRecords(keys: number): void {
+    while (this.columnReadings.length < keys) this.columnReadings.push(newColumnRecord())
+    if (this.paintDrawn.length < keys * PAINT_FIELDS) {
+      const grown = new Float64Array(keys * PAINT_FIELDS)
+      grown.set(this.paintDrawn)
+      this.paintDrawn = grown
+    }
+  }
+
+  /**
+   * 列背景与列线（官方 `LegacyStageBackground.ColumnBackground`，`LegacyStageBackground.cs:81-153`）：`Box` 铺满列宽、整舞台高，
+   * `ApplyWithDoubledAlpha`（`:108-111`）；再加左右两条列线（`:113-139`），线从舞台顶画到判定线为止（`HitTargetInsetContainer.cs:41-43`）。
+   * 只把矩形与颜色写进 Pixi 的 `Graphics`：每列的数值与上一次画进去的逐个比，不同才重画（不拼字符串、不新建对象）。
+   * 读数记录预先建好，每帧原地改。
+   */
+  private renderColumnBackgrounds(keys: number, perStageColumns: number): void {
+    const layout = this.layout
+    const top = layout.gameOffsetY + 0 * layout.gameScale
+    const height = layout.gameOffsetY + GAME_AREA_SIZE.height * layout.gameScale - top
+    const lineBottomY = layout.gameOffsetY + layout.hitLineYLogical * layout.gameScale
+    const lineHeight = lineBottomY - top
+    const scale = layout.gameScale
+    // 官方 `LegacyStageBackground.cs:101` 的 `Version >= 2.4`（`LegacySkinLayer.getConfig('Version')`，缺省 1.0 即没写 `[General] Version` 时）。整帧读一次。
+    const legacyVersion = currentSkin.getConfig<number>('Version')
+    const rightLinesFromVersion = typeof legacyVersion === 'number' && legacyVersion >= RIGHT_LINE_MIN_VERSION
+    const config = this.currentSkinConfig
+    this.ensureColumnRecords(keys)
+    const s = this.paintScratch
+    for (let c = 0; c < keys; c++) {
+      // 不新建对象（R3）：舞台与舞台内列下标在这里内联（与 `columns.ts` 的 `stageAndLocalColumn` 同一算式），
+      // 列的左右边界取列中心与半宽（与 `columnSpanWithMargins` 同一算式，逐位一致），画布换算内联（与 `toCanvas` 同一算式）。
+      const stageIndex: 0 | 1 = c < perStageColumns ? 0 : 1
+      const local = stageIndex === 0 ? c : c - perStageColumns
+      const box = layout.stages[stageIndex] ?? layout.stages[0]!
+      const centre = columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
+      const half = (box.columnWidthsLogical[local] ?? 0) / 2
+      const spanLeft = centre - half
+      const spanRight = centre + half
+      const x = layout.gameOffsetX + (box.leftLogical + spanLeft) * scale
+      const width = layout.gameOffsetX + (box.leftLogical + spanRight) * scale - x
+      const background = this.columnBackgroundOf(local)
+      const alpha = background ? (background.a / 255) ** 2 : 0
+      // 线宽：官方 `LegacySkin.cs:279` 取 `ColumnLineWidth[i]`、`:283` 取 `[i + 1]`，`i` 是舞台内局部下标；解码时不乘 1.6
+      // （`LegacyManiaSkinDecoder.cs:77-78`）。`?? 1` 与 `LegacyStageBackground.cs:97-98` 一致（解码器总会填满，正常走不到）。
+      const leftRaw = config?.columnLineWidth[local] ?? 1
+      const rightRaw = config?.columnLineWidth[local + 1] ?? 1
+      const isLast = local === box.columns - 1
+      // 官方 `:100`：左线 `宽 > 0`；`:101`：右线 `宽 > 0 且 Version >= 2.4`，或最后一列总画。
+      const leftOn = background !== null && leftRaw > 0
+      const rightOn = background !== null && ((rightRaw > 0 && rightLinesFromVersion) || isLast)
+      // 线色：官方 `LegacySkin.cs:171-172` 取 `ColourColumnLine`，缺省白（`LegacyStageBackground.cs:103`）；透明度平方同底色。
+      const lineColour = config?.customColours['ColourColumnLine'] ?? WHITE_LINE
+      const lineAlpha = (lineColour.a / 255) ** 2
+      const leftW = leftRaw * COLUMN_LINE_SCALE_X * scale
+      // 右线从列的右缘起，最后一列左移 0.16（`:130`）。
+      const rightX = layout.gameOffsetX + (box.leftLogical + spanRight + (isLast ? LAST_COLUMN_RIGHT_LINE_SHIFT : 0)) * scale
+      const rightW = rightRaw * COLUMN_LINE_SCALE_X * scale
+
+      s[PAINT.HAS_BG] = background ? 1 : 0
+      s[PAINT.X] = x
+      s[PAINT.TOP] = top
+      s[PAINT.WIDTH] = width
+      s[PAINT.HEIGHT] = height
+      s[PAINT.BG_RGB] = background ? packRgb(background) : 0
+      s[PAINT.BG_ALPHA] = alpha
+      s[PAINT.LEFT_ON] = leftOn ? 1 : 0
+      s[PAINT.LEFT_W] = leftW
+      s[PAINT.RIGHT_ON] = rightOn ? 1 : 0
+      s[PAINT.RIGHT_X] = rightX
+      s[PAINT.RIGHT_W] = rightW
+      s[PAINT.LINE_RGB] = packRgb(lineColour)
+      s[PAINT.LINE_ALPHA] = lineAlpha
+      s[PAINT.LINE_HEIGHT] = lineHeight
+
+      const g = this.columnGraphicsAt(c)
+      const base = c * PAINT_FIELDS
+      let changed = false
+      for (let f = 0; f < PAINT_FIELDS; f++) {
+        if (this.paintDrawn[base + f] !== s[f]) {
+          changed = true
+          break
+        }
+      }
+      if (changed) {
+        for (let f = 0; f < PAINT_FIELDS; f++) this.paintDrawn[base + f] = s[f]
+        g.clear()
+        if (background) {
+          g.rect(x, top, width, height).fill({ color: packRgb(background), alpha })
+          if (leftOn && leftW > 0) g.rect(x, top, leftW, lineHeight).fill({ color: packRgb(lineColour), alpha: lineAlpha })
+          if (rightOn && rightW > 0) g.rect(rightX, top, rightW, lineHeight).fill({ color: packRgb(lineColour), alpha: lineAlpha })
+        }
+      }
+      // 可见性每帧都核：键位数缩减时超出部分被藏起来，之后键位数变回来而数值没变，不能留在隐藏状态。
+      g.visible = background !== null
+
+      const rec = this.columnReadings[c]!
+      rec.stage = box.stageIndex
+      rec.localColumn = local
+      rec.kind = maniaColumnKind(local, perStageColumns)
+      rec.x = x
+      rec.width = width
+      rec.background = background
+      rec.backgroundAlpha = alpha
+      rec.lineBottomY = lineBottomY
+      rec.left.visible = leftOn
+      rec.left.x = x
+      rec.left.width = leftW
+      rec.left.colour = lineColour
+      rec.left.alpha = lineAlpha
+      rec.right.visible = rightOn
+      rec.right.x = rightX
+      rec.right.width = rightW
+      rec.right.colour = lineColour
+      rec.right.alpha = lineAlpha
+    }
+    this.activeColumns = keys
+    for (let c = keys; c < this.columnGraphics.length; c++) this.columnGraphics[c]!.visible = false
+  }
+
+
+  /** 测试钩子 `window.__owManiaColumns` 的读数：列背景的矩形与颜色取渲染器写进 Pixi 的记录，贴图名取同一套判定。 */
+  private readColumns(): readonly ManiaColumnReading[] {
+    const out: ManiaColumnReading[] = []
+    const perStage = this.lastPerStageColumns
+    for (let c = 0; c < this.activeColumns; c++) {
+      const r = this.columnReadings[c]!
+      out.push({
+        column: c,
+        stage: r.stage,
+        localColumn: r.localColumn,
+        kind: r.kind,
+        x: r.x,
+        width: r.width,
+        background: r.background,
+        backgroundAlpha: r.backgroundAlpha,
+        leftLine: lineReadingOf(r.left),
+        rightLine: lineReadingOf(r.right),
+        lineBottomY: r.lineBottomY,
+        note: this.columnNameOf(c, perStage, 'note'),
+        holdHead: this.columnNameOf(c, perStage, 'head'),
+        holdBody: this.columnNameOf(c, perStage, 'body'),
+        holdTail: this.columnNameOf(c, perStage, 'tail'),
+        keyUp: this.columnNameOf(c, perStage, 'key'),
+        keyDown: this.columnNameOf(c, perStage, 'keyDown'),
+      })
+    }
+    return out
   }
 
   private renderObjects(ruleset: ManiaRuleset, trackTimeMs: number, beatmap: Beatmap | null, perStageColumns: number): void {
     const positioner = this.scrollPositioner
+    const failing = this.failBook.active
     const stillTaps = this.stillTaps
     const stillHolds = this.stillHolds
     stillTaps.clear()
@@ -402,7 +1054,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
     for (const o of ruleset.columnObjects) {
       const { box, local } = this.stageBoxFor(o.column, perStageColumns)
-      const centreXLogical = box.leftLogical + columnScreenXFromWidths(local, box.columnWidthsLogical)
+      const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
       const columnWidthLogical = box.columnWidthsLogical[local] ?? 0
       const tint = beatmap ? divisorTint(closestBeatDivisor(beatmap.controlPoints.timingPointAt(this.objectTime(o)), this.objectTime(o))) : 0xffffff
 
@@ -411,7 +1063,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         const appearAt = 1
         const relative = positioner.positionAt(o.time, trackTimeMs)
         const disappear = o.judged && trackTimeMs > o.time + FADE_OUT_MS
-        if (relative > appearAt || relative < -0.15 || disappear) continue
+        // 21e 1b-B2：失败掉落中已经套过掉落的音符不按滚动位置剔除。它已冻在套用那一帧的位置上、在下落；按滚动剔除会在半路把它拿掉
+        // （失败进行中滚动仍在走，1250 ms 游戏时间里滚过 465 px）。`disappear` 是游戏时间上的生命期，照旧。
+        const dropping = failing && this.failPivots.has(`note:${o.index}`)
+        if (disappear || (!dropping && (relative > appearAt || relative < -0.15))) continue
         stillTaps.add(o.index)
         let visual = this.assignedTaps.get(o.index)
         if (!visual) {
@@ -421,7 +1076,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
         const pos = toCanvas(this.layout, centreXLogical, yLogical)
         visual.sprite.position.set(pos.x, pos.y)
-        const tapScale = getSkinTextureScale('mania-note-normal')
+        const tapScale = this.paintColumnTexture(visual.sprite, o.column, perStageColumns, 'note')
         const tapTexture = visual.sprite.texture
         // 39d 修复轮 2：导入 legacy 皮肤时官方 note 宽度恒等于列宽（`LegacyNotePiece.cs` 的
         // `DrawWidth`，见本文件 createLayout() 附近头注释），本仓的 0.9 系数没有官方出处，只在
@@ -436,6 +1091,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         }
         visual.sprite.tint = tint
         visual.sprite.alpha = o.judged ? Math.max(0, 1 - (trackTimeMs - o.time) / FADE_OUT_MS) : 1
+        if (failing) this.applyFailDropSprite('note', `note:${o.index}`, visual.sprite, trackTimeMs)
       } else {
         if (!positioner) continue
         const disappear = o.tailJudged && trackTimeMs > o.tailTime + FADE_OUT_MS
@@ -447,7 +1103,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         // （relativeTail >= -0.15）——跟 60 行前 tap 的剔除写法（`relative > appearAt ||
         // relative < -0.15`）必须是同一套约定，此前这里的两端写反了会导致长条要么在头已经
         // 越过判定线很久后才刚出现在画面顶端，要么在尾还在被按住时就提前从画面消失。
-        if (relativeHead > 1 || relativeTail < -0.15 || disappear) continue
+        // 21e 1b-B2：同音符，失败掉落中已套过掉落的长条不按滚动位置剔除（理由见上面的 tap 分支）。
+        const dropping = failing && this.failPivots.has(`hold:${o.index}`)
+        if (disappear || (!dropping && (relativeHead > 1 || relativeTail < -0.15))) continue
         stillHolds.add(o.index)
         let visual = this.assignedHolds.get(o.index)
         if (!visual) {
@@ -460,7 +1118,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         const tailPos = toCanvas(this.layout, centreXLogical, tailYLogical)
         const bodyHeight = Math.max(HOLD_MIN_HEIGHT, Math.abs(headPos.y - tailPos.y))
 
-        const headScale = getSkinTextureScale('mania-note-head')
+        const headScale = this.paintColumnTexture(visual.head, o.column, perStageColumns, 'head')
         const headTexture = visual.head.texture
         const headWidth = headScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.9 : columnWidthLogical * this.layout.gameScale
         visual.head.position.set(headPos.x, headPos.y)
@@ -471,7 +1129,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           const headHeightBasisLogical = this.layout.noteHeightScaleOverrideLogical ?? columnWidthLogical
           visual.head.height = headHeightBasisLogical * this.layout.gameScale * (headTexture.height / headTexture.width)
         }
-        const tailScale = getSkinTextureScale('mania-note-tail')
+        const tailScale = this.paintColumnTexture(visual.tail, o.column, perStageColumns, 'tail')
         const tailTexture = visual.tail.texture
         const tailWidth = tailScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.9 : columnWidthLogical * this.layout.gameScale
         visual.tail.position.set(tailPos.x, tailPos.y)
@@ -485,7 +1143,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         visual.body.position.set(headPos.x, Math.min(headPos.y, tailPos.y))
         // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.8 折扣，`LegacyBodyPiece.cs:90-92` +
         // `DrawableHoldNote.cs:106-112`），默认皮肤保留既有的 ×0.8（本仓自己的默认几何设计）。
-        const bodyScale = getSkinTextureScale('mania-note-body')
+        const bodyScale = this.paintColumnTexture(visual.body, o.column, perStageColumns, 'body')
         visual.body.width = bodyScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.8 : columnWidthLogical * this.layout.gameScale
         visual.body.height = bodyHeight
         const alpha = o.tailJudged ? Math.max(0, 1 - (trackTimeMs - o.tailTime) / FADE_OUT_MS) : o.isHolding ? 1 : 0.85
@@ -493,6 +1151,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         visual.tail.tint = tint
         visual.body.tint = tint
         visual.head.alpha = visual.body.alpha = visual.tail.alpha = alpha
+        if (failing) this.applyFailDropHold(`hold:${o.index}`, visual, trackTimeMs)
       }
     }
 
@@ -526,13 +1185,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       const sprite = this.keyStrips[column]
       if (!sprite) continue
       const { box, local } = this.stageBoxFor(column, perStageColumns)
-      const centreXLogical = box.leftLogical + columnScreenXFromWidths(local, box.columnWidthsLogical)
+      const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
       const pos = toCanvas(this.layout, centreXLogical, this.layout.hitLineYLogical)
       sprite.position.set(pos.x, pos.y)
       const pressed = holding.has(column)
-      const keyElementName = pressed ? 'mania-key-pressed' : 'mania-key'
-      sprite.texture = getSkinTextureSync(keyElementName)
-      const keyScale = getSkinTextureScale(keyElementName)
+      const keyScale = this.paintColumnTexture(sprite, column, perStageColumns, pressed ? 'keyDown' : 'key')
       const keyColumnWidthLogical = box.columnWidthsLogical[local] ?? 0
       // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.9 折扣，`LegacyKeyArea.cs:55-56`），默认皮肤
       // 保留既有的 ×0.9（本仓自己的默认几何设计，非官方数字）。
@@ -557,6 +1214,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     visual.sprite.visible = false
     visual.sprite.alpha = 1
     visual.sprite.tint = 0xffffff
+    // 21e 1b-B2：失败掉落写在精灵上的枢轴、位置、旋转、缩放回恒等（不清纹理：回池不等于销毁）。
+    resetFailDropTarget(visual.sprite)
     this.tapPool.push(visual)
   }
 
@@ -582,6 +1241,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     visual.container.visible = false
     visual.head.alpha = visual.body.alpha = visual.tail.alpha = 1
     visual.head.tint = visual.body.tint = visual.tail.tint = 0xffffff
+    resetFailDropTarget(visual.container)
     this.holdPool.push(visual)
   }
 
@@ -595,12 +1255,15 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     sprite.anchor.set(0.5)
     sprite.height = 2
     this.stage.addChildAt(sprite, this.stage.getChildIndex(this.notesLayer)) // 22h-2：小节线在音符层之下（不被 HD / CO 遮罩，对应官方 barLineContainer 在 HOC 之外）
-    return { sprite }
+    return { sprite, lineIndex: -1, stageIndex: 0 }
   }
 
   private releaseBarLine(visual: BarLineVisual): void {
     visual.sprite.visible = false
     visual.sprite.alpha = 1
+    // 21e 1b-B2：复原掉落写的枢轴、位置、旋转、缩放。小节线的高度只在建的时候设一次（`height = 2`），而 `resetFailDropTarget` 会把缩放置 1，所以这里补回来。
+    resetFailDropTarget(visual.sprite)
+    visual.sprite.height = 2
     this.barLinePool.push(visual)
   }
 
@@ -622,8 +1285,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       v.tail.destroy()
     }
 
-    for (const v of this.assignedBarLines) this.releaseBarLine(v)
-    this.assignedBarLines = []
+    for (const v of this.assignedBarLines.values()) this.releaseBarLine(v)
+    this.assignedBarLines.clear()
     while (this.barLinePool.length > 0) {
       const v = this.barLinePool.pop()!
       v.sprite.destroy()
@@ -634,9 +1297,25 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
     // 22h-2：钩子成对卸载；遮罩与 FL 先销毁；音符层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
     this.removeVisibilityHook()
+    this.removeFailDropHook()
+    this.failPivots.clear()
     this.cover?.dispose()
     this.flField?.dispose()
     this.notesLayer.destroy({ children: false })
+    // 39h 第一阶段：列背景层与测试钩子成对拆（钩子在构造函数里挂）。
+    this.columnLayer.destroy({ children: true })
+    this.columnGraphics.length = 0
+    this.paintDrawn = new Float64Array(0)
+    this.columnReadings.length = 0
+    this.activeColumns = 0
+    if (typeof window !== 'undefined') {
+      delete (window as unknown as { __owManiaColumns?: unknown }).__owManiaColumns
+    }
+  }
+
+  /** 测试用只读访问：渲染器挂舞台的那个 Container（只给单测数 Pixi 对象用，渲染路径不读它）。 */
+  stageForTest(): Container {
+    return this.stage
   }
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。 */

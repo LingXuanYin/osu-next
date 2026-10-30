@@ -150,17 +150,13 @@ function calculateSliderVelocity(beatmap: Beatmap, globalSliderVelocity: number,
 }
 
 /**
- * 对应官方 `ControlPointInfo.EffectPointAt(startTime).ScrollSpeed`。
+ * 对应官方 `ControlPointInfo.EffectPointAt(startTime).ScrollSpeed`（`TaikoDifficultyHitObject.cs:122-125`）。
  *
- * **替代实现，非直接读取**：`src/beatmap/parser.ts` 的 `EffectControlPoint.scrollSpeed` 目前恒为 1
- * ——08 号票的解析器没有实现官方 `LegacyBeatmapDecoder` 里"只有 taiko/mania（onlineRulesetID 1/3）
- * 才把 speedMultiplier 写进 EffectControlPoint.ScrollSpeed"这条 mode 分支（该分支只对 osu!/catch
- * 走 DifficultyControlPoint.SliderVelocity，taiko/mania 走 EffectControlPoint.ScrollSpeed，两者
- * 本该是**同一个 speedMultiplier 数值**，只是挂在不同的控制点类型上）。已用
- * `git show pinned-b11b274d:osu.Game/Beatmaps/Formats/LegacyBeatmapDecoder.cs` 核对到两者赋值用的
- * 是同一个局部变量。这里直接读 `difficultyPointAt(...).sliderVelocity`（08 号票已实现、且数值
- * 与官方 taiko 本该读到的 ScrollSpeed 完全相同）作为替代，不改 `parser.ts`（该文件由 08 号票拥有）。
+ * 读的是 effect 点：`src/beatmap/parser.ts` 在写入处已把绿线的 speedMultiplier 夹到 [0.01, 10]
+ * （`EffectControlPoint.cs:22-26`），与官方一致。osu(0)、catch(2) 谱的 effect 点 ScrollSpeed 恒为 1
+ * （官方 `LegacyBeatmapDecoder.cs:557` 的 if 只对 taiko、mania 写入），所以无论传入哪种谱，这里读到的都与官方相同。
  */
-function effectiveScrollSpeedAt(beatmap: Beatmap, startTime: number): number {
-  return beatmap.controlPoints.difficultyPointAt(startTime).sliderVelocity
+export function effectiveScrollSpeedAt(beatmap: Beatmap, startTime: number): number {
+  return beatmap.controlPoints.effectPointAt(startTime).scrollSpeed
 }
+

@@ -96,6 +96,8 @@ ${[hit(FX.hitMs), hit(FX.hitStrongMs, 4), roll(FX.rollMs), roll(FX.rollStrongMs,
 
 /** 官方字面值：`TaikoHitObject.cs:17`、`TaikoStrongableHitObject.cs:20`。 */
 const DEFAULT_SIZE = 0.475
+/** `ArgonCirclePiece.cs:20` `ICON_SIZE = 20 / 70f`：摇铃中心图标（星号）的边长相对本体直径（`ArgonSwellCirclePiece.cs:23-31`）。 */
+const ICON_SIZE = 20 / 70
 const STRONG_SCALE = 1 / 0.65
 
 /** `TaikoPlayfieldAdjustmentContainer.cs:36-56`：相对高度（宽高比夹紧、封顶 1/3）× 画布高 = barHeight（= 200 个局部单位）。 */
@@ -314,7 +316,7 @@ VIEWPORTS.forEach((vp, idx) => {
     rec.swell = swell
     expect(swell, '摇铃应带 taikoSwell 读数').toBeDefined()
     expect.soft(Math.abs(swell!.ringRadius - side / 2), `摇铃环半径 ${swell!.ringRadius}，应为本体半径 ${side / 2}（官方 DrawableSwell.cs:67；修前 barHeight × 0.42 = ${bar * 0.42}）`).toBeLessThanOrEqual(GEOMETRY_TOL_PX)
-    expect.soft(Math.abs(swell!.iconDiameter - (side / 2) * 1.1), `摇铃图标直径 ${swell!.iconDiameter}，应为环半径 × 1.1 = ${(side / 2) * 1.1}`).toBeLessThanOrEqual(GEOMETRY_TOL_PX)
+    expect.soft(Math.abs(swell!.iconDiameter - ICON_SIZE * side), `摇铃中心图标直径 ${swell!.iconDiameter}，应为 ICON_SIZE × 本体直径 = ${ICON_SIZE} × ${side} = ${ICON_SIZE * side}（18g：官方 ArgonSwellCirclePiece.cs:23-31）`).toBeLessThanOrEqual(GEOMETRY_TOL_PX)
 
     await saveJson(testInfo, `18e-size-${vp.width}x${vp.height}.json`, rec)
     expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])

@@ -97,9 +97,24 @@ async function closeSettings(page: Page): Promise<void> {
   await expect(page.getByTestId('settings-screen')).not.toBeVisible()
 }
 
-async function startGameplay(page: Page, osz: Buffer, name: string): Promise<void> {
+/**
+ * 选中标题为 `title` 的集合（导入之后、开局之前）。与 `tests/18h-taiko-absolute-scroll-speed.spec.ts` 的 `selectSetByTitle` 同一写法。
+ * 详情面板的标题对得上才返回，不然开局开的是别的谱。
+ */
+async function selectSetByTitle(page: Page, title: string): Promise<void> {
+  const current = await page.getByTestId('selected-title').textContent({ timeout: 5000 }).catch(() => null)
+  if (current?.trim() !== title) {
+    await page.getByTestId('beatmap-set').filter({ hasText: title }).first().click()
+  }
+  await expect(page.getByTestId('selected-title')).toHaveText(title)
+}
+
+async function startGameplay(page: Page, osz: Buffer, name: string, selectTitle?: string): Promise<void> {
   await page.getByTestId('osz-file-input').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
+  // D299（2026-10-28）：导入不切换当前选中（与官方一致，`RealmArchiveModelImporter.cs:181-189`），第二局要开的谱得先按标题选中，
+  // 否则 `start-difficulty` 开的是上一局的集合。选中写法同 `tests/18h-taiko-absolute-scroll-speed.spec.ts` 的 `selectSetByTitle`。
+  if (selectTitle !== undefined) await selectSetByTitle(page, selectTitle)
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
@@ -388,7 +403,7 @@ test('滚轮锁音量：锁定开启时游玩中滚轮不调音量，关闭后�
   await closeSettings(page)
 
   const osz2 = buildOsz(buildOsu('scroll-unlock', 832007, circles), 'sl2.osu')
-  await startGameplay(page, osz2, 'sl2.osz')
+  await startGameplay(page, osz2, 'sl2.osz', '32b 号票 scroll-unlock')
 
   const beforeUnlocked = await readMaster()
   await dispatchGameplayWheel(page, -100)

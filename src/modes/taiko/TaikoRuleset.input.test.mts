@@ -1,0 +1,186 @@
+// 25e 号票段 0：taiko 的输入事件通知（`ModeRuleset.setInputListener`）。
+//
+// seam 只取 ModeRuleset 的公开接口（loadBeatmap / applyInput / setInputListener / setSoundListener /
+// getScoreState）、replay/patch.ts 的公开函数（attachPlaybackPatch / attachRecordingPatch）、
+// ReplayPlayer.advanceTo 与 autoplay 生成器。不 stub 私有方法，不直接调 triggerDrumFeedback。
+// "没有声音监听时照样发通知"这一条专门盯住一根拔线：通知若挪进 triggerDrumFeedback，它第一行在没有
+// 声音监听时就返回，视觉通知会整段丢失。
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { parseBeatmap } from '../../beatmap/parser.ts'
+import { TaikoRuleset, type TaikoInputEvent } from './TaikoRuleset.ts'
+import type { RulesetInputEvent, RulesetSoundEvent } from '../types.ts'
+import { generateTaikoAutoplayFrames } from '../../replay/autoplay/taiko.ts'
+import { ReplayPlayer } from '../../replay/player.ts'
+import { attachPlaybackPatch, attachRecordingPatch } from '../../replay/patch.ts'
+
+function taikoBeatmap(objectsOsu: string): ReturnType<typeof parseBeatmap> {
+  return parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 1
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[HitObjects]
+${objectsOsu}
+`,
+    { onWarning: () => {} },
+  )
+}
+
+const DON = 0 // hitnormal，centre
+const KAT = 2 // whistle，rim
+
+function circle(time: number, hitSound: number): string {
+  return `256,192,${time},1,${hitSound},0:0:0:0:`
+}
+
+function recordInputs(ruleset: TaikoRuleset): RulesetInputEvent[] {
+  const events: RulesetInputEvent[] = []
+  ruleset.setInputListener((e) => events.push(e))
+  return events
+}
+
+function recordSounds(ruleset: TaikoRuleset): RulesetSoundEvent[] {
+  const events: RulesetSoundEvent[] = []
+  ruleset.setSoundListener((e) => events.push(e))
+  return events
+}
+
+test('U1 自动游玩：生成的帧经 ReplayPlayer.advanceTo 施加，通知按序收到每个按下的动作与时刻', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap([circle(1000, DON), circle(1500, KAT)].join('\n')))
+  const events = recordInputs(ruleset)
+  const frames = generateTaikoAutoplayFrames(ruleset)
+  assert.equal(frames.length, 2, '两个单击应当各生成一帧按下')
+
+  const patch = attachPlaybackPatch(ruleset)
+  const player = new ReplayPlayer(frames, patch.originalApplyInput)
+  player.advanceTo(ruleset, 2000)
+
+  assert.deepEqual(events, [
+    { type: 'press', action: 'centreLeft', timeMs: 1000 },
+    { type: 'press', action: 'rimLeft', timeMs: 1500 },
+  ])
+})
+
+test('按下与松开都发：直接 applyInput，松开的动作与时刻照原样给出', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))
+  const events = recordInputs(ruleset)
+
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  ruleset.applyInput({ type: 'release', action: 'centreLeft', timeMs: 1100 })
+
+  assert.deepEqual(events, [
+    { type: 'press', action: 'centreLeft', timeMs: 1000 },
+    { type: 'release', action: 'centreLeft', timeMs: 1100 },
+  ])
+})
+
+test('没有声音监听时照样发通知（视觉通知独立于 triggerDrumFeedback 的声音门）', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))
+  const events = recordInputs(ruleset) // 故意不挂 setSoundListener
+
+  ruleset.applyInput({ type: 'press', action: 'rimRight', timeMs: 1000 })
+
+  assert.deepEqual(events, [{ type: 'press', action: 'rimRight', timeMs: 1000 }])
+})
+
+test('U3 观战：attachPlaybackPatch 生效时，从外面调 applyInput（模拟用户自己按）不产生通知', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))
+  const events = recordInputs(ruleset)
+  attachPlaybackPatch(ruleset)
+
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  ruleset.applyInput({ type: 'release', action: 'centreLeft', timeMs: 1100 })
+
+  assert.deepEqual(events, [])
+})
+
+test('U4 暂停：attachRecordingPatch 的闸门为假时不产生通知，为真时照发一次', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))
+  const events = recordInputs(ruleset)
+  let playing = false
+  attachRecordingPatch(
+    ruleset,
+    () => {},
+    () => playing,
+  )
+
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  assert.deepEqual(events, [], '闸门为假：整条输入被丢弃，不发通知')
+
+  playing = true
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  assert.deepEqual(events, [{ type: 'press', action: 'centreLeft', timeMs: 1000 }])
+})
+
+test('U5 不变量：同一帧序列，挂了通知与没挂通知，getScoreState 与声音事件序列逐项相同', () => {
+  const beatmap = taikoBeatmap([circle(1000, DON), circle(1500, KAT), circle(2000, 4)].join('\n'))
+  function run(withInputListener: boolean): { state: ReturnType<TaikoRuleset['getScoreState']>; sounds: RulesetSoundEvent[] } {
+    const ruleset = new TaikoRuleset()
+    ruleset.loadBeatmap(beatmap)
+    const sounds = recordSounds(ruleset)
+    if (withInputListener) recordInputs(ruleset)
+    const frames = generateTaikoAutoplayFrames(ruleset)
+    // 不挂回放补丁：补丁把实例的 applyInput 换成空函数，通知路径若误调 applyInput 会被它吞掉，测不出来。
+    // 这里施加到原始方法上，让"通知里多施加一次"在状态与声音序列里可见。
+    const apply = (action: unknown): void => ruleset.applyInput(action as TaikoInputEvent)
+    new ReplayPlayer(frames, apply).advanceTo(ruleset, 3000)
+    // 再喂一次没有对应物件的按下（走 LastOrDefault 回退的声音路径），两边都要一致。
+    apply({ type: 'press', action: 'rimLeft', timeMs: 2600 })
+    return { state: ruleset.getScoreState(), sounds }
+  }
+
+  const without = run(false)
+  const withListener = run(true)
+
+  assert.ok(without.sounds.length > 0, '声音事件不能是空的，否则这条比较没有意义')
+  assert.ok(without.state.judgedCount > 0, '判定不能是空的，否则这条比较没有意义')
+  assert.deepEqual(withListener.state, without.state)
+  assert.deepEqual(withListener.sounds, without.sounds)
+})
+
+test('U5b 不变量：挂着通知监听时，外面的两次 applyInput 只让 applyInput 被调用两次（通知路径不回调 applyInput，I1 的结构面）', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))
+  recordInputs(ruleset)
+  const direct = ruleset.applyInput.bind(ruleset)
+  let calls = 0
+  ruleset.applyInput = (input: TaikoInputEvent) => {
+    calls++
+    direct(input)
+  }
+
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  ruleset.applyInput({ type: 'release', action: 'centreLeft', timeMs: 1100 })
+
+  assert.equal(calls, 2, '两次外部调用各一次；通知路径里多出来的回调会让它超过 2')
+})
+
+test('setInputListener(null) 之后不再收到通知', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))
+  const events = recordInputs(ruleset)
+
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  ruleset.setInputListener(null)
+  ruleset.applyInput({ type: 'release', action: 'centreLeft', timeMs: 1100 })
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1200 })
+
+  assert.deepEqual(events, [{ type: 'press', action: 'centreLeft', timeMs: 1000 }])
+})
