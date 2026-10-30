@@ -280,3 +280,39 @@ SliderMultiplier:1
   assert.equal(current[1].stackHeight, 0, 'v6（applyStacking）：偶数次滑条的末端是滑条头，圆不叠')
 })
 
+// 19i 段 C2（拔线 m13）：滑条末端 `endPos = pos + tail` 是 float 加法（Slider.cs:41 的 EndPosition，OsuBeatmapProcessor.cs:244-246 的 pathEndPos）。
+// 这份谱面的末端（按 float 加法算）与圆圈的距离恰为 3 px；STACK_DISTANCE 的判据是严格小于（OsuBeatmapProcessor.cs 各处的 `< STACK_DISTANCE`），
+// 所以不堆叠。不做 float 舍入的双精度末端会离圆圈不到 3 px，错误地堆成 -1。
+test('滑条末端的 float 舍入（19i 段 C2）：末端与圆圈的 float 距离恰为 3 px 时不堆叠（STACK_DISTANCE 严格小于）', () => {
+  const p0 = { x: 254.61026000976562, y: 256.6925048828125 }
+  const tail = { x: 43.08433532714844, y: 34.200592041015625 }
+  const circle = { x: 300.694580078125, y: 290.8930969238281 }
+  const text = [
+    'osu file format v128',
+    '',
+    '[General]',
+    'Mode: 0',
+    'StackLeniency: 0.7',
+    '',
+    '[Difficulty]',
+    'HPDrainRate:5',
+    'CircleSize:4',
+    'OverallDifficulty:5',
+    'ApproachRate:9',
+    'SliderMultiplier:1',
+    'SliderTickRate:1',
+    '',
+    '[TimingPoints]',
+    '0,500,4,2,0,100,1,0',
+    '',
+    '[HitObjects]',
+    `${p0.x},${p0.y},1000,2,0,L|${p0.x + tail.x}:${p0.y + tail.y},1,${Math.hypot(tail.x, tail.y)}`,
+    `${circle.x},${circle.y},1100,1,0`,
+    '',
+  ].join('\n')
+  assert.deepEqual(
+    stack(text).map((o) => o.stackHeight),
+    [0, 0],
+  )
+})
+

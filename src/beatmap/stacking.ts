@@ -48,16 +48,16 @@ function resolve(beatmap: Beatmap): Resolved[] {
     const pos = { x: object.x, y: object.y }
     if (object.kind === 'slider') {
       const geometry = computeSliderGeometry(object.controlPoints, object.expectedDistance, { optimiseCatmull: true })
-      // 官方 `Slider.EndPosition = Position + CurvePositionAt(1)`（osu.Game.Rulesets.Osu/Objects/Slider.cs:41）：
+      // 官方 Slider.cs:41 `EndPosition = Position + CurvePositionAt(1)`：Position 与路径坐标都是 float，和在 float 上做（fround）。
       // 滑条头位置加上「走完全部 slides 次之后停在哪」的路径坐标。奇数次停在路径终点，偶数次弹回路径起点
       // （`ProgressAt(1)`，osu.Game/Rulesets/Objects/Types/IHasPathWithRepeats.cs）。
       // positionAtProgress 返回的是相对滑条头的路径坐标，所以要再加上滑条头的位置。
       const tail = positionAtProgress(geometry, object.slides % 2 === 1 ? 1 : 0)
-      const endPos = { x: pos.x + tail.x, y: pos.y + tail.y }
+      const endPos = { x: Math.fround(pos.x + tail.x), y: Math.fround(pos.y + tail.y) }
       // 官方 applyStackingOld 的 `currSlider.Position + currSlider.Path.PositionAt(1)`（OsuBeatmapProcessor.cs:244-246）：
-      // 总取路径终点，不看来回次数。
+      // 总取路径终点，不看来回次数。float 和，fround。
       const path = positionAtProgress(geometry, 1)
-      const pathEndPos = { x: pos.x + path.x, y: pos.y + path.y }
+      const pathEndPos = { x: Math.fround(pos.x + path.x), y: Math.fround(pos.y + path.y) }
       return {
         object,
         startTime: object.time,

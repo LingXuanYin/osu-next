@@ -202,19 +202,33 @@ const CATMULL_DETAIL = 50
  * 每个结点区间的细分点数（50 × 2 = 100）。OptimiseCatmull 每隔这么多顶点保留一个点，即结点末端。
  */
 const CATMULL_SEGMENT_LENGTH = CATMULL_DETAIL * 2
-const CIRCULAR_ARC_TOLERANCE = 0.1
+// 官方 osu-framework `PathApproximator.cs:25`：`private const float circular_arc_tolerance = 0.1f`，float 常量，取 f32 值。
+const CIRCULAR_ARC_TOLERANCE = Math.fround(0.1)
+
+/**
+ * 官方 `Vector2.Distance`（SliderPath.cs:401-402）与 `Vector2.Length`（SliderPath.cs:434-435）：
+ * 差分、平方和、开方都是 float 运算，结果再按 double 累加。stacking.ts 的 dist 是同一个函数。
+ */
+function f32Dist(a: Vec2, b: Vec2): number {
+  const dx = Math.fround(b.x - a.x)
+  const dy = Math.fround(b.y - a.y)
+  return Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))))
+}
 
 /** LinearToPiecewiseLinear：LINEAR 分段本来就是精确曲线，原样返回一份拷贝。 */
 function linearToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
   return controlPoints.slice()
 }
 
-/** bezierIsFlatEnough：二阶有限差分近似曲率，判断这段贝塞尔控制点是否已经足够"平"。 */
+/**
+ * bezierIsFlatEnough：二阶有限差分近似曲率，判断这段贝塞尔控制点是否已经足够"平"。
+ * 官方 PathApproximator.cs:835：`(c[i-1] - 2 * c[i] + c[i+1]).LengthSquared`，逐步 float。
+ */
 function bezierIsFlatEnough(controlPoints: readonly Vec2[]): boolean {
   for (let i = 1; i < controlPoints.length - 1; i++) {
-    const dx = controlPoints[i - 1].x - 2 * controlPoints[i].x + controlPoints[i + 1].x
-    const dy = controlPoints[i - 1].y - 2 * controlPoints[i].y + controlPoints[i + 1].y
-    if (dx * dx + dy * dy > BEZIER_TOLERANCE * BEZIER_TOLERANCE * 4) return false
+    const dx = Math.fround(Math.fround(controlPoints[i - 1].x - Math.fround(2 * controlPoints[i].x)) + controlPoints[i + 1].x)
+    const dy = Math.fround(Math.fround(controlPoints[i - 1].y - Math.fround(2 * controlPoints[i].y)) + controlPoints[i + 1].y)
+    if (Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy)) > BEZIER_TOLERANCE * BEZIER_TOLERANCE * 4) return false
   }
   return true
 }
@@ -230,7 +244,8 @@ function bezierSubdivide(controlPoints: readonly Vec2[]): { left: Vec2[]; right:
     left[i] = midpoints[0]
     right[count - i - 1] = midpoints[count - i - 1]
     for (let j = 0; j < count - i - 1; j++) {
-      midpoints[j] = { x: (midpoints[j].x + midpoints[j + 1].x) / 2, y: (midpoints[j].y + midpoints[j + 1].y) / 2 }
+      // 官方 PathApproximator.cs:865：`(midpoints[j] + midpoints[j + 1]) / 2`，Vector2 与 float 运算，逐步 fround。
+      midpoints[j] = { x: Math.fround(Math.fround(midpoints[j].x + midpoints[j + 1].x) / 2), y: Math.fround(Math.fround(midpoints[j].y + midpoints[j + 1].y) / 2) }
     }
   }
 
@@ -247,9 +262,10 @@ function bezierApproximate(controlPoints: readonly Vec2[], output: Vec2[]): void
   output.push(controlPoints[0])
   for (let i = 1; i < count - 1; i++) {
     const index = 2 * i
+    // 官方 PathApproximator.cs:892-893：`0.25f * (l[index - 1] + 2 * l[index] + l[index + 1])`，float 运算，从左到右逐步 fround。
     output.push({
-      x: 0.25 * (l[index - 1].x + 2 * l[index].x + l[index + 1].x),
-      y: 0.25 * (l[index - 1].y + 2 * l[index].y + l[index + 1].y),
+      x: Math.fround(0.25 * Math.fround(Math.fround(l[index - 1].x + Math.fround(2 * l[index].x)) + l[index + 1].x)),
+      y: Math.fround(0.25 * Math.fround(Math.fround(l[index - 1].y + Math.fround(2 * l[index].y)) + l[index + 1].y)),
     })
   }
 }
@@ -275,9 +291,10 @@ function bSplineToBezierSegments(controlPoints: readonly Vec2[], degreeIn: numbe
       subBezier[j + 1] = points[i + 1]
       for (let k = 1; k < degree - j; k++) {
         const l = Math.min(k, pointCount - degree - i)
+        // 官方 PathApproximator.cs:807：`(l * points[i + k] + points[i + k + 1]) / (l + 1)`，Vector2 的 float 运算，逐步 fround。
         points[i + k] = {
-          x: (l * points[i + k].x + points[i + k + 1].x) / (l + 1),
-          y: (l * points[i + k].y + points[i + k + 1].y) / (l + 1),
+          x: Math.fround(Math.fround(Math.fround(l * points[i + k].x) + points[i + k + 1].x) / (l + 1)),
+          y: Math.fround(Math.fround(Math.fround(l * points[i + k].y) + points[i + k + 1].y) / (l + 1)),
         }
       }
     }
@@ -327,14 +344,23 @@ function bezierToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
   return bSplineToPiecewiseLinear(controlPoints, Math.max(1, controlPoints.length - 1))
 }
 
-/** catmullFindPoint：uniform Catmull-Rom 样条在参数 t∈[0,1] 处的取值（不是 centripetal，见文件头）。 */
+/**
+ * catmullFindPoint：uniform Catmull-Rom 样条在参数 t∈[0,1] 处的取值（不是 centripetal，见文件头）。
+ * 官方 PathApproximator.cs:907-916：`t`、`t2`、`t3` 与各项都是 float，按 C# 的从左到右顺序逐步 fround。
+ */
 function catmullFindPoint(v1: Vec2, v2: Vec2, v3: Vec2, v4: Vec2, t: number): Vec2 {
-  const t2 = t * t
-  const t3 = t * t2
-  return {
-    x: 0.5 * (2 * v2.x + (-v1.x + v3.x) * t + (2 * v1.x - 5 * v2.x + 4 * v3.x - v4.x) * t2 + (-v1.x + 3 * v2.x - 3 * v3.x + v4.x) * t3),
-    y: 0.5 * (2 * v2.y + (-v1.y + v3.y) * t + (2 * v1.y - 5 * v2.y + 4 * v3.y - v4.y) * t2 + (-v1.y + 3 * v2.y - 3 * v3.y + v4.y) * t3),
+  const fr = Math.fround
+  const t2 = fr(t * t)
+  const t3 = fr(t * t2)
+  const comp = (p1: number, p2: number, p3: number, p4: number): number => {
+    const sum1 = fr(fr(2 * p2) + fr(fr(-p1 + p3) * t))
+    const quad = fr(fr(fr(fr(2 * p1) - fr(5 * p2)) + fr(4 * p3)) - p4)
+    const sum2 = fr(sum1 + fr(quad * t2))
+    const cubic = fr(fr(fr(-p1 + fr(3 * p2)) - fr(3 * p3)) + p4)
+    const sum3 = fr(sum2 + fr(cubic * t3))
+    return fr(0.5 * sum3)
   }
+  return { x: comp(v1.x, v2.x, v3.x, v4.x), y: comp(v1.y, v2.y, v3.y, v4.y) }
 }
 
 /** CatmullToPiecewiseLinear：每相邻四个控制点一组（首尾各自线性外推补一个虚拟点），每组均匀采样 50 段。 */
@@ -344,12 +370,14 @@ function catmullToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
   for (let i = 0; i < controlPoints.length - 1; i++) {
     const v1 = i > 0 ? controlPoints[i - 1] : controlPoints[i]
     const v2 = controlPoints[i]
-    const v3 = i < controlPoints.length - 1 ? controlPoints[i + 1] : { x: 2 * v2.x - v1.x, y: 2 * v2.y - v1.y }
-    const v4 = i < controlPoints.length - 2 ? controlPoints[i + 2] : { x: 2 * v3.x - v2.x, y: 2 * v3.y - v2.y }
+    // 官方 PathApproximator.cs:158-159：`v2 + v2 - v1`、`v3 + v3 - v2`（Vector2 float 运算）。
+    const v3 = i < controlPoints.length - 1 ? controlPoints[i + 1] : { x: Math.fround(Math.fround(v2.x + v2.x) - v1.x), y: Math.fround(Math.fround(v2.y + v2.y) - v1.y) }
+    const v4 = i < controlPoints.length - 2 ? controlPoints[i + 2] : { x: Math.fround(Math.fround(v3.x + v3.x) - v2.x), y: Math.fround(Math.fround(v3.y + v3.y) - v2.y) }
 
     for (let c = 0; c < CATMULL_DETAIL; c++) {
-      result.push(catmullFindPoint(v1, v2, v3, v4, c / CATMULL_DETAIL))
-      result.push(catmullFindPoint(v1, v2, v3, v4, (c + 1) / CATMULL_DETAIL))
+      // 官方 PathApproximator.cs:163-164：`(float)c / catmull_detail`，参数 t 是 float。
+      result.push(catmullFindPoint(v1, v2, v3, v4, Math.fround(c / CATMULL_DETAIL)))
+      result.push(catmullFindPoint(v1, v2, v3, v4, Math.fround((c + 1) / CATMULL_DETAIL)))
     }
   }
 
@@ -371,24 +399,33 @@ interface CircularArcProperties {
  * 的 float 重载默认容差 1e-3，是官方对这个退化检测实际使用的容差，跟 convertPoints 里那个不共享）。
  */
 function computeCircularArcProperties(a: Vec2, b: Vec2, c: Vec2): CircularArcProperties {
-  const cross = (b.y - a.y) * (c.x - a.x) - (b.x - a.x) * (c.y - a.y)
+  const cross = Math.fround(Math.fround(Math.fround(b.y - a.y) * Math.fround(c.x - a.x)) - Math.fround(Math.fround(b.x - a.x) * Math.fround(c.y - a.y)))
   if (Math.abs(cross) <= 1e-3) {
     return { isValid: false, thetaStart: 0, thetaRange: 0, direction: 0, radius: 0, centre: { x: 0, y: 0 } }
   }
 
-  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y))
-  const aSq = a.x * a.x + a.y * a.y
-  const bSq = b.x * b.x + b.y * b.y
-  const cSq = c.x * c.x + c.y * c.y
+  // 官方 osu-framework CircularArcProperties.cs:53-81：cross、d、aSq、Centre、dA、Radius、orthoAtoC、Dot 是 float，
+  // 每一步 fround；ThetaStart、ThetaEnd、ThetaRange、Direction 是 double。
+  const fr = Math.fround
+  const bcY = fr(b.y - c.y)
+  const caY = fr(c.y - a.y)
+  const abY = fr(a.y - b.y)
+  const d = fr(2 * fr(fr(fr(a.x * bcY) + fr(b.x * caY)) + fr(c.x * abY)))
+  const aSq = fr(fr(a.x * a.x) + fr(a.y * a.y))
+  const bSq = fr(fr(b.x * b.x) + fr(b.y * b.y))
+  const cSq = fr(fr(c.x * c.x) + fr(c.y * c.y))
+  const cbX = fr(c.x - b.x)
+  const acX = fr(a.x - c.x)
+  const baX = fr(b.x - a.x)
 
   const centre: Vec2 = {
-    x: (aSq * (b.y - c.y) + bSq * (c.y - a.y) + cSq * (a.y - b.y)) / d,
-    y: (aSq * (c.x - b.x) + bSq * (a.x - c.x) + cSq * (b.x - a.x)) / d,
+    x: fr(fr(fr(fr(aSq * bcY) + fr(bSq * caY)) + fr(cSq * abY)) / d),
+    y: fr(fr(fr(fr(aSq * cbX) + fr(bSq * acX)) + fr(cSq * baX)) / d),
   }
 
-  const dA = { x: a.x - centre.x, y: a.y - centre.y }
-  const dC = { x: c.x - centre.x, y: c.y - centre.y }
-  const radius = Math.hypot(dA.x, dA.y)
+  const dA = { x: fr(a.x - centre.x), y: fr(a.y - centre.y) }
+  const dC = { x: fr(c.x - centre.x), y: fr(c.y - centre.y) }
+  const radius = fr(Math.sqrt(fr(fr(dA.x * dA.x) + fr(dA.y * dA.y))))
 
   const thetaStart = Math.atan2(dA.y, dA.x)
   let thetaEnd = Math.atan2(dC.y, dC.x)
@@ -398,9 +435,9 @@ function computeCircularArcProperties(a: Vec2, b: Vec2, c: Vec2): CircularArcPro
   let thetaRange = thetaEnd - thetaStart
 
   // b 落在弦 AC 的哪一侧决定画弧的方向（走劣弧还是优弧）。
-  const orthoX = c.y - a.y
-  const orthoY = -(c.x - a.x)
-  if (orthoX * (b.x - a.x) + orthoY * (b.y - a.y) < 0) {
+  const orthoX = Math.fround(c.y - a.y)
+  const orthoY = -Math.fround(c.x - a.x)
+  if (Math.fround(Math.fround(orthoX * baX) + Math.fround(orthoY * Math.fround(b.y - a.y))) < 0) {
     direction = -direction
     thetaRange = 2 * Math.PI - thetaRange
   }
@@ -408,10 +445,14 @@ function computeCircularArcProperties(a: Vec2, b: Vec2, c: Vec2): CircularArcPro
   return { isValid: true, thetaStart, thetaRange, direction, radius, centre }
 }
 
-/** amountPoints 的选取公式：discrete curvature 小于 CIRCULAR_ARC_TOLERANCE 所需的采样密度。 */
+/**
+ * amountPoints 的选取公式：discrete curvature 小于 CIRCULAR_ARC_TOLERANCE 所需的采样密度。
+ * 官方 PathApproximator.cs:186：`2 * pr.Radius <= circular_arc_tolerance` 与 `1 - circular_arc_tolerance / pr.Radius` 是 float；
+ * `Math.Acos` 取 double，参数是 f32 值。
+ */
 function circularArcAmountPoints(pr: CircularArcProperties): number {
-  if (2 * pr.radius <= CIRCULAR_ARC_TOLERANCE) return 2
-  return Math.max(2, Math.ceil(pr.thetaRange / (2 * Math.acos(1 - CIRCULAR_ARC_TOLERANCE / pr.radius))))
+  if (Math.fround(2 * pr.radius) <= CIRCULAR_ARC_TOLERANCE) return 2
+  return Math.max(2, Math.ceil(pr.thetaRange / (2 * Math.acos(Math.fround(1 - Math.fround(CIRCULAR_ARC_TOLERANCE / pr.radius))))))
 }
 
 /** CircularArcToPiecewiseLinear：圆弧无法拟合时回退到 BezierToPiecewiseLinear。 */
@@ -422,9 +463,12 @@ function circularArcToPiecewiseLinear(controlPoints: readonly Vec2[]): Vec2[] {
   const amountPoints = circularArcAmountPoints(pr)
   const output: Vec2[] = []
   for (let i = 0; i < amountPoints; i++) {
+    // 官方 PathApproximator.cs:192-195：fract、theta 是 double；`(float)Math.Cos(theta) * Radius` 与 `Centre + o` 是 float。
     const fract = i / (amountPoints - 1)
     const theta = pr.thetaStart + pr.direction * fract * pr.thetaRange
-    output.push({ x: pr.centre.x + Math.cos(theta) * pr.radius, y: pr.centre.y + Math.sin(theta) * pr.radius })
+    const ox = Math.fround(Math.fround(Math.cos(theta)) * pr.radius)
+    const oy = Math.fround(Math.fround(Math.sin(theta)) * pr.radius)
+    output.push({ x: Math.fround(pr.centre.x + ox), y: Math.fround(pr.centre.y + oy) })
   }
   return output
 }
@@ -448,8 +492,9 @@ function optimiseCatmullPath(subPath: readonly Vec2[]): { path: Vec2[]; removedL
       continue
     }
 
-    const distFromStart = Math.hypot(lastStart.x - subPath[i].x, lastStart.y - subPath[i].y)
-    lengthRemovedSinceStart += Math.hypot(subPath[i - 1].x - subPath[i].x, subPath[i - 1].y - subPath[i].y)
+    // 官方 SliderPath.cs:401-402：`Vector2.Distance` 是 float，加到 double 的 lengthRemovedSinceStart 上。
+    const distFromStart = f32Dist(lastStart, subPath[i])
+    lengthRemovedSinceStart += f32Dist(subPath[i - 1], subPath[i])
 
     // 官方注释：Either 6px from the start, the last vertex at every knot, or the end of the path.
     if (distFromStart > 6 || (i + 1) % CATMULL_SEGMENT_LENGTH === 0 || i === subPath.length - 1) {
@@ -547,7 +592,8 @@ export function computeSliderGeometry(controlPoints: readonly PathControlPoint[]
   const cumulativeLength: number[] = [0]
   let calculatedLength = optimisedLength
   for (let i = 0; i < calculatedPath.length - 1; i++) {
-    calculatedLength += Math.hypot(calculatedPath[i + 1].x - calculatedPath[i].x, calculatedPath[i + 1].y - calculatedPath[i].y)
+    // 官方 SliderPath.cs:434-435：`Vector2 diff = …; calculatedLength += diff.Length`，Length 是 float，加到 double 上。
+    calculatedLength += f32Dist(calculatedPath[i], calculatedPath[i + 1])
     cumulativeLength.push(calculatedLength)
   }
 
@@ -579,14 +625,21 @@ export function computeSliderGeometry(controlPoints: readonly PathControlPoint[]
       return { calculatedPath, cumulativeLength, distance: 0 }
     }
 
-    const dirX = calculatedPath[pathEndIndex].x - calculatedPath[pathEndIndex - 1].x
-    const dirY = calculatedPath[pathEndIndex].y - calculatedPath[pathEndIndex - 1].y
-    const len = Math.hypot(dirX, dirY) || 1
-    const extend = expectedDistance - cumulativeLength[cumulativeLength.length - 1]
+    // 官方 SliderPath.cs:480、482：`dir = (…).Normalized()`、`dir * (float)(expectedDistance - cumulativeLength[^1])`、
+    // `p + …`，全是 float；extend 的 `(float)` 截断在这里 fround。`Normalized()` 来自 osuTK（不在两棵参照树里，本仓也没有源码），
+    // 所以下面的 `v * (1/len)`（倒数先 fround 再乘分量）是从官方读数反推的，不是读到的源码。
+    // 依据是官方实跑的 oracle：换成 `v / len` 时 228 个滑条终点里 X 有 9 个、Y 有 6 个逐位不等，2842 个 catch 嵌套 X 里 84 个不等，
+    // 72 个 catch 星级里 18 个不等（都在 1e-5 内）；换成 `v * (1/len)` 后三组全部逐位相等（19i 段 C2 的 H1 副本）。
+    // 倒数改在 double 里算（H1b）时读数与 `v / len` 原版逐个相同，被否决。
+    const dirX = Math.fround(calculatedPath[pathEndIndex].x - calculatedPath[pathEndIndex - 1].x)
+    const dirY = Math.fround(calculatedPath[pathEndIndex].y - calculatedPath[pathEndIndex - 1].y)
+    const len = Math.fround(Math.sqrt(Math.fround(Math.fround(dirX * dirX) + Math.fround(dirY * dirY)))) || 1
+    const invLen = Math.fround(1 / len)
+    const extend = Math.fround(expectedDistance - cumulativeLength[cumulativeLength.length - 1])
 
     calculatedPath[pathEndIndex] = {
-      x: calculatedPath[pathEndIndex - 1].x + (dirX / len) * extend,
-      y: calculatedPath[pathEndIndex - 1].y + (dirY / len) * extend,
+      x: Math.fround(calculatedPath[pathEndIndex - 1].x + Math.fround(Math.fround(dirX * invLen) * extend)),
+      y: Math.fround(calculatedPath[pathEndIndex - 1].y + Math.fround(Math.fround(dirY * invLen) * extend)),
     }
     cumulativeLength.push(expectedDistance)
   }
@@ -606,8 +659,9 @@ function interpolateVertices(path: Vec2[], cumulativeLength: number[], i: number
 
   if (Math.abs(d1 - d0) < 1e-10) return p0
 
-  const w = (d - d0) / (d1 - d0)
-  return { x: p0.x + (p1.x - p0.x) * w, y: p0.y + (p1.y - p0.y) * w }
+  // 官方 SliderPath.cs:520-521：`double w = (d - d0) / (d1 - d0)`，`p0 + (p1 - p0) * (float)w`；w 在乘法里截成 float，乘加都是 float。
+  const w = Math.fround((d - d0) / (d1 - d0))
+  return { x: Math.fround(p0.x + Math.fround(Math.fround(p1.x - p0.x) * w)), y: Math.fround(p0.y + Math.fround(Math.fround(p1.y - p0.y) * w)) }
 }
 
 /** 路径上进度 progress∈[0,1] 处的位置。逐字对应 SliderPath.PositionAt。 */
