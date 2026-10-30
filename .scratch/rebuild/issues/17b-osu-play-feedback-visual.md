@@ -147,3 +147,39 @@
 - 21e 并入后，照「S1 修复轮 1 审查」的时机，`lane/17b`（`c296a108`）并进集成分支（合并提交 `fcbd3b40`）。合并态检查链退出 0：svelte-check 1211 个文件 0 错误，单测 4506 条全过。
 - 并进去的只有纯函数、曲线、`OsuRuleset` 的反馈事件与 `beatSync` 的 `latestTriggeredBeat`，渲染器还没接，界面上看不到变化。18b 段 B、39j 2d 从集成分支取拍函数。
 - S2（渲染器接线，开浏览器）排在浏览器队列里；派发前把集成分支并进 `lane/17b`。
+
+## S2 分段与派发（2026-10-30，leader）
+
+- 工作树 `.claude/worktrees/17b` 按 `lane/17b` 重建，快进到集成分支 `<pruned>`（`lane/17b` 本是集成分支的祖先）。
+- 21e 剩下的 1b-B2 只改 mania 与 `failDropHook.ts`。别的道没有未并入的 `OsuPlayfieldRenderer.ts` 改动：`lane/18b` 那份是 21e 已并入的同一份内容，与集成分支的 diff 为空。
+
+**分段**（原 S2 拆成两段，都不开浏览器；S3 开浏览器，排在浏览器队列 31）
+- **S2a**（haiku max，现在派）：计数工厂与钩子、摇晃、跟随点与 Argon 箭头纹理、Argon 转盘读数，加节点测试与拔线。[brief](../lane-reports-2026-10-01/17b-evidence/s2a-brief.md)。
+- **S2b**（S2a 审完再派）：Argon 命中变换、kiai 光、miss、跟随圈四态、判定文字与环爆、Argon tick miss 圆点。
+  - 档位 sonnet xhigh。理由：要把内置命中圈拆成 Argon 的几层，和 21e 的掉落、S2a 的摇晃容器放进同一个池化结构；S1 由 haiku 做，曲线语义上出过一轮修复。
+- **S3**（浏览器）：E1–E4、回归、池化 spec 补断言、视觉循环。
+
+**裁定**
+1. **内置与导入皮肤怎么分**：`getSkinTextureScale(name)` 有定义值，就是来自导入皮肤（39d 的判法，`src/modes/osu/skinTextureBridge.ts` 头注释）。
+   - 与皮肤无关的，两种都做：
+     - 摇晃：官方 `ShakeContainer` 在 `DrawableHitCircle.cs:72-75`，不经皮肤；
+     - miss 的淡出：`DrawableHitCircle.cs:220-222` 等；
+     - 跟随点的时刻与几何：`FollowPointConnection.cs`。
+   - 与皮肤有关的，只做 Argon：命中变换、kiai 光、跟随圈、判定文字、RPM 读数。
+     - 导入皮肤的命中圈与跟随圈，现在的写法一个字节不动。
+     - 判定文字在导入皮肤下照样出 Argon 的字。
+     - 旧版皮肤的这些部件登记 **D405** → 新票 **39m**。
+2. **跟随点纹理**：内置的画成 Argon 的两个箭头（`ArgonFollowPoint.cs:13-38`）。渐变色固定，不吃连击色。
+3. **转盘完成态移出本票**：
+   - Argon 的完成态是环弧、进度弧的变化。本仓内置转盘只有 glow、ring、disc 三张图，没有这些结构。在三张图上只补这两样，等于做出半个 Argon 转盘。
+   - 登记 **D406** → 新票 **17f**（内置转盘照 Argon）。
+   - 本票只做 Argon 的 RPM 读数。验收第 2 条转盘那一项改成「RPM 文字随转速变、取整」，完成态的读数归 17f。
+4. **命中变换按层做**（S2b）：
+   - 内置命中圈现在是一张烘好的图：外填充、外渐变、内渐变、内填充四层（`osuTextures.ts` 的 `hitcircleBody`）。
+   - Argon 命中时各层的变换不同（`ArgonMainCirclePiece.cs:166-229`）：
+     - 填充 150 ms 淡出；
+     - 外渐变延迟 12.5 ms 后缩到 0.8，并变白；
+     - 边框缩到 0.8，并换成渐变色。
+   - 所以 S2b 把内置那一路拆成三张图：外填充、外渐变、内层（内渐变加内填充），层序照官方 `:62-110`。滑条头不画外填充（`OsuArgonSkinTransformer.cs:49`、`:52`）。
+   - `hitcircle` 这个名字照旧给导入皮肤用。
+5. **判定文字的颜色**：用本仓的判定色令牌 `--judgement-*`（`src/app.css`，46a 定的，与结算页同一个出处）。构造时读一次，不每帧读。
