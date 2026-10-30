@@ -98,7 +98,7 @@
 
 ## 段 A 审查（2026-10-30，leader）
 
-提交 `45b97d55`（`lane/20j`），只加六个新文件：`argonStage.ts`、`argonPalette.ts`、`argonCurves.ts` 与各自的单测。证据入库在 [20j-evidence/segA/](../lane-reports-2026-10-01/20j-evidence/segA/)：
+提交 `74f4e9a7`（`lane/20j`），只加六个新文件：`argonStage.ts`、`argonPalette.ts`、`argonCurves.ts` 与各自的单测。证据入库在 [20j-evidence/segA/](../lane-reports-2026-10-01/20j-evidence/segA/)：
 - `red-01-*.txt` / `green-final-*.txt`：先红后绿；
 - `mutations.txt`：M1–M9；
 - `tsc-unit.txt`。
@@ -124,3 +124,9 @@
 - 拔线 M1–M9 各至少红一条。
 
 **未做**：并入集成分支与合并后的 `npm run check`，放到门禁跑完之后。三个新文件还没有调用方。段 B、C 的顺序照「第一阶段审查」裁定 L13。
+
+## 段 A并入（2026-10-30，leader）
+
+- 全量门禁跑完之后并入集成分支：合并提交 `3ce77029`（`lane/20j` = `74f4e9a7`，无冲突）。同一批还并了 32f 段 A、20h 段 2、20j 段 A，三者都只加纯函数与单测。
+- 合并态（`3ce77029`）检查链退出 0，单测 5130/5130。日志在 [merge-2026-10-30/check-20c00417.txt](../lane-reports-2026-10-01/merge-2026-10-30/check-20c00417.txt)。
+- 三个新文件还没有调用方，段 B 接线，顺序照「第一阶段审查」裁定 L13。
