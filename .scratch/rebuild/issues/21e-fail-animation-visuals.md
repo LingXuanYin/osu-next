@@ -228,3 +228,15 @@ leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
 2. **D316 的拔线 e9 没红，登记为偏离，D316 照样核销。** 修复在位、S5 的场景跑过、没有页面错误。去掉 `finishRun` 里的 `stopFrameLoop()` 也不红：帧循环在 `finished` 之后不再排下一帧（`Gameplay.svelte:2247`），点击那一刻最多还有一帧已排好，这一帧在现行代码里没有读到清空的纹理桥。D316 写的风险在这条路上现在触发不到，这一行留作防线。spec 的注释写明是等价变异、读代码的推断（`tests/21e-fail-visuals.spec.ts:374-376`）。实现方写的「不跑帧」不准，准确的说法是上面这句。
 3. 视觉第 4 轮：滑条本体在 1250 时已离场，是滑条寿命的规则，本票不改。
 4. **还没做的**：mania（1b-B2）等 39h 并进集成分支后派，之后跑 mania 的浏览器一段（S1–S4 的 mania 一条与物件掉落）再关票，D285 那时核销。
+
+## 1b-B2 派发（2026-10-30，leader）
+
+39h 已并进集成分支（`edad7dd2`）。`lane/21e` 的工作树重建后快进到集成分支 `<pruned>`。1b-B2 派出：mania，haiku max，不开浏览器。[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b2-brief.md)。
+
+leader 回源核过的 mania 要点（`pinned-b11b274d`）：
+- **物件不淡出**（「第一阶段审查」第 6 条核实）：淡出只作用在顶层 `ManiaPlayfield.HitObjectContainer` 上（`FailAnimationContainer.cs:133`）。物件都交给了 stage（`ManiaPlayfield.cs:89`），这个容器是空的，由 `Playfield.cs:258-260` 在 `LoadComplete` 里补进子元素。
+- **小节线也掉**：`applyToPlayfield` 先递归嵌套的 playfield（`:198`）。小节线在 stage 自己的 `HitObjectContainer` 里（`ManiaPlayfield.cs:97`、`Stage.cs:211`）。这一点与 taiko 不同，taiko 的小节线不在物件容器里。
+- **枢轴**：向下滚动时是 `BottomCentre`，向上滚动时是 `TopCentre`（`DrawableManiaHitObject.cs:68-70`），音符、长条、小节线相同。
+- **下移**：横屏时缩放 = min(W/1024, H/768)（`ManiaPlayfieldAdjustmentContainer.cs`），画布上是 400 × gameScale 像素。
+
+`ManiaPlayfieldRenderer.ts` 串行链：39h 之后是本段，再往后是 20h 段 3、20b B 段、39k。
