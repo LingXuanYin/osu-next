@@ -96,5 +96,15 @@ export const LEGACY_TEXTURE_CANDIDATES: Readonly<Record<string, readonly string[
   // `mania-note{1|2|S}{,H,T,L}` 与 `mania-key{1|2|S}{,D}`，中间特殊列走 `S`）。原先把 `mania-note-normal` 等
   // 固定逻辑名映射到 `mania-note1`，会让 2 号列也取 1 号图，已删除。`mania-stage-hint` 不是逐列元素，保留。
   'mania-stage-hint': ['mania-stage-hint'],
+  // mania 判定贴图（20h 段 3）：官方 `ManiaLegacySkinTransformer.cs:191-198` 的 `default_hit_result_skin_filenames`
+  // （Perfect→mania-hit300g、Great→mania-hit300、Good→mania-hit200、Ok→mania-hit100、Meh→mania-hit50、Miss→mania-hit0）。
+  // 帧序列 `-0`、`-1`…不在这张表里：`LegacySkinLayer.getAnimationFrameUrls` 按原名连续探测（`LegacySkinExtensions.cs:92-108`）。
+  // `skin.ini` 的 `Hit*` 自定义名由渲染器按 `LegacyManiaSkinConfig.hitFilenames` 先查，查到的名字走同一条探测链。
+  'mania-hit0': ['mania-hit0'],
+  'mania-hit50': ['mania-hit50'],
+  'mania-hit100': ['mania-hit100'],
+  'mania-hit200': ['mania-hit200'],
+  'mania-hit300': ['mania-hit300'],
+  'mania-hit300g': ['mania-hit300g'],
 })
 

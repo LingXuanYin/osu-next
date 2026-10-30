@@ -17,12 +17,14 @@ export function canvasFontFamily(): string {
 
 /**
  * 等画布要用的字体加载完成。`sample` 是画布上会出现的字符，只为它们取到对应的字面（数字与判定词都在拉丁切片里）。
- * 字重 700 对应两处原来的 `fontWeight: 'bold'`。
+ * `weight` 缺省 700，对应 osu 命中圈数字与 taiko 判定词原来的 `fontWeight: 'bold'`；mania 判定字是 Regular（订正 1），传 400。
+ * 字重要和画布上 Text 的 `fontWeight` 一致：只加载一档字重的话，别的字重首次栅格化会回落到系统字体，之后不重画。
  */
-export async function loadCanvasTextFonts(sample: string): Promise<void> {
+export async function loadCanvasTextFonts(sample: string, weight: 400 | 700 = 700): Promise<void> {
   try {
-    await document.fonts.load(`700 20px ${canvasFontFamily()}`, sample)
+    await document.fonts.load(`${weight} 20px ${canvasFontFamily()}`, sample)
   } catch (err) {
     console.warn('[canvasText] 画布字体加载失败，本次渲染回落到系统字族', err)
   }
 }
+
