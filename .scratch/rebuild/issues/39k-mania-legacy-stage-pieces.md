@@ -58,3 +58,7 @@
 ## 范围追加（2026-10-30，leader，DEBTS D394）
 
 - **导入皮肤的按键图竖向锚点**：官方的按键图贴在列底、向上画（`LegacyKeyArea.cs:53`、`:86-87`；按键区是 `Column.cs:98` 的整列高子元素）；向上滚动时翻转锚点与竖向缩放（`:80-82`）。本仓的按键图顶边贴在判定线上、向下画（`ManiaPlayfieldRenderer.ts` 的 `ensureKeyStrips`、`renderKeyStrips`）。照官方改，端到端用图高不等于判定线到列底距离的按键图读像素，拔线要红。出处见 [39h 票面「第二阶段审查」](39h-mania-legacy-skin-columns.md) 裁定 2。
+
+## 第一阶段派发（2026-10-30，leader）
+
+派出只读的第一阶段（haiku max，不开浏览器），读集成分支 `<pruned>`，暂存目录 `.tmp/39k-seg1/`，[brief](../lane-reports-2026-10-01/39k-evidence/seg1-brief.md)：旧版组件逐个的规则表、缺图时不画与自绘替身的观感对比、谱面皮肤回落的判据、纯模块与接线设计、分段。39h 已关，`ManiaPlayfieldRenderer.ts` 还排着 20h 段 3、20b B 段、20j 段 B、25e 段 1，写渲染器的段排在它们之间，由第一阶段审查定。
