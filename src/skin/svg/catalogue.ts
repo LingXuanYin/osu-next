@@ -48,7 +48,8 @@ export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> 
   hitcircleoverlay: { tintable: false, build: hitcircleOverlay },
   approachcircle: { tintable: true, build: approachCircle },
   reversearrow: { tintable: true, build: reverseArrow },
-  followpoint: { tintable: true, build: followPoint },
+  // 跟随点：Argon 外观的渐变是固定色（`ArgonFollowPoint.cs:19`），不吃连击色，所以不是 tintable（见 `osuTextures.ts` 的 `followPoint`）。
+  followpoint: { tintable: false, build: followPoint },
   sliderball: { tintable: true, build: sliderBall },
   sliderfollowcircle: { tintable: false, build: sliderFollowCircle },
   spinnerdisc: { tintable: true, build: spinnerDisc },

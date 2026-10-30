@@ -10,7 +10,7 @@
 // 画文字（`ArgonMainCirclePiece.number` 字段），属于渲染层职责（用 `--font-family-base` 画文字），
 // 不是皮肤纹理——这与 07 号票要单独设计的 HUD 计分位图数字字体是两件不同的事，本文件不重复。
 
-import { circle, defs, radialGradient, ring, svgDataUri, triangle, chevron } from './primitives.ts'
+import { circle, defs, radialGradient, ring, svgDataUri, triangle } from './primitives.ts'
 import { NEUTRAL_WHITE, TINT_BASE } from '../colours.ts'
 
 const OBJECT_RADIUS = 64
@@ -71,11 +71,31 @@ export function reverseArrow(): string {
   return svgDataUri(size, size, body)
 }
 
-/** 跟随点：相邻物件之间提示路径方向的小人字箭头，半透明，随连击色 tint。 */
+/** 跟随点（Argon 外观，没有导入皮肤时的内置样子）：两个右箭头，第二个在 X = 4 叠在第一个上；第一个乘 `Gray(0.2)`；
+ *  整体竖向渐变 FC618F（顶）→ BB1A41（底）。出处 `osu.Game.Rulesets.Osu/Skinning/Argon/ArgonFollowPoint.cs:13-38`（渐变在 `:19`，灰度 0.2 在 `:28`，X = 4 在 `:34`）。
+ *  渐变是固定色，所以 catalogue 里 `followpoint` 不是 tintable（连击色不乘它）。加色混合由渲染层设 `blendMode`（同 `:14`）。
+ *  箭头是自绘的折线（不用 FontAwesome 字形），尺寸 8 × 8 的箭头在 12 × 8 的画布里错开 4。 */
+const FOLLOW_POINT_TOP = { r: 0xfc, g: 0x61, b: 0x8f }
+const FOLLOW_POINT_BOTTOM = { r: 0xbb, g: 0x1a, b: 0x41 }
+const FOLLOW_POINT_FIRST_ARROW_GREY = 0.2
+
+function hexScaled(c: { r: number; g: number; b: number }, k: number): string {
+  return '#' + [c.r, c.g, c.b].map((v) => Math.round(v * k).toString(16).padStart(2, '0')).join('')
+}
+
 export function followPoint(): string {
-  const size = 32
-  const body = chevron(size / 2, size / 2, size * 0.6, TINT_BASE[1], 4, 0.7)
-  return svgDataUri(size, size, body)
+  // 渐变按整个 12 × 8 的包围盒取（userSpaceOnUse，y 从 0 到 8），与官方父级上的 `ColourInfo.GradientVertical` 同一范围。
+  // `primitives.ts` 的 linearGradient 用包围盒单位，每个箭头各拉一遍，这里不用。
+  const gradient = (id: string, k: number): string =>
+    `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="8">` +
+    `<stop offset="0" stop-color="${hexScaled(FOLLOW_POINT_TOP, k)}"/>` +
+    `<stop offset="1" stop-color="${hexScaled(FOLLOW_POINT_BOTTOM, k)}"/></linearGradient>`
+  // 箭头的路径：8 × 8 的框，线宽 2.2，路径退后半个线宽（1.1），外缘正好落在框内。
+  // 第一个箭头乘 Gray(0.2)：渐变是逐点线性插值，逐色道乘常数与先插值再乘等价，所以直接把色值乘 0.2 写进渐变。
+  const arrow = (left: number, stroke: string): string =>
+    `<path d="M ${left + 1.1} 1.1 L ${left + 6.9} 4 L ${left + 1.1} 6.9" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
+  const body = defs(gradient('fpDim', FOLLOW_POINT_FIRST_ARROW_GREY) + gradient('fpTop', 1)) + arrow(0, 'url(#fpDim)') + arrow(4, 'url(#fpTop)')
+  return svgDataUri(12, 8, body)
 }
 
 /** 滑条球：跟 hitcircle 内层同一套灰阶渐变，尺寸更小、无描边——沿滑条路径移动的实心指示点。 */

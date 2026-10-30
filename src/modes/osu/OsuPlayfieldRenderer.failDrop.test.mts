@@ -115,6 +115,8 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     Sprite,
     Sprite,
     Sprite,
+    Text,
+    Text,
   ]
   const leaves = leavesOf(layer)
   assert.deepEqual(
@@ -124,18 +126,23 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   )
 
   // 改后的结构：物件层的直接孩子是 [滑条主体容器, 圆 A, 圆 B, 滑条头圈, 滑条其余部件容器, 转盘容器]。
+  // 17b S2a：每个圆、滑条的两个逐物件容器里多套了一层摇晃用的内层（shakeBox / bodyShake / partsShake），转盘容器里多了 RPM 的两段文字。
   assert.deepEqual(
     layer.children.map((c) => (c as Container).label || 'circle'),
     ['osu-slider-body', 'circle', 'circle', 'circle', 'osu-slider-parts', 'osu-spinner'],
   )
   const [body, , , , parts, spinner] = layer.children as Container[]
+  const bodyShake = body!.children[0] as Container
   assert.equal(body!.children.length, 1)
-  assert.ok(body!.children[0] instanceof Graphics)
+  assert.equal(bodyShake.children.length, 1)
+  assert.ok(bodyShake.children[0] instanceof Graphics)
+  const partsShake = parts!.children[0] as Container
+  assert.equal(parts!.children.length, 1)
   assert.deepEqual(
-    parts!.children.map((c) => c.constructor.name),
+    partsShake.children.map((c) => c.constructor.name),
     ['Graphics', 'Sprite', 'Sprite', 'Sprite', 'Sprite', 'Sprite'],
   )
-  assert.equal(spinner!.children.length, 3)
+  assert.equal(spinner!.children.length, 5)
   // 失败前所有逐物件容器都是恒等（不在失败里就不碰）。
   for (const c of [body!, parts!, spinner!, ...layer.children.slice(1, 4)] as Container[]) {
     assert.equal(c.rotation, 0)
@@ -235,7 +242,7 @@ test('掉落：失败那一刻在场的顶层物件各按自己的 θ 与枢轴�
   }
   // 滑条尾（其余部件容器里的第二个孩子）的全局位置：枢轴 + (0, 下移) + s·R(θp)·(尾 − 枢轴)。
   const parts = layer.children.find((n) => (n as Container).label === 'osu-slider-parts') as Container
-  const tail = parts.children[1]!
+  const tail = (parts.children[0] as Container).children[1]! // 17b S2a：部件在内层 partsShake 里，尾是它的第二个（ticks、tail…）。
   const tailEvent = slider.nested.find((n) => n.kind === 'tail')!
   const tailCanvas = transform.toCanvas(tailEvent.x, tailEvent.y)
   const rot = (67.5 * p * Math.PI) / 180
