@@ -47,8 +47,21 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { waitForSkipOverlayClear } from './helpers/skipIntroFixtures'
-import { buildManiaSkinOsk, buildManiaSkinOskWithoutManiaSection, buildManiaFixtureOsz, KEY_TEXTURE_COLOUR, decodePng } from './helpers/skin39c-mania'
+import { buildManiaSkinOsk, buildManiaSkinOskWithoutManiaSection, buildManiaFixtureOsz, buildSolidColorPng, KEY_TEXTURE_COLOUR, decodePng } from './helpers/skin39c-mania'
 import { waitForStartClickable } from './helpers/skin39c-catch'
+import { unzipSync, zipSync } from 'fflate'
+
+// 39h 第二阶段（逐列贴图）夹具补全：4K 的第 1、2 列是类型 2，旧版组件按 `mania-key2` 取按键图
+// （官方 `LegacyManiaColumnElement.cs:28-40` 的 FallbackColumnIndex，`LegacyKeyArea.cs:38-42` 的查找名）。
+// 本夹具原先只有 `mania-key1`，这两列回落到内置图，于是「皮肤跨度内、旧版默认跨度左侧之外」（逻辑 x=400，
+// 落在列 1 里）的探针不再是 key 颜色。补上与 `mania-key1` 同色的 `mania-key2`（D 同）：探针的位置、
+// 判据都不动，只是把夹具补到真实皮肤会有的文件。
+function withColumnTypeTwoKeys(osk: Buffer): Buffer {
+  const files: Record<string, Uint8Array> = unzipSync(new Uint8Array(osk))
+  files['mania-key2.png'] = buildSolidColorPng(8, 8, KEY_TEXTURE_COLOUR)
+  files['mania-key2D.png'] = buildSolidColorPng(8, 8, KEY_TEXTURE_COLOUR)
+  return Buffer.from(zipSync(files))
+}
 
 async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
@@ -101,7 +114,7 @@ test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判�
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
-  await importSkinViaSettings(page, buildManiaSkinOsk())
+  await importSkinViaSettings(page, withColumnTypeTwoKeys(buildManiaSkinOsk()))
   await importOszAndStart(page, buildManiaFixtureOsz())
 
   const stageBox = await page.evaluate(() => {
