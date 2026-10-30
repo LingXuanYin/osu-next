@@ -189,3 +189,12 @@
 D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/22f` 已删。删之前按规程列过链接与 reparse point。证据此前已入库。
 
 分支 `lane/22f` 保留在 `428093a6`。下一段开工前，leader 用 `git worktree add .claude/worktrees/22f lane/22f` 重建，再把集成分支并进来。
+
+## 19i 并入之后（2026-10-30，leader）
+
+19i 已并进集成分支（`378d7c26`）。它改了以下几处：
+- 堆叠阈值与 0.7f；
+- 滑条路径的 float 步：路径近似、延长段的单位化；
+- osu 难度的 LazyEndPosition 结合顺序。
+
+osu 堆叠后的坐标与滑条终点都会变，官方值不变，本仓应当更接近官方。下一段开工前，leader 把集成分支并进 `lane/22f`，在合并后的树上重跑 `osuRandom.test.mts` 与 22f 的 oracle 比对（[19i 票面「与 22f 的关系」](19i-float-arithmetic-in-judgement.md)）。逐位相等的条数只许升不许降；降了先停下来报。
