@@ -106,3 +106,26 @@
 9. **`Version`**：导入皮肤没写 `Version` 时的缺省归 D313（承接方是 39j 2a，报告写的 39g 已过时）。B1 的爆点与长条光缩放经皮肤查找读 `Version`，D313 修好后自动正确，不另做。段 C 的谱面来源显式给 2.7。
 10. **键位区层序**：旧版键位区默认在音符之上，`KeysUnderNotes` 为真时在音符之下；都在判定字之下。归 B1，与 D394 同处。内置键条在音符之下的问题归 20j（L4、段 B 的 Argon 键区），不另登记。
 11. **留给 B1、B2 端到端核对的推断**：上行时爆点与长条光的中心仍在判定线上（报告第 7 节第 1、2 条）；列光图从加载时刻起循环播放，按下只改透明度（`startAtCurrentTime` 缺省为真，`osu.Game/Skinning/LegacySkinExtensions.cs:22-27`）；打击光从第 0 帧播一次；4K 的键位 `d f j k`。
+
+## 段 A 审查（2026-10-30，leader）
+
+实现方（haiku max）的报告写在返回文本里，证据入库在 [39k-evidence/segA/](../lane-reports-2026-10-01/39k-evidence/segA/)（拔线的 diff 与输出、检查链）。代码由 leader 按路径提交：`lane/39k` = `e5bdfd8b`（10 个文件），起点是集成分支 `27e5dbfc`。
+
+**交付**
+- `legacyPress.ts`：按列的按下状态。键位区松开 80 ms 复原、80 ms 内再按下取消复原；列光松开 250 ms 线性收起。读数写进调用方的对象，不分配。不含订阅（裁定 5）。
+- `legacyLights.ts`：打击光与长条光的帧长、列光帧长、帧号（循环与不循环）、打击光与长条光透明度（长条光淡出中再按下由调用方传起始值）、缩放（`Version < 2.5` 为 1）。
+- `legacyStageLayout.ts`：留白 0、判定线与 hint、旧版小节线与 150 ms 淡出（D409）、舞台边、舞台前景、键位区（D394）。
+- `maniaLegacySource.ts`：用户、谱面、内置三种来源；谱面来源给缺省配置与 `Version` 2.7。
+- `scrollDirection.ts`：`LegacyFlipPart` 加列光、键位区、判定线，上行 −1。
+- 单测 47 条；拔线 9 根全红；检查链退出 0，单测 5536/5536（报告数）。
+
+**leader 复核**
+- 直接：五个单测文件逐文件复跑，47/47。
+- 读了 `maniaLegacySource.ts` 全文与 `scrollDirection.ts` 的 diff。
+
+**裁定**
+1. **接受**。新模块还没有调用方，不急着并入；B1 开工前 leader 把 `lane/39k` 并进集成分支（或 B1 直接从 `lane/39k` 起）。
+2. **键位区与舞台的底边**：`keyImageSpec` 贴在调用方给的列底。官方旧版舞台留白是 0，上下都是（`Stage.cs:176-183`），列底就是画面底 768；本仓现在上下各留 60（`STAGE_TOP_MARGIN`、`STAGE_BOTTOM_MARGIN`）。D351 原文只写了顶上，**B2 做 D351 时上下一起改**；B1 用渲染器布局给的列底，B2 改完自动跟上。DEBTS D351 同次补一句。
+3. **谱面来源的缺省配置**：`resolveManiaLegacySource` 每次调用都新建一份配置。段 C 接线时按键数缓存，不在每帧调。
+4. **`legacyHitFeed`**（第一阶段草案里从判定栈取新命中的函数）没写，归 B1：B1 用 20h 段 3 的 `judgementCount` / `judgementAt` 读判定栈，按游标取新的命中。
+5. **只靠推断、B1 用像素核**：判定线 1 像素在判定线的哪一侧、hint 图居中、舞台边伸进舞台 0.05、帧号随时间线性推进。报告第 6 节列全了。
