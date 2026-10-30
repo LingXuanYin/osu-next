@@ -34,9 +34,9 @@ export interface FailDropPartReading {
 
 /** 一个顶层物件（catch 是一组）。 */
 export interface FailDropObjectReading {
-  /** osu：`circle:<序号>`、`slider:<序号>`、`spinner:<序号>`；catch：`fruit:<顶层序号>`（单个果实）、`group:<顶层序号>`（果实串 / 香蕉雨）；taiko：`hit:<序号>`、`drumRoll:<序号>`、`swell:<序号>`。 */
+  /** osu：`circle:<序号>`、`slider:<序号>`、`spinner:<序号>`；catch：`fruit:<顶层序号>`（单个果实）、`group:<顶层序号>`（果实串 / 香蕉雨）；taiko：`hit:<序号>`、`drumRoll:<序号>`、`swell:<序号>`；mania：`note:<序号>`、`hold:<序号>`、`barLine:<行下标>:<舞台>`。 */
   readonly key: string
-  /** osu：`circle` / `slider` / `spinner`；catch：`fruit`（单个）/ `group`（整串）；taiko：`hit` / `drumRoll` / `swell`。 */
+  /** osu：`circle` / `slider` / `spinner`；catch：`fruit`（单个）/ `group`（整串）；taiko：`hit` / `drumRoll` / `swell`；mania：`note`（音符）/ `hold`（长条）/ `barLine`（小节线）。 */
   readonly kind: string
   /** 终点旋转，度，`[−90, 90)`。 */
   readonly thetaDeg: number
@@ -54,14 +54,25 @@ export interface FailDropObjectReading {
    * 枢轴这一帧的像：`pivotFrozen + (0, 400 × canvasScale × progress)`；部件位置 = 像 + s·R(θ·progress)·(部件自然位置 − `pivot`)。
    */
   readonly pivotFrozen: { readonly x: number; readonly y: number } | null
-  /** 这个物件的容器现在是否还挂在场上（没回池）。回池的物件只有记录，没有 Pixi 读数。 */
+  /**
+   * 这个物件是否已经套过掉落、容器还挂在场上：有枢轴记录，并且记录的目标就是它现在分配着的显示对象。回池、或者还没套上掉落的物件为 false。
+   * 与 `onStage` 的区别：`live` 是「套上了掉落」，`onStage` 是「在场」。`live` 只用于读数；渲染的剔除与复原直接读枢轴记录，不读它。读数里要核「在场但没套上」，用 `onStage`。
+   */
   readonly live: boolean
+  /**
+   * 这个物件现在是否分配着显示对象（在场），与有没有套上掉落无关：在场但还没套上（比如掉落从未写到它身上）为 true，回池后为 false。
+   * 只有 mania 填写（用来核「在场、进度 > 0，却没有掉落」）；其它模式不填，读数里是 undefined。
+   */
+  readonly onStage?: boolean
   /** osu：这个物件的容器们的读数；catch 为空数组。 */
   readonly containers: readonly FailDropContainerReading[]
   /** catch：组里现在在场的部件们的读数；osu 为空数组。 */
   readonly parts: readonly FailDropPartReading[]
   /** taiko：这一帧不失败时的缩放（命中、鼓卷恒 1；摇铃是判定后淡出的缩放）；掉落乘在它上面。非 taiko 或没渲染过时为 undefined。 */
   readonly baseScale?: number
+  /** mania：这一帧不失败时精灵的基础缩放（宽高换算出的 `scale.x` / `scale.y`，掉落乘在它上面）；长条是容器，恒为 1。非 mania 或没渲染过时为 undefined。 */
+  readonly baseScaleX?: number
+  readonly baseScaleY?: number
 }
 
 export interface FailDropSnapshot {

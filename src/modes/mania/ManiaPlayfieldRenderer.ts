@@ -37,6 +37,8 @@ import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
 import { CoverMask } from '../shared/coverMask.ts'
 import { installVisibilityHook, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
+import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAbout, failDropPose, resetFailDropTarget } from '../shared/failDrop.ts'
+import { installFailDropHook, readFailDropContainer, type FailDropObjectReading, type FailDropSnapshot } from '../shared/failDropHook.ts'
 
 /** 逻辑单位：与 `PlayfieldTransform.ts` 的 `GAME_AREA_SIZE`（1024x768）同一套虚拟坐标系，
  *  但 mania 自己的舞台盒子——这是本模块"从零写"的版式（`columns.ts` 头注释同一条理由：
@@ -307,6 +309,53 @@ interface HoldVisual {
 }
 interface BarLineVisual {
   readonly sprite: Sprite
+  /** 21e 1b-B2：这个精灵当前分配给的小节线（`barLines` 的下标）与舞台。分配时写；回池不清，`assignedBarLines` 的键由它们算出。 */
+  lineIndex: number
+  stageIndex: number
+}
+
+/** 21e 1b-B2：套过掉落的物件的枢轴与复原用的数。`frozenX/Y` 是套用那一帧绘制出的底边中点（画布像素），之后不变（官方 `originalPosition`，`FailAnimationContainer.cs:209`）。
+ *  `x/y` 是这一帧不失败时的枢轴，`baseScaleX/Y` 是套用那一帧的基础缩放（宽高换算出来的），`parts` 只给长条：头、身、尾在套用那一帧的位置与缩放。 */
+interface FailDropPivot {
+  readonly kind: 'note' | 'hold' | 'barLine'
+  /** 套过掉落时的显示对象（精灵，或长条容器）；同一个键换了对象（池里回收的另一件）时重新冻结。 */
+  target: Sprite | Container
+  frozenX: number
+  frozenY: number
+  /** 精灵的半高（画布像素，套用那一帧冻结）；长条为 0。 */
+  halfHeight: number
+  baseScaleX: number
+  baseScaleY: number
+  parts: FailHoldParts | null
+  x: number
+  y: number
+}
+
+interface FailHoldPart {
+  readonly x: number
+  readonly y: number
+  readonly scaleX: number
+  readonly scaleY: number
+}
+
+interface FailHoldParts {
+  readonly head: FailHoldPart
+  readonly body: FailHoldPart
+  readonly tail: FailHoldPart
+}
+
+/** 小节线在失败掉落里的键（`FailDropBook` 与快照读数用）：`barLine:<行下标>:<舞台>`。 */
+function barLineFailKey(line: number, stage: number): string {
+  return `barLine:${line}:${stage}`
+}
+
+function snapshotPart(sprite: Sprite): FailHoldPart {
+  return { x: sprite.position.x, y: sprite.position.y, scaleX: sprite.scale.x, scaleY: sprite.scale.y }
+}
+
+function restorePart(sprite: Sprite, part: FailHoldPart): void {
+  sprite.position.set(part.x, part.y)
+  sprite.scale.set(part.scaleX, part.scaleY)
 }
 
 export class ManiaPlayfieldRenderer implements ModeRenderer {
@@ -321,7 +370,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly holdPool: HoldVisual[] = []
   private readonly assignedHolds = new Map<number, HoldVisual>()
   private readonly barLinePool: BarLineVisual[] = []
-  private assignedBarLines: BarLineVisual[] = []
+  /** 21e 1b-B2：小节线按（行下标 × 2 + 舞台）稳定分配，失败掉落的枢轴要跨帧认得住同一条线。 */
+  private readonly assignedBarLines = new Map<number, BarLineVisual>()
+  private readonly stillBarLineKeys = new Set<number>()
   private readonly keyStrips: Sprite[] = []
 
   /** 39h 第一阶段：逐列贴图的挑选结果，按 `[全局列][元素序号]` 数组缓存（39h 修复轮 1 R3：不再拼字符串当键）。皮肤切换
@@ -358,6 +409,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private lastRuleset: ManiaRuleset | null = null
   private lastTrackTimeMs = 0
   private readonly removeVisibilityHook: () => void
+  /** 21e 1b-B2：失败掉落的状态簿（起点、终态、每个顶层物件的 θ 与起点）。见 `shared/failDrop.ts`。 */
+  private readonly failBook = new FailDropBook()
+  /** 21e 1b-B2：套过掉落的物件的枢轴与复原数，键同 `failBook`（`note:<序号>`、`hold:<序号>`、`barLine:<行下标>:<舞台>`）。 */
+  private readonly failPivots = new Map<string, FailDropPivot>()
+  private readonly removeFailDropHook: () => void
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
@@ -379,6 +435,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       this.flDriver = null
     }
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
+    // 21e 1b-B2：失败掉落的测试钩子 `window.__owFailObjects()`，成对的卸载在 `dispose()` 里。
+    this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
     // 39h 第一阶段：mania 专用的只读测试钩子，写法照 `CatchPlayfieldRenderer.ts` 的 `__owCatchTrails`：构造时挂，`dispose()` 里删。
     // 返回的是每次调用时现拼的快照（每列的矩形、背景色、贴图名），调用方改它不影响渲染。
     if (typeof window !== 'undefined') {
@@ -539,43 +597,191 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   private renderBarLines(trackTimeMs: number, perStageColumns: number, stageCount: 1 | 2): void {
     const positioner = this.scrollPositioner
-    const stillVisible: BarLineVisual[] = []
+    const stillKeys = this.stillBarLineKeys
+    stillKeys.clear()
     if (positioner) {
-      for (const line of this.barLines) {
-        const relative = positioner.positionAt(line.time, trackTimeMs)
-        if (relative < 0 || relative > 1) continue
-        const visual = this.acquireBarLine()
-        for (const box of this.layout.stages) {
+      const failing = this.failBook.active
+      for (let line = 0; line < this.barLines.length; line++) {
+        const barLine = this.barLines[line]!
+        const relative = positioner.positionAt(barLine.time, trackTimeMs)
+        // 每个舞台各一份：多舞台时整体复制视觉对象（池只按"当前占用数量"界定，与改动前一致）。
+        for (let stage = 0; stage < stageCount; stage++) {
+          // 21e 1b-B2：失败掉落中的小节线不按滚动位置剔除（与音符、长条同一条理由，见 `renderObjects`）。
+          const dropping = failing && this.failPivots.has(barLineFailKey(line, stage))
+          if (!dropping && (relative < 0 || relative > 1)) continue
+          const key = line * 2 + stage
+          let visual = this.assignedBarLines.get(key)
+          if (!visual) {
+            visual = this.acquireBarLine()
+            visual.lineIndex = line
+            visual.stageIndex = stage
+            this.assignedBarLines.set(key, visual)
+          }
+          const box = this.layout.stages[stage]!
           const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
           const pos = toCanvas(this.layout, box.leftLogical + box.widthLogical / 2, yLogical)
           visual.sprite.position.set(pos.x, pos.y)
           visual.sprite.width = box.widthLogical * this.layout.gameScale
-          visual.sprite.alpha = line.major ? 0.5 : 0.22
-          break // 一条 BarLineVisual 只画一个舞台；多舞台在下面整体复制视觉对象，保持池化不变量简单。
+          visual.sprite.alpha = barLine.major ? 0.5 : 0.22
+          stillKeys.add(key)
+          if (failing) this.applyFailDropSprite('barLine', barLineFailKey(line, stage), visual.sprite, trackTimeMs)
         }
-        stillVisible.push(visual)
       }
     }
-    // 多舞台：为第二个舞台再画一份（复用同一份 pool 的语义不变——池只按"当前占用数量"界定）。
-    if (stageCount === 2 && positioner) {
-      for (const line of this.barLines) {
-        const relative = positioner.positionAt(line.time, trackTimeMs)
-        if (relative < 0 || relative > 1) continue
-        const box = this.layout.stages[1]!
-        const visual = this.acquireBarLine()
-        const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
-        const pos = toCanvas(this.layout, box.leftLogical + box.widthLogical / 2, yLogical)
-        visual.sprite.position.set(pos.x, pos.y)
-        visual.sprite.width = box.widthLogical * this.layout.gameScale
-        visual.sprite.alpha = line.major ? 0.5 : 0.22
-        stillVisible.push(visual)
+    for (const [key, visual] of this.assignedBarLines) {
+      if (!stillKeys.has(key)) {
+        this.assignedBarLines.delete(key)
+        this.releaseBarLine(visual)
       }
     }
-    for (const v of this.assignedBarLines) {
-      if (!stillVisible.includes(v)) this.releaseBarLine(v)
-    }
-    this.assignedBarLines = stillVisible
   }
+
+  /** 21e 1b-B2：`ModeRenderer.setFailDrop`。第一次传非 null 时，失败那一刻在场的顶层物件（音符、长条、小节线）各记一条；之后才进场的，在它第一次被画出来那一帧记。
+   *  返回键（`terminal`）只更新终态。`null` 时清掉记下的枢轴，套过掉落的对象当场复原（回池时的复原见 `releaseTap` 等）。
+   *  **不淡出**：`notesLayer` 与小节线的 alpha 不动（不调用 `failObjectLayerAlpha`）。官方 `FailAnimationContainer.cs:133` 的 `FadeOut` 只作用在顶层
+   *  `ManiaPlayfield.HitObjectContainer` 上（`Playfield.cs:258-260` 在 `LoadComplete` 里把它补进子元素）；mania 的物件都交给了 stage
+   *  （`ManiaPlayfield.cs:89` 的 `Add(HitObject)`、`:97` 的小节线），那个容器是空的，所以音符、长条、小节线都不淡出，只掉落。 */
+  setFailDrop(state: { failStartTrackMs: number; terminal: boolean } | null): void {
+    if (state === null) {
+      this.failBook.set(null)
+      for (const [key, pivot] of this.failPivots) {
+        if (this.liveTargetOf(key) !== pivot.target) continue
+        resetFailDropTarget(pivot.target)
+      }
+      this.failPivots.clear()
+      return
+    }
+    this.failBook.set(state, this.failBook.active ? undefined : this.presentFailKeys())
+  }
+
+  /** 失败开始那一刻要记下的顶层物件：最近一次渲染里分配到显示对象的（即在场的）。 */
+  private presentFailKeys(): string[] {
+    const keys: string[] = []
+    for (const index of this.assignedTaps.keys()) keys.push(`note:${index}`)
+    for (const index of this.assignedHolds.keys()) keys.push(`hold:${index}`)
+    for (const key of this.assignedBarLines.keys()) keys.push(barLineFailKey(key >> 1, key & 1))
+    return keys
+  }
+
+  /** 按掉落键找它现在分配着的显示对象（音符精灵、长条容器、小节线精灵）；回池或没在场时为 null。 */
+  private liveTargetOf(key: string): Sprite | Container | null {
+    const parts = key.split(':')
+    if (parts[0] === 'note') return this.assignedTaps.get(Number(parts[1]))?.sprite ?? null
+    if (parts[0] === 'hold') return this.assignedHolds.get(Number(parts[1]))?.container ?? null
+    return this.assignedBarLines.get(Number(parts[1]) * 2 + Number(parts[2]))?.sprite ?? null
+  }
+
+  /**
+   * 21e 1b-B2：失败进行中给一个精灵（音符或小节线）套掉落，官方 `FailAnimationContainer.cs:208-227`。调用方在它自己的画面写完之后调，所以每帧都在
+   * 自然值之上重写，判定状态变化后的重新套用天然满足（官方 `:213-214`）。
+   *
+   * 枢轴：向下滚动时是物件底边中点（`DrawableManiaHitObject.cs:68-70`，`BottomCentre`；小节线同一个基类，`DrawableBarLine.cs:16`）。本仓精灵锚在中心，
+   * 所以它的底边中点在局部坐标 `(0, 半高 ÷ 基础缩放y)`，画布上是 `(x, y + 半高)`。套用那一帧记下画布枢轴并冻结（`:209` 的 `originalPosition`），之后：
+   * `pivot` 设成那个局部点，`position` 设成冻结枢轴加下移，`rotation` 与 `scale` 按进度写；绕枢轴转、缩放，枢轴不跟滚动走。
+   * 基础缩放在套用那一帧冻结：小节线的高度只在建的时候设一次，每帧的自然写入不会把它重写回去。
+   */
+  private applyFailDropSprite(kind: 'note' | 'barLine', key: string, sprite: Sprite, trackTimeMs: number): void {
+    const record = this.failBook.recordFor(key, trackTimeMs)
+    let pivot = this.failPivots.get(key)
+    if (pivot === undefined || pivot.target !== sprite) {
+      // 第一次套用（或同一个键换了精灵）：这一帧的画面就是不失败时的画面（回池时 `resetFailDropTarget` 已复原）。
+      const halfHeight = sprite.height / 2
+      pivot = {
+        kind,
+        target: sprite,
+        frozenX: sprite.position.x,
+        frozenY: sprite.position.y + halfHeight,
+        halfHeight,
+        baseScaleX: sprite.scale.x,
+        baseScaleY: sprite.scale.y,
+        parts: null,
+        x: sprite.position.x,
+        y: sprite.position.y + halfHeight,
+      }
+      this.failPivots.set(key, pivot)
+    }
+    pivot.x = sprite.position.x
+    pivot.y = sprite.position.y + pivot.halfHeight
+    const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * this.layout.gameScale)
+    const localPivotY = pivot.baseScaleY === 0 ? 0 : pivot.halfHeight / pivot.baseScaleY
+    sprite.pivot.set(0, localPivotY)
+    sprite.position.set(pivot.frozenX, pivot.frozenY + pose.offsetY)
+    sprite.rotation = pose.rotationRad
+    sprite.scale.set(pivot.baseScaleX * pose.scaleFactor, pivot.baseScaleY * pose.scaleFactor)
+  }
+
+  /**
+   * 21e 1b-B2：失败进行中给一个长条套掉落。枢轴是头那一端的底边中点（向下滚动时头在最下面，`DrawableHoldNote.cs:187-199` 只调内部部件、整体仍是
+   * `BottomCentre`，`DrawableManiaHitObject.cs:68-70`）：本仓的头帽锚在顶边、向下画，所以它的底边中点是 `(头 x, 头 y + 头高)`。
+   * 长条是一个容器，子件用画布坐标；容器原点不在枢轴上，用 `applyFailDropAbout` 绕冻结的枢轴套，不挪原点。头、身、尾跟着长条一起转、缩、下移，
+   * 不单独套（官方 `FailAnimationContainer.cs:202-205`）：子件的位置与缩放在套用那一帧快照，之后每帧自然写入之后先恢复快照，再写容器的变换。
+   */
+  private applyFailDropHold(key: string, visual: HoldVisual, trackTimeMs: number): void {
+    const record = this.failBook.recordFor(key, trackTimeMs)
+    const x = visual.head.position.x
+    const y = visual.head.position.y + visual.head.height
+    let pivot = this.failPivots.get(key)
+    if (pivot === undefined || pivot.target !== visual.container) {
+      pivot = {
+        kind: 'hold',
+        target: visual.container,
+        frozenX: x,
+        frozenY: y,
+        halfHeight: 0,
+        baseScaleX: 1,
+        baseScaleY: 1,
+        parts: { head: snapshotPart(visual.head), body: snapshotPart(visual.body), tail: snapshotPart(visual.tail) },
+        x,
+        y,
+      }
+      this.failPivots.set(key, pivot)
+    } else if (pivot.parts) {
+      restorePart(visual.head, pivot.parts.head)
+      restorePart(visual.body, pivot.parts.body)
+      restorePart(visual.tail, pivot.parts.tail)
+    }
+    pivot.x = x
+    pivot.y = y
+    const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * this.layout.gameScale)
+    applyFailDropAbout(visual.container, pivot.frozenX, pivot.frozenY, pose)
+  }
+
+  /** 21e 1b-B2 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；`containers` 读真实的 Pixi 对象。 */
+  private failDropSnapshot(): FailDropSnapshot {
+    const book = this.failBook
+    const objects: FailDropObjectReading[] = []
+    for (const [key, record] of book.entries()) {
+      const pivot = this.failPivots.get(key)
+      const live = pivot !== undefined && this.liveTargetOf(key) === pivot.target
+      const kind = key.slice(0, key.indexOf(':')) as FailDropObjectReading['kind']
+      objects.push({
+        key,
+        kind,
+        thetaDeg: record.thetaDeg,
+        dropStartTrackMs: record.dropStartTrackMs,
+        progress: book.progressOf(record, this.lastTrackTimeMs),
+        pivot: pivot ? { x: pivot.x, y: pivot.y } : null,
+        pivotFrozen: pivot ? { x: pivot.frozenX, y: pivot.frozenY } : null,
+        live,
+        // 21e 1b-B2 修复轮：在场与「套上了掉落」分开。`live` 要求有枢轴记录，掉落没套上的物件它为假，检查会跳过它；`onStage` 只看有没有分配显示对象。
+        onStage: this.liveTargetOf(key) !== null,
+        containers: live && pivot ? [readFailDropContainer(kind, pivot.target)] : [],
+        parts: [],
+        baseScaleX: pivot ? pivot.baseScaleX : undefined,
+        baseScaleY: pivot ? pivot.baseScaleY : undefined,
+      })
+    }
+    return {
+      mode: 'mania',
+      trackTimeMs: this.lastTrackTimeMs,
+      failStartTrackMs: book.failStartTrackMs,
+      terminal: book.terminal,
+      layerAlpha: this.notesLayer.alpha,
+      canvasScale: this.layout.gameScale,
+      objects,
+    }
+  }
+
 
   /**
    * 导入的 `.osk` 是否启用逐列的列贴图与列背景（39h 修复轮 1 R1：去掉 `mania-key1` 的门，门只剩「有没有导入皮肤」）。
@@ -840,6 +1046,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   private renderObjects(ruleset: ManiaRuleset, trackTimeMs: number, beatmap: Beatmap | null, perStageColumns: number): void {
     const positioner = this.scrollPositioner
+    const failing = this.failBook.active
     const stillTaps = this.stillTaps
     const stillHolds = this.stillHolds
     stillTaps.clear()
@@ -856,7 +1063,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         const appearAt = 1
         const relative = positioner.positionAt(o.time, trackTimeMs)
         const disappear = o.judged && trackTimeMs > o.time + FADE_OUT_MS
-        if (relative > appearAt || relative < -0.15 || disappear) continue
+        // 21e 1b-B2：失败掉落中已经套过掉落的音符不按滚动位置剔除。它已冻在套用那一帧的位置上、在下落；按滚动剔除会在半路把它拿掉
+        // （失败进行中滚动仍在走，1250 ms 游戏时间里滚过 465 px）。`disappear` 是游戏时间上的生命期，照旧。
+        const dropping = failing && this.failPivots.has(`note:${o.index}`)
+        if (disappear || (!dropping && (relative > appearAt || relative < -0.15))) continue
         stillTaps.add(o.index)
         let visual = this.assignedTaps.get(o.index)
         if (!visual) {
@@ -881,6 +1091,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         }
         visual.sprite.tint = tint
         visual.sprite.alpha = o.judged ? Math.max(0, 1 - (trackTimeMs - o.time) / FADE_OUT_MS) : 1
+        if (failing) this.applyFailDropSprite('note', `note:${o.index}`, visual.sprite, trackTimeMs)
       } else {
         if (!positioner) continue
         const disappear = o.tailJudged && trackTimeMs > o.tailTime + FADE_OUT_MS
@@ -892,7 +1103,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         // （relativeTail >= -0.15）——跟 60 行前 tap 的剔除写法（`relative > appearAt ||
         // relative < -0.15`）必须是同一套约定，此前这里的两端写反了会导致长条要么在头已经
         // 越过判定线很久后才刚出现在画面顶端，要么在尾还在被按住时就提前从画面消失。
-        if (relativeHead > 1 || relativeTail < -0.15 || disappear) continue
+        // 21e 1b-B2：同音符，失败掉落中已套过掉落的长条不按滚动位置剔除（理由见上面的 tap 分支）。
+        const dropping = failing && this.failPivots.has(`hold:${o.index}`)
+        if (disappear || (!dropping && (relativeHead > 1 || relativeTail < -0.15))) continue
         stillHolds.add(o.index)
         let visual = this.assignedHolds.get(o.index)
         if (!visual) {
@@ -938,6 +1151,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         visual.tail.tint = tint
         visual.body.tint = tint
         visual.head.alpha = visual.body.alpha = visual.tail.alpha = alpha
+        if (failing) this.applyFailDropHold(`hold:${o.index}`, visual, trackTimeMs)
       }
     }
 
@@ -1000,6 +1214,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     visual.sprite.visible = false
     visual.sprite.alpha = 1
     visual.sprite.tint = 0xffffff
+    // 21e 1b-B2：失败掉落写在精灵上的枢轴、位置、旋转、缩放回恒等（不清纹理：回池不等于销毁）。
+    resetFailDropTarget(visual.sprite)
     this.tapPool.push(visual)
   }
 
@@ -1025,6 +1241,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     visual.container.visible = false
     visual.head.alpha = visual.body.alpha = visual.tail.alpha = 1
     visual.head.tint = visual.body.tint = visual.tail.tint = 0xffffff
+    resetFailDropTarget(visual.container)
     this.holdPool.push(visual)
   }
 
@@ -1038,12 +1255,15 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     sprite.anchor.set(0.5)
     sprite.height = 2
     this.stage.addChildAt(sprite, this.stage.getChildIndex(this.notesLayer)) // 22h-2：小节线在音符层之下（不被 HD / CO 遮罩，对应官方 barLineContainer 在 HOC 之外）
-    return { sprite }
+    return { sprite, lineIndex: -1, stageIndex: 0 }
   }
 
   private releaseBarLine(visual: BarLineVisual): void {
     visual.sprite.visible = false
     visual.sprite.alpha = 1
+    // 21e 1b-B2：复原掉落写的枢轴、位置、旋转、缩放。小节线的高度只在建的时候设一次（`height = 2`），而 `resetFailDropTarget` 会把缩放置 1，所以这里补回来。
+    resetFailDropTarget(visual.sprite)
+    visual.sprite.height = 2
     this.barLinePool.push(visual)
   }
 
@@ -1065,8 +1285,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       v.tail.destroy()
     }
 
-    for (const v of this.assignedBarLines) this.releaseBarLine(v)
-    this.assignedBarLines = []
+    for (const v of this.assignedBarLines.values()) this.releaseBarLine(v)
+    this.assignedBarLines.clear()
     while (this.barLinePool.length > 0) {
       const v = this.barLinePool.pop()!
       v.sprite.destroy()
@@ -1077,6 +1297,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
     // 22h-2：钩子成对卸载；遮罩与 FL 先销毁；音符层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
     this.removeVisibilityHook()
+    this.removeFailDropHook()
+    this.failPivots.clear()
     this.cover?.dispose()
     this.flField?.dispose()
     this.notesLayer.destroy({ children: false })

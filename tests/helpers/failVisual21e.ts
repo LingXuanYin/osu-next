@@ -572,6 +572,11 @@ export interface DropCheckOptions {
   readonly dt: number
   /** 终态（返回键之后）：所有物件的进度应为 1，物件层 alpha 应为 0。 */
   readonly terminal?: boolean
+  /**
+   * 物件层是否随失败淡出（缺省 true：osu、catch、taiko 的物件层 1250 ms 线性淡出）。mania 为 false：官方 `FadeOut` 只作用在空的顶层 HOC 上（`FailAnimationContainer.cs:133`、
+   * `Playfield.cs:258-260`、`ManiaPlayfield.cs:89`），音符、长条、小节线都不淡，层 alpha 恒为 1（终态也是 1）。
+   */
+  readonly objectLayerFades?: boolean
 }
 
 export interface DropCheckState {
@@ -619,8 +624,10 @@ function checkCommon(sample: FailDropSample, state: DropCheckState, opts: DropCh
   near(snap.trackTimeMs, sample.track, opts.dt * MAX_SLOPE_TRACK_PER_WALL + 1e-6, `${label} 渲染器的游戏时间 vs __owGameplayTrackTimeMs()`)
 
   // 物件层 alpha（b）。读数可能滞后一帧：`snap.trackTimeMs`（渲染器收到的）与 `sample.track`（`Gameplay.svelte` 最近一帧）之差不超过一帧的游戏时间。
-  const wantAlpha = opts.terminal === true ? 0 : expectedLayerAlpha(sample.track, failStart)
-  const alphaTol = opts.terminal === true ? 1e-9 : toleranceFor(MAX_SLOPE_LAYER_ALPHA_PER_MS * MAX_SLOPE_TRACK_PER_WALL, opts.dt, 1e-6)
+  // 物件层 alpha（b）。mania 的物件层不淡出：层 alpha 恒为 1，终态也不变（`objectLayerFades: false`）。
+  const fades = opts.objectLayerFades !== false
+  const wantAlpha = !fades ? 1 : opts.terminal === true ? 0 : expectedLayerAlpha(sample.track, failStart)
+  const alphaTol = !fades || opts.terminal === true ? 1e-9 : toleranceFor(MAX_SLOPE_LAYER_ALPHA_PER_MS * MAX_SLOPE_TRACK_PER_WALL, opts.dt, 1e-6)
   near(snap.layerAlpha, wantAlpha, alphaTol, `${label} 物件层 alpha`)
 
   const progressTol = toleranceFor(MAX_SLOPE_DROP_PROGRESS_PER_MS * MAX_SLOPE_TRACK_PER_WALL, opts.dt, 1e-6)
@@ -814,5 +821,46 @@ export function checkTaikoDropSample(sample: FailDropSample, state: DropCheckSta
     }
   }
   for (const t of snap.judgementTexts ?? []) near(t.worldAlpha, t.alpha, 1e-6, `${label} 判定文字的世界 alpha（不随物件层淡）`)
+  state.previous = sample
+}
+
+/**
+ * mania 逐采样检查（21e 1b-B2）。音符、小节线是精灵，长条是容器（头、身、尾跟着它一起冻住，不单独核）。枢轴是套用那一帧的画布位置：
+ * 音符与小节线是底边中点，长条是头那一端的底边中点（官方 `BottomCentre`，`DrawableManiaHitObject.cs:68-70`），冻在套用那一帧（`FailAnimationContainer.cs:209`）。
+ * 容器位置 = 冻结枢轴 + (0, 400 × 画布缩放 × 进度)，旋转 = θ·进度，缩放 = 基数 × (1 − 0.5·进度)；基数是渲染器报的这一帧不失败时的缩放（音符、小节线按宽高换算，长条是容器，恒为 1）。
+ * 物件层不淡出：层 alpha 恒为 1（`checkCommon` 按 `objectLayerFades: false` 核）。
+ */
+export function checkManiaDropSample(sample: FailDropSample, state: DropCheckState, opts: DropCheckOptions): void {
+  const label = `[mania w=${sample.w.toFixed(0)} track=${sample.track.toFixed(1)}]`
+  checkCommon(sample, state, { ...opts, objectLayerFades: false }, label)
+  const { snap } = sample
+  for (const o of snap.objects) {
+    // 在场、进度 > 0，却没有枢轴：掉落没套上。`live` 要求有枢轴，这种物件的 `live` 为假，下面会整个跳过它，所以要在它之前核。
+    // 进度 0 的那一帧是套用那一帧（还没写进去），不核；回池的物件 `onStage` 为假，也不核。
+    if (o.onStage === true && o.progress > 0 && o.pivotFrozen === null) throw new Error(`${label} ${o.key}：在场、进度 ${o.progress} > 0，但掉落没套上`)
+    if (!o.live) continue
+    if (o.containers.length === 0) throw new Error(`${label} ${o.key}：live 但没有容器读数`)
+    if (o.progress > 0 && o.pivotFrozen === null) throw new Error(`${label} ${o.key}：进度 ${o.progress} > 0 但没有冻结枢轴（掉落没套上）`)
+    const frozen = o.pivotFrozen
+    // 套用那一帧还没写进容器（进度 0）时不核容器，同 taiko。
+    if (frozen === null) continue
+    const seen = state.frozen.get(o.key)
+    if (seen === undefined) state.frozen.set(o.key, { x: frozen.x, y: frozen.y })
+    else {
+      near(frozen.x, seen.x, 1e-6, `${label} ${o.key} 冻结枢轴 x 在采样之间不变`)
+      near(frozen.y, seen.y, 1e-6, `${label} ${o.key} 冻结枢轴 y 在采样之间不变`)
+    }
+    const baseX = o.baseScaleX ?? 1
+    const baseY = o.baseScaleY ?? 1
+    const s = expectedDropScaleFactor(o.progress)
+    for (const c of o.containers) {
+      const name = `${label} ${o.key} ${c.name}`
+      near(c.rotationDeg, o.thetaDeg * o.progress, 1e-6, `${name} 旋转（度）`)
+      near(c.scaleX, baseX * s, 1e-9, `${name} 缩放 X`)
+      near(c.scaleY, baseY * s, 1e-9, `${name} 缩放 Y`)
+      near(c.x, frozen.x, 1e-6, `${name} x（冻结枢轴）`)
+      near(c.y, frozen.y + expectedDropOffsetPx(o.progress, snap.canvasScale), 1e-6, `${name} y（冻结枢轴 + 下移）`)
+    }
+  }
   state.previous = sample
 }
