@@ -15,7 +15,7 @@ import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import type { FailDropSnapshot } from '../shared/failDropHook.ts'
-import { fakeDocument, installBrowserStubs } from '../taiko/taikoRendererTestKit.mts'
+import { fakeDocument, installBrowserStubs, pngOfSize, withImportedSkin } from '../taiko/taikoRendererTestKit.mts'
 import { OsuPlayfieldRenderer } from './OsuPlayfieldRenderer.ts'
 import { OsuRuleset } from './OsuRuleset.ts'
 
@@ -56,9 +56,9 @@ interface Setup {
   readonly layer: Container
 }
 
-/** 装桩、造渲染器与真实 ruleset。`randoms` 依次作为状态簿的随机源（用完就抛，防止悄悄多抽）。 */
-async function setup(t: TestContext, randoms: readonly number[]): Promise<Setup> {
-  installBrowserStubs(t)
+/** 装桩、造渲染器与真实 ruleset。`randoms` 依次作为状态簿的随机源（用完就抛，防止悄悄多抽）。`skinFiles`：把这组「文件名 → 字节」当导入皮肤装上（必须在渲染器构造之前）。 */
+async function setup(t: TestContext, randoms: readonly number[], skinFiles?: Record<string, Uint8Array>): Promise<Setup> {
+  const stubs = installBrowserStubs(t)
   const g = globalThis as unknown as Record<string, unknown>
   // 命中圈数字是 Pixi `Text`：`canvasFontFamily()` 在有 `document` 时读 `getComputedStyle`，字体加载走 `document.fonts`。
   g.document = { createElement: fakeDocument.createElement, fonts: { load: async () => [] }, documentElement: {} }
@@ -67,6 +67,7 @@ async function setup(t: TestContext, randoms: readonly number[]): Promise<Setup>
     delete g.getComputedStyle
   })
   const stage = new Container()
+  if (skinFiles) await withImportedSkin(stubs.onCleanup, skinFiles)
   const renderer = await OsuPlayfieldRenderer.create(stage, WIDTH, HEIGHT)
   t.after(() => renderer.dispose())
   let i = 0
@@ -167,7 +168,12 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
 
 test('掉落：失败那一刻在场的顶层物件各按自己的 θ 与枢轴转、缩、下移；滑条的两个容器与头圈同一组值；物件层淡出', async (t) => {
   // 随机源依次给：圆 A、圆 B、滑条（头圈用它的）、转盘 → θ = −90 + 180 × [0, 0.25, 0.875, 0.75] = [−90, −45, 67.5, 45]；之后进场的圆 C 取 0.625 → 22.5。
-  const { stage, renderer, ruleset, hook, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625])
+  // 17b S2b-F1：这条测试要读滑条尾的全局位置，而内置（Argon）下尾不再画圆（官方 `DrawableSliderTail.cs:65` 给 `Empty()`），读不到；所以这一条用导入皮肤（有 hitcircle，尾的圆照旧画）。
+  // 掉落作用在逐物件容器上，与皮肤无关；圆与滑条头的容器在两种皮肤下是同一个。
+  const { stage, renderer, ruleset, hook, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625], {
+    'hitcircle.png': pngOfSize(128, 128),
+    'hitcircleoverlay.png': pngOfSize(128, 128),
+  })
   const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
   renderer.render(ruleset, 2500)
   assert.equal(hook().failStartTrackMs, null, '失败前钩子读不到起点')

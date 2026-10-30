@@ -10,7 +10,9 @@
 // 自带的结果缓存（真正只算一次），与仓库其它惰性+缓存分层的既有写法一致。
 
 import {
+  ARGON_BORDER_BANK_COUNT,
   approachCircle,
+  argonBorderBankName,
   argonCircleBorder,
   argonCircleBorderFade,
   argonCircleFlash,
@@ -53,6 +55,13 @@ export interface TextureCatalogueEntry {
   build: () => string
 }
 
+/** 17b S2b-F1：边框与它的竖向 alpha 渐变层的厚度档（第 1 档起；第 0 档是下面的原名条目），见 `osuTextures.ts` 的厚度档说明。 */
+const BORDER_BANK_ENTRIES: Record<string, TextureCatalogueEntry> = {}
+for (let bank = 1; bank < ARGON_BORDER_BANK_COUNT; bank++) {
+  BORDER_BANK_ENTRIES[argonBorderBankName('argon-circle-border', bank)] = { tintable: true, build: () => argonCircleBorder(bank) }
+  BORDER_BANK_ENTRIES[argonBorderBankName('argon-circle-borderfade', bank)] = { tintable: true, build: () => argonCircleBorderFade(bank) }
+}
+
 export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> = Object.freeze({
   // osu!standard
   hitcircle: { tintable: true, build: hitcircleBody },
@@ -65,6 +74,7 @@ export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> 
   'argon-circle-kiai': { tintable: true, build: argonCircleKiai },
   'argon-circle-border': { tintable: true, build: argonCircleBorder },
   'argon-circle-borderfade': { tintable: true, build: argonCircleBorderFade },
+  ...BORDER_BANK_ENTRIES,
   'argon-circle-flash': { tintable: true, build: argonCircleFlash },
   approachcircle: { tintable: true, build: approachCircle },
   reversearrow: { tintable: true, build: reverseArrow },

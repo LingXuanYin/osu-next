@@ -25,6 +25,8 @@ export interface OsuPoolReading {
 export interface OsuFeedbackStatsSnapshot {
   /** 渲染器构造以来，各种类的 Pixi 节点累计新建数（经工厂建的）。 */
   readonly created: Readonly<Record<OsuNodeKind, number>>
+  /** 17b S2b-F1：内置跟随圈时间线累计编译次数。事件列表（按下、松开、tick、尾）变了才加一，逐帧读不加；节点单测用它证明「逐帧不重编」。 */
+  readonly followCircleBuilds: number
   readonly pools: Readonly<Record<OsuPoolName, OsuPoolReading>>
 }
 

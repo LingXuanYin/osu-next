@@ -12,9 +12,12 @@ import {
   argonRingPositionAt,
   argonSpinnerGeometry,
   argonTickMissAt,
+  compileFollowCircle,
   defaultSpinnerDiscColourKey,
   drawArgonRingExplosion,
   followCircleAt,
+  followCircleInto,
+  followCircleTimelineMatches,
   followPointLinkSkipped,
   followPointStateAt,
   followPointsBetween,
@@ -28,6 +31,12 @@ import {
   spinnerRpmAlpha,
   spinnerRpmText,
   splitVerticalAlpha,
+  splitVerticalAlphaInto,
+  writeArgonBorderColour,
+  writeArgonHitCircle,
+  writeArgonRingPosition,
+  writeArgonTickMiss,
+  writeJudgementText,
   type ArgonRingDraw,
   type FollowPointEnd,
   type FollowPointStart,
@@ -666,4 +675,121 @@ test('argonBorderSizeAt：起点 128，终点 128 × 0.8 + 4.4138 = 106.8138（�
   //   p = 0.25：2^(−2.5) = 0.1767767；sin((0.125 − 0.075) · 20.94395) = sin(1.0471976) = 0.8660254；乘积 0.1530931；再减 0.00048828 × 0.25 = 0.00012207；e = 1.152971。
   //   尺寸 = 128 + (106.81379 − 128) × 1.152971 = 128 − 21.18621 × 1.152971 = 128 − 24.42709 = 103.57291。
   assert.ok(Math.abs(at(1100) - 103.57291) < 1e-3, `100 ms 处 ${at(1100)}`)
+})
+
+// ---------------------------------------------------------------------------------------------
+// 17b S2b-F1：编译一次、逐帧只读（followCircleInto）与「写进复用对象」的读数（write*）
+// ---------------------------------------------------------------------------------------------
+
+test('跟随圈：编译一次的时间线在任意时刻的读数 = 只折叠不晚于该时刻的事件的结果（含乱序输入、同时刻事件、end 之后的事件）', () => {
+  const scripts: Array<Array<{ kind: 'press' | 'release' | 'end' | 'tick'; timeMs: number }>> = [
+    [
+      { kind: 'press', timeMs: 100 },
+      { kind: 'tick', timeMs: 400 },
+      { kind: 'tick', timeMs: 700 },
+      { kind: 'release', timeMs: 900 },
+      { kind: 'press', timeMs: 1000 },
+      { kind: 'end', timeMs: 1500 },
+      { kind: 'press', timeMs: 1600 }, // end 之后不再响应
+    ],
+    // 乱序输入：按（时刻、输入顺序）排。
+    [
+      { kind: 'tick', timeMs: 400 },
+      { kind: 'release', timeMs: 900 },
+      { kind: 'press', timeMs: 100 },
+      { kind: 'end', timeMs: 1500 },
+    ],
+    // 同一时刻三个事件：输入顺序在前的先处理。
+    [
+      { kind: 'press', timeMs: 100 },
+      { kind: 'release', timeMs: 100 },
+      { kind: 'press', timeMs: 100 },
+    ],
+    [],
+  ]
+  const out = { scale: 0, alpha: 0 }
+  const ref = { scale: 0, alpha: 0 }
+  for (const events of scripts) {
+    const timeline = compileFollowCircle(events)
+    for (let t = -50; t <= 2000; t += 7) {
+      followCircleInto(timeline, t, out)
+      // 参照：只把不晚于 t 的事件交给编译，再读 t（这就是旧 `followCircleAt` 的做法：遇到晚于 t 的事件就停）。
+      followCircleInto(compileFollowCircle(events.filter((e) => e.timeMs <= t)), t, ref)
+      near(out.scale, ref.scale, 1e-12)
+      near(out.alpha, ref.alpha, 1e-12)
+      const wrapped = followCircleAt(events, t)
+      near(wrapped.scale, ref.scale, 1e-12)
+      near(wrapped.alpha, ref.alpha, 1e-12)
+    }
+  }
+})
+
+test('跟随圈：followCircleTimelineMatches 按调用方给的顺序逐项比种类与时刻，长度、种类、时刻、顺序任一不同都判不同', () => {
+  const events = [
+    { kind: 'press' as const, timeMs: 100 },
+    { kind: 'tick' as const, timeMs: 400 },
+  ]
+  const timeline = compileFollowCircle(events)
+  assert.equal(followCircleTimelineMatches(timeline, events), true)
+  assert.equal(followCircleTimelineMatches(timeline, [{ kind: 'press', timeMs: 100 }, { kind: 'tick', timeMs: 400 }]), true, '内容相同的另一份数组也算相同')
+  assert.equal(followCircleTimelineMatches(timeline, [events[0]!]), false, '少一个')
+  assert.equal(followCircleTimelineMatches(timeline, [...events, { kind: 'release', timeMs: 900 }]), false, '多一个')
+  assert.equal(followCircleTimelineMatches(timeline, [events[0]!, { kind: 'tick', timeMs: 401 }]), false, '时刻不同')
+  assert.equal(followCircleTimelineMatches(timeline, [events[0]!, { kind: 'release', timeMs: 400 }]), false, '种类不同')
+  assert.equal(followCircleTimelineMatches(timeline, [events[1]!, events[0]!]), false, '顺序不同')
+})
+
+test('write* 写进同一个复用对象：先写一个状态再写另一个，结果与各自新建的一致（不残留上一次的字段）', () => {
+  // 判定文字：Miss（缩放 / 下落 / 旋转都有值）之后写默认皮肤的 Great（这些字段要回到 1 / 0 / 0）。
+  const text = { text: '', pieceAlpha: 0, pieceScale: 1, pieceOffsetY: 0, pieceRotationDeg: 0, textAlpha: 1, textScaleX: 1, textScaleY: 1 }
+  assert.equal(writeJudgementText(text, 'argon', HitResult.Miss, 1000, 1050), true)
+  assert.deepEqual(text, judgementTextAt('argon', HitResult.Miss, 1000, 1050))
+  assert.equal(writeJudgementText(text, 'default', HitResult.Great, 2000, 2300), true)
+  assert.deepEqual(text, judgementTextAt('default', HitResult.Great, 2000, 2300))
+  // 不出字的判定、判定前：返回 false（调用方不读 out）。
+  assert.equal(writeJudgementText(text, 'argon', HitResult.LargeTickHit, 2000, 2300), false)
+  assert.equal(writeJudgementText(text, 'argon', HitResult.Great, 2000, 1999), false)
+  // tick miss 圆点。
+  const dot = { scale: 0, alpha: 0 }
+  assert.equal(writeArgonTickMiss(dot, HitResult.LargeTickMiss, 1000, 1075), true)
+  assert.deepEqual(dot, argonTickMissAt(HitResult.LargeTickMiss, 1000, 1075))
+  assert.equal(writeArgonTickMiss(dot, HitResult.Great, 1000, 1075), false)
+  assert.equal(writeArgonTickMiss(dot, HitResult.IgnoreMiss, 1000, 999), false)
+  // 环的位置。
+  const pos = { x: 0, y: 0 }
+  writeArgonRingPosition(pos, 1.2, 40, 1000, 1100)
+  assert.deepEqual(pos, argonRingPositionAt(1.2, 40, 1000, 1100))
+  writeArgonRingPosition(pos, 4, 10, 1000, 1500)
+  assert.deepEqual(pos, argonRingPositionAt(4, 10, 1000, 1500))
+  // 命中圈各层：光效开 / 关两种、命中前后。
+  const hit = {
+    numberAlpha: 9,
+    fillAlpha: 9,
+    borderSizeRatio: 9,
+    kiaiSizeRatio: 9,
+    kiaiAlpha: 9,
+    outerGradientSizeRatio: 9,
+    outerGradientWhite: 9,
+    outerGradientAlpha: 9,
+    flashAlpha: 9,
+    wholeAlpha: 9,
+  }
+  for (const [lighting, t] of [
+    [true, 1100],
+    [false, 1200],
+    [true, 900],
+    [false, 5000],
+  ] as const) {
+    writeArgonHitCircle(hit, 1000, lighting, t)
+    assert.deepEqual(hit, argonHitCircleAt(1000, lighting, t))
+  }
+  // 边框颜色与竖向 alpha 拆分。
+  const colour = { colourMix: 9, topAlpha: 9, bottomAlpha: 9 }
+  const split = { flat: 9, gradient: 9 }
+  for (const t of [900, 1000, 1200, 1800, 3000]) {
+    writeArgonBorderColour(colour, 1000, t)
+    assert.deepEqual(colour, argonBorderColourAt(1000, t))
+    splitVerticalAlphaInto(split, colour.topAlpha, colour.bottomAlpha)
+    assert.deepEqual(split, splitVerticalAlpha(colour.topAlpha, colour.bottomAlpha))
+  }
 })

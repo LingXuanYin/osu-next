@@ -276,6 +276,9 @@ export interface OsuSpinnerState {
   readonly newCombo: boolean
   /** 17b S2b：谱面顺序（见 `OsuCircleState.beatmapOrder`）。 */
   readonly beatmapOrder: number
+  /** 17b S2b-F1：物件缩放 `HitObject.Scale`，由谱面 CS 算（`OsuHitObject.cs:182` `Scale = CalculateScaleFromCircleSize(CS, true)`，转盘同样是 `OsuHitObject`；`csToScale`）。
+   *  判定文字的缩放取它（`DrawableOsuJudgement.cs:59` `Scale = new Vector2(osuObject.HitObject.Scale)`）。圆与滑条的 `radius` 是 `OBJECT_RADIUS × scale`，转盘没有半径，所以单独给这一个数。 */
+  readonly scale: number
   /** 28b 号票：转盘完成时（`judgeSpinner`）的一次性打击音——官方 `Spinner.Samples`
    *  （`HitObjectBase.samples`），播放条件与命中圈相同（`isHit(result)`）。 */
   readonly samples: readonly HitSample[]
@@ -695,6 +698,7 @@ export class OsuRuleset implements ModeRuleset {
           lastFullSpinChangeMs: null,
           newCombo: object.newCombo,
           beatmapOrder: order,
+          scale,
         }
         spinners.push(spinner)
         for (const t of ticks) {

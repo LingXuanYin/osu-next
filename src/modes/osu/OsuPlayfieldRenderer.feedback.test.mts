@@ -25,6 +25,8 @@ import { OsuPlayfieldRenderer, type OsuFeedbackOptions } from './OsuPlayfieldRen
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent } from './OsuRuleset.ts'
 import type { OsuFeedbackStatsSnapshot } from './osuFeedbackStats.ts'
 import { getSkinTextureScale, getSkinTextureSync } from './skinTextureBridge.ts'
+import { TEXTURE_CATALOGUE } from '../../skin/svg/catalogue.ts'
+import { followCircleAt } from './osuFeedbackCurves.ts'
 
 const WIDTH = 1280
 const HEIGHT = 720
@@ -583,6 +585,34 @@ interface ArgonLayers {
   readonly flash: Sprite
   readonly border: Sprite
   readonly borderFade: Sprite
+  /** 边框此刻用的厚度档（0 = 原名纹理；两层同一档）。 */
+  readonly borderBank: number
+}
+
+/** 边框的厚度档数（17b S2b-F1）：第 0 档是原名 `argon-circle-border` / `-borderfade`，其余加 `-1` … `-5`。 */
+const BORDER_BANKS = 6
+const borderBankName = (base: string, bank: number): string => (bank === 0 ? base : `${base}-${bank}`)
+
+/** 这张精灵的纹理是 `base` 的第几档；不是任何一档就返回 -1。 */
+function bankOfTexture(sprite: Sprite, base: string): number {
+  for (let k = 0; k < BORDER_BANKS; k++) if (sprite.texture === getSkinTextureSync(borderBankName(base, k))) return k
+  return -1
+}
+
+/** 第 `bank` 档边框纹理里画的边宽（128 画布里的像素），从总表生成的 SVG 里读 `stroke-width`。 */
+function bankStrokeWidth(base: string, bank: number): number {
+  const uri = TEXTURE_CATALOGUE[borderBankName(base, bank)]!.build()
+  const svg = atob(uri.slice('data:image/svg+xml;base64,'.length))
+  const m = /stroke-width="([\d.]+)"/.exec(svg)
+  assert.ok(m, `${borderBankName(base, bank)} 的 SVG 里应有 stroke-width`)
+  return Number(m![1])
+}
+
+/** 边框此刻在屏上的边宽（画布像素）：纹理里的边宽 × 精灵宽 / 128（纹理画在 128 画布里）。 */
+function borderOnScreenThickness(sprite: Sprite, base: string): number {
+  const bank = bankOfTexture(sprite, base)
+  assert.ok(bank >= 0, `${base} 的纹理应是某一档`)
+  return (bankStrokeWidth(base, bank) * sprite.width) / 128
 }
 
 /** 内置命中圈的节点：`container > shakeBox > [approach, piece > [outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]]`（官方层序 `ArgonMainCirclePiece.cs:62-111`），并核每层的纹理名。 */
@@ -602,11 +632,13 @@ function argonLayersOf(container: Container): ArgonLayers {
     [inner, 'argon-circle-inner'],
     [kiai, 'argon-circle-kiai'],
     [flash, 'argon-circle-flash'],
-    [border, 'argon-circle-border'],
-    [borderFade, 'argon-circle-borderfade'],
   ]
   for (const [sprite, name] of names) assert.equal(sprite.texture, getSkinTextureSync(name), `纹理应是 ${name}`)
-  return { approach, piece, outerFill, outerGradient, inner, kiai, number, flash, border, borderFade }
+  // 边框与它的竖向 alpha 渐变层：厚度档的纹理，两层同一档。
+  const borderBank = bankOfTexture(border, 'argon-circle-border')
+  assert.ok(borderBank >= 0, '边框的纹理应是 argon-circle-border 的某一档')
+  assert.equal(borderFade.texture, getSkinTextureSync(borderBankName('argon-circle-borderfade', borderBank)), '渐变层与边框同一档')
+  return { approach, piece, outerFill, outerGradient, inner, kiai, number, flash, border, borderFade, borderBank }
 }
 
 /** 0xRRGGBB → 三个通道。 */
@@ -614,7 +646,7 @@ function channels(rgb: number): [number, number, number] {
   return [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff]
 }
 
-test('Argon 命中圈：命中后 0、12.5、80、150、400、800 ms 各层的透明度、尺寸、颜色（ArgonMainCirclePiece.cs:158-233）', async (t) => {
+test('Argon 命中圈：命中后 0、12.5、80、150、200、400、800 ms 各层的透明度、尺寸、颜色（ArgonMainCirclePiece.cs:158-233）', async (t) => {
   const { stage, renderer, ruleset } = await setup(t, MAP_ARGON_HIT)
   const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
   const s = transform.scale
@@ -628,7 +660,7 @@ test('Argon 命中圈：命中后 0、12.5、80、150、400、800 ms 各层的�
   const layer = layerNamed(stage, 'osu-objects')
   const target = transform.toCanvas(256, 192)
 
-  for (const dt of [0, 12.5, 80, 150, 400, 800]) {
+  for (const dt of [0, 12.5, 80, 150, 200, 400, 800]) {
     renderer.render(ruleset, 1000 + dt)
     const container = circleContainerAt(layer, target)
     const l = argonLayersOf(container)
@@ -665,6 +697,11 @@ test('Argon 命中圈：命中后 0、12.5、80、150、400、800 ms 各层的�
     const borderSize = (128 + (128 * 0.8 + 128 * (2 / 58) - 128) * outElasticHalf(dt / 400)) * unit
     assertClose(l.border.width, borderSize, `${tag} border 尺寸`, 1e-4)
     assertClose(l.borderFade.width, borderSize, `${tag} borderFade 尺寸`, 1e-4)
+    // 边框粗细：官方 `RingPiece` 的边宽固定，`ResizeTo` 只改外径（:195），所以屏上边宽 = BORDER_THICKNESS（128 × 2/58 = 4.41379）× 缩放，不随外径变；
+    // Pixi 的精灵整体缩放会让环变细，渲染器按外径比换厚度档的纹理，偏差不超过半个档距（档距 0.038 的一半 0.019 / 最小外径比 0.81 → 2.35%）。
+    const wantThickness = 128 * (2 / 58) * unit
+    assertClose(borderOnScreenThickness(l.border, 'argon-circle-border') / wantThickness, 1, `${tag} 边框屏上边宽 / (BORDER_THICKNESS × 缩放)`, 0.025)
+    assertClose(borderOnScreenThickness(l.borderFade, 'argon-circle-borderfade') / wantThickness, 1, `${tag} 渐变层屏上边宽 / (BORDER_THICKNESS × 缩放)`, 0.025)
     // 边框颜色：800 ms 线性，p = dt / 800；上端 alpha 1 − 0.5p、下端 1 − p，拆成「均匀层 alpha = 下端」+「竖向渐变层 alpha = (上 − 下) / (1 − 下) = 0.5」（p > 0）。
     const p = dt / 800
     assertClose(l.border.alpha, 1 - p, `${tag} border.alpha`, 1e-6)
@@ -688,6 +725,31 @@ test('Argon 命中圈：命中后 0、12.5、80、150、400、800 ms 各层的�
     0,
     '命中 800 ms 之后圈不再显示',
   )
+})
+
+test('Argon 命中圈：边框粗细在整个缩放窗口（命中后 0–400 ms，每 5 ms 一读）都等于 BORDER_THICKNESS × 缩放（偏差 ≤ 2.5%）；换档不新建节点，也不改外径', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_ARGON_HIT)
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  const unit = circleDiameter(transform.scale) / 128
+  ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 })
+  const layer = layerNamed(stage, 'osu-objects')
+  const target = transform.toCanvas(256, 192)
+  const wantThickness = 128 * (2 / 58) * unit
+  renderer.render(ruleset, 1000)
+  const createdBefore = hook().created
+  const banks = new Set<number>()
+  let worst = 0
+  for (let dt = 0; dt <= 400; dt += 5) {
+    renderer.render(ruleset, 1000 + dt)
+    const l = argonLayersOf(circleContainerAt(layer, target))
+    banks.add(l.borderBank)
+    const ratio = borderOnScreenThickness(l.border, 'argon-circle-border') / wantThickness
+    worst = Math.max(worst, Math.abs(ratio - 1))
+    assertClose(ratio, 1, `命中后 ${dt} ms 的边框边宽比`, 0.025)
+  }
+  assert.ok(banks.size >= 4, `缩放窗口里应当用到至少 4 个不同的厚度档，实际 ${[...banks].sort().join(',')}`)
+  assert.deepEqual(hook().created, createdBefore, '换档只换纹理，不新建节点')
+  assert.ok(worst <= 0.025, `最大偏差 ${worst}`)
 })
 
 test('Argon 命中圈：滑条头没有外填充（OsuArgonSkinTransformer.cs:49,52），普通圆有；未命中时各层都在', async (t) => {
@@ -830,7 +892,7 @@ function worldX(node: Container | Sprite | Text): number {
 }
 
 /** 滑条的两个逐物件容器：`bodyContainer`（身体）与 `partsContainer`（= [摇晃内层, 球, 跟随圈]；摇晃内层 = [ticks, tail, tailOverlay, arrow, missArrow]）。 */
-function sliderPartsOf(stage: Container): { partsContainer: Container; partsShake: Container; ticks: Container; tail: Sprite; arrow: Sprite; missArrow: Sprite; ball: Sprite; follow: Sprite } {
+function sliderPartsOf(stage: Container): { partsContainer: Container; partsShake: Container; ticks: Container; tail: Sprite; tailOverlay: Sprite; arrow: Sprite; missArrow: Sprite; ball: Sprite; follow: Sprite } {
   const layer = layerNamed(stage, 'osu-objects')
   const partsContainer = layerNamed(layer, 'osu-slider-parts')
   assert.deepEqual(
@@ -839,8 +901,8 @@ function sliderPartsOf(stage: Container): { partsContainer: Container; partsShak
     '部件容器 = [摇晃内层, 球, 跟随圈]',
   )
   const partsShake = partsContainer.children[0] as Container
-  const [ticks, tail, , arrow, missArrow] = partsShake.children as [Container, Sprite, Sprite, Sprite, Sprite]
-  return { partsContainer, partsShake, ticks, tail, arrow, missArrow, ball: partsContainer.children[1] as Sprite, follow: partsContainer.children[2] as Sprite }
+  const [ticks, tail, tailOverlay, arrow, missArrow] = partsShake.children as [Container, Sprite, Sprite, Sprite, Sprite]
+  return { partsContainer, partsShake, ticks, tail, tailOverlay, arrow, missArrow, ball: partsContainer.children[1] as Sprite, follow: partsContainer.children[2] as Sprite }
 }
 
 function visibilityHook(): { objects: Array<{ kind: string; alpha: number; tickAlphas?: number[] }> } {
@@ -929,16 +991,14 @@ test('miss（滑条）：头、尾、tick、折返、身体各自原地淡出（
     assertClose(head.piece.alpha, 1 - dt / 100, `头 miss 后 ${dt} ms`, 1e-9)
   }
 
-  // 尾：100 ms 线性，到 100 ms 时消失。
-  for (const dt of [0, 50]) {
+  // 尾：内置（Argon）下什么也不画——官方 `DrawableSliderTail.cs:65` 给的是 `new SkinnableDrawable(new OsuSkinComponentLookup(OsuSkinComponents.SliderTailHitCircle), _ => Empty())`，
+  // `OsuArgonSkinTransformer.cs` 没有这个组件的分支。读判定时刻前 200 ms、miss 当刻与淡出窗口里（0、50、100 ms）：圆和它的 overlay 都不在场；折返箭头不受影响（下面检查）。
+  for (const dt of [-200, 0, 50, 100]) {
     renderer.render(ruleset, tail.judgedAtMs! + dt)
     const parts = sliderPartsOf(stage)
-    assert.equal(parts.tail.visible, true, `尾 miss 后 ${dt} ms 还在`)
-    assertClose(parts.tail.alpha, 1 - dt / 100, `尾 miss 后 ${dt} ms 的 alpha`, 1e-9)
+    assert.equal(parts.tail.visible, false, `内置：尾 ${dt} ms 时不画圆`)
+    assert.equal(parts.tailOverlay.visible, false, `内置：尾 ${dt} ms 时不画 overlay`)
   }
-  renderer.render(ruleset, tail.judgedAtMs! + 100)
-  assert.equal(sliderPartsOf(stage).tail.visible, false, '尾淡完之后隐藏')
-
   // tick 与折返：每个 tick / 折返圈各一项（尾不在里面），miss 后各自淡出；淡完（alpha 0）的不再画。期望数组按各自的判定时刻整个算出来。
   const ringsOf = (tMs: number): number[] => {
     const out: number[] = []
@@ -979,10 +1039,18 @@ test('miss（滑条）：头、尾、tick、折返、身体各自原地淡出（
   }
 })
 
-test('球与跟随圈在头被拒时不动，身体与尾在动：它们在摇晃内层外面（官方 Ball 在 shakeContainer 外，DrawableSlider.cs:103-122）', async (t) => {
-  // 圆 A 在 990（未判），滑条头在 1000：985 按在头上的那一下被 note lock 挡回（挡回要求按下时刻早于挡住它的圆的开始时刻，`OsuRuleset.ts:1231`），头与身体摇，球与跟随圈不摇。
+/** 导入皮肤：自己带 hitcircle / hitcircleoverlay 和滑条尾的两张图（128 × 128，缩放 1）。滑条尾的圆只在这一路才画。 */
+const IMPORTED_TAIL_SKIN = {
+  'hitcircle.png': pngOfSize(128, 128),
+  'hitcircleoverlay.png': pngOfSize(128, 128),
+  'sliderendcircle.png': pngOfSize(128, 128),
+  'sliderendcircleoverlay.png': pngOfSize(128, 128),
+}
+
+/** 圆 A 在 990（未判），滑条头在 1000：985 按在头上的那一下被 note lock 挡回（挡回要求按下时刻早于挡住它的圆的开始时刻，`OsuRuleset.ts:1231`），头与身体摇，球与跟随圈不摇。 */
+async function runHeadRejectedShakeScenario(t: TestContext, skinFiles: Record<string, Uint8Array> | undefined): Promise<void> {
   const map = MAP_SLIDER.replace('100,100,800,5,0,0:0:0:0:', '100,100,990,5,0,0:0:0:0:')
-  const { stage, renderer, ruleset } = await setup(t, map)
+  const { stage, renderer, ruleset } = await setup(t, map, skinFiles ? { skinFiles } : undefined)
   const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
   const s = transform.scale
   ruleset.applyInput({ kind: 'down', x: 300, y: 100, timeMs: 985 })
@@ -1005,7 +1073,8 @@ test('球与跟随圈在头被拒时不动，身体与尾在动：它们在摇�
     assert.equal(parts.follow.visible, true)
     assertClose(worldX(parts.ball), ballCanvas.x, `t=${tMs} 球的舞台 x 不受摇晃`, 1e-6)
     assertClose(worldX(parts.follow), ballCanvas.x, `t=${tMs} 跟随圈的舞台 x 不受摇晃`, 1e-6)
-    assertClose(worldX(parts.tail), transform.toCanvas(330, 100).x + shakeOsu * s, `t=${tMs} 尾在摇`, 1e-6)
+    if (skinFiles) assertClose(worldX(parts.tail), transform.toCanvas(330, 100).x + shakeOsu * s, `t=${tMs} 尾在摇`, 1e-6)
+    else assert.equal(parts.tail.visible, false, `t=${tMs} 内置：尾不画圆`)
     assertClose(parts.partsShake.position.x, shakeOsu * s, `t=${tMs} 摇晃内层`, 1e-6)
     assert.equal(parts.ball.parent, parts.partsContainer, '球在部件容器里、摇晃内层外')
     assert.equal(parts.follow.parent, parts.partsContainer, '跟随圈在部件容器里、摇晃内层外')
@@ -1013,6 +1082,82 @@ test('球与跟随圈在头被拒时不动，身体与尾在动：它们在摇�
     const bodyContainer = layerNamed(layerNamed(stage, 'osu-objects'), 'osu-slider-body')
     assertClose((bodyContainer.children[0] as Container).position.x, shakeOsu * s, `t=${tMs} 身体在摇`, 1e-6)
   }
+}
+
+test('球与跟随圈在头被拒时不动，身体在动：它们在摇晃内层外面（官方 Ball 在 shakeContainer 外，DrawableSlider.cs:103-122）；内置下尾不画圆', async (t) => {
+  await runHeadRejectedShakeScenario(t, undefined)
+})
+
+test('球与跟随圈在头被拒时不动，身体与尾在动（导入皮肤，尾的圆在摇晃内层里跟着摇）', async (t) => {
+  await runHeadRejectedShakeScenario(t, IMPORTED_TAIL_SKIN)
+})
+
+test('滑条尾（导入皮肤，有 hitcircle）：圆与 overlay 照旧画（sliderendcircle 贴图、贴图尺寸、强调色），miss 后 100 ms 线性淡出（OsuLegacySkinTransformer.cs:185-187）', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SLIDER_TWO, { skinFiles: IMPORTED_TAIL_SKIN })
+  assert.equal(getSkinTextureScale('hitcircle'), 1, '前置：hitcircle 来自导入皮肤')
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  const D = circleDiameter(transform.scale)
+  const accent = rgbOf(currentSkin.getComboColour(0))
+  const s = ruleset.sliderStates[0]!
+  const tail = s.nested.find((n) => n.kind === 'tail')!
+
+  // 尾还没判定：圆在尾的位置，用导入的 sliderendcircle / sliderendcircleoverlay，画成贴图自己的尺寸（128 / 缩放 1 × Scale × 画布缩放 = D），圆吃强调色、overlay 不吃，alpha 1。
+  renderer.render(ruleset, 1500)
+  let parts = sliderPartsOf(stage)
+  const at = transform.toCanvas(tail.x, tail.y)
+  assert.equal(parts.tail.visible, true)
+  assert.equal(parts.tail.texture, getSkinTextureSync('sliderendcircle'))
+  assert.equal(parts.tail.tint, accent)
+  assertClose(parts.tail.width, D, '尾的圆的直径', 1e-4)
+  assertClose(parts.tail.position.x, at.x, '尾的位置', 1e-6)
+  assertClose(parts.tail.position.y, at.y, '尾的位置', 1e-6)
+  assert.equal(parts.tail.alpha, 1)
+  assert.equal(parts.tailOverlay.visible, true)
+  assert.equal(parts.tailOverlay.texture, getSkinTextureSync('sliderendcircleoverlay'))
+  assertClose(parts.tailOverlay.width, D, 'overlay 的直径', 1e-4)
+  assert.equal(parts.tail.parent, parts.partsShake, '尾在摇晃内层里')
+
+  // 没有输入：全部被动 miss，尾的 miss 在原地 100 ms 线性淡出（`DrawableSliderTail.cs:104-106`），到 100 ms 消失。
+  advanceThrough(ruleset, 5000)
+  assert.ok(tail.judged && tail.result !== null && !isHit(tail.result) && tail.judgedAtMs !== null, '前置：尾被判 miss')
+  for (const dt of [0, 50]) {
+    renderer.render(ruleset, tail.judgedAtMs! + dt)
+    parts = sliderPartsOf(stage)
+    assert.equal(parts.tail.visible, true, `尾 miss 后 ${dt} ms 还在`)
+    assertClose(parts.tail.alpha, 1 - dt / 100, `尾 miss 后 ${dt} ms 的 alpha`, 1e-9)
+    assertClose(parts.tailOverlay.alpha, 1 - dt / 100, `尾 miss 后 ${dt} ms 的 overlay alpha`, 1e-9)
+  }
+  renderer.render(ruleset, tail.judgedAtMs! + 100)
+  parts = sliderPartsOf(stage)
+  assert.equal(parts.tail.visible, false, '尾淡完之后隐藏')
+  assert.equal(parts.tailOverlay.visible, false)
+})
+
+test('滑条尾（导入皮肤，只有 hitcircle、没有 sliderendcircle）：整体回落到 hitcircle 与 hitcircleoverlay，与 17b 之前一样', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SLIDER_ONE, {
+    skinFiles: { 'hitcircle.png': pngOfSize(128, 128), 'hitcircleoverlay.png': pngOfSize(128, 128) },
+  })
+  renderer.render(ruleset, 1500)
+  const parts = sliderPartsOf(stage)
+  assert.equal(parts.tail.visible, true)
+  assert.equal(parts.tail.texture, getSkinTextureSync('hitcircle'))
+  assert.equal(parts.tailOverlay.visible, true)
+  assert.equal(parts.tailOverlay.texture, getSkinTextureSync('hitcircleoverlay'))
+})
+
+test('滑条尾（内置）：尾没判定的整个窗口里也什么都不画，折返箭头与滑条球照旧', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SLIDER_TWO)
+  assert.equal(getSkinTextureScale('hitcircle'), undefined, '前置：内置皮肤')
+  for (const tMs of [900, 1000, 1500, 2000, 2400]) {
+    renderer.render(ruleset, tMs)
+    const parts = sliderPartsOf(stage)
+    assert.equal(parts.tail.visible, false, `t=${tMs} 尾不画圆`)
+    assert.equal(parts.tailOverlay.visible, false, `t=${tMs} 尾不画 overlay`)
+  }
+  // 折返箭头：滑条进行中、还有没判定的折返时，箭头在下一个折返点（内置、导入一样）。
+  renderer.render(ruleset, 1200)
+  assert.equal(sliderPartsOf(stage).arrow.visible, true, '折返箭头照旧')
+  assert.equal(sliderPartsOf(stage).ball.visible, true, '滑条球照旧')
 })
 
 /** 给跟随圈测试用的读数：部件容器里的跟随圈精灵。 */
@@ -1429,6 +1574,51 @@ test('tick miss 圆点（Argon）：LargeTickMiss 在 tick 的位置、IgnoreMis
   }
 })
 
+/** 只有一个转盘（1000–2000）、CS 3 的谱面：没有圆、没有滑条，判定文字的缩放只能来自谱面 CS。 */
+const MAP_SPINNER_ONLY_CS3 = `osu file format v14
+
+[General]
+Mode: 0
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:3
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,1,100,1,0
+
+[HitObjects]
+256,192,1000,12,0,2000,0:0:0:0:
+`
+
+test('判定文字（转盘）：只有转盘、CS 不是 5 的谱面，文字缩放 = 该 CS 的 HitObject.Scale（DrawableOsuJudgement.cs:59），不用圆或滑条推、也没有 0.5 兜底', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SPINNER_ONLY_CS3, { feedback: { judgement: { readJudgementColours: () => JUDGE_COLOURS, random: () => 0.5 } } })
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  // 手算：CS 3 的 Scale = (1 + 0.7 × 0.4) / 2 × 1.00041 = 0.64 × 1.00041 = 0.6402624（不是 CS 5 的 0.500205，也不是兜底的 0.5）。
+  const k = 0.6402624 * transform.scale
+  playScript(ruleset, [], 2300)
+  const spinner = ruleset.spinnerStates[0]!
+  assert.ok(spinner.judged && spinner.result === HitResult.Miss, '前置：没有输入，转盘在结束时刻被判 Miss')
+  assert.equal(ruleset.circleStates.length + ruleset.sliderStates.length, 0, '前置：谱面里只有转盘')
+  const frameAt = makeFrameAt(renderer, ruleset)
+  // miss 文字：缩放 1.6 → 1 用 100 ms，100 ms 之后是 1；字号 = 20 × k（栅格化在 1.6 倍上、之后缩小，字号 × 缩放才是屏上大小）。
+  for (const tMs of [spinner.endTime + 100, spinner.endTime + 300]) {
+    frameAt(tMs)
+    const texts = judgementTexts(stage)
+    assert.equal(texts.length, 1, `t=${tMs} 转盘的判定文字在场`)
+    const text = texts[0]!
+    assert.equal(text.text, 'MISS')
+    const onScreenSize = (text.style.fontSize as number) * text.scale.x
+    assertClose(onScreenSize / (20 * k), 1, `t=${tMs} 文字的屏上字号 / (20 × CS 3 的 Scale × 画布缩放)`, 1e-5)
+    assertClose(((text.style.letterSpacing as number) * text.scale.x) / (5 * k), 1, `t=${tMs} 字距 / (5 × Scale × 画布缩放)`, 1e-5)
+  }
+})
+
 /** 圆 A（滑条，300,100）与圆 B（100,300）同在 1000，圆 D（400,300）在 2000；文件里 A 在 B 前。 */
 const MAP_FOLLOW_ORDER = `osu file format v14
 
@@ -1549,4 +1739,100 @@ test('池化（判定层）：同一张谱面带判定播放两轮（每轮一�
     assert.equal(b.live + b.free, a.live + a.free, `${name} 池的 live + free`)
     assert.equal(b.live, 0, `${name} 池轮末全部回池`)
   }
+})
+
+// ---------------------------------------------------------------------------------------------
+// 逐帧不分配（17b S2b-F1）：跟随圈只在事件列表变了才重编，稳态每帧只读；渲染路径上不调会新建数组的数组方法
+// ---------------------------------------------------------------------------------------------
+
+/** 会新建数组（或每次调用都带一个闭包）的数组方法：渲染路径上不该出现。`push` / `pop` 是池的摊销增长，不在内。 */
+const ALLOCATING_ARRAY_METHODS = ['map', 'filter', 'slice', 'concat', 'flat', 'flatMap', 'splice', 'sort', 'find', 'findIndex', 'findLast', 'some', 'every', 'forEach', 'reduce'] as const
+
+/**
+ * 在 `Array.prototype` 上装探针，记下被 `src/` 里的代码（不含测试文件）调用的次数与调用处；返回卸载函数。
+ * 归属靠调用栈：探针里 `new Error().stack` 的第 3 行就是调用者。只抓数组方法，抓不到数组 / 对象字面量与展开——那几处靠读代码确认（交付报告里写明）。
+ */
+function spyArrayMethods(sink: string[]): () => void {
+  const proto = Array.prototype as unknown as Record<string, (...args: unknown[]) => unknown>
+  const originals = new Map<string, (...args: unknown[]) => unknown>()
+  for (const name of ALLOCATING_ARRAY_METHODS) {
+    const original = proto[name]!
+    originals.set(name, original)
+    proto[name] = function (this: unknown, ...args: unknown[]): unknown {
+      const caller = (new Error().stack ?? '').split('\n')[2] ?? ''
+      if (caller.includes('/src/') && !caller.includes('.test.mts') && !caller.includes('node_modules')) sink.push(`${name} @ ${caller.trim()}`)
+      return original.apply(this, args)
+    }
+  }
+  return () => {
+    for (const [name, original] of originals) proto[name] = original
+  }
+}
+
+/** 圆（Great、Ok）、一条被一路跟到底的滑条（按下、tick、尾命中，跟随圈有按下 / tick 脉冲 / 结束事件）、没动的转盘（miss）、被动 miss 的圆：判定文字、环爆、跟随圈、边框换档都用到。 */
+const ALLOC_EVENTS: OsuInputEvent[] = (() => {
+  const events: OsuInputEvent[] = [
+    { kind: 'down', x: 100, y: 100, timeMs: 1000 },
+    { kind: 'up', x: 100, y: 100, timeMs: 1010 },
+    { kind: 'down', x: 300, y: 100, timeMs: 1875 },
+    { kind: 'up', x: 300, y: 100, timeMs: 1885 },
+    { kind: 'down', x: 200, y: 250, timeMs: 2600 },
+  ]
+  // 滑条 200,250 → 400,250，0.28 px/ms：光标跟着球走。
+  for (let tMs = 2620; tMs <= 3300; tMs += 20) events.push({ kind: 'move', x: 200 + 0.28 * (tMs - 2600), y: 250, timeMs: tMs })
+  events.push({ kind: 'up', x: 400, y: 250, timeMs: 3320 })
+  return events
+})()
+
+test('逐帧不分配：同一状态下的稳态帧不重编跟随圈（编译计数不动），渲染路径上 src 里的代码一次也不调会新建数组的数组方法', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_POOL_JUDGE, { feedback: { judgement: { readJudgementColours: () => JUDGE_COLOURS, random: () => 0.37 } } })
+  // 第一轮：推进谱面、边推边渲染。事件列表只在按下 / tick / 尾命中这几个时刻变，编译次数应当远少于帧数。
+  let frames = 0
+  for (let tMs = 0; tMs <= 6400; tMs += 5) {
+    for (const e of ALLOC_EVENTS) if (e.timeMs === tMs) ruleset.applyInput(e)
+    ruleset.advance(tMs)
+    if (tMs % 20 === 0) {
+      renderer.render(ruleset, tMs)
+      frames += 1
+    }
+  }
+  const slider = ruleset.sliderStates[0]!
+  assert.ok(slider.trackingTransitions.some((x) => x.tracking), '前置：滑条被跟上了')
+  const tail = slider.nested.find((n) => n.kind === 'tail')!
+  assert.ok(tail.judged && tail.result !== null && isHit(tail.result), '前置：尾命中')
+  const eventCount = slider.trackingTransitions.length + slider.nested.filter((n) => n.judged && n.result !== null && isHit(n.result) && n.judgedAtMs !== null).length
+  const afterRound1 = hook()
+  assert.ok(afterRound1.followCircleBuilds >= 1, '第一轮至少编译过一次')
+  assert.ok(afterRound1.followCircleBuilds <= eventCount + 1, `第一轮的编译次数 ${afterRound1.followCircleBuilds} 不超过「事件数 + 1」= ${eventCount + 1}（事件列表只增不减，每次变才编）`)
+  assert.ok(afterRound1.followCircleBuilds * 10 < frames, `编译次数 ${afterRound1.followCircleBuilds} 远少于帧数 ${frames}`)
+
+  // 探针自检：src 里的 followCircleAt 内部用 map / sort，探针必须抓得到（不然下面的 0 说明不了任何事）。
+  const control: string[] = []
+  const unspyControl = spyArrayMethods(control)
+  try {
+    followCircleAt([{ kind: 'press', timeMs: 0 }], 10)
+  } finally {
+    unspyControl()
+  }
+  assert.ok(control.some((c) => c.startsWith('map @') && c.includes('osuFeedbackCurves.ts')), `探针应抓到 followCircleAt 里的 map，实际 ${control.join(' | ')}`)
+
+  // 第二轮：同一个 ruleset（状态不再变），把整段帧再渲染一遍。编译计数不动，探针记 0 次。
+  const calls: string[] = []
+  const unspy = spyArrayMethods(calls)
+  let sawFollow = false
+  let sawText = false
+  let sawRing = false
+  try {
+    for (let tMs = 0; tMs <= 6400; tMs += 20) {
+      renderer.render(ruleset, tMs)
+      if (sliderPartsOf(stage).follow.visible && sliderPartsOf(stage).follow.alpha > 0) sawFollow = true
+      if (judgementTexts(stage).length > 0) sawText = true
+      if (judgementRings(stage).length > 0) sawRing = true
+    }
+  } finally {
+    unspy()
+  }
+  assert.ok(sawFollow && sawText && sawRing, `第二轮要真的走过跟随圈（${sawFollow}）、判定文字（${sawText}）、环爆（${sawRing}）`)
+  assert.equal(hook().followCircleBuilds, afterRound1.followCircleBuilds, '第二轮没有重编跟随圈')
+  assert.deepEqual(calls, [], '渲染路径上 src 里的代码不调会新建数组的数组方法')
 })

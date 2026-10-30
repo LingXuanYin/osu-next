@@ -113,6 +113,34 @@ test('Argon 命中圈各层的直径（128 画布里）：外填充 127；外渐
   assert.match(decode('argon-circle-border'), /stroke-width="4\.41/)
 })
 
+test('Argon 边框的厚度档（17b S2b-F1）：6 档（第 0 档原名，其余加 -1…-5），边框与渐变层各一套，第 k 档纹理边宽 = 4.4138 / r_k，外缘始终是 64', () => {
+  // 官方 `RingPiece` 的边宽固定，命中后只缩外径；精灵缩到外径比 r 时屏上边宽 = 纹理边宽 × r，所以第 k 档（外径比 r_k = 1 − 0.19k/5：1、0.962、0.924、0.886、0.848、0.81）的纹理边宽要画成 4.4138 / r_k。
+  // 手算（T = 128 × 2/58 = 4.413793）：4.4138、4.5881、4.7768、4.9817、5.2049、5.4491；环的半径 = 64 − 边宽/2：61.7931、61.7059、61.6116、61.5091、61.3975、61.2754。
+  const want = [
+    [4.4138, 61.7931],
+    [4.5881, 61.7059],
+    [4.7768, 61.6116],
+    [4.9817, 61.5091],
+    [5.2049, 61.3975],
+    [5.4491, 61.2754],
+  ] as const
+  for (const base of ['argon-circle-border', 'argon-circle-borderfade']) {
+    for (let k = 0; k < want.length; k++) {
+      const name = k === 0 ? base : `${base}-${k}`
+      assert.ok(TEXTURE_CATALOGUE[name], `总表里应有 ${name}`)
+      assert.equal(TEXTURE_CATALOGUE[name]!.tintable, true, `${name} 是白色环，要乘强调色，必须可 tint`)
+      const svg = decode(name)
+      const stroke = Number(/stroke-width="([\d.]+)"/.exec(svg)![1])
+      const r = Number(/<circle [^>]*\br="([\d.]+)"/.exec(svg)![1])
+      assert.ok(Math.abs(stroke - want[k]![0]) < 1e-3, `${name} 边宽 ${stroke}，期望 ${want[k]![0]}`)
+      assert.ok(Math.abs(r - want[k]![1]) < 1e-3, `${name} 半径 ${r}，期望 ${want[k]![1]}`)
+      assert.ok(Math.abs(r + stroke / 2 - 64) < 1e-3, `${name} 外缘应在 64`)
+    }
+  }
+  assert.equal(TEXTURE_CATALOGUE['argon-circle-border-6'], undefined, '只有 6 档')
+  assert.equal(TEXTURE_CATALOGUE['argon-circle-borderfade-6'], undefined)
+})
+
 test('Argon 闪光的发光图：圆内 alpha 1，圆外按 (1 − d/R)² 衰减到 0（R = 76.8，圆半径 32，画布 218）', () => {
   // 手算：画布半宽 109。圆内到 32 / 109 = 0.2936；发光带 8 段，第 i 段末端 offset = (32 + 76.8 × i/8) / 109，alpha = (1 − i/8)²：
   //   i = 4：offset (32 + 38.4) / 109 = 0.6459，alpha 0.25；i = 8：offset 0.9982，alpha 0。

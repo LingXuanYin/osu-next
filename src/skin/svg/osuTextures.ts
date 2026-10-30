@@ -161,18 +161,55 @@ export function argonCircleKiai(): string {
   return svgDataUri(DIAMETER, DIAMETER, circle(c, c, DIAMETER / 2, { fill: NEUTRAL_WHITE }))
 }
 
-/** 边框：`:111`（`RingPiece(BORDER_THICKNESS)`，`RingPiece.cs:14-31`）直径 `circle_size`、边宽 `BORDER_THICKNESS` 的白环。命中后渲染层把它 tint 成强调色并缩小。 */
-export function argonCircleBorder(): string {
+// 边框的厚度档（17b S2b-F1）。官方 `RingPiece` 的边宽固定（`BORDER_THICKNESS`），命中后 `ResizeTo`（`ArgonMainCirclePiece.cs:195`）只改外径；
+// Pixi 的精灵按整体缩放，环会跟着变细，所以边框做成 `ARGON_BORDER_BANK_COUNT` 张厚度不同的环：第 k 档的外径比（画布里的外径 / 128）取 `r_k`，
+// 纹理里的边宽取 `BORDER_THICKNESS / r_k`；精灵缩到外径比 r 时，屏上的边宽 = 纹理边宽 × r，选最接近 r 的那一档，屏上边宽 = `BORDER_THICKNESS × r / r_k`，与目标 `BORDER_THICKNESS` 的偏差不超过半个档距 /
+// 最小档的外径比（0.019 / 0.81 = 2.35%；不分档时缩到最小处偏差是 −19.1%）。
+// 档位覆盖的外径比范围：1（命中前）到 `ARGON_BORDER_BANK_MIN_RATIO`（命中后 OutElasticHalf 的最小外径 103.564 / 128 = 0.8091，取 0.81）。
+/** 边框厚度档的数目（第 0 档就是命中前的原尺寸）。 */
+export const ARGON_BORDER_BANK_COUNT = 6
+/** 最后一档的外径比。 */
+export const ARGON_BORDER_BANK_MIN_RATIO = 0.81
+
+/** 第 `index` 档的外径比：1 → `ARGON_BORDER_BANK_MIN_RATIO` 等距。 */
+export function argonBorderBankRatio(index: number): number {
+  return 1 - ((1 - ARGON_BORDER_BANK_MIN_RATIO) * index) / (ARGON_BORDER_BANK_COUNT - 1)
+}
+
+/** 精灵的外径比为 `ratio`（外径 / 128）时用哪一档：最接近的那档，超出范围的取两端。不分配。 */
+export function argonBorderBankIndex(ratio: number): number {
+  const k = Math.round(((1 - ratio) / (1 - ARGON_BORDER_BANK_MIN_RATIO)) * (ARGON_BORDER_BANK_COUNT - 1))
+  return Math.max(0, Math.min(ARGON_BORDER_BANK_COUNT - 1, k))
+}
+
+/** 纹理总表里的名字：第 0 档沿用原名，其余加档号。 */
+export function argonBorderBankName(base: 'argon-circle-border' | 'argon-circle-borderfade', index: number): string {
+  return index === 0 ? base : `${base}-${index}`
+}
+
+/** 第 `index` 档的纹理边宽（画布像素）：屏上边宽要等于 `BORDER_THICKNESS`，精灵缩到 `r_k` 时纹理里要画 `BORDER_THICKNESS / r_k`。 */
+function borderBankThickness(index: number): number {
+  return BORDER_THICKNESS / argonBorderBankRatio(index)
+}
+
+/**
+ * 边框：`:111`（`RingPiece(BORDER_THICKNESS)`，`RingPiece.cs:14-31`）直径 `circle_size`、边宽 `BORDER_THICKNESS` 的白环（第 0 档）。
+ * 命中后渲染层把它 tint 成强调色并缩小，缩小时换成边宽更大的档（见上面的厚度档说明），屏上边宽保持不变。
+ */
+export function argonCircleBorder(bank = 0): string {
   const c = DIAMETER / 2
-  return svgDataUri(DIAMETER, DIAMETER, ring(c, c, DIAMETER / 2 - BORDER_THICKNESS / 2, NEUTRAL_WHITE, BORDER_THICKNESS))
+  const thickness = borderBankThickness(bank)
+  return svgDataUri(DIAMETER, DIAMETER, ring(c, c, DIAMETER / 2 - thickness / 2, NEUTRAL_WHITE, thickness))
 }
 
 /**
  * 边框的竖向 alpha 渐变层：同一个环，alpha 自上（1）而下（0）线性变化。命中后边框的颜色要过渡到 `GradientVertical(accent.Opacity(0.5), accent.Opacity(0))`（`:188-191`），
  * 竖向变化的只有 alpha，一张 Pixi 精灵画不出来；渲染层用「一层均匀 alpha 的 `argonCircleBorder` + 这一层」两层同色叠出来（算式见 `osuFeedbackCurves.ts` 的 `splitVerticalAlpha`）。
+ * 厚度档同 `argonCircleBorder`，两层在同一时刻用同一档。
  */
-export function argonCircleBorderFade(): string {
+export function argonCircleBorderFade(bank = 0): string {
   const c = DIAMETER / 2
+  const thickness = borderBankThickness(bank)
   const g = linearGradient(
     'bf',
     [
@@ -181,7 +218,7 @@ export function argonCircleBorderFade(): string {
     ],
     90,
   )
-  return svgDataUri(DIAMETER, DIAMETER, defs(g.defs) + ring(c, c, DIAMETER / 2 - BORDER_THICKNESS / 2, g.ref, BORDER_THICKNESS))
+  return svgDataUri(DIAMETER, DIAMETER, defs(g.defs) + ring(c, c, DIAMETER / 2 - thickness / 2, g.ref, thickness))
 }
 
 /** 闪光（`FlashPiece`，`:243-271`）：直径 `OBJECT_RADIUS`（64）的圆，`EdgeEffect` 是半径 `OBJECT_RADIUS × 1.2` 的发光（光效开，`:262-266`）。 */

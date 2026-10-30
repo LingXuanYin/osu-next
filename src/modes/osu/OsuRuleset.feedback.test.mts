@@ -8,7 +8,7 @@ import { parseBeatmap } from '../../beatmap/parser.ts'
 import { OsuRuleset } from './OsuRuleset.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 
-function beatmap(objects: string[], timing = '0,500,4,2,0,50,1,0') {
+function beatmap(objects: string[], timing = '0,500,4,2,0,50,1,0', circleSize = 5) {
   return parseBeatmap(
     `osu file format v14
 
@@ -18,7 +18,7 @@ StackLeniency: 0.7
 
 [Difficulty]
 HPDrainRate:5
-CircleSize:5
+CircleSize:${circleSize}
 OverallDifficulty:5
 ApproachRate:5
 SliderMultiplier:1.4
@@ -353,4 +353,27 @@ test('beatmapOrder：谱面里的下标；滑条头与滑条同值；圆、滑�
     r.spinnerStates.map((s) => [s.index, s.beatmapOrder]),
     [[0, 2]],
   )
+})
+
+// ---------------------------------------------------------------------------------------------
+// 转盘的物件缩放（17b S2b-F1）：判定文字的缩放取转盘自己的 HitObject.Scale，由谱面 CS 算
+// ---------------------------------------------------------------------------------------------
+
+test('转盘的物件缩放：= 谱面 CS 算的 Scale（OsuHitObject.cs:182 CalculateScaleFromCircleSize(CS, true)），与同一张谱面里圆的 Scale 一致，不依赖圆或滑条', () => {
+  // 手算（LegacyRulesetExtensions.cs:46-60）：Scale = (1 − 0.7 × (CS − 5) / 5) / 2 × 1.00041。
+  //   CS 3：(1 + 0.28) / 2 × 1.00041 = 0.64 × 1.00041 = 0.6402624；CS 5：0.5 × 1.00041 = 0.500205；CS 7：(1 − 0.28) / 2 × 1.00041 = 0.36 × 1.00041 = 0.3601476。
+  for (const [cs, want] of [
+    [3, 0.6402624],
+    [5, 0.500205],
+    [7, 0.3601476],
+  ] as const) {
+    const r = new OsuRuleset()
+    r.loadBeatmap(beatmap(['256,192,1000,12,0,2000,0:0:0:0:'], undefined, cs))
+    assert.equal(r.circleStates.length + r.sliderStates.length, 0, '前置：只有转盘')
+    assert.ok(Math.abs(r.spinnerStates[0]!.scale - want) < 1e-6, `CS ${cs} 的转盘缩放 ${r.spinnerStates[0]!.scale}，期望 ${want}`)
+  }
+  // 圆与转盘同一张谱面：两者的缩放一致（圆的 radius = 64 × Scale）。
+  const both = new OsuRuleset()
+  both.loadBeatmap(beatmap([circle(100, 100, 1000), '256,192,2000,12,0,3000,0:0:0:0:'], undefined, 3))
+  assert.ok(Math.abs(both.circleStates[0]!.radius / 64 - both.spinnerStates[0]!.scale) < 1e-6)
 })

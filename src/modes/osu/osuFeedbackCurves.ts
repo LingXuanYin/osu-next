@@ -298,6 +298,12 @@ export interface FollowCircleState {
   readonly alpha: number
 }
 
+/** 逐帧写进去的可复用读数（`followCircleInto` 的输出）。 */
+export interface FollowCircleStateOut {
+  scale: number
+  alpha: number
+}
+
 interface TweenSegment {
   readonly startMs: number
   readonly durationMs: number
@@ -316,8 +322,27 @@ function evalSegments(from: number, segments: readonly TweenSegment[], tMs: numb
   return value
 }
 
+/** 编译好的时间线的一步：这个事件处理完之后，scale、alpha 各自「从哪个值起、还剩哪些过渡」。 */
+interface FollowCircleStep {
+  readonly atMs: number
+  readonly scaleFrom: number
+  readonly scaleSegments: readonly TweenSegment[]
+  readonly alphaFrom: number
+  readonly alphaSegments: readonly TweenSegment[]
+}
+
 /**
- * 跟随圈在 `tMs` 的缩放与透明度。无事件时为「未抓取」：scale 1、alpha 0（`FollowCircle.cs:64-71`，`onHitObjectApplied` 的 ScaleTo(1).FadeOut()）。
+ * 跟随圈的编译结果：事件按时间排好序、逐个折叠，每个事件处理完的状态存一份快照。事件不变就不用重编，逐帧用 `followCircleInto` 只读（没有排序、没有 map、没有新数组）。
+ * `kinds` / `times` 是编译时的输入（调用方给的顺序），`followCircleTimelineMatches` 用它们判断事件有没有变。
+ */
+export interface FollowCircleTimeline {
+  readonly kinds: readonly FollowCircleEventKind[]
+  readonly times: readonly number[]
+  readonly steps: readonly FollowCircleStep[]
+}
+
+/**
+ * 跟随圈事件折叠成时间线（只在事件变了的时候调用，会分配；逐帧读用 `followCircleInto`）。无事件时为「未抓取」：scale 1、alpha 0（`FollowCircle.cs:64-71`，`onHitObjectApplied` 的 ScaleTo(1).FadeOut()）。
  * 事件按时间逐个折叠：每个事件只冻结并替换它实际改动的属性（替换规则同 `shakeOffsetAt`，framework 按属性分组：`TargetGroupingTransformTracker.cs:121-151`）。
  *   press / release / end 同时改 scale 与 alpha，各自先冻结两条属性的当前值；tick 只在脉冲时改 scale（`DefaultFollowCircle.cs:62` 的 `if` 不成立时不调用 ScaleTo，
  *   所以不脉冲的 tick 不切断在途的 scale，也不动 alpha）。
@@ -329,18 +354,20 @@ function evalSegments(from: number, segments: readonly TweenSegment[], tMs: numb
  *   tick    `DefaultFollowCircle.cs:60-68` / `ArgonFollowCircle.cs:89-97`：只有当前 Scale.X ≥ 2.4·0.98 才脉冲：
  *           ScaleTo(2.4·1.08, 40, OutQuint).Then().ScaleTo(2.4, 200, OutQuint)。
  */
-export function followCircleAt(events: readonly FollowCircleEvent[], tMs: number): FollowCircleState {
+export function compileFollowCircle(events: readonly FollowCircleEvent[]): FollowCircleTimeline {
+  const kinds = events.map((e) => e.kind)
+  const times = events.map((e) => e.timeMs)
   const ordered = events
     .map((event, index) => ({ event, index }))
     .sort((a, b) => a.event.timeMs - b.event.timeMs || a.index - b.index)
     .map((x) => x.event)
+  const steps: FollowCircleStep[] = []
   let scaleFrom = 1
   let alphaFrom = 0
   let scaleSegments: TweenSegment[] = []
   let alphaSegments: TweenSegment[] = []
   let ended = false
   for (const ev of ordered) {
-    if (ev.timeMs > tMs) break
     if (ended) continue
     const t = ev.timeMs
     const scaleNow = evalSegments(scaleFrom, scaleSegments, t)
@@ -380,8 +407,40 @@ export function followCircleAt(events: readonly FollowCircleEvent[], tMs: number
         }
         break
     }
+    steps.push({ atMs: t, scaleFrom, scaleSegments: scaleSegments.slice(), alphaFrom, alphaSegments: alphaSegments.slice() })
   }
-  return { scale: evalSegments(scaleFrom, scaleSegments, tMs), alpha: evalSegments(alphaFrom, alphaSegments, tMs) }
+  return { kinds, times, steps }
+}
+
+/** 事件列表（按调用方给的顺序）和编译时的输入逐项相同吗：相同就不用重编。不分配。 */
+export function followCircleTimelineMatches(timeline: FollowCircleTimeline, events: readonly FollowCircleEvent[]): boolean {
+  if (timeline.kinds.length !== events.length) return false
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i]!
+    if (timeline.kinds[i] !== e.kind || timeline.times[i] !== e.timeMs) return false
+  }
+  return true
+}
+
+/** 跟随圈在 `tMs` 的缩放与透明度，写进 `out`：取最后一个时刻不晚于 `tMs` 的快照，从它的起点值与剩余过渡读出。不分配。 */
+export function followCircleInto(timeline: FollowCircleTimeline, tMs: number, out: FollowCircleStateOut): void {
+  const steps = timeline.steps
+  let i = steps.length - 1
+  while (i >= 0 && steps[i]!.atMs > tMs) i--
+  if (i < 0) {
+    out.scale = 1
+    out.alpha = 0
+    return
+  }
+  const step = steps[i]!
+  out.scale = evalSegments(step.scaleFrom, step.scaleSegments, tMs)
+  out.alpha = evalSegments(step.alphaFrom, step.alphaSegments, tMs)
+}
+
+export function followCircleAt(events: readonly FollowCircleEvent[], tMs: number): FollowCircleState {
+  const out: FollowCircleStateOut = { scale: 1, alpha: 0 }
+  followCircleInto(compileFollowCircle(events), tMs, out)
+  return out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -424,6 +483,9 @@ export function judgementTextFor(variant: JudgementVariant, result: HitResult): 
   }
 }
 
+/** 去掉 readonly：`writeJudgementText` 逐帧写进同一个对象。 */
+export type MutableJudgementTextState = { -readonly [K in keyof JudgementTextState]: JudgementTextState[K] }
+
 export interface JudgementTextState {
   readonly text: string
   /** 判定组件本体（文字 + 背景）的透明度、缩放、纵向偏移（osu!px）与旋转（度）。 */
@@ -447,42 +509,40 @@ export interface JudgementTextState {
  *   argon 命中：`ArgonJudgementPiece.cs:88-93` 文字 FadeInFromZero(300, OutQuint)，ScaleTo(1) 瞬时，ScaleTo(1.2, 1800, OutQuint)。
  *   argon miss：`ArgonJudgementPiece.cs:73-85`，动作同 default miss，但 Argon 的 miss 直接在本体上做（不改文字透明度）。
  */
-export function judgementTextAt(variant: JudgementVariant, result: HitResult, hitMs: number, tMs: number): JudgementTextState | null {
+export function writeJudgementText(out: MutableJudgementTextState, variant: JudgementVariant, result: HitResult, hitMs: number, tMs: number): boolean {
   const text = judgementTextFor(variant, result)
-  if (text === null || tMs < hitMs) return null
-  const pieceAlpha = tweenValue(1, 0, hitMs, 800, EASE_NONE, tMs)
+  if (text === null || tMs < hitMs) return false
+  out.text = text
+  out.pieceAlpha = tweenValue(1, 0, hitMs, 800, EASE_NONE, tMs)
   if (isMiss(result)) {
-    const pieceScale = tweenValue(1.6, 1, hitMs, 100, EASE_IN, tMs)
-    const pieceOffsetY = tweenValue(0, 100, hitMs, 800, EASE_IN_QUINT, tMs)
-    const pieceRotationDeg = tweenValue(0, 40, hitMs, 800, EASE_IN_QUINT, tMs)
-    if (variant === 'argon') {
-      return { text, pieceAlpha, pieceScale, pieceOffsetY, pieceRotationDeg, textAlpha: 1, textScaleX: 1, textScaleY: 1 }
-    }
-    return { text, pieceAlpha, pieceScale, pieceOffsetY, pieceRotationDeg, textAlpha: 1, textScaleX: 0.85, textScaleY: 1 }
+    out.pieceScale = tweenValue(1.6, 1, hitMs, 100, EASE_IN, tMs)
+    out.pieceOffsetY = tweenValue(0, 100, hitMs, 800, EASE_IN_QUINT, tMs)
+    out.pieceRotationDeg = tweenValue(0, 40, hitMs, 800, EASE_IN_QUINT, tMs)
+    out.textAlpha = 1
+    out.textScaleX = variant === 'argon' ? 1 : 0.85
+    out.textScaleY = 1
+    return true
   }
+  out.pieceScale = 1
+  out.pieceOffsetY = 0
+  out.pieceRotationDeg = 0
   if (variant === 'argon') {
     const textScale = tweenValue(1, 1.2, hitMs, 1800, EASE_OUT_QUINT, tMs)
-    return {
-      text,
-      pieceAlpha,
-      pieceScale: 1,
-      pieceOffsetY: 0,
-      pieceRotationDeg: 0,
-      textAlpha: tweenValue(0, 1, hitMs, 300, EASE_OUT_QUINT, tMs),
-      textScaleX: textScale,
-      textScaleY: textScale,
-    }
+    out.textAlpha = tweenValue(0, 1, hitMs, 300, EASE_OUT_QUINT, tMs)
+    out.textScaleX = textScale
+    out.textScaleY = textScale
+    return true
   }
-  return {
-    text,
-    pieceAlpha,
-    pieceScale: 1,
-    pieceOffsetY: 0,
-    pieceRotationDeg: 0,
-    textAlpha: 1,
-    textScaleX: tweenValue(0.8, 1.2, hitMs, 1800, EASE_OUT_QUINT, tMs),
-    textScaleY: 1,
-  }
+  out.textAlpha = 1
+  out.textScaleX = tweenValue(0.8, 1.2, hitMs, 1800, EASE_OUT_QUINT, tMs)
+  out.textScaleY = 1
+  return true
+}
+
+/** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `writeJudgementText`，不分配。 */
+export function judgementTextAt(variant: JudgementVariant, result: HitResult, hitMs: number, tMs: number): JudgementTextState | null {
+  const out: MutableJudgementTextState = { text: '', pieceAlpha: 0, pieceScale: 1, pieceOffsetY: 0, pieceRotationDeg: 0, textAlpha: 1, textScaleX: 1, textScaleY: 1 }
+  return writeJudgementText(out, variant, result, hitMs, tMs) ? out : null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -539,18 +599,26 @@ export interface ArgonTickMissState {
  *   - 只对 LargeTickMiss、IgnoreMiss 成立（`OsuArgonSkinTransformer.cs:36-38` 的路由），其他判定返回 null。
  *   - `tMs < missMs`（判定时刻之前）返回 null。
  */
+export function writeArgonTickMiss(out: { scale: number; alpha: number }, result: HitResult, missMs: number, tMs: number): boolean {
+  if (result !== HitResult.LargeTickMiss && result !== HitResult.IgnoreMiss) return false
+  if (tMs < missMs) return false
+  out.scale = tweenValue(1.4, 1, missMs, 150, EASE_OUT, tMs)
+  out.alpha = tweenValue(1, 0, missMs, 600, EASE_NONE, tMs)
+  return true
+}
+
+/** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `writeArgonTickMiss`，不分配。 */
 export function argonTickMissAt(result: HitResult, missMs: number, tMs: number): ArgonTickMissState | null {
-  if (result !== HitResult.LargeTickMiss && result !== HitResult.IgnoreMiss) return null
-  if (tMs < missMs) return null
-  return {
-    scale: tweenValue(1.4, 1, missMs, 150, EASE_OUT, tMs),
-    alpha: tweenValue(1, 0, missMs, 600, EASE_NONE, tMs),
-  }
+  const out = { scale: 1, alpha: 1 }
+  return writeArgonTickMiss(out, result, missMs, tMs) ? out : null
 }
 
 // ---------------------------------------------------------------------------------------------
 // Argon 命中圈命中后的变换
 // ---------------------------------------------------------------------------------------------
+
+/** 去掉 readonly：`writeArgonHitCircle` 逐帧写进同一个对象。 */
+export type MutableArgonHitCircleState = { -readonly [K in keyof ArgonHitCircleState]: ArgonHitCircleState[K] }
 
 export interface ArgonHitCircleState {
   /** 圈内数字（`:174` FadeOut(75)）。 */
@@ -573,26 +641,41 @@ export interface ArgonHitCircleState {
 }
 
 /** `ArgonMainCirclePiece.cs:158-233` 的击中分支（`BeginAbsoluteSequence(HitStateUpdateTime)` 起算，`:160`）。 */
-export function argonHitCircleAt(hitMs: number, hitLighting: boolean, tMs: number): ArgonHitCircleState {
+export function writeArgonHitCircle(out: MutableArgonHitCircleState, hitMs: number, hitLighting: boolean, tMs: number): void {
   const shrink = 0.8 // :170 shrink_size
   const outerDelay = 150 / 12 // :204 BeginDelayedSequence(flash_in_duration / 12)
-  const flashAlpha = hitLighting
+  out.flashAlpha = hitLighting
     ? tweenValue(0, 1, hitMs, 150, EASE_OUT_QUINT, tMs) // :216-217
     : tMs < hitMs + 150
       ? tweenValue(0, 1, hitMs, 150, EASE_OUT_QUINT, tMs) // :224
       : tweenValue(1, 0, hitMs + 150, 150, EASE_OUT_QUINT, tMs) // :225-226
-  return {
-    numberAlpha: tweenValue(1, 0, hitMs, 75, EASE_NONE, tMs),
-    fillAlpha: tweenValue(1, 0, hitMs, 150, EASE_OUT_QUINT, tMs),
-    borderSizeRatio: tweenValue(1, shrink, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs),
-    kiaiSizeRatio: tweenValue(1, shrink, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs),
-    kiaiAlpha: tweenValue(1, 0, hitMs, 150, EASE_OUT_QUINT, tMs),
-    outerGradientSizeRatio: tweenValue(1, shrink, hitMs + outerDelay, 400, EASE_OUT_ELASTIC_HALF, tMs),
-    outerGradientWhite: tweenValue(0, 1, hitMs + outerDelay, 80, EASE_NONE, tMs),
-    outerGradientAlpha: tweenValue(1, 0, hitMs + outerDelay + 80, 150, EASE_NONE, tMs),
-    flashAlpha,
-    wholeAlpha: tweenValue(1, 0, hitMs, hitLighting ? 800 : 640, EASE_OUT_QUAD, tMs),
+  out.numberAlpha = tweenValue(1, 0, hitMs, 75, EASE_NONE, tMs)
+  out.fillAlpha = tweenValue(1, 0, hitMs, 150, EASE_OUT_QUINT, tMs)
+  out.borderSizeRatio = tweenValue(1, shrink, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs)
+  out.kiaiSizeRatio = tweenValue(1, shrink, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs)
+  out.kiaiAlpha = tweenValue(1, 0, hitMs, 150, EASE_OUT_QUINT, tMs)
+  out.outerGradientSizeRatio = tweenValue(1, shrink, hitMs + outerDelay, 400, EASE_OUT_ELASTIC_HALF, tMs)
+  out.outerGradientWhite = tweenValue(0, 1, hitMs + outerDelay, 80, EASE_NONE, tMs)
+  out.outerGradientAlpha = tweenValue(1, 0, hitMs + outerDelay + 80, 150, EASE_NONE, tMs)
+  out.wholeAlpha = tweenValue(1, 0, hitMs, hitLighting ? 800 : 640, EASE_OUT_QUAD, tMs)
+}
+
+/** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `writeArgonHitCircle`，不分配。 */
+export function argonHitCircleAt(hitMs: number, hitLighting: boolean, tMs: number): ArgonHitCircleState {
+  const out: MutableArgonHitCircleState = {
+    numberAlpha: 1,
+    fillAlpha: 1,
+    borderSizeRatio: 1,
+    kiaiSizeRatio: 1,
+    kiaiAlpha: 1,
+    outerGradientSizeRatio: 1,
+    outerGradientWhite: 0,
+    outerGradientAlpha: 1,
+    flashAlpha: 0,
+    wholeAlpha: 1,
   }
+  writeArgonHitCircle(out, hitMs, hitLighting, tMs)
+  return out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -623,9 +706,18 @@ export interface ArgonBorderColourState {
  *   - RGB 在线性空间里插值（`Interpolation.cs:249-281`），上下两端相同，所以边框只有一个混合比例 p，竖向只有 alpha 在变。
  * `tMs < hitMs` 时 p = 0（纯白、alpha 1）。
  */
-export function argonBorderColourAt(hitMs: number, tMs: number): ArgonBorderColourState {
+export function writeArgonBorderColour(out: { colourMix: number; topAlpha: number; bottomAlpha: number }, hitMs: number, tMs: number): void {
   const p = tweenValue(0, 1, hitMs, ARGON_BORDER_FADE_MS, EASE_NONE, tMs)
-  return { colourMix: p, topAlpha: 1 - 0.5 * p, bottomAlpha: 1 - p }
+  out.colourMix = p
+  out.topAlpha = 1 - 0.5 * p
+  out.bottomAlpha = 1 - p
+}
+
+/** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `writeArgonBorderColour`，不分配。 */
+export function argonBorderColourAt(hitMs: number, tMs: number): ArgonBorderColourState {
+  const out = { colourMix: 0, topAlpha: 1, bottomAlpha: 1 }
+  writeArgonBorderColour(out, hitMs, tMs)
+  return out
 }
 
 /**
@@ -634,9 +726,21 @@ export function argonBorderColourAt(hitMs: number, tMs: number): ArgonBorderColo
  *   y = 1：flat = bottomAlpha；y = 0：1 − (1 − bottom)·(1 − g) = top，解得 g = (top − bottom) / (1 − bottom)。
  * 要求 `topAlpha >= bottomAlpha`；`bottomAlpha = 1`（整条都是 1）时 gradient 取 0。
  */
+export function splitVerticalAlphaInto(out: { flat: number; gradient: number }, topAlpha: number, bottomAlpha: number): void {
+  if (bottomAlpha >= 1) {
+    out.flat = 1
+    out.gradient = 0
+    return
+  }
+  out.flat = bottomAlpha
+  out.gradient = (topAlpha - bottomAlpha) / (1 - bottomAlpha)
+}
+
+/** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `splitVerticalAlphaInto`，不分配。 */
 export function splitVerticalAlpha(topAlpha: number, bottomAlpha: number): { flat: number; gradient: number } {
-  if (bottomAlpha >= 1) return { flat: 1, gradient: 0 }
-  return { flat: bottomAlpha, gradient: (topAlpha - bottomAlpha) / (1 - bottomAlpha) }
+  const out = { flat: 1, gradient: 0 }
+  splitVerticalAlphaInto(out, topAlpha, bottomAlpha)
+  return out
 }
 
 /**
@@ -737,13 +841,18 @@ export function drawArgonRingExplosion(spec: ArgonRingExplosionSpec, random: () 
 const ARGON_RING_START_RATIO = 0.3
 
 /** 一个环在 `tMs` 相对判定中心的位置（osu!px）：`:156-159` 瞬时放到 0.3 倍距离处，`:161-164` 再 600 ms OutQuint 飞到完整距离。 */
-export function argonRingPositionAt(directionRad: number, distance: number, hitMs: number, tMs: number): { x: number; y: number } {
+export function writeArgonRingPosition(out: { x: number; y: number }, directionRad: number, distance: number, hitMs: number, tMs: number): void {
   const endX = Math.cos(directionRad) * distance
   const endY = Math.sin(directionRad) * distance
-  return {
-    x: tweenValue(endX * ARGON_RING_START_RATIO, endX, hitMs, 600, EASE_OUT_QUINT, tMs),
-    y: tweenValue(endY * ARGON_RING_START_RATIO, endY, hitMs, 600, EASE_OUT_QUINT, tMs),
-  }
+  out.x = tweenValue(endX * ARGON_RING_START_RATIO, endX, hitMs, 600, EASE_OUT_QUINT, tMs)
+  out.y = tweenValue(endY * ARGON_RING_START_RATIO, endY, hitMs, 600, EASE_OUT_QUINT, tMs)
+}
+
+/** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `writeArgonRingPosition`，不分配。 */
+export function argonRingPositionAt(directionRad: number, distance: number, hitMs: number, tMs: number): { x: number; y: number } {
+  const out = { x: 0, y: 0 }
+  writeArgonRingPosition(out, directionRad, distance, hitMs, tMs)
+  return out
 }
 
 /** 环爆整体的透明度（`:167` `FadeOutFromOne(1000, OutQuint)`）；还要乘判定本体的淡出（`judgementTextAt().pieceAlpha`，`:88`）。 */
