@@ -120,3 +120,7 @@
    - 乙 1：开浏览器，不等 32d。只改端到端的 helper 与 spec，跟上 D352；重跑受影响的 spec（DT、HT、AS、WU 的局，回放失败扫频），带拔线。之后连同甲段、甲段 2 一起并进集成分支。
    - 乙 2：设置页的偏移控件、建议值、向导，等 32d 并入。
    - 乙 1 排进浏览器队列。
+
+## 乙 1 brief（2026-10-30，leader）
+
+- [brief](../lane-reports-2026-10-01/09b-evidence/segB1-brief.md)：只改 `tests/`，先在改动之前跑一遍拿到红的清单，对照 `notes-e2e-todo.txt` 的预言；helper 的 L 项乘此刻速率、暂停的 rate 0 锚点往前找；24d 判别量按实测样本重定线；回放失败扫频那条要抓到 M-D13；拔线四根以上；回归加 `gameplay-rate-wiring`、`32b-settings-reach-game`。端口 42520，haiku max，浏览器队列 32。
