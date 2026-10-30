@@ -40,3 +40,8 @@
 ## 补充（2026-10-30，leader，25e 第一阶段审查）
 
 - Argon 键区的按下反馈读 25e 给出的「这一列的动作按下」（D380），不再读长条是否按住。官方每次按下都亮（`ArgonKeyArea.cs:184-230`），回放时照样亮。
+
+## 第一阶段派发（2026-10-30，leader）
+
+- 只读：Argon 各部件的规则表、本仓现状、设计与分段。haiku max，借 leader 工作树只读，笔记写进 `.tmp/20j/`。[brief](../lane-reports-2026-10-01/20j-evidence/seg1-brief.md)。
+- 接线仍排在 39h 之后（同改 `ManiaPlayfieldRenderer.ts`）。纯函数放新文件的那一段，审过第一阶段后可以先做。
