@@ -150,3 +150,20 @@ test('isExhausted() 在最后一帧被喂完之后变真', () => {
   player.advanceTo(ruleset, 10)
   assert.equal(player.isExhausted(), true)
 })
+
+test('frames 对外只读：暴露同一批帧（27-3b 算逐帧时刻表用），类型上是 readonly 数组', () => {
+  const frames = [
+    { timeMs: 10, action: { timeMs: 10 } },
+    { timeMs: 20, action: { timeMs: 20 } },
+  ]
+  const player = new ReplayPlayer(frames, () => {})
+  assert.deepEqual(
+    player.frames.map((f) => f.timeMs),
+    [10, 20],
+  )
+  // 类型层检查（tsc -p tsconfig.unit.json 会查这一行）：readonly 数组不能赋给可变数组
+  // @ts-expect-error frames 的类型是 readonly 数组，不允许当作可变数组使用
+  const mutable: { timeMs: number; action: unknown }[] = player.frames
+  assert.equal(mutable.length, 2)
+})
+
