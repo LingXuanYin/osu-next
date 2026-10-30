@@ -327,10 +327,12 @@ test('seek：接盘在移动中的时刻回退——catcherX 必须重新积分�
 
   // 26d 号票：`seekTo()` 前跳尾巴改成按 1000/60ms 真实分步（见 `CatchRuleset.seekTo` 头注释），
   // `catcherXAtM` 因此是 12 次小步长浮点累加的结果，与 `fresh.catcherX`（`advance(0)`+单次
-  // `advance(M)` 两次调用、一次乘法）在 1e-9 量级上有浮点求和顺序差异——改用容差比较，不是放宽
-  // 判据本身（两者数学期望值恒等，见方法头注释"接盘物理是线性积分,子步长求和只要没有钳位/
-  // hyperdash 越过边界就与整段一次积分同值"）。
-  const EPSILON = 1e-6
+  // `advance(M)` 两次调用）有舍入差异——改用容差比较，不是放宽判据本身（两者数学期望值恒等，见方法头注释
+  // "接盘物理是线性积分,子步长求和只要没有钳位/hyperdash 越过边界就与整段一次积分同值"）。
+  // 19i 段 B：接盘位置改为 float32 之后，两者的舍入差异是几个 float ulp：X≈356 时 ulp 为 3.05e-5，
+  // 实测两者相差 1.22e-4（4 个 ulp）。旧容差 1e-6 不再覆盖它，改为 1e-3（约 33 个 ulp）。M6 要抓的是漏重放，
+  // 变异后实测 catcherX 为 512、判据期望 356，相差 156 px，1e-3 仍远小于它。逐位一致的判据见 `CatchRuleset.float.test.mts`（B2、B3）。
+  const EPSILON = 1e-3
   assert.ok(
     Math.abs(catcherXAtM - fresh.catcherX) < EPSILON,
     `M6：去掉 resyncCatcherPosition 会让 catcherX 原样保留在回退前的位置,而不是重新积分到 M（实际 ${catcherXAtM} vs ${fresh.catcherX}）`,
