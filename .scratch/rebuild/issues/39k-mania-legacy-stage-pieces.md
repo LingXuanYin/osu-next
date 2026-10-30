@@ -54,3 +54,7 @@
 ## 补充（2026-10-30，leader，25e 第一阶段审查）
 
 - 旧版键位区（`LegacyKeyArea.cs:92-108`：按下立即换按下图，松开后延迟 `LegacyHitExplosion.FADE_IN_DURATION` 复原）与列光都读 25e 给出的「这一列的动作按下」（D380），回放时照样亮。
+
+## 范围追加（2026-10-30，leader，DEBTS D394）
+
+- **导入皮肤的按键图竖向锚点**：官方的按键图贴在列底、向上画（`LegacyKeyArea.cs:53`、`:86-87`；按键区是 `Column.cs:98` 的整列高子元素）；向上滚动时翻转锚点与竖向缩放（`:80-82`）。本仓的按键图顶边贴在判定线上、向下画（`ManiaPlayfieldRenderer.ts` 的 `ensureKeyStrips`、`renderKeyStrips`）。照官方改，端到端用图高不等于判定线到列底距离的按键图读像素，拔线要红。出处见 [39h 票面「第二阶段审查」](39h-mania-legacy-skin-columns.md) 裁定 2。

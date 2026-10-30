@@ -121,3 +121,35 @@
 - 回归：`39b-imported-skin-gameplay`、`39c-mania-skin`、`39d-mania-legacy-texture-sizes`、`39d-default-skin-unaffected`、`36c-gameplay-framebuffer`、`gameplay-four-modes`、`22d-mania-rate-hit-windows`、`22h4-mania-cover`、`22h4-mania-exclusion`、`22h4-silver-rank`、`16c-gameplay-start-time`、`43p-songselect-leaderboard-look`，一个 spec 一份 JSON；检查链退出 0。
 
 第二阶段 [brief](../lane-reports-2026-10-01/39h-evidence/seg2-brief.md) 已写好（2026-10-28，leader），派发时给绝对路径。
+
+## 第二阶段审查（2026-10-30，leader；修复轮 1 已派）
+
+实现方交回时 `lane/39h` 未提交，只改了两份 spec（`39h-mania-legacy-skin-columns`、`39c-mania-skin`），没有改产品代码。证据在工作树的 `.tmp/39h/evidence/seg2/`，修复轮做完一起入库。
+
+**leader 复核**
+- 读 JSON：
+  - 整份 spec `--repeat-each 3` 为 30 条 expected、0 unexpected、0 flaky（`spec-x3-final.json`）；
+  - 39c 补夹具后 ×3 共 6 条全过；
+  - 回归 12 份逐份过，只有 39c 第一次 1 红。
+- 检查链日志：单测 5170 全过。
+- 拔线 e1–e10 各红，红的消息与用例对得上。e9（旧版门恒真）只由钩子断言报红，见裁定 3。
+- 亲眼看了第 3 轮截图：
+  - 4K：四列底色、四种音符色、按键色各在自己的列，白线止于判定线，最后一列右线在；
+  - 7K：中间列是 noteS 黄与 keyS 蓝；
+  - Version 2.5：每个空隙左端有白线，类型 2 列缺 `mania-key2`，回落成内置的半透明灰（R6）；
+  - 没导入皮肤：无底色、无列线，音符与按键是内置图。
+
+**裁定**
+1. **39c 夹具补 `mania-key2`，接受**：与「第二阶段的预期变化」第二条同一类。只补对应列类型的文件，探针与判据不动；夹具注释写了官方出处（`LegacyManiaColumnElement.cs:28-40`、`LegacyKeyArea.cs:38-42`）。
+2. **按键位置不在本票，登记 D394 → 39k**：
+   - 实现方说官方的按键在判定线上方，因为在 `HitTargetInsetContainer` 里。这一条读错了。
+   - 官方：按键区是 `Column` 的整列高子元素（`Column.cs:98`），不在 `HitTargetInsetContainer` 里；向下滚动时，图的底边贴在列底、向上画（`LegacyKeyArea.cs:53`、`:86-87`）。
+   - 本仓：`ManiaPlayfieldRenderer.ts` 的 `ensureKeyStrips` 把锚点设在顶边，`renderKeyStrips` 放在判定线上，向下画。
+   - 两者只在图高正好等于判定线到列底的距离时一致。这是 39h 之前的写法（6af6f4e5，2026-09-09）；39d 修复轮 3 只定了宽度。
+3. **「没导入皮肤」那条要有像素判据**，修复轮 1：
+   - spec 头注释说判据以像素为准，这条只有钩子判据，e9 也只由钩子报红。
+   - 要加两条像素判据：列边界没有白色列线；列中心与舞台外背景一致。
+   - e9 要由像素断言报红；这条用例 ×3、整份 ×1、检查链退出 0。
+4. 舞台上的灰色横线：实现方推断是小节线，没核过。不影响本票的判据，不追。
+
+修复轮 1 交给同一个实现方，浏览器通道仍归 39h。
