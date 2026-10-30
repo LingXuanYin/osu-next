@@ -261,3 +261,28 @@
 6. **导入皮肤只有 `hitcircleoverlay`、没有 `hitcircle` 时走内置外观**：官方 `OsuLegacySkinTransformer.cs:19`、`:43`、`:203-204` 也是有 `hitcircle` 才出旧版圈，没有时回落到默认皮肤。本仓的默认皮肤是内置外观（classic 资源不能用，39f 裁定 4 同一取舍）。不登记。
 7. **判定层每帧遍历全部物件**：不分配，O(物件数)。长谱的开销在 S3 量（S2a 裁定 7）。
 8. **留给 S3 浏览器段**：字重、加色在真实 GPU 上的观感（kiai、环爆、圆点、跟随圈），折返箭头画在球与跟随圈之下的层次，跟随圈结束动画的后半段被滑条 240 ms 淡出截掉（官方 `DrawableSlider.cs:355-365` 同样 240 ms）。
+
+## S2b-F1 审查（2026-10-30，leader）
+
+实现方（sonnet xhigh，同一位）的报告写在返回文本里。S2b 与本轮的证据入库在 [17b-evidence/s2b/](../lane-reports-2026-10-01/17b-evidence/s2b/)（`fix1/` 是本轮：拔线、检查链、边框分档的偏差表）。代码由 leader 按路径提交：`lane/17b` = `e2e20853`（12 个文件）。
+
+**交付**（对应「S2b 审查」裁定 5 的六条）
+1. 内置滑条尾不画圆（`DrawableSliderTail.cs:65` 的 `Empty()`）；导入皮肤那一路不变。`tests/` 里只有 `39d-osu-legacy-texture-sizes.spec.ts` 涉及尾的圆，都走导入皮肤。
+2. 只有转盘的谱面，判定文字缩放取谱面 CS：`OsuRuleset.ts` 的转盘状态加了只读 `scale`（`OsuHitObject.cs:182` 对所有 osu 物件按 CS 算，`DrawableOsuJudgement.cs:59` 用它）。
+3. 每帧不分配：跟随圈时间线在事件列表变了才编译，逐帧只读；判定层与命中圈各层改成写进复用对象；`find` 闭包换成下标循环。节点测试在 15 个会新建数组的方法上装探针，第二轮渲染调用数为 0（探针先对旧写法自检能抓到）。
+4. 边框粗细固定：边框与外渐变各做 6 档厚度纹理，每帧按外径比选最近一档，只换纹理。屏上边宽偏差最大 2.35%，不分档时是 −19.1%。
+5. 「kiai 在暂停期间没有压住」撤回：官方 `BeatSyncedContainer.cs:94-111` 时钟不在跑时不取新拍点，闪光的淡出随时钟冻结；本仓 kiai 是轨道时刻的纯函数，暂停时轨道时刻冻结，两者等价。
+6. 外渐变变白后的 9% 残留记为已知偏离，S3 视觉循环看。
+
+单测：feedback 38、curves 45、ruleset feedback 16、catalogue 11、failDrop 6；拔线 12 根全红；检查链退出 0，单测 5531/5531。
+
+**leader 复核**
+- 直接：五个单测文件逐文件复跑，116/116。
+- 回源：`OsuHitObject.cs:182`（`Scale` 由 CS 算）、`BeatSyncedContainer.cs:94-111`（`IsBeatSyncedWithTrack = Clock.IsRunning`，不在跑时不更新拍点）。
+- 读了厚度档的纹理生成（`osuTextures.ts`：第 k 档纹理里画 `BORDER_THICKNESS / r_k`，仍是无彩色、纯 ASCII 的 SVG）。
+
+**裁定**
+1. **接受**。
+2. **`OsuRuleset.ts` 加转盘 `scale`**：接受。超出 S2 只加谱面顺序字段的范围，但这是官方每个 osu 物件都有的属性，判定缩放离了它做不对。
+3. **厚度分档是近似**：接受。2.35% 在 1080p 下约 0.1 像素；每帧重画 Graphics 会分配，遮罩有模板开销。S3 视觉循环看换档有没有可见跳变。
+4. **S3**：[brief](../lane-reports-2026-10-01/17b-evidence/s3-brief.md)，sonnet xhigh（端到端要先加一个逐物件的读数钩子，面广），排在浏览器队列 31。转盘完成态的几何归 17f（D406），S3 不测。
