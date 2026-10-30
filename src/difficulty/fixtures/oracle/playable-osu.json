@@ -14,11 +14,15 @@
   "fixtures": {
     "src/difficulty/osu/fixtures/diffcalc-test.osu": "fb4586ae5fda057a19a578e1f3a0949b896231f7a789e795cab6fba9a12dda49",
     "src/difficulty/osu/fixtures/nan-slider.osu": "9bbbe3b75f1adcd211d0d66dd31c254ce4bddf4adea30b77fddf223381b6dcf7",
+    "src/difficulty/osu/fixtures/ow-catmull-bulb.osu": "0dc2ea44bdd296c744e26ed1fb644eb5b592c10e4add049baa8f468b3cda9b8e",
     "src/difficulty/osu/fixtures/ow-hidden-stack.osu": "e12e70a270bdb23472b2fd67d9b7ee13e9346b55bd1fafaeeb7aa9cda7157c34",
+    "src/difficulty/osu/fixtures/ow-old-stack-v5.osu": "9839b78110082b24a26dc92803c497bf6333fd6dc211b283ba7b57d33750802a",
+    "src/difficulty/osu/fixtures/ow-old-stack-v6.osu": "1f6a5c0e2db0dc9c1ef8f764f0cd4d6ddf7bbc5b0613653e1484d95d07a371ef",
+    "src/difficulty/osu/fixtures/ow-parse-limits.osu": "df077374afb80bf2630a8810fba07443f370a227c163f9defe1f6ecbc64aa968",
     "src/difficulty/osu/fixtures/very-fast-slider.osu": "b0d3113dc907a6f75e9d5a94ab287be63d314f8757c3c638afa8ebd859af5d98",
     "src/difficulty/osu/fixtures/zero-length-sliders.osu": "b996b818fac574c4d00756a0e185f08bd3f05d2479908e6ce639751caac76560"
   },
-  "jobCount": 15,
+  "jobCount": 27,
   "jobs": [
     {
       "fixture": "src/difficulty/osu/fixtures/diffcalc-test.osu",
@@ -534,6 +538,84 @@
       ]
     },
     {
+      "fixture": "src/difficulty/osu/fixtures/ow-catmull-bulb.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 7,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"Slider","startTime":1000,"endTime":1800,"x":100,"y":100,"stackHeight":0,"radius":36.49495315551758,"endX":244.49165,"endY":135.59348},
+        {"type":"Slider","startTime":3000,"endTime":3480,"x":300,"y":100,"stackHeight":0,"radius":36.49495315551758,"endX":390.9598,"endY":39.360146},
+        {"type":"Slider","startTime":5000,"endTime":5480,"x":400,"y":100,"stackHeight":0,"radius":36.49495315551758,"endX":477.2787,"endY":71.51913},
+        {"type":"Slider","startTime":7000,"endTime":7480,"x":100,"y":250,"stackHeight":0,"radius":36.49495315551758,"endX":205.8587,"endY":212.852},
+        {"type":"Slider","startTime":9000,"endTime":10920,"x":100,"y":300,"stackHeight":0,"radius":36.49495315551758,"endX":100,"endY":300}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-catmull-bulb.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5.2,
+        "approachRate": 10,
+        "overallDifficulty": 9.8,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"Slider","startTime":1000,"endTime":1800,"x":100,"y":284,"stackHeight":0,"radius":31.116750717163086,"endX":244.49165,"endY":248.40652},
+        {"type":"Slider","startTime":3000,"endTime":3480,"x":300,"y":284,"stackHeight":0,"radius":31.116750717163086,"endX":390.9598,"endY":344.63986},
+        {"type":"Slider","startTime":5000,"endTime":5480,"x":400,"y":284,"stackHeight":0,"radius":31.116750717163086,"endX":477.2787,"endY":312.48087},
+        {"type":"Slider","startTime":7000,"endTime":7480,"x":100,"y":134,"stackHeight":0,"radius":31.116750717163086,"endX":205.8587,"endY":171.148},
+        {"type":"Slider","startTime":9000,"endTime":10920,"x":100,"y":84,"stackHeight":0,"radius":31.116750717163086,"endX":100,"endY":84}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-catmull-bulb.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2,
+        "approachRate": 4.5,
+        "overallDifficulty": 3.5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"Slider","startTime":1000,"endTime":1800,"x":100,"y":100,"stackHeight":0,"radius":45.45862579345703,"endX":244.49165,"endY":135.59348},
+        {"type":"Slider","startTime":3000,"endTime":3480,"x":300,"y":100,"stackHeight":0,"radius":45.45862579345703,"endX":390.9598,"endY":39.360146},
+        {"type":"Slider","startTime":5000,"endTime":5480,"x":400,"y":100,"stackHeight":0,"radius":45.45862579345703,"endX":477.2787,"endY":71.51913},
+        {"type":"Slider","startTime":7000,"endTime":7480,"x":100,"y":250,"stackHeight":0,"radius":45.45862579345703,"endX":205.8587,"endY":212.852},
+        {"type":"Slider","startTime":9000,"endTime":10920,"x":100,"y":300,"stackHeight":0,"radius":45.45862579345703,"endX":100,"endY":300}
+      ]
+    },
+    {
       "fixture": "src/difficulty/osu/fixtures/ow-hidden-stack.osu",
       "sourceRuleset": "osu",
       "targetRuleset": "osu",
@@ -789,6 +871,375 @@
         {"type":"HitCircle","startTime":21425,"endTime":21425,"x":195,"y":190,"stackHeight":0,"radius":45.45862579345703},
         {"type":"HitCircle","startTime":21550,"endTime":21550,"x":140,"y":268,"stackHeight":0,"radius":45.45862579345703},
         {"type":"HitCircle","startTime":21675,"endTime":21675,"x":128,"y":174,"stackHeight":0,"radius":45.45862579345703}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-old-stack-v5.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 7,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 26,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":60,"y":60,"stackHeight":2,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":1150,"endTime":1150,"x":60,"y":60,"stackHeight":1,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":1300,"endTime":1300,"x":60,"y":60,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"Slider","startTime":2000,"endTime":2400,"x":200,"y":60,"stackHeight":0,"radius":36.49495315551758,"endX":300,"endY":60},
+        {"type":"HitCircle","startTime":2450,"endTime":2450,"x":300,"y":60,"stackHeight":-1,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":2600,"endTime":2600,"x":300,"y":60,"stackHeight":-2,"radius":36.49495315551758},
+        {"type":"Slider","startTime":3000,"endTime":3800,"x":100,"y":160,"stackHeight":0,"radius":36.49495315551758,"endX":100,"endY":160},
+        {"type":"HitCircle","startTime":3900,"endTime":3900,"x":200,"y":160,"stackHeight":-1,"radius":36.49495315551758},
+        {"type":"Slider","startTime":4500,"endTime":5300,"x":100,"y":260,"stackHeight":1,"radius":36.49495315551758,"endX":100,"endY":260},
+        {"type":"HitCircle","startTime":5350,"endTime":5350,"x":100,"y":260,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":6000,"endTime":6000,"x":400,"y":160,"stackHeight":1,"radius":36.49495315551758},
+        {"type":"Slider","startTime":6100,"endTime":6500,"x":400,"y":160,"stackHeight":1,"radius":36.49495315551758,"endX":500,"endY":160},
+        {"type":"HitCircle","startTime":6700,"endTime":6700,"x":400,"y":160,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":7500,"endTime":7500,"x":300,"y":300,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":9000,"endTime":9000,"x":300,"y":300,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"Slider","startTime":9500,"endTime":9900,"x":500,"y":300,"stackHeight":0,"radius":36.49495315551758,"endX":600,"endY":300},
+        {"type":"HitCircle","startTime":10500,"endTime":10500,"x":600,"y":300,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":11000,"endTime":11000,"x":700,"y":100,"stackHeight":1,"radius":36.49495315551758},
+        {"type":"Slider","startTime":11200,"endTime":11600,"x":700,"y":100,"stackHeight":0,"radius":36.49495315551758,"endX":800,"endY":100},
+        {"type":"Slider","startTime":12000,"endTime":12400,"x":100,"y":400,"stackHeight":1,"radius":36.49495315551758,"endX":200,"endY":400},
+        {"type":"Slider","startTime":12450,"endTime":12850,"x":100,"y":400,"stackHeight":0,"radius":36.49495315551758,"endX":200,"endY":400},
+        {"type":"HitCircle","startTime":13000,"endTime":13000,"x":900,"y":100,"stackHeight":1,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":13150,"endTime":13150,"x":902,"y":100,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":13300,"endTime":13300,"x":906,"y":100,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"Slider","startTime":14000,"endTime":15200,"x":100,"y":500,"stackHeight":0,"radius":36.49495315551758,"endX":200,"endY":500},
+        {"type":"HitCircle","startTime":15250,"endTime":15250,"x":200,"y":500,"stackHeight":-1,"radius":36.49495315551758}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-old-stack-v5.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5.2,
+        "approachRate": 10,
+        "overallDifficulty": 9.8,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 26,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":60,"y":324,"stackHeight":2,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":1150,"endTime":1150,"x":60,"y":324,"stackHeight":1,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":1300,"endTime":1300,"x":60,"y":324,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"Slider","startTime":2000,"endTime":2400,"x":200,"y":324,"stackHeight":0,"radius":31.116750717163086,"endX":300,"endY":324},
+        {"type":"HitCircle","startTime":2450,"endTime":2450,"x":300,"y":324,"stackHeight":-1,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":2600,"endTime":2600,"x":300,"y":324,"stackHeight":-2,"radius":31.116750717163086},
+        {"type":"Slider","startTime":3000,"endTime":3800,"x":100,"y":224,"stackHeight":0,"radius":31.116750717163086,"endX":100,"endY":224},
+        {"type":"HitCircle","startTime":3900,"endTime":3900,"x":200,"y":224,"stackHeight":-1,"radius":31.116750717163086},
+        {"type":"Slider","startTime":4500,"endTime":5300,"x":100,"y":124,"stackHeight":1,"radius":31.116750717163086,"endX":100,"endY":124},
+        {"type":"HitCircle","startTime":5350,"endTime":5350,"x":100,"y":124,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":6000,"endTime":6000,"x":400,"y":224,"stackHeight":1,"radius":31.116750717163086},
+        {"type":"Slider","startTime":6100,"endTime":6500,"x":400,"y":224,"stackHeight":1,"radius":31.116750717163086,"endX":500,"endY":224},
+        {"type":"HitCircle","startTime":6700,"endTime":6700,"x":400,"y":224,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":7500,"endTime":7500,"x":300,"y":84,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":9000,"endTime":9000,"x":300,"y":84,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"Slider","startTime":9500,"endTime":9900,"x":500,"y":84,"stackHeight":0,"radius":31.116750717163086,"endX":600,"endY":84},
+        {"type":"HitCircle","startTime":10500,"endTime":10500,"x":600,"y":84,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":11000,"endTime":11000,"x":700,"y":284,"stackHeight":1,"radius":31.116750717163086},
+        {"type":"Slider","startTime":11200,"endTime":11600,"x":700,"y":284,"stackHeight":0,"radius":31.116750717163086,"endX":800,"endY":284},
+        {"type":"Slider","startTime":12000,"endTime":12400,"x":100,"y":-16,"stackHeight":1,"radius":31.116750717163086,"endX":200,"endY":-16},
+        {"type":"Slider","startTime":12450,"endTime":12850,"x":100,"y":-16,"stackHeight":0,"radius":31.116750717163086,"endX":200,"endY":-16},
+        {"type":"HitCircle","startTime":13000,"endTime":13000,"x":900,"y":284,"stackHeight":1,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":13150,"endTime":13150,"x":902,"y":284,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":13300,"endTime":13300,"x":906,"y":284,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"Slider","startTime":14000,"endTime":15200,"x":100,"y":-116,"stackHeight":0,"radius":31.116750717163086,"endX":200,"endY":-116},
+        {"type":"HitCircle","startTime":15250,"endTime":15250,"x":200,"y":-116,"stackHeight":-1,"radius":31.116750717163086}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-old-stack-v5.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2,
+        "approachRate": 4.5,
+        "overallDifficulty": 3.5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 26,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":60,"y":60,"stackHeight":2,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":1150,"endTime":1150,"x":60,"y":60,"stackHeight":1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":1300,"endTime":1300,"x":60,"y":60,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"Slider","startTime":2000,"endTime":2400,"x":200,"y":60,"stackHeight":0,"radius":45.45862579345703,"endX":300,"endY":60},
+        {"type":"HitCircle","startTime":2450,"endTime":2450,"x":300,"y":60,"stackHeight":-1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":2600,"endTime":2600,"x":300,"y":60,"stackHeight":-2,"radius":45.45862579345703},
+        {"type":"Slider","startTime":3000,"endTime":3800,"x":100,"y":160,"stackHeight":0,"radius":45.45862579345703,"endX":100,"endY":160},
+        {"type":"HitCircle","startTime":3900,"endTime":3900,"x":200,"y":160,"stackHeight":-1,"radius":45.45862579345703},
+        {"type":"Slider","startTime":4500,"endTime":5300,"x":100,"y":260,"stackHeight":1,"radius":45.45862579345703,"endX":100,"endY":260},
+        {"type":"HitCircle","startTime":5350,"endTime":5350,"x":100,"y":260,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":6000,"endTime":6000,"x":400,"y":160,"stackHeight":2,"radius":45.45862579345703},
+        {"type":"Slider","startTime":6100,"endTime":6500,"x":400,"y":160,"stackHeight":1,"radius":45.45862579345703,"endX":500,"endY":160},
+        {"type":"HitCircle","startTime":6700,"endTime":6700,"x":400,"y":160,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":7500,"endTime":7500,"x":300,"y":300,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":9000,"endTime":9000,"x":300,"y":300,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"Slider","startTime":9500,"endTime":9900,"x":500,"y":300,"stackHeight":0,"radius":45.45862579345703,"endX":600,"endY":300},
+        {"type":"HitCircle","startTime":10500,"endTime":10500,"x":600,"y":300,"stackHeight":-1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":11000,"endTime":11000,"x":700,"y":100,"stackHeight":1,"radius":45.45862579345703},
+        {"type":"Slider","startTime":11200,"endTime":11600,"x":700,"y":100,"stackHeight":0,"radius":45.45862579345703,"endX":800,"endY":100},
+        {"type":"Slider","startTime":12000,"endTime":12400,"x":100,"y":400,"stackHeight":1,"radius":45.45862579345703,"endX":200,"endY":400},
+        {"type":"Slider","startTime":12450,"endTime":12850,"x":100,"y":400,"stackHeight":0,"radius":45.45862579345703,"endX":200,"endY":400},
+        {"type":"HitCircle","startTime":13000,"endTime":13000,"x":900,"y":100,"stackHeight":1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":13150,"endTime":13150,"x":902,"y":100,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":13300,"endTime":13300,"x":906,"y":100,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"Slider","startTime":14000,"endTime":15200,"x":100,"y":500,"stackHeight":0,"radius":45.45862579345703,"endX":200,"endY":500},
+        {"type":"HitCircle","startTime":15250,"endTime":15250,"x":200,"y":500,"stackHeight":-1,"radius":45.45862579345703}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-old-stack-v6.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 7,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 26,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":60,"y":60,"stackHeight":2,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":1150,"endTime":1150,"x":60,"y":60,"stackHeight":1,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":1300,"endTime":1300,"x":60,"y":60,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"Slider","startTime":2000,"endTime":2400,"x":200,"y":60,"stackHeight":0,"radius":36.49495315551758,"endX":300,"endY":60},
+        {"type":"HitCircle","startTime":2450,"endTime":2450,"x":300,"y":60,"stackHeight":-1,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":2600,"endTime":2600,"x":300,"y":60,"stackHeight":-2,"radius":36.49495315551758},
+        {"type":"Slider","startTime":3000,"endTime":3800,"x":100,"y":160,"stackHeight":0,"radius":36.49495315551758,"endX":100,"endY":160},
+        {"type":"HitCircle","startTime":3900,"endTime":3900,"x":200,"y":160,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"Slider","startTime":4500,"endTime":5300,"x":100,"y":260,"stackHeight":0,"radius":36.49495315551758,"endX":100,"endY":260},
+        {"type":"HitCircle","startTime":5350,"endTime":5350,"x":100,"y":260,"stackHeight":-1,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":6000,"endTime":6000,"x":400,"y":160,"stackHeight":2,"radius":36.49495315551758},
+        {"type":"Slider","startTime":6100,"endTime":6500,"x":400,"y":160,"stackHeight":1,"radius":36.49495315551758,"endX":500,"endY":160},
+        {"type":"HitCircle","startTime":6700,"endTime":6700,"x":400,"y":160,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":7500,"endTime":7500,"x":300,"y":300,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":9000,"endTime":9000,"x":300,"y":300,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"Slider","startTime":9500,"endTime":9900,"x":500,"y":300,"stackHeight":0,"radius":36.49495315551758,"endX":600,"endY":300},
+        {"type":"HitCircle","startTime":10500,"endTime":10500,"x":600,"y":300,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":11000,"endTime":11000,"x":700,"y":100,"stackHeight":1,"radius":36.49495315551758},
+        {"type":"Slider","startTime":11200,"endTime":11600,"x":700,"y":100,"stackHeight":0,"radius":36.49495315551758,"endX":800,"endY":100},
+        {"type":"Slider","startTime":12000,"endTime":12400,"x":100,"y":400,"stackHeight":0,"radius":36.49495315551758,"endX":200,"endY":400},
+        {"type":"Slider","startTime":12450,"endTime":12850,"x":100,"y":400,"stackHeight":0,"radius":36.49495315551758,"endX":200,"endY":400},
+        {"type":"HitCircle","startTime":13000,"endTime":13000,"x":900,"y":100,"stackHeight":1,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":13150,"endTime":13150,"x":902,"y":100,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":13300,"endTime":13300,"x":906,"y":100,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"Slider","startTime":14000,"endTime":15200,"x":100,"y":500,"stackHeight":0,"radius":36.49495315551758,"endX":200,"endY":500},
+        {"type":"HitCircle","startTime":15250,"endTime":15250,"x":200,"y":500,"stackHeight":-1,"radius":36.49495315551758}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-old-stack-v6.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5.2,
+        "approachRate": 10,
+        "overallDifficulty": 9.8,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 26,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":60,"y":324,"stackHeight":2,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":1150,"endTime":1150,"x":60,"y":324,"stackHeight":1,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":1300,"endTime":1300,"x":60,"y":324,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"Slider","startTime":2000,"endTime":2400,"x":200,"y":324,"stackHeight":0,"radius":31.116750717163086,"endX":300,"endY":324},
+        {"type":"HitCircle","startTime":2450,"endTime":2450,"x":300,"y":324,"stackHeight":-1,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":2600,"endTime":2600,"x":300,"y":324,"stackHeight":-2,"radius":31.116750717163086},
+        {"type":"Slider","startTime":3000,"endTime":3800,"x":100,"y":224,"stackHeight":0,"radius":31.116750717163086,"endX":100,"endY":224},
+        {"type":"HitCircle","startTime":3900,"endTime":3900,"x":200,"y":224,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"Slider","startTime":4500,"endTime":5300,"x":100,"y":124,"stackHeight":0,"radius":31.116750717163086,"endX":100,"endY":124},
+        {"type":"HitCircle","startTime":5350,"endTime":5350,"x":100,"y":124,"stackHeight":-1,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":6000,"endTime":6000,"x":400,"y":224,"stackHeight":2,"radius":31.116750717163086},
+        {"type":"Slider","startTime":6100,"endTime":6500,"x":400,"y":224,"stackHeight":1,"radius":31.116750717163086,"endX":500,"endY":224},
+        {"type":"HitCircle","startTime":6700,"endTime":6700,"x":400,"y":224,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":7500,"endTime":7500,"x":300,"y":84,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":9000,"endTime":9000,"x":300,"y":84,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"Slider","startTime":9500,"endTime":9900,"x":500,"y":84,"stackHeight":0,"radius":31.116750717163086,"endX":600,"endY":84},
+        {"type":"HitCircle","startTime":10500,"endTime":10500,"x":600,"y":84,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":11000,"endTime":11000,"x":700,"y":284,"stackHeight":1,"radius":31.116750717163086},
+        {"type":"Slider","startTime":11200,"endTime":11600,"x":700,"y":284,"stackHeight":0,"radius":31.116750717163086,"endX":800,"endY":284},
+        {"type":"Slider","startTime":12000,"endTime":12400,"x":100,"y":-16,"stackHeight":0,"radius":31.116750717163086,"endX":200,"endY":-16},
+        {"type":"Slider","startTime":12450,"endTime":12850,"x":100,"y":-16,"stackHeight":0,"radius":31.116750717163086,"endX":200,"endY":-16},
+        {"type":"HitCircle","startTime":13000,"endTime":13000,"x":900,"y":284,"stackHeight":1,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":13150,"endTime":13150,"x":902,"y":284,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":13300,"endTime":13300,"x":906,"y":284,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"Slider","startTime":14000,"endTime":15200,"x":100,"y":-116,"stackHeight":0,"radius":31.116750717163086,"endX":200,"endY":-116},
+        {"type":"HitCircle","startTime":15250,"endTime":15250,"x":200,"y":-116,"stackHeight":-1,"radius":31.116750717163086}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-old-stack-v6.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2,
+        "approachRate": 4.5,
+        "overallDifficulty": 3.5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 26,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":60,"y":60,"stackHeight":2,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":1150,"endTime":1150,"x":60,"y":60,"stackHeight":1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":1300,"endTime":1300,"x":60,"y":60,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"Slider","startTime":2000,"endTime":2400,"x":200,"y":60,"stackHeight":0,"radius":45.45862579345703,"endX":300,"endY":60},
+        {"type":"HitCircle","startTime":2450,"endTime":2450,"x":300,"y":60,"stackHeight":-1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":2600,"endTime":2600,"x":300,"y":60,"stackHeight":-2,"radius":45.45862579345703},
+        {"type":"Slider","startTime":3000,"endTime":3800,"x":100,"y":160,"stackHeight":0,"radius":45.45862579345703,"endX":100,"endY":160},
+        {"type":"HitCircle","startTime":3900,"endTime":3900,"x":200,"y":160,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"Slider","startTime":4500,"endTime":5300,"x":100,"y":260,"stackHeight":0,"radius":45.45862579345703,"endX":100,"endY":260},
+        {"type":"HitCircle","startTime":5350,"endTime":5350,"x":100,"y":260,"stackHeight":-1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":6000,"endTime":6000,"x":400,"y":160,"stackHeight":2,"radius":45.45862579345703},
+        {"type":"Slider","startTime":6100,"endTime":6500,"x":400,"y":160,"stackHeight":1,"radius":45.45862579345703,"endX":500,"endY":160},
+        {"type":"HitCircle","startTime":6700,"endTime":6700,"x":400,"y":160,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":7500,"endTime":7500,"x":300,"y":300,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":9000,"endTime":9000,"x":300,"y":300,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"Slider","startTime":9500,"endTime":9900,"x":500,"y":300,"stackHeight":0,"radius":45.45862579345703,"endX":600,"endY":300},
+        {"type":"HitCircle","startTime":10500,"endTime":10500,"x":600,"y":300,"stackHeight":-1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":11000,"endTime":11000,"x":700,"y":100,"stackHeight":1,"radius":45.45862579345703},
+        {"type":"Slider","startTime":11200,"endTime":11600,"x":700,"y":100,"stackHeight":0,"radius":45.45862579345703,"endX":800,"endY":100},
+        {"type":"Slider","startTime":12000,"endTime":12400,"x":100,"y":400,"stackHeight":0,"radius":45.45862579345703,"endX":200,"endY":400},
+        {"type":"Slider","startTime":12450,"endTime":12850,"x":100,"y":400,"stackHeight":0,"radius":45.45862579345703,"endX":200,"endY":400},
+        {"type":"HitCircle","startTime":13000,"endTime":13000,"x":900,"y":100,"stackHeight":1,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":13150,"endTime":13150,"x":902,"y":100,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":13300,"endTime":13300,"x":906,"y":100,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"Slider","startTime":14000,"endTime":15200,"x":100,"y":500,"stackHeight":0,"radius":45.45862579345703,"endX":200,"endY":500},
+        {"type":"HitCircle","startTime":15250,"endTime":15250,"x":200,"y":500,"stackHeight":-1,"radius":45.45862579345703}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-parse-limits.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 7,
+        "drainRate": 5,
+        "sliderMultiplier": 3,
+        "sliderTickRate": 1
+      },
+      "objectCount": 8,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":256,"y":192,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":2000,"endTime":2000,"x":128,"y":96,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":3000,"endTime":3000,"x":131072,"y":192,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":4000,"endTime":4000,"x":-131072,"y":192,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":20000,"endTime":20000,"x":300,"y":192,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":21000,"endTime":21000,"x":200,"y":192,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"HitCircle","startTime":22000,"endTime":22000,"x":150,"y":192,"stackHeight":0,"radius":36.49495315551758},
+        {"type":"Slider","startTime":23000,"endTime":23166.666666666668,"x":256,"y":192,"stackHeight":0,"radius":36.49495315551758,"endX":356,"endY":192}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-parse-limits.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5.2,
+        "approachRate": 10,
+        "overallDifficulty": 9.8,
+        "drainRate": 7,
+        "sliderMultiplier": 3,
+        "sliderTickRate": 1
+      },
+      "objectCount": 8,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":256,"y":192,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":2000,"endTime":2000,"x":128,"y":288,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":3000,"endTime":3000,"x":131072,"y":192,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":4000,"endTime":4000,"x":-131072,"y":192,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":20000,"endTime":20000,"x":300,"y":192,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":21000,"endTime":21000,"x":200,"y":192,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"HitCircle","startTime":22000,"endTime":22000,"x":150,"y":192,"stackHeight":0,"radius":31.116750717163086},
+        {"type":"Slider","startTime":23000,"endTime":23166.666666666668,"x":256,"y":192,"stackHeight":0,"radius":31.116750717163086,"endX":356,"endY":192}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-parse-limits.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2,
+        "approachRate": 4.5,
+        "overallDifficulty": 3.5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 3,
+        "sliderTickRate": 1
+      },
+      "objectCount": 8,
+      "objects": [
+        {"type":"HitCircle","startTime":1000,"endTime":1000,"x":256,"y":192,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":2000,"endTime":2000,"x":128,"y":96,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":3000,"endTime":3000,"x":131072,"y":192,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":4000,"endTime":4000,"x":-131072,"y":192,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":20000,"endTime":20000,"x":300,"y":192,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":21000,"endTime":21000,"x":200,"y":192,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"HitCircle","startTime":22000,"endTime":22000,"x":150,"y":192,"stackHeight":0,"radius":45.45862579345703},
+        {"type":"Slider","startTime":23000,"endTime":23166.666666666668,"x":256,"y":192,"stackHeight":0,"radius":45.45862579345703,"endX":356,"endY":192}
       ]
     },
     {

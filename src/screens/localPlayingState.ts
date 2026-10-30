@@ -15,8 +15,7 @@
 //   `osu.Game/Screens/Play/BreakTracker.cs:54-68`（`updateBreakTime()`；修复轮 4 重新核实，
 //   修复轮 3 头注释的 `:53-67` 有 1 行漂移）：
 //     `isBreakTime = breaks.IsInAny(time) || time < gameplayStartTime || scoreProcessor.HasCompleted`——
-//     本仓不单独建模"尚未到 gameplayStartTime"/"HasCompleted"两支，两者已经被下面的
-//     `inGameplay` 判据（`loading`/`resultsPending`/`finished` 都不算 inGameplay）自然覆盖。
+//     本仓的 deriveLocalPlayingState 不建模"尚未到 gameplayStartTime"/"HasCompleted"两支；isBreakTimeFor（本文件下方）建模了这两支，它的结果是 dimLighten.ts 的 effectiveDim 的 isBreak 输入。目前生产代码还没有调用这两个函数，只有单测调用。
 //   `osu.Game/Beatmaps/Timing/BreakPeriod.cs:26,51`：`MIN_BREAK_DURATION = 650`、
 //     `HasEffect => Duration >= MIN_BREAK_DURATION`——时长不足的 break 不算数。
 //   `osu.Game/Screens/Play/BreakOverlay.cs:27`：`BREAK_FADE_DURATION = MIN_BREAK_DURATION / 2`——
@@ -24,8 +23,8 @@
 //     （闭区间——`osu.Game/Utils/PeriodTracker.cs` 的 `IsInAny` 两端都是 `>=`/`<=`，逐行核对）。
 //
 // 本仓与官方 `GameplayPlayState`（`gameplayPlayState.ts`）的映射：`playing`/`paused`/`resumeGate`
-// 三态才算 `inGameplay`（`loading` 还没进局、`failing`/`resultsPending`/`finished` 分别对应官方
-// `HasFailed`/`HasPassed` 已经为真）；`paused`/`resumeGate` 视作官方 `DrawableRuleset.IsPaused`
+// 三态才算 `inGameplay`（`loading` 还没进局、`failing`/`failed`/`resultsPending`/`finished` 分别对应官方
+// `HasFailed`/`HasPassed` 已经为真；`failed` 是 21b-1 的失败层，同样 HasFailed）；`paused`/`resumeGate` 视作官方 `DrawableRuleset.IsPaused`
 // （恢复确认门期间 ruleset 尚未真正恢复运行，与暂停中同属"没有真的在玩"）。观看回放/autoplay
 // （`isWatching`）恒为 `NotPlaying`，与官方文档注释一致。
 
@@ -58,6 +57,24 @@ export interface DeriveLocalPlayingStateInput {
   readonly isWatching: boolean
   readonly breaks: readonly BreakPeriodLike[]
   readonly trackTimeMs: number
+}
+
+/** 官方 `BreakTracker.updateBreakTime`（`BreakTracker.cs:54-68`）里除谱面间奏以外的两支。 */
+export interface BreakTimeContext {
+  /** 官方 `gameplayStartTime`（毫秒，谱面时间）：早于它的时刻算 break（`BreakTracker.cs:66`）。 */
+  readonly gameplayStartMs: number
+  /** 官方 `scoreProcessor.HasCompleted`：计分完成之后算 break（`BreakTracker.cs:66`）。 */
+  readonly scoreCompleted: boolean
+}
+
+/**
+ * 官方 `BreakTracker.IsBreakTime`（`BreakTracker.cs:54-68`）：
+ *   `isBreakTime = breaks.IsInAny(time) || time < gameplayStartTime || scoreProcessor.HasCompleted`。
+ * 与 `deriveLocalPlayingState` 的 break 不同：这里不含暂停（暂停在官方是 `DrawableRuleset.IsPaused`，由 `Player.cs:547-559` 另算）。
+ * 背景压暗（`UserDimContainer.IsBreakTime`，`Player.cs:1134`、`:1144`）绑的是这一个。
+ */
+export function isBreakTimeFor(breaks: readonly BreakPeriodLike[], trackMs: number, context: BreakTimeContext): boolean {
+  return isBreakTimeAt(breaks, trackMs) || trackMs < context.gameplayStartMs || context.scoreCompleted
 }
 
 export function deriveLocalPlayingState(input: DeriveLocalPlayingStateInput): LocalUserPlayingState {

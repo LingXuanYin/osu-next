@@ -836,11 +836,13 @@ async function runDashingAlphaPrecisionCheck(page: Page, direction: 'right' | 'l
     t0 + 200,
     { polling: 'raf', timeout: 20000 },
   )
+  // 先松开 Shift 再按 Escape：官方 GlobalActionContainer 是 Modifiers 匹配（pinned-framework `KeyCombination.cs:144-152`），
+  // 按住 Shift 时裸 Escape 不算返回键，暂停不会发生。松开后冲刺停止，200ms 窗口里已生成的残影仍在（寿命 800ms）。
+  await page.keyboard.up('Shift')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
   await waitForNextRenderFrame(page)
   await page.keyboard.up(key)
-  await page.keyboard.up('Shift')
 
   const snapshot = await readTrailsTrackTimeAndCatcherX(page)
   test.info().annotations.push({ type: `alpha-precision-trails-${direction}`, description: `trackTimeMs=${snapshot.trackTimeMs} catcherX=${snapshot.catcherX} count=${snapshot.trails.length} entries=${JSON.stringify(snapshot.trails)}` })
@@ -1098,9 +1100,10 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
   const target = Math.min(t0 + 140, FRUIT2_JUDGE_MS - Math.max(30, 2 * frameMs))
   test.info().annotations.push({ type: '02g-frame-target', description: `frameMs=${frameMs.toFixed(2)} t0=${t0.toFixed(1)} target=${target.toFixed(1)} nominalMargin=${(FRUIT2_JUDGE_MS - target).toFixed(1)} fruit2=${FRUIT2_JUDGE_MS}` })
   await reachTrackTime(page, target)
+  // 先松开 Shift 再按 Escape，理由同 runDashingAlphaPrecisionCheck（Modifiers 匹配，按住 Shift 时暂停不发生，时钟会走到结算页）。
+  await page.keyboard.up('Shift')
   await pauseNow(page)
   await page.keyboard.up('ArrowRight')
-  await page.keyboard.up('Shift')
 
   // 19b 修复轮 3：trails/trackTimeMs/catcherX 必须同一次 evaluate() 原子读出——见
   // `readTrailsTrackTimeAndCatcherX` 头注释，云端第 1 次实测吃过拆成两次读的亏。

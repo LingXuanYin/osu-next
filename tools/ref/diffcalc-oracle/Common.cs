@@ -12,7 +12,9 @@ using osu.Game.Extensions;
 using osu.Game.Beatmaps;
 using osu.Game.Beatmaps.Formats;
 using osu.Game.Configuration;
+using osu.Framework.Bindables;
 using osu.Game.IO;
+using osu.Game.Online.API;
 using osu.Game.Rulesets;
 using osu.Game.Rulesets.Catch;
 using osu.Game.Rulesets.Mania;
@@ -78,6 +80,58 @@ internal static class ModFactory
     public static Mod[] Create(Ruleset ruleset, IEnumerable<string> acronyms)
         => acronyms.Select(a => ruleset.CreateModFromAcronym(a)
                                 ?? throw new InvalidOperationException($"mod '{a}' does not exist in official ruleset '{ruleset.ShortName}'")).ToArray();
+
+    /// <summary>
+    /// Same, but a mod may carry settings (22f): keys are the official <c>APIMod</c> snake_case names (<c>seed</c>, <c>angle_sharpness</c>,
+    /// <c>circle_size</c>, ...), values are JSON primitives already converted to CLR types (long / double / bool / string).
+    /// The settings go through <c>APIMod.ToMod</c>, the path the game takes when it reads a score's mods back (replay, API) - not through
+    /// property setters of ours. <c>ToMod</c> only logs a failed copy, so every requested value is read back and a mismatch (unknown key, value
+    /// the bindable refused or rounded away) fails the job instead of silently running the default.
+    /// </summary>
+    public static Mod[] Create(Ruleset ruleset, IEnumerable<string> acronyms, IReadOnlyDictionary<string, Dictionary<string, object?>> settings)
+        => acronyms.Select(a =>
+        {
+            if (!settings.TryGetValue(a, out var requested) || requested.Count == 0)
+                return Create(ruleset, new[] { a })[0];
+
+            var api = new APIMod { Acronym = a };
+            foreach (var (key, value) in requested)
+                if (value != null) api.Settings[key] = value;
+
+            var mod = api.ToMod(ruleset);
+            if (mod is UnknownMod)
+                throw new InvalidOperationException($"mod '{a}' does not exist in official ruleset '{ruleset.ShortName}'");
+
+            var properties = mod.GetSettingsSourceProperties().ToDictionary(p => p.Item2.Name.ToSnakeCase(), p => p.Item2);
+
+            foreach (var (key, value) in requested)
+            {
+                if (value == null) continue;
+                if (!properties.TryGetValue(key, out var property))
+                    throw new InvalidOperationException($"mod '{a}' has no setting '{key}'");
+
+                object? applied = ((IBindable)property.GetValue(mod)!).GetUnderlyingSettingValue();
+                if (!SettingEquals(value, applied))
+                    throw new InvalidOperationException($"mod '{a}' setting '{key}': requested {value}, the official bindable holds {applied}");
+            }
+
+            return mod;
+        }).ToArray();
+
+    private static bool SettingEquals(object requested, object? applied)
+    {
+        switch (requested)
+        {
+            case bool b: return applied is bool ab && ab == b;
+            case string s: return string.Equals(s, Convert.ToString(applied, System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            case long or double:
+                if (applied == null) return false;
+                double r = Convert.ToDouble(requested, System.Globalization.CultureInfo.InvariantCulture);
+                double v = applied is Enum e ? Convert.ToInt64(e) : Convert.ToDouble(applied, System.Globalization.CultureInfo.InvariantCulture);
+                return Math.Abs(r - v) <= 1e-5 * Math.Max(1, Math.Abs(r));
+            default: return false;
+        }
+    }
 }
 
 internal static class Json

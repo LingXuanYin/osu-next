@@ -1056,6 +1056,17 @@ export class SamplePlayer {
     }
   }
 
+  /**
+   * 21b-1：开局预热失败音效的解码，与 `warmRunSamples` 并排调用（不并进它：19c 的测试把那一条的解码数钉在打击音上）。
+   * 失败瞬间 `playFailSound()` 就不必再等解码（官方在 load 阶段就解码 `failsound`）。解码失败（皮肤与合成兜底都解不出）时 reject，
+   * 原因挂在 `cause` 上；失败的结果留在缓存里，之后真正播放时同样拿到 null 而不发声，与打击音的预热约定一致。
+   */
+  async warmFailSound(): Promise<void> {
+    const url = this.#failSoundUrl()
+    const buffer = await this.#decodeFailSound()
+    if (buffer === null) throw new Error('失败音效预热失败', { cause: this.#decodeFailureCause.get(url) })
+  }
+
   /** 39b：mania 上、且当前生效皮肤是玩家导入的旧版皮肤时，`layered` 采样静音（`ManiaLegacySkinTransformer.cs:205`）。
    *  `playHitSamples`、`playWhiffSamples` 与 `warmRunSamples` 共用这一条判据，不各抄一份。 */
   #isSilencedLayered(sample: { readonly isLayered?: boolean }): boolean {

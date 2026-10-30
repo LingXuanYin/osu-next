@@ -1,18 +1,17 @@
-// 移植/构造自 ppy/osu 官方测试 osu.Game.Rulesets.Osu.Tests/StackingTest.cs，对照实现是
-// osu.Game.Rulesets.Osu.Beatmaps.OsuBeatmapProcessor.applyStacking（format version >= 6 的现代
-// 算法；本仓库不实现 applyStackingOld，见 stacking.ts 头注释与 docs/FORMATS.md §1.5）。
-//
-// 逐条核对官方源码（`git show pinned-b11b274d:osu.Game.Rulesets.Osu/Beatmaps/OsuBeatmapProcessor.cs`）
-// 后的结论：stacking.ts 现有实现结构上是对的——
-// - pass 1（扩宽 endIndex 的分块预处理）在“一次性整谱处理”下就是官方代码里 `endIndex ==
-//   hitObjects.Count - 1` 时的空转分支，跳过它不影响结果，和文件头注释一致。
-// - pass 2 的两个分支（HitCircle 用 `(int)startTime - (int)endTime > threshold` 截断比较，
+// 移植/构造自 ppy/osu 官方测试 osu.Game.Rulesets.Osu.Tests/StackingTest.cs。对照实现是
+// osu.Game.Rulesets.Osu.Beatmaps.OsuBeatmapProcessor 的两个方法，按谱面格式版本分路（stacking.ts 的 computeStacking）：
+// - format version >= 6 → `applyStacking`（官方 :69-222）。本文件前半的用例对照它。
+//   逐条核对官方源码（`git show pinned-b11b274d:osu.Game.Rulesets.Osu/Beatmaps/OsuBeatmapProcessor.cs`）后的结论：
+//   pass 1（扩宽 endIndex 的分块预处理）在“一次性整谱处理”下就是官方代码里 `endIndex ==
+//   hitObjects.Count - 1` 时的空转分支，跳过它不影响结果，和 stacking.ts 头注释一致；
+//   pass 2 的两个分支（HitCircle 用 `(int)startTime - (int)endTime > threshold` 截断比较，
 //   Slider 用未截断的 `startTime - startTime` 比较）、slider 尾部命中圆圈的负向偏移公式
 //   （`offset = objectI.height - objectN.height + 1`，对 n+1..i 里贴着 slider 端点的物件减 offset）、
-//   以及 objectI 随链条替换继续向前扫描，都和官方逐行一致。
-// - `threshold` 官方是逐个外层 i 用 `calculateStackThreshold(objectI)` 现算，stacking.ts 挪到
-//   外层循环外面算一次；这在本仓库是等价简化，因为 AR 是谱面级单值、不存在逐物件不同的 AR（也没有
-//   逐物件 TimePreempt 覆盖），所以两种写法数值恒等，不是 bug。
+//   以及 objectI 随链条替换继续向前扫描，与官方 pass 2 对应。
+// - format version < 6 → `applyStackingOld`（官方 :224-269）。08d 之前本仓没有这条分支；文件末尾的用例与
+//   src/difficulty/osu/fixtures/ow-old-stack-v{5,6}.osu 的 oracle 对照它。
+// 两者共用 `calculateStackThreshold`（官方 :280）。官方是逐个外层 i 现算，stacking.ts 挪到外层循环外面算一次；
+// 这在本仓库是等价简化，因为 AR 是谱面级单值、不存在逐物件不同的 AR（也没有逐物件 TimePreempt 覆盖），两种写法数值恒等。
 //
 // TestStackingEdgeCaseTwo 不可照抄（详见下方该用例的注释），改用等价场景验证同一段代码。
 import { test } from 'node:test'
@@ -205,3 +204,28 @@ ApproachRate:0
   assert.equal(stacked[1].stackHeight, 0, '转盘永远不参与堆叠')
   assert.equal(stacked[2].stackHeight, 0, 'circleB 是链的起点')
 })
+
+test('格式版本 < 6 走 applyStackingOld：偶数次滑条后面的圆取路径终点（-1）；版本 6 的同一份谱面取滑条起点（不叠）', () => {
+  // 08d：applyStackingOld 的滑条末端是 Position + Path.PositionAt(1)，不看来回次数；applyStacking 的滑条末端是 ProgressAt(1)，
+  // 偶数次回到滑条头。两段（slides 2，来回一趟）的滑条（3000 ms 起，800 ms 结束于 (100,160)）之后 100 ms，圆落在路径终点 (200,160)。
+  // AR 9、StackLeniency 0.7，阈值 420 ms。与 src/difficulty/osu/fixtures/ow-old-stack-v{5,6}.osu 的物件 6、7 相同。
+  const body = `[General]
+StackLeniency: 0.7
+
+[Difficulty]
+ApproachRate:9
+SliderMultiplier:1
+
+[TimingPoints]
+0,400,4,2,1,50,1,0
+
+[HitObjects]
+100,160,3000,2,0,L|200:160,2,100,2|0|0,0:0|0:0|0:0,0:0:0:0:
+200,160,3900,1,0,0:0:0:0:
+`
+  const old = stack(`osu file format v5\n\n${body}`)
+  const current = stack(`osu file format v6\n\n${body}`)
+  assert.equal(old[1].stackHeight, -1, 'v5（applyStackingOld）：圆叠在路径终点，向右下推一级')
+  assert.equal(current[1].stackHeight, 0, 'v6（applyStacking）：偶数次滑条的末端是滑条头，圆不叠')
+})
+

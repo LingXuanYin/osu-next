@@ -914,3 +914,65 @@ test('seek：全新实例从未 advance() 过，直接 seekTo() 前跳——被�
   assert.equal(afterSeek.hasFailed, referenceState.hasFailed)
   assert.notEqual(afterSeek.health, 1, '前置条件：真实逐帧播放到 8000 应该产生可观的被动掉血，不应该恰好是初始值 1')
 })
+
+// ---- 39f 段 A：转盘「整圈数最近一次变化的时刻」（bonus 读数动画的起算点，LegacySpinner.cs:119-137）----
+test('seek：转盘的整圈变化时刻回退后清零，重新积分后与直接播到同一时刻逐一致（不随 seekTo 的 1000/60ms 步进变）', () => {
+  const beatmap = singleSpinnerBeatmap()
+  const probe = new OsuRuleset()
+  probe.loadBeatmap(beatmap)
+  const spinnerProbe = probe.spinnerStates[0]!
+
+  // 2.5 圈，每步 20°、8 ms：第 1 圈在 ~第 18 步过界，第 2 圈在 ~第 36 步过界
+  const stepDeg = 20
+  const radius = 50
+  const totalSteps = Math.ceil((2.5 * 360) / stepDeg)
+  const steps: Array<{ kind: 'down' | 'move'; x: number; y: number; timeMs: number }> = []
+  for (let i = 0; i <= totalSteps; i++) {
+    const angleRad = (i * stepDeg * Math.PI) / 180
+    steps.push({
+      kind: i === 0 ? 'down' : 'move',
+      x: spinnerProbe.x + radius * Math.sin(angleRad),
+      y: spinnerProbe.y - radius * Math.cos(angleRad),
+      timeMs: spinnerProbe.startTime + i * 8,
+    })
+  }
+  const midIndex = Math.floor(steps.length / 2) // 约 460°：过了第 1 圈，还没到第 2 圈
+  const M = steps[midIndex]!.timeMs
+  const T = steps[steps.length - 1]!.timeMs
+
+  function feed(rs: OsuRuleset, upToIndexInclusive: number): void {
+    for (let i = 0; i <= upToIndexInclusive; i++) {
+      rs.applyInput(steps[i]!)
+      rs.advance(steps[i]!.timeMs)
+    }
+  }
+
+  const rsFreshM = new OsuRuleset()
+  rsFreshM.loadBeatmap(beatmap)
+  feed(rsFreshM, midIndex)
+  const atMFresh = rsFreshM.spinnerStates[0]!.lastFullSpinChangeMs
+
+  const rsT = new OsuRuleset()
+  rsT.loadBeatmap(beatmap)
+  feed(rsT, steps.length - 1)
+  const atTSnapshot = rsT.spinnerStates[0]!.lastFullSpinChangeMs
+
+  assert.ok(atMFresh !== null && atMFresh <= M, '前提：M 之前已过第 1 圈，变化时刻不晚于 M')
+  assert.ok(atTSnapshot !== null && atMFresh !== null && atTSnapshot > atMFresh, '前提：T 处最近一次变化是第 2 圈，比 M 处的晚')
+
+  // 回退到 M：必须等于「直接播到 M」的时刻，而不是 T 处残留的第 2 圈时刻（M5 变异：不清零时这里会红）
+  rsT.seekTo(M)
+  assert.equal(rsT.spinnerStates[0]!.lastFullSpinChangeMs, atMFresh, '回退到 M 后等于直接播到 M 的时刻')
+
+  // 前进回 T：等于回退前的快照
+  for (let i = midIndex + 1; i < steps.length; i++) {
+    rsT.applyInput(steps[i]!)
+    rsT.advance(steps[i]!.timeMs)
+  }
+  assert.equal(rsT.spinnerStates[0]!.lastFullSpinChangeMs, atTSnapshot, '前进回 T 后等于回退前的快照')
+
+  // 回退到第 1 圈之前（约 200°，还没有任何整圈变化）：必须是 null。若不清零，T 处残留的第 2 圈时刻会留下来——
+  // 重新积分覆盖不了它，因为 (这一点, 第 1 圈) 之间没有整圈变化（M5 变异在这里红）。
+  rsT.seekTo(steps[10]!.timeMs)
+  assert.equal(rsT.spinnerStates[0]!.lastFullSpinChangeMs, null, '回退到第 1 圈之前：没有整圈变化，必须是 null')
+})

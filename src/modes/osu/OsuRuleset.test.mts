@@ -496,7 +496,7 @@ function spinAround(ruleset: OsuRuleset, centerX: number, centerY: number, start
   return startMs + totalSteps * stepMs
 }
 
-test('转盘：转够 SpinsRequired 圈 ⇒ Great，RPM 为正数', () => {
+test('转盘：转够 SpinsRequired 圈 ⇒ Great；转动末帧 RPM 约 416.67；判定时刻停转超过 595 ms 后 RPM 归 0', () => {
   const beatmap = singleSpinnerBeatmap()
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(beatmap)
@@ -504,12 +504,18 @@ test('转盘：转够 SpinsRequired 圈 ⇒ Great，RPM 为正数', () => {
   assert.ok(spinner.spinsRequired > 0, '3 秒转盘在 OD=5 下应该有正的 SpinsRequired')
 
   const lastMs = spinAround(ruleset, spinner.x, spinner.y, spinner.startTime, spinner.spinsRequired + 0.5)
+  // 17b S1 裁定 1g（官方 SpinnerSpmCalculator 破坏性出队）：spinsRequired=5，最后一步 lastMs=1792（99 步，每步 20°/8 ms，匀速 2.5°/ms）。
+  // 该步的窗口：队首 1000 ms 等记录超过 595 ms 被逐条出队，最后出队的是 1192 ms（1792−1192=600>595），record=1192，
+  // Δrot=1500°、Δt=600 ms ⇒ 1500/600·1000·60/360 = 416.67。转动期间是这个值（匀速，与窗口长度无关）。
+  assert.ok(Math.abs(spinner.rpm - 416.6667) < 1e-3, `转动最后一帧的 rpm 应为 416.67，实际 ${spinner.rpm}`)
   ruleset.advance(Math.max(lastMs, spinner.endTime) + 10)
 
   assert.equal(spinner.judged, true)
   assert.equal(spinner.result, HitResult.Great)
   assert.ok(spinner.completedFullSpins >= spinner.spinsRequired)
-  assert.ok(spinner.rpm > 0, `rpm 应该是正数，实际 ${spinner.rpm}`)
+  // 17b S1：判定推进到 3000（endTime）时，队列里剩下的记录（1200–1792）全部超过 595 ms 被出队，最后出队的 1792 ms 那条
+  // 与当前累积旋转相同（Δrot=0），rpm 归 0。
+  assert.equal(spinner.rpm, 0, `停转超过窗口后 rpm 应为 0，实际 ${spinner.rpm}`)
   assert.equal(ruleset.isComplete(), true)
 })
 

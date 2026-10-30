@@ -44,3 +44,19 @@
 
 - mania 旧版皮肤的连击数：官方是主 HUD 组件 `LegacyManiaComboCounter`（`osu.Game.Rulesets.Mania/Skinning/Legacy/ManiaLegacySkinTransformer.cs:98-130`），Y 取 `[Mania]` 段的 `ComboPosition`（`:109`）。本仓解码了它（`src/skin/ini/legacyManiaSkinDecoder.ts` 的 `comboPosition`），没人读。本票做旧版皮肤替换 HUD 组件时一并做。
 - 来源：39h 划范围时划出（39h 票面「派发」裁定 2）。
+
+## 范围追加（2026-10-29，leader，DEBTS D336）
+
+- taiko 的主 HUD 旧版分支：官方 taiko 旧版皮肤（有 `taikohitcircle` 或 `taiko-bar-left`，`osu.Game.Rulesets.Taiko/Skinning/Legacy/TaikoLegacySkinTransformer.cs:20`）把主 HUD 换成旧版连击数 `LegacyDefaultComboCounter`，并改排行榜与观众名单的位置和缩放（`:37-94`）。
+- 来源：39j 第一阶段的组件覆盖表（`rebuild/issues/39j-taiko-legacy-playfield-skin.md`「第一阶段审查」第 6 条）。
+
+## 范围追加（2026-10-30，leader，DEBTS D376）
+
+- HUD 上的分数、准确率、连击换成皮肤的位图数字：
+  - 官方经 `LegacyScoreCounter`、`LegacyAccuracyCounter`、`LegacyDefaultComboCounter`，三者连同位置、缩放一起替换内置 HUD；
+  - Scale：分数 0.96（`LegacyScoreCounter.cs:23`）、准确率 0.6 × 0.96（`LegacyAccuracyCounter.cs:20`）、连击 1.28（`LegacyDefaultComboCounter.cs:57`）。
+- 尺寸照官方的 Scale，在本仓 HUD 已经用的 1024×768 参考画布里换算（`src/screens/Gameplay.svelte:2512`）。
+- 分数照官方补零、不加千分位：Standardised 6 位、Classic 8 位（`GameplayScoreCounter.cs:30-45`）。
+- 有旧版皮肤时，全局 HUD 的连击数在 catch、mania 下显不显示，照官方读。
+- 字形排版与贴图的取法用 39e 段 1 建的字体层，不另写。
+- 来源：39e 第一阶段审查的范围订正（`rebuild/issues/39e-skin-number-fonts.md`「第一阶段审查」）。

@@ -30,7 +30,7 @@
 
 ## 第一阶段审查（2026-10-27，leader）
 
-[报告](../lane-reports-2026-10-01/22m-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/22m-evidence/seg1/)：检查链与单测的输出、单测层拔线、回归清单。两份全量单测日志各 600 KB，只留末尾。代码由 leader 按路径提交在 `lane/22m`（`976fe5b`）。
+[报告](../lane-reports-2026-10-01/22m-evidence/seg1-report.md)原样落盘，证据在 [seg1/](../lane-reports-2026-10-01/22m-evidence/seg1/)：检查链与单测的输出、单测层拔线、回归清单。两份全量单测日志各 600 KB，只留末尾。代码由 leader 按路径提交在 `lane/22m`（`ff67729`）。
 
 **leader 复核**
 - 直接：在工作树里重跑 `src/mods/activeMods.test.mts`，12/12（`seg1/leader/unit-activeMods.txt`）。
@@ -58,7 +58,7 @@
 
 ## 修复轮审查（2026-10-27，leader）
 
-[报告](../lane-reports-2026-10-01/22m-evidence/fix1-report.md)原样落盘，证据在 [fix1/](../lane-reports-2026-10-01/22m-evidence/fix1/)：普查脚本与逐处清单、Playwright 收集清单（`--list`）、检查链的首尾。只改了 `tests/` 下五个文件，由 leader 按路径提交在 `lane/22m`（`9df0251`）。实现方报告检查链退出 0，单测 4120 过、1 todo。那条 todo 是 D277，已随 20e 关掉，这条道还没并进来。
+[报告](../lane-reports-2026-10-01/22m-evidence/fix1-report.md)原样落盘，证据在 [fix1/](../lane-reports-2026-10-01/22m-evidence/fix1/)：普查脚本与逐处清单、Playwright 收集清单（`--list`）、检查链的首尾。只改了 `tests/` 下五个文件，由 leader 按路径提交在 `lane/22m`（`29ebefd`）。实现方报告检查链退出 0，单测 4120 过、1 todo。那条 todo 是 D277，已随 20e 关掉，这条道还没并进来。
 
 **leader 复核**
 - 读 diff：`reapplyChips`（`tests/helpers/visibility22h4.ts`）与 24b 的 SG 重开回调都改成「确保选中」：先读 class，已经选中就不点，最后断言选中。`gameplayReady.ts` 的头注释随之改。
@@ -73,3 +73,31 @@
 **第二阶段**（浏览器通道排在 21b-1 之后，与 18h、46g 按交第一阶段的先后）
 - 端到端 E1–E4 与它们的拔线（副本里做），回放用例的 30 s 超时实测。
 - 回归：A 级 4 个、B 级 31 个，逐文件记 JSON 计数（清单在报告 (d)）。不跑的 33 个开局路径 spec 由并入后的全量门禁覆盖。
+
+## 第二阶段审查与关票（2026-10-28，leader）
+
+[报告](../lane-reports-2026-10-01/22m-evidence/seg2-report.md)原样落盘，证据在 [seg2/](../lane-reports-2026-10-01/22m-evidence/seg2/)（每次运行的 JSON 与日志、拔线的 diff 与失败现场、回归汇总 `reg/summary.txt`、集成分支对照）。这一段只改了 spec，由 leader 按路径提交在 `lane/22m`（`<pruned>`）。机器 10:37Z 硬重启、10:53Z 会话重接，回归循环从记录停下的那一份接着跑完，没有重跑也没有漏跑。
+
+**leader 复核**
+- 读 diff：`src/` 没动。spec 改了三处测试写法，都是测试本身的错，接受：
+  - 换模式两条：已有选中项时，导入不换选中（`SongSelect.svelte` 的 `reacquireSelectionAfterImport`），所以要点开那张集合面板才是换模式；换模式由 `$effect` 完成，断言改成可重试。
+  - 两条精确打击用例没装 trackTime 捕获；回放用例点回放之前要 reset 捕获，整条超时放到 90 s（回放约 25 s）。
+- 端到端拔线（副本里做）：E1（`setActiveMods` 不写 store）六条全红；E2（`activeMods` 改回选歌页组件里的状态，即 D289 的原状）第 1–5 条红；E4（回放把自带的 mods 写进 store、不复原）只红回放那条。
+- E3（删掉 `start()` 里的同步）六条全绿，E3b（同时去掉 `$effect` 的同步）红第 4、5 条。裁定：`start()` 那一处保留，作为同一帧里开局的防御。真实输入在 `$effect` 跑之前点不到开局，端到端测不到它；换模式的同步由 `$effect` 承担，E3b 证明它有覆盖。
+- 回归 34 份（A 级 3、B 级 31），29 份全绿，5 份有红，逐条对照过集成分支：
+  - `16b-s4-shared-parts:510`：前提「列表加载层可见 < 450 ms」，lane 640 ms、集成分支 749 ms，两边都红。登记 **D320 → [02k](02k-slow-period-reds.md)**。
+  - `43i-songselect-mod-star-rating:417`、`43j-songselect-mods-panel:284`：两边都红，是 D263（02k）。
+  - `16c-gameplay-start-time:387`、`43j-songselect-mods-panel:486`：各红一次，集成分支与 lane 复跑都绿。
+  - `shell-toolbar-jukebox:1237`（用例 `:1204`）：D315（02k），照 brief 只记。
+
+**并进集成分支之后**（`dbc3a6a`，leader 工作树；读数在 [seg2/leader-int/](../lane-reports-2026-10-01/22m-evidence/seg2/leader-int/)）
+- 检查链退出 0：样式 56 个文件、svelte-check 1192 个文件 0 错 0 警告、三个 tsc、单测 4189/4189。
+- 浏览器，独显，逐份一个 JSON，全过：`22m-selected-mods-persist` 6/6、`21b-1-fail-overlay` 18/18、`38g-jukebox-lock-during-play` 4/4、`43s-songselect-return-jukebox` 10/10、`24b-challenge-mods` 5/5、`22h4-silver-rank` 10/10、`16b-s4-shared-parts` 12/12（D320 这一次没红）。
+
+**验收**
+- 端到端从真实入口（开局后暂停层退出、打完经结算回来、换模式、看回放回来）：直接验证，6/6，集成态再过一次。
+- 拔线「回到选歌页时把 mod 清空」：E2，直接验证。
+- 回归：直接验证，34 份逐文件计数，红的逐条对照了集成分支。
+- 检查链退出 0：lane 与集成态都是直接验证。
+
+**关票**，核销 D289。

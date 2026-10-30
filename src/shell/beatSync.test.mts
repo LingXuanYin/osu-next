@@ -3,7 +3,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { beatPhase, beatPulse, resolveBeatSyncFrame, attachBeatSync, DEFAULT_BEAT_LENGTH, type BeatSyncSource, type BeatSyncScheduler } from './beatSync.ts'
+import { beatPhase, beatPulse, resolveBeatSyncFrame, attachBeatSync, latestTriggeredBeat, DEFAULT_BEAT_LENGTH, type BeatSyncSource, type BeatSyncScheduler } from './beatSync.ts'
 import { ControlPointInfo } from '../beatmap/controlPoints.ts'
 
 test('beatPhase：拍点上相位为 0', () => {
@@ -162,4 +162,99 @@ test('attachBeatSync：detach() 后不再请求下一帧（cancel 被调用）',
   scheduler.fire(0)
   handle.detach()
   assert.equal(scheduler.cancelled, true)
+})
+
+// -------------------------------------------------------------------------------------------
+// 17b S1：`latestTriggeredBeat`（BeatSyncedContainer 语义，见 beatSync.ts 注释逐行出处）。
+// 期望值全部从官方公式手算成字面量，不调被测函数。
+// -------------------------------------------------------------------------------------------
+
+function beatMap(): ControlPointInfo {
+  // 0ms 起 BL 500（kiai 关）；1000ms 起 BL 250（kiai 开）；2000ms 起 kiai 关
+  const cp = new ControlPointInfo()
+  cp.add(0, { kind: 'timing', time: 0, beatLength: 500, timeSignature: 4, omitFirstBarLine: false })
+  cp.add(1000, { kind: 'timing', time: 1000, beatLength: 250, timeSignature: 4, omitFirstBarLine: false })
+  cp.add(1000, { kind: 'effect', time: 1000, kiaiMode: true, scrollSpeed: 1 })
+  cp.add(2000, { kind: 'effect', time: 2000, kiaiMode: false, scrollSpeed: 1 })
+  return cp
+}
+
+test('latestTriggeredBeat：kiai 段内，拍点、拍长、拍号与 kiai 都对', () => {
+  // now=1500, early=80 -> c=1580；计时点 1000、BL 250：(1580-1000)%250=80，拍点=1580-80=1500；(int)(580/250)=2
+  const beat = latestTriggeredBeat(beatMap(), 1500, 80)
+  assert.equal(beat.beatTimeMs, 1500)
+  assert.equal(beat.beatLengthMs, 250)
+  assert.equal(beat.beatIndex, 2)
+  assert.equal(beat.kiai, true)
+})
+
+test('latestTriggeredBeat：kiai 段外（段前与段后）为 false', () => {
+  // now=500 -> c=580；BL 500：580%500=80，拍点 500，(int)(580/500)=1
+  const before = latestTriggeredBeat(beatMap(), 500, 80)
+  assert.equal(before.beatTimeMs, 500)
+  assert.equal(before.beatIndex, 1)
+  assert.equal(before.kiai, false)
+  // now=2100 -> c=2180；BL 250、计时点 1000：(2180-1000)%250=180，拍点 2000，kiai 在 2000 处已关（effect 点按「<=时刻」取）
+  const after = latestTriggeredBeat(beatMap(), 2100, 80)
+  assert.equal(after.beatTimeMs, 2000)
+  assert.equal(after.beatLengthMs, 250)
+  assert.equal(after.kiai, false)
+})
+
+test('latestTriggeredBeat：跨计时点，计时点本身就是一拍', () => {
+  // now=990 -> c=1070，属于计时点 1000 的 BL 250 段，拍点 1000、拍号 0
+  const onBoundary = latestTriggeredBeat(beatMap(), 990, 80)
+  assert.equal(onBoundary.beatTimeMs, 1000)
+  assert.equal(onBoundary.beatLengthMs, 250)
+  assert.equal(onBoundary.beatIndex, 0)
+  // now=900 -> c=980，仍在 BL 500 段，拍点 500
+  const beforeBoundary = latestTriggeredBeat(beatMap(), 900, 80)
+  assert.equal(beatMap().timingPointAt(980).beatLength, 500)
+  assert.equal(beforeBoundary.beatTimeMs, 500)
+  assert.equal(beforeBoundary.beatLengthMs, 500)
+})
+
+test('latestTriggeredBeat：提前量 80ms 的触发时刻（拍点前 80ms 已经触发）', () => {
+  // 只有 BL 500 的谱面，拍在 0,500,1000,1500……
+  const cp = new ControlPointInfo()
+  cp.add(0, { kind: 'timing', time: 0, beatLength: 500, timeSignature: 4, omitFirstBarLine: false })
+  // 拍点 1500 的前 80ms，即 now=1420 时刻，已经触发 1500
+  assert.equal(latestTriggeredBeat(cp, 1420, 80).beatTimeMs, 1500)
+  // 前一毫秒（now=1419）还只到 1000
+  assert.equal(latestTriggeredBeat(cp, 1419, 80).beatTimeMs, 1000)
+  // 不提前（early=0）时要等到 now=1500 才触发
+  assert.equal(latestTriggeredBeat(cp, 1499, 0).beatTimeMs, 1000)
+  assert.equal(latestTriggeredBeat(cp, 1500, 0).beatTimeMs, 1500)
+})
+
+test('latestTriggeredBeat：seek 回退后只按当前时刻现算，与先前的调用无关', () => {
+  const cp = beatMap()
+  const later = latestTriggeredBeat(cp, 1600, 80) // c=1680 -> 拍点 1500（BL 250 段，(1680-1000)%250=180 -> 1680-180=1500）
+  assert.equal(later.beatTimeMs, 1500)
+  assert.equal(later.beatIndex, 2)
+  // 回退到 700：c=780，BL 500 段，拍点 500，拍号 1（与从零开始直接算的结果一致）
+  const rewound = latestTriggeredBeat(cp, 700, 80)
+  const fresh = latestTriggeredBeat(beatMap(), 700, 80)
+  assert.deepEqual(rewound, fresh)
+  assert.equal(rewound.beatTimeMs, 500)
+  assert.equal(rewound.beatIndex, 1)
+})
+
+test('latestTriggeredBeat：早于第一个计时点时拍号减一，拍点仍是最近一拍（官方 :133-134）', () => {
+  const cp = new ControlPointInfo()
+  cp.add(1000, { kind: 'timing', time: 1000, beatLength: 500, timeSignature: 4, omitFirstBarLine: false })
+  // now=500 -> c=580 < 1000：相位 (580-1000)%500 规整到 80，拍点 500；(int)(-420/500)=0，再减一得 -1
+  const beat = latestTriggeredBeat(cp, 500, 80)
+  assert.equal(beat.beatTimeMs, 500)
+  assert.equal(beat.beatIndex, -1)
+})
+
+test('latestTriggeredBeat：拍长非正（病态数据）时不产出 NaN', () => {
+  const cp = new ControlPointInfo()
+  cp.add(0, { kind: 'timing', time: 0, beatLength: 0, timeSignature: 4, omitFirstBarLine: false })
+  const beat = latestTriggeredBeat(cp, 300, 80)
+  assert.equal(beat.beatIndex, 0)
+  assert.equal(beat.beatTimeMs, 380)
+  assert.equal(beat.beatLengthMs, 0)
+  assert.equal(Number.isFinite(beat.beatTimeMs), true)
 })
