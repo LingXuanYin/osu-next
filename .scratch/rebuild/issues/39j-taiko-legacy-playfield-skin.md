@@ -117,3 +117,14 @@
 ## 补充（2026-10-30，leader，25e 第一阶段审查）
 
 - 旧版鼓面的按下动画接 25e 的按下入口（渲染器的 `flashDrum` 那一路），不另接键盘。这样看回放、自动游玩时旧版鼓面也会动，与官方一致（`LegacyInputDrum.cs:130-153` 是 `IKeyBindingHandler`，回放的按下照样收到）。
+
+## 2b brief（2026-10-30，leader）
+
+[brief](../lane-reports-2026-10-01/39j-evidence/seg2b-brief.md) 已写好，端口块 **42700**，档位照票面 sonnet xhigh。
+
+- 先在未改动的代码上截内置外观的像素基线。
+- 再接鼓面、判定圈、左右条、导入的鼓卷 tick（D333）。鼓面的按下接 `flashDrum` 那一路（「补充」一节）。
+- 端到端：每个组件有图、缺图各一条；D313 两条（2a 审查第 3 条）；每条一根拔线。
+- 视觉循环三轮；回归。
+- 摇铃（2c）与 kiai 相关的（2d）不在本段。
+- 派发前 leader 用 `git worktree add .claude/worktrees/39j lane/39j` 重建工作树，再把集成分支并进来。
