@@ -144,12 +144,14 @@ function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: '
 
   const objects: CatchPalpableObject[] = []
   for (const event of events) {
+    // 官方 JuiceStream.cs:123（Droplet）、:134（Fruit）：`X = EffectiveX + Path.PositionAt(...).X`，EffectiveX 与 X 都是 float，
+    // 和在 float 上做，结果 fround 之后才是 `X`；clampX 是 `Math.Clamp` 对 float 的同名重载，不再舍入。
     if (event.kind === 'tick') {
       const p = positionAtProgress(geometry, event.pathProgress)
-      objects.push({ kind: 'droplet', startTime: event.time, effectiveX: clampX(juiceStreamEffectiveX + p.x), hyperDashTarget: null, distanceToHyperDash: 0 })
+      objects.push({ kind: 'droplet', startTime: event.time, effectiveX: clampX(Math.fround(juiceStreamEffectiveX + p.x)), hyperDashTarget: null, distanceToHyperDash: 0 })
     } else {
       const p = positionAtProgress(geometry, event.pathProgress)
-      objects.push({ kind: 'fruit', startTime: event.time, effectiveX: clampX(juiceStreamEffectiveX + p.x), hyperDashTarget: null, distanceToHyperDash: 0 })
+      objects.push({ kind: 'fruit', startTime: event.time, effectiveX: clampX(Math.fround(juiceStreamEffectiveX + p.x)), hyperDashTarget: null, distanceToHyperDash: 0 })
     }
   }
   return objects
@@ -218,8 +220,10 @@ export function buildCatchBeatmapModel(beatmap: Beatmap, options: CatchBeatmapMo
 
   initialiseHyperDash(objects, beatmap.difficulty.circleSize)
 
+  // 官方 CatchDifficultyCalculator.cs:56、59：`float halfCatcherWidth = CalculateCatchWidth(…) * 0.5f;`、
+  // `halfCatcherWidth *= 1 - (Math.Max(0, CircleSize - 5.5f) * 0.0625f);`，全是 float，每一步 fround。
   let halfCatcherWidthForDifficulty = calculateCatchWidth(beatmap.difficulty.circleSize) * 0.5
-  halfCatcherWidthForDifficulty *= 1 - Math.max(0, beatmap.difficulty.circleSize - 5.5) * 0.0625
+  halfCatcherWidthForDifficulty = Math.fround(halfCatcherWidthForDifficulty * Math.fround(1 - Math.fround(Math.max(0, Math.fround(beatmap.difficulty.circleSize - 5.5)) * 0.0625)))
 
   return { objects, halfCatcherWidthForDifficulty, maxCombo: objects.length }
 }
