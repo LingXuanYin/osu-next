@@ -135,3 +135,7 @@
 - 检查链：改前、改后都退出 0，单测 4408 条。
 - spec 两条只写不跑，第二阶段跑：`tests/46h-results-statistics.spec.ts:218`（实况局、结算页「回放」、回来日期相同）、`:238`（排行榜点开、日期相同），各带一根拔线。
 - **出处更正**：官方显示日期在 `ExpandedPanelMiddleContent.cs:235-236`，不是上面「要做」裁定 5 写的 `:232-233`（实现方核出，leader 回源确认）。
+
+## 第二阶段 brief（2026-10-30，leader）
+
+[brief](../lane-reports-2026-10-01/46-impeccable/46h/seg2-brief.md) 已写好：跑九条用例与各自的拔线，视觉循环 ≥ 3 轮（impeccable，四个模式各一张），票面列的八份回归，顺手改 `visibility22h4-fixtures.ts` 那句注释。派发时先把集成分支并进 `lane/46h`，起点写在派发消息里。
