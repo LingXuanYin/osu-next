@@ -1,0 +1,27 @@
+osu file format v128
+
+// Written for this repository (19i, segment A): not ppy's fixture, not a community map.
+// Boundary: CatchBeatmapProcessor.initialiseHyperDash (CatchBeatmapProcessor.cs:240-242) computes
+//   timeToNext = (int)next.StartTime - (int)cur.StartTime - 1000f/60f/4   (a float: int - int, then minus a float)
+//   distanceToNext = Math.Abs(next.EffectiveX - cur.EffectiveX) - halfCatcherWidth   (the EffectiveX difference is float)
+// CS 5: halfCatcherWidth = 53.37500015832484. Fruit 0 at x 0.5; fruit 1 at x 118.708336 (float 118.70833587646484), 69 ms later.
+//   float: timeToNext = 64.83333587646484, distanceToNext = 64.83333571814, distanceToHyper = 1.58e-7 >= 0: no hyper dash (hyperDash false).
+//   double: timeToNext = 64.83333349, distanceToHyper = -2.2e-6 < 0: hyper dash (hyperDash true).
+[General]
+Mode: 2
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+0.5,0,1000,1,0,0:0:0:0:
+118.708336,0,1069,1,0,0:0:0:0:

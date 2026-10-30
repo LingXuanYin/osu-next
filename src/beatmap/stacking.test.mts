@@ -205,6 +205,57 @@ ApproachRate:0
   assert.equal(stacked[2].stackHeight, 0, 'circleB 是链的起点')
 })
 
+// 19i 段 A：阈值 `(int)TimePreempt * StackLeniency` 是 float 乘（OsuBeatmapProcessor.cs:280-281）；
+// 距离是 framework 的 `Vector2Extensions.Distance`，整条在 float 上算（Vector2Extensions.cs:51-54，ref/out 重载）。
+// 两条的输入都在 float 与 double 结论不同的边界上（夹具 V1、V3，见 19i 的 seg1 笔记 notes-04 (a)(b)）。
+test('堆叠阈值在 float 上算：AR10 时 (int)450 × 0.7f 舍入成 315.0f，315ms 的同位两圆仍叠（HitCircle 反向段 (int)315 > 315.0f 为假）', () => {
+  const v = stack(`osu file format v128
+
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+ApproachRate:10
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+256,192,1315,1,0,0:0:0:0:
+`)
+  assert.deepEqual(
+    v.map((s) => s.stackHeight),
+    [1, 0],
+  )
+})
+
+test('堆叠距离在 float 上算：(0.5,0) 与 (3.4999998,0.0011959933) 的 float 距离恰为 3.0f，不小于 STACK_DISTANCE=3，不叠', () => {
+  const v = stack(`osu file format v128
+
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+0.5,0,1000,1,0,0:0:0:0:
+3.4999998,0.0011959933,1100,1,0,0:0:0:0:
+`)
+  assert.deepEqual(
+    v.map((s) => s.stackHeight),
+    [0, 0],
+  )
+})
+
 test('格式版本 < 6 走 applyStackingOld：偶数次滑条后面的圆取路径终点（-1）；版本 6 的同一份谱面取滑条起点（不叠）', () => {
   // 08d：applyStackingOld 的滑条末端是 Position + Path.PositionAt(1)，不看来回次数；applyStacking 的滑条末端是 ProgressAt(1)，
   // 偶数次回到滑条头。两段（slides 2，来回一趟）的滑条（3000 ms 起，800 ms 结束于 (100,160)）之后 100 ms，圆落在路径终点 (200,160)。

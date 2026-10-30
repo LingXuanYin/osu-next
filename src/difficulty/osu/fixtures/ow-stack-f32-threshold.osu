@@ -1,0 +1,26 @@
+osu file format v128
+
+// Written for this repository (19i, segment A): not ppy's fixture, not a community map.
+// Boundary: the osu! stack threshold (int)TimePreempt * StackLeniency is a float product (OsuBeatmapProcessor.cs:280-281).
+// AR 10 gives TimePreempt 450; StackLeniency 0.7f is stored as 0.699999988079071.
+//   float:  450 * 0.7f = 315.0f;  double: 450 * 0.699999988 = 314.99999464.
+// Objects 0 and 1 sit on the same spot, 315 ms apart. HitCircle back-scan: `(int)315 > threshold`.
+//   official (float threshold 315.0f): 315 > 315.0 is false, so they stack: stackHeight [1, 0].
+//   double threshold 314.99999464: 315 > 314.99999 is true, the scan breaks: no stack, [0, 0].
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:10
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+256,192,1315,1,0,0:0:0:0:

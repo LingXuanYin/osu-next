@@ -175,9 +175,12 @@ function initialiseHyperDash(objects: readonly CatchPalpableObject[], circleSize
 
     const thisDirection = next.effectiveX > current.effectiveX ? 1 : -1
     // `(int)nextObject.StartTime - (int)currentObject.StartTime`：整数截断是官方为对齐 stable 特意加的。
-    const timeToNext = Math.trunc(next.startTime) - Math.trunc(current.startTime) - Math.fround(Math.fround(1000 / 60) / 4)
-    const distanceToNext = Math.abs(next.effectiveX - current.effectiveX) - (lastDirection === thisDirection ? lastExcess : halfCatcherWidth)
-    const distanceToHyper = Math.fround(timeToNext * BASE_DASH_SPEED - distanceToNext)
+    // 19i 段 A（与 convert.ts 的超级冲刺逐行对齐）：官方 `CatchBeatmapProcessor.cs:240` 的 `(int) − (int) − 1000f/60f/4`
+    // 是 int 减 float，结果是 float，外层 fround。
+    const timeToNext = Math.fround(Math.trunc(next.startTime) - Math.trunc(current.startTime) - Math.fround(Math.fround(1000 / 60) / 4))
+    // 官方 `Math.Abs(nextObject.EffectiveX − currentObject.EffectiveX)`（`CatchBeatmapProcessor.cs:241`）：EffectiveX 的差是 float 减。
+    const distanceToNext = Math.abs(Math.fround(next.effectiveX - current.effectiveX)) - (lastDirection === thisDirection ? lastExcess : halfCatcherWidth)
+    const distanceToHyper = Math.fround(timeToNext * BASE_DASH_SPEED - distanceToNext) // 官方 `(float)(…)`（`CatchBeatmapProcessor.cs:242`）。
 
     if (distanceToHyper < 0) {
       current.hyperDashTarget = next

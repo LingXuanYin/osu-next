@@ -1,0 +1,22 @@
+osu file format v128
+
+// Written for this repository (19i, segment A2): not ppy's fixture, not a community map.
+// Boundary: framework Vector2Extensions.Distance (Vector2Extensions.cs:53) runs in float32. dx = vec2.X - vec1.X is a float
+// subtraction, so dx is rounded to float32 before it is squared. Objects 0 and 1 are 100 ms apart at AR 9.
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+0.32419100403785706,323.1774597167969,1000,1,0,0:0:0:0:
+-2.665531635284424,323.4255676269531,1100,1,0,0:0:0:0:

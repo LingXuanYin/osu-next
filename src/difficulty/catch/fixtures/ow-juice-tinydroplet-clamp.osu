@@ -1,0 +1,28 @@
+osu file format v128
+
+// Written for this repository (19i, segment A, D384): not ppy's fixture, not a community map.
+// Boundary: a nested tiny droplet is placed at OriginalX = EffectiveX + Path.PositionAt(...).X, which is not clamped
+//   (JuiceStream.cs:103-106). Its XOffset is clamped to [-OriginalX, 512 - OriginalX] (CatchBeatmapProcessor.cs:104);
+//   EffectiveX = Clamp(OriginalX + XOffset, 0, 512) is clamped last (CatchHitObject.cs:72).
+// Slider (500,192) L|700:192, 200 px, 1000 ms (SliderMultiplier 1, beat length 500 ms): the path runs past 512 after 12 px.
+// Tiny droplets (every 62.5 ms, ticks at 1500 and so on) at 1062.5, 1125, 1187.5, ... ms.
+//   1062.5 ms: OriginalX 512.5, raw offset -14: official EffectiveX 498.5; the code before 19i clamped OriginalX to 512 first: 498.
+//   1125 ms:   OriginalX 525,   raw offset -10: official XOffset = Clamp(-10, -525, -13) = -13, EffectiveX 512;
+//              the code before 19i gave 502 (its OriginalX was clamped to 512 first, so -10 applied).
+[General]
+Mode: 2
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+500,192,1000,2,0,L|700:192,1,200
