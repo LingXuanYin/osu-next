@@ -86,3 +86,37 @@
 
 - 只读：官方规则表、本仓现状、设计与分段。haiku max，借 leader 工作树只读，笔记写进 `.tmp/39f/`。[brief](../lane-reports-2026-10-01/39f-evidence/seg1-brief.md)。
 - bonus 与 SPM 读数用 39e 段 1 的字体层（已在集成分支上）。
+
+## 第一阶段审查（2026-10-30，leader）
+
+笔记入库在 [39f-evidence/seg1/](../lane-reports-2026-10-01/39f-evidence/seg1/)：`notes-01-official.txt`（规则表）、`notes-02-local.txt`（本仓现状与分支重叠）、`notes-03-design.txt`（设计）、`notes-04-discrepancies-copyright.txt`（不一致、版权、推断）。
+
+**leader 核过的**（读官方原文）
+- 选择（`OsuLegacySkinTransformer.cs:267-275`）：有 `spinner-background` 用旧式；没有它、有 `spinner-top` 用新式；两张都没有返回 null。Version 不参与。
+- 转盘音的变调（`DrawableSpinner.cs:222-226`、`:282-283`）：皮肤不声明时 `SpinnerFrequencyModulate` 取真；为真时频率 = 0.5 + **完成度**（`Progress`），不是转速；为假时不设频率。
+- `SpinnerNoBlink` 只在旧式里读（`LegacyOldStyleSpinner.cs:35`），只影响 metre 的格数（`:115-131`）：闪烁时完成度上限 99%，格数按 `(int)progress % 10 / 10` 的概率多一格。
+- `SpinnerFadePlayfield` 在 `pinned-b11b274d` 里只有解码与编码（`LegacySkinEncoder.cs:45`），**没有消费方**。
+- bonus 读数（`LegacySpinner.cs:119-137`）：整圈数变化时，bonus 分大于 0 才更新；到满额时 1.4 → 1.8（1000 ms Out）并 500 ms 淡出，否则 `SPRITE_SCALE × 2` → `× 1.28`（800 ms Out）并 800 ms 淡出。
+- 转圈数的回退：官方 `SpinnerSpinHistory.cs` 只在时刻倒退时弹栈（回放倒放）。本仓 seek 时把转盘累积状态清零、从光标历史重新积分到目标时刻（`OsuRuleset.ts:1045` 的 `resetSpinnerAccumulator`，`:997` 调用），结果相同。笔记 D7「本仓回退不减」**不成立**，不开票。
+- classic 默认皮肤（用户皮肤之后的那一层，`SkinManager.cs:329-345`）有 `spinner-top`、`spinner-bottom`、`spinner-middle`、`spinner-middle2`、`spinner-glow`、`spinner-approachcircle`，**没有** `spinner-background`：它是新式。leader 用 GitHub API 列了 `ppy/osu-resources` 的 `osu.Game.Resources/Skins/Legacy`（默认分支，未钉版本，299 项）。笔记推断 I1「classic 是旧式」不成立。
+- 22e 对 `OsuRuleset.ts` 的改动在构造函数里挂失败 mod（`:654-658`），与转盘无关。
+
+**票面订正**
+- 「2026-10-29 补充」写的「把 RPM 接进 `SpinnerFrequencyModulate`」错了：官方用完成度。本仓的通道早就按完成度算（`OsuRuleset.ts:1708-1725`，28c-A），缺的只有皮肤的开关。
+- 「范围追加（2026-10-14）」里 `SpinnerNoBlink` 的作用对象是旧式 metre 的格数；默认值的出处是 `LegacyOldStyleSpinner.cs:35` 与 `DrawableSpinner.cs:226` 的 `?? true`，不是 `LegacySkinConfiguration.cs`（这个文件在 `pinned-b11b274d` 里不存在，键在 `OsuSkinConfiguration.cs`）。
+- 行号过期：`OsuPlayfieldRenderer.ts:319-322` 现在是 `:578-581`；`legacySkinDecoder.ts:169-171` 现在是 `:168-170`；`rpm` 字段 `:270` 现在是 `:309`。
+
+**裁定**
+1. **变调**照官方：频率 = 0.5 + 完成度，皮肤声明 `SpinnerFrequencyModulate: 0` 时不变调（频率 1）。本票只加皮肤开关，通道不重建。
+2. **`SpinnerFadePlayfield` 照官方不消费**。spec 故事 294 写的「旋转时 playfield 是否淡出按皮肤配置生效」与官方不符，按官方写：段 A 改写故事 294，并在 spec「裁定措辞与官方实现不符，按官方写」一节加一条。验收里 playfield 透明度那一条改成：三态（开、关、不声明）下游玩区透明度一样。
+3. **`SpinnerNoBlink`** 的验收改成 metre 格数：不闪烁时格数只取完成度的十分位；闪烁时同一完成度会出现两个格数。
+4. **两张都没有时**（选择返回 null）：官方落到 classic 默认皮肤的新式转盘，用户皮肤里有的零件盖上去。classic 的贴图不是 MIT，本仓用内置外观当它的替身（同 39h 的先例），**不再把用户的 `spinner-*` 贴图混进内置外观**。现在内置路径按逻辑名 `spinnerdisc`、`spinnerring`、`spinnerglow` 取用户贴图（`legacyNames.ts:47-49`），按写死比例画，官方没有这种组合，段 C 拿掉。已知偏离：用户皮肤只带 `spinner-glow` 之类零件、没有 `spinner-top` 与 `spinner-background` 时，官方能看到这些零件，本仓看不到。
+5. **新式、旧式缺零件时**（比如新式没有 `spinner-middle`）：官方从 classic 取，本仓不画那一层。已知偏离，写在这里。
+6. **39d 的转盘用例**（`tests/39d-osu-legacy-texture-sizes.spec.ts:510-568`，只导入 `spinner-approachcircle`，按 `300 × scale` 断言）照官方改写：换成带 `spinner-top` 的新式皮肤，断言 approach circle 按官方公式的尺寸、不裁切。段 C 做。
+7. **贴图名**：`spinner-*` 是 `.osk` 格式约定的文件名，读的是用户自己的皮肤文件，同 `legacyNames.ts` 头注释的判据，可用。
+8. **新式 glow 的着色** `(3, 151, 255)`（`LegacyNewStyleSpinner.cs:30`）照官方：值写在 `osu.Game.Rulesets.Osu/*.cs` 里，可抄；它乘在用户皮肤的贴图上，是旧版皮肤的渲染语义，不是本站的主题色。SPEC §0 管的是整站主题色（`docs/SPEC.md:18`），不管这个。
+9. **e2e 观察点**：允许加只读的测试钩子（读层的尺寸、位置、可见性、metre 裁切高度、音轨频率），不改产品行为。
+10. **分段**：
+    - **段 A**（不开浏览器，haiku max，`lane/39f`）：纯函数与单测、转盘音的皮肤开关（ruleset 选项，缺省开）、bonus 动画要的「整圈数最近一次变化的时刻」、spec 改写。不碰渲染器与 `Gameplay.svelte`。
+    - **段 C**（开浏览器）：渲染器的旧版分支、内置路径拿掉用户贴图（裁定 4）、皮肤开关接到 ruleset、bonus 与 SPM 读数用 39e 的字体层、端到端 E1–E5 与拔线、39d 转盘用例改写、视觉循环 ≥ 3 轮。排在 17b S2 之后（17b 也改 `OsuPlayfieldRenderer.ts`）；39e 段 2 在本票之后。`legacyNames.ts`、`LegacySkinLayer.ts` 的在制分支（18b、39j、39h）先并的先改。
+    - 笔记里的段 B 并进段 A 与段 C，不单列。
