@@ -240,3 +240,38 @@ leader 回源核过的 mania 要点（`pinned-b11b274d`）：
 - **下移**：横屏时缩放 = min(W/1024, H/768)（`ManiaPlayfieldAdjustmentContainer.cs`），画布上是 400 × gameScale 像素。
 
 `ManiaPlayfieldRenderer.ts` 串行链：39h 之后是本段，再往后是 20h 段 3、20b B 段、39k。
+
+## 1b-B2 审查（2026-10-30，leader）
+
+实现方的报告写在返回文本里，证据在 `lane/21e` 工作树的 `.tmp/21e/evidence/seg1b-b2/`，浏览器段跑完后一起入库。提交 `lane/21e` = `ace5e57b`。
+
+**交付**
+- `ManiaPlayfieldRenderer.ts`：
+  - 失败那一刻在场的音符、长条、小节线各记一条。小节线按「行 × 2 + 舞台」键控，双舞台各一份。
+  - 音符绕底边中点、长条绕头帽底边中点、小节线绕底边中点转、缩、下移 400 × gameScale × p。
+  - 不调用 `failObjectLayerAlpha`，`notesLayer.alpha` 恒为 1。
+  - 回池时与 `setFailDrop(null)` 时复原。
+- `failDropHook.ts`：只加了 mania 的 key、kind 与可选的基础缩放。
+- 新单测 10 条。
+- spec S10 只写、只过类型检查。夹具的定时点偏移 1000，让小节线落在失败时刻之后还在场。
+- 检查链退出 0，单测 5408/5408。拔线 u1–u7 各红（枢轴不冻结、长条绕尾、物件层淡出、小节线不套、撤销剔除豁免、长条子件不复原、下移不乘画布缩放）。
+
+**leader 复核**
+- 逐文件重跑：mania 掉落 10/10，taiko 掉落 6/6（共用钩子，没改）。
+- 读 diff：套用范围、不淡出、枢轴与出处对上。
+
+**裁定**
+1. **套过掉落的物件不按滚动位置剔除**：接受。
+   - 官方的物件按生命期在场，判定之后才淡出（`DrawableManiaHitObject.cs:73-85`：Miss 用 150 ms 淡出，Hit 当即淡出），不按画面位置剔除。被冻住的物件在掉落时一直在场，直到它被判定、生命期结束。
+   - 本仓 mania 原来是按滚动位置剔除的，这是对生命期的近似。失败中游戏时间还在走，按滚动剔除会把正在掉的物件半路拿掉。豁免之后，游戏时间上的消失（`disappear`）照旧。
+   - taiko 不受影响：`TaikoPlayfieldRenderer` 按游戏时间窗口取在场（`renderHit` 的 `appearAt` / `disappearAt`），不按画面位置。实现方说的「taiko 可能有同样问题」不成立。
+2. **长条的枢轴取头帽底边中点**：接受。官方向下滚动时长条的 Origin 是 BottomCentre（`DrawableManiaHitObject.cs:68-70`），底边就是头那一端。本仓的头帽锚在顶边、向下画，所以底边是 `headY + headH`。
+3. **小节线的裁切**：官方 `Stage.cs:99-112` 的 Barlines mask 只在竖向裁切，范围是舞台的全高，即画面全高。本仓的舞台也占满画布高度，掉出画布底边时同样看不见，所以不另加裁切。浏览器段的视觉循环看一眼有没有画到舞台之外。
+4. **判定文字**：本仓 mania 渲染器还不画判定字，由 20h 段 3 加。约束写进了 20h 票面：判定层不受掉落影响、不淡（`Stage.cs:126` 的 judgements 与 HitObjectContainer 并列）。
+5. **向上滚动**：本仓还没有滚动方向（D136 → 20b）。向上滚动时，枢轴要换成顶边中点（`DrawableManiaHitObject.cs:70`），登记 **D396** → 20b B 段。
+6. **竖屏单舞台的缩放**：官方在宽高比小于 1 且只有一个舞台时，换成 Maximum 策略，并按舞台宽调整目标尺寸（`ManiaPlayfieldAdjustmentContainer.cs:38-54`）。本仓 `createLayout` 只有横屏的式子。
+   - 这条不限于触屏设备：桌面浏览器的窗口也可能是竖的，所以不归 spec「触屏本期不进」那一条。
+   - 登记 **D397** → 20j 段 B（mania 舞台的版式）。
+7. `src/engine/ModeRenderer.ts:44` 的注释还写着「taiko、mania 在 1b-B 实现」，由浏览器段的实现方顺手改成现状。
+
+**浏览器段**：[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b2-browser-brief.md)，内容是 S10、五根端到端拔线、视觉循环至少三轮、mania 渲染器与失败层的回归。排进浏览器队列 19a，在 05f 第二阶段之后。21e 关票会放开 `ManiaPlayfieldRenderer.ts` 的串行链（20h 段 3 → 20b B 段 → 39k）与 `Gameplay.svelte`，所以排在前面。
