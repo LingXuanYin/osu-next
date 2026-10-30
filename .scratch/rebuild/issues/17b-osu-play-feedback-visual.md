@@ -216,3 +216,48 @@
 - 不开浏览器，sonnet xhigh（「S2 分段与派发」定的档位），[brief](../lane-reports-2026-10-01/17b-evidence/s2b-brief.md)。工作树 `.claude/worktrees/17b`，起点 `lane/17b` = `c86caded`。
 - 内容：内置命中圈拆层与 Argon 命中变换（含边框颜色曲线）、kiai 光、miss、跟随圈四态与 Argon 外观、判定文字与环爆、Argon tick miss 圆点；S2a 审查裁定 2、3、8。
 - leader 核过 `ArgonFollowCircle.cs:62-96` 的四态数值与 S1 曲线引的 `DefaultFollowCircle.cs` 一样，曲线可直接用。
+
+## S2b 审查（2026-10-30，leader；修复轮 S2b-F1 已派）
+
+实现方（sonnet xhigh）的报告写在返回文本里。证据在工作树 `.tmp/17b/evidence/s2b/`，关票或 S3 之前入库。代码由 leader 按路径提交：`lane/17b` = `f6ae85c0`（12 个文件，新文件 `src/modes/osu/osuJudgementLayer.ts`）。
+
+**交付**
+- **内置命中圈照 Argon 分层**：每层一张自绘纹理，新纹理 11 张。
+  - 命中变换取 `argonHitCircleAt`。
+  - 补了边框颜色曲线 `argonBorderColourAt`（`ArgonMainCirclePiece.cs:185-191`，在线性 RGB 里插值，竖向 alpha 渐变拆成两层同色精灵），以及边框外径 `argonBorderSizeAt`（`:195`）。
+  - 滑条头不画外填充。击中光效默认开。
+- **kiai 光**：每圈一层，加色，峰值 0.25。
+- **miss**：圆、头、尾 100 ms 原地线性淡出，两种皮肤一样；身体、tick、折返照 `missAlphaAt`。
+- **跟随圈**：内置照 `ArgonFollowCircle.cs:62-101` 的四态；导入皮肤不变（旧版的四态与 Argon 不同，`LegacyFollowCircle.cs:31-57`，归 39m / D405）。
+- **球与跟随圈移出 `partsShake`**（S2a 裁定 2）。
+- **跟随点按（时刻，谱面顺序）排**，`OsuRuleset.ts` 三种状态加只读 `beatmapOrder`（S2a 裁定 3）。
+- **判定层**：
+  - 两层：环爆在物件层之下；文字与 tick miss 圆点在物件层之上（`OsuPlayfield.cs:60-74`，文字经代理到 `judgementAboveHitObjectLayer`）。
+  - 只出官方建了池的 8 种判定（`:78-87`），Argon 下 LargeTickHit、SliderTailHit 不出（`OsuArgonSkinTransformer.cs:32-34`）。
+  - 文字、环、圆点三个池；颜色构造时读一次，随机源可注入。导入皮肤下也出 Argon 的字（S2 分段裁定 1）。
+- **导入皮肤的跟随点补了节点测试**（S2a 裁定 8）。
+- 节点测试与曲线单测：feedback 31、curves 42、ruleset feedback 15、catalogue 10、failDrop 6。拔线 m1–m10 全红。检查链退出 0，单测 5519/5519。
+
+**leader 复核**
+- 逐文件复跑：上面五个文件 104/104。
+- 回源：
+  - `ArgonMainCirclePiece.cs:62-110`（层序）、`:160-233`（命中分支：边框颜色 800 ms、外径 `Size × 0.8 + 厚度` 400 ms OutElasticHalf、外渐变延迟 `150/12` 后变白 80 ms 再淡出）；
+  - `osu.Game.Rulesets.Osu/Skinning/Argon/ArgonJudgementPiece.cs:46-93`（文字 Bold 20、字距 5、加色；命中文字 1800 ms 放大到 1.2；miss 的漂移与旋转）；
+  - `OsuPlayfield.cs:58-90`（层序与 8 种判定的池）；`OsuArgonSkinTransformer.cs`（判定与部件的分支）。
+- 读了 `osuJudgementLayer.ts` 的每帧路径：记录按物件编号存在 `Map` 里，每帧遍历全部圆、滑条、转盘，不分配新对象；寿命外回池。
+
+**裁定**
+1. **接受。**
+2. **层序以官方为准**：外填充、外渐变、内渐变、内填充、kiai、数字、闪光、边框。brief 写的「kiai、边框、闪光、数字」是 leader 写错了。
+3. **新文件 `osuJudgementLayer.ts` 不在 brief 的文件归属里**：接受。判定层是一个完整的部件，渲染器已经 1700 多行；它只经渲染器传进来的节点工厂建节点，计数照常。
+4. **`failDrop.test` 的结构钉**：接受。原因同 S2a 裁定 1：Argon 分层后圆的叶子变成 9 个；球与跟随圈移出摇晃层后，部件容器变成三个孩子。掉落的断言没动。
+5. **修复轮 S2b-F1**（不开浏览器，同一个实现方继续）：
+   1. 内置滑条尾不画圆。官方 `DrawableSliderTail.cs:65` 的缺省是 `Empty()`，`OsuArgonSkinTransformer.cs` 没有 `SliderTailHitCircle` 分支，所以 Argon 下尾什么也不画。导入皮肤那一路照 `OsuLegacySkinTransformer.cs:185-187`，不变。
+   2. 只有转盘的谱面，判定文字的缩放从谱面 CS 取（`DrawableOsuJudgement.cs:59`），不用 0.5 兜底。
+   3. 跟随圈路径每帧的 `map` / `sort` 与事件数组改成按需重建。
+   4. 边框粗细不随外径缩放（官方 `RingPiece` 的厚度固定，`:195` 只改外径），每帧不分配。
+   5. 「kiai 在暂停期间没有压住」：渲染器取轨道时刻，暂停时应当冻结。找到官方出处、确有不同才改。
+   6. 外渐变变白后底部残留约 9% 的暗度，作为已知偏离记下，S3 视觉循环看。理由：只有 80 ms，之后 150 ms 淡出，且被加色闪光盖住。
+6. **导入皮肤只有 `hitcircleoverlay`、没有 `hitcircle` 时走内置外观**：官方 `OsuLegacySkinTransformer.cs:19`、`:43`、`:203-204` 也是有 `hitcircle` 才出旧版圈，没有时回落到默认皮肤。本仓的默认皮肤是内置外观（classic 资源不能用，39f 裁定 4 同一取舍）。不登记。
+7. **判定层每帧遍历全部物件**：不分配，O(物件数)。长谱的开销在 S3 量（S2a 裁定 7）。
+8. **留给 S3 浏览器段**：字重、加色在真实 GPU 上的观感（kiai、环爆、圆点、跟随圈），折返箭头画在球与跟随圈之下的层次，跟随圈结束动画的后半段被滑条 240 ms 淡出截掉（官方 `DrawableSlider.cs:355-365` 同样 240 ms）。
