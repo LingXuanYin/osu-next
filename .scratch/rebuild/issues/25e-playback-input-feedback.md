@@ -62,3 +62,32 @@
 **分段**
 - **段 0**（不开浏览器，haiku max，`lane/25e`）：`types.ts` 的通知接口、四个 ruleset 在 `applyInput` 里发通知、单测 U1–U5（笔记 `notes-03-design.txt`）。不碰渲染器、`Gameplay.svelte`、`patch.ts`。四个 ruleset 文件 22e 也在改（构造函数里挂失败 mod），本段只改 `applyInput` 与新方法，合并时 leader 处理。
 - **段 1**（开浏览器）：渲染器接通知（taiko 鼓面、mania 键位区按下态）、`Gameplay.svelte` 转发、计数器、端到端与拔线、视觉循环 ≥ 3 轮。排在 18b、22e 并入之后（同改 `ModeRenderer.ts`、taiko 渲染器、`Gameplay.svelte`）；mania 部分排在 39h 并入之后（同改 `ManiaPlayfieldRenderer.ts`）。
+
+## 段 0 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/25e`（`4691e692`），并进集成分支 `6ab2b74d`。还没有调用方，现有行为不变。并入时 `OsuRuleset.ts` 与 39f 段 A 在同一处各加了字段与方法，leader 两边都保留。证据入库在 [25e-evidence/seg0/](../lane-reports-2026-10-01/25e-evidence/seg0/)。
+
+**做了什么**
+- `types.ts`：`RulesetInputEvent`（`press` / `release`、动作、时刻）与 `ModeRuleset.setInputListener`（必须实现，同 `setSoundListener`）。
+- 四个 ruleset 在 `applyInput` 真正施加了按下或松开之后发通知：
+  - taiko：按下在发声之后另起一行，不放进 `triggerDrumFeedback`；
+  - mania：动作是列号，列号越界的早退不发；
+  - catch：三种动作都发；
+  - osu：按下在按住状态记下之后、`heldOnly` 早退之前；合并松开发一次不指明动作的松开；没有动作的 `actionUp` 照旧丢弃，不发。
+- 单测 4 个新文件 33 条，没有改已有断言。
+
+**leader 核过的**
+- 读了五个源文件的全部 diff。
+- 逐文件重跑 4 份单测，都绿：taiko 8、mania 8、catch 7、osu 10。
+- osu 的 `heldOnly`（AL / SG 拦下的按下）照样发：官方 `InputInterceptor` 加在 `RulesetInputManager` 的 `content` 里（`InputBlockingMod.cs:46`，`RulesetInputManager.cs:61-68`），只挡分发，不挡 `pressedActions`；按键计数器的触发器加在 `KeyBindingContainer` 自己身上（`RulesetInputManager.cs:174-184`）。拦下的按下计不计数取决于框架输入队列里两者的先后，段 1 读框架的队列代码定，单测与端到端写明出处。
+- 合并态检查链退出 0，单测 5037/5037。日志在 [seg0-close/check.txt](../lane-reports-2026-10-01/25e-evidence/seg0-close/check.txt)。
+
+**实现方的读数**（没有逐条重跑）
+- 改之前四个文件全红，消息是 `setInputListener is not a function`，只证明方法不存在；断言级的红由拔线给出。
+- 拔线 M1–M5 都红（`mutations.txt`）。M5（通知里再调一次 `applyInput`）在 catch 上只有 U5b 抓得住：catch 的重复按下对可观察状态幂等。
+- 与 brief 的出入：U5 改成不挂回放补丁、直接用原来的 `applyInput` 驱动（挂了补丁时重入的 `applyInput` 是空函数，M5 测不出），另加 U5b。接受。
+
+**留给段 1 的**
+- 渲染器里直接调的 `flashDrum` 与 `onAction`（`TaikoPlayfieldRenderer.ts:731-733`）改由通知驱动，删掉直接调用，真实输入只闪一次、只计一次。
+- `feedKeyCounter` 的观战门（`Gameplay.svelte:875`）去掉，回放的按下要计；暂停门保留。观战时用户自己按的键被 `attachPlaybackPatch` 挡在 `applyInput` 之前，不会有通知。
+- 通知里的 `action` 按模式收窄。
