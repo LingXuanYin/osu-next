@@ -131,3 +131,7 @@
 2. 选中顺序接受。**例子更正**：「先 NF、再 EZ、最后 HR」不成立，EZ 与 HR 互斥，官方结果是 NF、HR。换成「先 NF、再 EZ、最后 HT」：官方是 EZ、NF、HT（第二步之后是 NF、EZ），本仓改前是 NF、EZ、HT，单测钉住了。
 3. oracle 覆盖面：照官方工具重跑补齐，不手写期望值。工具缓存是 leader 从 `20i` 的工作树挪进 `22e` 的工作树的（避免再下载约 2 GB），记在 `<leader-scratch>/moves.txt`。
 4. 22e-3（开浏览器）照实现方列的用例补端到端：PF 打出非最高判定立即重开、不出失败层与失败音效；SD 照旧失败；先 NF、再 EZ、再 HT 时底栏显示 `EZ NF HT`；回放里的 PF 不重开；mania 的 PF：Great 不失败，Good 及以下重开。另加 2a 审查第 5 条的 AC、NF 断言。排在浏览器队列里。
+
+## 22e-3 brief（2026-10-30，leader）
+
+[brief](../lane-reports-2026-10-01/22e-evidence/seg3-brief.md) 已写好：新 spec E1–E8。其中 E1–E7 是第一段设计的 E1–E6 加「22e-2b 审查」裁定 4 的几条，E8 是回放里的 PF 不重开。另有每条一根拔线、impeccable 视觉循环、九份回归。本票有意改动的断言（面板顺序、热键、互斥并集）造成的红单列给 leader。工作树已删，派发前 leader 从 `lane/22e` 重建，再并进集成分支。
