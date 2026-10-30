@@ -183,3 +183,9 @@
 
 - 12c 已并入。实现方查了不带 mod 的 3 个作业：解析层 47 根滑条、127 个控制点逐点一致。精简本身不改控制点，但 Random 推算位置时读滑条终点，可能间接影响后面的物件。上面「12c 转来」两条照做，由段 B 定论。
 - **D365**：把 `src/difficulty/osu/fixtures/ow-catmull-bulb.osu` 加进 `--profile 22f` 的作业清单（`stackedPositionOracle22f.test.mts` 里 `stackJobs.length === 4` 之类的断言跟着改），比对每根滑条的长度与嵌套位置。
+
+## 工作树已删、分支保留（2026-10-30，leader）
+
+D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/22f` 已删。删之前按规程列过链接与 reparse point。证据此前已入库。
+
+分支 `lane/22f` 保留在 `428093a6`。下一段开工前，leader 用 `git worktree add .claude/worktrees/22f lane/22f` 重建，再把集成分支并进来。

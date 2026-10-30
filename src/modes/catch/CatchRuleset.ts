@@ -182,6 +182,13 @@ export class CatchRuleset implements ModeRuleset {
    *  消费方，纯粹诚实记录"这次按键真实发生在哪一刻"）。 */
   private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction; pressed: boolean }> = []
 
+  /** 19i 段 B：产生当前状态的那串 `advance()` 调用时刻（去重，按调用顺序）。直播是逐帧积分接盘的（float 每帧舍入，
+   *  见 `moveCatcher`），重放如果只在按键与判定事件处分段，同一段按住的移动会被一次性舍入，与直播差几个 float ulp。
+   *  `resyncCatcherPosition` 把它们当作积分分段点。`seekTo(M)` 截断到 F0（= `drainReferenceTimeMs`，M 之前最后一次
+   *  `advance()`）：(F0, M] 里没有 `advance()` 过的直播帧（依据见 `seekTo()` 方法头注释），由 `seekTo()` 的分步尾巴
+   *  重新 `advance()` 生成，并照常记入。之后的 seek 因此重放的就是这条实际路径。 */
+  private frameTimesMs: number[] = []
+
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.circleSize = beatmap.difficulty.circleSize
     this.catchWidthHalf = catchHalfWidth(this.circleSize)
@@ -210,6 +217,7 @@ export class CatchRuleset implements ModeRuleset {
     this.catcherState = 'idle'
     this.lastTrackTimeMs = null
     this.moveInputLog = []
+    this.frameTimesMs = []
 
     const descriptors: JudgementDescriptor[] = this.objects.map((o) => ({
       maxResult: o.maxResult,
@@ -257,6 +265,9 @@ export class CatchRuleset implements ModeRuleset {
   }
 
   advance(trackTimeMs: number): void {
+    // 19i 段 B：同一时刻的重复调用（dt 为 0）不重复记入帧日志（resync 的零长度分段没有意义）。
+    const frames = this.frameTimesMs
+    if (frames.length === 0 || frames[frames.length - 1] !== trackTimeMs) frames.push(trackTimeMs)
     // 根因 A（27-2 第一阶段 c）：首帧的掉血起点取 drainStartTime，不取本帧（DrainingHealthProcessor.cs:93）。
     const drainFromMs = this.lastTrackTimeMs === null ? this.healthProcessor.drainStartTimeMs : this.lastTrackTimeMs
     if (this.lastTrackTimeMs === null) this.lastTrackTimeMs = trackTimeMs
@@ -400,6 +411,11 @@ export class CatchRuleset implements ModeRuleset {
    * 交替生效——(F0,targetMs] 内的按键历史（`pendingMoves`）在对应的步进点重新写回
    * `moveLeftPressed`/`moveRightPressed`/`dashPressed`，模拟"这次按键真正开始影响物理积分的
    * 时刻"（`moveInputLog` 字段注释）。
+   * 19i 段 B（裁定 2）：`seekTo()` 之后帧日志截断到 F0，(F0, targetMs] 由分步尾巴重新 `advance()` 生成并记入。
+   *  依据：每次 `advance()` 末尾都写一条掉血日志（`CatchRuleset.ts:318` `recordDrainFrame`，`healthProcessor.ts:320-321`，
+   *  advance 内没有提前 return）；`popDrainLogAbove(targetMs)` 弹出 `atMs > targetMs` 的条目（`healthProcessor.ts:333-339`），
+   *  剩下的最后一条即 F0（`getLastDrainLogAtMs`，`healthProcessor.ts:367-369`）。所以 F0 与 targetMs 之间不存在被
+   *  `advance()` 过的时刻。前提是 `advance()` 收到的时刻按调用顺序单调不减（直播时钟与 seek 的调用方都满足）。
    */
   seekTo(targetMs: number): number {
     // 26b-fix 号：被动掉血回退改用 `healthProcessor.popDrainLogAbove()` +
@@ -426,11 +442,16 @@ export class CatchRuleset implements ModeRuleset {
     // `drainStartTimeMs`（不是 `targetMs` 自己）——修 opus 核实"emptylog"一条，与
     // `OsuRuleset.seekTo` 同款修法。
     const drainReferenceTimeMs = Math.min(this.healthProcessor.getLastDrainLogAtMs() ?? this.drainStartTimeMs, targetMs)
+    // 19i 段 B（裁定 2）：帧日志截断到 F0，不是 targetMs。(F0, targetMs] 由下面的分步尾巴重新 `advance()` 生成，并照常记入。
+    this.frameTimesMs = this.frameTimesMs.filter((t) => t <= drainReferenceTimeMs)
     this.resyncCatcherPosition(drainReferenceTimeMs)
     this.lastTrackTimeMs = drainReferenceTimeMs
     // (F0, targetMs] 里还没被重放进按键布尔量的历史——分步循环推进到某一步时,先把这一步之前
     // 投递的按键事件应用上,再调用 `advance()`,复刻"applyInput 总是先于下一次 advance() 生效"
     // 这条现场直播的天然顺序（`moveInputLog` 字段注释）。
+    // 19i 段 B：尾巴步长保持 1000/60。实测把它换成直播的帧时刻后，26e drainbound、26e mec2、26d emptylog 三条既有
+    // seek 契约的 health 改变，所以不换。尾巴的每一步 `advance()` 照常记进 `frameTimesMs`：它们就是 (F0, targetMs] 的
+    // 实际路径，之后的 seek 要按这条路径重放（裁定 2）。
     const pendingMoves = this.moveInputLog.filter((entry) => entry.deliveredAtMs > drainReferenceTimeMs)
     let moveIdx = 0
     const SIXTY_FRAME_TIME_MS = 1000 / 60
@@ -476,12 +497,16 @@ export class CatchRuleset implements ModeRuleset {
     type TimelineEvent =
       | { readonly timeMs: number; readonly kind: 'move'; readonly action: CatchAction; readonly pressed: boolean }
       | { readonly timeMs: number; readonly kind: 'catch'; readonly object: CatchObjectState }
+      | { readonly timeMs: number; readonly kind: 'frame' }
 
     const events: TimelineEvent[] = []
     // 26c 号票：这里的 `timeMs` 是重放排序/物理积分用的时间轴坐标，取 `entry.deliveredAtMs`
     // （投递键）而不是 `entry.timeMs`（原始修正时间戳）——两者在没有回溯/乱序输入时恒等，
     // 差异场景见 `moveInputLog` 字段头注释"旁路输入日志与判定栈用的时间键不一致"一条。
     for (const entry of this.moveInputLog) events.push({ timeMs: entry.deliveredAtMs, kind: 'move', action: entry.action, pressed: entry.pressed })
+    // 19i 段 B：直播每一帧都积分一次接盘（float 每帧舍入），重放的分段点也要包括这些帧边界，否则按住一个键时
+    // 整段只舍入一次，与直播差几个 float ulp（seekProperty 的网格对齐 M 就会暴露）。
+    for (const t of this.frameTimesMs) if (t <= targetMs) events.push({ timeMs: t, kind: 'frame' })
     // 27-2 第二阶段 c（根因 C，裁定 1）：排序键用 `o.catchAtMs`——`advance()` 把接盘积分推进到这个分段点之后才判定，
     // "接住"发生在这个时刻的接盘位置。原来用 `o.judgedAtMs`（帧末），接盘在帧末之前已经按分段点积分过，
     // 两条路径的超冲转移因此不在同一时刻（seekProperty 种子 4018 第 33 步）。
@@ -512,7 +537,8 @@ export class CatchRuleset implements ModeRuleset {
         hyperDashTargetPosition = -1
       } else {
         hyperDashModifier = modifier
-        hyperDashDirection = Math.sign(targetPosition - this.catcherXState)
+        // 19i 段 B：官方 `Catcher.cs:302` `Math.Sign(targetPosition - X)`，float 减。
+        hyperDashDirection = Math.sign(Math.fround(targetPosition - this.catcherXState))
         hyperDashTargetPosition = targetPosition
       }
     }
@@ -522,7 +548,8 @@ export class CatchRuleset implements ModeRuleset {
       const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
       const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * hyperDashModifier
       const previousCatcherX = this.catcherXState
-      this.catcherXState = clampCatcherX(this.catcherXState + speed * direction * dtMs)
+      // 19i 段 B：与 `moveCatcher()` 同一条舍入（官方 `CatcherArea.cs:88-91`，见 `moveCatcher` 的注释）。
+      this.catcherXState = Math.fround(clampCatcherX(this.catcherXState + speed * direction * dtMs))
       // 39c 修复轮 6：与 `moveCatcher()` 同一条规则重放朝向——见 `catcherVisualDirectionState`
       // 字段头注释。这是重建 `catcherXState` 的同一套物理重放，朝向与它同一类连续物理量，一起重建。
       if (this.catcherXState > previousCatcherX) this.catcherVisualDirectionState = 1
@@ -544,7 +571,7 @@ export class CatchRuleset implements ModeRuleset {
         if (event.action === 'moveLeft') this.moveLeftPressed = event.pressed
         else if (event.action === 'moveRight') this.moveRightPressed = event.pressed
         else this.dashPressed = event.pressed
-      } else {
+      } else if (event.kind === 'catch') {
         const o = event.object
         // `judge()` 只有两种结果：命中时 `o.maxResult` 本身，漏接时 `defaultMinResultFor(o.maxResult)`
         // （必然是不同的值——fruit/droplet 的 `maxResult` 是 `Great`/`LargeTickHit`，其 `MinResult`
@@ -552,7 +579,8 @@ export class CatchRuleset implements ModeRuleset {
         const canCatch = o.result === o.maxResult
         if (canCatch && o.hyperDashTarget) {
           const timeDifference = o.hyperDashTarget.time - o.time
-          const positionDifference = o.hyperDashTarget.x - this.catcherXState
+          // 19i 段 B：官方 `Catcher.cs:252` `double positionDifference = target.EffectiveX - X`：float 减，结果再提升成 double。
+          const positionDifference = Math.fround(o.hyperDashTarget.x - this.catcherXState)
           const velocity = positionDifference / Math.max(1.0, timeDifference - 1000 / 60)
           setHyperDash(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x)
         } else {
@@ -668,7 +696,11 @@ export class CatchRuleset implements ModeRuleset {
     const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
     const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * this.hyperDashModifier
     const previousCatcherX = this.catcherXState
-    this.catcherXState = clampCatcherX(this.catcherXState + speed * direction * dtMs)
+    // 19i 段 B：官方 `CatcherArea.cs:88-91` 是 `SetCatcherPosition((float)(Catcher.X + Catcher.Speed * currentDirection
+    // * Clock.ElapsedFrameTime))`：`X` 是 float 字段，`Speed`（含 hyperDashModifier）与 `ElapsedFrameTime` 是 double，
+    // 整个和在 double 上算完，再转 float 写回 X。夹取（`CatcherArea.cs:122-133`，`Math.Clamp` 在 float 上）与
+    // 舍入的先后无关：0 与 512 都是精确的 float，夹到 [0, 512] 之后再舍入仍是原值。
+    this.catcherXState = Math.fround(clampCatcherX(this.catcherXState + speed * direction * dtMs))
     // 39c 修复轮 6：官方 `CatcherArea.SetCatcherPosition`——只在这一步真的发生了位移时才改写朝向，
     // 位移为 0（贴边界/没按键）保持上一次的朝向不变（见 `catcherVisualDirectionState` 字段头注释）。
     // 只比较这一步"正常移动"前后的位置，不含下面 hyperdash 越界吸附那次修正——官方那次修正直接
@@ -695,7 +727,8 @@ export class CatchRuleset implements ModeRuleset {
       this.hyperDashTargetPosition = -1
     } else {
       this.hyperDashModifier = modifier
-      this.hyperDashDirection = Math.sign(targetPosition - this.catcherXState)
+      // 19i 段 B：官方 `Catcher.cs:302` `Math.Sign(targetPosition - X)`，float 减。
+      this.hyperDashDirection = Math.sign(Math.fround(targetPosition - this.catcherXState))
       this.hyperDashTargetPosition = targetPosition
     }
     // 39c 修复轮 6：官方 `Catcher.cs:333-335` `runHyperDashStateTransition`——只在 `HyperDashing`
@@ -719,8 +752,9 @@ export class CatchRuleset implements ModeRuleset {
 
   private judge(o: CatchObjectState, trackTimeMs: number, catchAtMs: number): void {
     // 官方 `Catcher.cs:197-202` CanCatch：`X`、`halfCatchWidth`、`EffectiveX` 都是 float，比较在 float 上做。
-    // 本仓的接盘位置在 double 里累积，物件 x 也可能是 double 算术的结果（convert.ts 的滑条、转盘偏移）；
-    // 判定前统一按 float 舍入，否则边界上的物件会差一个 float ulp 而漏接（`CatchRuleset.test.mts` 的「可捕获宽度边界」）。
+    // 接盘位置 `catcherXState` 每一步都已舍入成 float（`moveCatcher` / `resyncCatcherPosition` 里的 fround，19i 段 B），
+    // 所以这里的 `Math.fround(this.catcherXState)` 是恒等，保留它只为与官方逐运算的写法一致。
+    // 物件 x 也可能是 double 算术的结果（convert.ts 的滑条、转盘偏移）；判定前统一按 float 舍入，否则边界上的物件会差一个 float ulp 而漏接（`CatchRuleset.test.mts` 的「可捕获宽度边界」）。
     const catcherX = Math.fround(this.catcherXState)
     const halfCatchWidth = Math.fround(this.catchWidthHalf)
     const objectX = Math.fround(o.x)
@@ -799,7 +833,8 @@ export class CatchRuleset implements ModeRuleset {
     if (o.kind === 'fruit' || o.kind === 'droplet') {
       if (canCatch && o.hyperDashTarget) {
         const timeDifference = o.hyperDashTarget.time - o.time
-        const positionDifference = o.hyperDashTarget.x - this.catcherXState
+        // 19i 段 B：官方 `Catcher.cs:252` `double positionDifference = target.EffectiveX - X`：float 减，结果再提升成 double。
+        const positionDifference = Math.fround(o.hyperDashTarget.x - this.catcherXState)
         const velocity = positionDifference / Math.max(1.0, timeDifference - 1000 / 60)
         this.setHyperDashState(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x, trackTimeMs)
       } else {
