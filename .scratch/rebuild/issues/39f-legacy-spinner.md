@@ -120,3 +120,36 @@
     - **段 A**（不开浏览器，haiku max，`lane/39f`）：纯函数与单测、转盘音的皮肤开关（ruleset 选项，缺省开）、bonus 动画要的「整圈数最近一次变化的时刻」、spec 改写。不碰渲染器与 `Gameplay.svelte`。
     - **段 C**（开浏览器）：渲染器的旧版分支、内置路径拿掉用户贴图（裁定 4）、皮肤开关接到 ruleset、bonus 与 SPM 读数用 39e 的字体层、端到端 E1–E5 与拔线、39d 转盘用例改写、视觉循环 ≥ 3 轮。排在 17b S2 之后（17b 也改 `OsuPlayfieldRenderer.ts`）；39e 段 2 在本票之后。`legacyNames.ts`、`LegacySkinLayer.ts` 的在制分支（18b、39j、39h）先并的先改。
     - 笔记里的段 B 并进段 A 与段 C，不单列。
+
+## 段 A 审查（2026-10-30，leader）
+
+**代码**：leader 按路径提交在 `lane/39f`（`b2bf602b`），并进集成分支 `3bb12004`。新模块还没有调用方；ruleset 的新选项缺省为开，与现在的行为相同。证据入库在 [39f-evidence/segA/](../lane-reports-2026-10-01/39f-evidence/segA/)，规则表是 `rules.txt`。
+
+**做了什么**
+- `src/modes/osu/osuLegacySpinner.ts`（新）：新式还是旧式的选择；新式的缩放、glow、三层旋转、fixedMiddle 的颜色；旧式 metre 的格数（闪烁的随机数注入）、高度与裁切窗口；approach circle；整组、spin、clear 的透明度与缩放时间线；bonus 读数；SPM 的位移；转盘音的频率；640×480 窗口坐标到游玩区的平移。
+- `OsuRuleset.ts`：
+  - 选项 `spinnerFrequencyModulate`（缺省开），关时转盘音频率 1；
+  - 转盘状态加 `lastFullSpinChangeMs`：整圈数最近一次变化的时刻，seek 时清零、重新积分后写回。
+- spec：故事 294 照官方改写；「按官方写」一节加一条。
+
+**leader 核过的**
+- 读了 `OsuRuleset.ts` 的全部 diff 与新模块全文。bonus 读数的两条时间线逐式对照 `LegacySpinner.cs:119-137`；metre 格数对照 `LegacyOldStyleSpinner.cs:115-131`；新式缩放对照 `LegacyNewStyleSpinner.cs:147`。
+- 逐文件重跑 3 份单测，都绿：`osuLegacySpinner` 20、`OsuRuleset.sound` 16、`OsuRuleset.seek` 14。
+- 读了 spec 的两处改动。
+- 合并态：lane 的起点 `3ae9bddd` 到并入前的集成分支之间，`src/`、`tests/` 没有改动（`git diff --stat 3ae9bddd baef26b4 -- src tests` 为空），所以实现方在 lane 上跑的检查链就是合并态的 `src/`。当时浏览器回归在跑，不另起一遍检查链抢 CPU。
+
+**接受的偏离**
+- `lastFullSpinChangeMs` 取跨过整圈的那个光标采样的时刻，官方是那一帧的时刻，相差不超过一帧。理由：seek 以 1000/60 ms 步进重新积分，帧时刻不可复现，采样时刻逐样本一致。它只用作 bonus 读数动画的起点。
+
+**实现方的读数**（没有逐条重跑）
+- 改之前红的消息在 `red-01` 到 `red-03`。
+- 拔线 M1–M6 都红（`mutations.txt`）。M5 的检查点原来测不出（回退到第 M 圈后重新积分会写回同一个值），实现方补了「回到第 1 圈之前应为 null」。
+- `npm run check` 退出 0，单测 5004/5004。
+
+**留给段 C 的**
+- ruleset 里转盘音的频率改调 `spinningSampleFrequency`，公式只留一处。
+- 皮肤的 `SpinnerFrequencyModulate` 接到 ruleset 的 setter。
+- 「游玩区单位等于 640×480 窗口单位」是推导，盘心的端到端断言要真跑确认。
+- `legacyGroupAlpha` 假设结果在结束时刻应用，用真实的结果时刻核对。
+- metre 裁切只对显示高 692 的贴图断言。
+- spin 文字在 tick 命中后的淡出按 framework「新变换替掉之后的同属性变换」建模，没有真跑过。
