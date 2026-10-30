@@ -324,6 +324,11 @@ export interface OsuSpinnerState {
   timeStartedMs: number | null
   /** 17b S1 裁定 1f：转够的时刻（官方 `DrawableSpinner.cs:251-252`：`Progress >= 1` 时 `Result.TimeCompleted ??= Time.Current`）。`null` = 还没转够。 */
   completedAtMs: number | null
+  /** 39f 段 A：整圈数（`completedFullSpins`）最近一次变化的谱面时刻，bonus 读数动画的起算点（官方 `LegacySpinner.cs:119-137`
+   *  的 BindValueChanged）。取的是跨过整圈边界的那个光标采样的时刻（`reportSpinnerDelta` 的 `sampleTimeMs`），不是 advance
+   *  的步进时刻：`seekTo()` 以 1000/60ms 步进重新积分（见该方法尾部），步进时刻不可复现，采样时刻逐样本一致。官方是帧时刻，
+   *  与本仓采样时刻相差不超过一帧（已知偏离）。`null` = 还没转够过一圈；回退时 `resetSpinnerAccumulator` 清零。 */
+  lastFullSpinChangeMs: number | null
 }
 
 /** 一次判定类输入：'down' 是点击/按键按下（默认——`{x,y,timeMs}` 不带 `kind` 时按 'down' 处理，
@@ -452,6 +457,8 @@ export class OsuRuleset implements ModeRuleset {
   private tickToSpinner: Map<OsuSpinnerTickState, OsuSpinnerState> = new Map()
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
+  /** 39f 段 A：转盘音的皮肤开关（`spinnerFrequencyModulate`，缺省 true，见下方访问器）。 */
+  private spinnerFrequencyModulateOption = true
   /** 17b S1 裁定 1c：谱面控制点（`loadBeatmap` 写入，`dispose` 清空）。只读，供 kiai 与拍点（17b S2 渲染器）使用。 */
   private beatmapControlPoints: ControlPointInfo | null = null
   /** 17b S1 裁定 1a：被挡回的按下（note lock / 太早）的只追加历史，`applyInput` 写入，`seekTo()` 按 `timeMs <= targetMs` 过滤。 */
@@ -469,6 +476,16 @@ export class OsuRuleset implements ModeRuleset {
 
   setSoundListener(listener: RulesetSoundListener | null): void {
     this.soundListener = listener
+  }
+
+  /** 39f 段 A：转盘音的皮肤开关（ruleset 选项）。官方 `DrawableSpinner.cs:226` `skin.GetConfig<bool>(SpinnerFrequencyModulate)?.Value ?? true`，
+   *  缺省 true。为真：转盘音频率 = 0.5 + 完成度（`:282-283`）；为假：不设频率，停在 1.0。段 C 从皮肤读它之后设置（本段不接皮肤）。 */
+  get spinnerFrequencyModulate(): boolean {
+    return this.spinnerFrequencyModulateOption
+  }
+
+  set spinnerFrequencyModulate(value: boolean) {
+    this.spinnerFrequencyModulateOption = value
   }
 
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
@@ -656,6 +673,7 @@ export class OsuRuleset implements ModeRuleset {
           lastDampAtMs: null,
           timeStartedMs: null,
           completedAtMs: null,
+          lastFullSpinChangeMs: null,
           newCombo: object.newCombo,
         }
         spinners.push(spinner)
@@ -1055,6 +1073,8 @@ export class OsuRuleset implements ModeRuleset {
     // 17b S1 裁定 1f：开始转/转够的时刻是回放的派生量，回退后由重新积分写回。
     spinner.timeStartedMs = null
     spinner.completedAtMs = null
+    // 39f 段 A：整圈变化时刻是派生量，回退后由重新积分写回（同 completedAtMs）。
+    spinner.lastFullSpinChangeMs = null
     // 28c-A 号：`SpinnerRotationTracker.resetState`（`SpinnerRotationTracker.cs:111-119`）
     // 同一形状——`seekTo()` 要求这份状态与"从零只播放到 targetMs"逐样本一致，旋转阻尼追赶状态
     // 同样要归零，否则回退后重新积分出的 `currentRotationDeg`/`dampedRotationDeg` 会与"直接播到
@@ -1669,7 +1689,7 @@ export class OsuRuleset implements ModeRuleset {
             if (delta > 180) delta -= 360
             if (delta < -180) delta += 360
             if (this.cursor.isDownAt(s.timeMs)) {
-              this.reportSpinnerDelta(spinner, delta, trackTimeMs)
+              this.reportSpinnerDelta(spinner, delta, trackTimeMs, s.timeMs)
               // 28c-A 号：`SpinnerRotationTracker.currentRotation`——与 `reportSpinnerDelta` 累积的
               // `totalRotationDeg`（判定/进度用,按 360° 折叠）是两套独立累加器,共用同一个原始
               // `delta`,互不影响。
@@ -1706,9 +1726,9 @@ export class OsuRuleset implements ModeRuleset {
     // `SamplePlayer.setLoopState` 就再也收不到这个 id 的"停"信号,循环音会永久卡在播放状态
     // （见 `setLoopState` 头注释"幂等"设计,依赖调用方每帧持续 emit 才能在状态变化时停下来）。
     // 28c-A 号补：`frequencyRatio`/`fadeInMs`/`fadeOutMs`——`DrawableSpinner.cs:283`
-    // `Frequency.Value = spinning_sample_modulated_base_frequency + Progress`（恒按官方默认皮肤
-    // 配置 `SpinnerFrequencyModulate=true` 处理,本 port 没有皮肤覆盖这一层，已知偏离）与
-    // `updateSpinningSample`（:152-165）的 300ms/240ms 音量包络。
+    // `Frequency.Value = spinning_sample_modulated_base_frequency + Progress`（39f 段 A：仅当
+    // `spinnerFrequencyModulate` 选项为真才设，否则频率停在 1.0，`:282`）与
+    // `updateSpinningSample`（:152-165）的 300ms/240ms 音量包络。选项的皮肤接线在 39f 段 C。
     if (this.soundListener && spinner.spinningSample) {
       this.soundListener({
         kind: 'loop',
@@ -1716,7 +1736,7 @@ export class OsuRuleset implements ModeRuleset {
         active: spinning,
         samples: [spinner.spinningSample],
         position: 0.5,
-        frequencyRatio: SPINNER_FREQUENCY_MODULATED_BASE + this.spinnerProgress(spinner),
+        frequencyRatio: this.spinnerFrequencyModulate ? SPINNER_FREQUENCY_MODULATED_BASE + this.spinnerProgress(spinner) : 1,
         fadeInMs: SPINNER_VOLUME_FADE_IN_MS,
         fadeOutMs: SPINNER_VOLUME_FADE_OUT_MS,
       })
@@ -1749,7 +1769,8 @@ export class OsuRuleset implements ModeRuleset {
    *  完成之后、下一个采样之前"的任意时刻都弹不出这条判定,与"从零只播放到那个时刻"不符）。光标
    *  采样本身的 `s.timeMs` 不是这次判定的真实发生时刻——官方每帧只在 `Time.Current`（=
    *  `trackTimeMs`）处理一次输入并检测整圈是否完成，见本方法调用点 `advanceSpinner`。 */
-  private reportSpinnerDelta(spinner: OsuSpinnerState, delta: number, trackTimeMs: number): void {
+  // 39f 段 A：`sampleTimeMs` 是跨过整圈边界的那个光标采样的谱面时刻，写进 `lastFullSpinChangeMs`（见字段注释）。
+  private reportSpinnerDelta(spinner: OsuSpinnerState, delta: number, trackTimeMs: number, sampleTimeMs: number): void {
     if (delta === 0) return
     spinner.accumulatedRotationSinceCompletion += delta
     spinner.maxAbsRotationSinceCompletion = Math.max(spinner.maxAbsRotationSinceCompletion, Math.abs(spinner.accumulatedRotationSinceCompletion))
@@ -1757,6 +1778,7 @@ export class OsuRuleset implements ModeRuleset {
     while (spinner.maxAbsRotationSinceCompletion >= 360) {
       const direction = Math.sign(spinner.accumulatedRotationSinceCompletion) || 1
       spinner.completedFullSpins += 1
+      spinner.lastFullSpinChangeMs = sampleTimeMs
       spinner.accumulatedRotationSinceCompletion -= direction * 360
       spinner.maxAbsRotationSinceCompletion = Math.abs(spinner.accumulatedRotationSinceCompletion)
       this.onSpinnerSpinCompleted(spinner, trackTimeMs)
