@@ -243,7 +243,7 @@ leader 回源核过的 mania 要点（`pinned-b11b274d`）：
 
 ## 1b-B2 审查（2026-10-30，leader）
 
-实现方的报告写在返回文本里，证据在 `lane/21e` 工作树的 `.tmp/21e/evidence/seg1b-b2/`，浏览器段跑完后一起入库。提交 `lane/21e` = `ace5e57b`。
+实现方的报告写在返回文本里，证据在 `lane/21e` 工作树的 `.tmp/21e/evidence/seg1b-b2/`，浏览器段跑完后一起入库。提交 `lane/21e` = `74e112da`。
 
 **交付**
 - `ManiaPlayfieldRenderer.ts`：
@@ -275,3 +275,47 @@ leader 回源核过的 mania 要点（`pinned-b11b274d`）：
 7. `src/engine/ModeRenderer.ts:44` 的注释还写着「taiko、mania 在 1b-B 实现」，由浏览器段的实现方顺手改成现状。
 
 **浏览器段**：[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b2-browser-brief.md)，内容是 S10、五根端到端拔线、视觉循环至少三轮、mania 渲染器与失败层的回归。排进浏览器队列 19a，在 05f 第二阶段之后。21e 关票会放开 `ManiaPlayfieldRenderer.ts` 的串行链（20h 段 3 → 20b B 段 → 39k）与 `Gameplay.svelte`，所以排在前面。
+
+## 1b-B2 浏览器段审查（2026-10-30，leader）
+
+实现方的报告写在返回文本里，证据在 `lane/21e` 工作树的 `.tmp/21e/evidence/seg1b-b2-browser/`，关票时入库。
+
+**交付**
+- S10 1/1，`--repeat-each 3` 3/3；整份 `21e-fail-visuals` 13/13。spec 没改。
+- 端到端拔线 b2e1–b2e5 各红：去掉三处套用、枢轴不冻结、物件层淡出、只去掉小节线、下移不乘画布缩放。
+- 视觉循环三轮（1280×720 三张 × 3 轮，第 3 轮另加 1920×1080 三张）：音符、长条、小节线绕各自的枢轴转、缩、下移，不淡；列背景、判定线、按键区只随整屏一层变换；没有画到舞台外。
+- 回归 11 个 spec 66/66，独显。检查链退出 0，单测 5412/5412。
+
+**leader 复核**
+- 读了回归汇总（11 行 `rc=0`、`unexpected:0`）、检查链末行、工作树 diff（只有 `ModeRenderer.ts:44` 的注释，裁定 7 要的就是它）。
+- 读了 `checkManiaDropSample` 与钩子 `failDropSnapshot`，确认下面的缺口成因。
+
+**裁定**
+1. **检测缺口：只去掉音符那一处套用，S10 照样全绿**（实现方加跑的变体 b2e1x）。成因在钩子：读数的 `live` = 有枢轴记录且目标一致，而枢轴是套用时才建的，掉落没套上的物件 `live` 为假，被检查函数跳过；「在场」与「套上了掉落」用同一个字段表示。
+   - 实现方建议「进度 > 0 且没有冻结枢轴就报错」放在 `live` 判断之前：不采用。失败那一刻记下、下一次渲染之前就回池的物件也是这个状态，会假红。
+   - 改法：钩子读数加 `onStage`（物件现在分配着显示对象，与枢轴无关）；检查函数对「在场、进度 > 0、没有冻结枢轴」报错；S10 按种类断言音符、长条、小节线各有在场且进度 > 0 的读数；单测覆盖 `onStage` 的语义。拔线 b2e1x 与新增的 b2e6（只去掉长条）必须红，b2e1–b2e5 在新检查上重跑仍红。
+   - 修复轮 F1 交给同一个实现方（上下文还在），浏览器通道不放。
+2. 浏览器里的失败起点比 Node 探针晚 19–24 ms，小于一帧（本次实测帧间隔 31.3 ms）：失败在帧里检测，起点取那一帧的游戏时间，官方同样在 `Update` 里检测。不追查。
+3. 视觉循环是对照官方源码的行为判断，没有和官方客户端画面对照，照「观感 parity 照结构不照像素」接受。
+
+## 修复轮 F1 审查与关票（2026-10-30，leader）
+
+实现方的报告写在返回文本里，证据入库在 [21e-evidence/seg1b-b2/](../lane-reports-2026-10-01/21e-evidence/seg1b-b2/) 与 [21e-evidence/seg1b-b2-browser/](../lane-reports-2026-10-01/21e-evidence/seg1b-b2-browser/)（修复轮在 `fix1/`；检查链输出入库时裁到首尾）。提交 `lane/21e` = `64b96c3e`。
+
+**交付**
+- `failDropHook.ts`：读数加可选字段 `onStage`（物件现在分配着显示对象），与 `live`（套上了掉落）分开；`live` 的注释改成实际语义（渲染的剔除与复原读枢轴记录，不读 `live`）。
+- `ManiaPlayfieldRenderer.ts`：`failDropSnapshot` 填 `onStage`，`live` 的取值不变，渲染行为不变。
+- `checkManiaDropSample`：在场、进度 > 0、没有冻结枢轴就报错；进度 0 的套用那一帧与回池的物件不报。
+- S10：音符、长条、小节线各自要有一条在场且进度 > 0 的读数。
+- 单测加一条：`onStage` 在场时为真、删掉枢轴后仍为真（`live` 变假）、回池后为假。
+
+**leader 复核**
+- 读了 diff（6 个文件，45 行增、2 行删）；重跑 `ManiaPlayfieldRenderer.failDrop.test.mts`：11/11。
+- 读了 S10 `--repeat-each 3` 的 JSON（3 过、0 失败）、整份 `21e-fail-visuals` 的 JSON（13 过）、拔线红表：b2e1x（只去掉音符）与新增的 b2e6（只去掉长条）都红在新检查「在场、进度 > 0，但掉落没套上」上；b2e1、b2e4 改成红在同一条直接检查上；b2e2、b2e3、b2e5 与上一轮同断言。b2e6 的 diff 只注释掉了长条那一处套用。
+- 实现方没有对 `onStage` 自身做拔线：它的语义由单测第二种情况直接断言（删掉枢轴后仍在场），不再加。
+
+**并入与关票**
+- 并进集成分支 `9f3488ea`。集成分支自 21e 上次并入（`35353847`）以来没有改过 `src/`、`tests/`，并入后 `src/`、`tests/` 与 `lane/21e` 逐字节相同（`git diff 64b96c3e 9f3488ea -- src tests` 为空）。合并态检查链退出 0，单测 5413/5413。浏览器 spec 用的是实现方在同一份代码上的读数，没在合并态重跑。
+- 核销 **D285**（四个模式的物件掉落与画面一层都已并入）。D316 已于 1b-A1 核销。
+- 验收逐条：四模式端到端（S1–S10，整份 13/13）、返回键跳终态、重试复原、视觉循环（各段各 ≥ 3 轮）、拔线（各段的端到端拔线与单测拔线）、检查链，都已满足。红闪：本仓没有对应设置，第一阶段已写明不做。
+- 放开的文件：`Gameplay.svelte`、`GameplayScene.ts`、`Backdrop.ts`、`TaikoPlayfieldRenderer.ts`、`ManiaPlayfieldRenderer.ts`，归属见 README「文件归属」。

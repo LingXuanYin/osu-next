@@ -1,0 +1,450 @@
+// 21e 1b-B2：mania 的失败掉落与小节线掉落、不淡出——真实的 `ManiaPlayfieldRenderer`，在 Node 里渲染（不读像素；断言读 Pixi 对象的真实状态与 `__owFailObjects`）。
+//
+// 桩同 `maniaRendererTestKit.mts`（三处全局）。随机源经状态簿的 `random` 注入定值（同 `TaikoPlayfieldRenderer.failDrop.test.mts`）。期望值全部手算写死，不调被测函数。
+//
+// 官方（`pinned-b11b274d`，`FailAnimationContainer.cs`）：
+//   - 套用哪些：先递归 `NestedPlayfields`，再各自 `HitObjectContainer.AliveEntries`（`:196-201`）：音符与长条在列的 HOC 里，小节线在 stage 的 HOC 里（`ManiaPlayfield.cs:89`、`:97`、`Stage.cs:211`）；
+//   - 枢轴：向下滚动时 `BottomCentre`（`DrawableManiaHitObject.cs:68-70`），小节线同一个基类（`DrawableBarLine.cs:16`）；长条是头那一端的底边中点；枢轴在套用那一帧冻结（`:209`）；
+//   - 下移 400 个官方单位（`:227`）＝ 400 × gameScale 个画布像素（`gameScale = min(W/1024, H/768)`，与 `DrawSizePreservingFillContainer` 的 Minimum 同式，`pinned-framework-2026.629.0`）；
+//   - 不淡出：`FadeOut` 只作用在顶层 `ManiaPlayfield.HitObjectContainer` 上（`:133`），那个容器是空的（`Playfield.cs:258-260` 补进子元素）。
+//
+// 手算的几何（1024×768 画布，gameScale 1，无偏移；无皮肤，默认几何）：
+//   舞台 4 列、列宽 90、舞台宽 360，左缘 332，列中心 x = 377 + 90c，stage 中心 x = 512；判定线 y = 618，滚动长度 558；
+//   屏上位置差 = (物件时刻 − 游戏时间) / 1500（一个倍率 1 的段、`DEFAULT_TIME_RANGE_MS`），纵坐标 = 618 − 558 × 位置差。
+//   音符：宽 81（90 × 0.9）、高 22（`TAP_HEIGHT`），锚在中心；长条的头：宽 81、高 22，锚在顶边；小节线：宽 360、高 2，锚在中心。
+//
+// 场景（失败开始 F = 1000）：音符 1 @1500（列 0，未判定）、长条 2 @1600–2100（列 1，未判定）、小节线 @2000（谱面 4/4、500 ms 一拍）。
+//   这一刻的画布枢轴（底边中点）：音符 (377, 443)，长条 (467, 416.8)，小节线 (512, 247)。
+//   随机源按 `presentFailKeys` 的顺序（note:1、hold:2、barLine:1:0）给 0.75、0.25、0.875，θ = 45°、−45°、67.5°。
+//   三帧：游戏时间 1625（p = 0.25）、2250（p = 0.5）、3000（p = 0.8；此时三个都已超出滚动剔除的范围，用来验豁免）。
+
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import type { Container, Sprite } from 'pixi.js'
+import { parseBeatmap } from '../../beatmap/parser.ts'
+import type { FailDropContainerReading, FailDropObjectReading, FailDropSnapshot } from '../shared/failDropHook.ts'
+import type { ManiaPlayfieldRenderer } from './ManiaPlayfieldRenderer.ts'
+import type { ManiaRuleset } from './ManiaRuleset.ts'
+import { createManiaRenderer, installManiaStubs, settleTextures } from './maniaRendererTestKit.mts'
+
+const W = 1024
+const H = 768
+const F = 1000
+const TOL = 1e-6
+
+/** 手算的枢轴（画布，失败那一刻）：音符底边中点、长条头帽底边中点、小节线底边中点。 */
+const NOTE_PIVOT = { x: 377, y: 443 }
+const HOLD_PIVOT = { x: 467, y: 416.8 }
+const LINE_PIVOT = { x: 512, y: 247 }
+/** 长条的头帽位置（画布，锚在顶边）与尾帽位置（画布，锚在底边）在 1000 ms 时。 */
+const HOLD_HEAD_Y = 394.8
+const HOLD_TAIL_Y = 208.8
+/** θ = −90 + 180r，按 hit 的顺序 note:1、hold:2、barLine:1:0 取 r = 0.75、0.25、0.875。 */
+const THETA = { note: 45, hold: -45, line: 67.5 }
+/** 精灵的未缩放宽、高（画布像素）：音符宽 90 × 0.9、高 `TAP_HEIGHT` 22；小节线宽 360（舞台宽）、高 2。 */
+const NOTE_W = 81
+const NOTE_H = 22
+const LINE_W = 360
+const LINE_H = 2
+
+/** 三帧：游戏时间、进度（(t − 1000) / 2500）、下移（400 × p 像素）、缩放 1 − 0.5p。 */
+const FRAMES = [
+  { now: 1625, p: 0.25, dy: 100, f: 0.875 },
+  { now: 2250, p: 0.5, dy: 200, f: 0.75 },
+  { now: 3000, p: 0.8, dy: 320, f: 0.6 },
+] as const
+
+/** 不失败时（同一游戏时间）的枢轴画布位置（手算：中心 618 − 558 × 位置差，再加半高）。长条的头：游戏时间过了头的时刻后，渲染器把它钳在判定线 618（`Math.max(0, relativeHead)`），底边中点 618 + 22 = 640。 */
+const NATURAL_PIVOT: Record<number, { note: [number, number]; hold: [number, number]; line: [number, number] }> = {
+  1000: { note: [377, 443], hold: [467, 416.8], line: [512, 247] },
+  1625: { note: [377, 675.5], hold: [467, 640], line: [512, 479.5] },
+  2250: { note: [377, 908], hold: [467, 640], line: [512, 712] },
+  3000: { note: [377, 1187], hold: [467, 640], line: [512, 991] },
+}
+
+function maniaBeatmap(): ReturnType<typeof parseBeatmap> {
+  // 4/4、500 ms 一拍：小节线在 0、2000、4000 ms。两个物件只为让谱面覆盖到 4000 ms。
+  const text = `osu file format v14
+
+[General]
+Mode: 3
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,1,100,1,0
+
+[HitObjects]
+64,192,1500,1,0,0:0:0:0:
+64,192,4500,1,0,0:0:0:0:
+`
+  return parseBeatmap(text, { onWarning: () => {} })
+}
+
+/** 一局的谱面状态：只给渲染器每帧读的字段。音符与长条是测试自己写的状态（每个测试新建一份，judged 等会被改）。 */
+function rulesetOf(beatmap: ReturnType<typeof parseBeatmap>): { ruleset: ManiaRuleset; tap: { judged: boolean }; hold: Record<string, unknown> } {
+  const tap = { kind: 'tap', column: 0, time: 1500, index: 1, judged: false, result: null, samples: [] as const }
+  const hold = {
+    kind: 'hold',
+    column: 1,
+    headTime: 1600,
+    tailTime: 2100,
+    index: 2,
+    headJudged: false,
+    headResult: null,
+    tailJudged: false,
+    tailResult: null,
+    bodyJudged: false,
+    bodyBroken: false,
+    isHolding: false,
+    samples: [] as const,
+  }
+  const ruleset = {
+    stageSplit: { perStageColumns: 4, stageCount: 1, effectiveTotalColumns: 4 },
+    beatmap,
+    columnObjects: [tap, hold],
+    currentCombo: 0,
+    isComplete: () => false,
+  } as unknown as ManiaRuleset
+  return { ruleset, tap, hold }
+}
+
+/** 测试专用：渲染器的私有分配表与状态簿（回池之后的物件查不到，要在释放之前取）。 */
+interface Internals {
+  readonly assignedTaps: Map<number, { readonly sprite: Sprite }>
+  readonly assignedHolds: Map<number, { readonly container: Container; readonly head: Sprite; readonly body: Sprite; readonly tail: Sprite }>
+  readonly assignedBarLines: Map<number, { readonly sprite: Sprite }>
+  readonly tapPool: readonly { readonly sprite: Sprite }[]
+  readonly failPivots: Map<string, unknown>
+  readonly failBook: { random: () => number }
+}
+
+function internalsOf(renderer: ManiaPlayfieldRenderer): Internals {
+  return renderer as unknown as Internals
+}
+
+interface Rig {
+  readonly renderer: ManiaPlayfieldRenderer
+  readonly ruleset: ManiaRuleset
+  readonly tap: { judged: boolean }
+  readonly hook: () => FailDropSnapshot
+}
+
+async function rig(t: TestContext, randoms: readonly number[] = [0.75, 0.25, 0.875, 0.5], canvas: readonly [number, number] = [W, H]): Promise<Rig> {
+  installManiaStubs(t)
+  const renderer = await createManiaRenderer(canvas[0], canvas[1])
+  await settleTextures()
+  t.after(() => renderer.dispose())
+  let next = 0
+  internalsOf(renderer).failBook.random = () => {
+    const v = randoms[next++]
+    if (v === undefined) throw new Error('随机源用完了')
+    return v
+  }
+  const { ruleset, tap } = rulesetOf(maniaBeatmap())
+  const hook = (): FailDropSnapshot => {
+    const fn = (globalThis as unknown as { window: { __owFailObjects?: () => FailDropSnapshot } }).window.__owFailObjects
+    assert.ok(fn, '渲染器应当已经把 __owFailObjects 装到 window 上')
+    return fn()
+  }
+  return { renderer, ruleset, tap, hook }
+}
+
+function close(actual: number, expected: number, label: string, tol = TOL): void {
+  assert.ok(Math.abs(actual - expected) <= tol, `${label}：期望 ${expected}，实际 ${actual}（容差 ${tol}）`)
+}
+
+function closePoint(actual: { readonly x: number; readonly y: number } | null, expected: { readonly x: number; readonly y: number }, label: string): void {
+  assert.ok(actual, `${label}：应有枢轴读数`)
+  close(actual.x, expected.x, `${label} x`)
+  close(actual.y, expected.y, `${label} y`)
+}
+
+function objectOf(snap: FailDropSnapshot, key: string): FailDropObjectReading {
+  const o = snap.objects.find((x) => x.key === key)
+  assert.ok(o, `应有记录 ${key}（现有 ${snap.objects.map((x) => x.key).join(',')}）`)
+  return o
+}
+
+function containerOf(snap: FailDropSnapshot, key: string): FailDropContainerReading {
+  const c = objectOf(snap, key).containers[0]
+  assert.ok(c, `${key} 应是活的（有容器读数）`)
+  return c
+}
+
+/** 一个物件这一帧的真实读数与手算的期望：位置（精灵的位置是它的底边中点，即冻结枢轴加下移）、旋转（度）、缩放。 */
+function expectDrop(c: FailDropContainerReading, label: string, want: { x: number; y: number; rotDeg: number; scaleX: number; scaleY: number }): void {
+  close(c.x, want.x, `${label} x`)
+  close(c.y, want.y, `${label} y`)
+  close(c.rotationDeg, want.rotDeg, `${label} 旋转（度）`, 1e-6)
+  close(c.scaleX, want.scaleX, `${label} scaleX`, 1e-9)
+  close(c.scaleY, want.scaleY, `${label} scaleY`, 1e-9)
+}
+
+/** 画布上这个精灵的中心：Pixi 的变换 `position + R·S·(中心 − pivot)`，中心在局部 (0, 0)，pivot 是读回来的局部枢轴。 */
+function drawnCentreOf(c: FailDropContainerReading): { x: number; y: number } {
+  const rad = (c.rotationDeg * Math.PI) / 180
+  const lx = c.scaleX * (0 - c.pivotX)
+  const ly = c.scaleY * (0 - c.pivotY)
+  return { x: c.x + Math.cos(rad) * lx - Math.sin(rad) * ly, y: c.y + Math.sin(rad) * lx + Math.cos(rad) * ly }
+}
+
+/** 开一局：先在不失败时渲染一帧（分配视觉），再在 F 处开始失败，然后渲染 F 那一帧（p = 0）。 */
+function startFail(r: Rig): void {
+  r.renderer.render(r.ruleset, F)
+  r.renderer.setFailDrop({ failStartTrackMs: F, terminal: false })
+  r.renderer.render(r.ruleset, F)
+}
+
+test('记录：失败那一刻在场的音符、长条、小节线各记一条，θ 与起点照手算（dropStart 为 1000）', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  const snap = r.hook()
+  assert.equal(snap.mode, 'mania')
+  assert.equal(snap.failStartTrackMs, F)
+  assert.equal(snap.terminal, false)
+  assert.deepEqual(
+    snap.objects.map((o) => o.key),
+    ['note:1', 'hold:2', 'barLine:1:0'],
+  )
+  for (const [key, kind, theta] of [
+    ['note:1', 'note', THETA.note],
+    ['hold:2', 'hold', THETA.hold],
+    ['barLine:1:0', 'barLine', THETA.line],
+  ] as const) {
+    const o = objectOf(snap, key)
+    assert.equal(o.kind, kind)
+    close(o.thetaDeg, theta, `${key} θ`, 1e-9)
+    assert.equal(o.dropStartTrackMs, F)
+    assert.equal(o.live, true)
+  }
+})
+
+test('音符绕底边中点转、缩、下移：枢轴冻在套用那一帧，不跟滚动走（三帧）', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
+  // 基础缩放由纹理与宽高换算：宽 81、高 22。
+  const baseX = NOTE_W / sprite.texture.width
+  const baseY = NOTE_H / sprite.texture.height
+  for (const fr of FRAMES) {
+    r.renderer.render(r.ruleset, fr.now)
+    const snap = r.hook()
+    const o = objectOf(snap, 'note:1')
+    close(o.progress, fr.p, `${fr.now} 音符进度`, 1e-9)
+    closePoint(o.pivotFrozen, NOTE_PIVOT, `${fr.now} 冻结的枢轴不随滚动变`)
+    closePoint(o.pivot, { x: NATURAL_PIVOT[fr.now]!.note[0], y: NATURAL_PIVOT[fr.now]!.note[1] }, `${fr.now} 这一帧不失败时的枢轴`)
+    const c = containerOf(snap, 'note:1')
+    // 位置 = 冻结枢轴加下移；缩放 = 基础缩放 × f；旋转 = θ·p。
+    expectDrop(c, `${fr.now} 音符`, { x: NOTE_PIVOT.x, y: NOTE_PIVOT.y + fr.dy, rotDeg: THETA.note * fr.p, scaleX: baseX * fr.f, scaleY: baseY * fr.f })
+    // 中心的画布位置：枢轴 + f·R(θp)·(0, −h/2)，h = 22（绕底边中点转，中心跟着转到斜上方）。
+    const centre = drawnCentreOf(c)
+    const rad = (THETA.note * fr.p * Math.PI) / 180
+    close(centre.x, NOTE_PIVOT.x + fr.f * Math.sin(rad) * (NOTE_H / 2), `${fr.now} 音符中心 x`)
+    close(centre.y, NOTE_PIVOT.y + fr.dy - fr.f * Math.cos(rad) * (NOTE_H / 2), `${fr.now} 音符中心 y`)
+  }
+})
+
+test('长条绕头那一端的底边中点转、缩、下移；头、身、尾跟着长条冻在套用那一帧（三帧）', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  const v = internalsOf(r.renderer).assignedHolds.get(2)!
+  const head0 = { x: v.head.position.x, y: v.head.position.y, sx: v.head.scale.x, sy: v.head.scale.y }
+  const body0 = { x: v.body.position.x, y: v.body.position.y, sy: v.body.scale.y }
+  const tail0 = { x: v.tail.position.x, y: v.tail.position.y }
+  close(head0.y, HOLD_HEAD_Y, '头帽位置 y（1000 ms）', 1e-9)
+  close(tail0.y, HOLD_TAIL_Y, '尾帽位置 y（1000 ms）', 1e-9)
+  for (const fr of FRAMES) {
+    r.renderer.render(r.ruleset, fr.now)
+    const snap = r.hook()
+    const o = objectOf(snap, 'hold:2')
+    close(o.progress, fr.p, `${fr.now} 长条进度`, 1e-9)
+    closePoint(o.pivotFrozen, HOLD_PIVOT, `${fr.now} 长条冻结的枢轴（头帽底边中点）`)
+    closePoint(o.pivot, { x: NATURAL_PIVOT[fr.now]!.hold[0], y: NATURAL_PIVOT[fr.now]!.hold[1] }, `${fr.now} 这一帧不失败时的枢轴`)
+    expectDrop(containerOf(snap, 'hold:2'), `${fr.now} 长条容器`, { x: HOLD_PIVOT.x, y: HOLD_PIVOT.y + fr.dy, rotDeg: THETA.hold * fr.p, scaleX: fr.f, scaleY: fr.f })
+    // 子件：每帧自然写入之后被恢复成套用那一帧的值（它们不单独套，跟着长条整体走）。
+    close(v.head.position.x, head0.x, `${fr.now} 头帽 x 冻结`, 1e-9)
+    close(v.head.position.y, head0.y, `${fr.now} 头帽 y 冻结`, 1e-9)
+    close(v.head.scale.x, head0.sx, `${fr.now} 头帽 scaleX 冻结`, 1e-9)
+    close(v.head.scale.y, head0.sy, `${fr.now} 头帽 scaleY 冻结`, 1e-9)
+    close(v.tail.position.y, tail0.y, `${fr.now} 尾帽 y 冻结`, 1e-9)
+    close(v.body.position.y, body0.y, `${fr.now} 身 y 冻结`, 1e-9)
+    close(v.body.scale.y, body0.sy, `${fr.now} 身 scaleY 冻结`, 1e-9)
+  }
+})
+
+test('小节线同样掉落：绕底边中点转、缩、下移（三帧）', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  const sprite = internalsOf(r.renderer).assignedBarLines.get(2)!.sprite
+  const baseX = LINE_W / sprite.texture.width
+  const baseY = LINE_H / sprite.texture.height
+  for (const fr of FRAMES) {
+    r.renderer.render(r.ruleset, fr.now)
+    const snap = r.hook()
+    const o = objectOf(snap, 'barLine:1:0')
+    close(o.progress, fr.p, `${fr.now} 小节线进度`, 1e-9)
+    closePoint(o.pivotFrozen, LINE_PIVOT, `${fr.now} 小节线冻结的枢轴`)
+    closePoint(o.pivot, { x: NATURAL_PIVOT[fr.now]!.line[0], y: NATURAL_PIVOT[fr.now]!.line[1] }, `${fr.now} 这一帧不失败时的枢轴`)
+    expectDrop(containerOf(snap, 'barLine:1:0'), `${fr.now} 小节线`, {
+      x: LINE_PIVOT.x,
+      y: LINE_PIVOT.y + fr.dy,
+      rotDeg: THETA.line * fr.p,
+      scaleX: baseX * fr.f,
+      scaleY: baseY * fr.f,
+    })
+  }
+})
+
+test('不淡出：notesLayer 的 alpha 恒为 1，快照的层透明度恒为 1（三帧，含终态）', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  for (const fr of FRAMES) {
+    r.renderer.render(r.ruleset, fr.now)
+    assert.equal(r.hook().layerAlpha, 1, `${fr.now} 层透明度`)
+  }
+  r.renderer.setFailDrop({ failStartTrackMs: F, terminal: true })
+  r.renderer.render(r.ruleset, 3000)
+  const snap = r.hook()
+  assert.equal(snap.terminal, true)
+  assert.equal(snap.layerAlpha, 1)
+  // 终态：进度恒为 1，物件到 0.5 倍、下移 400 个画布像素（gameScale 1），θ 整段转完。
+  close(objectOf(snap, 'note:1').progress, 1, '终态音符进度', 1e-9)
+  expectDrop(containerOf(snap, 'hold:2'), '终态长条', { x: HOLD_PIVOT.x, y: HOLD_PIVOT.y + 400, rotDeg: THETA.hold, scaleX: 0.5, scaleY: 0.5 })
+})
+
+test('豁免滚动剔除：自然剔除的时刻之后，已套过掉落的音符、长条、小节线仍在场并继续下落（游戏时间 3000）', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  r.renderer.render(r.ruleset, 2250)
+  // 3000 ms 时三者的滚动位置都已超出剔除范围：音符 (1500−3000)/1500 = −1、长条尾 (2100−3000)/1500 = −0.6、小节线 (2000−3000)/1500 = −0.67。
+  r.renderer.render(r.ruleset, 3000)
+  const snap = r.hook()
+  for (const key of ['note:1', 'hold:2', 'barLine:1:0']) {
+    const o = objectOf(snap, key)
+    assert.equal(o.live, true, `${key} 应仍在场`)
+    assert.equal(o.containers.length, 1, `${key} 应有容器读数`)
+  }
+  closePoint(objectOf(snap, 'note:1').pivotFrozen, NOTE_PIVOT, '音符冻结枢轴')
+  closePoint(objectOf(snap, 'hold:2').pivotFrozen, HOLD_PIVOT, '长条冻结枢轴')
+  closePoint(objectOf(snap, 'barLine:1:0').pivotFrozen, LINE_PIVOT, '小节线冻结枢轴')
+})
+
+test('判定状态变化后照样按当帧重新套用：音符被判定（未消失）时，位置与旋转仍照手算，只有它自己的 alpha 变', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  r.renderer.render(r.ruleset, 1625)
+  r.tap.judged = true
+  r.renderer.render(r.ruleset, 1625)
+  const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
+  // 判定后 alpha = 1 − (1625 − 1500) / 200 = 0.375（音符自己的淡出，不是层的）。
+  close(sprite.alpha, 0.375, '判定后音符 alpha', 1e-9)
+  expectDrop(containerOf(r.hook(), 'note:1'), '判定后音符', {
+    x: NOTE_PIVOT.x,
+    y: NOTE_PIVOT.y + 100,
+    rotDeg: THETA.note * 0.25,
+    scaleX: (NOTE_W / sprite.texture.width) * 0.875,
+    scaleY: (NOTE_H / sprite.texture.height) * 0.875,
+  })
+})
+
+test('回池复原：音符判定后消失、放回池，精灵的枢轴、位置、旋转、缩放回到恒等；记录留着，读数为不在场', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
+  r.tap.judged = true
+  // 1800 ms：判定后超过 200 ms，音符消失并回池。
+  r.renderer.render(r.ruleset, 1800)
+  assert.ok(internalsOf(r.renderer).tapPool.some((p) => p.sprite === sprite), '消失的音符应回到池里')
+  assert.equal(sprite.rotation, 0)
+  assert.equal(sprite.pivot.x, 0)
+  assert.equal(sprite.pivot.y, 0)
+  assert.equal(sprite.position.x, 0)
+  assert.equal(sprite.position.y, 0)
+  assert.equal(sprite.scale.x, 1)
+  assert.equal(sprite.scale.y, 1)
+  const o = objectOf(r.hook(), 'note:1')
+  assert.equal(o.live, false)
+  assert.equal(o.containers.length, 0)
+  assert.equal(o.onStage, false, '回池后不在场')
+})
+
+test('onStage 与枢轴无关：在场且套上掉落为真；在场但掉落没套上（枢轴删掉）仍为真、live 为假；回池后为假', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  // 1) 在场、已套上掉落：两个字段都为真。
+  const onDrop = objectOf(r.hook(), 'note:1')
+  assert.equal(onDrop.onStage, true, '在场的音符 onStage 为真')
+  assert.equal(onDrop.live, true, '套上了掉落的音符 live 为真')
+  // 2) 在场、掉落没套上：只删它的枢轴记录（读数不渲染，只读快照）。onStage 不变，live 变假。
+  internalsOf(r.renderer).failPivots.delete('note:1')
+  const noPivot = objectOf(r.hook(), 'note:1')
+  assert.equal(noPivot.pivot, null, '枢轴已删')
+  assert.equal(noPivot.onStage, true, '枢轴没了，在场仍为真（onStage 与枢轴无关）')
+  assert.equal(noPivot.live, false, '枢轴没了，live 为假')
+  // 3) 回池：onStage 与 live 都为假。
+  r.tap.judged = true
+  r.renderer.render(r.ruleset, 1800)
+  const pooled = objectOf(r.hook(), 'note:1')
+  assert.equal(pooled.onStage, false, '回池后 onStage 为假')
+  assert.equal(pooled.live, false, '回池后 live 为假')
+})
+
+test('复原：setFailDrop(null) 之后记录清空；物件回到不失败时的画面（旋转 0、缩放与位置照自然值）', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  r.renderer.render(r.ruleset, 1625)
+  r.renderer.setFailDrop(null)
+  assert.equal(r.hook().objects.length, 0)
+  r.renderer.render(r.ruleset, F)
+  const snap = r.hook()
+  assert.equal(snap.failStartTrackMs, null)
+  assert.equal(snap.objects.length, 0)
+  const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
+  assert.equal(sprite.rotation, 0)
+  assert.equal(sprite.pivot.x, 0)
+  assert.equal(sprite.pivot.y, 0)
+  close(sprite.position.x, 377, '复原后音符 x', 1e-9)
+  close(sprite.position.y, 432, '复原后音符中心 y', 1e-9)
+  close(sprite.scale.y, NOTE_H / sprite.texture.height, '复原后音符缩放 y', 1e-9)
+  const hold = internalsOf(r.renderer).assignedHolds.get(2)!.container
+  assert.equal(hold.rotation, 0)
+  assert.equal(hold.scale.x, 1)
+  assert.equal(hold.pivot.x, 0)
+})
+
+/** 画布 512×384：`gameScale = min(512/1024, 384/768) = 0.5`，偏移为 0，画布坐标 = 逻辑坐标 × 0.5。手算：音符中心 x = (332 + 45) × 0.5 = 188.5；
+ *  失败那一刻中心 y = (618 − (500/1500) × 558) × 0.5 = 216，精灵高 22 × 0.5 = 11，底边中点 y = 221.5。下移 = 400 × 0.5 × p（不是 400 × p）。 */
+const SMALL = { w: 512, h: 384, pivot: { x: 188.5, y: 221.5 } }
+const SMALL_FRAMES = [
+  { now: 1625, p: 0.25, dy: 50, f: 0.875 },
+  { now: 2250, p: 0.5, dy: 100, f: 0.75 },
+  { now: 3000, p: 0.8, dy: 160, f: 0.6 },
+] as const
+
+test('下移按画布缩放：画布 512×384（gameScale 0.5）时，音符的下移是 400 × 0.5 × p，枢轴冻在 (188.5, 221.5)（三帧）', async (t) => {
+  const r = await rig(t, undefined, [SMALL.w, SMALL.h])
+  startFail(r)
+  const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
+  const baseX = (NOTE_W * 0.5) / sprite.texture.width
+  const baseY = (NOTE_H * 0.5) / sprite.texture.height
+  for (const fr of SMALL_FRAMES) {
+    r.renderer.render(r.ruleset, fr.now)
+    const snap = r.hook()
+    close(snap.canvasScale, 0.5, `${fr.now} canvasScale`)
+    closePoint(objectOf(snap, 'note:1').pivotFrozen, SMALL.pivot, `${fr.now} 冻结枢轴（画布 512×384）`)
+    expectDrop(containerOf(snap, 'note:1'), `${fr.now} 音符（画布 512×384）`, {
+      x: SMALL.pivot.x,
+      y: SMALL.pivot.y + fr.dy,
+      rotDeg: THETA.note * fr.p,
+      scaleX: baseX * fr.f,
+      scaleY: baseY * fr.f,
+    })
+  }
+})
