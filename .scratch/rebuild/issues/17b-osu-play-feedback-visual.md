@@ -183,3 +183,36 @@
    - 所以 S2b 把内置那一路拆成三张图：外填充、外渐变、内层（内渐变加内填充），层序照官方 `:62-110`。滑条头不画外填充（`OsuArgonSkinTransformer.cs:49`、`:52`）。
    - `hitcircle` 这个名字照旧给导入皮肤用。
 5. **判定文字的颜色**：用本仓的判定色令牌 `--judgement-*`（`src/app.css`，46a 定的，与结算页同一个出处）。构造时读一次，不每帧读。
+
+## S2a 审查（2026-10-30，leader）
+
+实现方（haiku max）交了 S2a，报告写在返回文本里，证据入库在 [17b-evidence/s2a/](../lane-reports-2026-10-01/17b-evidence/s2a/)。代码由 leader 按路径提交在 `lane/17b`（`5e02f355`），之后把集成分支 `<pruned>` 并进来（`c86caded`），S2b 从这里起。
+
+**交付**
+- 计数工厂与钩子 `__owOsuFeedbackStats`（`src/modes/osu/osuFeedbackStats.ts`），渲染器里不再直接 `new` Pixi 节点。
+- 摇晃走内层：圆与滑条头 `shakeBox`，振幅乘 `HitObject.Scale`（`DrawableHitCircle.cs:60`、`:101`）；滑条身体与部件 `bodyShake` / `partsShake`，不乘（`DrawableSlider.cs:103-120`）。
+- 跟随点：层在物件层之下；Argon 双箭头纹理自绘（`ArgonFollowPoint.cs:13-38`），渐变固定色、不 tint；导入皮肤用 `followpoint` 贴图、按贴图尺寸、normal 混合。
+- 转盘 Argon RPM 读数（`ArgonSpinner.cs:51-75`、`:122-128`），取整；导入皮肤按 `getSkinTextureScale('spinnerdisc')` 不显示。
+- 节点测试 12 条；拔线 m1–m7 各红；检查链 5414/5414。
+
+**leader 复核**
+- 逐文件复跑：feedback 12/12、failDrop 6/6、catalogue 5/5、primitives 6/6；并入集成分支后 feedback、failDrop 再跑一遍，仍全过。
+- 回源：`DrawableSlider.cs:95-140`（`shakeContainer` 里是身体、尾、tick、折返；头在外面自己摇；`Ball` 在外面）、`ArgonSpinner.cs` 读数的字号、Y、淡入、`ArgonFollowCircle.cs:28-96`。
+- 读了跟随点的每帧路径：谱面换了才重建点表，每帧对全部点求一次状态。
+
+**裁定**
+1. **范围外改了 `OsuPlayfieldRenderer.failDrop.test.mts`**：接受。它钉的是渲染器的节点结构，摇晃内层与 RPM 两段文字是设计要的结构变化；改的只是结构钉子（叶子顺序多两段文字、尾的路径进内层、转盘孩子数 3 → 5），掉落的断言没动。实现方应先停下来报，这次照实记一笔。
+2. **滑条球与跟随圈不该摇**：官方 `Ball` 在 `shakeContainer` 外（`DrawableSlider.cs:103-122`）。设计笔记 §2.3 第 1 条写的「部件容器整个套一层」与官方不符，S2b 把球和跟随圈挪出 `partsShake`。
+3. **同一时刻的物件先后**：官方按加入顺序（谱面顺序，`FollowPointRenderer.cs:61-73`），本仓按种类。三种状态的 `index` 是各自种类的计数，不是谱面顺序。S2b 在 `OsuRuleset.ts` 给状态加只读的谱面顺序字段，跟随点照它排。
+4. **转盘读数的门**：先用 `getSkinTextureScale('spinnerdisc')`。39f 裁定 4 定了旧版转盘按 `spinner-top` / `spinner-background` 选新式、旧式，两张都没有时用内置外观、不混用户贴图。段 C 接线后，Argon 读数要跟着「画的是不是内置转盘」走，不再看 `spinnerdisc`。登记 **D407** → 39f 段 C。
+5. **Depth、Magnetised、Repel 隐藏跟随点不做**：这三个 mod 本轮不做（spec 故事 180，Q3 裁定），面板里没有，隐藏规则无从触发。
+6. **跟随点箭头自绘**：官方是 FontAwesome 的字形，字形在字体资源里，不是写在 `osu.Game/*.cs` 里的值，照「素材版权边界」不抄；尺寸、渐变色、错开距离照官方。S3 视觉循环看形状。
+7. **每帧对全部跟随点求状态**：长谱的开销在 S3 浏览器段量（帧间隔、长任务），超预算再改成按时刻二分取窗口。
+8. **导入皮肤的跟随点没有节点测试**：S2b 补。
+9. 实现方曾把官方源码片段临时存进 `.tmp` 对行号，已删，记录在它的 progress.txt。S2b brief 写明不存。
+
+## S2b 派发（2026-10-30，leader）
+
+- 不开浏览器，sonnet xhigh（「S2 分段与派发」定的档位），[brief](../lane-reports-2026-10-01/17b-evidence/s2b-brief.md)。工作树 `.claude/worktrees/17b`，起点 `lane/17b` = `c86caded`。
+- 内容：内置命中圈拆层与 Argon 命中变换（含边框颜色曲线）、kiai 光、miss、跟随圈四态与 Argon 外观、判定文字与环爆、Argon tick miss 圆点；S2a 审查裁定 2、3、8。
+- leader 核过 `ArgonFollowCircle.cs:62-96` 的四态数值与 S1 曲线引的 `DefaultFollowCircle.cs` 一样，曲线可直接用。
