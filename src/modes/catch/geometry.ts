@@ -46,7 +46,9 @@ export { calculateCatchWidth, ALLOWED_CATCH_RANGE }
 export function csScaleNoFudge(circleSize: number): number {
   const cs = fround32(circleSize)
   const ratio = (cs - 5) / 5
-  const innerFloat = fround32(1.0 - 0.7 * ratio)
+  // 19i 段 A：`0.7f` 是 Math.fround(0.7)（LegacyRulesetExtensions.cs:58），与 `difficulty/catch/scale.ts` 与
+  // `difficulty/difficultyRanges.ts` 的 `csToScale` 逐行一致。
+  const innerFloat = fround32(1.0 - Math.fround(0.7) * ratio)
   return fround32(innerFloat / 2)
 }
 
