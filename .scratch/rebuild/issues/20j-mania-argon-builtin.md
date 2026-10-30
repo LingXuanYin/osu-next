@@ -45,3 +45,53 @@
 
 - 只读：Argon 各部件的规则表、本仓现状、设计与分段。haiku max，借 leader 工作树只读，笔记写进 `.tmp/20j/`。[brief](../lane-reports-2026-10-01/20j-evidence/seg1-brief.md)。
 - 接线仍排在 39h 之后（同改 `ManiaPlayfieldRenderer.ts`）。纯函数放新文件的那一段，审过第一阶段后可以先做。
+
+## 第一阶段审查（2026-10-30，leader）
+
+实现方第一次中途中断，接着做完。笔记入库在 [20j-evidence/seg1/](../lane-reports-2026-10-01/20j-evidence/seg1/)：
+- `notes-01-official.txt`：Transformer、Stage、Column、出场；
+- `notes-01b-official-parts.txt`：Argon 各部件，第 12 节是复核；
+- `notes-02-local.txt`：本仓现状，第 10 节是行号复核；
+- `notes-03-design.txt`：设计，第 7 节是待定项，第 8 节是票面不一致。
+
+**leader 读官方原文核过的**
+- 层级：
+  - Argon 键区把自己代理进 `column.TopLevelContainer`（`Skinning/Argon/ArgonKeyArea.cs:162-163`）；
+  - 爆点同样代理进去（`UI/Column.cs:117`）；
+  - 舞台再把每列的 `TopLevelContainer` 代理进自己的 `topLevelContainer`（`UI/Stage.cs:149`）。这一层排在判定容器之后（`:123-131`），所以 Argon 的键区与爆点都盖在判定字上面。
+  - 旧版键区代理进 `Column.UnderlayElements`（`Skinning/Legacy/LegacyKeyArea.cs:73`），在判定字下面。
+- 键区与列背景挂的是游戏全局时钟（`UI/Column.cs:113-114`，`ApplyGameWideClock`），不受变速与暂停影响；爆点在游玩时钟上。
+- 时值着色（`TimingBasedNoteColouring`，缺省关，`Configuration/ManiaRulesetConfigManager.cs:26`）：开着时把节拍色乘在整个音符上（`Objects/Drawables/DrawableNote.cs:132` 的 `Colour`），不分皮肤，Argon 也乘。
+- Argon 的连击计数是 mania 自己的 HUD 缺省（`Skinning/Argon/ManiaArgonSkinTransformer.cs:40-72`，`MainHUDComponents`）：不显示标签，TopCentre，Y = 200。
+- 导入的旧版皮肤缺某个键数的 `[Mania]` 段时，官方现造一份缺省配置（`osu.Game/Skinning/LegacySkin.cs:136-139`），仍走旧版。
+
+**裁定**（笔记 03 §7 的 L1–L14）
+- **L1 判定线**：628（768 − 30 − 110），舞台边距进链。
+- **L2 时间跨度**：分子按判定线位置（20b 更正 2，已在 HEAD 的 `scrollSpeed.ts:66`）。渲染器现在用固定的 1500 ms，接 `actualTimeRangeMs` 是 20b B 段的事（20b 票面「现象」第一条）。20j 只把内置的判定线位置改成 110。
+- **L3 连击计数**：不在本票做。HUD 的摆法属于 07b（产品 HUD 对齐 Argon），`Gameplay.svelte` 共用。登记 **D388** → 07b。
+- **L4 判定层**：照官方。Argon 下判定字在音符与 cover 之上、在键区与爆点之下；旧版下键区在判定字之下，爆点在判定字之上。20h 票面裁定 5 同时订正，见 20h 票面「订正」一节。
+- **L5 遮罩与出场**：内置路径裁剪在 `[30, 738]`，音符底边对齐，`appearAt = 1` 不改，照官方（`ColumnFlow.cs:51`、`DrawableManiaHitObject.cs:68-71`）。导入皮肤的路径不动。
+- **L6 配色**：只照官方的槽位结构，色值自定。理由：SPEC §0「具体色值原创选取」仍然有效，`CLAUDE.md` 写明它是设计规则。色值做成设计令牌，段 C 用 impeccable 定。
+- **L7 图标**：自绘 V 形。字族名属于不可抄的那一类。
+- **L8 时值着色**：照官方。设置（缺省关）开着时，节拍色乘在整个音符上，Argon 也一样。不按第一阶段设计的「内置 Argon 上关掉」。
+- **L9 光晕**：预烘的径向渐变，做成无彩色贴图，用 tint 上色。
+- **L10 音符纹理**：每个宽度一张无彩色贴图，用 tint 上槽位色；开时值着色时 tint = 槽位色 × 节拍色，正好是官方的乘法。这样也符合 `CLAUDE.md`「会被 tint 的元素画成无彩色」，同一宽度的音符能批成一次绘制。
+  - Argon 的竖直渐变（`accent.Lighten(0.1)` → `accent`）用贴图的明度梯度近似，超过 1 的部分夹住，偏差写进注释。
+  - 不按第一阶段设计的「每色每宽预烘」。
+- **L11 按下态的来源**：25e 段 1 的输入通知（D380）。
+  - **L11b 时钟**：键区与列背景的动画在真实时钟上。记下通知回调被调用那一刻的 `performance.now()`，按真实时钟推进，暂停、变速都不影响（`Column.cs:113-114`）。原始 `timeMs` 和 `deliveredAtMs` 都不用。
+- **L12 切换谓词**：用 39h 判断「内置还是导入」的同一个谓词，不另写。段 B 读它在「导入了皮肤、但没有这个键数的 `[Mania]` 段」时返回什么，与官方对照（`LegacySkin.cs:136-139`：现造缺省配置，仍走旧版）。不一致就停下报 leader。
+- **L13 段序**：照笔记 03 第 6 节。段 A 现在做；之后 39h 并入 → 25e 段 1 → 20b B 段 → 20h 段 3 → 39k → 20j 段 B（接线）→ 20j 段 C（浏览器）。理由：前面几票的 spec 都按现在的几何写，20j 放最后，只需重跑一次。
+- **L14 票面订正**：见下。
+
+**票面订正**
+- 本票「要建什么」第 4 条（滚动时间跨度「按实际滚动长度算」）作废，按 L2。
+- 本票「20d 转来」一节说物件「整块出现」，只说了本仓现在的中心对齐、没有裁剪。官方是底边对齐加裁剪，音符从 y = 30 的裁剪边滑进来（L5）。
+- 20h 票面裁定 5 的层级订正，写在 20h 票面。
+- 20h 票面裁定 7 说的 `ScorePosition` 只管旧版件，本来就成立。Argon 件的中心是 `hitLineY ∓ 180`，判定线随 20j 变到 628 后自动跟着走（`judgementCentreY` 以判定线为输入）。
+- 笔记 03 §8 的 T5、T6 是别的票面里过时的行号（20b 的 `:317`、39h 的 `Gameplay.svelte:2064`），不影响裁定，那两张票开工时以 HEAD 为准。
+
+**分段**
+- **段 A**（现在开工）：`argonStage.ts`、`argonPalette.ts`、`argonCurves.ts` 与单测，不开浏览器，不碰渲染器。[brief](../lane-reports-2026-10-01/20j-evidence/segA-brief.md)。`lane/20j` 起于记下本节的那次提交。
+- **段 B**（排在 L13 的顺序里）：接线、贴图、层级。
+- **段 C**（浏览器）：端到端、拔线、视觉循环至少三轮，配色令牌用 impeccable 定。
