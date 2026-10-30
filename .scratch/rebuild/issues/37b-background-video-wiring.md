@@ -276,3 +276,9 @@
 **留给段 C 的接线**
 - `GameplayScene.ts` 把 `video` 选项转给 underlay 的 `StoryboardStage`；`update` 传 `{ playing, rate }`。不传就是一直播放，暂停时视频不会停。这个文件在 `lane/18b` 手里，段 C 照 `Gameplay.svelte` 的串行链排。
 - `Gameplay.svelte` 读视频字节并给出 MIME。
+
+## 工作树已删、分支保留（2026-10-30，leader）
+
+D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/37b` 已删。删之前按规程列过链接与 reparse point。证据此前已入库。
+
+分支 `lane/37b` 保留在 `9aef1ffb`。下一段开工前，leader 用 `git worktree add .claude/worktrees/37b lane/37b` 重建，再把集成分支并进来。

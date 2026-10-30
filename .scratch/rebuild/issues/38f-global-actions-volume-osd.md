@@ -138,3 +138,9 @@
 
 - 32d 2b 会往 `src/settings/osd.ts` 的 `DISPLAY_NAMES` 与 `ENUM_VALUE_LABELS` 各加一项帧率上限（键 `frameSync`，tracked，照 `osu.Framework/Configuration/FrameworkConfigManager.cs:62`）。本票重写 `osd.ts` 时保留这两项；两边谁先并入，后并的一方由 leader 合并时补上。
 - Ctrl+F7 循环切换帧率上限是 D346，归本票第二阶段（32d 第一阶段审查裁定 1）。
+
+## 工作树已删、分支保留（2026-10-30，leader）
+
+D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/38f` 已删。删之前按规程列过链接与 reparse point。删之前把工作树里没入库的证据拷进了 [38f-evidence/seg1/](../lane-reports-2026-10-01/38f-evidence/seg1/)。
+
+分支 `lane/38f` 保留在 `68864901`。下一段开工前，leader 用 `git worktree add .claude/worktrees/38f lane/38f` 重建，再把集成分支并进来。
