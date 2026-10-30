@@ -41,7 +41,7 @@ export interface ModeRenderer {
   /** 可选（21e 1b-A2）：实况失败时的物件掉落与物件层淡出（官方 `FailAnimationContainer.cs:133`、`:194-229`，规则与出处见 `modes/shared/failDrop.ts`）。
    *  失败开始时（`startFailSequence`）传 `{ failStartTrackMs: 失败那一刻的游戏时间, terminal: false }`；演出中按返回键时传同一个起点、`terminal: true`
    *  （官方 `FinishTransforms(true)`：掉落直接到终点、物件层透明度直接到 0）；`null` 复原（清掉记下的旋转角与起点、物件层透明度回到 1、容器回恒等）。
-   *  之后每次 `render()` 在物件自己的画面更新完之后套一次。osu、catch 实现；taiko、mania 在 1b-B 实现，不实现就是不掉落。 */
+   *  之后每次 `render()` 在物件自己的画面更新完之后套一次。osu、catch（1b-A2）、taiko（1b-B1）、mania（1b-B2）都已实现；不实现就是不掉落。 */
   setFailDrop?(state: { failStartTrackMs: number; terminal: boolean } | null): void
   dispose(): void
 }

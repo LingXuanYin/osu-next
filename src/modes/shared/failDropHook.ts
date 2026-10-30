@@ -54,8 +54,16 @@ export interface FailDropObjectReading {
    * 枢轴这一帧的像：`pivotFrozen + (0, 400 × canvasScale × progress)`；部件位置 = 像 + s·R(θ·progress)·(部件自然位置 − `pivot`)。
    */
   readonly pivotFrozen: { readonly x: number; readonly y: number } | null
-  /** 这个物件的容器现在是否还挂在场上（没回池）。回池的物件只有记录，没有 Pixi 读数。 */
+  /**
+   * 这个物件是否已经套过掉落、容器还挂在场上：有枢轴记录，并且记录的目标就是它现在分配着的显示对象。回池、或者还没套上掉落的物件为 false。
+   * 与 `onStage` 的区别：`live` 是「套上了掉落」，`onStage` 是「在场」。`live` 只用于读数；渲染的剔除与复原直接读枢轴记录，不读它。读数里要核「在场但没套上」，用 `onStage`。
+   */
   readonly live: boolean
+  /**
+   * 这个物件现在是否分配着显示对象（在场），与有没有套上掉落无关：在场但还没套上（比如掉落从未写到它身上）为 true，回池后为 false。
+   * 只有 mania 填写（用来核「在场、进度 > 0，却没有掉落」）；其它模式不填，读数里是 undefined。
+   */
+  readonly onStage?: boolean
   /** osu：这个物件的容器们的读数；catch 为空数组。 */
   readonly containers: readonly FailDropContainerReading[]
   /** catch：组里现在在场的部件们的读数；osu 为空数组。 */

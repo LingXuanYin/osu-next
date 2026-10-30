@@ -835,6 +835,9 @@ export function checkManiaDropSample(sample: FailDropSample, state: DropCheckSta
   checkCommon(sample, state, { ...opts, objectLayerFades: false }, label)
   const { snap } = sample
   for (const o of snap.objects) {
+    // 在场、进度 > 0，却没有枢轴：掉落没套上。`live` 要求有枢轴，这种物件的 `live` 为假，下面会整个跳过它，所以要在它之前核。
+    // 进度 0 的那一帧是套用那一帧（还没写进去），不核；回池的物件 `onStage` 为假，也不核。
+    if (o.onStage === true && o.progress > 0 && o.pivotFrozen === null) throw new Error(`${label} ${o.key}：在场、进度 ${o.progress} > 0，但掉落没套上`)
     if (!o.live) continue
     if (o.containers.length === 0) throw new Error(`${label} ${o.key}：live 但没有容器读数`)
     if (o.progress > 0 && o.pivotFrozen === null) throw new Error(`${label} ${o.key}：进度 ${o.progress} > 0 但没有冻结枢轴（掉落没套上）`)

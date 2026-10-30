@@ -763,6 +763,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         pivot: pivot ? { x: pivot.x, y: pivot.y } : null,
         pivotFrozen: pivot ? { x: pivot.frozenX, y: pivot.frozenY } : null,
         live,
+        // 21e 1b-B2 修复轮：在场与「套上了掉落」分开。`live` 要求有枢轴记录，掉落没套上的物件它为假，检查会跳过它；`onStage` 只看有没有分配显示对象。
+        onStage: this.liveTargetOf(key) !== null,
         containers: live && pivot ? [readFailDropContainer(kind, pivot.target)] : [],
         parts: [],
         baseScaleX: pivot ? pivot.baseScaleX : undefined,

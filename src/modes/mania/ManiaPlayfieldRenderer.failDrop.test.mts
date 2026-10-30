@@ -121,6 +121,7 @@ interface Internals {
   readonly assignedHolds: Map<number, { readonly container: Container; readonly head: Sprite; readonly body: Sprite; readonly tail: Sprite }>
   readonly assignedBarLines: Map<number, { readonly sprite: Sprite }>
   readonly tapPool: readonly { readonly sprite: Sprite }[]
+  readonly failPivots: Map<string, unknown>
   readonly failBook: { random: () => number }
 }
 
@@ -371,6 +372,28 @@ test('回池复原：音符判定后消失、放回池，精灵的枢轴、位�
   const o = objectOf(r.hook(), 'note:1')
   assert.equal(o.live, false)
   assert.equal(o.containers.length, 0)
+  assert.equal(o.onStage, false, '回池后不在场')
+})
+
+test('onStage 与枢轴无关：在场且套上掉落为真；在场但掉落没套上（枢轴删掉）仍为真、live 为假；回池后为假', async (t) => {
+  const r = await rig(t)
+  startFail(r)
+  // 1) 在场、已套上掉落：两个字段都为真。
+  const onDrop = objectOf(r.hook(), 'note:1')
+  assert.equal(onDrop.onStage, true, '在场的音符 onStage 为真')
+  assert.equal(onDrop.live, true, '套上了掉落的音符 live 为真')
+  // 2) 在场、掉落没套上：只删它的枢轴记录（读数不渲染，只读快照）。onStage 不变，live 变假。
+  internalsOf(r.renderer).failPivots.delete('note:1')
+  const noPivot = objectOf(r.hook(), 'note:1')
+  assert.equal(noPivot.pivot, null, '枢轴已删')
+  assert.equal(noPivot.onStage, true, '枢轴没了，在场仍为真（onStage 与枢轴无关）')
+  assert.equal(noPivot.live, false, '枢轴没了，live 为假')
+  // 3) 回池：onStage 与 live 都为假。
+  r.tap.judged = true
+  r.renderer.render(r.ruleset, 1800)
+  const pooled = objectOf(r.hook(), 'note:1')
+  assert.equal(pooled.onStage, false, '回池后 onStage 为假')
+  assert.equal(pooled.live, false, '回池后 live 为假')
 })
 
 test('复原：setFailDrop(null) 之后记录清空；物件回到不失败时的画面（旋转 0、缩放与位置照自然值）', async (t) => {

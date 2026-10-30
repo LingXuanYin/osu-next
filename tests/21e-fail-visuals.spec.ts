@@ -940,6 +940,8 @@ test('S10 mania 实况失败：失败那一刻在场的音符、长条、小节�
   let liveReadings = 0
   let maxProgress = 0
   let maxPivotShift = 0
+  // 按种类收「在场且已经在掉」的读数：音符、长条、小节线各自要有一条。拔线（掉落没套上）时它们的 live 为假，这里就缺席。
+  const droppingKinds = new Set<string>()
   for (const sample of samples) {
     checkManiaDropSample(sample, state, { dt })
     for (const o of sample.snap.objects) {
@@ -947,6 +949,7 @@ test('S10 mania 实况失败：失败那一刻在场的音符、长条、小节�
       maxProgress = Math.max(maxProgress, o.progress)
       if (!o.live) continue
       liveReadings += 1
+      if (o.progress > 0) droppingKinds.add(o.kind)
       // 不失败时的枢轴还在滚；冻结枢轴与它之间的距离说明冻结确实在起作用（否则冻结没被检验到）。
       if (o.pivot !== null && o.pivotFrozen !== null) maxPivotShift = Math.max(maxPivotShift, Math.hypot(o.pivot.x - o.pivotFrozen.x, o.pivot.y - o.pivotFrozen.y))
     }
@@ -960,6 +963,10 @@ test('S10 mania 实况失败：失败那一刻在场的音符、长条、小节�
   expect(kinds.has('hold'), '失败那一刻应有在场的长条（这里不按，失败时尾还没到，长条一直在场）').toBe(true)
   expect(kinds.has('barLine'), '失败那一刻应有在场的小节线').toBe(true)
   expect(liveReadings, '应检查过足够多的（采样, 在场物件）读数').toBeGreaterThan(5)
+  // 按种类：音符、长条、小节线各自至少有一条「在场且已经在掉」的读数。只靠 `liveReadings` 时，少拔的一种会被其它两种的读数盖住（b2e1x 实测整份绿）。
+  for (const kind of ['note', 'hold', 'barLine']) {
+    expect(droppingKinds.has(kind), `${kind} 应有至少一条在场且进度 > 0 的读数（掉落套上了）`).toBe(true)
+  }
   expect(maxProgress, '应观察到明显的掉落进度（记录里的进度，自然播完时为 0.5）').toBeGreaterThan(0.4)
   expect(maxPivotShift, '套用之后不失败时的枢轴还在滚，冻结枢轴应与它分开').toBeGreaterThan(5)
 
