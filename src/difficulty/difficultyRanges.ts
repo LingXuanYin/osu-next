@@ -77,7 +77,9 @@ export function csToScale(circleSize: number): number {
   // DifficultyRange(cs) 的单参数重载：(cs - 5) / 5，用 double 精度计算（cs 的 float32 值本身已经
   // 定型，widen 到 double 无损）。
   const ratio = (cs - 5) / 5
-  const innerFloat = fround32(1.0 - 0.7 * ratio)
+  // 19i 段 A：官方的 `0.7f`（LegacyRulesetExtensions.cs:58）与 double 的 ratio 相乘时先提升成 double，
+  // 即 Math.fround(0.7)，不是字面量 0.7。三份 CS 换算（本文件、difficulty/catch/scale.ts、modes/catch/geometry.ts）逐行一致。
+  const innerFloat = fround32(1.0 - Math.fround(0.7) * ratio)
   return fround32((innerFloat / 2) * BROKEN_GAMEFIELD_ROUNDING_FUDGE)
 }
 

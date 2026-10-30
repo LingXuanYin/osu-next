@@ -1,0 +1,24 @@
+osu file format v128
+
+// Written for this repository (19i, segment A2): not ppy's fixture, not a community map.
+// Boundary: CatchBeatmapProcessor.cs:240-242 (initialiseHyperDash) on the converted path: the EffectiveX difference is a float
+// subtraction, so the rounding of that difference decides whether distanceToHyper is negative, which decides the hyper dash of
+// fruit 0. CS 6; fruit 0 and fruit 1 are 49 ms apart.
+[General]
+Mode: 0
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:6
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+0.13070747256278992,192,1000,1,0,0:0:0:0:
+90.86653900146484,192,1049,1,0,0:0:0:0:

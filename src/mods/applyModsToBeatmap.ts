@@ -128,7 +128,9 @@ function applyDifficultyScalars(mode: RulesetId, d: DifficultySection, hardRock:
  *  位置恒为 playfield 中心、翻转是恒等操作，这里不特殊跳过、保持逐字对齐官方"对所有 OsuHitObject
  *  调用"这一行为）。 */
 function reflectHitObject(ho: HitObject): HitObject {
-  const reflectedY = PLAYFIELD_HEIGHT - ho.y
+  // 19i 段 A：官方 `OsuHitObjectGenerationUtils.cs:130` 的 `new Vector2(X, OsuPlayfield.BASE_SIZE.Y − osuObject.Y)`：
+  // BASE_SIZE.Y 是 float，减法在 float 上算，外层 fround。控制点的 `-y` 是精确的，不改。
+  const reflectedY = Math.fround(PLAYFIELD_HEIGHT - ho.y)
   if (ho.kind === 'slider') {
     return {
       ...ho,

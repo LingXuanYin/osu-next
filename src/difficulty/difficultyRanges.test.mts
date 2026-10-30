@@ -84,3 +84,13 @@ test('odToHitWindows 三档窗口在任意 OD 下保持 great < ok < meh（严�
     assert.ok(w.ok < w.meh)
   }
 })
+
+// 19i 段 A：CS 换算的 0.7 是 C# float 字面量 0.7f（LegacyRulesetExtensions.cs:58），提升为 double 时是 f(0.7)，不是 0.7。
+// CS 3.9 是这两种写法结论不同的输入；期望值是官方算式逐步 float32 的结果（applyFudge = true，cs = 3.9f）。
+test('csToScale(3.9) 在 float32 上逐步算：(float)(1.0f − f(0.7) × (3.9−5)/5) / 2 × 1.00041f，得 0.577236533164978', () => {
+  assert.equal(csToScale(3.9), 0.577236533164978)
+})
+
+test('csToRadius(3.9) = 36.943138122558594：官方 OBJECT_RADIUS（float 64）× Scale 在 float 上乘（OsuHitObject.cs:22、:94、:182）', () => {
+  assert.equal(csToRadius(3.9), 36.943138122558594)
+})

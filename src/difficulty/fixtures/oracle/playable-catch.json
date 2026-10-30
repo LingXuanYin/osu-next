@@ -13,12 +13,20 @@
   },
   "fixtures": {
     "src/difficulty/catch/fixtures/diffcalc-test.osu": "dd0dd4c622933d01a1cef7e4e4d3b2b66b346af328e539cef4ea60e6882ff404",
+    "src/difficulty/catch/fixtures/ow-juice-tinydroplet-clamp.osu": "0942f8bf4d7efc6410337d7e4439cd3eea74904e5f0fe13ce433885b7241a85d",
+    "src/difficulty/catch/fixtures/ow-superdash-f32.osu": "434751a7b8348ccb5e57c3b07df4662154189fd67666d5069f2b8e01561bb608",
     "src/difficulty/osu/fixtures/diffcalc-test.osu": "fb4586ae5fda057a19a578e1f3a0949b896231f7a789e795cab6fba9a12dda49",
+    "src/mods/fixtures/catch-conversion/hardrock-f32-boundary.osu": "0aea72c1daf1b41d6edb564b0663127e1ff1b9166e3a7b530f316d6c16bf9635",
+    "src/mods/fixtures/catch-conversion/hardrock-f32-chain.osu": "d29a1456e70abfa77125b9b6d0626574294c806e736bfb302f66942a138d3954",
+    "src/mods/fixtures/catch-conversion/hardrock-f32-lastpos.osu": "ac74e41332d01dd211e4723cbc30bf5f9db8aad88c0bf628af9369a582484705",
+    "src/mods/fixtures/catch-conversion/hardrock-f32-superdash.osu": "b74fb6f78de618039c5702d2c25ab7501aeab9c5f94682bcd4bfe6d2f68ee1d9",
+    "src/mods/fixtures/catch-conversion/hardrock-f32-tiny-t4.osu": "5a714d2ab34255f47167470542b25cf86c483032ac0445f9cea49f8617658658",
+    "src/mods/fixtures/catch-conversion/hardrock-offscreen-x.osu": "bca1606617d0985f667949ac7d6b3f5645af706ed3139c59f19799ac2f1ca31d",
     "src/mods/fixtures/catch-conversion/hardrock-repeat-slider.osu": "2f801d1921cbcbc6a8f1674f67b5053d66bff2a5464caf40bac562dd0f7d27f9",
     "src/mods/fixtures/catch-conversion/hardrock-spinner.osu": "05ee96b6c4e08fff6e3b705e6df56c62050f575cc9f90ef5dd4617f2c96d562d",
     "src/mods/fixtures/catch-conversion/hardrock-stream.osu": "6817d86e2a67f6433db49bbee50c2ce71af310d5c4847144eca0c1dfb6c0d7f7"
   },
-  "jobCount": 12,
+  "jobCount": 30,
   "jobs": [
     {
       "fixture": "src/difficulty/catch/fixtures/diffcalc-test.osu",
@@ -360,6 +368,141 @@
         {"type":"JuiceStream","startTime":30500,"endTime":36500,"x":0,"originalX":0,"xOffset":0,"nested":[{"type":"Fruit","startTime":30500,"endTime":30500,"x":0,"originalX":0,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":30562.5,"endTime":30562.5,"x":19,"originalX":20,"xOffset":-1,"hyperDash":false},{"type":"TinyDroplet","startTime":30625,"endTime":30625,"x":57,"originalX":40,"xOffset":17,"hyperDash":false},{"type":"TinyDroplet","startTime":30687.5,"endTime":30687.5,"x":52,"originalX":60,"xOffset":-8,"hyperDash":false},{"type":"TinyDroplet","startTime":30750,"endTime":30750,"x":95,"originalX":80,"xOffset":15,"hyperDash":false},{"type":"TinyDroplet","startTime":30812.5,"endTime":30812.5,"x":88,"originalX":100,"xOffset":-12,"hyperDash":false},{"type":"TinyDroplet","startTime":30875,"endTime":30875,"x":110,"originalX":120,"xOffset":-10,"hyperDash":false},{"type":"TinyDroplet","startTime":30937.5,"endTime":30937.5,"x":144,"originalX":140,"xOffset":4,"hyperDash":false},{"type":"Droplet","startTime":31000,"endTime":31000,"x":160,"originalX":160,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":31062.5,"endTime":31062.5,"x":196,"originalX":180,"xOffset":16,"hyperDash":false},{"type":"TinyDroplet","startTime":31125,"endTime":31125,"x":189,"originalX":200,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":31187.5,"endTime":31187.5,"x":220,"originalX":220,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":31250,"endTime":31250,"x":228,"originalX":240,"xOffset":-12,"hyperDash":false},{"type":"TinyDroplet","startTime":31312.5,"endTime":31312.5,"x":255,"originalX":260,"xOffset":-5,"hyperDash":false},{"type":"TinyDroplet","startTime":31375,"endTime":31375,"x":273,"originalX":280,"xOffset":-7,"hyperDash":false},{"type":"TinyDroplet","startTime":31437.5,"endTime":31437.5,"x":292,"originalX":300,"xOffset":-8,"hyperDash":false},{"type":"Droplet","startTime":31500,"endTime":31500,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":31562.5,"endTime":31562.5,"x":336,"originalX":340,"xOffset":-4,"hyperDash":false},{"type":"TinyDroplet","startTime":31625,"endTime":31625,"x":374,"originalX":360,"xOffset":14,"hyperDash":false},{"type":"TinyDroplet","startTime":31687.5,"endTime":31687.5,"x":383,"originalX":380,"xOffset":3,"hyperDash":false},{"type":"TinyDroplet","startTime":31750,"endTime":31750,"x":389,"originalX":400,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":31812.5,"endTime":31812.5,"x":409,"originalX":420,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":31875,"endTime":31875,"x":426,"originalX":440,"xOffset":-14,"hyperDash":false},{"type":"TinyDroplet","startTime":31937.5,"endTime":31937.5,"x":457,"originalX":460,"xOffset":-3,"hyperDash":false},{"type":"Droplet","startTime":32000,"endTime":32000,"x":480,"originalX":480,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":32062.5,"endTime":32062.5,"x":442,"originalX":460,"xOffset":-18,"hyperDash":false},{"type":"TinyDroplet","startTime":32125,"endTime":32125,"x":440,"originalX":440,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":32187.5,"endTime":32187.5,"x":433,"originalX":420,"xOffset":13,"hyperDash":false},{"type":"TinyDroplet","startTime":32250,"endTime":32250,"x":398,"originalX":400,"xOffset":-2,"hyperDash":false},{"type":"TinyDroplet","startTime":32312.5,"endTime":32312.5,"x":396,"originalX":380,"xOffset":16,"hyperDash":false},{"type":"TinyDroplet","startTime":32375,"endTime":32375,"x":352,"originalX":360,"xOffset":-8,"hyperDash":false},{"type":"TinyDroplet","startTime":32437.5,"endTime":32437.5,"x":330,"originalX":340,"xOffset":-10,"hyperDash":false},{"type":"Droplet","startTime":32500,"endTime":32500,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":32562.5,"endTime":32562.5,"x":318,"originalX":300,"xOffset":18,"hyperDash":false},{"type":"TinyDroplet","startTime":32625,"endTime":32625,"x":290,"originalX":280,"xOffset":10,"hyperDash":false},{"type":"TinyDroplet","startTime":32687.5,"endTime":32687.5,"x":279,"originalX":260,"xOffset":19,"hyperDash":false},{"type":"TinyDroplet","startTime":32750,"endTime":32750,"x":224,"originalX":240,"xOffset":-16,"hyperDash":false},{"type":"TinyDroplet","startTime":32812.5,"endTime":32812.5,"x":215,"originalX":220,"xOffset":-5,"hyperDash":false},{"type":"TinyDroplet","startTime":32875,"endTime":32875,"x":206,"originalX":200,"xOffset":6,"hyperDash":false},{"type":"TinyDroplet","startTime":32937.5,"endTime":32937.5,"x":192,"originalX":180,"xOffset":12,"hyperDash":false},{"type":"Droplet","startTime":33000,"endTime":33000,"x":160,"originalX":160,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":33062.5,"endTime":33062.5,"x":127,"originalX":140,"xOffset":-13,"hyperDash":false},{"type":"TinyDroplet","startTime":33125,"endTime":33125,"x":102,"originalX":120,"xOffset":-18,"hyperDash":false},{"type":"TinyDroplet","startTime":33187.5,"endTime":33187.5,"x":103,"originalX":100,"xOffset":3,"hyperDash":false},{"type":"TinyDroplet","startTime":33250,"endTime":33250,"x":67,"originalX":80,"xOffset":-13,"hyperDash":false},{"type":"TinyDroplet","startTime":33312.5,"endTime":33312.5,"x":66,"originalX":60,"xOffset":6,"hyperDash":false},{"type":"TinyDroplet","startTime":33375,"endTime":33375,"x":53,"originalX":40,"xOffset":13,"hyperDash":false},{"type":"TinyDroplet","startTime":33437.5,"endTime":33437.5,"x":11,"originalX":20,"xOffset":-9,"hyperDash":false},{"type":"Fruit","startTime":33500,"endTime":33500,"x":0,"originalX":0,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":33562.5,"endTime":33562.5,"x":14,"originalX":20,"xOffset":-6,"hyperDash":false},{"type":"TinyDroplet","startTime":33625,"endTime":33625,"x":50,"originalX":40,"xOffset":10,"hyperDash":false},{"type":"TinyDroplet","startTime":33687.5,"endTime":33687.5,"x":69,"originalX":60,"xOffset":9,"hyperDash":false},{"type":"TinyDroplet","startTime":33750,"endTime":33750,"x":87,"originalX":80,"xOffset":7,"hyperDash":false},{"type":"TinyDroplet","startTime":33812.5,"endTime":33812.5,"x":99,"originalX":100,"xOffset":-1,"hyperDash":false},{"type":"TinyDroplet","startTime":33875,"endTime":33875,"x":126,"originalX":120,"xOffset":6,"hyperDash":false},{"type":"TinyDroplet","startTime":33937.5,"endTime":33937.5,"x":135,"originalX":140,"xOffset":-5,"hyperDash":false},{"type":"Droplet","startTime":34000,"endTime":34000,"x":160,"originalX":160,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":34062.5,"endTime":34062.5,"x":199,"originalX":180,"xOffset":19,"hyperDash":false},{"type":"TinyDroplet","startTime":34125,"endTime":34125,"x":196,"originalX":200,"xOffset":-4,"hyperDash":false},{"type":"TinyDroplet","startTime":34187.5,"endTime":34187.5,"x":220,"originalX":220,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":34250,"endTime":34250,"x":255,"originalX":240,"xOffset":15,"hyperDash":false},{"type":"TinyDroplet","startTime":34312.5,"endTime":34312.5,"x":245,"originalX":260,"xOffset":-15,"hyperDash":false},{"type":"TinyDroplet","startTime":34375,"endTime":34375,"x":297,"originalX":280,"xOffset":17,"hyperDash":false},{"type":"TinyDroplet","startTime":34437.5,"endTime":34437.5,"x":303,"originalX":300,"xOffset":3,"hyperDash":false},{"type":"Droplet","startTime":34500,"endTime":34500,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":34562.5,"endTime":34562.5,"x":348,"originalX":340,"xOffset":8,"hyperDash":false},{"type":"TinyDroplet","startTime":34625,"endTime":34625,"x":360,"originalX":360,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":34687.5,"endTime":34687.5,"x":395,"originalX":380,"xOffset":15,"hyperDash":false},{"type":"TinyDroplet","startTime":34750,"endTime":34750,"x":389,"originalX":400,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":34812.5,"endTime":34812.5,"x":405,"originalX":420,"xOffset":-15,"hyperDash":false},{"type":"TinyDroplet","startTime":34875,"endTime":34875,"x":434,"originalX":440,"xOffset":-6,"hyperDash":false},{"type":"TinyDroplet","startTime":34937.5,"endTime":34937.5,"x":443,"originalX":460,"xOffset":-17,"hyperDash":false},{"type":"Droplet","startTime":35000,"endTime":35000,"x":480,"originalX":480,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":35062.5,"endTime":35062.5,"x":465,"originalX":460,"xOffset":5,"hyperDash":false},{"type":"TinyDroplet","startTime":35125,"endTime":35125,"x":441,"originalX":440,"xOffset":1,"hyperDash":false},{"type":"TinyDroplet","startTime":35187.5,"endTime":35187.5,"x":419,"originalX":420,"xOffset":-1,"hyperDash":false},{"type":"TinyDroplet","startTime":35250,"endTime":35250,"x":416,"originalX":400,"xOffset":16,"hyperDash":false},{"type":"TinyDroplet","startTime":35312.5,"endTime":35312.5,"x":378,"originalX":380,"xOffset":-2,"hyperDash":false},{"type":"TinyDroplet","startTime":35375,"endTime":35375,"x":374,"originalX":360,"xOffset":14,"hyperDash":false},{"type":"TinyDroplet","startTime":35437.5,"endTime":35437.5,"x":328,"originalX":340,"xOffset":-12,"hyperDash":false},{"type":"Droplet","startTime":35500,"endTime":35500,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":35562.5,"endTime":35562.5,"x":289,"originalX":300,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":35625,"endTime":35625,"x":283,"originalX":280,"xOffset":3,"hyperDash":false},{"type":"TinyDroplet","startTime":35687.5,"endTime":35687.5,"x":270,"originalX":260,"xOffset":10,"hyperDash":false},{"type":"TinyDroplet","startTime":35750,"endTime":35750,"x":237,"originalX":240,"xOffset":-3,"hyperDash":false},{"type":"TinyDroplet","startTime":35812.5,"endTime":35812.5,"x":201,"originalX":220,"xOffset":-19,"hyperDash":false},{"type":"TinyDroplet","startTime":35875,"endTime":35875,"x":204,"originalX":200,"xOffset":4,"hyperDash":false},{"type":"TinyDroplet","startTime":35937.5,"endTime":35937.5,"x":185,"originalX":180,"xOffset":5,"hyperDash":false},{"type":"Droplet","startTime":36000,"endTime":36000,"x":160,"originalX":160,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":36058,"endTime":36058,"x":124.44,"originalX":141.44,"xOffset":-17,"hyperDash":false},{"type":"TinyDroplet","startTime":36116,"endTime":36116,"x":104.880005,"originalX":122.880005,"xOffset":-18,"hyperDash":false},{"type":"TinyDroplet","startTime":36174,"endTime":36174,"x":94.32,"originalX":104.32,"xOffset":-10,"hyperDash":false},{"type":"TinyDroplet","startTime":36232,"endTime":36232,"x":94.76,"originalX":85.76,"xOffset":9,"hyperDash":false},{"type":"TinyDroplet","startTime":36290,"endTime":36290,"x":61.199997,"originalX":67.2,"xOffset":-6,"hyperDash":false},{"type":"TinyDroplet","startTime":36348,"endTime":36348,"x":64.64,"originalX":48.64,"xOffset":16,"hyperDash":false},{"type":"TinyDroplet","startTime":36406,"endTime":36406,"x":44.08,"originalX":30.080002,"xOffset":14,"hyperDash":false},{"type":"Fruit","startTime":36500,"endTime":36500,"x":0,"originalX":0,"xOffset":0,"hyperDash":false}]},
         {"type":"JuiceStream","startTime":37500,"endTime":40500,"x":0,"originalX":0,"xOffset":0,"nested":[{"type":"Fruit","startTime":37500,"endTime":37500,"x":0,"originalX":0,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":37562.5,"endTime":37562.5,"x":34,"originalX":40,"xOffset":-6,"hyperDash":false},{"type":"TinyDroplet","startTime":37625,"endTime":37625,"x":62,"originalX":80,"xOffset":-18,"hyperDash":false},{"type":"TinyDroplet","startTime":37687.5,"endTime":37687.5,"x":103,"originalX":120,"xOffset":-17,"hyperDash":false},{"type":"TinyDroplet","startTime":37750,"endTime":37750,"x":174,"originalX":160,"xOffset":14,"hyperDash":false},{"type":"TinyDroplet","startTime":37812.5,"endTime":37812.5,"x":201,"originalX":200,"xOffset":1,"hyperDash":false},{"type":"TinyDroplet","startTime":37875,"endTime":37875,"x":244,"originalX":240,"xOffset":4,"hyperDash":false},{"type":"TinyDroplet","startTime":37937.5,"endTime":37937.5,"x":278,"originalX":280,"xOffset":-2,"hyperDash":false},{"type":"Droplet","startTime":38000,"endTime":38000,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":38062.5,"endTime":38062.5,"x":360,"originalX":360,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":38125,"endTime":38125,"x":410,"originalX":400,"xOffset":10,"hyperDash":false},{"type":"TinyDroplet","startTime":38187.5,"endTime":38187.5,"x":423,"originalX":440,"xOffset":-17,"hyperDash":false},{"type":"TinyDroplet","startTime":38250,"endTime":38250,"x":477,"originalX":480,"xOffset":-3,"hyperDash":false},{"type":"TinyDroplet","startTime":38312.5,"endTime":38312.5,"x":424,"originalX":440,"xOffset":-16,"hyperDash":false},{"type":"TinyDroplet","startTime":38375,"endTime":38375,"x":411,"originalX":400,"xOffset":11,"hyperDash":false},{"type":"TinyDroplet","startTime":38437.5,"endTime":38437.5,"x":342,"originalX":360,"xOffset":-18,"hyperDash":false},{"type":"Droplet","startTime":38500,"endTime":38500,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":38562.5,"endTime":38562.5,"x":289,"originalX":280,"xOffset":9,"hyperDash":false},{"type":"TinyDroplet","startTime":38625,"endTime":38625,"x":240,"originalX":240,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":38687.5,"endTime":38687.5,"x":200,"originalX":200,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":38750,"endTime":38750,"x":172,"originalX":160,"xOffset":12,"hyperDash":false},{"type":"TinyDroplet","startTime":38812.5,"endTime":38812.5,"x":122,"originalX":120,"xOffset":2,"hyperDash":false},{"type":"TinyDroplet","startTime":38875,"endTime":38875,"x":81,"originalX":80,"xOffset":1,"hyperDash":false},{"type":"TinyDroplet","startTime":38937.5,"endTime":38937.5,"x":28,"originalX":40,"xOffset":-12,"hyperDash":false},{"type":"Fruit","startTime":39000,"endTime":39000,"x":0,"originalX":0,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":39062.5,"endTime":39062.5,"x":43,"originalX":40,"xOffset":3,"hyperDash":false},{"type":"TinyDroplet","startTime":39125,"endTime":39125,"x":69,"originalX":80,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":39187.5,"endTime":39187.5,"x":114,"originalX":120,"xOffset":-6,"hyperDash":false},{"type":"TinyDroplet","startTime":39250,"endTime":39250,"x":142,"originalX":160,"xOffset":-18,"hyperDash":false},{"type":"TinyDroplet","startTime":39312.5,"endTime":39312.5,"x":202,"originalX":200,"xOffset":2,"hyperDash":false},{"type":"TinyDroplet","startTime":39375,"endTime":39375,"x":236,"originalX":240,"xOffset":-4,"hyperDash":false},{"type":"TinyDroplet","startTime":39437.5,"endTime":39437.5,"x":262,"originalX":280,"xOffset":-18,"hyperDash":false},{"type":"Droplet","startTime":39500,"endTime":39500,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":39562.5,"endTime":39562.5,"x":366,"originalX":360,"xOffset":6,"hyperDash":false},{"type":"TinyDroplet","startTime":39625,"endTime":39625,"x":399,"originalX":400,"xOffset":-1,"hyperDash":false},{"type":"TinyDroplet","startTime":39687.5,"endTime":39687.5,"x":435,"originalX":440,"xOffset":-5,"hyperDash":false},{"type":"TinyDroplet","startTime":39750,"endTime":39750,"x":468,"originalX":480,"xOffset":-12,"hyperDash":false},{"type":"TinyDroplet","startTime":39812.5,"endTime":39812.5,"x":432,"originalX":440,"xOffset":-8,"hyperDash":false},{"type":"TinyDroplet","startTime":39875,"endTime":39875,"x":395,"originalX":400,"xOffset":-5,"hyperDash":false},{"type":"TinyDroplet","startTime":39937.5,"endTime":39937.5,"x":350,"originalX":360,"xOffset":-10,"hyperDash":false},{"type":"Droplet","startTime":40000,"endTime":40000,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":40058,"endTime":40058,"x":269.88,"originalX":282.88,"xOffset":-13,"hyperDash":false},{"type":"TinyDroplet","startTime":40116,"endTime":40116,"x":246.76001,"originalX":245.76001,"xOffset":1,"hyperDash":false},{"type":"TinyDroplet","startTime":40174,"endTime":40174,"x":223.64,"originalX":208.64,"xOffset":15,"hyperDash":false},{"type":"TinyDroplet","startTime":40232,"endTime":40232,"x":161.52,"originalX":171.52,"xOffset":-10,"hyperDash":false},{"type":"TinyDroplet","startTime":40290,"endTime":40290,"x":129.4,"originalX":134.4,"xOffset":-5,"hyperDash":false},{"type":"TinyDroplet","startTime":40348,"endTime":40348,"x":114.28,"originalX":97.28,"xOffset":17,"hyperDash":false},{"type":"TinyDroplet","startTime":40406,"endTime":40406,"x":42.160004,"originalX":60.160004,"xOffset":-18,"hyperDash":false},{"type":"Fruit","startTime":40500,"endTime":40500,"x":0,"originalX":0,"xOffset":0,"hyperDash":false}]},
         {"type":"JuiceStream","startTime":41500,"endTime":45250,"x":0,"originalX":0,"xOffset":0,"nested":[{"type":"Fruit","startTime":41500,"endTime":41500,"x":0,"originalX":0,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":41562.5,"endTime":41562.5,"x":55,"originalX":40,"xOffset":15,"hyperDash":false},{"type":"TinyDroplet","startTime":41625,"endTime":41625,"x":98,"originalX":80,"xOffset":18,"hyperDash":false},{"type":"TinyDroplet","startTime":41687.5,"endTime":41687.5,"x":104,"originalX":120,"xOffset":-16,"hyperDash":false},{"type":"TinyDroplet","startTime":41750,"endTime":41750,"x":145,"originalX":160,"xOffset":-15,"hyperDash":false},{"type":"TinyDroplet","startTime":41812.5,"endTime":41812.5,"x":212,"originalX":200,"xOffset":12,"hyperDash":false},{"type":"TinyDroplet","startTime":41875,"endTime":41875,"x":252,"originalX":240,"xOffset":12,"hyperDash":false},{"type":"TinyDroplet","startTime":41937.5,"endTime":41937.5,"x":295,"originalX":280,"xOffset":15,"hyperDash":false},{"type":"Droplet","startTime":42000,"endTime":42000,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":42062.5,"endTime":42062.5,"x":347,"originalX":360,"xOffset":-13,"hyperDash":false},{"type":"TinyDroplet","startTime":42125,"endTime":42125,"x":397,"originalX":400,"xOffset":-3,"hyperDash":false},{"type":"TinyDroplet","startTime":42187.5,"endTime":42187.5,"x":453,"originalX":440,"xOffset":13,"hyperDash":false},{"type":"Fruit","startTime":42250,"endTime":42250,"x":480,"originalX":480,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":42312.5,"endTime":42312.5,"x":440,"originalX":440,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":42375,"endTime":42375,"x":400,"originalX":400,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":42437.5,"endTime":42437.5,"x":354,"originalX":360,"xOffset":-6,"hyperDash":false},{"type":"Droplet","startTime":42500,"endTime":42500,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":42562.5,"endTime":42562.5,"x":289,"originalX":280,"xOffset":9,"hyperDash":false},{"type":"TinyDroplet","startTime":42625,"endTime":42625,"x":234,"originalX":240,"xOffset":-6,"hyperDash":false},{"type":"TinyDroplet","startTime":42687.5,"endTime":42687.5,"x":216,"originalX":200,"xOffset":16,"hyperDash":false},{"type":"TinyDroplet","startTime":42750,"endTime":42750,"x":145,"originalX":160,"xOffset":-15,"hyperDash":false},{"type":"TinyDroplet","startTime":42812.5,"endTime":42812.5,"x":120,"originalX":120,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":42875,"endTime":42875,"x":64,"originalX":80,"xOffset":-16,"hyperDash":false},{"type":"TinyDroplet","startTime":42937.5,"endTime":42937.5,"x":29,"originalX":40,"xOffset":-11,"hyperDash":false},{"type":"Fruit","startTime":43000,"endTime":43000,"x":0,"originalX":0,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":43062.5,"endTime":43062.5,"x":29,"originalX":40,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":43125,"endTime":43125,"x":73,"originalX":80,"xOffset":-7,"hyperDash":false},{"type":"TinyDroplet","startTime":43187.5,"endTime":43187.5,"x":122,"originalX":120,"xOffset":2,"hyperDash":false},{"type":"TinyDroplet","startTime":43250,"endTime":43250,"x":150,"originalX":160,"xOffset":-10,"hyperDash":false},{"type":"TinyDroplet","startTime":43312.5,"endTime":43312.5,"x":217,"originalX":200,"xOffset":17,"hyperDash":false},{"type":"TinyDroplet","startTime":43375,"endTime":43375,"x":249,"originalX":240,"xOffset":9,"hyperDash":false},{"type":"TinyDroplet","startTime":43437.5,"endTime":43437.5,"x":271,"originalX":280,"xOffset":-9,"hyperDash":false},{"type":"Droplet","startTime":43500,"endTime":43500,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":43562.5,"endTime":43562.5,"x":352,"originalX":360,"xOffset":-8,"hyperDash":false},{"type":"TinyDroplet","startTime":43625,"endTime":43625,"x":390,"originalX":400,"xOffset":-10,"hyperDash":false},{"type":"TinyDroplet","startTime":43687.5,"endTime":43687.5,"x":428,"originalX":440,"xOffset":-12,"hyperDash":false},{"type":"Fruit","startTime":43750,"endTime":43750,"x":480,"originalX":480,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":43812.5,"endTime":43812.5,"x":431,"originalX":440,"xOffset":-9,"hyperDash":false},{"type":"TinyDroplet","startTime":43875,"endTime":43875,"x":402,"originalX":400,"xOffset":2,"hyperDash":false},{"type":"TinyDroplet","startTime":43937.5,"endTime":43937.5,"x":353,"originalX":360,"xOffset":-7,"hyperDash":false},{"type":"Droplet","startTime":44000,"endTime":44000,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":44062.5,"endTime":44062.5,"x":286,"originalX":280,"xOffset":6,"hyperDash":false},{"type":"TinyDroplet","startTime":44125,"endTime":44125,"x":255,"originalX":240,"xOffset":15,"hyperDash":false},{"type":"TinyDroplet","startTime":44187.5,"endTime":44187.5,"x":205,"originalX":200,"xOffset":5,"hyperDash":false},{"type":"TinyDroplet","startTime":44250,"endTime":44250,"x":145,"originalX":160,"xOffset":-15,"hyperDash":false},{"type":"TinyDroplet","startTime":44312.5,"endTime":44312.5,"x":104,"originalX":120,"xOffset":-16,"hyperDash":false},{"type":"TinyDroplet","startTime":44375,"endTime":44375,"x":92,"originalX":80,"xOffset":12,"hyperDash":false},{"type":"TinyDroplet","startTime":44437.5,"endTime":44437.5,"x":47,"originalX":40,"xOffset":7,"hyperDash":false},{"type":"Fruit","startTime":44500,"endTime":44500,"x":0,"originalX":0,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":44562.5,"endTime":44562.5,"x":23,"originalX":40,"xOffset":-17,"hyperDash":false},{"type":"TinyDroplet","startTime":44625,"endTime":44625,"x":84,"originalX":80,"xOffset":4,"hyperDash":false},{"type":"TinyDroplet","startTime":44687.5,"endTime":44687.5,"x":121,"originalX":120,"xOffset":1,"hyperDash":false},{"type":"TinyDroplet","startTime":44750,"endTime":44750,"x":168,"originalX":160,"xOffset":8,"hyperDash":false},{"type":"TinyDroplet","startTime":44812.5,"endTime":44812.5,"x":186,"originalX":200,"xOffset":-14,"hyperDash":false},{"type":"TinyDroplet","startTime":44875,"endTime":44875,"x":237,"originalX":240,"xOffset":-3,"hyperDash":false},{"type":"TinyDroplet","startTime":44937.5,"endTime":44937.5,"x":280,"originalX":280,"xOffset":0,"hyperDash":false},{"type":"Droplet","startTime":45000,"endTime":45000,"x":320,"originalX":320,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":45053.5,"endTime":45053.5,"x":343.24,"originalX":354.24,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":45107,"endTime":45107,"x":395.47998,"originalX":388.47998,"xOffset":7,"hyperDash":false},{"type":"TinyDroplet","startTime":45160.5,"endTime":45160.5,"x":421.72,"originalX":422.72,"xOffset":-1,"hyperDash":false},{"type":"Fruit","startTime":45250,"endTime":45250,"x":480,"originalX":480,"xOffset":0,"hyperDash":false}]}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/catch/fixtures/ow-juice-tinydroplet-clamp.osu",
+      "sourceRuleset": "catch",
+      "targetRuleset": "catch",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 1,
+      "objects": [
+        {"type":"JuiceStream","startTime":1000,"endTime":2000,"x":500,"originalX":500,"xOffset":0,"nested":[{"type":"Fruit","startTime":1000,"endTime":1000,"x":500,"originalX":500,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1062.5,"endTime":1062.5,"x":498.5,"originalX":512.5,"xOffset":-14,"hyperDash":false},{"type":"TinyDroplet","startTime":1125,"endTime":1125,"x":512,"originalX":525,"xOffset":-13,"hyperDash":false},{"type":"TinyDroplet","startTime":1187.5,"endTime":1187.5,"x":512,"originalX":537.5,"xOffset":-25.5,"hyperDash":false},{"type":"TinyDroplet","startTime":1250,"endTime":1250,"x":512,"originalX":550,"xOffset":-38,"hyperDash":false},{"type":"TinyDroplet","startTime":1312.5,"endTime":1312.5,"x":512,"originalX":562.5,"xOffset":-50.5,"hyperDash":false},{"type":"TinyDroplet","startTime":1375,"endTime":1375,"x":512,"originalX":575,"xOffset":-63,"hyperDash":false},{"type":"TinyDroplet","startTime":1437.5,"endTime":1437.5,"x":512,"originalX":587.5,"xOffset":-75.5,"hyperDash":false},{"type":"Droplet","startTime":1500,"endTime":1500,"x":512,"originalX":600,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1558,"endTime":1558,"x":512,"originalX":611.6,"xOffset":-99.599976,"hyperDash":false},{"type":"TinyDroplet","startTime":1616,"endTime":1616,"x":512,"originalX":623.2,"xOffset":-111.20001,"hyperDash":false},{"type":"TinyDroplet","startTime":1674,"endTime":1674,"x":512,"originalX":634.8,"xOffset":-122.79999,"hyperDash":false},{"type":"TinyDroplet","startTime":1732,"endTime":1732,"x":512,"originalX":646.4,"xOffset":-134.40002,"hyperDash":false},{"type":"TinyDroplet","startTime":1790,"endTime":1790,"x":512,"originalX":658,"xOffset":-146,"hyperDash":false},{"type":"TinyDroplet","startTime":1848,"endTime":1848,"x":512,"originalX":669.6,"xOffset":-157.59998,"hyperDash":false},{"type":"TinyDroplet","startTime":1906,"endTime":1906,"x":512,"originalX":681.2,"xOffset":-169.20001,"hyperDash":false},{"type":"Fruit","startTime":2000,"endTime":2000,"x":512,"originalX":700,"xOffset":0,"hyperDash":false}]}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/catch/fixtures/ow-juice-tinydroplet-clamp.osu",
+      "sourceRuleset": "catch",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5.2,
+        "approachRate": 10,
+        "overallDifficulty": 7,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 1,
+      "objects": [
+        {"type":"JuiceStream","startTime":1000,"endTime":2000,"x":500,"originalX":500,"xOffset":0,"nested":[{"type":"Fruit","startTime":1000,"endTime":1000,"x":500,"originalX":500,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1062.5,"endTime":1062.5,"x":498.5,"originalX":512.5,"xOffset":-14,"hyperDash":false},{"type":"TinyDroplet","startTime":1125,"endTime":1125,"x":512,"originalX":525,"xOffset":-13,"hyperDash":false},{"type":"TinyDroplet","startTime":1187.5,"endTime":1187.5,"x":512,"originalX":537.5,"xOffset":-25.5,"hyperDash":false},{"type":"TinyDroplet","startTime":1250,"endTime":1250,"x":512,"originalX":550,"xOffset":-38,"hyperDash":false},{"type":"TinyDroplet","startTime":1312.5,"endTime":1312.5,"x":512,"originalX":562.5,"xOffset":-50.5,"hyperDash":false},{"type":"TinyDroplet","startTime":1375,"endTime":1375,"x":512,"originalX":575,"xOffset":-63,"hyperDash":false},{"type":"TinyDroplet","startTime":1437.5,"endTime":1437.5,"x":512,"originalX":587.5,"xOffset":-75.5,"hyperDash":false},{"type":"Droplet","startTime":1500,"endTime":1500,"x":512,"originalX":600,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1558,"endTime":1558,"x":512,"originalX":611.6,"xOffset":-99.599976,"hyperDash":false},{"type":"TinyDroplet","startTime":1616,"endTime":1616,"x":512,"originalX":623.2,"xOffset":-111.20001,"hyperDash":false},{"type":"TinyDroplet","startTime":1674,"endTime":1674,"x":512,"originalX":634.8,"xOffset":-122.79999,"hyperDash":false},{"type":"TinyDroplet","startTime":1732,"endTime":1732,"x":512,"originalX":646.4,"xOffset":-134.40002,"hyperDash":false},{"type":"TinyDroplet","startTime":1790,"endTime":1790,"x":512,"originalX":658,"xOffset":-146,"hyperDash":false},{"type":"TinyDroplet","startTime":1848,"endTime":1848,"x":512,"originalX":669.6,"xOffset":-157.59998,"hyperDash":false},{"type":"TinyDroplet","startTime":1906,"endTime":1906,"x":512,"originalX":681.2,"xOffset":-169.20001,"hyperDash":false},{"type":"Fruit","startTime":2000,"endTime":2000,"x":512,"originalX":700,"xOffset":0,"hyperDash":false}]}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/catch/fixtures/ow-juice-tinydroplet-clamp.osu",
+      "sourceRuleset": "catch",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2,
+        "approachRate": 4.5,
+        "overallDifficulty": 2.5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 1,
+      "objects": [
+        {"type":"JuiceStream","startTime":1000,"endTime":2000,"x":500,"originalX":500,"xOffset":0,"nested":[{"type":"Fruit","startTime":1000,"endTime":1000,"x":500,"originalX":500,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1062.5,"endTime":1062.5,"x":498.5,"originalX":512.5,"xOffset":-14,"hyperDash":false},{"type":"TinyDroplet","startTime":1125,"endTime":1125,"x":512,"originalX":525,"xOffset":-13,"hyperDash":false},{"type":"TinyDroplet","startTime":1187.5,"endTime":1187.5,"x":512,"originalX":537.5,"xOffset":-25.5,"hyperDash":false},{"type":"TinyDroplet","startTime":1250,"endTime":1250,"x":512,"originalX":550,"xOffset":-38,"hyperDash":false},{"type":"TinyDroplet","startTime":1312.5,"endTime":1312.5,"x":512,"originalX":562.5,"xOffset":-50.5,"hyperDash":false},{"type":"TinyDroplet","startTime":1375,"endTime":1375,"x":512,"originalX":575,"xOffset":-63,"hyperDash":false},{"type":"TinyDroplet","startTime":1437.5,"endTime":1437.5,"x":512,"originalX":587.5,"xOffset":-75.5,"hyperDash":false},{"type":"Droplet","startTime":1500,"endTime":1500,"x":512,"originalX":600,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1558,"endTime":1558,"x":512,"originalX":611.6,"xOffset":-99.599976,"hyperDash":false},{"type":"TinyDroplet","startTime":1616,"endTime":1616,"x":512,"originalX":623.2,"xOffset":-111.20001,"hyperDash":false},{"type":"TinyDroplet","startTime":1674,"endTime":1674,"x":512,"originalX":634.8,"xOffset":-122.79999,"hyperDash":false},{"type":"TinyDroplet","startTime":1732,"endTime":1732,"x":512,"originalX":646.4,"xOffset":-134.40002,"hyperDash":false},{"type":"TinyDroplet","startTime":1790,"endTime":1790,"x":512,"originalX":658,"xOffset":-146,"hyperDash":false},{"type":"TinyDroplet","startTime":1848,"endTime":1848,"x":512,"originalX":669.6,"xOffset":-157.59998,"hyperDash":false},{"type":"TinyDroplet","startTime":1906,"endTime":1906,"x":512,"originalX":681.2,"xOffset":-169.20001,"hyperDash":false},{"type":"Fruit","startTime":2000,"endTime":2000,"x":512,"originalX":700,"xOffset":0,"hyperDash":false}]}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/catch/fixtures/ow-superdash-f32.osu",
+      "sourceRuleset": "catch",
+      "targetRuleset": "catch",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 5,
+        "approachRate": 9,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 2,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":0.5,"originalX":0.5,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1069,"endTime":1069,"x":118.708336,"originalX":118.708336,"xOffset":0,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/catch/fixtures/ow-superdash-f32.osu",
+      "sourceRuleset": "catch",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 6.5,
+        "approachRate": 10,
+        "overallDifficulty": 7,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 2,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":0.5,"originalX":0.5,"xOffset":0,"hyperDash":true},
+        {"type":"Fruit","startTime":1069,"endTime":1069,"x":118.708336,"originalX":118.708336,"xOffset":0,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/catch/fixtures/ow-superdash-f32.osu",
+      "sourceRuleset": "catch",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "EZ",
+          "settings": {
+            "retries": 2
+          }
+        }
+      ],
+      "difficulty": {
+        "circleSize": 2.5,
+        "approachRate": 4.5,
+        "overallDifficulty": 2.5,
+        "drainRate": 2.5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 2,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":0.5,"originalX":0.5,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1069,"endTime":1069,"x":118.708336,"originalX":118.708336,"xOffset":0,"hyperDash":false}
       ]
     },
     {
@@ -795,6 +938,288 @@
         {"type":"BananaShower","startTime":100500,"endTime":101375,"x":0,"originalX":0,"xOffset":0,"nested":[{"type":"Banana","startTime":100500,"endTime":100500,"x":248.34024,"originalX":0,"xOffset":248.34024,"hyperDash":false},{"type":"Banana","startTime":100554.6875,"endTime":100554.6875,"x":252.32957,"originalX":0,"xOffset":252.32957,"hyperDash":false},{"type":"Banana","startTime":100609.375,"endTime":100609.375,"x":368.02823,"originalX":0,"xOffset":368.02823,"hyperDash":false},{"type":"Banana","startTime":100664.0625,"endTime":100664.0625,"x":372.93506,"originalX":0,"xOffset":372.93506,"hyperDash":false},{"type":"Banana","startTime":100718.75,"endTime":100718.75,"x":118.32164,"originalX":0,"xOffset":118.32164,"hyperDash":false},{"type":"Banana","startTime":100773.4375,"endTime":100773.4375,"x":275.94986,"originalX":0,"xOffset":275.94986,"hyperDash":false},{"type":"Banana","startTime":100828.125,"endTime":100828.125,"x":477.41022,"originalX":0,"xOffset":477.41022,"hyperDash":false},{"type":"Banana","startTime":100882.8125,"endTime":100882.8125,"x":32.55617,"originalX":0,"xOffset":32.55617,"hyperDash":false},{"type":"Banana","startTime":100937.5,"endTime":100937.5,"x":256.46588,"originalX":0,"xOffset":256.46588,"hyperDash":false},{"type":"Banana","startTime":100992.1875,"endTime":100992.1875,"x":439.16217,"originalX":0,"xOffset":439.16217,"hyperDash":false},{"type":"Banana","startTime":101046.875,"endTime":101046.875,"x":375.76724,"originalX":0,"xOffset":375.76724,"hyperDash":false},{"type":"Banana","startTime":101101.5625,"endTime":101101.5625,"x":97.99535,"originalX":0,"xOffset":97.99535,"hyperDash":false},{"type":"Banana","startTime":101156.25,"endTime":101156.25,"x":213.54869,"originalX":0,"xOffset":213.54869,"hyperDash":false},{"type":"Banana","startTime":101210.9375,"endTime":101210.9375,"x":127.801926,"originalX":0,"xOffset":127.801926,"hyperDash":false},{"type":"Banana","startTime":101265.625,"endTime":101265.625,"x":217.11082,"originalX":0,"xOffset":217.11082,"hyperDash":false},{"type":"Banana","startTime":101320.3125,"endTime":101320.3125,"x":23.40196,"originalX":0,"xOffset":23.40196,"hyperDash":false},{"type":"Banana","startTime":101375,"endTime":101375,"x":504.2031,"originalX":0,"xOffset":504.2031,"hyperDash":false}]},
         {"type":"JuiceStream","startTime":101500,"endTime":102000,"x":197,"originalX":197,"xOffset":0,"nested":[{"type":"Fruit","startTime":101500,"endTime":101500,"x":197,"originalX":197,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":101558,"endTime":101558,"x":227.55864,"originalX":215.55864,"xOffset":12,"hyperDash":false},{"type":"TinyDroplet","startTime":101616,"endTime":101616,"x":248.11728,"originalX":234.11728,"xOffset":14,"hyperDash":false},{"type":"TinyDroplet","startTime":101674,"endTime":101674,"x":249.6759,"originalX":252.6759,"xOffset":-3,"hyperDash":false},{"type":"TinyDroplet","startTime":101732,"endTime":101732,"x":276.23456,"originalX":271.23456,"xOffset":5,"hyperDash":false},{"type":"TinyDroplet","startTime":101790,"endTime":101790,"x":297.79318,"originalX":289.79318,"xOffset":8,"hyperDash":false},{"type":"TinyDroplet","startTime":101848,"endTime":101848,"x":327.3518,"originalX":308.3518,"xOffset":19,"hyperDash":false},{"type":"TinyDroplet","startTime":101906,"endTime":101906,"x":334.91046,"originalX":326.91046,"xOffset":8,"hyperDash":false},{"type":"Fruit","startTime":102000,"endTime":102000,"x":356.98825,"originalX":356.98825,"xOffset":0,"hyperDash":false}]},
         {"type":"BananaShower","startTime":102125,"endTime":103000,"x":0,"originalX":0,"xOffset":0,"nested":[{"type":"Banana","startTime":102125,"endTime":102125,"x":131.2528,"originalX":0,"xOffset":131.2528,"hyperDash":false},{"type":"Banana","startTime":102179.6875,"endTime":102179.6875,"x":13.445642,"originalX":0,"xOffset":13.445642,"hyperDash":false},{"type":"Banana","startTime":102234.375,"endTime":102234.375,"x":360.81647,"originalX":0,"xOffset":360.81647,"hyperDash":false},{"type":"Banana","startTime":102289.0625,"endTime":102289.0625,"x":510.98425,"originalX":0,"xOffset":510.98425,"hyperDash":false},{"type":"Banana","startTime":102343.75,"endTime":102343.75,"x":203.44112,"originalX":0,"xOffset":203.44112,"hyperDash":false},{"type":"Banana","startTime":102398.4375,"endTime":102398.4375,"x":416.79248,"originalX":0,"xOffset":416.79248,"hyperDash":false},{"type":"Banana","startTime":102453.125,"endTime":102453.125,"x":162.1835,"originalX":0,"xOffset":162.1835,"hyperDash":false},{"type":"Banana","startTime":102507.8125,"endTime":102507.8125,"x":277.3928,"originalX":0,"xOffset":277.3928,"hyperDash":false},{"type":"Banana","startTime":102562.5,"endTime":102562.5,"x":329.8974,"originalX":0,"xOffset":329.8974,"hyperDash":false},{"type":"Banana","startTime":102617.1875,"endTime":102617.1875,"x":357.19202,"originalX":0,"xOffset":357.19202,"hyperDash":false},{"type":"Banana","startTime":102671.875,"endTime":102671.875,"x":388.713,"originalX":0,"xOffset":388.713,"hyperDash":false},{"type":"Banana","startTime":102726.5625,"endTime":102726.5625,"x":87.50405,"originalX":0,"xOffset":87.50405,"hyperDash":false},{"type":"Banana","startTime":102781.25,"endTime":102781.25,"x":462.99655,"originalX":0,"xOffset":462.99655,"hyperDash":false},{"type":"Banana","startTime":102835.9375,"endTime":102835.9375,"x":357.06393,"originalX":0,"xOffset":357.06393,"hyperDash":false},{"type":"Banana","startTime":102890.625,"endTime":102890.625,"x":343.4509,"originalX":0,"xOffset":343.4509,"hyperDash":false},{"type":"Banana","startTime":102945.3125,"endTime":102945.3125,"x":248.89091,"originalX":0,"xOffset":248.89091,"hyperDash":false},{"type":"Banana","startTime":103000,"endTime":103000,"x":174.21852,"originalX":0,"xOffset":174.21852,"hyperDash":false}]}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-boundary.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 7,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":100,"originalX":100,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1100,"endTime":1100,"x":100,"originalX":100,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1200,"endTime":1200,"x":100,"originalX":100,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1300,"endTime":1300,"x":100,"originalX":100,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1400,"endTime":1400,"x":100,"originalX":100,"xOffset":0,"hyperDash":true},
+        {"type":"Fruit","startTime":1500,"endTime":1500,"x":492.00003,"originalX":492.00003,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1900,"endTime":1900,"x":492.00003,"originalX":492.00003,"xOffset":0,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-boundary.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5.2,
+        "approachRate": 10,
+        "overallDifficulty": 7,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 7,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":100,"originalX":100,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1100,"endTime":1100,"x":95,"originalX":100,"xOffset":-5,"hyperDash":false},
+        {"type":"Fruit","startTime":1200,"endTime":1200,"x":80,"originalX":100,"xOffset":-20,"hyperDash":false},
+        {"type":"Fruit","startTime":1300,"endTime":1300,"x":80,"originalX":100,"xOffset":-20,"hyperDash":false},
+        {"type":"Fruit","startTime":1400,"endTime":1400,"x":80,"originalX":100,"xOffset":-20,"hyperDash":true},
+        {"type":"Fruit","startTime":1500,"endTime":1500,"x":492.00003,"originalX":492.00003,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1900,"endTime":1900,"x":512,"originalX":492.00003,"xOffset":19.99997,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-chain.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 5,
+        "approachRate": 9,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":1.0596579,"originalX":1.0596579,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1022,"endTime":1022,"x":1.0596579,"originalX":1.0596579,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1045,"endTime":1045,"x":1.0596579,"originalX":1.0596579,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1111,"endTime":1111,"x":1.0438441,"originalX":1.0438441,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":2224,"endTime":2224,"x":1.0438441,"originalX":1.0438441,"xOffset":0,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-chain.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 6.5,
+        "approachRate": 10,
+        "overallDifficulty": 7,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":1.0596579,"originalX":1.0596579,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1022,"endTime":1022,"x":0.05965793,"originalX":1.0596579,"xOffset":-1,"hyperDash":false},
+        {"type":"Fruit","startTime":1045,"endTime":1045,"x":5.059658,"originalX":1.0596579,"xOffset":4,"hyperDash":false},
+        {"type":"Fruit","startTime":1111,"endTime":1111,"x":1.0280303,"originalX":1.0438441,"xOffset":-0.015813828,"hyperDash":false},
+        {"type":"Fruit","startTime":2224,"endTime":2224,"x":1.0438441,"originalX":1.0438441,"xOffset":0,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-lastpos.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 5,
+        "approachRate": 9,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 3,
+      "objects": [
+        {"type":"JuiceStream","startTime":1867,"endTime":1957,"x":6.326253,"originalX":6.326253,"xOffset":0,"nested":[{"type":"Fruit","startTime":1867,"endTime":1867,"x":6.326253,"originalX":6.326253,"xOffset":0,"hyperDash":false},{"type":"Fruit","startTime":1957,"endTime":1957,"x":24.326252,"originalX":24.326252,"xOffset":0,"hyperDash":false}]},
+        {"type":"Fruit","startTime":1897,"endTime":1897,"x":13.179676,"originalX":13.179676,"xOffset":0,"hyperDash":true},
+        {"type":"Fruit","startTime":1907,"endTime":1907,"x":486.13644,"originalX":486.13644,"xOffset":0,"hyperDash":true}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-lastpos.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 6.5,
+        "approachRate": 10,
+        "overallDifficulty": 7,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 3,
+      "objects": [
+        {"type":"JuiceStream","startTime":1867,"endTime":1957,"x":6.326253,"originalX":6.326253,"xOffset":0,"nested":[{"type":"Fruit","startTime":1867,"endTime":1867,"x":6.326253,"originalX":6.326253,"xOffset":0,"hyperDash":false},{"type":"Fruit","startTime":1957,"endTime":1957,"x":24.326252,"originalX":24.326252,"xOffset":0,"hyperDash":false}]},
+        {"type":"Fruit","startTime":1897,"endTime":1897,"x":3.7189178,"originalX":13.179676,"xOffset":-9.460758,"hyperDash":true},
+        {"type":"Fruit","startTime":1907,"endTime":1907,"x":486.13644,"originalX":486.13644,"xOffset":0,"hyperDash":true}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-superdash.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 6,
+        "approachRate": 9,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 2,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":0.13070747,"originalX":0.13070747,"xOffset":0,"hyperDash":true},
+        {"type":"Fruit","startTime":1049,"endTime":1049,"x":90.86654,"originalX":90.86654,"xOffset":0,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-superdash.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 7.7999997,
+        "approachRate": 10,
+        "overallDifficulty": 7,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 2,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":0.13070747,"originalX":0.13070747,"xOffset":0,"hyperDash":true},
+        {"type":"Fruit","startTime":1049,"endTime":1049,"x":90.86654,"originalX":90.86654,"xOffset":0,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-tiny-t4.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 5,
+        "approachRate": 9,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 3,
+      "objects": [
+        {"type":"JuiceStream","startTime":1000,"endTime":1820,"x":18.586313,"originalX":18.586313,"xOffset":0,"nested":[{"type":"Fruit","startTime":1000,"endTime":1000,"x":18.586313,"originalX":18.586313,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1062.5,"endTime":1062.5,"x":17.086313,"originalX":31.086313,"xOffset":-14,"hyperDash":false},{"type":"TinyDroplet","startTime":1125,"endTime":1125,"x":33.58631,"originalX":43.58631,"xOffset":-10,"hyperDash":false},{"type":"TinyDroplet","startTime":1187.5,"endTime":1187.5,"x":54.08631,"originalX":56.08631,"xOffset":-2,"hyperDash":false},{"type":"TinyDroplet","startTime":1250,"endTime":1250,"x":83.58631,"originalX":68.58631,"xOffset":15,"hyperDash":false},{"type":"TinyDroplet","startTime":1312.5,"endTime":1312.5,"x":98.08631,"originalX":81.08631,"xOffset":17,"hyperDash":false},{"type":"TinyDroplet","startTime":1375,"endTime":1375,"x":94.58631,"originalX":93.58631,"xOffset":1,"hyperDash":false},{"type":"TinyDroplet","startTime":1437.5,"endTime":1437.5,"x":106.08632,"originalX":106.08632,"xOffset":0,"hyperDash":false},{"type":"Droplet","startTime":1500,"endTime":1500,"x":118.58631,"originalX":118.58631,"xOffset":0,"hyperDash":true},{"type":"TinyDroplet","startTime":1571,"endTime":1571,"x":125.786316,"originalX":132.78632,"xOffset":-7,"hyperDash":false},{"type":"TinyDroplet","startTime":1642,"endTime":1642,"x":135.98633,"originalX":146.98633,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":1713,"endTime":1713,"x":158.18633,"originalX":161.18633,"xOffset":-3,"hyperDash":false},{"type":"Fruit","startTime":1820,"endTime":1820,"x":182.58632,"originalX":182.58632,"xOffset":0,"hyperDash":false}]},
+        {"type":"JuiceStream","startTime":1525,"endTime":2500,"x":31.094212,"originalX":31.094212,"xOffset":0,"nested":[{"type":"Fruit","startTime":1525,"endTime":1525,"x":31.094212,"originalX":31.094212,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1587.5,"endTime":1587.5,"x":57.59421,"originalX":43.59421,"xOffset":14,"hyperDash":false},{"type":"TinyDroplet","startTime":1650,"endTime":1650,"x":60.09421,"originalX":56.09421,"xOffset":4,"hyperDash":false},{"type":"TinyDroplet","startTime":1712.5,"endTime":1712.5,"x":60.594208,"originalX":68.59421,"xOffset":-8,"hyperDash":false},{"type":"TinyDroplet","startTime":1775,"endTime":1775,"x":86.09421,"originalX":81.09421,"xOffset":5,"hyperDash":false},{"type":"TinyDroplet","startTime":1837.5,"endTime":1837.5,"x":75.59421,"originalX":93.59421,"xOffset":-18,"hyperDash":false},{"type":"TinyDroplet","startTime":1900,"endTime":1900,"x":98.09421,"originalX":106.09421,"xOffset":-8,"hyperDash":false},{"type":"TinyDroplet","startTime":1962.5,"endTime":1962.5,"x":136.59421,"originalX":118.59421,"xOffset":18,"hyperDash":false},{"type":"Droplet","startTime":2025,"endTime":2025,"x":131.09421,"originalX":131.09421,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":2079.875,"endTime":2079.875,"x":155.06921,"originalX":142.06921,"xOffset":13,"hyperDash":false},{"type":"TinyDroplet","startTime":2134.75,"endTime":2134.75,"x":146.0442,"originalX":153.0442,"xOffset":-7,"hyperDash":false},{"type":"TinyDroplet","startTime":2189.625,"endTime":2189.625,"x":148.0192,"originalX":164.0192,"xOffset":-16,"hyperDash":false},{"type":"TinyDroplet","startTime":2244.5,"endTime":2244.5,"x":187.9942,"originalX":174.9942,"xOffset":13,"hyperDash":false},{"type":"TinyDroplet","startTime":2299.375,"endTime":2299.375,"x":181.9692,"originalX":185.9692,"xOffset":-4,"hyperDash":false},{"type":"TinyDroplet","startTime":2354.25,"endTime":2354.25,"x":200.9442,"originalX":196.9442,"xOffset":4,"hyperDash":false},{"type":"TinyDroplet","startTime":2409.125,"endTime":2409.125,"x":193.91919,"originalX":207.91919,"xOffset":-14,"hyperDash":false},{"type":"Fruit","startTime":2500,"endTime":2500,"x":226.0942,"originalX":226.0942,"xOffset":0,"hyperDash":false}]},
+        {"type":"JuiceStream","startTime":1967,"endTime":2282,"x":28.24967,"originalX":28.24967,"xOffset":0,"nested":[{"type":"Fruit","startTime":1967,"endTime":1967,"x":28.24967,"originalX":28.24967,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":2036.75,"endTime":2036.75,"x":39.19967,"originalX":42.19967,"xOffset":-3,"hyperDash":false},{"type":"TinyDroplet","startTime":2106.5,"endTime":2106.5,"x":56.14967,"originalX":56.14967,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":2176.25,"endTime":2176.25,"x":84.09967,"originalX":70.09967,"xOffset":14,"hyperDash":false},{"type":"Fruit","startTime":2282,"endTime":2282,"x":91.24967,"originalX":91.24967,"xOffset":0,"hyperDash":false}]}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-f32-tiny-t4.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 6.5,
+        "approachRate": 10,
+        "overallDifficulty": 7,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 3,
+      "objects": [
+        {"type":"JuiceStream","startTime":1000,"endTime":1820,"x":18.586313,"originalX":18.586313,"xOffset":0,"nested":[{"type":"Fruit","startTime":1000,"endTime":1000,"x":18.586313,"originalX":18.586313,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1062.5,"endTime":1062.5,"x":17.086313,"originalX":31.086313,"xOffset":-14,"hyperDash":false},{"type":"TinyDroplet","startTime":1125,"endTime":1125,"x":33.58631,"originalX":43.58631,"xOffset":-10,"hyperDash":false},{"type":"TinyDroplet","startTime":1187.5,"endTime":1187.5,"x":54.08631,"originalX":56.08631,"xOffset":-2,"hyperDash":false},{"type":"TinyDroplet","startTime":1250,"endTime":1250,"x":83.58631,"originalX":68.58631,"xOffset":15,"hyperDash":false},{"type":"TinyDroplet","startTime":1312.5,"endTime":1312.5,"x":98.08631,"originalX":81.08631,"xOffset":17,"hyperDash":false},{"type":"TinyDroplet","startTime":1375,"endTime":1375,"x":94.58631,"originalX":93.58631,"xOffset":1,"hyperDash":false},{"type":"TinyDroplet","startTime":1437.5,"endTime":1437.5,"x":106.08632,"originalX":106.08632,"xOffset":0,"hyperDash":false},{"type":"Droplet","startTime":1500,"endTime":1500,"x":118.58631,"originalX":118.58631,"xOffset":0,"hyperDash":true},{"type":"TinyDroplet","startTime":1571,"endTime":1571,"x":125.786316,"originalX":132.78632,"xOffset":-7,"hyperDash":false},{"type":"TinyDroplet","startTime":1642,"endTime":1642,"x":135.98633,"originalX":146.98633,"xOffset":-11,"hyperDash":false},{"type":"TinyDroplet","startTime":1713,"endTime":1713,"x":158.18633,"originalX":161.18633,"xOffset":-3,"hyperDash":false},{"type":"Fruit","startTime":1820,"endTime":1820,"x":182.58632,"originalX":182.58632,"xOffset":0,"hyperDash":false}]},
+        {"type":"JuiceStream","startTime":1525,"endTime":2500,"x":31.094212,"originalX":31.094212,"xOffset":0,"nested":[{"type":"Fruit","startTime":1525,"endTime":1525,"x":31.094212,"originalX":31.094212,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":1587.5,"endTime":1587.5,"x":57.59421,"originalX":43.59421,"xOffset":14,"hyperDash":false},{"type":"TinyDroplet","startTime":1650,"endTime":1650,"x":60.09421,"originalX":56.09421,"xOffset":4,"hyperDash":false},{"type":"TinyDroplet","startTime":1712.5,"endTime":1712.5,"x":60.594208,"originalX":68.59421,"xOffset":-8,"hyperDash":false},{"type":"TinyDroplet","startTime":1775,"endTime":1775,"x":86.09421,"originalX":81.09421,"xOffset":5,"hyperDash":false},{"type":"TinyDroplet","startTime":1837.5,"endTime":1837.5,"x":75.59421,"originalX":93.59421,"xOffset":-18,"hyperDash":false},{"type":"TinyDroplet","startTime":1900,"endTime":1900,"x":98.09421,"originalX":106.09421,"xOffset":-8,"hyperDash":false},{"type":"TinyDroplet","startTime":1962.5,"endTime":1962.5,"x":136.59421,"originalX":118.59421,"xOffset":18,"hyperDash":false},{"type":"Droplet","startTime":2025,"endTime":2025,"x":131.09421,"originalX":131.09421,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":2079.875,"endTime":2079.875,"x":155.06921,"originalX":142.06921,"xOffset":13,"hyperDash":false},{"type":"TinyDroplet","startTime":2134.75,"endTime":2134.75,"x":146.0442,"originalX":153.0442,"xOffset":-7,"hyperDash":false},{"type":"TinyDroplet","startTime":2189.625,"endTime":2189.625,"x":148.0192,"originalX":164.0192,"xOffset":-16,"hyperDash":false},{"type":"TinyDroplet","startTime":2244.5,"endTime":2244.5,"x":187.9942,"originalX":174.9942,"xOffset":13,"hyperDash":false},{"type":"TinyDroplet","startTime":2299.375,"endTime":2299.375,"x":181.9692,"originalX":185.9692,"xOffset":-4,"hyperDash":false},{"type":"TinyDroplet","startTime":2354.25,"endTime":2354.25,"x":200.9442,"originalX":196.9442,"xOffset":4,"hyperDash":false},{"type":"TinyDroplet","startTime":2409.125,"endTime":2409.125,"x":193.91919,"originalX":207.91919,"xOffset":-14,"hyperDash":false},{"type":"Fruit","startTime":2500,"endTime":2500,"x":226.0942,"originalX":226.0942,"xOffset":0,"hyperDash":false}]},
+        {"type":"JuiceStream","startTime":1967,"endTime":2282,"x":28.24967,"originalX":28.24967,"xOffset":0,"nested":[{"type":"Fruit","startTime":1967,"endTime":1967,"x":28.24967,"originalX":28.24967,"xOffset":0,"hyperDash":true},{"type":"TinyDroplet","startTime":2036.75,"endTime":2036.75,"x":39.19967,"originalX":42.19967,"xOffset":-3,"hyperDash":false},{"type":"TinyDroplet","startTime":2106.5,"endTime":2106.5,"x":56.14967,"originalX":56.14967,"xOffset":0,"hyperDash":false},{"type":"TinyDroplet","startTime":2176.25,"endTime":2176.25,"x":84.09967,"originalX":70.09967,"xOffset":14,"hyperDash":false},{"type":"Fruit","startTime":2282,"endTime":2282,"x":91.24967,"originalX":91.24967,"xOffset":0,"hyperDash":false}]}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-offscreen-x.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 5,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 4,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":0,"originalX":-40,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1900,"endTime":1900,"x":10,"originalX":10,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":2800,"endTime":2800,"x":512,"originalX":560,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":3700,"endTime":3700,"x":300,"originalX":300,"xOffset":0,"hyperDash":false}
+      ]
+    },
+    {
+      "fixture": "src/mods/fixtures/catch-conversion/hardrock-offscreen-x.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "catch",
+      "mods": [
+        {
+          "acronym": "HR",
+          "settings": {}
+        }
+      ],
+      "difficulty": {
+        "circleSize": 5.2,
+        "approachRate": 10,
+        "overallDifficulty": 7,
+        "drainRate": 7,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 4,
+      "objects": [
+        {"type":"Fruit","startTime":1000,"endTime":1000,"x":0,"originalX":-40,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":1900,"endTime":1900,"x":60,"originalX":10,"xOffset":50,"hyperDash":false},
+        {"type":"Fruit","startTime":2800,"endTime":2800,"x":512,"originalX":560,"xOffset":0,"hyperDash":false},
+        {"type":"Fruit","startTime":3700,"endTime":3700,"x":40,"originalX":300,"xOffset":-260,"hyperDash":false}
       ]
     },
     {

@@ -1,0 +1,22 @@
+osu file format v128
+
+// Written for this repository (19i, segment A2): not ppy's fixture, not a community map.
+// Boundary: framework Vector2Extensions.Distance (Vector2Extensions.cs:53) rounds the sum of the two squared differences to
+// float32 before MathF.Sqrt. Objects 0 and 1 are 100 ms apart at AR 10.
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:10
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+0.33930182456970215,0.2531755268573761,1000,1,0,0:0:0:0:
+3.332559108734131,0.4541991055011749,1100,1,0,0:0:0:0:

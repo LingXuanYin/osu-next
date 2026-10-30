@@ -74,7 +74,12 @@ function resolve(beatmap: Beatmap): Resolved[] {
 }
 
 function dist(a: Vec2, b: Vec2): number {
-  return Math.hypot(a.x - b.x, a.y - b.y)
+  // 19i 段 A：官方 `Vector2Extensions.Distance`（framework Vector2Extensions.cs:51-54，ref/out 重载）整条在 float 上算：
+  // `MathF.Sqrt((vec2.X - vec1.X) * (vec2.X - vec1.X) + (vec2.Y - vec1.Y) * (vec2.Y - vec1.Y))`。
+  // 每一步都是 float 运算，逐步 fround；double 精度中间值会在 3.0 这类边界上差一个 ulp。
+  const dx = Math.fround(b.x - a.x)
+  const dy = Math.fround(b.y - a.y)
+  return Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))))
 }
 
 /** AR→preempt 的换算独立于本票范围（属于 osu! 渲染/难度层），这里内联官方公式，避免跨票引入依赖。 */
@@ -84,13 +89,19 @@ function arToPreemptMs(ar: number): number {
 }
 
 /**
- * 官方 `calculateStackThreshold`（OsuBeatmapProcessor.cs:280）：`(int)TimePreempt * StackLeniency`。两路共用。
+ * 官方 `calculateStackThreshold`（OsuBeatmapProcessor.cs:280-281）：`(int)TimePreempt * StackLeniency`。两路共用。
  * 官方逐个外层 i 现算；AR 是谱面级单值，这里在外层算一次，数值恒等。
+ * 19i 段 A：`(int)` 的整数与 `StackLeniency`（float，parser 已存 float32）相乘，结果是 C# float，所以套一次 fround。
+ * 取整写 `Math.floor`、不写官方的 `(int)` 截断：生产路径的 AR 恒在 [0,10]（解析器夹过，HR 封顶 10，EZ 减半），
+ * preempt 在 [450,1800] 恒正，两者相同。AR→preempt 的整数部分与官方 `DifficultyRangeInt`（IBeatmapDifficultyInfo.cs:57-64,120-121）
+ * 以 float 输入逐格核过：0.00–10.00 步长 0.01 共 1001 格，0 个不同（`.tmp/19i/evidence/segA/preempt-grid.txt`）。
+ * AR 超过 10 时两式会分叉（如 10.5：官方 374、本仓 375），生产路径进不了那个域。
  */
 function calculateStackThreshold(beatmap: Beatmap): number {
   const preempt = arToPreemptMs(beatmap.difficulty.approachRate)
-  return Math.floor(preempt) * beatmap.general.stackLeniency
+  return Math.fround(Math.floor(preempt) * beatmap.general.stackLeniency)
 }
+
 
 /**
  * 计算 osu! 标准模式 hit object 的堆叠高度。format version >= 6 走倒序的 applyStacking，< 6 走正序的 applyStackingOld。

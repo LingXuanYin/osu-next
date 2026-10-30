@@ -1,0 +1,26 @@
+osu file format v128
+
+// Written for this repository (19i, segment A): not ppy's fixture, not a community map.
+// Boundary: the stack distance is framework Vector2Extensions.Distance, computed in float (Vector2Extensions.cs:39-43):
+//   MathF.Sqrt((x2-x1)*(x2-x1) + (y2-y1)*(y2-y1)), every operation rounded to float32.
+// Objects 0 and 1: (0.5, 0) at 1000 ms and (3.4999998, 0.0011959933) at 1100 ms, both stored as float32.
+// AR 9: threshold 420 ms, so only the distance decides (`< STACK_DISTANCE = 3`).
+//   float: dx = 2.9999998 (float), the squared sum rounds to 9.0f, sqrt = 3.0f; 3.0f < 3 is false: no stack, [0, 0].
+//   double: Math.hypot = 2.99999999998 < 3: stacks, [1, 0].
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+0.5,0,1000,1,0,0:0:0:0:
+3.4999998,0.0011959933,1100,1,0,0:0:0:0:
