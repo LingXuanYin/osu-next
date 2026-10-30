@@ -18,6 +18,7 @@
 //   S7 osu 演出中按返回键：物件终态（进度 1、物件层 alpha 0）。
 //   S8 catch 物件掉落与物件层淡出（1b-A2）：单个果实与果实串，自然播完；包括「套用之后枢轴不再随滚动变」。
 //   S9 taiko 物件掉落与物件层淡出（1b-B1）：打击音符、鼓卷、摇铃，自然播完；枢轴冻在套用那一帧；判定文字的世界 alpha 不随物件层淡。
+//   S10 mania 物件掉落与物件层不淡出（1b-B2）：音符、长条、小节线，自然播完；枢轴（底边中点，长条为头那一端）冻在套用那一帧；物件层 alpha 恒为 1。
 //
 // 拔线（只写，第二阶段在 `mut-copy` 副本里做；工作树源码不为变异而改）：
 //   S1：`Gameplay.svelte` 的 `applyFailVisual` 不写内容层（不调 `scene.setFailContent`）→ S1 的内容层断言红。
@@ -76,6 +77,7 @@ import {
   checkCatchDropSample,
   checkCatchScrollUnderneath,
   checkTaikoDropSample,
+  checkManiaDropSample,
   expectedDropScaleFactor,
   near,
   type DropCheckState,
@@ -449,9 +451,9 @@ function expectFailStartNearFirstSample(state: DropCheckState, first: FailDropSa
   expect(failStart!, `失败起点 ${failStart} 不该比失败后第一个采样的游戏时间 ${first.track} 早过两帧（dt=${dt.toFixed(2)}）`).toBeGreaterThanOrEqual(first.track - 2 * dt * MAX_SLOPE_TRACK_PER_WALL - 1)
 }
 
-/** 自定义夹具：HP 10、AR 指定、物件行指定、不按键。音轨 8 秒。 */
-function customFailerOsz(options: { mode: 0 | 1 | 2; label: string; setId: number; ar: number; objectLines: readonly string[] }): { name: string; mimeType: string; buffer: Buffer } {
-  const { mode, label, setId, ar, objectLines } = options
+/** 自定义夹具：HP 10、AR 指定、物件行指定、不按键。音轨 8 秒。定时点的偏移缺省 0（mania 的 S10 用 1000，使小节线落在失败时刻的场上）。 */
+function customFailerOsz(options: { mode: 0 | 1 | 2 | 3; label: string; setId: number; ar: number; timingOffsetMs?: number; objectLines: readonly string[] }): { name: string; mimeType: string; buffer: Buffer } {
+  const { mode, label, setId, ar, objectLines, timingOffsetMs = 0 } = options
   const osu = `osu file format v14
 
 [General]
@@ -479,7 +481,7 @@ SliderMultiplier:1.4
 SliderTickRate:1
 
 [TimingPoints]
-0,500,4,1,1,100,1,0
+${timingOffsetMs},500,4,1,1,100,1,0
 
 [HitObjects]
 ${objectLines.join('\n')}
@@ -894,6 +896,79 @@ test('S9 taiko 实况失败：失败那一刻在场的打击音符、鼓卷、�
   const last = samples[samples.length - 1]!
   expect(last.snap.layerAlpha, '自然播完之后物件层 alpha').toBeLessThanOrEqual(NATURAL_END_ALPHA_TOL)
   for (const o of last.snap.objects.filter((x) => state.atFailure.has(x.key))) {
+    expect(Math.abs(o.progress - NATURAL_END_PROGRESS), `${o.key} 自然播完时进度 ${o.progress}`).toBeLessThanOrEqual(NATURAL_END_PROGRESS_TOL)
+  }
+  await waitForFailMenu(page)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ---------------------------------------------------------------------------------------------
+// S10 mania 实况失败（1b-B2）：失败那一刻在场的音符、长条、小节线各绕自己的枢轴（底边中点；长条是头那一端）转、缩、下移，枢轴冻在套用那一帧；
+// 物件层不淡出（alpha 恒为 1）。
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * S10 夹具（mania，HP 10，不按键）：列 0（x = 64）60 个 tap，1000 起、间隔 80 ms（与 `modeFailerOsz` 的 mania 节奏相同）；列 1（x = 192）一条长条 1700–2800，不按。
+ * 定时点偏移 1000：4/4、500 ms 一拍，小节线在 1000、3000、5000…。偏移 0 时的线在 2000，而失败时刻 2031.5 之前它的 relative 已小于 0，`renderBarLines` 会剔除它，那一刻场上就没有小节线。
+ * 失败时刻（Node 探针：`ManiaRuleset` 逐毫秒 advance、不按键，不开浏览器）是 2031.5 ms。mania 的被动掉血恒为 0，血量只由判定罚（`healthProcessor.ts` 的 `ManiaHealthProcessor`）：
+ * miss 罚 (HP + 1) × 0.0075，长条的头与尾减半。不按键，判定都是 miss，失败时刻由这些罚血的累计决定。
+ */
+const MANIA_DROP_LINES = [
+  ...Array.from({ length: 60 }, (_, i) => `64,192,${1000 + i * 80},${i === 0 ? 5 : 1},0,0:0:0:0:`),
+  '192,192,1700,128,0,2800:0:0:0:0:',
+]
+
+test('S10 mania 实况失败：失败那一刻在场的音符、长条、小节线各绕自己的枢轴转、缩、下移（枢轴冻在套用那一帧）；物件层不淡出（alpha 恒为 1）', async ({ page }) => {
+  // 拔线：
+  //   `ManiaPlayfieldRenderer` 的音符、长条分支与小节线分支都不套掉落（`renderObjects` 与 `renderBarLines` 里的 `applyFailDropSprite` / `applyFailDropHold` 调用去掉）
+  //     → 「进度 > 0 但没有冻结枢轴（掉落没套上）」的断言红（任一种物件在场且进度 > 0 时即红）；
+  //   枢轴不冻结（`applyFailDropSprite`、`applyFailDropHold` 每帧把冻结枢轴改成这一帧的底边中点）→ 冻结枢轴在采样之间不变的断言红，位置 y 跟着滚动走；
+  //   物件层照 osu 那样淡出（`render` 里写 `notesLayer.alpha = failBook.layerAlpha(trackTimeMs)`）→ 层 alpha 断言红（读数 < 1）；
+  //   小节线不掉（只去掉 `renderBarLines` 里 `applyFailDropSprite('barLine', …)` 那一处）→ 小节线的「进度 > 0 但没有冻结枢轴」断言红（记录还在，精灵不动）；
+  //   下移不乘画布缩放（`failDropPose(…, FAIL_DROP_OFFSET_Y * this.layout.gameScale)` 去掉 gameScale，两处）→ 容器 y 的「冻结枢轴 + 下移」断言红；
+  //     浏览器里画布一般不是 1024×768，gameScale ≠ 1，这一条在那时才红（单测用 512×384 的一条专门测它）。
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await startFromSongSelect(page, customFailerOsz({ mode: 3, label: 'mania-drop', setId: -2165, ar: 9, timingOffsetMs: 1000, objectLines: MANIA_DROP_LINES }))
+  const { pre, samples } = await sampleFailDrop(page, 3600)
+  expectNoDropBeforeFailure(pre)
+  expect(samples.length, '失败后应有足够的采样').toBeGreaterThan(20)
+  const dt = medianDropFrameIntervalMs(samples)
+  test.info().annotations.push({ type: 'frame-interval-median-ms', description: dt.toFixed(3) })
+
+  const state = newDropCheckState()
+  let liveReadings = 0
+  let maxProgress = 0
+  let maxPivotShift = 0
+  for (const sample of samples) {
+    checkManiaDropSample(sample, state, { dt })
+    for (const o of sample.snap.objects) {
+      // 进度取记录（`checkManiaDropSample` 每个采样都对独立时钟核过）。在场读数只数在场的。
+      maxProgress = Math.max(maxProgress, o.progress)
+      if (!o.live) continue
+      liveReadings += 1
+      // 不失败时的枢轴还在滚；冻结枢轴与它之间的距离说明冻结确实在起作用（否则冻结没被检验到）。
+      if (o.pivot !== null && o.pivotFrozen !== null) maxPivotShift = Math.max(maxPivotShift, Math.hypot(o.pivot.x - o.pivotFrozen.x, o.pivot.y - o.pivotFrozen.y))
+    }
+  }
+  // 物件层不淡出：整段采样里层 alpha 的取值集合只有 1（`checkManiaDropSample` 已逐采样核过；这里再断言一次取值集合）。
+  expect([...new Set(samples.map((s) => s.snap.layerAlpha))], '整段采样里物件层 alpha（mania 不淡出）').toEqual([1])
+  expectFailStartNearFirstSample(state, samples[0]!, dt)
+  const kinds = new Set([...state.atFailure].map((k) => k.slice(0, k.indexOf(':'))))
+  test.info().annotations.push({ type: 'objects', description: `atFailure=${[...state.atFailure].join(',')} liveReadings=${liveReadings} maxProgress=${maxProgress.toFixed(3)} maxPivotShift=${maxPivotShift.toFixed(1)}` })
+  expect(kinds.has('note'), '失败那一刻应有在场的音符').toBe(true)
+  expect(kinds.has('hold'), '失败那一刻应有在场的长条（这里不按，失败时尾还没到，长条一直在场）').toBe(true)
+  expect(kinds.has('barLine'), '失败那一刻应有在场的小节线').toBe(true)
+  expect(liveReadings, '应检查过足够多的（采样, 在场物件）读数').toBeGreaterThan(5)
+  expect(maxProgress, '应观察到明显的掉落进度（记录里的进度，自然播完时为 0.5）').toBeGreaterThan(0.4)
+  expect(maxPivotShift, '套用之后不失败时的枢轴还在滚，冻结枢轴应与它分开').toBeGreaterThan(5)
+
+  // 自然播完：还在场的、失败那一刻就在的物件，进度 ≈ 0.5。判定过的音符在游戏时间「判定时刻之后 200 ms」（`renderObjects` 的 `disappear`，
+  // 游戏时间上的生命期，失败中照旧）消失，消失之后 `live` 为假，不在这里核；小节线没有判定状态，一直在场到播完，所以至少有它。
+  const last = samples[samples.length - 1]!
+  const endLive = last.snap.objects.filter((x) => x.live && state.atFailure.has(x.key))
+  expect(endLive.map((x) => x.kind), '自然播完时仍在场的失败那一刻的物件里应有小节线').toContain('barLine')
+  for (const o of endLive) {
     expect(Math.abs(o.progress - NATURAL_END_PROGRESS), `${o.key} 自然播完时进度 ${o.progress}`).toBeLessThanOrEqual(NATURAL_END_PROGRESS_TOL)
   }
   await waitForFailMenu(page)

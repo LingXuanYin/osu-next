@@ -34,9 +34,9 @@ export interface FailDropPartReading {
 
 /** 一个顶层物件（catch 是一组）。 */
 export interface FailDropObjectReading {
-  /** osu：`circle:<序号>`、`slider:<序号>`、`spinner:<序号>`；catch：`fruit:<顶层序号>`（单个果实）、`group:<顶层序号>`（果实串 / 香蕉雨）；taiko：`hit:<序号>`、`drumRoll:<序号>`、`swell:<序号>`。 */
+  /** osu：`circle:<序号>`、`slider:<序号>`、`spinner:<序号>`；catch：`fruit:<顶层序号>`（单个果实）、`group:<顶层序号>`（果实串 / 香蕉雨）；taiko：`hit:<序号>`、`drumRoll:<序号>`、`swell:<序号>`；mania：`note:<序号>`、`hold:<序号>`、`barLine:<行下标>:<舞台>`。 */
   readonly key: string
-  /** osu：`circle` / `slider` / `spinner`；catch：`fruit`（单个）/ `group`（整串）；taiko：`hit` / `drumRoll` / `swell`。 */
+  /** osu：`circle` / `slider` / `spinner`；catch：`fruit`（单个）/ `group`（整串）；taiko：`hit` / `drumRoll` / `swell`；mania：`note`（音符）/ `hold`（长条）/ `barLine`（小节线）。 */
   readonly kind: string
   /** 终点旋转，度，`[−90, 90)`。 */
   readonly thetaDeg: number
@@ -62,6 +62,9 @@ export interface FailDropObjectReading {
   readonly parts: readonly FailDropPartReading[]
   /** taiko：这一帧不失败时的缩放（命中、鼓卷恒 1；摇铃是判定后淡出的缩放）；掉落乘在它上面。非 taiko 或没渲染过时为 undefined。 */
   readonly baseScale?: number
+  /** mania：这一帧不失败时精灵的基础缩放（宽高换算出的 `scale.x` / `scale.y`，掉落乘在它上面）；长条是容器，恒为 1。非 mania 或没渲染过时为 undefined。 */
+  readonly baseScaleX?: number
+  readonly baseScaleY?: number
 }
 
 export interface FailDropSnapshot {
