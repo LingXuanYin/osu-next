@@ -34,7 +34,7 @@
 
 ## 第一阶段派发（2026-10-29，leader）
 
-- 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/39j-evidence/seg1-brief.md)。工作树 `.claude/worktrees/39j`，分支 `lane/39j`，起于 `lane/21e` 的 `d60f4795`（taiko 渲染器已含 18g 与 21e 1b-B1）。`TaikoPlayfieldRenderer.ts` 现在归 21e，本票写代码要等 21e 并进集成分支；先把规则表与设计做出来。
+- 只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/39j-evidence/seg1-brief.md)。工作树 `.claude/worktrees/39j`，分支 `lane/39j`，起于 `lane/21e` 的 `9f597fa6`（taiko 渲染器已含 18g 与 21e 1b-B1）。`TaikoPlayfieldRenderer.ts` 现在归 21e，本票写代码要等 21e 并进集成分支；先把规则表与设计做出来。
 - 要实现方另做一张「组件覆盖表」：`TaikoLegacySkinTransformer.cs` 的每个 `case`、本仓接没接、归哪张票，找不到承接票的列出来，leader 登记。
 - **小节线的依赖**：本仓现在不画小节线（`convert.ts` 生成了 `barLines`，没有渲染方），内置小节线在 18b。旧版小节线 `LegacyBarLine` 要依赖它，设计里写明本票能不能先做。
 
@@ -74,7 +74,7 @@
 
 ## 2a 派发（2026-10-29，leader）
 
-- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/39j-evidence/seg2a-brief.md)。工作树 `.claude/worktrees/39j`，起点 `lane/39j` = `d60f4795`。
+- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/39j-evidence/seg2a-brief.md)。工作树 `.claude/worktrees/39j`，起点 `lane/39j` = `9f597fa6`。
 - 内容：D313（没有 `skin.ini` 时版本号取最新版，改在导入层，列出全部消费方与 2b 的回归清单）；`legacyNames.ts` taiko 段的映射；`skinTextureBridge.ts` 的显示上限；新的纯函数模块 `src/modes/taiko/legacyPlayfield.ts`（鼓面位置表两支、镜像、按键透明度曲线、判定圈缩放、右条几何）与单测；单测层面的拔线三根。
 - 查过各道的三点 diff：`loadOsk.ts`、`skinTextureBridge.ts` 没有别的道在改；`legacyNames.ts` 只有 `lane/39h` 改 mania 那一段。
 
@@ -113,3 +113,7 @@
 
 - 旧版皮肤的音符圈有 kiai 闪：`osu.Game.Rulesets.Taiko/Skinning/Legacy/LegacyCirclePiece.cs:64` 的底层是 `LegacyKiaiFlashingDrawable`，kiai 拍上闪一下。18b 第一阶段查出（`lane-reports-2026-10-01/18b-evidence/seg1/notes-02-barline-kiai.txt` §8）。
 - 放进 2d，与右条光、`LegacyKiaiGlow` 用同一个 kiai 通道。拍用 `beatSync.ts` 的 `latestTriggeredBeat`；控制点用 18b 段 A 加在 `TaikoRuleset.ts` 的只读访问器（18b「第一阶段审查」裁定 11）。
+
+## 补充（2026-10-30，leader，25e 第一阶段审查）
+
+- 旧版鼓面的按下动画接 25e 的按下入口（渲染器的 `flashDrum` 那一路），不另接键盘。这样看回放、自动游玩时旧版鼓面也会动，与官方一致（`LegacyInputDrum.cs:130-153` 是 `IKeyBindingHandler`，回放的按下照样收到）。

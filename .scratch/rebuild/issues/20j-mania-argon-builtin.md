@@ -36,3 +36,7 @@
 - 官方按保守包围盒外扩 100 算出场时刻（`osu.Game/Rulesets/UI/Scrolling/ScrollingHitObjectContainer.cs:208-235`，mania 没有覆写），物件是从上方滑进来的。
 - 重做舞台几何时一起改；开工时回源核官方 `Stage`、`Column` 有没有遮罩，确定滑进来的那一段从哪里开始可见。
 - 20d 的视觉循环第 2 轮见到过一例：顶边行的相对位置按浮点算是 1.0000000000000009，没画出来（`20d-evidence/seg2/visual/round-2/edge-check.txt`）。
+
+## 补充（2026-10-30，leader，25e 第一阶段审查）
+
+- Argon 键区的按下反馈读 25e 给出的「这一列的动作按下」（D380），不再读长条是否按住。官方每次按下都亮（`ArgonKeyArea.cs:184-230`），回放时照样亮。

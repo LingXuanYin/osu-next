@@ -50,3 +50,7 @@
 - 导入旧版皮肤时，舞台的上下留白照官方取皮肤的 `StagePaddingTop`、`StagePaddingBottom`，没有就是 0（`osu.Game.Rulesets.Mania/UI/Stage.cs:176-183`）。本仓现在内置与导入共用 `STAGE_TOP_MARGIN = 60`（`ManiaPlayfieldRenderer.ts:38`、`:122`）。
 - 只改导入皮肤的路径；内置路径的几何归 20j（D348）。
 - 验收：导入不带留白的旧版皮肤，读音符路径的起点与长度，与官方一致；滚动速度 8 时音符每毫秒下落的像素与官方相同（时间跨度的公式见 20b「A 段审查」）。
+
+## 补充（2026-10-30，leader，25e 第一阶段审查）
+
+- 旧版键位区（`LegacyKeyArea.cs:92-108`：按下立即换按下图，松开后延迟 `LegacyHitExplosion.FADE_IN_DURATION` 复原）与列光都读 25e 给出的「这一列的动作按下」（D380），回放时照样亮。

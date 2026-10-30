@@ -32,3 +32,33 @@
 - 阻塞的 18e 已于 2026-10-21 关票，16c 已于 2026-10-20 关票，本票开工。
 - 只读：官方规则表（逐模式的按键视觉与回放时的行为）、本仓现状（回放注入路径、各模式反馈挂在哪）、设计与分段。haiku max，借 leader 工作树只读，笔记写进 `.tmp/25e/`。[brief](../lane-reports-2026-10-01/25e-evidence/seg1-brief.md)。
 - 实现等第一阶段审完再定分段与工作树。四个模式的渲染器与 `Gameplay.svelte` 都有在制分支，先后在审查时排。
+
+## 第一阶段审查（2026-10-30，leader）
+
+笔记入库在 [25e-evidence/seg1/](../lane-reports-2026-10-01/25e-evidence/seg1/)：`notes-01-official.txt`（逐模式规则表）、`notes-02-local.txt`（本仓现状）、`notes-03-design.txt`（设计）、`branch-overlap.txt`（在制分支重叠）。
+
+**leader 核过的**
+- 本仓：
+  - 回放与自动游玩时 `attachPlaybackPatch` 把 `applyInput` 换成空函数（`src/replay/patch.ts:75-77`），回放帧直接调原来的 `applyInput`。
+  - taiko 的鼓面闪光只在渲染器的按键处理里调（`TaikoPlayfieldRenderer.ts:715-733`：SG 门 → `flashDrum` → `dispatch`），所以回放时不闪。
+  - HUD 按键计数器回放时不计：`feedKeyCounter` 在观战时直接返回（`Gameplay.svelte:872-878`），回放帧也不喂它。
+  - mania 的键位区只在长条按住时换成按下态（`ManiaPlayfieldRenderer.ts:519-534` 的 `holding` 只收 `isHolding` 的长条）。
+- 官方：
+  - 按键计数器的触发器加在 `KeyBindingContainer` 里（`RulesetInputManager.cs:174-184`），回放的按下照样计数。
+  - mania 键位区每次按下都换成按下态，松开后复原：旧版 `LegacyKeyArea.cs:92-108`，Argon `ArgonKeyArea.cs:184-230`。
+- 17c 票面已有回放的端到端（`:100`），光标按下的视觉在回放时由 17c 负责。
+
+**裁定**
+1. **入口用候选 A**：每个 ruleset 在 `applyInput` 真正施加了一个按下 / 松开之后发通知，照 `setSoundListener` 的先例（`types.ts:268`）。
+   - 真实输入与回放只在 `applyInput` 交汇，暂停（`recordingPatch` 的闸门）、观战（`attachPlaybackPatch`）、SG 门都在它前面，自动成立。
+   - 通知不能放进 `triggerDrumFeedback`：它第一行在没有声音监听时就返回（`TaikoRuleset.ts:640-641`）。
+   - 渲染器现在自己调的 `flashDrum` 改成由通知驱动，真实输入不能闪两次。
+2. **鼓面**：内置外观只有 Argon 一套，Default（Triangles）不做。旧版鼓面归 39j：它的按下动画接同一个入口，回放就会照样动。39j 票面补一行。
+3. **mania 键位区**：按下态改成「这一列的动作按下」，真实输入与回放同一来源，**归本票**（登记 D380）。各皮肤的样子与松开的时序归 20j（Argon）、39k（旧版，连同列光）；它们读本票给出的按下态。两张票面各补一行。
+4. **按键计数器**照官方：回放与自动游玩的按下要计数，观战时用户自己按的键仍然不计。归本票，经同一个入口。
+5. **osu 光标**归 17c，本票不加 osu 的视觉。osu 的 ruleset 照样发通知，计数器要用。
+6. **catch**：冲刺拖尾回放时已经通，补一条回放的端到端。brief 里写的「冲刺发光」官方没有，作废（brief 措辞错，不是票面）。
+
+**分段**
+- **段 0**（不开浏览器，haiku max，`lane/25e`）：`types.ts` 的通知接口、四个 ruleset 在 `applyInput` 里发通知、单测 U1–U5（笔记 `notes-03-design.txt`）。不碰渲染器、`Gameplay.svelte`、`patch.ts`。四个 ruleset 文件 22e 也在改（构造函数里挂失败 mod），本段只改 `applyInput` 与新方法，合并时 leader 处理。
+- **段 1**（开浏览器）：渲染器接通知（taiko 鼓面、mania 键位区按下态）、`Gameplay.svelte` 转发、计数器、端到端与拔线、视觉循环 ≥ 3 轮。排在 18b、22e 并入之后（同改 `ModeRenderer.ts`、taiko 渲染器、`Gameplay.svelte`）；mania 部分排在 39h 并入之后（同改 `ManiaPlayfieldRenderer.ts`）。
