@@ -143,3 +143,20 @@
    - 现在的 `select>loader:quickRestart` 从透明度 1 起，与官方不符。
    - 段 C 改成从游玩屏（结算页）出发，起点透明度取上一个占位者最后一帧的值，并用单测锁住。
 4. 实现方列的接线注意点（按钮行左移约 494 px、页脚占位的真实几何、跟踪起点差一帧）由段 B、C 照官方核实。
+
+## 范围追加（2026-10-30，leader 关 05f 时，DEBTS D402、D403）
+
+05f 第二阶段的渲染态检测器与视觉循环查出两件，都在主菜单这一屏，并进本票。做法：用 impeccable，跑 46 号票 B 段的渲染态注入，主菜单三屏（初始、展开、悬停在开始游玩上）× 1280×720、1920×1080 清零。
+
+- **D402**：logo 底色的紫色径向渐变（`src/screens/menu/MenuLogo.svelte:161-166`）被判为 `ai-color-palette`。
+  - 官方 logo 是贴图，明暗烘在图里（`OsuLogo.cs:39-41`）。
+  - 结构上保留球面的明暗，颜色与渐变的做法由 impeccable 定。
+  - 证据：`lane-reports-2026-10-01/05f-evidence/seg2/detect-render/`。
+- **D403**：「开始游玩」的文字是深色（`MainMenuButton.svelte` 的 `.mm-button-text`，`--surface-1`），官方是白色（`MainMenuButton.cs:139-151` 没设颜色）。
+  - 改成白色之后看对比度。本仓的 `--accent` 比官方的 `Color4(102, 68, 204)`（`ButtonSystem.cs:152`）亮；对比度不够时，开始按钮的底色一起定。
+  - `MainMenuButton.svelte` 在 05f 关票后空出来，本票可以改。
+- 端到端：
+  - D402：logo 取样的颜色读数照 impeccable 定下的新做法断言；
+  - D403：文字的计算颜色是白色；
+  - 各一根拔线。
+- 关票时核销 D402、D403。
