@@ -69,7 +69,7 @@ import { OsuHealthProcessor, PassiveJudgementBatch } from '../../scoring/healthP
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import { buildSliderModel, sliderNestedRelativePosition } from './sliderObjects.ts'
 import { CursorTrack, type OsuTrackedAction } from './cursorTrack.ts'
-import type { HitSamplePlayback, LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { HitSamplePlayback, LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
 import { OsuScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import {
   deriveSliderTickSample,
@@ -452,6 +452,8 @@ export class OsuRuleset implements ModeRuleset {
   private tickToSpinner: Map<OsuSpinnerTickState, OsuSpinnerState> = new Map()
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
+  /** 25e 段 0：输入事件监听器（视觉与按键计数用）——见 `types.ts` `RulesetInputListener` 文档。 */
+  private inputListener: RulesetInputListener | null = null
   /** 17b S1 裁定 1c：谱面控制点（`loadBeatmap` 写入，`dispose` 清空）。只读，供 kiai 与拍点（17b S2 渲染器）使用。 */
   private beatmapControlPoints: ControlPointInfo | null = null
   /** 17b S1 裁定 1a：被挡回的按下（note lock / 太早）的只追加历史，`applyInput` 写入，`seekTo()` 按 `timeMs <= targetMs` 过滤。 */
@@ -469,6 +471,11 @@ export class OsuRuleset implements ModeRuleset {
 
   setSoundListener(listener: RulesetSoundListener | null): void {
     this.soundListener = listener
+  }
+
+  /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
+  setInputListener(listener: RulesetInputListener | null): void {
+    this.inputListener = listener
   }
 
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
@@ -1101,12 +1108,18 @@ export class OsuRuleset implements ModeRuleset {
       // `CursorTrack.closeAllActionsAt` 头注释；正常路径靠下面的 'actionUp' 精确关闭，
       // 这里防的是 `InputCapture.ts` 的 `forceReleaseAll()` 那类只发合并 up 的场景）。
       this.cursor.closeAllActionsAt(input.timeMs, deliveredAtMs)
+      // 25e 段 0：合并松开已施加（上面的 recordUp/closeAllActionsAt 没有早退），发一次不指明动作的 release。
+      this.inputListener?.({ type: 'release', action: undefined, timeMs: input.timeMs })
       return
     }
     if (kind === 'actionUp') {
       // 24e 号票：单个动作（左/右）松开——见 `OsuInputEvent.action` 头注释。没有具体动作就是
       // 调用方的错误用法，静默丢弃（不影响任何既有状态），不抛错。
-      if (input.action) this.cursor.recordActionUp(input.action, input.timeMs, deliveredAtMs)
+      if (input.action) {
+        this.cursor.recordActionUp(input.action, input.timeMs, deliveredAtMs)
+        // 25e 段 0：没有动作的 actionUp 在上面已经静默丢弃，这里只有带动作的才算施加了一次松开。
+        this.inputListener?.({ type: 'release', action: input.action, timeMs: input.timeMs })
+      }
       return
     }
 
@@ -1116,6 +1129,9 @@ export class OsuRuleset implements ModeRuleset {
     // 多键同时新激活都不带这个字段，见 `OsuInputEvent.action` 头注释，此时"滑条头限定键"判定
     // 退化成合并判据，与 24e 之前的行为一致）。
     if (input.action) this.cursor.recordActionDown(input.action, timeMs, deliveredAtMs)
+    // 25e 段 0：按下已施加到按住状态（上面两行），heldOnly 的也算（它只是不进判定，按住状态照记），所以在
+    // heldOnly 早退之前发通知。计数器与按下态要靠它；未指明动作的按下（自动挡、旧回放）以 undefined 发出。
+    this.inputListener?.({ type: 'press', action: input.action, timeMs })
     // 24c 号票：AL/SG 门拦下的按下——只登记按住状态，不进入 circle 命中/note lock，见
     // `OsuInputEvent.heldOnly` 头注释的官方出处。
     if (input.heldOnly) return
