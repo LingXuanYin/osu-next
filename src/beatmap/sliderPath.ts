@@ -636,6 +636,11 @@ export function computeSliderGeometry(controlPoints: readonly PathControlPoint[]
     // 倒数改在 double 里算（H1b）时读数与 `v / len` 原版逐个相同，被否决。
     const dirX = Math.fround(calculatedPath[pathEndIndex].x - calculatedPath[pathEndIndex - 1].x)
     const dirY = Math.fround(calculatedPath[pathEndIndex].y - calculatedPath[pathEndIndex - 1].y)
+    // 有意偏离官方：最后两个路径点重合时 dirX = dirY = 0，`Length` 为 0。官方 `Normalized()` 的
+    // `1.0f / this.Length` 是 +Inf，`0 · +Inf` 为 NaN，`dir` 成了 NaN，`calculatedPath[pathEndIndex]` 的位置随之变成 NaN
+    // （`SliderPath.cs:480`、`:482`；`Normalize()` 的出处见上）。本仓不复制 NaN：`|| 1` 让倒数取 1，方向取 0，延长段落留在前一点上
+    // （终点 = 前一个路径点，累积长度照记 expectedDistance）。理由：NaN 位置会流进渲染与判定（滑条的位置、接盘判定的 X），
+    // 官方这里没有可对照的数值，保留一个有限的位置比复制 NaN 稳妥。
     const len = Math.fround(Math.sqrt(Math.fround(Math.fround(dirX * dirX) + Math.fround(dirY * dirY)))) || 1
     const invLen = Math.fround(1 / len)
     const extend = Math.fround(expectedDistance - cumulativeLength[cumulativeLength.length - 1])

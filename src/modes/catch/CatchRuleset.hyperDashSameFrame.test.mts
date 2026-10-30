@@ -145,7 +145,9 @@ test('D395 越过同一帧再回退到帧后：重放出的超级冲刺位置与
   // 回退到 1001：判定都保留（judgedAtMs = 1000 ≤ 1001），resync 从头重放事件表：
   // S 开始冲刺（target 316），N 在同一帧被守卫跳过，冲刺保持；1000→1001 的位移 30 ⇒ X = 286。
   // 若重放不带守卫，N 会清掉重放里的冲刺，1000→1001 只走 0.5 ⇒ X = 256.5。
-  // 这里不跨过 1003 的越界收位：越界收位的 SetHyperDashState()（Catcher.cs:364）不进判定栈，seekTo 不撤销它，是另一个问题（见报告）。
+  // 这条只验守卫，所以停在 1001，不跨过 1003 的越界收位。越界收位的 SetHyperDashState()（Catcher.cs:364）不进判定栈，判定栈的 undo() 撤不掉它，
+  // 这一点已由 D398 修掉：seek 时超级冲刺的各字段（含收位）由 `resyncCatcherPosition` 的重放写回真实字段。跨过收位的 seek 由
+  // `CatchRuleset.hyperDashSeek.test.mts` 守着。
   const ruleset = new CatchRuleset()
   ruleset.loadBeatmap(catchBeatmap(SUPER_FIRST.join('\n')))
   ruleset.advance(0)
