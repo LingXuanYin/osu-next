@@ -321,11 +321,16 @@ test('mania 音符高度：未声明 WidthForNoteHeightScale 时回落 MinimumCo
   // 同一组 ColumnWidth（32,80,80,32，最小值 32），但不声明 WidthForNoteHeightScale——
   // 官方回落用的是全体列宽的最小值 32，不是列1自己的列宽 80。物件故意放在列1（宽80≠最小值32）
   // 才能分辨"回落到全局最小值"与"误用当前列自己的列宽"这两种实现。
+  // 39h 修复轮 1（夹具改动，测量与判据不变）：物件在列 1，4K 的列 1 是类型 2（官方 `LegacyManiaColumnElement.cs:33-40`：
+  // 到边缘的距离 1 为奇数 → "2"），音符贴图查 `mania-note2`，不查 `mania-note1`。原夹具只给 `mania-note1`，
+  // 导入的皮肤在列 1 会回落到内置图，此处的尺寸与颜色判据就测不到导入的文件。补 `mania-note2.png`：尺寸与颜色同
+  // `mania-note1`，所以宽高比、期望值与颜色判据都不变。
   const skinIni = `[General]\nName: 39d mania Fixture Skin R2b\nAuthor: 39d\n\n[Mania]\nKeys: 4\nColumnWidth: 20,50,50,20\n`
   const osk = Buffer.from(
     zipSync({
       'skin.ini': new TextEncoder().encode(skinIni),
       'mania-note1.png': new Uint8Array(buildSolidColorPng(NOTE_W, NOTE_H, [...NOTE_RGB, 255])),
+      'mania-note2.png': new Uint8Array(buildSolidColorPng(NOTE_W, NOTE_H, [...NOTE_RGB, 255])),
     }),
   )
   await importSkinViaSettings(page, osk)

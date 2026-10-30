@@ -13,10 +13,34 @@ const cache = new Map<string, Promise<Texture>>()
 const resolved = new Map<string, Texture>()
 
 // 39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理。
+// 39h 第一阶段：同时递增代数，渲染器的逐列贴图计划用它判断要不要重算。
+let generation = 0
 onSkinChanged(() => {
   cache.clear()
   resolved.clear()
+  generation++
 })
+
+/** 皮肤内容代数：每次皮肤切换 +1。逐列贴图计划按它失效重算。 */
+export function skinTextureGeneration(): number {
+  return generation
+}
+
+/** 导入皮肤（或内置默认）里这个元素名有没有可用的图。纯同步查询，不触发解码。 */
+export function hasSkinTexture(elementName: string): boolean {
+  return currentSkin.getTextureUrl(elementName) !== null
+}
+
+/** 已经解码好的纹理，否则 `null`（不抛错，与 `getSkinTextureSync` 不同）。逐列贴图用它判断"这一帧能不能用"。 */
+export function tryGetSkinTextureSync(elementName: string): Texture | null {
+  return resolved.get(elementName) ?? null
+}
+
+/** 催一下这个元素的解码（不等结果）。调用方先用内置图顶着，下一帧 `tryGetSkinTextureSync` 就能拿到。 */
+export function ensureSkinTexture(elementName: string): void {
+  void getSkinTexture(elementName).catch(() => {})
+}
+
 
 function decodeImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {

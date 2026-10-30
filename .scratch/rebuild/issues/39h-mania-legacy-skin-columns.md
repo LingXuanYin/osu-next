@@ -60,7 +60,7 @@
 
 ## 第一阶段审查（2026-10-28，leader）
 
-实现方报告：[seg1-report.md](../lane-reports-2026-10-01/39h-evidence/seg1-report.md)，证据 [seg1/](../lane-reports-2026-10-01/39h-evidence/seg1/)。代码提交在 `lane/39h`（`c8a142d`）。检查链退出 0（单测 4182 全过），mania 与皮肤的 34 个单测文件 279 条全过，单测层拔线 m1–m4 各红在预测处，新 spec 只过类型检查。
+实现方报告：[seg1-report.md](../lane-reports-2026-10-01/39h-evidence/seg1-report.md)，证据 [seg1/](../lane-reports-2026-10-01/39h-evidence/seg1/)。代码提交在 `lane/39h`（`19f961a`）。检查链退出 0（单测 4182 全过），mania 与皮肤的 34 个单测文件 279 条全过，单测层拔线 m1–m4 各红在预测处，新 spec 只过类型检查。
 
 规则表接受：逐列贴图的回落链、列类型 1/2/S、中间特殊列、列距的左右半距、透明度平方，leader 抽核了 `LegacyManiaColumnElement.cs`、`StageDefinition.cs:32`、`LegacySkin.cs:263-275`，与报告一致。下面的裁定进修复轮 1，不开浏览器，[brief](../lane-reports-2026-10-01/39h-evidence/fix1-brief.md)。
 
@@ -98,7 +98,7 @@
 
 ## 修复轮 1 审查（2026-10-28，leader）
 
-实现方报告：[fix1-report.md](../lane-reports-2026-10-01/39h-evidence/fix1-report.md)（原样落盘），证据 [fix1/](../lane-reports-2026-10-01/39h-evidence/fix1/)。代码提交在 `lane/39h`（`88f1df8`）。实现方没找到 brief（派发时没给绝对路径，它照派发消息做的），leader 对照 [fix1-brief.md](../lane-reports-2026-10-01/39h-evidence/fix1-brief.md) 逐条核过，要做的都做了。
+实现方报告：[fix1-report.md](../lane-reports-2026-10-01/39h-evidence/fix1-report.md)（原样落盘），证据 [fix1/](../lane-reports-2026-10-01/39h-evidence/fix1/)。代码提交在 `lane/39h`（`e547b51`）。实现方没找到 brief（派发时没给绝对路径，它照派发消息做的），leader 对照 [fix1-brief.md](../lane-reports-2026-10-01/39h-evidence/fix1-brief.md) 逐条核过，要做的都做了。
 
 **leader 复核**
 - 读 diff：门只剩 `this.currentSkinConfig !== null`；列线画在每列自己的 `Graphics` 里，底色之后；挑选结果按 `[全局列][元素序号]` 数组缓存；列背景的签名是 `Float64Array` 逐个比；读数记录预建、原地改；`paintColumnTexture` 直接写进 Sprite。
@@ -153,3 +153,31 @@
 4. 舞台上的灰色横线：实现方推断是小节线，没核过。不影响本票的判据，不追。
 
 修复轮 1 交给同一个实现方，浏览器通道仍归 39h。
+
+## 修复轮 1（第二阶段）审查与关票（2026-10-30，leader）
+
+**修复轮 1**：「没导入皮肤」那条加了两条像素判据：
+- 列边界 ±2 px 内没有白色列线；
+- 列中心与舞台外同一行的背景，逐通道最大差不超过 4。容差由同一张图实测：干净时最大差 3，相邻像素噪声 1；有黑底色时差 10。
+
+两条判据攒在一起，最后用一条硬断言报出，钩子断言留作辅助。
+
+**leader 复核**（读 JSON 与 spec，没有重跑浏览器）
+- 拔线 e9（旧版门恒真）在副本里红，消息是两条像素判据：白线首处 `(429, 379) = 191,191,191`，底色差 10（`fix1/mut-e9.json`）。
+- 改完之后，这条用例 ×3 为 3/3，整份 ×1 为 10/10，检查链单测 5170 全过（`fix1/`）。
+- 背景容差的余量偏窄：干净时最大差 3，容差 4。以后这一条要是时红时绿，先看白线判据：e9 只靠它也会红。
+
+**并入**：`lane/39h` = `685069e4`，合并提交 `edad7dd2`。合并态检查链退出 0，单测 5398/5398，日志在 [merge-2026-10-30/check-a26ac588.txt](../lane-reports-2026-10-01/merge-2026-10-30/check-a26ac588.txt)。证据入库在 [39h-evidence/seg2/](../lane-reports-2026-10-01/39h-evidence/seg2/)（含 `fix1/`、视觉循环 `vl/`、回归 `reg/`）。
+
+**验收逐条**
+1. 规则表：✅，见「第一阶段审查」。
+2. 自造夹具：✅ 4K 逐列不同色、逐列不同贴图，7K 带中间特殊列，5K 遇 4K、7K 段时回落。
+3. 端到端：✅ 直接验证（实现方跑，leader 读 JSON）。列色、逐列音符、中间列、列距、5K 回落都读像素，拔线 e1–e10 各红。计分与连击位置不在本票（D305 → 39i、D306 → 20h，见「派发」）。
+4. 回归：✅ 39b、39c、39d 等 12 份逐份过。39c 补了 `mania-key2` 夹具，见「第二阶段审查」裁定 1。检查链退出 0。
+5. 视觉循环：✅ 三轮，1280×720 与 1920×1080。leader 亲眼看了第 3 轮的 4K、7K、Version 2.5、没导入皮肤四张图。
+
+**核销**：D140。故事 135 的 `ColourLight` 那一半归 D311 → 39k；故事 137 的计分与连击位置归 D305 → 39i、D306 → 20h。
+
+**登记**：D394 → 39k（按键图竖向锚点）。
+
+**阻塞解除**：21e 1b-B2（mania 的物件掉落）、20b B 段（还等 32d）、20h 段 3、39k、20j 段 B 的 39h 一项。
