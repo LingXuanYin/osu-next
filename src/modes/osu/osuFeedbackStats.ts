@@ -12,8 +12,8 @@ import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } fro
 
 export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container'
 
-/** 渲染器里的可视对象池：圆（含滑条头）、滑条、转盘、跟随点。 */
-export type OsuPoolName = 'circle' | 'slider' | 'spinner' | 'follow'
+/** 渲染器里的可视对象池：圆（含滑条头；导入皮肤与内置 Argon 两种合计）、滑条、转盘、跟随点；17b S2b 加判定文字、环爆环、tick miss 圆点三个池。 */
+export type OsuPoolName = 'circle' | 'slider' | 'spinner' | 'follow' | 'judgementText' | 'judgementRing' | 'judgementDot'
 
 export interface OsuPoolReading {
   /** 正在显示（分配给某个物件）的对象数。 */

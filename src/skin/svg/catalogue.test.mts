@@ -54,3 +54,78 @@ test('四个模式相关的逻辑名前缀都能在总表里找到至少一条',
   assert.ok(names.some((n) => n.startsWith('mania-')), 'mania')
   assert.ok(names.some((n) => n.startsWith('cursor')), 'cursor（osu!/catch 共用）')
 })
+
+// 17b S2b：内置命中圈拆成 Argon 的几层（`ArgonMainCirclePiece.cs:62-112`）。灰度系数是官方 `Darken(a)` = 各色道乘 1/(1+a)（`Color4Extensions.cs:113`）。
+function decode(name: string): string {
+  return atob(TEXTURE_CATALOGUE[name]!.build().slice(DATA_URI_PREFIX.length))
+}
+
+test('Argon 命中圈的分层纹理都在总表里且可 tint；hitcircle 与 hitcircleoverlay 仍在（导入皮肤与滑条尾用）', () => {
+  const layers = [
+    'argon-circle-outerfill',
+    'argon-circle-outergradient',
+    'argon-circle-inner',
+    'argon-circle-kiai',
+    'argon-circle-border',
+    'argon-circle-borderfade',
+    'argon-circle-flash',
+    'argon-followcircle',
+    'argon-judgement-ring-small',
+    'argon-judgement-ring-large',
+    'argon-judgement-dot',
+  ]
+  for (const name of layers) {
+    assert.ok(TEXTURE_CATALOGUE[name], `总表里应有 ${name}`)
+    assert.equal(TEXTURE_CATALOGUE[name]!.tintable, true, `${name} 要乘强调色或判定色，必须可 tint`)
+  }
+  assert.ok(TEXTURE_CATALOGUE['hitcircle'], 'hitcircle 照旧给导入皮肤与滑条尾')
+  assert.ok(TEXTURE_CATALOGUE['hitcircleoverlay'])
+})
+
+test('Argon 命中圈各层的灰度系数：外/内填充 1/5 = 20%；外渐变 100% → 1/1.1 = 90.91%；内渐变 1/1.5 = 66.67% → 1/1.6 = 62.5%', () => {
+  // 手算：Darken(4) = ×1/5 = 0.2；Darken(0.1) = ×1/1.1 = 0.90909；Darken(0.5) = ×1/1.5 = 0.66667；Darken(0.6) = ×1/1.6 = 0.625。
+  assert.match(decode('argon-circle-outerfill'), /fill="hsl\(0, 0%, 20%\)"/)
+  const outer = decode('argon-circle-outergradient')
+  assert.ok(outer.indexOf('hsl(0, 0%, 100%)') < outer.indexOf('hsl(0, 0%, 90.91%)'), '外渐变：上端 100%，下端 90.91%（竖向从上到下）')
+  const inner = decode('argon-circle-inner')
+  assert.ok(inner.indexOf('hsl(0, 0%, 66.67%)') < inner.indexOf('hsl(0, 0%, 62.5%)'), '内渐变：上端 66.67%，下端 62.5%')
+  assert.match(inner, /fill="hsl\(0, 0%, 20%\)"/, '内填充 20%')
+  // 竖向 = 从上到下：渐变向量 x 不变、y 从 0% 到 100%。
+  assert.match(outer, /x1="50%" y1="0%" x2="50%" y2="100%"/)
+})
+
+test('Argon 命中圈各层的直径（128 画布里）：外填充 127；外渐变 110.35；内渐变 88.28；内填充 66.21；kiai 与边框 128（边宽 4.41）', () => {
+  // 手算：BORDER_THICKNESS = 128 × 2/58 = 4.4138；GRADIENT_THICKNESS = 2.5 × 4.4138 = 11.0345；
+  //   OUTER = 128 − 4 × 4.4138 = 110.3448（半径 55.1724）；INNER_GRADIENT = OUTER − 2 × 11.0345 = 88.2759（半径 44.1379）；INNER_FILL = 88.2759 − 22.069 = 66.2069（半径 33.1034）。
+  const radii = (svg: string) => [...svg.matchAll(/<circle [^>]*\br="([\d.]+)"/g)].map((m) => Number(m[1]))
+  assert.deepEqual(radii(decode('argon-circle-outerfill')), [63.5])
+  const outer = radii(decode('argon-circle-outergradient'))
+  assert.equal(outer.length, 1)
+  assert.ok(Math.abs(outer[0]! - 55.1724) < 1e-3, `外渐变半径 ${outer[0]}`)
+  const inner = radii(decode('argon-circle-inner'))
+  assert.equal(inner.length, 2)
+  assert.ok(Math.abs(inner[0]! - 44.1379) < 1e-3, `内渐变半径 ${inner[0]}`)
+  assert.ok(Math.abs(inner[1]! - 33.1034) < 1e-3, `内填充半径 ${inner[1]}`)
+  assert.deepEqual(radii(decode('argon-circle-kiai')), [64])
+  // 边框：环的半径 = 64 − 4.4138/2 = 61.7931，边宽 4.4138
+  const border = radii(decode('argon-circle-border'))
+  assert.ok(Math.abs(border[0]! - 61.7931) < 1e-3, `边框半径 ${border[0]}`)
+  assert.match(decode('argon-circle-border'), /stroke-width="4\.41/)
+})
+
+test('Argon 闪光的发光图：圆内 alpha 1，圆外按 (1 − d/R)² 衰减到 0（R = 76.8，圆半径 32，画布 218）', () => {
+  // 手算：画布半宽 109。圆内到 32 / 109 = 0.2936；发光带 8 段，第 i 段末端 offset = (32 + 76.8 × i/8) / 109，alpha = (1 − i/8)²：
+  //   i = 4：offset (32 + 38.4) / 109 = 0.6459，alpha 0.25；i = 8：offset 0.9982，alpha 0。
+  const svg = decode('argon-circle-flash')
+  assert.match(svg, /width="654" height="654" viewBox="0 0 218 218"/)
+  assert.match(svg, /<stop offset="0\.2936" stop-color="hsl\(0, 0%, 100%\)" stop-opacity="1"\/>/)
+  assert.match(svg, /<stop offset="0\.6459" stop-color="hsl\(0, 0%, 100%\)" stop-opacity="0\.25"\/>/)
+  assert.match(svg, /<stop offset="0\.9982" stop-color="hsl\(0, 0%, 100%\)" stop-opacity="0"\/>/)
+})
+
+test('Argon 跟随圈：边宽 4、内填充 alpha 0.3、竖向渐变 100% → 66.67%（ArgonFollowCircle.cs:28-60，Darken(0.5)）', () => {
+  const svg = decode('argon-followcircle')
+  assert.match(svg, /stop-opacity="0\.3"/)
+  assert.match(svg, /stroke-width="4"/)
+  assert.ok(svg.indexOf('hsl(0, 0%, 100%)') < svg.indexOf('hsl(0, 0%, 66.67%)'))
+})

@@ -11,6 +11,17 @@
 
 import {
   approachCircle,
+  argonCircleBorder,
+  argonCircleBorderFade,
+  argonCircleFlash,
+  argonCircleInner,
+  argonCircleKiai,
+  argonCircleOuterFill,
+  argonCircleOuterGradient,
+  argonFollowCircle,
+  argonJudgementDot,
+  argonJudgementRingLarge,
+  argonJudgementRingSmall,
   followPoint,
   hitcircleBody,
   hitcircleOverlay,
@@ -46,12 +57,27 @@ export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> 
   // osu!standard
   hitcircle: { tintable: true, build: hitcircleBody },
   hitcircleoverlay: { tintable: false, build: hitcircleOverlay },
+  // 17b S2b：内置命中圈的 Argon 分层（`ArgonMainCirclePiece.cs:62-112`），渲染层按层序叠起来；`hitcircle` / `hitcircleoverlay` 照旧给导入皮肤与滑条尾用。
+  // 层的灰度系数与竖向渐变见 `osuTextures.ts`；外填充、外渐变、内层、kiai 光、闪光乘强调色（tintable）；边框与它的竖向 alpha 渐变层是白色，命中后渲染层把它们 tint 成强调色（同样无彩色，可 tint）。
+  'argon-circle-outerfill': { tintable: true, build: argonCircleOuterFill },
+  'argon-circle-outergradient': { tintable: true, build: argonCircleOuterGradient },
+  'argon-circle-inner': { tintable: true, build: argonCircleInner },
+  'argon-circle-kiai': { tintable: true, build: argonCircleKiai },
+  'argon-circle-border': { tintable: true, build: argonCircleBorder },
+  'argon-circle-borderfade': { tintable: true, build: argonCircleBorderFade },
+  'argon-circle-flash': { tintable: true, build: argonCircleFlash },
   approachcircle: { tintable: true, build: approachCircle },
   reversearrow: { tintable: true, build: reverseArrow },
   // 跟随点：Argon 外观的渐变是固定色（`ArgonFollowPoint.cs:19`），不吃连击色，所以不是 tintable（见 `osuTextures.ts` 的 `followPoint`）。
   followpoint: { tintable: false, build: followPoint },
   sliderball: { tintable: true, build: sliderBall },
   sliderfollowcircle: { tintable: false, build: sliderFollowCircle },
+  // 17b S2b：内置跟随圈（Argon，`ArgonFollowCircle.cs:28-60`），乘强调色；导入皮肤用 `sliderfollowcircle`。
+  'argon-followcircle': { tintable: true, build: argonFollowCircle },
+  // 17b S2b：Argon 判定的环爆环与 tick miss 圆点（`ArgonJudgementPiece.cs:101-145`、`ArgonJudgementPieceSliderTickMiss.cs:31-38`），乘判定结果色。
+  'argon-judgement-ring-small': { tintable: true, build: argonJudgementRingSmall },
+  'argon-judgement-ring-large': { tintable: true, build: argonJudgementRingLarge },
+  'argon-judgement-dot': { tintable: true, build: argonJudgementDot },
   spinnerdisc: { tintable: true, build: spinnerDisc },
   spinnerring: { tintable: false, build: spinnerRing },
   spinnerglow: { tintable: false, build: spinnerGlow },

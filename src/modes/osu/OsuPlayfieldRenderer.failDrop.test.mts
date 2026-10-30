@@ -98,6 +98,11 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   const { renderer, ruleset, layer } = await setup(t, [])
   renderer.render(ruleset, 2500)
 
+  // 17b S2b 结构钉子的改动（只改这里，掉落的断言一条没动）：
+  //   (1) 内置那一路的圆拆成 Argon 的分层：叶子由 [approach, body, overlay, number] 变成 [approach, outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]
+  //       （`ArgonMainCirclePiece.cs:62-111`，number 是 Text），理由：命中圈拆层是 S2b 要做的事；
+  //   (2) 滑条的球与跟随圈移出摇晃内层、排到折返箭头之上（官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），并新加一个原地淡出的 missArrow：
+  //       叶子由 [ticks, tail, tailOverlay, ball, follow, arrow] 变成 [ticks, tail, tailOverlay, arrow, missArrow, ball, follow]，理由：S2a 审查裁定 2、S2b 的 miss 淡出。
   // 改前（`addChildAt(body, 0)` + `addChild(ticks, tail, tailOverlay, ball, follow, arrow)` + `addChild(glow, disc, ring)`，圆是 `[approach, body, overlay, number]` 一个容器）的叶子顺序：
   //   Graphics(滑条 body)
   //   圆 A、圆 B、滑条头圈各 [Sprite, Sprite, Sprite, Text]
@@ -105,8 +110,9 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   //   Sprite(glow), Sprite(disc), Sprite(ring)
   const want = [
     Graphics,
-    ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Text]),
+    ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite]),
     Graphics,
+    Sprite,
     Sprite,
     Sprite,
     Sprite,
@@ -137,10 +143,15 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   assert.equal(bodyShake.children.length, 1)
   assert.ok(bodyShake.children[0] instanceof Graphics)
   const partsShake = parts!.children[0] as Container
-  assert.equal(parts!.children.length, 1)
+  // 17b S2b：部件容器 = [摇晃内层, 球, 跟随圈]；摇晃内层 = [ticks, tail, tailOverlay, arrow, missArrow]。
+  assert.equal(parts!.children.length, 3)
+  assert.deepEqual(
+    parts!.children.map((c) => c.constructor.name),
+    ['Container', 'Sprite', 'Sprite'],
+  )
   assert.deepEqual(
     partsShake.children.map((c) => c.constructor.name),
-    ['Graphics', 'Sprite', 'Sprite', 'Sprite', 'Sprite', 'Sprite'],
+    ['Graphics', 'Sprite', 'Sprite', 'Sprite', 'Sprite'],
   )
   assert.equal(spinner!.children.length, 5)
   // 失败前所有逐物件容器都是恒等（不在失败里就不碰）。

@@ -314,3 +314,43 @@ test('rpm（帧间隔不均）：1000/1100/1300/1350/1700 ms ⇒ 1700 时 rpm = 
   r.advance(1700)
   assert.ok(Math.abs(s.rpm - 25) < 1e-6, `同一时刻不重算，rpm=${s.rpm}`)
 })
+
+// ---------------------------------------------------------------------------------------------
+// 17b S2b：谱面顺序（beatmapOrder）——三种状态的 index 是各自种类的计数，同一时刻的物件先后要靠它
+// ---------------------------------------------------------------------------------------------
+
+test('beatmapOrder：谱面里的下标；滑条头与滑条同值；圆、滑条、转盘各自的 index 不是它', () => {
+  // 谱面顺序：0 圆@1000、1 滑条@1000（同一时刻，在圆之后）、2 转盘@2000、3 圆@3000、4 滑条@4000。
+  //   circleStates（含滑条头）按谱面顺序依次为：圆0（order 0）、滑条1的头（order 1）、圆3（order 3）、滑条4的头（order 4）。
+  //   index：圆各自计数 0、1、2、3（滑条头也占一个 circle index）；滑条 index 0、1；转盘 index 0。
+  const r = new OsuRuleset()
+  r.loadBeatmap(
+    beatmap([
+      circle(100, 100, 1000),
+      '300,100,1000,2,0,L|330:100,1,30',
+      '256,192,2000,12,0,2500,0:0:0:0:',
+      circle(120, 80, 3000),
+      '200,250,4000,2,0,L|260:250,1,60',
+    ]),
+  )
+  assert.deepEqual(
+    r.circleStates.map((c) => [c.index, c.beatmapOrder, c.sliderRef !== null]),
+    [
+      [0, 0, false],
+      [1, 1, true],
+      [2, 3, false],
+      [3, 4, true],
+    ],
+  )
+  assert.deepEqual(
+    r.sliderStates.map((s) => [s.index, s.beatmapOrder, s.head.beatmapOrder]),
+    [
+      [0, 1, 1],
+      [1, 4, 4],
+    ],
+  )
+  assert.deepEqual(
+    r.spinnerStates.map((s) => [s.index, s.beatmapOrder]),
+    [[0, 2]],
+  )
+})

@@ -596,6 +596,162 @@ export function argonHitCircleAt(hitMs: number, hitLighting: boolean, tMs: numbe
 }
 
 // ---------------------------------------------------------------------------------------------
+// 17b S2b：Argon 命中圈的几何常数、边框颜色变换、颜色在线性空间的插值
+// ---------------------------------------------------------------------------------------------
+
+/** `ArgonMainCirclePiece.cs:51` circle_size = `OsuHitObject.OBJECT_DIMENSIONS`（128 × 128，osu!px）。 */
+export const ARGON_CIRCLE_SIZE = 128
+/** `ArgonMainCirclePiece.cs:27` BORDER_THICKNESS = (OBJECT_RADIUS × 2) × (2 / 58)。 */
+export const ARGON_BORDER_THICKNESS = ARGON_CIRCLE_SIZE * (2 / 58)
+
+/** `ArgonMainCirclePiece.cs:166` fade_out_time：边框颜色变换的时长（`:188-191` 的 `TransformTo(BorderColour, …, fade_out_time)`，缓动缺省 None）。 */
+export const ARGON_BORDER_FADE_MS = 800
+
+export interface ArgonBorderColourState {
+  /** 0 = 白（`RingPiece.cs:23` 的 `BorderColour = Color4.White`，命中前的样子），1 = 强调色。线性 RGB 里的插值比例（见 `lerpColourViaLinearRgb`）。 */
+  readonly colourMix: number
+  /** 竖向渐变上端、下端的透明度（`ColourInfo.GradientVertical(c1 上, c2 下)`）。 */
+  readonly topAlpha: number
+  readonly bottomAlpha: number
+}
+
+/**
+ * 命中后边框的颜色（`ArgonMainCirclePiece.cs:185-191`）：从纯白过渡到 `GradientVertical(accent.Opacity(0.5), accent.Opacity(0))`，800 ms 线性。
+ * framework 的 `ColourInfo` 过渡按四个角各自插值（`Interpolation.cs:224-235`，起点是单色、终点不是单色，走四角分支）：
+ *   - 上端：白（RGB 1,1,1、alpha 1）→ 强调色（alpha 0.5），即 alpha = 1 − 0.5·p；
+ *   - 下端：白（alpha 1）→ 强调色（alpha 0），即 alpha = 1 − p；
+ *   - RGB 在线性空间里插值（`Interpolation.cs:249-281`），上下两端相同，所以边框只有一个混合比例 p，竖向只有 alpha 在变。
+ * `tMs < hitMs` 时 p = 0（纯白、alpha 1）。
+ */
+export function argonBorderColourAt(hitMs: number, tMs: number): ArgonBorderColourState {
+  const p = tweenValue(0, 1, hitMs, ARGON_BORDER_FADE_MS, EASE_NONE, tMs)
+  return { colourMix: p, topAlpha: 1 - 0.5 * p, bottomAlpha: 1 - p }
+}
+
+/**
+ * 把「上端 alpha、下端 alpha」的竖向渐变拆成两层同色、normal 混合的精灵：一层 alpha 均匀的（flat），一层纹理自带 alpha 1（上）→ 0（下）线性竖向渐变的（gradient）。
+ * 两层叠在一起的结果是 `1 − (1 − flat)·(1 − gradient·(1 − y))`（y 上 0 下 1），在 y 上线性，端点正好是 `topAlpha` 与 `bottomAlpha`：
+ *   y = 1：flat = bottomAlpha；y = 0：1 − (1 − bottom)·(1 − g) = top，解得 g = (top − bottom) / (1 − bottom)。
+ * 要求 `topAlpha >= bottomAlpha`；`bottomAlpha = 1`（整条都是 1）时 gradient 取 0。
+ */
+export function splitVerticalAlpha(topAlpha: number, bottomAlpha: number): { flat: number; gradient: number } {
+  if (bottomAlpha >= 1) return { flat: 1, gradient: 0 }
+  return { flat: bottomAlpha, gradient: (topAlpha - bottomAlpha) / (1 - bottomAlpha) }
+}
+
+/**
+ * 命中后边框的外径（osu!px，`ArgonMainCirclePiece.cs:195`）：`ResizeTo(Size × 0.8 + BorderThickness, 400, OutElasticHalf)`，起点是 `Size`（128）。
+ * 注意终点 = 128 × 0.8 + 4.4138 = 106.8138，不是 102.4：边框的厚度补在尺寸里，这样缩小后边框外缘不压到内层渐变（`:193-194` 注释）。
+ * `argonHitCircleAt().borderSizeRatio` 是同一条缓动、终点 0.8 的比例，不含厚度，渲染层用这个函数。
+ */
+export function argonBorderSizeAt(hitMs: number, tMs: number): number {
+  return tweenValue(ARGON_CIRCLE_SIZE, ARGON_CIRCLE_SIZE * 0.8 + ARGON_BORDER_THICKNESS, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs)
+}
+
+/** `Color4Extensions.cs:18-24`：sRGB 编码 → 线性（GAMMA = 2.4）。 */
+function srgbToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+}
+/** `Color4Extensions.cs:34-40`：线性 → sRGB 编码。 */
+function linearToSrgb(c: number): number {
+  return c < 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
+}
+
+/**
+ * 两个 0xRRGGBB 颜色在线性 RGB 里按 `t`（0..1）插值，结果取回 sRGB 并四舍五入到 8 位。
+ * framework 的 `Color4` 过渡就是这样做的（`Interpolation.cs:249-281`：`ToLinear` 两端、逐通道线性插值、`ToSRGB`）。
+ * 官方 `FadeColour` / `TransformTo(Colour…)` 的颜色变化都走这条；Pixi 的 `tint` 是 sRGB 编码的数，这里给出的就是该写进 `tint` 的数。
+ */
+export function lerpColourViaLinearRgb(from: number, to: number, t: number): number {
+  const k = Math.max(0, Math.min(1, t))
+  let out = 0
+  for (let shift = 16; shift >= 0; shift -= 8) {
+    const a = srgbToLinear(((from >> shift) & 0xff) / 255)
+    const b = srgbToLinear(((to >> shift) & 0xff) / 255)
+    const c = Math.round(linearToSrgb(a + k * (b - a)) * 255)
+    out |= Math.max(0, Math.min(255, c)) << shift
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Argon 判定的环爆（RingExplosion，`ArgonJudgementPiece.cs:101-169`）
+// ---------------------------------------------------------------------------------------------
+
+/** `:107` thickness = 4（环的边宽，osu!px）。 */
+export const ARGON_RING_THICKNESS = 4
+/** `:109-110` small_size = 9、large_size = 14（环的外径，osu!px）。 */
+export const ARGON_RING_SMALL_SIZE = 9
+export const ARGON_RING_LARGE_SIZE = 14
+
+export interface ArgonRingExplosionSpec {
+  readonly smallCount: number
+  readonly largeCount: number
+  /** `:103` travel = 52，Meh 乘 0.3、Ok / Good 乘 0.6（`:124`、`:130`）。 */
+  readonly travel: number
+}
+
+/**
+ * 这个判定的环爆有几个环、飞多远（`:117-138`）。官方只在 `Result.IsHit()` 时建环爆（`:37-43`），其它命中类判定（滑条 tick 等）`switch` 里没有分支，环数为 0。
+ * 非命中判定返回 `null`（不建环爆）。
+ */
+export function argonRingExplosionSpec(result: HitResult): ArgonRingExplosionSpec | null {
+  if (!isHit(result)) return null
+  switch (result) {
+    case HitResult.Meh:
+      return { smallCount: 3, largeCount: 0, travel: 52 * 0.3 }
+    case HitResult.Ok:
+    case HitResult.Good:
+      return { smallCount: 4, largeCount: 0, travel: 52 * 0.6 }
+    case HitResult.Great:
+    case HitResult.Perfect:
+      return { smallCount: 4, largeCount: 4, travel: 52 }
+    default:
+      return { smallCount: 0, largeCount: 0, travel: 52 }
+  }
+}
+
+export interface ArgonRingDraw {
+  /** 方向角，**弧度制直接取 `RNG.NextSingle(0, 360)`**（官方 `:153` 把 [0,360) 的数当弧度送进 `MathF.Cos/Sin`，`:157-158`，分布仍是均匀随机，照搬）。 */
+  directionRad: number
+  /** 飞行距离，`RNG.NextSingle(travel / 2, travel)`（`:154`）。 */
+  distance: number
+}
+
+/**
+ * 给一次环爆抽每个环的方向与距离（`PlayAnimation`，`:147-168`，`InternalChildren` 的顺序：先全部小环，再全部大环；每个环先抽方向、再抽距离）。
+ * `random` 返回 [0,1)（`RNG.NextSingle(min, max)` = `min + (max − min) · u`）。结果写进 `out`（长度被改成环数，数组与其元素对象复用，不新分配）。
+ */
+export function drawArgonRingExplosion(spec: ArgonRingExplosionSpec, random: () => number, out: ArgonRingDraw[]): void {
+  const count = spec.smallCount + spec.largeCount
+  while (out.length < count) out.push({ directionRad: 0, distance: 0 })
+  out.length = count
+  for (let i = 0; i < count; i++) {
+    const draw = out[i]!
+    draw.directionRad = 360 * random()
+    draw.distance = spec.travel / 2 + (spec.travel / 2) * random()
+  }
+}
+
+/** `:151` start_position_ratio = 0.3。 */
+const ARGON_RING_START_RATIO = 0.3
+
+/** 一个环在 `tMs` 相对判定中心的位置（osu!px）：`:156-159` 瞬时放到 0.3 倍距离处，`:161-164` 再 600 ms OutQuint 飞到完整距离。 */
+export function argonRingPositionAt(directionRad: number, distance: number, hitMs: number, tMs: number): { x: number; y: number } {
+  const endX = Math.cos(directionRad) * distance
+  const endY = Math.sin(directionRad) * distance
+  return {
+    x: tweenValue(endX * ARGON_RING_START_RATIO, endX, hitMs, 600, EASE_OUT_QUINT, tMs),
+    y: tweenValue(endY * ARGON_RING_START_RATIO, endY, hitMs, 600, EASE_OUT_QUINT, tMs),
+  }
+}
+
+/** 环爆整体的透明度（`:167` `FadeOutFromOne(1000, OutQuint)`）；还要乘判定本体的淡出（`judgementTextAt().pieceAlpha`，`:88`）。 */
+export function argonRingExplosionAlphaAt(hitMs: number, tMs: number): number {
+  return tweenValue(1, 0, hitMs, 1000, EASE_OUT_QUINT, tMs)
+}
+
+// ---------------------------------------------------------------------------------------------
 // 转盘：RPM 读数、淡入、完成态
 // ---------------------------------------------------------------------------------------------
 
