@@ -145,8 +145,8 @@ function elapsedSeries(samples: readonly SweepSample[], kind: 'low' | 'high'): A
 }
 
 test.describe('16b 过渡屏：进场扫频读数（真实时钟）', () => {
-  // 拔线：`scheduleEntry` 不调 → 低通停在 22049，红；挂接时不设直通值（`attach` 里删 `frequency.value = …`）→ `initialHz` 是缺省的 350，红；
-  // `releaseLoaderSweep` 不调 `detachNow` → 不红（等价变异）：下一帧的 `tickLoaderSweep` 把已经直通的滤镜摘掉，可观察的状态与声音都没有差别；低通终点 1000 改成别的 → 终值断言红。
+  // 拔线：`scheduleEntry` 不调 → 低通停在 22049，红；挂接时不设直通值（`attach` 里删 `frequency.value = …`）→ `initialHz` 是缺省的 350，红；低通终点 1000 改成别的 → 终值断言红。
+  // `releaseLoaderSweep` 不调 `detachNow` → 红（副本 ×2，「放行之后滤镜已摘」）：进场曲线的低通停在 1000 Hz、不是直通值，每帧的 tick 摘不掉它，只有放行或退场才摘。钩子修复之前这一根是绿的（钩子只看 `chain`，放行时已清空）；修复后由 `loaderSweep.ts` 的 `hookChain` 与单测「放行之后钩子报告不在链上」守住（同一变异：修复前的钩子单测绿，修复后红，段 A2 实测）。
   test('低通 22049 → 1000（OutQuint，650 ms）、高通 300 → 0（线性，1250 ms）；挂接时是直通值；放行即摘', async ({ page }) => {
     // 钉住「刚起的 AudioContext 时钟前 80 ms 不前进」：加载页第一帧的 `detachSettled()` 读到 `now === 排程起点`。
     // 旧判据在这种读数下把还停在直通值 22049 的低通当成「已走完」摘掉，整段下扫一次也没响（16b2 实测）。
@@ -218,7 +218,7 @@ test.describe('16b 过渡屏：进场扫频读数（真实时钟）', () => {
 
 test.describe('16b 过渡屏：Esc 退场扫频（真实时钟）', () => {
   for (const delayMs of [0, 120, 240]) {
-    // 拔线：`scheduleExit` 不调 → Esc 之后滤镜不回落（终值仍是 1000 Hz），红；`exitLoaderSweep` 里 `setInterval` 不收尾 → `sweepAttached` 一直为真，但每帧的 `tickLoaderSweep`（PlayerLoader.svelte:303）通常先摘掉，只有它也没摘时才红（副本 ×10 ×3：26/30 绿、4/30 红）。
+    // 拔线：`scheduleExit` 不调 → Esc 之后滤镜不回落（终值仍是 1000 Hz），红；`exitLoaderSweep` 里的收尾间隔不收尾 → 只有每帧的 `tickLoaderSweep`（PlayerLoader.svelte:303）也没摘时才红（副本 ×10 ×3：26/30 绿、4/30 红）；间隔那一根的确定性覆盖见下面「加载页先卸载」那条用例。
     test(`进场 ${delayMs} ms 内按 Esc：不抛 NotSupportedError，300 ms 回到不生效并摘掉`, async ({ page }) => {
       await page.addInitScript(installSweepDetachProbe)
       const errors = await openFixture(page)
@@ -379,3 +379,81 @@ test.describe('16b 过渡屏：Esc 退场扫频（真实时钟）', () => {
     for (const row of result) expect(row.threw, `offset ${row.offsetMs} ms`).toBeNull()
   })
 })
+
+// D389-a 的间隔收尾那一根：加载页卸载之后，只剩 `exitLoaderSweep` 的收尾间隔能摘滤镜（`tickLoaderSweep` 只在加载页还在时每帧跑）。
+// 上面的 Esc 用例用真实时钟，加载页的退场与音频退场同时走完，每帧的 tick 通常先摘掉，间隔那一根只剩 4/30 红。
+// 这一条用手动时钟：Esc 之后在同一段同步代码里把加载页时钟推过退场，加载页在音频退场走完（300 ms）之前卸载；卸载时刻的音频时间由
+// MutationObserver 记下，要求早于 300 ms，否则这一次没测到要测的相位，重来（最多三次，每次写 annotation `unmount-late`）。
+// 拔线 `d389a-interval-never-finishes`（收尾间隔里的 `detachSettled` 与墙钟兜底都拿掉）：卸载之后没有任何路径摘滤镜，红。
+test.describe('16b 过渡屏：Esc 之后加载页先卸载（手动时钟）', () => {
+  test('进场中按 Esc，加载页在音频退场走完之前卸载：之后仍由收尾间隔把两个滤镜摘掉，摘掉那一刻在可听范围之外', async ({ page }) => {
+    await page.addInitScript(installSweepDetachProbe)
+    await installLoaderClock(page)
+    const errors = await openFixture(page)
+
+    let lateMs = Number.NaN
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (attempt > 1) await openLibraryWith(page, loaderOsz(DEFAULT_FIXTURE))
+      await page.evaluate(() => {
+        ;(window as unknown as { __owSweepDetach: unknown }).__owSweepDetach = {}
+      })
+      await startFromSelect(page)
+      await expect(loaderRoot(page)).toBeVisible({ timeout: 15_000 })
+      await expect.poll(() => sweepAttached(page), { timeout: 5_000, message: '进场时滤镜挂在链上' }).toBe(true)
+
+      // 同一段同步代码里：记下 Esc 时的音频时间，装上卸载观察器，发 Esc，再把加载页时钟推过退场（1000 ms，远超退场所需）。
+      // 加载页在下一帧卸载，那时音频退场还在走。
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          __owBiquads: BiquadFilterNode[]
+          __owLoaderClockState: { t: number }
+          __owEscSec?: number
+          __owUnmountSec?: number
+        }
+        const sweepQ = 20 * Math.log10(0.7)
+        let low: BiquadFilterNode | undefined
+        for (let i = w.__owBiquads.length - 1; i >= 0; i--) {
+          const node = w.__owBiquads[i]!
+          if (node.type === 'lowpass' && Math.abs(node.Q.value - sweepQ) < 1e-3) {
+            low = node
+            break
+          }
+        }
+        const ctx = low!.context
+        w.__owEscSec = ctx.currentTime
+        w.__owUnmountSec = undefined
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('[data-testid="player-loader"]') === null) {
+            w.__owUnmountSec = ctx.currentTime
+            observer.disconnect()
+          }
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        w.__owLoaderClockState.t += 1000
+      })
+      await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10_000 })
+      lateMs = await page.evaluate(() => {
+        const w = window as unknown as { __owEscSec?: number; __owUnmountSec?: number }
+        return ((w.__owUnmountSec ?? Number.NaN) - (w.__owEscSec ?? Number.NaN)) * 1000
+      })
+      if (lateMs < 300) break
+      test.info().annotations.push({
+        type: 'unmount-late',
+        description: `第 ${attempt} 次：加载页在 Esc 后 ${lateMs.toFixed(0)} ms 才卸载（≥ 300 ms，音频退场已走完）${attempt < 3 ? '，重来' : '，三次都晚'}`,
+      })
+    }
+    test.info().annotations.push({ type: 'unmount-timing', description: `加载页卸载距 Esc ${lateMs.toFixed(0)} ms（音频退场 300 ms）` })
+    expect(lateMs, '三次都没有在音频退场走完之前卸载（见 unmount-late 注解）').toBeLessThan(300)
+
+    // 卸载之后没有每帧的 tick：摘掉只能来自收尾间隔（或墙钟兜底）。
+    await expect.poll(() => sweepAttached(page), { timeout: 5_000, message: '加载页卸载之后，收尾间隔把两个滤镜摘掉' }).toBe(false)
+    const detach = await page.evaluate(() => (window as unknown as { __owSweepDetach: DetachRecord }).__owSweepDetach)
+    expect(detach.lowpass, '滤镜被摘时记到了低通').toBeDefined()
+    expect(detach.highpass, '滤镜被摘时记到了高通').toBeDefined()
+    expect(detach.lowpass?.hz ?? 0, '摘掉那一刻低通已经在可听上限（20 kHz）之上').toBeGreaterThanOrEqual(20000)
+    expect(detach.highpass?.hz ?? 99, '摘掉那一刻高通已经在可听下限（20 Hz）之下').toBeLessThan(20)
+    expect(errors).toEqual([])
+  })
+})
+
