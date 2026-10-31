@@ -3,7 +3,7 @@
 <html lang="zh">
   <head>
     <meta charset="utf-8" />
-    <title>Tokens · 判定色 5 档</title>
+    <title>Tokens · 判定色 7 档</title>
     <link rel="stylesheet" href="_tokens.css" />
     <style>
       body {
@@ -50,14 +50,17 @@
     </style>
   </head>
   <body>
-    <h1>判定色 5 档</h1>
+    <h1>判定色 7 档</h1>
     <p class="note">
       官方 <code>OsuColour.ForHitResult</code> 让 Miss 与 ComboBreak 共用同一个红（#ed1121）。这里刻意拆开：
       Miss = "这一下没打中"，ComboBreak = "连击被打断但这一下不一定是 miss"，给不同色相便于在 HUD/结算上
-      一眼区分这两类负反馈。5 档色值全部自定，逐档与官方 hex 均不相同。
+      一眼区分这两类负反馈。Perfect 与 Good 各与 Great、Ok 同色相、明度更高（对应官方 BlueLight 对 Blue、GreenLight 对 Green）。
+      7 档色值全部自定，逐档与官方 hex 均不相同。
     </p>
     <div class="row">
+      <div class="card"><div class="pop" style="background: var(--judgement-perfect)">PERFECT</div><div class="meta">官方 #99eeff</div></div>
       <div class="card"><div class="pop" style="background: var(--judgement-great)">GREAT</div><div class="meta">官方 #66ccff</div></div>
+      <div class="card"><div class="pop" style="background: var(--judgement-good)">GOOD</div><div class="meta">官方 #b3d944</div></div>
       <div class="card"><div class="pop" style="background: var(--judgement-ok)">OK</div><div class="meta">官方 #88b300</div></div>
       <div class="card"><div class="pop" style="background: var(--judgement-meh)">MEH</div><div class="meta">官方 #ffcc22</div></div>
       <div class="card"><div class="pop" style="background: var(--judgement-miss)">MISS</div><div class="meta">官方 #ed1121</div></div>
