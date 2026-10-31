@@ -42,16 +42,21 @@
 //     只进计数。三次判定的先后照官方 `DrawableHoldNote.cs`，两条路径不同，见 `judgeTailAndBody`。HP 的判定模拟也收这两条
 //     （`maxHits` 要等于实际判定数）；拟合的顶层物件另由 `buildLegacyDrainObjects` 照官方构造（一个长条一个），见 `buildDescriptors`。
 
-import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
+import type { Beatmap, HitSample } from '../../beatmap/types.ts'
 import { createMostValidObjectState, resetMostValidObjectState, resolveMostValidPiece, type MostValidObjectState, type MostValidPieceCandidate } from '../../audio/mostValidObject.ts'
-import { totalColumnsFromCircleSize, maniaStageSplit, columnFromX, type ManiaStageSplit } from './columns.ts'
+import { effectiveTotalColumnsFromCircleSize, totalColumnsFromCircleSize, maniaStageSplit, type ManiaStageSplit } from './columns.ts'
+import { toColumnObjects, type ColumnObject } from './columnObjects.ts'
 import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindowsMs } from './hitWindows.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor, type LegacyDrainObject } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
-import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, HitSamplePlayback, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
+import { deriveSlidingSamples } from '../hitSampleDerive.ts'
+
+/** 滑行音的声像位置：官方滑行音不设 `Balance`，居中（`panFor(0.5)` = 0）。见 `ManiaRuleset.emitSlidingLoops`。 */
+const SLIDING_LOOP_POSITION = 0.5
 import { ManiaScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { maniaHitWindowDifficultyMultiplierForMods, maniaHitWindowSpeedMultiplierForMods } from '../../mods/applyModsToBeatmap.ts'
 import { JudgementStack } from '../judgementStack.ts'
@@ -96,13 +101,23 @@ export interface ManiaHoldState {
   bodyBroken: boolean
   /** 供渲染层读取的可视状态：这一列此刻是否处于"正在按住"。 */
   isHolding: boolean
-  /** 28b 号票：同 `ManiaTapState.samples`——本 port 里长条头尾共用同一份（`ManiaHold` 只有一个
-   *  `samples` 字段，不像官方 `HoldNote` 区分头/尾各自的 `HitSampleInfo`,见 `getMostValidObject
-   *  Index` 调用点注释）。 */
+  /** 28b 号票：同 `ManiaTapState.samples`——长条自己的采样组（按键反馈的"整个长条"候选用它）。 */
   readonly samples: readonly HitSample[]
+  /** 20c 号票：头判定播放的采样（`HoldNote.GetNodeSamples(0)`，`HoldNote.cs:108`）。类型 128 与它的 `samples` 相同。 */
+  readonly headSamples: readonly HitSample[]
+  /** 20c 号票：尾判定播放的采样（`HoldNote.GetNodeSamples(Count-1)`，`HoldNote.cs:115`）。类型 128 恒为空；滑条行取 `nodeSamples` 末组。 */
+  readonly tailSamples: readonly HitSample[]
+  /** 20c 号票：这条长条是否发滑行音（`HoldNote.PlaySlidingSamples`，`PassThroughPatternGenerator.cs:38`）。 */
+  readonly playSlidingSamples: boolean
 }
 
 export type ManiaColumnObject = ManiaTapState | ManiaHoldState
+
+/** 20c 号票：一条滑行音长条（`playSlidingSamples` 为真），`loadBeatmap` 里列好；`samples` 是 `deriveSlidingSamples(hold.samples)`，每条只算一次。 */
+export interface SlidingHoldEntry {
+  readonly hold: ManiaHoldState
+  readonly samples: HitSamplePlayback[]
+}
 
 /** Adaptive Speed 的物件识别键——见 `ManiaRuleset.adaptivePrecedingEndTimes` 字段注释。 */
 function adaptiveTapKey(index: number): string {
@@ -137,6 +152,8 @@ export class ManiaRuleset implements ModeRuleset {
    *  能被单独读到、单独验证（`holdTailHitWindowsMs`）。 */
   private tailWindows: ManiaHitWindowsMs = odToManiaHitWindows(5)
   private split: ManiaStageSplit = { perStageColumns: 4, stageCount: 1, effectiveTotalColumns: 4 }
+  /** 转谱与游玩用的总列数：经 `effectiveTotalColumnsFromCircleSize`，与难度、满连击、选歌页是同一个函数。 */
+  private totalColumns = 4
 
   private objects: ManiaColumnObject[] = []
   private columnQueues: ManiaColumnObject[][] = []
@@ -189,6 +206,10 @@ export class ManiaRuleset implements ModeRuleset {
    *  `recomputeHoldingState` 的截断/前缀判定改用它,不再用原始 `timeMs`（修"旁路输入日志与
    *  判定栈用的时间键不一致"一条，见两处头注释）。 */
   private holdInputLog: Array<{ index: number; timeMs: number; deliveredAtMs: number; holding: boolean }> = []
+  /** 20c 号票：上一次发出 `active:true` 的滑行音长条（按 `ManiaHoldState.index`）。见 `emitSlidingLoops`。 */
+  private slidingLoopOn = new Set<number>()
+  /** 20c 号票：滑行音长条的列表，`loadBeatmap` 里列好，`emitSlidingLoops` 只扫它、不扫全部物件。 */
+  private slidingHoldList: SlidingHoldEntry[] = []
 
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.beatmapRef = beatmap
@@ -208,29 +229,36 @@ export class ManiaRuleset implements ModeRuleset {
     // （D118），开 EZ 时 `beatmap.difficulty.circleSize` 不再等于原谱 CS——这里读 `rawDifficulty` 是
     // 必须的，不再只是"按官方阶段取值"。回退到 `beatmap.difficulty` 只在调用方没传 `rawDifficulty`
     // （没有 mod 的单测）时才安全。
-    const totalColumnsFromCS = totalColumnsFromCircleSize((options?.rawDifficulty ?? beatmap.difficulty).circleSize)
-    this.split = maniaStageSplit(totalColumnsFromCS)
+    const circleSize = (options?.rawDifficulty ?? beatmap.difficulty).circleSize
+    // 总列数只经 `effectiveTotalColumnsFromCircleSize`（难度、满连击、选歌页用的也是它）。`split` 用拆分前的列数算，只为渲染的舞台切分。
+    this.totalColumns = effectiveTotalColumnsFromCircleSize(circleSize)
+    this.split = maniaStageSplit(totalColumnsFromCircleSize(circleSize))
 
     const objects: ManiaColumnObject[] = []
-    const columnQueues: ManiaColumnObject[][] = Array.from({ length: this.split.effectiveTotalColumns }, () => [])
+    const columnQueues: ManiaColumnObject[][] = Array.from({ length: this.totalColumns }, () => [])
+    // 20c 号票：转谱（单点/长条）与游玩、难度共用 `toColumnObjects`（`columnObjects.ts`），顺序与 `beatmap.hitObjects` 一一对应。
     let index = 0
-    for (const object of beatmap.hitObjects) {
-      const column = columnFromX(object.x, this.split.effectiveTotalColumns)
-      const unit = this.toColumnObject(object, column, index++)
+    for (const converted of toColumnObjects(beatmap, this.totalColumns)) {
+      const unit = this.toManiaColumnObject(converted, index++)
       objects.push(unit)
-      columnQueues[column]!.push(unit)
+      columnQueues[unit.column]!.push(unit)
     }
 
     this.objects = objects
     this.columnQueues = columnQueues
-    this.columnCursor = new Array(this.split.effectiveTotalColumns).fill(0)
+    this.columnCursor = new Array(this.totalColumns).fill(0)
     this.firstObjectTimeMs = beatmap.hitObjects.length > 0 ? beatmap.hitObjects[0]!.time : 0
-    this.mostValidStates = Array.from({ length: this.split.effectiveTotalColumns }, () => createMostValidObjectState())
+    this.mostValidStates = Array.from({ length: this.totalColumns }, () => createMostValidObjectState())
 
     this.totalCount = objects.reduce((sum, o) => sum + (o.kind === 'tap' ? 1 : 2), 0)
     this.judgedCount = 0
     this.judgementStack = new JudgementStack()
     this.holdInputLog = []
+    this.slidingLoopOn = new Set()
+    this.slidingHoldList = []
+    for (const o of objects) {
+      if (o.kind === 'hold' && o.playSlidingSamples) this.slidingHoldList.push({ hold: o, samples: deriveSlidingSamples(o.samples) })
+    }
 
     // 全中模拟：计分与 HP 各一份，都含身体与长条本身（见 `buildDescriptors`），满数才等于实际发出的判定数。
     this.scoreProcessor = new ManiaScoreProcessor()
@@ -330,13 +358,14 @@ export class ManiaRuleset implements ModeRuleset {
     this.adaptiveRatesForRewinding.delete(jr)
   }
 
-  private toColumnObject(object: HitObject, column: number, index: number): ManiaColumnObject {
-    if (object.kind === 'maniaHold') {
+  /** 20c 号票：把转谱好的列物件变成游玩状态（字段只加不改：单点、长条的既有字段语义不变）。 */
+  private toManiaColumnObject(converted: ColumnObject, index: number): ManiaColumnObject {
+    if (converted.kind === 'hold') {
       return {
         kind: 'hold',
-        column,
-        headTime: object.time,
-        tailTime: object.endTime,
+        column: converted.column,
+        headTime: converted.headTime,
+        tailTime: converted.tailTime,
         index,
         headJudged: false,
         headResult: null,
@@ -345,10 +374,13 @@ export class ManiaRuleset implements ModeRuleset {
         bodyJudged: false,
         bodyBroken: false,
         isHolding: false,
-        samples: object.samples,
+        samples: converted.samples,
+        headSamples: converted.headSamples,
+        tailSamples: converted.tailSamples,
+        playSlidingSamples: converted.playSlidingSamples,
       }
     }
-    return { kind: 'tap', column, time: object.time, index, judged: false, result: null, samples: object.samples }
+    return { kind: 'tap', column: converted.column, time: converted.time, index, judged: false, result: null, samples: converted.samples }
   }
 
   /** 按判定发生时刻（头=开始时间，尾=结束时间）排序——mania 多列同时出判定是常态，`ScoreProcessor`/
@@ -410,6 +442,43 @@ export class ManiaRuleset implements ModeRuleset {
       this.passiveBatch = null
     }
     batch.flush(null, trackTimeMs, trackTimeMs)
+    this.emitSlidingLoops()
+  }
+
+  /**
+   * 20c 号票：滑行音的循环状态（官方 `DrawableHoldNote.updateSlidingSample` 由 `isHolding` 驱动，且只在
+   * `PlaySlidingSamples` 为真时播，`DrawableHoldNote.cs:376-382`；`isHolding` 在 `:216`/`:232` 每帧由 `Result` 推出）。
+   *
+   * 只为 `playSlidingSamples` 的长条发 `kind:'loop'`，`loopId` = `hold-${index}`（每条长条唯一，与 osu! 的 `slider-${index}`
+   * 同一形状）。按住的每一次推进都发 `active:true`（`SamplePlayer.setLoopState` 对已经在响的循环音只更新声像，幂等）；
+   * 松手或尾判完（`isHolding` 被清掉）那一次发 `active:false`，之后不再发。没有 osu! 的 sweep 条件（`OsuRuleset.ts:792/:802`）：
+   * 长条的开关只由按键与判定驱动，不按时间分拆。类型 128 不进这里（`playSlidingSamples` 为假，循环音不进入播放）。
+   *
+   * `slidingLoopOn` 记住上一次发出的是不是 `active:true`：按住或刚松开的长条才有事件，其余不发。跳转与暂停之后，
+   * 仍按住的长条在下一次推进时重新发 `active:true`（`SamplePlayer.stopAllLoopsInternal` 会清空注册表，见 `seekTo`）。
+   *
+   * 声像：官方 `updateSlidingSample` 从不写 `slidingSample.Balance`（只有 `DrawableHitObject.PlaySamples` 写，
+   * `DrawableHitObject.cs:612-619`，而长条的 `PlaySamples` 是空的，`DrawableHoldNote.cs:203-206`），所以滑行音居中，
+   * 位置取 0.5。音量下限：官方 `MinimumSampleVolume = MINIMUM_SAMPLE_VOLUME`（`DrawableHoldNote.cs:117`），本仓
+   * `SamplePlayer.#startLoopSample` 对每条循环音都调 `effectiveSampleVolume`（下限 5%）。
+   *
+   * 扫的是 `slidingHoldList`（`loadBeatmap` 里列好的滑行长条，每条的派生采样也在那时算好），不扫全部物件。
+   */
+  private emitSlidingLoops(): void {
+    if (!this.soundListener) return
+    for (const { hold: o, samples } of this.slidingHoldList) {
+      const wasOn = this.slidingLoopOn.has(o.index)
+      if (!o.isHolding && !wasOn) continue
+      if (o.isHolding) this.slidingLoopOn.add(o.index)
+      else this.slidingLoopOn.delete(o.index)
+      this.soundListener({
+        kind: 'loop',
+        loopId: `hold-${o.index}`,
+        active: o.isHolding,
+        samples,
+        position: SLIDING_LOOP_POSITION,
+      })
+    }
   }
 
   private advanceNow(trackTimeMs: number): void {
@@ -469,8 +538,14 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   applyInput(input: ManiaInputEvent): void {
+    this.applyInputNow(input)
+    // 20c 号票：按下或松开之后，滑行音的循环状态跟着 `isHolding` 立刻变（不等下一帧 advance）。
+    this.emitSlidingLoops()
+  }
+
+  private applyInputNow(input: ManiaInputEvent): void {
     const { column, action, timeMs } = input
-    if (column < 0 || column >= this.split.effectiveTotalColumns) return
+    if (column < 0 || column >= this.totalColumns) return
     this.sweepPassiveBefore(timeMs)
     // 26c 号票：每一次输入先经 `deliveryKeyMs()` 算出投递键——`holdInputLog` 记的就是这个值，
     // 不是原始 `timeMs`，见该字段注释。
@@ -669,11 +744,9 @@ export class ManiaRuleset implements ModeRuleset {
         hold.tailResult = null
         this.judgedCount--
       },
-      // 28b-fix 号：尾恒为空——官方 `HoldNote.CreateDefaultNodeSamples`（未被 `ManiaBeatmapConverter`/
-      // `ConvertHitObjectParser` 覆写,mania 长条不是 `IHasPathWithRepeats`,永远吃不到 `NodeSamples`
-      // 赋值）：`[obj.Samples, []]`——节点 0（头）拿物件自己的采样,节点 1（尾,`NodeSamples.Count-1`）
-      // 恒为空表。
-      [],
+      // 20c 号票：尾拿 `NodeSamples` 的末组（`HoldNote.cs:115`）。类型 128 的末组是 `CreateDefaultNodeSamples` 的
+      // 空表（`HoldNote.cs:140-144`），所以尾照旧无声；滑条来的长条末组是滑条的尾节点采样，尾判定时响。
+      hold.tailSamples,
       hold.column,
     )
 
@@ -876,8 +949,8 @@ export class ManiaRuleset implements ModeRuleset {
         hold.headResult = null
         this.judgedCount--
       },
-      // 28b-fix 号：头拿物件自己的采样（`CreateDefaultNodeSamples` 节点 0 = `obj.Samples`）。
-      hold.samples,
+      // 20c 号票：头拿 `NodeSamples` 的首组（`HoldNote.cs:108`）；类型 128 的首组就是物件自己的采样（`CreateDefaultNodeSamples`）。
+      hold.headSamples,
       hold.column,
     )
     // 头判定不会让长条整体离开游标——尾还没判定，见 loadBeatmap 里 columnQueues 的排队策略。
@@ -923,7 +996,7 @@ export class ManiaRuleset implements ModeRuleset {
     // 28b-fix 号：`SamplePlaybackPosition`（`DrawableManiaHitObject.cs:29-36`）=
     // `HitObject.Column / playfield.TotalColumns`——不是 `triggerColumnFeedback` 那条
     // `(effectiveTotalColumns-1)` 公式（那条公式本身也已经改成不声像,见该方法注释）。
-    const position = this.split.effectiveTotalColumns > 0 ? column / this.split.effectiveTotalColumns : 0.5
+    const position = this.totalColumns > 0 ? column / this.totalColumns : 0.5
     this.soundListener?.({ kind: 'judgement', result: jr, samples: isHit(jr.type) ? samples : [], position })
     if (adaptiveKey !== undefined && jr.hasHitWindows) {
       this.feedAdaptiveSpeed(jr, adaptiveKey, jr.endTimeMs, jr.timeOffsetMs, jr.type)
@@ -1067,7 +1140,7 @@ export class ManiaRuleset implements ModeRuleset {
    * 见 `judgeTailAndBody` 同一份 `CreateDefaultNodeSamples` 引用）——即头判完之后按键**不发声**，
    * 不是继续播头的采样。改用 `resolveMostValidPiece` 接入 `src/audio/mostValidObject.ts` 的
    * 嵌套层：候选整体判完（`allJudged`）才退回候选自己的 `samples`；未判完时按嵌套（头=
-   * headTime/hold.samples，尾=tailTime/[]）取"最早一个尚未结束"的那个。tap 没有嵌套，`nested`
+   * headTime/headSamples，尾=tailTime/tailSamples）取"最早一个尚未结束"的那个。tap 没有嵌套，`nested`
    * 省略即可（恒退回 `value`）。
    */
   private triggerColumnFeedback(column: number, timeMs: number): void {
@@ -1082,10 +1155,10 @@ export class ManiaRuleset implements ModeRuleset {
         : {
             timeMs: o.headTime,
             allJudged: o.tailJudged,
-            value: o.samples,
+            value: o.headSamples,
             nested: [
-              { endTimeMs: o.headTime, value: o.samples },
-              { endTimeMs: o.tailTime, value: [] },
+              { endTimeMs: o.headTime, value: o.headSamples },
+              { endTimeMs: o.tailTime, value: o.tailSamples },
             ],
           },
     )
@@ -1097,6 +1170,7 @@ export class ManiaRuleset implements ModeRuleset {
   dispose(): void {
     this.beatmapRef = null
     this.objects = []
+    this.slidingHoldList = []
     this.columnQueues = []
     this.columnCursor = []
     this.judgedCount = 0
@@ -1125,6 +1199,11 @@ export class ManiaRuleset implements ModeRuleset {
   /** 渲染器只读消费——同 `OsuRuleset.circleStates` 的接线方式。 */
   get columnObjects(): readonly ManiaColumnObject[] {
     return this.objects
+  }
+
+  /** 20c 号票：滑行音长条的列表（只读）。单测用它核对「只列滑行长条」与「派生采样只算一次」。 */
+  get slidingHolds(): readonly SlidingHoldEntry[] {
+    return this.slidingHoldList
   }
 
   /** 22h-2：当前连击（`ScoreProcessor.Combo`），无分配。HD / FI 的覆盖量与 FL 的尺寸缩放读它；`getScoreState()` 每次返回新对象，不能每帧调用。 */

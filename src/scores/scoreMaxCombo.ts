@@ -1,11 +1,18 @@
 import type { Beatmap } from '../beatmap/types.ts'
 import type { DifficultyAttributes } from '../difficulty/types.ts'
 import { calculateDifficulty } from '../difficulty/workerClient.ts'
+import { toColumnObjects } from '../modes/mania/columnObjects.ts'
+import { effectiveTotalColumnsFromCircleSize } from '../modes/mania/columns.ts'
 
-/** mania 的满分连击：与 `ManiaRuleset` 同口径，长条头尾各一次判定，其余物件各一次。 */
+/**
+ * mania 的满分连击：与 `ManiaRuleset.totalCount` 同口径——转谱后的每个长条头尾各一次判定，单点一次。
+ * 列数只决定列号、不影响物件个数，这里传的列数与 `ManiaRuleset` 同一个函数算出（`effectiveTotalColumnsFromCircleSize`）。
+ */
 export function maniaAchievableCombo(beatmap: Beatmap): number {
   let combo = 0
-  for (const object of beatmap.hitObjects) combo += object.kind === 'maniaHold' ? 2 : 1
+  for (const object of toColumnObjects(beatmap, effectiveTotalColumnsFromCircleSize(beatmap.difficulty.circleSize))) {
+    combo += object.kind === 'hold' ? 2 : 1
+  }
   return combo
 }
 

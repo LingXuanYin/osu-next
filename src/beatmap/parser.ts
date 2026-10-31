@@ -838,12 +838,20 @@ function buildHitSamples(soundType: number, bank: RawSampleBankInfo, controlPoin
   return samples
 }
 
-function sliderDurationMs(beatmap: Beatmap, raw: RawHitObject): number {
+/**
+ * 滑条一次完整行程的时长（毫秒）。解析器的 `finalizeHitObject` 与 mania 转谱（`modes/mania/columnObjects.ts`）共用，
+ * 只读这四个字段；官方对应 `ConvertSlider.cs:41-46,66-73`（`SpanCount × Distance / Velocity`）。
+ */
+export function sliderDurationMs(
+  beatmap: Beatmap,
+  raw: Pick<RawHitObject, 'time' | 'controlPoints' | 'expectedDistance' | 'slides'>,
+  options: { optimiseCatmull?: boolean } = {},
+): number {
   const timingPoint = beatmap.controlPoints.timingPointAt(raw.time)
   const difficultyPoint = beatmap.controlPoints.difficultyPointAt(raw.time)
   const scoringDistance = 100 * beatmap.difficulty.sliderMultiplier * difficultyPoint.sliderVelocity
   const velocity = scoringDistance / timingPoint.beatLength
-  const geometry = computeSliderGeometry(raw.controlPoints ?? [], raw.expectedDistance ?? null)
+  const geometry = computeSliderGeometry(raw.controlPoints ?? [], raw.expectedDistance ?? null, { optimiseCatmull: options.optimiseCatmull === true })
   if (velocity <= 0 || !Number.isFinite(velocity)) return 0
   return ((raw.slides ?? 1) * geometry.distance) / velocity
 }
@@ -1026,12 +1034,23 @@ function stableSortByTime(objects: RawHitObject[]): RawHitObject[] {
   return objects.map((obj, index) => ({ obj, index })).sort((a, b) => a.obj.time - b.obj.time || a.index - b.index).map((entry) => entry.obj)
 }
 
-/** 谱面里最后一个物件结束的时刻——不一定等于最后一个物件的开始时刻，见 mania-last-object-not-latest.osu。 */
+/**
+ * 谱面里最后一个物件结束的时刻——不一定等于最后一个物件的开始时刻，见 mania-last-object-not-latest.osu。
+ * 官方 `IBeatmap.GetLastObjectTime()` = `HitObjects.Max(h => h.GetEndTime())`（`IBeatmap.cs:179`）：滑条的结束是起点加一次
+ * 完整行程（`sliderDurationMs`，与 `finalizeHitObject` 同一个函数），转盘与长条取 `endTime`，单点取起点。
+ * 取真最大值，不从 0 起算（物件全在负时刻时结果为负）。没有物件时为 0（调用方都先判了空；结束时刻全是 NaN 时也返回 0，不返回 -Infinity）。
+ */
 export function getLastObjectTime(beatmap: Beatmap): number {
-  let latest = 0
+  let latest = Number.NEGATIVE_INFINITY
   for (const obj of beatmap.hitObjects) {
-    const end = obj.kind === 'spinner' || obj.kind === 'maniaHold' ? obj.endTime : obj.time
+    // osu 的滑条照官方开 OptimiseCatmull（12c 调用方普查「游玩时长」那一处；catch 的 JuiceStream、taiko 与解析层不开）。
+    const end =
+      obj.kind === 'spinner' || obj.kind === 'maniaHold'
+        ? obj.endTime
+        : obj.kind === 'slider'
+          ? obj.time + sliderDurationMs(beatmap, obj, { optimiseCatmull: beatmap.general.mode === 'osu' })
+          : obj.time
     if (end > latest) latest = end
   }
-  return latest
+  return latest === Number.NEGATIVE_INFINITY ? 0 : latest
 }

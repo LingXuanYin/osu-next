@@ -1,5 +1,5 @@
-// mania autoplay：`ManiaRuleset.columnObjects` 已经是判定要用的最终列号/时刻（`loadBeatmap` 内部
-// `columnFromX(object.x, split.effectiveTotalColumns)` 的产出），这里只读它、不重新推一遍列换算
+// mania autoplay：`ManiaRuleset.columnObjects` 已经是判定要用的最终列号/时刻（`loadBeatmap` 经 `toColumnObjects`
+// （`src/modes/mania/columnObjects.ts`）转谱，列号由其中的 `columnFromX(object.x, split.effectiveTotalColumns)` 定），这里只读它、不重新推一遍列换算
 // ——重新推一遍是"凭合理推断官方行为"的同类风险：任何 mods/CS 换算上的差异都会让本模块算出的列号
 // 和真正判定用的列号对不上，而"直接读判定核心自己已经算好的值"从根上排除了这种分叉。
 //

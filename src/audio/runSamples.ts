@@ -16,7 +16,10 @@
 //   taiko   `TaikoRuleset.triggerDrumFeedback`：鼓面按键反馈派生自「最合适物件」的 `samples`——centre 基础 hitnormal、
 //           rim 基础 hitclap，强击再叠 hitfinish/hitwhistle，所以四个名字各派生一份（`deriveTaikoDrumSample`）。
 //           判定事件本身 `samples: []`，物件自己的采样不直接发声。
-//   mania   `ManiaRuleset.ts`：tap/长条头的 `samples`（判定与 `triggerColumnFeedback` 共用同一组）；长条尾恒为空。
+//   mania   `ManiaRuleset.ts`：tap 的 `samples`；长条（类型 128 与原生谱面里的滑条行）的 `samples`（按键反馈的"整个长条"候选）；
+//           滑条行另有头采样（`nodeSamples[0]`，头判定）、尾采样（`nodeSamples` 末组，尾判定）与滑行音 `sliderslide`
+//           （`deriveSlidingSamples`，循环音）。类型 128 的尾恒为空、不发滑行音。规则只有一份：`columnObjects.ts` 的 `columnSamples`，
+//           `toColumnObjects` 也调它。
 //
 // 谓词与「mania + 用户皮肤时丢弃分层采样」不在这里镜像——那是 `SamplePlayer` 内部状态（`hasUserSkin`），由
 // `SamplePlayer.#isSilencedLayered` 与 `playHitSamples`/`playWhiffSamples` 共用。
@@ -35,6 +38,7 @@ import {
 } from '../modes/hitSampleDerive.ts'
 import { bananaSamples, toDropletSamples } from '../modes/catch/convert.ts'
 import { deriveTaikoDrumSample } from '../modes/taiko/TaikoRuleset.ts'
+import { columnSamples } from '../modes/mania/columnObjects.ts'
 
 const TAIKO_DRUM_NAMES: readonly HitSampleName[] = ['hitnormal', 'hitclap', 'hitfinish', 'hitwhistle']
 
@@ -87,9 +91,16 @@ export function enumerateRunSamples(hitObjects: readonly HitObject[], mode: Rule
           add(deriveSpinnerBonusMaxSample(object.samples))
         }
         break
-      case 'mania':
-        addAll(object.samples)
+      case 'mania': {
+        // 转谱的采样规则只有一份（`columnSamples`，`toColumnObjects` 也调它）：物件采样、头、尾；滑行音派生自物件采样，只有滑条行为真。
+        // 类型 128 与单点的头就是物件采样（`add` 按解析键去重，不会播两次），尾为空。
+        const sampling = columnSamples(object)
+        addAll(sampling.samples)
+        addAll(sampling.headSamples)
+        addAll(sampling.tailSamples)
+        if (sampling.playSlidingSamples) addAll(deriveSlidingSamples(sampling.samples))
         break
+      }
     }
   }
   return [...out.values()]

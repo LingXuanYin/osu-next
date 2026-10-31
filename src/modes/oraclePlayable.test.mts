@@ -30,7 +30,7 @@ import { TaikoRuleset } from './taiko/TaikoRuleset.ts'
 import { odToTaikoHitWindows } from './taiko/hitWindows.ts'
 import { CatchRuleset } from './catch/CatchRuleset.ts'
 import { ManiaRuleset } from './mania/ManiaRuleset.ts'
-import { totalColumnsFromCircleSize } from './mania/columns.ts'
+import { effectiveTotalColumnsFromCircleSize, totalColumnsFromCircleSize } from './mania/columns.ts'
 import { OsuRuleset } from './osu/OsuRuleset.ts'
 
 const REPO_ROOT = new URL('../../', import.meta.url)
@@ -243,7 +243,7 @@ for (const job of maniaJobs.filter((j) => !isConvert(j))) {
     const played = applyModsToBeatmap(raw, mods)
     const ruleset = new ManiaRuleset()
     ruleset.loadBeatmap(played, { mods, rawDifficulty: raw.difficulty })
-    assert.equal(job.stages, 1, '前提：单 stage')
+    assert.equal(job.stages, totalColumnsFromCircleSize(raw.difficulty.circleSize) > 10 ? 2 : 1, '前提：舞台数由原谱 CS 决定')
     assert.equal(ruleset.stageSplit.effectiveTotalColumns, job.columns, '列数')
     const ours = ruleset.columnObjects
     assert.equal(ours.length, job.objects.length, '物件数')
@@ -322,6 +322,6 @@ test('EZ：四个 ruleset 都有 oracle 的 EZ 作业，官方的 CS / AR 是原
     const ruleset = new ManiaRuleset()
     ruleset.loadBeatmap(played, { mods: ['EZ'], rawDifficulty: raw.difficulty })
     assert.equal(ruleset.stageSplit.effectiveTotalColumns, job.columns, '列数等于官方')
-    assert.equal(ruleset.stageSplit.effectiveTotalColumns, totalColumnsFromCircleSize(raw.difficulty.circleSize), '列数读原谱 CS')
+    assert.equal(ruleset.stageSplit.effectiveTotalColumns, effectiveTotalColumnsFromCircleSize(raw.difficulty.circleSize), '列数读原谱 CS（经双舞台拆分）')
   }
 })
