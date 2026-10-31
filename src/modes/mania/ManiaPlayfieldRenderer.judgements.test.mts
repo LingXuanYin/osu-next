@@ -1,6 +1,6 @@
 // 20h 段 3：mania 判定字的渲染器接线（node --test，不开浏览器）。
 // seam：`ManiaRuleset.judgementCount` / `judgementAt`（入栈带列号）、渲染器的读数钩子 `window.__owManiaJudgements`、
-// 导入皮肤的 `skin.ini` `Hit*` 自定义名、令牌色（`cssHslToPixi` 与 `create()` 读出的颜色）、层级（读子节点下标）。
+// 导入皮肤的 `skin.ini` `Hit*` 自定义名、令牌色（`create()` 读出的颜色，经画布归一化 `cssColourToPixi`）、层级（读子节点下标）。
 // 期望值照 `.scratch/rebuild/lane-reports-2026-10-01/20h-evidence/seg1/notes-03-design.txt` §2 的算式手写，不 import 被测函数的中间结果。
 // 测试画布 960×540：gameScale = min(960/1024, 540/768) = 0.703125，偏移 (120, 0)。Down 判定线 = 768 − 150 = 618，Up 判定线 = 150。
 
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { Container } from 'pixi.js'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { ManiaRuleset } from './ManiaRuleset.ts'
-import { ManiaPlayfieldRenderer, cssHslToPixi, type ManiaJudgementReading } from './ManiaPlayfieldRenderer.ts'
+import { ManiaPlayfieldRenderer, type ManiaJudgementReading } from './ManiaPlayfieldRenderer.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { buildVisibilityConfig } from '../../mods/visibility.ts'
 import { installManiaStubs, withManiaSkin, createManiaRenderer, fakePng, settleTextures } from './maniaRendererTestKit.mts'
@@ -84,6 +84,41 @@ function readJudgements(): readonly ManiaJudgementReading[] {
   return fn()
 }
 
+/**
+ * 画布桩（`cssColourToPixi` 的 `document.createElement('canvas').getContext('2d')`）：只认表里的写法，读回表里给的规范串；
+ * 认不出的赋值被忽略、保留上一次的 `fillStyle`，与真画布一致。表里的值是浏览器对这些写法的读回（hsl 换算按 CSS Color 4，
+ * 由 `.tmp/20h/scripts/hsl-check.mjs` 核过；hex 读回为小写）。
+ */
+const CANVAS_READBACK: Readonly<Record<string, string>> = {
+  '#000001': '#000001',
+  '#000002': '#000002',
+  'hsl(255 75% 68%)': '#8f70eb',
+  'hsl(150 55% 42%)': '#30a66b',
+  '#8f70eb': '#8f70eb',
+}
+
+/** 换上一份 `document`：`createElement('canvas')` 给出上面的画布桩，其余字段沿用 kit 的 document。只在 `body` 期间生效（`create()` 读令牌时要它在）。 */
+async function withCanvasDocument<T>(readback: Readonly<Record<string, string>>, body: () => Promise<T>): Promise<T> {
+  const g = globalThis as unknown as { document: Record<string, unknown> }
+  const saved = g.document
+  const ctx = {
+    current: '#000000',
+    get fillStyle(): string {
+      return this.current
+    },
+    set fillStyle(value: string) {
+      const normal = readback[value]
+      if (normal !== undefined) this.current = normal
+    },
+  }
+  g.document = { ...saved, createElement: () => ({ width: 1, height: 1, getContext: () => ctx }) }
+  try {
+    return await body()
+  } finally {
+    g.document = saved
+  }
+}
+
 /** 装桩（kit 的四处），再补两处：`getComputedStyle` 读给定的令牌（没给的是空串），`document.fonts` 立即完成（Node 里没有字体）并把每次 load 的字体串记进返回值的 `fontLoads`（断言字重用）。两处都在 `t.after` 里还原。 */
 function setupStubs(t: TestContext, tokens: Readonly<Record<string, string>> = {}) {
   const kit = installManiaStubs(t)
@@ -129,13 +164,6 @@ test('ManiaRuleset.judgementAt：入栈带列号；越界与负下标为 undefin
   assert.equal(r.judgementAt(-1), undefined)
   r.seekTo(900)
   assert.equal(r.judgementCount, 0)
-})
-
-test('cssHslToPixi：令牌的 hsl() 写法换成 Pixi 颜色；Great 的 hsl(255 75% 68%) 就是 app.css 注释里的 #8f70eb；不认识的写法返回 null', () => {
-  assert.equal(cssHslToPixi('hsl(255 75% 68%)'), 0x8f70eb)
-  assert.equal(cssHslToPixi(' hsl(255, 75%, 68%) '), 0x8f70eb)
-  assert.equal(cssHslToPixi('#8f70eb'), null)
-  assert.equal(cssHslToPixi('rgb(1, 2, 3)'), null)
 })
 
 test('Argon Perfect：件的位置、alpha、子件 scale、环与 notes-03 §2(c) 一致；800 ms 后隐藏', async (t) => {
@@ -184,11 +212,9 @@ test('Argon Perfect：件的位置、alpha、子件 scale、环与 notes-03 §2(
       if (age === 400) assert.ok(close(j.alpha * ring.alpha, 0.03888, 1e-4), `有效 alpha(400) 应为 0.03888，实际 ${j.alpha * ring.alpha}`)
     }
   }
-  // +800：生存期到了，件隐藏（读数里还在，visible 为假）。
+  // +800：生存期到了，件隐藏；读数只列可见的件，所以这一刻读数为空（段 4 修复轮 F2：钩子列的是每舞台可见的件）。
   renderer.render(r, 1800)
-  const gone = readJudgements()
-  assert.equal(gone.length, 1)
-  assert.equal(gone[0]!.visible, false)
+  assert.deepEqual(readJudgements(), [], '寿命到了，不应有可见的判定件')
 })
 
 test('Argon Up：件的中心是判定线的镜像（150）再 +180（ArgonJudgementPiece.cs:56-60）', async (t) => {
@@ -331,13 +357,14 @@ test('旧版皮肤：skin.ini 的 ScorePosition 300（×1.6 = 768 框架的 480�
   renderer.setJudgementRandomSource(sequenceRandom(Array.from({ length: 16 }, () => 0.5)))
   const r = rulesetOf(TAP_COL0_AT_1000)
   pressPerfectAt1000(r)
-  renderer.render(r, 1000)
+  // 旧版件在 0 ms 的 alpha 为 0（OutQuad(0)）：钩子只列 alpha > 0 的可见件，所以取 1 ms（段 4 修复轮 F2）。位置与 0 ms 无关（旧版 offsetY 恒为 0）。
+  renderer.render(r, 1001)
   const down = readJudgements()[0]!
   assert.equal(down.family, 'legacy')
   assert.ok(close(down.y, py(480)), `Down y=${down.y}，应为 480×GS=${py(480)}`)
   assert.ok(close(down.x, CENTRE_X_4K))
   renderer.setJudgementDirection('up')
-  renderer.render(r, 1000)
+  renderer.render(r, 1001)
   const up = readJudgements()[0]!
   assert.ok(close(up.y, py(288)), `Up y=${up.y}，应为 288×GS=${py(288)}`)
 })
@@ -350,10 +377,10 @@ test('旧版皮肤：ScorePosition 200（×1.6 = 320）时 Down 的中心 y = 32
   renderer.setJudgementRandomSource(sequenceRandom(Array.from({ length: 16 }, () => 0.5)))
   const r = rulesetOf(TAP_COL0_AT_1000)
   pressPerfectAt1000(r)
-  renderer.render(r, 1000)
+  renderer.render(r, 1001) // 1 ms：旧版件 0 ms 时 alpha 为 0，不可见（见上一条）。
   assert.ok(close(readJudgements()[0]!.y, py(320)), `Down y 应为 320×GS=${py(320)}，实际 ${readJudgements()[0]!.y}`)
   renderer.setJudgementDirection('up')
-  renderer.render(r, 1000)
+  renderer.render(r, 1001)
   assert.ok(close(readJudgements()[0]!.y, py(448)), `Up y 应为 448×GS=${py(448)}，实际 ${readJudgements()[0]!.y}`)
 })
 
@@ -365,9 +392,12 @@ test('旧版 Hit 的动画：子件 scale 0.8→1→0.85→0.7→0.4、件 alpha
   renderer.setJudgementRandomSource(sequenceRandom(Array.from({ length: 16 }, () => 0.5)))
   const r = rulesetOf(TAP_COL0_AT_1000)
   pressPerfectAt1000(r)
-  // 期望 (age → 子件 scale, 件 alpha)：0→0.8,1；10→0.9,0.75；40→0.85,1；80→0.7,1；200→0.625,0.75；220 之后隐藏。
+  // 期望 (age → 子件 scale, 件 alpha)：10→0.85,0.75；40→0.85,1；80→0.7,1；200→0.625,0.75；220 之后隐藏。
+  // 0 ms 的 alpha 为 0（OutQuad(0)），钩子只列 alpha > 0 的件，所以 0 ms 读数为空；取 1 ms 作为起点（0.8 + 0.2·(1/40)，alpha OutQuad(1/20)）。
+  renderer.render(r, 1000)
+  assert.deepEqual(readJudgements(), [], '0 ms 的 alpha 为 0：不可见，读数为空')
   const cases: Array<[number, number, number]> = [
-    [0, 0.8, 0],
+    [1, 0.8 + 0.2 * (1 / 40), outQuad(1 / 20)],
     [10, 0.8 + 0.2 * (10 / 40), 0.5 * 1.5],
     [40, 0.85, 1],
     [60, 0.85 + (0.7 - 0.85) * (20 / 40), 1],
@@ -383,7 +413,7 @@ test('旧版 Hit 的动画：子件 scale 0.8→1→0.85→0.7→0.4、件 alpha
     assert.ok(close(j.x, CENTRE_X_4K))
   }
   renderer.render(r, 1220)
-  assert.equal(readJudgements()[0]!.visible, false)
+  assert.deepEqual(readJudgements(), [], '220 ms 之后不再显示，读数为空')
 })
 
 test('旧版 Miss：子件 scale 1.2→1（100 ms Out），转角 = 随机角 × OutQuad(t/100)（LegacyManiaJudgementPiece.cs:82-86）', async (t) => {
@@ -397,7 +427,7 @@ test('旧版 Miss：子件 scale 1.2→1（100 ms Out），转角 = 随机角 ×
   r.advance(1400)
   const missProcessedMs = 1000 + r.hitWindowsMs.meh
   const angle = -5.73 + 11.46 * 0.75
-  for (const age of [0, 50, 100]) {
+  for (const age of [1, 50, 100]) {
     renderer.render(r, missProcessedMs + age)
     const j = readJudgements()[0]!
     assert.equal(j.result, HitResult.Miss)
@@ -421,7 +451,7 @@ test('导入皮肤：Hit300g 的自定义文件名生效，帧图按 50 ms 换�
   await settleTextures()
   pressPerfectAt1000(r)
   const expectFrame: Array<[number, number]> = [
-    [0, 0],
+    [1, 0],
     [49, 0],
     [50, 1],
     [99, 1],
@@ -455,18 +485,36 @@ test('导入皮肤缺这一档的图：仍是旧版件的位置与动画，只�
 
 test('判定色：create() 从 --judgement-* 令牌读出，文字 tint 与令牌色一致（裁定 1）', async (t) => {
   const { onCleanup } = setupStubs(t, { '--judgement-great': 'hsl(255 75% 68%)', '--judgement-ok': 'hsl(150 55% 42%)' })
-  const renderer = await createManiaRenderer(CANVAS_W, CANVAS_H)
-  onCleanup(() => renderer.dispose())
-  renderer.setJudgementRandomSource(sequenceRandom(Array.from({ length: 16 }, () => 0.5)))
-  const r = rulesetOf(TAP_COL0_AT_1000)
-  // 偏移在 Perfect 与 Great 之间的中点：是 Great，不是 Perfect。
-  const offset = (r.hitWindowsMs.perfect + r.hitWindowsMs.great) / 2
-  r.advance(1000 + offset)
-  r.applyInput({ column: 0, action: 'press', timeMs: 1000 + offset })
-  assert.equal(r.judgementAt(0)!.result.type, HitResult.Great)
-  renderer.render(r, 1000 + offset)
-  const j = readJudgements()[0]!
-  assert.equal(j.tint, 0x8f70eb)
+  await withCanvasDocument(CANVAS_READBACK, async () => {
+    const renderer = await createManiaRenderer(CANVAS_W, CANVAS_H)
+    onCleanup(() => renderer.dispose())
+    renderer.setJudgementRandomSource(sequenceRandom(Array.from({ length: 16 }, () => 0.5)))
+    const r = rulesetOf(TAP_COL0_AT_1000)
+    // 偏移在 Perfect 与 Great 之间的中点：是 Great，不是 Perfect。
+    const offset = (r.hitWindowsMs.perfect + r.hitWindowsMs.great) / 2
+    r.advance(1000 + offset)
+    r.applyInput({ column: 0, action: 'press', timeMs: 1000 + offset })
+    assert.equal(r.judgementAt(0)!.result.type, HitResult.Great)
+    renderer.render(r, 1000 + offset)
+    const j = readJudgements()[0]!
+    assert.equal(j.tint, 0x8f70eb)
+  })
+})
+
+test('判定色：令牌是生产构建压成的 #rrggbb 时，画布归一化后仍得到令牌色（段 4 修复轮 F2 的回归：旧解析器把它回落成白色）', async (t) => {
+  const { onCleanup } = setupStubs(t, { '--judgement-great': '#8f70eb' })
+  await withCanvasDocument(CANVAS_READBACK, async () => {
+    const renderer = await createManiaRenderer(CANVAS_W, CANVAS_H)
+    onCleanup(() => renderer.dispose())
+    renderer.setJudgementRandomSource(sequenceRandom(Array.from({ length: 16 }, () => 0.5)))
+    const r = rulesetOf(TAP_COL0_AT_1000)
+    const offset = (r.hitWindowsMs.perfect + r.hitWindowsMs.great) / 2
+    r.advance(1000 + offset)
+    r.applyInput({ column: 0, action: 'press', timeMs: 1000 + offset })
+    assert.equal(r.judgementAt(0)!.result.type, HitResult.Great)
+    renderer.render(r, 1000 + offset)
+    assert.equal(readJudgements()[0]!.tint, 0x8f70eb)
+  })
 })
 
 test('层级：判定层在音符与遮罩之上、FL 之下（票面「订正（20j 第一阶段审查）」）', async (t) => {

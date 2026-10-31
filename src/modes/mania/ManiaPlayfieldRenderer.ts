@@ -31,7 +31,7 @@ import { judgementProcessedTimeMs } from '../../scoring/judgementResult.ts'
 import type { JudgementStackEntry } from '../judgementStack.ts'
 import { judgementCentreY, judgementFrameInto, judgementLifetimeMs, judgementRings, judgementText, legacyFrameIndex, type JudgementFamily, type JudgementFrameOut, type JudgementRing } from './judgementDisplay.ts'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
-import { hslToRgb } from '../../design/overlayColourProvider.ts'
+import { cssColourToPixi } from '../../design/cssColour.ts'
 import { generateBarLines, type BarLine } from './barLines.ts'
 import { closestBeatDivisor, divisorTint } from './beatSnapColour.ts'
 import { GAME_AREA_SIZE } from '../../engine/PlayfieldTransform.ts'
@@ -392,25 +392,23 @@ interface JudgementTints {
 }
 const WHITE_TINTS: JudgementTints = { perfect: 0xffffff, great: 0xffffff, good: 0xffffff, ok: 0xffffff, meh: 0xffffff, miss: 0xffffff }
 
-/** 令牌的写法（`app.css` 的 `hsl(255 75% 68%)`）→ Pixi 的 0xRRGGBB；不认识的写法返回 `null`。 */
-export function cssHslToPixi(value: string): number | null {
-  const m = /^hsl\(\s*([-\d.]+)[\s,]+([-\d.]+)%[\s,]+([-\d.]+)%\s*\)$/.exec(value.trim())
-  if (m === null) return null
-  const rgb = hslToRgb(Number(m[1]), Number(m[2]) / 100, Number(m[3]) / 100)
-  return (rgb.r << 16) | (rgb.g << 8) | rgb.b
-}
-
+/** 裁定 1（修复轮 F2 取 (b)）：`create()` 用 `getPropertyValue('--judgement-…')` 字面量取令牌，交给画布归一化（`cssColour.ts`）。
+ *  生产构建把 `hsl()` 压成 `#rrggbb`，只认 hsl 的写法会把六档全部回落成白色（段 4 第 1 轮）。读不出的非空令牌回落白色并记一条。 */
 function readJudgementTints(): JudgementTints {
   if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return WHITE_TINTS
   const style = getComputedStyle(document.documentElement)
-  const pick = (value: string): number => cssHslToPixi(value) ?? 0xffffff
+  const pick = (name: string, value: string): number => {
+    const pixi = cssColourToPixi(value)
+    if (pixi === null && value.trim() !== '') console.warn(`判定字令牌 ${name} 读不出颜色（「${value}」），回落白色`)
+    return pixi ?? 0xffffff
+  }
   return {
-    perfect: pick(style.getPropertyValue('--judgement-perfect')),
-    great: pick(style.getPropertyValue('--judgement-great')),
-    good: pick(style.getPropertyValue('--judgement-good')),
-    ok: pick(style.getPropertyValue('--judgement-ok')),
-    meh: pick(style.getPropertyValue('--judgement-meh')),
-    miss: pick(style.getPropertyValue('--judgement-miss')),
+    perfect: pick('--judgement-perfect', style.getPropertyValue('--judgement-perfect')),
+    great: pick('--judgement-great', style.getPropertyValue('--judgement-great')),
+    good: pick('--judgement-good', style.getPropertyValue('--judgement-good')),
+    ok: pick('--judgement-ok', style.getPropertyValue('--judgement-ok')),
+    meh: pick('--judgement-meh', style.getPropertyValue('--judgement-meh')),
+    miss: pick('--judgement-miss', style.getPropertyValue('--judgement-miss')),
   }
 }
 
@@ -477,7 +475,7 @@ interface JudgementVisual {
   readonly frame: JudgementFrameOut
 }
 
-/** 读数钩子 `window.__owManiaJudgements` 的一条（段 4 的 E2E 读它）。数值取渲染器实际写进 Pixi 的值：位置是画布像素，旋转另给弧度与度数。 */
+/** 读数钩子 `window.__owManiaJudgements` 的一条（段 4 的 E2E 读它）；每舞台所有可见的判定件各一条。数值取渲染器实际写进 Pixi 的值：位置是画布像素，旋转另给弧度与度数。 */
 export interface ManiaJudgementReading {
   readonly stage: number
   readonly result: HitResult
@@ -562,6 +560,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly judgementLayers: Container[]
   private readonly judgementPools: JudgementVisual[][] = [[], []]
   private readonly judgementShown: Array<JudgementVisual | null> = [null, null]
+  /** 每舞台所有还没回池的判定件（含正在淡出的）。读数钩子从这里列出可见的，所以旧件没释放、叠在一起时它看得见（段 4 修复轮 F2）。 */
+  private readonly judgementLive: JudgementVisual[][] = [[], []]
   /** 每帧派生的暂存（每舞台一条），不分配。 */
   private readonly judgementPick: Array<JudgementStackEntry | null> = [null, null]
   /** 环的角度/距离与旧版 Miss 转角的随机源（裁定 9）。生产用 `Math.random`；单测用 `setJudgementRandomSource` 给固定序列。 */
@@ -1492,6 +1492,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 20h 段 3：判定层与它的池。池里的视觉随层销毁（children: true）；被持有的那些先放回池，层销毁时一并销毁。
     for (let stage = 0; stage < 2; stage++) {
       this.judgementShown[stage] = null
+      this.judgementLive[stage]!.length = 0
       this.judgementPool(stage).length = 0
     }
     for (const layer of this.judgementLayers) layer.destroy({ children: true })
@@ -1595,6 +1596,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const pooled = this.judgementPool(stage).pop()
     if (pooled !== undefined) {
       pooled.piece.visible = true
+      this.judgementLive[stage]!.push(pooled)
       return pooled
     }
     const piece = new Container()
@@ -1609,7 +1611,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     holder.addChild(text, sprite)
     piece.addChild(holder)
     this.judgementLayers[stage]!.addChild(piece)
-    return {
+    const visual: JudgementVisual = {
       piece,
       holder,
       text,
@@ -1630,10 +1632,15 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       appliedScale: Number.NaN,
       frame: { scale: 1, childScale: 1, alpha: 0, offsetY: 0, rotationDeg: 0, ringAlpha: 0, ringTravelFraction: 0 },
     }
+    this.judgementLive[stage]!.push(visual)
+    return visual
   }
 
   /** 回池前复位 alpha、scale、rotation（件与子件），隐藏环与文字，丢掉对条目的引用（回池不等于销毁：纹理与 Pixi 对象留着）。 */
   private releaseJudgementVisual(v: JudgementVisual): void {
+    const live = this.judgementLive[v.stage]!
+    const at = live.indexOf(v)
+    if (at >= 0) live.splice(at, 1)
     v.piece.visible = false
     v.piece.alpha = 1
     v.piece.scale.set(1)
@@ -1780,33 +1787,35 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
   }
 
-  /** 读数钩子 `window.__owManiaJudgements` 的实现：每个舞台当前持有的判定字一条（回池的不出现）。 */
+  /** 读数钩子 `window.__owManiaJudgements` 的实现：每个舞台所有可见的判定件（在判定层里、`visible` 且 `alpha > 0`）。
+   *  正常情况下每舞台至多一条：新判定进来时旧件已回池。旧件没释放、叠在一起时这里会列出多条，「同一舞台连判」的断言靠它抓住。 */
   private readJudgements(): ManiaJudgementReading[] {
     const out: ManiaJudgementReading[] = []
     for (let stage = 0; stage < 2; stage++) {
-      const v = this.judgementShown[stage] ?? null
-      if (v === null || v.entry === null) continue
-      const framed = v.frames.length > 0
-      out.push({
-        stage,
-        result: v.result,
-        text: judgementText(v.result) ?? '',
-        family: v.family,
-        artwork: framed ? 'frames' : 'text',
-        frame: framed ? v.shownFrame : -1,
-        visible: v.piece.visible,
-        x: v.piece.position.x,
-        y: v.piece.position.y,
-        scale: v.piece.scale.x,
-        childScale: v.holder.scale.x,
-        alpha: v.piece.alpha,
-        rotationRad: v.piece.rotation,
-        rotationDeg: (v.piece.rotation * 180) / Math.PI,
-        tint: framed ? v.sprite.tint : v.text.tint,
-        ageMs: this.lastTrackTimeMs - v.processedMs,
-        lifetimeMs: judgementLifetimeMs(v.family),
-        rings: v.rings.slice(0, v.ringsActive).map((ring) => ({ x: ring.position.x, y: ring.position.y, alpha: ring.alpha })),
-      })
+      for (const v of this.judgementLive[stage]!) {
+        if (v.entry === null || v.piece.parent !== this.judgementLayers[stage] || !v.piece.visible || v.piece.alpha <= 0) continue
+        const framed = v.frames.length > 0
+        out.push({
+          stage,
+          result: v.result,
+          text: judgementText(v.result) ?? '',
+          family: v.family,
+          artwork: framed ? 'frames' : 'text',
+          frame: framed ? v.shownFrame : -1,
+          visible: v.piece.visible,
+          x: v.piece.position.x,
+          y: v.piece.position.y,
+          scale: v.piece.scale.x,
+          childScale: v.holder.scale.x,
+          alpha: v.piece.alpha,
+          rotationRad: v.piece.rotation,
+          rotationDeg: (v.piece.rotation * 180) / Math.PI,
+          tint: framed ? v.sprite.tint : v.text.tint,
+          ageMs: this.lastTrackTimeMs - v.processedMs,
+          lifetimeMs: judgementLifetimeMs(v.family),
+          rings: v.rings.slice(0, v.ringsActive).map((ring) => ({ x: ring.position.x, y: ring.position.y, alpha: ring.alpha })),
+        })
+      }
     }
     return out
   }
