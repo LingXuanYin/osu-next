@@ -7,7 +7,8 @@
 // 用共用函数打断正在走的进场曲线。断言：不抛（页面错误为空）；高通从 Esc 那一刻起，30 / 100 / 200 ms 附近的读数单调不增、
 // 不高于 Esc 那一刻（容差 5 Hz：采样与渲染线程的写回差几毫秒）。
 // 只能走产品路径：共用函数只在构建产物里。spec 直接 import 源文件的话，副本里的变异碰不到它。
-// 拔线（第二阶段）：副本里把 paramCurve.ts 的函数体改回打断 API（tools/local/mut-copy.mjs 建的副本），这些用例应当红。
+// 拔线 · 打断 API（`cancelAndHoldAtTime`）：浏览器用例抓不住它——重放要渲染线程恰好插在主线程的两次调用之间（见 paramCurve.ts 文件头），单次打断几乎不撞上（段 A 实测：副本 ×2 绿 4/4，×10 绿 20/20）。这一根由守卫单测 `src/audio/cancelAndHoldGuard.test.mts` 守住（issue 28e 第 97 行的接受）。
+// 拔线 · 共用函数去掉 `cancelScheduledValues`（端到端，判据见 issue 28e 第 100–102 行）：新曲线撞上进场曲线，本文件主用例的「页面错误为空」红（段 A2 实测：副本 ×2 红，4/4，页面错误是 `setValueCurveAtTime … overlaps`）。
 //
 // 对照用例：同一夹具（真实 AudioContext 上一条下扫的曲线），截断点放在将来，30 ms 后读数回升。它证明夹具测得出 Chromium 的重放。
 // 将来浏览器升级、对照不再回升时，用例写标注（annotation），不静默通过。
@@ -63,13 +64,37 @@ function series(samples: readonly SweepSample[], kind: 'low' | 'high'): Point[] 
   return out
 }
 
-/** 离 `atMs` 最近的一个读数；偏离超过容差时返回 undefined。 */
-function nearest(points: readonly Point[], atMs: number): Point | undefined {
+/** 离 `atMs` 最近的一个读数；偏离超过 `windowMs` 时返回 undefined。 */
+function nearest(points: readonly Point[], atMs: number, windowMs: number): Point | undefined {
   let best: Point | undefined
   for (const p of points) {
     if (best === undefined || Math.abs(p.elapsedMs - atMs) < Math.abs(best.elapsedMs - atMs)) best = p
   }
-  return best !== undefined && Math.abs(best.elapsedMs - atMs) <= TIME_TOLERANCE_MS ? best : undefined
+  return best !== undefined && Math.abs(best.elapsedMs - atMs) <= windowMs ? best : undefined
+}
+
+/**
+ * 读数窗口从本次运行实测的帧间隔推出（D389-c）：采样器每个 rAF 取一次，Esc 前后、[Esc, Esc+260] 之内相邻两个读数之间的最大间隔是这次运行里最长的一段空档。
+ * 目标时刻若落在空档里，离它最近的读数最远是整段空档（取一半不够：目标靠近空档的一端时，另一端的读数离它可能有整段那么远）。
+ * 所以窗口取整段最大空档，不小于 TIME_TOLERANCE_MS。采样器停摆会让空档变大、窗口跟着变大，这一点由 `coverageMinCount` 的覆盖度判据抓住。
+ */
+function readingWindowMs(points: readonly Point[], escElapsed: number): number {
+  const before = points.filter((p) => p.elapsedMs < escElapsed).at(-1)
+  const seq: Point[] = []
+  if (before !== undefined) seq.push(before)
+  for (const p of points) if (p.elapsedMs >= escElapsed + 10 && p.elapsedMs <= escElapsed + 260) seq.push(p)
+  let maxGap = 0
+  for (let i = 1; i < seq.length; i++) maxGap = Math.max(maxGap, seq[i]!.elapsedMs - seq[i - 1]!.elapsedMs)
+  return Math.max(TIME_TOLERANCE_MS, maxGap)
+}
+
+/**
+ * 覆盖度判据（D389-c）：Esc 之后 10–260 ms 内的读数数量，不少于「本次运行平均帧间隔」推出的门槛（窗口内帧数的一半，同 16b 的采样门槛）。
+ * 窗口放宽之后，采样器停摆只能靠这一条抓住。
+ */
+function coverageMinCount(points: readonly Point[]): { min: number; meanGapMs: number } {
+  const meanGapMs = points.length < 2 ? Number.NaN : (points.at(-1)!.elapsedMs - points[0]!.elapsedMs) / (points.length - 1)
+  return { min: Math.floor(250 / meanGapMs / 2), meanGapMs }
 }
 
 test.describe('28e 进场扫频途中按 Esc：共用函数打断正在走的曲线', () => {
@@ -109,8 +134,12 @@ test.describe('28e 进场扫频途中按 Esc：共用函数打断正在走的曲
       const escHz = highs.filter((p) => p.elapsedMs < escElapsed).at(-1)?.hz
       expect(escHz, 'Esc 之前有高通读数').toBeDefined()
       const after = highs.filter((p) => p.elapsedMs >= escElapsed + 10)
+      const win = readingWindowMs(highs, escElapsed)
+      const cov = coverageMinCount(highs)
+      const inSpan = after.filter((p) => p.elapsedMs <= escElapsed + 260).length
+      expect(inSpan, `Esc 之后 10–260 ms 的读数数量（门槛 ≥ ${cov.min}，本次平均帧间隔 ${cov.meanGapMs.toFixed(1)} ms）：采样器不能停摆`).toBeGreaterThanOrEqual(cov.min)
       for (const ms of [30, 100, 200]) {
-        expect(nearest(after, escElapsed + ms), `Esc 之后 ${ms} ms 附近有读数`).toBeDefined()
+        expect(nearest(after, escElapsed + ms, win), `Esc 之后 ${ms} ms 附近有读数（窗口 ±${win.toFixed(0)} ms）`).toBeDefined()
       }
       for (let i = 1; i < after.length; i++) {
         expect(after[i]!.hz, `高通在 Esc 之后不应回升（@${after[i]!.elapsedMs.toFixed(0)} ms）`).toBeLessThanOrEqual(after[i - 1]!.hz + HZ_TOLERANCE)
@@ -119,16 +148,16 @@ test.describe('28e 进场扫频途中按 Esc：共用函数打断正在走的曲
         expect(p.hz, `高通读数不应高于 Esc 那一刻（@${p.elapsedMs.toFixed(0)} ms）`).toBeLessThanOrEqual(escHz! + HZ_TOLERANCE)
       }
       // 从首点走向末值：退场是 300 ms 线性到 0，所以 Esc 后 200 ms 的读数应明显低于 Esc 那一刻。
-      const at200 = nearest(after, escElapsed + 200)
+      const at200 = nearest(after, escElapsed + 200, win)
       expect(at200!.hz, 'Esc 后 200 ms 高通已经在往 0 走').toBeLessThan(escHz! - HZ_TOLERANCE)
-      // 读数取离目标时刻最近的一帧（容差 TIME_TOLERANCE_MS 之内）。annotation 里写出实际取到的偏移，读数才能对上时间。
+      // 读数取离目标时刻最近的一帧（窗口 ±win ms，见 readingWindowMs）。annotation 里写出实际取到的偏移，读数才能对上时间。
       const readings = [30, 100, 200]
         .map((ms) => {
-          const p = nearest(after, escElapsed + ms)
+          const p = nearest(after, escElapsed + ms, win)
           return `${ms} ms 实取 ${p ? (p.elapsedMs - escElapsed).toFixed(0) : '无'} ms 后 ${p?.hz.toFixed(1) ?? '无'} Hz`
         })
         .join('，')
-      test.info().annotations.push({ type: 'esc-interrupt', description: `Esc @${escElapsed.toFixed(0)} ms，Esc 那一刻高通 ${escHz!.toFixed(1)} Hz；${readings}` })
+      test.info().annotations.push({ type: 'esc-interrupt', description: `Esc @${escElapsed.toFixed(0)} ms，Esc 那一刻高通 ${escHz!.toFixed(1)} Hz；读数窗口 ±${win.toFixed(0)} ms；${readings}` })
       expect(errors, '页面错误为空（不抛 NotSupportedError）').toEqual([])
     })
   }
