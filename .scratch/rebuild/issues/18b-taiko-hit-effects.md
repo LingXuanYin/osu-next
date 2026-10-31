@@ -129,7 +129,7 @@
 5. **D298 漏判的判定时刻**：不是「S 加 miss 窗」。
    - 被动漏判发生在第一帧越过 Ok 窗的时刻（`HitWindows.cs:109`，OD 5 时 Ok 窗 79.5）。
    - 判定时刻再夹到 S + miss 窗（`JudgementResult.cs:55`，`HitObject.cs:203`，OD 5 时 94.5）。
-6. **kiai 的数据来源**：集成分支上没有「谱面 → kiai 区间」模块，「要建什么」第 4 条说 05b 已提供，不对。照「kiai 通道定下」一节：拍用 `beatSync.ts` 的 `latestTriggeredBeat`（17b S1 加的，在 `lane/17b` `592520ea`），控制点由 `TaikoRuleset.ts` 只读暴露。
+6. **kiai 的数据来源**：集成分支上没有「谱面 → kiai 区间」模块，「要建什么」第 4 条说 05b 已提供，不对。照「kiai 通道定下」一节：拍用 `beatSync.ts` 的 `latestTriggeredBeat`（17b S1 加的，在 `lane/17b` `19cc3fad`），控制点由 `TaikoRuleset.ts` 只读暴露。
 
 ### 裁定
 
@@ -158,7 +158,7 @@
   - 纯函数与单测：命中后的变换（含开关与倍速）、爆炸、逐音符 kiai 闪、小节线外观、鼓卷颜色、代理规则、飞出小音符的时刻与曲线。
   - schema 两个键。
   - `legacyNames.ts` 加 `taiko-barline`、`taiko-hit0/100/300` 与强击的 `k` 图，`skinTextureBridge.ts` 放进不裁的名单。
-- **段 B**（开浏览器）：依赖 39j、25e 并入，17b S1 并入。渲染器接线、钩子、端到端、视觉循环。
+- **段 B**（开浏览器）：依赖 39j、25e 段 0 并入（已并入 `6ab2b74d`；2026-10-30 leader 订正：这里指段 0，不是段 1，段 1 排在 18b 之后），17b S1 并入。渲染器接线、钩子、端到端、视觉循环。
 - **段 C**（开浏览器）：设置抽屉两行、开关与倍速的端到端、旧版外观（D334、D335）。
 
 ## 段 A 派发（2026-10-29，leader）

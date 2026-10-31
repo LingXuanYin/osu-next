@@ -158,3 +158,7 @@
 - 并入前在 `lane/20b`（`bf2a970e`）上跑浏览器检查：`39d-mania-legacy-texture-sizes`、`39c-mania-skin`、`20f-mania-note-lock`、`22d-mania-rate-hit-windows`、两份 `22h4-mania`、`39b-imported-skin-gameplay`，31/31（[a-premerge/run.txt](../lane-reports-2026-10-01/20b-evidence/a-premerge/run.txt)）。
 - 并进集成分支 `e84c0077`：A 段只改了 mania 的四个纯函数模块与单测，与集成分支在合并基 `b4903c36` 之后的改动没有重叠。合并态检查链退出 0，单测 4675 全过（[a-merge/](../lane-reports-2026-10-01/20b-evidence/a-merge/)）。
 - B 段仍等 39h、32d；`lane/20b` 留着，B 段从它接着做。
+
+## 范围追加（2026-10-30，leader，DEBTS D410）
+
+B 段接上方向设置时，顺手接 mania 判定字：渲染器的 `setJudgementDirection`（20h 段 3 留的口子）接上设置项，并补 20h 的 E2E-2（设计笔记 [notes-03-design.txt](../lane-reports-2026-10-01/20h-evidence/seg1/notes-03-design.txt) 第 132 行）：切到上行，读判定字的 y 与 alpha；Miss 的竖直漂移不随方向翻转（官方不翻），拔线翻转它必须红。
