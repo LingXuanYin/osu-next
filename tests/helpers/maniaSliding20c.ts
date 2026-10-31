@@ -30,6 +30,7 @@ export const HOLD_END_MS = 3600
 
 const AUDIO_MS = 6000
 const FIXTURE = fileURLToPath(new URL('../../src/difficulty/mania/fixtures/mania-slider.osu', import.meta.url))
+const CS11_FIXTURE = fileURLToPath(new URL('../../src/difficulty/mania/fixtures/mania-dual-stage-cs11.osu', import.meta.url))
 const SLIDER_ROW = '256,352,500,2,0,L|256:208,3,140'
 
 /** 谱面文本：夹具全文 + `AudioFilename` + 类型 128 长条（见文件头）。 */
@@ -44,10 +45,27 @@ export function buildManiaSlidingOsuText(): string {
 }
 
 /** .osz（zip）：谱面 + 6 秒正弦的 `audio.wav`，用 fflate 的 `zipSync` 打包（照 `20f-mania-note-lock.spec.ts` 的 `buildOsz`）。 */
-export function buildManiaSlidingOsz(): Buffer {
+function packOsz(osuName: string, osuText: string): Buffer {
   const wavDataUri = synthSoundDataUri({ durationMs: AUDIO_MS, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
   const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice(wavDataUri.indexOf(',') + 1), 'base64'))
-  return Buffer.from(zipSync({ 'fixture-20c-sliding.osu': new TextEncoder().encode(buildManiaSlidingOsuText()), 'audio.wav': wavBytes }))
+  return Buffer.from(zipSync({ [osuName]: new TextEncoder().encode(osuText), 'audio.wav': wavBytes }))
+}
+
+export function buildManiaSlidingOsz(): Buffer {
+  return packOsz('fixture-20c-sliding.osu', buildManiaSlidingOsuText())
+}
+
+/** E4：CS 11 原生谱（`mania-dual-stage-cs11.osu`，20c 修复轮 2 手写的合成谱，双舞台）全文，补 `AudioFilename`（同上）。 */
+export function buildCs11OsuText(): string {
+  const fixture = readFileSync(CS11_FIXTURE, 'utf8').trimEnd()
+  if (!/^CircleSize:11$/m.test(fixture)) throw new Error('mania-dual-stage-cs11.osu 的 CircleSize 不是 11')
+  const general = '[General]\n'
+  if (!fixture.includes(general)) throw new Error('mania-dual-stage-cs11.osu 里找不到 [General]，无法补 AudioFilename')
+  return fixture.replace(general, `${general}AudioFilename: audio.wav\n`)
+}
+
+export function buildCs11Osz(): Buffer {
+  return packOsz('fixture-20c-cs11.osu', buildCs11OsuText())
 }
 
 /** 从选歌页导入夹具、开始、等到游玩中。调用前要先装好 `installLoopSourceCapture` 与 `installTrackTimeCapture`。 */
@@ -63,6 +81,26 @@ export async function startManiaSlidingFixture(page: Page): Promise<void> {
   await startButton.click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   // `playfield-stage` 在装配完成之前就已可见（见 `20f-mania-note-lock.spec.ts`）；不等 playing，读到的判定核心是空的。
+  await waitForGameplayPlaying(page)
+}
+
+/** E4 的入口：选歌页打开按键计数器（照 `22d-mania-rate-hit-windows.spec.ts` 的 `startManiaWith`：设置页勾上、关掉设置页）→ 导入 CS 11 → 开始 → 等到游玩中。 */
+export async function startCs11WithKeyCounter(page: Page): Promise<void> {
+  await gotoSongSelect(page)
+  await page.getByTestId('toolbar-settings').click()
+  await expect(page.getByTestId('settings-screen')).toBeVisible()
+  await page.getByTestId('settings-key-counter-toggle').check()
+  await page.getByTestId('settings-close').click()
+  await expect(page.getByTestId('settings-screen')).not.toBeVisible()
+  await page.getByTestId('osz-file-input').setInputFiles({
+    name: 'fixture-20c-cs11.osz',
+    mimeType: 'application/octet-stream',
+    buffer: buildCs11Osz(),
+  })
+  const startButton = page.getByTestId('start-difficulty').first()
+  await expect(startButton).toBeVisible({ timeout: 20000 })
+  await startButton.click()
+  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
 }
 
@@ -149,5 +187,25 @@ export async function readVisibleObjects(page: Page): Promise<VisibleObjectReadi
   return page.evaluate(() => {
     const snap = (window as unknown as { __owVisibility?: () => { objects: readonly VisibleObjectReading[] } | null }).__owVisibility?.()
     return snap ? snap.objects.map((o) => ({ kind: o.kind, column: o.column, visible: o.visible, time: o.time })) : null
+  })
+}
+
+/** E4 的读数：按键计数器的行（DOM，`KeyCounter.svelte` 的 `key-counter-row`，`data-action` 是 `key${列}`）、判定核心的有效列数（`ruleset.stageSplit`，与 22d 同一读法）、物件实际落在的列。 */
+export interface Cs11Reading {
+  readonly keyCounterActions: readonly string[]
+  readonly stageColumns: number | null
+  readonly usedColumns: readonly number[]
+}
+
+export async function readCs11Reading(page: Page): Promise<Cs11Reading> {
+  return page.evaluate(() => {
+    const keyCounterActions = Array.from(document.querySelectorAll('[data-testid="key-counter-row"]')).map((el) => el.getAttribute('data-action') ?? '')
+    const ruleset = (
+      window as unknown as {
+        __owGameplayRuleset?: () => { stageSplit?: { effectiveTotalColumns: number }; columnObjects?: readonly { column: number }[] } | null
+      }
+    ).__owGameplayRuleset?.()
+    const usedColumns = [...new Set((ruleset?.columnObjects ?? []).map((o) => o.column))].sort((a, b) => a - b)
+    return { keyCounterActions, stageColumns: ruleset?.stageSplit?.effectiveTotalColumns ?? null, usedColumns }
   })
 }

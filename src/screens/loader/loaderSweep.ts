@@ -15,6 +15,11 @@ import { createFilterChain, FILTER_EXIT_MS, type FilterChain } from '../../audio
 
 let chain: FilterChain | null = null
 let settleTimer: ReturnType<typeof setInterval> | null = null
+/**
+ * 测试钩子读的那一条：最近一次挂接、还没有报告摘掉的链。`chain` 在放行时立刻清空，但滤镜要等 `detachNow` 之后才真的摘掉，
+ * 钩子得在这之间继续看见它（拔掉 `detachNow` 的变异只能靠这个钩子抓住）。所以它单独持有，直到 `isAttached` 为假才放手。
+ */
+let hookChain: FilterChain | null = null
 
 interface SweepWindow {
   __owLoaderFilterAttached?: () => boolean
@@ -22,7 +27,12 @@ interface SweepWindow {
 
 function ensureHook(): void {
   // 只读测试钩子：滤镜此刻是否还接在 `musicGain → masterGain` 之间（直连恢复 = false）。
-  ;(globalThis as unknown as SweepWindow).__owLoaderFilterAttached = () => chain?.isAttached === true
+  ;(globalThis as unknown as SweepWindow).__owLoaderFilterAttached = () => {
+    if (hookChain === null) return false
+    if (hookChain.isAttached) return true
+    hookChain = null
+    return false
+  }
 }
 
 function clearSettleTimer(): void {
@@ -41,6 +51,7 @@ export function beginLoaderSweep(): void {
   // 挂接时两个滤镜在直通值上；进场扫频从「现在」起算。
   next.scheduleEntry(context.currentTime)
   chain = next
+  hookChain = next
   ensureHook()
 }
 

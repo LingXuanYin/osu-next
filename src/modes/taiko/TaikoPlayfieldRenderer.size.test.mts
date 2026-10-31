@@ -54,6 +54,8 @@ const SIZES = [
 
 /** 官方字面值（见文件头注释）。 */
 const DEFAULT_SIZE = 0.475
+/** `ArgonCirclePiece.cs:20` `ICON_SIZE = 20 / 70f`：摇铃中心图标（星号）的边长相对本体直径（`ArgonSwellCirclePiece.cs:23-31`；缩放 (0.8, 1)，这里比的是高，不受 x 缩放影响）。 */
+const ICON_SIZE = 20 / 70
 const STRONG_SCALE = 1 / 0.65
 const DEFAULT_STRONG_SIZE = DEFAULT_SIZE * STRONG_SCALE
 
@@ -125,7 +127,7 @@ for (const { width, height } of SIZES) {
     const swell = byIndex(snap, 'swell', 4).taikoSwell
     assert.ok(swell, '摇铃应带 taikoSwell 读数')
     assert.ok(near(swell.ringRadius, (bar * DEFAULT_SIZE) / 2, 1e-6), `摇铃环半径 ${swell.ringRadius}，应为 barHeight × 0.475 / 2 = ${(bar * DEFAULT_SIZE) / 2}（修前 barHeight × 0.42 = ${bar * 0.42}）`)
-    assert.ok(near(swell.iconDiameter, swell.ringRadius * 1.1, 1e-9), `摇铃图标直径 ${swell.iconDiameter}，应为环半径 × 1.1（本仓自己的画法，18e 之前就是这个比例）`)
+    assert.ok(near(swell.iconDiameter, ICON_SIZE * (bar * DEFAULT_SIZE), 1e-6), `摇铃中心图标直径 ${swell.iconDiameter}，应为 ICON_SIZE × 本体直径 = ${ICON_SIZE} × ${bar * DEFAULT_SIZE} = ${ICON_SIZE * (bar * DEFAULT_SIZE)}（18g：官方 ArgonSwellCirclePiece.cs:23-31）`)
   })
 }
 
@@ -340,14 +342,16 @@ test('18e（输入鼓面）：resize 之后鼓面直径跟着新的 barHeight �
   assert.ok(near(w(drum.centre), 0.81 * bar * 0.7), `内盘 ${w(drum.centre)}，应为 ${0.81 * bar * 0.7}`)
 })
 
-test('18e（D230）：判定圈在物件层之下（stage 子层顺序：轨道条 → 判定圈 → 鼓面 → 物件层），由外圈、内圈、上下短条四个图形组成', async (t) => {
+test('18e（D230）：判定圈在物件层之下（stage 子层顺序：轨道条 → 判定圈 → 鼓面 → 物件层 → 判定文字层），由外圈、内圈、上下短条四个图形组成', async (t) => {
   installBrowserStubs(t)
   const stage = new Container()
   const renderer = await TaikoPlayfieldRenderer.create(stage, 1280, 720)
   t.after(() => renderer.dispose())
-  assert.equal(stage.children.length, 4, '轨道条、判定圈、鼓面、物件层')
+  // 21e 1b-B1：判定文字挪出物件层，单独一层排在它之后（官方 `TaikoPlayfield.cs:134-157`，失败时物件层淡出、判定文字不淡）。
+  assert.equal(stage.children.length, 5, '轨道条、判定圈、鼓面、物件层、判定文字层')
   assert.equal(stage.children[1]!.label, 'taiko-hit-target')
   assert.equal(stage.children[3]!.label, 'taiko-objects')
+  assert.equal(stage.children[4]!.label, 'taiko-judgement')
   assert.equal((stage.children[1] as Container).children.length, 4, '外圈、内圈、上下短条各一个图形')
 })
 

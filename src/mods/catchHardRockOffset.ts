@@ -43,24 +43,41 @@ export function catchHardRockOffsetsForMods(mods: readonly string[]): boolean {
   return mods.includes('HR')
 }
 
+// 19i 段 A：官方 `float rand`、`float position`、`float amount` 的和、差、比较都是 float 运算（CatchBeatmapProcessor.cs:171-209），
+// 逐步 fround；`float rand` 本身是 ≤20 的整数，不需要舍入。
 function applyRandomOffset(position: number, maxOffset: number, rng: HardRockRng): number {
   const right = rng.nextBool()
   const rand = Math.min(20, rng.nextRange(0, Math.max(0, maxOffset)))
   if (right) {
-    return position + rand <= PLAYFIELD_WIDTH ? position + rand : position - rand
+    // 官方 :176-179：`if (position + rand <= CatchPlayfield.WIDTH) position += rand; else position -= rand;`
+    return Math.fround(position + rand) <= PLAYFIELD_WIDTH ? Math.fround(position + rand) : Math.fround(position - rand)
   }
-  return position - rand >= 0 ? position - rand : position + rand
+  // 官方 :184-187：`if (position - rand >= 0) position -= rand; else position += rand;`
+  return Math.fround(position - rand) >= 0 ? Math.fround(position - rand) : Math.fround(position + rand)
 }
 
 function applyOffset(position: number, amount: number): number {
+  // 官方 :198-208：`if (amount > 0) { if (position + amount < WIDTH) position += amount; } else { if (position + amount > 0) position += amount; }`
   if (amount > 0) {
-    return position + amount < PLAYFIELD_WIDTH ? position + amount : position
+    return Math.fround(position + amount) < PLAYFIELD_WIDTH ? Math.fround(position + amount) : position
   }
-  return position + amount > 0 ? position + amount : position
+  return Math.fround(position + amount) > 0 ? Math.fround(position + amount) : position
+}
+
+/**
+ * 官方 `hitObject.XOffset = offsetPosition − hitObject.OriginalX`（CatchBeatmapProcessor.cs:148、:156）：XOffset 是 float 字段，
+ * 减法结果先舍入；`EffectiveX = Math.Clamp(OriginalX + XOffset, 0, WIDTH)`（CatchHitObject.cs:72）再一次 float 和。
+ * 19i 段 A 的搜索（`.tmp/19i/evidence/segA/xoffset-bands.txt`）在 HR 的两条分支（随机、applyOffset）里共约 3.5M 个输入
+ * 都没有找到两步结果与 `offsetPosition` 不同的情形（P − O 总是精确），所以这一步在 HR 路径上目前没有可观测的效果；
+ * 保留它是为了照官方 float 语义写，不是为了某个用例。
+ */
+function effectiveXFromOffset(originalX: number, offsetPosition: number): number {
+  const xOffset = Math.fround(offsetPosition - originalX)
+  return Math.min(PLAYFIELD_WIDTH, Math.max(0, Math.fround(originalX + xOffset)))
 }
 
 export interface HardRockOffsetResult {
-  /** 这个 Fruit 应该使用的最终 x（`EffectiveX`，即 `OriginalX + XOffset`）。 */
+  /** 这个 Fruit 应该使用的最终 x：官方 `EffectiveX` = clamp(fround(OriginalX + XOffset), 0, 512)（CatchHitObject.cs:72）。所有分支（含早返回）都已夹。 */
   readonly effectiveX: number
   readonly nextState: HardRockOffsetState
 }
@@ -73,21 +90,25 @@ export interface HardRockOffsetResult {
  */
 export function applyHardRockOffset(originalX: number, startTime: number, state: HardRockOffsetState, rng: HardRockRng): HardRockOffsetResult {
   if (state.lastPosition === null || state.lastPosition === 0) {
-    return { effectiveX: originalX, nextState: { lastPosition: originalX, lastStartTime: startTime } }
+    // 8c（D387）：早返回也是官方 EffectiveX（XOffset = 0，clamp 到 [0,512]，CatchHitObject.cs:72）；nextState 仍是未夹的 originalX（:127）。
+    return { effectiveX: effectiveXFromOffset(originalX, originalX), nextState: { lastPosition: originalX, lastStartTime: startTime } }
   }
 
-  const positionDiff = originalX - state.lastPosition
-  const timeDiff = Math.trunc(startTime) - Math.trunc(state.lastStartTime)
+  // 官方 :133 `float positionDiff = offsetPosition − lastPosition.Value;`：float 减。
+  const positionDiff = Math.fround(originalX - state.lastPosition)
+  // 官方 :136 `int timeDiff = (int)(startTime − lastStartTime)`：两个都是 double（:119、:116），先减后截断。
+  const timeDiff = Math.trunc(startTime - state.lastStartTime)
 
   if (timeDiff > 1000) {
-    return { effectiveX: originalX, nextState: { lastPosition: originalX, lastStartTime: startTime } }
+    // 8c（D387）：同上，早返回也夹到 EffectiveX（XOffset = 0）；nextState 仍是未夹的 originalX（:140）。
+    return { effectiveX: effectiveXFromOffset(originalX, originalX), nextState: { lastPosition: originalX, lastStartTime: startTime } }
   }
 
   if (positionDiff === 0) {
     const offsetPosition = applyRandomOffset(originalX, timeDiff / 4, rng)
     // 官方在这个分支**不更新** lastPosition/lastStartTime（`applyHardRockOffset` 的 `positionDiff
     // == 0` 分支 `return` 在赋值之前）——照抄这条容易被"看起来该更新"的直觉推翻的细节。
-    return { effectiveX: offsetPosition, nextState: state }
+    return { effectiveX: effectiveXFromOffset(originalX, offsetPosition), nextState: state }
   }
 
   // 官方 `timeDiff / 3` 是 `int / int`（截断除法，`timeDiff` 声明为 `int`），不是 `timeDiff / 4d`
@@ -97,5 +118,5 @@ export function applyHardRockOffset(originalX: number, startTime: number, state:
     offsetPosition = applyOffset(originalX, positionDiff)
   }
 
-  return { effectiveX: offsetPosition, nextState: { lastPosition: offsetPosition, lastStartTime: startTime } }
+  return { effectiveX: effectiveXFromOffset(originalX, offsetPosition), nextState: { lastPosition: offsetPosition, lastStartTime: startTime } }
 }

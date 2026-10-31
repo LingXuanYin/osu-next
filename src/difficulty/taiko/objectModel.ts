@@ -68,14 +68,17 @@ function precisionAdjustedBeatLengthTaiko(sliderVelocityMultiplier: number, beat
  * osuVelocity 那些只服务于"是否拆成 Hit 流"判断的量。
  */
 function drumRollDuration(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'slider' }>): number {
+  // 距离取 `.osu` 里写的原始长度（官方 TaikoBeatmapConverter.cs:186，`ExpectedDistance.Value ?? 0`），与
+  // src/modes/taiko/convert.ts 的 computeDrumRollTiming 同款；缺省、0、负数在解析层都成了 null，这里取 0。
   const geometry = computeSliderGeometry(sliderObj.controlPoints, sliderObj.expectedDistance)
   const pathDistance = geometry.distance
 
+  // 零长度判断仍按路径长度（调整之后的 Distance），与官方解析层 `createSlider` 的归零一致（ConvertHitObjectParser.cs:491-495）。
   const isZeroLength = Math.abs(pathDistance) < 1e-7
   const repeatCount = isZeroLength ? 0 : Math.max(0, sliderObj.slides - 1)
   const spanCount = repeatCount + 1
 
-  let distance = pathDistance * VELOCITY_MULTIPLIER
+  let distance = (sliderObj.expectedDistance ?? 0) * VELOCITY_MULTIPLIER
   distance *= spanCount
 
   const timingPoint = beatmap.controlPoints.timingPointAt(sliderObj.time)

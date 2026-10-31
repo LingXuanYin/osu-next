@@ -47,3 +47,10 @@
 ## 范围订正（2026-10-18，leader 审 16c 第一阶段时）
 
 跳过按钮的组件由 16c 第四段先建（游玩开头的跳过前奏，官方 `Player.cs:510` 的 `SkipIntroOverlay`，与尾声的 `skipOutroOverlay`（`:514`）是同一个类 `SkipOverlay`）。本票的尾声跳过复用那个组件，只补尾声的出现条件与 `skipOutroRequested` 的触发，不另写一份按钮。见 16c 票面「裁定」第 7 条。
+
+## 范围追加（2026-10-30，DEBTS D374，由 36d 转来）
+
+- 帧数为 0 或负数的动画，官方不画：`TextureAnimation` 没有帧，精灵就没有贴图（36d 的规则表 D 节，读 framework 源码推的）。
+- 本仓画第 0 帧：`src/engine/storyboardStage/math.ts:112` 的 `animationFrameIndex`，`:180` 的 `spriteFramePaths` 至少预载一帧。
+- 36d 起解析层保留官方的帧数，不再夹到 1。渲染侧要在帧数 ≤ 0 时不建贴图、不画这个精灵；生命周期与命令照常求值（`DrawableStoryboardAnimation.cs:88-89`）。
+- 和 `UseSkinSprites` 一样改的是故事板贴图的取法，放在同一处做。

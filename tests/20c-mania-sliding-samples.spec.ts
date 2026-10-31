@@ -1,8 +1,8 @@
-// 20c-2：mania 滑条行是长条（滑行音、屏上长条），类型 128 不出滑行音。只写、只过类型检查；浏览器那一段由 20c-3 放行后跑。
+// 20c：mania 滑条行是长条（滑行音、屏上长条），类型 128 不出滑行音；CS 11 的按键计数器与判定核心列数（E4）。20c-2 只写、只过类型检查，20c-3 在浏览器里跑过。
 //
-// 夹具与读法见 `helpers/maniaSliding20c.ts`：滑条行（列 2，起 500、止 2500）+ 类型 128 长条（列 0，起 3000、止 3600）。
+// 夹具与读法见 `helpers/maniaSliding20c.ts`：滑条行（列 2，起 500、止 2500）+ 类型 128 长条（列 0，起 3000、止 3600）；E4 用 `mania-dual-stage-cs11.osu`。
 // 循环源用 `AudioBufferSourceNode` 补丁读（照 `gameplay-hitsound-loops.spec.ts:17-45`，那份 spec 不改）。
-// 每条用例末尾的「拔线」写明改哪一处会让它红；本段没开浏览器，拔线结论是读代码推出来的，未跑。
+// 每条用例末尾的「拔线」写明改哪一处会让它红；拔线结论在 20c-3 端到端跑过（结果见 20c-3 交付报告）。
 
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -19,9 +19,11 @@ import {
   SLIDER_START_MS,
   installLoopSourceCapture,
   readColumnObjects,
+  readCs11Reading,
   readLoopStarts,
   readLoopStops,
   readVisibleObjects,
+  startCs11WithKeyCounter,
   startManiaSlidingFixture,
 } from './helpers/maniaSliding20c'
 
@@ -106,4 +108,19 @@ test('E3：滑条来的长条在屏上是长条，长度 2000 ms', async ({ page
 
   expect(errors, `E3 有页面错误:\n${errors.join('\n')}`).toEqual([])
   // 拔线：转谱把滑条行改回单点（kind tap）⇒ 判定核心的 kind 断言与屏上的断言都红。
+})
+
+test('E4：CS 11 原生谱（双舞台）进游玩后，按键计数器 10 行（key0–key9）、判定核心 10 列、物件落在 0–9 列', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startCs11WithKeyCounter(page)
+
+  const reading = await readCs11Reading(page)
+  expect(reading.keyCounterActions, '按键计数器的行（应为 CS 11 的有效列数 10，即两个舞台各 5 列）').toEqual(
+    Array.from({ length: 10 }, (_, i) => `key${i}`),
+  )
+  expect(reading.stageColumns, '判定核心的有效列数（ruleset.stageSplit.effectiveTotalColumns）').toBe(10)
+  expect(reading.usedColumns, '判定核心里物件实际落在的列').toEqual(Array.from({ length: 10 }, (_, i) => i))
+
+  expect(errors, `E4 有页面错误:\n${errors.join('\n')}`).toEqual([])
+  // 拔线：`Gameplay.svelte` 的 `keyCounterActionIds` 列数改回 `totalColumnsFromCircleSize` ⇒ 计数器变成 11 行（key0–key10）⇒ 第一条断言红。
 })

@@ -128,6 +128,32 @@ export interface RulesetSoundEvent {
 
 export type RulesetSoundListener = (event: RulesetSoundEvent) => void
 
+/**
+ * 25e 号票段 0：ruleset 在 `applyInput` 真正施加了一个按下或松开之后发出的通知，给视觉用（按键反馈、
+ * 按键计数器）。与 `RulesetSoundEvent` 并列、各管各的：声音只说"该不该响"，这里只说"哪个动作被按下或松开"。
+ *
+ * 真实输入（各模式的 `attach*Input`、osu 的 `attachInputCapture`）与回放/自动游玩（`ReplayPlayer` 经
+ * `originalApplyInput`）最终都打到 `applyInput` 上，所以这条通道对两者一视同仁，调用方不需要区分。
+ * 暂停（`attachRecordingPatch` 的闸门）与观战（`attachPlaybackPatch` 的静音）挡在 `applyInput` 之前，
+ * 不发通知。
+ *
+ * - `type`：`'press'` 按下，`'release'` 松开。
+ * - `action`：各模式自己的动作值，接口层不解释（同 `applyInput(input: unknown)`）：taiko 为 `TaikoAction`，
+ *   mania 为列号（`ManiaInputEvent.column`），catch 为 `CatchAction`，osu 为 `OsuTrackedAction`；没有指明
+ *   具体动作时为 `undefined`（osu 的合并松开 `kind:'up'`，以及没带动作的按下）。
+ * - `timeMs`：这次输入的谱面时间，与传给 `applyInput` 的 `timeMs` 相同。
+ *
+ * 只在 `applyInput` 没有忽略这次输入时才发；各模式的早退逐个写在各自实现的注释里。回调是同步的，不得在里面
+ * 等待 Promise，也不得再调 `applyInput`（会把同一次输入施加两遍）。
+ */
+export interface RulesetInputEvent {
+  type: 'press' | 'release'
+  action: unknown
+  timeMs: number
+}
+
+export type RulesetInputListener = (event: RulesetInputEvent) => void
+
 /** 游玩屏/HUD 需要的成绩快照——只读，`getScoreState()` 每次调用返回一份新对象，调用方不应该
  *  假设它是内部状态的引用（`ModeRuleset` 实现可以自由决定要不要在内部缓存/复用）。 */
 export interface ModeRulesetScoreState {
@@ -266,6 +292,12 @@ export interface ModeRuleset {
    * （见 `RulesetSoundEvent` 文档）,调用方（`Gameplay.svelte`）对四个模式一视同仁,只管转发给
    * `SamplePlayer`。 */
   setSoundListener(listener: RulesetSoundListener | null): void
+  /**
+   * 25e 号票段 0：注册输入事件监听器——见 `RulesetInputEvent` 文档。`loadBeatmap` 之后随时可调，传 `null`
+   * 取消订阅。**必须实现**（不是可选方法）：理由同 `setSoundListener`，做成可选签名会让"某个模式忘了接"
+   * 静默通过 `npm run check`。
+   */
+  setInputListener(listener: RulesetInputListener | null): void
   /** 释放内部引用。对应接缝的「释放」。纯逻辑层没有需要显式销毁的 GPU/DOM 资源——那是渲染器
    *  （`OsuPlayfieldRenderer` 等）的职责，本方法只清空自己持有的谱面/判定状态数组。 */
   dispose(): void

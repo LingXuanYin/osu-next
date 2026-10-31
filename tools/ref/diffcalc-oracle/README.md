@@ -29,7 +29,11 @@ node tools/ref/diffcalc-oracle/run.mjs              # 导出 → 构建 → 校�
 node tools/ref/diffcalc-oracle/run.mjs --clean      # 先删构建产物（保留 NuGet 缓存）再全流程重跑
 node tools/ref/diffcalc-oracle/run.mjs --no-copy    # 产出只留在 .tmp/diffcalc-oracle/out/
 node tools/ref/diffcalc-oracle/run.mjs --calibrate-only
+node tools/ref/diffcalc-oracle/run.mjs --profile 22f   # 22f：只跑「带 mod 设置」的作业清单，产出写进 src/mods/fixtures/oracle-22f/
 ```
+
+环境变量 `OW_ORACLE_NUGET_DIR`（可选）：用这个目录当 NuGet 包缓存，代替 `.tmp/diffcalc-oracle/nuget`（省磁盘：指向另一份检出里已有的缓存）。不设时行为不变。
+`--profile 22f` 与默认运行互不影响：默认运行（不带这个选项）的清单、字段、产出路径与产出字节都不变（22f 段 A2 前后各跑一遍，六个产出文件逐字节相同）。
 
 诊断（`22h-3b` 加，不改变 `run.mjs` 的任何行为；要现成的编译产物，先跑一次 `run.mjs` 或 `run.mjs --no-copy`）：
 
@@ -88,6 +92,91 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 - **判别力**：淡出起点退回读 `rawTimeFadeIn` 时，本夹具的 HD、HD+FL、HD+HR、HD+DT 行与 worker 路径变红；旧夹具的单独 HD 行仍绿（它们没有差分物件走进分支）。
 - **注释行**：本夹具的 `//` 注释放在 `osu file format v14` 之后，官方 diagnose 与生成都实跑通过，读到 65 个物件。放在格式头之前的写法没有实跑，只按源码推断：官方 `Decoder.GetDecoder` 只看第一个非空行的格式头，注释放在它前面会被拒。之后的行由官方 `ShouldSkipLine` 与本仓 `src/beatmap/parser.ts` 的 `shouldSkipLine` 跳过，两边读的都是 `//` 开头的行。
 
+### `--profile 22f`：带 mod 设置的作业（22f 段 A2）
+
+只跑 Random / Mirror / Difficulty Adjust（RD / MR / DA）的 `playable-*.json`，不跑星级，产出写进 `src/mods/fixtures/oracle-22f/`（含校准结果 `calibration.json` 与自造夹具 `ow-rd-stack.osu`）。清单在 `run.mjs` 的 `jobs22f()`。
+
+- **mod 设置**：作业里的一个 mod 可以写成 `{ "acronym": "RD", "settings": { "seed": 42, "angle_sharpness": 3 } }`，键是官方 `APIMod` 的 snake_case 设置名，值是 JSON 基本类型。`Common.cs` 的 `ModFactory.Create(ruleset, acronyms, settings)` 经官方 `APIMod.ToMod` 构造 mod（游戏读回成绩里的 mod 走的就是这条路）；`ToMod` 只在设置拷贝失败时写日志，所以再逐项读回官方 bindable 的值：键不存在、值被拒绝或被精度舍掉，都让这个作业失败，不会悄悄用默认值。枚举（`reflection`）写数值即可（0 水平、1 垂直、2 两者）。数组形式的 mod（`"HR"`）仍然可用，两种写法可以混写。
+- **额外的物件字段**（只在 `--profile 22f` 时输出，见「产出字段」）。
+- **作业**（共 osu 25、taiko 7、catch 7、mania 7）：
+  - osu RD：`diffcalc-test.osu`（3 个种子 × AngleSharpness 7 与 3）、`ow-rd-stack.osu`（3 组种子与 AngleSharpness，含 1 与 10 两端与负种子）、`ow-hidden-stack.osu`（AngleSharpness 7 与 3.5）、HR + RD；以及上述谱面不带 RD 的作业（RD 之前的状态：HR 之后、堆叠之后，用来核对「RD 不改堆叠高度」）。
+  - osu MR：三种反射轴 × 两份谱面（只出 golden，比对在 22f 段 B）。
+  - 四个模式的 DA：osu（CS/AR/OD/HP 各设、只设 AR、扩展域）、taiko（Scroll Speed 2 与 0.5、OD 扩展域）、catch（四项、`hard_rock_offsets`）、mania（OD/HP、扩展域 OD 14）（只出 golden）。
+  - taiko RD：`diffcalc-test.osu` 3 个种子、`diffcalc-test-strong.osu`。
+  - mania RD：4 个种子；mania MR。
+  - catch MR：原生谱、osu!→catch 转谱的 ppy 谱面（水果、果汁流、香蕉）、`hardrock-stream.osu` 加与不加 HR。
+- 所有谱面都是 ppy 的合成夹具或本仓自写的夹具，没有社区谱面。taiko、mania 只用原生夹具（本产品不做 osu!→taiko、osu!→mania 的转谱）。
+
+### 自造夹具 `ow-rd-stack.osu`（22f 段 A2）
+
+不是 ppy 的夹具，是本仓为 osu! 的 Random 写的：ppy 的夹具里没有 3/4 拍时间点、没有「圆叠在滑条末端」、没有够长的滑条。内容见文件头注释。40 个物件：叠放的圆（高度 2、1、0）、一个滑条与叠在它末端的圆（官方堆叠高度 −1、−2）、perfect curve / bezier（两个 span）/ linear（三个 span）/ catmull 滑条、一个转盘夹在圆之间、连续的「3 个以上物件后换连击」、跳到场地边缘的圆、3/4 拍时间点之后的物件（downbeat 与 beat 判断读拍号分子）、放不进场地的长滑条（水平 480 px、垂直 320 px）、四分之一拍的串。Catmull 滑条放在最后：本仓 `src/beatmap/sliderPath.ts` 没有官方 `OptimiseCatmull` 的那一步（推断，见 `src/modes/osu/osuRandom.test.mts` 文件头），它之后不能再跟别的物件，否则偏差会带进后面。
+
+### 自造夹具 `ow-old-stack-v5.osu` / `ow-old-stack-v6.osu`（08d）
+
+不是 ppy 的夹具，也不是社区谱面，是本仓为堆叠的两条算法写的：谱面格式版本 < 6 走 `applyStackingOld`，>= 6 走 `applyStacking`（`OsuBeatmapProcessor.cs:52-66`）。
+两份文件的物件与坐标逐字相同，只有第 1 行的版本号不同；`//` 注释放在格式头之后，同 `ow-hidden-stack.osu`。AR 9、`StackLeniency: 0.7`，阈值 420 ms（HR 下 AR 10、315 ms）。
+26 个物件，下标从 0 起算：
+
+- 0–2：同一位置的三个圆，间隔 150 ms：两条算法都得到 2、1、0。
+- 3–5：单程滑条（3）的路径终点上叠两个圆：两条都得到 −1、−2。
+- 6–7：两段（slides 2，来回一趟）的滑条（6）结束后 100 ms，圆（7）落在路径终点：旧算法 −1（取路径终点），新算法 0（取滑条头）。
+- 8–9：两段的滑条（8）结束后 50 ms，圆（9）落在滑条头：旧算法滑条 +1、圆 0；新算法滑条 0、圆 −1。
+- 10–12：圆（10）与单程滑条（11）同位置，圆（12）在滑条开始后 600 ms：旧算法 1 / 1 / 0，新算法 2 / 1 / 0（新算法的窗口比较 EndTime，旧算法匹配后改用 StartTime）。
+- 13–16：间隔 1500 ms 的两个圆；滑条（15）结束后 600 ms 的圆（16）落在它的路径终点：超出阈值，都不堆叠。
+- 17–18：圆（17）与同位置的单程滑条（18），间隔 200 ms：两条都得到 1 / 0。
+- 19–20：同位置的两个单程滑条，起点相距 450 ms（前一个结束后 50 ms 才到后一个的起点）：旧算法 1 / 0，新算法 0 / 0。
+- 21–23：2 px 与 4 px 间隔的圆：只有 2 px 那一对堆叠。
+- 24–25：三次往返的滑条（24）之后，圆（25）落在路径终点：两条都得到 −1。
+
+**判别力**（官方 oracle 实跑，`playable-osu.json`）：不带 mod 与 HR 时，v5 与 v6 的 `stackHeight` 在物件 7、8、9、10、19 上不同；EZ（阈值 882 ms）时在 7、8、9、19 上不同。
+拔线（08d 段一，`stacking.ts` 的副本）：版本 < 6 也走新算法，v5 的 oracle 作业在 7–10、19 红；旧算法的滑条末端改看来回次数，在 7 红；旧算法内层改用 EndTime，在 10 红（只有 oracle 作业红，`stacking.test.mts` 的内联用例没有这个场景）。
+
+### 自造夹具 `ow-catmull-bulb.osu`（12c）
+
+不是 ppy 的夹具，也不是社区谱面，是本仓为 osu! 滑条的 OptimiseCatmull（`SliderPath.cs:371-420`）写的：官方在 Catmull 分段折线化之后再精简一遍，结点重合时曲线会鼓出一个「泡」（bulb）；精简掉的那段长度从 `optimisedLength` 扣掉，`ExpectedDistance` 因此不拉长路径。ppy 的夹具里没有 Catmull 滑条带重合结点的，所以自写。每根滑条单独放在自己的位置、彼此远离，堆叠不进入画面（`StackLeniency: 0.7`，AR 9）。5 根滑条，下标从 0 起算：
+
+- 0：鼓泡，相邻两个重合结点（`C|150:60|150:60|200:100`），一段。
+- 1：鼓泡，头部三个重合结点（`C|300:100|300:100|360:60`），一段。
+- 2：鼓泡，两对重合结点（`C|460:60|460:60|520:100|520:100`），一段。
+- 3：对照，无重合结点的 Catmull（`C|160:250|220:200`），一段。
+- 4：对照，无重合结点的 Catmull（`C|160:300|220:260|280:300|340:260`），两段。
+
+**判别力**（官方 oracle 实跑，`playable-osu.json`，mods 为空的作业，`endX/endY`，本仓 `computeSliderGeometry` 取路径末端）：不开 OptimiseCatmull 时，鼓泡 2 的终点最大分量偏差 8.9 px，对照 3 最大分量偏差 3.2e-3 px；开了之后 5 根的终点残差（最大分量）分别为 9.45e-5、1.3e-5、3.0e-6、1.0e-5、0 px，最大 9.45e-5 px（剩余差的逐步来源未追到底）。鼓泡 0、1 的终点在开与关时于 5 位小数内相同（精简只减少折线点数：0 从 300 点到 42 点，1 从 200 到 24），所以它们不区分精简的开与关，只作为一致性的检查。判别靠鼓泡 2 与对照 3。
+
+**官方星级**：原生谱的星级与最大连击由 `playable-osu.json`（作业）与 `difficulty.json`（nomod 与各 mod 行）读出，本仓星级 golden 与之逐行对照（`src/difficulty/oracle.test.mts` 自动覆盖）。
+
+**注释行**：本夹具的 `//` 注释放在 `osu file format v14` 之后，同 `ow-hidden-stack.osu`（官方 diagnose 与生成实跑通过）。
+
+### 自造夹具 `ow-drumroll-raw-length.osu`（18i）
+
+不是 ppy 的夹具，也不是社区谱面，是本仓为原生 taiko 的鼓棒（滑条）时长写的。`Mode: 1`，滑条就是鼓棒（原生谱恒走 DrumRoll 分支，`TaikoBeatmapConverter.cs:207-211` 早退）。官方取 `.osu` 里写的原始长度 `ExpectedDistance.Value ?? 0`（`TaikoBeatmapConverter.cs:186`），不取路径长度。`//` 注释放在 `osu file format v14` 之后，同 `ow-hidden-stack.osu`。AR 9、CS 4、`SliderMultiplier` 1.4、`SliderTickRate` 1，一个时间点（BPM 120）。5 根滑条，下标从 0 起算：
+
+- 0：长度字段缺省（只有 5 段）。官方解析后 `ExpectedDistance = null`，鼓棒距离取 0，时长 0；路径长 100。
+- 1：路径最后两点重合（`L|200:200|200:200`），长度字段 400 比路径长 100。官方 `SliderPath.cs:450-454` 不延长路径，但鼓棒距离取原始 400，时长 1428。
+- 2：长度字段为 0。`ConvertHitObjectParser.cs:97-99` 把它变成 null，时长 0。
+- 3：长度字段为负数。`ConvertHitObjectParser.cs:97` 的 `Math.Max(0, …)` 把它变成 0，再变成 null，时长 0。
+- 4：普通滑条，长度字段与路径长一致（100），时长 357（对照）。
+
+**官方接受**：`playable-taiko.json` 的 nomod 作业里 5 根都保留为 `DrumRoll`，时长 0 / 1428 / 0 / 0 / 357，没有解析报错或丢弃。
+
+**判别力**（18i 拔线，副本）：转谱入口（`src/modes/taiko/convert.ts`）或难度入口（`src/difficulty/taiko/objectModel.ts`）的距离改回路径长度，0–3 四根的时长都变成 357；缺省分支改成取路径长度（`?? pathDistance`），缺省那根变成 357。`oraclePlayable.test.mts` 的新夹具四个 taiko 作业（nomod / HR / EZ / DT）变红，两个 18i 单测变红。
+
+**星级**：这份夹具上，鼓棒时长对星级没有可观测影响。修前、修后与两处拔线下，它的 20 个星级作业都在 1e-5 内、最大连击精确。
+
+### 自造夹具 `ow-parse-limits.osu`（08e）
+
+不是 ppy 的夹具，也不是社区谱面，是本仓为 `.osu` 数值字段的上限与数字写法（照官方 `Parsing.cs` 与 .NET 的 `NumberStyles`）写的。`Mode: 0`，AR 9、CS 4、OD 7、HP 5。`[Difficulty]` 的 `SliderMultiplier:0,3`（千分位写法，官方得 3）与 `SliderTickRate:1e400`（官方丢弃，得默认 1）；`[TimingPoints]` 第二条的 `TimeSignature` 是 -3（官方整条丢弃）。`//` 注释放在 `osu file format v14` 之后，同 `ow-hidden-stack.osu`。
+
+23 个物件行，官方保留 8 个（1000、2000、3000、4000、20000、21000、22000、23000 ms），其余 15 行每行测一条越界或非法写法：
+
+- 5000、6000：x = ±131073（超上界、超下界）；7000、8000：y = ±131073；
+- 9000：x = `256abc`（尾随字符）；10000：x = `0x10`；11000：x = `Infinity`；12000：y = `NaN`；13000：x 为空；14000：y = `1e400`（溢出）；
+- 15000：时间 = 2147483648（超 int.MaxValue）；16000：采样组没有冒号；
+- 17000：滑条长度 131073；18000、19000：滑条路径顶点 x = ±131073。
+- 边界与保留：3000、4000 的 x = ±131072 官方保留；20000、21000、22000 的 `" 300 "`、`"+200"`、`"1.5E2"` 官方保留（x = 300、200、150）。
+
+物件数与星级由 `src/difficulty/oracle.test.mts`（22 个难度作业）与 `src/modes/oraclePlayable.test.mts`（3 个可玩作业）对照官方覆盖；解析边界的单测在 `src/beatmap/parseNumericLimits.test.mts`。拔线（08e 段一，副本）：去掉 x、y 上限、去掉滑条长度上限、去掉顶点上限、x、y 改回 `Number.parseFloat`，各自都使对应单测与 oracle 作业变红。
+
 ## 产出字段
 
 所有产出文件的头部一致：
@@ -119,6 +208,14 @@ mod 记录：`{"acronym": "DT", "settings": {…}}`，`settings` 是该 mod **�
 | catch | `x`（`EffectiveX`，已含偏移）、`originalX`、`xOffset`、`hyperDash`（可接住的物件才有）；`JuiceStream` / `BananaShower` 另有 `nested[]`（同样字段；水滴、小水滴、香蕉）。 |
 | mania | 作业级 `columns`（`ManiaBeatmap.TotalColumns`）、`stages`；物件 `type`（`Note`/`HoldNote`）、`column`。 |
 | osu | `x`、`y`（HR 翻转之后的 `Position`）、`stackHeight`、`radius`；`Slider` 另有 `endX`、`endY`（`EndPosition`）。 |
+
+`--profile 22f` 的产出另有：头部多一个 `profile` 字符串，作业的 `mods[].settings` 是该 mod 的全部设置（`DA` 的数值项未设时为 `null`）；`playable-osu.json` 头部多 `constants`（`OsuModRandom.playfield_diagonal` 用反射读出的值，与 `BASE_SIZE.LengthFast`、`BASE_SIZE.Length` 并列）。物件字段：
+
+| 文件 | 额外字段（只在 `--profile 22f`） |
+| --- | --- |
+| osu | `stackedX`、`stackedY`（`StackedPosition`，读的时候由 `Position` 与 `StackHeight` 算出）、`scale`、`timePreempt`、`newCombo`、`indexInCurrentCombo`；`Slider` 另有 `repeatCount`、`distance`（`Path.Distance`）、`expectedDistance`、`controlPoints[]`（`x`、`y`、`type`，`Linear`/`PerfectCurve`/`Catmull`/`BSpline`，`BSpline` 带 `degree` 时是 B 样条，不带是 Bézier；`null` 表示沿用上一段）、`nested[]`（头、尾、重复点、tick：`type`、`startTime`、`x`、`y`、`stackedX`、`stackedY`、`stackHeight`，重复点与 tick 有 `pathProgress`）。 |
+| taiko | `Hit` 另有 `samples[]`（采样名，`hitnormal`/`hitclap`/`hitwhistle`/`hitfinish`）。 |
+| catch | 可接住的物件另有 `hyperDashTarget`（`x`、`startTime`，没有则 `null`）。 |
 
 ### `calibration.json`
 

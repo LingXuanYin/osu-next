@@ -52,3 +52,113 @@
   - 稳态每帧零新分配（16、20 号票的验收条件）。
   - 用 `gameplay-osu-pooling` 同类的池化 spec 回归 mania。
   - 这是本票改 mania 渲染器时顺带的范围；D208 只改了 `new Set`。
+
+## 设置条目的位置（2026-10-29，leader，32d 第一阶段审查第 2 条）
+
+- 设置抽屉的分区与小节由 32d 照官方重排（D345）。本票的 mania 三项（滚动速度、滚动方向、时值染色）放进「规则集 → osu!mania」，与官方 `osu.Game.Rulesets.Mania/ManiaSettingsSubsection.cs:34-53` 一致；官方分区顺序见 `osu.Game/Overlays/SettingsOverlay.cs:37-47`。
+- 开工时先看 32d 是否已并进集成分支，分区的写法照它的。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 32c 已关票，设置的分区结构由 32d 照官方重排（D345）。第一阶段做只读的规则表与设计，haiku max，不开浏览器，[brief](../lane-reports-2026-10-01/20b-evidence/seg1-brief.md)。
+- D 盘紧，这一段不新开工作树，借 leader 工作树只读，笔记写在它的 `.tmp/20b/`（第一阶段审查时入库）。
+- 范围：三个设置项、游玩中改滚动速度的热键、方向的三处联动、长条高光、时值染色默认关、D220；与开着的 mania 分支（39h、21e 1b-B2）怎么排。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里。笔记与官方源码副本入库在 [`20b-evidence/seg1/`](../lane-reports-2026-10-01/20b-evidence/seg1/)：`notes-01` 设置与换算，`notes-02` 方向，`notes-03` 本仓现状，`notes-04` 设计。
+
+**leader 回源核过**
+- `osu.Game.Rulesets.Mania/UI/DrawableManiaRuleset.cs`：
+  - `:43` `MAX_TIME_RANGE = 11485`，`:74-75` TimeRange 夹在 [1, 11485]；
+  - `:105-115` 设置改值即重算目标跨度；
+  - `:139` F3、F4 写回设置，步长 ±1；
+  - `:168-176` 按判定线位置缩放，注释原话是「判定线挪了，滚动速度保持不变」；
+  - `:183` `ComputeScrollTime = 11485 / 速度`。
+- `osu.Game/Skinning/LegacyManiaSkinConfiguration.cs:24` `DEFAULT_HIT_POSITION = (480 − 402) × 1.6`；`osu.Game.Rulesets.Mania/UI/Stage.cs:38` `HIT_TARGET_POSITION = 110`。
+- `osu.Game/Rulesets/UI/Scrolling/DrawableScrollingRuleset.cs:69`、`:75`、`:215-222`：只有 mania 允许玩家改滚动速度（`DrawableTaikoRuleset.cs:44`、`DrawableCatchRuleset.cs:26` 都关掉了）。
+- `osu.Game.Rulesets.Mania/Skinning/Argon/ArgonHoldNoteHittingLayer.cs:20-53`：
+  - 颜色固定为 accent `Lighten(0.2)`、透明度 0.3，Additive；
+  - 透明度在 1 与 0.5 之间循环（OutSine、InSine 各 80 ms）；
+  - 按住后等到游玩时间的下一个 160 倍数才开始，松手 80 ms 线性淡出。
+- `osu.Game.Rulesets.Mania/Skinning/Argon/ManiaArgonSkinTransformer.cs:142-160`：舞台上下各留 30，不定判定线位置（回落到 110）。
+- `osu.Game.Rulesets.Mania/Objects/HoldNote.cs:37`、`:52`：长条尾的时刻等于长条结束时刻。
+- `osu.Game/Screens/Edit/BindableBeatDivisor.cs:104-136`：6 是 YellowDark，12 是 YellowDarker，两者不同组。
+
+**票面更正**
+1. 方向的设置类型是 `ManiaScrollingDirection`，默认 Down。
+2. 1500 是滚动规则集基类的缺省（`DrawableScrollingRuleset.cs:37`），不是 mania 的；`scrollAlgorithm.ts:30` 的注释跟着改。
+3. Argon 的长条高光动的是透明度，颜色不循环；80/160 ms 只对 Argon 成立。默认皮肤是 50/100 ms，旧版皮肤是 lightingL 动画。
+4. 时值染色只作用于单键、长条头、长条尾，长条身不上色；长条尾按自己的时刻（长条结束时刻）查色。
+
+**裁定**
+1. **内置外观照 Argon，登记 D348 → 新开 20j。**
+   - spec 故事 309、473（Q8/Q24）定了内置外观对齐 Argon。本仓 mania 的内置几何是 39d 自定的（判定线 150、顶部留 60、0.9/0.8 系数），也没有 Argon 的键区、判定条、打击爆点、长条身、舞台背景，这处偏离没登记过。
+   - 20j 照 `osu.Game.Rulesets.Mania/Skinning/Argon/` 下的部件与 `ManiaArgonSkinTransformer.cs` 做。判定字归 20h。
+   - 本票不改内置几何，方向、高光、时值染色都做在现有几何上；20j 改几何时照本票的写法接方向与高光。
+2. **时间跨度照官方的意图：每毫秒下落的像素与官方相同。**
+   - TimeRange = 11485 / 速度 × 倍速 × 实际滚动长度 / (768 − 124.8)，再夹到 [1, 11485]。
+   - 实际滚动长度取渲染器当前几何的值（现在是 558）。不用 768 − 判定线位置，因为本仓舞台顶上留了 60，滚动长度不等于 768 − 判定线位置。20j 改几何后公式不变，跟着实际长度走。
+3. **F3、F4 只给 mania**：写回设置，步长 1，夹到 [1, 40]，立即生效，没有过渡。官方 `AllowCriticalSettingsAdjustment` 什么时候为假，B 段回源读 `Player` 再照做。滚动速度是 tracked 设置（`ManiaRulesetConfigManager.cs` 的 `CreateTrackedSettings`），提示条走 38f。
+4. **方向**：本票做现有的部件：音符、长条、小节线的纵向位置，判定线的位置，旧版皮肤贴图的翻转（`LegacyNotePiece.cs:68-78`、`LegacyHoldNoteTailPiece.cs:47-53`、`LegacyBodyPiece.cs:189-216`）。本仓 mania 没有打击爆点：Argon 的爆点归 20j，旧版皮肤的 lightingN 归 39k（**D349**），两者的方向由各自的票照官方做。
+5. **长条高光**：照 Argon 做纯函数，B 段把它叠在内置路径现有的长条身上，20j 重做长条身时复用。默认皮肤的 50/100 ms 不做，内置外观照 Argon。旧版皮肤的 lightingL 归 39k（D349）。
+6. **时值染色**：
+   - 默认关，作用对象照更正 4；本仓现在给长条身上色（`ManiaPlayfieldRenderer.ts:492-494`），整条长条按长条头的时刻查色（`:515-517`），两处都改。
+   - 色板保留本仓自选的色值：SPEC §0 的设计规则与 `CLAUDE.md` 观感 parity「具体像素自绘」。分组照官方改：12 单独一组，不再与 6 同色。
+   - `beatSnapColour.ts` 文件头的「需要 leader 复核」由这条裁定关掉；版权那句改成按设计规则自选。
+7. **D220** 在 B 段改渲染器时做。
+8. **分段**：
+   - **A（不开浏览器，现在做）**：纯模块与单测：滚动时间换算、方向的坐标变换、Argon 长条高光、时值染色的作用对象与色板分组。不碰渲染器、`scrollAlgorithm.ts` 及其单测（`lane/20d` 在改那个单测）、`schema.ts`。
+   - **B（开浏览器）**：等 39h 第二阶段与 32d 并进集成分支。内容：设置键与「规则集 → osu!mania」的条目、渲染器接线、F3/F4、D220、端到端、视觉循环 ≥ 3 轮。
+
+## A 段派发（2026-10-29，leader）
+
+- 工作树 `.claude/worktrees/20b`（分支 `lane/20b`），起点是带这份 brief 的集成分支提交（派发消息里写明），[brief](../lane-reports-2026-10-01/20b-evidence/segA-brief.md)。档位 haiku max，不开浏览器，只做纯模块与单测，外加 `beatSnapColour.ts` 的分组与文件头。
+
+## A 段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，证据在 `lane/20b` 工作树的 `.tmp/20b/evidence/segA/`（拔线 m1–m6 的 diff 与输出、检查链终检），关票时入库。代码由 leader 按路径提交在 `lane/20b`（`6fc09785`）。
+
+**leader 复核**
+- 直接：四个单测文件逐个重跑，`scrollSpeed` 20/20、`scrollDirection` 8/8、`argonHoldHighlight` 12/12、`beatSnapColour` 12/12。
+- 实现方的数：检查链退出 0，单测 4440 条全过；拔线 m1–m6 都红。
+- 回源：`ArgonHoldNoteHittingLayer.cs:28-54`（等下一个 160 倍数、OutSine 升到 1 再 InSine 降到 0.5 循环、松手 `FadeOut(80)`）；`Color4Extensions.cs` 的 `Lighten` = RGB 乘 1 + amount、截到 1、alpha 不动；`BindableNumber.cs:75-86` 在 `decimal` 上先夹再 `Math.Round(值 / 精度) × 精度`；`DrawableManiaRuleset.cs:168-176`；`Stage.cs:176-183`。
+
+**裁定**
+1. **接受**：方向的坐标变换（下行与现有公式逐值相同，上行在 768 内镜像）、旧版贴图的纵向翻转符号（长条尾与音符相反）、Argon 长条高光与 `Lighten`、速度落值（先夹到 [1, 40]，再在十进制上四舍五入到 0.1，中点取偶）、热键步长、时值染色的作用对象与 12 单独一组。
+2. **更正第一阶段审查裁定 2：时间跨度的缩放照官方原式。**
+   - TimeRange = 11485 / 速度 × 倍速 × (768 − 判定线位置) / (768 − 124.8)，再夹到 [1, 11485]。判定线位置是皮肤给的值（距 768 画布底边，本仓 `ManiaPlayfieldRenderer.ts:120` 的 `hitPositionLogical`），没有皮肤值时官方是 `Stage.HIT_TARGET_POSITION` = 110。
+   - 原裁定用「实际滚动长度」，是想替本仓舞台顶上那 60 补偿每毫秒的像素。但官方自己也不补偿留白：Argon 上下各留 30 时仍用 768 − 110（`ManiaArgonSkinTransformer.cs:146-148`）。照原裁定，20j 把内置几何改成 Argon 之后，本仓的时间跨度会比官方短约 9%。
+   - 留白的偏离由几何的票改：内置路径归 20j（D348），导入旧版皮肤的路径登记 **D351 → 39k**（官方旧版皮肤留白是 0）。几何对齐之后，原式与官方逐值相同。
+   - 修复轮 1：`actualTimeRangeMs` 的参数改成判定线位置；单测钉住 124.8 → 正好 1435.625、150、110 三个值；拔线 m2 反过来做（分子用滚动长度，要红）。
+3. **票面引文更正**：第一阶段审查「leader 回源核过」第 4 条写的「注释原话是『判定线挪了，滚动速度保持不变』」不是原文，是转述。原文是 `:172` 的 "This scaling factor preserves the scroll speed as the scroll length varies from changes to the hit position."
+4. 实现方报告的其余几处：`MIN_TIME_RANGE = 290`（`:38`）在参照树里没有读者，不用；颜色固定、循环的是层的透明度，照官方做了。
+
+## A 段修复轮 1 审查（2026-10-29，leader）
+
+- 代码由 leader 按路径提交在 `lane/20b`（`e4eb681d`）。`actualTimeRangeMs` 的参数改成判定线位置，分子 `768 − 判定线位置`，注释引官方 `:172` 原句。leader 读了 diff，重跑 `scrollSpeed.test.mts` 24/24。
+- 实现方的数：检查链退出 0，单测 4444 条全过；拔线 m2 反做（分子用滚动长度）红 8 条，两条夹取用例在副本下仍绿，是因为两边都夹到上下界，预期之内。
+- 证据入库在 [20b-evidence/segA/](../lane-reports-2026-10-01/20b-evidence/segA/)（A 段与修复轮 1；三份检查链输出按头尾节选入库）。
+- **B 段接线时要记的**：本仓无皮肤时判定线位置是 150（`ManiaPlayfieldRenderer.ts:120`），官方是 110，速度 8 时跨度 1379 ms 对官方 1469 ms。这是 D348（内置几何 → 20j）的一部分，B 段照渲染器的实际值传，不在公式里改。
+- **A 段完成**。B 段等 39h 第二阶段与 32d 并进集成分支。
+
+## A 段修复轮 2 派发（2026-10-29，leader，D354）
+
+- 22l 第一阶段查出：`closestBeatDivisor` 用严格比较，官方带 1e-7 容差，约 2.6% 的时刻给出不同的除数（例：拍长 500、时刻 10670，官方 3，本仓 9）。本票正在改 `beatSnapColour.ts`，所以在这里修。
+- haiku max，不开浏览器；官方测试向量、22l 的夹具与扫描都进单测，带拔线。[brief](../lane-reports-2026-10-01/20b-evidence/segA2-brief.md)。工作树重建，起点是集成分支并进 `lane/20b` 之后。
+
+## A 段修复轮 2 审查（2026-10-29，leader）
+
+- 代码由 leader 按路径提交在 `lane/20b`（`bf2a970e`）。leader 读了 `beatSnapColour.ts` 的 diff（容差常量、`MAX_VALUE` 初值、比较式各带官方出处），重跑 `beatSnapColour.test.mts` 19/19。
+- 实现方的数：官方 `ClosestBeatDivisorTest.cs` 五组向量、22l 的 11 条夹具、约 8.7k 点的扫描都进了单测；拔线（改回严格比较）红 3 条：官方近似除数那组的 t=7337.84、夹具的 t=167、扫描的 t=166.67，都是官方 3、严格比较 9。检查链退出 0，单测 4611 条全过。证据在工作树的 `.tmp/20b/evidence/segA2/`，关票时入库。
+- **A 段与修复轮提前并入集成分支**（不等 B 段）：A 段的模块大多还没有调用方，只有 `beatSnapColour.ts` 被 mania 渲染器用着，改动是色板分组（6 与 12 分开）和这次的容差，都是向官方靠。并入前在浏览器通道里跑一次用到它的 spec（`39d-mania-legacy-texture-sizes`）与 mania 的游玩 spec，排在 10b 修复轮 2c 之后。并入后 22l 段 1 就可以从集成分支取它。
+
+## A 段提前并入（2026-10-29，leader）
+
+- 并入前在 `lane/20b`（`bf2a970e`）上跑浏览器检查：`39d-mania-legacy-texture-sizes`、`39c-mania-skin`、`20f-mania-note-lock`、`22d-mania-rate-hit-windows`、两份 `22h4-mania`、`39b-imported-skin-gameplay`，31/31（[a-premerge/run.txt](../lane-reports-2026-10-01/20b-evidence/a-premerge/run.txt)）。
+- 并进集成分支 `e84c0077`：A 段只改了 mania 的四个纯函数模块与单测，与集成分支在合并基 `b4903c36` 之后的改动没有重叠。合并态检查链退出 0，单测 4675 全过（[a-merge/](../lane-reports-2026-10-01/20b-evidence/a-merge/)）。
+- B 段仍等 39h、32d；`lane/20b` 留着，B 段从它接着做。
+
+## 范围追加（2026-10-30，leader，DEBTS D410）
+
+B 段接上方向设置时，顺手接 mania 判定字：渲染器的 `setJudgementDirection`（20h 段 3 留的口子）接上设置项，并补 20h 的 E2E-2（设计笔记 [notes-03-design.txt](../lane-reports-2026-10-01/20h-evidence/seg1/notes-03-design.txt) 第 132 行）：切到上行，读判定字的 y 与 alpha；Miss 的竖直漂移不随方向翻转（官方不翻），拔线翻转它必须红。

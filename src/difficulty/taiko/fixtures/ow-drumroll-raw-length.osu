@@ -1,0 +1,36 @@
+osu file format v14
+// 18i 自写夹具（不是 ppy 的夹具，也不是社区谱面）。Mode: 1 的原生 taiko 谱，滑条就是鼓棒（官方
+// TaikoBeatmapConverter 对原生谱恒走 DrumRoll 分支，时长 = taikoDuration，见 shouldConvertSliderToHits 的 isForCurrentRuleset 早退）。
+// 测的是鼓棒时长用的距离：官方取 .osu 里写的原始长度 `ExpectedDistance ?? 0`（TaikoBeatmapConverter.cs:186），不取路径长度。
+// 每根滑条测什么（物件下标从 0 起算，按出现顺序）：
+//   0：长度字段缺省（只有 5 段，没有第 8 段）。官方 ExpectedDistance = null，鼓棒距离取 0 → 时长 0。路径长度 ≠ 0。
+//   1：路径最后两点重合（L|x:y|x:y），长度字段比算出的路径长。官方 SliderPath.cs:450-454 不延长，Distance = 路径长，但鼓棒距离取原始长度。
+//   2：长度字段为 0。ConvertHitObjectParser.cs:97-99 把 0 变成 null，鼓棒距离取 0。
+//   3：长度字段为负数。ConvertHitObjectParser.cs:97 的 Math.Max(0, …) 把它变成 0，再变成 null，鼓棒距离取 0。
+//   4：普通滑条，长度字段与路径长度一致（对照）。
+// 物件之间的间隔与坐标都让它们互不重叠（StackLeniency 0），AR 9、CS 4。
+
+[General]
+Mode: 1
+
+[Difficulty]
+CircleSize:4
+OverallDifficulty:7
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+500,500,4,2,1,50,1,0
+
+[HitObjects]
+// 0：长度字段缺省的滑条（鼓棒距离官方取 0）
+100,100,1000,2,0,L|200:100,1
+// 1：路径最后两点重合、长度字段比路径长（官方不延长，鼓棒距离取原始长度）
+100,200,2000,2,0,L|200:200|200:200,1,400
+// 2：长度字段为 0（官方解析成 null，鼓棒距离取 0）
+100,300,3000,2,0,L|200:300,1,0
+// 3：长度字段为负数（官方解析成 null，鼓棒距离取 0）
+100,300,4000,2,0,L|200:300,1,-50
+// 4：普通滑条，长度字段与路径长一致（对照）
+300,100,5000,2,0,L|400:100,1,100

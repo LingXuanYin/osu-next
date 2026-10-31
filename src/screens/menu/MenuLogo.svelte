@@ -166,17 +166,18 @@
       hsl(var(--accent-h, 268) 45% 26%)
     );
     /* 05b 关票修复轮 item 1b（leader 2026-10-04）：外发光半径按直径等比，不再是绝对 px。
-     * 来源：这两层发光是**我们自己的**——05 号静态稿 `design/screen-main-menu.html:268-270`（`--mm-logo-d: 200px`，
-     * `:96`）定的 `0 0 40px` / `0 0 90px`；官方没有对应的 box-shadow，最近的对应物是 logo 贴图里自带的阴影
-     * （`OsuLogo.cs:39-42`：「The osu! logo sprite has a shadow included in its texture」）——贴图阴影随
-     * logo 一起缩放，所以等比才是与官方同构的行为。
+     * 来源：几何是 05 号静态稿 `design/screen-main-menu.html:268-270`（`--mm-logo-d: 200px`，`:96`）定的 `0 0 40px` / `0 0 90px`；
+     * 官方没有对应的 box-shadow，logo 的阴影烘在贴图里（`OsuLogo.cs:39-41`：「The osu! logo sprite has a shadow included in its texture」），
+     * 贴图阴影随 logo 一起缩放，所以等比才是与官方同构的行为。
      * 比例取主菜单直径算：40/200 = 0.2D、90/200 = 0.45D ⇒ 主菜单（D=200）逐 px 不变；选歌页 D=48 时
      * 变成 9.6px / 21.6px（此前固定 40/90px，相对直径强了 200/48 ≈ 4.2 倍，且 90px 的那层伸进工具栏被截断）。
-     * `--menu-logo-glow-scale = diameter / MAIN_MENU_LOGO_DIAMETER`（模板 `style:` 绑定）。 */
+     * `--menu-logo-glow-scale = diameter / MAIN_MENU_LOGO_DIAMETER`（模板 `style:` 绑定）。
+     * 05f 号票：颜色改成黑色。官方 logo 没有彩色外发光，这两层是贴图阴影的类比，无官方数值；透明度先取 0.35（沿用原第一层的值，
+     * 两层同值），第二阶段视觉循环定。几何（40 / 90 与等比）不动。 */
     box-shadow:
       var(--shadow-inset-highlight),
-      0 0 calc(40px * var(--menu-logo-glow-scale, 1)) hsl(var(--accent-h, 268) 70% 55% / 0.35),
-      0 0 calc(90px * var(--menu-logo-glow-scale, 1)) hsl(var(--accent-h, 268) 70% 50% / 0.22);
+      0 0 calc(40px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35),
+      0 0 calc(90px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35);
   }
 
   .menu-logo:disabled {

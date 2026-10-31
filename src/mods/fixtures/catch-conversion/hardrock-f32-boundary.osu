@@ -1,0 +1,32 @@
+osu file format v128
+
+// Written for this repository (19i, segment A): not ppy's fixture, not a community map.
+// Boundary: CatchBeatmapProcessor.applyHardRockOffset (CatchBeatmapProcessor.cs:116-160) and applyRandomOffset (:176):
+//   `if (position + rand <= CatchPlayfield.WIDTH)` is a float sum. Fruits 5 and 6 sit at x 492.00003 (float 492.0000305175781).
+//   Both are positionDiff 0, so applyRandomOffset runs; the seeded LegacyRandom draws decide the offset (rand <= 20).
+// Predicted official values (float32 model, derived by hand; the oracle run confirms them), top-level fruits in order:
+//   [100, 95, 80, 80, 80, 492.0000305, 512]
+// Double (the code before 19i): fruit 6 gives 492.0000305 + 20 = 512.0000305 > 512, takes the minus branch: 472.0000305.
+// Object list below: fruits at x 100, 100, 100, 100, 100, 492.00003, 492.00003 at 1000, 1100, 1200, 1300, 1400, 1500, 1900 ms.
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+100,192,1000,1,0,0:0:0:0:
+100,192,1100,1,0,0:0:0:0:
+100,192,1200,1,0,0:0:0:0:
+100,192,1300,1,0,0:0:0:0:
+100,192,1400,1,0,0:0:0:0:
+492.00003,192,1500,1,0,0:0:0:0:
+492.00003,192,1900,1,0,0:0:0:0:

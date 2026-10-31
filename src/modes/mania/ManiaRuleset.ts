@@ -52,7 +52,7 @@ import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor, type LegacyDrainObject } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult } from '../../scoring/judgementResult.ts'
-import type { LoadBeatmapOptions, HitSamplePlayback, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, HitSamplePlayback, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
 import { deriveSlidingSamples } from '../hitSampleDerive.ts'
 
 /** 滑行音的声像位置：官方滑行音不设 `Balance`，居中（`panFor(0.5)` = 0）。见 `ManiaRuleset.emitSlidingLoops`。 */
@@ -191,6 +191,8 @@ export class ManiaRuleset implements ModeRuleset {
   private judgementStack = new JudgementStack()
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
+  /** 25e 段 0：输入事件监听器（视觉用）——见 `types.ts` `RulesetInputListener` 文档。 */
+  private inputListener: RulesetInputListener | null = null
   /** 每列各自一份 `GameplaySampleTriggerSource` 缓存游标——官方 mania 是"每列各自的
    *  `HitObjectContainer`"（`Column.cs` 每列持有自己的 `sampleTriggerSource`），与 taiko"全局
    *  一个鼓面容器"不同，见 `src/audio/mostValidObject.ts` 头注释。`loadBeatmap` 按列数重建。 */
@@ -553,6 +555,9 @@ export class ManiaRuleset implements ModeRuleset {
     // 真的命中了什么完全独立（哪怕这一列队列已经空了也照样触发——`GetMostValidObject` 的
     // `LastOrDefault()` 回退，见 `triggerColumnFeedback`）。
     if (action === 'press') this.triggerColumnFeedback(column, timeMs)
+    // 25e 段 0：按下与松开都已施加（越界列号在上面已经早退，这之后没有忽略）。松开即使该列此刻没有可松开的
+    // 长条也照发：键位区的按下态靠它复原，不能因为队列空了就丢（下面松开分支自己的 `!current` 早退是处理，不是忽略）。
+    this.inputListener?.({ type: action, action: column, timeMs })
     const queue = this.columnQueues[column]!
     if (action === 'press') {
       this.handlePress(column, queue, timeMs, deliveredAtMs)
@@ -1110,6 +1115,11 @@ export class ManiaRuleset implements ModeRuleset {
 
   setSoundListener(listener: RulesetSoundListener | null): void {
     this.soundListener = listener
+  }
+
+  /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
+  setInputListener(listener: RulesetInputListener | null): void {
+    this.inputListener = listener
   }
 
   /**

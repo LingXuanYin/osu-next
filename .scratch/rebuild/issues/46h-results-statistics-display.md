@@ -101,3 +101,41 @@
 7. 第二阶段的回归加三份：`gameplay-osu-tracer`、`17d-osu-stacked-press`、`43p-songselect-leaderboard-look`。
 
 **修复轮 A**（不开浏览器，现在派）：裁定 1–4，[brief](../lane-reports-2026-10-01/46-impeccable/46h/fix-a-brief.md)。
+
+## 修复轮 A 审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里；证据在 `lane/46h` 工作树的 `.tmp/46h/evidence/fix-a/`。代码由 leader 按路径提交在 `lane/46h`（`ca368195`）。没开浏览器。
+
+**leader 复核**
+- 直接：逐文件重跑单测，`statisticGrid` 15/15、`resultsBreakdown` 15/15。
+- 读 diff：`App.svelte`、`SongSelect.svelte` 没动。现有断言照「第一阶段审查」裁定 1、2 改了七处。读「判定次数」的 `4 / 4` 没动。
+- 回源：官方摇铃的 tick 是 `IgnoreJudgement`（`osu.Game.Rulesets.Taiko/Objects/SwellTick.cs:11`），不进结算页的判定行。所以本仓摇铃只出一个 LargeBonus，与官方一致。
+
+**不按键的局**（实现方在 node 里推进 ruleset，全程不输入，读 `hasFailed`）：
+- osu、catch、mania 的夹具都不失败。
+- taiko 的原夹具（5 个 don）会失败。taiko 的血量从 0 往上攒（`AccumulatingHealthProcessor`），一下不按，判完最后一个物件就失败。
+- 改用只有一个摇铃的新夹具：官方在整谱没有加血物件时把血拉满（`TaikoHealthProcessor.cs:34-38`），所以不失败。
+
+**裁定**
+1. 接受。
+2. `tests/helpers/visibility22h4-fixtures.ts` 的注释说「HP 0：整局全漏接也不会失败」，对 taiko 不成立。第二阶段顺手改这一句注释，只改注释。
+
+## 修复轮 B 派发（2026-10-29，leader）
+
+- 32c 关票，集成分支 `<pruned>` 已并进 `lane/46h`（合并提交 `46740820`，自动合并）。
+- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/46-impeccable/46h/fix-b-brief.md)：看回放进结算页时显示那条成绩的日期（`onWatch` 带 `playedAt`），实况局在结算页点「回放」看完回来也显示同一个日期（`lastPlay` 记下）；结算页 screen 的日期只在构造处一处决定；spec 补两条用例，第二阶段再跑。
+
+## 修复轮 B 审查（2026-10-29，leader）
+
+- 接受，提交为 `lane/46h` `ef302eac`。证据在该工作树 `.tmp/46h/evidence/fix-b/`。
+- 读 diff：
+  - `SongSelect.svelte` 只加两行：`onWatch` 的类型、`handleWatch` 传 `record.playedAt`。
+  - `App.svelte`：`lastPlay` 记 `playedAt`。实况局在 `handleFinish` 取的那一刻，与落库同一个值。看回放取 `onWatch` 带来的那个。结算页「回放」再看时，把 `lastPlay` 记的值传给 `handleWatch`。
+  - 结算页 screen 的日期只在构造处一处决定。
+- 检查链：改前、改后都退出 0，单测 4408 条。
+- spec 两条只写不跑，第二阶段跑：`tests/46h-results-statistics.spec.ts:218`（实况局、结算页「回放」、回来日期相同）、`:238`（排行榜点开、日期相同），各带一根拔线。
+- **出处更正**：官方显示日期在 `ExpandedPanelMiddleContent.cs:235-236`，不是上面「要做」裁定 5 写的 `:232-233`（实现方核出，leader 回源确认）。
+
+## 第二阶段 brief（2026-10-30，leader）
+
+[brief](../lane-reports-2026-10-01/46-impeccable/46h/seg2-brief.md) 已写好：跑九条用例与各自的拔线，视觉循环 ≥ 3 轮（impeccable，四个模式各一张），票面列的八份回归，顺手改 `visibility22h4-fixtures.ts` 那句注释。派发时先把集成分支并进 `lane/46h`，起点写在派发消息里。

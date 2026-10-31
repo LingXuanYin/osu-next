@@ -365,3 +365,42 @@ test('（记录用）miss 断言依赖 isHit 过滤——见最终报告的变�
   // 断言，只是标注变异点位置：`OsuRuleset.ts` 的 `judgeCircle`/`judgeSliderNested`/`judgeSpinner`/
   // `judgeSpinnerTick`（28c-A 号新增）四处 `isHit(result) ? xxx.samples : []` 三元表达式。
 })
+
+// ---- 39f 段 A：转盘音的皮肤开关（ruleset 选项 `spinnerFrequencyModulate`，缺省 true）----
+// 官方 `DrawableSpinner.cs:226` 缺省 `?? true`；`:282-283` 为真时 `Frequency = 0.5 + Progress`（完成度，不是转速）；
+// 为假时不设频率，停在初值 1.0（`:47` spinning_sample_initial_frequency）。
+
+function spinnerLoopEvents(events: RulesetSoundEvent[]): RulesetSoundEvent[] {
+  return events.filter((e) => e.kind === 'loop' && e.loopId === 'spinner-0')
+}
+
+test('转盘频率调制（缺省开）：选项缺省为真；loop 事件的 frequencyRatio = 0.5 + 完成度（DrawableSpinner.cs:226、:282-283）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmapWith('256,192,1000,12,0,3000,0:0:0:0:'))
+  assert.equal(ruleset.spinnerFrequencyModulate, true, '缺省 true（:226 的 ?? true）')
+  const events = recordSounds(ruleset)
+  spinAround(ruleset, 256, 192, 1000, 1.5)
+  const spinner = ruleset.spinnerStates[0]!
+  // OD5 的转盘需要 5 圈：转 1.5 圈 ⇒ 完成度 = 540/360/5 = 0.3，期望 frequencyRatio = 0.8
+  const progress = Math.min(1, spinner.totalRotationDeg / 360 / spinner.spinsRequired)
+  assert.ok(progress > 0, '前提：转过一部分')
+  const loops = spinnerLoopEvents(events)
+  assert.ok(loops.length > 0, '前提：转盘音的 loop 事件存在')
+  const last = loops[loops.length - 1]!
+  assert.ok(
+    Math.abs((last.frequencyRatio ?? Number.NaN) - (0.5 + progress)) < 1e-9,
+    `frequencyRatio=${last.frequencyRatio} 期望 0.5+完成度=${0.5 + progress}`,
+  )
+})
+
+test('转盘频率调制（皮肤声明为假）：frequencyRatio 恒为 1，不随完成度变（DrawableSpinner.cs:282 不设频率，初值 1.0 见 :47）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmapWith('256,192,1000,12,0,3000,0:0:0:0:'))
+  ruleset.spinnerFrequencyModulate = false
+  const events = recordSounds(ruleset)
+  spinAround(ruleset, 256, 192, 1000, 1.5)
+  const loops = spinnerLoopEvents(events)
+  assert.ok(loops.length > 0, '前提：转盘音的 loop 事件存在')
+  assert.ok(loops.some((e) => e.active), '前提：确实在转（有 active 事件），频率才有意义')
+  for (const e of loops) assert.equal(e.frequencyRatio, 1, '开关为假时频率恒为 1')
+})

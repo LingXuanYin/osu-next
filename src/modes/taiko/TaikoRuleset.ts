@@ -37,7 +37,7 @@ import { TaikoScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { TaikoHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
-import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
 import { TaikoScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack } from '../judgementStack.ts'
 import {
@@ -115,6 +115,12 @@ export interface TaikoDrumRollTickState {
   readonly hitWindowMs: number
   judged: boolean
   result: HitResult | null
+  /**
+   * 18g（D246）：判定这个 tick 的时刻，即官方 `HitStateUpdateTime`（`DrawableHitObject.cs:482-483`，命中后的 tick 变换以它为起点）。
+   * `resolveTick` 在判定处写入：命中时是那一下按键的时刻，被动判 miss 时是检测到它的那一次 `advance()` 的时刻。
+   * 撤销判定（`resolveTick` 的 undo）时清回 null，与 `judged` / `result` 同步。渲染器只对命中（`SmallBonus`）读它。
+   */
+  judgedAtMs: number | null
 }
 
 export interface TaikoDrumRollState {
@@ -207,6 +213,8 @@ export class TaikoRuleset implements ModeRuleset {
   private judgementStack = new JudgementStack()
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
+  /** 25e 段 0：输入事件监听器（视觉用）——见 `types.ts` `RulesetInputListener` 文档。 */
+  private inputListener: RulesetInputListener | null = null
   /** `GameplaySampleTriggerSource` 的缓存游标（`src/audio/mostValidObject.ts`）——taiko 只有一个
    *  全局鼓面容器（`DrumSampleTriggerSource` 逐字对照,四个方向共用同一个 `HitObjectContainer`），
    *  不像 mania 每列一份。 */
@@ -264,7 +272,7 @@ export class TaikoRuleset implements ModeRuleset {
           endTime: def.endTime,
           isStrong: def.isStrong,
           scrollPxPerMs: def.scrollPxPerMs,
-          ticks: def.ticks.map((t) => ({ time: t.time, hitWindowMs: t.hitWindowMs, judged: false, result: null })),
+          ticks: def.ticks.map((t) => ({ time: t.time, hitWindowMs: t.hitWindowMs, judged: false, result: null, judgedAtMs: null })),
           containerJudged: false,
           samples: def.samples,
         })
@@ -477,6 +485,8 @@ export class TaikoRuleset implements ModeRuleset {
       for (const obj of this.objects) {
         if (obj.kind === 'hit' && obj.heldAction === input.action) obj.heldAction = null
       }
+      // 25e 段 0：松开已施加（上面只清按住状态，这一支没有早退），发视觉通知。
+      this.inputListener?.({ type: 'release', action: input.action, timeMs: input.timeMs })
       return
     }
 
@@ -493,6 +503,9 @@ export class TaikoRuleset implements ModeRuleset {
     // Feedback` 自己的 `lastDrumAction`/`lastDrumHitTimeMs` 游标要按"物理按键顺序"更新,不能被
     // "这次按键有没有命中什么"影响。
     this.triggerDrumFeedback(action, timeMs)
+    // 25e 段 0：按下已施加（按下这一支在 applyInput 里没有早退）。视觉通知与 triggerDrumFeedback 同位，
+    // 但必须独立一行：triggerDrumFeedback 第一行在没有声音监听时就返回，放进它里面视觉会整段丢失。
+    this.inputListener?.({ type: 'press', action, timeMs })
 
     // 1) 大音符第二击：任何仍持有中、类型匹配、落在 30ms 窗口内的强击立刻升级。同一次按键
     //    只能触发一次升级——官方"同一帧内其余按键一律视为已处理"，这里用 return 达到同等效果。
@@ -600,6 +613,11 @@ export class TaikoRuleset implements ModeRuleset {
 
   setSoundListener(listener: RulesetSoundListener | null): void {
     this.soundListener = listener
+  }
+
+  /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
+  setInputListener(listener: RulesetInputListener | null): void {
+    this.inputListener = listener
   }
 
   /**
@@ -758,6 +776,8 @@ export class TaikoRuleset implements ModeRuleset {
     tick.judged = true
     const result = success ? HitResult.SmallBonus : HitResult.IgnoreMiss
     tick.result = result
+    // 18g（D246）：判定时刻取真实发生的时刻（`atTimeMs`），不取投递键（`judgedAtMs`，单调夹过，只服务判定栈排序）。
+    tick.judgedAtMs = atTimeMs
     const timeOffsetMs = atTimeMs - tick.time
     this.judge(
       result,
@@ -768,6 +788,7 @@ export class TaikoRuleset implements ModeRuleset {
       () => {
         tick.judged = false
         tick.result = null
+        tick.judgedAtMs = null
       },
     )
     if (obj.isStrong) {
