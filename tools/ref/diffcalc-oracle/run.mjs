@@ -54,6 +54,8 @@ const env = {
   DOTNET_CLI_HOME: join(work, 'dotnet-home'),
   DOTNET_CLI_TELEMETRY_OPTOUT: '1',
   DOTNET_NOLOGO: '1',
+  DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false',
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false',
   DOTNET_CLI_UI_LANGUAGE: 'en',
   VSLANG: '1033',
   TEMP: join(work, 'tmp'),

@@ -15,16 +15,23 @@
 // 列背景层（39h 修复轮 1 R3）的范围：稳态下它不新建 Pixi 对象、不挑选、不拼字符串，每列的舞台盒与左右边界内联计算，不新建 JS 结果对象；
 // 逐音符与按键的既有几何（`renderObjects`、`renderKeyStrips` 里的 `stageBoxFor` 与 `toCanvas`）仍沿用改动前的写法，本轮不动。
 
-import { Container, Graphics, Sprite, Texture } from 'pixi.js'
+import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import { ManiaRuleset, type ManiaColumnObject, type ManiaInputEvent } from './ManiaRuleset.ts'
-import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, hasSkinTexture, tryGetSkinTextureSync, ensureSkinTexture, skinTextureGeneration } from './skinTextureBridge.ts'
+import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, hasSkinTexture, tryGetSkinTextureSync, ensureSkinTexture, skinTextureGeneration, ensureSkinFrameVisual, tryGetSkinFrameVisualSync } from './skinTextureBridge.ts'
 import { columnMarginsFromSpacing, columnScreenXWithMargins, sliceStageColumnWidths, stageAndLocalColumn, stageWidthWithMargins, type ColumnMarginLogical } from './columns.ts'
 import { maniaColumnKind, pickManiaColumnTexture, type ManiaColumnElement, type ManiaColumnKind, type ManiaColumnPick } from './maniaColumnTextures.ts'
 import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
-import type { LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
+import type { LegacyHitKey, LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
 import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
 import { createScrollPositioner, type ScrollPositioner } from './scrollAlgorithm.ts'
+import { hitLineYFor, type ScrollDirection } from './scrollDirection.ts'
+import { HitResult } from '../../scoring/hitResult.ts'
+import { judgementProcessedTimeMs } from '../../scoring/judgementResult.ts'
+import type { JudgementStackEntry } from '../judgementStack.ts'
+import { judgementCentreY, judgementFrameInto, judgementLifetimeMs, judgementRings, judgementText, legacyFrameIndex, type JudgementFamily, type JudgementFrameOut, type JudgementRing } from './judgementDisplay.ts'
+import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
+import { cssColourToPixi } from '../../design/cssColour.ts'
 import { generateBarLines, type BarLine } from './barLines.ts'
 import { closestBeatDivisor, divisorTint } from './beatSnapColour.ts'
 import { GAME_AREA_SIZE } from '../../engine/PlayfieldTransform.ts'
@@ -47,6 +54,8 @@ const LOGICAL_COLUMN_WIDTH = 90
 const STAGE_GAP = 60
 const STAGE_TOP_MARGIN = 60
 const STAGE_BOTTOM_MARGIN = 60
+/** 判定字用的舞台上下沿（逻辑单位，与 `createLayout` 的边距同值）：每帧的判定线镜像用它，模块常量只建一次（20h 段 3 修复轮 F1）。 */
+const JUDGEMENT_STAGE_BAND = { top: STAGE_TOP_MARGIN, bottom: GAME_AREA_SIZE.height - STAGE_BOTTOM_MARGIN } as const
 /** 判定线距舞台底部的距离（逻辑单位）——静态位置，不做呼吸效果（20 号票正文"判定线收敛回官方
  *  的静态形态，归档自创的呼吸效果不保留"）。 */
 const HIT_LINE_FROM_BOTTOM = 90
@@ -358,6 +367,139 @@ function restorePart(sprite: Sprite, part: FailHoldPart): void {
   sprite.scale.set(part.scaleX, part.scaleY)
 }
 
+// ---------------------------------------------------------------------------
+// 判定字（20h 段 3）。公式、时长与缓动在 `judgementDisplay.ts`（纯函数，逐条注官方 file:line）；这里只管 Pixi 对象与写入。
+// 层级（票面「订正（20j 第一阶段审查）」）：判定层在音符与遮罩（cover）之上、FL 之下；20j 段 B 的 Argon 键区与爆点、39k 的旧版爆点
+// 要插在判定层之上（见构造函数里建层的注释）。
+// 失败演出（21e）：判定层不进 `notesLayer`，不进 `failPivots`，失败时不掉落、不淡出。
+// ---------------------------------------------------------------------------
+
+/** Argon 文字的字号（逻辑单位，`ArgonJudgementPiece.cs:69` 的 `size: 28`）。旧版缺图时的自绘文字沿用它（本仓选择，段 4 视觉循环复核）。 */
+const JUDGEMENT_FONT_LOGICAL = 28
+/** Argon 文字的字距（逻辑单位，`ArgonJudgementPiece.cs:66` 的 `Spacing = new Vector2(10, 0)`）。 */
+const JUDGEMENT_SPACING_LOGICAL = 10
+/** 旧版 Miss 的随机转角区间（度，`LegacyManiaJudgementPiece.cs:86` 的 `RNG.NextSingle(-5.73f, 5.73f)`）。 */
+const LEGACY_MISS_ROTATION_HALF_DEG = 5.73
+
+/** 六档判定的 Pixi 颜色（0xRRGGBB），由 `create()` 从令牌读出（裁定 1）。 */
+interface JudgementTints {
+  readonly perfect: number
+  readonly great: number
+  readonly good: number
+  readonly ok: number
+  readonly meh: number
+  readonly miss: number
+}
+const WHITE_TINTS: JudgementTints = { perfect: 0xffffff, great: 0xffffff, good: 0xffffff, ok: 0xffffff, meh: 0xffffff, miss: 0xffffff }
+
+/** 裁定 1（修复轮 F2 取 (b)）：`create()` 用 `getPropertyValue('--judgement-…')` 字面量取令牌，交给画布归一化（`cssColour.ts`）。
+ *  生产构建把 `hsl()` 压成 `#rrggbb`，只认 hsl 的写法会把六档全部回落成白色（段 4 第 1 轮）。读不出的非空令牌回落白色并记一条。 */
+function readJudgementTints(): JudgementTints {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return WHITE_TINTS
+  const style = getComputedStyle(document.documentElement)
+  const pick = (name: string, value: string): number => {
+    const pixi = cssColourToPixi(value)
+    if (pixi === null && value.trim() !== '') console.warn(`判定字令牌 ${name} 读不出颜色（「${value}」），回落白色`)
+    return pixi ?? 0xffffff
+  }
+  return {
+    perfect: pick('--judgement-perfect', style.getPropertyValue('--judgement-perfect')),
+    great: pick('--judgement-great', style.getPropertyValue('--judgement-great')),
+    good: pick('--judgement-good', style.getPropertyValue('--judgement-good')),
+    ok: pick('--judgement-ok', style.getPropertyValue('--judgement-ok')),
+    meh: pick('--judgement-meh', style.getPropertyValue('--judgement-meh')),
+    miss: pick('--judgement-miss', style.getPropertyValue('--judgement-miss')),
+  }
+}
+
+/** 与官方 `OsuColour.ForHitResult`（OsuColour.cs:114-145）逐档对应的令牌色。 */
+function tintOf(tints: JudgementTints, result: HitResult): number {
+  switch (result) {
+    case HitResult.Perfect:
+      return tints.perfect
+    case HitResult.Great:
+      return tints.great
+    case HitResult.Good:
+      return tints.good
+    case HitResult.Ok:
+      return tints.ok
+    case HitResult.Meh:
+      return tints.meh
+    default:
+      return tints.miss
+  }
+}
+
+/** 旧版判定贴图的 `skin.ini` 键与官方默认文件名（`ManiaLegacySkinTransformer.cs:31-55` 的两张表；Miss 是 `mania-hit0`）。 */
+function legacyHitOf(result: HitResult): { readonly key: LegacyHitKey; readonly fileName: string } {
+  switch (result) {
+    case HitResult.Perfect:
+      return { key: 'Hit300g', fileName: 'mania-hit300g' }
+    case HitResult.Great:
+      return { key: 'Hit300', fileName: 'mania-hit300' }
+    case HitResult.Good:
+      return { key: 'Hit200', fileName: 'mania-hit200' }
+    case HitResult.Ok:
+      return { key: 'Hit100', fileName: 'mania-hit100' }
+    case HitResult.Meh:
+      return { key: 'Hit50', fileName: 'mania-hit50' }
+    default:
+      return { key: 'Hit0', fileName: 'mania-hit0' }
+  }
+}
+
+const JUDGEMENT_RESULTS: readonly HitResult[] = [HitResult.Perfect, HitResult.Great, HitResult.Good, HitResult.Ok, HitResult.Meh, HitResult.Miss]
+
+/** 一个判定字的视觉（池化，每舞台一组池）：件（位置、件 scale、件 alpha、旋转）→ 子件（文字或旧版帧图，子件 scale）；Argon 的环挂在件上，盖在子件之上。 */
+interface JudgementVisual {
+  readonly piece: Container
+  readonly holder: Container
+  readonly text: Text
+  readonly sprite: Sprite
+  readonly rings: Graphics[]
+  stage: number
+  entry: JudgementStackEntry | null
+  result: HitResult
+  family: JudgementFamily
+  processedMs: number
+  tint: number
+  missRotationDeg: number
+  ringSpecs: readonly JudgementRing[]
+  ringsActive: number
+  frames: readonly Texture[]
+  frameScale: number
+  shownFrame: number
+  /** 上一次按 gameScale 写进 Pixi 的样式/尺寸（NaN = 还没写过）。 */
+  appliedScale: number
+  /** 本视觉的当前帧（每帧由 `judgementFrameInto` 原地写入，不分配；每个视觉持有一个）。 */
+  readonly frame: JudgementFrameOut
+}
+
+/** 读数钩子 `window.__owManiaJudgements` 的一条（段 4 的 E2E 读它）；每舞台所有可见的判定件各一条。数值取渲染器实际写进 Pixi 的值：位置是画布像素，旋转另给弧度与度数。 */
+export interface ManiaJudgementReading {
+  readonly stage: number
+  readonly result: HitResult
+  readonly text: string
+  readonly family: JudgementFamily
+  readonly artwork: 'text' | 'frames'
+  /** 旧版帧图的当前帧下标（文字时为 -1）。 */
+  readonly frame: number
+  readonly visible: boolean
+  readonly x: number
+  readonly y: number
+  /** 件的 scale（Argon Miss 从 1.6 缩到 1）。 */
+  readonly scale: number
+  /** 子件的 scale（Argon 文字 1 → 1.4；旧版动画）。 */
+  readonly childScale: number
+  readonly alpha: number
+  readonly rotationRad: number
+  readonly rotationDeg: number
+  readonly tint: number
+  readonly ageMs: number
+  readonly lifetimeMs: number
+  readonly rings: ReadonlyArray<{ readonly x: number; readonly y: number; readonly alpha: number }>
+}
+
 export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 22h-2：所有音符（tap、hold）挂在这一层；HD / FI / CO 的遮罩只作用在它上面（官方遮罩只包每列的 HitObjectContainer，
@@ -414,6 +556,28 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   /** 21e 1b-B2：套过掉落的物件的枢轴与复原数，键同 `failBook`（`note:<序号>`、`hold:<序号>`、`barLine:<行下标>:<舞台>`）。 */
   private readonly failPivots = new Map<string, FailDropPivot>()
   private readonly removeFailDropHook: () => void
+  /** 20h 段 3：判定层，每个舞台一个（`label` 写清）。判定字的视觉按舞台各一组池；`judgementShown` 是每舞台当前持有的那一个。 */
+  private readonly judgementLayers: Container[]
+  private readonly judgementPools: JudgementVisual[][] = [[], []]
+  private readonly judgementShown: Array<JudgementVisual | null> = [null, null]
+  /** 每舞台所有还没回池的判定件（含正在淡出的）。读数钩子从这里列出可见的，所以旧件没释放、叠在一起时它看得见（段 4 修复轮 F2）。 */
+  private readonly judgementLive: JudgementVisual[][] = [[], []]
+  /** 每帧派生的暂存（每舞台一条），不分配。 */
+  private readonly judgementPick: Array<JudgementStackEntry | null> = [null, null]
+  /** 环的角度/距离与旧版 Miss 转角的随机源（裁定 9）。生产用 `Math.random`；单测用 `setJudgementRandomSource` 给固定序列。 */
+  private judgementRandom: () => number = Math.random
+  private judgementTints: JudgementTints = WHITE_TINTS
+  /** 上一次为它催过判定贴图解码的导入皮肤配置（同一份配置只催一次）。 */
+  private judgementFramesFor: LegacyManiaSkinConfig | null = null
+  /** 判定字的滚动方向（见 `setJudgementDirection`）。 */
+  private judgementDirection: ScrollDirection = 'down'
+  /** 件中心 y 的参数：每帧原地写它再交给 `judgementCentreY`（不分配；与 `judgementPick`、`judgementFrameInto` 的 out 同理）。 */
+  private readonly judgementCentreArgs: { direction: ScrollDirection; family: JudgementFamily; hitLineY: number; scorePosition: number } = {
+    direction: 'down',
+    family: 'argon',
+    hitLineY: 0,
+    scorePosition: 0,
+  }
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
@@ -426,6 +590,16 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.stage.addChild(this.notesLayer)
     // HD、FI、CO 三者共用同一张遮罩（互斥，同一时刻至多一个；见 `visibility.ts` 的 `buildVisibilityConfig`）。
     this.cover = visibility.hidden || visibility.cover ? new CoverMask(this.notesLayer, this.stage) : null
+    // 20h 段 3：判定层，每个舞台一个（label 写清）。层序：音符 → 遮罩（cover）→ 判定层 → FL（下面的 flField 在它之上建）。
+    // 20j 段 B 的 Argon 键区与爆点要插在判定层之上（官方 ArgonKeyArea 代理进 column.TopLevelContainer，Stage.cs:123-131）；
+    // 那之前 Argon 键区还在音符层之下（keyStrips 用 addChildAt 放在 notesLayer 前面），段 B 挪上来时照这里的层序。
+    // 39k 的旧版爆点同样要插在判定层之上（旧版键区留在判定层之下：LegacyKeyArea 代理进 Column.UnderlayElements，LegacyKeyArea.cs:73）。
+    this.judgementLayers = [0, 1].map((stage) => {
+      const layer = new Container()
+      layer.label = `mania-judgements-stage-${stage}`
+      this.stage.addChild(layer)
+      return layer
+    })
     const fl = visibility.flashlight
     if (fl) {
       this.flField = new FlashlightField(this.stage, flashlightShapeOf('mania'), flashlightSmoothness('mania'), initialWidth, initialHeight)
@@ -441,6 +615,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 返回的是每次调用时现拼的快照（每列的矩形、背景色、贴图名），调用方改它不影响渲染。
     if (typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaColumns?: () => readonly ManiaColumnReading[] }).__owManiaColumns = () => this.readColumns()
+    }
+    // 20h 段 3：判定字的测试钩子 `window.__owManiaJudgements`，写法照 `__owManiaColumns`：构造时挂，`dispose()` 里删。每次调用现拼快照。
+    if (typeof window !== 'undefined') {
+      ;(window as unknown as { __owManiaJudgements?: () => readonly ManiaJudgementReading[] }).__owManiaJudgements = () => this.readJudgements()
     }
     this.layout = createLayout(initialWidth, initialHeight, 4, 1, null)
     // 36c 2b：`render()` 每帧用 `layoutCanvasSize` 重建布局，而它的字段初值是 960×540，只有 `resize()` 会更新。
@@ -461,8 +639,14 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       getSkinTexture('mania-key'),
       getSkinTexture('mania-key-pressed'),
       getSkinTexture('mania-stage-hint'),
+      // 20h 段 3：判定词与其数字是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts，与 taiko 同一句样本）。字重 Regular = 400（订正 1，与 `Text` 的 fontWeight 'normal' 一致）。
+      loadCanvasTextFonts('PERFECT GREAT GOOD OK MEH MISS 0123456789', 400),
+
     ])
-    return new ManiaPlayfieldRenderer(stage, initialWidth, initialHeight, options?.visibility)
+    const renderer = new ManiaPlayfieldRenderer(stage, initialWidth, initialHeight, options?.visibility)
+    // 裁定 1：判定色在 create() 里从令牌读出（之后的每个判定字只用这份数值）。
+    renderer.judgementTints = readJudgementTints()
+    return renderer
   }
 
   resize(width: number, height: number): void {
@@ -528,6 +712,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.renderColumnBackgrounds(split.effectiveTotalColumns, split.perStageColumns)
     this.renderBarLines(trackTimeMs, split.perStageColumns, split.stageCount)
     this.renderObjects(ruleset, trackTimeMs, beatmap, split.perStageColumns)
+    // 20h 段 3：判定字在音符之后派生（每帧从判定栈现取，见 renderJudgements）。
+    this.ensureJudgementFrames(skinConfig)
+    this.renderJudgements(ruleset, trackTimeMs, split.perStageColumns, split.stageCount)
     this.updateCover(ruleset, trackTimeMs)
     this.updateFlashlight(ruleset, trackTimeMs)
   }
@@ -1302,6 +1489,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.cover?.dispose()
     this.flField?.dispose()
     this.notesLayer.destroy({ children: false })
+    // 20h 段 3：判定层与它的池。池里的视觉随层销毁（children: true）；被持有的那些先放回池，层销毁时一并销毁。
+    for (let stage = 0; stage < 2; stage++) {
+      this.judgementShown[stage] = null
+      this.judgementLive[stage]!.length = 0
+      this.judgementPool(stage).length = 0
+    }
+    for (const layer of this.judgementLayers) layer.destroy({ children: true })
     // 39h 第一阶段：列背景层与测试钩子成对拆（钩子在构造函数里挂）。
     this.columnLayer.destroy({ children: true })
     this.columnGraphics.length = 0
@@ -1310,12 +1504,320 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.activeColumns = 0
     if (typeof window !== 'undefined') {
       delete (window as unknown as { __owManiaColumns?: unknown }).__owManiaColumns
+      delete (window as unknown as { __owManiaJudgements?: unknown }).__owManiaJudgements
     }
   }
 
   /** 测试用只读访问：渲染器挂舞台的那个 Container（只给单测数 Pixi 对象用，渲染路径不读它）。 */
   stageForTest(): Container {
     return this.stage
+  }
+
+  // ---- 20h 段 3：判定字 ----
+
+  /** 判定字的池（按舞台各一条）。 */
+  private judgementPool(stage: number): JudgementVisual[] {
+    return this.judgementPools[stage]!
+  }
+
+  /** 旧版判定贴图的文件名：导入的 `skin.ini` 里写了 `Hit*` 自定义名就用它，没写用官方默认名（`ManiaLegacySkinTransformer.cs:195-196`）。 */
+  private legacyFileNameOf(result: HitResult): string {
+    const { key, fileName } = legacyHitOf(result)
+    return this.currentSkinConfig?.hitFilenames?.[key] ?? fileName
+  }
+
+  /** 导入的皮肤配置变了，就催一下六档判定贴图的解码：之后第一次判定时它们已经在内存里，不会先画成自绘文字。 */
+  private ensureJudgementFrames(skinConfig: LegacyManiaSkinConfig | null): void {
+    if (skinConfig === null || skinConfig === this.judgementFramesFor) return
+    this.judgementFramesFor = skinConfig
+    for (const result of JUDGEMENT_RESULTS) ensureSkinFrameVisual(this.legacyFileNameOf(result))
+  }
+
+  /** 环与旧版 Miss 转角的随机源（裁定 9）。生产用 `Math.random`（官方是 FW 的全局 RNG，不可复现）；单测用固定序列。 */
+  setJudgementRandomSource(next: () => number): void {
+    this.judgementRandom = next
+  }
+
+  /** 判定字的滚动方向（默认 Down）。设置项的来源与接线是 20b B 段的事（渲染器的音符还没有 Up 的布局）；这里只给判定字一个口子，两个方向的单测都经它。 */
+  setJudgementDirection(direction: ScrollDirection): void {
+    this.judgementDirection = direction
+  }
+
+  /**
+   * 20h 段 3：判定字的每帧派生（render 里在音符之后调）。
+   * 每个舞台：从判定栈栈顶往下，取第一条「处理时刻 ≤ 当前时刻、列属于该舞台、出字」的条目——即官方 `Stage.OnNewResult` 的
+   * `Clear(false)` 之后剩下的那一条（最新的、且已经发生的）。不缓存、不做事件驱动：seek 之后栈已经撤回，派生结果自然跟着变。
+   * 分配：扫描只按下标读引用，不建对象；每帧的帧值由 `judgementFrameInto` 原地写进本视觉的 `frame`，件中心的参数由 `judgementCentreArgs` 原地写（都不建对象）。换条目时的环数组与旧版转角是那一次的新值（不是每帧）。
+   * 唯一仍每帧分配的是 `toCanvas` 返回的坐标对象（既有写法，本段没动）。
+   */
+  private renderJudgements(ruleset: ManiaRuleset, trackTimeMs: number, perStageColumns: number, stageCount: 1 | 2): void {
+    const pick = this.judgementPick
+    pick[0] = null
+    pick[1] = null
+    let open = stageCount
+    for (let i = ruleset.judgementCount - 1; i >= 0 && open > 0; i--) {
+      const entry = ruleset.judgementAt(i)
+      if (entry === undefined || entry.column === undefined) continue
+      // 与 columns.ts 的 stageAndLocalColumn 同一条规则（列号小于每舞台列数的属于舞台 0）；内联，免得每个条目新建结果对象。
+      const stage = entry.column < perStageColumns ? 0 : 1
+      if (stage >= stageCount || pick[stage] !== null) continue
+      // 订正 3：长条本身与身体的判定（IgnoreHit / IgnoreMiss / ComboBreak）不出字，也不清掉上一条。
+      if (judgementText(entry.result.type) === null) continue
+      // 订正 4：起点是处理时刻（judgementProcessedTimeMs，即官方 JudgementResult.TimeAbsolute），不是 judgedAtMs。
+      if (judgementProcessedTimeMs(entry.result) > trackTimeMs) continue
+      pick[stage] = entry
+      open--
+    }
+    for (let stage = 0; stage < 2; stage++) this.updateJudgementStage(stage, pick[stage] ?? null, trackTimeMs)
+  }
+
+  /** 一个舞台的判定字：条目变了就换视觉（旧的回池，新的从池里取并配置），然后按当前时刻定位。 */
+  private updateJudgementStage(stage: number, entry: JudgementStackEntry | null, trackTimeMs: number): void {
+    const held = this.judgementShown[stage] ?? null
+    if (entry === null) {
+      if (held !== null) {
+        this.releaseJudgementVisual(held)
+        this.judgementShown[stage] = null
+      }
+      return
+    }
+    let visual = held
+    if (visual === null || visual.entry !== entry) {
+      if (visual !== null) this.releaseJudgementVisual(visual)
+      visual = this.acquireJudgementVisual(stage)
+      this.configureJudgementVisual(visual, entry, stage)
+      this.judgementShown[stage] = visual
+    }
+    this.placeJudgementVisual(visual, trackTimeMs)
+  }
+
+  /** 池里有就取，没有才新建（稳态下不新建）。件挂在本舞台的判定层上。 */
+  private acquireJudgementVisual(stage: number): JudgementVisual {
+    const pooled = this.judgementPool(stage).pop()
+    if (pooled !== undefined) {
+      pooled.piece.visible = true
+      this.judgementLive[stage]!.push(pooled)
+      return pooled
+    }
+    const piece = new Container()
+    piece.label = `mania-judgement-stage-${stage}`
+    const holder = new Container()
+    holder.label = 'mania-judgement-child'
+    const text = new Text({ text: '', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: 'normal', fontSize: JUDGEMENT_FONT_LOGICAL } })
+    text.anchor.set(0.5)
+    const sprite = new Sprite()
+    sprite.anchor.set(0.5)
+    sprite.visible = false
+    holder.addChild(text, sprite)
+    piece.addChild(holder)
+    this.judgementLayers[stage]!.addChild(piece)
+    const visual: JudgementVisual = {
+      piece,
+      holder,
+      text,
+      sprite,
+      rings: [],
+      stage,
+      entry: null,
+      result: HitResult.Miss,
+      family: 'argon',
+      processedMs: 0,
+      tint: 0xffffff,
+      missRotationDeg: 0,
+      ringSpecs: [],
+      ringsActive: 0,
+      frames: [],
+      frameScale: 1,
+      shownFrame: -1,
+      appliedScale: Number.NaN,
+      frame: { scale: 1, childScale: 1, alpha: 0, offsetY: 0, rotationDeg: 0, ringAlpha: 0, ringTravelFraction: 0 },
+    }
+    this.judgementLive[stage]!.push(visual)
+    return visual
+  }
+
+  /** 回池前复位 alpha、scale、rotation（件与子件），隐藏环与文字，丢掉对条目的引用（回池不等于销毁：纹理与 Pixi 对象留着）。 */
+  private releaseJudgementVisual(v: JudgementVisual): void {
+    const live = this.judgementLive[v.stage]!
+    const at = live.indexOf(v)
+    if (at >= 0) live.splice(at, 1)
+    v.piece.visible = false
+    v.piece.alpha = 1
+    v.piece.scale.set(1)
+    v.piece.rotation = 0
+    v.holder.scale.set(1)
+    v.sprite.visible = false
+    for (const ring of v.rings) ring.visible = false
+    v.ringsActive = 0
+    v.entry = null
+    v.frames = []
+    v.shownFrame = -1
+    v.appliedScale = Number.NaN
+    this.judgementPool(v.stage).push(v)
+  }
+
+  /** 条目换了：按它的结果与当前皮肤写定外观（family、颜色、文字或帧图、环的几何与随机值）。每条只做一次，不在每帧做。 */
+  private configureJudgementVisual(v: JudgementVisual, entry: JudgementStackEntry, stage: number): void {
+    const result = entry.result.type
+    // 外观支（20j 票面 L12）：内置还是导入只用 `legacyColumnsActive()` 这一个谓词判；39k 段 C 只改那一处。
+    const family: JudgementFamily = this.legacyColumnsActive() ? 'legacy' : 'argon'
+    v.entry = entry
+    v.stage = stage
+    v.result = result
+    v.family = family
+    v.processedMs = judgementProcessedTimeMs(entry.result)
+    v.tint = tintOf(this.judgementTints, result)
+    v.piece.visible = true
+    // 旧版 Miss 的转角：每条一次，区间 ±5.73 度（LegacyManiaJudgementPiece.cs:86，RNG.NextSingle(-5.73f, 5.73f)）。
+    v.missRotationDeg = family === 'legacy' && result === HitResult.Miss ? -LEGACY_MISS_ROTATION_HALF_DEG + 2 * LEGACY_MISS_ROTATION_HALF_DEG * this.judgementRandom() : 0
+    // Argon 的环（ArgonJudgementPiece.cs:127-151）：每个环先取角度、再取距离（judgementRings 内部的顺序照官方）。
+    v.ringSpecs = family === 'argon' ? judgementRings({ result, randomUnit: () => this.judgementRandom() }) : []
+    this.drawJudgementRings(v)
+    if (family === 'argon') {
+      v.frames = []
+      v.sprite.visible = false
+      this.showJudgementText(v, judgementText(result) ?? '')
+      return
+    }
+    // 旧版：导入的皮肤有这一档的图就用帧图（位置、动画照旧版件）；没有就换成本仓自绘的文字，仍是旧版件的位置与动画（裁定 4，版权边界：不用 classic 的贴图）。
+    const name = this.legacyFileNameOf(result)
+    const visual = tryGetSkinFrameVisualSync(name)
+    if (visual === undefined) ensureSkinFrameVisual(name)
+    if (visual) {
+      v.frames = visual.frames
+      v.frameScale = visual.scale
+      v.shownFrame = -1
+      v.sprite.visible = true
+      v.text.visible = false
+    } else {
+      v.frames = []
+      v.frameScale = 1
+      v.sprite.visible = false
+      this.showJudgementText(v, judgementText(result) ?? '')
+    }
+  }
+
+  /** 文字：Argon 是 Additive（`ArgonJudgementPiece.cs:67`），旧版自绘文字是 Normal；颜色都走令牌（无彩色再 tint，见 `create()`）。 */
+  private showJudgementText(v: JudgementVisual, text: string): void {
+    v.text.visible = true
+    v.text.text = text
+    v.text.tint = v.tint
+    v.text.blendMode = v.family === 'argon' ? 'add' : 'normal'
+  }
+
+  /** 环：画成描边圆（几何在逻辑单位里，gameScale 在 restyle 里乘）。RingPiece 是 Masking 的圆、BorderThickness 从外缘向内
+   *  （`ArgonJudgementPiece.cs:176-196`），即外半径 size/2、宽 thickness 的一圈；描边中心半径取 外半径 − thickness/2。 */
+  private drawJudgementRings(v: JudgementVisual): void {
+    v.ringsActive = v.ringSpecs.length
+    for (let r = 0; r < v.ringsActive; r++) {
+      let ring = v.rings[r]
+      if (ring === undefined) {
+        ring = new Graphics()
+        ring.blendMode = 'add'
+        v.piece.addChild(ring)
+        v.rings.push(ring)
+      }
+      const spec = v.ringSpecs[r]!
+      ring.clear()
+      ring.circle(0, 0, spec.size / 2 - spec.thickness / 2).stroke({ width: spec.thickness, color: 0xffffff })
+      ring.tint = v.tint
+      ring.visible = true
+    }
+  }
+
+  /** 按 gameScale 写进 Pixi 的尺寸：字号 28 × gameScale、字距 10 × gameScale（Argon）、帧图除以它的 @2x 倍率、环乘 gameScale。
+   *  只在条目换了或画布尺寸变了时做（`appliedScale` 对比），不在每帧做。 */
+  private restyleJudgementVisual(v: JudgementVisual, gs: number): void {
+    v.appliedScale = gs
+    v.text.style.fontSize = JUDGEMENT_FONT_LOGICAL * gs
+    v.text.style.letterSpacing = v.family === 'argon' ? JUDGEMENT_SPACING_LOGICAL * gs : 0
+    v.sprite.scale.set(gs / v.frameScale)
+    for (const ring of v.rings) ring.scale.set(gs)
+  }
+
+  /**
+   * 按当前时刻定位与设值（每帧）。年龄不在 [0, 寿命) 的隐藏（`piece.visible`）。
+   * 件：位置（`judgementCentreY` + 漂移）、scale、alpha、旋转；子件：scale；旧版帧图按 50 ms 换帧；环：角度 × 距离 × 飞出比例。
+   * 方向固定为 Down：设置项 Up 的来源与镜像接线是 20b B 段的事（`scrollDirection.ts` 已有纯函数，渲染器还没接）。
+   */
+  private placeJudgementVisual(v: JudgementVisual, trackTimeMs: number): void {
+    const layout = this.layout
+    const gs = layout.gameScale
+    const ageMs = trackTimeMs - v.processedMs
+    const alive = ageMs >= 0 && ageMs < judgementLifetimeMs(v.family)
+    v.piece.visible = alive
+    if (!alive) return
+    if (v.appliedScale !== gs) this.restyleJudgementVisual(v, gs)
+    const f = v.frame
+    judgementFrameInto(f, { result: v.result, family: v.family, ageMs, legacyMissRotationDeg: v.missRotationDeg })
+    const box = layout.stages[v.stage] ?? layout.stages[0]!
+    const xLogical = box.leftLogical + box.widthLogical / 2
+    // 判定线随方向取镜像（scrollDirection.ts 的 hitLineYFor，舞台上下沿同 createLayout 的边距）。
+    const direction = this.judgementDirection
+    const centreArgs = this.judgementCentreArgs
+    centreArgs.direction = direction
+    centreArgs.family = v.family
+    centreArgs.hitLineY = hitLineYFor(direction, layout.hitLineYLogical, JUDGEMENT_STAGE_BAND)
+    centreArgs.scorePosition = this.currentSkinConfig?.scorePosition ?? 0
+    const centreY = judgementCentreY(centreArgs)
+    const pos = toCanvas(layout, xLogical, centreY + f.offsetY)
+    v.piece.position.set(pos.x, pos.y)
+    v.piece.scale.set(f.scale)
+    v.piece.alpha = f.alpha
+    v.piece.rotation = (f.rotationDeg * Math.PI) / 180
+    v.holder.scale.set(f.childScale)
+    if (v.frames.length > 0) {
+      const index = legacyFrameIndex(ageMs, v.frames.length)
+      if (index !== v.shownFrame) {
+        v.sprite.texture = v.frames[index]!
+        v.shownFrame = index
+      }
+    }
+    for (let r = 0; r < v.rings.length; r++) {
+      const ring = v.rings[r]!
+      if (r >= v.ringsActive) {
+        ring.visible = false
+        continue
+      }
+      const spec = v.ringSpecs[r]!
+      const distance = spec.distance * f.ringTravelFraction
+      ring.position.set(Math.cos(spec.angleRad) * distance * gs, Math.sin(spec.angleRad) * distance * gs)
+      ring.alpha = f.ringAlpha
+      ring.visible = true
+    }
+  }
+
+  /** 读数钩子 `window.__owManiaJudgements` 的实现：每个舞台所有可见的判定件（在判定层里、`visible` 且 `alpha > 0`）。
+   *  正常情况下每舞台至多一条：新判定进来时旧件已回池。旧件没释放、叠在一起时这里会列出多条，「同一舞台连判」的断言靠它抓住。 */
+  private readJudgements(): ManiaJudgementReading[] {
+    const out: ManiaJudgementReading[] = []
+    for (let stage = 0; stage < 2; stage++) {
+      for (const v of this.judgementLive[stage]!) {
+        if (v.entry === null || v.piece.parent !== this.judgementLayers[stage] || !v.piece.visible || v.piece.alpha <= 0) continue
+        const framed = v.frames.length > 0
+        out.push({
+          stage,
+          result: v.result,
+          text: judgementText(v.result) ?? '',
+          family: v.family,
+          artwork: framed ? 'frames' : 'text',
+          frame: framed ? v.shownFrame : -1,
+          visible: v.piece.visible,
+          x: v.piece.position.x,
+          y: v.piece.position.y,
+          scale: v.piece.scale.x,
+          childScale: v.holder.scale.x,
+          alpha: v.piece.alpha,
+          rotationRad: v.piece.rotation,
+          rotationDeg: (v.piece.rotation * 180) / Math.PI,
+          tint: framed ? v.sprite.tint : v.text.tint,
+          ageMs: this.lastTrackTimeMs - v.processedMs,
+          lifetimeMs: judgementLifetimeMs(v.family),
+          rings: v.rings.slice(0, v.ringsActive).map((ring) => ({ x: ring.position.x, y: ring.position.y, alpha: ring.alpha })),
+        })
+      }
+    }
+    return out
   }
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。 */

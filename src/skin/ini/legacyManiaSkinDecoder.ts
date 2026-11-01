@@ -38,6 +38,8 @@ export type LegacyNoteBodyStyle = 'stretch' | 'repeatTop' | 'repeatBottom' | 're
 export type LegacySpecialStyle = 'none' | 'left' | 'right'
 /** 官方 `LegacyComboBurstStyle`。 */
 export type LegacyComboBurstStyle = 'left' | 'right' | 'both'
+/** 官方 `LegacyManiaSkinConfigurationLookups.Hit0`…`Hit300g`：`[Mania]` 段里判定贴图的自定义文件名的键（`ManiaLegacySkinTransformer.cs:191-198`）。 */
+export type LegacyHitKey = 'Hit0' | 'Hit50' | 'Hit100' | 'Hit200' | 'Hit300' | 'Hit300g'
 
 const NOTE_BODY_STYLE_MAP: Record<string, LegacyNoteBodyStyle> = {
   Stretch: 'stretch',
@@ -76,6 +78,9 @@ export interface LegacyManiaSkinConfig {
   customColours: Record<string, LegacyColour>
   imageLookups: Record<string, string>
   flipSettings: Record<string, string>
+  /** 判定贴图的自定义文件名（`Hit0`…`Hit300g`，只收写了的键）。没写的键不出现，渲染器回落到官方默认名 `mania-hit0`…`mania-hit300g`
+   *  （`ManiaLegacySkinTransformer.cs:195-196` 的 `?? default_hit_result_skin_filenames[result]`）。 */
+  hitFilenames?: Partial<Record<LegacyHitKey, string>>
 
   // 官方注释原文"Unimplemented properties, at this time present primarily for encode-decode
   // stability"——解析但不接入任何渲染/玩法逻辑，与官方行为等价（`.scratch/rebuild/drafts/09-skinning.md`
@@ -192,6 +197,19 @@ function applyManiaConfigLine(config: LegacyManiaSkinConfig, line: string): void
     case 'NoteBodyStyle': {
       const style = NOTE_BODY_STYLE_MAP[value]
       if (style !== undefined) config.noteBodyStyle = style
+      return
+    }
+    case 'Hit0':
+    case 'Hit50':
+    case 'Hit100':
+    case 'Hit200':
+    case 'Hit300':
+    case 'Hit300g': {
+      // 20h 段 3：判定贴图的自定义文件名（官方 `GetManiaSkinConfig<string>` 原样取值，空串视为没写）。
+      const name = value.trim()
+      if (name === '') return
+      const filenames = config.hitFilenames ?? (config.hitFilenames = {})
+      filenames[key as LegacyHitKey] = name
       return
     }
     case 'WidthForNoteHeightScale':

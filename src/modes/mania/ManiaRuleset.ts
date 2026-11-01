@@ -59,7 +59,7 @@ import { deriveSlidingSamples } from '../hitSampleDerive.ts'
 const SLIDING_LOOP_POSITION = 0.5
 import { ManiaScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { maniaHitWindowDifficultyMultiplierForMods, maniaHitWindowSpeedMultiplierForMods } from '../../mods/applyModsToBeatmap.ts'
-import { JudgementStack } from '../judgementStack.ts'
+import { JudgementStack, type JudgementStackEntry } from '../judgementStack.ts'
 import {
   createAdaptiveSpeedState,
   getRelativeRateChange,
@@ -991,7 +991,8 @@ export class ManiaRuleset implements ModeRuleset {
     // 固定顺序，对照官方 Player.cs 与 `OsuRuleset.ts` 同一条注释：HealthProcessor 先跑。
     this.healthProcessor.applyResult(jr)
     this.scoreProcessor.applyResult(jr)
-    this.judgementStack.push({ judgedAtMs, result: jr, undo })
+    // 20h 段 3：入栈时带上列号，渲染器的判定字按列归舞台（只读，不影响撤销）。
+    this.judgementStack.push({ judgedAtMs, result: jr, undo, column })
     this.onJudgementCommitted?.(judgementProcessedTimeMs(jr))
     // 28b-fix 号：`SamplePlaybackPosition`（`DrawableManiaHitObject.cs:29-36`）=
     // `HitObject.Column / playfield.TotalColumns`——不是 `triggerColumnFeedback` 那条
@@ -1213,6 +1214,20 @@ export class ManiaRuleset implements ModeRuleset {
 
   get stageSplit(): ManiaStageSplit {
     return this.split
+  }
+
+  /** 20h 段 3：判定栈的条数（渲染器每帧读，无分配）。栈里包括长条本身与身体的判定。 */
+  get judgementCount(): number {
+    return this.judgementStack.length
+  }
+
+  /**
+   * 20h 段 3：判定栈第 index 条的引用（0 是栈底，越界返回 `undefined`）。渲染器每帧按下标读，不复制、不分配。
+   * 字段：`column`（判定所在列）、`result`（判定结果）；处理时刻用 `judgementProcessedTimeMs(entry.result)`（订正 4，不用 `judgedAtMs`）。
+   * 滤法：长条本身与身体的判定（IgnoreHit / IgnoreMiss / ComboBreak）不在这里滤，由渲染器取「最新一条出判定字的条目」时按 `judgementText` 跳过（订正 3）。
+   */
+  judgementAt(index: number): JudgementStackEntry | undefined {
+    return this.judgementStack.at(index)
   }
 
   /** 渲染器自己从这里重新构造 `scrollAlgorithm.ts` 的定位器/`barLines.ts`——判定核心从不

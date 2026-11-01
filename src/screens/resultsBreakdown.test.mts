@@ -184,9 +184,9 @@ test('statisticLabel / statisticColourVar：基础判定沿用短标签与判定
 
 test('judgementLabel/judgementSlug/judgementColourVar：六个基础档次都有明确映射，展示的非基础判定也都有唯一的片段名', () => {
   const cases: Array<[HitResult, string, string, string]> = [
-    [HitResult.Perfect, 'PERFECT', 'perfect', '--judgement-great'],
+    [HitResult.Perfect, 'PERFECT', 'perfect', '--judgement-perfect'],
     [HitResult.Great, 'GREAT', 'great', '--judgement-great'],
-    [HitResult.Good, 'GOOD', 'good', '--judgement-ok'],
+    [HitResult.Good, 'GOOD', 'good', '--judgement-good'],
     [HitResult.Ok, 'OK', 'ok', '--judgement-ok'],
     [HitResult.Meh, 'MEH', 'meh', '--judgement-meh'],
     [HitResult.Miss, 'MISS', 'miss', '--judgement-miss'],

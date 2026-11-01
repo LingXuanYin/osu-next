@@ -78,10 +78,11 @@ test('正中那一桶的第一段是白色 --text-primary（:250），其余段�
   const b = bin([[HitResult.Great, 3], [HitResult.Good, 2]])
   const centre = histogramSegments(b, 5, true)
   assert.equal(centre[0]!.colourVar, '--text-primary')
-  assert.equal(centre[1]!.colourVar, '--judgement-ok')
+  // Good 是 GreenLight（D386，20h 段 3）：官方直方图也用 `colours.ForHitResult`（HitEventTimingDistributionGraph.cs:250），Good 不与 Ok 合色。
+  assert.equal(centre[1]!.colourVar, '--judgement-good')
   const side = histogramSegments(b, 5, false)
   assert.equal(side[0]!.colourVar, '--judgement-great')
-  assert.equal(side[1]!.colourVar, '--judgement-ok')
+  assert.equal(side[1]!.colourVar, '--judgement-good')
 })
 
 test('空桶只有一个灰点：高 2%、无上移；正中的是白点（:258-271）', () => {

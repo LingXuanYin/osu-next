@@ -116,19 +116,34 @@ export interface JudgementFrame {
   readonly ringTravelFraction: number
 }
 
-const INVISIBLE: JudgementFrame = {
-  scale: 1,
-  childScale: 1,
-  alpha: 0,
-  offsetY: 0,
-  rotationDeg: 0,
-  ringAlpha: 0,
-  ringTravelFraction: 0,
+/**
+ * `JudgementFrame` 的可写形状：渲染器每个视觉持有一个，每帧用 `judgementFrameInto` 原地写它（不分配）。
+ * 字段与 `JudgementFrame` 逐一相同，只是去掉了 readonly。
+ */
+export interface JudgementFrameOut {
+  scale: number
+  childScale: number
+  alpha: number
+  offsetY: number
+  rotationDeg: number
+  ringAlpha: number
+  ringTravelFraction: number
+}
+
+/** 不出字的结果：不可见（alpha 0），七个字段全写。 */
+function writeInvisible(out: JudgementFrameOut): void {
+  out.scale = 1
+  out.childScale = 1
+  out.alpha = 0
+  out.offsetY = 0
+  out.rotationDeg = 0
+  out.ringAlpha = 0
+  out.ringTravelFraction = 0
 }
 
 /**
  * 判定件在 ageMs（相对 T0）时刻的动画状态。超过终点的时间钳在终值。
- * 不出判定字的结果返回不可见的帧（alpha 0）。
+ * 不出判定字的结果返回不可见的帧（alpha 0）。每次调用分配一个新对象；每帧路径用 `judgementFrameInto`。
  */
 export function judgementFrame(args: {
   result: HitResult
@@ -137,67 +152,78 @@ export function judgementFrame(args: {
   /** 旧版 Miss 的随机转角（度），由调用方注入。官方为 RNG.NextSingle(-5.73, 5.73)（LegacyManiaJudgementPiece.cs:86）。缺省 0。 */
   legacyMissRotationDeg?: number
 }): JudgementFrame {
-  const { result, family } = args
-  if (judgementText(result) === null) return INVISIBLE
-  const t = Math.max(0, args.ageMs)
-  const miss = result === HitResult.Miss
-  return family === 'argon' ? argonFrame(miss, t) : legacyFrame(miss, t, args.legacyMissRotationDeg ?? 0)
+  const out: JudgementFrameOut = { scale: 1, childScale: 1, alpha: 0, offsetY: 0, rotationDeg: 0, ringAlpha: 0, ringTravelFraction: 0 }
+  judgementFrameInto(out, args)
+  return out
 }
 
-function argonFrame(miss: boolean, t: number): JudgementFrame {
+/**
+ * `judgementFrame` 的原地版本：把同一份结果写进 `out`（七个字段全写），不分配。渲染器每帧用它，每个视觉持有一个 `out`。
+ * 与 `judgementFrame` 逐值相同（同一个计算，只是写入的位置不同），`judgementDisplay.test.mts` 的既有断言照过。
+ */
+export function judgementFrameInto(
+  out: JudgementFrameOut,
+  args: {
+    result: HitResult
+    family: JudgementFamily
+    ageMs: number
+    legacyMissRotationDeg?: number
+  },
+): void {
+  const { result, family } = args
+  if (judgementText(result) === null) {
+    writeInvisible(out)
+    return
+  }
+  const t = Math.max(0, args.ageMs)
+  const miss = result === HitResult.Miss
+  if (family === 'argon') argonFrame(out, miss, t)
+  else legacyFrame(out, miss, t, args.legacyMissRotationDeg ?? 0)
+}
+
+
+function argonFrame(out: JudgementFrameOut, miss: boolean, t: number): void {
   if (miss) {
     // scale：1.6 → 1，100 ms，In。
     const scaleK = applyEasing(C.easeIn, Math.min(t, C.argonMissScaleMs) / C.argonMissScaleMs)
-    return {
-      scale: C.argonMissScaleFrom + (1 - C.argonMissScaleFrom) * scaleK,
-      childScale: 1,
-      // 件 alpha：FadeOutFromOne(800)，线性。
-      alpha: 1 - Math.min(t, C.argonFadeMs) / C.argonFadeMs,
-      // 漂移 100 与转角 40 都是 InQuint(t/800)，不随方向。
-      offsetY: C.argonMissDriftPx * applyEasing(C.easeInQuint, Math.min(t, C.argonMissMs) / C.argonMissMs),
-      rotationDeg: C.argonMissRotationDeg * applyEasing(C.easeInQuint, Math.min(t, C.argonMissMs) / C.argonMissMs),
-      ringAlpha: 0,
-      ringTravelFraction: 0,
-    }
+    // 漂移 100 与转角 40 都是 InQuint(t/800)，不随方向。
+    const k = applyEasing(C.easeInQuint, Math.min(t, C.argonMissMs) / C.argonMissMs)
+    out.scale = C.argonMissScaleFrom + (1 - C.argonMissScaleFrom) * scaleK
+    out.childScale = 1
+    // 件 alpha：FadeOutFromOne(800)，线性。
+    out.alpha = 1 - Math.min(t, C.argonFadeMs) / C.argonFadeMs
+    out.offsetY = C.argonMissDriftPx * k
+    out.rotationDeg = C.argonMissRotationDeg * k
+    out.ringAlpha = 0
+    out.ringTravelFraction = 0
+    return
   }
-  return {
-    scale: 1,
-    // 文字：1 → 1.4，OutQuint(t/1800)。
-    childScale: 1 + (C.argonTextScale - 1) * applyEasing(C.easeOutQuint, Math.min(t, C.argonTextMs) / C.argonTextMs),
-    alpha: 1 - Math.min(t, C.argonFadeMs) / C.argonFadeMs,
-    offsetY: 0,
-    rotationDeg: 0,
-    // 环：alpha = 1 − OutQuint(t/1000)；位置比例 = 0.3 → 1，OutQuint(min(t,600)/600)。
-    ringAlpha: 1 - applyEasing(C.easeOutQuint, Math.min(t, C.ringFadeMs) / C.ringFadeMs),
-    ringTravelFraction:
-      C.ringStartRatio + (1 - C.ringStartRatio) * applyEasing(C.easeOutQuint, Math.min(t, C.ringFlyMs) / C.ringFlyMs),
-  }
+  out.scale = 1
+  // 文字：1 → 1.4，OutQuint(t/1800)。
+  out.childScale = 1 + (C.argonTextScale - 1) * applyEasing(C.easeOutQuint, Math.min(t, C.argonTextMs) / C.argonTextMs)
+  out.alpha = 1 - Math.min(t, C.argonFadeMs) / C.argonFadeMs
+  out.offsetY = 0
+  out.rotationDeg = 0
+  // 环：alpha = 1 − OutQuint(t/1000)；位置比例 = 0.3 → 1，OutQuint(min(t,600)/600)。
+  out.ringAlpha = 1 - applyEasing(C.easeOutQuint, Math.min(t, C.ringFadeMs) / C.ringFadeMs)
+  out.ringTravelFraction = C.ringStartRatio + (1 - C.ringStartRatio) * applyEasing(C.easeOutQuint, Math.min(t, C.ringFlyMs) / C.ringFlyMs)
 }
 
-function legacyFrame(miss: boolean, t: number, missRotationDeg: number): JudgementFrame {
-  const alpha = legacyAlpha(t)
+function legacyFrame(out: JudgementFrameOut, miss: boolean, t: number, missRotationDeg: number): void {
+  out.scale = 1
+  out.alpha = legacyAlpha(t)
+  out.offsetY = 0
+  out.ringAlpha = 0
+  out.ringTravelFraction = 0
   if (miss) {
     // 子件 scale 1.2 → 1，转角 R × Out(t/100)（同一条 Out 曲线，LegacyManiaJudgementPiece.cs:83、:86）。
     const k = applyEasing(C.easeOut, Math.min(t, C.legacyMissMs) / C.legacyMissMs)
-    return {
-      scale: 1,
-      childScale: C.legacyMissScaleFrom + (1 - C.legacyMissScaleFrom) * k,
-      alpha,
-      offsetY: 0,
-      rotationDeg: missRotationDeg * k,
-      ringAlpha: 0,
-      ringTravelFraction: 0,
-    }
+    out.childScale = C.legacyMissScaleFrom + (1 - C.legacyMissScaleFrom) * k
+    out.rotationDeg = missRotationDeg * k
+    return
   }
-  return {
-    scale: 1,
-    childScale: legacyHitChildScale(t),
-    alpha,
-    offsetY: 0,
-    rotationDeg: 0,
-    ringAlpha: 0,
-    ringTravelFraction: 0,
-  }
+  out.childScale = legacyHitChildScale(t)
+  out.rotationDeg = 0
 }
 
 /** 旧版件的件 alpha：OutQuad 淡入 20 ms、保持到 180 ms、In 淡出 40 ms（LegacyManiaJudgementPiece.cs:73-75）。 */
