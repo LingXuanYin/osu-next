@@ -58,8 +58,9 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 耗时（本机，i9-14900HX，SDK 10.0.401）：首次（空 NuGet 缓存，含下载还原约 2 GB）构建约 67 s；`--clean` 之后重新导出 + 构建约 25 s；校准约 1.3 s；生成约 0.8 s。
 
 工具自己的工作目录是 `.tmp/diffcalc-oracle/`；`run.mjs` 给子进程设了 `NUGET_PACKAGES`、`NUGET_HTTP_CACHE_PATH`、`NUGET_PLUGINS_CACHE_PATH`、
-`DOTNET_CLI_HOME`、`TEMP/TMP`（都在该目录内）与 `DOTNET_CLI_TELEMETRY_OPTOUT=1`、`DOTNET_NOLOGO=1`。
+`DOTNET_CLI_HOME`、`TEMP/TMP`（都在该目录内）与 `DOTNET_CLI_TELEMETRY_OPTOUT=1`、`DOTNET_NOLOGO=1`、`DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false`、`DOTNET_GENERATE_ASPNET_CERTIFICATE=false`。
 已知一处例外：NuGet 首次运行会在 `%LOCALAPPDATA%\NuGet\Migrations\` 下建一个 0 字节标记文件 `1`，这个路径不受上述环境变量控制。
+2026-11-02 之前没设这两个变量，每个新工作树的首次运行都往用户级 PATH（注册表 `HKCU\Environment` 的 `Path`）加一条 `<工作树>\.tmp\diffcalc-oracle\dotnet-home\.dotnet\tools`。已经加上的 8 条留在那里，不删（工区外的东西不动）。
 
 ## 与官方测试的设置对齐
 
