@@ -205,6 +205,8 @@ test('实况局的游玩日期：结算页「游玩于」与排行榜那条记�
 
   // 回到选歌页：排行榜那条记录的悬停提示是 `${formatAbsoluteDateTime(record.playedAt)} · 点击重放这局`（`LeaderboardPanel.svelte:389`）。
   await page.getByTestId('results-back').click()
+  // 「详情」是默认标签，排行榜的成绩行要先切过去（与 tests/local-scores.spec.ts:145 同写法）。
+  await page.getByTestId('ranking-tab').click()
   const row = page.getByTestId('score-row').first()
   await expect(row).toBeVisible({ timeout: 20_000 })
   const hover = (await row.getAttribute('title')) ?? ''
@@ -246,6 +248,8 @@ test('排行榜点开已存的成绩、看完进结算页：「游玩于」与�
 
   // 回选歌页，从排行榜点开这条成绩：「游玩于」取的是那条记录的 `playedAt`（`SongSelect.svelte` 的 `handleWatch` 经 `onWatch` 带给 `App.svelte`）。
   await page.getByTestId('results-back').click()
+  // 「详情」是默认标签，排行榜的成绩行要先切过去（与 tests/local-scores.spec.ts:145 同写法）。
+  await page.getByTestId('ranking-tab').click()
   const row = page.getByTestId('score-row').first()
   await expect(row).toBeVisible({ timeout: 20_000 })
   await resetTrackTimeCapture(page)
