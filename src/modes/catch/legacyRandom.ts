@@ -1,7 +1,8 @@
 // 逐字移植 `osu.Game/Utils/LegacyRandom.cs`（`git show pinned-b11b274d:<path>` 只读核对）——
-// stable 时代的 xorshift PRNG，只在这里用来复现 `CatchBeatmapProcessor.ApplyPositionOffsets`
+// stable 时代的 xorshift PRNG。catch 用它复现 `CatchBeatmapProcessor.ApplyPositionOffsets`
 // 消费的随机数流（tiny droplet 的 ±20px XOffset、香蕉雨的 X 位置与三次被丢弃的 type/rotation/
-// colour 采样）。**不是**用来做别的用途的通用随机源——全站别处需要不可预测性时不应该复用这个类。
+// colour 采样）；mania 的转盘行也用它选列（`src/modes/mania/columnObjects.ts` 的 `spinnerColumn`，
+// 种子见 `maniaConversionSeed`，官方 `ManiaBeatmapConverter.cs:64`）。**不是**用来做别的用途的通用随机源——全站别处需要不可预测性时不应该复用这个类。
 //
 // C# 里 X/Y/Z/W 都是 `uint`（32 位无符号）。JS 没有原生 uint32 类型，本文件用 `>>> 0` 在每次
 // 位运算后强制转回无符号语义——这是全文件唯一需要小心的地方，漏一个 `>>> 0` 就会在某次减法/位移

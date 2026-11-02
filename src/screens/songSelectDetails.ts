@@ -95,7 +95,7 @@ export function buildSongSelectDetails(beatmap: Beatmap): SongSelectDetailsSnaps
       { label: '摇铃', value: converted.filter((object) => object.kind === 'swell').length },
     ]
   } else if (mode === 'mania') {
-    // 官方 `ManiaBeatmap.cs:38-39` 数的是转谱后的 Note 与 HoldNote：音符 = 单点（转盘行照旧是单点，20i 再改），长条 = 长条（原生谱面里写成滑条的行也算）。
+    // 官方 `ManiaBeatmap.cs:38-39` 数的是转谱后的 Note 与 HoldNote：音符 = 单点，长条 = 长条（原生谱面里写成滑条的行也算）。转盘行按官方转成长条或单点（时长 ≥ 100 ms 为长条，见 `columnObjects.ts`）。
     // 两项用同一次转谱（`toColumnObjects`，与游玩、难度共用）；列数只决定列号、不影响个数，取 CS 的有效列数（`effectiveTotalColumnsFromCircleSize`）。
     const converted = toColumnObjects(beatmap, effectiveTotalColumnsFromCircleSize(beatmap.difficulty.circleSize))
     statistics = [
