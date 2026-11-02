@@ -199,6 +199,32 @@ test('22h-3b FL：逐时刻星级收敛到总星级——CalculateTimed 的 Crea
 })
 
 // ---------------------------------------------------------------------------
+// 旧格式谱面 ow-old-stack-v5（formatVersion 5，applyStackingOld）：LazyEndPosition 的结合顺序（19i 段 C2 修复轮 F1）。
+// ---------------------------------------------------------------------------
+
+// 期望值读自 oracle（官方 osu!lazer 实跑的 difficulty.json，逐个作业），不是手算。容差 1e-12 远严于官方 CHECK_PRECISION（1e-5），
+// 因为它只防一种回归：LazyEndPosition 被改回 (Position + PositionAt) + StackOffset，那样 22 个 v5 作业里有 19 个会差 2e-8 到 3.4e-8
+// （19i 段 C2 修复轮 F1 的拔线测得）。
+// 官方的结合顺序：OsuDifficultyHitObject.cs:333 `LazyEndPosition = slider.StackedPosition + slider.Path.PositionAt(endTimeMin)`，
+// 即 (Position + StackOffset) + PositionAt（objectModel.ts 的 computeLazyTravel）。
+test('ow-old-stack-v5（格式版本 5）：oracle 里的全部作业，星级与官方逐个相差 ≤ 1e-12', async () => {
+  const oracle: { entries: { fixture: string; starRating: number; mods: { acronym: string }[] }[] } = JSON.parse(
+    readFileSync(fileURLToPath(new URL('../fixtures/oracle/difficulty.json', import.meta.url)), 'utf8'),
+  )
+  const entries = oracle.entries.filter((e) => e.fixture === 'src/difficulty/osu/fixtures/ow-old-stack-v5.osu')
+  assert.ok(entries.length > 0, 'oracle 里应有 ow-old-stack-v5.osu 的作业')
+
+  const bad: string[] = []
+  for (const e of entries) {
+    const mods = e.mods.map((m) => m.acronym)
+    const attrs = await calculateOsuDifficulty(loadFixture('ow-old-stack-v5'), mods)
+    const diff = attrs.starRating - e.starRating
+    if (!(Math.abs(diff) <= 1e-12)) bad.push(`mods=[${mods.join('+') || 'nomod'}] starRating=${attrs.starRating} oracle=${e.starRating} 差 ${diff}`)
+  }
+  assert.deepEqual(bad, [], `共 ${entries.length} 个作业，下列作业的星级与 oracle 相差超过 1e-12`)
+})
+
+// ---------------------------------------------------------------------------
 // 真实谱面 801165：动态拉取 + 本地缓存（gitignored，`.tmp/` 已被仓库根 .gitignore 覆盖）+ 无网跳过。
 // 官方 golden：TestCase(6.3059767387139756d, 2359, "801165")（OsuDifficultyCalculatorTest.cs）。
 // ---------------------------------------------------------------------------

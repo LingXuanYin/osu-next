@@ -45,3 +45,45 @@
 
 - NR 换出来的长条要保留原长条的 `PlaySlidingSamples`（`ManiaModNoRelease.cs:87`）。这个属性由 20c 加在 mania 的列物件上。
 - HO、IN 换出或补出的物件同样照官方带不带这个属性，开工时一并核。
+
+## 第一阶段派发（2026-10-29，leader）
+
+- 阻塞复核：22c、22d 已关；22i 只管 mania Cover 的设置值，本票不做 Cover，不挡第一阶段。
+- 第一阶段只读、只写笔记，haiku max，借 leader 的工作树（D 盘空间紧，不另开工作树）：官方规则表（每个 mod 的实现层与公式，HO 的绿线缩放、IN 的时长公式回源核）、本仓现状、设计与分段、与 `lane/22e`、`lane/22i`、`lane/20c`、`lane/20i`、`lane/20d` 的文件重叠。[brief](../lane-reports-2026-10-01/22k-evidence/seg1-brief.md)。
+
+## 第一阶段审查（2026-10-29，leader）
+
+实现方的报告写在返回文本里，笔记、官方源码副本、本仓副本入库在 [22k-evidence/seg1/](../lane-reports-2026-10-01/22k-evidence/seg1/)（`notes-01`–`notes-06`，`notes-06-findings.txt` 是给 leader 的清单）。
+
+**leader 回源核过的**（`pinned-b11b274d`）
+- `osu.Game.Rulesets.Mania/Mods/ManiaModInvert.cs:31-76`：每列把单点与长条头的时刻排序，相邻两个时刻之间生成一个长条，时长 `max(间隔/2, 间隔 − 拍长/4)`，拍长取后一个时刻的 timing 点；每列最后一个时刻不生成物件；长条不放滑行音（`:66` 的注释）；最后清空 Breaks。**只出长条，不出单点。**
+- `ManiaModNoRelease.cs:31-87`：类型是 DifficultyReduction；尾判定在按住且到达尾时刻时给 `GetCappedResult(Perfect)`，头没打中或身体断过会被封顶；换出来的长条保留 `PlaySlidingSamples`。
+- `osu.Game.Rulesets.Taiko/Mods/TaikoModRelax.cs:12-36`：任何一个键都能打咚咔，摇铃不用交替；不自动击打。
+
+**票面更正**
+1. 「现象」第 1 条的名单是九个，不是八个；第 2 条「taiko 侧一条都没有」不对，`src/scoring/modScoreMultiplier.ts:209`（taiko CS 0.9）、`:211`（RX 0.1）都有。
+2. 验收第 2 条「NR 的尾判定放宽倍率」不对：官方 NR 不放宽窗口，是到尾即给最高判定（有封顶）。
+
+**裁定**（官方与 spec 不一致的，照官方，按三层 parity 的功能 parity）
+1. **IN 照官方**（L1）：只出长条，每列最后一个时刻丢掉，清空 Breaks，不放滑行音。spec 120 写的「原长条变打点」不采用。
+2. **HO 照官方**：长条换成单点，头采样取第 0 个节点（`ManiaModHoldOff.cs:47`）；所有 effect 点的滚动速度乘 `换前最常见拍长 / 换后最常见拍长`（`:58-61`）。
+3. **NR 照官方**（L4）：到尾且按住给 Perfect，经 `GetCappedResult` 封顶（头没中、身体断过）。spec 171 的「直接给最高判定」与验收第 2 条照此改读。
+4. **SW 照官方**（L3）：咚咔互换时采样跟着改（`Hit.cs:55-71`：中心变边缘加 clap，边缘变中心去掉 clap 与 whistle）；颜色跟着类型走，用本仓自己的色值。
+5. **两个 CS 照官方**（L7）：mania 在 `scrollAlgorithm.ts` 加恒速分支；taiko 的时间范围按最常见拍长（`DrawableTaikoRuleset.cs:89-92`）。taiko 那处改的是 `convert.ts`，排在 20d 并入之后。
+6. **Random、Mirror 四个模式都归 22f**（L5）：照 22h 票面 2026-10-14 的裁定与 22f 自己的「四模式」。本票不做 taiko 与 mania 的 RD、MR；spec 故事 60（taiko RD）转给 22f。种子（L2、L9、L10）一并归 22f，22k 读到的事实写进 22f 票面。
+7. **taiko 的 HD、FL**（L6）：22h 已做（`catalogue.ts:65`、`:67` 四个模式都有），本票第 3 条作废。
+8. **taiko RX 归 22g**（L8）：22g 第 6 条「四个模式的自动点击」不对，那张票面加了更正。
+9. **目录改成按 (模式, acronym) 取**：两个 CS 撞名，本票改 `catalogue.ts` 的取法（MOD_RANKED 等按 acronym 作键的表一起改）。`lane/22e` 也改这个文件，排在 22e 并入之后。
+10. **倍率照官方**：NR、HO、mania CS 0.9（`ManiaScoreMultiplierCalculator.cs:23`、`:50`、`:51`），taiko CS 0.9，IN、SW 为 1。实现时与本仓的表逐项对。
+
+**范围**：SW、taiko CS、mania CS、HO、IN、NR 六个。必须一起上的组：{HO, IN, NR}（三者互斥，面板项与实效同期）；每个 CS 与它的渲染。
+
+**分段与先后**
+- A（不开浏览器）：纯函数与单测（HO、IN、NR 的判定规则、SW、两个 CS），目录改成 (模式, acronym)，面板项、倍率、互斥组。等 22e、20c、20i、20d 并进集成分支：HO、IN、NR 落在 20c/20i 新建的 `columnObjects.ts` 上，SW、taiko CS 改 20d 改过的 `convert.ts`。
+- B（开浏览器）：真实入口的端到端（HO 开局后没有长条、SW 开局后咚咔互换，各带拔线），回归（22c、gameplay-four-modes、mania 与 taiko 的 spec），视觉循环 ≥ 3 轮（HO、IN 的谱面形状，CS 恒速，SW 的音效与颜色）。
+- 与 22f 同改 `applyModsToBeatmap.ts`，两票串行，谁先开工谁先做，另一张开工前并入集成分支。
+
+## 22f 转来（2026-10-29，leader 审 22f 第一阶段时）
+
+- taiko 改咚咔（照官方 `Hit.Type` 的 setter 同步改采样）的函数由 22f 段 A1 新建并导出；SW 复用它，不另写一份。谁先并入，另一方就改成调用它。
+- 串行：22e 先并入，本票段 A 再并入（目录按模式取），22f 段 B 最后。

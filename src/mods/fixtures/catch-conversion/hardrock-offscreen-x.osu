@@ -1,0 +1,34 @@
+osu file format v128
+
+// Written for this repository (19i, segment A, 8b, D387): not ppy's fixture, not a community map.
+// Boundary: circle x outside [0, 512] under HR. The HR state reads the unclamped OriginalX (CatchBeatmapConverter.cs:69, Fruit),
+//   and EffectiveX is clamped last (CatchHitObject.cs:72). Clamping the input first changes the last two fruits.
+// Predicted official values (float32 model, derived by hand; the oracle run confirms them), top-level fruits in order:
+//   with HR:    [0, 60, 512, 40]
+//   without HR: [0, 10, 512, 300]
+// Circles are 900 ms apart, so no stacking applies. Arithmetic for the HR run (AR 9: preempt 600 ms, trunc(900 / 3) = 300):
+//   1000 ms, x -40:  first fruit; EffectiveX = clamp(-40) = 0; lastPosition = -40 (not 0).
+//   1900 ms, x 10:   positionDiff = 10 - (-40) = 50, |50| < 300, offset 10 + 50 = 60; EffectiveX = 60; lastPosition = 60.
+//   2800 ms, x 560:  positionDiff = 560 - 60 = 500, |500| >= 300, no offset; EffectiveX = clamp(560) = 512; lastPosition = 560.
+//   3700 ms, x 300:  positionDiff = 300 - 560 = -260, |-260| < 300, offset 300 - 260 = 40; EffectiveX = 40.
+// If the input is clamped first: lastPosition at 1000 ms is 0 (read as "no previous"), so 1900 ms gives 10,
+//   and lastPosition at 2800 ms is 512, so 3700 ms gives 300 - 212 = 88.
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+-40,192,1000,1,0,0:0:0:0:
+10,192,1900,1,0,0:0:0:0:
+560,192,2800,1,0,0:0:0:0:
+300,192,3700,1,0,0:0:0:0:

@@ -74,30 +74,45 @@ const BACKGROUND_DX = 300
 async function seekAndSample(page: Page): Promise<{ circle: Px; background: Px }> {
   // 修复轮 5：改走 seekAndSampleRingBeforeJudged——加一层在场探针，先证明命中圈真的已经画出来
   // 再从同一张截图里读圈上的点与背景点（见文件头注释「修复轮 5」）。
-  const stageBox = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-    return { width: el.clientWidth, height: el.clientHeight }
-  })
+  const stageBox = await test.step('P5a 读舞台尺寸', () =>
+    page.evaluate(() => {
+      const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
+      return { width: el.clientWidth, height: el.clientHeight }
+    }),
+  )
   const transform = createOsuPlayfieldTransform(stageBox.width, stageBox.height)
-  const [circle, background] = await seekAndSampleRingBeforeJudged(page, transform, MANAGE_CIRCLE.timeMs - 150, [20, BACKGROUND_DX], test.info())
+  const [circle, background] = await test.step('P5b seek+等帧+截图+解码取样', () =>
+    seekAndSampleRingBeforeJudged(page, transform, MANAGE_CIRCLE.timeMs - 150, [20, BACKGROUND_DX], test.info()),
+  )
   return { circle, background }
 }
 
 /** 打一局、在命中圈附近采样（含背景对照点）、退回选歌页（不刷新）。 */
 async function playAndSample(page: Page): Promise<{ circle: Px; background: Px }> {
-  // 每次调用都是新的一局（同一页面里可能连打多局）：按 02b 的约定在开局点击之前重置音轨捕获，
-  // 否则 `tests/helpers/trackTime.ts` 的跨局防线会在第二局起播时明确抛错。
-  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
-  await startManageFixtureBeatmap(page)
-  await waitForGameplayPlaying(page)
-  const sample = await seekAndSample(page)
-  // `Escape` 只会打开暂停菜单（`Gameplay.svelte` 的 `onGlobalKeydown`），真正退出要点暂停菜单的
-  // 「退出」（`PauseMenu.svelte` 的 `pause-quit`）——与原版同一条既有理由。
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 10000 })
-  await page.getByTestId('pause-quit').click()
-  await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10000 })
-  return sample
+  return test.step('PLAY 打一局', async () => {
+    // 每次调用都是新的一局（同一页面里可能连打多局）：按 02b 的约定在开局点击之前重置音轨捕获，
+    // 否则 `tests/helpers/trackTime.ts` 的跨局防线会在第二局起播时明确抛错。
+    await test.step('P1 重置音轨捕获', () =>
+      page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture()),
+    )
+    // `startManageFixtureBeatmap` 拆成它的三段（02k 段 C 打点：逐段读用时；行为与原函数逐行相同）。
+    const startButton = await test.step('P2 导入谱面+等开始可点', () => prepareManageFixtureStartButton(page))
+    await test.step('P3 点开始', () => startButton.click())
+    await test.step('P3b 游玩屏可见', () => page.getByTestId('playfield-stage').waitFor({ state: 'visible', timeout: 20000 }))
+    await test.step('P4 等 playing+渲染帧', () => waitForGameplayPlaying(page))
+    const sample = await test.step('P5 seek+截图取样', () => seekAndSample(page))
+    // `Escape` 只会打开暂停菜单（`Gameplay.svelte` 的 `onGlobalKeydown`），真正退出要点暂停菜单的
+    // 「退出」（`PauseMenu.svelte` 的 `pause-quit`）——与原版同一条既有理由。
+    await test.step('P6 Esc→暂停菜单', async () => {
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 10000 })
+    })
+    await test.step('P7 退出→选歌页', async () => {
+      await page.getByTestId('pause-quit').click()
+      await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10000 })
+    })
+    return sample
+  })
 }
 
 const EXPECTED_FIXTURE_PX = normaliseComboColour(
@@ -111,68 +126,93 @@ function near(a: Px, b: Px | { r: number; g: number; b: number }, tol = 6): bool
 }
 
 test('设置页显示当前皮肤名，刷新后仍正确；导入过的皮肤可以撤掉', async ({ page }) => {
+  // 预算（02k 段 C，D350；D47 的算法：各档位实测最大值 × 1.35）。这条用例一次走完三局游玩（第 0、4、6 步）、两次整页导航（Intro 不可跳过，每次真实等 3.4 s）、
+  // 四次开合设置抽屉（每次约 1–2 s）和一次 650 ms 按住确认，没有墙钟判据：每一步（见用例里的 T0–T7 与 playAndSample 里的 P1–P7 分段）都随机器忙闲变长，
+  // 没有哪一步在无负载时卡住；总用时在无负载时就有 21–26 s，默认 30 s 的余量只有 13–31%，慢时段一超就红，而且红在最后一局的不同位置
+  //（2026-10-29 的三次超时里，screenshot-retry 注解都只有 2 条，即前两局的取样已完成、停在第 6 步那一局里；票面记的停点是 setInputFiles 与游玩中的 evaluate）。
+  // 无负载下比 10-24 门禁的 14.8 s 多出来的部分，主要是设置抽屉的 600 ms 滑入滑出（32c 第一阶段，10-28 才有，照官方常数）：在拔线副本里把它改成 1 ms，无负载总用时降到 15.9–17.0 s（n = 3，`c2p.json`）。
+  // 放开测得的真实用时（证据 `.scratch/rebuild/lane-reports-2026-10-01/02k-evidence/segC/c{0a,0f,0h,8a,16b,16f,16h}.json`，每次运行的分段在同目录 `*.phases.txt`）：
+  // 无负载 20.7–26.1 s（n = 25）、8 个忙等进程 26.3–28.3 s（n = 5）、16 个忙等进程 25.8–33.6 s（n = 30，全部通过；其中 10 次用 `--timeout 120000` 读出，另 20 次是本预算下的定稿批次）。
+  // 同样的 16 个进程在默认 30 s 下 5 次里超时 3 次（`c16a.json`，读数被 30 s 截断，只当下界，都停在第 6 步那一局里）。
+  // 最大 33.6 s × 1.35 = 45.3 s，取 46 s。
+  test.setTimeout(46_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
-  await gotoSongSelect(page)
+  await test.step('T0 gotoSongSelect', () => gotoSongSelect(page))
 
   // 0. 未导入任何皮肤时先打一局，现场量出「纯默认」像素与背景像素——见文件头注释「修复轮 1」。
   //    命中圈采样点必须明显不同于背景，否则说明这次采样根本没打在命中圈上，这一轮作废，不能只看
   //    「没报错」就当它测到了东西。
-  const pureDefault = await playAndSample(page)
-  expect(
-    near(pureDefault.circle, pureDefault.background),
-    `纯默认采样点与背景像素几乎相同，说明采样时刻命中圈未渲染在预期位置：circle=${JSON.stringify(pureDefault.circle)} background=${JSON.stringify(pureDefault.background)}`,
-  ).toBe(false)
+  const pureDefault = await test.step('T1 第0步 打一局(纯默认)', async () => {
+    const s = await playAndSample(page)
+    expect(
+      near(s.circle, s.background),
+      `纯默认采样点与背景像素几乎相同，说明采样时刻命中圈未渲染在预期位置：circle=${JSON.stringify(s.circle)} background=${JSON.stringify(s.background)}`,
+    ).toBe(false)
+    return s
+  })
 
   // 1. 初始：内置默认外观，没有「恢复默认外观」按钮。
-  await openSettings(page)
-  await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：内置默认外观')
-  await expect(page.getByTestId('settings-skin-restore-default')).toHaveCount(0)
-  await closeSettings(page)
+  await test.step('T2 第1步 设置页文案(默认)', async () => {
+    await openSettings(page)
+    await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：内置默认外观')
+    await expect(page.getByTestId('settings-skin-restore-default')).toHaveCount(0)
+    await closeSettings(page)
+  })
 
   // 2. 导入夹具皮肤：文案更新为皮肤名，按钮出现。
-  await importManageFixtureSkin(page)
-  await openSettings(page)
-  await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：39c-manage Fixture Skin')
-  await expect(page.getByTestId('settings-skin-restore-default')).toBeVisible()
-  await closeSettings(page)
+  await test.step('T3 第2步 导入皮肤+文案', async () => {
+    await importManageFixtureSkin(page)
+    await openSettings(page)
+    await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：39c-manage Fixture Skin')
+    await expect(page.getByTestId('settings-skin-restore-default')).toBeVisible()
+    await closeSettings(page)
+  })
 
   // 3. 刷新页面：`getImportedSkinName()` 从 IndexedDB 恢复，文案不靠组件局部 state，刷新后仍正确
   //    （验收条件——票面第三节第一条）。必须等 `__owSkinRestored()` 为真，否则会撞上
   //    `restoreCurrentSkin` 的竞态窗口（`currentSkin.ts` 头注释）——修复轮 1 item 1 已经让真实
   //    游玩入口自己等这个 promise，这里的显式等待是测试自己要用的信号，不依赖那条接线也成立。
-  await reloadToSongSelect(page)
-  await page.waitForFunction(() => {
-    const w = window as unknown as { __owSkinRestored?: () => boolean }
-    return typeof w.__owSkinRestored === 'function' && w.__owSkinRestored()
-  }, undefined, { timeout: 10000 })
-  await expect(page.getByTestId('song-select')).toBeVisible()
-  await openSettings(page)
-  await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：39c-manage Fixture Skin')
-  await expect(page.getByTestId('settings-skin-restore-default')).toBeVisible()
+  await test.step('T4 第3步 刷新+等 __owSkinRestored+文案', async () => {
+    await test.step('T4a reloadToSongSelect', () => reloadToSongSelect(page))
+    await test.step('T4b 等 __owSkinRestored', () =>
+      page.waitForFunction(() => {
+        const w = window as unknown as { __owSkinRestored?: () => boolean }
+        return typeof w.__owSkinRestored === 'function' && w.__owSkinRestored()
+      }, undefined, { timeout: 10000 }),
+    )
+    await expect(page.getByTestId('song-select')).toBeVisible()
+    await openSettings(page)
+    await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：39c-manage Fixture Skin')
+    await expect(page.getByTestId('settings-skin-restore-default')).toBeVisible()
+  })
 
   // 4. 进游玩验证纹理确实是导入的夹具皮肤（真实像素，不是文案）。
-  await closeSettings(page)
-  const fixture = await playAndSample(page)
-  expect(
-    near(fixture.circle, EXPECTED_FIXTURE_PX),
-    `命中圈中心像素应该是夹具皮肤纹理(纯白) × 夹具 Combo1 连击色 = ${JSON.stringify(EXPECTED_FIXTURE_PX)}，实际截图像素 ${JSON.stringify(fixture.circle)}`,
-  ).toBe(true)
+  await test.step('T5 第4步 打一局(夹具皮肤)', async () => {
+    await closeSettings(page)
+    const fixture = await playAndSample(page)
+    expect(
+      near(fixture.circle, EXPECTED_FIXTURE_PX),
+      `命中圈中心像素应该是夹具皮肤纹理(纯白) × 夹具 Combo1 连击色 = ${JSON.stringify(EXPECTED_FIXTURE_PX)}，实际截图像素 ${JSON.stringify(fixture.circle)}`,
+    ).toBe(true)
+  })
 
   // 5. 点「删除」（42 第二段起的危险样式入口）→ 确认框 → 按住确认：文案与按钮当场消失（不刷新页面）。
   //    `click({ delay })` 是按住 650 ms 再松开，过了危险钮的 500 ms 按住确认。
-  await openSettings(page)
-  await page.getByTestId('settings-skin-restore-default').click()
-  await page.getByTestId('confirm-dialog-confirm').click({ delay: 650 })
-  await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：内置默认外观')
-  await expect(page.getByTestId('settings-skin-restore-default')).toHaveCount(0)
-  await closeSettings(page)
+  await test.step('T6 第5步 删除皮肤(按住650ms)', async () => {
+    await openSettings(page)
+    await page.getByTestId('settings-skin-restore-default').click()
+    await page.getByTestId('confirm-dialog-confirm').click({ delay: 650 })
+    await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：内置默认外观')
+    await expect(page.getByTestId('settings-skin-restore-default')).toHaveCount(0)
+    await closeSettings(page)
+  })
 
   // 6. 纹理真的当场变回默认——同一页面会话（不刷新）再打一局，断真实像素**等于**第 0 步现场实测
   //    的纯默认像素（±6 容差，不写死常量）。这是一条等值断言，不是「不等于夹具色」这种任何非夹具
   //    值都能通过的弱断言（核实方 R2：拔掉 `skinTextureBridge.ts` 的缓存失效后旧断言仍然绿，因为
   //    连击色单独变化就足够让它过）。背景对照同第 0 步，证明这次采样也确实打在命中圈上。
-  const afterRestore = await playAndSample(page)
+  const afterRestore = await test.step('T7 第6步 打一局(恢复默认)', () => playAndSample(page))
   expect(
     near(afterRestore.circle, afterRestore.background),
     `恢复默认后采样点与背景像素几乎相同，说明采样时刻命中圈未渲染在预期位置：circle=${JSON.stringify(afterRestore.circle)} background=${JSON.stringify(afterRestore.background)}`,

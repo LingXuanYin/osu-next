@@ -48,6 +48,16 @@ export function totalColumnsFromCircleSize(circleSize: number): number {
   return Math.max(1, roundToEven(fround32(circleSize)))
 }
 
+/**
+ * 原谱 CS → 转谱用的总列数：`maniaStageSplit(totalColumnsFromCircleSize(cs)).effectiveTotalColumns`（双舞台拆分之后的有效列数）。
+ * 列数只从这一处取：游玩（`ManiaRuleset.ts`）、难度（`difficulty/mania/objectModel.ts`，转谱与 Strain 都用这个数）、
+ * 满连击（`scores/scoreMaxCombo.ts`）与选歌页（`screens/songSelectDetails.ts`）都调它。
+ * CS 11 → 10：官方 `ManiaBeatmapConverter` 把 11K 拆成两个 5 列舞台，`ManiaBeatmap.TotalColumns` = 10（oracle 的 `columns: 10`）。
+ */
+export function effectiveTotalColumnsFromCircleSize(circleSize: number): number {
+  return maniaStageSplit(totalColumnsFromCircleSize(circleSize)).effectiveTotalColumns
+}
+
 export interface ManiaStageSplit {
   /** 拆分后每个舞台的列数（未拆分时等于 `effectiveTotalColumns`）。 */
   readonly perStageColumns: number
@@ -190,4 +200,63 @@ export function sliceStageColumnWidths(
   void stageIndex
   const slice = allColumnWidthsLogical.slice(0, perStageColumns)
   return slice.length === perStageColumns ? slice : null
+}
+
+// ── 皮肤声明列距（39h 第一阶段）────────────────────────────────────────────────────────
+//
+// 官方 `ColumnFlow.updateColumnSize()`（`osu.Game.Rulesets.Mania/UI/ColumnFlow.cs:125-146`）给每列设
+// `Margin = { Left: LeftColumnSpacing(i), Right: RightColumnSpacing(i) }`，`i` 是**舞台内局部下标**
+// （`:128`、`:132` 的循环变量，与 `:138` 的 `ColumnWidth` 同一个 `i`）；列放进 `FillFlowContainer`
+// （`:53-58`）水平排布，所以相邻两列的间距 = 左列的 Right + 右列的 Left。
+//
+// 查询出处（`osu.Game/Skinning/LegacySkin.cs:263-275`，`lookupForMania`）：
+//   - `LeftColumnSpacing(i)`：`i == 0` 时为 0（`:265`），否则 `ColumnSpacing[i-1] / 2`（`:268`）；
+//   - `RightColumnSpacing(i)`：`i == ColumnSpacing.Length` 时为 0（`:272`），否则 `ColumnSpacing[i] / 2`（`:275`）。
+//   `ColumnSpacing` 数组长度是键位数减一（`LegacyManiaSkinConfiguration.cs:72`），默认全零，解码时已乘
+//   `POSITION_SCALE_FACTOR`（`LegacyManiaSkinDecoder.cs:82` 解析，`:197-212` 的 `parseArrayValue` 在 `applyScaleFactor` 为真时乘 `POSITION_SCALE_FACTOR`，`:211-212`）。
+// 双舞台：两个舞台都用各自的局部下标查这同一份数组，所以舞台 1 读的是数组前缀；且 `Right` 的判据是
+// 数组长度（整谱键位数减一），不是本舞台的列数，所以双舞台时舞台内最右一列的 Right 可以非零。这是官方
+// 的真实行为，本函数照抄，不"修正"。
+//
+// 没有导入皮肤时调用方不传 `spacing`（或传全零数组），版式与改动前逐字相同。
+
+/** 某一列两侧的逻辑单位间距（已乘 `POSITION_SCALE_FACTOR`，与 `columnWidthsLogical` 同一坐标系）。 */
+export interface ColumnMarginLogical {
+  readonly left: number
+  readonly right: number
+}
+
+/**
+ * 按官方 `ColumnFlow` 的规则算一个舞台每列的左右间距。`spacing` 是皮肤 `ColumnSpacing` 数组（长度 = 整谱
+ * 键位数减一，空数组或缺省视为全零）；`perStageColumns` 是本舞台列数，返回数组的下标即舞台内局部下标，取值 `[0, perStageColumns)`。
+ */
+export function columnMarginsFromSpacing(spacing: readonly number[], perStageColumns: number): ColumnMarginLogical[] {
+  const out: ColumnMarginLogical[] = []
+  for (let i = 0; i < perStageColumns; i++) {
+    const left = i === 0 ? 0 : (spacing[i - 1] ?? 0) / 2
+    const right = i === spacing.length ? 0 : (spacing[i] ?? 0) / 2
+    out.push({ left, right })
+  }
+  return out
+}
+
+/** 某列中心到舞台左边的偏移：前面各列的（宽 + 左右间距）之和，加上本列左间距，再加半个列宽。 */
+export function columnScreenXWithMargins(localColumn: number, widths: readonly number[], margins: readonly ColumnMarginLogical[]): number {
+  let x = 0
+  for (let i = 0; i < localColumn; i++) x += (widths[i] ?? 0) + (margins[i]?.left ?? 0) + (margins[i]?.right ?? 0)
+  return x + (margins[localColumn]?.left ?? 0) + (widths[localColumn] ?? 0) / 2
+}
+
+/** 某个舞台的总宽度（逻辑单位）：各列宽与各列左右间距之和。 */
+export function stageWidthWithMargins(widths: readonly number[], margins: readonly ColumnMarginLogical[]): number {
+  let total = 0
+  for (let i = 0; i < widths.length; i++) total += (widths[i] ?? 0) + (margins[i]?.left ?? 0) + (margins[i]?.right ?? 0)
+  return total
+}
+
+/** 某一列自己那段（不含两侧间距）的左右边界，逻辑单位，相对舞台左边。 */
+export function columnSpanWithMargins(localColumn: number, widths: readonly number[], margins: readonly ColumnMarginLogical[]): { left: number; right: number } {
+  const centre = columnScreenXWithMargins(localColumn, widths, margins)
+  const half = (widths[localColumn] ?? 0) / 2
+  return { left: centre - half, right: centre + half }
 }

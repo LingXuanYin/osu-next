@@ -7,12 +7,16 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import type { Beatmap, RulesetId } from '../beatmap/types.ts'
 import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
 import { TaikoRuleset } from '../modes/taiko/TaikoRuleset.ts'
 import { CatchRuleset } from '../modes/catch/CatchRuleset.ts'
 import { ManiaRuleset } from '../modes/mania/ManiaRuleset.ts'
+import { toColumnObjects } from '../modes/mania/columnObjects.ts'
+import { deriveSlidingSamples } from '../modes/hitSampleDerive.ts'
 import type { HitSamplePlayback, ModeRuleset } from '../modes/types.ts'
 import { generateAutoplayFrames } from '../replay/autoplay/index.ts'
 import { ReplayPlayer } from '../replay/player.ts'
@@ -51,6 +55,9 @@ ${objects.join('\n')}
 }
 
 const names = (list: readonly HitSamplePlayback[]): string[] => list.map((s) => s.name)
+
+/** ppy 的 `mania-slider.osu`（`src/difficulty/mania/fixtures/`）：原生 mania 谱面里的一个滑条行。 */
+const MANIA_SLIDER = fileURLToPath(new URL('../difficulty/mania/fixtures/mania-slider.osu', import.meta.url))
 
 // ---------------------------------------------------------------------
 // 1. 枚举器
@@ -134,6 +141,32 @@ test('enumerateRunSamples(mania)：tap 与长条头的采样；长条尾不额�
   const list = enumerateRunSamples(beatmap.hitObjects, 'mania')
   assert.deepEqual([...new Set(names(list))].sort(), ['hitnormal', 'hitwhistle'])
   assert.ok(list.some((s) => s.name === 'hitnormal' && s.isLayered === true), '没有显式 Normal 位的附加音物件隐式追加的分层 hitnormal 是独立输入（mania 旧皮肤会静音它）')
+})
+
+test('enumerateRunSamples(mania)：滑条行的头取首组节点、尾取末组，并带 sliderslide（拔线：去掉尾，或去掉派生 ⇒ 这里红）', () => {
+  // 边缘音：头 2 = whistle，尾 4 = finish；物件自己的 hitnormal 派生出 sliderslide。
+  const beatmap = beatmapOf('mania', ['64,192,1000,2,0,L|164:192,1,100,2|4,0:0|0:0'])
+  const found = new Set(names(enumerateRunSamples(beatmap.hitObjects, 'mania')))
+  for (const expected of ['hitnormal', 'hitwhistle', 'hitfinish', 'sliderslide']) {
+    assert.ok(found.has(expected), `缺 ${expected}，实际 ${[...found].join(',')}`)
+  }
+})
+
+test('enumerateRunSamples(mania) 与 toColumnObjects 的采样规则逐个对得上：mania-slider.osu 与一张混排谱面（类型 128 + 滑条行 + 单点）', () => {
+  const sliderFixture = parseBeatmap(readFileSync(MANIA_SLIDER, 'utf8'), { onWarning: () => {} })
+  const mixed = beatmapOf('mania', ['64,192,1000,1,2,0:0:0:0:', '192,192,1500,128,0,2350:0:0:0:0:', '320,192,2000,2,0,L|320:100,1,100,2|4,0:0|0:0'])
+  for (const beatmap of [sliderFixture, mixed]) {
+    const expected = new Set<string>()
+    for (const object of toColumnObjects(beatmap, 4)) {
+      const groups =
+        object.kind === 'tap'
+          ? [object.samples]
+          : [object.samples, object.headSamples, object.tailSamples, ...(object.playSlidingSamples ? [deriveSlidingSamples(object.samples)] : [])]
+      for (const group of groups) for (const s of group) expected.add(resolutionKeyOf(s))
+    }
+    const actual = new Set(enumerateRunSamples(beatmap.hitObjects, 'mania').map(resolutionKeyOf))
+    assert.deepEqual([...actual].sort(), [...expected].sort())
+  }
 })
 
 // ---------------------------------------------------------------------

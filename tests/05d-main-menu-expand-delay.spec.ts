@@ -299,20 +299,20 @@ test('从 TopLevel 收起（Esc）：按钮区与各按钮立即开始，不延�
   await page.goto('/')
   await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 10000 })
 
-  // 真实展开并等它落稳（含 05d 的 150 ms 延迟）：宽度到 140。
+  // 真实展开并等它落稳（含 05d 的 150 ms 延迟）：宽度到 160（原始宽，`MainMenuButton.cs:74`）。
   await page.getByTestId('menu-logo').click()
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
   await expect
-    .poll(async () => (await page.getByTestId('menu-button-play').boundingBox())?.width ?? 0, { message: '展开没有落到 140' })
-    .toBe(140)
+    .poll(async () => (await page.getByTestId('menu-button-play').boundingBox())?.width ?? 0, { message: '展开没有落到 160' })
+    .toBe(160)
 
   await startProbe(page, 'escape')
   // 20 帧（本机约 625 ms）：收起的淡出要 300 ms，加上起步的 1~2 帧，原来的 12 帧（约 375 ms）到 0 太紧。
   const probe = await readProbe(page, 20)
   const g = medianFrameGap(probe)
   const base = baseline(probe)
-  expect(base.play.w).toBe(140)
-  expect(base.settings.w).toBe(140)
+  expect(base.play.w).toBe(160)
+  expect(base.settings.w).toBe(160)
   expect(base.band.h).toBeCloseTo(100, 3)
   expect(3 * g + 1, `帧间隔 ${g.toFixed(1)} ms 太大，分辨不了 150 ms 的延迟`).toBeLessThan(OFFICIAL_INITIAL_DELAY_MS - g)
 

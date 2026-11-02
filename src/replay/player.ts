@@ -24,7 +24,8 @@ export interface ReplayFrameLike {
 }
 
 export class ReplayPlayer {
-  private readonly frames: readonly ReplayFrameLike[]
+  /** 只读：27-3b 用它算逐帧步进的时刻表（`buildStepFrameTimes` 的输入）。不复制，也不允许经由它改动。 */
+  readonly frames: readonly ReplayFrameLike[]
   private readonly applyInput: (action: unknown) => void
   private cursor = 0
 

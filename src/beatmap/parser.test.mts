@@ -18,8 +18,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { parseBeatmap, getLastObjectTime } from './parser.ts'
-import type { Slider } from './types.ts'
+import { parseBeatmap, getLastObjectTime, sliderDurationMs } from './parser.ts'
+import type { Beatmap, Slider } from './types.ts'
 
 const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'legacy-decoder')
 
@@ -139,6 +139,70 @@ test('TestGetLastObjectTime: 文件里最后一个物件不一定最晚结束', 
   const lastEnd = last.kind === 'spinner' || last.kind === 'maniaHold' ? last.endTime : last.time
   assert.equal(lastEnd, 2494)
   assert.equal(getLastObjectTime(beatmap), 2582)
+})
+
+// 官方 `IBeatmap.GetLastObjectTime()` = `Max(GetEndTime)`（`IBeatmap.cs:179`）：滑条的结束是起点加一次行程，不是起点。
+test('getLastObjectTime：mania 原生谱面里的滑条行止 = 起点 + sliderDurationMs（mania-slider.osu：500 → 2500；官方可玩谱面止 2499.999999999999，oracle 逐项相等）', () => {
+  const maniaSlider = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'difficulty', 'mania', 'fixtures', 'mania-slider.osu')
+  const beatmap = parseBeatmap(readFileSync(maniaSlider, 'utf8'), { onWarning: () => {} })
+  assert.ok(Math.abs(getLastObjectTime(beatmap) - 2500) < 1e-6, `实际 ${getLastObjectTime(beatmap)}`)
+})
+
+test('getLastObjectTime：osu 滑条同样取 起点 + 行程（SliderMultiplier 1.4、节拍 500 ms、100 px 单程 ⇒ 时长 100 / 0.28 ms）', () => {
+  const text = [
+    'osu file format v14',
+    '',
+    '[General]',
+    'Mode: 0',
+    '',
+    '[Difficulty]',
+    'SliderMultiplier:1.4',
+    'SliderTickRate:1',
+    '',
+    '[TimingPoints]',
+    '0,500,4,1,0,50,1,0',
+    '',
+    '[HitObjects]',
+    '256,192,1000,2,0,L|356:192,1,100',
+    '',
+  ].join('\n')
+  const beatmap = parseBeatmap(text, { onWarning: () => {} })
+  assert.ok(Math.abs(getLastObjectTime(beatmap) - (1000 + 100 / 0.28)) < 1e-6, `实际 ${getLastObjectTime(beatmap)}`)
+})
+
+test('getLastObjectTime：物件全在负时刻时返回真最大值（负数），不从 0 起算（官方 Max(GetEndTime)，IBeatmap.cs:179）；拔线：起算改回 0 ⇒ 这里得 0，红', () => {
+  const beatmap = parseBeatmap('osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,50,1,0\n[HitObjects]\n64,192,-500,1,0,0:0:0:0:\n192,192,-200,1,0,0:0:0:0:\n', { onWarning: () => {} })
+  assert.equal(getLastObjectTime(beatmap), -200)
+})
+
+test('getLastObjectTime：没有物件时为 0', () => {
+  const beatmap = parseBeatmap('osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,50,1,0\n[HitObjects]\n', { onWarning: () => {} })
+  assert.equal(getLastObjectTime(beatmap), 0)
+})
+
+// 并入时补（20c-3，2026-10-31；协调人定：保留 12c 夹具，测试里改声明长度）。
+// 夹具 ow-catmull-bulb.osu 的五根滑条里，只有 5000 ms 那根（末端两点重合的鼓泡滑条）能分开开与关。它的声明长度（120）短于路径（171.3 px），
+// 开不开 OptimiseCatmull 都会截到声明长度，两边分不出来；这里把它的声明长度改成 1000（大于路径）：开时行程 685.4 ms（路径 171.3 px，不延伸），关时行程 4000 ms（延伸到 1000 px）。
+// 拔线：getLastObjectTime 的开关写死成关 ⇒ 这里的 osu 断言红（实际 9000，期望 5685.38）。
+test('getLastObjectTime：osu 模式按官方开 OptimiseCatmull（12c 夹具 ow-catmull-bulb.osu 的 5000 ms 鼓泡滑条，声明长度改为 1000）；同一份谱面改成 catch 模式取不开的值；拔线：开关写死成关 ⇒ 这里的 osu 断言红', () => {
+  const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'difficulty', 'osu', 'fixtures', 'ow-catmull-bulb.osu')
+  const text = readFileSync(fixture, 'utf8')
+  const bulbAt5000 = (beatmap: Beatmap): Slider => {
+    const found = beatmap.hitObjects.filter((o): o is Slider => o.kind === 'slider' && o.time === 5000)
+    assert.equal(found.length, 1)
+    return { ...found[0], expectedDistance: 1000 }
+  }
+  const osu = parseBeatmap(text, { onWarning: () => {} })
+  const bulb = bulbAt5000(osu)
+  osu.hitObjects = [bulb]
+  const on = sliderDurationMs(osu, bulb, { optimiseCatmull: true })
+  const off = sliderDurationMs(osu, bulb)
+  assert.ok(Math.abs(on - off) > 1e-3, `夹具分不开：开 ${on}，关 ${off}`)
+  assert.equal(getLastObjectTime(osu), bulb.time + on)
+  const catchMode = parseBeatmap(text.replace('Mode: 0', 'Mode: 2'), { onWarning: () => {} })
+  const catchBulb = bulbAt5000(catchMode)
+  catchMode.hitObjects = [catchBulb]
+  assert.equal(getLastObjectTime(catchMode), catchBulb.time + sliderDurationMs(catchMode, catchBulb, { optimiseCatmull: false }))
 })
 
 test('TestDecodeBeatmapHitObjectCoordinatesLegacy: 旧格式坐标截断为整数', () => {
@@ -288,7 +352,8 @@ test('TestLegacyDefaultsPreserved: 空文件解析成默认值而不是抛异常
   for (const applyOffsets of [false, true]) {
     const beatmap = parseBeatmap('', { applyOffsets, onWarning: () => {} })
     assert.equal(beatmap.general.audioLeadIn, 0)
-    assert.equal(beatmap.general.stackLeniency, 0.7)
+    // StackLeniency 默认值是官方的 0.7f（Beatmap.cs:125），按 float32 存（D370）：断言改为 Math.fround(0.7)，原先的 0.7 是 double。
+    assert.equal(beatmap.general.stackLeniency, Math.fround(0.7))
     assert.equal(beatmap.general.specialStyle, false)
     assert.equal(beatmap.general.letterboxInBreaks, false)
     assert.equal(beatmap.general.widescreenStoryboard, false)

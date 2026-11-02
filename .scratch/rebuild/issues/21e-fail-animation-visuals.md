@@ -114,7 +114,7 @@ leader 回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
 
 ## 1b-A1 审查（2026-10-28，leader）
 
-实现方报告：[第一轮](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-report.md)、[补做](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-fix-report.md)，证据 [seg1b-a1/](../lane-reports-2026-10-01/21e-evidence/seg1b-a1/)。接受，代码提交在 `lane/21e`（`9544fb4`）。
+实现方报告：[第一轮](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-report.md)、[补做](../lane-reports-2026-10-01/21e-evidence/seg1b-a1-fix-report.md)，证据 [seg1b-a1/](../lane-reports-2026-10-01/21e-evidence/seg1b-a1/)。接受，代码提交在 `lane/21e`（`c52a020`）。
 
 leader 审了 diff（`GameplayScene.ts`、`Backdrop.ts`、`Gameplay.svelte` 的接线与钩子、`failVisual.ts`、spec 与 helper），裁定与补做：
 
@@ -143,7 +143,7 @@ leader 审了 diff（`GameplayScene.ts`、`Backdrop.ts`、`Gameplay.svelte` 的�
 
 ## 1b-A2 审查（2026-10-28，leader）
 
-实现方报告：[seg1b-a2-report.md](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-report.md)，证据 [seg1b-a2/](../lane-reports-2026-10-01/21e-evidence/seg1b-a2/)。接受，代码提交在 `lane/21e`（`b1285dc`）。
+实现方报告：[seg1b-a2-report.md](../lane-reports-2026-10-01/21e-evidence/seg1b-a2-report.md)，证据 [seg1b-a2/](../lane-reports-2026-10-01/21e-evidence/seg1b-a2/)。接受，代码提交在 `lane/21e`（`c50e50e`）。
 
 leader 审了 diff（`failDrop.ts`、`failDropHook.ts`、两个渲染器的套用与复原、`Gameplay.svelte` 的接线、spec 与 helper），结论：
 
@@ -170,7 +170,7 @@ leader 审了 diff（`failDrop.ts`、`failDropHook.ts`、两个渲染器的套�
 
 18g 已并进集成分支（`a02c0cf2`），39h 还在浏览器队列里。1b-B 拆成两段：
 
-- **1b-B1 taiko**（[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b1-brief.md)，haiku max，不开浏览器）。派发前 leader 把集成分支 `<pruned>` 并进 `lane/21e`（`93ea9f2c`）。
+- **1b-B1 taiko**（[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b1-brief.md)，haiku max，不开浏览器）。派发前 leader 把集成分支 `<pruned>` 并进 `lane/21e`（`99fac4f8`）。
 - **1b-B2 mania**：等 39h 并进集成分支之后再派。
 
 leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
@@ -192,7 +192,7 @@ leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
 
 ## 1b-B1 审查（2026-10-29，leader）
 
-接手的实现方交了 1b-B1，报告写在返回文本里，证据入库在 [seg1b-b1/](../lane-reports-2026-10-01/21e-evidence/seg1b-b1/)（`progress.txt`、`notes-1.txt`、三根拔线的 diff 与输出、node 探针）。接受，代码提交在 `lane/21e`（`d60f4795`）。
+接手的实现方交了 1b-B1，报告写在返回文本里，证据入库在 [seg1b-b1/](../lane-reports-2026-10-01/21e-evidence/seg1b-b1/)（`progress.txt`、`notes-1.txt`、三根拔线的 diff 与输出、node 探针）。接受，代码提交在 `lane/21e`（`9f597fa6`）。
 
 **leader 复核**
 - 读了 `applyFailDrop`、`renderSwell` 的套用与判定文字层的接线。三种物件的枢轴、冻结与下移照票面「1b-B1 中途裁定」。
@@ -202,3 +202,120 @@ leader 回源核过的 taiko 要点（`pinned-b11b274d`）：
 - 只靠推断、第二阶段要看的：S9 没跑过；失败时刻 3562.5 ms 与失败时在场的物件来自 node 探针；自然结束时进度 0.5、物件层透明度 0 依赖 21d 的减速曲线（同 S8）。
 
 1b-B2（mania）等 39h 并入后再派。第二阶段（开浏览器）的 brief 加跑 S9 与它的三根 spec 拔线。
+
+## 第二阶段派发（2026-10-29，leader）
+
+- 32c 关票后浏览器通道交给本票。集成分支 `<pruned>` 已并进 `lane/21e`（合并提交 `4c3ec1b4`，`App.svelte`、`app.css`、`design/_tokens.css` 自动合并）；合并态检查链退出 0，单测 4450 条全过。
+- 照 [brief](../lane-reports-2026-10-01/21e-evidence/seg2-brief.md) 与它的「追加」做，haiku max。对照用的集成分支提交是 `<pruned>`。
+- 回归加 `32c-settings-drawer`：32c 与本票都改了 `App.svelte`（32c 进入游玩时关抽屉，本票离开游玩的顺序）。
+
+## 第二阶段审查与并入（2026-10-29，leader）
+
+实现方的两次报告落盘在 [seg2-report.md](../lane-reports-2026-10-01/21e-evidence/seg2-report.md)，证据入库在 [seg2/](../lane-reports-2026-10-01/21e-evidence/seg2/)（spec 与重复跑、拔线 e1–e21、回归与集成分支对照、视觉循环四轮的截图 `shots/` 与笔记 `visual/`、检查链节选）。spec 与 helper 由 leader 按路径提交在 `lane/21e`（`fbd65db1`），并进集成分支（`d1cdcd47`）。
+
+**读数（实现方）**
+- 整份 spec 12/12；S6b、S9 各 `--repeat-each 3` 6/6；本机独显（D3D11 硬件），帧间隔中位数 31.2–31.3 ms（RDP 会话的 32 Hz）。
+- 拔线：e9 以外都红；e21（taiko 静态部件跟着物件层淡出）红在 S9：「e≈1250 bar alpha：失败前 1，实际 0.29」。
+- 回归 39 个 spec 红 3 条，都不是本票引入：`16b-s4:510` 两边都红（D320 → 02k）；`39c-skin-manage:113` 在集成分支 `<pruned>` 上同样超时，登记 **D350 → 02k**；`19h-catch-playfield-anchor:178` 一次 worker 崩溃，复跑与集成分支各绿。
+
+**leader 复核**
+- 直接：合并态（`d1cdcd47`）检查链退出 0，svelte-check 1210 个文件 0 错误，单测 4450 全过。集成分支自 `<pruned>` 以来没有 `src/`、`tests/` 的改动，实现方在 `lane/21e` 上的浏览器读数就是合并态的代码。
+- 直接：亲眼看了第 4 轮 e≈300、900、1250 三张 PNG。滑条本体、转盘、圆都缩小、下移、带角度，随物件层变淡；1250 时只剩转盘与圆。三张右上角都挂着「导入完成」toast，是 D251（38h）的现象，不是本票的。
+- 回源：`FailAnimationContainer.cs:194-229` 每帧对活物件套用掉落，判定状态变了再套一次（`:210-212`），即失败之后物件照常判定、照常到寿命离场。滑条本体在 e≈1062 离场，用的是本仓既有的滑条寿命规则（`OsuPlayfieldRenderer.ts:309-311`），不在本票。
+
+**裁定**
+1. **taiko 照官方**（第二阶段中途裁定 1）：taiko 打完全图才判失败（`AccumulatingHealthProcessor.cs:14`、`TaikoHealthProcessor.cs:15`），失败那一刻场上没有物件，掉落只能在失败后约 50–140 ms 看到。S9 改成两个窗口里轨道条、判定圈、鼓面不淡、不动，且没有在场物件。
+2. **D316 的拔线 e9 没红，登记为偏离，D316 照样核销。** 修复在位、S5 的场景跑过、没有页面错误。去掉 `finishRun` 里的 `stopFrameLoop()` 也不红：帧循环在 `finished` 之后不再排下一帧（`Gameplay.svelte:2247`），点击那一刻最多还有一帧已排好，这一帧在现行代码里没有读到清空的纹理桥。D316 写的风险在这条路上现在触发不到，这一行留作防线。spec 的注释写明是等价变异、读代码的推断（`tests/21e-fail-visuals.spec.ts:374-376`）。实现方写的「不跑帧」不准，准确的说法是上面这句。
+3. 视觉第 4 轮：滑条本体在 1250 时已离场，是滑条寿命的规则，本票不改。
+4. **还没做的**：mania（1b-B2）等 39h 并进集成分支后派，之后跑 mania 的浏览器一段（S1–S4 的 mania 一条与物件掉落）再关票，D285 那时核销。
+
+## 1b-B2 派发（2026-10-30，leader）
+
+39h 已并进集成分支（`edad7dd2`）。`lane/21e` 的工作树重建后快进到集成分支 `<pruned>`。1b-B2 派出：mania，haiku max，不开浏览器。[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b2-brief.md)。
+
+leader 回源核过的 mania 要点（`pinned-b11b274d`）：
+- **物件不淡出**（「第一阶段审查」第 6 条核实）：淡出只作用在顶层 `ManiaPlayfield.HitObjectContainer` 上（`FailAnimationContainer.cs:133`）。物件都交给了 stage（`ManiaPlayfield.cs:89`），这个容器是空的，由 `Playfield.cs:258-260` 在 `LoadComplete` 里补进子元素。
+- **小节线也掉**：`applyToPlayfield` 先递归嵌套的 playfield（`:198`）。小节线在 stage 自己的 `HitObjectContainer` 里（`ManiaPlayfield.cs:97`、`Stage.cs:211`）。这一点与 taiko 不同，taiko 的小节线不在物件容器里。
+- **枢轴**：向下滚动时是 `BottomCentre`，向上滚动时是 `TopCentre`（`DrawableManiaHitObject.cs:68-70`），音符、长条、小节线相同。
+- **下移**：横屏时缩放 = min(W/1024, H/768)（`ManiaPlayfieldAdjustmentContainer.cs`），画布上是 400 × gameScale 像素。
+
+`ManiaPlayfieldRenderer.ts` 串行链：39h 之后是本段，再往后是 20h 段 3、20b B 段、39k。
+
+## 1b-B2 审查（2026-10-30，leader）
+
+实现方的报告写在返回文本里，证据在 `lane/21e` 工作树的 `.tmp/21e/evidence/seg1b-b2/`，浏览器段跑完后一起入库。提交 `lane/21e` = `74e112da`。
+
+**交付**
+- `ManiaPlayfieldRenderer.ts`：
+  - 失败那一刻在场的音符、长条、小节线各记一条。小节线按「行 × 2 + 舞台」键控，双舞台各一份。
+  - 音符绕底边中点、长条绕头帽底边中点、小节线绕底边中点转、缩、下移 400 × gameScale × p。
+  - 不调用 `failObjectLayerAlpha`，`notesLayer.alpha` 恒为 1。
+  - 回池时与 `setFailDrop(null)` 时复原。
+- `failDropHook.ts`：只加了 mania 的 key、kind 与可选的基础缩放。
+- 新单测 10 条。
+- spec S10 只写、只过类型检查。夹具的定时点偏移 1000，让小节线落在失败时刻之后还在场。
+- 检查链退出 0，单测 5408/5408。拔线 u1–u7 各红（枢轴不冻结、长条绕尾、物件层淡出、小节线不套、撤销剔除豁免、长条子件不复原、下移不乘画布缩放）。
+
+**leader 复核**
+- 逐文件重跑：mania 掉落 10/10，taiko 掉落 6/6（共用钩子，没改）。
+- 读 diff：套用范围、不淡出、枢轴与出处对上。
+
+**裁定**
+1. **套过掉落的物件不按滚动位置剔除**：接受。
+   - 官方的物件按生命期在场，判定之后才淡出（`DrawableManiaHitObject.cs:73-85`：Miss 用 150 ms 淡出，Hit 当即淡出），不按画面位置剔除。被冻住的物件在掉落时一直在场，直到它被判定、生命期结束。
+   - 本仓 mania 原来是按滚动位置剔除的，这是对生命期的近似。失败中游戏时间还在走，按滚动剔除会把正在掉的物件半路拿掉。豁免之后，游戏时间上的消失（`disappear`）照旧。
+   - taiko 不受影响：`TaikoPlayfieldRenderer` 按游戏时间窗口取在场（`renderHit` 的 `appearAt` / `disappearAt`），不按画面位置。实现方说的「taiko 可能有同样问题」不成立。
+2. **长条的枢轴取头帽底边中点**：接受。官方向下滚动时长条的 Origin 是 BottomCentre（`DrawableManiaHitObject.cs:68-70`），底边就是头那一端。本仓的头帽锚在顶边、向下画，所以底边是 `headY + headH`。
+3. **小节线的裁切**：官方 `Stage.cs:99-112` 的 Barlines mask 只在竖向裁切，范围是舞台的全高，即画面全高。本仓的舞台也占满画布高度，掉出画布底边时同样看不见，所以不另加裁切。浏览器段的视觉循环看一眼有没有画到舞台之外。
+4. **判定文字**：本仓 mania 渲染器还不画判定字，由 20h 段 3 加。约束写进了 20h 票面：判定层不受掉落影响、不淡（`Stage.cs:126` 的 judgements 与 HitObjectContainer 并列）。
+5. **向上滚动**：本仓还没有滚动方向（D136 → 20b）。向上滚动时，枢轴要换成顶边中点（`DrawableManiaHitObject.cs:70`），登记 **D396** → 20b B 段。
+6. **竖屏单舞台的缩放**：官方在宽高比小于 1 且只有一个舞台时，换成 Maximum 策略，并按舞台宽调整目标尺寸（`ManiaPlayfieldAdjustmentContainer.cs:38-54`）。本仓 `createLayout` 只有横屏的式子。
+   - 这条不限于触屏设备：桌面浏览器的窗口也可能是竖的，所以不归 spec「触屏本期不进」那一条。
+   - 登记 **D397** → 20j 段 B（mania 舞台的版式）。
+7. `src/engine/ModeRenderer.ts:44` 的注释还写着「taiko、mania 在 1b-B 实现」，由浏览器段的实现方顺手改成现状。
+
+**浏览器段**：[brief](../lane-reports-2026-10-01/21e-evidence/seg1b-b2-browser-brief.md)，内容是 S10、五根端到端拔线、视觉循环至少三轮、mania 渲染器与失败层的回归。排进浏览器队列 19a，在 05f 第二阶段之后。21e 关票会放开 `ManiaPlayfieldRenderer.ts` 的串行链（20h 段 3 → 20b B 段 → 39k）与 `Gameplay.svelte`，所以排在前面。
+
+## 1b-B2 浏览器段审查（2026-10-30，leader）
+
+实现方的报告写在返回文本里，证据在 `lane/21e` 工作树的 `.tmp/21e/evidence/seg1b-b2-browser/`，关票时入库。
+
+**交付**
+- S10 1/1，`--repeat-each 3` 3/3；整份 `21e-fail-visuals` 13/13。spec 没改。
+- 端到端拔线 b2e1–b2e5 各红：去掉三处套用、枢轴不冻结、物件层淡出、只去掉小节线、下移不乘画布缩放。
+- 视觉循环三轮（1280×720 三张 × 3 轮，第 3 轮另加 1920×1080 三张）：音符、长条、小节线绕各自的枢轴转、缩、下移，不淡；列背景、判定线、按键区只随整屏一层变换；没有画到舞台外。
+- 回归 11 个 spec 66/66，独显。检查链退出 0，单测 5412/5412。
+
+**leader 复核**
+- 读了回归汇总（11 行 `rc=0`、`unexpected:0`）、检查链末行、工作树 diff（只有 `ModeRenderer.ts:44` 的注释，裁定 7 要的就是它）。
+- 读了 `checkManiaDropSample` 与钩子 `failDropSnapshot`，确认下面的缺口成因。
+
+**裁定**
+1. **检测缺口：只去掉音符那一处套用，S10 照样全绿**（实现方加跑的变体 b2e1x）。成因在钩子：读数的 `live` = 有枢轴记录且目标一致，而枢轴是套用时才建的，掉落没套上的物件 `live` 为假，被检查函数跳过；「在场」与「套上了掉落」用同一个字段表示。
+   - 实现方建议「进度 > 0 且没有冻结枢轴就报错」放在 `live` 判断之前：不采用。失败那一刻记下、下一次渲染之前就回池的物件也是这个状态，会假红。
+   - 改法：钩子读数加 `onStage`（物件现在分配着显示对象，与枢轴无关）；检查函数对「在场、进度 > 0、没有冻结枢轴」报错；S10 按种类断言音符、长条、小节线各有在场且进度 > 0 的读数；单测覆盖 `onStage` 的语义。拔线 b2e1x 与新增的 b2e6（只去掉长条）必须红，b2e1–b2e5 在新检查上重跑仍红。
+   - 修复轮 F1 交给同一个实现方（上下文还在），浏览器通道不放。
+2. 浏览器里的失败起点比 Node 探针晚 19–24 ms，小于一帧（本次实测帧间隔 31.3 ms）：失败在帧里检测，起点取那一帧的游戏时间，官方同样在 `Update` 里检测。不追查。
+3. 视觉循环是对照官方源码的行为判断，没有和官方客户端画面对照，照「观感 parity 照结构不照像素」接受。
+
+## 修复轮 F1 审查与关票（2026-10-30，leader）
+
+实现方的报告写在返回文本里，证据入库在 [21e-evidence/seg1b-b2/](../lane-reports-2026-10-01/21e-evidence/seg1b-b2/) 与 [21e-evidence/seg1b-b2-browser/](../lane-reports-2026-10-01/21e-evidence/seg1b-b2-browser/)（修复轮在 `fix1/`；检查链输出入库时裁到首尾）。提交 `lane/21e` = `64b96c3e`。
+
+**交付**
+- `failDropHook.ts`：读数加可选字段 `onStage`（物件现在分配着显示对象），与 `live`（套上了掉落）分开；`live` 的注释改成实际语义（渲染的剔除与复原读枢轴记录，不读 `live`）。
+- `ManiaPlayfieldRenderer.ts`：`failDropSnapshot` 填 `onStage`，`live` 的取值不变，渲染行为不变。
+- `checkManiaDropSample`：在场、进度 > 0、没有冻结枢轴就报错；进度 0 的套用那一帧与回池的物件不报。
+- S10：音符、长条、小节线各自要有一条在场且进度 > 0 的读数。
+- 单测加一条：`onStage` 在场时为真、删掉枢轴后仍为真（`live` 变假）、回池后为假。
+
+**leader 复核**
+- 读了 diff（6 个文件，45 行增、2 行删）；重跑 `ManiaPlayfieldRenderer.failDrop.test.mts`：11/11。
+- 读了 S10 `--repeat-each 3` 的 JSON（3 过、0 失败）、整份 `21e-fail-visuals` 的 JSON（13 过）、拔线红表：b2e1x（只去掉音符）与新增的 b2e6（只去掉长条）都红在新检查「在场、进度 > 0，但掉落没套上」上；b2e1、b2e4 改成红在同一条直接检查上；b2e2、b2e3、b2e5 与上一轮同断言。b2e6 的 diff 只注释掉了长条那一处套用。
+- 实现方没有对 `onStage` 自身做拔线：它的语义由单测第二种情况直接断言（删掉枢轴后仍在场），不再加。
+
+**并入与关票**
+- 并进集成分支 `9f3488ea`。集成分支自 21e 上次并入（`35353847`）以来没有改过 `src/`、`tests/`，并入后 `src/`、`tests/` 与 `lane/21e` 逐字节相同（`git diff 64b96c3e 9f3488ea -- src tests` 为空）。合并态检查链退出 0，单测 5413/5413。浏览器 spec 用的是实现方在同一份代码上的读数，没在合并态重跑。
+- 核销 **D285**（四个模式的物件掉落与画面一层都已并入）。D316 已于 1b-A1 核销。
+- 验收逐条：四模式端到端（S1–S10，整份 13/13）、返回键跳终态、重试复原、视觉循环（各段各 ≥ 3 轮）、拔线（各段的端到端拔线与单测拔线）、检查链，都已满足。红闪：本仓没有对应设置，第一阶段已写明不做。
+- 放开的文件：`Gameplay.svelte`、`GameplayScene.ts`、`Backdrop.ts`、`TaikoPlayfieldRenderer.ts`、`ManiaPlayfieldRenderer.ts`，归属见 README「文件归属」。

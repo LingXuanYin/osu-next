@@ -50,6 +50,7 @@
 //     官方这两种按下照样记 `HitAction`。
 
 import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
+import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import { computeStacking } from '../../beatmap/stacking.ts'
 import { positionAtProgress, type SliderGeometry } from '../../beatmap/sliderPath.ts'
 import {
@@ -68,7 +69,7 @@ import { OsuHealthProcessor, PassiveJudgementBatch } from '../../scoring/healthP
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import { buildSliderModel, sliderNestedRelativePosition } from './sliderObjects.ts'
 import { CursorTrack, type OsuTrackedAction } from './cursorTrack.ts'
-import type { HitSamplePlayback, LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { HitSamplePlayback, LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
 import { OsuScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import {
   deriveSliderTickSample,
@@ -101,6 +102,25 @@ const TAIL_LENIENCY_MS = -36
 
 /** 转盘 RPM 窗口（`SpinnerSpmCalculator.spm_count_duration`），仅用于 HUD 显示，无判定意义。 */
 const RPM_WINDOW_MS = 595
+/** 17b S1 裁定 1g：同一时刻判定的容差（`Precision.DOUBLE_EPSILON`，`fw-Precision.cs.txt:23`；`SpinnerSpmCalculator.cs:44` 的 `AlmostEquals` 默认值）。 */
+const SPM_SAME_INSTANT_EPS_MS = 1e-7
+
+/** 17b S1 裁定 1a：被挡回的按下（官方 `CheckHittable` 返回 `ClickAction.Shake` 的那一下）。
+ *  `noteLock`：`StartTimeOrderedHitPolicy.CheckHittable` 的第一条（前面未判的圆挡住，`:46-47`）；
+ *  `tooEarly`：第二条（`result == None`，`:51-52`）。官方在 `DrawableHitCircle.cs:154-155` 直接调 `Shake()`，
+ *  没有事件对象，这里补一条只读事件，供渲染器（17b S2）把被点的圆（滑条头还包括滑条身体）画成摇晃。 */
+export type RejectedPressKind = 'noteLock' | 'tooEarly'
+
+export interface RejectedPress {
+  readonly timeMs: number
+  readonly x: number
+  readonly y: number
+  readonly kind: RejectedPressKind
+  /** 被点的那个圆（或滑条头）的 `OsuCircleState.index`。 */
+  readonly circleIndex: number
+  /** 被点的是滑条头：官方 `DrawableSliderHead.Shake()` 同时摇滑条身体（`DrawableSliderHead.cs:75-79`）。 */
+  readonly sliderHead: boolean
+}
 
 // 26 号票：`CursorTrack` 不再被 `advance()` 逐帧 `trim()`——Q12 判定回退（seek）需要在任意历史
 // 时刻重新查询光标位置/按下状态/转盘旋转采样，trim 掉的采样一旦被回退到就再也拿不回来。
@@ -120,8 +140,12 @@ export interface OsuCircleState {
   /** 连击色序号（从 0 起，未做 8 色取模——`defaultSkin.getComboColour` 自己处理任意非负整数的
    *  循环取色）。 */
   readonly comboIndex: number
+  /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo`（`OsuHitObject.cs:106`）的只读镜像，取自谱面 `HitObject.newCombo`（`beatmap/types.ts:101`）。 */
+  readonly newCombo: boolean
   judged: boolean
   result: HitResult | null
+  /** 17b S1 裁定 1e：判定时刻，与判定栈里 `judgedAtMs` 同值（`judgeCircle` 写入，撤销闭包清空）。未判为 `null`。 */
+  judgedAtMs: number | null
   /** 非 null 时本条目其实是某个滑条的头（`SliderHeadCircle`）——渲染仍然把它当普通命中圈画
    *  （官方 `DrawableSliderHead` 就是 `DrawableHitCircle` 的子类，外观相同），判定侧用这个反向
    *  引用触发滑条专属后续处理（`postProcessHeadJudgement`、解锁嵌套物件判定）。构造后只读，
@@ -150,6 +174,8 @@ export interface OsuSliderNestedState {
   readonly y: number
   judged: boolean
   result: HitResult | null
+  /** 17b S1 裁定 1e：嵌套物件的判定时刻（与判定栈 `judgedAtMs` 同值），`judgeSliderNested` 写入，撤销闭包清空。 */
+  judgedAtMs: number | null
   /** `repeat`/`tail` 是 `Slider.NodeSamples[k]`（`UpdateNestedSamples` 里
    *  `repeat.Samples = GetNodeSamples(repeatIndex+1)`/`TailSamples = GetNodeSamples(repeatCount+1)`）。
    *  28b-fix 号：`tick` 现在是 `deriveSliderTickSample(object.samples)` 的结果（`[]` 或恰好
@@ -170,6 +196,8 @@ export interface OsuSliderState {
   readonly preemptMs: number
   readonly fadeInMs: number
   readonly comboIndex: number
+  /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo` 的只读镜像（滑条头与滑条同一个谱面对象）。 */
+  readonly newCombo: boolean
   /** 折线化后的路径点，已加堆叠偏移，供渲染画滑条主体（snaking 由渲染器自己按时间截取前缀）。 */
   readonly pathPoints: readonly { x: number; y: number }[]
   readonly spanDuration: number
@@ -182,6 +210,9 @@ export interface OsuSliderState {
   /** 当前是否处于跟踪状态——每次 `advance()` 更新，供渲染器决定跟随圈是否高亮/滑条球是否显示。
    *  纯展示用途，不驱动判定本身（判定按各嵌套物件自己到期的历史时刻单独查询，见文件头注释）。 */
   tracking: boolean
+  /** 17b S1 裁定 1d：追踪状态切换的时刻（`advanceSlider` 里 `tracking` 变化时追加 `{timeMs, tracking}`，
+   *  按 `timeMs` 非降序）。`seekTo()` 删去回放起点及之后的记录，再从保留的最后一条重算 `tracking`。 */
+  trackingTransitions: { timeMs: number; tracking: boolean }[]
   /** 28b-fix 号：`HitObject.CreateSlidingSamples()` 的结果（`deriveSlidingSamples(object.samples)`,
    *  构造时算好一次,不随判定变化）——`advanceSlider` 每帧原样传给 `kind:'loop'` 事件,由
    *  `SamplePlayer.setLoopState` 内部做幂等 start/stop。可能是空数组（物件既没有 hitnormal 也
@@ -236,6 +267,8 @@ export interface OsuSpinnerState {
   readonly y: number
   readonly preemptMs: number
   readonly comboIndex: number
+  /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo` 的只读镜像。 */
+  readonly newCombo: boolean
   /** 28b 号票：转盘完成时（`judgeSpinner`）的一次性打击音——官方 `Spinner.Samples`
    *  （`HitObjectBase.samples`），播放条件与命中圈相同（`isHit(result)`）。 */
   readonly samples: readonly HitSample[]
@@ -287,6 +320,15 @@ export interface OsuSpinnerState {
   maxAbsRotationSinceCompletion: number
   completedFullSpins: number
   rpmRecords: Array<{ rotation: number; time: number }>
+  /** 17b S1 裁定 1f：开始转的时刻（官方 `DrawableSpinner.cs:322-323`：`Result.TimeStarted == null && RotationTracker.Tracking` 时写 `Time.Current`）。`null` = 还没开始。 */
+  timeStartedMs: number | null
+  /** 17b S1 裁定 1f：转够的时刻（官方 `DrawableSpinner.cs:251-252`：`Progress >= 1` 时 `Result.TimeCompleted ??= Time.Current`）。`null` = 还没转够。 */
+  completedAtMs: number | null
+  /** 39f 段 A：整圈数（`completedFullSpins`）最近一次变化的谱面时刻，bonus 读数动画的起算点（官方 `LegacySpinner.cs:119-137`
+   *  的 BindValueChanged）。取的是跨过整圈边界的那个光标采样的时刻（`reportSpinnerDelta` 的 `sampleTimeMs`），不是 advance
+   *  的步进时刻：`seekTo()` 以 1000/60ms 步进重新积分（见该方法尾部），步进时刻不可复现，采样时刻逐样本一致。官方是帧时刻，
+   *  与本仓采样时刻相差不超过一帧（已知偏离）。`null` = 还没转够过一圈；回退时 `resetSpinnerAccumulator` 清零。 */
+  lastFullSpinChangeMs: number | null
 }
 
 /** 一次判定类输入：'down' 是点击/按键按下（默认——`{x,y,timeMs}` 不带 `kind` 时按 'down' 处理，
@@ -415,9 +457,42 @@ export class OsuRuleset implements ModeRuleset {
   private tickToSpinner: Map<OsuSpinnerTickState, OsuSpinnerState> = new Map()
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
+  /** 39f 段 A：转盘音的皮肤开关（`spinnerFrequencyModulate`，缺省 true，见下方访问器）。 */
+  private spinnerFrequencyModulateOption = true
+  /** 25e 段 0：输入事件监听器（视觉与按键计数用）——见 `types.ts` `RulesetInputListener` 文档。 */
+  private inputListener: RulesetInputListener | null = null
+  /** 17b S1 裁定 1c：谱面控制点（`loadBeatmap` 写入，`dispose` 清空）。只读，供 kiai 与拍点（17b S2 渲染器）使用。 */
+  private beatmapControlPoints: ControlPointInfo | null = null
+  /** 17b S1 裁定 1a：被挡回的按下（note lock / 太早）的只追加历史，`applyInput` 写入，`seekTo()` 按 `timeMs <= targetMs` 过滤。 */
+  private rejectedPressLog: RejectedPress[] = []
+
+  /** 17b S1 裁定 1a：被挡回的按下（只读，按 `timeMs` 非降序）。 */
+  get rejectedPresses(): readonly RejectedPress[] {
+    return this.rejectedPressLog
+  }
+
+  /** 17b S1 裁定 1c：谱面控制点（只读）；未加载谱面或已 `dispose()` 时为 `null`。 */
+  get controlPoints(): ControlPointInfo | null {
+    return this.beatmapControlPoints
+  }
 
   setSoundListener(listener: RulesetSoundListener | null): void {
     this.soundListener = listener
+  }
+
+  /** 39f 段 A：转盘音的皮肤开关（ruleset 选项）。官方 `DrawableSpinner.cs:226` `skin.GetConfig<bool>(SpinnerFrequencyModulate)?.Value ?? true`，
+   *  缺省 true。为真：转盘音频率 = 0.5 + 完成度（`:282-283`）；为假：不设频率，停在 1.0。段 C 从皮肤读它之后设置（本段不接皮肤）。 */
+  get spinnerFrequencyModulate(): boolean {
+    return this.spinnerFrequencyModulateOption
+  }
+
+  set spinnerFrequencyModulate(value: boolean) {
+    this.spinnerFrequencyModulateOption = value
+  }
+
+  /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
+  setInputListener(listener: RulesetInputListener | null): void {
+    this.inputListener = listener
   }
 
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
@@ -467,6 +542,8 @@ export class OsuRuleset implements ModeRuleset {
           sliderRef: null,
           samples: object.samples,
           deliveredPresses: [],
+          newCombo: object.newCombo,
+          judgedAtMs: null,
         }
         circles.push(c)
         descriptors.push({ maxResult: HitResult.Great, hasHitWindows: true, endTimeMs: c.time, gameplayRate: 1 })
@@ -491,6 +568,8 @@ export class OsuRuleset implements ModeRuleset {
           sliderRef: null,
           samples: object.nodeSamples[0] ?? object.samples,
           deliveredPresses: [],
+          newCombo: object.newCombo,
+          judgedAtMs: null,
         }
 
         const pathPoints = model.geometry.calculatedPath.map((p) => ({ x: headX + p.x, y: headY + p.y }))
@@ -512,7 +591,7 @@ export class OsuRuleset implements ModeRuleset {
           } else if (e.kind === 'tail') {
             nodeSamples = object.nodeSamples[object.nodeSamples.length - 1] ?? []
           }
-          nested.push({ kind: e.kind, time: e.time, x: headX + rel.x, y: headY + rel.y, judged: false, result: null, samples: nodeSamples })
+          nested.push({ kind: e.kind, time: e.time, x: headX + rel.x, y: headY + rel.y, judged: false, result: null, judgedAtMs: null, samples: nodeSamples })
         }
 
         const slider: OsuSliderState = {
@@ -535,6 +614,8 @@ export class OsuRuleset implements ModeRuleset {
           headHitPresses: [],
           headHitAction: null,
           headHitTimeMs: null,
+          trackingTransitions: [],
+          newCombo: object.newCombo,
         }
         head.sliderRef = slider
 
@@ -597,6 +678,10 @@ export class OsuRuleset implements ModeRuleset {
           currentRotationDeg: 0,
           dampedRotationDeg: 0,
           lastDampAtMs: null,
+          timeStartedMs: null,
+          completedAtMs: null,
+          lastFullSpinChangeMs: null,
+          newCombo: object.newCombo,
         }
         spinners.push(spinner)
         for (const t of ticks) {
@@ -613,6 +698,7 @@ export class OsuRuleset implements ModeRuleset {
     this.sliders = sliders
     this.spinners = spinners
     this.tickToSpinner = tickToSpinner
+    this.beatmapControlPoints = beatmap.controlPoints
     this.judgementStack = new JudgementStack()
     this.judgedCount = 0
     this.totalJudgeableCount = descriptors.length
@@ -931,6 +1017,8 @@ export class OsuRuleset implements ModeRuleset {
       if (c.deliveredPresses.length === 0) continue
       c.deliveredPresses = c.deliveredPresses.filter((p) => p.timeMs <= targetMs)
     }
+    // 17b S1 裁定 1a：被挡回的按下与 `deliveredPresses` 同款——只追加、按 `timeMs` 过滤；回退后这些按下会被重新喂入（它们的挡回结果由回退点的状态决定）。
+    this.rejectedPressLog = this.rejectedPressLog.filter((p) => p.timeMs <= targetMs)
     for (const spinner of affectedSpinners) this.resetSpinnerAccumulator(spinner)
     // 26d 号票：合并回放之后到 `targetMs` 的尾巴——不再单独分步掉血再一次性判定（`stepDrainTo`
     // 已删除，见 `healthProcessor.ts` 注释），改成直接分步调用 `this.advance()`，让掉血与判定
@@ -940,6 +1028,13 @@ export class OsuRuleset implements ModeRuleset {
       this.healthProcessor.getLastDrainLogAtMs() ?? this.healthProcessor.drainStartTimeMs,
       targetMs,
     )
+    // 17b S1 裁定 1d：追踪切换记录按回放起点过滤。回放从 `drainReferenceTimeMs` 起重新 `advance()`，
+    // 起点之后的切换会被重新生成，所以只保留 `timeMs <= drainReferenceTimeMs` 的；`tracking` 从保留的最后一条重算
+    // （没有保留的就是 false，与从零开始一致）。起点恰等于切换时刻时保留它，回放不会再生成这一条。
+    for (const slider of this.sliders) {
+      slider.trackingTransitions = slider.trackingTransitions.filter((x) => x.timeMs <= drainReferenceTimeMs)
+      slider.tracking = slider.trackingTransitions[slider.trackingTransitions.length - 1]?.tracking ?? false
+    }
     // Adaptive Speed 帧阻尼与被动掉血共用的"上一帧时间"——分步循环从 `drainReferenceTimeMs`
     // 开始（不是 `null`）：循环内第一次 `advance()` 因此把 `[drainReferenceTimeMs, 第一步]` 当
     // 正常的一帧处理，而不是"新的第一帧"（`lastAdvanceTimeMs===null` 会把这一步的帧间隔算成 0）。
@@ -982,6 +1077,11 @@ export class OsuRuleset implements ModeRuleset {
     spinner.maxAbsRotationSinceCompletion = 0
     spinner.completedFullSpins = 0
     spinner.rpmRecords = []
+    // 17b S1 裁定 1f：开始转/转够的时刻是回放的派生量，回退后由重新积分写回。
+    spinner.timeStartedMs = null
+    spinner.completedAtMs = null
+    // 39f 段 A：整圈变化时刻是派生量，回退后由重新积分写回（同 completedAtMs）。
+    spinner.lastFullSpinChangeMs = null
     // 28c-A 号：`SpinnerRotationTracker.resetState`（`SpinnerRotationTracker.cs:111-119`）
     // 同一形状——`seekTo()` 要求这份状态与"从零只播放到 targetMs"逐样本一致，旋转阻尼追赶状态
     // 同样要归零，否则回退后重新积分出的 `currentRotationDeg`/`dampedRotationDeg` 会与"直接播到
@@ -1028,12 +1128,18 @@ export class OsuRuleset implements ModeRuleset {
       // `CursorTrack.closeAllActionsAt` 头注释；正常路径靠下面的 'actionUp' 精确关闭，
       // 这里防的是 `InputCapture.ts` 的 `forceReleaseAll()` 那类只发合并 up 的场景）。
       this.cursor.closeAllActionsAt(input.timeMs, deliveredAtMs)
+      // 25e 段 0：合并松开已施加（上面的 recordUp/closeAllActionsAt 没有早退），发一次不指明动作的 release。
+      this.inputListener?.({ type: 'release', action: undefined, timeMs: input.timeMs })
       return
     }
     if (kind === 'actionUp') {
       // 24e 号票：单个动作（左/右）松开——见 `OsuInputEvent.action` 头注释。没有具体动作就是
       // 调用方的错误用法，静默丢弃（不影响任何既有状态），不抛错。
-      if (input.action) this.cursor.recordActionUp(input.action, input.timeMs, deliveredAtMs)
+      if (input.action) {
+        this.cursor.recordActionUp(input.action, input.timeMs, deliveredAtMs)
+        // 25e 段 0：没有动作的 actionUp 在上面已经静默丢弃，这里只有带动作的才算施加了一次松开。
+        this.inputListener?.({ type: 'release', action: input.action, timeMs: input.timeMs })
+      }
       return
     }
 
@@ -1043,6 +1149,9 @@ export class OsuRuleset implements ModeRuleset {
     // 多键同时新激活都不带这个字段，见 `OsuInputEvent.action` 头注释，此时"滑条头限定键"判定
     // 退化成合并判据，与 24e 之前的行为一致）。
     if (input.action) this.cursor.recordActionDown(input.action, timeMs, deliveredAtMs)
+    // 25e 段 0：按下已施加到按住状态（上面两行），heldOnly 的也算（它只是不进判定，按住状态照记），所以在
+    // heldOnly 早退之前发通知。计数器与按下态要靠它；未指明动作的按下（自动挡、旧回放）以 undefined 发出。
+    this.inputListener?.({ type: 'press', action: input.action, timeMs })
     // 24c 号票：AL/SG 门拦下的按下——只登记按住状态，不进入 circle 命中/note lock，见
     // `OsuInputEvent.heldOnly` 头注释的官方出处。
     if (input.heldOnly) return
@@ -1105,8 +1214,15 @@ export class OsuRuleset implements ModeRuleset {
       if (c.time >= target.time) break
       if (!c.judged) blocking = c
     }
-    if (blocking && timeMs < blocking.time) return
-    if (result === HitResult.None) return
+    // 17b S1 裁定 1a：两条挡回分支各记一条（官方 `DrawableHitCircle.cs:154-155` 的 `Shake()` 调用点，原文没有事件）。
+    if (blocking && timeMs < blocking.time) {
+      this.rejectedPressLog.push({ timeMs, x, y, kind: 'noteLock', circleIndex: target.index, sliderHead: target.sliderRef !== null })
+      return
+    }
+    if (result === HitResult.None) {
+      this.rejectedPressLog.push({ timeMs, x, y, kind: 'tooEarly', circleIndex: target.index, sliderHead: target.sliderRef !== null })
+      return
+    }
 
     this.judgeCircle(target, result, timeOffsetMs, { press: { x, y }, cursorAtHit: this.closestPressOf(target) })
 
@@ -1157,6 +1273,8 @@ export class OsuRuleset implements ModeRuleset {
     this.externalGameplayRate = 1
     this.judgementStack.clear()
     this.tickToSpinner = new Map()
+    this.beatmapControlPoints = null
+    this.rejectedPressLog = []
   }
 
   /** 渲染器只读消费——普通圆圈与滑条头混在一起（渲染表现相同，见 `OsuCircleState.sliderRef` 注释）。 */
@@ -1269,6 +1387,7 @@ export class OsuRuleset implements ModeRuleset {
 
     circle.judged = true
     circle.result = result
+    circle.judgedAtMs = judgedAtMs
     this.judgedCount++
 
     // 24e 号票修复轮 2：`headHitAction`/`headHitTimeMs` 不再在这里设——已经移到 `applyInput()`
@@ -1300,6 +1419,7 @@ export class OsuRuleset implements ModeRuleset {
       () => {
         circle.judged = false
         circle.result = null
+        circle.judgedAtMs = null
         this.judgedCount--
         // 24e 号票修复轮 2：这里不再清 `headHitAction`/`headHitTimeMs`——见 `judgeCircle()`
         // 顶部注释，它们现在是 `headHitPresses` 的镜像，只由 `seekTo()` 按 `timeMs` 过滤维护。
@@ -1392,7 +1512,10 @@ export class OsuRuleset implements ModeRuleset {
   }
 
   private advanceSlider(slider: OsuSliderState, trackTimeMs: number, exclusive = false): void {
-    slider.tracking = this.isTrackingAt(slider, trackTimeMs)
+    // 17b S1 裁定 1d：只在值真的变化时记一次切换时刻（同值的重复求值不记）。
+    const tracking = this.isTrackingAt(slider, trackTimeMs)
+    if (tracking !== slider.tracking) slider.trackingTransitions.push({ timeMs: trackTimeMs, tracking })
+    slider.tracking = tracking
     // 28b-fix 号：`DrawableSlider.Update()` 每帧重新断言"现在该不该在响"（不是边缘触发）——
     // `soundListener` 缺席（未装配/已卸载）时不做无意义的位置计算。
     if (this.soundListener) {
@@ -1508,6 +1631,7 @@ export class OsuRuleset implements ModeRuleset {
 
     n.judged = true
     n.result = result
+    n.judgedAtMs = judgedAtMs
     this.judgedCount++
 
     const maxResult = n.kind === 'tail' ? HitResult.SliderTailHit : HitResult.LargeTickHit
@@ -1532,6 +1656,7 @@ export class OsuRuleset implements ModeRuleset {
       () => {
         n.judged = false
         n.result = null
+        n.judgedAtMs = null
         this.judgedCount--
       },
       { samples: isHit(result) ? n.samples : [], positionX: n.x },
@@ -1580,7 +1705,7 @@ export class OsuRuleset implements ModeRuleset {
             if (delta > 180) delta -= 360
             if (delta < -180) delta += 360
             if (this.cursor.isDownAt(s.timeMs)) {
-              this.reportSpinnerDelta(spinner, delta, trackTimeMs)
+              this.reportSpinnerDelta(spinner, delta, trackTimeMs, s.timeMs)
               // 28c-A 号：`SpinnerRotationTracker.currentRotation`——与 `reportSpinnerDelta` 累积的
               // `totalRotationDeg`（判定/进度用,按 360° 折叠）是两套独立累加器,共用同一个原始
               // `delta`,互不影响。
@@ -1596,13 +1721,30 @@ export class OsuRuleset implements ModeRuleset {
     }
 
     const spinning = this.updateSpinnerRotationTracker(spinner, trackTimeMs)
+    // 17b S1 裁定 1f：开始转的时刻。官方 `DrawableSpinner.cs:322-323`（UpdateAfterChildren：
+    // `Result.TimeStarted == null && RotationTracker.Tracking` 时写 `Time.Current`）；`Tracking` 的本仓等价式是
+    // 转盘时间窗内、未判定、此刻有按键（`cursor.isDownAt`，与上面累积旋转量的门一致）。
+    if (
+      spinner.timeStartedMs === null &&
+      !spinner.judged &&
+      trackTimeMs >= spinner.startTime &&
+      trackTimeMs < spinner.endTime &&
+      this.cursor.isDownAt(trackTimeMs)
+    ) {
+      spinner.timeStartedMs = trackTimeMs
+    }
+    // 17b S1 裁定 1f：转够的时刻。官方 `DrawableSpinner.cs:251-252`（CheckForResult：`:249` 起点之前不记，
+    // `Progress >= 1` 时 `Result.TimeCompleted ??= Time.Current`）。
+    if (spinner.completedAtMs === null && !spinner.judged && trackTimeMs >= spinner.startTime && this.spinnerProgress(spinner) >= 1) {
+      spinner.completedAtMs = trackTimeMs
+    }
     // 28b-fix 号：循环音状态在 `judged` 早退之前无条件 emit——一旦 `judged` 提前 return,
     // `SamplePlayer.setLoopState` 就再也收不到这个 id 的"停"信号,循环音会永久卡在播放状态
     // （见 `setLoopState` 头注释"幂等"设计,依赖调用方每帧持续 emit 才能在状态变化时停下来）。
     // 28c-A 号补：`frequencyRatio`/`fadeInMs`/`fadeOutMs`——`DrawableSpinner.cs:283`
-    // `Frequency.Value = spinning_sample_modulated_base_frequency + Progress`（恒按官方默认皮肤
-    // 配置 `SpinnerFrequencyModulate=true` 处理,本 port 没有皮肤覆盖这一层，已知偏离）与
-    // `updateSpinningSample`（:152-165）的 300ms/240ms 音量包络。
+    // `Frequency.Value = spinning_sample_modulated_base_frequency + Progress`（39f 段 A：仅当
+    // `spinnerFrequencyModulate` 选项为真才设，否则频率停在 1.0，`:282`）与
+    // `updateSpinningSample`（:152-165）的 300ms/240ms 音量包络。选项的皮肤接线在 39f 段 C。
     if (this.soundListener && spinner.spinningSample) {
       this.soundListener({
         kind: 'loop',
@@ -1610,7 +1752,7 @@ export class OsuRuleset implements ModeRuleset {
         active: spinning,
         samples: [spinner.spinningSample],
         position: 0.5,
-        frequencyRatio: SPINNER_FREQUENCY_MODULATED_BASE + this.spinnerProgress(spinner),
+        frequencyRatio: this.spinnerFrequencyModulate ? SPINNER_FREQUENCY_MODULATED_BASE + this.spinnerProgress(spinner) : 1,
         fadeInMs: SPINNER_VOLUME_FADE_IN_MS,
         fadeOutMs: SPINNER_VOLUME_FADE_OUT_MS,
       })
@@ -1643,7 +1785,8 @@ export class OsuRuleset implements ModeRuleset {
    *  完成之后、下一个采样之前"的任意时刻都弹不出这条判定,与"从零只播放到那个时刻"不符）。光标
    *  采样本身的 `s.timeMs` 不是这次判定的真实发生时刻——官方每帧只在 `Time.Current`（=
    *  `trackTimeMs`）处理一次输入并检测整圈是否完成，见本方法调用点 `advanceSpinner`。 */
-  private reportSpinnerDelta(spinner: OsuSpinnerState, delta: number, trackTimeMs: number): void {
+  // 39f 段 A：`sampleTimeMs` 是跨过整圈边界的那个光标采样的谱面时刻，写进 `lastFullSpinChangeMs`（见字段注释）。
+  private reportSpinnerDelta(spinner: OsuSpinnerState, delta: number, trackTimeMs: number, sampleTimeMs: number): void {
     if (delta === 0) return
     spinner.accumulatedRotationSinceCompletion += delta
     spinner.maxAbsRotationSinceCompletion = Math.max(spinner.maxAbsRotationSinceCompletion, Math.abs(spinner.accumulatedRotationSinceCompletion))
@@ -1651,6 +1794,7 @@ export class OsuRuleset implements ModeRuleset {
     while (spinner.maxAbsRotationSinceCompletion >= 360) {
       const direction = Math.sign(spinner.accumulatedRotationSinceCompletion) || 1
       spinner.completedFullSpins += 1
+      spinner.lastFullSpinChangeMs = sampleTimeMs
       spinner.accumulatedRotationSinceCompletion -= direction * 360
       spinner.maxAbsRotationSinceCompletion = Math.abs(spinner.accumulatedRotationSinceCompletion)
       this.onSpinnerSpinCompleted(spinner, trackTimeMs)
@@ -1690,16 +1834,24 @@ export class OsuRuleset implements ModeRuleset {
     this.judgeSpinnerTick(tick, maxResult, trackTimeMs - tick.nominalTime)
   }
 
-  /** `SpinnerSpmCalculator` 的简化窗口版：以 `totalRotationDeg` 的滑动窗口斜率折算 RPM。
-   *  纯 HUD 展示值，无 golden、不参与任何判定，简化不影响验收面（见文件头注释）。 */
+  /** 17b S1 裁定 1g：`SpinnerSpmCalculator.SetRotation` 逐行移植（`osu.Game.Rulesets.Osu/Skinning/Default/SpinnerSpmCalculator.cs:37-57`）。
+   *  - `:40-41` 时间倒退：清空记录，`rpm` 数值保持（官方不改 `result.Value`）。
+   *  - `:44-45` 与队尾（即 `lastRecord`，队列非空时二者相同）同一时刻（`Precision.AlmostEquals`，eps 1e-7，`fw-Precision`）：不重算、不入队。
+   *  - `:47-54` 窗口：`record` 初值取队首，每次队首超过 595 ms 就出队并把它记为 `record`（破坏性出队，出队的记录不再参与之后的计算）；
+   *    `rpm = (累积旋转 − record.rotation) / (now − record.time) · 1000 · 60 / 360`。队列在循环后为空也照算（用最后出队的那条）。
+   *  - `:56` 无论如何都入队 `{ rotation, time: now }`。
+   *  纯 HUD 展示值，不参与任何判定。 */
   private computeSpinnerRpm(spinner: OsuSpinnerState, atTimeMs: number): number {
-    spinner.rpmRecords.push({ rotation: spinner.totalRotationDeg, time: atTimeMs })
-    while (spinner.rpmRecords.length > 1 && atTimeMs - spinner.rpmRecords[0]!.time > RPM_WINDOW_MS) spinner.rpmRecords.shift()
-    if (spinner.rpmRecords.length < 2) return spinner.rpm
-    const oldest = spinner.rpmRecords[0]!
-    const dt = atTimeMs - oldest.time
-    if (dt <= 0) return spinner.rpm
-    return ((spinner.totalRotationDeg - oldest.rotation) / dt) * 1000 * 60 * (1 / 360)
+    const records = spinner.rpmRecords
+    if (records.length > 0 && atTimeMs < records[records.length - 1]!.time) records.length = 0
+    if (records.length > 0 && Math.abs(atTimeMs - records[records.length - 1]!.time) <= SPM_SAME_INSTANT_EPS_MS) return spinner.rpm
+    if (records.length > 0) {
+      let record = records[0]!
+      while (records.length > 0 && atTimeMs - records[0]!.time > RPM_WINDOW_MS) record = records.shift()!
+      spinner.rpm = ((spinner.totalRotationDeg - record.rotation) / (atTimeMs - record.time)) * 1000 * 60 / 360
+    }
+    records.push({ rotation: spinner.totalRotationDeg, time: atTimeMs })
+    return spinner.rpm
   }
 
   private spinnerProgress(spinner: OsuSpinnerState): number {

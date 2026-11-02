@@ -144,12 +144,14 @@ function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: '
 
   const objects: CatchPalpableObject[] = []
   for (const event of events) {
+    // 官方 JuiceStream.cs:123（Droplet）、:134（Fruit）：`X = EffectiveX + Path.PositionAt(...).X`，EffectiveX 与 X 都是 float，
+    // 和在 float 上做，结果 fround 之后才是 `X`；clampX 是 `Math.Clamp` 对 float 的同名重载，不再舍入。
     if (event.kind === 'tick') {
       const p = positionAtProgress(geometry, event.pathProgress)
-      objects.push({ kind: 'droplet', startTime: event.time, effectiveX: clampX(juiceStreamEffectiveX + p.x), hyperDashTarget: null, distanceToHyperDash: 0 })
+      objects.push({ kind: 'droplet', startTime: event.time, effectiveX: clampX(Math.fround(juiceStreamEffectiveX + p.x)), hyperDashTarget: null, distanceToHyperDash: 0 })
     } else {
       const p = positionAtProgress(geometry, event.pathProgress)
-      objects.push({ kind: 'fruit', startTime: event.time, effectiveX: clampX(juiceStreamEffectiveX + p.x), hyperDashTarget: null, distanceToHyperDash: 0 })
+      objects.push({ kind: 'fruit', startTime: event.time, effectiveX: clampX(Math.fround(juiceStreamEffectiveX + p.x)), hyperDashTarget: null, distanceToHyperDash: 0 })
     }
   }
   return objects
@@ -175,9 +177,12 @@ function initialiseHyperDash(objects: readonly CatchPalpableObject[], circleSize
 
     const thisDirection = next.effectiveX > current.effectiveX ? 1 : -1
     // `(int)nextObject.StartTime - (int)currentObject.StartTime`：整数截断是官方为对齐 stable 特意加的。
-    const timeToNext = Math.trunc(next.startTime) - Math.trunc(current.startTime) - Math.fround(Math.fround(1000 / 60) / 4)
-    const distanceToNext = Math.abs(next.effectiveX - current.effectiveX) - (lastDirection === thisDirection ? lastExcess : halfCatcherWidth)
-    const distanceToHyper = Math.fround(timeToNext * BASE_DASH_SPEED - distanceToNext)
+    // 19i 段 A（与 convert.ts 的超级冲刺逐行对齐）：官方 `CatchBeatmapProcessor.cs:240` 的 `(int) − (int) − 1000f/60f/4`
+    // 是 int 减 float，结果是 float，外层 fround。
+    const timeToNext = Math.fround(Math.trunc(next.startTime) - Math.trunc(current.startTime) - Math.fround(Math.fround(1000 / 60) / 4))
+    // 官方 `Math.Abs(nextObject.EffectiveX − currentObject.EffectiveX)`（`CatchBeatmapProcessor.cs:241`）：EffectiveX 的差是 float 减。
+    const distanceToNext = Math.abs(Math.fround(next.effectiveX - current.effectiveX)) - (lastDirection === thisDirection ? lastExcess : halfCatcherWidth)
+    const distanceToHyper = Math.fround(timeToNext * BASE_DASH_SPEED - distanceToNext) // 官方 `(float)(…)`（`CatchBeatmapProcessor.cs:242`）。
 
     if (distanceToHyper < 0) {
       current.hyperDashTarget = next
@@ -215,8 +220,10 @@ export function buildCatchBeatmapModel(beatmap: Beatmap, options: CatchBeatmapMo
 
   initialiseHyperDash(objects, beatmap.difficulty.circleSize)
 
+  // 官方 CatchDifficultyCalculator.cs:56、59：`float halfCatcherWidth = CalculateCatchWidth(…) * 0.5f;`、
+  // `halfCatcherWidth *= 1 - (Math.Max(0, CircleSize - 5.5f) * 0.0625f);`，全是 float，每一步 fround。
   let halfCatcherWidthForDifficulty = calculateCatchWidth(beatmap.difficulty.circleSize) * 0.5
-  halfCatcherWidthForDifficulty *= 1 - Math.max(0, beatmap.difficulty.circleSize - 5.5) * 0.0625
+  halfCatcherWidthForDifficulty = Math.fround(halfCatcherWidthForDifficulty * Math.fround(1 - Math.fround(Math.max(0, Math.fround(beatmap.difficulty.circleSize - 5.5)) * 0.0625)))
 
   return { objects, halfCatcherWidthForDifficulty, maxCombo: objects.length }
 }

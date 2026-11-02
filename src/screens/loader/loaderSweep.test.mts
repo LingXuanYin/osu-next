@@ -209,3 +209,20 @@ test('对照：排程没抛错时，计时器照样设上，到时摘掉（同�
     doubles.restore()
   }
 })
+
+// D314（16b-loader-audio:150 的第三根）：放行之后，钩子必须报告滤镜已经摘掉。钩子若只看 `chain`，放行把它清空之后永远报告 false，
+// 拔掉 `releaseLoaderSweep` 里的 `detachNow` 时滤镜其实还在音乐通路上，这条就红。
+test('放行之后钩子报告不在链上：放行若没把滤镜摘掉，钩子仍报告在链上（拔掉 detachNow 的变异在这里红）', () => {
+  try {
+    const { ctx } = scene()
+    ctx.env.failCurves = false
+    ctx.currentTime = 5
+    beginLoaderSweep()
+    assert.equal(attached(), true, '挂接后两个滤镜在链上')
+
+    releaseLoaderSweep()
+    assert.equal(attached(), false, '放行之后滤镜已摘：钩子报告不在链上')
+  } finally {
+    releaseLoaderSweep()
+  }
+})

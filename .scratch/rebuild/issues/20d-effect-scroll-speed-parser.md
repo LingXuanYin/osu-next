@@ -57,7 +57,7 @@
 
 ## 第一段审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里，要点与笔记入库在 [20d-evidence/seg1/](../lane-reports-2026-10-01/20d-evidence/seg1/)（`notes-01-rules.txt` 规则表；`notes-02-discrepancy-and-consumers.txt` 普查；`golden-table.txt` 改前改后；`mut-summary.txt`、`mutants-diff.txt` 拔线）。代码由 leader 按路径提交在 `lane/20d`（`6c20189`）。接受。
+实现方的报告写在返回文本里，要点与笔记入库在 [20d-evidence/seg1/](../lane-reports-2026-10-01/20d-evidence/seg1/)（`notes-01-rules.txt` 规则表；`notes-02-discrepancy-and-consumers.txt` 普查；`golden-table.txt` 改前改后；`mut-summary.txt`、`mutants-diff.txt` 拔线）。代码由 leader 按路径提交在 `lane/20d`（`7851507`）。接受。
 
 **改了什么**
 - `parser.ts` 时间点那段：
@@ -91,3 +91,33 @@
 ### 第二段
 
 浏览器：跑 spec（逐次把比值写进 annotations，`--repeat-each 5`）、拔线 e1、视觉循环、taiko 与 mania 回归。[brief](../lane-reports-2026-10-01/20d-evidence/seg2-brief.md)，排进浏览器通道；开工前 leader 把集成分支并进 `lane/20d`。
+
+## 第二段审查与关票（2026-10-30，leader）
+
+**代码**：第二段只改了 spec `tests/20d-mania-green-line-sv.spec.ts`。leader 按路径提交在 `lane/20d`（`f54a2829`），并进集成分支 `3d95c57f`。
+- 比值与两段的 Δy、Δt 在断言之前写进 annotations。
+- 容差由 3% 收到 1%，理由写在断言旁。
+
+证据入库在 [20d-evidence/seg2/](../lane-reports-2026-10-01/20d-evidence/seg2/)。
+
+**leader 核过的**
+- 读了 spec 的 diff。
+- 从 `spec-final-repeat5.json` 逐次读 annotations：5 次都通过，每次 dyA = 174.375、dyB = 348.75、dtA = dtB = 500，比值 1.9999999999999998。
+- 拔线 e1（解析器给 mania 写回 1）：比值 1，偏差 0.5，红在容差那条断言上（`e1-red-message.txt`）。
+- 回归表 `reg/regression-table.txt`：18 份，17 份全绿，都在独显上跑。`shell-toolbar-jukebox` 29/30，红的是 `:964`，从它的 JSON 读出。这条在集成分支上本来就时红时绿（D315、D355）。
+- 看了两张截图：
+  - `round-1/r1-t15000.png`（1280×720，段 2）：4 行，行距约 174 px；
+  - `round-3/r3-1080-t3000.png`（1920×1080，段 1）：7 行，y 约 84、215、346、477、607、738、869，与预测逐行一致。
+- 合并态（`3d95c57f`）：检查链退出 0，单测 4696 全过（[close/check.txt](../lane-reports-2026-10-01/20d-evidence/close/check.txt)）。
+
+**裁定**
+1. 容差 1% 接受。读数是暂停态 seek 后的纯函数，5 次没有抖动。留到 1% 是给将来按整像素摆放留的余量：每段位移最坏差 1 px，两段合计约 0.86%。
+2. 视觉第 2 轮那处不一致：T = 9500 时，顶边那一行（10500）的相对位置按浮点算是 1.0000000000000009，被 `relative > 1` 剔掉，没画出来。原因见 `round-2/edge-check.txt`。
+   - 这一行恰好落在可见范围的边上，只差一帧，本身不是 20d 的缺陷。
+   - 它暴露的问题更大：mania 的物件到达滚动长度的顶端（舞台顶上留 60 的那条边）时才整块出现，不是从上方滑进来。官方按保守包围盒外扩 100 算出场时刻（`osu.Game/Rulesets/UI/Scrolling/ScrollingHitObjectContainer.cs:208-235`），taiko 的同类问题是 D225。
+   - 登记 **D357**，承接方 **20j**：20j 本来就要重做这块内置几何（D348：舞台顶上留 60 → Argon 的 30）。
+3. 1920 下 y 有 −0.125 px 的偏差，实现方推断来自换算取整，没有核实。这个量小于一个像素，不登记。
+
+**DEBTS**：承接方是本票的只有 D243（绿线 SV 没有写进 effect 点），核销。证据：
+- 第一段：解析器、taiko 难度、taiko 转谱，三处单测，golden 逐位不变；
+- 第二段：mania 端到端比值 2、拔线 e1 红。

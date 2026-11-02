@@ -62,6 +62,7 @@
   import MainMenuButton from './MainMenuButton.svelte'
   import StarFountain from './StarFountain.svelte'
   import MenuTipDisplay from './MenuTipDisplay.svelte'
+  import { ignoreReportedStorageFailure } from '../../storage/kvStore.ts'
 
   /** 主菜单 logo 直径（px）。logo 本体与按钮行里的 `LogoFacade` 占位共用这一个数，见模板注释；
    *  数值定义在 `MenuLogo.svelte`（外发光按它换算比例）。 */
@@ -177,16 +178,22 @@
   }
 
   let focusedIndex = $state(0)
+  // 05f 号票：两个按钮的触发计数（`MainMenuButton` 的 `triggerCount`，每次「触发」+1，按钮据此闪一下）。
+  let settingsTriggers = $state(0)
+  let playTriggers = $state(0)
 
   function handleActivateSettings(): void {
     // 修复轮 6 item 4：防御性同款判断——见 `handleActivateLogo()` 头注释。`MainMenuButton` 是
     // 原生 `<button>`，Enter/Space 走浏览器合成 click，已经被 `Toolbar.svelte` 的捕获阶段
     // 监听器挡住，这里是双保险，不依赖那一层不出岔子。
     if (overlayOpen) return
+    // 05f 号票：官方 `trigger()`（`MainMenuButton.cs:284-294`）在点击与热键时都会闪一下，所以触发计数在这里 +1。
+    settingsTriggers += 1
     onSettings()
   }
   function handleActivatePlay(): void {
     if (overlayOpen) return
+    playTriggers += 1
     onPlay()
   }
 
@@ -447,14 +454,14 @@
     // 里再调一次——`attemptAutoplay()` 本身是幂等的（已经在播/用户主动暂停过时都是空操作），
     // 不会因为重复调用产生副作用，恰好覆盖"首次加载时自动播放被浏览器拦截，第一次真实手势后
     // 再启动"这个场景。
-    void attemptAutoplay()
+    attemptAutoplay().catch(ignoreReportedStorageFailure)
 
     // `pointermove` 不是浏览器自动播放策略认可的"用户手势"（且逐帧触发，不适合挂开销），
     // 重试只挂在 `pointerdown`/`keydown`——两者都是浏览器承认的离散手势事件。
     const onActivity = (): void => recordActivity()
     const onGestureActivity = (): void => {
       recordActivity()
-      void attemptAutoplay()
+      attemptAutoplay().catch(ignoreReportedStorageFailure)
     }
     window.addEventListener('pointermove', onActivity)
     window.addEventListener('pointerdown', onGestureActivity)
@@ -692,13 +699,29 @@
     <div class="mm-band" aria-hidden="true"></div>
 
     <div class="mm-row">
-      <MainMenuButton role="settings" label="设置" expanded={expanded} onActivate={handleActivateSettings} bindEl={bindButtonEl(0)} />
+      <MainMenuButton
+        role="settings"
+        label="设置"
+        expanded={expanded}
+        onActivate={handleActivateSettings}
+        bindEl={bindButtonEl(0)}
+        triggerCount={settingsTriggers}
+        getBeatSyncSource={() => jukebox.beatSyncSource()}
+      />
 
       <!-- 官方 `LogoFacade` 的对应物：只占位、不画任何东西，宽度 = 下面 logo 的 `diameter`（布局宽；
            展开态的 0.5 缩放是 `transform`，不改布局宽，与此前 logo 直接排在这里时的按钮位置逐像素相同）。 -->
       <div class="mm-logo-facade" style:width="{MENU_LOGO_DIAMETER}px" aria-hidden="true"></div>
 
-      <MainMenuButton role="play" label="开始游玩" expanded={expanded} onActivate={handleActivatePlay} bindEl={bindButtonEl(1)} />
+      <MainMenuButton
+        role="play"
+        label="开始游玩"
+        expanded={expanded}
+        onActivate={handleActivatePlay}
+        bindEl={bindButtonEl(1)}
+        triggerCount={playTriggers}
+        getBeatSyncSource={() => jukebox.beatSyncSource()}
+      />
     </div>
   </div>
 
@@ -845,9 +868,13 @@
     position: absolute;
     inset: 0;
     z-index: 0;
-    display: flex;
+    /* 05f 号票：按钮围着 logo 占位排（官方 `FlowContainerWithOrigin`，`CentreTarget = LogoFacade`，`ButtonSystem.cs:134/137`）。
+     * 三列：设置按钮 | logo 占位 | 开始游玩按钮。两侧列都是 `1fr`，占位列宽固定，于是两侧对称、占位永远在正中，
+     * 一个按钮变宽只改它那一侧的列，`MainMenuButton.svelte` 里 `justify-self` 让它朝远离 logo 的方向长。
+     * 不悬停、两个按钮都是 140px 时，这个网格与此前的 `justify-content: center` 逐像素相同。 */
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    justify-content: center;
   }
   .mm-logo-facade {
     flex: none;

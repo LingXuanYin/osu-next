@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import { buildSongSelectDetails, formatScoreMultiplier, formatSongLength, formatSongBpm, formatStatValue, roundDisplayValue, scoreMultiplierForMods, songSelectDisplayAttributes } from './songSelectDetails.ts'
 
@@ -37,6 +39,22 @@ test('playable length uses the latest end, including concurrent holds; drain sub
   assert.equal(summary.drainLengthMs, 3000)
   assert.deepEqual(summary.objectStats, [{ label: '音符', value: 1 }, { label: '长条', value: 1 }])
   assert.equal(summary.source, 'Local source')
+})
+
+test('mania：mania-slider.osu 的长条数是 1（原生谱面里的滑条行，官方 ManiaBeatmap.cs:39 数转谱后的长条；拔线：改回 count(maniaHold) ⇒ 这里得 0，红）', () => {
+  const fixture = fileURLToPath(new URL('../difficulty/mania/fixtures/mania-slider.osu', import.meta.url))
+  const summary = buildSongSelectDetails(parseBeatmap(readFileSync(fixture, 'utf8'), { onWarning: () => {} }))
+  assert.deepEqual(summary.objectStats, [{ label: '音符', value: 0 }, { label: '长条', value: 1 }])
+})
+
+test('mania：长条数数转谱后的长条——128 行与原生谱面里的滑条行都算（官方 ManiaBeatmap.cs:39）；拔线：改回 count(maniaHold) ⇒ 长条只剩 1，这里红', () => {
+  const summary = buildSongSelectDetails(map(3, '64,192,1000,128,0,5000:0:0:0:0:\n192,192,2000,2,0,L|192:100,1,100\n320,192,3000,1,0,0:0:0:0:'))
+  assert.deepEqual(summary.objectStats, [{ label: '音符', value: 1 }, { label: '长条', value: 2 }])
+})
+
+test('mania：音符数转谱后的单点，转盘行算在音符里（官方 ManiaBeatmap.cs:38-39 数 Note；20i 之前转盘行是单点）；拔线：改回 count(circle) ⇒ 音符只剩 1，这里红', () => {
+  const summary = buildSongSelectDetails(map(3, '64,192,1000,12,0,2000,0:0:0:0:\n192,192,3000,1,0,0:0:0:0:'))
+  assert.deepEqual(summary.objectStats, [{ label: '音符', value: 2 }, { label: '长条', value: 0 }])
 })
 
 test('slider duration includes every span and top-level catch stats exclude nested droplets', () => {
@@ -98,6 +116,12 @@ test('mode fields and taiko SS describe gameplay scalar changes rather than audi
   assert.deepEqual(songSelectDisplayAttributes('mania', stats, stats, []).map((field) => field.label), ['KC', 'OD', 'HP'])
   assert.equal(songSelectDisplayAttributes('taiko', stats, stats, ['DT']).find((field) => field.label === 'SS')?.value, 1)
   assert.equal(songSelectDisplayAttributes('taiko', stats, stats, ['HR']).find((field) => field.label === 'SS')?.value, 1.4 * 4 / 3)
+})
+
+test('mania：KC 是转谱后的有效列数（官方 KC 原值 = ManiaBeatmapConverter.GetColumnCount = TotalColumns，ManiaRuleset.cs:458、463，ManiaBeatmapConverter.cs:104-116）：CS 11 → 10，CS 12 → 12；拔线：KC 改回 totalColumnsFromCircleSize ⇒ CS 11 得 11，这里红', () => {
+  const keysFor = (cs: number) => songSelectDisplayAttributes('mania', { cs, ar: 9, od: 5, hp: 5 }, { cs, ar: 9, od: 5, hp: 5 }, []).find((field) => field.label === 'KC')?.value
+  assert.equal(keysFor(11), 10)
+  assert.equal(keysFor(12), 12)
 })
 
 test('score multiplier text follows ModUtils.FormatScoreMultiplier, not toFixed', () => {

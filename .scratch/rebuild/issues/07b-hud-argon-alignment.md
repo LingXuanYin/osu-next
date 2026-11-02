@@ -46,3 +46,9 @@
   - 只在掉血式的血量处理（`DrainingHealthProcessor`）下出现。
 - 它由设置 `FadePlayfieldWhenHealthLow` 控制，官方默认开（`OsuConfigManager.cs:151`）。本仓没有这个设置，产品照默认行为做；要不要加这个设置不在本票。
 - 验收：端到端把血量压到 0.2 以下，读红边的透明度随血量变化；拔线必须红。
+
+## 与 27-3 的进度条（2026-10-30，leader，审 27-3 第一阶段时）
+
+27-3b 会做 Argon 形态的进度条组件，带 `interactive`，只在观看时挂载。实况的 `hud-progress` 文字它不动。
+
+07b 开工时，如果 27-3b 已并入，复用这个组件，实况传 `interactive = false`（官方 `SongProgress.cs:84-89`：实况 `HasReplayLoaded` 为假），不另写一份。如果 07b 先开，先和 leader 对齐谁来写。

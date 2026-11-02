@@ -28,8 +28,9 @@
 //     `setExternalCursorPosition`，`03-catch.md` §2.5）不在本票范围——`applyInput` 只认离散的
 //     `moveLeft`/`moveRight`/`dash` 三个动作。
 //   - `Catcher.OnNewResult` 里"同一帧内两个 hyperdash 判定互相打架"的特判（`lastHyperDashStartTime
-//     !== Time.Current` 那个分支）未实现——本仓库的 `advance()` 是离散帧推进而不是逐物件事件
-//     驱动，这个边缘情况（同一谱面时间点有两个物件同时判定）概率极低，未覆盖。
+//     != Time.Current`，`Catcher.cs:243-259`）已实现（19i 段 C1，D395）：守卫字段
+//     `lastHyperDashStartMsState`，写入只经 `setHyperDashState()`，在 `judge()` 与
+//     `resyncCatcherPosition()` 里各判一次，见两处注释。「同一帧」= 同一次 `advance(trackTimeMs)`。
 //   - ~~`NoFail` 等价否决（`addFailVeto(() => false)`）~~ **已于 21 号票移除**——那是曳光弹阶段
 //     的占位，失败流程落地后血量归零必须真的失败。原注释保留于此说明为什么曾经有它：避免真实血量归零后
 //     `ScoreProcessor.applyResultInternal` 因为 `failedAtJudgement` 提前 return 而卡分；真正的
@@ -46,7 +47,7 @@ import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.t
 import { CatchScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { CatchHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
-import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
 import { CatchScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStack.ts'
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
@@ -126,12 +127,18 @@ export class CatchRuleset implements ModeRuleset {
   private hyperDashModifier = 1
   private hyperDashDirection = 0
   private hyperDashTargetPosition = -1
+  /** 19i 段 C1（D395）：官方 `Catcher.lastHyperDashStartTime`（`Catcher.cs:125`）。最近一次 `setHyperDashState()` 若为
+   *  「开始」，记下它的时刻（官方 `:308` `= Time.Current`，本仓 = 那次 `advance()` 的 `trackTimeMs`）；若为「清除」，为 null
+   *  （官方 `:297`）。`judge()` 与 `resyncCatcherPosition()` 里 `lastHyperDashStartMsState === 当前帧` 时整段跳过
+   *  （官方 `:247`）：同一帧已经有超级水果开始过冲刺，后判的这一个不开始、也不清除。与 hyperDash 三兄弟同一组：
+   *  只经 `setHyperDashState()` 写入，判定栈 `undo()` 回退；seek 时再由 `resyncCatcherPosition()` 写回（D398）。 */
+  private lastHyperDashStartMsState: number | null = null
   /** 39c 修复轮 6：官方 `Catcher.cs:333-335` `runHyperDashStateTransition`——`HyperDashing`
    *  （`hyperDashModifier !== 1`）状态**改变**的那一刻记录当时的 `trackTimeMs`，渲染层用它 +
    *  `HYPER_DASH_TRANSITION_DURATION_MS`（180ms）+ `Easing.OutQuint` 算出当前应显示的过渡色
    *  （`CatchPlayfieldRenderer.ts` 的 `hyperDashCatcherTint`）。`null` = 从未切换过（游戏刚开始，
    *  接盘恒为白色，不需要过渡）。与 `hyperDashModifier`/`hyperDashDirection`/`hyperDashTargetPosition`
-   *  同一组："由 `setHyperDashState()` 唯一写入、判定栈 `undo()` 负责回退"的既有快照体系，见
+   *  同一组："由 `setHyperDashState()` 唯一写入、判定栈 `undo()` 负责回退、seek 时由 `resyncCatcherPosition()` 写回（D398）"的既有快照体系，见
    *  `judge()` 里的 `previousHyperDashTransitionStartMs`。 */
   private hyperDashTransitionStartMsState: number | null = null
   /** 39c 修复轮 7：`hyperDashTransitionStartMsState` 这一刻的渐变**起点分数**（0=纯白，
@@ -139,7 +146,7 @@ export class CatchRuleset implements ModeRuleset {
    *  在覆写 `hyperDashTransitionStartMsState` 之前，先用**旧的**起点/目标/起始时刻算出"切换这一刻
    *  实际已经走到的分数"存进来，取代恒为 0/1 的端点——链式 hyperdash 因此从真实进度接着渐变，不会
    *  在每一节之间闪一次纯白/纯色。与 `hyperDashTransitionStartMsState` 同一组：`setHyperDashState()`
-   *  唯一写入、判定栈 `undo()` 负责回退。 */
+   *  唯一写入、判定栈 `undo()` 负责回退；seek 时由 `resyncCatcherPosition()` 写回（D398）。 */
   private hyperDashTransitionStartFractionState = 0
   /** 39c 修复轮 2：接盘动画态——官方 `Catcher.CurrentState`，只在 `judge()` 里按官方
    *  `OnNewResult` 的规则改写（见该方法），不逐帧重算；`seekTo()` 靠判定栈的 `undo()` 回退，
@@ -152,9 +159,16 @@ export class CatchRuleset implements ModeRuleset {
   private judgementStack = new JudgementStack()
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
+  /** 25e 段 0：输入事件监听器（视觉用）——见 `types.ts` `RulesetInputListener` 文档。 */
+  private inputListener: RulesetInputListener | null = null
 
   setSoundListener(listener: RulesetSoundListener | null): void {
     this.soundListener = listener
+  }
+
+  /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
+  setInputListener(listener: RulesetInputListener | null): void {
+    this.inputListener = listener
   }
 
   /** 26b 号票：每一次真实移动/冲刺按键的原始记录（含按下与松开），镜像 `TaikoRuleset.pressLog`/
@@ -174,6 +188,13 @@ export class CatchRuleset implements ModeRuleset {
    *  过时取 0，等价"游戏刚开始，还没有任何一帧发生过"）。`timeMs` 仍然保留在记录里（没有别的
    *  消费方，纯粹诚实记录"这次按键真实发生在哪一刻"）。 */
   private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction; pressed: boolean }> = []
+
+  /** 19i 段 B：产生当前状态的那串 `advance()` 调用时刻（去重，按调用顺序）。直播是逐帧积分接盘的（float 每帧舍入，
+   *  见 `moveCatcher`），重放如果只在按键与判定事件处分段，同一段按住的移动会被一次性舍入，与直播差几个 float ulp。
+   *  `resyncCatcherPosition` 把它们当作积分分段点。`seekTo(M)` 截断到 F0（= `drainReferenceTimeMs`，M 之前最后一次
+   *  `advance()`）：(F0, M] 里没有 `advance()` 过的直播帧（依据见 `seekTo()` 方法头注释），由 `seekTo()` 的分步尾巴
+   *  重新 `advance()` 生成，并照常记入。之后的 seek 因此重放的就是这条实际路径。 */
+  private frameTimesMs: number[] = []
 
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
     this.circleSize = beatmap.difficulty.circleSize
@@ -200,9 +221,11 @@ export class CatchRuleset implements ModeRuleset {
     this.hyperDashTargetPosition = -1
     this.hyperDashTransitionStartMsState = null
     this.hyperDashTransitionStartFractionState = 0
+    this.lastHyperDashStartMsState = null
     this.catcherState = 'idle'
     this.lastTrackTimeMs = null
     this.moveInputLog = []
+    this.frameTimesMs = []
 
     const descriptors: JudgementDescriptor[] = this.objects.map((o) => ({
       maxResult: o.maxResult,
@@ -250,6 +273,9 @@ export class CatchRuleset implements ModeRuleset {
   }
 
   advance(trackTimeMs: number): void {
+    // 19i 段 B：同一时刻的重复调用（dt 为 0）不重复记入帧日志（resync 的零长度分段没有意义）。
+    const frames = this.frameTimesMs
+    if (frames.length === 0 || frames[frames.length - 1] !== trackTimeMs) frames.push(trackTimeMs)
     // 根因 A（27-2 第一阶段 c）：首帧的掉血起点取 drainStartTime，不取本帧（DrainingHealthProcessor.cs:93）。
     const drainFromMs = this.lastTrackTimeMs === null ? this.healthProcessor.drainStartTimeMs : this.lastTrackTimeMs
     if (this.lastTrackTimeMs === null) this.lastTrackTimeMs = trackTimeMs
@@ -308,6 +334,8 @@ export class CatchRuleset implements ModeRuleset {
     // `catcherXState`/三个按下布尔量，见该字段与方法头注释。`deliveredAtMs` 取
     // `this.lastTrackTimeMs`（从未 `advance()` 过时取 0）——不是 `input.timeMs`。
     this.moveInputLog.push({ timeMs: input.timeMs, deliveredAtMs: this.lastTrackTimeMs ?? 0, action: input.action, pressed: input.pressed })
+    // 25e 段 0：catch 的 applyInput 对三种动作都没有早退，走到这里就是"已施加"，发视觉通知。
+    this.inputListener?.({ type: input.pressed ? 'press' : 'release', action: input.action, timeMs: input.timeMs })
   }
 
   getScoreState(): ModeRulesetScoreState {
@@ -353,8 +381,8 @@ export class CatchRuleset implements ModeRuleset {
    * **`catcherXState`/移动按下布尔量现在参与回退**（26 号票遗留的范围缩减在这一票收口，见
    * `moveInputLog` 字段注释与 `resyncCatcherPosition` 头注释）：`seekTo()` 自己重新推导，调用方
    * 不再需要额外重新喂按键历史。hyperdash 状态（`hyperDashModifier`/`hyperDashDirection`/
-   * `hyperDashTargetPosition`）继续走判定栈（`judge()` 里把旧值闭包进 `undo()`），是判定驱动的
-   * 离散状态,天然适合走判定栈——`resyncCatcherPosition` 只重放"移动物理"，不重复处理这三个字段。
+   * `hyperDashTargetPosition`、守卫、过渡起点）由 `resyncCatcherPosition` 从重放里推出并写回真实字段
+   * （19i 段 C1b，D398，见下方"D398"段）；判定栈的 `undo()` 仍回退它们，但 `seekTo()` 的结果不再依赖那次回退。
    *
    * 被动掉血的信号回退：`healthProcessor.updateDrain()` 是官方 `Update()` 的可回退移植（见
    * `healthProcessor.ts` 头注释），用**有符号**的时间差实现"倒放自然回血"——参考时刻取"最早被
@@ -380,17 +408,30 @@ export class CatchRuleset implements ModeRuleset {
    *      `catcherXState`（类字段/`judge()` 头注释"共同根因"），不是判定发生的名义时刻。
    *
    * 新结构：`resyncCatcherPosition` 只重放到 `drainReferenceTimeMs`（=F0，见下）——这是"最近一次
-   * 真实 `advance()` 调用的时刻"，此时 `this.hyperDashModifier`/`Direction`/`TargetPosition`
-   * （真实字段，走判定栈）已经被上面的 `popAbove`+`undo()` 精确恢复到 F0 时刻应有的值（可证：
-   * 每条判定的 `judgedAtMs` 恒等于产生它的那次 `advance()` 调用的 `trackTimeMs`，也恒是
-   * `drainLog` 里的一条记录；`popDrainLogAbove(targetMs)` 弹出的是 `atMs>targetMs` 的记录，
-   * 剩下的最大 `atMs`（=F0）因此必然 >= 任何"保留下来"的判定的 `judgedAtMs`——不存在
-   * `judgedAtMs∈(F0,targetMs]` 的已判定物件,`resyncCatcherPosition(F0)` 与真实字段因此在 F0
-   * 这一点上完全一致）。随后从 F0 到 `targetMs` 分步调用 `this.advance()`（真实方法，内部会
+   * 真实 `advance()` 调用的时刻"。`resyncCatcherPosition(F0)` 写回的超级冲刺字段（D398，见下）与
+   * `popAbove`+`undo()` 恢复的计分/血量/判定结果都对应 F0：判定栈里不存在 `judgedAtMs∈(F0,targetMs]` 的
+   * 已判定物件（每条判定的 `judgedAtMs` 恒等于产生它的那次 `advance()` 调用的 `trackTimeMs`，也恒是 `drainLog`
+   * 里的一条记录；`popDrainLogAbove(targetMs)` 弹出的是 `atMs>targetMs` 的记录，剩下的最大 `atMs`（=F0）因此必然
+   * >= 任何保留下来的判定的 `judgedAtMs`）。随后从 F0 到 `targetMs` 分步调用 `this.advance()`（真实方法，内部会
    * `moveCatcher(dt)`+`updateDrain()`+`judge()`），让接盘物理、掉血、判定三者按同一份步进序列
    * 交替生效——(F0,targetMs] 内的按键历史（`pendingMoves`）在对应的步进点重新写回
    * `moveLeftPressed`/`moveRightPressed`/`dashPressed`，模拟"这次按键真正开始影响物理积分的
    * 时刻"（`moveInputLog` 字段注释）。
+   * 19i 段 B（裁定 2）：`seekTo()` 之后帧日志截断到 F0，(F0, targetMs] 由分步尾巴重新 `advance()` 生成并记入。
+   *  依据：每次 `advance()` 末尾都写一条掉血日志（`CatchRuleset.ts:318` `recordDrainFrame`，`healthProcessor.ts:320-321`，
+   *  advance 内没有提前 return）；`popDrainLogAbove(targetMs)` 弹出 `atMs > targetMs` 的条目（`healthProcessor.ts:333-339`），
+   *  剩下的最后一条即 F0（`getLastDrainLogAtMs`，`healthProcessor.ts:367-369`）。所以 F0 与 targetMs 之间不存在被
+   *  `advance()` 过的时刻。前提是 `advance()` 收到的时刻按调用顺序单调不减（直播时钟与 seek 的调用方都满足）。
+   *
+   * 19i 段 C1b（D398）：超冲收位（`moveCatcher` 末尾，官方 `Catcher.Update()` 的越界吸附，`Catcher.cs:360-364`）调的
+   * `setHyperDashState(1,-1,t)` 是清除，**不是判定**，不进判定栈，没有快照可撤销。判定栈 `undo()` 只能把超级冲刺字段回退到
+   * "某次判定之前"的快照；若被撤销的判定是收位之后才判的（例：S 在 1000 开始冲刺、1003 收位、N 在 1010 判定），它的快照是
+   * "已清除"，回退出来的就是清除态，而 `seekTo(1001)` 应得冲刺中（段 C1 探针：直播 1001 为 {x 286，冲刺中}，基线 seek 后为
+   * {x 286，未冲刺}，再 advance(1002) 得 x=286.5，直播是 316）。所以超级冲刺字段（`hyperDashModifier`/`Direction`/
+   * `TargetPosition`、守卫 `lastHyperDashStartMsState`、过渡起点与分数）不再依赖 `undo()`：`resyncCatcherPosition(F0)`
+   * 从头重放判定历史（已判定物件按 `catchAtMs`）、按键历史与帧边界，重放里的越界吸附就是 `moveSegment` 的收位（它同样清除，
+   * 并记下与 `setHyperDashState` 相同的过渡起点），重放结束时把这些字段一并写回真实字段。判定栈 `undo()` 里的同名字段回退
+   * 仍在，但紧接着被这次写回覆盖。
    */
   seekTo(targetMs: number): number {
     // 26b-fix 号：被动掉血回退改用 `healthProcessor.popDrainLogAbove()` +
@@ -417,11 +458,16 @@ export class CatchRuleset implements ModeRuleset {
     // `drainStartTimeMs`（不是 `targetMs` 自己）——修 opus 核实"emptylog"一条，与
     // `OsuRuleset.seekTo` 同款修法。
     const drainReferenceTimeMs = Math.min(this.healthProcessor.getLastDrainLogAtMs() ?? this.drainStartTimeMs, targetMs)
+    // 19i 段 B（裁定 2）：帧日志截断到 F0，不是 targetMs。(F0, targetMs] 由下面的分步尾巴重新 `advance()` 生成，并照常记入。
+    this.frameTimesMs = this.frameTimesMs.filter((t) => t <= drainReferenceTimeMs)
     this.resyncCatcherPosition(drainReferenceTimeMs)
     this.lastTrackTimeMs = drainReferenceTimeMs
     // (F0, targetMs] 里还没被重放进按键布尔量的历史——分步循环推进到某一步时,先把这一步之前
     // 投递的按键事件应用上,再调用 `advance()`,复刻"applyInput 总是先于下一次 advance() 生效"
     // 这条现场直播的天然顺序（`moveInputLog` 字段注释）。
+    // 19i 段 B：尾巴步长保持 1000/60。实测把它换成直播的帧时刻后，26e drainbound、26e mec2、26d emptylog 三条既有
+    // seek 契约的 health 改变，所以不换。尾巴的每一步 `advance()` 照常记进 `frameTimesMs`：它们就是 (F0, targetMs] 的
+    // 实际路径，之后的 seek 要按这条路径重放（裁定 2）。
     const pendingMoves = this.moveInputLog.filter((entry) => entry.deliveredAtMs > drainReferenceTimeMs)
     let moveIdx = 0
     const SIXTY_FRAME_TIME_MS = 1000 / 60
@@ -462,17 +508,26 @@ export class CatchRuleset implements ModeRuleset {
    * 变化的"归档式从零重放判定/计分",而是与 `TaikoRuleset.recomputeSwellProgress`/
    * `ManiaRuleset.recomputeHoldingState`（同一 26 号票已经确立的先例）同一复杂度量级：只重放
    * 物理与已知结果，不重新调用 `scoreProcessor`/`healthProcessor`。
+   *
+   * 19i 段 C1b（D398/D399）：本方法同时重建超级冲刺的全部字段（`hyperDashModifier`/`Direction`/`TargetPosition`、守卫
+   * `lastHyperDashStartMsState`、过渡起点与分数），并写回真实字段（见 `seekTo()` 头注释）。重放的判定与收位和直播一样
+   * 逐段发生：每个已判定物件（含 tinyDroplet、banana）都是分段点，香蕉判定与 fruit/droplet 一样清除冲刺（官方
+   * `Catcher.cs:258`，香蕉无目标），tinyDroplet 只分段（官方 `:241`）。
    */
   private resyncCatcherPosition(targetMs: number): void {
     type TimelineEvent =
       | { readonly timeMs: number; readonly kind: 'move'; readonly action: CatchAction; readonly pressed: boolean }
       | { readonly timeMs: number; readonly kind: 'catch'; readonly object: CatchObjectState }
+      | { readonly timeMs: number; readonly kind: 'frame' }
 
     const events: TimelineEvent[] = []
     // 26c 号票：这里的 `timeMs` 是重放排序/物理积分用的时间轴坐标，取 `entry.deliveredAtMs`
     // （投递键）而不是 `entry.timeMs`（原始修正时间戳）——两者在没有回溯/乱序输入时恒等，
     // 差异场景见 `moveInputLog` 字段头注释"旁路输入日志与判定栈用的时间键不一致"一条。
     for (const entry of this.moveInputLog) events.push({ timeMs: entry.deliveredAtMs, kind: 'move', action: entry.action, pressed: entry.pressed })
+    // 19i 段 B：直播每一帧都积分一次接盘（float 每帧舍入），重放的分段点也要包括这些帧边界，否则按住一个键时
+    // 整段只舍入一次，与直播差几个 float ulp（seekProperty 的网格对齐 M 就会暴露）。
+    for (const t of this.frameTimesMs) if (t <= targetMs) events.push({ timeMs: t, kind: 'frame' })
     // 27-2 第二阶段 c（根因 C，裁定 1）：排序键用 `o.catchAtMs`——`advance()` 把接盘积分推进到这个分段点之后才判定，
     // "接住"发生在这个时刻的接盘位置。原来用 `o.judgedAtMs`（帧末），接盘在帧末之前已经按分段点积分过，
     // 两条路径的超冲转移因此不在同一时刻（seekProperty 种子 4018 第 33 步）。
@@ -480,7 +535,9 @@ export class CatchRuleset implements ModeRuleset {
     // 而 `catchAtMs<=judgedAtMs`（分段点不晚于帧末），所以这里的 `break` 不会漏掉已判定的物件。
     for (const o of this.objects) {
       if (!o.judged) continue
-      if (o.kind === 'fruit' || o.kind === 'droplet') events.push({ timeMs: o.catchAtMs!, kind: 'catch', object: o })
+      // 19i 段 C1b（D398/D399）：每个已判定物件都是直播里的一个分段点（`advance()` 循环对每个到期物件先把接盘积分推进到
+      // `catchAtMs`，再判定），tinyDroplet 与 banana 也不例外。只有 fruit/droplet/banana 改动冲刺状态，见下方循环。
+      events.push({ timeMs: o.catchAtMs!, kind: 'catch', object: o })
     }
     events.sort((a, b) => a.timeMs - b.timeMs)
 
@@ -492,28 +549,53 @@ export class CatchRuleset implements ModeRuleset {
     let hyperDashModifier = 1
     let hyperDashDirection = 0
     let hyperDashTargetPosition = -1
+    // 19i 段 C1（D395）：守卫的重放副本，与直播的 `lastHyperDashStartMsState` 同一条规则（官方 `Catcher.cs:247`）。
+    // 键取 `o.judgedAtMs`——直播里 `judge()` 用的就是 `trackTimeMs`，它等于 `judgedAtMs`（见 `judge()` 头注释）。
+    let lastHyperDashStartMs = null as number | null
+    // 19i 段 C1b（D398）：过渡起点与起点分数的重放副本，与直播 `hyperDashTransitionStartMsState`/`...FractionState` 同一套规则
+    // （只在 `HyperDashing` 状态改变时记录，见 `setHyperDash` 里的同一段注释）。从 0 起重放整段历史，起点取 null/0。
+    let hyperDashTransitionStartMs = null as number | null
+    let hyperDashTransitionStartFraction = 0
     // 起点取 0 与"第一个事件时刻"里更早的一个——此刻按下状态恒为 false（`direction=0`），
     // `moveSegment` 是 no-op，起点具体取多早不影响结果，只需要保证不晚于第一个要重放的事件。
     let lastTimeMs = Math.min(0, events[0]?.timeMs ?? 0, targetMs)
 
-    const setHyperDash = (modifier: number, targetPosition: number): void => {
+    const setHyperDash = (modifier: number, targetPosition: number, atMs: number): void => {
+      const wasHyperDashing = hyperDashModifier !== 1
       if (modifier <= 1 || this.catcherXState === targetPosition) {
         hyperDashModifier = 1
         hyperDashDirection = 0
         hyperDashTargetPosition = -1
+        lastHyperDashStartMs = null
       } else {
         hyperDashModifier = modifier
-        hyperDashDirection = Math.sign(targetPosition - this.catcherXState)
+        // 19i 段 B：官方 `Catcher.cs:302` `Math.Sign(targetPosition - X)`，float 减。
+        hyperDashDirection = Math.sign(Math.fround(targetPosition - this.catcherXState))
         hyperDashTargetPosition = targetPosition
+        lastHyperDashStartMs = atMs
+      }
+      // 19i 段 C1b（D398）：与 `setHyperDashState()` 同一条过渡规则（官方 `Catcher.cs:333-335`）：只在 `HyperDashing` 状态真的
+      // 改变时，用旧的起点/目标/起始时刻算出切换这一刻的分数作为新起点，再记下 `atMs`。
+      const isHyperDashingNow = hyperDashModifier !== 1
+      if (isHyperDashingNow !== wasHyperDashing) {
+        const previousTargetFraction = wasHyperDashing ? 1 : 0
+        hyperDashTransitionStartFraction =
+          hyperDashTransitionStartMs === null
+            ? 0
+            : hyperDashFractionAt(hyperDashTransitionStartFraction, previousTargetFraction, hyperDashTransitionStartMs, atMs)
+        hyperDashTransitionStartMs = atMs
       }
     }
 
-    const moveSegment = (dtMs: number): void => {
+    // `endMs`：这一段的终点时刻。越界收位（`Catcher.cs:360-364`）发生在段末，记下的时刻与直播 `moveCatcher(dt, trackTimeMs)` 的
+    // `trackTimeMs` 一致（那是段的终点）。
+    const moveSegment = (dtMs: number, endMs: number): void => {
       if (dtMs <= 0) return
       const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
       const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * hyperDashModifier
       const previousCatcherX = this.catcherXState
-      this.catcherXState = clampCatcherX(this.catcherXState + speed * direction * dtMs)
+      // 19i 段 B：与 `moveCatcher()` 同一条舍入（官方 `CatcherArea.cs:88-91`，见 `moveCatcher` 的注释）。
+      this.catcherXState = Math.fround(clampCatcherX(this.catcherXState + speed * direction * dtMs))
       // 39c 修复轮 6：与 `moveCatcher()` 同一条规则重放朝向——见 `catcherVisualDirectionState`
       // 字段头注释。这是重建 `catcherXState` 的同一套物理重放，朝向与它同一类连续物理量，一起重建。
       if (this.catcherXState > previousCatcherX) this.catcherVisualDirectionState = 1
@@ -523,35 +605,51 @@ export class CatchRuleset implements ModeRuleset {
         (hyperDashDirection < 0 && hyperDashTargetPosition > this.catcherXState)
       ) {
         this.catcherXState = hyperDashTargetPosition
-        setHyperDash(1, -1)
+        setHyperDash(1, -1, endMs)
       }
     }
 
     for (const event of events) {
       if (event.timeMs > targetMs) break
-      moveSegment(event.timeMs - lastTimeMs)
+      moveSegment(event.timeMs - lastTimeMs, event.timeMs)
       lastTimeMs = event.timeMs
       if (event.kind === 'move') {
         if (event.action === 'moveLeft') this.moveLeftPressed = event.pressed
         else if (event.action === 'moveRight') this.moveRightPressed = event.pressed
         else this.dashPressed = event.pressed
-      } else {
+      } else if (event.kind === 'catch') {
         const o = event.object
+        // 19i 段 C1b（D398）：tinyDroplet 只是分段点，不改超级冲刺（官方 `Catcher.cs:241` 提前返回）。它的分段点照常重放：
+        // 直播在它的 `catchAtMs` 把接盘积分推进到那一刻（`advance()` 循环），越界吸附的时刻取决于这些分段点。
+        if (o.kind === 'tinyDroplet') continue
         // `judge()` 只有两种结果：命中时 `o.maxResult` 本身，漏接时 `defaultMinResultFor(o.maxResult)`
         // （必然是不同的值——fruit/droplet 的 `maxResult` 是 `Great`/`LargeTickHit`，其 `MinResult`
         // 分别是 `Miss`/`LargeTickMiss`）——直接比较即可还原当时的 `canCatch`，不需要重新判定。
         const canCatch = o.result === o.maxResult
-        if (canCatch && o.hyperDashTarget) {
-          const timeDifference = o.hyperDashTarget.time - o.time
-          const positionDifference = o.hyperDashTarget.x - this.catcherXState
-          const velocity = positionDifference / Math.max(1.0, timeDifference - 1000 / 60)
-          setHyperDash(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x)
-        } else {
-          setHyperDash(1, -1)
+        // 19i 段 C1（D395）：守卫与直播 `judge()` 同一条规则（官方 `Catcher.cs:247`）。同一帧（`judgedAtMs`）里已经开始过
+        // 冲刺的，后判的这一个不开始、也不清除。
+        if (lastHyperDashStartMs !== o.judgedAtMs) {
+          if (canCatch && o.hyperDashTarget) {
+            const timeDifference = o.hyperDashTarget.time - o.time
+            // 19i 段 B：官方 `Catcher.cs:252` `double positionDifference = target.EffectiveX - X`：float 减，结果再提升成 double。
+            const positionDifference = Math.fround(o.hyperDashTarget.x - this.catcherXState)
+            const velocity = positionDifference / Math.max(1.0, timeDifference - 1000 / 60)
+            setHyperDash(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x, o.judgedAtMs!)
+          } else {
+            // 香蕉没有目标（官方 `CatchBeatmapProcessor.cs:214-216`），接住或漏接都清除（官方 `Catcher.cs:258`，19i 段 C1b D399）。
+            setHyperDash(1, -1, o.judgedAtMs!)
+          }
         }
       }
     }
-    moveSegment(targetMs - lastTimeMs)
+    moveSegment(targetMs - lastTimeMs, targetMs)
+    // 19i 段 C1b（D398）：写回真实字段。这些字段在 `seekTo()` 之后要与直播在 F0 时的值一致（见 `seekTo()` 头注释）。
+    this.hyperDashModifier = hyperDashModifier
+    this.hyperDashDirection = hyperDashDirection
+    this.hyperDashTargetPosition = hyperDashTargetPosition
+    this.lastHyperDashStartMsState = lastHyperDashStartMs
+    this.hyperDashTransitionStartMsState = hyperDashTransitionStartMs
+    this.hyperDashTransitionStartFractionState = hyperDashTransitionStartFraction
   }
 
   setGameplayRate(rate: number): void {
@@ -659,7 +757,11 @@ export class CatchRuleset implements ModeRuleset {
     const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
     const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * this.hyperDashModifier
     const previousCatcherX = this.catcherXState
-    this.catcherXState = clampCatcherX(this.catcherXState + speed * direction * dtMs)
+    // 19i 段 B：官方 `CatcherArea.cs:88-91` 是 `SetCatcherPosition((float)(Catcher.X + Catcher.Speed * currentDirection
+    // * Clock.ElapsedFrameTime))`：`X` 是 float 字段，`Speed`（含 hyperDashModifier）与 `ElapsedFrameTime` 是 double，
+    // 整个和在 double 上算完，再转 float 写回 X。夹取（`CatcherArea.cs:122-133`，`Math.Clamp` 在 float 上）与
+    // 舍入的先后无关：0 与 512 都是精确的 float，夹到 [0, 512] 之后再舍入仍是原值。
+    this.catcherXState = Math.fround(clampCatcherX(this.catcherXState + speed * direction * dtMs))
     // 39c 修复轮 6：官方 `CatcherArea.SetCatcherPosition`——只在这一步真的发生了位移时才改写朝向，
     // 位移为 0（贴边界/没按键）保持上一次的朝向不变（见 `catcherVisualDirectionState` 字段头注释）。
     // 只比较这一步"正常移动"前后的位置，不含下面 hyperdash 越界吸附那次修正——官方那次修正直接
@@ -684,10 +786,15 @@ export class CatchRuleset implements ModeRuleset {
       this.hyperDashModifier = 1
       this.hyperDashDirection = 0
       this.hyperDashTargetPosition = -1
+      // 19i 段 C1（D395）：官方 `Catcher.cs:297` `lastHyperDashStartTime = null`。
+      this.lastHyperDashStartMsState = null
     } else {
       this.hyperDashModifier = modifier
-      this.hyperDashDirection = Math.sign(targetPosition - this.catcherXState)
+      // 19i 段 B：官方 `Catcher.cs:302` `Math.Sign(targetPosition - X)`，float 减。
+      this.hyperDashDirection = Math.sign(Math.fround(targetPosition - this.catcherXState))
       this.hyperDashTargetPosition = targetPosition
+      // 19i 段 C1（D395）：官方 `Catcher.cs:308` `lastHyperDashStartTime = Time.Current`。
+      this.lastHyperDashStartMsState = atMs
     }
     // 39c 修复轮 6：官方 `Catcher.cs:333-335` `runHyperDashStateTransition`——只在 `HyperDashing`
     // 状态真的发生改变的那一刻起播一次 180ms 渐变，不是每次调用 `setHyperDashState` 都重新起播
@@ -709,7 +816,14 @@ export class CatchRuleset implements ModeRuleset {
   }
 
   private judge(o: CatchObjectState, trackTimeMs: number, catchAtMs: number): void {
-    const canCatch = o.x >= this.catcherXState - this.catchWidthHalf && o.x <= this.catcherXState + this.catchWidthHalf
+    // 官方 `Catcher.cs:197-202` CanCatch：`X`、`halfCatchWidth`、`EffectiveX` 都是 float，比较在 float 上做。
+    // 接盘位置 `catcherXState` 每一步都已舍入成 float（`moveCatcher` / `resyncCatcherPosition` 里的 fround，19i 段 B），
+    // 所以这里的 `Math.fround(this.catcherXState)` 是恒等，保留它只为与官方逐运算的写法一致。
+    // 物件 x 也可能是 double 算术的结果（convert.ts 的滑条、转盘偏移）；判定前统一按 float 舍入，否则边界上的物件会差一个 float ulp 而漏接（`CatchRuleset.test.mts` 的「可捕获宽度边界」）。
+    const catcherX = Math.fround(this.catcherXState)
+    const halfCatchWidth = Math.fround(this.catchWidthHalf)
+    const objectX = Math.fround(o.x)
+    const canCatch = objectX >= Math.fround(catcherX - halfCatchWidth) && objectX <= Math.fround(catcherX + halfCatchWidth)
     const result = canCatch ? o.maxResult : defaultMinResultFor(o.maxResult)
 
     o.judged = true
@@ -756,12 +870,14 @@ export class CatchRuleset implements ModeRuleset {
     this.soundListener?.({ kind: 'judgement', result: judgementResult, samples: isHit(result) ? o.samples : [], position: Math.max(0, Math.min(1, o.x / 512)) })
 
     // 26 号票：冲刺（hyperdash）状态快照——`setHyperDashState()`（下方 `Catcher.OnNewResult` 分支）
-    // 是这三个字段唯一的写入点，回退前先把旧值闭包进 `undo()`。
+    // 是直播路径上这三个字段唯一的写入点（seek 时由 `resyncCatcherPosition()` 整段写回，D398），回退前先把旧值闭包进 `undo()`。
     const previousModifier = this.hyperDashModifier
     const previousDirection = this.hyperDashDirection
     const previousTarget = this.hyperDashTargetPosition
     const previousHyperDashTransitionStartMs = this.hyperDashTransitionStartMsState
     const previousHyperDashTransitionStartFraction = this.hyperDashTransitionStartFractionState
+    // 19i 段 C1（D395）：守卫字段的快照，与上面 hyperDash 字段同一组，闭包进 `undo()`。
+    const previousLastHyperDashStartMs = this.lastHyperDashStartMsState
     // 39c 修复轮 2：接盘动画态快照——官方 `OnNewResult` 在改写 `CurrentState` **之前**先把旧值存进
     // `catchResult.CatcherAnimationState`（`Catcher.cs:196`），供 `OnRevertResult` 精确回退；
     // 这里镜像同一顺序，闭包进 `undo()`。
@@ -779,16 +895,25 @@ export class CatchRuleset implements ModeRuleset {
     }
 
     // `Catcher.OnNewResult`：tinyDroplet 恒不影响 hyperdash 状态（"droplet doesn't affect hyperdash
-    // state" 官方注释原文特指 TinyDroplet，普通 droplet 会）；banana 同样不参与（它从不携带
-    // `hyperDashTarget`，`convert.ts` 的候选集只标记 fruit/droplet）。
-    if (o.kind === 'fruit' || o.kind === 'droplet') {
-      if (canCatch && o.hyperDashTarget) {
-        const timeDifference = o.hyperDashTarget.time - o.time
-        const positionDifference = o.hyperDashTarget.x - this.catcherXState
-        const velocity = positionDifference / Math.max(1.0, timeDifference - 1000 / 60)
-        this.setHyperDashState(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x, trackTimeMs)
-      } else {
-        this.setHyperDashState(1, -1, trackTimeMs)
+    // state" 官方注释原文特指 TinyDroplet，普通 droplet 会，官方 `Catcher.cs:241` 提前返回）。
+    // banana 不开始冲刺（它没有 `hyperDashTarget`，官方 `CatchBeatmapProcessor.cs:214-216` 只给 fruit、非 tiny droplet 算目标），
+    // 但每个香蕉判定，接住或漏接，都走到 `SetHyperDashState()` 清除冲刺（官方 `Catcher.cs:258`；`:212` 只对非 palpable
+    // 物件提前返回，香蕉是 palpable 物件，`Objects/Banana.cs:17`）。19i 段 C1b（D399）：香蕉与 fruit/droplet 走同一支。
+    //
+    // 19i 段 C1（D395）：官方 `Catcher.cs:247` 守卫 `lastHyperDashStartTime != Time.Current`，包住「开始」与「清除」两支。
+    // 同一帧（本次 `advance()` 的 `trackTimeMs`，即 `judgedAtMs`；`Time.Current` 在官方是同一次帧时钟读数）里已经有物件
+    // 开始过冲刺，后判的这一个既不开始、也不清除。守卫为假时整段跳过，与官方一致。
+    if (o.kind === 'fruit' || o.kind === 'droplet' || o.kind === 'banana') {
+      if (this.lastHyperDashStartMsState !== trackTimeMs) {
+        if (canCatch && o.hyperDashTarget) {
+          const timeDifference = o.hyperDashTarget.time - o.time
+          // 19i 段 B：官方 `Catcher.cs:252` `double positionDifference = target.EffectiveX - X`：float 减，结果再提升成 double。
+          const positionDifference = Math.fround(o.hyperDashTarget.x - this.catcherXState)
+          const velocity = positionDifference / Math.max(1.0, timeDifference - 1000 / 60)
+          this.setHyperDashState(Math.abs(velocity) / BASE_DASH_SPEED, o.hyperDashTarget.x, trackTimeMs)
+        } else {
+          this.setHyperDashState(1, -1, trackTimeMs)
+        }
       }
     }
 
@@ -807,6 +932,8 @@ export class CatchRuleset implements ModeRuleset {
         this.hyperDashTargetPosition = previousTarget
         this.hyperDashTransitionStartMsState = previousHyperDashTransitionStartMs
         this.hyperDashTransitionStartFractionState = previousHyperDashTransitionStartFraction
+        // 19i 段 C1（D395）：守卫字段随判定栈复原（与上面 hyperDash 字段同一套机制，见 `seekTo()` 头注释）。
+        this.lastHyperDashStartMsState = previousLastHyperDashStartMs
         this.catcherState = previousCatcherState
       },
     })

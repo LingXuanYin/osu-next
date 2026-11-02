@@ -94,6 +94,29 @@ test('load 的字体串是 700 20px <令牌>，样本原样传入', async () => 
   }
 })
 
+test('字重可选（20h F1）：传 400 时 load 的字体串是 400 20px <令牌>（mania 判定字的 Regular）；缺省仍是 700（osu、taiko 的调用不变）', async () => {
+  const calls: [string, string][] = []
+  installDom(
+    {
+      load: (font, text) => {
+        calls.push([font, text])
+        return Promise.resolve([])
+      },
+    },
+    TOKEN,
+  )
+  try {
+    await loadCanvasTextFonts('PERFECT GREAT GOOD OK MEH MISS 0123456789', 400)
+    await loadCanvasTextFonts('123456789')
+    assert.deepEqual(calls, [
+      [`400 20px ${TOKEN}`, 'PERFECT GREAT GOOD OK MEH MISS 0123456789'],
+      [`700 20px ${TOKEN}`, '123456789'],
+    ])
+  } finally {
+    uninstallDom()
+  }
+})
+
 test('加载失败不抛出，记一条 console.warn 后返回（画面回落到系统字族）', async () => {
   installDom({ load: () => Promise.reject(new Error('network down')) }, TOKEN)
   const warnings: unknown[][] = []

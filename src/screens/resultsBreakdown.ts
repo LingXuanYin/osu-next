@@ -256,15 +256,18 @@ export function judgementSlug(result: HitResult): string {
 }
 
 /**
- * 判定档 → 语义色桶。设计令牌只开了 4 档语义色（great/ok/meh/miss，见 `design/tokens-judgement.html` 头注释）。
- * Perfect 与 Great 共用 great 桶、Good 与 Ok 共用 ok 桶，跟官方 `OsuColour.ForHitResult` 把满分/次满分归并同色的思路一致。
+ * 判定档 → 语义色桶。设计令牌开了六档语义色（perfect、great、good、ok、meh、miss，见 `design/tokens-judgement.html`），
+ * 六个基础判定各占一档，不再把 Perfect 并进 great、Good 并进 ok（D386，20h 段 3）。与官方 `OsuColour.ForHitResult`（OsuColour.cs:114-145）
+ * 的对应：Perfect → BlueLight（:324）、Great → Blue（:325）、Good → GreenLight（:336）、Ok → Green（:337）。
  */
 export function judgementColourVar(result: HitResult): string {
   switch (result) {
     case HitResult.Perfect:
+      return '--judgement-perfect'
     case HitResult.Great:
       return '--judgement-great'
     case HitResult.Good:
+      return '--judgement-good'
     case HitResult.Ok:
       return '--judgement-ok'
     case HitResult.Meh:

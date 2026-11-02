@@ -5,7 +5,8 @@ import type { Beatmap, HitObject, RulesetId } from '../beatmap/types.ts'
 import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
 import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
 import { convertTaikoBeatmap } from '../modes/taiko/convert.ts'
-import { totalColumnsFromCircleSize } from '../modes/mania/columns.ts'
+import { effectiveTotalColumnsFromCircleSize } from '../modes/mania/columns.ts'
+import { toColumnObjects } from '../modes/mania/columnObjects.ts'
 import { modeShowsOverallDifficulty, type DifficultyStats } from './songSelectMods.ts'
 import { CatchScoreMultiplierCalculator, ManiaScoreMultiplierCalculator, OsuScoreMultiplierCalculator, TaikoScoreMultiplierCalculator } from '../scoring/modScoreMultiplier.ts'
 
@@ -94,7 +95,13 @@ export function buildSongSelectDetails(beatmap: Beatmap): SongSelectDetailsSnaps
       { label: '摇铃', value: converted.filter((object) => object.kind === 'swell').length },
     ]
   } else if (mode === 'mania') {
-    statistics = [{ label: '音符', value: count('circle') }, { label: '长条', value: count('maniaHold') }]
+    // 官方 `ManiaBeatmap.cs:38-39` 数的是转谱后的 Note 与 HoldNote：音符 = 单点（转盘行照旧是单点，20i 再改），长条 = 长条（原生谱面里写成滑条的行也算）。
+    // 两项用同一次转谱（`toColumnObjects`，与游玩、难度共用）；列数只决定列号、不影响个数，取 CS 的有效列数（`effectiveTotalColumnsFromCircleSize`）。
+    const converted = toColumnObjects(beatmap, effectiveTotalColumnsFromCircleSize(beatmap.difficulty.circleSize))
+    statistics = [
+      { label: '音符', value: converted.filter((object) => object.kind === 'tap').length },
+      { label: '长条', value: converted.filter((object) => object.kind === 'hold').length },
+    ]
   } else if (mode === 'catch') {
     // Official CatchBeatmap.GetStatistics counts top-level Fruit/JuiceStream/BananaShower.
     statistics = [{ label: '水果', value: count('circle') }, { label: '果汁流', value: count('slider') }, { label: '香蕉雨', value: count('spinner') }]
@@ -153,7 +160,8 @@ export function songSelectDisplayAttributes(mode: RulesetId, raw: DifficultyStat
     return [attribute('OD', adjusted.od, raw.od), attribute('HP', adjusted.hp, raw.hp), attribute('SS', speed, 1, 4)]
   }
   if (mode === 'mania') {
-    const keys = totalColumnsFromCircleSize(raw.cs)
+    // 官方 KC 原值 = ManiaBeatmapConverter.GetColumnCount（= TotalColumns，双舞台拆分之后；ManiaRuleset.cs:458、463，ManiaBeatmapConverter.cs:104-116）：CS 11 显示 10。
+    const keys = effectiveTotalColumnsFromCircleSize(raw.cs)
     return [attribute('KC', keys, keys, 18), attribute('OD', adjusted.od, raw.od), attribute('HP', adjusted.hp, raw.hp)]
   }
   return [

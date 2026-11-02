@@ -268,13 +268,17 @@ function buildNestedFromEvents(
         for (let t = timeBetweenTiny; t < sinceLastTick; t += timeBetweenTiny) {
           const progress = lastEvent.pathProgress + (t / sinceLastTick) * (e.pathProgress - lastEvent.pathProgress)
           const pos = positionAtProgress(geometry, progress)
-          const originalX = clampX(juiceStreamEffectiveX + pos.x)
+          // 19i 段 A（D384）：官方 `X = EffectiveX + Path.PositionAt(…).X`（JuiceStream.cs:106）不夹，是 float 和；
+          // 偏移按这个未夹的 OriginalX 夹到 `[−OriginalX, 512 − OriginalX]`（CatchBeatmapProcessor.cs:104，
+          // `Math.Clamp(int, float, float)`，`WIDTH − OriginalX` 是 float 减）；最后 `EffectiveX = Clamp(OriginalX + XOffset, 0, 512)`
+          // （CatchHitObject.cs:72，float 和）。本仓之前先夹 originalX 再夹偏移，路径越过 512 时差最多 20px。
+          const originalX = Math.fround(juiceStreamEffectiveX + pos.x)
           const rawOffset = rng.nextRange(-20, 20)
-          const offset = Math.min(PLAYFIELD_WIDTH - originalX, Math.max(-originalX, rawOffset))
+          const offset = Math.min(Math.fround(PLAYFIELD_WIDTH - originalX), Math.max(-originalX, rawOffset))
           objects.push({
             kind: 'tinyDroplet',
             time: startTime + lastEvent.time + t,
-            x: clampX(originalX + offset),
+            x: clampX(Math.fround(originalX + offset)),
             maxResult: HitResult.SmallTickHit,
             comboColourIndex,
             // 39c 修复轮 2：占位值，`convertBeatmapToCatchObjects` 结尾按 `[pushStart, objects.
@@ -296,7 +300,8 @@ function buildNestedFromEvents(
       objects.push({
         kind: 'droplet',
         time: startTime + e.time,
-        x: clampX(juiceStreamEffectiveX + pos.x),
+        // 19i 段 A：官方 `X = EffectiveX + Path.PositionAt(…).X` 是 float 和（JuiceStream.cs:123），XOffset = 0，EffectiveX = clamp。
+        x: clampX(Math.fround(juiceStreamEffectiveX + pos.x)),
         maxResult: HitResult.LargeTickHit,
         comboColourIndex,
         indexInBeatmap: -1, // 占位，见上方 tinyDroplet 分支同名注释。
@@ -314,7 +319,8 @@ function buildNestedFromEvents(
       objects.push({
         kind: 'fruit',
         time: startTime + e.time,
-        x: clampX(juiceStreamEffectiveX + pos.x),
+        // 19i 段 A：同上，Fruit 的 X = EffectiveX + PositionAt.X 是 float 和（JuiceStream.cs:134）。
+        x: clampX(Math.fround(juiceStreamEffectiveX + pos.x)),
         maxResult: HitResult.Great,
         comboColourIndex,
         indexInBeatmap: -1, // 占位，见上方 tinyDroplet 分支同名注释。
@@ -334,7 +340,9 @@ function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, comboColo
   const fruit: CatchGameplayObject = {
     kind: 'fruit',
     time: object.time,
-    x: clampX(object.x),
+    // 8b（D387）：不夹。HR 读的是未夹的 OriginalX（官方 CatchBeatmapConverter.cs:69，Fruit 分支的 X 原样交出）；
+    // 写进对象的 x 由顶层循环写入时决定：不开 HR 时 clampX，开 HR 时用 applyHardRockOffset 已夹的 effectiveX（8c）。
+    x: object.x,
     maxResult: HitResult.Great,
     comboColourIndex,
     indexInBeatmap: -1, // 占位，见 `buildNestedFromEvents` 同名注释——由调用方顶层循环统一装配。
@@ -428,7 +436,7 @@ function convertSpinner(spinner: Extract<HitObject, { kind: 'spinner' }>, comboC
       time <= endTime && guard < MAX_TICKS_PER_SPAN;
       time = Math.fround(time + spacing), guard++
     ) {
-      const x = rng.nextDouble() * PLAYFIELD_WIDTH
+      const x = Math.fround(rng.nextDouble() * PLAYFIELD_WIDTH) // 19i 段 A：官方 `(float)(rng.NextDouble() * WIDTH)`（CatchBeatmapProcessor.cs:83）。
       rng.next() // banana type（丢弃）
       rng.next() // banana rotation（丢弃）
       rng.next() // banana colour（丢弃）
@@ -474,9 +482,12 @@ function computeHyperDashTargets(objects: readonly CatchGameplayObject[], circle
     current.hyperDashTarget = null
 
     const thisDirection = next.x > current.x ? 1 : -1
-    const timeToNext = Math.trunc(next.time) - Math.trunc(current.time) - Math.fround(Math.fround(1000 / 60) / 4)
-    const distanceToNext = Math.abs(next.x - current.x) - (lastDirection === thisDirection ? lastExcess : halfCatcherWidth)
-    const distanceToHyper = Math.fround(timeToNext * BASE_DASH_SPEED - distanceToNext)
+    // 19i 段 A：官方 `(int)next.StartTime − (int)current.StartTime − 1000f/60f/4`（CatchBeatmapProcessor.cs:240）：
+    // int 减 int 得 int，再减 float 常量，结果是 float。
+    const timeToNext = Math.fround(Math.trunc(next.time) - Math.trunc(current.time) - Math.fround(Math.fround(1000 / 60) / 4))
+    // 官方 `Math.Abs(nextObject.EffectiveX − currentObject.EffectiveX)`（:241）：EffectiveX 的差是 float 减，Math.Abs 也是 float。
+    const distanceToNext = Math.abs(Math.fround(next.x - current.x)) - (lastDirection === thisDirection ? lastExcess : halfCatcherWidth)
+    const distanceToHyper = Math.fround(timeToNext * BASE_DASH_SPEED - distanceToNext) // 官方 `(float)(…)`（:242）。
 
     if (distanceToHyper < 0) {
       current.hyperDashTarget = { x: next.x, time: next.time }
@@ -567,9 +578,10 @@ function convertCatchInternal(
       if (hardRockOffsets) {
         const r = applyHardRockOffset(object.x, object.time, hrState, rng)
         hrState = r.nextState
+        // 8c（D387）：`applyHardRockOffset` 的 effectiveX 就是官方 EffectiveX（所有分支都已夹到 [0,512]，CatchHitObject.cs:72），直接写入。
         objects.push({ ...object, x: r.effectiveX })
       } else {
-        objects.push(object)
+        objects.push({ ...object, x: clampX(object.x) })
       }
       onTopLevelFruit?.(hitObjectIndex, objects[objects.length - 1]!.x)
       legacyDrainObjects.push(drain)
@@ -580,9 +592,10 @@ function convertCatchInternal(
       //   - 位置用**最后一个控制点**而不是求值出来的路径终点；
       //   - 时间用滑条的 **StartTime** 而不是 EndTime（官方注释：引用得太早了）。
       // 逐字照搬，不要"修正"，否则 HR 夹具的果实位置会整体对不上。
+      // 官方 `lastPosition = juiceStream.OriginalX + ControlPoints[^1].Position.X`（CatchBeatmapProcessor.cs:93）：float 和。
       const lastControlPoint = ho.controlPoints.length > 0 ? ho.controlPoints[ho.controlPoints.length - 1]! : null
       hrState = {
-        lastPosition: ho.x + (lastControlPoint ? lastControlPoint.position.x : 0),
+        lastPosition: Math.fround(ho.x + (lastControlPoint ? lastControlPoint.position.x : 0)),
         lastStartTime: ho.time,
       }
       const { objects: nested, drain } = convertSlider(beatmap, ho, comboColourIndex, rng)

@@ -373,21 +373,32 @@ test('快速切图 + 慢且乱序的计算器：在飞的旧结果（旧 mods）
   // 变异 m2「在飞的旧结果不丢弃」因此漏过去了）。
   await expect.poll(() => page.evaluate(() => (window as unknown as { __ow43iStarFollower: { cacheSize: number } }).__ow43iStarFollower.cacheSize), { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
 
-  // 计算器慢且乱序（测试专用钩子，见 `SongSelect.svelte` 的 `__ow43iCalculateStarRating`）：**第一次带 HR 的**调用挂住
-  // 2500 ms 再返回一个不可能出现的错值（0.01）；其余调用立刻返回真值。旧结果若不丢弃，页面就会显示那个错值。
-  // 2500 ms 远长于下面两次点击的耗时，所以"它还在飞"这件事不靠挂钟赌运气：用例会等它真的开始、也等它真的回来。
+  // 计算器慢且乱序（测试专用钩子，见 `SongSelect.svelte` 的 `__ow43iCalculateStarRating`）：**第一次带 HR 的**调用挂在一道门后面（D389-b：不靠固定时长），
+  // 直到测试在检查点之后放行，再返回一个不可能出现的错值（0.01）；其余调用立刻返回真值。旧结果若不丢弃，页面就会显示那个错值。
+  // "它还在飞"由测试自己保证：门没放行之前它一定没回来，用例在放行之前等它真的开始、并确认它还没回来。
   await page.evaluate(() => {
-    const w = window as unknown as { __ow43iCalls: number; __ow43iSlowReturned: boolean; __ow43iCalculateStarRating?: unknown; __ow43iRealCalculate?: unknown }
+    const w = window as unknown as {
+      __ow43iCalls: number
+      __ow43iSlowReturned: boolean
+      __ow43iCalculateStarRating?: unknown
+      __ow43iRealCalculate?: unknown
+      __ow43iReleaseSlow?: () => void
+    }
     w.__ow43iCalls = 0
     w.__ow43iSlowReturned = false
     const real = w.__ow43iRealCalculate as (b: unknown, m: unknown, mods: readonly string[]) => Promise<number>
     if (typeof real !== 'function') throw new Error('真实计算钩子不在（`__ow43iRealCalculate`）')
+    let releaseSlow: () => void = () => {}
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    w.__ow43iReleaseSlow = () => releaseSlow()
     let slowTaken = false
     w.__ow43iCalculateStarRating = async (beatmap: unknown, mode: unknown, mods: readonly string[]) => {
       w.__ow43iCalls += 1
       if (!slowTaken && mods.includes('HR')) {
         slowTaken = true
-        await new Promise((resolve) => setTimeout(resolve, 2500))
+        await slowGate
         w.__ow43iSlowReturned = true
         return 0.01
       }
@@ -406,9 +417,11 @@ test('快速切图 + 慢且乱序的计算器：在飞的旧结果（旧 mods）
   await expect(page.getByTestId('selected-star'), 'B 的无 mod 值立刻出现（缓存命中）').toHaveText(nomodStar, { timeout: 20_000 })
   expect(await page.evaluate(() => (window as unknown as { __ow43iSlowReturned: boolean }).__ow43iSlowReturned), '此刻慢调用必须还没回来，否则这条用例没有走到「在飞」').toBe(false)
 
-  // 等那条慢调用真的回来（它携带的是 HR 时代的错值），再确认它没有落到任何地方。
+  // 放行那条慢调用（它携带的是 HR 时代的错值），等它真的回来，再确认它没有落到任何地方。放行与等待都由事件驱动，不靠固定时长。
+  await page.evaluate(() => (window as unknown as { __ow43iReleaseSlow: () => void }).__ow43iReleaseSlow())
   await page.waitForFunction(() => (window as unknown as { __ow43iSlowReturned: boolean }).__ow43iSlowReturned, undefined, { timeout: 10_000 })
-  await page.waitForTimeout(300)
+  // 慢调用回来之后，若它要写进楔形或行，写入与重绘在两帧之内完成。
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   await expect(page.getByTestId('selected-star'), '楔形（B）不得被旧结果覆盖').toHaveText(nomodStar)
   await expect(page.getByTestId('row-star'), '每一行都不得被旧结果覆盖').toHaveText([nomodStar, nomodStar])
   expect(errors).toEqual([])

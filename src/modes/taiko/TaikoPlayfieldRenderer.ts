@@ -93,6 +93,9 @@ import { advanceSwellExpanding, swellBodyJudgementFade, swellExpandingAlphaTarge
 import { argonTickPieceDiameter, ARGON_ICON_SIZE, TICK_HIT_DURATION_MS, tickHitTransform } from './drumRollTick.ts'
 import { ICONS } from '../../shell/icons.ts'
 import { advanceSwellCentreRotation, swellCentreRotationTargetDeg } from './swellRings.ts'
+// 21e 1b-B1：失败掉落（官方 `FailAnimationContainer.cs`）与它的测试钩子；公共部分见 `shared/failDrop.ts`、`shared/failDropHook.ts`。
+import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAtCentre, failDropPose, resetFailDropTarget } from '../shared/failDrop.ts'
+import { installFailDropHook, readFailDropContainer, type FailDropObjectReading, type FailDropSnapshot } from '../shared/failDropHook.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 18e（D230）：物件尺寸的唯一出处。官方全部以 playfield 高（200 个局部单位，= 本仓的 `barHeight`）的比例定尺寸：
@@ -407,6 +410,21 @@ interface FloatingTextVisual {
   readonly text: Text
 }
 
+type FailDropKind = 'hit' | 'drumRoll' | 'swell'
+
+/** 21e 1b-B1：一个顶层物件套过失败掉落之后的枢轴与复原用的数。`frozenX/Y` 在套用那一帧定下、之后不变（官方 `originalPosition`，`FailAnimationContainer.cs:209`）；
+ *  `x/y`、`baseScale` 是这一帧不失败时的值（画布像素；命中的弹跳、摇铃判定后的缩放已经算在里面）。同一个键换了容器（池里回收的另一件视觉）时重新冻结。 */
+interface FailDropPivot {
+  readonly kind: FailDropKind
+  readonly index: number
+  container: Container
+  x: number
+  y: number
+  baseScale: number
+  frozenX: number
+  frozenY: number
+}
+
 function judgementLabel(result: HitResult | null): string {
   switch (result) {
     case HitResult.Great:
@@ -425,6 +443,13 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v))
 }
 
+/** 场景图里的世界 alpha：沿父链连乘每一层的 alpha（不依赖 Pixi 何时刷新 `worldAlpha` 缓存；21e 1b-B1 的判定文字读数用）。 */
+function worldAlphaOf(c: Container): number {
+  let a = 1
+  for (let n: Container | null = c; n; n = n.parent) a *= n.alpha
+  return a
+}
+
 /** 39d 修复轮 2：overlay 与大鼓贴图都是可选的（很多导入皮肤不提供，本仓默认皮肤完全没有）——
  *  用 `getSkinTexture()` 的必得路径会在解析不到时抛错，这里包一层 try/catch，解析不到就返回
  *  `null`（不是编码错误，是官方"这张图不存在"的正常路径，见 `LegacyCirclePiece.cs:53-64`
@@ -439,8 +464,10 @@ async function tryLoadOptionalTexture(elementName: string): Promise<Texture | nu
 
 export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
-  /** 22h-2：所有池化物件（音符、鼓卷、摇铃、飘字）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
+  /** 22h-2：所有池化物件（音符、鼓卷、摇铃）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。21e 1b-B1：失败时整层淡出。 */
   private readonly objectsLayer: Container
+  /** 21e 1b-B1：判定文字（飘字）层。官方判定文字在 `judgementContainer`（`TaikoPlayfield.cs:157`），画在所有物件之上、不随物件层淡出，所以挂在物件层之后。 */
+  private readonly judgementLayer: Container
   private readonly bar: Graphics
   /** 18e：判定圈（Argon `ArgonHitTarget` 的本仓对应物）——外圈、内圈、上下两条短条各一个 Graphics，挂在这个容器下（钩子分别读真实包围盒）。 */
   private readonly hitTarget: Container
@@ -511,6 +538,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 18g（D245）：上一次 `render()` 收到的游玩时间，用来算摇铃扩张环阻尼的帧间增量（官方 `Math.Abs(Time.Elapsed)`）。第一帧为 null（增量记 0）；暂停时两帧相等，增量为 0。 */
   private lastDampTrackTimeMs: number | null = null
   private readonly removeVisibilityHook: () => void
+  /** 21e 1b-B1：失败掉落的状态簿（起点、终态、每个顶层物件的 θ 与起点）。见 `shared/failDrop.ts`。 */
+  private readonly failBook = new FailDropBook()
+  /** 21e 1b-B1：套过掉落的顶层物件的枢轴与复原数，键同 `failBook`（`hit:<序号>`、`drumRoll:<序号>`、`swell:<序号>`）。 */
+  private readonly failPivots = new Map<string, FailDropPivot>()
+  private readonly removeFailDropHook: () => void
 
   /** 2.10 节：命中动画总开关，默认开。关闭时 miss 淡出缩短、命中态跳过弹跳序列。 */
   hitAnimations = true
@@ -532,6 +564,26 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   setSingleTapGate(gate: TaikoSingleTapGate | null): void {
     this.singleTapGate = gate
     this.lastGateTrackTimeMs = -Infinity
+  }
+
+  /**
+   * 21e 1b-B1：失败开始 / 返回键终态 / 复原（见 `ModeRenderer.setFailDrop`）。第一次传非 null 时，失败那一刻已在场（最近一次渲染里分配到视觉）的顶层物件各记一条；
+   * 之后才进场的，在它第一次被画出来的那一帧记。`null` 时物件层透明度回到 1，套过掉落的容器当场复原（旋转、缩放回恒等，位置回到这一帧的自然位置）。
+   */
+  setFailDrop(state: { failStartTrackMs: number; terminal: boolean } | null): void {
+    if (state === null) {
+      this.failBook.set(null)
+      for (const pivot of this.failPivots.values()) {
+        if (this.assignedContainerOf(pivot.kind, pivot.index) !== pivot.container) continue
+        pivot.container.position.set(pivot.x, pivot.y)
+        pivot.container.rotation = 0
+        pivot.container.scale.set(pivot.baseScale)
+      }
+      this.failPivots.clear()
+      this.objectsLayer.alpha = 1
+      return
+    }
+    this.failBook.set(state, this.failBook.active ? undefined : this.presentFailKeys())
   }
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>, visibility: VisibilityConfig = NO_VISIBILITY) {
@@ -576,7 +628,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     this.objectsLayer = new Container()
     this.objectsLayer.label = 'taiko-objects'
-    this.stage.addChild(this.bar, this.hitTarget, this.drumBody, this.objectsLayer)
+    this.judgementLayer = new Container()
+    this.judgementLayer.label = 'taiko-judgement'
+    // 21e 1b-B1：判定文字层紧跟物件层之后（FL 层仍由 `FlashlightField` 追加在最后，在其上）。
+    this.stage.addChild(this.bar, this.hitTarget, this.drumBody, this.objectsLayer, this.judgementLayer)
     const fl = visibility.flashlight
     if (fl) {
       this.flField = new FlashlightField(this.stage, flashlightShapeOf('taiko'), flashlightSmoothness('taiko'), initialWidth, initialHeight)
@@ -588,6 +643,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     this.layoutStatic()
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
+    this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
   }
 
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {
@@ -822,6 +878,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       this.releaseSwell(visual)
     }
 
+    // 21e 1b-B1：物件层随失败淡出（官方 `FailAnimationContainer.cs:133`，1250 ms）；判定文字层、判定区、鼓面不淡。
+    if (this.failBook.active) this.objectsLayer.alpha = this.failBook.layerAlpha(trackTimeMs)
+
     this.updateFloatingText(trackTimeMs)
     this.updateDrumFlash(trackTimeMs)
     this.updateFlashlight(taiko, trackTimeMs)
@@ -900,10 +959,13 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.rimGlowTexture.destroy(true)
     this.centreGlowTexture.destroy(true)
 
-    // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
+    // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。21e 1b-B1：判定文字层同理（飘字池上面已全部销毁）。
     this.removeVisibilityHook()
+    this.removeFailDropHook()
+    this.failPivots.clear()
     this.flField?.dispose()
     this.objectsLayer.destroy({ children: false })
+    this.judgementLayer.destroy({ children: false })
   }
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。
@@ -1242,6 +1304,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       }
     }
 
+    // 21e 1b-B1：失败掉落在本物件画面写完之后套（弹跳已经算进了这一帧的枢轴，见 `applyFailDrop`）。
+    if (this.failBook.active) this.applyFailDrop('hit', obj.index, visual.container, 1, trackTimeMs)
+
     this.maybeSpawnFloatingText(`hit:${obj.index}`, obj.judged, obj.result, x, this.layout.barTop - 8, trackTimeMs, obj.time)
   }
 
@@ -1361,6 +1426,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // 故事 5：命中速度是否跟得上节奏，在暗色/亮色之间过渡——用已命中比例近似"当前打得够不够快"。
     visual.container.alpha = obj.containerJudged ? Math.max(0, 1 - clamp01((trackTimeMs - obj.endTime) / 200)) : 0.45 + 0.55 * ratio
     this.renderDrumRollTicks(obj, visual, trackTimeMs, screenPxPerOsuPxMs, entryRatio)
+    // 21e 1b-B1：枢轴是头心（容器原点，见 `applyFailDrop`）；tick 在鼓卷容器里，跟着转，不单独套。
+    if (this.failBook.active) this.applyFailDrop('drumRoll', obj.index, visual.container, 1, trackTimeMs)
   }
 
   /**
@@ -1533,6 +1600,92 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       visual.container.alpha = fade.alpha
       visual.container.scale.set(fade.scale)
     }
+    // 21e 1b-B1：失败掉落乘在判定后的淡出缩放上（刚写的 `scale.x`，每帧重写，不累乘）。
+    if (this.failBook.active) this.applyFailDrop('swell', obj.index, visual.container, visual.container.scale.x, trackTimeMs)
+  }
+
+  /**
+   * 21e 1b-B1：失败进行中给一个顶层物件套掉落（官方 `FailAnimationContainer.cs:208-227`，规则见 `shared/failDrop.ts`）。调用方在它自己的画面写完之后调，
+   * 所以每帧都在套用之后的值上重新算；判定状态变化后的重新套用天然满足。
+   *
+   * 枢轴：容器原点就是枢轴（打击音符、摇铃是圆心；鼓卷是头心，X2），所以 `container.position` 就是这一帧不失败时的枢轴（含命中弹跳）。
+   * 套用那一帧记下它并冻结：之后不再随滚动变，也不随弹跳再变（官方 `originalPosition`，`:209`）。之后位置 = 冻结枢轴 + (0, 下移 · p)，旋转 = θ·p，缩放 = `baseScale` × (1 − 0.5·p)。
+   * 旋转与缩放由 `applyFailDropAtCentre` 写成绝对值，不累乘。`baseScale`：这一帧不失败时的缩放（命中与鼓卷恒 1；摇铃是判定后淡出的缩放）。
+   */
+  private applyFailDrop(kind: FailDropKind, index: number, container: Container, baseScale: number, trackTimeMs: number): void {
+    const key = `${kind}:${index}`
+    const record = this.failBook.recordFor(key, trackTimeMs)
+    const x = container.position.x
+    const y = container.position.y
+    let pivot = this.failPivots.get(key)
+    if (pivot && pivot.container === container) {
+      pivot.x = x
+      pivot.y = y
+      pivot.baseScale = baseScale
+    } else {
+      // 第一次套用，或同一个键换了容器（池里回收的另一件视觉）：重新冻结。
+      pivot = { kind, index, container, x, y, baseScale, frozenX: x, frozenY: y }
+      this.failPivots.set(key, pivot)
+    }
+    const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * this.failUnitPx())
+    applyFailDropAtCentre(container, pivot.frozenX, pivot.frozenY, { rotationRad: pose.rotationRad, scaleFactor: pose.scaleFactor * baseScale, offsetY: pose.offsetY })
+  }
+
+  /** 画布像素 / 官方单位：`barHeight / 200`。下移 400 个单位就是 `400 × 它`（官方 `FailAnimationContainer.cs:228` 的单位是 HitObjectContainer 的坐标，之间只有调整容器的缩放，见 `TaikoPlayfieldAdjustmentContainer.cs`）。 */
+  private failUnitPx(): number {
+    return this.layout.barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
+  }
+
+  /** `kind` + `index` 的物件现在是否在场（分配着视觉）：在场返回它的容器，否则 null。 */
+  private assignedContainerOf(kind: FailDropKind, index: number): Container | null {
+    if (kind === 'hit') return this.hitAssigned.get(index)?.container ?? null
+    if (kind === 'drumRoll') return this.drumRollAssigned.get(index)?.container ?? null
+    return this.swellAssigned.get(index)?.container ?? null
+  }
+
+  /** 失败开始那一刻要记下的顶层物件：最近一次渲染里分配到视觉的（即在场的）。 */
+  private presentFailKeys(): string[] {
+    return [
+      ...[...this.hitAssigned.keys()].map((i) => `hit:${i}`),
+      ...[...this.drumRollAssigned.keys()].map((i) => `drumRoll:${i}`),
+      ...[...this.swellAssigned.keys()].map((i) => `swell:${i}`),
+    ]
+  }
+
+  /** 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；`containers` 读真实的 Pixi 容器。 */
+  private failDropSnapshot(): FailDropSnapshot {
+    const book = this.failBook
+    const objects: FailDropObjectReading[] = []
+    for (const [key, record] of book.entries()) {
+      const sep = key.indexOf(':')
+      const kind = key.slice(0, sep) as FailDropKind
+      const index = Number(key.slice(sep + 1))
+      const container = this.assignedContainerOf(kind, index)
+      const pivot = this.failPivots.get(key)
+      objects.push({
+        key,
+        kind,
+        thetaDeg: record.thetaDeg,
+        dropStartTrackMs: record.dropStartTrackMs,
+        progress: book.progressOf(record, this.lastTrackTimeMs),
+        pivot: pivot ? { x: pivot.x, y: pivot.y } : null,
+        pivotFrozen: pivot ? { x: pivot.frozenX, y: pivot.frozenY } : null,
+        live: container !== null,
+        containers: container ? [readFailDropContainer(kind, container)] : [],
+        parts: [],
+        baseScale: pivot ? pivot.baseScale : undefined,
+      })
+    }
+    return {
+      mode: 'taiko',
+      trackTimeMs: this.lastTrackTimeMs,
+      failStartTrackMs: book.failStartTrackMs,
+      terminal: book.terminal,
+      layerAlpha: this.objectsLayer.alpha,
+      canvasScale: this.failUnitPx(),
+      objects,
+      judgementTexts: this.floatingTextActive.map((e) => ({ alpha: e.visual.text.alpha, worldAlpha: worldAlphaOf(e.visual.text) })),
+    }
   }
 
   // --- 池 ---
@@ -1560,6 +1713,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     visual.sprite.alpha = 1
     visual.overlaySprite.visible = false
     visual.overlaySprite.alpha = 1
+    // 21e 1b-B1：失败掉落写在容器上的位置、旋转、缩放回恒等（不清纹理、几何引用：回池不等于销毁）。
+    resetFailDropTarget(visual.container)
     this.hitPool.push(visual)
   }
 
@@ -1604,6 +1759,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private releaseDrumRoll(visual: DrumRollVisual): void {
     visual.container.visible = false
     visual.container.alpha = 1
+    resetFailDropTarget(visual.container)
     this.drumRollPool.push(visual)
   }
 
@@ -1659,6 +1815,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     visual.container.visible = false
     visual.container.alpha = 1
     visual.container.scale.set(1)
+    resetFailDropTarget(visual.container)
     visual.centre.rotation = 0
     visual.centreRotationDeg = 0
     visual.centreBase.clear()
@@ -1679,7 +1836,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     const text = new Text({ text: '', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: 'bold', fontSize: 20 } })
     text.anchor.set(0.5)
-    this.objectsLayer.addChild(text)
+    this.judgementLayer.addChild(text)
     return { text }
   }
 

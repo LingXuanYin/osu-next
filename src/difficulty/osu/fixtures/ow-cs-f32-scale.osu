@@ -1,0 +1,26 @@
+osu file format v128
+
+// Written for this repository (19i, segment A): not ppy's fixture, not a community map.
+// Boundary: CS 3.9 is an input where 0.7f (float) and 0.7 (double) give different float32 scales (LegacyRulesetExtensions.cs:58).
+//   official scale (applyFudge = true, float32 steps): 0.577236533164978; radius = 64f * scale = 36.943138122558594.
+//   double-0.7 code before 19i: scale 0.5772365927696228, radius 36.94314193725586 (one ulp off, the playable radius and stackedX/Y shift).
+// Objects 0-2: object 0 alone at (100,100); objects 1 and 2 on the same spot (400,100), 300 ms apart: object 2 stacks on object 1
+//   (AR 9 threshold 420 ms), so stackedX/Y of object 1 use Scale: StackOffset = StackHeight * Scale * -6.4.
+[General]
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:3.9
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,20,1,0
+
+[HitObjects]
+100,100,1000,1,0,0:0:0:0:
+400,100,2000,1,0,0:0:0:0:
+400,100,2300,1,0,0:0:0:0:

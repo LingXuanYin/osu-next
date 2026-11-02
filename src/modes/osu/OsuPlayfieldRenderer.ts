@@ -24,6 +24,8 @@ import { OSU_HD_FADE_IN_MULTIPLIER, OSU_HD_FADE_OUT_MULTIPLIER, flashlightShapeO
 import { FlashlightField } from '../shared/flashlightField.ts'
 import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
 import { installVisibilityHook, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAbout, applyFailDropAtCentre, failDropPose, resetFailDropTarget } from '../shared/failDrop.ts'
+import { installFailDropHook, readFailDropContainer, type FailDropContainerReading, type FailDropObjectReading, type FailDropSnapshot } from '../shared/failDropHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
 import { OsuFlashlightDimPicker, OsuFlashlightFollower, osuFlashlightCentreCanvas, osuFlashlightElapsedFrameMs, osuFlashlightSliderDim } from './osuFlashlight.ts'
 import { osuSliderTickEntranceAlpha, osuSliderTickPreemptMs } from './osuHdTick.ts'
@@ -82,6 +84,10 @@ interface CircleVisual {
  *  是"从根上没有这个陷阱"的选择（17 号票正文建议的方向），不需要复刻归档那套"先置空后销毁"的
  *  特殊顺序。 */
 interface SliderVisual {
+  /** 21e 1b-A2：只放主体 `body`，在物件层最底（顶替原来 `addChildAt(body, 0)` 的位置）。逐物件的容器，失败掉落时整条滑条绕滑条头转（`FailAnimationContainer.cs:221-229`）。池化复用，回池不销毁。 */
+  readonly bodyContainer: Container
+  /** 21e 1b-A2：放其余部件（ticks、tail、tailOverlay、ball、follow、arrow，相对顺序不变），追加在物件层最上面（顶替原来那一行 `addChild(...)`）。与 `bodyContainer` 同一个枢轴、同一组姿态。 */
+  readonly partsContainer: Container
   readonly body: Graphics
   readonly ticks: Graphics
   readonly ball: Sprite
@@ -96,6 +102,8 @@ interface SliderVisual {
 }
 
 interface SpinnerVisual {
+  /** 21e 1b-A2：放 glow、disc、ring（相对顺序不变）。逐物件的容器，失败掉落时绕转盘中心转。 */
+  readonly container: Container
   readonly disc: Sprite
   readonly ring: Sprite
   readonly glow: Sprite
@@ -145,6 +153,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private lastRuleset: OsuRuleset | null = null
   private lastTrackTimeMs = 0
   private readonly removeVisibilityHook: () => void
+  /** 21e 1b-A2：失败掉落的状态簿（起点、是否终态、每个顶层物件的 θ 与起点）。`setFailDrop` 写，`render()` 读。 */
+  private readonly failBook = new FailDropBook()
+  /** 21e 1b-A2：每个顶层物件最近一次渲染用的枢轴（画布像素），只供 `__owFailObjects` 钩子回报；对象按键复用，失败期间才写。 */
+  private readonly failPivots = new Map<string, { x: number; y: number }>()
+  private readonly removeFailDropHook: () => void
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
@@ -163,6 +176,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       this.flDriver = null
     }
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
+    this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
   }
 
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
@@ -235,6 +249,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       }
 
       this.updateVisual(visual, c, trackTimeMs, transform)
+      // 21e 1b-A2：物件自己的画面（含判定状态变化后的放大、淡出）更新完之后再套掉落——官方「判定状态变化后重套同一组变换」（`FailAnimationContainer.cs:213-215`）
+      // 在本仓就是每帧都这样做，状态变化不会把掉落冲掉。
+      if (this.failBook.active) this.applyCircleFailDrop(visual, c, trackTimeMs, transform)
     }
 
     for (const [index, visual] of this.assigned) {
@@ -245,6 +262,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 
     this.renderSliders(r.sliderStates, trackTimeMs, transform)
     this.renderSpinners(r.spinnerStates, trackTimeMs, transform)
+    // 21e 1b-A2：物件层（官方 `HitObjectContainer`）的淡出，游戏时钟 1250 ms 线性（`FailAnimationContainer.cs:133`）；这一层里只有物件（圆、滑条、转盘），没有别的东西。
+    if (this.failBook.active) this.objectsLayer.alpha = this.failBook.layerAlpha(trackTimeMs)
     this.updateFlashlight(r, trackTimeMs)
   }
 
@@ -309,6 +328,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       }
 
       this.updateSliderVisual(visual, s, trackTimeMs, transform)
+      if (this.failBook.active) this.applySliderFailDrop(visual, s, trackTimeMs, transform)
       if (this.flField) dimPicker.offer(s.startTime, osuFlashlightSliderDim(trackTimeMs, s.startTime, s.tracking))
     }
 
@@ -475,9 +495,19 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const tail = new Sprite(getSkinTextureSync('hitcircle')) // 占位纹理，updateSliderVisual 里按需替换
     const tailOverlay = new Sprite(getSkinTextureSync('hitcircleoverlay'))
     for (const s of [ball, follow, arrow, tail, tailOverlay]) s.anchor.set(0.5)
-    this.objectsLayer.addChildAt(body, 0) // 主体恒排在最底层（物件层内的最底），不挡命中圈/球
-    this.objectsLayer.addChild(ticks, tail, tailOverlay, ball, follow, arrow) // 尾排在球/跟随圈/箭头之下，跟命中圈层序一致
-    return { body, ticks, ball, follow, arrow, tail, tailOverlay, lastBodyAlpha: 1, lastTickAlphas: [] }
+    // 21e 1b-A2：滑条的逐物件容器（只在这里新建一次，回池不销毁）。叶子的绘制顺序与改前一致：
+    //   改前：物件层 [ body@0, …其它物件…, ticks, tail, tailOverlay, ball, follow, arrow ]（后六个一次 `addChild` 连续追加）。
+    //   改后：物件层 [ bodyContainer(body)@0, …其它物件…, partsContainer(ticks, tail, tailOverlay, ball, follow, arrow) ]。
+    // 每个容器占的正是原来那一段连续叶子的位置、里面顺序不变，容器本身 alpha 1、无滤镜、无混合模式，不改变任何绘制结果。
+    const bodyContainer = new Container()
+    const partsContainer = new Container()
+    bodyContainer.label = 'osu-slider-body'
+    partsContainer.label = 'osu-slider-parts'
+    bodyContainer.addChild(body) // 主体恒排在最底层（物件层内的最底），不挡命中圈/球
+    partsContainer.addChild(ticks, tail, tailOverlay, ball, follow, arrow) // 尾排在球/跟随圈/箭头之下，跟命中圈层序一致
+    this.objectsLayer.addChildAt(bodyContainer, 0)
+    this.objectsLayer.addChild(partsContainer)
+    return { bodyContainer, partsContainer, body, ticks, ball, follow, arrow, tail, tailOverlay, lastBodyAlpha: 1, lastTickAlphas: [] }
   }
 
   private releaseSlider(visual: SliderVisual): void {
@@ -492,6 +522,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.tailOverlay.alpha = 1
     visual.lastBodyAlpha = 1
     visual.lastTickAlphas.length = 0
+    // 21e 1b-A2：失败掉落写在逐物件容器上，回池时复原成恒等；不清纹理、几何引用（回池不等于销毁）。
+    resetFailDropTarget(visual.bodyContainer)
+    resetFailDropTarget(visual.partsContainer)
     this.sliderFreePool.push(visual)
   }
 
@@ -519,6 +552,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       }
 
       this.updateSpinnerVisual(visual, s, trackTimeMs, transform, hdSpinner)
+      if (this.failBook.active) this.applySpinnerFailDrop(visual, s, trackTimeMs, transform)
     }
 
     for (const [index, visual] of this.spinnerAssigned) {
@@ -563,14 +597,19 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const ring = new Sprite(getSkinTextureSync('spinnerring'))
     const disc = new Sprite(getSkinTextureSync('spinnerdisc'))
     for (const s of [glow, ring, disc]) s.anchor.set(0.5)
-    this.objectsLayer.addChild(glow, disc, ring)
-    return { disc, ring, glow }
+    // 21e 1b-A2：转盘的逐物件容器（只在这里新建一次，回池不销毁）；占原来 `addChild(glow, disc, ring)` 那一段连续叶子的位置，里面顺序不变。
+    const container = new Container()
+    container.label = 'osu-spinner'
+    container.addChild(glow, disc, ring)
+    this.objectsLayer.addChild(container)
+    return { container, disc, ring, glow }
   }
 
   private releaseSpinner(visual: SpinnerVisual): void {
     visual.disc.visible = false
     visual.ring.visible = false
     visual.glow.visible = false
+    resetFailDropTarget(visual.container) // 21e 1b-A2：同 `releaseSlider`
     this.spinnerFreePool.push(visual)
   }
 
@@ -687,7 +726,166 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.approach.visible = true
     visual.overlay.visible = true
     visual.number.alpha = 1
+    // 21e 1b-A2：失败掉落写在这个容器上（pivot / position / rotation / scale），回池时复原成恒等；不清纹理、几何引用（回池不等于销毁）。
+    // position 下一次 `acquire()` 之后由 `updateVisual` 重写，rotation / scale / pivot 只有这里和 `setFailDrop(null)` 会复原。
+    resetFailDropTarget(visual.container)
     this.freePool.push(visual)
+  }
+
+  // -----------------------------------------------------------------------------------------
+  // 21e 1b-A2：实况失败时的物件掉落与物件层淡出（官方 `FailAnimationContainer.cs:133`、`:194-229`，规则与出处见 `shared/failDrop.ts`）
+  // -----------------------------------------------------------------------------------------
+  //
+  // 顶层物件 = 圆、滑条（含它的头圈、tick、尾、折返箭头、球，嵌套物件跟着父物件走，`:194-219`）、转盘。枢轴（旋转、缩放绕的点）：
+  //   - 圆：圆心（`DrawableHitCircle.cs:56` `Origin = Anchor.Centre`）；
+  //   - 滑条：滑条头（`DrawableSlider.cs:273-274` `OriginPosition = SliderBody.PathOffset`）。头圈在圆池里，用所属滑条的 θ 与起点，绕自己的中心转，
+  //     头的中心就是枢轴，所以与滑条的两个容器同一个点；
+  //   - 转盘：转盘中心（`DrawableSpinner.cs:86-87` `Origin = Anchor.Centre`，`:123` 位置是转盘位置）。
+  // 下移 400 是父坐标系的单位，osu 的物件容器不滚动，照常生效（`FailAnimationContainer.cs:226`）；换算成画布像素乘 `PlayfieldTransform.scale`
+  // （osu pixel → 画布像素的比例，渲染器与输入共用的那一份）。
+
+  /**
+   * 失败开始 / 返回键终态 / 复原。`state` 的含义见 `ModeRenderer.setFailDrop`。第一次传非 null 时，失败那一刻已在场的顶层物件各记一条（起点就是失败那一刻），
+   * 之后才进场的物件在它第一次被渲染的那一帧记下起点。
+   */
+  setFailDrop(state: { failStartTrackMs: number; terminal: boolean } | null): void {
+    if (state === null) {
+      this.failBook.set(null)
+      this.failPivots.clear()
+      this.objectsLayer.alpha = 1
+      // 在场物件的容器当场复原：圆的 position 还原成本帧圆心（不留一帧停在原点），滑条与转盘的容器回恒等。
+      const circles = this.lastRuleset?.circleStates
+      for (const [index, visual] of this.assigned) {
+        resetFailDropTarget(visual.container)
+        const c = circles?.[index]
+        if (c) {
+          const pos = this.transform.toCanvas(c.x, c.y)
+          visual.container.position.set(pos.x, pos.y)
+        }
+      }
+      for (const visual of this.sliderAssigned.values()) {
+        resetFailDropTarget(visual.bodyContainer)
+        resetFailDropTarget(visual.partsContainer)
+      }
+      for (const visual of this.spinnerAssigned.values()) resetFailDropTarget(visual.container)
+      return
+    }
+    this.failBook.set(state, this.failBook.active ? undefined : this.presentFailKeys())
+  }
+
+  /** 失败开始那一刻已经在场（最近一次渲染里分配到视觉）的顶层物件的键。滑条头圈并入它所属滑条的键。 */
+  private presentFailKeys(): string[] {
+    const keys: string[] = []
+    const circles = this.lastRuleset?.circleStates
+    for (const index of this.assigned.keys()) {
+      const c = circles?.[index]
+      if (c) keys.push(c.sliderRef ? sliderFailKey(c.sliderRef.index) : circleFailKey(c.index))
+    }
+    for (const index of this.sliderAssigned.keys()) keys.push(sliderFailKey(index))
+    for (const index of this.spinnerAssigned.keys()) keys.push(spinnerFailKey(index))
+    return keys
+  }
+
+  private recordFailPivot(key: string, x: number, y: number): void {
+    const pivot = this.failPivots.get(key)
+    if (pivot) {
+      pivot.x = x
+      pivot.y = y
+    } else {
+      this.failPivots.set(key, { x, y })
+    }
+  }
+
+  /** 圆（含滑条头圈）：容器本来就摆在圆心，pivot 保持 0，只改 position（加下移量）、rotation、scale。 */
+  private applyCircleFailDrop(visual: CircleVisual, c: OsuCircleState, trackTimeMs: number, transform: PlayfieldTransform): void {
+    const slider = c.sliderRef
+    const key = slider ? sliderFailKey(slider.index) : circleFailKey(c.index)
+    const record = this.failBook.recordFor(key, trackTimeMs)
+    const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * transform.scale)
+    // `updateVisual` 这一帧刚把容器放在圆心（未下移），先取出来再套。
+    const centreX = visual.container.position.x
+    const centreY = visual.container.position.y
+    applyFailDropAtCentre(visual.container, centreX, centreY, pose)
+    if (!slider) this.recordFailPivot(key, centreX, centreY) // 滑条头圈的枢轴由滑条自己记（同一个点）
+  }
+
+  /** 滑条：两个逐物件容器套同一组值，枢轴是滑条头在画布上的位置。 */
+  private applySliderFailDrop(visual: SliderVisual, s: OsuSliderState, trackTimeMs: number, transform: PlayfieldTransform): void {
+    const key = sliderFailKey(s.index)
+    const record = this.failBook.recordFor(key, trackTimeMs)
+    const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * transform.scale)
+    const head = transform.toCanvas(s.head.x, s.head.y)
+    applyFailDropAbout(visual.bodyContainer, head.x, head.y, pose)
+    applyFailDropAbout(visual.partsContainer, head.x, head.y, pose)
+    this.recordFailPivot(key, head.x, head.y)
+  }
+
+  /** 转盘：容器的 pivot 与 position 在转盘中心。 */
+  private applySpinnerFailDrop(visual: SpinnerVisual, s: OsuSpinnerState, trackTimeMs: number, transform: PlayfieldTransform): void {
+    const key = spinnerFailKey(s.index)
+    const record = this.failBook.recordFor(key, trackTimeMs)
+    const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * transform.scale)
+    const centre = transform.toCanvas(s.x, s.y)
+    applyFailDropAbout(visual.container, centre.x, centre.y, pose)
+    this.recordFailPivot(key, centre.x, centre.y)
+  }
+
+  /** 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；Pixi 读数读真实容器，回池的物件只有记录。 */
+  private failDropSnapshot(): FailDropSnapshot {
+    const book = this.failBook
+    const r = this.lastRuleset
+    const objects: FailDropObjectReading[] = []
+    for (const [key, record] of book.entries()) {
+      const [kind, indexText] = key.split(':') as [string, string]
+      const index = Number(indexText)
+      let live = false
+      const containers: FailDropContainerReading[] = []
+      if (kind === 'circle') {
+        const v = this.assigned.get(index)
+        if (v) {
+          live = true
+          containers.push(readFailDropContainer('circle', v.container))
+        }
+      } else if (kind === 'slider') {
+        const v = this.sliderAssigned.get(index)
+        if (v) {
+          live = true
+          containers.push(readFailDropContainer('body', v.bodyContainer), readFailDropContainer('parts', v.partsContainer))
+          const slider = r?.sliderStates[index]
+          const head = slider ? this.assigned.get(slider.head.index) : undefined
+          if (head) containers.push(readFailDropContainer('head', head.container))
+        }
+      } else {
+        const v = this.spinnerAssigned.get(index)
+        if (v) {
+          live = true
+          containers.push(readFailDropContainer('spinner', v.container))
+        }
+      }
+      const pivot = this.failPivots.get(key)
+      objects.push({
+        key,
+        kind,
+        thetaDeg: record.thetaDeg,
+        dropStartTrackMs: record.dropStartTrackMs,
+        progress: book.progressOf(record, this.lastTrackTimeMs),
+        pivot: pivot ? { x: pivot.x, y: pivot.y } : null,
+        // osu 的物件容器不随滚动：枢轴锚定的位置就是枢轴本身。
+        pivotFrozen: pivot ? { x: pivot.x, y: pivot.y } : null,
+        live,
+        containers,
+        parts: [],
+      })
+    }
+    return {
+      mode: 'osu',
+      trackTimeMs: this.lastTrackTimeMs,
+      failStartTrackMs: book.failStartTrackMs,
+      terminal: book.terminal,
+      layerAlpha: this.objectsLayer.alpha,
+      canvasScale: this.transform.scale,
+      objects,
+    }
   }
 
   /** 全部销毁：正在显示的先并入池，再排空整个池——排空条件是"池里还有东西"（`pool.length`），
@@ -721,6 +919,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.arrow.destroy()
       visual.tail.destroy()
       visual.tailOverlay.destroy()
+      // 21e 1b-A2：孩子都已单独销毁（从容器上摘下），再销毁逐物件容器本身（先子后父）。
+      visual.bodyContainer.destroy({ children: false })
+      visual.partsContainer.destroy({ children: false })
     }
 
     for (const visual of this.spinnerAssigned.values()) this.releaseSpinner(visual)
@@ -730,10 +931,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.disc.destroy()
       visual.ring.destroy()
       visual.glow.destroy()
+      visual.container.destroy({ children: false })
     }
 
     // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
     this.removeVisibilityHook()
+    this.removeFailDropHook()
     this.flField?.dispose()
     this.objectsLayer.destroy({ children: false })
   }
@@ -796,6 +999,17 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0
   return Math.max(0, Math.min(1, v))
+}
+
+/** 21e 1b-A2：顶层物件在失败掉落状态簿里的键。滑条头圈用所属滑条的键（嵌套物件跟着父物件走）。 */
+function circleFailKey(index: number): string {
+  return `circle:${index}`
+}
+function sliderFailKey(index: number): string {
+  return `slider:${index}`
+}
+function spinnerFailKey(index: number): string {
+  return `spinner:${index}`
 }
 
 /** 滑条球在给定谱面时间的绝对坐标——`OsuRuleset` 私有的 `ballPositionAt` 同款公式，渲染器

@@ -72,7 +72,7 @@
 
 ## 第一阶段审查（2026-10-28，leader）
 
-实现方报告：[seg1-report.md](../lane-reports-2026-10-01/05f-evidence/seg1-report.md)，证据 [seg1/](../lane-reports-2026-10-01/05f-evidence/seg1/)。代码提交在 `lane/05f`（`4b301e0`）。检查链退出 0（单测 4150 全过），新 spec 只过类型检查，没有跑。规则表与改动清单接受；下面的裁定进修复轮 1，不开浏览器，[brief](../lane-reports-2026-10-01/05f-evidence/fix1-brief.md)。
+实现方报告：[seg1-report.md](../lane-reports-2026-10-01/05f-evidence/seg1-report.md)，证据 [seg1/](../lane-reports-2026-10-01/05f-evidence/seg1/)。代码提交在 `lane/05f`（`c3dce0c`）。检查链退出 0（单测 4150 全过），新 spec 只过类型检查，没有跑。规则表与改动清单接受；下面的裁定进修复轮 1，不开浏览器，[brief](../lane-reports-2026-10-01/05f-evidence/fix1-brief.md)。
 
 leader 回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
 
@@ -106,7 +106,7 @@ leader 回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
 
 ## 修复轮 1 审查（2026-10-28，leader）
 
-实现方报告：[fix1-report.md](../lane-reports-2026-10-01/05f-evidence/fix1-report.md)，证据 [fix1/](../lane-reports-2026-10-01/05f-evidence/fix1/)。重启后接回的实现方中途中断，leader 停掉它，另派新的实现方（haiku max）从 `4b301e0` 做完。代码提交在 `lane/05f`（`cf636f1`）。检查链退出 0：svelte-check 1188 个文件 0 错误 0 警告，单测 4150 条全过（`fix1/check-run3-final.log.txt`）。新 spec 只过了类型检查，没有跑。
+实现方报告：[fix1-report.md](../lane-reports-2026-10-01/05f-evidence/fix1-report.md)，证据 [fix1/](../lane-reports-2026-10-01/05f-evidence/fix1/)。重启后接回的实现方中途中断，leader 停掉它，另派新的实现方（haiku max）从 `c3dce0c` 做完。代码提交在 `lane/05f`（`5256aba`）。检查链退出 0：svelte-check 1188 个文件 0 错误 0 警告，单测 4150 条全过（`fix1/check-run3-final.log.txt`）。新 spec 只过了类型检查，没有跑。
 
 leader 审 diff，回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.0`）：
 
@@ -147,3 +147,36 @@ leader 审 diff，回源核过（`pinned-b11b274d`、`pinned-framework-2026.629.
   - 这是推断，第二阶段回归时点名跑这几个入口来证实。
 
 接受。第二阶段开浏览器，[brief](../lane-reports-2026-10-01/05f-evidence/seg2-brief.md)，在浏览器通道里的位置不变。派发前 leader 先把集成分支并进 `lane/05f`。
+
+## 第二阶段审查与关票（2026-10-30，leader）
+
+实现方（haiku max）交了第二阶段，报告写在返回文本里，证据入库在 [05f-evidence/seg2/](../lane-reports-2026-10-01/05f-evidence/seg2/)。代码由 leader 按路径提交在 `lane/05f`（`00809c6e`，两个文件），并进集成分支 `35353847`。
+
+**leader 复核**
+- 直接：在 `lane/05f` 上复跑整份 `tests/05f-main-menu-fill-shadow.spec.ts`，17/17，独显（LUID 有值），`seg2/leader/lv1.json`。
+- 实现方的读数：
+  - run6 17/17，run7 `--repeat-each 3` 51/51；
+  - 拔线 24 根全红，红在各自的断言上，见 `seg2/mut/`；
+  - 检查链 5398 条全过。
+- 读了 diff：
+  - R11 字重 400；
+  - R12 悬停开始要三者同时成立，宽度跌破 128 算离开，按下白层只在宽 ≥ 128 时出现；
+  - `resizeTo` 先钉住当前宽度再关过渡，免得宽度跳到 CSS 目标值。
+- 截图：亲眼看了第 3 轮的 `1280x720__03-hover-play-settled.png`、`__09-zoom2x-expanded-wedges.png`。
+- 回归：
+  - 菜单直接相关的 14 份全过，136 条；
+  - 四个导航入口抽的 B 组照常过，证实了修复轮 1 审查里 R5 对 helper 影响的推断；
+  - `shell-toolbar-jukebox` 红两条：`:964` 在集成分支 `3d724091` 上同样红（D355）；`:1204` 是 D315。都不是本票引入。
+
+**裁定**
+1. **指针离开只在已悬停时走悬停结束**，接受。框架只对收到过 `HoverEvent` 的按钮发 `HoverLostEvent`（`InputManager.cs:657-704`），无条件调用会在展开途中多出一次回弹。
+2. **验收 5**：
+   - 渲染态检测器跑了三屏 × 两个视口，`dark-glow` 为 0。
+   - 每屏剩一条 `ai-color-palette`，命中 `.menu-logo` 的紫色径向渐变（`src/screens/menu/MenuLogo.svelte:161-166`），不是本票的按钮。本票自己的元素已经清零。
+   - logo 的底色归 05e，登记 **D402** → 05e。05e 跑同一个检测器时清掉它，与 D309 的豁免同理。
+3. **「开始游玩」的文字颜色与官方不同**，实现方在视觉循环里看出：
+   - 本仓用深色 `--surface-1`（`MainMenuButton.svelte` 的 `.mm-button-text`），设置按钮与两个图标都是白色；
+   - 官方文字没设颜色，默认白色（`MainMenuButton.cs:139-151`），开始按钮底色是 `Color4(102, 68, 204)`（`ButtonSystem.cs:152`）。
+   - 本仓的 `--accent` 比官方亮，白字的对比度要重新看，可能连带开始按钮的底色。
+   - 与 D402 是同一屏、同一个检测器、同一轮视觉循环，登记 **D403** → 05e，用 impeccable 定。
+4. **接受，关票**。D237 核销。D308–D310、D319 早已转给 05e，不受影响。
