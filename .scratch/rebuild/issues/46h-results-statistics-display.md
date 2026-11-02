@@ -139,3 +139,9 @@
 ## 第二阶段 brief（2026-10-30，leader）
 
 [brief](../lane-reports-2026-10-01/46-impeccable/46h/seg2-brief.md) 已写好：跑九条用例与各自的拔线，视觉循环 ≥ 3 轮（impeccable，四个模式各一张），票面列的八份回归，顺手改 `visibility22h4-fixtures.ts` 那句注释。派发时先把集成分支并进 `lane/46h`，起点写在派发消息里。
+
+## 第二阶段派发（2026-11-02，leader）
+
+- 工作树从分支重建，集成分支 `<pruned>` 并进 `lane/46h`，得到 `3ce1cffa`。冲突一处，在 `App.svelte` 结算页的挂载处：保留本票的 `playedAt={screen.playedAt}`，三个回调用集成分支（10c）带 `.catch(ignoreReportedStorageFailure)` 的写法。
+- 派发前检查链在 `3ce1cffa` 上跑过：退出 0，单测 5621/5621，svelte-check 0 错误。
+- 04:42Z 派出，haiku max，按 [brief](../lane-reports-2026-10-01/46-impeccable/46h/seg2-brief.md)。回归对照用的集成分支提交是 `<pruned>`；端口 42670，拔线副本 42671 起。每批浏览器运行开跑前读一次可用内存，不低于 4 GB 才开。
