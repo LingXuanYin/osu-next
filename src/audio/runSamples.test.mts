@@ -59,6 +59,9 @@ const names = (list: readonly HitSamplePlayback[]): string[] => list.map((s) => 
 /** ppy 的 `mania-slider.osu`（`src/difficulty/mania/fixtures/`）：原生 mania 谱面里的一个滑条行。 */
 const MANIA_SLIDER = fileURLToPath(new URL('../difficulty/mania/fixtures/mania-slider.osu', import.meta.url))
 
+/** ppy 的 `mania-specific-spinner.osu`（同目录）：四个转盘行，时长都 ≥ 100 ms，转成长条。 */
+const MANIA_SPINNER = fileURLToPath(new URL('../difficulty/mania/fixtures/mania-specific-spinner.osu', import.meta.url))
+
 // ---------------------------------------------------------------------
 // 1. 枚举器
 // ---------------------------------------------------------------------
@@ -275,4 +278,32 @@ test('漂移守卫(mania)：tap + 长条 autoplay 实际发出的采样都被枚
   const emittedNames = new Set(emitted.samples.map((s) => s.name))
   assert.ok(emittedNames.has('hitnormal') && emittedNames.has('hitwhistle'), `守卫要有牙：实际 ${[...emittedNames].join(',')}`)
   assertSubset('mania', beatmap, emitted)
+})
+
+test('漂移守卫(mania)：转盘行 autoplay 实际发出的采样都被枚举（≥100 ms 转长条、<100 ms 转单点；拔线：mania 分支跳过 spinner ⇒ 这里红）', () => {
+  // 20i 票面裁定 5：转盘长条的采样进预热。1000 ms 转盘（clap）转成长条，50 ms 转盘（whistle）转成单点，两条分支各测到一个。
+  // 拔线：mania 分支跳过 spinner ⇒ 红在下面的 assertSubset（缺 hitclap、hitwhistle）。
+  const beatmap = beatmapOf('mania', [
+    '64,192,1000,1,0,0:0:0:0:',
+    '256,192,2000,8,8,3000,0:0:0:0:',
+    '448,192,5000,8,2,5050,0:0:0:0:',
+  ])
+  const ruleset = new ManiaRuleset()
+  const emitted = collectEmitted(ruleset, 'mania', beatmap, 6000, 'raw')
+  const emittedNames = new Set(emitted.samples.map((s) => s.name))
+  assert.ok(emittedNames.has('hitclap') && emittedNames.has('hitwhistle'), `守卫要有牙：两个转盘行应发出 hitclap 与 hitwhistle，实际 ${[...emittedNames].join(',')}`)
+  const columns = toColumnObjects(beatmap, 4)
+  assert.ok(columns.some((c) => c.kind === 'hold' && c.headTime === 2000), '1000 ms 转盘应转成长条（kind === "hold"）')
+  assert.ok(columns.some((c) => c.kind === 'tap' && c.time === 5000), '50 ms 转盘应转成单点（kind === "tap"）')
+  assertSubset('mania', beatmap, emitted)
+})
+
+test('漂移守卫(mania)：ppy mania-specific-spinner.osu 的四个转盘行 autoplay 实际发出的采样都被枚举（拔线：mania 分支跳过 spinner ⇒ 这里红）', () => {
+  // 20i 票面裁定 5：这四个转盘都 ≥ 100 ms，全部转成长条，头尾的采样都要在预热集合里。最后一个在 232974 结束，跑到 235000。
+  // 拔线：mania 分支跳过 spinner ⇒ 红在 assertSubset（枚举集合为空，缺 hitnormal/soft/1）。
+  const spinnerFixture = parseBeatmap(readFileSync(MANIA_SPINNER, 'utf8'), { onWarning: () => {} })
+  const ruleset = new ManiaRuleset()
+  const emitted = collectEmitted(ruleset, 'mania', spinnerFixture, 235000, 'raw')
+  assertSubset('mania', spinnerFixture, emitted)
+  assert.ok(emitted.samples.length > 0, '守卫要有牙：夹具的转盘 autoplay 应发出采样，实际为空')
 })
