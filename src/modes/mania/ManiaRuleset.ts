@@ -48,6 +48,7 @@ import { effectiveTotalColumnsFromCircleSize, totalColumnsFromCircleSize, maniaS
 import { toColumnObjects, type ColumnObject } from './columnObjects.ts'
 import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindowsMs } from './hitWindows.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
+import { attachFailMods } from '../../mods/failMods.ts'
 import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor, type LegacyDrainObject } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
@@ -290,7 +291,7 @@ export class ManiaRuleset implements ModeRuleset {
       topLevelObjects: this.buildLegacyDrainObjects(objects),
     })
     // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
-    if (options?.failVeto) this.healthProcessor.addFailVeto(options.failVeto)
+    attachFailMods(this.healthProcessor, options?.mods ?? [], 'mania', { replayFailVeto: options?.failVeto })
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
 
     // Adaptive Speed：tap/长条头/长条尾都参与（见 `adaptivePrecedingEndTimes` 字段注释）。

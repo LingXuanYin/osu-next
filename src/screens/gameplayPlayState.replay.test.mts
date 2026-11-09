@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { transitionPlayState, type GameplayPlayState } from './gameplayPlayState.ts'
 
 const goToResults = (state: GameplayPlayState) =>
-  transitionPlayState({ state, event: { type: 'replayGoToResults' }, usesResumeGate: true, pauseCooldownActive: false })
+  transitionPlayState({ state, event: { type: 'replayGoToResults' }, usesResumeGate: true, pauseCooldownActive: false, restartOnFail: false })
 
 test('游玩中按「前往结算」：直接进 finished，效果只有 finishRun（不排结算延迟）', () => {
   assert.deepEqual(goToResults('playing'), { state: 'finished', effects: ['finishRun'] })
