@@ -1,6 +1,6 @@
 # 43w：43i 的缓存命中用例先等无 mod 结果进缓存，再切 mod（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：无。**文件**：只改 `tests/43i-songselect-mod-star-rating.spec.ts` 的第二条用例「切回刚算过的 mod 集合命中缓存」（`:297`）。
 不碰 `src/`。`SongSelect.svelte` 里有 46a 的在制改动；`songSelectStarRating.ts` 不需要改。
@@ -67,3 +67,5 @@
 - 星级缓存与防抖的机制本身。
 
 承接 DEBTS：D260
+
+- 2026-11-10 leader 关票：并入集成分支 `35e01945`。验收 4 条全过：拖慢版改动前 3/3 红、改动后 3/3 绿；43i 整份 spec 不拖慢 5 遍 60/60 绿；npm run check 5650/5650。
