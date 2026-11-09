@@ -57,7 +57,17 @@ import {
   type MutableArgonHitCircleState,
 } from './osuFeedbackCurves.ts'
 import { ARGON_BORDER_BANK_COUNT, argonBorderBankIndex, argonBorderBankName } from '../../skin/svg/osuTextures.ts'
-import { OsuNodeFactory, installOsuFeedbackStatsHook, type OsuFeedbackStatsSnapshot } from './osuFeedbackStats.ts'
+import {
+  OsuNodeFactory,
+  installOsuFeedbackHook,
+  installOsuFeedbackStatsHook,
+  type OsuCircleReading,
+  type OsuFeedbackSnapshot,
+  type OsuFeedbackStatsSnapshot,
+  type OsuFollowPointReading,
+  type OsuSliderReading,
+  type OsuSpinnerReading,
+} from './osuFeedbackStats.ts'
 import { OsuJudgementLayer, type OsuJudgementLayerOptions } from './osuJudgementLayer.ts'
 
 /** snaking in/out 开关（17 号票验收条件"snaking in/out 可开关"）——本仓目前没有一个全局设置
@@ -324,6 +334,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly removeFailDropHook: () => void
   /** 17b S2a：`window.__owOsuFeedbackStats` 钩子的卸载函数（`dispose()` 调）。 */
   private readonly removeFeedbackStatsHook: () => void
+  /** 17b S3：`window.__owOsuFeedback` 读数钩子的卸载函数（`dispose()` 调）。 */
+  private readonly removeFeedbackHook: () => void
 
   private constructor(
     stage: Container,
@@ -362,6 +374,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
     this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
     this.removeFeedbackStatsHook = installOsuFeedbackStatsHook(() => this.feedbackStatsSnapshot())
+    this.removeFeedbackHook = installOsuFeedbackHook(() => this.feedbackSnapshot())
   }
 
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
@@ -1056,6 +1069,124 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
   }
 
+  /**
+   * 17b S3 测试钩子 `window.__owOsuFeedback()` 的读数：在场的圆、滑条、转盘、跟随点、判定的当前 Pixi 状态（画布像素）。
+   * 取值全部来自节点本身（`position`、`alpha`、`width` 等），不重算曲线；调用时才分配，渲染的逐帧路径不碰它。
+   */
+  private feedbackSnapshot(): OsuFeedbackSnapshot {
+    const r = this.lastRuleset
+    const k = this.transform.scale
+    const circles: OsuCircleReading[] = []
+    const sliders: OsuSliderReading[] = []
+    const spinners: OsuSpinnerReading[] = []
+    const followPoints: OsuFollowPointReading[] = []
+    if (r) {
+      for (const [index, v] of this.assigned) {
+        const c = r.circleStates[index]
+        if (!c) continue
+        const base = {
+          index,
+          sliderHead: c.sliderRef !== null,
+          x: v.container.position.x,
+          y: v.container.position.y,
+          shakeX: v.shakeBox.position.x,
+          diameterPx: 2 * c.radius * k,
+          numberAlpha: v.number.alpha,
+          approachVisible: v.approach.visible,
+          approachWidthPx: v.approach.width,
+          rotation: v.container.rotation + v.shakeBox.rotation + (v.kind === 'argon' ? v.piece.rotation : 0),
+          scaleX: v.container.scale.x * v.shakeBox.scale.x * (v.kind === 'argon' ? v.piece.scale.x : 1),
+        }
+        if (v.kind === 'legacy') {
+          circles.push({
+            ...base,
+            kind: 'legacy',
+            alpha: v.body.alpha,
+            kiaiAlpha: 0,
+            borderWidthPx: 0,
+            borderBank: -1,
+            borderTint: 0,
+            borderAlpha: 0,
+            outerFillVisible: false,
+            outerFillAlpha: 0,
+            outerGradientWidthPx: 0,
+            outerGradientAlpha: 0,
+            outerGradientTint: 0,
+            flashAlpha: 0,
+          })
+        } else {
+          circles.push({
+            ...base,
+            kind: 'argon',
+            alpha: v.piece.alpha,
+            kiaiAlpha: v.kiai.alpha,
+            borderWidthPx: v.border.width,
+            borderBank: BORDER_BANK_NAMES.findIndex((name) => getSkinTextureSync(name) === v.border.texture),
+            borderTint: v.border.tint as number,
+            borderAlpha: v.border.alpha,
+            outerFillVisible: v.outerFill.visible,
+            outerFillAlpha: v.outerFill.alpha,
+            outerGradientWidthPx: v.outerGradient.width,
+            outerGradientAlpha: v.outerGradient.alpha,
+            outerGradientTint: v.outerGradient.tint as number,
+            flashAlpha: v.flash.visible ? v.flash.alpha : 0,
+          })
+        }
+      }
+      for (const [index, v] of this.sliderAssigned) {
+        const s = r.sliderStates[index]
+        if (!s) continue
+        const unit = 2 * s.radius * k
+        sliders.push({
+          index,
+          bodyShakeX: v.bodyShake.position.x,
+          partsShakeX: v.partsShake.position.x,
+          bodyAlpha: v.lastBodyAlpha,
+          ballVisible: v.ball.visible,
+          ballX: v.ball.position.x,
+          ballY: v.ball.position.y,
+          followVisible: v.follow.visible,
+          followScale: v.follow.width / unit,
+          followAlpha: v.follow.alpha,
+          followBlend: String(v.follow.blendMode),
+          tailVisible: v.tail.visible,
+          tailAlpha: v.tail.alpha,
+        })
+      }
+      for (const [index, v] of this.spinnerAssigned) {
+        if (!r.spinnerStates[index]) continue
+        spinners.push({
+          index,
+          rpmText: v.rpmNumber.text,
+          labelText: v.rpmLabel.text,
+          rpmVisible: v.rpmNumber.visible,
+          rpmAlpha: v.rpmNumber.alpha,
+          discAlpha: v.disc.alpha,
+        })
+      }
+      for (const sprite of this.followAssigned.values()) {
+        followPoints.push({
+          x: sprite.position.x,
+          y: sprite.position.y,
+          alpha: sprite.alpha,
+          rotationDeg: (sprite.rotation * 180) / Math.PI,
+          widthPx: sprite.width,
+          heightPx: sprite.height,
+          blend: String(sprite.blendMode),
+        })
+      }
+    }
+    return {
+      trackTimeMs: this.lastTrackTimeMs,
+      canvasScale: k,
+      circles,
+      sliders,
+      spinners,
+      followPoints,
+      judgements: this.judgement.readings(),
+    }
+  }
+
   /** 导入皮肤那一路的命中圈（17b 之前的写法）。17b S2b 只改了一处：miss 的淡出取 `missAlphaAt('circle')`（线性 100 ms、原地、不放大、不旋转，`DrawableHitCircle.cs:220-222`，与皮肤无关）。 */
   private updateVisual(visual: LegacyCircleVisual, c: OsuCircleState, trackTimeMs: number, transform: PlayfieldTransform): void {
     const pos = transform.toCanvas(c.x, c.y)
@@ -1595,6 +1726,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.removeVisibilityHook()
     this.removeFailDropHook()
     this.removeFeedbackStatsHook()
+    this.removeFeedbackHook()
     this.flField?.dispose()
     this.followLayer.destroy({ children: false })
     this.judgementBelow.destroy({ children: false })

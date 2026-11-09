@@ -37,7 +37,7 @@ import {
   type MutableJudgementTextState,
 } from './osuFeedbackCurves.ts'
 import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
-import type { OsuNodeFactory } from './osuFeedbackStats.ts'
+import type { OsuJudgementReading, OsuJudgementRingReading, OsuNodeFactory } from './osuFeedbackStats.ts'
 import { getSkinTextureSync } from './skinTextureBridge.ts'
 
 /** 判定色表（0xRRGGBB）。`ignoreMiss` 是 `OsuColour.ForHitResult(IgnoreMiss)` 的灰（`OsuColour.cs:118-120`）。 */
@@ -119,6 +119,9 @@ interface JudgementRecord {
   key: number
   /** 最近一次被 `render` 看见的帧号（`OsuJudgementLayer.frame`）；不是本帧的就回池。 */
   seenFrame: number
+  /** 17b S3：出生时记下的判定结果与判定时刻，只给 `readings()`（测试钩子）读，逐帧路径不碰。 */
+  result: HitResult
+  hitMs: number
   text: Text | null
   /** 已分配的环（先小后大）。 */
   readonly rings: Sprite[]
@@ -210,7 +213,7 @@ export class OsuJudgementLayer {
         if (hitMs === null || n.result === null) continue
         if (!writeArgonTickMiss(dotState, n.result, hitMs, trackTimeMs) || trackTimeMs - hitMs >= DOT_LIFETIME_MS) continue
         const key = NESTED_KEY_BASE + s.index * NESTED_KEY_STRIDE + i
-        const record = this.updateDot(key, frame, n.result, dotState.scale, dotState.alpha, ox + n.x * k, oy + n.y * k, s.radius / OBJECT_RADIUS, k)
+        const record = this.updateDot(key, frame, n.result, hitMs, dotState.scale, dotState.alpha, ox + n.x * k, oy + n.y * k, s.radius / OBJECT_RADIUS, k)
         record.seenFrame = frame
       }
     }
@@ -249,6 +252,35 @@ export class OsuJudgementLayer {
     }
   }
 
+  /** 17b S3 测试钩子 `__owOsuFeedback().judgements`：在场的每条判定当前写进 Pixi 的值。调用时才分配，渲染的逐帧路径不碰。 */
+  readings(): OsuJudgementReading[] {
+    const out: OsuJudgementReading[] = []
+    for (const record of this.activeList) {
+      const text = record.text
+      const dot = record.dot
+      const rings: OsuJudgementRingReading[] = record.rings.map((ring) => ({ x: ring.position.x, y: ring.position.y, alpha: ring.alpha, widthPx: ring.width }))
+      if (text) {
+        out.push({
+          kind: 'text',
+          result: record.result,
+          hitMs: record.hitMs,
+          text: text.text,
+          x: text.position.x,
+          y: text.position.y,
+          scale: text.scale.x,
+          alpha: text.alpha,
+          rotation: text.rotation,
+          sizePx: (text.style.fontSize as number) * text.scale.x,
+          tint: text.tint,
+          rings,
+        })
+      } else if (dot) {
+        out.push({ kind: 'dot', result: record.result, hitMs: record.hitMs, text: '', x: dot.position.x, y: dot.position.y, scale: 1, alpha: dot.alpha, rotation: 0, sizePx: dot.width, tint: dot.tint, rings })
+      }
+    }
+    return out
+  }
+
   dispose(): void {
     for (const record of this.active.values()) this.release(record)
     this.active.clear()
@@ -285,7 +317,7 @@ export class OsuJudgementLayer {
   }
 
   private newRecord(key: number, frame: number): JudgementRecord {
-    const record = this.recordFree.pop() ?? { key, seenFrame: frame, text: null, rings: [], draws: [], smallCount: 0, dot: null, styleScale: -1 }
+    const record = this.recordFree.pop() ?? { key, seenFrame: frame, result: HitResult.None, hitMs: 0, text: null, rings: [], draws: [], smallCount: 0, dot: null, styleScale: -1 }
     record.key = key
     record.seenFrame = frame
     this.active.set(key, record)
@@ -298,6 +330,8 @@ export class OsuJudgementLayer {
     let record = this.active.get(key)
     if (!record) {
       record = this.newRecord(key, frame)
+      record.result = result
+      record.hitMs = hitMs
       const text = this.acquireText()
       text.text = piece.text
       text.tint = this.colourOf(result)
@@ -341,10 +375,12 @@ export class OsuJudgementLayer {
   }
 
   /** 出 tick miss 的圆点。返回这条记录（调用方把 `seenFrame` 设成本帧）。 */
-  private updateDot(key: number, frame: number, result: HitResult, scale: number, alpha: number, x: number, y: number, objectScale: number, canvasScale: number): JudgementRecord {
+  private updateDot(key: number, frame: number, result: HitResult, hitMs: number, scale: number, alpha: number, x: number, y: number, objectScale: number, canvasScale: number): JudgementRecord {
     let record = this.active.get(key)
     if (!record) {
       record = this.newRecord(key, frame)
+      record.result = result
+      record.hitMs = hitMs
       const dot = this.acquireDot()
       dot.tint = this.colourOf(result)
       record.dot = dot

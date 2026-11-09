@@ -1836,3 +1836,141 @@ test('逐帧不分配：同一状态下的稳态帧不重编跟随圈（编译�
   assert.equal(hook().followCircleBuilds, afterRound1.followCircleBuilds, '第二轮没有重编跟随圈')
   assert.deepEqual(calls, [], '渲染路径上 src 里的代码不调会新建数组的数组方法')
 })
+
+// =============================================================================================
+// 17b S3：读数钩子 `window.__owOsuFeedback()`（端到端读每个物件的反馈状态，字段取渲染器实际写进 Pixi 的值）
+// =============================================================================================
+
+type FeedbackReading = import('./osuFeedbackStats.ts').OsuFeedbackSnapshot
+
+function feedbackHook(): FeedbackReading {
+  const read = (globalThis as unknown as { window: { __owOsuFeedback?: () => FeedbackReading } }).window.__owOsuFeedback
+  assert.ok(read, '渲染器应当已经把 __owOsuFeedback 装到 window 上')
+  return read()
+}
+
+test('读数钩子 __owOsuFeedback：构造时装、dispose 时按身份摘；圆的摇晃、kiai、尺寸与 Pixi 节点逐项一致', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SHAKE)
+  const w = globalThis as unknown as { window: { __owOsuFeedback?: () => FeedbackReading } }
+  assert.equal(typeof w.window.__owOsuFeedback, 'function', '构造后钩子在')
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  const layer = layerNamed(stage, 'osu-objects')
+
+  ruleset.applyInput({ kind: 'down', x: 300, y: 100, timeMs: 900 })
+  renderer.render(ruleset, 915)
+  const reading = feedbackHook()
+  assertClose(reading.trackTimeMs, 915, 'trackTimeMs')
+  assertClose(reading.canvasScale, transform.scale, 'canvasScale')
+  assert.equal(reading.circles.length, 2, '两个圆都在场')
+  const b = reading.circles.find((c) => c.index === 1)!
+  const bTarget = transform.toCanvas(300, 100)
+  const bNode = circleContainerAt(layer, bTarget)
+  assertClose(b.shakeX, shakeBoxOf(bNode).position.x, 'B 的 shakeX 就是 shakeBox.position.x', 1e-12)
+  assertClose(b.shakeX, CIRCLE_SHAKE_OSU * transform.scale, 'B 在 dt=15 处振幅 8 × Scale × 画布缩放', 1e-4)
+  assertClose(b.x, bNode.position.x, '物件容器 x', 1e-12)
+  assertClose(b.y, bNode.position.y, '物件容器 y', 1e-12)
+  const a = reading.circles.find((c) => c.index === 0)!
+  assert.equal(a.shakeX, 0, '没被挡回的圆 shakeX 为 0')
+  assert.equal(b.kind, 'argon', '内置外观')
+  assert.equal(b.rotation, 0, '没有失败掉落时圈不旋转')
+  assertClose(b.scaleX, 1, '没有命中变换时圈体不缩放', 1e-12)
+  const argon = argonLayersOf(bNode)
+  assertClose(b.kiaiAlpha, argon.kiai.alpha, 'kiaiAlpha 是 kiai 精灵的 alpha', 1e-12)
+  assertClose(b.alpha, (shakeBoxOf(bNode).children[1] as Container).alpha, '本体 alpha 是 piece.alpha', 1e-12)
+  assertClose(b.borderWidthPx, argon.border.width, '边框外径', 1e-12)
+  assertClose(b.diameterPx, circleDiameter(transform.scale), '整圈直径', 1e-4)
+
+  renderer.dispose()
+  assert.equal(w.window.__owOsuFeedback, undefined, 'dispose 后钩子摘掉')
+})
+
+test('读数钩子 __owOsuFeedback：判定层（文字、环爆）的字段与 Pixi 节点一致', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_JUDGE, { feedback: { judgement: { readJudgementColours: () => JUDGE_COLOURS, random: () => 0.5 } } })
+  playScript(
+    ruleset,
+    [
+      { kind: 'down', x: 100, y: 100, timeMs: 1000 },
+      { kind: 'up', x: 100, y: 100, timeMs: 1010 },
+    ],
+    1500,
+  )
+  const c0 = ruleset.circleStates[0]!
+  const frameAt = makeFrameAt(renderer, ruleset)
+  frameAt(c0.judgedAtMs! + 300)
+  const reading = feedbackHook()
+  assert.equal(reading.judgements.length, 1, '只有 GREAT 一条判定在场')
+  const j = reading.judgements[0]!
+  const text = judgementTexts(stage)[0]!
+  assert.equal(j.kind, 'text')
+  assert.equal(j.result, HitResult.Great)
+  assert.equal(j.text, 'GREAT')
+  assertClose(j.x, text.position.x, '文字 x', 1e-12)
+  assertClose(j.y, text.position.y, '文字 y', 1e-12)
+  assertClose(j.scale, text.scale.x, '文字 scale.x', 1e-12)
+  assertClose(j.alpha, text.alpha, '文字 alpha', 1e-12)
+  assertClose(j.rotation, text.rotation, '文字 rotation', 1e-12)
+  const rings = judgementRings(stage)
+  assert.equal(j.rings.length, rings.length, '环爆的环数')
+  assert.equal(j.rings.length, 8, 'Great 有 8 个环')
+  for (let i = 0; i < rings.length; i++) {
+    assertClose(j.rings[i]!.alpha, rings[i]!.alpha, `环 ${i} alpha`, 1e-12)
+    assertClose(j.rings[i]!.x, rings[i]!.position.x, `环 ${i} x`, 1e-12)
+    assertClose(j.rings[i]!.y, rings[i]!.position.y, `环 ${i} y`, 1e-12)
+    assertClose(j.rings[i]!.widthPx, rings[i]!.width, `环 ${i} 外径`, 1e-12)
+  }
+  frameAt(c0.judgedAtMs! + 900)
+  assert.equal(feedbackHook().judgements.length, 0, '800 ms 之后判定不在场')
+})
+
+test('读数钩子 __owOsuFeedback：转盘 RPM 读数的文字、显隐、alpha；转盘不在场时 spinners 为空', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SPINNER)
+  const spinner = ruleset.spinnerStates[0]!
+  spinner.timeStartedMs = 2000
+  spinner.rpm = 123.7
+  const { number, label } = readoutAfterFirstRender(stage, renderer, ruleset, 2200)
+  const reading = feedbackHook()
+  assert.equal(reading.spinners.length, 1)
+  const sp = reading.spinners[0]!
+  assert.equal(sp.rpmText, number.text)
+  assert.equal(sp.rpmText, '123')
+  assert.equal(sp.labelText, label.text)
+  assert.equal(sp.rpmVisible, number.visible)
+  assertClose(sp.rpmAlpha, number.alpha, 'rpm alpha', 1e-12)
+  renderer.render(ruleset, 5000)
+  assert.equal(feedbackHook().spinners.length, 0, '转盘结束并淡出之后（4000 + 200 ms）没有读数')
+})
+
+test('读数钩子 __owOsuFeedback：跟随点的字段与 Pixi 节点一致', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_FOLLOW)
+  renderer.render(ruleset, 1500)
+  const reading = feedbackHook()
+  const followLayer = layerNamed(stage, 'osu-follow-points')
+  const sprites = followLayer.children.filter((c) => c.visible) as Sprite[]
+  assert.ok(sprites.length > 0, '1500 ms 处应有跟随点')
+  assert.equal(reading.followPoints.length, sprites.length)
+  for (const p of reading.followPoints) {
+    const hit = sprites.find((sp) => sp.position.x === p.x && sp.position.y === p.y)
+    assert.ok(hit, `读数里的点 (${p.x}, ${p.y}) 在 Pixi 里有对应的精灵`)
+    assertClose(p.alpha, hit!.alpha, '点 alpha', 1e-12)
+    assertClose(p.rotationDeg, (hit!.rotation * 180) / Math.PI, '点旋转', 1e-9)
+  }
+})
+
+test('读数钩子 __owOsuFeedback：滑条的跟随圈 scale / alpha、球位置、身体与部件的摇晃位移与 Pixi 节点一致', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SLIDER_TWO)
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  const D = circleDiameter(transform.scale)
+  const s = ruleset.sliderStates[0]!
+  s.trackingTransitions = [{ timeMs: 1000, tracking: true }]
+  const follow = followSpriteAt(stage, renderer, ruleset, 1075)
+  const reading = feedbackHook()
+  assert.equal(reading.sliders.length, 1)
+  const sr = reading.sliders[0]!
+  assertClose(sr.followAlpha, follow.alpha, '跟随圈 alpha', 1e-12)
+  assertClose(sr.followScale, follow.width / D, '跟随圈 scale = 直径 / 整圈直径', 1e-6)
+  assert.equal(sr.followVisible, follow.visible)
+  assertClose(sr.followScale, 1 + 1.4 * 0.7626953125, '按下后 75 ms 的跟随圈 scale（手算 1 + 1.4 × OutQuint(0.25)）', 1e-5)
+  const parts = sliderPartsOf(stage)
+  assertClose(sr.ballX, parts.ball.position.x, '球 x', 1e-12)
+  assertClose(sr.partsShakeX, parts.partsShake.position.x, '部件摇晃内层 x', 1e-12)
+})
