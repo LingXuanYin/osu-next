@@ -181,7 +181,7 @@ function compare(a: Transform, b: Transform): number {
   return a.start !== b.start ? a.start - b.start : a.id - b.id
 }
 
-/** TransformSequence：同一条链上的变换，`to` 与上一个并行，`then` 接在已有变换的末尾之后，`delay` 平移起点。 */
+/** TransformSequence：同一条链上的变换，`to` 与上一个并行，`andThen`（官方 `Then`）接在已有变换的末尾之后，`delay` 平移起点。 */
 class Sequence {
   readonly #engine: Engine
   #transforms: Transform[] = []
@@ -224,7 +224,8 @@ class Sequence {
     return this
   }
 
-  then(delay = 0): this {
+  /** 框架的 `Then`：起点接在已有变换的末尾之后。不叫 `then`——有 `then` 方法的对象会被当成 thenable，悬空 Promise 检查会把每条链当成漏 await。 */
+  andThen(delay = 0): this {
     this.#currentTime = Math.max(this.#currentTime, this.#lastEndTime) + delay
     return this
   }
@@ -370,7 +371,7 @@ export class LegacyCatchComboCounterModel {
     new Sequence(engine)
       .to(this.#rootAlpha, 0, 0, EASING_NONE)
       .to(this.#rootAlpha, 1, 0, EASING_NONE)
-      .then()
+      .andThen()
       .delay(1000)
       .to(this.#rootAlpha, 0, 300, EASING_NONE)
 
@@ -385,7 +386,7 @@ export class LegacyCatchComboCounterModel {
       .delay(250)
       .to(this.#counterScale, 1, 0, EASING_NONE)
       .to(this.#counterScale, 1.1, 60, EASING_NONE)
-      .then()
+      .andThen()
       .to(this.#counterScale, 1, 30, EASING_NONE)
 
     this.#explosionColour = hitColour
