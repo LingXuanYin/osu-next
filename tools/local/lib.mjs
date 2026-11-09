@@ -1,7 +1,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -154,10 +154,13 @@ export async function waitForHttp(url, timeoutMs = 30_000) {
 
 // 浏览器锁（2026-11-10，并行实现时加）：e2e.mjs、shot.mjs 构建完、起浏览器之前拿锁，
 // 整台机器同一时刻只有一个槽位在跑浏览器（计时敏感的用例在多个 Chromium 抢 CPU 时会假红）。
-// 锁文件放在 git 公共目录里，所有 worktree 共用一份。
-// 被占用时立即退出（退出码 75），不排队：排队的进程在 Bash 超时被掐断后会留成孤儿，过后拿到锁，替没人看的终端跑一遍。
+// 锁文件与排队登记放在 git 公共目录里，所有 worktree 共用一份。
+// 拿不到时立即退出（退出码 75），不在进程里等：等着的进程在 Bash 超时被掐断后会留成孤儿，过后拿到锁，替没人看的终端跑一遍。
 // 持锁的 PID 已不在时视为残留锁，直接接管。
+// 排队（同日）：谁先撞上谁拿，会把重试间隔长的槽位一直饿着（43q、43w 各等了 20–40 分钟）。
+// 每次尝试在 ow-browser-queue/<槽位> 登记首次排队的时刻；锁空出来时只有排在最前的能拿。10 分钟没再来的登记作废。
 export const LOCK_BUSY = 75
+const QUEUE_STALE_MS = 10 * 60_000
 
 function isAlive(pid) {
   try {
@@ -168,29 +171,63 @@ function isAlive(pid) {
   }
 }
 
+/** 登记（或刷新）本槽位，返回排在它前面、仍有效的槽位。 */
+function queueAhead(queueDir, slot) {
+  mkdirSync(queueDir, { recursive: true })
+  const now = Date.now()
+  let queuedAt = now
+  try {
+    queuedAt = JSON.parse(readFileSync(join(queueDir, slot), 'utf8')).queuedAt
+  } catch {
+    // 第一次来
+  }
+  writeFileSync(join(queueDir, slot), JSON.stringify({ queuedAt, seenAt: now }) + '\n')
+  const ahead = []
+  for (const name of readdirSync(queueDir)) {
+    if (name === slot) continue
+    let entry
+    try {
+      entry = JSON.parse(readFileSync(join(queueDir, name), 'utf8'))
+    } catch {
+      continue
+    }
+    if (now - entry.seenAt > QUEUE_STALE_MS) rmSync(join(queueDir, name), { force: true })
+    else if (entry.queuedAt < queuedAt || (entry.queuedAt === queuedAt && name < slot)) ahead.push({ name, queuedAt: entry.queuedAt })
+  }
+  return ahead.sort((a, b) => a.queuedAt - b.queuedAt).map((e) => e.name)
+}
+
 export function acquireBrowserLock(slot) {
-  const commonDir = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: REPO_ROOT, encoding: 'utf8' }).stdout.trim()
-  const lockPath = resolve(REPO_ROOT, commonDir, 'ow-browser.lock')
+  const commonDir = resolve(REPO_ROOT, spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: REPO_ROOT, encoding: 'utf8' }).stdout.trim())
+  const lockPath = join(commonDir, 'ow-browser.lock')
+  const queueDir = join(commonDir, 'ow-browser-queue')
+  const ahead = queueAhead(queueDir, slot)
+  const retry = '45 秒后重跑（源码自上次构建没改就加 --no-build）'
   for (;;) {
+    let holder = null
+    let age = Infinity
+    try {
+      age = Date.now() - statSync(lockPath).mtimeMs
+      holder = JSON.parse(readFileSync(lockPath, 'utf8'))
+    } catch {
+      // 没有锁，或对方刚建文件、还没写完（一分钟还读不出来才当残留）
+    }
+    const held = holder ? isAlive(holder.pid) : age < 60_000
+    if (held) {
+      const who = holder ? `槽位 ${holder.slot}（PID ${holder.pid}，自 ${holder.since}）` : '另一个槽位'
+      const queue = ahead.length ? `你前面还排着 ${ahead.join('、')}` : '你排在最前'
+      die(`[local ${slot}] 浏览器锁被${who}占用；${queue}。${retry}。`, LOCK_BUSY)
+    }
+    if (ahead.length) die(`[local ${slot}] 浏览器锁空着，但 ${ahead.join('、')} 排在你前面，先让它跑。${retry}。`, LOCK_BUSY)
+    if (age !== Infinity) rmSync(lockPath, { force: true })
     try {
       writeFileSync(lockPath, JSON.stringify({ slot, pid: process.pid, since: new Date().toISOString() }) + '\n', { flag: 'wx' })
       break
     } catch (err) {
       if (err.code !== 'EEXIST') throw err
     }
-    let holder = null
-    try {
-      holder = JSON.parse(readFileSync(lockPath, 'utf8'))
-    } catch {
-      // 对方刚建文件、还没写完；一分钟还读不出来才当残留
-    }
-    const fresh = holder ? isAlive(holder.pid) : Date.now() - statSync(lockPath).mtimeMs < 60_000
-    if (fresh) {
-      const who = holder ? `槽位 ${holder.slot}（PID ${holder.pid}，自 ${holder.since}）` : '另一个槽位'
-      die(`[local ${slot}] 浏览器锁被${who}占用，过几分钟再跑。锁文件：${lockPath}`, LOCK_BUSY)
-    }
-    rmSync(lockPath, { force: true })
   }
+  rmSync(join(queueDir, slot), { force: true })
   console.log(`[local ${slot}] 拿到浏览器锁 ${lockPath}`)
   process.on('exit', () => {
     try {
