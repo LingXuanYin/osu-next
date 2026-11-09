@@ -30,7 +30,8 @@ export function taikoKat(): string {
 export function taikoRollBody(): string {
   const h = 96
   const w = 2 * h
-  const body = roundedRect(0, 0, w, h, h / 2, { fill: TINT_BASE[2], fillOpacity: 0.9 })
+  // 18b（D240）：满白不透明——ruleset 按官方色值（#eeaa00 / #cc6600）tint，底图必须是 TINT_BASE[0] 才显出那个色本身（原 70% 灰 × 0.9 把它压暗）。
+  const body = roundedRect(0, 0, w, h, h / 2, { fill: TINT_BASE[0] })
   return svgDataUri(w, h, body)
 }
 
