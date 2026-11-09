@@ -51,6 +51,14 @@ test('visibilityConfigFor：taiko 不读 AR；空谱面为 0', () => {
   assert.equal(visibilityConfigFor('mania', ['FI'], map([], 5, [])).gameplayStartTimeMs, 0)
 })
 
+test('32d 2a：首个物件增强可见从设置传入——传 false 时配置里是 false；传 true 与不传都是 true（官方默认，OsuConfigManager.cs:162）', () => {
+  const off = visibilityConfigFor('osu', ['HD'], map([5000], 9, []), { increaseFirstObjectVisibility: false })
+  assert.equal(off.increaseFirstObjectVisibility, false)
+  const on = visibilityConfigFor('osu', ['HD'], map([5000], 9, []), { increaseFirstObjectVisibility: true })
+  assert.equal(on.increaseFirstObjectVisibility, true)
+  assert.equal(visibilityConfigFor('osu', ['HD'], map([5000], 9, [])).increaseFirstObjectVisibility, true)
+})
+
 test('NO_VISIBILITY：四类 mod 全关，没有休息段、没有游玩开始时刻', () => {
   assert.equal(NO_VISIBILITY.hidden, false)
   assert.equal(NO_VISIBILITY.flashlight, null)
