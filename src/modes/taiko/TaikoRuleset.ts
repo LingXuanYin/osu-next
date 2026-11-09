@@ -30,6 +30,7 @@
 
 import type { Beatmap, HitSample, HitSampleName } from '../../beatmap/types.ts'
 import { convertTaikoBeatmap, type TaikoObjectDef, type TaikoHitType } from './convert.ts'
+import { applyTaikoSwap } from './taikoSwap.ts'
 import { odToTaikoHitWindows, SECOND_HIT_WINDOW_MS, type TaikoHitWindowsMs } from './hitWindows.ts'
 import { createMostValidObjectState, getMostValidObjectIndex, resetMostValidObjectState, type MostValidObjectState } from '../../audio/mostValidObject.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
@@ -231,13 +232,16 @@ export class TaikoRuleset implements ModeRuleset {
     // `HitObject.cs:161` 用 ApplyDefaults 收到的改后 OD）、HP（`TaikoHealthProcessor.cs:71-72`）、
     // 滚动速度与鼓卷 tick 间距（`convert.ts` 内部）——读 `beatmap.difficulty`（调用方已烤好的可玩谱面）。
     this.windows = odToTaikoHitWindows(beatmap.difficulty.overallDifficulty)
-    const converted = convertTaikoBeatmap(beatmap, { rawDifficulty: options?.rawDifficulty ?? beatmap.difficulty })
+    // 22k：CS 是纯显示（`TaikoModConstantSpeed.cs:23-27`），转谱时把全谱滚速定成一个值；SW 是转谱之后的物件变换（`TaikoModSwap.cs:26-35`）。
+    const mods = options?.mods ?? []
+    const converted = convertTaikoBeatmap(beatmap, { rawDifficulty: options?.rawDifficulty ?? beatmap.difficulty, constantSpeed: mods.includes('CS') })
+    const convertedObjects = mods.includes('SW') ? applyTaikoSwap(converted.objects) : converted.objects
 
     const objects: TaikoObjectState[] = []
     const descriptors: JudgementDescriptor[] = []
     let index = 0
 
-    for (const def of converted.objects) {
+    for (const def of convertedObjects) {
       if (def.kind === 'hit') {
         objects.push({
           kind: 'hit',

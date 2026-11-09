@@ -10,21 +10,64 @@ import { CORE_MODS, EXCLUSION_GROUPS, coreModsForRuleset, toggleCoreMod } from '
 // 期望值在这里独立手写（不 import 产品代码当期望值）；官方出处见 `catalogue.ts` 的 `CORE_MODS` 注释。
 // mania 的 HD/FI/CO/FL 互斥与 HD+FL 共存的用例在 `challengeCatalogue.test.mts`（它们走 `toggleModWithGroups`）。
 
-test('核心集恰好是十六个已接线的 mod（23b 增 WU/WD/AS；22h 增 FI/HD/CO/FL；22e 增 NF/SD/PF），没有混进未接线 mod', () => {
+test('核心集恰好是二十一个已接线的 mod（23b 增 WU/WD/AS；22h 增 FI/HD/CO/FL；22e 增 NF/SD/PF；22k 增 CS/HO/IN/NR/SW），没有混进未接线 mod', () => {
   const acronyms = CORE_MODS.map((m) => m.acronym).sort()
-  assert.deepEqual(acronyms, ['AS', 'CO', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'])
+  assert.deepEqual(acronyms, ['AS', 'CO', 'CS', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'NC', 'NF', 'NR', 'PF', 'SD', 'SW', 'WD', 'WU'])
 })
 
 
-test('coreModsForRuleset：mania 返回全部十六个；osu!/taiko 去掉 FI、CO（只在 mania 注册）；catch 再去掉 AS（官方没有注册 ModAdaptiveSpeed）', () => {
+test('coreModsForRuleset：mania 去掉 SW；osu! 去掉 FI、CO 与 22k 的五个；taiko 再加回 CS、SW；catch 再去掉 AS（官方没有注册 ModAdaptiveSpeed）', () => {
   assert.deepEqual(
     coreModsForRuleset('mania').map((m) => m.acronym).sort(),
-    ['AS', 'CO', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'],
+    ['AS', 'CO', 'CS', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'NC', 'NF', 'NR', 'PF', 'SD', 'WD', 'WU'],
   )
-  for (const mode of ['osu', 'taiko'] as const) {
-    assert.deepEqual(coreModsForRuleset(mode).map((m) => m.acronym).sort(), ['AS', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'], mode)
-  }
+  assert.deepEqual(coreModsForRuleset('osu').map((m) => m.acronym).sort(), ['AS', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'])
+  assert.deepEqual(coreModsForRuleset('taiko').map((m) => m.acronym).sort(), ['AS', 'CS', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'SW', 'WD', 'WU'])
   assert.deepEqual(coreModsForRuleset('catch').map((m) => m.acronym).sort(), ['DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'])
+})
+
+// ---- 22k：taiko 与 mania 的专属 mod ------------------------------------------------------------------------------
+// 官方注册（`pinned-b11b274d`）：`ManiaRuleset.cs:233-239`（减难 EZ、NF、HT/DC、NR）、`:251-261`（转换 …、IN、CS、HO、…）；
+// `TaikoRuleset.cs:129-155`（转换 RD、DA、CL、SW、SG、CS）。NR 是 DifficultyReduction（`ManiaModNoRelease.cs:31`），其余五个 Conversion
+// （`ManiaModHoldOff.cs:28`、`ManiaModInvert.cs:28`、`ManiaModConstantSpeed.cs:25`、`TaikoModSwap.cs:22`、`TaikoModConstantSpeed.cs:21`）。
+
+test('22k 面板：NR、HO、IN 只在 mania；SW 只在 taiko；CS 在 taiko 与 mania 各有一个，osu!、catch 没有', () => {
+  for (const mode of ['osu', 'taiko', 'catch', 'mania'] as const) {
+    const acronyms = coreModsForRuleset(mode).map((m) => m.acronym)
+    for (const acronym of ['NR', 'HO', 'IN']) assert.equal(acronyms.includes(acronym), mode === 'mania', `${mode} 的 ${acronym}`)
+    assert.equal(acronyms.includes('SW'), mode === 'taiko', `${mode} 的 SW`)
+    assert.equal(acronyms.includes('CS'), mode === 'taiko' || mode === 'mania', `${mode} 的 CS`)
+  }
+})
+
+test('22k 两个 CS：每个模式的面板里恰好一个 CS，名字与类型取官方（两个官方类的 Name、Acronym、Type 逐字相同）；osu!、catch 的面板里没有（换模式时选中的 CS 被丢掉）', () => {
+  for (const mode of ['taiko', 'mania'] as const) {
+    const cs = coreModsForRuleset(mode).filter((m) => m.acronym === 'CS')
+    assert.equal(cs.length, 1, `${mode} 面板里的 CS 个数`)
+    assert.equal(cs[0]!.name, 'Constant Speed')
+    assert.equal(cs[0]!.type, 'Conversion')
+    assert.equal(cs[0]!.classicHotkey, null)
+  }
+  for (const mode of ['osu', 'catch'] as const) assert.equal(coreModsForRuleset(mode).some((m) => m.acronym === 'CS'), false)
+})
+
+test('22k 类型与面板顺序照官方 GetModsFor：NR 在减难里排 EZ、NF、HT、DC 之后；Conversion 里 SW、IN、CS、HO', () => {
+  const byAcronym = new Map(CORE_MODS.map((m) => [m.acronym, m]))
+  assert.equal(byAcronym.get('NR')!.type, 'DifficultyReduction')
+  for (const acronym of ['HO', 'IN', 'CS', 'SW']) assert.equal(byAcronym.get(acronym)!.type, 'Conversion', acronym)
+  const order = CORE_MODS.map((m) => m.acronym)
+  assert.ok(order.indexOf('NR') > order.indexOf('DC'), 'NR 在 DC 之后')
+  assert.ok(order.indexOf('IN') < order.indexOf('CS') && order.indexOf('CS') < order.indexOf('HO'), 'mania 转换栏顺序 IN、CS、HO')
+  for (const acronym of ['NR', 'HO', 'IN', 'CS', 'SW']) assert.equal(byAcronym.get(acronym)!.classicHotkey, null, `${acronym} 在 classic 热键表里没有键（ClassicModHotkeyHandler.cs:17-27）`)
+})
+
+test('22k 互斥：HO、IN、NR 两两互斥（官方 IncompatibleMods 双向声明）；CS、SW 不与它们成组', () => {
+  assert.deepEqual(toggleCoreMod(['HO'], 'IN'), ['IN'])
+  assert.deepEqual(toggleCoreMod(['IN'], 'NR'), ['NR'])
+  assert.deepEqual(toggleCoreMod(['NR'], 'HO'), ['HO'])
+  assert.deepEqual(toggleCoreMod(['HO', 'CS'], 'NR').sort(), ['CS', 'NR'], '选 NR 只顶掉 HO，CS 保留')
+  assert.deepEqual(toggleCoreMod(['SW'], 'HR').sort(), ['HR', 'SW'])
+  assert.deepEqual(toggleCoreMod(['NR'], 'EZ').sort(), ['EZ', 'NR'], 'NR 与 EZ、NF 不互斥')
 })
 
 
@@ -79,11 +122,12 @@ test('toggleCoreMod：选了 WD 再点 AS，WD 自动取消', () => {
   assert.deepEqual(toggleCoreMod(['WD'], 'AS'), ['AS'])
 })
 
-test('EXCLUSION_GROUPS 覆盖三簇：难度反向 EZ/HR、速率整簇 DT/HT/NC/DC/WU/WD/AS（23b 号票扩容）、失败条件 NF/SD/PF（22e 号票）', () => {
-  assert.equal(EXCLUSION_GROUPS.length, 3)
+test('EXCLUSION_GROUPS 覆盖四簇：难度反向 EZ/HR、速率整簇 DT/HT/NC/DC/WU/WD/AS（23b 号票扩容）、失败条件 NF/SD/PF（22e 号票）、mania 长条类 HO/IN/NR（22k）', () => {
+  assert.equal(EXCLUSION_GROUPS.length, 4)
   assert.deepEqual([...EXCLUSION_GROUPS[0]!].sort(), ['EZ', 'HR'])
   assert.deepEqual([...EXCLUSION_GROUPS[1]!].sort(), ['AS', 'DC', 'DT', 'HT', 'NC', 'WD', 'WU'])
   assert.deepEqual([...EXCLUSION_GROUPS[2]!].sort(), ['NF', 'PF', 'SD'])
+  assert.deepEqual([...EXCLUSION_GROUPS[3]!].sort(), ['HO', 'IN', 'NR'])
 })
 
 test('22e 面板顺序照官方 GetModsFor：减难 EZ、NF；加难 HR、SD、PF（SD 在 PF 前）', () => {
