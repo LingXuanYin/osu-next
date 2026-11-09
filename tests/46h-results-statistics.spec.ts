@@ -21,6 +21,9 @@ import { taikoSwellMap } from './helpers/results46h'
 
 const ROUND_TIMEOUT_MS = 180_000
 
+/** 软断言：同一条用例里的几处断言各自独立报告（第二阶段的拔线一次拔多根，各根瞄准同一用例里不同的断言）。 */
+const sx = expect.configure({ soft: true })
+
 /** 从真实入口进结算页：选歌页导入谱面，点第一个难度开局（与 46e 同一条路径）。 */
 async function importAndStart(page: Page, name: string, osz: Buffer): Promise<void> {
   await installTrackTimeCapture(page)
@@ -108,12 +111,12 @@ async function expectRulesetRows(
   page: Page,
   rules: { second: readonly string[]; thirdAllowed: readonly string[]; absent: readonly string[] },
 ): Promise<void> {
-  expect(await breakdownRowSlugs(page, 0), '第二行：不高于 Perfect 的基础判定，顺序与官方 GetStatisticsForDisplay 一致').toEqual(rules.second)
+  sx(await breakdownRowSlugs(page, 0), '第二行：不高于 Perfect 的基础判定，顺序与官方 GetStatisticsForDisplay 一致').toEqual(rules.second)
   for (const slug of await breakdownRowSlugs(page, 1)) {
-    expect(rules.thirdAllowed, `第三行出现了本模式不该有的项：${slug}`).toContain(slug)
+    sx(rules.thirdAllowed, `第三行出现了本模式不该有的项：${slug}`).toContain(slug)
   }
   for (const slug of rules.absent) {
-    await expect(page.getByTestId(`results-breakdown-row-${slug}`), `${slug} 不属于本模式，不应出现`).toHaveCount(0)
+    await sx(page.getByTestId(`results-breakdown-row-${slug}`), `${slug} 不属于本模式，不应出现`).toHaveCount(0)
   }
 }
 
@@ -125,18 +128,18 @@ test('osu（滑条一局，全中）：三行的项目、顺序、标题与数�
 
   // 第一行：准确率、最大连击两项（官方第一行还有 pp，本站不做 pp，那一格不放任何替代项：没有「判定次数」，也没有占位）。
   const firstRow = page.locator('[data-testid="results-stats"] > .stat-row').first()
-  await expect(firstRow.locator('.stat-header')).toHaveText(['准确率', '最大连击'])
-  await expect(firstRow.locator('.stat'), '第一行只有两项，pp 的格不放任何东西').toHaveCount(2)
-  await expect(page.getByTestId('results-judged'), '「判定次数」一项已删').toHaveCount(0)
-  await expect(page.getByTestId('results-stats'), '没有 pp 的占位').not.toContainText(/pp/i)
+  await sx(firstRow.locator('.stat-header')).toHaveText(['准确率', '最大连击'])
+  await sx(firstRow.locator('.stat'), '第一行只有两项，pp 的格不放任何东西').toHaveCount(2)
+  await sx(page.getByTestId('results-judged'), '「判定次数」一项已删').toHaveCount(0)
+  await sx(page.getByTestId('results-stats'), '没有 pp 的占位').not.toContainText(/pp/i)
   // 判定明细面板、进度条、百分比、「判定明细」标题都没有了（官方成绩面板与点开后的统计页都没有逐判定的进度条或占比）；计数仍由 `results-breakdown-count-*` 读到。
-  await expect(page.locator('[data-testid^="results-breakdown-percent-"]'), '没有百分比').toHaveCount(0)
-  await expect(page.locator('[class*="breakdown-bar"]'), '没有进度条').toHaveCount(0)
-  await expect(page.getByRole('heading', { name: '判定明细' }), '没有「判定明细」标题').toHaveCount(0)
-  await expect(page.getByTestId('results-breakdown-count-great'), '判定计数仍可由既有 testid 读到').toHaveText(/^\d+$/)
-  await expect(page.getByTestId('results-accuracy')).toHaveText(/^\d{1,3}\.\d{2}%$/)
+  await sx(page.locator('[data-testid^="results-breakdown-percent-"]'), '没有百分比').toHaveCount(0)
+  await sx(page.locator('[class*="breakdown-bar"]'), '没有进度条').toHaveCount(0)
+  await sx(page.getByRole('heading', { name: '判定明细' }), '没有「判定明细」标题').toHaveCount(0)
+  await sx(page.getByTestId('results-breakdown-count-great'), '判定计数仍可由既有 testid 读到').toHaveText(/^\d+$/)
+  await sx(page.getByTestId('results-accuracy')).toHaveText(/^\d{1,3}\.\d{2}%$/)
   // 最大连击写成「连击/满数」（官方 `ComboStatistic` 走 `CounterStatistic`，`CounterStatistic.cs:64` 的 `/{maxCount}` 不留空格）。
-  await expect(page.getByTestId('results-max-combo')).toHaveText(/^\d+\/\d+$/)
+  await sx(page.getByTestId('results-max-combo')).toHaveText(/^\d+\/\d+$/)
 
   // 第二、三行：osu 的基础判定；第三行的滑条大 tick、滑条尾带满数（各 1 个，全中）。
   await expectRulesetRows(page, {
@@ -144,28 +147,28 @@ test('osu（滑条一局，全中）：三行的项目、顺序、标题与数�
     thirdAllowed: ['large-tick-hit', 'slider-tail-hit'],
     absent: ['perfect', 'good', 'small-tick-hit', 'large-bonus', 'small-bonus'],
   })
-  expect(await breakdownRowSlugs(page, 1), '第三行：滑条大 tick 与滑条尾（满数各为 1）').toEqual(['large-tick-hit', 'slider-tail-hit'])
-  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1/1')
-  await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1/1')
+  sx(await breakdownRowSlugs(page, 1), '第三行：滑条大 tick 与滑条尾（满数各为 1）').toEqual(['large-tick-hit', 'slider-tail-hit'])
+  await sx(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1/1')
+  await sx(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1/1')
 
   // 标题：判定结果用短标签（大写）；滑条项用官方显示名（`OsuRuleset` 的覆写，大写显示）。
-  await expect(page.getByTestId('results-breakdown-row-great').locator('.stat-header')).toHaveText('GREAT')
-  await expect(page.getByTestId('results-breakdown-row-large-tick-hit').locator('.stat-header')).toHaveText('SLIDER TICK')
-  await expect(page.getByTestId('results-breakdown-row-slider-tail-hit').locator('.stat-header')).toHaveText('SLIDER END')
+  await sx(page.getByTestId('results-breakdown-row-great').locator('.stat-header')).toHaveText('GREAT')
+  await sx(page.getByTestId('results-breakdown-row-large-tick-hit').locator('.stat-header')).toHaveText('SLIDER TICK')
+  await sx(page.getByTestId('results-breakdown-row-slider-tail-hit').locator('.stat-header')).toHaveText('SLIDER END')
 
   // 判定标题色（官方 `OsuColour.ForHitResult`，`OsuColour.cs:114-145`）：tick 与滑条尾同 Great 档。
   const greatColour = await resolvedColour(page, '--judgement-great')
-  expect(await colourOf(page, 'results-breakdown-row-great', '.stat-header'), 'Great 标题色走 --judgement-great').toBe(greatColour)
-  expect(await colourOf(page, 'results-breakdown-row-large-tick-hit', '.stat-header'), '滑条 tick 标题色同 Great').toBe(greatColour)
-  expect(await colourOf(page, 'results-breakdown-row-slider-tail-hit', '.stat-header'), '滑条尾标题色同 Great').toBe(greatColour)
+  sx(await colourOf(page, 'results-breakdown-row-great', '.stat-header'), 'Great 标题色走 --judgement-great').toBe(greatColour)
+  sx(await colourOf(page, 'results-breakdown-row-large-tick-hit', '.stat-header'), '滑条 tick 标题色同 Great').toBe(greatColour)
+  sx(await colourOf(page, 'results-breakdown-row-slider-tail-hit', '.stat-header'), '滑条尾标题色同 Great').toBe(greatColour)
 
   // 全中：连击等于本局可达的最大连击，PERFECT 标记淡入（2150 ms 起、50 ms 淡入）。
-  await expect(page.getByTestId('results-max-combo-perfect')).toHaveText('PERFECT')
-  await expect.poll(() => opacityOf(page, 'results-max-combo-perfect'), { timeout: 15_000 }).toBe('1')
+  await sx(page.getByTestId('results-max-combo-perfect')).toHaveText('PERFECT')
+  await sx.poll(() => opacityOf(page, 'results-max-combo-perfect'), { timeout: 15_000 }).toBe('1')
   // PERFECT 与数值垂直居中（官方两者都是 `CentreLeft`，`ComboStatistic.cs:56-61`）：两者的中线差在 1 px 内。
-  expect(await midlineGap(page, 'results-max-combo', 'results-max-combo-perfect'), 'PERFECT 与数值的中线差').toBeLessThanOrEqual(1)
+  sx(await midlineGap(page, 'results-max-combo', 'results-max-combo-perfect'), 'PERFECT 与数值的中线差').toBeLessThanOrEqual(1)
 
-  expect(errors, '页面报错').toEqual([])
+  sx(errors, '页面报错').toEqual([])
   // 拔线：`src/screens/results/statisticGrid.ts` 的 `splitStatisticRows` 里 `<=` 改成 `>`（Great 等基础判定落到第三行）：第二行断言红。
   //       `src/screens/resultsBreakdown.ts` 的 osu 显示名覆写 `SliderTailHit` 的 'slider end' 改成 'slider tail'：滑条尾的标题断言红。
   //       `src/screens/Results.svelte` 的 `results-breakdown` 容器里加回 `<h2>判定明细</h2>`：「没有判定明细标题」断言红。
@@ -181,7 +184,7 @@ test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌
   await playSliderRound(page, 'none')
 
   // 连击不等于可达连击：PERFECT 不出现（`statisticGrid.ts:44-48`）。
-  await expect(page.getByTestId('results-max-combo-perfect')).toHaveCount(0)
+  await sx(page.getByTestId('results-max-combo-perfect'), '连击不等于可达连击：PERFECT 不出现').toHaveCount(0)
 
   // 标题小牌的计算样式（`StatisticDisplay.cs:48-68`：高 12、圆角、底色走令牌、12 SemiBold、居中）。
   const header = page.locator('[data-testid="results-stats"] > .stat-row').first().locator('.stat-header').first()
@@ -189,12 +192,12 @@ test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌
     const cs = getComputedStyle(el)
     return { height: cs.height, fontSize: cs.fontSize, fontWeight: cs.fontWeight, background: cs.backgroundColor, textAlign: cs.textAlign, radius: cs.borderTopLeftRadius }
   })
-  expect(style.height, '标题小牌高 12').toBe('12px')
-  expect(style.fontSize, '标题小牌字号 12').toBe('12px')
-  expect(style.fontWeight, '标题小牌 SemiBold（令牌 --font-weight-semibold = 600）').toBe('600')
-  expect(style.textAlign, '标题居中').toBe('center')
-  expect(style.background, '底色不是透明（走令牌 --stat-title-bg）').not.toBe('rgba(0, 0, 0, 0)')
-  expect(Number.parseFloat(style.radius), '标题小牌是全圆角（半径不小于高的一半）').toBeGreaterThanOrEqual(6)
+  sx(style.height, '标题小牌高 12').toBe('12px')
+  sx(style.fontSize, '标题小牌字号 12').toBe('12px')
+  sx(style.fontWeight, '标题小牌 SemiBold（令牌 --font-weight-semibold = 600）').toBe('600')
+  sx(style.textAlign, '标题居中').toBe('center')
+  sx(style.background, '底色不是透明（走令牌 --stat-title-bg）').not.toBe('rgba(0, 0, 0, 0)')
+  sx(Number.parseFloat(style.radius), '标题小牌是全圆角（半径不小于高的一半）').toBeGreaterThanOrEqual(6)
 
   // 数值字号 20、字距 −2；满数字号 12、字距 −2（`StatisticCounter.cs:21-22`、`CounterStatistic.cs:62-63`）。
   const valueStyle = await page.getByTestId('results-max-combo').evaluate((el) => {
@@ -203,16 +206,16 @@ test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌
     const mcs = max === null ? null : getComputedStyle(max)
     return { size: cs.fontSize, spacing: cs.letterSpacing, maxSize: mcs?.fontSize ?? null, maxSpacing: mcs?.letterSpacing ?? null, maxText: max?.textContent ?? null }
   })
-  expect(valueStyle.size, '数值字号 20').toBe('20px')
-  expect(valueStyle.spacing, '数值字距 −2').toBe('-2px')
-  expect(valueStyle.maxSize, '满数字号 12').toBe('12px')
-  expect(valueStyle.maxSpacing, '满数字距 −2').toBe('-2px')
-  expect(valueStyle.maxText, '满数写成「/N」，斜杠与数字之间没有空格').toMatch(/^\/\d+$/)
+  sx(valueStyle.size, '数值字号 20').toBe('20px')
+  sx(valueStyle.spacing, '数值字距 −2').toBe('-2px')
+  sx(valueStyle.maxSize, '满数字号 12').toBe('12px')
+  sx(valueStyle.maxSpacing, '满数字距 −2').toBe('-2px')
+  sx(valueStyle.maxText, '满数写成「/N」，斜杠与数字之间没有空格').toMatch(/^\/\d+$/)
 
   // 数值只淡入、文本从第一帧起就是终值：未播时间线（不按键也播，但 `playTimeline` 为真）的数值不透明度终态为 1。
-  await expect.poll(() => opacityOf(page, 'results-accuracy'), { timeout: 15_000 }).toBe('1')
+  await sx.poll(() => opacityOf(page, 'results-accuracy'), { timeout: 15_000 }).toBe('1')
 
-  expect(errors, '页面报错').toEqual([])
+  sx(errors, '页面报错').toEqual([])
   // 拔线：`src/screens/results/StatisticDisplay.svelte` 的 `.stat-header` 的 `height: 12px` 改成 `14px`：标题小牌高度断言红。
   //       同一处 `border-radius: 999px` 改成 `2px`：全圆角断言红。`.stat-value` 的 `font-size: 20px` 改成 `18px`、`letter-spacing: -2px` 改成 `0`：数值字号、字距断言红；
   //       `.stat-max` 的 `font-size: 12px` 改成 `10px`：满数字号断言红。
@@ -224,38 +227,38 @@ test('taiko（不按键，谱面只有 swell，见 results46h.ts）：第二行�
   const errors = collectPageErrors(page)
   await installPerfectTimingProbe(page)
   await importAndStart(page, '46h-taiko.osz', taikoSwellMap(946303).osz)
-  await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
+  await sx(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
 
   // 0 = 0：摇铃的判定是 LargeBonus，不影响连击，可达连击为 0、最大连击也为 0。满数一栏照官方显示（`CounterStatistic.cs:56-65` 只在满数为空时才省略），
   // 出现条件只有 `combo == maxCombo`（`ComboStatistic.cs:33`），所以同时亮 PERFECT。
-  await expect(page.getByTestId('results-max-combo'), '可达连击为 0 时满数一栏照样显示').toHaveText('0/0')
-  await expect(page.getByTestId('results-max-combo')).toHaveAttribute('data-count', '0')
-  await expect(page.getByTestId('results-max-combo')).toHaveAttribute('data-max', '0')
-  await expect(page.getByTestId('results-max-combo-perfect'), '0 = 0 也亮 PERFECT').toHaveText('PERFECT')
-  await expect.poll(() => opacityOf(page, 'results-max-combo-perfect'), { timeout: 15_000 }).toBe('1')
-  expect(await midlineGap(page, 'results-max-combo', 'results-max-combo-perfect'), 'PERFECT 与数值的中线差').toBeLessThanOrEqual(1)
+  await sx(page.getByTestId('results-max-combo'), '可达连击为 0 时满数一栏照样显示').toHaveText('0/0')
+  await sx(page.getByTestId('results-max-combo')).toHaveAttribute('data-count', '0')
+  await sx(page.getByTestId('results-max-combo')).toHaveAttribute('data-max', '0')
+  await sx(page.getByTestId('results-max-combo-perfect'), '0 = 0 也亮 PERFECT').toHaveText('PERFECT')
+  await sx.poll(() => opacityOf(page, 'results-max-combo-perfect'), { timeout: 15_000 }).toBe('1')
+  sx(await midlineGap(page, 'results-max-combo', 'results-max-combo-perfect'), 'PERFECT 与数值的中线差').toBeLessThanOrEqual(1)
 
   // 时刻：PERFECT 在这一项（数值）开始淡入之后 1500 ms 起淡入（`ComboStatistic.cs:42-43`）。rAF 约 32 fps，留余量。
   const seen = await page.evaluate(() => (window as unknown as { __owPerfectTiming: { value: number | null; perfect: number | null } }).__owPerfectTiming)
-  expect(seen.value, '探针应当记到数值开始淡入').not.toBeNull()
-  expect(seen.perfect, '探针应当记到 PERFECT 开始淡入').not.toBeNull()
+  sx(seen.value, '探针应当记到数值开始淡入').not.toBeNull()
+  sx(seen.perfect, '探针应当记到 PERFECT 开始淡入').not.toBeNull()
   const gapMs = seen.perfect! - seen.value!
-  expect(gapMs, `PERFECT 比数值晚 ${gapMs.toFixed(0)} ms 开始淡入，应当约 1500 ms`).toBeGreaterThanOrEqual(1400)
-  expect(gapMs, `PERFECT 比数值晚 ${gapMs.toFixed(0)} ms 开始淡入，应当约 1500 ms`).toBeLessThanOrEqual(1650)
+  sx(gapMs, `PERFECT 比数值晚 ${gapMs.toFixed(0)} ms 开始淡入，应当约 1500 ms`).toBeGreaterThanOrEqual(1400)
+  sx(gapMs, `PERFECT 比数值晚 ${gapMs.toFixed(0)} ms 开始淡入，应当约 1500 ms`).toBeLessThanOrEqual(1650)
 
   // 判定标题色：bonus 同 Perfect 档（`OsuColour.ForHitResult` 的 default 一支）。
-  await expect(page.getByTestId('results-breakdown-row-large-bonus')).toBeVisible()
-  expect(await colourOf(page, 'results-breakdown-row-large-bonus', '.stat-header'), 'bonus 标题色同 Perfect 档').toBe(await resolvedColour(page, '--judgement-perfect'))
-  expect(await colourOf(page, 'results-breakdown-row-great', '.stat-header'), 'Great 标题色走 --judgement-great').toBe(await resolvedColour(page, '--judgement-great'))
+  await sx(page.getByTestId('results-breakdown-row-large-bonus')).toBeVisible()
+  sx(await colourOf(page, 'results-breakdown-row-large-bonus', '.stat-header'), 'bonus 标题色同 Perfect 档').toBe(await resolvedColour(page, '--judgement-perfect'))
+  sx(await colourOf(page, 'results-breakdown-row-great', '.stat-header'), 'Great 标题色走 --judgement-great').toBe(await resolvedColour(page, '--judgement-great'))
 
   await expectRulesetRows(page, {
     second: ['great', 'ok', 'miss'],
     thirdAllowed: ['small-bonus', 'large-bonus'],
     absent: ['perfect', 'good', 'meh', 'large-tick-hit', 'small-tick-hit', 'slider-tail-hit'],
   })
-  await expect(page.getByTestId('results-breakdown-row-miss').locator('.stat-header')).toHaveText('MISS')
+  await sx(page.getByTestId('results-breakdown-row-miss').locator('.stat-header')).toHaveText('MISS')
 
-  expect(errors, '页面报错').toEqual([])
+  sx(errors, '页面报错').toEqual([])
   // 拔线：`src/screens/resultsBreakdown.ts` 的 taiko 的 `VALID_RESULTS` 去掉 `HitResult.Ok`：第二行少 OK，本用例第二行断言红。
   //       `src/screens/results/statisticGrid.ts` 的 `isComboPerfect` 里加回守卫 `max > 0 &&`：0 = 0 不亮 PERFECT，本用例的 PERFECT 断言红。
   //       同文件 `comboMaxCount` 改成 `max > 0 ? max : undefined`（可达连击为 0 时没有满数）：「0/0」断言红。
@@ -385,17 +388,17 @@ test('1280×720：三行统计与游玩日期的下缘都在底栏上缘之上�
   const bar = await page.getByTestId('results-bottom-bar').boundingBox()
   const stats = await page.getByTestId('results-stats').boundingBox()
   const played = await page.getByTestId('results-played-on').boundingBox()
-  expect(bar, '底栏应可见').not.toBeNull()
-  expect(stats, '统计网格应可见').not.toBeNull()
-  expect(played, '游玩日期应可见').not.toBeNull()
-  expect(stats!.y + stats!.height, '三行统计的下缘应在底栏上缘之上').toBeLessThanOrEqual(bar!.y)
-  expect(played!.y + played!.height, '游玩日期的下缘应在底栏上缘之上').toBeLessThanOrEqual(bar!.y)
+  sx(bar, '底栏应可见').not.toBeNull()
+  sx(stats, '统计网格应可见').not.toBeNull()
+  sx(played, '游玩日期应可见').not.toBeNull()
+  sx(stats!.y + stats!.height, '三行统计的下缘应在底栏上缘之上').toBeLessThanOrEqual(bar!.y)
+  sx(played!.y + played!.height, '游玩日期的下缘应在底栏上缘之上').toBeLessThanOrEqual(bar!.y)
 
   // 上面的下缘是未滚动时的位置（进结算页时 scrollTop 为 0）。卡片之后的统计区（判定分布、热力图）本来就要滚动，这里不断言整页不滚。
   const scrollTop = await page.getByTestId('results-scroll').evaluate((el) => el.scrollTop)
-  expect(scrollTop, '进结算页时未滚动').toBe(0)
+  sx(scrollTop, '进结算页时未滚动').toBe(0)
 
-  expect(errors, '页面报错').toEqual([])
+  sx(errors, '页面报错').toEqual([])
   // 拔线：`src/screens/Results.svelte` 的 `.stat-grid` 的 `margin: 20px auto 0.5rem` 改成 `margin: 200px auto 0.5rem`：统计下缘越过底栏，本用例红。
   //       同理把 `.played-on` 的 `margin: 0.5rem 0 0` 改成 `margin: 400px 0 0`：日期的下缘越过底栏，本用例红。
 })
