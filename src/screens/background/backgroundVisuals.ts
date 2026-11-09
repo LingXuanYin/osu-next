@@ -165,3 +165,42 @@ export function videoShouldPlay(isPlaying: boolean, trackTimeMs: number, videoOf
   if (!isPlaying || ended) return false
   return trackTimeMs - videoOffsetMs >= 0
 }
+
+// ---- 43q 段 0：选歌页背景的数值 ----------------------------------------------------------------------------------------
+// 官方 `osu.Game/Screens/Select/SongSelect.cs` 的 `updateBackgroundDim()`（:841-854）：选歌页忽略用户的压暗与模糊
+// 等级（`IgnoreUserSettings = true`，:844）；压暗固定 `DimWhenUserSettingsIgnored = 0.1f`（:846）；模糊 = 设置开关
+// `OsuSetting.SongSelectBackgroundBlur`（默认关，`osu.Game/Configuration/OsuConfigManager.cs:68`）打开且未在揭示时为 20
+// （:853）。dim/blur 的数值约定与上面一致。
+
+/** 选歌页的压暗等级（`SongSelect.cs:846`）。压暗不随按住揭示变化。 */
+export const SELECT_DIM_LEVEL = 0.1
+/** 选歌页模糊开关打开、未揭示时的 sigma（`SongSelect.cs:853`），固定强度，不随用户设置变化。 */
+export const SELECT_BLUR_SIGMA = 20
+
+/** 过渡的缓动：`linear` 是官方 `Easing.None`（框架缺省），`outQuint` 是 `Easing.OutQuint`。 */
+export type BackgroundEasing = 'linear' | 'outQuint'
+
+// 换图（`osu.Game/Screens/Backgrounds/BackgroundScreenBeatmap.cs:104-118`）：旧图 `FadeOut(250)` 后 `Expire()`，
+// 新图 `FadeInFromZero(500, Easing.OutQuint)`。`FadeOut` 的缺省缓动是 `Easing.None`
+// （`osu.Framework/Graphics/TransformableExtensions.cs:307`）。`Expire()` 把生命周期结束设在最后一个 transform 结束时
+// （`osu.Framework/Graphics/Drawable.cs:2561`），所以旧图淡完才移除。
+export const BACKGROUND_SWAP_FADE_OUT_MS = 250
+export const BACKGROUND_SWAP_FADE_OUT_EASING: BackgroundEasing = 'linear'
+export const BACKGROUND_SWAP_FADE_IN_MS = 500
+export const BACKGROUND_SWAP_FADE_IN_EASING: BackgroundEasing = 'outQuint'
+
+export interface SelectBackgroundInput {
+  /** 设置里的「背景模糊」开关（默认关）。 */
+  blurEnabled: boolean
+  /** 按住揭示已生效：官方 `backgroundRevealActive`，即揭示 delegate 处于 Running 或 Complete（`SongSelect.cs:852`）。 */
+  revealActive: boolean
+}
+
+/** 选歌页这一帧的 dim/blur（`SongSelect.cs:846`、`:853`）。 */
+export function selectBackgroundVisual({ blurEnabled, revealActive }: SelectBackgroundInput): BackgroundVisual {
+  return {
+    dimOpacity: SELECT_DIM_LEVEL,
+    blurPx: blurEnabled && !revealActive ? SELECT_BLUR_SIGMA : 0,
+  }
+}
+

@@ -9,12 +9,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { transitionPlayState, menuKindFor, canRestartFrom, type GameplayPlayState, type GameplayPlayEvent } from './gameplayPlayState.ts'
 
-const ALL_STATES: readonly GameplayPlayState[] = ['loading', 'playing', 'paused', 'resumeGate', 'replayPaused', 'failing', 'failed', 'resultsPending', 'finished']
+const ALL_STATES: readonly GameplayPlayState[] = ['loading', 'playing', 'paused', 'resumeGate', 'replayPaused', 'failing', 'failed', 'restarting', 'resultsPending', 'finished']
 
 const watch = (state: GameplayPlayState, event: GameplayPlayEvent) =>
-  transitionPlayState({ state, event, usesResumeGate: true, pauseCooldownActive: false, watching: true })
+  transitionPlayState({ state, event, usesResumeGate: true, pauseCooldownActive: false, watching: true, restartOnFail: false })
 const live = (state: GameplayPlayState, event: GameplayPlayEvent) =>
-  transitionPlayState({ state, event, usesResumeGate: true, pauseCooldownActive: false })
+  transitionPlayState({ state, event, usesResumeGate: true, pauseCooldownActive: false, restartOnFail: false })
 
 test('观看中切换暂停：playing → replayPaused 只停钟（不弹暂停菜单），replayPaused → playing 只恢复时钟（不经恢复确认门）', () => {
   assert.deepEqual(watch('playing', { type: 'replayTogglePause' }), { state: 'replayPaused', effects: ['pauseClock'] })
