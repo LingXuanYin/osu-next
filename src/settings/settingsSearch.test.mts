@@ -59,7 +59,7 @@ function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string
 test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background/Input 无条目，不建）', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
-    ['skin', 'input', 'interface', 'gameplay', 'audio', 'graphics'],
+    ['skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
   )
   assert.deepEqual(
     SETTINGS_SUBSECTIONS.map((s) => s.id),
@@ -72,6 +72,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'gameplay-beatmap',
       'gameplay-hud',
       'gameplay-mods',
+      'ruleset-mania',
       'audio-volume',
       'graphics-renderer',
     ],
@@ -84,7 +85,7 @@ test('结构不变量：每个条目的小节存在，每个小节的分区存�
   for (const it of SETTINGS_ITEMS) assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.id === it.subsection), it.id)
   for (const sub of SETTINGS_SUBSECTIONS) assert.ok(SETTINGS_SECTIONS.some((s) => s.id === sub.section), sub.id)
   for (const sec of SETTINGS_SECTIONS) assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id), sec.id)
-  assert.equal(SETTINGS_ITEMS.length, 20, '32d 2a 之后：15 个原有条目 + 5 个新条目')
+  assert.equal(SETTINGS_ITEMS.length, 23, '32d 2a 之后 20 个；20b 加 mania 三项（规则集 → osu!mania）')
 })
 
 test('splitSearchTerms 只按空格切，丢掉空串（SearchContainer.cs:123）', () => {
@@ -214,6 +215,21 @@ test('新条目可以被搜到（字面量）：声像、首次断连、连击�
   assert.deepEqual(itemIds(searchSettings('首次断连').itemVisible), ['always-first-combo-break'])
   assert.deepEqual(itemIds(searchSettings('归一化').itemVisible), ['combo-colour-normalisation'])
   assert.deepEqual(itemIds(searchSettings('首个物件').itemVisible), ['first-object-visibility'])
+})
+
+test('20b：mania 三项在「规则集 → osu!mania」，顺序是方向、速度、时值染色（ManiaSettingsSubsection.cs:34-53），都能搜到（字面量）', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'ruleset-mania').map((it) => it.id),
+    ['mania-scroll-direction', 'mania-scroll-speed', 'mania-timing-colouring'],
+  )
+  assert.equal(settingsSubsectionTitle('ruleset-mania'), 'osu!mania')
+  assert.deepEqual(itemIds(searchSettings('滚动速度').itemVisible), ['mania-scroll-speed'])
+  assert.deepEqual(itemIds(searchSettings('scrolling direction').itemVisible), ['mania-scroll-direction'])
+  // 官方时值染色带 Keywords = "color"（ManiaSettingsSubsection.cs:52）。
+  assert.ok(itemIds(searchSettings('color').itemVisible).includes('mania-timing-colouring'))
+  // 搜「mania」：小节标题吃掉全部词，三项都留着。
+  assert.deepEqual(itemIds(searchSettings('mania').itemVisible), ['mania-scroll-direction', 'mania-scroll-speed', 'mania-timing-colouring'])
+  assert.deepEqual(sectionIds(searchSettings('规则集').sectionVisible), ['ruleset'])
 })
 
 test('与参照实现逐项一致：条目、小节、分区；夹具里每个条目的文字片段、关键词、以及两两组合', () => {

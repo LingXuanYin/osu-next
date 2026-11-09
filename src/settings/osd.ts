@@ -10,6 +10,7 @@
 import { SETTINGS_SCHEMA, TRACKED_SETTING_KEYS, type SettingKey, type SettingDefinition } from './schema.ts'
 import { subscribeSetting } from './store.ts'
 import { pushInfo } from '../shell/notifications.ts'
+import { scrollSpeedLabel } from '../modes/mania/scrollSpeed.ts'
 
 /** 人类可读的展示名——只用于 toast 文案，不参与任何存储/逻辑判定，因此不违反
  *  「设置键一律经常量访问」（那条约束管的是访问设置*值*的字符串键，不是展示文案）。 */
@@ -22,6 +23,7 @@ const DISPLAY_NAMES: Partial<Record<SettingKey, string>> = {
   mouseButtonsEnabledInGameplay: '游玩中鼠标按键',
   hudVisibilityMode: 'HUD 可见性',
   gameplayLeaderboardEnabled: '游玩排行榜',
+  maniaScrollSpeed: '滚动速度',
 }
 
 /** 枚举型设置值的展示文案——与设置页下拉框（`SettingsScreen.svelte` 的
@@ -35,6 +37,8 @@ const ENUM_VALUE_LABELS: Partial<Record<SettingKey, Record<string, string>>> = {
 }
 
 function formatValue(key: SettingKey, value: unknown): string {
+  // 20b：mania 滚动速度的提示条文字照官方 tracked 设置（`ManiaRulesetConfigManager.cs:44-53`）：「{ms}ms（速度 x.x）」。
+  if (key === SETTINGS_SCHEMA.maniaScrollSpeed.key && typeof value === 'number') return scrollSpeedLabel(value)
   if (typeof value === 'boolean') return value ? '开' : '关'
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : (value * 100).toFixed(0) + '%'
   const enumLabels = ENUM_VALUE_LABELS[key]

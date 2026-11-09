@@ -10,7 +10,9 @@
 //
 // 手算的几何（1024×768 画布，gameScale 1，无偏移；无皮肤，默认几何）：
 //   舞台 4 列、列宽 90、舞台宽 360，左缘 332，列中心 x = 377 + 90c，stage 中心 x = 512；判定线 y = 618，滚动长度 558；
-//   屏上位置差 = (物件时刻 − 游戏时间) / 1500（一个倍率 1 的段、`DEFAULT_TIME_RANGE_MS`），纵坐标 = 618 − 558 × 位置差。
+//   屏上位置差 = (物件时刻 − 游戏时间) / 1500（一个倍率 1 的段），纵坐标 = 618 − 558 × 位置差。
+//   20b 之后时间跨度由设置换算（默认速度 8、判定线位置 150 时是 11485 / 8 × 倍速 × 618 / 643.2）；这组测试量的是掉落的几何、不是滚动速度，
+//   所以桩 ruleset 给一个倍速让跨度恰为 1500，下面手算的数不用动（`GAMEPLAY_RATE_FOR_1500`）。
 //   音符：宽 81（90 × 0.9）、高 22（`TAP_HEIGHT`），锚在中心；长条的头：宽 81、高 22，锚在顶边；小节线：宽 360、高 2，锚在中心。
 //
 // 场景（失败开始 F = 1000）：音符 1 @1500（列 0，未判定）、长条 2 @1600–2100（列 1，未判定）、小节线 @2000（谱面 4/4、500 ms 一拍）。
@@ -26,6 +28,9 @@ import type { FailDropContainerReading, FailDropObjectReading, FailDropSnapshot 
 import type { ManiaPlayfieldRenderer } from './ManiaPlayfieldRenderer.ts'
 import type { ManiaRuleset } from './ManiaRuleset.ts'
 import { createManiaRenderer, installManiaStubs, settleTextures } from './maniaRendererTestKit.mts'
+
+/** 让时间跨度恰为 1500 ms 的倍速：11485 / 8 × r × (768 − 150) / (768 − 124.8) = 1500。 */
+const GAMEPLAY_RATE_FOR_1500 = (1500 * 643.2 * 8) / (11485 * 618)
 
 const W = 1024
 const H = 768
@@ -111,6 +116,7 @@ function rulesetOf(beatmap: ReturnType<typeof parseBeatmap>): { ruleset: ManiaRu
     columnObjects: [tap, hold],
     currentCombo: 0,
     isComplete: () => false,
+    getGameplayRate: () => GAMEPLAY_RATE_FOR_1500,
   } as unknown as ManiaRuleset
   return { ruleset, tap, hold }
 }

@@ -73,6 +73,19 @@ test('mostCommonBeatLength 按生效时长加权，取最长的那个', () => {
   assert.equal(mostCommonBeatLength(beatmap), 500)
 })
 
-test('DEFAULT_TIME_RANGE_MS 是一个正数（滚动速度的固定默认值，后续设置面板可替换）', () => {
-  assert.ok(DEFAULT_TIME_RANGE_MS > 0)
+test('DEFAULT_TIME_RANGE_MS 只是兜底值（滚动规则集基类的缺省 1500，DrawableScrollingRuleset.cs:37），mania 的实际跨度由设置换算（scrollSpeed.ts）', () => {
+  assert.equal(DEFAULT_TIME_RANGE_MS, 1500)
+})
+
+test('20b：时间跨度可以原地改（设置里的滚动速度变了、倍速变了）：同一物件的相对位置按 1/跨度 缩放，之后不用重建定位器', () => {
+  const cps = withTimingAndEffect([{ time: 0, beatLength: 500, scrollSpeed: 1 }])
+  const beatmap = fakeBeatmap(cps, 1.4, ONE_NOTE_AT_1000)
+  const positioner = createScrollPositioner(beatmap, 1000)
+  // 单个 timing point、effect 倍率 1：位置 = (物件时刻 − 当前时刻) / 跨度 × 倍率；倍率 = 速度倍率 × 1 × 基准拍长 / 拍长，基准拍长就是 500（只有一个点）。
+  // 这里只钉比例：跨度翻倍，位置减半。
+  const atThousand = positioner.positionAt(1000, 400)
+  positioner.setTimeRange(2000)
+  assert.ok(Math.abs(positioner.positionAt(1000, 400) - atThousand / 2) < 1e-12)
+  positioner.setTimeRange(500)
+  assert.ok(Math.abs(positioner.positionAt(1000, 400) - atThousand * 2) < 1e-12)
 })
