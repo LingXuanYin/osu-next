@@ -100,11 +100,13 @@ export function drumRollColourAt(tickJudgements: readonly DrumRollTickJudgement[
 }
 
 /**
- * 鼓卷 alpha。容器判定时刻 `containerJudgedAtMs`（null 为未判定）之后，淡出从 `endTimeMs` 起算（HitStateUpdateTime = endTime）：
- * alpha = 1 − clamp((t − endTime) / 100)（DrawableDrumRoll.cs:166-175）。未判定或 t 早于判定时刻为 1。
+ * 鼓卷 alpha。容器判定时刻 `containerJudgedAtMs`（null 为未判定）之后 100 ms 线性淡出：alpha = 1 − clamp((t − judgedAt) / 100)。
+ * 起点是 `HitStateUpdateTime = Result.TimeAbsolute`（`DrawableHitObject.cs:688`）= endTime + TimeOffset，即判定发生的时刻
+ * （`DrawableDrumRoll.cs:166-175` 的 `FadeOut(100)`）。官方在 endTime 当帧就判定，所以那里恒等于 endTime；本仓的容器判定要等最后一个 tick
+ * 定型，可能晚几十毫秒，起点跟着判定时刻走，不会在判定那一帧突然跳到半透明。
  */
-export function drumRollAlphaAt(endTimeMs: number, containerJudgedAtMs: number | null, trackTimeMs: number): number {
+export function drumRollAlphaAt(containerJudgedAtMs: number | null, trackTimeMs: number): number {
   if (containerJudgedAtMs === null || trackTimeMs < containerJudgedAtMs) return 1
-  const p = (trackTimeMs - endTimeMs) / DRUM_ROLL_FADE_OUT_MS
+  const p = (trackTimeMs - containerJudgedAtMs) / DRUM_ROLL_FADE_OUT_MS
   return 1 - (p < 0 ? 0 : p > 1 ? 1 : p)
 }

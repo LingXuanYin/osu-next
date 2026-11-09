@@ -78,11 +78,12 @@ test('判定时刻之后的 tick 不影响当前颜色', () => {
   assert.equal(drumRollColourAt([hit(100), hit(200), hit(900)], 500), drumRollColourAt([hit(100), hit(200)], 500))
 })
 
-test('鼓卷 alpha：判定前为 1；容器判定后从 endTime 起 100 ms 线性淡出（DrawableDrumRoll.cs:166-175）', () => {
+test('鼓卷 alpha：判定前为 1；容器判定后从判定时刻起 100 ms 线性淡出（DrawableDrumRoll.cs:166-175，HitStateUpdateTime = Result.TimeAbsolute）', () => {
   assert.equal(DRUM_ROLL_FADE_OUT_MS, 100)
-  near(drumRollAlphaAt(1000, null, 1050), 1, '未判定')
-  near(drumRollAlphaAt(1000, 1020, 1010), 1, '判定前')
-  near(drumRollAlphaAt(1000, 1000, 1050), 0.5, '判定后 τ = 50 从 endTime 起算')
-  near(drumRollAlphaAt(1000, 1020, 1050), 0.5, '判定时刻晚于 endTime 时仍从 endTime 起算')
-  near(drumRollAlphaAt(1000, 1000, 1100), 0, 'τ = 100')
+  near(drumRollAlphaAt(null, 1050), 1, '未判定')
+  near(drumRollAlphaAt(1020, 1010), 1, '判定前')
+  near(drumRollAlphaAt(1000, 1050), 0.5, '判定后 τ = 50')
+  near(drumRollAlphaAt(1060, 1062), 0.98, '判定时刻晚于 endTime 时，起点是判定时刻，不在判定那一帧跳变')
+  near(drumRollAlphaAt(1060, 1110), 0.5, '判定后 τ = 50（判定晚于 endTime）')
+  near(drumRollAlphaAt(1000, 1100), 0, 'τ = 100')
 })

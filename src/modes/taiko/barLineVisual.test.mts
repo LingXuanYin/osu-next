@@ -12,6 +12,7 @@ import {
   argonBarLineAppearance,
   barLineAlive,
   barLineFadeAlpha,
+  legacyBarLineSize,
 } from './barLineVisual.ts'
 
 const EPS = 1e-6
@@ -51,4 +52,22 @@ test('淡出：τ = t − S，alpha = 1 − τ/150；τ ≥ 150 归零并回收�
 
 test('旧版小节线：宽 2 单位、高 0.88 × 播放场高（LegacyBarLine.cs:22-23）', () => {
   assert.equal(LEGACY_BAR_LINE_HEIGHT_RATIO, 0.88)
+})
+
+// 18b（D334）：旧版小节线精灵是 `FillMode.Fill`（LegacyBarLine.cs:24）。framework `Drawable.ApplyRelativeAxes`（Drawable.cs:920-926）：
+// v = (max(盒宽, 盒高 × 宽高比)，…)，高 = 宽 / 宽高比；`Sprite` 的 `FillAspectRatio` = 贴图显示宽 / 显示高（Sprite.cs:179）。
+// 盒 = 父级（宽 2 单位）× `Size (1, 0.88)`（高 = 0.88 × 播放场高）。下面的手算取 1 单位 = 1 px，盒 = 2 × 176。
+test('旧版小节线 Fill：贴图比盒还细时宽取 2、高放大到 2 / 宽高比；比盒宽时高取 176、宽 = 176 × 宽高比', () => {
+  // 宽高比 0.005（1 × 200 的细线）：max(2, 176 × 0.005 = 0.88) = 2；高 = 2 / 0.005 = 400。
+  const thin = legacyBarLineSize(0.005, 2, 176)
+  near(thin.width, 2, '细线宽')
+  near(thin.height, 400, '细线高（比盒高，超出部分官方不裁）')
+  // 宽高比 0.1：max(2, 17.6) = 17.6；高 = 17.6 / 0.1 = 176。
+  const wide = legacyBarLineSize(0.1, 2, 176)
+  near(wide.width, 17.6, '宽线宽')
+  near(wide.height, 176, '宽线高')
+  // 恰好等于盒的宽高比 2 / 176：两者都等于盒。
+  const exact = legacyBarLineSize(2 / 176, 2, 176)
+  near(exact.width, 2, '同比宽')
+  near(exact.height, 176, '同比高')
 })

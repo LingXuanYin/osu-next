@@ -54,6 +54,11 @@ const NATURAL_X: Record<string, readonly number[]> = {
 const FROZEN_X: Record<string, number> = { 'hit:1': 450, 'hit:4': 481.5, 'drumRoll:2': 492, 'swell:3': 534 }
 /** 终点旋转（度），θ = −90 + 180r。 */
 const THETA: Record<string, number> = { 'hit:1': 45, 'hit:4': -45, 'drumRoll:2': 67.5, 'swell:3': -72 }
+/**
+ * 不失败时的基数缩放，按 F、3625、4250 三帧。18b（D298）：已判定的命中音符走命中曲线（判定时刻起算）。hit:4 在夹具里没有判定时刻，取物件时刻 4150，
+ * 所以前两帧还没到判定时刻（缩放 1），第三帧 τ = 100：`ScaleTo(0.8, 2·300, OutQuad)`，OutQuad(100/600) = (1/6)(2 − 1/6) = 11/36，缩放 = 1 − 0.2 × 11/36 = 0.9388889。
+ */
+const BASE_SCALE: Record<string, readonly number[]> = { 'hit:4': [1, 1, 0.9388889] }
 
 interface Rig {
   readonly stage: Container
@@ -128,12 +133,12 @@ function close(actual: number, expected: number, label: string, tol = TOL): void
 }
 
 /** 真实 Pixi 容器读数与手算的期望：位置、旋转（度）、缩放（两轴同值）。 */
-function expectContainer(c: FailDropContainerReading, want: { x: number; y: number; rotDeg: number; scale: number }, label: string): void {
+function expectContainer(c: FailDropContainerReading, want: { x: number; y: number; rotDeg: number; scale: number }, label: string, scaleTol = 1e-9): void {
   close(c.x, want.x, `${label} x`)
   close(c.y, want.y, `${label} y`)
   close(c.rotationDeg, want.rotDeg, `${label} 旋转（度）`, 1e-6)
-  close(c.scaleX, want.scale, `${label} scaleX`, 1e-9)
-  close(c.scaleY, want.scale, `${label} scaleY`, 1e-9)
+  close(c.scaleX, want.scale, `${label} scaleX`, scaleTol)
+  close(c.scaleY, want.scale, `${label} scaleY`, scaleTol)
 }
 
 function assertIdentity(c: Container, label: string): void {
@@ -196,7 +201,8 @@ test('失败掉落（手算）：打击音符、鼓卷、摇铃各绕自己的�
     for (const key of KEYS) {
       const o = objectOf(snap, key)
       assert.ok(o.live, `${key} 应在场`)
-      assert.equal(o.baseScale, 1, `${key} 基数缩放（未判定的命中、鼓卷与摇铃恒 1）`)
+      const baseScale = BASE_SCALE[key]?.[i] ?? 1
+      close(o.baseScale!, baseScale, `${key} 基数缩放（未判定的命中、鼓卷与摇铃恒 1；已判定的命中取命中曲线）`, 1e-6)
       assert.equal(o.dropStartTrackMs, F, `${key} 起点是失败那一刻`)
       close(o.thetaDeg, THETA[key], `${key} θ`)
       close(o.progress, f.p, `${key} 掉落进度`)
@@ -204,7 +210,7 @@ test('失败掉落（手算）：打击音符、鼓卷、摇铃各绕自己的�
       close(o.pivotFrozen.x, FROZEN_X[key], `${key} 冻结枢轴 x`)
       close(o.pivotFrozen.y, MID, `${key} 冻结枢轴 y`)
       close(o.pivot.x, NATURAL_X[key][i], `${key} 这一帧不失败时的枢轴 x`)
-      expectContainer(containerReadingOf(snap, key), { x: FROZEN_X[key], y: MID + DROP_PX * f.p, rotDeg: THETA[key] * f.p, scale: 1 - 0.5 * f.p }, `t=${f.t} ${key}`)
+      expectContainer(containerReadingOf(snap, key), { x: FROZEN_X[key], y: MID + DROP_PX * f.p, rotDeg: THETA[key] * f.p, scale: (1 - 0.5 * f.p) * baseScale }, `t=${f.t} ${key}`, 1e-6)
     }
   }
 })
@@ -258,8 +264,10 @@ test('回池之后容器恒等：物件离场被释放后，位置、枢轴、�
   assertIdentity(hit1, 'hit:1')
   assert.equal(objectOf(hook(), 'hit:1').live, false, 'hit:1 释放后钩子里不在场')
   assert.deepEqual(objectOf(hook(), 'hit:1').containers, [], 'hit:1 释放后没有容器读数')
-  // 4600：hit:4 的可见窗口到 4510 为止。
+  // 18b（D298）：hit:4 判定为命中（动画开），从判定时刻起画 800 ms：判定时刻取物件时刻 4150，可见窗口到 4950 为止；4600 时它还在（代理层里）。
   renderer.render(ruleset, 4600)
+  assert.equal(hit4.visible, true, '4600 时 hit:4 仍在场（判定后 800 ms 才结束）')
+  renderer.render(ruleset, 5000)
   assertIdentity(hit4, 'hit:4')
   // 5200：摇铃的可见窗口到 4800 + 300 = 5100 为止。
   renderer.render(ruleset, 5200)
@@ -310,7 +318,10 @@ test('返回键（终态）：掉落直接到终点，物件层透明度直接�
 
 test('命中弹跳中失败：枢轴冻在套用那一帧的弹跳位置（含偏移），之后弹跳不再改枢轴', async (t) => {
   const { renderer, hook } = await rig(t, [0.2])
-  // 弹跳进度 (3000 − 2870) / 260 = 0.5：y = 296.25 − 24·sin(π/2) = 272.25；x = 240 + 0.21·(2870 − 3000) = 212.7。
+  // 18b（D298）：命中曲线从判定时刻起算（夹具里没有判定时刻，取物件时刻 2870），F = 3000 时 τ = 130：
+  //   上移：−200 × Out(130/300)，Out(p) = p(2 − p) = 0.4333333 × 1.5666667 = 0.6788889 → −135.77778 单位 × 0.9375 px = −127.29167 px，y = 296.25 − 127.29167 = 168.95833；
+  //   缩放：1 − 0.2 × OutQuad(130/600)，OutQuad(p) = p(2 − p) = 0.2166667 × 1.7833333 = 0.3863889 → 0.9227222；
+  //   x = 240 + 0.21·(2870 − 3000) = 212.7。
   const ruleset = rulesetOf([hitState(2870, 1, 0.1, { judged: true, result: HitResult.Great })])
   renderer.render(ruleset, F)
   renderer.setFailDrop({ failStartTrackMs: F, terminal: false })
@@ -318,8 +329,10 @@ test('命中弹跳中失败：枢轴冻在套用那一帧的弹跳位置（含�
   const o = objectOf(hook(), 'hit:1')
   assert.ok(o.pivotFrozen, '应有冻结枢轴')
   close(o.pivotFrozen.x, 212.7, '冻结枢轴 x')
-  close(o.pivotFrozen.y, 272.25, '冻结枢轴 y（含弹跳偏移 −24）')
-  // 3100：弹跳还在动（进度约 0.885），但枢轴不动；位置 = 272.25 + 375 × 0.04 = 287.25，旋转 −54 × 0.04，缩放 0.98。
+  close(o.pivotFrozen.y, 168.95833, '冻结枢轴 y（含命中上移 −135.78 单位）')
+  close(o.baseScale!, 0.9227222, '基数缩放（命中曲线）', 1e-6)
+  // 3100（τ = 230）：命中曲线还在动（缩放 1 − 0.2 × 0.3833333 × 1.6166667 = 0.8760556），但枢轴不动；
+  // 位置 = 168.95833 + 375 × 0.04 = 183.95833，旋转 −54 × 0.04，缩放 = (1 − 0.5 × 0.04) × 0.8760556 = 0.8585345。
   renderer.render(ruleset, 3100)
-  expectContainer(containerReadingOf(hook(), 'hit:1'), { x: 212.7, y: 272.25 + DROP_PX * 0.04, rotDeg: -54 * 0.04, scale: 0.98 }, '弹跳中 hit:1')
+  expectContainer(containerReadingOf(hook(), 'hit:1'), { x: 212.7, y: 168.95833 + DROP_PX * 0.04, rotDeg: -54 * 0.04, scale: 0.8585345 }, '命中曲线中 hit:1', 1e-6)
 })

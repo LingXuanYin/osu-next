@@ -49,6 +49,17 @@ export function barLineFadeAlpha(trackTimeMs: number, startMs: number): number {
   return 1 - tau / BAR_LINE_FADE_MS
 }
 
+/**
+ * 旧版小节线精灵的屏上尺寸（18b D334）。`LegacyBarLine` 是 `FillMode.Fill`（LegacyBarLine.cs:24），framework `Drawable.ApplyRelativeAxes`（Drawable.cs:920-926）：
+ * 宽 = max(盒宽, 盒高 × 宽高比)，高 = 宽 / 宽高比；`Sprite.FillAspectRatio` = 贴图显示宽 / 显示高（Sprite.cs:179）。
+ * 盒 = 小节线（宽 2 单位）× `Size (1, 0.88)`：`boxWidth` 是 2 单位的像素数，`boxHeight` 是 0.88 × 播放场高的像素数。
+ */
+export function legacyBarLineSize(textureAspect: number, boxWidth: number, boxHeight: number): { readonly width: number; readonly height: number } {
+  const aspect = Number.isFinite(textureAspect) && textureAspect > 0 ? textureAspect : 1
+  const width = Math.max(boxWidth, boxHeight * aspect)
+  return { width, height: width / aspect }
+}
+
 /** 小节线是否仍需绘制（τ < 150）；之后官方已 Expire，渲染器应回收。 */
 export function barLineAlive(trackTimeMs: number, startMs: number): boolean {
   return trackTimeMs - startMs < BAR_LINE_FADE_MS

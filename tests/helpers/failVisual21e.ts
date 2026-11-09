@@ -501,8 +501,8 @@ export async function sampleFailDrop(
         const hitTarget = kids.find((c) => c.label === 'taiko-hit-target')
         const drum = kids.find((c) => c.label === 'taiko-drum')
         if (!hitTarget || !drum) return undefined
-        // 渲染器的构造里 `stage.addChild(this.bar, this.hitTarget, …)`：轨道条紧挨在判定圈前面。
-        const bar = stage.getChildAt(stage.getChildIndex(hitTarget) - 1)
+        // 渲染器的构造里 `stage.addChild(this.bar, …)`：轨道条是舞台的第一个子节点（18b 在它与判定圈之间插了爆炸层，不能再用「判定圈前一个」）。
+        const bar = stage.getChildAt(0)
         const part = (c: PixiLike): StaticPartReading => ({ alpha: c.alpha, x: c.position.x, y: c.position.y, width: c.getLocalBounds().width })
         const vis = (window as unknown as { __owVisibility?: () => { objects: readonly unknown[] } }).__owVisibility
         return { parts: { bar: part(bar), hitTarget: part(hitTarget), drum: part(drum) }, onScreen: vis ? vis().objects.length : -1 }

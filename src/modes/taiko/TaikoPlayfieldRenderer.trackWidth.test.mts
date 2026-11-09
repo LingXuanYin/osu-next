@@ -22,6 +22,7 @@ import { Container } from 'pixi.js'
 import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
 import type { TaikoHitState, TaikoRuleset } from './TaikoRuleset.ts'
 import { fakeDocument } from './taikoRendererTestKit.mts'
+import { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 
 class FakeImage {
   width = 64
@@ -122,7 +123,7 @@ function hit(time: number, index: number, scrollPxPerMs: number): TaikoHitState 
 }
 
 function rulesetOf(objects: readonly TaikoHitState[]): TaikoRuleset {
-  return { objectStates: objects } as unknown as TaikoRuleset
+  return { objectStates: objects, barLineStates: [], controlPointInfo: new ControlPointInfo(), getGameplayRate: () => 1 } as unknown as TaikoRuleset
 }
 
 async function create(width: number, height: number): Promise<TaikoPlayfieldRenderer> {

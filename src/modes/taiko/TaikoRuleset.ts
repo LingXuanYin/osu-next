@@ -130,6 +130,8 @@ export interface TaikoDrumRollTickState {
    * 撤销判定（`resolveTick` 的 undo）时清回 null，与 `judged` / `result` 同步。渲染器只对命中（`SmallBonus`）读它。
    */
   judgedAtMs: number | null
+  /** 18b（D341）：命中这个 tick 的按键是咚还是咔（官方 `DrawableDrumRollTick.cs:90` `JudgementType`），飞出的小音符按它定类型。漏判与撤销时为 null。声明为可选，只为不改动已有测试夹具的字面量。 */
+  pressType?: TaikoHitType | null
 }
 
 export interface TaikoDrumRollState {
@@ -141,6 +143,9 @@ export interface TaikoDrumRollState {
   readonly scrollPxPerMs: number
   readonly ticks: TaikoDrumRollTickState[]
   containerJudged: boolean
+  /** 18b（D240）：容器判定发生的时刻（检测到它的那一帧的轨道时间，毫秒）；鼓卷淡出从它起算（官方 `HitStateUpdateTime = Result.TimeAbsolute`）。
+   *  未判定或撤销后为 null；可选理由同 `TaikoHitState.judgedAtMs`。 */
+  containerJudgedAtMs?: number | null
   /** 28b 号票：同 `TaikoHitState.samples`。 */
   readonly samples: readonly HitSample[]
 }
@@ -287,8 +292,9 @@ export class TaikoRuleset implements ModeRuleset {
           endTime: def.endTime,
           isStrong: def.isStrong,
           scrollPxPerMs: def.scrollPxPerMs,
-          ticks: def.ticks.map((t) => ({ time: t.time, hitWindowMs: t.hitWindowMs, judged: false, result: null, judgedAtMs: null })),
+          ticks: def.ticks.map((t) => ({ time: t.time, hitWindowMs: t.hitWindowMs, judged: false, result: null, judgedAtMs: null, pressType: null })),
           containerJudged: false,
+          containerJudgedAtMs: null,
           samples: def.samples,
         })
         for (const tick of def.ticks) {
@@ -479,6 +485,7 @@ export class TaikoRuleset implements ModeRuleset {
           const judgedAtMs = this.deliveryKeyMs(obj.endTime + (trackTimeMs - obj.endTime))
           this.judgementStack.checkMonotonic(judgedAtMs)
           obj.containerJudged = true
+          obj.containerJudgedAtMs = trackTimeMs
           this.judge(
             HitResult.IgnoreHit,
             HitResult.IgnoreHit,
@@ -487,6 +494,7 @@ export class TaikoRuleset implements ModeRuleset {
             judgedAtMs,
             () => {
               obj.containerJudged = false
+              obj.containerJudgedAtMs = null
             },
           )
         }
@@ -550,7 +558,7 @@ export class TaikoRuleset implements ModeRuleset {
       if (timeMs < obj.time - 1) continue
       const tick = obj.ticks.find((t) => !t.judged && Math.abs(timeMs - t.time) <= t.hitWindowMs)
       if (!tick) continue
-      this.resolveTick(obj, tick, true, timeMs)
+      this.resolveTick(obj, tick, true, timeMs, undefined, isCentre ? 'centre' : 'rim')
       return
     }
 
@@ -808,7 +816,7 @@ export class TaikoRuleset implements ModeRuleset {
    * 判定与主 tick 判定同一真实时刻（官方 `StrongNestedHit.CheckForResult` 在
    * `!ParentHitObject.Judged` 检查后同步落地，无额外延迟）。
    */
-  private resolveTick(obj: TaikoDrumRollState, tick: TaikoDrumRollTickState, success: boolean, atTimeMs: number, passiveThresholdMs?: number): void {
+  private resolveTick(obj: TaikoDrumRollState, tick: TaikoDrumRollTickState, success: boolean, atTimeMs: number, passiveThresholdMs?: number, pressType: TaikoHitType | null = null): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     // 主 tick 与强击附加判定同一真实时刻（见方法头注释），只需要算一次、检查一次。
     const judgedAtMs = this.deliveryKeyMs(atTimeMs)
@@ -819,6 +827,7 @@ export class TaikoRuleset implements ModeRuleset {
     tick.result = result
     // 18g（D246）：判定时刻取真实发生的时刻（`atTimeMs`），不取投递键（`judgedAtMs`，单调夹过，只服务判定栈排序）。
     tick.judgedAtMs = atTimeMs
+    tick.pressType = success ? pressType : null
     const timeOffsetMs = atTimeMs - tick.time
     this.judge(
       result,
@@ -830,6 +839,7 @@ export class TaikoRuleset implements ModeRuleset {
         tick.judged = false
         tick.result = null
         tick.judgedAtMs = null
+        tick.pressType = null
       },
     )
     if (obj.isStrong) {
