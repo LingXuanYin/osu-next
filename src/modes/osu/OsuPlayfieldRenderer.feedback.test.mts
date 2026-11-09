@@ -22,6 +22,7 @@ import { currentSkin } from '../../skin/currentSkin.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { fakeDocument, installBrowserStubs, pngOfSize, withImportedSkin } from '../taiko/taikoRendererTestKit.mts'
 import { OsuPlayfieldRenderer, type OsuFeedbackOptions } from './OsuPlayfieldRenderer.ts'
+import { readOsuJudgementColoursFromTokens } from './osuJudgementLayer.ts'
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent } from './OsuRuleset.ts'
 import type { OsuFeedbackStatsSnapshot } from './osuFeedbackStats.ts'
 import { getSkinTextureScale, getSkinTextureSync } from './skinTextureBridge.ts'
@@ -1973,4 +1974,60 @@ test('读数钩子 __owOsuFeedback：滑条的跟随圈 scale / alpha、球位�
   const parts = sliderPartsOf(stage)
   assertClose(sr.ballX, parts.ball.position.x, '球 x', 1e-12)
   assertClose(sr.partsShakeX, parts.partsShake.position.x, '部件摇晃内层 x', 1e-12)
+})
+
+test('判定色表的默认读法：生产构建把令牌压成 #rrggbb 也读得出，hsl() 写法同样；读不出的非空令牌回落白并记一条 warn（S3 视觉循环发现：只认 hsl 时每个字都是白的）', async (t) => {
+  // 画布桩：`cssColourToPixi` 把值交给 2D 画布的 fillStyle 归一化。表是浏览器对这些写法的读回（hsl 换算按 CSS Color 4，同 mania 判定字测试的表）。
+  const readback: Record<string, string> = {
+    '#000001': '#000001',
+    '#000002': '#000002',
+    '#8f70eb': '#8f70eb',
+    '#30a66b': '#30a66b',
+    '#ef9a39': '#ef9a39',
+    '#f01997': '#f01997',
+    '#6f6e7c': '#6f6e7c',
+    'hsl(255 75% 68%)': '#8f70eb',
+  }
+  const ctx = {
+    current: '#000000',
+    get fillStyle(): string {
+      return this.current
+    },
+    set fillStyle(value: string) {
+      const normal = readback[value]
+      if (normal !== undefined) this.current = normal
+    },
+  }
+  const g = globalThis as unknown as { document?: unknown; getComputedStyle?: unknown }
+  const savedDocument = g.document
+  const savedStyle = g.getComputedStyle
+  const savedWarn = console.warn
+  const warnings: string[] = []
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(' '))
+  }
+  g.document = { documentElement: {}, createElement: () => ({ width: 1, height: 1, getContext: () => ctx }) }
+  t.after(() => {
+    g.document = savedDocument
+    g.getComputedStyle = savedStyle
+    console.warn = savedWarn
+  })
+  const useTokens = (tokens: Record<string, string>): void => {
+    g.getComputedStyle = () => ({ getPropertyValue: (name: string) => tokens[name] ?? '' })
+  }
+
+  // 生产构建的写法：#rrggbb。
+  useTokens({ '--judgement-great': '#8f70eb', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--gray-500': '#6f6e7c' })
+  assert.deepEqual(readOsuJudgementColoursFromTokens(), { great: 0x8f70eb, ok: 0x30a66b, meh: 0xef9a39, miss: 0xf01997, ignoreMiss: 0x6f6e7c }, '#rrggbb 令牌读成对应的 0xRRGGBB，不是白')
+  assert.deepEqual(warnings, [], '读得出就不记 warn')
+
+  // 开发构建的写法：hsl()。
+  useTokens({ '--judgement-great': 'hsl(255 75% 68%)', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--gray-500': '#6f6e7c' })
+  assert.equal(readOsuJudgementColoursFromTokens().great, 0x8f70eb, 'hsl() 令牌读成对应的 0xRRGGBB')
+
+  // 读不出的非空令牌：回落白并记一条。
+  useTokens({ '--judgement-great': 'not-a-colour', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--gray-500': '#6f6e7c' })
+  assert.equal(readOsuJudgementColoursFromTokens().great, 0xffffff, '读不出回落白')
+  assert.equal(warnings.length, 1, '记一条 warn')
+  assert.match(warnings[0]!, /--judgement-great/, 'warn 里写明是哪个令牌')
 })

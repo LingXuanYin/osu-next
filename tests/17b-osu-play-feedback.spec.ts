@@ -115,8 +115,6 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
 
   for (const press of brief.rejected) {
     let moving = 0
-    let pos = 0
-    let neg = 0
     let sliderMoving = 0
     for (const s of samples) {
       const dt = s.trackTimeMs - press.timeMs
@@ -126,8 +124,6 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
       if (!target) continue
       expect(Math.abs(target.shakeX - circleAmp * unit), `按下 ${press.timeMs.toFixed(1)}（圆 ${press.circleIndex}）后 dt=${dt.toFixed(1)}：shakeX 应为 8 × Scale × 官方曲线`).toBeLessThanOrEqual(TOL_PX)
       if (Math.abs(target.shakeX) > 0.02 * circleAmp) moving += 1
-      if (target.shakeX > 0.1 * circleAmp) pos += 1
-      if (target.shakeX < -0.1 * circleAmp) neg += 1
       // 别的圆不动，物件容器的位置（掉落用的）不动。
       for (const other of s.circles) if (other.index !== press.circleIndex) expect(other.shakeX, `圆 ${other.index} 没被挡回，不摇`).toBe(0)
       // 滑条身体：只在头被拒时摇，振幅 8（不乘 Scale）。
@@ -138,10 +134,9 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
         if (press.sliderHead && Math.abs(sl.bodyShakeX) > 0.02 * sliderAmp) sliderMoving += 1
       }
     }
-    // 帧间隔本机 RDP 会话下约 32 ms，120 ms 窗口里只有 3–4 个样本，所以只要求至少 2 个样本偏离 0、且正负两个方向都读到过；曲线形状由上面的逐样本比对保证。
+    // 帧间隔本机 RDP 会话下约 32 ms，120 ms 窗口里只有 3–4 个样本，采样相位随机：单次按下不一定正负两个方向都采到，
+    // 所以每次按下只要求至少 2 个样本偏离 0，正负两个方向放到整段样本上查（下面）；曲线形状由上面的逐样本比对保证。
     expect(moving, `按下 ${press.timeMs.toFixed(1)} 之后的 120 ms 里至少 2 个帧样本读到了位移`).toBeGreaterThanOrEqual(2)
-    expect(pos, `按下 ${press.timeMs.toFixed(1)}：读到过正向位移`).toBeGreaterThanOrEqual(1)
-    expect(neg, `按下 ${press.timeMs.toFixed(1)}：读到过负向位移`).toBeGreaterThanOrEqual(1)
     if (press.sliderHead) expect(sliderMoving, '滑条头被拒时，滑条身体至少 2 个帧样本在摇').toBeGreaterThanOrEqual(2)
   }
   // 摇晃是双向的（官方 +8、−8 各来回）：整段样本里既有正位移也有负位移。
@@ -422,7 +417,8 @@ test('E6 判定层：GREAT / OK / MEH / MISS 的文字、位置、字号、alpha
       { pos: JUDGE_MAP.ok, targetMs: JUDGE_MAP.ok.t + 70, maxOvershootMs: 25 },
       { pos: JUDGE_MAP.meh, targetMs: JUDGE_MAP.meh.t + 120, maxOvershootMs: 25 },
     ],
-    JUDGE_MAP.slider.t + 1500,
+    // 滑条尾在 ≈5714 判完，最后一个物件判完后 RESULTS_DISPLAY_DELAY_MS（1 s）游玩屏就结算、钩子消失：停在 6000，留足读 ruleset 的余量（5.9 min 复跑里 +1500 有一遍读不到）。
+    JUDGE_MAP.slider.t + 1000,
   )
   const samples = await stopSampler(page)
   const brief = await readRuleset(page)
@@ -437,6 +433,21 @@ test('E6 判定层：GREAT / OK / MEH / MISS 的文字、位置、字号、alpha
   })
   const toCanvas = createOsuPlayfieldTransform(box.w, box.h).toCanvas
   const words: Record<number, string> = { [HitResult.Great]: 'GREAT', [HitResult.Ok]: 'OK', [HitResult.Meh]: 'MEH', [HitResult.Miss]: 'MISS' }
+  // 判定色：页面里的 --judgement-* 令牌（生产构建里是 #rrggbb），由 2D 画布归一化成 0xRRGGBB。
+  // 17b S3 视觉循环发现：渲染器只认 hsl() 写法时，生产构建里每个字都是白的；节点测试注入了颜色表，抓不到，只有真浏览器读得到。
+  const tokenColours = await page.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d')!
+    const style = getComputedStyle(document.documentElement)
+    const read = (name: string): number => {
+      ctx.fillStyle = '#000001'
+      ctx.fillStyle = style.getPropertyValue(name).trim()
+      return parseInt(String(ctx.fillStyle).slice(1), 16)
+    }
+    return { great: read('--judgement-great'), ok: read('--judgement-ok'), meh: read('--judgement-meh'), miss: read('--judgement-miss'), gray: read('--gray-500') }
+  })
+  for (const [name, value] of Object.entries(tokenColours)) expect(value, `前提：令牌 ${name} 读得出，且不是白`).not.toBe(0xffffff)
+  const tintOf = (result: number): number =>
+    result === HitResult.Great ? tokenColours.great : result === HitResult.Ok ? tokenColours.ok : result === HitResult.Meh ? tokenColours.meh : result === HitResult.IgnoreMiss ? tokenColours.gray : tokenColours.miss
   const seenText = new Map<number, number>()
   const seenDot = new Map<number, number>()
   let maxRingRadiusSeen = 0
@@ -450,6 +461,7 @@ test('E6 判定层：GREAT / OK / MEH / MISS 的文字、位置、字号、alpha
         expect(circle, `文字判定 ${j.text} 的来源圆（判定时刻 ${j.hitMs}）`).toBeDefined()
         const centre = toCanvas(circle!.x, circle!.y)
         expect(j.text, '文字').toBe(words[j.result])
+        expect(j.tint.toString(16), `${j.text} 的颜色 = 令牌色（官方 OsuColour.ForHitResult 的位置，色值是本仓自己的）`).toBe(tintOf(j.result).toString(16))
         seenText.set(j.result, (seenText.get(j.result) ?? 0) + 1)
         expect(j.x, `${j.text} x 在圆心`).toBeCloseTo(centre.x, 1)
         if (j.result === HitResult.Miss) {
@@ -484,6 +496,7 @@ test('E6 判定层：GREAT / OK / MEH / MISS 的文字、位置、字号、alpha
       } else {
         // tick miss 圆点：tick 与尾各一个（LargeTickMiss、IgnoreMiss），在各自的位置。
         seenDot.set(j.result, (seenDot.get(j.result) ?? 0) + 1)
+        expect(j.tint.toString(16), `圆点（结果 ${j.result}）的颜色 = 令牌色`).toBe(tintOf(j.result).toString(16))
         const d = officialTickMissDot(dt)
         expect(Math.abs(j.alpha - d.alpha), `圆点 dt=${dt.toFixed(0)} alpha`).toBeLessThanOrEqual(0.02)
         expect(Math.abs(j.sizePx - TICK_MISS_DOT_SIZE_OSU * k * d.scale), `圆点 dt=${dt.toFixed(0)} 直径`).toBeLessThanOrEqual(0.06)
@@ -525,6 +538,10 @@ test('E8 内置命中圈：命中后边框外径照官方 OutElasticHalf 缩小�
       continue
     }
     expect(c.kind, '没导入皮肤：内置外观（Argon 分层）').toBe('argon')
+    // 命中那一帧之前渲染的样本：按键事件的时间戳比这一帧的渲染时刻早 1 ms 左右，事件在这一帧的渲染之后才被处理，
+    // 所以样本的 trackTimeMs 已在 judgedAtMs 之后、画面却还是命中前（外径恰是整圈 128 × 缩放、没有闪光）。这一帧不是命中后的画面，跳过；
+    // 命中效果压根没起来的 bug 由下面「缩到过 0.9 倍以下 ≥ 3 个样本」抓。
+    if (dt < 50 && Math.abs(c.borderWidthPx - ARGON_CIRCLE_SIZE * unit) < 1e-9 && c.flashAlpha === 0) continue
     const wantBorder = officialBorderSizeOsu(dt) * unit
     expect(Math.abs(c.borderWidthPx - wantBorder), `命中后 dt=${dt.toFixed(0)}：边框外径 ${c.borderWidthPx.toFixed(2)}，官方 ${wantBorder.toFixed(2)}`).toBeLessThanOrEqual(0.08)
     // 屏上边宽 = 档纹理里的边宽 × 外径 / 128：档 k 的纹理边宽 = BORDER_THICKNESS / r_k，r_k = 1 − 0.19 × k / 5（`osuTextures.ts` 的厚度档设计常数），要等于 BORDER_THICKNESS × 缩放。

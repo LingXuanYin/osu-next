@@ -18,10 +18,10 @@
 
 import type { Container, Sprite, Text } from 'pixi.js'
 import { canvasFontFamily } from '../../design/canvasText.ts'
+import { cssColourToPixi } from '../../design/cssColour.ts'
 import type { PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { judgementColourVar } from '../../screens/resultsBreakdown.ts'
-import { hsl } from '../../skin/colours.ts'
 import type { OsuRuleset } from './OsuRuleset.ts'
 import {
   ARGON_RING_LARGE_SIZE,
@@ -57,24 +57,17 @@ const WHITE = 0xffffff
 /** 无 DOM（纯单测）时、或令牌读不出来时的兜底：白。 */
 const FALLBACK_COLOURS: OsuJudgementColours = { great: WHITE, ok: WHITE, meh: WHITE, miss: WHITE, ignoreMiss: WHITE }
 
-/** 把 `hsl(255 75% 68%)` 这种令牌值（空格或逗号分隔）换成 0xRRGGBB；认不出返回 `null`。 */
-function parseHslToken(value: string): number | null {
-  const m = /^hsla?\(\s*(-?[\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%/.exec(value.trim().toLowerCase())
-  if (!m) return null
-  const rgb = hsl(Number(m[1]), Number(m[2]), Number(m[3]))
-  return (rgb.r << 16) | (rgb.g << 8) | rgb.b
-}
-
 /**
  * 默认的颜色读法：`--judgement-*` 令牌（`src/app.css`，46a 定的，与结算页同一个出处；结果 → 令牌名复用 `judgementColourVar`）。
  * 渲染器构造时调一次。没有 DOM 回落到白；有 DOM 但某个令牌读不出来，记一条 `console.warn` 再回落到白（不静默）。
+ * 令牌在 `app.css` 里写 `hsl()`，生产构建的压缩器把它改成 `#rrggbb`：不认写法，交给画布归一化（`cssColourToPixi`，mania 判定字同一做法）。
  */
 export function readOsuJudgementColoursFromTokens(): OsuJudgementColours {
   if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return FALLBACK_COLOURS
   const style = getComputedStyle(document.documentElement)
   const read = (token: string): number => {
     const raw = style.getPropertyValue(token)
-    const parsed = parseHslToken(raw)
+    const parsed = cssColourToPixi(raw)
     if (parsed === null) {
       if (raw.trim() !== '') console.warn(`[osuJudgementLayer] 令牌 ${token} 的值认不出（${raw.trim()}），判定颜色回落到白`)
       return WHITE
