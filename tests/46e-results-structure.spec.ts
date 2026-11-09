@@ -10,15 +10,14 @@
 // mods 用 EZ：它不改谱面几何（不镜像、不变速），24e 的时间线与坐标在 EZ 下仍然成立。
 //
 // 断言对应票面验收：
-//   第 1 条（两种视口）：成绩卡读得到谱面标题、难度名、星级、mods；回放、重试、返回三个按钮在视口内；「判定次数」x / y 在成绩卡上，本局全中时 x = y（裁定 11：页脚已删）；歌名框的中心点命中歌名自己，框在工具栏下沿与底栏上沿之间（第 6 轮）。
+//   第 1 条（两种视口）：成绩卡读得到谱面标题、难度名、星级、mods；回放、重试、返回三个按钮在视口内；（46h：「判定次数」一项已删，读它的断言随之删除）；歌名框的中心点命中歌名自己，框在工具栏下沿与底栏上沿之间（第 6 轮）。
 //   第 2 条：回放按钮进入的是本局刚录下的回放；重试开的是同一张谱面、同一组 mods，并更新这张谱面的最近游玩时间（裁定 3）；重看后的结算页回放钮仍可用，再点是同一份回放（裁定 8）；重看局的重试再看同一份回放、不更新最近游玩时间（裁定 10）。
 //   第 3 条的拔线由第二阶段用 `node tools/local/mut-copy.mjs` 的副本跑（不在本文件里）：
-//     · 判定明细去掉滑条尾一项 → 「全中的局，各显示行之和应等于 x」红；
+//     · 判定明细去掉滑条尾一项 → 滑条尾行的「1/1」断言红；
 //     · 底栏挪回页面底部（不在视口内）→ 「视口内」那条断言红；
 //     · 回放按钮改成进别的回放 → 「回放的分数 = 本局分数」红；
 //     · 重试丢掉 mods → 「重试后 mods = EZ」红；
 //     · 重试时不调标记函数（裁定的新拔线）→ 「重试之后最近游玩时间应当有更新」红；
-//     · 判定次数 x 改回显示行之和（不加隐藏的 tick miss）→ tick miss 通过局的「各显示行之和 + 隐藏的 tick miss = x」红；
 //     · 重看局的回放钮改回 `recordedReplay !== undefined` → 「重看后回放钮可用」红。
 //     · 重看局的重试写最近游玩时间（副本里把直播局的 md5 带进重看局，重试时再调 `markPlayed`）→ 「重看局的重试不应当更新最近游玩时间」红（第二阶段实测）。
 //       产品里重看局没有 md5（`handleWatch` 不带），所以产品不写。第二阶段先跑过一版空变异（只加 `markPlayed`，md5 是 undefined，断言绿，读数留在报告里）。
@@ -103,20 +102,6 @@ async function readLastPlayedMs(page: Page, beatmapMd5: string): Promise<number 
   )
 }
 
-/** 「判定次数」的 x 与 y，读的是 `results-judged`（"x / y"）。 */
-async function readJudged(page: Page): Promise<{ judged: number; max: number }> {
-  const text = (await page.getByTestId('results-judged').textContent()) ?? ''
-  const [judged = NaN, max = NaN] = text.split('/').map((s) => Number(s.trim()))
-  return { judged, max }
-}
-
-/** 显示行的计数之和（每行 `data-count`）。不含被隐藏的 tick miss。 */
-async function readDisplayRowSum(page: Page): Promise<number> {
-  return page.locator('[data-testid^="results-breakdown-count-"]').evaluateAll((cells) =>
-    cells.reduce((s, cell) => s + Number(cell.getAttribute('data-count')), 0),
-  )
-}
-
 /** 本地成绩库（`osu-web-scores` / `records`，`src/scores/scoreStore.ts`）的条数。 */
 async function countScoreRecords(page: Page): Promise<number> {
   return page.evaluate(
@@ -148,7 +133,7 @@ for (const viewport of VIEWPORTS) {
   test.describe(`视口 ${viewport.width}×${viewport.height}`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } })
 
-    test('成绩卡读得到谱面标题、难度名、星级、mods；底栏三个按钮在视口内；判定次数 x = y，三判定全中时各显示行之和等于 x，滑条尾与 tick 以「x / 满数」出现', async ({ page }, testInfo) => {
+    test('成绩卡读得到谱面标题、难度名、星级、mods；底栏三个按钮在视口内；滑条尾与 tick 以「x/满数」出现', async ({ page }, testInfo) => {
       test.setTimeout(150_000)
       const errors = collectPageErrors(page)
       await installTrackTimeCapture(page)
@@ -199,16 +184,9 @@ for (const viewport of VIEWPORTS) {
       // 通过的局（成绩卡不是 F；`resultsRank.ts` 的 computeRankDisplay：hasFailed 时才显示 F）。
       await expect(page.getByTestId('results-rank')).not.toHaveText('F')
 
-      // 判定次数（裁定 11）：x 与 y 都读 `results-judged`。本局三个判定全中、全部判完，所以 x = y。
-      const { judged, max } = await readJudged(page)
-      expect(Number.isFinite(max) && max > 0, `判定次数的 y（满数）应当是正整数，实际读到 ${max}`).toBe(true)
-      expect(judged, '三个判定全中、全部判完：x = y').toBe(max)
-      // 各显示行之和 + 被隐藏的判定 = x。全中的局没有隐藏的判定，所以显示行之和等于 x。
-      expect(await readDisplayRowSum(page), `全中的局，各显示行之和应等于 x（${judged}）`).toBe(judged)
-
-      // 滑条尾与 tick 带满数，写成「x / 满数」（满数各为 1）。
-      await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1 / 1')
-      await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1 / 1')
+      // 滑条尾与 tick 带满数，写成「x/满数」（满数各为 1，`/N` 不带空格）。
+      await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1/1')
+      await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1/1')
       // 满数为 0 的滑条小 tick 与奖励分不出现；基础判定 Miss 恒在。
       await expect(page.getByTestId('results-breakdown-row-small-tick-hit')).toHaveCount(0)
       await expect(page.getByTestId('results-breakdown-row-large-bonus')).toHaveCount(0)
@@ -400,7 +378,7 @@ test('视觉取证：1280×720 与 1920×1080 的结算页截图（全中 SS、�
   await shot('ss-1920-bottom')
 })
 
-test('tick miss 的通过局：判定次数 x = y（tick miss 与尾都算已判）；各显示行之和 + 隐藏的判定 = x；tick 行与尾行都以「0 / 1」出现', async ({ page }) => {
+test('tick miss 的通过局：tick 行与尾行都以「0/1」出现', async ({ page }) => {
   test.setTimeout(150_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
@@ -411,15 +389,8 @@ test('tick miss 的通过局：判定次数 x = y（tick miss 与尾都算已判
 
   // 头 Great，tick 与尾都没中：这一局仍然通过。
   await expect(page.getByTestId('results-rank')).not.toHaveText('F')
-  await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('0 / 1')
-  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('0 / 1')
-
-  // 三个判定都已判（tick miss 也是已判的一次）：通过且全部判完，所以 x = y。
-  const { judged, max } = await readJudged(page)
-  expect(judged, '三个判定都已判、通过：x = y').toBe(max)
-  // 各显示行之和 + 隐藏的判定 = x。本夹具隐藏的判定有两个，都不进任何显示行：没中的 tick（LargeTickMiss），与没中的尾（不进明细的一类）。
-  const hiddenJudgements = 2
-  expect(await readDisplayRowSum(page) + hiddenJudgements, '各显示行之和 + 隐藏的判定 = x').toBe(judged)
+  await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('0/1')
+  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('0/1')
 
   expect(errors).toEqual([])
 })
