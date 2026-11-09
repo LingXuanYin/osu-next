@@ -12,7 +12,7 @@
 //
 // 暂停态 seek 是确定性的（同步重放，不吃真实时间），截图前关掉暂停菜单的半透明壳（只影响它自己的绘制）。
 
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type TestInfo } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { deflateSync } from 'node:zlib'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -128,6 +128,21 @@ function catchBreakMap(setId: number, extraFiles: Record<string, Uint8Array> = {
   lines.push('256,100,30000,5,0,0:0:0:0:')
   const header = CATCH_HEADER.replace('[TimingPoints]', '[Events]\n2,5000,7000\n\n[TimingPoints]')
   return buildOsz(header + lines.join('\n') + '\n', setId, 32000, extraFiles)
+}
+
+/** 取图专用：连击一直涨（3000 → 38000 每 100ms 一个接住的果实，根一直满），间奏拉得很长（7000-20000，官方有效区间 [7000, 19675]）。
+ *  HUD 设成「游玩中隐藏」时：7000 之前隐藏、间奏里显示、19675 之后隐藏——三段都稳定几秒，整页截图（约 1 秒一张）拍得到。 */
+function catchLongBreakMap(setId: number): Buffer {
+  const lines: string[] = []
+  for (let t = 3000; t <= 38000; t += 100) lines.push(`256,100,${t},${t === 3000 ? 5 : 1},0,0:0:0:0:`)
+  const header = CATCH_HEADER.replace('[TimingPoints]', '[Events]\n2,7000,20000\n\n[TimingPoints]')
+  return buildOsz(header + lines.join('\n') + '\n', setId, 40000)
+}
+
+/** 数值同时进 stdout（line 报告器会打印），方便直接读到实测值。 */
+function note(testInfo: TestInfo, annotation: { type: string; description: string }): void {
+  console.log(`[${annotation.type}] ${annotation.description}`)
+  testInfo.annotations.push(annotation)
 }
 
 // ---------------------------------------------------------------------
@@ -499,7 +514,7 @@ test.describe('39e catch 接盘区连击数', () => {
     const dts = samples.slice(1).map((s, i) => s[0] - samples[i]![0]).sort((a, b) => a - b)
     const frame = dts[Math.floor(dts.length / 2)]!
     const tolerance = 2 * frame
-    testInfo.annotations.push({ type: 'hud-fade-frame-ms', description: `帧间隔中位数 ${frame.toFixed(1)} ms，样本 ${samples.length} 个` })
+    note(testInfo, { type: 'hud-fade-frame-ms', description: `帧间隔中位数 ${frame.toFixed(1)} ms，样本 ${samples.length} 个` })
 
     // 淡入：曲目时间在 [4900, 5700] 内（间奏从 5000 起，根保持到 5900 才自己淡）——第一个高于 0 的样本，到第一个到 1 的样本
     const upSamples = samples.filter((s) => s[3] >= 4900 && s[3] <= 5700)
@@ -509,7 +524,7 @@ test.describe('39e catch 接盘区连击数', () => {
     const upEnd = upSamples.findIndex((s, i) => i > upStart && s[1] >= 0.999)
     expect(upEnd, '根 alpha 应该淡到 1').toBeGreaterThan(upStart)
     const upMs = upSamples[upEnd]![0] - upSamples[upStart - 1]![0]
-    testInfo.annotations.push({ type: 'hud-fade-in', description: `淡入历时 ${upMs.toFixed(1)} ms（前一帧到到 1 的那一帧）；alpha ${upSamples.slice(upStart - 1, upEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
+    note(testInfo, { type: 'hud-fade-in', description: `淡入历时 ${upMs.toFixed(1)} ms（前一帧到到 1 的那一帧）；alpha ${upSamples.slice(upStart - 1, upEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
     expect(Math.abs(upMs - 300)).toBeLessThanOrEqual(tolerance + 20)
     for (let i = upStart; i <= upEnd; i++) expect(upSamples[i]![1], '淡入单调不减').toBeGreaterThanOrEqual(upSamples[i - 1]![1] - 1e-9)
     // OutQuint：在 150ms 处约 0.97（线性的话是 0.5）——前半程已经上去了一大半
@@ -525,7 +540,7 @@ test.describe('39e catch 接盘区连击数', () => {
     const downEnd = downSamples.findIndex((s, i) => i > downStart && s[1] <= 0.001)
     expect(downEnd, '根 alpha 应该淡到 0').toBeGreaterThan(downStart)
     const downMs = downSamples[downEnd]![0] - downSamples[downStart - 1]![0]
-    testInfo.annotations.push({ type: 'hud-fade-out', description: `淡出历时 ${downMs.toFixed(1)} ms（前一帧到落到 0 的那一帧）；alpha ${downSamples.slice(downStart - 1, downEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
+    note(testInfo, { type: 'hud-fade-out', description: `淡出历时 ${downMs.toFixed(1)} ms（前一帧到落到 0 的那一帧）；alpha ${downSamples.slice(downStart - 1, downEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
     expect(Math.abs(downMs - 300)).toBeLessThanOrEqual(tolerance + 20)
     for (let i = downStart; i <= downEnd; i++) expect(downSamples[i]![1], '淡出单调不增').toBeLessThanOrEqual(downSamples[i - 1]![1] + 1e-9)
     // OutQuint：在 150ms 处约 0.03（线性的话是 0.5）——前半程已经下去了一大半
@@ -687,15 +702,16 @@ test.describe('39e 视觉取图', () => {
     await saveShot(page, 'catch-4x3-6700-full.png')
   })
 
-  test('catch：HUD 淡入 / 淡出的实时画面（游玩中隐藏、间奏里显示）', async ({ page }) => {
-    // 真实时钟里连拍：截图一次约 50-150ms，300ms 的淡入淡出能落到 2-4 张；文件名带拍摄前后的曲目时间（毫秒）。
+  test('catch：HUD 跟随的三个稳定画面（游玩中隐藏 → 间奏里显示 → 出间奏后隐藏）', async ({ page }) => {
+    // 整页截图一张约 1 秒（曲目时间跳 1 秒左右），拍不到 300ms 的淡入淡出——那部分由上面的「跟着 HUD」用例按真实时钟数值断言。
+    // 这里拍三段稳定画面：隐藏时连击数和 HUD 都不在，间奏里两者同时在；文件名带拍摄前后的曲目时间（毫秒）。
     await installTrackTimeCapture(page)
     await gotoSongSelect(page)
     await importSkinViaSettings(page, buildOsk(sevenSegmentFiles('score', [255, 200, 60], [60, 30, 0])), { hudMode: 'hideDuringGameplay' })
-    await importOszAndStart(page, catchBreakMap(3924))
+    await importOszAndStart(page, catchLongBreakMap(3924))
     const now = (): Promise<number> => page.evaluate(() => (window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? -1)
     const waitFor = (ms: number): Promise<unknown> =>
-      page.waitForFunction((t) => ((window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? 0) > t, ms, { timeout: 30000, polling: 'raf' })
+      page.waitForFunction((t) => ((window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? 0) > t, ms, { timeout: 60000, polling: 'raf' })
     const snap = async (tag: string): Promise<void> => {
       const before = Math.round(await now())
       mkdirSync(SHOT_DIR!, { recursive: true })
@@ -703,15 +719,12 @@ test.describe('39e 视觉取图', () => {
       const after = Math.round(await now())
       writeFileSync(join(SHOT_DIR!, `catch-hud-${tag}-t${before}-${after}.png`), png)
     }
-    await waitFor(4500)
+    await waitFor(3600)
     await snap('0-playing-hidden')
-    await waitFor(4990)
-    for (let i = 0; i < 4; i++) await snap(`1-fade-in-${i}`)
-    await waitFor(5800)
-    await snap('2-break-shown')
-    await waitFor(6640)
-    for (let i = 0; i < 4; i++) await snap(`3-fade-out-${i}`)
-    await waitFor(7300)
-    await snap('4-playing-hidden')
+    await waitFor(9000)
+    await snap('1-break-shown-a')
+    await snap('1-break-shown-b')
+    await waitFor(21500)
+    await snap('2-playing-hidden')
   })
 })
