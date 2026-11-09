@@ -1,5 +1,7 @@
 # 24b：四个可勾选却无效的 mod 真正生效——Muted / Autopilot / Alternate / Single Tap（追加票）
 
+**Status:** done
+
 **阻塞于**：24、25b、22b（同在接线波，串行在它之后）、26b+28b（`Gameplay.svelte` / 输入 / 音频此刻归修复轮）。
 **性质**：追加票，接线波（第 4.5 批）。**起因**：[2026-09-13 全仓漏接审计](../audits/2026-09-13-wiring-audit.md) U4 / U5 / U6 / U7。
 

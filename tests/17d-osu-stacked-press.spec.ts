@@ -3,7 +3,7 @@
 // `DrawableHitCircle.cs:268-299`）。设计依据：第一阶段报告第 4 节
 // （`.scratch/rebuild/lane-reports-2026-10-01/17d-evidence/seg1-report.md`）。
 //
-// 本轮（修复轮）只写、不跑：浏览器通道归别的实现方。跑它之前照 CLAUDE.md「本机 GPU 与视觉验证循环」的 e2e 流程走。
+// 本轮（修复轮）只写、不跑：浏览器通道归别的实现方。跑它之前照 tools/local/README.md「本机 GPU 与帧率」的 e2e 流程走。
 //
 // 夹具（纯 ASCII，自造谱）：Mode 0，OD/AR/CS 5，StackLeniency 0.7；两个圆圈 A(1000)、B(1100) 同坐标，堆叠后错开几个像素，
 // 仍然叠在一起（用例里先断言叠合中心同时落在 A 与 B 的圆内）。对照值由 `odToHitWindows(5)`（`src/difficulty/difficultyRanges.ts`）

@@ -1,5 +1,7 @@
 # 19d：catch 接盘堆叠与清盘（盘上果实、掉落、命中炸开）（追加票）
 
+**Status:** done
+
 **阻塞于**：19b（同一渲染器 `src/modes/catch/CatchPlayfieldRenderer.ts` 在 19b 手上）。
 **性质**：功能 parity 补漏。**起因**：19b 第 2 轮核实（`.tmp/19b-verify-r2.md` 第 2 节）查实 catch 的掉落物、盘上堆叠、hit lighting、catch 专属连击显示本仓都没有实现；
 其中 spec 故事 **89**（F-CATCH-022，接住的物件缩小一半叠在接盘上方、随机抖动错开）与 **90**（F-CATCH-023，连击收尾时整堆消失：命中收尾向外炸开、漏接收尾掉落淡出）

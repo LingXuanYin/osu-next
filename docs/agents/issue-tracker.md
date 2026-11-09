@@ -8,6 +8,9 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - The spec is `.scratch/<feature-slug>/spec.md`
 - Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
 - Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
+- The `Status:` line is the only source of a ticket's state: exactly one line, `**Status:** <value>`, value one of `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`, `done`. `npm run check` enforces this (`tools/check-tracker.mjs`). The status column of `.scratch/rebuild/README.md` is history up to 2026-11-09 and is no longer updated.
+- Closing a ticket: set `**Status:** done` and append a line under `## Comments` naming the merge commit on the integration branch. A ticket's brief may list `承接 DEBTS：D…` rows; mark each of those rows in `.scratch/DEBTS.md` when the ticket closes.
+- A new finding (a gap, a bug, work outside the current ticket) becomes a new issue file with `**Status:** needs-triage`, not a row in `.scratch/DEBTS.md`. DEBTS is the pre-2026-11-09 register, kept for the rows existing briefs point to.
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 
 ## When a skill says "publish to the issue tracker"

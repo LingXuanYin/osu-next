@@ -15,7 +15,7 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 四模式各出一稿，共用件（分数/连击/准确率/血条）保持一致
 - [x] HUD 数字字形与 5 个 icon 有自绘的等价设计，未使用任何官方资产

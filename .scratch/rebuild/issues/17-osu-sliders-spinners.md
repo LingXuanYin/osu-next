@@ -23,7 +23,7 @@ snaking in/out（做成设置）、滑条尾判定。**注意曲线几何是近�
 
 **Blocked by:** 16
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 滑条可玩：跟随、tick、折返、尾判全部正确
 - [ ] 转盘可玩：旋转累积与 RPM 正确，子步判定使用光标采样函数而非快照

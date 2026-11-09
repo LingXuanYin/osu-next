@@ -1,5 +1,7 @@
 # 16f：暂停菜单照官方：键盘语义与按钮外观（追加票）
 
+**Status:** done
+
 **阻塞**：16c S4b（`Gameplay.svelte` 的 `onGlobalKeydown` 在它的所有权里；S4b 只实测暂停时的焦点，不改 `PauseMenu.svelte`）。**性质**：功能 parity。**起因**：46 号票的代码级审计（P3），DEBTS **D234**；按钮外观由 B 段渲染态扫描追加，DEBTS **D239**。
 
 ## 现象

@@ -1,5 +1,7 @@
 # 22e：失败条件类 mod：NF / SD / PF 与 EZ 的额外命（追加票）
 
+**Status:** ready-for-agent
+
 **阻塞于**：**22d**（同一份烤谱与失败路径：22d 在改 `applyModsToBeatmap.ts` 的 EZ 分支，本票的 EZ 额外命与它的 `applyDifficultyScalars` 相邻；两者的执行方必须串行或合并）。
 **性质**：功能 parity（游玩失败条件）。**起因**：45 号对账（2026-10-14）查出 spec 故事 150、154、233、242、258、377（自动重开部分）从未开票、故事 147 的「额外命」部分缺失；DEBTS **D117**。
 

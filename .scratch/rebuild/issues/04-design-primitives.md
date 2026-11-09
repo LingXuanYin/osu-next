@@ -15,7 +15,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 7 个组件全部出稿，每个含 hover / active / disabled / 空态 / 错误态
 - [ ] 每处视觉数值都标注了引用的令牌，无硬编码颜色与间距

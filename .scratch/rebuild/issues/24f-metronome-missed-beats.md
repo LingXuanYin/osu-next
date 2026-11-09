@@ -1,5 +1,7 @@
 # 24f：节拍器在负载下偶发漏拍（诊断 + 修复）（追加票）
 
+**Status:** done
+
 **阻塞于**：24e（`src/screens/Gameplay.svelte`、`src/engine/**` 在 24e 手上；诊断阶段只读，可与 24e 并行）。
 **性质**：疑似生产缺陷（可闻）。**起因**：24e 实现方回归面里 `tests/24d-clock-interpolation.spec.ts:139` 红过一次，24e 核实（`.tmp/24e-verify-r1.md` 第 6 节）A/B 证明与 24e 无关、机制未查明。DEBTS D27。
 

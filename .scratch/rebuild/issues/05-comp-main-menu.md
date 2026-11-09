@@ -18,7 +18,7 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 主菜单整屏出稿，含闲置态 / 展开态 / kiai 态
 - [x] 版式与官方结构对应得上（圆形按钮、闲置收起、频谱环位置），像素与素材自绘

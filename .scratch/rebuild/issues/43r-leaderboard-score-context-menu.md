@@ -1,5 +1,7 @@
 # 43r：排行榜成绩卡的右键菜单（套用这条成绩的 mods / 删除单条成绩）（追加票）
 
+**Status:** ready-for-agent
+
 **阻塞**：**43p**（同一面板 `src/scores/LeaderboardPanel.svelte`）。
 **性质**：功能 parity（官方 `BeatmapLeaderboardScore` 的上下文菜单里属于本机的两项）。
 **起因**：43p 的规则表（[`lane-reports-2026-10-01/43p-evidence/official-rules.md`](../lane-reports-2026-10-01/43p-evidence/official-rules.md)）第 C24 行把官方的右键菜单整条记为「不做」，落进 N8 交给 leader 定归属。2026-10-14 由 45 号对账开票（DEBTS D163）。

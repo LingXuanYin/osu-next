@@ -1,5 +1,7 @@
 # 22k：taiko 与 mania 的专属 mod：SW / CS / Random；HO / IN / NR / CS（追加票）
 
+**Status:** ready-for-agent
+
 **阻塞于**：**22d**（mania 变速判定窗先与官方一致）、**22c**（组合顺序）。**22i**（mania Cover 的设置值）。
 **性质**：功能 parity（功能）。**起因**：45 号对账（2026-10-14）查出 spec 故事 58、59、60、119、120、121、122、170、171、172、175、176 从未开票；DEBTS **D117** 的组 A。
 

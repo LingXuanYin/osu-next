@@ -18,7 +18,7 @@ pageerror 并断言为空**（归档 22 个开页面的 spec 里只有 16 个装
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 存在唯一一处音轨时间还原逻辑；全仓 grep 不到第二份等价实现
 - [ ] 有一条测试直接验证该还原：给定已知的 offset 与 buffer 位置，还原值等于时钟对外读数

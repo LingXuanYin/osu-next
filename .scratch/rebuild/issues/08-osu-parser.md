@@ -16,7 +16,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `.osu` 解析：官方 49 个合成夹具全部通过，精确匹配
 - [ ] slider 控制点与分段解析：官方约 40 条控制点断言 + 2 条长度断言全部通过

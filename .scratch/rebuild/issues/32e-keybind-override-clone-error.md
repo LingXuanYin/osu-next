@@ -1,5 +1,7 @@
 # 32e：改键第二次写入抛 DataCloneError，覆盖没有落盘（追加票）
 
+**Status:** done
+
 **阻塞**：无。只改 `src/settings/KeybindsPanel.svelte`（若根因在设置存储层，再加 `src/settings/store.ts`），不在任何串行链上。验收要开浏览器，排进浏览器通道。
 **性质**：缺陷（用户可见：改键在刷新后丢失）。**起因**：DEBTS **D217**（2026-10-18 43m-a 第二段实现方用探针复现，leader 读代码确认机制）。
 

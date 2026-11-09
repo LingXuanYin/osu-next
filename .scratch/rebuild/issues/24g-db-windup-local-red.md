@@ -1,5 +1,7 @@
 # 24g：D-B Wind Up 回归用例在本机确定性红（诊断 + 修复）
 
+**Status:** done
+
 **阻塞于**：无。诊断阶段只动测试的一次性副本；修法落在 `tests/24d-clock-interpolation.spec.ts`（D-B 探针与它的两条用例），或者落在产品的时钟代码里，由诊断结论决定。
 **状态**：✅ 2026-10-13 关票（[关票报告](../lane-reports-2026-10-01/24g-report.md)）。
 **性质**：诊断票，带修复。**起因**：DEBTS **D94**（2026-10-13 本机首次全量门禁，`audits/2026-10-13-local-gate-baseline.md`）。背景是 24d 修过的缺陷 D-B：播放中途调 `setRate()` 时，不应该把新的 `outputLatency` 带进判定时钟，要等暂停恢复（真正的锚点）才生效。见 [24d](24d-gameplay-clock-interpolation.md)。

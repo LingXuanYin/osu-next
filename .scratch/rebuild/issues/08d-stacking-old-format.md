@@ -1,5 +1,7 @@
 # 08d：osu 的堆叠照官方区分谱面格式版本，版本 < 6 走旧算法（追加票）
 
+**Status:** done
+
 **阻塞**：无（08c 已并入，同改 `src/beatmap/stacking.ts`）。**文件**：`src/beatmap/stacking.ts`，加单测；要用 diffcalc-oracle 出 golden。
 **性质**：数值 parity 缺口。**起因**：DEBTS **D360**（2026-10-30 08c 的实现方查出，leader 回源核实）。
 

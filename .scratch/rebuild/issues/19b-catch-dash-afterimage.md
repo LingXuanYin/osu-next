@@ -1,5 +1,7 @@
 # 19b：catch 冲刺 / hyperdash 残影（追加票）
 
+**Status:** done
+
 **阻塞于**：39c（catch 渲染器 `src/modes/catch/CatchPlayfieldRenderer.ts` 在 39c 手上，关闭后开工）。
 **性质**：功能 parity 补漏。**起因**：39c-catch 第 5 轮复核（opus，2026-09-23）指出「冲刺残影至今未落表」。
 spec 故事 **78**（冲刺或 hyperdash 移动时身后留下逐渐淡出的残影）与 **303**（残影颜色跟随皮肤 `[CatchTheBeat]` 的

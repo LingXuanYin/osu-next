@@ -33,7 +33,7 @@ web
 - **对照方法**：任何一处观感或行为与官方的差异，都以官方 `file:line` 为依据讨论，不用「感觉更像」。
 - **工单体系**：票在 `.scratch/rebuild/`（索引 `README.md`），欠账在 `.scratch/DEBTS.md`。
 
-来源：`CLAUDE.md`「本机 GPU 与视觉验证循环」「文档的时效」；`.scratch/rebuild/README.md`。
+来源：`tools/local/README.md`「本机 GPU 与帧率」；`CLAUDE.md`「视觉验证与界面」「文档的时效」；`.scratch/rebuild/README.md`。
 
 ## Capabilities and Constraints
 

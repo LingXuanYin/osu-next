@@ -1,5 +1,7 @@
 # 18c：taiko 轨道宽度恒为 800，不随画布（追加票）
 
+**Status:** done
+
 **阻塞**：无。只改 `src/modes/taiko/TaikoPlayfieldRenderer.ts`；若布局常量在 `src/modes/taiko/layout.ts`，一并改。验收要开浏览器（视觉循环 + 端到端），排进浏览器通道。18b 改同一个文件，两张票串行。
 **状态**：✅ 2026-10-18 关票（[第二段报告](../lane-reports-2026-10-01/18c-evidence/stage2-report.md)；证据在 [`18c-evidence/`](../lane-reports-2026-10-01/18c-evidence/)；D219 核销；新登记 D224、D225、D226 → 18d）。
 **性质**：缺陷，用户可见：画布宽于 800 px 时，太鼓的轨道条只画到 x=800，音符从屏幕中段进场。

@@ -1,5 +1,7 @@
 # 38d：Windows 上右键点外面关掉点唱机浮层后，浏览器原生右键菜单照样弹出来（追加票）
 
+**Status:** done
+
 **阻塞**：无。只碰 `src/shell/Toolbar.svelte` 与 `tests/05b-main-menu-overlay-gating.spec.ts`。
 **状态**：✅ 2026-10-13 关票（[关票报告](../lane-reports-2026-10-01/38d-report.md)）。
 **性质**：产品缺陷（Windows 专属）。本机门禁里确定性红。

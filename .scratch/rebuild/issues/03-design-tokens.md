@@ -20,7 +20,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 三套功能色表全部定义完毕，与官方 hex 无一相同（逐条比对并在 PR 描述里说明）
 - [ ] 色相 → 25 色槽的推导函数有精确匹配单测

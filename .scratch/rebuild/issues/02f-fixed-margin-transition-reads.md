@@ -1,5 +1,7 @@
 # 02f：两处靠固定余量等过渡的读值（测试地基，追加票）
 
+**Status:** done
+
 **阻塞于**：38d。两张票都改 `tests/05b-main-menu-overlay-gating.spec.ts`，本票排在 38d 之后。另一处是 `tests/36b-storyboard-gameplay.spec.ts`。
 **状态**：✅ 2026-10-13 关票（[关票报告](../lane-reports-2026-10-01/02f-report.md)）。
 **性质**：测试地基。**起因**：DEBTS **D96**，来自 02e 的同类排查（2026-10-13，[`02e-report.md`](../lane-reports-2026-10-01/02e-report.md)「同类排查」）。

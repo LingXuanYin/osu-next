@@ -16,7 +16,7 @@
 
 **Blocked by:** 16, 21
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 打完一局后能立刻重看这一局，判定结果与原局逐条一致
 - [ ] 开 mod 的局重看时 mod 被重新施加，成绩一致（有测试）

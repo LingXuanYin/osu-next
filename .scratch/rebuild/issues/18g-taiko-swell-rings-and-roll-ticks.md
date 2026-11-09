@@ -1,5 +1,7 @@
 # 18g：taiko 摇铃的目标环与扩张环、鼓卷上的 tick（追加票）
 
+**Status:** done
+
 **阻塞**：18e（同一个文件 `src/modes/taiko/TaikoPlayfieldRenderer.ts`，串行）。与 18b（D240 鼓卷颜色）同改这个文件，谁先开工另一张等它入库。**性质**：功能与观感 parity。**起因**：18e 第一段实现方「没做的」第 4 条，leader 2026-10-19 回源核实，DEBTS **D245**、**D246**。
 
 ## 现象与官方（leader 已核，`pinned-b11b274d`）

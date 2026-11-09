@@ -18,7 +18,7 @@
 
 **Blocked by:** 12
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] taiko 通过：`3.3190848563395079` / 200（`diffcalc-test` 与 `diffcalc-test-strong` 两个夹具）
 - [ ] catch 通过：`4.039861734717169` / 127

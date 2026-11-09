@@ -1406,7 +1406,7 @@ async function sampleLat(page: import('@playwright/test').Page): Promise<number>
 // （Windows，headless Chromium，RTX 4060 D3D11）两样都大一截——原生 outputLatency 48–72ms（8ms 一档，
 // 运行之间不同），rAF 帧间隔 31.3ms（连 about:blank 页的中位数也是 31.3ms，所以不是产品的帧负载。leader
 // 复核：有头也是 31.2ms，核显也是 31.3ms，加 `--disable-gpu-vsync --disable-frame-rate-limit` 回到 17.6ms
-// ⇒ 这台机器上 Chromium 的 vsync 源只有约 32Hz，见 CLAUDE.md「本机 GPU 与视觉验证循环」）。后果：`max(lat) < 100` 在本机**连不翻转**（覆写保持原生值）也会红——不翻转
+// ⇒ 这台机器上 Chromium 的 vsync 源只有约 32Hz，见 tools/local/README.md「本机 GPU 与帧率」）。后果：`max(lat) < 100` 在本机**连不翻转**（覆写保持原生值）也会红——不翻转
 // 的 26 次里 5 次（AS 3/13、WU 2/13）播放中途就有样本 ≥ 100，最大 106.4；全部 38 次无泄漏运行（含翻转
 // 到 150、500ms 的）里 11 次（AS 6/19、WU 5/19），最大 106.7。AS 与 WU 一样容易红：AS 原生值更大
 // （56–72）、WU 速率更大（≤1.5，放大的是 s 那一项，见下），两者的噪声上沿都落在 95–107ms，正好压在 100

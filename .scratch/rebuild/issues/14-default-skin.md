@@ -20,7 +20,7 @@ SVG data URI**，所有打击音是**手写合成的 16-bit PCM WAV**。SVG 经 
 
 **Blocked by:** 01, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 默认皮肤目录下无任何二进制文件（有一条测试扫描并断言）
 - [ ] 生成的 SVG 全部为纯 ASCII（有测试覆盖，防止日后加入非 ASCII 标签）

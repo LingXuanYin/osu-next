@@ -2,7 +2,7 @@
 
 **Blocked by:** —（只碰 `src/screens/menu/MainMenu.svelte`；开工前再核一次没有别的未关票持有它）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **起因**：43 号票调研时发现跑马灯被加了官方没有的宽度上限，leader 裁定「范围外 + 登记」，登记为 DEBTS **D57**，但一直没有承接票（2026-10-12 leader 补建）。补建时 leader 重读官方 `SongTicker.cs`，又查出两条 D57 没写的结构差异（下面第 2、3 条），一并放进本票。
 

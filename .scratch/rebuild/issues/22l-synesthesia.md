@@ -1,5 +1,7 @@
 # 22l：Synesthesia：osu! 与 catch 的时值染色（与 mania 共用色板）（追加票）
 
+**Status:** ready-for-agent
+
 **阻塞于**：**22h**（可见性类 mod 落地 `catalogue.ts` 的挂载点与分桶；同一批 mods 目录文件）。
 **性质**：功能 parity（观感）。**起因**：45 号对账（2026-10-14）查出 spec 故事 177、499 从未开票。Q20 裁定。
 

@@ -1,5 +1,7 @@
 # 36d：故事板解析器的非数值项照官方（追加票）
 
+**Status:** done
+
 **阻塞于**：—（改 `src/storyboard/parser.ts`；37b 段 B 改的是 `src/engine/storyboardStage/`，不重叠）。**性质**：功能 parity（哪些故事板行被丢弃、动画多快）。**起因**：DEBTS **D372**（2026-10-30 08e 第二段的实现方查出，leader 读官方核实）。
 
 ## 现象

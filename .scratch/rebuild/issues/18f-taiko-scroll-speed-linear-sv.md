@@ -1,5 +1,7 @@
 # 18f：taiko 滚动速度对 SV 应是线性的（现在是平方）（追加票）
 
+**Status:** done
+
 **阻塞**：无（`src/modes/taiko/convert.ts` 当前没有在制改动）。**性质**：数值 parity（读谱的滚动速度）。**起因**：18d 第二段实现方在报告里提到「本仓 `scrollPxPerMs` 随 SV 的平方变，官方是否同样没核」，leader 2026-10-19 回源核实，DEBTS **D242**。
 
 ## 现象

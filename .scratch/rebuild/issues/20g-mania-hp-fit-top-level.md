@@ -1,5 +1,7 @@
 # 20g：mania 的 HP 拟合照官方，一个长条算一个顶层物件（追加票）
 
+**Status:** done
+
 **阻塞于**：**20e**（同改 `src/modes/mania/ManiaRuleset.ts`）。与 20f 也改同一文件，两张不并行，先后由 leader 排。**性质**：数值 parity（HP）。**起因**：20e 第一阶段实现方查出，leader 读官方源码核实（2026-10-27，DEBTS **D284**；20e 票面「第一阶段审查」裁定 2）。
 
 ## 现象

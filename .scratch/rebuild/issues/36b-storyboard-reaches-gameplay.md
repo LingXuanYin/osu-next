@@ -1,5 +1,7 @@
 # 36b：故事板真正出现在游玩里（追加票）
 
+**Status:** done
+
 **阻塞于**：36、26b（`Gameplay.svelte` 此刻归修复轮）、29/38 修复轮（`App.svelte` / `SongSelect.svelte`）。
 **性质**：追加票，接线波（第 4.5 批）。**起因**：[2026-09-13 全仓漏接审计](../audits/2026-09-13-wiring-audit.md) U2。
 

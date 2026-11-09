@@ -19,7 +19,7 @@
 
 **Blocked by:** 01, 22, 09
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 设置改动即时生效并持久化
 - [ ] 一个动作可绑多个键；全局快捷键全部可重绑

@@ -1,5 +1,7 @@
 # 12c：osu 滑条的 Catmull 路径照官方做 OptimiseCatmull（追加票）
 
+**Status:** done
+
 **阻塞**：无。**文件**：`src/beatmap/sliderPath.ts`，加单测；要用 diffcalc-oracle 出 golden。
 **性质**：数值 parity 缺陷。**起因**：DEBTS **D359**（2026-10-30 22f 段 A2 的实现方推断，leader 回源核实）。
 

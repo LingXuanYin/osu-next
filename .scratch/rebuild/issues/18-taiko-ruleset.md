@@ -20,7 +20,7 @@
 
 **Blocked by:** 13, 16
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] don/kat 四键可玩，判定正确
 - [ ] 大音符按「第二键 30ms 内也命中」触发放大与加分

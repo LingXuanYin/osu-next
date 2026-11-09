@@ -1,5 +1,7 @@
 # 22f：难度变换类 mod：DA / Mirror / Random（四模式）（追加票）
 
+**Status:** ready-for-agent
+
 **阻塞于**：**22i**（DA 的设置项走 22i 的 `SettingSource` 数据模型与面板定制区；没有定制区，DA 只能固定在一个写死的值上，那不叫「难度调节」）。Mirror / Random 不依赖 22i，但同一份 `catalogue.ts` 与 `applyModsToBeatmap.ts` 归属，一并串行。
 **性质**：功能 parity（数值 + 功能）。**起因**：45 号对账（2026-10-14）查出 spec 故事 148、153 与 125（mania 侧）从未开票；DEBTS **D117**。
 

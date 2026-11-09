@@ -1,5 +1,7 @@
 # 38c：点唱机在 `<audio>` 取流之前就撤销了它的 blob URL（console 报 `ERR_FILE_NOT_FOUND`）（追加票）
 
+**Status:** done
+
 **阻塞**：无。只碰 `src/shell/jukebox.ts` 与它的单测；第 4 条可能碰 `src/screens/background/BackgroundLayer.svelte`。
 **性质**：产品缺陷。玩家听不出来（换首本身正常），但每次快速换首都可能在 console 留一条错误，并违反「选歌页零 console 错误」这条测试契约。
 **起因**：DEBTS **D88**（2026-10-12 02c 诊断 D78 第 3 项查出）。

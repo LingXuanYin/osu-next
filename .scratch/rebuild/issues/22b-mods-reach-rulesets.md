@@ -1,5 +1,7 @@
 # 22b：mod 真正进到 ruleset——分数倍率、mania HR/EZ 判定窗、catch HR 偏移（追加票）
 
+**Status:** done
+
 **阻塞于**：22、24、11、26b（`types.ts` 与四个 ruleset 此刻归 26b 修复轮）。
 **性质**：追加票，接线波（第 4.5 批）A 阶段。**起因**：[2026-09-13 全仓漏接审计](../audits/2026-09-13-wiring-audit.md) U1 / U8 / U9。
 

@@ -1,5 +1,7 @@
 # 28e：打断正在走的 Web Audio 曲线，不再用 cancelAndHoldAtTime（追加票）
 
+**Status:** done
+
 **阻塞于**：无。**性质**：缺陷修复（浏览器兼容；可听）。**起因**：2026-10-24 全量门禁 C 段 `tests/16b-loader-footer-stars.spec.ts:84` 的 pageerror，leader 诊断（DEBTS **D278**；[门禁与诊断](../lane-reports-2026-10-01/gate-2026-10-24/)）。
 
 ## 现象

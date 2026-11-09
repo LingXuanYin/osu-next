@@ -1,5 +1,7 @@
 # 02e：门禁里两条读到过渡起点的用例（测试地基，追加票）
 
+**Status:** done
+
 **阻塞于**：无。只动 `tests/05b-main-menu-routing.spec.ts`、`tests/43d-songselect-details.spec.ts`。
 **性质**：测试地基。**起因**：DEBTS **D92**、**D93**（2026-10-13 本机首次全量门禁，`audits/2026-10-13-local-gate-baseline.md`）。
 

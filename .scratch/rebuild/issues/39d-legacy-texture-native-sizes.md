@@ -1,5 +1,7 @@
 # 39d：osu / taiko / mania 的旧版皮肤贴图按贴图自身显示尺寸画（追加票）
 
+**Status:** done
+
 **阻塞于**：39c（catch 那一侧同类问题在 39c 修复轮 5 里收口；本票复用它落地的 `SkinSource.getTextureScale?` 等接口与裁切做法）。
 **性质**：parity 修复（观感层）。**起因**：39c-catch 第 4 轮复核（opus，2026-09-23）核实 DEBTS D12 时查实，
 见 `.tmp/39c-catch-report.md`「核实（第 4 轮复核）」第 4 项。欠账登记 `.scratch/DEBTS.md` D12。

@@ -7,7 +7,7 @@
 
 **Blocked by:** 22
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 五个 mod 各自生效，且只在官方覆盖的模式里出现在面板上
 - [ ] 分数倍率与 11 号票的 golden 一致

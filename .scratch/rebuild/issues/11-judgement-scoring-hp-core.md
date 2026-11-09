@@ -20,7 +20,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 判定语义真值表：官方 16 个枚举 × 6 张表约 96 条全部通过，精确匹配
 - [ ] Standardised 计分：官方单物件 6 条与多结果 22 条全部通过（分数取整级容差）

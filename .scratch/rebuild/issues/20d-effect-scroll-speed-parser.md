@@ -1,5 +1,7 @@
 # 20d：绿线 SV 写进 effect 点（mania 的滚动速度、taiko 难度的替代读法收口）（追加票）
 
+**Status:** done
+
 **阻塞**：18f（同改 `src/modes/taiko/convert.ts`，串行）。**性质**：功能 parity（mania 滚动速度 + taiko 难度的取值出处）。**起因**：18f 第一段实现方的「其他发现」第 1、2 条，leader 2026-10-19 回源核实，DEBTS **D243**。
 
 ## 现象

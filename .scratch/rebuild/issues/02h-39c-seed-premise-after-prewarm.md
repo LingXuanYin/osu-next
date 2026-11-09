@@ -1,5 +1,7 @@
 # 02h：39c hyperdash 渐变用例的种子前提，在 19c 加了起播前预热之后失效（测试地基，追加票）
 
+**Status:** done
+
 **阻塞**：无。排在 36c 第二阶段 2b 之前：36c 的回归清单里有 `39c-catch-gameplay`，这条像素守卫要在 36c 改合成方式之前恢复。
 **性质**：测试地基，只改 `tests/39c-catch-gameplay.spec.ts`，`src/` 不动。**起因**：DEBTS **D191**（2026-10-16 leader 关 43l 时，复跑查出）。
 

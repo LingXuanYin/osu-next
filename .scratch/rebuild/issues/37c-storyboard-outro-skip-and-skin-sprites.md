@@ -1,5 +1,7 @@
 # 37c：故事板余项：尾声跳过按钮 + UseSkinSprites（追加票）
 
+**Status:** ready-for-agent
+
 **阻塞于**：**37b**（同改 `src/screens/Gameplay.svelte` 与故事板渲染，必须串行）。
 **性质**：功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 436 从未开票，故事 432 部分交付。
 

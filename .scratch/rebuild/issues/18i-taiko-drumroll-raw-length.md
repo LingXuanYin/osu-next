@@ -1,5 +1,7 @@
 # 18i：taiko 鼓棒时长照官方用原始长度（追加票）
 
+**Status:** done
+
 **阻塞于**：—（改 `src/modes/taiko/convert.ts`、`src/difficulty/taiko/objectModel.ts`）。**性质**：数值 parity。**起因**：DEBTS **D364**（2026-10-30 12c 的实现方查出，leader 读官方核实）。
 
 ## 现象

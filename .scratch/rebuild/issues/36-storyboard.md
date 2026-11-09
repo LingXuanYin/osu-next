@@ -14,7 +14,7 @@
 
 **Blocked by:** 16, 10
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 故事板可播放，seek 到任意时刻后画面正确（纯函数性质的直接体现）
 - [ ] 故事板音频、Fail/Pass 图层、尾声延迟均生效
