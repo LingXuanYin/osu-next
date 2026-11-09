@@ -29,7 +29,8 @@
 //     两种计数口径在数值上等价。
 
 import type { Beatmap, HitSample, HitSampleName } from '../../beatmap/types.ts'
-import { convertTaikoBeatmap, type TaikoObjectDef, type TaikoHitType } from './convert.ts'
+import { convertTaikoBeatmap, type TaikoObjectDef, type TaikoHitType, type TaikoBarLineDef } from './convert.ts'
+import { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import { odToTaikoHitWindows, SECOND_HIT_WINDOW_MS, type TaikoHitWindowsMs } from './hitWindows.ts'
 import { createMostValidObjectState, getMostValidObjectIndex, resetMostValidObjectState, type MostValidObjectState } from '../../audio/mostValidObject.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
@@ -100,6 +101,14 @@ export interface TaikoHitState {
   /** 强击子判定是否已定型——非大音符恒为 true（没有第二击要等）。 */
   strongJudged: boolean
   strongResult: HitResult | null
+  /** 18b 块 A：判定时刻（谱面时间，毫秒），判定之后的视觉（命中变换、爆炸、判定文字）从它起算。
+   *  主动命中 = 真实按下时刻（`applyInput` 的 `timeMs`），不是投递键 `deliveryKeyMs()`（那个只为判定栈单调）；
+   *  被动漏判 = 检测到它的那一帧，再夹到 `S + 漏判窗`（官方 `JudgementResult.cs:55`）。撤销判定时清回 null。
+   *  声明为可选，只是为了不必改动清单外的测试夹具字面量；本类内的写入点恒给出 number 或 null。 */
+  judgedAtMs?: number | null
+  /** 18b 块 A：大音符第二击的判定时刻（官方 TimeAbsolute：真实按下时刻夹到 S，见 `resolveStrong`），撤销时清回 null。
+   *  只有第二击命中（`strongResult === LargeBonus`）时它才有视觉意义；可选理由同 `judgedAtMs`。 */
+  strongJudgedAtMs?: number | null
   /** 第一次命中主音符时按下的那个键，松开前视为"仍持有"——`OnReleased` 语义。 */
   heldAction: TaikoAction | null
   /** 第一次命中的实际按键时刻（毫秒，谱面时间）——第二击的 30ms 窗口以此为基准。 */
@@ -184,6 +193,10 @@ function resultFor(timeOffsetMs: number, windows: TaikoHitWindowsMs): HitResult 
 
 export class TaikoRuleset implements ModeRuleset {
   private objects: TaikoObjectState[] = []
+  /** 18b 块 A：小节线（`convert.ts` 的 `generateBarLines` 输出，只读，`loadBeatmap` 时整份替换）。 */
+  private barLines: readonly TaikoBarLineDef[] = []
+  /** 18b 块 A（裁定 11）：谱面控制点，只读；`loadBeatmap` 时取自 `beatmap.controlPoints`。 */
+  private controlPoints: ControlPointInfo = new ControlPointInfo()
   private windows: TaikoHitWindowsMs = odToTaikoHitWindows(5)
   private scoreProcessor = new TaikoScoreProcessor()
   private healthProcessor = new TaikoHealthProcessor()
@@ -249,6 +262,8 @@ export class TaikoRuleset implements ModeRuleset {
           result: null,
           strongJudged: !def.isStrong,
           strongResult: null,
+          judgedAtMs: null,
+          strongJudgedAtMs: null,
           heldAction: null,
           firstHitTimeMs: null,
           samples: def.samples,
@@ -310,6 +325,8 @@ export class TaikoRuleset implements ModeRuleset {
     }
 
     this.objects = objects
+    this.barLines = converted.barLines
+    this.controlPoints = beatmap.controlPoints
     this.judgementStack = new JudgementStack()
     resetMostValidObjectState(this.mostValidState)
     this.lastDrumAction = null
@@ -606,6 +623,17 @@ export class TaikoRuleset implements ModeRuleset {
     return this.objects
   }
 
+  /** 18b 块 A：小节线（渲染器只读消费；`loadBeatmap` 时整份替换，与 `objectStates` 同一生命周期）。 */
+  get barLineStates(): readonly TaikoBarLineDef[] {
+    return this.barLines
+  }
+
+  /** 18b 块 A（裁定 11）：谱面控制点的只读访问，kiai 与拍长读它（39j 2d 复用）。调用方只做查询（`timingPointAt`、
+   *  `effectPointAt` 等），不 add/remove；`loadBeatmap` 时整份替换。 */
+  get controlPointInfo(): ControlPointInfo {
+    return this.controlPoints
+  }
+
   /** 22h-2：当前连击（`ScoreProcessor.Combo`），无分配。FL 的尺寸缩放读它；`getScoreState()` 每次返回新对象，不能每帧调用。 */
   get currentCombo(): number {
     return this.scoreProcessor.combo
@@ -680,8 +708,14 @@ export class TaikoRuleset implements ModeRuleset {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(target.time + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
+    // 18b 块 A：视觉用的判定时刻，不是投递键。主动命中的 timeOffsetMs 就是真实按下时刻（applyInput 的 timeMs）；
+    // 被动漏判的 timeOffsetMs 是检测到它的那一帧（advance 的 trackTimeMs），再夹到 S + 漏判窗：官方
+    // `JudgementResult.TimeAbsolute = min(RawTime, EndTime + MaximumJudgementOffset)`（JudgementResult.cs:55），
+    // 其中 `MaximumJudgementOffset = WindowFor(Miss)`（HitObject.cs:203）。主动命中的 |timeOffset| 不超过漏判窗，夹取对它是空操作。
+    const visualJudgedAtMs = Math.min(target.time + timeOffsetMs, target.time + this.windows.miss)
 
     target.judged = true
+    target.judgedAtMs = visualJudgedAtMs
     target.result = result
     this.judge(
       result,
@@ -691,10 +725,12 @@ export class TaikoRuleset implements ModeRuleset {
       judgedAtMs,
       () => {
         target.judged = false
+        target.judgedAtMs = null
         target.result = null
         // 主音符判定被撤销：LIFO 保证任何依赖它的强击子判定（`judgedAtMs` 不早于主判定）此前
         // 必然已经被弹出——这里把"是否还在等第二击"这组状态整体复位到"从未命中过"。
         target.strongJudged = !target.isStrong
+        target.strongJudgedAtMs = null
         target.strongResult = null
         target.heldAction = null
         target.firstHitTimeMs = null
@@ -729,6 +765,10 @@ export class TaikoRuleset implements ModeRuleset {
     const previousHeldAction = target.heldAction
     const previousFirstHitTimeMs = target.firstHitTimeMs
     target.strongJudged = true
+    // 18b 块 A：第二击的视觉时刻 = 官方 TimeAbsolute = min(RawTime, EndTime + MaximumJudgementOffset)（JudgementResult.cs:55）。
+    // 第二击的 EndTime 是主音符的 S（TaikoStrongableHitObject.cs:73 `CreateStrongNestedHit(this.GetEndTime())`），上限 0
+    // （StrongNestedHitObject.cs:25 HitWindows.Empty），所以晚于 S 的按下夹回 S；早于 S 的保持真实时刻。不取投递键。
+    target.strongJudgedAtMs = Math.min(atTimeMs, target.time)
     target.heldAction = null
     const result = success ? HitResult.LargeBonus : HitResult.IgnoreMiss
     target.strongResult = result
@@ -745,6 +785,7 @@ export class TaikoRuleset implements ModeRuleset {
       judgedAtMs,
       () => {
         target.strongJudged = false
+        target.strongJudgedAtMs = null
         target.strongResult = null
         // 只回退这一条子判定（主音符判定被保留，见 `JudgementStack` 的 LIFO 顺序保证）时，
         // "是否仍在等第二击"的状态要恢复成主判定刚发生、还没等到第二击结果时的样子。
