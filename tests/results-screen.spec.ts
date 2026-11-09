@@ -262,7 +262,6 @@ test('结算页文本从第一帧起即终值：连续两局，两次结算页�
   // 2 Great + 2 Miss：不可能是 SS——严格不等于第一局，证明两局互相独立、且第二局的文本
   // 同样是"出现即终值"（不是延续第一局残留的 SS 再异步刷新成别的值）。
   expect(secondRankImmediate).not.toBe('SS')
-  await expect(page.getByTestId('results-judged')).toHaveText('4 / 4')
   await expect(page.getByTestId('results-breakdown-count-miss')).toHaveText('2')
 
   expect(errors).toEqual([])

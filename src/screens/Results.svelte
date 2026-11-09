@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 结算页：成绩卡（谱面信息、星级、mods、评级、分数/准确率/最大连击/判定次数、判定明细）、卡下的统计（判定分布、
+  // 结算页：成绩卡（谱面信息、星级、mods、评级、分数/准确率/最大连击、判定明细）、卡下的统计（判定分布、
   // 命中位置热力图），底栏常驻（回放、重试、返回）。票 31 起；46e 照官方结构重排。
   //
   // 官方结构（`osu.Game/Screens/Ranking/ResultsScreen.cs`，参照树 `pinned-b11b274d`）：
@@ -27,7 +27,7 @@
   import { computeRankDisplay } from './resultsRank.ts'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import AccuracyCircle from './results/AccuracyCircle.svelte'
-  import { judgementProgress, judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
+  import { judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
   import { comboMaxCount, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import StatisticDisplay from './results/StatisticDisplay.svelte'
   import { computeHistogramBins, histogramGrowthAt, histogramPeak, histogramSegments, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
@@ -101,9 +101,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   // 统计网格（46h，照官方 `ExpandedPanelMiddleContent.cs:192-229`）：`ScoreInfo.GetStatisticsForDisplay` 的行（见 `resultsBreakdown.ts`），
   // 第二、三行按「不高于 Perfect」切开（`results/statisticGrid.ts`）。每一项带它在 `statistics` 里的序号：淡入时刻是 `statOpacityAt(3 + index)`，
   // 与 46g 裁定 5 的顺序相同。
-  // 「判定次数」的 x / y 取 `judgementProgress`（裁定 9、11：x 是 `scoreResultCounts` 之和，y 是 `maximumResultCounts` 之和，同一来源）。
   const statistics = $derived(mode === undefined ? [] : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts))
-  const progress = $derived(judgementProgress(state))
   const statItems = $derived(
     statistics.map((row, index) => ({
       row,
@@ -119,7 +117,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   const statSplit = $derived(splitStatisticRows(statItems))
   /** 最大连击等于本局可达的最大连击时亮 PERFECT（`ComboStatistic.cs:33`）。 */
   const comboPerfect = $derived(isComboPerfect(state.highestCombo, state.maximumResultCounts))
-  /** 最大连击的满数（没有依据时缺省，`comboMaxCount`）与它的「/N」文本（`maxCountLabel`，官方 `CounterStatistic.cs:64`）。 */
+  /** 最大连击的满数（永远有，可达连击为 0 时是 0，`comboMaxCount`）与它的「/N」文本（`maxCountLabel`，官方 `CounterStatistic.cs:64`）。 */
   const comboMax = $derived(comboMaxCount(state.maximumResultCounts))
   const comboMaxText = $derived(maxCountLabel(comboMax))
   /** 「游玩于 …」（46h 裁定 5）：`playedAt` 缺省时为 `null`，整行不显示。 */
@@ -310,7 +308,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       {/if}
 
       <!-- 46h（照官方 `ExpandedPanelMiddleContent.cs:192-229`）：成绩面板下部是竖排（行距 5）的三行网格，每行的项在行宽里均分。
-           第一行 = 准确率、最大连击、判定次数（占官方 pp 的格，裁定 1）；第二、三行 = 判定结果（不高于 / 高于 Perfect）。
+           第一行 = 准确率、最大连击（官方第一行还有 pp，本仓不做 pp，那一格不放任何替代项）；第二、三行 = 判定结果（不高于 / 高于 Perfect）。
            准确率的读数照 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），向下取整、永不进位。
            数值只淡入，文本从第一帧起就是终值（46g 裁定 5）。 -->
       <div class="stat-grid" data-testid="results-stats">
@@ -326,7 +324,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
             dataCount={state.highestCombo}
             dataMax={comboMax}
           />
-          <StatisticDisplay header="判定次数" value={`${progress.judged} / ${progress.total}`} opacity={statOpacityAt(2, statElapsed)} valueTestId="results-judged" />
         </div>
 
         {#if statItems.length > 0}

@@ -73,10 +73,11 @@
     white-space: nowrap;
   }
 
-  /* 数值行：数值在小牌下方居中（官方 `StatisticDisplay.cs:69-84` 的 `TopCentre`）；PERFECT 与数值同行。 */
+  /* 数值行：数值在小牌下方居中（官方 `StatisticDisplay.cs:69-84` 的 `TopCentre`）；PERFECT 与数值同行，两者垂直居中对齐
+   * （官方 `ComboStatistic.cs:54-61` 里计数与 PERFECT 都是 `CentreLeft`），不是底对齐。 */
   .stat-line {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: center;
     margin-top: 2px;
     white-space: nowrap;
@@ -99,7 +100,8 @@
     color: var(--text-secondary);
   }
 
-  /* PERFECT（官方 `ComboStatistic.cs:59-68`）：数值右边 10，11、SemiBold，竖直渐变（颜色走令牌）。 */
+  /* PERFECT（官方 `ComboStatistic.cs:59-68`）：数值右边 10，11、SemiBold，竖直渐变（颜色走令牌）。
+   * impeccable `gradient-text` 提示在此保留：观感 parity 优先，官方就是渐变字（`ComboStatistic.cs:65` 的 `ColourInfo.GradientVertical`），票面明写「竖直渐变」。 */
   .stat-perfect {
     margin-left: 10px;
     font-size: 11px;

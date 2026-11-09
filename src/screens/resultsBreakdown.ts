@@ -10,10 +10,6 @@
 //   3. 显示名：各模式对 `GetDisplayNameForHitResult` 的覆写（`OsuRuleset.cs:309-328`、`TaikoRuleset.cs:244-256`、
 //      `CatchRuleset.cs:199-214`），未覆写的走 `HitResult` 的 `[Description]`（`Ruleset.cs:401`）。
 // 显示名是官方源码里的英文字符串（MIT）。中文文案由本仓自己写，只用在基础判定的短标签上（沿用 HUD 判定飘字的英文大写）。
-//
-// 「判定次数」的 x = `judgementTotal(scoreResultCounts)`，y = `judgementTotal(maximumResultCounts)`（46e 裁定 9、11；页脚已删，两者同在成绩卡上）。
-// x 不是明细各行之和：各显示行之和 + 被隐藏的判定 = x。被隐藏的判定是不进任何显示行的类别，主要是 osu / catch 的 tick miss、
-// taiko 的 IgnoreMiss、mania 的 ComboBreak。（46h 去掉了进度条与百分比，`statisticsTotal` 随之删除。）
 
 import { HitResult } from '../scoring/hitResult.ts'
 import type { RulesetId } from '../beatmap/types.ts'
@@ -184,28 +180,6 @@ export function statisticsForDisplay(
   return rows
 }
 
-/**
- * 各类判定的数量之和（46e 裁定 9、11）：`scoreResultCounts` 的全部类别，包括不进显示行的 tick miss、taiko 的 IgnoreMiss、mania 的 ComboBreak。
- * 「判定次数」的 x 取它；y 是同一函数对 `maximumResultCounts` 的结果。
- */
-export function judgementTotal(counts: ReadonlyMap<HitResult, number>): number {
-  let total = 0
-  for (const n of counts.values()) total += n
-  return total
-}
-
-/**
- * 「判定次数」的 x / y（46e 裁定 9、11）：x 是 `scoreResultCounts` 之和，y 是 `maximumResultCounts` 之和，两者同一单位。
- * `ruleset.getScoreState()` 的 `judgedCount` / `totalCount` 不用：它们按对象计（taiko 每个大音符只算 1 个，mania 的断体不算），
- * 与判定计数不是同一单位；页面上的「判定次数」要的是判定计数，所以不用它们。
- */
-export function judgementProgress(state: {
-  readonly scoreResultCounts: ReadonlyMap<HitResult, number>
-  readonly maximumResultCounts: ReadonlyMap<HitResult, number>
-}): { judged: number; total: number } {
-  return { judged: judgementTotal(state.scoreResultCounts), total: judgementTotal(state.maximumResultCounts) }
-}
-
 /** 六档基础判定（有大写短标签与语义色）。 */
 const BASIC_RESULTS: ReadonlySet<HitResult> = new Set<HitResult>([
   HitResult.Perfect,
@@ -287,18 +261,15 @@ export function statisticLabel(row: DisplayStatistic): string {
 /**
  * 明细行（标题）的语义色：按判定结果给，不按算不算准确率给。基础判定走 `judgementColourVar`。
  * tick、滑条尾、bonus 照官方 `OsuColour.ForHitResult`（`OsuColour.cs:114-145`）：tick 与滑条尾同 Great（Blue），bonus 落在 default，同 Perfect（BlueLight）。
- * 本仓的令牌只有四档，Perfect 本来就并进 great 档（`judgementColourVar`），所以这五项都落在 `--judgement-great`。
+ * 令牌六档分开之后（`judgementColourVar`，D386），Perfect 有自己的 `--judgement-perfect`，所以 tick、滑条尾取 `--judgement-great`，bonus 取 `--judgement-perfect`。
  * 其余非基础判定不进明细（见 `HARD_BLOCKED`、`VALID_RESULTS`），沿用次要文字色。
  */
-const GREAT_TIER_STATISTICS: ReadonlySet<HitResult> = new Set<HitResult>([
-  HitResult.SmallTickHit,
-  HitResult.LargeTickHit,
-  HitResult.SliderTailHit,
-  HitResult.SmallBonus,
-  HitResult.LargeBonus,
-])
+const GREAT_TIER_STATISTICS: ReadonlySet<HitResult> = new Set<HitResult>([HitResult.SmallTickHit, HitResult.LargeTickHit, HitResult.SliderTailHit])
+const PERFECT_TIER_STATISTICS: ReadonlySet<HitResult> = new Set<HitResult>([HitResult.SmallBonus, HitResult.LargeBonus])
 
 export function statisticColourVar(result: HitResult): string {
   if (BASIC_RESULTS.has(result)) return judgementColourVar(result)
-  return GREAT_TIER_STATISTICS.has(result) ? '--judgement-great' : '--text-secondary'
+  if (GREAT_TIER_STATISTICS.has(result)) return judgementColourVar(HitResult.Great)
+  if (PERFECT_TIER_STATISTICS.has(result)) return judgementColourVar(HitResult.Perfect)
+  return '--text-secondary'
 }

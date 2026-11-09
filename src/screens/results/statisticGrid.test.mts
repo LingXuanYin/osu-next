@@ -119,7 +119,7 @@ test('满数文本：斜杠后面不留空格（官方 CounterStatistic.cs:64 �
   assert.equal(maxCountLabel(undefined), undefined)
 })
 
-test('最大连击的满数：等于可达连击并拼成「/N」；可达连击为 0（没有满分模拟的依据）时缺省，只显示数字', () => {
+test('最大连击的满数：等于可达连击并拼成「/N」；可达连击为 0 时返回 0、不是空（官方 CounterStatistic 只在满数为空时才省略，ExpandedPanelMiddleContent.cs:77 传的是整数）', () => {
   const maximum = new Map<HitResult, number>([
     [HitResult.Great, 4],
     [HitResult.SliderTailHit, 1],
@@ -127,9 +127,9 @@ test('最大连击的满数：等于可达连击并拼成「/N」；可达连击
   ])
   assert.equal(comboMaxCount(maximum), 5)
   assert.equal(maxCountLabel(comboMaxCount(maximum)), '/5')
-  assert.equal(comboMaxCount(new Map<HitResult, number>()), undefined)
-  assert.equal(comboMaxCount(new Map<HitResult, number>([[HitResult.SmallBonus, 9]])), undefined)
-  assert.equal(maxCountLabel(comboMaxCount(new Map<HitResult, number>())), undefined)
+  assert.equal(comboMaxCount(new Map<HitResult, number>()), 0)
+  assert.equal(comboMaxCount(new Map<HitResult, number>([[HitResult.SmallBonus, 9]])), 0)
+  assert.equal(maxCountLabel(comboMaxCount(new Map<HitResult, number>())), '/0', '可达连击为 0 时满数一栏照样显示「/0」')
 })
 
 test('PERFECT：最大连击等于可达连击时为真，不等于（漏掉一个）时为假', () => {
@@ -144,9 +144,10 @@ test('PERFECT：最大连击等于可达连击时为真，不等于（漏掉一�
   assert.equal(isComboPerfect(8, maximum), false)
 })
 
-test('PERFECT：没有满分模拟（缺省）或可达连击为 0 时都为假，不把 0 连击当成满连击', () => {
-  assert.equal(isComboPerfect(0, undefined), false)
-  assert.equal(isComboPerfect(0, new Map()), false)
+test('PERFECT：出现条件只有 combo == maxCombo（官方 ComboStatistic.cs:33），可达连击为 0、最大连击也为 0 时同样为真', () => {
+  assert.equal(isComboPerfect(0, new Map()), true)
+  assert.equal(isComboPerfect(0, new Map<HitResult, number>([[HitResult.LargeBonus, 1]])), true, '只有 bonus（例如只有一个摇铃的 taiko 局）：可达连击 0，最大连击 0')
+  assert.equal(isComboPerfect(1, new Map()), false)
 })
 
 test('PERFECT 的时刻：连击项开始淡入（650 ms）之后 1500 ms，再 50 ms 淡入（官方 ComboStatistic.cs:42-43）', () => {

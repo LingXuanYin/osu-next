@@ -39,32 +39,29 @@ export function maxAchievableCombo(maximumCounts: ReadonlyMap<HitResult, number>
 
 /**
  * 最大连击是否等于本局可达的最大连击（官方 `ComboStatistic.cs:33` 的 `combo == maxCombo`）。
- * `maximumCounts` 缺省（没有满分模拟）或可达连击为 0 时为 false：没有依据判满，不把 0 连击当成 PERFECT。
+ * 出现条件只有这一条，没有别的守卫：可达连击为 0、最大连击也为 0（例如只有一个摇铃的 taiko 局）时同样为真。
  */
-export function isComboPerfect(highestCombo: number, maximumCounts: ReadonlyMap<HitResult, number> | undefined): boolean {
-  if (maximumCounts === undefined) return false
-  const max = maxAchievableCombo(maximumCounts)
-  return max > 0 && highestCombo === max
+export function isComboPerfect(highestCombo: number, maximumCounts: ReadonlyMap<HitResult, number>): boolean {
+  return highestCombo === maxAchievableCombo(maximumCounts)
 }
 
 /**
  * 最大连击的满数（官方 `ComboStatistic(score.MaxCombo, score.GetMaximumAchievableCombo())`，`ExpandedPanelMiddleContent.cs:77`）。
- * 本仓没有依据（可达连击为 0，即没有满分模拟）时为 `undefined`，只显示数字；口径与 `isComboPerfect` 相同。
+ * 传入官方的是整数、不会为空，`CounterStatistic.cs:56-65` 只在满数为空时才省略「/满数」，所以可达连击为 0 时也返回 0，照样显示「/0」。
  */
-export function comboMaxCount(maximumCounts: ReadonlyMap<HitResult, number>): number | undefined {
-  const max = maxAchievableCombo(maximumCounts)
-  return max > 0 ? max : undefined
+export function comboMaxCount(maximumCounts: ReadonlyMap<HitResult, number>): number {
+  return maxAchievableCombo(maximumCounts)
 }
 
 /**
  * 满数的显示文本：官方 `CounterStatistic.cs:64` 的 `Text = $"/{maxCount}"`，斜杠与数字之间没有空格。
- * 没有满数（`null` 或 `undefined`）时为 `undefined`，整段不显示。判定项与最大连击共用这一处。
+ * 没有满数（`null` 或 `undefined`，官方的 `maxCount == null`）时为 `undefined`，整段不显示。判定项与最大连击共用这一处。
  */
 export function maxCountLabel(maxCount: number | null | undefined): string | undefined {
   return maxCount === null || maxCount === undefined ? undefined : `/${maxCount}`
 }
 
-/** 最大连击项的序号（与 `resultsAccuracyTimeline.ts` 的 `statOpacityAt` 一致：0 准确率、1 最大连击、2 判定次数、3 起为判定行）。 */
+/** 最大连击项的序号（与 `resultsAccuracyTimeline.ts` 的 `statOpacityAt` 一致：0 准确率、1 最大连击、2 空着（官方 pp 的位置）、3 起为判定行）。 */
 const COMBO_STAT_INDEX = 1
 
 /**

@@ -261,7 +261,7 @@ interface SceneRaw {
   failedS: { opacity: number; colour: string; a: number; b: number; f: number } | null
   badges: { label: string; left: number; top: number; w: number; h: number; opacity: number; glow: number; appearAt: number }[]
   grades: { rank: number; start: number; end: number }[]
-  stats: { score: number; accuracy: number; maxCombo: number; judged: number }
+  stats: { score: number; accuracy: number; maxCombo: number }
   breakdown: number[]
   histogram: {
     barHeightPx: number
@@ -357,7 +357,6 @@ async function readScene(page: Page): Promise<SceneRaw> {
         score: opacityOf('[data-testid="results-score"]'),
         accuracy: opacityOf('[data-testid="results-accuracy"]'),
         maxCombo: opacityOf('[data-testid="results-max-combo"]'),
-        judged: opacityOf('[data-testid="results-judged"]'),
       },
       breakdown: Array.from(document.querySelectorAll('[data-testid^="results-breakdown-count-"]')).map((el) =>
         num(getComputedStyle(el).opacity),
@@ -533,7 +532,6 @@ function expectStatsAt(s: SceneRaw, t: number, where: string): void {
   nearly(s.stats.score, scoreOpacityAt(t), TOL_OPACITY, `${at}：分数的不透明度`)
   nearly(s.stats.accuracy, statOpacityAt(0, t), TOL_OPACITY, `${at}：准确率的不透明度`)
   nearly(s.stats.maxCombo, statOpacityAt(1, t), TOL_OPACITY, `${at}：最大连击的不透明度`)
-  nearly(s.stats.judged, statOpacityAt(2, t), TOL_OPACITY, `${at}：判定次数的不透明度`)
   expect(s.breakdown.length, `${at}：判定明细的行数`).toBeGreaterThan(0)
   s.breakdown.forEach((op, k) => nearly(op, statOpacityAt(3 + k, t), TOL_OPACITY, `${at}：判定明细第 ${k} 行的不透明度`))
 }
