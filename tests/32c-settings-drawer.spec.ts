@@ -201,8 +201,8 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await page.getByTestId('settings-search').fill('打击音')
     await expect(page.getByTestId('settings-beatmap-hitsounds-toggle')).toBeVisible()
     await expect(page.getByTestId('settings-volume-master')).toBeHidden()
-    await expect(page.getByTestId('settings-section-keybinds')).toBeHidden()
-    await expect(page.getByTestId('settings-section-skin')).toBeVisible()
+    await expect(page.getByTestId('settings-section-input')).toBeHidden()
+    await expect(page.getByTestId('settings-section-gameplay')).toBeVisible()
     await expect(page.getByTestId('settings-search-empty')).toHaveCount(0)
 
     await page.getByTestId('settings-search').fill('没有这个设置xyzzy')
