@@ -389,11 +389,9 @@ test('S5 D316：失败回放暂停、皮肤恢复挂起时点「前往结算」�
   await openSeededFailReplay(page)
   // 等回放失败（`__owReplayFailState().visible`，与 27-2 一致）。
   await expect.poll(async () => page.evaluate(() => (window as unknown as { __owReplayFailState: () => { visible: boolean } }).__owReplayFailState().visible), { timeout: 30_000 }).toBe(true)
-  // 暂停（回放里的返回键是 Escape）：暂停层开着。
-  await expect(async () => {
-    if ((await page.getByTestId('pause-menu').count()) === 0) await page.keyboard.press('Escape')
-    await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 300 })
-  }).toPass({ timeout: 10_000, intervals: [300] })
+  // 暂停：回放不弹暂停菜单，Esc 直接离开（27 号票，`Player.cs:1054-1060`）；回放的暂停是 Space（`TogglePauseReplay`，只停时钟）。
+  await page.keyboard.press('Space')
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'replayPaused', { timeout: 10_000 })
 
   // 皮肤恢复仍挂起（挂起期间不应有恢复完成）。
   const hold = await skinRestoreHoldState(page)
