@@ -13,7 +13,7 @@
 //
 // 「判定次数」的 x = `judgementTotal(scoreResultCounts)`，y = `judgementTotal(maximumResultCounts)`（46e 裁定 9、11；页脚已删，两者同在成绩卡上）。
 // x 不是明细各行之和：各显示行之和 + 被隐藏的判定 = x。被隐藏的判定是不进任何显示行的类别，主要是 osu / catch 的 tick miss、
-// taiko 的 IgnoreMiss、mania 的 ComboBreak。各行百分比的分母仍是各行之和（`statisticsTotal`）。
+// taiko 的 IgnoreMiss、mania 的 ComboBreak。（46h 去掉了进度条与百分比，`statisticsTotal` 随之删除。）
 
 import { HitResult } from '../scoring/hitResult.ts'
 import type { RulesetId } from '../beatmap/types.ts'
@@ -184,11 +184,6 @@ export function statisticsForDisplay(
   return rows
 }
 
-/** 明细行的计数之和。只用于各行百分比的分母（各行加起来是 100%），不是判定总数。 */
-export function statisticsTotal(rows: readonly DisplayStatistic[]): number {
-  return rows.reduce((sum, row) => sum + row.count, 0)
-}
-
 /**
  * 各类判定的数量之和（46e 裁定 9、11）：`scoreResultCounts` 的全部类别，包括不进显示行的 tick miss、taiko 的 IgnoreMiss、mania 的 ComboBreak。
  * 「判定次数」的 x 取它；y 是同一函数对 `maximumResultCounts` 的结果。
@@ -209,11 +204,6 @@ export function judgementProgress(state: {
   readonly maximumResultCounts: ReadonlyMap<HitResult, number>
 }): { judged: number; total: number } {
   return { judged: judgementTotal(state.scoreResultCounts), total: judgementTotal(state.maximumResultCounts) }
-}
-
-/** 行上的计数文本：带满数写「x / 满数」，基础判定只写计数。 */
-export function formatStatisticCount(row: DisplayStatistic): string {
-  return row.maxCount === null ? String(row.count) : `${row.count} / ${row.maxCount}`
 }
 
 /** 六档基础判定（有大写短标签与语义色）。 */
@@ -294,7 +284,21 @@ export function statisticLabel(row: DisplayStatistic): string {
   return BASIC_RESULTS.has(row.result) ? judgementLabel(row.result) : row.displayName
 }
 
-/** 明细行的语义色：基础判定走 `judgementColourVar`；滑条、转盘、接住的奖励分用中性的次要文字色（它们不是准确率里的判定档）。 */
+/**
+ * 明细行（标题）的语义色：按判定结果给，不按算不算准确率给。基础判定走 `judgementColourVar`。
+ * tick、滑条尾、bonus 照官方 `OsuColour.ForHitResult`（`OsuColour.cs:114-145`）：tick 与滑条尾同 Great（Blue），bonus 落在 default，同 Perfect（BlueLight）。
+ * 本仓的令牌只有四档，Perfect 本来就并进 great 档（`judgementColourVar`），所以这五项都落在 `--judgement-great`。
+ * 其余非基础判定不进明细（见 `HARD_BLOCKED`、`VALID_RESULTS`），沿用次要文字色。
+ */
+const GREAT_TIER_STATISTICS: ReadonlySet<HitResult> = new Set<HitResult>([
+  HitResult.SmallTickHit,
+  HitResult.LargeTickHit,
+  HitResult.SliderTailHit,
+  HitResult.SmallBonus,
+  HitResult.LargeBonus,
+])
+
 export function statisticColourVar(result: HitResult): string {
-  return BASIC_RESULTS.has(result) ? judgementColourVar(result) : '--text-secondary'
+  if (BASIC_RESULTS.has(result)) return judgementColourVar(result)
+  return GREAT_TIER_STATISTICS.has(result) ? '--judgement-great' : '--text-secondary'
 }

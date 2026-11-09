@@ -1,0 +1,288 @@
+// 46h：结算页成绩面板下部的统计网格（照官方 `ExpandedPanelMiddleContent.cs:192-229` 的三行）、
+// 标题小牌（`StatisticDisplay.cs:48-68`）、最大连击的 PERFECT（`ComboStatistic.cs:33-45`）与游玩日期（`PlayedOnText.cs`）。
+//
+// 第一阶段（2026-10-28）：本文件只写、不跑（浏览器通道归第二阶段）。期望值从官方规则直接推出：
+//   - 各模式的基础判定（`VALID_RESULTS`，`resultsBreakdown.ts`）与满数大于 0 才出现的项（`WITH_MAX`）；
+//   - osu 滑条局的数值（大 tick、滑条尾各 `1/1`，全中）沿用 46e 已核过的 `tests/46e-results-structure.spec.ts:209-216`。
+// 谱面构造复用 `tests/helpers/results46.ts`（46e，osu）与 `tests/helpers/visibility22h4-fixtures.ts`（catch、mania）；taiko 用 `tests/helpers/results46h.ts` 的 swell 夹具（不按键也不会因血量失败，原因见那里）。
+// 46g 没有把构造与打法抽进 helper（它们写在 `tests/46g-results-look.spec.ts:99-245`），这里不复制它们。
+//
+// 每条用例末尾的「拔线」注释写：在副本里改哪一行、哪条断言会红（副本用 `node tools/local/mut-copy.mjs <槽位>`）。
+
+import { test, expect, type Page } from '@playwright/test'
+import { gotoSongSelect } from './helpers/navigation'
+import { collectPageErrors } from './helpers/pageErrors'
+import { installTrackTimeCapture } from './helpers/trackTime'
+import { buildOsz, playSliderRound } from './helpers/results46'
+import { catchMap, maniaMap } from './helpers/visibility22h4-fixtures'
+import { taikoSwellMap } from './helpers/results46h'
+
+const ROUND_TIMEOUT_MS = 180_000
+
+/** 从真实入口进结算页：选歌页导入谱面，点第一个难度开局（与 46e 同一条路径）。 */
+async function importAndStart(page: Page, name: string, osz: Buffer): Promise<void> {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: osz })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+  await page.getByTestId('start-difficulty').first().click()
+}
+
+/** 第 `row` 行（0 = 第二行，1 = 第三行）里的判定项，按 DOM 顺序给出 slug（`results-breakdown-row-<slug>` 的 slug）。 */
+async function breakdownRowSlugs(page: Page, row: number): Promise<string[]> {
+  return page
+    .locator('[data-testid="results-breakdown"] > .stat-row')
+    .nth(row)
+    .locator('[data-testid^="results-breakdown-row-"]')
+    .evaluateAll((els) => els.map((el) => (el.getAttribute('data-testid') ?? '').replace('results-breakdown-row-', '')))
+}
+
+/**
+ * 换局之前重置主音轨捕获（`tests/helpers/trackTime.ts` 的 `__owResetTrackTimeCapture`）。46e:64 与 24c:137 各有同样的一行，没导出，这里照抄一份。
+ * 跨局边界不重置，装配时会报「捕获仍认定上一局的 buffer」。
+ */
+async function resetTrackTimeCapture(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+}
+
+/** 某个元素的计算不透明度（淡入的数值与 PERFECT 都靠它）。 */
+function opacityOf(page: Page, testId: string): Promise<string> {
+  return page.getByTestId(testId).evaluate((el) => getComputedStyle(el).opacity)
+}
+
+/**
+ * 一个模式的判定行规则：第二行是基础判定（按 DOM 顺序，全部列出，哪怕计数为 0），第三行只能出自 `thirdAllowed`（满数大于 0 才出现），
+ * `absent` 是本模式不列出的项，它们的行不能出现。
+ */
+async function expectRulesetRows(
+  page: Page,
+  rules: { second: readonly string[]; thirdAllowed: readonly string[]; absent: readonly string[] },
+): Promise<void> {
+  expect(await breakdownRowSlugs(page, 0), '第二行：不高于 Perfect 的基础判定，顺序与官方 GetStatisticsForDisplay 一致').toEqual(rules.second)
+  for (const slug of await breakdownRowSlugs(page, 1)) {
+    expect(rules.thirdAllowed, `第三行出现了本模式不该有的项：${slug}`).toContain(slug)
+  }
+  for (const slug of rules.absent) {
+    await expect(page.getByTestId(`results-breakdown-row-${slug}`), `${slug} 不属于本模式，不应出现`).toHaveCount(0)
+  }
+}
+
+test('osu（滑条一局，全中）：三行的项目、顺序、标题与数值', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-osu.osz', buildOsz(946301))
+  await playSliderRound(page, 'hold')
+
+  // 第一行：准确率、最大连击、判定次数（占官方 pp 的格，46g 裁定 5）。
+  await expect(page.locator('[data-testid="results-stats"] > .stat-row').first().locator('.stat-header')).toHaveText(['准确率', '最大连击', '判定次数'])
+  await expect(page.getByTestId('results-accuracy')).toHaveText(/^\d{1,3}\.\d{2}%$/)
+  // 最大连击写成「连击/满数」（官方 `ComboStatistic` 走 `CounterStatistic`，`CounterStatistic.cs:64` 的 `/{maxCount}` 不留空格）。
+  await expect(page.getByTestId('results-max-combo')).toHaveText(/^\d+\/\d+$/)
+  await expect(page.getByTestId('results-judged')).toHaveText(/^\d+ \/ \d+$/)
+
+  // 第二、三行：osu 的基础判定；第三行的滑条大 tick、滑条尾带满数（各 1 个，全中）。
+  await expectRulesetRows(page, {
+    second: ['great', 'ok', 'meh', 'miss'],
+    thirdAllowed: ['large-tick-hit', 'slider-tail-hit'],
+    absent: ['perfect', 'good', 'small-tick-hit', 'large-bonus', 'small-bonus'],
+  })
+  expect(await breakdownRowSlugs(page, 1), '第三行：滑条大 tick 与滑条尾（满数各为 1）').toEqual(['large-tick-hit', 'slider-tail-hit'])
+  await expect(page.getByTestId('results-breakdown-count-slider-tail-hit')).toHaveText('1/1')
+  await expect(page.getByTestId('results-breakdown-count-large-tick-hit')).toHaveText('1/1')
+
+  // 标题：判定结果用短标签（大写）；滑条项用官方显示名（`OsuRuleset` 的覆写，大写显示）。
+  await expect(page.getByTestId('results-breakdown-row-great').locator('.stat-header')).toHaveText('GREAT')
+  await expect(page.getByTestId('results-breakdown-row-large-tick-hit').locator('.stat-header')).toHaveText('SLIDER TICK')
+  await expect(page.getByTestId('results-breakdown-row-slider-tail-hit').locator('.stat-header')).toHaveText('SLIDER END')
+
+  // 全中：连击等于本局可达的最大连击，PERFECT 标记淡入（2150 ms 起、50 ms 淡入）。
+  await expect(page.getByTestId('results-max-combo-perfect')).toHaveText('PERFECT')
+  await expect.poll(() => opacityOf(page, 'results-max-combo-perfect'), { timeout: 15_000 }).toBe('1')
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/screens/results/statisticGrid.ts:21` 的 `<=` 改成 `>`（Great 等基础判定落到第三行）：第二行断言红。
+  //       `src/screens/resultsBreakdown.ts` 的 osu 显示名覆写 `SliderTailHit` 的 'slider end' 改成 'slider tail'：滑条尾的标题断言红。
+})
+
+test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌的计算样式', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-osu-none.osz', buildOsz(946302))
+  await playSliderRound(page, 'none')
+
+  // 连击不等于可达连击：PERFECT 不出现（`statisticGrid.ts:44-48`）。
+  await expect(page.getByTestId('results-max-combo-perfect')).toHaveCount(0)
+
+  // 标题小牌的计算样式（`StatisticDisplay.cs:48-68`：高 12、圆角、底色走令牌、12 SemiBold、居中）。
+  const header = page.locator('[data-testid="results-stats"] > .stat-row').first().locator('.stat-header').first()
+  const style = await header.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { height: cs.height, fontSize: cs.fontSize, fontWeight: cs.fontWeight, background: cs.backgroundColor, textAlign: cs.textAlign }
+  })
+  expect(style.height, '标题小牌高 12').toBe('12px')
+  expect(style.fontSize, '标题小牌字号 12').toBe('12px')
+  expect(style.fontWeight, '标题小牌 SemiBold（令牌 --font-weight-semibold = 600）').toBe('600')
+  expect(style.textAlign, '标题居中').toBe('center')
+  expect(style.background, '底色不是透明（走令牌 --stat-title-bg）').not.toBe('rgba(0, 0, 0, 0)')
+
+  // 数值只淡入、文本从第一帧起就是终值：未播时间线（不按键也播，但 `playTimeline` 为真）的数值不透明度终态为 1。
+  await expect.poll(() => opacityOf(page, 'results-accuracy'), { timeout: 15_000 }).toBe('1')
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/screens/results/StatisticDisplay.svelte` 的 `.stat-header` 的 `height: 12px` 改成 `14px`：标题小牌高度断言红。
+  //       `src/screens/results/statisticGrid.ts:70` 的 `if (!perfect) return 0` 去掉：PERFECT 恒显示，本用例 toHaveCount(0) 红。
+})
+
+test('taiko（不按键，谱面只有 swell，见 results46h.ts）：第二行只有 Great、Ok、Miss，第三行只出自两种 bonus', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-taiko.osz', taikoSwellMap(946303).osz)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
+
+  await expectRulesetRows(page, {
+    second: ['great', 'ok', 'miss'],
+    thirdAllowed: ['small-bonus', 'large-bonus'],
+    absent: ['perfect', 'good', 'meh', 'large-tick-hit', 'small-tick-hit', 'slider-tail-hit'],
+  })
+  await expect(page.getByTestId('results-breakdown-row-miss').locator('.stat-header')).toHaveText('MISS')
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/screens/resultsBreakdown.ts` 的 taiko 的 `VALID_RESULTS` 去掉 `HitResult.Ok`：第二行少 OK，本用例第二行断言红。
+})
+
+test('catch（不按键，判定记为 Miss）：第二行只有 Great、Miss，第三行只有果实与香蕉', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-catch.osz', catchMap(946304).osz)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
+
+  await expectRulesetRows(page, {
+    second: ['great', 'miss'],
+    thirdAllowed: ['large-tick-hit', 'small-tick-hit', 'large-bonus'],
+    absent: ['perfect', 'good', 'ok', 'meh', 'slider-tail-hit', 'small-bonus'],
+  })
+  // catch 的香蕉在 `CatchRuleset.cs:199-214` 覆写为 Banana，大 tick 为 Large droplet，小 tick 为 Small droplet（显示名按原文大写）。
+  for (const [slug, header] of [
+    ['large-tick-hit', 'LARGE DROPLET'],
+    ['small-tick-hit', 'SMALL DROPLET'],
+  ] as const) {
+    const row = page.getByTestId(`results-breakdown-row-${slug}`)
+    if ((await row.count()) > 0) await expect(row.locator('.stat-header')).toHaveText(header)
+  }
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/screens/resultsBreakdown.ts` 的 catch 的 `VALID_RESULTS` 加上 `HitResult.Ok`：第二行多 OK，本用例第二行断言红。
+})
+
+test('mania（不按键，判定记为 Miss）：第二行六档基础判定，第三行为空', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-mania.osz', maniaMap(946305).osz)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
+
+  // Perfect 也在第二行（它本身不高于 Perfect），第三行不出现任何项（mania 没有 tick、没有 bonus）。
+  await expectRulesetRows(page, {
+    second: ['perfect', 'great', 'good', 'ok', 'meh', 'miss'],
+    thirdAllowed: [],
+    absent: ['large-tick-hit', 'small-tick-hit', 'slider-tail-hit', 'large-bonus', 'small-bonus'],
+  })
+  await expect(page.getByTestId('results-breakdown-row-perfect').locator('.stat-header')).toHaveText('PERFECT')
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/screens/results/statisticGrid.ts:21` 的 `<=` 改成 `<`：Perfect 落到第三行，第二行断言红。
+})
+
+test('实况局的游玩日期：结算页「游玩于」与排行榜那条记录悬停提示的时间是同一分钟', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-date.osz', buildOsz(946306))
+  await playSliderRound(page, 'hold')
+
+  // 结算页：「游玩于」接 `formatAbsoluteDateTime`（`scoreTimeLabel.ts:63`，24 小时制）。
+  const played = (await page.getByTestId('results-played-on').textContent()) ?? ''
+  expect(played, '实况局应显示「游玩于 …」').toMatch(/^游玩于 \d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/)
+  const playedDate = played.replace('游玩于 ', '')
+
+  // 回到选歌页：排行榜那条记录的悬停提示是 `${formatAbsoluteDateTime(record.playedAt)} · 点击重放这局`（`LeaderboardPanel.svelte:389`）。
+  await page.getByTestId('results-back').click()
+  // 「详情」是默认标签，排行榜的成绩行要先切过去（与 tests/local-scores.spec.ts:145 同写法）。
+  await page.getByTestId('ranking-tab').click()
+  const row = page.getByTestId('score-row').first()
+  await expect(row).toBeVisible({ timeout: 20_000 })
+  const hover = (await row.getAttribute('title')) ?? ''
+  expect(hover.split(' · ')[0], '结算页的日期与排行榜记录的日期应当是同一个值（同一分钟）').toBe(playedDate)
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/App.svelte` 的 `saveScore` 里 `now: () => playedAt` 改成 `now: () => Date.now() + 120000`：两边日期差 2 分钟，本用例红。
+  //       `src/App.svelte` 的挂载处 `playedAt={screen.playedAt}` 去掉：结算页不显示日期，本用例第一条断言红。
+})
+
+test('实况局的游玩日期在结算页点「回放」后不变：看完回到结算页，「游玩于」与第一次相同', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-replay-date.osz', buildOsz(946308))
+  await playSliderRound(page, 'hold')
+
+  const first = (await page.getByTestId('results-played-on').textContent()) ?? ''
+  expect(first, '实况局应显示「游玩于 …」').toMatch(/^游玩于 /)
+
+  // 点「回放」：重放本局刚录下的回放。看回放的结算页显示的是 `lastPlay` 里记的实况时刻，不是重放的现在。
+  await resetTrackTimeCapture(page)
+  await page.getByTestId('results-replay').click()
+  await expect(page.getByTestId('results')).toHaveCount(0)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('results-played-on'), '看回放的结算页应显示同一个游玩日期').toHaveText(first)
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/App.svelte` 的 `handleFinish` 里 `if (lastPlay !== null && lastPlay.kind === 'live') lastPlay.playedAt = playedAt` 去掉：看回放的结算页没有「游玩于」这一行，本用例第二条断言红。
+})
+
+test('排行榜点开已存的成绩、看完进结算页：「游玩于」与第一次的结算页相同（取那条记录的日期）', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await importAndStart(page, '46h-lb-replay-date.osz', buildOsz(946309))
+  await playSliderRound(page, 'hold')
+
+  const first = (await page.getByTestId('results-played-on').textContent()) ?? ''
+  expect(first, '实况局应显示「游玩于 …」').toMatch(/^游玩于 /)
+
+  // 回选歌页，从排行榜点开这条成绩：「游玩于」取的是那条记录的 `playedAt`（`SongSelect.svelte` 的 `handleWatch` 经 `onWatch` 带给 `App.svelte`）。
+  await page.getByTestId('results-back').click()
+  // 「详情」是默认标签，排行榜的成绩行要先切过去（与 tests/local-scores.spec.ts:145 同写法）。
+  await page.getByTestId('ranking-tab').click()
+  const row = page.getByTestId('score-row').first()
+  await expect(row).toBeVisible({ timeout: 20_000 })
+  await resetTrackTimeCapture(page)
+  await row.click()
+  await expect(page.getByTestId('results')).toHaveCount(0)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('results-played-on'), '从排行榜重看的结算页应显示那条记录的游玩日期').toHaveText(first)
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/screens/SongSelect.svelte` 的 `handleWatch` 里 `onWatch` 的 `playedAt: record.playedAt,` 去掉（副本里 esbuild 不查类型，照常构建）：`App.svelte` 收到 undefined，从排行榜重看的结算页没有「游玩于」这一行，本用例第二条断言红。
+})
+
+test('1280×720：三行统计与游玩日期的下缘都在底栏上缘之上，结算页不滚动', async ({ page }) => {
+  test.setTimeout(ROUND_TIMEOUT_MS)
+  const errors = collectPageErrors(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await importAndStart(page, '46h-720.osz', buildOsz(946307))
+  await playSliderRound(page, 'hold')
+
+  const bar = await page.getByTestId('results-bottom-bar').boundingBox()
+  const stats = await page.getByTestId('results-stats').boundingBox()
+  const played = await page.getByTestId('results-played-on').boundingBox()
+  expect(bar, '底栏应可见').not.toBeNull()
+  expect(stats, '统计网格应可见').not.toBeNull()
+  expect(played, '游玩日期应可见').not.toBeNull()
+  expect(stats!.y + stats!.height, '三行统计的下缘应在底栏上缘之上').toBeLessThanOrEqual(bar!.y)
+  expect(played!.y + played!.height, '游玩日期的下缘应在底栏上缘之上').toBeLessThanOrEqual(bar!.y)
+
+  // 上面的下缘是未滚动时的位置（进结算页时 scrollTop 为 0）。卡片之后的统计区（判定分布、热力图）本来就要滚动，这里不断言整页不滚。
+  const scrollTop = await page.getByTestId('results-scroll').evaluate((el) => el.scrollTop)
+  expect(scrollTop, '进结算页时未滚动').toBe(0)
+
+  expect(errors, '页面报错').toEqual([])
+  // 拔线：`src/screens/Results.svelte` 的 `.stat-grid` 的 `margin: 20px auto 0.5rem` 改成 `margin: 200px auto 0.5rem`：统计下缘越过底栏，本用例红。
+  //       同理把 `.played-on` 的 `margin: 0.5rem 0 0` 改成 `margin: 400px 0 0`：日期的下缘越过底栏，本用例红。
+})
