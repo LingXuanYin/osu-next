@@ -70,7 +70,19 @@
 //     `:127`，`Start()` 里播 `failSample`），频率补间开始的同时或之前。
 // 失败层不算「游玩中」：`localPlayingState.ts` 的 `inGameplay` 只认 playing/paused/resumeGate，`failed` 自动落进 notPlaying。
 
-export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'failing' | 'failed' | 'resultsPending' | 'finished'
+// 22e-2b 号票（失败即重开，官方 `Player.cs:989-1004` 的 `restartOnFail`）：选中的 mod 里有 RestartOnFail 为真的（本票只有 PF 默认开，
+// 见 `src/mods/failMods.ts` 的 `restartOnFail()`），失败的那一帧不走演出：
+//   - `playing --fail(restartOnFail)--> restarting`：效果 `suppressLoops` + `restartRun`。不产出 `playFailSound`、`startFailSequence`
+//     （官方 `:991` 的 `if (!restartOnFail) failAnimationContainer.Start()`：失败样本、频率补间、画面层、物件掉落都在那一支里）。
+//     `suppressLoops` 即失败演出前半段里的"停循环音并拒绝重新起播"（`Gameplay.svelte` 的 `startFailSequence` 同一句），`restartRun` 调 `requestRestart()`。
+//   - `restarting` 只存在于 `dispatch` 把效果执行完之前：`requestRestart()` 随即把 `playState` 换成 `loading`（同步），重建完成后 `ready` 回到 `playing`。
+//     所以它不会露出任何菜单（`menuKindFor` 返回 null），也不是"游玩中"（`localPlayingState.ts` 的 `inGameplay` 不认它）。
+//   - `canRestartFrom` 放行 `restarting`：`dispatch` 先赋 `playState` 再执行效果，`requestRestart()` 的守卫看到的正是这个状态。
+//   - 判定在失败那一刻停住：`restarting` 不在 `Gameplay.svelte` 的 `advance()` 分支里（只有 playing/failing 推进），与官方 `HasFailed` 闩锁一致。
+//   - 失败收尾：本仓失败的一局不落库、不调 `onFinish`（见 `App.svelte` 的 `handleFinish`，`!state.hasFailed`），所以没有 `ConcludeFailedScore`
+//     的对应物；计数（`retryCount`）由 `requestRestart()` 自己加一。
+
+export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'failing' | 'failed' | 'restarting' | 'resultsPending' | 'finished'
 
 /** `Player.cs:51`：`RESULTS_DISPLAY_DELAY`——通关后到结算画面出现前的固定延迟，真实时间。 */
 export const RESULTS_DISPLAY_DELAY_MS = 1000
@@ -111,6 +123,8 @@ export type PlayStateEffect =
   | 'hideResumeGate'
   | 'playFailSound'
   | 'startFailSequence'
+  | 'suppressLoops'
+  | 'restartRun'
   | 'finishFailAnimation'
   | 'showFailMenu'
   | 'finishRun'
@@ -133,6 +147,10 @@ export interface PlayStateTransitionInput {
   /** 仅在 `state==='playing'` 且 `event.type==='requestPause'` 时读取：距上次暂停不足 1000ms
    *  谱面时间则拒绝这次暂停请求（镜像官方 `PauseCooldownDuration`）。其余事件/状态组合忽略此参数。 */
   readonly pauseCooldownActive: boolean
+  /** 22e-2b：本局选中的 mod 里有没有 RestartOnFail 为真的（官方 `Player.cs:989`）。由 `Gameplay.svelte` 调
+   *  `src/mods/failMods.ts` 的 `restartOnFail()` 算出；只在 `state==='playing'` 且 `event.type==='fail'` 时读取。
+   *  为真：失败不演出，直接进 `restarting`（见文件头 22e-2b 段）；为假：照旧进 `failing`。 */
+  readonly restartOnFail: boolean
 }
 
 export interface PlayStateTransitionResult {
@@ -154,6 +172,9 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
 
     case 'fail':
       if (state !== 'playing') return NO_OP(state)
+      // 22e-2b：失败即重开（官方 `Player.cs:991` `if (!restartOnFail) failAnimationContainer.Start()`）：不演出、不放失败样本，
+      // 只停循环音并交给重开（`requestRestart`，计数在里面加一）。判定已经在失败那一刻停住（见文件头）。
+      if (input.restartOnFail) return { state: 'restarting', effects: ['suppressLoops', 'restartRun'] }
       // 21b-1：失败样本与演出同时开始（`FailAnimationContainer.cs:80`、`:127`）：先播样本，再开频率补间。
       return { state: 'failing', effects: ['playFailSound', 'startFailSequence'] }
 
@@ -245,7 +266,8 @@ export function menuKindFor(state: GameplayPlayState): GameplayMenuKind | null {
 }
 
 /** 21b-1：`Gameplay.svelte` 的 `requestRestart()` 守卫。暂停层的重试（官方 `PauseOverlay` 的 Retry）与失败层的重试
- *  （官方 `FailOverlay.OnRetry`，`Player.cs:324`）走同一条重开。 */
+ *  （官方 `FailOverlay.OnRetry`，`Player.cs:324`）走同一条重开。22e-2b：失败即重开的过渡态 `restarting` 也放行（`dispatch` 先赋状态、再执行效果，
+ *  `restartRun` 调到这里时状态已经是它）。 */
 export function canRestartFrom(state: GameplayPlayState): boolean {
-  return state === 'paused' || state === 'failed'
+  return state === 'paused' || state === 'failed' || state === 'restarting'
 }
