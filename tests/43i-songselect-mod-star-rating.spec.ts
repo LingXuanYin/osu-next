@@ -310,11 +310,16 @@ test('切回刚算过的 mod 集合命中缓存：不再调用计算器、也没
   const hrStar = officialStarText(oracleStarRating(['HR']))
   const nomodStar = officialStarText(oracleStarRating([]))
 
+  // 第一次切 HR 之前，等选中难度的无 mod 结果已经写进缓存。它要过跟随器的 150 ms 防抖、读归档、算完，才在 `perform` 末尾写入；
+  // 在那之前切 mod，`setMods` 会让它作废、结果不写回，关 HR 时就得重算。等法用 `cacheSize`，不用 `onEvent` 的 `resolved` 事件：
+  // 本用例只导入一个难度，楔形与行共用一个跟随方（`rowStarKey` 相同），切 mod 之前缓存里唯一会出现的键就是无 mod 键，
+  // 所以 `cacheSize ≥ 1` 就等于它已经在缓存里。等法与下一条用例（「没有缓存时」）相同。
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __ow43iStarFollower: { cacheSize: number } }).__ow43iStarFollower.cacheSize), { timeout: 20_000 }).toBeGreaterThanOrEqual(1)
   await toggleMod(page, 'HR')
   await expect(page.getByTestId('selected-star')).toHaveText(hrStar, { timeout: 20_000 })
   const afterFirst = await counters()
 
-  // 关掉（无 mod，导入路径上已经算过、缓存里有）再打开 HR：两次都该命中缓存。
+  // 关掉（回到无 mod：上面的等待保证它已在缓存里，这里命中）再打开 HR：两次都该命中缓存。
   await toggleMod(page, 'HR')
   await expect(page.getByTestId('selected-star')).toHaveText(nomodStar, { timeout: 20_000 })
   await toggleMod(page, 'HR')
