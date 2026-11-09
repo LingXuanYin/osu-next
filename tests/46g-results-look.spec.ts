@@ -671,7 +671,7 @@ test('全中一局（X）终态（修复轮 C）：成绩卡的上下顺序与�
       starsRow: rect(stars === null ? null : stars.parentElement),
       difficulty: rect(q('[data-testid="results-difficulty"]')),
       creator: rect(q('[data-testid="results-creator"]')),
-      stats: rect(q('dl.stats')),
+      stats: rect(q('[data-testid="results-stats"]')),
       badges: Array.from(document.querySelectorAll('[data-testid="results-accuracy-circle"] [data-testid^="results-rank-badge-"]')).map((b) => ({
         label: (b as HTMLElement).dataset.testid ?? '',
         opacity: getComputedStyle(b).opacity,
