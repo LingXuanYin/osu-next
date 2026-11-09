@@ -2,7 +2,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { PLAYWRIGHT_CLI, REPO_ROOT, assertPortFree, build, requireBuilt, requirePort, requireSlot, slotTempEnv, takeFrom } from './lib.mjs'
+import { PLAYWRIGHT_CLI, REPO_ROOT, acquireBrowserLock, assertPortFree, build, requireBuilt, requirePort, requireSlot, slotTempEnv, takeFrom } from './lib.mjs'
 
 const [slotArg, portArg, ...argv] = process.argv.slice(2)
 const { fromDir, rest } = takeFrom(argv)
@@ -18,6 +18,7 @@ console.log(`SESSIONNAME=${process.env.SESSIONNAME ?? 'unset'}`)
 await assertPortFree(port)
 const outDir = noBuild ? requireBuilt(slot, fromDir) : build(slot, fromDir)
 const resultsDir = join('.tmp', `${slot}-results`)
+acquireBrowserLock(slot)
 
 console.log(`[local ${slot}] playwright（isolated，:${port}${gpu ? '，GPU' : ''}，失败现场 → ${resultsDir}）${pwArgs.join(' ')}`)
 const r = spawnSync(process.execPath, [PLAYWRIGHT_CLI, 'test', '-c', 'playwright.isolated.config.ts', ...pwArgs], {

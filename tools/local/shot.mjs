@@ -5,6 +5,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
   REPO_ROOT,
+  acquireBrowserLock,
   assertPortFree,
   build,
   die,
@@ -29,6 +30,7 @@ const noBuild = rest.includes('--no-build')
 
 await assertPortFree(port)
 const outDir = noBuild ? requireBuilt(slot, fromDir) : build(slot, fromDir)
+acquireBrowserLock(slot)
 
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
 const shotDir = join(REPO_ROOT, '.tmp', `${slot}-shots`, stamp)

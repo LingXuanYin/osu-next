@@ -1,7 +1,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -150,4 +150,53 @@ export async function waitForHttp(url, timeoutMs = 30_000) {
     await new Promise((r) => setTimeout(r, 250))
   }
   throw new Error(`${url} 在 ${timeoutMs} ms 内没有响应`)
+}
+
+// 浏览器锁（2026-11-10，并行实现时加）：e2e.mjs、shot.mjs 构建完、起浏览器之前拿锁，
+// 整台机器同一时刻只有一个槽位在跑浏览器（计时敏感的用例在多个 Chromium 抢 CPU 时会假红）。
+// 锁文件放在 git 公共目录里，所有 worktree 共用一份。
+// 被占用时立即退出（退出码 75），不排队：排队的进程在 Bash 超时被掐断后会留成孤儿，过后拿到锁，替没人看的终端跑一遍。
+// 持锁的 PID 已不在时视为残留锁，直接接管。
+export const LOCK_BUSY = 75
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err.code === 'EPERM'
+  }
+}
+
+export function acquireBrowserLock(slot) {
+  const commonDir = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: REPO_ROOT, encoding: 'utf8' }).stdout.trim()
+  const lockPath = resolve(REPO_ROOT, commonDir, 'ow-browser.lock')
+  for (;;) {
+    try {
+      writeFileSync(lockPath, JSON.stringify({ slot, pid: process.pid, since: new Date().toISOString() }) + '\n', { flag: 'wx' })
+      break
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err
+    }
+    let holder = null
+    try {
+      holder = JSON.parse(readFileSync(lockPath, 'utf8'))
+    } catch {
+      // 对方刚建文件、还没写完；一分钟还读不出来才当残留
+    }
+    const fresh = holder ? isAlive(holder.pid) : Date.now() - statSync(lockPath).mtimeMs < 60_000
+    if (fresh) {
+      const who = holder ? `槽位 ${holder.slot}（PID ${holder.pid}，自 ${holder.since}）` : '另一个槽位'
+      die(`[local ${slot}] 浏览器锁被${who}占用，过几分钟再跑。锁文件：${lockPath}`, LOCK_BUSY)
+    }
+    rmSync(lockPath, { force: true })
+  }
+  console.log(`[local ${slot}] 拿到浏览器锁 ${lockPath}`)
+  process.on('exit', () => {
+    try {
+      if (JSON.parse(readFileSync(lockPath, 'utf8')).pid === process.pid) rmSync(lockPath)
+    } catch {
+      // 已经不在了
+    }
+  })
 }
