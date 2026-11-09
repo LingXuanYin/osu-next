@@ -70,7 +70,14 @@
 //     `:127`，`Start()` 里播 `failSample`），频率补间开始的同时或之前。
 // 失败层不算「游玩中」：`localPlayingState.ts` 的 `inGameplay` 只认 playing/paused/resumeGate，`failed` 自动落进 notPlaying。
 
-export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'failing' | 'failed' | 'resultsPending' | 'finished'
+// 27 号票（观看控制面）：观看（回放 / autoplay，`watching`）时照官方回放路径：
+//   - `replayPaused`：回放专用暂停（官方 `TogglePauseReplay`，`ReplayPlayer.cs:190-195`，只 `Stop()` / `Start()` 游戏时钟）——不弹暂停菜单、
+//     恢复不经恢复确认门。逐帧步进先停钟（`StepFrame` 的 `Stop()`，`:208-221`）走 `replayPause`。rAF 的时间推进块只认
+//     playing / failing / resultsPending，所以这个状态下谱面时间与 ruleset 自然冻结。
+//   - Esc：回放不支持暂停（`Player.cs:1054-1060` 的 `!DrawableRuleset.HasReplayLoaded`），`PerformExitWithConfirmation`（`:642-666`）落到
+//     `PerformExit`（`:668-700`）：已通关（`resultsPending`）去结算，与实况同一条；否则直接退出（`quitRun`，与暂停菜单「退出」同一去向）。
+//   - 失焦：`updatePauseOnFocusLostState`（`:567-569`）同样先查 `pausingSupportedByCurrentState`，所以观看时失焦不暂停。
+export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'replayPaused' | 'failing' | 'failed' | 'resultsPending' | 'finished'
 
 /** `Player.cs:51`：`RESULTS_DISPLAY_DELAY`——通关后到结算画面出现前的固定延迟，真实时间。 */
 export const RESULTS_DISPLAY_DELAY_MS = 1000
@@ -98,6 +105,10 @@ export type GameplayPlayEvent =
   /** 27-2：回放失败指示器的「前往结算」按钮，照官方 `ReplayPlayer.cs:132-141` 的 `GoToResults`。回放失败不进实况的失败演出，
    *  状态仍是 `playing`；这个事件是失败之后结束这一局的入口（回放自己打完则走 `complete` → `resultsPending`）。 */
   | { type: 'replayGoToResults' }
+  /** 27：观看中的暂停 / 继续（空格、鼠标中键、面板上的暂停钮），官方 `TogglePauseReplay`。只在 `watching` 时响应。 */
+  | { type: 'replayTogglePause' }
+  /** 27：逐帧步进之前停钟（官方 `StepFrame` 的 `Stop()`）；已经停着就不变。只在 `watching` 时响应。 */
+  | { type: 'replayPause' }
   /** 镜像官方 `!ScoreProcessor.HasCompleted.Value`（`Player.cs:818`）：已排队等结算期间
    *  `ModeRuleset.isComplete()` 本帧翻回 false（回放被倒回/seek 到完成点之前）。 */
   | { type: 'incomplete' }
@@ -114,6 +125,8 @@ export type PlayStateEffect =
   | 'finishFailAnimation'
   | 'showFailMenu'
   | 'finishRun'
+  /** 27：离开游玩屏回选歌页（与暂停菜单「退出」同一去向）。观看中按 Esc 用。 */
+  | 'quitRun'
   | 'scheduleResults'
   | 'cancelScheduledResults'
 
@@ -133,6 +146,8 @@ export interface PlayStateTransitionInput {
   /** 仅在 `state==='playing'` 且 `event.type==='requestPause'` 时读取：距上次暂停不足 1000ms
    *  谱面时间则拒绝这次暂停请求（镜像官方 `PauseCooldownDuration`）。其余事件/状态组合忽略此参数。 */
   readonly pauseCooldownActive: boolean
+  /** 27：这一局是观看（回放 / autoplay）。缺省为实况。观看时的差异见 `GameplayPlayState` 上方的注释。 */
+  readonly watching?: boolean
 }
 
 export interface PlayStateTransitionResult {
@@ -146,6 +161,7 @@ const NO_OP = (state: GameplayPlayState): PlayStateTransitionResult => ({ state,
 /** 唯一的状态转移函数——`Gameplay.svelte` 与本文件的测试都只应该调这一个入口。 */
 export function transitionPlayState(input: PlayStateTransitionInput): PlayStateTransitionResult {
   const { state, event, usesResumeGate, pauseCooldownActive } = input
+  const watching = input.watching === true
 
   switch (event.type) {
     case 'ready':
@@ -180,6 +196,13 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       return { state: 'failed', effects: ['pauseClock', 'showFailMenu'] }
 
     case 'requestPause':
+      if (watching && state !== 'resultsPending') {
+        // 27：回放不支持暂停（`Player.cs:1054-1060`）。失焦什么都不做（`:567-569`）；Esc 直接退出（`:642-666` → `:668-700`）。
+        // 已通关的那一格不在这里：与实况同一条（下面 `resultsPending` 分支）。
+        if (event.source === 'focus') return NO_OP(state)
+        if (state === 'playing' || state === 'replayPaused') return { state: 'finished', effects: ['quitRun'] }
+        return NO_OP(state)
+      }
       if (state === 'playing') {
         if (pauseCooldownActive) return NO_OP(state)
         return { state: 'paused', effects: ['pauseClock', 'showPauseMenu'] }
@@ -223,9 +246,21 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       return { state: 'playing', effects: ['hideResumeGate', 'resumeClock'] }
 
     case 'replayGoToResults':
-      // 按钮挂在游戏画面上：游玩中与暂停中可按；恢复确认门、失败演出、结算延迟期间不露出，不响应。
-      if (state !== 'playing' && state !== 'paused') return NO_OP(state)
+      // 按钮挂在游戏画面上：游玩中与暂停中（含 27 的回放暂停）可按；恢复确认门、失败演出、结算延迟期间不露出，不响应。
+      if (state !== 'playing' && state !== 'paused' && state !== 'replayPaused') return NO_OP(state)
       return { state: 'finished', effects: ['finishRun'] }
+
+    case 'replayTogglePause':
+      // 27：官方 `TogglePauseReplay`（`ReplayPlayer.cs:190-195`）：`IsPaused` 时 `Start()`，否则 `Stop()`。只碰时钟。
+      if (!watching) return NO_OP(state)
+      if (state === 'playing') return { state: 'replayPaused', effects: ['pauseClock'] }
+      if (state === 'replayPaused') return { state: 'playing', effects: ['resumeClock'] }
+      return NO_OP(state)
+
+    case 'replayPause':
+      // 27：官方 `StepFrame` 先 `GameplayClockContainer.Stop()`（`ReplayPlayer.cs:210`），已经停着时 `Stop()` 不做事。
+      if (!watching || state !== 'playing') return NO_OP(state)
+      return { state: 'replayPaused', effects: ['pauseClock'] }
 
     default: {
       const _exhaustive: never = event
