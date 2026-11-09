@@ -395,7 +395,7 @@ export function scoreOpacityAt(elapsed: number): number {
 }
 
 /**
- * 统计项 `index` 的数值不透明度。序号：0 准确率、1 最大连击、2 判定次数（官方 pp 的位置，本仓不做 pp）、
+ * 统计项 `index` 的数值不透明度。序号：0 准确率、1 最大连击、2 空着（官方 pp 的位置，本仓不做 pp，不放替代项）、
  * 3 起为判定明细的各行。第 i 项从 `450 + 200 × i` ms 起淡入 100 ms。
  */
 export function statOpacityAt(index: number, elapsed: number): number {
