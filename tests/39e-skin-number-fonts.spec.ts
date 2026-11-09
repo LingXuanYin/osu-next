@@ -14,6 +14,9 @@
 
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
+import { deflateSync } from 'node:zlib'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -115,18 +118,23 @@ function catchThreeMap(setId: number, extraFiles: Record<string, Uint8Array> = {
   return buildOsz(CATCH_HEADER + lines.join('\n') + '\n', setId, 32000, extraFiles)
 }
 
-/** 每 100ms 一个接住的果实，3000 → 38000：连击数一直在涨，根不会自己淡出，HUD 的淡入淡出才读得出来。 */
-function catchStreamMap(setId: number, extraFiles: Record<string, Uint8Array> = {}): Buffer {
+/** 带间奏的连击，HUD 设成「游玩中隐藏」时用：游玩中 HUD 隐藏，间奏里显示，出间奏（官方有效区间收窄成 [5000, 6675]）又隐藏。
+ *  3000 → 4900 每 100ms 一个接住的果实（连击涨到 20，根保持到 5900 才开始淡），间奏 5000-7000，间奏里 6100 / 6400 / 6700 / 7000 再四个（间隔 300ms：每个的 250ms 缩放走完、计数器一个一个落到 21 / 22 / 23 / 24；根一直满到 8000）。
+ *  于是 5000 → 5300 是 HUD 淡入（根 alpha = 1 × HUD 淡入），6675 → 6975 是 HUD 淡出（根 alpha = 1 × HUD 淡出），都发生在真实时钟里、曲目照常走，不靠暂停（暂停时 HUD 显示）。 */
+function catchBreakMap(setId: number, extraFiles: Record<string, Uint8Array> = {}): Buffer {
   const lines: string[] = []
-  for (let t = 3000; t <= 38000; t += 100) lines.push(`256,100,${t},${t === 3000 ? 5 : 1},0,0:0:0:0:`)
-  return buildOsz(CATCH_HEADER + lines.join('\n') + '\n', setId, 40000, extraFiles)
+  for (let t = 3000; t <= 4900; t += 100) lines.push(`256,100,${t},${t === 3000 ? 5 : 1},0,0:0:0:0:`)
+  for (const t of [6100, 6400, 6700, 7000]) lines.push(`256,100,${t},1,0,0:0:0:0:`)
+  lines.push('256,100,30000,5,0,0:0:0:0:')
+  const header = CATCH_HEADER.replace('[TimingPoints]', '[Events]\n2,5000,7000\n\n[TimingPoints]')
+  return buildOsz(header + lines.join('\n') + '\n', setId, 32000, extraFiles)
 }
 
 // ---------------------------------------------------------------------
 // 驱动
 // ---------------------------------------------------------------------
 
-async function importSkinViaSettings(page: Page, osk: Buffer, options: { beatmapSkins?: boolean } = {}): Promise<void> {
+async function importSkinViaSettings(page: Page, osk: Buffer, options: { beatmapSkins?: boolean; hudMode?: 'always' | 'never' | 'hideDuringGameplay' } = {}): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
   if (osk.length > 0) {
@@ -134,6 +142,7 @@ async function importSkinViaSettings(page: Page, osk: Buffer, options: { beatmap
     await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
   }
   if (options.beatmapSkins === false) await page.getByTestId('settings-beatmap-skins-toggle').uncheck()
+  if (options.hudMode) await page.getByTestId('settings-hud-visibility-mode').selectOption(options.hudMode)
   const closeButton = page.getByTestId('settings-close')
   if (await closeButton.count()) await closeButton.click()
   else await page.keyboard.press('Escape')
@@ -459,34 +468,32 @@ test.describe('39e catch 接盘区连击数', () => {
     expect(errors).toEqual([])
   })
 
-  test('跟着 HUD（真实时钟）：设为 never → 300ms OutQuint 淡出；设回 always → 淡回；连击数一直在更新', async ({ page }, testInfo) => {
+  test('跟着 HUD（真实时钟）：游玩中隐藏、间奏里显示——淡入 300ms OutQuint、淡出 300ms OutQuint；连击数一直在更新', async ({ page }, testInfo) => {
+    // HUD 设成「游玩中隐藏」：游玩中 HUD 不显示，间奏（[5000, 6675]）里显示（`Gameplay.svelte` showHud = localPlayingState !== 'playing'）。
+    // 游玩中 Ctrl+O 被挡，设置只能在进游玩前改好；暂停时 HUD 显示，所以也不能靠暂停读淡入淡出——全程真实时钟。
     const errors = collectPageErrors(page)
     await installTrackTimeCapture(page)
     await gotoSongSelect(page)
-    await importSkinViaSettings(page, buildOsk(digitFiles('score')))
-    await importOszAndStart(page, catchStreamMap(3918))
-    // 连击涨起来：等到 4500 之后
-    await page.waitForFunction(() => ((window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? 0) > 4500, undefined, { timeout: 15000 })
+    await importSkinViaSettings(page, buildOsk(digitFiles('score')), { hudMode: 'hideDuringGameplay' })
+    await importOszAndStart(page, catchBreakMap(3918))
     await page.evaluate(() => {
-      const w = window as unknown as { __owSamples?: [number, number, number][]; __owLegacyGlyphs?: () => { entries: { mount: string; alpha: number; text: string }[] } }
+      const w = window as unknown as {
+        __owSamples?: [number, number, number, number][]
+        __owCurrentTrackTimeMs?: () => number
+        __owLegacyGlyphs?: () => { entries: { mount: string; alpha: number; text: string }[] }
+      }
       w.__owSamples = []
       const loop = (): void => {
         const snapshot = w.__owLegacyGlyphs?.()
         const root = snapshot?.entries.find((e) => e.mount === 'catchComboRoot')
         const counter = snapshot?.entries.find((e) => e.mount === 'catchCombo')
-        w.__owSamples!.push([performance.now(), root ? root.alpha : -1, counter ? Number(counter.text) : -1])
+        w.__owSamples!.push([performance.now(), root ? root.alpha : -1, counter ? Number(counter.text) : -1, w.__owCurrentTrackTimeMs?.() ?? -1])
         requestAnimationFrame(loop)
       }
       requestAnimationFrame(loop)
     })
-    await page.waitForTimeout(500)
-    await page.keyboard.press('Control+o')
-    await expect(page.getByTestId('settings-screen')).toBeVisible()
-    await page.getByTestId('settings-hud-visibility-mode').selectOption('never')
-    await page.waitForTimeout(900)
-    await page.getByTestId('settings-hud-visibility-mode').selectOption('always')
-    await page.waitForTimeout(900)
-    const samples = await page.evaluate(() => (window as unknown as { __owSamples: [number, number, number][] }).__owSamples)
+    await page.waitForFunction(() => ((window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? 0) > 7600, undefined, { timeout: 30000 })
+    const samples = await page.evaluate(() => (window as unknown as { __owSamples: [number, number, number, number][] }).__owSamples)
 
     // 帧间隔（本机 --gpu 下约 31 ms，软件渲染约 17 ms）：容差取两帧
     const dts = samples.slice(1).map((s, i) => s[0] - samples[i]![0]).sort((a, b) => a - b)
@@ -494,33 +501,217 @@ test.describe('39e catch 接盘区连击数', () => {
     const tolerance = 2 * frame
     testInfo.annotations.push({ type: 'hud-fade-frame-ms', description: `帧间隔中位数 ${frame.toFixed(1)} ms，样本 ${samples.length} 个` })
 
-    // 淡出：第一个低于 1 的样本，到第一个落到 0 的样本
-    const downStart = samples.findIndex((s) => s[1] >= 0 && s[1] < 0.999)
-    expect(downStart, '设为 never 之后根 alpha 应该开始下降').toBeGreaterThan(0)
-    const downEnd = samples.findIndex((s, i) => i > downStart && s[1] <= 0.001)
-    expect(downEnd, '根 alpha 应该淡到 0').toBeGreaterThan(downStart)
-    const downMs = samples[downEnd]![0] - samples[downStart - 1]![0]
-    testInfo.annotations.push({ type: 'hud-fade-out', description: `淡出历时 ${downMs.toFixed(1)} ms（前一帧到落到 0 的那一帧）；alpha ${samples.slice(downStart - 1, downEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
-    expect(Math.abs(downMs - 300)).toBeLessThanOrEqual(tolerance + 20)
-    for (let i = downStart; i <= downEnd; i++) expect(samples[i]![1], '淡出单调不增').toBeLessThanOrEqual(samples[i - 1]![1] + 1e-9)
-    // OutQuint：在 150ms 处约 0.03（线性的话是 0.5）——前半程已经下去了一大半
-    const mid = samples.slice(downStart - 1, downEnd + 1).reduce((best, s) => (Math.abs(s[0] - (samples[downStart - 1]![0] + 150)) < Math.abs(best[0] - (samples[downStart - 1]![0] + 150)) ? s : best))
-    expect(mid[1], 'OutQuint 的前半程已经走完大半（线性是 0.5）').toBeLessThan(0.25)
-
-    // 淡回
-    const upStart = samples.findIndex((s, i) => i > downEnd && s[1] > 0.001)
-    expect(upStart, '设回 always 之后根 alpha 应该开始上升').toBeGreaterThan(downEnd)
-    const upEnd = samples.findIndex((s, i) => i > upStart && s[1] >= 0.999)
-    expect(upEnd, '根 alpha 应该淡回 1').toBeGreaterThan(upStart)
-    const upMs = samples[upEnd]![0] - samples[upStart - 1]![0]
-    testInfo.annotations.push({ type: 'hud-fade-in', description: `淡入历时 ${upMs.toFixed(1)} ms；alpha ${samples.slice(upStart - 1, upEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
+    // 淡入：曲目时间在 [4900, 5700] 内（间奏从 5000 起，根保持到 5900 才自己淡）——第一个高于 0 的样本，到第一个到 1 的样本
+    const upSamples = samples.filter((s) => s[3] >= 4900 && s[3] <= 5700)
+    const upStart = upSamples.findIndex((s) => s[1] > 0.001)
+    expect(upStart, '进间奏后根 alpha 应该开始上升').toBeGreaterThan(0)
+    expect(upSamples[upStart - 1]![1], '进间奏之前 HUD 隐藏，根 alpha 为 0').toBeLessThanOrEqual(0.001)
+    const upEnd = upSamples.findIndex((s, i) => i > upStart && s[1] >= 0.999)
+    expect(upEnd, '根 alpha 应该淡到 1').toBeGreaterThan(upStart)
+    const upMs = upSamples[upEnd]![0] - upSamples[upStart - 1]![0]
+    testInfo.annotations.push({ type: 'hud-fade-in', description: `淡入历时 ${upMs.toFixed(1)} ms（前一帧到到 1 的那一帧）；alpha ${upSamples.slice(upStart - 1, upEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
     expect(Math.abs(upMs - 300)).toBeLessThanOrEqual(tolerance + 20)
-    for (let i = upStart; i <= upEnd; i++) expect(samples[i]![1], '淡入单调不减').toBeGreaterThanOrEqual(samples[i - 1]![1] - 1e-9)
+    for (let i = upStart; i <= upEnd; i++) expect(upSamples[i]![1], '淡入单调不减').toBeGreaterThanOrEqual(upSamples[i - 1]![1] - 1e-9)
+    // OutQuint：在 150ms 处约 0.97（线性的话是 0.5）——前半程已经上去了一大半
+    const upT0 = upSamples[upStart - 1]![0]
+    const upMid = upSamples.slice(upStart - 1, upEnd + 1).reduce((best, s) => (Math.abs(s[0] - (upT0 + 150)) < Math.abs(best[0] - (upT0 + 150)) ? s : best))
+    expect(upMid[1], 'OutQuint 的前半程已经走完大半（线性是 0.5）').toBeGreaterThan(0.75)
 
-    // 隐藏期间连击数照常更新（整数、单调不减，且中途有变化）
-    const counts = samples.slice(downStart, downEnd + 1).map((s) => s[2])
-    expect(counts.every((c) => c >= 0)).toBe(true)
-    expect(counts[counts.length - 1]!, '淡出的 300ms 里计数器还在涨').toBeGreaterThan(counts[0]!)
+    // 淡出：曲目时间在 [6550, 7300] 内（6500 起根重新满；出间奏 6675 起 HUD 淡出）——第一个低于 1 的样本，到第一个落到 0 的样本
+    const downSamples = samples.filter((s) => s[3] >= 6550 && s[3] <= 7300)
+    // 6100 起根满（保持到 8000），6675 之前根 alpha 是 1
+    const downStart = downSamples.findIndex((s) => s[1] >= 0 && s[1] < 0.999)
+    expect(downStart, '出间奏后根 alpha 应该开始下降').toBeGreaterThan(0)
+    const downEnd = downSamples.findIndex((s, i) => i > downStart && s[1] <= 0.001)
+    expect(downEnd, '根 alpha 应该淡到 0').toBeGreaterThan(downStart)
+    const downMs = downSamples[downEnd]![0] - downSamples[downStart - 1]![0]
+    testInfo.annotations.push({ type: 'hud-fade-out', description: `淡出历时 ${downMs.toFixed(1)} ms（前一帧到落到 0 的那一帧）；alpha ${downSamples.slice(downStart - 1, downEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
+    expect(Math.abs(downMs - 300)).toBeLessThanOrEqual(tolerance + 20)
+    for (let i = downStart; i <= downEnd; i++) expect(downSamples[i]![1], '淡出单调不增').toBeLessThanOrEqual(downSamples[i - 1]![1] + 1e-9)
+    // OutQuint：在 150ms 处约 0.03（线性的话是 0.5）——前半程已经下去了一大半
+    const downT0 = downSamples[downStart - 1]![0]
+    const downMid = downSamples.slice(downStart - 1, downEnd + 1).reduce((best, s) => (Math.abs(s[0] - (downT0 + 150)) < Math.abs(best[0] - (downT0 + 150)) ? s : best))
+    expect(downMid[1], 'OutQuint 的前半程已经走完大半（线性是 0.5）').toBeLessThan(0.25)
+
+    // 隐藏期间连击数照常更新：根已经淡到 0（HUD 隐藏）之后，7000 那个果实的计数（24，250ms 缩放走完时落下）仍然写进了计数器
+    const countAtHidden = downSamples[downEnd]![2]
+    const last = samples[samples.length - 1]!
+    expect(last[3], '采样跑到了 7600 之后').toBeGreaterThan(7600)
+    expect(last[1], 'HUD 隐藏着，根 alpha 为 0').toBeLessThanOrEqual(0.001)
+    expect(countAtHidden, '根淡到 0 的时候计数器还没到最后一个').toBeLessThan(24)
+    expect(last[2], '隐藏期间计数器照常更新到 24').toBe(24)
     expect(errors).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------
+// 视觉验证取图（CLAUDE.md「视觉验证循环」）：设了 OW_39E_SHOT_DIR 才跑，把整页截图写进那个目录，由人 / 读图模型逐张看；不断言像素。
+// 字形用七段数码管风格自绘（比纯色块更像一套真实的位图数字，能看出大小、间距、居中与层次），文件名 ASCII。
+// 取图与上面的断言共用一次浏览器占用（浏览器锁排队很长，攒在一起跑）。
+// ---------------------------------------------------------------------
+
+const SHOT_DIR = process.env.OW_39E_SHOT_DIR
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i]!
+    for (let k = 0; k < 8; k++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(data.length, 0)
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(body), 0)
+  return Buffer.concat([len, body, crc])
+}
+
+function rgbaPng(width: number, height: number, rgba: Uint8Array): Buffer {
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 6
+  const rows: Buffer[] = []
+  for (let y = 0; y < height; y++) rows.push(Buffer.concat([Buffer.from([0]), Buffer.from(rgba.subarray(y * width * 4, (y + 1) * width * 4))]))
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk('IHDR', ihdr), pngChunk('IDAT', deflateSync(Buffer.concat(rows))), pngChunk('IEND', Buffer.alloc(0))])
+}
+
+const SEGMENTS: readonly string[] = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg', 'acdefg', 'abc', 'abcdefg', 'abcdfg']
+
+/** 七段数码管风格的数字字形（32×48），`fill` 字形色，`outline` 外描边色（让浅色字形在浅色圈身上也看得见）。 */
+function sevenSegmentPng(digit: number, fill: Rgb, outline: Rgb): Buffer {
+  const w = GLYPH_W
+  const h = GLYPH_H
+  const t = 6
+  const m = 3
+  const rgba = new Uint8Array(w * h * 4)
+  const lit = new Uint8Array(w * h)
+  const rect = (x0: number, y0: number, x1: number, y1: number): void => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) lit[y * w + x] = 1
+  }
+  const mid = Math.floor(h / 2)
+  const seg: Record<string, () => void> = {
+    a: () => rect(m, m, w - m, m + t),
+    b: () => rect(w - m - t, m, w - m, mid),
+    c: () => rect(w - m - t, mid, w - m, h - m),
+    d: () => rect(m, h - m - t, w - m, h - m),
+    e: () => rect(m, mid, m + t, h - m),
+    f: () => rect(m, m, m + t, mid),
+    g: () => rect(m, mid - t / 2, w - m, mid + t / 2),
+  }
+  for (const key of SEGMENTS[digit]!) seg[key]!()
+  const put = (x: number, y: number, c: Rgb): void => {
+    const i = (y * w + x) * 4
+    rgba[i] = c[0]
+    rgba[i + 1] = c[1]
+    rgba[i + 2] = c[2]
+    rgba[i + 3] = 255
+  }
+  const isLit = (x: number, y: number): boolean => x >= 0 && x < w && y >= 0 && y < h && lit[y * w + x] === 1
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      if (isLit(x, y)) {
+        put(x, y, fill)
+        continue
+      }
+      // 描边：紧邻亮像素的空像素
+      let near = false
+      for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) if (isLit(x + dx, y + dy)) near = true
+      if (near) put(x, y, outline)
+    }
+  return rgbaPng(w, h, rgba)
+}
+
+function sevenSegmentFiles(prefix: string, fill: Rgb, outline: Rgb): Record<string, Uint8Array> {
+  const out: Record<string, Uint8Array> = {}
+  for (let n = 0; n < 10; n++) out[`${prefix}-${n}.png`] = sevenSegmentPng(n, fill, outline)
+  return out
+}
+
+async function saveShot(page: Page, name: string, clip?: { x: number; y: number; width: number; height: number }): Promise<void> {
+  mkdirSync(SHOT_DIR!, { recursive: true })
+  writeFileSync(join(SHOT_DIR!, name), await page.screenshot(clip ? { clip } : undefined))
+}
+
+test.describe('39e 视觉取图', () => {
+  test.skip(!SHOT_DIR, '设 OW_39E_SHOT_DIR 才取图')
+  test.setTimeout(180_000)
+
+  test('osu：内置外观的命中圈数字，1280×720', async ({ page }) => {
+    await installTrackTimeCapture(page)
+    await gotoSongSelect(page)
+    await importOszAndStart(page, osuComboMap(3921))
+    await pauseGameplay(page)
+    await seekPaused(page, 7950)
+    await saveShot(page, 'osu-builtin-full.png')
+    await saveShot(page, 'osu-builtin-crop.png', { x: 200, y: 100, width: 700, height: 420 })
+  })
+
+  test('osu：皮肤字形（七段数码管）的命中圈数字，1280×720 与 4:3（1024×768）', async ({ page }) => {
+    await installTrackTimeCapture(page)
+    await gotoSongSelect(page)
+    await importSkinViaSettings(page, buildOsk(sevenSegmentFiles('default', [255, 255, 255], [40, 40, 40])))
+    await importOszAndStart(page, osuComboMap(3922))
+    await pauseGameplay(page)
+    await seekPaused(page, 7950)
+    await saveShot(page, 'osu-skin-full.png')
+    await saveShot(page, 'osu-skin-crop.png', { x: 200, y: 100, width: 700, height: 420 })
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await seekPaused(page, 7950)
+    await saveShot(page, 'osu-skin-4x3-full.png')
+  })
+
+  test('catch：连击数从涨到淡出的几帧（暂停 seek），1280×720 与 4:3', async ({ page }) => {
+    await installTrackTimeCapture(page)
+    await gotoSongSelect(page)
+    await importSkinViaSettings(page, buildOsk(sevenSegmentFiles('score', [255, 200, 60], [60, 30, 0])))
+    await importOszAndStart(page, catchThreeMap(3923))
+    await pauseGameplay(page)
+    await seekPaused(page, 5900)
+    await saveShot(page, 'catch-0-before.png')
+    for (const t of [6200, 6325, 6450, 6600, 6700, 7350, 7700]) {
+      await seekPaused(page, t)
+      await saveShot(page, `catch-${t}-full.png`)
+      if (t === 6200 || t === 6700) await saveShot(page, `catch-${t}-crop.png`, { x: 340, y: 120, width: 600, height: 460 })
+    }
+    await page.setViewportSize({ width: 1024, height: 768 })
+    // 一步从 5900 跳到 6700 会让三个果实在同一帧一起判定、动画都从 6700 起算（拍到的是「刚接到」），所以分两步走
+    await seekPaused(page, 5900)
+    await seekPaused(page, 6200)
+    await seekPaused(page, 6700)
+    await saveShot(page, 'catch-4x3-6700-full.png')
+  })
+
+  test('catch：HUD 淡入 / 淡出的实时画面（游玩中隐藏、间奏里显示）', async ({ page }) => {
+    // 真实时钟里连拍：截图一次约 50-150ms，300ms 的淡入淡出能落到 2-4 张；文件名带拍摄前后的曲目时间（毫秒）。
+    await installTrackTimeCapture(page)
+    await gotoSongSelect(page)
+    await importSkinViaSettings(page, buildOsk(sevenSegmentFiles('score', [255, 200, 60], [60, 30, 0])), { hudMode: 'hideDuringGameplay' })
+    await importOszAndStart(page, catchBreakMap(3924))
+    const now = (): Promise<number> => page.evaluate(() => (window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? -1)
+    const waitFor = (ms: number): Promise<unknown> =>
+      page.waitForFunction((t) => ((window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? 0) > t, ms, { timeout: 30000, polling: 'raf' })
+    const snap = async (tag: string): Promise<void> => {
+      const before = Math.round(await now())
+      mkdirSync(SHOT_DIR!, { recursive: true })
+      const png = await page.screenshot()
+      const after = Math.round(await now())
+      writeFileSync(join(SHOT_DIR!, `catch-hud-${tag}-t${before}-${after}.png`), png)
+    }
+    await waitFor(4500)
+    await snap('0-playing-hidden')
+    await waitFor(4990)
+    for (let i = 0; i < 4; i++) await snap(`1-fade-in-${i}`)
+    await waitFor(5800)
+    await snap('2-break-shown')
+    await waitFor(6640)
+    for (let i = 0; i < 4; i++) await snap(`3-fade-out-${i}`)
+    await waitFor(7300)
+    await snap('4-playing-hidden')
   })
 })
