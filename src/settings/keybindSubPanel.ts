@@ -1,4 +1,4 @@
-// 32d 2a：改键子面板的纯模块（不 import Svelte）。子面板本身与它的进出动效在 2b 接进标记里；这里只放常数与搜索。
+// 32d：改键子面板的纯模块（不 import Svelte）。子面板的标记与进出动效在 `SettingsScreen.svelte`（2b，常数经 `--sp-*` 变量传进样式）；这里只放常数与行搜索。
 //
 // 每个常数旁边的 file:line 是官方 `pinned-b11b274d` 的源码行（回源核过，见 32d 票面「第一阶段审查」）：
 //   · `osu.Game/Overlays/Settings/SettingsSidebar.cs:22-23`（CONTRACTED_WIDTH、EXPANDED_WIDTH）
@@ -6,6 +6,8 @@
 //   · `osu.Game/Overlays/SettingsOverlay.cs:113-127`（子面板开、关时侧栏、分区、主内容的动效）
 //   · `osu.Game/Overlays/SettingsPanel.cs:37`（TRANSITION_LENGTH）、`:44`（PANEL_WIDTH）、`:175-210`（PopIn / PopOut）
 
+import { formatSlot } from './keybindEditorLogic.ts'
+import type { KeyChord, Slot } from './keybinds.ts'
 import { matchesFilterTerms } from './settingsSearch.ts'
 
 /** 官方 `Easing.OutQuint`（`SettingsOverlay.cs:113` 等处的缓动名）。 */
@@ -47,6 +49,14 @@ export interface KeyBindingRowTerms {
   readonly description: string
   /** 绑定的键位的可读文字（官方 `keyCombinationProvider.GetReadableString(b.KeyCombination)`）。 */
   readonly keyTexts: readonly string[]
+}
+
+/**
+ * 一行的搜索词：动作描述在前，随后是每个非空槽位的可读文字（官方 `KeyBindingRow.cs:76`）。
+ * 空槽位只是显示用的占位（「(空)」），不是键位，不进搜索词。
+ */
+export function keyBindingRowTerms(description: string, slots: readonly Slot[]): KeyBindingRowTerms {
+  return { description, keyTexts: slots.filter((slot): slot is KeyChord => slot !== null).map(formatSlot) }
 }
 
 /**

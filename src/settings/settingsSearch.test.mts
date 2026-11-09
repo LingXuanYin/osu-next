@@ -31,7 +31,12 @@ const lower = (s: string): string => s.toLowerCase()
 const hasTerm = (layer: readonly string[], term: string): boolean => layer.some((s) => lower(s).includes(lower(term)))
 
 const sectionOfSubsection = (sub: SettingsSubsectionDef): SettingsSectionDef => SETTINGS_SECTIONS.find((s) => s.id === sub.section)!
-const subsectionOfItem = (item: SettingsItemDef): SettingsSubsectionDef => SETTINGS_SUBSECTIONS.find((s) => s.id === item.subsection)!
+const subsectionOfItem = (item: SettingsItemDef): SettingsSubsectionDef | undefined => SETTINGS_SUBSECTIONS.find((s) => s.id === item.subsection)
+/** 条目所在的分区：挂在小节下的取小节的分区；直接挂在分区下的（官方 `SkinSection` 的控件）取它自己的 `section`。 */
+const sectionOfItem = (item: SettingsItemDef): SettingsSectionDef => {
+  const sub = subsectionOfItem(item)
+  return sub ? sectionOfSubsection(sub) : SETTINGS_SECTIONS.find((s) => s.id === item.section)!
+}
 
 /**
  * 与实现独立的参照：官方逐层吃词，吃掉的词不再往下传，所以等价于「每个词都要被它所在链上的某一层命中」。
@@ -39,11 +44,8 @@ const subsectionOfItem = (item: SettingsItemDef): SettingsSubsectionDef => SETTI
  */
 function referenceItemVisible(item: SettingsItemDef, terms: readonly string[]): boolean {
   const sub = subsectionOfItem(item)
-  const layers = [
-    [sectionOfSubsection(sub).title, ...sectionOfSubsection(sub).keywords],
-    [sub.title, ...sub.keywords],
-    [item.label, ...item.keywords],
-  ]
+  const sec = sectionOfItem(item)
+  const layers = [[sec.title, ...sec.keywords], ...(sub ? [[sub.title, ...sub.keywords]] : []), [item.label, ...item.keywords]]
   return terms.every((t) => layers.some((layer) => hasTerm(layer, t)))
 }
 function referenceSubsectionVisible(sub: SettingsSubsectionDef, terms: readonly string[]): boolean {
@@ -53,7 +55,11 @@ function referenceSubsectionVisible(sub: SettingsSubsectionDef, terms: readonly 
 }
 function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string[]): boolean {
   const coveredBySection = terms.every((t) => hasTerm([sec.title, ...sec.keywords], t))
-  return coveredBySection || SETTINGS_SUBSECTIONS.some((sub) => sub.section === sec.id && referenceSubsectionVisible(sub, terms))
+  return (
+    coveredBySection ||
+    SETTINGS_SUBSECTIONS.some((sub) => sub.section === sec.id && referenceSubsectionVisible(sub, terms)) ||
+    SETTINGS_ITEMS.some((it) => it.section === sec.id && referenceItemVisible(it, terms))
+  )
 }
 
 test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background/Input 无条目，不建）', () => {
@@ -64,7 +70,6 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
   assert.deepEqual(
     SETTINGS_SUBSECTIONS.map((s) => s.id),
     [
-      'skin-pack',
       'input-binding',
       'input-mouse',
       'interface-main-menu',
@@ -78,12 +83,18 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
   )
 })
 
-test('结构不变量：每个条目的小节存在，每个小节的分区存在，每个条目 id 唯一，每个分区至少有一个小节', () => {
+test('结构不变量：每个条目恰好挂在一个存在的小节或分区下，每个小节的分区存在，每个条目 id 唯一，每个分区至少有一个小节或条目', () => {
   const ids = new Set(SETTINGS_ITEMS.map((it) => it.id))
   assert.equal(ids.size, SETTINGS_ITEMS.length, '条目 id 不能重复')
-  for (const it of SETTINGS_ITEMS) assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.id === it.subsection), it.id)
+  for (const it of SETTINGS_ITEMS) {
+    assert.equal(Number(it.subsection !== undefined) + Number(it.section !== undefined), 1, `${it.id} 只能挂在小节或分区其中之一`)
+    if (it.subsection !== undefined) assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.id === it.subsection), it.id)
+    if (it.section !== undefined) assert.ok(SETTINGS_SECTIONS.some((s) => s.id === it.section), it.id)
+  }
   for (const sub of SETTINGS_SUBSECTIONS) assert.ok(SETTINGS_SECTIONS.some((s) => s.id === sub.section), sub.id)
-  for (const sec of SETTINGS_SECTIONS) assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id), sec.id)
+  for (const sec of SETTINGS_SECTIONS) {
+    assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id) || SETTINGS_ITEMS.some((it) => it.section === sec.id), sec.id)
+  }
   assert.equal(SETTINGS_ITEMS.length, 20, '32d 2a 之后：15 个原有条目 + 5 个新条目')
 })
 
@@ -106,7 +117,7 @@ test('只属于某个非首分区条目的关键词：只剩那一项，它的�
   // 夹具推导：在某个条目的文字或关键词里出现、且只有这一个条目含有它、也不出现在任何分区或小节的标题与关键词里的词。
   const firstSection = SETTINGS_SECTIONS[0]!.id
   const headerTerms = [...SETTINGS_SECTIONS, ...SETTINGS_SUBSECTIONS].flatMap((h) => [h.title, ...h.keywords])
-  const candidate = SETTINGS_ITEMS.filter((it) => sectionOfSubsection(subsectionOfItem(it)).id !== firstSection)
+  const candidate = SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id !== firstSection)
     .flatMap((it) => it.keywords.map((kw) => ({ kw, item: it })))
     .find(({ kw, item }) => {
       const hits = SETTINGS_ITEMS.filter((other) => hasTerm([other.label, ...other.keywords], kw))
@@ -116,8 +127,8 @@ test('只属于某个非首分区条目的关键词：只剩那一项，它的�
 
   const r = searchSettings(candidate.kw)
   assert.deepEqual(itemIds(r.itemVisible), [candidate.item.id])
-  assert.deepEqual(subsectionIds(r.subsectionVisible), [subsectionOfItem(candidate.item).id])
-  assert.deepEqual(sectionIds(r.sectionVisible), [sectionOfSubsection(subsectionOfItem(candidate.item)).id])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), [subsectionOfItem(candidate.item)!.id])
+  assert.deepEqual(sectionIds(r.sectionVisible), [sectionOfItem(candidate.item).id])
   assert.equal(r.anyVisible, true)
 })
 
@@ -153,7 +164,7 @@ test('分区标题命中全部词：该分区所有条目都留着（SearchConta
   assert.deepEqual(sectionIds(r.sectionVisible), ['input'])
   assert.deepEqual(
     itemIds(r.itemVisible),
-    SETTINGS_ITEMS.filter((it) => subsectionOfItem(it).section === 'input').map((it) => it.id),
+    SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id === 'input').map((it) => it.id),
   )
 })
 
@@ -171,10 +182,10 @@ test('标题同时命中的两层：「音频」既是分区名（音频）也�
   assert.deepEqual(itemIds(r.itemVisible), ['hitsound-positional-level', 'always-first-combo-break', 'volume-master', 'volume-inactive', 'volume-effect', 'volume-music'])
 })
 
-test('分区 / 小节标题与条目关键词同时命中（「皮肤」）：皮肤分区的条目与谱面皮肤条目都留着（字面量）', () => {
+test('分区 / 小节标题与条目关键词同时命中（「皮肤」）：皮肤分区的条目与谱面皮肤条目都留着；皮肤分区没有小节（字面量）', () => {
   const r = searchSettings('皮肤')
   assert.deepEqual(sectionIds(r.sectionVisible), ['skin', 'gameplay'])
-  assert.deepEqual(subsectionIds(r.subsectionVisible), ['skin-pack', 'gameplay-beatmap'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-beatmap'])
   assert.deepEqual(itemIds(r.itemVisible), ['skin-import', 'beatmap-skins'])
 })
 
@@ -186,10 +197,10 @@ test('空小节整块隐藏：没有任何条目命中时，小节与分区都�
   for (const sub of SETTINGS_SUBSECTIONS.filter((x) => x.id !== 'gameplay-audio')) assert.equal(r.subsectionVisible[sub.id], false, sub.id)
 })
 
-test('空分区整块隐藏：「osk」只命中皮肤包里的导入项', () => {
+test('空分区整块隐藏：「osk」只命中皮肤分区里的导入项（它直接挂在分区下，没有小节）', () => {
   const r = searchSettings('osk')
   assert.deepEqual(sectionIds(r.sectionVisible), ['skin'])
-  assert.deepEqual(subsectionIds(r.subsectionVisible), ['skin-pack'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), [])
   assert.deepEqual(itemIds(r.itemVisible), ['skin-import'])
   for (const s of SETTINGS_SECTIONS.filter((x) => x.id !== 'skin')) assert.equal(r.sectionVisible[s.id], false, s.id)
 })
@@ -254,4 +265,27 @@ test('settingsItemLabel：标记里取的文字就是索引里的可见文字；
   assert.throws(() => settingsItemLabel('no-such-item'))
   assert.equal(settingsSubsectionTitle('input-mouse'), '鼠标')
   assert.throws(() => settingsSubsectionTitle('no-such-subsection' as SettingsSubsectionId))
+})
+
+test('皮肤分区没有小节（官方 SkinSection.cs 的控件直接放在分区下，32d 2a 审查裁定 1）：导入项直接挂在分区上', () => {
+  assert.equal(SETTINGS_SUBSECTIONS.filter((s) => s.section === 'skin').length, 0)
+  const skinImport = SETTINGS_ITEMS.find((it) => it.id === 'skin-import')!
+  assert.equal(skinImport.section, 'skin')
+  assert.equal(skinImport.subsection, undefined)
+  // 分区标题吃掉全部词时，直接挂在它下面的条目全部可见（SearchContainer.cs:147）。
+  assert.equal(searchSettings('皮肤').itemVisible['skin-import'], true)
+  // 分区标题没吃掉的词，由条目自己吃：「皮肤 导入」两个词，分区吃「皮肤」，条目的关键词吃「导入」。
+  assert.equal(searchSettings('皮肤 导入').itemVisible['skin-import'], true)
+  assert.equal(searchSettings('皮肤 声像').itemVisible['skin-import'], false)
+})
+
+test('改键入口：主面板里是一个「配置」按钮条目，不是一行行键位（官方 BindingSettings.cs:18-28、:16 的 FilterTerms）', () => {
+  assert.equal(settingsItemLabel('keybinds-configure'), '配置')
+  const ids = SETTINGS_ITEMS.map((it) => it.id)
+  assert.equal(ids.includes('keybinds-panel'), false, '旧的「改键面板」条目已改名为「配置」按钮')
+  // 官方子面板的搜索词（keybindings、controls、keyboard、keys、buttons）与中文别名都能找到它。
+  for (const q of ['配置', '键位', '改键', '快捷键', 'keyboard', 'configure']) {
+    assert.equal(searchSettings(q).itemVisible['keybinds-configure'], true, q)
+  }
+  assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'keybinds-configure')?.subsection, 'input-binding')
 })

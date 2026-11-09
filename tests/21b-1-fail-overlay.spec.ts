@@ -10,6 +10,7 @@ import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildRateFixtureOsz, failerOsz } from './helpers/failFixtures'
 import { measureBrightTextOnBlock, type Rgb } from './helpers/renderedContrast'
+import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 
 type OszUpload = { name: string; mimeType: string; buffer: Buffer }
 
@@ -170,6 +171,7 @@ async function rebindBackToF9(page: Page): Promise<void> {
   await gotoSongSelect(page)
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
+  await openKeybindsSubPanel(page)
   await page.getByTestId('keybinds-tab-global').click()
   const slot = page.locator('[data-testid="keybinds-slot"][data-action="back"][data-slot-index="0"]')
   await slot.click()
