@@ -39,8 +39,10 @@ export class DefaultSkin implements SkinSource {
     return null
   }
 
+  /** 39e：`index` 是官方的连击序号，第一个连击是 1（`beatmap/comboInformation.ts`；官方 ArgonSkin.cs:53-54「this starts from index 1, not 0」，
+   *  官方内置色表为此错开了一位）。内置色表这样取，第一个连击仍是表里第 0 色，与 39e 之前的画面一致。 */
   getComboColour(index: number): RgbColour {
-    return comboColourAt(index)
+    return comboColourAt(index - 1)
   }
 
   getConfig<T>(key: string): T | undefined {

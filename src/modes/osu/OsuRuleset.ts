@@ -52,6 +52,7 @@
 import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
 import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import { computeStacking } from '../../beatmap/stacking.ts'
+import { computeComboInformation } from '../../beatmap/comboInformation.ts'
 import { positionAtProgress, type SliderGeometry } from '../../beatmap/sliderPath.ts'
 import {
   arToPreemptMs,
@@ -137,9 +138,11 @@ export interface OsuCircleState {
   readonly preemptMs: number
   readonly fadeInMs: number
   readonly windows: OsuHitWindowsMs
-  /** 连击色序号（从 0 起，未做 8 色取模——`defaultSkin.getComboColour` 自己处理任意非负整数的
-   *  循环取色）。 */
+  /** 连击色序号：官方 `ComboIndexWithOffsets`（`OsuHitObject.cs:185-209`，算法见 `beatmap/comboInformation.ts`），第一个连击是 1，未做取模
+   *  （各层皮肤的 `getComboColour` 自己取模）。 */
   readonly comboIndex: number
+  /** 39e（D375）：官方 `IndexInCurrentCombo`，从 0 起；命中圈数字是它加 1（`LegacyMainCirclePiece.cs:151`）。滑条头取滑条自己的。 */
+  readonly indexInCurrentCombo: number
   /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo`（`OsuHitObject.cs:106`）的只读镜像，取自谱面 `HitObject.newCombo`（`beatmap/types.ts:101`）。 */
   readonly newCombo: boolean
   judged: boolean
@@ -503,14 +506,10 @@ export class OsuRuleset implements ModeRuleset {
     const windows = odToHitWindows(beatmap.difficulty.overallDifficulty)
     const od = beatmap.difficulty.overallDifficulty
 
-    const comboIndexByObject = new Map<HitObject, number>()
-    let comboIndexCursor = -1
-    for (let i = 0; i < beatmap.hitObjects.length; i++) {
-      const object = beatmap.hitObjects[i]!
-      if (i === 0) comboIndexCursor = 0
-      else if (object.newCombo) comboIndexCursor += 1 + object.comboColourSkip
-      comboIndexByObject.set(object, comboIndexCursor)
-    }
+    // 39e（D375、D378）：连击信息统一由官方 UpdateComboInformation 的移植给出（osu 与 catch 共用同一个函数）。
+    const comboInformation = computeComboInformation(beatmap.hitObjects)
+    const comboInformationByObject = new Map<HitObject, (typeof comboInformation)[number]>()
+    for (let i = 0; i < beatmap.hitObjects.length; i++) comboInformationByObject.set(beatmap.hitObjects[i]!, comboInformation[i]!)
 
     const stackedAll = computeStacking(beatmap)
     const circles: OsuCircleState[] = []
@@ -523,7 +522,9 @@ export class OsuRuleset implements ModeRuleset {
     let spinnerIndex = 0
 
     for (const { object, stackHeight } of stackedAll) {
-      const comboIndex = comboIndexByObject.get(object) ?? 0
+      const info = comboInformationByObject.get(object)
+      const comboIndex = info?.comboIndexWithOffsets ?? 0
+      const indexInCurrentCombo = info?.indexInCurrentCombo ?? 0
 
       if (object.kind === 'circle') {
         const stackOffset = stackHeight * scale * STACK_OFFSET_MULTIPLIER
@@ -537,6 +538,7 @@ export class OsuRuleset implements ModeRuleset {
           fadeInMs,
           windows,
           comboIndex,
+          indexInCurrentCombo,
           judged: false,
           result: null,
           sliderRef: null,
@@ -563,6 +565,7 @@ export class OsuRuleset implements ModeRuleset {
           fadeInMs,
           windows,
           comboIndex,
+          indexInCurrentCombo,
           judged: false,
           result: null,
           sliderRef: null,

@@ -10,8 +10,8 @@
 import { SAMPLE_EXTENSIONS } from '../../audio/sampleResolution.ts'
 import { audioMimeForExtension, bytesToDataUri, imageMimeForExtension } from './dataUri.ts'
 import { IMAGE_EXTENSIONS, LEGACY_TEXTURE_CANDIDATES } from './legacyNames.ts'
-import type { LegacyColour } from '../ini/legacyIniShared.ts'
-import type { LegacySkinConfig, LegacySkinGeneralConfig } from '../ini/legacySkinDecoder.ts'
+import { parseFloatStrict, type LegacyColour } from '../ini/legacyIniShared.ts'
+import type { LegacySkinConfig, LegacySkinFontsConfig, LegacySkinGeneralConfig } from '../ini/legacySkinDecoder.ts'
 import { resolveComboColours } from '../ini/legacySkinDecoder.ts'
 import { createDefaultManiaConfig, parseManiaSkinIni, type LegacyManiaSkinConfig } from '../ini/legacyManiaSkinDecoder.ts'
 import type { RgbColour } from '../types.ts'
@@ -237,6 +237,35 @@ export class LegacySkinLayer {
     const i = ((index % n) + n) % n
     const c = this.#comboColours[i]
     return { r: c.r, g: c.g, b: c.b }
+  }
+
+  /** 39e：这一层的 skin.ini 里**显式声明了**的 `[Fonts]` 键（前缀与字距）；没写的键不出现，由调用方按官方缺省值（`legacyFont.ts`）补。
+   *  不能用解码器的 `ini.fonts`：它已经把缺省值填进去了，分不出「声明了」与「没声明」，而皮肤链上要的是「第一个答出的算数」
+   *  （官方 `LegacySkinExtensions.GetFontPrefix`：`GetConfig(...)?.Value ?? 缺省`）。字距写成不是数字的值按没声明处理（官方 `GetConfig<float>` 转换失败也是 null）。 */
+  getFontsConfig(): Partial<LegacySkinFontsConfig> {
+    const out: { -readonly [K in keyof LegacySkinFontsConfig]?: LegacySkinFontsConfig[K] } = {}
+    const raw = this.#ini?.general.config
+    if (!raw) return out
+    const prefix = (key: string): string | undefined => raw[key]
+    const overlap = (key: string): number | undefined => {
+      const value = raw[key]
+      if (value === undefined) return undefined
+      try {
+        return parseFloatStrict(value)
+      } catch {
+        return undefined
+      }
+    }
+    const set = <K extends keyof LegacySkinFontsConfig>(field: K, value: LegacySkinFontsConfig[K] | undefined): void => {
+      if (value !== undefined) out[field] = value
+    }
+    set('scorePrefix', prefix('ScorePrefix'))
+    set('scoreOverlap', overlap('ScoreOverlap'))
+    set('comboPrefix', prefix('ComboPrefix'))
+    set('comboOverlap', overlap('ComboOverlap'))
+    set('hitCirclePrefix', prefix('HitCirclePrefix'))
+    set('hitCircleOverlap', overlap('HitCircleOverlap'))
+    return out
   }
 
   // -------------------------------------------------------------------

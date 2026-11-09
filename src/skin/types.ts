@@ -26,7 +26,8 @@ export interface SkinSource {
    */
   getSampleUrl(sampleName: string | readonly string[]): string | null
 
-  /** 连击序号（从 0 起）→ RGB 颜色，实现必须循环取色、对任意非负整数都恒有定义。 */
+  /** 连击序号 → RGB 颜色，实现必须循环取色、对任意非负整数都恒有定义。序号是官方的 ComboIndex / ComboIndexWithOffsets，
+   *  第一个连击是 1（39e，`beatmap/comboInformation.ts`）；各层按 `序号 % 色数` 取色，与官方 `LegacySkin.GetComboColour` 一致。 */
   getComboColour(index: number): RgbColour
 
   /** 配置键 → 值，或 `undefined`（未声明）。键空间由 skin.ini 解析器（15 号票）之后统一定义；
