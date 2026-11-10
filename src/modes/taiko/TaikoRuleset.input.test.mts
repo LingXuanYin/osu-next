@@ -232,6 +232,36 @@ test('blocked 按下经回放：录制闸门录下它，重放时照样只通知
   assert.equal(sounds.filter((e) => e.kind === 'press').length, 2, '鼓面反馈音只有两次没被拦下的按下发')
 })
 
+// 25e 修复：回放期间真实按键不发声。e2e（T1）读的是游玩屏的打击音日志里 `kind: 'press'` 的条数，这一条在 ruleset 的声音事件上盯同一个量：
+// 回放帧各发一次鼓面反馈音，外面按的 d / f / j / k 一次都不发。
+const REAL_KEYS: readonly TaikoInputEvent['action'][] = ['centreLeft', 'rimLeft', 'centreRight', 'rimRight']
+
+function pressSoundCount(sounds: readonly RulesetSoundEvent[]): number {
+  return sounds.filter((e) => e.kind === 'press').length
+}
+
+test('U6 观战静音（发声面）：回放期间真实按键不发任何声音事件，回放帧照常各发一次鼓面反馈音', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(circle(8000, DON)))
+  const sounds = recordSounds(ruleset)
+  const frames = [
+    { timeMs: 2000, action: { type: 'press', action: 'centreLeft', timeMs: 2000 } },
+    { timeMs: 3000, action: { type: 'press', action: 'rimRight', timeMs: 3000 } },
+  ]
+  const patch = attachPlaybackPatch(ruleset) // 游玩屏观战时装的补丁：真实输入的 applyInput 变空函数，回放帧走 originalApplyInput
+  new ReplayPlayer(frames, patch.originalApplyInput).advanceTo(ruleset, 3500)
+  assert.equal(pressSoundCount(sounds), 2, '回放帧该有的次数：两下按下各一次')
+  const before = sounds.length
+
+  REAL_KEYS.forEach((action, i) => {
+    ruleset.applyInput({ type: 'press', action, timeMs: 3600 + i * 100 })
+    ruleset.applyInput({ type: 'release', action, timeMs: 3650 + i * 100 })
+  })
+
+  assert.equal(pressSoundCount(sounds), 2, '真实按键贡献 0 次鼓面反馈音')
+  assert.equal(sounds.length, before, '真实按键不产生任何声音事件')
+})
+
 test('setInputListener(null) 之后不再收到通知', () => {
   const ruleset = new TaikoRuleset()
   ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))

@@ -37,8 +37,26 @@ export interface AudioSettingsBridgeHandle {
  *  `AudioContext`/`document`。`isActive` 为假时目标值是 `masterSetting * volumeInactive`——
  *  官方 `Audio.AddAdjustment(Volume, inactiveVolumeFade)` 同一形状：一个乘法调整叠在总音量上，
  *  见本文件头注释出处。 */
-export function computeEffectiveMaster(masterSetting: number, inactiveFactor: number, isActive: boolean): number {
+export function computeEffectiveMaster(masterSetting: number, inactiveFactor: number, isActive: boolean, muted = false): number {
+  if (muted) return 0
   return isActive ? masterSetting : masterSetting * inactiveFactor
+}
+
+// 38f 第二阶段（审查裁定 3）：静音是输出端的乘 0。官方 `osu.Game/Overlays/Volume/MasterVolumeMeter.cs:32-38`：
+// `IsMuted` 变真时给 `AudioManager` 挂一个值为 0 的 `Volume` 调整、变假时摘掉；音量设置本身不变，也不持久化
+// （`VolumeOverlay.cs:29` 的 `IsMuted` 是没有配置键的 `Bindable<bool>`）。这里同一形状：模块级的运行时标记，
+// 不进设置存储、刷新页面即复位；每个启动着的桥订阅它，`computeEffectiveMaster` 多乘一个 0。
+let outputMuted = false
+const muteListeners = new Set<() => void>()
+
+export function isOutputMuted(): boolean {
+  return outputMuted
+}
+
+export function setOutputMuted(muted: boolean): void {
+  if (outputMuted === muted) return
+  outputMuted = muted
+  for (const listener of muteListeners) listener()
 }
 
 /** 官方 `Easing.OutQuint`（framework，`1 - (1-t)^5`）——`TransformBindableTo` 用的缓动函数。 */
@@ -68,7 +86,7 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
   let masterSetting = getSetting(SETTINGS_SCHEMA.volumeMaster)
   let inactiveFactor = getSetting(SETTINGS_SCHEMA.volumeInactive)
   let isActive = typeof document === 'undefined' || document.hasFocus()
-  let currentEffectiveMaster = computeEffectiveMaster(masterSetting, inactiveFactor, isActive)
+  let currentEffectiveMaster = computeEffectiveMaster(masterSetting, inactiveFactor, isActive, outputMuted)
 
   // 修复轮 3（F1）：rAF 驱动的 OutQuint 渐变——见本文件头注释。`fadeRafId` 非空时说明有一段
   // 淡出/淡回正在进行，新的目标（设置变更、再一次焦点切换）会打断它、从"当前已经淡到的值"重新起跑。
@@ -84,7 +102,7 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
    *  `updateActiveState`，不套 OutQuint。 */
   function applyMasterImmediate(): void {
     cancelFade()
-    currentEffectiveMaster = computeEffectiveMaster(masterSetting, inactiveFactor, isActive)
+    currentEffectiveMaster = computeEffectiveMaster(masterSetting, inactiveFactor, isActive, outputMuted)
     audioManager.setVolumes({ master: currentEffectiveMaster })
   }
 
@@ -92,7 +110,7 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
   function fadeToActiveState(): void {
     cancelFade()
     const fromValue = currentEffectiveMaster
-    const toValue = computeEffectiveMaster(masterSetting, inactiveFactor, isActive)
+    const toValue = computeEffectiveMaster(masterSetting, inactiveFactor, isActive, outputMuted)
     const durationMs = isActive ? FOCUS_GAIN_FADE_MS : FOCUS_LOST_FADE_MS
     if (fromValue === toValue || typeof requestAnimationFrame === 'undefined') {
       currentEffectiveMaster = toValue
@@ -129,6 +147,8 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
     applyMasterImmediate()
   })
 
+  muteListeners.add(applyMasterImmediate)
+
   function onFocusChange(): void {
     const next = typeof document === 'undefined' || document.hasFocus()
     if (next === isActive) return
@@ -145,6 +165,7 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
   return {
     detach(): void {
       cancelFade()
+      muteListeners.delete(applyMasterImmediate)
       unsubMaster()
       unsubMusic()
       unsubEffect()

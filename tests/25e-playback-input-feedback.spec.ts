@@ -18,7 +18,7 @@
 //   m4 `handleRulesetInput` 里恢复 `isWatching` 门 ⇒ T1 / T5 / T7 / T8 计数为 0 ⇒ 红。
 //   m5 渲染器的按键处理里恢复直接 `flashDrum`（与通知并存）⇒ 单测 25e 「只闪一次」红；T4 计数 / 升沿不变，所以浏览器里分不出，分辨靠单测。
 
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -80,6 +80,17 @@ function peakOf(samples: readonly Sample25e[], pick: (s: Sample25e) => number): 
   return samples.length === 0 ? Number.NaN : Math.max(...samples.map(pick))
 }
 
+/**
+ * 游玩屏的打击音日志（`window.__owHitSoundLog`，挂载时置空、卸载时删除，所以实况与回放各自从 0 数）：每次 ruleset 发声事件在转给播放器之前记一条。
+ * `press` 是 taiko / mania 的按键反馈音（鼓面、列），`total` 是全部种类（判定音、一次性效果音也在内）。
+ */
+async function readHitSoundLog(page: Page): Promise<{ press: number; total: number }> {
+  return page.evaluate(() => {
+    const log = (window as unknown as { __owHitSoundLog?: { kind: string }[] }).__owHitSoundLog ?? []
+    return { press: log.filter((e) => e.kind === 'press').length, total: log.length }
+  })
+}
+
 /** 鼓面某一象限在 `T + from … T + to` 里的峰值与其余象限的最大值（都读自逐帧采样）。 */
 function expectOnlyThisQuadrantFlashes(samples: readonly Sample25e[], t: number, action: Quadrant, label: string): void {
   const window = samplesBetween(samples, t + 20, t + 200)
@@ -109,12 +120,18 @@ test('T1 taiko 回放（同 autoplay 的路径）：鼓面被敲的象限随注�
 
   await startTrace25e(page)
   await waitTrack25e(page, 6_950)
+  // 发声面：到这一刻为止，鼓面反馈音只来自回放帧——五下按下各发一次（手写：帧表里 5 条 press）。窗口 6950–7700 里没有回放帧、没有物件。
+  const soundsBefore = await readHitSoundLog(page)
+  expect(soundsBefore.press, '回放帧该有的次数：帧表里每下按下发一次鼓面反馈音').toBe(TAIKO_EVENTS.length)
   // 真实键盘（咚 F / J、咔 D / K）：回放期间 `attachPlaybackPatch` 把 `applyInput` 换成空函数，输入监听也被 `setInputEnabled(false)` 挡住——两层都在。
   for (const key of ['f', 'd', 'j', 'k']) {
     await page.keyboard.press(key)
     await page.waitForTimeout(100)
   }
   await waitTrack25e(page, 7_700)
+  const soundsAfter = await readHitSoundLog(page)
+  expect(soundsAfter.press, '真实键盘 f / d / j / k 贡献 0 次鼓面反馈音').toBe(soundsBefore.press)
+  expect(soundsAfter.total, '这段窗口里不起任何打击音（真实键盘 0 次，回放帧与物件在窗口外）').toBe(soundsBefore.total)
   const samples = await stopTrace25e(page)
   expect(samples.length, '整段应采到足够的帧').toBeGreaterThan(100)
 
@@ -190,7 +207,7 @@ test('T3 taiko 开 Single Tap：被拦下的真实按键只让计数加一（鼓
   // 第一个物件在 300 ms：SG 的「非游玩时段」（首个物件之前，窗口之外）里按键一律放行，所以按键都落在 600 ms 之后。
   const osz = mapOsz25e({ mode: 1, setId: -25003, objects: ['256,192,300,1,0,0:0:0:0:', '256,192,3200,1,0,0:0:0:0:'], audioMs: 6_000 })
   // 打击音日志 `__owHitSoundLog`（游玩屏挂载时置空、卸载时删除，所以实况与回放各自从 0 数）：`press` 类是鼓面反馈音，被拦下的按下不该发。
-  const pressSounds = (): Promise<number> => page.evaluate(() => ((window as unknown as { __owHitSoundLog?: { kind: string }[] }).__owHitSoundLog ?? []).filter((e) => e.kind === 'press').length)
+  const pressSounds = async (): Promise<number> => (await readHitSoundLog(page)).press
   // NF：两个物件都漏接，没有 NF 会在中途失败而到不了结算。
   await startLive25e(page, { osz, mods: ['SG', 'NF'] })
 
