@@ -97,6 +97,11 @@ export interface TaikoDrumReading {
   readonly halves: { readonly left: DrumRollPixelRect; readonly right: DrumRollPixelRect }
   readonly split: { readonly outer: DrumRollPixelRect; readonly inner: DrumRollPixelRect }
   readonly alpha: { readonly rimLeft: number; readonly centreLeft: number; readonly centreRight: number; readonly rimRight: number }
+  /**
+   * 39j：导入的旧版鼓面（`LegacyInputDrum`，门 `taiko-bar-left`）各按键精灵当前的透明度，与精灵位置（锚点）的画布坐标——真实 Pixi 节点状态。
+   * 没有旧版鼓面为 null；缺图的那个动作没有这一项（该张回落内置鼓面，读上面的 `alpha`）。
+   */
+  readonly legacy?: { readonly keys: { readonly [action in 'rimLeft' | 'centreLeft' | 'centreRight' | 'rimRight']?: { readonly alpha: number; readonly x: number; readonly y: number } } } | null
 }
 
 /**

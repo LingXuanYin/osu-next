@@ -5,7 +5,7 @@
 // 显示尺寸 = 贴图显示尺寸（原生像素 / `ScaleAdjust`）× 缩放，所以容器按 `unit` 缩放、精灵直接用单位尺寸。
 
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js'
-import type { TaikoLegacyScrollerReading, TaikoLegacySwellReading } from '../shared/visibilityHook.ts'
+import type { TaikoDrumReading, TaikoLegacyScrollerReading, TaikoLegacySwellReading } from '../shared/visibilityHook.ts'
 import { layoutLegacyText } from '../../skin/legacyFont.ts'
 import type { LegacyGlyphTexture } from '../../skin/legacyGlyphTexture.ts'
 import { drumKeyAlphaAt, drumPositionsFor, hitTargetLayers, INPUT_DRUM_WIDTH, kiaiGlowAlphaAfterFrame, KEY_HOLD_MS, KEY_UP_MS, rightBarRect, type DrumHalfPositions, type RectLike } from './legacyPlayfield.ts'
@@ -99,6 +99,18 @@ export class LegacyDrumVisual {
   layout(top: number, unit: number): void {
     this.container.position.set(0, top)
     this.container.scale.set(unit)
+  }
+
+  /** 钩子读数：每张按键精灵当前的透明度与位置（锚点）的画布坐标，真实节点状态。 */
+  reading(): NonNullable<TaikoDrumReading['legacy']> {
+    const keys: { -readonly [A in TaikoAction]?: { alpha: number; x: number; y: number } } = {}
+    for (const action of DRUM_ACTIONS) {
+      const sprite = this.sprites[action]
+      if (sprite === undefined) continue
+      const p = sprite.getGlobalPosition()
+      keys[action] = { alpha: sprite.visible ? sprite.alpha : 0, x: p.x, y: p.y }
+    }
+    return { keys }
   }
 
   /** 一次按键（`TaikoHalfDrum.OnPressed`，`LegacyInputDrum.cs:130-150`）。不论判定结果、不论来源（键盘、回放、自动游玩）——调用方只管把按下时刻传进来。 */

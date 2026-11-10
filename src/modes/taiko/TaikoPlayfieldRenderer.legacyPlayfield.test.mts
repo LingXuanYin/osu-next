@@ -14,7 +14,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { Container, Sprite } from 'pixi.js'
-import { drumRollState, installBrowserStubs, officialBarHeight, officialBarTop, officialHitTargetX, officialLaneCentreY, pngOfSize, rulesetOf, withImportedSkin } from './taikoRendererTestKit.mts'
+import { drumRollState, installBrowserStubs, officialBarHeight, officialBarTop, officialHitTargetX, officialLaneCentreY, pngOfSize, rulesetOf, withImportedSkin, type TaikoHook } from './taikoRendererTestKit.mts'
 import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { TaikoDrumRollTickState } from './TaikoRuleset.ts'
@@ -22,6 +22,7 @@ import { applyImportedSkin, clearImportedSkin } from '../../skin/currentSkin.ts'
 import { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { parseSkinIni } from '../../skin/ini/legacySkinDecoder.ts'
 import type { TaikoAction } from './TaikoRuleset.ts'
+import type { TaikoDrumReading } from '../shared/visibilityHook.ts'
 
 const W = 1280
 const H = 720
@@ -34,11 +35,12 @@ function near(actual: number, want: number, tol = 1e-6): boolean {
 interface Setup {
   readonly renderer: TaikoPlayfieldRenderer
   readonly stage: Container
+  readonly readHook: () => TaikoHook
 }
 
 /** `files` 为空对象 = 不导入皮肤（内置外观）。`iniText` 给出时按它解析 `skin.ini`（决定 `Version`）；不给时层里没有 ini，`Version` 不答。 */
 async function setup(t: TestContext, files: Record<string, Uint8Array>, iniText?: string): Promise<Setup> {
-  const { onCleanup } = installBrowserStubs(t)
+  const { onCleanup, readHook } = installBrowserStubs(t)
   if (iniText !== undefined) {
     const layer = new LegacySkinLayer({ files: new Map(Object.entries(files)), ini: parseSkinIni(iniText, { onWarning: () => {} }), comboColours: null })
     await applyImportedSkin(new Uint8Array(0), layer, '39j-fixture-ini')
@@ -48,7 +50,7 @@ async function setup(t: TestContext, files: Record<string, Uint8Array>, iniText?
   const renderer = await TaikoPlayfieldRenderer.create(stage, W, H)
   t.after(() => renderer.dispose())
   renderer.render(rulesetOf([]), 0)
-  return { renderer, stage }
+  return { renderer, stage, readHook }
 }
 
 function layerOf(stage: Container, label: string): Container | null {
@@ -380,4 +382,26 @@ test('39j 判定圈：内置皮肤 ⇒ 没有任何旧版层，stage 层序与�
     ['Graphics', 'taiko-explosions', 'taiko-hit-target', 'taiko-drum', 'taiko-bar-lines', 'taiko-objects', 'taiko-judgement', 'taiko-proxy', 'taiko-flying'],
   )
   void officialBarTop
+})
+
+test('39j 鼓面钩子：drum.legacy.keys 给出每张按键精灵的透明度与锚点（画布坐标），按下后透明度跟着走', async (t) => {
+  const { renderer, readHook } = await setup(t, DRUM_FILES, '[General]\nVersion: 2.7\n')
+  const legacy = (): NonNullable<TaikoDrumReading['legacy']> => (readHook() as unknown as { drum: TaikoDrumReading }).drum.legacy!
+  const rest = legacy().keys
+  // Version 2.7：左半 Centre / Rim 锚在 (0,0)，右半在半鼓内 90.4 处、整体翻转 ⇒ 画布 x = (180 − 90.4)·u = 89.6·u；y = 播放场顶边。
+  for (const [action, x] of [['rimLeft', 0], ['centreLeft', 0], ['centreRight', 89.6 * U], ['rimRight', 89.6 * U]] as const) {
+    const key = rest[action]
+    assert.ok(key, `${action} 有读数`)
+    assert.ok(near(key.x, x, 1e-3) && near(key.y, officialBarTop(H), 1e-3), `${action} 锚点 (${key.x}, ${key.y})`)
+    assert.equal(key.alpha, 0, `${action} 静止时 Alpha 0`)
+  }
+  renderer.flashDrum('centreLeft', 1000)
+  renderer.render(rulesetOf([]), 1080)
+  assert.equal(legacy().keys.centreLeft!.alpha, 1)
+  assert.equal(legacy().keys.rimLeft!.alpha, 0)
+})
+
+test('39j 鼓面钩子：没有旧版鼓面（内置皮肤）⇒ drum.legacy 为 null', async (t) => {
+  const { readHook } = await setup(t, {})
+  assert.equal((readHook() as unknown as { drum: TaikoDrumReading }).drum.legacy, null)
 })

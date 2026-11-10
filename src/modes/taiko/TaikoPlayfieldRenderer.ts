@@ -1348,6 +1348,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         centreRight: this.drumQuadrants.centreRight.flash.alpha,
         rimRight: this.drumQuadrants.rimRight.flash.alpha,
       },
+      legacy: this.legacyDrum?.reading() ?? null,
     }
   }
 
