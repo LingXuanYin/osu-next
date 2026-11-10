@@ -958,7 +958,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     for (const s of [ball, follow, tail, tailOverlay]) s.anchor.set(0.5)
     const ballArgon = new ArgonBallView(this.nodes)
     // Pixi 8 的滤镜默认 `resolution: 1`、`antialias: 'off'`：高 DPI 屏上体会被放大糊开、圆头出锯齿（第二轮视觉验证里看到），所以两项都跟随渲染器。
-    const bodyFade = new AlphaFilter({ resolution: 'inherit', antialias: 'inherit' })
+    const bodyFade = new AlphaFilter({ alpha: 1, resolution: 'inherit', antialias: 'inherit' })
     const arrows: ArrowSlot[] = []
     for (let i = 0; i < ARGON_ARROW_SLOTS; i++) arrows.push(new ArrowSlot(this.nodes))
     // 21e 1b-A2：滑条的逐物件容器（只在这里新建一次，回池不销毁）。
