@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
-import { generateBarLines } from './barLines.ts'
+import { defaultBarLineSpec, generateBarLines } from './barLines.ts'
 
 function maniaBeatmap(timingLines: string, hitObjectLines: string): ReturnType<typeof parseBeatmap> {
   const text = `osu file format v14
@@ -54,4 +54,26 @@ test('omitFirstBarLine 跳过第一条小节线', () => {
 test('空谱面（无物件）返回空数组', () => {
   const beatmap = maniaBeatmap('0,500,4,1,1,100,1,0', '')
   assert.deepEqual(generateBarLines(beatmap), [])
+})
+
+// D408：内置小节线是官方默认小节线（`Skinning/Default/DefaultBarLine.cs:43-64`、`:76-81`），数值逐字取官方。
+test('默认小节线（大节线）：高 1.7，主线透明度 0.5，两端各一段宽 10 的横向渐隐锚条，透明度为主线的 0.3 = 0.15', () => {
+  const spec = defaultBarLineSpec(true)
+  assert.equal(spec.height, 1.7)
+  assert.equal(spec.mainAlpha, 0.5)
+  assert.ok(Math.abs(spec.anchorAlpha - 0.15) < 1e-12, `锚条透明度 ${spec.anchorAlpha}`)
+  assert.equal(spec.anchorWidth, 10)
+})
+
+test('默认小节线（小节线）：高 1.2，主线透明度 0.2，没有锚条（锚条透明度 0）', () => {
+  const spec = defaultBarLineSpec(false)
+  assert.equal(spec.height, 1.2)
+  assert.equal(spec.mainAlpha, 0.2)
+  assert.equal(spec.anchorAlpha, 0)
+  assert.equal(spec.anchorWidth, 10)
+})
+
+test('默认小节线：线心落在物件（高 1）的中点，即时刻位置往判定线反方向 0.5（`DrawableBarLine.cs:27-28` 的 Height = 1，`:40-44` 的 Anchor.Centre）', () => {
+  assert.equal(defaultBarLineSpec(true).centreOffset, 0.5)
+  assert.equal(defaultBarLineSpec(false).centreOffset, 0.5)
 })
