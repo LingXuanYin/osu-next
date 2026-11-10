@@ -26,6 +26,7 @@
 // 支持的 computed 颜色序列化：`rgb()/rgba()`（逗号或空格语法）、`color(srgb r g b / a)`
 // （Chromium 对 `color-mix(in srgb, …)` 的 computed 值就是它）与 `color(srgb-linear r g b / a)`（43o：`color-mix(in srgb-linear, …)`）。其它色彩空间一律报错。
 // 43o 起 background-image 可以是多层（逗号分隔）、渐变方向可以写 `to top|right|bottom|left`；渐变按预乘 alpha 插值；同色同 alpha 的渐变层当纯色层。
+// 门禁修复 43e/43j 起，多层里的 `none` 层（简写中只写颜色的那一层）跳过：它不画任何东西。
 
 /**
  * @param {string | { selector: string, probe?: { x: number, y: number } }} arg 选择器；或 `{ selector, probe }`（43o）：给了 `probe`（页面坐标的一个点）时不量文字，
@@ -148,6 +149,9 @@ export function measureTextContrast(arg) {
       let imageOpaque = false
       const imageEntries = img && img !== 'none' ? splitTop(img) : []
       for (const entry of imageEntries) {
+        // 43q：多层背景简写里只写了颜色的那一层（`background: <渐变>, <渐变>, var(--ss-row-base)` 的最后一层），它的 background-image 序列化成 `none`。
+        // `none` 算一个图像层但什么都不画（CSS Backgrounds 3 的 `background-image` 定义），跳过；这一层的颜色照常由下面的 background-color 收集。
+        if (entry === 'none') continue
         const m = entry.match(/^linear-gradient\((.*)\)$/)
         if (!m) return fail(`unsupported background-image on ${tag}: ${img}`)
         if (!cs.backgroundOrigin.split(',').every((v) => v.trim() === 'padding-box')) return fail(`background-origin ${cs.backgroundOrigin} on ${tag}`)

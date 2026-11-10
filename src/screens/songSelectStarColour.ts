@@ -42,8 +42,11 @@ export interface StarColourMix {
 
 /** 官方 `SampleFromLinearGradient` 在位置列上的逐步复现（没有颜色）。 */
 export function starColourMix(star: number): StarColourMix {
+  return sampleSpectrum(STAR_SPECTRUM_POSITIONS, star)
+}
+
+function sampleSpectrum(positions: readonly number[], star: number): StarColourMix {
   const point = roundStarForColour(star)
-  const positions = STAR_SPECTRUM_POSITIONS
   if (point < positions[0]!) return { from: 0, to: 0, t: 0 }
   for (let i = 0; i < positions.length - 1; i++) {
     const endPosition = positions[i + 1]!
@@ -107,6 +110,30 @@ export function evaluateStarColour(stops: readonly Rgb[], mix: StarColourMix): R
   return mixSrgbLinear(from, stops[mix.to]!, mix.t)
 }
 
+// ---- 9 星以上的文字谱（43n，D198）----
+
+/** `OsuColour.cs:31` `STAR_DIFFICULTY_TEXT_GRADIENT_CUTOFF = 9.0f`：星级**原值**达到它，文字才沿渐变谱取色（`:72` 的比较用原值，不取整）。 */
+export const STAR_TEXT_GRADIENT_CUTOFF = 9.0
+
+/** `OsuColour.cs:50-57` `STAR_DIFFICULTY_TEXT_SPECTRUM` 的位置列（颜色列本站自定，在 `app.css` 的 `--star-text-0..4`）。 */
+export const STAR_TEXT_SPECTRUM_POSITIONS: readonly number[] = [9.0, 9.9, 10.6, 11.5, 12.4].map(Math.fround)
+export const STAR_TEXT_TOKEN_COUNT = STAR_TEXT_SPECTRUM_POSITIONS.length
+
+/** 官方 `ForStarDifficultyText` 的渐变分支：原值 < 9.0 ⇒ null（走低于 9 的规则，见 `starTextBand`）；否则在文字谱上取色，取色那一步才四舍五入到两位小数（`:75`）。 */
+export function starTextMix(star: number): StarColourMix | null {
+  if (!(star >= STAR_TEXT_GRADIENT_CUTOFF)) return null
+  return sampleSpectrum(STAR_TEXT_SPECTRUM_POSITIONS, star)
+}
+
+/** 文字谱的 CSS 取色表达式；低于门槛 ⇒ null（调用方用 `starTextBand` 的黑 / 白两档）。 */
+export function starTextCss(star: number): string | null {
+  const mix = starTextMix(star)
+  if (mix === null) return null
+  if (mix.t === 0 || mix.from === mix.to) return `var(--star-text-${mix.from})`
+  const percent = Number((mix.t * 100).toFixed(PERCENT_DIGITS))
+  return `color-mix(in srgb-linear, var(--star-text-${mix.to}) ${percent}%, var(--star-text-${mix.from}))`
+}
+
 // ---- 星级文字色档（难度面板的 ruleset 图标、星级胶囊里的数字用它着色）----
 
 /**
@@ -117,7 +144,7 @@ export function evaluateStarColour(stops: readonly Rgb[], mix: StarColourMix): R
  * 明暗走向不同（3.06–3.34 星一段偏暗的蓝紫，6.5–7.8 星一段亮橄榄色），照搬会让胶囊里的字读不清（实测深档最低 3.52:1、浅档最低 1.02:1）。
  * 对任意底色 L，`max((L + 0.05) / 0.05, 1.05 / (L + 0.05)) ≥ √21 ≈ 4.58`，所以纯黑 / 纯白里取高的那一档永远不低于 4.5:1；
  * 半透明或非纯色的档（黑 75%、近白色）会把这个下界拉到 4.5 以下，所以不用。结构上「字与胶囊底形成反差」不变。
- * ≥ 9 星的文字渐变不复刻：登记为 D198，归 43n，补做时文字色自选并同样逐星级不低于 4.5:1。
+ * ≥ 9 星（原值）改走文字谱（`starTextMix`，43n / D198）：颜色自选，同样逐星级不低于 4.5:1；本函数仍给出 ≥ 9 时的黑 / 白档，只作为没有谱色时的底。
  *
  * 分界由 `app.css` 的色板推出（星级先按 `roundStarForColour` 取两位小数，再在 srgb-linear 里混色，算黑白两档的对比度）：
  *   [0, 3.06) 黑 · [3.06, 3.34) 白 · [3.34, 7.85) 黑 · [7.85, ∞) 白。
