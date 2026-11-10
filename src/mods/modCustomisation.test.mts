@@ -10,15 +10,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CORE_MODS } from './catalogue.ts'
 import { CHALLENGE_MODS } from './challengeCatalogue.ts'
-import { customisationSections, enumOptionLabel, formatSettingValue } from './modCustomisation.ts'
+import { addedModsRequiringConfiguration, customisationSections, enumOptionLabel, formatSettingValue, parseSeedText, shownDifficultyValue } from './modCustomisation.ts'
 import { numberSettingBounds, settingRulesFor, type ModSettingValues } from './modSettings.ts'
-import type { NumberSettingRule } from './modSettingRules.ts'
+import type { DifficultySettingRule, NumberSettingRule } from './modSettingRules.ts'
 
 const PANEL = [...CORE_MODS, ...CHALLENGE_MODS]
 
 function numberRule(mode: 'osu' | 'mania', acronym: string, key: string): NumberSettingRule {
   const rule = settingRulesFor(mode, acronym).find((r) => r.key === key)
-  if (rule === undefined || rule.kind === 'bool' || rule.kind === 'enum') throw new Error(`${acronym}.${key}`)
+  if (rule === undefined || rule.kind === 'bool' || rule.kind === 'enum' || rule.kind === 'difficulty' || rule.kind === 'seed') throw new Error(`${acronym}.${key}`)
   return rule
 }
 
@@ -68,4 +68,65 @@ test('滑块的域：MU 打开 Start muted 时连击数下限是 1（`ModMuted.c
   assert.deepEqual(numberSettingBounds('MU', rule, values), { min: 1, max: 500 })
   assert.deepEqual(numberSettingBounds('MU', rule, { ...values, inverse_muting: false }), { min: 0, max: 500 })
   assert.deepEqual(numberSettingBounds('DT', numberRule('osu', 'DT', 'speed_change'), {}), { min: 1.01, max: 2 })
+})
+
+// ---- 22f：DA / RD / MR 的定制区 ---------------------------------------------------------------------------------
+
+function difficultyRule(mode: 'osu' | 'taiko' | 'catch' | 'mania', key: string): DifficultySettingRule {
+  const rule = settingRulesFor(mode, 'DA').find((r) => r.key === key)
+  if (rule === undefined || rule.kind !== 'difficulty') throw new Error(`DA.${key}`)
+  return rule
+}
+
+test('分组（22f）：DA 的露出项与官方顺序（osu CS、HP、OD、AR、Extended Limits；taiko HP、OD、Scroll Speed、Extended Limits）；RD 露出 Seed（osu 另有 Angle sharpness）；osu 的 MR 露出 Flipped axes', () => {
+  const keys = (mode: 'osu' | 'taiko' | 'catch' | 'mania', acronym: string): string[] => customisationSections(mode, [acronym], PANEL)[0]!.settings.map((r) => r.key)
+  assert.deepEqual(keys('osu', 'DA'), ['circle_size', 'drain_rate', 'overall_difficulty', 'approach_rate', 'extended_limits'])
+  assert.deepEqual(keys('taiko', 'DA'), ['drain_rate', 'overall_difficulty', 'scroll_speed', 'extended_limits'])
+  assert.deepEqual(keys('osu', 'RD'), ['angle_sharpness', 'seed'])
+  assert.deepEqual(keys('taiko', 'RD'), ['seed'])
+  assert.deepEqual(keys('osu', 'MR'), ['reflection'])
+  assert.deepEqual(customisationSections('catch', ['MR'], PANEL), [], 'catch、mania 的 MR 没有设置项')
+})
+
+test('枚举选项文字（22f）：MR 的轴没有 Description，官方取成员名（`OsuModMirror.cs:48-53`）', () => {
+  assert.equal(enumOptionLabel('horizontal'), 'Horizontal')
+  assert.equal(enumOptionLabel('vertical'), 'Vertical')
+  assert.equal(enumOptionLabel('both'), 'Both')
+})
+
+test('数值文字（22f）：DA 的项同样去掉尾随 0；taiko 的 Scroll Speed 没有 x 后缀（它不是 MultiplierSettingsSlider）', () => {
+  assert.equal(formatSettingValue('DA', difficultyRule('osu', 'approach_rate'), 9.3), '9.3')
+  assert.equal(formatSettingValue('DA', difficultyRule('osu', 'circle_size'), 4), '4')
+  assert.equal(formatSettingValue('DA', difficultyRule('taiko', 'scroll_speed'), 1.25), '1.25')
+})
+
+test('DA 的控件显示：设了值显示它；空的时候显示谱面自己的值（官方 ReadCurrentFromDifficulty），Scroll Speed 空时是 1；没有选中谱面时退到 0', () => {
+  const beatmap = { circleSize: 4, approachRate: 9.2, overallDifficulty: 8, hpDrainRate: 5.5 }
+  assert.equal(shownDifficultyValue(difficultyRule('osu', 'approach_rate'), 7, beatmap), 7)
+  assert.equal(shownDifficultyValue(difficultyRule('osu', 'approach_rate'), null, beatmap), 9.2)
+  assert.equal(shownDifficultyValue(difficultyRule('osu', 'circle_size'), null, beatmap), 4)
+  assert.equal(shownDifficultyValue(difficultyRule('osu', 'overall_difficulty'), null, beatmap), 8)
+  assert.equal(shownDifficultyValue(difficultyRule('osu', 'drain_rate'), null, beatmap), 5.5)
+  assert.equal(shownDifficultyValue(difficultyRule('taiko', 'scroll_speed'), null, beatmap), 1)
+  assert.equal(shownDifficultyValue(difficultyRule('osu', 'approach_rate'), null, null), 0)
+})
+
+test('种子框（SettingsNumberBox.cs:36-52）：空是空；纯数字且在 int32 范围内是该整数；溢出是拒绝（保留原值）；字符只收数字', () => {
+  assert.equal(parseSeedText(''), null)
+  assert.equal(parseSeedText('0'), 0)
+  assert.equal(parseSeedText('2026'), 2026)
+  assert.equal(parseSeedText('2147483647'), 2147483647)
+  assert.equal(parseSeedText('2147483648'), undefined)
+  assert.equal(parseSeedText('12a'), undefined)
+  assert.equal(parseSeedText('-5'), undefined)
+  assert.equal(parseSeedText(' 5'), undefined)
+})
+
+test('RequiresConfiguration（ModDifficultyAdjust.cs:28）：新选中 DA 时定制区自动展开；已经选着、只取消、别的 mod 都不触发', () => {
+  assert.equal(addedModsRequiringConfiguration(['HD'], ['HD', 'DA']), true)
+  assert.equal(addedModsRequiringConfiguration([], ['DA']), true)
+  assert.equal(addedModsRequiringConfiguration(['DA'], ['DA', 'HD']), false)
+  assert.equal(addedModsRequiringConfiguration(['DA', 'HD'], ['HD']), false)
+  assert.equal(addedModsRequiringConfiguration(['EZ'], ['HR']), false)
+  assert.equal(addedModsRequiringConfiguration(['AC'], ['AC', 'HD']), false, 'AC 官方明写 RequiresConfiguration => false（ModAccuracyChallenge.cs:35）')
 })
