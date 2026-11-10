@@ -146,7 +146,8 @@ interface PathCache {
 
 function pathOf(o: WorkObject): PathCache {
   if (o.path === null) {
-    const geometry = computeSliderGeometry(o.controlPoints, o.expectedDistance)
+    // 官方 `Slider.Path` 的 `OptimiseCatmull = true`（Slider.cs:45）；堆叠、难度、判定、游玩时长四处都开了（12c），这里读同一条路径。
+    const geometry = computeSliderGeometry(o.controlPoints, o.expectedDistance, { optimiseCatmull: true })
     o.path = { points: geometry.calculatedPath.map((p) => v(p.x, p.y)), cumulative: geometry.cumulativeLength, distance: geometry.distance }
   }
   return o.path
