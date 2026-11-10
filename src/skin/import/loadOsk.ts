@@ -9,6 +9,8 @@ export interface LoadOskSuccess {
   skin: LegacySkinLayer
   name: string
   creator: string
+  /** 压缩包里的全部条目（路径 → 字节，含目录条目）。39l：皮肤库按它算判重的键与文件摘要，不必再解压一遍。 */
+  files: ReadonlyMap<string, Uint8Array>
 }
 
 export interface LoadOskFailure {
@@ -60,7 +62,7 @@ export function loadOsk(data: ArrayBuffer | Uint8Array): LoadOskResult {
     const comboColours = resolveUserSkinComboColours(ini)
 
     const skin = new LegacySkinLayer({ files, ini, comboColours, maniaConfigs })
-    return { ok: true, skin, name: ini.general.name, creator: ini.general.creator }
+    return { ok: true, skin, name: ini.general.name, creator: ini.general.creator, files }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }

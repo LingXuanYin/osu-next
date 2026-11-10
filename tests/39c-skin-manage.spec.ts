@@ -51,7 +51,9 @@ import { normaliseComboColour } from '../src/skin/import/hspaColour.ts'
 import { DEFAULT_COMBO_COLOUR_NORMALISATION_AMOUNT } from '../src/skin/import/ComposedSkin.ts'
 import {
   MANAGE_FIXTURE_COMBO1,
+  MANAGE_FIXTURE_SKIN_NAME,
   MANAGE_CIRCLE,
+  currentSkinOption,
   importManageFixtureSkin,
   openSettings,
   closeSettings,
@@ -155,8 +157,8 @@ test('设置页显示当前皮肤名，刷新后仍正确；导入过的皮肤�
   // 1. 初始：内置默认外观，没有「恢复默认外观」按钮。
   await test.step('T2 第1步 设置页文案(默认)', async () => {
     await openSettings(page)
-    await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：内置默认外观')
-    await expect(page.getByTestId('settings-skin-restore-default')).toHaveCount(0)
+    await expect(currentSkinOption(page)).toHaveText('内置默认外观')
+    await expect(page.getByTestId('settings-skin-restore-default'), '内置皮肤不能删：「删除」钮禁用（官方 SkinSection.cs:232）').toBeDisabled()
     await closeSettings(page)
   })
 
@@ -164,8 +166,8 @@ test('设置页显示当前皮肤名，刷新后仍正确；导入过的皮肤�
   await test.step('T3 第2步 导入皮肤+文案', async () => {
     await importManageFixtureSkin(page)
     await openSettings(page)
-    await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：39c-manage Fixture Skin')
-    await expect(page.getByTestId('settings-skin-restore-default')).toBeVisible()
+    await expect(currentSkinOption(page)).toHaveText(MANAGE_FIXTURE_SKIN_NAME)
+    await expect(page.getByTestId('settings-skin-restore-default')).toBeEnabled()
     await closeSettings(page)
   })
 
@@ -183,8 +185,8 @@ test('设置页显示当前皮肤名，刷新后仍正确；导入过的皮肤�
     )
     await expect(page.getByTestId('song-select')).toBeVisible()
     await openSettings(page)
-    await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：39c-manage Fixture Skin')
-    await expect(page.getByTestId('settings-skin-restore-default')).toBeVisible()
+    await expect(currentSkinOption(page)).toHaveText(MANAGE_FIXTURE_SKIN_NAME)
+    await expect(page.getByTestId('settings-skin-restore-default')).toBeEnabled()
   })
 
   // 4. 进游玩验证纹理确实是导入的夹具皮肤（真实像素，不是文案）。
@@ -203,8 +205,8 @@ test('设置页显示当前皮肤名，刷新后仍正确；导入过的皮肤�
     await openSettings(page)
     await page.getByTestId('settings-skin-restore-default').click()
     await page.getByTestId('confirm-dialog-confirm').click({ delay: 650 })
-    await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：内置默认外观')
-    await expect(page.getByTestId('settings-skin-restore-default')).toHaveCount(0)
+    await expect(currentSkinOption(page)).toHaveText('内置默认外观')
+    await expect(page.getByTestId('settings-skin-restore-default'), '内置皮肤不能删：「删除」钮禁用（官方 SkinSection.cs:232）').toBeDisabled()
     await closeSettings(page)
   })
 
@@ -317,8 +319,8 @@ test('R1 回归 (b)：恢复慢于 3000ms 超时——游玩中全程默认皮�
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10000 })
 
   await openSettings(page)
-  await expect(page.getByTestId('settings-skin-import-label')).toHaveText('当前皮肤：39c-manage Fixture Skin')
-  await expect(page.getByTestId('settings-skin-restore-default')).toBeVisible()
+  await expect(currentSkinOption(page)).toHaveText(MANAGE_FIXTURE_SKIN_NAME)
+  await expect(page.getByTestId('settings-skin-restore-default')).toBeEnabled()
   await closeSettings(page)
 
   // 再进一局——第一帧应该已经是玩家皮肤（挂起的结果已经在上面套用过了）。同页第二局，开局前重置音轨捕获（02b 约定）。

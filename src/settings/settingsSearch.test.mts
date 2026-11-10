@@ -100,8 +100,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    28,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；40 的游玩排行榜 +1',
+    29,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1',
   )
 })
 
@@ -208,11 +208,19 @@ test('标题同时命中的两层：「音频」既是分区名（音频）也�
   assert.deepEqual(itemIds(r.itemVisible), ['hitsound-positional-level', 'always-first-combo-break', 'volume-master', 'volume-inactive', 'volume-effect', 'volume-music'])
 })
 
-test('分区 / 小节标题与条目关键词同时命中（「皮肤」）：皮肤分区的条目与谱面皮肤条目都留着；皮肤分区没有小节（字面量）', () => {
+test('分区 / 小节标题与条目关键词同时命中（「皮肤」）：皮肤分区的条目（当前皮肤、导入）与谱面皮肤条目都留着；皮肤分区没有小节（字面量）', () => {
   const r = searchSettings('皮肤')
   assert.deepEqual(sectionIds(r.sectionVisible), ['skin', 'gameplay'])
   assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-beatmap'])
-  assert.deepEqual(itemIds(r.itemVisible), ['skin-import', 'beatmap-skins'])
+  assert.deepEqual(itemIds(r.itemVisible), ['skin-current', 'skin-import', 'beatmap-skins'])
+})
+
+test('39l：搜「改名」「rename」「删除」命中皮肤分区的「当前皮肤」一项（下拉、改名、删除在同一块里），不命中导入项', () => {
+  for (const q of ['改名', 'rename', '删除', '切换']) {
+    const r = searchSettings(q)
+    assert.ok(itemIds(r.itemVisible).includes('skin-current'), q)
+    assert.equal(itemIds(r.itemVisible).includes('skin-import'), false, q)
+  }
 })
 
 test('空小节整块隐藏：没有任何条目命中时，小节与分区都不可见（「声像」只剩声像强度所在的小节）', () => {
