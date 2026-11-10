@@ -2,7 +2,7 @@
 //
 // 覆盖：实况（不传否决）照常失败并暴露 `failTimeMs`；否决恒不过时四个模式都不失败、`failTimeMs` 为 null、判定照常计数；
 // 否决在最后一帧之后才放行时，失败时刻不早于最后一帧。另有 osu! 的路径无关性：逐帧播放、一次前跳（`ReplayPlayer.advanceTo`，
-// 即 `performSeek` 的前跳分支）、倒回再前进，三者得到同一个失败时刻。
+// 即挂着回放前跳之后 playfield 追帧喂帧的同一个入口）、倒回再前进，三者得到同一个失败时刻。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../beatmap/parser.ts'
