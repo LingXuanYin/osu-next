@@ -15,7 +15,7 @@ import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import type { FailDropSnapshot } from '../shared/failDropHook.ts'
-import { fakeDocument, installBrowserStubs } from '../taiko/taikoRendererTestKit.mts'
+import { fakeDocument, installBrowserStubs, pngOfSize, withImportedSkin } from '../taiko/taikoRendererTestKit.mts'
 import { OsuPlayfieldRenderer } from './OsuPlayfieldRenderer.ts'
 import { OsuRuleset } from './OsuRuleset.ts'
 
@@ -56,9 +56,9 @@ interface Setup {
   readonly layer: Container
 }
 
-/** 装桩、造渲染器与真实 ruleset。`randoms` 依次作为状态簿的随机源（用完就抛，防止悄悄多抽）。 */
-async function setup(t: TestContext, randoms: readonly number[]): Promise<Setup> {
-  installBrowserStubs(t)
+/** 装桩、造渲染器与真实 ruleset。`randoms` 依次作为状态簿的随机源（用完就抛，防止悄悄多抽）。`skinFiles`：把这组「文件名 → 字节」当导入皮肤装上（必须在渲染器构造之前）。 */
+async function setup(t: TestContext, randoms: readonly number[], skinFiles?: Record<string, Uint8Array>): Promise<Setup> {
+  const stubs = installBrowserStubs(t)
   const g = globalThis as unknown as Record<string, unknown>
   // 命中圈数字是 Pixi `Text`：`canvasFontFamily()` 在有 `document` 时读 `getComputedStyle`，字体加载走 `document.fonts`。
   g.document = { createElement: fakeDocument.createElement, fonts: { load: async () => [] }, documentElement: {} }
@@ -67,6 +67,7 @@ async function setup(t: TestContext, randoms: readonly number[]): Promise<Setup>
     delete g.getComputedStyle
   })
   const stage = new Container()
+  if (skinFiles) await withImportedSkin(stubs.onCleanup, skinFiles)
   const renderer = await OsuPlayfieldRenderer.create(stage, WIDTH, HEIGHT)
   t.after(() => renderer.dispose())
   let i = 0
@@ -98,6 +99,11 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   const { renderer, ruleset, layer } = await setup(t, [])
   renderer.render(ruleset, 2500)
 
+  // 17b S2b 结构钉子的改动（只改这里，掉落的断言一条没动）：
+  //   (1) 内置那一路的圆拆成 Argon 的分层：叶子由 [approach, body, overlay, number] 变成 [approach, outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]
+  //       （`ArgonMainCirclePiece.cs:62-111`，number 是 Text），理由：命中圈拆层是 S2b 要做的事；
+  //   (2) 滑条的球与跟随圈移出摇晃内层、排到折返箭头之上（官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），并新加一个原地淡出的 missArrow：
+  //       叶子由 [ticks, tail, tailOverlay, ball, follow, arrow] 变成 [ticks, tail, tailOverlay, arrow, missArrow, ball, follow]，理由：S2a 审查裁定 2、S2b 的 miss 淡出。
   // 改前（`addChildAt(body, 0)` + `addChild(ticks, tail, tailOverlay, ball, follow, arrow)` + `addChild(glow, disc, ring)`，圆是 `[approach, body, overlay, number]` 一个容器）的叶子顺序：
   //   Graphics(滑条 body)
   //   圆 A、圆 B、滑条头圈各 [Sprite, Sprite, Sprite, Text]
@@ -105,7 +111,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   //   Sprite(glow), Sprite(disc), Sprite(ring)
   const want = [
     Graphics,
-    ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Text]),
+    ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite]),
     Graphics,
     Sprite,
     Sprite,
@@ -115,6 +121,9 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     Sprite,
     Sprite,
     Sprite,
+    Sprite,
+    Text,
+    Text,
   ]
   const leaves = leavesOf(layer)
   assert.deepEqual(
@@ -124,18 +133,28 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   )
 
   // 改后的结构：物件层的直接孩子是 [滑条主体容器, 圆 A, 圆 B, 滑条头圈, 滑条其余部件容器, 转盘容器]。
+  // 17b S2a：每个圆、滑条的两个逐物件容器里多套了一层摇晃用的内层（shakeBox / bodyShake / partsShake），转盘容器里多了 RPM 的两段文字。
   assert.deepEqual(
     layer.children.map((c) => (c as Container).label || 'circle'),
     ['osu-slider-body', 'circle', 'circle', 'circle', 'osu-slider-parts', 'osu-spinner'],
   )
   const [body, , , , parts, spinner] = layer.children as Container[]
+  const bodyShake = body!.children[0] as Container
   assert.equal(body!.children.length, 1)
-  assert.ok(body!.children[0] instanceof Graphics)
+  assert.equal(bodyShake.children.length, 1)
+  assert.ok(bodyShake.children[0] instanceof Graphics)
+  const partsShake = parts!.children[0] as Container
+  // 17b S2b：部件容器 = [摇晃内层, 球, 跟随圈]；摇晃内层 = [ticks, tail, tailOverlay, arrow, missArrow]。
+  assert.equal(parts!.children.length, 3)
   assert.deepEqual(
     parts!.children.map((c) => c.constructor.name),
-    ['Graphics', 'Sprite', 'Sprite', 'Sprite', 'Sprite', 'Sprite'],
+    ['Container', 'Sprite', 'Sprite'],
   )
-  assert.equal(spinner!.children.length, 3)
+  assert.deepEqual(
+    partsShake.children.map((c) => c.constructor.name),
+    ['Graphics', 'Sprite', 'Sprite', 'Sprite', 'Sprite'],
+  )
+  assert.equal(spinner!.children.length, 5)
   // 失败前所有逐物件容器都是恒等（不在失败里就不碰）。
   for (const c of [body!, parts!, spinner!, ...layer.children.slice(1, 4)] as Container[]) {
     assert.equal(c.rotation, 0)
@@ -149,7 +168,12 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
 
 test('掉落：失败那一刻在场的顶层物件各按自己的 θ 与枢轴转、缩、下移；滑条的两个容器与头圈同一组值；物件层淡出', async (t) => {
   // 随机源依次给：圆 A、圆 B、滑条（头圈用它的）、转盘 → θ = −90 + 180 × [0, 0.25, 0.875, 0.75] = [−90, −45, 67.5, 45]；之后进场的圆 C 取 0.625 → 22.5。
-  const { stage, renderer, ruleset, hook, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625])
+  // 17b S2b-F1：这条测试要读滑条尾的全局位置，而内置（Argon）下尾不再画圆（官方 `DrawableSliderTail.cs:65` 给 `Empty()`），读不到；所以这一条用导入皮肤（有 hitcircle，尾的圆照旧画）。
+  // 掉落作用在逐物件容器上，与皮肤无关；圆与滑条头的容器在两种皮肤下是同一个。
+  const { stage, renderer, ruleset, hook, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625], {
+    'hitcircle.png': pngOfSize(128, 128),
+    'hitcircleoverlay.png': pngOfSize(128, 128),
+  })
   const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
   renderer.render(ruleset, 2500)
   assert.equal(hook().failStartTrackMs, null, '失败前钩子读不到起点')
@@ -235,7 +259,7 @@ test('掉落：失败那一刻在场的顶层物件各按自己的 θ 与枢轴�
   }
   // 滑条尾（其余部件容器里的第二个孩子）的全局位置：枢轴 + (0, 下移) + s·R(θp)·(尾 − 枢轴)。
   const parts = layer.children.find((n) => (n as Container).label === 'osu-slider-parts') as Container
-  const tail = parts.children[1]!
+  const tail = (parts.children[0] as Container).children[1]! // 17b S2a：部件在内层 partsShake 里，尾是它的第二个（ticks、tail…）。
   const tailEvent = slider.nested.find((n) => n.kind === 'tail')!
   const tailCanvas = transform.toCanvas(tailEvent.x, tailEvent.y)
   const rot = (67.5 * p * Math.PI) / 180
