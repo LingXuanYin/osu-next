@@ -273,6 +273,38 @@ test('T4 taiko 真实键盘：敲一下，对应动作的计数只加一，鼓�
 })
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// T4b taiko：暂停期间真实键盘不计数、鼓面不闪（闸门在 applyInput 之前，通知不发）
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+test('T4b taiko 暂停期间：真实键盘按下不计数、鼓面不闪；暂停前的那一下照常计一次', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await startLive25e(page, { osz: mapOsz25e({ mode: 1, setId: -25014, objects: ['256,192,8000,1,0,0:0:0:0:'], audioMs: 10_000 }) })
+
+  await waitTrack25e(page, 600)
+  await page.keyboard.press('f')
+  await page.waitForTimeout(200)
+  expect(await readCounts25e(page), '暂停前：centreLeft 一次').toEqual({ centreLeft: 1, centreRight: 0, rimLeft: 0, rimRight: 0 })
+
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pause-menu')).toBeVisible()
+  await startTrace25e(page)
+  for (const key of ['j', 'd', 'k', 'f']) {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(120)
+  }
+  await page.waitForTimeout(300)
+  const samples = await stopTrace25e(page)
+  expect(await readCounts25e(page), '暂停期间按的四个键都不计数').toEqual({ centreLeft: 1, centreRight: 0, rimLeft: 0, rimRight: 0 })
+  expect(samples.length, '暂停期间应采到帧').toBeGreaterThan(10)
+  // 暂停冻结游玩时间，暂停前那一下的残光（centreLeft）停在一个定值上；暂停中按的 j、d、k 不该亮，再按的 f 不该把它顶高。
+  for (const quadrant of ['centreRight', 'rimLeft', 'rimRight'] as const) expect(peakOf(samples, (s) => s.drum![quadrant]), `暂停期间 ${quadrant} 不闪`).toBe(0)
+  const frozen = samples[0]!.drum!.centreLeft
+  expect(peakOf(samples, (s) => s.drum!.centreLeft), '暂停期间再按 f 不会把 centreLeft 顶高').toBeLessThanOrEqual(frozen + 1e-9)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 // T5 mania：回放里键位区随注入的 press / release 进入与复原（含没有物件的空按与点中音符的按），计数按列
 // ---------------------------------------------------------------------------------------------------------------------------------
 
