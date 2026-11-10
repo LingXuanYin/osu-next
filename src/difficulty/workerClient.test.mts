@@ -214,3 +214,21 @@ test('worker 触发 messageerror（收到的消息无法被结构化克隆复原
     else (globalThis as Record<string, unknown>).Worker = originalWorker
   }
 })
+
+test('22i：calculateDifficulty 与 buildWorkerRequest 带上 mod 设置值（DT 速率 1.2，星级等于官方实算）', async () => {
+  const beatmap = loadFixture('diffcalc-test')
+  const settings = { DT: { speed_change: 1.2, adjust_pitch: false } }
+  const attrs = await calculateDifficulty(beatmap, 'osu', ['DT'], settings)
+  assert.ok(Math.abs(attrs.starRating - 7.356029590408992) < 1e-5)
+  const request = buildWorkerRequest(1, beatmap, 'osu', ['DT'], settings)
+  assert.deepEqual(structuredClone(request).modSettings, settings)
+})
+
+test('22i：设置值是被 Svelte `$state` 包过的 Proxy（`App.svelte` 的 `screen` 是深代理）时，消息体仍然能被 structuredClone 克隆', () => {
+  const beatmap = loadFixture('diffcalc-test')
+  const plain = { DT: { speed_change: 1.2, adjust_pitch: false } }
+  const proxied = new Proxy({ DT: new Proxy(plain.DT, {}) }, {})
+  assert.throws(() => structuredClone(proxied), '前提：Proxy 本身不能被结构化克隆')
+  const request = buildWorkerRequest(1, beatmap, 'osu', ['DT'], proxied)
+  assert.deepEqual(structuredClone(request).modSettings, plain)
+})

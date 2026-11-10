@@ -12,6 +12,7 @@
 
 import type { Beatmap, RulesetId } from '../../beatmap/types.ts'
 import { StarRatingCache, StarRatingFollower } from '../songSelectStarRating.ts'
+import type { SelectedModSettings } from '../../mods/modSettings.ts'
 
 /** 一个难度在谱面库里的身份：整个谱面集的内容身份 + 集内难度文件名（与选歌页订阅跟随器时用的同一对值）。 */
 export interface LoaderStarIdentity {
@@ -30,7 +31,7 @@ export function displayedLoaderStars(followed: number | null, stored: number | n
 export interface FollowLoaderStarsOptions {
   /** 共享的结果缓存（`beatmapDifficultyCache`）。`identity` 为 `null` 时不用它（见下）。 */
   readonly cache: StarRatingCache
-  readonly calculate: (beatmap: Beatmap, mode: RulesetId, mods: readonly string[]) => Promise<number>
+  readonly calculate: (beatmap: Beatmap, mode: RulesetId, mods: readonly string[], settings: SelectedModSettings | undefined) => Promise<number>
   readonly beatmap: Beatmap
   /**
    * 这个难度在谱面库里的身份。`null` = 拿不到（库读失败）：这时没有可靠的键，不碰共享缓存，用一份私有缓存自己跟随 mods——
@@ -38,6 +39,8 @@ export interface FollowLoaderStarsOptions {
    */
   readonly identity: LoaderStarIdentity | null
   readonly mods: readonly string[]
+  /** 22i：本局 mod 的设置值（缺的取默认），与 mods 一起进星级缓存键与计算器。 */
+  readonly modSettings?: SelectedModSettings
   /** 库里存的这份难度的无 mod 星级（初值）。 */
   readonly storedStars: number | null
   /** 有了（新的）跟随值：近似值不走这里（初值由 `displayedLoaderStars` 给），只有缓存命中或算出来的值。 */
@@ -75,7 +78,7 @@ export function followLoaderStars(options: FollowLoaderStarsOptions): LoaderStar
       if (event.type === 'failed') options.onFailure?.(event.key)
     },
   })
-  follower.setMods([...options.mods])
+  follower.setMods([...options.mods], options.modSettings)
   const identity = options.identity ?? { contentHash: 'unshared', difficultyFilename: options.beatmap.metadata.version }
   const subscription = follower.subscribe({
     contentHash: identity.contentHash,

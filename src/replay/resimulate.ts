@@ -7,6 +7,7 @@
 //
 // 装配照 `Gameplay.svelte` 的看回放路径：烤了 HR/EZ 的谱面、`mods` 与未烤的原始难度一并交给 ruleset、非 autoplay 回放挂失败门、
 // 按 mods 驱动速率（`mods/rateMode.ts`，游玩屏共用同一份）。回放自带 mods，调用方不另传（`Replay.mods`，25 号票）。
+// 22i：mod 的设置值同样取回放携带的（`Replay.modSettings`，格式 1 的回放没有，全取默认），与游玩屏看回放同一条路：交给 ruleset、驱动速率、AS 初速。
 //
 // **与原局不完全逐位相等的只有一处**：Wind Up / Wind Down 的速率是谱面时间的函数，原局每个渲染帧取一次，这里每个输入帧取一次，
 // 命中事件里的 `gameplayRate` 可能差到百分位（`Math.Round(·, 2)` 的那一位），UR 随之有极小的差。其余统计（总分、准确率、连击、判定计数、
@@ -15,7 +16,8 @@
 import { getLastObjectTime } from '../beatmap/parser.ts'
 import type { Beatmap } from '../beatmap/types.ts'
 import { applyModsToBeatmap } from '../mods/applyModsToBeatmap.ts'
-import { ADAPTIVE_SPEED_DEF } from '../mods/rateModDefs.ts'
+import { deserializeSelectedModSettings } from '../mods/modSettings.ts'
+import { adaptiveSpeedInitialRateOf } from '../mods/modSettingsConsumers.ts'
 import { determineRateMode, sampleRateMode } from '../mods/rateMode.ts'
 import { createModeRuleset } from '../modes/registry.ts'
 import type { ModeRulesetScoreState } from '../modes/types.ts'
@@ -33,19 +35,21 @@ const TAIL_MS = 5000
  */
 export function resimulateReplay(beatmap: Beatmap, replay: Replay): ModeRulesetScoreState {
   const mods = replay.mods
+  const modSettings = deserializeSelectedModSettings(replay.mode, replay.modSettings)
   const played = applyModsToBeatmap(beatmap, mods)
   const ruleset = createModeRuleset(replay.mode)
   ruleset.loadBeatmap(played, {
     mods,
+    modSettings,
     rawDifficulty: beatmap.difficulty,
     failVeto: replayFailVeto(replay.frames),
   })
   const patch = attachPlaybackPatch(ruleset)
   const player = new ReplayPlayer(replay.frames, patch.originalApplyInput)
 
-  const rateMode = determineRateMode(mods, played)
+  const rateMode = determineRateMode(mods, played, modSettings)
   const frames = replay.frames
-  if (rateMode.kind === 'adaptive') ruleset.enableAdaptiveSpeed?.(ADAPTIVE_SPEED_DEF.initialRate.default)
+  if (rateMode.kind === 'adaptive') ruleset.enableAdaptiveSpeed?.(adaptiveSpeedInitialRateOf(replay.mode, modSettings))
   else ruleset.setGameplayRate(sampleRateMode(rateMode, frames.length > 0 ? frames[0]!.timeMs : 0))
 
   // 逐帧推进：每一帧之前先把这一刻的速率推给 ruleset（真实判定会把它写进命中事件），与 `Gameplay.svelte` 的 `syncGameplayRate` 同一顺序。

@@ -1,0 +1,132 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { RulesetId } from '../beatmap/types.ts'
+import { clockRateForMods } from '../difficulty/rateMods.ts'
+import { MOD_SETTING_RULES, type SettingRule } from './modSettingRules.ts'
+import { withSelectedModSetting, type ModSettingValue, type SelectedModSettings } from './modSettings.ts'
+import {
+  accuracyChallengeSettingsOf,
+  adaptiveSpeedInitialRateOf,
+  failModSettingsOf,
+  mutedSettingsOf,
+  timeRampRatesOf,
+  visibilitySettingsOf,
+} from './modSettingsConsumers.ts'
+
+// 22i 露出表的单测：面板露出的每个设置项，改成非默认值之后，至少有一个消费方读到的值跟着变；
+// 不露出的（只有 adjust_pitch，23c 落地前），任何消费方都不读。红线「面板不得出现可勾选但无效的设置」由前一半守。
+
+/** 本仓所有消费方读到的值（游玩、选歌页的速率）。 */
+function readout(mode: RulesetId, acronym: string, selected: SelectedModSettings): string {
+  return JSON.stringify({
+    rate: clockRateForMods([acronym], selected),
+    visibility: visibilitySettingsOf(mode, selected),
+    accuracyChallenge: accuracyChallengeSettingsOf(mode, selected),
+    muted: mutedSettingsOf(mode, selected),
+    fail: failModSettingsOf(mode, selected),
+    windUp: timeRampRatesOf(mode, selected, 'WU'),
+    windDown: timeRampRatesOf(mode, selected, 'WD'),
+    adaptive: mode === 'catch' ? null : adaptiveSpeedInitialRateOf(mode, selected),
+  })
+}
+
+function nonDefault(rule: SettingRule): ModSettingValue {
+  if (rule.kind === 'bool') return !rule.default
+  if (rule.kind === 'enum') return rule.members.find((m) => m.value !== rule.default)!.value
+  return rule.default + rule.precision <= rule.max ? rule.default + rule.precision : rule.default - rule.precision
+}
+
+const cases = MOD_SETTING_RULES.flatMap((entry) =>
+  entry.rulesets.flatMap((mode) => entry.settings.map((rule) => ({ mode, acronym: entry.acronym, rule }))),
+)
+
+test('露出的设置项：改成非默认值，消费方读到的值跟着变', () => {
+  const unread: string[] = []
+  for (const { mode, acronym, rule } of cases) {
+    if (!rule.panelVisible) continue
+    const changed = withSelectedModSetting(mode, {}, acronym, rule.key, nonDefault(rule))
+    if (readout(mode, acronym, changed) === readout(mode, acronym, {})) unread.push(`${mode} ${acronym}.${rule.key}`)
+  }
+  assert.deepEqual(unread, [])
+})
+
+test('不露出的设置项（adjust_pitch）：没有消费方读', () => {
+  const read: string[] = []
+  const hidden: string[] = []
+  for (const { mode, acronym, rule } of cases) {
+    if (rule.panelVisible) continue
+    hidden.push(`${acronym}.${rule.key}`)
+    const changed = withSelectedModSetting(mode, {}, acronym, rule.key, nonDefault(rule))
+    if (readout(mode, acronym, changed) !== readout(mode, acronym, {})) read.push(`${mode} ${acronym}.${rule.key}`)
+  }
+  assert.deepEqual(read, [])
+  assert.deepEqual([...new Set(hidden)].sort(), ['AS.adjust_pitch', 'DT.adjust_pitch', 'HT.adjust_pitch', 'WD.adjust_pitch', 'WU.adjust_pitch'])
+})
+
+// 逐个消费方钉住映射（期望值手写，不从规则表读）。
+test('可见性：HD / FL / CO 的设置映射到 VisibilitySettings', () => {
+  let osu: SelectedModSettings = {}
+  osu = withSelectedModSetting('osu', osu, 'HD', 'only_fade_approach_circles', true)
+  osu = withSelectedModSetting('osu', osu, 'FL', 'follow_delay', 480)
+  osu = withSelectedModSetting('osu', osu, 'FL', 'size_multiplier', 1.5)
+  osu = withSelectedModSetting('osu', osu, 'FL', 'combo_based_size', false)
+  assert.deepEqual(visibilitySettingsOf('osu', osu), {
+    onlyFadeApproachCircles: true,
+    flashlightFollowDelayMs: 480,
+    flashlightSizeMultiplier: 1.5,
+    flashlightComboBasedSize: false,
+  })
+  let mania: SelectedModSettings = {}
+  mania = withSelectedModSetting('mania', mania, 'CO', 'coverage', 0.2)
+  mania = withSelectedModSetting('mania', mania, 'CO', 'direction', 'againstScroll')
+  assert.deepEqual(visibilitySettingsOf('mania', mania), {
+    flashlightSizeMultiplier: 1,
+    flashlightComboBasedSize: false,
+    coverCoverage: 0.2,
+    coverDirection: 'against',
+  })
+})
+
+test('AC / MU：设置映射到各自的设置对象', () => {
+  let s: SelectedModSettings = {}
+  s = withSelectedModSetting('taiko', s, 'AC', 'minimum_accuracy', 0.75)
+  s = withSelectedModSetting('taiko', s, 'AC', 'accuracy_judge_mode', 'standard')
+  assert.deepEqual(accuracyChallengeSettingsOf('taiko', s), { minimumAccuracy: 0.75, mode: 'standard' })
+  s = withSelectedModSetting('taiko', s, 'MU', 'inverse_muting', true)
+  s = withSelectedModSetting('taiko', s, 'MU', 'enable_metronome', false)
+  s = withSelectedModSetting('taiko', s, 'MU', 'mute_combo_count', 40)
+  s = withSelectedModSetting('taiko', s, 'MU', 'affects_hit_sounds', false)
+  assert.deepEqual(mutedSettingsOf('taiko', s), { inverseMuting: true, enableMetronome: false, muteComboCount: 40, affectsHitSounds: false })
+})
+
+test('失败类：EZ 命数、SD / PF / AC 的失败即重开、osu SD 滑条尾、mania PF 完美判定', () => {
+  assert.deepEqual(failModSettingsOf('osu', {}), {
+    easyExtraLives: 2,
+    suddenDeathFailOnSliderTail: false,
+    perfectRequirePerfectHits: false,
+    restartOnFail: { SD: false, PF: true, AC: false },
+  })
+  let s: SelectedModSettings = {}
+  s = withSelectedModSetting('mania', s, 'EZ', 'retries', 0)
+  s = withSelectedModSetting('mania', s, 'PF', 'require_perfect_hits', true)
+  s = withSelectedModSetting('mania', s, 'PF', 'restart', false)
+  s = withSelectedModSetting('mania', s, 'SD', 'restart', true)
+  s = withSelectedModSetting('mania', s, 'AC', 'restart', true)
+  assert.deepEqual(failModSettingsOf('mania', s), {
+    easyExtraLives: 0,
+    suddenDeathFailOnSliderTail: false,
+    perfectRequirePerfectHits: true,
+    restartOnFail: { SD: true, PF: false, AC: true },
+  })
+  // taiko 的 EZ 没有额外命（`TaikoModEasy.cs`），命数为 null。
+  assert.equal(failModSettingsOf('taiko', {}).easyExtraLives, null)
+  assert.equal(failModSettingsOf('osu', withSelectedModSetting('osu', {}, 'SD', 'fail_on_slider_tail', true)).suddenDeathFailOnSliderTail, true)
+})
+
+test('WU / WD / AS：速率设置', () => {
+  assert.deepEqual(timeRampRatesOf('osu', {}, 'WU'), { initialRate: 1, finalRate: 1.5 })
+  assert.deepEqual(timeRampRatesOf('osu', {}, 'WD'), { initialRate: 1, finalRate: 0.75 })
+  assert.deepEqual(timeRampRatesOf('osu', withSelectedModSetting('osu', {}, 'WU', 'final_rate', 1.8), 'WU'), { initialRate: 1, finalRate: 1.8 })
+  assert.equal(adaptiveSpeedInitialRateOf('mania', {}), 1)
+  assert.equal(adaptiveSpeedInitialRateOf('mania', withSelectedModSetting('mania', {}, 'AS', 'initial_rate', 1.25)), 1.25)
+})

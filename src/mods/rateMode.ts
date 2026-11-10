@@ -7,13 +7,14 @@
 // 命中事件里记的 `gameplayRate` 来自 ruleset 当时的速率，UR 逐事件按它换算（`unstableRate.ts`），所以重新模拟必须按原局同样的规则驱动速率，
 // 否则带变速 mod 的成绩 UR 会不同。
 //
-// Wind Up/Down 的 InitialRate/FinalRate、Adaptive Speed 的 InitialRate 目前都没有可调面板（同 `difficulty/rateMods.ts` 里 DT/HT 固定默认值的先例），
-// 直接用 `rateModDefs.ts` 里的官方默认值。
+// 22i：Wind Up/Down 的 InitialRate/FinalRate 与 DT/HT/NC/DC 的 SpeedChange 读这一局的设置值（`modSettingsConsumers.ts` 的 `timeRampRatesOf`、
+// `difficulty/rateMods.ts` 的 `clockRateForMods`）。游玩屏传选中集合或回放携带的那份，重新模拟传回放携带的那份；不传即全取默认。
 
 import { getLastObjectTime } from '../beatmap/parser.ts'
 import type { Beatmap } from '../beatmap/types.ts'
 import { clockRateForMods } from '../difficulty/rateMods.ts'
-import { WIND_UP_DEF, WIND_DOWN_DEF } from './rateModDefs.ts'
+import type { SelectedModSettings } from './modSettings.ts'
+import { timeRampRatesOf } from './modSettingsConsumers.ts'
 import { computeTimeRampBounds, applyTimeRampRate, type TimeRampBounds } from './timeRamp.ts'
 
 export type RateMode =
@@ -31,16 +32,13 @@ function computeBeatmapTimeRampBounds(bm: Beatmap): TimeRampBounds {
   return computeTimeRampBounds(bm.hitObjects[0]!.time, getLastObjectTime(bm))
 }
 
-/** 按 mods 判定这一局该走哪一档。`bm` 是烤过 HR/EZ 的谱面（`playedBeatmap`）。 */
-export function determineRateMode(mods: readonly string[], bm: Beatmap): RateMode {
-  if (mods.includes('WU')) {
-    return { kind: 'windRamp', initialRate: WIND_UP_DEF.initialRate.default, finalRate: WIND_UP_DEF.finalRate.default, bounds: computeBeatmapTimeRampBounds(bm) }
-  }
-  if (mods.includes('WD')) {
-    return { kind: 'windRamp', initialRate: WIND_DOWN_DEF.initialRate.default, finalRate: WIND_DOWN_DEF.finalRate.default, bounds: computeBeatmapTimeRampBounds(bm) }
-  }
+/** 按 mods 判定这一局该走哪一档。`bm` 是烤过 HR/EZ 的谱面（`playedBeatmap`）；`settings` 是这一局 mod 的设置值（缺的取默认）。 */
+export function determineRateMode(mods: readonly string[], bm: Beatmap, settings: SelectedModSettings = {}): RateMode {
+  const mode = bm.general.mode
+  if (mods.includes('WU')) return { kind: 'windRamp', ...timeRampRatesOf(mode, settings, 'WU'), bounds: computeBeatmapTimeRampBounds(bm) }
+  if (mods.includes('WD')) return { kind: 'windRamp', ...timeRampRatesOf(mode, settings, 'WD'), bounds: computeBeatmapTimeRampBounds(bm) }
   if (mods.includes('AS')) return { kind: 'adaptive' }
-  return { kind: 'constant', rate: clockRateForMods(mods) }
+  return { kind: 'constant', rate: clockRateForMods(mods, settings) }
 }
 
 /** `adaptive` 档不经过这个函数——它的瞬时速率由 `ruleset` 自己按判定反馈演进

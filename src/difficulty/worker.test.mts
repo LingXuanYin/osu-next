@@ -87,3 +87,13 @@ test('handleDifficultyWorkerRequest 遇到畸形 controlPointSnapshot（rehydrat
     assert.match(response.error, /Cannot read propert/, `error 消息应该带上原始异常信息，实际：${response.error}`)
   }
 })
+
+test('22i：handleDifficultyWorkerRequest 透传 modSettings（DT 速率 1.2，星级等于官方实算，见 modSettingsStars.test.mts）', async () => {
+  const beatmap = loadFixture('osu', 'diffcalc-test')
+  const controlPointSnapshot = snapshotControlPoints(beatmap)
+  const request: DifficultyWorkerRequest = { id: 9, mode: 'osu', mods: ['DT'], modSettings: { DT: { speed_change: 1.2, adjust_pitch: false } }, beatmap, controlPointSnapshot }
+  const response = await handleDifficultyWorkerRequest(request)
+  assert.equal(response.ok, true)
+  if (!response.ok) return
+  assert.ok(Math.abs((response.attributes as { starRating: number }).starRating - 7.356029590408992) < 1e-5)
+})

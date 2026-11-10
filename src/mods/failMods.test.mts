@@ -11,14 +11,11 @@ import { HealthProcessor } from '../scoring/healthProcessor.ts'
 import { replayFailVeto } from '../replay/failGate.ts'
 import { toggleCoreMod } from './catalogue.ts'
 import {
-  AC_RESTART_ON_FAIL,
   EZ_EXTRA_LIVES_DEFAULT,
   EZ_EXTRA_LIVES_MAX,
   EZ_EXTRA_LIVES_MIN,
   PF_REQUIRE_PERFECT_HITS,
-  PF_RESTART_ON_FAIL,
   SD_FAIL_ON_SLIDER_TAIL,
-  SD_RESTART_ON_FAIL,
   attachFailMods,
   perfectCondition,
   restartOnFail,
@@ -342,12 +339,6 @@ test('未知 acronym 与空列表不挂任何钩子：两次归零即失败', ()
   assert.equal(hp.hasFailed, true)
 })
 
-test('SD_RESTART_ON_FAIL、PF_RESTART_ON_FAIL、AC_RESTART_ON_FAIL 的写死默认值（官方 ModFailCondition.cs:17、ModPerfect.cs:28；restartOnFail() 读它们）', () => {
-  assert.equal(SD_RESTART_ON_FAIL, false)
-  assert.equal(PF_RESTART_ON_FAIL, true)
-  assert.equal(AC_RESTART_ON_FAIL, false)
-})
-
 // ---- 22e-2b：失败即重开 ----
 
 test('restartOnFail（22e-2b）：空列表与 NF、EZ、SD、AC 默认假；PF 默认真（官方 Player.cs:989 的 Any(m => m.RestartOnFail)）', () => {
@@ -375,4 +366,31 @@ test('顺序（22e-2b）：点击路径的输出直接喂给 attachFailMods：�
   hp.applyResult(judge(HitResult.Miss, HitResult.Great, 2000))
   assert.equal(hp.hasFailed, false)
   assert.equal(hp.health, 1, 'EZ 先扣一条、回满血（NF 在后，不挡）')
+})
+
+// ---- 22i：读选中集合里的设置值（D325）----
+
+test('22i：restartOnFail 读 SD / PF / AC 的 restart 设置', () => {
+  assert.equal(restartOnFail(['PF'], 'osu', { PF: { restart: false } }), false, 'PF 的 restart 关掉')
+  assert.equal(restartOnFail(['SD'], 'osu', { SD: { fail_on_slider_tail: false, restart: true } }), true, 'SD 的 restart 打开')
+  assert.equal(restartOnFail(['AC'], 'taiko', { AC: { minimum_accuracy: 0.9, accuracy_judge_mode: 'maximumAchievable', restart: true } }), true)
+  assert.equal(restartOnFail(['SD'], 'osu', { PF: { restart: true } }), false, '只读选中的 mod')
+})
+
+test('22i：attachFailMods 读 EZ retries、osu SD fail_on_slider_tail、mania PF require_perfect_hits', () => {
+  const ez = new FixedDropHealthProcessor()
+  attachFailMods(ez, ['EZ'], 'osu', { modSettings: { EZ: { retries: 0 } } })
+  ez.applyResult(judge(HitResult.Miss, HitResult.Great, 1000))
+  ez.applyResult(judge(HitResult.Miss, HitResult.Great, 2000))
+  assert.equal(ez.hasFailed, true, 'retries 0：第一次归零即失败')
+
+  const sd = new StillHealthProcessor()
+  attachFailMods(sd, ['SD'], 'osu', { modSettings: { SD: { fail_on_slider_tail: true, restart: false } } })
+  sd.applyResult(judge(HitResult.IgnoreMiss, HitResult.SliderTailHit, 1000))
+  assert.equal(sd.hasFailed, true, 'fail_on_slider_tail 开：滑条尾未命中失败')
+
+  const pf = new StillHealthProcessor()
+  attachFailMods(pf, ['PF'], 'mania', { modSettings: { PF: { require_perfect_hits: true, restart: true } } })
+  pf.applyResult(judge(HitResult.Great, HitResult.Perfect, 1000))
+  assert.equal(pf.hasFailed, true, 'require_perfect_hits 开：Great 也失败')
 })

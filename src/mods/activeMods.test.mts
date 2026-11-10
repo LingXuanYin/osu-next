@@ -2,7 +2,7 @@ import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { get } from 'svelte/store'
 import type { RulesetId } from '../beatmap/types.ts'
-import { convertModsForRuleset, nextActiveModsState, activeModsStore, setActiveMods, syncActiveModsToRuleset } from './activeMods.ts'
+import { convertModsForRuleset, nextActiveModsState, activeModsStore, setActiveMods, setActiveModSetting, syncActiveModsToRuleset } from './activeMods.ts'
 
 // 22m 号票（DEBTS D289）的单测。期望值全部手写，不 import 产品代码当期望值。
 //
@@ -139,32 +139,32 @@ test('convertModsForRuleset：性质——任意不超过三个 mod 的选中集
 })
 
 test('nextActiveModsState：模式相同时返回同一个对象（调用方据此不发通知）', () => {
-  const state = { acronyms: ['EZ'], ruleset: 'osu' as const }
+  const state = { acronyms: ['EZ'], ruleset: 'osu' as const, settings: {} }
   assert.equal(nextActiveModsState(state, 'osu'), state)
 })
 
 test('nextActiveModsState：模式不同时转换并记下新模式', () => {
-  assert.deepEqual(nextActiveModsState({ acronyms: ['AP', 'EZ'], ruleset: 'osu' }, 'taiko'), { acronyms: ['EZ'], ruleset: 'taiko' })
+  assert.deepEqual(nextActiveModsState({ acronyms: ['AP', 'EZ'], ruleset: 'osu', settings: {} }, 'taiko'), { acronyms: ['EZ'], ruleset: 'taiko', settings: {} })
 })
 
 test('nextActiveModsState：还没有模式（null）时，按第一个模式转换', () => {
-  assert.deepEqual(nextActiveModsState({ acronyms: ['AP', 'FI'], ruleset: null }, 'taiko'), { acronyms: [], ruleset: 'taiko' })
-  assert.deepEqual(nextActiveModsState({ acronyms: ['AP', 'EZ'], ruleset: null }, 'osu'), { acronyms: ['AP', 'EZ'], ruleset: 'osu' })
+  assert.deepEqual(nextActiveModsState({ acronyms: ['AP', 'FI'], ruleset: null, settings: {} }, 'taiko'), { acronyms: [], ruleset: 'taiko', settings: {} })
+  assert.deepEqual(nextActiveModsState({ acronyms: ['AP', 'EZ'], ruleset: null, settings: {} }, 'osu'), { acronyms: ['AP', 'EZ'], ruleset: 'osu', settings: {} })
 })
 
 beforeEach(() => {
-  activeModsStore.set({ acronyms: [], ruleset: null })
+  activeModsStore.set({ acronyms: [], ruleset: null, settings: {} })
 })
 
 test('store：setActiveMods 写入后读到同一份，ruleset 不变', () => {
   setActiveMods(['EZ'])
-  assert.deepEqual(get(activeModsStore), { acronyms: ['EZ'], ruleset: null })
+  assert.deepEqual(get(activeModsStore), { acronyms: ['EZ'], ruleset: null, settings: {} })
 })
 
 test('store：已经有模式之后 setActiveMods 写入，模式不被丢掉（写入只改 acronyms）', () => {
   syncActiveModsToRuleset('taiko')
   setActiveMods(['EZ'])
-  assert.deepEqual(get(activeModsStore), { acronyms: ['EZ'], ruleset: 'taiko' })
+  assert.deepEqual(get(activeModsStore), { acronyms: ['EZ'], ruleset: 'taiko', settings: {} })
 })
 
 test('store：取消订阅再重新订阅（选歌页卸载、重新挂载）之后选中的 mod 不变', () => {
@@ -179,10 +179,10 @@ test('store：取消订阅再重新订阅（选歌页卸载、重新挂载）之
 test('store：syncActiveModsToRuleset 换模式时转换并写回；同一模式再调用不发通知', () => {
   setActiveMods(['AP', 'EZ'])
   syncActiveModsToRuleset('osu')
-  assert.deepEqual(get(activeModsStore), { acronyms: ['AP', 'EZ'], ruleset: 'osu' })
+  assert.deepEqual(get(activeModsStore), { acronyms: ['AP', 'EZ'], ruleset: 'osu', settings: {} })
 
   syncActiveModsToRuleset('taiko')
-  assert.deepEqual(get(activeModsStore), { acronyms: ['EZ'], ruleset: 'taiko' })
+  assert.deepEqual(get(activeModsStore), { acronyms: ['EZ'], ruleset: 'taiko', settings: {} })
 
   let calls = 0
   const unsubscribe = activeModsStore.subscribe(() => {
@@ -191,4 +191,81 @@ test('store：syncActiveModsToRuleset 换模式时转换并写回；同一模式
   syncActiveModsToRuleset('taiko')
   unsubscribe()
   assert.equal(calls, 1, '只有订阅时的那一次立即回调，同一模式的 sync 不应再通知')
+})
+
+// ---- 22i：选中集合带设置值 ----------------------------------------------------------------------
+// 官方出处（`git show pinned-b11b274d:<path>`）：
+//   取消选中 → 设置回默认：`osu.Game/Overlays/Mods/ModSelectOverlay.cs:440-458`（不在 SelectedMods 里的 ModState 调
+//     `Mod.ResetSettingsToDefaults()`，`osu.Game/Rulesets/Mods/Mod.cs:266`）。
+//   换模式 → 同名设置照抄、按新域钳位：`osu.Game/OsuGameBase.cs:745-750`（`CopyCommonSettingsFrom`），
+//     `osu.Game/Rulesets/Mods/Mod.cs:185-215`（源 mod 全默认时什么都不抄；只抄源里非默认、目标里同名同类型的设置）。
+// 期望值手写：osu FL size_multiplier 域 [0.5, 2]，mania [0.5, 3]（`OsuModFlashlight.cs:34-38`、`ManiaModFlashlight.cs:18-23`）。
+
+test('store：改设置值写进选中集合；读回逐字段相等', () => {
+  syncActiveModsToRuleset('osu')
+  setActiveMods(['DT'])
+  setActiveModSetting('osu', 'DT', 'speed_change', 1.3)
+  assert.deepEqual(get(activeModsStore).settings, { DT: { speed_change: 1.3, adjust_pitch: false } })
+})
+
+test('store：取消选中的 mod，设置值丢掉；再选中时取默认（官方 ResetSettingsToDefaults）', () => {
+  syncActiveModsToRuleset('osu')
+  setActiveMods(['DT', 'HD'])
+  setActiveModSetting('osu', 'DT', 'speed_change', 1.3)
+  setActiveModSetting('osu', 'HD', 'only_fade_approach_circles', true)
+  setActiveMods(['HD'])
+  assert.deepEqual(get(activeModsStore).settings, { HD: { only_fade_approach_circles: true } })
+  setActiveMods(['HD', 'DT'])
+  assert.equal(get(activeModsStore).settings.DT, undefined)
+})
+
+test('store：选中集合与设置值一起写入（速度热键换 mod 时用）；不在选中里的设置照样丢掉', () => {
+  syncActiveModsToRuleset('osu')
+  setActiveMods(['HD', 'DT'])
+  setActiveModSetting('osu', 'HD', 'only_fade_approach_circles', true)
+  setActiveMods(['HD', 'HT'], { HD: { only_fade_approach_circles: true }, HT: { speed_change: 0.95, adjust_pitch: false }, NC: { speed_change: 1.2 } })
+  assert.deepEqual(get(activeModsStore).acronyms, ['HD', 'HT'])
+  assert.deepEqual(get(activeModsStore).settings, { HD: { only_fade_approach_circles: true }, HT: { speed_change: 0.95, adjust_pitch: false } })
+})
+
+test('store：取消订阅再重新订阅（选歌页卸载、重新挂载）之后设置值不变', () => {
+  syncActiveModsToRuleset('mania')
+  setActiveMods(['CO'])
+  setActiveModSetting('mania', 'CO', 'coverage', 0.8)
+  const unsubscribeFirst = activeModsStore.subscribe(() => {})
+  unsubscribeFirst()
+  const unsubscribeSecond = activeModsStore.subscribe(() => {})
+  unsubscribeSecond()
+  assert.deepEqual(get(activeModsStore).settings, { CO: { coverage: 0.8, direction: 'alongScroll' } })
+})
+
+test('nextActiveModsState：换模式时同名的非默认设置照抄并按新域钳位，新模式没有的键丢掉', () => {
+  const fromOsu = nextActiveModsState(
+    {
+      acronyms: ['FL', 'SD'],
+      ruleset: 'osu',
+      settings: {
+        FL: { follow_delay: 240, size_multiplier: 2, combo_based_size: false },
+        SD: { fail_on_slider_tail: true, restart: true },
+      },
+    },
+    'mania',
+  )
+  assert.deepEqual(fromOsu.acronyms, ['FL', 'SD'])
+  assert.deepEqual(fromOsu.settings, {
+    FL: { size_multiplier: 2, combo_based_size: false },
+    SD: { restart: true },
+  })
+  const fromMania = nextActiveModsState({ acronyms: ['FL'], ruleset: 'mania', settings: { FL: { size_multiplier: 3, combo_based_size: true } } }, 'osu')
+  assert.deepEqual(fromMania.settings, { FL: { follow_delay: 120, size_multiplier: 2, combo_based_size: true } })
+})
+
+test('nextActiveModsState：换模式时没有设置项、或被丢掉的 mod，设置也丢掉', () => {
+  const next = nextActiveModsState(
+    { acronyms: ['HD', 'DT', 'AP'], ruleset: 'osu', settings: { HD: { only_fade_approach_circles: true }, DT: { speed_change: 1.2, adjust_pitch: false } } },
+    'taiko',
+  )
+  assert.deepEqual(next.acronyms, ['HD', 'DT'])
+  // taiko 的 HD 没有设置项（`TaikoModHidden.cs` 无 SettingSource），条目不留；DT 原样。
+  assert.deepEqual(next.settings, { DT: { speed_change: 1.2, adjust_pitch: false } })
 })

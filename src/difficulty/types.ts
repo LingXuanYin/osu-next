@@ -5,6 +5,7 @@
 // 中间结构。
 
 import type { Beatmap, RulesetId } from '../beatmap/types.ts'
+import type { SelectedModSettings } from '../mods/modSettings.ts'
 
 export type { RulesetId }
 
@@ -18,5 +19,6 @@ export interface DifficultyCalculator<TAttributes extends DifficultyAttributes =
   readonly mode: RulesetId
   /** 供持久化星级缓存做失效判断的内部版本戳，对齐官方 `DifficultyCalculator.Version`（yyyyMMdd）。 */
   readonly version: number
-  calculate(beatmap: Beatmap, mods?: readonly string[]): Promise<TAttributes>
+  /** 22i：`settings` 是 mod 的设置值（`src/mods/modSettings.ts`），缺的取默认；速率与 osu HD 的 only_fade_approach_circles 读它。 */
+  calculate(beatmap: Beatmap, mods?: readonly string[], settings?: SelectedModSettings): Promise<TAttributes>
 }

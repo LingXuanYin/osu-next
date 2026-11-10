@@ -24,6 +24,7 @@ import { encodeReplay, decodeReplay } from './codec.ts'
 import { ReplayPlayer } from './player.ts'
 import { HitResult } from '../scoring/hitResult.ts'
 import { ScoreRank } from '../scoring/rank.ts'
+import { deserializeSelectedModSettings, withSelectedModSetting } from '../mods/modSettings.ts'
 
 function nomodBeatmap() {
   return parseBeatmap(
@@ -96,4 +97,23 @@ test('开 HR+DT 的局重看时 mods 被重新施加：几何（HR 反射）与�
 
   assert.notEqual(wrongState.rank, liveState.rank, '不重新施加 HR 时，同一份点击帧必须打不中被反射过的物件——结果必须与原局不同')
   assert.equal(wrongRuleset.circleStates[0]!.result, HitResult.Miss, '未烤 HR 的谱面上，落在 y=234 的点击够不着 y=150 的圆圈')
+})
+
+// 22i：设置值跟 mods 走同一条路——录制写进 `modSettings`（只写非默认值，APIMod 形状），编码 → 解码之后还原成同样的值，
+// 重放按它重新算速率（第一阶段中途裁定 2）。旧回放没有这个字段，取默认。
+test('22i：录制写 modSettings（只写非默认值），解码后还原，重放的速率读它', () => {
+  const settings = withSelectedModSetting('osu', withSelectedModSetting('osu', {}, 'DT', 'speed_change', 1.2), 'HD', 'only_fade_approach_circles', false)
+  const recorder = createReplayRecorder('osu', ['DT', 'HD'], settings)
+  const replay = recorder.finish()
+  assert.deepEqual(replay.modSettings, { DT: { speed_change: 1.2 } }, 'HD 全默认不写；DT 只写非默认的 speed_change')
+  const decoded = decodeReplay(encodeReplay(replay))
+  const restored = deserializeSelectedModSettings(decoded.mode, decoded.modSettings)
+  assert.equal(clockRateForMods(decoded.mods, restored), 1.2)
+})
+
+test('22i：设置全默认时回放不带 modSettings 字段；旧回放（没有这个字段）重放取默认', () => {
+  const replay = createReplayRecorder('osu', ['DT'], {}).finish()
+  assert.equal('modSettings' in replay, false)
+  const decoded = decodeReplay(encodeReplay(replay))
+  assert.equal(clockRateForMods(decoded.mods, deserializeSelectedModSettings(decoded.mode, decoded.modSettings)), 1.5)
 })
