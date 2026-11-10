@@ -53,7 +53,7 @@ import {
 } from './helpers/loader16b'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
-import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
+import { closeKeybindsSubPanel, openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 
 /** 官方常数（字面量，不从实现里导入，改实现常数时这里的期望不跟着变）。 */
 const OFFICIAL_DRAWER_WIDTH = 570 // SettingsPanel.cs:49
@@ -360,6 +360,8 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await slot.click()
     await page.keyboard.press('F8')
     await expect(slot).toHaveText('F8')
+    // 原值 → 新值（32d 修复）：子面板开着时主面板的「关闭」是 inert 的，点不到；先用返回钮收回子面板再关抽屉。
+    await closeKeybindsSubPanel(page)
     await closeSettingsWithButton(page)
     await expect(page.getByTestId('settings-screen')).toHaveCount(0)
 
