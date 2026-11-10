@@ -68,6 +68,8 @@ import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.t
 import { attachFailMods } from '../../mods/failMods.ts'
 import { modsWithSettings } from '../../mods/modSettings.ts'
 import { applyOsuRandom, osuRandomOptionsOf } from './osuRandom.ts'
+import { synesthesiaRgbAt } from '../shared/synesthesia.ts'
+import type { RgbColour } from '../../skin/types.ts'
 import { OsuScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { OsuHealthProcessor, PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
@@ -144,6 +146,9 @@ export interface OsuCircleState {
   /** 连击色序号：官方 `ComboIndexWithOffsets`（`OsuHitObject.cs:185-209`，算法见 `beatmap/comboInformation.ts`），第一个连击是 1，未做取模
    *  （各层皮肤的 `getComboColour` 自己取模）。 */
   readonly comboIndex: number
+  /** 22l：Synesthesia（SY）开着时这个圆（或滑条头）的强调色——开始时刻的节拍分数色（`OsuModSynesthesia.cs:41-44`），载入谱面时算好，同色同一个对象；
+   *  不开 SY 为 `null`。渲染器读到非空就用它顶替连击色（官方 SY 每帧把 `AccentColour` 覆盖成它，`:47-52`）。滑条的身体、球、跟随圈用滑条头的这个值（同一个开始时刻）。 */
+  readonly accent: RgbColour | null
   /** 39e（D375）：官方 `IndexInCurrentCombo`，从 0 起；命中圈数字是它加 1（`LegacyMainCirclePiece.cs:151`）。滑条头取滑条自己的。 */
   readonly indexInCurrentCombo: number
   /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo`（`OsuHitObject.cs:106`）的只读镜像，取自谱面 `HitObject.newCombo`（`beatmap/types.ts:101`）。 */
@@ -193,6 +198,8 @@ export interface OsuSliderNestedState {
    *  `HitSamplePlayback[]`（`HitSample[]` 结构性满足它）是因为 `slidertick` 不是四个
    *  `HitSampleName` 之一,`repeat`/`tail` 传入的仍然是真正的 `HitSample[]`。 */
   readonly samples: readonly HitSamplePlayback[]
+  /** 22l：SY 开着时这个 tick / 折返 / 尾的强调色（同 `OsuCircleState.accent`）：tick、折返取自己的 `time`，尾取整条滑条的结束时刻（`OsuModSynesthesia.cs:41-43`）；不开为 `null`。 */
+  readonly accent: RgbColour | null
 }
 
 export interface OsuSliderState {
@@ -533,6 +540,9 @@ export class OsuRuleset implements ModeRuleset {
     // 22f：官方相位 `WorkingBeatmap.cs:345-349`——RD 是 `IApplicableToBeatmap`，排在堆叠（PostProcess）之后，不重算堆叠高度。
     const stackedBeforeMods = computeStacking(beatmap)
     const random = osuRandomOptionsOf(options?.mods ?? [], options?.modSettings)
+    // 22l：SY 的强调色在载入时按各物件的时刻算好（`OsuModSynesthesia.cs:41-44`），物件状态只留引用；不开 SY 恒为 null。
+    const syControlPoints = options?.mods?.includes('SY') ? beatmap.controlPoints : null
+    const accentAt = (time: number): RgbColour | null => (syControlPoints ? synesthesiaRgbAt(syControlPoints, time) : null)
     const stackedAll = random ? applyOsuRandom(beatmap, stackedBeforeMods, random) : stackedBeforeMods
     const circles: OsuCircleState[] = []
     const sliders: OsuSliderState[] = []
@@ -562,6 +572,7 @@ export class OsuRuleset implements ModeRuleset {
           fadeInMs,
           windows,
           comboIndex,
+          accent: accentAt(object.time),
           indexInCurrentCombo,
           judged: false,
           result: null,
@@ -590,6 +601,7 @@ export class OsuRuleset implements ModeRuleset {
           fadeInMs,
           windows,
           comboIndex,
+          accent: accentAt(model.startTime),
           indexInCurrentCombo,
           judged: false,
           result: null,
@@ -620,7 +632,8 @@ export class OsuRuleset implements ModeRuleset {
           } else if (e.kind === 'tail') {
             nodeSamples = object.nodeSamples[object.nodeSamples.length - 1] ?? []
           }
-          nested.push({ kind: e.kind, time: e.time, x: headX + rel.x, y: headY + rel.y, judged: false, result: null, judgedAtMs: null, samples: nodeSamples })
+          // 22l：尾取整条滑条的结束时刻（尾自己的 StartTime 比真实结束早 36 ms，`OsuModSynesthesia.cs:39-43`），tick 与折返取自己的时刻。
+          nested.push({ kind: e.kind, time: e.time, x: headX + rel.x, y: headY + rel.y, judged: false, result: null, judgedAtMs: null, samples: nodeSamples, accent: accentAt(e.kind === 'tail' ? model.endTime : e.time) })
         }
 
         const slider: OsuSliderState = {

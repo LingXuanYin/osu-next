@@ -373,7 +373,7 @@ test('时值染色：默认关（官方默认 false），所有部件白色；�
   renderer.render(ruleset, 1000)
   r = readScroll()
   assert.equal(r.timingColouring, true)
-  // 列 0 的单点在 1125（1/4 拍）→ 除数 4 蓝；列 2 的单点在 1250（1/2 拍）→ 除数 2 红；色值是本仓自选（beatSnapColour.ts），分组照官方。
+  // 列 0 的单点在 1125（1/4 拍）→ 除数 4 蓝；列 2 的单点在 1250（1/2 拍）→ 除数 2 红；色值是本仓自选（beatDivisorColour.ts），分组照官方。
   const byIndex = new Map(r.taps.map((x) => [x.index, x.tint]))
   assert.equal(byIndex.get(0), 0x4d8cff)
   assert.equal(byIndex.get(1), 0xe0435c)

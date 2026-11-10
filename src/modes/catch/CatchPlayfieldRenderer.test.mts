@@ -89,6 +89,15 @@ test('texturedKindColour(fruit/droplet, ...) 仍然直接用连击色 tint（与
   }
 })
 
+// 22l：Synesthesia 的强调色顶替连击色（官方 SY 每帧把 `AccentColour` 覆盖掉，`CatchModSynesthesia.cs:52-57`）；`accentTint` 为 null（不开 SY，或香蕉）则一切照旧。
+test('texturedKindColour：accentTint 非空时顶替连击色（fruit / droplet / tinyDroplet），null 时与原来逐位相同（含香蕉的固定三色）', () => {
+  for (const kind of ['fruit', 'droplet', 'tinyDroplet'] as const) {
+    assert.strictEqual(texturedKindColour(kind, 2, 1500, 0xe0435c), 0xe0435c, kind)
+    assert.strictEqual(texturedKindColour(kind, 2, 1500, null), comboColourTint(2), kind)
+  }
+  assert.strictEqual(texturedKindColour('banana', 2, 1234, null), BANANA_COLOURS[nextInt(BANANA_COLOURS.length, 1234)]!)
+})
+
 // 核实报告第 3 条（第 0 轮）：接盘贴图之前用 `anchor.set(0.5)` 整体居中骑在判定线上，官方
 // `LegacyCatcher.cs:14-15,30` 是 `TopCentre` + `OriginPosition.Y = 16`（贴图从判定线上方 16px
 // 处向下悬挂）。核实报告第 1 轮复核第 3 条：修复轮 1 用的是原生**宽度**，轴算反了——`16` 是
