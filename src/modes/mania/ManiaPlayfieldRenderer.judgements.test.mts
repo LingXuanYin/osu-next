@@ -2,7 +2,7 @@
 // seam：`ManiaRuleset.judgementCount` / `judgementAt`（入栈带列号）、渲染器的读数钩子 `window.__owManiaJudgements`、
 // 导入皮肤的 `skin.ini` `Hit*` 自定义名、令牌色（`create()` 读出的颜色，经画布归一化 `cssColourToPixi`）、层级（读子节点下标）。
 // 期望值照 `.scratch/rebuild/lane-reports-2026-10-01/20h-evidence/seg1/notes-03-design.txt` §2 的算式手写，不 import 被测函数的中间结果。
-// 测试画布 960×540：gameScale = min(960/1024, 540/768) = 0.703125，偏移 (120, 0)。Down 判定线 = 768 − 150 = 618，Up 判定线 = 150。
+// 测试画布 960×540：gameScale = min(960/1024, 540/768) = 0.703125，偏移 (120, 0)。内置外观（Argon，20j）：Down 判定线 = 768 − 30 − 110 = 628，Up 判定线 = 30 + 110 = 140。
 
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -24,8 +24,8 @@ const py = (logicalY: number): number => logicalY * GS
 /** 单舞台 4 键时舞台中线 512 逻辑单位 → 画布 x = 120 + 512 × GS = 480。 */
 const CENTRE_X_4K = 480
 
-const DOWN_HIT_LINE = 618
-const UP_HIT_LINE = 150
+const DOWN_HIT_LINE = 628
+const UP_HIT_LINE = 140
 
 // 4K：x=64→列0，192→列1。12K：x=21→列0，x=277→列6（两个舞台）。
 const TAP_COL0_AT_1000 = '64,192,1000,1,0,0:0:0:0:'
@@ -220,7 +220,7 @@ test('Argon Perfect：件的位置、alpha、子件 scale、环与 notes-03 §2(
   assert.deepEqual(readJudgements(), [], '寿命到了，不应有可见的判定件')
 })
 
-test('Argon Up：件的中心是判定线的镜像（150）再 +180（ArgonJudgementPiece.cs:56-60）', async (t) => {
+test('Argon Up：件的中心是判定线的镜像（140）再 +180（ArgonJudgementPiece.cs:56-60）', async (t) => {
   const { onCleanup } = setupStubs(t)
   const renderer = await createManiaRenderer(CANVAS_W, CANVAS_H)
   onCleanup(() => renderer.dispose())
