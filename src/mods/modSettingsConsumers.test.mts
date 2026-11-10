@@ -10,11 +10,13 @@ import {
   failModSettingsOf,
   mutedSettingsOf,
   timeRampRatesOf,
+  trackTempoOf,
   visibilitySettingsOf,
 } from './modSettingsConsumers.ts'
 
 // 22i 露出表的单测：面板露出的每个设置项，改成非默认值之后，至少有一个消费方读到的值跟着变；
-// 不露出的（只有 adjust_pitch，23c 落地前），任何消费方都不读。红线「面板不得出现可勾选但无效的设置」由前一半守。
+// 不露出的（WU / WD / AS 的 adjust_pitch：变速曲线上的时间伸缩本仓没有做，见 `src/mods/pitchPreservation.ts`），任何消费方都不读。
+// 红线「面板不得出现可勾选但无效的设置」由前一半守。23c 起 DT / HT 的 adjust_pitch 露出，消费方是 `trackTempoOf`。
 
 /** 本仓所有消费方读到的值（游玩、选歌页的速率）。 */
 function readout(mode: RulesetId, acronym: string, selected: SelectedModSettings): string {
@@ -27,6 +29,7 @@ function readout(mode: RulesetId, acronym: string, selected: SelectedModSettings
     windUp: timeRampRatesOf(mode, selected, 'WU'),
     windDown: timeRampRatesOf(mode, selected, 'WD'),
     adaptive: mode === 'catch' ? null : adaptiveSpeedInitialRateOf(mode, selected),
+    tempo: trackTempoOf(mode, [acronym], selected),
   })
 }
 
@@ -60,7 +63,7 @@ test('不露出的设置项（adjust_pitch）：没有消费方读', () => {
     if (readout(mode, acronym, changed) !== readout(mode, acronym, {})) read.push(`${mode} ${acronym}.${rule.key}`)
   }
   assert.deepEqual(read, [])
-  assert.deepEqual([...new Set(hidden)].sort(), ['AS.adjust_pitch', 'DT.adjust_pitch', 'HT.adjust_pitch', 'WD.adjust_pitch', 'WU.adjust_pitch'])
+  assert.deepEqual([...new Set(hidden)].sort(), ['AS.adjust_pitch', 'WD.adjust_pitch', 'WU.adjust_pitch'])
 })
 
 // 逐个消费方钉住映射（期望值手写，不从规则表读）。
@@ -129,4 +132,18 @@ test('WU / WD / AS：速率设置', () => {
   assert.deepEqual(timeRampRatesOf('osu', withSelectedModSetting('osu', {}, 'WU', 'final_rate', 1.8), 'WU'), { initialRate: 1, finalRate: 1.8 })
   assert.equal(adaptiveSpeedInitialRateOf('mania', {}), 1)
   assert.equal(adaptiveSpeedInitialRateOf('mania', withSelectedModSetting('mania', {}, 'AS', 'initial_rate', 1.25)), 1.25)
+})
+
+// 23c：音轨的时间伸缩倍数（官方 `RateAdjustModHelper.cs:45-46`：`AdjustPitch` 为真走 Frequency、为假走 Tempo）。
+// 只有 DT / HT 有这个开关且默认不变调（`ModDoubleTime.cs:32-33`、`ModHalfTime.cs:32-33`）；NC / DC 固定走 Frequency；WU / WD / AS 不露出。
+test('DT / HT：不勾 Adjust pitch 时音轨按速率时间伸缩，勾上则不伸缩；其它 mod 不伸缩', () => {
+  assert.equal(trackTempoOf('osu', [], {}), 1)
+  assert.equal(trackTempoOf('osu', ['DT'], {}), 1.5)
+  assert.equal(trackTempoOf('taiko', ['HT'], {}), 0.75)
+  assert.equal(trackTempoOf('mania', ['DT', 'HD'], withSelectedModSetting('mania', {}, 'DT', 'speed_change', 1.3)), 1.3)
+  assert.equal(trackTempoOf('osu', ['DT'], withSelectedModSetting('osu', {}, 'DT', 'adjust_pitch', true)), 1)
+  assert.equal(trackTempoOf('catch', ['HT'], withSelectedModSetting('catch', {}, 'HT', 'adjust_pitch', true)), 1)
+  for (const acronym of ['NC', 'DC', 'WU', 'WD', 'AS']) assert.equal(trackTempoOf('osu', [acronym], {}), 1, acronym)
+  // 设置值留在选中集合里、mod 本身没选：不伸缩。
+  assert.equal(trackTempoOf('osu', ['HR'], withSelectedModSetting('osu', {}, 'DT', 'speed_change', 1.8)), 1)
 })

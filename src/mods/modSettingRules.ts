@@ -24,7 +24,8 @@ interface SettingRuleBase {
   readonly key: string
   /** 官方 `SettingSource` 的第一个参数：面板标签。 */
   readonly label: string
-  /** 面板是否露出。`adjust_pitch` 为 false：变速不变调本仓未实现，23c 落地后再露出（brief 中途裁定 1）。 */
+  /** 面板是否露出。DT / HT 的 `adjust_pitch` 自 23c 露出（消费方 `trackTempoOf`）；WU / WD / AS 的仍为 false：变速曲线上的时间伸缩本仓没有做
+   *  （`src/mods/pitchPreservation.ts`），露出就是可勾选但无效的设置。 */
   readonly panelVisible: boolean
   /** 官方出处（file:line，前缀见文件头）。 */
   readonly cite: string
@@ -70,7 +71,7 @@ export const MOD_SETTING_RULES: readonly ModRuleEntry[] = [
     acronym: 'DT',
     settings: [
       { kind: 'double', key: 'speed_change', label: 'Speed increase', default: 1.5, min: 1.01, max: 2, precision: 0.01, panelVisible: true, cite: 'OG/ModDoubleTime.cs:24-29' },
-      { kind: 'bool', key: 'adjust_pitch', label: 'Adjust pitch', default: false, panelVisible: false, cite: 'OG/ModDoubleTime.cs:32-33' },
+      { kind: 'bool', key: 'adjust_pitch', label: 'Adjust pitch', default: false, panelVisible: true, cite: 'OG/ModDoubleTime.cs:32-33' },
     ],
   },
   {
@@ -78,7 +79,7 @@ export const MOD_SETTING_RULES: readonly ModRuleEntry[] = [
     acronym: 'HT',
     settings: [
       { kind: 'double', key: 'speed_change', label: 'Speed decrease', default: 0.75, min: 0.5, max: 0.99, precision: 0.01, panelVisible: true, cite: 'OG/ModHalfTime.cs:24-29' },
-      { kind: 'bool', key: 'adjust_pitch', label: 'Adjust pitch', default: false, panelVisible: false, cite: 'OG/ModHalfTime.cs:32-33' },
+      { kind: 'bool', key: 'adjust_pitch', label: 'Adjust pitch', default: false, panelVisible: true, cite: 'OG/ModHalfTime.cs:32-33' },
     ],
   },
   {

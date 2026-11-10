@@ -78,10 +78,11 @@ test('规则表：数字设置的默认值在域内；域的两端与默认值�
   }
 })
 
-test('规则表：只有 adjust_pitch 不露出面板（brief 中途裁定 1：23c 落地前不露出）', () => {
+test('规则表：只有 WU / WD / AS 的 adjust_pitch 不露出面板（DT / HT 的自 23c 露出）', () => {
   for (const { mode, acronym, settings } of pairs()) {
     for (const rule of settings) {
-      assert.equal(rule.panelVisible, rule.key !== 'adjust_pitch', `${mode}/${acronym}.${rule.key}`)
+      const hidden = rule.key === 'adjust_pitch' && ['WU', 'WD', 'AS'].includes(acronym)
+      assert.equal(rule.panelVisible, !hidden, `${mode}/${acronym}.${rule.key}`)
     }
   }
   assert.ok(settingOf('osu', 'DT', 'adjust_pitch').key === 'adjust_pitch')
