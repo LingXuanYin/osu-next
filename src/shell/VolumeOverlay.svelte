@@ -1,0 +1,392 @@
+<script lang="ts">
+  // 38f：音量浮层（官方 `osu.Game/Overlays/VolumeOverlay.cs` + `Volume/VolumeMeter.cs` + `Volume/MasterVolumeMeter.cs`，
+  // `$OW_REF_ROOT/osu` @ `pinned-b11b274d`）。逻辑（显示、选中、自动收起、加速、静音）全在 `volumeControl.ts` 的控制器里，
+  // 本组件只画它的状态、把鼠标交互交回控制器。结构照官方，像素自绘：
+  //   · 左侧竖排、垂直居中（`VolumeOverlay.cs:44-67`）：整条高度的横向渐变底（左黑 0.75 → 右透明，宽 300，:38-43），
+  //     三条音量条自上而下 Effect → Master → Music（:70-83），条间距 10、左边距 10（:53-58）。
+  //   · 一条音量条（`VolumeMeter.cs:79-241`）：圆环式——圆盘 + 270° 的进度弧（`progress_start_radius = 0.75`，弧从正下方起顺时针到正右方，
+  //     `volumeCircle.Rotation = 180`、`Progress = volume × 0.75`，:129-158、:278-279），圆心是数值（字号 = 0.16 × 圆盘直径，:226；
+  //     ≥ 0.995 显示 "MAX"，:267-269）；圆盘右侧 10 处是名字标签（高 20、圆角 10、最小宽 120，:196-224）。圆盘直径：Effect / Music 125，Master 150（:70-83）。
+  //   · 选中态（:408-425）：放大 1.04、发光，500 ms OutExpo；悬停到哪条就选中哪条（:394-404）。
+  //   · Master 条的静音按钮（`MasterVolumeMeter.cs:40-48`，`MuteButton.cs:85-86`）：圆盘中心水平居中、垂直偏下 0.23 × 直径；静音时 12、否则 16 的图标。
+  //   · 数值与进度弧的变化 400 ms OutQuint（`VolumeMeter.cs:246`）。
+  //   · 出现 / 收起各淡 100 ms（`VolumeOverlay.cs:156-167`）；1000 ms 后自动收起，悬停在条上时不收（:188-198）。
+  // 交互：条上滚轮调这一条（:388-392）；条上拖动调这一条（:339-355）。
+  //
+  // 声音（刻度音 `UI/notch-tick`、悬停音）样本属于 `osu-resources`，归 44（D401），这里不播。
+  // 输入的穿透：根元素 `pointer-events: none`，只有三条音量条接收鼠标——官方浮层的渐变底不处理点击（只有 `OnHover` 返回 true 吃掉悬停），
+  // 本仓让渐变底完全穿透，不挡住下面的屏幕。
+  import { onMount } from 'svelte'
+  import { quintOut } from 'svelte/easing'
+  import Icon from './Icon.svelte'
+  import { VOLUME_METER_ORDER, displayText, wheelScrollDelta, type VolumeController, type VolumeMeterId } from './volumeControl.ts'
+
+  let { controller }: { controller: VolumeController } = $props()
+
+  const METERS: Readonly<Record<VolumeMeterId, { name: string; size: number }>> = {
+    effect: { name: '音效', size: 125 },
+    master: { name: '主音量', size: 150 },
+    music: { name: '音乐', size: 125 },
+  }
+
+  /** 进度弧占整圈的比例（`progress_start_radius = 0.75`：`Progress = volume × 0.75`）。 */
+  const ARC_FRACTION = 0.75
+  /** 圆环的几何（viewBox 100 的单位）：内圈半径 37.5（= 0.75 / 2 × 100），环宽 3（= `progress_size` 0.03 × 100）。 */
+  const RING_RADIUS = 39
+  const RING_WIDTH = 3
+  const RING_LENGTH = 2 * Math.PI * RING_RADIUS
+  /** 数值与进度弧的补间时长（`VolumeMeter.cs:246`）。 */
+  const TWEEN_MS = 400
+
+  function read() {
+    return {
+      overlay: controller.overlay(),
+      muted: controller.muted(),
+      volume: { effect: controller.volumeOf('effect'), master: controller.volumeOf('master'), music: controller.volumeOf('music') } as Record<VolumeMeterId, number>,
+    }
+  }
+
+  let snapshot = $state(read())
+  /** 补间中显示的值（0..1）；`snapshot.volume` 是目标值。 */
+  let shown = $state<Record<VolumeMeterId, number>>({ ...read().volume })
+
+  const tweens: Partial<Record<VolumeMeterId, { from: number; to: number; start: number }>> = {}
+  let tweenFrame = 0
+
+  function stepTweens(now: number): void {
+    let active = false
+    for (const id of VOLUME_METER_ORDER) {
+      const tween = tweens[id]
+      if (!tween) continue
+      const t = Math.min(1, (now - tween.start) / TWEEN_MS)
+      shown[id] = tween.from + (tween.to - tween.from) * quintOut(t)
+      if (t < 1) active = true
+      else delete tweens[id]
+    }
+    tweenFrame = active ? requestAnimationFrame(stepTweens) : 0
+  }
+
+  function retarget(): void {
+    const now = performance.now()
+    for (const id of VOLUME_METER_ORDER) {
+      const target = snapshot.volume[id]
+      const current = tweens[id]?.to ?? shown[id]
+      if (target === current) continue
+      tweens[id] = { from: shown[id], to: target, start: now }
+    }
+    if (tweenFrame === 0 && Object.keys(tweens).length > 0) tweenFrame = requestAnimationFrame(stepTweens)
+  }
+
+  onMount(() => {
+    const unsubscribe = controller.subscribe(() => {
+      snapshot = read()
+      retarget()
+    })
+    return () => {
+      unsubscribe()
+      cancelAnimationFrame(tweenFrame)
+    }
+  })
+
+  // 自动收起：按控制器给的 `hideAtMs` 定时，到点交回 `tick`（官方 `Delay(1000)` 的回调，悬停中不收由控制器判断）。
+  $effect(() => {
+    if (snapshot.overlay.hideAtMs === null) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const arm = (): void => {
+      const hideAtMs = controller.overlay().hideAtMs
+      if (hideAtMs === null) return
+      timer = setTimeout(() => {
+        controller.tick(performance.now())
+        arm() // 定时器偶尔早到一点点：`tick` 没动作、计划还在，就再等。
+      }, Math.max(0, hideAtMs - performance.now()) + 4)
+    }
+    arm()
+    return () => clearTimeout(timer)
+  })
+
+  const visible = $derived(snapshot.overlay.visible)
+
+  // ---- 鼠标：悬停选中、条上滚轮、条上拖动 ----
+  function onMeterEnter(id: VolumeMeterId): void {
+    controller.selectMeter(id)
+  }
+
+  function onMeterWheel(e: WheelEvent, id: VolumeMeterId): void {
+    const { scrollDeltaY, isPrecise } = wheelScrollDelta(e.deltaY, e.deltaMode)
+    if (scrollDeltaY === 0) return
+    e.preventDefault()
+    e.stopPropagation() // 官方 `VolumeMeter.OnScroll` 返回 true：不再往外冒（App 的全局滚轮不重复处理）。
+    controller.adjustMeterFromWheel(id, scrollDeltaY, isPrecise, performance.now())
+  }
+
+  let dragging: { id: VolumeMeterId; pointerId: number; lastY: number } | null = null
+
+  function onMeterPointerDown(e: PointerEvent, id: VolumeMeterId): void {
+    if (e.button !== 0) return
+    if ((e.target as Element | null)?.closest('.vm-mute')) return // 静音按钮自己的点击
+    dragging = { id, pointerId: e.pointerId, lastY: e.clientY }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    controller.dragStart(id)
+    e.preventDefault()
+  }
+
+  function onMeterPointerMove(e: PointerEvent, id: VolumeMeterId): void {
+    controller.mouseMoved(performance.now())
+    if (!dragging || dragging.id !== id || dragging.pointerId !== e.pointerId) return
+    const dy = e.clientY - dragging.lastY
+    dragging.lastY = e.clientY
+    controller.dragBy(id, dy, performance.now())
+  }
+
+  function onMeterPointerUp(e: PointerEvent): void {
+    if (dragging?.pointerId === e.pointerId) dragging = null
+  }
+
+  function toggleMute(): void {
+    controller.handleAction('toggleMute', false, performance.now())
+  }
+
+  function arcOf(volume: number): string {
+    return `${(ARC_FRACTION * RING_LENGTH * Math.min(1, Math.max(0, volume))).toFixed(3)} ${RING_LENGTH.toFixed(3)}`
+  }
+  const TRACK_ARC = `${(ARC_FRACTION * RING_LENGTH).toFixed(3)} ${RING_LENGTH.toFixed(3)}`
+</script>
+
+<div
+  class="volume-overlay"
+  data-testid="volume-overlay"
+  data-visible={visible ? 'true' : 'false'}
+  data-selected={snapshot.overlay.selected}
+  data-muted={snapshot.muted ? 'true' : 'false'}
+  role="group"
+  aria-label="音量"
+  inert={!visible}
+>
+  <div class="vo-backdrop" aria-hidden="true"></div>
+  <!-- 悬停只用来暂停自动收起（官方 `VolumeOverlay.cs` 的 `OnHover` / `OnHoverLost`），本身不是控件，没有语义。 -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="vo-flow" onpointerenter={() => controller.hoverEnter(performance.now())} onpointerleave={() => controller.hoverLeave(performance.now())}>
+    {#each VOLUME_METER_ORDER as id (id)}
+      {@const meter = METERS[id]}
+      {@const volume = snapshot.volume[id]}
+      {@const isMax = displayText(volume) === 'MAX'}
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="vm"
+        class:vm-master={id === 'master'}
+        class:vm-selected={snapshot.overlay.selected === id}
+        style="--vm-size: {meter.size}px;"
+        data-testid="volume-meter-{id}"
+        data-selected={snapshot.overlay.selected === id ? 'true' : 'false'}
+        data-value={displayText(volume)}
+        role="meter"
+        aria-label={meter.name}
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow={Math.round(volume * 100)}
+        onpointerenter={() => onMeterEnter(id)}
+        onwheel={(e) => onMeterWheel(e, id)}
+        onpointerdown={(e) => onMeterPointerDown(e, id)}
+        onpointermove={(e) => onMeterPointerMove(e, id)}
+        onpointerup={onMeterPointerUp}
+        onpointercancel={onMeterPointerUp}
+      >
+        <div class="vm-dial">
+          <svg class="vm-ring" viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="vm-track" cx="50" cy="50" r={RING_RADIUS} stroke-width={RING_WIDTH} stroke-dasharray={TRACK_ARC} />
+            <circle class="vm-fill" class:vm-fill-max={isMax} cx="50" cy="50" r={RING_RADIUS} stroke-width={RING_WIDTH} stroke-dasharray={arcOf(shown[id])} />
+          </svg>
+          <span class="vm-value" class:vm-value-max={isMax} data-testid="volume-meter-value-{id}">{displayText(shown[id])}</span>
+          {#if id === 'master'}
+            <button
+              type="button"
+              class="vm-mute"
+              class:vm-mute-on={snapshot.muted}
+              aria-label="静音"
+              aria-pressed={snapshot.muted}
+              data-testid="volume-mute-toggle"
+              onclick={toggleMute}
+            >
+              <Icon name={snapshot.muted ? 'volume-mute' : 'volume-up'} />
+            </button>
+          {/if}
+        </div>
+        <div class="vm-label">{meter.name}</div>
+      </div>
+    {/each}
+  </div>
+</div>
+
+<style>
+  /* 根：贴左、占满高度（`VolumeOverlay.cs:36-37` `RelativeSizeAxes = Y`）。z-index 64：在通知托盘（60）之上、FPS 表（70）之下
+   * （官方它们都在最上层的浮层容器里，音量浮层与提示条比通知更靠上）。 */
+  .volume-overlay {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 64;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+    opacity: 1;
+    /* 出现、收起各 100 ms（`VolumeOverlay.cs:156-167`）。收起后 `visibility` 在淡出结束时才变 hidden，让键盘与读屏拿不到看不见的静音按钮。 */
+    transition:
+      opacity 100ms linear,
+      visibility 0s linear 0s;
+  }
+  .volume-overlay[data-visible='false'] {
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 100ms linear,
+      visibility 0s linear 100ms;
+  }
+
+  /* 渐变底：宽 300，左黑 0.75 → 右透明（`VolumeOverlay.cs:38-43`）。装饰，不接收输入。 */
+  .vo-backdrop {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 300px;
+    background: linear-gradient(to right, hsl(0 0% 0% / 0.75), hsl(0 0% 0% / 0));
+  }
+
+  .vo-flow {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-left: 10px;
+    pointer-events: auto;
+  }
+
+  /* 一条音量条。圆盘在左，名字标签在右（圆盘右侧 10，垂直居中，`VolumeMeter.cs:196-224`）。 */
+  .vm {
+    --vm-colour: hsl(205 78% 60%);
+    --vm-size: 125px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: fit-content;
+    user-select: none;
+    touch-action: none;
+    cursor: ns-resize;
+    transform-origin: left center;
+    /* 选中态的放大 500 ms OutExpo（`VolumeMeter.cs:408-425`）。 */
+    transition: transform 500ms var(--ease-out-expo, cubic-bezier(0.19, 1, 0.22, 1));
+  }
+  .vm-master {
+    --vm-colour: hsl(335 72% 62%);
+  }
+  .vm-selected {
+    transform: scale(1.04);
+  }
+
+  .vm-dial {
+    position: relative;
+    flex: none;
+    width: var(--vm-size);
+    height: var(--vm-size);
+    border-radius: 50%;
+    background: var(--gray-800, hsl(245 9% 16%));
+    transition: box-shadow 500ms var(--ease-out-expo, cubic-bezier(0.19, 1, 0.22, 1));
+  }
+  /* 选中的发光：`meterColour` 0.1 不透明度、半径 10（`VolumeMeter.cs:164-176`）。 */
+  .vm-selected .vm-dial {
+    box-shadow: 0 0 10px 2px color-mix(in srgb, var(--vm-colour) 22%, transparent);
+  }
+
+  .vm-ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: none;
+  }
+  /* SVG 的描边默认从 3 点钟顺时针；官方弧从 6 点钟顺时针（`Rotation = 180`），所以整体转 90°。 */
+  .vm-track,
+  .vm-fill {
+    transform: rotate(90deg);
+    transform-origin: 50px 50px;
+    stroke-linecap: butt;
+  }
+  .vm-track {
+    stroke: var(--gray-700, hsl(245 8% 24%));
+  }
+  .vm-fill {
+    stroke: var(--vm-colour);
+  }
+  .vm-fill-max {
+    filter: drop-shadow(0 0 4px var(--vm-colour));
+  }
+
+  /* 圆心的数值：字号 0.16 × 直径（`VolumeMeter.cs:226`）；MAX 时发光（:267-272）。 */
+  .vm-value {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: calc(var(--vm-size) * 0.16);
+    font-weight: var(--font-weight-semibold, 600);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary, hsl(245 24% 96%));
+    pointer-events: none;
+  }
+  .vm-value-max {
+    color: var(--vm-colour);
+    text-shadow: 0 0 8px var(--vm-colour);
+  }
+
+  /* 名字标签：高 20、圆角 10、最小宽 120，左右各 32 的内边距（`VolumeMeter.cs:196-224`）。 */
+  .vm-label {
+    box-sizing: border-box;
+    min-width: 120px;
+    height: 20px;
+    padding: 0 32px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    white-space: nowrap;
+    font-size: var(--font-size-caption1, 0.875rem);
+    font-weight: var(--font-weight-bold, 700);
+    line-height: 1;
+    color: var(--text-primary, hsl(245 24% 96%));
+    background: var(--gray-800, hsl(245 9% 16%));
+  }
+
+  /* 静音按钮：圆盘中心水平居中、垂直偏下 0.23 × 直径（`MasterVolumeMeter.cs:44-45`）。30 × 30 的深色圆（`MuteButton.cs:35-36`、:56 `BackgroundColour = Gray1`），
+   * 3 px 描边平时与底同色、悬停 500 ms OutQuint 变成浅粉（`:58-59`、:86-95）；图标 16、静音时换成「静音」图标并缩到 12、右留 2（`:86-92`），不变色。 */
+  .vm-mute {
+    --vm-mute-bg: var(--surface-2, hsl(245 10% 10%));
+    position: absolute;
+    left: 50%;
+    top: calc(50% + var(--vm-size) * 0.23);
+    transform: translate(-50%, -50%);
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 3px solid var(--vm-mute-bg);
+    border-radius: 50%;
+    background: var(--vm-mute-bg);
+    color: var(--text-primary, hsl(245 24% 96%));
+    font-size: 16px;
+    cursor: pointer;
+    transition: border-color 500ms var(--ease-out-quint, cubic-bezier(0.23, 1, 0.32, 1));
+  }
+  .vm-mute-on {
+    padding-right: 2px;
+    font-size: 12px;
+  }
+  .vm-mute:hover {
+    border-color: color-mix(in srgb, var(--vm-colour) 55%, white);
+  }
+  .vm-mute:focus-visible {
+    outline: 2px solid var(--focus-ring, currentColor);
+    outline-offset: 1px;
+  }
+</style>

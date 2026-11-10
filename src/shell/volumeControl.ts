@@ -1,24 +1,25 @@
-// 38f 第一阶段：音量控制的逻辑层（纯函数 + 不依赖 DOM 的小状态机，界面第二阶段接）。
+// 38f：音量控制的逻辑层（纯函数 + 不依赖 DOM 的小状态机；界面在 `VolumeOverlay.svelte`）。
 //
 // 官方出处（`$OW_REF_ROOT/osu` @ `pinned-b11b274d`；框架 `pinned-framework-2026.629.0`）：
 //   · 条本身 `osu.Game/Overlays/Volume/VolumeMeter.cs`：范围与精度 `:41`；`adjust_step` `:311`；
 //     加速 `:319-326`、`:359-368`（150 ms 复位、乘子 1.8、上限 5）；非精确步 `:384`；精确步累加 `:372-381`；
-//     显示取整与 "MAX" `:262-269`。
+//     显示取整与 "MAX" `:262-269`；拖动 `:339-355`（除数 200，累计到 0.01 才动）；条上滚轮 `:388-392`；悬停选中 `:394-404`。
 //   · 写入取整：框架 `osu.Framework/Bindables/BindableNumber.cs:75-90`（先夹到 [0,1]，再十进制 ToEven 取整到精度）。
 //     精度判断：框架 `osu.Framework/Utils/Precision.cs:59`（AlmostBigger，DOUBLE_EPSILON = 1e-7）。
 //   · 浮层 `osu.Game/Overlays/VolumeOverlay.cs`：条顺序 `:70-83`；动作分发 `:96-136`（隐藏时的音量键只出浮层、
 //     不改音量 `:100-112`；条切换在非可见时不做事 `:114-125`；静音动作先 Show `:130-133`）；
 //     Show / PopIn / PopOut `:144-167`；自动收起 1000 ms `:188-198`；鼠标移动与悬停进出都会重排 `:169-186`。
-//   · 静音 `osu.Game/Overlays/Volume/MasterVolumeMeter.cs:32-38`：官方是输出端乘 0，存储值不变，不持久化。
-//     本仓没有静音，按裁定：把 `volumeMaster` 写 0，前值记在本模块；`src/audio/audioSettingsBridge.ts` 只读
-//     `volumeMaster`，写 0 即输出为 0，桥不改。与官方的差异（报告里列出）：静音期间存储值是 0；
-//     `volumeMaster` 持久化，静音中刷新页面前值丢失。
+//   · 静音 `osu.Game/Overlays/Volume/MasterVolumeMeter.cs:32-38`：官方是输出端乘 0，存储值不变，不持久化
+//     （`VolumeOverlay.cs:29` 的 `IsMuted` 没有配置键）。本仓同一形状（审查裁定 3）：控制器只通知输出端
+//     （`MuteOutputPort`，生产是音频桥的 `setOutputMuted`），不写 `volumeMaster`。
+//   · 浏览器滚轮 → 官方 `ScrollDelta.Y` / `IsPrecise`：见 `wheelScrollDelta`。
 //
 // 读写音量只经 `VolumeBusPort`（生产上是 `settingsVolumeBus()`，即本仓现有的三个设置项），不另存一份音量。
 
-import { getSetting, setSetting } from '../settings/store.ts'
+import { getSetting, setSetting, subscribeSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 import { shouldAllowGameplayScroll } from '../mods/gameplayScrollWheelHandling.ts'
+import { setOutputMuted } from '../audio/audioSettingsBridge.ts'
 
 // ---------------------------------------------------------------------------------------------
 // 常数（官方值，见文件头）
@@ -183,7 +184,7 @@ export type WheelDecision =
  *   ResultsScreen.cs:125）：调。
  * - 选歌页（SongSelect.cs:181）：只收 Alt+滚轮，纯滚轮归列表（OsuScrollContainer.cs:60-67）。
  * - 游玩中：`shouldAllowGameplayScroll`（mods/gameplayScrollWheelHandling.ts，官方 GameplayScrollWheelHandling.cs:31-42）。
- *   游玩屏的步长本仓保留 Gameplay.svelte 的 0.05，不走这里的 delta（票面：游玩屏行为不变）。
+ *   步长走官方 `adjustVolume`（审查裁定：不再用 Gameplay.svelte 自定的 0.05）。
  */
 export function decideWheelVolume(input: WheelInput): WheelDecision {
   const no: WheelDecision = { adjust: false }
@@ -201,6 +202,34 @@ export function decideWheelVolume(input: WheelInput): WheelDecision {
       return shouldAllowGameplayScroll(input.locksVolume, input.isPaused, input.altKey) ? yes : no
   }
   return no
+}
+
+/** 一格滚轮在浏览器里的像素量：Chromium 在 Windows 上给 100（缩放系数下偏离，如 80、125），Playwright 的 `page.mouse.wheel` 照给的值；见 `wheelScrollDelta`。 */
+export const WHEEL_NOTCH_PIXELS = 100
+/** 像素模式下小于这个量的事件当触摸板（精确滚动）；一格的量不会比它小（缩放 125% 的 80 也在它之上）。 */
+const PRECISE_PIXEL_LIMIT = 50
+/** Firefox 的行模式一格是 3 行。 */
+const WHEEL_NOTCH_LINES = 3
+
+/**
+ * 浏览器 `WheelEvent` 的 `deltaY`、`deltaMode` → 官方 `ScrollDelta.Y`（向上滚为正，一格 ±1）与 `IsPrecise`。
+ *
+ * 官方的输入是 SDL 的滚轮：鼠标一格 = ±1、非精确；触摸板给小数、`IsPrecise` 为真（`VolumeMeter.OnScroll :388-392` 原样传给 `adjust`）。
+ * 浏览器侧：
+ *   · `deltaMode` 0（像素，Chromium）：`|deltaY| < 50` 当触摸板，精确，`-deltaY / 100`；否则当鼠标，非精确，
+ *     折成整数格 `max(1, round(|deltaY| / 100))`（一个事件里可能并着几格；一格 120 的 Playwright 与 Windows 原生也折成 1）。
+ *   · `deltaMode` 1（行，Firefox）：一格 3 行，同样折整数格。
+ *   · `deltaMode` 2（页）：按一格。
+ * 本机实测见 `.tmp/38f/` 下的探针记录（Playwright 给什么就是什么）；真实鼠标的每格像素数是推断，不是本机量到的。
+ */
+export function wheelScrollDelta(deltaY: number, deltaMode: number): { scrollDeltaY: number; isPrecise: boolean } {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return { scrollDeltaY: 0, isPrecise: false }
+  const sign = deltaY < 0 ? 1 : -1
+  const magnitude = Math.abs(deltaY)
+  if (deltaMode === 1) return { scrollDeltaY: sign * Math.max(1, Math.round(magnitude / WHEEL_NOTCH_LINES)), isPrecise: false }
+  if (deltaMode === 2) return { scrollDeltaY: sign * Math.max(1, Math.round(magnitude)), isPrecise: false }
+  if (magnitude < PRECISE_PIXEL_LIMIT) return { scrollDeltaY: sign * (magnitude / WHEEL_NOTCH_PIXELS), isPrecise: true }
+  return { scrollDeltaY: sign * Math.max(1, Math.round(magnitude / WHEEL_NOTCH_PIXELS)), isPrecise: false }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -232,6 +261,18 @@ export function settingsVolumeBus(): VolumeBusPort {
 }
 
 // ---------------------------------------------------------------------------------------------
+// 静音输出端：音频桥的乘 0（`audioSettingsBridge.ts` 的 `setOutputMuted`）
+// ---------------------------------------------------------------------------------------------
+
+/** 静音的输出端（官方 `audio.AddAdjustment(Volume, muteAdjustment)`，MasterVolumeMeter.cs:32-38）。生产用 `audioMuteOutput`。 */
+export interface MuteOutputPort {
+  setMuted(muted: boolean): void
+}
+
+/** 生产输出端：音频桥的模块级静音标记。 */
+export const audioMuteOutput: MuteOutputPort = { setMuted: setOutputMuted }
+
+// ---------------------------------------------------------------------------------------------
 // 控制器：浮层状态 + 条切换 + 静音（VolumeOverlay / MasterVolumeMeter 的等价物）
 // ---------------------------------------------------------------------------------------------
 
@@ -239,7 +280,7 @@ export function settingsVolumeBus(): VolumeBusPort {
 export type VolumeAction = 'increaseVolume' | 'decreaseVolume' | 'previousVolumeMeter' | 'nextVolumeMeter' | 'toggleMute'
 
 export interface VolumeOverlayState {
-  /** 官方 `State == Visible`。淡入淡出的过渡是界面的事（第二阶段）。 */
+  /** 官方 `State == Visible`。淡入淡出的过渡是界面的事。 */
   readonly visible: boolean
   readonly selected: VolumeMeterId
   /** 计划收起的时刻（毫秒，与 `nowMs` 同一时钟）；`null` 表示没有计划。 */
@@ -250,28 +291,40 @@ export interface VolumeOverlayState {
 export interface VolumeController {
   overlay(): VolumeOverlayState
   muted(): boolean
-  /** 当前生效的音量：静音期间的 master 返回记住的前值，其余直接读端口。 */
+  /** 某条当前的音量（直接读端口；静音不改它）。 */
   volumeOf(meter: VolumeMeterId): number
   /** 键盘动作（官方 VolumeOverlay.Adjust 的分支）。返回是否被处理（官方的 true / false）。 */
   handleAction(action: VolumeAction, isPrecise: boolean, nowMs: number): boolean
   /** 滚轮（官方 GlobalScrollAdjustsVolume.OnScroll → VolumeOverlay.Adjust(IncreaseVolume, deltaY, precise)）。 */
   adjustFromWheel(scrollDeltaY: number, isPrecise: boolean, nowMs: number): boolean
+  /** 鼠标悬停到某条（官方 VolumeMeter.OnHover / OnMouseMove：自己 Selected，同组其余 NotSelected）。 */
+  selectMeter(meter: VolumeMeterId): void
+  /** 条上的滚轮（官方 VolumeMeter.OnScroll :388-392：调这一条，不看浮层选中哪条）。 */
+  adjustMeterFromWheel(meter: VolumeMeterId, scrollDeltaY: number, isPrecise: boolean, nowMs: number): boolean
+  /** 拖动开始（官方 OnDragStart :339-343：累加清零）；随后的 `dragBy` 含这一次拖动的首个位移。 */
+  dragStart(meter: VolumeMeterId): void
+  /** 拖动位移（官方 adjustFromDrag :345-355）：`deltaY` 为指针向下的像素数。 */
+  dragBy(meter: VolumeMeterId, deltaY: number, nowMs: number): void
   mouseMoved(nowMs: number): void
   hoverEnter(nowMs: number): void
   hoverLeave(nowMs: number): void
-  /** 到点就收起（官方 Delay(1000) 的回调：未悬停则 Hide）。界面每帧或定时调用。 */
+  /** 到点就收起（官方 Delay(1000) 的回调：未悬停则 Hide）。界面定时调用。 */
   tick(nowMs: number): void
   /** 端口里某条音量被外部改动（设置滑条、其它代码）时调用：官方 VolumeOverlay.cs:86-92 的 ValueChanged 订阅。 */
   observeBus(meter: VolumeMeterId, rawValue: number, nowMs: number): void
+  /** 订阅状态变化（界面在回调里重读 `overlay()`、`volumeOf()`、`muted()`）。返回取消订阅。 */
+  subscribe(listener: () => void): () => void
 }
 
-export function createVolumeController(port: VolumeBusPort): VolumeController {
+/** 官方 `mouse_drag_divisor`（VolumeMeter.cs:347）。 */
+export const MOUSE_DRAG_DIVISOR = 200
+
+export function createVolumeController(port: VolumeBusPort, muteOutput: MuteOutputPort = audioMuteOutput): VolumeController {
   let visible = false
   let selected: VolumeMeterId = 'master'
   let hideAtMs: number | null = null
   let hovered = false
   let muted = false
-  let savedMaster: number | null = null
   /** 上一次看到（或写入）的端口原始值，用来挡掉 setSetting 对同值也会通知的情况。 */
   const lastSeen: Record<VolumeMeterId, number> = {
     effect: port.read('effect'),
@@ -283,10 +336,11 @@ export function createVolumeController(port: VolumeBusPort): VolumeController {
     master: INITIAL_ACCELERATION,
     music: INITIAL_ACCELERATION,
   }
+  const dragAccumulation: Record<VolumeMeterId, number> = { effect: 0, master: 0, music: 0 }
+  const listeners = new Set<() => void>()
 
-  function volumeOf(meter: VolumeMeterId): number {
-    if (meter === 'master' && muted && savedMaster !== null) return savedMaster
-    return port.read(meter)
+  function notify(): void {
+    for (const listener of listeners) listener()
   }
 
   function schedulePopOut(nowMs: number): void {
@@ -304,21 +358,15 @@ export function createVolumeController(port: VolumeBusPort): VolumeController {
 
   function writeVolume(meter: VolumeMeterId, value: number, nowMs: number): void {
     const next = quantizeVolume(value)
-    if (next === volumeOf(meter)) return
-    if (meter === 'master' && muted) {
-      // 静音期间：官方的 Volume 照常变（输出仍被静音乘 0），这里是记住的前值。
-      savedMaster = next
-    } else {
-      lastSeen[meter] = next
-      port.write(meter, next)
-    }
+    if (next === port.read(meter)) return
+    lastSeen[meter] = next
+    port.write(meter, next)
     // 官方 Volume 的 ValueChanged → Show()（VolumeOverlay.cs:86-92）。
     show(nowMs)
   }
 
-  function adjustSelected(delta: number, isPrecise: boolean, nowMs: number): void {
-    const meter = selected
-    const result = adjustVolume(volumeOf(meter), acc[meter], delta, isPrecise, nowMs)
+  function adjustMeter(meter: VolumeMeterId, delta: number, isPrecise: boolean, nowMs: number): void {
+    const result = adjustVolume(port.read(meter), acc[meter], delta, isPrecise, nowMs)
     acc = { ...acc, [meter]: result.acceleration }
     writeVolume(meter, result.volume, nowMs)
   }
@@ -330,20 +378,37 @@ export function createVolumeController(port: VolumeBusPort): VolumeController {
   }
 
   function toggleMute(nowMs: number): void {
-    if (!muted) {
-      savedMaster = port.read('master')
-      muted = true
-      lastSeen.master = 0
-      port.write('master', 0)
-    } else {
-      const restore = savedMaster ?? port.read('master')
-      muted = false
-      savedMaster = null
-      lastSeen.master = restore
-      port.write('master', restore)
-    }
+    muted = !muted
+    muteOutput.setMuted(muted)
     // 官方 IsMuted 的 ValueChanged → Show()（MasterVolumeMeter.cs:50）。
     show(nowMs)
+  }
+
+  function handleAction(action: VolumeAction, isPrecise: boolean, nowMs: number): boolean {
+    switch (action) {
+      case 'increaseVolume':
+      case 'decreaseVolume':
+        // 官方 VolumeOverlay.cs:100-112：隐藏时只出浮层、不改音量，返回 true。
+        if (!visible) {
+          show(nowMs)
+          return true
+        }
+        adjustMeter(selected, action === 'increaseVolume' ? 1 : -1, isPrecise, nowMs)
+        return true
+      case 'nextVolumeMeter':
+      case 'previousVolumeMeter':
+        // 官方 :114-125：非可见时不做事、返回 false。
+        if (!visible) return false
+        selected = cycle(selected, action === 'nextVolumeMeter' ? 1 : -1)
+        show(nowMs)
+        return true
+      case 'toggleMute':
+        // 官方 :130-133：先 Show，再切静音，返回 true。
+        show(nowMs)
+        toggleMute(nowMs)
+        return true
+    }
+    return false
   }
 
   return {
@@ -355,59 +420,68 @@ export function createVolumeController(port: VolumeBusPort): VolumeController {
       return muted
     },
 
-    volumeOf,
+    volumeOf(meter) {
+      return port.read(meter)
+    },
 
     handleAction(action, isPrecise, nowMs) {
-      switch (action) {
-        case 'increaseVolume':
-        case 'decreaseVolume':
-          // 官方 VolumeOverlay.cs:100-112：隐藏时只出浮层、不改音量，返回 true。
-          if (!visible) {
-            show(nowMs)
-            return true
-          }
-          adjustSelected(action === 'increaseVolume' ? 1 : -1, isPrecise, nowMs)
-          return true
-        case 'nextVolumeMeter':
-        case 'previousVolumeMeter':
-          // 官方 :114-125：非可见时不做事、返回 false。
-          if (!visible) return false
-          selected = cycle(selected, action === 'nextVolumeMeter' ? 1 : -1)
-          show(nowMs)
-          return true
-        case 'toggleMute':
-          // 官方 :130-133：先 Show，再切静音，返回 true。
-          show(nowMs)
-          toggleMute(nowMs)
-          return true
-      }
-      return false
+      const handled = handleAction(action, isPrecise, nowMs)
+      notify()
+      return handled
     },
 
     adjustFromWheel(scrollDeltaY, isPrecise, nowMs) {
       // 官方 GlobalScrollAdjustsVolume.cs:30-34：ScrollDelta.Y == 0 不处理；否则 Adjust(IncreaseVolume, deltaY, precise)。
       if (scrollDeltaY === 0) return false
-      if (!visible) {
-        show(nowMs)
-        return true
-      }
-      adjustSelected(scrollDeltaY, isPrecise, nowMs)
+      if (!visible) show(nowMs)
+      else adjustMeter(selected, scrollDeltaY, isPrecise, nowMs)
+      notify()
       return true
+    },
+
+    selectMeter(meter) {
+      if (selected === meter) return
+      selected = meter
+      notify()
+    },
+
+    adjustMeterFromWheel(meter, scrollDeltaY, isPrecise, nowMs) {
+      if (scrollDeltaY === 0) return false
+      selected = meter
+      adjustMeter(meter, scrollDeltaY, isPrecise, nowMs)
+      notify()
+      return true
+    },
+
+    dragStart(meter) {
+      dragAccumulation[meter] = 0
+    },
+
+    dragBy(meter, deltaY, nowMs) {
+      dragAccumulation[meter] += deltaY / MOUSE_DRAG_DIVISOR
+      if (Math.abs(dragAccumulation[meter]) < VOLUME_PRECISION) return
+      const amount = dragAccumulation[meter]
+      dragAccumulation[meter] = 0
+      writeVolume(meter, port.read(meter) - amount, nowMs)
+      notify()
     },
 
     mouseMoved(nowMs) {
       // 官方 OnMouseMove（:169-173）无条件重排。
       schedulePopOut(nowMs)
+      notify()
     },
 
     hoverEnter(nowMs) {
       hovered = true
       schedulePopOut(nowMs)
+      notify()
     },
 
     hoverLeave(nowMs) {
       hovered = false
       schedulePopOut(nowMs)
+      notify()
     },
 
     tick(nowMs) {
@@ -415,21 +489,32 @@ export function createVolumeController(port: VolumeBusPort): VolumeController {
       hideAtMs = null
       // 官方 :193-197：到点时若未悬停才 Hide；悬停中不再重排，直到下一次重排事件。
       if (!hovered) visible = false
+      notify()
     },
 
     observeBus(meter, rawValue, nowMs) {
-      if (meter === 'master' && muted) {
-        // 静音期间端口里的 master 应当是 0。非零的外部写入（设置滑条等）结束静音，以这个值为准。
-        if (rawValue === 0) return
-        muted = false
-        savedMaster = null
-        lastSeen.master = rawValue
-        show(nowMs)
-        return
-      }
       if (rawValue === lastSeen[meter]) return
       lastSeen[meter] = rawValue
       show(nowMs)
+      notify()
     },
+
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
+}
+
+/**
+ * 把三条音量设置的变化转给控制器（官方 `VolumeOverlay.cs:86-92`：任一条的 `ValueChanged` 都 `Show()`，所以设置页的滑块也会让浮层出现）。
+ * 控制器自己写设置时的回声由它的 `lastSeen` 挡掉。返回取消订阅。只应由壳层（`App.svelte`）调用一次。
+ */
+export function observeVolumeSettings(controller: VolumeController, now: () => number = () => performance.now()): () => void {
+  const stops = VOLUME_METER_ORDER.map((meter) => subscribeSetting(BUS_DEFINITION[meter], (value) => controller.observeBus(meter, value, now())))
+  return () => {
+    for (const stop of stops) stop()
   }
 }

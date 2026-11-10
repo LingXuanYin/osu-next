@@ -13,12 +13,14 @@ import {
   displayText,
   quantizeVolume,
   roundHalfEven,
+  observeVolumeSettings,
   settingsVolumeBus,
+  wheelScrollDelta,
   type AccelerationState,
   type VolumeBusPort,
   type VolumeMeterId,
 } from './volumeControl.ts'
-import { getSetting, resetSettingsStoreForTest } from '../settings/store.ts'
+import { getSetting, resetSettingsStoreForTest, setSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 
 const OFFICIAL = {
@@ -263,60 +265,164 @@ test('音量在上界停住；值没变时不重排收起（官方只在 ValueCh
 })
 
 // ---------------------------------------------------------------------------------------------
-// 静音
+// 静音（38f 第二阶段，审查裁定 3：官方静音是输出端乘 0，存储的音量不变、不持久化，MasterVolumeMeter.cs:32-38）
 // ---------------------------------------------------------------------------------------------
 
-test('静音：端口里的 master 写 0、记住前值；取消静音写回前值', () => {
+/** 假的静音输出端：记录每次被告知的静音态。 */
+function fakeMuteOutput() {
+  const calls: boolean[] = []
+  return { calls, output: { setMuted: (muted: boolean) => calls.push(muted) } }
+}
+
+test('静音：只通知输出端，端口里的 master 一次都不写；取消静音再通知一次', () => {
   const bus = fakeBus(START)
-  const c = createVolumeController(bus.port)
+  const mute = fakeMuteOutput()
+  const c = createVolumeController(bus.port, mute.output)
   assert.equal(c.handleAction('toggleMute', false, 0), true)
   assert.equal(c.muted(), true)
-  assert.equal(bus.values.master, 0)
-  assert.equal(c.volumeOf('master'), 0.6, '显示与操作仍用记住的前值')
+  assert.deepEqual(mute.calls, [true])
+  assert.equal(bus.writes.length, 0, '存储里的音量不动')
+  assert.equal(c.volumeOf('master'), 0.6)
+  assert.equal(c.overlay().visible, true, '静音先 Show（VolumeOverlay.cs:130-133）')
 
   assert.equal(c.handleAction('toggleMute', false, 10), true)
   assert.equal(c.muted(), false)
-  assert.equal(bus.values.master, 0.6)
+  assert.deepEqual(mute.calls, [true, false])
+  assert.equal(bus.writes.length, 0)
 })
 
-test('静音期间的音量键改的是记住的前值，端口仍是 0（官方存储值照变、输出仍静音）', () => {
+test('静音期间的音量键照常改存储值，输出仍静音（官方 Volume 与静音调整互不相干）', () => {
   const bus = fakeBus(START)
-  const c = createVolumeController(bus.port)
+  const mute = fakeMuteOutput()
+  const c = createVolumeController(bus.port, mute.output)
   c.handleAction('toggleMute', false, 0)
   c.handleAction('increaseVolume', false, 10)
-  assert.equal(bus.values.master, 0, '端口仍是 0')
-  assert.equal(c.volumeOf('master'), 0.61)
-  c.handleAction('toggleMute', false, 20)
-  assert.equal(bus.values.master, 0.61, '取消静音后写回改过的前值')
+  assert.equal(bus.values.master, 0.61)
+  assert.equal(c.muted(), true)
+  assert.deepEqual(mute.calls, [true], '没有额外的静音通知')
 })
 
-test('静音期间端口被外部改成非零：结束静音，以外部值为准', () => {
+test('静音期间端口被外部改动（设置滑条）：照样出浮层，但不结束静音', () => {
   const bus = fakeBus(START)
-  const c = createVolumeController(bus.port)
+  const c = createVolumeController(bus.port, fakeMuteOutput().output)
   c.handleAction('toggleMute', false, 0)
-  bus.values.master = 0.3 // 设置滑条之类的外部写入
-  c.observeBus('master', 0.3, 100)
-  assert.equal(c.muted(), false)
+  c.tick(OFFICIAL.hideDelayMs)
+  bus.values.master = 0.3
+  c.observeBus('master', 0.3, 2000)
+  assert.equal(c.muted(), true)
+  assert.equal(c.overlay().visible, true)
   assert.equal(c.volumeOf('master'), 0.3)
 })
 
-test('静音期间端口被外部写成 0：仍算静音', () => {
-  const bus = fakeBus(START)
-  const c = createVolumeController(bus.port)
+test('settingsVolumeBus：经设置存储读写，不另存一份；静音不改 volumeMaster 设置项', () => {
+  resetSettingsStoreForTest()
+  const mute = fakeMuteOutput()
+  const c = createVolumeController(settingsVolumeBus(), mute.output)
+  assert.equal(getSetting(SETTINGS_SCHEMA.volumeMaster), 0.6)
   c.handleAction('toggleMute', false, 0)
-  c.observeBus('master', 0, 100)
-  assert.equal(c.muted(), true)
+  assert.equal(getSetting(SETTINGS_SCHEMA.volumeMaster), 0.6, '静音不写存储')
+  c.handleAction('increaseVolume', false, 10)
+  assert.equal(getSetting(SETTINGS_SCHEMA.volumeMaster), 0.61, '音量键写进设置项')
+  resetSettingsStoreForTest()
 })
 
-test('自己写进端口的值被观察到时不重复弹出，也不结束静音', () => {
+// ---------------------------------------------------------------------------------------------
+// 鼠标：悬停选中、条上滚轮、拖动（VolumeMeter.cs:345-355、:388-404）
+// ---------------------------------------------------------------------------------------------
+
+test('悬停到某条就选中它（VolumeMeter.OnHover / OnMouseMove 的 State = Selected）', () => {
+  const c = createVolumeController(fakeBus(START).port)
+  c.handleAction('increaseVolume', false, 0)
+  c.selectMeter('music')
+  assert.equal(c.overlay().selected, 'music')
+  c.selectMeter('effect')
+  assert.equal(c.overlay().selected, 'effect')
+})
+
+test('条上的滚轮调这一条（VolumeMeter.OnScroll :388-392），不管浮层原先选中哪条；也选中它', () => {
   const bus = fakeBus(START)
   const c = createVolumeController(bus.port)
-  c.handleAction('toggleMute', false, 0)
-  c.tick(OFFICIAL.hideDelayMs)
-  c.observeBus('master', bus.values.master, 2000) // 静音写的 0
-  assert.equal(c.muted(), true)
-  assert.equal(c.overlay().visible, false, '同一个值的回声不重新出浮层')
+  c.handleAction('increaseVolume', false, 0)
+  assert.equal(c.adjustMeterFromWheel('music', 1, false, 10), true)
+  assert.equal(bus.values.music, 0.61)
+  assert.equal(bus.values.master, 0.6)
+  assert.equal(c.overlay().selected, 'music')
 })
+
+test('拖动：dragDelta 累加 delta/200，不到 0.01 不动；到了 Volume -= dragDelta 再清零（:345-355）', () => {
+  const bus = fakeBus(START)
+  const c = createVolumeController(bus.port)
+  c.handleAction('increaseVolume', false, 0)
+  c.dragStart('master')
+  c.dragBy('master', 1, 10) // 1/200 = 0.005，不到 0.01
+  assert.equal(bus.values.master, 0.6)
+  c.dragBy('master', 1, 20) // 累计 0.01：向下拖（delta.Y > 0）= 减
+  assert.equal(bus.values.master, 0.59)
+  c.dragBy('master', -20, 30) // -0.1：向上拖 = 加
+  assert.equal(bus.values.master, 0.69)
+})
+
+test('dragStart 清零累加：上一次拖动剩下的零头不带进下一次', () => {
+  const bus = fakeBus(START)
+  const c = createVolumeController(bus.port)
+  c.handleAction('increaseVolume', false, 0)
+  c.dragStart('master')
+  c.dragBy('master', 1, 10)
+  c.dragStart('master')
+  c.dragBy('master', 1, 20)
+  assert.equal(bus.values.master, 0.6, '零头已在 dragStart 清掉，仍不到 0.01')
+})
+
+// ---------------------------------------------------------------------------------------------
+// 订阅：界面用它在任何状态变化后重读
+// ---------------------------------------------------------------------------------------------
+
+test('subscribe：显示、选中、收起、观察到外部变化时通知；取消订阅后不再通知', () => {
+  const bus = fakeBus(START)
+  const c = createVolumeController(bus.port)
+  let n = 0
+  const unsubscribe = c.subscribe(() => n++)
+  c.handleAction('increaseVolume', false, 0)
+  assert.ok(n >= 1, '出浮层通知')
+  const afterShow = n
+  c.selectMeter('music')
+  assert.ok(n > afterShow, '选中变化通知')
+  const afterSelect = n
+  c.tick(5000)
+  assert.ok(n > afterSelect, '收起通知')
+  const afterHide = n
+  bus.values.effect = 0.9
+  c.observeBus('effect', 0.9, 6000)
+  assert.ok(n > afterHide, '外部变化通知')
+  unsubscribe()
+  const frozen = n
+  c.handleAction('increaseVolume', false, 7000)
+  assert.equal(n, frozen)
+})
+
+// ---------------------------------------------------------------------------------------------
+// 浏览器滚轮 → 官方 ScrollDelta / IsPrecise
+// ---------------------------------------------------------------------------------------------
+
+test('wheelScrollDelta：一格鼠标滚轮（像素 ±100 / ±120，行模式 ±3）= ScrollDelta.Y ±1 级、非精确；向上滚（deltaY < 0）为正', () => {
+  assert.deepEqual(wheelScrollDelta(-100, 0), { scrollDeltaY: 1, isPrecise: false })
+  assert.deepEqual(wheelScrollDelta(100, 0), { scrollDeltaY: -1, isPrecise: false })
+  assert.deepEqual(wheelScrollDelta(-120, 0), { scrollDeltaY: 1, isPrecise: false }, 'Playwright page.mouse.wheel(0, 120) 与 Windows 原生一格 120 也折成一格')
+  assert.deepEqual(wheelScrollDelta(-250, 0), { scrollDeltaY: 3, isPrecise: false }, '一个事件里合并了好几格：按四舍五入的格数')
+  assert.deepEqual(wheelScrollDelta(-3, 1), { scrollDeltaY: 1, isPrecise: false }, 'Firefox 行模式：一格 3 行')
+  assert.deepEqual(wheelScrollDelta(1, 2), { scrollDeltaY: -1, isPrecise: false }, '页模式：一页按一格')
+})
+
+test('wheelScrollDelta：像素模式下不足一格的小量（触摸板）= 精确，按 deltaY / 100 折算', () => {
+  assert.deepEqual(wheelScrollDelta(-30, 0), { scrollDeltaY: 0.3, isPrecise: true })
+  assert.deepEqual(wheelScrollDelta(12, 0), { scrollDeltaY: -0.12, isPrecise: true })
+})
+
+test('wheelScrollDelta：0 与非有限值 = 0（GlobalScrollAdjustsVolume 的 ScrollDelta.Y == 0 不处理）', () => {
+  assert.equal(wheelScrollDelta(0, 0).scrollDeltaY, 0)
+  assert.equal(wheelScrollDelta(Number.NaN, 0).scrollDeltaY, 0)
+})
+
 
 // ---------------------------------------------------------------------------------------------
 // 端口观察（官方 ValueChanged → Show）
@@ -349,17 +455,6 @@ test('滚轮：ScrollDelta 为 0 不处理；隐藏时第一格只出浮层；�
   assert.equal(bus.values.master, 0.59)
 })
 
-test('settingsVolumeBus：经设置存储读写，不另存一份（静音写 0 时设置项真的是 0）', () => {
-  resetSettingsStoreForTest()
-  const c = createVolumeController(settingsVolumeBus())
-  assert.equal(getSetting(SETTINGS_SCHEMA.volumeMaster), 0.6)
-  c.handleAction('toggleMute', false, 0)
-  assert.equal(getSetting(SETTINGS_SCHEMA.volumeMaster), 0)
-  c.handleAction('toggleMute', false, 10)
-  assert.equal(getSetting(SETTINGS_SCHEMA.volumeMaster), 0.6)
-  resetSettingsStoreForTest()
-})
-
 test('decideWheelVolume：选歌页纯滚轮不调、Alt+滚轮调（OsuScrollContainer.cs:60-67）', () => {
   const base = { altKey: false, isPaused: false, locksVolume: true, scrollDeltaY: 1, isPrecise: false } as const
   assert.deepEqual(decideWheelVolume({ ...base, screen: 'select' }), { adjust: false })
@@ -380,4 +475,48 @@ test('decideWheelVolume：游玩屏照 shouldAllowGameplayScroll（暂停放行�
   assert.equal(decideWheelVolume({ ...base, altKey: true, isPaused: false, locksVolume: true }).adjust, true)
   assert.equal(decideWheelVolume({ ...base, altKey: false, isPaused: true, locksVolume: true }).adjust, true)
   assert.equal(decideWheelVolume({ ...base, altKey: false, isPaused: false, locksVolume: false }).adjust, true)
+})
+
+// ---------------------------------------------------------------------------------------------
+// 设置里的音量变化 → 控制器（官方 VolumeOverlay.cs:86-92：任一音量变化都 Show，包括设置页的滑块）
+// ---------------------------------------------------------------------------------------------
+
+test('observeVolumeSettings：设置页改任一条音量（滑块、其它代码）都让浮层出现；同值重写不出；取消后不再响应', () => {
+  resetSettingsStoreForTest()
+  const c = createVolumeController(settingsVolumeBus(), { setMuted: () => {} })
+  let clock = 100
+  const stop = observeVolumeSettings(c, () => clock)
+  assert.equal(c.overlay().visible, false)
+
+  setSetting(SETTINGS_SCHEMA.volumeMusic, 0.6) // 与默认值相同
+  assert.equal(c.overlay().visible, false, '同值不出')
+
+  setSetting(SETTINGS_SCHEMA.volumeMusic, 0.4)
+  assert.equal(c.overlay().visible, true)
+  assert.equal(c.overlay().hideAtMs, 100 + OFFICIAL.hideDelayMs)
+
+  clock = 5000
+  c.tick(5000)
+  assert.equal(c.overlay().visible, false)
+  setSetting(SETTINGS_SCHEMA.volumeEffect, 0.9)
+  assert.equal(c.overlay().visible, true, '三条都观察')
+
+  stop()
+  c.tick(9000)
+  setSetting(SETTINGS_SCHEMA.volumeMaster, 0.1)
+  assert.equal(c.overlay().visible, false, '取消之后不再响应')
+  resetSettingsStoreForTest()
+})
+
+test('observeVolumeSettings：键盘调音量写进设置后，回声不让已经收起的浮层重新出现', () => {
+  resetSettingsStoreForTest()
+  const c = createVolumeController(settingsVolumeBus(), { setMuted: () => {} })
+  const stop = observeVolumeSettings(c, () => 100)
+  c.handleAction('increaseVolume', false, 0) // 出浮层
+  c.handleAction('increaseVolume', false, 10) // 改音量：写设置、设置通知回控制器
+  c.tick(5000)
+  assert.equal(c.overlay().visible, false)
+  assert.equal(getSetting(SETTINGS_SCHEMA.volumeMaster), 0.61)
+  stop()
+  resetSettingsStoreForTest()
 })

@@ -1,25 +1,31 @@
-// 32b 号票：设置变更提示（OSD）——官方 `osu.Game/Overlays/OSD/OnScreenDisplay.cs` +
-// `TrackedSettingToast.cs`（`$OW_REF_ROOT/osu` @ `pinned-b11b274d`）：任意一个在
-// `OsuConfigManager.CreateTrackedSettings()` 白名单里的设置改变时，弹一条 toast 提示。本仓白名单
+// 设置变更提示（OSD）——官方 `osu.Game/Overlays/OnScreenDisplay.cs`（提示条的容器与时序）+
+// `osu.Game/Overlays/OSD/TrackedSettingToast.cs`、`Toast.cs`（提示条本身）（`$OW_REF_ROOT/osu` @ `pinned-b11b274d`）：
+// 任意一个在 `OsuConfigManager.CreateTrackedSettings()` 白名单里的设置改变时，弹一条提示。本仓白名单
 // 的本地等价物是 `TRACKED_SETTING_KEYS`（`schema.ts` 头注释"已核对源码"），本文件订阅这份列表里
 // 每一个键的变更。
 //
-// 38f 第一阶段（DEBTS D147、D303 的提示条部分）：
+// 32b：补上这个缺口（`.scratch/rebuild/issues/32b-settings-reach-the-game.md` 现状表第 4 行）。
+// 38f（DEBTS D147、D303 的提示条部分，审查裁定 6）：
 //   · 通道是单槽：同一时刻只有一条，新的替换旧的，不论是哪一个设置（OnScreenDisplay.cs:92-96 `box.Child = toast`）。
-//   · 时序：最后一次 show 之后保持 500 ms，再 1500 ms 淡出（:103-123）。状态机给出 shown / fading / hidden，界面第二阶段接。
+//     官方 `displayTrackedSettingChange` 是 `Scheduler.AddOnce(Display, toast)`（:98）：同一帧里多次变更只留最后一条；
+//     单槽的 `show` 同步覆盖，同一个事件循环里连改几次，界面渲染的就是最后那一条，等价。
+//   · 独立的 OSD 通道，不进通知托盘（官方的 OSD 与通知面板是两个东西；通知是 `NotificationOverlay`）。界面是
+//     `src/shell/OnScreenDisplay.svelte`，读本文件的 `osdChannel`。
+//   · 时序：最后一次 show 之后保持 500 ms，再 1500 ms 淡出（:103-123）。
 //   · 按值去重：官方 `TrackedSetting` 只在 ValueChanged 时触发、启动时不触发（framework TrackedSetting.cs:37-42）；
 //     本仓 store 的写入对同值也会通知，所以这里自己比对。
-//   · 快捷键提示：官方 ExtraText（OsuConfigManager.cs:258-285 的 shortcut），按 keybinds 的当前绑定现算。
-//   · 输出端：仍进通知托盘，用固定 id 让托盘里只有一条（`pushInfo` 的 id 选项，notifications.ts:336-347 原地替换）。
-//     32b 的 spec 依赖托盘里的 "FPS 表" 文字（tests/32b-settings-reach-game.spec.ts:303-305），所以输出端不换。
+//   · 快捷键提示：官方 ExtraText（OsuConfigManager.cs:258-285 的 shortcut），按 keybinds 的当前绑定现算；
+//     帧率上限的 "Ctrl+F7" 是框架固定文字（FrameworkConfigManager.cs:62）。
+//   · 灯：bool 一个灯、亮 = 真；enum 每个值一个灯、只亮当前值（TrackedSettingToast.cs:66-77）。
+//   · 音乐热键的提示（`MusicActionToast`，MusicKeyBindingHandler.cs:83-97）走同一个通道：`describeMusicToast`。
 //
-// 38f 不改 App.svelte：`startTrackedSettingToasts()` 的签名与调用方式不变。
+// 声音（`UI/osd-on`、`osd-off`、`osd-change`，TrackedSettingToast.cs:104-131）样本属于 `osu-resources`，归 44（D401），这里不播。
 
 import { SETTINGS_SCHEMA, TRACKED_SETTING_KEYS, type SettingKey, type SettingDefinition } from './schema.ts'
 import { getSetting, subscribeSetting } from './store.ts'
-import { pushInfo } from '../shell/notifications.ts'
 import { resolveGlobalBindings, type GlobalCategory, type GlobalShortcutOverrides, type Slot } from './keybinds.ts'
 import { formatSlot } from './keybindEditorLogic.ts'
+import { MUSIC_TOAST_TEXT, MUSIC_TOAST_TITLE, type MusicAction, type MusicToast } from '../shell/musicHotkeys.ts'
 
 /** 人类可读的展示名——只用于 toast 文案，不参与任何存储/逻辑判定，因此不违反
  *  「设置键一律经常量访问」（那条约束管的是访问设置*值*的字符串键，不是展示文案）。 */
@@ -36,7 +42,8 @@ const DISPLAY_NAMES: Partial<Record<SettingKey, string>> = {
 }
 
 /** 枚举型设置值的展示文案——与设置页下拉框（`SettingsScreen.svelte` 的
- *  `settings-hud-visibility-mode`）的 `<option>` 文案保持一致，避免原始英文枚举值泄漏给玩家。 */
+ *  `settings-hud-visibility-mode`）的 `<option>` 文案保持一致，避免原始英文枚举值泄漏给玩家。
+ *  键的书写顺序就是枚举的声明顺序（灯的顺序用它）。 */
 const ENUM_VALUE_LABELS: Partial<Record<SettingKey, Record<string, string>>> = {
   hudVisibilityMode: {
     always: '总是显示',
@@ -60,12 +67,25 @@ const SHORTCUT_ACTIONS: Partial<Record<SettingKey, { readonly category: GlobalCa
   gameplayLeaderboardEnabled: { category: 'inGame', action: 'toggleInGameLeaderboard' },
 }
 
+/** 框架固定热键的提示文字（不进改键表）：`FrameworkConfigManager.cs:62` 的 shortcut。 */
+const FIXED_SHORTCUTS: Partial<Record<SettingKey, string>> = {
+  frameSync: 'Ctrl+F7',
+}
+
 function formatValue(key: SettingKey, value: unknown): string {
   if (typeof value === 'boolean') return value ? '开' : '关'
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : (value * 100).toFixed(0) + '%'
   const enumLabels = ENUM_VALUE_LABELS[key]
   if (enumLabels && typeof value === 'string' && value in enumLabels) return enumLabels[value]!
   return String(value)
+}
+
+/** 灯：bool 一个；枚举每个值一个；其它没有灯（官方 TrackedSettingToast.cs:66-77，optionCount 为 0）。 */
+function lightsFor(key: SettingKey, value: unknown): readonly boolean[] {
+  if (typeof value === 'boolean') return [value]
+  const enumLabels = ENUM_VALUE_LABELS[key]
+  if (enumLabels && typeof value === 'string') return Object.keys(enumLabels).map((v) => v === value)
+  return []
 }
 
 /** 一个动作当前的绑定文字（多个槽位用 " / " 连接，空槽跳过）；没有绑定返回空串。 */
@@ -80,6 +100,8 @@ function bindingText(overrides: GlobalShortcutOverrides, category: GlobalCategor
 /** 追踪集某个设置的快捷键提示（按当前绑定现算，改键后随之变）。入参是 schema 里的定义对象，不是字符串键。 */
 export function shortcutFor(def: SettingDefinition<unknown>, overrides: GlobalShortcutOverrides): string {
   const key = def.key as SettingKey
+  const fixed = FIXED_SHORTCUTS[key]
+  if (fixed !== undefined) return fixed
   if (key === SETTINGS_SCHEMA.hudVisibilityMode.key) {
     const toggle = bindingText(overrides, 'inGame', 'toggleInGameInterface')
     const hold = bindingText(overrides, 'inGame', 'holdForHud')
@@ -92,11 +114,13 @@ export function shortcutFor(def: SettingDefinition<unknown>, overrides: GlobalSh
   return ref ? bindingText(overrides, ref.category, ref.action) : ''
 }
 
-/** 一条提示的内容（展示名、值、快捷键提示）。 */
+/** 一条提示的内容（展示名、值、快捷键提示、灯）。 */
 export interface OsdToast {
   readonly description: string
   readonly value: string
   readonly shortcut: string
+  /** 每个灯亮不亮；空数组 = 没有灯（官方 optionCount 为 0，值的文字居中）。 */
+  readonly lights: readonly boolean[]
 }
 
 /** 追踪集某个设置改成 `value` 时的提示内容（纯函数）。入参是 schema 里的定义对象。 */
@@ -106,6 +130,17 @@ export function describeTrackedSetting(def: SettingDefinition<unknown>, value: u
     description: DISPLAY_NAMES[key] ?? key,
     value: formatValue(key, value),
     shortcut: shortcutFor(def, overrides),
+    lights: lightsFor(key, value),
+  }
+}
+
+/** 音乐热键成功时的提示（官方 `MusicActionToast`：标题 ToastStrings.MusicPlayback，快捷键提示 = 该动作的全部绑定，MusicKeyBindingHandler.cs:83-97）。 */
+export function describeMusicToast(action: MusicAction, result: MusicToast, overrides: GlobalShortcutOverrides): OsdToast {
+  return {
+    description: MUSIC_TOAST_TITLE,
+    value: MUSIC_TOAST_TEXT[result],
+    shortcut: bindingText(overrides, 'audioControl', action),
+    lights: [],
   }
 }
 
@@ -115,55 +150,81 @@ export const OSD_FADE_MS = 1500
 
 export type OsdPhase = 'hidden' | 'shown' | 'fading'
 
+/** 最近一次 show：序号是第几次（界面据此在「同一条内容再显示」时也重启动画）。 */
+export interface OsdShown {
+  readonly toast: OsdToast
+  readonly shownAtMs: number
+  readonly seq: number
+}
+
 export interface OsdChannel {
   /** 替换当前的提示（单槽），并重新计时。 */
   show(toast: OsdToast, nowMs: number): void
   phase(nowMs: number): OsdPhase
   /** 当前应显示的提示；已经淡出完毕返回 null。 */
   current(nowMs: number): OsdToast | null
+  /** 最近一次 show（不管淡出完没完）；从没 show 过是 null。 */
+  latest(): OsdShown | null
+  /** 每次 show 之后通知。返回取消订阅。 */
+  subscribe(listener: () => void): () => void
 }
 
 export function createOsdChannel(): OsdChannel {
-  let toast: OsdToast | null = null
-  let shownAtMs = 0
+  let last: OsdShown | null = null
+  let seq = 0
+  const listeners = new Set<() => void>()
   function phaseAt(nowMs: number): OsdPhase {
-    if (toast === null) return 'hidden'
-    const elapsed = nowMs - shownAtMs
+    if (last === null) return 'hidden'
+    const elapsed = nowMs - last.shownAtMs
     if (elapsed < OSD_HOLD_MS) return 'shown'
     if (elapsed < OSD_HOLD_MS + OSD_FADE_MS) return 'fading'
     return 'hidden'
   }
   return {
-    show(next, nowMs) {
-      toast = next
-      shownAtMs = nowMs
+    show(toast, nowMs) {
+      seq += 1
+      last = { toast, shownAtMs: nowMs, seq }
+      for (const listener of listeners) listener()
     },
     phase: phaseAt,
     current(nowMs) {
-      return phaseAt(nowMs) === 'hidden' ? null : toast
+      return phaseAt(nowMs) === 'hidden' ? null : (last?.toast ?? null)
+    },
+    latest() {
+      return last
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 }
 
-/** 应用级的单槽通道（界面第二阶段读它）。 */
+/** 应用级的单槽通道（`OnScreenDisplay.svelte` 读它；音乐热键等其它提示也往里 show）。 */
 export const osdChannel: OsdChannel = createOsdChannel()
-
-/** 托盘里这条提示的固定 id：同一个通道只占托盘里的一条。 */
-const OSD_NOTIFICATION_ID = 'settings-osd'
-/** 托盘里的收起时长（现状，保持 3000 ms）。 */
-const TRAY_AUTO_DISMISS_MS = 3000
 
 export interface TrackedSettingToastsHandle {
   detach(): void
 }
 
-function nowMs(): number {
+export interface TrackedSettingToastsOptions {
+  /** 往哪个通道 show；默认应用级的 `osdChannel`（单测注入自己的）。 */
+  readonly channel?: OsdChannel
+  /** 取当前时刻（毫秒）；默认 `performance.now()`。 */
+  readonly now?: () => number
+}
+
+function defaultNow(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now()
 }
 
 /** 只应该被应用启动壳层（`App.svelte`）调用一次——与 `audioSettingsBridge.ts` 同一惯例，
  *  不做单例守卫，理由同该文件头注释（测试需要能反复 `start`/`detach`）。 */
-export function startTrackedSettingToasts(): TrackedSettingToastsHandle {
+export function startTrackedSettingToasts(options: TrackedSettingToastsOptions = {}): TrackedSettingToastsHandle {
+  const channel = options.channel ?? osdChannel
+  const now = options.now ?? defaultNow
   const unsubscribers = TRACKED_SETTING_KEYS.map((key) => {
     // 遍历 `TRACKED_SETTING_KEYS`（`SettingKey` 的一个子集数组）时，`SETTINGS_SCHEMA[key]` 的类型
     // 是"每个具体键各自的 `SettingDefinition<T>`"组成的联合，TS 没法把它收窄回某个单一的 `T`——
@@ -175,9 +236,7 @@ export function startTrackedSettingToasts(): TrackedSettingToastsHandle {
     return subscribeSetting(def, (value) => {
       if (value === last) return
       last = value
-      const toast = describeTrackedSetting(def, value, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
-      osdChannel.show(toast, nowMs())
-      pushInfo(`${toast.description}：${toast.value}`, { id: OSD_NOTIFICATION_ID, autoDismissMs: TRAY_AUTO_DISMISS_MS })
+      channel.show(describeTrackedSetting(def, value, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)), now())
     })
   })
   return {

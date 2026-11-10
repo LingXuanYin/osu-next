@@ -49,15 +49,25 @@ function recorder(result: (action: string) => boolean = () => true) {
 
 const SEARCH_BOX = { tagName: 'INPUT', type: 'search' } as const
 
-test('分发表：每个动作一条、不重复，且都在默认键表里登记过（分类一致）', () => {
+test('分发表：每个动作一条、不重复；改键表里的动作都在默认键表里登记过（分类一致）；框架动作的键写死不进改键表', () => {
   const names = GLOBAL_ACTION_RULES.map((r) => r.action)
   assert.equal(new Set(names).size, names.length, '动作不得重复')
   const defaults = allGlobalDefaults()
   for (const rule of GLOBAL_ACTION_RULES) {
     const entry = defaults.find((d) => d.action === rule.action)
+    if (rule.category === 'framework') {
+      assert.equal(entry, undefined, `${rule.action} 是框架动作，不在改键表里`)
+      continue
+    }
     assert.ok(entry, `${rule.action} 必须在 keybinds.ts 的默认键表里`)
     assert.equal(entry.category, rule.category, `${rule.action} 的分类`)
   }
+})
+
+test('分发顺序：框架动作最先（FrameworkActionContainer.Prioritised），然后 general → audioControl → overlays（GlobalActionContainer.cs:35-45）', () => {
+  const order = ['framework', 'general', 'audioControl', 'overlays']
+  const categories = GLOBAL_ACTION_RULES.map((r) => order.indexOf(r.category))
+  assert.deepEqual(categories, [...categories].sort((a, b) => a - b))
 })
 
 test('分发表不含皮肤三条（leader 裁定：本票不做，等多皮肤库）', () => {
@@ -74,6 +84,10 @@ test('默认键：Alt+↑ 调大音量，Alt+Left/Right 切条，Ctrl+F4 静音�
     ['arrowright', ['alt', 'arrowright'], 'nextVolumeMeter'],
     ['f4', ['control', 'f4'], 'toggleMute'],
     ['f12', ['f12'], 'takeScreenshot'],
+    ['t', ['control', 't'], 'toggleToolbar'],
+    ['o', ['control', 'o'], 'toggleSettings'],
+    ['f10', ['f10'], 'toggleGameplayMouseButtons'],
+    ['f7', ['control', 'f7'], 'cycleFrameSync'],
     ['n', ['control', 'n'], 'toggleNotifications'],
     ['f1', ['f1'], 'musicPrev'],
     ['f5', ['f5'], 'musicNext'],
@@ -113,9 +127,42 @@ test('按键重复：音量增减照常分发；静音、切条、切歌、截�
   assert.deepEqual(calls, ['increaseVolume'])
 })
 
-test('未就绪（intro 未完成）时什么都不分发（OsuGame.cs:1602）', () => {
+test('未就绪（intro 未完成）：只挡 OsuGame.OnPressed 里 `introScreen == null` 之后的动作；音量增减在它之前，照常（OsuGame.cs:1592-1602）', () => {
   const { calls, handlers } = recorder()
-  assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'arrowup']), ctxWith({}, false), handlers), false)
+  assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'arrowup']), ctxWith({}, false), handlers), true, 'Alt+↑ 在 intro 门之前')
+  assert.equal(dispatchGlobalKey(press('arrowdown', ['alt', 'arrowdown']), ctxWith({}, false), handlers), true)
+  assert.deepEqual(calls, ['increaseVolume', 'decreaseVolume'])
+  calls.length = 0
+  for (const [physical, pressed] of [
+    ['f4', ['control', 'f4']],
+    ['arrowleft', ['alt', 'arrowleft']],
+    ['arrowright', ['alt', 'arrowright']],
+    ['f10', ['f10']],
+  ] as Array<[PhysicalKey, PhysicalKey[]]>) {
+    assert.equal(dispatchGlobalKey(press(physical, pressed), ctxWith({}, false), handlers), false, `${pressed.join('+')} 在 intro 门之后，未就绪不处理`)
+  }
+  assert.deepEqual(calls, [])
+})
+
+test('未就绪时：工具栏按钮的热键、截图、音乐热键、框架热键不归 OsuGame.OnPressed 的 intro 门管（它们在别的处理器里）', () => {
+  const { calls, handlers } = recorder()
+  for (const [physical, pressed] of [
+    ['f12', ['f12']],
+    ['f5', ['f5']],
+    ['f7', ['control', 'f7']],
+  ] as Array<[PhysicalKey, PhysicalKey[]]>) {
+    assert.equal(dispatchGlobalKey(press(physical, pressed), ctxWith({}, false), handlers), true, pressed.join('+'))
+  }
+  assert.deepEqual(calls, ['takeScreenshot', 'musicNext', 'cycleFrameSync'])
+})
+
+test('Ctrl+F7（框架 CycleFrameSync）键写死：改键表里的覆盖碰不到它；Ctrl+Alt+F7（CycleExecutionMode）不命中', () => {
+  const { calls, handlers } = recorder()
+  const overrides = { [globalOverrideKey('general', 'takeScreenshot')]: [chord('control', 'f7')] } as GlobalShortcutOverrides
+  assert.equal(dispatchGlobalKey(press('f7', ['control', 'f7']), ctxWith(overrides), handlers), true)
+  assert.deepEqual(calls, ['cycleFrameSync'], '框架动作先于改键表里的动作，处理了就不再往下')
+  calls.length = 0
+  assert.equal(dispatchGlobalKey(press('f7', ['control', 'alt', 'f7']), ctxWith(), handlers), false)
   assert.deepEqual(calls, [])
 })
 
