@@ -1,6 +1,6 @@
 # 46h：结算页的统计项照官方 StatisticDisplay、HitResultStatistic 与游玩日期（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**46g**（同改 `src/screens/Results.svelte`）。**性质**：观感 parity（结构）。**起因**：46g 第二阶段审查（2026-10-28，leader；DEBTS **D322**）。
 
@@ -69,7 +69,7 @@
 
 ## 第一阶段审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里，要点记在这里；证据在 `lane/46h` 工作树的 `.tmp/46h/evidence/seg1/`。中途中断，第一个实现方停在删旧样式那一步，换了一个新的实现方从 `progress.txt` 接着做。代码由 leader 按路径提交在 `lane/46h`（`e03ba6f9`）。没开浏览器，新 spec 没跑。
+实现方的报告写在返回文本里，要点记在这里；证据在 `lane/46h` 工作树的 `.tmp/46h/evidence/seg1/`。中途中断，第一个实现方停在删旧样式那一步，换了一个新的实现方从 `progress.txt` 接着做。代码由 leader 按路径提交在 `lane/46h`（`1cc66a98`）。没开浏览器，新 spec 没跑。
 
 **leader 复核**
 - 直接：逐文件重跑单测，`statisticGrid` 13/13、`resultsBreakdown` 14/14。
@@ -106,7 +106,7 @@
 
 ## 修复轮 A 审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里；证据在 `lane/46h` 工作树的 `.tmp/46h/evidence/fix-a/`。代码由 leader 按路径提交在 `lane/46h`（`ca368195`）。没开浏览器。
+实现方的报告写在返回文本里；证据在 `lane/46h` 工作树的 `.tmp/46h/evidence/fix-a/`。代码由 leader 按路径提交在 `lane/46h`（`4cd076de`）。没开浏览器。
 
 **leader 复核**
 - 直接：逐文件重跑单测，`statisticGrid` 15/15、`resultsBreakdown` 15/15。
@@ -129,7 +129,7 @@
 
 ## 修复轮 B 审查（2026-10-29，leader）
 
-- 接受，提交为 `lane/46h` `ef302eac`。证据在该工作树 `.tmp/46h/evidence/fix-b/`。
+- 接受，提交为 `lane/46h` `4debec40`。证据在该工作树 `.tmp/46h/evidence/fix-b/`。
 - 读 diff：
   - `SongSelect.svelte` 只加两行：`onWatch` 的类型、`handleWatch` 传 `record.playedAt`。
   - `App.svelte`：`lastPlay` 记 `playedAt`。实况局在 `handleFinish` 取的那一刻，与落库同一个值。看回放取 `onWatch` 带来的那个。结算页「回放」再看时，把 `lastPlay` 记的值传给 `handleWatch`。
@@ -144,13 +144,13 @@
 
 ## 第二阶段派发（2026-11-02，leader）
 
-- 工作树从分支重建，集成分支 `<pruned>` 并进 `lane/46h`，得到 `3ce1cffa`。冲突一处，在 `App.svelte` 结算页的挂载处：保留本票的 `playedAt={screen.playedAt}`，三个回调用集成分支（10c）带 `.catch(ignoreReportedStorageFailure)` 的写法。
-- 派发前检查链在 `3ce1cffa` 上跑过：退出 0，单测 5621/5621，svelte-check 0 错误。
+- 工作树从分支重建，集成分支 `<pruned>` 并进 `lane/46h`，得到 `92946a45`。冲突一处，在 `App.svelte` 结算页的挂载处：保留本票的 `playedAt={screen.playedAt}`，三个回调用集成分支（10c）带 `.catch(ignoreReportedStorageFailure)` 的写法。
+- 派发前检查链在 `92946a45` 上跑过：退出 0，单测 5621/5621，svelte-check 0 错误。
 - 04:42Z 派出，haiku max，按 [brief](../lane-reports-2026-10-01/46-impeccable/46h/seg2-brief.md)。回归对照用的集成分支提交是 `<pruned>`；端口 42670，拔线副本 42671 起。每批浏览器运行开跑前读一次可用内存，不低于 4 GB 才开。
 
 ## 第二阶段中断（2026-11-02，leader）
 
-所有者暂停项目，leader 在 05:3xZ 停掉实现方，留下的进程按 PID 收掉。WIP 在 `lane/46h` = `218df9eb`（已推远端），没审、没并；提交说明写了停在哪，证据在那条分支的 `46-impeccable/46h/seg2/`。恢复时先看[停工交接](../../handoff-2026-11-02/README.md)：本票是 leader 审查时开的，先过 `/triage`。
+所有者暂停项目，leader 在 05:3xZ 停掉实现方，留下的进程按 PID 收掉。WIP 在 `lane/46h` = `81c01d43`（已推远端），没审、没并；提交说明写了停在哪，证据在那条分支的 `46-impeccable/46h/seg2/`。恢复时先看[停工交接](../../handoff-2026-11-02/README.md)：本票是 leader 审查时开的，先过 `/triage`。
 
 ## Comments
 
@@ -168,7 +168,7 @@
 
 **Current behavior:**
 - 集成分支：成绩面板下是一列「标题 数值」的行（分数、准确率、最大连击带 `x` 后缀、判定次数写成「已判 / 总数」）；各判定的计数在成绩卡下方另一个「判定明细」面板里，每行一条进度条加百分比（`results-breakdown*` 系列 data-testid）；没有游玩日期。`StatisticDisplay` 组件、`statisticGrid` 都不存在；旧的计数格式化函数 `formatStatisticCount` 仍在结算页使用，没有引用的是 lane/46h 上（那里已删除）。
-- `lane/46h` = 218df9eb，未并入集成分支。lane 上已有：
+- `lane/46h` = 81c01d43，未并入集成分支。lane 上已有：
   - 新组件 `StatisticDisplay` 与纯函数 `statisticGrid`（三行划分、满数标签、淡入时刻；单测 15 条）；
   - 最大连击写成「N/满数」（去掉 `x`，`/N` 中间不带空格，照 `CounterStatistic.cs`），最大连击等于可达连击且可达连击大于 0 时显示 PERFECT 标记（「大于 0」是 lane 上多出来的守卫，官方没有，按 Desired behavior 第 4 条要去掉）；
   - 可达连击为 0 时，lane 把最大连击的满数当作「没有满数」，只显示数字、整段「/满数」不显示；官方不这样（见 Desired behavior 第 3 条），要改；
@@ -233,3 +233,5 @@
 注：界面的活用 impeccable（所有者规则）
 
 承接 DEBTS：D322
+
+- 2026-11-10 leader 关票：并入集成分支 `bef16e1b`。验收全过：四模式端到端 9/9、回归 46e/46g/results-screen 等 84 过（唯一红为 46g 选择器，已随网格改名后 21/21）；视觉三轮（1280×720 与 1920×1080，四模式）；impeccable 一条 gradient-text 保留，依据 ComboStatistic.cs:65；npm run check 5793/5793。拔线由先红后绿满足（PERFECT 中线差先红 4.5 px）。
