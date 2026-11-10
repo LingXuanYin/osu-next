@@ -9,6 +9,7 @@
 
 import { SAMPLE_EXTENSIONS } from '../../audio/sampleResolution.ts'
 import { audioMimeForExtension, bytesToDataUri, imageMimeForExtension } from './dataUri.ts'
+import { shouldConvertToGreyscale } from '../legacyGreyscale.ts'
 import { IMAGE_EXTENSIONS, LEGACY_TEXTURE_CANDIDATES } from './legacyNames.ts'
 import { parseFloatStrict, type LegacyColour } from '../ini/legacyIniShared.ts'
 import type { LegacySkinConfig, LegacySkinFontsConfig, LegacySkinGeneralConfig } from '../ini/legacySkinDecoder.ts'
@@ -88,6 +89,8 @@ interface FileHit {
   bytes: Uint8Array
   extension: string
   scale: number
+  /** 命中的那个文件的名字（不含扩展名，含 `@2x` 后缀，小写）：官方 `LegacyTextureLoaderStore` 按它判断要不要转灰阶（39j）。 */
+  loadName: string
 }
 
 export class LegacySkinLayer {
@@ -103,6 +106,8 @@ export class LegacySkinLayer {
   /** 与 `#textureCache` 同一次 `getTextureUrl` 调用写入——键相同，只在命中时写入（未命中的元素
    *  没有"scale"这个概念，`getTextureScale` 对这类键恒返回 `undefined`）。 */
   #textureScaleCache = new Map<string, number>()
+  /** 39j：与 `#textureCache` 同一次 `getTextureUrl` 写入——命中的文件在官方灰阶名单里（`legacyGreyscale.ts`）才记 `true`。 */
+  #textureGreyscaleCache = new Map<string, boolean>()
   #sampleCache = new Map<string, string | null>()
   /** 官方 `LegacySkin.ManiaConfigurations`（`LegacySkin.cs:136-139` 的 `lookupForMania`）——
    *  按 `TotalColumns` 缓存"现造的默认配置"，同一个 `keys` 两次查询必须拿到同一个对象，
@@ -143,11 +148,21 @@ export class LegacySkinLayer {
       if (hit) {
         url = bytesToDataUri(hit.bytes, imageMimeForExtension(hit.extension))
         this.#textureScaleCache.set(key, hit.scale)
+        this.#textureGreyscaleCache.set(key, shouldConvertToGreyscale(hit.loadName))
         break
       }
     }
     this.#textureCache.set(key, url)
     return url
+  }
+
+  /** 39j：`getTextureUrl` 命中的那个文件，载入时要不要转灰阶——官方 `LegacyTextureLoaderStore`（`LegacyTextureLoaderStore.cs:64-76`）按文件名比较，
+   *  名单四个名字（含 `@2x`），带帧序号的不转。解码与转换由取这张贴图的渲染桥做（`getTextureUrl` 的 URL 是原文件，这里只回答「要不要转」）。
+   *  没命中、没调用过 `getTextureUrl` 时返回 `false`。 */
+  getTextureGreyscale(elementName: string): boolean {
+    const key = elementName.trim().toLowerCase()
+    if (!this.#textureCache.has(key)) this.getTextureUrl(elementName)
+    return this.#textureGreyscaleCache.get(key) ?? false
   }
 
   /** 39c 修复轮 3：`getTextureUrl` 命中的那张贴图是不是 `@2x`——`LegacySkin.cs:568-578` 的
@@ -170,7 +185,7 @@ export class LegacySkinLayer {
     for (const { suffix, scale } of suffixes) {
       for (const ext of IMAGE_EXTENSIONS) {
         const bytes = this.#byBasename.get(`${base}${suffix}.${ext}`.toLowerCase())
-        if (bytes) return { bytes, extension: ext, scale }
+        if (bytes) return { bytes, extension: ext, scale, loadName: `${base}${suffix}` }
       }
     }
     return null

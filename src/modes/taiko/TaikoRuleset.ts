@@ -39,7 +39,7 @@ import { TaikoScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { TaikoHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
-import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
+import type { LoadBeatmapOptions, HitSamplePlayback, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
 import { TaikoScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
 import { JudgementStack } from '../judgementStack.ts'
 import {
@@ -54,6 +54,8 @@ import {
 
 export type TaikoAction = 'centreLeft' | 'centreRight' | 'rimLeft' | 'rimRight'
 
+/** 39j：旧版摇铃的完成音（`LegacySwell.cs:109`）。 */
+const SWELL_CLEAR_SAMPLE: HitSamplePlayback = { name: 'spinner-osu', normalSet: 'normal', index: 0, volume: 100, filename: '', lookupNames: ['spinner-osu'] }
 export interface TaikoInputEvent {
   readonly type: 'press' | 'release'
   readonly action: TaikoAction
@@ -232,6 +234,11 @@ export class TaikoRuleset implements ModeRuleset {
   private judgementStack = new JudgementStack()
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
+  /**
+   * 39j：摇铃打满时是否发完成音 `spinner-osu`（官方 `LegacySwell.cs:109`、`:171-178`，只有导入皮肤走旧版摇铃时才有）。渲染器知道皮肤走哪条路，每帧写进来；默认关（内置摇铃没有这个音）。
+   * 它是普通 `SampleInfo`，不是 `HitSampleInfo`：不套 taiko 前缀，`lookupNames` 就是 `spinner-osu`，沿整条皮肤链找（谱面自带的也算，所以不标 `skinOnly`）。
+   */
+  legacySwellClearSound = false
   /** 25e 段 0：输入事件监听器（视觉用）——见 `types.ts` `RulesetInputListener` 文档。 */
   private inputListener: RulesetInputListener | null = null
   /** `GameplaySampleTriggerSource` 的缓存游标（`src/audio/mostValidObject.ts`）——taiko 只有一个
@@ -898,6 +905,8 @@ export class TaikoRuleset implements ModeRuleset {
         // 判定的快照，`seekTo()` 用 `recomputeSwellProgress` 从 `pressLog` 整体重新推导。
       },
     )
+    // 39j：旧版摇铃打满时的完成音（`LegacySwell.cs:171-178`，进入 Hit 状态时响一次）。
+    if (success && this.legacySwellClearSound) this.soundListener?.({ kind: 'oneshot', samples: [SWELL_CLEAR_SAMPLE], position: 0.5 })
   }
 
   /** 26c 号票：见 `OsuRuleset.deliveryKeyMs` 同名方法注释——运行时单调不减的"投递键"，用于取代

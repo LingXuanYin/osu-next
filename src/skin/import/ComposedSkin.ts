@@ -199,6 +199,17 @@ export class ComposedSkin implements SkinSource {
     return this.#base.getTextureScale?.(elementName)
   }
 
+  /** 39j：`SkinSource.getTextureGreyscale?` 的合成实现——与 `getTextureUrl` 同一条优先级链：谁给出了这张贴图，就看谁命中的那个文件。 */
+  getTextureGreyscale(elementName: string): boolean {
+    if (this.#switches.beatmapSkins && this.#beatmapLayer && this.#beatmapLayer.getTextureUrl(elementName) !== null) {
+      return this.#beatmapLayer.getTextureGreyscale(elementName)
+    }
+    if (this.#userLayer && this.#userLayer.getTextureUrl(elementName) !== null) {
+      return this.#userLayer.getTextureGreyscale(elementName)
+    }
+    return false
+  }
+
   /** 39c 修复轮 3：`SkinSource.getAnimationFrameUrls?` 的合成实现——同一条优先级链，但语义是
    *  "第一个给出非空答案的层赢"（空数组 = 这一层没有帧序列，不是"这一层的确定答案是没有"，
    *  要继续问下一层——与 `getTextureUrl`/`getComboColour` 的"`null`/`undefined` 才问下一层"是
