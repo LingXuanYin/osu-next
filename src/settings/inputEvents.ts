@@ -38,6 +38,7 @@ const CODE_TO_PHYSICAL: Readonly<Record<string, PhysicalKey>> = {
   ShiftLeft: 'shift',
   ShiftRight: 'shift',
   Home: 'home',
+  End: 'end',
   MediaTrackPrevious: 'mediatrackprevious',
   MediaTrackNext: 'mediatracknext',
   MediaPlayPause: 'mediaplaypause',

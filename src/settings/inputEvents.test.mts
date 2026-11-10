@@ -17,6 +17,8 @@ test('physicalKeyFromKeyboardEvent：特殊键与命名映射', () => {
   assert.equal(physicalKeyFromKeyboardEvent({ code: 'NumpadEnter' }), 'numpadenter')
   assert.equal(physicalKeyFromKeyboardEvent({ code: 'Space' }), 'space')
   assert.equal(physicalKeyFromKeyboardEvent({ code: 'ArrowLeft' }), 'arrowleft')
+  assert.equal(physicalKeyFromKeyboardEvent({ code: 'Home' }), 'home')
+  assert.equal(physicalKeyFromKeyboardEvent({ code: 'End' }), 'end')
 })
 
 test('physicalKeyFromKeyboardEvent：左右修饰键归一到同一个不分侧的物理键', () => {

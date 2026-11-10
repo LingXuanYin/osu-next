@@ -19,15 +19,19 @@
 //
 // **范围缩减**：`Velocity` 官方还会被诸如 Mirror 之类的 mod 调整——本票没有接 mod，`Velocity`
 // 恒等于 `beatmap.difficulty.sliderMultiplier`（官方 `DrawableScrollingRuleset.load()` 本身就是
-// 这么设的，不是简化，是官方在无 mod 时的实际取值）。用户可调的 `TimeRange`（滚动速度设置）在
-// 本票也没有设置面板可接，取一个固定默认值（`DEFAULT_TIME_RANGE_MS`），后续设置面板落地时替换
-// 成真正的用户偏好即可，不影响本模块其余部分。
+// 这么设的，不是简化，是官方在无 mod 时的实际取值）。
+//
+// **时间跨度（`TimeRange`）不在本文件里定**（20b B 段）：它由设置里的滚动速度、倍速与判定线位置换算，
+// 公式在 `scrollSpeed.ts`（`actualTimeRangeMs`，官方 `DrawableManiaRuleset.cs:168-176`）。渲染器每帧算出来，
+// 变了就调 `setTimeRange`——官方的 `TimeRange` 也是每帧读当前值的可变量，不是构造时定死的。
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { getLastObjectTime } from '../../beatmap/parser.ts'
 import { mostCommonBeatLengthOf } from '../../beatmap/mostCommonBeatLength.ts'
 
-/** 官方 `DrawableScrollingRuleset.time_span_default`——没有设置面板前的固定默认滚动速度。 */
+/** 兜底值：滚动规则集基类的缺省 `time_span_default = 1500`（`DrawableScrollingRuleset.cs:37`）。**不是 mania 的默认**：
+ *  mania 的初值是 `ComputeScrollTime(8.0) = 11485 / 8 = 1435.625`（`DrawableManiaRuleset.cs:115`、`:183`，见 `scrollSpeed.ts`）。
+ *  只在调用方没给时间跨度时用。 */
 export const DEFAULT_TIME_RANGE_MS = 1500
 
 interface MultiplierControlPoint {
@@ -102,6 +106,8 @@ export interface ScrollPositioner {
    *  "占多少个 `scrollLength`"——乘以舞台像素长度才是像素偏移）。同一段剩余真实时间内，SV 更高
    *  的区段这个值更大——物件要在同样的时间里滚过更长的视觉距离，此刻自然摆得离判定线更远。 */
   positionAt(objectTimeMs: number, currentTimeMs: number): number
+  /** 改"一屏能看到多少毫秒"（官方 `TimeRange.Value`，每帧可变）。之后的 `positionAt` 立即按新值算。 */
+  setTimeRange(timeRangeMs: number): void
 }
 
 export interface ScrollPositionerOptions {
@@ -111,16 +117,26 @@ export interface ScrollPositionerOptions {
   readonly constant?: boolean
 }
 
-/** 从谱面构造一份定位器——`timeRange` 是"一屏能看到多少毫秒"（滚动速度设置的换算结果，
- *  见文件头"范围缩减"）。 */
+/** 从谱面构造一份定位器——`timeRangeMs` 是"一屏能看到多少毫秒"（滚动速度设置的换算结果，
+ *  见文件头），之后可用 `setTimeRange` 改。 */
 export function createScrollPositioner(beatmap: Beatmap, timeRangeMs: number = DEFAULT_TIME_RANGE_MS, options: ScrollPositionerOptions = {}): ScrollPositioner {
   if (options.constant) {
-    return { positionAt: (objectTimeMs, currentTimeMs) => (objectTimeMs - currentTimeMs) / timeRangeMs }
+    let constantTimeRange = timeRangeMs
+    return {
+      positionAt: (objectTimeMs, currentTimeMs) => (objectTimeMs - currentTimeMs) / constantTimeRange,
+      setTimeRange(next) {
+        constantTimeRange = next
+      },
+    }
   }
   const points = buildMultiplierControlPoints(beatmap)
+  let timeRange = timeRangeMs
   return {
     positionAt(objectTimeMs, currentTimeMs) {
-      return relativePositionAt(points, objectTimeMs, timeRangeMs) - relativePositionAt(points, currentTimeMs, timeRangeMs)
+      return relativePositionAt(points, objectTimeMs, timeRange) - relativePositionAt(points, currentTimeMs, timeRange)
+    },
+    setTimeRange(next) {
+      timeRange = next
     },
   }
 }

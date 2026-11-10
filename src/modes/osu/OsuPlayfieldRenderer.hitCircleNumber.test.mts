@@ -87,20 +87,30 @@ function circleContainers(stage: Container): Container[] {
   return layer.children.filter((c) => !c.label) as Container[]
 }
 
-/** 内置外观路径：圈容器里可见的 Text。 */
+/**
+ * 数字所在的那一层（17b 之后的圈结构）：`container > shakeBox > [approach, ...]`；
+ * 皮肤有 `hitcircle` 时是 legacy 种类（数字与字形行直接在 shakeBox 里），否则是内置 argon 种类（它们在 shakeBox 的 `piece` 里）。
+ */
+function numberHost(circle: Container): Container {
+  const shakeBox = circle.children[0] as Container
+  const second = shakeBox.children[1]
+  return second instanceof Sprite ? shakeBox : (second as Container)
+}
+
+/** 内置外观路径：圈里可见的 Text。 */
 function builtinNumber(circle: Container): string | null {
-  const text = circle.children.find((c) => c instanceof Text && c.visible) as Text | undefined
+  const text = numberHost(circle).children.find((c) => c instanceof Text && c.visible) as Text | undefined
   return text ? text.text : null
 }
 
-/** 皮肤路径：圈容器里字形行（容器）的可见精灵。 */
+/** 皮肤路径：圈里字形行（容器）的可见精灵。 */
 function glyphSprites(circle: Container): Sprite[] {
-  const row = circle.children.find((c) => c !== undefined && !(c instanceof Sprite) && !(c instanceof Text) && c.children.length > 0 && c.visible) as Container | undefined
+  const row = glyphRowOf(circle)
   return row ? (row.children.filter((c) => c.visible) as Sprite[]) : []
 }
 
 function glyphRowOf(circle: Container): Container | undefined {
-  return circle.children.find((c) => !(c instanceof Sprite) && !(c instanceof Text) && c.children.length > 0 && c.visible) as Container | undefined
+  return numberHost(circle).children.find((c) => !(c instanceof Sprite) && !(c instanceof Text) && c.children.length > 0 && c.visible) as Container | undefined
 }
 
 /** 字形 PNG：数字 n 的宽 = 30 + 2n（原生像素），高 40，各不相同，用宽就能认出是哪个字形。 */
@@ -230,11 +240,26 @@ test('测试钩子 __owLegacyGlyphs：内置外观读到 Text 的文字', async 
   assert.deepEqual(entries.map((e) => [e.kind, e.text]).slice(8, 11), [['builtin', '9'], ['builtin', '10'], ['builtin', '11']])
 })
 
-test('皮肤字形跟着圈的淡入淡出：数字行的 alpha 与圈身一致', async (t) => {
+test('皮肤字形跟着圈的淡入淡出（内置圈身 + 皮肤字形）：字形行沿父级相乘后的 alpha 等于圈片的 alpha', async (t) => {
   const { stage, renderer, ruleset } = await setup(t, COMBO_MAP, { files: digitFiles('default') })
-  renderer.render(ruleset, 3000)
+  renderer.render(ruleset, 2000) // 第 0 个圈（3000）：AR5 的 preempt 1200、淡入 400 → 1800 起淡入，2000 时在中途
   const circle = circleContainers(stage)[0]!
+  const host = numberHost(circle)
   const row = glyphRowOf(circle)!
-  const body = circle.children[1] as Sprite
+  assert.ok(host.alpha > 0 && host.alpha < 1, `圈片 alpha 应在淡入中途，实际 ${host.alpha}`)
+  assert.equal(host.alpha * row.alpha, host.alpha)
+})
+
+test('皮肤有 hitcircle 与数字图集：legacy 圈身，字形行 alpha 与 body 一致，内置 Text 不显示', async (t) => {
+  const files = { ...digitFiles('default'), 'hitcircle.png': pngOfSize(128, 128), 'hitcircleoverlay.png': pngOfSize(128, 128) }
+  const { stage, renderer, ruleset } = await setup(t, COMBO_MAP, { files })
+  renderer.render(ruleset, 2000)
+  const circle = circleContainers(stage)[0]!
+  const shakeBox = circle.children[0] as Container
+  const body = shakeBox.children[1] as Sprite
+  const row = glyphRowOf(circle)!
+  assert.ok(body.alpha > 0 && body.alpha < 1, `body alpha 应在淡入中途，实际 ${body.alpha}`)
   assert.equal(row.alpha, body.alpha)
+  assert.equal(builtinNumber(circle), null)
+  assert.equal(glyphSprites(circle).length, 1) // 第 0 个圈显示 1
 })

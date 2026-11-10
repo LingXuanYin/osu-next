@@ -96,3 +96,11 @@ export function normaliseScrollSpeed(value: number): number {
 export function adjustScrollSpeed(current: number, amount: number): number {
   return normaliseScrollSpeed(current + amount)
 }
+
+/**
+ * 滑块与设置变更提示条的标签：官方 `RulesetSettingsStrings.ScrollSpeedTooltip((int)ComputeScrollTime(speed), speed)`
+ * （英文 "{0}ms (speed {1:N1})"，`ManiaSettingsSubsection.cs:44`、`ManiaRulesetConfigManager.cs:50`）。毫秒是 `(int)` 截断。
+ */
+export function scrollSpeedLabel(speed: number): string {
+  return `${Math.trunc(targetTimeRangeMs(speed))}ms（速度 ${speed.toFixed(1)}）`
+}
