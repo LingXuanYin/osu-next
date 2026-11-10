@@ -128,3 +128,11 @@ test('settingsItemLabel：标记里取的文字就是索引里的可见文字', 
   for (const it of SETTINGS_ITEMS) assert.equal(settingsItemLabel(it.id), it.label)
   assert.throws(() => settingsItemLabel('no-such-item'))
 })
+
+test('18b：taiko 命中动画两行在「游玩体验」分区里，按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
+  const both = searchSettings('taiko')
+  assert.deepEqual(itemIds(both.itemVisible), ['taiko-hit-animations', 'taiko-rate-adjusted-hit-animation'])
+  assert.deepEqual(sectionIds(both.sectionVisible), ['gameplay'])
+  const rate = searchSettings('倍速')
+  assert.deepEqual(itemIds(rate.itemVisible), ['taiko-rate-adjusted-hit-animation'])
+})

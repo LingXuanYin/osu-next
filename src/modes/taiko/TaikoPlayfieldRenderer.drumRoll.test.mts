@@ -168,6 +168,15 @@ test('18d（D224）：内置胶囊贴图是满幅胶囊——圆角半径恰为�
   for (let i = 0; i < svg.length; i++) assert.ok(svg.charCodeAt(i) <= 0x7f, 'SVG 必须是纯 ASCII（svgDataUri 用 btoa）')
 })
 
+// 18b（D240）视觉循环第 1 轮：胶囊按官方色值 tint（#eeaa00 / #cc6600），底图只有是满白不透明才会显出这个色本身；
+// 原来的 70% 灰 × 0.9 不透明度把 #eeaa00 压成了暗芥末色（屏上约 (155,110,0)），读数是对的、看到的颜色不是。
+test('18b（D240）：内置胶囊贴图是满白不透明——tint 乘出来的就是官方色值本身', () => {
+  const uri = taikoRollBody()
+  const svg = Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64').toString('latin1')
+  assert.match(svg, /fill="hsl\(0, 0%, 100%\)"/, '底图是满白（TINT_BASE[0]）')
+  assert.doesNotMatch(svg, /fill-opacity="0\.\d+"/, '底图不再带透明度')
+})
+
 test('18d（D224）：resize 之后胶囊的端头半径与中线跟着新的 barHeight', async (t) => {
   const { readHook } = installBrowserStubs(t)
   const renderer = await createRenderer(1280, 720)
@@ -209,24 +218,44 @@ test('18d：SV 不同的鼓卷各自按自己的滚速摆放尾端（慢一半�
   }
 })
 
-test('18d：鼓卷的亮暗（alpha）语义不变——静息 0.45，按已命中 tick 的比例上升，判定后在 200 ms 内淡出；池化复用后重置', async (t) => {
-  const { readHook } = installBrowserStubs(t)
+// 18b（D240）改写——原值：鼓卷整体 alpha 静息 0.45、按已命中 tick 的比例上升到 1、判定后 200 ms 淡出（旧近似）。
+// 新值：官方机制（`DrawableDrumRoll.cs:140-153、:166-175、:187-206`）：alpha 恒为 1，判定后从判定时刻起 100 ms 淡出；颜色由 tick 计数定：
+// 命中 +1、漏判 −1，夹在 0–5，`#eeaa00`（0 次）→ `#cc6600`（5 次）线性光插值；票面给定的字面量：5 次命中 `#cc6600`，漏一个退一格（4/5）= `#d37800`。
+// 理由：旧写法是 D240 记下的「按比例近似」，官方没有 0.45 这个值；alpha 与颜色是两个独立的量。
+test('18b（D240）：鼓卷颜色按 tick 计数走（0 次 #eeaa00，5 次连中 #cc6600，漏一个退到 #d37800），alpha 恒 1，判定后从判定时刻起 100 ms 淡出；池化复用后重置', async (t) => {
+  const { readEffects } = installBrowserStubs(t)
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
-  const tick = (judged: boolean) => ({ time: S + 100, hitWindowMs: 50, judged, result: judged ? HitResult.Great : null, judgedAtMs: judged ? S + 100 : null })
-  const roll = drumRollState(S, S + 1000, 0, 0.1, { ticks: [tick(true), tick(false)] })
+  const hitTick = (dt: number) => ({ time: S + dt, hitWindowMs: 50, judged: true, result: HitResult.SmallBonus, judgedAtMs: S + dt })
+  const roll = drumRollState(S, S + 1000, 0, 0.1, {
+    ticks: [hitTick(100), hitTick(200), hitTick(300), hitTick(400), hitTick(500), { time: S + 600, hitWindowMs: 50, judged: true, result: HitResult.IgnoreMiss, judgedAtMs: S + 650 }],
+  })
   const ruleset = rulesetOf([roll])
-  renderer.render(ruleset, S)
-  assert.ok(near(readingOf(readHook(), S)!.alpha, 0.45 + 0.55 * 0.5), '一半 tick 命中：alpha = 0.45 + 0.55 × 0.5')
+  const read = (): { colour: number; alpha: number } => readEffects().drumRolls.find((d) => d.index === 0)!
+  renderer.render(ruleset, S + 50)
+  assert.equal(read().colour, 0xeeaa00, '还没有 tick 判定：idle 色 #eeaa00')
+  assert.equal(read().alpha, 1, '未判定的鼓卷 alpha = 1')
+  renderer.render(ruleset, S + 640) // 第 5 次命中在 S+500，过渡 100 ms 走完于 S+600；漏判在 S+650
+  assert.equal(read().colour, 0xcc6600, '5 次连中：engaged 色 #cc6600')
+  renderer.render(ruleset, S + 760) // 漏判 S+650 起 100 ms 走完于 S+750：计数退到 4/5
+  assert.equal(read().colour, 0xd37800, '漏一个退一格：4/5 = #d37800（线性光插值）')
+  assert.equal(read().alpha, 1, '漏判不改 alpha')
   roll.containerJudged = true
-  renderer.render(ruleset, S + 1100) // endTime + 100：淡出过半
-  assert.ok(near(readingOf(readHook(), S)!.alpha, 0.5), '判定后 100 ms：alpha = 1 − 100/200')
+  roll.containerJudgedAtMs = S + 1060 // 容器判定要等最后一个 tick 定型，晚于 endTime 60 ms
+  renderer.render(ruleset, S + 1060)
+  assert.equal(read().alpha, 1, '判定那一帧 alpha 仍是 1：淡出起点是判定时刻，不是 endTime（官方 HitStateUpdateTime = Result.TimeAbsolute）')
+  renderer.render(ruleset, S + 1110) // 判定后 50 ms：淡出过半
+  assert.ok(near(read().alpha, 0.5), '判定后 50 ms：alpha = 1 − 50/100')
+  renderer.render(ruleset, S + 1160)
+  assert.ok(near(read().alpha, 0), '判定后 100 ms：alpha = 0')
   renderer.render(ruleset, S + 5000) // 超过 disappearAt：回池
-  assert.equal(readingOf(readHook(), S), null, '消失后不在钩子里')
+  assert.equal(readEffects().drumRolls.length, 0, '消失后不在钩子里')
   roll.containerJudged = false
+  roll.containerJudgedAtMs = null
   roll.ticks.length = 0
   renderer.render(ruleset, S) // 从池里取回同一个可视对象
-  assert.ok(near(readingOf(readHook(), S)!.alpha, 0.45), '池化复用后 alpha 重置，不带着上一次的淡出')
+  assert.equal(read().alpha, 1, '池化复用后 alpha 重置，不带着上一次的淡出')
+  assert.equal(read().colour, 0xeeaa00, '池化复用后颜色回到 idle，不带着上一次的计数')
 })
 
 // ---------------------------------------------------------------------------------------------------------------------------------

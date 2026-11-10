@@ -615,9 +615,8 @@ test('taiko 鼓连打 rollbody：官方无裁切上限（Infinity），超过圆
   const scanXStart = Math.max(0, rollLeftX - 4)
   const scanXEnd = Math.min(decoded.width - 1, rollLeftX + 600)
 
-  // 洋红边框 tint 0xffb84d=(255,184,77) 后：(255,0,255)×tint/255=(255,0,77)，R 主导、G=0；
-  // 绿色内芯 (0,255,0)×tint/255=(0,184,0)，G 主导。用"通道领先"判据、阈值 40：
-  // 边框 R-G=255*0.45≈114.8>40；内芯 G-R=184*0.45≈82.8>40，都远大于阈值。
+  // 18b（D240）：鼓卷 tint 是官方 idle 色 #eeaa00=(238,170,0)，容器 alpha 恒 1。洋红边框 (255,0,255)×tint/255=(238,0,0)，R 主导、G=0；
+  // 绿色内芯 (0,255,0)×tint/255=(0,170,0)，G 主导。用"通道领先"判据、阈值 40：边框 R-G=238>40；内芯 G-R=170>40，都远大于阈值。
   const rollIsBorder = (p: [number, number, number, number]) => p[0] > p[1] + 40 && p[0] > p[2] + 40
   const rollIsCenter = (p: [number, number, number, number]) => p[1] > p[0] + 40 && p[1] > p[2] + 40
 
@@ -633,17 +632,17 @@ test('taiko 鼓连打 rollbody：官方无裁切上限（Infinity），超过圆
     `y=${rollCentreY} 未扫到绿色内芯色（G 主导）的连续游程——边框/内芯两级结构应都在`,
   ).not.toBeNull()
 
-  // 边框游程的最左端应贴着判定线（框是条的最左一段），容差取 AA 斜坡宽度（几个像素）。
-  expect(
-    Math.abs(borderRun!.start - rollLeftX) <= 6,
-    `洋红边框游程左端应≈判定线 x=${rollLeftX}（贴图最左段是边框），实际 ${borderRun!.start}（游程 ${borderRun!.start}-${borderRun!.end}）`,
-  ).toBe(true)
-
-  // 反证：内芯游程必须**在边框游程的右侧**（两级结构是"边框—内芯—边框"，不是整条同色）。
-  expect(
-    centerRun!.start >= borderRun!.end - 2,
-    `绿色内芯游程应位于洋红边框游程右侧，实际内芯 ${centerRun!.start}-${centerRun!.end} vs 边框 ${borderRun!.start}-${borderRun!.end}`,
-  ).toBe(true)
+  // 18b（D240）改写——原值：最长边框游程的左端应贴着判定线（x≈rollLeftX ± 6），内芯游程在边框游程右侧。
+  // 新值：内芯游程的左侧、右侧各有一段边框色，左侧那段的起点不早于判定线。
+  // 理由：鼓卷容器 alpha 从「0.45 起」改成官方的恒 1，头圆与第一个 tick 的实心圆现在不透明，盖住了条最左端的边框，
+  // 可见的边框游程不再从判定线开始；最长的边框游程也变成了条右端那一段。两级结构（边框—内芯—边框）与「整图不裁」的判别力不变：
+  // 裁到 160 时边框整块丢弃，内芯两侧都扫不到边框色。
+  const leftBorder = scanHorizontalRun(decoded, rollCentreY, scanXStart, centerRun!.start, rollIsBorder)
+  const rightBorder = scanHorizontalRun(decoded, rollCentreY, centerRun!.end, scanXEnd, rollIsBorder)
+  expect(leftBorder, `内芯游程 ${centerRun!.start}-${centerRun!.end} 左侧应扫到洋红边框（条的最左一段）`).not.toBeNull()
+  expect(leftBorder!.start >= rollLeftX - 6, `左侧边框游程不应早于判定线 x=${rollLeftX}，实际起点 ${leftBorder!.start}`).toBe(true)
+  expect(rightBorder, `内芯游程 ${centerRun!.start}-${centerRun!.end} 右侧应扫到洋红边框（条的最右一段）`).not.toBeNull()
+  expect(borderRun!.end <= scanXEnd && centerRun!.start < rightBorder!.start, `边框—内芯—边框：内芯 ${centerRun!.start}-${centerRun!.end} 应在右侧边框 ${rightBorder!.start}-${rightBorder!.end} 之左`).toBe(true)
 
   expect(errors).toEqual([])
 })

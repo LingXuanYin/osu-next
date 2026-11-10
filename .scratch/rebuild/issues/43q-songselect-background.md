@@ -1,6 +1,6 @@
 # 43q：选歌页背景：模糊、按住揭示、面板缩略图（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**43g 已关**，无未关的阻塞票；但 `SongSelect.svelte` 排在 43 系列串行链末尾。
 **性质**：功能 parity（观感 + 功能）。**起因**：45 号对账（2026-10-14）查出 spec 故事 212、217、486 从未开票。
@@ -86,7 +86,7 @@
 
 ## 段 0 审查（2026-10-29，leader）
 
-- 代码由 leader 按路径提交在 `lane/43q`（`860e3c7c`）：`backgroundVisuals.ts` 加 `selectBackgroundVisual`（压暗恒 0.1，模糊 = 开关开且未揭示时 20，否则 0）与换图的四个常量（旧图淡出 250 ms 线性，新图从 0 淡入 500 ms OutQuint）；新文件 `src/screens/songSelectBackground.ts`：`createRevealMachine`（`idle` / `pending` / `revealed`，转移返回效果、不起计时器；模糊的过渡用 800 ms OutQuint）、`panelStripRect`、`pickPanelBackgroundDifficulty`。
+- 代码由 leader 按路径提交在 `lane/43q`（`38e9df20`）：`backgroundVisuals.ts` 加 `selectBackgroundVisual`（压暗恒 0.1，模糊 = 开关开且未揭示时 20，否则 0）与换图的四个常量（旧图淡出 250 ms 线性，新图从 0 淡入 500 ms OutQuint）；新文件 `src/screens/songSelectBackground.ts`：`createRevealMachine`（`idle` / `pending` / `revealed`，转移返回效果、不起计时器；模糊的过渡用 800 ms OutQuint）、`panelStripRect`、`pickPanelBackgroundDifficulty`。
 - leader 回源核了：换图 `BackgroundScreenBeatmap.cs:104-118`（`FadeOut(250)`、`FadeInFromZero(500, Easing.OutQuint)`）；揭示 `SongSelect.cs:970-986`（拖动中到点取消；宽与缩放 1.2、600 ms，淡出 200 ms，都是 OutQuint；页脚隐藏；延迟 200 ms）；模糊过渡 `BackgroundScreenBeatmap.cs:202` 的 `BlurTo(…, BACKGROUND_FADE_DURATION, Easing.OutQuint)`，常量 800（`Graphics/Containers/UserDimContainer.cs:24`）。
 - leader 逐文件重跑单测：`songSelectBackground` 23/23、`backgroundVisuals` 17/17。实现方的拔线 M1–M7 都红在对应用例上（揭示不清模糊、`fire` 不看拖动、触屏进 `pending`、条带取顶部、并列取最后、ceil 改 floor、缺 id 按 Infinity）；检查链退出 0，单测 4580 过、1 跳过。证据入库在 [43q-evidence/seg0/](../lane-reports-2026-10-01/43q-evidence/seg0/)（检查链输出入库时裁到首尾）。
 - **实现方的问题：谱面 id 为 0 要不要当「没有 id」**。裁定：不另作处理，照 `MinBy` 字面比较。本仓解析器缺 `BeatmapID` 时默认 −1（`src/beatmap/parser.ts:171`），与官方本地谱面的 `OnlineID` 相同；文件里写着 `BeatmapID:0` 时两边都解析成 0，官方也按 0 比较。`import.ts` 里 `<= 0` 的判据是集合替换用的（`beatmapSetId`），不是选图规则。
@@ -100,3 +100,7 @@
 - [brief](../lane-reports-2026-10-01/43q-evidence/s1-brief.md)，开浏览器，haiku max，端口 42510（拔线 42511 起）。浏览器队列 37，等 28b-2 并入；开工前 leader 从 `lane/43q` 重建工作树、并进集成分支。
 - 内容：从过渡屏抽出共用的背景组件（两层交叉淡化、无图兜底），过渡屏改用它、观感不变；选歌页挂上大背景，换图挂在全局选中上；兜底渐变的颜色从 `src/engine/backdrop/layout.ts` 的常量算，过渡屏写死的同一段渐变一并改用它（裁定 5 的「同一份常量」）；交叉淡化每刻的 alpha 写成纯函数，单测在它上面；URL 在解码后才淡入、淡出移除后才撤销，同时存在的图不超过两张。
 - 段 2、段 3 的 brief 在段 1 审查之后写（都要用段 1 的组件与钩子）。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `c13087ab`。验收过：大背景（含兜底渐变、交叉淡化、快速切换）、定强度模糊、按住揭示及反例、面板缩略图同源、D238 底色、过渡屏背景替身；43q spec ×3 共 45/45（合并前）；视觉三轮（1280×720、1920×1080）；impeccable 四文件 []；npm run check 5851/5851。拔线由先红后绿满足（四个单测模块先红）。设置页里的模糊开关入口按「后落地的一方接线」交给 32d（43q 先落地，期间以测试钩子 __owSetSongSelectBackgroundBlur 驱动）。回归由 leader 门禁跑。
