@@ -10,7 +10,13 @@
 //     AudioContext（全局唯一）
 //       └── masterGain          ← Master 音量
 //            ├── musicGain      ← Music 音量  → AudioClock（游玩曲目）/ 点唱机
+//            │     └ [载入屏扫频链]  → musicBusOut   （loaderSweep.ts 挂接）
+//            │   musicBusOut    ← 单位增益，音乐总线的稳定出口
+//            │     └ [duck：入口 → 低通 → 音量]  → masterGain   （首次 duckMusic 时挂上，见 #ensureDuck）
 //            └── effectGain     ← Effect 音量 → 打击音 / UI 音效 / 校准节拍器
+//
+// 扫频链与 duck 都以 `musicBusOut` 为稳定端点（扫频链接它的上游、duck 接它的下游），
+// 两者挂上、摘下都只动各自的边，互不影响（见 `musicBusWiring.test.mts`）。
 //
 // 官方用 `AggregateBindable<double>` 把父子组件的音量以**乘法**聚合。Web Audio 里 GainNode
 // 串联天然等价于相乘，这里不复刻那套 Bindable 机制——一条 `sourceGain → musicGain → masterGain
@@ -18,6 +24,8 @@
 //
 // 音量一律是**线性振幅** 0..1（对齐官方 BASS 语义，不做感知曲线映射：那会让「设置里显示 50%」与
 // 「判定/录像里听到的响度」对不上，也与官方数值不可比）。
+
+import { createMusicDuck, type DuckHandle, type DuckParameters, type MusicDuck } from './musicDuck.ts'
 
 /** 三个物理音量通道，对应官方 `AudioManager` 的 `Volume` / `VolumeTrack` / `VolumeSample`。 */
 export interface AudioVolumes {
@@ -58,21 +66,59 @@ const VOLUME_RAMP_TAU = 0.01
 /** 触发 autoplay 解锁的手势事件。捕获阶段 + 内部自行摘除，只负责 `resume()`，不吞掉事件本身。 */
 const GESTURE_EVENTS = ['pointerdown', 'keydown', 'touchend'] as const
 
+/** 计时器替身的接口：`setInterval` / `clearInterval` 给轮询用，`setTimeout` 给 duck 的 `duckMomentarily` 到点恢复用。缺省用全局的，并且在调用时才解析，所以测试替换全局计时器照样生效。 */
+export interface AudioTimers {
+  setInterval(fn: () => void, ms: number): unknown
+  clearInterval(handle: unknown): void
+  setTimeout(fn: () => void, ms: number): unknown
+}
+
+const GLOBAL_TIMERS: AudioTimers = {
+  setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
+  clearInterval: (handle) => globalThis.clearInterval(handle as ReturnType<typeof globalThis.setInterval>),
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+}
+
+/**
+ * duck 的低通摘除轮询（`MusicDuck.detachSettled` 的调用方，见 musicDuck.ts 头注释）。
+ * 过渡走完、低通直通之后就摘掉，轮询随之收掉；摘掉之前每 50 ms 查一次（与载入屏的收尾计时器同一间隔）。
+ */
+const DUCK_DETACH_POLL_MS = 50
+
+/** 官方 `Duck` 在样本音量为 0 时整段不做（`MusicController.cs:298-300`、`:336-337`）：返回空句柄，不挂 duck。 */
+const NO_DUCK: DuckHandle = { dispose: () => {} }
+
+interface DuckWindow {
+  /** 只读测试钩子：duck 的实际音量（出口增益）、截止频率（低通节点）、低通是否接在链上，以及读的那一刻的 `ctxSec`（`AudioContext.currentTime`，秒）。duck 还没挂上时没有这个钩子。 */
+  __owMusicDuckState?: () => { volume: number; cutoffHz: number; lowpassAttached: boolean; ctxSec: number }
+}
+
 /**
  * 类本身也导出（而不是只导出下面的单例）：全站生产代码只应该用 `audioManager` 这一个实例，
  * 但导出类让 `AudioManager.test.mts` 可以在每条用例里各自 `new` 一份，注入一个假
  * `AudioContext` 全局并断言内部行为，不必共享/重置同一个进程级单例的状态。
  */
 export class AudioManager {
+  readonly #timers: AudioTimers
   #context: AudioContext | null = null
   #masterGain: GainNode | null = null
   #musicGain: GainNode | null = null
   #effectGain: GainNode | null = null
+  /** 音乐总线出口（单位增益），见 `musicBusOut`。 */
+  #musicBusOut: GainNode | null = null
+  /** 音乐总线上的 duck：首次 `duckMusic` / `duckMusicMomentarily` 时才创建并挂上（见 `#ensureDuck`）。 */
+  #duck: MusicDuck | null = null
+  /** duck 低通摘除的轮询句柄：只在有低通接在链上时存在，直通摘掉后自己收掉（见 `#armDuckPoll`）。 */
+  #duckPoll: unknown = null
 
   #volumes: AudioVolumes = { ...DEFAULT_VOLUMES }
   #listeners = new Set<(v: AudioVolumes) => void>()
 
   #gestureHooked = false
+
+  constructor(timers: AudioTimers = GLOBAL_TIMERS) {
+    this.#timers = timers
+  }
 
   /**
    * 全局唯一的 `AudioContext`，首次访问时创建。此后任何调用都返回同一个实例——**禁止**在本文件
@@ -100,6 +146,15 @@ export class AudioManager {
   /** 音乐总线：`AudioClock`（游玩曲目）与点唱机的目标节点。 */
   get musicGain(): GainNode {
     return this.#ensure().musicGain
+  }
+
+  /**
+   * 音乐总线的出口（单位增益）：`musicGain → [载入屏扫频链] → musicBusOut → [duck] → masterGain`。
+   * 扫频链接它的上游、duck 接它的下游，它本身从不摘挂，所以两者可以在任何顺序挂上、摘下。
+   * 只为串联共存而存在；音乐的播放源仍然只接 `musicGain`。
+   */
+  get musicBusOut(): GainNode {
+    return this.#ensure().musicBusOut
   }
 
   /** 音效总线：打击音与校准节拍器的目标节点。 */
@@ -155,6 +210,26 @@ export class AudioManager {
   }
 
   /**
+   * 官方 `MusicController.Duck`（`MusicController.cs:296-312`）：压低音乐总线，返回的句柄释放即恢复。
+   * 第一次调用时把 duck 挂上音乐总线（见 `#ensureDuck`），之后每次只增减操作。样本音量为 0 时什么都不做（官方 `:298-300`）。
+   */
+  duckMusic(partial?: Partial<DuckParameters>): DuckHandle {
+    if (this.#volumes.effect === 0) return NO_DUCK
+    const duck = this.#ensureDuck()
+    const handle = duck.state.duck(partial)
+    this.#armDuckPoll(duck)
+    return handle
+  }
+
+  /** 官方 `MusicController.DuckMomentarily`（`MusicController.cs:333-344`）：压低，`delayMs` 之后自动恢复。 */
+  duckMusicMomentarily(delayMs: number, partial?: Partial<DuckParameters>): void {
+    if (this.#volumes.effect === 0) return
+    const duck = this.#ensureDuck()
+    duck.state.duckMomentarily(delayMs, partial)
+    this.#armDuckPoll(duck)
+  }
+
+  /**
    * 尝试解除 autoplay 挂起。在用户手势的调用栈里 await 它，之后 context 一定是 running
    * （除非浏览器拒绝，此时 state 保持 suspended，调用方应把「没出声」当作正常降级处理）。
    */
@@ -168,29 +243,77 @@ export class AudioManager {
     }
   }
 
-  #ensure(): { context: AudioContext; masterGain: GainNode; musicGain: GainNode; effectGain: GainNode } {
+  #ensure(): { context: AudioContext; masterGain: GainNode; musicGain: GainNode; musicBusOut: GainNode; effectGain: GainNode } {
     const existing = this.#context
-    if (existing && this.#masterGain && this.#musicGain && this.#effectGain) {
-      return { context: existing, masterGain: this.#masterGain, musicGain: this.#musicGain, effectGain: this.#effectGain }
+    if (existing && this.#masterGain && this.#musicGain && this.#musicBusOut && this.#effectGain) {
+      return {
+        context: existing,
+        masterGain: this.#masterGain,
+        musicGain: this.#musicGain,
+        musicBusOut: this.#musicBusOut,
+        effectGain: this.#effectGain,
+      }
     }
 
     const context = new AudioContext()
 
     const masterGain = context.createGain()
     masterGain.connect(context.destination)
+    // 音乐总线：`musicGain → musicBusOut → masterGain`。出口是单位增益的稳定节点，扫频链与 duck 都挂在它上面（见 `#ensureDuck`）。
+    const musicBusOut = context.createGain()
+    musicBusOut.connect(masterGain)
     const musicGain = context.createGain()
-    musicGain.connect(masterGain)
+    musicGain.connect(musicBusOut)
     const effectGain = context.createGain()
     effectGain.connect(masterGain)
 
     this.#context = context
     this.#masterGain = masterGain
     this.#musicGain = musicGain
+    this.#musicBusOut = musicBusOut
     this.#effectGain = effectGain
     this.#applyVolumes()
 
     if (context.state !== 'running') this.#hookGesture()
-    return { context, masterGain, musicGain, effectGain }
+    return { context, masterGain, musicGain, musicBusOut, effectGain }
+  }
+
+  /**
+   * 首次需要 duck 时创建并挂上（之后一直在）。挂上只改两处：`musicBusOut` 原本直接接 `masterGain`，现在改接 duck 的入口；
+   * duck 的出口接回 `masterGain`。扫频链的边（`musicGain → … → musicBusOut`）不碰，所以扫频链挂着的时候也能挂 duck。
+   * 挂接前 duck 的节点已经存在但没有任何连接，不参与渲染。
+   */
+  #ensureDuck(): MusicDuck {
+    const existing = this.#duck
+    if (existing) return existing
+    const { context, masterGain, musicBusOut } = this.#ensure()
+    const duck = createMusicDuck(context, {
+      sampleVolume: () => this.#volumes.effect,
+      after: (delayMs, fn) => {
+        this.#timers.setTimeout(fn, delayMs)
+      },
+    })
+    musicBusOut.disconnect(masterGain)
+    musicBusOut.connect(duck.input)
+    duck.output.connect(masterGain)
+    this.#duck = duck
+    installDuckHook(duck, context)
+    return duck
+  }
+
+  /**
+   * 轮询 `detachSettled`：低通接在链上时每 50 ms 调一次，直通之后摘掉并收掉轮询。已经在轮询就什么都不做。
+   * 只在 duck 被用到时才会有轮询，没有 duck 的时候没有任何计时器。
+   */
+  #armDuckPoll(duck: MusicDuck): void {
+    if (this.#duckPoll !== null) return
+    const handle = this.#timers.setInterval(() => {
+      duck.detachSettled()
+      if (duck.isLowpassAttached) return
+      this.#timers.clearInterval(handle)
+      if (this.#duckPoll === handle) this.#duckPoll = null
+    }, DUCK_DETACH_POLL_MS)
+    this.#duckPoll = handle
   }
 
   #applyVolumes(): void {
@@ -224,6 +347,16 @@ export class AudioManager {
     }
     for (const type of GESTURE_EVENTS) window.addEventListener(type, unlock, true)
   }
+}
+
+/** 只读测试钩子（同 `loaderSweep.ts` 的 `__owLoaderFilterAttached`）：挂上 duck 时注册，读的是此刻的实际参数与 `ctxSec`（读的那一刻的 `ctx.currentTime`）。 */
+function installDuckHook(duck: MusicDuck, ctx: BaseAudioContext): void {
+  ;(globalThis as unknown as DuckWindow).__owMusicDuckState = () => ({
+    volume: duck.output.gain.value,
+    cutoffHz: duck.lowpass.frequency.value,
+    lowpassAttached: duck.isLowpassAttached,
+    ctxSec: ctx.currentTime,
+  })
 }
 
 /** 全 app 唯一的音频基座实例。 */
