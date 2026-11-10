@@ -264,8 +264,8 @@ for (const { width, height } of SIZES) {
     assert.equal(target.blend.barUpper, 'inherit', '上短条保持 Pixi 缺省混合模式')
     assert.equal(target.blend.barLower, 'inherit', '下短条保持 Pixi 缺省混合模式')
 
-    // 颜色与不透明度：stage 子层 [1] 是判定圈容器，子图形顺序 = 上短条、外圈、内圈、下短条；先用包围盒对上钩子读数，再读填充样式。
-    const [upper, outer, inner, lower] = (stage.children[1] as Container).children as Graphics[]
+    // 颜色与不透明度：stage 里标签为 taiko-hit-target 的是判定圈容器，子图形顺序 = 上短条、外圈、内圈、下短条；先用包围盒对上钩子读数，再读填充样式。
+    const [upper, outer, inner, lower] = (stage.children.find((c) => c.label === 'taiko-hit-target') as Container).children as Graphics[]
     for (const [g, want, label] of [
       [upper!, target.barUpper, '上短条'],
       [outer!, target.outer, '外圈'],
@@ -342,17 +342,19 @@ test('18e（输入鼓面）：resize 之后鼓面直径跟着新的 barHeight �
   assert.ok(near(w(drum.centre), 0.81 * bar * 0.7), `内盘 ${w(drum.centre)}，应为 ${0.81 * bar * 0.7}`)
 })
 
-test('18e（D230）：判定圈在物件层之下（stage 子层顺序：轨道条 → 判定圈 → 鼓面 → 物件层 → 判定文字层），由外圈、内圈、上下短条四个图形组成', async (t) => {
+test('18e（D230）：判定圈在物件层之下（stage 子层顺序：轨道条 → 爆炸 → 判定圈 → 鼓面 → 小节线 → 物件层 → 判定文字层 → 代理层 → 飞出层），由外圈、内圈、上下短条四个图形组成', async (t) => {
   installBrowserStubs(t)
   const stage = new Container()
   const renderer = await TaikoPlayfieldRenderer.create(stage, 1280, 720)
   t.after(() => renderer.dispose())
   // 21e 1b-B1：判定文字挪出物件层，单独一层排在它之后（官方 `TaikoPlayfield.cs:134-157`，失败时物件层淡出、判定文字不淡）。
-  assert.equal(stage.children.length, 5, '轨道条、判定圈、鼓面、物件层、判定文字层')
-  assert.equal(stage.children[1]!.label, 'taiko-hit-target')
-  assert.equal(stage.children[3]!.label, 'taiko-objects')
-  assert.equal(stage.children[4]!.label, 'taiko-judgement')
-  assert.equal((stage.children[1] as Container).children.length, 4, '外圈、内圈、上下短条各一个图形')
+  // 18b：爆炸在判定圈之下（`TaikoPlayfield.cs:110-117`）、小节线在判定圈与物件之间（`:120-133`）、代理层在判定文字之后（`:168`）、飞出的小音符在最后（`:173`）。
+  assert.deepEqual(
+    stage.children.map((c) => c.label),
+    ['Graphics', 'taiko-explosions', 'taiko-hit-target', 'taiko-drum', 'taiko-bar-lines', 'taiko-objects', 'taiko-judgement', 'taiko-proxy', 'taiko-flying'],
+    '轨道条（没设标签的 Graphics，Pixi 默认标签）、爆炸、判定圈、鼓面、小节线、物件层、判定文字层、代理层、飞出层',
+  )
+  assert.equal((stage.children[2] as Container).children.length, 4, '外圈、内圈、上下短条各一个图形')
 })
 
 // ---------------------------------------------------------------------------------------------------------------------------------

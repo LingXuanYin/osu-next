@@ -88,3 +88,44 @@ test('loadOsk：skin.ini 里的 [Mania] 段随导入一并解析，getConfig("Ma
   assert.ok(Math.abs(fallback4!.hitPosition - 124.8) < 1e-9, `hitPosition=${fallback4!.hitPosition}`)
   assert.equal(fallback4!.minimumColumnWidth, 48) // 官方 MinimumColumnWidth => ColumnWidth.Min()
 })
+
+// D313：没有 skin.ini 的 .osk 版本取官方最新（`Skin.cs:108-116`）。字面值 2.7 来自官方 `SkinConfiguration.LATEST_VERSION`。
+test('loadOsk：没有 skin.ini 时 getConfig("Version") 是 2.7（官方最新，不是 1.0）', () => {
+  const zip = zipSync({ 'cursor.png': textBytes('cursor-bytes') })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.skin.getConfig<number>('Version'), 2.7)
+})
+
+test('loadOsk：skin.ini 在但没写 Version 时 getConfig("Version") 是 1.0（LegacySkinDecoder.cs:69-70）', () => {
+  const zip = zipSync({ 'skin.ini': textBytes('[General]\nName: No Version\n') })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.skin.getConfig<number>('Version'), 1.0)
+})
+
+test('loadOsk：Version: latest 解析成 2.7', () => {
+  const zip = zipSync({ 'skin.ini': textBytes('[General]\nVersion: latest\n') })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.skin.getConfig<number>('Version'), 2.7)
+})
+
+test('loadOsk：Version: 2.0 解析成 2.0', () => {
+  const zip = zipSync({ 'skin.ini': textBytes('[General]\nVersion: 2.0\n') })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.skin.getConfig<number>('Version'), 2.0)
+})
+
+test('loadOsk：skin.ini 文件在但字节不是合法 UTF-8 时仍按"在、没写 Version"处理，版本 1.0（不当成没有 skin.ini）', () => {
+  const zip = zipSync({ 'skin.ini': new Uint8Array([0xff, 0xfe, 0xfd, 0x80]) })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.skin.getConfig<number>('Version'), 1.0)
+})

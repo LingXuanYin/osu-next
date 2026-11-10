@@ -19,6 +19,10 @@
 // 段也**不生效**，mania 的列宽/判定线只可能来自玩家导入的 `.osk`。39b 曾把这些段解析进来、
 // 并有单测断言它生效——那条单测断言的是非官方行为；39c 核实方在云端复现出「只导入谱面、不导入
 // 皮肤，mania 列宽也变了」之后翻正。
+//
+// 第四处区别：`LegacyBeatmapSkin.cs:71-87` 对 `LegacySetting.Version` 一律不答（`allowVersionLookups: false`，
+// 见 `LegacySkinLayer.ts` 的选项注释）。谱面归档的 `skin.ini` 不论写没写 `Version`（没写时解码成 1.0），这一层都不报
+// 版本号，版本交给玩家皮肤或内置默认；否则 `ComposedSkin.getConfig` 先问谱面层，会盖掉玩家皮肤的版本（D339）。
 
 import type { BeatmapArchive } from '../../beatmap/osz.ts'
 import type { Beatmap } from '../../beatmap/types.ts'
@@ -56,5 +60,5 @@ export function buildBeatmapSkinLayer(archive: BeatmapArchive, beatmap: Beatmap)
   const ini = iniText !== null ? parseSkinIni(iniText, { onWarning: () => {} }) : null
   const comboColours = resolveComboColours(withOpaqueAlpha(beatmap.comboColours), false)
 
-  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false, allowManiaConfigLookups: false })
+  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false, allowManiaConfigLookups: false, allowVersionLookups: false })
 }
