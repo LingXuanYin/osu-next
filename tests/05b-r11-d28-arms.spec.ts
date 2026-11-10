@@ -629,6 +629,15 @@ async function setupArmPage(
   await expect(page.locator('[data-testid="song-select-logo"] .logo-visualiser')).toHaveCount(1)
   await freezeAndNeutralize(page)
 
+  // 43q 之后：选歌页大背景 `.ss-background`（官方 `osu.Game/Screens/Select/SongSelect.cs:841-854` 的谱面背景，
+  // 夹具没有背景图 ⇒ 不透明的兜底渐变，外加压暗 0.1 的 `brightness(0.9)`）铺满视口、画在 `body` 之上，且
+  // `pointer-events:none` ⇒ `tagBackdrop` 的 `elementFromPoint` 看不见它，承托层仍解析成 `body`，注入被它整层挡住
+  // （43q 并入前后正对照 122.00 → 16.00）。它与条形不在同一条祖先链上，不改条形的混合分组，所以在这里把它隐藏
+  // （同 `freezeAndNeutralize` 对 `.game-wide-flash` 的中和）：采样点的合成底回到 `body`，与 43q 之前逐位相同。
+  // 不改成往它里面注入 B：那一层在压暗滤镜之内，注入值到像素只剩 0.9 倍，正对照「≈128 ±12」就不再成立。
+  await page.addStyleTag({ content: `.ss-background { display: none !important; }` })
+  await page.waitForTimeout(150)
+
   // 修复轮 12 前提：无条形时 r₀ 处 5×5 device px 邻域（= `bandPeak` 5 个点的覆盖范围）平坦。
   // 采样带压在边框/文字上时，峰值会被静态结构顶替（`05b-r11-blend-additive.spec.ts` 修复轮 11 的
   // R+24 锚点就因此读到恰好 0.00）。只取 5×5 而不取更大：本 spec 不关辉光，辉光在 r₀ 附近有
