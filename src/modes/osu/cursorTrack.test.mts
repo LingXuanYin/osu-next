@@ -25,6 +25,24 @@ test('positionAt：没有任何采样时返回 null', () => {
   assert.equal(t.positionAt(100), null)
 })
 
+test('positionAtInto（17c：光标层每帧读位置、不分配对象）：写进调用方给的对象，与 positionAt 同值；没有采样时返回 false 且不动 out', () => {
+  const t = new CursorTrack()
+  const out = { x: -1, y: -2 }
+  assert.equal(t.positionAtInto(100, out), false)
+  assert.deepEqual(out, { x: -1, y: -2 }, '没有采样：out 原样不动')
+  t.recordMove(0, 0, 100)
+  t.recordMove(100, 200, 200)
+  for (const [at, want] of [
+    [0, { x: 0, y: 0 }],
+    [150, { x: 50, y: 100 }],
+    [9999, { x: 100, y: 200 }],
+  ] as const) {
+    assert.equal(t.positionAtInto(at, out), true)
+    assert.deepEqual(out, want, `t=${at}`)
+    assert.deepEqual(t.positionAt(at), want, `positionAt 与 positionAtInto 同值，t=${at}`)
+  }
+})
+
 test('isDownAt：按下区间内为真，区间外为假；未闭合的按下区间视为一直按到"现在"', () => {
   const t = new CursorTrack()
   t.recordDown(0, 0, 100)

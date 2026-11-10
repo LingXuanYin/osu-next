@@ -131,12 +131,26 @@ export class CursorTrack {
   /** 任意历史时刻的光标位置——已知采样点之间线性插值，超出范围夹到最近端点。没有任何采样时
    *  返回 null（尚未收到过任何指针事件，调用方应把它当"不在跟踪范围"处理）。 */
   positionAt(timeMs: number): { x: number; y: number } | null {
+    const out = { x: 0, y: 0 }
+    return this.positionAtInto(timeMs, out) ? out : null
+  }
+
+  /** 17c：`positionAt` 的不分配版本——把结果写进调用方给的 `out`，返回有没有样本（没有时 `out` 不动）。光标层每帧读位置，用它避免每帧新建对象。 */
+  positionAtInto(timeMs: number, out: { x: number; y: number }): boolean {
     const n = this.samples.length
-    if (n === 0) return null
+    if (n === 0) return false
     const first = this.samples[0]!
-    if (timeMs <= first.timeMs) return { x: first.x, y: first.y }
+    if (timeMs <= first.timeMs) {
+      out.x = first.x
+      out.y = first.y
+      return true
+    }
     const last = this.samples[n - 1]!
-    if (timeMs >= last.timeMs) return { x: last.x, y: last.y }
+    if (timeMs >= last.timeMs) {
+      out.x = last.x
+      out.y = last.y
+      return true
+    }
 
     // 有序数组，线性扫描足够（单局游玩的采样密度不会让这里成为热点；如需要可换二分）。
     for (let i = 1; i < n; i++) {
@@ -145,9 +159,13 @@ export class CursorTrack {
       const a = this.samples[i - 1]!
       const span = b.timeMs - a.timeMs
       const w = span < 1e-9 ? 0 : (timeMs - a.timeMs) / span
-      return { x: a.x + (b.x - a.x) * w, y: a.y + (b.y - a.y) * w }
+      out.x = a.x + (b.x - a.x) * w
+      out.y = a.y + (b.y - a.y) * w
+      return true
     }
-    return { x: last.x, y: last.y }
+    out.x = last.x
+    out.y = last.y
+    return true
   }
 
   /** 任意历史时刻是否处于"按下"状态（左右键/Z/X 任一，本仓不区分具体按键，见 OsuRuleset 头注释）。 */

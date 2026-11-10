@@ -479,12 +479,19 @@ export class OsuRuleset implements ModeRuleset {
   private inputListener: RulesetInputListener<OsuTrackedAction | undefined> | null = null
   /** 17b S1 裁定 1c：谱面控制点（`loadBeatmap` 写入，`dispose` 清空）。只读，供 kiai 与拍点（17b S2 渲染器）使用。 */
   private beatmapControlPoints: ControlPointInfo | null = null
+  /** 17c：谱面的 CS（`loadBeatmap` 写入，已烤 HR / EZ，`dispose` 清空）。光标的自动尺寸（`OsuCursor.cs:107-111`）与游玩区边框的外扩（`OsuPlayfield.cs:170-172`）读它。 */
+  private beatmapCircleSize: number | null = null
   /** 17b S1 裁定 1a：被挡回的按下（note lock / 太早）的只追加历史，`applyInput` 写入，`seekTo()` 按 `timeMs <= targetMs` 过滤。 */
   private rejectedPressLog: RejectedPress[] = []
 
   /** 17b S1 裁定 1a：被挡回的按下（只读，按 `timeMs` 非降序）。 */
   get rejectedPresses(): readonly RejectedPress[] {
     return this.rejectedPressLog
+  }
+
+  /** 17c：谱面的 CS（只读）；未加载谱面或已 `dispose()` 时为 `null`。 */
+  get circleSize(): number | null {
+    return this.beatmapCircleSize
   }
 
   /** 17b S1 裁定 1c：谱面控制点（只读）；未加载谱面或已 `dispose()` 时为 `null`。 */
@@ -724,6 +731,7 @@ export class OsuRuleset implements ModeRuleset {
     this.spinners = spinners
     this.tickToSpinner = tickToSpinner
     this.beatmapControlPoints = beatmap.controlPoints
+    this.beatmapCircleSize = beatmap.difficulty.circleSize
     this.judgementStack = new JudgementStack()
     this.judgedCount = 0
     this.totalJudgeableCount = descriptors.length
@@ -1131,6 +1139,11 @@ export class OsuRuleset implements ModeRuleset {
     return this.cursor.positionAt(timeMs)
   }
 
+  /** 17c：`cursorPositionAt` 的不分配版本（光标层每帧读），写进 `out`，返回有没有样本。 */
+  cursorPositionInto(timeMs: number, out: { x: number; y: number }): boolean {
+    return this.cursor.positionAtInto(timeMs, out)
+  }
+
   /** 22h-2：当前连击（`ScoreProcessor.Combo`），无分配。FL 的尺寸缩放读它；`getScoreState()` 每次返回新对象，不能每帧调用。 */
   get currentCombo(): number {
     return this.scoreProcessor.combo
@@ -1299,6 +1312,7 @@ export class OsuRuleset implements ModeRuleset {
     this.judgementStack.clear()
     this.tickToSpinner = new Map()
     this.beatmapControlPoints = null
+    this.beatmapCircleSize = null
     this.rejectedPressLog = []
   }
 

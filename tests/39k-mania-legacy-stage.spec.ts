@@ -147,7 +147,8 @@ test('上行：键位区贴舞台顶并翻转、舞台前景贴舞台顶、hint 
 
 test('物件的竖直裁切（D412）：很长的长条身体画不到舞台上缘之外（高于 4:3 的窗口里舞台上方有留白）', async ({ page }) => {
   const errors = collectPageErrors(page)
-  await page.setViewportSize({ width: 900, height: 1100 })
+  // 竖屏单舞台（D397，20j）照官方用 Maximum 缩放、框跟着画布走，没有 4:3 的留白；所以取高于 4:3 但不是竖屏的窗口（宽高比 1.11）。
+  await page.setViewportSize({ width: 1000, height: 900 })
   const bodies = { 'mania-note1L.png': solid(40, 40, HOLD_BODY) }
   // 长条 3000 到 12000：3600 时头早过了判定线、尾远在画面之上，身体从判定线一直铺到舞台顶之外。
   await startWithSkin(page, fullOsk([], bodies), buildOsz(['64,192,3000,128,0,12000:0:0:0:0:']))
@@ -315,7 +316,8 @@ test('谱面皮肤回落（D312）：关掉「谱面皮肤」开关，谱面自�
   expect(errors).toEqual([])
 })
 
-test('未导入皮肤：内置外观不变（没有旧版组件、键条贴判定线 618）', async ({ page }) => {
+// 20j 起内置外观是官方 Argon：判定线 768 − 30 − 110 = 628（`ManiaArgonSkinTransformer.cs`、`Stage.HIT_TARGET_POSITION`）；键区是 Argon 的部件，读数里的 keyStrips 报它的锚点（灰线外缘 = 判定线）。
+test('未导入皮肤：内置外观（Argon）没有旧版组件、键区贴判定线 628', async ({ page }) => {
   const errors = collectPageErrors(page)
   await startWithSkin(page, null, buildOsz([TAP_COL0_AT_4000]))
   await seekToApproach(page)
@@ -327,6 +329,6 @@ test('未导入皮肤：内置外观不变（没有旧版组件、键条贴判�
   expect(legacy.noteClip).toBeNull()
   const shot = await stageShot(page)
   const scroll = await readScroll(page)
-  expect(Math.abs(scroll.keyStrips[0]!.y - (shot.oy + 618 * shot.gs)), '内置键条仍锚在判定线上').toBeLessThan(1.5)
+  expect(Math.abs(scroll.keyStrips[0]!.y - (shot.oy + 628 * shot.gs)), '内置键区仍锚在判定线上').toBeLessThan(1.5)
   expect(errors).toEqual([])
 })
