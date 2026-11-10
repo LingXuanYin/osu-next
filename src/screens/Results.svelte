@@ -141,16 +141,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   )
 
   // 成绩面板数值与直方图的时钟：挂载时刻起算，每一帧在同一个回调里取 `resultsNow()`（可注入，见 `results/resultsClock.ts`）。
-  // `data-elapsed` 写在根节点上，就是当前用的经过时间（减弱动效时为 "Infinity"），给测试在同一次 `page.evaluate` 里连同样式一起读。
+  // `data-elapsed` 写在根节点上，就是当前用的经过时间，给测试在同一次 `page.evaluate` 里连同样式一起读。
   // 直方图的载入动画（46g 裁定 6）不看 `playTimeline`；数值的淡入（裁定 5）只在 `playTimeline` 时播。
-  // 减弱动效时停在终态（读数为 `Infinity`）。这里用 store 而不是 `$state`：本组件的 prop 叫 `state`，`$state` 会被当成它的订阅。
-  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  // 这里用 store 而不是 `$state`：本组件的 prop 叫 `state`，`$state` 会被当成它的订阅。
   const clock = writable(Number.POSITIVE_INFINITY)
   $effect.pre(() => {
-    if (reduceMotion) {
-      clock.set(Number.POSITIVE_INFINITY)
-      return
-    }
     clock.set(0)
     const startMs = resultsNow()
     let frame = 0
