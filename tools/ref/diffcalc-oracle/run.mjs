@@ -151,7 +151,10 @@ const native = Object.fromEntries(RULESETS.map((r) => [r, fixturesIn(`src/diffic
 const convertSource = 'src/difficulty/osu/fixtures/diffcalc-test.osu' // ppy's synthetic osu! beatmap, converted by the target ruleset
 const catchHardRock = fixturesIn('src/mods/fixtures/catch-conversion').filter((f) => /\/hardrock-[^/]*\.osu$/.test(f))
 
-const offered = (r) => [...coreModsForRuleset(r), ...challengeModsForRuleset(r)].map((m) => m.acronym)
+// 22f: RD's Seed is null unless set, and the official mod then draws one every time it processes a beatmap (`Seed.Value ??= RNG.Next()`), so a default-job row for RD
+// would be one random sample that no calculator can reproduce. RD's rows are in `--profile 22f`, where every job carries its seed.
+const SEED_DEPENDENT = new Set(['RD'])
+const offered = (r) => [...coreModsForRuleset(r), ...challengeModsForRuleset(r)].map((m) => m.acronym).filter((a) => !SEED_DEPENDENT.has(a))
 // Mutually exclusive in this ruleset iff one of the product's group tables holds both (e.g. mania's HD/FI/CO/FL, EZ/AC outside taiko).
 const exclusive = (r, a, b) => [...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(r)].some((g) => g.includes(a) && g.includes(b))
 const modSets = (r) => {

@@ -671,7 +671,7 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .ss-customise-text input::placeholder { color: var(--text-tertiary, #888); }
+  .ss-customise-text input::placeholder { color: var(--text-placeholder, #888); }
 
   /* DA 的项：值右边的「重置」，设置为空（沿用谱面）时不可用；空时数值与滑块调暗，表示显示的是谱面自己的值。 */
   .ss-customise-value-group {

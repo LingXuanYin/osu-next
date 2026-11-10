@@ -51,7 +51,7 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 1. `git -C $OW_REF_ROOT/osu archive pinned-b11b274d` 导出到 `.tmp/diffcalc-oracle/osu-b11b274d/`（已导出过且 `.exported-from` 标记的提交一致就复用）。
 2. `dotnet build --disable-build-servers -c Release tools/ref/diffcalc-oracle/DiffcalcOracle.csproj -p:OsuRoot=<导出目录>/`。
    **`--disable-build-servers` 必须带**：否则 MSBuild 节点复用与编译器服务会在构建后留成孤儿后台进程。不要跑 `dotnet build-server shutdown`（会同时停掉别的会话的构建服务）。
-3. 按产品的 mod 目录生成作业清单 `.tmp/diffcalc-oracle/jobs.json`。
+3. 按产品的 mod 目录生成作业清单 `.tmp/diffcalc-oracle/jobs.json`。RD 不在其中（`run.mjs` 的 `SEED_DEPENDENT`）：它的种子缺省为空，官方每次处理谱面都随机抽一个，没有可复现的星级；RD 的作业在 `--profile 22f`，每个都带种子。
 4. **校准**（`DiffcalcOracle.dll calibrate`）：复算官方四份 `*DifficultyCalculatorTest` 的全部向量；任何一行超出 `CHECK_PRECISION = 0.00001`（星级）或连击不等就 **退出码 2、不写任何产出**。校准不过说明 oracle 不可信，**不要改工具去迁就**，先报告。
 5. 生成（`DiffcalcOracle.dll generate`），写进 `src/difficulty/fixtures/oracle/`。有作业失败时退出码 3、不拷贝（产出留在 `.tmp/diffcalc-oracle/out/`）。
 

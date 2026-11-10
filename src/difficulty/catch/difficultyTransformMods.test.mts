@@ -1,4 +1,5 @@
-// 22f 段 B：catch 难度计算路径上的 DA（`calculateCatchDifficulty`）。MR 不接线：镜像保持相邻物件的间距，星级只读间距（`Movement`），官方与本仓都不变。
+// 22f 段 B：catch 难度计算路径上的 DA（`calculateCatchDifficulty`）。MR 在 `objectModel.ts` 里接线（`mirror`），它的星级对照官方 oracle 的 `[MR]` 行（`src/difficulty/oracle.test.mts`：
+// 原生谱 `diffcalc-test.osu` 开 MR 的星级与不开不同，起初误以为镜像不改星级，没接线，是新 oracle 行把它测红的）。
 //
 // 官方 `DifficultyCalculator.Calculate` 经 `GetPlayableBeatmap(ruleset, mods)`（`WorkingBeatmap.cs:277-352`）：DA 是 `IApplicableToDifficulty`，其 Spicy Patterns
 // 是 `IApplicableToBeatmapProcessor`，与 HR 同一个开关（`CatchModDifficultyAdjust.cs:85-89`）。期望值是独立构造的等价输入：

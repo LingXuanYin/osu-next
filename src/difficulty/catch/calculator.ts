@@ -8,7 +8,7 @@
 // 转谱不读难度 → HR/EZ 的标量（`applyModsToDifficulty('catch', …)`，与游玩共用
 // `src/mods/applyModsToBeatmap.ts`；按 catch 的公式施加，不看谱面自己的 `general.mode`——osu! 格式的谱也
 // 走这里）→ `PostProcess` 的 HR 偏移（`catchHardRockOffsetsForMods`，偏移本身取游玩转谱的结果，见
-// `objectModel.ts` 头注释）与 hyperdash（改后 CS）→ 变速。
+// `objectModel.ts` 头注释）与 hyperdash（改后 CS）→ MR 的镜像（22f，P9，hyperdash 之后）→ 变速。
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { clockRateForMods } from '../rateMods.ts'
@@ -43,7 +43,7 @@ export async function calculateCatchDifficulty(
   if (beatmap.hitObjects.length === 0) return EMPTY_ATTRIBUTES
 
   const playable = { ...beatmap, difficulty: applyModsToDifficulty('catch', beatmap.difficulty, mods, settings) }
-  const model = buildCatchBeatmapModel(playable, { hardRockOffsets: catchHardRockOffsetsForMods(mods, settings) })
+  const model = buildCatchBeatmapModel(playable, { hardRockOffsets: catchHardRockOffsetsForMods(mods, settings), mirror: mods.includes('MR') })
   const clockRate = clockRateForMods(mods, settings)
   const hitObjects = buildCatchDifficultyHitObjects(model.objects, clockRate, model.halfCatcherWidthForDifficulty)
 
