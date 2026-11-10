@@ -3,6 +3,14 @@
 //   - osu.Game/Screens/Play/HUD/SongProgress.cs:99-129（进度分数，含前奏段与 objectDuration == 0 的分支）；
 //   - osu.Game/Screens/Play/HUD/SongProgressBar.cs:66-78（是否算水平拖动）、:80-87（相对横坐标换成时刻）；
 //   - osu.Game/Screens/Play/HUD/ArgonSongProgressBar.cs:40-55（提示文字）。
+// 27-3d：第二层（音轨层）——SongProgressBar.cs:19-24（AudioProgress）、ArgonSongProgressBar.cs:131-152（叠放次序与追帧色）。
+
+import { applyEasing } from '../storyboard/easing.ts'
+
+/** `Easing.OutQuint` 在 `easing.ts` 里的序号。 */
+const EASING_OUT_QUINT = 13
+/** `colour_transition_threshold`（ArgonSongProgressBar.cs:145）：两层相差这么多毫秒时音轨层全是追帧色。 */
+const CATCH_UP_COLOUR_THRESHOLD_MS = 20000
 
 export interface ProgressFraction {
   readonly fraction: number
@@ -58,4 +66,34 @@ export function progressTooltip(relX: number, firstHitMs: number, lastHitMs: num
   const minutes = Math.floor(ms / 60000)
   const pct = Math.round(p * 100)
   return `${minutes}:${String(seconds).padStart(2, '0')} (${pct}%)`
+}
+
+/**
+ * 音轨层的进度（SongProgressBar.cs:19-24）：`AudioTime = clamp(GameplayClock − StartTime, 0, length)`，`length == 0 ? 1 : AudioTime / length`。
+ * StartTime、EndTime 是 FirstHitTime、LastHitTime（ArgonSongProgress.cs:116-117）。前奏段钳成 0，与 playfield 层的 `isIntro ? 0` 一致。
+ */
+export function audioProgressFraction(trackMs: number, firstHitMs: number, lastHitMs: number): number {
+  const length = lastHitMs - firstHitMs
+  if (length === 0) return 1
+  return Math.min(Math.max(trackMs - firstHitMs, 0), length) / length
+}
+
+export interface CatchUpLayer {
+  /** 音轨层叠在 playfield 层上面（`ChangeInternalChildDepth(audioBar, -1)`）。 */
+  readonly audioOnTop: boolean
+  /** 音轨层从主色走向追帧色的比例，0–1。 */
+  readonly catchUpMix: number
+}
+
+/**
+ * 两层的叠放与追帧色（ArgonSongProgressBar.cs:131-152）。`trackTime = length × Progress`（:35），`AudioTime = length × AudioProgress`。
+ *  - playfield 在音轨前面（`trackTime > AudioTime`）时音轨层叠到上面，否则在下面（前跳追帧时露出的是 playfield 层之外的那段）。
+ *  - 色：`ValueAt(min(|AudioTime − trackTime|, 20000), 主色, 追帧色, 0, 20000, OutQuint)`。
+ */
+export function catchUpLayer(progress: number, audioProgress: number, firstHitMs: number, lastHitMs: number): CatchUpLayer {
+  const length = lastHitMs - firstHitMs
+  const trackTime = length * progress
+  const audioTime = length * audioProgress
+  const delta = Math.min(Math.abs(audioTime - trackTime), CATCH_UP_COLOUR_THRESHOLD_MS)
+  return { audioOnTop: trackTime > audioTime, catchUpMix: applyEasing(EASING_OUT_QUINT, delta / CATCH_UP_COLOUR_THRESHOLD_MS) }
 }
