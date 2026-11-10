@@ -23,11 +23,14 @@
   // 见模型头注释的还原公式，用 CSS `color-mix(in srgb-linear, …)` 表达）、三个 chevron（15×15，中心 y = 24，间距 0 ↔ 5）、「SKIP」（12 px Bold，中心 y = 42）。
   // 剩余时间条：高 5 的圆角条，贴带子底边、水平居中，宽 = `barWidth` × 带子宽（不是方块的一部分），颜色 Orange3，不随悬停变色。
   // 整块（背景、方块、时间条）的不透明度 = ButtonContainer 的 `buttonAlpha` × FadeContainer 的 `fadeAlpha`。
-  // 不做（票面 16c 裁定 C）：三角纹（D227）与点击声（D228）；也不拿渐变去替代三角纹。
+  // 三角纹（官方 `:361-365` 的 `TrianglesV2`，D227）由 43n 接上：方块里铺一层 `Triangles`（v2），竖直渐变 上端 = 底色提亮 0.2、下端 = 底色（`--skip-orange-hover` 与
+  // `--skip-orange` 正是这一对）；三角纹在方块底色之上、图标与字之下，不随悬停、闪白变色（官方的渐变是 `colourNormal` 算出的定值，只有 `box` 变色）。
+  // 不做（票面 16c 裁定 C）：点击声（D228）。
   // 素材边界：图标是内联 SVG 自画（官方用 FontAwesome 字体，属 osu-resources，不抄）；字体走 `--font-family-base`（官方 Torus 同属 osu-resources）。
 
   import { onMount, untrack } from 'svelte'
   import { createSkipOverlayModel, type SkipOverlaySnapshot } from './skipOverlayModel.ts'
+  import Triangles from '../../shell/Triangles.svelte'
 
   interface Props {
     /** 前奏跳过（`'intro'`）或尾声跳过（`'outro'`，37c）。只影响 `data-kind`。 */
@@ -185,6 +188,7 @@
           style:--skip-hover-mix={view.hoverMix}
           style:--skip-flash-mix={view.flashMix}
         >
+          <Triangles variant="v2" width={60} height={60} unit="var(--skip-u)" top="var(--skip-orange-hover)" bottom="var(--skip-orange)" />
           <div class="chevrons" style:gap={`calc(${view.chevronSpacing} * var(--skip-u))`} aria-hidden="true">
             {#each [0, 1, 2] as index (index)}
               <svg viewBox="0 0 15 15" focusable="false"><path d="M4.5 2.25 10.5 7.5 4.5 12.75" /></svg>
