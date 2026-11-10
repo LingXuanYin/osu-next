@@ -603,10 +603,10 @@ test('跟随圈（旧版）：按下 1 → 2（180 ms Out）与 alpha 0 → 1（
 
 test('跟随点（旧版）：followpoint-0.. 按 AnimationFramerate 循环，每点从自己淡入那一刻显示第 0 帧；暂停时帧不动；每帧显示尺寸不超过 128 × 64；像素 = 当前帧的颜色', async ({ page }) => {
   const errors = collectPageErrors(page)
-  // 帧 0 是 300 × 150 的红（超上限，官方 `WithMaximumSize` 居中裁到 128 × 64）、帧 1 是 20 × 10 的绿、帧 2 是 20 × 10 的蓝。
+  // 三帧都是 20 × 10 的纯色（红、绿、蓝）：点与点相距 32 个单位，帧画得太大会盖住邻点的中心，像素对不上；尺寸上限由下一条用例单独量。
   const files = {
     ...circleFiles(),
-    'followpoint-0.png': solid(300, 150, [255, 0, 0]),
+    'followpoint-0.png': solid(20, 10, [255, 0, 0]),
     'followpoint-1.png': solid(20, 10, [0, 255, 0]),
     'followpoint-2.png': solid(20, 10, [0, 0, 255]),
   }
@@ -630,12 +630,9 @@ test('跟随点（旧版）：followpoint-0.. 按 AnimationFramerate 循环，�
       const want = Math.floor((snap.trackTimeMs - appear[i]!) / 100) % 3 // 帧长 1000 / AnimationFramerate(10) = 100 ms，从出现那一刻第 0 帧、循环
       expect(p.frame, `t=${t} 点 ${i + 1}：帧序号（出现 ${appear[i]}）`).toBe(want)
       expect(p.blend, '旧版跟随点是 normal 混合').toBe('normal')
-      // 尺寸上限：每帧显示尺寸 ≤ (2 × OBJECT_RADIUS, OBJECT_RADIUS) = (128, 64)，再乘当前缩放（≤ 1.5 × Scale）与画布比例。
-      expect(p.widthPx, `点 ${i + 1} 宽不超上限`).toBeLessThanOrEqual(128 * 1.5 * SCALE_CS5 * snap.canvasScale + 0.05)
-      expect(p.heightPx, `点 ${i + 1} 高不超上限`).toBeLessThanOrEqual(64 * 1.5 * SCALE_CS5 * snap.canvasScale + 0.05)
       if (p.alpha >= 0.97) {
-        // 落定的点：缩放 = Scale；帧 0 是裁到 128 × 64 的红，帧 1、2 是 20 × 10。
-        const wantW = (want === 0 ? 128 : 20) * SCALE_CS5 * snap.canvasScale
+        // 落定的点（出现后 400 ms 起）：缩放 = Scale，宽 = 20 × Scale × 画布比例。
+        const wantW = 20 * SCALE_CS5 * snap.canvasScale
         expect(Math.abs(p.widthPx - wantW), `落定的点 ${i + 1} 宽 ${p.widthPx}，应为 ${wantW}`).toBeLessThanOrEqual(0.05 + 0.005 * wantW)
         expectRgb(pixelAt(img, play, p.x, p.y), frameColours[want]!, 14, `t=${t} 点 ${i + 1} 帧 ${want} 中心像素`)
         pixelsChecked += 1
@@ -652,6 +649,45 @@ test('跟随点（旧版）：followpoint-0.. 按 AnimationFramerate 循环，�
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
+test('跟随点（旧版）：单张 followpoint 超过 128 × 64 时居中裁到 128 × 64（官方 maxSize = (2 × OBJECT_RADIUS, OBJECT_RADIUS)）；只有一帧不轮播；像素游程量得出裁后尺寸', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  // 圆、overlay、approach、hit0 都用全透明的图：红色游程只会被跟随点自己截断，不会被圆盖住（点与圆心只差 48 个单位，圆半径 32，点半宽 32）。
+  const clear = (w: number): Buffer => buildSolidColorPng(w, w, [0, 0, 0, 0])
+  const files = { 'hitcircle.png': clear(128), 'hitcircleoverlay.png': clear(128), 'approachcircle.png': clear(8), 'hit0.png': clear(8), 'followpoint.png': solid(300, 150, [255, 0, 0]) }
+  // A(100,100)@1000 → B(212,100)@1800：距离 112，只有 d = 48 一个点（d < 距离 − 32 = 80；d = 80 不满足）；出现时刻 = 1000 + 48/112 × 800 − 800 = 542.9，落定后到 1342.9 才开始淡出；
+  // A 在 1150 左右被动 Miss、100 ms 内淡完，所以读 1300（A 的圈与判定都已不在，B 在 1800 才到、离点心 64 个单位）。
+  const osz = mapOsz({ title: '39m CAP', setId: 939104, timing: ['0,500,4,1,1,100,1,0'], objects: [`100,100,1000,5,0,${NO_SAMPLE}`, `212,100,1800,1,0,${NO_SAMPLE}`], audioMs: 12000, name: '39m-cap' })
+  const play = await startPlay39m(page, oskOf('Version: 2.0\n', files), osz, 'followpoint-cap')
+  await pauseOnce(page)
+  const seek = (ms: number): Promise<void> => seekPaused(page, ms)
+  const snap = await readFeedbackAt(page, seek, 1300)
+  const img = await shot(page)
+  expect(snap.followPoints.length, '一个点').toBe(1)
+  const p = snap.followPoints[0]!
+  expect(p.alpha, '落定').toBeGreaterThan(0.97)
+  expect(p.frame, '单张图恒第 0 帧').toBe(0)
+  const wantW = 128 * SCALE_CS5 * snap.canvasScale
+  const wantH = 64 * SCALE_CS5 * snap.canvasScale
+  expect(Math.abs(p.widthPx - wantW), `宽 ${p.widthPx}，应为 ${wantW}（不裁会是 300 × Scale × 画布比例）`).toBeLessThanOrEqual(0.05 + 0.005 * wantW)
+  expect(Math.abs(p.heightPx - wantH), `高 ${p.heightPx}，应为 ${wantH}`).toBeLessThanOrEqual(0.05 + 0.005 * wantH)
+  // 像素：以点中心为起点，沿水平、竖直方向数连续的红色像素，量出屏上真实的裁后尺寸。
+  const isRed = (x: number, y: number): boolean => {
+    const [r, g, b] = pixelAt(img, play, x, y)
+    return r > 200 && g < 60 && b < 60
+  }
+  const run = (dx: number, dy: number): number => {
+    let n = 0
+    while (n < 400 && isRed(p.x + dx * (n + 1), p.y + dy * (n + 1))) n += 1
+    return n
+  }
+  expect(isRed(p.x, p.y), '中心是红').toBe(true)
+  const runW = run(1, 0) + run(-1, 0) + 1
+  const runH = run(0, 1) + run(0, -1) + 1
+  expect(Math.abs(runW - wantW), `水平红色游程 ${runW}px，应约 ${wantW.toFixed(1)}px`).toBeLessThanOrEqual(3)
+  expect(Math.abs(runH - wantH), `竖直红色游程 ${runH}px，应约 ${wantH.toFixed(1)}px`).toBeLessThanOrEqual(3)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // 缺图回落（已知偏离，非官方行为）
 // ───────────────────────────────────────────────────────────────────────────────────────────
@@ -661,7 +697,8 @@ test('已知偏离（非官方行为）：皮肤没带 hit0 / sliderfollowcircle
   const play = await startPlay39m(page, oskOf('Version: 2.0\n', circleFiles()), fallbackMap(), 'fallback')
   await startSampler(page)
   const headS = play.toClient(150, 300)
-  await seekToTrackTime(page, 3200)
+  // 圆 A、B 的 Miss 与 A → B 的跟随点要在真实时间里经过才读得到（seek 跳过去，它们 800 ms 的寿命早已走完），所以这里等，不 seek。
+  await waitUntilTrackTime(page, 3200)
   await driveSlider(page, { headX: headS.x, headY: headS.y, boxLeft: play.box.left, boxTop: play.box.top, sliderIndex: 0, pressAtMs: 3500, releaseAtMs: null, untilMs: 4500 })
   const samples = await stopSampler(page)
   const all = samples.flatMap((s) => s.judgements)

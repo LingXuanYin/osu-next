@@ -227,6 +227,8 @@ test('kiai 闪：不在 kiai 的谱面不闪', async (t) => {
   const { renderer, ruleset } = await setup(t, MAP_CIRCLES, { skin: { files: CIRCLE_SKIN } })
   renderer.render(ruleset, 1000)
   assert.equal(feedback().circles[0]!.legacy!.flash.visible, false)
+  // 端到端读数里闪光的 alpha 也要是这一帧真实的值 0（不是新精灵的缺省 1 残留在不可见的节点上）。
+  assert.equal(feedback().circles[0]!.legacy!.flash.alpha, 0)
 })
 
 test('kiai 闪（滑条尾）：尾圆片也是旧版圆片——命中后 240 ms 淡出、放大，kiai 闪跟着', async (t) => {

@@ -1615,6 +1615,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const flash = visual.flash
     const alpha = this.frameLegacyKiaiAlpha * bodyAlpha
     flash.visible = alpha > 0
+    flash.alpha = alpha
     if (alpha <= 0) return
     setTextureIfChanged(flash, visual.body.texture)
     flash.width = width * scale
