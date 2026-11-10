@@ -79,7 +79,24 @@ type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: un
 
 /** 18e（D250）：鼓面的亮色圆盘用 Pixi 的 `FillGradient`，`Graphics.fill(gradient)` 当场建一张 canvas 纹理（`FillGradient.buildLinearGradient`），Node 里没有 `document`。
  *  只给到「建得出来」的最小桩：`createElement('canvas')` 返回带宽高与 2d 上下文桩的对象。渲染从不发生，纹理内容无意义。 */
-const canvasContextStub = new Proxy({}, { get: (_t, prop) => (prop === 'createLinearGradient' || prop === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => undefined), set: () => true })
+/** 39j：载入时转灰阶的贴图（`greyscaleTextureFromImage`）要 `drawImage` + `getImageData`。桩把像素读成不透明白，并数被取过像素的次数（`greyscaleReads`）——Node 里没有真的解码，像素内容由浏览器端到端覆盖。 */
+export const greyscaleReads = { count: 0 }
+const canvasContextStub = new Proxy(
+  {},
+  {
+    get: (_t, prop) => {
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => ({ addColorStop() {} })
+      if (prop === 'getImageData') {
+        return (_x: number, _y: number, w: number, h: number) => {
+          greyscaleReads.count++
+          return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(255) }
+        }
+      }
+      return () => undefined
+    },
+    set: () => true,
+  },
+)
 export const fakeDocument = { createElement: () => ({ width: 1, height: 1, getContext: () => canvasContextStub }) }
 
 /** 一调就失败的 IndexedDB：`open()` 返回的请求在下一个微任务触发 `onerror`，`idb-keyval` 的 `promisifyRequest` 据此 reject，调用方的 `.catch` 吞掉

@@ -198,20 +198,18 @@
     pointer-events: none;
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .menu-logo-pulse:global(.idle),
-    .menu-logo-pulse:global(.beat-live) {
-      /* 官方 logoBeatContainer：先快速下压（60ms，Easing.Out）再用两拍时间 OutQuint 弹回，
-       * 净效果是"拍点最紧缩、拍间最舒张"——直接复用 `beatSync.ts` 的 `--beat-pulse` 钟形强度
-       * （拍点=1，半拍=0），映射到 `scale(1 - 0.02 * pulse)`，02 号系数近似官方 `ScaleTo(1-0.02*amp,…)`
-       * 里的降幅量级。 */
-      transform: scale(calc(1 - 0.02 * var(--beat-pulse, 0)));
-    }
-    /* kiai 拍上的泛光同属我们自己的外发光，按同一个 `--menu-logo-glow-scale` 等比（主菜单逐 px 不变），见上面 `.menu-logo`。 */
-    .menu-logo-pulse:global(.kiai) {
-      box-shadow: 0 0 calc(24px * var(--menu-logo-glow-scale, 1) * var(--beat-pulse, 0))
-        calc(6px * var(--menu-logo-glow-scale, 1) * var(--beat-pulse, 0)) hsl(var(--accent-h, 268) 80% 70% / 0.8);
-    }
+  .menu-logo-pulse:global(.idle),
+  .menu-logo-pulse:global(.beat-live) {
+    /* 官方 logoBeatContainer：先快速下压（60ms，Easing.Out）再用两拍时间 OutQuint 弹回，
+     * 净效果是"拍点最紧缩、拍间最舒张"——直接复用 `beatSync.ts` 的 `--beat-pulse` 钟形强度
+     * （拍点=1，半拍=0），映射到 `scale(1 - 0.02 * pulse)`，02 号系数近似官方 `ScaleTo(1-0.02*amp,…)`
+     * 里的降幅量级。 */
+    transform: scale(calc(1 - 0.02 * var(--beat-pulse, 0)));
+  }
+  /* kiai 拍上的泛光同属我们自己的外发光，按同一个 `--menu-logo-glow-scale` 等比（主菜单逐 px 不变），见上面 `.menu-logo`。 */
+  .menu-logo-pulse:global(.kiai) {
+    box-shadow: 0 0 calc(24px * var(--menu-logo-glow-scale, 1) * var(--beat-pulse, 0))
+      calc(6px * var(--menu-logo-glow-scale, 1) * var(--beat-pulse, 0)) hsl(var(--accent-h, 268) 80% 70% / 0.8);
   }
 
   .menu-logo-ripple {

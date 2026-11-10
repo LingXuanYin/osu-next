@@ -28,6 +28,10 @@ import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAbout, applyFailDropAtCe
 import { installFailDropHook, readFailDropContainer, type FailDropContainerReading, type FailDropObjectReading, type FailDropSnapshot } from '../shared/failDropHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
 import { OsuFlashlightDimPicker, OsuFlashlightFollower, osuFlashlightCentreCanvas, osuFlashlightElapsedFrameMs, osuFlashlightSliderDim } from './osuFlashlight.ts'
+import { loadLegacyFontKit, type LegacyFontKit } from '../../skin/legacyFontKit.ts'
+import { LegacyGlyphRow } from '../../skin/legacyGlyphRow.ts'
+import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import { installLegacyGlyphHook, type LegacyGlyphReading, type LegacyGlyphSnapshot } from '../../skin/legacyGlyphHook.ts'
 import { osuSliderTickEntranceAlpha, osuSliderTickPreemptMs } from './osuHdTick.ts'
 
 /** snaking in/out 开关（17 号票验收条件"snaking in/out 可开关"）——本仓目前没有一个全局设置
@@ -72,7 +76,10 @@ interface CircleVisual {
   readonly approach: Sprite
   readonly body: Sprite
   readonly overlay: Sprite
+  /** 内置外观的命中圈数字（画布文字）。皮肤带命中圈数字字体时不显示（`glyphRow` 接管）。 */
   readonly number: Text
+  /** 39e：皮肤自带的命中圈数字字形行；只在皮肤带命中圈数字字体时有（`create()` 里按皮肤链判定一次），内置外观路径上整个渲染器都没有它。 */
+  readonly glyphRow: LegacyGlyphRow | null
 }
 
 /** 滑条主体/tick 用各自独立的 `Graphics`（默认构造 = 拥有自己的 `GraphicsContext`）——
@@ -114,12 +121,17 @@ interface SpinnerVisual {
  *  不额外扩 `src/skin/` 的纹理总表（本票不拥有 `src/skin/`）。 */
 const TICK_RADIUS_CANVAS_BASE = 8 // 官方 DEFAULT_TICK_SIZE=16 直径，这里取半径 8，按画布缩放绘制。
 
+/** 命中圈皮肤字形的整体缩放：stable 对命中圈字体一律乘 0.8（`OsuLegacySkinTransformer.cs:259` `hitcircle_text_scale`）。单字显示上限 320 = 256 / 0.8 见 `legacyFontMaxDisplaySize`。 */
+const HITCIRCLE_TEXT_SCALE = 0.8
+
 export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 22h-2：所有池化物件（命中圈、滑条、转盘）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
   private readonly objectsLayer: Container
   /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。 */
   private readonly optionalTextures: Map<string, Texture | null>
+  /** 39e：皮肤自带的命中圈数字字体（`create()` 里装一次）；没有哪一层提供时为 null，画内置数字。 */
+  private readonly hitCircleFont: LegacyFontKit | null
   private readonly freePool: CircleVisual[] = []
   private readonly assigned = new Map<number, CircleVisual>() // circle.index -> visual（含滑条头）
 
@@ -158,11 +170,20 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   /** 21e 1b-A2：每个顶层物件最近一次渲染用的枢轴（画布像素），只供 `__owFailObjects` 钩子回报；对象按键复用，失败期间才写。 */
   private readonly failPivots = new Map<string, { x: number; y: number }>()
   private readonly removeFailDropHook: () => void
+  private readonly removeLegacyGlyphHook: () => void
 
-  private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>, visibility: VisibilityConfig = NO_VISIBILITY) {
+  private constructor(
+    stage: Container,
+    initialWidth: number,
+    initialHeight: number,
+    optionalTextures: Map<string, Texture | null>,
+    hitCircleFont: LegacyFontKit | null,
+    visibility: VisibilityConfig = NO_VISIBILITY,
+  ) {
     this.stage = stage
     this.transform = createOsuPlayfieldTransform(initialWidth, initialHeight)
     this.optionalTextures = optionalTextures
+    this.hitCircleFont = hitCircleFont
     this.visibility = visibility
     this.objectsLayer = new Container()
     this.objectsLayer.label = 'osu-objects'
@@ -177,14 +198,15 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
     this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
+    this.removeLegacyGlyphHook = installLegacyGlyphHook(() => this.legacyGlyphSnapshot())
   }
 
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
    *  await 这一步，不在渲染帧里现加载纹理。 */
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<OsuPlayfieldRenderer> {
     await Promise.all([
-      // 46d 2b（D249）：命中圈数字（1–9）是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。
-      loadCanvasTextFonts('123456789'),
+      // 46d 2b（D249）：命中圈数字是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。39e：连击内序号不回绕，会出现多位数，含 0。
+      loadCanvasTextFonts('0123456789'),
       getSkinTexture('hitcircle'),
       getSkinTexture('hitcircleoverlay'),
       getSkinTexture('approachcircle'),
@@ -202,7 +224,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         optionalTextures.set(name, await tryLoadOptionalTexture(name))
       }),
     )
-    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, options?.visibility)
+    // 39e：皮肤带命中圈数字字体（`{HitCirclePrefix}-0` 存在，逐层判断的官方 HasFont）时装字形表；整套缺 `-0` 时为 null，画内置数字（已知偏离，见 `ComposedSkin.providesLegacyFont`）。
+    const hitCircleFont = await loadLegacyFontKit(currentSkin, 'hitCircle', { loadTexture: loadImageTexture })
+    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, hitCircleFont, options?.visibility)
   }
 
   /** 画布尺寸变化时调用——重新构造 `PlayfieldTransform`（唯一换算点，见该文件头注释），
@@ -245,7 +269,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         const tint = rgbToPixiTint(currentSkin.getComboColour(c.comboIndex))
         visual.body.tint = tint
         visual.approach.tint = tint
-        visual.number.text = String((c.index % 9) + 1) // 简化：不按连击组重排编号，见类头注释
+        // 39e（D375）：数字 = 连击内序号 + 1（`LegacyMainCirclePiece.cs:151`），同一连击从 1 数起、超过 9 不回绕；内置外观与皮肤字形两条路径同一个数。
+        const numberText = String(c.indexInCurrentCombo + 1)
+        visual.number.text = numberText
+        visual.glyphRow?.setText(numberText)
       }
 
       this.updateVisual(visual, c, trackTimeMs, transform)
@@ -644,6 +671,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.overlay.width = overlaySize.width
     visual.overlay.height = overlaySize.height
     visual.number.style.fontSize = diameterCanvasPx * 0.4
+    if (visual.glyphRow) {
+      // 39e：皮肤字形整体乘 0.8（`OsuLegacySkinTransformer.cs:259`，stable 对命中圈字体一律乘 0.8），再乘圈身缩放（父层的 CS 缩放 = 半径 / OBJECT_RADIUS）与画布缩放；
+      // 字形行自己只给局部尺寸（单字上限 320 在装字形表时已裁，乘 0.8 后 256 = 2 倍圈直径）。
+      visual.glyphRow.container.scale.set(HITCIRCLE_TEXT_SCALE * (c.radius / OBJECT_RADIUS) * transform.scale)
+      visual.number.visible = false
+    }
 
     // 22h-2：HD。圆圈（含滑条头）的 alpha 已含 0.4P 淡入（`osuHdCircleAlpha`）；`only_fade_approach_circles` 时只保留淡入、不淡出
     // （`OsuModHidden.cs:87-88`，淡入时长仍被改成 0.4P，`:45-46`）。首个物件（第一个非转盘物件，`circles[0]`，滑条时就是它的头）在
@@ -666,6 +699,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.body.alpha = bodyAlpha
       visual.overlay.alpha = bodyAlpha
       visual.number.alpha = bodyAlpha
+      if (visual.glyphRow) visual.glyphRow.container.alpha = bodyAlpha
 
       if (hd && osuHdHidesApproachCircle(increasedVisibility)) {
         visual.approach.visible = false
@@ -686,6 +720,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.body.alpha = judgedAlpha
       visual.overlay.alpha = judgedAlpha
       visual.number.alpha = judgedAlpha
+      if (visual.glyphRow) visual.glyphRow.container.alpha = judgedAlpha
       const popScale = isMiss ? 1 + 0.15 * fadeOutProgress : 1 + 0.08 * fadeOutProgress
       visual.body.width = bodySize.width * popScale
       visual.body.height = bodySize.height * popScale
@@ -710,8 +745,14 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       s.anchor.set(0.5)
     }
     container.addChild(approach, body, overlay, number)
+    // 39e：皮肤字形行紧跟在内置数字之后（同一层级位置）；内置外观路径上不建它，圈容器的结构与 39e 之前逐字相同。
+    let glyphRow: LegacyGlyphRow | null = null
+    if (this.hitCircleFont) {
+      glyphRow = new LegacyGlyphRow(this.hitCircleFont, false) // 命中圈数字不定宽（只有分数、准确率定宽，LegacySpriteText 的 FixedWidth 由调用方给）
+      container.addChild(glyphRow.container)
+    }
     this.objectsLayer.addChild(container)
-    return { container, approach, body, overlay, number }
+    return { container, approach, body, overlay, number, glyphRow }
   }
 
   private release(visual: CircleVisual): void {
@@ -726,6 +767,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.approach.visible = true
     visual.overlay.visible = true
     visual.number.alpha = 1
+    if (visual.glyphRow) visual.glyphRow.container.alpha = 1
     // 21e 1b-A2：失败掉落写在这个容器上（pivot / position / rotation / scale），回池时复原成恒等；不清纹理、几何引用（回池不等于销毁）。
     // position 下一次 `acquire()` 之后由 `updateVisual` 重写，rotation / scale / pivot 只有这里和 `setFailDrop(null)` 会复原。
     resetFailDropTarget(visual.container)
@@ -830,6 +872,24 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.recordFailPivot(key, centre.x, centre.y)
   }
 
+  /** 测试钩子 `window.__owLegacyGlyphs()` 的读数（见 `skin/legacyGlyphHook.ts`）：每个在场的圈一条，读自真实的 Pixi 对象（字形行的精灵，或内置外观的 Text）。 */
+  private legacyGlyphSnapshot(): LegacyGlyphSnapshot {
+    const entries: LegacyGlyphReading[] = []
+    for (const c of this.lastRuleset?.circleStates ?? []) {
+      const v = this.assigned.get(c.index)
+      if (!v) continue
+      const key = String(c.index)
+      if (v.glyphRow) {
+        const r = v.glyphRow.read()
+        entries.push({ mount: 'hitCircle', key, kind: 'glyphs', text: r.text, alpha: r.alpha, scale: r.scale, glyphs: r.glyphs, bounds: r.bounds })
+      } else {
+        // 内置外观的包围盒要让画布文字量一次字（`Text.getBounds()`），读数只要文字本身，不量。
+        entries.push({ mount: 'hitCircle', key, kind: 'builtin', text: v.number.text, alpha: v.number.alpha, scale: v.number.scale.x, glyphs: [], bounds: null })
+      }
+    }
+    return { mode: 'osu', entries }
+  }
+
   /** 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；Pixi 读数读真实容器，回池的物件只有记录。 */
   private failDropSnapshot(): FailDropSnapshot {
     const book = this.failBook
@@ -903,6 +963,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.overlay.destroy()
       visual.approach.destroy()
       visual.number.destroy()
+      visual.glyphRow?.destroy() // 只销毁字形精灵，不销毁共享的字形纹理
     }
 
     for (const visual of this.sliderAssigned.values()) this.releaseSlider(visual)
@@ -937,6 +998,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
     this.removeVisibilityHook()
     this.removeFailDropHook()
+    this.removeLegacyGlyphHook()
     this.flField?.dispose()
     this.objectsLayer.destroy({ children: false })
   }

@@ -39,6 +39,12 @@ import { buildSolidColorPng, buildFramedSquarePng, buildConcentricRingsPng, deco
 /** `TaikoPlayfieldRenderer.ts:84`——非皮肤配置的固定染色常量，字面值抄一份，见文件头注释。 */
 const DON_TINT: [number, number, number] = [0xe0, 0x33, 0x4d]
 
+/** 39j：官方灰阶公式 `0.299 R + 0.587 G + 0.114 B`（BT.601），R、G、B 取同一个值（`LegacyTextureLoaderStore.cs:78-84`）。 */
+function greyOf(rgb: [number, number, number]): [number, number, number] {
+  const g = Math.round(0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2])
+  return [g, g, g]
+}
+
 function multiplyTint(base: [number, number, number], tint: [number, number, number]): [number, number, number] {
   return [Math.floor((base[0] * tint[0]) / 255), Math.floor((base[1] * tint[1]) / 255), Math.floor((base[2] * tint[2]) / 255)]
 }
@@ -159,8 +165,9 @@ test('taiko 鼓点：超过 160 上限的导入贴图是裁切显示（官方 Wi
   const CAP = 160
   const expectedDrumDiameter = CAP * (diameter / 128)
 
-  const expectedBorderRgb = multiplyTint(BORDER_RGB, DON_TINT)
-  const expectedCenterRgb = multiplyTint(CENTER_RGB, DON_TINT)
+  // 39j：`taikohitcircle` 载入时转灰阶（官方 `LegacyTextureLoaderStore`），之后才被 don 着色——期望色是「灰度 × 着色」。
+  const expectedBorderRgb = multiplyTint(greyOf(BORDER_RGB), DON_TINT)
+  const expectedCenterRgb = multiplyTint(greyOf(CENTER_RGB), DON_TINT)
   const isBorderColour = (p: [number, number, number, number]) =>
     Math.abs(p[0] - expectedBorderRgb[0]) < 12 && Math.abs(p[1] - expectedBorderRgb[1]) < 12 && Math.abs(p[2] - expectedBorderRgb[2]) < 12 && p[3] > 200
   const isCenterColour = (p: [number, number, number, number]) =>
@@ -232,8 +239,10 @@ test('taiko 鼓点 overlay：第二层贴图独立于底色显示尺寸、不吃
   const expectedBaseRgb = multiplyTint([255, 255, 255], DON_TINT)
   const isBaseColour = (p: [number, number, number, number]) =>
     Math.abs(p[0] - expectedBaseRgb[0]) < 10 && Math.abs(p[1] - expectedBaseRgb[1]) < 10 && Math.abs(p[2] - expectedBaseRgb[2]) < 10 && p[3] > 200
+  // 39j：`taikohitcircleoverlay` 同样载入时转灰阶（不着色），所以屏上是灰度而不是贴图原本的 (0, 200, 255)。
+  const overlayGrey = greyOf(OVERLAY_RGB)
   const isOverlayColour = (p: [number, number, number, number]) =>
-    Math.abs(p[0] - OVERLAY_RGB[0]) < 10 && Math.abs(p[1] - OVERLAY_RGB[1]) < 10 && Math.abs(p[2] - OVERLAY_RGB[2]) < 10 && p[3] > 200
+    Math.abs(p[0] - overlayGrey[0]) < 10 && Math.abs(p[1] - overlayGrey[1]) < 10 && Math.abs(p[2] - overlayGrey[2]) < 10 && p[3] > 200
 
   const centreX = Math.round(box.left + layout.hitTargetX)
   const centreY = Math.round(box.top + layout.barTop + layout.barHeight / 2)
@@ -569,6 +578,7 @@ test('taiko 大鼓 overlay：只提供带帧号的 taikobigcircleoverlay-0（无
 //    纯几何；`icon.anchor.set(0.5)`（`:703`）居中；`icon.tint = 0xffe066`（`:702` 固定常量）；
 //    `icon.rotation=(trackTimeMs/250)%(2π)`（`:636`）——**会旋转**，贴图必须是中心对称的分环图。
 //    未判定 ⇒ `fadeOut=0` ⇒ `container.alpha = 1`（`:639`）——不透明，直接读合成色。
+//    （39j 起上面这条大音符路径只描述内置摇铃；导入皮肤的摇铃由 `LegacySwell` 画，见该用例处的改写说明。）
 // ---------------------------------------------------------------------------------------------
 
 test('taiko 鼓连打 rollbody：官方无裁切上限（Infinity），超过圆形贴图 160 上限的导入贴图整图使用、不裁', async ({ page }) => {
@@ -647,7 +657,7 @@ test('taiko 鼓连打 rollbody：官方无裁切上限（Infinity），超过圆
   expect(errors).toEqual([])
 })
 
-test('taiko 大音符 swell：官方无裁切上限（Infinity），超 160 上限的导入贴图整图使用、外环不被裁掉', async ({ page }) => {
+test('taiko 大音符 swell：官方无裁切上限（Infinity），超 160 上限的导入 spinner-circle 整图使用、外环不被裁掉', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
@@ -656,8 +666,12 @@ test('taiko 大音符 swell：官方无裁切上限（Infinity），超 160 上�
   const RING_RGB: [number, number, number] = [255, 0, 255]
   const CENTER_RGB: [number, number, number] = [0, 255, 0]
 
+  // 39j 改写——原值：皮肤放 `spinner-osu.png`，摇铃是它的单张图标（居中于判定线、直径 `barHeight*0.475/2*1.1`、乘固定着色 0xffe066）。
+  // 新值：皮肤放 `spinner-circle.png`（旧版摇铃的门），摇铃是官方 `LegacySwell`：主体容器中心在摇铃中心 + (250, 100) 单位，`spinner-circle` 缩放 0.8（`LegacySwell.cs:77-82`），
+  // 不着色；摇铃出现时命中数 0、不转。理由：39j 起导入皮肤的摇铃走整组 `spinner-*`（票面「Key interfaces」），`spinner-osu` 只剩完成图一个角色，单放它摇铃回落内置外观。
+  // 本用例判的性质不变：超 160 的整图不被裁（内芯在中心、外环在 0.45 倍直径处）。
   // 中心对称分环图（旋转不变）——见 `buildConcentricRingsPng` 头注释。
-  const osk = buildTaikoSkinOskFiles({ 'spinner-osu.png': buildConcentricRingsPng(NATIVE, RING_PX, RING_RGB, CENTER_RGB) })
+  const osk = buildTaikoSkinOskFiles({ 'spinner-circle.png': buildConcentricRingsPng(NATIVE, RING_PX, RING_RGB, CENTER_RGB) })
   await importSkinViaSettings(page, osk)
   await importOszAndStart(page, buildTaikoSwellFixtureOsz())
 
@@ -671,32 +685,26 @@ test('taiko 大音符 swell：官方无裁切上限（Infinity），超 160 上�
   writeVisualPng('taiko-swell-nocrop', png)
   const decoded = decodePng(png)
 
-  // icon 显示直径 = radius*1.1，radius = barHeight*0.475/2；居中于 (hitTargetX, barTop+barH/2)。
-  // 18e（D230）改写——原值 `barHeight*0.42*1.1` → 新值 `barHeight*0.475/2*1.1`。理由：官方摇铃本体的边长是 `TaikoHitObject.DEFAULT_SIZE = 0.475` 乘 playfield 高
-  // （`DrawableSwell.cs:67`，`DefaultSwell` 的 `bodyContainer` 铺满它），环取这个圆的半径；0.42 是本仓此前随手写的值，没有官方出处（直径 0.84，比官方本体大 77%）。
-  // 本用例判的性质不变：不裁切的整图贴图（内芯在中心、外环在 0.45 倍直径处），只是图标显示尺寸换成新值。
-  // container.alpha=1（未判定），icon.tint=0xffe066 固定。
-  const iconDiameter = ((layout.barHeight * 0.475) / 2) * 1.1
-  const centreX = Math.round(box.left + layout.hitTargetX)
-  const centreY = Math.round(box.top + layout.barTop + layout.barHeight / 2)
+  // 播放场单位 = barHeight / 200 像素。采样时刻 = 摇铃开始后 500 ms：主体已淡入完（200 ms），摇铃停在判定线上（`clampedX = hitTargetX`）。
+  const unit = layout.barHeight / 200
+  const circleDiameter = NATIVE * 0.8 * unit
+  const centreX = Math.round(box.left + layout.hitTargetX + 250 * unit)
+  const centreY = Math.round(box.top + layout.barTop + layout.barHeight / 2 + 100 * unit)
 
-  // tint 0xffe066 = (255,224,102)。洋红外环 ×tint = (255,0,255)*(255,224,102)/255 = (255, 0, 102)，
-  // R 主导且 B 次之、G=0；绿色内芯 ×tint = (0,255,0)*tint/255 = (0, 224, 0)，G 主导。
-  // 注意 swell 图标会旋转，但分环图旋转不变——采样"沿任意方向的半径"都成立。取水平方向：
-  // 中心点应是内芯（G 主导）；距中心 iconDiameter*0.45 处应仍是外环（R 主导）——若被按 160 裁掉
-  // 外环，该处会变成内芯色。
-  const swIsRing = (p: [number, number, number, number]) => p[0] > p[1] + 40 && p[0] > p[2] + 40
+  // 洋红外环 (255,0,255) 与绿色内芯 (0,255,0) 都不着色。主体 alpha = 1，直接读合成色。
+  // 取水平方向：中心点应是内芯（G 主导）；距中心 circleDiameter*0.45 处应仍是外环（R 主导）——若被按 160 裁掉外环，该处会变成内芯色。
+  const swIsRing = (p: [number, number, number, number]) => p[0] > p[1] + 40 && p[2] > p[1] + 40
   const swIsCenter = (p: [number, number, number, number]) => p[1] > p[0] + 40 && p[1] > p[2] + 40
 
   const centerPixel = decoded.getPixel(centreX, centreY)
   expect(swIsCenter(centerPixel), `大音符中心 (${centreX},${centreY}) 应是绿色内芯（G 主导），实际 ${centerPixel}`).toBe(true)
 
-  const ringOffset = Math.round(iconDiameter * 0.45) // 内芯半径 = (250/2-45)/250*iconDiameter=0.32*iconDiameter；0.45 处必在外环带内
+  const ringOffset = Math.round(circleDiameter * 0.45) // 内芯半径 = (250/2-45)/250*circleDiameter=0.32*circleDiameter；0.45 处必在外环带内
   const ringX = Math.min(decoded.width - 1, centreX + ringOffset)
   const ringPixel = decoded.getPixel(ringX, centreY)
   expect(
     swIsRing(ringPixel),
-    `大音符外环 (${ringX},${centreY}) 应是洋红外环色（R 主导），实际 ${ringPixel}——若已是绿色内芯说明贴图被误按 160 裁掉了外环`,
+    `大音符外环 (${ringX},${centreY}) 应是洋红外环色（R、B 主导），实际 ${ringPixel}——若已是绿色内芯说明贴图被误按 160 裁掉了外环`,
   ).toBe(true)
 
   expect(errors).toEqual([])

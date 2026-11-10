@@ -18,6 +18,8 @@ export interface TaikoEffectsHitReading {
   readonly offsetUnits: number
   /** Argon 白闪层的 alpha（kiai 拍闪或命中白闪，已乘音符自身的 alpha）；旧版皮肤不画时为 0。 */
   readonly flashAlpha: number
+  /** 39j：旧版音符圈的 kiai 闪（底层加色副本）的 alpha，已乘音符自身的 alpha；内置皮肤没有这一层为 null。 */
+  readonly legacyKiaiAlpha: number | null
   /** 音符底色精灵的世界包围盒宽（px）：大音符比普通音符大。 */
   readonly widthPx: number
   /** 判定时刻（谱面毫秒）；未判定为 null。 */
@@ -73,6 +75,8 @@ export interface TaikoEffectsDrumRollReading {
   readonly colour: number
   /** 头圆当前的 tint（导入皮肤才有头圆，否则为 null）。 */
   readonly headColour: number | null
+  /** 39j：旧版头圆的 kiai 闪（底层加色副本）的 alpha；没有头圆为 null。 */
+  readonly headKiaiAlpha: number | null
   /** 容器 alpha（判定后 `FadeOut(100)`）。 */
   readonly alpha: number
 }
@@ -98,6 +102,11 @@ export interface TaikoEffectsSnapshot {
   readonly layerAlpha: { readonly objects: number; readonly proxy: number }
   /** 这一帧用来算 kiai 闪的最近一拍（非 kiai 为 null）。 */
   readonly kiaiBeat: { readonly timeMs: number; readonly beatLengthMs: number } | null
+  /** 39j：导入皮肤的 kiai 光。`barGlowAlpha`：右条的 `taiko-bar-right-glow`（缺图或没有旧版右条为 null）；`glow`：`LegacyKiaiGlow`（缺 `taiko-glow` 为 null，宽与圆心取世界包围盒，像素）。 */
+  readonly legacyKiai: {
+    readonly barGlowAlpha: number | null
+    readonly glow: { readonly alpha: number; readonly tint: number; readonly widthPx: number; readonly x: number; readonly y: number } | null
+  }
 }
 
 type HookWindow = { __owTaikoEffects?: () => TaikoEffectsSnapshot }

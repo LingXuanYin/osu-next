@@ -180,7 +180,7 @@ export const HISTOGRAM_LOAD_DURATION = 300
 const EASE_OUT_QUINT = 13
 
 /**
- * 载入动画的进度（0..1，已缓动）。`elapsed` 是挂载后的毫秒数，`Infinity` 为终态（减弱动效时用）。
+ * 载入动画的进度（0..1，已缓动）。`elapsed` 是挂载后的毫秒数，`Infinity` 为终态。
  * 柱段的高与上移量都从 0 变到终值，乘上这个进度即可。
  */
 export function histogramGrowthAt(elapsed: number): number {

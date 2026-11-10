@@ -22,6 +22,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
+import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 
 /** 读 `settings` 库 `kv` 仓里的全部值（`bindPersistence()` 写入的就是这里）。 */
 async function readPersistedValues(page: Page): Promise<unknown[]> {
@@ -80,6 +81,7 @@ function slotLocator(page: Page, action: string, slotIndex = 0): Locator {
 async function openKeybinds(page: Page, tab: 'ruleset' | 'global'): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
+  await openKeybindsSubPanel(page)
   await page.getByTestId(tab === 'ruleset' ? 'keybinds-tab-ruleset' : 'keybinds-tab-global').click()
 }
 
