@@ -2577,6 +2577,64 @@ test('失败音效：setBeatmap(null)（离开游玩）时停掉在播的那一�
   assert.equal(created[0]!.stopped, true)
 })
 
+// ---------------------------------------------------------------------
+// 16d：重开音效 playRestartSound（官方 `PlayerLoader.cs:307` 的 sampleRestart；本仓按皮肤文件名 `pause-retry-click` 找，没有就用合成兜底）
+// ---------------------------------------------------------------------
+
+/** 记下被问过的皮肤采样名。 */
+class RecordingSkin extends FakeSkin {
+  readonly asked: string[] = []
+  override getSampleUrl(sampleName: string | readonly string[]): string | null {
+    for (const name of typeof sampleName === 'string' ? [sampleName] : sampleName) this.asked.push(name)
+    return super.getSampleUrl(sampleName)
+  }
+}
+
+test('重开音效：皮肤有 pause-retry-click 时用皮肤的字节；只问这一个名字，不出现官方资源包的 Gameplay/restart', async () => {
+  const audio = makeAudioBus()
+  const skin = new RecordingSkin({ 'pause-retry-click': tinyWavDataUri(7) })
+  const player = new SamplePlayer({ skin, audio })
+  player.playRestartSound()
+  await flushMicrotasks()
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.equal(ctx.decodedBuffers[0].firstByte, 7, '皮肤优先于合成兜底')
+  assert.deepEqual(skin.asked, ['pause-retry-click'])
+  assert.ok(!skin.asked.some((n) => n.toLowerCase().includes('gameplay/restart')))
+})
+
+test('重开音效：皮肤没有 pause-retry-click 时用合成兜底（RIFF 容器，180 ms 的 16-bit PCM），接音效总线 effectGain', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.playRestartSound()
+  await flushMicrotasks()
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '玩家皮肤没有这个文件也要响一声')
+  assert.equal(ctx.decodedBuffers[0].firstByte, 'R'.charCodeAt(0), '兜底是 RIFF/WAVE 容器')
+  assert.equal(ctx.decodedBuffers[0].byteLength, 44 + Math.round(0.18 * 44100) * 2)
+  assert.equal(created.length, 1)
+  assert.equal(created[0]!.started, true)
+  const gain = created[0]!.connectedTo[0] as FakeGainNode
+  assert.deepEqual(gain.connectedTo, [audio.effectGain])
+})
+
+test('重开音效：不受抑制影响，也不被随后的 setBeatmap(null)（旧一局卸载）打断；每次调用各起一路', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.setSuppressed(true)
+  player.playRestartSound()
+  player.setBeatmap(null)
+  await flushMicrotasks()
+  assert.equal(created.length, 1, '抑制中也起播')
+  assert.equal(created[0]!.stopped, false, '旧一局卸载（setBeatmap(null)）不停重开音效')
+  player.playRestartSound()
+  await flushMicrotasks()
+  assert.equal(created.length, 2)
+  assert.equal(created[0]!.stopped, false, '第二次不打断第一次')
+})
+
 test('失败音效合成兜底：时长不超过 2500 ms，峰值在 0.5 与 0.9 之间，不削顶（读数写进 diagnostic）', (t) => {
   const wav = decodeWavDataUri(synthSoundDataUri(failSoundFallbackSpec()))
   assert.equal(wav.sampleRate, 44100)

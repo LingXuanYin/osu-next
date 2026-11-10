@@ -72,6 +72,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
     [
       'input-binding',
       'input-mouse',
+      'interface-general',
       'interface-main-menu',
       'interface-song-select',
       'gameplay-audio',
@@ -102,8 +103,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    37,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5',
+    38,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5',
   )
 })
 
@@ -336,7 +337,7 @@ test('改键入口：主面板里是一个「配置」按钮条目，不是一�
 
 test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 排在主菜单之后）：「背景模糊」开关挂在界面分区的选歌小节下（43q 交 32d 接线）', () => {
   const subs = SETTINGS_SUBSECTIONS.filter((s) => s.section === 'interface').map((s) => s.id)
-  assert.deepEqual(subs, ['interface-main-menu', 'interface-song-select'])
+  assert.deepEqual(subs, ['interface-general', 'interface-main-menu', 'interface-song-select'])
   assert.equal(settingsSubsectionTitle('interface-song-select'), '选歌')
   assert.equal(settingsItemLabel('song-select-background-blur'), '背景模糊')
   assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'song-select-background-blur')?.subsection, 'interface-song-select')
@@ -347,6 +348,20 @@ test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 �
   }
   assert.equal(searchSettings('blur').itemVisible['menu-tips'], false)
   assert.equal(searchSettings('blur').subsectionVisible['interface-main-menu'], false)
+})
+
+test('16d：「按住确认的激活时间」在界面分区的通用小节（官方 GeneralSettings.cs:40-48，UserInterfaceSection.cs:24 排在主菜单之前），官方关键词 delay 与中文别名都能搜到', () => {
+  const subs = SETTINGS_SUBSECTIONS.filter((s) => s.section === 'interface').map((s) => s.id)
+  assert.equal(subs[0], 'interface-general', '通用小节在界面分区里排第一')
+  assert.equal(settingsSubsectionTitle('interface-general'), '通用')
+  assert.equal(settingsItemLabel('hold-to-confirm-delay'), '按住确认的激活时间')
+  assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'hold-to-confirm-delay')?.subsection, 'interface-general')
+  for (const q of ['按住确认', '激活时间', 'delay', 'hold-to-confirm', '通用']) {
+    const r = searchSettings(q)
+    assert.equal(r.itemVisible['hold-to-confirm-delay'], true, q)
+    assert.equal(r.subsectionVisible['interface-general'], true, q)
+  }
+  assert.equal(searchSettings('delay').itemVisible['menu-tips'], false)
 })
 
 test('20b：mania 三项在「规则集 → osu!mania」，顺序是方向、速度、时值染色（ManiaSettingsSubsection.cs:34-53），都能搜到（字面量）', () => {

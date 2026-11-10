@@ -179,3 +179,43 @@ test('volumes 快照是拷贝，外部修改不影响内部状态', () => {
   snapshot.master = 0
   assert.notEqual(manager.volumes.master, 0)
 })
+
+// ---- 16d：按住确认的音量压低（官方 `HoldToConfirmOverlay.cs:54-61`：同一个 `1 − progress × finalFillAlpha` 乘在 Tracks 与 Samples 的音量上） ----
+
+test('setHoldDim：从没压低过就不改拓扑（master 仍只接 destination）；第一次压低才在 master 与 destination 之间串一个增益节点', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  const master = manager.masterGain as unknown as FakeGainNode
+  const ctx = manager.context as unknown as FakeAudioContext
+
+  manager.setHoldDim(1)
+  assert.deepEqual(master.connectedTo, [ctx.destination], '1 = 没有压低，不建节点')
+
+  manager.setHoldDim(0.25)
+  assert.equal(master.connectedTo.length, 2, 'master 现在多接了压低节点')
+  const dim = master.connectedTo[1] as unknown as FakeGainNode
+  assert.notEqual(master.connectedTo[1], ctx.destination)
+  assert.deepEqual(dim.connectedTo, [ctx.destination], '压低节点的出口接 destination')
+  assert.equal(dim.gain.value, 0.25)
+})
+
+test('setHoldDim：乘数逐次更新（精确值，不渐近），夹在 [0,1]；撤掉（1）时节点回到单位增益；不碰 master 的音量', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  manager.setVolumes({ master: 0.4 })
+  const master = manager.masterGain as unknown as FakeGainNode
+  manager.setHoldDim(0.5)
+  const dim = master.connectedTo[1] as FakeGainNode
+  manager.setHoldDim(0.1)
+  assert.equal(dim.gain.value, 0.1)
+  assert.equal(dim.gain.calls[dim.gain.calls.length - 1]!.method, 'setValueAtTime', '逐帧更新用瞬时赋值，不用渐近补间')
+  manager.setHoldDim(-3)
+  assert.equal(dim.gain.value, 0)
+  manager.setHoldDim(7)
+  assert.equal(dim.gain.value, 1)
+  manager.setHoldDim(1)
+  assert.equal(dim.gain.value, 1)
+  assert.equal(master.gain.value, 0.4, '压低只动自己的节点，master 音量不变')
+  assert.equal(manager.volumes.master, 0.4)
+  assert.equal(master.connectedTo.length, 2, '第二次以后不再建新节点')
+})

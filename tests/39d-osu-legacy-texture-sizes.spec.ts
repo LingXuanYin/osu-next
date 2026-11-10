@@ -28,6 +28,8 @@ function writeVisualPng(name: string, png: Buffer): void {
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { installTrackTimeCapture } from './helpers/trackTime'
+import { driveSlider, readFeedback } from './helpers/osu17b-fixtures'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { csToRadius, OBJECT_RADIUS } from '../src/difficulty/difficultyRanges.ts'
 import { normaliseComboColour } from '../src/skin/import/hspaColour.ts'
@@ -65,6 +67,8 @@ async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-39d-osu.osz', mimeType: 'application/octet-stream', buffer: osz })
   const startButton = page.getByTestId('start-difficulty').first()
   await expect(startButton).toBeVisible({ timeout: 20000 })
+  // 装了谱面时钟钩子（`installTrackTimeCapture`）的用例：选歌页的试听也会起播，开始之前把钩子的锚点清掉，等这一局自己的主音轨起播再认。没装钩子时无事发生。
+  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await startButton.click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
@@ -437,6 +441,8 @@ test('osu 滑条球：超过 384 上限（比命中圈/反向箭头的 256 更�
 
 test('osu 跟随圈 sliderfollowcircle：官方上限 384（不是命中圈的 256），未超过 384 的导入贴图完整使用、不裁', async ({ page }) => {
   const errors = collectPageErrors(page)
+  // 要真实按住滑条（见下方「采样状态」），需要谱面时钟钩子 `__owCurrentTrackTimeMs`（`driveSlider` 读它）。
+  await installTrackTimeCapture(page)
   await gotoSongSelect(page)
 
   const FOLLOW_NATIVE = 320 // 256 < 320 < 384：若误用命中圈的 256 上限会被裁掉边框，按 384 上限则不裁
@@ -450,61 +456,76 @@ test('osu 跟随圈 sliderfollowcircle：官方上限 384（不是命中圈的 2
 
   const stageBox = await stageBoxAndClient(page)
   const transform = createOsuPlayfieldTransform(stageBox.width, stageBox.height)
-  const ballCanvas = transform.toCanvas(239, 192)
-  const clientX = stageBox.left + ballCanvas.x
-  const clientY = stageBox.top + ballCanvas.y
+  const toClient = (x: number, y: number): { x: number; y: number } => {
+    const p = transform.toCanvas(x, y)
+    return { x: stageBox.left + p.x, y: stageBox.top + p.y }
+  }
+
+  // 采样状态（2026-11-11 门禁修复：旧版这里「全程不发指针事件、读未跟踪的跟随圈」，39m 把导入皮肤的跟随圈换成
+  // 官方旧版四态之后，未跟踪的跟随圈根本不画：`FollowCircle.cs:64-71`（`onHitObjectApplied`：`ScaleTo(1).FadeOut()`）+
+  // `LegacyFollowCircle.cs:35-37`（`OnSliderRelease` 空）——只有按住滑条才会 `FadeTo(1)`（`LegacyFollowCircle.cs:31-32`）。
+  // 产品照官方，所以这条用例改成真的按住滑条：真实时间里把指针按在滑条头、之后一直跟着球走（`driveSlider`），
+  // 再暂停、seek 回稳态时刻读像素。）
+  //   采样时刻 SAMPLE_MS = 1650：按下过渡（`LegacyFollowCircle.cs:31` 180 ms Out、60 ms 淡入）早在 800 + 180 之前走完；
+  //   第一个 tick 在 800 + 500 = 1300（`SliderTickRate:1`、`beatLength 500` ⇒ tick 间隔 500 ms，`OSU_SLIDER`），其脉冲
+  //   2.2 → 2 持续 200 ms（`LegacyFollowCircle.cs:45-52`）到 1500 之前走完；第二个 tick 在 1800。1650 落在两者之间的稳态：缩放 2、alpha 1。
+  const SAMPLE_MS = 1650
+  const PRESS_MS = OSU_SLIDER.timeMs
+  const head = toClient(OSU_SLIDER.start.x, OSU_SLIDER.start.y)
+  await seekToTrackTime(page, PRESS_MS - 300)
+  await driveSlider(page, { headX: head.x, headY: head.y, boxLeft: stageBox.left, boxTop: stageBox.top, sliderIndex: 0, pressAtMs: PRESS_MS, releaseAtMs: null, untilMs: SAMPLE_MS + 100 })
 
   await pauseGameplay(page)
-  await seekToTrackTime(page, 1425)
+  await seekToTrackTime(page, SAMPLE_MS)
+  // 游玩光标（17c）在暂停时淡出（`POP_MAX_MS` 450 ms 之后剩 0.05 不透明度），而它在 SAMPLE_MS 的位置恰是球心 = 跟随圈中心，读中心像素前等它淡完。
+  await page.waitForFunction(() => ((window as unknown as { __owOsuCursorLayer?: () => { cursor: { alpha: number } } }).__owOsuCursorLayer?.().cursor.alpha ?? 0) <= 0.06, undefined, { timeout: 5000 })
   await waitForNextRenderFrame(page)
   const png = await page.screenshot()
   writeVisualPng('osu-followcircle-nocrop', png)
   const decoded = decodePng(png)
 
-  // 跟随圈显示尺寸是纯几何公式（`OsuPlayfieldRenderer.ts:313-314`：未跟踪时
-  // `followDiameterCanvasPx = 2 * s.followRadius * transform.scale`），贴图裁不裁切不参与这个数值。
-  // `s.followRadius = radius * FOLLOW_AREA`（`OsuRuleset.ts:162,506`），`FOLLOW_AREA=2.4`
-  // 是官方 `DrawableSliderBall.FOLLOW_AREA` 字面常量（`OsuRuleset.ts:96`，未导出，字面抄一份，
-  // 同 taiko spec `DON_TINT` 同一处先例）。本用例全程不发送任何指针事件 ⇒
-  // `cursor.positionAt(timeMs)` 恒返回 null ⇒ `isTrackingAt` 恒 false ⇒ `slider.tracking` 恒
-  // false（`OsuRuleset.ts:1220-1228,1232`）⇒ 走 `followRadius` 分支，不是 `radius*1.1`。
+  // 跟随圈的显示尺寸 = 贴图自身显示尺寸 × 0.5（`LegacyFollowCircle.cs:15`：旧版跟随圈是命中圈分辨率的两倍）× 当前缩放 2
+  // （`LegacyFollowCircle.cs:31`）× 物件缩放（`radius / OBJECT_RADIUS`）× 画布比例——即 `FOLLOW_NATIVE × factor`。
+  // 这个数值里没有 `FOLLOW_AREA`（2.4 只属于 Argon 那一路，`DrawableSliderBall.cs`；旧版是字面的 2，
+  // 见 `LegacyFollowCircle.cs:29-30` 注释）。裁切上限是 384（`OsuLegacySkinTransformer.cs:38,167`：
+  // `OBJECT_DIMENSIONS * 3`），320 的原生尺寸不会被裁——被误按命中圈的 256 裁掉时，显示尺寸退成 256 × factor，
+  // 边缘点会落到圈外，读到的是滑条主体 / 背景的灰阶。
   //
-  // 🔴 advisor 核实指出的缺陷（已修正）：`OsuPlayfieldRenderer.ts:315`
-  // `visual.follow.alpha = s.tracking ? 0.9 : 0.4`——未跟踪时跟随圈只有 40% 不透明度，不是 1。
-  // 边缘像素实际是 `0.4*边框色 + 0.6*底下的球色`（follow 排在 ball 之后 addChild，见
-  // `acquireSlider()` `this.stage.addChild(ticks,tail,tailOverlay,ball,follow,arrow)`，follow
-  // 盖在 ball 之上，不是反过来）；中心像素是 `0.4*中心色 + 0.6*球色`。球在本用例没有提供
-  // `sliderb0/sliderb`，回落默认皮肤 `sliderBall()`（`src/skin/svg/osuTextures.ts:82-89`，径向
-  // 渐变用的是 `TINT_BASE[0..3]`，全部 `hsl(0,0%,X%)` 纯灰阶，`colours.ts:17-22`）——球色 R=G=B。
-  // 边缘点几何上落在滑条主体描边（`Graphics.stroke`，`:246-254`）而不是球本身（球半径远小于跟随圈
-  // 半径），本用例的连击色故意传纯灰 `[200,200,200]`（跟其它用例统一），描边颜色因此也是灰阶——
-  // 两种情形下"底下的颜色"都是灰阶（R=G=B），所以不用管具体灰阶值是多少：
-  // 边框色（洋红 [255,0,255]）合成后恒有 `p[0]≈p[2]≈102+0.6g > p[1]≈0.6g`，差值恒为 102，
-  // 与背景灰阶值 g 无关；中心色（绿 [0,255,0]）合成后恒有 `p[1]≈0.6g+102 > p[0]≈p[2]≈0.6g`，
-  // 差值同样恒为 102。改用色相判据（哪个通道明显偏高）代替绝对色值容差匹配，不依赖 alpha 混合后的
-  // 精确数值。
+  // 此刻跟随圈 alpha = 1、normal 混合（`LegacyFollowCircle.cs:32`；`OsuPlayfieldRenderer.ts` 旧版那一路），
+  // 边缘点读到的就是边框洋红本色、中心点读到的就是中心绿本色，不再有旧版（Argon 时期）40% 不透明度那种与灰阶底色的混合。
+  // 仍用色相判据（哪个通道明显偏高）而不是绝对色值容差，不依赖抗锯齿与可能残留的 5% 光标。
   const radius = csToRadius(4)
-  const FOLLOW_AREA = 2.4
-  const followRadius = radius * FOLLOW_AREA
-  const expectedFollowDiameter = 2 * followRadius * transform.scale
+  const factor = (radius / OBJECT_RADIUS) * transform.scale
+  const expectedFollowDiameter = FOLLOW_NATIVE * 0.5 * 2 * factor
+
+  // 前提：此刻跟随圈真的处在「按住」的稳态（可见、alpha 1、缩放 2）。`followScale` 是显示宽度 / 命中圈直径（`OsuPlayfieldRenderer.ts` 的读数钩子），
+  // 独立手算期望：FOLLOW_NATIVE × 0.5 × 2 / (2 × OBJECT_RADIUS)。
+  const snap = await readFeedback(page)
+  const slider = snap.sliders.find((s) => s.index === 0)
+  expect(slider, `前提：滑条 0 在场（t=${snap.trackTimeMs.toFixed(0)}）`).toBeDefined()
+  expect(slider!.followVisible, '前提：按住滑条，跟随圈可见').toBe(true)
+  expect(slider!.followAlpha, '前提：按住滑条的稳态，跟随圈 alpha 1（`LegacyFollowCircle.cs:32`）').toBeGreaterThan(0.99)
+  expect(Math.abs(slider!.followScale - (FOLLOW_NATIVE * 0.5 * 2) / (2 * OBJECT_RADIUS)), `前提：稳态缩放 2；followScale ${slider!.followScale}`).toBeLessThan(0.03)
 
   const isBorderColour = (p: [number, number, number, number]) => p[0] > p[1] + 40 && p[2] > p[1] + 40
   const isCenterColour = (p: [number, number, number, number]) => p[1] > p[0] + 40 && p[1] > p[2] + 40
 
-  const y = Math.round(clientY)
-  const edgeX = Math.round(clientX + expectedFollowDiameter / 2 - 3)
+  // 球在 SAMPLE_MS 的位置：头在 (64,192)，第一程匀速 `length / spanDuration`（`velocity = 100 × SliderMultiplier / beatLength`，同 `buildOsuSliderHeadTailFixtureOsz` 头注释的公式）。
+  const velocity = (100 * OSU_SLIDER.sliderMultiplier) / OSU_SLIDER.beatLength
+  const ball = toClient(OSU_SLIDER.start.x + velocity * (SAMPLE_MS - OSU_SLIDER.timeMs), OSU_SLIDER.start.y)
+  const y = Math.round(ball.y)
+  const edgeX = Math.round(ball.x + expectedFollowDiameter / 2 - 3)
   const edgePixel = decoded.getPixel(edgeX, y)
 
   expect(
     isBorderColour(edgePixel),
-    `跟随圈边缘 (${edgeX},${y}) 的 R/B 通道应明显高于 G 通道（0.4*边框洋红 + 0.6*灰阶底色的合成结果，
-官方上限 384，原生 ${FOLLOW_NATIVE} 未超限，不裁），实际 ${edgePixel}——若不满足说明被误按命中圈的 256 上限裁掉了边框`,
+    `跟随圈边缘 (${edgeX},${y}) 的 R/B 通道应明显高于 G 通道（边框洋红本色，官方上限 384，原生 ${FOLLOW_NATIVE} 未超限，不裁；期望直径 ${expectedFollowDiameter.toFixed(1)}px），实际 ${edgePixel}——若不满足说明被误按命中圈的 256 上限裁掉了边框`,
   ).toBe(true)
 
-  const centerPixel = decoded.getPixel(Math.round(clientX), y)
+  const centerPixel = decoded.getPixel(Math.round(ball.x), y)
   expect(
     isCenterColour(centerPixel),
-    `跟随圈中心 (${Math.round(clientX)},${y}) 的 G 通道应明显高于 R/B 通道（0.4*中心绿 + 0.6*灰阶底色），实际 ${centerPixel}`,
+    `跟随圈中心 (${Math.round(ball.x)},${y}) 的 G 通道应明显高于 R/B 通道（中心绿本色），实际 ${centerPixel}`,
   ).toBe(true)
 
   expect(errors).toEqual([])
