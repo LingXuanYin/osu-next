@@ -24,6 +24,7 @@ import { computeStacking } from '../../beatmap/stacking.ts'
 import { computeSliderGeometry, positionAtProgress, type SliderGeometry } from '../../beatmap/sliderPath.ts'
 import { arToPreemptMs, csToRadius, csToScale, odToHitWindows, preemptToFadeInMs, type OsuHitWindowsMs } from '../difficultyRanges.ts'
 import { addF, mulF, lengthF, subF, vec2f, type Vec2f } from './vec2f.ts'
+import { applyOsuRandom, type OsuRandomOptions } from '../../modes/osu/osuRandom.ts'
 
 /**
  * `OsuModHidden.FADE_IN_DURATION_MULTIPLIER`（`OsuModHidden.cs:30`）。渲染侧在 `src/mods/visibility.ts` 里另有一份同值常量
@@ -101,6 +102,8 @@ export type OsuObject = OsuCircle | OsuSlider | OsuSpinner
 export interface OsuBeatmapModelOptions {
   /** 谱面应用了 HD（`OsuModHidden.ApplyToBeatmap` 调整逐物件 TimeFadeIn）。默认 false。 */
   readonly hidden?: boolean
+  /** 22f：谱面应用了 RD。官方相位（`WorkingBeatmap.cs:345-349`）：RD 在堆叠之后改物件位置与滑条路径，不重算堆叠高度，所以接在 `computeStacking` 的结果上。 */
+  readonly random?: OsuRandomOptions
 }
 
 export interface OsuBeatmapModel {
@@ -337,7 +340,8 @@ export function buildOsuBeatmapModel(beatmap: Beatmap, options: OsuBeatmapModelO
   const hitWindows = odToHitWindows(beatmap.difficulty.overallDifficulty)
   const scale = csToScale(beatmap.difficulty.circleSize)
 
-  const stacked = computeStacking(beatmap)
+  const stackedBeforeRandom = computeStacking(beatmap)
+  const stacked = options.random ? applyOsuRandom(beatmap, stackedBeforeRandom, options.random) : stackedBeforeRandom
   const objects: OsuObject[] = []
   let maxCombo = 0
 

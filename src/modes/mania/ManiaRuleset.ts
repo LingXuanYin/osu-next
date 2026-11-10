@@ -46,6 +46,8 @@ import type { Beatmap, HitSample } from '../../beatmap/types.ts'
 import { createMostValidObjectState, resetMostValidObjectState, resolveMostValidPiece, type MostValidObjectState, type MostValidPieceCandidate } from '../../audio/mostValidObject.ts'
 import { effectiveTotalColumnsFromCircleSize, totalColumnsFromCircleSize, maniaStageSplit, type ManiaStageSplit } from './columns.ts'
 import { toColumnObjects, type ColumnObject } from './columnObjects.ts'
+import { applyManiaColumnMods } from './columnTransforms.ts'
+import { randomSeedOf } from '../../mods/modSettingsConsumers.ts'
 import { applyManiaConversionMods, toPlayableHitObjects } from './holdConversionMods.ts'
 import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindowsMs } from './hitWindows.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
@@ -251,6 +253,8 @@ export class ManiaRuleset implements ModeRuleset {
     // 谱面上跟着变的两样：HO 的绿线缩放（`controlPoints`）与 IN 清空的休息段（`breaks`）；渲染器与掉血读的是换后的这两样。
     const modded = applyManiaConversionMods(converted, beatmap.controlPoints, mods)
     converted = modded.objects
+    // 22f：RD、MR 是转谱与 HO/IN 之后的列变换（`IApplicableToBeatmap`，`WorkingBeatmap.cs:345-349`），只改列号；渲染器读的可玩谱面只用到时刻与采样，不必重建。
+    converted = applyManiaColumnMods(converted, this.totalColumns, mods, randomSeedOf('mania', options?.modSettings ?? {}))
     const controlPoints = modded.controlPoints
     const breaks = modded.clearBreaks ? [] : beatmap.breaks
     const convertedByMods = modded.changed

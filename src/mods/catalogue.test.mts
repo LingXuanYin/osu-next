@@ -10,20 +10,20 @@ import { CORE_MODS, EXCLUSION_GROUPS, coreModsForRuleset, toggleCoreMod } from '
 // 期望值在这里独立手写（不 import 产品代码当期望值）；官方出处见 `catalogue.ts` 的 `CORE_MODS` 注释。
 // mania 的 HD/FI/CO/FL 互斥与 HD+FL 共存的用例在 `challengeCatalogue.test.mts`（它们走 `toggleModWithGroups`）。
 
-test('核心集恰好是二十一个已接线的 mod（23b 增 WU/WD/AS；22h 增 FI/HD/CO/FL；22e 增 NF/SD/PF；22k 增 CS/HO/IN/NR/SW），没有混进未接线 mod', () => {
+test('核心集恰好是二十四个已接线的 mod（23b 增 WU/WD/AS；22h 增 FI/HD/CO/FL；22e 增 NF/SD/PF；22k 增 CS/HO/IN/NR/SW；22f 增 DA/MR/RD），没有混进未接线 mod', () => {
   const acronyms = CORE_MODS.map((m) => m.acronym).sort()
-  assert.deepEqual(acronyms, ['AS', 'CO', 'CS', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'NC', 'NF', 'NR', 'PF', 'SD', 'SW', 'WD', 'WU'])
+  assert.deepEqual(acronyms, ['AS', 'CO', 'CS', 'DA', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'MR', 'NC', 'NF', 'NR', 'PF', 'RD', 'SD', 'SW', 'WD', 'WU'])
 })
 
 
 test('coreModsForRuleset：mania 去掉 SW；osu! 去掉 FI、CO 与 22k 的五个；taiko 再加回 CS、SW；catch 再去掉 AS（官方没有注册 ModAdaptiveSpeed）', () => {
   assert.deepEqual(
     coreModsForRuleset('mania').map((m) => m.acronym).sort(),
-    ['AS', 'CO', 'CS', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'NC', 'NF', 'NR', 'PF', 'SD', 'WD', 'WU'],
+    ['AS', 'CO', 'CS', 'DA', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'MR', 'NC', 'NF', 'NR', 'PF', 'RD', 'SD', 'WD', 'WU'],
   )
-  assert.deepEqual(coreModsForRuleset('osu').map((m) => m.acronym).sort(), ['AS', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'])
-  assert.deepEqual(coreModsForRuleset('taiko').map((m) => m.acronym).sort(), ['AS', 'CS', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'SW', 'WD', 'WU'])
-  assert.deepEqual(coreModsForRuleset('catch').map((m) => m.acronym).sort(), ['DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'])
+  assert.deepEqual(coreModsForRuleset('osu').map((m) => m.acronym).sort(), ['AS', 'DA', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'MR', 'NC', 'NF', 'PF', 'RD', 'SD', 'WD', 'WU'])
+  assert.deepEqual(coreModsForRuleset('taiko').map((m) => m.acronym).sort(), ['AS', 'CS', 'DA', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'RD', 'SD', 'SW', 'WD', 'WU'])
+  assert.deepEqual(coreModsForRuleset('catch').map((m) => m.acronym).sort(), ['DA', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'MR', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'])
 })
 
 // ---- 22k：taiko 与 mania 的专属 mod ------------------------------------------------------------------------------
@@ -122,12 +122,13 @@ test('toggleCoreMod：选了 WD 再点 AS，WD 自动取消', () => {
   assert.deepEqual(toggleCoreMod(['WD'], 'AS'), ['AS'])
 })
 
-test('EXCLUSION_GROUPS 覆盖四簇：难度反向 EZ/HR、速率整簇 DT/HT/NC/DC/WU/WD/AS（23b 号票扩容）、失败条件 NF/SD/PF（22e 号票）、mania 长条类 HO/IN/NR（22k）', () => {
-  assert.equal(EXCLUSION_GROUPS.length, 4)
-  assert.deepEqual([...EXCLUSION_GROUPS[0]!].sort(), ['EZ', 'HR'])
+test('EXCLUSION_GROUPS 覆盖五簇：难度反向 EZ/HR/DA（22f 补 DA）、速率整簇 DT/HT/NC/DC/WU/WD/AS（23b 号票扩容）、失败条件 NF/SD/PF（22e 号票）、mania 长条类 HO/IN/NR（22k）、taiko 的 RD/SW（22f）', () => {
+  assert.equal(EXCLUSION_GROUPS.length, 5)
+  assert.deepEqual([...EXCLUSION_GROUPS[0]!].sort(), ['DA', 'EZ', 'HR'])
   assert.deepEqual([...EXCLUSION_GROUPS[1]!].sort(), ['AS', 'DC', 'DT', 'HT', 'NC', 'WD', 'WU'])
   assert.deepEqual([...EXCLUSION_GROUPS[2]!].sort(), ['NF', 'PF', 'SD'])
   assert.deepEqual([...EXCLUSION_GROUPS[3]!].sort(), ['HO', 'IN', 'NR'])
+  assert.deepEqual([...EXCLUSION_GROUPS[4]!].sort(), ['RD', 'SW'])
 })
 
 test('22e 面板顺序照官方 GetModsFor：减难 EZ、NF；加难 HR、SD、PF（SD 在 PF 前）', () => {

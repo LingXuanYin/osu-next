@@ -200,6 +200,9 @@ export interface CatchBeatmapModelOptions {
   /** 官方 `CatchBeatmapProcessor.HardRockOffsets`（由 `CatchModHardRock` 置 true，判定见
    *  `catchHardRockOffsetsForMods`）。 */
   readonly hardRockOffsets?: boolean
+  /** 22f：`CatchModMirror`（`IApplicableToBeatmap`，相位 P9，在 `PostProcess` 的 hyperdash 之后，`CatchModMirror.cs:20-24`）：每个物件的有效 X 换成 `WIDTH − X`，
+   *  hyperdash 的标记与距离不重算（官方不重算）。这一步不是保距变换：官方 oracle 里原生谱 `diffcalc-test.osu` 开 MR 的星级与不开不同（见 `oracle.test.mts` 的 `[MR]` 行）。 */
+  readonly mirror?: boolean
 }
 
 /** 22c 号票：`beatmap` 必须是已施加 HR/EZ 标量的可玩谱面（hyperdash 与捕获宽度读改后 CS，
@@ -219,11 +222,12 @@ export function buildCatchBeatmapModel(beatmap: Beatmap, options: CatchBeatmapMo
   const objects = [...converted].sort((a, b) => a.startTime - b.startTime)
 
   initialiseHyperDash(objects, beatmap.difficulty.circleSize)
+  const mirrored = options.mirror === true ? objects.map((o) => ({ ...o, effectiveX: PLAYFIELD_WIDTH - o.effectiveX })) : objects
 
   // 官方 CatchDifficultyCalculator.cs:56、59：`float halfCatcherWidth = CalculateCatchWidth(…) * 0.5f;`、
   // `halfCatcherWidth *= 1 - (Math.Max(0, CircleSize - 5.5f) * 0.0625f);`，全是 float，每一步 fround。
   let halfCatcherWidthForDifficulty = calculateCatchWidth(beatmap.difficulty.circleSize) * 0.5
   halfCatcherWidthForDifficulty = Math.fround(halfCatcherWidthForDifficulty * Math.fround(1 - Math.fround(Math.max(0, Math.fround(beatmap.difficulty.circleSize - 5.5)) * 0.0625)))
 
-  return { objects, halfCatcherWidthForDifficulty, maxCombo: objects.length }
+  return { objects: mirrored, halfCatcherWidthForDifficulty, maxCombo: objects.length }
 }
