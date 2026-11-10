@@ -253,6 +253,9 @@ test.describe('38g：游玩与结算期间锁住点唱机换曲与用户的播�
     await expect(page.getByTestId('score-row')).toHaveCount(1)
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
     await page.getByTestId('score-row').first().click()
+    // 30 号票：点卡片先进成绩详情页，回放从详情页的「回放」进；详情页本身也是 `results`，先等游玩屏出现，之后的 `results` 才是回放放完的结算页。
+    await page.getByTestId('results-replay').click()
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
 
     const popover = await openJukeboxPopover(page)
