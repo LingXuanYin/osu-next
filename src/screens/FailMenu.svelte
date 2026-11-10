@@ -91,7 +91,6 @@
   }
 
   .save-button {
-    --save-colour: var(--fail-save-idle);
     position: relative;
     isolation: isolate;
     flex: 0 0 300px;
@@ -100,7 +99,7 @@
     padding: 0;
     border: 0;
     border-radius: 10px;
-    background: var(--save-colour);
+    background-color: var(--fail-save-idle);
     color: #fff;
     font: inherit;
     cursor: pointer;
@@ -115,11 +114,11 @@
   }
 
   .save-button[data-state='importing'] {
-    --save-colour: var(--fail-save-importing);
+    background-color: var(--fail-save-importing);
   }
 
   .save-button[data-state='saved'] {
-    --save-colour: var(--fail-save-saved);
+    background-color: var(--fail-save-saved);
   }
 
   /* 禁用：整体乘 #999（`OsuAnimatedButton.cs:73` 的 `DimColour`，`Gray9`）。乘法对 sRGB 通道逐一相乘，等价于亮度乘 0.6。 */
