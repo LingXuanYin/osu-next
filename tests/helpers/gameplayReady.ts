@@ -94,7 +94,7 @@ export async function waitForGameplayPlaying(page: Page, timeoutMs = 20000): Pro
  * 从未变成 break」，后者表现为一次误判点击后续所有 `waitUntilTrackTime` 立即返回（当前时间已经
  * 超过后面全部目标），导致连续多次点偏。
  *
- * `requestSeek()`（`Gameplay.svelte:1069`）与它编排的 `performSeek()`（`gameplaySeek.ts`）走的是
+ * `Gameplay.svelte` 的 `requestSeek()`与它编排的 `performSeek()`（`gameplaySeek.ts`）走的是
  * 完全不同的路径：`clock.seek()`/`trackTimeMs = result.trackTimeMs` 都是**同步赋值**，不经过
  * `requestAnimationFrame`；`ruleset.seekTo()`（`OsuRuleset.ts:743`）内部用固定 `1000/60ms` 步长
  * 同步 `advance()` 到目标时刻，同样不依赖真实墙钟/rAF 调度。用它导航到目标谱面时间，测试就不再
@@ -108,7 +108,7 @@ export async function waitForGameplayPlaying(page: Page, timeoutMs = 20000): Pro
  * 被测的判定/连击/音量路径本身没有任何变化。
  *
  * 前置条件：`waitForGameplayPlaying()` 已经 resolve（`clock`/`ruleset` 此刻必然已赋值，见该函数
- * 头注释）。`window.__owRequestSeek` 是已有的生产测试钩子（`Gameplay.svelte:1138`，36b 号票已经
+ * 头注释）。`window.__owRequestSeek` 是已有的生产测试钩子（`Gameplay.svelte` 的 `onMount` 里挂上，36b 号票已经
  * 在用），本函数不新增任何 `src/` 改动。
  *
  * ── 02b 收口重做（诊断 `.tmp/diag-39b-s2/report-s2b.md`，2026-09-23）──
