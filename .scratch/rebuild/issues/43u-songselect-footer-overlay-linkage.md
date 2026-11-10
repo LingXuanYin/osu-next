@@ -1,6 +1,6 @@
 # 43u：页脚浮层与页脚的官方联动，以及两个浮层的进出动效
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：**43r**（同一文件 `src/screens/SongSelect.svelte`，选歌页串行链的末尾）。
 **性质**：观感 parity（结构与动效）。**起因**：2026-10-15 leader 审 43j 第二阶段，DEBTS **D172**、**D173**、**D174**（现象与官方出处都写在这三行，本票不重复）。
@@ -132,3 +132,5 @@
 注：界面的活用 impeccable（所有者规则）
 
 承接 DEBTS：D172、D173、D174、D182、D183
+
+- 2026-11-10 leader 关票：并入集成分支 `4a630fbb`。页脚浮层与页脚官方联动（ScreenFooter.RegisterActiveOverlayContainer）、Mods 浮层逐列进出与 Options 弹层动效、动作按钮反馈、列表规则、Backspace 全部取消、Mods 搜索框语义。spec 41/41（aa4cb2a7 构建；其后并入的 38f 不碰选歌页），check 6697/6697，视觉三轮（1024×768、1920×1080、2560×1080）无缺陷。范围外：浮层关闭后节点留 DOM 约 500 ms（inert）；页脚发光换色相 vs 官方固定强调色待核；1024×768 叠放下属性盒压浮层右下角 63×9 px（官方同样向上长）。

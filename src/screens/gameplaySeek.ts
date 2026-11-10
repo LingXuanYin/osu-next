@@ -9,6 +9,56 @@ import type { ModeRuleset } from '../modes/types.ts'
 import type { ReplayPlayer } from '../replay/player.ts'
 import type { AudioClock } from '../engine/AudioClock.ts'
 
+// ---- 27-3d：seek 之后的追帧摊到每帧（官方 `FrameStabilityContainer.cs`，`pinned-b11b274d`）----
+//
+// 官方的回放时钟分两层：`GameplayClock`（音轨）seek 时立即跳到目标；playfield 用的 `FrameStableClock` 每次 `Update` 至多走
+// 一个 `sixty_frame_time` 去追它，同一帧里反复走，直到追上或本帧已用掉 10 ms（`UpdateSubTree`，`:113-131`）。本仓的对应：
+// 音轨照旧由 `clock.seek()` 立即跳；`ruleset` 的推进（playfield 时刻）由 `Gameplay.svelte` 的帧循环每帧调 `catchUp` 去追。
+
+/** `max_catchup_milliseconds`（`:34`）：一帧里追帧至多用的 CPU 毫秒数。 */
+export const MAX_CATCH_UP_MS = 10
+/** `sixty_frame_time`（`:245`）：追帧时一步至多走的谱面毫秒数。 */
+export const FRAME_STABLE_STEP_MS = 1000 / 60
+/** `isCatchingUp = timeBehind > 200`（`:186`）：落后超过这个值才算「追帧中」。 */
+export const CATCHING_UP_THRESHOLD_MS = 200
+/** `sixty_frame_time * 1.2f`（`:255`）：`1.2f` 是 float 字面量，乘在 double 上。 */
+const FRAME_STABILITY_SLACK_MS = FRAME_STABLE_STEP_MS * Math.fround(1.2)
+
+/** `applyFrameStability`（`:243-262`）：离目标超过 1000/60 × 1.2f 时，向目标至多走一个 1000/60；否则直接到目标。 */
+export function nextFrameStableTimeMs(currentMs: number, proposedMs: number): number {
+  if (Math.abs(currentMs - proposedMs) <= FRAME_STABILITY_SLACK_MS) return proposedMs
+  return proposedMs > currentMs ? Math.min(proposedMs, currentMs + FRAME_STABLE_STEP_MS) : Math.max(proposedMs, currentMs - FRAME_STABLE_STEP_MS)
+}
+
+export interface CatchUpResult {
+  /** 追到的 playfield 时刻。 */
+  reachedMs: number
+  /** 走了几步（每步一次 `advance`）。 */
+  steps: number
+  /** 这一次追帧用掉的时间（`now()` 的读数差）。 */
+  elapsedMs: number
+}
+
+/**
+ * `UpdateSubTree`（`:113-131`）：从 `fromMs` 向 `targetMs` 一步一步走（`nextFrameStableTimeMs`），每步调一次 `advance(到达时刻)`；
+ * 走完一步才看预算（do-while），追上目标或已用掉 `budgetMs` 就停。只向前追：`targetMs <= fromMs` 时什么都不做（倒放由
+ * `performSeek` 同步回退判定栈，见下）。`budgetMs` 给 `Infinity` 即一次追完。
+ */
+export function catchUp(advance: (toMs: number) => void, fromMs: number, targetMs: number, budgetMs: number, now: () => number): CatchUpResult {
+  if (targetMs <= fromMs) return { reachedMs: fromMs, steps: 0, elapsedMs: 0 }
+  const start = now()
+  let at = fromMs
+  let steps = 0
+  let elapsed = 0
+  do {
+    at = nextFrameStableTimeMs(at, targetMs)
+    advance(at)
+    steps++
+    elapsed = now() - start
+  } while (at < targetMs && elapsed < budgetMs)
+  return { reachedMs: at, steps, elapsedMs: elapsed }
+}
+
 /** `samplePlayer` 单例只用到这一个方法——用最小接口而不是导入 `SamplePlayer` 具体类，方便单测
  *  传入一个不需要真实音频上下文的假对象。 */
 export interface SuppressibleSamplePlayer {
@@ -20,14 +70,16 @@ export interface RequestSeekDeps {
   ruleset: ModeRuleset | null
   replayPlayer: ReplayPlayer | null
   samplePlayer: SuppressibleSamplePlayer
-  /** seek 发生前的谱面时间——用来判断这次调用是前跳还是倒放（`targetMs > currentTrackMs`）。
-   *  对应原 `Gameplay.svelte` 里裸读的组件级 `trackTimeMs`。 */
-  currentTrackTimeMs: number
+  /** seek 发生前 playfield 所在的谱面时刻（`ruleset` 已推进到哪）——用来判断这次调用是前跳还是倒放。
+   *  27-3d 起它与音轨时刻（`trackTimeMs`）可以不同：前跳之后、追帧追上之前，playfield 落在音轨后面。 */
+  currentPlayfieldTimeMs: number
 }
 
 export interface RequestSeekResult {
   /** 调用方应该把自己的 `trackTimeMs` 立即置成这个值，不等下一帧 rAF（原函数步骤 5）。 */
   trackTimeMs: number
+  /** 调用方应该把自己的 `playfieldTimeMs` 置成这个值：挂着回放前跳时是前跳前的时刻（由帧循环追），其余情况是目标。 */
+  playfieldTimeMs: number
   /** 调用方应该把自己的 `scoreState` 立即置成这个值（原函数步骤 5）。 */
   scoreState: ReturnType<ModeRuleset['getScoreState']>
   /** 调用方应该把自己的 `lastAppliedClockRate` 置成这个值（原函数步骤 4 旁）。 */
@@ -45,10 +97,10 @@ export interface RequestSeekResult {
  *   0. `clock`/`ruleset` 任一为 `null` 时 no-op，返回 `null`（原 `if (!clock || !ruleset) return`）。
  *   1. `samplePlayer.setSuppressed(true)`——防止 seek 内部批量产生的判定在下一帧渲染时被误当成
  *      "这一帧真实发生"而成串播放打击音（验收条第 3 条）。
- *   2/3. 按方向分支：
- *      - **前跳且 `replayPlayer` 非空**：`replayPlayer.advanceTo(ruleset, targetMs)`——喂真实
- *        回放/autoplay 帧,不走"单次 `ruleset.advance()` 把整段当空喂 miss"的路径（2026-09-13
- *        review 补的修复,详见原函数头注释)。
+ *   2/3. 按方向分支（方向按 playfield 时刻 `currentPlayfieldTimeMs` 判）：
+ *      - **前跳且 `replayPlayer` 非空**（27-3d）：这里不推进 `ruleset`，只跳音轨；帧循环每帧用 `catchUp`
+ *        喂真实回放/autoplay 帧去追，每帧至多 10 ms（官方 `FrameStabilityContainer`），不走"单次
+ *        `ruleset.advance()` 把整段当空喂 miss"的路径。
  *      - 其余情况（倒放，或没有挂 `replayPlayer`）：`ruleset.seekTo(targetMs)` 触发
  *        `JudgementStack` LIFO 回退,随后 `replayPlayer?.seekTo(targetMs)` 让回放自己的帧游标
  *        同步归位。
@@ -61,13 +113,12 @@ export interface RequestSeekResult {
  * 返回值,应该保持自己原有的 `trackTimeMs`/`scoreState` 不变（与原函数行为一致）。
  */
 export function performSeek(deps: RequestSeekDeps, targetMs: number): RequestSeekResult | null {
-  const { clock, ruleset, replayPlayer, samplePlayer, currentTrackTimeMs } = deps
+  const { clock, ruleset, replayPlayer, samplePlayer, currentPlayfieldTimeMs } = deps
   if (!clock || !ruleset) return null
   samplePlayer.setSuppressed(true)
   try {
-    if (replayPlayer && targetMs > currentTrackTimeMs) {
-      replayPlayer.advanceTo(ruleset, targetMs)
-    } else {
+    const catchesUpLater = replayPlayer !== null && targetMs > currentPlayfieldTimeMs
+    if (!catchesUpLater) {
       ruleset.seekTo(targetMs)
       replayPlayer?.seekTo(targetMs)
     }
@@ -75,6 +126,7 @@ export function performSeek(deps: RequestSeekDeps, targetMs: number): RequestSee
     clock.seek(targetMs, rate)
     return {
       trackTimeMs: targetMs,
+      playfieldTimeMs: catchesUpLater ? currentPlayfieldTimeMs : targetMs,
       scoreState: ruleset.getScoreState(),
       lastAppliedClockRate: rate,
       pendingSeekSuppressionRelease: true,

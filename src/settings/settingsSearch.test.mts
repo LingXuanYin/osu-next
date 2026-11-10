@@ -98,7 +98,24 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   for (const sec of SETTINGS_SECTIONS) {
     assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id) || SETTINGS_ITEMS.some((it) => it.section === sec.id), sec.id)
   }
-  assert.equal(SETTINGS_ITEMS.length, 26, '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3')
+  assert.equal(
+    SETTINGS_ITEMS.length,
+    27,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1',
+  )
+})
+
+test('游玩 > HUD 的条目顺序照官方（HUDSettings.cs:23-44）：HUD 可见性、显示回放设置浮层、按键计数器', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-hud').map((it) => it.id),
+    ['hud-visibility', 'replay-settings-overlay', 'key-counter'],
+  )
+})
+
+test('「显示回放设置浮层」可以用官方关键词 hide 搜到（HUDSettings.cs:35，字面量）', () => {
+  assert.equal(settingsItemLabel('replay-settings-overlay'), '显示回放设置浮层')
+  assert.ok(itemIds(searchSettings('hide').itemVisible).includes('replay-settings-overlay'))
+  assert.deepEqual(itemIds(searchSettings('浮层').itemVisible), ['replay-settings-overlay'])
 })
 
 test('splitSearchTerms 只按空格切，丢掉空串（SearchContainer.cs:123）', () => {
