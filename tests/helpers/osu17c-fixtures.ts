@@ -1,7 +1,7 @@
 // 17c 端到端的夹具与页面侧 helper：osu 光标层（光标 / 拖尾 / 涟漪 / 游玩区边框）。
 //
 // 纪律（照 17b 的做法，`osu17b-fixtures.ts`）：
-//   1. 谱面是自造的合成谱（纯 ASCII），物件全放在很晚的时刻（20 s 之后），测试期间没有判定，只有光标层在动；从真实入口（首页 → 选歌导入 `.osz` → 开始）进游玩。
+//   1. 谱面是自造的合成谱（纯 ASCII），只有两个物件（见 `mapOsz17c`），测试里没有判定在起作用，只有光标层在动；从真实入口（首页 → 选歌导入 `.osz` → 开始）进游玩。
 //   2. 设置一律经设置页的真实控件改（`applySettings17c`），不直接写存储：证明「设置页 → 游玩」这条线是通的。
 //   3. 读数是钩子 `window.__owOsuCursorLayer()`（`src/modes/osu/osuCursorLayer.ts`）：渲染器这一帧真正写进 Pixi 节点的值（画布像素）。
 //      **预测值只用本文件和 spec 里写的官方常数与公式**（出处写在旁边，`pinned-b11b274d`），不 import 产品里的曲线函数。
@@ -30,7 +30,11 @@ export const TRAIL_SPACING_OSU = 6.144
 
 const NO_SAMPLE = '0:0:0:0:'
 
-/** 一份只有晚物件的 osu 谱：`cs` 可调；物件在 20 s，音频 40 s，测试期间没有判定。 */
+/**
+ * 一份 osu 谱：`cs` 可调。第一个物件在 1.5 s、第二个在 30 s：
+ *   - 第一个物件早，前奏跳过按钮（首个物件前 1 s 之前一直在，`skipIntroTarget.ts`）在开局半秒内就收了——它盖在游玩区右下，会吞掉落在它上面的指针事件；
+ *   - 第二个物件晚，整局在 30 s 之前不会结束（所有物件判完才进结算）。测试都在 20 s 内做完，第一个物件的 miss 与光标层无关。
+ */
 export function mapOsz17c(cs: number, setId: number, title: string): Buffer {
   const text = `osu file format v14
 
@@ -62,7 +66,8 @@ SliderTickRate:1
 0,500,4,1,1,100,1,0
 
 [HitObjects]
-256,192,20000,5,0,${NO_SAMPLE}
+256,192,1500,5,0,${NO_SAMPLE}
+120,260,30000,1,0,${NO_SAMPLE}
 `
   return buildOsz17b(text, '17c.osu', 40000)
 }
@@ -183,10 +188,20 @@ export async function readCreatedNodes(page: Page): Promise<Record<string, numbe
   return r as Record<string, number>
 }
 
-/** 把鼠标移到某个 osu 坐标，并等光标精灵落到那里（容差 1.5 画布像素）。 */
+/**
+ * 把鼠标移到某个 osu 坐标，并等渲染器再走 150 ms 的游玩时间（足够把这一下位置样本消化掉）。
+ * 只靠钩子里的游玩时间，**不依赖光标精灵本身**：别的用例（拖尾、涟漪、边框）要的是「鼠标已经在那里」，它们的断言各自读各自的读数，
+ * 光标精灵画没画对只由 E1b 与 E5 断言——这样拔掉任何一件，红的恰好是它自己的用例。
+ */
 export async function moveMouseToOsu(page: Page, play: Play17c, x: number, y: number): Promise<void> {
   const p = play.toClient(x, y)
   await page.mouse.move(p.x, p.y)
+  const t0 = (await readCursor(page)).trackTimeMs
+  await expect.poll(async () => (await readCursor(page)).trackTimeMs, { timeout: 5000, message: '游玩时间应在走' }).toBeGreaterThanOrEqual(t0 + 150)
+}
+
+/** 光标精灵在 osu 坐标 (x, y)（容差 1.5 画布像素）。 */
+export async function expectCursorAt(page: Page, play: Play17c, x: number, y: number): Promise<void> {
   const want = play.toCanvas(x, y)
   await expect
     .poll(async () => {

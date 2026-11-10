@@ -7,8 +7,8 @@
 // 预测值只用官方常数与公式（出处写在各处，`pinned-b11b274d`），不 import 产品里的曲线函数；边框的几何是手算常数（出处与算式写在用例里）。
 //
 // 拔线（先红后绿满足；在 `OsuCursorLayer.update` / `Gameplay.svelte` 里就地注释掉那一行，红了再还原，不另建副本）：
-//   u1 `osuCursorLayer.ts` 的 `this.updateCursorSprite(k)` ⇒ 光标精灵不画 ⇒ E1、E5、R1 红；
-//      或 `Gameplay.svelte` 的 `style:cursor={…}` ⇒ 系统箭头还在 ⇒ E1 红。
+//   u0 `Gameplay.svelte` 的 `style:cursor={…}` ⇒ 系统箭头还在 ⇒ E1a 红（其余用例不读系统箭头，仍绿）；
+//   u1 `osuCursorLayer.ts` 的 `this.updateCursorSprite(k)` ⇒ 光标精灵不画 ⇒ E1b、E5、R1 红；
 //   u2 `this.updateTrail(…)` ⇒ E2 红。
 //   u3 `this.updateRipples(…)` ⇒ E3、P1 红。
 //   u4 `this.updateBorder(…)` ⇒ E4a、E4b、P1 红。
@@ -23,6 +23,7 @@ import {
   RIPPLE_SIZE_OSU,
   TRAIL_PART_WIDTH_OSU,
   TRAIL_SPACING_OSU,
+  expectCursorAt,
   mapOsz17c,
   moveMouseToOsu,
   playGeometry,
@@ -39,16 +40,31 @@ import {
 const outQuad = (p: number): number => 1 - (1 - p) * (1 - p)
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
-// E1 光标精灵跟着鼠标，系统箭头不可见（读 computed cursor），按下放大，暂停时系统箭头回来
+// E1a 系统箭头：游玩中不可见（读 computed cursor），暂停后回来
 // ───────────────────────────────────────────────────────────────────────────────────────────
-test('E1 光标：一个精灵跟着鼠标走，系统箭头不可见；按下放大到 1.2、松开收回；暂停后系统箭头回来、光标淡出', async ({ page }) => {
+test('E1a 系统箭头：游玩中舞台与画布的 computed cursor 是 none；暂停后回来', async ({ page }) => {
   const errors = collectPageErrors(page)
-  const play = await startPlay17c(page, mapOsz17c(5, 917201, '17c E1'), '17c-e1')
+  await startPlay17c(page, mapOsz17c(5, 917209, '17c E1a'), '17c-e1a')
 
-  // 系统箭头：游玩中、不是回放，舞台与画布的 computed cursor 都是 none（`GlobalCursorDisplay.cs:60-92`、`DrawableRuleset.cs:384-390`）。
+  // 游玩中、不是回放，舞台与画布的 computed cursor 都是 none（`GlobalCursorDisplay.cs:60-92`、`DrawableRuleset.cs:384-390`）。
   const sys = await readSystemCursor(page)
   expect(sys.stage, '舞台的 computed cursor').toBe('none')
   expect(sys.canvas, '画布的 computed cursor').toBe('none')
+
+  // 暂停：叠层盖住游玩区，`playing` 为假，系统箭头回来。
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
+  await expect.poll(async () => (await readSystemCursor(page)).stage, { timeout: 5000, message: '暂停后舞台的系统箭头回来' }).not.toBe('none')
+
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ───────────────────────────────────────────────────────────────────────────────────────────
+// E1b 光标精灵跟着鼠标；按下放大、松开收回；暂停后淡出
+// ───────────────────────────────────────────────────────────────────────────────────────────
+test('E1b 光标：一个精灵跟着鼠标走（外环 28、内环、中心点）；按下放大到 1.2、松开收回；暂停后光标淡出', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  const play = await startPlay17c(page, mapOsz17c(5, 917201, '17c E1b'), '17c-e1b')
 
   for (const [x, y] of [
     [100, 100],
@@ -56,6 +72,7 @@ test('E1 光标：一个精灵跟着鼠标走，系统箭头不可见；按下�
     [256, 192],
   ] as const) {
     await moveMouseToOsu(page, play, x, y)
+    await expectCursorAt(page, play, x, y)
     const r = await readCursor(page)
     expect(r.cursor.visible, '有位置样本就画光标').toBe(true)
     expect(r.canvasScale, '钩子的画布缩放与产品换算点一致').toBeCloseTo(play.scale, 5)
@@ -76,10 +93,9 @@ test('E1 光标：一个精灵跟着鼠标走，系统箭头不可见；按下�
   await page.keyboard.up('z')
   await expect.poll(async () => (await readCursor(page)).cursor.ringWidthPx, { timeout: 5000, message: '松开后外环收回 1 倍' }).toBeCloseTo(CURSOR_SIZE_OSU * play.scale, 1)
 
-  // 暂停：叠层盖住游玩区，系统箭头回来（`playing` 为假），光标淡出到 0.05（`OsuCursorContainer.cs:129-139` 的 PopOut）。
+  // 暂停：叠层盖住游玩区，光标淡出到 0.05（`OsuCursorContainer.cs:129-139` 的 PopOut）。
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  await expect.poll(async () => (await readSystemCursor(page)).stage, { timeout: 5000, message: '暂停后舞台的系统箭头回来' }).not.toBe('none')
   await expect.poll(async () => (await readCursor(page)).cursor.alpha, { timeout: 5000, message: '暂停后光标淡出到 0.05' }).toBeLessThan(0.06)
 
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
@@ -104,8 +120,9 @@ test('E2 拖尾：快速移动时沿路径出现；片距 6.144 osu px、片宽 
   const samples = await stopCursorSampler(page)
   const best = samples.reduce<OsuCursorReading | null>((m, s) => (m === null || s.trail.parts.length > m.trail.parts.length ? s : m), null)!
   const parts = best.trail.parts
-  // 路径长 400 osu px，片距 6.144 ⇒ 至多 ⌊400 / 6.144⌋ = 65 片；重采样要求每次 ≥ 10 局部单位（8 osu px），最后一个点最多少走 8 px。
-  expect(parts.length, `片数：${parts.length}`).toBeGreaterThanOrEqual(Math.floor((400 - 8) / TRAIL_SPACING_OSU) - 2)
+  // 路径长 400 osu px，片距 6.144 ⇒ 全部在场至多 ⌊400 / 6.144⌋ = 65 片。Playwright 的 12 步移动每步一次 CDP 往返，整段要走 200 ms 以上，
+  // 最早出生的片在走完之前就过了 300 ms 寿命，所以「同一帧全在场」不成立：取读数里片数最多的那一帧，至少要有 40 片（≥ 245 osu px 的路径同时在场；没有拖尾是 0）。
+  expect(parts.length, `片数：${parts.length}`).toBeGreaterThanOrEqual(40)
   expect(parts.length).toBeLessThanOrEqual(Math.floor(400 / TRAIL_SPACING_OSU) + 1)
   const yWant = a.y - play.box.top
   for (const p of parts) {
@@ -238,6 +255,7 @@ test('E5 设置页到游玩：光标大小 1.5 × 按谱面调整（CS 7 → 0.5
   const errors = collectPageErrors(page)
   const play = await startPlay17c(page, mapOsz17c(7, 917206, '17c E5'), '17c-e5', { cursorSize: 1.5, autoSize: true, trail: false })
   await moveMouseToOsu(page, play, 100, 100)
+  await expectCursorAt(page, play, 100, 100)
   const r = await readCursor(page)
   // 官方 `OsuCursorContainer.cs:88-96`：CursorScale = 用户尺寸 × (自动：1 − 0.7 × (1 + CS − 5) / 5)；CS 7 ⇒ 1 − 0.7 × 3 / 5 = 0.58；× 1.5 = 0.87。
   expect(r.cursor.cursorScale, '光标缩放').toBeCloseTo(0.87, 5)
