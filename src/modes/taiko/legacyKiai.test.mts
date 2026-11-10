@@ -4,7 +4,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { kiaiGlowAlphaAfterFrame } from './legacyPlayfield.ts'
-import { kiaiGlowScaleAt, kiaiGlowSpriteAlphaAfterFrame, KIAI_GLOW_COLOUR, legacyKiaiFlashAlpha, legacyKiaiFlashFadeMs } from './legacyKiai.ts'
+import { kiaiGlowScaleAt, kiaiGlowSpriteAlphaAfterFrame, KIAI_GLOW_COLOUR, latestKiaiHitMs, legacyKiaiFlashAlpha, legacyKiaiFlashFadeMs } from './legacyKiai.ts'
+import { HitResult } from '../../scoring/hitResult.ts'
+import type { TaikoObjectState } from './TaikoRuleset.ts'
 
 const near = (a: number, b: number, tol = 1e-9): boolean => Math.abs(a - b) <= tol
 
@@ -61,4 +63,34 @@ test('39j 旧版音符圈 kiai 闪：非 kiai 拍不闪；拍早于音符入场�
   const beat = { timeMs: 10_000, beatLengthMs: 500, kiai: true }
   assert.equal(legacyKiaiFlashAlpha({ trackTimeMs: 10_050, appearAtMs: 10_001, latestBeat: beat }), 0)
   assert.ok(legacyKiaiFlashAlpha({ trackTimeMs: 10_050, appearAtMs: 9_000, latestBeat: beat }) > 0)
+})
+
+// ── 光圈的「kiai 中的命中」：每个 IsHit 的判定都算 ─────────────────────────────────────────────────
+
+const alwaysKiai = (): boolean => true
+
+function hit(overrides: Record<string, unknown>): TaikoObjectState {
+  return { kind: 'hit', index: 0, time: 1000, hitType: 'centre', isStrong: false, scrollPxPerMs: 0.1, judged: false, result: null, strongJudged: false, strongResult: null, heldAction: null, firstHitTimeMs: null, samples: [], ...overrides } as TaikoObjectState
+}
+
+test('39j 光圈命中：打击音符的 Great / Ok、大音符第二击、鼓卷 tick 命中、摇铃的每一次有效击打都算；Miss、未判定、80 ms 以前的不算', () => {
+  assert.equal(latestKiaiHitMs([hit({ judged: true, result: HitResult.Great, judgedAtMs: 2000 })], 2030, alwaysKiai), 2000)
+  assert.equal(latestKiaiHitMs([hit({ judged: true, result: HitResult.Miss, judgedAtMs: 2000 })], 2030, alwaysKiai), null, 'Miss 不算')
+  assert.equal(latestKiaiHitMs([hit({ judged: false })], 2030, alwaysKiai), null, '未判定不算')
+  assert.equal(latestKiaiHitMs([hit({ judged: true, result: HitResult.Great, judgedAtMs: 2000 })], 2081, alwaysKiai), null, '80 ms 以前的放大早已收回')
+  assert.equal(latestKiaiHitMs([hit({ judged: true, result: HitResult.Great, judgedAtMs: 2000 })], 1990, alwaysKiai), null, '回退到判定之前不算')
+  const strong = hit({ judged: true, result: HitResult.Great, judgedAtMs: 1900, strongJudged: true, strongResult: HitResult.LargeBonus, strongJudgedAtMs: 2000 })
+  assert.equal(latestKiaiHitMs([strong], 2020, alwaysKiai), 2000, '第二击更晚，取它')
+  const roll = { kind: 'drumroll', index: 1, time: 1500, endTime: 3000, isStrong: false, scrollPxPerMs: 0.1, containerJudged: false, samples: [], ticks: [{ time: 2000, hitWindowMs: 50, judged: true, result: HitResult.SmallBonus, judgedAtMs: 2010 }, { time: 2100, hitWindowMs: 50, judged: true, result: HitResult.IgnoreMiss, judgedAtMs: 2150 }] } as unknown as TaikoObjectState
+  assert.equal(latestKiaiHitMs([roll], 2040, alwaysKiai), 2010, 'tick 命中算，tick 漏判不算')
+  const swell = { kind: 'swell', index: 2, time: 1500, endTime: 3000, requiredHits: 10, scrollPxPerMs: 0.1, hitsSoFar: 2, lastWasCentre: false, judged: false, result: null, samples: [], pressLog: [{ timeMs: 2000, deliveredAtMs: 2000, isCentre: true }, { timeMs: 2040, deliveredAtMs: 2040, isCentre: false }] } as unknown as TaikoObjectState
+  assert.equal(latestKiaiHitMs([swell], 2060, alwaysKiai), 2040, '摇铃每一次有效击打都算')
+})
+
+test('39j 光圈命中：判定那一刻不在 kiai 中不算（kiaiAt 回答 false）', () => {
+  const notKiai = (): boolean => false
+  assert.equal(latestKiaiHitMs([hit({ judged: true, result: HitResult.Great, judgedAtMs: 2000 })], 2030, notKiai), null)
+  const kiaiOnlyAfter1950 = (t: number): boolean => t >= 1950
+  const objs = [hit({ index: 0, judged: true, result: HitResult.Great, judgedAtMs: 1940 }), hit({ index: 1, judged: true, result: HitResult.Great, judgedAtMs: 1960 })]
+  assert.equal(latestKiaiHitMs(objs, 2000, kiaiOnlyAfter1950), 1960)
 })

@@ -8,7 +8,8 @@ import { Container, Graphics, Sprite, type Texture } from 'pixi.js'
 import type { TaikoLegacyScrollerReading, TaikoLegacySwellReading } from '../shared/visibilityHook.ts'
 import { layoutLegacyText } from '../../skin/legacyFont.ts'
 import type { LegacyGlyphTexture } from '../../skin/legacyGlyphTexture.ts'
-import { drumKeyAlphaAt, drumPositionsFor, hitTargetLayers, INPUT_DRUM_WIDTH, KEY_HOLD_MS, KEY_UP_MS, rightBarRect, type DrumHalfPositions, type RectLike } from './legacyPlayfield.ts'
+import { drumKeyAlphaAt, drumPositionsFor, hitTargetLayers, INPUT_DRUM_WIDTH, kiaiGlowAlphaAfterFrame, KEY_HOLD_MS, KEY_UP_MS, rightBarRect, type DrumHalfPositions, type RectLike } from './legacyPlayfield.ts'
+import { KIAI_GLOW_COLOUR, KIAI_GLOW_SCALE, kiaiGlowScaleAt, kiaiGlowSpriteAlphaAfterFrame } from './legacyKiai.ts'
 import { approachSizeAt, bodyAlphaAt, clearPoseAt, LegacySwellMotion, remainingText, SWELL_APPROACH_ALPHA, SWELL_APPROACH_SCALE, SWELL_CLEAR_START_Y, SWELL_DISPLAY_POSITION, SWELL_TEXT_POSITION, warningPoseAt } from './legacySwell.ts'
 import { advanceScrollerOffset, ScrollerPassState, scrollerTileCount } from './legacyScroller.ts'
 import { TAIKO_PLAYFIELD_BASE_HEIGHT } from './taikoPreempt.ts'
@@ -130,19 +131,70 @@ export class LegacyDrumVisual {
 export class LegacyBarVisual {
   readonly container = new Container()
   readonly pattern: Sprite
+  /** `taiko-bar-right-glow` kiai 光（`TaikoLegacyPlayfieldBackgroundRight.cs:35-40`）；皮肤里没有时为 null（内置里没有对应零件，不画）。 */
+  readonly glow: Sprite | null
+  private glowAlpha = 0
 
-  constructor(pattern: Texture) {
+  constructor(pattern: Texture, glow: Texture | null) {
     this.container.label = 'taiko-legacy-bar'
     this.pattern = new Sprite(pattern)
-    this.container.addChild(this.pattern)
+    this.glow = glow === null ? null : new Sprite(glow)
+    if (this.glow) this.glow.alpha = 0
+    this.container.addChild(this.pattern, ...(this.glow ? [this.glow] : []))
   }
 
   /** 铺满整个播放场（`rightBarRect`：`RelativeSizeAxes = Both`、`Size = One`，`TaikoLegacyPlayfieldBackgroundRight.cs:29-34`），贴图只决定图案。像素坐标，不按单位缩放。 */
   layout(playfield: RectLike): void {
     const rect = rightBarRect(playfield)
-    this.pattern.position.set(rect.x, rect.y)
-    this.pattern.width = rect.width
-    this.pattern.height = rect.height
+    for (const sprite of [this.pattern, ...(this.glow ? [this.glow] : [])]) {
+      sprite.position.set(rect.x, rect.y)
+      sprite.width = rect.width
+      sprite.height = rect.height
+    }
+  }
+
+  /** 每帧：kiai 中 alpha + |dt| / 200，否则 − |dt| / 200（`kiaiGlowAlphaAfterFrame`）。`dtMs` 是游玩时间的帧间增量。 */
+  update(kiaiActive: boolean, dtMs: number): void {
+    this.glowAlpha = kiaiGlowAlphaAfterFrame(this.glowAlpha, kiaiActive, dtMs)
+    if (this.glow) this.glow.alpha = this.glowAlpha
+  }
+}
+
+// ── kiai 光圈 LegacyKiaiGlow ─────────────────────────────────────────────────────────────────────
+
+export class LegacyKiaiGlowVisual {
+  readonly container = new Container()
+  private readonly sprite: Sprite
+  private readonly tex: LegacyTexture
+  private alpha = 0
+
+  constructor(tex: LegacyTexture) {
+    this.tex = tex
+    this.container.label = 'taiko-legacy-kiai-glow'
+    this.sprite = new Sprite(tex.texture)
+    this.sprite.anchor.set(0.5)
+    this.sprite.tint = KIAI_GLOW_COLOUR
+    this.sprite.alpha = 0
+    scaleSprite(this.sprite, tex, KIAI_GLOW_SCALE)
+    this.container.addChild(this.sprite)
+  }
+
+  /** 圆心与判定圈同点（两者都在「Elements behind hit objects」里居中，`TaikoPlayfield.cs:98-117`），1 单位 = `unit` 像素。 */
+  layout(hitTargetX: number, centreY: number, unit: number): void {
+    this.container.position.set(hitTargetX, centreY)
+    this.container.scale.set(unit)
+  }
+
+  /** 每帧：透明度 100 ms 淡入 / 600 ms 淡出，缩放跟 kiai 中最近一次命中（`latestKiaiHitMs`）。 */
+  update(kiaiActive: boolean, dtMs: number, nowMs: number, latestKiaiHitMs: number | null): void {
+    this.alpha = kiaiGlowSpriteAlphaAfterFrame(this.alpha, kiaiActive, dtMs)
+    this.sprite.alpha = this.alpha
+    scaleSprite(this.sprite, this.tex, kiaiGlowScaleAt(nowMs, latestKiaiHitMs))
+  }
+
+  reading(): { alpha: number; tint: number; widthPx: number; x: number; y: number } {
+    const b = this.sprite.getBounds()
+    return { alpha: this.sprite.alpha, tint: this.sprite.tint, widthPx: b.maxX - b.minX, x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }
   }
 }
 
