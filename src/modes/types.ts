@@ -146,13 +146,17 @@ export type RulesetSoundListener = (event: RulesetSoundEvent) => void
  * 只在 `applyInput` 没有忽略这次输入时才发；各模式的早退逐个写在各自实现的注释里。回调是同步的，不得在里面
  * 等待 Promise，也不得再调 `applyInput`（会把同一次输入施加两遍）。
  */
-export interface RulesetInputEvent {
+export interface RulesetInputEvent<A = unknown> {
   type: 'press' | 'release'
-  action: unknown
+  action: A
   timeMs: number
+  /** 只有 `type:'press'` 且被模式的输入拦截器拦下时才有（目前只有 taiko 的 Single Tap：官方拦截器排在计数触发器之后、鼓面之前，
+   *  `TaikoModSingleTap.cs:56`、`RulesetInputManager.cs:174-184`）：这次按下只给按键计数器数，不判定、不发声，按下的视觉反馈（鼓面）也不该亮。 */
+  blocked?: true
 }
 
-export type RulesetInputListener = (event: RulesetInputEvent) => void
+/** `A` 按模式收窄 `action`：各 ruleset 的 `setInputListener` 用自己的动作类型声明（方法参数双变，仍满足 `ModeRuleset`）。 */
+export type RulesetInputListener<A = unknown> = (event: RulesetInputEvent<A>) => void
 
 /** 游玩屏/HUD 需要的成绩快照——只读，`getScoreState()` 每次调用返回一份新对象，调用方不应该
  *  假设它是内部状态的引用（`ModeRuleset` 实现可以自由决定要不要在内部缓存/复用）。 */

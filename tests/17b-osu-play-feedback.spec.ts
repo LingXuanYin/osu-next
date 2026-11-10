@@ -529,9 +529,15 @@ test('E8 内置命中圈：命中后边框外径照官方 OutElasticHalf 缩小�
   const hitMs = hit.judgedAtMs!
   const unit = hitObjectScale(5) * samples[0]!.canvasScale
 
+  // 派发超时会重试：`dispatchRealtimeInputUntilTimedIn` 把时间倒回 150 ms 前重按（`ruleset.seekTo` 撤销第一次的判定）。倒回之前的样本属于被撤销的那次判定，
+  // 它的 judgedAtMs 与最终的 `hit.judgedAtMs` 差 1–2 ms，拿最终值去比，dt=2 处的边框外径（斜率约 0.33 px/ms）就差 0.49 px、超出 0.08 的容差
+  // （门禁后复跑里 attempt=0 超时 49 ms、attempt=1 成功的那一遍红过一次）。只取最后一次倒回之后的样本。
+  let lastRewind = 0
+  for (let i = 1; i < samples.length; i++) if (samples[i]!.trackTimeMs < samples[i - 1]!.trackTimeMs - 50) lastRewind = i
+
   let shrunk = 0
   let banks = new Set<number>()
-  for (const s of samples) {
+  for (const s of samples.slice(lastRewind)) {
     const dt = s.trackTimeMs - hitMs
     if (dt < 0 || dt > 1000) continue
     const c = s.circles.find((x) => x.index === 0)

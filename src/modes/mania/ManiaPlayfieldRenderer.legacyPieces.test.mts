@@ -422,13 +422,27 @@ test('键位区：按下立即换按下图；松开后 80 ms 才复原；80 ms �
   assert.ok(close(heightAt(0), 200 * GS, 1e-6), '松开 80 ms：复原')
   // 松开后 50 ms 再按下：取消复原，一直是按下图。
   wall.now = 7000
-  renderer.onRulesetInput({ type: 'press', action: 0, timeMs: 2000 })
+  renderer.onRulesetInput({ type: 'press', action: 0, timeMs: 1000 })
   wall.now = 7100
-  renderer.onRulesetInput({ type: 'release', action: 0, timeMs: 2100 })
+  renderer.onRulesetInput({ type: 'release', action: 0, timeMs: 1000 })
   wall.now = 7150
-  renderer.onRulesetInput({ type: 'press', action: 0, timeMs: 2150 })
+  renderer.onRulesetInput({ type: 'press', action: 0, timeMs: 1000 })
   wall.now = 7400
   assert.ok(close(heightAt(0), 190 * GS, 1e-6), '再按下取消了复原')
+})
+
+test('键位区与列光：按下属于未来（渲染的游玩时刻倒回到按下之前）按松开处理，不卡在按下态', async (t) => {
+  const { renderer, ruleset, wall } = await setupSkin(t, { ...KEY_FILES, 'mania-stage-light.png': fakePng(30, 200) })
+  wall.now = 6000
+  renderer.onRulesetInput({ type: 'press', action: 0, timeMs: 5000 }) // 按下发生在游玩时刻 5000
+  renderer.render(ruleset, 4000) // 画的却是 4000：这次按下属于未来
+  assert.ok(close(readKeyArea().strips[0]!.height, 190 * GS, 1e-6), '倒回那一刻按松开处理：键位区先留 80 ms 的按下图')
+  wall.now = 6100
+  renderer.render(ruleset, 4000)
+  assert.ok(close(readKeyArea().strips[0]!.height, 200 * GS, 1e-6), '80 ms 后复原，不卡在按下态')
+  wall.now = 6300
+  renderer.render(ruleset, 4000)
+  assert.equal(readStage().columnLights.find((l) => l.column === 0)!.visible, false, '列光 250 ms 内淡完')
 })
 
 test('键位区：层序——默认在音符之上、判定字之下', async (t) => {

@@ -119,6 +119,8 @@ interface ColumnReadingRecord {
   backgroundAlpha: number
   lineBottomY: number
   lineTopY: number
+  /** 25e：本帧键位区画的是不是按下态（`renderKeyStrips` 写）。 */
+  keyPressed: boolean
   readonly left: LineRecord
   readonly right: LineRecord
 }
@@ -128,7 +130,7 @@ function newLineRecord(): LineRecord {
 }
 
 function newColumnRecord(): ColumnReadingRecord {
-  return { stage: 0, localColumn: 0, kind: '1', x: 0, width: 0, background: null, backgroundAlpha: 0, lineBottomY: 0, lineTopY: 0, left: newLineRecord(), right: newLineRecord() }
+  return { stage: 0, localColumn: 0, kind: '1', x: 0, width: 0, background: null, backgroundAlpha: 0, lineBottomY: 0, lineTopY: 0, keyPressed: false, left: newLineRecord(), right: newLineRecord() }
 }
 
 /** 颜色打包成 `0xRRGGBB`（Pixi `fill` 的 `color`），不分配。 */
@@ -230,6 +232,8 @@ export interface ManiaColumnReading {
   readonly holdTail: string | null
   readonly keyUp: string | null
   readonly keyDown: string | null
+  /** 25e：本帧这一列的键位区画的是不是按下态（渲染器写进键位精灵的状态，`keyDown` 贴图是否在用）。 */
+  readonly keyPressed: boolean
 }
 
 interface Layout {
@@ -744,7 +748,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   /** D208：每帧复用的集合（`.clear()`），不再每帧 `new Set`。 */
   private readonly stillTaps = new Set<number>()
   private readonly stillHolds = new Set<number>()
-  private readonly holdingColumns = new Set<number>()
+  /** 25e：每一列按下那一刻的游玩时间（`onRulesetInput` 写）；`null` = 抬起。键位区的按下态由它来，不再看长条是否按住。 */
+  private readonly pressedSinceMs: (number | null)[] = []
 
   /** 22h-2：可见性配置（HD / FI / CO / FL）；没有可见性类 mod 时是 `NO_VISIBILITY`，渲染行为与 22h-2 之前逐字一致。 */
   private readonly visibility: VisibilityConfig
@@ -1689,6 +1694,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         holdTail: this.columnNameOf(c, perStage, 'tail'),
         keyUp: this.columnNameOf(c, perStage, 'key'),
         keyDown: this.columnNameOf(c, perStage, 'keyDown'),
+        keyPressed: r.keyPressed,
       })
     }
     return out
@@ -1888,22 +1894,42 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     sprite.anchor.y = extendsDown === sign > 0 ? 0 : 1
   }
 
+  /**
+   * 25e：ruleset 的输入通知（`ModeRenderer.onRulesetInput`）。按下记下这一列按下的游玩时间，松开清掉；键位区的按下态由它来
+   * （官方每次按下键位区都换成按下态、松开复原：`LegacyKeyArea.cs:92-108`、`ArgonKeyArea.cs:184-230`）。点按音符、空按、长条按住一视同仁——
+   * 渲染器只看「这一列的动作按下了没有」。列号超出当前列数的通知忽略（ruleset 自己也在越界时早退不发，这里是第二道）。
+   */
+  onRulesetInput(event: RulesetInputEvent<number>): void {
+    const column = event.action
+    if (!Number.isInteger(column) || column < 0) return
+    this.pressedSinceMs[column] = event.type === 'press' ? event.timeMs : null
+    // 39k：旧版列光与键位区的按下态另走墙钟（官方列背景与键位区挂游戏全局时钟，`Column.cs:113-114`；`LegacyColumnBackground.cs:80-101`、`LegacyKeyArea.cs:92-110`）。
+    if (event.type === 'press') this.legacyStage.pressColumn(column, this.wallClock())
+    else this.legacyStage.releaseColumn(column, this.wallClock())
+  }
+
   private renderKeyStrips(ruleset: ManiaRuleset, perStageColumns: number): void {
-    const holding = this.holdingColumns
-    holding.clear()
-    for (const o of ruleset.columnObjects) {
-      if (o.kind === 'hold' && o.isHolding) holding.add(o.column)
-    }
+    const trackTimeMs = this.lastTrackTimeMs
     for (let column = 0; column < ruleset.stageSplit.effectiveTotalColumns; column++) {
       const sprite = this.keyStrips[column]
       if (!sprite) continue
+      // 倒回到按下之前（seek 回去）：这次按下属于未来，丢弃（同 taiko 鼓面 `updateDrumFlash`）；那一帧由回放重新喂。
+      let since = this.pressedSinceMs[column] ?? null
+      if (since !== null && trackTimeMs < since) {
+        this.pressedSinceMs[column] = null
+        since = null
+        this.legacyStage.releaseColumn(column, this.wallClock())
+      }
       const { box, local } = this.stageBoxFor(column, perStageColumns)
       const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
       const legacyKeys = this.legacySource.components
       // 按下图不等第一次按下才挑选与催加载，否则第一次按下会闪一帧内置图。
       if (legacyKeys) this.planFor(column, perStageColumns, 'keyDown')
-      // 旧版键位区的按下态还读 25e 的按键通知（D380：回放与自动游玩时 ruleset 的长条状态不等于按键）；内置键条只认长条按住。
-      const pressed = holding.has(column) || (legacyKeys && this.legacyStage.keyDown(column, this.wallClock()))
+      // 旧版键位区在「这一列按下了」之外还带着松开后 80 ms 的复原延迟、80 ms 内再按下取消复原（`LegacyKeyArea.cs:92-110`，墙钟，`legacyPress.ts`）；
+      // 内置键条按下就是按下、松开就复原。
+      const pressed = since !== null || (legacyKeys && this.legacyStage.keyDown(column, this.wallClock()))
+      const record = this.columnReadings[column]
+      if (record) record.keyPressed = pressed
       const keyScale = this.paintColumnTexture(sprite, column, perStageColumns, pressed ? 'keyDown' : 'key')
       const keyColumnWidthLogical = box.columnWidthsLogical[local] ?? 0
       if (legacyKeys) {
@@ -2078,18 +2104,6 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       delete (window as unknown as { __owManiaJudgements?: unknown }).__owManiaJudgements
       delete (window as unknown as { __owManiaLegacy?: unknown }).__owManiaLegacy
     }
-  }
-
-  /**
-   * 25e：ruleset 在 `applyInput` 真正施加了一个按下 / 松开之后的通知（`ModeRenderer.onRulesetInput`）。mania 的 `action` 是列号。
-   * 旧版皮肤的列光与键位区的按下图读它（官方 `LegacyColumnBackground.cs:80-101`、`LegacyKeyArea.cs:92-110` 都是按键绑定容器的 `OnPressed` / `OnReleased`），
-   * 真实键盘、回放、自动游玩走同一个入口；时间取通知到达的墙钟（官方列背景与键位区挂游戏全局时钟，`Column.cs:113-114`）。
-   */
-  onRulesetInput(event: RulesetInputEvent): void {
-    const column = event.action
-    if (typeof column !== 'number') return
-    if (event.type === 'press') this.legacyStage.pressColumn(column, this.wallClock())
-    else this.legacyStage.releaseColumn(column, this.wallClock())
   }
 
   /** 单测用：换掉墙钟（缺省 `performance.now`）。 */

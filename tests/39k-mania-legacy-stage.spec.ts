@@ -9,8 +9,7 @@
 // 坐标：逻辑框架 1024×768，4K 单舞台列宽 48、舞台 416..608（宽 192）、列中心 440 / 488 / 536 / 584；旧版舞台留白 0，舞台 y 从 0 到 768，下行判定线 643.2，上行 124.8。
 // 键位区图 40×200（上半透明、下半不透明红）：不透明部分在图的下 100 行，贴列底往上画时占 y 668..768；若仍贴判定线往下画则占 743.2 起，(440, 700) 读不到红。
 //
-// **按键驱动的列光与键位区按下态等 25e 段 1（`Gameplay.svelte` 把 ruleset 的输入通知转给渲染器）并入**：并入前这些用例不跑（`PRESS_INPUT_WIRED`）。
-// 渲染器端的入口 `onRulesetInput` 与单测已就绪；并入后把常量改为 `true` 即可复跑。
+// 按键驱动的列光与键位区按下态走 25e 的入口（`Gameplay.svelte` 把 ruleset 的输入通知转给渲染器的 `onRulesetInput`），用真实键盘按 d。
 
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
@@ -37,9 +36,6 @@ import {
 } from './helpers/skin39k'
 
 test.setTimeout(90_000)
-
-/** 25e 段 1 并入后改为 true。 */
-const PRESS_INPUT_WIRED = false
 
 const EDGE_LEFT: Rgb = [255, 128, 0]
 const EDGE_RIGHT: Rgb = [0, 200, 255]
@@ -267,8 +263,7 @@ test('命中与按住（真实键盘）：打击光中心在判定线上、加�
   expect(errors).toEqual([])
 })
 
-test('按键驱动（需 25e 并入）：按下列光与键位区按下图立即出现，松开后列光淡出、键位区复原', async ({ page }) => {
-  test.skip(!PRESS_INPUT_WIRED, '等 25e 段 1：Gameplay.svelte 把 ruleset 的输入通知转给渲染器（onRulesetInput）')
+test('按键驱动（真实键盘）：按下列光与键位区按下图立即出现，松开后列光淡出、键位区复原', async ({ page }) => {
   const errors = collectPageErrors(page)
   await startWithSkin(page, fullOsk(), buildOsz([TAP_COL0_AT_4000]))
   await seekToTrackTime(page, 2500)
