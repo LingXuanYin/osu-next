@@ -12,7 +12,9 @@
 //     线底 y，以及贴图名。钩子读的是挑选结果，不是 `Sprite` 的纹理，所以音符与按键的判据以像素为准。
 //     钩子的 x、宽是画布像素（CSS 像素，与播放区元素同坐标系），像素用截图的缩放比换算后取样。
 //   - 音符的 `relative` = (4000 - 谱面时间) / 1500（默认 `DEFAULT_TIME_RANGE_MS`）：2500ms 进入画面，4000ms 正好在判定线上。
-//     音符的像素在 seek 到 4000ms、等两帧之后读，取样在判定线两侧 16 CSS 像素的带里。按键贴着判定线（锚点在线的一侧），同样用带取样。
+//     音符的像素在 seek 到 4000ms、等两帧之后读，取样在判定线两侧 16 CSS 像素的带里。
+//     按键图贴列底、向上画（39k D394；官方 `LegacyKeyArea.cs:53`、`:86-87`，键位区是整列高的子元素 `Column.cs:98`），
+//     取样在列底往上 16 CSS 像素的带里（`columnBottomBandHas`）。
 //
 // **每条用例的端到端拔线**（副本里改，工作树源码不动；拔线的副本用 `node tools/local/mut-copy.mjs <名>`，拔线前后各跑一次 tsc 看改动可编译）：
 //   1. 「列色：4K 每列取自己的 Colour{N}」：拔线 m1（`columnBackgroundOf` 恒返回黑，`ManiaPlayfieldRenderer.ts`）→ 钩子的背景与像素都红。
@@ -225,6 +227,7 @@ interface StageShot {
   /** 截图像素 / CSS 像素，两个方向各一个（播放区元素的 clientWidth/clientHeight 是 CSS 像素）。 */
   readonly sx: number
   readonly sy: number
+  readonly cssWidth: number
   readonly cssHeight: number
 }
 
@@ -237,7 +240,7 @@ async function stageShot(page: Page): Promise<StageShot> {
     return { width: e.clientWidth, height: e.clientHeight }
   })
   const png = decodePng(bytes)
-  return { png, sx: png.width / size.width, sy: png.height / size.height, cssHeight: size.height }
+  return { png, sx: png.width / size.width, sy: png.height / size.height, cssWidth: size.width, cssHeight: size.height }
 }
 
 function near(px: Rgba, rgb: Rgb, tol = 40): boolean {
@@ -288,13 +291,30 @@ function yAtHitLine(cols: readonly ColumnReading[], shot: StageShot): number {
 
 /**
  * 判定线附近的一段带（相对判定线的 CSS 像素偏移 `[fromDy, toDy]`，负数在线上方）里，这一列的中心区域是否出现 `rgb`。
- * 按键图贴着判定线（`ManiaPlayfieldRenderer.ts` 的按键锚点是 `(0.5, 0)`，图画在线下），用 `[-16, 16]`；音符在 3900ms 时离线约 36 CSS 像素，用 `[-60, 0]`。
+ * 音符用：seek 到 3600ms 时音符离线约 100 CSS 像素，用 `[-110, 0]`。
  */
-function hitLineBandHas(shot: StageShot, cols: readonly ColumnReading[], c: ColumnReading, rgb: Rgb, fromDy = -16, toDy = 16): boolean {
+function hitLineBandHas(shot: StageShot, cols: readonly ColumnReading[], c: ColumnReading, rgb: Rgb, fromDy: number, toDy: number): boolean {
   const lineY = yAtHitLine(cols, shot)
   const { from, to } = centreOf(c)
   for (let dy = fromDy; dy <= toDy; dy++) {
     if (colourSpanAtRow(shot, lineY + dy, rgb, from, to) !== null) return true
+  }
+  return false
+}
+
+/**
+ * 列底往上 16 CSS 像素的带里，这一列的中心区域是否出现 `rgb`。按键用：旧版键位区的图底边贴列底、向上画、高取图高
+ * （官方 `LegacyKeyArea.cs:53` Origin BottomCentre，`:86-87` 下行时锚在 BottomCentre；键位区是整列高的子元素 `Column.cs:98`），
+ * 夹具的按键图高 8 像素，整张落在这条带里；判定线在列底之上一百多 CSS 像素，不在带里。
+ * 列底：旧版舞台上下留白为 0（官方 `Stage.cs:176-177` 读 `StagePaddingTop/Bottom`，旧版 `LegacySkin` 不答，按 0），
+ * 即 1024×768 游戏区的底边；游戏区按 `min(宽/1024, 高/768)` 缩放后居中（与 `checkRightLinesInGaps` 同一换算）。
+ */
+function columnBottomBandHas(shot: StageShot, c: ColumnReading, rgb: Rgb): boolean {
+  const gs = Math.min(shot.cssWidth / 1024, shot.cssHeight / 768)
+  const bottomY = (shot.cssHeight + 768 * gs) / 2
+  const { from, to } = centreOf(c)
+  for (let dy = -16; dy <= -1; dy++) {
+    if (colourSpanAtRow(shot, bottomY + dy, rgb, from, to) !== null) return true
   }
   return false
 }
@@ -424,7 +444,7 @@ test('音符像素：4K 每列的音符是自己的 NoteImageN 颜色，不出�
   expect(errors).toEqual([])
 })
 
-test('按键像素：4K 每列的按键图是自己的 KeyImageN 颜色，一直在判定线上（官方 LegacyKeyArea.cs:38-42 取回落名；LegacyManiaColumnElement.cs:44-45 的 GetColumnSkinConfig 按 Column.Index，即全局列下标，查 KeyImageN）', async ({ page }) => {
+test('按键像素：4K 每列的按键图是自己的 KeyImageN 颜色，贴列底向上画（官方 LegacyKeyArea.cs:38-42 取回落名，:53、:86-87 底边贴列底；LegacyManiaColumnElement.cs:44-45 的 GetColumnSkinConfig 按 Column.Index，即全局列下标，查 KeyImageN）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   const osk = buildOsk('[General]\nName: 39h key\n\n[Mania]\nKeys: 4\nKeyImage0: k0\nKeyImage1: k1\nKeyImage2: k2\nKeyImage3: k3\n', {
@@ -445,9 +465,9 @@ test('按键像素：4K 每列的按键图是自己的 KeyImageN 颜色，一直
   await expectColumnNames(page, 'keyUp', ['k0', 'k1', 'k2', 'k3'])
   const cols = await readColumns(page)
   const shot = await stageShot(page)
-  // 按键图贴着判定线：判定线两侧 16 CSS 像素的带里，每列中心区域应当是它自己的 KeyImageN 颜色。
+  // 按键图贴列底向上画（39k D394）：列底往上 16 CSS 像素的带里，每列中心区域应当是它自己的 KeyImageN 颜色。
   for (const c of cols) {
-    expect(hitLineBandHas(shot, cols, c, KEY_COLOURS[c.column]!), `列 ${c.column} 的按键像素应是它自己的 KeyImage${c.column} 颜色，且贴着判定线`).toBe(true)
+    expect(columnBottomBandHas(shot, c, KEY_COLOURS[c.column]!), `列 ${c.column} 的按键像素应是它自己的 KeyImage${c.column} 颜色，且贴着列底`).toBe(true)
   }
   expect(errors).toEqual([])
 })
@@ -473,11 +493,11 @@ test('中间特殊列：7K 的中间列（局部下标 3）按键与音符用 ma
   expect.soft(cols.map((c) => c.kind)).toEqual(['1', '2', '1', 'S', '1', '2', '1'])
   await expectColumnNames(page, 'note', ['mania-note1', 'mania-note2', 'mania-note1', 'mania-noteS', 'mania-note1', 'mania-note2', 'mania-note1'])
   await expectColumnNames(page, 'keyUp', ['mania-key1', 'mania-key2', 'mania-key1', 'mania-keyS', 'mania-key1', 'mania-key2', 'mania-key1'])
-  // 像素：中间列的按键是 mania-keyS 的蓝色（判定线两侧的带里找得到，没有 mania-key2 的绿）。
+  // 像素：中间列的按键是 mania-keyS 的蓝色（列底往上的带里找得到，没有 mania-key2 的绿）。
   const shot = await stageShot(page)
   const keyCols = await readColumns(page)
-  expect(hitLineBandHas(shot, keyCols, keyCols[3]!, [0, 0, 255]), '7K 中间列的按键像素应是 mania-keyS 的蓝色').toBe(true)
-  expect(hitLineBandHas(shot, keyCols, keyCols[3]!, [0, 255, 0]), '7K 中间列不应出现 mania-note2 / mania-key2 的绿色').toBe(false)
+  expect(columnBottomBandHas(shot, keyCols[3]!, [0, 0, 255]), '7K 中间列的按键像素应是 mania-keyS 的蓝色').toBe(true)
+  expect(columnBottomBandHas(shot, keyCols[3]!, [0, 255, 0]), '7K 中间列不应出现 mania-note2 / mania-key2 的绿色').toBe(false)
   // 音符在判定线上（4000ms）：中间列是 mania-noteS 的黄色（与 keyS 的蓝不同），不是 mania-note2 的绿，也不是 mania-note1 的红。
   await seekToNoteApproaching(page)
   const shot2 = await stageShot(page)
