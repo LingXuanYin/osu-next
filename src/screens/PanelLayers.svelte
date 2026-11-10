@@ -13,14 +13,16 @@
 
 <script lang="ts">
   // 43n：选歌页面板上的三层加色层（官方 `Panel` 的 `hoverLayer`、`selectionLayer`（`PulsatingBox`）、`activationFlash`，`Panel.cs:136-151,159-162,171-206,338-348,391-394`）。
-  // 键盘选中层不在这里：它挂在面板自己的 `[data-keyboard-selected]::after` 上（43m 的状态，43n 只加淡入淡出，见 `SongSelect.svelte`）。
+  // 键盘选中层的外观在面板自己的 `::after` 上（43m 的状态与外观，见 `SongSelect.svelte`），它的淡入淡出时序（`Panel.cs:225-237`）由这里按 `keyboard` 驱动。
   // 边缘阴影也不在这里（它画在面板自己的盒子上，`[data-lit]` 驱动）。
   // 颜色本站自选（官方 hex 不抄）：悬停层是带 0.1 不透明度的蓝；选中层是面板强调色（没有强调色时白色）的横向渐变，左 0 右 0.5；闪光层是带 0.4 不透明度的白。
   import { EASE_OUT_QUAD, EASE_OUT_QUINT, PANEL_LAYER_TIMING, PULSE_FLOOR, PULSE_PEAK, PULSE_RISE_MS, pulseFallMs, pulseFlashes } from './songSelectPanelLayers.ts'
+  const KEYBOARD_IN_TOTAL_MS = PANEL_LAYER_TIMING.keyboardInMs + PANEL_LAYER_TIMING.keyboardSettleMs
 
   let {
     itemKey,
     lit,
+    keyboard,
     depth,
     beat,
     activation,
@@ -28,12 +30,15 @@
     itemKey: string
     /** 面板选中或展开（官方 `Expanded.Value || Selected.Value`）。 */
     lit: boolean
+    /** 面板是键盘光标所在项（官方 `KeyboardSelected`）。 */
+    keyboard: boolean
     /** 官方 `CarouselItem.DepthLayer`：分组标题 −2、集合 −1、难度 0；`FlashOffset = −depth`。 */
     depth: number
     beat: PanelBeat | null
     activation: PanelActivation | null
   } = $props()
 
+  let hoverLayer: HTMLSpanElement | undefined = $state()
   let pulseBox: HTMLSpanElement | undefined = $state()
   let flashLayer: HTMLSpanElement | undefined = $state()
   let lastBeat: PanelBeat | null = null
@@ -61,6 +66,32 @@
     )
   })
 
+  // 键盘选中层的淡入淡出（`Panel.cs:225-237`）：成为键盘选中项 ⇒ `FadeTo(1, 80, Out).Then().FadeTo(0.5, 2000, OutQuint)`；不再是 ⇒ `FadeOut(1000, OutQuint)`。
+  // 都从层**此刻**的不透明度起（`FadeTo` 相对当前值；连按方向键时旧行的淡出从动画当时的值接着走，不跳）。层是面板的 `::after`，用 `pseudoElement` 选项在面板元素上起动画；
+  // `fill: forwards` 停在终值（与 CSS 里的稳态值一致：选中 0.5、否则 0）。新挂载且不是键盘选中项的面板没有东西可淡出。
+  let keyboardAnimation: Animation | null = null
+  let keyboardPrevious: boolean | null = null
+  $effect(() => {
+    const on = keyboard
+    const host = hoverLayer?.parentElement
+    if (!host || on === keyboardPrevious) return
+    const initial = keyboardPrevious === null
+    keyboardPrevious = on
+    if (!on && initial) return
+    const from = Number.parseFloat(getComputedStyle(host, '::after').opacity)
+    keyboardAnimation?.cancel()
+    keyboardAnimation = on
+      ? host.animate(
+          [
+            { opacity: from, offset: 0, easing: EASE_OUT_QUAD },
+            { opacity: 1, offset: PANEL_LAYER_TIMING.keyboardInMs / KEYBOARD_IN_TOTAL_MS, easing: EASE_OUT_QUINT },
+            { opacity: PANEL_LAYER_TIMING.keyboardSettleAlpha, offset: 1 },
+          ],
+          { duration: KEYBOARD_IN_TOTAL_MS, fill: 'forwards', pseudoElement: '::after' },
+        )
+      : host.animate([{ opacity: from, easing: EASE_OUT_QUINT }, { opacity: 0 }], { duration: PANEL_LAYER_TIMING.keyboardOutMs, fill: 'forwards', pseudoElement: '::after' })
+  })
+
   // 激活闪光（`Panel.Activated`，`:391-394` `FadeOutFromOne(1000, OutQuint)`）：层的不透明度从 1 起降到 0，颜色自带 0.4，所以有效亮度从 0.4 起。
   $effect(() => {
     const a = activation
@@ -72,7 +103,7 @@
   })
 </script>
 
-<span class="pl-hover" data-testid="panel-hover-layer" aria-hidden="true"></span>
+<span class="pl-hover" data-testid="panel-hover-layer" bind:this={hoverLayer} aria-hidden="true"></span>
 <span class="pl-selection" class:is-lit={lit} data-testid="panel-selection-layer" aria-hidden="true"><span class="pl-pulse" data-testid="panel-pulse-box" bind:this={pulseBox}></span></span>
 <span class="pl-flash" data-testid="panel-activation-flash" bind:this={flashLayer} aria-hidden="true"></span>
 
