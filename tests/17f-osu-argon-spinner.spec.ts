@@ -30,8 +30,6 @@ import {
 } from './helpers/osu17b-fixtures'
 
 test.use({ deviceScaleFactor: 2 })
-// 本机远程桌面会话里每次浏览器往返 1 秒多，整张图读像素的用例（E1–E5）默认 30 秒不够。
-test.describe.configure({ timeout: 180_000 })
 const DPR = 2
 
 const SCALE = hitObjectScale(5)
@@ -44,8 +42,6 @@ const OUTER_GRADIENT_SIZE = 128 - 4 * BORDER_THICKNESS
 // 夹具：一条水平 3 段滑条（100,300 → 400,300，每段 300 px，速度 0.28 px/ms ⇒ 一段 1071.43 ms），2000 ms 开始。
 // tick 速率 1、拍长 500 ms ⇒ 每段在 500、1000 ms 处各一个 tick（x = 240、380），第一段在 x = 300 处没有 tick（读滑条体的剖面用）。
 // 折返 0 在 (400, 300)（3071.43），折返 1 在 (100, 300)（4142.86，头的位置）；尾在 (400, 300)（5214.29）。滑条的 TimePreempt = 1200（AR 5）。
-// 另在 11000 ms 放一个远处的圆：本机远程桌面会话里每次 Node 往返要 1 秒多，「开局立刻暂停」的 Esc 到达时谱面已走过 4–5 秒；只有一条 5.2 秒的滑条时，
-// 这一局在 Esc 生效之前就进了结算（最终 tip 的第一次运行 E1–E5 全部死在这里）。圆让这一局至少撑到 12 秒，暂停之后读的都是滑条（圆 9800 ms 才出现）。
 // ───────────────────────────────────────────────────────────────────────────────────────────
 const SLIDER = { startMs: 2000, spanMs: 300 / 0.28, head: { x: 100, y: 300 }, end: { x: 400, y: 300 } } as const
 
@@ -81,7 +77,6 @@ SliderTickRate:1
 
 [HitObjects]
 ${SLIDER.head.x},${SLIDER.head.y},${SLIDER.startMs},2,0,L|${SLIDER.end.x}:${SLIDER.end.y},3,300
-256,100,11000,1,0
 `
   return buildOsz17b(text, '17f-slider.osu', 14000)
 }
@@ -387,17 +382,22 @@ test('E5 层序（同一像素的叠放）：滑条头盖住折返箭头，滑�
   const errors = collectPageErrors(page)
   const { box, toClient, u } = await startSliderPlay(page)
 
-  // 头 > 箭头：折返 1 在头的位置，出现 = 2000（淡入 150 ms）。2100 时箭头 alpha = 100 / 150 = 2/3，白色胶囊盖在头圈那一点上。
-  // 头在上 ⇒ 这一点是头圈自己的颜色（连击色一路，至少一个通道远低于 255）；箭头在上 ⇒ 2/3 的白混进来，每个通道都 ≥ 0.667 × 255 = 170。
-  // 读头圈里、胶囊范围内（半宽 20 个物件 osu!px）、离数字字形远（±8）的一点：水平偏移 14。
-  // （头圈自己在 2000 → 2100 之间也在变，所以不拿两个时刻的同一点互比。）
+  // 头 > 箭头：折返 1 在头的位置，出现 = 2000（淡入 150 ms）。2100 时箭头 alpha = 100 / 150 = 2/3，白色胶囊（半宽 20 × 此刻缩放 1.164 个物件局部单位）盖在头圈的这一点上。
+  // 头在上 ⇒ 这一点是头圈的暗色（连击色 ÷ 5 一路，至少一个通道远低于 255）；箭头在上 ⇒ 2/3 的白混进来，每个通道都 ≥ 0.667 × 255 = 170。
+  // 读点：头圈中心左侧 14 个物件局部单位（× u 是画布像素），在胶囊直段内、在双箭头图标（半宽 8 × 1.164）之外。
+  // 不读右侧：滑条球 2000 起从头的位置出发（0.28 px/ms），2100 时球心在头右侧 28 osu!px = 56 个局部单位、半径 55.17，右侧 +14 处被球盖住——
+  // 读到的是球的填充（189,72,52），不是头圈，箭头无论在头之上还是之下都读不出来（GPU 下的探针里，上一版的「读右侧 14、比 2000 与 2100 两个时刻」就栽在这里）。
+  // 球左缘在头右侧 0.83 个局部单位，左侧 −14 处在球外；下面显式断言这一点，防止以后球的出场方式变了而读点悄悄失效。
   const p = toClient(SLIDER.head.x, SLIDER.head.y)
   await atTime(page, 2100)
   const slider = await sliderReading(page)
   const arrow = slider.arrows.find((a) => a.repeatIndex === 1)!
   expect(arrow.alpha, '2100 时折返 1 已经出现一部分').toBeGreaterThan(0.5)
-  const after = (await shoot(page)).at(p.x + 14 * u, p.y)
-  expect(Math.min(...after), `滑条头在箭头之上：头圈内这一点 ${after} 应是头圈自己的颜色（箭头在上会混进 2/3 的白，各通道 ≥ 170）`).toBeLessThan(120)
+  const readX = p.x - 14 * u
+  const ballLeft = box.left + slider.ballX - (OUTER_GRADIENT_SIZE / 2) * u
+  expect(ballLeft, '读点在滑条球之外（球不盖住它，读到的才是头与箭头的叠放）').toBeGreaterThan(readX + 2)
+  const after = (await shoot(page)).at(readX, p.y)
+  expect(Math.min(...after), `滑条头在箭头之上：头圈内这一点 ${after} 应是头圈的暗色（箭头在上会混进 2/3 的白，各通道 ≥ 170）`).toBeLessThan(120)
 
   // 球 > 箭头：球走到折返 0（3071.43）时与箭头重合。读球心右侧 18 个物件 osu!px 处（在胶囊范围内、方向箭头之外）：球在上是填充渐变色（不是白）。
   await atTime(page, SLIDER.startMs + SLIDER.spanMs)
@@ -426,13 +426,15 @@ test('E6 转盘：完成度到 1 之后环弧向 0.50 / 0.044 逐帧单调逼近
   await driveSpinner(page, { cx: centre.x, cy: centre.y, r: 120, startMs: 1300, phases: [{ untilMs: 6900, rpm: 420 }], pauseAtEnd: true })
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
   const samples = (await stopSampler(page)).filter((s: OsuFeedbackSnapshot) => s.spinners[0]?.argon)
-  // 样本数取决于本机帧率（远程桌面会话约 30 fps，最终 tip 的第一次运行读到 29），只要够看出逐帧的趋势；下面逐项断言才是被测行为。
-  expect(samples.length, '有转盘读数的样本').toBeGreaterThan(15)
+  // 下面三处下限（样本 > 30、开始转之前 > 3、过渡帧 > 4）按 `--gpu` 下（RDP 会话 rAF 约 32 Hz）的实测留余量：样本 187、开始前 6、过渡 13（2026-11-10）。
+  // 软件渲染下帧率掉到约 5 Hz，读不到这么多样本——这个 spec 要带 `--gpu` 跑（tools/local/README.md），不为软件渲染放宽。
+  test.info().annotations.push({ type: 'e6-samples', description: `n=${samples.length} before=${samples.filter((x) => x.trackTimeMs < 1290).length}` })
+  expect(samples.length, '有转盘读数的样本').toBeGreaterThan(30)
   const argon = (s: OsuFeedbackSnapshot) => s.spinners[0]!.argon!
 
   // 开始转之前：环弧 0.31 / 0.02，进度弧背景可见。
   const before = samples.filter((s) => s.trackTimeMs < 1290)
-  expect(before.length, '开始转之前至少有一个样本（样本数随本机帧率，不设更高的下限）').toBeGreaterThan(0)
+  expect(before.length).toBeGreaterThan(3)
   for (const s of before) {
     expect(argon(s).ringFill).toBeCloseTo(0.31, 6)
     expect(argon(s).ringInnerRadius).toBeCloseTo(0.02, 6)
@@ -453,7 +455,8 @@ test('E6 转盘：完成度到 1 之后环弧向 0.50 / 0.044 逐帧单调逼近
     if (dt > 0) expect(delta, `t=${samples[i]!.trackTimeMs.toFixed(0)}：一帧（${dt.toFixed(1)} ms）的增量`).toBeLessThanOrEqual((0.5 - 0.31) * (1 - Math.pow(0.5, dt / 40)) + 1e-6)
     if (delta > 1e-4) transitions++
   }
-  expect(transitions, '过渡跨了多帧（不是一帧跳到位）').toBeGreaterThan(2)
+  test.info().annotations.push({ type: 'e6-transitions', description: String(transitions) })
+  expect(transitions, '过渡跨了多帧').toBeGreaterThan(4)
   // bonus 读数：转够 + 2 圈之后每多一圈出现整数分（50 的倍数）或 MAX。
   const bonus = samples.filter((s) => argon(s).bonusAlpha > 0)
   expect(bonus.length, '出现过 bonus 读数').toBeGreaterThan(0)
