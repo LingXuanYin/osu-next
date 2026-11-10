@@ -132,7 +132,7 @@ function skinDisplayString(name: string, creator: string): string {
 }
 
 /** 官方的作者缺省值：`unknown_creator_string`（SkinImporter.cs:47）。 */
-const UNKNOWN_CREATOR = 'Unknown'
+export const UNKNOWN_CREATOR = 'Unknown'
 
 /** `skinImportName` 的输入。 */
 export interface SkinImportNameInput {
