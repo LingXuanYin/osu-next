@@ -644,7 +644,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.cursorLayer.onRulesetInput(event)
   }
 
-  /** 17c：叠层盖住游玩区（暂停、恢复确认门、失败菜单）时传 false，移开传 true；游玩光标随之淡出缩小 / 淡入（官方 `OsuCursorContainer.PopOut` / `PopIn`）。游玩屏每帧传一次。 */
+  /** 17e：osu! 的玩法区提供用户光标（官方 `Playfield.Cursor` 是 `OsuCursorContainer`，`OsuPlayfield.cs:49`）；悬停区是整块舞台（`DrawableOsuRuleset.cs:62`），所以不实现 `cursorProviderContains`。 */
+  readonly providesCursor = true
+
+  /** 17c：游玩光标现在显不显示——指针悬停在游玩区上且不是被叠层盖住时传 true，否则传 false（回放总传 true）；游玩光标随之淡入 / 淡出缩小（官方 `OsuCursorContainer.PopIn` / `PopOut`）。游玩屏每帧传一次。 */
   setCursorVisible(visible: boolean): void {
     this.cursorLayer.setVisible(visible)
   }

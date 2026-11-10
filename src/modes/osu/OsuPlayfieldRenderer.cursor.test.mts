@@ -11,6 +11,7 @@ import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { Container } from 'pixi.js'
 import { parseBeatmap } from '../../beatmap/parser.ts'
+import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import { buildVisibilityConfig } from '../../mods/visibility.ts'
 import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
@@ -113,6 +114,12 @@ test('层次：边框在最底（`OsuPlayfield.cs:62-65`），光标层在判定
   assert.ok(cursorIndex > labels.indexOf('osu-objects'), '光标层在物件层之上')
   assert.equal(cursorIndex, labels.length - 2, 'FL 层是最后一个，光标层紧挨在它下面')
   assert.equal(labels[labels.length - 1], 'flashlight')
+})
+
+test('osu 的玩法区提供用户光标，悬停区是整块舞台（DrawableOsuRuleset.cs:62「always show the gameplay cursor」；17e）', async (t) => {
+  const { renderer } = await setup(t)
+  assert.equal(renderer.providesCursor, true)
+  assert.equal((renderer as ModeRenderer).cursorProviderContains, undefined, '不给悬停区限定：整块舞台都算')
 })
 
 test('光标精灵：没有位置样本时不画；有样本后落在 toCanvas(样本位置)，外环屏上直径 = 28 osu px × 画布缩放', async (t) => {

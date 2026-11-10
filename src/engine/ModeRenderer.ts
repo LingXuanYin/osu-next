@@ -59,5 +59,12 @@ export interface ModeRenderer {
   /** 可选（17c）：游玩光标现在显不显示（官方 `OsuCursorContainer.PopIn` / `PopOut`：叠层盖住游玩区、回放、触屏时收起）。游玩屏每帧在 `render()` 之前传一次，
    *  渲染器只在状态变化时有动作；不实现就是该模式没有游玩光标层。 */
   setCursorVisible?(visible: boolean): void
+  /** 可选（17e）：这个模式的玩法区是不是「用户光标的提供者」（官方 `Playfield.Cursor != null`，`DrawableRuleset.cs:390`）。
+   *  osu!（有游玩光标）与 catch（光标是空的，`CatchCursorContainer.cs:13`）为真；taiko、mania 没有光标，不实现（缺省为假）。
+   *  为真且不是回放时，指针悬停在玩法区上就由玩法区显示光标、应用级菜单光标收起（`GlobalCursorDisplay.cs:76-91`）。 */
+  readonly providesCursor?: boolean
+  /** 可选（17e）：画布坐标 (x, y) 在不在提供者的悬停区里（官方 `ReceivePositionalInputAt`）。osu! 恒真（`DrawableOsuRuleset.cs:62`，不实现即整块舞台）；
+   *  catch 只看横向：落在玩法区的宽度内（`CatchPlayfield.cs:37-39`）。只在 `providesCursor` 为真时有意义。 */
+  cursorProviderContains?(canvasX: number, canvasY: number): boolean
   dispose(): void
 }

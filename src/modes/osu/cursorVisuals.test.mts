@@ -18,7 +18,6 @@ import {
   gameplayCursorVisible,
   playfieldBorderGeometry,
   playfieldBorderTransitionAt,
-  systemPointerHidden,
   trailIntervalPx,
   trailPartAlpha,
 } from './cursorVisuals.ts'
@@ -320,43 +319,24 @@ test('样式过渡：角落 → 完整，臂长比例 0.05 到 0.5，透明度�
   assertApprox(end.armRatio, 0.5, '臂长比例')
 })
 
-// ---- 系统指针与游玩光标的判定（票面裁定 A；GlobalCursorDisplay.cs:60-92；DrawableRuleset.cs:318-326、:390） ----
+// ---- 游玩光标的判定（GlobalCursorDisplay.cs:76-91；DrawableRuleset.cs:318-326、:390） ----
+// 系统指针不再按游玩区判定：17e 起全站隐藏、由应用级菜单光标代替（`src/shell/cursorDisplay.ts` 等），原来的 `systemPointerHidden` 随之删除。
+// `hovered` = 游玩区此刻是不是指针悬停处的光标提供者（暂停、恢复、失败等叠层盖住游玩区时不是，由 `cursorDisplay.isProviderHovered` 给出）。
 
-test('系统指针隐藏：只有在游玩区上、正在游玩、不是回放三者同时成立时才隐藏', () => {
-  // 8 种组合（overPlayfield, playing, replay），只有 (true, true, false) 为 true
-  const cases: Array<[boolean, boolean, boolean, boolean]> = [
-    [true, true, false, true],
-    [true, true, true, false], // 回放：用户指针由菜单光标表示（DrawableRuleset.cs:390）
-    [true, false, false, false], // 不在游玩中（暂停、恢复、跳过等叠层上保留系统指针）
-    [true, false, true, false],
-    [false, true, false, false], // 游玩区之外
-    [false, true, true, false],
-    [false, false, false, false],
-    [false, false, true, false],
-  ]
-  for (const [overPlayfield, playing, replay, expected] of cases) {
-    assert.equal(
-      systemPointerHidden({ overPlayfield, playing, replay }),
-      expected,
-      `overPlayfield=${overPlayfield} playing=${playing} replay=${replay}`,
-    )
-  }
+test('游玩光标显示：回放时总显示，不论悬停与触屏（DrawableRuleset.cs:322-326，回放时光标直接 Show）', () => {
+  assert.equal(gameplayCursorVisible({ replay: true, hovered: false, lastInputTouch: true, showDuringTouch: false }), true)
 })
 
-test('游玩光标显示：回放时总显示，不论叠层与触屏', () => {
-  assert.equal(gameplayCursorVisible({ replay: true, covered: true, lastInputTouch: true, showDuringTouch: false }), true)
-})
-
-test('游玩光标显示：叠层盖住时不显示（GlobalCursorDisplay.cs:76-91 中它不再是悬停的提供者）', () => {
-  assert.equal(gameplayCursorVisible({ replay: false, covered: true, lastInputTouch: false, showDuringTouch: true }), false)
-  assert.equal(gameplayCursorVisible({ replay: false, covered: true, lastInputTouch: true, showDuringTouch: true }), false)
+test('游玩光标显示：游玩区不是悬停的提供者时不显示（GlobalCursorDisplay.cs:76-91：叠层盖住时它不再是提供者）', () => {
+  assert.equal(gameplayCursorVisible({ replay: false, hovered: false, lastInputTouch: false, showDuringTouch: true }), false)
+  assert.equal(gameplayCursorVisible({ replay: false, hovered: false, lastInputTouch: true, showDuringTouch: true }), false)
 })
 
 test('游玩光标显示：最近一次输入来自触屏且「触屏时显示光标」关着时不显示，开着时显示', () => {
-  assert.equal(gameplayCursorVisible({ replay: false, covered: false, lastInputTouch: true, showDuringTouch: false }), false)
-  assert.equal(gameplayCursorVisible({ replay: false, covered: false, lastInputTouch: true, showDuringTouch: true }), true)
+  assert.equal(gameplayCursorVisible({ replay: false, hovered: true, lastInputTouch: true, showDuringTouch: false }), false)
+  assert.equal(gameplayCursorVisible({ replay: false, hovered: true, lastInputTouch: true, showDuringTouch: true }), true)
 })
 
-test('游玩光标显示：鼠标输入、未被盖住时显示（触屏开关不影响鼠标）', () => {
-  assert.equal(gameplayCursorVisible({ replay: false, covered: false, lastInputTouch: false, showDuringTouch: false }), true)
+test('游玩光标显示：鼠标输入、游玩区是悬停的提供者时显示（触屏开关不影响鼠标）', () => {
+  assert.equal(gameplayCursorVisible({ replay: false, hovered: true, lastInputTouch: false, showDuringTouch: false }), true)
 })

@@ -72,6 +72,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
     [
       'input-binding',
       'input-mouse',
+      'interface-general',
       'interface-main-menu',
       'interface-song-select',
       'gameplay-audio',
@@ -102,8 +103,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    37,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5',
+    39,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；17e 的用户界面 > 通用两项 +2',
   )
 })
 
@@ -336,7 +337,8 @@ test('改键入口：主面板里是一个「配置」按钮条目，不是一�
 
 test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 排在主菜单之后）：「背景模糊」开关挂在界面分区的选歌小节下（43q 交 32d 接线）', () => {
   const subs = SETTINGS_SUBSECTIONS.filter((s) => s.section === 'interface').map((s) => s.id)
-  assert.deepEqual(subs, ['interface-main-menu', 'interface-song-select'])
+  // 原值 → 新值：17e 之前界面分区只有主菜单与选歌；17e 加了排在最前的通用小节（`UserInterfaceSection.cs:22-27`），主菜单、选歌的相对顺序不变。
+  assert.deepEqual(subs, ['interface-general', 'interface-main-menu', 'interface-song-select'])
   assert.equal(settingsSubsectionTitle('interface-song-select'), '选歌')
   assert.equal(settingsItemLabel('song-select-background-blur'), '背景模糊')
   assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'song-select-background-blur')?.subsection, 'interface-song-select')
@@ -390,6 +392,25 @@ test('17c：游玩 > 输入三项（InputSettings.cs:24-42）与规则集 > osu!
     'osu-playfield-border-style',
   ])
   assert.ok(subsectionIds(searchSettings('拖尾').subsectionVisible).includes('ruleset-osu'))
+})
+
+test('17e：用户界面 > 通用两项（GeneralSettings.cs:25-34）：光标旋转、菜单光标大小；小节排在主菜单之前（UserInterfaceSection.cs:22-27），官方的 Keywords「spin」', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'interface-general').map((it) => it.id),
+    ['cursor-rotation', 'menu-cursor-size'],
+  )
+  assert.equal(settingsSubsectionTitle('interface-general'), '通用')
+  // 小节排在界面分区的最前，早于主菜单与选歌。
+  const interfaceSubs = SETTINGS_SUBSECTIONS.filter((s) => s.section === 'interface').map((s) => s.id)
+  assert.deepEqual(interfaceSubs, ['interface-general', 'interface-main-menu', 'interface-song-select'])
+  // 官方的 Keywords = "spin"（GeneralSettings.cs:30）与英文 Caption（UserInterfaceStrings.cs:20、:25）。
+  assert.deepEqual(itemIds(searchSettings('spin').itemVisible), ['cursor-rotation'])
+  assert.deepEqual(itemIds(searchSettings('rotate cursor when dragging').itemVisible), ['cursor-rotation'])
+  assert.deepEqual(itemIds(searchSettings('menu cursor size').itemVisible), ['menu-cursor-size'])
+  assert.deepEqual(itemIds(searchSettings('菜单光标').itemVisible), ['menu-cursor-size'])
+  assert.deepEqual(itemIds(searchSettings('旋转').itemVisible), ['cursor-rotation'])
+  // 小节标题「通用」吃掉词时两项都留着。
+  assert.deepEqual(itemIds(searchSettings('通用').itemVisible), ['cursor-rotation', 'menu-cursor-size'])
 })
 
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
