@@ -195,6 +195,25 @@ export function quickBlackAlphaAt(sinceRestartMs: number): number {
   return 1 - applyEasing(EASING_OUT_QUINT, Math.min(1, t / QUICK_RESTART_BLACK_FADE_MS))
 }
 
+/** `:415`：放行时（`OnSuspending`）黑层 `FadeOut(500, OutQuint)`。 */
+export const QUICK_RESTART_BLACK_RELEASE_FADE_MS = 500
+/** `:434`：Esc 退出时（`OnExiting`）黑层 `FadeOut(100)`；本仓统一按 OutQuint 取形（见报告）。 */
+export const QUICK_RESTART_BLACK_EXIT_FADE_MS = 100
+
+/**
+ * 放行或退出之后的黑层不透明度：新过渡从**那一刻的当前值**起步（框架 `TransformTo` 语义），
+ * `releaseSinceRestartMs` 是放行时刻（以重开为 0），`sinceReleaseMs` 是放行以来的毫秒数。
+ */
+export function quickBlackAlphaAfterReleaseAt(
+  releaseSinceRestartMs: number,
+  sinceReleaseMs: number,
+  fadeMs: number = QUICK_RESTART_BLACK_RELEASE_FADE_MS,
+): number {
+  const atRelease = quickBlackAlphaAt(releaseSinceRestartMs)
+  if (!(sinceReleaseMs > 0)) return atRelease
+  return atRelease * (1 - applyEasing(EASING_OUT_QUINT, Math.min(1, sinceReleaseMs / fadeMs)))
+}
+
 /**
  * 快速重开的内容不透明度（`:604-607`）：`Delay(500)` 后 `FadeInFromZero(500, OutQuint)`。
  * 500 ms 之前是 0；`FadeInFromZero` 在 500 处先写 0 再补间，所以 500 那一刻就是 0。

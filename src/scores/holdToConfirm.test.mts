@@ -143,6 +143,25 @@ test('激活时长作参数：传 200 时 200 ms 触发、中途进度按 Easing
   assert.equal(hold.takeFire(200), true)
 })
 
+test('激活时长可以是函数：每次按下（begin）时取一次当前值（官方 HoldActivationDelay 是绑定值，BeginConfirm 按下时读，HoldToConfirmContainer.cs:91-97）；按着期间改设置不影响这一次', () => {
+  let delay = 200
+  const hold = createHoldToConfirm({ activationDelayMs: () => delay })
+  hold.begin(0)
+  delay = 500 // 按着期间设置被改：这一次仍按 200
+  assert.equal(hold.takeFire(199), false)
+  assert.equal(hold.takeFire(200), true)
+  hold.reset()
+  hold.begin(1000) // 下一次按下取到新值 500
+  assert.equal(hold.takeFire(1499), false)
+  assert.equal(hold.takeFire(1500), true)
+})
+
+test('激活时长为 0（设置里拉到最左）：按下的那一刻就触发', () => {
+  const hold = createHoldToConfirm({ activationDelayMs: () => 0 })
+  hold.begin(10)
+  assert.equal(hold.takeFire(10), true)
+})
+
 test('松开停住期间再按下：从停住的进度接着走（官方新补间替换未完成的停住与回落），时长 500 × (1 − 进度)', () => {
   const hold = createHoldToConfirm()
   hold.begin(0)

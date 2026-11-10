@@ -10,8 +10,10 @@ import {
   MUTE_WARNING_TEXT,
   PLAYER_PUSH_DELAY_MS,
   PUSH_DEBOUNCE_MS,
+  QUICK_RESTART_BLACK_EXIT_FADE_MS,
   QUICK_RESTART_BLACK_FADE_MS,
   QUICK_RESTART_BLACK_HOLD_MS,
+  QUICK_RESTART_BLACK_RELEASE_FADE_MS,
   QUICK_RESTART_CONTENT_FADE_MS,
   QUICK_RESTART_INITIAL_DELAY_MS,
   initialLoaderState,
@@ -19,6 +21,7 @@ import {
   noteInteraction,
   pushDelayMs,
   quickBackButtonVisibleAt,
+  quickBlackAlphaAfterReleaseAt,
   quickBlackAlphaAt,
   quickContentAlphaAt,
   readyForGameplay,
@@ -337,6 +340,19 @@ test('快速重开黑层：50 ms 前全黑（Delay(50)），之后 5000 ms OutQu
   near(quickBlackAlphaAt(2550), 0.03125, '2550 ms：p = 0.5，0.5^5')
   near(quickBlackAlphaAt(5050), 0, '5050 ms：淡出完')
   near(quickBlackAlphaAt(6000), 0, '6000 ms')
+})
+
+test('快速重开黑层放行后：从放行那一刻的 alpha 起 500 ms OutQuint 淡出（OnSuspending 的 FadeOut(500, OutQuint)）；Esc 退出档是 100 ms', () => {
+  assert.equal(QUICK_RESTART_BLACK_RELEASE_FADE_MS, 500)
+  assert.equal(QUICK_RESTART_BLACK_EXIT_FADE_MS, 100)
+  // 放行在 1050 ms：此刻黑层 alpha 0.32768（0.8^5）。
+  near(quickBlackAlphaAfterReleaseAt(1050, 0), 0.32768, '放行那一刻不跳变')
+  near(quickBlackAlphaAfterReleaseAt(1050, 250), 0.32768 * 0.03125, '放行后 250 ms：p = 0.5，剩 0.5^5')
+  near(quickBlackAlphaAfterReleaseAt(1050, 500), 0, '放行后 500 ms 淡完')
+  near(quickBlackAlphaAfterReleaseAt(1050, 9999), 0, '之后恒为 0')
+  // 放行在 20 ms（黑层全黑，alpha 1），Esc 的 100 ms 档：50 ms 时 p = 0.5。
+  near(quickBlackAlphaAfterReleaseAt(20, 50, QUICK_RESTART_BLACK_EXIT_FADE_MS), 0.03125, 'Esc 档 50 ms')
+  near(quickBlackAlphaAfterReleaseAt(20, 100, QUICK_RESTART_BLACK_EXIT_FADE_MS), 0, 'Esc 档 100 ms')
 })
 
 test('快速重开内容：500 ms 前不显示（Delay(500)），之后 500 ms OutQuint 淡入（:604-607）：t=750 为 1 − 0.5^5，t=1000 为 1', () => {

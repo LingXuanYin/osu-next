@@ -40,9 +40,10 @@ const EASING_IN_SINE = 15
 export interface HoldToConfirmOptions {
   /**
    * 按住激活时长（毫秒）。缺省 `DANGEROUS_HOLD_ACTIVATION_DELAY`（500，危险档）：`ConfirmDialog.svelte` 不传参，按下的曲线与改之前一样。
-   * 非危险动作传 `UI_HOLD_ACTIVATION_DELAY_DEFAULT`（200）。
+   * 非危险动作传 `UI_HOLD_ACTIVATION_DELAY_DEFAULT`（200），或一个读设置的函数：官方 `HoldActivationDelay` 是绑定值，
+   * `BeginConfirm` 在按下时读它（`:91-97`），所以函数在每次 `begin` 补间建立时取一次。
    */
-  activationDelayMs?: number
+  activationDelayMs?: number | (() => number)
 }
 
 export interface HoldToConfirm {
@@ -76,7 +77,8 @@ interface Tween {
 const IDLE: Tween = { from: 0, to: 0, start: 0, hold: 0, duration: 0, easing: EASING_OUT }
 
 export function createHoldToConfirm(options: HoldToConfirmOptions = {}): HoldToConfirm {
-  const activationDelayMs = options.activationDelayMs ?? DANGEROUS_HOLD_ACTIVATION_DELAY
+  const activationDelay = options.activationDelayMs ?? DANGEROUS_HOLD_ACTIVATION_DELAY
+  const activationDelayMs = (): number => (typeof activationDelay === 'function' ? activationDelay() : activationDelay)
   let tween: Tween = IDLE
   let fired = false
   let firePending = false
@@ -84,7 +86,7 @@ export function createHoldToConfirm(options: HoldToConfirmOptions = {}): HoldToC
   function progressAt(now: number): number {
     const { from, to, start, hold, duration, easing } = tween
     const elapsed = now - start - hold
-    if (elapsed <= 0) return from
+    if (elapsed < 0) return from
     if (duration <= 0) return to
     const t = elapsed / duration
     if (t >= 1) return to
@@ -100,7 +102,7 @@ export function createHoldToConfirm(options: HoldToConfirmOptions = {}): HoldToC
     begin(now: number): void {
       if (tween.to === 1 || fired) return
       const p0 = progressAt(now)
-      tween = { from: p0, to: 1, start: now, hold: 0, duration: activationDelayMs * (1 - p0), easing: EASING_OUT }
+      tween = { from: p0, to: 1, start: now, hold: 0, duration: activationDelayMs() * (1 - p0), easing: EASING_OUT }
     },
     abort(now: number): void {
       if (tween.to === 0) return

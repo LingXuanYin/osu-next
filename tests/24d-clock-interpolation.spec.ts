@@ -58,6 +58,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { installTrackProbe, readTrackProbe } from './helpers/loader16b'
 import { waitForGameplayPlaying, waitUntilTrackTime as waitUntilTrackTimeReal } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { beatIndexAt } from '../src/mods/metronome.ts'
@@ -1338,6 +1339,9 @@ test('D-A 反面验证：seek 回退与重开之后，节拍器不会被误留�
   // "resetAttempt() 对已起播条目的处理"由 SamplePlayer.test.mts 的单测用可控的 ctx.currentTime
   // 直接覆盖（不受真实时序限制）；这里只做一次真实 UI 路径下的健全性检查：重开之后节拍器不会被
   // 任何残留状态永久卡死。
+  // 16d：重开经过过渡屏、新建一个 `Gameplay`（官方 `Player.Restart` → `PlayerLoader`），所以点击之后要等过渡屏走完（约 650 ms 进场 + 500 ms 去抖）、
+  // 新一局到 `playing`；`resetAttempt()` 由新一局的 `armRulesetForRun()` 在挂载时调用。`waitForGameplayPlaying` 只认 `playing`，
+  // 重开期间旧一局的状态是 `restarting`、新一局是 `loading`，不会被误认。
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 10000 })
   const beforeRestartCtxTime = await page.evaluate(() => (window as unknown as { __owAudioContext: AudioContext }).__owAudioContext.currentTime)
@@ -1836,10 +1840,17 @@ test('osu MU+WU：Wind Up 平滑变速下节拍器每拍恰好一声', async ({ 
 // 没有任何 catch，异常从 `playState` 已经置成 `'loading'` 之后的同步代码路径里抛出，整局卡死出
 // 不来（核实方 3/3 复现）。构造：开 MU，第二个物件故意不点、让它自然 miss（combo 归零触发曲线），
 // 在曲线走完之前（对象名义时刻之后约 250ms，远小于 500ms 曲线时长）立刻暂停、立刻重开。
+//
+// 16d 改写（原用例的前提作废）：原缺陷发生在「同一个 `AudioClock` 的增益节点上、旧曲线还没走完时原地重建又 `setVolume(1)`」。16d 起重开经过过渡屏、
+// 新建一个 `Gameplay`（官方 `Player.Restart` → `PlayerLoader` 新建 `Player`），新一局有自己的 `AudioClock` 与增益节点，不再继承旧一局的音量曲线，这条竞态不再可达。
+// 本条改写成新行为下的对应断言：曲线走一半时暂停→重开，旧一局的声音停掉（不与新一局同时在响）、新一局（新节点）正常起播、不卡在 loading。
+// 拔线：App 重开时不换 `Gameplay` 实例（原地重建）→ 「新节点」那一条红；新一局不挂（卡在 loading）→ playing 等待超时红。声音那一条（旧先停、新后起、最多一路）是新行为下的不变量，
+// 暂停时旧一局的主音轨就已经停了，所以它守的是「重开没有再起一路旧音轨」，不是单独守 `handOffRestart` 的停声（那一条在 16d spec 里用按住 `quickRetry` 单独守）。
 // -------------------------------------------------------------------------------------------
-test('MU 重开卡死回归（核实第 5 轮既有缺陷）：连击音量曲线还没走完时暂停→重开，新局必须正常开始、不卡在 loading', async ({ page }) => {
+test('MU 重开（核实第 5 轮既有缺陷的回归，16d 改写）：连击音量曲线还没走完时暂停→重开，旧一局先停声、新一局（新节点、新时钟）正常起播、不卡在 loading', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
+  await page.addInitScript(installTrackProbe)
   await gotoSongSelect(page)
 
   const MISS_OBJECT_TIME_MS = 1500
@@ -1879,15 +1890,36 @@ test('MU 重开卡死回归（核实第 5 轮既有缺陷）：连击音量曲�
   await waitUntilTrackTimeReal(page, MISS_OBJECT_TIME_MS)
   await expect(page.getByTestId('hud-combo')).toHaveText('0x', { timeout: 5000 })
 
-  // 立刻暂停、立刻重开——越快越好，这是一场"赶在 500ms 曲线走完之前"的真实竞态，不额外插入等待。
+  // 立刻暂停、立刻重开——越快越好，曲线（500ms）还没走完时就重开，不额外插入等待。
+  await page.evaluate(() => {
+    ;(window as unknown as { __oldGameplay: Element | null }).__oldGameplay = document.querySelector('[data-testid="gameplay"]')
+  })
+  const pausedAt24d = await page.evaluate(() => performance.now())
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 10000 })
   await page.getByTestId('pause-restart').click()
 
-  // 核心断言：新的一局必须正常起播，不能卡在 loading。
-  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
+  // 核心断言：新的一局必须正常起播，不能卡在 loading；它是新建的节点。
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector('[data-testid="gameplay"]')
+      return el !== null && el !== (window as unknown as { __oldGameplay: Element | null }).__oldGameplay
+    },
+    undefined,
+    { timeout: 20000 },
+  )
   await waitForGameplayPlaying(page)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 5000 })
 
-  expect(errors, `MU 重开卡死回归用例有页面错误:\n${errors.join('\n')}`).toEqual([])
+  // 旧一局的声音在新一局起播之前就停了：暂停起（旧一局的主音轨已在暂停时停掉）第一次 track-start 是新一局；任何时刻最多一路主音轨在响。
+  const probe = await readTrackProbe(page)
+  const afterPause = probe.events.filter((e) => e.at >= pausedAt24d && (e.type === 'track-start' || e.type === 'track-stop'))
+  const firstStart = afterPause.findIndex((e) => e.type === 'track-start')
+  const firstStop = afterPause.findIndex((e) => e.type === 'track-stop')
+  expect(firstStart, '重开之后新一局起播了一路主音轨').toBeGreaterThanOrEqual(0)
+  expect(firstStop, '旧一局的主音轨在新一局起播前被停掉').toBeGreaterThanOrEqual(0)
+  expect(firstStop, '旧一局先停、新一局后起').toBeLessThan(firstStart)
+  expect(probe.max, '整个过程同时在响的音轨不超过 1 路').toBeLessThanOrEqual(1)
+
+  expect(errors, `MU 重开回归用例有页面错误:\n${errors.join('\n')}`).toEqual([])
 })

@@ -125,6 +125,11 @@ export type GameplayPlayEvent =
   /** 镜像官方 `!ScoreProcessor.HasCompleted.Value`（`Player.cs:818`）：已排队等结算期间
    *  `ModeRuleset.isComplete()` 本帧翻回 false（回放被倒回/seek 到完成点之前）。 */
   | { type: 'incomplete' }
+  /** 16d：重开（暂停与失败菜单的「重试」是普通，按住 `quickRetry` 是快速），官方 `Player.Restart(quickRestart)`（`Player.cs:769-784`）。
+   *  任何能重开的状态（`canRestartFrom`）都进 `restarting`，由效果交给 App 经过渡屏新建一局。 */
+  | { type: 'restart'; quick: boolean }
+  /** 16d：按住 `quickExit` 满激活时长，官方 `HotkeyExitOverlay` → `PerformExit(skipTransition: true)`（`Player.cs:332-341`）。 */
+  | { type: 'quickExit' }
 
 export type PlayStateEffect =
   | 'pauseClock'
@@ -136,7 +141,9 @@ export type PlayStateEffect =
   | 'playFailSound'
   | 'startFailSequence'
   | 'suppressLoops'
+  /** 16d：普通重开 / 快速重开（`Restart(quickRestart)`）：交给 App 经过渡屏新建一局。 */
   | 'restartRun'
+  | 'quickRestartRun'
   | 'finishFailAnimation'
   | 'showFailMenu'
   | 'finishRun'
@@ -191,7 +198,8 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       if (state !== 'playing') return NO_OP(state)
       // 22e-2b：失败即重开（官方 `Player.cs:991` `if (!restartOnFail) failAnimationContainer.Start()`）：不演出、不放失败样本，
       // 只停循环音并交给重开（`requestRestart`，计数在里面加一）。判定已经在失败那一刻停住（见文件头）。
-      if (input.restartOnFail) return { state: 'restarting', effects: ['suppressLoops', 'restartRun'] }
+      // 16d：官方调的是 `Restart(true)`（`Player.cs:1004-1005`），快速支。
+      if (input.restartOnFail) return { state: 'restarting', effects: ['suppressLoops', 'quickRestartRun'] }
       // 21b-1：失败样本与演出同时开始（`FailAnimationContainer.cs:80`、`:127`）：先播样本，再开频率补间。
       return { state: 'failing', effects: ['playFailSound', 'startFailSequence'] }
 
@@ -284,6 +292,17 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       if (!watching || state !== 'playing') return NO_OP(state)
       return { state: 'replayPaused', effects: ['pauseClock'] }
 
+    case 'restart':
+      if (!canRestartFrom(state)) return NO_OP(state)
+      // 已通关等结算时重开：`Restart` 先置 `isRestarting`，`PerformExit` 的 HasPassed 分支（`Player.cs:681-685`）就不再强推结算；排好的结算要撤掉。
+      return { state: 'restarting', effects: [...(state === 'resultsPending' ? (['cancelScheduledResults'] as const) : []), event.quick ? 'quickRestartRun' : 'restartRun'] }
+
+    case 'quickExit':
+      // 官方 `PerformExit(skipTransition: true)`：HasPassed 时与 Esc 同样强推结算（`:681-685`）；否则直接退出，不要求先过暂停层。
+      if (state === 'resultsPending') return { state: 'finished', effects: ['cancelScheduledResults', 'finishRun'] }
+      if (state === 'loading' || state === 'restarting' || state === 'finished') return NO_OP(state)
+      return { state: 'finished', effects: ['quitRun'] }
+
     default: {
       const _exhaustive: never = event
       return _exhaustive
@@ -301,9 +320,8 @@ export function menuKindFor(state: GameplayPlayState): GameplayMenuKind | null {
   return null
 }
 
-/** 21b-1：`Gameplay.svelte` 的 `requestRestart()` 守卫。暂停层的重试（官方 `PauseOverlay` 的 Retry）与失败层的重试
- *  （官方 `FailOverlay.OnRetry`，`Player.cs:324`）走同一条重开。22e-2b：失败即重开的过渡态 `restarting` 也放行（`dispatch` 先赋状态、再执行效果，
- *  `restartRun` 调到这里时状态已经是它）。 */
+/** 16d：`restart` 事件的守卫。官方 `Player.Restart` 只看 `Configuration.AllowRestart`（`Player.cs:769-784`），暂停只停游戏时钟、不挡快捷键，
+ *  所以游玩中、暂停层、恢复门、回放暂停、失败演出、失败层、等结算都能重开；装配中（还没有一局）、已经在重开、已经离开不能。 */
 export function canRestartFrom(state: GameplayPlayState): boolean {
-  return state === 'paused' || state === 'failed' || state === 'restarting'
+  return state !== 'loading' && state !== 'restarting' && state !== 'finished'
 }
