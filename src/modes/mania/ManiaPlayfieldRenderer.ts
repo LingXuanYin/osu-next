@@ -24,6 +24,8 @@ import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, hasSkinTexture
 import { columnMarginsFromSpacing, columnScreenXWithMargins, sliceStageColumnWidths, stageAndLocalColumn, stageWidthWithMargins, type ColumnMarginLogical } from './columns.ts'
 import { maniaColumnKind, pickManiaColumnTexture, type ManiaColumnElement, type ManiaColumnKind, type ManiaColumnPick } from './maniaColumnTextures.ts'
 import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
+import { resolveManiaLegacySource, type ManiaLegacySource } from './maniaLegacySource.ts'
+import { BAR_LINE_FADE_MS, LEGACY_STAGE_PADDING, barLineAlphaAt, barLineSpec } from './legacyStageLayout.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
 import type { LegacyHitKey, LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
 import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
@@ -63,6 +65,12 @@ const STAGE_TOP_MARGIN = 60
 const STAGE_BOTTOM_MARGIN = 60
 /** 舞台上下沿（逻辑单位，与 `createLayout` 的边距同值）：Up 时判定线关于它的中线镜像（`scrollDirection.ts` 的 `hitLineYFor`）；模块常量只建一次。 */
 const JUDGEMENT_STAGE_BAND = { top: STAGE_TOP_MARGIN, bottom: GAME_AREA_SIZE.height - STAGE_BOTTOM_MARGIN } as const
+/** 39k B2（D351）：旧版组件启用时的舞台上下沿——留白恒为 0（`Stage.cs:176-183`，旧版皮肤不答 `StagePaddingTop/Bottom`），舞台占满 0–768。 */
+/** 39k B2（D412）：官方 `Stage.cs:97-105` 的 Barlines mask 宽度（只在竖直方向裁，所以比舞台宽得多）。 */
+const NOTE_CLIP_WIDTH = 1366
+/** 内置外观的小节线高度（画布像素，本仓自己的设计，见 `acquireBarLine`）。 */
+const BAR_LINE_BUILTIN_HEIGHT = 2
+const LEGACY_STAGE_BAND = { top: LEGACY_STAGE_PADDING.top, bottom: GAME_AREA_SIZE.height - LEGACY_STAGE_PADDING.bottom } as const
 /** 判定线距舞台底部的距离（逻辑单位）——静态位置，不做呼吸效果（20 号票正文"判定线收敛回官方
  *  的静态形态，归档自创的呼吸效果不保留"）。 */
 const HIT_LINE_FROM_BOTTOM = 90
@@ -169,6 +177,9 @@ const COLUMN_ELEMENT_INDEX: Readonly<Record<ManiaColumnElement, number>> = { not
 /** `renderColumnBackgrounds` 的数值签名字段：每列一段 `PAINT_FIELDS` 个 `Float64`，比较时逐个比数值，不拼字符串。 */
 const PAINT = { HAS_BG: 0, X: 1, TOP: 2, WIDTH: 3, HEIGHT: 4, BG_RGB: 5, BG_ALPHA: 6, LEFT_ON: 7, LEFT_W: 8, RIGHT_ON: 9, RIGHT_X: 10, RIGHT_W: 11, LINE_RGB: 12, LINE_ALPHA: 13, LINE_HEIGHT: 14, LINE_TOP: 15 } as const
 const PAINT_FIELDS = 16
+/** 官方 `hasKeyTexture` 的缺省按键图名（`ManiaLegacySkinTransformer.cs:78`）。 */
+const DEFAULT_KEY_IMAGE = 'mania-key1'
+const BUILTIN_LEGACY_SOURCE: ManiaLegacySource = { source: 'builtin', config: null, versionOverride: null, components: false }
 /** 逐列贴图挑选的次数（`planFor` 缓存未命中才加一）。只给单测读：渲染路径本身不用它。 */
 let columnPlanPicks = 0
 export function columnPlanPickCount(): number {
@@ -231,6 +242,10 @@ interface Layout {
   /** 判定线位置本身（距 768 画布的下沿，官方 `HitPosition`，皮肤给或缺省 150）。时间跨度换算与 HD 遮罩用它，与方向无关。 */
   readonly hitPositionLogical: number
   readonly scrollLengthLogical: number
+  /** 舞台上沿（逻辑单位）：音符路径的远端、HD/FL 遮罩的顶；旧版组件启用时 0，否则 `STAGE_TOP_MARGIN`。 */
+  readonly stageTopLogical: number
+  /** 舞台下沿（逻辑单位）：按键区贴它向上画；旧版组件启用时 768，否则 `768 − STAGE_BOTTOM_MARGIN`。 */
+  readonly stageBottomLogical: number
   /** Down 为 +1、Up 为 −1：物件 y = 判定线 y − scrollSign × 相对位置 × 滚动长度（相对位置 > 0 表示还没到判定线）。 */
   readonly scrollSign: 1 | -1
   /** 官方 `WidthForNoteHeightScale`（`LegacyNotePiece.cs` 的 `widthForNoteHeightScale`）——
@@ -253,6 +268,7 @@ function createLayout(
   stageCount: 1 | 2,
   skinManiaConfig: LegacyManiaSkinConfig | null,
   direction: ScrollDirection,
+  legacyStage: boolean,
 ): Layout {
   const gameScale = Math.min(canvasWidth / GAME_AREA_SIZE.width, canvasHeight / GAME_AREA_SIZE.height)
   const gameOffsetX = (canvasWidth - GAME_AREA_SIZE.width * gameScale) / 2
@@ -302,9 +318,10 @@ function createLayout(
   // （`STAGE_BOTTOM_MARGIN + HIT_LINE_FROM_BOTTOM`），像素级不变。
   const hitPositionLogical = skinManiaConfig?.hitPosition ?? STAGE_BOTTOM_MARGIN + HIT_LINE_FROM_BOTTOM
   const downHitLineYLogical = GAME_AREA_SIZE.height - hitPositionLogical
-  const scrollLengthLogical = downHitLineYLogical - STAGE_TOP_MARGIN
+  const band = legacyStage ? LEGACY_STAGE_BAND : JUDGEMENT_STAGE_BAND
+  const scrollLengthLogical = downHitLineYLogical - band.top
   // 20b：Up 时判定线取 Down 的镜像（官方 `HitPositionPaddedContainer.cs:39-41` 把 Padding 从 Bottom 换成 Top），滚动长度两个方向相同。
-  const hitLineYLogical = hitLineYFor(direction, downHitLineYLogical, JUDGEMENT_STAGE_BAND)
+  const hitLineYLogical = hitLineYFor(direction, downHitLineYLogical, band)
 
   // 39d 修复轮 2：官方 `WidthForNoteHeightScale` 的真实回落链在 `LegacySkin.cs:147-150`
   // （`GetConfig` 对这个 lookup 的分支）——`width = existing.WidthForNoteHeightScale; if (width <= 0)
@@ -330,6 +347,8 @@ function createLayout(
     hitLineYLogical,
     hitPositionLogical,
     scrollLengthLogical,
+    stageTopLogical: band.top,
+    stageBottomLogical: band.bottom,
     scrollSign: direction === 'down' ? 1 : -1,
     noteHeightScaleOverrideLogical,
   }
@@ -402,6 +421,8 @@ interface BarLineVisual {
   /** 21e 1b-B2：这个精灵当前分配给的小节线（`barLines` 的下标）与舞台。分配时写；回池不清，`assignedBarLines` 的键由它们算出。 */
   lineIndex: number
   stageIndex: number
+  /** 39k B2：这个精灵现在是不是旧版外观（白色纹理、皮肤的颜色与高度）；与本帧的外观不同时重设贴图与高度。 */
+  legacyLook: boolean
 }
 
 /** 21e 1b-B2：套过掉落的物件的枢轴与复原用的数。`frozenX/Y` 是套用那一帧绘制出的底边中点（画布像素），之后不变（官方 `originalPosition`，`FailAnimationContainer.cs:209`）。
@@ -595,7 +616,15 @@ export interface ManiaScrollReading {
   /** 每列键条：锚点 y 与竖直缩放的符号（−1 = 翻转）。 */
   readonly keyStrips: ReadonlyArray<{ readonly y: number; readonly scaleSign: 1 | -1; readonly visible: boolean }>
   /** 当前在场的小节线：画布 y。 */
-  readonly barLines: ReadonlyArray<{ readonly line: number; readonly stage: number; readonly y: number }>
+  readonly barLines: ReadonlyArray<{
+    readonly line: number
+    readonly stage: number
+    readonly y: number
+    /** 精灵的不透明度（含 150 ms 淡出，D409）、画布像素高度与颜色。 */
+    readonly alpha: number
+    readonly height: number
+    readonly tint: number
+  }>
   readonly taps: ReadonlyArray<{ readonly index: number; readonly y: number; readonly scaleSign: 1 | -1; readonly tint: number }>
   readonly holds: ReadonlyArray<{
     readonly index: number
@@ -624,11 +653,30 @@ export interface ManiaScrollReading {
   }>
 }
 
+/**
+ * 测试钩子 `window.__owManiaLegacy` 的读数（39k）：旧版舞台组件的来源与门，以及各组件写进 Pixi 的状态（画布像素；全部是渲染器实际写进 Pixi 的值，不是另算的）。
+ * 组件的读数随 B 段逐步加进来。
+ */
+export interface ManiaLegacyReading {
+  /** 旧版组件的来源（用户 `.osk`、谱面、内置，见 `maniaLegacySource.ts`）。 */
+  readonly source: 'user' | 'beatmap' | 'builtin'
+  /** 整套旧版舞台组件是否启用（官方的门 `isLegacySkin && hasKeyTexture`）。 */
+  readonly components: boolean
+  /** 渲染器此刻用的旧版 `Version`；没有答案为 `null`。 */
+  readonly version: number | null
+  /** 物件的竖直裁切（D412，画布像素，读自挂在音符内容层上的真实遮罩矩形）；没有旧版组件时为 `null`。 */
+  readonly noteClip: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } | null
+}
+
 export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 22h-2：所有音符（tap、hold）挂在这一层；HD / FI / CO 的遮罩只作用在它上面（官方遮罩只包每列的 HitObjectContainer，
    *  `ManiaModWithPlayfieldCover.cs:35-46`）。小节线、key strip、判定线留在它外面；FL 层是它的兄弟、在其上（裁定第 8 条）。 */
   private readonly notesLayer: Container
+  /** 39k B2（D412）：音符的真正父层（在 `notesLayer` 里面）。旧版组件启用时它挂一张矩形遮罩把物件裁到舞台的竖直范围；
+   *  遮罩不放在 `notesLayer` 上，因为那里已经是 HD / CO 的覆盖遮罩（一个容器只有一张遮罩）。 */
+  private readonly notesContent: Container
+  private noteClip: Graphics | null = null
   private layout: Layout
 
   private readonly tapPool: TapVisual[] = []
@@ -718,6 +766,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.notesLayer = new Container()
     this.notesLayer.label = 'mania-notes'
     this.stage.addChild(this.notesLayer)
+    this.notesContent = new Container()
+    this.notesContent.label = 'mania-notes-content'
+    this.notesLayer.addChild(this.notesContent)
     // HD、FI、CO 三者共用同一张遮罩（互斥，同一时刻至多一个；见 `visibility.ts` 的 `buildVisibilityConfig`）。
     this.cover = visibility.hidden || visibility.cover ? new CoverMask(this.notesLayer, this.stage) : null
     // 20h 段 3：判定层，每个舞台一个（label 写清）。层序：音符 → 遮罩（cover）→ 判定层 → FL（下面的 flField 在它之上建）。
@@ -761,11 +812,15 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     if (typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaScroll?: () => ManiaScrollReading }).__owManiaScroll = () => this.readScroll()
     }
+    // 39k：旧版舞台组件的测试钩子 `window.__owManiaLegacy`，写法同上。
+    if (typeof window !== 'undefined') {
+      ;(window as unknown as { __owManiaLegacy?: () => ManiaLegacyReading }).__owManiaLegacy = () => this.readLegacy()
+    }
     // 20h 段 3：判定字的测试钩子 `window.__owManiaJudgements`，写法照 `__owManiaColumns`：构造时挂，`dispose()` 里删。每次调用现拼快照。
     if (typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaJudgements?: () => readonly ManiaJudgementReading[] }).__owManiaJudgements = () => this.readJudgements()
     }
-    this.layout = createLayout(initialWidth, initialHeight, 4, 1, null, this.scrollDirection)
+    this.layout = createLayout(initialWidth, initialHeight, 4, 1, null, this.scrollDirection, false)
     // 36c 2b：`render()` 每帧用 `layoutCanvasSize` 重建布局，而它的字段初值是 960×540，只有 `resize()` 会更新。
     // 此前新建渲染器之后全靠调用方随后补一次 `resize()`：首局是 `ResizeObserver.observe()` 的首次回调碰巧补上，
     // 重开（`requestRestart`）重建渲染器时没有人补，于是按读码推断重开后的 mania 一直用 960×540 的布局
@@ -803,14 +858,19 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 还没加载时是 `undefined`，这种情况下只能给出不依赖皮肤/键位数的过渡布局（`createLayout` 的
     // `perStageColumns ?? 4`/`stageCount ?? 1` 缺省分支）。`render()` 每帧都会用当时已知的真实
     // `split` 与皮肤重算一次布局，所以这里给出的过渡布局哪怕暂时不准确也不会被用户观察到。
-    const skinConfig = split ? resolveManiaSkinConfig(split.effectiveTotalColumns) : null
+    const skinConfig = split ? this.refreshLegacySource(split.effectiveTotalColumns).config : null
+    if (!split) this.legacySource = BUILTIN_LEGACY_SOURCE
     this.currentSkinConfig = skinConfig
-    this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig, this.scrollDirection)
+    this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig, this.scrollDirection, this.legacySource.components)
   }
 
   private currentRulesetForLayout: ManiaRuleset | null = null
-  /** 39h 第一阶段：最近一次布局用的皮肤 `[Mania]` 段（`null` = 没有导入皮肤），逐列贴图与列背景色从它取。 */
+  /** 39h 第一阶段：最近一次布局用的皮肤 `[Mania]` 段（`null` = 没有导入皮肤），逐列贴图与列背景色从它取。39k 段 C 起它等于 `legacySource.config`。 */
   private currentSkinConfig: LegacyManiaSkinConfig | null = null
+  /** 39k 段 C：旧版组件的来源（见 `refreshLegacySource`）。 */
+  private legacySource: ManiaLegacySource = BUILTIN_LEGACY_SOURCE
+  private legacySourceGeneration = -1
+  private legacySourceKeys = -1
 
   /** **恒返回 `null`——25c 号票第 2 条收口**：这里曾经是"鼠标点击→猜光标所在列"的降级后备
    *  （25b 号票正文第 5 条），但核实官方 `osu.Game.Rulesets.Mania/UI/ManiaTouchInputArea.cs`
@@ -841,9 +901,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 舞台数/每舞台列数只在谱面切换时变化，但布局重算便宜，直接每帧核对一次，
     // 避免"resize 之后忘了重建" 这类状态陈旧问题（对齐 `OsuPlayfieldRenderer` 每帧读同一份
     // transform 的写法，只是这里的 transform 还依赖谱面本身）。
-    const skinConfig = resolveManiaSkinConfig(split.effectiveTotalColumns)
+    const skinConfig = this.refreshLegacySource(split.effectiveTotalColumns).config
     this.currentSkinConfig = skinConfig
-    this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig, this.scrollDirection)
+    this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig, this.scrollDirection, this.legacySource.components)
 
     const beatmap = ruleset.beatmap
     // 20b：时间跨度每帧按设置换算（官方 `DrawableManiaRuleset.updateTimeRange`，每帧 `Update()` 里算一次）：
@@ -859,6 +919,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
     this.scrollPositioner?.setTimeRange(timeRange)
 
+    this.applyNoteClip()
     this.ensureKeyStrips(split.effectiveTotalColumns)
     this.lastPerStageColumns = split.perStageColumns
     this.renderColumnBackgrounds(split.effectiveTotalColumns, split.perStageColumns)
@@ -875,7 +936,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
    * 22h-2：HD / FI / CO 的遮罩，每帧一次（`PlayfieldCoveringWrapper.updateCoverSize`，见 `coverMask.ts`）。
    *  - 目标覆盖量：HD / FI 是 `maniaHdCoverage(combo, 休息)`（`ManiaModHidden.cs:60-65`），CO 是设置值；
    *  - 阻尼后的覆盖量换成占滚动长度的比例：HD / FI 走 `GetHeight` 的换算（`:94-103`，`hitPosition` 取本帧布局的值），CO 恒等；
-   *  - 区域是本仓的音符路径 `[STAGE_TOP_MARGIN, 判定线]`（官方 HitObjectContainer 的对应物，不是像素等价，报告 §3.6）。
+   *  - 区域是本仓的音符路径 `[舞台上沿, 判定线]`（官方 HitObjectContainer 的对应物，不是像素等价，报告 §3.6）。
    */
   private updateCover(ruleset: ManiaRuleset, trackTimeMs: number): void {
     const cover = this.cover
@@ -897,7 +958,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const fraction = coverCfg ? maniaCoverFilledFraction(cover.state.coverage) : maniaHdFilledFraction(cover.state.coverage, layout.hitPositionLogical)
     // 20b：Up 时音符路径是 [判定线, 判定线 + 滚动长度]，贴判定线的一侧在上；摆放几何只认「贴下沿 / 贴上沿」，所以区域换成这一段、方向对调（along ↔ against）。
     const up = layout.direction === 'up'
-    const topPx = layout.gameOffsetY + (up ? layout.hitLineYLogical : STAGE_TOP_MARGIN) * layout.gameScale
+    const topPx = layout.gameOffsetY + (up ? layout.hitLineYLogical : layout.stageTopLogical) * layout.gameScale
     const placedDirection = up ? (direction === 'along' ? 'against' : 'along') : direction
     cover.apply(placedDirection, fraction, topPx, layout.scrollLengthLogical * layout.gameScale, this.layoutCanvasSize.width)
   }
@@ -914,6 +975,34 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   }
 
   private layoutCanvasSize = { width: 960, height: 540 }
+
+  /**
+   * 39k B2（D412）：旧版组件启用时，把物件竖直裁到舞台（官方 `Stage.cs:97-105`：HitObjectContainer 在 `Masking = true` 的容器里，宽 1366、高 = 舞台高）。
+   * 遮罩是一张 1×1 的白色矩形，每帧只改位置与缩放；没有旧版组件时不挂（内置外观保持原样）。
+   */
+  private applyNoteClip(): void {
+    if (!this.legacySource.components) {
+      const old = this.noteClip
+      if (old !== null) {
+        this.notesContent.mask = null
+        old.destroy()
+        this.noteClip = null
+      }
+      return
+    }
+    let clip = this.noteClip
+    if (clip === null) {
+      clip = new Graphics().rect(0, 0, 1, 1).fill(0xffffff)
+      clip.label = 'mania-note-clip'
+      this.notesContent.addChildAt(clip, 0)
+      this.notesContent.setMask({ mask: clip })
+      this.noteClip = clip
+    }
+    const layout = this.layout
+    const gs = layout.gameScale
+    clip.position.set(layout.gameOffsetX + (GAME_AREA_SIZE.width / 2 - NOTE_CLIP_WIDTH / 2) * gs, layout.gameOffsetY + layout.stageTopLogical * gs)
+    clip.scale.set(NOTE_CLIP_WIDTH * gs, (layout.stageBottomLogical - layout.stageTopLogical) * gs)
+  }
 
   /** `render()` 没有独立的"画布尺寸变化"回调（`resize()` 是唯一入口，但它在谱面加载前可能拿不到
    *  正确的列数），这里记一份最近一次已知的画布尺寸，供 `render()` 内部按当前谱面重建布局。 */
@@ -941,6 +1030,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const positioner = this.scrollPositioner
     const stillKeys = this.stillBarLineKeys
     stillKeys.clear()
+    const legacy = this.legacySource.components ? this.legacySource.config : null
     if (positioner) {
       const failing = this.failBook.active
       for (let line = 0; line < this.barLines.length; line++) {
@@ -950,7 +1040,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         for (let stage = 0; stage < stageCount; stage++) {
           // 21e 1b-B2：失败掉落中的小节线不按滚动位置剔除（与音符、长条同一条理由，见 `renderObjects`）。
           const dropping = failing && this.failPivots.has(barLineFailKey(line, stage))
-          if (!dropping && (relative < 0 || relative > 1)) continue
+          // D409：到判定线之后 150 ms 内还画（淡出，`DrawableBarLine.cs:54`），所以下限不是相对位置 0，而是起始时刻之后 150 ms。
+          const sinceStartMs = trackTimeMs - barLine.time
+          if (!dropping && (relative > 1 || sinceStartMs >= BAR_LINE_FADE_MS)) continue
           const key = line * 2 + stage
           let visual = this.assignedBarLines.get(key)
           if (!visual) {
@@ -960,11 +1052,31 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
             this.assignedBarLines.set(key, visual)
           }
           const box = this.layout.stages[stage]!
-          const yLogical = scrollYLogical(this.layout, relative)
+          const fade = barLineAlphaAt(sinceStartMs)
+          if (legacy !== null) {
+            // 旧版外观（`LegacyBarLine.cs:19-35`）：高 `BarLineHeight`、颜色 `ColourBarline`，大小节同样式；线居中在 1 像素高的物件里，物件的原点在 Down 时是底边、Up 时是顶边，
+            // 所以线心在时刻位置上方（Down）/ 下方（Up）0.5 个逻辑单位。
+            if (!visual.legacyLook) {
+              visual.sprite.texture = Texture.WHITE
+              visual.legacyLook = true
+            }
+            const colour = legacy.customColours['ColourBarline']
+            visual.sprite.tint = colour === undefined ? 0xffffff : (colour.r << 16) | (colour.g << 8) | colour.b
+            visual.sprite.height = legacy.barLineHeight * this.layout.gameScale
+            visual.sprite.alpha = barLineSpec({ heightPx: legacy.barLineHeight }).alpha * (colour === undefined ? 1 : colour.a / 255) * fade
+          } else {
+            if (visual.legacyLook) {
+              visual.sprite.texture = getSkinTextureSync('mania-stage-hint')
+              visual.sprite.tint = 0xffffff
+              visual.sprite.height = BAR_LINE_BUILTIN_HEIGHT
+              visual.legacyLook = false
+            }
+            visual.sprite.alpha = (barLine.major ? 0.5 : 0.22) * fade
+          }
+          const yLogical = scrollYLogical(this.layout, relative) - (legacy !== null ? this.layout.scrollSign * 0.5 : 0)
           const pos = toCanvas(this.layout, box.leftLogical + box.widthLogical / 2, yLogical)
           visual.sprite.position.set(pos.x, pos.y)
           visual.sprite.width = box.widthLogical * this.layout.gameScale
-          visual.sprite.alpha = barLine.major ? 0.5 : 0.22
           stillKeys.add(key)
           if (failing) this.applyFailDropSprite('barLine', barLineFailKey(line, stage), visual.sprite, trackTimeMs)
         }
@@ -1146,7 +1258,38 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
    * `HitPositionPaddedContainer` 直接读皮肤配置。
    */
   private legacyColumnsActive(): boolean {
-    return this.currentSkinConfig !== null
+    return this.legacySource.source !== 'builtin'
+  }
+
+  /**
+   * 39k 段 C（D312）：旧版组件的来源（用户 `.osk`、谱面、内置），按 `skinTextureGeneration()` 与键数缓存（皮肤、谱面层、开关变了代数都会变），
+   * 稳态每帧不重新解析。判据在 `maniaLegacySource.ts`（官方 `ManiaLegacySkinTransformer.cs:142-143` 的门、`BeatmapSkinProvidingContainer.cs:51-65` 的 classic 回落）。
+   * 用户层的 hasKeyTexture：`[Mania]` 段声明了 `KeyImage0` 看它所指的图，没声明看 `mania-key1`（`ManiaLegacySkinTransformer.cs:76-80`）；谱面层的配置查找被关
+   * （`LegacyBeatmapSkin.cs:21`），取不到 `KeyImage0`，门只剩缺省名。
+   */
+  private refreshLegacySource(keys: number): ManiaLegacySource {
+    const generation = skinTextureGeneration()
+    if (this.legacySourceGeneration === generation && this.legacySourceKeys === keys) return this.legacySource
+    const userConfig = resolveManiaSkinConfig(keys)
+    const userKeyImage = userConfig?.imageLookups['KeyImage0'] ?? DEFAULT_KEY_IMAGE
+    this.legacySource = resolveManiaLegacySource({
+      keys,
+      userConfig,
+      userHasKeyTexture: userConfig !== null && currentSkin.layerHasAnimation('user', userKeyImage),
+      beatmapHasKeyTexture: currentSkin.layerHasAnimation('beatmap', DEFAULT_KEY_IMAGE),
+      beatmapSkinEnabled: currentSkin.getSwitches().beatmapSkins,
+    })
+    this.legacySourceGeneration = generation
+    this.legacySourceKeys = keys
+    return this.legacySource
+  }
+
+  /** 旧版皮肤的 `Version`：谱面来源取 classic 层的 2.7（谱面层不答 Version），其余读当前皮肤链（用户层；没有答案为 `undefined`）。 */
+  private legacyVersion(): number | undefined {
+    const override = this.legacySource.versionOverride
+    if (override !== null) return override
+    const version = currentSkin.getConfig<number>('Version')
+    return typeof version === 'number' ? version : undefined
   }
 
 
@@ -1273,7 +1416,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const lineHeight = lineBottomY - lineTopY
     const scale = layout.gameScale
     // 官方 `LegacyStageBackground.cs:101` 的 `Version >= 2.4`（`LegacySkinLayer.getConfig('Version')`，缺省 1.0 即没写 `[General] Version` 时）。整帧读一次。
-    const legacyVersion = currentSkin.getConfig<number>('Version')
+    const legacyVersion = this.legacyVersion()
     const rightLinesFromVersion = typeof legacyVersion === 'number' && legacyVersion >= RIGHT_LINE_MIN_VERSION
     const config = this.currentSkinConfig
     this.ensureColumnRecords(keys)
@@ -1629,7 +1772,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
     const sprite = new Sprite(getSkinTextureSync('mania-note-normal'))
     sprite.anchor.set(0.5)
-    this.notesLayer.addChild(sprite)
+    this.notesContent.addChild(sprite)
     return { sprite }
   }
 
@@ -1661,7 +1804,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     highlight.visible = false
     // 高光在长条身之上、头尾之下（官方 `ArgonHoldBodyPiece` 把 hittingLayer 放在身体里，头尾是另外的部件）。
     container.addChild(body, highlight, head, tail)
-    this.notesLayer.addChild(container)
+    this.notesContent.addChild(container)
     return { container, head, body, tail, highlight, hl: { pressTime: null, pressAlpha: 0, releaseTime: null, releaseAlpha: 0, alpha: 0, tint: 0xffffff } }
   }
 
@@ -1683,9 +1826,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
     const sprite = new Sprite(getSkinTextureSync('mania-stage-hint'))
     sprite.anchor.set(0.5)
-    sprite.height = 2
+    sprite.height = BAR_LINE_BUILTIN_HEIGHT
     this.stage.addChildAt(sprite, this.stage.getChildIndex(this.notesLayer)) // 22h-2：小节线在音符层之下（不被 HD / CO 遮罩，对应官方 barLineContainer 在 HOC 之外）
-    return { sprite, lineIndex: -1, stageIndex: 0 }
+    return { sprite, lineIndex: -1, stageIndex: 0, legacyLook: false }
   }
 
   private releaseBarLine(visual: BarLineVisual): void {
@@ -1693,7 +1836,12 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     visual.sprite.alpha = 1
     // 21e 1b-B2：复原掉落写的枢轴、位置、旋转、缩放。小节线的高度只在建的时候设一次（`height = 2`），而 `resetFailDropTarget` 会把缩放置 1，所以这里补回来。
     resetFailDropTarget(visual.sprite)
-    visual.sprite.height = 2
+    if (visual.legacyLook) {
+      visual.sprite.texture = getSkinTextureSync('mania-stage-hint')
+      visual.sprite.tint = 0xffffff
+      visual.legacyLook = false
+    }
+    visual.sprite.height = BAR_LINE_BUILTIN_HEIGHT
     this.barLinePool.push(visual)
   }
 
@@ -1734,6 +1882,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.failPivots.clear()
     this.cover?.dispose()
     this.flField?.dispose()
+    this.noteClip?.destroy()
+    this.noteClip = null
+    this.notesContent.destroy({ children: false })
     this.notesLayer.destroy({ children: false })
     // 20h 段 3：判定层与它的池。池里的视觉随层销毁（children: true）；被持有的那些先放回池，层销毁时一并销毁。
     for (let stage = 0; stage < 2; stage++) {
@@ -1752,6 +1903,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       delete (window as unknown as { __owManiaColumns?: unknown }).__owManiaColumns
       delete (window as unknown as { __owManiaScroll?: unknown }).__owManiaScroll
       delete (window as unknown as { __owManiaJudgements?: unknown }).__owManiaJudgements
+      delete (window as unknown as { __owManiaLegacy?: unknown }).__owManiaLegacy
     }
   }
 
@@ -2028,14 +2180,28 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
   }
 
+  /** 读数钩子 `window.__owManiaLegacy` 的实现（调用时才分配）。 */
+  private readLegacy(): ManiaLegacyReading {
+    const version = this.legacyVersion()
+    const clip = this.noteClip
+    const noteClip =
+      clip !== null && this.notesContent.mask === clip
+        ? { left: clip.position.x, top: clip.position.y, right: clip.position.x + clip.scale.x, bottom: clip.position.y + clip.scale.y }
+        : null
+    return { source: this.legacySource.source, components: this.legacySource.components, version: version ?? null, noteClip }
+  }
+
   /** 读数钩子 `window.__owManiaScroll` 的实现（调用时才分配）。 */
   private readScroll(): ManiaScrollReading {
     const layout = this.layout
     const sign = (sprite: Sprite): 1 | -1 => (sprite.scale.y < 0 ? -1 : 1)
     const hitLineY = layout.gameOffsetY + layout.hitLineYLogical * layout.gameScale
     const keyStrips = this.keyStrips.map((sprite) => ({ y: sprite.position.y, scaleSign: sign(sprite), visible: sprite.visible }))
-    const barLines: Array<{ line: number; stage: number; y: number }> = []
-    for (const visual of this.assignedBarLines.values()) barLines.push({ line: visual.lineIndex, stage: visual.stageIndex, y: visual.sprite.position.y })
+    const barLines: Array<ManiaScrollReading['barLines'][number]> = []
+    for (const visual of this.assignedBarLines.values()) {
+      const sprite = visual.sprite
+      barLines.push({ line: visual.lineIndex, stage: visual.stageIndex, y: sprite.position.y, alpha: sprite.alpha, height: sprite.height, tint: sprite.tint })
+    }
     const all = this.lastRuleset ? this.lastRuleset.columnObjects : []
     const taps: Array<ManiaScrollReading['taps'][number]> = []
     for (const [index, v] of this.assignedTaps) taps.push({ index, y: v.sprite.position.y, scaleSign: sign(v.sprite), tint: v.sprite.tint })

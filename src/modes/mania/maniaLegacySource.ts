@@ -28,6 +28,12 @@ export interface ManiaLegacySource {
   readonly config: LegacyManiaSkinConfig | null
   /** 要覆盖的 Version：谱面来源为 2.7，其余为 null（不覆盖）。 */
   readonly versionOverride: number | null
+  /**
+   * 整套旧版舞台组件（列光、舞台边、判定线、打击光……）启用与否，即官方的门 `isLegacySkin && hasKeyTexture`
+   * （`ManiaLegacySkinTransformer.cs:142-143`）。用户来源看用户层的 hasKeyTexture；谱面来源恒为真（来源本身就由谱面层有 `mania-key1` 成立）；内置恒为假。
+   * 用户来源的门为假是已知偏离：官方此时用户层对所有 mania 组件答 null、整套交给 classic 层（不可抄），本仓保持 39h 的逐元素回落，不启用这些组件。
+   */
+  readonly components: boolean
 }
 
 /**
@@ -42,14 +48,16 @@ export interface ManiaLegacySource {
 export function resolveManiaLegacySource(args: {
   keys: number
   userConfig: LegacyManiaSkinConfig | null
+  /** 用户层的 hasKeyTexture：`[Mania]` 段声明了 `KeyImage0` 就看它所指的图（逐帧 `{名}-0` 或单张 `{名}` 都算有），没声明看 `mania-key1`（`ManiaLegacySkinTransformer.cs:76-80`）。 */
+  userHasKeyTexture: boolean
   beatmapHasKeyTexture: boolean
   beatmapSkinEnabled: boolean
 }): ManiaLegacySource {
   if (args.userConfig !== null) {
-    return { source: 'user', config: args.userConfig, versionOverride: null }
+    return { source: 'user', config: args.userConfig, versionOverride: null, components: args.userHasKeyTexture }
   }
   if (args.beatmapSkinEnabled && args.beatmapHasKeyTexture) {
-    return { source: 'beatmap', config: createDefaultManiaConfig(args.keys), versionOverride: BEATMAP_SOURCE_VERSION }
+    return { source: 'beatmap', config: createDefaultManiaConfig(args.keys), versionOverride: BEATMAP_SOURCE_VERSION, components: true }
   }
-  return { source: 'builtin', config: null, versionOverride: null }
+  return { source: 'builtin', config: null, versionOverride: null, components: false }
 }

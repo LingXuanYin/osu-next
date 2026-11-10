@@ -182,6 +182,17 @@ export class ComposedSkin implements SkinSource {
     return false
   }
 
+  /**
+   * 39k 段 C：某一层自己答不答得出这张图（逐帧 `{名}-0` 或单张 `{名}` 都算有）。官方 `hasKeyTexture`
+   * （`ManiaLegacySkinTransformer.cs:76-80`）是 `this.GetAnimation(名, true, true) != null`，每层的转换器各问各的，不看别的层：
+   * 所以不能用合并查询（那会把内置兜底层的同名图算进来）。谱面层只在「谱面皮肤」开着时参与（`BeatmapSkinProvidingContainer` 的 `AllowTextureFromBeatmap`）。
+   */
+  layerHasAnimation(layer: 'user' | 'beatmap', name: string): boolean {
+    const source = layer === 'user' ? this.#userLayer : this.#switches.beatmapSkins ? this.#beatmapLayer : null
+    if (source === null) return false
+    return source.getAnimationFrameUrls(name).length > 0 || source.getTextureUrl(name) !== null
+  }
+
   /** 39c 修复轮 3：`SkinSource.getTextureScale?` 的合成实现——与 `getTextureUrl` 同一条优先级链
    *  （谱面层 → 玩家层 → 内置默认），且必须真的问到"这一层刚好给出了 `getTextureUrl` 的那个
    *  元素"，不能独立于 `getTextureUrl` 的决策各问各的——`LegacySkinLayer.getTextureScale` 内部已经
