@@ -14,7 +14,7 @@
 import type { RulesetId } from '../beatmap/types.ts'
 import type { ModType } from './catalogue.ts'
 import { settingRulesFor } from './modSettings.ts'
-import type { NumberSettingRule, SettingRule } from './modSettingRules.ts'
+import type { DifficultySettingRule, NumberSettingRule, SettingRule } from './modSettingRules.ts'
 
 /** 面板上的 mod（目录条目里定制区要用的三个字段）。 */
 export interface PanelModInfo {
@@ -51,8 +51,8 @@ function significantDecimals(value: number): number {
   return dot < 0 ? 0 : text.length - dot - 1
 }
 
-/** 数值设置在控件旁显示的文字（官方是滑块的提示文字）。 */
-export function formatSettingValue(acronym: string, rule: NumberSettingRule, value: number): string {
+/** 数值设置在控件旁显示的文字（官方是滑块的提示文字）。22f：DA 的 `DifficultyBindable` 项也是普通滑块（没有 x 后缀、不是百分比）。 */
+export function formatSettingValue(acronym: string, rule: NumberSettingRule | DifficultySettingRule, value: number): string {
   const id = `${acronym}.${rule.key}`
   if (id === 'MU.mute_combo_count' && value === 0) return 'always muted'
   const digits = significantDecimals(value)
@@ -69,6 +69,10 @@ const ENUM_LABELS: Readonly<Record<string, string>> = {
   againstScroll: 'Against scroll', // :168
   maximumAchievable: 'Maximum achievable', // ModAccuracyChallenge.cs:97 → GameplayAccuracyCounterStrings.cs:30
   standard: 'Standard', // ModAccuracyChallenge.cs:100 → GameplayAccuracyCounterStrings.cs:25
+  // 22f：`OsuModMirror.MirrorType`（`OsuModMirror.cs:48-53`）的成员没有 `[Description]`，官方取成员名。
+  horizontal: 'Horizontal',
+  vertical: 'Vertical',
+  both: 'Both',
 }
 
 /** 枚举成员（规则表里的内部名）在下拉框里显示的文字。 */
@@ -76,4 +80,44 @@ export function enumOptionLabel(value: string): string {
   const label = ENUM_LABELS[value]
   if (label === undefined) throw new Error(`没有登记枚举成员 ${value} 的文字`)
   return label
+}
+
+/** 选中的谱面自己的四个难度值（未施加任何 mod）：DA 的控件在设置为空时显示它们（官方 `ModDifficultyAdjust.ReadFromDifficulty`）。 */
+export interface PanelBeatmapDifficulty {
+  readonly circleSize: number
+  readonly approachRate: number
+  readonly overallDifficulty: number
+  readonly hpDrainRate: number
+}
+
+/**
+ * DA 的一项在控件上显示的值：设了值就是它；空时是谱面自己的值（官方 `DifficultyBindable.ReadCurrentFromDifficulty`，`readFrom` 指哪一项，
+ * `TaikoModDifficultyAdjust.cs:19` 的 Scroll Speed 是 `_ => 1`，规则表里是 `null`）。没有选中的谱面时退到 0（面板可以在没有选歌时打开）。
+ */
+export function shownDifficultyValue(rule: DifficultySettingRule, value: number | null, beatmap: PanelBeatmapDifficulty | null): number {
+  if (value !== null) return value
+  if (rule.readFrom === null) return 1
+  return beatmap === null ? 0 : beatmap[rule.readFrom]
+}
+
+/**
+ * 种子框的输入（官方 `SettingsNumberBox.NumberControl`，`SettingsNumberBox.cs:36-52`、`:70`）：框里只收数字（`CanAddCharacter => IsAsciiDigit`）；
+ * 空文本是空；`int.TryParse` 成功是该整数；溢出时官方让框报错并恢复原值，这里返回 `undefined` 表示拒绝（调用方保留原值）。
+ */
+export function parseSeedText(text: string): number | null | undefined {
+  if (text === '') return null
+  if (!/^[0-9]+$/.test(text)) return undefined
+  const value = Number(text)
+  return value <= 2147483647 ? value : undefined
+}
+
+/** 官方 `Mod.RequiresConfiguration`（`Mod.cs:114`，默认 false）：只有 DA 覆写为 true（`ModDifficultyAdjust.cs:28`；`ModAccuracyChallenge.cs:35` 明写 false）。 */
+const REQUIRES_CONFIGURATION: ReadonlySet<string> = new Set(['DA'])
+
+/**
+ * 官方 `ModPanel.Select()` 把 `PendingConfiguration` 置成该 mod 的 `RequiresConfiguration`（`ModPanel.cs:79-83`），`ModSelectOverlay.updateCustomisation`
+ * （`ModSelectOverlay.cs:380-405`）见到有待配置的 mod 就把定制区展开成 `ExpandedByMod`。这里：`next` 里有 `previous` 没有的、要配置的 mod。
+ */
+export function addedModsRequiringConfiguration(previous: readonly string[], next: readonly string[]): boolean {
+  return next.some((acronym) => REQUIRES_CONFIGURATION.has(acronym) && !previous.includes(acronym))
 }
