@@ -58,7 +58,7 @@ export function noteYFor(args: {
 }
 
 /** 旧版皮肤贴图的部件（翻转符号按部件分开）。 */
-export type LegacyFlipPart = 'note' | 'holdBody' | 'holdTail'
+export type LegacyFlipPart = 'note' | 'holdBody' | 'holdTail' | 'columnLight' | 'keyArea' | 'judgementLine'
 
 /**
  * 旧版皮肤贴图的纵向缩放符号（Scale.Y 的正负；−1 即翻转）。
@@ -67,6 +67,10 @@ export type LegacyFlipPart = 'note' | 'holdBody' | 'holdTail'
  * - holdTail：`LegacyHoldNoteTailPiece.cs:47-53`，先把方向取反再交给基类，所以尾部与音符符号相反：Down 翻转，Up 不翻转。
  * - holdBody：`LegacyBodyPiece.cs:189` `scaleDirection = Down ? 1 : −1`，:197 Stretch 样式 `Scale = (1, scaleDirection)`。
  *   非 Stretch 样式在 :212 还乘 `max(1, 32800 / DrawHeight)`，那是幅度，不在本函数内，符号与 Stretch 相同。
+ * - columnLight：`LegacyColumnBackground.cs:66-78`，Up 时容器 `Scale = (1, −1)`，Down 时 `One`。
+ * - keyArea：`LegacyKeyArea.cs:76-89`，Up 时 upSprite、downSprite 的 `Scale = (1, −1)`，Down 时 `One`。
+ * - judgementLine：`LegacyHitTarget.cs:64-76`，Up 时 directionContainer `Scale = (1, −1)`，Down 时 `One`。
+ *   只靠锚点的部件（打击光、长条光、舞台前景）不进这张表：它们的 Scale 恒为正，方向只改锚点。
  */
 export function legacyVerticalScaleSign(part: LegacyFlipPart, direction: ScrollDirection): 1 | -1 {
   const up = direction === 'up'
@@ -76,6 +80,10 @@ export function legacyVerticalScaleSign(part: LegacyFlipPart, direction: ScrollD
     case 'holdTail':
       return up ? 1 : -1
     case 'holdBody':
+      return up ? -1 : 1
+    case 'columnLight':
+    case 'keyArea':
+    case 'judgementLine':
       return up ? -1 : 1
   }
 }

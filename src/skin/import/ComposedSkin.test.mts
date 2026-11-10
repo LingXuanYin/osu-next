@@ -228,3 +228,36 @@ test('getAnimationFrameUrls：优先级链同上；某一层的空数组不算"�
   composed.setBeatmapLayer(beatmapLayerWithoutFrames)
   assert.equal(composed.getAnimationFrameUrls('fruit-catcher-idle').length, 2, '谱面层没有这个元素的帧序列时应该继续问玩家层，不是直接返回空数组')
 })
+
+// 39k 段 C：官方 `hasKeyTexture`（`ManiaLegacySkinTransformer.cs:76-80`）是逐层的：`this.GetAnimation(keyImage, true, true) != null`，只问这一层自己。
+// 逐帧 `{名}-0` 与单张 `{名}` 两种形态都算有；谱面层只在「谱面皮肤」开着时参与；内置兜底层不算（它的图不是这一层的）。
+test('layerHasAnimation：逐层只问自己；逐帧与单张都算有；兜底层的同名图不算；谱面层受「谱面皮肤」开关控制', () => {
+  const single = new LegacySkinLayer({ files: new Map([['mania-key1.png', textBytes('k')]]), ini: null, comboColours: null })
+  const frames = new LegacySkinLayer({
+    files: new Map([
+      ['mania-key1-0.png', textBytes('k0')],
+      ['mania-key1-1.png', textBytes('k1')],
+    ]),
+    ini: null,
+    comboColours: null,
+  })
+  const empty = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: null })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() }) // 兜底层对任何名字都答（StubBaseSkin.getTextureUrl）
+
+  assert.equal(composed.layerHasAnimation('user', 'mania-key1'), false, '没有用户层：没有')
+  assert.equal(composed.layerHasAnimation('beatmap', 'mania-key1'), false, '没有谱面层：没有（兜底层答了也不算）')
+
+  composed.setUserSkin(single)
+  assert.equal(composed.layerHasAnimation('user', 'mania-key1'), true, '单张 mania-key1')
+  assert.equal(composed.layerHasAnimation('user', 'mania-key2'), false, '用户层没有的名字，兜底层答了也不算')
+
+  composed.setUserSkin(frames)
+  assert.equal(composed.layerHasAnimation('user', 'mania-key1'), true, '逐帧 mania-key1-0')
+
+  composed.setUserSkin(empty)
+  composed.setBeatmapLayer(single)
+  assert.equal(composed.layerHasAnimation('user', 'mania-key1'), false, '用户层空，谱面层有也不算用户层有')
+  assert.equal(composed.layerHasAnimation('beatmap', 'mania-key1'), true)
+  composed.setSwitches({ beatmapSkins: false })
+  assert.equal(composed.layerHasAnimation('beatmap', 'mania-key1'), false, '「谱面皮肤」关掉时谱面层不参与')
+})

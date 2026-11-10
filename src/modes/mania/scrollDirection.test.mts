@@ -86,3 +86,13 @@ test('旧版长条身符号：Up −1、Down +1（LegacyBodyPiece.cs:189、:197�
   assert.equal(legacyVerticalScaleSign('holdBody', 'up'), -1)
   assert.equal(legacyVerticalScaleSign('holdBody', 'down'), 1)
 })
+
+test('新增部件：列光、键位区、判定线，上行符号都是 −1，下行都是 +1', () => {
+  // 手算：LegacyColumnBackground.cs:66-78、LegacyKeyArea.cs:76-89、LegacyHitTarget.cs:64-76 的 Up 都是 Scale (1, −1)。
+  assert.equal(legacyVerticalScaleSign('columnLight', 'up'), -1)
+  assert.equal(legacyVerticalScaleSign('columnLight', 'down'), 1)
+  assert.equal(legacyVerticalScaleSign('keyArea', 'up'), -1)
+  assert.equal(legacyVerticalScaleSign('keyArea', 'down'), 1)
+  assert.equal(legacyVerticalScaleSign('judgementLine', 'up'), -1)
+  assert.equal(legacyVerticalScaleSign('judgementLine', 'down'), 1)
+})
