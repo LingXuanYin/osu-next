@@ -33,7 +33,7 @@ export class CursorTrailModel {
   /** 已写入过的片数，上限为容量。 */
   private count = 0
 
-  private readonly resampler = new InputResampler()
+  private resampler = new InputResampler()
   /** 官方 lastPosition.HasValue（:185）。 */
   private started = false
   private lastX = 0
@@ -111,6 +111,18 @@ export class CursorTrailModel {
       if (ageMs < 0 || ageMs >= TRAIL_PART_LIFETIME_MS) continue
       visit(this.partX[i], this.partY[i], ageMs, this.partScaleX[i], this.partScaleY[i])
     }
+  }
+
+  /**
+   * 17c 段 B：游玩时间被 seek（倒带或大幅跳进）之后清空：已有的片全丢，重采样器重置，下一个点重新当作起点。
+   * 官方没有这一步（官方拖尾走自己的墙钟，不随游玩时间 seek）；本仓的回放有 seek，片的出生时刻是墙钟，不清空的话旧位置的片会与新位置连起来。
+   * 不重新分配大数组：只把计数清零。
+   */
+  clear(): void {
+    this.nextIndex = 0
+    this.count = 0
+    this.resampler = new InputResampler()
+    this.started = false
   }
 
   /** 官方 addPart（CursorTrail.cs:218-226）：写入当前位置，环形前进，满了覆盖最旧的。 */
