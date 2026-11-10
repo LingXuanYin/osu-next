@@ -224,7 +224,8 @@ export class PointerButtonsTracker {
  * `onAction`（可选）在一次按下**确实**命中 `leftButton`/`rightButton` 时额外调用一次，
  * 传入命中的动作 id——供按键计数器（`KeyCounterStore`）消费；调用方只应在当前谱面是 osu! 时接这个
  * 回调（其余模式的按键计数走各自的 `attachModeSpecificInput` 通道，避免同一次物理按键被两条通道
- * 重复计数——见 `Gameplay.svelte` 接线处的注释）。
+ * 重复计数——见 `Gameplay.svelte` 接线处的注释）。**25e 起 `Gameplay.svelte` 不再接它**：按键计数改由 ruleset 的输入通知喂
+ * （真实输入与回放同一入口，`handleRulesetInput`）；这个回调只剩 `InputCapture.test.mts` 在用。
  *
  * `onActionRelease`（可选，24e 号票，同 `onAction` 先例）：某个 *click* 动作（`leftButton`/
  * `rightButton`）单独松开时调用一次，传入这个动作的 id 与时间戳——供滑条头"打头键"规则

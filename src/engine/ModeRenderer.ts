@@ -21,7 +21,7 @@
 //     还猜一次会与真管线对同一次物理点击各判一次——`toModelInput` 这条通道对它们而言从"安全网"
 //     变成"会和真管线赛跑的 bug 源"，见各自渲染器文件头注释。
 
-import type { ModeRuleset } from '../modes/types.ts'
+import type { ModeRuleset, RulesetInputEvent } from '../modes/types.ts'
 
 export interface ModeRenderer {
   /** 画布像素坐标 + 已修正的谱面时间 + 输入生命周期阶段 → 判定输入（不透明，见文件头）；
@@ -38,6 +38,11 @@ export interface ModeRenderer {
    *  这个钩子解决的是它管不到的另一半：**暂停/重看期间按键不该把鼓面点亮**。
    *  不实现就是"永远允许"，对只走 `toModelInput` 的渲染器是正确默认。 */
   setInputEnabled?(enabled: boolean): void
+  /** 可选（25e）：ruleset 在 `applyInput` 真正施加了一个按下 / 松开之后的通知（`ModeRuleset.setInputListener`，游玩屏转发）。
+   *  真实键盘、回放与自动游玩走同一个入口，所以按键驱动的视觉（taiko 鼓面、mania 键位区的按下态）只在这里响应，不各自直接订阅真实按键。
+   *  游玩屏不按 `playState` 过滤（press / release 配对出来的状态不能丢松开）；暂停中的真实输入本来就到不了 `applyInput`。
+   *  `event.action` 是该模式自己的动作值（见 `RulesetInputEvent`）。不实现就是该模式没有按键驱动的视觉。 */
+  onRulesetInput?(event: RulesetInputEvent): void
   /** 可选（21e 1b-A2）：实况失败时的物件掉落与物件层淡出（官方 `FailAnimationContainer.cs:133`、`:194-229`，规则与出处见 `modes/shared/failDrop.ts`）。
    *  失败开始时（`startFailSequence`）传 `{ failStartTrackMs: 失败那一刻的游戏时间, terminal: false }`；演出中按返回键时传同一个起点、`terminal: true`
    *  （官方 `FinishTransforms(true)`：掉落直接到终点、物件层透明度直接到 0）；`null` 复原（清掉记下的旋转角与起点、物件层透明度回到 1、容器回恒等）。

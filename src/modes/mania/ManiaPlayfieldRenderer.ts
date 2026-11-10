@@ -43,7 +43,7 @@ import { generateBarLines, type BarLine } from './barLines.ts'
 import { beatSnapTimeFor, closestBeatDivisor, divisorTint, type NotePart } from './beatSnapColour.ts'
 import { GAME_AREA_SIZE } from '../../engine/PlayfieldTransform.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
-import type { ModeRuleset } from '../types.ts'
+import type { ModeRuleset, RulesetInputEvent } from '../types.ts'
 import type { Beatmap } from '../../beatmap/types.ts'
 import { flashlightShapeOf, flashlightSmoothness, maniaCoverFilledFraction, maniaHdCoverage, maniaHdFilledFraction, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
 import { FlashlightField } from '../shared/flashlightField.ts'
@@ -109,6 +109,8 @@ interface ColumnReadingRecord {
   backgroundAlpha: number
   lineBottomY: number
   lineTopY: number
+  /** 25e：本帧键位区画的是不是按下态（`renderKeyStrips` 写）。 */
+  keyPressed: boolean
   readonly left: LineRecord
   readonly right: LineRecord
 }
@@ -118,7 +120,7 @@ function newLineRecord(): LineRecord {
 }
 
 function newColumnRecord(): ColumnReadingRecord {
-  return { stage: 0, localColumn: 0, kind: '1', x: 0, width: 0, background: null, backgroundAlpha: 0, lineBottomY: 0, lineTopY: 0, left: newLineRecord(), right: newLineRecord() }
+  return { stage: 0, localColumn: 0, kind: '1', x: 0, width: 0, background: null, backgroundAlpha: 0, lineBottomY: 0, lineTopY: 0, keyPressed: false, left: newLineRecord(), right: newLineRecord() }
 }
 
 /** 颜色打包成 `0xRRGGBB`（Pixi `fill` 的 `color`），不分配。 */
@@ -217,6 +219,8 @@ export interface ManiaColumnReading {
   readonly holdTail: string | null
   readonly keyUp: string | null
   readonly keyDown: string | null
+  /** 25e：本帧这一列的键位区画的是不是按下态（渲染器写进键位精灵的状态，`keyDown` 贴图是否在用）。 */
+  readonly keyPressed: boolean
 }
 
 interface Layout {
@@ -666,7 +670,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   /** D208：每帧复用的集合（`.clear()`），不再每帧 `new Set`。 */
   private readonly stillTaps = new Set<number>()
   private readonly stillHolds = new Set<number>()
-  private readonly holdingColumns = new Set<number>()
+  /** 25e：每一列按下那一刻的游玩时间（`onRulesetInput` 写）；`null` = 抬起。键位区的按下态由它来，不再看长条是否按住。 */
+  private readonly pressedSinceMs: (number | null)[] = []
 
   /** 22h-2：可见性配置（HD / FI / CO / FL）；没有可见性类 mod 时是 `NO_VISIBILITY`，渲染行为与 22h-2 之前逐字一致。 */
   private readonly visibility: VisibilityConfig
@@ -1397,6 +1402,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         holdTail: this.columnNameOf(c, perStage, 'tail'),
         keyUp: this.columnNameOf(c, perStage, 'key'),
         keyDown: this.columnNameOf(c, perStage, 'keyDown'),
+        keyPressed: r.keyPressed,
       })
     }
     return out
@@ -1596,20 +1602,35 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     sprite.anchor.y = extendsDown === sign > 0 ? 0 : 1
   }
 
+  /**
+   * 25e：ruleset 的输入通知（`ModeRenderer.onRulesetInput`）。按下记下这一列按下的游玩时间，松开清掉；键位区的按下态由它来
+   * （官方每次按下键位区都换成按下态、松开复原：`LegacyKeyArea.cs:92-108`、`ArgonKeyArea.cs:184-230`）。点按音符、空按、长条按住一视同仁——
+   * 渲染器只看「这一列的动作按下了没有」。列号超出当前列数的通知忽略（ruleset 自己也在越界时早退不发，这里是第二道）。
+   */
+  onRulesetInput(event: RulesetInputEvent<number>): void {
+    const column = event.action
+    if (!Number.isInteger(column) || column < 0) return
+    this.pressedSinceMs[column] = event.type === 'press' ? event.timeMs : null
+  }
+
   private renderKeyStrips(ruleset: ManiaRuleset, perStageColumns: number): void {
-    const holding = this.holdingColumns
-    holding.clear()
-    for (const o of ruleset.columnObjects) {
-      if (o.kind === 'hold' && o.isHolding) holding.add(o.column)
-    }
+    const trackTimeMs = this.lastTrackTimeMs
     for (let column = 0; column < ruleset.stageSplit.effectiveTotalColumns; column++) {
       const sprite = this.keyStrips[column]
       if (!sprite) continue
+      // 倒回到按下之前（seek 回去）：这次按下属于未来，丢弃（同 taiko 鼓面 `updateDrumFlash`）；那一帧由回放重新喂。
+      let since = this.pressedSinceMs[column] ?? null
+      if (since !== null && trackTimeMs < since) {
+        this.pressedSinceMs[column] = null
+        since = null
+      }
       const { box, local } = this.stageBoxFor(column, perStageColumns)
       const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
       const pos = toCanvas(this.layout, centreXLogical, this.layout.hitLineYLogical)
       sprite.position.set(pos.x, pos.y)
-      const pressed = holding.has(column)
+      const pressed = since !== null
+      const record = this.columnReadings[column]
+      if (record) record.keyPressed = pressed
       const keyScale = this.paintColumnTexture(sprite, column, perStageColumns, pressed ? 'keyDown' : 'key')
       const keyColumnWidthLogical = box.columnWidthsLogical[local] ?? 0
       // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.9 折扣，`LegacyKeyArea.cs:55-56`），默认皮肤
