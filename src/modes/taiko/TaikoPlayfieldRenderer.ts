@@ -32,7 +32,7 @@
 import { BufferImageSource, Container, FillGradient, Graphics, GraphicsPath, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
-import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
+import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, getSkinVersion } from './skinTextureBridge.ts'
 import { applyEasing } from '../../storyboard/easing.ts'
 import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
 import { bakeDrumGlow, DRUM_GLOW_TEXELS } from './drumGlowBake.ts'
@@ -106,6 +106,7 @@ import { DRUM_ROLL_IDLE_COLOUR, drumRollAlphaAt, drumRollColourAt, type DrumRoll
 import { hitShouldBeProxied, swellShouldBeProxied } from './proxyRules.ts'
 import { flyingHitAlive, flyingHitShouldSpawn, flyingHitSizeRatio, flyingHitStartMs, flyingHitTransformAt, type FlyingHitSource } from './flyingHit.ts'
 import { latestTriggeredBeat } from '../../shell/beatSync.ts'
+import { LegacyBarVisual, LegacyDrumVisual, LegacyHitTargetVisual, type LegacyTexture } from './legacyPlayfieldVisuals.ts'
 import { installTaikoEffectsHook, type TaikoEffectsBarLineReading, type TaikoEffectsExplosionReading, type TaikoEffectsHitReading, type TaikoEffectsSnapshot } from './effectsHook.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -208,6 +209,8 @@ interface DrumQuadrant {
   fromAlpha: number
   peakAlpha: number
   active: boolean
+  /** 39j：旧版鼓面在场且这一张的贴图在时，内置的这一象限不亮（旧版贴图替它亮）。 */
+  suppressed: boolean
 }
 interface DrumHalf {
   readonly container: Container
@@ -359,6 +362,8 @@ interface DrumRollVisual {
 interface TickVisual {
   readonly graphics: Container
   readonly glyph: Graphics
+  /** 39j（D333）：导入皮肤的 `sliderscorepoint` 精灵（`TaikoLegacySkinTransformer.cs:137-138`）；皮肤没有这张图时为 null、字形照旧。有它时 `glyph` 不画。 */
+  readonly legacy: Sprite | null
   drawnDiameter: number
   drawnFirst: boolean
 }
@@ -615,6 +620,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly legacyExplosions: Readonly<Record<ExplosionResult, LegacyExplosionTextures | null>>
   /** 导入皮肤的音符圈（`LegacyCirclePiece`，用 `taikohitcircle` 系贴图）：此时 Argon 的白闪层不画。 */
   private readonly legacyCircles: boolean
+  /** 39j：导入皮肤的旧版判定圈（门 `taikobigcircle`，`TaikoLegacySkinTransformer.cs:146-148`）；门不满足为 null、不建任何节点。 */
+  private readonly legacyHitTarget: LegacyHitTargetVisual | null
+  /** 39j：导入皮肤的旧版右条（门 `taiko-bar-right`，`:152-156`；左侧背景的门也是它，满足时左侧换成空，`:158-163`）；门不满足为 null。 */
+  private readonly legacyBar: LegacyBarVisual | null
+  /** 39j：导入皮肤的旧版鼓面（门 `taiko-bar-left`，`:121-123`）；门不满足为 null。 */
+  private readonly legacyDrum: LegacyDrumVisual | null
+  /** 39j（D333）：导入皮肤的鼓卷 tick 贴图（`sliderscorepoint`，官方无门，`TaikoLegacySkinTransformer.cs:137-138`）；皮肤没有时为 null。 */
+  private readonly legacyTick: LegacyTexture | null
   /** 这一帧的 kiai 拍（最近一次触发了闪的 kiai 拍；非 kiai 为 null）、设置与倍速。每帧 `render()` 开头写，`renderHit` 等读。 */
   private latestKiaiBeat: KiaiBeat | null = null
   /** 最近一次 `render()` 用的小节线表（钩子按序号读它的时刻与 major）。 */
@@ -720,8 +733,30 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     this.legacyExplosions = { great: legacyExplosionOf('great'), ok: legacyExplosionOf('ok'), miss: legacyExplosionOf('miss') }
     this.hideJudgementText = this.legacyExplosions.great !== null
+    // 39j：旧版判定圈的门 `taikobigcircle`（`TaikoLegacySkinTransformer.cs:146-148`）。门不满足时整个组件画内置外观；门满足而 `approachcircle` 缺时，那一张回落内置外圈、
+    // 内置内圈（对应 `taikobigcircle`，这张在）与上下短条（旧版没有对应零件）不画。官方此处不回落、取 classic 层的贴图，本仓用内置外观当 classic 的替身（票面 Agent Brief 的已知偏离）。
+    const legacyTexture = (name: string): LegacyTexture | null => {
+      const scale = getSkinTextureScale(name)
+      const texture = scale === undefined ? null : optionalTextures.get(name) ?? null
+      return texture === null || scale === undefined ? null : { texture, scale }
+    }
+    const hitTargetTexture = legacyTexture('taiko-hit-target')
+    this.legacyHitTarget = hitTargetTexture === null ? null : new LegacyHitTargetVisual({ approach: legacyTexture('taiko-approach'), target: hitTargetTexture })
+    // 旧版右条的门 `taiko-bar-right`：满足时右条是贴图（铺满播放场），左侧背景换成空 ⇒ 内置条（本仓里它同时是右条与左侧背景）整个不画；不满足时内置条照旧。
+    const barTexture = legacyTexture('taiko-bar-right')
+    this.legacyBar = barTexture === null ? null : new LegacyBarVisual(barTexture.texture)
+
+    // 旧版鼓面的门 `taiko-bar-left`：满足时底图 + 左右半鼓的按键贴图（位置按皮肤 `Version` 分两支）；`taiko-drum-outer` / `taiko-drum-inner` 缺哪张，哪张回落内置鼓面里对应的咔 / 咚
+    // （底色与按下闪光），中缝没有旧版对应零件、不画。三张都在时内置鼓面整个不画。
+    const drumBase = legacyTexture('taiko-bar-left')
+    const drumOuter = drumBase === null ? null : legacyTexture('taiko-drum-outer')
+    const drumInner = drumBase === null ? null : legacyTexture('taiko-drum-inner')
+    this.legacyDrum = drumBase === null ? null : new LegacyDrumVisual({ base: drumBase, outer: drumOuter, inner: drumInner }, getSkinVersion() ?? 0)
+
+    this.legacyTick = legacyTexture('taiko-roll-tick')
 
     this.bar = new Graphics()
+    if (this.legacyBar) this.bar.visible = false
     this.hitTarget = new Container()
     this.hitTarget.label = 'taiko-hit-target'
     this.hitTargetOuter = new Graphics()
@@ -733,6 +768,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // 短条保持 Pixi 的默认混合模式 'inherit'（同样继承父级，根是普通混合）。
     for (const circle of [this.hitTargetOuter, this.hitTargetInner]) circle.blendMode = 'add'
     this.hitTarget.addChild(this.hitTargetUpper, this.hitTargetOuter, this.hitTargetInner, this.hitTargetLower)
+    if (this.legacyHitTarget) {
+      // 旧版判定圈在场：内置内圈与上下短条不画；外圈只在 `approachcircle` 缺时留作那一张的替身。
+      this.hitTargetUpper.visible = this.hitTargetLower.visible = this.hitTargetInner.visible = false
+      this.hitTargetOuter.visible = this.legacyHitTarget.approach === null
+    }
     // 18e（D250）：鼓面纯色几何，不再用 `taiko-don` / `taiko-kat` 贴图（它们仍是打击音符的贴图，见 `layoutCirclePiece`）。
     // 官方 `ArgonInputDrum.cs:56-99`：左半、右半（各自 `Masking`）→ 中缝（圆形遮罩里的两条竖条）；半鼓里按官方顺序是 咔底（Gray 51）、咔亮、咚底（Gray 64）、咚亮（`:146-189`）。
     this.drumBody = new Container()
@@ -752,6 +792,19 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.drumSplitOuter = new Graphics()
     this.drumSplitInner = new Graphics()
     this.drumBody.addChild(this.drumLeft.container, this.drumRight.container, this.drumSplitOuter, this.drumSplitInner)
+    if (this.legacyDrum) {
+      // 旧版鼓面在场：内置的只留「缺图的那一张」的替身（底色 + 闪光），其余不画；中缝没有旧版对应零件。
+      const rimFallback = drumOuter === null
+      const centreFallback = drumInner === null
+      this.drumSplitOuter.visible = this.drumSplitInner.visible = false
+      for (const half of [this.drumLeft, this.drumRight]) {
+        half.rimBase.visible = rimFallback
+        half.centreBase.visible = centreFallback
+      }
+      for (const action of ['rimLeft', 'rimRight'] as const) this.drumQuadrants[action].suppressed = !rimFallback
+      for (const action of ['centreLeft', 'centreRight'] as const) this.drumQuadrants[action].suppressed = !centreFallback
+      this.drumBody.visible = rimFallback || centreFallback
+    }
 
     this.objectsLayer = new Container()
     this.objectsLayer.label = 'taiko-objects'
@@ -768,7 +821,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // 层序（自下而上）：轨道条、爆炸、判定圈、鼓面、小节线、物件、判定文字、代理（命中的音符与摇铃）、飞出的小音符。
     // 官方：爆炸在判定圈之下（`TaikoPlayfield.cs:98-117`）、小节线在判定圈之上物件之下（`:120-133`）、代理在判定文字之后（`:168`）、飞出小音符的代理在最后（`:173`）。
     // 21e 1b-B1：判定文字层紧跟物件层之后（FL 层仍由 `FlashlightField` 追加在最后，在其上）。
-    this.stage.addChild(this.bar, this.explosionLayer, this.hitTarget, this.drumBody, this.barLineLayer, this.objectsLayer, this.judgementLayer, this.proxyLayer, this.flyingLayer)
+    // 39j：旧版组件的层只在门满足时才有，并紧跟对应的内置层之后（同一个层序位置：官方里旧版组件与内置组件是同一个 `SkinnableDrawable` 槽位）。
+    this.stage.addChild(this.bar, ...(this.legacyBar ? [this.legacyBar.container] : []), this.explosionLayer, this.hitTarget, ...(this.legacyHitTarget ? [this.legacyHitTarget.container] : []), ...(this.legacyDrum ? [this.legacyDrum.container] : []), this.drumBody, this.barLineLayer, this.objectsLayer, this.judgementLayer, this.proxyLayer, this.flyingLayer)
     const fl = visibility.flashlight
     if (fl) {
       this.flField = new FlashlightField(this.stage, flashlightShapeOf('taiko'), flashlightSmoothness('taiko'), initialWidth, initialHeight)
@@ -795,7 +849,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     ])
     // `taiko-roll-end`：导入皮肤的鼓卷尾盖（`LegacyDrumRoll.cs:54`），内置皮肤没有这张图——解析不到就是 `null`。
     // 18b（D334、D335）：小节线与各档命中爆炸的旧版图（内置皮肤没有，解析不到就是 `null`）。
-    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay', 'taiko-roll-end', 'taiko-barline', 'taiko-hit0', 'taiko-hit100', 'taiko-hit300', 'taiko-hit100k', 'taiko-hit300k']
+    // 39j：旧版组件的贴图（判定圈、鼓面、轨道条、鼓卷 tick），同样是可选的：门不满足就解析不到。
+    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay', 'taiko-roll-end', 'taiko-barline', 'taiko-hit0', 'taiko-hit100', 'taiko-hit300', 'taiko-hit100k', 'taiko-hit300k', 'taiko-hit-target', 'taiko-approach', 'taiko-bar-right', 'taiko-bar-left', 'taiko-drum-outer', 'taiko-drum-inner', 'taiko-roll-tick']
     const optionalTextures = new Map<string, Texture | null>()
     await Promise.all(
       optionalNames.map(async (name) => {
@@ -1150,6 +1205,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.spawnedFloatingText.clear()
 
     this.bar.destroy()
+    this.legacyBar?.container.destroy({ children: true })
+    this.legacyDrum?.container.destroy({ children: true })
+    this.legacyHitTarget?.container.destroy({ children: true }) // 精灵不销毁共享纹理（`destroy()` 缺省）
     this.hitTarget.destroy({ children: true })
     this.drumBody.destroy({ children: true })
     this.rimHitGradient.destroy()
@@ -1327,6 +1385,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     this.bar.clear()
     this.bar.rect(0, barTop, Math.max(width, 1), barHeight).fill({ color: 0x14141c, alpha: 0.92 })
+    this.legacyBar?.layout({ x: 0, y: barTop, width: Math.max(width, 1), height: barHeight })
 
     // 判定圈的圆心只有一个来源：`layout.hitTargetX`（物件摆放、闪光灯洞心、钩子读的都是它）。
     // 18e（D230）：此前这里是一根 4 px 宽、通高、alpha 0.6 的竖线，没有「圈」；改成官方 Argon 判定圈（`ArgonHitTarget.cs`，
@@ -1348,6 +1407,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const rimRadius = (drumWidth * INPUT_DRUM_SCALE) / 2
     const centreRadius = rimRadius * (1 - INPUT_DRUM_RIM_SIZE)
     this.drumBody.position.set(drumWidth / 2, barTop + barHeight / 2)
+    this.legacyDrum?.layout(barTop, barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT)
 
     const extent = DRUM_HALF_EXTENT_UNITS * unitPx
     for (const [half, side] of [[this.drumLeft, -1], [this.drumRight, 1]] as const) {
@@ -1419,7 +1479,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     flash.addChild(glow, body)
     flash.alpha = 0
     flash.visible = false
-    const quadrant: DrumQuadrant = { flash, glow, body, startMs: 0, fromAlpha: 0, peakAlpha: 0, active: false }
+    const quadrant: DrumQuadrant = { flash, glow, body, startMs: 0, fromAlpha: 0, peakAlpha: 0, active: false, suppressed: false }
     this.drumQuadrantList.push(quadrant)
     return quadrant
   }
@@ -1430,6 +1490,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const unit = barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
     const centreY = barTop + barHeight / 2
     const barBottom = barTop + barHeight
+    this.legacyHitTarget?.layout(hitTargetX, centreY, unit)
 
     const outerRadius = (barHeight * TAIKO_DEFAULT_SIZE) / 2
     this.hitTargetOuter.clear()
@@ -1874,6 +1935,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       const hdAlpha = this.visibility.hidden ? taikoHdAlphaForObject(trackTimeMs, tick.time, preempt, increased) : 1
       tv.graphics.scale.set(hitState ? hitState.scale : 1)
       tv.graphics.alpha = hdAlpha * (hitState ? hitState.alpha : 1)
+      if (tv.legacy && this.legacyTick) {
+        // 39j（D333）：官方 `GetAnimation("sliderscorepoint", false, false)` 是一个不设尺寸的精灵、居中放在 tick 的位置：显示 = 贴图显示尺寸（原生 / `ScaleAdjust`，不乘音符基准）× 单位。
+        const unit = this.layout.barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
+        tv.legacy.scale.set(unit / this.legacyTick.scale)
+        tv.legacy.visible = true
+        tv.glyph.visible = false
+        continue
+      }
       const isFirst = i === 0
       if (tv.drawnDiameter !== pieceDiameter || tv.drawnFirst !== isFirst) this.drawTick(tv, pieceDiameter, isFirst)
     }
@@ -1887,8 +1956,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const graphics = new Container()
     const glyph = new Graphics()
     graphics.addChild(glyph)
+    let legacy: Sprite | null = null
+    if (this.legacyTick) {
+      legacy = new Sprite(this.legacyTick.texture)
+      legacy.anchor.set(0.5)
+      graphics.addChild(legacy)
+    }
     visual.ticksLayer.addChild(graphics)
-    const created: TickVisual = { graphics, glyph, drawnDiameter: -1, drawnFirst: false }
+    const created: TickVisual = { graphics, glyph, legacy, drawnDiameter: -1, drawnFirst: false }
     visual.ticks.push(created)
     return created
   }
@@ -2447,6 +2522,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
    */
   flashDrum(action: TaikoAction, pressTrackTimeMs: number = this.lastTrackTimeMs): void {
     const startMs = pressTrackTimeMs
+    // 39j：旧版鼓面与内置鼓面共用这一个入口（键盘、回放、自动游玩的按下都从这里进，不论命中与否）；旧版的按键透明度曲线另算（`drumKeyAlphaAt`），不复用内置的闪光曲线。
+    this.legacyDrum?.press(action, startMs)
     for (const quadrant of this.quadrantsToLight(action)) {
       const from = quadrant.active ? drumFlashAlpha(quadrant.startMs, quadrant.fromAlpha, quadrant.peakAlpha, startMs) : 0
       quadrant.fromAlpha = from
@@ -2475,7 +2552,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         }
       }
       quadrant.flash.alpha = alpha
-      quadrant.flash.visible = alpha > 0
+      quadrant.flash.visible = alpha > 0 && !quadrant.suppressed
     }
+    this.legacyDrum?.update(now)
   }
 }

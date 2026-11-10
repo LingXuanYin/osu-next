@@ -6,6 +6,7 @@
 import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
+import { greyscaleTextureFromImage } from '../../skin/legacyGreyscaleTexture.ts'
 
 /** 官方 `maxSize` 的上限（`LegacySkinExtensions.cs:86-87`、`:102-103` 的 `WithMaximumSize`）——只有 `LegacyCirclePiece` 系
  *  （`taiko-don`/`taiko-kat`/`taiko-hit-overlay`/`taiko-big`/`taiko-big-overlay`）才裁，`max_circle_sprite_size=160`
@@ -83,7 +84,8 @@ export function getSkinTexture(elementName: string): Promise<Texture> {
   }
 
   const promise = decodeImage(url).then((img) => {
-    const rawTexture = Texture.from(img)
+    // 39j：命中的文件在官方灰阶名单里（`LegacyTextureLoaderStore.cs:56-72`）时，载入就转灰阶，之后才被着色（音符圈的 don / kat 着色乘灰度，右条不着色）。
+    const rawTexture = currentSkin.getTextureGreyscale?.(elementName) === true ? greyscaleTextureFromImage(img) : Texture.from(img)
     // 39d 修复轮 2：见 `src/modes/osu/skinTextureBridge.ts` 同一处头注释——裁切只对真的从导入
     // 皮肤解析到的贴图生效，默认皮肤的 `RASTER_SCALE=3` 光栅化不是 legacy 的 `@2x`，`scale===
     // undefined` 时不裁。taiko 默认鼓点因为裁到 160（比 osu 的 256 上限更小）此前裁得更狠，
@@ -118,4 +120,9 @@ export function getSkinTextureSync(elementName: string): Texture {
  */
 export function getSkinTextureScale(elementName: string): number | undefined {
   return currentSkin.getTextureScale?.(elementName)
+}
+
+/** 39j：皮肤的 `Version`（官方 `LegacySetting.Version`，没有 `skin.ini` 的 `.osk` 取最新 2.7，谱面自带层不答，D313 / D339）。没有答案时返回 undefined（官方 `null >= 2.1m` 为假）。 */
+export function getSkinVersion(): number | undefined {
+  return currentSkin.getConfig<number>('Version')
 }

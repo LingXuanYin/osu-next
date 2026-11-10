@@ -57,4 +57,8 @@ export interface SkinSource {
    *  不实现；未实现时调用方按 `[]` 处理。目前只有 catch 的接盘（`fruit-catcher-{state}-N`/
    *  `fruit-ryuuta-N`）消费这个方法，其余三模式未消费，是同一个未修的缺口，登记 DEBTS。 */
   getAnimationFrameUrls?(elementName: string): readonly string[]
+
+  /** 39j：这个元素命中的那个文件，载入时要不要转灰阶（官方 `LegacyTextureLoaderStore`，`LegacyTextureLoaderStore.cs:64-76`：名单是 `taiko-bar-right`、`taikobigcircle`、
+   *  `taikohitcircle`、`taikohitcircleoverlay`，含 `@2x`）。URL 仍是原文件，转换由渲染桥在解码后做。可选方法——`DefaultSkin` 不实现（内置贴图没有「载入」这回事），未实现时按 `false`。 */
+  getTextureGreyscale?(elementName: string): boolean
 }
