@@ -16,15 +16,32 @@ const fakeControlPoints = { timingPointAt: () => TIMING_DEFAULT, effectPointAt: 
 // --- 假 AudioContext（与 AudioManager.test.mts 同款，供 audioManager 单例的懒 #ensure() 使用）---
 class FakeAudioParam {
   value = 1
+  /** 28b-2：duck 的曲线（`setValueCurveAtTime`）记下来。 */
+  curve: Float32Array | null = null
+  curveDuration: number | null = null
   setValueAtTime(v: number): void {
     this.value = v
   }
   setTargetAtTime(v: number): void {
     this.value = v
   }
+  setValueCurveAtTime(curve: Float32Array, _start: number, duration: number): void {
+    this.curve = curve
+    this.curveDuration = duration
+    this.value = curve[curve.length - 1]!
+  }
+  cancelScheduledValues(): void {}
 }
 class FakeGainNode {
   gain = new FakeAudioParam()
+  connect(): void {}
+  disconnect(): void {}
+}
+/** 28b-2：duck 的低通（`createBiquadFilter`）。 */
+class FakeBiquadNode {
+  type = ''
+  frequency = new FakeAudioParam()
+  Q = new FakeAudioParam()
   connect(): void {}
   disconnect(): void {}
 }
@@ -51,6 +68,9 @@ class FakeAudioContext {
   destination = {}
   createGain(): FakeGainNode {
     return new FakeGainNode()
+  }
+  createBiquadFilter(): FakeBiquadNode {
+    return new FakeBiquadNode()
   }
   createAnalyser(): FakeAnalyserNode {
     return new FakeAnalyserNode()
@@ -1737,4 +1757,72 @@ test('38g：取租约 → 结算 → 回选歌页的整条序列（含 38e 让�
   jb.resume(true) // SongSelect onMount 的续播（官方 OnResuming 的 Play(requestedByUser: true)）
   await flush()
   assert.equal(jb.getSnapshot().playing, true, '离开结算页之后 resume(true) 必须生效')
+})
+
+// -------------------------------------------------------------------------------------------
+// 28b-2（D170）：进选歌页的渐回。`duckForArrival` 只在音乐没在播时压低总线（官方 `SongSelect.cs:719-732`）。
+// 这里的假 AudioContext 时钟不走，轮询（`setInterval`）不真的跑，所以替换成只记数的替身，免得 node 进程挂着不退。
+// -------------------------------------------------------------------------------------------
+
+/** 替换全局 `setInterval` / `clearInterval`，返回记下的调用次数与还原函数。`restore` 必须放在 finally 里调。 */
+function stubIntervals(): { intervals: number; restore: () => void } {
+  const g = globalThis as unknown as { setInterval: unknown; clearInterval: unknown }
+  const realSet = g.setInterval
+  const realClear = g.clearInterval
+  const box = {
+    intervals: 0,
+    restore: (): void => {
+      g.setInterval = realSet
+      g.clearInterval = realClear
+    },
+  }
+  g.setInterval = () => {
+    box.intervals += 1
+    return {}
+  }
+  g.clearInterval = () => {}
+  return box
+}
+
+/** `AudioManager` 挂上 duck 之后注册的只读钩子；还没挂上时为 undefined。 */
+function readDuckHook(): { volume: number; cutoffHz: number; lowpassAttached: boolean } | undefined {
+  const read = (globalThis as unknown as { __owMusicDuckState?: () => { volume: number; cutoffHz: number; lowpassAttached: boolean } }).__owMusicDuckState
+  return read?.()
+}
+
+// 注意：本组用例顺序有依赖——「在播时什么都不做」必须排在「没在播时压低」之前，它要证明 duck 还没被建出来。
+test('D170：音乐在播时 duckForArrival 是空操作，连 duck 都不建（官方 !music.IsPlaying 为假时才 DuckMomentarily）', async () => {
+  const stub = stubIntervals()
+  try {
+    const { jb } = await sequentialPlaying()
+    assert.equal(jb.getSnapshot().playing, true)
+    jb.duckForArrival()
+    assert.equal(readDuckHook(), undefined, '在播时不挂 duck：没有钩子，也就没有节点')
+    assert.equal(stub.intervals, 0)
+  } finally {
+    stub.restore()
+  }
+})
+
+test('D170：音乐没在播时进选歌页，开播前总线瞬时压到 0、截止 300 Hz；到点后渐回到 1 与 22049（SongSelect.cs:721-732）', async () => {
+  const stub = stubIntervals()
+  try {
+    const jb = new JukeboxPlayer(makeFakeHost())
+    jb.setQueue([track('a'), track('b')])
+    assert.equal(jb.getSnapshot().playing, false)
+
+    jb.duckForArrival()
+    const pressed = readDuckHook()
+    assert.ok(pressed, '没在播：挂上 duck')
+    assert.equal(pressed.volume, 0, '压低是瞬时的：此刻音量为 0')
+    assert.equal(pressed.cutoffHz, 300, '截止缺省 300 Hz')
+
+    // 到点恢复（0 ms）之后，音量回到 1、截止回到直通值；曲线的形状（800 ms OutQuint）在 musicBusWiring.test.mts 里逐点断言。
+    await settle()
+    const restored = readDuckHook()
+    assert.equal(restored?.volume, 1)
+    assert.equal(restored?.cutoffHz, 22049)
+  } finally {
+    stub.restore()
+  }
 })

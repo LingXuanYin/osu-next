@@ -10,7 +10,28 @@
 // 自带的结果缓存（真正只算一次），与仓库其它惰性+缓存分层的既有写法一致。
 
 import {
+  ARGON_BORDER_BANK_COUNT,
   approachCircle,
+  argonBorderBankName,
+  argonCircleBorder,
+  argonCircleBorderFade,
+  argonCircleFlash,
+  argonCircleInner,
+  argonCircleKiai,
+  argonCircleOuterFill,
+  argonCircleOuterGradient,
+  argonFollowCircle,
+  argonReverseArrowCapsule,
+  argonReverseArrowEdge,
+  argonReverseArrowIcon,
+  argonSliderBallArrow,
+  argonSliderBallBorder,
+  argonSliderBallFill,
+  argonSpinnerFill,
+  argonSpinnerTick,
+  argonJudgementDot,
+  argonJudgementRingLarge,
+  argonJudgementRingSmall,
   followPoint,
   hitcircleBody,
   hitcircleOverlay,
@@ -42,15 +63,48 @@ export interface TextureCatalogueEntry {
   build: () => string
 }
 
+/** 17b S2b-F1：边框与它的竖向 alpha 渐变层的厚度档（第 1 档起；第 0 档是下面的原名条目），见 `osuTextures.ts` 的厚度档说明。 */
+const BORDER_BANK_ENTRIES: Record<string, TextureCatalogueEntry> = {}
+for (let bank = 1; bank < ARGON_BORDER_BANK_COUNT; bank++) {
+  BORDER_BANK_ENTRIES[argonBorderBankName('argon-circle-border', bank)] = { tintable: true, build: () => argonCircleBorder(bank) }
+  BORDER_BANK_ENTRIES[argonBorderBankName('argon-circle-borderfade', bank)] = { tintable: true, build: () => argonCircleBorderFade(bank) }
+}
+
 export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> = Object.freeze({
   // osu!standard
   hitcircle: { tintable: true, build: hitcircleBody },
   hitcircleoverlay: { tintable: false, build: hitcircleOverlay },
+  // 17b S2b：内置命中圈的 Argon 分层（`ArgonMainCirclePiece.cs:62-112`），渲染层按层序叠起来；`hitcircle` / `hitcircleoverlay` 照旧给导入皮肤与滑条尾用。
+  // 层的灰度系数与竖向渐变见 `osuTextures.ts`；外填充、外渐变、内层、kiai 光、闪光乘强调色（tintable）；边框与它的竖向 alpha 渐变层是白色，命中后渲染层把它们 tint 成强调色（同样无彩色，可 tint）。
+  'argon-circle-outerfill': { tintable: true, build: argonCircleOuterFill },
+  'argon-circle-outergradient': { tintable: true, build: argonCircleOuterGradient },
+  'argon-circle-inner': { tintable: true, build: argonCircleInner },
+  'argon-circle-kiai': { tintable: true, build: argonCircleKiai },
+  'argon-circle-border': { tintable: true, build: argonCircleBorder },
+  'argon-circle-borderfade': { tintable: true, build: argonCircleBorderFade },
+  ...BORDER_BANK_ENTRIES,
+  'argon-circle-flash': { tintable: true, build: argonCircleFlash },
   approachcircle: { tintable: true, build: approachCircle },
   reversearrow: { tintable: true, build: reverseArrow },
-  followpoint: { tintable: true, build: followPoint },
+  // 跟随点：Argon 外观的渐变是固定色（`ArgonFollowPoint.cs:19`），不吃连击色，所以不是 tintable（见 `osuTextures.ts` 的 `followPoint`）。
+  followpoint: { tintable: false, build: followPoint },
   sliderball: { tintable: true, build: sliderBall },
   sliderfollowcircle: { tintable: false, build: sliderFollowCircle },
+  // 17b S2b：内置跟随圈（Argon，`ArgonFollowCircle.cs:28-60`），乘强调色；导入皮肤用 `sliderfollowcircle`。
+  'argon-followcircle': { tintable: true, build: argonFollowCircle },
+  // 17b S2b：Argon 判定的环爆环与 tick miss 圆点（`ArgonJudgementPiece.cs:101-145`、`ArgonJudgementPieceSliderTickMiss.cs:31-38`），乘判定结果色。
+  'argon-judgement-ring-small': { tintable: true, build: argonJudgementRingSmall },
+  'argon-judgement-ring-large': { tintable: true, build: argonJudgementRingLarge },
+  'argon-judgement-dot': { tintable: true, build: argonJudgementDot },
+  // 17f：内置转盘（Argon）的填充圆与刻度，内置滑条球（填充乘连击色、白边、方向标记）与折返箭头（胶囊、图标乘连击色 ÷ 5、边饰）。导入皮肤不用这些。
+  'argon-spinner-fill': { tintable: true, build: argonSpinnerFill },
+  'argon-spinner-tick': { tintable: false, build: argonSpinnerTick },
+  'argon-sliderball-fill': { tintable: true, build: argonSliderBallFill },
+  'argon-sliderball-border': { tintable: false, build: argonSliderBallBorder },
+  'argon-sliderball-arrow': { tintable: false, build: argonSliderBallArrow },
+  'argon-reversearrow-capsule': { tintable: false, build: argonReverseArrowCapsule },
+  'argon-reversearrow-icon': { tintable: true, build: argonReverseArrowIcon },
+  'argon-reversearrow-edge': { tintable: false, build: argonReverseArrowEdge },
   spinnerdisc: { tintable: true, build: spinnerDisc },
   spinnerring: { tintable: false, build: spinnerRing },
   spinnerglow: { tintable: false, build: spinnerGlow },

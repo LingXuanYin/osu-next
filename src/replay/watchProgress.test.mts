@@ -1,7 +1,7 @@
-// 27-3a-1：watchProgress.ts 的单测。端点、中点、前奏段、长度为 0。
+// 27-3a-1：watchProgress.ts 的单测。端点、中点、前奏段、长度为 0。27-3d：第二层（音轨层）的进度、叠放次序与追帧色。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isHorizontalDrag, progressFraction, progressToTimeMs, progressTooltip } from './watchProgress.ts'
+import { audioProgressFraction, catchUpLayer, isHorizontalDrag, progressFraction, progressToTimeMs, progressTooltip } from './watchProgress.ts'
 
 test('progressFraction：前奏段用 clockStart 作起点，isIntro 为真（SongProgress.cs:108-117）', () => {
   assert.deepEqual(progressFraction(0, 0, 2000, 10000), { fraction: 0, isIntro: true })
@@ -60,4 +60,28 @@ test('progressTooltip：分钟取 floor(总分钟)，秒两位补零（:51-54）
 
 test('progressTooltip：长度为 0 时时间恒为 0:00，百分比仍是指针位置', () => {
   assert.equal(progressTooltip(0.5, 5000, 5000), '0:00 (50%)')
+})
+
+test('audioProgressFraction：音轨时刻减首物件、钳到 [0, 长度] 再除长度（SongProgressBar.cs:19-24）', () => {
+  assert.equal(audioProgressFraction(3000, 1000, 5000), 0.5)
+  assert.equal(audioProgressFraction(500, 1000, 5000), 0, '前奏段钳成 0')
+  assert.equal(audioProgressFraction(6000, 1000, 5000), 1, '过了末物件钳成 1')
+})
+
+test('audioProgressFraction：长度为 0 时恒为 1（`length == 0 ? 1`，:19）', () => {
+  assert.equal(audioProgressFraction(0, 5000, 5000), 1)
+})
+
+test('catchUpLayer：两层一致时音轨层在下、不着追帧色', () => {
+  assert.deepEqual(catchUpLayer(0.5, 0.5, 1000, 11_000), { audioOnTop: false, catchUpMix: 0 })
+})
+
+test('catchUpLayer：前跳后 playfield 落在音轨后面——音轨层在下（露出的那段是追帧段），差 ≥ 20 s 时全是追帧色（ArgonSongProgressBar.cs:137-150）', () => {
+  assert.deepEqual(catchUpLayer(0.1, 0.9, 0, 100_000), { audioOnTop: false, catchUpMix: 1 })
+})
+
+test('catchUpLayer：playfield 在音轨前面时音轨层叠到上面；色按差值 / 20 s 走 OutQuint（差 1 s → 1 − 0.95^5）', () => {
+  const r = catchUpLayer(0.5, 0.4, 0, 10_000)
+  assert.equal(r.audioOnTop, true)
+  assert.ok(Math.abs(r.catchUpMix - (1 - 0.95 ** 5)) < 1e-12, String(r.catchUpMix))
 })

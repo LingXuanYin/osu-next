@@ -112,8 +112,12 @@ export class AudioClock {
   /** 暂停时定格的、已修正的谱面时间；也是尚未开始播放前 `getCurrentTimeMs()` 的返回值。 */
   private pausedTrackTimeMs = 0
   private playing = false
-  /** 基准速率（mod 速率、用户倍速）。有效速率 = 它 × `freqRamp` 在此刻的乘数（21d）。 */
+  /** 基准速率 = `modRate` × `userRate`。有效速率 = 它 × `freqRamp` 在此刻的乘数（21d）。 */
   private rate = 1
+  /** 最近一次 `play()` / `resume()` / `seek()` / `setRate()` 传入的 mod 速率（判定口径，`ruleset.getGameplayRate()`）。 */
+  private modRate = 1
+  /** 27：观看倍速（官方 `UserPlaybackRate`，`MasterGameplayClockContainer.cs:36-41`）。只由 `setUserRate()` 改，跨 `play` / `seek` / `setRate` 保留。 */
+  private userRate = 1
   /** 失败演出的频率斜坡，乘数形式，见 `FrequencyRamp`（21d）。没有斜坡时为 `NO_FREQUENCY_RAMP`。 */
   private freqRamp: FrequencyRamp = NO_FREQUENCY_RAMP
 
@@ -386,9 +390,13 @@ export class AudioClock {
    * 流逝的墙钟时间平滑地从负数推进到 0。
    *
    * 21d：进行中的频率斜坡随 source 一起作废，回到基准速率（`seek()` 播放中与 `resume()` 都走到这里）。
+   *
+   * 27：`rate` 是 mod 速率；实际基准速率再乘上 `setUserRate()` 设下的观看倍速。
    */
-  play(trackTimeMs: number, rate: number): void {
+  play(trackTimeMs: number, modRate: number): void {
     if (!this.buffer) throw new Error('AudioClock.play called before loadTrack resolved')
+    this.modRate = modRate
+    const rate = modRate * this.userRate
     this.stopSource()
     this.freqRamp = NO_FREQUENCY_RAMP
     // D13 修复：每次重新起锚都当场重读一次活的 outputLatency——见 refreshOutputLatency() 文档。
@@ -525,7 +533,27 @@ export class AudioClock {
    * AS 3/3、WU 3/3）。延迟基准的刷新现在只发生在真正的锚点——`play()`/`resume()`（后者内部就是
    * `play()`）——见 `refreshOutputLatency()` 文档。
    */
-  setRate(rate: number): void {
+  setRate(modRate: number): void {
+    this.modRate = modRate
+    this.applyBaseRate(modRate * this.userRate)
+  }
+
+  /**
+   * 27：观看倍速（官方 `UserPlaybackRate`：默认 1，[0.05, 2]，精度 0.01，`MasterGameplayClockContainer.cs:36-41`；钳位与舍入由调用方用
+   * `src/replay/playbackRate.ts` 的 `clampUserRate` 做）。官方把它以 `AdjustableProperty.Frequency` 加到音轨上（`:109-113`、`:202-213`），
+   * 与 mod 的频率调整、失败扫频按乘法聚合（framework `AudioAdjustments.cs:143-144`），所以这里乘进基准速率：读数、可听速率、`currentRate`
+   * 都随它变；重锚做法与 `setRate()` 相同（读数连续、斜坡乘数带过去）。
+   *
+   * 判定口径不含它：`ruleset.getGameplayRate()`（`HitEvent.gameplayRate`）只是 mod 速率，官方 `GetTrueGameplayRate()` 注释写明排除用户调整
+   * （`osu.Game/Screens/Play/GameplayClockExtensions.cs:10-23`）。调用方仍只往 `play` / `resume` / `seek` / `setRate` 传 mod 速率。
+   */
+  setUserRate(userRate: number): void {
+    this.userRate = userRate
+    this.applyBaseRate(this.modRate * userRate)
+  }
+
+  /** `setRate()` 与 `setUserRate()` 共用：基准速率换成 `rate`，播放中在当前积分上重锚（见 `setRate()` 文档）。 */
+  private applyBaseRate(rate: number): void {
     if (!this.playing || !this.source) {
       this.rate = rate
       return
@@ -652,9 +680,9 @@ export class AudioClock {
   }
 
   /**
-   * 判定用的基准速率倍率（DT/NC 1.5x、HT/DC 0.75x，否则 1）——与最近一次 `play()`/`resume()`/`setRate()` 传入的值相同。
-   * 纯只读访问器，供需要把「墙钟时长」换算成「谱面时长」的调用方（例如 `InputManager` 回推派发延迟）复用同一个倍率，
-   * 不需要另外假设 1x。
+   * 基准速率倍率：最近一次 `play()`/`resume()`/`setRate()` 传入的 mod 速率（DT/NC 1.5x、HT/DC 0.75x，否则 1）乘上观看倍速
+   * （27，`setUserRate()`；实况恒为 1）。读数按它走，所以需要把「墙钟时长」换算成「谱面时长」的调用方（例如 `InputManager` 回推派发延迟、
+   * 节拍器排程）用它。判定记录的速率不读这里，读 `ruleset.getGameplayRate()`（只含 mod）。
    *
    * 21d：**不含**失败演出的频率斜坡（`rampFrequencyTo`）的乘数——斜坡只改可听速率与谱面时间的走速，不改这个字段
    * （现有单测「27-1」锁住了这一点）。斜坡进行中读数实际走的是 `currentRate × 斜坡乘数`，需要墙钟→谱面换算的调用方

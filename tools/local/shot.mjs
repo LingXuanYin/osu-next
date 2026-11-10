@@ -28,9 +28,10 @@ const script = resolve(scriptArg)
 const gpu = rest.includes('--gpu') || process.env.OW_E2E_GPU === '1'
 const noBuild = rest.includes('--no-build')
 
-await assertPortFree(port)
 const outDir = noBuild ? requireBuilt(slot, fromDir) : build(slot, fromDir)
 acquireBrowserLock(slot)
+// 端口在拿到锁之后才查，理由同 e2e.mjs。
+await assertPortFree(port)
 
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
 const shotDir = join(REPO_ROOT, '.tmp', `${slot}-shots`, stamp)

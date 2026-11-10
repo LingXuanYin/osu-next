@@ -79,6 +79,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'gameplay-hud',
       'gameplay-mods',
       'ruleset-taiko',
+      'ruleset-mania',
       'audio-volume',
       'graphics-renderer',
     ],
@@ -97,7 +98,24 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   for (const sec of SETTINGS_SECTIONS) {
     assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id) || SETTINGS_ITEMS.some((it) => it.section === sec.id), sec.id)
   }
-  assert.equal(SETTINGS_ITEMS.length, 23, '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2')
+  assert.equal(
+    SETTINGS_ITEMS.length,
+    27,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1',
+  )
+})
+
+test('游玩 > HUD 的条目顺序照官方（HUDSettings.cs:23-44）：HUD 可见性、显示回放设置浮层、按键计数器', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-hud').map((it) => it.id),
+    ['hud-visibility', 'replay-settings-overlay', 'key-counter'],
+  )
+})
+
+test('「显示回放设置浮层」可以用官方关键词 hide 搜到（HUDSettings.cs:35，字面量）', () => {
+  assert.equal(settingsItemLabel('replay-settings-overlay'), '显示回放设置浮层')
+  assert.ok(itemIds(searchSettings('hide').itemVisible).includes('replay-settings-overlay'))
+  assert.deepEqual(itemIds(searchSettings('浮层').itemVisible), ['replay-settings-overlay'])
 })
 
 test('splitSearchTerms 只按空格切，丢掉空串（SearchContainer.cs:123）', () => {
@@ -305,6 +323,21 @@ test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 �
   }
   assert.equal(searchSettings('blur').itemVisible['menu-tips'], false)
   assert.equal(searchSettings('blur').subsectionVisible['interface-main-menu'], false)
+})
+
+test('20b：mania 三项在「规则集 → osu!mania」，顺序是方向、速度、时值染色（ManiaSettingsSubsection.cs:34-53），都能搜到（字面量）', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'ruleset-mania').map((it) => it.id),
+    ['mania-scroll-direction', 'mania-scroll-speed', 'mania-timing-colouring'],
+  )
+  assert.equal(settingsSubsectionTitle('ruleset-mania'), 'osu!mania')
+  assert.deepEqual(itemIds(searchSettings('滚动速度').itemVisible), ['mania-scroll-speed'])
+  assert.deepEqual(itemIds(searchSettings('scrolling direction').itemVisible), ['mania-scroll-direction'])
+  // 官方时值染色带 Keywords = "color"（ManiaSettingsSubsection.cs:52）。
+  assert.ok(itemIds(searchSettings('color').itemVisible).includes('mania-timing-colouring'))
+  // 搜「mania」：小节标题吃掉全部词，三项都留着。
+  assert.deepEqual(itemIds(searchSettings('mania').itemVisible), ['mania-scroll-direction', 'mania-scroll-speed', 'mania-timing-colouring'])
+  assert.deepEqual(sectionIds(searchSettings('规则集').sectionVisible), ['ruleset'])
 })
 
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {

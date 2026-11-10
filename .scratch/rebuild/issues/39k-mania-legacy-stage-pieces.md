@@ -1,6 +1,6 @@
 # 39k：mania 旧版皮肤剩下的舞台组件：列光、舞台边，与谱面皮肤的回落（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：**39h**（同改 `src/modes/mania/ManiaPlayfieldRenderer.ts`；39h 入库后它的列背景层、逐列贴图与只读钩子是本票的起点）。**性质**：功能补漏与观感 parity。**起因**：2026-10-28 leader 审 39h 第一阶段，DEBTS **D311**、**D312**。
 
@@ -111,7 +111,7 @@
 
 ## 段 A 审查（2026-10-30，leader）
 
-实现方（haiku max）的报告写在返回文本里，证据入库在 [39k-evidence/segA/](../lane-reports-2026-10-01/39k-evidence/segA/)（拔线的 diff 与输出、检查链）。代码由 leader 按路径提交：`lane/39k` = `e5bdfd8b`（10 个文件），起点是集成分支 `27e5dbfc`。
+实现方（haiku max）的报告写在返回文本里，证据入库在 [39k-evidence/segA/](../lane-reports-2026-10-01/39k-evidence/segA/)（拔线的 diff 与输出、检查链）。代码由 leader 按路径提交：`lane/39k` = `e1bcc51c`（10 个文件），起点是集成分支 `27e5dbfc`。
 
 **交付**
 - `legacyPress.ts`：按列的按下状态。键位区松开 80 ms 复原、80 ms 内再按下取消复原；列光松开 250 ms 线性收起。读数写进调用方的对象，不分配。不含订阅（裁定 5）。
@@ -154,7 +154,7 @@ B2 改 D351 的上下留白时，一并照官方把物件竖直裁到舞台：�
 **Current behavior:**
 - 集成分支已有 39h 的列背景（底色与列线）、逐列音符、长条与按键图；没有列光、舞台边、舞台前景、判定线的 hint 图、打击光与长条光、旧版小节线外观，`ColourLight{N}` 没有消费方。没导入 `.osk` 时谱面自带的 mania 贴图不显示。
 - 导入皮肤与内置共用舞台上下各留 60 的留白；按键图顶边贴在判定线上、向下画（官方是贴列底向上画）；长条按头剔除，头还在轨道里时身体与尾会画进轨道顶上方；小节线到判定线后不淡出。
-- `lane/39k`（tip `e5bdfd8b`）未并入集成分支。内容是纯模块，没有调用方：`legacyPress`（按列按下状态；键位区松开 80 ms 复原、80 ms 内再按下取消复原；列光松开 250 ms 线性收起）、`legacyLights`（打击光与长条光的帧长、列光帧号、透明度、缩放）、`legacyStageLayout`（留白 0、判定线与 hint、旧版小节线与 150 ms 淡出、舞台边、舞台前景、键位区几何）、`maniaLegacySource`（用户 / 谱面 / 内置三种来源，谱面来源给缺省配置与 `Version` 2.7）、`scrollDirection` 的 `LegacyFlipPart` 扩充，单测 47 条。
+- `lane/39k`（tip `e1bcc51c`）未并入集成分支。内容是纯模块，没有调用方：`legacyPress`（按列按下状态；键位区松开 80 ms 复原、80 ms 内再按下取消复原；列光松开 250 ms 线性收起）、`legacyLights`（打击光与长条光的帧长、列光帧号、透明度、缩放）、`legacyStageLayout`（留白 0、判定线与 hint、旧版小节线与 150 ms 淡出、舞台边、舞台前景、键位区几何）、`maniaLegacySource`（用户 / 谱面 / 内置三种来源，谱面来源给缺省配置与 `Version` 2.7）、`scrollDirection` 的 `LegacyFlipPart` 扩充，单测 47 条。
 - 渲染器接收「这一列的动作按下 / 松开」的通知由 25e 提供（`ManiaRuleset` 侧已并入，渲染器入口尚未）；`ManiaRuleset.setInputListener` 是单槽订阅，本票不自行订阅。
 
 **Desired behavior:**
@@ -203,4 +203,8 @@ B2 改 D351 的上下留白时，一并照官方把物件竖直裁到舞台：�
 
 注：界面的活用 impeccable（所有者规则）
 
-承接 DEBTS：D311、D312、D349、D351、D394、D409、D412
+承接 DEBTS：D311、D312、D349、D351、D394、D396、D409、D412
+
+- 2026-11-10 leader：**D396 并入 B2**（20b 已关，其 brief 未纳入）。官方向上滚动时 mania 物件的 Anchor 与 Origin 是 TopCentre，失败掉落的枢轴随方向翻转；单测照 `ManiaPlayfieldRenderer.failDrop.test.mts` 加向上滚动的一组，B2 的方向翻转视觉轮里一并看。
+
+- 2026-11-10 leader 关票：并入集成分支 `80867ea7`。mania 旧版舞台组件 B1/B2：舞台边、判定线 hint 与线、前景、键位区（贴舞台底、盖在音符之上、上行翻转）、列光、打击光与长条光、旧版小节线与 150 ms 淡出、留白 0、竖直裁切、上行失败掉落轴心、谱面皮肤回落。39k spec 8/8，check 6825/6825，视觉三轮无缺陷（10 列单舞台；双舞台补 12 列单测）。范围外：未命中的长条头停在判定线上（官方会滚走，ManiaPlayfieldRenderer.ts 约 1773 行）；双舞台间距 60 为本仓常量。

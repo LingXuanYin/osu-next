@@ -1,0 +1,227 @@
+// 17b S2a：osu 渲染器的 Pixi 节点计数工厂与测试钩子 `window.__owOsuFeedbackStats()`。
+//
+// 渲染器里所有 `new Sprite / Graphics / Text / Container` 都经 `OsuNodeFactory` 建。工厂只做"计数加一再 new"，
+// 不做池化（池化由渲染器自己做，池空时才调到这里）。计数是整数，不分配。
+//
+// 钩子形态照 `shared/failDropHook.ts`：渲染器构造时装、`dispose()` 时按身份摘（`installOsuFeedbackStatsHook` 返回卸载函数）。
+// 产品里没有读取方，只给节点单测与 S3 端到端用。读数在调用时才分配。
+//
+// 判据（17b 设计 §2.4、票面验收 3）：同一张谱面第二轮播放时，`created` 不增长，每个池的 live + free 不增长。
+
+import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } from 'pixi.js'
+import type { ArgonSpinnerReading } from './osuArgonSpinnerView.ts'
+import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
+
+export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container'
+
+/** 渲染器里的可视对象池：圆（含滑条头；导入皮肤与内置 Argon 两种合计）、滑条、转盘、跟随点；17b S2b 加判定文字、环爆环、tick miss 圆点三个池。 */
+export type OsuPoolName = 'circle' | 'slider' | 'spinner' | 'follow' | 'judgementText' | 'judgementRing' | 'judgementDot'
+
+export interface OsuPoolReading {
+  /** 正在显示（分配给某个物件）的对象数。 */
+  readonly live: number
+  /** 池里空闲的对象数（已回池）。 */
+  readonly free: number
+}
+
+export interface OsuFeedbackStatsSnapshot {
+  /** 渲染器构造以来，各种类的 Pixi 节点累计新建数（经工厂建的）。 */
+  readonly created: Readonly<Record<OsuNodeKind, number>>
+  /** 17b S2b-F1：内置跟随圈时间线累计编译次数。事件列表（按下、松开、tick、尾）变了才加一，逐帧读不加；节点单测用它证明「逐帧不重编」。 */
+  readonly followCircleBuilds: number
+  readonly pools: Readonly<Record<OsuPoolName, OsuPoolReading>>
+}
+
+/** 渲染器里所有 Pixi 节点的唯一建造入口，按种类计数。 */
+export class OsuNodeFactory {
+  private readonly counts: Record<OsuNodeKind, number> = { Sprite: 0, Graphics: 0, Text: 0, Container: 0 }
+
+  sprite(texture: Texture): Sprite {
+    this.counts.Sprite += 1
+    return new Sprite(texture)
+  }
+
+  graphics(): Graphics {
+    this.counts.Graphics += 1
+    return new Graphics()
+  }
+
+  text(options: TextOptions): Text {
+    this.counts.Text += 1
+    return new Text(options)
+  }
+
+  container(): Container {
+    this.counts.Container += 1
+    return new Container()
+  }
+
+  /** 调用时才分配：返回当前计数的副本。 */
+  created(): Record<OsuNodeKind, number> {
+    return { ...this.counts }
+  }
+}
+
+type HookWindow = { __owOsuFeedbackStats?: () => OsuFeedbackStatsSnapshot }
+
+/** 装钩子，返回成对的卸载函数（只在钩子仍是自己装的那个时才删）。非浏览器环境（node 单测无 window）什么也不做。 */
+export function installOsuFeedbackStatsHook(read: () => OsuFeedbackStatsSnapshot): () => void {
+  if (typeof window === 'undefined') return () => undefined
+  const w = window as unknown as HookWindow
+  w.__owOsuFeedbackStats = read
+  return () => {
+    if (w.__owOsuFeedbackStats === read) delete w.__owOsuFeedbackStats
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 17b S3：读数钩子 `window.__owOsuFeedback()`。端到端（`tests/17b-osu-play-feedback.spec.ts`）读每个物件的反馈状态：
+// 字段都是渲染器这一帧实际写进 Pixi 节点的值（画布像素），不是公式副本。形态照 `shared/failDropHook.ts`：渲染器构造时装、`dispose()` 按身份摘；
+// 读数在调用时才分配，渲染的逐帧路径不碰它。
+// ---------------------------------------------------------------------------------------------
+
+/** 一个在场的圆（含滑条头）。`kind`：内置外观（Argon 分层）或导入皮肤（旧版）；只有 Argon 才有的字段在旧版里为 0 / -1。 */
+export interface OsuCircleReading {
+  readonly index: number
+  readonly kind: 'argon' | 'legacy'
+  readonly sliderHead: boolean
+  /** 物件容器的位置（画布像素）：摇晃不动它（失败掉落才写它）。 */
+  readonly x: number
+  readonly y: number
+  /** 摇晃内层 `shakeBox.position.x`（画布像素）。 */
+  readonly shakeX: number
+  /** 圈体的整体透明度：Argon 是 `piece.alpha`，旧版是 `body.alpha`。 */
+  readonly alpha: number
+  /** Argon 的 kiai 精灵 alpha（`KiaiFlash`）；旧版为 0。 */
+  readonly kiaiAlpha: number
+  /** 圈未缩放时的整圈直径（画布像素）= 2 × 半径 × 画布缩放。 */
+  readonly diameterPx: number
+  /** Argon 边框的外径（画布像素，命中后随 `argonBorderSizeAt` 缩小）；旧版为 0。 */
+  readonly borderWidthPx: number
+  /** Argon 边框用的厚度档（0 起）；旧版为 -1。 */
+  readonly borderBank: number
+  readonly borderTint: number
+  readonly borderAlpha: number
+  readonly outerFillVisible: boolean
+  readonly outerFillAlpha: number
+  readonly outerGradientWidthPx: number
+  readonly outerGradientAlpha: number
+  readonly outerGradientTint: number
+  readonly numberAlpha: number
+  readonly flashAlpha: number
+  readonly approachVisible: boolean
+  readonly approachWidthPx: number
+  /** 物件容器、摇晃内层、（Argon 的）圈体容器三层的旋转之和与缩放之积：miss 不旋转不缩放（官方只有淡出），这里读到 0 与 1 才算数。 */
+  readonly rotation: number
+  readonly scaleX: number
+}
+
+export interface OsuSliderReading {
+  readonly index: number
+  /** 身体、其余部件两个摇晃内层的 x（画布像素）；球与跟随圈不在内层里，所以不摇。 */
+  readonly bodyShakeX: number
+  readonly partsShakeX: number
+  readonly bodyAlpha: number
+  /** 17f：内置滑条体淡入 / 淡出时整体透明度滤镜的 alpha；稳态（不经滤镜）与导入皮肤为 null。 */
+  readonly bodyFadeFilterAlpha: number | null
+  readonly ballVisible: boolean
+  readonly ballX: number
+  readonly ballY: number
+  readonly followVisible: boolean
+  /** 跟随圈直径 / 整圈直径（`2 × 半径 × 画布缩放`）。 */
+  readonly followScale: number
+  readonly followAlpha: number
+  readonly followBlend: string
+  readonly tailVisible: boolean
+  readonly tailAlpha: number
+  /** 17f：内置滑条球（Argon）的读数；导入皮肤的球（一张精灵）为 null。 */
+  readonly argonBall: ArgonBallReading | null
+  /** 17f：这一帧在场的折返箭头（Argon 与导入皮肤的都在，`kind` 区分）。 */
+  readonly arrows: readonly ArrowReading[]
+  /** 17f：这一帧画出来的 tick 圈（含判定后还在淡出的）。 */
+  readonly ticks: readonly OsuSliderTickReading[]
+}
+
+/** 17f：一个 tick 圈这一帧的读数。位置与尺寸是画布像素；`kind` = 内置（Argon 彩色环）或导入皮肤那一路（白色细环）。 */
+export interface OsuSliderTickReading {
+  kind: 'argon' | 'legacy'
+  x: number
+  y: number
+  alpha: number
+  /** 弹出 / 命中放大的缩放（0.5 → 1 → 命中 1.5 倍）。 */
+  scale: number
+  outerDiameterPx: number
+  borderPx: number
+  tint: number
+}
+
+export interface OsuSpinnerReading {
+  readonly index: number
+  readonly rpmText: string
+  readonly labelText: string
+  readonly rpmVisible: boolean
+  readonly rpmAlpha: number
+  readonly discAlpha: number
+  /** 17f：内置转盘（Argon）的读数；导入皮肤那一路（画旧三张图）为 null。 */
+  readonly argon: ArgonSpinnerReading | null
+}
+
+export interface OsuFollowPointReading {
+  readonly x: number
+  readonly y: number
+  readonly alpha: number
+  readonly rotationDeg: number
+  readonly widthPx: number
+  readonly heightPx: number
+  readonly blend: string
+}
+
+export interface OsuJudgementRingReading {
+  readonly x: number
+  readonly y: number
+  readonly alpha: number
+  readonly widthPx: number
+}
+
+/** 判定层的一条记录：`text`（文字，含命中的环爆）或 `dot`（滑条 tick miss 的圆点）。 */
+export interface OsuJudgementReading {
+  readonly kind: 'text' | 'dot'
+  /** `HitResult` 的数值。 */
+  readonly result: number
+  /** 判定时刻（谱面时间，ms）。 */
+  readonly hitMs: number
+  readonly text: string
+  readonly x: number
+  readonly y: number
+  /** 文字的 `scale.x`；圆点是 1（圆点的大小在 `sizePx` 里）。 */
+  readonly scale: number
+  readonly alpha: number
+  readonly rotation: number
+  /** 文字：实际字号（`fontSize × scale.x`，画布像素；不读 `Text.width`，那要量字体）；圆点：直径。 */
+  readonly sizePx: number
+  readonly tint: number
+  readonly rings: readonly OsuJudgementRingReading[]
+}
+
+export interface OsuFeedbackSnapshot {
+  /** 渲染器最近一次 `render` 收到的谱面时间。 */
+  readonly trackTimeMs: number
+  readonly canvasScale: number
+  readonly circles: readonly OsuCircleReading[]
+  readonly sliders: readonly OsuSliderReading[]
+  readonly spinners: readonly OsuSpinnerReading[]
+  readonly followPoints: readonly OsuFollowPointReading[]
+  readonly judgements: readonly OsuJudgementReading[]
+}
+
+type FeedbackHookWindow = { __owOsuFeedback?: () => OsuFeedbackSnapshot }
+
+/** 装读数钩子，返回成对的卸载函数（只在钩子仍是自己装的那个时才删）。非浏览器环境（node 单测无 window）什么也不做。 */
+export function installOsuFeedbackHook(read: () => OsuFeedbackSnapshot): () => void {
+  if (typeof window === 'undefined') return () => undefined
+  const w = window as unknown as FeedbackHookWindow
+  w.__owOsuFeedback = read
+  return () => {
+    if (w.__owOsuFeedback === read) delete w.__owOsuFeedback
+  }
+}

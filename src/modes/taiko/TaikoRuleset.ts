@@ -62,6 +62,10 @@ export interface TaikoInputEvent {
   readonly type: 'press' | 'release'
   readonly action: TaikoAction
   readonly timeMs: number
+  /** 25e：这次按下被 Single Tap 门拦下（渲染器的 `attachInput` 标的）。只通知（按键计数器要数），不判定、不发声；
+   *  录制与回放照样带着它——官方回放录制器与计数触发器直接加在 `KeyBindingContainer` 上、排在 `content` 里的拦截器之前
+   *  （`RulesetInputManager.cs:40-55`、`:174-184`，`TaikoModSingleTap.cs:56`），被拦下的按下照样录进回放、重放时照样计数。仅对 `press` 有意义。 */
+  readonly blocked?: true
 }
 
 function isCentreAction(action: TaikoAction): boolean {
@@ -242,7 +246,7 @@ export class TaikoRuleset implements ModeRuleset {
    */
   legacySwellClearSound = false
   /** 25e 段 0：输入事件监听器（视觉用）——见 `types.ts` `RulesetInputListener` 文档。 */
-  private inputListener: RulesetInputListener | null = null
+  private inputListener: RulesetInputListener<TaikoAction> | null = null
   /** `GameplaySampleTriggerSource` 的缓存游标（`src/audio/mostValidObject.ts`）——taiko 只有一个
    *  全局鼓面容器（`DrumSampleTriggerSource` 逐字对照,四个方向共用同一个 `HitObjectContainer`），
    *  不像 mania 每列一份。 */
@@ -518,6 +522,11 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   applyInput(input: TaikoInputEvent): void {
+    // 25e：被 Single Tap 拦下的按下——只通知，不判定、不发声、不推进被动判定（它对判定状态一个字节都不改，所以放在最前面）。
+    if (input.type === 'press' && input.blocked) {
+      this.inputListener?.({ type: 'press', action: input.action, timeMs: input.timeMs, blocked: true })
+      return
+    }
     this.sweepPassiveBefore(input.timeMs)
     if (input.type === 'release') {
       for (const obj of this.objects) {
@@ -665,7 +674,7 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
-  setInputListener(listener: RulesetInputListener | null): void {
+  setInputListener(listener: RulesetInputListener<TaikoAction> | null): void {
     this.inputListener = listener
   }
 
