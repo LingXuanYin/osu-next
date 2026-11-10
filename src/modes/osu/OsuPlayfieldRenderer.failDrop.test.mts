@@ -118,6 +118,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     Graphics, // 滑条体
     Sprite, // 尾
     Sprite, // 尾 overlay
+    Sprite, // 尾 kiai 闪（39m）
     Graphics, // ticks
     ...[0, 1, 2, 3].flatMap(() => [Sprite, Sprite, Sprite, Sprite]), // 折返箭头槽：胶囊、图标、边饰、导入箭头
     ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite]), // 圆 A、圆 B、滑条头圈
@@ -154,7 +155,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     ['osu-slider-body', 'circle', 'circle', 'circle', 'osu-slider-parts', 'osu-spinner'],
   )
   const [body, , , , parts, spinner] = layer.children as Container[]
-  // 17f：身体容器 = [身体内层, 部件内层]；部件内层 = [尾, 尾 overlay, ticks, 4 个折返箭头槽 × （Argon 根容器, 导入精灵）]；部件容器 = [导入球, Argon 球, 跟随圈]。
+  // 17f：身体容器 = [身体内层, 部件内层]；部件内层 = [尾, 尾 overlay, （39m）尾 kiai 闪, ticks, 4 个折返箭头槽 × （Argon 根容器, 导入精灵）]；部件容器 = [导入球, Argon 球, 跟随圈]。
   assert.equal(body!.children.length, 2)
   const bodyShake = body!.children[0] as Container
   assert.equal(bodyShake.children.length, 1)
@@ -162,7 +163,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   const partsShake = body!.children[1] as Container
   assert.deepEqual(
     partsShake.children.map((c) => c.constructor.name),
-    ['Sprite', 'Sprite', 'Graphics', ...[0, 1, 2, 3].flatMap(() => ['Container', 'Sprite'])],
+    ['Sprite', 'Sprite', 'Sprite', 'Graphics', ...[0, 1, 2, 3].flatMap(() => ['Container', 'Sprite'])], // 39m：尾 overlay 之后多一个尾的 kiai 闪
   )
   assert.deepEqual(
     parts!.children.map((c) => c.constructor.name),

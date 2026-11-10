@@ -84,3 +84,23 @@ test('D37：显示尺寸正好 160 不裁、161 才裁（`<=` 边界，两份实
   assert.strictEqual(out.frame.width, 160)
   assert.strictEqual(out.frame.x, 0.5, '居中裁切：(161 - 160) / 2')
 })
+
+// 39m：跟随点的上限是 (2 × OBJECT_RADIUS, OBJECT_RADIUS) = (64, 32)，宽高上限不同（官方 `WithMaximumSize(Vector2)`，`LegacySkinExtensions.cs:112-133`）：
+// 任一方向超限才裁，超限的方向各自按自己的上限居中裁、没超的方向保持原样；`ScaleAdjust` 照乘。
+test('39m：分别给宽、高上限时按方向各自居中裁（官方 WithMaximumSize(Vector2) 的字面推演）', () => {
+  // 128 × 64、scale 1、上限 (64, 32)：宽 128 → 64，高 64 → 32；frame 居中：x = 64 − 32 = 32，y = 32 − 16 = 16，64 × 32
+  const a = cropTextureToMaxDisplaySize(makeTexture(128, 64), 1, 64, 32)
+  assert.deepEqual([a.frame.x, a.frame.y, a.frame.width, a.frame.height], [32, 16, 64, 32])
+  // 只有高超限：80 × 40、上限 (64, 32)，宽 80 > 64 也超限；改成 60 × 40：宽不超，高 40 → 32，宽保持 60
+  const b = cropTextureToMaxDisplaySize(makeTexture(60, 40), 1, 64, 32)
+  assert.deepEqual([b.frame.x, b.frame.y, b.frame.width, b.frame.height], [0, 4, 60, 32])
+  // @2x：256 × 128 的显示尺寸 128 × 64，上限 (64, 32) 乘 ScaleAdjust 2 = 原生 (128, 64)：x = 128 − 64 = 64，y = 64 − 32 = 32
+  const c = cropTextureToMaxDisplaySize(makeTexture(256, 128), 2, 64, 32)
+  assert.deepEqual([c.frame.x, c.frame.y, c.frame.width, c.frame.height], [64, 32, 128, 64])
+  // 都不超限：原样返回同一个对象
+  const d = makeTexture(64, 32)
+  assert.strictEqual(cropTextureToMaxDisplaySize(d, 1, 64, 32), d)
+  // 只给一个上限时宽高同值（既有调用方式不变）
+  const e = cropTextureToMaxDisplaySize(makeTexture(300, 200), 1, 160)
+  assert.deepEqual([e.frame.x, e.frame.y, e.frame.width, e.frame.height], [70, 20, 160, 160])
+})
