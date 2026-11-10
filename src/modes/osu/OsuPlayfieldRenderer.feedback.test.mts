@@ -315,9 +315,9 @@ test('摇晃（滑条头被拒）：头圈按 8 × Scale 摇；滑条主体与�
     renderer.render(ruleset, tMs)
     const headContainer = circleContainerAt(layer, headTarget)
     assertClose(shakeBoxOf(headContainer).position.x, headOsu * s, `t=${tMs} 头圈 shakeBox.x`, 1e-6)
-    assertClose(shakeBoxOf(bodyContainer).position.x, bodyOsu * s, `t=${tMs} 滑条主体内层 x`, 1e-6)
-    // 17b S2b：部件容器 = [摇晃内层, 球, 跟随圈]（球与跟随圈在摇晃内层外面），所以取第 0 个孩子。
-    assertClose((partsContainer.children[0] as Container).position.x, bodyOsu * s, `t=${tMs} 滑条其余部件内层 x`, 1e-6)
+    // 17f：身体容器 = [身体内层, 部件内层]（尾、tick、折返箭头与身体同在最底的容器里，球与跟随圈在部件容器里、摇晃内层外面）。
+    assertClose((bodyContainer.children[0] as Container).position.x, bodyOsu * s, `t=${tMs} 滑条主体内层 x`, 1e-6)
+    assertClose((bodyContainer.children[1] as Container).position.x, bodyOsu * s, `t=${tMs} 滑条其余部件内层 x`, 1e-6)
     assert.equal(bodyContainer.position.x, 0, '滑条主体的物件容器不动')
     assert.equal(partsContainer.position.x, 0, '滑条其余部件的物件容器不动')
     assert.equal(headContainer.position.x, headTarget.x, '头圈的物件容器不动')
@@ -895,18 +895,51 @@ function worldX(node: Container | Sprite | Text): number {
   return x
 }
 
-/** 滑条的两个逐物件容器：`bodyContainer`（身体）与 `partsContainer`（= [摇晃内层, 球, 跟随圈]；摇晃内层 = [ticks, tail, tailOverlay, arrow, missArrow]）。 */
-function sliderPartsOf(stage: Container): { partsContainer: Container; partsShake: Container; ticks: Container; tail: Sprite; tailOverlay: Sprite; arrow: Sprite; missArrow: Sprite; ball: Sprite; follow: Sprite } {
+/**
+ * 滑条的两个逐物件容器（17f 后的层序）：
+ *   `bodyContainer` = [`bodyShake`(身体), `partsShake`(尾, 尾 overlay, ticks, 折返箭头槽 × 4（每槽 Argon 根容器 + 导入皮肤精灵）)]；
+ *   `partsContainer` = [导入皮肤的球（精灵）, Argon 球（根容器）, 跟随圈]。
+ * `ball` 取当前在场的那个球（内置是 Argon 根容器，导入皮肤是精灵）。
+ */
+function sliderPartsOf(stage: Container): {
+  bodyContainer: Container
+  partsContainer: Container
+  partsShake: Container
+  ticks: Container
+  tail: Sprite
+  tailOverlay: Sprite
+  slots: Array<{ root: Container; legacy: Sprite }>
+  ball: Container
+  legacyBall: Sprite
+  argonBall: Container
+  follow: Sprite
+} {
   const layer = layerNamed(stage, 'osu-objects')
+  const bodyContainer = layerNamed(layer, 'osu-slider-body')
   const partsContainer = layerNamed(layer, 'osu-slider-parts')
   assert.deepEqual(
-    partsContainer.children.map((c) => c.constructor.name),
-    ['Container', 'Sprite', 'Sprite'],
-    '部件容器 = [摇晃内层, 球, 跟随圈]',
+    bodyContainer.children.map((c) => c.constructor.name),
+    ['Container', 'Container'],
+    '身体容器 = [身体内层, 部件内层]',
   )
-  const partsShake = partsContainer.children[0] as Container
-  const [ticks, tail, tailOverlay, arrow, missArrow] = partsShake.children as [Container, Sprite, Sprite, Sprite, Sprite]
-  return { partsContainer, partsShake, ticks, tail, tailOverlay, arrow, missArrow, ball: partsContainer.children[1] as Sprite, follow: partsContainer.children[2] as Sprite }
+  assert.deepEqual(
+    partsContainer.children.map((c) => c.constructor.name),
+    ['Sprite', 'Container', 'Sprite'],
+    '部件容器 = [球（导入）, 球（Argon）, 跟随圈]',
+  )
+  const partsShake = bodyContainer.children[1] as Container
+  const [tail, tailOverlay, ticks, ...slotNodes] = partsShake.children as [Sprite, Sprite, Container, ...Array<Container | Sprite>]
+  assert.equal(slotNodes.length, 8, '部件内层 = 尾、尾 overlay、ticks + 4 个箭头槽 × （Argon 根容器，导入精灵）')
+  const slots: Array<{ root: Container; legacy: Sprite }> = []
+  for (let i = 0; i < slotNodes.length; i += 2) slots.push({ root: slotNodes[i] as Container, legacy: slotNodes[i + 1] as Sprite })
+  const legacyBall = partsContainer.children[0] as Sprite
+  const argonBall = partsContainer.children[1] as Container
+  return { bodyContainer, partsContainer, partsShake, ticks, tail, tailOverlay, slots, ball: argonBall.visible ? argonBall : legacyBall, legacyBall, argonBall, follow: partsContainer.children[2] as Sprite }
+}
+
+/** 当前在场（可见）的折返箭头槽（Argon 根容器可见，或导入皮肤精灵可见）。 */
+function visibleArrowSlots(parts: ReturnType<typeof sliderPartsOf>): Array<{ root: Container; legacy: Sprite }> {
+  return parts.slots.filter((slot) => slot.root.visible || slot.legacy.visible)
 }
 
 function visibilityHook(): { objects: Array<{ kind: string; alpha: number; tickAlphas?: number[] }> } {
@@ -1003,37 +1036,43 @@ test('miss（滑条）：头、尾、tick、折返、身体各自原地淡出（
     assert.equal(parts.tail.visible, false, `内置：尾 ${dt} ms 时不画圆`)
     assert.equal(parts.tailOverlay.visible, false, `内置：尾 ${dt} ms 时不画 overlay`)
   }
-  // tick 与折返：每个 tick / 折返圈各一项（尾不在里面），miss 后各自淡出；淡完（alpha 0）的不再画。期望数组按各自的判定时刻整个算出来。
+  // tick：每个 tick 圈一项（折返画成箭头、尾不画圆，都不在里面），miss 后 150 ms OutQuint 淡出；淡完（alpha 0）的不再画。期望数组按各自的判定时刻整个算出来。
+  // 17f：折返不再画圈（Argon 的折返只有箭头，下面单独核）；tick 的出现 150 ms 淡入早在判定之前走完，所以未判定的 tick 是 1。
   const ringsOf = (tMs: number): number[] => {
     const out: number[] = []
     for (const n of s.nested) {
-      if (n.kind === 'tail') continue
+      if (n.kind !== 'tick') continue
       const dt = tMs - n.judgedAtMs!
-      const fade = n.kind === 'tick' ? 1 - outQuint(dt / 150) : 1 - clamp01(dt / missFadeOfRepeat)
+      const fade = 1 - outQuint(dt / 150)
       if (dt >= 0 && fade <= 0) continue
-      out.push(dt < 0 ? 1 : fade)
+      out.push(dt < 0 ? tickEntrance(n.time, tMs) : fade)
     }
     return out
+  }
+  // 未判定的 tick 在淡入里（出现 = StartTime − [(StartTime − 本段起点) / 2 + offset]，首段 offset = 0.66 × P，其后 200；淡入 150 ms 线性）。
+  const tickEntrance = (tickTime: number, tMs: number): number => {
+    const spanIndex = Math.floor((tickTime - s.startTime) / spanMs)
+    const preempt = (tickTime - (s.startTime + spanIndex * spanMs)) / 2 + (spanIndex > 0 ? 200 : 0.66 * s.preemptMs)
+    return clamp01((tMs - (tickTime - preempt)) / 150)
   }
   for (const tMs of [tick.judgedAtMs!, tick.judgedAtMs! + 75, tick.judgedAtMs! + 150, repeat.judgedAtMs!, repeat.judgedAtMs! + 150, repeat.judgedAtMs! + 300]) {
     renderer.render(ruleset, tMs)
     const slider = visibilityHook().objects.find((o) => o.kind === 'slider')!
     const want = ringsOf(tMs)
-    assert.equal(slider.tickAlphas!.length, want.length, `t=${tMs} 的 tick / 折返圈个数`)
+    assert.equal(slider.tickAlphas!.length, want.length, `t=${tMs} 的 tick 圈个数`)
     for (let i = 0; i < want.length; i++) assertClose(slider.tickAlphas![i]!, want[i]!, `t=${tMs} 第 ${i} 个圈的 alpha`, 1e-9)
   }
-  // 折返的箭头：原地淡出（`missArrow`），位置是折返点。
+  // 折返的箭头：原地淡出（整个折返物件 `FadeOut(min(300, 一段))` 线性，`DrawableSliderRepeat.cs:96,106-108`），位置是折返点，淡完之后不再画。
   for (const dt of [0, 150]) {
     renderer.render(ruleset, repeat.judgedAtMs! + dt)
     const parts = sliderPartsOf(stage)
     const at = transform.toCanvas(repeat.x, repeat.y)
-    assert.equal(parts.missArrow.visible, true)
-    assertClose(parts.missArrow.alpha, 1 - dt / missFadeOfRepeat, `折返 miss 后 ${dt} ms 的箭头 alpha`, 1e-9)
-    assertClose(parts.missArrow.position.x, at.x, '箭头在折返点', 1e-6)
-    assertClose(parts.missArrow.position.y, at.y, '箭头在折返点', 1e-6)
+    const arrow = visibleArrowSlots(parts).find((slot) => Math.abs(slot.root.position.x - at.x) < 1e-6 && Math.abs(slot.root.position.y - at.y) < 1e-6)
+    assert.ok(arrow, `折返 miss 后 ${dt} ms：箭头在折返点上`)
+    assertClose(arrow.root.alpha, 1 - dt / missFadeOfRepeat, `折返 miss 后 ${dt} ms 的箭头 alpha`, 1e-9)
   }
   renderer.render(ruleset, repeat.judgedAtMs! + missFadeOfRepeat)
-  assert.equal(sliderPartsOf(stage).missArrow.visible, false, '淡完之后隐藏')
+  assert.equal(visibleArrowSlots(sliderPartsOf(stage)).length, 0, '淡完之后隐藏')
 
   // 身体：结束后 240 ms 线性淡出（命中、miss 一样，`DrawableSlider.cs:351-355`）。
   for (const dt of [0, 120, 240]) {
@@ -1160,7 +1199,7 @@ test('滑条尾（内置）：尾没判定的整个窗口里也什么都不画�
   }
   // 折返箭头：滑条进行中、还有没判定的折返时，箭头在下一个折返点（内置、导入一样）。
   renderer.render(ruleset, 1200)
-  assert.equal(sliderPartsOf(stage).arrow.visible, true, '折返箭头照旧')
+  assert.ok(visibleArrowSlots(sliderPartsOf(stage)).length >= 1, '折返箭头在场（Argon）')
   assert.equal(sliderPartsOf(stage).ball.visible, true, '滑条球照旧')
 })
 

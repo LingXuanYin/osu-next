@@ -1,6 +1,6 @@
 # 17f：osu 内置转盘照 Argon（盘、环弧、进度弧、刻度与完成态）（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：17b（同一个文件 `src/modes/osu/OsuPlayfieldRenderer.ts`）。与 39f（旧版皮肤转盘）同一个渲染函数，串行。**性质**：观感 parity（内置外观）。**起因**：DEBTS **D406**（2026-10-30 leader 写 17b S2 brief 时查出）。
 
@@ -44,7 +44,7 @@
 **Current behavior:**
 - 内置转盘只有三张自绘图（glow、ring、disc），盘按累积角度转，没有 Argon 的环弧、进度弧、刻度与完成态。
 - 集成分支已有纯函数 `argonSpinnerGeometry(complete)`（环弧弧长 0.31 / 0.50、内径 0.02 / 0.044、进度弧背景透明度的目标值），有单测，没有产品调用方。
-- `lane/17b`（tip `e2e20853`，未并入集成分支）给渲染器接了转盘的 Argon RPM 读数；该分支对 `OsuPlayfieldRenderer` 改动很大。
+- `lane/17b`（tip `ef4693c4`，未并入集成分支）给渲染器接了转盘的 Argon RPM 读数；该分支对 `OsuPlayfieldRenderer` 改动很大。
 - 内置转盘没有官方 `ArgonSpinner` 的 bonus 读数（`bonusCounter`）：整圈数变化时不显示任何 bonus 分。转盘状态里已有整圈数（`completedFullSpins`）与它最近一次变化的时刻（`lastFullSpinChangeMs`）。
 - 导入皮肤的转盘（新式 / 旧式选择与绘制）与本票同改转盘绘制函数。
 - 内置的滑条体是整条单色（连击色）的圆头粗线，没有边框与暗部；滑条球是白色径向渐变圆加白环，不吃连击色，没有方向标记与出现 / 消失动画；折返箭头是一个朝向路径切线方向的白色实心三角；滑条 tick 是白色细环。各项与 Argon 的差别见 Desired behavior 第 7–10 条。
@@ -134,3 +134,5 @@
 注：界面的活用 impeccable（所有者规则）
 
 承接 DEBTS：D406（含 bonus 读数、其余 Argon osu 部件的外观差别）
+
+- 2026-11-10 leader 关票：并入集成分支 `c8f70983`。osu 内置 Argon 转盘（盘、25 刻度、环弧、进度弧、中心环、完成闪与 Hit 1.2 / Miss 0.8、bonus 读数与 MAX）与滑条体、滑条球、折返箭头、tick，滑条共用时序与层序。17f spec --gpu --repeat-each 3 18/18；池化、17b、39b 回归 --gpu 全绿；check 6881/6881。收尾时把原实现方为软件渲染放宽的阈值全部改回原值（--gpu 实测样本 186、过渡 13 帧），E5 头盖箭头判据改读头左侧 −14（右侧会读到滑条球），并在副本里把箭头挪到头之上验证会红。

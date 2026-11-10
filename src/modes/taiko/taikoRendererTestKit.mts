@@ -86,6 +86,8 @@ const canvasContextStub = new Proxy(
   {
     get: (_t, prop) => {
       if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => ({ addColorStop() {} })
+      // 17f：Pixi 的 `GlProgram` 构造（任何 `Filter`，如 osu 滑条体淡入用的 `AlphaFilter`）要读 `getShaderPrecisionFormat(...).precision`；桩给「高精度」。
+      if (prop === 'getShaderPrecisionFormat') return () => ({ precision: 23, rangeMin: 127, rangeMax: 127 })
       if (prop === 'getImageData') {
         return (_x: number, _y: number, w: number, h: number) => {
           greyscaleReads.count++

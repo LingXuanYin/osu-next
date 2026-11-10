@@ -8,11 +8,17 @@
   // 整行灰底、中间斜切色块、白色粗体字、悬停时两侧渐变光。三个角色色的令牌在 `src/app.css`，取值与官方 hex 写在那边。
   // 对比度的判据与取值见 `src/app.css` 的按钮令牌注释。
   //
+  // 三角纹（43n，D297；官方 `DialogButton.cs:147-153`）：斜切色块里铺一层 `Triangles`（v1）：`TriangleScale = 4`、`ColourDark = Gray(0.88)`、`ColourLight` 缺省白，
+  // 整层乘按钮色（官方的 `ColourContainer.Colour`），所以三角形是按钮色的 0.88–1.0 倍；`Shear = -SHEAR` 抵消色块的斜切，三角形保持直立。
+  // 色块本身是 `::after`（伪元素装不下子元素，46j 的用例也在读它的计算样式），所以三角纹放在一个与它同几何的真元素 `.tri-block` 里，宽度规则一并镜像。
+  //
   // 焦点（裁定 g）：按钮可以 Tab 聚焦，焦点环用全局 `:focus-visible`（46a 的约定，`app.css`）。选中与焦点只有一个值：
   // 方向键、悬停改了选中，焦点跟过去（`$effect`）；Tab 进入某个按钮，选中改成它（`onfocus`）。
+  import type { Snippet } from 'svelte'
   import { fade } from 'svelte/transition'
   import { quadIn } from 'svelte/easing'
   import type { MenuButtonId, MenuButtonSpec } from './gameplayMenu.ts'
+  import Triangles from '../shell/Triangles.svelte'
 
   interface Props {
     rootTestId: string
@@ -25,10 +31,15 @@
     accuracyText: string
     onSelect: (index: number) => void
     onActivate: (id: MenuButtonId) => void
+    /** 盖在遮罩上、贴着视口底部的附加内容（失败层的保存成绩横栏，官方 `FailOverlay.cs:29-56` 往基类里 `Add` 的那个容器）。跟着遮罩一起淡入淡出。 */
+    footer?: Snippet
   }
 
-  let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate }: Props =
+  let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, footer }: Props =
     $props()
+
+  /** 按钮行的宽（`bind:clientWidth`，只在尺寸变时更新）：三角纹的数量按色块的面积算，色块闲置时宽 = 行宽的 0.8。 */
+  let rowWidth = $state(0)
 
   /** 各按钮的 DOM 节点，下标与 `buttons` 相同。焦点跟随选中时用。 */
   const buttonEls: (HTMLButtonElement | undefined)[] = []
@@ -45,7 +56,7 @@
 <div class="game-menu" data-testid={rootTestId} transition:fade|global={{ duration: 200, easing: quadIn }}>
   <div class="panel">
     <h2>{title}</h2>
-    <div class="buttons">
+    <div class="buttons" bind:clientWidth={rowWidth}>
       {#each buttons as button, index (button.id)}
         <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。`onclick` 任何点击都触发一次（读屏软件与程序发出的点击也算）。
              键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。 -->
@@ -59,7 +70,21 @@
           onfocus={() => onSelect(index)}
           onmousedown={(event) => event.preventDefault()}
           onmousemove={() => onSelect(index)}
-          onclick={() => onActivate(button.id)}><span class="label">{button.label}</span></button
+          onclick={() => onActivate(button.id)}
+          ><span class="tri-block" aria-hidden="true"
+            ><span class="unshear"
+              ><Triangles
+                variant="v1"
+                width={rowWidth * 0.8}
+                height={70}
+                seed={index + 1}
+                triangleScale={4}
+                clampAxes="y"
+                colourDark="rgb(from currentColor calc(r * 0.88) calc(g * 0.88) calc(b * 0.88))"
+                colourLight="currentColor"
+              /></span
+            ></span
+          ><span class="label">{button.label}</span></button
         >
       {/each}
     </div>
@@ -69,6 +94,7 @@
       <p>准确率 <strong data-testid="{infoTestPrefix}-accuracy">{accuracyText}</strong></p>
     </div>
   </div>
+  {@render footer?.()}
 </div>
 
 <style>
@@ -169,6 +195,28 @@
     transition: width 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  /* 三角纹的载体：与上面的 `::after` 同一块几何（左 50%、宽 0.8、斜切），盖在它上面（`z-index: 1`，高于 `::after` 的自动层；
+     `.label` 也是 1 且在 DOM 里靠后，所以字仍在最上）。`overflow: hidden` 沿斜切后的平行四边形裁剪（官方两层 Masking，DialogButton.cs:112-146）。 */
+  .tri-block {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 80%;
+    overflow: hidden;
+    z-index: 1;
+    transform: translateX(-50%) skewX(-11.31deg);
+    pointer-events: none;
+    transition: width 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* 官方 `Shear = -OsuGame.SHEAR`：与色块的斜切方向相反、同一个角度，三角形回到直立。 */
+  .unshear {
+    position: absolute;
+    inset: 0;
+    transform: skewX(11.31deg);
+  }
+
   /* 焦点环：全局 `:focus-visible` 的环向外画 2 px（`outline-offset: 2px`，app.css）。按钮挨着排、行与行之间没有间距，
      中间按钮的下沿环会落进下一个按钮的盒子里，被它盖住（b2 视觉循环第 1 轮，键盘选中「重试」时底边看不见）。
      改成内嵌（`outline-offset: -2px`，同 SongSelect 的 `.ss-options-action:focus-visible`），环整圈画在本按钮里。颜色、粗细不变。 */
@@ -184,7 +232,9 @@
   }
 
   .menu-button:hover::after,
-  .menu-button.selected::after {
+  .menu-button.selected::after,
+  .menu-button:hover .tri-block,
+  .menu-button.selected .tri-block {
     width: 90%;
     transition-duration: 300ms;
   }
@@ -196,7 +246,8 @@
   }
 
   /* 按下：官方 hover_width × 0.98，OutQuad，800 ms（DialogButton.cs:251）。放在悬停规则之后，同特异性下覆盖它。 */
-  .menu-button:active::after {
+  .menu-button:active::after,
+  .menu-button:active .tri-block {
     width: 88.2%;
     transition-duration: 800ms;
   }
