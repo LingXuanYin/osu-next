@@ -34,7 +34,7 @@ function readStage(): LegacyStageReading {
 }
 
 /** 4K：x=64 落在列 0，x=192 落在列 1，x=320 落在列 2，x=448 落在列 3。缺省只有一个远在 5000 的单点（不干扰逐帧读数）。 */
-function emptyRuleset(hitObjectLines = '64,192,5000,1,0,0:0:0:0:'): ManiaRuleset {
+function emptyRuleset(hitObjectLines = '64,192,5000,1,0,0:0:0:0:', circleSize = 4): ManiaRuleset {
   const text = `osu file format v14
 
 [General]
@@ -42,7 +42,7 @@ Mode: 3
 
 [Difficulty]
 HPDrainRate:5
-CircleSize:4
+CircleSize:${circleSize}
 OverallDifficulty:5
 ApproachRate:5
 SliderMultiplier:1.4
@@ -75,7 +75,7 @@ async function setupSkin(
   t: TestContext,
   files: Record<string, Uint8Array>,
   maniaIni = '[Mania]\nKeys: 4\n',
-  opts: { readonly version?: string; readonly objects?: string } = {},
+  opts: { readonly version?: string; readonly objects?: string; readonly circleSize?: number } = {},
 ): Promise<Rig> {
   const kit = installManiaStubs(t)
   // 判定字（谱面里有命中时渲染器会画）读 CSS 令牌：Node 里没有 `getComputedStyle`，补一个什么令牌都答空串的。
@@ -93,7 +93,7 @@ async function setupSkin(
   kit.onCleanup(() => renderer.dispose())
   const wall = { now: 5000 }
   renderer.setWallClockSource(() => wall.now)
-  const ruleset = emptyRuleset(opts.objects)
+  const ruleset = emptyRuleset(opts.objects, opts.circleSize)
   renderer.render(ruleset, 1000)
   await settleTextures()
   renderer.render(ruleset, 1000)
@@ -756,4 +756,64 @@ test('长条光：缺图画自绘替身（已知偏离），时序与加色相�
   assert.equal(l.additive, true)
   assert.ok(close(l.width, 96 * GS, 1e-6), `宽=${l.width}`)
   assert.ok(close(l.alpha, 1, 1e-9))
+})
+
+// ---- 双舞台 ----
+// 12 列 = 两个舞台各 6 列（官方 `ManiaBeatmapConverter.cs:67-72`：列数超过 MAX_STAGE_KEYS（10）时对半拆）。每个舞台各有自己的舞台边、判定线、舞台前景，键位区与打击光按全局列号落在各自的舞台里。
+// 手算：皮肤写死 6 列各宽 48，每个舞台宽 288；两个舞台之间的间距 60 是渲染器自己的版式常量（不是旧版组件的内容），总宽 288 + 60 + 288 = 636，
+// 起点 (1024 − 636) / 2 = 194，所以舞台 0 是 194..482，舞台 1 是 542..830（逻辑单位）。
+const DUAL_INI = '[Mania]\nKeys: 6\nColumnWidth: 48,48,48,48,48,48\n'
+/** 12K 里 x=405 落在列 9（舞台 1 的第四列，局部下标 3）。 */
+const DUAL_TAP_COL9_AT_1000 = '405,192,1000,1,0,0:0:0:0:'
+
+test('双舞台：舞台边、判定线 hint 与线、舞台前景各画两份，各自落在自己的舞台上', async (t) => {
+  const { renderer, ruleset } = await setupSkin(
+    t,
+    { 'mania-stage-left.png': fakePng(20, 100), 'mania-stage-right.png': fakePng(30, 200), 'mania-stage-hint.png': fakePng(100, 20), 'mania-stage-bottom.png': fakePng(60, 40) },
+    DUAL_INI,
+    { circleSize: 12 },
+  )
+  renderer.render(ruleset, 1000)
+  const stage = readStage()
+  const edge = (s: number, side: 'left' | 'right') => stage.edges.find((e) => e.stage === s && e.side === side)!
+  // 舞台 0：左图 x = 194 + 0.05 − 20，右图 x = 482 − 0.05；舞台 1：左图 x = 542 + 0.05 − 20，右图 x = 830 − 0.05。
+  assert.ok(close(edge(0, 'left').x, px(174.05), 1e-6), `舞台 0 左图 x=${edge(0, 'left').x}`)
+  assert.ok(close(edge(0, 'right').x, px(481.95), 1e-6), `舞台 0 右图 x=${edge(0, 'right').x}`)
+  assert.ok(close(edge(1, 'left').x, px(522.05), 1e-6), `舞台 1 左图 x=${edge(1, 'left').x}`)
+  assert.ok(close(edge(1, 'right').x, px(829.95), 1e-6), `舞台 1 右图 x=${edge(1, 'right').x}`)
+  for (const e of stage.edges) assert.equal(e.visible, true, `舞台 ${e.stage} ${e.side} 应当可见`)
+  // hint 图中心：舞台 0 是 (194 + 482) / 2 = 338，舞台 1 是 (542 + 830) / 2 = 686；宽都是 288；线的左缘是舞台左缘。
+  for (const [s, centre, left] of [[0, 338, 194], [1, 686, 542]] as const) {
+    const target = stage.hitTarget.find((h) => h.stage === s)!
+    assert.equal(target.hint.visible, true, `舞台 ${s} hint`)
+    assert.ok(close(target.hint.x, px(centre), 1e-6), `舞台 ${s} hint 中心 x=${target.hint.x}`)
+    assert.ok(close(target.hint.width, 288 * GS, 1e-6), `舞台 ${s} hint 宽=${target.hint.width}`)
+    assert.ok(close(target.line.x, px(left), 1e-6), `舞台 ${s} 线左缘 x=${target.line.x}`)
+    assert.ok(close(target.line.width, 288 * GS, 1e-6), `舞台 ${s} 线宽=${target.line.width}`)
+  }
+  // 舞台前景水平居中于各自的舞台。
+  assert.ok(close(stage.foreground.find((f) => f.stage === 0)!.x, px(338), 1e-6), '舞台 0 前景居中')
+  assert.ok(close(stage.foreground.find((f) => f.stage === 1)!.x, px(686), 1e-6), '舞台 1 前景居中')
+  assert.equal(stage.foreground.find((f) => f.stage === 1)!.visible, true)
+})
+
+test('双舞台：键位区 12 条各在自己的列上；舞台 1 的列 9 命中后打击光中心在这一列的中心', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { ...KEY_FILES, 'lightingN.png': fakePng(60, 40) }, DUAL_INI, { circleSize: 12, objects: DUAL_TAP_COL9_AT_1000 })
+  renderer.render(ruleset, 1000)
+  const strips = readKeyArea().strips
+  assert.equal(strips.length, 12)
+  // 列 c 的中心：舞台 0 是 194 + 48c + 24，舞台 1 是 542 + 48(c − 6) + 24。
+  const centreOf = (c: number): number => (c < 6 ? 194 + 48 * c + 24 : 542 + 48 * (c - 6) + 24)
+  for (let c = 0; c < 12; c++) {
+    const strip = strips.find((k) => k.column === c)!
+    assert.ok(close(strip.x, px(centreOf(c)), 1e-6), `列 ${c} 键图中心 x=${strip.x}，应为 ${px(centreOf(c))}`)
+    assert.ok(close(strip.y, py(768), 1e-6), `列 ${c} 键图贴舞台底`)
+  }
+  pressAt(ruleset, 9, 1000)
+  renderer.render(ruleset, 1040)
+  const shown = shownExplosions()
+  assert.equal(shown.length, 1)
+  assert.equal(shown[0]!.column, 9)
+  assert.ok(close(shown[0]!.x, px(710), 1e-6), `列 9 打击光中心 x=${shown[0]!.x}（舞台 1 局部下标 3：542 + 3 × 48 + 24 = 710）`)
+  assert.ok(close(shown[0]!.y, py(643.2), 1e-6), `打击光中心在判定线上 y=${shown[0]!.y}`)
 })
