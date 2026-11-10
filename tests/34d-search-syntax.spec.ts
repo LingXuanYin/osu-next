@@ -79,10 +79,17 @@ test('star>2 star<4：两个条件合成区间 (2, 4)，两端都开；区间外
   await search(page, 'star>2 star<4')
   await expect(page.getByTestId('search-match-count')).toHaveText(`${expected.length} 个匹配`)
 
-  // 多个集合时不自动展开：每个集合点一次展开（同一集合只点一次，再点会收起）。
+  // 多个集合时不自动展开：逐个集合点开、当场读它里面留下的难度（同一时刻只有一个集合展开，官方 `ExpandedBeatmapSet` 只有一个，
+  // 点开下一个就收起上一个）。每个集合里没留下的难度读不到：
+  // 难度行只有「展开的集合」里才有，读到某个版本为 0 行说明它被筛掉了。
   const titles = [...new Set(expected.map((version) => setOfVersion(version).title))]
-  for (const title of titles) await expandSet(page, title)
-  for (const version of expected) await expect(difficultyRow(page, version)).toBeVisible()
+  for (const title of titles) {
+    await expandSet(page, title)
+    const here = setOfVersion(expected.find((version) => setOfVersion(version).title === title)!)
+    for (const { version } of here.diffs) {
+      await expect(difficultyRow(page, version), `${version} 在区间 (2, 4) ${expected.includes(version) ? '之内应显示' : '之外应不显示'}`).toHaveCount(expected.includes(version) ? 1 : 0)
+    }
+  }
 
   // 拔线：D200 合成改回「后一个覆盖前一个」（`updateNumericRange` 的调用处每次新建区间，即单测的 u2）
   //   ⇒ 只剩 `star<4`，2 星以下的难度也留下，计数变大，第一条断言红。
@@ -113,7 +120,7 @@ function nubOf(page: Page, bound: 'lower' | 'upper') {
 
 /** 端点移动有 250 ms 的缓动（官方 `ShearedSliderBar.cs:202`）：量位置之前等页面上的动画走完。 */
 async function animationsDone(page: Page): Promise<void> {
-  await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))))
+  await page.getByTestId('star-range').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined))))
 }
 
 /** 真实指针：按在端点中心、拖到「该端点行程的 `fraction`」处再松开（行程 = 轨道宽 − 一个端点宽，与官方 `RangePadding` 同一口径；超出 0–1 的部分指针还在继续动，值被夹住）。 */

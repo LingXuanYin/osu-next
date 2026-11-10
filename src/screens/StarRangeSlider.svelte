@@ -198,6 +198,10 @@
     touch-action: none;
   }
 
+  .ss-star-range.is-disabled .ss-star-range-track {
+    cursor: not-allowed;
+  }
+
   .ss-star-range-shape {
     position: absolute;
     inset: 0;
@@ -271,13 +275,15 @@
     transform: skewX(var(--ss-filter-skew));
     transform-origin: right top;
     box-shadow: 0 calc(var(--ss-u) * 2) calc(var(--ss-u) * 6) hsl(0 0% 0% / 0.3);
-    transition: filter 200ms var(--ease-out-quint);
+    transition: filter 800ms var(--ease-out-quint);
   }
 
-  /* 悬停 / 拖动时亮一点（官方 `Glowing`，`GlowingAccentColour = 底色.Lighten(0.1)`，`DifficultyRangeSlider.cs:176`；`ShearedSliderBar.cs:151-153`）。 */
+  /* 悬停 / 拖动时亮一点（官方 `Glowing`，`GlowingAccentColour = 底色.Lighten(0.1)`，`DifficultyRangeSlider.cs:176`；`ShearedSliderBar.cs:151-153`）。
+   * 时序同官方 `ShearedNub.updateDisplay`（`ShearedNub.cs:196-212`）：40 ms 提亮、800 ms OutQuint 回落（设置页滑块 `SettingsScreen.svelte` 的 nub 同一做法）。 */
   .ss-star-range-nub:hover .ss-star-range-nub-shape,
   .ss-star-range-track.is-dragging .ss-star-range-nub-shape {
     filter: brightness(1.12);
+    transition-duration: 40ms;
   }
 
   .ss-star-range-nub-text {
