@@ -464,7 +464,7 @@ export class OsuRuleset implements ModeRuleset {
   /** 39f 段 A：转盘音的皮肤开关（`spinnerFrequencyModulate`，缺省 true，见下方访问器）。 */
   private spinnerFrequencyModulateOption = true
   /** 25e 段 0：输入事件监听器（视觉与按键计数用）——见 `types.ts` `RulesetInputListener` 文档。 */
-  private inputListener: RulesetInputListener | null = null
+  private inputListener: RulesetInputListener<OsuTrackedAction | undefined> | null = null
   /** 17b S1 裁定 1c：谱面控制点（`loadBeatmap` 写入，`dispose` 清空）。只读，供 kiai 与拍点（17b S2 渲染器）使用。 */
   private beatmapControlPoints: ControlPointInfo | null = null
   /** 17b S1 裁定 1a：被挡回的按下（note lock / 太早）的只追加历史，`applyInput` 写入，`seekTo()` 按 `timeMs <= targetMs` 过滤。 */
@@ -495,7 +495,7 @@ export class OsuRuleset implements ModeRuleset {
   }
 
   /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
-  setInputListener(listener: RulesetInputListener | null): void {
+  setInputListener(listener: RulesetInputListener<OsuTrackedAction | undefined> | null): void {
     this.inputListener = listener
   }
 

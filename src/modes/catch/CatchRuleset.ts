@@ -161,14 +161,14 @@ export class CatchRuleset implements ModeRuleset {
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
   /** 25e 段 0：输入事件监听器（视觉用）——见 `types.ts` `RulesetInputListener` 文档。 */
-  private inputListener: RulesetInputListener | null = null
+  private inputListener: RulesetInputListener<CatchAction> | null = null
 
   setSoundListener(listener: RulesetSoundListener | null): void {
     this.soundListener = listener
   }
 
   /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
-  setInputListener(listener: RulesetInputListener | null): void {
+  setInputListener(listener: RulesetInputListener<CatchAction> | null): void {
     this.inputListener = listener
   }
 

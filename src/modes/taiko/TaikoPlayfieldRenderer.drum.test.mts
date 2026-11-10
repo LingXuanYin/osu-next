@@ -26,7 +26,9 @@ import { resetSettingsStoreForTest } from '../../settings/store.ts'
 import { createTaikoSingleTapGate } from '../../mods/taikoSingleTapGate.ts'
 import { installBrowserStubs, officialBarHeight, officialLaneCentreY, rulesetOf, type TaikoHook } from './taikoRendererTestKit.mts'
 import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
-import type { TaikoAction } from './TaikoRuleset.ts'
+import { TaikoRuleset, type TaikoAction } from './TaikoRuleset.ts'
+import { parseBeatmap } from '../../beatmap/parser.ts'
+import type { RulesetInputEvent } from '../types.ts'
 
 type Hook = TaikoHook & { readonly drum: TaikoDrumReading }
 
@@ -387,19 +389,35 @@ function keyEvent(type: 'keydown' | 'keyup', code: string): Event {
   return e
 }
 
+/** 25e：鼓面闪光只由 ruleset 的输入通知驱动（`Gameplay.svelte` 把 `ruleset.setInputListener` 转给 `renderer.onRulesetInput`）——
+ *  这里用真实的 `TaikoRuleset`（唯一的物件远在 30000，按键都判不到它）接同样的线，所以真实键盘、回放与自动游玩走的是同一个入口。 */
+function ruleset25e(renderer: TaikoPlayfieldRenderer): { ruleset: TaikoRuleset; notified: RulesetInputEvent<TaikoAction>[] } {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(parseBeatmap('osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:5\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[HitObjects]\n256,192,30000,1,0,0:0:0:0:\n', { onWarning: () => {} }))
+  const notified: RulesetInputEvent<TaikoAction>[] = []
+  ruleset.setInputListener((e) => {
+    notified.push(e)
+    renderer.onRulesetInput(e)
+  })
+  return { ruleset, notified }
+}
+
 /** 装一个真实的 `attachInput`：窗口是桩的 `EventTarget`（`installBrowserStubs`），时钟固定在 `clockMs`、倍率 0（⇒ 事件排队延迟项恒为 0，按下的游玩时间 = `clockMs`）。 */
-async function withInput(t: TestContext): Promise<{ renderer: TaikoPlayfieldRenderer; readHook: () => Hook; press: (code: string) => void; release: (code: string) => void; setClock: (ms: number) => void; detach: () => void }> {
+async function withInput(
+  t: TestContext,
+): Promise<{ renderer: TaikoPlayfieldRenderer; notified: RulesetInputEvent<TaikoAction>[]; readHook: () => Hook; press: (code: string) => void; release: (code: string) => void; setClock: (ms: number) => void; detach: () => void }> {
   const { renderer, readHook, onCleanup } = await setup(t)
   onCleanup(() => resetSettingsStoreForTest())
   let clockMs = 0
   const clock = { getCurrentTimeMs: () => clockMs, currentRate: 0 }
   const target = Object.assign(new EventTarget(), { getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect }) as unknown as HTMLElement
-  const ruleset = { applyInput() {}, objectStates: [] }
-  const handle = renderer.attachInput(target, clock as never, ruleset as never)
+  const { ruleset, notified } = ruleset25e(renderer)
+  const handle = renderer.attachInput(target, clock as never, ruleset)
   onCleanup(() => handle.detach()) // 桩还装着 window 时先摘监听
   const win = (globalThis as unknown as { window: EventTarget }).window
   return {
     renderer,
+    notified,
     readHook,
     press: (code) => win.dispatchEvent(keyEvent('keydown', code)),
     release: (code) => win.dispatchEvent(keyEvent('keyup', code)),
@@ -441,7 +459,7 @@ test('18e（D250）：暂停闸门——setInputEnabled(false) 期间的按键�
 })
 
 test('18e（D250）：Single Tap 拦下的按键不闪（官方拦截器排在鼓面之前、被拦返回 true）——F 被接受（锁定咚道）后 J 被拦，centreRight 保持 0；咔道独立，D 照常亮', async (t) => {
-  const { renderer, readHook, press, release, setClock } = await withInput(t)
+  const { renderer, notified, readHook, press, release, setClock } = await withInput(t)
   renderer.setSingleTapGate(createTaikoSingleTapGate([]))
   setClock(7000)
   renderer.render(rulesetOf([]), 6999)
@@ -455,4 +473,45 @@ test('18e（D250）：Single Tap 拦下的按键不闪（官方拦截器排在�
   assert.equal(alpha.centreRight, 0, 'Single Tap 拦下的 J 不应闪')
   assert.ok(near(alpha.rimLeft, 0.5, 1e-9), `咔道独立：D 被接受，rimLeft ${alpha.rimLeft}`)
   assert.equal(alpha.rimRight, 0)
+  // 25e：被拦下的 J 仍交给 ruleset（带 blocked），按键计数器经通知数它；鼓面不亮是渲染器按 blocked 不闪。
+  assert.deepEqual(
+    notified.filter((e) => e.type === 'press').map((e) => [e.action, e.blocked === true]),
+    [
+      ['centreLeft', false],
+      ['centreRight', true],
+      ['rimLeft', false],
+    ],
+  )
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 25e：闪光只由 ruleset 的输入通知驱动（`renderer.onRulesetInput`）——真实键盘、回放与自动游玩同一个入口，各只闪一次
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+test('25e：onRulesetInput 的按下点亮对应象限（时刻取通知里的 timeMs）；被拦下的按下与松开都不亮', async (t) => {
+  const { renderer, readHook } = await setup(t)
+  renderer.render(rulesetOf([]), 4000)
+  renderer.onRulesetInput({ type: 'press', action: 'rimRight', timeMs: 5000 })
+  renderer.onRulesetInput({ type: 'press', action: 'centreLeft', timeMs: 5000, blocked: true })
+  renderer.onRulesetInput({ type: 'release', action: 'rimLeft', timeMs: 5000 })
+  renderer.render(rulesetOf([]), 5040)
+  const { alpha } = readHook().drum
+  assert.ok(near(alpha.rimRight, 0.5, 1e-9), `rimRight ${alpha.rimRight}`)
+  assert.deepEqual([alpha.rimLeft, alpha.centreLeft, alpha.centreRight], [0, 0, 0])
+})
+
+test('25e：真实键盘敲一下，鼓面只闪一次（flashDrum 只被通知调一次；渲染器自己的按键处理不再直接调）', async (t) => {
+  const { renderer, notified, press, release, setClock } = await withInput(t)
+  let calls = 0
+  const original = renderer.flashDrum.bind(renderer)
+  renderer.flashDrum = (action, ms) => {
+    calls++
+    original(action, ms)
+  }
+  setClock(3000)
+  renderer.render(rulesetOf([]), 2999)
+  press('KeyK')
+  release('KeyK')
+  assert.equal(calls, 1)
+  assert.equal(notified.filter((e) => e.type === 'press').length, 1, 'ruleset 对这一下只通知一次')
 })

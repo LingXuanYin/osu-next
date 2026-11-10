@@ -48,10 +48,9 @@ const CATCH_SCOPE: RulesetScope = { ruleset: 'catch', variant: 1 }
 
 /**
  * 在 `target` 上挂 catch 自己的键盘/鼠标监听，维护左移/右移/冲刺三个持有状态，每次变化同步
- * 调用 `ruleset.applyInput()`。`onAction`（可选）在一个动作**新变为激活**时额外调用一次，供按键
- * 计数器消费。
+ * 调用 `ruleset.applyInput()`。按键计数不在这里：计数器由 ruleset 的输入通知喂（25e，`Gameplay.svelte`）。
  */
-export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset: CatchRuleset, onAction?: (actionId: string) => void): CatchInputHandle {
+export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset: CatchRuleset): CatchInputHandle {
   const tracker = new HeldActionTracker()
   let bindings = resolveRulesetBindings(CATCH_SCOPE, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
   const unsubscribeOverrides = subscribeSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, (overrides) => {
@@ -74,10 +73,7 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
   function handlePress(key: string | null, timeStampMs: number): void {
     if (key === null) return
     const newlyActive = tracker.press(bindings, key)
-    for (const action of newlyActive) {
-      dispatch(action, true, timeStampMs)
-      onAction?.(action)
-    }
+    for (const action of newlyActive) dispatch(action, true, timeStampMs)
   }
 
   function handleRelease(key: string | null, timeStampMs: number): void {
