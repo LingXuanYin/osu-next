@@ -30,6 +30,8 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { waitForGameplayPlaying } from './helpers/gameplayReady'
+import { clickEmptySpotOnce, saveFailureWatchAndGoToResults, waitForRankLetterRevealed } from './helpers/saveFailed21b'
 import { TITLE, VERSION, buildFailOsz, buildOsz, playSliderRound } from './helpers/results46'
 
 const VIEWPORTS: ReadonlyArray<{ width: number; height: number }> = [
@@ -297,6 +299,8 @@ const writeGeometryProbe = async (page: Page, dir: string, name: string): Promis
 }
 
 // 视觉取证（只在设了 OW_46E_SHOTS 时跑）：一局失败，结算页评级为 F，两种视口各一张。
+// 21b-2（D413）：失败的一局停在失败层、不进结算页；到 F 的结算页走官方的路径：点一下空处（录下输入，没有帧的回放永不失败）→ 失败层点保存 →
+// 观看保存下来的失败成绩 → 到失败时刻出现指示器 → 前往结算（`tests/helpers/saveFailed21b.ts`）。
 test('视觉取证 F：失败的一局，结算页评级字母为 F（1280×720 与 1920×1080）', async ({ page }) => {
   test.skip(!process.env.OW_46E_SHOTS, '视觉取证只在 OW_46E_SHOTS 设了时跑')
   test.setTimeout(300_000)
@@ -309,8 +313,14 @@ test('视觉取证 F：失败的一局，结算页评级字母为 F（1280×720 
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   await resetTrackTimeCapture(page)
   await page.getByTestId('start-difficulty').first().click()
+  await waitForGameplayPlaying(page)
+  await clickEmptySpotOnce(page)
+  await expect(page.getByTestId('fail-menu')).toBeVisible({ timeout: 90_000 })
+  // 观看是新的一局：装了音轨时间捕获，点观看之前先重置（同下面「重看」的做法）。
+  await saveFailureWatchAndGoToResults(page, () => resetTrackTimeCapture(page))
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
   await expect(page.getByTestId('results-rank')).toHaveText('F')
+  await waitForRankLetterRevealed(page) // 取证图要看到 F：字母要等圆环动画走到它才露出
   await page.waitForTimeout(800)
   await page.screenshot({ path: join(dir, 'f-fail-1280-top.png'), animations: 'disabled' })
   await writeGeometryProbe(page, dir, 'f-fail-1280-top')
