@@ -39,6 +39,9 @@ import {
 import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
 import type { OsuJudgementReading, OsuJudgementRingReading, OsuNodeFactory } from './osuFeedbackStats.ts'
 import { getSkinTextureSync } from './skinTextureBridge.ts'
+import { LEGACY_JUDGEMENT_LIFETIME_MS } from './osuLegacyFeedbackCurves.ts'
+import { OsuLegacyJudgementView, legacyJudgementLifetimeMs } from './osuLegacyJudgementView.ts'
+import { NO_LEGACY_FEEDBACK_SKIN, type LegacyFeedbackSkin } from './osuLegacySkin.ts'
 
 /** 判定色表（0xRRGGBB）。`ignoreMiss` 是 `OsuColour.ForHitResult(IgnoreMiss)` 的灰（`OsuColour.cs:118-120`）。 */
 export interface OsuJudgementColours {
@@ -86,8 +89,10 @@ export function readOsuJudgementColoursFromTokens(): OsuJudgementColours {
 export interface OsuJudgementLayerOptions {
   /** 判定色表的读法；缺省读令牌。构造时调一次，之后每帧都不再调。 */
   readonly readJudgementColours?: () => OsuJudgementColours
-  /** 环爆的随机源，返回 [0, 1)；缺省 `Math.random`。 */
+  /** 环爆（与 39m 旧版判定的粒子、miss 旋转）的随机源，返回 [0, 1)；缺省 `Math.random`。 */
   readonly random?: () => number
+  /** 39m：导入皮肤解出来的旧版判定部件；缺省没有（全部画内置的 Argon 判定）。 */
+  readonly legacy?: LegacyFeedbackSkin
 }
 
 /** 判定文字的字号、字距（`ArgonJudgementPiece.cs:52-53`：Bold 20，Spacing (5, 0)）。 */
@@ -132,6 +137,9 @@ export class OsuJudgementLayer {
   private readonly above: Container
   private readonly colours: OsuJudgementColours
   private readonly random: () => number
+  /** 39m：导入皮肤的旧版判定。表里有的结果由 `legacyView` 画（`none` 压掉），没有的走下面的 Argon 路径。 */
+  private readonly legacy: LegacyFeedbackSkin
+  private readonly legacyView: OsuLegacyJudgementView
 
   private readonly active = new Map<number, JudgementRecord>()
   /** 与 `active` 同一批记录，回收时按下标遍历（不建迭代器）。 */
@@ -166,6 +174,8 @@ export class OsuJudgementLayer {
     // 颜色只在这里读一次。
     this.colours = (options?.readJudgementColours ?? readOsuJudgementColoursFromTokens)()
     this.random = options?.random ?? Math.random
+    this.legacy = options?.legacy ?? NO_LEGACY_FEEDBACK_SKIN
+    this.legacyView = new OsuLegacyJudgementView(nodes, below, above, this.random)
   }
 
   /** 每帧一次：为 `[判定时刻, 判定时刻 + 寿命)` 里的判定摆好文字、环、圆点；寿命外的回池。 */
@@ -183,27 +193,47 @@ export class OsuJudgementLayer {
     const oy = this.originY
     const piece = this.piece
 
+    const legacy = this.legacy.judgements
+    const legacyView = this.legacyView
+    legacyView.beginFrame()
+    const version = this.legacy.version
+
     const circles = r.circleStates
     for (let ci = 0; ci < circles.length; ci++) {
       const c = circles[ci]!
       const hitMs = c.judgedAtMs
       if (hitMs === null || c.result === null) continue
       const dt = trackTimeMs - hitMs
-      if (dt < 0 || dt >= TEXT_LIFETIME_MS) continue
+      if (dt < 0) continue
+      const legacySkin = legacy.size > 0 ? legacy.get(c.result) : undefined
+      if (legacySkin !== undefined) {
+        if (legacySkin.kind !== 'none' && dt < legacyJudgementLifetimeMs(legacySkin)) legacyView.update(legacySkin, c.index, c.result, hitMs, trackTimeMs, ox + c.x * k, oy + c.y * k, c.radius / OBJECT_RADIUS, k, version)
+        continue
+      }
+      if (dt >= TEXT_LIFETIME_MS) continue
       if (!writeJudgementText(piece, 'argon', c.result, hitMs, trackTimeMs)) continue
       const record = this.updateText(c.index, frame, c.result, hitMs, trackTimeMs, piece, ox + c.x * k, oy + c.y * k, c.radius / OBJECT_RADIUS, k)
       record.seenFrame = frame
     }
 
     const sliders = r.sliderStates
+    // 39m：旧版判定的寿命比圆点长（1100 ms），滑条嵌套物件的在场窗口随之放宽。
+    const nestedLifetimeMs = legacy.size > 0 ? LEGACY_JUDGEMENT_LIFETIME_MS : DOT_LIFETIME_MS
     const dotState = this.dotState
     for (let si = 0; si < sliders.length; si++) {
       const s = sliders[si]!
-      if (trackTimeMs < s.startTime || trackTimeMs > s.endTime + DOT_LIFETIME_MS + 100) continue
+      if (trackTimeMs < s.startTime || trackTimeMs > s.endTime + nestedLifetimeMs + 100) continue
       for (let i = 0; i < s.nested.length; i++) {
         const n = s.nested[i]!
         const hitMs = n.judgedAtMs
         if (hitMs === null || n.result === null) continue
+        const legacySkin = legacy.size > 0 ? legacy.get(n.result) : undefined
+        if (legacySkin !== undefined) {
+          if (legacySkin.kind !== 'none' && trackTimeMs >= hitMs && trackTimeMs - hitMs < legacyJudgementLifetimeMs(legacySkin)) {
+            legacyView.update(legacySkin, NESTED_KEY_BASE + s.index * NESTED_KEY_STRIDE + i, n.result, hitMs, trackTimeMs, ox + n.x * k, oy + n.y * k, s.radius / OBJECT_RADIUS, k, version)
+          }
+          continue
+        }
         if (!writeArgonTickMiss(dotState, n.result, hitMs, trackTimeMs) || trackTimeMs - hitMs >= DOT_LIFETIME_MS) continue
         const key = NESTED_KEY_BASE + s.index * NESTED_KEY_STRIDE + i
         const record = this.updateDot(key, frame, n.result, hitMs, dotState.scale, dotState.alpha, ox + n.x * k, oy + n.y * k, s.radius / OBJECT_RADIUS, k)
@@ -218,11 +248,19 @@ export class OsuJudgementLayer {
       if (!s.judged || s.result === null) continue
       const hitMs = s.endTime
       const dt = trackTimeMs - hitMs
-      if (dt < 0 || dt >= TEXT_LIFETIME_MS) continue
+      if (dt < 0) continue
+      const legacySkin = legacy.size > 0 ? legacy.get(s.result) : undefined
+      if (legacySkin !== undefined) {
+        if (legacySkin.kind !== 'none' && dt < legacyJudgementLifetimeMs(legacySkin)) legacyView.update(legacySkin, SPINNER_KEY_BASE + s.index, s.result, hitMs, trackTimeMs, ox + s.x * k, oy + s.y * k, s.scale, k, version)
+        continue
+      }
+      if (dt >= TEXT_LIFETIME_MS) continue
       if (!writeJudgementText(piece, 'argon', s.result, hitMs, trackTimeMs)) continue
       const record = this.updateText(SPINNER_KEY_BASE + s.index, frame, s.result, hitMs, trackTimeMs, piece, ox + s.x * k, oy + s.y * k, s.scale, k)
       record.seenFrame = frame
     }
+
+    legacyView.endFrame()
 
     // 这一帧没被看见的回池（从后往前，换尾删除，不建迭代器）。
     const list = this.activeList
@@ -271,10 +309,12 @@ export class OsuJudgementLayer {
         out.push({ kind: 'dot', result: record.result, hitMs: record.hitMs, text: '', x: dot.position.x, y: dot.position.y, scale: 1, alpha: dot.alpha, rotation: 0, sizePx: dot.width, tint: dot.tint, rings })
       }
     }
+    for (const reading of this.legacyView.readings()) out.push(reading)
     return out
   }
 
   dispose(): void {
+    this.legacyView.dispose()
     for (const record of this.active.values()) this.release(record)
     this.active.clear()
     this.activeList.length = 0
