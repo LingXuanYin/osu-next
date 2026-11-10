@@ -10,6 +10,7 @@
 
 import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } from 'pixi.js'
 import type { ArgonSpinnerReading } from './osuArgonSpinnerView.ts'
+import type { LegacySpinnerReading } from './osuLegacySpinnerView.ts'
 import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
 
 export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container'
@@ -161,9 +162,12 @@ export interface OsuSpinnerReading {
   readonly labelText: string
   readonly rpmVisible: boolean
   readonly rpmAlpha: number
-  readonly discAlpha: number
-  /** 17f：内置转盘（Argon）的读数；导入皮肤那一路（画旧三张图）为 null。 */
+  /** 这一帧写给整个转盘的透明度（出现 / 结束淡入淡出）。 */
+  readonly alpha: number
+  /** 17f：内置转盘（Argon）的读数；画导入皮肤的旧版转盘（39f）时为 null。 */
   readonly argon: ArgonSpinnerReading | null
+  /** 39f：导入皮肤的旧版转盘（新式 / 旧式）的读数；画内置转盘时为 null。 */
+  readonly legacy: LegacySpinnerReading | null
 }
 
 export interface OsuFollowPointReading {

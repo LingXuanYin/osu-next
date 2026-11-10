@@ -261,3 +261,24 @@ test('layerHasAnimation：逐层只问自己；逐帧与单张都算有；兜底
   composed.setSwitches({ beatmapSkins: false })
   assert.equal(composed.layerHasAnimation('beatmap', 'mania-key1'), false, '「谱面皮肤」关掉时谱面层不参与')
 })
+
+// 39f 段 C：官方选新式 / 旧式转盘是逐层的（`OsuLegacySkinTransformer.cs:267-275`，每层的变换器各问自己的 `GetTexture("spinner-background")`）。
+// 单张图（不含逐帧 `-0`）才算：官方这里是裸 `GetTexture`，不是 `GetAnimation`。
+test('layerHasTexture：逐层只问自己；只认单张图（逐帧 -0 不算）；兜底层的同名图不算；谱面层受「谱面皮肤」开关控制', () => {
+  const single = new LegacySkinLayer({ files: new Map([['spinner-top.png', textBytes('t')]]), ini: null, comboColours: null })
+  const frames = new LegacySkinLayer({ files: new Map([['spinner-top-0.png', textBytes('t0')]]), ini: null, comboColours: null })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() }) // 兜底层对任何名字都答
+
+  assert.equal(composed.layerHasTexture('user', 'spinner-top'), false, '没有用户层：没有（兜底层答了也不算）')
+  composed.setUserSkin(single)
+  assert.equal(composed.layerHasTexture('user', 'spinner-top'), true)
+  assert.equal(composed.layerHasTexture('user', 'spinner-background'), false, '用户层没有的名字')
+  composed.setUserSkin(frames)
+  assert.equal(composed.layerHasTexture('user', 'spinner-top'), false, '逐帧 spinner-top-0 不算单张 spinner-top')
+
+  composed.setUserSkin(null)
+  composed.setBeatmapLayer(single)
+  assert.equal(composed.layerHasTexture('beatmap', 'spinner-top'), true)
+  composed.setSwitches({ beatmapSkins: false })
+  assert.equal(composed.layerHasTexture('beatmap', 'spinner-top'), false, '「谱面皮肤」关掉时谱面层不参与')
+})

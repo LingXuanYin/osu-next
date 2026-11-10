@@ -337,6 +337,12 @@ export class LegacySkinLayer {
       // `Color4` 用，这里丢弃 alpha 与 `RgbColour` 的契约一致，不是精度损失。
       return legacy === undefined ? undefined : ({ r: legacy.r, g: legacy.g, b: legacy.b } as unknown as T)
     }
+    // 39f 段 C：旧式转盘背景色（`OsuSkinColour.SpinnerBackground`，经 `SkinCustomColourLookup` 查 `[Colours]` 的同名键，`LegacyOldStyleSpinner.cs:44`）。
+    // 同 catch 的三个颜色键：消费侧当不透明色用，丢弃 `LegacyColour` 的 alpha。
+    if (key === 'SpinnerBackground') {
+      const colour = this.#ini.customColours.SpinnerBackground
+      return colour === undefined ? undefined : ({ r: colour.r, g: colour.g, b: colour.b } as unknown as T)
+    }
     const boolField = BOOLEAN_CONFIG_KEYS[key]
     if (boolField) {
       const value = this.#ini.general[boolField]

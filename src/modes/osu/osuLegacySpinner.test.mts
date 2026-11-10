@@ -9,13 +9,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  LEGACY_SPINNER_LAYOUT,
   approachCircleScale,
   bonusCounterAt,
   clearSpriteAt,
   legacyFixedMiddleTint,
   legacyGroupAlpha,
   legacySpinnerKind,
+  legacySpinnerKindOfSkin,
   metreBarCount,
+  newStyleGlowHitFade,
+  newStyleGlowTint,
   metreHeight,
   metreWindow,
   newStyleGlowAlpha,
@@ -254,4 +258,63 @@ test('坐标：官方 640×480 窗口坐标 → 游玩区 512×384（盘心 (320
   const corner = windowToPlayfield(0, 0)
   near(corner.x, -64)
   near(corner.y, -56)
+})
+
+// ---- 39f 段 C 补的纯函数 ----
+
+test('选择（逐层）：谱面层、用户层各自按 spinner-top / spinner-background 判，先答出的层算数；两层都答不出 ⇒ null（OsuLegacySkinTransformer.cs:267-275，每层一个变换器）', () => {
+  const skinWith = (files: Record<string, string[]>) => ({
+    layerHasTexture: (layer: 'user' | 'beatmap', name: string): boolean => (files[layer] ?? []).includes(name),
+  })
+  assert.equal(legacySpinnerKindOfSkin(skinWith({ user: ['spinner-top'] })), 'new')
+  assert.equal(legacySpinnerKindOfSkin(skinWith({ user: ['spinner-background', 'spinner-top'] })), 'old')
+  assert.equal(legacySpinnerKindOfSkin(skinWith({ user: ['spinner-approachcircle', 'spinner-glow'] })), null, '只带零件（没有 top 与 background）：官方落到经典默认皮肤，本仓画内置转盘')
+  assert.equal(legacySpinnerKindOfSkin(skinWith({})), null)
+  // 谱面层先问：它答出新式就是新式，哪怕用户层是旧式
+  assert.equal(legacySpinnerKindOfSkin(skinWith({ beatmap: ['spinner-top'], user: ['spinner-background'] })), 'new')
+  // 谱面层答不出（null）才轮到用户层
+  assert.equal(legacySpinnerKindOfSkin(skinWith({ beatmap: ['spinner-glow'], user: ['spinner-background'] })), 'old')
+})
+
+test('位置：bonus、SPM 底图与数字、spin、clear 在 640×480 窗口坐标里的位置（LegacySpinner.cs:65-105）', () => {
+  // 锚点 TopCentre ⇒ x = 320 + 偏移；Y 常量 = SPINNER_TOP_OFFSET(29) + …
+  // bonus :71 Y = 29 + 299 = 328；spin :95 Y = 29 + 335 = 364；clear :104 Y = 29 + 115 = 144
+  // SPM 底图 :78 Position (−87, 445 + 50)：原点 TopLeft ⇒ (233, 495)；SPM 数字 :85 Position (80, 448 + 50)：原点 TopRight ⇒ (400, 498)
+  assert.deepEqual(LEGACY_SPINNER_LAYOUT, {
+    centre: { x: 320, y: 248 },
+    bonus: { x: 320, y: 328 },
+    spmBackground: { x: 233, y: 495 },
+    spmCounter: { x: 400, y: 498 },
+    spmCounterScale: 0.5625,
+    spin: { x: 320, y: 364 },
+    clear: { x: 320, y: 144 },
+  })
+})
+
+test('新式 glow 着色：基色 (3,151,255)；加成 tick 命中的瞬间白，200 ms 线性回到基色（LegacyNewStyleSpinner.cs:30、:127-129；framework FlashColour）', () => {
+  const base = [3 / 255, 151 / 255, 1]
+  const eq = (a: readonly number[], b: readonly number[], msg: string): void => a.forEach((v, i) => near(v, b[i]!, `${msg}[${i}]`))
+  eq(newStyleGlowTint(5000, null), base, '没有命中')
+  eq(newStyleGlowTint(5000, 6000), base, '命中还没发生')
+  eq(newStyleGlowTint(6000, 6000), [1, 1, 1], '命中那一刻是白')
+  // 命中后 100 ms：白与基色各一半
+  eq(newStyleGlowTint(6100, 6000), [(1 + base[0]!) / 2, (1 + base[1]!) / 2, 1], '命中后 100 ms')
+  eq(newStyleGlowTint(6200, 6000), base, '命中后 200 ms 回到基色')
+  eq(newStyleGlowTint(9000, 6000), base, '之后保持基色')
+})
+
+test('新式 glow 命中后淡出：结果为 Hit 时从结果时刻起 300 ms 线性到 0（LegacyNewStyleSpinner.cs:119-123）；没有命中不淡出', () => {
+  near(newStyleGlowHitFade(9000, null), 1, '还没有结果 / Miss')
+  near(newStyleGlowHitFade(9999, 10000), 1, '结果之前')
+  near(newStyleGlowHitFade(10000, 10000), 1, '结果那一刻')
+  near(newStyleGlowHitFade(10150, 10000), 0.5, '结果后 150 ms')
+  near(newStyleGlowHitFade(10300, 10000), 0, '结果后 300 ms')
+  near(newStyleGlowHitFade(11000, 10000), 0, '之后')
+})
+
+test('spin 文字：只数前 tickHitCount 个整圈（超出 tick 总数的额外整圈没有 tick，不触发淡出）', () => {
+  const opts = { start: 10000, end: 14000, fadeIn: 400 }
+  // 第 1 圈在 12000 命中 tick；第 2 圈（12100）没有对应 tick（tickHitCount = 1）
+  near(spinSpriteAlpha(12150, { ...opts, tickHitsMs: [12000, 12100], tickHitCount: 1 }), 0.5, '只有第一次命中算：12150 处 = 1 − 150/300')
+  near(spinSpriteAlpha(12150, { ...opts, tickHitsMs: [12000, 12100], tickHitCount: 0 }), 1, '没有 tick 命中：不淡出')
 })
