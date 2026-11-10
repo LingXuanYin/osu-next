@@ -620,6 +620,7 @@ test('14 重开：跳过 → 暂停 → 重开，计数归零、按钮是新实�
 
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible()
+  // 16d：重开经过过渡屏、新建一局（新的主音轨 buffer）：起播捕获由 `trackTime.ts` 在带重开标记的过渡屏出现时代为重置。
   await page.getByTestId('pause-restart').click()
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 15000 })
 

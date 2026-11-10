@@ -14,6 +14,7 @@
 //            │   musicBusOut    ← 单位增益，音乐总线的稳定出口
 //            │     └ [duck：入口 → 低通 → 音量]  → masterGain   （首次 duckMusic 时挂上，见 #ensureDuck）
 //            └── effectGain     ← Effect 音量 → 打击音 / UI 音效 / 校准节拍器
+//       masterGain 之后：[holdDim] → destination   （按住确认压低音量，首次 setHoldDim 时才串上，见 `setHoldDim`）
 //
 // 扫频链与 duck 都以 `musicBusOut` 为稳定端点（扫频链接它的上游、duck 接它的下游），
 // 两者挂上、摘下都只动各自的边，互不影响（见 `musicBusWiring.test.mts`）。
@@ -110,6 +111,8 @@ export class AudioManager {
   #duck: MusicDuck | null = null
   /** duck 低通摘除的轮询句柄：只在有低通接在链上时存在，直通摘掉后自己收掉（见 `#armDuckPoll`）。 */
   #duckPoll: unknown = null
+  /** 按住确认的音量压低节点（`masterGain → holdDim → destination`）：首次压低时才建（见 `setHoldDim`）。 */
+  #holdDim: GainNode | null = null
 
   #volumes: AudioVolumes = { ...DEFAULT_VOLUMES }
   #listeners = new Set<(v: AudioVolumes) => void>()
@@ -230,6 +233,18 @@ export class AudioManager {
   }
 
   /**
+   * 16d：按住确认的音量压低（官方 `HoldToConfirmOverlay.cs:54-61`：`1 − progress × finalFillAlpha` 同时乘在 Tracks 与 Samples 的音量上，不走低通）。
+   * `multiplier` 是这个乘数，1 = 不压低；逐帧调，瞬时赋值（官方每帧写绑定值，不补间）。音乐与音效都汇入 `masterGain`，所以在它之后串一个增益节点
+   * （`masterGain → holdDim → destination`）就同时压住两者。节点第一次压低（乘数 < 1）时才建并挂上，从没用过就保持原拓扑。
+   */
+  setHoldDim(multiplier: number): void {
+    const value = clamp01(multiplier)
+    if (this.#holdDim === null && value === 1) return
+    const dim = this.#ensureHoldDim()
+    dim.gain.setValueAtTime(value, this.#ensure().context.currentTime)
+  }
+
+  /**
    * 尝试解除 autoplay 挂起。在用户手势的调用栈里 await 它，之后 context 一定是 running
    * （除非浏览器拒绝，此时 state 保持 suspended，调用方应把「没出声」当作正常降级处理）。
    */
@@ -299,6 +314,19 @@ export class AudioManager {
     this.#duck = duck
     installDuckHook(duck, context)
     return duck
+  }
+
+  /** 首次压低时建节点并串到 `masterGain` 与 `destination` 之间（见 `setHoldDim`）。 */
+  #ensureHoldDim(): GainNode {
+    const existing = this.#holdDim
+    if (existing) return existing
+    const { context, masterGain } = this.#ensure()
+    const dim = context.createGain()
+    masterGain.disconnect(context.destination)
+    masterGain.connect(dim)
+    dim.connect(context.destination)
+    this.#holdDim = dim
+    return dim
   }
 
   /**
