@@ -1,6 +1,6 @@
 # 25e：回放与自动游玩时的按键视觉反馈照官方（taiko 鼓面闪光起）（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：**18e**（鼓面闪光的入口 `flashDrum(action, trackTimeMs)` 由它建，同改 `src/modes/taiko/TaikoPlayfieldRenderer.ts`）；**16c**（`Gameplay.svelte` 串行链）。
 **性质**：功能 parity（观感）。**起因**：18e 第一段第二次补做时实现方报出，leader 回源核实（2026-10-19，DEBTS D252）。
@@ -161,3 +161,5 @@
 - 判定、计分、发声逻辑的改动；任何新的按键视觉。
 
 承接 DEBTS：D252、D380
+
+- 2026-11-10 leader 关票：并入集成分支 `fa62db59`。回放 / autoplay / 真实输入统一经 ModeRuleset.setInputListener 驱动按键计数与鼓面、键位反馈；taiko SG 拦下的按下带 blocked 记进回放帧；osu autoplay 帧补按键动作（OsuAutoGenerator）；39j 旧版鼓面接线。修复轮补 (f)：U6 先红后绿、T1 回放中真实按键打击音日志前后不变（impl/25e 179a7c58）。spec 11/11、check 6566/6566。范围外：回放 seek 后按键计数不回退（待开 needs-triage）。
