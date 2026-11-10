@@ -278,7 +278,7 @@
   .gl-pos {
     font-size: calc(var(--gl-u) * 14);
     font-weight: var(--font-weight-semibold);
-    line-height: 1.2;
+    line-height: 1;
     white-space: nowrap;
   }
 
@@ -298,9 +298,11 @@
     opacity: 0;
   }
 
+  /* 每行文字盒子的底边对齐、行高 = 字号（官方两层 Grid 的子项都锚在 BottomLeft / BottomRight，`DrawableGameplayLeaderboardScore.cs:243-288`；
+     14 + 16 比内容区 28 高 2 单位，官方也是上下两行轻微相叠）。 */
   .gl-line {
     display: flex;
-    align-items: baseline;
+    align-items: flex-end;
     justify-content: space-between;
     gap: calc(var(--gl-u) * 8);
     min-width: 0;
@@ -317,20 +319,20 @@
   .gl-name {
     font-size: calc(var(--gl-u) * 14);
     font-weight: var(--font-weight-semibold);
-    line-height: 1.2;
+    line-height: 1;
   }
 
   .gl-score {
     font-size: calc(var(--gl-u) * 16);
     font-weight: var(--font-weight-regular);
-    line-height: 1.2;
+    line-height: 1;
   }
 
   .gl-small {
     flex: none;
     font-size: calc(var(--gl-u) * 12);
     font-weight: var(--font-weight-semibold);
-    line-height: 1.2;
+    line-height: 1;
     white-space: nowrap;
   }
 
