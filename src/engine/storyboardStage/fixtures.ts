@@ -61,8 +61,7 @@ export function makeLayer(name: string, elements: StoryboardElement[], extra: Pa
 }
 
 export function makeStoryboard(layers: StoryboardLayer[], widescreen = false): Storyboard {
-  const primaryVideo = layers.find((l) => l.name === 'Video')?.elements.find((e): e is StoryboardVideo => e.kind === 'video') ?? null
-  return { layers, useSkinSprites: false, widescreenStoryboard: widescreen, latestEventTime: null, earliestEventTime: null, primaryVideo }
+  return { layers, useSkinSprites: false, widescreenStoryboard: widescreen, latestEventTime: null, earliestEventTime: null }
 }
 
 /** 一个不依赖任何 GPU / DOM 的纹理（RGBA 缓冲）。 */

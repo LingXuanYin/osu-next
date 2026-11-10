@@ -78,3 +78,9 @@ test('加载期忽略用户设置：压暗 0、模糊固定 15，同名背景还
   const t = gameplayVisualTargets({ ...play, phase: 'loading', userDim: 0.9, userBlur: 1, replacesBackground: true, isBreak: true })
   assert.deepEqual(t, { backdropDim: 0, blurSigma: 15, storyboardDim: 0, storyboardShown: true })
 })
+
+// 本仓的选择（不照官方 `IgnoreUserSettings ||` 那一支）：总开关关着时，加载期也不显示故事板。官方加载期故事板虽然建出来，但整个 Player 在过渡屏后面不可见；
+// 本仓的入场层同样盖住它，但没有入场层的路径（重开）会让视频在加载期闪一下，所以总开关关着一律不显示、不建视频。
+test('总开关关着时加载期也不显示故事板', () => {
+  assert.equal(gameplayVisualTargets({ ...play, phase: 'loading', showStoryboard: false }).storyboardShown, false)
+})

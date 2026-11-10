@@ -8,7 +8,8 @@
 //     不叠间奏减弱）；`StoryboardReplacesBackground` 只绑给背景（`Player.cs:1136`、`:1146`），故事板层不跟着取 1。它在 `OnEntering` 才绑（加载期 `IgnoreUserSettings` 为真、还没绑），
 //     所以加载相位不生效。`replacesBackground` 的输入已经含官方的 `HasDrawable` 条件（`Player.cs:1146`）。
 //   - 故事板整层显隐：`ShowDimContent = IgnoreUserSettings || (ShowStoryboard && (DimLevel < 1 || mustAlwaysBePresent))`（`DimmableStoryboard.cs:91`）；`mustAlwaysBePresent`
-//     见 `storyboardQueries.ts` 的 `storyboardMustAlwaysBePresent`。
+//     见 `storyboardQueries.ts` 的 `storyboardMustAlwaysBePresent`。**本仓的选择**：加载期官方因 `IgnoreUserSettings` 为真而不看总开关，本仓总开关关着时加载期也不显示
+//     （入场层盖得住过渡屏的路径，盖不住的路径——重开——会让视频闪一下；总开关关着本来就不建视频）。
 //   - 模糊 = 加载期固定 15（`PlayerLoader.cs:53`），游玩期 = 用户等级 × 25（`BackgroundScreenBeatmap.cs:25`、`:168-170`）；模糊只作用于背景，不作用于故事板与视频（视频在 Video 层，`Storyboard.cs:66`）。
 
 import { effectiveDim } from './dimLighten.ts'

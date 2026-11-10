@@ -5,12 +5,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Container, Sprite } from 'pixi.js'
-import { GameplayScene, RESOURCE_COUNTS_HOOK } from './GameplayScene.ts'
+import { GameplayScene, RESOURCE_COUNTS_HOOK, type GameplaySceneOptions } from './GameplayScene.ts'
 import type { BackdropRenderer, BlurFilterHandle } from '../backdrop/Backdrop.ts'
 import type { ImageTextureHandle } from '../backdrop/imageTexture.ts'
 import type { HookHost } from '../backdrop/hooks.ts'
 import type { BackdropState } from '../backdrop/Backdrop.ts'
-import { cmd, makeLayer, makeSprite, makeStoryboard, makeTexture } from './fixtures.ts'
+import { cmd, makeLayer, makeSprite, makeStoryboard, makeTexture, makeVideoElement, makeVideoHost } from './fixtures.ts'
 import { resourceCounts } from '../backdrop/resourceCounts.ts'
 
 const noopRenderer: BackdropRenderer = { render() {} }
@@ -72,11 +72,21 @@ function storyboard() {
   ])
 }
 
-function makeScene(options: { storyboard?: ReturnType<typeof storyboard> | null; decode?: ReturnType<typeof fakeDecode>; resolved?: string[] } = {}) {
+function makeScene(
+  options: {
+    storyboard?: ReturnType<typeof storyboard> | null
+    decode?: ReturnType<typeof fakeDecode>
+    resolved?: string[]
+    resolveVideo?: GameplaySceneOptions['resolveVideo']
+    storyboardShown?: boolean
+  } = {},
+) {
   const stage = new Container()
   const d = options.decode ?? fakeDecode()
   const resolved = options.resolved ?? []
   const scene = new GameplayScene({
+    resolveVideo: options.resolveVideo,
+    storyboardShown: options.storyboardShown,
     stage,
     renderer: noopRenderer,
     width: 640,
@@ -425,4 +435,65 @@ test('资源计数：场景 / RT / 兜底纹理 / 图片纹理 / 精灵壳随创
   scene.dispose()
   c = resourceCounts()
   assert.deepEqual(c, base, '销毁后全部回到基线')
+})
+
+// ---- 37b 段 C：视频（按视频元素给来源，经 underlay 的视频槽）----
+
+function videoStoryboard() {
+  return makeStoryboard([makeLayer('Video', [makeVideoElement({ startTime: 1000, path: 'a.mp4' }), makeVideoElement({ startTime: 2000, path: 'b.mp4' })]), makeLayer('Overlay', [])])
+}
+
+function videoScene(extra: { storyboardShown?: boolean } = {}) {
+  const host = makeVideoHost()
+  const asked: string[] = []
+  const made = makeScene({
+    storyboard: videoStoryboard(),
+    storyboardShown: extra.storyboardShown,
+    resolveVideo: (video) => {
+      asked.push(video.path)
+      return { source: new Uint8Array([1]), mime: 'video/mp4', host }
+    },
+  })
+  return { ...made, host, asked }
+}
+
+test('视频：resolveVideo 只给 underlay（Video 层在那里）；每个视频元素各调用一次、各建一个实体', () => {
+  const { scene, host, asked } = videoScene()
+  assert.deepEqual(asked, ['a.mp4', 'b.mp4'])
+  assert.equal(host.videos.length, 2)
+  assert.equal(scene.under!.getState().videos.length, 2)
+  assert.deepEqual(scene.over!.getState().videos, [])
+  scene.dispose()
+})
+
+test('视频：update 的第 4 个参数把音轨播放状态传给视频（暂停时视频暂停、速率跟游玩速率）', () => {
+  const { scene, host } = videoScene()
+  for (const v of host.videos) v.loadMetadata(10, 64, 36)
+  scene.update(3000, true, 0, { playing: true, rate: 1.5 })
+  assert.equal(host.videos[0].paused, false)
+  assert.equal(host.videos[0].playbackRate, 1.5)
+  scene.update(3100, true, 16, { playing: false, rate: 1.5 })
+  assert.equal(host.videos[0].paused, true)
+  scene.dispose()
+})
+
+test('视频：storyboardShown 为 false 进入时不取字节、不建 <video>；产品视觉把故事板开出来才建（总开关）', () => {
+  const { scene, host, asked } = videoScene({ storyboardShown: false })
+  scene.update(0, true, 0)
+  assert.deepEqual(asked, [])
+  assert.equal(host.videos.length, 0)
+  scene.setProductVisual({ backdropDim: 0.7, blurSigma: 0, storyboardDim: 0.7, storyboardShown: true }, 0, { snap: true })
+  assert.equal(host.videos.length, 2)
+  scene.dispose()
+})
+
+test('视频：销毁场景撤销全部视频（先 pause、去 src、load，再撤销 blob URL）', () => {
+  const { scene, host } = videoScene()
+  scene.dispose()
+  assert.deepEqual(host.revoked, ['blob:fake-1', 'blob:fake-2'])
+  const log = host.log
+  for (const url of host.urls) {
+    const revokeAt = log.indexOf(`revoke:${url}`)
+    assert.ok(revokeAt > log.lastIndexOf('load', revokeAt), `撤销 ${url} 之前要已经 load()`)
+  }
 })

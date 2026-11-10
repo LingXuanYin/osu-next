@@ -576,10 +576,9 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
     }
   }
 
-  // 官方 `Storyboard.PrimaryVideo`（`Storyboard.cs:57`）：`Video` 图层里的第一个 `StoryboardVideo`。
-  const primaryVideo = layers.get('Video').elements.find((e): e is StoryboardVideo => e.kind === 'video') ?? null
-
-  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime, earliestEventTime, primaryVideo }
+  // 官方 `Storyboard.PrimaryVideo`（`Storyboard.cs:57`）只给编辑器用；游玩里 Video 层每个可画元素都建 drawable（`DrawableStoryboardLayer.cs`），
+  // 所以这里不挑「主视频」，视频元素逐条留在 Video 层里。
+  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime, earliestEventTime }
 }
 
 /** 单个元素的"结束时刻"——采样事件用自己的触发时刻当结束时刻（对齐官方

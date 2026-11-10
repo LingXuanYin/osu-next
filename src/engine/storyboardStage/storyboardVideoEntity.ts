@@ -89,6 +89,8 @@ export const DEFAULT_PLAYBACK: StoryboardPlayback = { playing: true, rate: 1 }
 
 export interface StoryboardVideoState {
   path: string
+  /** 这条 Video 事件的起点（毫秒，原始整数偏移）：同一份谱面可以有多条，状态读数靠它区分。 */
+  startMs: number
   /** `play()` 是否至少调用过一次。 */
   started: boolean
   /** 元素的 `currentTime`（秒）。 */
@@ -170,6 +172,7 @@ export class StoryboardVideoEntity {
     const v = this.#video
     return {
       path: this.#path,
+      startMs: this.#startMs,
       started: this.#started,
       currentS: v?.currentTime ?? 0,
       targetS: this.#targetS,
