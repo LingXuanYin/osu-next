@@ -14,7 +14,7 @@ import type { RulesetId } from '../beatmap/types.ts'
 import type { AccuracyChallengeSettings } from './accuracyChallenge.ts'
 import type { MutedSettings } from './mutedVolume.ts'
 import type { VisibilitySettings } from './visibility.ts'
-import { boolSettingOfSelected, nullableNumberSettingOfSelected, numberSettingOfSelected, settingOfSelected, settingRulesFor, type SelectedModSettings } from './modSettings.ts'
+import { boolSettingOfSelected, nullableNumberSettingOfSelected, numberSettingOfSelected, settingOfSelected, settingRulesFor, withSelectedModSetting, type SelectedModSettings } from './modSettings.ts'
 
 /** 22f：DA 的设置值。数值项为空表示沿用谱面（官方 `DifficultyBindable`）；该模式没有的项恒为空 / false。 */
 export interface DifficultyAdjustValues {
@@ -66,6 +66,21 @@ export const RANDOM_SEED_FALLBACK = 0
 /** `loadBeatmap`、难度物件模型实际用的种子：设置里有就用，没有取回退值。 */
 export function randomSeedOf(mode: RulesetId, selected: SelectedModSettings): number {
   return randomSettingsOf(mode, selected).seed ?? RANDOM_SEED_FALLBACK
+}
+
+/** 官方 `RNG.Next()`：[0, int.MaxValue) 的非负整数。 */
+export function drawRandomSeed(): number {
+  return crypto.getRandomValues(new Uint32Array(1))[0]! >>> 1
+}
+
+/**
+ * 开局把 RD 的空种子写成本局的值（官方 `Seed.Value ??= RNG.Next()`，`OsuModRandom.cs:44`、`TaikoModRandom.cs:24`、`ManiaModRandom.cs:22`）。
+ * 官方每个 `Player` 在克隆出来的 mod 上各取一次（`Player.cs:229`），所以选中的设置本身不被改，重开一局会得到新种子；设置里已经有种子则沿用。
+ * 返回写好种子的新设置；没选 RD 或种子已有时原样返回传入的那份。回放录制读的是这一份，重放读回的就是它。
+ */
+export function resolveRandomSeed(mode: RulesetId, mods: readonly string[], selected: SelectedModSettings, draw: () => number = drawRandomSeed): SelectedModSettings {
+  if (!mods.includes('RD') || randomSettingsOf(mode, selected).seed !== null) return selected
+  return withSelectedModSetting(mode, selected, 'RD', 'seed', draw())
 }
 
 export type MirrorReflection = 'horizontal' | 'vertical' | 'both'
