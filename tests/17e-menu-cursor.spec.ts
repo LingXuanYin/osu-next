@@ -17,10 +17,12 @@
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
-import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { mapOsz25e, startLive25e } from './helpers/input25e'
 import { buildOsz17b } from './helpers/osu17b-fixtures'
 import { mapOsz17c, moveMouseToOsu, readCursor, readMenuCursor, readSystemCursor, startPlay17c, type MenuCursorReading } from './helpers/osu17c-fixtures'
+
+/** 设置写回的 300 ms 防抖之后再留余量（同 `tests/32d-settings-entries.spec.ts`）。 */
+const PERSIST_WAIT_MS = 600
 
 // ---- 官方缓动（DefaultEasingFunction.cs，本文件独立抄写） ----
 const outQuint = (t: number): number => (t - 1) ** 5 + 1
@@ -452,8 +454,9 @@ test('Z1 菜单光标大小：0.5、1、2 三档显示大小成比例（基准 �
   await expect(page.getByTestId('settings-cursor-rotation-toggle')).toBeHidden()
   await page.getByTestId('settings-search').fill('')
 
-  // 刷新后保持：把大小设成 2。
+  // 刷新后保持：把大小设成 2。设置写回有 300 ms 防抖、卸载时不 flush（`src/settings/store.ts:113`），刷新前等它落盘。
   await slider.fill('2')
+  await page.waitForTimeout(PERSIST_WAIT_MS)
   await page.reload()
   await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
   await page.mouse.move(300, 300)
@@ -536,6 +539,6 @@ test('K1 游玩屏幕：键盘输入之后菜单光标隐藏、鼠标一动再�
   await page.mouse.move(670, 390)
   await expectMenuShown(page, '鼠标一动再出现')
 
-  await waitForGameplayPlaying(page)
+  // 合成的 blur 会触发游玩的失焦自动暂停（`Gameplay.svelte` 的 `onWindowBlur` → `requestPause('focus')`），所以这里不再断言还在 playing；上面三次读数已经在暂停菜单盖住游玩区之前与之后都成立。
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
