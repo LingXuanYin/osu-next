@@ -1,10 +1,10 @@
-// 32c 第一阶段：浮层门的判断（「要建什么」5）。开着设置、点唱机、通知时屏幕热键都不响应；全关时响应。
+// 32c 第一阶段：浮层门的判断（「要建什么」5）。开着设置、点唱机、通知、右键菜单（43r）时屏幕热键都不响应；全关时响应。
 
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { drawerMustCloseFor, hotkeysAllowedFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
 
-const ALL_KINDS: readonly OverlayKind[] = ['settings', 'jukebox', 'notifications']
+const ALL_KINDS: readonly OverlayKind[] = ['settings', 'jukebox', 'notifications', 'contextMenu']
 
 beforeEach(() => resetOverlayGateForTest())
 
@@ -13,7 +13,7 @@ test('全关时响应（纯判断与有状态入口一致）', () => {
   assert.equal(screenHotkeysEnabled(), true)
 })
 
-test('开着设置、点唱机、通知任何一个时，屏幕热键都不响应', () => {
+test('开着设置、点唱机、通知、右键菜单任何一个时，屏幕热键都不响应', () => {
   for (const kind of ALL_KINDS) {
     assert.equal(hotkeysAllowedFor(new Set([kind])), false, `只开着 ${kind}`)
     setOverlayOpen(kind, true)
