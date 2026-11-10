@@ -274,7 +274,12 @@ test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、
   expect(errors).toEqual([])
 })
 
-test('默认皮肤（未导入任何 .osk）：mania 音符高度与 key 高度仍是改动前的写死常量 TAP_HEIGHT/KEY_STRIP_HEIGHT', async ({ page }) => {
+// 20j 起内置外观是官方 Argon：没有 `TAP_HEIGHT(22)` / `KEY_STRIP_HEIGHT(36)` 这两个写死的纹理尺寸了，音符高 42（`ArgonNotePiece`，`ARGON_NOTE_HEIGHT`），
+// 键区高 `Stage.HIT_TARGET_POSITION + CORNER_RADIUS × 2` = 110 + 6.8 = 116.8（`ArgonKeyArea.cs:57`）；音符锚在时刻所在的底边上，判定线 = 768 − 30 − 110 = 628。
+// 守护的内容不变：没有导入皮肤时，尺寸只由内置几何给出，不受「贴图显示尺寸参与计算」这条新规则影响。
+// 音符高度读渲染器写进 Pixi 的显示高度（`__owManiaScroll` 的 taps[].height）：Argon 的音符带阴影与渐变，像素游程量不出 42；像素只留作「音符的底边落在判定线上」的佐证。
+// 键区不再是一张贴图，它的高度读渲染器写进 Pixi 的值（`__owManiaArgon`）。
+test('默认皮肤（未导入任何 .osk）：mania 音符高度与键区高度仍是内置外观自己的几何（Argon：音符 42、键区 116.8）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importOszAndStart(page, buildManiaFixtureOsz(), 'fixture-39d-mania-default.osz')
@@ -284,13 +289,15 @@ test('默认皮肤（未导入任何 .osk）：mania 音符高度与 key 高度�
   const gameOffsetX = (box.width - 1024 * gameScale) / 2
   const gameOffsetY = (box.height - 768 * gameScale) / 2
 
-  const LOGICAL_COLUMN_WIDTH = 90
-  const hitLineYLogical = 768 - (60 + 90)
-  const stageWidthLogical = LOGICAL_COLUMN_WIDTH * MANIA_KEYS
-  const startXLogical = (1024 - stageWidthLogical) / 2
-  const column0CentreXLogical = startXLogical + LOGICAL_COLUMN_WIDTH / 2
+  const hitLineYLogical = 768 - (30 + 110) // 628：舞台上下各留 30，判定线位置 110（`ManiaArgonSkinTransformer.cs`、`Stage.HIT_TARGET_POSITION`）
+  const argon = await page.evaluate(() => {
+    const reading = (window as unknown as { __owManiaArgon?: () => { stage: { columns: ReadonlyArray<{ x: number; keyBox: { top: number; bottom: number } }> } | null } }).__owManiaArgon?.()
+    const c = reading?.stage?.columns[0]
+    return c ? { x: c.x, keyTop: c.keyBox.top, keyBottom: c.keyBox.bottom } : null
+  })
+  expect(argon, '没有导入皮肤时应走内置外观（__owManiaArgon.stage 非空）').not.toBeNull()
 
-  const centreXCanvas = Math.round(box.left + gameOffsetX + column0CentreXLogical * gameScale)
+  const centreXCanvas = Math.round(box.left + argon!.x)
   const hitLineYCanvas = Math.round(box.top + gameOffsetY + hitLineYLogical * gameScale)
 
   // 音符高度：整拍网格上 seek 到位后，物件精确落在判定线上（同其它 39d mania 用例）。
@@ -300,47 +307,30 @@ test('默认皮肤（未导入任何 .osk）：mania 音符高度与 key 高度�
   const notePng = await page.screenshot()
   writeVisualPng('default-mania-note', notePng)
   const noteDecoded = decodePng(notePng)
-  const noteBg = await sampleBackground(noteDecoded, box)
 
-  const expectedTapHeight = 22 * gameScale
-  const noteScanMargin = Math.max(40, expectedTapHeight)
+  // 内置外观每列有自己的列背景色，参照色取这一列在音符上方 15 个逻辑单位处（此刻没有物件）的颜色，不再取舞台右下角。
+  const expectedTapHeight = 42 * gameScale
+  const noteBg = noteDecoded.getPixel(centreXCanvas, Math.round(hitLineYCanvas - expectedTapHeight - 15 * gameScale))
+  const noteScanMargin = expectedTapHeight + 30 * gameScale
   const noteYStart = Math.max(0, Math.round(hitLineYCanvas - noteScanMargin))
-  // 下边界只到判定线为止（不含判定线本身），不再往下扫——key strip（anchor(0.5,0)，顶边正好贴
-  // 判定线往下长）与音符（anchor(0.5,0.5)，判定线是它的竖直中点）在判定线正下方是**同一段区间**，
-  // 两者都满足"与背景不同"，宽判据下会连成一条长游程，量出来的高度接近音符+key 两者之和（云端
-  // 实测过，见 `.tmp/39d-fix-r1.md`）。只扫判定线以上的音符上半段，量出的半高度乘 2 还原整高度。
+  // 下边界只到判定线为止：音符的底边就在判定线上（锚在时刻所在的边上），判定线以下是键区——那里的颜色也与列背景不同，会连成一条长游程。
   const noteYEnd = Math.round(hitLineYCanvas) - 2
   const noteRun = scanVerticalRun(noteDecoded, centreXCanvas, noteYStart, noteYEnd, (p) => isDifferentFromBackground(p, noteBg))
-  expect(noteRun, `x=${centreXCanvas} 一整列（判定线以上半段）应扫到音符（与背景 ${noteBg} 不同的颜色）连续游程，实际没扫到`).not.toBeNull()
-  const actualTapHeight = 2 * (hitLineYCanvas - noteRun!.start)
-  const tapTolerance = Math.max(4, gameScale * 4)
+  expect(noteRun, `x=${centreXCanvas} 一整列（判定线以上）应扫到音符（与列背景 ${noteBg} 不同的颜色）连续游程，实际没扫到`).not.toBeNull()
+  expect(Math.abs(noteRun!.end - hitLineYCanvas) <= 4, `音符（锚在时刻所在的底边上）的像素游程 ${noteRun!.start}-${noteRun!.end} 应在判定线 ${hitLineYCanvas} 处收底`).toBe(true)
+  const actualTapHeight = await page.evaluate(() => (window as unknown as { __owManiaScroll: () => { taps: ReadonlyArray<{ height: number }> } }).__owManiaScroll().taps[0]!.height)
   expect(
-    Math.abs(actualTapHeight - expectedTapHeight) <= tapTolerance,
-    `未导入皮肤时音符高度应 ≈ ${expectedTapHeight.toFixed(1)}px（改动前写死的 TAP_HEIGHT(22)*gameScale，不变），实际 ${actualTapHeight}px（游程 ${noteRun!.start}-${noteRun!.end}）——说明默认皮肤路径被新公式影响了，这是回归`,
+    Math.abs(actualTapHeight - expectedTapHeight) <= 0.5,
+    `未导入皮肤时音符高度应 ≈ ${expectedTapHeight.toFixed(1)}px（Argon 的 42 × gameScale），实际 ${actualTapHeight}px——说明默认皮肤路径被新公式影响了，这是回归`,
   ).toBe(true)
 
-  // key 高度：key strip 本身是时间无关的静态元素，但上一步暂停定格的音符仍然停在判定线上——它的
-  // 下半段与 key strip（顶边贴判定线往下长）在判定线正下方重叠，宽判据下会被扫成一条连续游程
-  // （同上一步的整治理由）。再往前 seek 一段（仍在暂停态，seek 依旧确定性）让音符滚出可见范围
-  // （`relative < -0.15` 的裁剪阈值，`ManiaPlayfieldRenderer.ts` `renderObjects` 开头那个判断），
-  // 画面上只剩 key strip。
-  await seekToTrackTime(page, MANIA_TAP_TIME_MS + 2000)
-  await waitForNextRenderFrame(page)
-  const keyPng = await page.screenshot()
-  writeVisualPng('default-mania-key', keyPng)
-  const keyDecoded = decodePng(keyPng)
-  const keyBg = await sampleBackground(keyDecoded, box)
-
-  const expectedKeyHeight = 36 * gameScale
-  const keyYStart = Math.max(0, hitLineYCanvas - 5)
-  const keyYEnd = Math.min(keyDecoded.height - 1, Math.round(hitLineYCanvas + Math.max(60, expectedKeyHeight + 20)))
-  const keyRun = scanVerticalRun(keyDecoded, centreXCanvas, keyYStart, keyYEnd, (p) => isDifferentFromBackground(p, keyBg))
-  expect(keyRun, `x=${centreXCanvas} 一整列应扫到 key strip（与背景 ${keyBg} 不同的颜色）连续游程，实际没扫到`).not.toBeNull()
-  const actualKeyHeight = keyRun!.end - keyRun!.start + 1
+  // 键区高度：读渲染器写进 Pixi 的键区背景矩形（`__owManiaArgon`，画布像素），应是 116.8 个逻辑单位（`ArgonKeyArea.cs:57`）。
+  const expectedKeyHeight = (110 + 3.4 * 2) * gameScale
+  const actualKeyHeight = argon!.keyBottom - argon!.keyTop
   const keyTolerance = Math.max(4, gameScale * 4)
   expect(
     Math.abs(actualKeyHeight - expectedKeyHeight) <= keyTolerance,
-    `未导入皮肤时 key strip 高度应 ≈ ${expectedKeyHeight.toFixed(1)}px（改动前写死的 KEY_STRIP_HEIGHT(36)*gameScale，不变），实际 ${actualKeyHeight}px（游程 ${keyRun!.start}-${keyRun!.end}）——说明默认皮肤路径被新公式影响了，这是回归`,
+    `未导入皮肤时键区高度应 ≈ ${expectedKeyHeight.toFixed(1)}px（Argon 的 (110 + 6.8) × gameScale），实际 ${actualKeyHeight}px——说明默认皮肤路径被新公式影响了，这是回归`,
   ).toBe(true)
 
   expect(errors).toEqual([])

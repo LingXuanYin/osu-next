@@ -198,14 +198,16 @@ test('mania key 图：高度取贴图自身原生显示高度，不是写死的 
   const expectedHeightCanvasPx = KEY_SIZE * gameScale // 原生像素直接乘 gameScale，不乘列宽、不乘 0.9
 
   const centreXCanvas = Math.round(box.left + gameOffsetX + COLUMN0_CENTRE_X_LOGICAL * gameScale)
-  const hitLineYCanvas = Math.round(box.top + gameOffsetY + HIT_LINE_FROM_TOP_LOGICAL * gameScale)
+  // 39k D394：按键图底边贴列底、向上画（官方 `LegacyKeyArea.cs:53` Origin BottomCentre，`:86-87` 下行时锚在 BottomCentre；键位区是整列高的子元素 `Column.cs:98`）；
+  // 旧版舞台上下留白为 0（`Stage.cs:176-177`），列底 = 1024×768 游戏区的底边。图高仍取贴图自身的原生高度。
+  const columnBottomYCanvas = Math.round(box.top + gameOffsetY + 768 * gameScale)
 
   const isKeyColour = (p: [number, number, number, number]) =>
     Math.abs(p[0] - KEY_RGB[0]) < 10 && Math.abs(p[1] - KEY_RGB[1]) < 10 && Math.abs(p[2] - KEY_RGB[2]) < 10 && p[3] > 200
 
-  // anchor (0.5,0)：顶边贴判定线，往下长——扫描从判定线上方一点开始，往下扫到明显超过预测高度的位置。
-  const yStart = Math.max(0, hitLineYCanvas - 5)
-  const yEnd = Math.min(decoded.height - 1, Math.round(hitLineYCanvas + Math.max(60, expectedHeightCanvasPx + 20)))
+  // 底边贴列底，往上长——扫描从明显高过预测高度的位置开始，往下扫到列底（画布下沿）为止。
+  const yStart = Math.max(0, Math.round(columnBottomYCanvas - (expectedHeightCanvasPx + 20)))
+  const yEnd = Math.min(decoded.height - 1, columnBottomYCanvas)
   const run = scanVerticalRun(decoded, centreXCanvas, yStart, yEnd, isKeyColour)
 
   expect(run, `x=${centreXCanvas} 一整列应扫到 key 颜色 ${KEY_RGB} 的连续游程，实际没扫到`).not.toBeNull()

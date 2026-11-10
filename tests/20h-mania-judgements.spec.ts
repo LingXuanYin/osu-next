@@ -10,8 +10,8 @@
 //
 // 期望值：本文件按 notes-03 §2 的算式独立手写一份（不 import 生产模块的公式）。
 // 几何：gameScale = min(W/1024, H/768)，W、H 是 `playfield-stage` 的 CSS 尺寸（同 22h4 的 `gameScale`）；
-// 判定线的画布 y：Down 取 `__owManiaColumns` 的 `lineBottomY`，并校验它等于 H/2 + 234·gs（= gameOffsetY + 618·gs，618 = 768 − 150）；
-// Up（20b）取 `lineTopY`，校验等于 gameOffsetY + 150·gs。
+// 判定线的画布 y：Down 取 `__owManiaColumns` 的 `lineBottomY`，并校验它等于 gameOffsetY + 628·gs（内置外观 = 20j 的 Argon：628 = 768 − 30 − 110，
+// 舞台上下各留 30 `ManiaArgonSkinTransformer.cs`、判定线位置 `Stage.HIT_TARGET_POSITION` = 110）；Up（20b）取 `lineTopY`，校验等于 gameOffsetY + 140·gs（30 + 110）。
 // 容差：alpha、scale、scale 类数值 1e-3（notes-03 §2 的约定）；画布坐标 0.05 px（浮点与取整误差远小于它）。
 
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
@@ -185,7 +185,7 @@ interface Geometry {
   readonly gs: number
   /** 画布高（CSS 像素，DPR 1 时即画布像素）。 */
   readonly H: number
-  /** 判定线的画布 y（Down：`gameOffsetY + 618·gs`；Up：`gameOffsetY + 150·gs`）。 */
+  /** 判定线的画布 y（Down：`gameOffsetY + 628·gs`；Up：`gameOffsetY + 140·gs`）。 */
   readonly hitLineY: number
   /** 上行（20b）：判定字的中心在判定线之下 180，不是之上。 */
   readonly up: boolean
@@ -193,8 +193,8 @@ interface Geometry {
   readonly centreX: readonly number[]
 }
 
-/** 几何：`hitLineLogical` 给定时（内置皮肤，判定线 = 618）校验判定线的画布 y；旧版皮肤的判定线由皮肤定，件的位置不取它，传 null 跳过。 */
-async function geometryOf(page: Page, hitLineLogical: number | null = 618, direction: 'down' | 'up' = 'down'): Promise<Geometry> {
+/** 几何：`hitLineLogical` 给定时（内置外观，判定线 = 628）校验判定线的画布 y；旧版皮肤的判定线由皮肤定，件的位置不取它，传 null 跳过。 */
+async function geometryOf(page: Page, hitLineLogical: number | null = 628, direction: 'down' | 'up' = 'down'): Promise<Geometry> {
   const box = await stageBox(page)
   const gs = Math.min(box.width / 1024, box.height / 768)
   const cols = await readColumns(page)
@@ -406,7 +406,8 @@ async function tokenRgb(page: Page, name: string): Promise<Rgb> {
 
 /**
  * 判定字的文字颜色（像素）：在文字中心附近的截图里，找与令牌颜色最接近的像素（逐通道最大差）。
- * 文字是 Additive 叠在背景上，核心像素 = 背景 + 颜色（截断），背景很暗，所以容差取 40（同 39h 的 `near`）。
+ * 文字是 Additive 叠在背景上，核心像素 = 截断(背景 + 颜色)。内置外观（20j，Argon）的列背景是带槽位色相的暗色（量到约 (50,28,13) 一档），不再近黑，
+ * 所以期望值取「令牌 + 同一帧里同一 x、文字上方 60 个单位处（列背景纵向均匀、那里没有文字）的背景像素」，再逐通道取最大差。
  */
 async function closestToToken(page: Page, centreX: number, centreY: number, rgb: Rgb): Promise<{ diff: number; pixel: Rgb; png: Buffer }> {
   const bytes = await page.getByTestId('playfield-stage').screenshot()
@@ -415,11 +416,13 @@ async function closestToToken(page: Page, centreX: number, centreY: number, rgb:
   const sx = png.width / size.width
   const sy = png.height / size.height
   let best = { diff: Number.POSITIVE_INFINITY, pixel: [0, 0, 0] as Rgb }
+  const refY = Math.round((centreY - 60) * sy)
   for (let y = Math.round((centreY - 25) * sy); y <= Math.round((centreY + 25) * sy); y++) {
     for (let x = Math.round((centreX - 60) * sx); x <= Math.round((centreX + 60) * sx); x++) {
       const px = png.getPixel(x, y)
       if (px[3] < 200) continue
-      const diff = Math.max(Math.abs(px[0] - rgb[0]), Math.abs(px[1] - rgb[1]), Math.abs(px[2] - rgb[2]))
+      const bg = png.getPixel(x, refY)
+      const diff = Math.max(Math.abs(px[0] - Math.min(255, rgb[0] + bg[0])), Math.abs(px[1] - Math.min(255, rgb[1] + bg[1])), Math.abs(px[2] - Math.min(255, rgb[2] + bg[2])))
       if (diff < best.diff) best = { diff, pixel: [px[0], px[1], px[2]] }
     }
   }
@@ -470,7 +473,7 @@ test('E2E-1 内置皮肤（Argon）：Perfect 与 Miss 的位置、件 alpha、�
   expect(errors, `E2E-1 用例有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('E2E-2 上行（设置页切到上行）：Perfect 与 Miss 的位置（判定线 150 之下 180）、件 alpha、文字 scale 等于算式；Miss 的竖直漂移不随方向翻转', async ({ page }, testInfo) => {
+test('E2E-2 上行（设置页切到上行）：Perfect 与 Miss 的位置（判定线 140 之下 180）、件 alpha、文字 scale 等于算式；Miss 的竖直漂移不随方向翻转', async ({ page }, testInfo) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -478,7 +481,7 @@ test('E2E-2 上行（设置页切到上行）：Perfect 与 Miss 的位置（判
   await setScrollDirection(page, 'up')
   await closeSettings(page)
   await importOszAndStart(page, oszOf('fixture-20h-e2', 4, [{ column: 0, ms: NOTE_A }, { column: 1, ms: NOTE_B }]))
-  const g = await geometryOf(page, 150, 'up')
+  const g = await geometryOf(page, 140, 'up')
   const perfectBase = await pressPerfectThenPause(page, testInfo)
 
   for (const age of AGES) {
