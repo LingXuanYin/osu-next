@@ -12,6 +12,8 @@
 // （`git show pinned-b11b274d:<path>` 逐字核对）。
 
 import { PLAYFIELD_WIDTH } from '../modes/catch/geometry.ts'
+import type { SelectedModSettings } from './modSettings.ts'
+import { difficultyAdjustSettingsOf } from './modSettingsConsumers.ts'
 
 /** `applyHardRockOffset`/`applyRandomOffset` 消费的两个官方 RNG 方法。真实实现见
  *  `src/modes/catch/legacyRandom.ts`——该文件目前**没有** `nextBool()`（官方 `LegacyRandom.
@@ -39,8 +41,9 @@ export const INITIAL_HARD_ROCK_OFFSET_STATE: HardRockOffsetState = { lastPositio
  * `CatchBeatmapProcessor.cs:41-45,62-77`）。游玩（`CatchRuleset.loadBeatmap`）与难度计算
  * （`src/difficulty/catch/calculator.ts`）共用这一处判定。
  */
-export function catchHardRockOffsetsForMods(mods: readonly string[]): boolean {
-  return mods.includes('HR')
+export function catchHardRockOffsetsForMods(mods: readonly string[], settings?: SelectedModSettings): boolean {
+  // 22f：DA 的 Spicy Patterns 是同一个开关（`CatchModDifficultyAdjust.cs:85-89`：`catchProcessor.HardRockOffsets = HardRockOffsets.Value`）。
+  return mods.includes('HR') || (mods.includes('DA') && difficultyAdjustSettingsOf('catch', settings ?? {}).hardRockOffsets)
 }
 
 // 19i 段 A：官方 `float rand`、`float position`、`float amount` 的和、差、比较都是 float 运算（CatchBeatmapProcessor.cs:171-209），

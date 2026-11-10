@@ -42,8 +42,8 @@ export async function calculateCatchDifficulty(
 ): Promise<CatchDifficultyAttributes> {
   if (beatmap.hitObjects.length === 0) return EMPTY_ATTRIBUTES
 
-  const playable = { ...beatmap, difficulty: applyModsToDifficulty('catch', beatmap.difficulty, mods) }
-  const model = buildCatchBeatmapModel(playable, { hardRockOffsets: catchHardRockOffsetsForMods(mods) })
+  const playable = { ...beatmap, difficulty: applyModsToDifficulty('catch', beatmap.difficulty, mods, settings) }
+  const model = buildCatchBeatmapModel(playable, { hardRockOffsets: catchHardRockOffsetsForMods(mods, settings) })
   const clockRate = clockRateForMods(mods, settings)
   const hitObjects = buildCatchDifficultyHitObjects(model.objects, clockRate, model.halfCatcherWidthForDifficulty)
 
