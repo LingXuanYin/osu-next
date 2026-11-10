@@ -25,7 +25,8 @@ import { columnMarginsFromSpacing, columnScreenXWithMargins, sliceStageColumnWid
 import { maniaColumnKind, pickManiaColumnTexture, type ManiaColumnElement, type ManiaColumnKind, type ManiaColumnPick } from './maniaColumnTextures.ts'
 import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
 import { resolveManiaLegacySource, type ManiaLegacySource } from './maniaLegacySource.ts'
-import { BAR_LINE_FADE_MS, LEGACY_STAGE_PADDING, barLineAlphaAt, barLineSpec } from './legacyStageLayout.ts'
+import { BAR_LINE_FADE_MS, LEGACY_STAGE_PADDING, barLineAlphaAt, barLineSpec, keyImageSpec } from './legacyStageLayout.ts'
+import { ManiaLegacyStage, type LegacyStageFrame, type LegacyStageReading } from './ManiaLegacyStage.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
 import type { LegacyHitKey, LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
 import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
@@ -45,7 +46,7 @@ import { generateBarLines, type BarLine } from './barLines.ts'
 import { beatSnapTimeFor, closestBeatDivisor, divisorTint, type NotePart } from './beatSnapColour.ts'
 import { GAME_AREA_SIZE } from '../../engine/PlayfieldTransform.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
-import type { ModeRuleset } from '../types.ts'
+import type { ModeRuleset, RulesetInputEvent } from '../types.ts'
 import type { Beatmap } from '../../beatmap/types.ts'
 import { flashlightShapeOf, flashlightSmoothness, maniaCoverFilledFraction, maniaHdCoverage, maniaHdFilledFraction, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
 import { FlashlightField } from '../shared/flashlightField.ts'
@@ -433,8 +434,8 @@ interface FailDropPivot {
   target: Sprite | Container
   frozenX: number
   frozenY: number
-  /** 精灵的半高（画布像素，套用那一帧冻结）；长条为 0。 */
-  halfHeight: number
+  /** 精灵中心到枢轴边的竖向距离（画布像素，套用那一帧冻结）：Down 是 +半高（底边），Up 是 −半高（顶边，D396）；长条为 0。 */
+  edgeOffsetY: number
   baseScaleX: number
   baseScaleY: number
   parts: FailHoldParts | null
@@ -666,6 +667,25 @@ export interface ManiaLegacyReading {
   readonly version: number | null
   /** 物件的竖直裁切（D412，画布像素，读自挂在音符内容层上的真实遮罩矩形）；没有旧版组件时为 `null`。 */
   readonly noteClip: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } | null
+  /** 旧版舞台组件（舞台边、判定线、舞台前景、列光、键位区、打击光、长条光）写进 Pixi 的状态；没有旧版组件时为 `null`。 */
+  readonly stage: LegacyStageReading | null
+  /**
+   * 键位区（`LegacyKeyArea`）：每列一张键图的画布状态，以及它们相对音符层的层序（读自子节点的真实顺序）。没有旧版组件时为 `null`。
+   * `x` 是列中心，`y` 是锚点（图的下缘；上行时图翻转、锚点在图的上缘位置）；宽高为正数。
+   */
+  readonly keyArea: {
+    readonly layer: 'above' | 'under'
+    readonly strips: ReadonlyArray<{
+      readonly column: number
+      readonly visible: boolean
+      readonly x: number
+      readonly y: number
+      readonly anchorY: number
+      readonly width: number
+      readonly height: number
+      readonly scaleSign: 1 | -1
+    }>
+  } | null
 }
 
 export class ManiaPlayfieldRenderer implements ModeRenderer {
@@ -677,6 +697,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
    *  遮罩不放在 `notesLayer` 上，因为那里已经是 HD / CO 的覆盖遮罩（一个容器只有一张遮罩）。 */
   private readonly notesContent: Container
   private noteClip: Graphics | null = null
+  /** 39k B1：旧版舞台组件（见 `ManiaLegacyStage.ts`）；没有旧版组件时整套藏起来。 */
+  private readonly legacyStage: ManiaLegacyStage
+  private legacyFrame: LegacyStageFrame | null = null
+  /** 墙钟（毫秒）：列光与键位区的时钟（官方挂游戏全局时钟，不随暂停与变速）。单测用 `setWallClockSource` 换成可控的。 */
+  private wallClock: () => number = () => performance.now()
   private layout: Layout
 
   private readonly tapPool: TapVisual[] = []
@@ -688,6 +713,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly assignedBarLines = new Map<number, BarLineVisual>()
   private readonly stillBarLineKeys = new Set<number>()
   private readonly keyStrips: Sprite[] = []
+  /** 键图当前挂在哪一层：音符之上（旧版键位区的缺省）还是音符之下（`KeysUnderNotes`，以及内置键条）。 */
+  private keyStripLayer: 'above' | 'under' = 'under'
+  /** 舞台前景层：旧版键位区在音符之上时挂在它的正前面（官方键位区在列里，舞台前景在列之上）。 */
+  private readonly foregroundLayer: Container
 
   /** 39h 第一阶段：逐列贴图的挑选结果，按 `[全局列][元素序号]` 数组缓存（39h 修复轮 1 R3：不再拼字符串当键）。皮肤切换
    *  （`skinTextureGeneration`）、皮肤配置对象本身或舞台拆分变化时整张表作废。 */
@@ -760,9 +789,20 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private constructor(stage: Container, initialWidth: number, initialHeight: number, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
     this.visibility = visibility
+    // 39k B1：旧版舞台组件的层，按官方的层序夹在已有的层之间（见 `ManiaLegacyStage.ts` 文件头）。舞台边在列背景之下，判定线与列光在列背景之上、音符之下。
+    const legacyLayer = (label: string): Container => {
+      const layer = new Container()
+      layer.label = label
+      return layer
+    }
+    const edgesLayer = legacyLayer('mania-stage-edges')
+    this.stage.addChild(edgesLayer)
     this.columnLayer = new Container()
     this.columnLayer.label = 'mania-column-backgrounds'
     this.stage.addChild(this.columnLayer)
+    const hitTargetLayer = legacyLayer('mania-hit-target')
+    const lightsLayer = legacyLayer('mania-column-lights')
+    this.stage.addChild(hitTargetLayer, lightsLayer)
     this.notesLayer = new Container()
     this.notesLayer.label = 'mania-notes'
     this.stage.addChild(this.notesLayer)
@@ -775,12 +815,18 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 20j 段 B 的 Argon 键区与爆点要插在判定层之上（官方 ArgonKeyArea 代理进 column.TopLevelContainer，Stage.cs:123-131）；
     // 那之前 Argon 键区还在音符层之下（keyStrips 用 addChildAt 放在 notesLayer 前面），段 B 挪上来时照这里的层序。
     // 39k 的旧版爆点同样要插在判定层之上（旧版键区留在判定层之下：LegacyKeyArea 代理进 Column.UnderlayElements，LegacyKeyArea.cs:73）。
+    const foregroundLayer = legacyLayer('mania-stage-foreground')
+    this.foregroundLayer = foregroundLayer
+    this.stage.addChild(foregroundLayer)
     this.judgementLayers = [0, 1].map((stage) => {
       const layer = new Container()
       layer.label = `mania-judgements-stage-${stage}`
       this.stage.addChild(layer)
       return layer
     })
+    const explosionsLayer = legacyLayer('mania-explosions')
+    this.stage.addChild(explosionsLayer)
+    this.legacyStage = new ManiaLegacyStage({ edges: edgesLayer, hitTarget: hitTargetLayer, lights: lightsLayer, foreground: foregroundLayer, explosions: explosionsLayer })
     const fl = visibility.flashlight
     if (fl) {
       this.flField = new FlashlightField(this.stage, flashlightShapeOf('mania'), flashlightSmoothness('mania'), initialWidth, initialHeight)
@@ -920,7 +966,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.scrollPositioner?.setTimeRange(timeRange)
 
     this.applyNoteClip()
-    this.ensureKeyStrips(split.effectiveTotalColumns)
+    this.updateLegacyStage(split.stageCount, split.effectiveTotalColumns, split.perStageColumns)
+    this.ensureKeyStrips(split.effectiveTotalColumns, this.legacySource.components && skinConfig !== null && !skinConfig.keysUnderNotes ? 'above' : 'under')
     this.lastPerStageColumns = split.perStageColumns
     this.renderColumnBackgrounds(split.effectiveTotalColumns, split.perStageColumns)
     this.renderBarLines(trackTimeMs, split.perStageColumns, split.stageCount)
@@ -976,6 +1023,28 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   private layoutCanvasSize = { width: 960, height: 540 }
 
+  /** 39k B1：旧版舞台组件每帧一次；没有旧版组件时整套藏起来。 */
+  private updateLegacyStage(stageCount: 1 | 2, totalColumns: number, perStageColumns: number): void {
+    const config = this.legacySource.components ? this.legacySource.config : null
+    if (config === null) {
+      this.legacyStage.hide()
+      return
+    }
+    let frame = this.legacyFrame
+    if (frame === null) {
+      frame = { geometry: this.layout, config, stageCount, totalColumns: this.activeColumns, perStageColumns: this.lastPerStageColumns, trackMs: this.lastTrackTimeMs, wallMs: this.wallClock() }
+      this.legacyFrame = frame
+    }
+    frame.geometry = this.layout
+    frame.config = config
+    frame.stageCount = stageCount
+    frame.totalColumns = totalColumns
+    frame.perStageColumns = perStageColumns
+    frame.trackMs = this.lastTrackTimeMs
+    frame.wallMs = this.wallClock()
+    this.legacyStage.update(frame)
+  }
+
   /**
    * 39k B2（D412）：旧版组件启用时，把物件竖直裁到舞台（官方 `Stage.cs:97-105`：HitObjectContainer 在 `Masking = true` 的容器里，宽 1366、高 = 舞台高）。
    * 遮罩是一张 1×1 的白色矩形，每帧只改位置与缩放；没有旧版组件时不挂（内置外观保持原样）。
@@ -1010,14 +1079,28 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.layoutCanvasSize = { width, height }
   }
 
-  private ensureKeyStrips(totalColumns: number): void {
+  /**
+   * 键图（每列一张）的创建与层序。`layer`：旧版键位区默认在音符之上、舞台前景之下，`KeysUnderNotes` 为真时在音符之下
+   * （`LegacyKeyArea.cs:72-73`、`Column.cs:91-101`），都在判定字之下；内置键条在音符之下（22h-2）。层变了才重新挂，稳态不动子节点顺序。
+   */
+  private ensureKeyStrips(totalColumns: number, layer: 'above' | 'under'): void {
+    const relocate = layer !== this.keyStripLayer
+    this.keyStripLayer = layer
+    if (relocate) for (const sprite of this.keyStrips) this.placeKeyStrip(sprite)
     while (this.keyStrips.length < totalColumns) {
       const sprite = new Sprite(getSkinTextureSync('mania-key'))
+      sprite.label = 'mania-key-strip'
       sprite.anchor.set(0.5, 0)
-      this.stage.addChildAt(sprite, this.stage.getChildIndex(this.notesLayer)) // 22h-2：在音符层之下（与此前 key strip 先于音符创建的层序一致）
+      this.placeKeyStrip(sprite)
       this.keyStrips.push(sprite)
     }
     for (let i = 0; i < this.keyStrips.length; i++) this.keyStrips[i]!.visible = i < totalColumns
+  }
+
+  private placeKeyStrip(sprite: Sprite): void {
+    const before = this.keyStripLayer === 'above' ? this.foregroundLayer : this.notesLayer
+    sprite.parent?.removeChild(sprite)
+    this.stage.addChildAt(sprite, this.stage.getChildIndex(before))
   }
 
   private stageBoxFor(column: number, perStageColumns: number): { box: StageBox; local: number } {
@@ -1139,7 +1222,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
    * 自然值之上重写，判定状态变化后的重新套用天然满足（官方 `:213-214`）。
    *
    * 枢轴：向下滚动时是物件底边中点（`DrawableManiaHitObject.cs:68-70`，`BottomCentre`；小节线同一个基类，`DrawableBarLine.cs:16`）。本仓精灵锚在中心，
-   * 所以它的底边中点在局部坐标 `(0, 半高 ÷ 基础缩放y)`，画布上是 `(x, y + 半高)`。套用那一帧记下画布枢轴并冻结（`:209` 的 `originalPosition`），之后：
+   * 所以它的底边中点在局部坐标 `(0, 半高 ÷ 基础缩放y)`，画布上是 `(x, y + 半高)`。向上滚动时（D396）物件的 Anchor 与 Origin 是 `TopCentre`
+   * （`DrawableManiaHitObject.cs:73-76`），枢轴翻到顶边中点：局部 `(0, −半高 ÷ 基础缩放y)`，画布 `(x, y − 半高)`。套用那一帧记下画布枢轴并冻结（`:209` 的 `originalPosition`），之后：
    * `pivot` 设成那个局部点，`position` 设成冻结枢轴加下移，`rotation` 与 `scale` 按进度写；绕枢轴转、缩放，枢轴不跟滚动走。
    * 基础缩放在套用那一帧冻结：小节线的高度只在建的时候设一次，每帧的自然写入不会把它重写回去。
    */
@@ -1148,25 +1232,25 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     let pivot = this.failPivots.get(key)
     if (pivot === undefined || pivot.target !== sprite) {
       // 第一次套用（或同一个键换了精灵）：这一帧的画面就是不失败时的画面（回池时 `resetFailDropTarget` 已复原）。
-      const halfHeight = sprite.height / 2
+      const edgeOffsetY = this.layout.direction === 'down' ? sprite.height / 2 : -sprite.height / 2
       pivot = {
         kind,
         target: sprite,
         frozenX: sprite.position.x,
-        frozenY: sprite.position.y + halfHeight,
-        halfHeight,
+        frozenY: sprite.position.y + edgeOffsetY,
+        edgeOffsetY,
         baseScaleX: sprite.scale.x,
         baseScaleY: sprite.scale.y,
         parts: null,
         x: sprite.position.x,
-        y: sprite.position.y + halfHeight,
+        y: sprite.position.y + edgeOffsetY,
       }
       this.failPivots.set(key, pivot)
     }
     pivot.x = sprite.position.x
-    pivot.y = sprite.position.y + pivot.halfHeight
+    pivot.y = sprite.position.y + pivot.edgeOffsetY
     const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * this.layout.gameScale)
-    const localPivotY = pivot.baseScaleY === 0 ? 0 : pivot.halfHeight / pivot.baseScaleY
+    const localPivotY = pivot.baseScaleY === 0 ? 0 : pivot.edgeOffsetY / pivot.baseScaleY
     sprite.pivot.set(0, localPivotY)
     sprite.position.set(pivot.frozenX, pivot.frozenY + pose.offsetY)
     sprite.rotation = pose.rotationRad
@@ -1175,14 +1259,15 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   /**
    * 21e 1b-B2：失败进行中给一个长条套掉落。枢轴是头那一端的底边中点（向下滚动时头在最下面，`DrawableHoldNote.cs:187-199` 只调内部部件、整体仍是
-   * `BottomCentre`，`DrawableManiaHitObject.cs:68-70`）：本仓的头帽锚在顶边、向下画，所以它的底边中点是 `(头 x, 头 y + 头高)`。
+   * `BottomCentre`，`DrawableManiaHitObject.cs:68-70`）：本仓的头帽锚在顶边、向下画，所以它的底边中点是 `(头 x, 头 y + 头高)`。向上滚动时（D396）整体是
+   * `TopCentre`，头帽往上画，枢轴是它的顶边中点 `(头 x, 头 y − 头高)`。
    * 长条是一个容器，子件用画布坐标；容器原点不在枢轴上，用 `applyFailDropAbout` 绕冻结的枢轴套，不挪原点。头、身、尾跟着长条一起转、缩、下移，
    * 不单独套（官方 `FailAnimationContainer.cs:202-205`）：子件的位置与缩放在套用那一帧快照，之后每帧自然写入之后先恢复快照，再写容器的变换。
    */
   private applyFailDropHold(key: string, visual: HoldVisual, trackTimeMs: number): void {
     const record = this.failBook.recordFor(key, trackTimeMs)
     const x = visual.head.position.x
-    const y = visual.head.position.y + visual.head.height
+    const y = visual.head.position.y + (this.layout.direction === 'down' ? visual.head.height : -visual.head.height)
     let pivot = this.failPivots.get(key)
     if (pivot === undefined || pivot.target !== visual.container) {
       pivot = {
@@ -1190,7 +1275,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         target: visual.container,
         frozenX: x,
         frozenY: y,
-        halfHeight: 0,
+        edgeOffsetY: 0,
         baseScaleX: 1,
         baseScaleY: 1,
         parts: { head: snapshotPart(visual.head), body: snapshotPart(visual.body), tail: snapshotPart(visual.tail) },
@@ -1247,15 +1332,14 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
 
   /**
-   * 导入的 `.osk` 是否启用逐列的列贴图与列背景（39h 修复轮 1 R1：去掉 `mania-key1` 的门，门只剩「有没有导入皮肤」）。
+   * 是否启用逐列的列贴图与列背景：旧版来源不是内置（用户 `.osk` 或谱面皮肤，判据见 `refreshLegacySource`；39h 修复轮 1 R1 去掉了 `mania-key1` 的单独一道门）。
    * 官方的皮肤源依次是用户皮肤、classic 默认皮肤、Triangles（`osu.Game/Skinning/SkinManager.cs:329-345`），每一个都包一层
    * ruleset 的转换器（`osu.Game/Skinning/RulesetSkinProvidingContainer.cs:79-111`）。旧版组件的门是 `isLegacySkin && hasKeyTexture`
-   * （`ManiaLegacySkinTransformer.cs:142-143`），`hasKeyTexture` 查 `KeyImage0`，缺省 `mania-key1`（`:76-80`）。用户皮肤缺
-   * `mania-key1` 时，这一级在用户皮肤那层为假，classic 那层自带 `mania-key1` 为真，旧版组件由 classic 那层的转换器给出；
+   * （`ManiaLegacySkinTransformer.cs:142-143`），`hasKeyTexture` 查 `KeyImage0`，缺省 `mania-key1`（`:76-80`）。
+   * 用户皮肤缺 `mania-key1` 时，官方整套交给 classic 层的转换器；本仓没有 classic 层（官方 classic 的图不是 MIT，不可抄），
+   * 所以这种情况保持逐元素回落：缺的文件用本仓自己的内置图（版权边界，见 `maniaColumnTextures.ts` 头注释）。
    * 组件内部的配置与贴图查询照样先问用户皮肤（列色 `LegacySkin.cs:177-179`，列距与列线 `:263-283`，逐列贴图）。
-   * 所以只要导入了 `.osk`（`resolveManiaSkinConfig` 不为 `null`），就走逐列路径；缺的文件回落 classic 的同名文件，本仓对应为
-   * 内置图（版权边界，见 `maniaColumnTextures.ts` 头注释）。版式（列宽、列距、判定线）不受它影响：官方 `ColumnFlow` 与
-   * `HitPositionPaddedContainer` 直接读皮肤配置。
+   * 版式（列宽、列距、判定线）不受它影响：官方 `ColumnFlow` 与 `HitPositionPaddedContainer` 直接读皮肤配置。
    */
   private legacyColumnsActive(): boolean {
     return this.legacySource.source !== 'builtin'
@@ -1750,11 +1834,34 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       if (!sprite) continue
       const { box, local } = this.stageBoxFor(column, perStageColumns)
       const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
-      const pos = toCanvas(this.layout, centreXLogical, this.layout.hitLineYLogical)
-      sprite.position.set(pos.x, pos.y)
-      const pressed = holding.has(column)
+      const legacyKeys = this.legacySource.components
+      // 按下图不等第一次按下才挑选与催加载，否则第一次按下会闪一帧内置图。
+      if (legacyKeys) this.planFor(column, perStageColumns, 'keyDown')
+      // 旧版键位区的按下态还读 25e 的按键通知（D380：回放与自动游玩时 ruleset 的长条状态不等于按键）；内置键条只认长条按住。
+      const pressed = holding.has(column) || (legacyKeys && this.legacyStage.keyDown(column, this.wallClock()))
       const keyScale = this.paintColumnTexture(sprite, column, perStageColumns, pressed ? 'keyDown' : 'key')
       const keyColumnWidthLogical = box.columnWidthsLogical[local] ?? 0
+      if (legacyKeys) {
+        // D394（`LegacyKeyArea.cs:34-112`）：宽铺满列宽、高取图高，底边对齐列底往上画（上行贴列顶、翻转）；不再贴判定线往下画。
+        const imageHeightLogical = keyScale === undefined ? KEY_STRIP_HEIGHT : sprite.texture.height / keyScale
+        const spec = keyImageSpec({
+          direction: this.layout.direction,
+          columnTopY: this.layout.stageTopLogical,
+          columnBottomY: this.layout.stageBottomLogical,
+          columnWidthPx: keyColumnWidthLogical,
+          textureHeightPx: imageHeightLogical,
+        })
+        const anchor = toCanvas(this.layout, centreXLogical, spec.y)
+        sprite.anchor.set(0.5, spec.anchorY)
+        sprite.position.set(anchor.x, anchor.y)
+        sprite.width = spec.widthPx * this.layout.gameScale
+        sprite.height = spec.heightPx * this.layout.gameScale
+        sprite.scale.y = Math.abs(sprite.scale.y) * spec.scaleY
+        continue
+      }
+      const pos = toCanvas(this.layout, centreXLogical, this.layout.hitLineYLogical)
+      sprite.anchor.set(0.5, 0)
+      sprite.position.set(pos.x, pos.y)
       // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.9 折扣，`LegacyKeyArea.cs:55-56`），默认皮肤
       // 保留既有的 ×0.9（本仓自己的默认几何设计，非官方数字）。
       sprite.width = keyScale === undefined ? keyColumnWidthLogical * this.layout.gameScale * 0.9 : keyColumnWidthLogical * this.layout.gameScale
@@ -1884,6 +1991,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.flField?.dispose()
     this.noteClip?.destroy()
     this.noteClip = null
+    this.legacyStage.dispose()
     this.notesContent.destroy({ children: false })
     this.notesLayer.destroy({ children: false })
     // 20h 段 3：判定层与它的池。池里的视觉随层销毁（children: true）；被持有的那些先放回池，层销毁时一并销毁。
@@ -1905,6 +2013,23 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       delete (window as unknown as { __owManiaJudgements?: unknown }).__owManiaJudgements
       delete (window as unknown as { __owManiaLegacy?: unknown }).__owManiaLegacy
     }
+  }
+
+  /**
+   * 25e：ruleset 在 `applyInput` 真正施加了一个按下 / 松开之后的通知（`ModeRenderer.onRulesetInput`）。mania 的 `action` 是列号。
+   * 旧版皮肤的列光与键位区的按下图读它（官方 `LegacyColumnBackground.cs:80-101`、`LegacyKeyArea.cs:92-110` 都是按键绑定容器的 `OnPressed` / `OnReleased`），
+   * 真实键盘、回放、自动游玩走同一个入口；时间取通知到达的墙钟（官方列背景与键位区挂游戏全局时钟，`Column.cs:113-114`）。
+   */
+  onRulesetInput(event: RulesetInputEvent): void {
+    const column = event.action
+    if (typeof column !== 'number') return
+    if (event.type === 'press') this.legacyStage.pressColumn(column, this.wallClock())
+    else this.legacyStage.releaseColumn(column, this.wallClock())
+  }
+
+  /** 单测用：换掉墙钟（缺省 `performance.now`）。 */
+  setWallClockSource(source: () => number): void {
+    this.wallClock = source
   }
 
   /** 测试用只读访问：渲染器挂舞台的那个 Container（只给单测数 Pixi 对象用，渲染路径不读它）。 */
@@ -2188,7 +2313,29 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       clip !== null && this.notesContent.mask === clip
         ? { left: clip.position.x, top: clip.position.y, right: clip.position.x + clip.scale.x, bottom: clip.position.y + clip.scale.y }
         : null
-    return { source: this.legacySource.source, components: this.legacySource.components, version: version ?? null, noteClip }
+    const keyArea = this.legacySource.components
+      ? {
+          layer: (this.keyStrips.length > 0 && this.stage.getChildIndex(this.keyStrips[0]!) > this.stage.getChildIndex(this.notesLayer) ? 'above' : 'under') as 'above' | 'under',
+          strips: this.keyStrips.map((sprite, column) => ({
+            column,
+            visible: sprite.visible,
+            x: sprite.position.x,
+            y: sprite.position.y,
+            anchorY: sprite.anchor.y,
+            width: sprite.width,
+            height: sprite.height,
+            scaleSign: (sprite.scale.y < 0 ? -1 : 1) as 1 | -1,
+          })),
+        }
+      : null
+    return {
+      source: this.legacySource.source,
+      components: this.legacySource.components,
+      version: version ?? null,
+      noteClip,
+      stage: this.legacySource.components ? this.legacyStage.snapshot() : null,
+      keyArea,
+    }
   }
 
   /** 读数钩子 `window.__owManiaScroll` 的实现（调用时才分配）。 */
