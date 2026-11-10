@@ -93,6 +93,8 @@ export interface StoryboardVideoState {
   startMs: number
   /** `play()` 是否至少调用过一次。 */
   started: boolean
+  /** 重新对齐（seek）的累计次数：偏差超过 0.3 s 才算一次。播放速率不对时它会随时间一直涨。 */
+  seekCount: number
   /** 元素的 `currentTime`（秒）。 */
   currentS: number
   /** 视频这一帧应在的时刻（秒）。 */
@@ -129,6 +131,7 @@ export class StoryboardVideoEntity {
   #plan: VideoAlphaPlan | null = null
   #planDurationMs = Number.NaN
   #started = false
+  #seekCount = 0
   #errored = false
   #revoked = false
   #released = false
@@ -174,6 +177,7 @@ export class StoryboardVideoEntity {
       path: this.#path,
       startMs: this.#startMs,
       started: this.#started,
+      seekCount: this.#seekCount,
       currentS: v?.currentTime ?? 0,
       targetS: this.#targetS,
       playbackRate: v?.playbackRate ?? 1,
@@ -227,7 +231,10 @@ export class StoryboardVideoEntity {
     const rate = playback.rate
     if (Number.isFinite(rate) && rate > 0 && v.playbackRate !== rate) v.playbackRate = rate
     const seeking = videoNeedsResync(v.currentTime, targetS)
-    if (seeking) v.currentTime = targetS
+    if (seeking) {
+      v.currentTime = targetS
+      this.#seekCount++
+    }
     // 元素自己播完（`ended`）要算：此时再 `play()` 会跳回 0 重播（见 `videoShouldPlay` 的注释）。刚 seek 过的这一帧元素的 `ended` 还是旧的，不算。
     const ended = rawS >= durationS || (!seeking && v.ended)
     if (videoShouldPlay(playback.playing, trackMs, this.#startMs, ended)) {

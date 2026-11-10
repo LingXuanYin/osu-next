@@ -981,6 +981,18 @@ test('视频摆放：视频槽里的精灵随视口缩放而重新摆放（下�
 })
 
 // 多条 Video 事件：游玩里 Video 层每个可画元素都建 drawable（`DrawableStoryboardLayer.cs` 对每个 `IsDrawable` 元素 `CreateDrawable`），不挑「主视频」。
+test('视频：状态里的 seekCount 数 resync 的次数（端到端用它证明播放速率设对了：速率不对会反复 seek）', async () => {
+  const { stage, video } = await videoStage()
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.equal(stage.getState().videos[0].seekCount, 1, '第一次对齐：0 → 2 s')
+  video.currentTime = 2.2
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.equal(stage.getState().videos[0].seekCount, 1, '偏差 0.2 s 不 seek')
+  video.currentTime = 5
+  stage.update(VIDEO_START + 2000, true, 0)
+  assert.equal(stage.getState().videos[0].seekCount, 2)
+})
+
 test('视频：多条 Video 事件各建一个实体，各用自己路径的字节、各按自己的起点播放', async () => {
   const host = makeVideoHost()
   const sb = makeStoryboard([makeLayer('Video', [makeVideoElement({ startTime: 1000, path: 'a.mp4' }), makeVideoElement({ startTime: 5000, path: 'b.mp4' })])])
