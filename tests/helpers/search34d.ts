@@ -1,6 +1,8 @@
 // 34d 第一阶段的 .osz 夹具：难度可以是 osu 或 mania（songSelect43m 的 oszOf 只会造 osu 难度，mania 的 keys 用例要 Mode: 3）。
 // 只给 tests/34d-search-syntax.spec.ts 用；别的 spec 不改它。音频静音 WAV 的写法与 song-select-lastplayed-search.spec.ts 一致。
 import { zipSync } from 'fflate'
+import { parseBeatmap } from '../../src/beatmap/parser.ts'
+import { getDifficultyCalculator } from '../../src/difficulty/registry.ts'
 import type { OszFile } from './songSelect43m'
 
 export interface Diff34d {
@@ -10,6 +12,10 @@ export interface Diff34d {
   readonly keys?: number
   /** 物件数，缺省 4。 */
   readonly objects?: number
+  /** osu 难度的物件间隔（毫秒），缺省 250。间隔越小星级越高（第二阶段的星级滑块用例要拉开星级）。 */
+  readonly spacing?: number
+  /** osu 难度的物件在 64 与 448 两列之间来回跳（星级高得多），缺省不跳。 */
+  readonly jump?: boolean
 }
 
 export interface Set34d {
@@ -44,13 +50,16 @@ function osuText(set: Set34d, diff: Diff34d): string {
   const mania = diff.mode === 'mania'
   const keys = diff.keys ?? 4
   const count = diff.objects ?? 4
+  const spacing = diff.spacing ?? 250
   const lines: string[] = []
   for (let i = 0; i < count; i++) {
-    const time = 1000 + i * 250
+    const time = 1000 + i * spacing
     if (mania) {
       // 第 i 个物件落在第 i % keys 列的中心（mania 的列由 x 按 512 宽等分得到）。
       const column = i % keys
       lines.push(`${Math.floor(((column + 0.5) * 512) / keys)},192,${time},1,0,0:0:0:0:`)
+    } else if (diff.jump) {
+      lines.push(`${i % 2 === 0 ? 64 : 448},${100 + (i % 3) * 80},${time},1,0,0:0:0:0:`)
     } else {
       lines.push(`${100 + (i % 5) * 40},192,${time},1,0,0:0:0:0:`)
     }
@@ -95,4 +104,16 @@ export function buildOsz34d(set: Set34d): OszFile {
     files[`${String(i + 1).padStart(2, '0')}-${diff.version}.osu`] = new TextEncoder().encode(osuText(set, diff))
   })
   return { name: `${set.key}.osz`, mimeType: 'application/octet-stream', buffer: Buffer.from(zipSync(files)) }
+}
+
+/** 夹具里每个 osu 难度的星级（版本名 → 星级）：本文件自己用 `src/difficulty` 的计算器重算，不读页面，作为星级滑块用例的期望来源。 */
+export async function starsOf34d(set: Set34d): Promise<Map<string, number>> {
+  const calc = getDifficultyCalculator('osu')
+  if (!calc) throw new Error('没有 osu 的难度计算器')
+  const out = new Map<string, number>()
+  for (const diff of set.diffs) {
+    if (diff.mode !== 'osu') throw new Error('starsOf34d 只算 osu 难度')
+    out.set(diff.version, (await calc.calculate(parseBeatmap(osuText(set, diff)))).starRating)
+  }
+  return out
 }
