@@ -149,6 +149,8 @@ async function watchFirstScoreAndRead(page: Page): Promise<State> {
   await expect(page.getByTestId('score-row')).toHaveCount(1)
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await page.getByTestId('score-row').first().click()
+  // 30 号票：点卡片先进成绩详情页，回放从详情页的「回放」进。
+  await page.getByTestId('results-replay').click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
   await waitUntilTrackTime(page, FINAL_READ_MS)
