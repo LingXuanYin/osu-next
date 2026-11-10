@@ -16,6 +16,7 @@ import { failerOsz, silentWav } from './helpers/failFixtures'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
+import { clickEmptySpotOnce, saveFailureWatchAndGoToResults } from './helpers/saveFailed21b'
 import { readSkipCount, readSkipOverlay } from './helpers/skipIntroFixtures'
 import {
   DEFAULT_FIXTURE,
@@ -661,6 +662,27 @@ test.describe('16d 结算页按住 quickRetry', () => {
     await expect(page.getByTestId('settings-screen'), '重开把已打开的浮层关掉').toHaveCount(0)
     await expect(page.getByTestId('toolbar')).toHaveCount(0)
     await waitForGameplayPlaying(page)
+    expect(errors).toEqual([])
+  })
+
+  // 拔线：同上（失败回放点「前往结算」进入的结算页也要有 `onQuickRetry`，且走回放分支）→ `replay/quick` 不在记录里，红。
+  test('失败回放点「前往结算」进入的结算页：按住 quickRetry 到点，回到快速重开的过渡屏，再看一遍这份失败回放', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles(failerOsz())
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+    await page.getByTestId('start-difficulty').first().click()
+    await waitForGameplayPlaying(page)
+    await clickEmptySpotOnce(page) // 录下至少一帧：没有帧的回放永不失败
+    await expect(page.getByTestId('fail-menu')).toBeVisible({ timeout: 40_000 })
+    await saveFailureWatchAndGoToResults(page)
+    await watchLoaders(page)
+
+    await pressBackquote(page)
+    await expect.poll(async () => (await seenLoaders(page)).includes('replay/quick'), { timeout: 10_000, message: '失败回放的结算页按住 quickRetry：快速重开这份回放' }).toBe(true)
+    await releaseBackquote(page)
+    await expect(page.getByTestId('results')).toHaveCount(0)
+    await expect(page.getByTestId('replay-fail-indicator'), '新一遍回放同样演到失败').toBeVisible({ timeout: 40_000 })
     expect(errors).toEqual([])
   })
 
