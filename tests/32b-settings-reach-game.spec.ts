@@ -311,13 +311,15 @@ test('音量滑块：音乐音量拖到 0 后，audioManager 的 music 增益读
 // -------------------------------------------------------------------------------------------
 // 验收 1f + P1：设置变更提示 + break 态下通知立即显示（判定中延后）。
 // -------------------------------------------------------------------------------------------
+// 38f 改：原来读通知托盘（`notification-item`），现在设置变更提示走自己的屏幕提示条通道（官方 `OnScreenDisplay`，不进通知托盘，票面裁定 5），读 `osd-toast`。
 test('设置变更提示：切换一项 tracked 设置后出现提示 toast', async ({ page }) => {
   await gotoSongSelect(page)
   await openSettings(page)
   await page.getByTestId('settings-fps-toggle').check()
-  const toast = page.getByTestId('notification-item').first()
+  const toast = page.getByTestId('osd-toast')
   await expect(toast).toBeVisible({ timeout: 5000 })
   await expect(toast).toContainText('FPS 表')
+  await expect(page.getByTestId('notification-item'), '提示条不进通知托盘').toHaveCount(0)
 })
 
 test('P1 Break 态：break 区间内 data-playing-state 为 break，判定区间为 playing', async ({ page }) => {
@@ -365,50 +367,59 @@ async function dispatchGameplayWheel(page: Page, deltaY: number, altKey = false)
   )
 }
 
-test('滚轮锁音量：锁定开启时游玩中滚轮不调音量，关闭后真的调音量', async ({ page }) => {
+// 38f 改（D327，票面裁定）：`gameplayScrollLocksVolume` 默认 true → false（官方 `MouseDisableWheel` 默认关，`OsuConfigManager.cs:120`），
+// 所以本用例反过来：原来「默认锁、先证锁定无效、再关锁证有效」，现在「默认不锁、先证有效、再开锁证无效、Alt 放行」。
+// 官方 `VolumeOverlay.Adjust` 在浮层隐藏时第一次只出浮层、不改音量（`VolumeOverlay.cs:100-112`），滚轮也走它（`GlobalScrollAdjustsVolume.cs:30-34`），
+// 所以每处「滚轮调了音量」的断言前多一格滚轮（原来一格就调，是 38f 之前没有浮层的行为）。
+test('滚轮锁音量：默认不锁，游玩中滚轮调音量；开启锁定后纯滚轮不调，Alt+滚轮照调', async ({ page }) => {
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   await openSettings(page)
-  // 默认即锁定（schema 默认 true）——先显式确认，再验证锁定态下滚轮无效。
-  await expect(page.getByTestId('settings-scroll-locks-volume-toggle')).toBeChecked()
+  // 默认不锁（schema 默认 false，与官方一致）——先显式确认。
+  await expect(page.getByTestId('settings-scroll-locks-volume-toggle')).not.toBeChecked()
   await closeSettings(page)
 
   const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 4000 }]
-  const osz = buildOsz(buildOsu('scroll-lock', 832006, circles), 'sl.osu')
+  const osz = buildOsz(buildOsu('scroll-unlock', 832006, circles), 'sl.osu')
   await startGameplay(page, osz, 'sl.osz')
 
   const readMaster = () => page.evaluate(() => (window as unknown as { __owAudioBusVolumes: () => { master: number } }).__owAudioBusVolumes().master)
 
-  const before = await readMaster()
+  const beforeUnlocked = await readMaster()
   await dispatchGameplayWheel(page, -100)
   await page.waitForTimeout(100)
-  expect(await readMaster()).toBe(before)
-
-  // Alt 按住时锁定态仍应放行（官方 `OnScroll` 第二条判据 `!e.AltPressed`）。
-  await dispatchGameplayWheel(page, -100, true)
+  await dispatchGameplayWheel(page, -100)
   await page.waitForTimeout(100)
-  const afterAlt = await readMaster()
-  expect(afterAlt).toBeGreaterThan(before)
+  expect(await readMaster(), '默认不锁：游玩中滚轮调了音量').toBeGreaterThan(beforeUnlocked)
 
-  // 关闭锁定——`Toolbar`（含设置入口）在 `screen.name === 'play'` 期间整块隐藏（`App.svelte:422`），
-  // 暂停也不例外，游玩内没有设置入口。退出到选歌页改设置，再开一局新的验证"关闭后滚轮真的调音量"
-  // 这条独立路径（与上面 Alt 放行分开证明，不共享同一次调用的证据）。
+  // 开启锁定——`Toolbar`（含设置入口）在 `screen.name === 'play'` 期间整块隐藏（`App.svelte:422`），
+  // 暂停也不例外，游玩内没有设置入口。退出到选歌页改设置，再开一局新的验证"开启后纯滚轮无效、Alt 放行"
+  // 这条独立路径（与上面「默认有效」分开证明，不共享同一次调用的证据）。
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible()
   await page.getByTestId('pause-quit').click()
   await expect(page.getByTestId('song-select')).toBeVisible()
   await openSettings(page)
-  await page.getByTestId('settings-scroll-locks-volume-toggle').uncheck()
-  await expect(page.getByTestId('settings-scroll-locks-volume-toggle')).not.toBeChecked()
+  await page.getByTestId('settings-scroll-locks-volume-toggle').check()
+  await expect(page.getByTestId('settings-scroll-locks-volume-toggle')).toBeChecked()
   await closeSettings(page)
 
-  const osz2 = buildOsz(buildOsu('scroll-unlock', 832007, circles), 'sl2.osu')
-  await startGameplay(page, osz2, 'sl2.osz', '32b 号票 scroll-unlock')
+  const osz2 = buildOsz(buildOsu('scroll-lock', 832007, circles), 'sl2.osu')
+  await startGameplay(page, osz2, 'sl2.osz', '32b 号票 scroll-lock')
 
-  const beforeUnlocked = await readMaster()
+  const before = await readMaster()
   await dispatchGameplayWheel(page, -100)
   await page.waitForTimeout(100)
-  expect(await readMaster()).toBeGreaterThan(beforeUnlocked)
+  await dispatchGameplayWheel(page, -100)
+  await page.waitForTimeout(100)
+  expect(await readMaster(), '锁定：纯滚轮不调').toBe(before)
+
+  // Alt 按住时锁定态仍应放行（官方 `OnScroll` 第二条判据 `!e.AltPressed`）。
+  await dispatchGameplayWheel(page, -100, true)
+  await page.waitForTimeout(100)
+  await dispatchGameplayWheel(page, -100, true)
+  await page.waitForTimeout(100)
+  expect(await readMaster(), '锁定时 Alt+滚轮放行').toBeGreaterThan(before)
 })
 
 // -------------------------------------------------------------------------------------------
@@ -605,9 +616,10 @@ test('设置变更提示：hudVisibilityMode 的 toast 文案是本地化中文�
   await gotoSongSelect(page)
   await openSettings(page)
   await page.getByTestId('settings-hud-visibility-mode').selectOption('hideDuringGameplay')
-  const toast = page.getByTestId('notification-item').first()
+  // 38f 改：同上，读屏幕提示条 `osd-toast`（原来读通知托盘第一条）。
+  const toast = page.getByTestId('osd-toast')
   await expect(toast).toBeVisible({ timeout: 5000 })
-  await expect(toast).toContainText('游玩中隐藏')
+  await expect(page.getByTestId('osd-toast-value')).toHaveText('游玩中隐藏')
   await expect(toast).not.toContainText('hideDuringGameplay')
 })
 

@@ -1,0 +1,207 @@
+// 38f 第一阶段：globalActions.ts 的单测（分发表）。
+// 默认键与分类以 keybinds.ts 为准（它已逐行对过官方 GlobalActionContainer.cs:101-237）；这里只测分发的规则。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  GLOBAL_ACTION_RULES,
+  dispatchGlobalKey,
+  resolveDispatchBindings,
+  type GlobalActionHandler,
+  type GlobalKeyContext,
+  type GlobalKeyEvent,
+} from './globalActions.ts'
+import { allGlobalDefaults, chord, globalOverrideKey, type GlobalShortcutOverrides, type PhysicalKey } from '../settings/keybinds.ts'
+import type { TextKeyEventLike } from '../screens/textBoxKeys.ts'
+
+function keyOf(name: string, mods: { ctrl?: boolean; alt?: boolean; shift?: boolean } = {}): TextKeyEventLike {
+  return { key: name, code: name, ctrlKey: !!mods.ctrl, shiftKey: !!mods.shift, altKey: !!mods.alt, metaKey: false }
+}
+
+/** 按下一个键：`pressed` 是按住的全部物理键（含修饰键与触发键）。 */
+function press(physical: PhysicalKey, pressed: readonly PhysicalKey[], opts: { repeat?: boolean; target?: GlobalKeyEvent['target'] } = {}): GlobalKeyEvent {
+  const mods = { ctrl: pressed.includes('control'), alt: pressed.includes('alt'), shift: pressed.includes('shift') }
+  return {
+    target: opts.target ?? null,
+    key: keyOf(physical, mods),
+    physicalKey: physical,
+    repeat: opts.repeat ?? false,
+    pressedKeys: new Set(pressed),
+  }
+}
+
+function ctxWith(overrides: GlobalShortcutOverrides = {}, ready = true): GlobalKeyContext {
+  return { ready, bindings: resolveDispatchBindings(overrides) }
+}
+
+/** 记录被调用的动作，并按给定的返回值决定是否处理。每个分发表里的动作都有一个处理函数。 */
+function recorder(result: (action: string) => boolean = () => true) {
+  const calls: string[] = []
+  const handlers: Record<string, GlobalActionHandler> = {}
+  for (const rule of GLOBAL_ACTION_RULES) {
+    handlers[rule.action] = (action) => {
+      calls.push(action)
+      return result(action)
+    }
+  }
+  return { calls, handlers }
+}
+
+const SEARCH_BOX = { tagName: 'INPUT', type: 'search' } as const
+
+test('分发表：每个动作一条、不重复；改键表里的动作都在默认键表里登记过（分类一致）；框架动作的键写死不进改键表', () => {
+  const names = GLOBAL_ACTION_RULES.map((r) => r.action)
+  assert.equal(new Set(names).size, names.length, '动作不得重复')
+  const defaults = allGlobalDefaults()
+  for (const rule of GLOBAL_ACTION_RULES) {
+    const entry = defaults.find((d) => d.action === rule.action)
+    if (rule.category === 'framework') {
+      assert.equal(entry, undefined, `${rule.action} 是框架动作，不在改键表里`)
+      continue
+    }
+    assert.ok(entry, `${rule.action} 必须在 keybinds.ts 的默认键表里`)
+    assert.equal(entry.category, rule.category, `${rule.action} 的分类`)
+  }
+})
+
+test('分发顺序：框架动作最先（FrameworkActionContainer.Prioritised），然后 general → audioControl → overlays（GlobalActionContainer.cs:35-45）', () => {
+  const order = ['framework', 'general', 'audioControl', 'overlays']
+  const categories = GLOBAL_ACTION_RULES.map((r) => order.indexOf(r.category))
+  assert.deepEqual(categories, [...categories].sort((a, b) => a - b))
+})
+
+test('分发表不含皮肤三条（leader 裁定：本票不做，等多皮肤库）', () => {
+  const names = GLOBAL_ACTION_RULES.map((r) => r.action)
+  for (const skin of ['randomSkin', 'previousSkin', 'nextSkin']) assert.equal(names.includes(skin), false, skin)
+})
+
+test('默认键：Alt+↑ 调大音量，Alt+Left/Right 切条，Ctrl+F4 静音，F12 截图，Ctrl+N 通知托盘，F1/F5/F3 与媒体键切歌', () => {
+  const { calls, handlers } = recorder()
+  const cases: Array<[PhysicalKey, PhysicalKey[], string]> = [
+    ['arrowup', ['alt', 'arrowup'], 'increaseVolume'],
+    ['arrowdown', ['alt', 'arrowdown'], 'decreaseVolume'],
+    ['arrowleft', ['alt', 'arrowleft'], 'previousVolumeMeter'],
+    ['arrowright', ['alt', 'arrowright'], 'nextVolumeMeter'],
+    ['f4', ['control', 'f4'], 'toggleMute'],
+    ['f12', ['f12'], 'takeScreenshot'],
+    ['t', ['control', 't'], 'toggleToolbar'],
+    ['o', ['control', 'o'], 'toggleSettings'],
+    ['f10', ['f10'], 'toggleGameplayMouseButtons'],
+    ['f7', ['control', 'f7'], 'cycleFrameSync'],
+    ['n', ['control', 'n'], 'toggleNotifications'],
+    ['f1', ['f1'], 'musicPrev'],
+    ['f5', ['f5'], 'musicNext'],
+    ['f3', ['f3'], 'musicPlay'],
+    ['mediatrackprevious', ['mediatrackprevious'], 'musicPrev'],
+    ['mediaplaypause', ['mediaplaypause'], 'musicPlay'],
+  ]
+  for (const [physical, pressed, expected] of cases) {
+    calls.length = 0
+    assert.equal(dispatchGlobalKey(press(physical, pressed), ctxWith(), handlers), true, `${pressed.join('+')} 应被处理`)
+    assert.deepEqual(calls, [expected], `${pressed.join('+')} 的动作`)
+  }
+})
+
+test('改键：重绑音量加之后走新键，旧键不再分发（先重绑再按）', () => {
+  const overrides = { [globalOverrideKey('audioControl', 'increaseVolume')]: [chord('control', 'arrowup')] } as GlobalShortcutOverrides
+  const { calls, handlers } = recorder()
+  assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'arrowup']), ctxWith(overrides), handlers), false, '旧键 Alt+↑ 不再命中')
+  assert.deepEqual(calls, [])
+  assert.equal(dispatchGlobalKey(press('arrowup', ['control', 'arrowup']), ctxWith(overrides), handlers), true, '新键 Ctrl+↑ 命中')
+  assert.deepEqual(calls, ['increaseVolume'])
+})
+
+test('修饰键必须完全一致：多按一个 Shift 不命中（KeyCombinationMatchingMode.Modifiers）', () => {
+  const { calls, handlers } = recorder()
+  assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'shift', 'arrowup']), ctxWith(), handlers), false)
+  assert.deepEqual(calls, [])
+})
+
+test('按键重复：音量增减照常分发；静音、切条、切歌、截图、通知一律不处理（OsuGame.cs:1592-1599）', () => {
+  const { calls, handlers } = recorder()
+  assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'arrowup'], { repeat: true }), ctxWith(), handlers), true)
+  assert.equal(dispatchGlobalKey(press('f4', ['control', 'f4'], { repeat: true }), ctxWith(), handlers), false)
+  assert.equal(dispatchGlobalKey(press('arrowright', ['alt', 'arrowright'], { repeat: true }), ctxWith(), handlers), false)
+  assert.equal(dispatchGlobalKey(press('f5', ['f5'], { repeat: true }), ctxWith(), handlers), false)
+  assert.equal(dispatchGlobalKey(press('f12', ['f12'], { repeat: true }), ctxWith(), handlers), false)
+  assert.deepEqual(calls, ['increaseVolume'])
+})
+
+test('未就绪（intro 未完成）：只挡 OsuGame.OnPressed 里 `introScreen == null` 之后的动作；音量增减在它之前，照常（OsuGame.cs:1592-1602）', () => {
+  const { calls, handlers } = recorder()
+  assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'arrowup']), ctxWith({}, false), handlers), true, 'Alt+↑ 在 intro 门之前')
+  assert.equal(dispatchGlobalKey(press('arrowdown', ['alt', 'arrowdown']), ctxWith({}, false), handlers), true)
+  assert.deepEqual(calls, ['increaseVolume', 'decreaseVolume'])
+  calls.length = 0
+  for (const [physical, pressed] of [
+    ['f4', ['control', 'f4']],
+    ['arrowleft', ['alt', 'arrowleft']],
+    ['arrowright', ['alt', 'arrowright']],
+    ['f10', ['f10']],
+  ] as Array<[PhysicalKey, PhysicalKey[]]>) {
+    assert.equal(dispatchGlobalKey(press(physical, pressed), ctxWith({}, false), handlers), false, `${pressed.join('+')} 在 intro 门之后，未就绪不处理`)
+  }
+  assert.deepEqual(calls, [])
+})
+
+test('未就绪时：工具栏按钮的热键、截图、音乐热键、框架热键不归 OsuGame.OnPressed 的 intro 门管（它们在别的处理器里）', () => {
+  const { calls, handlers } = recorder()
+  for (const [physical, pressed] of [
+    ['f12', ['f12']],
+    ['f5', ['f5']],
+    ['f7', ['control', 'f7']],
+  ] as Array<[PhysicalKey, PhysicalKey[]]>) {
+    assert.equal(dispatchGlobalKey(press(physical, pressed), ctxWith({}, false), handlers), true, pressed.join('+'))
+  }
+  assert.deepEqual(calls, ['takeScreenshot', 'musicNext', 'cycleFrameSync'])
+})
+
+test('Ctrl+F7（框架 CycleFrameSync）键写死：改键表里的覆盖碰不到它；Ctrl+Alt+F7（CycleExecutionMode）不命中', () => {
+  const { calls, handlers } = recorder()
+  const overrides = { [globalOverrideKey('general', 'takeScreenshot')]: [chord('control', 'f7')] } as GlobalShortcutOverrides
+  assert.equal(dispatchGlobalKey(press('f7', ['control', 'f7']), ctxWith(overrides), handlers), true)
+  assert.deepEqual(calls, ['cycleFrameSync'], '框架动作先于改键表里的动作，处理了就不再往下')
+  calls.length = 0
+  assert.equal(dispatchGlobalKey(press('f7', ['control', 'alt', 'f7']), ctxWith(), handlers), false)
+  assert.deepEqual(calls, [])
+})
+
+test('焦点在文本框里：文本框自己处理的键不分发（D181）；它不处理的修饰键组合照常分发', () => {
+  // 把 Ctrl+N 之外的一个普通字母绑到通知托盘，专门验证文本框的让路。
+  const overrides = { [globalOverrideKey('overlays', 'toggleNotifications')]: [chord('a')] } as GlobalShortcutOverrides
+  const { calls, handlers } = recorder()
+  assert.equal(dispatchGlobalKey(press('a', ['a'], { target: SEARCH_BOX }), ctxWith(overrides), handlers), false, '文本框会打字，不分发')
+  assert.deepEqual(calls, [])
+  assert.equal(dispatchGlobalKey(press('a', ['a']), ctxWith(overrides), handlers), true, '焦点在 body 时分发')
+  assert.deepEqual(calls, ['toggleNotifications'])
+
+  calls.length = 0
+  assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'arrowup'], { target: SEARCH_BOX }), ctxWith(), handlers), true, '搜索框不处理 Alt+↑，照常分发')
+  assert.deepEqual(calls, ['increaseVolume'])
+})
+
+test('处理函数返回 false 时继续往下找同一个键的动作（官方 KeyBindingContainer 逐个调用）', () => {
+  const overrides = { [globalOverrideKey('general', 'takeScreenshot')]: [chord('control', 'n')] } as GlobalShortcutOverrides
+  const { calls, handlers } = recorder((action) => action !== 'takeScreenshot')
+  assert.equal(dispatchGlobalKey(press('n', ['control', 'n']), ctxWith(overrides), handlers), true)
+  assert.deepEqual(calls, ['takeScreenshot', 'toggleNotifications'], 'general 先于 overlays')
+})
+
+test('没有处理函数的动作不处理，也不阻断后面的动作', () => {
+  const overrides = { [globalOverrideKey('general', 'takeScreenshot')]: [chord('control', 'n')] } as GlobalShortcutOverrides
+  const calls: string[] = []
+  const handlers: Record<string, GlobalActionHandler> = {
+    toggleNotifications: (action) => {
+      calls.push(action)
+      return true
+    },
+  }
+  assert.equal(dispatchGlobalKey(press('n', ['control', 'n']), ctxWith(overrides), handlers), true)
+  assert.deepEqual(calls, ['toggleNotifications'])
+})
+
+test('默认键里没有绑定的动作（toggleFpsDisplay 默认无键）不会因为空槽而误触发', () => {
+  const { calls, handlers } = recorder()
+  assert.equal(dispatchGlobalKey(press('f', ['f']), ctxWith(), handlers), false)
+  assert.deepEqual(calls, [])
+})
