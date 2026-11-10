@@ -12,11 +12,15 @@ import { BufferImageSource, Container, Sprite, Texture } from 'pixi.js'
 import type { LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
 import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
 import { judgementHintSpec, judgementLineSpec, stageEdgeSpec, stageForegroundSpec } from './legacyStageLayout.ts'
-import { legacyColumnLightFrameLengthMs, legacyLightFrameIndex } from './legacyLights.ts'
+import { bodyLightAlphaAt, explosionAlphaAt, legacyColumnLightFrameLengthMs, legacyLightFrameIndex, legacyLightFrameLengthMs, legacyLightScale } from './legacyLights.ts'
 import { LegacyPressTracker, type ColumnLightReading } from './legacyPress.ts'
 import {
   COLUMN_LIGHT_PLACEHOLDER,
+  HIT_EXPLOSION_PLACEHOLDER,
+  HOLD_LIGHT_PLACEHOLDER,
   bakeColumnLightPlaceholder,
+  bakeHitExplosionPlaceholder,
+  bakeHoldLightPlaceholder,
   type PlaceholderSpec,
 } from './legacyPlaceholders.ts'
 import { columnScreenXWithMargins, type ColumnMarginLogical } from './columns.ts'
@@ -52,6 +56,19 @@ export interface LegacyStageGeometry {
   readonly stages: readonly LegacyStageBox[]
 }
 
+/** 一次打击光：哪一列、从游玩时刻的哪一刻起（判定的处理时刻）。 */
+export interface LegacyExplosionInput {
+  column: number
+  startMs: number
+}
+
+/** 一个在场长条此刻的按住状态（`index` 是长条在谱面里的稳定编号；长条光按它记住自己的淡入淡出）。 */
+export interface LegacyHoldLightInput {
+  index: number
+  column: number
+  holding: boolean
+}
+
 /** 每帧的输入。渲染器复用同一个对象（原地改字段），所以字段不是 readonly。 */
 export interface LegacyStageFrame {
   geometry: LegacyStageGeometry
@@ -64,6 +81,14 @@ export interface LegacyStageFrame {
   trackMs: number
   /** 墙钟（毫秒）：列光、键位区的时钟，不随暂停与变速。 */
   wallMs: number
+  /** 旧版皮肤的 `Version`（没有答案时渲染器按官方模板对象的缺省 1.0 给）：打击光与长条光的缩放读它。 */
+  version: number
+  /** 本帧要画的打击光（前 `explosionCount` 条有效；数组只增不减，元素复用）。 */
+  explosions: LegacyExplosionInput[]
+  explosionCount: number
+  /** 本帧在场的长条（前 `holdLightCount` 条有效）。 */
+  holdLights: LegacyHoldLightInput[]
+  holdLightCount: number
 }
 
 export interface LegacyEdgeReading {
@@ -107,6 +132,39 @@ export interface LegacyColumnLightReading {
   readonly placeholder: boolean
 }
 
+export interface LegacyExplosionReading {
+  readonly column: number
+  readonly visible: boolean
+  /** 画布坐标：图的中心（中心在判定线上）；宽高为正数，含缩放。 */
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly alpha: number
+  readonly scaleSign: 1 | -1
+  /** 当前显示的帧号（读自精灵真实的纹理）。 */
+  readonly frame: number
+  /** 混合模式是加色。 */
+  readonly additive: boolean
+  readonly placeholder: boolean
+}
+
+export interface LegacyHoldLightReading {
+  readonly index: number
+  readonly column: number
+  readonly visible: boolean
+  /** 画布坐标：图的中心（中心在判定线上）；宽高为正数，含缩放。 */
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly alpha: number
+  readonly scaleSign: 1 | -1
+  readonly frame: number
+  readonly additive: boolean
+  readonly placeholder: boolean
+}
+
 export interface LegacyHitTargetReading {
   readonly stage: number
   /** hint 图：中心的画布坐标、宽高（正数）与竖向缩放的符号（上行为 -1）。 */
@@ -121,6 +179,8 @@ export interface LegacyStageReading {
   readonly hitTarget: readonly LegacyHitTargetReading[]
   readonly foreground: readonly LegacyForegroundReading[]
   readonly columnLights: readonly LegacyColumnLightReading[]
+  readonly explosions: readonly LegacyExplosionReading[]
+  readonly holdLights: readonly LegacyHoldLightReading[]
 }
 
 /** 官方 `LegacyColourCompatibility.DisallowZeroAlpha`：透明度为 0 的皮肤颜色按不透明处理。 */
@@ -133,6 +193,20 @@ function packRgb(colour: LegacyColour): number {
 }
 
 const WHITE: LegacyColour = { r: 255, g: 255, b: 255, a: 255 }
+
+/** 一个长条的长条光：精灵与按住 / 松开的沿（游玩时刻）。官方 `LegacyBodyPiece.cs:119-138`。 */
+interface HoldLightState {
+  readonly sprite: Sprite
+  column: number
+  pressMs: number | null
+  releaseMs: number | null
+  /** 这一段按住开始时的透明度（淡出途中再按住，从它起淡入）。 */
+  startAlpha: number
+  /** 最近一帧算出的透明度。 */
+  alpha: number
+  /** 最近一次出现在输入里的帧号；本帧没出现的长条光（长条已离场）被收走。 */
+  stamp: number
+}
 
 const SIDES = ['left', 'right'] as const
 /** 按下状态跟踪器的列数上限（mania 最多 18 列，留足余量）。 */
@@ -159,9 +233,21 @@ export class ManiaLegacyStage {
   private readonly lightScratch: ColumnLightReading = { alpha: 0, scaleY: 0 }
   /** 缺图替身的纹理（用到才建，销毁时一并销毁）。 */
   private columnLightPlaceholder: Texture | null = null
-  /** 每帧写入：这一列的中心 x 与宽（画布像素），免得每列新建对象。 */
+  /** 每帧写入：这一列的中心 x 与宽（画布像素、逻辑单位），免得每列新建对象。 */
   private colCentrePx = 0
   private colWidthPx = 0
+  private colWidthLogical = 0
+  /** 打击光的精灵池（下标即本帧第几条）、最近一次用的帧组与缺图替身。 */
+  private readonly explosionSprites: Sprite[] = []
+  private readonly explosionColumns: number[] = []
+  private explosionFrames: readonly Texture[] | null = null
+  private hitExplosionPlaceholder: Texture | null = null
+  /** 长条光：按长条编号记状态，精灵用完回池；帧组、缺图替身同打击光。 */
+  private readonly holdLightStates = new Map<number, HoldLightState>()
+  private readonly holdLightPool: Sprite[] = []
+  private holdLightFrames: readonly Texture[] | null = null
+  private holdLightPlaceholder: Texture | null = null
+  private holdLightStamp = 0
 
   constructor(layers: LegacyStageLayers) {
     this.layers = layers
@@ -176,6 +262,15 @@ export class ManiaLegacyStage {
     this.updateHitTarget(frame)
     this.updateLights(frame)
     this.updateForeground(frame)
+  }
+
+  /**
+   * 打击光与长条光：渲染器在 `update` 之后、填好 `frame.explosions` 等输入时调用，每帧一次。
+   * 打击光、长条光在 `Column.TopLevelContainer`（盖在判定字之上），走游玩时刻。
+   */
+  updateEffects(frame: LegacyStageFrame): void {
+    this.updateExplosions(frame)
+    this.updateHoldLights(frame)
   }
 
   /** 这一列按下（墙钟毫秒）。通知来自 `ModeRenderer.onRulesetInput`；越界的列忽略。 */
@@ -251,12 +346,51 @@ export class ManiaLegacyStage {
         placeholder: sprite.texture === this.columnLightPlaceholder,
       })
     }
-    return { edges, hitTarget, foreground, columnLights }
+    const explosions: LegacyExplosionReading[] = []
+    for (let slot = 0; slot < this.explosionSprites.length; slot++) {
+      const sprite = this.explosionSprites[slot]!
+      explosions.push({
+        column: this.explosionColumns[slot]!,
+        visible: sprite.visible,
+        x: sprite.position.x,
+        y: sprite.position.y,
+        width: sprite.width,
+        height: sprite.height,
+        alpha: sprite.alpha,
+        scaleSign: sprite.scale.y < 0 ? -1 : 1,
+        frame: this.explosionFrames === null ? -1 : this.explosionFrames.indexOf(sprite.texture),
+        additive: sprite.blendMode === 'add',
+        placeholder: sprite.texture === this.hitExplosionPlaceholder,
+      })
+    }
+    const holdLights: LegacyHoldLightReading[] = []
+    for (const [index, state] of this.holdLightStates) {
+      const sprite = state.sprite
+      holdLights.push({
+        index,
+        column: state.column,
+        visible: sprite.visible,
+        x: sprite.position.x,
+        y: sprite.position.y,
+        width: sprite.width,
+        height: sprite.height,
+        alpha: sprite.alpha,
+        scaleSign: sprite.scale.y < 0 ? -1 : 1,
+        frame: this.holdLightFrames === null ? -1 : this.holdLightFrames.indexOf(sprite.texture),
+        additive: sprite.blendMode === 'add',
+        placeholder: sprite.texture === this.holdLightPlaceholder,
+      })
+    }
+    return { edges, hitTarget, foreground, columnLights, explosions, holdLights }
   }
 
   dispose(): void {
     this.columnLightPlaceholder?.destroy(true)
     this.columnLightPlaceholder = null
+    this.hitExplosionPlaceholder?.destroy(true)
+    this.hitExplosionPlaceholder = null
+    this.holdLightPlaceholder?.destroy(true)
+    this.holdLightPlaceholder = null
     this.layers.edges.destroy({ children: true })
     this.layers.hitTarget.destroy({ children: true })
     this.layers.lights.destroy({ children: true })
@@ -287,7 +421,163 @@ export class ManiaLegacyStage {
     const local = stageIndex === 0 ? column : column - frame.perStageColumns
     const box = g.stages[stageIndex] ?? g.stages[0]!
     this.colCentrePx = g.gameOffsetX + (box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)) * g.gameScale
-    this.colWidthPx = (box.columnWidthsLogical[local] ?? 0) * g.gameScale
+    this.colWidthLogical = box.columnWidthsLogical[local] ?? 0
+    this.colWidthPx = this.colWidthLogical * g.gameScale
+  }
+
+  /**
+   * 打击光（`LegacyHitExplosion.cs:22-76`、`PoolableHitExplosion.cs:16-49`）：`LightingN`（缺省 `lightingN`）加色混合，中心在判定线上（上行同样，不翻转），
+   * 非循环动画，帧长 `max(1000/60, 170/帧数)`，从命中时刻的第 0 帧起；透明度 80 ms 升、120 ms 降，满 200 ms 移除；缩放见 `legacyLightScale`。
+   * 缺图画自绘替身（已知偏离：官方此时取 classic 的 `lightingN`，不可抄）。
+   */
+  private updateExplosions(frame: LegacyStageFrame): void {
+    const g = frame.geometry
+    const gs = g.gameScale
+    const config = frame.config
+    const group = this.frameGroup(config.imageLookups['LightingN'] ?? 'lightingN')
+    if (group === undefined) {
+      this.hideExplosions(0)
+      return
+    }
+    let frames: readonly Texture[]
+    let textureScale: number
+    if (group === null || group.frames.length === 0) {
+      this.hitExplosionPlaceholder ??= this.placeholderTexture(HIT_EXPLOSION_PLACEHOLDER, bakeHitExplosionPlaceholder)
+      frames = [this.hitExplosionPlaceholder]
+      textureScale = HIT_EXPLOSION_PLACEHOLDER.scale
+    } else {
+      frames = group.frames
+      textureScale = group.scale
+    }
+    this.explosionFrames = frames
+    const frameLengthMs = legacyLightFrameLengthMs(frames.length)
+    const y = g.gameOffsetY + g.hitLineYLogical * gs
+    let used = 0
+    for (let i = 0; i < frame.explosionCount; i++) {
+      const input = frame.explosions[i]!
+      const elapsed = frame.trackMs - input.startMs
+      const alpha = explosionAlphaAt(elapsed)
+      if (alpha <= 0) continue
+      this.locateColumn(frame, input.column)
+      const texture = frames[legacyLightFrameIndex({ elapsedMs: elapsed, frameCount: frames.length, frameLengthMs, looping: false })]!
+      const scale = legacyLightScale({ version: frame.version, widthPx: config.explosionWidth[input.column] ?? 0, columnWidthPx: this.colWidthLogical })
+      const sprite = this.explosionSprite(used++, input.column)
+      sprite.texture = texture
+      sprite.visible = true
+      sprite.alpha = alpha
+      sprite.position.set(this.colCentrePx, y)
+      sprite.width = (texture.width / textureScale) * scale * gs
+      sprite.height = (texture.height / textureScale) * scale * gs
+    }
+    this.hideExplosions(used)
+  }
+
+  /**
+   * 长条光（`LegacyBodyPiece.cs:51-138`）：每个长条一张 `LightingL`（缺省 `lightingL`），加色混合、循环动画（帧长 `max(1000/60, 170/帧数)`，每次开始按住回到第 0 帧），
+   * 中心在判定线上（上行同样）。按住：透明度 80 ms 线性升到 1；松开：120 ms 线性降到 0 后移除；淡出途中再按住从当时的值起升。
+   * 按住 / 松开的沿由每帧的 `holding` 推出，时间取渲染这一帧的游玩时刻。游玩时刻回退（seek）把状态清掉重来。缺图画自绘替身（已知偏离）。
+   */
+  private updateHoldLights(frame: LegacyStageFrame): void {
+    const g = frame.geometry
+    const gs = g.gameScale
+    const config = frame.config
+    const group = this.frameGroup(config.imageLookups['LightingL'] ?? 'lightingL')
+    if (group === undefined) {
+      for (const state of this.holdLightStates.values()) state.sprite.visible = false
+      return
+    }
+    let frames: readonly Texture[]
+    let textureScale: number
+    if (group === null || group.frames.length === 0) {
+      this.holdLightPlaceholder ??= this.placeholderTexture(HOLD_LIGHT_PLACEHOLDER, bakeHoldLightPlaceholder)
+      frames = [this.holdLightPlaceholder]
+      textureScale = HOLD_LIGHT_PLACEHOLDER.scale
+    } else {
+      frames = group.frames
+      textureScale = group.scale
+    }
+    this.holdLightFrames = frames
+    const frameLengthMs = legacyLightFrameLengthMs(frames.length)
+    const y = g.gameOffsetY + g.hitLineYLogical * gs
+    const stamp = ++this.holdLightStamp
+    for (let i = 0; i < frame.holdLightCount; i++) {
+      const input = frame.holdLights[i]!
+      let state = this.holdLightStates.get(input.index)
+      if (state === undefined) {
+        if (!input.holding) continue
+        state = { sprite: this.acquireHoldLightSprite(), column: input.column, pressMs: null, releaseMs: null, startAlpha: 0, alpha: 0, stamp }
+        this.holdLightStates.set(input.index, state)
+      }
+      state.stamp = stamp
+      state.column = input.column
+      if (state.pressMs !== null && frame.trackMs < state.pressMs) {
+        state.pressMs = null
+        state.releaseMs = null
+        state.startAlpha = 0
+        state.alpha = 0
+      }
+      if (input.holding) {
+        if (state.pressMs === null || state.releaseMs !== null) {
+          state.startAlpha = state.alpha
+          state.pressMs = frame.trackMs
+          state.releaseMs = null
+        }
+      } else if (state.pressMs !== null && state.releaseMs === null) {
+        state.releaseMs = frame.trackMs
+      }
+      state.alpha =
+        state.pressMs === null ? 0 : bodyLightAlphaAt({ holdStartMs: state.pressMs, holdEndMs: state.releaseMs, nowMs: frame.trackMs, startAlpha: state.startAlpha })
+      const sprite = state.sprite
+      if (state.alpha <= 0 || state.pressMs === null) {
+        sprite.visible = false
+        continue
+      }
+      this.locateColumn(frame, input.column)
+      const elapsed = frame.trackMs - state.pressMs
+      const texture = frames[legacyLightFrameIndex({ elapsedMs: elapsed, frameCount: frames.length, frameLengthMs, looping: true })]!
+      const scale = legacyLightScale({ version: frame.version, widthPx: config.holdNoteLightWidth[input.column] ?? 0, columnWidthPx: this.colWidthLogical })
+      sprite.texture = texture
+      sprite.visible = true
+      sprite.alpha = state.alpha
+      sprite.position.set(this.colCentrePx, y)
+      sprite.width = (texture.width / textureScale) * scale * gs
+      sprite.height = (texture.height / textureScale) * scale * gs
+    }
+    for (const [index, state] of this.holdLightStates) {
+      if (state.stamp === stamp && !(state.releaseMs !== null && state.alpha <= 0)) continue
+      state.sprite.visible = false
+      this.holdLightPool.push(state.sprite)
+      this.holdLightStates.delete(index)
+    }
+  }
+
+  private acquireHoldLightSprite(): Sprite {
+    const pooled = this.holdLightPool.pop()
+    if (pooled !== undefined) return pooled
+    const sprite = new Sprite()
+    sprite.label = 'mania-hold-light'
+    sprite.anchor.set(0.5)
+    sprite.blendMode = 'add'
+    this.layers.explosions.addChild(sprite)
+    return sprite
+  }
+
+  private hideExplosions(from: number): void {
+    for (let i = from; i < this.explosionSprites.length; i++) this.explosionSprites[i]!.visible = false
+  }
+
+  private explosionSprite(slot: number, column: number): Sprite {
+    let sprite = this.explosionSprites[slot]
+    if (sprite === undefined) {
+      sprite = new Sprite()
+      sprite.label = 'mania-hit-explosion'
+      sprite.anchor.set(0.5)
+      sprite.blendMode = 'add'
+      this.layers.explosions.addChild(sprite)
+      this.explosionSprites[slot] = sprite
+    }
+    this.explosionColumns[slot] = column
+    return sprite
   }
 
   /**

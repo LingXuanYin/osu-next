@@ -33,7 +33,8 @@ function readStage(): LegacyStageReading {
   return stage
 }
 
-function emptyRuleset(): ManiaRuleset {
+/** 4K：x=64 落在列 0，x=192 落在列 1，x=320 落在列 2，x=448 落在列 3。缺省只有一个远在 5000 的单点（不干扰逐帧读数）。 */
+function emptyRuleset(hitObjectLines = '64,192,5000,1,0,0:0:0:0:'): ManiaRuleset {
   const text = `osu file format v14
 
 [General]
@@ -51,7 +52,7 @@ SliderTickRate:1
 0,500,4,1,1,100,1,0
 
 [HitObjects]
-64,192,5000,1,0,0:0:0:0:
+${hitObjectLines}
 `
   const ruleset = new ManiaRuleset()
   ruleset.loadBeatmap(parseBeatmap(text, { onWarning: () => {} }))
@@ -66,16 +67,33 @@ interface Rig {
   readonly wall: { now: number }
 }
 
-/** 导入一份旧版用户皮肤（`files`：文件名 → 字节；`maniaIni`：`[Mania]` 段文本；Version 2.5），建渲染器，画两帧让贴图解码完。 */
-async function setupSkin(t: TestContext, files: Record<string, Uint8Array>, maniaIni = '[Mania]\nKeys: 4\n'): Promise<Rig> {
+/**
+ * 导入一份旧版用户皮肤（`files`：文件名 → 字节；`maniaIni`：`[Mania]` 段文本；`opts.version` 缺省 2.5；`opts.objects` 是谱面的物件行），建渲染器，画两帧让贴图解码完。
+ * 画的两帧在游玩时刻 1000，谱面里 1000 之前没有物件。
+ */
+async function setupSkin(
+  t: TestContext,
+  files: Record<string, Uint8Array>,
+  maniaIni = '[Mania]\nKeys: 4\n',
+  opts: { readonly version?: string; readonly objects?: string } = {},
+): Promise<Rig> {
   const kit = installManiaStubs(t)
-  t.after(() => resetSettingsStoreForTest())
-  await withManiaSkin(kit.onCleanup, { 'mania-key1.png': fakePng(), ...files }, maniaIni, 'pieces-fixture', { version: '2.5' })
+  // 判定字（谱面里有命中时渲染器会画）读 CSS 令牌：Node 里没有 `getComputedStyle`，补一个什么令牌都答空串的。
+  const g = globalThis as unknown as { getComputedStyle?: unknown }
+  const hadStyle = 'getComputedStyle' in g
+  const savedStyle = g.getComputedStyle
+  g.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  t.after(() => {
+    resetSettingsStoreForTest()
+    if (hadStyle) g.getComputedStyle = savedStyle
+    else delete g.getComputedStyle
+  })
+  await withManiaSkin(kit.onCleanup, { 'mania-key1.png': fakePng(), ...files }, maniaIni, 'pieces-fixture', { version: opts.version ?? '2.5' })
   const renderer = await createManiaRenderer(CANVAS_W, CANVAS_H)
   kit.onCleanup(() => renderer.dispose())
   const wall = { now: 5000 }
   renderer.setWallClockSource(() => wall.now)
-  const ruleset = emptyRuleset()
+  const ruleset = emptyRuleset(opts.objects)
   renderer.render(ruleset, 1000)
   await settleTextures()
   renderer.render(ruleset, 1000)
@@ -429,4 +447,299 @@ test('键位区：KeysUnderNotes: 1 时在音符之下（判定字之下不变�
   assert.ok(labels.lastIndexOf('mania-key-strip') < labels.indexOf('mania-notes'), `KeysUnderNotes 时应在音符之下：${labels.join(',')}`)
   assert.ok(labels.lastIndexOf('mania-key-strip') < labels.indexOf('mania-judgements-stage-0'))
   assert.equal(readKeyArea().layer, 'under')
+})
+
+// ---- 打击光 ----
+// 官方 `LegacyHitExplosion.cs:22-76`、`PoolableHitExplosion.cs:16-49`、`Column.cs:176-185`：每个「命中且要出判定字」的结果（Perfect 到 Meh；Miss 不算；长条头与尾各算一次，长条本身与身体不算）
+// 在该列画一次 `LightingN`（缺省 `lightingN`）：加色混合，中心在判定线上（上行同样在判定线上，图不翻转），非循环动画，帧长 max(1000/60, 170/帧数)，从命中那一刻的第 0 帧起；
+// 透明度 80 ms 线性升到 1、再 120 ms 线性降到 0，满 200 ms 移除。缩放：Version < 2.5 为 1，否则 `LightingNWidth`（非 0）或列宽除以 48。
+// 手算：命中在 1000（单点在 1000、按键 1000，偏差 0，处理时刻 1000）；列 0 中心 440、判定线 643.2；图 60×40（@1x），列宽 48 ⇒ 缩放 1，显示 60×40。
+
+const TAP_COL0_AT_1000 = '64,192,1000,1,0,0:0:0:0:'
+const TAP_COL2_AT_1000 = '320,192,1000,1,0,0:0:0:0:'
+const HOLD_COL1_1400_TO_1800 = '192,192,1400,128,0,1800:0:0:0:0:'
+
+/** 在 `timeMs` 按下某列（谱面时间前进到该时刻再施加输入，与游玩里一致）。 */
+function pressAt(ruleset: ManiaRuleset, column: number, timeMs: number): void {
+  ruleset.advance(timeMs)
+  ruleset.applyInput({ column, action: 'press', timeMs })
+}
+
+function releaseAt(ruleset: ManiaRuleset, column: number, timeMs: number): void {
+  ruleset.advance(timeMs)
+  ruleset.applyInput({ column, action: 'release', timeMs })
+}
+
+const shownExplosions = (): LegacyStageReading['explosions'] => readStage().explosions.filter((e) => e.visible)
+
+test('打击光：命中后中心在判定线上、加色混合，Version 2.5 且没写宽度时缩放 = 列宽 / 48（默认列宽 48 即 1）', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\n', { objects: TAP_COL0_AT_1000 })
+  pressAt(ruleset, 0, 1000)
+  renderer.render(ruleset, 1040)
+  const shown = shownExplosions()
+  assert.equal(shown.length, 1)
+  const e = shown[0]!
+  assert.equal(e.column, 0)
+  assert.ok(close(e.x, px(440), 1e-6), `x=${e.x}`)
+  assert.ok(close(e.y, py(643.2), 1e-6), `y=${e.y}`)
+  assert.ok(close(e.width, 60 * GS, 1e-6), `宽=${e.width}`)
+  assert.ok(close(e.height, 40 * GS, 1e-6), `高=${e.height}`)
+  assert.equal(e.additive, true)
+  assert.equal(e.placeholder, false)
+  assert.ok(close(e.alpha, 0.5, 1e-9), `命中后 40 ms 的 alpha=${e.alpha}`)
+})
+
+test('打击光：命中那一刻 alpha 为 0；80 ms 升到 1，之后 120 ms 降到 0；满 200 ms 移除', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\n', { objects: TAP_COL0_AT_1000 })
+  pressAt(ruleset, 0, 1000)
+  const alphaAt = (ms: number): number | null => {
+    renderer.render(ruleset, 1000 + ms)
+    const shown = shownExplosions()
+    return shown.length === 0 ? null : shown[0]!.alpha
+  }
+  assert.equal(alphaAt(0), null, '命中那一刻 alpha 为 0，不画')
+  assert.ok(close(alphaAt(20)!, 0.25, 1e-9))
+  assert.ok(close(alphaAt(80)!, 1, 1e-9))
+  assert.ok(close(alphaAt(140)!, 0.5, 1e-9), '降了 60 ms：1 - 60/120')
+  assert.ok(close(alphaAt(199)!, 1 / 120, 1e-9))
+  assert.equal(alphaAt(200), null, '满 200 ms 移除')
+  assert.equal(alphaAt(500), null)
+})
+
+test('打击光：向上滚动时中心仍在判定线上（124.8），图不翻转', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\n', { objects: TAP_COL0_AT_1000 })
+  setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
+  pressAt(ruleset, 0, 1000)
+  renderer.render(ruleset, 1040)
+  const e = shownExplosions()[0]!
+  assert.ok(close(e.y, py(124.8), 1e-6), `y=${e.y}`)
+  assert.ok(close(e.height, 40 * GS, 1e-6))
+  assert.equal(e.scaleSign, 1)
+})
+
+test('打击光：缩放——LightingNWidth 非 0 取它 / 48；Version 低于 2.5 恒为 1；没写宽度时取该列宽 / 48', async (t) => {
+  const wide = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\nLightingNWidth: 60\n', { objects: TAP_COL0_AT_1000 })
+  pressAt(wide.ruleset, 0, 1000)
+  wide.renderer.render(wide.ruleset, 1040)
+  // 60 × 1.6 = 96 逻辑单位，96 / 48 = 2。
+  const e = shownExplosions()[0]!
+  assert.ok(close(e.width, 120 * GS, 1e-6), `宽=${e.width}`)
+  assert.ok(close(e.height, 80 * GS, 1e-6), `高=${e.height}`)
+})
+
+test('打击光：Version 低于 2.5 时缩放恒为 1，即使写了宽度', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\nLightingNWidth: 60\n', { objects: TAP_COL0_AT_1000, version: '2.4' })
+  pressAt(ruleset, 0, 1000)
+  renderer.render(ruleset, 1040)
+  const e = shownExplosions()[0]!
+  assert.ok(close(e.width, 60 * GS, 1e-6), `宽=${e.width}`)
+})
+
+test('打击光：没写 LightingNWidth 时按该列列宽 / 48 缩放（列宽 40 → 64 逻辑单位 → 4/3）', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\nColumnWidth: 40,40,40,40\n', { objects: TAP_COL0_AT_1000 })
+  pressAt(ruleset, 0, 1000)
+  renderer.render(ruleset, 1040)
+  const e = shownExplosions()[0]!
+  assert.ok(close(e.width, 80 * GS, 1e-6), `宽=${e.width}`)
+  assert.ok(close(e.height, (40 * 4 * GS) / 3, 1e-6), `高=${e.height}`)
+})
+
+test('打击光：多帧时帧长 max(1000/60, 170/帧数)，从第 0 帧起、不循环、停在最后一帧', async (t) => {
+  const { renderer, ruleset } = await setupSkin(
+    t,
+    { 'lightingN-0.png': fakePng(60, 40), 'lightingN-1.png': fakePng(60, 40), 'lightingN-2.png': fakePng(60, 40) },
+    '[Mania]\nKeys: 4\n',
+    { objects: TAP_COL0_AT_1000 },
+  )
+  pressAt(ruleset, 0, 1000)
+  // 3 帧：帧长 max(16.67, 56.67) = 56.67 ms。
+  const frameAt = (ms: number): number => {
+    renderer.render(ruleset, 1000 + ms)
+    return shownExplosions()[0]!.frame
+  }
+  assert.equal(frameAt(40), 0)
+  assert.equal(frameAt(60), 1)
+  assert.equal(frameAt(120), 2)
+  assert.equal(frameAt(190), 2, '不循环：停在最后一帧')
+})
+
+test('打击光：Miss 不出打击光', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\n', { objects: TAP_COL0_AT_1000 })
+  ruleset.advance(1500)
+  renderer.render(ruleset, 1500)
+  assert.equal(shownExplosions().length, 0)
+  renderer.render(ruleset, 1550)
+  assert.equal(shownExplosions().length, 0)
+})
+
+test('打击光：长条头与尾各出一次，长条本身与身体的判定不出', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\n', { objects: HOLD_COL1_1400_TO_1800 })
+  pressAt(ruleset, 1, 1400)
+  renderer.render(ruleset, 1440)
+  let shown = shownExplosions()
+  assert.equal(shown.length, 1, '头命中')
+  assert.equal(shown[0]!.column, 1)
+  releaseAt(ruleset, 1, 1800)
+  renderer.render(ruleset, 1840)
+  shown = shownExplosions()
+  assert.equal(shown.length, 1, '头的光已满 200 ms 移除，只剩尾')
+  assert.ok(close(shown[0]!.alpha, 0.5, 1e-9), `尾命中后 40 ms 的 alpha=${shown[0]!.alpha}`)
+})
+
+test('打击光：同一时刻两列命中画两个，各在自己的列中心', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\n', { objects: `${TAP_COL0_AT_1000}\n${TAP_COL2_AT_1000}` })
+  pressAt(ruleset, 0, 1000)
+  pressAt(ruleset, 2, 1000)
+  renderer.render(ruleset, 1040)
+  const shown = shownExplosions()
+  assert.equal(shown.length, 2)
+  assert.deepEqual(shown.map((e) => e.column).sort(), [0, 2])
+  assert.ok(close(shown.find((e) => e.column === 2)!.x, px(536), 1e-6))
+})
+
+test('打击光：命中之前（回放倒退到命中前）不画', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingN.png': fakePng(60, 40) }, '[Mania]\nKeys: 4\n', { objects: TAP_COL0_AT_1000 })
+  pressAt(ruleset, 0, 1000)
+  renderer.render(ruleset, 1040)
+  assert.equal(shownExplosions().length, 1)
+  renderer.render(ruleset, 900)
+  assert.equal(shownExplosions().length, 0)
+})
+
+test('打击光：缺图画自绘替身（已知偏离），时序与加色相同；替身显示 128 逻辑单位见方', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, {}, '[Mania]\nKeys: 4\n', { objects: TAP_COL0_AT_1000 })
+  pressAt(ruleset, 0, 1000)
+  renderer.render(ruleset, 1040)
+  const e = shownExplosions()[0]!
+  assert.equal(e.placeholder, true)
+  assert.equal(e.additive, true)
+  assert.ok(close(e.width, 128 * GS, 1e-6), `宽=${e.width}`)
+  assert.ok(close(e.alpha, 0.5, 1e-9))
+})
+
+// ---- 长条光 ----
+// 官方 `LegacyBodyPiece.cs:51-138`：每个长条一张 `LightingL`（缺省 `lightingL`，`HoldNoteLightImage`）：加色混合、循环动画（帧长 max(1000/60, 170/帧数)，每次开始按住回到第 0 帧），
+// 加在 `Column.TopLevelContainer` 里，中心在判定线上（上行同样），缩放同打击光（`HoldNoteLightScale`：Version < 2.5 为 1，否则 `LightingLWidth` 或列宽除以 48）。
+// 按住：透明度 80 ms 线性升到 1（从当时的值起）；松开：120 ms 线性降到 0 后移除。淡出中再按住：从当时的值淡入、清掉移除。
+// 手算：长条在列 1（中心 488）1400 到 1800，1400 按下、1800 松开；图 50×30（@1x），缩放 1。每个用例都在按下 / 松开的那一帧先画一次（渲染器按帧读按住的边沿）。
+
+test('长条光：按住时中心在判定线上、加色混合、尺寸 = 图的显示尺寸 × 缩放；80 ms 淡入到 1，按住期间保持 1', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingL.png': fakePng(50, 30) }, '[Mania]\nKeys: 4\n', { objects: HOLD_COL1_1400_TO_1800 })
+  pressAt(ruleset, 1, 1400)
+  renderer.render(ruleset, 1400)
+  assert.equal(readStage().holdLights.filter((l) => l.visible).length, 0, '按下那一刻 alpha 为 0')
+  renderer.render(ruleset, 1440)
+  const lights = readStage().holdLights.filter((l) => l.visible)
+  assert.equal(lights.length, 1)
+  const l = lights[0]!
+  assert.equal(l.column, 1)
+  assert.ok(close(l.x, px(488), 1e-6), `x=${l.x}`)
+  assert.ok(close(l.y, py(643.2), 1e-6), `y=${l.y}`)
+  assert.ok(close(l.width, 50 * GS, 1e-6), `宽=${l.width}`)
+  assert.ok(close(l.height, 30 * GS, 1e-6), `高=${l.height}`)
+  assert.equal(l.additive, true)
+  assert.equal(l.placeholder, false)
+  assert.ok(close(l.alpha, 0.5, 1e-9), `alpha=${l.alpha}`)
+  renderer.render(ruleset, 1480)
+  assert.ok(close(readStage().holdLights.find((x) => x.visible)!.alpha, 1, 1e-9))
+  renderer.render(ruleset, 1700)
+  assert.ok(close(readStage().holdLights.find((x) => x.visible)!.alpha, 1, 1e-9), '按住期间保持满亮')
+})
+
+test('长条光：长条之前没有；松开后 120 ms 线性淡出，淡完移除', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingL.png': fakePng(50, 30) }, '[Mania]\nKeys: 4\n', { objects: HOLD_COL1_1400_TO_1800 })
+  renderer.render(ruleset, 1300)
+  assert.equal(readStage().holdLights.filter((l) => l.visible).length, 0)
+  pressAt(ruleset, 1, 1400)
+  renderer.render(ruleset, 1400)
+  renderer.render(ruleset, 1790)
+  releaseAt(ruleset, 1, 1800)
+  const alphaAt = (time: number): number | null => {
+    renderer.render(ruleset, time)
+    const shown = readStage().holdLights.filter((l) => l.visible)
+    return shown.length === 0 ? null : shown[0]!.alpha
+  }
+  assert.ok(close(alphaAt(1800)!, 1, 1e-9))
+  assert.ok(close(alphaAt(1860)!, 0.5, 1e-9), '松开 60 ms：1 - 60/120')
+  assert.equal(alphaAt(1920), null, '松开 120 ms：淡完')
+})
+
+test('长条光：中途松开（早放）从当时的值淡出；淡出中再按住，从当时的值重新淡入', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingL.png': fakePng(50, 30) }, '[Mania]\nKeys: 4\n', { objects: HOLD_COL1_1400_TO_1800 })
+  pressAt(ruleset, 1, 1400)
+  renderer.render(ruleset, 1400)
+  renderer.render(ruleset, 1500)
+  releaseAt(ruleset, 1, 1500)
+  const alphaAt = (time: number): number => {
+    renderer.render(ruleset, time)
+    return readStage().holdLights.find((l) => l.visible)!.alpha
+  }
+  assert.ok(close(alphaAt(1500), 1, 1e-9))
+  assert.ok(close(alphaAt(1530), 0.75, 1e-9), '松开 30 ms：1 - 30/120')
+  pressAt(ruleset, 1, 1530)
+  assert.ok(close(alphaAt(1530), 0.75, 1e-9), '再按住那一刻仍是 0.75')
+  assert.ok(close(alphaAt(1570), 0.875, 1e-9), '从 0.75 起 80 ms 升到 1：40 ms 后 0.75 + 0.25 × 0.5')
+  assert.ok(close(alphaAt(1620), 1, 1e-9))
+})
+
+test('长条光：向上滚动时中心仍在判定线上（124.8），图不翻转', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingL.png': fakePng(50, 30) }, '[Mania]\nKeys: 4\n', { objects: HOLD_COL1_1400_TO_1800 })
+  setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
+  pressAt(ruleset, 1, 1400)
+  renderer.render(ruleset, 1400)
+  renderer.render(ruleset, 1500)
+  const l = readStage().holdLights.find((x) => x.visible)!
+  assert.ok(close(l.y, py(124.8), 1e-6), `y=${l.y}`)
+  assert.equal(l.scaleSign, 1)
+})
+
+test('长条光：缩放——该列的 LightingLWidth 非 0 时取它 / 48（逐列数组，写 60,60,60,60）', async (t) => {
+  const wide = await setupSkin(t, { 'lightingL.png': fakePng(50, 30) }, '[Mania]\nKeys: 4\nLightingLWidth: 60,60,60,60\n', { objects: HOLD_COL1_1400_TO_1800 })
+  pressAt(wide.ruleset, 1, 1400)
+  wide.renderer.render(wide.ruleset, 1400)
+  wide.renderer.render(wide.ruleset, 1500)
+  const l = readStage().holdLights.find((x) => x.visible)!
+  // 60 × 1.6 = 96，96 / 48 = 2。
+  assert.ok(close(l.width, 100 * GS, 1e-6), `宽=${l.width}`)
+  assert.ok(close(l.height, 60 * GS, 1e-6), `高=${l.height}`)
+})
+
+test('长条光：Version 低于 2.5 时缩放恒为 1，即使写了宽度', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, { 'lightingL.png': fakePng(50, 30) }, '[Mania]\nKeys: 4\nLightingLWidth: 60,60,60,60\n', { objects: HOLD_COL1_1400_TO_1800, version: '2.4' })
+  pressAt(ruleset, 1, 1400)
+  renderer.render(ruleset, 1400)
+  renderer.render(ruleset, 1500)
+  assert.ok(close(readStage().holdLights.find((x) => x.visible)!.width, 50 * GS, 1e-6))
+})
+
+test('长条光：多帧时帧长 max(1000/60, 170/帧数)，每次开始按住回到第 0 帧，循环', async (t) => {
+  const { renderer, ruleset } = await setupSkin(
+    t,
+    { 'lightingL-0.png': fakePng(50, 30), 'lightingL-1.png': fakePng(50, 30), 'lightingL-2.png': fakePng(50, 30) },
+    '[Mania]\nKeys: 4\n',
+    { objects: HOLD_COL1_1400_TO_1800 },
+  )
+  pressAt(ruleset, 1, 1400)
+  renderer.render(ruleset, 1400)
+  const frameAt = (ms: number): number => {
+    renderer.render(ruleset, 1400 + ms)
+    return readStage().holdLights.find((l) => l.visible)!.frame
+  }
+  // 3 帧：帧长 56.67 ms，一圈 170 ms。
+  assert.equal(frameAt(40), 0)
+  assert.equal(frameAt(60), 1)
+  assert.equal(frameAt(120), 2)
+  assert.equal(frameAt(180), 0, '绕回第 0 帧')
+})
+
+test('长条光：缺图画自绘替身（已知偏离），时序与加色相同；替身显示 96 逻辑单位见方', async (t) => {
+  const { renderer, ruleset } = await setupSkin(t, {}, '[Mania]\nKeys: 4\n', { objects: HOLD_COL1_1400_TO_1800 })
+  pressAt(ruleset, 1, 1400)
+  renderer.render(ruleset, 1400)
+  renderer.render(ruleset, 1480)
+  const l = readStage().holdLights.find((x) => x.visible)!
+  assert.equal(l.placeholder, true)
+  assert.equal(l.additive, true)
+  assert.ok(close(l.width, 96 * GS, 1e-6), `宽=${l.width}`)
+  assert.ok(close(l.alpha, 1, 1e-9))
 })

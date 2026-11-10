@@ -27,6 +27,7 @@ import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
 import { resolveManiaLegacySource, type ManiaLegacySource } from './maniaLegacySource.ts'
 import { BAR_LINE_FADE_MS, LEGACY_STAGE_PADDING, barLineAlphaAt, barLineSpec, keyImageSpec } from './legacyStageLayout.ts'
 import { ManiaLegacyStage, type LegacyStageFrame, type LegacyStageReading } from './ManiaLegacyStage.ts'
+import { EXPLOSION_DURATION_MS } from './legacyLights.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
 import type { LegacyHitKey, LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
 import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
@@ -972,6 +973,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.renderColumnBackgrounds(split.effectiveTotalColumns, split.perStageColumns)
     this.renderBarLines(trackTimeMs, split.perStageColumns, split.stageCount)
     this.renderObjects(ruleset, trackTimeMs, beatmap, split.perStageColumns)
+    this.updateLegacyEffects(ruleset, trackTimeMs)
     // 20h 段 3：判定字在音符之后派生（每帧从判定栈现取，见 renderJudgements）。
     this.ensureJudgementFrames(skinConfig)
     this.renderJudgements(ruleset, trackTimeMs, split.perStageColumns, split.stageCount)
@@ -1032,7 +1034,20 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
     let frame = this.legacyFrame
     if (frame === null) {
-      frame = { geometry: this.layout, config, stageCount, totalColumns: this.activeColumns, perStageColumns: this.lastPerStageColumns, trackMs: this.lastTrackTimeMs, wallMs: this.wallClock() }
+      frame = {
+        geometry: this.layout,
+        config,
+        stageCount,
+        totalColumns: this.activeColumns,
+        perStageColumns: this.lastPerStageColumns,
+        trackMs: this.lastTrackTimeMs,
+        wallMs: this.wallClock(),
+        version: 1,
+        explosions: [],
+        explosionCount: 0,
+        holdLights: [],
+        holdLightCount: 0,
+      }
       this.legacyFrame = frame
     }
     frame.geometry = this.layout
@@ -1042,7 +1057,57 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     frame.perStageColumns = perStageColumns
     frame.trackMs = this.lastTrackTimeMs
     frame.wallMs = this.wallClock()
+    // 官方模板对象的 `LegacyVersion` 缺省 1.0（`LegacySkinDecoder.cs:66-72`）；层没有答案时按它。
+    frame.version = this.legacyVersion() ?? 1
     this.legacyStage.update(frame)
+  }
+
+  /**
+   * 39k B1：打击光（与后面的长条光）的输入，每帧一次，在音符之后。
+   * 打击光：判定栈里「命中且要出判定字」的结果（Perfect 到 Meh；Miss 与长条本身、身体的判定不算，`Column.cs:181`）各一次，从判定的处理时刻起 200 ms。
+   * 判定栈按真实发生顺序入栈、`judgedAtMs` 不减，处理时刻不晚于它，所以从栈顶往下扫到 `judgedAtMs` 早于窗口起点就停。
+   */
+  private updateLegacyEffects(ruleset: ManiaRuleset, trackTimeMs: number): void {
+    const frame = this.legacyFrame
+    if (frame === null || !this.legacySource.components) return
+    const windowStart = trackTimeMs - EXPLOSION_DURATION_MS
+    let count = 0
+    for (let i = ruleset.judgementCount - 1; i >= 0; i--) {
+      const entry = ruleset.judgementAt(i)
+      if (entry === undefined) continue
+      if (entry.judgedAtMs < windowStart) break
+      const type = entry.result.type
+      if (entry.column === undefined || type === HitResult.Miss || judgementText(type) === null) continue
+      const startMs = judgementProcessedTimeMs(entry.result)
+      if (startMs > trackTimeMs) continue
+      let slot = frame.explosions[count]
+      if (slot === undefined) {
+        slot = { column: 0, startMs: 0 }
+        frame.explosions[count] = slot
+      }
+      slot.column = entry.column
+      slot.startMs = startMs
+      count++
+    }
+    frame.explosionCount = count
+    // 长条光：在场的长条（有视觉的）此刻是否按住；离场的长条光由舞台收走。
+    let holds = 0
+    const objects = ruleset.columnObjects
+    for (const index of this.assignedHolds.keys()) {
+      const o = objects[index]
+      if (o === undefined || o.kind !== 'hold') continue
+      let slot = frame.holdLights[holds]
+      if (slot === undefined) {
+        slot = { index: 0, column: 0, holding: false }
+        frame.holdLights[holds] = slot
+      }
+      slot.index = index
+      slot.column = o.column
+      slot.holding = o.isHolding
+      holds++
+    }
+    frame.holdLightCount = holds
+    this.legacyStage.updateEffects(frame)
   }
 
   /**
