@@ -31,7 +31,7 @@ import {
   waitTrackTime,
   type StoryboardVideoStateLike,
 } from './helpers/framebuffer36c'
-import { installLoaderClock, installFocusStub, advanceToAssembled, advanceToRelease, setLoaderElapsed, startFromSelect, openLibraryWith } from './helpers/loader16b'
+import { installLoaderClock, installFocusStub, advanceToAssembled, advanceToRelease, loaderRoot, setLoaderElapsed, startFromSelect, openLibraryWith } from './helpers/loader16b'
 import { buildPng, buildSolidColorPng } from './helpers/pngTools'
 
 test.setTimeout(180_000)
@@ -173,9 +173,9 @@ async function readVideo(page: Page, index = 0): Promise<{ track: number; v: Sto
 }
 
 /** 画布中央一块（宽高各取 40%，避开四周的 HUD）亮度的标准差：均匀的静态背景 ≈ 0，彩色视频帧明显更大。 */
-async function lumaSpread(page: Page): Promise<number> {
+async function lumaSpread(page: Page, box?: { x: number; y: number; width: number; height: number }): Promise<number> {
   const b = await stageBox(page)
-  const png = await shotRegion(page, { x: b.x + b.width * 0.3, y: b.y + b.height * 0.3, width: b.width * 0.4, height: b.height * 0.4 })
+  const png = await shotRegion(page, box ?? { x: b.x + b.width * 0.3, y: b.y + b.height * 0.3, width: b.width * 0.4, height: b.height * 0.4 })
   const luma: number[] = []
   for (let y = 4; y < png.height; y += 10) {
     for (let x = 4; x < png.width; x += 10) {
@@ -185,6 +185,23 @@ async function lumaSpread(page: Page): Promise<number> {
   }
   const mean = luma.reduce((a, b) => a + b, 0) / luma.length
   return Math.sqrt(luma.reduce((a, b) => a + (b - mean) ** 2, 0) / luma.length)
+}
+
+/** 画布中央 300×100 px 里相邻像素（横向）亮度差的最大值：清晰的硬边大，被 σ 25 模糊过的小。 */
+async function maxHorizontalStep(page: Page): Promise<number> {
+  const b = await stageBox(page)
+  const png = await shotRegion(page, { x: b.x + b.width / 2 - 150, y: b.y + b.height / 2 - 50, width: 300, height: 100 })
+  let max = 0
+  for (let y = 0; y < png.height; y++) {
+    let prev = 0
+    for (let x = 0; x < png.width; x++) {
+      const [r, g, bl] = png.getPixel(x, y)
+      const l = 0.2126 * r + 0.7152 * g + 0.0722 * bl
+      if (x > 0) max = Math.max(max, Math.abs(l - prev))
+      prev = l
+    }
+  }
+  return max
 }
 
 async function centerRgb(page: Page): Promise<[number, number, number]> {
@@ -232,6 +249,12 @@ test('视频：出现、在播、与音轨同步（±0.3 s）、不重播；放�
   const spread = await lumaSpread(page)
   test.info().annotations.push({ type: 'luma-spread-video', description: spread.toFixed(2) })
   expect(spread, '视频帧画在画布上（不是均匀的静态背景）').toBeGreaterThan(4)
+  // 没有顶层 Scale 命令：铺满画布——左右两侧的边缘也是视频的颜色（有色相，不是均匀灰的静态背景）。
+  const box = await stageBox(page)
+  for (const x of [box.x + 20, box.x + box.width - 20]) {
+    const rgb = await probeRgb(page, x, box.y + box.height / 2, 12)
+    expect(Math.max(...rgb) - Math.min(...rgb), `画布边缘 x=${Math.round(x)} 处是视频的颜色（有色相）：${rgb.map((c) => c.toFixed(0)).join(',')}`).toBeGreaterThan(12)
+  }
   await shot(page, 'video-playing')
 
   // 放完：起点 + 时长 − 500 起 500 ms 淡出，之后不重播。
@@ -309,6 +332,33 @@ test('视频：两条 Video 事件各建一个实体，各用自己路径的字�
   const r = await readVideo(page, 1)
   near(r.v!.currentS, (r.track - 1500) / 1000, 0.3, '第二条按自己的起点播放')
   expect((await videos(page)).every((v) => !v.errored)).toBe(true)
+  expect(errors).toEqual([])
+})
+
+// 拔线：`placeVideo` 的 `hasScaleCommand` 恒 false → 有 Scale 命令也铺满，左侧采样点是视频色，红；视频实体不求值命令（缩放不生效）→ 同样红。
+test('视频命令：有顶层 Scale 命令时按视频像素大小（不铺满），命令照常求值', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await begin(page, osz({ title: '37b 视频命令', setId: 370016, events: [`Video,${START},"clip.mp4"`, ' S,0,0,600000,0.5'], files: { 'clip.mp4': AV1_A } }))
+  await expect.poll(async () => (await videos(page))[0]?.alpha ?? 0, { timeout: 25_000 }).toBeGreaterThan(0.99)
+  const box = await stageBox(page)
+  const left = await probeRgb(page, box.x + 20, box.y + box.height / 2, 12)
+  for (const c of left) near(c, DIM_070, 8, 'Scale 0.5：视频只占画布中央一块，左侧仍是压暗的静态背景')
+  const centre = await lumaSpread(page, { x: box.x + box.width / 2 - 100, y: box.y + box.height / 2 - 50, width: 200, height: 100 })
+  expect(centre, '画布中央有视频帧').toBeGreaterThan(4)
+  await shot(page, 'video-scale-command')
+  expect(errors).toEqual([])
+})
+
+// 拔线：视频被送进背景的模糊缓存（或把背景 σ 也套给视频）→ 画面中央的硬边被抹开，最大相邻差降到 1 左右，红。
+test('视频不随背景模糊：模糊 1 时背景 σ = 25，视频帧仍然清晰', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await begin(page, playOsz('37b 视频不模糊', 370017), { settings: { blur: 1 } })
+  await expect.poll(async () => (await videos(page))[0]?.alpha ?? 0, { timeout: 25_000 }).toBeGreaterThan(0.99)
+  await waitBackdropSettled(page, { dim: 0.7, blurSigma: 25 })
+  const step = await maxHorizontalStep(page)
+  process.stdout.write(`[37b-blur-video] maxHorizontalStep=${step.toFixed(1)}\n`)
+  expect(step, '视频的硬边没有被模糊抹开').toBeGreaterThan(4)
+  await shot(page, 'video-blur-1')
   expect(errors).toEqual([])
 })
 
@@ -474,6 +524,30 @@ test('总开关：过渡屏上切换时癫痫卡 250 ms 淡出 / 淡回（仍在
   await advanceToRelease(page, 3100)
   await waitForGameplayPlaying(page)
   await expect.poll(async () => (await videos(page))[0]?.started ?? false, { timeout: 25_000 }).toBe(true)
+  expect(errors).toEqual([])
+})
+
+// 拔线：`PlayerLoader` 不把 `showStoryboard` 传给 `buildCards`（恒 true）→ 关着进入卡也可见，红；进入时从 1 淡到 0（带动画）→ 轨迹里出现中间值，红；
+// 关着时把卡从列表里去掉 → 停留时长按无卡的 1800，1800 时已去抖，红。
+test('总开关关着进入过渡屏：癫痫卡不可见、进入时不播动画、卡仍在列表里（停留时长照旧计入）', async ({ page }) => {
+  await installLoaderClock(page)
+  await installFocusStub(page)
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await applySettings(page, { storyboard: false })
+  await importOsz(page, osz({ title: '37b 总开关关着进入', setId: 370018, epilepsy: true, events: [`Video,${START},"clip.mp4"`], files: { 'clip.mp4': AV1_A } }))
+  await startCardTrace(page)
+  await startFromSelect(page)
+  await advanceToAssembled(page)
+  expect(await cardState(page), '关着进入：卡在列表里，但不可见').toMatchObject({ visible: 'false', count: 1, opacity: 0 })
+  const trace = await stopCardTrace(page)
+  expect(trace.length, '过渡屏出现后每帧都记到了卡').toBeGreaterThan(3)
+  expect(trace.every((p) => p.opacity === 0), `进入时直接定位，不播动画：${JSON.stringify([...new Set(trace.map((p) => p.opacity))])}`).toBe(true)
+  // 停留时长 = 1800 + 卡数 × 500：卡不可见也算一张，1800 时还在等，2300 才去抖。
+  await setLoaderElapsed(page, 1800)
+  await expect(loaderRoot(page)).toHaveAttribute('data-loader-phase', 'waiting')
+  await advanceToRelease(page, 2300)
   expect(errors).toEqual([])
 })
 
