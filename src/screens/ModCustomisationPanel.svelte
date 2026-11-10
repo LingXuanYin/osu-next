@@ -16,12 +16,24 @@
   //     组内间距 8。
   //   · 控件（`SettingSourceAttribute.cs:137-206`）：数字 → 滑块（键盘步长 = 精度），布尔 → 复选框，枚举 → 下拉。数值文字官方在滑块的提示里，
   //     本仓常显在标签右边（浏览器拖动时没有提示）。
+  //   · 22f：DA 的项是 `DifficultyBindable`（空 = 沿用谱面，控件显示谱面自己的值，动一下才写入；右边的「重置」把它放回空，官方每个设置项的
+  //     `RevertToDefaultButton`），RD 的 Seed 是只收数字的框（`SettingsNumberBox`，失焦或回车提交）。选中 DA 时定制区自动展开成「由 mod 展开」
+  //     （`ModPanel.cs:79-83`、`ModSelectOverlay.cs:380-405` 的 `ExpandedByMod`），这种展开不因指针离开而收起（`ModCustomisationPanel.cs:222-239` 只对 `Expanded` 计时）。
   // 分组、顺序、文字规则在 `src/mods/modCustomisation.ts`；颜色用本仓的令牌，不取官方色值。
   import { untrack } from 'svelte'
   import { quintOut, sineOut } from 'svelte/easing'
   import type { RulesetId } from '../beatmap/types.ts'
-  import { customisationSections, enumOptionLabel, formatSettingValue, type PanelModInfo } from '../mods/modCustomisation.ts'
-  import { numberSettingBounds, settingsOfSelected, type ModSettingValue, type SelectedModSettings } from '../mods/modSettings.ts'
+  import {
+    addedModsRequiringConfiguration,
+    customisationSections,
+    enumOptionLabel,
+    formatSettingValue,
+    parseSeedText,
+    shownDifficultyValue,
+    type PanelBeatmapDifficulty,
+    type PanelModInfo,
+  } from '../mods/modCustomisation.ts'
+  import { difficultySettingBounds, numberSettingBounds, settingsOfSelected, type ModSettingValue, type SelectedModSettings } from '../mods/modSettings.ts'
 
   interface Props {
     mode: RulesetId
@@ -35,9 +47,18 @@
     onChange: (acronym: string, key: string, value: ModSettingValue) => void
     /** 内容区往下最多能伸到这个元素的底边（Mods 浮层的面板区）。 */
     boundary?: HTMLElement | null
+    /** 选中的谱面自己的难度值（未施加 mod）；DA 的项设置为空时控件显示它。没有选中谱面时为空。 */
+    beatmapDifficulty?: PanelBeatmapDifficulty | null
   }
 
-  let { mode, selected, settings, panelMods, expanded, onExpandedChange, onChange, boundary = null }: Props = $props()
+  let { mode, selected, settings, panelMods, expanded, onExpandedChange: reportExpanded, onChange, boundary = null, beatmapDifficulty = null }: Props = $props()
+
+  /** 本次展开是不是「由 mod 展开」（官方 `ExpandedByMod`）：指针离开不收起，其余收起规则不变。收起时复位。 */
+  let expandedByMod = $state(false)
+  function onExpandedChange(next: boolean): void {
+    if (!next) expandedByMod = false
+    reportExpanded(next)
+  }
 
   const sections = $derived(customisationSections(mode, selected, panelMods))
   const enabled = $derived(sections.length > 0)
@@ -59,11 +80,20 @@
     })
   })
 
-  // 选中的 mod 一变就收起（`ModCustomisationPanel.cs:170-173`）。
+  // 选中的 mod 一变就收起（`ModCustomisationPanel.cs:170-173`）；新选中了要配置的 mod（DA）再展开成「由 mod 展开」——官方先收起（`updateMods`）、后展开
+  // （`ModSelectOverlay.updateCustomisation`），顺序同这里。
+  let previousSelected = untrack(() => selected)
   $effect(() => {
-    void selected
+    const now = selected
     untrack(() => {
       if (expanded) onExpandedChange(false)
+      const pending = addedModsRequiringConfiguration(previousSelected, now)
+      previousSelected = now
+      if (pending && sections.length > 0) {
+        measure()
+        expandedByMod = true
+        onExpandedChange(true)
+      }
     })
   })
 
@@ -91,7 +121,7 @@
       timer = null
     }
     const onMove = (event: PointerEvent): void => {
-      if (!content || !header) return
+      if (!content || !header || expandedByMod) return
       // 外扩 40 个单位（`collapse_grace_position`）；单位从头部高度（42 单位）量出来。
       const grace = (header.getBoundingClientRect().height / 42) * 40
       const r = content.getBoundingClientRect()
@@ -152,6 +182,25 @@
   function numberOf(value: ModSettingValue): number {
     if (typeof value !== 'number') throw new Error(`不是数字：${String(value)}`)
     return value
+  }
+
+  /** 种子框：输入时只留数字（`CanAddCharacter`）；失焦或回车提交，溢出时恢复原值（官方 `NotifyInputError` 后重发 `Current`）。 */
+  function seedTextOf(value: ModSettingValue): string {
+    return value === null ? '' : String(value)
+  }
+  function keepDigits(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement
+    const digits = input.value.replace(/[^0-9]/g, '')
+    if (digits !== input.value) input.value = digits
+  }
+  function commitSeed(event: Event, acronym: string, key: string, previous: ModSettingValue): void {
+    const input = event.currentTarget as HTMLInputElement
+    const parsed = parseSeedText(input.value)
+    if (parsed === undefined) {
+      input.value = seedTextOf(previous)
+      return
+    }
+    onChange(acronym, key, parsed)
   }
 </script>
 
@@ -226,6 +275,55 @@
                       <option value={member.value}>{enumOptionLabel(member.value)}</option>
                     {/each}
                   </select>
+                </label>
+              {:else if rule.kind === 'difficulty'}
+                {@const bounds = difficultySettingBounds(rule, values)}
+                {@const own = typeof value === 'number' ? value : null}
+                {@const shown = shownDifficultyValue(rule, own, beatmapDifficulty)}
+                {@const fill = bounds.max > bounds.min ? Math.min(1, Math.max(0, (shown - bounds.min) / (bounds.max - bounds.min))) : 0}
+                <label class="ss-customise-item ss-customise-slider" class:is-following={own === null} style:--ss-cz-fill={fill}>
+                  <span class="ss-customise-slider-head">
+                    <span>{rule.label}</span>
+                    <span class="ss-customise-value-group">
+                      <span class="ss-customise-value" data-testid={`${id}-value`}>{formatSettingValue(section.acronym, rule, shown)}</span>
+                      <button
+                        type="button"
+                        class="ss-customise-reset"
+                        data-testid={`${id}-reset`}
+                        title="沿用谱面的值"
+                        aria-label={`${rule.label}：沿用谱面的值`}
+                        disabled={own === null}
+                        onclick={(e) => {
+                          e.preventDefault()
+                          onChange(section.acronym, rule.key, null)
+                        }}
+                      >重置</button>
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    data-testid={id}
+                    min={bounds.min}
+                    max={bounds.max}
+                    step={rule.precision}
+                    value={shown}
+                    oninput={(e) => onChange(section.acronym, rule.key, Number((e.currentTarget as HTMLInputElement).value))}
+                  />
+                </label>
+              {:else if rule.kind === 'seed'}
+                <label class="ss-customise-item ss-customise-text">
+                  <span>{rule.label}</span>
+                  <input
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="随机"
+                    data-testid={id}
+                    value={seedTextOf(value)}
+                    oninput={keepDigits}
+                    onchange={(e) => commitSeed(e, section.acronym, rule.key, value)}
+                  />
                 </label>
               {:else}
                 {@const bounds = numberSettingBounds(section.acronym, rule, values)}
@@ -552,6 +650,65 @@
     gap: calc(var(--ss-cz-u) * 5);
   }
 
+  /* 种子框（`SettingsNumberBox`）：同下拉的外观，标签在上、框占满宽。 */
+  .ss-customise-text {
+    flex-direction: column;
+    gap: calc(var(--ss-cz-u) * 5);
+  }
+
+  .ss-customise-text input {
+    width: 100%;
+    min-width: 0;
+    height: calc(var(--ss-cz-u) * 30);
+    padding: 0 calc(var(--ss-cz-u) * 8);
+    box-sizing: border-box;
+    border: 1px solid var(--border-default, #444);
+    border-radius: calc(var(--ss-cz-u) * 7);
+    background: var(--surface-3, #222);
+    color: var(--text-primary, #eee);
+    font: inherit;
+    font-size: calc(var(--ss-cz-u) * 16);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ss-customise-text input::placeholder { color: var(--text-placeholder, #888); }
+
+  /* DA 的项：值右边的「重置」，设置为空（沿用谱面）时不可用；空时数值与滑块调暗，表示显示的是谱面自己的值。 */
+  .ss-customise-value-group {
+    display: inline-flex;
+    align-items: baseline;
+    gap: calc(var(--ss-cz-u) * 10);
+  }
+
+  .ss-customise-slider.is-following .ss-customise-value { color: var(--text-secondary, #ccc); }
+
+  .ss-customise-slider.is-following input { opacity: 0.6; }
+
+  .ss-customise-reset {
+    margin: 0;
+    padding: calc(var(--ss-cz-u) * 1) calc(var(--ss-cz-u) * 8);
+    border: 1px solid var(--border-default, #444);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary, #ccc);
+    font: inherit;
+    font-size: calc(var(--ss-cz-u) * 13);
+    cursor: pointer;
+    transition: background-color 200ms var(--ease-out-quint, ease-out), opacity 200ms var(--ease-out-quint, ease-out);
+  }
+
+  .ss-customise-reset:hover:not(:disabled) { background: var(--surface-4, #333); }
+
+  .ss-customise-reset:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .ss-customise-reset:focus-visible {
+    outline: 2px solid var(--focus-ring, #fff);
+    outline-offset: 2px;
+  }
+
   .ss-customise-select select {
     width: 100%;
     min-width: 0;
@@ -567,7 +724,8 @@
   }
 
   .ss-customise-item input:focus-visible,
-  .ss-customise-select select:focus-visible {
+  .ss-customise-select select:focus-visible,
+  .ss-customise-text input:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }

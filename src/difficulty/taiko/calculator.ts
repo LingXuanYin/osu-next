@@ -24,6 +24,7 @@ import type { Beatmap } from '../../beatmap/types.ts'
 import { clockRateForMods } from '../rateMods.ts'
 import type { SelectedModSettings } from '../../mods/modSettings.ts'
 import { applyModsToDifficulty } from '../../mods/applyModsToBeatmap.ts'
+import { randomSeedOf } from '../../mods/modSettingsConsumers.ts'
 import { pow, norm, reverseLerp } from '../mathUtils.ts'
 import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
 import { buildTaikoBeatmapModel } from './objectModel.ts'
@@ -83,8 +84,8 @@ export async function calculateTaikoDifficulty(
   if (beatmap.hitObjects.length === 0) return EMPTY_ATTRIBUTES
 
   // 转谱读原谱（D111 的难度路径一半），之后的读数用施加了 HR/EZ 的可玩难度，见头注释。
-  const model = buildTaikoBeatmapModel(beatmap)
-  const playableDifficulty = applyModsToDifficulty('taiko', beatmap.difficulty, mods)
+  const model = buildTaikoBeatmapModel(beatmap, mods.includes('RD') ? randomSeedOf('taiko', settings ?? {}) : null)
+  const playableDifficulty = applyModsToDifficulty('taiko', beatmap.difficulty, mods, settings)
   const clockRate = clockRateForMods(mods, settings)
   const rawGreatHitWindow = odToGreatHitWindow(playableDifficulty.overallDifficulty)
   const globalSliderVelocity = playableDifficulty.sliderMultiplier
