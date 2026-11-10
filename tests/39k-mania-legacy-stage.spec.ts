@@ -15,6 +15,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { installTrackTimeCapture } from './helpers/trackTime'
 import { seekToTrackTime, waitForNextRenderFrame, waitUntilTrackTime } from './helpers/gameplayReady'
 import {
   bottomHalf,
@@ -183,7 +184,7 @@ async function startSampler(page: Page): Promise<void> {
     const w = window as unknown as {
       __k39: { running: boolean; samples: unknown[] }
       __owManiaLegacy?: () => { stage: { explosions: Array<{ visible: boolean }>; holdLights: Array<{ visible: boolean }>; columnLights: Array<{ visible: boolean }> } | null; keyArea: { strips: unknown[] } | null }
-      __owCurrentTrackTimeMs: () => number
+      __owManiaScroll?: () => { trackTimeMs: number }
     }
     w.__k39 = { running: true, samples: [] }
     const tick = (): void => {
@@ -191,7 +192,7 @@ async function startSampler(page: Page): Promise<void> {
       const legacy = w.__owManiaLegacy?.()
       const stage = legacy?.stage
       w.__k39.samples.push({
-        t: w.__owCurrentTrackTimeMs(),
+        t: w.__owManiaScroll?.().trackTimeMs ?? -1, // 渲染器最近一帧用的游玩时刻，样本里的各读数就是在这个时刻画的
         explosions: (stage?.explosions ?? []).filter((e) => e.visible),
         holdLights: (stage?.holdLights ?? []).filter((e) => e.visible),
         columnLights: (stage?.columnLights ?? []).filter((e) => e.visible),
@@ -213,6 +214,7 @@ async function stopSampler(page: Page): Promise<Sample[]> {
 
 test('命中与按住（真实键盘）：打击光中心在判定线上、加色，200 ms 内消失；长条光按住期间满亮，松开后消失', async ({ page }) => {
   const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page) // waitUntilTrackTime 要读真实的音轨时间
   await startWithSkin(page, fullOsk([], { 'lightingL.png': solid(50, 50, [255, 255, 255]) }), buildOsz([TAP_COL0_AT_4000, '192,192,4600,128,0,5400:0:0:0:0:']))
   const frame = await stageShot(page)
   const hitLineY = frame.oy + 643.2 * frame.gs
