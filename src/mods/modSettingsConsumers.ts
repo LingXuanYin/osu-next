@@ -14,7 +14,57 @@ import type { RulesetId } from '../beatmap/types.ts'
 import type { AccuracyChallengeSettings } from './accuracyChallenge.ts'
 import type { MutedSettings } from './mutedVolume.ts'
 import type { VisibilitySettings } from './visibility.ts'
-import { boolSettingOfSelected, numberSettingOfSelected, settingOfSelected, type SelectedModSettings } from './modSettings.ts'
+import { boolSettingOfSelected, nullableNumberSettingOfSelected, numberSettingOfSelected, settingOfSelected, settingRulesFor, type SelectedModSettings } from './modSettings.ts'
+
+/** 22f：DA 的设置值。数值项为空表示沿用谱面（官方 `DifficultyBindable`）；该模式没有的项恒为空 / false。 */
+export interface DifficultyAdjustValues {
+  readonly circleSize: number | null
+  readonly approachRate: number | null
+  readonly overallDifficulty: number | null
+  readonly hpDrainRate: number | null
+  /** taiko 的 Scroll Speed：对 `SliderMultiplier` 的乘子（`TaikoModDifficultyAdjust.cs:58`），不是绝对值。 */
+  readonly scrollSpeed: number | null
+  /** catch 的 Spicy Patterns（`CatchModDifficultyAdjust.cs:37-38`、`:85-89`）。 */
+  readonly hardRockOffsets: boolean
+}
+
+/** 消费方：`applyModsToBeatmap.ts` 的 `applyModsToDifficulty`（四个模式）、`catchHardRockOffset.ts`。 */
+export function difficultyAdjustSettingsOf(mode: RulesetId, selected: SelectedModSettings): DifficultyAdjustValues {
+  const rules = settingRulesFor(mode, 'DA')
+  const number = (key: string): number | null => (rules.some((r) => r.key === key) ? nullableNumberSettingOfSelected(mode, selected, 'DA', key) : null)
+  return {
+    circleSize: number('circle_size'),
+    approachRate: number('approach_rate'),
+    overallDifficulty: number('overall_difficulty'),
+    hpDrainRate: number('drain_rate'),
+    scrollSpeed: number('scroll_speed'),
+    hardRockOffsets: mode === 'catch' && boolSettingOfSelected(mode, selected, 'DA', 'hard_rock_offsets'),
+  }
+}
+
+/** 22f：RD 的设置值。`seed` 为空表示开局时再取一个（`Seed.Value ??= RNG.Next()`）；`angleSharpness` 只有 osu 读。 */
+export interface RandomValues {
+  readonly seed: number | null
+  readonly angleSharpness: number
+}
+
+/** 消费方：`Gameplay.svelte` 开局解析种子（`resolveRandomSeed`），osu、taiko、mania 的 `loadBeatmap`。 */
+export function randomSettingsOf(mode: RulesetId, selected: SelectedModSettings): RandomValues {
+  return {
+    seed: nullableNumberSettingOfSelected(mode, selected, 'RD', 'seed'),
+    angleSharpness: mode === 'osu' ? numberSettingOfSelected(mode, selected, 'RD', 'angle_sharpness') : 7,
+  }
+}
+
+export type MirrorReflection = 'horizontal' | 'vertical' | 'both'
+
+/** 22f：osu MR 的 `Flipped axes`（`OsuModMirror.cs:20-21`）。catch、mania 的 MR 没有设置项，恒为水平（不读）。 */
+export function mirrorReflectionOf(mode: RulesetId, selected: SelectedModSettings): MirrorReflection {
+  if (mode !== 'osu') return 'horizontal'
+  const value = settingOfSelected(mode, selected, 'MR', 'reflection')
+  if (value !== 'horizontal' && value !== 'vertical' && value !== 'both') throw new Error(`MR.reflection 不是已定义的成员：${String(value)}`)
+  return value
+}
 
 /** HD（只 osu 有设置）、FL（四模式；follow_delay 只 osu）、CO（只 mania）。 */
 export function visibilitySettingsOf(mode: RulesetId, selected: SelectedModSettings): VisibilitySettings {
