@@ -133,7 +133,7 @@ export async function createManiaRenderer(width: number, height: number): Promis
 export function stubRuleset(keys: number, stageCount: 1 | 2 = 1): ManiaRuleset {
   const perStageColumns = stageCount === 2 ? keys / 2 : keys
   const split = { perStageColumns, stageCount, effectiveTotalColumns: keys }
-  return { stageSplit: split, beatmap: null, columnObjects: [], currentCombo: 0, isComplete: () => false } as unknown as ManiaRuleset
+  return { stageSplit: split, beatmap: null, columnObjects: [], currentCombo: 0, isComplete: () => false, getGameplayRate: () => 1 } as unknown as ManiaRuleset
 }
 
 /** 读钩子 `window.__owManiaColumns`：渲染器挂上去的每列读数。没挂上则断言失败。 */
