@@ -7,6 +7,8 @@ import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
 import { greyscaleTextureFromImage } from '../../skin/legacyGreyscaleTexture.ts'
+import { legacyFontMaxDisplaySize, legacyFontOverlap, legacyFontPrefix, legacyGlyphTextureNames } from '../../skin/legacyFont.ts'
+import { loadLegacyGlyphTable, type LegacyGlyphTexture } from '../../skin/legacyGlyphTexture.ts'
 
 /** 官方 `maxSize` 的上限（`LegacySkinExtensions.cs:86-87`、`:102-103` 的 `WithMaximumSize`）——只有 `LegacyCirclePiece` 系
  *  （`taiko-don`/`taiko-kat`/`taiko-hit-overlay`/`taiko-big`/`taiko-big-overlay`）才裁，`max_circle_sprite_size=160`
@@ -125,4 +127,21 @@ export function getSkinTextureScale(elementName: string): number | undefined {
 /** 39j：皮肤的 `Version`（官方 `LegacySetting.Version`，没有 `skin.ini` 的 `.osk` 取最新 2.7，谱面自带层不答，D313 / D339）。没有答案时返回 undefined（官方 `null >= 2.1m` 为假）。 */
 export function getSkinVersion(): number | undefined {
   return currentSkin.getConfig<number>('Version')
+}
+
+/** 皮肤的分数字体（官方 `LegacyFont.Score`）：前缀、字距与 `0-9 , . % x PP ?` 的字形表（缺的记 null，只读皮肤，没有就是没有）。摇铃的剩余次数用它（`LegacySwell.cs:90`）。 */
+export interface SkinScoreFont {
+  readonly prefix: string
+  readonly overlap: number
+  readonly glyphs: Map<string, LegacyGlyphTexture | null>
+}
+
+export async function loadSkinScoreFont(): Promise<SkinScoreFont> {
+  const overlapRaw = Number.parseFloat(currentSkin.getConfig<string>('ScoreOverlap') ?? '')
+  const fonts = { scorePrefix: currentSkin.getConfig<string>('ScorePrefix'), scoreOverlap: Number.isFinite(overlapRaw) ? overlapRaw : undefined }
+  const prefix = legacyFontPrefix('score', fonts)
+  const overlap = legacyFontOverlap('score', fonts)
+  // 分数字体的字形没有显示上限（`legacyFontMaxDisplaySize('score')` 为 undefined）。
+  const glyphs = await loadLegacyGlyphTable(currentSkin, legacyGlyphTextureNames(prefix), legacyFontMaxDisplaySize('score'), { loadTexture: async (url) => Texture.from(await decodeImage(url)) })
+  return { prefix, overlap, glyphs }
 }

@@ -5,7 +5,11 @@
 // 显示尺寸 = 贴图显示尺寸（原生像素 / `ScaleAdjust`）× 缩放，所以容器按 `unit` 缩放、精灵直接用单位尺寸。
 
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js'
+import type { TaikoLegacySwellReading } from '../shared/visibilityHook.ts'
+import { layoutLegacyText } from '../../skin/legacyFont.ts'
+import type { LegacyGlyphTexture } from '../../skin/legacyGlyphTexture.ts'
 import { drumKeyAlphaAt, drumPositionsFor, hitTargetLayers, INPUT_DRUM_WIDTH, KEY_HOLD_MS, KEY_UP_MS, rightBarRect, type DrumHalfPositions, type RectLike } from './legacyPlayfield.ts'
+import { approachSizeAt, bodyAlphaAt, clearPoseAt, LegacySwellMotion, remainingText, SWELL_APPROACH_ALPHA, SWELL_APPROACH_SCALE, SWELL_CLEAR_START_Y, SWELL_DISPLAY_POSITION, SWELL_TEXT_POSITION, warningPoseAt } from './legacySwell.ts'
 import { TAIKO_PLAYFIELD_BASE_HEIGHT } from './taikoPreempt.ts'
 import type { TaikoAction } from './TaikoRuleset.ts'
 
@@ -169,5 +173,190 @@ export class LegacyHitTargetVisual {
   layout(hitTargetX: number, centreY: number, unit: number): void {
     this.container.position.set(hitTargetX, centreY)
     this.container.scale.set(unit)
+  }
+}
+
+// ── 摇铃 LegacySwell ─────────────────────────────────────────────────────────────────────────────
+
+export interface LegacySwellTextures {
+  /** `spinner-warning`；缺图时官方是缩放 0.18 的空贴图，什么也看不见，这里不建。 */
+  readonly warning: LegacyTexture | null
+  /** `spinner-circle`：摇铃的门，必有。 */
+  readonly circle: LegacyTexture
+  readonly approach: LegacyTexture | null
+  /** `spinner-osu` 完成图。 */
+  readonly clear: LegacyTexture | null
+}
+
+/** 皮肤的分数字体（剩余次数用 `LegacyFont.Score`，`LegacySwell.cs:90`）：前缀、字距与已加载的字形表。 */
+export interface LegacySwellFont {
+  readonly prefix: string
+  readonly overlap: number
+  readonly glyphs: ReadonlyMap<string, LegacyGlyphTexture | null>
+}
+
+export interface LegacySwellFrame {
+  readonly timeMs: number
+  readonly startMs: number
+  readonly endMs: number
+  /** 判定时刻；未判定为 null。 */
+  readonly judgedAtMs: number | null
+  /** 判定为命中（`ArmedState.Hit`）。 */
+  readonly hit: boolean
+  readonly requiredHits: number
+  readonly numHits: number
+  /** 游玩时间的帧间增量（可为负）。 */
+  readonly dtMs: number
+  /** 这个视觉刚被分配给这个摇铃：阻尼状态直接到目标。 */
+  readonly fresh: boolean
+}
+
+/** 精灵显示尺寸 = 贴图显示尺寸 × `scaleX` / `scaleY`（单位）；缩放只改节点的 scale，不重设贴图。 */
+function scaleSprite(sprite: Sprite, tex: LegacyTexture, scaleX: number, scaleY: number = scaleX): void {
+  const { width, height } = displaySize(tex)
+  sprite.scale.set((width * scaleX) / tex.texture.width, (height * scaleY) / tex.texture.height)
+}
+
+function centredSprite(tex: LegacyTexture): Sprite {
+  const sprite = new Sprite(tex.texture)
+  sprite.anchor.set(0.5)
+  scaleSprite(sprite, tex, 1)
+  return sprite
+}
+
+/**
+ * 导入皮肤的摇铃（官方 `LegacySwell`，门 `spinner-circle`）。**容器原点 = 摇铃中心，单位 = 播放场局部单位**：渲染器把 `container` 摆到摇铃中心并按 `unit` 缩放；
+ * 偏移容器（主体 + 完成图）中心在 (250, 100)，`warning` 在摇铃中心（`LegacySwell.cs:24`、`:52-64`）。时间线与阻尼全在 `legacySwell.ts`。
+ */
+export class LegacySwellVisual {
+  readonly container = new Container()
+  readonly motion = new LegacySwellMotion()
+  private readonly textures: LegacySwellTextures
+  private readonly font: LegacySwellFont | null
+  private readonly warning: Sprite | null
+  private readonly offset = new Container()
+  private readonly body = new Container()
+  private readonly circle: Sprite
+  private readonly approach: Sprite | null
+  private readonly digits = new Container()
+  private readonly digitSprites: Sprite[] = []
+  private readonly digitNames: string[] = []
+  private readonly clear: Sprite | null
+  private text = ''
+  private glyphCount = 0
+
+  constructor(textures: LegacySwellTextures, font: LegacySwellFont | null) {
+    this.container.label = 'taiko-legacy-swell'
+    this.textures = textures
+    this.font = font
+    this.warning = textures.warning === null ? null : centredSprite(textures.warning)
+    this.offset.position.set(SWELL_DISPLAY_POSITION.x, SWELL_DISPLAY_POSITION.y)
+    this.circle = centredSprite(textures.circle)
+    this.approach = textures.approach === null ? null : centredSprite(textures.approach)
+    this.digits.position.set(SWELL_TEXT_POSITION.x, SWELL_TEXT_POSITION.y)
+    this.body.alpha = 0
+    this.body.addChild(this.circle, ...(this.approach ? [this.approach] : []), this.digits)
+    this.clear = textures.clear === null ? null : centredSprite(textures.clear)
+    if (this.clear) {
+      this.clear.position.set(0, SWELL_CLEAR_START_Y)
+      this.clear.alpha = 0
+      this.clear.visible = false
+    }
+    this.offset.addChild(this.body, ...(this.clear ? [this.clear] : []))
+    this.container.addChild(...(this.warning ? [this.warning] : []), this.offset)
+  }
+
+  /** 回池前复位：下一个摇铃从头开始。 */
+  reset(): void {
+    this.motion.reset()
+    this.text = ''
+    this.glyphCount = 0
+    for (const s of this.digitSprites) s.visible = false
+  }
+
+  update(f: LegacySwellFrame): void {
+    const { warning, approach, clear } = this.textures
+    if (this.warning !== null && warning !== null) {
+      const pose = warningPoseAt(f.timeMs, f.startMs)
+      this.warning.position.set(pose.x, pose.y)
+      scaleSprite(this.warning, warning, pose.scale)
+      this.warning.alpha = pose.alpha
+    }
+    this.body.alpha = bodyAlphaAt(f.timeMs, f.startMs, f.judgedAtMs)
+
+    // 新出现、回退、命中数变少（seek）：阻尼状态直接到目标，再用 Δt = 0 把判定后的放大读出来；其余按帧间增量阻尼。
+    const snap = f.fresh || f.dtMs < 0 || f.numHits < this.motion.hits
+    if (snap) this.motion.snap(f.requiredHits, f.numHits)
+    this.motion.step(snap ? 0 : f.dtMs, f.timeMs, f.requiredHits, f.numHits, f.judgedAtMs)
+    scaleSprite(this.circle, this.textures.circle, this.motion.circleScale)
+    this.circle.rotation = (this.motion.circleRotationDeg * Math.PI) / 180
+
+    if (this.approach !== null && approach !== null) {
+      const { width, height } = displaySize(approach)
+      const duration = f.endMs - f.startMs
+      const w = approachSizeAt(f.timeMs, f.startMs, duration, width)
+      const h = approachSizeAt(f.timeMs, f.startMs, duration, height)
+      scaleSprite(this.approach, approach, (w / width) * SWELL_APPROACH_SCALE, (h / height) * SWELL_APPROACH_SCALE)
+      this.approach.alpha = SWELL_APPROACH_ALPHA
+    }
+
+    this.updateDigits(remainingText(f.requiredHits, f.numHits))
+    this.digits.scale.set(this.motion.textScale)
+
+    if (this.clear !== null && clear !== null) {
+      const pose = clearPoseAt(f.timeMs, f.judgedAtMs, f.hit)
+      this.clear.position.set(0, pose.y)
+      scaleSprite(this.clear, clear, pose.scale)
+      this.clear.alpha = pose.alpha
+      this.clear.visible = pose.alpha > 0
+    }
+  }
+
+  /** 文字变了才重排（字形精灵按需增长，多出来的藏起来）。排版与字形查找在 39e 的 `layoutLegacyText`；整行居中（官方 `Anchor = Origin = Centre`），顶对齐。 */
+  private updateDigits(text: string): void {
+    if (text === this.text) return
+    this.text = text
+    const font = this.font
+    if (font === null) return
+    const layout = layoutLegacyText(text, { prefix: font.prefix, overlap: font.overlap, fixedWidth: false, lookup: (name) => font.glyphs.get(name) ?? null })
+    this.glyphCount = layout.glyphs.length
+    layout.glyphs.forEach((glyph, i) => {
+      const tex = font.glyphs.get(glyph.textureName)!
+      let sprite = this.digitSprites[i]
+      if (sprite === undefined) {
+        sprite = new Sprite(tex.texture)
+        this.digitSprites.push(sprite)
+        this.digits.addChild(sprite)
+      }
+      sprite.texture = tex.texture
+      sprite.scale.set(tex.width / tex.texture.width, tex.height / tex.texture.height)
+      sprite.position.set(glyph.x - layout.width / 2, -layout.height / 2)
+      sprite.visible = true
+      this.digitNames[i] = glyph.textureName
+    })
+    for (let i = layout.glyphs.length; i < this.digitSprites.length; i++) this.digitSprites[i]!.visible = false
+  }
+
+  /** 钩子读数：真实节点状态（见 `TaikoLegacySwellReading`）。 */
+  reading(): TaikoLegacySwellReading {
+    const box = (s: Sprite): { width: number; height: number } => ({ width: s.width, height: s.height })
+    return {
+      offset: { x: this.offset.position.x, y: this.offset.position.y },
+      warning: this.warning === null ? null : { x: this.warning.position.x, y: this.warning.position.y, ...box(this.warning), alpha: this.warning.alpha },
+      bodyAlpha: this.body.alpha,
+      circle: { ...box(this.circle), rotationDeg: (this.circle.rotation * 180) / Math.PI },
+      approach: this.approach === null ? null : { ...box(this.approach), alpha: this.approach.alpha },
+      digits:
+        this.glyphCount === 0
+          ? null
+          : {
+              text: this.text,
+              scale: this.digits.scale.x,
+              x: this.digits.position.x,
+              y: this.digits.position.y,
+              glyphs: this.digitSprites.slice(0, this.glyphCount).map((s, i) => ({ textureName: this.digitNames[i]!, x: s.position.x, width: s.width })),
+            },
+      clear: this.clear === null ? null : { y: this.clear.position.y, ...box(this.clear), alpha: this.clear.alpha },
+    }
   }
 }
