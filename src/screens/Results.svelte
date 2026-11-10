@@ -29,6 +29,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import Icon from '../shell/Icon.svelte'
   import { csToRadius } from '../difficulty/difficultyRanges.ts'
+  import { resultsReplayHotkeyFires, saveReplayKeyHit } from './saveReplay.ts'
+  import { physicalKeyFromKeyboardEvent } from '../settings/inputEvents.ts'
+  import { pressedKeysOf } from './songSelectKeys.ts'
+  import { getSetting } from '../settings/store.ts'
+  import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+  import { screenHotkeysEnabled } from '../shell/overlayGate.ts'
 
   interface Props {
     state: ResultsScoreState
@@ -78,6 +84,17 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     statsUnavailable,
     onBack,
   }: Props = $props()
+
+  // 21b-2：`saveReplay`（缺省 F1，改键面板可改）在结算页上等于点底栏「回放」钮：官方 `ReplayDownloadButton` 的 `OnPressed(SaveReplay)` 就是 `button.TriggerClick()`
+  // （`osu.Game/Screens/Ranking/ReplayDownloadButton.cs:114-123`），按键重复忽略；按钮不可用时（`:155-160`）点不动。命中就吞掉（浏览器的 F1 是打开帮助页），
+  // 设置抽屉等浮层开着时屏幕热键不响应（`overlayGate.ts`）。
+  function onWindowKeydown(e: KeyboardEvent): void {
+    const key = physicalKeyFromKeyboardEvent(e)
+    if (!key || e.metaKey || !screenHotkeysEnabled()) return
+    if (!saveReplayKeyHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) return
+    e.preventDefault()
+    if (resultsReplayHotkeyFires(canWatchReplay, e.repeat)) onWatchReplay?.()
+  }
 
   const rankDisplay = $derived(computeRankDisplay(state.rank, state.hasFailed, hasHiddenOrFlashlight))
   /** 准确率圈与时间线用的评级：失败恒为 F（官方 `score.Rank`），否则按银色 mod 升级。 */
@@ -249,6 +266,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     return () => beatHandle?.detach()
   })
 </script>
+
+<svelte:window onkeydown={onWindowKeydown} />
 
 <main data-testid="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">

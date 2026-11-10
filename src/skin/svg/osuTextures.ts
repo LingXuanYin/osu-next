@@ -10,7 +10,7 @@
 // 画文字（`ArgonMainCirclePiece.number` 字段），属于渲染层职责（用 `--font-family-base` 画文字），
 // 不是皮肤纹理——这与 07 号票要单独设计的 HUD 计分位图数字字体是两件不同的事，本文件不重复。
 
-import { circle, defs, linearGradient, radialGradient, ring, svgDataUri, triangle } from './primitives.ts'
+import { circle, defs, linearGradient, radialGradient, ring, svgDataUri } from './primitives.ts'
 import { NEUTRAL_WHITE, TINT_BASE } from '../colours.ts'
 
 const OBJECT_RADIUS = 64
@@ -63,12 +63,16 @@ export function approachCircle(): string {
 /**
  * 反向箭头：draft §2.5 明确列出的"必须自绘"三个例外之一（官方引用的是资源包贴图名，不可抄
  * 文件名，只能照抄它传达的几何——一个指向滑条尽头方向的实心三角）。tintable，随连击色染色。
- * 渲染层负责按滑条方向旋转这张静态"朝上"的三角形。
+ * 17f：朝右（+x），与导入皮肤的 `reversearrow` 同一个约定——渲染层把箭头旋转到朝向角（官方 `DrawableSliderRepeat.UpdateSnakingPosition`
+ * 的 `Arrow.Rotation = atan2(…)`，图默认指向 +x）。内置外观目前画的是 `argon-reversearrow-*`，这张图只在导入皮肤缺 `reversearrow` 的回落里留着。
  */
 export function reverseArrow(): string {
   const size = 64
-  const body = triangle(size / 2, size / 2, size * 0.62, { fill: TINT_BASE[0] })
-  return svgDataUri(size, size, body)
+  const side = size * 0.62
+  const h = (side * Math.sqrt(3)) / 2
+  const c = size / 2
+  const d = `M ${c + (2 / 3) * h} ${c} L ${c - h / 3} ${c - side / 2} L ${c - h / 3} ${c + side / 2} Z`
+  return svgDataUri(size, size, `<path d="${d}" fill="${TINT_BASE[0]}"/>`)
 }
 
 /** 跟随点（Argon 外观，没有导入皮肤时的内置样子）：两个右箭头，第二个在 X = 4 叠在第一个上；第一个乘 `Gray(0.2)`；
@@ -334,5 +338,120 @@ export function spinnerGlow(): string {
     { offset: 1, colour: NEUTRAL_WHITE, opacity: 0 },
   ])
   const body = defs(g.defs) + circle(c, c, c, { fill: g.ref })
+  return svgDataUri(size, size, body)
+}
+
+// ============================================================
+// 17f：内置转盘（Argon，`ArgonSpinnerDisc.cs`、`ArgonSpinnerTicks.cs`）与滑条球、折返箭头的自绘图
+// ============================================================
+//
+// 都是纯几何重画，不含官方位图或字形；官方里引用资源包贴图名的部分（折返箭头的边饰 `repeat-edge-piece`、进度弧的辉光贴图 / 着色器）不可抄，这里自绘。
+// 逻辑画布的 1 个单位就是 1 个 osu!px，渲染层把精灵放到对应的 osu 尺寸上（再乘画布比例）。
+
+/** 官方 `ArgonMainCirclePiece.OUTER_GRADIENT_SIZE`（≈ 110.345）与 `GRADIENT_THICKNESS`（≈ 11.034）。滑条球、折返箭头边饰、滑条体的几何都用它们。 */
+export const ARGON_OUTER_GRADIENT_SIZE = OUTER_GRADIENT_DIAMETER
+export const ARGON_GRADIENT_THICKNESS = GRADIENT_THICKNESS
+
+/** 转盘填充圆（`ArgonSpinnerDisc.cs:79-93`）的画布：盘内填充圆的直径 368（盘 384 − 2 × 8 的内边距）、`EdgeEffect.Shadow` 半径 40，整张图 448。图按 1/4 比例画（半径 46 + 发光 10 = 56），渲染层放大 4 倍；平滑渐变，放大不糊。 */
+export const ARGON_SPINNER_FILL_TEXTURE_SCALE = 4
+export const ARGON_SPINNER_FILL_FULL_SIZE = 448
+/**
+ * 填充圆：圆内 alpha 1，圆外发光半径 40 内按 (1 − d / R)² 衰减（同 `argonCircleFlash` 的发光曲线，framework 的边缘发光）。白色，渲染层乘设计令牌色、按填充圆透明度（0.2–0.6）淡显。
+ */
+export function argonSpinnerFill(): string {
+  const size = ARGON_SPINNER_FILL_FULL_SIZE / ARGON_SPINNER_FILL_TEXTURE_SCALE
+  const c = size / 2
+  const shape = 184 / ARGON_SPINNER_FILL_TEXTURE_SCALE
+  const glow = 40 / ARGON_SPINNER_FILL_TEXTURE_SCALE
+  const stops: Array<{ offset: number; colour: string; opacity: number }> = [
+    { offset: 0, colour: NEUTRAL_WHITE, opacity: 1 },
+    { offset: round4(shape / c), colour: NEUTRAL_WHITE, opacity: 1 },
+  ]
+  const steps = 8
+  for (let i = 1; i <= steps; i++) {
+    const u = i / steps
+    stops.push({ offset: round4((shape + glow * u) / c), colour: NEUTRAL_WHITE, opacity: round4((1 - u) * (1 - u)) })
+  }
+  const g = radialGradient('sf', stops)
+  return svgDataUri(size, size, defs(g.defs) + circle(c, c, c, { fill: g.ref }))
+}
+
+/** 刻度（`ArgonSpinnerTicks.cs:30-53`）：30 × 5 的圆角条（圆角 5 > 半高，即胶囊）、2 宽白边、`EdgeEffect.Shadow` 白 0.2 半径 30。画布四周各留 30 放发光。 */
+export const ARGON_SPINNER_TICK_WIDTH = 30
+export const ARGON_SPINNER_TICK_HEIGHT = 5
+export const ARGON_SPINNER_TICK_GLOW = 30
+export function argonSpinnerTick(): string {
+  const w = ARGON_SPINNER_TICK_WIDTH
+  const h = ARGON_SPINNER_TICK_HEIGHT
+  const pad = ARGON_SPINNER_TICK_GLOW
+  // 发光：30 层逐层外扩的胶囊，每层 0.2 / 30，累计在条边上约 0.2，向外线性衰减到 0（层数多到每层只差 1–2 个灰阶，肉眼看不出分层；第一轮视觉验证里 10 层有可见的圈带）。
+  const layers = 30
+  let body = ''
+  for (let i = layers; i >= 1; i--) {
+    const d = (pad * i) / layers
+    body += `<rect x="${round4(pad - d)}" y="${round4(pad - d)}" width="${round4(w + 2 * d)}" height="${round4(h + 2 * d)}" rx="${round4(h / 2 + d)}" fill="${NEUTRAL_WHITE}" fill-opacity="${round4(0.2 / layers)}"/>`
+  }
+  // 条本身：白边 2（画在内侧），里面透明（官方里面是透明度 0 的方块）。
+  body += `<rect x="${pad + 1}" y="${pad + 1}" width="${w - 2}" height="${h - 2}" rx="${(h - 2) / 2}" fill="none" stroke="${NEUTRAL_WHITE}" stroke-width="2"/>`
+  return svgDataUri(w + 2 * pad, h + 2 * pad, body)
+}
+
+/**
+ * 滑条球的填充（`ArgonSliderBall.cs:19-45`）：直径 `OUTER_GRADIENT_SIZE` 的圆，竖向渐变 上沿 ×1 → 下沿 ×1/1.5（官方 `GradientVertical(accent, accent.Darken(0.5))`）。
+ * 画成无彩色的白 → 灰，渲染层乘连击色；渐变方向不随球旋转，所以这张图不转，只有方向标记转。
+ */
+export function argonSliderBallFill(): string {
+  const size = OUTER_GRADIENT_DIAMETER
+  const c = size / 2
+  const g = verticalGreyGradient('bf', 1, 1 / 1.5)
+  return svgDataUri(size, size, defs(g.defs) + circle(c, c, c, { fill: g.ref }))
+}
+
+/** 滑条球的白边（`BorderThickness = GRADIENT_THICKNESS`，画在圆内侧）。永不 tint。 */
+export function argonSliderBallBorder(): string {
+  const size = OUTER_GRADIENT_DIAMETER
+  const c = size / 2
+  return svgDataUri(size, size, ring(c, c, c - GRADIENT_THICKNESS / 2, NEUTRAL_WHITE, GRADIENT_THICKNESS))
+}
+
+/** 滑条球的方向标记：官方是 48 的 `AngleRight` 图标缩放 (0.6, 0.8)，即 28.8 × 38.4；这里自绘一个同尺寸包围盒的白色单箭头（朝右）。 */
+export const ARGON_SLIDER_BALL_ARROW_WIDTH = 48 * 0.6
+export const ARGON_SLIDER_BALL_ARROW_HEIGHT = 48 * 0.8
+export function argonSliderBallArrow(): string {
+  const w = ARGON_SLIDER_BALL_ARROW_WIDTH
+  const h = ARGON_SLIDER_BALL_ARROW_HEIGHT
+  const stroke = 5.4
+  const body = `<path d="M ${round4(stroke / 2 + 3)} ${round4(stroke / 2 + 2)} L ${round4(w - stroke / 2 - 3)} ${round4(h / 2)} L ${round4(stroke / 2 + 3)} ${round4(h - stroke / 2 - 2)}" fill="none" stroke="${NEUTRAL_WHITE}" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"/>`
+  return svgDataUri(w, h, body)
+}
+
+/** 折返箭头的胶囊（`ArgonReverseArrow.cs:49-55`）：40 × 20 的白色 `Circle`。永不 tint。 */
+export function argonReverseArrowCapsule(): string {
+  return svgDataUri(40, 20, `<rect x="0" y="0" width="40" height="20" rx="10" fill="${NEUTRAL_WHITE}"/>`)
+}
+
+/** 折返箭头的图标（`AngleDoubleRight`，尺寸 16，`:56-61`）：自绘的白色双箭头，渲染层乘「连击色 Darken(4)」（÷ 5）。 */
+export function argonReverseArrowIcon(): string {
+  const stroke = 2.6
+  const chevron = (x0: number): string => `<path d="M ${x0} 2.6 L ${x0 + 4.6} 8 L ${x0} 13.4" fill="none" stroke="${NEUTRAL_WHITE}" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"/>`
+  return svgDataUri(16, 16, chevron(3.2) + chevron(8.4))
+}
+
+/**
+ * 折返箭头的边饰：官方是资源包里的 `Gameplay/osu/repeat-edge-piece`（不可抄，也不在参照树里），直径 `OUTER_GRADIENT_SIZE`，循环里沿箭头局部 x 轴位移 0 → −12。
+ * 这里自绘一个同尺寸的原创边饰：圈边上在箭头身后（−x）的一段白弧，宽 `BORDER_THICKNESS`，永不 tint。
+ * 位置的依据：官方循环里这一件按「move_out」向 −x 位移 12（`ArgonReverseArrow.cs:95-112`，箭头默认朝 +x），位移方向是「向外」，所以它在身后；
+ * 折返总在滑条端点、箭头指向路径内侧，身后正是滑条端点的圆头，这段弧与滑条体圆头的边缘重合。第一轮视觉验证里原先画在前方（浮在滑条体里面），改到身后。
+ */
+export function argonReverseArrowEdge(): string {
+  const size = OUTER_GRADIENT_DIAMETER
+  const c = size / 2
+  const r = c - BORDER_THICKNESS / 2
+  const half = (Math.PI / 180) * 38
+  const x1 = c - r * Math.cos(half)
+  const y1 = c + r * Math.sin(half)
+  const x2 = c - r * Math.cos(half)
+  const y2 = c - r * Math.sin(half)
+  const body = `<path d="M ${round4(x1)} ${round4(y1)} A ${round4(r)} ${round4(r)} 0 0 1 ${round4(x2)} ${round4(y2)}" fill="none" stroke="${NEUTRAL_WHITE}" stroke-width="${round4(BORDER_THICKNESS)}" stroke-linecap="round"/>`
   return svgDataUri(size, size, body)
 }

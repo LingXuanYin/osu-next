@@ -127,6 +127,86 @@ export function pressFrames(mode: WatchMode, times: readonly number[]): FrameAct
   return out
 }
 
+// ---- 追帧量测用的高密度长谱（`27-3-seek-budget.spec.ts`、`27-3d-catch-up.spec.ts` 共用）----
+
+/** 约 5 分钟。 */
+export const DENSE_DURATION_MS = 300_000
+const DENSE_FIRST_MS = 1000
+/** 每秒物件数。 */
+const DENSITY: Record<WatchMode, number> = { osu: 5, taiko: 8, catch: 6, mania: 10 }
+
+export function denseTimes(mode: WatchMode): number[] {
+  const spacing = 1000 / DENSITY[mode]
+  const out: number[] = []
+  for (let t = DENSE_FIRST_MS; t <= DENSE_DURATION_MS - 2000; t += spacing) out.push(Math.round(t))
+  return out
+}
+
+/** osu! 的物件位置轮转，避免叠放（叠放会挪动圆心）。 */
+function osuPos(i: number): { x: number; y: number } {
+  return { x: 64 + ((i * 97) % 384), y: 64 + ((i * 53) % 256) }
+}
+
+/** 回放按中每个物件；osu! 另有每 16 ms 一帧的指针移动，接近真实录制的帧密度。 */
+export function denseFrames(mode: WatchMode, ts: readonly number[]): FrameAction[] {
+  const out: FrameAction[] = []
+  ts.forEach((t, i) => {
+    const up = t + 40
+    switch (mode) {
+      case 'osu': {
+        const p = osuPos(i)
+        const next = ts[i + 1]
+        out.push({ timeMs: t, action: { kind: 'down', x: p.x, y: p.y, timeMs: t, action: 'primary' } })
+        out.push({ timeMs: up, action: { kind: 'up', x: p.x, y: p.y, timeMs: up } })
+        if (next !== undefined) {
+          const q = osuPos(i + 1)
+          for (let m = up + 16; m < next; m += 16) {
+            const r = (m - up) / (next - up)
+            out.push({ timeMs: m, action: { kind: 'move', x: p.x + (q.x - p.x) * r, y: p.y + (q.y - p.y) * r, timeMs: m } })
+          }
+        }
+        break
+      }
+      case 'taiko':
+        out.push({ timeMs: t, action: { type: 'press', action: i % 2 === 0 ? 'centreLeft' : 'centreRight', timeMs: t } })
+        out.push({ timeMs: up, action: { type: 'release', action: i % 2 === 0 ? 'centreLeft' : 'centreRight', timeMs: up } })
+        break
+      case 'catch':
+        out.push({ timeMs: t, action: { action: 'dash', pressed: true, timeMs: t } })
+        out.push({ timeMs: up, action: { action: 'dash', pressed: false, timeMs: up } })
+        break
+      case 'mania':
+        out.push({ timeMs: t, action: { column: i % 4, action: 'press', timeMs: t } })
+        out.push({ timeMs: up, action: { column: i % 4, action: 'release', timeMs: up } })
+        break
+    }
+  })
+  return out
+}
+
+export function denseFixture(mode: WatchMode, setId: number, ts: readonly number[]): WatchFixture {
+  return { mode, setId, label: `budget-${mode}`, objectTimes: ts, audioMs: DENSE_DURATION_MS }
+}
+
+/** 本次运行 rAF 帧间隔的中位数（120 个间隔）。 */
+export async function rafMedianMs(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const stamps: number[] = []
+        const frame = (now: number): void => {
+          stamps.push(now)
+          if (stamps.length < 121) requestAnimationFrame(frame)
+          else {
+            const d = stamps.slice(1).map((s, i) => s - stamps[i]!).sort((a, b) => a - b)
+            resolve(d[Math.floor(d.length / 2)]!)
+          }
+        }
+        requestAnimationFrame(frame)
+      }),
+  )
+}
+
 export async function importWatchFixture(page: Page, f: WatchFixture): Promise<void> {
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${f.label}.osz`, mimeType: 'application/octet-stream', buffer: oszOf(f) })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 30000 })
@@ -212,6 +292,24 @@ export interface WatchProbe {
   stepFrameCount: number
   overlayVisible: boolean
   commands: { command: string; atMs: number; trackTimeMs: number }[]
+  /** 27-3d：音轨与 playfield 的谱面时刻（挂着回放前跳之后 playfield 按帧去追）。 */
+  trackTimeMs: number
+  playfieldTimeMs: number
+  /** 27-3d：追帧中每一帧的读数：主线程用时、走了几步、这一帧开始时落后多少、`performance.now()`。 */
+  catchUps: { elapsedMs: number; steps: number; behindMs: number; atMs: number }[]
+}
+
+/** 27-3d：等 playfield 追上音轨（挂着回放前跳之后要多帧）。 */
+export async function waitCaughtUp(page: Page, timeout = 10_000): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const p = await readWatchProbe(page)
+        return p.playfieldTimeMs === p.trackTimeMs
+      },
+      { timeout },
+    )
+    .toBe(true)
 }
 
 export const readWatchProbe = (page: Page): Promise<WatchProbe> =>

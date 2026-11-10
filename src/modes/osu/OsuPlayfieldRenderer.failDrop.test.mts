@@ -102,28 +102,43 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   // 17b S2b 结构钉子的改动（只改这里，掉落的断言一条没动）：
   //   (1) 内置那一路的圆拆成 Argon 的分层：叶子由 [approach, body, overlay, number] 变成 [approach, outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]
   //       （`ArgonMainCirclePiece.cs:62-111`，number 是 Text），理由：命中圈拆层是 S2b 要做的事；
-  //   (2) 滑条的球与跟随圈移出摇晃内层、排到折返箭头之上（官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），并新加一个原地淡出的 missArrow：
-  //       叶子由 [ticks, tail, tailOverlay, ball, follow, arrow] 变成 [ticks, tail, tailOverlay, arrow, missArrow, ball, follow]，理由：S2a 审查裁定 2、S2b 的 miss 淡出。
+  //   (2) 滑条的球与跟随圈移出摇晃内层、排到折返箭头之上（官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），理由：S2a 审查裁定 2。
+  // 17f 的改动（同样只改这里）：
+  //   (3) 滑条的层序照官方 `DrawableSlider.cs:100-128`：体 < 尾 < tick < 折返 < 头 < 球 < 跟随圈。头是物件层里独立的圆，所以尾、tick、折返移进最底的身体容器（与体同层、在头之下）：
+  //       身体容器 = [身体内层(body), 部件内层(tail, tailOverlay, ticks, 折返箭头 × 4 槽)]，部件容器 = [导入球, Argon 球, 跟随圈]。每个折返槽的叶子 = [胶囊, 图标, 边饰, 导入箭头]（Argon 根容器 [主体 [胶囊, 图标], 边饰] + 一张导入皮肤的精灵），
+  //       Argon 球 = [填充, 方向箭头, 边框]（`ArgonSliderBall.cs`）。理由：17f 验收「层序：滑条体 < 尾 < tick < 折返 < 滑条头 < 滑条球」。missArrow 取消（每个折返各占一个箭头槽，判定后的淡出在槽里走完）。
+  //   (4) 转盘容器里内置那一路画 Argon（17f）：[glow, disc, ring（导入皮肤那一路，内置时隐藏）, Argon 根容器, RPM 两段文字]；
+  //       Argon 根容器 = [盘(填充圆, 25 根刻度, 环弧, 进度弧辉光, 进度弧, 遮罩), 中心环, bonus 读数文字]。
   // 改前（`addChildAt(body, 0)` + `addChild(ticks, tail, tailOverlay, ball, follow, arrow)` + `addChild(glow, disc, ring)`，圆是 `[approach, body, overlay, number]` 一个容器）的叶子顺序：
   //   Graphics(滑条 body)
   //   圆 A、圆 B、滑条头圈各 [Sprite, Sprite, Sprite, Text]
   //   Graphics(ticks), Sprite(tail), Sprite(tailOverlay), Sprite(ball), Sprite(follow), Sprite(arrow)
   //   Sprite(glow), Sprite(disc), Sprite(ring)
   const want = [
-    Graphics,
-    ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite]),
-    Graphics,
-    Sprite,
-    Sprite,
-    Sprite,
-    Sprite,
-    Sprite,
-    Sprite,
-    Sprite,
-    Sprite,
-    Sprite,
-    Text,
-    Text,
+    Graphics, // 滑条体
+    Sprite, // 尾
+    Sprite, // 尾 overlay
+    Graphics, // ticks
+    ...[0, 1, 2, 3].flatMap(() => [Sprite, Sprite, Sprite, Sprite]), // 折返箭头槽：胶囊、图标、边饰、导入箭头
+    ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite]), // 圆 A、圆 B、滑条头圈
+    Sprite, // 导入的球
+    Sprite, // Argon 球：填充
+    Sprite, // Argon 球：方向箭头
+    Sprite, // Argon 球：边框
+    Sprite, // 跟随圈
+    Sprite, // 转盘 glow
+    Sprite, // 转盘 disc
+    Sprite, // 转盘 ring
+    Sprite, // Argon 转盘：填充圆
+    ...Array.from({ length: 25 }, () => Sprite), // 25 根刻度
+    Graphics, // 环弧
+    Graphics, // 进度弧辉光
+    Graphics, // 进度弧
+    Graphics, // 盘的遮罩
+    Graphics, // 中心环
+    Text, // bonus 读数
+    Text, // RPM 数字
+    Text, // RPM 标签
   ]
   const leaves = leavesOf(layer)
   assert.deepEqual(
@@ -132,29 +147,28 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     '叶子类型序列',
   )
 
-  // 改后的结构：物件层的直接孩子是 [滑条主体容器, 圆 A, 圆 B, 滑条头圈, 滑条其余部件容器, 转盘容器]。
+  // 改后的结构：物件层的直接孩子是 [滑条身体容器, 圆 A, 圆 B, 滑条头圈, 滑条球容器, 转盘容器]。
   // 17b S2a：每个圆、滑条的两个逐物件容器里多套了一层摇晃用的内层（shakeBox / bodyShake / partsShake），转盘容器里多了 RPM 的两段文字。
   assert.deepEqual(
     layer.children.map((c) => (c as Container).label || 'circle'),
     ['osu-slider-body', 'circle', 'circle', 'circle', 'osu-slider-parts', 'osu-spinner'],
   )
   const [body, , , , parts, spinner] = layer.children as Container[]
+  // 17f：身体容器 = [身体内层, 部件内层]；部件内层 = [尾, 尾 overlay, ticks, 4 个折返箭头槽 × （Argon 根容器, 导入精灵）]；部件容器 = [导入球, Argon 球, 跟随圈]。
+  assert.equal(body!.children.length, 2)
   const bodyShake = body!.children[0] as Container
-  assert.equal(body!.children.length, 1)
   assert.equal(bodyShake.children.length, 1)
   assert.ok(bodyShake.children[0] instanceof Graphics)
-  const partsShake = parts!.children[0] as Container
-  // 17b S2b：部件容器 = [摇晃内层, 球, 跟随圈]；摇晃内层 = [ticks, tail, tailOverlay, arrow, missArrow]。
-  assert.equal(parts!.children.length, 3)
-  assert.deepEqual(
-    parts!.children.map((c) => c.constructor.name),
-    ['Container', 'Sprite', 'Sprite'],
-  )
+  const partsShake = body!.children[1] as Container
   assert.deepEqual(
     partsShake.children.map((c) => c.constructor.name),
-    ['Graphics', 'Sprite', 'Sprite', 'Sprite', 'Sprite'],
+    ['Sprite', 'Sprite', 'Graphics', ...[0, 1, 2, 3].flatMap(() => ['Container', 'Sprite'])],
   )
-  assert.equal(spinner!.children.length, 5)
+  assert.deepEqual(
+    parts!.children.map((c) => c.constructor.name),
+    ['Sprite', 'Container', 'Sprite'],
+  )
+  assert.equal(spinner!.children.length, 6) // glow、disc、ring、Argon 根容器、RPM 数字、RPM 标签
   // 失败前所有逐物件容器都是恒等（不在失败里就不碰）。
   for (const c of [body!, parts!, spinner!, ...layer.children.slice(1, 4)] as Container[]) {
     assert.equal(c.rotation, 0)
@@ -258,8 +272,8 @@ test('掉落：失败那一刻在场的顶层物件各按自己的 θ 与枢轴�
     assertClose(reading.pivotY, reading.name === 'head' ? 0 : head.y, `滑条 ${reading.name} 的 pivot y`)
   }
   // 滑条尾（其余部件容器里的第二个孩子）的全局位置：枢轴 + (0, 下移) + s·R(θp)·(尾 − 枢轴)。
-  const parts = layer.children.find((n) => (n as Container).label === 'osu-slider-parts') as Container
-  const tail = (parts.children[0] as Container).children[1]! // 17b S2a：部件在内层 partsShake 里，尾是它的第二个（ticks、tail…）。
+  const sliderBody = layer.children.find((n) => (n as Container).label === 'osu-slider-body') as Container
+  const tail = (sliderBody.children[1] as Container).children[0]! // 17f：尾在身体容器的部件内层 partsShake 里，是它的第一个（尾、尾 overlay、ticks…）。
   const tailEvent = slider.nested.find((n) => n.kind === 'tail')!
   const tailCanvas = transform.toCanvas(tailEvent.x, tailEvent.y)
   const rot = (67.5 * p * Math.PI) / 180
