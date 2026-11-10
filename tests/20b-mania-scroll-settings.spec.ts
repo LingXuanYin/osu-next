@@ -21,6 +21,7 @@ import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { seekToTrackTime, waitForNextRenderFrame, waitUntilTrackTime } from './helpers/gameplayReady'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { decodePng } from './helpers/skin39c-mania'
+import { evenTimes, openWatch, playState, pressFrames, readTrackTime, requestSeekHook } from './helpers/watch27'
 import {
   NOTE,
   buildOsz20b,
@@ -135,6 +136,23 @@ test('F3 / F4 的门：开局 10 秒后（又不在休息）不可调；seek 回
   await waitForNextRenderFrame(page)
   await page.keyboard.press('F4')
   await expect.poll(async () => (await readScroll(page)).speed).toBe(9)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+test('回放观看：F3 / F4 不受开局 10 秒门与暂停的限制（官方 ReplayPlayer 沿用 Player.AllowCriticalSettingsAdjustment = true）', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  const times = evenTimes(1000, 200, 70)
+  await openWatch(page, { mode: 'mania', setId: 273201, label: 'fixture-20b-watch', objectTimes: times, audioMs: 18000 }, pressFrames('mania', times))
+  await requestSeekHook(page, 13000)
+  await waitForNextRenderFrame(page)
+  expect(await readTrackTime(page), '夹具前提：已离开开局 10 秒').toBeGreaterThan(12000)
+  await page.keyboard.press('F4')
+  await expect.poll(async () => (await readScroll(page)).speed, '观看中过了开局 10 秒按 F4 仍应调速').toBe(9)
+  await page.keyboard.press('Space')
+  await expect.poll(() => playState(page)).toBe('replayPaused')
+  await page.keyboard.press('F3')
+  await expect.poll(async () => (await readScroll(page)).speed, '回放暂停中按 F3 仍应调速').toBe(8)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 

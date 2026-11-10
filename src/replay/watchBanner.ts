@@ -32,3 +32,20 @@ export function bannerScrollStep(x: number, elapsedFrameMs: number, drawWidth: n
   }
   return Math.fround(drawWidth + 10)
 }
+
+/** 横幅里的谱面名（27-3b）：官方 `GetDisplayTitleRomanisable()` 的结构「艺术家 - 标题 (作者) [难度]」
+ *  （`BeatmapInfoExtensions.cs:34-44`、`:65`；`BeatmapMetadataInfoExtensions.cs:70-77`）。优先 Unicode 字段、空时回落到罗马化字段，
+ *  与结算页标题同一取法（`App.svelte` 的 `beatmapInfo`）；作者、难度名为空时不带括号。 */
+export function bannerBeatmapTitle(meta: {
+  readonly artist: string
+  readonly artistUnicode: string
+  readonly title: string
+  readonly titleUnicode: string
+  readonly creator: string
+  readonly version: string
+}): string {
+  const author = meta.creator ? `(${meta.creator})` : ''
+  const version = meta.version ? `[${meta.version}]` : ''
+  const head = `${meta.artistUnicode || meta.artist} - ${meta.titleUnicode || meta.title} ${author}`.trim()
+  return `${head} ${version}`.trim()
+}

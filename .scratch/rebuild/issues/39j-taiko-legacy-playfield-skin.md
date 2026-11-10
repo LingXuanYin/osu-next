@@ -1,6 +1,6 @@
 # 39j：taiko 导入皮肤的鼓面、判定圈、轨道条、小节线与摇铃（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：18e、18g（同改 `src/modes/taiko/TaikoPlayfieldRenderer.ts`，串行）。**性质**：功能 parity（玩家自备 `.osk` 是「原味出口」，见 `CLAUDE.md`「项目定位」）。**起因**：18e 第一段实现方「没做的」第 4 条，leader 2026-10-19 回源核实，DEBTS **D247**。
 
@@ -88,7 +88,7 @@
 
 ## 2a 审查（2026-10-29，leader）
 
-实现方交了 2a，接受。提交为 `lane/39j` `d1f145c5`，证据在该工作树 `.tmp/39j/evidence/seg2a/`，2b 收尾时入库。
+实现方交了 2a，接受。提交为 `lane/39j` `4a7d3026`，证据在该工作树 `.tmp/39j/evidence/seg2a/`，2b 收尾时入库。
 - leader 逐文件复跑：`loadOsk.test.mts` 11/11、`legacyPlayfield.test.mts` 17/17、`LegacySkinLayer.test.mts` 24/24。
 - 实现方报的检查链 4407 条全过。
 
@@ -106,7 +106,7 @@
 
 ## 2a 修复轮审查（2026-10-29，leader）
 
-- 接受，提交为 `lane/39j` `08b2ccf1`。`LegacySkinLayer` 加选项 `allowVersionLookups`（默认真），`buildBeatmapSkinLayer` 传假，照官方 `LegacyBeatmapSkin.cs:71-87`。
+- 接受，提交为 `lane/39j` `4f3a7b1a`。`LegacySkinLayer` 加选项 `allowVersionLookups`（默认真），`buildBeatmapSkinLayer` 传假，照官方 `LegacyBeatmapSkin.cs:71-87`。
 - 单测：谱面层写了 `Version: 2.0`、没写 `Version` 都不答；叠上玩家皮肤 2.7 之后合成出 2.7；`HyperDash` 照常从谱面层取。拔线：不传这个选项，4 条红。
 - leader 逐文件复跑：`beatmapSkinLayer.test.mts` 9/9、`LegacySkinLayer.test.mts` 25/25、`loadOsk.test.mts` 11/11；检查链 4412 条全过（实现方报）。
 - D339 在本道上修好，关票并入时核销。
@@ -151,9 +151,9 @@
 
 **Current behavior:**
 - 集成分支上 taiko 导入皮肤只接了打击音符（`taikohitcircle` 与 overlay、`taikobigcircle`）、鼓卷（`taiko-roll-middle`、`taiko-roll-end`）和摇铃的一张图（`taiko-swell` 映射到 `spinner-osu`）；其余旧版组件的映射与消费都为零。导入皮肤的贴图载入时不做灰阶转换。没有 `skin.ini` 的 `.osk`，`Version` 读成 1.0（官方为最新版 2.7）；谱面自带 `skin.ini` 没写 `Version` 时，谱面层报出的 1.0 盖掉玩家皮肤的版本。
-- `lane/39j`（tip `08b2ccf1`）未并入集成分支，内容：
-  - `d1f145c5`：没有 `skin.ini` 条目时 `Version` 取 2.7（`skin.ini` 在但内容空 / 解不出仍为 1.0）；逻辑名表补 14 个 taiko 旧版组件名；皮肤贴图桥的显示上限调整；纯函数集 `legacyPlayfield`（鼓面位置表两支、镜像、按键透明度曲线、判定圈缩放、右条几何）及单测；
-  - `08b2ccf1`：`LegacySkinLayer` 加选项 `allowVersionLookups`，谱面自带皮肤层对 `Version` 不作答（照官方 `LegacyBeatmapSkin`）。
+- `lane/39j`（tip `4f3a7b1a`）未并入集成分支，内容：
+  - `4a7d3026`：没有 `skin.ini` 条目时 `Version` 取 2.7（`skin.ini` 在但内容空 / 解不出仍为 1.0）；逻辑名表补 14 个 taiko 旧版组件名；皮肤贴图桥的显示上限调整；纯函数集 `legacyPlayfield`（鼓面位置表两支、镜像、按键透明度曲线、判定圈缩放、右条几何）及单测；
+  - `4f3a7b1a`：`LegacySkinLayer` 加选项 `allowVersionLookups`，谱面自带皮肤层对 `Version` 不作答（照官方 `LegacyBeatmapSkin`）。
   - 这两个提交没有渲染器调用方。
 
 **Desired behavior:**
@@ -219,3 +219,5 @@
 注：界面的活用 impeccable（所有者规则）
 
 承接 DEBTS：D247、D313、D331、D332、D333、D337（挂载与端到端；数字由 39e 提供）、D339、D342
+
+- 2026-11-10 leader 关票：并入集成分支 `f17b098a`。验收过（一项搁置）：旧版鼓面、判定圈、左右条、鼓卷 tick、摇铃整组与剩余次数、卷轴、kiai 光与音符圈 kiai 闪，有图与缺图各一条；灰阶；鼓面按键透明度；Version 与 D313 / D339；未导入皮肤时内置外观逐像素不变（12 帧对基线 0 差异）；本票 spec 12/12，两个 39d spec 14/14；视觉三轮；npm run check 6062/6062。搁置：回放与自动游玩下旧版鼓面随按键亮起，等 25e 段 1（渲染器订阅 ruleset 按下通知），旧版鼓面已走 flashDrum，25e 接线时补一条回放用例。

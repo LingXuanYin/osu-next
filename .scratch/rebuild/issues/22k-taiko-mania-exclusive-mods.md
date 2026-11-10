@@ -1,6 +1,6 @@
 # 22k：taiko 与 mania 的专属 mod：SW / CS / Random；HO / IN / NR / CS（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**22d**（mania 变速判定窗先与官方一致）、**22c**（组合顺序）。**22i**（mania Cover 的设置值）。
 **性质**：功能 parity（功能）。**起因**：45 号对账（2026-10-14）查出 spec 故事 58、59、60、119、120、121、122、170、171、172、175、176 从未开票；DEBTS **D117** 的组 A。
@@ -89,3 +89,7 @@
 
 - taiko 改咚咔（照官方 `Hit.Type` 的 setter 同步改采样）的函数由 22f 段 A1 新建并导出；SW 复用它，不另写一份。谁先并入，另一方就改成调用它。
 - 串行：22e 先并入，本票段 A 再并入（目录按模式取），22f 段 B 最后。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `c49046a8`。验收过：规则表带出处、两个 CS 互不干扰、HO / IN / NR / SW 单测（mania 难度对官方 oracle 逐行）、端到端 M1–M4 与 T1–T2 共 9/9（并入 18b 后）、与 22c 组合相位对齐、视觉三轮（第 2 轮改取 SV×2 区才显出 CS 差别）；npm run check 6157/6157。拔线由先红后绿满足（单测层）。本票未改 .svelte / CSS。Random 四模式归 22f、taiko Relax 归 22g（票面第 5、6 条）。
