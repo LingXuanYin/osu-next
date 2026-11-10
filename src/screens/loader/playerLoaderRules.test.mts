@@ -10,10 +10,17 @@ import {
   MUTE_WARNING_TEXT,
   PLAYER_PUSH_DELAY_MS,
   PUSH_DEBOUNCE_MS,
+  QUICK_RESTART_BLACK_FADE_MS,
+  QUICK_RESTART_BLACK_HOLD_MS,
+  QUICK_RESTART_CONTENT_FADE_MS,
+  QUICK_RESTART_INITIAL_DELAY_MS,
   initialLoaderState,
   isIdle,
   noteInteraction,
   pushDelayMs,
+  quickBackButtonVisibleAt,
+  quickBlackAlphaAt,
+  quickContentAlphaAt,
   readyForGameplay,
   shouldShowMuteWarning,
   stepLoader,
@@ -157,17 +164,47 @@ test('U2 released 之后不回退：之后即使不就绪也原样返回', () =>
   assert.equal(after.debounceStart, released.debounceStart)
 })
 
-test('U2 去抖时长常量是 500，且 quickRestart 开关把它变成 0（S1 只留开关，快速重开的完整条件归 16d）', () => {
+test('U2 去抖时长常量是 500；快速重开且内容还没开始淡入（重开以来 < 500 ms）时为 0（官方 :734 `QuickRestart && content.Alpha == 0 ? 0 : 500`）', () => {
   assert.equal(PUSH_DEBOUNCE_MS, 500)
   const delay = pushDelayMs(0)
-  const debouncing = at(initialLoaderState(), 1800, { pushDelayMs: delay, quickRestart: true })
-  assert.equal(debouncing.phase, 'debouncing')
-  // 去抖时长为 0 时，下一次检查就放行。
-  const next = at(debouncing, 1800, { pushDelayMs: delay, quickRestart: true })
-  assert.equal(next.phase, 'released')
+  const quick = { pushDelayMs: delay, restarted: true, quickRestart: true }
+  // 内容还没开始淡入：进去抖（去抖时长 0），下一次检查就放行。
+  const hidden = at(initialLoaderState(), 100, { ...quick, sinceRestartMs: 100 })
+  assert.equal(hidden.phase, 'debouncing')
+  assert.equal(hidden.debounceMs, 0)
+  assert.equal(at(hidden, 100, { ...quick, sinceRestartMs: 100 }).phase, 'released')
 })
 
-test('U2 去抖时长默认为 500：quickRestart 缺省时 1800 进去抖、2299 仍不放行、2300 放行', () => {
+test('U2 快速重开且内容已经开始淡入（重开以来 ≥ 500 ms）：去抖 500 ms，不因为是快速重开就放行', () => {
+  const delay = pushDelayMs(0)
+  const quick = { pushDelayMs: delay, restarted: true, quickRestart: true }
+  const debouncing = at(initialLoaderState(), 600, { ...quick, sinceRestartMs: 600 })
+  assert.equal(debouncing.debounceMs, 500)
+  assert.equal(at(debouncing, 1099, { ...quick, sinceRestartMs: 1099 }).phase, 'debouncing')
+  assert.equal(at(debouncing, 1100, { ...quick, sinceRestartMs: 1100 }).phase, 'released')
+})
+
+test('U2 重开：时间门已开，不等进场的 1800 ms（官方 :387 只排一次，之后每帧检查）；普通重开就绪后照常 500 ms 去抖', () => {
+  const delay = pushDelayMs(0)
+  const normal = { enteredAt: 1000, pushDelayMs: delay, restarted: true }
+  const debouncing = at(initialLoaderState(), 1000, normal)
+  assert.equal(debouncing.phase, 'debouncing')
+  assert.equal(debouncing.debounceMs, 500)
+  assert.equal(at(debouncing, 1499, normal).phase, 'debouncing')
+  assert.equal(at(debouncing, 1500, normal).phase, 'released')
+})
+
+test('U2 去抖时长在进入去抖那一帧定下（官方 :702 排程时算一次），之后的帧不改它', () => {
+  const delay = pushDelayMs(0)
+  const entered = at(initialLoaderState(), 600, { pushDelayMs: delay, restarted: true, quickRestart: true, sinceRestartMs: 600 })
+  assert.equal(entered.debounceMs, 500)
+  // 之后的一帧即便快速重开的条件看起来变成「内容还没显示」（重开以来 100 ms），去抖仍是 500：从 600 起算。
+  const later = at(entered, 700, { pushDelayMs: delay, restarted: true, quickRestart: true, sinceRestartMs: 100 })
+  assert.equal(later.phase, 'debouncing')
+  assert.equal(later.debounceMs, 500)
+})
+
+test('U2 去抖时长默认为 500：普通进场 1800 进去抖、2299 仍不放行、2300 放行', () => {
   const delay = pushDelayMs(0)
   const debouncing = at(initialLoaderState(), 1800, { pushDelayMs: delay })
   assert.equal(at(debouncing, 2299, { pushDelayMs: delay }).phase, 'debouncing')
@@ -279,4 +316,50 @@ test('静音恢复：两档各恢复到至少 0.5，已经更高的不压低（�
 
 test('静音文案非空（原文 NotificationsStrings.cs:40 的中文译文）', () => {
   assert.ok(MUTE_WARNING_TEXT.length > 0)
+})
+
+// ---- 快速重开的画面（16d 段 2；官方 `PlayerLoader.cs:586-611`，常量 `:121`、`:598-600`、`:607`） ----
+// 期望值照官方公式现算，不 import 被测模块的缓动：`Easing.OutQuint` 是 `(x − 1)^5 + 1`（`osu.Framework/Graphics/Transforms/DefaultEasingFunction.cs`
+// `case Easing.OutQuint`）。黑层初始 alpha 1（`new Box`，`:591-596` 未设 Alpha）：`Delay(50).FadeOut(5000, OutQuint)` ⇒ alpha = 1 − OutQuint((t − 50) / 5000)。
+// 内容：`Delay(500).FadeInFromZero(500, OutQuint)` ⇒ 500 前为 0，之后 OutQuint((t − 500) / 500)。
+
+function near(actual: number, expected: number, message: string): void {
+  assert.ok(Math.abs(actual - expected) < 1e-9, `${message}：期望 ${expected}，实际 ${actual}`)
+}
+
+test('快速重开黑层：50 ms 前全黑（Delay(50)），之后 5000 ms OutQuint 淡出（:598-600）：t=1050 为 0.8^5 = 0.32768，t=2550 为 0.5^5，t=5050 起为 0', () => {
+  assert.equal(QUICK_RESTART_BLACK_HOLD_MS, 50)
+  assert.equal(QUICK_RESTART_BLACK_FADE_MS, 5000)
+  near(quickBlackAlphaAt(0), 1, '0 ms')
+  near(quickBlackAlphaAt(25), 1, '25 ms')
+  near(quickBlackAlphaAt(50), 1, '50 ms（Delay 结束的那一刻，还没开始淡出）')
+  near(quickBlackAlphaAt(1050), 0.32768, '1050 ms：p = 0.2，1 − OutQuint(0.2) = 0.8^5')
+  near(quickBlackAlphaAt(2550), 0.03125, '2550 ms：p = 0.5，0.5^5')
+  near(quickBlackAlphaAt(5050), 0, '5050 ms：淡出完')
+  near(quickBlackAlphaAt(6000), 0, '6000 ms')
+})
+
+test('快速重开内容：500 ms 前不显示（Delay(500)），之后 500 ms OutQuint 淡入（:604-607）：t=750 为 1 − 0.5^5，t=1000 为 1', () => {
+  assert.equal(QUICK_RESTART_INITIAL_DELAY_MS, 500)
+  assert.equal(QUICK_RESTART_CONTENT_FADE_MS, 500)
+  near(quickContentAlphaAt(0), 0, '0 ms')
+  near(quickContentAlphaAt(499), 0, '499 ms')
+  near(quickContentAlphaAt(500), 0, '500 ms：FadeInFromZero 在这一刻先写 0')
+  near(quickContentAlphaAt(750), 1 - 0.5 ** 5, '750 ms：p = 0.5，OutQuint(0.5) = 1 − 0.5^5')
+  near(quickContentAlphaAt(1000), 1, '1000 ms')
+  near(quickContentAlphaAt(1500), 1, '1500 ms')
+})
+
+test('快速重开返回钮：500 ms 前隐藏，500 ms 起恢复（:588、:609-610）', () => {
+  assert.equal(quickBackButtonVisibleAt(0), false)
+  assert.equal(quickBackButtonVisibleAt(499), false)
+  assert.equal(quickBackButtonVisibleAt(500), true)
+  assert.equal(quickBackButtonVisibleAt(2000), true)
+})
+
+test('快速重开去抖边界（:734）：500 ms 那一帧内容 alpha 为 0，去抖为 0；501 ms 起内容已显示，去抖 500', () => {
+  const delay = pushDelayMs(0)
+  const quick = { pushDelayMs: delay, restarted: true, quickRestart: true }
+  assert.equal(at(initialLoaderState(), 500, { ...quick, sinceRestartMs: 500 }).debounceMs, 0)
+  assert.equal(at(initialLoaderState(), 501, { ...quick, sinceRestartMs: 501 }).debounceMs, 500)
 })
