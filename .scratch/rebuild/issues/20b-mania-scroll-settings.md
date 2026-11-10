@@ -1,6 +1,6 @@
 # 20b：mania 滚动设置、长条高光与时值染色开关（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**32c**（设置项的 UI 入口）。
 **性质**：parity 修复（观感层）+ 功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 114、115、131、506 从未开票，故事 133、314（mania 部分）部分交付。
@@ -164,3 +164,7 @@
 ## 范围追加（2026-10-30，leader，DEBTS D410）
 
 B 段接上方向设置时，顺手接 mania 判定字：渲染器的 `setJudgementDirection`（20h 段 3 留的口子）接上设置项，并补 20h 的 E2E-2（设计笔记 [notes-03-design.txt](../lane-reports-2026-10-01/20h-evidence/seg1/notes-03-design.txt) 第 132 行）：切到上行，读判定字的 y 与 alpha；Miss 的竖直漂移不随方向翻转（官方不翻），拔线翻转它必须红。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `33999229`。B 段交付：mania 滚动速度 / 方向 / 时值染色设置、长条按住高光、F3/F4 调速（回放暂停中可调，ReplayPlayer 不重写 AllowCriticalSettingsAdjustment，Player.cs:123）、判定字方向；check 6508/6508，20b-mania-scroll-settings 11/11。搁置：Argon 爆点与几何 → 20j（D348），旧版 lightingN/L → 39k（D349），OSD 文案 → 38f。D396（失败掉落向上滚动的枢轴）不在本票 brief，转 39k B2（方向翻转）。

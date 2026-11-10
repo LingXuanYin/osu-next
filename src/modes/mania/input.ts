@@ -72,10 +72,9 @@ export function columnFromAction(action: string): number {
 
 /**
  * 在 `target` 上挂 mania 的键盘监听，按列 press/release，喂给 `ruleset.applyInput()`。
- * `onAction`（可选）在一列**新按下**时额外调用一次（动作 id 是 `key${globalColumn}`），供按键
- * 计数器消费。
+ * 按键计数不在这里：计数器由 ruleset 的输入通知喂（25e，`Gameplay.svelte`）。
  */
-export function attachManiaInput(_target: HTMLElement, clock: AudioClock, ruleset: ManiaRuleset, onAction?: (actionId: string) => void): ManiaInputHandle {
+export function attachManiaInput(_target: HTMLElement, clock: AudioClock, ruleset: ManiaRuleset): ManiaInputHandle {
   const tracker = new HeldActionTracker()
   let split = ruleset.stageSplit
   let bindings = buildBindings(split, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
@@ -108,7 +107,6 @@ export function attachManiaInput(_target: HTMLElement, clock: AudioClock, rulese
       const column = columnFromAction(action)
       if (column < 0) continue
       dispatch(column, 'press', e.timeStamp)
-      onAction?.(action)
     }
   }
 

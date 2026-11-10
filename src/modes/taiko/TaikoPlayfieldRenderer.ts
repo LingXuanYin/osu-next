@@ -38,7 +38,7 @@ import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
 import { bakeDrumGlow, DRUM_GLOW_TEXELS } from './drumGlowBake.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
-import type { ModeRuleset } from '../types.ts'
+import type { ModeRuleset, RulesetInputEvent } from '../types.ts'
 import { correctedTrackTimeMs, HeldActionTracker, PointerButtonsTracker } from '../../engine/InputCapture.ts'
 import type { AudioClock } from '../../engine/AudioClock.ts'
 import type { TaikoSingleTapGate, TaikoGateAction } from '../../mods/taikoSingleTapGate.ts'
@@ -918,7 +918,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
    * 语义见 `InputCapture.ts` `HeldActionTracker` 类头注释。返回的 handle 与
    * `InputCaptureHandle`/`CatchInputHandle`/`ManiaInputHandle` 同形状。
    */
-  attachInput(target: HTMLElement, clock: AudioClock, ruleset: TaikoRuleset, onAction?: (actionId: string) => void): TaikoInputHandle {
+  attachInput(target: HTMLElement, clock: AudioClock, ruleset: TaikoRuleset): TaikoInputHandle {
     const tracker = new HeldActionTracker()
     let bindings = resolveRulesetBindings(TAIKO_SCOPE, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
     const unsubscribeOverrides = subscribeSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, (overrides) => {
@@ -936,29 +936,29 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       mouseButtonsEnabled = v
     })
 
-    const dispatch = (action: string, type: 'press' | 'release', timeStampMs: number): void => {
-      ruleset.applyInput({ type, action: action as TaikoAction, timeMs: correctedTrackTimeMs(timeStampMs, clock) })
+    const dispatch = (action: string, type: 'press' | 'release', timeStampMs: number, blocked = false): void => {
+      ruleset.applyInput({ type, action: action as TaikoAction, timeMs: correctedTrackTimeMs(timeStampMs, clock), ...(blocked ? { blocked: true as const } : {}) })
     }
 
     const handlePress = (key: string | null, timeStampMs: number): void => {
       if (key === null || !this.inputEnabled) return
       const newlyActive = tracker.press(bindings, key)
       for (const action of newlyActive) {
-        // 24b 号票：SG（taiko）——门挡在判定与视觉反馈之前，逐字对应官方 `InputInterceptor` 返回
-        // `true` 即整次按下被吞掉（`TaikoModSingleTap.checkCorrectAction` 命中即拦，`OnPressed`
-        // 不再往下传播）。拦下时不 `flashDrum`、不 `dispatch`、不喂 `onAction`——回放天然不会看到
-        // 被拦的按键（`recordingPatch` 补在 `applyInput` 本身上，这里根本不调用它）。
+        // 24b 号票：SG（taiko）——门挡在判定之前，逐字对应官方 `InputInterceptor` 返回 `true` 即整次按下
+        // 不再往下传给判定、鼓面与发声（`TaikoModSingleTap.checkCorrectAction` 命中即拦，`OnPressed` 不再往下传播）。
+        // 25e：拦下的按下仍交给 ruleset，标 `blocked`——官方计数触发器与回放录制器直接加在 `KeyBindingContainer` 上、
+        // 排在 `content` 里的拦截器之前（`RulesetInputManager.cs:40-55`、`:174-184`），所以被拦下的按下照样计数、照样录进回放；
+        // ruleset 对 `blocked` 只通知（计数器要数），不判定、不发声，渲染器据 `blocked` 不闪鼓面。
         if (this.singleTapGate) {
           const correctedTimeMs = correctedTrackTimeMs(timeStampMs, clock)
           const gateAction = action as TaikoGateAction
           if (!this.singleTapGate.checkAction(gateAction, correctedTimeMs, nextUnjudgedIsStrongNonDrumRoll(ruleset.objectStates, correctedTimeMs, this.layout.timeRangeMs, this.entryRatio()))) {
+            dispatch(action, 'press', timeStampMs, true)
             continue
           }
         }
-        // 18e（D250）：闪光从这次按下的游玩时间起算（与判定用的同一个 `correctedTrackTimeMs`），之后只随渲染收到的 `trackTimeMs` 推进。
-        this.flashDrum(action as TaikoAction, correctedTrackTimeMs(timeStampMs, clock))
+        // 鼓面闪光与按键计数都由 ruleset 的输入通知驱动（`onRulesetInput`、`Gameplay.svelte` 的 `handleRulesetInput`），这里只交给 ruleset。
         dispatch(action, 'press', timeStampMs)
-        onAction?.(action)
       }
     }
 
@@ -2631,7 +2631,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
    * 18e（D250）：按下 `action` 时点亮对应象限（官方 `TaikoHalfDrum.OnPressed`，`ArgonInputDrum.cs:195-218`）：
    * `FadeTo(min(alpha + 0.5, 1), 40, OutQuint)` 接 `FadeOut(750, OutQuint)`——起点取按下那一刻该象限的当前 alpha，所以连按叠加、封顶 1。
    * `pressTrackTimeMs` 是按下的游玩时间（生产路径来自 `attachInput` 的 `correctedTrackTimeMs`）；进度之后只由 `render()` 的 `trackTimeMs` 推进，不读墙钟。
-   * 公开只为单测直接驱动；生产路径只经 `attachInput`（Single Tap 拦下的按键到不了这里，与官方一致：拦截器排在鼓面之前返回 true，见 `attachInput` 注释）。
+   * 生产路径只经 `onRulesetInput`（真实键盘、回放、自动游玩都是 ruleset 在 `applyInput` 之后的通知；Single Tap 拦下的按下带 `blocked`，到不了这里，
+   * 与官方一致：拦截器排在鼓面之前返回 true）。公开是因为单测直接驱动它。
    */
   flashDrum(action: TaikoAction, pressTrackTimeMs: number = this.lastTrackTimeMs): void {
     const startMs = pressTrackTimeMs
@@ -2644,6 +2645,15 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       quadrant.startMs = startMs
       quadrant.active = true
     }
+  }
+
+  /**
+   * 25e：ruleset 的输入通知（`ModeRenderer.onRulesetInput`）。按下点亮鼓面（时刻取通知里的谱面时间，与判定同一个时刻）；松开不动鼓面；
+   * 被 Single Tap 拦下的按下（`blocked`）不亮——官方拦截器排在鼓面之前返回 true（`ArgonInputDrum.cs:195-218` 的 `OnPressed` 收不到）。
+   */
+  onRulesetInput(event: RulesetInputEvent<TaikoAction>): void {
+    if (event.type !== 'press' || event.blocked) return
+    this.flashDrum(event.action, event.timeMs)
   }
 
   /** 官方每个动作只对应一个象限（`RimAction` / `CentreAction` 各属于一个半鼓）。 */

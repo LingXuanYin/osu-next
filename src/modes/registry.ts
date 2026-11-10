@@ -78,11 +78,11 @@ export interface ModeSpecificInputHandle {
 /**
  * 模式专属输入的唯一挂载点（见文件头注释）。`renderer` 必须是与 `ruleset` 同一次
  * `createModeRuleset`/`createModeRenderer` 调用配对构造出的实例——taiko 需要用它转型出
- * `TaikoPlayfieldRenderer` 来调用 `attachInput()`（键盘监听与 `flashDrum` 视觉反馈同属一个
- * 渲染器实例）。osu! 只走 `src/engine/InputCapture.ts` 的通用管线，返回 `null`：
+ * `TaikoPlayfieldRenderer` 来调用 `attachInput()`（键盘监听挂在渲染器实例上，要读它的 `inputEnabled` 与 Single Tap 门；
+ * 鼓面闪光不在这里，由 ruleset 的输入通知驱动，见 `onRulesetInput`）。osu! 只走 `src/engine/InputCapture.ts` 的通用管线，返回 `null`：
  * `Gameplay.svelte` 对 `null` 应当直接跳过（不需要 detach/releaseAll 任何东西）。
  *
- * `onAction`（可选）：一个动作新变为激活时调用一次，供按键计数器（`KeyCounterStore`）消费。
+ * 按键计数不经这里（25e）：计数器由 `ModeRuleset.setInputListener` 的通知喂，真实输入、回放、自动游玩同一个入口。
  */
 /**
  * 24b 号票：SG（taiko）门的唯一装配点——`Gameplay.svelte` 不 import 任何具体模式（文件头注释
@@ -100,15 +100,14 @@ export function attachModeSpecificInput(
   clock: AudioClock,
   ruleset: ModeRuleset,
   renderer: ModeRenderer,
-  onAction?: (actionId: string) => void,
 ): ModeSpecificInputHandle | null {
   switch (mode) {
     case 'catch':
-      return attachCatchInput(target, clock, ruleset as CatchRuleset, onAction)
+      return attachCatchInput(target, clock, ruleset as CatchRuleset)
     case 'mania':
-      return attachManiaInput(target, clock, ruleset as ManiaRuleset, onAction)
+      return attachManiaInput(target, clock, ruleset as ManiaRuleset)
     case 'taiko':
-      return (renderer as TaikoPlayfieldRenderer).attachInput(target, clock, ruleset as TaikoRuleset, onAction)
+      return (renderer as TaikoPlayfieldRenderer).attachInput(target, clock, ruleset as TaikoRuleset)
     case 'osu':
     default:
       return null
