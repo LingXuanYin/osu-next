@@ -253,7 +253,7 @@ test('列距：4K 的 ColumnSpacing 进版式，相邻列空隙 = 列宽 × 列�
   }
 })
 
-test('没导入皮肤：版式与贴图与改之前一样（列背景不画，列之间没有空隙，音符与按键取内置图；中间列也是 mania-note-normal，改之前就是这样）', async (t) => {
+test('没导入皮肤（内置外观 Argon）：皮肤列背景不画，列宽 60（特殊列 120）、相邻两列间隔 2；皮肤贴图名的读数仍是内置图名（逐列贴图的挑选路径不变）', async (t) => {
   const { onCleanup } = installManiaStubs(t)
   const renderer = await createManiaRenderer(800, 600)
   onCleanup(() => renderer.dispose())
@@ -272,9 +272,14 @@ test('没导入皮肤：版式与贴图与改之前一样（列背景不画，�
   )
   assert.ok(cols.every((c) => c.keyUp === 'mania-key' && c.keyDown === 'mania-key-pressed'))
   assert.ok(cols.every((c) => c.holdHead === 'mania-note-head' && c.holdBody === 'mania-note-body' && c.holdTail === 'mania-note-tail'))
-  // 列之间没有空隙：x_{i+1} = x_i + 宽。
+  // 官方 Argon 的列宽 60（序号 3 的特殊列 ×2）、每列左右各留 1（`ManiaArgonSkinTransformer.cs:142-155`）：x_{i+1} = x_i + 宽 + 2，再乘画布缩放 min(800/1024, 600/768) = 0.78125。
+  const scale = 0.78125
+  assert.deepEqual(
+    cols.map((c) => c.width / scale),
+    [60, 60, 60, 120, 60, 60, 60],
+  )
   for (let i = 0; i < 6; i++) {
-    assert.ok(Math.abs(cols[i + 1]!.x - (cols[i]!.x + cols[i]!.width)) < 1e-6, `无皮肤时列 ${i} 与列 ${i + 1} 之间不应有空隙`)
+    assert.ok(Math.abs(cols[i + 1]!.x - (cols[i]!.x + cols[i]!.width + 2 * scale)) < 1e-6, `无皮肤时列 ${i} 与列 ${i + 1} 之间应隔 2 个逻辑单位`)
   }
 })
 
