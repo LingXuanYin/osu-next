@@ -61,9 +61,9 @@ export async function readScroll(page: Page): Promise<ManiaScrollReading> {
   return reading as ManiaScrollReading
 }
 
-/** 官方时间跨度（`DrawableManiaRuleset.cs:168-176`、`:183`）：11485 / 速度 × (768 − 判定线位置) / (768 − 124.8)，本仓判定线位置 150，倍速 1。 */
+/** 官方时间跨度（`DrawableManiaRuleset.cs:168-176`、`:183`）：11485 / 速度 × (768 − 判定线位置) / (768 − 124.8)；内置外观（20j，Argon）判定线位置取官方回落 `Stage.HIT_TARGET_POSITION` = 110，倍速 1。 */
 export function timeRangeFor(speed: number): number {
-  return (11485 / speed) * (618 / 643.2)
+  return (11485 / speed) * (658 / 643.2)
 }
 
 export interface Geometry {
@@ -81,11 +81,13 @@ export async function geometryOf(page: Page): Promise<Geometry> {
   return { gs, yOf: (logicalY: number) => offsetY + logicalY * gs }
 }
 
-export const DOWN_HIT_LINE = 618
-export const UP_HIT_LINE = 150
-export const SCROLL_LENGTH = 558
+// 内置外观（20j，Argon）：舞台上下各留 30（`ManiaArgonSkinTransformer.cs` 的 StagePaddingTop / Bottom），判定线在 Stage.HIT_TARGET_POSITION = 110 处：
+// Down 768 − 30 − 110 = 628，Up 30 + 110 = 140，滚动长度 = 判定线到舞台内容框另一边 = 598。
+export const DOWN_HIT_LINE = 628
+export const UP_HIT_LINE = 140
+export const SCROLL_LENGTH = 598
 
-/** 时刻 t 的某个物件时刻在给定方向、给定速度下的逻辑 y：判定线 ∓ (物件时刻 − t) / 时间跨度 × 558。 */
+/** 时刻 t 的某个物件时刻在给定方向、给定速度下的逻辑 y：判定线 ∓ (物件时刻 − t) / 时间跨度 × 598。 */
 export function logicalYAt(direction: 'down' | 'up', speed: number, objectMs: number, nowMs: number): number {
   const relative = (objectMs - nowMs) / timeRangeFor(speed)
   return direction === 'down' ? DOWN_HIT_LINE - relative * SCROLL_LENGTH : UP_HIT_LINE + relative * SCROLL_LENGTH

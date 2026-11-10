@@ -203,6 +203,18 @@ export class ComposedSkin implements SkinSource {
     return source !== null && source.getTextureUrl(name) !== null
   }
 
+  /**
+   * 39m：参与查找的 legacy 各层，按优先级（谱面层在前、玩家层在后，谱面层只在「谱面皮肤」开着时参与）。不含内置兜底层。
+   * 官方 osu 的判定、跟随点、跟随圈组件是逐层问的（每层一个 `OsuLegacySkinTransformer`，先答的赢），渲染侧拿到各层自己才能照样逐层问
+   * （图、帧、`Version`、`AnimationFramerate` 都取答出这件组件的那一层自己的）。
+   */
+  legacyLayers(): readonly LegacySkinLayer[] {
+    const layers: LegacySkinLayer[] = []
+    if (this.#switches.beatmapSkins && this.#beatmapLayer) layers.push(this.#beatmapLayer)
+    if (this.#userLayer) layers.push(this.#userLayer)
+    return layers
+  }
+
   /** 39c 修复轮 3：`SkinSource.getTextureScale?` 的合成实现——与 `getTextureUrl` 同一条优先级链
    *  （谱面层 → 玩家层 → 内置默认），且必须真的问到"这一层刚好给出了 `getTextureUrl` 的那个
    *  元素"，不能独立于 `getTextureUrl` 的决策各问各的——`LegacySkinLayer.getTextureScale` 内部已经

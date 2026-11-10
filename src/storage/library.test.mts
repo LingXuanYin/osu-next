@@ -10,8 +10,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { zipSync } from 'fflate'
 import type { KvStore } from './kvStore.ts'
-import { buildStoredDifficultyMetas, createLibraryStore, reconcileLibrary } from './library.ts'
-import type { StoredBeatmapSet, StoredBeatmapSetMeta } from './library.ts'
+import { buildStoredDifficultyMetas, createLibraryStore, reconcileLibrary, STORED_META_VERSION } from './library.ts'
+import type { StoredBeatmapSet, StoredBeatmapSetMeta, StoredDifficultyMeta } from './library.ts'
 import { computeSetContentHash } from './setContentHash.ts'
 import { loadOszNarrow } from '../beatmap/osz.ts'
 
@@ -151,4 +151,111 @@ test('reconcileLibrary: 归档本身已损坏（不是合法 zip）时，标记 
   assert.deepEqual(result.rebuilt, [])
   // 依然没有 meta——下一次 reconcile 还会再尝试，而不是被当成"已处理"。
   assert.equal(await store.meta.get('broken'), undefined)
+})
+
+// ---- meta 版本号（34d 第一阶段）：版本低、缺字段的组整组重建；版本相同的不动 -------------------------------
+
+/** 两份难度的谱面集（同一个 .osz 里两张 .osu），用来测"一组里任何一份过期，整组重建"。 */
+function twoDifficultyRaw(id: string, addedAt: number): StoredBeatmapSet {
+  return {
+    id,
+    addedAt,
+    filename: `set-${id}`,
+    data: zipSync({ 'easy.osu': osuBytes('Easy'), 'hard.osu': osuBytes('Hard') }).buffer as ArrayBuffer,
+  }
+}
+
+function withVersion(d: StoredDifficultyMeta, metaVersion: number | undefined): StoredDifficultyMeta {
+  const out: StoredDifficultyMeta = { ...d }
+  if (metaVersion === undefined) delete out.metaVersion
+  else out.metaVersion = metaVersion
+  return out
+}
+
+/** 按当前算法从归档建出 meta，再把每份难度的版本号换成 metaVersion（undefined = 字段不存在，即旧记录的形状）。
+ *  contentHash 与难度的 version 换成占位值：重建之后它们必须变回从 raw 算出的真实值，才算真的重建过。 */
+async function placeholderMeta(raw: StoredBeatmapSet, metaVersion: number | undefined): Promise<StoredBeatmapSetMeta> {
+  const archive = await loadOszNarrow(raw.data)
+  return {
+    id: raw.id,
+    addedAt: raw.addedAt,
+    filename: raw.filename,
+    contentHash: 'placeholder',
+    sets: buildStoredDifficultyMetas(archive).map((d) => withVersion({ ...d, version: 'placeholder' }, metaVersion)),
+  }
+}
+
+test('reconcileLibrary: 版本号低于当前的组整组从 raw 重建，id、addedAt、filename 不变', async () => {
+  const store = createLibraryStore(memoryStore(), memoryStore())
+  const raw = twoDifficultyRaw('old', 1000)
+  await store.raw.set('old', raw)
+  await store.meta.set('old', await placeholderMeta(raw, 0))
+
+  const result = await reconcileLibrary(store)
+
+  assert.deepEqual(result.rebuilt, ['old'])
+  assert.deepEqual(result.failed, [])
+  const meta = await store.meta.get('old')
+  assert.ok(meta)
+  assert.equal(meta.id, 'old')
+  assert.equal(meta.addedAt, 1000)
+  assert.equal(meta.filename, 'set-old')
+  assert.notEqual(meta.contentHash, 'placeholder')
+  assert.deepEqual(meta.sets.map((d) => d.version).sort(), ['Easy', 'Hard'])
+  assert.ok(meta.sets.every((d) => d.metaVersion === STORED_META_VERSION))
+})
+
+test('reconcileLibrary: 旧记录（每份难度都没有版本号字段）整组从 raw 重建', async () => {
+  const store = createLibraryStore(memoryStore(), memoryStore())
+  const raw = twoDifficultyRaw('legacy', 1000)
+  await store.raw.set('legacy', raw)
+  await store.meta.set('legacy', await placeholderMeta(raw, undefined))
+
+  const result = await reconcileLibrary(store)
+
+  assert.deepEqual(result.rebuilt, ['legacy'])
+  const meta = await store.meta.get('legacy')
+  assert.ok(meta)
+  assert.notEqual(meta.contentHash, 'placeholder')
+  assert.deepEqual(meta.sets.map((d) => d.version).sort(), ['Easy', 'Hard'])
+  assert.ok(meta.sets.every((d) => d.metaVersion === STORED_META_VERSION))
+})
+
+test('reconcileLibrary: 一组里只有一份缺版本号，整组都重建（版本正确的那份也一起重算）', async () => {
+  const store = createLibraryStore(memoryStore(), memoryStore())
+  const raw = twoDifficultyRaw('mixed', 1000)
+  await store.raw.set('mixed', raw)
+  const [current, legacy] = buildStoredDifficultyMetas(await loadOszNarrow(raw.data))
+  await store.meta.set('mixed', {
+    id: 'mixed',
+    addedAt: 1000,
+    filename: 'set-mixed',
+    contentHash: 'placeholder',
+    sets: [
+      withVersion({ ...current!, version: 'placeholder' }, STORED_META_VERSION),
+      withVersion({ ...legacy!, version: 'placeholder' }, undefined),
+    ],
+  })
+
+  const result = await reconcileLibrary(store)
+
+  assert.deepEqual(result.rebuilt, ['mixed'])
+  const meta = await store.meta.get('mixed')
+  assert.ok(meta)
+  assert.notEqual(meta.contentHash, 'placeholder')
+  assert.deepEqual(meta.sets.map((d) => d.version).sort(), ['Easy', 'Hard'])
+  assert.ok(meta.sets.every((d) => d.metaVersion === STORED_META_VERSION))
+})
+
+test('reconcileLibrary: 版本号与当前一致的组不动（不重建，内容原样）', async () => {
+  const store = createLibraryStore(memoryStore(), memoryStore())
+  const raw = twoDifficultyRaw('fresh', 1000)
+  await store.raw.set('fresh', raw)
+  const kept = await placeholderMeta(raw, STORED_META_VERSION)
+  await store.meta.set('fresh', kept)
+
+  const result = await reconcileLibrary(store)
+
+  assert.deepEqual(result.rebuilt, [])
+  assert.deepEqual(await store.meta.get('fresh'), kept)
 })

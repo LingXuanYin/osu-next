@@ -414,15 +414,14 @@ ${OSU_SLIDER.start.x},${OSU_SLIDER.start.y},${OSU_SLIDER.timeMs},2,0,L|${OSU_SLI
  *  `slides:1`（单程，无折返，头尾落在不同坐标）。速度公式与 `OSU_SLIDER` 同一份官方公式独立重算
  *  （`velocity=100*SliderMultiplier/beatLength`）：`velocity=100*1.4/500=0.28` osu-px/ms，
  *  `spanDuration=length/velocity=350/0.28=1250ms`，`slides:1` ⇒ 总时长=1250ms ⇒
- *  `endTime=800+1250=2050`。`sampleTimeMs=750`：晚于头的 `appearAt=time-preemptMs=800-600=200`
- *  （`fadeInProgress=(750-200)/fadeInMs(400)=1.375→clamp 1`，头完全淡入）、早于头自身的
- *  `disappearAt=time+FADE_OUT_MS(200)=1000`（`OsuPlayfieldRenderer.ts` 头注释「判定结果消失后
- *  继续可见的时长」，头圈只在自己的短暂窗口内渲染，不是整条滑条期间常驻）；同时早于
- *  `showBallAndFollow`（`trackTimeMs>=s.startTime=800`）与反向箭头的显示条件（同一起点），
- *  ⇒ 750ms 这一刻只有头/尾两个圆圈可见，没有球/跟随圈/箭头混进同一帧干扰采样。尾——
- *  `updateSliderVisual` 里 `tail && !tail.judged` 这一条件不随头的短窗口收紧，只要滑条本身在
- *  `[s.startTime-preemptMs, s.endTime+FADE_OUT_MS]`（`[200,2250]`）区间内、且没有输入触发判定
- *  （本文件全程不发送任何指针事件），尾就持续可见——750 落在这个区间内。 */
+ *  `endTime=800+1250=2050`。`approachRate=8` ⇒ `preempt=750`、`TimeFadeIn=400`（`OsuHitObject.cs:180`）。
+ *  `sampleTimeMs=750`：头 `appearAt=800-750=50`、`50+400=450` 起完全淡入；早于头自身的判定时刻 800，
+ *  也早于球/跟随圈/折返箭头的显示起点（同为 800）⇒ 这一刻只有头/尾两个圆圈，没有别的部件混进采样。
+ *  尾照官方 `ApplyRepeatFadeIn`（`DrawableSliderTail.cs:89` → `DrawableOsuHitObject.cs:155-171`）：
+ *  第一个尾从滑条出现时刻 50 起（`SliderEndCircle.cs:40-44`），蛇形生长默认开（`OsuRulesetConfigManager.cs:20`）
+ *  ⇒ 先延后 `preempt/3=250`，再淡入 400 ⇒ 700 起完全不透明，750 时两端都是满不透明度。
+ *  AR 原为 9（preempt 600）：尾要到 `200+200+400=800` 才淡满，头判定之前没有两端都不透明的时刻
+ *  （17f 照官方补上尾的淡入后，750 时尾只有 0.875）。本文件全程不发指针事件，尾不会被判定。 */
 export const OSU_SLIDER_HEADTAIL = {
   start: { x: 64, y: 192 },
   end: { x: 414, y: 192 }, // start.x + length
@@ -430,6 +429,7 @@ export const OSU_SLIDER_HEADTAIL = {
   timeMs: 800,
   sliderMultiplier: 1.4,
   beatLength: 500,
+  approachRate: 8,
   slides: 1,
   sampleTimeMs: 750,
 }
@@ -456,7 +456,7 @@ BeatmapSetID:-39407
 HPDrainRate:5
 CircleSize:4
 OverallDifficulty:0
-ApproachRate:9
+ApproachRate:${OSU_SLIDER_HEADTAIL.approachRate}
 SliderMultiplier:${OSU_SLIDER_HEADTAIL.sliderMultiplier}
 SliderTickRate:1
 

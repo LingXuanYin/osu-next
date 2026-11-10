@@ -9,17 +9,16 @@
 import { Texture, Rectangle } from 'pixi.js'
 
 /**
- * 把纹理裁到「显示尺寸（原生像素 / textureScale）不超过 maxDisplaySize」——超出的方向按官方
+ * 把纹理裁到「显示尺寸（原生像素 / textureScale）宽不超过 maxDisplaySize、高不超过 maxDisplayHeight（缺省同宽）」——超出的方向按官方
  * WithMaximumSize 语义在原生像素坐标系里居中裁切（Texture.Crop），保留同一份 source（不重新
  * 解码/上传），只在纹理加载时调用一次，不在每帧渲染里调用。
  */
-export function cropTextureToMaxDisplaySize(texture: Texture, textureScale: number, maxDisplaySize: number): Texture {
+export function cropTextureToMaxDisplaySize(texture: Texture, textureScale: number, maxDisplaySize: number, maxDisplayHeight: number = maxDisplaySize): Texture {
   const displayWidth = texture.width / textureScale
   const displayHeight = texture.height / textureScale
-  if (displayWidth <= maxDisplaySize && displayHeight <= maxDisplaySize) return texture
-  const maxNative = maxDisplaySize * textureScale
-  const newWidth = Math.min(texture.width, maxNative)
-  const newHeight = Math.min(texture.height, maxNative)
+  if (displayWidth <= maxDisplaySize && displayHeight <= maxDisplayHeight) return texture
+  const newWidth = Math.min(texture.width, maxDisplaySize * textureScale)
+  const newHeight = Math.min(texture.height, maxDisplayHeight * textureScale)
   return new Texture({
     source: texture.source,
     frame: new Rectangle(texture.width / 2 - newWidth / 2, texture.height / 2 - newHeight / 2, newWidth, newHeight),

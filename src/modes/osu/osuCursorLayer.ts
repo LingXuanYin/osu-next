@@ -1,0 +1,717 @@
+// 17c 段 B：osu 光标层（Argon，Q38）：游玩区边框、光标精灵、拖尾、涟漪四块。数学全在段 A 的纯模块（`cursorVisuals.ts`、`cursorTrailModel.ts`、`inputResampler.ts`），这里只做「时刻 → Pixi 节点属性」的映射。
+//
+// 层次（`pinned-b11b274d`）：边框是游玩区的第一个子节点，在所有物件之下（`OsuPlayfield.cs:62-65`）；光标容器在物件之上（`Playfield.cs:146` 的 `AddInternal(Cursor)`），
+// 里面从下到上是拖尾、涟漪、光标（`OsuCursorContainer.cs:38-47`；光标由 `CursorContainer.cs:36-38` 的 `Add` 追加，在前两者之上）；整块的透明度是 `fadeContainer`（`:129-139`）。
+// 渲染器把 `border` 放在舞台最底、`root` 放在判定层与 FL 之间。
+//
+// 三个时钟，各取官方对应的那个：
+//   - 游玩时间 `trackTimeMs`：按下放大 / 收回（光标在帧稳定容器里，`GameplayCursorContainer.cs:11-14` 的注释）与涟漪（同在光标容器里）。按下 / 松开的时刻取输入事件自己的 `timeMs`，
+//     所以回放里的动画与录下来的时刻对得上，seek 后也是游玩时间的函数；
+//   - 墙钟（`clock`）：拖尾的片龄（`CursorTrail.cs:86` 自己建了 `FramedClock`）、拖尾开关的 200 ms 淡入淡出、叠层盖住 / 移开的淡出缩放（暂停时游玩时间不走，动画仍要播）、
+//     边框的样式过渡（`PlayfieldBorder.cs:81` 的 `ApplyGameWideClock`）；
+//   - 位置源：`OsuRuleset.cursorPositionInto(trackTimeMs)`，与 FL、AP、回放同一份（`CursorTrack`）。拖尾每帧加一个点（官方每个鼠标事件加一个；采样稀一些，片之间仍沿线段按间距插，见 `cursorTrailModel.ts`）。
+//
+// 池化（`OsuPlayfieldRenderer.ts` 头注释的不变量）：所有节点经渲染器的计数工厂在构造时建好；涟漪预建 20（官方 `DrawablePool(20)`，`CursorRippleVisualiser.cs:24`，可增长），
+// 拖尾精灵预建 256、按需增长，上限是官方缓冲 2048（`CursorTrail.cs:30`）。逐帧路径不新建对象：位置读进复用对象，拖尾遍历用预先绑好的回调，
+// 过渡期间（按下后 400 ms、叠层切换 450 ms、边框切样式 500 ms、涟漪 700 ms）段 A 的函数各返回一个小对象，只在这些短窗口里发生，稳态没有。
+//
+// 素材：全部自绘的 SVG（`src/skin/svg/cursorTextures.ts`），色值取设计令牌（外环 `--accent`、光晕 `--accent-text`），不用官方的粉红（裁定 C）。
+
+import { Container, Sprite, Texture } from 'pixi.js'
+import type { PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
+import { cssColourToPixi } from '../../design/cssColour.ts'
+import {
+  CURSOR_DOT_SIZE_OSU,
+  CURSOR_GLOW_SIZE_OSU,
+  CURSOR_RING_SIZE_OSU,
+  CURSOR_TRAIL_DISPLAY_WIDTH,
+} from '../../skin/svg/cursorTextures.ts'
+import type { RulesetInputEvent } from '../types.ts'
+import type { OsuRuleset } from './OsuRuleset.ts'
+import type { OsuNodeFactory } from './osuFeedbackStats.ts'
+import { getSkinTextureSync } from './skinTextureBridge.ts'
+import { CURSOR_TRAIL_CAPACITY, CursorTrailModel } from './cursorTrailModel.ts'
+import {
+  cursorContractScaleAt,
+  cursorExpandScaleAt,
+  cursorPopInAt,
+  cursorPopOutAt,
+  cursorRippleAt,
+  cursorScaleFor,
+  playfieldBorderGeometry,
+  playfieldBorderTransitionAt,
+  trailPartAlpha,
+  type PlayfieldBorderGeometry,
+  type PlayfieldBorderStyle,
+} from './cursorVisuals.ts'
+
+/** 光标层用到的纹理名（`catalogue.ts`），`OsuPlayfieldRenderer.create()` 里预加载。 */
+export const CURSOR_TEXTURE_NAMES: readonly string[] = [
+  'argon-cursor-ring',
+  'argon-cursor-innerring',
+  'argon-cursor-dot',
+  'argon-cursor-glow',
+  'argon-cursor-ripple',
+  'argon-cursor-trail',
+]
+
+/** 光标层每帧读的设置（渲染器从设置单例读来传进来，层本身不认识设置存储；渲染器复用同一个对象每帧改写，逐帧不分配）。 */
+export interface OsuCursorSettings {
+  trail: boolean
+  ripple: boolean
+  borderStyle: PlayfieldBorderStyle
+  /** `GameplayCursorSize`。 */
+  cursorSize: number
+  /** `AutoCursorSize`。 */
+  autoCursorSize: boolean
+}
+
+export interface OsuCursorColours {
+  /** 外环（乘在无彩色的渐变上）。 */
+  readonly ring: number
+  /** 光晕。 */
+  readonly glow: number
+}
+
+export interface OsuCursorLayerOptions {
+  /** 墙钟（毫秒）。缺省 `performance.now()`；节点单测注入。 */
+  readonly clock?: () => number
+  /** 颜色读法；缺省读设计令牌。构造时调一次。 */
+  readonly readColours?: () => OsuCursorColours
+}
+
+const WHITE = 0xffffff
+
+/** 默认的颜色读法：外环 `--accent`、光晕 `--accent-text`（官方是写死的 FC618F 与 (171, 255, 255)，SPEC §0 色值原创，所以取本站令牌）。没有 DOM 或读不出来回落到白。 */
+export function readCursorColoursFromTokens(): OsuCursorColours {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return { ring: WHITE, glow: WHITE }
+  const style = getComputedStyle(document.documentElement)
+  const read = (token: string): number => cssColourToPixi(style.getPropertyValue(token)) ?? WHITE
+  return { ring: read('--accent'), glow: read('--accent-text') }
+}
+
+/** 拖尾自己的缩放（`ArgonCursorTrail.cs:22` 的 `0.8 / ScaleAdjust`，本仓的图没有 @2x，ScaleAdjust = 1）。位置与间距在拖尾的局部坐标里算（`CursorTrail.cs:181`），局部 = osu 像素 / 0.8。 */
+const TRAIL_DRAW_SCALE = 0.8
+/** 拖尾开关的淡入淡出（`OsuCursorContainer.cs:60`：`FadeTo(…, 200)`，默认线性）。 */
+const TRAIL_FADE_MS = 200
+/** 叠层切换的两段动画里较长的那段（`OsuCursorContainer.cs:129-139`：450）；过了它就停在终值，不再调段 A 的函数。 */
+const POP_MAX_MS = 450
+/** 边框样式过渡的时长（`PlayfieldBorder.cs:24`）。 */
+const BORDER_FADE_MS = 500
+/** 涟漪池的初始数量（`CursorRippleVisualiser.cs:24`）。 */
+const RIPPLE_POOL_INITIAL = 20
+/** 拖尾精灵的初始数量；活着的片更多时再长，上限是 `CURSOR_TRAIL_CAPACITY`。 */
+const TRAIL_SPRITES_INITIAL = 256
+/** 游玩时间一帧里前进超过它，当作 seek（正常一帧最多几十毫秒，倍速与追帧也到不了）。 */
+const SEEK_JUMP_MS = 1000
+/** 边框线宽（`PlayfieldBorder.cs:27` `corner_thickness`，osu 像素）。 */
+const BORDER_THICKNESS_OSU = 2
+/** 涟漪的寿命（`CursorRippleVisualiser.cs:85`、`:88`），按下早于它的事件（追帧）不再出涟漪。 */
+const RIPPLE_LIFETIME_MS = 700
+
+const PENDING_PRESS = 1
+const PENDING_RELEASE = 2
+const PENDING_RELEASE_ALL = 3
+
+/** 钩子 `window.__owOsuCursorLayer()` 读到的：这一帧真正写进 Pixi 节点的值（画布像素）。调用时才分配，逐帧路径不碰。 */
+export interface OsuCursorReading {
+  readonly trackTimeMs: number
+  /** 1 个 osu 像素的画布像素数。 */
+  readonly canvasScale: number
+  readonly cursor: {
+    /** 有位置样本才画。 */
+    readonly visible: boolean
+    readonly x: number
+    readonly y: number
+    /** 外环这一帧的屏上直径：28 × 光标尺寸 × 按下放大 × 叠层缩放 × 画布缩放。 */
+    readonly ringWidthPx: number
+    readonly innerRingWidthPx: number
+    readonly dotWidthPx: number
+    readonly glowWidthPx: number
+    /** 光标、拖尾、涟漪这一整块的透明度（叠层盖住时淡出）。 */
+    readonly alpha: number
+    /** 用户尺寸 × mod × 自动尺寸，不含按下放大与叠层缩放（官方 `CursorScale`）。 */
+    readonly cursorScale: number
+    readonly expandScale: number
+    readonly popScale: number
+  }
+  readonly trail: {
+    /** 拖尾开关淡入淡出的当前值。 */
+    readonly alpha: number
+    readonly parts: ReadonlyArray<{ readonly x: number; readonly y: number; readonly widthPx: number; readonly heightPx: number; readonly alpha: number; readonly ageMs: number }>
+  }
+  readonly ripples: ReadonlyArray<{ readonly x: number; readonly y: number; readonly widthPx: number; readonly alpha: number; readonly elapsedMs: number }>
+  readonly border: {
+    readonly style: PlayfieldBorderStyle
+    readonly alpha: number
+    readonly visible: boolean
+    /** 当前的臂长比例（0、0.05 或 0.5，过渡中间有值）。 */
+    readonly armRatio: number
+    /** 八条线（横：左上、右上、左下、右下；竖：同序），画布像素。 */
+    readonly lines: ReadonlyArray<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }>
+  }
+}
+
+type HookWindow = { __owOsuCursorLayer?: () => OsuCursorReading }
+
+/** 装钩子，返回成对的卸载函数。非浏览器环境（node 单测无 window）什么也不做。 */
+export function installOsuCursorHook(read: () => OsuCursorReading): () => void {
+  if (typeof window === 'undefined') return () => undefined
+  const w = window as unknown as HookWindow
+  w.__owOsuCursorLayer = read
+  return () => {
+    if (w.__owOsuCursorLayer === read) delete w.__owOsuCursorLayer
+  }
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+export class OsuCursorLayer {
+  /** 游玩区边框（舞台最底）。 */
+  readonly border: Container
+  /** 光标容器（物件之上、FL 之下）。 */
+  readonly root: Container
+
+  private readonly nodes: OsuNodeFactory
+  private readonly clock: () => number
+
+  private readonly fade: Container
+  private readonly trailLayer: Container
+  private readonly rippleLayer: Container
+  private readonly cursorRoot: Container
+  private readonly expandTarget: Container
+  private readonly ring: Sprite
+  private readonly innerRing: Sprite
+  private readonly glow: Sprite
+  private readonly dot: Sprite
+  private readonly lines: Sprite[] = []
+  private readonly removeHook: () => void
+
+  // ---- 位置与尺寸 ----
+  private readonly pos = { x: 0, y: 0 }
+  private readonly eventPos = { x: 0, y: 0 }
+  private hasPos = false
+  private cursorScale = 1
+  private expandScale = 1
+  private lastTrackMs: number | null = null
+  private lastCanvasScale = 1
+
+  // ---- 按下放大（`SkinnableCursor.cs:14-23`、`OsuCursorContainer.cs:98-125`）----
+  private downCount = 0
+  /** 0 没放大过（1）；1 放大中 / 已放大；2 收回中。 */
+  private expandPhase: 0 | 1 | 2 = 0
+  private phaseStartMs = 0
+  private contractFromScale = 1
+
+  // ---- 待处理的按下 / 松开（`onRulesetInput` 里记，`update` 里按时间顺序消化）----
+  private readonly pendingKind: number[] = []
+  private readonly pendingMs: number[] = []
+
+  // ---- 叠层盖住 / 移开（墙钟）----
+  private popTargetVisible = true
+  private popStartMs = 0
+  private popFromAlpha = 1
+  private popFromScale = 1
+  private popAlpha = 1
+  private popScale = 1
+
+  // ---- 拖尾 ----
+  private readonly trailModel = new CursorTrailModel({ textureDisplayWidthPx: CURSOR_TRAIL_DISPLAY_WIDTH })
+  private readonly trailSprites: Sprite[] = []
+  private readonly trailAges = new Float64Array(CURSOR_TRAIL_CAPACITY)
+  private trailShown = 0
+  private trailUsed = 0
+  private trailTarget = true
+  private trailFadeFrom = 1
+  private trailFadeStartMs = 0
+  private trailAlpha = 1
+  private trailLastAddedX = Number.NaN
+  private trailLastAddedY = Number.NaN
+  private readonly trailTexture: Texture
+  /** 遍历拖尾时回调要用的这一帧的量。 */
+  private visitK = 1
+  private visitOriginX = 0
+  private visitOriginY = 0
+  private readonly visitPart = (x: number, y: number, ageMs: number, scaleX: number, scaleY: number): void => {
+    const index = this.trailUsed
+    const sprite = this.trailSprite(index)
+    this.trailUsed = index + 1
+    const k = this.visitK
+    // 位置与片宽都在拖尾的局部坐标里算（`CursorTrail.cs:321-345`：宽 = DisplayWidth × part.Scale × CursorScale），再乘拖尾自己的缩放 0.8 与画布缩放。
+    const drawScale = TRAIL_DRAW_SCALE * k
+    sprite.position.set(this.visitOriginX + x * drawScale, this.visitOriginY + y * drawScale)
+    sprite.width = CURSOR_TRAIL_DISPLAY_WIDTH * scaleX * this.cursorScale * drawScale
+    sprite.height = CURSOR_TRAIL_DISPLAY_WIDTH * scaleY * this.cursorScale * drawScale
+    sprite.alpha = trailPartAlpha(ageMs)
+    sprite.visible = true
+    this.trailAges[index] = ageMs
+  }
+
+  // ---- 涟漪 ----
+  private readonly rippleFree: Sprite[] = []
+  private readonly rippleSprites: Sprite[] = []
+  private readonly rippleStartMs: number[] = []
+  private readonly rippleX: number[] = []
+  private readonly rippleY: number[] = []
+  private readonly rippleScale: number[] = []
+  private readonly rippleTexture: Texture
+
+  // ---- 边框 ----
+  private borderStyle: PlayfieldBorderStyle = 'none'
+  private borderStartMs = 0
+  private borderFromAlpha = 1
+  private borderFromRatio = 0
+  private borderAlpha = 1
+  private borderRatio = 0
+  private borderTargetAlpha = 0
+  private borderTargetRatio = 0
+  private borderGeometry: PlayfieldBorderGeometry | null = null
+  private borderGeometryCs = Number.NaN
+
+  /** 画布原点（osu 像素 (0, 0) 的画布坐标），按 transform 的身份缓存（`PlayfieldTransform` 是线性的）。 */
+  private originFor: PlayfieldTransform | null = null
+  private originX = 0
+  private originY = 0
+
+  constructor(nodes: OsuNodeFactory, options?: OsuCursorLayerOptions) {
+    this.nodes = nodes
+    this.clock = options?.clock ?? (() => performance.now())
+    const colours = (options?.readColours ?? readCursorColoursFromTokens)()
+
+    // 边框：八条白线（四角各一条横、一条竖，`PlayfieldBorder.cs:33-75`），共用一张 1×1 的白图。
+    this.border = nodes.container()
+    this.border.label = 'osu-playfield-border'
+    for (let i = 0; i < 8; i++) {
+      const line = nodes.sprite(Texture.WHITE)
+      this.border.addChild(line)
+      this.lines.push(line)
+    }
+    this.border.visible = false
+
+    // 光标容器。
+    this.root = nodes.container()
+    this.root.label = 'osu-cursor'
+    this.fade = nodes.container()
+    this.fade.label = 'osu-cursor-fade'
+    this.trailLayer = nodes.container()
+    this.trailLayer.label = 'osu-cursor-trail'
+    this.rippleLayer = nodes.container()
+    this.rippleLayer.label = 'osu-cursor-ripples'
+    this.cursorRoot = nodes.container()
+    this.cursorRoot.label = 'osu-cursor-sprite'
+    this.expandTarget = nodes.container()
+    this.root.addChild(this.fade)
+    this.fade.addChild(this.trailLayer)
+    this.fade.addChild(this.rippleLayer)
+    this.fade.addChild(this.cursorRoot)
+
+    // 光标精灵（`ArgonCursor.cs:25-76`）：外环与内环在 `ExpandTarget` 里一起放大，光晕与中心点不放大。
+    this.ring = nodes.sprite(getSkinTextureSync('argon-cursor-ring'))
+    this.ring.tint = colours.ring
+    this.innerRing = nodes.sprite(getSkinTextureSync('argon-cursor-innerring'))
+    this.glow = nodes.sprite(getSkinTextureSync('argon-cursor-glow'))
+    this.glow.tint = colours.glow
+    this.dot = nodes.sprite(getSkinTextureSync('argon-cursor-dot'))
+    const sizes: ReadonlyArray<readonly [Sprite, number]> = [
+      [this.ring, CURSOR_RING_SIZE_OSU],
+      [this.innerRing, CURSOR_RING_SIZE_OSU],
+      [this.glow, CURSOR_GLOW_SIZE_OSU],
+      [this.dot, CURSOR_DOT_SIZE_OSU],
+    ]
+    for (const [sprite, size] of sizes) {
+      sprite.anchor.set(0.5)
+      sprite.width = size
+      sprite.height = size
+    }
+    this.expandTarget.addChild(this.ring)
+    this.expandTarget.addChild(this.innerRing)
+    this.cursorRoot.addChild(this.expandTarget)
+    this.cursorRoot.addChild(this.glow)
+    this.cursorRoot.addChild(this.dot)
+    this.cursorRoot.visible = false
+
+    this.trailTexture = getSkinTextureSync('argon-cursor-trail')
+    this.rippleTexture = getSkinTextureSync('argon-cursor-ripple')
+    for (let i = 0; i < TRAIL_SPRITES_INITIAL; i++) this.trailSprite(i).visible = false
+    for (let i = 0; i < RIPPLE_POOL_INITIAL; i++) this.rippleFree.push(this.newRippleSprite())
+
+    this.removeHook = installOsuCursorHook(() => this.readings())
+  }
+
+  /** 叠层盖住游玩区时传 false，移开传 true（官方 `Hide()` / `Show()`，`GlobalCursorDisplay.cs:88-89`）。渲染器每帧传一次，只在变了的那一帧开始动画。 */
+  setVisible(visible: boolean): void {
+    if (visible === this.popTargetVisible) return
+    this.popFromAlpha = this.popAlpha
+    this.popFromScale = this.popScale
+    this.popStartMs = this.clock()
+    this.popTargetVisible = visible
+  }
+
+  /** ruleset 的输入通知（`ModeRenderer.onRulesetInput`）：只记下来，`update` 里按时间顺序消化（要读按下那一刻的光标位置）。 */
+  onRulesetInput(event: RulesetInputEvent): void {
+    if (event.type === 'press') this.queue(PENDING_PRESS, event.timeMs)
+    else this.queue(event.action === undefined ? PENDING_RELEASE_ALL : PENDING_RELEASE, event.timeMs)
+  }
+
+  private queue(kind: number, timeMs: number): void {
+    this.pendingKind.push(kind)
+    this.pendingMs.push(timeMs)
+  }
+
+  /** 每帧一次。 */
+  update(r: OsuRuleset, trackTimeMs: number, transform: PlayfieldTransform, settings: OsuCursorSettings): void {
+    const nowMs = this.clock()
+    const k = transform.scale
+    this.lastCanvasScale = k
+    if (this.originFor !== transform) {
+      const origin = transform.toCanvas(0, 0)
+      this.originFor = transform
+      this.originX = origin.x
+      this.originY = origin.y
+    }
+
+    // 游玩时间倒带或大幅跳进（回放 seek、跳过前奏）：拖尾、涟漪、按下状态都不再有意义，重来。
+    const last = this.lastTrackMs
+    if (last !== null && (trackTimeMs < last - 1 || trackTimeMs - last > SEEK_JUMP_MS)) this.resetAfterSeek(r, trackTimeMs)
+    this.lastTrackMs = trackTimeMs
+
+    this.cursorScale = cursorScaleFor({ userScale: settings.cursorSize, modScaleAdjust: 1, autoSize: settings.autoCursorSize, circleSize: r.circleSize })
+
+    this.consumePending(r, trackTimeMs, settings.ripple)
+    this.expandScale = this.currentExpandScale(trackTimeMs)
+    this.updatePop(nowMs)
+    this.hasPos = r.cursorPositionInto(trackTimeMs, this.pos)
+
+    this.updateCursorSprite(k)
+    this.updateTrail(nowMs, k, settings.trail)
+    this.updateRipples(trackTimeMs, k)
+    this.updateBorder(nowMs, k, settings.borderStyle, r.circleSize)
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 按下放大
+  // ---------------------------------------------------------------------------------------------
+
+  private currentExpandScale(trackTimeMs: number): number {
+    if (this.expandPhase === 0) return 1
+    if (this.expandPhase === 1) return cursorExpandScaleAt(trackTimeMs - this.phaseStartMs)
+    return cursorContractScaleAt(trackTimeMs - this.phaseStartMs, this.contractFromScale)
+  }
+
+  private contract(timeMs: number): void {
+    this.contractFromScale = this.currentExpandScale(timeMs)
+    this.expandPhase = 2
+    this.phaseStartMs = timeMs
+  }
+
+  /** 按时间顺序处理这一帧之前收到的按下 / 松开：计数、放大 / 收回的起点、涟漪。 */
+  private consumePending(r: OsuRuleset, trackTimeMs: number, rippleEnabled: boolean): void {
+    const n = this.pendingKind.length
+    if (n === 0) return
+    for (let i = 0; i < n; i++) {
+      const kind = this.pendingKind[i]!
+      const timeMs = this.pendingMs[i]!
+      if (kind === PENDING_PRESS) {
+        // `OsuCursorContainer.cs:102-105`：每次按下 downCount 加一并重新放大（`Expand()` 先 `ScaleTo(1)`）。
+        this.downCount += 1
+        this.expandPhase = 1
+        this.phaseStartMs = timeMs
+        if (rippleEnabled && trackTimeMs - timeMs < RIPPLE_LIFETIME_MS && r.cursorPositionInto(timeMs, this.eventPos)) {
+          this.spawnRipple(timeMs, this.eventPos.x, this.eventPos.y)
+        }
+      } else if (kind === PENDING_RELEASE) {
+        // `:116-123`：downCount 减一（不低于 0），归零才收回。
+        this.downCount = Math.max(0, this.downCount - 1)
+        if (this.downCount === 0) this.contract(timeMs)
+      } else {
+        // 合并松开（全部键都松开）。
+        this.downCount = 0
+        this.contract(timeMs)
+      }
+    }
+    this.pendingKind.length = 0
+    this.pendingMs.length = 0
+  }
+
+  private resetAfterSeek(r: OsuRuleset, trackTimeMs: number): void {
+    this.trailModel.clear()
+    this.trailLastAddedX = Number.NaN
+    this.trailLastAddedY = Number.NaN
+    while (this.rippleSprites.length > 0) this.releaseRipple(this.rippleSprites.length - 1)
+    this.pendingKind.length = 0
+    this.pendingMs.length = 0
+    // 按下状态：seek 落点那一刻键是不是按着。按着就直接是放大完成的样子（起点取得足够早）。
+    const down = r.isCursorDownAt(trackTimeMs)
+    this.downCount = down ? 1 : 0
+    this.expandPhase = down ? 1 : 0
+    this.phaseStartMs = Number.NEGATIVE_INFINITY
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 光标精灵与叠层盖住
+  // ---------------------------------------------------------------------------------------------
+
+  private updatePop(nowMs: number): void {
+    const elapsed = nowMs - this.popStartMs
+    if (elapsed >= POP_MAX_MS) {
+      this.popAlpha = this.popTargetVisible ? 1 : 0.05
+      this.popScale = this.popTargetVisible ? 1 : 0.8
+      return
+    }
+    const from = { alpha: this.popFromAlpha, scale: this.popFromScale }
+    const pose = this.popTargetVisible ? cursorPopInAt(elapsed, from) : cursorPopOutAt(elapsed, from)
+    this.popAlpha = pose.alpha
+    this.popScale = pose.scale
+  }
+
+  private updateCursorSprite(k: number): void {
+    this.fade.alpha = this.popAlpha
+    this.cursorRoot.visible = this.hasPos
+    if (!this.hasPos) return
+    this.cursorRoot.position.set(this.originX + this.pos.x * k, this.originY + this.pos.y * k)
+    this.cursorRoot.scale.set(k * this.cursorScale * this.popScale)
+    this.expandTarget.scale.set(this.expandScale)
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 拖尾
+  // ---------------------------------------------------------------------------------------------
+
+  private trailSprite(index: number): Sprite {
+    const existing = this.trailSprites[index]
+    if (existing) return existing
+    const sprite = this.nodes.sprite(this.trailTexture)
+    sprite.anchor.set(0.5)
+    sprite.blendMode = 'add' // `ArgonCursorTrail.cs:24`
+    this.trailLayer.addChild(sprite)
+    this.trailSprites.push(sprite)
+    return sprite
+  }
+
+  private updateTrail(nowMs: number, k: number, enabled: boolean): void {
+    // 开关：200 ms 线性淡入淡出（`OsuCursorContainer.cs:60`）。
+    if (enabled !== this.trailTarget) {
+      this.trailFadeFrom = this.trailAlpha
+      this.trailFadeStartMs = nowMs
+      this.trailTarget = enabled
+    }
+    const fadeT = clamp01((nowMs - this.trailFadeStartMs) / TRAIL_FADE_MS)
+    this.trailAlpha = this.trailFadeFrom + ((enabled ? 1 : 0) - this.trailFadeFrom) * fadeT
+    this.trailLayer.alpha = this.trailAlpha
+
+    if (this.hasPos && (this.pos.x !== this.trailLastAddedX || this.pos.y !== this.trailLastAddedY)) {
+      this.trailLastAddedX = this.pos.x
+      this.trailLastAddedY = this.pos.y
+      this.trailModel.setCursorScaleX(this.cursorScale)
+      // 新片的缩放取当前的按下放大（`OsuCursorContainer.cs:93` 的 `CurrentExpandedScale`），间距取光标尺寸（`:74` 的 `CursorScale`），两个不是同一个值。
+      this.trailModel.addPosition(this.pos.x / TRAIL_DRAW_SCALE, this.pos.y / TRAIL_DRAW_SCALE, nowMs, this.expandScale, this.expandScale)
+    }
+
+    this.visitK = k
+    this.visitOriginX = this.originX
+    this.visitOriginY = this.originY
+    this.trailUsed = 0
+    this.trailModel.forEachLivePart(nowMs, this.visitPart)
+    for (let i = this.trailUsed; i < this.trailShown; i++) this.trailSprites[i]!.visible = false
+    this.trailShown = this.trailUsed
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 涟漪
+  // ---------------------------------------------------------------------------------------------
+
+  private newRippleSprite(): Sprite {
+    const sprite = this.nodes.sprite(this.rippleTexture)
+    sprite.anchor.set(0.5)
+    sprite.blendMode = 'add' // `CursorRippleVisualiser.cs:72-75`
+    sprite.visible = false
+    this.rippleLayer.addChild(sprite)
+    return sprite
+  }
+
+  private spawnRipple(startMs: number, x: number, y: number): void {
+    const sprite = this.rippleFree.pop() ?? this.newRippleSprite()
+    this.rippleSprites.push(sprite)
+    this.rippleStartMs.push(startMs)
+    this.rippleX.push(x)
+    this.rippleY.push(y)
+    this.rippleScale.push(this.cursorScale) // 官方 `r.Scale = CursorScale`（`CursorRippleVisualiser.cs:51`），按下那一刻的值
+  }
+
+  /** 换尾删除第 `index` 个活着的涟漪，精灵回池。 */
+  private releaseRipple(index: number): void {
+    const last = this.rippleSprites.length - 1
+    const sprite = this.rippleSprites[index]!
+    sprite.visible = false
+    this.rippleFree.push(sprite)
+    this.rippleSprites[index] = this.rippleSprites[last]!
+    this.rippleStartMs[index] = this.rippleStartMs[last]!
+    this.rippleX[index] = this.rippleX[last]!
+    this.rippleY[index] = this.rippleY[last]!
+    this.rippleScale[index] = this.rippleScale[last]!
+    this.rippleSprites.pop()
+    this.rippleStartMs.pop()
+    this.rippleX.pop()
+    this.rippleY.pop()
+    this.rippleScale.pop()
+  }
+
+  private updateRipples(trackTimeMs: number, k: number): void {
+    for (let i = this.rippleSprites.length - 1; i >= 0; i--) {
+      const pose = cursorRippleAt(Math.max(0, trackTimeMs - this.rippleStartMs[i]!), this.rippleScale[i]!)
+      if (pose === null) {
+        this.releaseRipple(i)
+        continue
+      }
+      const sprite = this.rippleSprites[i]!
+      const size = pose.diameterPx * k
+      sprite.position.set(this.originX + this.rippleX[i]! * k, this.originY + this.rippleY[i]! * k)
+      sprite.width = size
+      sprite.height = size
+      sprite.alpha = pose.alpha
+      sprite.visible = true
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 边框
+  // ---------------------------------------------------------------------------------------------
+
+  private updateBorder(nowMs: number, k: number, style: PlayfieldBorderStyle, circleSize: number | null): void {
+    if (style !== this.borderStyle) {
+      // 官方 `updateStyle`：从切换那一刻的当前值起，500 ms OutQuint 走到新样式的终值。
+      this.borderFromAlpha = this.borderAlpha
+      this.borderFromRatio = this.borderRatio
+      this.borderStartMs = nowMs
+      this.borderStyle = style
+      const targetPose = playfieldBorderTransitionAt(style, BORDER_FADE_MS, { alpha: 0, armRatio: 0 })
+      this.borderTargetAlpha = targetPose.alpha
+      this.borderTargetRatio = targetPose.armRatio
+    }
+    const elapsed = nowMs - this.borderStartMs
+    if (elapsed >= BORDER_FADE_MS) {
+      this.borderAlpha = this.borderTargetAlpha
+      this.borderRatio = this.borderTargetRatio
+    } else {
+      const pose = playfieldBorderTransitionAt(style, elapsed, { alpha: this.borderFromAlpha, armRatio: this.borderFromRatio })
+      this.borderAlpha = pose.alpha
+      this.borderRatio = pose.armRatio
+    }
+
+    this.border.alpha = this.borderAlpha
+    const visible = circleSize !== null && this.borderAlpha > 0.0001 && this.borderRatio > 0
+    this.border.visible = visible
+    if (!visible || circleSize === null) return
+
+    // 外扩量随 CS 变（`OsuPlayfield.cs:170-172`），只在 CS 变了时重算。
+    if (this.borderGeometry === null || this.borderGeometryCs !== circleSize) {
+      this.borderGeometry = playfieldBorderGeometry('none', circleSize)
+      this.borderGeometryCs = circleSize
+    }
+    const g = this.borderGeometry
+    const left = this.originX + g.rect.x * k
+    const top = this.originY + g.rect.y * k
+    const right = left + g.rect.width * k
+    const bottom = top + g.rect.height * k
+    const thickness = BORDER_THICKNESS_OSU * k
+    const armH = this.borderRatio * g.rect.width * k
+    const armV = this.borderRatio * g.rect.height * k
+    const lines = this.lines
+    // 横线：左上、右上、左下、右下；竖线：同序（`PlayfieldBorder.cs:35-74`）。
+    place(lines[0]!, left, top, armH, thickness)
+    place(lines[1]!, right - armH, top, armH, thickness)
+    place(lines[2]!, left, bottom - thickness, armH, thickness)
+    place(lines[3]!, right - armH, bottom - thickness, armH, thickness)
+    place(lines[4]!, left, top, thickness, armV)
+    place(lines[5]!, right - thickness, top, thickness, armV)
+    place(lines[6]!, left, bottom - armV, thickness, armV)
+    place(lines[7]!, right - thickness, bottom - armV, thickness, armV)
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 钩子与销毁
+  // ---------------------------------------------------------------------------------------------
+
+  /** 17c 测试钩子的读数：每个值都从节点上读，不是公式副本。 */
+  readings(): OsuCursorReading {
+    const rootScale = this.cursorRoot.scale.x
+    const expand = this.expandTarget.scale.x
+    const parts: Array<{ x: number; y: number; widthPx: number; heightPx: number; alpha: number; ageMs: number }> = []
+    for (let i = 0; i < this.trailShown; i++) {
+      const s = this.trailSprites[i]!
+      parts.push({ x: s.position.x, y: s.position.y, widthPx: s.width, heightPx: s.height, alpha: s.alpha, ageMs: this.trailAges[i]! })
+    }
+    const ripples: Array<{ x: number; y: number; widthPx: number; alpha: number; elapsedMs: number }> = []
+    const last = this.lastTrackMs ?? 0
+    for (let i = 0; i < this.rippleSprites.length; i++) {
+      const s = this.rippleSprites[i]!
+      ripples.push({ x: s.position.x, y: s.position.y, widthPx: s.width, alpha: s.alpha, elapsedMs: last - this.rippleStartMs[i]! })
+    }
+    return {
+      trackTimeMs: last,
+      canvasScale: this.lastCanvasScale,
+      cursor: {
+        visible: this.cursorRoot.visible,
+        x: this.cursorRoot.position.x,
+        y: this.cursorRoot.position.y,
+        ringWidthPx: this.ring.width * expand * rootScale,
+        innerRingWidthPx: this.innerRing.width * expand * rootScale,
+        dotWidthPx: this.dot.width * rootScale,
+        glowWidthPx: this.glow.width * rootScale,
+        alpha: this.fade.alpha,
+        cursorScale: this.cursorScale,
+        expandScale: expand,
+        popScale: this.popScale,
+      },
+      trail: { alpha: this.trailLayer.alpha, parts },
+      ripples,
+      border: {
+        style: this.borderStyle,
+        alpha: this.border.alpha,
+        visible: this.border.visible,
+        armRatio: this.borderRatio,
+        lines: this.lines.map((s) => ({ x: s.position.x, y: s.position.y, width: s.width, height: s.height })),
+      },
+    }
+  }
+
+  /** 每个池的 live / free（拖尾精灵的「free」是已建但这一帧没用到的）。 */
+  pools(): { ripple: { live: number; free: number }; trail: { live: number; free: number } } {
+    return {
+      ripple: { live: this.rippleSprites.length, free: this.rippleFree.length },
+      trail: { live: this.trailShown, free: this.trailSprites.length - this.trailShown },
+    }
+  }
+
+  /** 销毁全部节点（共享的皮肤纹理不连坐：`destroy()` 不传 `{texture:true}`；白图 `Texture.WHITE` 同理）。 */
+  dispose(): void {
+    this.removeHook()
+    for (const sprite of this.rippleSprites) sprite.destroy()
+    this.rippleSprites.length = 0
+    for (const sprite of this.rippleFree) sprite.destroy()
+    this.rippleFree.length = 0
+    for (const sprite of this.trailSprites) sprite.destroy()
+    this.trailSprites.length = 0
+    for (const sprite of this.lines) sprite.destroy()
+    this.lines.length = 0
+    this.ring.destroy()
+    this.innerRing.destroy()
+    this.glow.destroy()
+    this.dot.destroy()
+    this.expandTarget.destroy({ children: false })
+    this.cursorRoot.destroy({ children: false })
+    this.rippleLayer.destroy({ children: false })
+    this.trailLayer.destroy({ children: false })
+    this.fade.destroy({ children: false })
+    this.root.destroy({ children: false })
+    this.border.destroy({ children: false })
+  }
+}
+
+function place(sprite: Sprite, x: number, y: number, width: number, height: number): void {
+  sprite.position.set(x, y)
+  sprite.width = width
+  sprite.height = height
+}

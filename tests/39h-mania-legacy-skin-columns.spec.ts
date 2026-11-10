@@ -669,7 +669,9 @@ test('导入皮肤缺 mania-key1 仍走逐列（R1）：列背景取 Colour{N}�
   expect(errors).toEqual([])
 })
 
-test('没导入皮肤：版式与贴图与改之前一样（无列背景，无列距，无列线，音符取内置图；中间列也取 mania-note-normal）', async ({ page }, testInfo) => {
+// 20j 起没导入皮肤时是内置外观（官方 Argon）：旧版的列背景（`Colour{N}`，缺省黑）与白色列线一个都不画；Argon 自己的列背景是槽位色 Darken(3) 不透明度 0.8（`ArgonColumnBackground.cs:65`），
+// 相邻两列之间隔 2 个逻辑单位（`ArgonColumnBackground`/`ManiaArgonSkinTransformer.cs` 的列间距 1 × 2）；音符仍取 `mania-note-normal`（钩子读的挑选结果）。
+test('没导入皮肤：内置外观（Argon）不画旧版列背景与列线，列距 2 个逻辑单位，列色是 Argon 的槽位色底；音符取内置图（中间列也取 mania-note-normal）', async ({ page }, testInfo) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importOszAndStart(page, buildManiaOsz(7, 3))
@@ -679,9 +681,17 @@ test('没导入皮肤：版式与贴图与改之前一样（无列背景，无�
   expect.soft(cols.every((c) => c.background === null)).toBe(true)
   expect.soft(cols.every((c) => c.leftLine.visible === false && c.rightLine.visible === false)).toBe(true)
   expect.soft(cols.every((c) => c.note === 'mania-note-normal')).toBe(true)
+  // 列宽 60：列 0 不是特殊列，它的像素宽 / 60 就是缩放比；列距 2 个逻辑单位。
+  const gapPx = 2 * (cols[0]!.width / 60)
   for (let i = 0; i < 6; i++) {
-    expect.soft(Math.abs(cols[i + 1]!.x - (cols[i]!.x + cols[i]!.width)), `无皮肤时列 ${i} 与列 ${i + 1} 之间不应有空隙`).toBeLessThan(1e-6)
+    expect.soft(Math.abs(cols[i + 1]!.x - (cols[i]!.x + cols[i]!.width) - gapPx), `无皮肤时列 ${i} 与列 ${i + 1} 之间应隔 2 个逻辑单位（${gapPx} px）`).toBeLessThan(1e-3)
   }
+  const argon = await page.evaluate(() => {
+    const reading = (window as unknown as { __owManiaArgon?: () => { stage: { columns: ReadonlyArray<{ background: { tint: number; alpha: number } }> } | null } }).__owManiaArgon?.()
+    return reading?.stage ? reading.stage.columns.map((c) => ({ tint: c.background.tint, alpha: c.background.alpha })) : null
+  })
+  expect(argon, '没导入皮肤时应走内置外观（__owManiaArgon.stage 非空）').not.toBeNull()
+  expect(argon!.length, 'Argon 的列背景读数应与列数一致').toBe(cols.length)
 
   // 像素判据（39h 修复轮 1）：与 seekToNoteApproaching 同一个截图时机。取样放在判定线以上、音符带以上：
   // 这张谱面 3600 ms 时判定线以上只有列 3 的 4000 ms 音符（判定线上方约 47–75 px），取样行全在判定线上方 150–200 px。
@@ -709,10 +719,10 @@ test('没导入皮肤：版式与贴图与改之前一样（无列背景，无�
   const pixelFailures: string[] = []
   if (firstWhite !== null) pixelFailures.push(`列边界 ±2 px 内出现白色列线像素（首处 ${firstWhite}）`)
 
-  // (2) 列中心与列外参考点（同一 y，列区左右各 REF_GAP 外）的背景像素，逐通道取最大差，不超过容差。
-  // 容差 4 = 同一张图实测的背景噪声加渐变：列 3 中心与左侧参考点的最大通道差为 3（(11,10,12) 对 (8,8,10)，
-  // 背景是中间略亮的径向渐变，相距约 316 px）；同一行相邻像素的最大通道差为 1（噪声，见下面的 noise）。
-  // 有列背景的黑底色（0,0,0）对左侧参考 (8,8,10) 的差为 10（e9 拔线实测，见 .tmp/39h/evidence/seg2/fix1/mut-e9.json），超过容差。
+  // (2) 列中心的像素 = Argon 列背景（槽位色 Darken(3)，不透明度 0.8，读数里的真实 tint / alpha）盖在列外参考点（同一 y，列区左右各 REF_GAP 外）的背景上：
+  // 期望 = α × tint + (1 − α) × 参考，逐通道取最大差，不超过容差。
+  // 容差 4：背景是中间略亮的径向渐变，参考点与列中心相距约 316 px，实测背景差 3，经 (1 − α) = 0.2 衰减后可以忽略；同一行相邻像素的最大通道差为 1（噪声，见下面的 noise）。
+  // 旧版的黑底色列背景（0,0,0，不透明度 1）若被画出来，列中心会是 0.2 × 参考以内的近黑，与上面的期望差 ≥ 30，远超容差。
   const NO_SKIN_BG_TOLERANCE = 4
   const REF_GAP = 20
   const shotWidthCss = shot.png.width / shot.sx
@@ -724,10 +734,13 @@ test('没导入皮肤：版式与贴图与改之前一样（无列背景，无�
     const cx = c.x + c.width / 2
     for (const y of rowsCss) {
       const pc = at(cx, y)
+      const bg = argon![c.column]!
+      const tintRgb = [(bg.tint >> 16) & 255, (bg.tint >> 8) & 255, bg.tint & 255]
       for (const [side, xr] of [['左', refLeft], ['右', refRight]] as const) {
         const pr = at(xr, y)
-        const diff = Math.max(Math.abs(pc[0] - pr[0]), Math.abs(pc[1] - pr[1]), Math.abs(pc[2] - pr[2]))
-        if (diff > worst.diff) worst = { diff, where: `列 ${c.column} 中心 (${cx.toFixed(1)}, ${y.toFixed(1)}) = ${pc.slice(0, 3).join(',')}，${side}侧参考 (${xr}) = ${pr.slice(0, 3).join(',')}` }
+        const want = tintRgb.map((t, k) => bg.alpha * t + (1 - bg.alpha) * pr[k]!)
+        const diff = Math.max(Math.abs(pc[0] - want[0]!), Math.abs(pc[1] - want[1]!), Math.abs(pc[2] - want[2]!))
+        if (diff > worst.diff) worst = { diff, where: `列 ${c.column} 中心 (${cx.toFixed(1)}, ${y.toFixed(1)}) = ${pc.slice(0, 3).join(',')}，期望 ${want.map((v) => v.toFixed(1)).join(',')}（tint ${tintRgb.join(',')}、α ${bg.alpha}，${side}侧参考 (${xr}) = ${pr.slice(0, 3).join(',')}）` }
       }
     }
   }
@@ -744,8 +757,8 @@ test('没导入皮肤：版式与贴图与改之前一样（无列背景，无�
     }
   }
   testInfo.annotations.push({ type: 'pixel', description: JSON.stringify({ lineY, rows: [rowsCss[0], rowsCss[rowsCss.length - 1]], refLeft, refRight, worst: worst.diff, where: worst.where, noise, tolerance: NO_SKIN_BG_TOLERANCE }) })
-  if (worst.diff > NO_SKIN_BG_TOLERANCE) pixelFailures.push(`列中心与列外参考点的背景像素最大通道差 ${worst.diff} 超过容差 ${NO_SKIN_BG_TOLERANCE}（${worst.where}）`)
-  expect(pixelFailures, '没导入皮肤的像素判据：列边界无白色列线，且列中心与列外背景相近').toEqual([])
+  if (worst.diff > NO_SKIN_BG_TOLERANCE) pixelFailures.push(`列中心的像素与 Argon 列背景的期望最大通道差 ${worst.diff} 超过容差 ${NO_SKIN_BG_TOLERANCE}（${worst.where}）`)
+  expect(pixelFailures, '没导入皮肤的像素判据：列边界无白色列线，且列中心是 Argon 的列背景色盖在背景上').toEqual([])
 
   expect(errors).toEqual([])
 })

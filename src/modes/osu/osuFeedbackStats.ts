@@ -115,6 +115,30 @@ export interface OsuCircleReading {
   /** 物件容器、摇晃内层、（Argon 的）圈体容器三层的旋转之和与缩放之积：miss 不旋转不缩放（官方只有淡出），这里读到 0 与 1 才算数。 */
   readonly rotation: number
   readonly scaleX: number
+  /** 39m：导入皮肤那一路的命中后变换与 kiai 闪的读数；内置（Argon）为 null。 */
+  readonly legacy: OsuLegacyCircleReading | null
+}
+
+/** 39m：旧版命中圈这一帧的读数（画布像素）。命中后圆与 overlay 同一条 240 ms 淡出 + 放大，数字按皮肤 `Version` 走；kiai 闪是圆上方加色的一张圆图。 */
+export interface OsuLegacyCircleReading {
+  /** 圆本体的当前宽（画布像素）= 显示尺寸 × 物件缩放 × 画布比例 × 命中后缩放。 */
+  readonly bodyWidthPx: number
+  readonly overlayAlpha: number
+  readonly overlayWidthPx: number
+  readonly numberScale: number
+  /** kiai 闪的精灵；不可见时 alpha 也读真实值。 */
+  readonly flash: OsuLegacyFlashReading
+}
+
+export interface OsuLegacyFlashReading {
+  readonly visible: boolean
+  readonly alpha: number
+  readonly tint: number
+  readonly blend: string
+  readonly widthPx: number
+  /** 在圈内层里的下标；与圈内其余可见层的最大下标比较，得知它是否画在 overlay 与数字之上。 */
+  readonly childIndex: number
+  readonly siblingCount: number
 }
 
 export interface OsuSliderReading {
@@ -135,6 +159,10 @@ export interface OsuSliderReading {
   readonly followBlend: string
   readonly tailVisible: boolean
   readonly tailAlpha: number
+  /** 39m：导入皮肤跟随圈的帧序号（内置那一路为 -1）与尾圆片的命中后缩放（未命中 / 内置为 1）。 */
+  readonly followFrame: number
+  readonly tailScale: number
+  readonly tailFlashAlpha: number
   /** 17f：内置滑条球（Argon）的读数；导入皮肤的球（一张精灵）为 null。 */
   readonly argonBall: ArgonBallReading | null
   /** 17f：这一帧在场的折返箭头（Argon 与导入皮肤的都在，`kind` 区分）。 */
@@ -178,6 +206,8 @@ export interface OsuFollowPointReading {
   readonly widthPx: number
   readonly heightPx: number
   readonly blend: string
+  /** 39m：导入皮肤跟随点动画当前的帧序号；内置（Argon）为 -1。 */
+  readonly frame: number
 }
 
 export interface OsuJudgementRingReading {
@@ -187,9 +217,9 @@ export interface OsuJudgementRingReading {
   readonly widthPx: number
 }
 
-/** 判定层的一条记录：`text`（文字，含命中的环爆）或 `dot`（滑条 tick miss 的圆点）。 */
+/** 判定层的一条记录：`text`（文字，含命中的环爆）、`dot`（滑条 tick miss 的圆点），或 `legacy`（39m：导入皮肤的判定贴图，细节在 `legacy` 字段）。 */
 export interface OsuJudgementReading {
-  readonly kind: 'text' | 'dot'
+  readonly kind: 'text' | 'dot' | 'legacy'
   /** `HitResult` 的数值。 */
   readonly result: number
   /** 判定时刻（谱面时间，ms）。 */
@@ -205,6 +235,25 @@ export interface OsuJudgementReading {
   readonly sizePx: number
   readonly tint: number
   readonly rings: readonly OsuJudgementRingReading[]
+  /** 39m：只有 `kind === 'legacy'` 才有。 */
+  readonly legacy?: OsuLegacyJudgementReading
+}
+
+/** 39m：旧版判定这一帧写进 Pixi 的值。`style`：`old` 旧式、`new` 新式（主体 + 加色叠层 + 粒子）、`tick` 滑条 tick / 尾命中的单张图。 */
+export interface OsuLegacyJudgementReading {
+  readonly style: 'old' | 'new' | 'tick'
+  readonly frame: number
+  readonly frameCount: number
+  /** 主体精灵的宽高（画布像素，含当前缩放）。`x`、`y`、`alpha`、`rotation` 在外层字段。 */
+  readonly widthPx: number
+  readonly heightPx: number
+  /** 主体画在物件层之下（`below`）还是之上（`above`）。 */
+  readonly layer: 'above' | 'below'
+  readonly blend: string
+  /** 新式的叠层（加色、在物件层之上）；旧式与 tick 为 null。 */
+  readonly overlay: { readonly alpha: number; readonly widthPx: number; readonly y: number; readonly blend: string; readonly layer: 'above' | 'below' } | null
+  /** 新式的粒子；旧式与 tick 为 null。 */
+  readonly particles: { readonly count: number; readonly alphaMax: number; readonly widthPx: number; readonly blend: string; readonly layer: 'above' | 'below' } | null
 }
 
 export interface OsuFeedbackSnapshot {
