@@ -957,7 +957,8 @@ test.describe('43u OPTIONS：弹层与动作按钮', () => {
     await resetRecorder(page)
     await page.mouse.down()
     await recordsWith(page, 'options-clear-scores', 'transform') // 先等按下的缩放起来，再让它走完（反转一段还在跑的过渡时 CSS 会按比例缩短时长），然后重置记录器，下面只记松开引起的过渡
-    await page.evaluate(() => { for (const a of document.getAnimations()) a.finish() })
+    // 只让这个按钮上的 CSS 过渡走完：页面上还有 logo / 频谱的无限动画，`finish()` 它们会抛 InvalidStateError
+    await page.evaluate(() => { for (const a of document.querySelector('[data-testid="options-clear-scores"]')!.getAnimations()) a.finish() })
     await resetRecorder(page)
     await page.mouse.move(box.x - 40, centre.y) // 移出再松开：不触发点击
     await page.mouse.up()
