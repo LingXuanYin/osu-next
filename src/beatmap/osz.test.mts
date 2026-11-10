@@ -56,6 +56,42 @@ function validOsu(overrides: Partial<{ title: string; version: string; beatmapSe
   return encoder.encode(lines.join('\n'))
 }
 
+/** 长度用例的谱面：头部与 validOsu 同一套参数（SliderMultiplier 1.4，唯一 timing point beatLength 500，
+ *  即 SV 1 时滑条速度 0.28 px/ms），物件表由调用方给。 */
+function beatmapWithObjects(mode: 0 | 3, objectLines: string[]): Uint8Array {
+  const lines = [
+    'osu file format v14', '', '[General]', 'AudioFilename: audio.mp3', `Mode: ${mode}`, '',
+    '[Metadata]', 'Title:Length', 'Artist:Test Artist', 'Creator:Test Creator', 'Version:Len', '',
+    '[Difficulty]', 'HPDrainRate:5', 'CircleSize:4', 'OverallDifficulty:5', 'ApproachRate:5',
+    'SliderMultiplier:1.4', 'SliderTickRate:1', '',
+    '[TimingPoints]', '0,500,4,2,0,50,1,0', '', '[HitObjects]', ...objectLines, '',
+  ]
+  return encoder.encode(lines.join('\n'))
+}
+
+test('lengthMs: 滑条是最后一个物件且结尾最晚时，长度到滑条结束为止，不到它的起点（D324；官方 IBeatmap.cs:189-204）', async () => {
+  // 滑条 1200ms、直线 98px ⇒ 时长 98 / (100·1.4/500) = 350ms，结束于 1550；首物件 1000。正确值 550。
+  // 旧实现取最后一个物件（滑条）的起点 1200 ⇒ 200。
+  const archive = await loadOsz(zipSync({
+    'slider.osu': beatmapWithObjects(0, [
+      '100,100,1000,1,0,0:0:0:0:',
+      '100,100,1200,2,0,L|198:100,1,98',
+    ]),
+  }).buffer as ArrayBuffer)
+  assert.equal(archive.difficulties.get('slider.osu')?.meta.lengthMs, 550)
+})
+
+test('lengthMs: mania 长条不是最后一个物件时，取所有物件结束时刻的最大值（长条 endTime 2500），不取最后一个物件（圆圈 2000）的起点（D324）', async () => {
+  // 正确值 2500 − 1000 = 1500。旧实现取最后一个物件 2000 ⇒ 1000。
+  const archive = await loadOsz(zipSync({
+    'mania.osu': beatmapWithObjects(3, [
+      '64,192,1000,128,0,2500:0:0:0:0:',
+      '448,192,2000,1,0,0:0:0:0:',
+    ]),
+  }).buffer as ArrayBuffer)
+  assert.equal(archive.difficulties.get('mania.osu')?.meta.lengthMs, 1500)
+})
+
 test('loadOsz: 一份归档里的多个难度都能正确解析出 meta', async () => {
   const archive = await loadOsz(
     zipSync({
