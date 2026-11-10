@@ -42,6 +42,7 @@ import {
   waitTrackTimeAtLeast,
   type SkipFixtureSpec,
 } from './helpers/skipIntroFixtures'
+import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 
 test.setTimeout(60000)
 
@@ -433,6 +434,7 @@ test('7 改键：真实设置面板把 skipCutscene 的第一个槽改成 F8 之
   await gotoSongSelect(page)
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
+  await openKeybindsSubPanel(page)
   await page.getByTestId('keybinds-tab-global').click()
   await page.getByTestId('keybinds-global-category-select').selectOption('inGame')
   const slot = page.locator('[data-testid="keybinds-slot"][data-action="skipCutscene"][data-slot-index="0"]')

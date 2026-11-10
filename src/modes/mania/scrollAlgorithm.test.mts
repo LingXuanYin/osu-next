@@ -89,3 +89,26 @@ test('20b：时间跨度可以原地改（设置里的滚动速度变了、倍�
   positioner.setTimeRange(500)
   assert.ok(Math.abs(positioner.positionAt(1000, 400) - atThousand * 2) < 1e-12)
 })
+
+// 22k：mania 的 Constant Speed（`ManiaModConstantSpeed.cs:27-31`：`VisualisationMethod = Constant`）。
+// 官方 `ConstantScrollAlgorithm.PositionAt = (time - currentTime) / timeRange * scrollLength`（`ConstantScrollAlgorithm.cs:19-20`）：
+// 与绿线、拍长都无关；相对位置（占 `scrollLength` 的比例）就是 `(time - currentTime) / timeRange`。期望值手算：(1000 − 600) / 1500。
+test('恒速：相对位置 = (物件 − 当前) / timeRange，绿线 SV 与拍长都不参与', () => {
+  const sv = withTimingAndEffect([
+    { time: 0, beatLength: 500, scrollSpeed: 1 },
+    { time: 500, scrollSpeed: 2 },
+  ])
+  const beatmap = fakeBeatmap(sv, 1.4, ONE_NOTE_AT_1000)
+  const constant = createScrollPositioner(beatmap, DEFAULT_TIME_RANGE_MS, { constant: true })
+  assert.equal(constant.positionAt(1000, 600), (1000 - 600) / 1500)
+  assert.equal(constant.positionAt(1000, 1000), 0)
+  assert.equal(constant.positionAt(600, 1000), -(400 / 1500), '过了判定线的物件为负，同一个线性式')
+
+  // 顺序算法在这份有 SV 的谱面上给的是另一个数（SV 2 的区段更长）——恒速确实改了东西，不是恒等。
+  const sequential = createScrollPositioner(beatmap)
+  assert.notEqual(sequential.positionAt(1000, 600), constant.positionAt(1000, 600))
+
+  // 换一份拍长完全不同的谱面，恒速位置不变（顺序算法会因 `BaseBeatLength / BeatLength` 而变）。
+  const fastBpm = fakeBeatmap(withTimingAndEffect([{ time: 0, beatLength: 250, scrollSpeed: 1 }]), 1.4, ONE_NOTE_AT_1000)
+  assert.equal(createScrollPositioner(fastBpm, DEFAULT_TIME_RANGE_MS, { constant: true }).positionAt(1000, 600), (1000 - 600) / 1500)
+})

@@ -54,12 +54,11 @@
   const GRADE_INNER = GRADE_OUTER * (1 - RANK_CIRCLE_RADIUS)
 
   // 时间线的时钟：挂载时刻起算，每一帧在同一个回调里取 `resultsNow()`（可注入，见 `resultsClock.ts`），再算状态（按时刻读数的契约）。
-  // `data-elapsed` 把当前用的经过时间写到 DOM 上，测试在同一次 `page.evaluate` 里连同样式一起读。终态（不播、减弱动效、或时间线已走完）写 `Infinity`，属性值即 "Infinity"。
-  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  // `data-elapsed` 把当前用的经过时间写到 DOM 上，测试在同一次 `page.evaluate` 里连同样式一起读。终态（不播、或时间线已走完）写 `Infinity`，属性值即 "Infinity"。
   let elapsed = $state(Number.POSITIVE_INFINITY)
 
   $effect.pre(() => {
-    if (!playTimeline || reduceMotion) {
+    if (!playTimeline) {
       elapsed = Number.POSITIVE_INFINITY
       return
     }
@@ -310,13 +309,11 @@
   }
 
   /* beatSync 挂载（38 号票）：`beat-live`/`idle` 由 `attachBeatSync` 写入 `<main>`，见 `Results.svelte` 原注释。 */
-  @media (prefers-reduced-motion: no-preference) {
-    :global(main.beat-live) .rank-glow {
-      filter: blur(calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)));
-    }
-    :global(main.idle) .rank-glow {
-      filter: blur(calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)));
-    }
+  :global(main.beat-live) .rank-glow {
+    filter: blur(calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)));
+  }
+  :global(main.idle) .rank-glow {
+    filter: blur(calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)));
   }
 
   /* 闪光层：官方 `RankText.cs:73-96`，模糊 35、放大 1.8、加法混合；字 `Shadow = false`（`RankText.cs:93`）。 */

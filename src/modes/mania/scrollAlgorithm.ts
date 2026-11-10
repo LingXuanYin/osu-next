@@ -27,7 +27,7 @@
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { getLastObjectTime } from '../../beatmap/parser.ts'
-import { DEFAULT_BEAT_LENGTH } from '../../beatmap/controlPoints.ts'
+import { mostCommonBeatLengthOf } from '../../beatmap/mostCommonBeatLength.ts'
 
 /** 兜底值：滚动规则集基类的缺省 `time_span_default = 1500`（`DrawableScrollingRuleset.cs:37`）。**不是 mania 的默认**：
  *  mania 的初值是 `ComputeScrollTime(8.0) = 11485 / 8 = 1435.625`（`DrawableManiaRuleset.cs:115`、`:183`，见 `scrollSpeed.ts`）。
@@ -45,36 +45,7 @@ interface MultiplierControlPoint {
  * 的谱面在默认滚动速度下手感接近。
  */
 export function mostCommonBeatLength(beatmap: Beatmap): number {
-  const timingPoints = beatmap.controlPoints.timingPoints
-  if (timingPoints.length === 0) return DEFAULT_BEAT_LENGTH
-
-  const lastTime = beatmap.hitObjects.length > 0 ? getLastObjectTime(beatmap) : timingPoints[timingPoints.length - 1]!.time
-
-  const durationByBeatLength = new Map<number, number>()
-  for (let i = 0; i < timingPoints.length; i++) {
-    const point = timingPoints[i]!
-    if (point.time > lastTime) continue
-    const currentTime = i === 0 ? 0 : point.time
-    const nextTime = i === timingPoints.length - 1 ? lastTime : timingPoints[i + 1]!.time
-    const duration = nextTime - currentTime
-    // 四舍五入到 1e-3 毫秒，中和浮点误差（官方同一处注释）。
-    const key = Math.round(point.beatLength * 1000) / 1000
-    durationByBeatLength.set(key, (durationByBeatLength.get(key) ?? 0) + duration)
-  }
-
-  let bestBeatLength = 0
-  let bestDuration = -Infinity
-  for (const [beatLength, duration] of durationByBeatLength) {
-    if (duration > bestDuration) {
-      bestDuration = duration
-      bestBeatLength = beatLength
-    }
-  }
-  if (bestBeatLength === 0) return DEFAULT_BEAT_LENGTH
-
-  const min = Math.min(...timingPoints.map((p) => p.beatLength))
-  const max = Math.max(...timingPoints.map((p) => p.beatLength))
-  return Math.min(Math.max(bestBeatLength, min), max)
+  return mostCommonBeatLengthOf(beatmap.controlPoints.timingPoints, beatmap.hitObjects.length > 0 ? getLastObjectTime(beatmap) : null)
 }
 
 /**
@@ -139,9 +110,25 @@ export interface ScrollPositioner {
   setTimeRange(timeRangeMs: number): void
 }
 
+export interface ScrollPositionerOptions {
+  /** 22k：Constant Speed mod（`ManiaModConstantSpeed.cs:27-31` 把 `VisualisationMethod` 设成 `Constant`）。官方 `ConstantScrollAlgorithm`
+   *  （`ConstantScrollAlgorithm.cs:19-20`）：`PositionAt = (time − currentTime) / timeRange × scrollLength`，不读任何控制点——
+   *  绿线 SV 与拍长（`MultiplierControlPoint`）都不参与。 */
+  readonly constant?: boolean
+}
+
 /** 从谱面构造一份定位器——`timeRangeMs` 是"一屏能看到多少毫秒"（滚动速度设置的换算结果，
  *  见文件头），之后可用 `setTimeRange` 改。 */
-export function createScrollPositioner(beatmap: Beatmap, timeRangeMs: number = DEFAULT_TIME_RANGE_MS): ScrollPositioner {
+export function createScrollPositioner(beatmap: Beatmap, timeRangeMs: number = DEFAULT_TIME_RANGE_MS, options: ScrollPositionerOptions = {}): ScrollPositioner {
+  if (options.constant) {
+    let constantTimeRange = timeRangeMs
+    return {
+      positionAt: (objectTimeMs, currentTimeMs) => (objectTimeMs - currentTimeMs) / constantTimeRange,
+      setTimeRange(next) {
+        constantTimeRange = next
+      },
+    }
+  }
   const points = buildMultiplierControlPoints(beatmap)
   let timeRange = timeRangeMs
   return {

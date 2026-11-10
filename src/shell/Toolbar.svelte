@@ -497,8 +497,7 @@
    * `--beat-phase`/`--beat-pulse` 完全脱钩（`grep -rn 'var(--beat-phase'` 曾经在本文件零命中）。
    * 现在直接用 `calc()` 读 `--beat-pulse`（`beatSync.ts` 的 `beatPulse()`：拍点=1，半拍=0 的钟形
    * 强度，每帧刷新）——透明度/光晕**由 JS 侧算出的真实相位直接决定**，不可能与相位脱钩。
-   * `prefers-reduced-motion: no-preference` 反选：默认（含"减少动态效果"用户）是静态值，
-   * 只有明确不介意动态效果时才启用逐帧的 calc()。
+   * 减少动效偏好不改变这里的动效（`.out-of-scope/reduced-motion.md`），两种偏好下都是逐帧的 calc()。
    *
    * **视觉验证第 1 轮发现的真实 bug**：这里最初用 `transform: scale(calc(...))`——`--beat-pulse`
    * 每帧刷新意味着这个按钮的几何边界框（bounding box）永远在变，Playwright 的可点击性检查要求
@@ -507,22 +506,13 @@
    * `box-shadow`（不影响布局几何，`getBoundingClientRect()` 不变）解决——真实用户点击同样不该被
    * 一个持续抖动的按钮尺寸捉弄到，这不只是测试环境的迁就。 */
   .jukebox-btn:global(.idle) {
-    opacity: 0.9;
-  }
-  .jukebox-btn:global(.beat-live) {
-    box-shadow: 0 0 0 0 transparent;
+    opacity: calc(0.85 + 0.15 * var(--beat-pulse, 0));
   }
   .jukebox-btn:global(.kiai) {
     box-shadow: 0 0 0 1px var(--warning);
   }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .jukebox-btn:global(.idle) {
-      opacity: calc(0.85 + 0.15 * var(--beat-pulse, 0));
-    }
-    .jukebox-btn:global(.beat-live) {
-      box-shadow: 0 0 calc(8px * var(--beat-pulse, 0)) calc(1px * var(--beat-pulse, 0)) var(--accent);
-    }
+  .jukebox-btn:global(.beat-live) {
+    box-shadow: 0 0 calc(8px * var(--beat-pulse, 0)) calc(1px * var(--beat-pulse, 0)) var(--accent);
   }
 
   .jukebox-anchor {

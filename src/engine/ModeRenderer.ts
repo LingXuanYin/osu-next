@@ -47,5 +47,9 @@ export interface ModeRenderer {
    *  只有允许玩家改滚动速度的模式实现（官方只有 mania：`DrawableTaikoRuleset.cs:44`、`DrawableCatchRuleset.cs:26` 关掉了）；不实现就是不响应。
    *  `amount` 为 +1（提高）或 −1（降低）；实现把新值写回设置，是否允许此刻调（`AllowCriticalSettingsAdjustment`）由调用方判。 */
   adjustScrollSpeed?(amount: 1 | -1): void
+  /** 可选（39e）：HUD 现在显不显示（游玩屏的 `showHud`）。游玩屏每帧在 `render()` 之前调用，渲染器只在状态变化时有动作。
+   *  catch 的接盘区连击数跟着它淡入淡出（官方 `CatchComboDisplay.cs:40-44`：`FadeTo(show ? 1 : 0, HUDOverlay.FADE_DURATION, HUDOverlay.FADE_EASING)`），
+   *  淡入淡出的时间走传入的游戏时间 `trackTimeMs`（官方走游玩时钟）。不实现就是不跟。 */
+  setHudVisible?(visible: boolean, trackTimeMs: number): void
   dispose(): void
 }

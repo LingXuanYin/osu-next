@@ -53,6 +53,7 @@ import {
 } from './helpers/loader16b'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
+import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 
 /** 官方常数（字面量，不从实现里导入，改实现常数时这里的期望不跟着变）。 */
 const OFFICIAL_DRAWER_WIDTH = 570 // SettingsPanel.cs:49
@@ -352,6 +353,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await gotoSongSelect(page)
     await page.getByTestId('toolbar-settings').click()
     await expect(page.getByTestId('settings-screen')).toBeVisible()
+    await openKeybindsSubPanel(page)
     await page.getByTestId('keybinds-tab-global').click()
     await page.getByTestId('keybinds-global-category-select').selectOption('overlays')
     const slot = page.locator('[data-testid="keybinds-slot"][data-action="toggleSettings"][data-slot-index="0"]')
@@ -371,6 +373,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
   test('I 改键行显示动作描述，不显示内部 id（D254 前半）', async ({ page }) => {
     await gotoSongSelect(page)
     await openSettingsFromToolbar(page)
+    await openKeybindsSubPanel(page)
     await page.getByTestId('keybinds-tab-ruleset').click()
     const names = await page.locator('[data-testid="keybinds-action-row"] .action-name').allTextContents()
     expect(names.length).toBeGreaterThan(0)
@@ -399,6 +402,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
   // `:216-223` 取消按钮、`:224-231` 清除按钮、`:542-545` 失焦（取消录入）。
   async function startCaptureOnLeftButton(page: Page) {
     await openSettingsFromToolbar(page)
+    await openKeybindsSubPanel(page)
     await page.getByTestId('keybinds-tab-ruleset').click()
     const slot = page.locator('[data-testid="keybinds-slot"][data-action="leftButton"][data-slot-index="0"]')
     const before = (await slot.textContent())?.trim() ?? ''
@@ -429,7 +433,8 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     // 拔线：`capturePointerEffect` 的 'elsewhere' 改成 'record' ⇒ 点标题把鼠标左键录给这一格：要么槽位变了，要么弹出冲突框（左键已绑在第 2 槽），两种都红。
     await gotoSongSelect(page)
     const { slot, before } = await startCaptureOnLeftButton(page)
-    await page.getByTestId('settings-screen').locator('h1').click()
+    // 32d 2b：原值点主面板的 `h1`（「设置」标题）；改键界面搬进子面板后，主面板被 inert、点不到，新值点子面板的页眉 `h2`（同样是录入之外的非控件处）。
+    await page.getByTestId('settings-keybinds-subpanel').locator('h2').click()
     await expect(page.getByTestId('keybinds-capture-cancel')).toHaveCount(0)
     await expect(page.getByTestId('keybinds-conflict-dialog')).toHaveCount(0)
     await expect(slot).toHaveText(before)
@@ -465,6 +470,8 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await page.keyboard.up('q')
     await expect(slot).toHaveText('Q')
     await expect(page.getByTestId('settings-search')).toHaveValue('')
+    // 32d 2b：改键界面在子面板里，子面板自己的搜索框也不该收到录入的字（新增断言）。
+    await expect(page.getByTestId('settings-keybinds-subpanel-search')).toHaveValue('')
     await expect(page.getByTestId('search-input')).toHaveValue('')
   })
 

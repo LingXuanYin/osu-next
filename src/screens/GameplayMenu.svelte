@@ -211,14 +211,6 @@
     transition: letter-spacing 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .menu-button::before,
-    .menu-button::after,
-    .label {
-      transition: none;
-    }
-  }
-
   .info {
     color: #fff; /* 官方信息文字是白字（DefaultColour 即 `Color4.White`），数字加粗（GameplayMenuOverlay.cs:243-263） */
     font: 400 18px/1.5 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 18)`，GameplayMenuOverlay.cs:132 */

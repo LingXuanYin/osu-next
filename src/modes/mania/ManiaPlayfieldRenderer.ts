@@ -661,6 +661,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private scrollPositioner: ScrollPositioner | null = null
   private barLines: readonly BarLine[] = []
   private lastBeatmap: unknown = null
+  private lastConstantSpeed = false
 
   /** D208：每帧复用的集合（`.clear()`），不再每帧 `new Set`。 */
   private readonly stillTaps = new Set<number>()
@@ -849,9 +850,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 速度来自设置，倍速取 ruleset 当前生效的速率（官方 `AggregateTempo × AggregateFrequency`），判定线位置取本帧布局的值。
     const timeRange = actualTimeRangeMs({ speed: this.scrollSpeed, rate: ruleset.getGameplayRate(), hitPosition: this.layout.hitPositionLogical })
     this.timeRangeMs = timeRange
-    if (beatmap !== this.lastBeatmap) {
+    if (beatmap !== this.lastBeatmap || ruleset.constantSpeed !== this.lastConstantSpeed) {
       this.lastBeatmap = beatmap
-      this.scrollPositioner = beatmap ? createScrollPositioner(beatmap, timeRange) : null
+      this.lastConstantSpeed = ruleset.constantSpeed
+      // 22k：Constant Speed 选恒速算法（官方 `ManiaModConstantSpeed.cs:27-31`）；小节线的时刻与算法无关，位置经同一个定位器。
+      this.scrollPositioner = beatmap ? createScrollPositioner(beatmap, timeRange, { constant: ruleset.constantSpeed }) : null
       this.barLines = beatmap ? generateBarLines(beatmap) : []
     }
     this.scrollPositioner?.setTimeRange(timeRange)

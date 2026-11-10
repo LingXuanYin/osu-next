@@ -155,13 +155,6 @@
   /** 当前这次触发闪光的 Web Animation；新的触发先取消它（官方 `ClearTransforms()`，`:291`）。 */
   let flashAnim: Animation | null = null
 
-  /** 与 `MenuLogo.svelte`、`Toolbar.svelte` 同款的 `prefers-reduced-motion` 反选：只有用户没有要求减少动效时才动。 */
-  let motionQuery: MediaQueryList | null = null
-  function motionAllowed(): boolean {
-    motionQuery ??= matchMedia('(prefers-reduced-motion: no-preference)')
-    return motionQuery.matches
-  }
-
   function clamp01(v: number): number {
     return Math.min(1, Math.max(0, v))
   }
@@ -177,7 +170,6 @@
   // ---------------------------------------------------------------------------------------------
   // 宽度：悬停放大与复原（官方 `:229`、`:241-242`）。JS 接管的那段时间给按钮加 `is-resizing`，
   // CSS 的宽度过渡此时让位（否则每一帧的内联宽度都会被 CSS 再插值一次，弹性曲线就失真了）。
-  // 减少动效时不走段，宽度直接到位（票面：减少动效时宽度直接到位）。
   // ---------------------------------------------------------------------------------------------
 
   function resizeTo(target: number, now: number): void {
@@ -190,12 +182,6 @@
     // 悬停门槛是 128，所以悬停可以在展开过渡中途开始，当前宽度远小于 160 也是常见的。
     buttonEl.style.width = `${current}px`
     buttonEl.classList.add('is-resizing')
-    if (!motionAllowed()) {
-      widthChan.base = target
-      widthChan.segs = []
-      buttonEl.style.width = `${target}px`
-      return
-    }
     widthChan.base = current
     widthChan.segs = [{ t0: now, t1: now + RESIZE_MS, from: current, to: target, ease: EASE_OUT_ELASTIC }]
   }
@@ -236,7 +222,6 @@
     hovered = true
     prevPhase = -1
     resizeTo(INITIAL_WIDTH * HOVER_WIDTH_RATIO, now) // `:229`
-    if (!motionAllowed()) return
     const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
     const untilNextBeat = (1 - beat.phase) * beat.beatLength // 官方 `TimeUntilNextBeat`
     clearIcon(now) // `:224` ClearTransforms
@@ -252,13 +237,11 @@
   function endHover(now: number): void {
     hovered = false
     prevPhase = -1
-    if (motionAllowed()) {
-      clearIcon(now) // `:236` ClearTransforms
-      tweenTo(iconRotation, now, 0, ICON_RESET_MS, EASE_OUT) // `:237`
-      tweenTo(iconLift, now, 0, ICON_RESET_MS, EASE_OUT) // `:238` MoveTo(Zero, 500, Out)
-      tweenTo(iconScaleX, now, 1, ICON_SCALE_RESET_MS, EASE_OUT) // `:239` ScaleTo(One, 200, Out)
-      tweenTo(iconScaleY, now, 1, ICON_SCALE_RESET_MS, EASE_OUT)
-    }
+    clearIcon(now) // `:236` ClearTransforms
+    tweenTo(iconRotation, now, 0, ICON_RESET_MS, EASE_OUT) // `:237`
+    tweenTo(iconLift, now, 0, ICON_RESET_MS, EASE_OUT) // `:238` MoveTo(Zero, 500, Out)
+    tweenTo(iconScaleX, now, 1, ICON_SCALE_RESET_MS, EASE_OUT) // `:239` ScaleTo(One, 200, Out)
+    tweenTo(iconScaleY, now, 1, ICON_SCALE_RESET_MS, EASE_OUT)
     if (expanded) resizeTo(INITIAL_WIDTH, now) // `:241-242`
   }
 
@@ -315,7 +298,6 @@
 
   function frame(now: number): void {
     if (!buttonEl) return
-    const animate = motionAllowed()
 
     if (widthOwned) {
       const last = widthChan.segs[widthChan.segs.length - 1]
@@ -334,14 +316,14 @@
     // 悬停门槛每帧判一次：宽度在展开或收起的过渡里跨过 128 的那一帧，悬停就在那一帧开始或结束（R12）。
     syncHover(now, width)
 
-    if (hovered && animate) {
+    if (hovered) {
       const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
       if (prevPhase >= 0 && beat.phase < prevPhase) startBeat(now, beat.beatLength)
       prevPhase = beat.phase
     } else {
       prevPhase = -1
     }
-    if (animate) writeIcon(now)
+    writeIcon(now)
   }
 
   $effect(() => {

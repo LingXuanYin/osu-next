@@ -24,6 +24,7 @@ const DISPLAY_NAMES: Partial<Record<SettingKey, string>> = {
   hudVisibilityMode: 'HUD 可见性',
   gameplayLeaderboardEnabled: '游玩排行榜',
   maniaScrollSpeed: '滚动速度',
+  frameSync: '帧率上限',
 }
 
 /** 枚举型设置值的展示文案——与设置页下拉框（`SettingsScreen.svelte` 的
@@ -33,6 +34,14 @@ const ENUM_VALUE_LABELS: Partial<Record<SettingKey, Record<string, string>>> = {
     always: '总是显示',
     hideDuringGameplay: '游玩中隐藏',
     never: '从不显示',
+  },
+  // 帧率上限五档（官方 `FrameSync.cs:11-26`），与设置页 `settings-frame-limit-select` 的 option 文案一致。
+  frameSync: {
+    vsync: '垂直同步',
+    limit2x: '2 倍刷新率',
+    limit4x: '4 倍刷新率',
+    limit8x: '8 倍刷新率',
+    unlimited: '基本不限制',
   },
 }
 
