@@ -414,8 +414,10 @@ test('E6 判定层：GREAT / OK / MEH / MISS 的文字、位置、字号、alpha
     toClient,
     [
       { pos: JUDGE_MAP.great, targetMs: JUDGE_MAP.great.t, maxOvershootMs: 40 },
-      { pos: JUDGE_MAP.ok, targetMs: JUDGE_MAP.ok.t + 70, maxOvershootMs: 25 },
-      { pos: JUDGE_MAP.meh, targetMs: JUDGE_MAP.meh.t + 120, maxOvershootMs: 25 },
+      // Ok 窗 (49.5, 99.5]：目标 +60、最多再晚 38 → 最晚 98，仍在 Ok；Meh 窗 (99.5, 149.5]：目标 +110、最多晚 38 → 148。
+      // 派发后读时刻要过一次协议往返，机器忙时往返变长；允许量原先 25，在别的会话同时构建时有一遍用尽 6 次重试，所以放到窗内能容的最大值。
+      { pos: JUDGE_MAP.ok, targetMs: JUDGE_MAP.ok.t + 60, maxOvershootMs: 38 },
+      { pos: JUDGE_MAP.meh, targetMs: JUDGE_MAP.meh.t + 110, maxOvershootMs: 38 },
     ],
     // 滑条尾在 ≈5714 判完，最后一个物件判完后 RESULTS_DISPLAY_DELAY_MS（1 s）游玩屏就结算、钩子消失：停在 6000，留足读 ruleset 的余量（5.9 min 复跑里 +1500 有一遍读不到）。
     JUDGE_MAP.slider.t + 1000,
