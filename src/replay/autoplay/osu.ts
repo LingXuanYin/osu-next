@@ -139,5 +139,36 @@ export function generateOsuAutoplayFrames(ruleset: OsuRuleset): ReplayFrame[] {
   for (const sp of ruleset.spinnerStates) frames.push(...framesForSpinner(sp))
 
   frames.sort((a, b) => a.timeMs - b.timeMs)
-  return frames
+  return withKeyActions(frames)
+}
+
+/** 官方 `OsuAutoGenerator.MIN_FRAME_SEPARATION_FOR_ALTERNATING`（`:24`）：与上一次抬键的间隔小于它，就逐个换手。 */
+const MIN_FRAME_SEPARATION_FOR_ALTERNATING_MS = 266
+
+/**
+ * 25e：给按下帧补上动作（`primary` = 左键、`secondary` = 右键），按键计数器在 autoplay 里靠它数左右键。规则照官方 `OsuAutoGenerator`（`pinned-b11b274d`）：
+ * 默认左键（`:290` 的 `buttonIndex % 2 == 0`）；与上一次抬键的间隔小于 266 ms 则 `buttonIndex++`、否则归 0（`:271-274`）；上一个键还按着、
+ * 且这次取到的是同一个键时换到另一个（`:306-320`）。
+ * 简化：官方的抬键比物件末尾晚 `KEY_UP_DELAY`（50 ms），本文件的抬键帧只晚 1 ms，所以间隔的起点差一个常量，只影响交替边界附近落哪只手，计数以外没有任何读者。
+ * 判定不受影响：`OsuRuleset` 对带动作的按下另记「按键分别的按住区间」，而合并的 `up` 帧会把它们一并闭合（`closeAllActionsAt`），等价于之前没有动作时的合并判据。
+ */
+function withKeyActions(frames: ReplayFrame[]): ReplayFrame[] {
+  let buttonIndex = 0
+  let lastUpMs: number | null = null
+  let held: 'primary' | 'secondary' | null = null
+  return frames.map((frame) => {
+    const input = frame.action as OsuInputEvent
+    if (input.kind === 'up') {
+      held = null
+      lastUpMs = frame.timeMs
+      return frame
+    }
+    if (input.kind !== 'down') return frame
+    const gap = lastUpMs === null ? Infinity : frame.timeMs - lastUpMs
+    buttonIndex = gap >= 0 && gap < MIN_FRAME_SEPARATION_FOR_ALTERNATING_MS ? buttonIndex + 1 : 0
+    let action: 'primary' | 'secondary' = buttonIndex % 2 === 0 ? 'primary' : 'secondary'
+    if (held === action) action = action === 'primary' ? 'secondary' : 'primary'
+    held = action
+    return { timeMs: frame.timeMs, action: { ...input, action } satisfies OsuInputEvent }
+  })
 }

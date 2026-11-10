@@ -7,7 +7,8 @@
 //   - Web Audio 薄适配层（`createMusicDuck`）：入口 GainNode → [低通 BiquadFilterNode] → 音量 GainNode（出口）。
 //     把指令排进 AudioParam。低通的挂接与摘除照 `trackFilters.ts` 的既有做法（见 `createMusicDuck`）。
 //
-// 本文件不接进任何界面（28b-2 接线）。
+// 接线：`AudioManager` 持有并挂上这个 duck（`duckMusic` / `duckMusicMomentarily`，并轮询 `detachSettled`）；
+// 调用方（确认框、选歌页）只用文件末尾的两组预设与 `AudioManager` 的方法，不直接碰节点。
 //
 // 官方出处与本文件的对应：
 //   - `Duck`（:296-312）：样本音量为 0 时整段不做，返回空操作（:298-300）。加入之后，音量目标取最小者的
@@ -25,6 +26,7 @@
 //     这里保留连续值（与 `trackFilters.ts` 相同），「直通」的判定阈值用同一个整数口径。
 
 import { applyEasing } from '../storyboard/easing.ts'
+import { EASING_OUT_QUINT } from '../engine/backdrop/dimTransition.ts'
 import { MAX_LOWPASS_CUTOFF, WEB_AUDIO_FILTER_Q_DB, sampleCurve } from './trackFilters.ts'
 import { replaceParamCurve } from './paramCurve.ts'
 
@@ -205,6 +207,8 @@ export interface MusicDuck {
   readonly input: GainNode
   /** 出口：音量 GainNode（官方 `audio.Tracks` 上的 `audioDuckVolume`，`MusicController.cs:74`、`:87`），接回音乐总线的下游。 */
   readonly output: GainNode
+  /** 低通节点（官方 `audioDuckFilter`，`MusicController.cs:86`）。只读暴露，给测试钩子读实际截止频率；摘挂用 `isLowpassAttached`。 */
+  readonly lowpass: BiquadFilterNode
   /** 纯状态：`duck` / `duckMomentarily` 从这里进。 */
   readonly state: MusicDuckState
   /** 低通当前是否接在链上（官方 `AudioFilter.IsAttached`，`AudioFilter.cs:21`）。 */
@@ -280,6 +284,7 @@ export function createMusicDuck(ctx: BaseAudioContext, options: MusicDuckOptions
   return {
     input,
     output,
+    lowpass,
     state: new MusicDuckState(out, options),
     get isLowpassAttached() {
       return lowpassAttached
@@ -287,3 +292,40 @@ export function createMusicDuck(ctx: BaseAudioContext, options: MusicDuckOptions
     detachSettled,
   }
 }
+
+/**
+ * 确认框的 duck（官方 `DialogOverlay.PopIn` 调 `Duck`、`PopOut` 释放，`DialogOverlay.cs:116-134`）。
+ * 只压低音色，不降音量：音量到 1；截止、压低缓动、恢复缓动取缺省（300 Hz、Out、In，`MusicController.cs:612-630`）。
+ */
+export const DIALOG_OVERLAY_DUCK: Readonly<Partial<DuckParameters>> = Object.freeze({
+  duckVolumeTo: 1,
+  duckDuration: 100,
+  restoreDuration: 100,
+})
+
+/**
+ * 进选歌页的渐回（官方 `SongSelect.onArrivingAtScreen`，`SongSelect.cs:721-732`；`OnEntering` `:663-668`、`OnResuming` `:671-676`
+ * 都走。只在 `!music.IsPlaying` 时调用，注释「Avoid abruptly starting playback at preview point」）。
+ * 音量瞬时到 0（`DuckDuration = 0`），截止未设、取缺省 300 Hz，800 ms OutQuint 渐回到 1 与 22049 Hz。
+ * 调用方在开播之前调用（见 `jukebox.ts` 的 `duckForArrival`）。
+ */
+export const SONG_SELECT_ARRIVAL_DUCK: Readonly<Partial<DuckParameters>> = Object.freeze({
+  duckDuration: 0,
+  duckVolumeTo: 0,
+  restoreDuration: 800,
+  restoreEasing: EASING_OUT_QUINT,
+})
+
+/**
+ * 选歌页筛选从有结果变成没结果（占位从隐藏变成显示）时压低音色（官方 `SongSelect.updateNoResultsPlaceholder`，`SongSelect.cs:920-926`：
+ * `music.DuckMomentarily(400, new DuckParameters { DuckVolumeTo = 1, DuckCutoffTo = 500, DuckDuration = 250, RestoreDuration = 2000 })`）。
+ * 400 ms 是调用方传的延迟（`SongSelect.svelte` 里的 `audioManager.duckMusicMomentarily(400, …)`），这里只放参数；
+ * 没写的 `DuckEasing`（Out）与 `RestoreEasing`（In）取官方缺省（`MusicController.cs:618`、`:630`）。
+ */
+export const SONG_SELECT_NO_RESULTS_DUCK: Readonly<Partial<DuckParameters>> = Object.freeze({
+  duckVolumeTo: 1,
+  duckCutoffTo: 500,
+  duckDuration: 250,
+  restoreDuration: 2000,
+})
+

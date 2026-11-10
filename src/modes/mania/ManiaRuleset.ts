@@ -199,7 +199,7 @@ export class ManiaRuleset implements ModeRuleset {
   /** 28b 号票：打击音事件监听器——见 `types.ts` `RulesetSoundListener` 文档。 */
   private soundListener: RulesetSoundListener | null = null
   /** 25e 段 0：输入事件监听器（视觉用）——见 `types.ts` `RulesetInputListener` 文档。 */
-  private inputListener: RulesetInputListener | null = null
+  private inputListener: RulesetInputListener<number> | null = null
   /** 每列各自一份 `GameplaySampleTriggerSource` 缓存游标——官方 mania 是"每列各自的
    *  `HitObjectContainer`"（`Column.cs` 每列持有自己的 `sampleTriggerSource`），与 taiko"全局
    *  一个鼓面容器"不同，见 `src/audio/mostValidObject.ts` 头注释。`loadBeatmap` 按列数重建。 */
@@ -1144,7 +1144,7 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
-  setInputListener(listener: RulesetInputListener | null): void {
+  setInputListener(listener: RulesetInputListener<number> | null): void {
     this.inputListener = listener
   }
 
