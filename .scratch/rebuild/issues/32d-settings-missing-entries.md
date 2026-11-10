@@ -1,6 +1,6 @@
 # 32d：设置页补条目：帧率上限 / 声像 / 首次断连 / 连击色归一化（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**32c**（同改 `src/screens/SettingsScreen.svelte`，必须串行；32c 明说不重排分区、只改容器/导航/搜索，条目补齐放在它之后）。
 **性质**：功能补漏（设置页）。**起因**：45 号对账（2026-10-14）查出 spec 故事 367、368 部分交付、523 部分交付、314（帧率部分）部分交付。
@@ -135,7 +135,7 @@
 
 ## 2a 审查（2026-10-29，leader）
 
-代码由 leader 按路径提交在 `lane/32d`（`fb0bd17b`，13 个文件）。证据在 `lane/32d` 工作树的 `.tmp/32d/evidence/seg2a/`（`placement.txt` 是每个条目的官方位置）。
+代码由 leader 按路径提交在 `lane/32d`（`c3524ae7`，13 个文件）。证据在 `lane/32d` 工作树的 `.tmp/32d/evidence/seg2a/`（`placement.txt` 是每个条目的官方位置）。
 
 **leader 复核**
 - 读了接线部分的 diff：`src/skin/currentSkin.ts` 的三处同步（建好时、订阅、换皮肤与恢复收尾），`Gameplay.svelte:252` 传第四个参数。
@@ -170,7 +170,7 @@
 
 D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/32d` 已删。删之前按规程列过链接与 reparse point。删之前把工作树里没入库的证据拷进了 [32d-evidence/seg2a/](../lane-reports-2026-10-01/32d-evidence/seg2a/)。
 
-分支 `lane/32d` 保留在 `fb0bd17b`。下一段开工前，leader 用 `git worktree add .claude/worktrees/32d lane/32d` 重建，再把集成分支并进来。
+分支 `lane/32d` 保留在 `c3524ae7`。下一段开工前，leader 用 `git worktree add .claude/worktrees/32d lane/32d` 重建，再把集成分支并进来。
 
 ## 2b、2c brief（2026-10-30，leader）
 
@@ -182,3 +182,7 @@ D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/32d` 已删。删之
   - D346（Ctrl+F7）只在派发消息写明时做（38f 票面「第二阶段 brief 与补充裁定」第 12 条）。
 - **2c**：回归。本票有意改动造成的红（改键搬进子面板、分区重排），由实现方逐条写「原值 → 新值 + 理由」改那份 spec。
 - 派发前 leader 用 `git worktree add .claude/worktrees/32d lane/32d` 重建工作树，再把集成分支并进来。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `826c51fa`。验收过：声像强度、首次断连、首个物件增强可见、帧率上限、连击色归一化（标准感知亮度公式）、分区与小节照官方重排、改键子面板 D304、43q 交来的选歌背景模糊开关 E7；本票 spec ×2 共 32/32；视觉五轮；impeccable []；npm run check 5989/5989。新增「规则集」分区（ruleset-taiko 放 18b 两行，照官方 TaikoSettingsSubsection）。D346（Ctrl+F7）归 38f。

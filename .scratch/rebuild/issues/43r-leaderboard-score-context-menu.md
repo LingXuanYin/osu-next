@@ -1,6 +1,6 @@
 # 43r：排行榜成绩卡的右键菜单（套用这条成绩的 mods / 删除单条成绩）（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：**43p**（同一面板 `src/scores/LeaderboardPanel.svelte`）。
 **性质**：功能 parity（官方 `BeatmapLeaderboardScore` 的上下文菜单里属于本机的两项）。
@@ -52,3 +52,7 @@
 ## 约定（2026-10-18，leader 审 43m 第一阶段时）
 
 右键菜单挂上以后，在触发区域的元素上打 `data-has-context-menu` 属性。官方在悬停链上有 `IHasContextMenu` 时不开始右键绝对滚动（`osu.Game/Graphics/Carousel/Carousel.ScrollContainer.cs:193-205`），43m-b 就用这个属性判定（43m 票面「裁定（审第一阶段报告后）」第 9 条）。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `f18a0926`。验收过：规则表带出处；右键菜单项（有 / 无 mods）、套用 mods 为替换、删除确认与取消、刷新后不在、清空与观看回放仍可用；越界落点三档视口贴齐；视觉三轮（第 3 轮未看的 1920×1080 确认框与删除后、1024×768 删除后三张由 leader 补看，无问题）；impeccable []；本票 spec 9/9；npm run check 5975/5975。ContextMenu.svelte 供 43v 复用。未验：删除后焦点落回面板（实现了，无断言）。D274（名次标签条件阴影）不在本票 brief 内，未做，另开票。
