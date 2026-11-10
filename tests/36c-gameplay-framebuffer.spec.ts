@@ -610,7 +610,8 @@ test('用例 11b（取消路径）：加载中途离开——场景在卸载那�
 // 首局靠 `ResizeObserver.observe()` 的首次回调补一次 `resize()`；重开（`requestRestart`）新建渲染器后没有人补，按读码推断
 // 重开之后 mania 一直用 960×540 布局画在 1280×720 的舞台上。判据取 `39c-mania-skin` 的 key strip 采样：
 // 导入 `[Mania]` 皮肤（ColumnWidth 20,20,20,120 / HitPosition 300，key 贴图是不透明纯色 KEY_TEXTURE_COLOUR），
-// 皮肤几何下列 3 中心的判定线下方 6 个逻辑单位处必是 key 色，布局尺寸错了它就落到别处。
+// 皮肤几何下列 3 中心、列底往上 4 个逻辑单位处必是 key 色（39k D394 起旧版按键图底边贴列底、向上画，官方 `LegacyKeyArea.cs:53`、`:86-87`；
+// 旧版舞台上下留白为 0，`Stage.cs:176-177`，列底 = 1024×768 游戏区底边 768；夹具的按键图高 8），布局尺寸错了它就落到别处。
 // 首局读数是对照（HEAD 上绿）；重开后的读数是被测量（HEAD 上预测红）。
 // 读像素前要等跳过前奏的带子走完：可用期内它盖在画面上，读点可能落在带子里（16c S4b，见 `waitForSkipOverlayClear`）。
 async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
@@ -641,9 +642,9 @@ test('用例 12：mania 开局后重开一次——重开后列与判定线的�
   const gameOffsetX = (stage.width - 1024 * gameScale) / 2
   const gameOffsetY = (stage.height - 768 * gameScale) / 2
   const toPage = (xLogical: number, yLogical: number) => ({ x: stage.x + gameOffsetX + xLogical * gameScale, y: stage.y + gameOffsetY + yLogical * gameScale })
-  // 皮肤几何（推导见 `39c-mania-skin.spec.ts` 头注释）：x768 空间列宽 [32,32,32,192]、HitPosition 288 → 判定线 y=480；
-  // 跨度 [368, 656)；列 3 中心 x=560。
-  const SKIN_HIT_LINE_Y = 480
+  // 皮肤几何（推导见 `39c-mania-skin.spec.ts` 头注释）：x768 空间列宽 [32,32,32,192]；跨度 [368, 656)；列 3 中心 x=560；
+  // 按键图的取样 y = 列底往上 4 个逻辑单位（图高 8 的正中）。
+  const KEY_PROBE_Y = 768 - 4
   const probes: Array<{ label: string; xLogical: number; expectKey: boolean }> = [
     { label: '列 3 中心', xLogical: 560, expectKey: true },
     { label: '跨度左边界内侧', xLogical: 368 + 8, expectKey: true },
@@ -655,7 +656,7 @@ test('用例 12：mania 开局后重开一次——重开后列与判定线的�
   const readAll = async (): Promise<Array<{ label: string; rgb: [number, number, number]; ok: boolean }>> => {
     const out: Array<{ label: string; rgb: [number, number, number]; ok: boolean }> = []
     for (const pr of probes) {
-      const at = toPage(pr.xLogical, SKIN_HIT_LINE_Y + 6)
+      const at = toPage(pr.xLogical, KEY_PROBE_Y)
       const rgb = await probeRgb(page, at.x, at.y, 2)
       out.push({ label: pr.label, rgb: rgb.map((v) => Math.round(v)) as [number, number, number], ok: isKey(rgb) === pr.expectKey })
     }

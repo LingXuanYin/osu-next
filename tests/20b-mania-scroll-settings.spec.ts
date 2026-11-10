@@ -6,8 +6,8 @@
 // 防止「读数对、画面没动」。
 //
 // 期望值全部在本文件手写（出处写在各用例里），不 import 生产模块的公式：
-//   时间跨度 = 11485 / 速度 × (768 − 判定线位置) / (768 − 124.8)，判定线位置 150（本仓默认）→ ×618/643.2（官方 `DrawableManiaRuleset.cs:168-176`、`:183`）；
-//   Down 判定线 618、Up 150（768 框架），音符 y = 判定线 ∓ (物件时刻 − 现在) / 时间跨度 × 558；
+//   时间跨度 = 11485 / 速度 × (768 − 判定线位置) / (768 − 124.8)，内置外观（20j，Argon）判定线位置取官方回落 110（`Stage.HIT_TARGET_POSITION`）→ ×658/643.2（官方 `DrawableManiaRuleset.cs:168-176`、`:183`）；
+//   Down 判定线 628、Up 140（768 框架：舞台上下各留 30，`ManiaArgonSkinTransformer.cs`），音符 y = 判定线 ∓ (物件时刻 − 现在) / 时间跨度 × 598；
 //   高光（官方 `ArgonHoldNoteHittingLayer.cs:42-54`）：按下后等到下一个 160 ms 倍数才开始，之后每 80 ms 一段：升 OutSine 到 1、降 InSine 到 0.5；
 //   松手后从当时的值线性淡出 80 ms；精灵不透明度 = 0.3 × 层 alpha。
 //
@@ -45,7 +45,7 @@ const close = (actual: number, expected: number, tol: number, label: string): vo
 
 // ---- 滚动速度 ----
 
-test('滚动速度：设置页默认 8、标签 1435ms；游玩读数的时间跨度 = 11485/速度 × 618/643.2；F4 / F3 调速并写回设置；暂停中不可调；刷新后设置页是新值', async ({ page }) => {
+test('滚动速度：设置页默认 8、标签 1435ms；游玩读数的时间跨度 = 11485/速度 × 658/643.2；F4 / F3 调速并写回设置；暂停中不可调；刷新后设置页是新值', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -61,14 +61,14 @@ test('滚动速度：设置页默认 8、标签 1435ms；游玩读数的时间�
   await importOszAndStart(page, buildOsz20b('fixture-20b-speed'))
   let r = await readScroll(page)
   expect(r.speed).toBe(8)
-  close(r.timeRangeMs, 1379.3785, 1e-3, '默认速度 8 的时间跨度（11485/8 × 618/643.2）')
+  close(r.timeRangeMs, 1468.6587, 1e-3, '默认速度 8 的时间跨度（11485/8 × 658/643.2）')
 
   // F4 × 12：8 → 20（步长 1，官方 `DrawableManiaRuleset.cs:139`）。
   for (let i = 0; i < 12; i++) await page.keyboard.press('F4')
   await expect.poll(async () => (await readScroll(page)).speed).toBe(20)
   await waitForNextRenderFrame(page) // 时间跨度每帧重算：设置变了、下一帧才换算
   r = await readScroll(page)
-  close(r.timeRangeMs, 551.7511, 1e-3, '速度 20 的时间跨度（11485/20 × 618/643.2）')
+  close(r.timeRangeMs, 587.4635, 1e-3, '速度 20 的时间跨度（11485/20 × 658/643.2）')
   // F3 降一格、F4 再升回去。
   await page.keyboard.press('F3')
   await expect.poll(async () => (await readScroll(page)).speed).toBe(19)
@@ -113,7 +113,7 @@ test('滚动速度：设置页改成 20，游玩读数的时间跨度与音符�
   await seekPaused(page, 1000)
   const r = await readScroll(page)
   expect(r.speed).toBe(20)
-  close(r.timeRangeMs, 551.7511, 1e-3, '时间跨度')
+  close(r.timeRangeMs, 587.4635, 1e-3, '时间跨度')
   const tap = r.taps.find((t) => t.index === 0)!
   close(tap.y, g.yOf(logicalYAt('down', 20, NOTE.tapBlue, r.trackTimeMs)), 0.01, '速度 20 的单点 y')
   // 同一时刻速度 8 的位置不是这里：两个速度下音符的 y 不同（拔线：时间跨度写死 → 这条与上一条同时红）。
@@ -172,7 +172,7 @@ for (const direction of ['down', 'up'] as const) {
     await pauseOnce(page)
     const g = await geometryOf(page)
     const sign = direction === 'down' ? 1 : -1
-    const hitLine = g.yOf(direction === 'down' ? 618 : 150)
+    const hitLine = g.yOf(direction === 'down' ? 628 : 140)
 
     await seekPaused(page, 1000)
     let r = await readScroll(page)
@@ -193,7 +193,8 @@ for (const direction of ['down', 'up'] as const) {
     // 小节线：500 ms 一拍、4 拍一小节 → 第 1 条在 2000 ms。
     const bar = r.barLines.find((b) => b.line === 1)
     expect(bar, `小节线 @2000 应在场（现有 ${JSON.stringify(r.barLines)}）`).toBeDefined()
-    close(bar!.y, g.yOf(logicalYAt(direction, 8, 2000, r.trackTimeMs)), 0.01, '小节线 y')
+    // 官方默认小节线（`DefaultBarLine.cs`，20j D408）：线锚在中心、离时刻位置 0.5 个逻辑单位（Down 在上方、Up 在下方）。
+    close(bar!.y, g.yOf(logicalYAt(direction, 8, 2000, r.trackTimeMs)) + (direction === 'down' ? -0.5 : 0.5) * g.gs, 0.01, '小节线 y')
 
     await seekPaused(page, 8000)
     r = await readScroll(page)
@@ -203,10 +204,16 @@ for (const direction of ['down', 'up'] as const) {
     const tailY = g.yOf(logicalYAt(direction, 8, NOTE.shortTailMs, r.trackTimeMs))
     close(hold!.headY, headY, 0.01, '长条头 y')
     close(hold!.tailY, tailY, 0.01, '长条尾 y')
-    // 长条身从上端往下铺：顶边 = min(头, 尾)，高度 = |头 − 尾|。
-    close(hold!.bodyTopY, Math.min(headY, tailY), 0.01, '长条身顶边')
-    close(hold!.bodyHeight, Math.abs(headY - tailY), 0.01, '长条身高度')
-    expect([hold!.headScaleSign, hold!.tailScaleSign, hold!.bodyScaleSign], '内置贴图：头尾整体镜像，身是纯色矩形不翻').toEqual([sign, sign, 1])
+    // 内置外观的长条（20j，官方 Argon）：头、尾都是高 42 的音符件，各自锚在时刻所在的那条边上；
+    // Down 身从尾件的上沿（尾底边 − 42）铺到头件的中线（头底边 − 21），Up 身从头件的中线（头顶边 + 21）铺到尾件的下沿（尾顶边 + 42）。
+    if (direction === 'down') {
+      close(hold!.bodyTopY, tailY - 42 * g.gs, 0.01, '长条身顶边')
+      close(hold!.bodyHeight, headY - 21 * g.gs - (tailY - 42 * g.gs), 0.01, '长条身高度')
+    } else {
+      close(hold!.bodyTopY, headY + 21 * g.gs, 0.01, '长条身顶边')
+      close(hold!.bodyHeight, tailY + 42 * g.gs - (headY + 21 * g.gs), 0.01, '长条身高度')
+    }
+    expect([hold!.headScaleSign, hold!.tailScaleSign, hold!.bodyScaleSign], '内置外观：头尾整体镜像，身是纯色矩形不翻').toEqual([sign, sign, 1])
     expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
   })
 }
@@ -220,8 +227,8 @@ interface ColumnLite {
   readonly width: number
 }
 
-/** 截图里指定列的 x 范围内、满足 `match` 的像素：数量与 y 的质心、范围（舞台内 CSS 像素）。 */
-async function probeColour(page: Page, column: number, match: (r: number, g: number, b: number) => boolean): Promise<{ count: number; centroidY: number; minY: number; maxY: number }> {
+/** 截图里指定列的 x 范围内、满足 `match` 的像素：数量与 y 的质心、范围（舞台内 CSS 像素）；`rows` 给出时只数这个 y 范围（含两端）里的像素。 */
+async function probeColour(page: Page, column: number, match: (r: number, g: number, b: number) => boolean, rows?: { from: number; to: number }): Promise<{ count: number; centroidY: number; minY: number; maxY: number }> {
   const cols = (await page.evaluate(() => (window as unknown as { __owManiaColumns: () => unknown }).__owManiaColumns())) as ColumnLite[]
   const col = cols.find((c) => c.stage === 0 && c.localColumn === column)
   expect(col, `列 ${column} 应在读数里`).toBeDefined()
@@ -234,7 +241,9 @@ async function probeColour(page: Page, column: number, match: (r: number, g: num
   let sum = 0
   let minY = Number.POSITIVE_INFINITY
   let maxY = Number.NEGATIVE_INFINITY
-  for (let py = 0; py < png.height; py++) {
+  const pyFrom = rows ? Math.max(0, Math.ceil(rows.from * sy)) : 0
+  const pyTo = rows ? Math.min(png.height - 1, Math.floor(rows.to * sy)) : png.height - 1
+  for (let py = pyFrom; py <= pyTo; py++) {
     for (let px = Math.round(col!.x * sx); px <= Math.round((col!.x + col!.width) * sx); px++) {
       const p = png.getPixel(px, py)
       if (p[3] < 200 || !match(p[0], p[1], p[2])) continue
@@ -261,6 +270,7 @@ for (const direction of ['down', 'up'] as const) {
     await closeSettings(page)
     await importOszAndStart(page, buildOsz20b(`fixture-20b-colour-${direction}`))
     await pauseOnce(page)
+    const g = await geometryOf(page)
 
     await seekPaused(page, 1000)
     let r = await readScroll(page)
@@ -270,20 +280,36 @@ for (const direction of ['down', 'up'] as const) {
     const tap1 = r.taps.find((t) => t.index === 1)!
     expect(tap0.tint).toBe(0x4d8cff)
     expect(tap1.tint).toBe(0xe0435c)
-    const blue = await probeColour(page, 0, isBlue)
+    // 内置外观（20j，Argon）：音符 = 槽位色的身体 × 节拍色（官方乘法），白色的帽条与 V 形图标 × 节拍色 = 节拍色本身。
+    // 列 0（黄 0xe6bd37）× 蓝 0x4d8cff：身体乘成暗绿，蓝色像素只有帽条与图标；列 1（橙 0xef7f34）× 红 0xe0435c：身体整块偏红。
+    // 音符锚在时刻所在的那条边上（Down 底边、Up 顶边，读数里的 y 就是它），音符高 42：像素的一端贴着读数的 y，另一端不超出 42 个单位。
+    const noteHeight = 42 * g.gs
+    const checkWithinNote = (probe: { count: number; minY: number; maxY: number }, y: number, label: string): void => {
+      if (direction === 'down') {
+        close(probe.maxY, y, 2.5, `${label}：下界贴音符底边`)
+        expect(probe.minY, `${label}：上界不超出音符`).toBeGreaterThanOrEqual(y - noteHeight - 2)
+      } else {
+        close(probe.minY, y, 2.5, `${label}：上界贴音符顶边`)
+        expect(probe.maxY, `${label}：下界不超出音符`).toBeLessThanOrEqual(y + noteHeight + 2)
+      }
+    }
+    // 只数音符区：键区（槽位色，列 1 的橙色也满足「红」）与判定条在判定线一侧，不在这一段里（出生侧一半 = 离判定线 36 个逻辑单位以外）。
+    const rows = direction === 'down' ? { from: 0, to: g.yOf(628 - 36) } : { from: g.yOf(140 + 36), to: Number.POSITIVE_INFINITY }
+    const blue = await probeColour(page, 0, isBlue, rows)
     expect(blue.count, '列 0 应画出蓝色像素').toBeGreaterThan(50)
-    close(blue.centroidY, tap0.y, 3, '蓝色像素的质心 y 对读数里的单点 y')
-    const red = await probeColour(page, 1, isRed)
+    checkWithinNote(blue, tap0.y, '蓝色像素')
+    const red = await probeColour(page, 1, isRed, rows)
     expect(red.count, '列 1 应画出红色像素').toBeGreaterThan(50)
-    close(red.centroidY, tap1.y, 3, '红色像素的质心 y 对读数里的单点 y')
+    checkWithinNote(red, tap1.y, '红色像素')
 
     await seekPaused(page, 8000)
     r = await readScroll(page)
     const hold = r.holds.find((h) => h.index === 3)!
-    // 头 8250（1/2 拍，红）；尾 8625（距 8500 是 1/4 拍，蓝）；身不上色（官方 DrawableHoldNoteBody 不读这个设置）。
+    // 头 8250（1/2 拍，红）；尾 8625（距 8500 是 1/4 拍，蓝）；身不乘节拍色（官方 DrawableHoldNoteBody 不读这个设置），
+    // 是列 2（粉 0xe05ca9）槽位色的 Darken(0.6)：224 / 1.6 = 140、92 / 1.6 = 57.5 → 58、169 / 1.6 = 105.6 → 106，即 0x8c3a6a。
     expect(hold.headTint).toBe(0xe0435c)
     expect(hold.tailTint).toBe(0x4d8cff)
-    expect(hold.bodyTint).toBe(0xffffff)
+    expect(hold.bodyTint).toBe(0x8c3a6a)
     expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
   })
 }
@@ -377,8 +403,9 @@ for (const colouring of [false, true]) {
       close(s.alpha, 0.3 * layer, 1e-6, `t=${s.t.toFixed(1)} 的精灵不透明度`)
       if (layer > 0.01) {
         expect(s.visible, `t=${s.t.toFixed(1)} 层 alpha ${layer} 应当可见`).toBe(true)
-        // 高光颜色 = 头的颜色 Lighten(0.2)：关时头是白（仍白），开时头是 1/2 拍的红 0xe0435c → 0xff506e。
-        expect(s.tint, `t=${s.t.toFixed(1)} 高光色`).toBe(colouring ? 0xff506e : 0xffffff)
+        // 高光颜色 = 列的槽位色 Lighten(0.2)，不随时值着色变（官方 `ArgonHoldNoteHittingLayer` 绑的是 holdNote.AccentColour）：
+        // 列 0 是黄 0xe6bd37，各通道 × 1.2：230 → 255（夹住）、189 → 227、55 → 66，即 0xffe342；开时头的节拍色仍是 0xe0435c，高光不跟。
+        expect(s.tint, `t=${s.t.toFixed(1)} 高光色`).toBe(0xffe342)
         expect(s.headTint).toBe(colouring ? 0xe0435c : 0xffffff)
       }
     }
