@@ -188,6 +188,27 @@ async function seekPaused(page: Page, targetMs: number): Promise<void> {
   await waitForNextRenderFrame(page)
 }
 
+/**
+ * osu 的像素用例用：seek 之后再等跳过前奏按钮（`SkipOverlay`）淡完。
+ *
+ * seek 到第一个物件之前、跳过窗口之外时，按钮从 seek 之后的第一帧起按**真实时间**淡出（`skipOverlayModel.ts`：按钮 `SKIP_BUTTON_FADE_MS` 300 ms 线性
+ * × 整体 `SKIP_FADE_OUT_MS` 1000 ms OutExpo），而它的带子是整行宽、70% 高处 ±50 px 的黑色半透明底（`SKIP_BACKGROUND_ALPHA_IDLE` 0.2，`SkipOverlay.svelte` 的 `.skip-overlay` / `.shade`）。
+ * 本文件 osu 谱的第三排圈（osu y = 280 → 画布 y ≈ 0.7 × 高）正好压在这条带里：淡出没走完就截图，圈 8–11 的字形像素被压暗约 7%（实测 [0,186,0] 对期望 [0,200,0]，
+ * 容差 10 不够），而 `seekPaused` 的两次双 rAF 只是 4 帧（32 Hz 约 125 ms，60 Hz 约 67 ms），落在 OutExpo 的前 100 ms 内就会红——与帧率有关，不是渲染器的问题。
+ * 淡到不透明度 < 0.001 时带子的压暗 < 0.02%，再读像素。
+ */
+async function seekPausedSettled(page: Page, targetMs: number): Promise<void> {
+  await seekPaused(page, targetMs)
+  await page.waitForFunction(
+    () => {
+      const fade = document.querySelector('[data-testid="skip-fade"]')
+      return fade === null || Number(getComputedStyle(fade).opacity) < 0.001
+    },
+    undefined,
+    { timeout: 5000 },
+  )
+}
+
 interface StageBox {
   readonly width: number
   readonly height: number
@@ -289,7 +310,7 @@ test.describe('39e osu 命中圈数字', () => {
     await importSkinViaSettings(page, buildOsk(digitFiles('default')))
     await importOszAndStart(page, osuComboMap(3902))
     await pauseGameplay(page)
-    await seekPaused(page, 7950)
+    await seekPausedSettled(page, 7950)
     const { entries } = await readGlyphs(page)
     const circles = entries.filter((e) => e.mount === 'hitCircle').sort((a, b) => Number(a.key) - Number(b.key))
     expect(circles.length).toBe(13)
@@ -339,7 +360,7 @@ test.describe('39e osu 命中圈数字', () => {
     await importSkinViaSettings(page, buildOsk(digitFiles('default'), '[General]\nName: 39e overlap\n\n[Fonts]\nHitCircleOverlap: 12\n'))
     await importOszAndStart(page, osuComboMap(3903))
     await pauseGameplay(page)
-    await seekPaused(page, 7950)
+    await seekPausedSettled(page, 7950)
     const { entries } = await readGlyphs(page)
     const twelve = entries.filter((e) => e.mount === 'hitCircle').sort((a, b) => Number(a.key) - Number(b.key))[11]!
     expect(twelve.text).toBe('12')
@@ -662,7 +683,7 @@ test.describe('39e 视觉取图', () => {
     await gotoSongSelect(page)
     await importOszAndStart(page, osuComboMap(3921))
     await pauseGameplay(page)
-    await seekPaused(page, 7950)
+    await seekPausedSettled(page, 7950)
     await saveShot(page, 'osu-builtin-full.png')
     await saveShot(page, 'osu-builtin-crop.png', { x: 200, y: 100, width: 700, height: 420 })
   })
@@ -673,11 +694,11 @@ test.describe('39e 视觉取图', () => {
     await importSkinViaSettings(page, buildOsk(sevenSegmentFiles('default', [255, 255, 255], [40, 40, 40])))
     await importOszAndStart(page, osuComboMap(3922))
     await pauseGameplay(page)
-    await seekPaused(page, 7950)
+    await seekPausedSettled(page, 7950)
     await saveShot(page, 'osu-skin-full.png')
     await saveShot(page, 'osu-skin-crop.png', { x: 200, y: 100, width: 700, height: 420 })
     await page.setViewportSize({ width: 1024, height: 768 })
-    await seekPaused(page, 7950)
+    await seekPausedSettled(page, 7950)
     await saveShot(page, 'osu-skin-4x3-full.png')
   })
 
