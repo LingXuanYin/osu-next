@@ -176,6 +176,12 @@ test('isLastInCombo：banana shower 的最后一个 banana，后面还跟着新�
   assert.strictEqual(isLastInCombo(objects, 1), true)
 })
 
+test('isLastInCombo：39e（D378）连续两个香蕉雨共享 comboColourIndex（转盘永不开新连击），前一个雨的最后一个 banana 仍是 true（BananaShower.cs:14 恒 true，PostProcess 传给嵌套流末位）', () => {
+  const objects = [{ ...makeObj('banana', 2), indexInBeatmap: 0 }, { ...makeObj('banana', 2), indexInBeatmap: 0 }, { ...makeObj('banana', 2), indexInBeatmap: 1 }]
+  assert.strictEqual(isLastInCombo(objects, 0), false, '同一个雨的中间位置')
+  assert.strictEqual(isLastInCombo(objects, 1), true, '第一个雨的末位：下一个 banana 属于另一个顶层物件')
+})
+
 // ===========================================================================
 // shouldExplodeOnClear —— CatchJudgement.cs:18 + CatchBananaJudgement.cs:13
 // ===========================================================================
