@@ -1,6 +1,6 @@
 # 20j：mania 内置外观照 Argon（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：**39h**（同改 `src/modes/mania/ManiaPlayfieldRenderer.ts`，排在它并进集成分支之后）；与 **20b** B 段、**20h**（判定字）、**39k** 同改这个文件，开工前查谁还开着。
 **性质**：观感 parity。**起因**：DEBTS **D348**（2026-10-29 leader 审 20b 第一阶段时查出）。
@@ -204,3 +204,5 @@
 - 触屏、手柄（Q1）。
 
 承接 DEBTS：D348、D357、D397、D408
+
+- 2026-11-11 leader 关票：并入集成分支 `dd5315aa`。impl/20j <pruned>；并入后 leader npm run check 7109/7109（与 40 一起）；tests/20j-mania-argon.spec.ts 6/6（--gpu）；视觉三轮。纯模块先红（red-01..07）；渲染器切片与 e2e 接线后补写，判别力证据：新用例对 399408a9 源码 159 条红 51（red-08）。偏差：键区按下曲线按官方更正（70 ms 升到 1、按住 200 ms 后 500 ms 线性降到 0.8）；D397 Maximum 缩放对所有皮肤的竖屏单舞台生效，近方窗口黑边偏离官方；长条身几何与下方图标圆点位置为推断；光晕跨模式 import catch/catchGlow.ts；600×900 二倍像素下音符帽条有约 14 px 淡黄对角细线，原因未查清。内置判定线数字写死的回归 spec（20b-mania-scroll-settings、20h、22h4-mania-cover、39c-mania-skin、39d-default-skin-unaffected、39k 未导入皮肤用例）预计变红，交门禁修复轮。证据 lane-reports-2026-10-01/20j-evidence/segB/。
