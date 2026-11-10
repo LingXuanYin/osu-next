@@ -43,6 +43,10 @@ export interface ModeRenderer {
    *  （官方 `FinishTransforms(true)`：掉落直接到终点、物件层透明度直接到 0）；`null` 复原（清掉记下的旋转角与起点、物件层透明度回到 1、容器回恒等）。
    *  之后每次 `render()` 在物件自己的画面更新完之后套一次。osu、catch（1b-A2）、taiko（1b-B1）、mania（1b-B2）都已实现；不实现就是不掉落。 */
   setFailDrop?(state: { failStartTrackMs: number; terminal: boolean } | null): void
+  /** 可选（20b）：游玩中热键调滚动速度（官方 `DrawableScrollingRuleset.AdjustScrollSpeed`，`DrawableScrollingRuleset.cs:215-227`）。
+   *  只有允许玩家改滚动速度的模式实现（官方只有 mania：`DrawableTaikoRuleset.cs:44`、`DrawableCatchRuleset.cs:26` 关掉了）；不实现就是不响应。
+   *  `amount` 为 +1（提高）或 −1（降低）；实现把新值写回设置，是否允许此刻调（`AllowCriticalSettingsAdjustment`）由调用方判。 */
+  adjustScrollSpeed?(amount: 1 | -1): void
   /** 可选（39e）：HUD 现在显不显示（游玩屏的 `showHud`）。游玩屏每帧在 `render()` 之前调用，渲染器只在状态变化时有动作。
    *  catch 的接盘区连击数跟着它淡入淡出（官方 `CatchComboDisplay.cs:40-44`：`FadeTo(show ? 1 : 0, HUDOverlay.FADE_DURATION, HUDOverlay.FADE_EASING)`），
    *  淡入淡出的时间走传入的游戏时间 `trackTimeMs`（官方走游玩时钟）。不实现就是不跟。 */

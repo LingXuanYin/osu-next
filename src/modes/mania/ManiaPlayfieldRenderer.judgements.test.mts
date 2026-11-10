@@ -13,6 +13,8 @@ import { ManiaPlayfieldRenderer, type ManiaJudgementReading } from './ManiaPlayf
 import { HitResult } from '../../scoring/hitResult.ts'
 import { buildVisibilityConfig } from '../../mods/visibility.ts'
 import { installManiaStubs, withManiaSkin, createManiaRenderer, fakePng, settleTextures } from './maniaRendererTestKit.mts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
 
 const GS = 0.703125
 const CANVAS_W = 960
@@ -137,6 +139,7 @@ function setupStubs(t: TestContext, tokens: Readonly<Record<string, string>> = {
     },
   }
   t.after(() => {
+    resetSettingsStoreForTest() // 20b：方向读设置，用例里设成 up 的不能漏到下一条
     if (hadStyle) g.getComputedStyle = savedStyle
     else delete g.getComputedStyle
     if (hadFonts) doc.fonts = savedFonts
@@ -222,7 +225,7 @@ test('Argon Up：件的中心是判定线的镜像（150）再 +180（ArgonJudge
   const renderer = await createManiaRenderer(CANVAS_W, CANVAS_H)
   onCleanup(() => renderer.dispose())
   renderer.setJudgementRandomSource(sequenceRandom(Array.from({ length: 16 }, () => 0.5)))
-  renderer.setJudgementDirection('up')
+  setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
   const r = rulesetOf(TAP_COL0_AT_1000)
   pressPerfectAt1000(r)
   renderer.render(r, 1000)
@@ -241,7 +244,7 @@ test('Argon Miss：件缩放 1.6→1（100 ms In）；漂移 100 与转角 40 �
   r.advance(1400)
   const missProcessedMs = 1000 + r.hitWindowsMs.meh
   for (const direction of ['down', 'up'] as const) {
-    renderer.setJudgementDirection(direction)
+    setSetting(SETTINGS_SCHEMA.maniaScrollDirection, direction)
     const hitLine = direction === 'down' ? DOWN_HIT_LINE : UP_HIT_LINE
     for (const age of [0, 50, 400]) {
       renderer.render(r, missProcessedMs + age)
@@ -363,7 +366,7 @@ test('旧版皮肤：skin.ini 的 ScorePosition 300（×1.6 = 768 框架的 480�
   assert.equal(down.family, 'legacy')
   assert.ok(close(down.y, py(480)), `Down y=${down.y}，应为 480×GS=${py(480)}`)
   assert.ok(close(down.x, CENTRE_X_4K))
-  renderer.setJudgementDirection('up')
+  setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
   renderer.render(r, 1001)
   const up = readJudgements()[0]!
   assert.ok(close(up.y, py(288)), `Up y=${up.y}，应为 288×GS=${py(288)}`)
@@ -379,7 +382,7 @@ test('旧版皮肤：ScorePosition 200（×1.6 = 320）时 Down 的中心 y = 32
   pressPerfectAt1000(r)
   renderer.render(r, 1001) // 1 ms：旧版件 0 ms 时 alpha 为 0，不可见（见上一条）。
   assert.ok(close(readJudgements()[0]!.y, py(320)), `Down y 应为 320×GS=${py(320)}，实际 ${readJudgements()[0]!.y}`)
-  renderer.setJudgementDirection('up')
+  setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
   renderer.render(r, 1001)
   assert.ok(close(readJudgements()[0]!.y, py(448)), `Up y 应为 448×GS=${py(448)}，实际 ${readJudgements()[0]!.y}`)
 })

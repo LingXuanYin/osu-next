@@ -1,5 +1,5 @@
 // 20h 段 4：mania 判定字的端到端（票面「段 4」、设计笔记 notes-03 §5 的 E2E-1、E2E-3 至 E2E-6；
-// 另加颜色、同舞台连判两条）。E2E-2（方向）依赖 20b B 段，未做，见段 4 报告与 D410。
+// 另加颜色、同舞台连判两条）。E2E-2（方向）由 20b B 段补上（D410）：设置页切到上行，读判定字的 y 与 alpha。
 //
 // 真实入口：选歌页导入 `.osz` → 开局；导入皮肤走设置页（同 39h 的 `importSkinViaSettings`）。
 // 读数：`window.__owManiaJudgements()`（渲染器里的只读钩子，字段见 `ManiaJudgementReading`）。
@@ -10,7 +10,8 @@
 //
 // 期望值：本文件按 notes-03 §2 的算式独立手写一份（不 import 生产模块的公式）。
 // 几何：gameScale = min(W/1024, H/768)，W、H 是 `playfield-stage` 的 CSS 尺寸（同 22h4 的 `gameScale`）；
-// 判定线的画布 y 取 `__owManiaColumns` 的 `lineBottomY`，并校验它等于 H/2 + 234·gs（= gameOffsetY + 618·gs，618 = 768 − 150）。
+// 判定线的画布 y：Down 取 `__owManiaColumns` 的 `lineBottomY`，并校验它等于 H/2 + 234·gs（= gameOffsetY + 618·gs，618 = 768 − 150）；
+// Up（20b）取 `lineTopY`，校验等于 gameOffsetY + 150·gs。
 // 容差：alpha、scale、scale 类数值 1e-3（notes-03 §2 的约定）；画布坐标 0.05 px（浮点与取整误差远小于它）。
 
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
@@ -24,6 +25,7 @@ import { waitForStartClickable } from './helpers/skin39c-catch'
 import { buildSolidColorPng, decodePng } from './helpers/skin39c-mania'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { MANIA_KEY_CODES, buildOsz22h4, stageBox } from './helpers/visibility22h4'
+import { closeSettings, openSettings, setScrollDirection } from './helpers/maniaScroll20b'
 import { HitResult } from '../src/scoring/hitResult.ts'
 
 test.setTimeout(240_000)
@@ -166,6 +168,7 @@ interface ColumnLite {
   readonly x: number
   readonly width: number
   readonly lineBottomY: number
+  readonly lineTopY: number
 }
 
 async function readColumns(page: Page): Promise<ColumnLite[]> {
@@ -182,22 +185,24 @@ interface Geometry {
   readonly gs: number
   /** 画布高（CSS 像素，DPR 1 时即画布像素）。 */
   readonly H: number
-  /** 判定线的画布 y（`gameOffsetY + 618·gs`）。 */
-  readonly lineBottomY: number
+  /** 判定线的画布 y（Down：`gameOffsetY + 618·gs`；Up：`gameOffsetY + 150·gs`）。 */
+  readonly hitLineY: number
+  /** 上行（20b）：判定字的中心在判定线之下 180，不是之上。 */
+  readonly up: boolean
   /** 每个舞台中心的画布 x（由它的列推出）。 */
   readonly centreX: readonly number[]
 }
 
 /** 几何：`hitLineLogical` 给定时（内置皮肤，判定线 = 618）校验判定线的画布 y；旧版皮肤的判定线由皮肤定，件的位置不取它，传 null 跳过。 */
-async function geometryOf(page: Page, hitLineLogical: number | null = 618): Promise<Geometry> {
+async function geometryOf(page: Page, hitLineLogical: number | null = 618, direction: 'down' | 'up' = 'down'): Promise<Geometry> {
   const box = await stageBox(page)
   const gs = Math.min(box.width / 1024, box.height / 768)
   const cols = await readColumns(page)
-  const lineBottomY = cols[0]!.lineBottomY
+  const hitLineY = direction === 'up' ? cols[0]!.lineTopY : cols[0]!.lineBottomY
   if (hitLineLogical !== null) {
     // 判定线的画布 y = gameOffsetY + hitLine·gs，gameOffsetY = (H − 768·gs)/2（createLayout）。
     const expected = (box.height - 768 * gs) / 2 + hitLineLogical * gs
-    expect(Math.abs(lineBottomY - expected), `判定线的画布 y 应为 gameOffsetY + ${hitLineLogical}·gs（期望 ${expected}），实际 ${lineBottomY}`).toBeLessThan(0.05)
+    expect(Math.abs(hitLineY - expected), `判定线的画布 y 应为 gameOffsetY + ${hitLineLogical}·gs（期望 ${expected}），实际 ${hitLineY}`).toBeLessThan(0.05)
   }
   const centreX = [0, 1].map((s) => {
     const own = cols.filter((c) => c.stage === s)
@@ -206,7 +211,7 @@ async function geometryOf(page: Page, hitLineLogical: number | null = 618): Prom
     const right = Math.max(...own.map((c) => c.x + c.width))
     return (left + right) / 2
   })
-  return { gs, H: box.height, lineBottomY, centreX }
+  return { gs, H: box.height, hitLineY, up: direction === 'up', centreX }
 }
 
 interface JudgedEntry {
@@ -303,7 +308,7 @@ function expectArgonHit(j: JudgementReading, g: Geometry, centreX: number, rings
   expectClose(`${label} 件 scale`, j.scale, 1, 1e-3)
   expectClose(`${label} 转角`, j.rotationDeg, 0, 1e-3)
   expectClose(`${label} x`, j.x, centreX, 0.05)
-  expectClose(`${label} y@${t}`, j.y, g.lineBottomY - 180 * g.gs, 0.05)
+  expectClose(`${label} y@${t}`, j.y, g.hitLineY + (g.up ? 180 : -180) * g.gs, 0.05)
   expect.soft(j.rings.length, `${label} 环数`).toBe(rings)
 }
 
@@ -319,7 +324,8 @@ function expectArgonMiss(j: JudgementReading, g: Geometry, centreX: number, labe
   expectClose(`${label} 件 alpha@${t}`, j.alpha, 1 - t / 800, 1e-3)
   expectClose(`${label} 转角@${t}`, j.rotationDeg, 40 * inQuint(p), 1e-3)
   expectClose(`${label} x`, j.x, centreX, 0.05)
-  expectClose(`${label} y@${t}`, j.y, g.lineBottomY - 180 * g.gs + 100 * inQuint(p) * g.gs, 0.05)
+  // 漂移（+100·InQuint）不随方向翻转（官方 `ArgonJudgementPiece.cs:94`：`MoveToOffset(new Vector2(0, 100), 800, Easing.InQuint)` 不分方向），Up 时也是往屏幕下方。
+  expectClose(`${label} y@${t}`, j.y, g.hitLineY + (g.up ? 180 : -180) * g.gs + 100 * inQuint(p) * g.gs, 0.05)
   expect.soft(j.rings.length, `${label} 环数`).toBe(0)
 }
 
@@ -462,6 +468,47 @@ test('E2E-1 内置皮肤（Argon）：Perfect 与 Miss 的位置、件 alpha、�
   expect(await seekAndRead(page, missBase + 800), 'Miss 寿命 800 ms 到了，不应再有可见的判定').toEqual([])
 
   expect(errors, `E2E-1 用例有页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+test('E2E-2 上行（设置页切到上行）：Perfect 与 Miss 的位置（判定线 150 之下 180）、件 alpha、文字 scale 等于算式；Miss 的竖直漂移不随方向翻转', async ({ page }, testInfo) => {
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await openSettings(page)
+  await setScrollDirection(page, 'up')
+  await closeSettings(page)
+  await importOszAndStart(page, oszOf('fixture-20h-e2', 4, [{ column: 0, ms: NOTE_A }, { column: 1, ms: NOTE_B }]))
+  const g = await geometryOf(page, 150, 'up')
+  const perfectBase = await pressPerfectThenPause(page, testInfo)
+
+  for (const age of AGES) {
+    const list = await seekAndRead(page, perfectBase + age)
+    const j = ofStage(list, 0)
+    expect(j, `上行：判定后 ${age} ms 应当有 Perfect 读数`).not.toBeNull()
+    expect.soft(j!.text, `判定后 ${age} ms 的文字`).toBe('PERFECT')
+    expect.soft(Math.abs(j!.ageMs - age), `判定后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(1.5)
+    expectArgonHit(j!, g, g.centreX[0]!, 8, `上行 Perfect@${age}`)
+  }
+  expect(await seekAndRead(page, perfectBase + 800), 'Perfect 寿命 800 ms 到了，不应再有可见的判定').toEqual([])
+
+  const meh = (await hitWindowsOf(page)).meh
+  await seekPaused(page, NOTE_B + meh + 1)
+  const missed = (await judgedEntries(page)).find((e) => e.type === HitResult.Miss && Math.abs(e.processedMs - (NOTE_B + meh)) < 1e-6)
+  expect(missed, `被动 Miss 的处理时刻应当是 ${NOTE_B} + meh（${meh}）`).toBeDefined()
+  const missBase = missed!.visibleFromMs
+  for (const age of AGES) {
+    const list = await seekAndRead(page, missBase + age)
+    const j = ofStage(list, 0)
+    expect(j, `上行：Miss 后 ${age} ms 应当有读数`).not.toBeNull()
+    expect.soft(j!.text, `Miss 后 ${age} ms 的文字`).toBe('MISS')
+    expect.soft(Math.abs(j!.ageMs - age), `Miss 后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(1.5)
+    expectArgonMiss(j!, g, g.centreX[0]!, `上行 Miss@${age}`)
+  }
+  // 漂移不翻：+600 ms 时 y 比 +0 ms 时大（往屏幕下方），而不是小（拔线：漂移随方向翻转 → 这里红）。
+  const early = ofStage(await seekAndRead(page, missBase), 0)!
+  const late = ofStage(await seekAndRead(page, missBase + 600), 0)!
+  expect(late.y, '上行 Miss 的 y 随时间增大（屏幕下方）').toBeGreaterThan(early.y + 10)
+  expect(errors, `E2E-2 用例有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
 test('E2E-3a 导入皮肤（ScorePosition 300、默认名判定贴图）：中心 y = 480、帧按 50 ms 换帧、旧版件的 alpha 与子件 scale', async ({ page }, testInfo) => {
@@ -638,7 +685,7 @@ test('颜色：内置皮肤 Perfect 与 Good 的文字颜色读像素，等于�
 
   const g = await geometryOf(page)
   const centreX = g.centreX[0]!
-  const centreY = g.lineBottomY - 180 * g.gs
+  const centreY = g.hitLineY - 180 * g.gs
   // 先读 Good 再读 Perfect：读 Perfect 要倒带到它的时刻，倒带会撤销之后的按键（Good），所以从新到旧读。
   for (const [label, entry, rgb] of [
     ['Good', good!, goodRgb],
