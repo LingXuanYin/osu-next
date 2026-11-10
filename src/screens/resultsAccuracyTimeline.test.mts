@@ -287,7 +287,7 @@ test('数值淡入（46g 裁定 5）：分数 450 ms 直接显示；统计项从
   assert.equal(STAT_FADE_IN, 100)
   assert.equal(scoreOpacityAt(449), 0)
   assert.equal(scoreOpacityAt(450), 1)
-  // 统计项序号：0 准确率（450）、1 最大连击（650）、2 判定次数（850，官方 pp 的位置）、3 起为判定明细（1050、1250…）。
+  // 统计项序号：0 准确率（450）、1 最大连击（650）、2 空着（850，官方 pp 的位置，本仓不做 pp）、3 起为判定明细（1050、1250…）。
   assert.equal(statOpacityAt(0, 450), 0)
   assert.equal(statOpacityAt(0, 500), 0.5)
   assert.equal(statOpacityAt(0, 550), 1)

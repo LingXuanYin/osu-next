@@ -32,7 +32,7 @@ interface MapSpec {
   readonly objects: readonly string[]
 }
 
-/** HP 0：整局全漏接也不会失败。`StackLeniency: 0`：同一位置的多个圆圈不堆叠（密集夹具靠它）。 */
+/** HP 0：整局全漏接也不会失败（taiko 例外：它的血量从 0 往上攒，`taikoMap` 整局漏接会失败，见 `results46h.ts` 的说明）。`StackLeniency: 0`：同一位置的多个圆圈不堆叠（密集夹具靠它）。 */
 function mapText(s: MapSpec): string {
   const events = (s.breaks ?? []).map(([a, b]) => `2,${a},${b}`).join('\n')
   return `osu file format v14

@@ -72,6 +72,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'gameplay-beatmap',
       'gameplay-hud',
       'gameplay-mods',
+      'ruleset-taiko',
       'ruleset-mania',
       'audio-volume',
       'graphics-renderer',
@@ -85,7 +86,7 @@ test('结构不变量：每个条目的小节存在，每个小节的分区存�
   for (const it of SETTINGS_ITEMS) assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.id === it.subsection), it.id)
   for (const sub of SETTINGS_SUBSECTIONS) assert.ok(SETTINGS_SECTIONS.some((s) => s.id === sub.section), sub.id)
   for (const sec of SETTINGS_SECTIONS) assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id), sec.id)
-  assert.equal(SETTINGS_ITEMS.length, 23, '32d 2a 之后 20 个；20b 加 mania 三项（规则集 → osu!mania）')
+  assert.equal(SETTINGS_ITEMS.length, 25, '32d 2a 之后 20 个；20b 加 mania 三项（规则集 → osu!mania）；18b 的 taiko 两行（规则集 → osu!taiko）')
 })
 
 test('splitSearchTerms 只按空格切，丢掉空串（SearchContainer.cs:123）', () => {
@@ -270,4 +271,13 @@ test('settingsItemLabel：标记里取的文字就是索引里的可见文字；
   assert.throws(() => settingsItemLabel('no-such-item'))
   assert.equal(settingsSubsectionTitle('input-mouse'), '鼠标')
   assert.throws(() => settingsSubsectionTitle('no-such-subsection' as SettingsSubsectionId))
+})
+
+test('18b：taiko 命中动画两行在「规则集 → osu!taiko」，按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
+  const both = searchSettings('taiko')
+  assert.deepEqual(itemIds(both.itemVisible), ['taiko-hit-animations', 'taiko-rate-adjusted-hit-animation'])
+  assert.deepEqual(sectionIds(both.sectionVisible), ['ruleset'])
+  assert.deepEqual(SETTINGS_ITEMS.filter((it) => it.subsection === 'ruleset-taiko').map((it) => it.id), ['taiko-hit-animations', 'taiko-rate-adjusted-hit-animation'])
+  const rate = searchSettings('倍速')
+  assert.deepEqual(itemIds(rate.itemVisible), ['taiko-rate-adjusted-hit-animation'])
 })

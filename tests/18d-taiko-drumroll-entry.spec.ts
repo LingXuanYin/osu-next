@@ -236,19 +236,48 @@ const cy = (stage: Stage, py: number): number => py / stage.dpr - stage.top
 const pxAt = (d: Decoded, stage: Stage, x: number, y: number): Rgba => d.getPixel(sx(stage, x), sy(stage, y))
 
 /**
- * 「鼓卷色」：内置胶囊贴图是灰（hsl 0 0% 70%）、渲染器 tint 成 0xffb84d（橙）、alpha 约 0.45×0.9，叠在深蓝黑的轨道条（0x14141c）上，
- * 合成约 (84, 65, 39)：R 领先 B 与 G。轨道条本身 R ≤ B。判据只看通道领先，不依赖具体合成值。
+ * 「鼓卷色」：内置胶囊贴图是满白不透明（18b D240 视觉循环后）、渲染器 tint 成官方 idle 色 #eeaa00（官方 YellowDark，容器 alpha 恒 1），叠在深蓝黑的轨道条（0x14141c）上，
+ * 合成 (238, 170, 0)：R 领先 B 与 G。轨道条本身 R ≤ B。判据只看通道领先，不依赖具体合成值。
  */
 const isRollColour = (p: Rgba): boolean => p[0] > 60 && p[0] - p[2] > 25 && p[0] - p[1] > 10
-/** 导入皮肤主体（绿 0,255,0 × tint 0xffb84d × alpha 0.45 叠在轨道条上 ≈ (11, 94, 15)）：G 领先。 */
+/** 导入皮肤主体（绿 0,255,0 × tint #eeaa00，alpha 1，≈ (0, 170, 0)）：G 领先。 */
 const isBodyColour = (p: Rgba): boolean => p[1] > 60 && p[1] - p[0] > 40 && p[1] - p[2] > 40
-/** 导入皮肤尾盖（洋红 255,0,255 × tint × alpha 0.45 叠在轨道条上 ≈ (126, 11, 50)）：R、B 领先 G。 */
-const isTailColour = (p: Rgba): boolean => p[0] > 80 && p[0] - p[1] > 60 && p[2] - p[1] > 20
+/** 导入皮肤尾盖（洋红 255,0,255 × tint #eeaa00，alpha 1，≈ (238, 0, 0)）：R 远领先 G（与主体的绿、胶囊的 (238,170,0)（R−G 只有 68）都分得开）。 */
+const isTailColour = (p: Rgba): boolean => p[0] > 80 && p[0] - p[1] > 100
 
 /** 画布坐标 `y` 这一行、`x ∈ [x0, x1]` 里满足 `isColour` 的最长连续游程（画布坐标），没有则 null。 */
 function scanRow(d: Decoded, stage: Stage, y: number, x0: number, x1: number, isColour: (p: Rgba) => boolean): { start: number; end: number } | null {
   const run = scanHorizontalRun(d, sy(stage, y), Math.max(0, sx(stage, x0)), Math.min(d.width - 1, sx(stage, x1)), isColour)
   return run ? { start: cx(stage, run.start), end: cx(stage, run.end) } : null
+}
+
+/**
+ * 画布坐标 `y` 这一行、`x ∈ [x0, x1]` 里**第一个到最后一个**满足 `isColour` 的像素（画布坐标），中间被别的颜色隔开也算在内，没有则 null。
+ * 用在尾盖：18b（D240）之后鼓卷容器 alpha 恒为 1，叠在尾盖上的白色 tick 不再被半透明染成「勉强像尾盖色」，会把尾盖切成几段，最长段不再是整个尾盖。
+ */
+function scanRowSpan(d: Decoded, stage: Stage, y: number, x0: number, x1: number, isColour: (p: Rgba) => boolean): { start: number; end: number } | null {
+  const py = sy(stage, y)
+  let first = -1
+  let last = -1
+  for (let px = Math.max(0, sx(stage, x0)); px <= Math.min(d.width - 1, sx(stage, x1)); px++) {
+    if (!isColour(d.getPixel(px, py))) continue
+    if (first < 0) first = px
+    last = px
+  }
+  return first < 0 ? null : { start: cx(stage, first), end: cx(stage, last) }
+}
+
+/** 同 `scanRowSpan`，竖直方向。 */
+function scanColSpan(d: Decoded, stage: Stage, x: number, y0: number, y1: number, isColour: (p: Rgba) => boolean): { start: number; end: number } | null {
+  const px = sx(stage, x)
+  let first = -1
+  let last = -1
+  for (let py = Math.max(0, sy(stage, y0)); py <= Math.min(d.height - 1, sy(stage, y1)); py++) {
+    if (!isColour(d.getPixel(px, py))) continue
+    if (first < 0) first = py
+    last = py
+  }
+  return first < 0 ? null : { start: cy(stage, first), end: cy(stage, last) }
 }
 
 /** 画布坐标 `x` 这一列、`y ∈ [y0, y1]` 里满足 `isColour` 的最长连续游程（画布坐标），没有则 null。 */
@@ -593,13 +622,13 @@ test('18d（D226）：导入皮肤带 taiko-roll-end——尾盖出现在鼓卷�
   expect(bodyRow, '主体那一行应扫到主体色（绿）').not.toBeNull()
   rec.bodyRow = bodyRow
   // 尾盖：从尾心附近往右扫洋红；左缘 = 尾心，右缘 = 尾心 + H·ar。
-  const tailRow = scanRow(decoded, stage, centreY, tailX - 4, tailX + H * TAIL_ASPECT + 8, isTailColour)
+  const tailRow = scanRowSpan(decoded, stage, centreY, tailX - 4, tailX + H * TAIL_ASPECT + 8, isTailColour)
   expect(tailRow, `尾心 ${tailX} 往右应扫到尾盖色（洋红）——修前 taiko-roll-end 没人读，这里整段是轨道条`).not.toBeNull()
   rec.tailRow = tailRow
   expect(Math.abs(tailRow!.start - tailX), `像素：尾盖左缘 ${tailRow!.start}，应为 ${tailX}`).toBeLessThanOrEqual(PIXEL_TOL_PX)
   expect(Math.abs(tailRow!.end - (tailX + H * TAIL_ASPECT)), `像素：尾盖右缘 ${tailRow!.end}，应为 ${tailX + H * TAIL_ASPECT}`).toBeLessThanOrEqual(PIXEL_TOL_PX)
   // 尾盖竖直跨度 = H（贴图长宽比 0.5，Fit 后高 = 宽 / ar = H）。
-  const tailColumn = scanCol(decoded, stage, tailX + (H * TAIL_ASPECT) / 2, centreY - H, centreY + H, isTailColour)
+  const tailColumn = scanColSpan(decoded, stage, tailX + (H * TAIL_ASPECT) / 2, centreY - H, centreY + H, isTailColour)
   expect(tailColumn, '尾盖的竖直列应扫到尾盖色').not.toBeNull()
   rec.tailColumn = tailColumn
   expect(Math.abs(tailColumn!.start - (centreY - H / 2)), `尾盖上缘 ${tailColumn!.start}，应为 ${centreY - H / 2}`).toBeLessThanOrEqual(PIXEL_TOL_PX)

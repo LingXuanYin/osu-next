@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   computeBackgroundVisual,
+  selectBackgroundVisual,
   DEFAULT_BLUR_LEVEL,
   DEFAULT_DIM_LEVEL,
   LOADING_BLUR_AMOUNT,
@@ -94,4 +95,23 @@ test('videoShouldPlay：谱面时间还没追上视频起点（正 offset 或负
 test('videoShouldPlay：正常播放中——时钟在跑、目标时间已到、视频未播完——才播放', () => {
   assert.equal(videoShouldPlay(true, 5000, 0, false), true)
   assert.equal(videoShouldPlay(true, 1000, 1000, false), true) // 恰好追到起点（>= 0 取等）
+})
+
+test('选歌页压暗恒为 0.1，揭示与否都不变（SongSelect.cs:846）', () => {
+  assert.equal(selectBackgroundVisual({ blurEnabled: false, revealActive: false }).dimOpacity, 0.1)
+  assert.equal(selectBackgroundVisual({ blurEnabled: true, revealActive: true }).dimOpacity, 0.1)
+})
+
+test('选歌页模糊：开关打开且未揭示时为固定 20，不可调（SongSelect.cs:853）', () => {
+  assert.deepEqual(selectBackgroundVisual({ blurEnabled: true, revealActive: false }), { dimOpacity: 0.1, blurPx: 20 })
+})
+
+test('选歌页模糊：开关关闭时恒为 0', () => {
+  assert.deepEqual(selectBackgroundVisual({ blurEnabled: false, revealActive: false }), { dimOpacity: 0.1, blurPx: 0 })
+})
+
+test('选歌页模糊：揭示中清零（即便开关开着），松开后回到开关对应的值', () => {
+  assert.deepEqual(selectBackgroundVisual({ blurEnabled: true, revealActive: true }), { dimOpacity: 0.1, blurPx: 0 })
+  assert.deepEqual(selectBackgroundVisual({ blurEnabled: false, revealActive: true }), { dimOpacity: 0.1, blurPx: 0 })
+  assert.deepEqual(selectBackgroundVisual({ blurEnabled: true, revealActive: false }), { dimOpacity: 0.1, blurPx: 20 })
 })

@@ -18,15 +18,24 @@ export interface LoadOskFailure {
 
 export type LoadOskResult = LoadOskSuccess | LoadOskFailure
 
+/**
+ * 包里没有 `skin.ini` 条目时解码用的文本。官方 `Skin.cs:108-116`：找不到 `skin.ini` 时
+ * `LegacyVersion = LATEST_VERSION`、`IsLatestVersion = true`，版本取最新（2.7），不是 1.0。
+ * 这里借 `Version: latest` 的既有解析路径（`legacySkinDecoder.ts` 的 `handleGeneralLine`）得到同一结果，
+ * 不另定版本号常量。文件在、只是没写 `Version` 时官方是 1.0（`LegacySkinDecoder.cs:69-70`），那一条走空文本。
+ */
+const MISSING_SKIN_INI_VERSION_TEXT = '[General]\nVersion: latest\n'
+
+/** 返回包里 `skin.ini` 的文本；包里没有这个条目时返回 `null`，与"文件在、内容为空"区分开。 */
 function findSkinIniText(files: Map<string, Uint8Array>): string | null {
   for (const [path, bytes] of files) {
     if (path.toLowerCase().endsWith('skin.ini')) {
       try {
         return new TextDecoder('utf-8').decode(bytes)
       } catch {
-        // 非法 UTF-8——当作"没有 skin.ini"处理，继续用一份空文本解析出默认配置，
-        // 不因为一个文件解码失败就判定整个 .osk 导入失败。
-        return null
+        // 非 fatal 模式的 `TextDecoder` 对非法 UTF-8 只会替换成 U+FFFD、不抛，这里只是兜底。
+        // 文件确实在，所以按"在、内容为空"处理（版本 1.0），不能当成"没有 skin.ini"（版本最新）。
+        return ''
       }
     }
   }
@@ -36,8 +45,8 @@ function findSkinIniText(files: Map<string, Uint8Array>): string | null {
 /**
  * 解压并解析一份 `.osk`（本质是 zip）皮肤包。**永不抛出**——`unzipSync` 遇到损坏字节会抛错，
  * 这里整体包一层 try/catch，返回 `{ ok: false, error }` 而不是让调用方也必须记得包一层。
- * `skin.ini` 缺失时仍然成功（`parseSkinIni('')` 产出一份带默认值的配置，等价于官方"没有自定义
- * 配置"的皮肤），只有 zip 本身解不开才算失败。
+ * `skin.ini` 缺失时仍然成功（版本按官方取最新，见 `MISSING_SKIN_INI_VERSION_TEXT`），
+ * 只有 zip 本身解不开才算失败。
  */
 export function loadOsk(data: ArrayBuffer | Uint8Array): LoadOskResult {
   try {
@@ -46,7 +55,7 @@ export function loadOsk(data: ArrayBuffer | Uint8Array): LoadOskResult {
     const files = new Map<string, Uint8Array>(Object.entries(unzipped))
 
     const iniText = findSkinIniText(files)
-    const ini = parseSkinIni(iniText ?? '', { onWarning: () => {} })
+    const ini = parseSkinIni(iniText ?? MISSING_SKIN_INI_VERSION_TEXT, { onWarning: () => {} })
     const maniaConfigs = parseManiaSkinIni(iniText ?? '', { onWarning: () => {} })
     const comboColours = resolveUserSkinComboColours(ini)
 
