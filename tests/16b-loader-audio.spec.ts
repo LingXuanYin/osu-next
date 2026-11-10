@@ -160,7 +160,7 @@ test.describe('16b 过渡屏：进场扫频读数（真实时钟）', () => {
     await watchLoaderPhases(page)
     await expect.poll(async () => (await readSweepFilters(page)).low !== null, { timeout: 5_000 }).toBe(true)
 
-    expect(await sweepAttached(page), '进场时两个滤镜挂在 musicGain → masterGain 之间').toBe(true)
+    expect(await sweepAttached(page), '进场时两个滤镜挂在 musicGain → musicBusOut 之间').toBe(true)
     const first = await readSweepFilters(page)
     // 产品挂接时第一次给 `frequency.value` 赋的值（直接读 setter 的入参）：直通值，不是 BiquadFilterNode 缺省的 350。
     expect(first.low?.assignedHz, '低通挂接时显式设成直通值 22049').toBe(MAX_LOWPASS_CUTOFF)

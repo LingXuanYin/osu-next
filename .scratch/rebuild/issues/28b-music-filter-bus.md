@@ -1,6 +1,6 @@
 # 28b：音乐滤波总线：弹层压低 + 失败音效（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**16b**（它要建进出场扫频，会先在音乐总线上建出滤波节点；本票复用，避免两套）。
 **性质**：功能 parity（音频）+ 功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 340、379 从未开票，故事 338、377（音效部分）部分交付。
@@ -151,7 +151,7 @@
 
 ## 28b-2 第一阶段审查（2026-10-29，leader）
 
-实现方交了第一阶段，接受。提交为 `lane/28b-2` `253313b2`，证据在该工作树 `.tmp/28b-2/evidence/`，第二阶段收尾时入库。没开浏览器。
+实现方交了第一阶段，接受。提交为 `lane/28b-2` `82e6dcdf`，证据在该工作树 `.tmp/28b-2/evidence/`，第二阶段收尾时入库。没开浏览器。
 
 **leader 复核**
 - 直接：逐文件复跑 `musicBusWiring` 13/13、`AudioManager` 9/9、`jukebox` 84/84、`loaderSweep` 3/3。实现方报的检查链 4410 条全过。
@@ -177,7 +177,7 @@
 
 ## 28b-2 修复轮 1 审查（2026-10-29，leader）
 
-代码由 leader 按路径提交在 `lane/28b-2`（`20938c88`）。leader 读了 diff，单独重跑了单测：`songSelectNoResultsDuck.test.mts` 5/5、`musicBusWiring.test.mts` 15/15，`musicDuck.test.mts`、`AudioManager.test.mts` 退出 0。
+代码由 leader 按路径提交在 `lane/28b-2`（`e846b224`）。leader 读了 diff，单独重跑了单测：`songSelectNoResultsDuck.test.mts` 5/5、`musicBusWiring.test.mts` 15/15，`musicDuck.test.mts`、`AudioManager.test.mts` 退出 0。
 
 接受：
 - 16b 探针只认扫频那一对（`tests/helpers/loader16b.ts:449-465`）；
@@ -203,7 +203,7 @@
 
 ## 28b-2 修复轮 2 审查（2026-10-29，leader）
 
-代码由 leader 按路径提交在 `lane/28b-2`（`02ae5d55`）。leader 读了 diff，单独重跑 `songSelectNoResultsDuck.test.mts` 8/8；实现方的检查链末轮退出 0，单测 4420 条全过。
+代码由 leader 按路径提交在 `lane/28b-2`（`b40768b6`）。leader 读了 diff，单独重跑 `songSelectNoResultsDuck.test.mts` 8/8；实现方的检查链末轮退出 0，单测 4420 条全过。
 
 - **接受**：「占位显示中」= 不在加载中，且库是空的或可见项为 0（`src/screens/songSelectNoResultsDuck.ts`），从假变真的那一刻压一次。三个输入与 `list-loading`、`empty-library`、`no-search-results` 三个分支的条件一致（`SongSelect.svelte:3757-3790`）。拔线两根都红。
 - **接受**：16b 的冻结窗口改为在微任务里认出扫频那一对再开，与探针的 `pick` 共用一个判断（`tests/helpers/loader16b.ts:434-459`）。离线 harness 四种情形工作树版全过；HEAD 版在「压低先建」「只有压低」「扫频低通加缺省 Q 高通」三种情形下失败。浏览器里的时序留给第二阶段实跑。
@@ -222,3 +222,7 @@
   - 16b 冻结窗口在浏览器里的时序（修复轮 2 留下的）。
 - 每条一根拔线，加上回归。
 - 派发前 leader 用 `git worktree add .claude/worktrees/28b-2 lane/28b-2` 重建工作树，再把集成分支并进来。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `c691652c`。28b-2 交付：音乐总线 musicGain → 扫频链 → musicBusOut → duck → masterGain，确认框压低（低通 300 Hz、音量不变）、进选歌页 OutQuint 800 ms 渐回、无结果占位压低；先红 10/10（集成分支原样）→ 后绿 10/10（tests/28b-2-music-duck.spec.ts）；check 6534/6534。最终 tip 上 spec 未重跑（其后并入的 20b、32d 修复不碰音频），repeat-each 未跑，交门禁。

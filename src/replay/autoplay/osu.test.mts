@@ -92,3 +92,41 @@ test('osu! autoplay：带 1 次折返的滑条（跟随球需要沿路径折返�
   }
   assert.equal(ruleset.getScoreState().rank, ScoreRank.X)
 })
+
+// 25e：按键计数器在 autoplay 里按「注入的动作」数左右键，所以生成的按下帧要带动作。规则照官方 `OsuAutoGenerator`
+// （`pinned-b11b274d`，`:271-274` 的 `buttonIndex`、`:290` 的取键、`:306-320` 的「上一帧还按着就强制换手」）：
+// 默认左键（primary）；与上一次抬键的间隔小于 `MIN_FRAME_SEPARATION_FOR_ALTERNATING`（266 ms，`:24`）就逐个换手；还按着同一个键时换到另一个键。
+function downActions(frames: ReturnType<typeof generateOsuAutoplayFrames>): Array<[number, unknown]> {
+  return frames.filter((f) => (f.action as { kind: string }).kind === 'down').map((f) => [f.timeMs, (f.action as { action?: unknown }).action])
+}
+
+test('osu! autoplay：按下帧带动作——默认左键，间隔不足 266 ms 逐个换手，隔得远了回到左键', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap(['256,192,1000,1,0,0:0:0:0:', '256,192,1100,1,0,0:0:0:0:', '256,192,1200,1,0,0:0:0:0:', '256,192,3000,1,0,0:0:0:0:'].join('\n')))
+  assert.deepEqual(downActions(generateOsuAutoplayFrames(ruleset)), [
+    [1000, 'primary'],
+    [1100, 'secondary'],
+    [1200, 'primary'],
+    [3000, 'primary'],
+  ])
+})
+
+test('osu! autoplay：滑条还按着左键时，落在它里面的圆圈换右键', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap(['100,100,5000,2,0,L|300:100,1,200', '256,192,5300,1,0,0:0:0:0:'].join('\n')))
+  assert.deepEqual(downActions(generateOsuAutoplayFrames(ruleset)), [
+    [5000, 'primary'],
+    [5300, 'secondary'],
+  ])
+})
+
+test('osu! autoplay：带动作的帧不改判定——交替换手的一串圆圈加一个滑条照样全是 Great、rank X', () => {
+  const beatmap = osuBeatmap(['256,192,1000,1,0,0:0:0:0:', '256,192,1100,1,0,0:0:0:0:', '256,192,1200,1,0,0:0:0:0:', '100,100,3000,2,0,L|300:100,1,200'].join('\n'))
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const frames = generateOsuAutoplayFrames(ruleset)
+  new ReplayPlayer(frames, attachPlaybackPatch(ruleset).originalApplyInput).advanceTo(ruleset, ruleset.sliderStates[0]!.endTime + 100)
+  const state = ruleset.getScoreState()
+  assert.equal(state.judgedCount, state.totalCount)
+  assert.equal(state.rank, ScoreRank.X)
+})

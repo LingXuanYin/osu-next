@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { actualTimeRangeMs, adjustScrollSpeed, normaliseScrollSpeed, targetTimeRangeMs } from './scrollSpeed.ts'
+import { actualTimeRangeMs, adjustScrollSpeed, normaliseScrollSpeed, scrollSpeedLabel, targetTimeRangeMs } from './scrollSpeed.ts'
 
 // 期望值一律写成字面量。手算过程写在每条注释里，不 import 被测模块的常数来算期望。
 // 分母 643.2 = 768 − (480 − 402) × 1.6，即官方 DEFAULT_HIT_POSITION 的 124.8 对应的 768 − 124.8
@@ -126,4 +126,16 @@ test('热键：8 加 1 → 9', () => {
 
 test('热键：8.3 加 1 → 9.3（落值后）', () => {
   assert.equal(adjustScrollSpeed(8.3, 1), 9.3)
+})
+
+// 20b B 段：滑块与提示条的标签（官方 `RulesetSettingsStrings.ScrollSpeedTooltip((int)ComputeScrollTime(speed), speed)`，英文 "{0}ms (speed {1:N1})"，
+// `ManiaSettingsSubsection.cs:44`、`ManiaRulesetConfigManager.cs:50`）。毫秒是 (int) 截断，不是四舍五入。
+test('标签：速度 8 → 1435ms（11485 / 8 = 1435.625，截断）、速度 8.0', () => {
+  assert.equal(scrollSpeedLabel(8), '1435ms（速度 8.0）')
+})
+
+test('标签：速度 40 → 287ms（287.125）、速度 1 → 11485ms；7.3 → 1573ms（11485 / 7.3 = 1573.28…）', () => {
+  assert.equal(scrollSpeedLabel(40), '287ms（速度 40.0）')
+  assert.equal(scrollSpeedLabel(1), '11485ms（速度 1.0）')
+  assert.equal(scrollSpeedLabel(7.3), '1573ms（速度 7.3）')
 })

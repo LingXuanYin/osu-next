@@ -11,9 +11,11 @@ import {
   focusFadeValueAt,
   FOCUS_LOST_FADE_MS,
   FOCUS_GAIN_FADE_MS,
+  isOutputMuted,
+  setOutputMuted,
 } from './audioSettingsBridge.ts'
 import { audioManager } from './AudioManager.ts'
-import { setSetting } from '../settings/store.ts'
+import { getSetting, setSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 
 // `document`/`window` 在 node --test 下不存在——`audioSettingsBridge.ts` 已经用
@@ -92,4 +94,61 @@ test('detach 后设置变更不再转发（订阅已解除）', () => {
   setSetting(SETTINGS_SCHEMA.volumeMusic, 0.99)
   assert.notEqual(audioManager.volumes.music, 0.99, 'detach 之后不应该再响应设置变更')
   setSetting(SETTINGS_SCHEMA.volumeMusic, SETTINGS_SCHEMA.volumeMusic.default)
+})
+
+// 38f 第二阶段（审查裁定 3）：静音是输出端的乘 0，不动存储里的 `volumeMaster`。官方 `MasterVolumeMeter.cs:32-38`：
+// `IsMuted` 为真时给 `AudioManager` 挂一个值为 0 的 Volume 调整、为假时摘掉；音量设置本身不变，也不持久化。
+test('computeEffectiveMaster：静音时目标值恒为 0，不论设置值与焦点', () => {
+  assert.equal(computeEffectiveMaster(0.6, 0.25, true, true), 0)
+  assert.equal(computeEffectiveMaster(0.6, 0.25, false, true), 0)
+  assert.equal(computeEffectiveMaster(0.6, 0.25, true, false), 0.6)
+})
+
+test('静音：输出端主增益变 0，存储里的 volumeMaster 不变；取消静音回到设置值', () => {
+  setSetting(SETTINGS_SCHEMA.volumeMaster, 0.7)
+  const handle = startAudioSettingsBridge()
+  try {
+    assert.equal(audioManager.volumes.master, 0.7)
+    setOutputMuted(true)
+    assert.equal(isOutputMuted(), true)
+    assert.equal(audioManager.volumes.master, 0, '静音：输出端为 0')
+    assert.equal(getSetting(SETTINGS_SCHEMA.volumeMaster), 0.7, '存储里的 volumeMaster 不变')
+    setOutputMuted(false)
+    assert.equal(audioManager.volumes.master, 0.7, '取消静音：还原')
+  } finally {
+    setOutputMuted(false)
+    handle.detach()
+    setSetting(SETTINGS_SCHEMA.volumeMaster, SETTINGS_SCHEMA.volumeMaster.default)
+  }
+})
+
+test('静音期间改 volumeMaster：输出仍是 0，取消静音后是新值（官方静音调整与音量值互不相干）', () => {
+  setSetting(SETTINGS_SCHEMA.volumeMaster, 0.7)
+  const handle = startAudioSettingsBridge()
+  try {
+    setOutputMuted(true)
+    setSetting(SETTINGS_SCHEMA.volumeMaster, 0.4)
+    assert.equal(audioManager.volumes.master, 0)
+    setOutputMuted(false)
+    assert.equal(audioManager.volumes.master, 0.4)
+  } finally {
+    setOutputMuted(false)
+    handle.detach()
+    setSetting(SETTINGS_SCHEMA.volumeMaster, SETTINGS_SCHEMA.volumeMaster.default)
+  }
+})
+
+test('静音开着时新启动的桥一上来就是静音（模块级的运行时状态，不随桥实例）；detach 后不再响应静音切换', () => {
+  setSetting(SETTINGS_SCHEMA.volumeMaster, 0.7)
+  setOutputMuted(true)
+  const handle = startAudioSettingsBridge()
+  try {
+    assert.equal(audioManager.volumes.master, 0)
+  } finally {
+    handle.detach()
+  }
+  audioManager.setVolumes({ master: 0.33 })
+  setOutputMuted(false)
+  assert.equal(audioManager.volumes.master, 0.33, 'detach 之后切换静音不再改输出')
+  setSetting(SETTINGS_SCHEMA.volumeMaster, SETTINGS_SCHEMA.volumeMaster.default)
 })

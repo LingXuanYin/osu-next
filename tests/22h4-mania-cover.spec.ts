@@ -11,7 +11,8 @@
 //   * 几何读钩子 `__owVisibility().cover`（遮罩精灵的真实 y 与纵向缩放换算出的渐变上 / 下边、实心边）；预测用 `helpers/visibility22h4.ts` 与本文件自己的公式，
 //     不 import 产品里的计算函数；`hitPosition` 不写死：由钩子的 `scrollTopPx + scrollLengthPx`（判定线）按官方 1024×768 缩放反推；
 //   * 音符位置（钩子 `objects[].y`）按判定线与滚动长度换算成「距判定线占路径的比例」，用来把遮罩区与音符的真实位置对上；
-//     夹具把 4 个音符放在路径的 0.05 / 0.10 / 0.80 / 0.90（`S − t = 75 / 150 / 1200 / 1350`，默认滚动窗口 1500 ms），读数用钩子量到的比例、不用这几个名义值；
+//     夹具把 4 个音符放在距判定线 `S − t = 75 / 150 / 1200 / 1350` ms 处；默认滚动窗口 20b 起读设置（速度 8，判定线位置 150）：11485 / 8 × 618 / 643.2 = 1379.378 ms，
+//     所以名义占路径 0.054 / 0.109 / 0.870 / 0.979（20b 之前窗口写死 1500 ms，是 0.05 / 0.10 / 0.80 / 0.90）；读数用钩子量到的比例、不用这几个名义值；
 //     量到的比例与名义值差 > 0.01 时前提不成立，报出来而不是照名义值断言；
 //   * 像素（E3b）：对 WebGL 默认帧缓冲 `readPixels`，不含 DOM HUD。音符中心点的颜色对「同一行、另一列（那一列此刻在这一行没有音符）」的颜色：
 //     完全被遮住的音符应与参照一致（逐通道和 ≤ 12），完全在遮罩外的音符应与参照明显不同（逐通道和 ≥ 60）；渐变段内的音符不断言。
@@ -106,12 +107,15 @@ function tapAt(snap: VisibilitySnapshot, column: number, time: number) {
   return snap.objects.find((o) => o.kind === 'tap' && o.column === column && o.time === time)
 }
 
+/** 默认滚动窗口（20b 起读设置）：速度 8 → 11485 / 8，乘 (768 − 判定线位置 150) / (768 − 124.8) = 618 / 643.2（官方 `DrawableManiaRuleset.cs:168-176`、`:183`），手算写死。 */
+const DEFAULT_WINDOW_MS = (11485 / 8) * (618 / 643.2)
+
 interface PlacedNote {
   readonly column: number
   readonly time: number
   readonly x: number
   readonly y: number
-  /** 夹具名义值（`(S − t) / 1500`），只用来核对前提。 */
+  /** 夹具名义值（`(S − t) / 默认滚动窗口`），只用来核对前提。 */
   readonly nominal: number
 }
 
@@ -133,7 +137,7 @@ async function readPlacement(page: Page, stage: Stage, kind: Kind, bad: string[]
   for (const [column, off] of MANIA.placement) {
     const o = tapAt(snap, column, MANIA.placementReadMs + off)
     if (!o) bad.push(`前提不成立：t=${snap.trackTimeMs} 时 列 ${column} 的音符（S=${MANIA.placementReadMs + off}）不在钩子里`)
-    else placed.push({ column, time: o.time, x: o.x, y: o.y, nominal: off / 1500 })
+    else placed.push({ column, time: o.time, x: o.x, y: o.y, nominal: off / DEFAULT_WINDOW_MS })
   }
   if (placed.length !== MANIA.placement.length) return
   const filled = checkCover(bad, kind, `t=${MANIA.placementReadMs}（combo 0）`, snap, stage, 0, false)
@@ -143,7 +147,7 @@ async function readPlacement(page: Page, stage: Stage, kind: Kind, bad: string[]
   const hitLinePx = cover.scrollTopPx + L
   const rOf = (p: PlacedNote): number => (hitLinePx - p.y) / L
   for (const p of placed) {
-    if (Math.abs(rOf(p) - p.nominal) > 0.01) bad.push(`前提不成立：列 ${p.column} 的音符距判定线应占路径 ${p.nominal}（S−t 与 1500 ms 窗口），钩子量到 ${rOf(p)}；夹具与滚动窗口不再对应，像素断言不可信`)
+    if (Math.abs(rOf(p) - p.nominal) > 0.01) bad.push(`前提不成立：列 ${p.column} 的音符距判定线应占路径 ${p.nominal}（S−t 与 ${DEFAULT_WINDOW_MS.toFixed(1)} ms 窗口），钩子量到 ${rOf(p)}；夹具与滚动窗口不再对应，像素断言不可信`)
   }
 
   // 像素：音符中心点 vs 同一行、另一列的颜色。
