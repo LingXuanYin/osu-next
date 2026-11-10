@@ -28,6 +28,10 @@ import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAbout, applyFailDropAtCe
 import { installFailDropHook, readFailDropContainer, type FailDropContainerReading, type FailDropObjectReading, type FailDropSnapshot } from '../shared/failDropHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
 import { OsuFlashlightDimPicker, OsuFlashlightFollower, osuFlashlightCentreCanvas, osuFlashlightElapsedFrameMs, osuFlashlightSliderDim } from './osuFlashlight.ts'
+import { loadLegacyFontKit, type LegacyFontKit } from '../../skin/legacyFontKit.ts'
+import { LegacyGlyphRow } from '../../skin/legacyGlyphRow.ts'
+import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import { installLegacyGlyphHook, type LegacyGlyphReading, type LegacyGlyphSnapshot } from '../../skin/legacyGlyphHook.ts'
 import { osuSliderTickEntranceAlpha, osuSliderTickPreemptMs } from './osuHdTick.ts'
 import {
   ARGON_CIRCLE_SIZE,
@@ -153,7 +157,10 @@ interface CircleVisualBase {
   /** 17b S2a 摇晃：approach 与圈体放在这一层里，摇晃只改它的 `position.x`（物件容器的位置留给失败掉落）。 */
   readonly shakeBox: Container
   readonly approach: Sprite
+  /** 内置外观的命中圈数字（画布文字）。皮肤带命中圈数字字体时不显示（`glyphRow` 接管）。 */
   readonly number: Text
+  /** 39e：皮肤自带的命中圈数字字形行；只在皮肤带命中圈数字字体时有（`create()` 里按皮肤链判定一次），内置外观路径上整个渲染器都没有它。 */
+  readonly glyphRow: LegacyGlyphRow | null
 }
 
 interface LegacyCircleVisual extends CircleVisualBase {
@@ -247,6 +254,9 @@ const TICK_RADIUS_CANVAS_BASE = 8 // 官方 DEFAULT_TICK_SIZE=16 直径，这里
 const ARGON_FOLLOW_POINT_WIDTH_OSU = 12
 const ARGON_FOLLOW_POINT_HEIGHT_OSU = 8
 
+/** 命中圈皮肤字形的整体缩放：stable 对命中圈字体一律乘 0.8（`OsuLegacySkinTransformer.cs:259` `hitcircle_text_scale`）。单字显示上限 320 = 256 / 0.8 见 `legacyFontMaxDisplaySize`。 */
+const HITCIRCLE_TEXT_SCALE = 0.8
+
 export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 17b S2a：所有 Pixi 节点经这一个工厂建（按种类计数，供 `__owOsuFeedbackStats` 钩子与节点单测用）。 */
@@ -262,6 +272,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly objectsLayer: Container
   /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。 */
   private readonly optionalTextures: Map<string, Texture | null>
+  /** 39e：皮肤自带的命中圈数字字体（`create()` 里装一次）；没有哪一层提供时为 null，画内置数字。 */
+  private readonly hitCircleFont: LegacyFontKit | null
   /** 圆的池：导入皮肤那一路（legacy）与内置那一路（argon）各一个，取出时按当时的皮肤选。 */
   private readonly freePool: LegacyCircleVisual[] = []
   private readonly argonFreePool: ArgonCircleVisual[] = []
@@ -336,18 +348,21 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly removeFeedbackStatsHook: () => void
   /** 17b S3：`window.__owOsuFeedback` 读数钩子的卸载函数（`dispose()` 调）。 */
   private readonly removeFeedbackHook: () => void
+  private readonly removeLegacyGlyphHook: () => void
 
   private constructor(
     stage: Container,
     initialWidth: number,
     initialHeight: number,
     optionalTextures: Map<string, Texture | null>,
+    hitCircleFont: LegacyFontKit | null,
     visibility: VisibilityConfig = NO_VISIBILITY,
     feedback?: OsuFeedbackOptions,
   ) {
     this.stage = stage
     this.transform = createOsuPlayfieldTransform(initialWidth, initialHeight)
     this.optionalTextures = optionalTextures
+    this.hitCircleFont = hitCircleFont
     this.visibility = visibility
     this.followLayer = this.nodes.container()
     this.followLayer.label = 'osu-follow-points'
@@ -375,14 +390,15 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
     this.removeFeedbackStatsHook = installOsuFeedbackStatsHook(() => this.feedbackStatsSnapshot())
     this.removeFeedbackHook = installOsuFeedbackHook(() => this.feedbackSnapshot())
+    this.removeLegacyGlyphHook = installLegacyGlyphHook(() => this.legacyGlyphSnapshot())
   }
 
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
    *  await 这一步，不在渲染帧里现加载纹理。 */
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions, feedback?: OsuFeedbackOptions): Promise<OsuPlayfieldRenderer> {
     await Promise.all([
-      // 46d 2b（D249）：命中圈数字（1–9）是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。
-      loadCanvasTextFonts('123456789'),
+      // 46d 2b（D249）：命中圈数字是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。39e：连击内序号不回绕，会出现多位数，含 0。
+      loadCanvasTextFonts('0123456789'),
       getSkinTexture('hitcircle'),
       getSkinTexture('hitcircleoverlay'),
       getSkinTexture('approachcircle'),
@@ -406,7 +422,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         optionalTextures.set(name, await tryLoadOptionalTexture(name))
       }),
     )
-    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, options?.visibility, feedback)
+    // 39e：皮肤带命中圈数字字体（`{HitCirclePrefix}-0` 存在，逐层判断的官方 HasFont）时装字形表；整套缺 `-0` 时为 null，画内置数字（已知偏离，见 `ComposedSkin.providesLegacyFont`）。
+    const hitCircleFont = await loadLegacyFontKit(currentSkin, 'hitCircle', { loadTexture: loadImageTexture })
+    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, hitCircleFont, options?.visibility, feedback)
   }
 
   /** 画布尺寸变化时调用——重新构造 `PlayfieldTransform`（唯一换算点，见该文件头注释），
@@ -454,7 +472,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         this.assigned.set(c.index, visual)
         const tint = rgbToPixiTint(currentSkin.getComboColour(c.comboIndex))
         visual.approach.tint = tint
-        visual.number.text = String((c.index % 9) + 1) // 简化：不按连击组重排编号，见类头注释
+        // 39e（D375）：数字 = 连击内序号 + 1（`LegacyMainCirclePiece.cs:151`），同一连击从 1 数起、超过 9 不回绕；内置外观与皮肤字形两条路径同一个数。
+        const numberText = String(c.indexInCurrentCombo + 1)
+        visual.number.text = numberText
+        visual.glyphRow?.setText(numberText)
         if (visual.kind === 'legacy') {
           visual.body.tint = tint
         } else {
@@ -1222,6 +1243,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.overlay.width = overlaySize.width
     visual.overlay.height = overlaySize.height
     visual.number.style.fontSize = diameterCanvasPx * 0.4
+    if (visual.glyphRow) {
+      // 39e：皮肤字形整体乘 0.8（`OsuLegacySkinTransformer.cs:259`，stable 对命中圈字体一律乘 0.8），再乘圈身缩放（父层的 CS 缩放 = 半径 / OBJECT_RADIUS）与画布缩放；
+      // 字形行自己只给局部尺寸（单字上限 320 在装字形表时已裁，乘 0.8 后 256 = 2 倍圈直径）。
+      visual.glyphRow.container.scale.set(HITCIRCLE_TEXT_SCALE * (c.radius / OBJECT_RADIUS) * transform.scale)
+      visual.number.visible = false
+    }
 
     // 22h-2：HD。圆圈（含滑条头）的 alpha 已含 0.4P 淡入（`osuHdCircleAlpha`）；`only_fade_approach_circles` 时只保留淡入、不淡出
     // （`OsuModHidden.cs:87-88`，淡入时长仍被改成 0.4P，`:45-46`）。首个物件（第一个非转盘物件，`circles[0]`，滑条时就是它的头）在
@@ -1244,6 +1271,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.body.alpha = bodyAlpha
       visual.overlay.alpha = bodyAlpha
       visual.number.alpha = bodyAlpha
+      if (visual.glyphRow) visual.glyphRow.container.alpha = bodyAlpha
 
       if (hd && osuHdHidesApproachCircle(increasedVisibility)) {
         visual.approach.visible = false
@@ -1265,12 +1293,14 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         visual.body.alpha = missAlpha
         visual.overlay.alpha = missAlpha
         visual.number.alpha = missAlpha
+        if (visual.glyphRow) visual.glyphRow.container.alpha = missAlpha
       } else {
         const fadeOutProgress = clamp01((trackTimeMs - c.time) / FADE_OUT_MS)
         const judgedAlpha = (1 - fadeOutProgress) * hdBodyAlpha
         visual.body.alpha = judgedAlpha
         visual.overlay.alpha = judgedAlpha
         visual.number.alpha = judgedAlpha
+        if (visual.glyphRow) visual.glyphRow.container.alpha = judgedAlpha
         const popScale = 1 + 0.08 * fadeOutProgress
         visual.body.width = bodySize.width * popScale
         visual.body.height = bodySize.height * popScale
@@ -1370,6 +1400,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const numberFontSize = 52 * unit
     if (v.number.style.fontSize !== numberFontSize) v.number.style.fontSize = numberFontSize
     v.number.position.set(0, -2 * unit)
+    if (v.glyphRow) {
+      // 39e：皮肤带命中圈数字字体时字形行取代内置数字（缩放同 `updateVisual`；alpha 同内置数字，命中后 75 ms 淡出）。
+      v.glyphRow.container.alpha = st ? st.numberAlpha : 1
+      v.glyphRow.container.scale.set(HITCIRCLE_TEXT_SCALE * (c.radius / OBJECT_RADIUS) * transform.scale)
+      v.number.visible = false
+    }
 
     // 闪光：加色，命中后 150 ms 淡入（`:214-229`）；发光图的画布 218（圆 64 + 发光 76.8 两侧）。
     const flashAlpha = st ? st.flashAlpha : 0
@@ -1433,12 +1469,22 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       s.anchor.set(0.5)
     }
     shakeBox.addChild(approach, body, overlay, number)
+    // 39e：皮肤字形行紧跟在内置数字之后（同一层级位置）；皮肤没带命中圈数字字体时不建它（`hitCircleFont` 为 null），圈的结构与 39e 之前相同。
+    const glyphRow = this.createHitCircleGlyphRow(shakeBox)
     container.addChild(shakeBox)
     this.objectsLayer.addChild(container)
-    return { kind: 'legacy', container, shakeBox, approach, body, overlay, number }
+    return { kind: 'legacy', container, shakeBox, approach, body, overlay, number, glyphRow }
   }
 
-  /** 内置命中圈的节点结构：`container > shakeBox > [approach, piece > [outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]]`（层序见 `ArgonCircleVisual`）。 */
+  /** 39e：命中圈数字的皮肤字形行（皮肤没带字体时为 null）。命中圈数字不定宽（只有分数、准确率定宽，`LegacySpriteText` 的 FixedWidth 由调用方给）。 */
+  private createHitCircleGlyphRow(parent: Container): LegacyGlyphRow | null {
+    if (!this.hitCircleFont) return null
+    const glyphRow = new LegacyGlyphRow(this.hitCircleFont, false)
+    parent.addChild(glyphRow.container)
+    return glyphRow
+  }
+
+  /** 内置命中圈的节点结构：`container > shakeBox > [approach, piece > [outerFill, outerGradient, inner, kiai, number, (glyphRow), flash, border, borderFade]]`（层序见 `ArgonCircleVisual`）。 */
   private createArgonCircle(): ArgonCircleVisual {
     const container = this.nodes.container()
     const shakeBox = this.nodes.container()
@@ -1455,11 +1501,14 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     for (const s of [approach, outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]) s.anchor.set(0.5)
     kiai.blendMode = 'add' // `KiaiFlash.cs:21` Blending = Additive
     flash.blendMode = 'add' // `ArgonMainCirclePiece.cs:250` FlashPiece Blending = Additive
-    piece.addChild(outerFill, outerGradient, inner, kiai, number, flash, border, borderFade)
+    piece.addChild(outerFill, outerGradient, inner, kiai, number)
+    // 39e：皮肤带命中圈数字字体时，字形行取代内置数字（同一层级位置，闪光与边框仍在它之上）。
+    const glyphRow = this.createHitCircleGlyphRow(piece)
+    piece.addChild(flash, border, borderFade)
     shakeBox.addChild(approach, piece)
     container.addChild(shakeBox)
     this.objectsLayer.addChild(container)
-    return { kind: 'argon', container, shakeBox, approach, number, piece, outerFill, outerGradient, inner, kiai, flash, border, borderFade, accent: 0xffffff }
+    return { kind: 'argon', container, shakeBox, approach, number, glyphRow, piece, outerFill, outerGradient, inner, kiai, flash, border, borderFade, accent: 0xffffff }
   }
 
   private release(visual: CircleVisual): void {
@@ -1471,6 +1520,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.approach.alpha = 1
     visual.approach.visible = true
     visual.number.alpha = 1
+    if (visual.glyphRow) visual.glyphRow.container.alpha = 1
     visual.shakeBox.position.x = 0 // 17b S2a：回池时摇晃复原成 0（同下面的掉落复原，不清纹理）。
     if (visual.kind === 'legacy') {
       visual.body.alpha = 1
@@ -1588,6 +1638,24 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.recordFailPivot(key, centre.x, centre.y)
   }
 
+  /** 测试钩子 `window.__owLegacyGlyphs()` 的读数（见 `skin/legacyGlyphHook.ts`）：每个在场的圈一条，读自真实的 Pixi 对象（字形行的精灵，或内置外观的 Text）。 */
+  private legacyGlyphSnapshot(): LegacyGlyphSnapshot {
+    const entries: LegacyGlyphReading[] = []
+    for (const c of this.lastRuleset?.circleStates ?? []) {
+      const v = this.assigned.get(c.index)
+      if (!v) continue
+      const key = String(c.index)
+      if (v.glyphRow) {
+        const r = v.glyphRow.read()
+        entries.push({ mount: 'hitCircle', key, kind: 'glyphs', text: r.text, alpha: r.alpha, scale: r.scale, glyphs: r.glyphs, bounds: r.bounds })
+      } else {
+        // 内置外观的包围盒要让画布文字量一次字（`Text.getBounds()`），读数只要文字本身，不量。
+        entries.push({ mount: 'hitCircle', key, kind: 'builtin', text: v.number.text, alpha: v.number.alpha, scale: v.number.scale.x, glyphs: [], bounds: null })
+      }
+    }
+    return { mode: 'osu', entries }
+  }
+
   /** 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；Pixi 读数读真实容器，回池的物件只有记录。 */
   private failDropSnapshot(): FailDropSnapshot {
     const book = this.failBook
@@ -1662,6 +1730,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.overlay.destroy()
       visual.approach.destroy()
       visual.number.destroy()
+      visual.glyphRow?.destroy() // 只销毁字形精灵，不销毁共享的字形纹理
     }
     // 17b S2b：内置那一路的圈，同样先子后父逐个销毁。
     while (this.argonFreePool.length > 0) {
@@ -1727,6 +1796,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.removeFailDropHook()
     this.removeFeedbackStatsHook()
     this.removeFeedbackHook()
+    this.removeLegacyGlyphHook()
     this.flField?.dispose()
     this.followLayer.destroy({ children: false })
     this.judgementBelow.destroy({ children: false })

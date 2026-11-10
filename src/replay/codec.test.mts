@@ -3,6 +3,13 @@ import assert from 'node:assert/strict'
 import { encodeReplay, decodeReplay } from './codec.ts'
 import type { Replay } from './types.ts'
 import { REPLAY_FORMAT_VERSION } from './types.ts'
+import {
+  defaultModSettings,
+  deserializeSelectedModSettings,
+  serializeSelectedModSettings,
+  settingsOfSelected,
+  withSelectedModSetting,
+} from '../mods/modSettings.ts'
 
 function sampleReplay(): Replay {
   return {
@@ -87,4 +94,70 @@ test('序列化文本里不出现任何键位/物理键标识符——"改键后
   for (const forbiddenKey of ['keyCode', 'code', 'physicalKey', 'binding']) {
     assert.ok(!text.includes(forbiddenKey), `序列化文本不应包含 "${forbiddenKey}"`)
   }
+})
+
+function sampleWithSettings(): Replay {
+  return {
+    formatVersion: REPLAY_FORMAT_VERSION,
+    mode: 'osu',
+    mods: ['DT', 'AC'],
+    modSettings: { DT: { speed_change: 1.25 }, AC: { accuracy_judge_mode: 1 } },
+    frames: [{ timeMs: 100, action: { kind: 'down', x: 1, y: 2, timeMs: 100 } }],
+  }
+}
+
+test('格式 2 带设置值：往返逐字段相等', () => {
+  const original = sampleWithSettings()
+  assert.deepEqual(decodeReplay(encodeReplay(original)), original)
+})
+
+test('格式 2 不带设置值：往返后不出现 modSettings 键（缺省 = 全部取默认）', () => {
+  const decoded = decodeReplay(encodeReplay(sampleReplay()))
+  assert.ok(!('modSettings' in decoded))
+  assert.deepEqual(decoded, sampleReplay())
+})
+
+test('重放携带：原局设置值 → 线上形状 → 编码 → 解码 → 还原，逐 mod 等于原局的值', () => {
+  const selected = withSelectedModSetting('osu', withSelectedModSetting('osu', {}, 'DT', 'speed_change', 1.25), 'AC', 'accuracy_judge_mode', 'standard')
+  const replay: Replay = {
+    formatVersion: REPLAY_FORMAT_VERSION,
+    mode: 'osu',
+    mods: ['DT', 'AC'],
+    modSettings: serializeSelectedModSettings('osu', ['DT', 'AC'], selected),
+    frames: [],
+  }
+  const restored = deserializeSelectedModSettings('osu', decodeReplay(encodeReplay(replay)).modSettings)
+  for (const acronym of ['DT', 'AC']) {
+    assert.deepEqual(settingsOfSelected('osu', restored, acronym), settingsOfSelected('osu', selected, acronym), acronym)
+  }
+  assert.equal(settingsOfSelected('osu', restored, 'DT').speed_change, 1.25)
+})
+
+test('格式 1（只有字符串数组的旧回放）照旧能解码，设置取默认', () => {
+  const decoded = decodeReplay(JSON.stringify({ formatVersion: 1, mode: 'osu', mods: ['DT', 'AC'], frames: [] }))
+  assert.equal(decoded.formatVersion, 1)
+  assert.deepEqual(decoded.mods, ['DT', 'AC'])
+  const restored = deserializeSelectedModSettings('osu', decoded.modSettings)
+  assert.deepEqual(settingsOfSelected('osu', restored, 'DT'), defaultModSettings('osu', 'DT'))
+  assert.deepEqual(settingsOfSelected('osu', restored, 'AC'), defaultModSettings('osu', 'AC'))
+})
+
+test('格式 1 带 modSettings 的文件被拒绝（格式 1 没有这个字段，出现说明文件被改过）', () => {
+  const text = JSON.stringify({ formatVersion: 1, mode: 'osu', mods: [], modSettings: { DT: { speed_change: 1.25 } }, frames: [] })
+  assert.throws(() => decodeReplay(text), /modSettings/)
+})
+
+test('格式 2 的 modSettings 形状不对（值是字符串）被拒绝', () => {
+  const text = JSON.stringify({ formatVersion: REPLAY_FORMAT_VERSION, mode: 'osu', mods: ['DT'], modSettings: { DT: { speed_change: 'fast' } }, frames: [] })
+  assert.throws(() => decodeReplay(text), /modSettings/)
+})
+
+test('encodeReplay 拒绝格式 1 带 modSettings（写出去解码会被拒绝，所以不让它产生）', () => {
+  const bad: Replay = { ...sampleWithSettings(), formatVersion: 1 }
+  assert.throws(() => encodeReplay(bad), /modSettings/)
+})
+
+test('encodeReplay 拒绝 modSettings 里的非有限数（与 frames 同一道防线）', () => {
+  const bad: Replay = { ...sampleWithSettings(), modSettings: { DT: { speed_change: Number.NaN } } }
+  assert.throws(() => encodeReplay(bad), /有限数/)
 })

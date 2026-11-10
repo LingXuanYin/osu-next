@@ -213,3 +213,14 @@ test('applyModsToDifficulty / applyModsToHitObjects：没有 HR/EZ 时原样返�
   assert.equal(applyModsToHitObjects('osu', bm.hitObjects, ['EZ']), bm.hitObjects, 'EZ 不动物件')
   assert.equal(applyModsToHitObjects('taiko', bm.hitObjects, ['HR']), bm.hitObjects, '只有 osu! 的 HR 翻转')
 })
+
+// 22k：IN 清空休息段（官方 `ManiaModInvert.ApplyToBeatmap`，`ManiaModInvert.cs:76`，转谱之后的 `IApplicableAfterBeatmapConversion`）。
+// Gameplay 的 HUD 显隐、HD / CO / FI 的休息段、非游玩时段都读烤过 mods 的谱面里的 breaks，所以清空要落在这一份上。
+test('22k：mania 带 IN 时烤出的谱面没有休息段，其余情形保留；不改原谱', () => {
+  const bm = { ...beatmapFor('mania', 5, 4, 6, 7), breaks: [{ startTime: 2000, endTime: 5000 }] }
+  assert.deepEqual(applyModsToBeatmap(bm, ['IN']).breaks, [], 'mania + IN')
+  assert.equal(bm.breaks.length, 1, '原谱不被改')
+  for (const mods of [[], ['HO'], ['NR'], ['CS'], ['HR']]) assert.equal(applyModsToBeatmap(bm, mods).breaks, bm.breaks, `mania + ${mods.join()}`)
+  const osu = { ...beatmapFor('osu', 5, 4, 6, 7), breaks: [{ startTime: 2000, endTime: 5000 }] }
+  assert.equal(applyModsToBeatmap(osu, ['IN']).breaks, osu.breaks, '别的模式没有 IN，不动')
+})

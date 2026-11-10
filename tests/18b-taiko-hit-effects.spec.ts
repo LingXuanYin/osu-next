@@ -582,7 +582,7 @@ async function closeSettings(page: Page): Promise<void> {
   await expect(page.getByTestId('settings-screen')).toHaveCount(0)
 }
 
-test('18b（裁定 1、段 C）T2：设置抽屉里两行（游玩体验分区、能搜到），关掉命中动画——随倍速那行置灰；命中的音符立即消失、不弹跳、不进代理层、不飞出小音符', async ({ page }) => {
+test('18b（裁定 1、段 C）T2：设置抽屉里两行（规则集分区、能搜到），关掉命中动画——随倍速那行置灰；命中的音符立即消失、不弹跳、不进代理层、不飞出小音符', async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
@@ -590,7 +590,8 @@ test('18b（裁定 1、段 C）T2：设置抽屉里两行（游玩体验分区�
   await openSettings(page)
   const hitToggle = page.getByTestId('settings-taiko-hit-animations-toggle')
   const rateToggle = page.getByTestId('settings-taiko-rate-adjusted-hit-animation-toggle')
-  await expect(page.getByTestId('settings-section-gameplay').locator(hitToggle), '命中动画行在「游玩体验」分区里').toBeVisible()
+  // 原值 → 新值（32d 2b 并入后）：设置页分区与小节照官方重排，两行从「游玩体验」分区（`settings-section-gameplay`）挪到官方放它们的规则集分区（`settings-section-ruleset`，`RulesetSection.cs` + `TaikoSettingsSubsection.cs`）。
+  await expect(page.getByTestId('settings-section-ruleset').locator(hitToggle), '命中动画行在「规则集 > osu!taiko」里').toBeVisible()
   await expect(hitToggle).toBeChecked()
   await expect(rateToggle).toBeChecked()
   await expect(rateToggle).toBeEnabled()

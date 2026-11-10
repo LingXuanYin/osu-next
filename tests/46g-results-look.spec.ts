@@ -8,7 +8,7 @@
 //
 // 按时刻读数：`window.__owResultsClock` 是手动时钟（`installResultsClock`），结算页挂载时它是 0。`freezeResultsAt(page, t)` 把它推到
 // 挂载后 t 毫秒并等三帧；然后在**同一次 `page.evaluate`** 里读 `data-elapsed` 与各层的计算样式。先断言 `data-elapsed` 就是定格的那一刻，
-// 再拿每一层与纯函数的期望值比残差。终态（t ≥ TIMELINE_END，或减弱动效）两处的 `data-elapsed` 都是 "Infinity"。
+// 再拿每一层与纯函数的期望值比残差。终态（t ≥ TIMELINE_END）两处的 `data-elapsed` 都是 "Infinity"。
 //
 // 期望值全部由 `src/screens/resultsAccuracyTimeline.ts`、`resultsHistogram.ts`、`scoreProcessor.ts`、`resultsRank.ts` 导出的纯函数算出，这里不重抄常数。
 // 只有徽章的几何（盒子半宽半高、环比圈多出的半径）是组件自己的，写在下面 `BADGE_*` 旁边并注明出处。
@@ -29,7 +29,7 @@
 //   · 正中桶为空（裁定 3）：40 个圆都晚按 40 ms（都是 Great），偏差 40 落进 +40 那一桶，正中那一桶没有计数，它的空点是白色（官方 `HitEventTimingDistributionGraph.cs:268`）。
 //
 // 没写的：「autoplay 进结算不播时间线，第一帧就是终态」。产品里没有开 autoplay 的入口（D211），`App.svelte` 的 `playTimeline: false` 没有端到端入口，
-// 见 D296（归 22g）。这里用 `prefers-reduced-motion: reduce` 的第一帧终态代替（裁定 5：不播或减弱动效时直接是终态）。
+// 见 D296（归 22g）。46j 撤掉了 reduce 分支之后，这条没有替代的端到端覆盖，仍记在 D296 名下。
 //
 // 滚动条：`::-webkit-scrollbar*` 的计算样式。⚠️ 未在本机验证：第二阶段先确认 Chromium 对伪元素的 `getComputedStyle` 有返回值。
 // Playwright 的 headless 带 `--hide-scrollbars`，那只影响绘制；它不影响样式读数，这是推断，未实测。
@@ -40,6 +40,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { playCirclesPreciselyUntilTimedIn, waitForGameplayPlaying, type PreciseActionTarget } from './helpers/gameplayReady'
 import { nextFrames, openLibraryWith, startFromSelect, type OszFile } from './helpers/loader16b'
+import { readBothPreferences } from './helpers/reducedMotion46j'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
@@ -272,6 +273,16 @@ interface SceneRaw {
       segments: { result: string | null; count: number; heightPx: number; bottomPx: number; colour: string; radius: string }[]
     }[]
   } | null
+}
+
+/** 准确率环的拍点光晕（`.rank-glow`）的 filter 读数：只看同一次运行里随时间变没变，见 46j 的那条用例。 */
+async function sampleGlowFilters(page: Page): Promise<string[]> {
+  const out: string[] = []
+  for (let i = 0; i < 8; i++) {
+    out.push(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="results-rank-glow"]') as HTMLElement).filter))
+    await page.waitForTimeout(150)
+  }
+  return out
 }
 
 async function readScene(page: Page): Promise<SceneRaw> {
@@ -852,21 +863,42 @@ test('catch 一局：分级圈各段的分界按 catch 的截断（CATCH_ACCURAC
   expect(errors).toEqual([])
 })
 
-test('减弱动效（reduce）下第一帧就是终态：圈、字母、统计与直方图都不播（autoplay 那条见 D296）', async ({ page }, testInfo) => {
-  test.setTimeout(180_000)
-  const errors = collectPageErrors(page)
-  // 「不播时间线的入口」（autoplay 局）产品里没有入口，见 D296；这里走 prefers-reduced-motion，它也让两处时钟读 Infinity。
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await playOsuRound(page, testInfo, OSZ_REDUCED, PLAN_X)
-  const ctx = await contextOf(page)
-  const first = await readScene(page)
-  expectSceneAt(first, X_INPUT, TIMELINE_END, '减弱动效', ctx)
-  expectStatsAt(first, TIMELINE_END, '减弱动效')
-  const bars = expectedBarsFrom(first)
-  const varNames = [...new Set(bars.flat().map((seg) => seg.colourVar))]
-  const colours = coloursByVar(varNames, await resolveColours(page, varNames.map((v) => `var(${v})`)))
-  expectHistogramAt(first, bars, TIMELINE_END, colours, '减弱动效')
-  expect(errors).toEqual([])
+test('减弱动效（reduce）下与 no-preference 同一时刻读数相等：结算页不因系统偏好跳到终态（46j 裁定 (3)）', async ({ browser }, testInfo) => {
+  // 46j 撤掉了 reduce 分支：原先这里断言 reduce 下第一帧就是终态。现在两种偏好各自逐时刻对照纯函数（直方图的期望由本局的 DOM 数据还原，同其它 46g 用例），
+  // 数据无关的读数（圈、字母、统计与判定明细的不透明度）再跨两次运行相等。
+  // 直方图不做跨运行相等：每局是真实点击，单个圆的判定偏差落进哪一根柱子，每次运行都可能不同（46j 第四次绿跑：一个圆挪了一根柱）。
+  // 准确率环的拍点光晕不归手动时钟管（节拍原点是挂载时刻的真实 performance.now()），所以它只看同一次运行里随时间变没变。
+  test.setTimeout(300_000)
+  const times = [300, 1100, 1950, TIMELINE_END] as const
+  const { reduce, noPreference } = await readBothPreferences(browser, testInfo, async (page, reducedMotion) => {
+    await playOsuRound(page, testInfo, OSZ_REDUCED, PLAN_X)
+    const scenes: SceneRaw[] = []
+    for (const t of times) {
+      await freezeResultsAt(page, t)
+      scenes.push(await readScene(page))
+    }
+    const where = `减弱动效（${reducedMotion}）`
+    const ctx = await contextOf(page)
+    const terminal = scenes[scenes.length - 1]
+    if (terminal === undefined) throw new Error('没有终态读数')
+    const bars = expectedBarsFrom(terminal)
+    const varNames = [...new Set(bars.flat().map((seg) => seg.colourVar))]
+    const colours = coloursByVar(varNames, await resolveColours(page, varNames.map((v) => `var(${v})`)))
+    times.forEach((t, k) => {
+      const s = scenes[k]
+      if (s === undefined) throw new Error(`第 ${k} 个时刻没有读数`)
+      expectSceneAt(s, X_INPUT, t, where, ctx)
+      expectStatsAt(s, t, where)
+      expectHistogramAt(s, bars, t, colours, where)
+    })
+    return { scenes, glow: await sampleGlowFilters(page) }
+  })
+  const withoutHistogram = (scenes: SceneRaw[]): SceneRaw[] => scenes.map((s) => ({ ...s, histogram: null }))
+  expect(withoutHistogram(reduce.scenes), '圈、字母与统计的不透明度（数据无关的读数）应与 no-preference 相等').toEqual(withoutHistogram(noPreference.scenes))
+  for (const run of [reduce, noPreference]) {
+    expect(run.scenes[0]?.circleElapsed, '第一帧不是终态（终态的 data-elapsed 是 Infinity）').not.toBe('Infinity')
+    expect(new Set(run.glow).size, '准确率环的拍点光晕应随时间变化（否则两边都静止也会相等）').toBeGreaterThan(1)
+  }
 })
 
 // 正中桶为空（修复轮 B 审查裁定 3）：40 个圆都晚按 40 ms（都判 Great）。偏差 40 落进 +40 那一桶，正中（偏差 0）那一桶没有计数。

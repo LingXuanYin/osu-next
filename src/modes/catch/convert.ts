@@ -24,6 +24,7 @@ import type { Beatmap, HitObject, HitSample } from '../../beatmap/types.ts'
 import type { HitSamplePlayback } from '../types.ts'
 import { applyHardRockOffset, type HardRockOffsetState } from '../../mods/catchHardRockOffset.ts'
 import { computeSliderGeometry, positionAtProgress, type SliderGeometry } from '../../beatmap/sliderPath.ts'
+import { computeComboInformation } from '../../beatmap/comboInformation.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { LegacyDrainObject } from '../../scoring/healthProcessor.ts'
 import { LegacyRandom } from './legacyRandom.ts'
@@ -548,8 +549,10 @@ function convertCatchInternal(
   // 求值出来的路径终点、时间用滑条**起点**而不是终点）。BananaShower 分支完全不碰它们。
   let hrState: HardRockOffsetState = { lastPosition: null, lastStartTime: 0 }
 
-  let comboColourIndex = -1
-  let previousWasBananaShower = false
+  // 39e（D378）：连击色序号取官方 `CatchHitObject.UpdateComboInformation`（`CatchHitObject.cs:158-182`）的 `ComboIndexWithOffsets`，
+  // 与 osu 共用同一个函数（`beatmap/comboInformation.ts`）：香蕉雨永不开新连击、它之后的第一个物件强制新连击、第一个物件按 `ComboOffset + 1` 计。
+  // 官方对 `HitObjects.OfType<CatchHitObject>()` 逐个算，本仓的顶层物件序号 `indexInBeatmap` 就是同一个下标。
+  const comboInformation = computeComboInformation(beatmap.hitObjects.filter((ho) => ho.kind !== 'maniaHold'))
   // 39c 修复轮 2：官方 `CatchBeatmapProcessor.PostProcess` 的 `index`——从 0 起，每个顶层
   // `CatchHitObject`（circle/slider/spinner，下面 `continue` 掉的 maniaHold 除外）递增一次，
   // 与 newCombo 无关。见 `CatchGameplayObject.indexInBeatmap` 头注释。
@@ -560,11 +563,7 @@ function convertCatchInternal(
     if (ho.kind === 'maniaHold') continue // catch 谱面不应出现，防御性跳过。
     indexInBeatmap++
 
-    // `CatchBeatmapProcessor.PreProcess`：任何物件后紧跟的第一个非香蕉雨物件强制 newCombo=true
-    // （官方注释："ensures that both the first hitobject and the first hitobject after a banana
-    // shower start a new combo"）——第一个物件同理（comboColourIndex === -1 时视作强制新组）。
-    const forcedNewCombo = comboColourIndex === -1 || previousWasBananaShower
-    if (ho.newCombo || forcedNewCombo) comboColourIndex += 1 + ho.comboColourSkip
+    const comboColourIndex = comboInformation[indexInBeatmap]!.comboIndexWithOffsets
 
     // 39c 修复轮 2：这个顶层物件即将 push 进 `objects` 的区间起点——处理完（switch 分支结束）后，
     // 统一给 `[pushStart, objects.length)` 这一段装配真实的 `indexInBeatmap`/`kiai`（上面各
@@ -585,7 +584,6 @@ function convertCatchInternal(
       }
       onTopLevelFruit?.(hitObjectIndex, objects[objects.length - 1]!.x)
       legacyDrainObjects.push(drain)
-      previousWasBananaShower = false
     } else if (ho.kind === 'slider') {
       // 官方在 JuiceStream 分支**无条件**（不看 HardRockOffsets）覆写这两个游标，
       // 并且刻意保留了两处 stable 的 bug（源码里就标着 "Todo: BUG!!"）：
@@ -601,12 +599,10 @@ function convertCatchInternal(
       const { objects: nested, drain } = convertSlider(beatmap, ho, comboColourIndex, rng)
       objects.push(...nested)
       legacyDrainObjects.push(drain)
-      previousWasBananaShower = false
     } else if (ho.kind === 'spinner') {
       const { objects: nested, drain } = convertSpinner(ho, comboColourIndex, rng)
       objects.push(...nested)
       legacyDrainObjects.push(drain)
-      previousWasBananaShower = true
     }
 
     // 39c 修复轮 2：统一装配这个顶层物件产出的全部对象（见 `pushStart` 定义处注释）——

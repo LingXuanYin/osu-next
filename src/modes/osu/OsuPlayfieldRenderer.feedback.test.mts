@@ -523,6 +523,9 @@ function circleDiameter(canvasScale: number): number {
 }
 
 /** 皮肤给的连击色（{ r, g, b }）→ Pixi 的 0xRRGGBB tint。 */
+/** 第一个物件的连击色序号：官方 `ComboIndexWithOffsets` 从 1 起（首个物件算一次新连击，`beatmap/comboInformation.ts:36-45`、`OsuHitObject.cs:196-202`）。 */
+const FIRST_OBJECT_COMBO_COLOUR_INDEX = 1
+
 function rgbOf(c: { r: number; g: number; b: number }): number {
   return (c.r << 16) | (c.g << 8) | c.b
 }
@@ -653,7 +656,7 @@ test('Argon 命中圈：命中后 0、12.5、80、150、200、400、800 ms 各�
   const s = transform.scale
   const D = circleDiameter(s)
   const unit = D / 128
-  const accent = rgbOf(currentSkin.getComboColour(0))
+  const accent = rgbOf(currentSkin.getComboColour(FIRST_OBJECT_COMBO_COLOUR_INDEX))
   ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 })
   const c = ruleset.circleStates[0]!
   assert.equal(c.judgedAtMs, 1000, '前置：按在 1000 ms 判成命中')
@@ -817,7 +820,7 @@ test('kiai 光：拍前 80 ms、拍点、拍后各读一次（加色、峰值 0.
   const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
   const s = transform.scale
   const D = circleDiameter(s)
-  const accent = rgbOf(currentSkin.getComboColour(0))
+  const accent = rgbOf(currentSkin.getComboColour(FIRST_OBJECT_COMBO_COLOUR_INDEX))
   const layer = layerNamed(stage, 'osu-objects')
   const target = transform.toCanvas(256, 192)
   const kiaiAt = (tMs: number): Sprite => {
@@ -1098,7 +1101,7 @@ test('滑条尾（导入皮肤，有 hitcircle）：圆与 overlay 照旧画（s
   assert.equal(getSkinTextureScale('hitcircle'), 1, '前置：hitcircle 来自导入皮肤')
   const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
   const D = circleDiameter(transform.scale)
-  const accent = rgbOf(currentSkin.getComboColour(0))
+  const accent = rgbOf(currentSkin.getComboColour(FIRST_OBJECT_COMBO_COLOUR_INDEX))
   const s = ruleset.sliderStates[0]!
   const tail = s.nested.find((n) => n.kind === 'tail')!
 
@@ -1182,7 +1185,7 @@ test('跟随圈（内置，Argon）：按下 / tick 脉冲 / 松开各时刻的�
   tick.result = HitResult.LargeTickHit
   tick.judgedAtMs = tick.time
   assert.ok(tick.time > 1400 && tick.time + 240 < 1800, `前置：tick 在 ${tick.time}`)
-  const accent = rgbOf(currentSkin.getComboColour(0))
+  const accent = rgbOf(currentSkin.getComboColour(FIRST_OBJECT_COMBO_COLOUR_INDEX))
 
   // 手算（官方 `ArgonFollowCircle.cs`，OutQuint(p) = 1 − (1 − p)^5，OutQuint(0.25) = 0.7626953，OutQuint(0.5) = 0.96875）：
   //   按下（alpha ≈ 0 → 先瞬时 ScaleTo(1)）：scale 1 → 2.4、alpha 0 → 1，300 ms：dt 0：(1, 0)；dt 75：(1 + 1.4 × 0.7626953 = 2.0677734, 0.7626953)；dt ≥ 300：(2.4, 1)。

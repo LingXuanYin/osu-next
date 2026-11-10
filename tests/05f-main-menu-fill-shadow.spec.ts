@@ -27,6 +27,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { decodePng } from './helpers/pngTools'
+import { readBothPreferences, readMenuHover } from './helpers/reducedMotion46j'
 import { applyEasing } from '../src/storyboard/easing.ts'
 
 /** `src/storyboard/easing.ts` 的数组下标，逐字对应 osu-framework `Easing`：25 = OutElastic，1 = Out（OutQuad 形）。 */
@@ -528,23 +529,12 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     expect(errors).toEqual([])
   })
 
-  test('U12 减少动效：悬停时宽度直接到 240，图标不动（不弹跳、不摆）', async ({ page }) => {
-    // 拔线：MainMenuButton.svelte 的 motionAllowed() 判断删掉（reduce 下照样走段）→ 应红。
-    const errors = collectPageErrors(page)
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await enterMenu(page)
-    await expandMenu(page)
-
-    const rec = await record(page, 'settings', 500, () => page.getByTestId('menu-button-settings').hover({ force: true }))
-    expect(rec.enterT, '悬停事件应被页面捕获').not.toBeNull()
-    for (const f of rec.frames.filter((f) => f.t >= rec.enterT! + 2 * FRAME_MS)) {
-      expect(Math.abs(f.w - HOVER_WIDTH), `减少动效时宽度应直接是 240，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
-    }
-    for (const f of rec.frames) {
-      expect(Math.abs(f.iY), `减少动效时图标不应上移，t=${f.t.toFixed(0)} ms`).toBeLessThanOrEqual(0.01)
-      expect(Math.abs(f.rot), `减少动效时图标不应旋转，t=${f.t.toFixed(0)} ms`).toBeLessThanOrEqual(0.01)
-    }
-    expect(errors).toEqual([])
+  test('U12 减少动效：系统偏好为 reduce 时，悬停放大、图标弹跳与 logo 拍点照常播（与 no-preference 同一时刻读数相等）', async ({ browser }, testInfo) => {
+    // 46j 撤掉了按减少动效偏好退回静态的分支（决策地图 Q8 裁定 (3)）：这里不再断言「reduce 下直接到 240、不弹跳」，改成两种偏好读数相等。
+    test.setTimeout(180_000)
+    const { reduce, noPreference } = await readBothPreferences(browser, testInfo, readMenuHover)
+    expect(reduce, '悬停放大、图标与 logo 拍点的读数应与 no-preference 相等').toEqual(noPreference)
+    expect(new Set(noPreference.map((f) => f.w)).size, 'no-preference 下宽度应在动（否则两边都静止也会相等）').toBeGreaterThan(2)
   })
 
   test('U14 整体透明度：收起为 0、展开落定为 1；收起时 500 ms 线性淡出（官方 FadeOut(500)），展开 500/6 ms 线性淡入', async ({ page }) => {
