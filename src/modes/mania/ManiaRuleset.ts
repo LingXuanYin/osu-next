@@ -46,6 +46,7 @@ import type { Beatmap, HitSample } from '../../beatmap/types.ts'
 import { createMostValidObjectState, resetMostValidObjectState, resolveMostValidPiece, type MostValidObjectState, type MostValidPieceCandidate } from '../../audio/mostValidObject.ts'
 import { effectiveTotalColumnsFromCircleSize, totalColumnsFromCircleSize, maniaStageSplit, type ManiaStageSplit } from './columns.ts'
 import { toColumnObjects, type ColumnObject } from './columnObjects.ts'
+import { applyManiaConversionMods, toPlayableHitObjects } from './holdConversionMods.ts'
 import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindowsMs } from './hitWindows.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
@@ -156,6 +157,11 @@ export class ManiaRuleset implements ModeRuleset {
   /** 转谱与游玩用的总列数：经 `effectiveTotalColumnsFromCircleSize`，与难度、满连击、选歌页是同一个函数。 */
   private totalColumns = 4
 
+  /** 22k：Constant Speed 开着。纯显示：渲染器据此给 `createScrollPositioner` 选恒速分支（官方 `ManiaModConstantSpeed.cs:27-31`），判定不读它。 */
+  private constantSpeedOn = false
+  /** 22k：No Release 开着。尾的判定在 `passivePass` 里多一条：按住且到了尾的时刻就给 Perfect（`ManiaModNoRelease.cs:62-72`）。 */
+  private noRelease = false
+
   private objects: ManiaColumnObject[] = []
   private columnQueues: ManiaColumnObject[][] = []
   private columnCursor: number[] = []
@@ -213,8 +219,9 @@ export class ManiaRuleset implements ModeRuleset {
   private slidingHoldList: SlidingHoldEntry[] = []
 
   loadBeatmap(beatmap: Beatmap, options?: LoadBeatmapOptions): void {
-    this.beatmapRef = beatmap
     const mods = options?.mods ?? []
+    this.noRelease = mods.includes('NR')
+    this.constantSpeedOn = mods.includes('CS')
     // 22b/U8 号：HR/EZ 不改 mania 的 `overallDifficulty`（`applyModsToBeatmap.ts` 不烤 OD），
     // 而是乘官方 `ManiaHitWindows.DifficultyMultiplier`（1.4/1÷1.4）——见 `hitWindows.ts` 文档。
     // 22d 号（D115）：DT/NC/HT/DC 同样不改 OD，而是设 `ManiaHitWindows.SpeedMultiplier`（`IManiaRateAdjustmentMod`），
@@ -238,9 +245,18 @@ export class ManiaRuleset implements ModeRuleset {
     const objects: ManiaColumnObject[] = []
     const columnQueues: ManiaColumnObject[][] = Array.from({ length: this.totalColumns }, () => [])
     // 20c 号票：转谱（单点/长条）与游玩、难度共用 `toColumnObjects`（`columnObjects.ts`），顺序与 `beatmap.hitObjects` 一一对应。
+    let converted = toColumnObjects(beatmap, this.totalColumns, { seedDifficulty: options?.rawDifficulty ?? beatmap.difficulty })
+    // 22k：HO / IN 是转谱之后的物件变换（官方 `IApplicableAfterBeatmapConversion`，`WorkingBeatmap.cs:301-305`），按 mods 列表的顺序施加。
+    // 谱面上跟着变的两样：HO 的绿线缩放（`controlPoints`）与 IN 清空的休息段（`breaks`）；渲染器与掉血读的是换后的这两样。
+    const modded = applyManiaConversionMods(converted, beatmap.controlPoints, mods)
+    converted = modded.objects
+    const controlPoints = modded.controlPoints
+    const breaks = modded.clearBreaks ? [] : beatmap.breaks
+    const convertedByMods = modded.changed
+    this.beatmapRef = convertedByMods ? { ...beatmap, controlPoints, breaks, hitObjects: toPlayableHitObjects(converted, this.totalColumns) } : beatmap
     let index = 0
-    for (const converted of toColumnObjects(beatmap, this.totalColumns, { seedDifficulty: options?.rawDifficulty ?? beatmap.difficulty })) {
-      const unit = this.toManiaColumnObject(converted, index++)
+    for (const column of converted) {
+      const unit = this.toManiaColumnObject(column, index++)
       objects.push(unit)
       columnQueues[unit.column]!.push(unit)
     }
@@ -248,7 +264,7 @@ export class ManiaRuleset implements ModeRuleset {
     this.objects = objects
     this.columnQueues = columnQueues
     this.columnCursor = new Array(this.totalColumns).fill(0)
-    this.firstObjectTimeMs = beatmap.hitObjects.length > 0 ? beatmap.hitObjects[0]!.time : 0
+    this.firstObjectTimeMs = this.beatmapRef.hitObjects.length > 0 ? this.beatmapRef.hitObjects[0]!.time : 0
     this.mostValidStates = Array.from({ length: this.totalColumns }, () => createMostValidObjectState())
 
     this.totalCount = objects.reduce((sum, o) => sum + (o.kind === 'tap' ? 1 : 2), 0)
@@ -287,7 +303,7 @@ export class ManiaRuleset implements ModeRuleset {
     this.healthProcessor = new ManiaHealthProcessor(this.firstObjectTimeMs, 0)
     this.healthProcessor.applyBeatmap(this.buildDescriptors(objects), {
       hpSetting: beatmap.difficulty.hpDrainRate,
-      breaks: beatmap.breaks.map((b) => ({ startTime: b.startTime, endTime: b.endTime })),
+      breaks: breaks.map((b) => ({ startTime: b.startTime, endTime: b.endTime })),
       topLevelObjects: this.buildLegacyDrainObjects(objects),
     })
     // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
@@ -530,6 +546,14 @@ export class ManiaRuleset implements ModeRuleset {
         if (!o.headJudged) continue
       }
       if (!o.tailJudged) {
+        // 22k：No Release（`NoReleaseDrawableHoldNoteTail.CheckForResult`，`ManiaModNoRelease.cs:62-72`）：按住且已到尾的时刻，
+        // 尾给 Perfect，仍经 `GetCappedResult` 封顶（头没中或身体断过 ⇒ Meh，`judgeTailAndBody` 里的 `capped`）。官方是逐帧查、
+        // 取第一个 `timeOffset >= 0` 的帧，偏移随帧率抖动；这里取 0（尾的时刻本身），结果与帧率无关。规范时刻同取尾的时刻（被动阈值 0）。
+        // 没按住或还没到尾，走原来的窗口判定（`base.CheckForResult`）。
+        if (this.noRelease && o.isHolding && trackTimeMs >= o.tailTime) {
+          this.judgeTailAndBody(o, HitResult.Perfect, 0, 0)
+          continue
+        }
         const scaledOffset = (trackTimeMs - o.tailTime) / RELEASE_WINDOW_LENIENCE
         if (!canBeHitMania(scaledOffset, this.tailWindows)) {
           this.finishTailForcefully(o, trackTimeMs - o.tailTime)
@@ -1229,6 +1253,11 @@ export class ManiaRuleset implements ModeRuleset {
    */
   judgementAt(index: number): JudgementStackEntry | undefined {
     return this.judgementStack.at(index)
+  }
+
+  /** 22k：Constant Speed mod 是否开着（渲染器读）。 */
+  get constantSpeed(): boolean {
+    return this.constantSpeedOn
   }
 
   /** 渲染器自己从这里重新构造 `scrollAlgorithm.ts` 的定位器/`barLines.ts`——判定核心从不

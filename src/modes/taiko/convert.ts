@@ -26,6 +26,8 @@
 
 import type { Beatmap, DifficultySection, HitObject, HitSample } from '../../beatmap/types.ts'
 import { computeSliderGeometry } from '../../beatmap/sliderPath.ts'
+import { getLastObjectTime } from '../../beatmap/parser.ts'
+import { mostCommonBeatLengthOf } from '../../beatmap/mostCommonBeatLength.ts'
 
 /** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`：taiko 全局速度倍率，滑条长度/拍长换算处处要用。
  *  22c 号票（D113）：官方声明是 `public const float VELOCITY_MULTIPLIER = 1.4f`
@@ -134,8 +136,21 @@ function precisionAdjustedBeatLength(sliderVelocityMultiplier: number, beatLengt
   return beatLength * bpmMultiplier
 }
 
-/** 当前时刻的滚动速度（osu!px/ms）——纯渲染量，不参与判定。`constantSpeed` 对应 taiko 版
- *  Constant Speed mod（本票不接 mod 系统，形参先留着占位，恒 false）。
+/**
+ * 22k：taiko 的 Constant Speed（`TaikoModConstantSpeed.cs:23-27`：`VisualisationMethod = Constant`）下，全谱统一的滚速。
+ * 官方 `ConstantScrollAlgorithm` 的位置只看时间差（`ConstantScrollAlgorithm.cs:19-20`），所以它自己等于「60 BPM」那么慢；
+ * `DrawableTaikoRuleset.ComputeTimeRange` 把时间范围除以 `BeatmapInfo.BPM × SliderMultiplier / 60`（`:85-93`）补回期望的默认速度。
+ * `BPM = 60000 / 最常见拍长`，取的是**未改**的谱面（`BeatmapInfoExtensions.cs:21`，解码时算一次，`WorkingBeatmapCache.cs:184`）——
+ * 最常见拍长按原谱难度算滑条时长，所以 `conversionDifficulty` 是原谱的；`SliderMultiplier` 取可玩谱面的（`Beatmap.Difficulty`，HR/EZ 之后）。
+ * 屏上速度 ∝ `SM × BPM / 60 = SM × 1000 / 最常见拍长`，换成本仓标度（`TAIKO_BASE_SCROLL_PX_PER_MS` = 0.1 ⇔ 官方 Multiplier 1，
+ * 即乘 0.1）是 `SM × 100 / 最常见拍长`。此前取第一个时间点的拍长（官方不是）。
+ */
+function constantSpeedPxPerMs(beatmap: Beatmap, conversionDifficulty: DifficultySection): number {
+  const lastObjectTime = beatmap.hitObjects.length > 0 ? getLastObjectTime({ ...beatmap, difficulty: conversionDifficulty }) : null
+  return (beatmap.difficulty.sliderMultiplier * 100) / mostCommonBeatLengthOf(beatmap.controlPoints.timingPoints, lastObjectTime)
+}
+
+/** 当前时刻的滚动速度（osu!px/ms）——纯渲染量，不参与判定。`constantPxPerMs` 非 null 时是 Constant Speed mod 的统一滚速（22k）。
  *
  *  18f 号票（D242）：对 SV 线性，拍长用时间点的原值。原值是 `SM × 100 × sv² / beatLength`（拍长先经
  *  `precisionAdjustedBeatLength` 拉成 `beatLength / sv`，再乘一次 sv），SV 0.5 的滚速只有 SV 1 的 1/4。
@@ -146,16 +161,12 @@ function precisionAdjustedBeatLength(sliderVelocityMultiplier: number, beatLengt
  *  `Velocity = SliderMultiplier`，taiko 的 `BaseBeatLength` 是默认 1000（`DrawableScrollingRuleset.cs:109,145`；只有 mania 覆写
  *  `RelativeScaleBeatLengths`，taiko 不开）。taiko 的 `ScrollSpeed` = 绿线的 speedMultiplier（`LegacyBeatmapDecoder.cs:493,558`）。
  *  新值 `SM × 100 × EffectPoint.ScrollSpeed / beatLength`（effect 点的值在解析器写入处已夹到 [0.01, 10]）：对 sv 线性，`beatLength` 用原值。
- *  常数 100 沿用本仓既有标度（与下面 `constantSpeed` 分支一致）；官方的 `BaseBeatLength = 1000` 只差一个常数 10。
+ *  常数 100 沿用本仓既有标度（与 `constantSpeedPxPerMs` 一致）；官方的 `BaseBeatLength = 1000` 只差一个常数 10。
  *  18h（D258）：渲染读的是绝对标度——屏上速度 = `scrollPxPerMs / TAIKO_BASE_SCROLL_PX_PER_MS` × 轨道宽 / timeRange（`TaikoPlayfieldRenderer.render` 的
  *  `screenPxPerOsuPxMs`），preempt 与出场余量同理（`taikoPreempt.ts`）。绝对标度因此进入屏上位置，改它就改了速度。D258 之前渲染器按第一个物件归一化、只读比值，已废止。
  *  判定本身不读滚速。SV 1 的物件（绝大多数）新旧两式逐位相同：`precisionAdjustedBeatLength(1, bl) === bl`。 */
-function scrollPxPerMsAt(beatmap: Beatmap, time: number, constantSpeed: boolean): number {
-  if (constantSpeed) {
-    const first = beatmap.timingPoints[0]
-    const beatLength = first && first.beatLength > 0 ? first.beatLength : 500
-    return (beatmap.difficulty.sliderMultiplier * 100) / beatLength
-  }
+function scrollPxPerMsAt(beatmap: Beatmap, time: number, constantPxPerMs: number | null): number {
+  if (constantPxPerMs !== null) return constantPxPerMs
   const timingPoint = beatmap.controlPoints.timingPointAt(time)
   // 读 effect 点（官方 `MultiplierControlPoint.cs:24` 的 `EffectPoint.ScrollSpeed`，写入处已夹到 [0.01, 10]）。
   // 18f 号票时读的是 difficulty 点的 SV 并在此夹紧；20d 把出处改成与官方同源，夹紧移到解析器。
@@ -231,7 +242,7 @@ function requiredSwellHitsPerSecond(overallDifficulty: number): number {
  * 跳过该段第一条但不打乱后续计数。归档已核实与官方一致，这里按同一算法重写（不同的输出形状：
  * 渲染层需要的是 `TaikoBarLineDef`，不是归档的 `pxPerMs` 命名）。
  */
-function generateBarLines(beatmap: Beatmap, endTime: number, constantSpeed: boolean): TaikoBarLineDef[] {
+function generateBarLines(beatmap: Beatmap, endTime: number, constantPxPerMs: number | null): TaikoBarLineDef[] {
   const lines: TaikoBarLineDef[] = []
   const uninherited = beatmap.timingPoints
   for (let i = 0; i < uninherited.length; i++) {
@@ -243,7 +254,7 @@ function generateBarLines(beatmap: Beatmap, endTime: number, constantSpeed: bool
     let barIndex = 0
     for (let t = tp.time; t < sectionEnd; t += barLength) {
       if (!(barIndex === 0 && tp.omitFirstBarLine)) {
-        lines.push({ time: t, major: barIndex % meter === 0, scrollPxPerMs: scrollPxPerMsAt(beatmap, t, constantSpeed) })
+        lines.push({ time: t, major: barIndex % meter === 0, scrollPxPerMs: scrollPxPerMsAt(beatmap, t, constantPxPerMs) })
       }
       barIndex++
     }
@@ -252,6 +263,7 @@ function generateBarLines(beatmap: Beatmap, endTime: number, constantSpeed: bool
 }
 
 export interface ConvertTaikoOptions {
+  /** 22k：Constant Speed mod 开着。所有物件与小节线的滚速取同一个值，见 `constantSpeedPxPerMs`。 */
   readonly constantSpeed?: boolean
   /** 22c 号票：转谱阶段读的**原谱**难度（未烤 HR/EZ，即 `LoadBeatmapOptions.rawDifficulty`）。
    *  省略时取 `beatmap.difficulty`。`beatmap` 本身是可玩谱面（已烤 HR/EZ），转谱之后的读数用它。 */
@@ -259,8 +271,8 @@ export interface ConvertTaikoOptions {
 }
 
 export function convertTaikoBeatmap(beatmap: Beatmap, options?: ConvertTaikoOptions): ConvertedTaikoBeatmap {
-  const constantSpeed = options?.constantSpeed ?? false
   const conversionDifficulty = options?.rawDifficulty ?? beatmap.difficulty
+  const constantSpeed = options?.constantSpeed ? constantSpeedPxPerMs(beatmap, conversionDifficulty) : null
   const playableDifficulty = beatmap.difficulty
   const objects: TaikoObjectDef[] = []
   let hitNoteCount = 0
