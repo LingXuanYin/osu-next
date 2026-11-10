@@ -1,7 +1,16 @@
 // 27-3a-1：watchBanner.ts 的单测。端点、速率、回绕点。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bannerFadeInAlpha, bannerScrollStep } from './watchBanner.ts'
+import { bannerBeatmapTitle, bannerFadeInAlpha, bannerScrollStep } from './watchBanner.ts'
+
+test('27-3b bannerBeatmapTitle：官方 GetDisplayTitleRomanisable 的结构「艺术家 - 标题 (作者) [难度]」，优先 Unicode 字段（BeatmapInfoExtensions.cs:34-44、BeatmapMetadataInfoExtensions.cs:70-77）', () => {
+  assert.equal(
+    bannerBeatmapTitle({ artist: 'Romaji', artistUnicode: '歌手', title: 'Song', titleUnicode: '歌', creator: 'mapper', version: 'Insane' }),
+    '歌手 - 歌 (mapper) [Insane]',
+  )
+  // Unicode 字段为空时回落到罗马化字段；作者、难度名为空时不带括号。
+  assert.equal(bannerBeatmapTitle({ artist: 'A', artistUnicode: '', title: 'T', titleUnicode: '', creator: '', version: '' }), 'A - T')
+})
 
 test('bannerFadeInAlpha：淡入端点（ScrollingMessage.cs:25，2000 ms OutQuint）', () => {
   assert.equal(bannerFadeInAlpha(0), 0)

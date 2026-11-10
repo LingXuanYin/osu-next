@@ -1558,3 +1558,89 @@ test('21d-1b 修复轮：基准 1.5、谱面斜坡进行到 τ = 0.5 s 时不给
   const expected = before + 1000 * Math.exp(-0.75) * (1 - Math.exp(-1.5))
   assert.ok(Math.abs(clock.getCurrentTimeMs() - expected) < 1e-6, `新斜坡 σ = 1 s 读数应为 ${expected}，实际 ${clock.getCurrentTimeMs()}`)
 })
+
+// ---- 27：用户倍速（官方 `MasterGameplayClockContainer.UserPlaybackRate`，以 Frequency 调整挂到音轨上，`:109-113`、`:202-213`）----
+// 有效基准速率 = mod 速率 × 用户倍速（Frequency 通道的聚合是乘法，framework `AudioAdjustments.cs:143-144`）。调用方
+// （`play` / `resume` / `seek` / `setRate`）只传 mod 速率，用户倍速由 `setUserRate` 单独设、跨这些调用保留（票面「27-3 第一阶段审查」裁定 9）。
+
+test('27：setUserRate 在播放中重锚：那一刻读数不跳变，此后按 mod × 用户倍速前进；currentRate 与可听速率都是两者之积', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1.5)
+  ctx.currentTime = 1
+  assert.equal(clock.getCurrentTimeMs(), 1500)
+  clock.setUserRate(0.5)
+  assert.equal(clock.getCurrentTimeMs(), 1500, 'setUserRate 那一刻读数不跳变')
+  assert.equal(clock.currentRate, 0.75)
+  assert.equal(ctx.lastBufferSource!.playbackRate.value, 0.75)
+  ctx.currentTime = 2 // 再走 1 s 墙钟，0.75x 下谱面 750 ms
+  assert.equal(clock.getCurrentTimeMs(), 2250)
+})
+
+test('27：用户倍速跨 play / pause→resume / seek / setRate 保留，调用方只传 mod 速率', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.setUserRate(2) // 尚未播放：只记下
+  assert.equal(clock.getCurrentTimeMs(), 0)
+  clock.play(0, 1)
+  assert.equal(clock.currentRate, 2)
+  assert.equal(ctx.lastBufferSource!.playbackRate.value, 2)
+  ctx.currentTime = 1
+  assert.equal(clock.getCurrentTimeMs(), 2000)
+
+  clock.pause()
+  clock.resume(1)
+  assert.equal(clock.getCurrentTimeMs(), 2000, '恢复瞬间不跳变')
+  ctx.currentTime = 1.5
+  assert.equal(clock.getCurrentTimeMs(), 3000, '恢复后仍按 1 × 2 前进')
+
+  clock.seek(5000, 1)
+  ctx.currentTime = 2
+  assert.equal(clock.getCurrentTimeMs(), 6000, 'seek 后仍按 1 × 2 前进')
+
+  clock.setRate(1.5) // mod 速率变（WU/WD/AS），用户倍速不丢
+  assert.equal(clock.currentRate, 3)
+  ctx.currentTime = 2.5
+  assert.equal(clock.getCurrentTimeMs(), 7500)
+
+  clock.setUserRate(1)
+  assert.equal(clock.currentRate, 1.5, '用户倍速回到 1，只剩 mod 速率')
+})
+
+test('27：负数起播（前奏）的出声延迟按 mod × 用户倍速缩放', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.setUserRate(0.5)
+  clock.play(-1000, 1) // 谱面 −1000 ms，0.5x 下墙钟要 2 s 才到 0
+  assert.equal(ctx.lastBufferSource!.startedWhenSec, 2)
+})
+
+test('27：用户倍速与谱面斜坡相乘：扫频中 setUserRate 在当前积分上重锚，乘数带过去，时间常数改成 D′/(mod × 用户)', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  clock.rampFrequencyByGameTime(1000)
+  ctx.currentTime = 1 // 乘数 e^(−1)
+  const before = clock.getCurrentTimeMs()
+  clock.setUserRate(2)
+  assert.equal(clock.getCurrentTimeMs(), before, '重锚那一刻读数不跳变')
+  assert.deepEqual(ctx.lastBufferSource!.playbackRate.calls.slice(-3), [
+    { method: 'cancelScheduledValues', args: [1] },
+    { method: 'setValueAtTime', args: [2 * Math.exp(-1), 1] },
+    { method: 'setTargetAtTime', args: [0, 1, 0.5] },
+  ])
+  ctx.currentTime = 30
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - 1000) < 1e-3, '渐近线仍是起点之后 1000 ms（斜率按谱面时间定，与倍速无关）')
+})

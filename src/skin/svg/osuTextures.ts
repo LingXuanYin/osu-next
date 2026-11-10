@@ -10,7 +10,7 @@
 // 画文字（`ArgonMainCirclePiece.number` 字段），属于渲染层职责（用 `--font-family-base` 画文字），
 // 不是皮肤纹理——这与 07 号票要单独设计的 HUD 计分位图数字字体是两件不同的事，本文件不重复。
 
-import { circle, defs, radialGradient, ring, svgDataUri, triangle, chevron } from './primitives.ts'
+import { circle, defs, linearGradient, radialGradient, ring, svgDataUri, triangle } from './primitives.ts'
 import { NEUTRAL_WHITE, TINT_BASE } from '../colours.ts'
 
 const OBJECT_RADIUS = 64
@@ -71,11 +71,212 @@ export function reverseArrow(): string {
   return svgDataUri(size, size, body)
 }
 
-/** 跟随点：相邻物件之间提示路径方向的小人字箭头，半透明，随连击色 tint。 */
+/** 跟随点（Argon 外观，没有导入皮肤时的内置样子）：两个右箭头，第二个在 X = 4 叠在第一个上；第一个乘 `Gray(0.2)`；
+ *  整体竖向渐变 FC618F（顶）→ BB1A41（底）。出处 `osu.Game.Rulesets.Osu/Skinning/Argon/ArgonFollowPoint.cs:13-38`（渐变在 `:19`，灰度 0.2 在 `:28`，X = 4 在 `:34`）。
+ *  渐变是固定色，所以 catalogue 里 `followpoint` 不是 tintable（连击色不乘它）。加色混合由渲染层设 `blendMode`（同 `:14`）。
+ *  箭头是自绘的折线（不用 FontAwesome 字形），尺寸 8 × 8 的箭头在 12 × 8 的画布里错开 4。 */
+const FOLLOW_POINT_TOP = { r: 0xfc, g: 0x61, b: 0x8f }
+const FOLLOW_POINT_BOTTOM = { r: 0xbb, g: 0x1a, b: 0x41 }
+const FOLLOW_POINT_FIRST_ARROW_GREY = 0.2
+
+function hexScaled(c: { r: number; g: number; b: number }, k: number): string {
+  return '#' + [c.r, c.g, c.b].map((v) => Math.round(v * k).toString(16).padStart(2, '0')).join('')
+}
+
 export function followPoint(): string {
-  const size = 32
-  const body = chevron(size / 2, size / 2, size * 0.6, TINT_BASE[1], 4, 0.7)
+  // 渐变按整个 12 × 8 的包围盒取（userSpaceOnUse，y 从 0 到 8），与官方父级上的 `ColourInfo.GradientVertical` 同一范围。
+  // `primitives.ts` 的 linearGradient 用包围盒单位，每个箭头各拉一遍，这里不用。
+  const gradient = (id: string, k: number): string =>
+    `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="8">` +
+    `<stop offset="0" stop-color="${hexScaled(FOLLOW_POINT_TOP, k)}"/>` +
+    `<stop offset="1" stop-color="${hexScaled(FOLLOW_POINT_BOTTOM, k)}"/></linearGradient>`
+  // 箭头的路径：8 × 8 的框，线宽 2.2，路径退后半个线宽（1.1），外缘正好落在框内。
+  // 第一个箭头乘 Gray(0.2)：渐变是逐点线性插值，逐色道乘常数与先插值再乘等价，所以直接把色值乘 0.2 写进渐变。
+  const arrow = (left: number, stroke: string): string =>
+    `<path d="M ${left + 1.1} 1.1 L ${left + 6.9} 4 L ${left + 1.1} 6.9" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
+  const body = defs(gradient('fpDim', FOLLOW_POINT_FIRST_ARROW_GREY) + gradient('fpTop', 1)) + arrow(0, 'url(#fpDim)') + arrow(4, 'url(#fpTop)')
+  return svgDataUri(12, 8, body)
+}
+
+// ============================================================
+// 17b S2b：Argon 命中圈的分层纹理（内置外观；导入皮肤走 `hitcircle` / `hitcircleoverlay` 那一路，不用这些）
+// ============================================================
+//
+// 层序与几何照 `ArgonMainCirclePiece.cs:62-112`：外填充、外渐变、内渐变、内填充、kiai 光、数字（文字，渲染层画）、闪光、边框。
+// 官方各层的颜色是「强调色 × 一个灰度系数」（`:137-142`：`Darken(a)` = 各色道乘 1/(1+a)，`Color4Extensions.cs:113`），所以这里每层画成对应灰度的无彩色图、由渲染层 `.tint` 乘强调色：
+//   外填充、内填充 ×1/5（`Darken(4)`）；外渐变 竖向 ×1 → ×1/1.1（`GradientVertical(c, c.Darken(0.1))`）；内渐变 竖向 ×1/1.5 → ×1/1.6。
+// 竖向渐变在 SVG 里用「对象包围盒、从上到下」（`linearGradient(…, 90)`），官方 `ColourInfo.GradientVertical(上, 下)` 同向。
+// 每张图都在 128 × 128 的画布里（官方 `circle_size`），渲染层按同一个比例缩放，各层的相对大小因此不用在运行期再算。
+// 这些都是纯几何重画，不含任何官方位图或字形。
+
+const ARGON_FILL_GREY = 1 / 5
+const ARGON_OUTER_GRADIENT_BOTTOM_GREY = 1 / 1.1
+const ARGON_INNER_GRADIENT_TOP_GREY = 1 / 1.5
+const ARGON_INNER_GRADIENT_BOTTOM_GREY = 1 / 1.6
+
+/** 灰度系数 → 无彩色色值（S = 0）。 */
+function greyOf(k: number): string {
+  return `hsl(0, 0%, ${Math.round(k * 10000) / 100}%)`
+}
+
+/** 竖向（上 → 下）灰度渐变，上端系数 `top`、下端系数 `bottom`；可选地带上每端的不透明度。 */
+function verticalGreyGradient(id: string, top: number, bottom: number, topOpacity?: number, bottomOpacity?: number): { defs: string; ref: string } {
+  return linearGradient(
+    id,
+    [
+      { offset: 0, colour: greyOf(top), opacity: topOpacity },
+      { offset: 1, colour: greyOf(bottom), opacity: bottomOpacity },
+    ],
+    90,
+  )
+}
+
+/** 外填充：`:65-72` 比圈小 1（避免渗出边框）的暗色圆，×1/5。 */
+export function argonCircleOuterFill(): string {
+  const c = DIAMETER / 2
+  return svgDataUri(DIAMETER, DIAMETER, circle(c, c, (DIAMETER - 1) / 2, { fill: greyOf(ARGON_FILL_GREY) }))
+}
+
+/** 外渐变：`:73-78` 直径 `OUTER_GRADIENT_SIZE` 的圆，竖向 ×1 → ×1/1.1。命中后它缩小并变白（渲染层缩放 + tint）。 */
+export function argonCircleOuterGradient(): string {
+  const c = DIAMETER / 2
+  const g = verticalGreyGradient('og', 1, ARGON_OUTER_GRADIENT_BOTTOM_GREY)
+  return svgDataUri(DIAMETER, DIAMETER, defs(g.defs) + circle(c, c, OUTER_GRADIENT_DIAMETER / 2, { fill: g.ref }))
+}
+
+/** 内层：`:79-90` 内渐变（直径 `INNER_GRADIENT_SIZE`，竖向 ×1/1.5 → ×1/1.6）与其上的内填充（直径 `INNER_FILL_SIZE`，×1/5）。命中时两者一起 150 ms 淡出，所以画在同一张图里。 */
+export function argonCircleInner(): string {
+  const c = DIAMETER / 2
+  const g = verticalGreyGradient('ig', ARGON_INNER_GRADIENT_TOP_GREY, ARGON_INNER_GRADIENT_BOTTOM_GREY)
+  const body =
+    defs(g.defs) +
+    circle(c, c, INNER_GRADIENT_DIAMETER / 2, { fill: g.ref }) +
+    circle(c, c, INNER_FILL_DIAMETER / 2, { fill: greyOf(ARGON_FILL_GREY) })
+  return svgDataUri(DIAMETER, DIAMETER, body)
+}
+
+/** kiai 光：`:91-101` 圆形遮罩（直径 `circle_size`）里的白色矩形，渲染层乘强调色（`:139`）、加色混合、alpha 取 `kiaiFlashAlphaAt`。 */
+export function argonCircleKiai(): string {
+  const c = DIAMETER / 2
+  return svgDataUri(DIAMETER, DIAMETER, circle(c, c, DIAMETER / 2, { fill: NEUTRAL_WHITE }))
+}
+
+// 边框的厚度档（17b S2b-F1）。官方 `RingPiece` 的边宽固定（`BORDER_THICKNESS`），命中后 `ResizeTo`（`ArgonMainCirclePiece.cs:195`）只改外径；
+// Pixi 的精灵按整体缩放，环会跟着变细，所以边框做成 `ARGON_BORDER_BANK_COUNT` 张厚度不同的环：第 k 档的外径比（画布里的外径 / 128）取 `r_k`，
+// 纹理里的边宽取 `BORDER_THICKNESS / r_k`；精灵缩到外径比 r 时，屏上的边宽 = 纹理边宽 × r，选最接近 r 的那一档，屏上边宽 = `BORDER_THICKNESS × r / r_k`，与目标 `BORDER_THICKNESS` 的偏差不超过半个档距 /
+// 最小档的外径比（0.019 / 0.81 = 2.35%；不分档时缩到最小处偏差是 −19.1%）。
+// 档位覆盖的外径比范围：1（命中前）到 `ARGON_BORDER_BANK_MIN_RATIO`（命中后 OutElasticHalf 的最小外径 103.564 / 128 = 0.8091，取 0.81）。
+/** 边框厚度档的数目（第 0 档就是命中前的原尺寸）。 */
+export const ARGON_BORDER_BANK_COUNT = 6
+/** 最后一档的外径比。 */
+export const ARGON_BORDER_BANK_MIN_RATIO = 0.81
+
+/** 第 `index` 档的外径比：1 → `ARGON_BORDER_BANK_MIN_RATIO` 等距。 */
+export function argonBorderBankRatio(index: number): number {
+  return 1 - ((1 - ARGON_BORDER_BANK_MIN_RATIO) * index) / (ARGON_BORDER_BANK_COUNT - 1)
+}
+
+/** 精灵的外径比为 `ratio`（外径 / 128）时用哪一档：最接近的那档，超出范围的取两端。不分配。 */
+export function argonBorderBankIndex(ratio: number): number {
+  const k = Math.round(((1 - ratio) / (1 - ARGON_BORDER_BANK_MIN_RATIO)) * (ARGON_BORDER_BANK_COUNT - 1))
+  return Math.max(0, Math.min(ARGON_BORDER_BANK_COUNT - 1, k))
+}
+
+/** 纹理总表里的名字：第 0 档沿用原名，其余加档号。 */
+export function argonBorderBankName(base: 'argon-circle-border' | 'argon-circle-borderfade', index: number): string {
+  return index === 0 ? base : `${base}-${index}`
+}
+
+/** 第 `index` 档的纹理边宽（画布像素）：屏上边宽要等于 `BORDER_THICKNESS`，精灵缩到 `r_k` 时纹理里要画 `BORDER_THICKNESS / r_k`。 */
+function borderBankThickness(index: number): number {
+  return BORDER_THICKNESS / argonBorderBankRatio(index)
+}
+
+/**
+ * 边框：`:111`（`RingPiece(BORDER_THICKNESS)`，`RingPiece.cs:14-31`）直径 `circle_size`、边宽 `BORDER_THICKNESS` 的白环（第 0 档）。
+ * 命中后渲染层把它 tint 成强调色并缩小，缩小时换成边宽更大的档（见上面的厚度档说明），屏上边宽保持不变。
+ */
+export function argonCircleBorder(bank = 0): string {
+  const c = DIAMETER / 2
+  const thickness = borderBankThickness(bank)
+  return svgDataUri(DIAMETER, DIAMETER, ring(c, c, DIAMETER / 2 - thickness / 2, NEUTRAL_WHITE, thickness))
+}
+
+/**
+ * 边框的竖向 alpha 渐变层：同一个环，alpha 自上（1）而下（0）线性变化。命中后边框的颜色要过渡到 `GradientVertical(accent.Opacity(0.5), accent.Opacity(0))`（`:188-191`），
+ * 竖向变化的只有 alpha，一张 Pixi 精灵画不出来；渲染层用「一层均匀 alpha 的 `argonCircleBorder` + 这一层」两层同色叠出来（算式见 `osuFeedbackCurves.ts` 的 `splitVerticalAlpha`）。
+ * 厚度档同 `argonCircleBorder`，两层在同一时刻用同一档。
+ */
+export function argonCircleBorderFade(bank = 0): string {
+  const c = DIAMETER / 2
+  const thickness = borderBankThickness(bank)
+  const g = linearGradient(
+    'bf',
+    [
+      { offset: 0, colour: NEUTRAL_WHITE, opacity: 1 },
+      { offset: 1, colour: NEUTRAL_WHITE, opacity: 0 },
+    ],
+    90,
+  )
+  return svgDataUri(DIAMETER, DIAMETER, defs(g.defs) + ring(c, c, DIAMETER / 2 - thickness / 2, g.ref, thickness))
+}
+
+/** 闪光（`FlashPiece`，`:243-271`）：直径 `OBJECT_RADIUS`（64）的圆，`EdgeEffect` 是半径 `OBJECT_RADIUS × 1.2` 的发光（光效开，`:262-266`）。 */
+const FLASH_SHAPE_RADIUS = OBJECT_RADIUS / 2
+const FLASH_GLOW_RADIUS = OBJECT_RADIUS * 1.2
+const FLASH_CANVAS = 218 // 2 × ceil(圆半径 32 + 发光半径 76.8 = 108.8)
+
+/**
+ * 闪光的发光图：圆内 alpha 1，圆外沿半径线性取 (1 − d / R)，再平方（framework 的发光边缘：`CompositeDrawable.DrawNode.cs:134-137` 把 `BlendRange` 设成发光半径来出线性渐变，
+ * `AlphaExponent = 2`，`sh_Masking.h:110` 的 `pow(alphaFactor, g_AlphaExponent)`）。用 8 段折线逼近这条二次曲线。白色，渲染层乘强调色、加色混合。
+ */
+export function argonCircleFlash(): string {
+  const c = FLASH_CANVAS / 2
+  const stops: Array<{ offset: number; colour: string; opacity: number }> = [
+    { offset: 0, colour: NEUTRAL_WHITE, opacity: 1 },
+    { offset: round4(FLASH_SHAPE_RADIUS / c), colour: NEUTRAL_WHITE, opacity: 1 },
+  ]
+  const steps = 8
+  for (let i = 1; i <= steps; i++) {
+    const u = i / steps // 发光带里走过的比例
+    stops.push({ offset: round4((FLASH_SHAPE_RADIUS + FLASH_GLOW_RADIUS * u) / c), colour: NEUTRAL_WHITE, opacity: round4((1 - u) * (1 - u)) })
+  }
+  const g = radialGradient('fl', stops)
+  return svgDataUri(FLASH_CANVAS, FLASH_CANVAS, defs(g.defs) + circle(c, c, c, { fill: g.ref }))
+}
+
+function round4(v: number): number {
+  return Math.round(v * 10000) / 10000
+}
+
+/**
+ * Argon 跟随圈（`ArgonFollowCircle.cs:28-60`）：直径 128 的圆形遮罩，边宽 4、内填充 alpha 0.3、加色混合，边框与填充同一条竖向渐变 强调色 → 强调色.Darken(0.5)（×1 → ×1/1.5）。
+ * 画成无彩色的白 → 灰（0.667）竖向渐变，渲染层乘强调色、设加色混合。边框盖在填充之上，边框内侧是 alpha 1（官方边框区域不透出填充）。
+ */
+export function argonFollowCircle(): string {
+  const size = 128
+  const c = size / 2
+  const fill = verticalGreyGradient('ff', 1, 1 / 1.5, 0.3, 0.3)
+  const edge = verticalGreyGradient('fe', 1, 1 / 1.5)
+  const body = defs(fill.defs + edge.defs) + circle(c, c, c, { fill: fill.ref }) + ring(c, c, c - 2, edge.ref, 4)
   return svgDataUri(size, size, body)
+}
+
+/** 判定环爆的小环、大环（`ArgonJudgementPiece.cs:101-145`）：外径 9 / 14、边宽 4 的白环（`RingPiece(4)` 缩成对应尺寸）。渲染层乘判定色、加色混合。 */
+function argonJudgementRing(outer: number): string {
+  const c = outer / 2
+  return svgDataUri(outer, outer, ring(c, c, outer / 2 - 2, NEUTRAL_WHITE, 4))
+}
+export function argonJudgementRingSmall(): string {
+  return argonJudgementRing(9)
+}
+export function argonJudgementRingLarge(): string {
+  return argonJudgementRing(14)
+}
+
+/** Argon 滑条 tick miss 的圆点（`ArgonJudgementPieceSliderTickMiss.cs:31-38`）：直径 `ArgonSliderScorePoint.SIZE`（12）的实心圆，渲染层乘判定结果色、加色混合。 */
+export function argonJudgementDot(): string {
+  return svgDataUri(12, 12, circle(6, 6, 6, { fill: NEUTRAL_WHITE }))
 }
 
 /** 滑条球：跟 hitcircle 内层同一套灰阶渐变，尺寸更小、无描边——沿滑条路径移动的实心指示点。 */

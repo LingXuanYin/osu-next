@@ -11,13 +11,13 @@
 
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
-import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
+import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderNestedState, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
-import { HitResult } from '../../scoring/hitResult.ts'
+import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { positionAtProgress } from '../../beatmap/sliderPath.ts'
 import { createOsuPlayfieldTransform, type PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
-import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
+import { OBJECT_RADIUS, preemptToFadeInMs } from '../../difficulty/difficultyRanges.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset } from '../types.ts'
 import { OSU_HD_FADE_IN_MULTIPLIER, OSU_HD_FADE_OUT_MULTIPLIER, flashlightShapeOf, flashlightSmoothness, osuHdCircleAlpha, osuHdHidesApproachCircle, osuHdSliderBodyAlpha, osuHdSpinnerAlpha, osuHdTickAlpha, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
@@ -33,6 +33,46 @@ import { LegacyGlyphRow } from '../../skin/legacyGlyphRow.ts'
 import { loadImageTexture } from '../../skin/loadImageTexture.ts'
 import { installLegacyGlyphHook, type LegacyGlyphReading, type LegacyGlyphSnapshot } from '../../skin/legacyGlyphHook.ts'
 import { osuSliderTickEntranceAlpha, osuSliderTickPreemptMs } from './osuHdTick.ts'
+import {
+  ARGON_CIRCLE_SIZE,
+  SHAKE_DURATION_MS,
+  SHAKE_MAGNITUDE_PX,
+  argonBorderSizeAt,
+  compileFollowCircle,
+  followCircleInto,
+  followCircleTimelineMatches,
+  followPointStateAt,
+  followPointsBetween,
+  kiaiFlashAlphaAt,
+  lerpColourViaLinearRgb,
+  missAlphaAt,
+  shakeOffsetAt,
+  spinnerRpmAlpha,
+  spinnerRpmText,
+  splitVerticalAlphaInto,
+  writeArgonBorderColour,
+  writeArgonHitCircle,
+  type FollowCircleEventKind,
+  type FollowCircleStateOut,
+  type FollowCircleTimeline,
+  type FollowPoint,
+  type FollowPointEnd,
+  type FollowPointStart,
+  type MutableArgonHitCircleState,
+} from './osuFeedbackCurves.ts'
+import { ARGON_BORDER_BANK_COUNT, argonBorderBankIndex, argonBorderBankName } from '../../skin/svg/osuTextures.ts'
+import {
+  OsuNodeFactory,
+  installOsuFeedbackHook,
+  installOsuFeedbackStatsHook,
+  type OsuCircleReading,
+  type OsuFeedbackSnapshot,
+  type OsuFeedbackStatsSnapshot,
+  type OsuFollowPointReading,
+  type OsuSliderReading,
+  type OsuSpinnerReading,
+} from './osuFeedbackStats.ts'
+import { OsuJudgementLayer, type OsuJudgementLayerOptions } from './osuJudgementLayer.ts'
 
 /** snaking in/out 开关（17 号票验收条件"snaking in/out 可开关"）——本仓目前没有一个全局设置
  *  store 可以挂（`src/settings` 不存在，`src/` 下现有的设置面都是别的票的范围），先落在渲染器
@@ -43,6 +83,45 @@ export const osuSliderSettings = { snakeIn: true, snakeOut: true }
 /** 判定结果消失后继续可见的时长（毫秒）——纯观感缓冲，不影响判定分辨率（判定早已由
  *  `OsuRuleset` 定型），只是给命中/miss 反馈一个不那么突兀的收尾。 */
 const FADE_OUT_MS = 200
+
+/** 17b S2b：滑条整体的淡出时长（`DrawableSlider.cs:351`、`:355` 的 `FadeOut(240)`，线性；也是 `missAlphaAt('sliderBody')` 的时长）。身体、tick、尾、折返都在它里面。 */
+const SLIDER_FADE_OUT_MS = 240
+
+/** 17b S2b：内置命中圈命中后整个圈的最长寿命（`ArgonMainCirclePiece.cs:166` `fade_out_time = 800`；`DrawableHitCircle.cs:200` 的 `Delay(800).FadeOut()` 与之对应）。 */
+const ARGON_HIT_LIFETIME_MS = 800
+
+/** 17b S2b：圆 miss 的淡出时长（`DrawableHitCircle.cs:220-222`；`missAlphaAt('circle')` 同值），可见窗口要延到这之后。 */
+const CIRCLE_MISS_FADE_MS = 100
+
+/** 17b S2b：跟随圈在滑条结束之后还要走完的收尾（`ArgonFollowCircle.cs:81-87`：300 ms 缩回 1 并 150 ms 淡出）。 */
+const FOLLOW_CIRCLE_END_MS = 300
+
+/** 17b S2b：内置那一路用到的纹理名（`catalogue.ts`），`create()` 里全部预加载。 */
+const ARGON_TEXTURE_NAMES: readonly string[] = [
+  'argon-circle-outerfill',
+  'argon-circle-outergradient',
+  'argon-circle-inner',
+  'argon-circle-kiai',
+  'argon-circle-border',
+  'argon-circle-borderfade',
+  'argon-circle-flash',
+  'argon-followcircle',
+  'argon-judgement-ring-small',
+  'argon-judgement-ring-large',
+  'argon-judgement-dot',
+]
+
+/** 17b S2b-F1：边框与它的竖向 alpha 渐变层的厚度档纹理名（第 0 档即上面的原名；档的含义见 `osuTextures.ts`）。名字在模块加载时拼好，逐帧只按下标取，不拼字符串。 */
+const BORDER_BANK_NAMES: readonly string[] = Array.from({ length: ARGON_BORDER_BANK_COUNT }, (_, i) => argonBorderBankName('argon-circle-border', i))
+const BORDER_FADE_BANK_NAMES: readonly string[] = Array.from({ length: ARGON_BORDER_BANK_COUNT }, (_, i) => argonBorderBankName('argon-circle-borderfade', i))
+
+/** 17b S2b：`create()` 的可选第五个参数。节点单测注入判定色表的读法与环爆的随机源（单测里没有 DOM、也要可复现）；产品里不传。 */
+export interface OsuFeedbackOptions {
+  readonly judgement?: OsuJudgementLayerOptions
+}
+
+/** 闪光图的画布边长（osu!px，`argonCircleFlash` 的 218：圆半径 32 + 发光半径 76.8 向上取整的两倍）。 */
+const ARGON_FLASH_CANVAS = 218
 
 function rgbToPixiTint(rgb: { r: number; g: number; b: number }): number {
   return (rgb.r << 16) | (rgb.g << 8) | rgb.b
@@ -71,16 +150,44 @@ async function tryLoadOptionalTexture(elementName: string): Promise<Texture | nu
   }
 }
 
-interface CircleVisual {
+/** 圆（含滑条头）的两种可视对象：`legacy` = 导入皮肤那一路（`hitcircle` 贴图存在于导入皮肤里，行为同 17b 之前）；`argon` = 内置那一路（17b S2b，Argon 分层）。
+ *  判法同 39d：`getSkinTextureScale('hitcircle') === undefined` 即内置。两种各有自己的池，取出时按当时的皮肤选。 */
+interface CircleVisualBase {
   readonly container: Container
+  /** 17b S2a 摇晃：approach 与圈体放在这一层里，摇晃只改它的 `position.x`（物件容器的位置留给失败掉落）。 */
+  readonly shakeBox: Container
   readonly approach: Sprite
-  readonly body: Sprite
-  readonly overlay: Sprite
   /** 内置外观的命中圈数字（画布文字）。皮肤带命中圈数字字体时不显示（`glyphRow` 接管）。 */
   readonly number: Text
   /** 39e：皮肤自带的命中圈数字字形行；只在皮肤带命中圈数字字体时有（`create()` 里按皮肤链判定一次），内置外观路径上整个渲染器都没有它。 */
   readonly glyphRow: LegacyGlyphRow | null
 }
+
+interface LegacyCircleVisual extends CircleVisualBase {
+  readonly kind: 'legacy'
+  readonly body: Sprite
+  readonly overlay: Sprite
+}
+
+/** 17b S2b：内置命中圈，层序照 `ArgonMainCirclePiece.cs:62-111`（官方源码的顺序：kiai、数字、闪光、边框；外填充、外渐变、内层在更下）。
+ *  `piece` 是官方 `ArgonMainCirclePiece` 本身（approach 是它的兄弟，不在里面）：命中后整个圈的淡出（`:219`、`:228` 的 `this.FadeOut`）写在 `piece.alpha` 上，
+ *  乘上物件自己的淡入、HD、miss 淡出。各层自己的透明度在各层的 `alpha` 上。 */
+interface ArgonCircleVisual extends CircleVisualBase {
+  readonly kind: 'argon'
+  readonly piece: Container
+  readonly outerFill: Sprite
+  readonly outerGradient: Sprite
+  readonly inner: Sprite
+  readonly kiai: Sprite
+  readonly flash: Sprite
+  /** 边框的两层同色精灵（命中后边框是竖向 alpha 渐变，一张精灵画不出来，见 `splitVerticalAlpha`）。 */
+  readonly border: Sprite
+  readonly borderFade: Sprite
+  /** 这个圈的强调色（0xRRGGBB，取出时按连击色写一次；外渐变与边框的 tint 每帧由它算）。 */
+  accent: number
+}
+
+type CircleVisual = LegacyCircleVisual | ArgonCircleVisual
 
 /** 滑条主体/tick 用各自独立的 `Graphics`（默认构造 = 拥有自己的 `GraphicsContext`）——
  *  17 号票正文点名的两个雷（先指空几何再销毁 / 共享程序被参数化销毁带崩别的滑条）都属于
@@ -93,27 +200,49 @@ interface CircleVisual {
 interface SliderVisual {
   /** 21e 1b-A2：只放主体 `body`，在物件层最底（顶替原来 `addChildAt(body, 0)` 的位置）。逐物件的容器，失败掉落时整条滑条绕滑条头转（`FailAnimationContainer.cs:221-229`）。池化复用，回池不销毁。 */
   readonly bodyContainer: Container
-  /** 21e 1b-A2：放其余部件（ticks、tail、tailOverlay、ball、follow、arrow，相对顺序不变），追加在物件层最上面（顶替原来那一行 `addChild(...)`）。与 `bodyContainer` 同一个枢轴、同一组姿态。 */
+  /** 21e 1b-A2：放其余部件（ticks、tail、tailOverlay、arrow、missArrow），追加在物件层最上面（顶替原来那一行 `addChild(...)`）。与 `bodyContainer` 同一个枢轴、同一组姿态。
+   *  17b S2b：滑条球与跟随圈也在这个容器里，但在 `partsShake` 外面（官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），所以头被挡回时它们不摇。 */
   readonly partsContainer: Container
+  /** 17b S2a 摇晃：主体所在的内层容器（只改 `position.x`）。 */
+  readonly bodyShake: Container
+  /** 17b S2a 摇晃：身体之外的、会摇的部件（ticks、tail、tailOverlay、arrow、missArrow）所在的内层容器（同一个位移，见 `updateSliderVisual`）。 */
+  readonly partsShake: Container
   readonly body: Graphics
   readonly ticks: Graphics
   readonly ball: Sprite
   readonly follow: Sprite
   readonly arrow: Sprite
+  /** 17b S2b：miss 的折返箭头在原地淡出（`DrawableSliderRepeat.cs:96,106-108`）：未判定的折返用 `arrow`，判成 miss 的那一个换到这里画，淡出期间两个可以同时在场。 */
+  readonly missArrow: Sprite
   readonly tail: Sprite
   readonly tailOverlay: Sprite
   /** 22h-2：本帧写进主体描边的 alpha（`Graphics` 的描边 alpha 不是 `body.alpha`，测试钩子读这个）。 */
   lastBodyAlpha: number
   /** 22h-2：本帧写进 tick 描边的各 alpha（原地复用，每帧 `length = 0` 重填，不分配新数组）。 */
   readonly lastTickAlphas: number[]
+  /** 17b S2b：跟随圈事件的复用缓冲（对象只增不减，视图数组每帧 `length = 0` 重填）。 */
+  readonly followEventStore: MutableFollowEvent[]
+  readonly followEvents: MutableFollowEvent[]
+  /** 17b S2b-F1：跟随圈的编译结果与逐帧读数的复用输出。时间线只由事件列表（种类、时刻，按顺序）决定，所以回池后留着也不会读错：下一个滑条的事件列表和它逐项相同就直接用（比如同一张谱面重玩），不同就重编。 */
+  followTimeline: FollowCircleTimeline | null
+  readonly followOut: FollowCircleStateOut
+}
+
+interface MutableFollowEvent {
+  kind: FollowCircleEventKind
+  timeMs: number
 }
 
 interface SpinnerVisual {
-  /** 21e 1b-A2：放 glow、disc、ring（相对顺序不变）。逐物件的容器，失败掉落时绕转盘中心转。 */
+  /** 21e 1b-A2：放 glow、disc、ring（相对顺序不变）。逐物件的容器，失败掉落时绕转盘中心转。17b S2a：RPM 读数的两段文字也在这里，排在最上面。 */
   readonly container: Container
   readonly disc: Sprite
   readonly ring: Sprite
   readonly glow: Sprite
+  /** 17b S2a：RPM 数字（Argon `spmCounter`，28 SemiBold，顶端居中，中心下方 60）。 */
+  readonly rpmNumber: Text
+  /** 17b S2a：「SPINS PER MINUTE」（Argon，16 SemiBold，在数字下方 30）。 */
+  readonly rpmLabel: Text
 }
 
 /** 官方没有专门的 tick 贴图（`OsuSkinComponents.SliderScorePoint` 默认皮肤是一个矢量圆环，
@@ -121,19 +250,53 @@ interface SpinnerVisual {
  *  不额外扩 `src/skin/` 的纹理总表（本票不拥有 `src/skin/`）。 */
 const TICK_RADIUS_CANVAS_BASE = 8 // 官方 DEFAULT_TICK_SIZE=16 直径，这里取半径 8，按画布缩放绘制。
 
+/** 17b S2a 内置跟随点（Argon）的显示尺寸，osu 单位：两个 8 的箭头，第二个在 X = 4，`AutoSizeAxes` 的包围盒 12 × 8（`ArgonFollowPoint.cs:13-38`）。 */
+const ARGON_FOLLOW_POINT_WIDTH_OSU = 12
+const ARGON_FOLLOW_POINT_HEIGHT_OSU = 8
+
 /** 命中圈皮肤字形的整体缩放：stable 对命中圈字体一律乘 0.8（`OsuLegacySkinTransformer.cs:259` `hitcircle_text_scale`）。单字显示上限 320 = 256 / 0.8 见 `legacyFontMaxDisplaySize`。 */
 const HITCIRCLE_TEXT_SCALE = 0.8
 
 export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
+  /** 17b S2a：所有 Pixi 节点经这一个工厂建（按种类计数，供 `__owOsuFeedbackStats` 钩子与节点单测用）。 */
+  private readonly nodes = new OsuNodeFactory()
+  /** 17b S2a：跟随点层，在物件层之下（官方 `OsuPlayfield.cs:69` 的层序：`FollowPoints` 在 `HitObjectContainer` 前面）。 */
+  private readonly followLayer: Container
+  /** 17b S2b：判定层的两个容器。官方层序（`OsuPlayfield.cs:60-74`）：`FollowPoints`、`judgementLayer`、`HitObjectContainer`、`judgementAboveHitObjectLayer`、`approachCircles`；
+   *  Argon 判定的环爆在 `judgementLayer`（物件层之下），文字与圆点代理到 `judgementAboveHitObjectLayer`（物件层之上）。 */
+  private readonly judgementBelow: Container
+  private readonly judgementAbove: Container
+  private readonly judgement: OsuJudgementLayer
   /** 22h-2：所有池化物件（命中圈、滑条、转盘）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
   private readonly objectsLayer: Container
   /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。 */
   private readonly optionalTextures: Map<string, Texture | null>
   /** 39e：皮肤自带的命中圈数字字体（`create()` 里装一次）；没有哪一层提供时为 null，画内置数字。 */
   private readonly hitCircleFont: LegacyFontKit | null
-  private readonly freePool: CircleVisual[] = []
+  /** 圆的池：导入皮肤那一路（legacy）与内置那一路（argon）各一个，取出时按当时的皮肤选。 */
+  private readonly freePool: LegacyCircleVisual[] = []
+  private readonly argonFreePool: ArgonCircleVisual[] = []
   private readonly assigned = new Map<number, CircleVisual>() // circle.index -> visual（含滑条头）
+  /** 17b S2b：本帧的 kiai 闪光 alpha（`render()` 开头算一次，所有内置圈共用；官方 `KiaiFlash` 是每个圈各一个，但它们读同一条时间线）。 */
+  private frameKiaiAlpha = 0
+  /** 17b S2b-F1：命中圈各层状态与边框颜色的逐帧复用输出（`write*` 写进去，不建新对象）。 */
+  private readonly hitState: MutableArgonHitCircleState = {
+    numberAlpha: 1,
+    fillAlpha: 1,
+    borderSizeRatio: 1,
+    kiaiSizeRatio: 1,
+    kiaiAlpha: 1,
+    outerGradientSizeRatio: 1,
+    outerGradientWhite: 0,
+    outerGradientAlpha: 1,
+    flashAlpha: 0,
+    wholeAlpha: 1,
+  }
+  private readonly borderColour = { colourMix: 0, topAlpha: 1, bottomAlpha: 1 }
+  private readonly borderSplit = { flat: 1, gradient: 0 }
+  /** 17b S2b-F1：跟随圈时间线累计编译次数（`__owOsuFeedbackStats().followCircleBuilds`）：只在事件列表变了时加一。 */
+  private followCircleBuilds = 0
 
   private readonly sliderFreePool: SliderVisual[] = []
   private readonly sliderAssigned = new Map<number, SliderVisual>() // slider.index -> visual
@@ -141,10 +304,21 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly spinnerFreePool: SpinnerVisual[] = []
   private readonly spinnerAssigned = new Map<number, SpinnerVisual>() // spinner.index -> visual
 
+  /** 17b S2a：跟随点的池（精灵）与分配表（点在 `followPoints` 里的下标 → 精灵）。 */
+  private readonly followFreePool: Sprite[] = []
+  private readonly followAssigned = new Map<number, Sprite>()
+  /** 17b S2a：本谱面的全部跟随点（静态，按 `ensureFollowPoints` 在谱面换了时重建）与它对应的 ruleset 数组（判身份）。 */
+  private followPoints: FollowPoint[] = []
+  private followSource: { circles: readonly OsuCircleState[]; sliders: readonly OsuSliderState[]; spinners: readonly OsuSpinnerState[] } | null = null
+
+  /** 17b S2a 摇晃：本帧被挡回的按下，按圆（含滑条头）的 `index` 分组，`render()` 开头重建（只读 ruleset 的只追加历史）。 */
+  private readonly rejectedPressesByCircle = new Map<number, number[]>()
+
   /** D208：每帧复用的「本帧仍可见」集合（`render*()` 开头 `.clear()`），不再每帧 `new Set`。 */
   private readonly stillVisibleCircles = new Set<number>()
   private readonly stillVisibleSliders = new Set<number>()
   private readonly stillVisibleSpinners = new Set<number>()
+  private readonly stillVisibleFollow = new Set<number>()
 
   private transform: PlayfieldTransform
 
@@ -170,6 +344,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   /** 21e 1b-A2：每个顶层物件最近一次渲染用的枢轴（画布像素），只供 `__owFailObjects` 钩子回报；对象按键复用，失败期间才写。 */
   private readonly failPivots = new Map<string, { x: number; y: number }>()
   private readonly removeFailDropHook: () => void
+  /** 17b S2a：`window.__owOsuFeedbackStats` 钩子的卸载函数（`dispose()` 调）。 */
+  private readonly removeFeedbackStatsHook: () => void
+  /** 17b S3：`window.__owOsuFeedback` 读数钩子的卸载函数（`dispose()` 调）。 */
+  private readonly removeFeedbackHook: () => void
   private readonly removeLegacyGlyphHook: () => void
 
   private constructor(
@@ -179,15 +357,27 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     optionalTextures: Map<string, Texture | null>,
     hitCircleFont: LegacyFontKit | null,
     visibility: VisibilityConfig = NO_VISIBILITY,
+    feedback?: OsuFeedbackOptions,
   ) {
     this.stage = stage
     this.transform = createOsuPlayfieldTransform(initialWidth, initialHeight)
     this.optionalTextures = optionalTextures
     this.hitCircleFont = hitCircleFont
     this.visibility = visibility
-    this.objectsLayer = new Container()
+    this.followLayer = this.nodes.container()
+    this.followLayer.label = 'osu-follow-points'
+    this.stage.addChild(this.followLayer)
+    this.judgementBelow = this.nodes.container()
+    this.judgementBelow.label = 'osu-judgement-below'
+    this.stage.addChild(this.judgementBelow)
+    this.objectsLayer = this.nodes.container()
     this.objectsLayer.label = 'osu-objects'
     this.stage.addChild(this.objectsLayer)
+    this.judgementAbove = this.nodes.container()
+    this.judgementAbove.label = 'osu-judgement-above'
+    this.stage.addChild(this.judgementAbove)
+    // 17b S2b：判定色在这里读一次（读法可注入，见 `OsuJudgementLayerOptions`）。
+    this.judgement = new OsuJudgementLayer(this.nodes, this.judgementBelow, this.judgementAbove, feedback?.judgement)
     const fl = visibility.flashlight
     if (fl) {
       this.flField = new FlashlightField(this.stage, flashlightShapeOf('osu'), flashlightSmoothness('osu'), initialWidth, initialHeight)
@@ -198,12 +388,14 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
     this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
+    this.removeFeedbackStatsHook = installOsuFeedbackStatsHook(() => this.feedbackStatsSnapshot())
+    this.removeFeedbackHook = installOsuFeedbackHook(() => this.feedbackSnapshot())
     this.removeLegacyGlyphHook = installLegacyGlyphHook(() => this.legacyGlyphSnapshot())
   }
 
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
    *  await 这一步，不在渲染帧里现加载纹理。 */
-  static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<OsuPlayfieldRenderer> {
+  static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions, feedback?: OsuFeedbackOptions): Promise<OsuPlayfieldRenderer> {
     await Promise.all([
       // 46d 2b（D249）：命中圈数字是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。39e：连击内序号不回绕，会出现多位数，含 0。
       loadCanvasTextFonts('0123456789'),
@@ -216,6 +408,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       getSkinTexture('spinnerdisc'),
       getSkinTexture('spinnerring'),
       getSkinTexture('spinnerglow'),
+      getSkinTexture('followpoint'),
+      // 17b S2b：内置那一路（Argon）的分层纹理、跟随圈、判定的环与圆点。
+      ...ARGON_TEXTURE_NAMES.map((name) => getSkinTexture(name)),
+      // 17b S2b-F1：边框的厚度档（第 0 档已在上面）。
+      ...BORDER_BANK_NAMES.slice(1).map((name) => getSkinTexture(name)),
+      ...BORDER_FADE_BANK_NAMES.slice(1).map((name) => getSkinTexture(name)),
     ])
     const optionalNames = ['sliderstartcircle', 'sliderstartcircleoverlay', 'sliderendcircle', 'sliderendcircleoverlay']
     const optionalTextures = new Map<string, Texture | null>()
@@ -226,7 +424,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     )
     // 39e：皮肤带命中圈数字字体（`{HitCirclePrefix}-0` 存在，逐层判断的官方 HasFont）时装字形表；整套缺 `-0` 时为 null，画内置数字（已知偏离，见 `ComposedSkin.providesLegacyFont`）。
     const hitCircleFont = await loadLegacyFontKit(currentSkin, 'hitCircle', { loadTexture: loadImageTexture })
-    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, hitCircleFont, options?.visibility)
+    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, hitCircleFont, options?.visibility, feedback)
   }
 
   /** 画布尺寸变化时调用——重新构造 `PlayfieldTransform`（唯一换算点，见该文件头注释），
@@ -255,27 +453,43 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const transform = this.transform
     const stillVisible = this.stillVisibleCircles
     stillVisible.clear()
+    this.indexRejectedPresses(r)
+    this.renderFollowPoints(r, trackTimeMs, transform)
+    // 17b S2b：kiai 闪光这一帧的值，所有内置圈共用（没有控制点的谱面为 0）。
+    const controlPoints = r.controlPoints
+    this.frameKiaiAlpha = controlPoints ? kiaiFlashAlphaAt(controlPoints, trackTimeMs) : 0
+    const argonCircles = getSkinTextureScale('hitcircle') === undefined
 
     for (const c of circles) {
       const appearAt = c.time - c.preemptMs
-      const disappearAt = c.time + FADE_OUT_MS
+      const disappearAt = circleDisappearAt(c, argonCircles)
       if (trackTimeMs < appearAt || trackTimeMs > disappearAt) continue
       stillVisible.add(c.index)
 
       let visual = this.assigned.get(c.index)
       if (!visual) {
-        visual = this.acquire()
+        visual = this.acquire(argonCircles)
         this.assigned.set(c.index, visual)
         const tint = rgbToPixiTint(currentSkin.getComboColour(c.comboIndex))
-        visual.body.tint = tint
         visual.approach.tint = tint
         // 39e（D375）：数字 = 连击内序号 + 1（`LegacyMainCirclePiece.cs:151`），同一连击从 1 数起、超过 9 不回绕；内置外观与皮肤字形两条路径同一个数。
         const numberText = String(c.indexInCurrentCombo + 1)
         visual.number.text = numberText
         visual.glyphRow?.setText(numberText)
+        if (visual.kind === 'legacy') {
+          visual.body.tint = tint
+        } else {
+          // 外填充、内层、kiai、闪光的颜色就是强调色（纹理已按官方的灰度系数画成无彩色，`osuTextures.ts`）；外渐变与边框的 tint 每帧由 `updateArgonCircle` 写。
+          visual.accent = tint
+          visual.outerFill.tint = tint
+          visual.inner.tint = tint
+          visual.kiai.tint = tint
+          visual.flash.tint = tint
+        }
       }
 
-      this.updateVisual(visual, c, trackTimeMs, transform)
+      if (visual.kind === 'legacy') this.updateVisual(visual, c, trackTimeMs, transform)
+      else this.updateArgonCircle(visual, c, trackTimeMs, transform)
       // 21e 1b-A2：物件自己的画面（含判定状态变化后的放大、淡出）更新完之后再套掉落——官方「判定状态变化后重套同一组变换」（`FailAnimationContainer.cs:213-215`）
       // 在本仓就是每帧都这样做，状态变化不会把掉落冲掉。
       if (this.failBook.active) this.applyCircleFailDrop(visual, c, trackTimeMs, transform)
@@ -287,8 +501,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       this.release(visual)
     }
 
-    this.renderSliders(r.sliderStates, trackTimeMs, transform)
+    this.renderSliders(r.sliderStates, trackTimeMs, transform, argonCircles)
     this.renderSpinners(r.spinnerStates, trackTimeMs, transform)
+    // 17b S2b：判定文字、环爆、tick miss 圆点（与皮肤无关，导入皮肤下也出 Argon 的）。
+    this.judgement.render(r, trackTimeMs, transform)
     // 21e 1b-A2：物件层（官方 `HitObjectContainer`）的淡出，游戏时钟 1250 ms 线性（`FailAnimationContainer.cs:133`）；这一层里只有物件（圆、滑条、转盘），没有别的东西。
     if (this.failBook.active) this.objectsLayer.alpha = this.failBook.layerAlpha(trackTimeMs)
     this.updateFlashlight(r, trackTimeMs)
@@ -325,7 +541,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   // 滑条
   // -----------------------------------------------------------------------------------------
 
-  private renderSliders(sliders: readonly OsuSliderState[], trackTimeMs: number, transform: PlayfieldTransform): void {
+  private renderSliders(sliders: readonly OsuSliderState[], trackTimeMs: number, transform: PlayfieldTransform, argonCircles: boolean): void {
     const stillVisible = this.stillVisibleSliders
     stillVisible.clear()
     // 22h-2：FL 的 dim——存活滑条各给一个值（`OsuModFlashlight.cs:51-52,68-72`）。22h-4 回源改正：官方由**开始最早**的存活滑条最后写入，
@@ -335,7 +551,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 
     for (const s of sliders) {
       const appearAt = s.startTime - s.preemptMs
-      const disappearAt = s.endTime + FADE_OUT_MS
+      const disappearAt = s.endTime + SLIDER_FADE_OUT_MS
       if (trackTimeMs < appearAt || trackTimeMs > disappearAt) continue
       stillVisible.add(s.index)
 
@@ -352,9 +568,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         const allowSliderBallTint = currentSkin.getConfig<boolean>('AllowSliderBallTint') ?? false
         visual.ball.tint = allowSliderBallTint ? rgbToPixiTint(currentSkin.getComboColour(s.comboIndex)) : 0xffffff
         visual.arrow.tint = 0xffffff
+        visual.missArrow.tint = 0xffffff
       }
 
-      this.updateSliderVisual(visual, s, trackTimeMs, transform)
+      this.updateSliderVisual(visual, s, trackTimeMs, transform, argonCircles)
       if (this.failBook.active) this.applySliderFailDrop(visual, s, trackTimeMs, transform)
       if (this.flField) dimPicker.offer(s.startTime, osuFlashlightSliderDim(trackTimeMs, s.startTime, s.tracking))
     }
@@ -367,20 +584,28 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.flDim = dimPicker.current
   }
 
-  private updateSliderVisual(visual: SliderVisual, s: OsuSliderState, trackTimeMs: number, transform: PlayfieldTransform): void {
+  private updateSliderVisual(visual: SliderVisual, s: OsuSliderState, trackTimeMs: number, transform: PlayfieldTransform, argonCircles: boolean): void {
     const fadeInProgress = clamp01((trackTimeMs - (s.startTime - s.preemptMs)) / Math.max(1, s.fadeInMs))
-    const fadeOutProgress = clamp01((trackTimeMs - s.endTime) / FADE_OUT_MS)
+    const fadeOutProgress = clamp01((trackTimeMs - s.endTime) / SLIDER_FADE_OUT_MS)
     // 22h-2：HD 下滑条本体、tick、尾、repeat 的圆片用官方曲线（`visibility.ts`）；`only_fade_approach_circles` 时它们都不淡出，
     // 走原有路径（`OsuModHidden.cs:87-88` 在 switch 之前 return）。滑条本体保留默认淡入（`:44-46`）。
     const hdSlider = this.visibility.hidden && !this.visibility.onlyFadeApproachCircles
+    // 17b S2b：结束后的淡出取 `missAlphaAt('sliderBody')`（线性 240 ms，`DrawableSlider.cs:351-355`；命中、miss 一样，官方两种状态都 `FadeOut(240)`）。
     const bodyAlpha = hdSlider
       ? osuHdSliderBodyAlpha(trackTimeMs, s.startTime, s.preemptMs, s.fadeInMs, s.endTime)
       : trackTimeMs < s.startTime
         ? fadeInProgress
         : trackTimeMs > s.endTime
-          ? 1 - fadeOutProgress
+          ? missAlphaAt('sliderBody', s.endTime, trackTimeMs)
           : 1
     visual.lastBodyAlpha = bodyAlpha
+
+    // 17b S2a 摇晃：被挡回的是滑条头时，滑条身体一起摇（官方 `DrawableSliderHead.cs:75-79` 的 `Shake()` 同时调 `DrawableSlider.Shake()`，
+    // 即 `DrawableSlider.cs:103-120` 的 `shakeContainer.Shake()`，默认振幅 8。这个容器直接挂在 `DrawableSlider` 下，没有缩放容器，所以振幅不乘 Scale）。
+    // 主体与其余部件的内层用同一个位移。
+    const sliderShake = this.shakeOffsetCanvas(s.head.index, SHAKE_MAGNITUDE_PX, trackTimeMs, transform)
+    visual.bodyShake.position.x = sliderShake
+    visual.partsShake.position.x = sliderShake
 
     // snake-in：复用命中圈同款 fadeIn 曲线（没有官方 golden，纯观感近似，见 osuSliderSettings 头注释）。
     // snake-out：命中之后从尾端向头端收缩，而不是整体瞬间消失。
@@ -406,8 +631,15 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const tickAlphas = visual.lastTickAlphas
     tickAlphas.length = 0
     for (const n of s.nested) {
-      if (n.judged) continue
       if (n.kind === 'tail') continue // 尾走独立的 tail 渲染分支（见下方），不进 tick 矢量圈循环
+      // 17b S2b：命中的 tick / 折返照旧当场消失；miss 的原地淡出（tick `FadeOut(150, OutQuint)`，`DrawableSliderTick.cs:90-91`；
+      // 折返 `FadeOut(min(300, SpanDuration))` 线性，`DrawableSliderRepeat.cs:96,106-108`），取 `missAlphaAt`，与滑条身体、判定文字无关。
+      let missFade = 1
+      if (n.judged) {
+        if (n.result === null || isHit(n.result) || n.judgedAtMs === null) continue
+        missFade = missAlphaAt(n.kind === 'tick' ? 'sliderTick' : 'sliderRepeat', n.judgedAtMs, trackTimeMs, s.spanDuration)
+        if (missFade <= 0) continue
+      }
       // 22h-2：HD 下 tick 走自己的曲线（进场 × 淡出，用 tick 自己的 `TimePreempt`，`osuHdTick.ts`）；repeat 的圆片与滑条头同一条曲线。
       // 非 HD 与此前一致（`bodyAlpha`）。
       let ringAlpha = bodyAlpha
@@ -419,6 +651,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           ringAlpha = osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs)
         }
       }
+      ringAlpha *= missFade
       tickAlphas.push(ringAlpha)
       const p = transform.toCanvas(n.x, n.y)
       const r = TICK_RADIUS_CANVAS_BASE * transform.scale * (s.radius / 32) // 半径随 CS 粗略缩放，非官方精确公式
@@ -429,8 +662,22 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     // （复用 legacyCircleElementSize），贴图名 sliderendcircle 缺失时整体回落 hitcircle（耦合
     // 决策，同滑条头，见 updateVisual 头注释）。不做预判淡入/pop 缩放动画（`SliderNestedEvent`
     // 没有 preemptMs/fadeInMs，本轮范围收窄，回报里写明）。
-    const tailEvent = s.nested.find((n) => n.kind === 'tail')
-    if (tailEvent && !tailEvent.judged) {
+    // 17b S2b-F1：只有导入皮肤那一路才画尾的圆。内置（Argon）下官方尾什么也不画：`DrawableSliderTail.cs:65` 的 `CreateSkinnableDrawable` 给的是
+    // `new SkinnableDrawable(new OsuSkinComponentLookup(OsuSkinComponents.SliderTailHitCircle), _ => Empty())`，`OsuArgonSkinTransformer.cs` 没有 `SliderTailHitCircle` 的分支，
+    // 所以落回 `Empty()`；导入皮肤有 hitcircle 时才由 `OsuLegacySkinTransformer.cs:185-187` 给出旧版的尾。折返箭头不受影响（下面单独画）。
+    const tailEvent = argonCircles ? null : tailOf(s)
+    // 17b S2b：尾命中照旧当场消失；miss 的在原地线性淡出 100 ms（`DrawableSliderTail.cs:104-106`，`missAlphaAt('sliderTail')`）。
+    let tailMissFade = 1
+    let showTail = false
+    if (tailEvent) {
+      if (!tailEvent.judged) {
+        showTail = true
+      } else if (tailEvent.result !== null && !isHit(tailEvent.result) && tailEvent.judgedAtMs !== null) {
+        tailMissFade = missAlphaAt('sliderTail', tailEvent.judgedAtMs, trackTimeMs)
+        showTail = tailMissFade > 0
+      }
+    }
+    if (tailEvent && showTail) {
       visual.tail.visible = true
       // 39d（D31）：尾 body 必须吃连击色，与头部对称。官方尾部是
       // `new LegacyMainCirclePiece("sliderendcircle", false)`（`OsuLegacySkinTransformer.cs:185-187`），
@@ -442,7 +689,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       // `s.comboIndex`，且池化复用会串色；每帧重设同一值无害。
       visual.tail.tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
       // 22h-2：HD 下尾与滑条头同一条曲线（`OsuModHidden.cs:148-151`）；非 HD 恒 1（此前从不写 alpha）。
-      const tailAlpha = hdSlider ? osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs) : 1
+      const tailAlpha = (hdSlider ? osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs) : 1) * tailMissFade
       visual.tail.alpha = tailAlpha
       visual.tailOverlay.alpha = tailAlpha
       const p = transform.toCanvas(tailEvent.x, tailEvent.y)
@@ -471,27 +718,57 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.tailOverlay.visible = false
     }
 
-    const showBallAndFollow = trackTimeMs >= s.startTime && trackTimeMs <= s.endTime
-    visual.ball.visible = showBallAndFollow
-    visual.follow.visible = showBallAndFollow
-    if (showBallAndFollow) {
+    const showBall = trackTimeMs >= s.startTime && trackTimeMs <= s.endTime
+    // 17b S2b：跟随圈。内置那一路（`sliderfollowcircle` 不是导入皮肤的）照 Argon 的四态（`followCircleAt`：按下、松开、tick 脉冲、结束），
+    // 滑条结束后还要走完 300 ms 的收尾；导入皮肤那一路一个字节都不变（旧版皮肤的四态与 Argon 不同，`LegacyFollowCircle.cs:31-57`，留给 39m / D405）。
+    const builtInFollow = getSkinTextureScale('sliderfollowcircle') === undefined
+    const showFollow = builtInFollow ? trackTimeMs >= s.startTime && trackTimeMs <= s.endTime + FOLLOW_CIRCLE_END_MS : showBall
+    visual.ball.visible = showBall
+    visual.follow.visible = showFollow
+    if (showBall || showFollow) {
       const ball = ballPositionForRender(s, trackTimeMs)
       const pos = transform.toCanvas(ball.x, ball.y)
       const diameterCanvasPx = 2 * s.radius * transform.scale
-      const ballSize = legacyCircleElementSize('sliderball', visual.ball, s.radius, transform.scale, diameterCanvasPx)
-      visual.ball.position.set(pos.x, pos.y)
-      visual.ball.width = ballSize.width
-      visual.ball.height = ballSize.height
-      visual.follow.position.set(pos.x, pos.y)
-      // 跟随圈跟踪时贴紧命中圈大小、未跟踪时放大到跟随区域大小（官方同款视觉提示：圈越大代表
-      // 允许光标离开滑条球本体越远仍算跟踪）。
-      const followDiameterCanvasPx = 2 * (s.tracking ? s.radius * 1.1 : s.followRadius) * transform.scale
-      visual.follow.width = visual.follow.height = followDiameterCanvasPx
-      visual.follow.alpha = s.tracking ? 0.9 : 0.4
+      if (showBall) {
+        const ballSize = legacyCircleElementSize('sliderball', visual.ball, s.radius, transform.scale, diameterCanvasPx)
+        visual.ball.position.set(pos.x, pos.y)
+        visual.ball.width = ballSize.width
+        visual.ball.height = ballSize.height
+      }
+      if (showFollow) {
+        visual.follow.position.set(pos.x, pos.y)
+        if (builtInFollow) {
+          // 直径 = 128 × HitObject.Scale × 当前缩放（`DrawableSliderBall.cs:20,26` 的 `OBJECT_DIMENSIONS` 与 `ScaleTo(FOLLOW_AREA)`），即 2·radius·scale·缩放。
+          // 17b S2b-F1：事件列表（从 ruleset 状态读进复用缓冲，不分配）和上次编译的输入逐项比，相同就只读时间线；变了才重编（`followCircleBuilds` 计一次）。
+          const events = followEventsOf(visual, s)
+          let timeline = visual.followTimeline
+          if (timeline === null || !followCircleTimelineMatches(timeline, events)) {
+            timeline = compileFollowCircle(events)
+            visual.followTimeline = timeline
+            this.followCircleBuilds += 1
+          }
+          followCircleInto(timeline, trackTimeMs, visual.followOut)
+          const fc = visual.followOut
+          setTextureIfChanged(visual.follow, getSkinTextureSync('argon-followcircle'))
+          visual.follow.blendMode = 'add' // `ArgonFollowCircle.cs:32` Blending = Additive
+          visual.follow.tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
+          visual.follow.width = visual.follow.height = diameterCanvasPx * fc.scale
+          visual.follow.alpha = fc.alpha
+        } else {
+          setTextureIfChanged(visual.follow, getSkinTextureSync('sliderfollowcircle'))
+          visual.follow.blendMode = 'normal'
+          visual.follow.tint = 0xffffff
+          // 跟随圈跟踪时贴紧命中圈大小、未跟踪时放大到跟随区域大小（官方同款视觉提示：圈越大代表
+          // 允许光标离开滑条球本体越远仍算跟踪）。
+          const followDiameterCanvasPx = 2 * (s.tracking ? s.radius * 1.1 : s.followRadius) * transform.scale
+          visual.follow.width = visual.follow.height = followDiameterCanvasPx
+          visual.follow.alpha = s.tracking ? 0.9 : 0.4
+        }
+      }
     }
 
     // 反向箭头：只在还有未判定的折返/尾、且当前处于最后一段之外时显示在"下一个要去的端点"。
-    const nextRepeat = s.nested.find((n) => !n.judged && n.kind === 'repeat')
+    const nextRepeat = nextUnjudgedRepeatOf(s)
     if (nextRepeat && trackTimeMs >= s.startTime && trackTimeMs <= s.endTime) {
       visual.arrow.visible = true
       const p = transform.toCanvas(nextRepeat.x, nextRepeat.y)
@@ -504,6 +781,33 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     } else {
       visual.arrow.visible = false
     }
+
+    // 17b S2b：miss 的折返箭头在原地淡出（`DrawableSliderRepeat.cs:96,106-108`，`missAlphaAt('sliderRepeat')`），命中的照旧当场消失。
+    // 折返之间隔着一整段（淡出时长 ≤ min(300, 一段)），同一时刻至多一个在淡出。
+    let missedRepeat: OsuSliderNestedState | null = null
+    let missedRepeatAlpha = 0
+    for (const n of s.nested) {
+      if (n.kind !== 'repeat' || !n.judged || n.result === null || isHit(n.result) || n.judgedAtMs === null) continue
+      const a = missAlphaAt('sliderRepeat', n.judgedAtMs, trackTimeMs, s.spanDuration)
+      if (a > 0) {
+        missedRepeat = n
+        missedRepeatAlpha = a
+        break
+      }
+    }
+    if (missedRepeat) {
+      visual.missArrow.visible = true
+      const p = transform.toCanvas(missedRepeat.x, missedRepeat.y)
+      visual.missArrow.position.set(p.x, p.y)
+      const diameterCanvasPx = 2 * s.radius * transform.scale
+      const arrowSize = legacyCircleElementSize('reversearrow', visual.missArrow, s.radius, transform.scale, diameterCanvasPx * 0.5)
+      visual.missArrow.width = arrowSize.width
+      visual.missArrow.height = arrowSize.height
+      visual.missArrow.rotation = arrowRotationAt(s, missedRepeat.x, missedRepeat.y)
+      visual.missArrow.alpha = missedRepeatAlpha
+    } else {
+      visual.missArrow.visible = false
+    }
   }
 
   private acquireSlider(): SliderVisual {
@@ -514,27 +818,35 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       return pooled
     }
 
-    const body = new Graphics() // 独立 GraphicsContext（默认构造），见类头注释——永不共享。
-    const ticks = new Graphics()
-    const ball = new Sprite(getSkinTextureSync('sliderball'))
-    const follow = new Sprite(getSkinTextureSync('sliderfollowcircle'))
-    const arrow = new Sprite(getSkinTextureSync('reversearrow'))
-    const tail = new Sprite(getSkinTextureSync('hitcircle')) // 占位纹理，updateSliderVisual 里按需替换
-    const tailOverlay = new Sprite(getSkinTextureSync('hitcircleoverlay'))
-    for (const s of [ball, follow, arrow, tail, tailOverlay]) s.anchor.set(0.5)
-    // 21e 1b-A2：滑条的逐物件容器（只在这里新建一次，回池不销毁）。叶子的绘制顺序与改前一致：
+    const body = this.nodes.graphics() // 独立 GraphicsContext（默认构造），见类头注释——永不共享。
+    const ticks = this.nodes.graphics()
+    const ball = this.nodes.sprite(getSkinTextureSync('sliderball'))
+    const follow = this.nodes.sprite(getSkinTextureSync('sliderfollowcircle'))
+    const arrow = this.nodes.sprite(getSkinTextureSync('reversearrow'))
+    const missArrow = this.nodes.sprite(getSkinTextureSync('reversearrow'))
+    const tail = this.nodes.sprite(getSkinTextureSync('hitcircle')) // 占位纹理，updateSliderVisual 里按需替换
+    const tailOverlay = this.nodes.sprite(getSkinTextureSync('hitcircleoverlay'))
+    for (const s of [ball, follow, arrow, missArrow, tail, tailOverlay]) s.anchor.set(0.5)
+    // 21e 1b-A2：滑条的逐物件容器（只在这里新建一次，回池不销毁）。叶子的绘制顺序：
     //   改前：物件层 [ body@0, …其它物件…, ticks, tail, tailOverlay, ball, follow, arrow ]（后六个一次 `addChild` 连续追加）。
-    //   改后：物件层 [ bodyContainer(body)@0, …其它物件…, partsContainer(ticks, tail, tailOverlay, ball, follow, arrow) ]。
-    // 每个容器占的正是原来那一段连续叶子的位置、里面顺序不变，容器本身 alpha 1、无滤镜、无混合模式，不改变任何绘制结果。
-    const bodyContainer = new Container()
-    const partsContainer = new Container()
+    //   21e 后：物件层 [ bodyContainer(body)@0, …其它物件…, partsContainer(ticks, tail, tailOverlay, ball, follow, arrow) ]。
+    //   17b S2b：partsContainer(partsShake(ticks, tail, tailOverlay, arrow, missArrow), ball, follow)：球与跟随圈在摇晃层之外（官方 `Ball` 在 `shakeContainer` 外，
+    //   `DrawableSlider.cs:103-122`），并且在折返箭头之上（`Ball` 排在 `shakeContainer`、`headContainer` 之后）。
+    // 容器本身 alpha 1、无滤镜、无混合模式，不改变任何绘制结果。
+    const bodyContainer = this.nodes.container()
+    const partsContainer = this.nodes.container()
+    // 17b S2a 摇晃：两个逐物件容器各套一层内层（`bodyShake`、`partsShake`），摇晃只改内层的 X。
+    const bodyShake = this.nodes.container()
+    const partsShake = this.nodes.container()
     bodyContainer.label = 'osu-slider-body'
     partsContainer.label = 'osu-slider-parts'
-    bodyContainer.addChild(body) // 主体恒排在最底层（物件层内的最底），不挡命中圈/球
-    partsContainer.addChild(ticks, tail, tailOverlay, ball, follow, arrow) // 尾排在球/跟随圈/箭头之下，跟命中圈层序一致
+    bodyShake.addChild(body) // 主体恒排在最底层（物件层内的最底），不挡命中圈/球
+    partsShake.addChild(ticks, tail, tailOverlay, arrow, missArrow) // 尾排在箭头之下，跟命中圈层序一致
+    bodyContainer.addChild(bodyShake)
+    partsContainer.addChild(partsShake, ball, follow) // 17b S2b：球与跟随圈在摇晃内层外面、同一个逐物件容器里（掉落照旧作用在容器上）；follow 在球之上，同改前
     this.objectsLayer.addChildAt(bodyContainer, 0)
     this.objectsLayer.addChild(partsContainer)
-    return { bodyContainer, partsContainer, body, ticks, ball, follow, arrow, tail, tailOverlay, lastBodyAlpha: 1, lastTickAlphas: [] }
+    return { bodyContainer, partsContainer, bodyShake, partsShake, body, ticks, ball, follow, arrow, missArrow, tail, tailOverlay, lastBodyAlpha: 1, lastTickAlphas: [], followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 } }
   }
 
   private releaseSlider(visual: SliderVisual): void {
@@ -543,6 +855,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.ball.visible = false
     visual.follow.visible = false
     visual.arrow.visible = false
+    visual.missArrow.visible = false
+    visual.missArrow.alpha = 1
+    visual.follow.alpha = 1
     visual.tail.visible = false
     visual.tailOverlay.visible = false
     visual.tail.alpha = 1
@@ -552,6 +867,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     // 21e 1b-A2：失败掉落写在逐物件容器上，回池时复原成恒等；不清纹理、几何引用（回池不等于销毁）。
     resetFailDropTarget(visual.bodyContainer)
     resetFailDropTarget(visual.partsContainer)
+    visual.bodyShake.position.x = 0 // 17b S2a：回池时摇晃复原成 0。
+    visual.partsShake.position.x = 0
     this.sliderFreePool.push(visual)
   }
 
@@ -563,6 +880,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const stillVisible = this.stillVisibleSpinners
     stillVisible.clear()
     const hdSpinner = this.visibility.hidden && !this.visibility.onlyFadeApproachCircles
+    // 17b S2a 转盘读数的门：转盘贴图来自导入皮肤（`spinnerdisc` 有定义的缩放，即 39d 的 `getSkinTextureScale` 判法）时不画 Argon 的 RPM 读数。
+    const showReadout = getSkinTextureScale('spinnerdisc') === undefined
 
     for (const s of spinners) {
       const appearAt = s.startTime - s.preemptMs
@@ -578,7 +897,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         visual.disc.tint = rgbToPixiTint(currentSkin.getComboColour(s.comboIndex))
       }
 
-      this.updateSpinnerVisual(visual, s, trackTimeMs, transform, hdSpinner)
+      this.updateSpinnerVisual(visual, s, trackTimeMs, transform, hdSpinner, showReadout)
       if (this.failBook.active) this.applySpinnerFailDrop(visual, s, trackTimeMs, transform)
     }
 
@@ -589,7 +908,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
   }
 
-  private updateSpinnerVisual(visual: SpinnerVisual, s: OsuSpinnerState, trackTimeMs: number, transform: PlayfieldTransform, hdSpinner: boolean): void {
+  private updateSpinnerVisual(visual: SpinnerVisual, s: OsuSpinnerState, trackTimeMs: number, transform: PlayfieldTransform, hdSpinner: boolean, showReadout: boolean): void {
     const pos = transform.toCanvas(s.x, s.y)
     const fadeInProgress = clamp01((trackTimeMs - (s.startTime - s.preemptMs)) / Math.max(1, s.preemptMs))
     const fadeOutProgress = clamp01((trackTimeMs - s.endTime) / FADE_OUT_MS)
@@ -610,6 +929,22 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
     // 旋转角度直接用累积旋转量（度）——纯观感，无判定意义（判定读的是 totalRotationDeg 本身）。
     visual.disc.rotation = (s.totalRotationDeg * Math.PI) / 180
+
+    // 17b S2a RPM 读数（Argon `ArgonSpinner.cs:51-75`、`:108-128`）：数字顶端在转盘中心下方 60 个 osu 单位，标签在数字下方 30 个。
+    // 数字取整（`Math.Truncate`，`:111`）；淡入按 `Result.TimeStarted` 起的 `HitObject.TimeFadeIn`（`:122-128`），再乘转盘自己的淡出。
+    visual.rpmNumber.visible = showReadout
+    visual.rpmLabel.visible = showReadout
+    if (showReadout) {
+      const readoutAlpha = spinnerRpmAlpha(s.timeStartedMs, trackTimeMs, preemptToFadeInMs(s.preemptMs)) * alpha
+      visual.rpmNumber.text = spinnerRpmText(s.rpm)
+      visual.rpmNumber.style.fontSize = 28 * transform.scale
+      visual.rpmLabel.style.fontSize = 16 * transform.scale
+      const readoutY = pos.y + 60 * transform.scale
+      visual.rpmNumber.position.set(pos.x, readoutY)
+      visual.rpmLabel.position.set(pos.x, readoutY + 30 * transform.scale)
+      visual.rpmNumber.alpha = readoutAlpha
+      visual.rpmLabel.alpha = readoutAlpha
+    }
   }
 
   private acquireSpinner(): SpinnerVisual {
@@ -620,29 +955,266 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       pooled.glow.visible = true
       return pooled
     }
-    const glow = new Sprite(getSkinTextureSync('spinnerglow'))
-    const ring = new Sprite(getSkinTextureSync('spinnerring'))
-    const disc = new Sprite(getSkinTextureSync('spinnerdisc'))
+    const glow = this.nodes.sprite(getSkinTextureSync('spinnerglow'))
+    const ring = this.nodes.sprite(getSkinTextureSync('spinnerring'))
+    const disc = this.nodes.sprite(getSkinTextureSync('spinnerdisc'))
     for (const s of [glow, ring, disc]) s.anchor.set(0.5)
+    // 17b S2a RPM 读数（字号、字重照 Argon：28 与 16，SemiBold → 600；颜色默认白）。位置与字号每帧由 `updateSpinnerVisual` 写。
+    const rpmNumber = this.nodes.text({ text: '0', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: '600', fontSize: 28 } })
+    const rpmLabel = this.nodes.text({ text: 'SPINS PER MINUTE', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: '600', fontSize: 16 } })
+    rpmNumber.anchor.set(0.5, 0)
+    rpmLabel.anchor.set(0.5, 0)
     // 21e 1b-A2：转盘的逐物件容器（只在这里新建一次，回池不销毁）；占原来 `addChild(glow, disc, ring)` 那一段连续叶子的位置，里面顺序不变。
-    const container = new Container()
+    const container = this.nodes.container()
     container.label = 'osu-spinner'
-    container.addChild(glow, disc, ring)
+    container.addChild(glow, disc, ring, rpmNumber, rpmLabel)
     this.objectsLayer.addChild(container)
-    return { container, disc, ring, glow }
+    return { container, disc, ring, glow, rpmNumber, rpmLabel }
   }
 
   private releaseSpinner(visual: SpinnerVisual): void {
     visual.disc.visible = false
     visual.ring.visible = false
     visual.glow.visible = false
+    visual.rpmNumber.visible = false
+    visual.rpmLabel.visible = false
     resetFailDropTarget(visual.container) // 21e 1b-A2：同 `releaseSlider`
     this.spinnerFreePool.push(visual)
   }
 
-  private updateVisual(visual: CircleVisual, c: OsuCircleState, trackTimeMs: number, transform: PlayfieldTransform): void {
+  // -----------------------------------------------------------------------------------------
+  // 17b S2a：摇晃（被挡回的按下）、跟随点、计数钩子
+  // -----------------------------------------------------------------------------------------
+
+  /** 本帧被挡回的按下按圆（含滑条头）分组。`rejectedPresses` 是只追加的历史（seek 时被截断），每帧从头重建；列表对象复用。 */
+  private indexRejectedPresses(r: OsuRuleset): void {
+    for (const list of this.rejectedPressesByCircle.values()) list.length = 0
+    for (const p of r.rejectedPresses) {
+      let list = this.rejectedPressesByCircle.get(p.circleIndex)
+      if (!list) {
+        list = []
+        this.rejectedPressesByCircle.set(p.circleIndex, list)
+      }
+      list.push(p.timeMs)
+    }
+  }
+
+  /** 摇晃位移，canvas 像素：`shakeOffsetAt` 给的是容器局部坐标（osu 单位），乘画布比例。没有被挡回的按下时为 0。 */
+  private shakeOffsetCanvas(circleIndex: number, magnitudeOsuPx: number, trackTimeMs: number, transform: PlayfieldTransform): number {
+    const presses = this.rejectedPressesByCircle.get(circleIndex)
+    if (!presses || presses.length === 0) return 0
+    return shakeOffsetAt(presses, trackTimeMs, SHAKE_DURATION_MS, magnitudeOsuPx) * transform.scale
+  }
+
+  /** 17b S2a 跟随点：每帧把 `followPointStateAt` 有值的点分配给精灵（池化），没有值的回池。 */
+  private renderFollowPoints(r: OsuRuleset, trackTimeMs: number, transform: PlayfieldTransform): void {
+    this.ensureFollowPoints(r)
+    const points = this.followPoints
+    const stillVisible = this.stillVisibleFollow
+    stillVisible.clear()
+    // 导入皮肤有 `followpoint` 时用它，按贴图自身尺寸画（`getSkinTextureScale` 有定义值即来自导入皮肤）；没有就是内置的 Argon 箭头（12 × 8，加色混合）。
+    const importedScale = getSkinTextureScale('followpoint')
+    const texture = getSkinTextureSync('followpoint')
+    const widthOsuPx = importedScale === undefined ? ARGON_FOLLOW_POINT_WIDTH_OSU : texture.width / importedScale
+    const heightOsuPx = importedScale === undefined ? ARGON_FOLLOW_POINT_HEIGHT_OSU : texture.height / importedScale
+    const blend = importedScale === undefined ? 'add' : 'normal'
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i]!
+      const state = followPointStateAt(p, trackTimeMs)
+      if (!state) continue
+      stillVisible.add(i)
+      let sprite = this.followAssigned.get(i)
+      if (!sprite) {
+        sprite = this.acquireFollow()
+        this.followAssigned.set(i, sprite)
+      }
+      const pos = transform.toCanvas(state.x, state.y)
+      sprite.position.set(pos.x, pos.y)
+      sprite.rotation = (p.rotationDeg * Math.PI) / 180
+      sprite.width = widthOsuPx * state.scale * transform.scale
+      sprite.height = heightOsuPx * state.scale * transform.scale
+      sprite.alpha = state.alpha
+      sprite.blendMode = blend
+    }
+    for (const [index, sprite] of this.followAssigned) {
+      if (stillVisible.has(index)) continue
+      this.followAssigned.delete(index)
+      this.releaseFollow(sprite)
+    }
+  }
+
+  /** 谱面换了（ruleset 的三个数组换了身份）时重建跟随点；旧的分配先全部回池，不让旧下标的精灵留到新连线上。 */
+  private ensureFollowPoints(r: OsuRuleset): void {
+    const src = this.followSource
+    if (src && src.circles === r.circleStates && src.sliders === r.sliderStates && src.spinners === r.spinnerStates) return
+    for (const [index, sprite] of this.followAssigned) {
+      this.followAssigned.delete(index)
+      this.releaseFollow(sprite)
+    }
+    this.followPoints = followPointsOf(r.circleStates, r.sliderStates, r.spinnerStates)
+    this.followSource = { circles: r.circleStates, sliders: r.sliderStates, spinners: r.spinnerStates }
+  }
+
+  private acquireFollow(): Sprite {
+    const pooled = this.followFreePool.pop()
+    if (pooled) {
+      pooled.visible = true
+      return pooled
+    }
+    const sprite = this.nodes.sprite(getSkinTextureSync('followpoint'))
+    sprite.anchor.set(0.5)
+    this.followLayer.addChild(sprite)
+    return sprite
+  }
+
+  private releaseFollow(sprite: Sprite): void {
+    sprite.visible = false
+    this.followFreePool.push(sprite)
+  }
+
+  /** 17b S2a 测试钩子 `window.__owOsuFeedbackStats()` 的读数：工厂的累计新建数，与每个池的 live / free。调用时才分配。 */
+  private feedbackStatsSnapshot(): OsuFeedbackStatsSnapshot {
+    const judgement = this.judgement.pools()
+    return {
+      created: this.nodes.created(),
+      followCircleBuilds: this.followCircleBuilds,
+      pools: {
+        circle: { live: this.assigned.size, free: this.freePool.length + this.argonFreePool.length },
+        slider: { live: this.sliderAssigned.size, free: this.sliderFreePool.length },
+        spinner: { live: this.spinnerAssigned.size, free: this.spinnerFreePool.length },
+        follow: { live: this.followAssigned.size, free: this.followFreePool.length },
+        judgementText: judgement.text,
+        judgementRing: judgement.ring,
+        judgementDot: judgement.dot,
+      },
+    }
+  }
+
+  /**
+   * 17b S3 测试钩子 `window.__owOsuFeedback()` 的读数：在场的圆、滑条、转盘、跟随点、判定的当前 Pixi 状态（画布像素）。
+   * 取值全部来自节点本身（`position`、`alpha`、`width` 等），不重算曲线；调用时才分配，渲染的逐帧路径不碰它。
+   */
+  private feedbackSnapshot(): OsuFeedbackSnapshot {
+    const r = this.lastRuleset
+    const k = this.transform.scale
+    const circles: OsuCircleReading[] = []
+    const sliders: OsuSliderReading[] = []
+    const spinners: OsuSpinnerReading[] = []
+    const followPoints: OsuFollowPointReading[] = []
+    if (r) {
+      for (const [index, v] of this.assigned) {
+        const c = r.circleStates[index]
+        if (!c) continue
+        const base = {
+          index,
+          sliderHead: c.sliderRef !== null,
+          x: v.container.position.x,
+          y: v.container.position.y,
+          shakeX: v.shakeBox.position.x,
+          diameterPx: 2 * c.radius * k,
+          numberAlpha: v.number.alpha,
+          approachVisible: v.approach.visible,
+          approachWidthPx: v.approach.width,
+          rotation: v.container.rotation + v.shakeBox.rotation + (v.kind === 'argon' ? v.piece.rotation : 0),
+          scaleX: v.container.scale.x * v.shakeBox.scale.x * (v.kind === 'argon' ? v.piece.scale.x : 1),
+        }
+        if (v.kind === 'legacy') {
+          circles.push({
+            ...base,
+            kind: 'legacy',
+            alpha: v.body.alpha,
+            kiaiAlpha: 0,
+            borderWidthPx: 0,
+            borderBank: -1,
+            borderTint: 0,
+            borderAlpha: 0,
+            outerFillVisible: false,
+            outerFillAlpha: 0,
+            outerGradientWidthPx: 0,
+            outerGradientAlpha: 0,
+            outerGradientTint: 0,
+            flashAlpha: 0,
+          })
+        } else {
+          circles.push({
+            ...base,
+            kind: 'argon',
+            alpha: v.piece.alpha,
+            kiaiAlpha: v.kiai.alpha,
+            borderWidthPx: v.border.width,
+            borderBank: BORDER_BANK_NAMES.findIndex((name) => getSkinTextureSync(name) === v.border.texture),
+            borderTint: v.border.tint as number,
+            borderAlpha: v.border.alpha,
+            outerFillVisible: v.outerFill.visible,
+            outerFillAlpha: v.outerFill.alpha,
+            outerGradientWidthPx: v.outerGradient.width,
+            outerGradientAlpha: v.outerGradient.alpha,
+            outerGradientTint: v.outerGradient.tint as number,
+            flashAlpha: v.flash.visible ? v.flash.alpha : 0,
+          })
+        }
+      }
+      for (const [index, v] of this.sliderAssigned) {
+        const s = r.sliderStates[index]
+        if (!s) continue
+        const unit = 2 * s.radius * k
+        sliders.push({
+          index,
+          bodyShakeX: v.bodyShake.position.x,
+          partsShakeX: v.partsShake.position.x,
+          bodyAlpha: v.lastBodyAlpha,
+          ballVisible: v.ball.visible,
+          ballX: v.ball.position.x,
+          ballY: v.ball.position.y,
+          followVisible: v.follow.visible,
+          followScale: v.follow.width / unit,
+          followAlpha: v.follow.alpha,
+          followBlend: String(v.follow.blendMode),
+          tailVisible: v.tail.visible,
+          tailAlpha: v.tail.alpha,
+        })
+      }
+      for (const [index, v] of this.spinnerAssigned) {
+        if (!r.spinnerStates[index]) continue
+        spinners.push({
+          index,
+          rpmText: v.rpmNumber.text,
+          labelText: v.rpmLabel.text,
+          rpmVisible: v.rpmNumber.visible,
+          rpmAlpha: v.rpmNumber.alpha,
+          discAlpha: v.disc.alpha,
+        })
+      }
+      for (const sprite of this.followAssigned.values()) {
+        followPoints.push({
+          x: sprite.position.x,
+          y: sprite.position.y,
+          alpha: sprite.alpha,
+          rotationDeg: (sprite.rotation * 180) / Math.PI,
+          widthPx: sprite.width,
+          heightPx: sprite.height,
+          blend: String(sprite.blendMode),
+        })
+      }
+    }
+    return {
+      trackTimeMs: this.lastTrackTimeMs,
+      canvasScale: k,
+      circles,
+      sliders,
+      spinners,
+      followPoints,
+      judgements: this.judgement.readings(),
+    }
+  }
+
+  /** 导入皮肤那一路的命中圈（17b 之前的写法）。17b S2b 只改了一处：miss 的淡出取 `missAlphaAt('circle')`（线性 100 ms、原地、不放大、不旋转，`DrawableHitCircle.cs:220-222`，与皮肤无关）。 */
+  private updateVisual(visual: LegacyCircleVisual, c: OsuCircleState, trackTimeMs: number, transform: PlayfieldTransform): void {
     const pos = transform.toCanvas(c.x, c.y)
     visual.container.position.set(pos.x, pos.y)
+    // 17b S2a 摇晃（官方 `DrawableHitCircle.cs:154-155` 调 `Shake()`，`:72-75` 的 `ShakeContainer` 在 `scaleContainer` 里面，所以振幅 8 乘圆的 Scale）。
+    // 只写内层 shakeBox 的 X；物件容器的位置是 21e 失败掉落写的地方，这里不碰。
+    visual.shakeBox.position.x = this.shakeOffsetCanvas(c.index, SHAKE_MAGNITUDE_PX * (c.radius / OBJECT_RADIUS), trackTimeMs, transform)
 
     // 39d 修复轮 3：滑条头（`c.sliderRef !== null`）优先用 sliderstartcircle/sliderstartcircleoverlay，
     // 缺失时整体回落 hitcircle/hitcircleoverlay（耦合决策，见 `OsuPlayfieldRenderer.ts` 顶部
@@ -714,45 +1286,229 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       // 本体按结果做一次短促的淡出反馈；miss 额外做一次轻微放大，与命中区分开。
       // 22h-2：HD 下本体 alpha = HD 曲线 × 判定淡出（嵌套 alpha 的结构类比；HD 曲线在 `S−0.3P` 已到 0，判定时刻通常已不可见）。
       visual.approach.visible = false
-      const fadeOutProgress = clamp01((trackTimeMs - c.time) / FADE_OUT_MS)
       const isMiss = c.result === HitResult.Miss
-      const judgedAlpha = (1 - fadeOutProgress) * hdBodyAlpha
-      visual.body.alpha = judgedAlpha
-      visual.overlay.alpha = judgedAlpha
-      visual.number.alpha = judgedAlpha
-      if (visual.glyphRow) visual.glyphRow.container.alpha = judgedAlpha
-      const popScale = isMiss ? 1 + 0.15 * fadeOutProgress : 1 + 0.08 * fadeOutProgress
-      visual.body.width = bodySize.width * popScale
-      visual.body.height = bodySize.height * popScale
-      visual.overlay.width = overlaySize.width * popScale
-      visual.overlay.height = overlaySize.height * popScale
+      if (isMiss) {
+        // 17b S2b：miss = 原地线性淡出 100 ms，不放大（此前的 `1 + 0.15 × p` 放大官方没有），也不旋转。`judgedAtMs` 是判定时刻（官方 `HitStateUpdateTime`）。
+        const missAlpha = missAlphaAt('circle', c.judgedAtMs ?? c.time, trackTimeMs) * hdBodyAlpha
+        visual.body.alpha = missAlpha
+        visual.overlay.alpha = missAlpha
+        visual.number.alpha = missAlpha
+        if (visual.glyphRow) visual.glyphRow.container.alpha = missAlpha
+      } else {
+        const fadeOutProgress = clamp01((trackTimeMs - c.time) / FADE_OUT_MS)
+        const judgedAlpha = (1 - fadeOutProgress) * hdBodyAlpha
+        visual.body.alpha = judgedAlpha
+        visual.overlay.alpha = judgedAlpha
+        visual.number.alpha = judgedAlpha
+        if (visual.glyphRow) visual.glyphRow.container.alpha = judgedAlpha
+        const popScale = 1 + 0.08 * fadeOutProgress
+        visual.body.width = bodySize.width * popScale
+        visual.body.height = bodySize.height * popScale
+        visual.overlay.width = overlaySize.width * popScale
+        visual.overlay.height = overlaySize.height * popScale
+      }
     }
   }
 
-  private acquire(): CircleVisual {
+  /**
+   * 内置那一路的命中圈（17b S2b，Argon，`ArgonMainCirclePiece.cs`）。每帧把所有层的位置、尺寸、透明度、颜色都写一遍（不留上一次使用的残留，池化对象取出就是干净的）。
+   *
+   * 尺寸：各层的纹理都画在官方的 128 × 128 画布里（`argonCircle*`，闪光是 218），所以一层的尺寸 = 它在官方里的直径 × `unit`（画布像素 / 官方单位）。
+   * 命中后的各层变换全部取 `argonHitCircleAt`（开击中光效，本仓没有这个设置，官方默认开，`OsuConfigManager.cs:146`），边框尺寸与颜色取 `argonBorderSizeAt`、`argonBorderColourAt`。
+   * 整个圈的淡出（`:219` 的 `this.FadeOut(800, OutQuad)`）写在 `piece.alpha`，乘上物件自己的淡入 / HD / miss 淡出 / 所属滑条的淡出。
+   * 滑条头不画外填充（`OsuArgonSkinTransformer.cs:49,52`：`ArgonMainCirclePiece(false)`）。
+   * 已知的近似：(1) 边框的粗细：官方 `RingPiece` 的边宽固定、`ResizeTo` 只改外径（`ArgonMainCirclePiece.cs:195`），Pixi 的精灵整体缩放会让环变细，所以边框做成 `ARGON_BORDER_BANK_COUNT` 档厚度不同的纹理，
+   * 缩放时按当前外径比换档（见 `osuTextures.ts` 的厚度档说明），屏上边宽与 `BORDER_THICKNESS × 缩放` 的偏差不超过 2.35%（半个档距 0.019 / 最小档的外径比 0.81；不分档时最大偏差 −19.1%），每帧不分配、不重建几何；
+   * (2) 外渐变变白用整张图乘一个 tint，下端那 9% 的灰度差（`Darken(0.1)`）在变白后仍在，官方是四角都过渡到纯白（80 ms 窗口，之后 150 ms 淡出，且被加色闪光盖住）。S3 浏览器段看。
+   */
+  private updateArgonCircle(v: ArgonCircleVisual, c: OsuCircleState, trackTimeMs: number, transform: PlayfieldTransform): void {
+    const pos = transform.toCanvas(c.x, c.y)
+    v.container.position.set(pos.x, pos.y)
+    v.shakeBox.position.x = this.shakeOffsetCanvas(c.index, SHAKE_MAGNITUDE_PX * (c.radius / OBJECT_RADIUS), trackTimeMs, transform)
+
+    const diameterCanvasPx = 2 * c.radius * transform.scale
+    const unit = diameterCanvasPx / ARGON_CIRCLE_SIZE
+    const accent = v.accent
+
+    // 22h-2：HD，同 `updateVisual`。
+    const hd = this.visibility.hidden
+    const increasedVisibility = hd && this.visibility.increaseFirstObjectVisibility && c.index === 0
+    const hdFadeInMs = OSU_HD_FADE_IN_MULTIPLIER * c.preemptMs
+    const hdBodyAlpha = !hd
+      ? 1
+      : this.visibility.onlyFadeApproachCircles
+        ? clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, hdFadeInMs))
+        : osuHdCircleAlpha(trackTimeMs, c.time, c.preemptMs)
+
+    let objectAlpha: number
+    let hitMs = 0
+    let hit = false
+    if (!c.judged) {
+      const fadeInMs = hd ? hdFadeInMs : c.fadeInMs
+      const fadeInProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.fadeInMs))
+      const approachProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.preemptMs))
+      objectAlpha = hd ? hdBodyAlpha : fadeInProgress
+      if (hd && osuHdHidesApproachCircle(increasedVisibility)) {
+        v.approach.visible = false
+      } else {
+        v.approach.visible = true
+        v.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * fadeInMs, c.preemptMs)))
+        const approachScale = 4 - 3 * approachProgress // 官方 ApproachCircle: Scale 4 → 1，线性
+        v.approach.width = v.approach.height = diameterCanvasPx * approachScale
+      }
+    } else {
+      // 判定已定型：approach circle 立即隐藏（官方 `ApproachCircle.Expire(true)`）。
+      v.approach.visible = false
+      const judgedAtMs = c.judgedAtMs ?? c.time
+      if (c.result === HitResult.Miss) {
+        // miss：只有物件整体 100 ms 线性淡出（`DrawableHitCircle.cs:220-222`），圈里的各层不动（`ArgonMainCirclePiece.cs:158` 的 switch 只有 Hit 一支）。
+        objectAlpha = missAlphaAt('circle', judgedAtMs, trackTimeMs) * hdBodyAlpha
+      } else {
+        hit = true
+        hitMs = judgedAtMs
+        objectAlpha = hdBodyAlpha
+      }
+    }
+    // 滑条头是滑条的孩子，滑条结束后整体 240 ms 淡出（`DrawableSlider.cs:351-355`），头圈跟着。
+    if (c.sliderRef !== null) objectAlpha *= missAlphaAt('sliderBody', c.sliderRef.endTime, trackTimeMs)
+
+    let st: MutableArgonHitCircleState | null = null
+    if (hit) {
+      st = this.hitState
+      writeArgonHitCircle(st, hitMs, true, trackTimeMs)
+    }
+    v.piece.alpha = objectAlpha * (st ? st.wholeAlpha : 1)
+
+    // 外填充（滑条头没有，`:65-72`、`OsuArgonSkinTransformer.cs:49,52`）与内层（内渐变 + 内填充，一起 150 ms 淡出）。
+    v.outerFill.visible = c.sliderRef === null
+    v.outerFill.alpha = st ? st.fillAlpha : 1
+    v.outerFill.width = v.outerFill.height = diameterCanvasPx
+    v.inner.alpha = st ? st.fillAlpha : 1
+    v.inner.width = v.inner.height = diameterCanvasPx
+
+    // 外渐变：延迟 12.5 ms 后缩到 0.8、变白、再淡出（`:204-211`）。变白在线性 RGB 里插值（`Interpolation.cs:224-281`）。
+    v.outerGradient.alpha = st ? st.outerGradientAlpha : 1
+    v.outerGradient.width = v.outerGradient.height = diameterCanvasPx * (st ? st.outerGradientSizeRatio : 1)
+    v.outerGradient.tint = st ? lerpColourViaLinearRgb(accent, 0xffffff, st.outerGradientWhite) : accent
+
+    // kiai 光：加色、峰值 0.25 取 `kiaiFlashAlphaAt`（`KiaiFlash.cs`）；命中后随整体缩小并 150 ms 淡出（`:199-200`）。
+    v.kiai.alpha = this.frameKiaiAlpha * (st ? st.kiaiAlpha : 1)
+    v.kiai.width = v.kiai.height = diameterCanvasPx * (st ? st.kiaiSizeRatio : 1)
+
+    // 数字：Bold 52，Y = −2（`:92-98`）；命中后 75 ms 淡出（`:174`）。
+    v.number.alpha = st ? st.numberAlpha : 1
+    const numberFontSize = 52 * unit
+    if (v.number.style.fontSize !== numberFontSize) v.number.style.fontSize = numberFontSize
+    v.number.position.set(0, -2 * unit)
+    if (v.glyphRow) {
+      // 39e：皮肤带命中圈数字字体时字形行取代内置数字（缩放同 `updateVisual`；alpha 同内置数字，命中后 75 ms 淡出）。
+      v.glyphRow.container.alpha = st ? st.numberAlpha : 1
+      v.glyphRow.container.scale.set(HITCIRCLE_TEXT_SCALE * (c.radius / OBJECT_RADIUS) * transform.scale)
+      v.number.visible = false
+    }
+
+    // 闪光：加色，命中后 150 ms 淡入（`:214-229`）；发光图的画布 218（圆 64 + 发光 76.8 两侧）。
+    const flashAlpha = st ? st.flashAlpha : 0
+    v.flash.visible = flashAlpha > 0
+    v.flash.alpha = flashAlpha
+    v.flash.width = v.flash.height = ARGON_FLASH_CANVAS * unit
+
+    // 边框：命中后缩到 0.8 × 128 + 边厚（`:195`），颜色从白过渡到强调色、竖向 alpha 渐变 0.5 → 0（`:186-191`，拆成两层，见 `splitVerticalAlpha`）。
+    // 粗细不随外径变（`RingPiece` 的边宽固定）：按当前外径比选厚度档的纹理（`osuTextures.ts` 的厚度档说明），两层用同一档。
+    if (hit) {
+      const b = this.borderColour
+      writeArgonBorderColour(b, hitMs, trackTimeMs)
+      const split = this.borderSplit
+      splitVerticalAlphaInto(split, b.topAlpha, b.bottomAlpha)
+      const colour = lerpColourViaLinearRgb(0xffffff, accent, b.colourMix)
+      const sizeOsu = argonBorderSizeAt(hitMs, trackTimeMs)
+      const size = sizeOsu * unit
+      const bank = argonBorderBankIndex(sizeOsu / ARGON_CIRCLE_SIZE)
+      setTextureIfChanged(v.border, getSkinTextureSync(BORDER_BANK_NAMES[bank]!))
+      setTextureIfChanged(v.borderFade, getSkinTextureSync(BORDER_FADE_BANK_NAMES[bank]!))
+      v.border.width = v.border.height = size
+      v.border.tint = colour
+      v.border.alpha = split.flat
+      v.borderFade.visible = split.gradient > 0
+      v.borderFade.width = v.borderFade.height = size
+      v.borderFade.tint = colour
+      v.borderFade.alpha = split.gradient
+    } else {
+      setTextureIfChanged(v.border, getSkinTextureSync(BORDER_BANK_NAMES[0]!))
+      setTextureIfChanged(v.borderFade, getSkinTextureSync(BORDER_FADE_BANK_NAMES[0]!))
+      v.border.width = v.border.height = diameterCanvasPx
+      v.border.tint = 0xffffff
+      v.border.alpha = 1
+      v.borderFade.visible = false
+    }
+  }
+
+  private acquire(argon: boolean): CircleVisual {
+    if (argon) {
+      const pooled = this.argonFreePool.pop()
+      if (pooled) {
+        pooled.container.visible = true // release() 里把它藏起来了，重新派上用场时要显式翻回来
+        return pooled
+      }
+      return this.createArgonCircle()
+    }
     const pooled = this.freePool.pop()
     if (pooled) {
       pooled.container.visible = true // release() 里把它藏起来了，重新派上用场时要显式翻回来
       return pooled
     }
 
-    const container = new Container()
-    const approach = new Sprite(getSkinTextureSync('approachcircle'))
-    const body = new Sprite(getSkinTextureSync('hitcircle'))
-    const overlay = new Sprite(getSkinTextureSync('hitcircleoverlay'))
-    const number = new Text({ text: '', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: 'bold' } })
+    const container = this.nodes.container()
+    // 17b S2a 摇晃：内层 shakeBox，四个叶子（approach、body、overlay、number）的绘制顺序与改前一致。
+    const shakeBox = this.nodes.container()
+    const approach = this.nodes.sprite(getSkinTextureSync('approachcircle'))
+    const body = this.nodes.sprite(getSkinTextureSync('hitcircle'))
+    const overlay = this.nodes.sprite(getSkinTextureSync('hitcircleoverlay'))
+    const number = this.nodes.text({ text: '', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: 'bold' } })
     for (const s of [approach, body, overlay, number]) {
       s.anchor.set(0.5)
     }
-    container.addChild(approach, body, overlay, number)
-    // 39e：皮肤字形行紧跟在内置数字之后（同一层级位置）；内置外观路径上不建它，圈容器的结构与 39e 之前逐字相同。
-    let glyphRow: LegacyGlyphRow | null = null
-    if (this.hitCircleFont) {
-      glyphRow = new LegacyGlyphRow(this.hitCircleFont, false) // 命中圈数字不定宽（只有分数、准确率定宽，LegacySpriteText 的 FixedWidth 由调用方给）
-      container.addChild(glyphRow.container)
-    }
+    shakeBox.addChild(approach, body, overlay, number)
+    // 39e：皮肤字形行紧跟在内置数字之后（同一层级位置）；皮肤没带命中圈数字字体时不建它（`hitCircleFont` 为 null），圈的结构与 39e 之前相同。
+    const glyphRow = this.createHitCircleGlyphRow(shakeBox)
+    container.addChild(shakeBox)
     this.objectsLayer.addChild(container)
-    return { container, approach, body, overlay, number, glyphRow }
+    return { kind: 'legacy', container, shakeBox, approach, body, overlay, number, glyphRow }
+  }
+
+  /** 39e：命中圈数字的皮肤字形行（皮肤没带字体时为 null）。命中圈数字不定宽（只有分数、准确率定宽，`LegacySpriteText` 的 FixedWidth 由调用方给）。 */
+  private createHitCircleGlyphRow(parent: Container): LegacyGlyphRow | null {
+    if (!this.hitCircleFont) return null
+    const glyphRow = new LegacyGlyphRow(this.hitCircleFont, false)
+    parent.addChild(glyphRow.container)
+    return glyphRow
+  }
+
+  /** 内置命中圈的节点结构：`container > shakeBox > [approach, piece > [outerFill, outerGradient, inner, kiai, number, (glyphRow), flash, border, borderFade]]`（层序见 `ArgonCircleVisual`）。 */
+  private createArgonCircle(): ArgonCircleVisual {
+    const container = this.nodes.container()
+    const shakeBox = this.nodes.container()
+    const piece = this.nodes.container()
+    const approach = this.nodes.sprite(getSkinTextureSync('approachcircle'))
+    const outerFill = this.nodes.sprite(getSkinTextureSync('argon-circle-outerfill'))
+    const outerGradient = this.nodes.sprite(getSkinTextureSync('argon-circle-outergradient'))
+    const inner = this.nodes.sprite(getSkinTextureSync('argon-circle-inner'))
+    const kiai = this.nodes.sprite(getSkinTextureSync('argon-circle-kiai'))
+    const number = this.nodes.text({ text: '', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: 'bold' } })
+    const flash = this.nodes.sprite(getSkinTextureSync('argon-circle-flash'))
+    const border = this.nodes.sprite(getSkinTextureSync('argon-circle-border'))
+    const borderFade = this.nodes.sprite(getSkinTextureSync('argon-circle-borderfade'))
+    for (const s of [approach, outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]) s.anchor.set(0.5)
+    kiai.blendMode = 'add' // `KiaiFlash.cs:21` Blending = Additive
+    flash.blendMode = 'add' // `ArgonMainCirclePiece.cs:250` FlashPiece Blending = Additive
+    piece.addChild(outerFill, outerGradient, inner, kiai, number)
+    // 39e：皮肤带命中圈数字字体时，字形行取代内置数字（同一层级位置，闪光与边框仍在它之上）。
+    const glyphRow = this.createHitCircleGlyphRow(piece)
+    piece.addChild(flash, border, borderFade)
+    shakeBox.addChild(approach, piece)
+    container.addChild(shakeBox)
+    this.objectsLayer.addChild(container)
+    return { kind: 'argon', container, shakeBox, approach, number, glyphRow, piece, outerFill, outerGradient, inner, kiai, flash, border, borderFade, accent: 0xffffff }
   }
 
   private release(visual: CircleVisual): void {
@@ -761,17 +1517,27 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     // 发生一次），停在池里的这段时间如果还 visible=true，会在画面上留下一个悬空的、位置/透明度
     // 都停在"最后一次使用时那一刻"的残影命中圈，直到它被下一次 acquire() 复用并重新定位为止。
     visual.container.visible = false
-    visual.body.alpha = 1
-    visual.overlay.alpha = 1
     visual.approach.alpha = 1
     visual.approach.visible = true
-    visual.overlay.visible = true
     visual.number.alpha = 1
     if (visual.glyphRow) visual.glyphRow.container.alpha = 1
+    visual.shakeBox.position.x = 0 // 17b S2a：回池时摇晃复原成 0（同下面的掉落复原，不清纹理）。
+    if (visual.kind === 'legacy') {
+      visual.body.alpha = 1
+      visual.overlay.alpha = 1
+      visual.overlay.visible = true
+    } else {
+      // 17b S2b：内置那一路的各层每帧都由 `updateArgonCircle` 全写一遍，这里只复原会影响下次取出时第一帧之前状态的整体量。
+      visual.piece.alpha = 1
+      visual.outerFill.visible = true
+      visual.flash.visible = true
+      visual.borderFade.visible = true
+    }
     // 21e 1b-A2：失败掉落写在这个容器上（pivot / position / rotation / scale），回池时复原成恒等；不清纹理、几何引用（回池不等于销毁）。
     // position 下一次 `acquire()` 之后由 `updateVisual` 重写，rotation / scale / pivot 只有这里和 `setFailDrop(null)` 会复原。
     resetFailDropTarget(visual.container)
-    this.freePool.push(visual)
+    if (visual.kind === 'legacy') this.freePool.push(visual)
+    else this.argonFreePool.push(visual)
   }
 
   // -----------------------------------------------------------------------------------------
@@ -959,11 +1725,28 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       // 皮肤纹理是共享缓存，`destroy()` 默认参数（texture:false）不会连坐销毁它；`container`
       // 自己不持有纹理，`destroy({children:false})` 只是把它从场景图摘掉，孩子逐个显式销毁。
       visual.container.destroy({ children: false })
+      visual.shakeBox.destroy({ children: false })
       visual.body.destroy()
       visual.overlay.destroy()
       visual.approach.destroy()
       visual.number.destroy()
       visual.glyphRow?.destroy() // 只销毁字形精灵，不销毁共享的字形纹理
+    }
+    // 17b S2b：内置那一路的圈，同样先子后父逐个销毁。
+    while (this.argonFreePool.length > 0) {
+      const visual = this.argonFreePool.pop()!
+      visual.outerFill.destroy()
+      visual.outerGradient.destroy()
+      visual.inner.destroy()
+      visual.kiai.destroy()
+      visual.number.destroy()
+      visual.flash.destroy()
+      visual.border.destroy()
+      visual.borderFade.destroy()
+      visual.approach.destroy()
+      visual.piece.destroy({ children: false })
+      visual.shakeBox.destroy({ children: false })
+      visual.container.destroy({ children: false })
     }
 
     for (const visual of this.sliderAssigned.values()) this.releaseSlider(visual)
@@ -978,9 +1761,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.ball.destroy()
       visual.follow.destroy()
       visual.arrow.destroy()
+      visual.missArrow.destroy()
       visual.tail.destroy()
       visual.tailOverlay.destroy()
       // 21e 1b-A2：孩子都已单独销毁（从容器上摘下），再销毁逐物件容器本身（先子后父）。
+      visual.bodyShake.destroy({ children: false })
+      visual.partsShake.destroy({ children: false })
       visual.bodyContainer.destroy({ children: false })
       visual.partsContainer.destroy({ children: false })
     }
@@ -992,15 +1778,30 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.disc.destroy()
       visual.ring.destroy()
       visual.glow.destroy()
+      visual.rpmNumber.destroy()
+      visual.rpmLabel.destroy()
       visual.container.destroy({ children: false })
     }
+
+    // 17b S2a：跟随点的精灵共用同一张皮肤纹理，`destroy()` 不传参数不销毁纹理。
+    for (const sprite of this.followAssigned.values()) this.releaseFollow(sprite)
+    this.followAssigned.clear()
+    while (this.followFreePool.length > 0) this.followFreePool.pop()!.destroy()
+
+    // 17b S2b：判定层的节点（文字、环、圆点）先销毁，再销毁它们所在的容器。
+    this.judgement.dispose()
 
     // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
     this.removeVisibilityHook()
     this.removeFailDropHook()
+    this.removeFeedbackStatsHook()
+    this.removeFeedbackHook()
     this.removeLegacyGlyphHook()
     this.flField?.dispose()
+    this.followLayer.destroy({ children: false })
+    this.judgementBelow.destroy({ children: false })
     this.objectsLayer.destroy({ children: false })
+    this.judgementAbove.destroy({ children: false })
   }
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。 */
@@ -1016,7 +1817,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           kind: c.sliderRef ? 'sliderHead' : 'circle',
           index,
           time: c.time,
-          alpha: v.body.alpha,
+          alpha: v.kind === 'legacy' ? v.body.alpha : v.piece.alpha,
           visible: v.container.visible,
           x: v.container.position.x,
           y: v.container.position.y,
@@ -1056,6 +1857,135 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       cover: null,
     }
   }
+}
+
+/** 17b S2a 跟随点的连线端点（谱面里的一个物件，起点时间排序后相邻两个配成一条线）。滑条头圈不单独算（它就是滑条）。 */
+interface FollowItem {
+  readonly time: number
+  /** 同一时刻的先后：谱面顺序（`beatmapOrder`，17b S2b）。官方按加入顺序（`FollowPointRenderer.cs:61-73`），也就是谱面里的顺序。 */
+  readonly order: number
+  readonly circle?: OsuCircleState
+  readonly slider?: OsuSliderState
+  readonly spinner?: OsuSpinnerState
+}
+
+/** 17b S2a：谱面全部跟随点。按（起点时间、谱面顺序）排序，相邻两个物件连一条线（`FollowPointRenderer.cs` 的 `addEntry`：`End` 取下一个物件的 `Start`）；
+ *  连线的跳过与几何在 `followPointsBetween`（`FollowPointLifetimeEntry.cs:82`、`FollowPointConnection.cs:58-122`）。 */
+function followPointsOf(circles: readonly OsuCircleState[], sliders: readonly OsuSliderState[], spinners: readonly OsuSpinnerState[]): FollowPoint[] {
+  const items: FollowItem[] = []
+  for (const c of circles) if (c.sliderRef === null) items.push({ time: c.time, order: c.beatmapOrder, circle: c })
+  for (const s of sliders) items.push({ time: s.startTime, order: s.beatmapOrder, slider: s })
+  for (const sp of spinners) items.push({ time: sp.startTime, order: sp.beatmapOrder, spinner: sp })
+  items.sort((a, b) => a.time - b.time || a.order - b.order)
+  const points: FollowPoint[] = []
+  for (let i = 1; i < items.length; i++) {
+    for (const p of followPointsBetween(followStartOf(items[i - 1]!), followEndOf(items[i]!))) points.push(p)
+  }
+  return points
+}
+
+/** 连线的起点：物件的结束时刻与结束位置（滑条取尾，`StackedEndPosition`）。 */
+function followStartOf(item: FollowItem): FollowPointStart {
+  if (item.circle) {
+    const c = item.circle
+    return { kind: 'circle', endTimeMs: c.time, endX: c.x, endY: c.y, timePreemptMs: c.preemptMs }
+  }
+  if (item.slider) {
+    const s = item.slider
+    // 滑条一定有尾；找不到时退回头（只在状态不完整时出现）。
+    const tail = s.nested.find((n) => n.kind === 'tail') ?? { x: s.head.x, y: s.head.y }
+    return { kind: 'slider', endTimeMs: s.endTime, endX: tail.x, endY: tail.y, timePreemptMs: s.preemptMs }
+  }
+  const sp = item.spinner!
+  return { kind: 'spinner', endTimeMs: sp.endTime, endX: sp.x, endY: sp.y, timePreemptMs: sp.preemptMs }
+}
+
+/** 连线的终点：物件的开始时刻与位置（`StackedPosition`），淡入时长与缩放即 `OsuHitObject.TimeFadeIn`、`HitObject.Scale`（Scale = 半径 / OBJECT_RADIUS）。 */
+function followEndOf(item: FollowItem): FollowPointEnd {
+  if (item.circle) {
+    const c = item.circle
+    return { kind: 'circle', startTimeMs: c.time, x: c.x, y: c.y, timeFadeInMs: c.fadeInMs, scale: c.radius / OBJECT_RADIUS, newCombo: c.newCombo }
+  }
+  if (item.slider) {
+    const s = item.slider
+    return { kind: 'slider', startTimeMs: s.startTime, x: s.head.x, y: s.head.y, timeFadeInMs: s.fadeInMs, scale: s.radius / OBJECT_RADIUS, newCombo: s.newCombo }
+  }
+  const sp = item.spinner!
+  // 转盘两端都不连（`followPointLinkSkipped`），这里的淡入与缩放不会被用到。
+  return { kind: 'spinner', startTimeMs: sp.startTime, x: sp.x, y: sp.y, timeFadeInMs: preemptToFadeInMs(sp.preemptMs), scale: 1, newCombo: sp.newCombo }
+}
+
+/** 17b S2b：一个圆（含滑条头）最晚显示到什么时候。基线是 `c.time + FADE_OUT_MS`（17b 之前的窗口）；在此之上：
+ *   - miss（两种皮肤）：判定时刻 + 100 ms，把原地淡出播完（被动 miss 的判定时刻可以晚到 `time + 窗口`，淡出会越过基线）；
+ *   - 命中且是内置那一路：判定时刻 + 800 ms，把命中变换播完（`ArgonMainCirclePiece.cs:166` 的 fade_out_time），滑条头再被滑条的整体淡出截断（滑条结束 + 240 ms）。
+ *  导入皮肤的命中仍是基线，一个字节不变。 */
+function circleDisappearAt(c: OsuCircleState, argon: boolean): number {
+  let end = c.time + FADE_OUT_MS
+  if (c.judged) {
+    const judgedAtMs = c.judgedAtMs ?? c.time
+    if (c.result === HitResult.Miss) {
+      end = Math.max(end, judgedAtMs + CIRCLE_MISS_FADE_MS)
+    } else if (argon) {
+      end = Math.max(end, judgedAtMs + ARGON_HIT_LIFETIME_MS)
+    }
+  }
+  if (argon && c.sliderRef !== null) end = Math.min(end, Math.max(c.time + FADE_OUT_MS, c.sliderRef.endTime + SLIDER_FADE_OUT_MS))
+  return end
+}
+
+/** 往 `visual` 的跟随圈事件缓冲里追加一条（复用对象，不分配）。 */
+function pushFollowEvent(visual: SliderVisual, kind: FollowCircleEventKind, timeMs: number): void {
+  const index = visual.followEvents.length
+  let event = visual.followEventStore[index]
+  if (!event) {
+    event = { kind, timeMs }
+    visual.followEventStore.push(event)
+  } else {
+    event.kind = kind
+    event.timeMs = timeMs
+  }
+  visual.followEvents.push(event)
+}
+
+/**
+ * 滑条的跟随圈事件，全部从 ruleset 的状态读（seek 后自然正确）：
+ *   - `trackingTransitions` 的每条：追踪 → press，脱手 → release，时刻取 `max(切换时刻, StartTime)`（`FollowCircle.cs:34-46`）；
+ *   - 命中的 tick / 折返：tick，时刻是它们的判定时刻（`FollowCircle.cs:91-95`，`HitStateUpdateTime`）；
+ *   - 命中的尾：end，时刻取滑条自己的结束时刻（`FollowCircle.cs:83-88`，`DrawableObject.HitStateUpdateTime` 约等于滑条结束，不是尾的提前判定时刻）。
+ * miss 的 tick / 折返 / 尾什么都不触发（`ArgonFollowCircle.cs:99-101` 的 `OnSliderBreak` 是空的）。
+ */
+function followEventsOf(visual: SliderVisual, s: OsuSliderState): readonly { readonly kind: FollowCircleEventKind; readonly timeMs: number }[] {
+  visual.followEvents.length = 0
+  for (const tr of s.trackingTransitions) pushFollowEvent(visual, tr.tracking ? 'press' : 'release', Math.max(tr.timeMs, s.startTime))
+  for (const n of s.nested) {
+    if (!n.judged || n.result === null || !isHit(n.result) || n.judgedAtMs === null) continue
+    if (n.kind === 'tail') pushFollowEvent(visual, 'end', s.endTime)
+    else pushFollowEvent(visual, 'tick', n.judgedAtMs)
+  }
+  return visual.followEvents
+}
+
+/** 精灵的纹理没变就不赋值（每帧调用）。 */
+function setTextureIfChanged(sprite: Sprite, texture: Texture): void {
+  if (sprite.texture !== texture) sprite.texture = texture
+}
+
+/** 滑条的尾（嵌套物件里 kind 为 tail 的那个）；循环找，不建闭包。 */
+function tailOf(s: OsuSliderState): OsuSliderNestedState | null {
+  for (let i = 0; i < s.nested.length; i++) {
+    const n = s.nested[i]!
+    if (n.kind === 'tail') return n
+  }
+  return null
+}
+
+/** 滑条里第一个还没判定的折返；没有返回 null。循环找，不建闭包。 */
+function nextUnjudgedRepeatOf(s: OsuSliderState): OsuSliderNestedState | null {
+  for (let i = 0; i < s.nested.length; i++) {
+    const n = s.nested[i]!
+    if (!n.judged && n.kind === 'repeat') return n
+  }
+  return null
 }
 
 function clamp01(v: number): number {

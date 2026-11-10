@@ -3,6 +3,8 @@ import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
+import { pauseOnce, seekPaused } from './helpers/catch19f-page'
+import { POOL_MAP, poolOsz, startPlay17b } from './helpers/osu17b-fixtures'
 
 // 16 号票验收条件："稳态每帧零新分配（有一条性能测试断言内存不随轮次单调增长，留足余量）"与
 // "释放后池中闲置对象一并销毁，皮肤纹理未被销毁"。
@@ -137,5 +139,33 @@ test('多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用量不单调�
     expect(withinGrowth, `单轮内堆增长 ${withinGrowth} 字节，超出留出的余量`).toBeLessThan(WITHIN_ROUND_BUDGET_BYTES)
   }
 
+  expect(errors, 'nothing may be silently ignored').toEqual([])
+})
+
+// 17b S3（票面验收 3）：新增的反馈层（判定文字、tick / 尾圆点、跟随点、跟随圈、kiai 层、转盘读数）不破坏池化。
+// 判据：同一张谱面、同一局里走第二遍（回到开头再走一遍），渲染器经计数工厂新建的 Pixi 节点数不增长，各池 live + free 不增长，
+// 并且第一遍走完时每个池里确实用到过（不然「不增长」说明不了什么）。读数来自钩子 `__owOsuFeedbackStats()`（`src/modes/osu/osuFeedbackStats.ts`）。
+// 拔线：副本里 `osuJudgementLayer.ts` 的 `acquireText` 去掉 `this.textFree.pop()` 那一支（每次都新建），整条红。
+test('17b 池化：同一局第二遍走同一张谱面，渲染器新建节点数与各池 live + free 都不增长', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startPlay17b(page, poolOsz(), '17b-pool')
+  await pauseOnce(page)
+  type Stats = { created: Record<string, number>; pools: Record<string, { live: number; free: number }> }
+  const stats = (): Promise<Stats> => page.evaluate(() => (window as unknown as { __owOsuFeedbackStats: () => never }).__owOsuFeedbackStats())
+  const walk = async (): Promise<void> => {
+    for (let t = 0; t <= POOL_MAP.endMs; t += 100) await seekPaused(page, t)
+  }
+  await walk()
+  const first = await stats()
+  for (const name of ['circle', 'slider', 'spinner', 'follow', 'judgementText', 'judgementDot']) {
+    expect(first.pools[name]!.live + first.pools[name]!.free, `第一遍走完：${name} 池里用到过`).toBeGreaterThan(0)
+  }
+  await seekPaused(page, 0)
+  await walk()
+  const second = await stats()
+  expect(second.created, '第二遍没有新建任何 Pixi 节点').toEqual(first.created)
+  for (const name of Object.keys(first.pools)) {
+    expect(second.pools[name]!.live + second.pools[name]!.free, `${name} 池的 live + free 不增长`).toBeLessThanOrEqual(first.pools[name]!.live + first.pools[name]!.free)
+  }
   expect(errors, 'nothing may be silently ignored').toEqual([])
 })
