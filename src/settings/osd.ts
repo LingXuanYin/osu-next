@@ -25,6 +25,7 @@ import { SETTINGS_SCHEMA, TRACKED_SETTING_KEYS, type SettingKey, type SettingDef
 import { getSetting, subscribeSetting } from './store.ts'
 import { resolveGlobalBindings, type GlobalCategory, type GlobalShortcutOverrides, type Slot } from './keybinds.ts'
 import { formatSlot } from './keybindEditorLogic.ts'
+import { actionDescription } from './actionDescriptions.ts'
 import { MUSIC_TOAST_TEXT, MUSIC_TOAST_TITLE, type MusicAction, type MusicToast } from '../shell/musicHotkeys.ts'
 import { scrollSpeedLabel } from '../modes/mania/scrollSpeed.ts'
 
@@ -41,6 +42,7 @@ const DISPLAY_NAMES: Partial<Record<SettingKey, string>> = {
   gameplayLeaderboardEnabled: '游玩排行榜',
   maniaScrollSpeed: '滚动速度',
   frameSync: '帧率上限',
+  currentSkinId: '皮肤', // 官方 SkinSettingsStrings.SkinSectionHeader（OsuConfigManager.cs:298 的 name）
 }
 
 /** 枚举型设置值的展示文案——与设置页下拉框（`SettingsScreen.svelte` 的
@@ -114,9 +116,17 @@ export function shortcutFor(def: SettingDefinition<unknown>, overrides: GlobalSh
     if (hold !== '') parts.push(`按住显示：${hold}`)
     return parts.join(' · ')
   }
+  // 39l：皮肤的额外行固定写随机皮肤的键位，无论改的是哪个动作（官方 OsuConfigManager.cs:300-305 的 `{0}: {1}`）。
+  if (key === SETTINGS_SCHEMA.currentSkinId.key) {
+    const random = bindingText(overrides, 'general', 'randomSkin')
+    return random === '' ? '' : `${actionDescription('randomSkin')}：${random}`
+  }
   const ref = SHORTCUT_ACTIONS[key]
   return ref ? bindingText(overrides, ref.category, ref.action) : ''
 }
+
+/** 设置值的展示名由调用方查（值本身不是人话，例如当前皮肤存的是皮肤 id）。返回 undefined 表示这个设置不归它管，走默认格式。 */
+export type SettingValueLabel = (def: SettingDefinition<unknown>, value: unknown) => string | undefined
 
 /** 一条提示的内容（展示名、值、快捷键提示、灯）。 */
 export interface OsdToast {
@@ -128,11 +138,11 @@ export interface OsdToast {
 }
 
 /** 追踪集某个设置改成 `value` 时的提示内容（纯函数）。入参是 schema 里的定义对象。 */
-export function describeTrackedSetting(def: SettingDefinition<unknown>, value: unknown, overrides: GlobalShortcutOverrides): OsdToast {
+export function describeTrackedSetting(def: SettingDefinition<unknown>, value: unknown, overrides: GlobalShortcutOverrides, valueLabel?: SettingValueLabel): OsdToast {
   const key = def.key as SettingKey
   return {
     description: DISPLAY_NAMES[key] ?? key,
-    value: formatValue(key, value),
+    value: valueLabel?.(def, value) ?? formatValue(key, value),
     shortcut: shortcutFor(def, overrides),
     lights: lightsFor(key, value),
   }
@@ -218,6 +228,8 @@ export interface TrackedSettingToastsOptions {
   readonly channel?: OsdChannel
   /** 取当前时刻（毫秒）；默认 `performance.now()`。 */
   readonly now?: () => number
+  /** 值的展示名（当前皮肤：id → 名字，39l）；不传则一律走默认格式。 */
+  readonly valueLabel?: SettingValueLabel
 }
 
 function defaultNow(): number {
@@ -240,7 +252,7 @@ export function startTrackedSettingToasts(options: TrackedSettingToastsOptions =
     return subscribeSetting(def, (value) => {
       if (value === last) return
       last = value
-      channel.show(describeTrackedSetting(def, value, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)), now())
+      channel.show(describeTrackedSetting(def, value, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), options.valueLabel), now())
     })
   })
   return {
