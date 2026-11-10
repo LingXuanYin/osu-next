@@ -1,0 +1,68 @@
+<script lang="ts">
+  // 27-3b：回放横幅（官方 `ReplayPlayer.cs:111-127` 的 `ScrollingMessage`）。
+  //
+  // - 结构照官方「Watching <玩家> play <谱面> on <日期>」，三处半粗（`:112-120`）；中文措辞本仓自写。
+  // - 顶部居中、Y = 96（`:122-127`）。整条横幅占满宽（`ScrollingMessage.cs:15`），文字从右缘外 10 px 起（`:41`），
+  //   每帧左移 Δt × 0.05 px（`:29-37`），整段越过左缘后回到右缘外重来。挂载起淡入 2000 ms OutQuint（`:25`）。
+  //   纯函数见 `watchBanner.ts`。走墙钟：官方横幅挂在 `GameplayClockContainer` 的内容层下，那一层继承墙钟，回放暂停时照样滚动。
+  // - 显隐不归这里：与回放面板同一个容器，由 Ctrl+H 一起淡入淡出（`ReplayOverlay.cs:36-44`，见 `Gameplay.svelte`）。
+  import { onMount } from 'svelte'
+  import { bannerFadeInAlpha, bannerScrollStep } from './watchBanner.ts'
+
+  interface Props {
+    playerName: string
+    beatmapTitle: string
+    dateText: string
+  }
+  let { playerName, beatmapTitle, dateText }: Props = $props()
+
+  let hostEl: HTMLDivElement | undefined = $state()
+  let textEl: HTMLParagraphElement | undefined = $state()
+  let x = $state(0)
+  let alpha = $state(0)
+
+  onMount(() => {
+    const start = performance.now()
+    let last = start
+    x = hostEl!.clientWidth + 10
+    let raf = requestAnimationFrame(function frame(now: number) {
+      alpha = bannerFadeInAlpha(now - start)
+      x = bannerScrollStep(x, now - last, hostEl!.clientWidth, textEl!.offsetWidth)
+      last = now
+      raf = requestAnimationFrame(frame)
+    })
+    return () => cancelAnimationFrame(raf)
+  })
+</script>
+
+<div class="watch-banner" data-testid="watch-banner" bind:this={hostEl}>
+  <p class="message" bind:this={textEl} style:transform={`translateX(${x}px)`} style:opacity={alpha}>
+    正在观看 <strong>{playerName}</strong> 游玩 <strong>{beatmapTitle}</strong>（<strong>{dateText}</strong>）
+  </p>
+</div>
+
+<style>
+  /* Y = 96 是 1024×768 参考画布上的值（`DrawSizePreservingFillContainer` 的目标尺寸），换成比例 96 / 768 = 12.5%，与 HUD 的 `.hud-score` 同一换算。 */
+  .watch-banner {
+    position: absolute;
+    top: 12.5%;
+    left: 0;
+    right: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .message {
+    display: inline-block;
+    margin: 0;
+    white-space: nowrap;
+    color: var(--text-primary);
+    font-family: var(--font-family-base);
+    font-size: var(--font-size-body);
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+  }
+
+  strong {
+    font-weight: var(--font-weight-semibold);
+  }
+</style>
