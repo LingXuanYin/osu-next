@@ -1,6 +1,6 @@
 # 17b：osu 游玩反馈视觉：摇晃 / 跟随圈 / 判定反馈 / kiai / miss / 转盘 RPM（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：无未关的阻塞票。
 **性质**：parity 修复（观感层）+ 功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 4、7、8、9、10、310、498 从未开票，故事 3、12、22、500 部分交付。
@@ -188,7 +188,7 @@
 
 ## S2a 审查（2026-10-30，leader）
 
-实现方（haiku max）交了 S2a，报告写在返回文本里，证据入库在 [17b-evidence/s2a/](../lane-reports-2026-10-01/17b-evidence/s2a/)。代码由 leader 按路径提交在 `lane/17b`（`5e02f355`），之后把集成分支 `<pruned>` 并进来（`c86caded`），S2b 从这里起。
+实现方（haiku max）交了 S2a，报告写在返回文本里，证据入库在 [17b-evidence/s2a/](../lane-reports-2026-10-01/17b-evidence/s2a/)。代码由 leader 按路径提交在 `lane/17b`（`1576b54d`），之后把集成分支 `<pruned>` 并进来（`8f04bab8`），S2b 从这里起。
 
 **交付**
 - 计数工厂与钩子 `__owOsuFeedbackStats`（`src/modes/osu/osuFeedbackStats.ts`），渲染器里不再直接 `new` Pixi 节点。
@@ -215,13 +215,13 @@
 
 ## S2b 派发（2026-10-30，leader）
 
-- 不开浏览器，sonnet xhigh（「S2 分段与派发」定的档位），[brief](../lane-reports-2026-10-01/17b-evidence/s2b-brief.md)。工作树 `.claude/worktrees/17b`，起点 `lane/17b` = `c86caded`。
+- 不开浏览器，sonnet xhigh（「S2 分段与派发」定的档位），[brief](../lane-reports-2026-10-01/17b-evidence/s2b-brief.md)。工作树 `.claude/worktrees/17b`，起点 `lane/17b` = `8f04bab8`。
 - 内容：内置命中圈拆层与 Argon 命中变换（含边框颜色曲线）、kiai 光、miss、跟随圈四态与 Argon 外观、判定文字与环爆、Argon tick miss 圆点；S2a 审查裁定 2、3、8。
 - leader 核过 `ArgonFollowCircle.cs:62-96` 的四态数值与 S1 曲线引的 `DefaultFollowCircle.cs` 一样，曲线可直接用。
 
 ## S2b 审查（2026-10-30，leader；修复轮 S2b-F1 已派）
 
-实现方（sonnet xhigh）的报告写在返回文本里。证据在工作树 `.tmp/17b/evidence/s2b/`，关票或 S3 之前入库。代码由 leader 按路径提交：`lane/17b` = `f6ae85c0`（12 个文件，新文件 `src/modes/osu/osuJudgementLayer.ts`）。
+实现方（sonnet xhigh）的报告写在返回文本里。证据在工作树 `.tmp/17b/evidence/s2b/`，关票或 S3 之前入库。代码由 leader 按路径提交：`lane/17b` = `d039c78a`（12 个文件，新文件 `src/modes/osu/osuJudgementLayer.ts`）。
 
 **交付**
 - **内置命中圈照 Argon 分层**：每层一张自绘纹理，新纹理 11 张。
@@ -266,7 +266,7 @@
 
 ## S2b-F1 审查（2026-10-30，leader）
 
-实现方（sonnet xhigh，同一位）的报告写在返回文本里。S2b 与本轮的证据入库在 [17b-evidence/s2b/](../lane-reports-2026-10-01/17b-evidence/s2b/)（`fix1/` 是本轮：拔线、检查链、边框分档的偏差表）。代码由 leader 按路径提交：`lane/17b` = `e2e20853`（12 个文件）。
+实现方（sonnet xhigh，同一位）的报告写在返回文本里。S2b 与本轮的证据入库在 [17b-evidence/s2b/](../lane-reports-2026-10-01/17b-evidence/s2b/)（`fix1/` 是本轮：拔线、检查链、边框分档的偏差表）。代码由 leader 按路径提交：`lane/17b` = `ef4693c4`（12 个文件）。
 
 **交付**（对应「S2b 审查」裁定 5 的六条）
 1. 内置滑条尾不画圆（`DrawableSliderTail.cs:65` 的 `Empty()`）；导入皮肤那一路不变。`tests/` 里只有 `39d-osu-legacy-texture-sizes.spec.ts` 涉及尾的圆，都走导入皮肤。
@@ -288,3 +288,7 @@
 2. **`OsuRuleset.ts` 加转盘 `scale`**：接受。超出 S2 只加谱面顺序字段的范围，但这是官方每个 osu 物件都有的属性，判定缩放离了它做不对。
 3. **厚度分档是近似**：接受。2.35% 在 1080p 下约 0.1 像素；每帧重画 Graphics 会分配，遮罩有模板开销。S3 视觉循环看换档有没有可见跳变。
 4. **S3**：[brief](../lane-reports-2026-10-01/17b-evidence/s3-brief.md)，sonnet xhigh（端到端要先加一个逐物件的读数钩子，面广），排在浏览器队列 31。转盘完成态的几何归 17f（D406），S3 不测。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `7bed0b05`。osu 游玩反馈视觉（摇晃、跟随圈、判定、kiai、miss、转盘读数）；修复轮（并入 0d0c4db0）只改测试：39e 像素用例等跳过前奏黑带淡完（SkipOverlay 0.2 黑带压圈 8–11），17b E8 只取最后一次倒回之后的样本。门禁 C：17b spec 全过；39e + 17b 复跑 19/19（4 跳过为视觉取图）；check 6565/6565。D133 光标部分归 17c。
