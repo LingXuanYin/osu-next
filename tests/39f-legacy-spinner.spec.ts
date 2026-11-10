@@ -133,6 +133,10 @@ async function spinAndPause(page: Page, play: Play, phases: ReadonlyArray<{ unti
   await seekToTrackTime(page, 1100)
   await driveSpinner(page, { cx: centre.x, cy: centre.y, r: 120, startMs: 1300, phases, pauseAtEnd: true })
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
+  // 17c：游玩光标与拖尾画在转盘之上（官方 `OsuCursorContainer`），停在盘上会盖住要量的层。暂停后把鼠标挪到舞台右上角的边距里（官方 4:3 窗口之外，没有任何层），
+  // 再等拖尾淡完（`TRAIL_FADE_MS = 200` 墙钟）才读像素。同 39m 用例命中后挪开鼠标的做法。
+  await page.mouse.move(play.box.left + play.box.width - 30, play.box.top + 30)
+  await page.waitForTimeout(500)
   await waitForNextRenderFrame(page)
   return { spinner: await readSpinner(page), snap: await readFeedback(page) }
 }
