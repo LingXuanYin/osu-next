@@ -58,3 +58,9 @@
 **分段与先后**
 - 段 1（不开浏览器）：共享模块（从 mania 挪过来，带容差）、每个物件在载入谱面时算好的除数、面板项（osu 与 catch 的桶）。等 20b、22e 并入（同改面板文件）。
 - 段 2（开浏览器）：渲染接线（零分配，只改 `tint`）、真实入口的端到端（1/1、1/2、1/3 三种颜色）、拔线（恒为 1、用错 timing 点、滑条尾不取结束时刻、水滴不固定色、比较改回严格）、视觉循环 ≥ 3 轮。排在 17b S2 之后（同改 `OsuPlayfieldRenderer.ts`）。
+
+## 第二阶段（2026-11-11，实现方）
+
+- osu! 各部件在 Argon / Legacy 下取哪个颜色、取哪个时刻、本仓怎么接、版权判定：[22l-evidence/seg2-parts.md](../lane-reports-2026-10-01/22l-evidence/seg2-parts.md)（验收 1 的规则表，逐条带官方 `file:line`）。
+- 单测接缝：`src/modes/shared/beatDivisorColour.test.mts`、`synesthesia.test.mts`、`OsuRuleset.synesthesia.test.mts`、`CatchRuleset.synesthesia.test.mts`、`OsuPlayfieldRenderer.synesthesia.test.mts`、`CatchPlayfieldRenderer.synesthesia.test.mts`；端到端：`tests/22l-synesthesia.spec.ts`。
+- SY 入了 mod 目录，跨票测试跟着改：`scoreMaxCombo.test.mts` 的目录清单 29 → 30；`src/difficulty/fixtures/oracle/difficulty.json` 用官方 oracle 生成器（校准全过）重生成，只多 19 行 SY。
