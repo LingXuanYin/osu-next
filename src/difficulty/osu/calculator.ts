@@ -22,6 +22,7 @@ import { HarmonicSkill } from '../skillBase.ts'
 import { clockRateForMods } from '../rateMods.ts'
 import { boolSettingOfSelected, type SelectedModSettings } from '../../mods/modSettings.ts'
 import { applyModsToBeatmapForRuleset } from '../../mods/applyModsToBeatmap.ts'
+import { osuRandomOptionsOf } from '../../modes/osu/osuRandom.ts'
 import { norm, pow } from '../mathUtils.ts'
 import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
 
@@ -72,8 +73,10 @@ function hiddenOnlyFadesApproachCircles(mods: readonly string[], settings: Selec
  * osu! 难度计算读得到的只有 HD 的逐物件 `TimeFadeIn`（`OsuModHidden.cs:35-51`，实现见 `objectModel.ts`）。
  * 两个调用点共用，保证 `hidden` 不会各写各的（22h-3b 第二段）。
  */
-function buildModelForMods(beatmap: Beatmap, mods: readonly string[]): OsuBeatmapModel {
-  return buildOsuBeatmapModel(applyModsToBeatmapForRuleset('osu', beatmap, mods), { hidden: mods.includes('HD') })
+export function buildOsuModelForMods(beatmap: Beatmap, mods: readonly string[], settings?: SelectedModSettings): OsuBeatmapModel {
+  // 22f：DA（第 ③ 步）、MR（第 ⑥ 步）在 `applyModsToBeatmapForRuleset` 里；RD 在堆叠之后（第 ⑦ 步之后），由物件模型接在 `computeStacking` 的结果上。
+  const random = osuRandomOptionsOf(mods, settings)
+  return buildOsuBeatmapModel(applyModsToBeatmapForRuleset('osu', beatmap, mods, settings), { hidden: mods.includes('HD'), ...(random ? { random } : {}) })
 }
 
 function calculateAimDifficultyRating(difficultyValue: number): number {
@@ -116,7 +119,7 @@ export async function calculateOsuDifficulty(
   gate: ChunkGate = NEVER_YIELD_GATE,
   settings?: SelectedModSettings,
 ): Promise<OsuDifficultyAttributes> {
-  const model = buildModelForMods(beatmap, mods)
+  const model = buildOsuModelForMods(beatmap, mods, settings)
   if (model.objects.length === 0) return EMPTY_ATTRIBUTES
 
   const clockRate = clockRateForMods(mods, settings)
@@ -155,7 +158,7 @@ export async function calculateOsuDifficulty(
  * 谱面级常量（它们本就不随物件前缀变化）。
  */
 export function calculateOsuDifficultyTimed(beatmap: Beatmap, mods: readonly string[] = [], settings?: SelectedModSettings): TimedOsuDifficultyAttributes[] {
-  const model = buildModelForMods(beatmap, mods)
+  const model = buildOsuModelForMods(beatmap, mods, settings)
   if (model.objects.length === 0) return []
 
   const clockRate = clockRateForMods(mods, settings)

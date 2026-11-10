@@ -36,7 +36,7 @@ const TAIL_MS = 5000
 export function resimulateReplay(beatmap: Beatmap, replay: Replay): ModeRulesetScoreState {
   const mods = replay.mods
   const modSettings = deserializeSelectedModSettings(replay.mode, replay.modSettings)
-  const played = applyModsToBeatmap(beatmap, mods)
+  const played = applyModsToBeatmap(beatmap, mods, modSettings)
   const ruleset = createModeRuleset(replay.mode)
   ruleset.loadBeatmap(played, {
     mods,

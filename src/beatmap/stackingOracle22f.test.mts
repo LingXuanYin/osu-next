@@ -24,9 +24,9 @@ interface Oracle22fJob {
 }
 
 const jobs = (JSON.parse(readFileSync(fileURLToPath(ORACLE_22F), 'utf8')) as { jobs: readonly Oracle22fJob[] }).jobs
-// 不带 mod 的 3 个作业，加上只带 HR 的 1 个作业，共 4 个。
+// 不带 mod 的 4 个作业（含 D365 加进来的鼓泡夹具，它没有堆叠，堆叠高度全为 0），加上只带 HR 的 1 个作业，共 5 个。
 const stackJobs = jobs.filter((job) => job.mods.every((m) => m.acronym === 'HR'))
-assert.equal(stackJobs.length, 4, 'oracle-22f 里应有 3 个不带 mod 的作业与 1 个只带 HR 的作业')
+assert.equal(stackJobs.length, 5, 'oracle-22f 里应有 4 个不带 mod 的作业与 1 个只带 HR 的作业')
 
 for (const job of stackJobs) {
   const mods = job.mods.map((m) => m.acronym)

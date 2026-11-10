@@ -67,6 +67,7 @@ import { difficultyRange } from '../../scoring/difficultyInterpolation.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
 import { modsWithSettings } from '../../mods/modSettings.ts'
+import { applyOsuRandom, osuRandomOptionsOf } from './osuRandom.ts'
 import { OsuScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { OsuHealthProcessor, PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
@@ -526,11 +527,13 @@ export class OsuRuleset implements ModeRuleset {
     const od = beatmap.difficulty.overallDifficulty
 
     // 39e（D375、D378）：连击信息统一由官方 UpdateComboInformation 的移植给出（osu 与 catch 共用同一个函数）。
+    // 22f：连击信息按物件顺序取（下标），不按物件引用——RD 在堆叠之后换了物件，但顺序与连击标记不变。
     const comboInformation = computeComboInformation(beatmap.hitObjects)
-    const comboInformationByObject = new Map<HitObject, (typeof comboInformation)[number]>()
-    for (let i = 0; i < beatmap.hitObjects.length; i++) comboInformationByObject.set(beatmap.hitObjects[i]!, comboInformation[i]!)
 
-    const stackedAll = computeStacking(beatmap)
+    // 22f：官方相位 `WorkingBeatmap.cs:345-349`——RD 是 `IApplicableToBeatmap`，排在堆叠（PostProcess）之后，不重算堆叠高度。
+    const stackedBeforeMods = computeStacking(beatmap)
+    const random = osuRandomOptionsOf(options?.mods ?? [], options?.modSettings)
+    const stackedAll = random ? applyOsuRandom(beatmap, stackedBeforeMods, random) : stackedBeforeMods
     const circles: OsuCircleState[] = []
     const sliders: OsuSliderState[] = []
     const spinners: OsuSpinnerState[] = []
@@ -542,10 +545,10 @@ export class OsuRuleset implements ModeRuleset {
     let beatmapOrder = 0
 
     for (const { object, stackHeight } of stackedAll) {
-      const info = comboInformationByObject.get(object)
+      const order = beatmapOrder++ // 17b S2b：谱面顺序（`stackedAll` 与 `beatmap.hitObjects` 同序，`stacking.ts` 的 `resolve`；`applyOsuRandom` 也保序）
+      const info = comboInformation[order]
       const comboIndex = info?.comboIndexWithOffsets ?? 0
       const indexInCurrentCombo = info?.indexInCurrentCombo ?? 0
-      const order = beatmapOrder++ // 17b S2b：谱面顺序（`stackedAll` 与 `beatmap.hitObjects` 同序，`stacking.ts` 的 `resolve`）
 
       if (object.kind === 'circle') {
         const stackOffset = stackHeight * scale * STACK_OFFSET_MULTIPLIER

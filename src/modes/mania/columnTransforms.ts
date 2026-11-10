@@ -12,6 +12,8 @@
 // 长条的 Head、Tail 随 `HoldNote.Column` 传播（HoldNote.cs:56-69）。本仓的长条只有一个列号，所以映射整个物件即可。
 // 只改顶层物件的列号，别的字段原样保留；返回新数组，不改入参。
 
+import { DotNetRandom } from '../../mods/dotnetRandom.ts'
+
 /** 只需要 `next()` 的随机源（`DotNetRandom` 满足它）。 */
 export interface ColumnRng {
   next(): number
@@ -49,4 +51,19 @@ export function maniaMirrorColumn(column: number, totalColumns: number): number 
 /** Mirror：每个物件的列换成 `总列数 - 1 - 旧列`（ManiaModMirror.cs:23）。 */
 export function applyManiaMirror<T extends { readonly column: number }>(objects: readonly T[], totalColumns: number): T[] {
   return objects.map((object) => ({ ...object, column: maniaMirrorColumn(object.column, totalColumns) }))
+}
+
+/**
+ * 按 mods 列表的顺序施加 RD、MR（官方两者都是 `IApplicableToBeatmap`，在 `WorkingBeatmap.cs:345-349` 逐个 `ApplyToBeatmap`，排在转谱与 HO/IN 之后）。
+ * 游玩（`ManiaRuleset.loadBeatmap`）与难度（`difficulty/mania/objectModel.ts`）共用，两边看到的列号一致。`seed` 是 RD 的种子（`new Random((int)Seed)`，
+ * `ManiaModRandom.cs:22`）；`totalColumns` 取官方的 `ManiaBeatmap.TotalColumns`（几个舞台的列数之和，即 `effectiveTotalColumnsFromCircleSize`）。
+ * 两个都没选时原样返回传入的数组。
+ */
+export function applyManiaColumnMods<T extends { readonly column: number }>(objects: readonly T[], totalColumns: number, mods: readonly string[], seed: number): T[] {
+  let current = objects as T[]
+  for (const acronym of mods) {
+    if (acronym === 'RD') current = applyManiaRandom(current, totalColumns, new DotNetRandom(seed))
+    else if (acronym === 'MR') current = applyManiaMirror(current, totalColumns)
+  }
+  return current
 }
