@@ -582,7 +582,7 @@ async function closeSettings(page: Page): Promise<void> {
   await expect(page.getByTestId('settings-screen')).toHaveCount(0)
 }
 
-test('18b（裁定 1、段 C）T2：设置抽屉里两行（游玩体验分区、能搜到），关掉命中动画——随倍速那行置灰；命中的音符立即消失、不弹跳、不进代理层、不飞出小音符', async ({ page }) => {
+test('18b（裁定 1、段 C）T2：设置抽屉里两行（规则集分区、能搜到），关掉命中动画——随倍速那行置灰；命中的音符立即消失、不弹跳、不进代理层、不飞出小音符', async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
