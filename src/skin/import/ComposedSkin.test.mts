@@ -261,3 +261,20 @@ test('layerHasAnimation：逐层只问自己；逐帧与单张都算有；兜底
   composed.setSwitches({ beatmapSkins: false })
   assert.equal(composed.layerHasAnimation('beatmap', 'mania-key1'), false, '「谱面皮肤」关掉时谱面层不参与')
 })
+
+// 39m：osu 旧版判定、跟随点、跟随圈都是逐层问的（`OsuLegacySkinTransformer` 每层一个），渲染侧要按优先级拿到各层本身。
+test('legacyLayers：按优先级（谱面层在前、玩家层在后）给出参与查找的各层；谱面层受「谱面皮肤」开关控制；兜底层不在里面', () => {
+  const user = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: null })
+  const beatmap = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: null })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  assert.deepEqual(composed.legacyLayers(), [])
+  composed.setUserSkin(user)
+  assert.deepEqual(composed.legacyLayers(), [user])
+  composed.setBeatmapLayer(beatmap)
+  assert.deepEqual(composed.legacyLayers(), [beatmap, user])
+  composed.setSwitches({ beatmapSkins: false })
+  assert.deepEqual(composed.legacyLayers(), [user])
+  composed.setSwitches({ beatmapSkins: true })
+  composed.setUserSkin(null)
+  assert.deepEqual(composed.legacyLayers(), [beatmap])
+})
