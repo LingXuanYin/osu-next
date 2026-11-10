@@ -42,7 +42,7 @@ import {
   waitTrackTimeAtLeast,
   type SkipFixtureSpec,
 } from './helpers/skipIntroFixtures'
-import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
+import { closeKeybindsSubPanel, openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 
 test.setTimeout(60000)
 
@@ -441,6 +441,8 @@ test('7 改键：真实设置面板把 skipCutscene 的第一个槽改成 F8 之
   await slot.click()
   await page.keyboard.press('F8')
   await expect(slot).toHaveText('F8')
+  // 原值 → 新值（32d 修复）：子面板开着时主面板的「关闭」是 inert 的，点不到；先用返回钮收回子面板再关抽屉。
+  await closeKeybindsSubPanel(page)
   await page.getByTestId('settings-close').click()
   await expect(page.getByTestId('settings-screen')).toHaveCount(0)
 
