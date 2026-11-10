@@ -31,8 +31,8 @@ import {
   waitTrackTime,
   type StoryboardVideoStateLike,
 } from './helpers/framebuffer36c'
-import { installLoaderClock, installFocusStub, advanceToAssembled, advanceToRelease, startFromSelect, openLibraryWith } from './helpers/loader16b'
-import { buildSolidColorPng } from './helpers/pngTools'
+import { installLoaderClock, installFocusStub, advanceToAssembled, advanceToRelease, setLoaderElapsed, startFromSelect, openLibraryWith } from './helpers/loader16b'
+import { buildPng, buildSolidColorPng } from './helpers/pngTools'
 
 test.setTimeout(180_000)
 
@@ -439,6 +439,7 @@ test('总开关：过渡屏上切换时癫痫卡 250 ms 淡出 / 淡回（仍在
   await openLibraryWith(page, osz({ title: '37b 总开关', setId: 370006, epilepsy: true, events: [`Video,${START},"clip.mp4"`], files: { 'clip.mp4': AV1_A } }))
   await startFromSelect(page)
   await advanceToAssembled(page)
+  await setLoaderElapsed(page, 1500) // 侧边的卡 750 ms 起、500 ms 淡入完（官方 `PlayerLoader` 的侧边显示），到这里整张卡在位
 
   // 开着进来：卡可见；视频已建出（Gameplay 在过渡屏后面装配）。
   expect(await cardState(page)).toMatchObject({ visible: 'true', count: 1 })
@@ -469,7 +470,8 @@ test('总开关：过渡屏上切换时癫痫卡 250 ms 淡出 / 淡回（仍在
   expect((await storyboardState(page))?.underlay?.shown, '故事板回来').toBe(true)
 
   // 放行后视频在播。
-  await advanceToRelease(page, 2300)
+  // 点设置的交互都记在钟面 1500 ms；放行要求距上次交互严格大于 1500 ms（闲置，见 16b 的闲置用例），所以第一次就绪检查放到 3100。
+  await advanceToRelease(page, 3100)
   await waitForGameplayPlaying(page)
   await expect.poll(async () => (await videos(page))[0]?.started ?? false, { timeout: 25_000 }).toBe(true)
   expect(errors).toEqual([])
@@ -550,17 +552,25 @@ test('压暗 1：有 Overlay 层元素的故事板整层不隐藏，只是被压
   expect(errors).toEqual([])
 })
 
-// 拔线：`Gameplay` 不读 `blurLevel` → 背景 σ 不随设置，红；故事板被误模糊 → 故事板精灵读数变，这里不覆盖（故事板不进模糊缓存，见 `StoryboardStage.test.mts`）。
-test('模糊 1：背景 σ = 1 × 25；故事板精灵照常在场', async ({ page }) => {
+// 左半暗右半亮的背景（256×256，在 x = 128 处硬切），模糊才看得见。
+const stepBg = Uint8Array.from(buildPng(256, 256, (x) => (x < 128 ? [40, 40, 40, 255] : [220, 220, 220, 255])))
+
+// 拔线：`Gameplay` 不读 `blurLevel` → 背景 σ 不随设置，红。
+test('模糊 1：背景 σ = 1 × 25，背景的硬边被抹开', async ({ page }) => {
   const errors = collectPageErrors(page)
-  await begin(page, osz({ title: '37b 模糊一', setId: 370011, events: sbSprite, files: sbFile }), { settings: { blur: 1, dim: 0 } })
+  await begin(page, osz({ title: '37b 模糊一', setId: 370011, files: { 'bg.png': stepBg } }), { settings: { blur: 1, dim: 0 } })
   await waitTrackTime(page, 1500)
   await waitBackdropSettled(page, { dim: 0, blurSigma: 25 })
   const s = (await backdropState(page))!
   expect(s.blurSigma).toBeCloseTo(25, 6)
   expect(s.cacheActive, '模糊缓存启用').toBe(true)
-  const sb = (await storyboardState(page))!.underlay!
-  expect(sb.sprites.some((p) => p.path === 'sb.png'), '故事板精灵照常在场，不进模糊').toBe(true)
+  // 硬边在画布正中（背景铺满画布，横向 1280 px 对应图的 256 列）。
+  const box = await stageBox(page)
+  const y = box.y + box.height / 2 + 60
+  const nearEdge = await probeRgb(page, box.x + box.width / 2 - 30, y, 6)
+  const farEdge = await probeRgb(page, box.x + box.width / 2 - 300, y, 6)
+  near(farEdge[0], 40, 6, '离边缘 300 px 处仍是暗部原值')
+  expect(nearEdge[0] - farEdge[0], '离边缘 30 px 处被模糊抬亮（σ 25 px，约 +20）').toBeGreaterThan(8)
   await shot(page, 'blur-1')
   expect(errors).toEqual([])
 })
@@ -714,7 +724,6 @@ test('撤销顺序：负载下快速切换两份带视频的谱面 ×10，0 次 
   page.on('requestfailed', (req) => {
     if (req.url().startsWith('blob:')) failedBlobs.push(`${req.resourceType()} ${req.failure()?.errorText ?? ''}`)
   })
-  await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   const a = osz({ title: '37b 撤销甲', setId: 370201, events: ['Video,0,"clip.mp4"'], files: { 'clip.mp4': AV1_A } })
   const b = osz({ title: '37b 撤销乙', setId: 370202, events: ['Video,0,"clip.mp4"'], files: { 'clip.mp4': AV1_B } })
@@ -730,7 +739,8 @@ test('撤销顺序：负载下快速切换两份带视频的谱面 ×10，0 次 
     await expect(page.locator(`[data-testid="beatmap-set"][data-set-id="${setId}"]`)).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
     await page.getByTestId('start-difficulty').first().click()
     await expect(page.getByTestId('gameplay')).toBeVisible({ timeout: 60_000 })
-    await waitForGameplayPlaying(page, 60_000)
+    // 不用 `waitForGameplayPlaying`：它的起播捕获只认页面里第一次起播的主音轨，同一页面第二局起会抛错。
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 60_000 })
     await expect.poll(async () => (await videos(page)).length, { timeout: 60_000 }).toBeGreaterThan(0)
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 30_000 })
