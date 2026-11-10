@@ -53,7 +53,7 @@ import {
 } from './helpers/loader16b'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
-import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
+import { closeKeybindsSubPanel, openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 
 /** 官方常数（字面量，不从实现里导入，改实现常数时这里的期望不跟着变）。 */
 const OFFICIAL_DRAWER_WIDTH = 570 // SettingsPanel.cs:49
@@ -214,7 +214,9 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('settings-search-empty')).toHaveCount(0)
   })
 
-  test('F 互斥（2c 裁定 1）：开抽屉不收托盘；开着时切一项设置，提示进托盘；开着时点通知按钮，抽屉关、托盘展开、焦点留在按钮上；关着时点通知按钮照旧收起', async ({ page }) => {
+  // 38f 改：原标题「开着时切一项设置，提示进托盘」、断言读通知托盘第一条。设置变更提示现在走自己的屏幕提示条通道（官方 `OnScreenDisplay`，不进通知托盘，38f 票面裁定 5），
+  // 所以改成「提示出现在屏幕提示条、托盘里没有」。其余（开抽屉不收托盘、点通知按钮的互斥）原样。
+  test('F 互斥（2c 裁定 1）：开抽屉不收托盘；开着时切一项设置，提示出现在屏幕提示条（不进托盘）；开着时点通知按钮，抽屉关、托盘展开、焦点留在按钮上；关着时点通知按钮照旧收起', async ({ page }) => {
     await gotoSongSelect(page)
     const tray = page.getByTestId('toolbar-notifications')
     await expect(tray).toHaveAttribute('aria-expanded', 'true')
@@ -222,9 +224,10 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(tray).toHaveAttribute('aria-expanded', 'true')
 
     await page.getByTestId('settings-fps-toggle').check()
-    const toast = page.getByTestId('notification-item').first()
+    const toast = page.getByTestId('osd-toast')
     await expect(toast).toBeVisible({ timeout: 5000 })
     await expect(toast).toContainText('FPS 表')
+    await expect(page.getByTestId('notification-item').filter({ hasText: 'FPS 表' }), '提示条不进通知托盘').toHaveCount(0)
 
     await tray.click()
     await expect(page.getByTestId('settings-screen')).toHaveCount(0)
@@ -360,6 +363,8 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await slot.click()
     await page.keyboard.press('F8')
     await expect(slot).toHaveText('F8')
+    // 原值 → 新值（32d 修复）：子面板开着时主面板的「关闭」是 inert 的，点不到；先用返回钮收回子面板再关抽屉。
+    await closeKeybindsSubPanel(page)
     await closeSettingsWithButton(page)
     await expect(page.getByTestId('settings-screen')).toHaveCount(0)
 
