@@ -1,6 +1,6 @@
 # 17c：osu 光标层：光标 / 拖尾 / 涟漪 / playfield 边框（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：无未关的阻塞票（24b 已关，AP 已有光标位置源；21 已关，恢复门已读光标位置）。
 **性质**：功能 parity（观感层）。**起因**：45 号对账（2026-10-14）查出 spec 故事 23、24、25、26、311、501、502、503 从未开票。
@@ -110,7 +110,7 @@
 
 ## 段 A 审查（2026-10-30，leader）
 
-**代码**：leader 按路径提交在 `lane/17c`（`c7f4b178`），只有新文件，暂不并入集成分支，等段 B 一起并。证据入库在 [17c-evidence/segA/](../lane-reports-2026-10-01/17c-evidence/segA/)。
+**代码**：leader 按路径提交在 `lane/17c`（`8db0bde6`），只有新文件，暂不并入集成分支，等段 B 一起并。证据入库在 [17c-evidence/segA/](../lane-reports-2026-10-01/17c-evidence/segA/)。
 - `src/modes/osu/cursorVisuals.ts`：光标缩放、按下放大与收回、叠层盖住时的淡入淡出、涟漪、拖尾一片的透明度与间距、边框几何与样式过渡、系统指针与游玩光标的判定。缓动经 `applyEasing`，按官方 `Easing` 序号调用。
 - `src/modes/osu/inputResampler.ts`：逐行移植 framework 的 `InputResampler`，「带小数就当原始输入、之后原样返回」那一支照实保留。
 - `src/modes/osu/cursorTrailModel.ts`：拖尾片段的环形缓冲，容量 2048，构造时一次分配；加片照官方 `AddTrail`，先过重采样，再按间距沿线段插片。
@@ -133,3 +133,7 @@
 **留给段 B 的要点**（实现方核过）
 - 拖尾间距用光标缩放的 X 分量；新片的缩放用 `CurrentExpandedScale`（`OsuCursorContainer.cs:62-68`、`:93`）。两者不是同一个值，接线时分开传。
 - 间距与片宽都在拖尾的局部坐标里算，不含拖尾自身的 `Scale`（`ArgonCursorTrail.cs:22`）。位置与贴图宽要按同一个坐标系传。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `b614ebb9`。impl/17c 6434521c（段 B–D 一次做完，含 lane/17c 段 A 8db0bde6）；并入后 leader npm run check 7400/7400；合并 tip 上 17c-osu-cursor-layer 9/9 + 39m-osu-legacy-feedback 11/11（--gpu，同一构建）；一次构建同时拔五处接线（style:cursor、光标精灵、拖尾、涟漪、边框），9 个用例各红各的原因；节点层 17 条先红后绿；视觉三轮；impeccable（SettingsScreen、Gameplay）零发现。39m 新式判定像素用例改为命中后把鼠标挪开再读（光标层照官方画在判定层之上会盖住读点）。偏离：拖尾按渲染帧采样（官方按鼠标事件）；拖尾、边框、光标淡出走墙钟，按下放大与涟漪走游戏时间；拖尾片宽 48×0.8 自选（官方贴图无可抄值）；触屏只判 pointerType。回归交门禁：gameplay-osu-tracer、gameplay-osu-pooling、39b、32b、17b、17f、22h4-flashlight、24b/24c、gameplay-real-input、32c、32d、27-*。17e、25d、39g（还等 39f）解锁。

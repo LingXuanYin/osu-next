@@ -62,7 +62,7 @@ function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string
   )
 }
 
-test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background/Input 无条目，不建）', () => {
+test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background 无条目，不建；17c 起 Input 有条目，排在 HUD 之后、模组之前，GameplaySection.cs:24-30；osu! 排在规则集的最前，RulesetSection.cs:29-32）', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
     ['skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
@@ -78,7 +78,9 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'gameplay-beatmap',
       'gameplay-background',
       'gameplay-hud',
+      'gameplay-input',
       'gameplay-mods',
+      'ruleset-osu',
       'ruleset-taiko',
       'ruleset-mania',
       'audio-volume',
@@ -101,8 +103,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    34,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1；37b 的故事板与视频 +1、游玩 > 背景四项 +4',
+    42,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5',
   )
 })
 
@@ -209,11 +211,19 @@ test('多词：词不能分摊到两个不同的条目上（一条条目要全�
 })
 
 test('分区标题命中全部词：该分区所有条目都留着（SearchContainer.cs:147，「输入」）', () => {
+  // 原值 → 新值：17c 之前只有输入分区叫「输入」；17c 加了游玩 > 输入小节（官方 `GameplaySettingsStrings.InputHeader`），
+  // 「输入」同时是分区名与小节名，与下面「音频」的情形相同：两处都留着，游玩分区里只剩这个小节。
   const r = searchSettings('输入')
-  assert.deepEqual(sectionIds(r.sectionVisible), ['input'])
+  assert.deepEqual(sectionIds(r.sectionVisible), ['input', 'gameplay'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['input-binding', 'input-mouse', 'gameplay-input'])
   assert.deepEqual(
     itemIds(r.itemVisible),
-    SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id === 'input').map((it) => it.id),
+    [
+      ...SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id === 'input').map((it) => it.id),
+      'gameplay-cursor-size',
+      'auto-cursor-size',
+      'cursor-during-touch',
+    ],
   )
 })
 
@@ -375,6 +385,34 @@ test('20b：mania 三项在「规则集 → osu!mania」，顺序是方向、速
   // 搜「mania」：小节标题吃掉全部词，三项都留着。
   assert.deepEqual(itemIds(searchSettings('mania').itemVisible), ['mania-scroll-direction', 'mania-scroll-speed', 'mania-timing-colouring'])
   assert.deepEqual(sectionIds(searchSettings('规则集').sectionVisible), ['ruleset'])
+})
+
+test('17c：游玩 > 输入三项（InputSettings.cs:24-42）与规则集 > osu! 五项（OsuSettingsSubsection.cs:30-55）的顺序、标题与搜索（字面量）', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-input').map((it) => it.id),
+    ['gameplay-cursor-size', 'auto-cursor-size', 'cursor-during-touch'],
+  )
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'ruleset-osu').map((it) => it.id),
+    ['osu-snaking-in', 'osu-snaking-out', 'osu-cursor-trail', 'osu-cursor-ripples', 'osu-playfield-border-style'],
+  )
+  assert.equal(settingsSubsectionTitle('gameplay-input'), '输入')
+  assert.equal(settingsSubsectionTitle('ruleset-osu'), 'osu!')
+  // 触屏那一行带官方的 Keywords = "touchscreen"（InputSettings.cs:41）。
+  assert.deepEqual(itemIds(searchSettings('touchscreen').itemVisible), ['cursor-during-touch'])
+  // 官方英文 Caption：Cursor ripples / Snaking out sliders / Playfield border style（RulesetSettingsStrings.cs）。
+  assert.deepEqual(itemIds(searchSettings('cursor ripples').itemVisible), ['osu-cursor-ripples'])
+  assert.deepEqual(itemIds(searchSettings('snaking out').itemVisible), ['osu-snaking-out'])
+  assert.deepEqual(itemIds(searchSettings('playfield border style').itemVisible), ['osu-playfield-border-style'])
+  // 小节标题「osu!」吃掉词时五项都留着；「规则集」分区下 osu! 小节可见。
+  assert.deepEqual(itemIds(searchSettings('osu!').itemVisible).filter((id) => id.startsWith('osu-')), [
+    'osu-snaking-in',
+    'osu-snaking-out',
+    'osu-cursor-trail',
+    'osu-cursor-ripples',
+    'osu-playfield-border-style',
+  ])
+  assert.ok(subsectionIds(searchSettings('拖尾').subsectionVisible).includes('ruleset-osu'))
 })
 
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {

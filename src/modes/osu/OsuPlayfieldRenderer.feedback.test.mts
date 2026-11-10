@@ -32,6 +32,10 @@ import { followCircleAt } from './osuFeedbackCurves.ts'
 const WIDTH = 1280
 const HEIGHT = 720
 
+/** 17c 光标层构造时一次建好的节点（手点：精灵 = 拖尾池 256 + 涟漪池 20 + 边框 8 条线 + 光标 4 层（外环、内环、光晕、中心点）= 288；
+ *  容器 = 边框、光标根、光标缩放、外环放大、淡出、拖尾层、涟漪层 = 7）。之后稳态不再新建（池化用例逐帧核）。 */
+const CURSOR_LAYER_NODES = { Sprite: 288, Container: 7 } as const
+
 /** 官方 `1.00041f`（`LegacyRulesetExtensions.cs:56`）。 */
 const BROKEN_GAMEFIELD_ALLOWANCE = 1.00041
 /** CS 5 的 Scale：(1 − 0.7 × 0) / 2 × 1.00041 = 0.500205。圆的摇晃振幅 = 8 × 它 = 4.00164（osu 单位，`DrawableExtensions.cs:19` 的 8）。 */
@@ -483,7 +487,12 @@ test('钩子：构造时装 window.__owOsuFeedbackStats，dispose 时摘（成�
   const renderer = await OsuPlayfieldRenderer.create(new Container(), WIDTH, HEIGHT)
   assert.equal(typeof w.window.__owOsuFeedbackStats, 'function', '构造后钩子在')
   const snap = hook()
-  assert.deepEqual(snap.created, { Sprite: 0, Graphics: 0, Text: 0, Container: 4 }, '构造时只建了四个层（跟随点层、判定层的两个容器、物件层）')
+  // 17c：加上光标层构造时一次建好的节点（见 `CURSOR_LAYER_NODES`）。
+  assert.deepEqual(
+    snap.created,
+    { Sprite: CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 0, Container: 4 + CURSOR_LAYER_NODES.Container },
+    '构造时建了四个层（跟随点层、判定层的两个容器、物件层）与光标层',
+  )
   assert.deepEqual(snap.pools.circle, { live: 0, free: 0 })
   renderer.dispose()
   assert.equal(w.window.__owOsuFeedbackStats, undefined, 'dispose 后钩子摘掉')
@@ -779,7 +788,11 @@ test('Argon 命中圈：滑条头没有外填充（OsuArgonSkinTransformer.cs:49
 test('内置命中圈（Argon 分层）的节点数：approach + 7 层精灵 = 8 个精灵、1 个文字；容器 = 4 个层 + 物件容器、shakeBox、piece', async (t) => {
   const { renderer, ruleset } = await setup(t, MAP_ARGON_HIT)
   renderer.render(ruleset, 900)
-  assert.deepEqual(hook().created, { Sprite: 8, Graphics: 0, Text: 1, Container: 7 }, '内置：Argon 分层')
+  assert.deepEqual(
+    hook().created,
+    { Sprite: 8 + CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 1, Container: 7 + CURSOR_LAYER_NODES.Container },
+    '内置：Argon 分层（加光标层的常量节点）',
+  )
 })
 
 test('导入皮肤（hitcircle 来自导入）：命中圈的节点结构、纹理与命中表现与 17b 之前一样', async (t) => {
@@ -791,28 +804,33 @@ test('导入皮肤（hitcircle 来自导入）：命中圈的节点结构、纹�
   const s = transform.scale
   const D = circleDiameter(s)
   renderer.render(ruleset, 900)
-  // 导入：approach、body、overlay 三个精灵与一个文字；容器 = 4 个层 + 物件容器、shakeBox，没有 piece。
-  assert.deepEqual(hook().created, { Sprite: 3, Graphics: 0, Text: 1, Container: 6 }, '导入皮肤：17b 之前的结构')
+  // 导入：approach、body、overlay 三个精灵与一个文字，39m 再加一个 kiai 闪精灵；容器 = 4 个层 + 物件容器、shakeBox，没有 piece；再加光标层的常量节点（17c）。
+  assert.deepEqual(
+    hook().created,
+    { Sprite: 4 + CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 1, Container: 6 + CURSOR_LAYER_NODES.Container },
+    '导入皮肤：17b 之前的结构 + 39m 的 kiai 闪（加光标层的常量节点）',
+  )
   const layer = layerNamed(stage, 'osu-objects')
   const container = circleContainerAt(layer, transform.toCanvas(256, 192))
   const shakeBox = container.children[0] as Container
   assert.deepEqual(
     shakeBox.children.map((c) => c.constructor.name),
-    ['Sprite', 'Sprite', 'Sprite', 'Text'],
-    '[approach, body, overlay, number]',
+    ['Sprite', 'Sprite', 'Sprite', 'Text', 'Sprite'],
+    '[approach, body, overlay, number, kiai 闪]',
   )
   const [, body, overlay] = shakeBox.children as Sprite[]
   assert.equal(body!.texture, getSkinTextureSync('hitcircle'))
   assert.equal(overlay!.texture, getSkinTextureSync('hitcircleoverlay'))
-  // 命中表现照旧：以圈的时间 c.time 起 200 ms 线性淡出、同时放大 1 + 0.08p（贴图 128 / 缩放 1 × Scale × 画布缩放 = D）。
+  // 39m：命中表现换成官方的 `LegacyMainCirclePiece.updateStateTransforms`：从判定时刻起 240 ms 线性淡出、同时放大到 1.4（Out）（贴图 128 / 缩放 1 × Scale × 画布缩放 = D）。
+  // 手算：100 ms 时 alpha = 1 − 100/240 = 0.583333；Out(100/240) = 0.416667 × 1.583333 = 0.659722，缩放 = 1 + 0.4 × 0.659722 = 1.263889。
   ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 })
   renderer.render(ruleset, 1100)
-  assertClose(body!.alpha, 0.5, '命中后 100 ms 的 body.alpha（1 − 100/200）', 1e-9)
-  assertClose(overlay!.alpha, 0.5, 'overlay.alpha', 1e-9)
-  assertClose(body!.width, D * 1.04, 'body 放大 1 + 0.08 × 0.5', 1e-4)
-  assertClose(overlay!.width, D * 1.04, 'overlay 放大', 1e-4)
-  renderer.render(ruleset, 1200)
-  assertClose(body!.alpha, 0, '命中后 200 ms 淡完', 1e-9)
+  assertClose(body!.alpha, 0.583333333, '命中后 100 ms 的 body.alpha（1 − 100/240）', 1e-6)
+  assertClose(overlay!.alpha, 0.583333333, 'overlay.alpha', 1e-6)
+  assertClose(body!.width, D * 1.263888889, 'body 放大到 1 + 0.4 × Out(100/240)', 1e-3)
+  assertClose(overlay!.width, D * 1.263888889, 'overlay 放大', 1e-3)
+  renderer.render(ruleset, 1240)
+  assertClose(body!.alpha, 0, '命中后 240 ms 淡完', 1e-9)
 })
 
 test('kiai 光：拍前 80 ms、拍点、拍后各读一次（加色、峰值 0.25、强调色）；命中后跟着 kiaiAlpha 与尺寸走', async (t) => {
@@ -928,8 +946,9 @@ function sliderPartsOf(stage: Container): {
     '部件容器 = [球（导入）, 球（Argon）, 跟随圈]',
   )
   const partsShake = bodyContainer.children[1] as Container
-  const [tail, tailOverlay, ticks, ...slotNodes] = partsShake.children as [Sprite, Sprite, Container, ...Array<Container | Sprite>]
-  assert.equal(slotNodes.length, 8, '部件内层 = 尾、尾 overlay、ticks + 4 个箭头槽 × （Argon 根容器，导入精灵）')
+  // 39m：尾 overlay 之后多一个 kiai 闪精灵（`tailFlash`，加色，盖在尾 overlay 之上）。
+  const [tail, tailOverlay, , ticks, ...slotNodes] = partsShake.children as [Sprite, Sprite, Sprite, Container, ...Array<Container | Sprite>]
+  assert.equal(slotNodes.length, 8, '部件内层 = 尾、尾 overlay、尾 kiai 闪、ticks + 4 个箭头槽 × （Argon 根容器，导入精灵）')
   const slots: Array<{ root: Container; legacy: Sprite }> = []
   for (let i = 0; i < slotNodes.length; i += 2) slots.push({ root: slotNodes[i] as Container, legacy: slotNodes[i + 1] as Sprite })
   const legacyBall = partsContainer.children[0] as Sprite
@@ -1278,21 +1297,23 @@ test('跟随圈（内置）：滑条尾命中 → 结束：300 ms 缩回 1，150
   }
 })
 
-test('跟随圈（导入皮肤，sliderfollowcircle 来自导入）：一个字节不变——导入的纹理、normal 混合、追踪时 2·radius·1.1 与 alpha 0.9，未追踪时 2·followRadius 与 0.4', async (t) => {
+test('跟随圈（导入皮肤，sliderfollowcircle 来自导入）：39m 起画旧版四态——normal 混合，按下 scale 1 → 2（Out）、alpha 0 → 1（60 ms），显示尺寸 × 0.5 × scale', async (t) => {
+  // 此前（17b）这一路画静态的圈（追踪时 2·radius·1.1 与 alpha 0.9，未追踪时 2·followRadius 与 0.4）：不是官方行为，39m 换成 `LegacyFollowCircle`（`LegacyFollowCircle.cs:23-58`）。
   const { stage, renderer, ruleset } = await setup(t, MAP_SLIDER_ONE, { skinFiles: { 'sliderfollowcircle.png': pngOfSize(256, 256) } })
-  assert.equal(getSkinTextureScale('sliderfollowcircle'), 1, '前置：来自导入皮肤')
   const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  const D = circleDiameter(transform.scale)
   const s = ruleset.sliderStates[0]!
-  s.tracking = true
-  const tracking = followSpriteAt(stage, renderer, ruleset, 1200)
-  assert.equal(tracking.texture, getSkinTextureSync('sliderfollowcircle'))
-  assert.equal(tracking.blendMode, 'normal')
-  assertClose(tracking.width, 2 * s.radius * 1.1 * transform.scale, '追踪时的直径', 1e-3)
-  assertClose(tracking.alpha, 0.9, '追踪时的 alpha', 1e-9)
-  s.tracking = false
-  const idle = followSpriteAt(stage, renderer, ruleset, 1200)
-  assertClose(idle.width, 2 * s.followRadius * transform.scale, '未追踪时的直径', 1e-3)
-  assertClose(idle.alpha, 0.4, '未追踪时的 alpha', 1e-9)
+  s.trackingTransitions = [{ timeMs: s.startTime, tracking: true }]
+  // 手算：图 256 × 0.5 = 128 = 圈直径，所以屏上直径 = D × scale。按下后 30 ms：scale = 1 + Out(30 / 180) = 1 + 0.1666667 × 1.8333333 = 1.3055556，alpha = 30 / 60 = 0.5；
+  // 180 ms 起 scale 2；60 ms 起 alpha 1。
+  const at30 = followSpriteAt(stage, renderer, ruleset, s.startTime + 30)
+  assert.equal(at30.blendMode, 'normal')
+  assert.equal(at30.tint, 0xffffff)
+  assertClose(at30.width, D * 1.3055556, '按下后 30 ms 的直径', 1e-3)
+  assertClose(at30.alpha, 0.5, '按下后 30 ms 的 alpha', 1e-6)
+  const at200 = followSpriteAt(stage, renderer, ruleset, s.startTime + 200)
+  assertClose(at200.width, D * 2, '按下 180 ms 后的直径', 1e-3)
+  assertClose(at200.alpha, 1, '按下 60 ms 后的 alpha', 1e-9)
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -1488,7 +1509,12 @@ SliderTickRate:1
 `
   const { stage, renderer, ruleset } = await setup(t, map, { feedback: { judgement: { readJudgementColours: () => JUDGE_COLOURS, random: () => 0.5 } } })
   const labels = stage.children.map((c) => c.label).filter((l) => l.startsWith('osu-'))
-  assert.deepEqual(labels, ['osu-follow-points', 'osu-judgement-below', 'osu-objects', 'osu-judgement-above'], '官方 OsuPlayfield.cs:60-74 的层序')
+  // 17c：边框在最底（`OsuPlayfield.cs:62-65`），光标层在判定层之上（`Playfield.cs:146`）；其余四层的相对顺序不变。
+  assert.deepEqual(
+    labels,
+    ['osu-playfield-border', 'osu-follow-points', 'osu-judgement-below', 'osu-objects', 'osu-judgement-above', 'osu-cursor'],
+    '官方 OsuPlayfield.cs:60-74 的层序',
+  )
   const circle = ruleset.circleStates.find((c) => c.sliderRef === null)!
   const slider = ruleset.sliderStates[0]!
   const tick = slider.nested.find((n) => n.kind === 'tick')!
@@ -1715,7 +1741,7 @@ test('跟随点（导入皮肤，followpoint 来自导入）：normal 混合，�
   assert.equal(visible.length, 4, '跟随点个数不变（几何与皮肤无关）')
   for (const c of visible) {
     assert.equal(c.blendMode, 'normal', '导入的跟随点是 normal 混合')
-    assert.equal(c.texture, getSkinTextureSync('followpoint'))
+    assert.equal(c.texture.width, 32, '39m：贴图取自 `create()` 解出的旧版跟随点帧（32 × 16，没超过 128 × 64 的上限，不裁）')
     // 停稳之后缩放 = HitObject.Scale = 0.500205：32 × 0.500205 × 画布缩放、16 × 0.500205 × 画布缩放。
     assertClose(c.width, 32 * SCALE_CS5 * transform.scale, '宽', 1e-4)
     assertClose(c.height, 16 * SCALE_CS5 * transform.scale, '高', 1e-4)

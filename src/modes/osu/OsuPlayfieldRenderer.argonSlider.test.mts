@@ -212,7 +212,7 @@ test('折返箭头（内置）：位置在折返点、朝向（尾端的指向�
   assert.equal(sliderAt(renderer, ruleset, 1000 + SPAN + 300).arrows.some((x) => x.repeatIndex === 0), false, '命中后 300 ms 淡完')
 })
 
-test('导入皮肤：折返箭头是贴图精灵，朝向同样按官方规则（尾端指向路径内侧）；尾的圆片按官方时序淡入、命中后留 800 ms', async (t) => {
+test('导入皮肤：折返箭头是贴图精灵，朝向同样按官方规则（尾端指向路径内侧）；尾的圆片按官方时序淡入、命中后在 800 ms 寿命内按 240 ms 的旧版命中变换淡出（39m）', async (t) => {
   const skin = {
     'hitcircle.png': pngOfSize(128, 128),
     'hitcircleoverlay.png': pngOfSize(128, 128),
@@ -228,14 +228,18 @@ test('导入皮肤：折返箭头是贴图精灵，朝向同样按官方规则�
   let r = sliderAt(renderer, ruleset, 400)
   assert.equal(r.tailVisible, true)
   near(r.tailAlpha, 0.5, 1e-9, '尾圆片淡入到一半')
-  // 尾命中（判定时刻 1700）：圆片留到 +800 ms；这段时间滑条体早已淡完（结束后 240 ms），但滑条仍在场画着尾。
+  // 尾命中（判定时刻 1700）：滑条在 +800 ms 之内一直在场画着尾；39m 起尾圆片也走 `LegacyMainCirclePiece` 的命中变换（官方尾圆片就是它，没有数字）：
+  // 从尾自己的判定时刻起 240 ms 线性淡出、放大到 1.4（Out）。手算 +120 ms：alpha 0.5、缩放 1 + 0.4 × Out(0.5) = 1 + 0.4 × 0.75 = 1.3；+240 ms 起 alpha 0。
   const tail = s.nested.find((n) => n.kind === 'tail')!
   tail.judged = true
   tail.result = HitResult.SliderTailHit
   tail.judgedAtMs = 1700
+  r = sliderAt(renderer, ruleset, 1700 + 120)
+  near(r.tailAlpha, 0.5, 1e-9, '命中后 120 ms 尾圆片淡出一半')
+  near(r.tailScale, 1.3, 1e-9, '命中后 120 ms 尾圆片放大到 1.3')
   r = sliderAt(renderer, ruleset, 1700 + 799)
-  assert.equal(r.tailVisible, true, '命中后 799 ms 尾圆片还在')
-  near(r.tailAlpha, 1, 1e-9, '命中后尾圆片保持不透明')
+  assert.equal(r.tailVisible, true, '命中后 799 ms 滑条仍在场、尾圆片节点还在')
+  near(r.tailAlpha, 0, 1e-9, '命中后 240 ms 起尾圆片已淡完')
   renderer.render(ruleset, 1700 + 801)
   const read = (globalThis as unknown as { window: { __owOsuFeedback?: () => OsuFeedbackSnapshot } }).window.__owOsuFeedback!
   assert.equal(read().sliders.length, 0, '命中后 801 ms 滑条回池')
