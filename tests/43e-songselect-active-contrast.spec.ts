@@ -41,6 +41,12 @@
 // 仪器只读 computed style、不拼伪元素，看不见这层——校准用例的「合成色 vs 截图像素」差到 24~43 级。原值 → 新值：量之前先按一下 ↑ 把光标挪到相邻面板（选中不变），仪器和像素回到同一个状态
 // （三个用例各一处）；「选中行」的契约（文字对行自身背景 ≥ 4.5）一个字没改。高亮层开着的状态不归本仪器：它的真实像素对比度由 `43m-songselect-keyboard-traversal.spec.ts` 的 TR21b 量。
 // 另：单独成行用例里的 `rows.first().click()` 改成 `clickUnlessSelected`——点已选中的难度面板现在是开局。
+//
+// 门禁修复（43q 之后，原因码 C9：被测背景的写法变了）：43q（a3348bff）在选歌页铺了整页背景层，难度面板因此自带不透明底——官方难度面板的底是
+// `PanelBeatmap.cs:96-100` 的 Background3 → Background4 不透明盒子，本仓取 `--ss-row-base`（= `--surface-1`），写成背景简写的最后一层：
+// `background: <淡染>, <星级色渐变>, var(--ss-row-base)`。只有颜色的那一层在 computed `background-image` 里序列化成 `none`，
+// 原仪器把 `none` 当成「不认识的背景图」报错，三个用例都停在「仪器报错」。原值 → 新值：仪器遇到 `none` 层直接跳过（它不画任何东西），
+// 颜色照常从 `background-color` 收集——走链现在停在行自己的不透明底上，不再上溯到 body。断言、阈值、两个视口、校准的「≤ 2 级」都没动。
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'

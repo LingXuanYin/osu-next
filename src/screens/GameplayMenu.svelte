@@ -14,6 +14,7 @@
   //
   // 焦点（裁定 g）：按钮可以 Tab 聚焦，焦点环用全局 `:focus-visible`（46a 的约定，`app.css`）。选中与焦点只有一个值：
   // 方向键、悬停改了选中，焦点跟过去（`$effect`）；Tab 进入某个按钮，选中改成它（`onfocus`）。
+  import type { Snippet } from 'svelte'
   import { fade } from 'svelte/transition'
   import { quadIn } from 'svelte/easing'
   import type { MenuButtonId, MenuButtonSpec } from './gameplayMenu.ts'
@@ -30,9 +31,11 @@
     accuracyText: string
     onSelect: (index: number) => void
     onActivate: (id: MenuButtonId) => void
+    /** 盖在遮罩上、贴着视口底部的附加内容（失败层的保存成绩横栏，官方 `FailOverlay.cs:29-56` 往基类里 `Add` 的那个容器）。跟着遮罩一起淡入淡出。 */
+    footer?: Snippet
   }
 
-  let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate }: Props =
+  let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, footer }: Props =
     $props()
 
   /** 按钮行的宽（`bind:clientWidth`，只在尺寸变时更新）：三角纹的数量按色块的面积算，色块闲置时宽 = 行宽的 0.8。 */
@@ -91,6 +94,7 @@
       <p>准确率 <strong data-testid="{infoTestPrefix}-accuracy">{accuracyText}</strong></p>
     </div>
   </div>
+  {@render footer?.()}
 </div>
 
 <style>

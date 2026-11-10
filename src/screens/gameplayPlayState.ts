@@ -87,8 +87,8 @@
 //     所以它不会露出任何菜单（`menuKindFor` 返回 null），也不是"游玩中"（`localPlayingState.ts` 的 `inGameplay` 不认它）。
 //   - `canRestartFrom` 放行 `restarting`：`dispatch` 先赋 `playState` 再执行效果，`requestRestart()` 的守卫看到的正是这个状态。
 //   - 判定在失败那一刻停住：`restarting` 不在 `Gameplay.svelte` 的 `advance()` 分支里（只有 playing/failing 推进），与官方 `HasFailed` 闩锁一致。
-//   - 失败收尾：本仓失败的一局不落库、不调 `onFinish`（见 `App.svelte` 的 `handleFinish`，`!state.hasFailed`），所以没有 `ConcludeFailedScore`
-//     的对应物；计数（`retryCount`）由 `requestRestart()` 自己加一。
+//   - 失败收尾：本仓失败的一局默认不落库、不调 `onFinish`（见 `App.svelte` 的 `handleFinish`，`!state.hasFailed`），所以没有 `ConcludeFailedScore`
+//     的对应物；只有玩家在失败层点「保存成绩」（或按 F1）才写库（21b-2，`App.svelte` 的 `handleSaveFailedScore`）。计数（`retryCount`）由 `requestRestart()` 自己加一。
 
 export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'replayPaused' | 'failing' | 'failed' | 'restarting' | 'resultsPending' | 'finished'
 
