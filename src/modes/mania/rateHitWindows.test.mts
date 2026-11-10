@@ -116,6 +116,12 @@ test('maniaHitWindowSpeedMultiplierForMods：DT / NC = 1.5，HT / DC = 0.75，�
   assert.equal(maniaHitWindowSpeedMultiplierForMods(['HR', 'DT']), 1.5, 'HR 不影响速度乘数')
 })
 
+test('maniaHitWindowSpeedMultiplierForMods（22i）：读选中集合里的 speed_change（官方 `IManiaRateAdjustmentMod.cs:27-32` 赋的是 SpeedChange.Value）', () => {
+  assert.equal(maniaHitWindowSpeedMultiplierForMods(['DT'], { DT: { speed_change: 1.2, adjust_pitch: false } }), 1.2)
+  assert.equal(maniaHitWindowSpeedMultiplierForMods(['HT'], { HT: { speed_change: 0.6, adjust_pitch: false } }), 0.6)
+  assert.equal(maniaHitWindowSpeedMultiplierForMods(['WU'], { WU: { initial_rate: 1.5, final_rate: 1.8, adjust_pitch: true } }), 1, 'WU 不实现 IManiaRateAdjustmentMod')
+})
+
 test('maniaHitWindowSpeedMultiplierForMods：取值就是 rateMods.ts 的 clockRateForMods（单一出处），且逐 mod 赋值——后一个覆盖前一个', () => {
   for (const acronym of ['DT', 'NC', 'HT', 'DC']) {
     assert.equal(maniaHitWindowSpeedMultiplierForMods([acronym]), clockRateForMods([acronym]), acronym)

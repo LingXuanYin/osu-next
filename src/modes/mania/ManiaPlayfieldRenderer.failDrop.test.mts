@@ -8,15 +8,16 @@
 //   - 下移 400 个官方单位（`:227`）＝ 400 × gameScale 个画布像素（`gameScale = min(W/1024, H/768)`，与 `DrawSizePreservingFillContainer` 的 Minimum 同式，`pinned-framework-2026.629.0`）；
 //   - 不淡出：`FadeOut` 只作用在顶层 `ManiaPlayfield.HitObjectContainer` 上（`:133`），那个容器是空的（`Playfield.cs:258-260` 补进子元素）。
 //
-// 手算的几何（1024×768 画布，gameScale 1，无偏移；无皮肤，默认几何）：
-//   舞台 4 列、列宽 90、舞台宽 360，左缘 332，列中心 x = 377 + 90c，stage 中心 x = 512；判定线 y = 618，滚动长度 558；
-//   屏上位置差 = (物件时刻 − 游戏时间) / 1500（一个倍率 1 的段），纵坐标 = 618 − 558 × 位置差。
-//   20b 之后时间跨度由设置换算（默认速度 8、判定线位置 150 时是 11485 / 8 × 倍速 × 618 / 643.2）；这组测试量的是掉落的几何、不是滚动速度，
+// 手算的几何（1024×768 画布，gameScale 1，无偏移；没导入皮肤 = 内置外观 Argon，20j）：
+//   舞台 4 列、列宽 60、左右各留 1，舞台宽 248，左缘 388，列中心 x = 419 + 62c，stage 中心 x = 512；判定线 y = 628（768 − 30 − 110），滚动长度 598；
+//   屏上位置差 = (物件时刻 − 游戏时间) / 1500（一个倍率 1 的段），Down 的时刻位置（音符底边）纵坐标 = 628 − 598 × 位置差。
+//   时间跨度由设置换算（默认速度 8、判定线位置 110 时是 11485 / 8 × 倍速 × 658 / 643.2）；这组测试量的是掉落的几何、不是滚动速度，
 //   所以桩 ruleset 给一个倍速让跨度恰为 1500，下面手算的数不用动（`GAMEPLAY_RATE_FOR_1500`）。
-//   音符：宽 81（90 × 0.9）、高 22（`TAP_HEIGHT`），锚在中心；长条的头：宽 81、高 22，锚在顶边；小节线：宽 360、高 2，锚在中心。
+//   音符：宽 60、高 42，锚在时刻所在的那条边上（Down 是底边，Up 是顶边，官方 Anchor / Origin），枢轴就是精灵位置；长条的头：宽 60、高 42，同样锚在时刻边；
+//   小节线（官方默认小节线）：宽 248、高 1.2（小节线；大节线 1.7），锚在中心，线心在时刻位置上方 0.5（Down）。
 //
 // 场景（失败开始 F = 1000）：音符 1 @1500（列 0，未判定）、长条 2 @1600–2100（列 1，未判定）、小节线 @2000（谱面 4/4、500 ms 一拍）。
-//   这一刻的画布枢轴（底边中点）：音符 (377, 443)，长条 (467, 416.8)，小节线 (512, 247)。
+//   这一刻的画布枢轴（底边中点）：音符 (419, 628 − 598/3 = 428.667)，长条 (481, 628 − 598 × 0.4 = 388.8)，小节线 (512, 628 − 598 × 2/3 − 0.5 + 0.6 = 229.433)。
 //   随机源按 `presentFailKeys` 的顺序（note:1、hold:2、barLine:1:0）给 0.75、0.25、0.875，θ = 45°、−45°、67.5°。
 //   三帧：游戏时间 1625（p = 0.25）、2250（p = 0.5）、3000（p = 0.8；此时三个都已超出滚动剔除的范围，用来验豁免）。
 
@@ -31,8 +32,8 @@ import { createManiaRenderer, installManiaStubs, settleTextures } from './maniaR
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
 
-/** 让时间跨度恰为 1500 ms 的倍速：11485 / 8 × r × (768 − 150) / (768 − 124.8) = 1500。 */
-const GAMEPLAY_RATE_FOR_1500 = (1500 * 643.2 * 8) / (11485 * 618)
+/** 让时间跨度恰为 1500 ms 的倍速：11485 / 8 × r × (768 − 110) / (768 − 124.8) = 1500。 */
+const GAMEPLAY_RATE_FOR_1500 = (1500 * 643.2 * 8) / (11485 * 658)
 
 const W = 1024
 const H = 768
@@ -40,19 +41,19 @@ const F = 1000
 const TOL = 1e-6
 
 /** 手算的枢轴（画布，失败那一刻）：音符底边中点、长条头帽底边中点、小节线底边中点。 */
-const NOTE_PIVOT = { x: 377, y: 443 }
-const HOLD_PIVOT = { x: 467, y: 416.8 }
-const LINE_PIVOT = { x: 512, y: 247 }
-/** 长条的头帽位置（画布，锚在顶边）与尾帽位置（画布，锚在底边）在 1000 ms 时。 */
-const HOLD_HEAD_Y = 394.8
-const HOLD_TAIL_Y = 208.8
+const NOTE_PIVOT = { x: 419, y: 628 - 598 / 3 }
+const HOLD_PIVOT = { x: 481, y: 628 - 598 * 0.4 }
+const LINE_PIVOT = { x: 512, y: 628 - (598 * 2) / 3 - 0.5 + 0.6 }
+/** 长条的头件位置与尾件位置（画布，都锚在时刻所在的底边）在 1000 ms 时：头 @1600 位置差 0.4，尾 @2100 位置差 1100 / 1500。 */
+const HOLD_HEAD_Y = 628 - 598 * 0.4
+const HOLD_TAIL_Y = 628 - (598 * 1100) / 1500
 /** θ = −90 + 180r，按 hit 的顺序 note:1、hold:2、barLine:1:0 取 r = 0.75、0.25、0.875。 */
 const THETA = { note: 45, hold: -45, line: 67.5 }
-/** 精灵的未缩放宽、高（画布像素）：音符宽 90 × 0.9、高 `TAP_HEIGHT` 22；小节线宽 360（舞台宽）、高 2。 */
-const NOTE_W = 81
-const NOTE_H = 22
-const LINE_W = 360
-const LINE_H = 2
+/** 精灵的未缩放宽、高（画布像素）：音符宽 60（列宽）、高 42；小节线宽 248（舞台宽）、高 1.2（小节线）。 */
+const NOTE_W = 60
+const NOTE_H = 42
+const LINE_W = 248
+const LINE_H = 1.2
 
 /** 三帧：游戏时间、进度（(t − 1000) / 2500）、下移（400 × p 像素）、缩放 1 − 0.5p。 */
 const FRAMES = [
@@ -61,12 +62,15 @@ const FRAMES = [
   { now: 3000, p: 0.8, dy: 320, f: 0.6 },
 ] as const
 
-/** 不失败时（同一游戏时间）的枢轴画布位置（手算：中心 618 − 558 × 位置差，再加半高）。长条的头：游戏时间过了头的时刻后，渲染器把它钳在判定线 618（`Math.max(0, relativeHead)`），底边中点 618 + 22 = 640。 */
+/** 不失败时（同一游戏时间）的枢轴画布位置（手算：底边 628 − 598 × 位置差；小节线再 −0.5 + 0.6）。长条的头：游戏时间过了头的时刻后，渲染器把它钳在判定线 628（`Math.max(0, relativeHead)`），头件的底边就是枢轴。 */
 const NATURAL_PIVOT: Record<number, { note: [number, number]; hold: [number, number]; line: [number, number] }> = {
-  1000: { note: [377, 443], hold: [467, 416.8], line: [512, 247] },
-  1625: { note: [377, 675.5], hold: [467, 640], line: [512, 479.5] },
-  2250: { note: [377, 908], hold: [467, 640], line: [512, 712] },
-  3000: { note: [377, 1187], hold: [467, 640], line: [512, 991] },
+  1000: { note: [419, 628 - 598 / 3], hold: [481, 628 - 598 * 0.4], line: [512, 628 - (598 * 2) / 3 - 0.5 + 0.6] },
+  // 1625：音符位置差 −125 / 1500；小节线 375 / 1500。
+  1625: { note: [419, 628 + (598 * 125) / 1500], hold: [481, 628], line: [512, 628 - (598 * 375) / 1500 - 0.5 + 0.6] },
+  // 2250：音符 −750 / 1500；小节线 −250 / 1500。
+  2250: { note: [419, 628 + (598 * 750) / 1500], hold: [481, 628], line: [512, 628 + (598 * 250) / 1500 - 0.5 + 0.6] },
+  // 3000：音符 −1；小节线 −1000 / 1500。
+  3000: { note: [419, 628 + 598], hold: [481, 628], line: [512, 628 + (598 * 1000) / 1500 - 0.5 + 0.6] },
 }
 
 function maniaBeatmap(): ReturnType<typeof parseBeatmap> {
@@ -195,11 +199,11 @@ function expectDrop(c: FailDropContainerReading, label: string, want: { x: numbe
   close(c.scaleY, want.scaleY, `${label} scaleY`, 1e-9)
 }
 
-/** 画布上这个精灵的中心：Pixi 的变换 `position + R·S·(中心 − pivot)`，中心在局部 (0, 0)，pivot 是读回来的局部枢轴。 */
-function drawnCentreOf(c: FailDropContainerReading): { x: number; y: number } {
+/** 画布上这个精灵的中心：Pixi 的变换 `position + R·S·(中心 − pivot)`，pivot 是读回来的局部枢轴；中心在局部 (0, `localCentreY`)——音符精灵锚在时刻所在的那条边上（锚点 y = 1），所以视觉中心在局部 (0, −纹理高 / 2)。 */
+function drawnCentreOf(c: FailDropContainerReading, localCentreY: number): { x: number; y: number } {
   const rad = (c.rotationDeg * Math.PI) / 180
   const lx = c.scaleX * (0 - c.pivotX)
-  const ly = c.scaleY * (0 - c.pivotY)
+  const ly = c.scaleY * (localCentreY - c.pivotY)
   return { x: c.x + Math.cos(rad) * lx - Math.sin(rad) * ly, y: c.y + Math.sin(rad) * lx + Math.cos(rad) * ly }
 }
 
@@ -238,7 +242,7 @@ test('音符绕底边中点转、缩、下移：枢轴冻在套用那一帧，�
   const r = await rig(t)
   startFail(r)
   const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
-  // 基础缩放由纹理与宽高换算：宽 81、高 22。
+  // 基础缩放由纹理与宽高换算：宽 60、高 42。
   const baseX = NOTE_W / sprite.texture.width
   const baseY = NOTE_H / sprite.texture.height
   for (const fr of FRAMES) {
@@ -251,8 +255,8 @@ test('音符绕底边中点转、缩、下移：枢轴冻在套用那一帧，�
     const c = containerOf(snap, 'note:1')
     // 位置 = 冻结枢轴加下移；缩放 = 基础缩放 × f；旋转 = θ·p。
     expectDrop(c, `${fr.now} 音符`, { x: NOTE_PIVOT.x, y: NOTE_PIVOT.y + fr.dy, rotDeg: THETA.note * fr.p, scaleX: baseX * fr.f, scaleY: baseY * fr.f })
-    // 中心的画布位置：枢轴 + f·R(θp)·(0, −h/2)，h = 22（绕底边中点转，中心跟着转到斜上方）。
-    const centre = drawnCentreOf(c)
+    // 中心的画布位置：枢轴 + f·R(θp)·(0, −h/2)，h = 42（绕底边中点转，中心跟着转到斜上方）。
+    const centre = drawnCentreOf(c, -sprite.texture.height / 2)
     const rad = (THETA.note * fr.p * Math.PI) / 180
     close(centre.x, NOTE_PIVOT.x + fr.f * Math.sin(rad) * (NOTE_H / 2), `${fr.now} 音符中心 x`)
     close(centre.y, NOTE_PIVOT.y + fr.dy - fr.f * Math.cos(rad) * (NOTE_H / 2), `${fr.now} 音符中心 y`)
@@ -266,14 +270,14 @@ test('长条绕头那一端的底边中点转、缩、下移；头、身、尾�
   const head0 = { x: v.head.position.x, y: v.head.position.y, sx: v.head.scale.x, sy: v.head.scale.y }
   const body0 = { x: v.body.position.x, y: v.body.position.y, sy: v.body.scale.y }
   const tail0 = { x: v.tail.position.x, y: v.tail.position.y }
-  close(head0.y, HOLD_HEAD_Y, '头帽位置 y（1000 ms）', 1e-9)
-  close(tail0.y, HOLD_TAIL_Y, '尾帽位置 y（1000 ms）', 1e-9)
+  close(head0.y, HOLD_HEAD_Y, '头件位置 y（1000 ms）', 1e-9)
+  close(tail0.y, HOLD_TAIL_Y, '尾件位置 y（1000 ms）', 1e-9)
   for (const fr of FRAMES) {
     r.renderer.render(r.ruleset, fr.now)
     const snap = r.hook()
     const o = objectOf(snap, 'hold:2')
     close(o.progress, fr.p, `${fr.now} 长条进度`, 1e-9)
-    closePoint(o.pivotFrozen, HOLD_PIVOT, `${fr.now} 长条冻结的枢轴（头帽底边中点）`)
+    closePoint(o.pivotFrozen, HOLD_PIVOT, `${fr.now} 长条冻结的枢轴（头件底边中点）`)
     closePoint(o.pivot, { x: NATURAL_PIVOT[fr.now]!.hold[0], y: NATURAL_PIVOT[fr.now]!.hold[1] }, `${fr.now} 这一帧不失败时的枢轴`)
     expectDrop(containerOf(snap, 'hold:2'), `${fr.now} 长条容器`, { x: HOLD_PIVOT.x, y: HOLD_PIVOT.y + fr.dy, rotDeg: THETA.hold * fr.p, scaleX: fr.f, scaleY: fr.f })
     // 子件：每帧自然写入之后被恢复成套用那一帧的值（它们不单独套，跟着长条整体走）。
@@ -331,7 +335,7 @@ test('豁免滚动剔除：自然剔除的时刻之后，已套过掉落的音�
   const r = await rig(t)
   startFail(r)
   r.renderer.render(r.ruleset, 2250)
-  // 3000 ms 时三者的滚动位置都已超出剔除范围：音符 (1500−3000)/1500 = −1、长条尾 (2100−3000)/1500 = −0.6、小节线 (2000−3000)/1500 = −0.67。
+  // 3000 ms 时三者的滚动位置都已超出剔除范围：音符 (1500−3000)/1500 = −1、长条尾 (2100−3000)/1500 = −0.6、小节线 (2000−3000)/1500 = −0.67（离场界线 −152/598 = −0.254；小节线更早被 150 ms 淡出收走）。
   r.renderer.render(r.ruleset, 3000)
   const snap = r.hook()
   for (const key of ['note:1', 'hold:2', 'barLine:1:0']) {
@@ -418,8 +422,8 @@ test('复原：setFailDrop(null) 之后记录清空；物件回到不失败时�
   assert.equal(sprite.rotation, 0)
   assert.equal(sprite.pivot.x, 0)
   assert.equal(sprite.pivot.y, 0)
-  close(sprite.position.x, 377, '复原后音符 x', 1e-9)
-  close(sprite.position.y, 432, '复原后音符中心 y', 1e-9)
+  close(sprite.position.x, 419, '复原后音符 x', 1e-9)
+  close(sprite.position.y, 628 - 598 / 3, '复原后音符底边 y', 1e-9)
   close(sprite.scale.y, NOTE_H / sprite.texture.height, '复原后音符缩放 y', 1e-9)
   const hold = internalsOf(r.renderer).assignedHolds.get(2)!.container
   assert.equal(hold.rotation, 0)
@@ -427,16 +431,16 @@ test('复原：setFailDrop(null) 之后记录清空；物件回到不失败时�
   assert.equal(hold.pivot.x, 0)
 })
 
-/** 画布 512×384：`gameScale = min(512/1024, 384/768) = 0.5`，偏移为 0，画布坐标 = 逻辑坐标 × 0.5。手算：音符中心 x = (332 + 45) × 0.5 = 188.5；
- *  失败那一刻中心 y = (618 − (500/1500) × 558) × 0.5 = 216，精灵高 22 × 0.5 = 11，底边中点 y = 221.5。下移 = 400 × 0.5 × p（不是 400 × p）。 */
-const SMALL = { w: 512, h: 384, pivot: { x: 188.5, y: 221.5 } }
+/** 画布 512×384：`gameScale = min(512/1024, 384/768) = 0.5`，偏移为 0，画布坐标 = 逻辑坐标 × 0.5。手算：音符中心 x = 419 × 0.5 = 209.5；
+ *  失败那一刻底边 y = (628 − 598 / 3) × 0.5 = 214.333（锚在底边，枢轴就是它）。下移 = 400 × 0.5 × p（不是 400 × p）。 */
+const SMALL = { w: 512, h: 384, pivot: { x: 209.5, y: (628 - 598 / 3) * 0.5 } }
 const SMALL_FRAMES = [
   { now: 1625, p: 0.25, dy: 50, f: 0.875 },
   { now: 2250, p: 0.5, dy: 100, f: 0.75 },
   { now: 3000, p: 0.8, dy: 160, f: 0.6 },
 ] as const
 
-test('下移按画布缩放：画布 512×384（gameScale 0.5）时，音符的下移是 400 × 0.5 × p，枢轴冻在 (188.5, 221.5)（三帧）', async (t) => {
+test('下移按画布缩放：画布 512×384（gameScale 0.5）时，音符的下移是 400 × 0.5 × p，枢轴冻在 (209.5, 214.333)（三帧）', async (t) => {
   const r = await rig(t, undefined, [SMALL.w, SMALL.h])
   startFail(r)
   const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
@@ -461,13 +465,13 @@ test('下移按画布缩放：画布 512×384（gameScale 0.5）时，音符的�
 // 官方 `DrawableManiaHitObject.OnDirectionChanged`（`:73-76`）：`Anchor = Origin = Up ? TopCentre : BottomCentre`。失败掉落绕物件的原点转（`FailAnimationContainer.cs:208-227`），
 // 所以向上滚动时枢轴是物件顶边中点（小节线同一个基类；长条是头那一端的顶边中点），下移仍是屏幕向下 400。
 //
-// 手算（1024×768、gameScale 1、无皮肤；Up 的判定线 y = 60 + 708 − 618 = 150，滚动长度 558；位置差同上面 = (物件时刻 − 1000) / 1500，纵坐标 = 150 + 558 × 位置差）：
-//   音符 @1500：中心 150 + 558/3 = 336，半高 11，顶边中点 (377, 325)；
-//   长条头 @1600：位置差 0.4，头帽位置 150 + 223.2 = 373.2，向上伸 22（Up 时头帽朝上），顶边中点 (467, 351.2)；
-//   小节线 @2000：位置差 2/3，中心 150 + 372 = 522，半高 1，顶边中点 (512, 521)。
-const UP_NOTE_PIVOT = { x: 377, y: 325 }
-const UP_HOLD_PIVOT = { x: 467, y: 351.2 }
-const UP_LINE_PIVOT = { x: 512, y: 521 }
+// 手算（1024×768、gameScale 1、内置外观；Up 的判定线 y = 30 + 110 = 140，滚动长度 598；位置差同上面 = (物件时刻 − 1000) / 1500，时刻位置纵坐标 = 140 + 598 × 位置差，物件锚在顶边）：
+//   音符 @1500：顶边 140 + 598 / 3 = 339.333，枢轴就是它 (419, 339.333)；
+//   长条头 @1600：位置差 0.4，头件顶边 140 + 239.2 = 379.2，枢轴 (481, 379.2)；
+//   小节线 @2000：位置差 2/3，线心 140 + 398.667 + 0.5 = 539.167，半高 0.6，顶边中点 (512, 538.567)。
+const UP_NOTE_PIVOT = { x: 419, y: 140 + 598 / 3 }
+const UP_HOLD_PIVOT = { x: 481, y: 140 + 598 * 0.4 }
+const UP_LINE_PIVOT = { x: 512, y: 140 + (598 * 2) / 3 + 0.5 - 0.6 }
 
 async function upRig(t: TestContext): Promise<Rig> {
   const r = await rig(t)
@@ -480,7 +484,7 @@ test('D396：向上滚动时音符绕顶边中点转、缩、下移；枢轴冻�
   const r = await upRig(t)
   startFail(r)
   const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
-  // Up 的内置图整体镜像：基础缩放 y 为负。
+  // Up 的内置外观整块上下翻：基础缩放 y 为负。
   const baseX = NOTE_W / sprite.texture.width
   const baseY = -NOTE_H / sprite.texture.height
   for (const fr of FRAMES.slice(0, 2)) {
@@ -490,7 +494,7 @@ test('D396：向上滚动时音符绕顶边中点转、缩、下移；枢轴冻�
     const c = containerOf(snap, 'note:1')
     expectDrop(c, `${fr.now} 音符`, { x: UP_NOTE_PIVOT.x, y: UP_NOTE_PIVOT.y + fr.dy, rotDeg: THETA.note * fr.p, scaleX: baseX * fr.f, scaleY: baseY * fr.f })
     // 中心在顶边中点的下方 f × 半高，随旋转转到斜下方。
-    const centre = drawnCentreOf(c)
+    const centre = drawnCentreOf(c, -sprite.texture.height / 2)
     const rad = (THETA.note * fr.p * Math.PI) / 180
     close(centre.x, UP_NOTE_PIVOT.x - fr.f * Math.sin(rad) * (NOTE_H / 2), `${fr.now} 音符中心 x`)
     close(centre.y, UP_NOTE_PIVOT.y + fr.dy + fr.f * Math.cos(rad) * (NOTE_H / 2), `${fr.now} 音符中心 y`)
@@ -503,7 +507,7 @@ test('D396：向上滚动时长条绕头那一端的顶边中点转、缩、下�
   for (const fr of FRAMES.slice(0, 2)) {
     r.renderer.render(r.ruleset, fr.now)
     const snap = r.hook()
-    closePoint(objectOf(snap, 'hold:2').pivotFrozen, UP_HOLD_PIVOT, `${fr.now} 长条冻结的枢轴（头帽顶边中点）`)
+    closePoint(objectOf(snap, 'hold:2').pivotFrozen, UP_HOLD_PIVOT, `${fr.now} 长条冻结的枢轴（头件顶边中点）`)
     expectDrop(containerOf(snap, 'hold:2'), `${fr.now} 长条容器`, { x: UP_HOLD_PIVOT.x, y: UP_HOLD_PIVOT.y + fr.dy, rotDeg: THETA.hold * fr.p, scaleX: fr.f, scaleY: fr.f })
   }
 })

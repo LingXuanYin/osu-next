@@ -24,6 +24,7 @@ import { CatchRuleset } from './catch/CatchRuleset.ts'
 import { ManiaRuleset } from './mania/ManiaRuleset.ts'
 import type { ModeRuleset } from './types.ts'
 import type { RulesetId } from '../beatmap/types.ts'
+import type { SelectedModSettings } from '../mods/modSettings.ts'
 
 const OSU_TEXT = `osu file format v14
 
@@ -123,11 +124,11 @@ function buildRuleset(mode: RulesetId): ModeRuleset {
 }
 
 /** 加载谱面（按 mods 烤过一次）、生成 autoplay、驱动到打完，返回 `getScoreState().totalScore`。 */
-function playAutoplayTotalScore(mode: RulesetId, rawText: string, mods: readonly string[]): number {
+function playAutoplayTotalScore(mode: RulesetId, rawText: string, mods: readonly string[], modSettings?: SelectedModSettings): number {
   const rawBeatmap = parseBeatmap(rawText, { onWarning: () => {} })
   const playedBeatmap = applyModsToBeatmap(rawBeatmap, mods)
   const ruleset = buildRuleset(mode)
-  ruleset.loadBeatmap(playedBeatmap, { mods, rawDifficulty: rawBeatmap.difficulty })
+  ruleset.loadBeatmap(playedBeatmap, { mods, rawDifficulty: rawBeatmap.difficulty, modSettings })
 
   const frames = generateAutoplayFrames(mode, ruleset)
   const player = new ReplayPlayer(frames, ruleset.applyInput.bind(ruleset))
@@ -210,4 +211,16 @@ for (const { mode, text, mods } of CASES) {
       )
     })
   }
+}
+
+// 22i：倍率读 loadBeatmap 传进来的设置值。HT 速率 0.5 的倍率按官方公式手算：
+//   osu `OsuScoreMultiplierCalculatorV2.cs` halfTimeMultiplier：trunc(0.5 × 20) / 20 × 1.4 − 0.5 = 0.2；
+//   taiko / catch / mania 的通用公式：0.6 + (trunc(0.5 × 10) / 10 − 1) = 0.1（`TaikoScoreMultiplierCalculator.cs` 等）。
+const HT_HALF_SPEED: Readonly<Record<RulesetId, number>> = { osu: 0.2, taiko: 0.1, catch: 0.1, mania: 0.1 }
+for (const { mode, text } of CASES) {
+  test(`${mode} 开 HT、速率设成 0.5（22i）：总分 = nomod 总分 × ${HT_HALF_SPEED[mode]}`, () => {
+    const nomodTotal = playAutoplayTotalScore(mode, text, [])
+    const moddedTotal = playAutoplayTotalScore(mode, text, ['HT'], { HT: { speed_change: 0.5, adjust_pitch: false } })
+    assert.equal(moddedTotal, roundHalfToEven(nomodTotal * HT_HALF_SPEED[mode]))
+  })
 }

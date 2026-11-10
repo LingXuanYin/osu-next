@@ -2,7 +2,7 @@
 // seam：三项设置（`setSetting(SETTINGS_SCHEMA.maniaScroll…)`，渲染器自己订阅）→ 读数钩子 `window.__owManiaScroll`（渲染器写进 Pixi 的位置、符号、颜色、时间跨度）。
 // 期望值全部手算写死（出处写在各用例里），不 import `scrollSpeed.ts`、`argonHoldHighlight.ts` 的公式去「算出」自己。
 //
-// 画布 960×540：gameScale = min(960/1024, 540/768) = 0.703125，偏移 (120, 0)。无导入皮肤：判定线位置 150，Down 判定线 618，Up 判定线 150，滚动长度 558。
+// 画布 960×540：gameScale = min(960/1024, 540/768) = 0.703125，偏移 (120, 0)。无导入皮肤（内置外观 = Argon，20j）：判定线位置 110，舞台上下各留 30，Down 判定线 768 − 30 − 110 = 628，Up 判定线 30 + 110 = 140，滚动长度 598。
 // 谱面：4K，一条 timing point（500 ms 一拍）；mania 的位置换算里倍率恒为 1，所以相对位置 = (物件时刻 − 当前时刻) / 时间跨度。
 // 时间跨度（官方 `DrawableManiaRuleset.cs:168-176`、`:183`）= 11485 / 速度 × 倍速 × (768 − 判定线位置) / (768 − 124.8)，判定线位置 150 → 乘 618 / 643.2。
 //
@@ -29,12 +29,12 @@ const CANVAS_W = 960
 const CANVAS_H = 540
 const py = (logicalY: number): number => logicalY * GS
 
-const DOWN_HIT_LINE = 618
-const UP_HIT_LINE = 150
-const SCROLL_LENGTH = 558
+const DOWN_HIT_LINE = 628
+const UP_HIT_LINE = 140
+const SCROLL_LENGTH = 598
 
-/** 默认速度 8、倍速 1、判定线位置 150 的时间跨度：11485 / 8 × 618 / 643.2。 */
-const timeRangeFor = (speed: number, rate = 1): number => (11485 / speed) * rate * (618 / 643.2)
+/** 默认速度 8、倍速 1、判定线位置 110 的时间跨度：11485 / 8 × 658 / 643.2。 */
+const timeRangeFor = (speed: number, rate = 1): number => (11485 / speed) * rate * (658 / 643.2)
 
 const close = (actual: number, expected: number, tol = 1e-6): boolean => Math.abs(actual - expected) < tol
 
@@ -95,7 +95,7 @@ test('滚动速度：时间跨度 = 11485 / 速度 × (768 − 判定线位置) 
     const r = readScroll()
     assert.equal(r.speed, speed)
     assert.ok(close(r.timeRangeMs, timeRangeFor(speed)), `速度 ${speed}：时间跨度 ${r.timeRangeMs}`)
-    // 列 0 的单点在 1125，距现在 125 ms；相对位置 = 125 / 时间跨度；Down：y = 618 − 相对位置 × 558。
+    // 列 0 的单点在 1125，距现在 125 ms；相对位置 = 125 / 时间跨度；Down：音符底边 y = 628 − 相对位置 × 598。
     const tap = r.taps.find((x) => x.index === 0)
     assert.ok(tap, '列 0 的单点应在场')
     const expectedY = py(DOWN_HIT_LINE - (125 / timeRangeFor(speed)) * SCROLL_LENGTH)
@@ -110,15 +110,15 @@ test('滚动速度：时间跨度 = 11485 / 速度 × (768 − 判定线位置) 
   assert.ok(close(readScroll().timeRangeMs, at8 * (8 / 20), 1e-9))
 })
 
-test('滚动速度：默认 8 → 跨度 1379.378… ms（本仓判定线位置 150，不是官方的 110）；改设置下一帧生效，不用重建渲染器', async (t) => {
+test('滚动速度：默认 8 → 跨度 1468.6586 ms（判定线位置取官方回落 110）；改设置下一帧生效，不用重建渲染器', async (t) => {
   const { renderer } = await setup(t)
   const ruleset = rulesetOf(SCENE)
   renderer.render(ruleset, 1000)
-  assert.ok(close(readScroll().timeRangeMs, (11485 / 8) * (618 / 643.2)))
-  assert.ok(close(readScroll().timeRangeMs, 1379.3785, 1e-3))
+  assert.ok(close(readScroll().timeRangeMs, (11485 / 8) * (658 / 643.2)))
+  assert.ok(close(readScroll().timeRangeMs, 1468.6586, 1e-3))
   setSetting(SETTINGS_SCHEMA.maniaScrollSpeed, 4)
   renderer.render(ruleset, 1000)
-  assert.ok(close(readScroll().timeRangeMs, (11485 / 4) * (618 / 643.2)))
+  assert.ok(close(readScroll().timeRangeMs, (11485 / 4) * (658 / 643.2)))
 })
 
 test('滚动速度：倍速乘进跨度（官方 AggregateTempo × AggregateFrequency），结果夹到 [1, 11485]（DrawableManiaRuleset.cs:74-75）', async (t) => {
@@ -156,7 +156,7 @@ test('热键调速：adjustScrollSpeed(±1) 写回设置（官方 DrawableManiaR
 
 // ---- 滚动方向 ----
 
-test('方向：判定线（键条）的位置在 Down 与 Up 间镜像（618 ↔ 150），键条整体翻转；两个方向各自读数', async (t) => {
+test('方向：判定线（键条）的位置在 Down 与 Up 间镜像（628 ↔ 140），键条整体翻转；两个方向各自读数', async (t) => {
   const { renderer } = await setup(t)
   const ruleset = rulesetOf(SCENE)
   renderer.render(ruleset, 1000)
@@ -178,7 +178,7 @@ test('方向：判定线（键条）的位置在 Down 与 Up 间镜像（618 ↔
   }
 })
 
-test('方向：音符、长条、小节线的纵向位置按方向换算（Up：y = 150 + 相对位置 × 558，在判定线下方升上来）', async (t) => {
+test('方向：音符、长条、小节线的纵向位置按方向换算（Up：y = 140 + 相对位置 × 598，在判定线下方升上来）', async (t) => {
   const { renderer } = await setup(t)
   const ruleset = rulesetOf(SCENE)
   const TR = timeRangeFor(8)
@@ -195,17 +195,24 @@ test('方向：音符、长条、小节线的纵向位置按方向换算（Up：
     const hold = r.holds.find((x) => x.index === 2)!
     assert.ok(close(hold.headY, yOf(1250 / TR), 1e-4), `${direction} 长条头 y=${hold.headY}`)
     assert.ok(close(hold.tailY, yOf(1625 / TR), 1e-4), `${direction} 长条尾 y=${hold.tailY}`)
-    // 长条身从上端往下铺：顶边 = min(头, 尾)，高度 = |头 − 尾|。
-    assert.ok(close(hold.bodyTopY, Math.min(hold.headY, hold.tailY), 1e-6))
-    assert.ok(close(hold.bodyHeight, Math.abs(hold.headY - hold.tailY), 1e-6))
+    // 内置外观的长条身（笔记 01b 第 12.3 节）：Down 从尾件的上沿（尾底边 − 42）铺到头件的中线（头底边 − 21），Up 从头件的中线（头顶边 + 21）铺到尾件的下沿（尾顶边 + 42）。
+    if (direction === 'down') {
+      assert.ok(close(hold.bodyTopY, hold.tailY - py(42), 1e-6))
+      assert.ok(close(hold.bodyHeight, hold.headY - py(21) - (hold.tailY - py(42)), 1e-6))
+    } else {
+      assert.ok(close(hold.bodyTopY, hold.headY + py(21), 1e-6))
+      assert.ok(close(hold.bodyHeight, hold.tailY + py(42) - (hold.headY + py(21)), 1e-6))
+    }
     // 小节线：每 2000 ms 一条大节线（4/4、500 ms 一拍），1000 ms 时 2000 的那条距 1000 ms。
     const bar = r.barLines.find((x) => x.line === 1)
     assert.ok(bar, `${direction} 小节线 @2000 应在场（现有 ${JSON.stringify(r.barLines)}）`)
-    assert.ok(close(bar.y, yOf(1000 / TR), 1e-4), `${direction} 小节线 y=${bar.y}`)
+    // 小节线的线心离时刻位置 0.5 个逻辑单位（Down 在上方、Up 在下方，官方 DrawableBarLine 高 1，线以 Anchor.Centre 放在里面）。
+    const centre = direction === 'down' ? -0.5 : 0.5
+    assert.ok(close(bar.y, yOf(1000 / TR) + py(centre), 1e-4), `${direction} 小节线 y=${bar.y}`)
   }
 })
 
-test('方向：长条被按住、头越过判定线后，头钉在判定线上（Up 时是 150）', async (t) => {
+test('方向：长条被按住、头越过判定线后，头钉在判定线上（Up 时是 140）', async (t) => {
   const { renderer } = await setup(t)
   const ruleset = rulesetOf(SCENE)
   ;(ruleset.columnObjects[2] as ManiaHoldState).isHolding = true
@@ -262,7 +269,7 @@ test('方向：旧版皮肤贴图的翻转符号按官方部件规则（音符 L
 const outSine = (p: number): number => Math.sin((p * Math.PI) / 2)
 const inSine = (p: number): number => 1 - Math.cos((p * Math.PI) / 2)
 
-test('高光：按下后等到下一个 160 ms 倍数才开始，OutSine 升到 1、InSine 降到 0.5，80 ms 一段、160 ms 一周期；不透明度 = 0.3 × 层 alpha，Additive 白色（accent 白 Lighten 后仍是白）', async (t) => {
+test('高光：按下后等到下一个 160 ms 倍数才开始，OutSine 升到 1、InSine 降到 0.5，80 ms 一段、160 ms 一周期；不透明度 = 0.3 × 层 alpha，Additive，颜色 = 列槽位色 Lighten(0.2)', async (t) => {
   const { renderer } = await setup(t)
   const ruleset = rulesetOf(SCENE)
   const hold = ruleset.columnObjects[2] as ManiaHoldState
@@ -289,7 +296,8 @@ test('高光：按下后等到下一个 160 ms 倍数才开始，OutSine 升到 
     assert.ok(close(h.layerAlpha, layer, 1e-9), `${time}：层 alpha ${h.layerAlpha}，期望 ${layer}`)
     assert.ok(close(h.alpha, 0.3 * layer, 1e-9), `${time}：精灵不透明度 ${h.alpha}，期望 ${0.3 * layer}`)
     assert.equal(h.visible, true)
-    assert.equal(h.tint, 0xffffff)
+    // 列 1 是橙 0xef7f34（239 × 1.2 夹到 255、127 × 1.2 = 152.4 → 152、52 × 1.2 = 62.4 → 62）。
+    assert.equal(h.tint, 0xff983e)
   }
   // 周期 160 ms：稳态（从第 2 段起）t 与 t + 160 的值相同。
   const a = alphaAt(2200).layerAlpha
@@ -324,7 +332,7 @@ test('高光：松手后从当时的值线性淡出 80 ms（FadeOut(80)，默认
   assert.ok(close(frame(2600).layerAlpha, outSine(0.5), 1e-9), '新一轮 40 ms：OutSine(0.5)')
 })
 
-test('高光：颜色取头的颜色 Lighten(0.2)（RGB 乘 1.2 截到 1）：时值染色开、头是红色 0xe0435c 时是 0xff506e', async (t) => {
+test('高光：颜色取列的槽位色 Lighten(0.2)，不随时值着色变（官方 hittingLayer 绑的是 holdNote.AccentColour）：时值染色开、头的节拍色是红 0xe0435c 时高光仍是 0xff983e', async (t) => {
   const { renderer } = await setup(t)
   setSetting(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring, true)
   const ruleset = rulesetOf(SCENE)
@@ -333,8 +341,7 @@ test('高光：颜色取头的颜色 Lighten(0.2)（RGB 乘 1.2 截到 1）：�
   renderer.render(ruleset, 2120)
   const h = readScroll().holds.find((x) => x.index === 2)!
   assert.equal(h.headTint, 0xe0435c)
-  // 224/255×1.2 > 1 → 255；67×1.2 = 80.4 → 80；92×1.2 = 110.4 → 110。
-  assert.equal(h.highlight.tint, (255 << 16) | (80 << 8) | 110)
+  assert.equal(h.highlight.tint, 0xff983e)
 })
 
 test('高光：导入旧版皮肤时不画（lightingL 归 39k）', async (t) => {
@@ -360,7 +367,8 @@ test('时值染色：默认关（官方默认 false），所有部件白色；�
   let r = readScroll()
   assert.equal(r.timingColouring, false)
   assert.deepEqual(r.taps.map((x) => x.tint), [0xffffff, 0xffffff])
-  assert.deepEqual([r.holds[0]!.headTint, r.holds[0]!.bodyTint, r.holds[0]!.tailTint], [0xffffff, 0xffffff, 0xffffff])
+  // 关：头、尾的节拍色是白；身体是槽位色 Darken(0.6)（橙 0xef7f34 × 0.625 = 0x954f21）。
+  assert.deepEqual([r.holds[0]!.headTint, r.holds[0]!.tailTint, r.holds[0]!.bodyTint], [0xffffff, 0xffffff, 0x954f21])
   setSetting(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring, true)
   renderer.render(ruleset, 1000)
   r = readScroll()
@@ -372,7 +380,7 @@ test('时值染色：默认关（官方默认 false），所有部件白色；�
   // 长条：头 2250（1/2 拍 → 红），尾 2625（距头 375 ms，距 2000 是 5/4 拍 → 除数 4 蓝）；身不上色。
   assert.equal(r.holds[0]!.headTint, 0xe0435c)
   assert.equal(r.holds[0]!.tailTint, 0x4d8cff)
-  assert.equal(r.holds[0]!.bodyTint, 0xffffff)
+  assert.equal(r.holds[0]!.bodyTint, 0x954f21, '身不乘节拍色')
   // 关回去：下一帧全白。
   setSetting(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring, false)
   renderer.render(ruleset, 1000)
@@ -386,7 +394,9 @@ test('D220：小节线的视觉按（行下标 × 舞台）稳定分配：同一
   const ruleset = rulesetOf(SCENE)
   const stage = renderer.stageForTest()
   renderer.render(ruleset, 1000)
-  const sprites = (): unknown[] => stage.children.filter((c) => c.label !== 'mania-notes' && c.label !== 'mania-column-backgrounds' && !(c.label ?? '').startsWith('mania-judgements'))
+  // 小节线精灵都挂在小节线层里（20j 起；遮罩矩形不算）。
+  const barLayer = stage.children.find((c) => c.label === 'mania-bar-lines')!
+  const sprites = (): unknown[] => barLayer.children.filter((c) => c.label !== 'mania-bar-clip')
   const countAt1000 = sprites().length
   const first = readScroll().barLines.map((b) => b.line)
   // 同一批小节线之间连续多帧：总数不变（没有每帧新建）。
