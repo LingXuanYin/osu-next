@@ -35,6 +35,8 @@ import type { StackedObject } from '../../beatmap/stacking.ts'
 import { computeSliderGeometry, type PathControlPoint } from '../../beatmap/sliderPath.ts'
 import { csToRadius } from '../../difficulty/difficultyRanges.ts'
 import { DotNetRandom } from '../../mods/dotnetRandom.ts'
+import type { SelectedModSettings } from '../../mods/modSettings.ts'
+import { randomSeedOf, randomSettingsOf } from '../../mods/modSettingsConsumers.ts'
 
 const f = Math.fround
 
@@ -530,6 +532,12 @@ export interface OsuRandomOptions {
 // OsuModRandom.cs:30-36 的 `AngleSharpness` 的最大值与默认值。
 const ANGLE_SHARPNESS_MAX = 10
 const ANGLE_SHARPNESS_DEFAULT = 7
+
+/** 选了 RD 才有：从本局的 mod 与设置得到 `applyOsuRandom` 的参数（游玩的 `OsuRuleset.loadBeatmap` 与难度的物件模型共用）。 */
+export function osuRandomOptionsOf(mods: readonly string[], settings: SelectedModSettings | undefined): OsuRandomOptions | null {
+  if (!mods.includes('RD')) return null
+  return { seed: randomSeedOf('osu', settings ?? {}), angleSharpness: randomSettingsOf('osu', settings ?? {}).angleSharpness }
+}
 
 function toWorkObjects(stacked: readonly StackedObject[], radius: number): WorkObject[] {
   const result: WorkObject[] = []

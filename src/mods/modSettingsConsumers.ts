@@ -56,6 +56,18 @@ export function randomSettingsOf(mode: RulesetId, selected: SelectedModSettings)
   }
 }
 
+/**
+ * 种子没写入时的回退值。游玩路径在开局前就把种子写进设置（`Gameplay.svelte`，官方 `Seed.Value ??= RNG.Next()`），不会走到这里；
+ * 难度星级、预览这类没有“一局”的消费方读不到种子，用同一个固定值，保证同一份谱面同一组 mod 的结果可重复
+ * （官方的难度计算每次算都取一个新随机种子，显示值会随算而变，这里不照搬）。
+ */
+export const RANDOM_SEED_FALLBACK = 0
+
+/** `loadBeatmap`、难度物件模型实际用的种子：设置里有就用，没有取回退值。 */
+export function randomSeedOf(mode: RulesetId, selected: SelectedModSettings): number {
+  return randomSettingsOf(mode, selected).seed ?? RANDOM_SEED_FALLBACK
+}
+
 export type MirrorReflection = 'horizontal' | 'vertical' | 'both'
 
 /** 22f：osu MR 的 `Flipped axes`（`OsuModMirror.cs:20-21`）。catch、mania 的 MR 没有设置项，恒为水平（不读）。 */
