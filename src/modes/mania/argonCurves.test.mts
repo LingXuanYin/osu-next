@@ -26,12 +26,18 @@ function near(actual: number, expected: number, label: string): void {
   assert.ok(Math.abs(actual - expected) < 1e-6, `${label}: got ${actual}, want ${expected}`)
 }
 
-test('键区背景 alpha（按下）：70 ms 内 OutQuint 从 from 到 1，之后 500 ms 线性到 0.8', () => {
+test('键区背景 alpha（按下）：70 ms 内 OutQuint 从 from 到 1；1 保持到 200 ms（Then 等整条序列含 200 ms 的闪色）；200–700 ms 线性到 0.8', () => {
+  // 官方 `ArgonKeyArea.cs:191-195`：`background.FlashColour(…, 200).FadeTo(1, 70, OutQuint).Then().FadeTo(0.8, 500)`。
+  // FlashColour 与 FadeTo 同在一条 TransformSequence 里、同时起算；`Then()` 把后续起点推到序列里所有变换的最晚结束时刻（框架 `TransformSequence.cs:359-377`，
+  // `endTime = max(currentTime, lastEndTime)`），即闪色的 200 ms，不是 FadeTo 的 70 ms。
   near(keyPressBackgroundAlpha(0, 0), 0, '起点（from = 0）')
   near(keyPressBackgroundAlpha(35, 0), 0.96875, '段一中点：0 + 1 × OutQuint(0.5)')
   near(keyPressBackgroundAlpha(70, 0), 1, '段一终点')
-  near(keyPressBackgroundAlpha(320, 0), 0.9, '段二中点：1 − 0.2 × 250/500')
-  near(keyPressBackgroundAlpha(570, 0), 0.8, '段二终点：1 − 0.2 × 500/500')
+  near(keyPressBackgroundAlpha(150, 0), 1, '70–200 ms 保持 1（FadeTo(0.8) 还没起算）')
+  near(keyPressBackgroundAlpha(200, 0), 1, '段二起点：闪色结束的 200 ms')
+  near(keyPressBackgroundAlpha(450, 0), 0.9, '段二中点：1 − 0.2 × 250/500')
+  near(keyPressBackgroundAlpha(570, 0), 0.852, '1 − 0.2 × 370/500')
+  near(keyPressBackgroundAlpha(700, 0), 0.8, '段二终点：1 − 0.2 × 500/500')
   near(keyPressBackgroundAlpha(2000, 0), 0.8, '超时后保持 0.8')
   near(keyPressBackgroundAlpha(35, 0.5), 0.984375, '从 0.5 起的段一中点：0.5 + 0.5 × 0.96875')
   near(keyPressBackgroundAlpha(-10, 0.5), 0.5, '负时间按 0 处理')

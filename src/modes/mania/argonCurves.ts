@@ -83,15 +83,19 @@ function outQuint(p: number): number {
 /**
  * 键区背景 alpha（按下）。时钟：真实时钟。
  * 段一（0–70 ms）：从 `fromAlpha` 用 OutQuint 到 1。
- * 段二（70 ms 起）：从 1 线性（缺省 Easing.None）到 0.8，历时 500 ms；之后保持 0.8。
- * 官方 :193、:195，`FadeTo(1, 70, OutQuint).Then().FadeTo(0.8f, 500)`。
+ * 保持：1 保持到 200 ms。
+ * 段二（200 ms 起）：从 1 线性（缺省 Easing.None）到 0.8，历时 500 ms；之后保持 0.8。
+ * 官方 :191-195，`FlashColour(…, 200).FadeTo(1, 70, OutQuint).Then().FadeTo(0.8f, 500)`：三者在同一条 TransformSequence 里，`Then()` 把后续起点
+ * 推到序列里所有变换的最晚结束时刻（框架 TransformSequence.cs:359-377），也就是闪色的 200 ms，不是 FadeTo(1) 的 70 ms
+ * （段 A 原先按 70 ms 起算，20j 段 B 回源核对后改正）。
  */
 export function keyPressBackgroundAlpha(elapsedMs: number, fromAlpha: number): number {
   const t = clampMs(elapsedMs)
   if (t < KEY_PRESS_MS) {
     return fromAlpha + (KEY_PRESS_BG_ALPHA - fromAlpha) * outQuint(t / KEY_PRESS_MS)
   }
-  return KEY_PRESS_BG_ALPHA + (KEY_PRESS_BG_HOLD_ALPHA - KEY_PRESS_BG_ALPHA) * progress(t - KEY_PRESS_MS, KEY_PRESS_BG_HOLD_MS)
+  if (t < KEY_FLASH_MS) return KEY_PRESS_BG_ALPHA
+  return KEY_PRESS_BG_ALPHA + (KEY_PRESS_BG_HOLD_ALPHA - KEY_PRESS_BG_ALPHA) * progress(t - KEY_FLASH_MS, KEY_PRESS_BG_HOLD_MS)
 }
 
 /**
