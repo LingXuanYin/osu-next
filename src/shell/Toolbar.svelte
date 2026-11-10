@@ -25,6 +25,7 @@
   import { onMount } from 'svelte'
   import { subscribe as subscribeNotifications, pendingCount, isTrayVisible, subscribeTrayVisible } from './notifications.ts'
   import { jukebox } from './jukebox.ts'
+  import { applyMusicButtonWheel, volumeController } from './volumeShell.ts'
   import { attachBeatSync, type BeatSyncHandle } from './beatSync.ts'
   import JukeboxPopover from './JukeboxPopover.svelte'
 
@@ -145,6 +146,12 @@
   function toggleJukebox(): void {
     jukeboxOpen = !jukeboxOpen
     onJukeboxOpenChange?.(jukeboxOpen)
+  }
+
+  // 38f（D327 ②）：音乐按钮上的滚轮调主音量（官方 `ToolbarMusicButton.OnScroll`，`ToolbarMusicButton.cs:105-110`：先选中 Master、出音量条，再 Adjust）。
+  // 处理了就不再往外冒：官方这个 OnScroll 返回 true，外层的全局滚轮不重复处理。
+  function handleMusicButtonWheel(e: WheelEvent): void {
+    if (applyMusicButtonWheel(volumeController, e, performance.now())) e.stopPropagation()
   }
 
   function closeJukebox(): void {
@@ -390,6 +397,7 @@
           class="toolbar-btn jukebox-btn"
           bind:this={jukeboxButtonEl}
           onclick={toggleJukebox}
+          onwheel={handleMusicButtonWheel}
           aria-expanded={jukeboxOpen}
           aria-haspopup="true"
           data-testid="toolbar-jukebox-toggle"
