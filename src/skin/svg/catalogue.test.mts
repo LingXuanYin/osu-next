@@ -157,3 +157,57 @@ test('Argon 跟随圈：边宽 4、内填充 alpha 0.3、竖向渐变 100% → 6
   assert.match(svg, /stroke-width="4"/)
   assert.ok(svg.indexOf('hsl(0, 0%, 100%)') < svg.indexOf('hsl(0, 0%, 66.67%)'))
 })
+
+// 17c 段 B：内置光标（Argon）的各层纹理。官方 `ArgonCursor.cs:25-76` 的结构：外环（ExpandTarget：边框 6 的竖向渐变 + 暗填充 alpha 0.4）、内环（白、边宽 2、不透明度 0.8，随外环缩放）、
+// 中心点（Scale 0.2，不随外环缩放）、光晕（`EdgeEffect Glow`，半径 20）；拖尾、涟漪另有各自的图。光标本体 28 个 osu 像素（`OsuCursor.cs:25`）。
+// 尺寸用「每 osu 像素几个 SVG 单位」写死在期望里（手算），不 import 生成器的常数。
+test('Argon 光标外环：56 单位画布 = 28 osu px（2 单位/px）；边框 6 px = 12 单位的竖向渐变，暗填充 alpha 0.4（Darken(0.6) = 62.5%）；可 tint', () => {
+  const entry = TEXTURE_CATALOGUE['argon-cursor-ring']
+  assert.ok(entry, '总表里应有 argon-cursor-ring')
+  assert.equal(entry.tintable, true, '外环要乘主题色，必须可 tint')
+  const svg = decode('argon-cursor-ring')
+  assert.match(svg, /width="168" height="168" viewBox="0 0 56 56"/)
+  // 边框：圆心线半径 = 28 − 12/2 = 22，边宽 12，取竖向渐变（上亮下暗）。
+  assert.match(svg, /<circle cx="28" cy="28" r="22" fill="none" stroke="url\(#[^)]+\)" stroke-width="12"/)
+  assert.match(svg, /x1="50%" y1="0%" x2="50%" y2="100%"/)
+  const stops = [...svg.matchAll(/stop-color="hsl\(0, 0%, ([\d.]+)%\)"/g)].map((m) => Number(m[1]))
+  assert.ok(stops.length >= 2 && stops[0]! > stops[stops.length - 1]!, `渐变上端应比下端亮：${stops.join(' → ')}`)
+  // 暗填充：灰度 62.5%、alpha 0.4。
+  assert.match(svg, /fill="hsl\(0, 0%, 62\.5%\)" fill-opacity="0\.4"/)
+})
+
+test('Argon 光标内环：同一 56 单位画布，白环边宽 2 px = 4 单位、不透明度 0.8，贴在外环边框内缘（半径 16 → 12 单位）；不 tint', () => {
+  const entry = TEXTURE_CATALOGUE['argon-cursor-innerring']
+  assert.ok(entry, '总表里应有 argon-cursor-innerring')
+  assert.equal(entry.tintable, false, '内环是白的，不随主题色')
+  const svg = decode('argon-cursor-innerring')
+  assert.match(svg, /viewBox="0 0 56 56"/)
+  assert.match(svg, /<circle cx="28" cy="28" r="14" fill="none" stroke="hsl\(0, 0%, 100%\)" stroke-width="4" stroke-opacity="0\.8"\/>/)
+})
+
+test('Argon 光标中心点与光晕：中心点直径 28 × 0.2 = 5.6 px（4 单位/px：r = 11.2），白、不 tint；光晕 46 px 画布（半径 = 2.8 + 20 = 22.8 取整 23）径向渐变，无彩色、可 tint', () => {
+  const dot = TEXTURE_CATALOGUE['argon-cursor-dot']
+  assert.ok(dot, '总表里应有 argon-cursor-dot')
+  assert.equal(dot.tintable, false)
+  assert.match(decode('argon-cursor-dot'), /<circle cx="12" cy="12" r="11\.2" fill="hsl\(0, 0%, 100%\)"\/>/)
+  const glow = TEXTURE_CATALOGUE['argon-cursor-glow']
+  assert.ok(glow, '总表里应有 argon-cursor-glow')
+  assert.equal(glow.tintable, true)
+  const svg = decode('argon-cursor-glow')
+  assert.match(svg, /viewBox="0 0 46 46"/)
+  assert.match(svg, /<radialGradient /)
+  // 官方光晕色 (171, 255, 255, 100)：alpha = 100/255 = 0.39；半径 20 以外为 0。最里一档 alpha 0.39，最外一档 0。
+  const opacities = [...svg.matchAll(/stop-opacity="([\d.]+)"/g)].map((m) => Number(m[1]))
+  assert.ok(Math.abs(opacities[0]! - 0.39) < 0.005, `光晕最内档 alpha ${opacities[0]}`)
+  assert.equal(opacities[opacities.length - 1], 0)
+})
+
+test('Argon 光标涟漪的环：RingPiece(3)，直径 128（OBJECT_DIMENSIONS）、边宽 3、白（CursorRippleVisualiser.cs:102-105）；拖尾图在总表里', () => {
+  const ripple = TEXTURE_CATALOGUE['argon-cursor-ripple']
+  assert.ok(ripple, '总表里应有 argon-cursor-ripple')
+  assert.equal(ripple.tintable, false)
+  assert.match(decode('argon-cursor-ripple'), /viewBox="0 0 128 128"/)
+  // 圆心线半径 = 64 − 3/2 = 62.5。
+  assert.match(decode('argon-cursor-ripple'), /<circle cx="64" cy="64" r="62\.5" fill="none" stroke="hsl\(0, 0%, 100%\)" stroke-width="3"/)
+  assert.ok(TEXTURE_CATALOGUE['argon-cursor-trail'], '总表里应有 argon-cursor-trail')
+})
