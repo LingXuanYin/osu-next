@@ -149,6 +149,25 @@ function metronomeClickSpec() {
   }
 }
 
+/** 27：观看控制面按住连发（±10 s、±1 s、逐帧）的提示音。官方是 `UI/notch-tick`（`RepeatingButtonBehaviour.cs:45`），指向
+ *  `ppy.osu.Game.Resources` 的 UI 样本，永不可抄；这里原创合成。设计：很短的正弦"嗒"（35 ms、衰减速率 12），1800 Hz 落在打击音
+ *  （≤ 900 Hz 基频）与节拍器方波（1200 Hz）之外；正弦没有泛音，连发到 12 次/秒也不刺耳。音高差由 `playRepeatTick` 的 `playbackRate`
+ *  负责（官方 `:79-84` 的 `Frequency`）。峰值 0.35：UI 提示音，比打击音轻。 */
+export function repeatTickSpec(): SoundSpec {
+  return {
+    durationMs: 35,
+    decayRate: 12,
+    volume: 0.35,
+    layers: [{ waveform: 'sine', freqHz: 1800, weight: 1 }],
+  }
+}
+
+let cachedRepeatTickUrl: string | null = null
+function repeatTickUrl(): string {
+  if (cachedRepeatTickUrl === null) cachedRepeatTickUrl = synthSoundDataUri(repeatTickSpec())
+  return cachedRepeatTickUrl
+}
+
 let cachedMetronomeClickUrl: string | null = null
 function metronomeClickUrl(): string {
   if (cachedMetronomeClickUrl === null) cachedMetronomeClickUrl = synthSoundDataUri(metronomeClickSpec())
@@ -1014,6 +1033,30 @@ export class SamplePlayer {
     }
     source.start()
     return source
+  }
+
+  /**
+   * 27：观看控制面按住连发的提示音（官方 `RepeatingButtonBehaviour.cs:79-86`：每次连发点击后 `sample.Frequency.Value = pitch`、`Play()`）。
+   * - 音源：原创合成（`repeatTickSpec()`），不查皮肤：官方取的是游戏资源里的 UI 样本（`audio.Samples.Get(@"UI/notch-tick")`，`:45`），
+   *   不是 `SkinnableSound`。
+   * - 不做 `setSuppressed` 门控：官方这是普通 UI 样本，不经 `ISamplePlaybackDisabler`；而且连发点击本身就是一次 seek，seek 的静音窗口
+   *   正好盖住同一帧，门控了就永远不响。
+   * - 接音效总线 `effectGain`（UI 样本走全局样本混音器）。每次一路新的 source，互不打断。
+   */
+  playRepeatTick(pitch: number): void {
+    const url = repeatTickUrl()
+    void this.#cachedDecode(url, () => this.#decodeDataUri(url, (error) => this.#decodeFailureCause.set(url, error))).then((buffer) => {
+      if (!buffer) return
+      const ctx = this.#audio.context
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.playbackRate.value = pitch
+      const gain = ctx.createGain()
+      gain.gain.value = 1
+      source.connect(gain)
+      gain.connect(this.#audio.effectGain)
+      source.start()
+    })
   }
 
   /**

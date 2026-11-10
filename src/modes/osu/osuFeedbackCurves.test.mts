@@ -4,11 +4,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  argonBorderColourAt,
+  argonBorderSizeAt,
   argonHitCircleAt,
+  argonRingExplosionAlphaAt,
+  argonRingExplosionSpec,
+  argonRingPositionAt,
   argonSpinnerGeometry,
   argonTickMissAt,
+  compileFollowCircle,
   defaultSpinnerDiscColourKey,
+  drawArgonRingExplosion,
   followCircleAt,
+  followCircleInto,
+  followCircleTimelineMatches,
   followPointLinkSkipped,
   followPointStateAt,
   followPointsBetween,
@@ -16,10 +25,19 @@ import {
   judgementTextFor,
   kiaiFlashAlpha,
   kiaiFlashAlphaAt,
+  lerpColourViaLinearRgb,
   missAlphaAt,
   shakeOffsetAt,
   spinnerRpmAlpha,
   spinnerRpmText,
+  splitVerticalAlpha,
+  splitVerticalAlphaInto,
+  writeArgonBorderColour,
+  writeArgonHitCircle,
+  writeArgonRingPosition,
+  writeArgonTickMiss,
+  writeJudgementText,
+  type ArgonRingDraw,
   type FollowPointEnd,
   type FollowPointStart,
 } from './osuFeedbackCurves.ts'
@@ -486,6 +504,135 @@ test('argonTickMissAt：IgnoreMiss 同一条曲线；其他判定返回 null（�
 })
 
 // ---------------------------------------------------------------------------------------------
+// 17b S2b：边框颜色变换（ArgonMainCirclePiece.cs:185-191）、竖向 alpha 拆层、线性空间颜色插值（Interpolation.cs:224-281）
+// ---------------------------------------------------------------------------------------------
+
+test('argonBorderColourAt：800 ms 线性，上端 alpha 1 → 0.5、下端 1 → 0，混合比例 0 → 1；命中前、命中后停在端点', () => {
+  // 手算（官方 :188-191）：命中时刻 H = 1000。起点白（alpha 1），终点 GradientVertical(accent.Opacity(0.5), accent.Opacity(0))，缓动缺省 None。
+  //   p = (t − H) / 800。上端 alpha = 1 + (0.5 − 1)·p；下端 alpha = 1 + (0 − 1)·p。
+  const at = (t: number) => argonBorderColourAt(1000, t)
+  for (const t of [900, 1000]) {
+    near(at(t).colourMix, 0)
+    near(at(t).topAlpha, 1)
+    near(at(t).bottomAlpha, 1)
+  }
+  // t = 1400：p = 0.5 → 上端 0.75，下端 0.5
+  near(at(1400).colourMix, 0.5)
+  near(at(1400).topAlpha, 0.75)
+  near(at(1400).bottomAlpha, 0.5)
+  // t = 1200：p = 0.25 → 上端 0.875，下端 0.75
+  near(at(1200).topAlpha, 0.875)
+  near(at(1200).bottomAlpha, 0.75)
+  // t = 1800 及之后：p = 1 → 上端 0.5，下端 0
+  for (const t of [1800, 2500]) {
+    near(at(t).colourMix, 1)
+    near(at(t).topAlpha, 0.5)
+    near(at(t).bottomAlpha, 0)
+  }
+})
+
+test('splitVerticalAlpha：两层（flat 与纹理自带 1→0 竖向渐变的 gradient，normal 叠加）在上、中、下三处正好是线性渐变', () => {
+  // 叠加后的 alpha(y) = 1 − (1 − flat)·(1 − gradient·(1 − y))，y 上 0、下 1。
+  const composite = (flat: number, gradient: number, y: number) => 1 - (1 - flat) * (1 - gradient * (1 - y))
+  // (top, bottom) = (0.75, 0.5)：flat = 0.5，gradient = (0.75 − 0.5) / (1 − 0.5) = 0.5
+  //   y=0：1 − 0.5·(1 − 0.5) = 0.75；y=1：1 − 0.5·1 = 0.5；y=0.5：1 − 0.5·(1 − 0.25) = 0.625（= 两端的中点）
+  const a = splitVerticalAlpha(0.75, 0.5)
+  near(a.flat, 0.5)
+  near(a.gradient, 0.5)
+  near(composite(a.flat, a.gradient, 0), 0.75)
+  near(composite(a.flat, a.gradient, 0.5), 0.625)
+  near(composite(a.flat, a.gradient, 1), 0.5)
+  // 终态 (0.5, 0)：flat = 0，gradient = 0.5 / 1 = 0.5 → y=0 为 0.5，y=1 为 0
+  const b = splitVerticalAlpha(0.5, 0)
+  near(b.flat, 0)
+  near(b.gradient, 0.5)
+  near(composite(b.flat, b.gradient, 0), 0.5)
+  near(composite(b.flat, b.gradient, 1), 0)
+  // 起点 (1, 1)：整条 1，gradient 取 0（不除以 0）
+  const c = splitVerticalAlpha(1, 1)
+  near(c.flat, 1)
+  near(c.gradient, 0)
+})
+
+test('lerpColourViaLinearRgb：线性 RGB 里插值（Interpolation.cs:249-281），两端与钳位', () => {
+  // 手算：白 → 黑 t = 0.5：线性 0.5 → sRGB 1.055·0.5^(1/2.4) − 0.055 = 0.7354 → ×255 = 187.5 → 188 = 0xbc。
+  assert.equal(lerpColourViaLinearRgb(0xffffff, 0x000000, 0.5), 0xbcbcbc)
+  // 红 → 蓝 t = 0.5：R 线性 1 → 0 取 0.5 → 0xbc；G 恒 0；B 线性 0 → 1 取 0.5 → 0xbc。
+  assert.equal(lerpColourViaLinearRgb(0xff0000, 0x0000ff, 0.5), 0xbc00bc)
+  // 两端与钳位
+  assert.equal(lerpColourViaLinearRgb(0x336699, 0xffffff, 0), 0x336699)
+  assert.equal(lerpColourViaLinearRgb(0x336699, 0xffffff, 1), 0xffffff)
+  assert.equal(lerpColourViaLinearRgb(0x336699, 0xffffff, -3), 0x336699)
+  assert.equal(lerpColourViaLinearRgb(0x336699, 0xffffff, 7), 0xffffff)
+  // 两端相同：不变
+  assert.equal(lerpColourViaLinearRgb(0x336699, 0x336699, 0.37), 0x336699)
+})
+
+// ---------------------------------------------------------------------------------------------
+// Argon 判定环爆：ArgonJudgementPiece.cs:101-169
+// ---------------------------------------------------------------------------------------------
+
+test('argonRingExplosionSpec：Meh 3 小环 × 0.3、Ok / Good 4 小环 × 0.6、Great / Perfect 4 小 + 4 大 × 1；非命中为 null', () => {
+  // :103 travel = 52；:122-137 的分支。
+  assert.deepEqual(argonRingExplosionSpec(HitResult.Meh), { smallCount: 3, largeCount: 0, travel: 15.6 })
+  assert.deepEqual(argonRingExplosionSpec(HitResult.Ok), { smallCount: 4, largeCount: 0, travel: 31.2 })
+  assert.deepEqual(argonRingExplosionSpec(HitResult.Good), { smallCount: 4, largeCount: 0, travel: 31.2 })
+  assert.deepEqual(argonRingExplosionSpec(HitResult.Great), { smallCount: 4, largeCount: 4, travel: 52 })
+  assert.deepEqual(argonRingExplosionSpec(HitResult.Perfect), { smallCount: 4, largeCount: 4, travel: 52 })
+  assert.equal(argonRingExplosionSpec(HitResult.Miss), null)
+  assert.equal(argonRingExplosionSpec(HitResult.LargeTickMiss), null)
+  // 命中类但 switch 没有分支（滑条 tick）：环爆建出来了，环数为 0
+  assert.deepEqual(argonRingExplosionSpec(HitResult.LargeTickHit), { smallCount: 0, largeCount: 0, travel: 52 })
+})
+
+test('drawArgonRingExplosion：固定随机序列下每个环的方向（0..360 弧度直取）与距离（travel/2..travel），顺序为先方向后距离、小环在前', () => {
+  const seq = [0.25, 0.5, 0, 1, 0.75, 0.2]
+  let i = 0
+  const random = () => seq[i++ % seq.length]!
+  const out: ArgonRingDraw[] = []
+  // Ok：4 个小环，travel 31.2。每个环抽两个数：方向 = 360·u1，距离 = 15.6 + 15.6·u2。
+  drawArgonRingExplosion({ smallCount: 4, largeCount: 0, travel: 31.2 }, random, out)
+  assert.equal(out.length, 4)
+  // 环 0：u = 0.25、0.5 → 方向 90，距离 15.6 + 7.8 = 23.4
+  near(out[0]!.directionRad, 90)
+  near(out[0]!.distance, 23.4)
+  // 环 1：u = 0、1 → 方向 0，距离 15.6 + 15.6 = 31.2
+  near(out[1]!.directionRad, 0)
+  near(out[1]!.distance, 31.2)
+  // 环 2：u = 0.75、0.2 → 方向 270，距离 15.6 + 3.12 = 18.72
+  near(out[2]!.directionRad, 270)
+  near(out[2]!.distance, 18.72)
+  // 环 3：序列绕回：u = 0.25、0.5 → 同环 0
+  near(out[3]!.directionRad, 90)
+  near(out[3]!.distance, 23.4)
+  // 数组复用：再抽一次 Meh（3 个环，travel 15.6），长度缩成 3，元素对象还是原来那几个。序列从头：环 0 的距离 = 7.8 + 7.8·0.5 = 11.7
+  const first = out[0]!
+  i = 0
+  drawArgonRingExplosion({ smallCount: 3, largeCount: 0, travel: 15.6 }, random, out)
+  assert.equal(out.length, 3)
+  assert.equal(out[0], first)
+  near(out[0]!.distance, 11.7)
+})
+
+test('argonRingPositionAt / argonRingExplosionAlphaAt：0.3 倍距离起、600 ms OutQuint 到完整距离；整体 1000 ms OutQuint 淡出', () => {
+  // 方向 0（朝 +x），距离 40，命中时刻 H = 1000。起点 x = 40·0.3 = 12。OutQuint(0.5) = 1 − 0.5^5 = 0.96875。
+  const at = (t: number) => argonRingPositionAt(0, 40, 1000, t)
+  near(at(1000).x, 12)
+  near(at(1300).x, 12 + 28 * 0.96875) // 39.125
+  near(at(1600).x, 40)
+  near(at(2500).x, 40)
+  near(at(1300).y, 0)
+  // 方向 π/2（朝 +y，弧度直取）：cos ≈ 0、sin = 1 → y 同上
+  const down = argonRingPositionAt(Math.PI / 2, 40, 1000, 1600)
+  near(down.x, 0)
+  near(down.y, 40)
+  // 整体透明度：1 − OutQuint(p)：t = 1000 为 1；t = 1500（p = 0.5）为 1 − 0.96875 = 0.03125；t = 2000 为 0
+  near(argonRingExplosionAlphaAt(1000, 1000), 1)
+  near(argonRingExplosionAlphaAt(1000, 1500), 0.03125)
+  near(argonRingExplosionAlphaAt(1000, 2000), 0)
+})
+
+// ---------------------------------------------------------------------------------------------
 // 转盘：RPM 取整、淡入、完成态几何
 // ---------------------------------------------------------------------------------------------
 
@@ -514,4 +661,135 @@ test('argonSpinnerGeometry / defaultSpinnerDiscColourKey：完成态的几何与
   near(done.progressBackgroundAlpha, 0)
   assert.equal(defaultSpinnerDiscColourKey(true), 'yellowLight')
   assert.equal(defaultSpinnerDiscColourKey(false), 'blueDark')
+})
+
+test('argonBorderSizeAt：起点 128，终点 128 × 0.8 + 4.4138 = 106.8138（边框厚度补在尺寸里，不是 102.4）；中间按 OutElasticHalf', () => {
+  // 手算：BORDER_THICKNESS = 128 × 2/58 = 4.41379；终点 = 102.4 + 4.41379 = 106.81379。
+  const at = (t: number) => argonBorderSizeAt(1000, t)
+  assert.equal(at(900), 128, '命中前停在 128')
+  assert.equal(at(1000), 128, '命中那一刻 128')
+  assert.ok(Math.abs(at(1400) - 106.81379) < 1e-4, `400 ms 后 ${at(1400)}`)
+  assert.ok(Math.abs(at(5000) - 106.81379) < 1e-4, '之后停在终点')
+  // 中间：OutElasticHalf(p) = 2^(−10p) · sin((0.5p − 0.075) · 2π / 0.3) + 1 − offset·p（framework DefaultEasingFunction.cs:129-130），
+  //   offset = 2^(−10) · sin((0.5 − 0.075) · 2π / 0.3)：sin(8.9012) = sin(2.6180) = 0.5，offset = 0.00048828（让 p = 1 时正好回到 1）。
+  //   p = 0.25：2^(−2.5) = 0.1767767；sin((0.125 − 0.075) · 20.94395) = sin(1.0471976) = 0.8660254；乘积 0.1530931；再减 0.00048828 × 0.25 = 0.00012207；e = 1.152971。
+  //   尺寸 = 128 + (106.81379 − 128) × 1.152971 = 128 − 21.18621 × 1.152971 = 128 − 24.42709 = 103.57291。
+  assert.ok(Math.abs(at(1100) - 103.57291) < 1e-3, `100 ms 处 ${at(1100)}`)
+})
+
+// ---------------------------------------------------------------------------------------------
+// 17b S2b-F1：编译一次、逐帧只读（followCircleInto）与「写进复用对象」的读数（write*）
+// ---------------------------------------------------------------------------------------------
+
+test('跟随圈：编译一次的时间线在任意时刻的读数 = 只折叠不晚于该时刻的事件的结果（含乱序输入、同时刻事件、end 之后的事件）', () => {
+  const scripts: Array<Array<{ kind: 'press' | 'release' | 'end' | 'tick'; timeMs: number }>> = [
+    [
+      { kind: 'press', timeMs: 100 },
+      { kind: 'tick', timeMs: 400 },
+      { kind: 'tick', timeMs: 700 },
+      { kind: 'release', timeMs: 900 },
+      { kind: 'press', timeMs: 1000 },
+      { kind: 'end', timeMs: 1500 },
+      { kind: 'press', timeMs: 1600 }, // end 之后不再响应
+    ],
+    // 乱序输入：按（时刻、输入顺序）排。
+    [
+      { kind: 'tick', timeMs: 400 },
+      { kind: 'release', timeMs: 900 },
+      { kind: 'press', timeMs: 100 },
+      { kind: 'end', timeMs: 1500 },
+    ],
+    // 同一时刻三个事件：输入顺序在前的先处理。
+    [
+      { kind: 'press', timeMs: 100 },
+      { kind: 'release', timeMs: 100 },
+      { kind: 'press', timeMs: 100 },
+    ],
+    [],
+  ]
+  const out = { scale: 0, alpha: 0 }
+  const ref = { scale: 0, alpha: 0 }
+  for (const events of scripts) {
+    const timeline = compileFollowCircle(events)
+    for (let t = -50; t <= 2000; t += 7) {
+      followCircleInto(timeline, t, out)
+      // 参照：只把不晚于 t 的事件交给编译，再读 t（这就是旧 `followCircleAt` 的做法：遇到晚于 t 的事件就停）。
+      followCircleInto(compileFollowCircle(events.filter((e) => e.timeMs <= t)), t, ref)
+      near(out.scale, ref.scale, 1e-12)
+      near(out.alpha, ref.alpha, 1e-12)
+      const wrapped = followCircleAt(events, t)
+      near(wrapped.scale, ref.scale, 1e-12)
+      near(wrapped.alpha, ref.alpha, 1e-12)
+    }
+  }
+})
+
+test('跟随圈：followCircleTimelineMatches 按调用方给的顺序逐项比种类与时刻，长度、种类、时刻、顺序任一不同都判不同', () => {
+  const events = [
+    { kind: 'press' as const, timeMs: 100 },
+    { kind: 'tick' as const, timeMs: 400 },
+  ]
+  const timeline = compileFollowCircle(events)
+  assert.equal(followCircleTimelineMatches(timeline, events), true)
+  assert.equal(followCircleTimelineMatches(timeline, [{ kind: 'press', timeMs: 100 }, { kind: 'tick', timeMs: 400 }]), true, '内容相同的另一份数组也算相同')
+  assert.equal(followCircleTimelineMatches(timeline, [events[0]!]), false, '少一个')
+  assert.equal(followCircleTimelineMatches(timeline, [...events, { kind: 'release', timeMs: 900 }]), false, '多一个')
+  assert.equal(followCircleTimelineMatches(timeline, [events[0]!, { kind: 'tick', timeMs: 401 }]), false, '时刻不同')
+  assert.equal(followCircleTimelineMatches(timeline, [events[0]!, { kind: 'release', timeMs: 400 }]), false, '种类不同')
+  assert.equal(followCircleTimelineMatches(timeline, [events[1]!, events[0]!]), false, '顺序不同')
+})
+
+test('write* 写进同一个复用对象：先写一个状态再写另一个，结果与各自新建的一致（不残留上一次的字段）', () => {
+  // 判定文字：Miss（缩放 / 下落 / 旋转都有值）之后写默认皮肤的 Great（这些字段要回到 1 / 0 / 0）。
+  const text = { text: '', pieceAlpha: 0, pieceScale: 1, pieceOffsetY: 0, pieceRotationDeg: 0, textAlpha: 1, textScaleX: 1, textScaleY: 1 }
+  assert.equal(writeJudgementText(text, 'argon', HitResult.Miss, 1000, 1050), true)
+  assert.deepEqual(text, judgementTextAt('argon', HitResult.Miss, 1000, 1050))
+  assert.equal(writeJudgementText(text, 'default', HitResult.Great, 2000, 2300), true)
+  assert.deepEqual(text, judgementTextAt('default', HitResult.Great, 2000, 2300))
+  // 不出字的判定、判定前：返回 false（调用方不读 out）。
+  assert.equal(writeJudgementText(text, 'argon', HitResult.LargeTickHit, 2000, 2300), false)
+  assert.equal(writeJudgementText(text, 'argon', HitResult.Great, 2000, 1999), false)
+  // tick miss 圆点。
+  const dot = { scale: 0, alpha: 0 }
+  assert.equal(writeArgonTickMiss(dot, HitResult.LargeTickMiss, 1000, 1075), true)
+  assert.deepEqual(dot, argonTickMissAt(HitResult.LargeTickMiss, 1000, 1075))
+  assert.equal(writeArgonTickMiss(dot, HitResult.Great, 1000, 1075), false)
+  assert.equal(writeArgonTickMiss(dot, HitResult.IgnoreMiss, 1000, 999), false)
+  // 环的位置。
+  const pos = { x: 0, y: 0 }
+  writeArgonRingPosition(pos, 1.2, 40, 1000, 1100)
+  assert.deepEqual(pos, argonRingPositionAt(1.2, 40, 1000, 1100))
+  writeArgonRingPosition(pos, 4, 10, 1000, 1500)
+  assert.deepEqual(pos, argonRingPositionAt(4, 10, 1000, 1500))
+  // 命中圈各层：光效开 / 关两种、命中前后。
+  const hit = {
+    numberAlpha: 9,
+    fillAlpha: 9,
+    borderSizeRatio: 9,
+    kiaiSizeRatio: 9,
+    kiaiAlpha: 9,
+    outerGradientSizeRatio: 9,
+    outerGradientWhite: 9,
+    outerGradientAlpha: 9,
+    flashAlpha: 9,
+    wholeAlpha: 9,
+  }
+  for (const [lighting, t] of [
+    [true, 1100],
+    [false, 1200],
+    [true, 900],
+    [false, 5000],
+  ] as const) {
+    writeArgonHitCircle(hit, 1000, lighting, t)
+    assert.deepEqual(hit, argonHitCircleAt(1000, lighting, t))
+  }
+  // 边框颜色与竖向 alpha 拆分。
+  const colour = { colourMix: 9, topAlpha: 9, bottomAlpha: 9 }
+  const split = { flat: 9, gradient: 9 }
+  for (const t of [900, 1000, 1200, 1800, 3000]) {
+    writeArgonBorderColour(colour, 1000, t)
+    assert.deepEqual(colour, argonBorderColourAt(1000, t))
+    splitVerticalAlphaInto(split, colour.topAlpha, colour.bottomAlpha)
+    assert.deepEqual(split, splitVerticalAlpha(colour.topAlpha, colour.bottomAlpha))
+  }
 })

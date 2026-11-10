@@ -146,6 +146,9 @@ export interface OsuCircleState {
   readonly indexInCurrentCombo: number
   /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo`（`OsuHitObject.cs:106`）的只读镜像，取自谱面 `HitObject.newCombo`（`beatmap/types.ts:101`）。 */
   readonly newCombo: boolean
+  /** 17b S2b：这个物件在谱面里的顺序（`beatmap.hitObjects` 的下标，从 0 起；滑条头与它所属的滑条同值）。三种状态的 `index` 是各自种类的计数，不是谱面顺序；
+   *  同一时刻的物件谁先谁后照它排（官方跟随点按加入顺序，`FollowPointRenderer.cs:61-73`）。 */
+  readonly beatmapOrder: number
   judged: boolean
   result: HitResult | null
   /** 17b S1 裁定 1e：判定时刻，与判定栈里 `judgedAtMs` 同值（`judgeCircle` 写入，撤销闭包清空）。未判为 `null`。 */
@@ -202,6 +205,8 @@ export interface OsuSliderState {
   readonly comboIndex: number
   /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo` 的只读镜像（滑条头与滑条同一个谱面对象）。 */
   readonly newCombo: boolean
+  /** 17b S2b：谱面顺序（见 `OsuCircleState.beatmapOrder`）；滑条与它的头同值。 */
+  readonly beatmapOrder: number
   /** 折线化后的路径点，已加堆叠偏移，供渲染画滑条主体（snaking 由渲染器自己按时间截取前缀）。 */
   readonly pathPoints: readonly { x: number; y: number }[]
   readonly spanDuration: number
@@ -273,6 +278,11 @@ export interface OsuSpinnerState {
   readonly comboIndex: number
   /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo` 的只读镜像。 */
   readonly newCombo: boolean
+  /** 17b S2b：谱面顺序（见 `OsuCircleState.beatmapOrder`）。 */
+  readonly beatmapOrder: number
+  /** 17b S2b-F1：物件缩放 `HitObject.Scale`，由谱面 CS 算（`OsuHitObject.cs:182` `Scale = CalculateScaleFromCircleSize(CS, true)`，转盘同样是 `OsuHitObject`；`csToScale`）。
+   *  判定文字的缩放取它（`DrawableOsuJudgement.cs:59` `Scale = new Vector2(osuObject.HitObject.Scale)`）。圆与滑条的 `radius` 是 `OBJECT_RADIUS × scale`，转盘没有半径，所以单独给这一个数。 */
+  readonly scale: number
   /** 28b 号票：转盘完成时（`judgeSpinner`）的一次性打击音——官方 `Spinner.Samples`
    *  （`HitObjectBase.samples`），播放条件与命中圈相同（`isHit(result)`）。 */
   readonly samples: readonly HitSample[]
@@ -464,7 +474,7 @@ export class OsuRuleset implements ModeRuleset {
   /** 39f 段 A：转盘音的皮肤开关（`spinnerFrequencyModulate`，缺省 true，见下方访问器）。 */
   private spinnerFrequencyModulateOption = true
   /** 25e 段 0：输入事件监听器（视觉与按键计数用）——见 `types.ts` `RulesetInputListener` 文档。 */
-  private inputListener: RulesetInputListener | null = null
+  private inputListener: RulesetInputListener<OsuTrackedAction | undefined> | null = null
   /** 17b S1 裁定 1c：谱面控制点（`loadBeatmap` 写入，`dispose` 清空）。只读，供 kiai 与拍点（17b S2 渲染器）使用。 */
   private beatmapControlPoints: ControlPointInfo | null = null
   /** 17b S1 裁定 1a：被挡回的按下（note lock / 太早）的只追加历史，`applyInput` 写入，`seekTo()` 按 `timeMs <= targetMs` 过滤。 */
@@ -495,7 +505,7 @@ export class OsuRuleset implements ModeRuleset {
   }
 
   /** 25e 段 0：见 `types.ts` `ModeRuleset.setInputListener`。 */
-  setInputListener(listener: RulesetInputListener | null): void {
+  setInputListener(listener: RulesetInputListener<OsuTrackedAction | undefined> | null): void {
     this.inputListener = listener
   }
 
@@ -521,11 +531,13 @@ export class OsuRuleset implements ModeRuleset {
     let clickIndex = 0
     let sliderIndex = 0
     let spinnerIndex = 0
+    let beatmapOrder = 0
 
     for (const { object, stackHeight } of stackedAll) {
       const info = comboInformationByObject.get(object)
       const comboIndex = info?.comboIndexWithOffsets ?? 0
       const indexInCurrentCombo = info?.indexInCurrentCombo ?? 0
+      const order = beatmapOrder++ // 17b S2b：谱面顺序（`stackedAll` 与 `beatmap.hitObjects` 同序，`stacking.ts` 的 `resolve`）
 
       if (object.kind === 'circle') {
         const stackOffset = stackHeight * scale * STACK_OFFSET_MULTIPLIER
@@ -546,6 +558,7 @@ export class OsuRuleset implements ModeRuleset {
           samples: object.samples,
           deliveredPresses: [],
           newCombo: object.newCombo,
+          beatmapOrder: order,
           judgedAtMs: null,
         }
         circles.push(c)
@@ -573,6 +586,7 @@ export class OsuRuleset implements ModeRuleset {
           samples: object.nodeSamples[0] ?? object.samples,
           deliveredPresses: [],
           newCombo: object.newCombo,
+          beatmapOrder: order,
           judgedAtMs: null,
         }
 
@@ -620,6 +634,7 @@ export class OsuRuleset implements ModeRuleset {
           headHitTimeMs: null,
           trackingTransitions: [],
           newCombo: object.newCombo,
+          beatmapOrder: order,
         }
         head.sliderRef = slider
 
@@ -686,6 +701,8 @@ export class OsuRuleset implements ModeRuleset {
           completedAtMs: null,
           lastFullSpinChangeMs: null,
           newCombo: object.newCombo,
+          beatmapOrder: order,
+          scale,
         }
         spinners.push(spinner)
         for (const t of ticks) {

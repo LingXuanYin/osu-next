@@ -1,6 +1,9 @@
 // mania playfield 的 Pixi 渲染器：把 `ManiaRuleset.columnObjects` 的只读快照画成下落音符/长条，
 // 双舞台并排渲染（20 号票正文"双舞台渲染能力必做"），判定线收敛成官方的静态形态（不做归档那种
-// 呼吸效果），叠加小节线与时值染色。**绿线 SV 完全在这里消费**——`ManiaRuleset` 从不 import
+// 呼吸效果），叠加小节线与时值染色（20b：设置里的「时值染色」打开时才上色，默认关）。
+// **20b B 段：滚动速度、滚动方向、时值染色三项设置**由渲染器自己订阅（构造时读一次，之后订阅；游玩中 F3/F4 改速度即时生效）：
+// 时间跨度按 `scrollSpeed.ts` 的官方换算每帧写给定位器；方向决定判定线（键条）、音符、长条、小节线的纵向位置与旧版贴图的翻转；
+// 内置路径的长条按住时叠一层 Argon 形状的呼吸高光（`argonHoldHighlight.ts`）。**绿线 SV 完全在这里消费**——`ManiaRuleset` 从不 import
 // `scrollAlgorithm.ts`（见该文件类头注释），本渲染器自己从 `ManiaRuleset.beatmap` 重新构造
 // `ScrollPositioner`/`generateBarLines`，这是"画在哪"与"判几分/什么时候判"两条完全独立管线在
 // 本仓库的落点。
@@ -24,8 +27,12 @@ import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
 import type { LegacyHitKey, LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
 import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
-import { createScrollPositioner, DEFAULT_TIME_RANGE_MS, type ScrollPositioner } from './scrollAlgorithm.ts'
-import { hitLineYFor, type ScrollDirection } from './scrollDirection.ts'
+import { createScrollPositioner, type ScrollPositioner } from './scrollAlgorithm.ts'
+import { hitLineYFor, legacyVerticalScaleSign, type LegacyFlipPart, type ScrollDirection } from './scrollDirection.ts'
+import { actualTimeRangeMs, adjustScrollSpeed as adjustedScrollSpeed } from './scrollSpeed.ts'
+import { ARGON_HOLD_HIT_COLOUR_ALPHA, argonHoldHitAlpha, lightenAccent } from './argonHoldHighlight.ts'
+import { getSetting, setSetting, subscribeSetting } from '../../settings/store.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { judgementProcessedTimeMs } from '../../scoring/judgementResult.ts'
 import type { JudgementStackEntry } from '../judgementStack.ts'
@@ -33,10 +40,10 @@ import { judgementCentreY, judgementFrameInto, judgementLifetimeMs, judgementRin
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { cssColourToPixi } from '../../design/cssColour.ts'
 import { generateBarLines, type BarLine } from './barLines.ts'
-import { closestBeatDivisor, divisorTint } from './beatSnapColour.ts'
+import { beatSnapTimeFor, closestBeatDivisor, divisorTint, type NotePart } from './beatSnapColour.ts'
 import { GAME_AREA_SIZE } from '../../engine/PlayfieldTransform.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
-import type { ModeRuleset } from '../types.ts'
+import type { ModeRuleset, RulesetInputEvent } from '../types.ts'
 import type { Beatmap } from '../../beatmap/types.ts'
 import { flashlightShapeOf, flashlightSmoothness, maniaCoverFilledFraction, maniaHdCoverage, maniaHdFilledFraction, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
 import { FlashlightField } from '../shared/flashlightField.ts'
@@ -54,7 +61,7 @@ const LOGICAL_COLUMN_WIDTH = 90
 const STAGE_GAP = 60
 const STAGE_TOP_MARGIN = 60
 const STAGE_BOTTOM_MARGIN = 60
-/** 判定字用的舞台上下沿（逻辑单位，与 `createLayout` 的边距同值）：每帧的判定线镜像用它，模块常量只建一次（20h 段 3 修复轮 F1）。 */
+/** 舞台上下沿（逻辑单位，与 `createLayout` 的边距同值）：Up 时判定线关于它的中线镜像（`scrollDirection.ts` 的 `hitLineYFor`）；模块常量只建一次。 */
 const JUDGEMENT_STAGE_BAND = { top: STAGE_TOP_MARGIN, bottom: GAME_AREA_SIZE.height - STAGE_BOTTOM_MARGIN } as const
 /** 判定线距舞台底部的距离（逻辑单位）——静态位置，不做呼吸效果（20 号票正文"判定线收敛回官方
  *  的静态形态，归档自创的呼吸效果不保留"）。 */
@@ -101,6 +108,9 @@ interface ColumnReadingRecord {
   background: ManiaColourValue | null
   backgroundAlpha: number
   lineBottomY: number
+  lineTopY: number
+  /** 25e：本帧键位区画的是不是按下态（`renderKeyStrips` 写）。 */
+  keyPressed: boolean
   readonly left: LineRecord
   readonly right: LineRecord
 }
@@ -110,7 +120,7 @@ function newLineRecord(): LineRecord {
 }
 
 function newColumnRecord(): ColumnReadingRecord {
-  return { stage: 0, localColumn: 0, kind: '1', x: 0, width: 0, background: null, backgroundAlpha: 0, lineBottomY: 0, left: newLineRecord(), right: newLineRecord() }
+  return { stage: 0, localColumn: 0, kind: '1', x: 0, width: 0, background: null, backgroundAlpha: 0, lineBottomY: 0, lineTopY: 0, keyPressed: false, left: newLineRecord(), right: newLineRecord() }
 }
 
 /** 颜色打包成 `0xRRGGBB`（Pixi `fill` 的 `color`），不分配。 */
@@ -159,8 +169,8 @@ const RIGHT_LINE_MIN_VERSION = 2.4
 /** `planFor` 的 `[全局列][元素序号]` 数组缓存里元素的序号。 */
 const COLUMN_ELEMENT_INDEX: Readonly<Record<ManiaColumnElement, number>> = { note: 0, head: 1, tail: 2, body: 3, key: 4, keyDown: 5 }
 /** `renderColumnBackgrounds` 的数值签名字段：每列一段 `PAINT_FIELDS` 个 `Float64`，比较时逐个比数值，不拼字符串。 */
-const PAINT = { HAS_BG: 0, X: 1, TOP: 2, WIDTH: 3, HEIGHT: 4, BG_RGB: 5, BG_ALPHA: 6, LEFT_ON: 7, LEFT_W: 8, RIGHT_ON: 9, RIGHT_X: 10, RIGHT_W: 11, LINE_RGB: 12, LINE_ALPHA: 13, LINE_HEIGHT: 14 } as const
-const PAINT_FIELDS = 15
+const PAINT = { HAS_BG: 0, X: 1, TOP: 2, WIDTH: 3, HEIGHT: 4, BG_RGB: 5, BG_ALPHA: 6, LEFT_ON: 7, LEFT_W: 8, RIGHT_ON: 9, RIGHT_X: 10, RIGHT_W: 11, LINE_RGB: 12, LINE_ALPHA: 13, LINE_HEIGHT: 14, LINE_TOP: 15 } as const
+const PAINT_FIELDS = 16
 /** 逐列贴图挑选的次数（`planFor` 缓存未命中才加一）。只给单测读：渲染路径本身不用它。 */
 let columnPlanPicks = 0
 export function columnPlanPickCount(): number {
@@ -198,14 +208,19 @@ export interface ManiaColumnReading {
   /** 左列线（官方 `ColumnBackground` 的 `leftLineWidth`，`LegacyStageBackground.cs:97`、`:100`）与右列线（`:98`、`:101`、`:130`）。没有列背景时两条都不画。 */
   readonly leftLine: ManiaColumnLineReading
   readonly rightLine: ManiaColumnLineReading
-  /** 两条列线的下端 y（画布像素）：判定线处（官方 `HitTargetInsetContainer` 的底部内边距 = `HitPosition`，`HitTargetInsetContainer.cs:41-43`）。 */
+  /** 两条列线的下端 y（画布像素）。Down：判定线处（官方 `HitTargetInsetContainer` 的底部内边距 = `HitPosition`，`HitTargetInsetContainer.cs:41-43`）；
+   *  Up（20b）：画布下沿（内边距换到顶部，线从判定线画到下沿）。 */
   readonly lineBottomY: number
+  /** 两条列线的上端 y（画布像素）。Down：画布上沿；Up：判定线处。 */
+  readonly lineTopY: number
   readonly note: string | null
   readonly holdHead: string | null
   readonly holdBody: string | null
   readonly holdTail: string | null
   readonly keyUp: string | null
   readonly keyDown: string | null
+  /** 25e：本帧这一列的键位区画的是不是按下态（渲染器写进键位精灵的状态，`keyDown` 贴图是否在用）。 */
+  readonly keyPressed: boolean
 }
 
 interface Layout {
@@ -213,8 +228,15 @@ interface Layout {
   readonly gameOffsetX: number
   readonly gameOffsetY: number
   readonly stages: readonly StageBox[]
+  /** 滚动方向（20b）。Down：物件从上往下落，判定线在下；Up：从下往上升，判定线在上。 */
+  readonly direction: ScrollDirection
+  /** 判定线的纵坐标（逻辑单位）：Down = 768 − 判定线位置；Up = 它关于舞台中线的镜像（`scrollDirection.ts` 的 `hitLineYFor`）。 */
   readonly hitLineYLogical: number
+  /** 判定线位置本身（距 768 画布的下沿，官方 `HitPosition`，皮肤给或缺省 150）。时间跨度换算与 HD 遮罩用它，与方向无关。 */
+  readonly hitPositionLogical: number
   readonly scrollLengthLogical: number
+  /** Down 为 +1、Up 为 −1：物件 y = 判定线 y − scrollSign × 相对位置 × 滚动长度（相对位置 > 0 表示还没到判定线）。 */
+  readonly scrollSign: 1 | -1
   /** 官方 `WidthForNoteHeightScale`（`LegacyNotePiece.cs` 的 `widthForNoteHeightScale`）——
    *  皮肤没有声明这个键时解码器填 0（哨兵值，见 `legacyManiaSkinDecoder.ts` 头注释同类字段的
    *  惯例），这里统一成 `null` 表示"未设置"，消费方回落列宽（对齐官方 `?? DrawWidth`）。
@@ -234,6 +256,7 @@ function createLayout(
   perStageColumns: number,
   stageCount: 1 | 2,
   skinManiaConfig: LegacyManiaSkinConfig | null,
+  direction: ScrollDirection,
 ): Layout {
   const gameScale = Math.min(canvasWidth / GAME_AREA_SIZE.width, canvasHeight / GAME_AREA_SIZE.height)
   const gameOffsetX = (canvasWidth - GAME_AREA_SIZE.width * gameScale) / 2
@@ -282,8 +305,10 @@ function createLayout(
   // "距 1024×768 画布底边的距离"（`columns.ts` 同一节头注释）。没有皮肤声明时用改动前的默认值
   // （`STAGE_BOTTOM_MARGIN + HIT_LINE_FROM_BOTTOM`），像素级不变。
   const hitPositionLogical = skinManiaConfig?.hitPosition ?? STAGE_BOTTOM_MARGIN + HIT_LINE_FROM_BOTTOM
-  const hitLineYLogical = GAME_AREA_SIZE.height - hitPositionLogical
-  const scrollLengthLogical = hitLineYLogical - STAGE_TOP_MARGIN
+  const downHitLineYLogical = GAME_AREA_SIZE.height - hitPositionLogical
+  const scrollLengthLogical = downHitLineYLogical - STAGE_TOP_MARGIN
+  // 20b：Up 时判定线取 Down 的镜像（官方 `HitPositionPaddedContainer.cs:39-41` 把 Padding 从 Bottom 换成 Top），滚动长度两个方向相同。
+  const hitLineYLogical = hitLineYFor(direction, downHitLineYLogical, JUDGEMENT_STAGE_BAND)
 
   // 39d 修复轮 2：官方 `WidthForNoteHeightScale` 的真实回落链在 `LegacySkin.cs:147-150`
   // （`GetConfig` 对这个 lookup 的分支）——`width = existing.WidthForNoteHeightScale; if (width <= 0)
@@ -300,7 +325,33 @@ function createLayout(
       : skinManiaConfig.minimumColumnWidth
     : null
 
-  return { gameScale, gameOffsetX, gameOffsetY, stages, hitLineYLogical, scrollLengthLogical, noteHeightScaleOverrideLogical }
+  return {
+    gameScale,
+    gameOffsetX,
+    gameOffsetY,
+    stages,
+    direction,
+    hitLineYLogical,
+    hitPositionLogical,
+    scrollLengthLogical,
+    scrollSign: direction === 'down' ? 1 : -1,
+    noteHeightScaleOverrideLogical,
+  }
+}
+
+/**
+ * 竖直缩放的符号。`imported`：这一部件画的是导入皮肤的贴图（`paintColumnTexture` 返回了缩放）。
+ * 导入的旧版贴图按官方的部件规则（`scrollDirection.ts` 的 `legacyVerticalScaleSign`：音符 `LegacyNotePiece.cs:68-78`、
+ * 长条尾 `LegacyHoldNoteTailPiece.cs:47-53`、长条身 `LegacyBodyPiece.cs:189-216`）；内置图没有官方对应物（Argon 的内置外观归 20j），整体镜像。
+ */
+function verticalSignFor(part: LegacyFlipPart, imported: boolean, direction: ScrollDirection): 1 | -1 {
+  if (imported) return legacyVerticalScaleSign(part, direction)
+  return direction === 'up' && part !== 'holdBody' ? -1 : 1
+}
+
+/** 相对位置（`ScrollPositioner.positionAt` 的返回，> 0 = 还没到判定线）→ 逻辑 y。Down 与改动前 `hitLineY − relative × L` 逐值相同；Up 镜像。 */
+function scrollYLogical(layout: Layout, relative: number): number {
+  return layout.hitLineYLogical - layout.scrollSign * relative * layout.scrollLengthLogical
 }
 
 function toCanvas(layout: Layout, xLogical: number, yLogical: number): { x: number; y: number } {
@@ -310,11 +361,45 @@ function toCanvas(layout: Layout, xLogical: number, yLogical: number): { x: numb
 interface TapVisual {
   readonly sprite: Sprite
 }
+/**
+ * 长条按住高光的状态（20b，Argon 形状：`ArgonHoldNoteHittingLayer.cs:20-55`，公式在 `argonHoldHighlight.ts`）。
+ * 官方 `IsHitting` 的变化沿由每帧读 `isHolding` 推出：按下沿记下游玩时刻与当时的层 alpha（新建的层为 0），松手沿记下松手时刻与当时的层 alpha。
+ */
+interface HoldHighlightState {
+  /** 当前这段按住的开始时刻；还没按过为 `null`。 */
+  pressTime: number | null
+  pressAlpha: number
+  /** 松手时刻；仍按住或没按过为 `null`。 */
+  releaseTime: number | null
+  releaseAlpha: number
+  /** 最近一帧算出的层 alpha（不含颜色的 0.3 系数）。 */
+  alpha: number
+  /** 最近一帧写在精灵上的 tint 与 alpha（读数钩子用）。 */
+  tint: number
+}
 interface HoldVisual {
   readonly container: Container
   readonly head: Sprite
   readonly body: Sprite
   readonly tail: Sprite
+  /** 内置路径按住时盖在长条身上的高光：白色纹理，Additive，颜色 = 头的颜色 `Lighten(0.2)`，不透明度 = 0.3 × 层 alpha。 */
+  readonly highlight: Sprite
+  readonly hl: HoldHighlightState
+}
+
+function resetHoldHighlight(hl: HoldHighlightState): void {
+  hl.pressTime = null
+  hl.pressAlpha = 0
+  hl.releaseTime = null
+  hl.releaseAlpha = 0
+  hl.alpha = 0
+  hl.tint = 0xffffff
+}
+
+/** 0xRRGGBB → [0,1] 三元组，再 Lighten(0.2) 回 0xRRGGBB（Color4Extensions.cs:106、:120-126；通道四舍五入到 8 位）。 */
+function lightenedTint(rgb: number): number {
+  const lit = lightenAccent([((rgb >> 16) & 255) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255])
+  return (Math.round(lit[0] * 255) << 16) | (Math.round(lit[1] * 255) << 8) | Math.round(lit[2] * 255)
 }
 interface BarLineVisual {
   readonly sprite: Sprite
@@ -500,6 +585,49 @@ export interface ManiaJudgementReading {
   readonly rings: ReadonlyArray<{ readonly x: number; readonly y: number; readonly alpha: number }>
 }
 
+/** 测试钩子 `window.__owManiaScroll` 的读数（20b）：渲染器此刻用的滚动速度、方向、时值染色、时间跨度与写进 Pixi 的位置、符号、颜色。全部是实际写进 Pixi 的值。 */
+export interface ManiaScrollReading {
+  readonly speed: number
+  readonly direction: ScrollDirection
+  readonly timingColouring: boolean
+  /** 最近一帧渲染的游玩时刻（毫秒）：读数里的时间都对着它，不是读数那一刻的时钟。 */
+  readonly trackTimeMs: number
+  /** 写给定位器的时间跨度（毫秒），即官方 `TimeRange` 的当前值。 */
+  readonly timeRangeMs: number
+  /** 判定线的画布 y（像素）：键条的锚点 y。 */
+  readonly hitLineY: number
+  /** 每列键条：锚点 y 与竖直缩放的符号（−1 = 翻转）。 */
+  readonly keyStrips: ReadonlyArray<{ readonly y: number; readonly scaleSign: 1 | -1; readonly visible: boolean }>
+  /** 当前在场的小节线：画布 y。 */
+  readonly barLines: ReadonlyArray<{ readonly line: number; readonly stage: number; readonly y: number }>
+  readonly taps: ReadonlyArray<{ readonly index: number; readonly y: number; readonly scaleSign: 1 | -1; readonly tint: number }>
+  readonly holds: ReadonlyArray<{
+    readonly index: number
+    /** 头、尾的锚点 y（画布像素）与各自的竖直缩放符号、颜色。 */
+    readonly headY: number
+    readonly tailY: number
+    readonly headScaleSign: 1 | -1
+    readonly tailScaleSign: 1 | -1
+    readonly headTint: number
+    readonly tailTint: number
+    /** 长条身：顶边 y、高度（画布像素）、竖直缩放符号、颜色。 */
+    readonly bodyTopY: number
+    readonly bodyHeight: number
+    readonly bodyScaleSign: 1 | -1
+    readonly bodyTint: number
+    /** 按住高光：写在精灵上的不透明度（= 0.3 × 层 alpha）、颜色、可见性。 */
+    readonly highlight: {
+      readonly alpha: number
+      readonly layerAlpha: number
+      readonly tint: number
+      readonly visible: boolean
+      /** 当前这段按住的开始时刻与松手时刻（游玩时刻，毫秒）；没按过 / 仍按住时为 `null`。 */
+      readonly pressTime: number | null
+      readonly releaseTime: number | null
+    }
+  }>
+}
+
 export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 22h-2：所有音符（tap、hold）挂在这一层；HD / FI / CO 的遮罩只作用在它上面（官方遮罩只包每列的 HitObjectContainer，
@@ -542,7 +670,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   /** D208：每帧复用的集合（`.clear()`），不再每帧 `new Set`。 */
   private readonly stillTaps = new Set<number>()
   private readonly stillHolds = new Set<number>()
-  private readonly holdingColumns = new Set<number>()
+  /** 25e：每一列按下那一刻的游玩时间（`onRulesetInput` 写）；`null` = 抬起。键位区的按下态由它来，不再看长条是否按住。 */
+  private readonly pressedSinceMs: (number | null)[] = []
 
   /** 22h-2：可见性配置（HD / FI / CO / FL）；没有可见性类 mod 时是 `NO_VISIBILITY`，渲染行为与 22h-2 之前逐字一致。 */
   private readonly visibility: VisibilityConfig
@@ -570,8 +699,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private judgementTints: JudgementTints = WHITE_TINTS
   /** 上一次为它催过判定贴图解码的导入皮肤配置（同一份配置只催一次）。 */
   private judgementFramesFor: LegacyManiaSkinConfig | null = null
-  /** 判定字的滚动方向（见 `setJudgementDirection`）。 */
-  private judgementDirection: ScrollDirection = 'down'
+  /** 20b：三项 mania 设置的当前值（构造时从设置读一次，之后由下面的订阅更新；`dispose()` 取消订阅）。判定字的方向读 `scrollDirection`，不另存一份（D410）。 */
+  private scrollSpeed: number = getSetting(SETTINGS_SCHEMA.maniaScrollSpeed)
+  private scrollDirection: ScrollDirection = getSetting(SETTINGS_SCHEMA.maniaScrollDirection)
+  private timingColouring: boolean = getSetting(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring)
+  private readonly unsubscribeSettings: Array<() => void> = []
+  /** 最近一次写给定位器的时间跨度（毫秒），读数钩子读它。 */
+  private timeRangeMs = 0
   /** 件中心 y 的参数：每帧原地写它再交给 `judgementCentreY`（不分配；与 `judgementPick`、`judgementFrameInto` 的 out 同理）。 */
   private readonly judgementCentreArgs: { direction: ScrollDirection; family: JudgementFamily; hitLineY: number; scorePosition: number } = {
     direction: 'down',
@@ -609,6 +743,17 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       this.flField = null
       this.flDriver = null
     }
+    this.unsubscribeSettings.push(
+      subscribeSetting(SETTINGS_SCHEMA.maniaScrollSpeed, (value) => {
+        this.scrollSpeed = value
+      }),
+      subscribeSetting(SETTINGS_SCHEMA.maniaScrollDirection, (value) => {
+        this.scrollDirection = value
+      }),
+      subscribeSetting(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring, (value) => {
+        this.timingColouring = value
+      }),
+    )
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
     // 21e 1b-B2：失败掉落的测试钩子 `window.__owFailObjects()`，成对的卸载在 `dispose()` 里。
     this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
@@ -617,11 +762,15 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     if (typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaColumns?: () => readonly ManiaColumnReading[] }).__owManiaColumns = () => this.readColumns()
     }
+    // 20b：滚动速度、方向、时值染色与长条高光的测试钩子 `window.__owManiaScroll`，写法同上：构造时挂，`dispose()` 里删，每次调用现拼快照。
+    if (typeof window !== 'undefined') {
+      ;(window as unknown as { __owManiaScroll?: () => ManiaScrollReading }).__owManiaScroll = () => this.readScroll()
+    }
     // 20h 段 3：判定字的测试钩子 `window.__owManiaJudgements`，写法照 `__owManiaColumns`：构造时挂，`dispose()` 里删。每次调用现拼快照。
     if (typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaJudgements?: () => readonly ManiaJudgementReading[] }).__owManiaJudgements = () => this.readJudgements()
     }
-    this.layout = createLayout(initialWidth, initialHeight, 4, 1, null)
+    this.layout = createLayout(initialWidth, initialHeight, 4, 1, null, this.scrollDirection)
     // 36c 2b：`render()` 每帧用 `layoutCanvasSize` 重建布局，而它的字段初值是 960×540，只有 `resize()` 会更新。
     // 此前新建渲染器之后全靠调用方随后补一次 `resize()`：首局是 `ResizeObserver.observe()` 的首次回调碰巧补上，
     // 重开（`requestRestart`）重建渲染器时没有人补，于是按读码推断重开后的 mania 一直用 960×540 的布局
@@ -661,7 +810,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // `split` 与皮肤重算一次布局，所以这里给出的过渡布局哪怕暂时不准确也不会被用户观察到。
     const skinConfig = split ? resolveManiaSkinConfig(split.effectiveTotalColumns) : null
     this.currentSkinConfig = skinConfig
-    this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig)
+    this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig, this.scrollDirection)
   }
 
   private currentRulesetForLayout: ManiaRuleset | null = null
@@ -699,16 +848,21 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // transform 的写法，只是这里的 transform 还依赖谱面本身）。
     const skinConfig = resolveManiaSkinConfig(split.effectiveTotalColumns)
     this.currentSkinConfig = skinConfig
-    this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig)
+    this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig, this.scrollDirection)
 
     const beatmap = ruleset.beatmap
+    // 20b：时间跨度每帧按设置换算（官方 `DrawableManiaRuleset.updateTimeRange`，每帧 `Update()` 里算一次）：
+    // 速度来自设置，倍速取 ruleset 当前生效的速率（官方 `AggregateTempo × AggregateFrequency`），判定线位置取本帧布局的值。
+    const timeRange = actualTimeRangeMs({ speed: this.scrollSpeed, rate: ruleset.getGameplayRate(), hitPosition: this.layout.hitPositionLogical })
+    this.timeRangeMs = timeRange
     if (beatmap !== this.lastBeatmap || ruleset.constantSpeed !== this.lastConstantSpeed) {
       this.lastBeatmap = beatmap
       this.lastConstantSpeed = ruleset.constantSpeed
       // 22k：Constant Speed 选恒速算法（官方 `ManiaModConstantSpeed.cs:27-31`）；小节线的时刻与算法无关，位置经同一个定位器。
-      this.scrollPositioner = beatmap ? createScrollPositioner(beatmap, DEFAULT_TIME_RANGE_MS, { constant: ruleset.constantSpeed }) : null
+      this.scrollPositioner = beatmap ? createScrollPositioner(beatmap, timeRange, { constant: ruleset.constantSpeed }) : null
       this.barLines = beatmap ? generateBarLines(beatmap) : []
     }
+    this.scrollPositioner?.setTimeRange(timeRange)
 
     this.ensureKeyStrips(split.effectiveTotalColumns)
     this.lastPerStageColumns = split.perStageColumns
@@ -745,9 +899,12 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
     cover.state.step(target, trackTimeMs)
     const layout = this.layout
-    const fraction = coverCfg ? maniaCoverFilledFraction(cover.state.coverage) : maniaHdFilledFraction(cover.state.coverage, GAME_AREA_SIZE.height - layout.hitLineYLogical)
-    const topPx = layout.gameOffsetY + STAGE_TOP_MARGIN * layout.gameScale
-    cover.apply(direction, fraction, topPx, layout.scrollLengthLogical * layout.gameScale, this.layoutCanvasSize.width)
+    const fraction = coverCfg ? maniaCoverFilledFraction(cover.state.coverage) : maniaHdFilledFraction(cover.state.coverage, layout.hitPositionLogical)
+    // 20b：Up 时音符路径是 [判定线, 判定线 + 滚动长度]，贴判定线的一侧在上；摆放几何只认「贴下沿 / 贴上沿」，所以区域换成这一段、方向对调（along ↔ against）。
+    const up = layout.direction === 'up'
+    const topPx = layout.gameOffsetY + (up ? layout.hitLineYLogical : STAGE_TOP_MARGIN) * layout.gameScale
+    const placedDirection = up ? (direction === 'along' ? 'against' : 'along') : direction
+    cover.apply(placedDirection, fraction, topPx, layout.scrollLengthLogical * layout.gameScale, this.layoutCanvasSize.width)
   }
 
   /** 22h-2：FL 层每帧一次。带形：全宽、中心在画布垂直中心（`ManiaModFlashlight.cs:51`，覆盖层中心，**不是**判定线），总高 = size × `gameScale`（报告 §2.4）。 */
@@ -808,7 +965,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
             this.assignedBarLines.set(key, visual)
           }
           const box = this.layout.stages[stage]!
-          const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
+          const yLogical = scrollYLogical(this.layout, relative)
           const pos = toCanvas(this.layout, box.leftLogical + box.widthLogical / 2, yLogical)
           visual.sprite.position.set(pos.x, pos.y)
           visual.sprite.width = box.widthLogical * this.layout.gameScale
@@ -824,6 +981,15 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         this.releaseBarLine(visual)
       }
     }
+  }
+
+  /**
+   * 20b：`ModeRenderer.adjustScrollSpeed`（F3 降、F4 升）。官方 mania 覆写 `AdjustScrollSpeed` 为 `configScrollSpeed.Value += amount`（`DrawableManiaRuleset.cs:139`）：
+   * 写回设置（所以会持久化、提示条跟着出），夹取与落到 0.1 的精度走设置的 setter（`scrollSpeed.ts` 的 `adjustScrollSpeed`）；
+   * 没有 200 ms 的过渡（基类的 `TransformBindableTo` 被它整个换掉了），下一帧就是新值。
+   */
+  adjustScrollSpeed(amount: 1 | -1): void {
+    setSetting(SETTINGS_SCHEMA.maniaScrollSpeed, adjustedScrollSpeed(getSetting(SETTINGS_SCHEMA.maniaScrollSpeed), amount))
   }
 
   /** 21e 1b-B2：`ModeRenderer.setFailDrop`。第一次传非 null 时，失败那一刻在场的顶层物件（音符、长条、小节线）各记一条；之后才进场的，在它第一次被画出来那一帧记。
@@ -1104,8 +1270,12 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const layout = this.layout
     const top = layout.gameOffsetY + 0 * layout.gameScale
     const height = layout.gameOffsetY + GAME_AREA_SIZE.height * layout.gameScale - top
-    const lineBottomY = layout.gameOffsetY + layout.hitLineYLogical * layout.gameScale
-    const lineHeight = lineBottomY - top
+    // 列线画在判定线「前方」那一段（物件来的一侧）：Down 是画布上沿到判定线，Up 是判定线到画布下沿（`HitTargetInsetContainer.cs:41-43` 的内边距随方向换边）。
+    const hitY = layout.gameOffsetY + layout.hitLineYLogical * layout.gameScale
+    const lineUp = layout.direction === 'up'
+    const lineTopY = lineUp ? hitY : top
+    const lineBottomY = lineUp ? top + height : hitY
+    const lineHeight = lineBottomY - lineTopY
     const scale = layout.gameScale
     // 官方 `LegacyStageBackground.cs:101` 的 `Version >= 2.4`（`LegacySkinLayer.getConfig('Version')`，缺省 1.0 即没写 `[General] Version` 时）。整帧读一次。
     const legacyVersion = currentSkin.getConfig<number>('Version')
@@ -1158,6 +1328,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       s[PAINT.LINE_RGB] = packRgb(lineColour)
       s[PAINT.LINE_ALPHA] = lineAlpha
       s[PAINT.LINE_HEIGHT] = lineHeight
+      s[PAINT.LINE_TOP] = lineTopY
 
       const g = this.columnGraphicsAt(c)
       const base = c * PAINT_FIELDS
@@ -1173,8 +1344,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         g.clear()
         if (background) {
           g.rect(x, top, width, height).fill({ color: packRgb(background), alpha })
-          if (leftOn && leftW > 0) g.rect(x, top, leftW, lineHeight).fill({ color: packRgb(lineColour), alpha: lineAlpha })
-          if (rightOn && rightW > 0) g.rect(rightX, top, rightW, lineHeight).fill({ color: packRgb(lineColour), alpha: lineAlpha })
+          if (leftOn && leftW > 0) g.rect(x, lineTopY, leftW, lineHeight).fill({ color: packRgb(lineColour), alpha: lineAlpha })
+          if (rightOn && rightW > 0) g.rect(rightX, lineTopY, rightW, lineHeight).fill({ color: packRgb(lineColour), alpha: lineAlpha })
         }
       }
       // 可见性每帧都核：键位数缩减时超出部分被藏起来，之后键位数变回来而数值没变，不能留在隐藏状态。
@@ -1189,6 +1360,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       rec.background = background
       rec.backgroundAlpha = alpha
       rec.lineBottomY = lineBottomY
+      rec.lineTopY = lineTopY
       rec.left.visible = leftOn
       rec.left.x = x
       rec.left.width = leftW
@@ -1223,12 +1395,14 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         leftLine: lineReadingOf(r.left),
         rightLine: lineReadingOf(r.right),
         lineBottomY: r.lineBottomY,
+        lineTopY: r.lineTopY,
         note: this.columnNameOf(c, perStage, 'note'),
         holdHead: this.columnNameOf(c, perStage, 'head'),
         holdBody: this.columnNameOf(c, perStage, 'body'),
         holdTail: this.columnNameOf(c, perStage, 'tail'),
         keyUp: this.columnNameOf(c, perStage, 'key'),
         keyDown: this.columnNameOf(c, perStage, 'keyDown'),
+        keyPressed: r.keyPressed,
       })
     }
     return out
@@ -1246,7 +1420,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       const { box, local } = this.stageBoxFor(o.column, perStageColumns)
       const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
       const columnWidthLogical = box.columnWidthsLogical[local] ?? 0
-      const tint = beatmap ? divisorTint(closestBeatDivisor(beatmap.controlPoints.timingPointAt(this.objectTime(o)), this.objectTime(o))) : 0xffffff
+      const direction = this.layout.direction
 
       if (o.kind === 'tap') {
         if (!positioner) continue
@@ -1263,7 +1437,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           visual = this.acquireTap()
           this.assignedTaps.set(o.index, visual)
         }
-        const yLogical = this.layout.hitLineYLogical - relative * this.layout.scrollLengthLogical
+        const yLogical = scrollYLogical(this.layout, relative)
         const pos = toCanvas(this.layout, centreXLogical, yLogical)
         visual.sprite.position.set(pos.x, pos.y)
         const tapScale = this.paintColumnTexture(visual.sprite, o.column, perStageColumns, 'note')
@@ -1279,7 +1453,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           const noteHeightBasisLogical = this.layout.noteHeightScaleOverrideLogical ?? columnWidthLogical
           visual.sprite.height = noteHeightBasisLogical * this.layout.gameScale * (tapTexture.height / tapTexture.width)
         }
-        visual.sprite.tint = tint
+        // 20b：旧版贴图按官方方向翻转（`LegacyNotePiece.cs:68-78`），内置图整体镜像；单点的锚点在中心，只改缩放的符号。
+        visual.sprite.scale.y = Math.abs(visual.sprite.scale.y) * verticalSignFor('note', tapScale !== undefined, direction)
+        visual.sprite.tint = this.partTint(beatmap, 'tap', o)
         visual.sprite.alpha = o.judged ? Math.max(0, 1 - (trackTimeMs - o.time) / FADE_OUT_MS) : 1
         if (failing) this.applyFailDropSprite('note', `note:${o.index}`, visual.sprite, trackTimeMs)
       } else {
@@ -1302,8 +1478,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           visual = this.acquireHold()
           this.assignedHolds.set(o.index, visual)
         }
-        const headYLogical = this.layout.hitLineYLogical - Math.max(0, relativeHead) * this.layout.scrollLengthLogical
-        const tailYLogical = this.layout.hitLineYLogical - Math.max(0, relativeTail) * this.layout.scrollLengthLogical
+        const headYLogical = scrollYLogical(this.layout, Math.max(0, relativeHead))
+        const tailYLogical = scrollYLogical(this.layout, Math.max(0, relativeTail))
         const headPos = toCanvas(this.layout, centreXLogical, headYLogical)
         const tailPos = toCanvas(this.layout, centreXLogical, tailYLogical)
         const bodyHeight = Math.max(HOLD_MIN_HEIGHT, Math.abs(headPos.y - tailPos.y))
@@ -1319,6 +1495,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           const headHeightBasisLogical = this.layout.noteHeightScaleOverrideLogical ?? columnWidthLogical
           visual.head.height = headHeightBasisLogical * this.layout.gameScale * (headTexture.height / headTexture.width)
         }
+        // 头帽从头的位置往判定线那一侧的反方向伸（Down 往下、Up 往上），尾帽相反；贴图符号按路径取（旧版按官方，内置整体镜像）。
+        this.orientVertical(visual.head, verticalSignFor('note', headScale !== undefined, direction), direction === 'down')
         const tailScale = this.paintColumnTexture(visual.tail, o.column, perStageColumns, 'tail')
         const tailTexture = visual.tail.texture
         const tailWidth = tailScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.9 : columnWidthLogical * this.layout.gameScale
@@ -1330,17 +1508,23 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           const tailHeightBasisLogical = this.layout.noteHeightScaleOverrideLogical ?? columnWidthLogical
           visual.tail.height = tailHeightBasisLogical * this.layout.gameScale * (tailTexture.height / tailTexture.width)
         }
+        this.orientVertical(visual.tail, verticalSignFor('holdTail', tailScale !== undefined, direction), direction === 'up')
         visual.body.position.set(headPos.x, Math.min(headPos.y, tailPos.y))
         // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.8 折扣，`LegacyBodyPiece.cs:90-92` +
         // `DrawableHoldNote.cs:106-112`），默认皮肤保留既有的 ×0.8（本仓自己的默认几何设计）。
         const bodyScale = this.paintColumnTexture(visual.body, o.column, perStageColumns, 'body')
         visual.body.width = bodyScale === undefined ? columnWidthLogical * this.layout.gameScale * 0.8 : columnWidthLogical * this.layout.gameScale
         visual.body.height = bodyHeight
+        // 长条身总是从上端往下铺（`min(headY, tailY)` 起），翻转只改贴图朝向；锚点随符号换，免得翻转把它翻到上端外面。
+        this.orientVertical(visual.body, verticalSignFor('holdBody', bodyScale !== undefined, direction), true)
         const alpha = o.tailJudged ? Math.max(0, 1 - (trackTimeMs - o.tailTime) / FADE_OUT_MS) : o.isHolding ? 1 : 0.85
-        visual.head.tint = tint
-        visual.tail.tint = tint
-        visual.body.tint = tint
+        // 20b：时值染色只作用于头与尾，长条身不上色（`DrawableHoldNoteBody` 没有染色代码），尾按尾自己的时刻查色（`HoldNote.cs:37`、`:52`）。
+        const headTint = this.partTint(beatmap, 'holdHead', o)
+        visual.head.tint = headTint
+        visual.tail.tint = this.partTint(beatmap, 'holdTail', o)
+        visual.body.tint = 0xffffff
         visual.head.alpha = visual.body.alpha = visual.tail.alpha = alpha
+        this.updateHoldHighlight(visual, o.isHolding, trackTimeMs, headPos.x, Math.min(headPos.y, tailPos.y), visual.body.width, bodyHeight, headTint)
         if (failing) this.applyFailDropHold(`hold:${o.index}`, visual, trackTimeMs)
       }
     }
@@ -1361,30 +1545,100 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.renderKeyStrips(ruleset, perStageColumns)
   }
 
-  private objectTime(o: ManiaColumnObject): number {
-    return o.kind === 'tap' ? o.time : o.headTime
+  /**
+   * 长条按住高光（20b，Argon 形状，只在内置路径画；导入旧版皮肤的 lightingL 归 39k，D349）。
+   * 每帧读 `isHolding` 的沿：按下沿起一段新的循环（起点等到游玩时刻的下一个 160 ms 倍数，之后 OutSine 升到 1、InSine 降到 0.5，每段 80 ms），
+   * 松手沿起 80 ms 的线性淡出（`ArgonHoldNoteHittingLayer.cs:35-54`）。时刻是渲染这一帧的游玩时刻，与官方读 `Time.Current` 同一回事。
+   * 颜色取头的颜色（时值染色开时是它的节拍色，否则白）：官方取列的 accent，本仓内置路径还没有列色，20j 做 Argon 外观时换成列色。
+   * 游玩时刻回退（seek）时把状态清掉重来。
+   */
+  private updateHoldHighlight(visual: HoldVisual, holding: boolean, trackTimeMs: number, x: number, top: number, width: number, height: number, accent: number): void {
+    const hl = visual.hl
+    const sprite = visual.highlight
+    if (this.legacyColumnsActive()) {
+      sprite.visible = false
+      resetHoldHighlight(hl)
+      return
+    }
+    if (hl.pressTime !== null && trackTimeMs < hl.pressTime) resetHoldHighlight(hl)
+    if (holding) {
+      if (hl.pressTime === null || hl.releaseTime !== null) {
+        hl.pressAlpha = hl.alpha
+        hl.pressTime = trackTimeMs
+        hl.releaseTime = null
+      }
+    } else if (hl.pressTime !== null && hl.releaseTime === null) {
+      hl.releaseTime = trackTimeMs
+      hl.releaseAlpha = hl.alpha
+    }
+    const layerAlpha =
+      hl.pressTime === null
+        ? 0
+        : argonHoldHitAlpha({ playTime: trackTimeMs, pressTime: hl.pressTime, releaseTime: hl.releaseTime, pressAlpha: hl.pressAlpha, releaseAlpha: hl.releaseAlpha })
+    hl.alpha = layerAlpha
+    hl.tint = lightenedTint(accent)
+    sprite.tint = hl.tint
+    sprite.alpha = ARGON_HOLD_HIT_COLOUR_ALPHA * layerAlpha
+    sprite.visible = layerAlpha > 0
+    sprite.position.set(x, top)
+    sprite.width = width
+    sprite.height = height
+  }
+
+  /**
+   * 时值染色的颜色（`0xRRGGBB`，Pixi `tint`）：设置「时值染色」关（官方默认，`ManiaRulesetConfigManager.cs:26`）时恒白；
+   * 开时按这个部件的时刻在当前生效计时点下的节拍分数查色。`beatSnapTimeFor` 给出部件用哪个时刻（长条身为 `null`，不上色）。
+   */
+  private partTint(beatmap: Beatmap | null, part: NotePart, o: ManiaColumnObject): number {
+    if (!this.timingColouring || beatmap === null) return 0xffffff
+    const time = beatSnapTimeFor(part, o)
+    if (time === null) return 0xffffff
+    return divisorTint(closestBeatDivisor(beatmap.controlPoints.timingPointAt(time), time))
+  }
+
+  /** 竖直翻转与锚点：先定缩放的符号，再让精灵朝 `extendsDown` 的方向伸（锚点 0 = 顶边，1 = 底边；符号为负时画面绕锚点翻到另一侧，所以锚点跟着换）。 */
+  private orientVertical(sprite: Sprite, sign: 1 | -1, extendsDown: boolean): void {
+    sprite.scale.y = Math.abs(sprite.scale.y) * sign
+    sprite.anchor.y = extendsDown === sign > 0 ? 0 : 1
+  }
+
+  /**
+   * 25e：ruleset 的输入通知（`ModeRenderer.onRulesetInput`）。按下记下这一列按下的游玩时间，松开清掉；键位区的按下态由它来
+   * （官方每次按下键位区都换成按下态、松开复原：`LegacyKeyArea.cs:92-108`、`ArgonKeyArea.cs:184-230`）。点按音符、空按、长条按住一视同仁——
+   * 渲染器只看「这一列的动作按下了没有」。列号超出当前列数的通知忽略（ruleset 自己也在越界时早退不发，这里是第二道）。
+   */
+  onRulesetInput(event: RulesetInputEvent<number>): void {
+    const column = event.action
+    if (!Number.isInteger(column) || column < 0) return
+    this.pressedSinceMs[column] = event.type === 'press' ? event.timeMs : null
   }
 
   private renderKeyStrips(ruleset: ManiaRuleset, perStageColumns: number): void {
-    const holding = this.holdingColumns
-    holding.clear()
-    for (const o of ruleset.columnObjects) {
-      if (o.kind === 'hold' && o.isHolding) holding.add(o.column)
-    }
+    const trackTimeMs = this.lastTrackTimeMs
     for (let column = 0; column < ruleset.stageSplit.effectiveTotalColumns; column++) {
       const sprite = this.keyStrips[column]
       if (!sprite) continue
+      // 倒回到按下之前（seek 回去）：这次按下属于未来，丢弃（同 taiko 鼓面 `updateDrumFlash`）；那一帧由回放重新喂。
+      let since = this.pressedSinceMs[column] ?? null
+      if (since !== null && trackTimeMs < since) {
+        this.pressedSinceMs[column] = null
+        since = null
+      }
       const { box, local } = this.stageBoxFor(column, perStageColumns)
       const centreXLogical = box.leftLogical + columnScreenXWithMargins(local, box.columnWidthsLogical, box.columnMarginsLogical)
       const pos = toCanvas(this.layout, centreXLogical, this.layout.hitLineYLogical)
       sprite.position.set(pos.x, pos.y)
-      const pressed = holding.has(column)
+      const pressed = since !== null
+      const record = this.columnReadings[column]
+      if (record) record.keyPressed = pressed
       const keyScale = this.paintColumnTexture(sprite, column, perStageColumns, pressed ? 'keyDown' : 'key')
       const keyColumnWidthLogical = box.columnWidthsLogical[local] ?? 0
       // 39d 修复轮 3：导入皮肤时按整列宽画（无 0.9 折扣，`LegacyKeyArea.cs:55-56`），默认皮肤
       // 保留既有的 ×0.9（本仓自己的默认几何设计，非官方数字）。
       sprite.width = keyScale === undefined ? keyColumnWidthLogical * this.layout.gameScale * 0.9 : keyColumnWidthLogical * this.layout.gameScale
       sprite.height = keyScale === undefined ? KEY_STRIP_HEIGHT * this.layout.gameScale : (sprite.texture.height / keyScale) * this.layout.gameScale
+      // 20b：键条（判定线的载体）在 Up 时整体翻转、往判定线的上方伸（旧版键区 `LegacyKeyArea.cs:76-88`，内置图同样镜像）。
+      sprite.scale.y = Math.abs(sprite.scale.y) * (this.layout.direction === 'up' ? -1 : 1)
     }
   }
 
@@ -1419,18 +1673,25 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const head = new Sprite(getSkinTextureSync('mania-note-head'))
     const body = new Sprite(getSkinTextureSync('mania-note-body'))
     const tail = new Sprite(getSkinTextureSync('mania-note-tail'))
+    const highlight = new Sprite(Texture.WHITE)
     head.anchor.set(0.5, 0)
     tail.anchor.set(0.5, 1)
     body.anchor.set(0.5, 0)
-    container.addChild(body, head, tail)
+    highlight.anchor.set(0.5, 0)
+    highlight.blendMode = 'add'
+    highlight.visible = false
+    // 高光在长条身之上、头尾之下（官方 `ArgonHoldBodyPiece` 把 hittingLayer 放在身体里，头尾是另外的部件）。
+    container.addChild(body, highlight, head, tail)
     this.notesLayer.addChild(container)
-    return { container, head, body, tail }
+    return { container, head, body, tail, highlight, hl: { pressTime: null, pressAlpha: 0, releaseTime: null, releaseAlpha: 0, alpha: 0, tint: 0xffffff } }
   }
 
   private releaseHold(visual: HoldVisual): void {
     visual.container.visible = false
     visual.head.alpha = visual.body.alpha = visual.tail.alpha = 1
     visual.head.tint = visual.body.tint = visual.tail.tint = 0xffffff
+    visual.highlight.visible = false
+    resetHoldHighlight(visual.hl)
     resetFailDropTarget(visual.container)
     this.holdPool.push(visual)
   }
@@ -1473,6 +1734,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       v.head.destroy()
       v.body.destroy()
       v.tail.destroy()
+      v.highlight.destroy()
     }
 
     for (const v of this.assignedBarLines.values()) this.releaseBarLine(v)
@@ -1486,6 +1748,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.keyStrips.length = 0
 
     // 22h-2：钩子成对卸载；遮罩与 FL 先销毁；音符层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
+    for (const unsubscribe of this.unsubscribeSettings) unsubscribe()
+    this.unsubscribeSettings.length = 0
     this.removeVisibilityHook()
     this.removeFailDropHook()
     this.failPivots.clear()
@@ -1507,6 +1771,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.activeColumns = 0
     if (typeof window !== 'undefined') {
       delete (window as unknown as { __owManiaColumns?: unknown }).__owManiaColumns
+      delete (window as unknown as { __owManiaScroll?: unknown }).__owManiaScroll
       delete (window as unknown as { __owManiaJudgements?: unknown }).__owManiaJudgements
     }
   }
@@ -1539,11 +1804,6 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   /** 环与旧版 Miss 转角的随机源（裁定 9）。生产用 `Math.random`（官方是 FW 的全局 RNG，不可复现）；单测用固定序列。 */
   setJudgementRandomSource(next: () => number): void {
     this.judgementRandom = next
-  }
-
-  /** 判定字的滚动方向（默认 Down）。设置项的来源与接线是 20b B 段的事（渲染器的音符还没有 Up 的布局）；这里只给判定字一个口子，两个方向的单测都经它。 */
-  setJudgementDirection(direction: ScrollDirection): void {
-    this.judgementDirection = direction
   }
 
   /**
@@ -1741,7 +2001,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   /**
    * 按当前时刻定位与设值（每帧）。年龄不在 [0, 寿命) 的隐藏（`piece.visible`）。
    * 件：位置（`judgementCentreY` + 漂移）、scale、alpha、旋转；子件：scale；旧版帧图按 50 ms 换帧；环：角度 × 距离 × 飞出比例。
-   * 方向固定为 Down：设置项 Up 的来源与镜像接线是 20b B 段的事（`scrollDirection.ts` 已有纯函数，渲染器还没接）。
+   * 方向读设置「滚动方向」（Up 时判定线与件中心都镜像；Miss 的竖直漂移不随方向翻转，官方不翻）。
    */
   private placeJudgementVisual(v: JudgementVisual, trackTimeMs: number): void {
     const layout = this.layout
@@ -1755,12 +2015,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     judgementFrameInto(f, { result: v.result, family: v.family, ageMs, legacyMissRotationDeg: v.missRotationDeg })
     const box = layout.stages[v.stage] ?? layout.stages[0]!
     const xLogical = box.leftLogical + box.widthLogical / 2
-    // 判定线随方向取镜像（scrollDirection.ts 的 hitLineYFor，舞台上下沿同 createLayout 的边距）。
-    const direction = this.judgementDirection
+    // 判定线已随方向取过镜像（`createLayout`）；判定字与音符读同一个方向（设置「滚动方向」，D410）。
     const centreArgs = this.judgementCentreArgs
-    centreArgs.direction = direction
+    centreArgs.direction = layout.direction
     centreArgs.family = v.family
-    centreArgs.hitLineY = hitLineYFor(direction, layout.hitLineYLogical, JUDGEMENT_STAGE_BAND)
+    centreArgs.hitLineY = layout.hitLineYLogical
     centreArgs.scorePosition = this.currentSkinConfig?.scorePosition ?? 0
     const centreY = judgementCentreY(centreArgs)
     const pos = toCanvas(layout, xLogical, centreY + f.offsetY)
@@ -1787,6 +2046,49 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       ring.position.set(Math.cos(spec.angleRad) * distance * gs, Math.sin(spec.angleRad) * distance * gs)
       ring.alpha = f.ringAlpha
       ring.visible = true
+    }
+  }
+
+  /** 读数钩子 `window.__owManiaScroll` 的实现（调用时才分配）。 */
+  private readScroll(): ManiaScrollReading {
+    const layout = this.layout
+    const sign = (sprite: Sprite): 1 | -1 => (sprite.scale.y < 0 ? -1 : 1)
+    const hitLineY = layout.gameOffsetY + layout.hitLineYLogical * layout.gameScale
+    const keyStrips = this.keyStrips.map((sprite) => ({ y: sprite.position.y, scaleSign: sign(sprite), visible: sprite.visible }))
+    const barLines: Array<{ line: number; stage: number; y: number }> = []
+    for (const visual of this.assignedBarLines.values()) barLines.push({ line: visual.lineIndex, stage: visual.stageIndex, y: visual.sprite.position.y })
+    const all = this.lastRuleset ? this.lastRuleset.columnObjects : []
+    const taps: Array<ManiaScrollReading['taps'][number]> = []
+    for (const [index, v] of this.assignedTaps) taps.push({ index, y: v.sprite.position.y, scaleSign: sign(v.sprite), tint: v.sprite.tint })
+    const holds: Array<ManiaScrollReading['holds'][number]> = []
+    for (const [index, v] of this.assignedHolds) {
+      if (all[index]?.kind !== 'hold') continue
+      holds.push({
+        index,
+        headY: v.head.position.y,
+        tailY: v.tail.position.y,
+        headScaleSign: sign(v.head),
+        tailScaleSign: sign(v.tail),
+        headTint: v.head.tint,
+        tailTint: v.tail.tint,
+        bodyTopY: v.body.position.y,
+        bodyHeight: v.body.height,
+        bodyScaleSign: sign(v.body),
+        bodyTint: v.body.tint,
+        highlight: { alpha: v.highlight.alpha, layerAlpha: v.hl.alpha, tint: v.highlight.tint, visible: v.highlight.visible, pressTime: v.hl.pressTime, releaseTime: v.hl.releaseTime },
+      })
+    }
+    return {
+      speed: this.scrollSpeed,
+      direction: layout.direction,
+      timingColouring: this.timingColouring,
+      trackTimeMs: this.lastTrackTimeMs,
+      timeRangeMs: this.timeRangeMs,
+      hitLineY,
+      keyStrips,
+      barLines,
+      taps,
+      holds,
     }
   }
 

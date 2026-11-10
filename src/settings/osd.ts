@@ -26,6 +26,7 @@ import { getSetting, subscribeSetting } from './store.ts'
 import { resolveGlobalBindings, type GlobalCategory, type GlobalShortcutOverrides, type Slot } from './keybinds.ts'
 import { formatSlot } from './keybindEditorLogic.ts'
 import { MUSIC_TOAST_TEXT, MUSIC_TOAST_TITLE, type MusicAction, type MusicToast } from '../shell/musicHotkeys.ts'
+import { scrollSpeedLabel } from '../modes/mania/scrollSpeed.ts'
 
 /** 人类可读的展示名——只用于 toast 文案，不参与任何存储/逻辑判定，因此不违反
  *  「设置键一律经常量访问」（那条约束管的是访问设置*值*的字符串键，不是展示文案）。 */
@@ -38,6 +39,7 @@ const DISPLAY_NAMES: Partial<Record<SettingKey, string>> = {
   mouseButtonsEnabledInGameplay: '游玩中鼠标按键',
   hudVisibilityMode: 'HUD 可见性',
   gameplayLeaderboardEnabled: '游玩排行榜',
+  maniaScrollSpeed: '滚动速度',
   frameSync: '帧率上限',
 }
 
@@ -73,6 +75,8 @@ const FIXED_SHORTCUTS: Partial<Record<SettingKey, string>> = {
 }
 
 function formatValue(key: SettingKey, value: unknown): string {
+  // 20b：mania 滚动速度的提示条文字照官方 tracked 设置（`ManiaRulesetConfigManager.cs:44-53`）：「{ms}ms（速度 x.x）」。
+  if (key === SETTINGS_SCHEMA.maniaScrollSpeed.key && typeof value === 'number') return scrollSpeedLabel(value)
   if (typeof value === 'boolean') return value ? '开' : '关'
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : (value * 100).toFixed(0) + '%'
   const enumLabels = ENUM_VALUE_LABELS[key]

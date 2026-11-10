@@ -315,17 +315,20 @@ test('osu 滑条球/反向箭头：非标准尺寸贴图各自按自身显示尺
     Math.abs(p[0] - expectedArrowRgb[0]) < 10 && Math.abs(p[1] - expectedArrowRgb[1]) < 10 && Math.abs(p[2] - expectedArrowRgb[2]) < 10 && p[3] > 200
 
   const y = Math.round(clientY)
+  // 17b：没人打的滑条在球经过的地方会出 tick miss 圆点（判定层在物件层之上，导入皮肤下也出），圆心行会被圆点截断游程；
+  // 球是实心方块，取圆心行下方 0.3 倍直径的一行量宽度，不碰圆点。箭头那一行不变。
+  const ballY = Math.round(clientY + expectedBallDiameter * 0.3)
   const ballMargin = Math.max(40, expectedBallDiameter)
   const ballXStart = Math.max(0, Math.round(ballClientX - ballMargin))
   const ballXEnd = Math.min(decoded.width - 1, Math.round(ballClientX + ballMargin))
-  const ballRun = scanHorizontalRun(decoded, y, ballXStart, ballXEnd, isBallColour)
+  const ballRun = scanHorizontalRun(decoded, ballY, ballXStart, ballXEnd, isBallColour)
 
   const arrowMargin = Math.max(40, expectedArrowDiameter)
   const arrowXStart = Math.max(0, Math.round(arrowClientX - arrowMargin))
   const arrowXEnd = Math.min(decoded.width - 1, Math.round(arrowClientX + arrowMargin))
   const arrowRun = scanHorizontalRun(decoded, y, arrowXStart, arrowXEnd, isArrowColour)
 
-  expect(ballRun, `y=${y} 滑条球位置 (${ballXStart}-${ballXEnd}) 应扫到球色 ${expectedBallRgb}（贴图原色 ${BALL_RGB} × 连击色 tint）的连续游程，实际没扫到`).not.toBeNull()
+  expect(ballRun, `y=${ballY} 滑条球位置 (${ballXStart}-${ballXEnd}) 应扫到球色 ${expectedBallRgb}（贴图原色 ${BALL_RGB} × 连击色 tint）的连续游程，实际没扫到`).not.toBeNull()
   expect(arrowRun, `y=${y} 反向箭头位置 (${arrowXStart}-${arrowXEnd}) 应扫到箭头色 ${expectedArrowRgb}（贴图原色 ${ARROW_RGB} × 连击色 tint）的连续游程，实际没扫到`).not.toBeNull()
 
   const actualBallDiameter = ballRun!.end - ballRun!.start + 1
@@ -915,7 +918,9 @@ test('osu 滑条球：只提供 sliderb（无 sliderb0）时仍正确回落渲�
   const isSliderbColour = (p: [number, number, number, number]) =>
     Math.abs(p[0] - SLIDERB_RGB[0]) < 10 && Math.abs(p[1] - SLIDERB_RGB[1]) < 10 && Math.abs(p[2] - SLIDERB_RGB[2]) < 10 && p[3] > 200
 
-  const y = Math.round(clientY)
+  // 17b：没人打的滑条在球经过的地方会出 tick miss 圆点（判定层在物件层之上，导入皮肤下也出），圆心行会被圆点截断游程；
+  // 球是实心方块，取圆心行下方 0.3 倍直径的一行量宽度，不碰圆点。
+  const y = Math.round(clientY + expectedDiameter * 0.3)
   const margin = Math.max(50, expectedDiameter)
   const xStart = Math.max(0, Math.round(clientX - margin))
   const xEnd = Math.min(decoded.width - 1, Math.round(clientX + margin))
