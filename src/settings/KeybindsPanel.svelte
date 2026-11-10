@@ -33,6 +33,15 @@
   import { SETTINGS_SCHEMA } from './schema.ts'
   // 32c（D254 前半）：改键行显示动作的中文描述，不显示内部 id；描述与出处见 `actionDescriptions.ts`。
   import { actionDescription } from './actionDescriptions.ts'
+  // 32d 2b（D304）：本面板现在住在改键子面板里（`SettingsScreen.svelte`）。子面板顶部的搜索框把查询词传进来，按动作名与键位文字过滤行
+  // （官方 `KeyBindingRow.cs:76` 的 FilterTerms，规则见 `keybindSubPanel.ts`）。过滤只作用于当前标签页与规则集下的行。
+  import { keyBindingRowMatches, keyBindingRowTerms } from './keybindSubPanel.ts'
+
+  interface Props {
+    /** 子面板搜索框里的词；空串全部显示。 */
+    query?: string
+  }
+  let { query = '' }: Props = $props()
 
   type Tab = 'ruleset' | 'global'
 
@@ -65,6 +74,9 @@
 
   let actionIds = $derived(tab === 'ruleset' ? rulesetActionIds : globalActionIds)
   let bindings = $derived(tab === 'ruleset' ? rulesetBindings : globalBindings)
+  let visibleActionIds = $derived(
+    actionIds.filter((id) => keyBindingRowMatches(query, keyBindingRowTerms(actionDescription(id), bindings.get(id) ?? []))),
+  )
 
   let errorMessage = $state<string | null>(null)
   let capturing = $state<{ actionId: string; slotIndex: number } | null>(null)
@@ -314,8 +326,12 @@
     <div class="error" data-testid="keybinds-error">{errorMessage}</div>
   {/if}
 
+  {#if visibleActionIds.length === 0}
+    <p class="empty" data-testid="settings-keybinds-subpanel-empty">没有匹配的键位</p>
+  {/if}
+
   <ul class="action-list">
-    {#each actionIds as actionId (actionId)}
+    {#each visibleActionIds as actionId (actionId)}
       <li class="action-row" data-testid="keybinds-action-row" data-action={actionId}>
         <span class="action-name">{actionDescription(actionId)}</span>
         <div class="slots">
@@ -373,9 +389,12 @@
 </div>
 
 <style>
+  /* 32d 2b：住进子面板之后，面板填满子面板的内容区（标签页与下拉固定在上面），行列表自己滚动。 */
   .keybinds-panel {
     display: flex;
     flex-direction: column;
+    flex: 1;
+    min-height: 0;
     gap: 0.75rem;
     color: var(--text-primary, #fff);
     font-family: var(--font-family-base, sans-serif);
@@ -423,8 +442,14 @@
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
-    max-height: 60vh;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
+  }
+
+  .empty {
+    margin: 0;
+    color: var(--text-muted, #999);
   }
 
   /* 32c 第二阶段 2b（视觉循环第 1 轮）：录入态多出「取消 / 清除」，整行放不下，原来会把「左键」「恢复默认」挤成竖排。

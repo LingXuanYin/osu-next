@@ -1,4 +1,5 @@
-// 32c 第一阶段：设置搜索（故事 315）。期望值全部由夹具（`SETTINGS_SECTIONS` / `SETTINGS_ITEMS`）算出，不手抄结果；
+// 32c 第一阶段：设置搜索（故事 315）。32d 2a：分区与小节照官方重排，小节也参与过滤（裁定 2，D345）。
+// 期望值由夹具（`SETTINGS_SECTIONS` / `SETTINGS_SUBSECTIONS` / `SETTINGS_ITEMS`）算出；少数地方写字面量（见各测试）。
 // 规则出处见 `settingsSearch.ts` 文件头（framework `SearchContainer.cs` 逐行）。
 
 import { test } from 'node:test'
@@ -6,25 +7,98 @@ import assert from 'node:assert/strict'
 import {
   SETTINGS_ITEMS,
   SETTINGS_SECTIONS,
+  SETTINGS_SUBSECTIONS,
+  matchesFilterTerms,
   searchSettings,
   settingsItemLabel,
+  settingsSubsectionTitle,
   splitSearchTerms,
   type SettingsItemDef,
+  type SettingsSectionDef,
   type SettingsSectionId,
+  type SettingsSubsectionDef,
+  type SettingsSubsectionId,
 } from './settingsSearch.ts'
 
-const itemIds = (visible: Readonly<Record<string, boolean>>): string[] =>
-  SETTINGS_ITEMS.filter((it) => visible[it.id]).map((it) => it.id)
+const itemIds = (visible: Readonly<Record<string, boolean>>): string[] => SETTINGS_ITEMS.filter((it) => visible[it.id]).map((it) => it.id)
 const sectionIds = (visible: Readonly<Record<SettingsSectionId, boolean>>): SettingsSectionId[] =>
   SETTINGS_SECTIONS.filter((s) => visible[s.id]).map((s) => s.id)
+const subsectionIds = (visible: Readonly<Record<SettingsSubsectionId, boolean>>): SettingsSubsectionId[] =>
+  SETTINGS_SUBSECTIONS.filter((s) => visible[s.id]).map((s) => s.id)
 
-/** 与实现独立的参照：分区标题吃掉的词不再要求条目命中；其余词必须全部被条目的可见文字或关键词命中。 */
-function referenceItemVisible(item: SettingsItemDef, terms: readonly string[]): boolean {
-  const section = SETTINGS_SECTIONS.find((s) => s.id === item.section)!
-  const lower = (s: string): string => s.toLowerCase()
-  const rest = terms.filter((t) => !lower(section.title).includes(lower(t)))
-  return rest.every((t) => [item.label, ...item.keywords].some((s) => lower(s).includes(lower(t))))
+const lower = (s: string): string => s.toLowerCase()
+/** 一组文字里是否有一条包含这个词（大小写不敏感的子串，与 `SearchContainer.cs:183` 的规则相同）。 */
+const hasTerm = (layer: readonly string[], term: string): boolean => layer.some((s) => lower(s).includes(lower(term)))
+
+const sectionOfSubsection = (sub: SettingsSubsectionDef): SettingsSectionDef => SETTINGS_SECTIONS.find((s) => s.id === sub.section)!
+const subsectionOfItem = (item: SettingsItemDef): SettingsSubsectionDef | undefined => SETTINGS_SUBSECTIONS.find((s) => s.id === item.subsection)
+/** 条目所在的分区：挂在小节下的取小节的分区；直接挂在分区下的（官方 `SkinSection` 的控件）取它自己的 `section`。 */
+const sectionOfItem = (item: SettingsItemDef): SettingsSectionDef => {
+  const sub = subsectionOfItem(item)
+  return sub ? sectionOfSubsection(sub) : SETTINGS_SECTIONS.find((s) => s.id === item.section)!
 }
+
+/**
+ * 与实现独立的参照：官方逐层吃词，吃掉的词不再往下传，所以等价于「每个词都要被它所在链上的某一层命中」。
+ * 实现走的是递归；这里走的是逐词判断，两条路径写法不同。
+ */
+function referenceItemVisible(item: SettingsItemDef, terms: readonly string[]): boolean {
+  const sub = subsectionOfItem(item)
+  const sec = sectionOfItem(item)
+  const layers = [[sec.title, ...sec.keywords], ...(sub ? [[sub.title, ...sub.keywords]] : []), [item.label, ...item.keywords]]
+  return terms.every((t) => layers.some((layer) => hasTerm(layer, t)))
+}
+function referenceSubsectionVisible(sub: SettingsSubsectionDef, terms: readonly string[]): boolean {
+  const sec = sectionOfSubsection(sub)
+  const coveredBySectionAndSub = terms.every((t) => hasTerm([sec.title, ...sec.keywords], t) || hasTerm([sub.title, ...sub.keywords], t))
+  return coveredBySectionAndSub || SETTINGS_ITEMS.some((it) => it.subsection === sub.id && referenceItemVisible(it, terms))
+}
+function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string[]): boolean {
+  const coveredBySection = terms.every((t) => hasTerm([sec.title, ...sec.keywords], t))
+  return (
+    coveredBySection ||
+    SETTINGS_SUBSECTIONS.some((sub) => sub.section === sec.id && referenceSubsectionVisible(sub, terms)) ||
+    SETTINGS_ITEMS.some((it) => it.section === sec.id && referenceItemVisible(it, terms))
+  )
+}
+
+test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background/Input 无条目，不建）', () => {
+  assert.deepEqual(
+    SETTINGS_SECTIONS.map((s) => s.id),
+    ['skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
+  )
+  assert.deepEqual(
+    SETTINGS_SUBSECTIONS.map((s) => s.id),
+    [
+      'input-binding',
+      'input-mouse',
+      'interface-main-menu',
+      'interface-song-select',
+      'gameplay-audio',
+      'gameplay-beatmap',
+      'gameplay-hud',
+      'gameplay-mods',
+      'ruleset-taiko',
+      'audio-volume',
+      'graphics-renderer',
+    ],
+  )
+})
+
+test('结构不变量：每个条目恰好挂在一个存在的小节或分区下，每个小节的分区存在，每个条目 id 唯一，每个分区至少有一个小节或条目', () => {
+  const ids = new Set(SETTINGS_ITEMS.map((it) => it.id))
+  assert.equal(ids.size, SETTINGS_ITEMS.length, '条目 id 不能重复')
+  for (const it of SETTINGS_ITEMS) {
+    assert.equal(Number(it.subsection !== undefined) + Number(it.section !== undefined), 1, `${it.id} 只能挂在小节或分区其中之一`)
+    if (it.subsection !== undefined) assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.id === it.subsection), it.id)
+    if (it.section !== undefined) assert.ok(SETTINGS_SECTIONS.some((s) => s.id === it.section), it.id)
+  }
+  for (const sub of SETTINGS_SUBSECTIONS) assert.ok(SETTINGS_SECTIONS.some((s) => s.id === sub.section), sub.id)
+  for (const sec of SETTINGS_SECTIONS) {
+    assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id) || SETTINGS_ITEMS.some((it) => it.section === sec.id), sec.id)
+  }
+  assert.equal(SETTINGS_ITEMS.length, 23, '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2')
+})
 
 test('splitSearchTerms 只按空格切，丢掉空串（SearchContainer.cs:123）', () => {
   assert.deepEqual(splitSearchTerms('  音量   主 '), ['音量', '主'])
@@ -32,68 +106,103 @@ test('splitSearchTerms 只按空格切，丢掉空串（SearchContainer.cs:123�
   assert.deepEqual(splitSearchTerms('   '), [])
 })
 
-test('没有搜索词：全部分区与条目可见，不是搜索态，也没有空状态', () => {
+test('没有搜索词：全部分区、小节与条目可见，不是搜索态，也没有空状态', () => {
   const r = searchSettings('')
   assert.equal(r.active, false)
   assert.equal(r.anyVisible, true)
   assert.deepEqual(sectionIds(r.sectionVisible), SETTINGS_SECTIONS.map((s) => s.id))
+  assert.deepEqual(subsectionIds(r.subsectionVisible), SETTINGS_SUBSECTIONS.map((s) => s.id))
   assert.deepEqual(itemIds(r.itemVisible), SETTINGS_ITEMS.map((it) => it.id))
 })
 
-test('只在某个非首分区出现的关键词：只剩那一项，所在分区是唯一可见的分区', () => {
-  // 夹具推导：在非首分区的某个条目里出现、且不出现在任何其它条目的文字或关键词、也不出现在任何分区标题里的词。
+test('只属于某个非首分区条目的关键词：只剩那一项，它的小节与分区是唯一可见的', () => {
+  // 夹具推导：在某个条目的文字或关键词里出现、且只有这一个条目含有它、也不出现在任何分区或小节的标题与关键词里的词。
   const firstSection = SETTINGS_SECTIONS[0]!.id
-  const candidate = SETTINGS_ITEMS.filter((it) => it.section !== firstSection).flatMap((it) =>
-    it.keywords.map((kw) => ({ kw, item: it })),
-  ).find(({ kw, item }) => {
-    const needle = kw.toLowerCase()
-    const hits = SETTINGS_ITEMS.filter((other) => [other.label, ...other.keywords].some((s) => s.toLowerCase().includes(needle)))
-    const titleHits = SETTINGS_SECTIONS.some((s) => s.title.toLowerCase().includes(needle))
-    return hits.length === 1 && hits[0]!.id === item.id && !titleHits
-  })
+  const headerTerms = [...SETTINGS_SECTIONS, ...SETTINGS_SUBSECTIONS].flatMap((h) => [h.title, ...h.keywords])
+  const candidate = SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id !== firstSection)
+    .flatMap((it) => it.keywords.map((kw) => ({ kw, item: it })))
+    .find(({ kw, item }) => {
+      const hits = SETTINGS_ITEMS.filter((other) => hasTerm([other.label, ...other.keywords], kw))
+      return hits.length === 1 && hits[0]!.id === item.id && !hasTerm(headerTerms, kw)
+    })
   assert.ok(candidate, '夹具里应当存在一个只属于某个非首分区条目的关键词')
 
   const r = searchSettings(candidate.kw)
   assert.deepEqual(itemIds(r.itemVisible), [candidate.item.id])
-  assert.deepEqual(sectionIds(r.sectionVisible), [candidate.item.section])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), [subsectionOfItem(candidate.item)!.id])
+  assert.deepEqual(sectionIds(r.sectionVisible), [sectionOfItem(candidate.item).id])
   assert.equal(r.anyVisible, true)
 })
 
-test('大小写不敏感（SearchContainer.cs:183）：大写与小写的结果逐项相同', () => {
-  const lower = searchSettings('hitsound')
-  const upper = searchSettings('HITSOUND')
-  assert.deepEqual(upper, lower)
-  assert.deepEqual(itemIds(lower.itemVisible), ['beatmap-hitsounds'])
+test('大小写不敏感（SearchContainer.cs:183）：大写与小写的结果逐项相同；hitsound 命中两个条目（字面量）', () => {
+  const lowerR = searchSettings('hitsound')
+  const upperR = searchSettings('HITSOUND')
+  assert.deepEqual(upperR, lowerR)
+  // 新条目「声像强度」的关键词里有 hitsound（来自官方 Caption「Hitsound stereo separation」）。
+  assert.deepEqual(itemIds(lowerR.itemVisible), ['hitsound-positional-level', 'beatmap-hitsounds'])
+  assert.deepEqual(sectionIds(lowerR.sectionVisible), ['gameplay'])
 })
 
-test('多词：分区标题可以吃掉一个词，另一个词由条目命中', () => {
-  // 「音量」命中分区标题，剩下的「主」只有「主音量」含有。
+test('多词：分区或小节标题可以吃掉一个词，另一个词由条目命中（字面量）', () => {
+  // 「音量」命中「音量」小节，剩下的「主」只有「主音量」含有。
   const r = searchSettings('音量 主')
   assert.deepEqual(itemIds(r.itemVisible), ['volume-master'])
-  assert.deepEqual(sectionIds(r.sectionVisible), ['volume'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['audio-volume'])
+  assert.deepEqual(sectionIds(r.sectionVisible), ['audio'])
 })
 
-test('多词：词不能分摊到两个不同的条目上（一条条目要全部命中剩余的词）', () => {
-  // 「音量」只能由「音量」分区吃掉；「按键」在该分区没有任何条目含有，于是整体没有结果。
+test('多词：词不能分摊到两个不同的条目上（一条条目要全部命中剩余的词，字面量）', () => {
+  // 「音量」只能由音量相关的条目吃掉；「按键」在它们之中没有任何一条含有，于是整体没有结果。
   const r = searchSettings('音量 按键')
   assert.deepEqual(itemIds(r.itemVisible), [])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), [])
   assert.deepEqual(sectionIds(r.sectionVisible), [])
   assert.equal(r.active, true)
   assert.equal(r.anyVisible, false)
 })
 
-test('分区标题命中全部词：该分区所有条目都留着（SearchContainer.cs:147）', () => {
-  const r = searchSettings('皮肤')
-  assert.deepEqual(sectionIds(r.sectionVisible), ['skin'])
+test('分区标题命中全部词：该分区所有条目都留着（SearchContainer.cs:147，「输入」）', () => {
+  const r = searchSettings('输入')
+  assert.deepEqual(sectionIds(r.sectionVisible), ['input'])
   assert.deepEqual(
     itemIds(r.itemVisible),
-    SETTINGS_ITEMS.filter((it) => it.section === 'skin').map((it) => it.id),
+    SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id === 'input').map((it) => it.id),
   )
 })
 
-test('空分区整块隐藏：没有任何条目命中时，分区不可见', () => {
+test('小节标题命中全部词：该小节所有条目都留着，同分区的其它小节隐藏（字面量）', () => {
+  const r = searchSettings('鼠标')
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['input-mouse'])
+  assert.deepEqual(sectionIds(r.sectionVisible), ['input'])
+  assert.deepEqual(itemIds(r.itemVisible), ['scroll-locks-volume', 'mouse-buttons'])
+})
+
+test('标题同时命中的两层：「音频」既是分区名（音频）也是游玩里的小节名，两处都要留着（字面量）', () => {
+  const r = searchSettings('音频')
+  assert.deepEqual(sectionIds(r.sectionVisible), ['gameplay', 'audio'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-audio', 'audio-volume'])
+  assert.deepEqual(itemIds(r.itemVisible), ['hitsound-positional-level', 'always-first-combo-break', 'volume-master', 'volume-inactive', 'volume-effect', 'volume-music'])
+})
+
+test('分区 / 小节标题与条目关键词同时命中（「皮肤」）：皮肤分区的条目与谱面皮肤条目都留着；皮肤分区没有小节（字面量）', () => {
+  const r = searchSettings('皮肤')
+  assert.deepEqual(sectionIds(r.sectionVisible), ['skin', 'gameplay'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-beatmap'])
+  assert.deepEqual(itemIds(r.itemVisible), ['skin-import', 'beatmap-skins'])
+})
+
+test('空小节整块隐藏：没有任何条目命中时，小节与分区都不可见（「声像」只剩声像强度所在的小节）', () => {
+  const r = searchSettings('声像')
+  assert.deepEqual(itemIds(r.itemVisible), ['hitsound-positional-level'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-audio'])
+  assert.deepEqual(sectionIds(r.sectionVisible), ['gameplay'])
+  for (const sub of SETTINGS_SUBSECTIONS.filter((x) => x.id !== 'gameplay-audio')) assert.equal(r.subsectionVisible[sub.id], false, sub.id)
+})
+
+test('空分区整块隐藏：「osk」只命中皮肤分区里的导入项（它直接挂在分区下，没有小节）', () => {
   const r = searchSettings('osk')
   assert.deepEqual(sectionIds(r.sectionVisible), ['skin'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), [])
   assert.deepEqual(itemIds(r.itemVisible), ['skin-import'])
   for (const s of SETTINGS_SECTIONS.filter((x) => x.id !== 'skin')) assert.equal(r.sectionVisible[s.id], false, s.id)
 })
@@ -103,10 +212,24 @@ test('没有匹配：有搜索词、没有任何分区可见，触发空状态',
   assert.equal(r.active, true)
   assert.equal(r.anyVisible, false)
   assert.deepEqual(sectionIds(r.sectionVisible), [])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), [])
   assert.deepEqual(itemIds(r.itemVisible), [])
 })
 
-test('与参照实现逐项一致：夹具里每个条目的文字片段、关键词、以及两两组合', () => {
+test('帧率：「帧率上限」只命中新条目（字面量）；「帧率」与「fps」还会命中 FPS 表（官方 FilterTerms 含标签，见文件头）', () => {
+  assert.deepEqual(itemIds(searchSettings('帧率上限').itemVisible), ['frame-limit'])
+  assert.deepEqual(itemIds(searchSettings('帧率').itemVisible), ['frame-limit', 'fps-meter'])
+  assert.deepEqual(itemIds(searchSettings('fps').itemVisible), ['frame-limit', 'fps-meter'])
+})
+
+test('新条目可以被搜到（字面量）：声像、首次断连、连击色归一化、首个物件增强可见', () => {
+  assert.deepEqual(itemIds(searchSettings('声像').itemVisible), ['hitsound-positional-level'])
+  assert.deepEqual(itemIds(searchSettings('首次断连').itemVisible), ['always-first-combo-break'])
+  assert.deepEqual(itemIds(searchSettings('归一化').itemVisible), ['combo-colour-normalisation'])
+  assert.deepEqual(itemIds(searchSettings('首个物件').itemVisible), ['first-object-visibility'])
+})
+
+test('与参照实现逐项一致：条目、小节、分区；夹具里每个条目的文字片段、关键词、以及两两组合', () => {
   const probes: string[] = []
   for (const it of SETTINGS_ITEMS) {
     for (const s of [it.label, ...it.keywords]) {
@@ -121,18 +244,76 @@ test('与参照实现逐项一致：夹具里每个条目的文字片段、关�
     for (const it of SETTINGS_ITEMS) {
       assert.equal(r.itemVisible[it.id], referenceItemVisible(it, terms), `query=${JSON.stringify(q)} item=${it.id}`)
     }
+    for (const sub of SETTINGS_SUBSECTIONS) {
+      assert.equal(r.subsectionVisible[sub.id], referenceSubsectionVisible(sub, terms), `query=${JSON.stringify(q)} subsection=${sub.id}`)
+    }
+    for (const sec of SETTINGS_SECTIONS) {
+      assert.equal(r.sectionVisible[sec.id], referenceSectionVisible(sec, terms), `query=${JSON.stringify(q)} section=${sec.id}`)
+    }
   }
 })
 
-test('settingsItemLabel：标记里取的文字就是索引里的可见文字', () => {
-  for (const it of SETTINGS_ITEMS) assert.equal(settingsItemLabel(it.id), it.label)
-  assert.throws(() => settingsItemLabel('no-such-item'))
+test('matchesFilterTerms：与条目的判定是同一条规则（字面量）', () => {
+  assert.equal(matchesFilterTerms('改键', ['改键', 'X']), true)
+  assert.equal(matchesFilterTerms('KEY', ['key']), true, '大小写不敏感')
+  assert.equal(matchesFilterTerms('改键 X', ['改键']), false, '两个词必须都被这一组命中')
+  assert.equal(matchesFilterTerms('改键 X', ['改键', 'X']), true)
+  assert.equal(matchesFilterTerms('', ['改键']), true, '没有搜索词时全部通过')
+  assert.equal(matchesFilterTerms('   ', ['改键']), true)
 })
 
-test('18b：taiko 命中动画两行在「游玩体验」分区里，按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
+test('settingsItemLabel：标记里取的文字就是索引里的可见文字；settingsSubsectionTitle 同理', () => {
+  for (const it of SETTINGS_ITEMS) assert.equal(settingsItemLabel(it.id), it.label)
+  assert.throws(() => settingsItemLabel('no-such-item'))
+  assert.equal(settingsSubsectionTitle('input-mouse'), '鼠标')
+  assert.throws(() => settingsSubsectionTitle('no-such-subsection' as SettingsSubsectionId))
+})
+
+test('皮肤分区没有小节（官方 SkinSection.cs 的控件直接放在分区下，32d 2a 审查裁定 1）：导入项直接挂在分区上', () => {
+  assert.equal(SETTINGS_SUBSECTIONS.filter((s) => s.section === 'skin').length, 0)
+  const skinImport = SETTINGS_ITEMS.find((it) => it.id === 'skin-import')!
+  assert.equal(skinImport.section, 'skin')
+  assert.equal(skinImport.subsection, undefined)
+  // 分区标题吃掉全部词时，直接挂在它下面的条目全部可见（SearchContainer.cs:147）。
+  assert.equal(searchSettings('皮肤').itemVisible['skin-import'], true)
+  // 分区标题没吃掉的词，由条目自己吃：「皮肤 导入」两个词，分区吃「皮肤」，条目的关键词吃「导入」。
+  assert.equal(searchSettings('皮肤 导入').itemVisible['skin-import'], true)
+  assert.equal(searchSettings('皮肤 声像').itemVisible['skin-import'], false)
+})
+
+test('改键入口：主面板里是一个「配置」按钮条目，不是一行行键位（官方 BindingSettings.cs:18-28、:16 的 FilterTerms）', () => {
+  assert.equal(settingsItemLabel('keybinds-configure'), '配置')
+  const ids = SETTINGS_ITEMS.map((it) => it.id)
+  assert.equal(ids.includes('keybinds-panel'), false, '旧的「改键面板」条目已改名为「配置」按钮')
+  // 官方子面板的搜索词（keybindings、controls、keyboard、keys、buttons）与中文别名都能找到它。
+  for (const q of ['配置', '键位', '改键', '快捷键', 'keyboard', 'configure']) {
+    assert.equal(searchSettings(q).itemVisible['keybinds-configure'], true, q)
+  }
+  assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'keybinds-configure')?.subsection, 'input-binding')
+})
+
+test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 排在主菜单之后）：「背景模糊」开关挂在界面分区的选歌小节下（43q 交 32d 接线）', () => {
+  const subs = SETTINGS_SUBSECTIONS.filter((s) => s.section === 'interface').map((s) => s.id)
+  assert.deepEqual(subs, ['interface-main-menu', 'interface-song-select'])
+  assert.equal(settingsSubsectionTitle('interface-song-select'), '选歌')
+  assert.equal(settingsItemLabel('song-select-background-blur'), '背景模糊')
+  assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'song-select-background-blur')?.subsection, 'interface-song-select')
+  for (const q of ['选歌', '背景模糊', 'blur', 'song select', '模糊']) {
+    const r = searchSettings(q)
+    assert.equal(r.itemVisible['song-select-background-blur'], true, q)
+    assert.equal(r.subsectionVisible['interface-song-select'], true, q)
+  }
+  assert.equal(searchSettings('blur').itemVisible['menu-tips'], false)
+  assert.equal(searchSettings('blur').subsectionVisible['interface-main-menu'], false)
+})
+
+test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
+  // 原值 → 新值：18b 写这条时设置页还是旧布局，两行挂在「游玩体验」分区（`gameplay`）；32d 2b 并入后分区与小节照官方重排，
+  // 官方把它们放在规则集分区的 osu!taiko 小节（`RulesetSection.cs:29-32`、`TaikoSettingsSubsection.cs:17`），所以改成 `ruleset`。
   const both = searchSettings('taiko')
   assert.deepEqual(itemIds(both.itemVisible), ['taiko-hit-animations', 'taiko-rate-adjusted-hit-animation'])
-  assert.deepEqual(sectionIds(both.sectionVisible), ['gameplay'])
+  assert.deepEqual(sectionIds(both.sectionVisible), ['ruleset'])
+  assert.deepEqual(subsectionIds(both.subsectionVisible), ['ruleset-taiko'])
   const rate = searchSettings('倍速')
   assert.deepEqual(itemIds(rate.itemVisible), ['taiko-rate-adjusted-hit-animation'])
 })
