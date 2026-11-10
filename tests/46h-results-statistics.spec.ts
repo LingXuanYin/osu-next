@@ -319,7 +319,7 @@ test('实况局的游玩日期：结算页「游玩于」与排行榜那条记�
   expect(played, '实况局应显示「游玩于 …」').toMatch(/^游玩于 \d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/)
   const playedDate = played.replace('游玩于 ', '')
 
-  // 回到选歌页：排行榜那条记录的悬停提示是 `${formatAbsoluteDateTime(record.playedAt)} · 点击重放这局`（`LeaderboardPanel.svelte:389`）。
+  // 回到选歌页：排行榜那条记录的悬停提示是 `${formatAbsoluteDateTime(record.playedAt)} · 点击查看这条成绩的详情`（`LeaderboardPanel.svelte:389`）。
   await page.getByTestId('results-back').click()
   // 「详情」是默认标签，排行榜的成绩行要先切过去（与 tests/local-scores.spec.ts:145 同写法）。
   await page.getByTestId('ranking-tab').click()
@@ -362,7 +362,7 @@ test('排行榜点开已存的成绩、看完进结算页：「游玩于」与�
   const first = (await page.getByTestId('results-played-on').textContent()) ?? ''
   expect(first, '实况局应显示「游玩于 …」').toMatch(/^游玩于 /)
 
-  // 回选歌页，从排行榜点开这条成绩：「游玩于」取的是那条记录的 `playedAt`（`SongSelect.svelte` 的 `handleWatch` 经 `onWatch` 带给 `App.svelte`）。
+  // 回选歌页，从排行榜点开这条成绩：「游玩于」取的是那条记录的 `playedAt`（`SongSelect.svelte` 的 `handleOpenScore` 经 `onOpenScore` 带给 `App.svelte`）。
   await page.getByTestId('results-back').click()
   // 「详情」是默认标签，排行榜的成绩行要先切过去（与 tests/local-scores.spec.ts:145 同写法）。
   await page.getByTestId('ranking-tab').click()
@@ -370,12 +370,16 @@ test('排行榜点开已存的成绩、看完进结算页：「游玩于」与�
   await expect(row).toBeVisible({ timeout: 20_000 })
   await resetTrackTimeCapture(page)
   await row.click()
-  await expect(page.getByTestId('results')).toHaveCount(0)
+  // 30 号票：点卡片先进成绩详情页（日期取那条记录的 `playedAt`）；再从详情页的「回放」进回放，放完的结算页是同一个日期。
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('results-played-on'), '成绩详情页应显示那条记录的游玩日期').toHaveText(first)
+  await page.getByTestId('results-replay').click()
+  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId('results-played-on'), '从排行榜重看的结算页应显示那条记录的游玩日期').toHaveText(first)
 
   expect(errors, '页面报错').toEqual([])
-  // 拔线：`src/screens/SongSelect.svelte` 的 `handleWatch` 里 `onWatch` 的 `playedAt: record.playedAt,` 去掉（副本里 esbuild 不查类型，照常构建）：`App.svelte` 收到 undefined，从排行榜重看的结算页没有「游玩于」这一行，本用例第二条断言红。
+  // 拔线：`src/App.svelte` 的 `handleOpenScore` 里 `playedAt: record.playedAt,` 去掉（副本里 esbuild 不查类型，照常构建）：成绩详情页没有「游玩于」这一行，本用例第一条日期断言红。
 })
 
 test('1280×720：三行统计与游玩日期的下缘都在底栏上缘之上，结算页不滚动', async ({ page }) => {

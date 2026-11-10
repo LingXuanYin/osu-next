@@ -83,17 +83,20 @@ test('context 全局唯一：多次访问只创建一次 AudioContext', () => {
   assert.equal(manager.isInitialized, true)
 })
 
-test('三总线拓扑：music/effect 都串联进 master，master 接到 destination', () => {
+test('三总线拓扑：music 经出口接进 master，effect 直接接进 master，master 接到 destination', () => {
   installFakeAudioContext()
   const manager = new AudioManager()
 
   const master = manager.masterGain as unknown as FakeGainNode
   const music = manager.musicGain as unknown as FakeGainNode
+  const busOut = manager.musicBusOut as unknown as FakeGainNode
   const effect = manager.effectGain as unknown as FakeGainNode
   const ctx = manager.context as unknown as FakeAudioContext
 
   assert.deepEqual(master.connectedTo, [ctx.destination])
-  assert.deepEqual(music.connectedTo, [master])
+  // 音乐总线的出口：musicGain → musicBusOut → masterGain，没有 musicGain → masterGain 的直连（扫频链与 duck 串在中间）。
+  assert.deepEqual(music.connectedTo, [busOut])
+  assert.deepEqual(busOut.connectedTo, [master])
   assert.deepEqual(effect.connectedTo, [master])
 })
 

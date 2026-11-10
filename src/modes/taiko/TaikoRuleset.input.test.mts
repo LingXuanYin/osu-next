@@ -172,6 +172,66 @@ test('U5b 不变量：挂着通知监听时，外面的两次 applyInput 只让 
   assert.equal(calls, 2, '两次外部调用各一次；通知路径里多出来的回调会让它超过 2')
 })
 
+// 25e 段 1：被 Single Tap 拦下的按下（官方拦截器排在计数触发器之后、鼓面之前，`TaikoModSingleTap.cs:56`、`RulesetInputManager.cs:174-184`）。
+// 渲染器的 SG 门把它标成 `blocked` 再交给 applyInput：通知照发（计数器要数，带 blocked 让鼓面不亮），判定与发声一概不做，
+// 回放录下的就是这一帧，重放时同样只通知。
+test('blocked 按下：通知带 blocked 照发一次；不判定、不发声、不影响之后的判定', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))
+  const events = recordInputs(ruleset)
+  const sounds = recordSounds(ruleset)
+
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000, blocked: true })
+
+  assert.deepEqual(events, [{ type: 'press', action: 'centreLeft', timeMs: 1000, blocked: true }])
+  assert.deepEqual(sounds, [], '被拦下的按下不发鼓面反馈音')
+  assert.equal(ruleset.getScoreState().judgedCount, 0, '被拦下的按下不判定（对照：下面同一时刻的普通按下判出 Great）')
+
+  ruleset.applyInput({ type: 'press', action: 'centreRight', timeMs: 1000 })
+  assert.equal(ruleset.getScoreState().judgedCount, 1, '对照：不带 blocked 的同一类按下照常判定')
+  assert.ok(sounds.length > 0, '对照：普通按下发声')
+})
+
+test('blocked 按下经回放：录制闸门录下它，重放时照样只通知（回放的成绩状态与实况一致）', () => {
+  const beatmap = taikoBeatmap([circle(1000, DON), circle(1500, KAT)].join('\n'))
+  const recorded: unknown[] = []
+  const live = new TaikoRuleset()
+  live.loadBeatmap(beatmap)
+  attachRecordingPatch(
+    live,
+    (a) => recorded.push(a),
+    () => true,
+  )
+  live.applyInput({ type: 'press', action: 'rimLeft', timeMs: 900, blocked: true })
+  live.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  live.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1010, blocked: true })
+  live.applyInput({ type: 'press', action: 'rimLeft', timeMs: 1500 })
+  live.advance(3000)
+  assert.equal(recorded.length, 4, '四次按下（含两次被拦下的）都进录制')
+
+  const replay = new TaikoRuleset()
+  replay.loadBeatmap(beatmap)
+  const events = recordInputs(replay)
+  const sounds = recordSounds(replay)
+  const patch = attachPlaybackPatch(replay)
+  new ReplayPlayer(
+    recorded.map((a) => ({ timeMs: (a as { timeMs: number }).timeMs, action: a })),
+    patch.originalApplyInput,
+  ).advanceTo(replay, 3000)
+
+  assert.deepEqual(
+    events.map((e) => [e.action, e.timeMs, e.blocked === true]),
+    [
+      ['rimLeft', 900, true],
+      ['centreLeft', 1000, false],
+      ['centreLeft', 1010, true],
+      ['rimLeft', 1500, false],
+    ],
+  )
+  assert.deepEqual(replay.getScoreState(), live.getScoreState(), '重放的成绩状态与实况逐项相同')
+  assert.equal(sounds.filter((e) => e.kind === 'press').length, 2, '鼓面反馈音只有两次没被拦下的按下发')
+})
+
 test('setInputListener(null) 之后不再收到通知', () => {
   const ruleset = new TaikoRuleset()
   ruleset.loadBeatmap(taikoBeatmap(circle(1000, DON)))

@@ -1,8 +1,10 @@
 // 16b S2：过渡屏的进场 / 退场扫频（Web Audio 滤镜）在产品里的接线。曲线与拓扑管理是 S1 的 `trackFilters.ts`，
 // 本模块只回答「插在哪、什么时候排」。
 //
-// 落点（票面要求）：`audioManager.musicGain → masterGain` 这条边——点唱机与游玩曲目都先过 `musicGain`，
-// 所以等价于官方的 `audioManager.TrackMixer`（`PlayerLoader.cs:634-635`）。只读公开 getter，不改 `AudioManager.ts`。
+// 落点（票面要求）：`audioManager.musicGain → musicBusOut` 这条边——点唱机与游玩曲目都先过 `musicGain`，
+// 所以等价于官方的 `audioManager.TrackMixer`（`PlayerLoader.cs:634-635`）。`musicBusOut` 是 AudioManager 给的稳定出口，
+// 它之后才是 duck 与 `masterGain`（见 AudioManager.ts 头注释）；扫频链与 duck 因此串联共存，任一方挂上、摘下都不动另一方的边。
+// 只读公开 getter：`musicBusOut` 是为串联共存在 `AudioManager.ts` 里新增的，本模块只读它。
 //
 // 句柄放模块级、不随加载页组件卸载消失：Esc 之后加载页就卸载了，而滤镜还要 300 ms 才回到不生效；
 // 放行（`OnSuspending`）时 App 也要在加载页之外摘掉它。
@@ -26,7 +28,7 @@ interface SweepWindow {
 }
 
 function ensureHook(): void {
-  // 只读测试钩子：滤镜此刻是否还接在 `musicGain → masterGain` 之间（直连恢复 = false）。
+  // 只读测试钩子：滤镜此刻是否还接在 `musicGain → musicBusOut` 之间（直连恢复 = false）。
   ;(globalThis as unknown as SweepWindow).__owLoaderFilterAttached = () => {
     if (hookChain === null) return false
     if (hookChain.isAttached) return true
@@ -47,7 +49,7 @@ export function beginLoaderSweep(): void {
   releaseLoaderSweep()
   const next = createFilterChain()
   const context = audioManager.context
-  next.attach(context, audioManager.musicGain, audioManager.masterGain)
+  next.attach(context, audioManager.musicGain, audioManager.musicBusOut)
   // 挂接时两个滤镜在直通值上；进场扫频从「现在」起算。
   next.scheduleEntry(context.currentTime)
   chain = next
