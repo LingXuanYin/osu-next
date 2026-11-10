@@ -24,6 +24,8 @@ import type { SkinSource, RgbColour } from '../types.ts'
 import { defaultSkin } from '../index.ts'
 import type { LegacySkinLayer } from './LegacySkinLayer.ts'
 import { normaliseComboColour } from './hspaColour.ts'
+import type { LegacySkinFontsConfig } from '../ini/legacySkinDecoder.ts'
+import { legacyFontPrefix, type LegacyFontKind } from '../legacyFont.ts'
 
 export interface ComposedSkinSwitches {
   /** 谱面自带贴图与配置是否可以覆盖玩家皮肤/内置默认。 */
@@ -148,6 +150,38 @@ export class ComposedSkin implements SkinSource {
     return this.#base.getConfig<T>(key)
   }
 
+  /**
+   * 39e：皮肤字体（命中圈数字 / 分数 / 连击）的前缀与字距，按整条皮肤链取：官方 `LegacySpriteText` 取的是 `ISkinSource` 的配置（`LegacySpriteText.cs:56-58`，
+   * `GetFontPrefix` / `GetFontOverlap` 都是 `GetConfig(...)?.Value ?? 缺省`），从最先被问的一层起逐层问，第一个答出的算数，都没有就用缺省值。
+   * 返回只含**显式声明**了的键，缺省值由 `legacyFontPrefix` / `legacyFontOverlap` 补。
+   *
+   * 谱面层不参与：官方 `LegacyBeatmapSkin` 把 `.osu` 当作配置文件名交给基类（`LegacyBeatmapSkin.cs:36-37`），不读谱面归档里的 skin.ini；
+   * `.osu` 里没有 `[Fonts]` 的这些键，所以这一层从不提供前缀与字距，实际取自玩家层，再是缺省值。本仓的谱面层会解析归档里的 skin.ini（别的配置
+   * 键受此影响，不在 39e 范围），字体配置按官方取，不读它。
+   */
+  getFontsConfig(): Partial<LegacySkinFontsConfig> {
+    return this.#userLayer?.getFontsConfig() ?? {}
+  }
+
+  /**
+   * 39e：官方 `HasFont`（`LegacySkinExtensions.cs:135-138`，`{前缀}-0` 存在）的皮肤链版本。官方的判据是**逐层**的：旧版皮肤组件由每一层的
+   * 皮肤变换器各自问（`CatchLegacySkinTransformer.providesComboCounter`、`OsuLegacySkinTransformer` 的 HitCircleText 同样是 `this.HasFont`），
+   * 谱面层与玩家层都套同一个变换器，所以两层任一层提供即可，且各层用**自己的**前缀：谱面层没有 `ComboPrefix`（见 `getFontsConfig`），用缺省值；
+   * 玩家层用它自己声明的。「谱面皮肤」开关关掉时谱面层的配置、贴图、组件查找都不参与（`BeatmapSkinProvidingContainer.cs` 的三个 Allow*）。
+   *
+   * 已知偏离（不是官方行为）：官方在这两层后面还有 classic 默认皮肤层，它有 `default-0..9`、`score-0..9`，各层都没有时由它答；classic 的贴图不是 MIT、不可抄，
+   * 本仓用内置外观当它的替身，所以各层都没有时返回 false，调用方画内置外观。
+   */
+  providesLegacyFont(kind: LegacyFontKind): boolean {
+    if (this.#switches.beatmapSkins && this.#beatmapLayer) {
+      if (this.#beatmapLayer.getTextureUrl(`${legacyFontPrefix(kind, {})}-0`) !== null) return true
+    }
+    if (this.#userLayer) {
+      if (this.#userLayer.getTextureUrl(`${legacyFontPrefix(kind, this.#userLayer.getFontsConfig())}-0`) !== null) return true
+    }
+    return false
+  }
+
   /** 39c 修复轮 3：`SkinSource.getTextureScale?` 的合成实现——与 `getTextureUrl` 同一条优先级链
    *  （谱面层 → 玩家层 → 内置默认），且必须真的问到"这一层刚好给出了 `getTextureUrl` 的那个
    *  元素"，不能独立于 `getTextureUrl` 的决策各问各的——`LegacySkinLayer.getTextureScale` 内部已经
@@ -163,6 +197,17 @@ export class ComposedSkin implements SkinSource {
       if (fromUser !== undefined) return fromUser
     }
     return this.#base.getTextureScale?.(elementName)
+  }
+
+  /** 39j：`SkinSource.getTextureGreyscale?` 的合成实现——与 `getTextureUrl` 同一条优先级链：谁给出了这张贴图，就看谁命中的那个文件。 */
+  getTextureGreyscale(elementName: string): boolean {
+    if (this.#switches.beatmapSkins && this.#beatmapLayer && this.#beatmapLayer.getTextureUrl(elementName) !== null) {
+      return this.#beatmapLayer.getTextureGreyscale(elementName)
+    }
+    if (this.#userLayer && this.#userLayer.getTextureUrl(elementName) !== null) {
+      return this.#userLayer.getTextureGreyscale(elementName)
+    }
+    return false
   }
 
   /** 39c 修复轮 3：`SkinSource.getAnimationFrameUrls?` 的合成实现——同一条优先级链，但语义是

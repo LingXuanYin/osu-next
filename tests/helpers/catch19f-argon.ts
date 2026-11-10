@@ -33,7 +33,7 @@ export const rgb = (c: number): [number, number, number] => [(c >> 16) & 255, (c
 /** 物件的 AccentColour：香蕉固定三色，其余连击色（默认皮肤的连击色表）。 */
 export function accentOf(kind: Kind, comboColourIndex: number, timeMs: number): number {
   if (kind === 'banana') return bananaColour(timeMs)
-  const c = comboColourAt(comboColourIndex)
+  const c = comboColourAt(comboColourIndex - 1) // 39e：官方连击序号从 1 起，`DefaultSkin.getComboColour` 取表时减 1
   return (c.r << 16) | (c.g << 8) | c.b
 }
 

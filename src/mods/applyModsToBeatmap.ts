@@ -54,6 +54,11 @@
 // 转谱读原谱这一条由各 ruleset 自己守住（taiko 的鼓卷时长与 swell 所需击打数，见
 // `src/modes/taiko/convert.ts` 头注释）；catch HR 的位置偏移属于第 ④/⑦ 步的 processor，见
 // `catchHardRockOffset.ts`。
+//
+// **22k 号票的相位**（同一张表）：mania 的 HO、IN 是 `IApplicableAfterBeatmapConversion`（`:301-305`，转谱之后、第 ③ 步之前），
+// 按 mods 列表的顺序施加，在 `ManiaRuleset.loadBeatmap` 里（`modes/mania/holdConversionMods.ts`，难度计算走同一个函数）；
+// taiko 的 SW 是 `IApplicableToBeatmap`（`:345-349`，第 ⑦ 步之后），在 `TaikoRuleset.loadBeatmap` 里（`modes/taiko/taikoSwap.ts`）。
+// 两个 CS 与 NR 不改谱面（CS 只改显示的滚速，NR 只改尾的判定），不在这张表上。本文件里与它们有关的只有 IN 清空休息段这一句。
 
 import type { Beatmap, DifficultySection, HitObject, RulesetId } from '../beatmap/types.ts'
 import { clockRateForMods } from '../difficulty/rateMods.ts'
@@ -180,12 +185,15 @@ export function applyModsToHitObjects(mode: RulesetId, hitObjects: HitObject[], 
 export function applyModsToBeatmapForRuleset(mode: RulesetId, beatmap: Beatmap, mods: readonly string[]): Beatmap {
   const difficulty = applyModsToDifficulty(mode, beatmap.difficulty, mods)
   const hitObjects = applyModsToHitObjects(mode, beatmap.hitObjects, mods)
-  if (difficulty === beatmap.difficulty && hitObjects === beatmap.hitObjects) return beatmap
-  return { ...beatmap, difficulty, hitObjects }
+  // 22k：mania 的 IN 清空休息段（`ManiaModInvert.cs:76`）。物件的重排在 `ManiaRuleset.loadBeatmap`（`holdConversionMods.ts`），这里只让
+  // Gameplay 读的这一份谱面里的休息段与它一致（HUD 显隐、HD / CO / FI 的休息段、非游玩时段都读 `playedBeatmap.breaks`）。
+  const breaks = mode === 'mania' && mods.includes('IN') && beatmap.breaks.length > 0 ? [] : beatmap.breaks
+  if (difficulty === beatmap.difficulty && hitObjects === beatmap.hitObjects && breaks === beatmap.breaks) return beatmap
+  return { ...beatmap, difficulty, hitObjects, breaks }
 }
 
 /**
- * 主入口（游玩路径，`Gameplay.svelte` 烤唯一一次）。`mods` 里只读 `HR`/`EZ`，其余 acronym（含
+ * 主入口（游玩路径，`Gameplay.svelte` 烤唯一一次）。`mods` 里只读 `HR`/`EZ`（与 22k 的 mania `IN` 清空休息段），其余 acronym（含
  * DT/HT/NC/DC）原样忽略——由调用方另外把 `mods` 整份传给 `clockRateForMods`/
  * `getDifficultyCalculator(mode).calculate(beatmap, mods)`。目标 ruleset 取谱面自己的 `general.mode`。
  */

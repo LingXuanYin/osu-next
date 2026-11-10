@@ -120,3 +120,51 @@ test('18g（D246）：从零播放与倒回再前进，所有 tick 的判定时�
     '从零播放时，每个 tick 的判定时刻都是那一下按键的时刻',
   )
 })
+
+// 18b（D341）：命中 tick 的按键类型（官方 `DrawableDrumRollTick.cs:90`：咔键 → Rim，其余 → Centre），飞出的小音符按它定类型。
+
+test('18b（D341）：tick 被咚键命中记 centre、被咔键命中记 rim；漏判与撤销时为 null', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(ROLL_OSU))
+  const roll = rollOf(ruleset)
+  const [t0, t1] = [roll.ticks[0]!, roll.ticks[1]!]
+  assert.equal(t0.pressType ?? null, null, '判定前为 null')
+  ruleset.applyInput({ type: 'press', action: 'centreRight', timeMs: t0.time + 3 })
+  ruleset.applyInput({ type: 'press', action: 'rimLeft', timeMs: t1.time + 4 })
+  assert.equal(t0.pressType, 'centre', '咚键命中 → centre')
+  assert.equal(t1.pressType, 'rim', '咔键命中 → rim')
+  // 其余 tick 不按，推进到鼓卷结束之后被动漏判：漏判的 tick 不带按键类型。
+  ruleset.advance(roll.endTime + 500)
+  const missed = roll.ticks.find((t) => t.judged && t.result !== null && t !== t0 && t !== t1)
+  assert.ok(missed, '至少一个漏判的 tick')
+  assert.equal(missed.pressType ?? null, null, '漏判的 tick 没有按键类型')
+  // 倒回到第一次按键之前：撤销时清回 null。
+  ruleset.seekTo(t0.time - 50)
+  assert.equal(t0.pressType ?? null, null, '撤销后清回 null')
+  assert.equal(t1.pressType ?? null, null, '撤销后清回 null')
+})
+
+// 18b（D240）：鼓卷容器判定时刻（`containerJudgedAtMs`，官方 `HitStateUpdateTime = Result.TimeAbsolute`），鼓卷的 100 ms 淡出从它起算。
+
+test('18b（D240）：容器判定要等所有 tick 定型；判定时刻 = 检测到它的那一帧，撤销时清回 null', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(ROLL_OSU))
+  const roll = rollOf(ruleset)
+  const last = roll.ticks[roll.ticks.length - 1]!
+  assert.equal(roll.containerJudgedAtMs ?? null, null, '判定前为 null')
+  for (const tick of roll.ticks.slice(0, -1)) ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: tick.time })
+  // 过了 endTime，但最后一个 tick 的判定窗口还没走完：容器未判定。
+  const early = Math.max(roll.endTime + 1, last.time + 1)
+  assert.ok(early - last.time <= last.hitWindowMs, '夹具：这一刻仍在最后一个 tick 的窗口之内')
+  ruleset.advance(early)
+  assert.equal(roll.containerJudged, false, '最后一个 tick 未定型，容器未判定')
+  assert.equal(roll.containerJudgedAtMs ?? null, null)
+  const later = last.time + last.hitWindowMs + 3
+  ruleset.advance(later)
+  assert.equal(roll.containerJudged, true, '窗口走完，tick 被动漏判，容器判定')
+  assert.equal(roll.containerJudgedAtMs, later, '容器判定时刻 = 检测到它的那一帧的轨道时间，不是 endTime')
+  assert.notEqual(roll.containerJudgedAtMs, roll.endTime)
+  ruleset.seekTo(roll.endTime - 100)
+  assert.equal(roll.containerJudged, false, '倒回：容器判定撤销')
+  assert.equal(roll.containerJudgedAtMs ?? null, null, '倒回：判定时刻清回 null')
+})

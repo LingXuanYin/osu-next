@@ -42,6 +42,38 @@ export interface TaikoSwellReading {
   readonly bodyScale: number
   /** 18g（D245）：中心圆（星号所在的那一层）的旋转角，单位度（`DefaultSwell.cs:145-146` 的阻尼，`Drawable.Rotation` 的约定）。真实 Pixi 状态。 */
   readonly centreRotationDeg: number
+  /** 39j：导入皮肤的旧版摇铃（`LegacySwell`）才有；内置皮肤没有这一项。 */
+  readonly legacy?: TaikoLegacySwellReading
+}
+
+/** 39j：旧版摇铃各件的读数，全部取真实 Pixi 节点的状态；长度单位是播放场局部单位（1 = barHeight / 200 像素），位置相对摇铃中心（`warning`）或偏移容器中心（其余）。 */
+export interface TaikoLegacySwellReading {
+  /** 偏移容器中心相对摇铃中心的位置（官方 `swell_display_position`）。 */
+  readonly offset: { readonly x: number; readonly y: number }
+  /** `spinner-warning`；皮肤里没有这张图时为 null。 */
+  readonly warning: { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly alpha: number } | null
+  /** 主体容器（圆盘、靶环、剩余次数）的透明度。 */
+  readonly bodyAlpha: number
+  readonly circle: { readonly width: number; readonly height: number; readonly rotationDeg: number }
+  /** `spinner-approachcircle`；缺图为 null。 */
+  readonly approach: { readonly width: number; readonly height: number; readonly alpha: number } | null
+  /** 剩余次数：文字、整串的缩放、位置，与每个字形的左缘 / 宽（相对数字容器的中心，已含字距与居中）与所用的贴图名。皮肤没有分数字体（连 `-0` 都没有）时为 null。 */
+  readonly digits: { readonly text: string; readonly scale: number; readonly x: number; readonly y: number; readonly glyphs: readonly { readonly textureName: string; readonly x: number; readonly width: number }[] } | null
+  /** `spinner-osu` 完成图；缺图为 null。 */
+  readonly clear: { readonly y: number; readonly width: number; readonly height: number; readonly alpha: number } | null
+}
+
+/** 39j：旧版卷轴（`LegacyTaikoScroller`）的读数，真实 Pixi 节点状态（像素）。通过 / 失败两张图各自的块数与整串的偏移（第一块的左缘 x）、透明度。 */
+export interface TaikoLegacyScrollerReading {
+  /** 卷轴带的高度（像素）= 每块瓦片的高度；宽度铺满画布。 */
+  readonly bandHeight: number
+  readonly tileWidth: number
+  readonly tileCount: number
+  /** 第一块瓦片左缘的 x；在 (−瓦片宽, 0] 里滚动。 */
+  readonly offset: number
+  readonly passAlpha: number
+  /** 缺 `taiko-slider-fail` 时为 null（没有这张图）。 */
+  readonly failAlpha: number | null
 }
 
 /** taiko 判定圈（官方 Argon `ArgonHitTarget` 的本仓对应物，18e）各件的世界包围盒（真实 Pixi 状态）：外圈、内圈、上下两条短条。 */
@@ -65,6 +97,11 @@ export interface TaikoDrumReading {
   readonly halves: { readonly left: DrumRollPixelRect; readonly right: DrumRollPixelRect }
   readonly split: { readonly outer: DrumRollPixelRect; readonly inner: DrumRollPixelRect }
   readonly alpha: { readonly rimLeft: number; readonly centreLeft: number; readonly centreRight: number; readonly rimRight: number }
+  /**
+   * 39j：导入的旧版鼓面（`LegacyInputDrum`，门 `taiko-bar-left`）各按键精灵当前的透明度，与精灵位置（锚点）的画布坐标——真实 Pixi 节点状态。
+   * 没有旧版鼓面为 null；缺图的那个动作没有这一项（该张回落内置鼓面，读上面的 `alpha`）。
+   */
+  readonly legacy?: { readonly keys: { readonly [action in 'rimLeft' | 'centreLeft' | 'centreRight' | 'rimRight']?: { readonly alpha: number; readonly x: number; readonly y: number } } } | null
 }
 
 /**

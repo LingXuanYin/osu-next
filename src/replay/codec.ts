@@ -6,8 +6,11 @@
 // 悄悄丢精度——`encodeReplay` 在序列化前递归校验每一个数字字段都是有限数，非法输入直接抛错，而不是
 // 序列化出一份看似成功、实际已经损坏的回放。
 
-import type { Replay, ReplayFrame } from './types.ts'
+import type { Replay, ReplayFrame, ReplayModSettings } from './types.ts'
 import { REPLAY_FORMAT_VERSION } from './types.ts'
+
+/** 格式 1 没有 `modSettings`（22i 之前的回放）；解码照旧接受，设置取默认。 */
+const LEGACY_FORMAT_VERSION = 1
 
 /** 递归校验：结构里出现的每一个 `number` 都必须是有限数——`NaN`/`±Infinity` 会被
  *  `JSON.stringify` 静默改写成 `null`，必须在编码前就地拦截。 */
@@ -27,6 +30,10 @@ function assertAllFinite(value: unknown, path: string): void {
 
 /** 把回放序列化成字符串——内部格式，不追求紧凑，追求"往返无损 + 好调试"。 */
 export function encodeReplay(replay: Replay): string {
+  // 格式 1 没有 modSettings；写出去解码时会被拒绝，所以在这里就不让它产生。
+  if (replay.formatVersion === LEGACY_FORMAT_VERSION && replay.modSettings !== undefined) {
+    throw new Error('encodeReplay: 格式 1 没有 modSettings 字段，写入后解码会被拒绝')
+  }
   assertAllFinite(replay, 'replay')
   return JSON.stringify(replay)
 }
@@ -37,6 +44,19 @@ function isFrame(value: unknown): value is ReplayFrame {
   if (value === null || typeof value !== 'object') return false
   const timeMs = (value as { timeMs?: unknown }).timeMs
   return typeof timeMs === 'number' && Number.isFinite(timeMs) && 'action' in value
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isWireValue(value: unknown): boolean {
+  return typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+}
+
+/** 结构校验：`{ 缩写: { 键: 数字 | 布尔 } }`。键和值的语义（认不认识、钳不钳位）由 `src/mods/modSettings.ts` 负责。 */
+function isModSettings(value: unknown): value is ReplayModSettings {
+  return isPlainObject(value) && Object.values(value).every((perMod) => isPlainObject(perMod) && Object.values(perMod).every(isWireValue))
 }
 
 /**
@@ -55,14 +75,24 @@ export function decodeReplay(text: string): Replay {
   if (parsed === null || typeof parsed !== 'object') throw new ReplayDecodeError('decodeReplay: 顶层不是对象')
   const obj = parsed as Record<string, unknown>
 
-  if (obj.formatVersion !== REPLAY_FORMAT_VERSION) {
-    throw new ReplayDecodeError(`decodeReplay: 不认识的 formatVersion ${String(obj.formatVersion)}（本模块只认 ${REPLAY_FORMAT_VERSION}）`)
+  if (obj.formatVersion !== LEGACY_FORMAT_VERSION && obj.formatVersion !== REPLAY_FORMAT_VERSION) {
+    throw new ReplayDecodeError(`decodeReplay: 不认识的 formatVersion ${String(obj.formatVersion)}（本模块只认 ${LEGACY_FORMAT_VERSION} 与 ${REPLAY_FORMAT_VERSION}）`)
   }
   if (obj.mode !== 'osu' && obj.mode !== 'taiko' && obj.mode !== 'catch' && obj.mode !== 'mania') {
     throw new ReplayDecodeError(`decodeReplay: mode 字段非法（${String(obj.mode)}）`)
   }
   if (!Array.isArray(obj.mods) || !obj.mods.every((m) => typeof m === 'string')) {
     throw new ReplayDecodeError('decodeReplay: mods 必须是字符串数组')
+  }
+  let modSettings: ReplayModSettings | undefined
+  if (obj.modSettings !== undefined) {
+    if (obj.formatVersion === LEGACY_FORMAT_VERSION) {
+      throw new ReplayDecodeError('decodeReplay: 格式 1 没有 modSettings 字段，出现了说明这份回放被改过')
+    }
+    if (!isModSettings(obj.modSettings)) {
+      throw new ReplayDecodeError('decodeReplay: modSettings 必须是 { 缩写: { 键: 数字或布尔 } }')
+    }
+    modSettings = obj.modSettings
   }
   if (!Array.isArray(obj.frames) || !obj.frames.every(isFrame)) {
     throw new ReplayDecodeError('decodeReplay: frames 必须是 { timeMs:number, action } 数组')
@@ -77,6 +107,8 @@ export function decodeReplay(text: string): Replay {
     formatVersion: obj.formatVersion,
     mode: obj.mode,
     mods: obj.mods as readonly string[],
+    // 只在有值时才带这个键：格式 1 的回放解码出来的对象里没有它，往返 deepEqual 才成立。
+    ...(modSettings === undefined ? {} : { modSettings }),
     frames: obj.frames as readonly ReplayFrame[],
   }
 }

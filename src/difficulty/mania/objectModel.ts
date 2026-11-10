@@ -14,6 +14,7 @@ import type { Beatmap } from '../../beatmap/types.ts'
 import { legacySort } from './legacySortHelper.ts'
 import { toColumnObjects, type ColumnObject } from '../../modes/mania/columnObjects.ts'
 import { effectiveTotalColumnsFromCircleSize } from '../../modes/mania/columns.ts'
+import { applyManiaConversionMods } from '../../modes/mania/holdConversionMods.ts'
 
 export interface ManiaObject {
   readonly kind: 'note' | 'hold'
@@ -49,13 +50,15 @@ function maxComboForObject(object: ColumnObject): number {
   return 1
 }
 
-export function buildManiaBeatmapModel(beatmap: Beatmap): ManiaBeatmapModel {
+export function buildManiaBeatmapModel(beatmap: Beatmap, mods: readonly string[] = []): ManiaBeatmapModel {
   const totalColumns = effectiveTotalColumnsFromCircleSize(beatmap.difficulty.circleSize)
 
   // 20c 号票：与游玩同一个转谱函数（`modes/mania/columnObjects.ts`）。滑条行是长条，止 = 起 + 滑条时长（官方
   // `PassThroughPatternGenerator.cs:33-47` 对带时长物件都生成 `HoldNote`）。转谱输出与 `beatmap.hitObjects` 一一对应，
   // `legacySort` 按原始序排序后再取值，排序键与之前一致（物件起点，`roundToEven`）。
-  const converted = toColumnObjects(beatmap, totalColumns)
+  // 22k：HO、IN 是转谱之后的物件变换（官方 `GetPlayableBeatmap` 里 `IApplicableAfterBeatmapConversion`，难度计算也走它），与游玩共用
+  // `applyManiaConversionMods`。`legacySort` 不稳定，所以变换后的物件序要与官方一致（那里的函数按官方 LINQ 的顺序语义写）。
+  const converted = applyManiaConversionMods(toColumnObjects(beatmap, totalColumns), beatmap.controlPoints, mods).objects
   const startOf = (object: ColumnObject): number => (object.kind === 'hold' ? object.headTime : object.time)
   const sorted = [...converted]
   legacySort(sorted, (a, b) => roundToEven(startOf(a)) - roundToEven(startOf(b)))

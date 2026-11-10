@@ -6,17 +6,50 @@
 import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
+import { greyscaleTextureFromImage } from '../../skin/legacyGreyscaleTexture.ts'
+import { legacyFontMaxDisplaySize, legacyFontOverlap, legacyFontPrefix, legacyGlyphTextureNames } from '../../skin/legacyFont.ts'
+import { loadLegacyGlyphTable, type LegacyGlyphTexture } from '../../skin/legacyGlyphTexture.ts'
 
-/** 官方 `WithMaximumSize` 的上限——只有 `LegacyCirclePiece` 系（`taiko-don`/`taiko-kat`/
- *  `taiko-hit-overlay`/`taiko-big`/`taiko-big-overlay`）才裁，`max_circle_sprite_size=160`
- *  （`LegacyCirclePiece.cs:26`）；`taiko-rollbody`（→`taiko-roll-middle`）、`taiko-roll-end`（尾盖，18d）与
- *  `taiko-swell`（→`spinner-osu`）**完全不裁**（`LegacyDrumRoll.cs:54,60`、`LegacySwell.cs:101` 全部裸
- *  `GetTexture`，从未调用 `WithMaximumSize`）。 */
-function maxDisplaySizeFor(elementName: string): number {
+/** 官方 `maxSize` 的上限（`LegacySkinExtensions.cs:86-87`、`:102-103` 的 `WithMaximumSize`）——只有 `LegacyCirclePiece` 系
+ *  （`taiko-don`/`taiko-kat`/`taiko-hit-overlay`/`taiko-big`/`taiko-big-overlay`）才裁，`max_circle_sprite_size=160`
+ *  （`LegacyCirclePiece.cs:26`，经 `GetAnimation(…, maxSize:)` 传入）。下面这些**完全不裁**（`Infinity`）：官方只调用
+ *  裸 `GetTexture`（不传 `maxSize`，裁切只在 `GetTextures` 收到 `maxSize` 时发生）：
+ *  - 既有：`taiko-rollbody`（→`taiko-roll-middle`）、`taiko-roll-end`（尾盖，18d）、`taiko-swell`（→`spinner-osu`），
+ *    `LegacyDrumRoll.cs:54,60`、`LegacySwell.cs:101`；
+ *  - 39j 2a 新增：鼓面 `taiko-bar-left`/`taiko-drum-outer`/`taiko-drum-inner`（`LegacyInputDrum.cs:39,126,127`），
+ *    判定圈 `taiko-hit-target`（`TaikoLegacyHitTarget.cs:38`）与 `taiko-approach`（`:30`），轨道条 `taiko-bar-right`
+ *    与 `taiko-bar-right-glow`（`TaikoLegacyPlayfieldBackgroundRight.cs:31`、`:37`），摇铃 `taiko-swell-warning`/
+ *    `taiko-swell-circle`/`taiko-swell-approach`（`LegacySwell.cs:54`、`:77`、`:84`），卷轴 `taiko-slider`/
+ *    `taiko-slider-fail`（`LegacyTaikoScroller.cs:122`、`:123`），kiai 光 `taiko-glow`（`LegacyKiaiGlow.cs:31`），
+ *    鼓卷 tick `taiko-roll-tick`（`sliderscorepoint`，`GetAnimation(…, false, false)` 不传 `maxSize`，`TaikoLegacySkinTransformer.cs:138`）；
+ *    18b 段 A 新增的旧版命中与小节线：小节线 `taiko-barline`（`LegacyBarLine.cs:17`，裸 `GetTexture`），漏判 `taiko-hit0`、
+ *    第 100/300 档 `taiko-hit100`/`taiko-hit300` 与强击 `…k`（`GetAnimation(…, true, false)`，`TaikoLegacySkinTransformer.cs:172、:181、:185`），都不传 `maxSize`。 */
+// 导出只为单测（`skinTextureBridge.test.mts`）；生产代码只在本文件内调用。
+export function maxDisplaySizeFor(elementName: string): number {
   switch (elementName) {
     case 'taiko-rollbody':
     case 'taiko-roll-end':
     case 'taiko-swell':
+    case 'taiko-bar-left':
+    case 'taiko-drum-outer':
+    case 'taiko-drum-inner':
+    case 'taiko-hit-target':
+    case 'taiko-approach':
+    case 'taiko-bar-right':
+    case 'taiko-bar-right-glow':
+    case 'taiko-swell-warning':
+    case 'taiko-swell-circle':
+    case 'taiko-swell-approach':
+    case 'taiko-slider':
+    case 'taiko-slider-fail':
+    case 'taiko-glow':
+    case 'taiko-roll-tick':
+    case 'taiko-barline':
+    case 'taiko-hit0':
+    case 'taiko-hit100':
+    case 'taiko-hit300':
+    case 'taiko-hit100k':
+    case 'taiko-hit300k':
       return Infinity
     default:
       return 160
@@ -53,7 +86,8 @@ export function getSkinTexture(elementName: string): Promise<Texture> {
   }
 
   const promise = decodeImage(url).then((img) => {
-    const rawTexture = Texture.from(img)
+    // 39j：命中的文件在官方灰阶名单里（`LegacyTextureLoaderStore.cs:56-72`）时，载入就转灰阶，之后才被着色（音符圈的 don / kat 着色乘灰度，右条不着色）。
+    const rawTexture = currentSkin.getTextureGreyscale?.(elementName) === true ? greyscaleTextureFromImage(img) : Texture.from(img)
     // 39d 修复轮 2：见 `src/modes/osu/skinTextureBridge.ts` 同一处头注释——裁切只对真的从导入
     // 皮肤解析到的贴图生效，默认皮肤的 `RASTER_SCALE=3` 光栅化不是 legacy 的 `@2x`，`scale===
     // undefined` 时不裁。taiko 默认鼓点因为裁到 160（比 osu 的 256 上限更小）此前裁得更狠，
@@ -88,4 +122,26 @@ export function getSkinTextureSync(elementName: string): Texture {
  */
 export function getSkinTextureScale(elementName: string): number | undefined {
   return currentSkin.getTextureScale?.(elementName)
+}
+
+/** 39j：皮肤的 `Version`（官方 `LegacySetting.Version`，没有 `skin.ini` 的 `.osk` 取最新 2.7，谱面自带层不答，D313 / D339）。没有答案时返回 undefined（官方 `null >= 2.1m` 为假）。 */
+export function getSkinVersion(): number | undefined {
+  return currentSkin.getConfig<number>('Version')
+}
+
+/** 皮肤的分数字体（官方 `LegacyFont.Score`）：前缀、字距与 `0-9 , . % x PP ?` 的字形表（缺的记 null，只读皮肤，没有就是没有）。摇铃的剩余次数用它（`LegacySwell.cs:90`）。 */
+export interface SkinScoreFont {
+  readonly prefix: string
+  readonly overlap: number
+  readonly glyphs: Map<string, LegacyGlyphTexture | null>
+}
+
+export async function loadSkinScoreFont(): Promise<SkinScoreFont> {
+  const overlapRaw = Number.parseFloat(currentSkin.getConfig<string>('ScoreOverlap') ?? '')
+  const fonts = { scorePrefix: currentSkin.getConfig<string>('ScorePrefix'), scoreOverlap: Number.isFinite(overlapRaw) ? overlapRaw : undefined }
+  const prefix = legacyFontPrefix('score', fonts)
+  const overlap = legacyFontOverlap('score', fonts)
+  // 分数字体的字形没有显示上限（`legacyFontMaxDisplaySize('score')` 为 undefined）。
+  const glyphs = await loadLegacyGlyphTable(currentSkin, legacyGlyphTextureNames(prefix), legacyFontMaxDisplaySize('score'), { loadTexture: async (url) => Texture.from(await decodeImage(url)) })
+  return { prefix, overlap, glyphs }
 }

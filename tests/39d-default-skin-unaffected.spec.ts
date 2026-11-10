@@ -26,6 +26,7 @@ function writeVisualPng(name: string, png: Buffer): void {
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { buildMapOsz, readVis } from './helpers/skin39j'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { csToRadius } from '../src/difficulty/difficultyRanges.ts'
 import { computeTaikoLayout } from '../src/modes/taiko/layout.ts'
@@ -214,6 +215,61 @@ test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径是纯几何公
     isDonColour(cornerPixel),
     `圆心 45° 方向偏移 0.48*直径 的角点 (${cornerX},${cornerY}) 不应是鼓点颜色（真圆在此处已经在圆外），实际 ${cornerPixel}——若命中说明形状被裁成了正方形`,
   ).toBe(false)
+
+  expect(errors).toEqual([])
+})
+
+/**
+ * 39j（验收「未导入皮肤时 taiko 内置外观与现状逐像素一致」）：玩法带（轨道条上沿 … 下沿，整行宽）里的 RGB 字节做 FNV-1a 32 位哈希。
+ * 期望值是 39j 开工时的集成分支 tip（`2c107ac7`，还没有旧版鼓面 / 判定圈 / 右条 / 摇铃 / 卷轴 / kiai 光）的构建在同一局面同一暂停时刻截出来的，
+ * 不是本分支算出来再抄回来的；官方布局（barHeight = 高 × 200/768，barTop = 高 × 135/480）手写，不 import 产品里的计算。
+ */
+function playBandHash(decoded: ReturnType<typeof decodePng>, box: { left: number; top: number; width: number; height: number }): number {
+  const barHeight = box.height * (200 / 768)
+  const barTop = (box.height * 135) / 480
+  let h = 0x811c9dc5
+  for (let y = Math.floor(barTop); y <= Math.ceil(barTop + barHeight); y++) {
+    for (let x = 0; x < box.width; x++) {
+      const p = decoded.getPixel(Math.round(box.left + x), Math.round(box.top + y))
+      for (let c = 0; c < 3; c++) h = Math.imul(h ^ p[c]!, 0x01000193) >>> 0
+    }
+  }
+  return h
+}
+
+/** 基线哈希，1280 × 720：键是暂停后 seek 到的谱面时刻。1500 = kiai 空场；2450 = 两个音符逼近判定圈；4500 = 鼓卷中；7300 = 摇铃（没人打）。 */
+const TAIKO_BUILTIN_BASELINE: Readonly<Record<number, number>> = {
+  1500: 0x48ab1b3f,
+  2450: 0xaa173bd1,
+  4500: 0xd2218268,
+  7300: 0x6e3e9bc7,
+}
+
+test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、判定圈、鼓面、音符、鼓卷、摇铃、kiai）逐像素与 39j 改动前一致，旧版组件一个都没挂', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importOszAndStart(
+    page,
+    buildMapOsz({ setId: -39301, hits: [{ t: 2500 }, { t: 3200, kat: true }], rolls: [{ t: 4200, length: 300 }], swells: [{ start: 7000, end: 9000 }], kiai: { from: 1000, to: 20000 } }),
+    'fixture-39j-taiko-default.osz',
+  )
+  const box = await stageBox(page)
+  expect(box, '基线是在 1280 × 720、舞台铺满视口的画面上截的').toMatchObject({ left: 0, top: 0, width: 1280, height: 720 })
+
+  await pauseGameplay(page)
+  for (const t of Object.keys(TAIKO_BUILTIN_BASELINE).map(Number)) {
+    await seekToTrackTime(page, t)
+    await waitForNextRenderFrame(page)
+    const decoded = decodePng(await page.screenshot())
+    const got = playBandHash(decoded, box)
+    expect(got.toString(16), `t=${t} ms 玩法带哈希应与改动前的构建一致（0x${TAIKO_BUILTIN_BASELINE[t]!.toString(16)}），实际 0x${got.toString(16)}——内置外观被改动了`).toBe(TAIKO_BUILTIN_BASELINE[t]!.toString(16))
+
+    // 结构侧：没有导入皮肤时，旧版鼓面 / 卷轴 / 摇铃的旧版读数都是空的（钩子读的是真实 Pixi 节点状态）。
+    const vis = await readVis(page)
+    expect(vis.drum.legacy ?? null, `t=${t} ms 内置鼓面时 drum.legacy 应为 null`).toBeNull()
+    expect(vis.scroller ?? null, `t=${t} ms 没有旧版卷轴`).toBeNull()
+    for (const o of vis.objects) expect(o.taikoSwell?.legacy ?? null, `t=${t} ms 内置摇铃时没有旧版摇铃读数`).toBeNull()
+  }
 
   expect(errors).toEqual([])
 })

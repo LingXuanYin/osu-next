@@ -9,9 +9,10 @@
 
 import { SAMPLE_EXTENSIONS } from '../../audio/sampleResolution.ts'
 import { audioMimeForExtension, bytesToDataUri, imageMimeForExtension } from './dataUri.ts'
+import { shouldConvertToGreyscale } from '../legacyGreyscale.ts'
 import { IMAGE_EXTENSIONS, LEGACY_TEXTURE_CANDIDATES } from './legacyNames.ts'
-import type { LegacyColour } from '../ini/legacyIniShared.ts'
-import type { LegacySkinConfig, LegacySkinGeneralConfig } from '../ini/legacySkinDecoder.ts'
+import { parseFloatStrict, type LegacyColour } from '../ini/legacyIniShared.ts'
+import type { LegacySkinConfig, LegacySkinFontsConfig, LegacySkinGeneralConfig } from '../ini/legacySkinDecoder.ts'
 import { resolveComboColours } from '../ini/legacySkinDecoder.ts'
 import { createDefaultManiaConfig, parseManiaSkinIni, type LegacyManiaSkinConfig } from '../ini/legacyManiaSkinDecoder.ts'
 import type { RgbColour } from '../types.ts'
@@ -41,8 +42,9 @@ const BOOLEAN_CONFIG_KEYS: Readonly<Record<string, keyof LegacySkinGeneralConfig
  *  colour.ToString())` 直接查 `CustomColours` 字典，`colour.ToString()` 对枚举成员就是它的字面量名
  *  （"HyperDash" 等）——与需要 `AllowManiaConfigLookups` 门控的 `LegacyManiaSkinConfigurationLookup`
  *  是完全不同的 `case` 分支，catch 这三个键没有任何类似的门控。谱面自带皮肤层
- *  （`LegacyBeatmapSkin.GetConfig`，`LegacyBeatmapSkin.cs:71-86`）只特判 `LegacySetting.Version`
- *  一个键，其余（含这三个）原样落到 `base.GetConfig`，与玩家导入皮肤层走同一条路径——两层完全对称，
+ *  （`LegacyBeatmapSkin.GetConfig`，`LegacyBeatmapSkin.cs:71-87`）只特判 `LegacySetting.Version`
+ *  一个键（本文件 `getConfig` 里 `#allowVersionLookups` 的门控，见 `LegacySkinLayerOptions`，
+ *  `buildBeatmapSkinLayer` 传 `false`），其余（含这三个）原样落到 `base.GetConfig`，与玩家导入皮肤层走同一条路径——两层完全对称，
  *  不需要像 `Mania:` 分支那样额外判断 `#allowManiaConfigLookups`。 */
 const CATCH_COLOUR_CONFIG_KEYS: Readonly<Record<string, 'hyperDash' | 'hyperDashFruit' | 'hyperDashAfterImage'>> = Object.freeze({
   HyperDash: 'hyperDash',
@@ -70,6 +72,12 @@ export interface LegacySkinLayerOptions {
    *  `false`——谱面自带素材层永远不提供 mania 配置。默认 `true`（`.osk` 导入层不传），
    *  `buildBeatmapSkinLayer` 显式传 `false`。 */
   allowManiaConfigLookups?: boolean
+  /** 对齐官方 `LegacyBeatmapSkin.GetConfig` 对 `LegacySetting.Version` 的特判（`LegacyBeatmapSkin.cs:71-87`）：
+   *  `false` 时 `getConfig('Version')` 一律返回 `undefined`，不论 skin.ini 写没写、写的是什么。官方注释
+   *  （`:76-80`）的理由是这一层的查找没有"是哪一套皮肤"的上下文；谱面层若答了版本，`ComposedSkin.getConfig`
+   *  会先问它，盖掉玩家皮肤的版本（D339）。其余键照常读。默认 `true`（`.osk` 导入层不传，行为不变），
+   *  `buildBeatmapSkinLayer` 显式传 `false`。 */
+  allowVersionLookups?: boolean
   /** 解析自 skin.ini 的全部 [Mania] 段，按 Keys 精确分流，未提供时等价于空数组
    *  （allowManiaConfigLookups 为真时，查不到对应 Keys 的段会现造官方旧版默认配置，见 getConfig；为假时恒返回 undefined）。 */
   maniaConfigs?: readonly LegacyManiaSkinConfig[]
@@ -81,6 +89,8 @@ interface FileHit {
   bytes: Uint8Array
   extension: string
   scale: number
+  /** 命中的那个文件的名字（不含扩展名，含 `@2x` 后缀，小写）：官方 `LegacyTextureLoaderStore` 按它判断要不要转灰阶（39j）。 */
+  loadName: string
 }
 
 export class LegacySkinLayer {
@@ -89,12 +99,15 @@ export class LegacySkinLayer {
   #comboColours: readonly LegacyColour[] | null
   #allowHighResolutionSprites: boolean
   #allowManiaConfigLookups: boolean
+  #allowVersionLookups: boolean
   #maniaConfigs: readonly LegacyManiaSkinConfig[]
 
   #textureCache = new Map<string, string | null>()
   /** 与 `#textureCache` 同一次 `getTextureUrl` 调用写入——键相同，只在命中时写入（未命中的元素
    *  没有"scale"这个概念，`getTextureScale` 对这类键恒返回 `undefined`）。 */
   #textureScaleCache = new Map<string, number>()
+  /** 39j：与 `#textureCache` 同一次 `getTextureUrl` 写入——命中的文件在官方灰阶名单里（`legacyGreyscale.ts`）才记 `true`。 */
+  #textureGreyscaleCache = new Map<string, boolean>()
   #sampleCache = new Map<string, string | null>()
   /** 官方 `LegacySkin.ManiaConfigurations`（`LegacySkin.cs:136-139` 的 `lookupForMania`）——
    *  按 `TotalColumns` 缓存"现造的默认配置"，同一个 `keys` 两次查询必须拿到同一个对象，
@@ -115,6 +128,7 @@ export class LegacySkinLayer {
     this.#comboColours = options.comboColours
     this.#allowHighResolutionSprites = options.allowHighResolutionSprites ?? true
     this.#allowManiaConfigLookups = options.allowManiaConfigLookups ?? true
+    this.#allowVersionLookups = options.allowVersionLookups ?? true
     this.#maniaConfigs = options.maniaConfigs ?? []
   }
 
@@ -134,11 +148,21 @@ export class LegacySkinLayer {
       if (hit) {
         url = bytesToDataUri(hit.bytes, imageMimeForExtension(hit.extension))
         this.#textureScaleCache.set(key, hit.scale)
+        this.#textureGreyscaleCache.set(key, shouldConvertToGreyscale(hit.loadName))
         break
       }
     }
     this.#textureCache.set(key, url)
     return url
+  }
+
+  /** 39j：`getTextureUrl` 命中的那个文件，载入时要不要转灰阶——官方 `LegacyTextureLoaderStore`（`LegacyTextureLoaderStore.cs:64-76`）按文件名比较，
+   *  名单四个名字（含 `@2x`），带帧序号的不转。解码与转换由取这张贴图的渲染桥做（`getTextureUrl` 的 URL 是原文件，这里只回答「要不要转」）。
+   *  没命中、没调用过 `getTextureUrl` 时返回 `false`。 */
+  getTextureGreyscale(elementName: string): boolean {
+    const key = elementName.trim().toLowerCase()
+    if (!this.#textureCache.has(key)) this.getTextureUrl(elementName)
+    return this.#textureGreyscaleCache.get(key) ?? false
   }
 
   /** 39c 修复轮 3：`getTextureUrl` 命中的那张贴图是不是 `@2x`——`LegacySkin.cs:568-578` 的
@@ -161,7 +185,7 @@ export class LegacySkinLayer {
     for (const { suffix, scale } of suffixes) {
       for (const ext of IMAGE_EXTENSIONS) {
         const bytes = this.#byBasename.get(`${base}${suffix}.${ext}`.toLowerCase())
-        if (bytes) return { bytes, extension: ext, scale }
+        if (bytes) return { bytes, extension: ext, scale, loadName: `${base}${suffix}` }
       }
     }
     return null
@@ -239,6 +263,35 @@ export class LegacySkinLayer {
     return { r: c.r, g: c.g, b: c.b }
   }
 
+  /** 39e：这一层的 skin.ini 里**显式声明了**的 `[Fonts]` 键（前缀与字距）；没写的键不出现，由调用方按官方缺省值（`legacyFont.ts`）补。
+   *  不能用解码器的 `ini.fonts`：它已经把缺省值填进去了，分不出「声明了」与「没声明」，而皮肤链上要的是「第一个答出的算数」
+   *  （官方 `LegacySkinExtensions.GetFontPrefix`：`GetConfig(...)?.Value ?? 缺省`）。字距写成不是数字的值按没声明处理（官方 `GetConfig<float>` 转换失败也是 null）。 */
+  getFontsConfig(): Partial<LegacySkinFontsConfig> {
+    const out: { -readonly [K in keyof LegacySkinFontsConfig]?: LegacySkinFontsConfig[K] } = {}
+    const raw = this.#ini?.general.config
+    if (!raw) return out
+    const prefix = (key: string): string | undefined => raw[key]
+    const overlap = (key: string): number | undefined => {
+      const value = raw[key]
+      if (value === undefined) return undefined
+      try {
+        return parseFloatStrict(value)
+      } catch {
+        return undefined
+      }
+    }
+    const set = <K extends keyof LegacySkinFontsConfig>(field: K, value: LegacySkinFontsConfig[K] | undefined): void => {
+      if (value !== undefined) out[field] = value
+    }
+    set('scorePrefix', prefix('ScorePrefix'))
+    set('scoreOverlap', overlap('ScoreOverlap'))
+    set('comboPrefix', prefix('ComboPrefix'))
+    set('comboOverlap', overlap('ComboOverlap'))
+    set('hitCirclePrefix', prefix('HitCirclePrefix'))
+    set('hitCircleOverlap', overlap('HitCircleOverlap'))
+    return out
+  }
+
   // -------------------------------------------------------------------
   // 配置：目前只覆盖 `DEFAULT_SKIN_CONFIG`（14 号票）会查询的那批布尔行为开关；
   // 其余键退回 `general.config` 原始字符串表（调用方自行转型/解释）。
@@ -263,12 +316,18 @@ export class LegacySkinLayer {
       return fallback as unknown as T
     }
     if (!this.#ini) return undefined
-    // 39c 修复轮 3：`[General] Version`——官方 `CatchLegacySkinTransformer.cs:112`
+    // 39c 修复轮 3：`[General] Version`——官方 `CatchLegacySkinTransformer.cs:113`
     // `GetConfig<LegacySetting,decimal>(Version)?.Value ?? 1` 用它在 Version<2.3 时优先旧式接盘。
     // `legacySkinDecoder.ts` 已经把这一行解析成 `general.legacyVersion`（默认 1.0，对齐官方
     // `LegacySkinDecoder.cs:69` 没写这行时的默认值），这里只是把已经解析好的字段接进 `getConfig`
     // 通道——不是新解析逻辑。
-    if (key === 'Version') return this.#ini.general.legacyVersion as unknown as T
+    if (key === 'Version') {
+      // 39j 2a 修复轮（D339）：谱面自带层不答 Version（`allowVersionLookups` 为假）。官方
+      // `LegacyBeatmapSkin.GetConfig`（`LegacyBeatmapSkin.cs:75-83`）对 Version 直接返回 null，
+      // 不回落到 general 的解析结果——所以这里返回 undefined，而不是落到下面的通用字符串表。
+      if (!this.#allowVersionLookups) return undefined
+      return this.#ini.general.legacyVersion as unknown as T
+    }
     const catchColourField = CATCH_COLOUR_CONFIG_KEYS[key]
     if (catchColourField) {
       const legacy = this.#ini.catchColours[catchColourField]

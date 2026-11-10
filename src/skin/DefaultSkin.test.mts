@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DefaultSkin } from './DefaultSkin.ts'
+import { DEFAULT_COMBO_COLOURS } from './colours.ts'
 
 test('四个方法全部同步返回（不返回 Promise/thenable）', () => {
   const skin = new DefaultSkin()
@@ -47,6 +48,13 @@ test('getComboColour 对任意非负整数都恒有定义，返回 0..255 的 RG
     assert.ok(Number.isInteger(c.g) && c.g >= 0 && c.g <= 255)
     assert.ok(Number.isInteger(c.b) && c.b >= 0 && c.b <= 255)
   }
+})
+
+test('39e：官方连击序号从 1 起，内置色表为此错一位——第一个连击（序号 1）仍是色表第 0 色，画面与改前一致', () => {
+  const skin = new DefaultSkin()
+  assert.deepEqual(skin.getComboColour(1), DEFAULT_COMBO_COLOURS[0])
+  assert.deepEqual(skin.getComboColour(2), DEFAULT_COMBO_COLOURS[1])
+  assert.deepEqual(skin.getComboColour(1 + DEFAULT_COMBO_COLOURS.length), DEFAULT_COMBO_COLOURS[0])
 })
 
 test('已知配置键返回文档化的默认值', () => {

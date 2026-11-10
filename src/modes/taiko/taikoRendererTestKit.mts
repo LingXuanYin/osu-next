@@ -20,8 +20,11 @@ import { Container } from 'pixi.js'
 import { applyImportedSkin, clearImportedSkin } from '../../skin/currentSkin.ts'
 import { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { TaikoPlayfieldRenderer } from './TaikoPlayfieldRenderer.ts'
+import { ControlPointInfo } from '../../beatmap/controlPoints.ts'
+import type { TaikoBarLineDef } from './convert.ts'
 import type { TaikoDrumRollState, TaikoHitState, TaikoRuleset, TaikoSwellState } from './TaikoRuleset.ts'
 import type { VisibilitySnapshot } from '../shared/visibilityHook.ts'
+import type { TaikoEffectsSnapshot } from './effectsHook.ts'
 import type { RendererOptions } from '../shared/visibilityWiring.ts'
 
 export type TaikoHook = VisibilitySnapshot & { readonly hitTargetX: number; readonly trackRightEdgePx: number; readonly barRightEdgePx: number }
@@ -76,7 +79,24 @@ type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: un
 
 /** 18e（D250）：鼓面的亮色圆盘用 Pixi 的 `FillGradient`，`Graphics.fill(gradient)` 当场建一张 canvas 纹理（`FillGradient.buildLinearGradient`），Node 里没有 `document`。
  *  只给到「建得出来」的最小桩：`createElement('canvas')` 返回带宽高与 2d 上下文桩的对象。渲染从不发生，纹理内容无意义。 */
-const canvasContextStub = new Proxy({}, { get: (_t, prop) => (prop === 'createLinearGradient' || prop === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => undefined), set: () => true })
+/** 39j：载入时转灰阶的贴图（`greyscaleTextureFromImage`）要 `drawImage` + `getImageData`。桩把像素读成不透明白，并数被取过像素的次数（`greyscaleReads`）——Node 里没有真的解码，像素内容由浏览器端到端覆盖。 */
+export const greyscaleReads = { count: 0 }
+const canvasContextStub = new Proxy(
+  {},
+  {
+    get: (_t, prop) => {
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => ({ addColorStop() {} })
+      if (prop === 'getImageData') {
+        return (_x: number, _y: number, w: number, h: number) => {
+          greyscaleReads.count++
+          return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(255) }
+        }
+      }
+      return () => undefined
+    },
+    set: () => true,
+  },
+)
 export const fakeDocument = { createElement: () => ({ width: 1, height: 1, getContext: () => canvasContextStub }) }
 
 /** 一调就失败的 IndexedDB：`open()` 返回的请求在下一个微任务触发 `onerror`，`idb-keyval` 的 `promisifyRequest` 据此 reject，调用方的 `.catch` 吞掉
@@ -90,12 +110,12 @@ const failingIndexedDb = {
 }
 
 /** 装三处桩，`t.after` 里还原。 */
-export function installBrowserStubs(t: TestContext): { readHook: () => TaikoHook; onCleanup: (fn: () => void) => void } {
+export function installBrowserStubs(t: TestContext): { readHook: () => TaikoHook; readEffects: () => TaikoEffectsSnapshot; onCleanup: (fn: () => void) => void } {
   const g = globalThis as StubbedGlobals
   const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, indexedDB: g.indexedDB, document: g.document }
   const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, indexedDB: 'indexedDB' in g, document: 'document' in g }
   // `window` 是真的 `EventTarget`：18e（D250）的单测要经 `attachInput` 派发真实的键盘 / 指针事件（见 `TaikoPlayfieldRenderer.drum.test.mts`）。
-  const fakeWindow = new EventTarget() as EventTarget & { __owVisibility?: () => TaikoHook }
+  const fakeWindow = new EventTarget() as EventTarget & { __owVisibility?: () => TaikoHook; __owTaikoEffects?: () => TaikoEffectsSnapshot }
   g.Image = FakeImage
   g.HTMLImageElement = FakeImage
   g.window = fakeWindow
@@ -114,6 +134,11 @@ export function installBrowserStubs(t: TestContext): { readHook: () => TaikoHook
     readHook: () => {
       const fn = fakeWindow.__owVisibility
       assert.ok(fn, '渲染器应当已经把 __owVisibility 装到 window 上')
+      return fn()
+    },
+    readEffects: () => {
+      const fn = fakeWindow.__owTaikoEffects
+      assert.ok(fn, '渲染器应当已经把 __owTaikoEffects 装到 window 上')
       return fn()
     },
     onCleanup: (fn) => {
@@ -220,8 +245,20 @@ export function swellState(time: number, endTime: number, index: number, scrollP
   return { kind: 'swell', index, time, endTime, requiredHits: 10, scrollPxPerMs, hitsSoFar: 0, lastWasCentre: null, judged: false, result: null, pressLog: [], samples: [] }
 }
 
-export function rulesetOf(objects: readonly (TaikoHitState | TaikoDrumRollState | TaikoSwellState)[]): TaikoRuleset {
-  return { objectStates: objects } as unknown as TaikoRuleset
+/**
+ * 渲染器 `render()` 读 ruleset 的四样东西：`objectStates`；18b 起另有 `barLineStates`、`controlPointInfo`（kiai 拍）与 `getGameplayRate()`（命中弹跳时长随倍速）。
+ * 默认值是「没有小节线、没有控制点（计时点取框架默认 1000 ms、非 kiai）、倍速 1」，只想看物件的测试照旧只传物件。
+ */
+export interface RulesetExtras {
+  readonly barLines?: readonly TaikoBarLineDef[]
+  readonly controlPoints?: ControlPointInfo
+  readonly rate?: number
+}
+
+export function rulesetOf(objects: readonly (TaikoHitState | TaikoDrumRollState | TaikoSwellState)[], extras: RulesetExtras = {}): TaikoRuleset {
+  const controlPointInfo = extras.controlPoints ?? new ControlPointInfo()
+  const rate = extras.rate ?? 1
+  return { objectStates: objects, barLineStates: extras.barLines ?? [], controlPointInfo, getGameplayRate: () => rate } as unknown as TaikoRuleset
 }
 
 /** 钩子里按物件时刻取读数；不在场返回 null。 */

@@ -24,7 +24,7 @@ import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
 import type { LegacyHitKey, LegacyManiaSkinConfig } from '../../skin/ini/legacyManiaSkinDecoder.ts'
 import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
-import { createScrollPositioner, type ScrollPositioner } from './scrollAlgorithm.ts'
+import { createScrollPositioner, DEFAULT_TIME_RANGE_MS, type ScrollPositioner } from './scrollAlgorithm.ts'
 import { hitLineYFor, type ScrollDirection } from './scrollDirection.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { judgementProcessedTimeMs } from '../../scoring/judgementResult.ts'
@@ -537,6 +537,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private scrollPositioner: ScrollPositioner | null = null
   private barLines: readonly BarLine[] = []
   private lastBeatmap: unknown = null
+  private lastConstantSpeed = false
 
   /** D208：每帧复用的集合（`.clear()`），不再每帧 `new Set`。 */
   private readonly stillTaps = new Set<number>()
@@ -701,9 +702,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig)
 
     const beatmap = ruleset.beatmap
-    if (beatmap !== this.lastBeatmap) {
+    if (beatmap !== this.lastBeatmap || ruleset.constantSpeed !== this.lastConstantSpeed) {
       this.lastBeatmap = beatmap
-      this.scrollPositioner = beatmap ? createScrollPositioner(beatmap) : null
+      this.lastConstantSpeed = ruleset.constantSpeed
+      // 22k：Constant Speed 选恒速算法（官方 `ManiaModConstantSpeed.cs:27-31`）；小节线的时刻与算法无关，位置经同一个定位器。
+      this.scrollPositioner = beatmap ? createScrollPositioner(beatmap, DEFAULT_TIME_RANGE_MS, { constant: ruleset.constantSpeed }) : null
       this.barLines = beatmap ? generateBarLines(beatmap) : []
     }
 
