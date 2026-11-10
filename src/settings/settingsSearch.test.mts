@@ -73,6 +73,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'input-binding',
       'input-mouse',
       'interface-main-menu',
+      'interface-song-select',
       'gameplay-audio',
       'gameplay-beatmap',
       'gameplay-hud',
@@ -95,7 +96,7 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   for (const sec of SETTINGS_SECTIONS) {
     assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id) || SETTINGS_ITEMS.some((it) => it.section === sec.id), sec.id)
   }
-  assert.equal(SETTINGS_ITEMS.length, 20, '32d 2a 之后：15 个原有条目 + 5 个新条目')
+  assert.equal(SETTINGS_ITEMS.length, 21, '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」再加 1 个')
 })
 
 test('splitSearchTerms 只按空格切，丢掉空串（SearchContainer.cs:123）', () => {
@@ -288,4 +289,19 @@ test('改键入口：主面板里是一个「配置」按钮条目，不是一�
     assert.equal(searchSettings(q).itemVisible['keybinds-configure'], true, q)
   }
   assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'keybinds-configure')?.subsection, 'input-binding')
+})
+
+test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 排在主菜单之后）：「背景模糊」开关挂在界面分区的选歌小节下（43q 交 32d 接线）', () => {
+  const subs = SETTINGS_SUBSECTIONS.filter((s) => s.section === 'interface').map((s) => s.id)
+  assert.deepEqual(subs, ['interface-main-menu', 'interface-song-select'])
+  assert.equal(settingsSubsectionTitle('interface-song-select'), '选歌')
+  assert.equal(settingsItemLabel('song-select-background-blur'), '背景模糊')
+  assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'song-select-background-blur')?.subsection, 'interface-song-select')
+  for (const q of ['选歌', '背景模糊', 'blur', 'song select', '模糊']) {
+    const r = searchSettings(q)
+    assert.equal(r.itemVisible['song-select-background-blur'], true, q)
+    assert.equal(r.subsectionVisible['interface-song-select'], true, q)
+  }
+  assert.equal(searchSettings('blur').itemVisible['menu-tips'], false)
+  assert.equal(searchSettings('blur').subsectionVisible['interface-main-menu'], false)
 })
