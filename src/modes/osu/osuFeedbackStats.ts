@@ -9,6 +9,8 @@
 // 判据（17b 设计 §2.4、票面验收 3）：同一张谱面第二轮播放时，`created` 不增长，每个池的 live + free 不增长。
 
 import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } from 'pixi.js'
+import type { ArgonSpinnerReading } from './osuArgonSpinnerView.ts'
+import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
 
 export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container'
 
@@ -120,6 +122,8 @@ export interface OsuSliderReading {
   readonly bodyShakeX: number
   readonly partsShakeX: number
   readonly bodyAlpha: number
+  /** 17f：内置滑条体淡入 / 淡出时整体透明度滤镜的 alpha；稳态（不经滤镜）与导入皮肤为 null。 */
+  readonly bodyFadeFilterAlpha: number | null
   readonly ballVisible: boolean
   readonly ballX: number
   readonly ballY: number
@@ -130,6 +134,25 @@ export interface OsuSliderReading {
   readonly followBlend: string
   readonly tailVisible: boolean
   readonly tailAlpha: number
+  /** 17f：内置滑条球（Argon）的读数；导入皮肤的球（一张精灵）为 null。 */
+  readonly argonBall: ArgonBallReading | null
+  /** 17f：这一帧在场的折返箭头（Argon 与导入皮肤的都在，`kind` 区分）。 */
+  readonly arrows: readonly ArrowReading[]
+  /** 17f：这一帧画出来的 tick 圈（含判定后还在淡出的）。 */
+  readonly ticks: readonly OsuSliderTickReading[]
+}
+
+/** 17f：一个 tick 圈这一帧的读数。位置与尺寸是画布像素；`kind` = 内置（Argon 彩色环）或导入皮肤那一路（白色细环）。 */
+export interface OsuSliderTickReading {
+  kind: 'argon' | 'legacy'
+  x: number
+  y: number
+  alpha: number
+  /** 弹出 / 命中放大的缩放（0.5 → 1 → 命中 1.5 倍）。 */
+  scale: number
+  outerDiameterPx: number
+  borderPx: number
+  tint: number
 }
 
 export interface OsuSpinnerReading {
@@ -139,6 +162,8 @@ export interface OsuSpinnerReading {
   readonly rpmVisible: boolean
   readonly rpmAlpha: number
   readonly discAlpha: number
+  /** 17f：内置转盘（Argon）的读数；导入皮肤那一路（画旧三张图）为 null。 */
+  readonly argon: ArgonSpinnerReading | null
 }
 
 export interface OsuFollowPointReading {
