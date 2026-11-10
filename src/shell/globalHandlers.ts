@@ -11,6 +11,7 @@
 //     ToggleNotifications 是工具栏按钮的 Hotkey（`ToolbarButton.cs:195-204`，等于点一下按钮）。本仓游玩中工具栏收起，三个都不处理（32c 裁定）。
 //   · 截图：`ScreenshotManager.cs:64-78`，见 `screenshot.ts`。
 //   · 音乐热键：`MusicKeyBindingHandler.cs:34-68`，纯规则见 `musicHotkeys.ts`；成功时弹 `MusicActionToast`（`:83-97`）。
+//   · 皮肤三键（39l）：`OsuGame.cs:1636-1657` → `SkinManager.SelectRandomSkin / SelectNextSkin / SelectPreviousSkin`（`SkinManager.cs:172-232`）。
 
 import { getSetting, setSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA, type FrameSyncMode } from '../settings/schema.ts'
@@ -45,6 +46,11 @@ export interface GlobalHandlerDeps {
   readonly toggleNotifications: () => void
   /** 截图；画面上没有游戏画布时返回 false（键不被吃掉）。 */
   readonly screenshot: () => boolean
+  /** 皮肤库的随机与循环（39l，`currentSkin.ts`）。切换后的提示条由 `currentSkinId` 的设置变更提示（osd.ts）出，这里不重复出。 */
+  readonly skins: {
+    readonly selectRandom: () => void
+    readonly cycle: (dir: 1 | -1) => void
+  }
 }
 
 export function createGlobalHandlers(deps: GlobalHandlerDeps): Record<string, GlobalActionHandler> {
@@ -97,6 +103,20 @@ export function createGlobalHandlers(deps: GlobalHandlerDeps): Record<string, Gl
     toggleNotifications: () => whenToolbarUsable(deps.toggleNotifications),
 
     takeScreenshot: () => deps.screenshot(),
+
+    // 皮肤三键：官方 `OsuGame.cs:1636-1657`，动作之后恒返回 true；游玩中也处理（没有 inGameplay 检查），画面在离开游玩时再套用（39l 裁定 5，见 `currentSkin.ts`）。
+    randomSkin() {
+      deps.skins.selectRandom()
+      return true
+    },
+    nextSkin() {
+      deps.skins.cycle(1)
+      return true
+    },
+    previousSkin() {
+      deps.skins.cycle(-1)
+      return true
+    },
 
     musicPrev: () => music('musicPrev'),
     musicNext: () => music('musicNext'),

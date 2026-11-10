@@ -60,6 +60,10 @@ function harness(over: Partial<GlobalHandlerDeps> = {}) {
       calls.push('screenshot')
       return true
     },
+    skins: {
+      selectRandom: () => void calls.push('skin:random'),
+      cycle: (dir) => void calls.push(`skin:cycle:${dir}`),
+    },
     ...over,
   }
   return { handlers: createGlobalHandlers(deps), bus, volume, osd, jukebox, calls, tick: (ms: number) => (clock += ms) }
@@ -207,4 +211,13 @@ test('音乐热键：改键之后提示里的快捷键跟着变（提示读当�
   const h = harness({ overrides: () => ({ [globalOverrideKey('audioControl', 'musicNext')]: [chord('f8')] }) })
   h.handlers.musicNext!('musicNext')
   assert.match(h.osd.latest()?.toast.shortcut ?? '', /F8/)
+})
+
+test('皮肤三键：随机、上一个、下一个各调皮肤库的对应入口（OsuGame.cs:1636-1657），都返回 true；提示条不在这里出（由 currentSkinId 的设置变更提示出）', () => {
+  const h = harness()
+  assert.equal(h.handlers.randomSkin!('randomSkin'), true)
+  assert.equal(h.handlers.nextSkin!('nextSkin'), true)
+  assert.equal(h.handlers.previousSkin!('previousSkin'), true)
+  assert.deepEqual(h.calls, ['skin:random', 'skin:cycle:1', 'skin:cycle:-1'])
+  assert.equal(h.osd.latest(), null)
 })
