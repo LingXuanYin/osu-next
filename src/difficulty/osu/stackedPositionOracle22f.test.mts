@@ -3,7 +3,7 @@
 // 经 `computeStacking` 的堆叠高度算出）是本仓唯一导出的逐物件堆叠后位置。
 //
 // 精度：官方 `Vector2` 是 float32。oracle 写进 JSON 时是能还原为 float32 的最短十进制，读入后套一次
-// `Math.fround` 得到官方的值；本仓 `vec2f` 在每一步基础运算后 fround，与之对齐。实测 4 个作业共 708 个坐标
+// `Math.fround` 得到官方的值；本仓 `vec2f` 在每一步基础运算后 fround，与之对齐。实测作业里的坐标
 // （x、y 各算一个）与官方逐位相等，最大偏差 0，所以比较不设容差。若以后舍入顺序的改动造成 1 个 float32 ULP
 // 的偏差（[256,512) 上是 2^-15 ≈ 3.05e-5 px），再按 ULP 放宽，并在这里写明理由。
 
@@ -25,9 +25,9 @@ interface Oracle22fJob {
 }
 
 const jobs = (JSON.parse(readFileSync(fileURLToPath(ORACLE_22F), 'utf8')) as { jobs: readonly Oracle22fJob[] }).jobs
-// 与 `computeStacking` 的对照用例同一批：不带 mod 的 3 个作业，加上只带 HR 的 1 个作业。
+// 与 `computeStacking` 的对照用例同一批：不带 mod 的 4 个作业（D365 加进来的鼓泡夹具也是不带 mod 的，它没有堆叠，位置不动），加上只带 HR 的 1 个作业。
 const stackJobs = jobs.filter((job) => job.mods.every((m) => m.acronym === 'HR'))
-assert.equal(stackJobs.length, 4, 'oracle-22f 里应有 3 个不带 mod 的作业与 1 个只带 HR 的作业')
+assert.equal(stackJobs.length, 5, 'oracle-22f 里应有 4 个不带 mod 的作业与 1 个只带 HR 的作业')
 
 for (const job of stackJobs) {
   const mods = job.mods.map((m) => m.acronym)

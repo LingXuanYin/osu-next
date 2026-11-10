@@ -213,6 +213,10 @@ function jobs22f() {
   add('osu', 'src/mods/fixtures/oracle-22f/ow-rd-stack.osu', [])
   add('osu', `${OSU}/ow-hidden-stack.osu`, [])
 
+  // D365 (12c): the Catmull bulb fixture without mods. The default output has the slider end only; this one carries each slider's length
+  // (Path.Distance) and every nested object's position, which is what a test needs to compare against the product's slider geometry.
+  add('osu', `${OSU}/ow-catmull-bulb.osu`, [])
+
   // osu MR: the three reflection axes (MirrorType 0 horizontal, 1 vertical, 2 both). Golden only: the comparison is segment B's.
   for (const reflection of [0, 1, 2]) {
     add('osu', `${OSU}/diffcalc-test.osu`, [mod('MR', { reflection })])
