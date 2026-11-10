@@ -42,7 +42,7 @@ import {
   spinnerGlow,
   spinnerRing,
 } from './osuTextures.ts'
-import { cursor, cursorTrail } from './cursorTextures.ts'
+import { argonCursorDot, argonCursorGlow, argonCursorInnerRing, argonCursorRing, argonCursorRipple, cursor, cursorTrail } from './cursorTextures.ts'
 import { taikoDon, taikoKat, taikoRollBody, taikoSwell } from './taikoTextures.ts'
 import { catchBanana, catchCatcher, catchDroplet, catchFruitApple, catchFruitGrape, catchFruitOrange, catchFruitPear } from './catchTextures.ts'
 import {
@@ -112,6 +112,14 @@ export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> 
   // 光标（osu! / catch 共用）
   cursor: { tintable: false, build: cursor },
   cursortrail: { tintable: false, build: cursorTrail },
+  // 17c 段 B：内置光标（Argon，Q38）。外环与光晕乘主题色（无彩色，可 tint）；内环、中心点、涟漪环是白的；拖尾图与上面 `cursortrail` 是同一张柔光点，
+  // 单独起名是为了不被导入皮肤的 `cursortrail` 顶掉（导入皮肤的光标由 39g 走 Legacy 那一支）。
+  'argon-cursor-ring': { tintable: true, build: argonCursorRing },
+  'argon-cursor-innerring': { tintable: false, build: argonCursorInnerRing },
+  'argon-cursor-dot': { tintable: false, build: argonCursorDot },
+  'argon-cursor-glow': { tintable: true, build: argonCursorGlow },
+  'argon-cursor-ripple': { tintable: false, build: argonCursorRipple },
+  'argon-cursor-trail': { tintable: false, build: cursorTrail },
 
   // taiko
   'taiko-don': { tintable: true, build: taikoDon },

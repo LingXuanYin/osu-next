@@ -412,6 +412,9 @@ test('判定（新式）：真实命中 Great 画 hit300 主体（物件层之�
   await waitUntilTrackTime(page, 2750)
   await page.mouse.move(c.x, c.y)
   await dispatchRealtimeInputUntilTimedIn(page, 3000, () => page.keyboard.press('z'), info, { maxOvershootMs: 40, maxRetries: 6 })
+  // 17c：游玩光标（官方在判定层之上）合进来之后，鼠标停在圈心就会把读像素的那一点盖住（白色中心点），所以命中之后把鼠标挪到游玩区角落再读像素。
+  const away = play.toClient(40, 340)
+  await page.mouse.move(away.x, away.y)
   await waitUntilTrackTime(page, 3290)
   await pauseOnce(page) // 暂停后读数与截图是同一帧
   const snap = await readFeedback(page)
