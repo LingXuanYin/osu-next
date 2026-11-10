@@ -241,7 +241,7 @@ test.describe('21b-2：失败层的保存成绩', () => {
     await expect(page.getByTestId('results-rank')).toHaveText('F')
     expect(await readRecords(page)).toHaveLength(1)
 
-    // 回到选歌页：本地成绩里有这一局，等级 F；点它进入这局回放。
+    // 回到选歌页：本地成绩里有这一局，等级 F；点它。票 30 并入之后点成绩卡先进成绩详情页（结算页，等级 F），由底栏「回放」进入这局回放。
     await page.getByTestId('results-back').click()
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await page.getByTestId('ranking-tab').click()
@@ -249,6 +249,8 @@ test.describe('21b-2：失败层的保存成绩', () => {
     await expect(page.getByTestId('score-rank').first()).toHaveText('F')
     await expect(page.getByTestId('score-rank').first()).toHaveAttribute('data-rank', 'F')
     await page.getByTestId('score-row').first().click()
+    await expect(page.getByTestId('results-rank')).toHaveText('F')
+    await page.getByTestId('results-replay').click()
     await expectWatching(page)
     await expect(page.getByTestId('replay-fail-indicator')).toBeVisible({ timeout: 40_000 })
     expect(await readRecords(page)).toHaveLength(1)
