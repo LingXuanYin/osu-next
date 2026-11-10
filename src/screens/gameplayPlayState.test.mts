@@ -79,7 +79,8 @@ test('fail（22e-2b）：SD 默认（restartOnFail 假）照旧进 failing，演
 
 test('fail（22e-2b）：PF 默认（restartOnFail 真）playing → restarting，停循环音并重开；不产出 playFailSound、startFailSequence（官方 Player.cs:991）', () => {
   const result = step('playing', { type: 'fail' }, { restartOnFail: true })
-  assert.deepEqual(result, { state: 'restarting', effects: ['suppressLoops', 'restartRun'] })
+  // 官方 `Player.cs:1004-1005`：失败即重开调的是 `Restart(true)`，快速支。
+  assert.deepEqual(result, { state: 'restarting', effects: ['suppressLoops', 'quickRestartRun'] })
   assert.ok(!result.effects.includes('playFailSound'), '失败样本不应该起播')
   assert.ok(!result.effects.includes('startFailSequence'), '失败演出不应该开始')
   assert.ok(!result.effects.includes('showFailMenu'), '不露出失败层：重开直接接在后面')
@@ -228,12 +229,37 @@ test('menuKindFor：暂停层与失败层分开，其余状态不露菜单（恢
   }
 })
 
-test('canRestartFrom：暂停中、失败层上与失败即重开的过渡态都能重开（同一条重开），其余状态不行', () => {
-  assert.equal(canRestartFrom('paused'), true)
-  assert.equal(canRestartFrom('failed'), true)
-  assert.equal(canRestartFrom('restarting'), true)
-  for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'resultsPending', 'finished'] as const) {
+test('canRestartFrom（16d）：除装配中、已离开、已在重开之外的状态都能重开——官方 `Player.Restart` 只看 AllowRestart，暂停只停游戏时钟、不挡快捷键', () => {
+  for (const s of ['playing', 'paused', 'resumeGate', 'replayPaused', 'failing', 'failed', 'resultsPending'] as const) {
+    assert.equal(canRestartFrom(s), true, `${s} 能重开`)
+  }
+  for (const s of ['loading', 'restarting', 'finished'] as const) {
     assert.equal(canRestartFrom(s), false, `${s} 不能重开`)
+  }
+})
+
+test('restart（16d）：能重开的状态都进 restarting，效果是 restartRun（普通）或 quickRestartRun（快速）；已在重开、装配中、已离开静默忽略', () => {
+  for (const s of ['playing', 'paused', 'resumeGate', 'replayPaused', 'failing', 'failed'] as const) {
+    assert.deepEqual(step(s, { type: 'restart', quick: false }), { state: 'restarting', effects: ['restartRun'] }, `${s} 普通`)
+    assert.deepEqual(step(s, { type: 'restart', quick: true }), { state: 'restarting', effects: ['quickRestartRun'] }, `${s} 快速`)
+  }
+  for (const s of ['loading', 'restarting', 'finished'] as const) {
+    assert.deepEqual(step(s, { type: 'restart', quick: true }), { state: s, effects: [] }, `${s} 不响应`)
+  }
+})
+
+test('restart（16d）：已通关等结算时重开，先撤掉排好的结算（官方 `Restart` 先置 isRestarting，`PerformExit` 不再强推结算，`Player.cs:681-685`）', () => {
+  assert.deepEqual(step('resultsPending', { type: 'restart', quick: true }), { state: 'restarting', effects: ['cancelScheduledResults', 'quickRestartRun'] })
+  assert.deepEqual(step('resultsPending', { type: 'restart', quick: false }), { state: 'restarting', effects: ['cancelScheduledResults', 'restartRun'] })
+})
+
+test('quickExit（16d）：游玩中、暂停、失败层等直接退出回选歌页（quitRun）；已通关等结算时与 Esc 同样，立即结算（官方 `PerformExit` 的 HasPassed 分支）；装配中、重开中、已离开忽略', () => {
+  for (const s of ['playing', 'paused', 'resumeGate', 'replayPaused', 'failing', 'failed'] as const) {
+    assert.deepEqual(step(s, { type: 'quickExit' }), { state: 'finished', effects: ['quitRun'] }, s)
+  }
+  assert.deepEqual(step('resultsPending', { type: 'quickExit' }), { state: 'finished', effects: ['cancelScheduledResults', 'finishRun'] })
+  for (const s of ['loading', 'restarting', 'finished'] as const) {
+    assert.deepEqual(step(s, { type: 'quickExit' }), { state: s, effects: [] }, `${s} 不响应`)
   }
 })
 

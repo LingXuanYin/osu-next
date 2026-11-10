@@ -28,7 +28,7 @@
 //   S1：内容层不写变换（`GameplayScene.setFailContent` 的 `scale.set` 去掉）→ S1、S4 的内容层断言红。
 //   S1、S4：副本里入场层改回分别挂 under / playfieldRoot / over 三个子节点（不挂 contentRoot）→ S1 的 `playfieldInContent` 断言红（第二阶段跑）。
 //   S2：`finishFailAnimation` 分支不写终态（去掉 `applyFailVisual(..., true)`）→ S2 的终态断言红。
-//   S3：重开不复原（`requestRestart` 里的 `clearFailVisual()` 去掉）→ S3 红（内容层不恒等、背景不回去）。
+//   S3：重开不复原（16d 起重开新建一个 `Gameplay`，失败样式随旧实例卸载；拔线改为：`App.restartPlay` 不换实例、旧 `Gameplay` 原地继续——失败样式不复原）→ S3 红（内容层不恒等、背景不回去）。
 //   （D316 / S5 的 `stopFrameLoop()` 不列为拔线：等价变异，读代码的推断，见 S5 用例旁的注释。）
 //   S6：渲染器不套掉落（`OsuPlayfieldRenderer.render` 里 `applyCircleFailDrop` 调用去掉）→ 旋转 / 缩放 / 位置断言红；物件层不淡出（`objectsLayer.alpha = …` 去掉）→ 物件层 alpha 断言红。
 //   S6b：滑条只套主体容器不套其余部件容器 → 滑条 `parts` 读数红；转盘不套 → 转盘读数红。
@@ -309,7 +309,7 @@ test('S2 演出中按返回键：按下后下一帧内容层为终态、红闪�
 // ---------------------------------------------------------------------------------------------
 
 test('S3 重试：新的一局画面复原——内容层恒等、背景 tint 回到失败前的值、`.hud` 没有失败样式、红闪不在', async ({ page }) => {
-  // 拔线：`requestRestart` 里的 `clearFailVisual()` 去掉 → 内容层不恒等、背景不回去，断言红。
+  // 拔线：重开不新建 `Gameplay`（16d 之前是 `requestRestart` 里的 `clearFailVisual()`，现已随原地重建删除）→ 内容层不恒等、背景不回去，断言红。
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await startFromSongSelect(page, failerOsz())
@@ -321,6 +321,8 @@ test('S3 重试：新的一局画面复原——内容层恒等、背景 tint �
   await page.getByTestId('fail-retry').click()
   await expect(page.getByTestId('fail-menu')).toHaveCount(0)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20_000 })
+  // 16d：重开新建一局，背景淡入从头来一遍（同首局，见上面的 1000 ms）；落定之后再读。
+  await page.waitForTimeout(1000)
   await nextFrame(page)
 
   const reading = await page.evaluate(() => (window as unknown as { __owFailStage: () => FailStageReading }).__owFailStage())

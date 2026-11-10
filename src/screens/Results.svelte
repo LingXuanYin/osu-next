@@ -35,6 +35,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   import { getSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { screenHotkeysEnabled } from '../shell/overlayGate.ts'
+  // 16d：按住 `quickRetry` 快速重开（官方 `ResultsScreen` 的热键重试，`ResultsScreen.cs:195-232`；全屏黑层与音量压低是 `HotkeyRetryOverlay` 的）。
+  import { createHoldDriver, type HoldDriver } from './holdHotkeyDriver.ts'
+  import HotkeyHoldOverlay from './HotkeyHoldOverlay.svelte'
+  import { audioManager } from '../audio/AudioManager.ts'
 
   interface Props {
     state: ResultsScoreState
@@ -58,6 +62,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     onWatchReplay?: () => void
     /** 底栏「重试」：照官方重开同一类局。实况走选歌页的同一条开局路径（并写最近游玩时间）；重看与 autoplay 再看一遍、不写（由 `App.svelte` 负责）。缺省时不可用。 */
     onRetry?: () => void
+    /** 16d：按住 `quickRetry` 满激活时长：快速重开这一局 / 这次回放（官方 `allowHotkeyRetry`：由一局游玩或一次回放进入的结算页才响应；成绩详情页不传，不响应）。缺省 = 不响应。 */
+    onQuickRetry?: () => void
     /** 是否播准确率圈与评级字母的入场时间线（46g，D290）。`App.svelte` 按官方 `ResultsScreen.cs:184-187` 的条件传入：游玩或非 autoplay 的回放进来才播。 */
     playTimeline?: boolean
     /** 46h（裁定 5）：游玩时间（epoch 毫秒），成绩面板底部显示「游玩于 …」。缺省不显示。实况局是进结算页时取的那一刻（与落库同一个值），由 `App.svelte` 传入。 */
@@ -79,6 +85,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     canWatchReplay = false,
     onWatchReplay,
     onRetry,
+    onQuickRetry,
     playTimeline = false,
     playedAt,
     statsUnavailable,
@@ -91,6 +98,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   function onWindowKeydown(e: KeyboardEvent): void {
     const key = physicalKeyFromKeyboardEvent(e)
     if (!key || e.metaKey || !screenHotkeysEnabled()) return
+    // 16d：按住 `quickRetry`（命中就吞掉：Ctrl+R 是浏览器的刷新；自动重复也吞）。
+    if (onQuickRetry !== undefined && holdDriver?.keydown(key, pressedKeysOf(new Set(), key, e), e.repeat)) {
+      e.preventDefault()
+      return
+    }
     if (!saveReplayKeyHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) return
     e.preventDefault()
     if (resultsReplayHotkeyFires(canWatchReplay, e.repeat)) onWatchReplay?.()
@@ -254,8 +266,27 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   // （`performance.now() - mountedAtMs`），配合 `controlPoints` 的真实 timing points 算出节拍相位。这里没有播放任何音频，不产生第二路音轨。
   let rootEl: HTMLElement | null = null
   let beatHandle: BeatSyncHandle | null = null
+  /** 16d：按住 `quickRetry` 的驱动与黑层。 */
+  let holdDriver: HoldDriver | null = null
+  // 本文件有个叫 `state` 的 prop，`$state` 会被当成对它的 store 订阅（`store_rune_conflict`），所以这里与 `clock` 一样用 `writable`。
+  const holdOverlayAlpha = writable(0)
+
+  function onWindowKeyup(e: KeyboardEvent): void {
+    const key = physicalKeyFromKeyboardEvent(e)
+    if (key) holdDriver?.keyup(key)
+  }
 
   onMount(() => {
+    holdDriver = createHoldDriver({
+      overrides: () => getSetting(SETTINGS_SCHEMA.globalShortcutOverrides),
+      actions: ['quickRetry'],
+      activationDelayMs: () => getSetting(SETTINGS_SCHEMA.uiHoldActivationDelay),
+      onChange: (s) => {
+        holdOverlayAlpha.set(s.overlayAlpha)
+        audioManager.setHoldDim(s.volumeMultiplier)
+      },
+      onFire: () => onQuickRetry?.(),
+    })
     const mountedAtMs = performance.now()
     if (rootEl) {
       beatHandle = attachBeatSync(rootEl, () => {
@@ -263,11 +294,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         return jukebox.beatSyncSource()
       })
     }
-    return () => beatHandle?.detach()
+    return () => {
+      beatHandle?.detach()
+      holdDriver?.dispose()
+      holdDriver = null
+    }
   })
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} />
+<svelte:window onkeydown={onWindowKeydown} onkeyup={onWindowKeyup} onblur={() => holdDriver?.releaseAll()} />
 
 <main data-testid="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">
@@ -483,7 +518,19 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   </footer>
 </main>
 
+{#if $holdOverlayAlpha > 0}
+  <!-- 16d：按住 `quickRetry` 的全屏黑层（官方 `HoldToConfirmOverlay`）。固定定位盖满视口，不随结算页滚动。 -->
+  <div class="hold-layer"><HotkeyHoldOverlay alpha={$holdOverlayAlpha} zIndex={100} /></div>
+{/if}
+
 <style>
+  .hold-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 30; /* 在结算页之上、设置抽屉（40）/ 工具栏（50）之下 */
+    pointer-events: none;
+  }
+
   /* 版式（46e，照官方 `ResultsScreen.cs`）：
    *  - `main` 全宽、占满视口高，纵向两行：上行是可滚动的内容，下行是底栏。底栏是 grid 的固定行（官方 `:150-153`、`:177` 的 AutoSize 行），
    *    所以永远在视口底部，不随内容滚走。
