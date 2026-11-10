@@ -9,3 +9,13 @@ export async function openKeybindsSubPanel(page: Page): Promise<void> {
   await page.getByTestId('settings-keybinds-configure').click()
   await expect(page.getByTestId('keybinds-panel')).toBeVisible()
 }
+
+/**
+ * 子面板开着时，主面板（含「关闭」按钮）是 `inert`、淡出之后 `visibility: hidden`（官方 `SettingsOverlay.cs:107-132`，
+ * 子面板盖住主内容），点不到 `settings-close`。要关抽屉，先用返回钮把子面板收回去。
+ * 返回时子面板已关、主面板可操作。
+ */
+export async function closeKeybindsSubPanel(page: Page): Promise<void> {
+  await page.getByTestId('settings-keybinds-subpanel-back').click()
+  await expect(page.getByTestId('keybinds-panel')).not.toBeVisible()
+}
