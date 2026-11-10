@@ -54,10 +54,10 @@ async function setup(t: TestContext, width = 1280, height = 720): Promise<{ rend
   return { renderer, stage, readHook: () => readHook() as Hook, onCleanup }
 }
 
-/** stage 子层 [2] 是鼓面（轨道条、判定圈、鼓面、物件层）；它的子层顺序：左半、右半、中缝外圈段、中缝内盘段。半鼓的子层：咔底、咔闪光、咚底、咚闪光、遮罩。 */
+/** stage 里按标签找鼓面（18b 起 stage 里还有爆炸层、小节线层、代理层与飞出层，鼓面的下标不再固定）；它的子层顺序：左半、右半、中缝外圈段、中缝内盘段。半鼓的子层：咔底、咔闪光、咚底、咚闪光、遮罩。 */
 function drumTree(stage: Container): { body: Container; left: Container; right: Container; splitOuter: Graphics; splitInner: Graphics } {
-  const body = stage.children[2] as Container
-  assert.equal(body.label, 'taiko-drum', 'stage 子层 [2] 应是鼓面')
+  const body = stage.children.find((c) => c.label === 'taiko-drum') as Container
+  assert.ok(body, 'stage 里应有鼓面（标签 taiko-drum）')
   assert.equal(body.children.length, 4, '左半、右半、中缝外圈段、中缝内盘段')
   return { body, left: body.children[0] as Container, right: body.children[1] as Container, splitOuter: body.children[2] as Graphics, splitInner: body.children[3] as Graphics }
 }

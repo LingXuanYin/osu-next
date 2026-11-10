@@ -65,7 +65,7 @@ function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string
 test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background/Input 无条目，不建）', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
-    ['skin', 'input', 'interface', 'gameplay', 'audio', 'graphics'],
+    ['skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
   )
   assert.deepEqual(
     SETTINGS_SUBSECTIONS.map((s) => s.id),
@@ -78,6 +78,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'gameplay-beatmap',
       'gameplay-hud',
       'gameplay-mods',
+      'ruleset-taiko',
       'audio-volume',
       'graphics-renderer',
     ],
@@ -96,7 +97,7 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   for (const sec of SETTINGS_SECTIONS) {
     assert.ok(SETTINGS_SUBSECTIONS.some((s) => s.section === sec.id) || SETTINGS_ITEMS.some((it) => it.section === sec.id), sec.id)
   }
-  assert.equal(SETTINGS_ITEMS.length, 21, '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」再加 1 个')
+  assert.equal(SETTINGS_ITEMS.length, 23, '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2')
 })
 
 test('splitSearchTerms 只按空格切，丢掉空串（SearchContainer.cs:123）', () => {
@@ -304,4 +305,15 @@ test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 �
   }
   assert.equal(searchSettings('blur').itemVisible['menu-tips'], false)
   assert.equal(searchSettings('blur').subsectionVisible['interface-main-menu'], false)
+})
+
+test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
+  // 原值 → 新值：18b 写这条时设置页还是旧布局，两行挂在「游玩体验」分区（`gameplay`）；32d 2b 并入后分区与小节照官方重排，
+  // 官方把它们放在规则集分区的 osu!taiko 小节（`RulesetSection.cs:29-32`、`TaikoSettingsSubsection.cs:17`），所以改成 `ruleset`。
+  const both = searchSettings('taiko')
+  assert.deepEqual(itemIds(both.itemVisible), ['taiko-hit-animations', 'taiko-rate-adjusted-hit-animation'])
+  assert.deepEqual(sectionIds(both.sectionVisible), ['ruleset'])
+  assert.deepEqual(subsectionIds(both.subsectionVisible), ['ruleset-taiko'])
+  const rate = searchSettings('倍速')
+  assert.deepEqual(itemIds(rate.itemVisible), ['taiko-rate-adjusted-hit-animation'])
 })

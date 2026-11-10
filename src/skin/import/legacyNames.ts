@@ -78,6 +78,43 @@ export const LEGACY_TEXTURE_CANDIDATES: Readonly<Record<string, readonly string[
   // 摇摆（swell）官方复用 osu! 转盘的贴图（`LegacySwell.cs` 直接 `GetTexture("spinner-osu")`）。
   'taiko-swell': ['spinner-osu'],
 
+  // 39j 2a：旧版 taiko 组件（`TaikoLegacySkinTransformer.cs:121-214` 的门 + 各组件）。下面每个组件的贴图都是裸
+  // `GetTexture`，不查动画帧；只有 `sliderscorepoint` 是 `GetAnimation(…, animatable: false)`，只取单张、不查 `-0` 帧序列。
+  // 门（有这张图才用旧版组件，否则回落内置）是渲染器构造时的判断，用 39d 的 `getSkinTextureScale(逻辑名)` 信号（2b 接线），不在这张表里表达。
+  // 鼓面 `LegacyInputDrum`（门 `taiko-bar-left`，`TaikoLegacySkinTransformer.cs:121-123`）：
+  'taiko-bar-left': ['taiko-bar-left'], // LegacyInputDrum.cs:39
+  'taiko-drum-outer': ['taiko-drum-outer'], // LegacyInputDrum.cs:126（每半鼓的外圈 Rim）
+  'taiko-drum-inner': ['taiko-drum-inner'], // LegacyInputDrum.cs:127（每半鼓的内盘 Centre）
+  // 判定圈 `TaikoLegacyHitTarget`（门 `taikobigcircle`，`TaikoLegacySkinTransformer.cs:146-148`）。逻辑名不复用
+  // `taiko-big`（它走 160 裁切）也不复用 osu 的 `approachcircle` 逻辑名（设计 notes-04 §1）。
+  'taiko-hit-target': ['taikobigcircle'], // TaikoLegacyHitTarget.cs:38
+  'taiko-approach': ['approachcircle'], // TaikoLegacyHitTarget.cs:30（组件内没有门：缺图就是空，不回落）
+  // 轨道条 `TaikoLegacyPlayfieldBackgroundRight`（门 `taiko-bar-right`，`TaikoLegacySkinTransformer.cs:152-156`；左侧空位的门也是它，`:158-163`）：
+  'taiko-bar-right': ['taiko-bar-right'], // TaikoLegacyPlayfieldBackgroundRight.cs:31
+  'taiko-bar-right-glow': ['taiko-bar-right-glow'], // TaikoLegacyPlayfieldBackgroundRight.cs:37（kiai 光，每帧 ±|dt|/200）
+  // 摇铃 `LegacySwell`（门 `spinner-circle`，`TaikoLegacySkinTransformer.cs:140-142`）。`taiko-swell` 已在上面，不动。
+  'taiko-swell-warning': ['spinner-warning'], // LegacySwell.cs:54
+  'taiko-swell-circle': ['spinner-circle'], // LegacySwell.cs:77
+  'taiko-swell-approach': ['spinner-approachcircle'], // LegacySwell.cs:84
+  // 卷轴 `LegacyTaikoScroller`（门 `taiko-slider`，`TaikoLegacySkinTransformer.cs:200-204`）：
+  'taiko-slider': ['taiko-slider'], // LegacyTaikoScroller.cs:122
+  'taiko-slider-fail': ['taiko-slider-fail'], // LegacyTaikoScroller.cs:123
+  // kiai 光圈 `LegacyKiaiGlow`（门 `taiko-glow`，`TaikoLegacySkinTransformer.cs:209-213`）：
+  'taiko-glow': ['taiko-glow'], // LegacyKiaiGlow.cs:31
+  // 鼓卷 tick（D333）：逻辑名自定为 `taiko-roll-tick`；官方是 `GetAnimation("sliderscorepoint", false, false)`（`TaikoLegacySkinTransformer.cs:137-138`）。
+  'taiko-roll-tick': ['sliderscorepoint'],
+  // 18b 段 A：旧版命中/漏判动画与小节线。命中精灵是 `GetAnimation(name, animatable: true, looping: false)`
+  // （`TaikoLegacySkinTransformer.cs:172`、`:181`、`:185`）：`animatable` 时先找帧序列第 0 帧 `name-0`，
+  // 找不到才退到裸名（`LegacySkinExtensions.cs:66-84`），与 `taiko-hit-overlay` 同一约定；这里只登记第 0 帧，
+  // 逐帧播放不在这张表里表达。小节线是裸 `GetTexture("taiko-barline")`，不查帧（`LegacyBarLine.cs:17`；
+  // 门 `TaikoLegacySkinTransformer.cs:166`）。
+  'taiko-barline': ['taiko-barline'],
+  'taiko-hit0': ['taiko-hit0-0', 'taiko-hit0'], // 漏判（`getHitName`，`TaikoLegacySkinTransformer.cs:229`）
+  'taiko-hit100': ['taiko-hit100-0', 'taiko-hit100'], // 第 100 档（`:232`）
+  'taiko-hit300': ['taiko-hit300-0', 'taiko-hit300'], // 第 300 档（`:235`）
+  'taiko-hit100k': ['taiko-hit100k-0', 'taiko-hit100k'], // 强击的第二次命中，`$"{hitName}k"`（`:185`）
+  'taiko-hit300k': ['taiko-hit300k-0', 'taiko-hit300k'], // 同上（`:185`）
+
   // catch —— CatchLegacySkinTransformer.cs / LegacyFruitPiece.cs（`FruitVisualRepresentation` 的
   // Pear/Grape/Pineapple/Raspberry 四态分别对应文件名 pear/grapes/apple/orange——官方那两个"apple"/
   // "orange"实际来自 Pineapple/Raspberry 这个错位命名是官方自己的历史包袱，这里只对齐**文件名**，

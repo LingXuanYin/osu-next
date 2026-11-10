@@ -1,6 +1,6 @@
 # 18b：taiko 命中特效、小节线与命中动画设置（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**32c**（设置项的 UI 入口；32c 是设置页抽屉，本票的「命中动画」开关要接进去）。
 **性质**：parity 修复（观感层）+ 功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 47、50、52 从未开票，故事 39、45、51、504 部分交付。
@@ -155,7 +155,7 @@
 
 ### 分段
 
-- **段 A**（不开浏览器）：工作树 `.claude/worktrees/18b`，分支 `lane/18b` 起于 `lane/39j` `08b2ccf1`，再并入集成分支 `<pruned>`（要 32c 的 schema）。不碰渲染器。
+- **段 A**（不开浏览器）：工作树 `.claude/worktrees/18b`，分支 `lane/18b` 起于 `lane/39j` `4f3a7b1a`，再并入集成分支 `<pruned>`（要 32c 的 schema）。不碰渲染器。
   - `TaikoRuleset.ts`：判定时刻（第 5 条更正）、大音符第二击的判定时刻、小节线与控制点的只读访问器。22e 改的两处不碰。
   - 纯函数与单测：命中后的变换（含开关与倍速）、爆炸、逐音符 kiai 闪、小节线外观、鼓卷颜色、代理规则、飞出小音符的时刻与曲线。
   - schema 两个键。
@@ -165,12 +165,12 @@
 
 ## 段 A 派发（2026-10-29，leader）
 
-- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/18b-evidence/segA-brief.md)。工作树 `.claude/worktrees/18b`，分支 `lane/18b` 起于 `lane/39j` `08b2ccf1`，再并入集成分支（派发消息里写提交号）。
+- 不开浏览器，haiku max，[brief](../lane-reports-2026-10-01/18b-evidence/segA-brief.md)。工作树 `.claude/worktrees/18b`，分支 `lane/18b` 起于 `lane/39j` `4f3a7b1a`，再并入集成分支（派发消息里写提交号）。
 - 内容：判定时刻与只读访问器、七个纯函数模块与单测、两个设置键、旧版名表；单测层面的拔线七根。不碰渲染器。
 
 ## 段 A 审查（2026-10-29，leader）
 
-实现方交了段 A，接受。提交为 `lane/18b` `d09a68eb`，证据在该工作树 `.tmp/18b/evidence/segA/`，段 B 收尾时入库。没开浏览器，没碰渲染器。
+实现方交了段 A，接受。提交为 `lane/18b` `d9343cf5`，证据在该工作树 `.tmp/18b/evidence/segA/`，段 B 收尾时入库。没开浏览器，没碰渲染器。
 
 **leader 复核**
 - 直接：逐文件复跑 `TaikoRuleset.judgedAt` 8/8、`hitTransform` 10/10、`kiaiFlash` 7/7、`drumRollColour` 9/9、`flyingHit` 6/6、`hitExplosion` 7/7。实现方报的检查链 4539 条全过。
@@ -186,3 +186,7 @@
 3. 命中动画关掉时，音符判定后还要再活 30 ms，等大音符第二击（`fetched-fc819e0` 的 `DrawableHit.cs:182`）。这是渲染层的事，段 B 接。
 4. 鼓卷颜色在线性光里插值（`Interpolation.cs`，实现方已核），4/5 档是 `#d37800`。第一阶段设计笔记 §2 B5 写的「sRGB 逐通道」与 `#d37400` 作废。
 5. 经典预设把「随倍速调整」默认关（`TaikoSettingsSubsection.cs:52`）：Classic 不做（决策地图 Q6），默认值照 schema 的 true。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `7620aa2a`。验收全过：Argon 爆炸、大音符外环、逐音符 kiai、小节线、命中变换与开关、DT 联动、鼓卷配色与淡出、代理层、飞出小音符、判定文字起点、旧版小节线与爆炸、设置页两行；18b spec 5/5（并入 a5e48bc7 后）；视觉三轮（第 1 轮发现内置鼓卷胶囊被灰底压暗，已改满白底并加单测）；impeccable SettingsScreen []；npm run check 5960/5960。拔线由先红后绿满足（渲染器侧特性测试为实现后补写，已如实记录）。鼓卷淡出起点照官方取判定时刻（TaikoRuleset 新增 containerJudgedAtMs）。回归由 leader 门禁跑（21e S9 的夹具改动未在浏览器验证）。

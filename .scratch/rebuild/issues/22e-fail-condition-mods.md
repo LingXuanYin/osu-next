@@ -1,6 +1,6 @@
 # 22e：失败条件类 mod：NF / SD / PF 与 EZ 的额外命（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**22d**（同一份烤谱与失败路径：22d 在改 `applyModsToBeatmap.ts` 的 EZ 分支，本票的 EZ 额外命与它的 `applyDifficultyScalars` 相邻；两者的执行方必须串行或合并）。
 **性质**：功能 parity（游玩失败条件）。**起因**：45 号对账（2026-10-14）查出 spec 故事 150、154、233、242、258、377（自动重开部分）从未开票、故事 147 的「额外命」部分缺失；DEBTS **D117**。
@@ -94,7 +94,7 @@
 
 ## 22e-2a 审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里，证据入库在 [22e-evidence/seg2a/](../lane-reports-2026-10-01/22e-evidence/seg2a/)（`notes-01-minresult.txt`、`notes-02-readers.txt`、`keys-before-after.txt`、拔线 u1–u8 的 diff 与红的用例、检查链摘要）。代码由 leader 按路径提交在 `lane/22e`（`d2bc87e`），不并入集成分支。
+实现方的报告写在返回文本里，证据入库在 [22e-evidence/seg2a/](../lane-reports-2026-10-01/22e-evidence/seg2a/)（`notes-01-minresult.txt`、`notes-02-readers.txt`、`keys-before-after.txt`、拔线 u1–u8 的 diff 与红的用例、检查链摘要）。代码由 leader 按路径提交在 `lane/22e`（`83be3ac`），不并入集成分支。
 
 **leader 复核**
 - 直接：逐文件重跑，`failMods` 23/23、`healthProcessor.failCondition`（新）10/10、`healthProcessor.failVeto` 7/7、`catalogue` 18/18、`challengeCatalogue` 21/21、`modRanked` 10/10。读了 `failMods.ts` 全文与 `catalogue.ts`、`OsuRuleset.ts` 的 diff。
@@ -116,12 +116,12 @@
 
 ## 22e-2b 派发（2026-10-29，leader）
 
-- 21e 已并进集成分支（`d1cdcd47`）。集成分支 `80c3eb01` 已并进 `lane/22e`（合并提交 `08c609f8`，`OsuRuleset.ts`、`TaikoRuleset.ts` 自动合并）。合并态检查链：svelte-check 与三个 tsc 0 错误，单测 4494 条红 2 条，正是「22e-2a 审查」裁定 3 交给本段的那两条（oracle 覆盖面、`scoreMaxCombo` 的 mod 清单）。
+- 21e 已并进集成分支（`d1cdcd47`）。集成分支 `80c3eb01` 已并进 `lane/22e`（合并提交 `45856fe0`，`OsuRuleset.ts`、`TaikoRuleset.ts` 自动合并）。合并态检查链：svelte-check 与三个 tsc 0 错误，单测 4494 条红 2 条，正是「22e-2a 审查」裁定 3 交给本段的那两条（oracle 覆盖面、`scoreMaxCombo` 的 mod 清单）。
 - 照 [brief](../lane-reports-2026-10-01/22e-evidence/seg2b-brief.md) 做，haiku max，不开浏览器：失败即重开（裁定 2）、选中列表的顺序照官方（2a 审查裁定 2）、检查链两条。
 
 ## 22e-2b 审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里，证据入库在 [22e-evidence/seg2b/](../lane-reports-2026-10-01/22e-evidence/seg2b/)：两份普查笔记、四根拔线、oracle 的运行日志与新旧比对、官方源码副本、检查链（截断）。代码由 leader 按路径提交在 `lane/22e`（`c9a965a5`）。
+实现方的报告写在返回文本里，证据入库在 [22e-evidence/seg2b/](../lane-reports-2026-10-01/22e-evidence/seg2b/)：两份普查笔记、四根拔线、oracle 的运行日志与新旧比对、官方源码副本、检查链（截断）。代码由 leader 按路径提交在 `lane/22e`（`6cc79aba`）。
 
 **leader 复核**
 - 直接：六份单测逐个重跑，`oracle` 243/243、`failMods` 26/26、`catalogue` 23/23、`challengeCatalogue` 23/23、`gameplayPlayState` 28/28、`scoreMaxCombo` 14/14；`difficulty.json` 的 diff 是 37 行加、1 行改（`jobCount` 246 → 282）；读了 `Gameplay.svelte` 与 `failMods.ts` 的 diff。
@@ -137,3 +137,7 @@
 ## 22e-3 brief（2026-10-30，leader）
 
 [brief](../lane-reports-2026-10-01/22e-evidence/seg3-brief.md) 已写好：新 spec E1–E8。其中 E1–E7 是第一段设计的 E1–E6 加「22e-2b 审查」裁定 4 的几条，E8 是回放里的 PF 不重开。另有每条一根拔线、impeccable 视觉循环、九份回归。本票有意改动的断言（面板顺序、热键、互斥并集）造成的红单列给 leader。工作树已删，派发前 leader 从 `lane/22e` 重建，再并进集成分支。
+
+## Comments
+
+- 2026-11-10 leader 关票：并入集成分支 `8dbc7db8`。验收全过：E1–E8 端到端 8/8、×3 24/24（37edab83）；基线跑（7d73e73b，不含 22e 的 src）8/8 红，作拔线即红证据；视觉三轮逐轮（osu! 1280×720、mania 4K 与悬停与 AC 互斥、osu! 1920×1080 与经典热键），无需改动；impeccable Gameplay.svelte []；npm run check 5851/5851（a5e48bc7）。回归九份由 leader 门禁跑。

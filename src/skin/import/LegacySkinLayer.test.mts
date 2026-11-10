@@ -51,6 +51,39 @@ test('getTextureUrl：未映射的逻辑名回退到原样文件名探测', () =
   assert.equal(decodeDataUri(url!), 'fake-bytes:custom')
 })
 
+test('getTextureUrl：旧版 taiko 命中精灵先取帧序列第 0 帧 `name-0`，找不到才退到裸名（TaikoLegacySkinTransformer.cs:181；LegacySkinExtensions.cs:66-84）', () => {
+  const both = new Map([
+    ['taiko-hit100-0.png', bytesOf('frame0')],
+    ['taiko-hit100.png', bytesOf('bare')],
+  ])
+  const frameFirst = new LegacySkinLayer({ files: both, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(frameFirst.getTextureUrl('taiko-hit100')!), 'fake-bytes:frame0')
+
+  const bareOnly = new Map([['taiko-hit100.png', bytesOf('bare')]])
+  const bareFallback = new LegacySkinLayer({ files: bareOnly, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(bareFallback.getTextureUrl('taiko-hit100')!), 'fake-bytes:bare')
+})
+
+test('getTextureUrl：强击 taiko-hit300k 与漏判 taiko-hit0 各自按官方文件名解析；缺的强击图不回落到别的档（TaikoLegacySkinTransformer.cs:172、:185）', () => {
+  const files = new Map([
+    ['taiko-hit300k-0.png', bytesOf('strong300')],
+    ['taiko-hit0.png', bytesOf('miss')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('taiko-hit300k')!), 'fake-bytes:strong300')
+  assert.equal(decodeDataUri(layer.getTextureUrl('taiko-hit0')!), 'fake-bytes:miss')
+  assert.equal(layer.getTextureUrl('taiko-hit100k'), null)
+})
+
+test('getTextureUrl：旧版小节线 taiko-barline 是裸名，不查帧序列（LegacyBarLine.cs:17，GetTexture 裸调用）', () => {
+  const files = new Map([
+    ['taiko-barline-0.png', bytesOf('frame-not-used')],
+    ['taiko-barline.png', bytesOf('barline')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('taiko-barline')!), 'fake-bytes:barline')
+})
+
 test('getSampleUrl：接受候选名列表，按顺序取第一个能解析的，返回 data:audio/wav', () => {
   const files = new Map([['normal-hitnormal.wav', bytesOf('sample')]])
   const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
@@ -245,4 +278,18 @@ test('getConfig：Version 声明了具体数值时原样返回；未声明时回
 test('getConfig：Version: latest 解析成 LATEST_SKIN_VERSION', () => {
   const layer = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[General]\nVersion: latest\n'), comboColours: null })
   assert.equal(layer.getConfig<number>('Version'), LATEST_SKIN_VERSION)
+})
+
+// 39j 2a 修复轮（D339）：谱面自带层不答 `Version`，官方 `LegacyBeatmapSkin.GetConfig`（`LegacyBeatmapSkin.cs:71-87`）
+// 对 `LegacySetting.Version` 一律返回 null。`allowVersionLookups: false` 复现这个特判；默认 `true` 不变。
+test('getConfig：allowVersionLookups=false 时 Version 一律不答（谱面层语义，LegacyBeatmapSkin.cs:71-87），其余键照常', () => {
+  const ini = parseSkinIni('[General]\nVersion: 2.0\nCursorExpand: 0\n[CatchTheBeat]\nHyperDash: 255,140,0\n')
+  const beatmapLike = new LegacySkinLayer({ files: new Map(), ini, comboColours: null, allowVersionLookups: false })
+  assert.equal(beatmapLike.getConfig<number>('Version'), undefined)
+  assert.equal(beatmapLike.getConfig<boolean>('CursorExpand'), false)
+  assert.deepEqual(beatmapLike.getConfig('HyperDash'), { r: 255, g: 140, b: 0 })
+
+  // 默认（不传选项，即 `.osk` 导入层）照常答版本。
+  const userLike = new LegacySkinLayer({ files: new Map(), ini, comboColours: null })
+  assert.equal(userLike.getConfig<number>('Version'), 2.0)
 })
