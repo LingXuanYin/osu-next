@@ -32,6 +32,10 @@ import { followCircleAt } from './osuFeedbackCurves.ts'
 const WIDTH = 1280
 const HEIGHT = 720
 
+/** 17c 光标层构造时一次建好的节点（手点：精灵 = 拖尾池 256 + 涟漪池 20 + 边框 8 条线 + 光标 4 层（外环、内环、光晕、中心点）= 288；
+ *  容器 = 边框、光标根、光标缩放、外环放大、淡出、拖尾层、涟漪层 = 7）。之后稳态不再新建（池化用例逐帧核）。 */
+const CURSOR_LAYER_NODES = { Sprite: 288, Container: 7 } as const
+
 /** 官方 `1.00041f`（`LegacyRulesetExtensions.cs:56`）。 */
 const BROKEN_GAMEFIELD_ALLOWANCE = 1.00041
 /** CS 5 的 Scale：(1 − 0.7 × 0) / 2 × 1.00041 = 0.500205。圆的摇晃振幅 = 8 × 它 = 4.00164（osu 单位，`DrawableExtensions.cs:19` 的 8）。 */
@@ -483,7 +487,12 @@ test('钩子：构造时装 window.__owOsuFeedbackStats，dispose 时摘（成�
   const renderer = await OsuPlayfieldRenderer.create(new Container(), WIDTH, HEIGHT)
   assert.equal(typeof w.window.__owOsuFeedbackStats, 'function', '构造后钩子在')
   const snap = hook()
-  assert.deepEqual(snap.created, { Sprite: 0, Graphics: 0, Text: 0, Container: 4 }, '构造时只建了四个层（跟随点层、判定层的两个容器、物件层）')
+  // 17c：加上光标层构造时一次建好的节点（见 `CURSOR_LAYER_NODES`）。
+  assert.deepEqual(
+    snap.created,
+    { Sprite: CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 0, Container: 4 + CURSOR_LAYER_NODES.Container },
+    '构造时建了四个层（跟随点层、判定层的两个容器、物件层）与光标层',
+  )
   assert.deepEqual(snap.pools.circle, { live: 0, free: 0 })
   renderer.dispose()
   assert.equal(w.window.__owOsuFeedbackStats, undefined, 'dispose 后钩子摘掉')
@@ -779,7 +788,11 @@ test('Argon 命中圈：滑条头没有外填充（OsuArgonSkinTransformer.cs:49
 test('内置命中圈（Argon 分层）的节点数：approach + 7 层精灵 = 8 个精灵、1 个文字；容器 = 4 个层 + 物件容器、shakeBox、piece', async (t) => {
   const { renderer, ruleset } = await setup(t, MAP_ARGON_HIT)
   renderer.render(ruleset, 900)
-  assert.deepEqual(hook().created, { Sprite: 8, Graphics: 0, Text: 1, Container: 7 }, '内置：Argon 分层')
+  assert.deepEqual(
+    hook().created,
+    { Sprite: 8 + CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 1, Container: 7 + CURSOR_LAYER_NODES.Container },
+    '内置：Argon 分层（加光标层的常量节点）',
+  )
 })
 
 test('导入皮肤（hitcircle 来自导入）：命中圈的节点结构、纹理与命中表现与 17b 之前一样', async (t) => {
@@ -791,8 +804,12 @@ test('导入皮肤（hitcircle 来自导入）：命中圈的节点结构、纹�
   const s = transform.scale
   const D = circleDiameter(s)
   renderer.render(ruleset, 900)
-  // 导入：approach、body、overlay 三个精灵与一个文字，39m 再加一个 kiai 闪精灵；容器 = 4 个层 + 物件容器、shakeBox，没有 piece。
-  assert.deepEqual(hook().created, { Sprite: 4, Graphics: 0, Text: 1, Container: 6 }, '导入皮肤：17b 之前的结构 + 39m 的 kiai 闪')
+  // 导入：approach、body、overlay 三个精灵与一个文字，39m 再加一个 kiai 闪精灵；容器 = 4 个层 + 物件容器、shakeBox，没有 piece；再加光标层的常量节点（17c）。
+  assert.deepEqual(
+    hook().created,
+    { Sprite: 4 + CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 1, Container: 6 + CURSOR_LAYER_NODES.Container },
+    '导入皮肤：17b 之前的结构 + 39m 的 kiai 闪（加光标层的常量节点）',
+  )
   const layer = layerNamed(stage, 'osu-objects')
   const container = circleContainerAt(layer, transform.toCanvas(256, 192))
   const shakeBox = container.children[0] as Container
@@ -1492,7 +1509,12 @@ SliderTickRate:1
 `
   const { stage, renderer, ruleset } = await setup(t, map, { feedback: { judgement: { readJudgementColours: () => JUDGE_COLOURS, random: () => 0.5 } } })
   const labels = stage.children.map((c) => c.label).filter((l) => l.startsWith('osu-'))
-  assert.deepEqual(labels, ['osu-follow-points', 'osu-judgement-below', 'osu-objects', 'osu-judgement-above'], '官方 OsuPlayfield.cs:60-74 的层序')
+  // 17c：边框在最底（`OsuPlayfield.cs:62-65`），光标层在判定层之上（`Playfield.cs:146`）；其余四层的相对顺序不变。
+  assert.deepEqual(
+    labels,
+    ['osu-playfield-border', 'osu-follow-points', 'osu-judgement-below', 'osu-objects', 'osu-judgement-above', 'osu-cursor'],
+    '官方 OsuPlayfield.cs:60-74 的层序',
+  )
   const circle = ruleset.circleStates.find((c) => c.sliderRef === null)!
   const slider = ruleset.sliderStates[0]!
   const tick = slider.nested.find((n) => n.kind === 'tick')!
