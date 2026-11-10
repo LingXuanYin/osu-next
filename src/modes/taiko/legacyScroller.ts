@@ -66,14 +66,40 @@ export interface ScrollerJudgement {
   readonly isHit: boolean
 }
 
-/** 最近一次（时刻 ≤ 现在）影响连击的判定决定通过 / 失败：命中或还没有判定为通过，未命中为失败（LTS:44-46）。同一时刻取序列里靠后的一条。 */
-export function scrollerPassingAt(judgements: readonly ScrollerJudgement[], nowMs: number): boolean {
-  let latest: ScrollerJudgement | null = null
-  for (const j of judgements) {
-    if (j.timeMs > nowMs) continue
-    if (latest === null || j.timeMs >= latest.timeMs) latest = j
+/**
+ * 「最近一次影响连击的判定」的累加器（渲染器每帧扫一遍物件，零分配）：时刻不晚于现在的判定里取最晚的，同刻取后来的；命中或还没有判定为通过，未命中为失败（LTS:44-46）。
+ * 每帧先 `reset()`，再对每个影响连击的判定 `consider`，最后读 `passing`。
+ */
+export class LatestComboJudgement {
+  private timeMs = Number.NEGATIVE_INFINITY
+  private hit = true
+  private any = false
+
+  reset(): void {
+    this.timeMs = Number.NEGATIVE_INFINITY
+    this.hit = true
+    this.any = false
   }
-  return latest === null || latest.isHit
+
+  consider(timeMs: number, isHit: boolean, nowMs: number): void {
+    if (timeMs > nowMs) return
+    if (!this.any || timeMs >= this.timeMs) {
+      this.any = true
+      this.timeMs = timeMs
+      this.hit = isHit
+    }
+  }
+
+  get passing(): boolean {
+    return !this.any || this.hit
+  }
+}
+
+/** 最近一次（时刻 ≤ 现在）影响连击的判定决定通过 / 失败（同一时刻取序列里靠后的一条）。 */
+export function scrollerPassingAt(judgements: readonly ScrollerJudgement[], nowMs: number): boolean {
+  const latest = new LatestComboJudgement()
+  for (const j of judgements) latest.consider(j.timeMs, j.isHit, nowMs)
+  return latest.passing
 }
 
 /**

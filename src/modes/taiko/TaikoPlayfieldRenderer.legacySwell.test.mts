@@ -235,6 +235,20 @@ test('39j 旧版摇铃 主体淡出：判定时刻起 300 ms OutQuad，起点是
   assert.ok(near(mustLegacy(readHook).bodyAlpha, 0.25), `主体透明度 ${mustLegacy(readHook).bodyAlpha}`)
 })
 
+test('39j 旧版摇铃 完成音开关：渲染器每帧告诉 ruleset 皮肤走不走旧版摇铃（门满足才响 spinner-osu）', async (t) => {
+  const legacy = await setup(t, SPINNER_FILES)
+  const ruleset = rulesetOf([swell()])
+  legacy.renderer.render(ruleset, S + 100)
+  assert.equal(ruleset.legacySwellClearSound, true)
+})
+
+test('39j 旧版摇铃 完成音开关：内置摇铃（门不满足）为 false', async (t) => {
+  const builtin = await setup(t, {})
+  const ruleset = rulesetOf([swell()])
+  builtin.renderer.render(ruleset, S + 100)
+  assert.equal(ruleset.legacySwellClearSound, false)
+})
+
 test('39j 旧版摇铃 存活：命中后到判定时刻 + 660，与结束 + 300 取大；内置摇铃仍是结束 + 300', async (t) => {
   const { renderer, readHook } = await setup(t, SPINNER_FILES)
   const J = S + DURATION - 100 // 判定在结束前 100 ms：J + 660 = S + 2560 > 结束 + 300 = S + 2300

@@ -63,6 +63,19 @@ export interface TaikoLegacySwellReading {
   readonly clear: { readonly y: number; readonly width: number; readonly height: number; readonly alpha: number } | null
 }
 
+/** 39j：旧版卷轴（`LegacyTaikoScroller`）的读数，真实 Pixi 节点状态（像素）。通过 / 失败两张图各自的块数与整串的偏移（第一块的左缘 x）、透明度。 */
+export interface TaikoLegacyScrollerReading {
+  /** 卷轴带的高度（像素）= 每块瓦片的高度；宽度铺满画布。 */
+  readonly bandHeight: number
+  readonly tileWidth: number
+  readonly tileCount: number
+  /** 第一块瓦片左缘的 x；在 (−瓦片宽, 0] 里滚动。 */
+  readonly offset: number
+  readonly passAlpha: number
+  /** 缺 `taiko-slider-fail` 时为 null（没有这张图）。 */
+  readonly failAlpha: number | null
+}
+
 /** taiko 判定圈（官方 Argon `ArgonHitTarget` 的本仓对应物，18e）各件的世界包围盒（真实 Pixi 状态）：外圈、内圈、上下两条短条。 */
 export interface TaikoHitTargetReading {
   readonly outer: DrumRollPixelRect

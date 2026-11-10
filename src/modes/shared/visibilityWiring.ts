@@ -10,6 +10,7 @@
 // 消费者：`Player.cs:297` 把它交给 `BreakTracker`（`BreakTracker.cs:54-68`）。
 
 import type { Beatmap, RulesetId } from '../../beatmap/types.ts'
+import type { Storyboard } from '../../storyboard/types.ts'
 import { arToPreemptMs } from '../../difficulty/difficultyRanges.ts'
 import { buildVisibilityConfig, type VisibilityConfig, type VisibilitySettings } from '../../mods/visibility.ts'
 import { gameplayStartTimeMs } from './gameplayStartTime.ts'
@@ -17,6 +18,8 @@ import { gameplayStartTimeMs } from './gameplayStartTime.ts'
 /** 渲染器的构造选项（`createModeRenderer` 的第 5 个参数）。 */
 export interface RendererOptions {
   readonly visibility: VisibilityConfig
+  /** 39j：本局谱面的故事板（没有为 null / 缺省）。taiko 的旧版卷轴要数里面的精灵（官方 `DrawableTaikoRuleset.cs:55-66`），别的模式不读。 */
+  readonly storyboard?: Pick<Storyboard, 'layers'> | null
 }
 
 /** 没有任何可见性类 mod 的配置（对任何模式都一样：HD、FL、CO、FI 全关）。 */

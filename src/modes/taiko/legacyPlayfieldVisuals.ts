@@ -5,11 +5,12 @@
 // 显示尺寸 = 贴图显示尺寸（原生像素 / `ScaleAdjust`）× 缩放，所以容器按 `unit` 缩放、精灵直接用单位尺寸。
 
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js'
-import type { TaikoLegacySwellReading } from '../shared/visibilityHook.ts'
+import type { TaikoLegacyScrollerReading, TaikoLegacySwellReading } from '../shared/visibilityHook.ts'
 import { layoutLegacyText } from '../../skin/legacyFont.ts'
 import type { LegacyGlyphTexture } from '../../skin/legacyGlyphTexture.ts'
 import { drumKeyAlphaAt, drumPositionsFor, hitTargetLayers, INPUT_DRUM_WIDTH, KEY_HOLD_MS, KEY_UP_MS, rightBarRect, type DrumHalfPositions, type RectLike } from './legacyPlayfield.ts'
 import { approachSizeAt, bodyAlphaAt, clearPoseAt, LegacySwellMotion, remainingText, SWELL_APPROACH_ALPHA, SWELL_APPROACH_SCALE, SWELL_CLEAR_START_Y, SWELL_DISPLAY_POSITION, SWELL_TEXT_POSITION, warningPoseAt } from './legacySwell.ts'
+import { advanceScrollerOffset, ScrollerPassState, scrollerTileCount } from './legacyScroller.ts'
 import { TAIKO_PLAYFIELD_BASE_HEIGHT } from './taikoPreempt.ts'
 import type { TaikoAction } from './TaikoRuleset.ts'
 
@@ -357,6 +358,82 @@ export class LegacySwellVisual {
               glyphs: this.digitSprites.slice(0, this.glyphCount).map((s, i) => ({ textureName: this.digitNames[i]!, x: s.position.x, width: s.width })),
             },
       clear: this.clear === null ? null : { y: this.clear.position.y, ...box(this.clear), alpha: this.clear.alpha },
+    }
+  }
+}
+
+// ── 卷轴 LegacyTaikoScroller ─────────────────────────────────────────────────────────────────────
+
+/**
+ * 导入皮肤的卷轴（官方 `LegacyTaikoScroller`，门 `taiko-slider`）：一串首尾相接的瓦片（每块 = 通过图 + 失败图叠在同一位置），横向滚动。像素坐标，原点在画布左上角。
+ * 瓦片高 = 带高；每张图按「带高 / 自己的高」等比缩放（`ScrollerSprite.Update`），瓦片宽取两张里宽的那个（`AutoSizeAxes = X`）。滚动与通过 / 失败的数值在 `legacyScroller.ts`。
+ * 缺 `taiko-slider-fail` 时不建失败图（内置里没有对应零件）。
+ */
+export class LegacyScrollerVisual {
+  readonly container = new Container()
+  private readonly passLayer = new Container()
+  private readonly failLayer = new Container()
+  private readonly passSprites: Sprite[] = []
+  private readonly failSprites: Sprite[] = []
+  private readonly state = new ScrollerPassState()
+  private offset = 0
+  private bandWidth = 0
+  private bandHeight = 0
+  private tileWidth = 0
+  private readonly pass: LegacyTexture
+  private readonly fail: LegacyTexture | null
+
+  constructor(pass: LegacyTexture, fail: LegacyTexture | null) {
+    this.pass = pass
+    this.fail = fail
+    this.container.label = 'taiko-legacy-scroller'
+    this.container.addChild(this.passLayer, ...(fail === null ? [] : [this.failLayer]))
+  }
+
+  /** 画布宽与带高（像素）。带高 = 画布顶边到播放场顶边再往下 1/20 播放场高（`scrollerBandHeight`）。尺寸变了才重排。 */
+  layout(bandWidth: number, bandHeight: number): void {
+    if (bandWidth === this.bandWidth && bandHeight === this.bandHeight) return
+    this.bandWidth = bandWidth
+    this.bandHeight = bandHeight
+    const aspect = (tex: LegacyTexture | null): number => (tex === null ? 0 : tex.texture.width / tex.texture.height)
+    this.tileWidth = bandHeight * Math.max(aspect(this.pass), aspect(this.fail))
+    const count = scrollerTileCount(this.tileWidth, bandWidth)
+    this.fit(this.passSprites, this.passLayer, this.pass, count)
+    if (this.fail !== null) this.fit(this.failSprites, this.failLayer, this.fail, count)
+    this.offset = advanceScrollerOffset(this.offset, 0, this.tileWidth)
+  }
+
+  private fit(sprites: Sprite[], layer: Container, tex: LegacyTexture, count: number): void {
+    while (sprites.length < count) {
+      const sprite = new Sprite(tex.texture)
+      sprites.push(sprite)
+      layer.addChild(sprite)
+    }
+    while (sprites.length > count) sprites.pop()!.destroy()
+    for (const sprite of sprites) {
+      sprite.height = this.bandHeight
+      sprite.width = this.bandHeight * (tex.texture.width / tex.texture.height)
+    }
+  }
+
+  /** 推进一帧：`frameMs` 是游玩时间的帧间增量（暂停 0、倍速同比、回退为负），`passing` 是最近一次影响连击的判定的结果。 */
+  update(frameMs: number, timeMs: number, passing: boolean): void {
+    this.offset = advanceScrollerOffset(this.offset, frameMs, this.tileWidth)
+    const alphas = this.state.update(passing, timeMs)
+    this.passLayer.alpha = alphas.passAlpha
+    this.failLayer.alpha = alphas.failAlpha
+    for (let i = 0; i < this.passSprites.length; i++) this.passSprites[i]!.position.x = this.offset + i * this.tileWidth
+    for (let i = 0; i < this.failSprites.length; i++) this.failSprites[i]!.position.x = this.offset + i * this.tileWidth
+  }
+
+  reading(): TaikoLegacyScrollerReading {
+    return {
+      bandHeight: this.passSprites[0]?.height ?? 0,
+      tileWidth: this.tileWidth,
+      tileCount: this.passSprites.length,
+      offset: this.passSprites[0]?.position.x ?? 0,
+      passAlpha: this.passLayer.alpha,
+      failAlpha: this.fail === null ? null : this.failLayer.alpha,
     }
   }
 }
