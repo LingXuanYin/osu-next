@@ -41,8 +41,9 @@ const BOOLEAN_CONFIG_KEYS: Readonly<Record<string, keyof LegacySkinGeneralConfig
  *  colour.ToString())` 直接查 `CustomColours` 字典，`colour.ToString()` 对枚举成员就是它的字面量名
  *  （"HyperDash" 等）——与需要 `AllowManiaConfigLookups` 门控的 `LegacyManiaSkinConfigurationLookup`
  *  是完全不同的 `case` 分支，catch 这三个键没有任何类似的门控。谱面自带皮肤层
- *  （`LegacyBeatmapSkin.GetConfig`，`LegacyBeatmapSkin.cs:71-86`）只特判 `LegacySetting.Version`
- *  一个键，其余（含这三个）原样落到 `base.GetConfig`，与玩家导入皮肤层走同一条路径——两层完全对称，
+ *  （`LegacyBeatmapSkin.GetConfig`，`LegacyBeatmapSkin.cs:71-87`）只特判 `LegacySetting.Version`
+ *  一个键（本文件 `getConfig` 里 `#allowVersionLookups` 的门控，见 `LegacySkinLayerOptions`，
+ *  `buildBeatmapSkinLayer` 传 `false`），其余（含这三个）原样落到 `base.GetConfig`，与玩家导入皮肤层走同一条路径——两层完全对称，
  *  不需要像 `Mania:` 分支那样额外判断 `#allowManiaConfigLookups`。 */
 const CATCH_COLOUR_CONFIG_KEYS: Readonly<Record<string, 'hyperDash' | 'hyperDashFruit' | 'hyperDashAfterImage'>> = Object.freeze({
   HyperDash: 'hyperDash',
@@ -70,6 +71,12 @@ export interface LegacySkinLayerOptions {
    *  `false`——谱面自带素材层永远不提供 mania 配置。默认 `true`（`.osk` 导入层不传），
    *  `buildBeatmapSkinLayer` 显式传 `false`。 */
   allowManiaConfigLookups?: boolean
+  /** 对齐官方 `LegacyBeatmapSkin.GetConfig` 对 `LegacySetting.Version` 的特判（`LegacyBeatmapSkin.cs:71-87`）：
+   *  `false` 时 `getConfig('Version')` 一律返回 `undefined`，不论 skin.ini 写没写、写的是什么。官方注释
+   *  （`:76-80`）的理由是这一层的查找没有"是哪一套皮肤"的上下文；谱面层若答了版本，`ComposedSkin.getConfig`
+   *  会先问它，盖掉玩家皮肤的版本（D339）。其余键照常读。默认 `true`（`.osk` 导入层不传，行为不变），
+   *  `buildBeatmapSkinLayer` 显式传 `false`。 */
+  allowVersionLookups?: boolean
   /** 解析自 skin.ini 的全部 [Mania] 段，按 Keys 精确分流，未提供时等价于空数组
    *  （allowManiaConfigLookups 为真时，查不到对应 Keys 的段会现造官方旧版默认配置，见 getConfig；为假时恒返回 undefined）。 */
   maniaConfigs?: readonly LegacyManiaSkinConfig[]
@@ -89,6 +96,7 @@ export class LegacySkinLayer {
   #comboColours: readonly LegacyColour[] | null
   #allowHighResolutionSprites: boolean
   #allowManiaConfigLookups: boolean
+  #allowVersionLookups: boolean
   #maniaConfigs: readonly LegacyManiaSkinConfig[]
 
   #textureCache = new Map<string, string | null>()
@@ -115,6 +123,7 @@ export class LegacySkinLayer {
     this.#comboColours = options.comboColours
     this.#allowHighResolutionSprites = options.allowHighResolutionSprites ?? true
     this.#allowManiaConfigLookups = options.allowManiaConfigLookups ?? true
+    this.#allowVersionLookups = options.allowVersionLookups ?? true
     this.#maniaConfigs = options.maniaConfigs ?? []
   }
 
@@ -263,12 +272,18 @@ export class LegacySkinLayer {
       return fallback as unknown as T
     }
     if (!this.#ini) return undefined
-    // 39c 修复轮 3：`[General] Version`——官方 `CatchLegacySkinTransformer.cs:112`
+    // 39c 修复轮 3：`[General] Version`——官方 `CatchLegacySkinTransformer.cs:113`
     // `GetConfig<LegacySetting,decimal>(Version)?.Value ?? 1` 用它在 Version<2.3 时优先旧式接盘。
     // `legacySkinDecoder.ts` 已经把这一行解析成 `general.legacyVersion`（默认 1.0，对齐官方
     // `LegacySkinDecoder.cs:69` 没写这行时的默认值），这里只是把已经解析好的字段接进 `getConfig`
     // 通道——不是新解析逻辑。
-    if (key === 'Version') return this.#ini.general.legacyVersion as unknown as T
+    if (key === 'Version') {
+      // 39j 2a 修复轮（D339）：谱面自带层不答 Version（`allowVersionLookups` 为假）。官方
+      // `LegacyBeatmapSkin.GetConfig`（`LegacyBeatmapSkin.cs:75-83`）对 Version 直接返回 null，
+      // 不回落到 general 的解析结果——所以这里返回 undefined，而不是落到下面的通用字符串表。
+      if (!this.#allowVersionLookups) return undefined
+      return this.#ini.general.legacyVersion as unknown as T
+    }
     const catchColourField = CATCH_COLOUR_CONFIG_KEYS[key]
     if (catchColourField) {
       const legacy = this.#ini.catchColours[catchColourField]

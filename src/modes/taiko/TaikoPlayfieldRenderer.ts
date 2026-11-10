@@ -96,6 +96,17 @@ import { advanceSwellCentreRotation, swellCentreRotationTargetDeg } from './swel
 // 21e 1b-B1：失败掉落（官方 `FailAnimationContainer.cs`）与它的测试钩子；公共部分见 `shared/failDrop.ts`、`shared/failDropHook.ts`。
 import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAtCentre, failDropPose, resetFailDropTarget } from '../shared/failDrop.ts'
 import { installFailDropHook, readFailDropContainer, type FailDropObjectReading, type FailDropSnapshot } from '../shared/failDropHook.ts'
+// 18b：命中特效（纯函数模块，每个导出旁有官方 file:line）与它们的测试钩子。
+import { hitTransformAt, type HitTransform } from './hitTransform.ts'
+import { ARGON_GLOW_OPACITY, ARGON_GLOW_RADIUS, ARGON_INNER_SIZE, argonExplosionAlpha, argonExplosionDurationMs, argonStrongRingScale, legacyExplosionEnvelope, legacyExplosionScale, legacySecondHitSprites, type ExplosionResult } from './hitExplosion.ts'
+import { KIAI_BEAT_EARLY_MS, kiaiFlashAlpha, type KiaiBeat } from './kiaiFlash.ts'
+import { argonBarLineAppearance, BAR_LINE_WIDTH_UNITS, barLineAlive, barLineFadeAlpha, LEGACY_BAR_LINE_HEIGHT_RATIO, legacyBarLineSize } from './barLineVisual.ts'
+import type { TaikoBarLineDef, TaikoHitType } from './convert.ts'
+import { DRUM_ROLL_IDLE_COLOUR, drumRollAlphaAt, drumRollColourAt, type DrumRollTickJudgement } from './drumRollColour.ts'
+import { hitShouldBeProxied, swellShouldBeProxied } from './proxyRules.ts'
+import { flyingHitAlive, flyingHitShouldSpawn, flyingHitSizeRatio, flyingHitStartMs, flyingHitTransformAt, type FlyingHitSource } from './flyingHit.ts'
+import { latestTriggeredBeat } from '../../shell/beatSync.ts'
+import { installTaikoEffectsHook, type TaikoEffectsBarLineReading, type TaikoEffectsExplosionReading, type TaikoEffectsHitReading, type TaikoEffectsSnapshot } from './effectsHook.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 18e（D230）：物件尺寸的唯一出处。官方全部以 playfield 高（200 个局部单位，= 本仓的 `barHeight`）的比例定尺寸：
@@ -122,8 +133,9 @@ const CIRCLE_PIECE_BASE = 128
 
 const DON_TINT = 0xe0334d
 const KAT_TINT = 0x2f9fe0
-/** 鼓卷主体（内置胶囊 / 导入皮肤的主体、尾盖、头圆）的染色：四者同一个出处（官方 `DrawableDrumRoll.cs:199-205`：主体与头圆同一个 `AccentColour`）。 */
-const DRUM_ROLL_TINT = 0xffb84d
+/** 18b（D240）：鼓卷主体（内置胶囊 / 导入皮肤的主体、尾盖、头圆）的染色：四者同一个出处（官方 `DrawableDrumRoll.cs:199-205`：主体与头圆同一个 `AccentColour`）。
+ *  颜色每帧由 `drumRollColourAt`（按 tick 的命中 / 漏判计数在 `#eeaa00` 与 `#cc6600` 之间插值）给出；这里是创建视觉时的初值（`rollingHits = 0`，`DrawableDrumRoll.cs:191-193`）。 */
+const DRUM_ROLL_TINT = DRUM_ROLL_IDLE_COLOUR
 
 /** 判定圈（`ArgonHitTarget.cs`，pinned-b11b274d）：内圈相对外圈的比例（`:57`，`DEFAULT_SIZE * 0.85f`）。 */
 const HIT_TARGET_INNER_SCALE = 0.85
@@ -241,11 +253,27 @@ const DRUM_ROLL_TICK_COLOUR = 0xffffff
 /** 18g（D246）：`ArgonTickPiece.cs:62` 非首个 tick 的 angle-left 图标 `Scale = (0.8, 1)`（横向压窄）。 */
 const TICK_CHEVRON_SCALE_X = 0.8
 
-/** 命中反馈淡出时长（`HitAnimations` 开启时）——纯观感缓冲，判定早已由 `TaikoRuleset` 定型。 */
-const HIT_FADE_MS = 260
-/** `HitAnimations` 关闭时 miss 的淡出时长（2.10 节：100ms→60ms）。 */
-const MISS_FADE_MS_ANIM_OFF = 60
-const MISS_FADE_MS_ANIM_ON = 100
+/**
+ * 18b（D298）：判定之后音符还要画多久（官方 `DrawableHit.UpdateHitStateTransforms`，`DrawableHit.cs:169-196`，开关照 `fetched-fc819e0` 的同一方法，见 `hitTransform.ts` 头注释）：
+ * 命中 + 动画开：`FadeOut(800)`；命中 + 动画关：`FadeOut()` 立刻消失，对象多活 `SECOND_HIT_WINDOW = 30` ms 等大音符第二击（只是生命期，画面上 alpha 已是 0）；
+ * 漏判：`FadeOut(100)`，动画关时 60。起点是判定时刻（`HitStateUpdateTime`），不是物件时刻。
+ */
+const HIT_LIFETIME_MS = 800
+const HIT_LIFETIME_NO_ANIMATION_MS = 30
+const MISS_LIFETIME_MS = 100
+const MISS_LIFETIME_NO_ANIMATION_MS = 60
+/** 还没判定的音符在物件时刻之后最多画多久（被动漏判发生在 Ok 窗之后的第一帧，OD 0 时 Ok 窗 ≤ 140 ms）；之后一定已被判定。 */
+const UNJUDGED_LINGER_MS = 360
+/** 爆炸的两个生命期上限之外的保险：旧版爆炸 300 ms（`LegacyHitExplosion.cs:68`）、第二击再 50 ms；Argon 480 / 230、第二击环再 500 ms（`argonExplosionDurationMs`）。 */
+const LEGACY_EXPLOSION_LIFETIME_MS = 300
+/** 飞出小音符的分配键：`鼓卷序号 × 步长 + tick 序号`（步长大于任何鼓卷的 tick 数）。 */
+const FLYING_KEY_STRIDE = 1_000_000
+/** 爆炸内圈的半径（单位 = 播放场高的 1/200）：容器边长 = `DEFAULT_SIZE` × 200（`HitExplosion.cs:49`），内圈 0.85（`ArgonHitExplosion.cs:46`）。 */
+const EXPLOSION_INNER_RADIUS_UNITS = (TAIKO_DEFAULT_SIZE * TAIKO_PLAYFIELD_BASE_HEIGHT * ARGON_INNER_SIZE) / 2
+/** 爆炸发光纹理的平台比例：内圈半径 /（内圈半径 + 发光半径 45，`ArgonHitExplosion.cs:63`）。 */
+const EXPLOSION_GLOW_PLATEAU = EXPLOSION_INNER_RADIUS_UNITS / (EXPLOSION_INNER_RADIUS_UNITS + ARGON_GLOW_RADIUS)
+/** 旧版导入皮肤的命中图名（`TaikoLegacySkinTransformer.cs:228-239` 的 `getHitName`）：Great → `taiko-hit300`、Ok → `taiko-hit100`、Miss → `taiko-hit0`，强击图加 `k`（`:185`）。 */
+const LEGACY_HIT_NAME: Readonly<Record<ExplosionResult, string>> = { great: 'taiko-hit300', ok: 'taiko-hit100', miss: 'taiko-hit0' }
 /** 飘字反馈存活时长。 */
 const FLOATING_TEXT_MS = 600
 
@@ -262,6 +290,45 @@ interface HitVisual {
   readonly container: Container
   readonly sprite: Sprite
   readonly overlaySprite: Sprite
+  /** 18b：Argon 的白闪层（官方 `ArgonCirclePiece.cs:51-58` 的 `flash`，白色圆、加色混合）：kiai 拍上的逐音符闪与命中白闪共用这一层。旧版皮肤不画（旧版的 kiai 闪归 39j 2d，D342）。 */
+  readonly flash: Graphics
+  flashDiameter: number
+}
+
+/** 18b：一个命中爆炸（官方 `HitExplosion`，`UI/HitExplosion.cs`）。Argon：外圈（咔 / 咚各一份渐变）+ 发光 + 内圈白盘；旧版：`taiko-hit*` 精灵与可选的强击精灵。 */
+interface ExplosionVisual {
+  readonly container: Container
+  readonly outerRim: Graphics
+  readonly outerCentre: Graphics
+  readonly glow: Sprite
+  readonly inner: Graphics
+  readonly legacySprite: Sprite
+  readonly legacyStrongSprite: Sprite
+  drawnDiameter: number
+  /** 这一帧写进去的元信息（只供测试钩子读）。 */
+  result: ExplosionResult
+  isRim: boolean
+  isLegacy: boolean
+  judgedAtMs: number
+}
+
+/** 18b：一条小节线（官方 `DrawableBarLine`，`Objects/Drawables/DrawableBarLine.cs`）：Argon 是主线 + 上下两个加色渐变锚；旧版是 `taiko-barline` 精灵。 */
+interface BarLineVisual {
+  readonly container: Container
+  readonly line: Graphics
+  readonly topAnchor: Graphics
+  readonly bottomAnchor: Graphics
+  readonly legacySprite: Sprite
+  drawnHeight: number
+  drawnWidth: number
+}
+
+/** 旧版爆炸每档的贴图（门：对应的 `taiko-hit*` 来自导入皮肤，`getSkinTextureScale` 有定义值）。 */
+interface LegacyExplosionTextures {
+  readonly normal: Texture
+  readonly normalScale: number
+  readonly strong: Texture | null
+  readonly strongScale: number
 }
 
 /**
@@ -468,6 +535,15 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly objectsLayer: Container
   /** 21e 1b-B1：判定文字（飘字）层。官方判定文字在 `judgementContainer`（`TaikoPlayfield.cs:157`），画在所有物件之上、不随物件层淡出，所以挂在物件层之后。 */
   private readonly judgementLayer: Container
+  /** 18b：命中爆炸层。官方 `hitExplosionContainer` 在判定圈之下（`TaikoPlayfield.cs:98-117` 的 `"Elements behind hit objects"`：爆炸容器在前、`HitTarget` 在后），不在 `HitObjectContainer` 里，所以不随失败淡出、不掉落。 */
+  private readonly explosionLayer: Container
+  /** 18b：小节线层。官方 `barLinePlayfield` 在判定圈之后、物件之前（`:120-133` 的 `"Bar line content"`），不是嵌套 playfield（`:49-53`），失败时不淡不掉。 */
+  private readonly barLineLayer: Container
+  /** 18b（D329）：代理层。官方 `topLevelHitContainer`（`TaikoPlayfield.cs:168`）在判定文字之后：命中的音符（`DrawableHit.cs:173-175` `ProxyContent()`）与摇铃（`DrawableSwell.cs:187-190`）的内容搬进来，盖在判定文字之上。
+   *  透明度仍沿原物件的父链相乘（`Drawable.cs:1640,1651`），所以这一层的 alpha 每帧跟物件层的 alpha 相等（失败时物件层的淡出对代理出去的内容同样生效）。 */
+  private readonly proxyLayer: Container
+  /** 18b（D341）：鼓卷 tick 命中时飞出的小音符层。官方 `drumRollHitContainer`（`TaikoPlayfield.cs:149`）的代理在 `topLevelHitContainer` 之后（`:173`），盖在一切之上（鼓面除外）；它不在 `HitObjectContainer` 里，所以不随失败淡出。 */
+  private readonly flyingLayer: Container
   private readonly bar: Graphics
   /** 18e：判定圈（Argon `ArgonHitTarget` 的本仓对应物）——外圈、内圈、上下两条短条各一个 Graphics，挂在这个容器下（钩子分别读真实包围盒）。 */
   private readonly hitTarget: Container
@@ -493,6 +569,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 发光的径向纹理（`drumGlowBake.ts`）：咔、咚各一张（平台比例不同），四个象限里的发光精灵共用。 */
   private readonly rimGlowTexture: Texture
   private readonly centreGlowTexture: Texture
+  /** 18b：爆炸内圈的发光纹理（平台比例见 `EXPLOSION_GLOW_PLATEAU`），咔 / 咚共用，精灵 `tint` 给颜色。 */
+  private readonly explosionGlowTexture: Texture
+  /** 18b：Argon 小节线上下锚的竖直渐变（`ArgonBarLine.cs:47-64`）：上锚透明 → 白、下锚白 → 透明，所有小节线共用。 */
+  private readonly barAnchorTopGradient: FillGradient
+  private readonly barAnchorBottomGradient: FillGradient
 
   private layout: TaikoLayout
   /** 画布宽度（CSS 像素）：构造与 `resize()` 传进来的值，是轨道右缘 `layoutStatic()`、音符进场位置 `render()` 的唯一来源。
@@ -518,6 +599,32 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly circleLayout: CirclePieceLayout = { baseTexture: Texture.EMPTY, overlayTexture: null, baseWidth: 0, baseHeight: 0, overlayWidth: 0, overlayHeight: 0 }
   /** 尾盖贴图（`taiko-roll-end`）；只在 `legacyRoll` 为真且皮肤带这张图时非空。缺图时官方的 `tailCircle` 是空纹理，什么也不画。 */
   private readonly rollEndTexture: Texture | null
+  /** 18b：爆炸、小节线、飞出小音符的池与分配表；`stillVisible*` 是每帧复用的「本帧仍可见」集合（同 D208）。飞出小音符的键 = `鼓卷序号 × 1e6 + tick 序号`。 */
+  private readonly explosionPool: ExplosionVisual[] = []
+  private readonly explosionAssigned = new Map<number, ExplosionVisual>()
+  private readonly barLinePool: BarLineVisual[] = []
+  private readonly barLineAssigned = new Map<number, BarLineVisual>()
+  private readonly flyingAssigned = new Map<number, HitVisual>()
+  private readonly stillVisibleExplosions = new Set<number>()
+  private readonly stillVisibleBarLines = new Set<number>()
+  private readonly stillVisibleFlying = new Set<number>()
+  /** 18b（D334、D335）：导入皮肤带 `taiko-barline` 时小节线换成 `LegacyBarLine`（`TaikoLegacySkinTransformer.cs:165-167`）；`taiko-hit300` 存在时判定文字整个隐藏（`:96-103`）、各档命中爆炸换成旧版图（`:171-190`）。构造时定（换皮肤会让同步取纹理抛错，既有约束）。 */
+  private readonly legacyBarLineTexture: Texture | null
+  private readonly legacyBarLineScale: number
+  private readonly hideJudgementText: boolean
+  private readonly legacyExplosions: Readonly<Record<ExplosionResult, LegacyExplosionTextures | null>>
+  /** 导入皮肤的音符圈（`LegacyCirclePiece`，用 `taikohitcircle` 系贴图）：此时 Argon 的白闪层不画。 */
+  private readonly legacyCircles: boolean
+  /** 这一帧的 kiai 拍（最近一次触发了闪的 kiai 拍；非 kiai 为 null）、设置与倍速。每帧 `render()` 开头写，`renderHit` 等读。 */
+  private latestKiaiBeat: KiaiBeat | null = null
+  /** 最近一次 `render()` 用的小节线表（钩子按序号读它的时刻与 major）。 */
+  private lastBarLines: readonly TaikoBarLineDef[] = []
+  private hitAnimationsNow = true
+  private rateAdjustedNow = true
+  private rateNow = 1
+  /** 鼓卷颜色计算用的 tick 判定暂存（每帧复用，只含已判定的 tick）。 */
+  private readonly tickScratch: DrumRollTickJudgement[] = []
+  private readonly removeEffectsHook: () => void
   private readonly swellPool: SwellVisual[] = []
   private readonly swellAssigned = new Map<number, SwellVisual>()
   private readonly floatingTextPool: FloatingTextVisual[] = []
@@ -543,9 +650,6 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 21e 1b-B1：套过掉落的顶层物件的枢轴与复原数，键同 `failBook`（`hit:<序号>`、`drumRoll:<序号>`、`swell:<序号>`）。 */
   private readonly failPivots = new Map<string, FailDropPivot>()
   private readonly removeFailDropHook: () => void
-
-  /** 2.10 节：命中动画总开关，默认开。关闭时 miss 淡出缩短、命中态跳过弹跳序列。 */
-  hitAnimations = true
 
   /** 见 `ModeRenderer.setInputEnabled`。默认 true——`attachInput()` 装配的键盘监听不看
    *  `playState`（那不是它的职责，判定那一半由 `replay/patch.ts` 统一挡），这个闸门单独负责
@@ -581,6 +685,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       }
       this.failPivots.clear()
       this.objectsLayer.alpha = 1
+      this.proxyLayer.alpha = this.objectsLayer.alpha
       return
     }
     this.failBook.set(state, this.failBook.active ? undefined : this.presentFailKeys())
@@ -595,7 +700,26 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.legacyRoll = getSkinTextureScale('taiko-rollbody') !== undefined
     this.legacySwell = getSkinTextureScale('taiko-swell') !== undefined
     this.legacyHead = this.legacyRoll && getSkinTextureScale('taiko-don') !== undefined
+    this.legacyCircles = getSkinTextureScale('taiko-don') !== undefined
     this.rollEndTexture = this.legacyRoll ? optionalTextures.get('taiko-roll-end') ?? null : null
+    // 18b（D334）：小节线门——`taiko-barline` 来自导入皮肤（`TaikoLegacySkinTransformer.cs:165-167`）。
+    const barLineScale = getSkinTextureScale('taiko-barline')
+    this.legacyBarLineTexture = barLineScale === undefined ? null : optionalTextures.get('taiko-barline') ?? null
+    this.legacyBarLineScale = barLineScale ?? 1
+    // 18b（D335）：命中爆炸门（逐档，`:171-190`）与判定文字隐藏门（有 `taiko-hit300`，`:30、:96-103`）。
+    const legacyExplosionOf = (result: ExplosionResult): LegacyExplosionTextures | null => {
+      const name = LEGACY_HIT_NAME[result]
+      const scale = getSkinTextureScale(name)
+      const normal = scale === undefined ? null : optionalTextures.get(name) ?? null
+      if (normal === null || scale === undefined) return null
+      // 强击图只有 Great / Ok 才取（`:181-185`）；Miss 没有强击图。
+      const strongName = `${name}k`
+      const strongScale = result === 'miss' ? undefined : getSkinTextureScale(strongName)
+      const strong = strongScale === undefined ? null : optionalTextures.get(strongName) ?? null
+      return { normal, normalScale: scale, strong, strongScale: strongScale ?? 1 }
+    }
+    this.legacyExplosions = { great: legacyExplosionOf('great'), ok: legacyExplosionOf('ok'), miss: legacyExplosionOf('miss') }
+    this.hideJudgementText = this.legacyExplosions.great !== null
 
     this.bar = new Graphics()
     this.hitTarget = new Container()
@@ -620,6 +744,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.swellAccentFill = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: SWELL_ACCENT_TOP }, { offset: 1, color: SWELL_ACCENT_BOTTOM }] })
     this.rimGlowTexture = bakeGlowTexture(DRUM_RIM_RADIUS_UNITS / (DRUM_RIM_RADIUS_UNITS + DRUM_GLOW_RADIUS_UNITS))
     this.centreGlowTexture = bakeGlowTexture(DRUM_CENTRE_RADIUS_UNITS / (DRUM_CENTRE_RADIUS_UNITS + DRUM_GLOW_RADIUS_UNITS))
+    this.explosionGlowTexture = bakeGlowTexture(EXPLOSION_GLOW_PLATEAU)
+    this.barAnchorTopGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: 'rgba(255,255,255,0)' }, { offset: 1, color: 'rgba(255,255,255,1)' }] })
+    this.barAnchorBottomGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: 'rgba(255,255,255,1)' }, { offset: 1, color: 'rgba(255,255,255,0)' }] })
     this.drumLeft = this.createDrumHalf('rimLeft', 'centreLeft', false)
     this.drumRight = this.createDrumHalf('rimRight', 'centreRight', true)
     this.drumSplitOuter = new Graphics()
@@ -630,8 +757,18 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.objectsLayer.label = 'taiko-objects'
     this.judgementLayer = new Container()
     this.judgementLayer.label = 'taiko-judgement'
+    this.explosionLayer = new Container()
+    this.explosionLayer.label = 'taiko-explosions'
+    this.barLineLayer = new Container()
+    this.barLineLayer.label = 'taiko-bar-lines'
+    this.proxyLayer = new Container()
+    this.proxyLayer.label = 'taiko-proxy'
+    this.flyingLayer = new Container()
+    this.flyingLayer.label = 'taiko-flying'
+    // 层序（自下而上）：轨道条、爆炸、判定圈、鼓面、小节线、物件、判定文字、代理（命中的音符与摇铃）、飞出的小音符。
+    // 官方：爆炸在判定圈之下（`TaikoPlayfield.cs:98-117`）、小节线在判定圈之上物件之下（`:120-133`）、代理在判定文字之后（`:168`）、飞出小音符的代理在最后（`:173`）。
     // 21e 1b-B1：判定文字层紧跟物件层之后（FL 层仍由 `FlashlightField` 追加在最后，在其上）。
-    this.stage.addChild(this.bar, this.hitTarget, this.drumBody, this.objectsLayer, this.judgementLayer)
+    this.stage.addChild(this.bar, this.explosionLayer, this.hitTarget, this.drumBody, this.barLineLayer, this.objectsLayer, this.judgementLayer, this.proxyLayer, this.flyingLayer)
     const fl = visibility.flashlight
     if (fl) {
       this.flField = new FlashlightField(this.stage, flashlightShapeOf('taiko'), flashlightSmoothness('taiko'), initialWidth, initialHeight)
@@ -644,6 +781,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.layoutStatic()
     this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
     this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
+    this.removeEffectsHook = installTaikoEffectsHook(() => this.effectsSnapshot())
   }
 
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {
@@ -656,7 +794,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       getSkinTexture('taiko-swell'),
     ])
     // `taiko-roll-end`：导入皮肤的鼓卷尾盖（`LegacyDrumRoll.cs:54`），内置皮肤没有这张图——解析不到就是 `null`。
-    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay', 'taiko-roll-end']
+    // 18b（D334、D335）：小节线与各档命中爆炸的旧版图（内置皮肤没有，解析不到就是 `null`）。
+    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay', 'taiko-roll-end', 'taiko-barline', 'taiko-hit0', 'taiko-hit100', 'taiko-hit300', 'taiko-hit100k', 'taiko-hit300k']
     const optionalTextures = new Map<string, Texture | null>()
     await Promise.all(
       optionalNames.map(async (name) => {
@@ -851,16 +990,34 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     stillVisibleHits.clear()
     stillVisibleRolls.clear()
     stillVisibleSwells.clear()
+    this.stillVisibleExplosions.clear()
+    this.stillVisibleBarLines.clear()
+    this.stillVisibleFlying.clear()
+
+    // 18b：这一帧的设置、倍速与 kiai 拍。设置是屏内的只读单例（`screen-local`，改动即时生效，不必订阅）；倍速取官方 `Math.Abs(GetTrueGameplayRate())`（`DrawableHit.cs:184`）；
+    // kiai 拍用 `beatSync.ts` 的 `latestTriggeredBeat`（官方 `BeatSyncedContainer`，提前量 80 ms，`ArgonCirclePiece.cs:22、:55`）：非 kiai 拍不碰变换（`:105-106`），
+    // 而上一拍的淡出（0.75 拍）总在下一拍的闪起点之前结束，所以最近一拍不是 kiai 时没有任何音符在闪。
+    this.hitAnimationsNow = getSetting(SETTINGS_SCHEMA.taikoHitAnimations)
+    this.rateAdjustedNow = getSetting(SETTINGS_SCHEMA.taikoRateAdjustedHitAnimation)
+    this.rateNow = Math.abs(taiko.getGameplayRate())
+    const beat = latestTriggeredBeat(taiko.controlPointInfo, trackTimeMs, KIAI_BEAT_EARLY_MS)
+    this.latestKiaiBeat = beat.kiai ? { timeMs: beat.beatTimeMs, beatLengthMs: beat.beatLengthMs, kiai: true } : null
 
     // 18g（D245）：阻尼的帧间增量（游玩时间）。暂停时 `trackTimeMs` 不走，增量为 0，阻尼不推进。
     const dampDeltaMs = this.lastDampTrackTimeMs === null ? 0 : trackTimeMs - this.lastDampTrackTimeMs
     this.lastDampTrackTimeMs = trackTimeMs
 
     for (const obj of objects) {
-      if (obj.kind === 'hit') this.renderHit(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleHits)
-      else if (obj.kind === 'drumroll') this.renderDrumRoll(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleRolls)
-      else this.renderSwell(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleSwells, dampDeltaMs)
+      if (obj.kind === 'hit') {
+        this.renderHit(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleHits)
+        this.renderExplosion(obj, trackTimeMs)
+      } else if (obj.kind === 'drumroll') {
+        this.renderDrumRoll(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleRolls)
+        this.renderFlyingHits(obj, trackTimeMs, screenPxPerOsuPxMs)
+      } else this.renderSwell(obj, trackTimeMs, screenPxPerOsuPxMs, entryRatio, stillVisibleSwells, dampDeltaMs)
     }
+    this.lastBarLines = taiko.barLineStates
+    this.renderBarLines(taiko.barLineStates, trackTimeMs, screenPxPerOsuPxMs, entryRatio)
 
     for (const [index, visual] of this.hitAssigned) {
       if (stillVisibleHits.has(index)) continue
@@ -877,9 +1034,26 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       this.swellAssigned.delete(index)
       this.releaseSwell(visual)
     }
+    for (const [index, visual] of this.explosionAssigned) {
+      if (this.stillVisibleExplosions.has(index)) continue
+      this.explosionAssigned.delete(index)
+      this.releaseExplosion(visual)
+    }
+    for (const [index, visual] of this.barLineAssigned) {
+      if (this.stillVisibleBarLines.has(index)) continue
+      this.barLineAssigned.delete(index)
+      this.releaseBarLine(visual)
+    }
+    for (const [key, visual] of this.flyingAssigned) {
+      if (this.stillVisibleFlying.has(key)) continue
+      this.flyingAssigned.delete(key)
+      this.releaseHit(visual)
+    }
 
     // 21e 1b-B1：物件层随失败淡出（官方 `FailAnimationContainer.cs:133`，1250 ms）；判定文字层、判定区、鼓面不淡。
     if (this.failBook.active) this.objectsLayer.alpha = this.failBook.layerAlpha(trackTimeMs)
+    // 18b（D329）：代理出去的内容的透明度仍沿原物件的父链相乘，所以代理层跟物件层同一个 alpha。
+    this.proxyLayer.alpha = this.objectsLayer.alpha
 
     this.updateFloatingText(trackTimeMs)
     this.updateDrumFlash(trackTimeMs)
@@ -904,11 +1078,38 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     for (const visual of this.hitAssigned.values()) this.releaseHit(visual)
     this.hitAssigned.clear()
+    for (const visual of this.flyingAssigned.values()) this.releaseHit(visual)
+    this.flyingAssigned.clear()
     while (this.hitPool.length > 0) {
       const v = this.hitPool.pop()!
       v.container.destroy({ children: false })
       v.sprite.destroy()
       v.overlaySprite.destroy()
+      v.flash.destroy() // 自烘几何，必须销毁
+    }
+
+    // 18b：爆炸与小节线（自烘几何销毁，皮肤贴图与共享纹理不销毁——精灵 `destroy()` 缺省不销毁纹理）。
+    for (const visual of this.explosionAssigned.values()) this.releaseExplosion(visual)
+    this.explosionAssigned.clear()
+    while (this.explosionPool.length > 0) {
+      const v = this.explosionPool.pop()!
+      v.container.destroy({ children: false })
+      v.outerRim.destroy()
+      v.outerCentre.destroy()
+      v.glow.destroy()
+      v.inner.destroy()
+      v.legacySprite.destroy()
+      v.legacyStrongSprite.destroy()
+    }
+    for (const visual of this.barLineAssigned.values()) this.releaseBarLine(visual)
+    this.barLineAssigned.clear()
+    while (this.barLinePool.length > 0) {
+      const v = this.barLinePool.pop()!
+      v.container.destroy({ children: false })
+      v.line.destroy()
+      v.topAnchor.destroy()
+      v.bottomAnchor.destroy()
+      v.legacySprite.destroy()
     }
 
     for (const visual of this.drumRollAssigned.values()) this.releaseDrumRoll(visual)
@@ -958,14 +1159,22 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.swellAccentFill.destroy()
     this.rimGlowTexture.destroy(true)
     this.centreGlowTexture.destroy(true)
+    this.explosionGlowTexture.destroy(true)
+    this.barAnchorTopGradient.destroy()
+    this.barAnchorBottomGradient.destroy()
 
     // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。21e 1b-B1：判定文字层同理（飘字池上面已全部销毁）。
     this.removeVisibilityHook()
     this.removeFailDropHook()
+    this.removeEffectsHook()
     this.failPivots.clear()
     this.flField?.dispose()
     this.objectsLayer.destroy({ children: false })
     this.judgementLayer.destroy({ children: false })
+    this.explosionLayer.destroy({ children: false })
+    this.barLineLayer.destroy({ children: false })
+    this.proxyLayer.destroy({ children: false })
+    this.flyingLayer.destroy({ children: false })
   }
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。
@@ -1244,13 +1453,49 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   // --- 音符 ---
 
+  /** 判定之后这个打击音符还要画到哪一刻（谱面毫秒），见 `HIT_LIFETIME_MS` 一带的出处。未判定的音符画到物件时刻之后 `UNJUDGED_LINGER_MS`。 */
+  private hitDisappearAtMs(obj: TaikoHitState): number {
+    if (!obj.judged) return obj.time + UNJUDGED_LINGER_MS
+    const at = obj.judgedAtMs ?? obj.time
+    if (obj.result === HitResult.Miss) return at + (this.hitAnimationsNow ? MISS_LIFETIME_MS : MISS_LIFETIME_NO_ANIMATION_MS)
+    return at + (this.hitAnimationsNow ? HIT_LIFETIME_MS : HIT_LIFETIME_NO_ANIMATION_MS)
+  }
+
+  /** 把音符容器放进 `layer`（已经在里面就什么也不做）：官方 `ProxyContent()` / `UnproxyContent()` 的对应物（`DrawableTaikoHitObject.cs:62-80`）。 */
+  private placeInLayer(container: Container, layer: Container): void {
+    if (container.parent !== layer) layer.addChild(container)
+  }
+
+  /** 一个打击音符形（打击音符与鼓卷飞出的小音符共用）的贴图、染色、尺寸与白闪层几何；位置与变换由调用方写。 */
+  private paintCircle(visual: HitVisual, hitType: TaikoHitType, isStrong: boolean, diameter: number): void {
+    const circle = this.layoutCirclePiece(hitType === 'centre' ? 'taiko-don' : 'taiko-kat', isStrong, diameter)
+    visual.sprite.texture = circle.baseTexture
+    visual.sprite.tint = hitType === 'centre' ? DON_TINT : KAT_TINT
+    visual.sprite.width = circle.baseWidth
+    visual.sprite.height = circle.baseHeight
+    if (circle.overlayTexture) {
+      visual.overlaySprite.texture = circle.overlayTexture
+      visual.overlaySprite.width = circle.overlayWidth
+      visual.overlaySprite.height = circle.overlayHeight
+      visual.overlaySprite.visible = true
+    } else {
+      visual.overlaySprite.visible = false
+    }
+    // 白闪层：Argon 才有（`ArgonCirclePiece.cs:51-58`）；导入皮肤的音符圈（`LegacyCirclePiece`）没有它（旧版的 kiai 闪归 39j 2d，D342）。
+    if (!this.legacyCircles && visual.flashDiameter !== diameter) {
+      visual.flash.clear().circle(0, 0, diameter / 2).fill(0xffffff)
+      visual.flashDiameter = diameter
+    }
+    visual.flash.visible = !this.legacyCircles
+  }
+
   private renderHit(obj: TaikoHitState, trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number, visible: Set<number>): void {
     // D207：时长按该物件自己的滚动速度算（`taikoPreempt.ts`），不再一律 `timeRangeMs`。
     // 18d（D225）：`preempt`（HD 的淡出起点 `S − preempt`，下面 `taikoHdAlphaForObject` 用）与 `appearAt`（第一次在场，含官方 100 单位出场余量）是两个量。
     const preempt = taikoObjectPreemptMs(this.layout.timeRangeMs, obj.scrollPxPerMs)
     const appearAt = this.appearAtMs(obj, entryRatio)
-    const disappearAt = obj.time + HIT_FADE_MS + 100
-    if (trackTimeMs < appearAt || trackTimeMs > disappearAt) return
+    // 18b（D298）：判定之后的存活从判定时刻起算（`hitDisappearAtMs`），不再是物件时刻 + 固定的 360 ms。
+    if (trackTimeMs < appearAt || trackTimeMs > this.hitDisappearAtMs(obj)) return
     visible.add(obj.index)
 
     let visual = this.hitAssigned.get(obj.index)
@@ -1262,52 +1507,209 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const x = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
     // 18e（D230）：边长 = 官方 `DEFAULT_SIZE` / `DEFAULT_STRONG_SIZE` × playfield 高（`taikoObjectSizeRatio` 的出处注释），不再是 `barHeight × 0.5`。
     const diameter = this.layout.barHeight * taikoObjectSizeRatio(obj.isStrong)
-    const circle = this.layoutCirclePiece(obj.hitType === 'centre' ? 'taiko-don' : 'taiko-kat', obj.isStrong, diameter)
-    visual.sprite.texture = circle.baseTexture
-    visual.sprite.tint = obj.hitType === 'centre' ? DON_TINT : KAT_TINT
-    const drumBaseWidth = circle.baseWidth
-    const drumBaseHeight = circle.baseHeight
-    const overlayWidth = circle.overlayWidth
-    const overlayHeight = circle.overlayHeight
-    if (circle.overlayTexture) {
-      visual.overlaySprite.texture = circle.overlayTexture
-      visual.overlaySprite.visible = true
-    } else {
-      visual.overlaySprite.visible = false
-    }
-
-    visual.container.position.set(x, this.layout.barTop + this.layout.barHeight / 2)
+    this.paintCircle(visual, obj.hitType, obj.isStrong, diameter)
+    const laneCentreY = this.layout.barTop + this.layout.barHeight / 2
+    visual.container.position.set(x, laneCentreY)
 
     // 22h-2：HD 只改物件 alpha（`TaikoModHidden.cs:49-57`）；第一个物件在增强可见下永不淡出（`:40-43`）。命中飘字在本函数末尾，
     // 不因 alpha 为 0 提前返回。非 HD 恒 1。
     const hdAlpha = this.visibility.hidden ? taikoHdAlphaForObject(trackTimeMs, obj.time, preempt, this.visibility.increaseFirstObjectVisibility && obj.index === 0) : 1
+    const judgedAt = obj.judged ? obj.judgedAtMs ?? obj.time : null
 
-    if (!obj.judged) {
-      visual.sprite.alpha = hdAlpha
-      visual.sprite.width = drumBaseWidth
-      visual.sprite.height = drumBaseHeight
-      visual.overlaySprite.alpha = hdAlpha
-      visual.overlaySprite.width = overlayWidth
-      visual.overlaySprite.height = overlayHeight
-    } else {
-      const fadeMs = this.hitAnimations ? HIT_FADE_MS : obj.result === HitResult.Miss ? MISS_FADE_MS_ANIM_OFF : HIT_FADE_MS * 0.4
-      const progress = clamp01((trackTimeMs - obj.time) / fadeMs)
-      visual.sprite.alpha = (1 - progress) * hdAlpha
-      visual.overlaySprite.alpha = (1 - progress) * hdAlpha
-      const bounce = this.hitAnimations && obj.result !== HitResult.Miss ? 1 + 0.25 * Math.sin(progress * Math.PI) : 1
-      visual.sprite.width = drumBaseWidth * bounce
-      visual.sprite.height = drumBaseHeight * bounce
-      visual.overlaySprite.width = overlayWidth * bounce
-      visual.overlaySprite.height = overlayHeight * bounce
-      if (this.hitAnimations && obj.result !== HitResult.Miss) {
-        visual.container.position.y = this.layout.barTop + this.layout.barHeight / 2 - 24 * Math.sin(progress * Math.PI)
+    // 18b（D298、D329）：判定之后的 alpha、缩放与竖直偏移都是判定时刻起算的曲线（`hitTransform.ts`）；命中（动画开）的音符搬进代理层、盖在判定文字之上。
+    let transform: HitTransform | null = null
+    if (judgedAt !== null) {
+      transform = hitTransformAt({
+        isHit: obj.result !== HitResult.Miss,
+        objectTimeMs: obj.time,
+        judgedAtMs: judgedAt,
+        trackTimeMs,
+        hitAnimations: this.hitAnimationsNow,
+        rateAdjusted: this.rateAdjustedNow,
+        rate: this.rateNow,
+      })
+    }
+    const proxied = hitShouldBeProxied({ judged: obj.judged, isHit: obj.result !== HitResult.Miss, hitAnimations: this.hitAnimationsNow })
+    this.placeInLayer(visual.container, proxied ? this.proxyLayer : this.objectsLayer)
+
+    const alpha = (transform ? transform.alpha : 1) * hdAlpha
+    visual.sprite.alpha = alpha
+    visual.overlaySprite.alpha = alpha
+    const scale = transform ? transform.scale : 1
+    visual.container.scale.set(scale)
+    if (transform) visual.container.position.y = laneCentreY + (transform.offsetUnits * this.layout.barHeight) / TAIKO_PLAYFIELD_BASE_HEIGHT
+
+    // Argon 白闪：未判定时是 kiai 拍上的逐音符闪（`kiaiFlash.ts`），命中后是 0.9 起的白闪（`hitTransform.ts` 的 `whiteFlashAlpha`，只在命中）。闪属于音符，乘音符自己的 alpha。
+    const flashAlpha = transform ? transform.whiteFlashAlpha : kiaiFlashAlpha({ trackTimeMs, appearAtMs: appearAt, judgedAtMs: null, latestBeat: this.latestKiaiBeat })
+    visual.flash.alpha = flashAlpha * alpha
+
+    // 21e 1b-B1：失败掉落在本物件画面写完之后套（命中变换已经算进了这一帧的枢轴与基数缩放，见 `applyFailDrop`）。
+    if (this.failBook.active) this.applyFailDrop('hit', obj.index, visual.container, scale, trackTimeMs)
+
+    // 18b（D335）：有 `taiko-hit300` 的导入皮肤把判定文字整个藏起来（`TaikoLegacySkinTransformer.cs:96-103`，爆炸替代它）。D343：飘字从判定时刻起播，不是物件时刻。
+    if (!this.hideJudgementText) this.maybeSpawnFloatingText(`hit:${obj.index}`, obj.judged, obj.result, x, this.layout.barTop - 8, trackTimeMs, judgedAt ?? obj.time)
+  }
+
+  /**
+   * 18b（D341）：鼓卷 tick 命中时飞出的小音符（官方 `DrawableFlyingHit`，`TaikoPlayfield.cs:306-313、:332-333`）。它是一个 Hit 状态的 `DrawableHit`：起点 = tick 时刻 + 判定偏移，
+   * 走命中曲线（`flyingHit.ts` 复用 `hitTransform.ts`），类型是按下的键（咚 / 咔），大小按鼓卷是否强击；命中动画关着时不生成（`fetched-fc819e0`）；
+   * 回退到起点之前就删掉（`DrumRollHitContainer.cs`）。它不在 `HitObjectContainer` 里，所以不随失败淡出、不掉落；放在 `flyingLayer`（盖在一切之上）。
+   */
+  private renderFlyingHits(obj: TaikoDrumRollState, trackTimeMs: number, screenPxPerOsuPxMs: number): void {
+    if (!this.hitAnimationsNow) return
+    if (trackTimeMs < obj.time || trackTimeMs > obj.endTime + HIT_LIFETIME_MS + (obj.ticks[0]?.hitWindowMs ?? 0)) return
+    const laneCentreY = this.layout.barTop + this.layout.barHeight / 2
+    for (let i = 0; i < obj.ticks.length; i++) {
+      const tick = obj.ticks[i]!
+      if (!tick.judged || tick.result !== HitResult.SmallBonus || tick.judgedAtMs === null) continue
+      if (!flyingHitShouldSpawn(true, this.hitAnimationsNow)) continue
+      const src: FlyingHitSource = { tickTimeMs: tick.time, tickJudgedAtMs: tick.judgedAtMs, tickHitWindowMs: tick.hitWindowMs, isStrong: obj.isStrong, pressType: tick.pressType ?? 'centre' }
+      const start = flyingHitStartMs(src)
+      if (!flyingHitAlive(trackTimeMs, start) || trackTimeMs - start >= HIT_LIFETIME_MS) continue
+      const key = obj.index * FLYING_KEY_STRIDE + i
+      this.stillVisibleFlying.add(key)
+      let visual = this.flyingAssigned.get(key)
+      if (!visual) {
+        visual = this.acquireHit()
+        this.flyingAssigned.set(key, visual)
       }
+      this.placeInLayer(visual.container, this.flyingLayer)
+      const diameter = this.layout.barHeight * flyingHitSizeRatio(obj.isStrong)
+      this.paintCircle(visual, src.pressType, obj.isStrong, diameter)
+      const transform = flyingHitTransformAt(src, { rateAdjusted: this.rateAdjustedNow, rate: this.rateNow, trackTimeMs })
+      visual.container.position.set(this.layout.hitTargetX + (start - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs, laneCentreY + (transform.offsetUnits * this.layout.barHeight) / TAIKO_PLAYFIELD_BASE_HEIGHT)
+      visual.container.scale.set(transform.scale)
+      visual.sprite.alpha = transform.alpha
+      visual.overlaySprite.alpha = transform.alpha
+      visual.flash.alpha = transform.whiteFlashAlpha * transform.alpha
+    }
+  }
+
+  /**
+   * 18b：命中爆炸（官方 `HitExplosion`，挂在判定圈之下的 `hitExplosionContainer`，`TaikoPlayfield.cs:98-117`）。每一个已判定的打击音符一个，由判定状态每帧推出：
+   * 起点是判定时刻（`HitExplosion.cs:79-87`），回退到判定之前自然消失。Argon（内置）：Great、Ok 两条亮度曲线，Miss 不可见（`ArgonHitExplosion.cs:52-77`）；
+   * 导入皮肤带对应的 `taiko-hit0/100/300` 时换成旧版爆炸（`TaikoLegacySkinTransformer.cs:171-190`，Miss 也画）。大音符第二击：Argon 外环放大到 `STRONG_SCALE`（500 ms OutQuint），旧版换强击图（50 ms）。
+   */
+  private renderExplosion(obj: TaikoHitState, trackTimeMs: number): void {
+    if (!obj.judged) return
+    const result: ExplosionResult | null = obj.result === HitResult.Great ? 'great' : obj.result === HitResult.Ok ? 'ok' : obj.result === HitResult.Miss ? 'miss' : null
+    if (result === null) return
+    const judgedAt = obj.judgedAtMs ?? obj.time
+    const tau = trackTimeMs - judgedAt
+    const legacy = this.legacyExplosions[result]
+    // Argon 的 Miss 不可见；Argon 的 alpha 曲线与旧版的包络各有自己的存活时长。
+    if (legacy === null && result === 'miss') return
+    const lifetime = legacy !== null ? LEGACY_EXPLOSION_LIFETIME_MS : argonExplosionDurationMs(result)
+    if (tau < 0 || tau >= lifetime) return
+    const secondHitAt = obj.strongResult === HitResult.LargeBonus ? obj.strongJudgedAtMs ?? null : null
+    const tau2 = secondHitAt === null ? null : trackTimeMs - secondHitAt
+
+    this.stillVisibleExplosions.add(obj.index)
+    let visual = this.explosionAssigned.get(obj.index)
+    if (!visual) {
+      visual = this.acquireExplosion()
+      this.explosionAssigned.set(obj.index, visual)
+    }
+    const unit = this.layout.barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
+    visual.container.position.set(this.layout.hitTargetX, this.layout.barTop + this.layout.barHeight / 2)
+    visual.result = result
+    visual.isRim = obj.hitType === 'rim'
+    visual.isLegacy = legacy !== null
+    visual.judgedAtMs = judgedAt
+
+    if (legacy !== null) {
+      visual.outerRim.visible = visual.outerCentre.visible = visual.glow.visible = visual.inner.visible = false
+      const sprites = legacySecondHitSprites(tau2, legacy.strong !== null)
+      visual.legacySprite.visible = true
+      visual.legacySprite.texture = legacy.normal
+      visual.legacySprite.width = (legacy.normal.width / legacy.normalScale) * unit
+      visual.legacySprite.height = (legacy.normal.height / legacy.normalScale) * unit
+      visual.legacySprite.alpha = sprites.normalAlpha
+      visual.legacyStrongSprite.visible = legacy.strong !== null
+      if (legacy.strong !== null) {
+        visual.legacyStrongSprite.texture = legacy.strong
+        visual.legacyStrongSprite.width = (legacy.strong.width / legacy.strongScale) * unit
+        visual.legacyStrongSprite.height = (legacy.strong.height / legacy.strongScale) * unit
+        visual.legacyStrongSprite.alpha = sprites.strongAlpha
+      }
+      visual.container.alpha = legacyExplosionEnvelope(tau)
+      visual.container.scale.set(legacyExplosionScale(tau, false))
+      return
     }
 
-    // 21e 1b-B1：失败掉落在本物件画面写完之后套（弹跳已经算进了这一帧的枢轴，见 `applyFailDrop`）。
-    if (this.failBook.active) this.applyFailDrop('hit', obj.index, visual.container, 1, trackTimeMs)
+    visual.legacySprite.visible = visual.legacyStrongSprite.visible = false
+    const isRim = obj.hitType === 'rim'
+    const diameter = this.layout.barHeight * TAIKO_DEFAULT_SIZE
+    if (visual.drawnDiameter !== diameter) {
+      // 外圈：铺满容器的圆（渐变按图形包围盒铺，同鼓面的亮色盘）；内圈：0.85 的白盘；发光：内圈的 `Glow` 边缘效果（半径 45 单位，颜色 × 0.5 不透明度，加色混合），烘成径向纹理。
+      visual.outerRim.clear().circle(0, 0, diameter / 2).fill(this.rimHitGradient)
+      visual.outerCentre.clear().circle(0, 0, diameter / 2).fill(this.centreHitGradient)
+      visual.inner.clear().circle(0, 0, (diameter * ARGON_INNER_SIZE) / 2).fill(0xffffff)
+      const glowExtent = 2 * ((diameter * ARGON_INNER_SIZE) / 2 + ARGON_GLOW_RADIUS * unit)
+      visual.glow.setSize(glowExtent, glowExtent)
+      visual.drawnDiameter = diameter
+    }
+    visual.outerRim.visible = isRim
+    visual.outerCentre.visible = !isRim
+    visual.glow.visible = true
+    visual.inner.visible = true
+    visual.glow.tint = isRim ? RIM_HIT_GLOW : CENTRE_HIT_GLOW
+    visual.glow.alpha = ARGON_GLOW_OPACITY
+    const ring = argonStrongRingScale(tau2)
+    visual.outerRim.scale.set(ring)
+    visual.outerCentre.scale.set(ring)
+    visual.container.alpha = argonExplosionAlpha(result, tau)
+    visual.container.scale.set(1)
+  }
 
-    this.maybeSpawnFloatingText(`hit:${obj.index}`, obj.judged, obj.result, x, this.layout.barTop - 8, trackTimeMs, obj.time)
+  /**
+   * 18b：小节线（官方 `DrawableBarLine` + `BarLinePlayfield`，数据复用 `convert.ts` 的 `generateBarLines` 输出，不重新生成）。位置与物件同一套滚动（D294）：
+   * `x = hitTargetX + (S − 当前时刻) × 该小节线的 scrollPxPerMs × screenPxPerOsuPxMs`；出场时刻同物件（含 100 单位出场余量）；从 S 起 150 ms 线性淡出后移除（`DrawableBarLine.cs:66-70`）。
+   * 宽恒为 2 单位（`:24`）、高 = 播放场高。Argon：大节主线 alpha 1、上下各一个 10 单位高的加色渐变锚（alpha 0.3）；小节主线 alpha 0.5、没有锚（`ArgonBarLine.cs:78-79`）。
+   * 旧版（导入皮肤带 `taiko-barline`，D334）：精灵，`FillMode.Fill`（`LegacyBarLine.cs:19-24`），不读 major。小节线层不在物件层里，失败时不淡不掉（`TaikoPlayfield.cs:49-53`）。
+   */
+  private renderBarLines(lines: readonly TaikoBarLineDef[], trackTimeMs: number, screenPxPerOsuPxMs: number, entryRatio: number): void {
+    if (lines.length === 0) return
+    const unit = this.layout.barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
+    const laneCentreY = this.layout.barTop + this.layout.barHeight / 2
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!
+      if (!barLineAlive(trackTimeMs, line.time)) continue
+      if (trackTimeMs < line.time - taikoObjectAppearLeadMs(this.layout.timeRangeMs, line.scrollPxPerMs, entryRatio)) continue
+      this.stillVisibleBarLines.add(i)
+      let visual = this.barLineAssigned.get(i)
+      if (!visual) {
+        visual = this.acquireBarLine()
+        this.barLineAssigned.set(i, visual)
+      }
+      visual.container.position.set(this.layout.hitTargetX + (line.time - trackTimeMs) * line.scrollPxPerMs * screenPxPerOsuPxMs, laneCentreY)
+      visual.container.alpha = barLineFadeAlpha(trackTimeMs, line.time)
+      const width = BAR_LINE_WIDTH_UNITS * unit
+      if (this.legacyBarLineTexture !== null) {
+        const size = legacyBarLineSize(this.legacyBarLineTexture.width / this.legacyBarLineTexture.height, width, this.layout.barHeight * LEGACY_BAR_LINE_HEIGHT_RATIO)
+        visual.legacySprite.visible = true
+        visual.legacySprite.texture = this.legacyBarLineTexture
+        visual.legacySprite.width = size.width
+        visual.legacySprite.height = size.height
+        visual.line.visible = visual.topAnchor.visible = visual.bottomAnchor.visible = false
+        continue
+      }
+      visual.legacySprite.visible = false
+      const look = argonBarLineAppearance(line.major)
+      const anchorHeight = look.anchorHeightUnits * unit
+      // 几何只在尺寸变了时重画（行内常量由当前布局决定）；major 只影响 alpha，不影响几何。
+      if (visual.drawnHeight !== this.layout.barHeight || visual.drawnWidth !== width) {
+        visual.line.clear().rect(-width / 2, -this.layout.barHeight / 2, width, this.layout.barHeight).fill(0xffffff)
+        visual.topAnchor.clear().rect(-width / 2, -this.layout.barHeight / 2 - anchorHeight, width, anchorHeight).fill(this.barAnchorTopGradient)
+        visual.bottomAnchor.clear().rect(-width / 2, this.layout.barHeight / 2, width, anchorHeight).fill(this.barAnchorBottomGradient)
+        visual.drawnHeight = this.layout.barHeight
+        visual.drawnWidth = width
+      }
+      visual.line.visible = true
+      visual.line.alpha = look.lineAlpha
+      visual.topAnchor.visible = visual.bottomAnchor.visible = look.anchorAlpha > 0
+      visual.topAnchor.alpha = visual.bottomAnchor.alpha = look.anchorAlpha
+    }
   }
 
   /**
@@ -1421,10 +1823,19 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       }
     }
 
-    const hitCount = obj.ticks.filter((t) => t.judged && t.result !== HitResult.IgnoreMiss).length
-    const ratio = obj.ticks.length > 0 ? hitCount / obj.ticks.length : 0
-    // 故事 5：命中速度是否跟得上节奏，在暗色/亮色之间过渡——用已命中比例近似"当前打得够不够快"。
-    visual.container.alpha = obj.containerJudged ? Math.max(0, 1 - clamp01((trackTimeMs - obj.endTime) / 200)) : 0.45 + 0.55 * ratio
+    // 18b（D240、故事 39）：官方机制，不是比例近似。每个 tick 判定时命中 `rollingHits++`、漏判 `--`，夹在 0–5，颜色按 `rollingHits / 5` 在 `#eeaa00` 与 `#cc6600` 之间（线性光空间）插值，
+    // 每次变化 100 ms 过渡（`DrawableDrumRoll.cs:140-153、:187-206`，`drumRollColour.ts`）；主体、尾盖、头圆是同一个颜色出处。判定（命中或漏）之后 `FadeOut(100)`，起点是判定时刻（`HitStateUpdateTime = Result.TimeAbsolute`，`:166-175`）。
+    const judgements = this.tickScratch
+    judgements.length = 0
+    for (const tick of obj.ticks) {
+      if (tick.judged) judgements.push({ judgedAtMs: tick.judgedAtMs ?? tick.time, isHit: tick.result === HitResult.SmallBonus })
+    }
+    const colour = drumRollColourAt(judgements, trackTimeMs)
+    visual.capsule.tint = colour
+    visual.legacyBody.tint = colour
+    visual.legacyTail.tint = colour
+    visual.headSprite.tint = colour
+    visual.container.alpha = drumRollAlphaAt(obj.containerJudged ? (obj.containerJudgedAtMs ?? obj.endTime) : null, trackTimeMs)
     this.renderDrumRollTicks(obj, visual, trackTimeMs, screenPxPerOsuPxMs, entryRatio)
     // 21e 1b-B1：枢轴是头心（容器原点，见 `applyFailDrop`）；tick 在鼓卷容器里，跟着转，不单独套。
     if (this.failBook.active) this.applyFailDrop('drumRoll', obj.index, visual.container, 1, trackTimeMs)
@@ -1510,6 +1921,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       this.swellAssigned.set(obj.index, visual)
       fresh = true
     }
+
+    // 18b（D329）：摇铃在起始前 `ring_appear_offset`（100 ms）起代理，盖在判定文字之上（`DrawableSwell.cs:26、:187-190`）；回退到更早的时刻又搬回物件层。
+    this.placeInLayer(visual.container, swellShouldBeProxied(trackTimeMs, obj.time) ? this.proxyLayer : this.objectsLayer)
 
     const x = this.layout.hitTargetX + (obj.time - trackTimeMs) * obj.scrollPxPerMs * screenPxPerOsuPxMs
     const clampedX = obj.judged || trackTimeMs >= obj.time ? this.layout.hitTargetX : x // 命中开始后原地不动
@@ -1652,6 +2066,96 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     ]
   }
 
+  /**
+   * 18b 测试钩子 `window.__owTaikoEffects()` 的读数（见 `effectsHook.ts`）：命中特效的真实 Pixi 状态（层名、alpha、缩放、世界包围盒宽、tint），不是公式的副本；调用时才分配。
+   */
+  private effectsSnapshot(): TaikoEffectsSnapshot {
+    const unit = this.layout.barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
+    const laneCentreY = this.layout.barTop + this.layout.barHeight / 2
+    const hitReading = (key: string, time: number, v: HitVisual, isStrong: boolean, judgedAtMs: number | null): TaikoEffectsHitReading => ({
+      key,
+      time,
+      layer: v.container.parent?.label ?? null,
+      alpha: v.sprite.alpha,
+      scale: v.container.scale.x,
+      offsetUnits: (v.container.position.y - laneCentreY) / unit,
+      flashAlpha: v.flash.alpha,
+      widthPx: worldRect(v.sprite).right - worldRect(v.sprite).left,
+      judgedAtMs,
+      hitType: v.sprite.tint === KAT_TINT ? 'rim' : 'centre', // 读精灵真实的染色，不读状态里的类型
+      isStrong,
+    })
+    const hits: TaikoEffectsHitReading[] = []
+    for (const [index, v] of this.hitAssigned) {
+      const o = this.lastObjects[index]
+      if (!o || o.kind !== 'hit') continue
+      hits.push(hitReading(`hit:${index}`, o.time, v, o.isStrong, o.judged ? o.judgedAtMs ?? null : null))
+    }
+    const flyingHits: TaikoEffectsHitReading[] = []
+    for (const [key, v] of this.flyingAssigned) {
+      const rollIndex = Math.floor(key / FLYING_KEY_STRIDE)
+      const tickIndex = key % FLYING_KEY_STRIDE
+      const roll = this.lastObjects[rollIndex]
+      const tick = roll && roll.kind === 'drumroll' ? roll.ticks[tickIndex] : undefined
+      if (!roll || roll.kind !== 'drumroll' || !tick || tick.judgedAtMs === null) continue
+      const start = flyingHitStartMs({ tickTimeMs: tick.time, tickJudgedAtMs: tick.judgedAtMs, tickHitWindowMs: tick.hitWindowMs, isStrong: roll.isStrong, pressType: tick.pressType ?? 'centre' })
+      flyingHits.push(hitReading(`fly:${rollIndex}:${tickIndex}`, start, v, roll.isStrong, start))
+    }
+    const explosions: TaikoEffectsExplosionReading[] = []
+    for (const [index, v] of this.explosionAssigned) {
+      const ring = v.isRim ? v.outerRim : v.outerCentre
+      const target = v.isLegacy ? v.legacySprite : ring
+      explosions.push({
+        index,
+        result: v.result,
+        hitType: v.isRim ? 'rim' : 'centre',
+        style: v.isLegacy ? 'legacy' : 'argon',
+        alpha: v.container.alpha,
+        outerScale: v.isLegacy ? 1 : ring.scale.x,
+        containerScale: v.container.scale.x,
+        diameterPx: worldRect(target).right - worldRect(target).left,
+        showsStrongSprite: v.isLegacy && v.legacyStrongSprite.visible && v.legacyStrongSprite.alpha > v.legacySprite.alpha,
+        layer: v.container.parent?.label ?? null,
+        judgedAtMs: v.judgedAtMs,
+      })
+    }
+    const barLines: TaikoEffectsBarLineReading[] = []
+    for (const [index, v] of this.barLineAssigned) {
+      const line = this.lastBarLines[index]
+      if (!line) continue
+      const legacy = v.legacySprite.visible
+      const body = legacy ? v.legacySprite : v.line
+      barLines.push({
+        index,
+        time: line.time,
+        major: line.major,
+        x: v.container.position.x,
+        alpha: v.container.alpha,
+        lineAlpha: legacy ? v.legacySprite.alpha : v.line.alpha,
+        anchorAlpha: v.topAnchor.visible ? v.topAnchor.alpha : 0,
+        widthPx: worldRect(body).right - worldRect(body).left,
+        heightPx: worldRect(body).bottom - worldRect(body).top,
+        style: legacy ? 'legacy' : 'argon',
+        layer: v.container.parent?.label ?? null,
+      })
+    }
+    const drumRolls = [...this.drumRollAssigned].map(([index, v]) => ({ index, colour: v.capsule.tint, headColour: v.headSprite.visible ? v.headSprite.tint : null, alpha: v.container.alpha }))
+    const swells = [...this.swellAssigned].map(([index, v]) => ({ index, layer: v.container.parent?.label ?? null }))
+    return {
+      trackTimeMs: this.lastTrackTimeMs,
+      settings: { hitAnimations: this.hitAnimationsNow, rateAdjusted: this.rateAdjustedNow, rate: this.rateNow },
+      stageOrder: this.stage.children.map((c) => c.label ?? ''),
+      hits,
+      flyingHits,
+      explosions,
+      barLines,
+      drumRolls,
+      swells,
+      layerAlpha: { objects: this.objectsLayer.alpha, proxy: this.proxyLayer.alpha },
+      kiaiBeat: this.latestKiaiBeat ? { timeMs: this.latestKiaiBeat.timeMs, beatLengthMs: this.latestKiaiBeat.beatLengthMs } : null,
+    }
+  }
+
   /** 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；`containers` 读真实的 Pixi 容器。 */
   private failDropSnapshot(): FailDropSnapshot {
     const book = this.failBook
@@ -1702,9 +2206,13 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     sprite.anchor.set(0.5)
     overlaySprite.anchor.set(0.5)
     overlaySprite.visible = false
-    container.addChild(sprite, overlaySprite) // overlay 加在后面，画在底色之上
+    // 18b：Argon 白闪层（加色混合的白圆）夹在底色与 overlay 之间（官方 `ArgonCirclePiece` 的 `flash` 在黑底与两个环之后、图标之前）；几何由 `paintCircle` 按直径画。
+    const flash = new Graphics()
+    flash.blendMode = 'add'
+    flash.alpha = 0
+    container.addChild(sprite, flash, overlaySprite) // overlay 加在后面，画在底色之上
     this.objectsLayer.addChild(container)
-    return { container, sprite, overlaySprite }
+    return { container, sprite, overlaySprite, flash, flashDiameter: -1 }
   }
 
   private releaseHit(visual: HitVisual): void {
@@ -1713,9 +2221,71 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     visual.sprite.alpha = 1
     visual.overlaySprite.visible = false
     visual.overlaySprite.alpha = 1
+    visual.flash.alpha = 0
     // 21e 1b-B1：失败掉落写在容器上的位置、旋转、缩放回恒等（不清纹理、几何引用：回池不等于销毁）。
     resetFailDropTarget(visual.container)
+    // 18b（D329）：回池的容器一律回物件层（官方 `OnFree` 的 `UnproxyContent()`，`DrawableHit.cs:OnFree`）。
+    this.placeInLayer(visual.container, this.objectsLayer)
     this.hitPool.push(visual)
+  }
+
+  private acquireExplosion(): ExplosionVisual {
+    const pooled = this.explosionPool.pop()
+    if (pooled) {
+      pooled.container.visible = true
+      return pooled
+    }
+    const container = new Container()
+    const outerRim = new Graphics()
+    const outerCentre = new Graphics()
+    const glow = new Sprite(this.explosionGlowTexture)
+    glow.anchor.set(0.5)
+    glow.blendMode = 'add'
+    const inner = new Graphics()
+    const legacySprite = new Sprite(Texture.EMPTY)
+    legacySprite.anchor.set(0.5)
+    const legacyStrongSprite = new Sprite(Texture.EMPTY)
+    legacyStrongSprite.anchor.set(0.5)
+    legacySprite.visible = legacyStrongSprite.visible = false
+    // 层序（官方 `ArgonHitExplosion`）：外圈 → 内圈的发光 → 内圈；旧版精灵与 Argon 互斥。
+    container.addChild(outerRim, outerCentre, glow, inner, legacySprite, legacyStrongSprite)
+    this.explosionLayer.addChild(container)
+    return { container, outerRim, outerCentre, glow, inner, legacySprite, legacyStrongSprite, drawnDiameter: -1, result: 'great', isRim: false, isLegacy: false, judgedAtMs: 0 }
+  }
+
+  private releaseExplosion(visual: ExplosionVisual): void {
+    visual.container.visible = false
+    visual.container.alpha = 1
+    visual.container.scale.set(1)
+    visual.outerRim.scale.set(1)
+    visual.outerCentre.scale.set(1)
+    this.explosionPool.push(visual)
+  }
+
+  private acquireBarLine(): BarLineVisual {
+    const pooled = this.barLinePool.pop()
+    if (pooled) {
+      pooled.container.visible = true
+      return pooled
+    }
+    const container = new Container()
+    const line = new Graphics()
+    const topAnchor = new Graphics()
+    const bottomAnchor = new Graphics()
+    topAnchor.blendMode = 'add'
+    bottomAnchor.blendMode = 'add'
+    const legacySprite = new Sprite(Texture.EMPTY)
+    legacySprite.anchor.set(0.5)
+    legacySprite.visible = false
+    container.addChild(line, topAnchor, bottomAnchor, legacySprite)
+    this.barLineLayer.addChild(container)
+    return { container, line, topAnchor, bottomAnchor, legacySprite, drawnHeight: -1, drawnWidth: -1 }
+  }
+
+  private releaseBarLine(visual: BarLineVisual): void {
+    visual.container.visible = false
+    visual.container.alpha = 1
+    this.barLinePool.push(visual)
   }
 
   private acquireDrumRoll(): DrumRollVisual {
@@ -1816,6 +2386,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     visual.container.alpha = 1
     visual.container.scale.set(1)
     resetFailDropTarget(visual.container)
+    this.placeInLayer(visual.container, this.objectsLayer) // 18b（D329）：回池的摇铃回物件层
     visual.centre.rotation = 0
     visual.centreRotationDeg = 0
     visual.centreBase.clear()

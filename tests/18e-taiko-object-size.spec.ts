@@ -197,7 +197,7 @@ function scanCol(d: Decoded, stage: Stage, x: number, y0: number, y1: number, is
  * 判据只看通道领先（乘 tint 不改变通道之间的先后）：R 领先 G 与 B。轨道条 (19,19,27)、判定圈的白色加色叠层与短条、鼓面（左侧，不在扫描范围）都不满足。
  */
 const isDonColour = (p: Rgba): boolean => p[0] > p[1] + 50 && p[0] > p[2] + 40 && p[3] > 200
-/** 导入皮肤的头圆（本文件的纯色 PNG：白）× 鼓卷染色 0xffb84d（255,184,77）× 容器 alpha 0.45，叠在轨道条上，约 (125, 93, 49)：R 领先 B 与 G。 */
+/** 导入皮肤的头圆（本文件的纯色 PNG：白）× 鼓卷染色 #eeaa00（官方 idle 色，18b D240）× 容器 alpha 1，约 (238, 170, 0)：R 领先 B 与 G。 */
 const isHeadColour = (p: Rgba): boolean => p[0] > 60 && p[0] - p[2] > 25 && p[0] - p[1] > 10
 
 async function startFixture(page: Page, beatmapSetId: number): Promise<void> {
