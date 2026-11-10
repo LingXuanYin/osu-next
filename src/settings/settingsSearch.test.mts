@@ -76,6 +76,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'interface-song-select',
       'gameplay-audio',
       'gameplay-beatmap',
+      'gameplay-background',
       'gameplay-hud',
       'gameplay-mods',
       'ruleset-taiko',
@@ -100,9 +101,31 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    29,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1',
+    34,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1；37b 的故事板与视频 +1、游玩 > 背景四项 +4',
   )
+})
+
+test('游玩 > 谱面的条目顺序照官方（BeatmapSettings.cs:26-62）：谱面皮肤、谱面连击色、谱面打击音、故事板与视频、连击色归一化', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-beatmap').map((it) => it.id),
+    ['beatmap-skins', 'beatmap-colours', 'beatmap-hitsounds', 'storyboard-video', 'combo-colour-normalisation'],
+  )
+})
+
+test('游玩 > 背景（BackgroundSettings.cs:21-49）：背景压暗、背景模糊、间奏减弱、血量低时淡出 playfield，排在谱面之后、HUD 之前（GameplaySection.cs:24-30）', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-background').map((it) => it.id),
+    ['background-dim', 'background-blur', 'lighten-during-breaks', 'fade-playfield-when-health-low'],
+  )
+  const ids = SETTINGS_SUBSECTIONS.map((s) => s.id)
+  assert.equal(ids.indexOf('gameplay-background'), ids.indexOf('gameplay-beatmap') + 1)
+  assert.equal(ids.indexOf('gameplay-hud'), ids.indexOf('gameplay-background') + 1)
+})
+
+test('「故事板与视频」可以按 storyboard / video / 故事板 搜到；「间奏减弱」带官方 Keywords「dim」「level」（BackgroundSettings.cs:44）', () => {
+  for (const term of ['storyboard', 'video', '故事板']) assert.ok(itemIds(searchSettings(term).itemVisible).includes('storyboard-video'), term)
+  for (const term of ['dim', 'level']) assert.ok(itemIds(searchSettings(term).itemVisible).includes('lighten-during-breaks'), term)
 })
 
 test('游玩 > HUD 的条目顺序照官方（HUDSettings.cs:23-50）：HUD 可见性、显示回放设置浮层、按键计数器、游玩排行榜', () => {
