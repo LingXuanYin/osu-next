@@ -181,6 +181,25 @@ export async function readSystemCursor(page: Page): Promise<{ stage: string; can
   })
 }
 
+/** 应用级菜单光标这一帧写进节点的值（17e，钩子 `window.__owMenuCursor()`，类型见 `src/shell/MenuCursor.svelte`）。 */
+export interface MenuCursorReading {
+  readonly timeMs: number
+  readonly hasPointer: boolean
+  readonly x: number
+  readonly y: number
+  readonly alpha: number
+  readonly scale: number
+  readonly rotation: number
+  readonly additiveAlpha: number
+  readonly sizePx: number
+}
+
+export async function readMenuCursor(page: Page): Promise<MenuCursorReading> {
+  const r = await page.evaluate(() => (window as unknown as { __owMenuCursor?: () => unknown }).__owMenuCursor?.() ?? null)
+  expect(r, '钩子 __owMenuCursor 应存在（App 已挂载菜单光标）').not.toBeNull()
+  return r as MenuCursorReading
+}
+
 /** 渲染器创建过的 Pixi 节点计数（池化断言用）。 */
 export async function readCreatedNodes(page: Page): Promise<Record<string, number>> {
   const r = await page.evaluate(() => (window as unknown as { __owOsuFeedbackStats?: () => { created: Record<string, number> } }).__owOsuFeedbackStats?.().created ?? null)

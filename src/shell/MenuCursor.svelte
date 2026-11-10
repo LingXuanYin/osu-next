@@ -25,6 +25,8 @@
 
   /** 测试钩子 `window.__owMenuCursor()` 读到的：这一帧真正写进节点的值。 */
   interface MenuCursorReading {
+    /** 这一帧用的时钟读数（`performance.now()`，毫秒）：端到端用它把读数对到按下、松开的时刻上。 */
+    readonly timeMs: number
     readonly hasPointer: boolean
     readonly x: number
     readonly y: number
@@ -39,8 +41,11 @@
 
   onMount(() => {
     const now = (): number => performance.now()
-    const syncActive = (): void => cursorDisplay.windowActive(document.hasFocus(), now())
-    syncActive()
+    // 窗口聚焦状态（官方 `game.IsActive`）：按事件的含义更新，起始值读一次 `document.hasFocus()`。
+    cursorDisplay.windowActive(document.hasFocus(), now())
+    const onWindowFocus = (): void => cursorDisplay.windowActive(true, now())
+    const onWindowBlur = (): void => cursorDisplay.windowActive(false, now())
+    const onVisibilityChange = (): void => cursorDisplay.windowActive(!document.hidden && document.hasFocus(), now())
 
     const onPointerMove = (e: PointerEvent): void => cursorDisplay.pointerMove(e.clientX, e.clientY, e.buttons, now())
     const onPointerDown = (e: PointerEvent): void => cursorDisplay.pointerDown(e.clientX, e.clientY, now(), getSetting(SETTINGS_SCHEMA.cursorRotation))
@@ -52,9 +57,9 @@
     window.addEventListener('pointerup', onPointerUp, true)
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp, true)
-    window.addEventListener('focus', syncActive)
-    window.addEventListener('blur', syncActive)
-    document.addEventListener('visibilitychange', syncActive)
+    window.addEventListener('focus', onWindowFocus)
+    window.addEventListener('blur', onWindowBlur)
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
     // 每帧写进节点的值（只在变了的时候写样式，省得每帧都让浏览器重算）。
     let sizePx = BASE_SIZE_PX
@@ -62,11 +67,12 @@
     let writtenTransform = ''
     let writtenOpacity = -1
     let writtenAdditive = -1
-    let reading: MenuCursorReading = { hasPointer: false, x: 0, y: 0, alpha: 0, scale: 0.6, rotation: 0, additiveAlpha: 0, sizePx }
+    let reading: MenuCursorReading = { timeMs: 0, hasPointer: false, x: 0, y: 0, alpha: 0, scale: 0.6, rotation: 0, additiveAlpha: 0, sizePx }
 
     let raf = 0
     const frame = (): void => {
-      const f = cursorDisplay.frame(now())
+      const frameMs = now()
+      const f = cursorDisplay.frame(frameMs)
       sizePx = BASE_SIZE_PX * getSetting(SETTINGS_SCHEMA.menuCursorSize)
       if (sizePx !== writtenSize) {
         bodyEl.style.width = `${sizePx}px`
@@ -87,7 +93,7 @@
         additiveEl.style.opacity = String(f.pose.additiveAlpha)
         writtenAdditive = f.pose.additiveAlpha
       }
-      reading = { hasPointer: f.hasPointer, x: f.x, y: f.y, alpha, scale: f.pose.scale, rotation: f.pose.rotation, additiveAlpha: f.pose.additiveAlpha, sizePx }
+      reading = { timeMs: frameMs, hasPointer: f.hasPointer, x: f.x, y: f.y, alpha, scale: f.pose.scale, rotation: f.pose.rotation, additiveAlpha: f.pose.additiveAlpha, sizePx }
       raf = requestAnimationFrame(frame)
     }
     raf = requestAnimationFrame(frame)
@@ -102,9 +108,9 @@
       window.removeEventListener('pointerup', onPointerUp, true)
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp, true)
-      window.removeEventListener('focus', syncActive)
-      window.removeEventListener('blur', syncActive)
-      document.removeEventListener('visibilitychange', syncActive)
+      window.removeEventListener('focus', onWindowFocus)
+      window.removeEventListener('blur', onWindowBlur)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       const w = window as unknown as HookWindow
       if (w.__owMenuCursor === read) delete w.__owMenuCursor
     }

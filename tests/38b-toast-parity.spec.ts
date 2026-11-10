@@ -168,7 +168,8 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
     const body = await cardBodyPoint(card)
     const dismissBox = (await card.getByTestId('notification-dismiss').boundingBox())!
     expect(body.x < dismissBox.x || body.y < dismissBox.y || body.y > dismissBox.y + dismissBox.height, '前提：点的是正文，不在 × 上').toBe(true)
-    expect(await card.evaluate((el) => getComputedStyle(el).cursor), '可点的卡给手形光标').toBe('pointer')
+    // 17e 起系统指针全站隐藏（`app.css` 的 `cursor: none !important`），悬停形状不再可见，computed cursor 恒为 none；原来这里断言手形光标；「可点」改由下面的点击行为断言守着，这一行只确认卡上的 `cursor` 声明没有把系统指针带回来。
+    expect(await card.evaluate((el) => getComputedStyle(el).cursor), '系统指针不可见').toBe('none')
 
     await page.mouse.click(body.x, body.y)
     await expect(card).toHaveCount(0, { timeout: 2000 })
@@ -270,7 +271,8 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
     const done = page.locator('[data-testid="notification-item"][data-kind="progress"]').filter({ hasText: '导入完成' })
     await expect(done, '放行后导入完成，同一张卡变成完成态').toHaveCount(1, { timeout: 20_000 })
     await expect(done.getByTestId('notification-dismiss'), '完成态有 ×').toHaveCount(1)
-    expect(await done.evaluate((el) => getComputedStyle(el).cursor), '完成态可点，手形光标').toBe('pointer')
+    // 17e 起系统指针全站隐藏（`app.css` 的 `cursor: none !important`），悬停形状不再可见，computed cursor 恒为 none；原来这里断言手形光标；「完成态可点」由下面的点击行为断言守着。
+    expect(await done.evaluate((el) => getComputedStyle(el).cursor), '系统指针不可见').toBe('none')
     const q = await cardBodyPoint(done)
     await page.mouse.click(q.x, q.y)
     await expect(done, '完成态是普通卡：左键即关').toHaveCount(0, { timeout: 2000 })
