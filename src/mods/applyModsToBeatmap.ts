@@ -62,6 +62,7 @@
 
 import type { Beatmap, DifficultySection, HitObject, RulesetId } from '../beatmap/types.ts'
 import { clockRateForMods } from '../difficulty/rateMods.ts'
+import type { SelectedModSettings } from './modSettings.ts'
 
 const HR_RATIO = Math.fround(1.4)
 const HR_CS_RATIO = Math.fround(1.3)
@@ -228,13 +229,13 @@ const MANIA_RATE_ADJUSTMENT_ACRONYMS: ReadonlySet<string> = new Set(['DT', 'NC',
  * `SpeedMultiplier = SpeedChange.Value`——**赋值，不是累乘**：mod 列表里有多个实现者时，后一个覆盖前一个
  * （面板的互斥组保证至多一个，这里仍照官方写成"最后一个实现者的 SpeedChange"）。取值复用 `rateMods.ts`
  * （`clockRateForMods` 对单个 acronym 给出它的 `SpeedChange` 默认值：DT/NC 1.5，HT/DC 0.75），
- * 没有第二份速率表。未选任何实现者时是 1（无效果）。
+ * 没有第二份速率表。未选任何实现者时是 1（无效果）。22i：`settings` 是选中集合里的设置值，`SpeedChange` 读它（缺省取默认）。
  * 消费方：`ManiaRuleset.loadBeatmap` → `src/modes/mania/hitWindows.ts` 的 `odToManiaHitWindows`。
  */
-export function maniaHitWindowSpeedMultiplierForMods(mods: readonly string[]): number {
+export function maniaHitWindowSpeedMultiplierForMods(mods: readonly string[], settings?: SelectedModSettings): number {
   let speedMultiplier = 1
   for (const acronym of mods) {
-    if (MANIA_RATE_ADJUSTMENT_ACRONYMS.has(acronym)) speedMultiplier = clockRateForMods([acronym])
+    if (MANIA_RATE_ADJUSTMENT_ACRONYMS.has(acronym)) speedMultiplier = clockRateForMods([acronym], settings)
   }
   return speedMultiplier
 }

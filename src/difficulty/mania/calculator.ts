@@ -16,6 +16,7 @@
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { clockRateForMods } from '../rateMods.ts'
+import type { SelectedModSettings } from '../../mods/modSettings.ts'
 import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
 import { buildManiaBeatmapModel } from './objectModel.ts'
 import { buildManiaDifficultyHitObjects } from './preprocessing.ts'
@@ -36,11 +37,16 @@ export interface ManiaDifficultyAttributes {
 // 默认值 0——与 osu!/taiko/catch 同款处理，见各自 calculator.ts 头注释。
 const EMPTY_ATTRIBUTES: ManiaDifficultyAttributes = { starRating: 0, maxCombo: 0 }
 
-export async function calculateManiaDifficulty(beatmap: Beatmap, mods: readonly string[] = [], gate: ChunkGate = NEVER_YIELD_GATE): Promise<ManiaDifficultyAttributes> {
+export async function calculateManiaDifficulty(
+  beatmap: Beatmap,
+  mods: readonly string[] = [],
+  gate: ChunkGate = NEVER_YIELD_GATE,
+  settings?: SelectedModSettings,
+): Promise<ManiaDifficultyAttributes> {
   if (beatmap.hitObjects.length === 0) return EMPTY_ATTRIBUTES
 
   const model = buildManiaBeatmapModel(beatmap, mods)
-  const clockRate = clockRateForMods(mods)
+  const clockRate = clockRateForMods(mods, settings)
   const hitObjects = buildManiaDifficultyHitObjects(model.objects, clockRate, model.totalColumns)
 
   const strain = new Strain(mods, model.totalColumns)

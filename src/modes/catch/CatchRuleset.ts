@@ -45,6 +45,7 @@
 import type { Beatmap } from '../../beatmap/types.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
+import { modsWithSettings } from '../../mods/modSettings.ts'
 import { CatchScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { CatchHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
@@ -257,7 +258,7 @@ export class CatchRuleset implements ModeRuleset {
           drainRate: rawDifficulty.hpDrainRate,
         },
       })
-      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(mods.map((acronym) => ({ acronym }))))
+      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(modsWithSettings('catch', mods, options?.modSettings)))
     }
 
     this.drainStartTimeMs = this.objects.length > 0 ? this.objects[0]!.time : 0
@@ -269,7 +270,7 @@ export class CatchRuleset implements ModeRuleset {
       topLevelObjects: legacyDrainObjects,
     })
     // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
-    attachFailMods(this.healthProcessor, options?.mods ?? [], 'catch', { replayFailVeto: options?.failVeto })
+    attachFailMods(this.healthProcessor, options?.mods ?? [], 'catch', { replayFailVeto: options?.failVeto, modSettings: options?.modSettings })
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
   }
 

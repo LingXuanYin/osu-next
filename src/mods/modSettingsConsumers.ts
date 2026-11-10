@@ -1,0 +1,91 @@
+// 22i：mod 设置值 → 各消费方的输入。每个消费方读设置值只经过这里一处，`modSettingsConsumers.test.mts` 据此钉住露出表：
+// 面板露出的设置项都有消费方读到，不露出的（adjust_pitch，等 23c）没有。
+//
+// 速率（DT/HT/NC/DC 的 speed_change，WU/WD/AS 的 initial_rate 在选歌页与难度计算里的那一份）在 `src/difficulty/rateMods.ts`；
+// 分数倍率在 `modSettings.ts` 的 `modsWithSettings`。这两处直接读选中集合，不经过本文件。
+//
+// 消费方（读的人）：
+//   可见性 `visibilitySettingsOf` → `src/mods/visibility.ts` 的 `VisibilitySettings`（22h 留的入口），`Gameplay.svelte` 的 `visibilityConfigFor`；
+//   AC `accuracyChallengeSettingsOf` → `src/mods/accuracyChallenge.ts`；MU `mutedSettingsOf` → `src/mods/mutedVolume.ts`；
+//   失败类 `failModSettingsOf` → `src/mods/failMods.ts`（`attachFailMods`、`restartOnFail`）；
+//   WU / WD / AS `timeRampRatesOf`、`adaptiveSpeedInitialRateOf` → `Gameplay.svelte` 的 `determineRateMode` 与 `enableAdaptiveSpeed`。
+
+import type { RulesetId } from '../beatmap/types.ts'
+import type { AccuracyChallengeSettings } from './accuracyChallenge.ts'
+import type { MutedSettings } from './mutedVolume.ts'
+import type { VisibilitySettings } from './visibility.ts'
+import { boolSettingOfSelected, numberSettingOfSelected, settingOfSelected, type SelectedModSettings } from './modSettings.ts'
+
+/** HD（只 osu 有设置）、FL（四模式；follow_delay 只 osu）、CO（只 mania）。 */
+export function visibilitySettingsOf(mode: RulesetId, selected: SelectedModSettings): VisibilitySettings {
+  return {
+    ...(mode === 'osu'
+      ? {
+          onlyFadeApproachCircles: boolSettingOfSelected(mode, selected, 'HD', 'only_fade_approach_circles'),
+          flashlightFollowDelayMs: numberSettingOfSelected(mode, selected, 'FL', 'follow_delay'),
+        }
+      : {}),
+    flashlightSizeMultiplier: numberSettingOfSelected(mode, selected, 'FL', 'size_multiplier'),
+    flashlightComboBasedSize: boolSettingOfSelected(mode, selected, 'FL', 'combo_based_size'),
+    ...(mode === 'mania'
+      ? {
+          coverCoverage: numberSettingOfSelected(mode, selected, 'CO', 'coverage'),
+          coverDirection: settingOfSelected(mode, selected, 'CO', 'direction') === 'againstScroll' ? ('against' as const) : ('along' as const),
+        }
+      : {}),
+  }
+}
+
+/** AC 的阈值与判定口径（`restart` 在 `failModSettingsOf`）。 */
+export function accuracyChallengeSettingsOf(mode: RulesetId, selected: SelectedModSettings): AccuracyChallengeSettings {
+  return {
+    minimumAccuracy: numberSettingOfSelected(mode, selected, 'AC', 'minimum_accuracy'),
+    mode: settingOfSelected(mode, selected, 'AC', 'accuracy_judge_mode') === 'standard' ? 'standard' : 'maximumAchievable',
+  }
+}
+
+export function mutedSettingsOf(mode: RulesetId, selected: SelectedModSettings): MutedSettings {
+  return {
+    inverseMuting: boolSettingOfSelected(mode, selected, 'MU', 'inverse_muting'),
+    enableMetronome: boolSettingOfSelected(mode, selected, 'MU', 'enable_metronome'),
+    muteComboCount: numberSettingOfSelected(mode, selected, 'MU', 'mute_combo_count'),
+    affectsHitSounds: boolSettingOfSelected(mode, selected, 'MU', 'affects_hit_sounds'),
+  }
+}
+
+export interface FailModSettings {
+  /** EZ 的额外命数；taiko 的 EZ 没有额外命（`TaikoModEasy.cs`），为 null。 */
+  readonly easyExtraLives: number | null
+  /** osu SD 的 `fail_on_slider_tail`；其它模式没有这一项，恒 false。 */
+  readonly suddenDeathFailOnSliderTail: boolean
+  /** mania PF 的 `require_perfect_hits`；其它模式没有这一项，恒 false。 */
+  readonly perfectRequirePerfectHits: boolean
+  /** 官方 `IApplicableFailOverride.RestartOnFail`：SD、PF、AC 的 `restart`。 */
+  readonly restartOnFail: { readonly SD: boolean; readonly PF: boolean; readonly AC: boolean }
+}
+
+export function failModSettingsOf(mode: RulesetId, selected: SelectedModSettings): FailModSettings {
+  return {
+    easyExtraLives: mode === 'taiko' ? null : numberSettingOfSelected(mode, selected, 'EZ', 'retries'),
+    suddenDeathFailOnSliderTail: mode === 'osu' && boolSettingOfSelected(mode, selected, 'SD', 'fail_on_slider_tail'),
+    perfectRequirePerfectHits: mode === 'mania' && boolSettingOfSelected(mode, selected, 'PF', 'require_perfect_hits'),
+    restartOnFail: {
+      SD: boolSettingOfSelected(mode, selected, 'SD', 'restart'),
+      PF: boolSettingOfSelected(mode, selected, 'PF', 'restart'),
+      AC: boolSettingOfSelected(mode, selected, 'AC', 'restart'),
+    },
+  }
+}
+
+/** WU / WD 的起止速率（`ModTimeRamp` 的 InitialRate / FinalRate）。 */
+export function timeRampRatesOf(mode: RulesetId, selected: SelectedModSettings, acronym: 'WU' | 'WD'): { initialRate: number; finalRate: number } {
+  return {
+    initialRate: numberSettingOfSelected(mode, selected, acronym, 'initial_rate'),
+    finalRate: numberSettingOfSelected(mode, selected, acronym, 'final_rate'),
+  }
+}
+
+/** AS 的起始速率（`ModAdaptiveSpeed.InitialRate`）。catch 没有 AS，调用方不在 catch 调。 */
+export function adaptiveSpeedInitialRateOf(mode: RulesetId, selected: SelectedModSettings): number {
+  return numberSettingOfSelected(mode, selected, 'AS', 'initial_rate')
+}

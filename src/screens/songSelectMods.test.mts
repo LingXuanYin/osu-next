@@ -48,6 +48,11 @@ test('osu DT：AR9 换算出约 10.33（社区常见值），HP/CS 不受变速�
   assert.equal(result.hp, BASE.hp)
 })
 
+test('22i：osu DT 速率 1.2 时 AR9 换算为 9.67（preempt 600 ms ÷ 1.2 = 500 ms → AR = 5 + (1200 − 500) / 150）', () => {
+  const result = applyDifficultyMods('osu', BASE, ['DT'], { DT: { speed_change: 1.2, adjust_pitch: false } })
+  approx(result.ar, 5 + 700 / 150, 0.001)
+})
+
 test('osu HT：AR 变小（判定时间变长，等效 AR 下降）', () => {
   const result = applyDifficultyMods('osu', BASE, ['HT'])
   assert.ok(result.ar < BASE.ar)
