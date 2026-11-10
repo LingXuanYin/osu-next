@@ -203,4 +203,6 @@ B2 改 D351 的上下留白时，一并照官方把物件竖直裁到舞台：�
 
 注：界面的活用 impeccable（所有者规则）
 
-承接 DEBTS：D311、D312、D349、D351、D394、D409、D412
+承接 DEBTS：D311、D312、D349、D351、D394、D396、D409、D412
+
+- 2026-11-10 leader：**D396 并入 B2**（20b 已关，其 brief 未纳入）。官方向上滚动时 mania 物件的 Anchor 与 Origin 是 TopCentre，失败掉落的枢轴随方向翻转；单测照 `ManiaPlayfieldRenderer.failDrop.test.mts` 加向上滚动的一组，B2 的方向翻转视觉轮里一并看。

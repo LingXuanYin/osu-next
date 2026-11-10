@@ -2720,3 +2720,44 @@ test('21b-1 warmFailSound：皮肤与合成兜底都解不出时 reject，原因
     return true
   })
 })
+
+// ---------------------------------------------------------------------
+// 27：观看控制面按住连发的提示音（官方 `RepeatingButtonBehaviour.cs:45`、`:79-86` 的 `UI/notch-tick`，素材不可抄，原创合成）
+// ---------------------------------------------------------------------
+
+test('27 连发提示音：原创合成（RIFF 容器），按给定音高起播，接音效总线；皮肤不参与', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({ 'notch-tick': tinyWavDataUri(7) }), audio })
+  player.playRepeatTick(1.0375)
+  await flushMicrotasks()
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.equal(ctx.decodedBuffers[0].firstByte, 'R'.charCodeAt(0), '合成的 WAV，不读皮肤')
+  assert.equal(created.length, 1)
+  const source = created[0]!
+  assert.equal(source.started, true)
+  assert.equal(source.playbackRate.value, 1.0375)
+  const gain = source.connectedTo[0] as FakeGainNode
+  assert.deepEqual(gain.connectedTo, [audio.effectGain])
+})
+
+test('27 连发提示音：同一份合成只解码一次；seek 静音窗口里照样出声（官方是普通 UI 样本，不查 disabler）', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.setSuppressed(true)
+  player.playRepeatTick(1)
+  await flushMicrotasks()
+  player.playRepeatTick(1.1375)
+  await flushMicrotasks()
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.deepEqual(
+    created.map((s) => [s.started, s.playbackRate.value]),
+    [
+      [true, 1],
+      [true, 1.1375],
+    ],
+  )
+})
