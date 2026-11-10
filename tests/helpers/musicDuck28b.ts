@@ -1,0 +1,426 @@
+// 28b 第二阶段（音乐总线压低音色）端到端的读数与夹具。
+//
+// 读数全部来自产品里已有的两个只读钩子，不加新的：
+//   - `window.__owMusicDuckState()`（`src/audio/AudioManager.ts` 的 `installDuckHook`，第一次 `duckMusic*` 时才注册）：
+//     `volume` = duck 出口增益 `output.gain.value`，`cutoffHz` = duck 低通 `frequency.value`，`lowpassAttached` = 低通此刻是否接在链上，
+//     `ctxSec` = 读的那一刻的 `AudioContext.currentTime`。
+//   - `window.__owLoaderFilterAttached()` 与 16b 的双二阶探针（`loader16b.ts`）：载入屏扫频那一对。
+// 另一类证据是输出端的采样（`installOutputTap`）：在 `ctx.destination` 前挂一个只读的 ScriptProcessor，逐块记下 RMS、峰值、相邻样本最大差、
+// 连续全零样本数。它回答「声音真的经过了这条链、有没有断」，节点参数回答不了这一点。
+//
+// 页内函数（`install*`）会被序列化进浏览器，不能引用本文件的外部标识符，所以常量写成字面量。
+
+import { expect, type Page } from '@playwright/test'
+
+/** 官方 `AudioFilter.MAX_LOWPASS_CUTOFF`（`AudioFilter.cs:16`）：低通直通值。 */
+export const PASS_THROUGH_HZ = 22049
+/** 官方 `DuckParameters.DuckCutoffTo` 缺省（`MusicController.cs:612`）：确认框与进选歌页渐回都用它。 */
+export const DUCK_CUTOFF_HZ = 300
+
+export interface DuckReading {
+  volume: number
+  cutoffHz: number
+  lowpassAttached: boolean
+  ctxSec: number
+}
+
+/** 采样器的一条记录：页面时钟 `at`（`performance.now()`）加上钩子读数。 */
+export interface DuckSample extends DuckReading {
+  at: number
+}
+
+interface DuckWindow {
+  __owMusicDuckState?: () => DuckReading
+  __owDuckSamples?: DuckSample[]
+}
+
+/** `page.addInitScript`：每 8 ms 读一次钩子（钩子还没注册时不记），记进 `window.__owDuckSamples`。用计时器不用 rAF：本机 rAF 只有约 32 fps（`tools/local/README.md`），一段 100 ms 的曲线只能读到 3 条。 */
+export function installDuckSampler(): void {
+  const w = window as unknown as DuckWindow
+  const samples: DuckSample[] = []
+  w.__owDuckSamples = samples
+  setInterval(() => {
+    const hook = w.__owMusicDuckState
+    if (hook) samples.push({ at: performance.now(), ...hook() })
+  }, 8)
+}
+
+export async function readDuckNow(page: Page): Promise<DuckReading | null> {
+  return page.evaluate(() => {
+    const hook = (window as unknown as DuckWindow).__owMusicDuckState
+    return hook ? hook() : null
+  })
+}
+
+export async function duckSamples(page: Page): Promise<DuckSample[]> {
+  return page.evaluate(() => JSON.parse(JSON.stringify((window as unknown as DuckWindow).__owDuckSamples ?? [])) as DuckSample[])
+}
+
+/** 清空采样（之后的采样从此刻起算）。 */
+export async function resetDuckSamples(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const samples = (window as unknown as DuckWindow).__owDuckSamples
+    if (samples) samples.length = 0
+  })
+}
+
+/** 一条读数是否已经「没有压低」：音量回到 1、截止回到直通值。 */
+export function isSettled(r: Pick<DuckReading, 'volume' | 'cutoffHz'>): boolean {
+  return r.volume >= 0.999 && r.cutoffHz >= PASS_THROUGH_HZ - 1
+}
+
+/** 等 duck 没有任何压低、低通也摘掉了。钩子还没注册（还没有过任何 duck）也算。 */
+export async function waitDuckSettled(page: Page, timeoutMs = 15_000): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const r = await readDuckNow(page)
+        return r === null || (isSettled(r) && !r.lowpassAttached)
+      },
+      { message: '等 duck 回到没有压低的状态（音量 1、截止 22049、低通摘掉）', timeout: timeoutMs },
+    )
+    .toBe(true)
+}
+
+/** 等 `AudioContext.currentTime` 走过 `sec`（钩子的 `ctxSec`）。 */
+export async function waitCtxPast(page: Page, sec: number, timeoutMs = 15_000): Promise<void> {
+  await expect
+    .poll(async () => (await readDuckNow(page))?.ctxSec ?? 0, { message: `等 AudioContext 时间走过 ${sec.toFixed(2)} s`, timeout: timeoutMs })
+    .toBeGreaterThan(sec)
+}
+
+// ---------------------------------------------------------------------------------------------
+// 渐回曲线（D170：`SongSelect.cs:721-732`，音量到 0、800 ms OutQuint 渐回）
+// ---------------------------------------------------------------------------------------------
+
+/** framework `Easing.OutQuint`：`1 - (1 - t)^5`。 */
+export function outQuint(t: number): number {
+  return 1 - Math.pow(1 - t, 5)
+}
+
+/** `outQuint` 的反函数：给定 `[0, 1)` 里的值，求 t。 */
+export function invOutQuint(v: number): number {
+  return 1 - Math.pow(1 - v, 1 / 5)
+}
+
+/** 渐回时长（毫秒）：官方 `RestoreDuration = 800`。 */
+export const ARRIVAL_RESTORE_MS = 800
+
+export interface RampAnalysis {
+  /** 从第一条「还没回到没压低」的读数起，到第一条已经回到的读数止（含）。 */
+  window: DuckSample[]
+  /** 窗口里音量严格在 (0.02, 0.98) 之间的读数个数：看到了曲线的中段，不是只看见两头。 */
+  midRampCount: number
+  /** 窗口第一条读数的音量。 */
+  firstVolume: number
+  /** 用音量反推「渐回起点」的 `ctxSec`：每条读数 `s - 0.8 * invOutQuint(v)`；只取 v 在 [0.05, 0.9] 的读数（那里反函数不病态）。 */
+  startEstimates: number[]
+  /** 起点估计的最大减最小（秒）：曲线形状对，各估计互相一致；形状不对（线性、起点不是 0、时长不是 800 ms）则散开。 */
+  startSpreadSec: number
+  /** 窗口里 `cutoff` 与 `300 + (22049 - 300) * volume` 的最大偏差（Hz）：低通与音量走同一条曲线（同一个 restore 的两个轴）。 */
+  cutoffRelationWorstHz: number
+  /** 窗口首尾的 `ctxSec` 之差（秒）。 */
+  spanCtxSec: number
+}
+
+/** 分析一段采样里「进选歌页的渐回」。采样要从渐回开始之前清起（`resetDuckSamples`）。 */
+export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis {
+  const first = samples.findIndex((s) => !isSettled(s))
+  if (first < 0) return { window: [], midRampCount: 0, firstVolume: Number.NaN, startEstimates: [], startSpreadSec: Number.NaN, cutoffRelationWorstHz: Number.NaN, spanCtxSec: 0 }
+  let end = samples.length - 1
+  for (let i = first + 1; i < samples.length; i++) {
+    if (isSettled(samples[i]!)) {
+      end = i
+      break
+    }
+  }
+  const window = samples.slice(first, end + 1)
+  const startEstimates = window
+    .filter((s) => s.volume >= 0.05 && s.volume <= 0.9)
+    .map((s) => s.ctxSec - (ARRIVAL_RESTORE_MS / 1000) * invOutQuint(s.volume))
+  let worst = 0
+  for (const s of window) worst = Math.max(worst, Math.abs(s.cutoffHz - (DUCK_CUTOFF_HZ + (PASS_THROUGH_HZ - DUCK_CUTOFF_HZ) * s.volume)))
+  return {
+    window,
+    midRampCount: window.filter((s) => s.volume > 0.02 && s.volume < 0.98).length,
+    firstVolume: window[0]!.volume,
+    startEstimates,
+    startSpreadSec: startEstimates.length >= 2 ? Math.max(...startEstimates) - Math.min(...startEstimates) : Number.NaN,
+    cutoffRelationWorstHz: worst,
+    spanCtxSec: window[window.length - 1]!.ctxSec - window[0]!.ctxSec,
+  }
+}
+
+/** 一段采样里「从没压低 → 压低」的次数：截止从 ≥ 20000 掉到 ≤ 2000 算一次。 */
+export function countDips(samples: readonly Pick<DuckSample, 'cutoffHz'>[]): number {
+  let high = false
+  let dips = 0
+  for (const s of samples) {
+    if (s.cutoffHz >= 20_000) high = true
+    else if (s.cutoffHz <= 2_000 && high) {
+      dips++
+      high = false
+    }
+  }
+  return dips
+}
+
+/**
+ * 这条读数只可能来自「没有结果」占位的压低（D344：音量 1、截止压到 500）：音量几乎是 1，截止却明显低于直通，低通挂着。
+ * 进选歌页的渐回（D170）里截止 = 300 + 21749 × 音量，音量 ≥ 0.98 时截止 ≥ 21600，不会满足这个条件；确认框的压低（音量 1、截止 300）要有人开确认框才有。
+ */
+export function isPlaceholderDuck(s: Pick<DuckReading, 'volume' | 'cutoffHz' | 'lowpassAttached'>): boolean {
+  return s.volume >= 0.98 && s.cutoffHz <= 15_000 && s.lowpassAttached
+}
+
+/** 采样里截止的最小值；没有采样时是 +Infinity。 */
+export function minCutoff(samples: readonly Pick<DuckSample, 'cutoffHz'>[]): number {
+  return samples.reduce((m, s) => Math.min(m, s.cutoffHz), Number.POSITIVE_INFINITY)
+}
+
+/** 从截止最低的那一条起，相邻两条读数之间截止下降得最多的幅度（Hz）。恢复阶段单调上升时它是 0；中途又压了一次会是几千。 */
+export function worstDropAfterBottom(samples: readonly Pick<DuckSample, 'cutoffHz'>[]): number {
+  let bottom = 0
+  for (let i = 1; i < samples.length; i++) if (samples[i]!.cutoffHz < samples[bottom]!.cutoffHz) bottom = i
+  let worst = 0
+  for (let i = bottom + 1; i < samples.length; i++) worst = Math.max(worst, samples[i - 1]!.cutoffHz - samples[i]!.cutoffHz)
+  return worst
+}
+
+// ---------------------------------------------------------------------------------------------
+// 输出端采样（声音真的经过了这条链）
+// ---------------------------------------------------------------------------------------------
+
+export interface TapBlock {
+  /** 这一块的播放时刻（`AudioProcessingEvent.playbackTime`，与钩子的 `ctxSec` 同一个时间轴）。 */
+  t: number
+  rms: number
+  peak: number
+  /** 块内相邻样本差的最大绝对值（含与上一块最后一个样本之间的那一步）。 */
+  maxDiff: number
+  /** 块内最长的连续全零样本数（含从上一块带进来的）。 */
+  longestZeroRun: number
+}
+
+interface TapWindow {
+  __owTapBlocks?: TapBlock[]
+}
+
+/**
+ * `page.addInitScript`：在每个连到 `ctx.destination` 的节点上多接一个 ScriptProcessor（只读，输出写零）。
+ * 必须在页面脚本之前装（包 `AudioNode.prototype.connect`，`AudioManager` 建 `masterGain → destination` 那一刻就被接住）。
+ */
+export function installOutputTap(): void {
+  const blocks: TapBlock[] = []
+  ;(window as unknown as TapWindow).__owTapBlocks = blocks
+  const originalConnect = AudioNode.prototype.connect as unknown as (this: AudioNode, ...args: unknown[]) => unknown
+  const tapped = new WeakSet<AudioNode>()
+  const processors = new WeakMap<BaseAudioContext, ScriptProcessorNode>()
+  let previous = 0
+  let zeroRun = 0
+  AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]): unknown {
+    const result = originalConnect.apply(this, args)
+    if (args[0] instanceof AudioDestinationNode && !tapped.has(this)) {
+      tapped.add(this)
+      const ctx = this.context
+      let processor = processors.get(ctx)
+      if (!processor) {
+        processor = ctx.createScriptProcessor(2048, 1, 1)
+        processor.onaudioprocess = (event: AudioProcessingEvent): void => {
+          const input = event.inputBuffer.getChannelData(0)
+          let peak = 0
+          let sumSq = 0
+          let maxDiff = 0
+          let longest = zeroRun
+          for (let i = 0; i < input.length; i++) {
+            const x = input[i]!
+            const a = Math.abs(x)
+            if (a > peak) peak = a
+            sumSq += x * x
+            const d = Math.abs(x - previous)
+            if (d > maxDiff) maxDiff = d
+            previous = x
+            if (a < 1e-9) {
+              zeroRun++
+              if (zeroRun > longest) longest = zeroRun
+            } else {
+              zeroRun = 0
+            }
+          }
+          blocks.push({ t: event.playbackTime, rms: Math.sqrt(sumSq / input.length), peak, maxDiff, longestZeroRun: longest })
+        }
+        processors.set(ctx, processor)
+        originalConnect.call(processor, ctx.destination)
+      }
+      originalConnect.call(this, processor)
+    }
+    return result
+  } as unknown as typeof AudioNode.prototype.connect
+}
+
+export async function tapBlocks(page: Page): Promise<TapBlock[]> {
+  return page.evaluate(() => JSON.parse(JSON.stringify((window as unknown as TapWindow).__owTapBlocks ?? [])) as TapBlock[])
+}
+
+/** 一块的时长（秒）以上限估：2048 样本、采样率不低于 44.1 kHz ⇒ 不超过 0.047 s。 */
+const TAP_BLOCK_MAX_SEC = 0.047
+
+/** 完全落在 `[fromSec, toSec]` 里的块。 */
+export function blocksBetween(blocks: readonly TapBlock[], fromSec: number, toSec: number): TapBlock[] {
+  return blocks.filter((b) => b.t >= fromSec && b.t + TAP_BLOCK_MAX_SEC <= toSec)
+}
+
+export interface TapSummary {
+  blocks: number
+  /** 各块 RMS 的均方根（整段的 RMS）。 */
+  rms: number
+  peak: number
+  maxDiff: number
+  longestZeroRun: number
+  /** 峰值低于 1e-4 的块数：整块都是静音。 */
+  silentBlocks: number
+}
+
+export function summarizeTap(blocks: readonly TapBlock[]): TapSummary {
+  const n = blocks.length
+  return {
+    blocks: n,
+    rms: n === 0 ? 0 : Math.sqrt(blocks.reduce((s, b) => s + b.rms * b.rms, 0) / n),
+    peak: blocks.reduce((m, b) => Math.max(m, b.peak), 0),
+    maxDiff: blocks.reduce((m, b) => Math.max(m, b.maxDiff), 0),
+    longestZeroRun: blocks.reduce((m, b) => Math.max(m, b.longestZeroRun), 0),
+    silentBlocks: blocks.filter((b) => b.peak < 1e-4).length,
+  }
+}
+
+/** 取一段 ctx 时间里的输出汇总：先等钩子读数走过 `toSec`。 */
+export async function tapSummaryBetween(page: Page, fromSec: number, toSec: number): Promise<TapSummary> {
+  await waitCtxPast(page, toSec + 0.1)
+  return summarizeTap(blocksBetween(await tapBlocks(page), fromSec, toSec))
+}
+
+// ---------------------------------------------------------------------------------------------
+// 库的持久化状态（E8：进场时筛选就没有结果）
+// ---------------------------------------------------------------------------------------------
+
+export async function hideEveryDifficultyInStore(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    function openDb(name: string, store: string): Promise<IDBDatabase> {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(name)
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store)
+        }
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      })
+    }
+    const metaDb = await openDb('osu-web-library-meta', 'meta')
+    const sets = await new Promise<Array<{ sets: Array<{ beatmapMd5: string }> }>>((resolve, reject) => {
+      const req = metaDb.transaction('meta', 'readonly').objectStore('meta').getAll()
+      req.onsuccess = () => resolve(req.result as Array<{ sets: Array<{ beatmapMd5: string }> }>)
+      req.onerror = () => reject(req.error)
+    })
+    const md5s = sets.flatMap((s) => s.sets.map((d) => d.beatmapMd5)).filter((m) => m !== '')
+    const hiddenDb = await openDb('osu-web-library-hidden', 'hidden')
+    await new Promise<void>((resolve, reject) => {
+      const tx = hiddenDb.transaction('hidden', 'readwrite')
+      for (const md5 of md5s) tx.objectStore('hidden').put(true, md5)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    return md5s.length
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
+// 音频图的真实连接（E5：扫频与 duck 串联共存）
+// ---------------------------------------------------------------------------------------------
+
+export interface GraphBottleneck {
+  /** 双二阶滤镜在页面里的创建序号（`createBiquadFilter` 的第几个，从 0 起）。 */
+  id: number
+  type: string
+  hz: number
+}
+
+export interface GraphReport {
+  /** 此刻有没有一条点唱机的媒体源经由真实连接通到 `ctx.destination`。 */
+  reaches: boolean
+  /** 从该媒体源到输出的**每一条**路径都必经的双二阶滤镜（去掉它，源就到不了输出），按创建序号排序。 */
+  bottlenecks: GraphBottleneck[]
+}
+
+/**
+ * `page.addInitScript`：包 `AudioNode.prototype.connect / disconnect`，记下页面里所有 AudioNode 之间的真实连接，再暴露 `window.__owGraph()`。
+ * 先调浏览器自己的 `connect` / `disconnect`，成功了才记（真实 Web Audio 对不存在的边 `disconnect` 会抛 InvalidAccessError，假 AudioContext 不会）。
+ * 报告回答的是：点唱机的声音要到输出，必须经过哪几个滤镜。节点参数读数回答不了「滤镜真的接在路上」这一点。
+ */
+export function installGraphProbe(): void {
+  const edges = new Map<AudioNode, Set<AudioNode>>()
+  const biquads: BiquadFilterNode[] = []
+  const sources: AudioNode[] = []
+  const proto = AudioNode.prototype as unknown as { connect: (...args: unknown[]) => unknown; disconnect: (...args: unknown[]) => void }
+  const originalConnect = proto.connect
+  const originalDisconnect = proto.disconnect
+  proto.connect = function (this: AudioNode, ...args: unknown[]): unknown {
+    const result = originalConnect.apply(this, args)
+    const destination = args[0]
+    if (destination instanceof AudioNode) {
+      let out = edges.get(this)
+      if (!out) edges.set(this, (out = new Set()))
+      out.add(destination)
+    }
+    return result
+  }
+  proto.disconnect = function (this: AudioNode, ...args: unknown[]): void {
+    originalDisconnect.apply(this, args)
+    const destination = args[0]
+    if (destination instanceof AudioNode) edges.get(this)?.delete(destination)
+    else if (args.length === 0) edges.delete(this)
+  }
+  const originalBiquad = BaseAudioContext.prototype.createBiquadFilter
+  BaseAudioContext.prototype.createBiquadFilter = function (this: BaseAudioContext): BiquadFilterNode {
+    const node = originalBiquad.call(this)
+    biquads.push(node)
+    return node
+  }
+  const originalMediaSource = AudioContext.prototype.createMediaElementSource
+  AudioContext.prototype.createMediaElementSource = function (this: AudioContext, element: HTMLMediaElement): MediaElementAudioSourceNode {
+    const node = originalMediaSource.call(this, element)
+    sources.push(node)
+    return node
+  }
+  const reaches = (from: AudioNode, skip: AudioNode | null): boolean => {
+    const seen = new Set<AudioNode>([from])
+    const queue: AudioNode[] = [from]
+    while (queue.length > 0) {
+      const node = queue.shift()!
+      for (const next of edges.get(node) ?? []) {
+        if (next === skip || seen.has(next)) continue
+        if (next instanceof AudioDestinationNode) return true
+        seen.add(next)
+        queue.push(next)
+      }
+    }
+    return false
+  }
+  ;(window as unknown as { __owGraph: () => GraphReport }).__owGraph = () => {
+    const live = sources.filter((source) => reaches(source, null))
+    const source = live[live.length - 1]
+    if (!source) return { reaches: false, bottlenecks: [] }
+    const bottlenecks: GraphBottleneck[] = []
+    biquads.forEach((node, id) => {
+      if (!reaches(source, node)) bottlenecks.push({ id, type: node.type, hz: node.frequency.value })
+    })
+    return { reaches: true, bottlenecks }
+  }
+}
+
+export async function readGraph(page: Page): Promise<GraphReport> {
+  return page.evaluate(() => {
+    const report = (window as unknown as { __owGraph?: () => GraphReport }).__owGraph
+    if (!report) throw new Error('没装 installGraphProbe')
+    return report()
+  })
+}
