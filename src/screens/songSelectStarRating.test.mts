@@ -65,10 +65,10 @@ function harness(options: {
     cancelScheduled: clock.cancelScheduled,
     loadBeatmap: async (contentHash, difficultyFilename) =>
       options.beatmapFor ? options.beatmapFor(contentHash, difficultyFilename) : FAKE_BEATMAP,
-    calculate: async (_beatmap, mode, mods) => {
+    calculate: async (_beatmap, mode, mods, settings) => {
       calls.push({ beatmap: 'fake', mode, mods: [...mods] })
       if (fail) throw new Error('calculator exploded')
-      const value = options.values?.[mods.join(',')] ?? 5
+      const value = options.values?.[mods.join(',') + (settings === undefined || Object.keys(settings).length === 0 ? '' : JSON.stringify(settings))] ?? 5
       return value
     },
     onChange: (id, value) => changes.push({ id, value }),
@@ -404,4 +404,27 @@ test('StarRatingCache.forget：只作废这个谱面集内容身份下的条目�
   assert.deepEqual(cache.keys().sort(), ['setAB|a.osu|osu|', 'setB|a.osu|osu|'], 'setAB 虽以 setA 开头，但是另一个身份，不受影响')
   assert.equal(cache.forget('setA'), 0, '再删一次什么都没有')
   assert.equal(cache.forget('nothing'), 0)
+})
+
+// 22i：mod 设置值也是缓存键与「mods 变化」的一部分（官方 `DifficultyCacheLookup` 比较的是带设置的 mod 实例，BDC :371-401；
+// 设置变化经 `ModSettingChangeTracker` 触发重算，BDC :90-97）。全默认时键与没有设置时相同。
+test('22i：缓存键带上非默认的设置值；全默认时与不带设置的键相同', () => {
+  assert.equal(starRatingCacheKey('setX', 'hard.osu', 'osu', ['DT'], { DT: { speed_change: 1.2, adjust_pitch: false } }), 'setX|hard.osu|osu|DT|{"DT":{"speed_change":1.2}}')
+  assert.equal(starRatingCacheKey('setX', 'hard.osu', 'osu', ['DT'], { DT: { speed_change: 1.5, adjust_pitch: false } }), 'setX|hard.osu|osu|DT')
+  assert.equal(starRatingCacheKey('setX', 'hard.osu', 'osu', ['DT'], {}), 'setX|hard.osu|osu|DT')
+})
+
+test('22i：只改设置值（mod 集合不变）也重新请求，计算器收到设置值；改回默认走缓存命中', async () => {
+  const h = harness({ values: { DT: 9.4, 'DT{"DT":{"speed_change":1.2,"adjust_pitch":false}}': 7.3 } })
+  const { id } = h.follower.subscribe({ contentHash: 'h1', difficultyFilename: 'a.osu', mode: 'osu', initialValue: 1 })
+  h.follower.setMods(['DT'])
+  await h.clock.advance()
+  assert.equal(h.follower.valueOf(id), 9.4)
+  h.follower.setMods(['DT'], { DT: { speed_change: 1.2, adjust_pitch: false } })
+  await h.clock.advance()
+  assert.equal(h.follower.valueOf(id), 7.3)
+  const calls = h.calls.length
+  h.follower.setMods(['DT'], { DT: { speed_change: 1.5, adjust_pitch: false } })
+  assert.equal(h.calls.length, calls, '改回默认：键与不带设置相同，命中缓存不再算')
+  assert.equal(h.follower.valueOf(id), 9.4)
 })

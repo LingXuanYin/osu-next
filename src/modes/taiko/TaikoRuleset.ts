@@ -36,6 +36,7 @@ import { odToTaikoHitWindows, SECOND_HIT_WINDOW_MS, type TaikoHitWindowsMs } fro
 import { createMostValidObjectState, getMostValidObjectIndex, resetMostValidObjectState, type MostValidObjectState } from '../../audio/mostValidObject.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
+import { modsWithSettings } from '../../mods/modSettings.ts'
 import { TaikoScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { TaikoHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
@@ -379,14 +380,14 @@ export class TaikoRuleset implements ModeRuleset {
           drainRate: rawDifficulty.hpDrainRate,
         },
       })
-      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(mods.map((acronym) => ({ acronym }))))
+      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(modsWithSettings('taiko', mods, options?.modSettings)))
     }
 
     this.healthProcessor = new TaikoHealthProcessor()
     this.healthProcessor.applyBeatmapWithDifficulty(descriptors, beatmap.difficulty.hpDrainRate)
     // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传，这里不挂否决；失败流程已由 21 号票落地。
     // taiko 的 `AccumulatingHealthProcessor` 只在最后一个物件判完时检查一次，门的时刻是那次判定的处理时刻。
-    attachFailMods(this.healthProcessor, options?.mods ?? [], 'taiko', { replayFailVeto: options?.failVeto })
+    attachFailMods(this.healthProcessor, options?.mods ?? [], 'taiko', { replayFailVeto: options?.failVeto, modSettings: options?.modSettings })
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
   }
 

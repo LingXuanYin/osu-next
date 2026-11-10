@@ -9,25 +9,25 @@ import { calculateManiaDifficulty, MANIA_DIFFICULTY_VERSION, type ManiaDifficult
 const osuCalculator: DifficultyCalculator<OsuDifficultyAttributes> = {
   mode: 'osu',
   version: OSU_DIFFICULTY_VERSION,
-  calculate: (beatmap, mods = []) => calculateOsuDifficulty(beatmap, mods),
+  calculate: (beatmap, mods = [], settings) => calculateOsuDifficulty(beatmap, mods, undefined, settings),
 }
 
 const taikoCalculator: DifficultyCalculator<TaikoDifficultyAttributes> = {
   mode: 'taiko',
   version: TAIKO_DIFFICULTY_VERSION,
-  calculate: (beatmap, mods = []) => calculateTaikoDifficulty(beatmap, mods),
+  calculate: (beatmap, mods = [], settings) => calculateTaikoDifficulty(beatmap, mods, undefined, settings),
 }
 
 const catchCalculator: DifficultyCalculator<CatchDifficultyAttributes> = {
   mode: 'catch',
   version: CATCH_DIFFICULTY_VERSION,
-  calculate: (beatmap, mods = []) => calculateCatchDifficulty(beatmap, mods),
+  calculate: (beatmap, mods = [], settings) => calculateCatchDifficulty(beatmap, mods, undefined, settings),
 }
 
 const maniaCalculator: DifficultyCalculator<ManiaDifficultyAttributes> = {
   mode: 'mania',
   version: MANIA_DIFFICULTY_VERSION,
-  calculate: (beatmap, mods = []) => calculateManiaDifficulty(beatmap, mods),
+  calculate: (beatmap, mods = [], settings) => calculateManiaDifficulty(beatmap, mods, undefined, settings),
 }
 
 const REGISTRY: Partial<Record<RulesetId, DifficultyCalculator>> = {

@@ -6,6 +6,7 @@
 import type { RulesetId } from '../beatmap/types.ts'
 import type { Replay, ReplayFrame } from './types.ts'
 import { REPLAY_FORMAT_VERSION } from './types.ts'
+import { serializeSelectedModSettings, type SelectedModSettings } from '../mods/modSettings.ts'
 
 function timeMsOf(action: unknown): number {
   const t = (action as { timeMs?: unknown } | null)?.timeMs
@@ -23,15 +24,24 @@ export interface ReplayRecorder {
   finish(): Replay
 }
 
-export function createReplayRecorder(mode: RulesetId, mods: readonly string[]): ReplayRecorder {
+/** 22i：`modSettings` 是这一局 mod 的设置值。回放只写非默认值（官方 `APIMod` 的序列化，`modSettings.ts` 的 `serializeSelectedModSettings`），
+ *  全默认时不写这个字段（第一阶段中途裁定 2）。 */
+export function createReplayRecorder(mode: RulesetId, mods: readonly string[], modSettings: SelectedModSettings = {}): ReplayRecorder {
   const frames: ReplayFrame[] = []
+  const wire = serializeSelectedModSettings(mode, mods, modSettings)
   return {
     record(action: unknown): void {
       frames.push({ timeMs: timeMsOf(action), action })
     },
     finish(): Replay {
       const sorted = frames.slice().sort((a, b) => a.timeMs - b.timeMs)
-      return { formatVersion: REPLAY_FORMAT_VERSION, mode, mods: mods.slice(), frames: sorted }
+      return {
+        formatVersion: REPLAY_FORMAT_VERSION,
+        mode,
+        mods: mods.slice(),
+        ...(Object.keys(wire).length === 0 ? {} : { modSettings: wire }),
+        frames: sorted,
+      }
     },
   }
 }

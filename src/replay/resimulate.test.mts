@@ -26,6 +26,7 @@ import { attachRecordingPatch } from './patch.ts'
 import { ReplayPlayer } from './player.ts'
 import { generateAutoplayFrames } from './autoplay/index.ts'
 import type { Replay, ReplayFrame } from './types.ts'
+import type { SelectedModSettings } from '../mods/modSettings.ts'
 import { resimulateReplay } from './resimulate.ts'
 
 const TAIL_MS = 5000
@@ -54,10 +55,16 @@ function normalizeHitEvents(events: ModeRulesetScoreState['hitEvents']) {
  * 原局：照 `Gameplay.svelte` 的装配方式现场驱动一局，同时录下回放。`frames === undefined` 时用该模式的 autoplay 生成器出一套满分输入
  * （生成器读的是已装配好的 ruleset，所以先在一台探针 ruleset 上生成，再在真正打的那台上喂）。
  */
-function playLive(beatmap: Beatmap, mods: readonly string[], frames?: readonly ReplayFrame[], playUntilMs?: number): { state: ModeRulesetScoreState; replay: Replay } {
+function playLive(
+  beatmap: Beatmap,
+  mods: readonly string[],
+  frames?: readonly ReplayFrame[],
+  playUntilMs?: number,
+  modSettings: SelectedModSettings = {},
+): { state: ModeRulesetScoreState; replay: Replay } {
   const mode = beatmap.general.mode
   const played = applyModsToBeatmap(beatmap, mods)
-  const options = { mods, rawDifficulty: beatmap.difficulty }
+  const options = { mods, modSettings, rawDifficulty: beatmap.difficulty }
 
   const script =
     frames ??
@@ -69,7 +76,7 @@ function playLive(beatmap: Beatmap, mods: readonly string[], frames?: readonly R
 
   const ruleset = createModeRuleset(mode)
   ruleset.loadBeatmap(played, options)
-  const recorder = createReplayRecorder(mode, mods)
+  const recorder = createReplayRecorder(mode, mods, modSettings)
   attachRecordingPatch(ruleset, recorder.record, () => true)
   const player = new ReplayPlayer(script, (action) => ruleset.applyInput(action))
 
@@ -79,7 +86,7 @@ function playLive(beatmap: Beatmap, mods: readonly string[], frames?: readonly R
   const bounds = computeTimeRampBounds(firstMs, getLastObjectTime(played))
   const rampDef = mods.includes('WU') ? WIND_UP_DEF : mods.includes('WD') ? WIND_DOWN_DEF : null
   const adaptive = mods.includes('AS')
-  const rateAt = (t: number): number => (rampDef ? applyTimeRampRate(t, rampDef.initialRate.default, rampDef.finalRate.default, bounds) : clockRateForMods(mods))
+  const rateAt = (t: number): number => (rampDef ? applyTimeRampRate(t, rampDef.initialRate.default, rampDef.finalRate.default, bounds) : clockRateForMods(mods, modSettings))
   if (adaptive) ruleset.enableAdaptiveSpeed?.(ADAPTIVE_SPEED_DEF.initialRate.default)
   else ruleset.setGameplayRate(rateAt(script[0]!.timeMs))
   for (const frame of script) {
@@ -194,6 +201,24 @@ test('osu! HR+DT：mods 跟着回放重新施加，命中事件带 DT 的 1.5 �
   // 同一组偏差 {12, −9, 4} 的 UR 是 86.54；DT 下逐事件除以 1.5。
   const ur = computeUnstableRate(resim.hitEvents)
   assert.ok(ur !== null && Math.abs(ur - 86.54 / 1.5) < 0.05, `UR 实得 ${ur}`)
+})
+
+test('osu! DT 速率改成 1.2（22i）：重新模拟读回放携带的设置值，命中事件带 1.2 倍速率，终局与原局一致', () => {
+  const beatmap = parse(OSU_THREE_CIRCLES)
+  const mods = ['DT']
+  const settings: SelectedModSettings = { DT: { speed_change: 1.2 } }
+  const probe = createModeRuleset('osu')
+  probe.loadBeatmap(applyModsToBeatmap(beatmap, mods), { mods, modSettings: settings, rawDifficulty: beatmap.difficulty })
+  const frames = shiftedPairs(generateAutoplayFrames('osu', probe), [12, -9, 4])
+  const live = playLive(beatmap, mods, frames, undefined, settings)
+  assert.deepEqual(live.replay.modSettings, { DT: { speed_change: 1.2 } }, '回放带上了非默认的设置值')
+  const resim = resimulateReplay(beatmap, live.replay)
+
+  assertSameOutcome(resim, live.state, 'osu! DT 1.2')
+  assert.deepEqual(
+    resim.hitEvents.map((e) => e.gameplayRate),
+    [1.2, 1.2, 1.2],
+  )
 })
 
 test('osu! Wind Up：命中事件的速率随谱面时间爬升（1000→1.00、1500→1.33、2000→1.50），与原局一致', () => {

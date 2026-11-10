@@ -20,6 +20,7 @@ import { Reading } from './skills/reading.ts'
 import { Flashlight } from './skills/flashlight.ts'
 import { HarmonicSkill } from '../skillBase.ts'
 import { clockRateForMods } from '../rateMods.ts'
+import { boolSettingOfSelected, type SelectedModSettings } from '../../mods/modSettings.ts'
 import { applyModsToBeatmapForRuleset } from '../../mods/applyModsToBeatmap.ts'
 import { norm, pow } from '../mathUtils.ts'
 import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
@@ -56,8 +57,14 @@ function sumCognitionDifficulty(reading: number, flashlight: number): number {
  * 两个调用点共用这一个构造函数，保证 `totalObjects` 不会各写各的（22h-3b：此前传的是难度物件数，
  * `FL` 的长度系数 `0.7 + 0.1·min(1, N/200) + …` 因此在 N=124 时偏 5e-4，星级偏 1.08e-4）。
  */
-function createFlashlight(mods: readonly string[], model: OsuBeatmapModel, hasHiddenMod: boolean): Flashlight {
-  return new Flashlight(mods, model.objects.length, model.radius, { hidden: hasHiddenMod, hiddenOnlyFadeApproachCircles: false })
+function createFlashlight(mods: readonly string[], model: OsuBeatmapModel, hasHiddenMod: boolean, onlyFadeApproachCircles: boolean): Flashlight {
+  return new Flashlight(mods, model.objects.length, model.radius, { hidden: hasHiddenMod, hiddenOnlyFadeApproachCircles: onlyFadeApproachCircles })
+}
+
+/** 22i：osu HD 的 `only_fade_approach_circles`（`OsuModHidden.cs:23-24`）。官方 `Reading.cs:27` 与 `FlashlightEvaluator.cs:74` 都只把
+ *  「HD 且没开 OnlyFadeApproachCircles」当作隐藏物件本体；FL 的 HD 加成（`FlashlightEvaluator.cs:92`）只看有没有 HD。 */
+function hiddenOnlyFadesApproachCircles(mods: readonly string[], settings: SelectedModSettings | undefined): boolean {
+  return mods.includes('HD') && boolSettingOfSelected('osu', settings, 'HD', 'only_fade_approach_circles')
 }
 
 /**
@@ -103,21 +110,27 @@ export interface TimedOsuDifficultyAttributes {
  * （`chunkYield.ts` 头注释）。`DifficultyCalculator.calculate` 接口本就要求 `Promise` 返回
  * （14 号票草稿 §2.1：2026-07 主线程冻结修复的既有教训），本函数天然满足。
  */
-export async function calculateOsuDifficulty(beatmap: Beatmap, mods: readonly string[] = [], gate: ChunkGate = NEVER_YIELD_GATE): Promise<OsuDifficultyAttributes> {
+export async function calculateOsuDifficulty(
+  beatmap: Beatmap,
+  mods: readonly string[] = [],
+  gate: ChunkGate = NEVER_YIELD_GATE,
+  settings?: SelectedModSettings,
+): Promise<OsuDifficultyAttributes> {
   const model = buildModelForMods(beatmap, mods)
   if (model.objects.length === 0) return EMPTY_ATTRIBUTES
 
-  const clockRate = clockRateForMods(mods)
+  const clockRate = clockRateForMods(mods, settings)
   const hitObjects = buildOsuDifficultyHitObjects(model.objects, clockRate, model.hitWindows.great, model.preemptMs, model.timeFadeInMs, model.radius)
 
   const includeFlashlight = mods.includes('FL')
   const hasHiddenMod = mods.includes('HD')
+  const onlyFade = hiddenOnlyFadesApproachCircles(mods, settings)
 
   const aim = new Aim(mods, true, model.radius)
   const aimWithoutSliders = new Aim(mods, false, model.radius)
   const speed = new Speed(mods)
-  const reading = new Reading(mods, hasHiddenMod)
-  const flashlight = includeFlashlight ? createFlashlight(mods, model, hasHiddenMod) : null
+  const reading = new Reading(mods, hasHiddenMod && !onlyFade)
+  const flashlight = includeFlashlight ? createFlashlight(mods, model, hasHiddenMod, onlyFade) : null
 
   for (const dho of hitObjects) {
     aim.process(dho)
@@ -141,21 +154,22 @@ export async function calculateOsuDifficulty(beatmap: Beatmap, mods: readonly st
  * 已经构建好的 `hitObjects`/`skills` 增量 process，数值等价但不必每步重建物件与半径/preempt 这些
  * 谱面级常量（它们本就不随物件前缀变化）。
  */
-export function calculateOsuDifficultyTimed(beatmap: Beatmap, mods: readonly string[] = []): TimedOsuDifficultyAttributes[] {
+export function calculateOsuDifficultyTimed(beatmap: Beatmap, mods: readonly string[] = [], settings?: SelectedModSettings): TimedOsuDifficultyAttributes[] {
   const model = buildModelForMods(beatmap, mods)
   if (model.objects.length === 0) return []
 
-  const clockRate = clockRateForMods(mods)
+  const clockRate = clockRateForMods(mods, settings)
   const hitObjects = buildOsuDifficultyHitObjects(model.objects, clockRate, model.hitWindows.great, model.preemptMs, model.timeFadeInMs, model.radius)
 
   const includeFlashlight = mods.includes('FL')
   const hasHiddenMod = mods.includes('HD')
+  const onlyFade = hiddenOnlyFadesApproachCircles(mods, settings)
 
   const aim = new Aim(mods, true, model.radius)
   const aimWithoutSliders = new Aim(mods, false, model.radius)
   const speed = new Speed(mods)
-  const reading = new Reading(mods, hasHiddenMod)
-  const flashlight = includeFlashlight ? createFlashlight(mods, model, hasHiddenMod) : null
+  const reading = new Reading(mods, hasHiddenMod && !onlyFade)
+  const flashlight = includeFlashlight ? createFlashlight(mods, model, hasHiddenMod, onlyFade) : null
 
   const results: TimedOsuDifficultyAttributes[] = []
 

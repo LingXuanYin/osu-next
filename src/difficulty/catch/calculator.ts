@@ -12,6 +12,7 @@
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { clockRateForMods } from '../rateMods.ts'
+import type { SelectedModSettings } from '../../mods/modSettings.ts'
 import { applyModsToDifficulty } from '../../mods/applyModsToBeatmap.ts'
 import { catchHardRockOffsetsForMods } from '../../mods/catchHardRockOffset.ts'
 import { NEVER_YIELD_GATE, type ChunkGate } from '../chunkYield.ts'
@@ -33,12 +34,17 @@ export interface CatchDifficultyAttributes {
 // 官方空谱面直接 `new CatchDifficultyAttributes { Mods = mods }`，同 osu!/mania 的处理。
 const EMPTY_ATTRIBUTES: CatchDifficultyAttributes = { starRating: 0, maxCombo: 0 }
 
-export async function calculateCatchDifficulty(beatmap: Beatmap, mods: readonly string[] = [], gate: ChunkGate = NEVER_YIELD_GATE): Promise<CatchDifficultyAttributes> {
+export async function calculateCatchDifficulty(
+  beatmap: Beatmap,
+  mods: readonly string[] = [],
+  gate: ChunkGate = NEVER_YIELD_GATE,
+  settings?: SelectedModSettings,
+): Promise<CatchDifficultyAttributes> {
   if (beatmap.hitObjects.length === 0) return EMPTY_ATTRIBUTES
 
   const playable = { ...beatmap, difficulty: applyModsToDifficulty('catch', beatmap.difficulty, mods) }
   const model = buildCatchBeatmapModel(playable, { hardRockOffsets: catchHardRockOffsetsForMods(mods) })
-  const clockRate = clockRateForMods(mods)
+  const clockRate = clockRateForMods(mods, settings)
   const hitObjects = buildCatchDifficultyHitObjects(model.objects, clockRate, model.halfCatcherWidthForDifficulty)
 
   const movement = new Movement(mods)
