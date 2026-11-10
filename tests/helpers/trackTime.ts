@@ -320,7 +320,13 @@ function initScriptSource(): string {
         // 判据要挡的"误重置"更隐蔽，因为这里连报错的机会都没有。改成显式抛错，不静默给错数。
         // 注意：本段处在 initScriptSource() 的模板字符串里，注释内不得出现反引号。
         var newDurationSec = this.buffer ? this.buffer.duration : 0;
-        if (newDurationSec >= MIN_MAIN_TRACK_DURATION_SEC) {
+        if (newDurationSec >= MIN_MAIN_TRACK_DURATION_SEC && restartBoundaryPending) {
+          // 16d：产品自己经过渡屏重开了一局——这就是新一局的主音轨。
+          restartBoundaryPending = false;
+          window.__owTrackTimeCaptureLastError = undefined;
+          mainTrackBuffer = this.buffer;
+          armMainTrackCapture(this, when, offset);
+        } else if (newDurationSec >= MIN_MAIN_TRACK_DURATION_SEC) {
           throwCaptureError(
             '当前追踪的主音轨已经 stop() 过，现在又有一个不同的 buffer（时长 ' + newDurationSec.toFixed(3) +
               's，≥ ' + MIN_MAIN_TRACK_DURATION_SEC + 's 判据）开始 start()——这看起来是新一局真正的' +
@@ -364,8 +370,32 @@ function initScriptSource(): string {
       activeMainSource = null;
       activeCaptureObj = null;
       mainSourceStopped = false;
+      restartBoundaryPending = false;
       window.__owTrackTimeCaptureLastError = undefined;
     };
+
+    // 16d：重开经过过渡屏、每次新建一局（新的解码、新的主音轨 buffer），所以重开也是一道跨局边界。重开由产品自己触发（暂停菜单的重试、失败即重开、按住快速重开键），
+    // 测试没有机会在新一局起播之前手动调用上面那个函数；而过渡屏一出现重开音效就响（一次性短采样），此刻重置闩锁会让那声短采样被当成主音轨而抛错。
+    // 所以不在这里重置，只记下「带重开标记的过渡屏出现过」（旧一局此刻已经停声）：之后 start() 里「已 stop() 过的主音轨、又冒出时长够格的另一个 buffer」那一支
+    // 看到这个标记就把它认作新一局的主音轨，不再当成漏了重置；短采样仍由那一支照旧忽略。
+    // 首次进场的过渡屏（重开标记为 none）不动：那时点唱机还在响，选歌页的试听音也是长 buffer，归测试在点开始之前自己重置。
+    // 注意：本段处在 initScriptSource() 的模板字符串里，注释内不得出现反引号，也不得出现美元符加花括号的插值写法。
+    var restartBoundaryPending = false;
+    var lastRestartLoader = null;
+    var watchRestartBoundary = function () {
+      if (!document.documentElement) return false;
+      new MutationObserver(function () {
+        var el = document.querySelector('[data-testid="player-loader"]');
+        if (!el) { lastRestartLoader = null; return; }
+        var kind = el.getAttribute('data-loader-restart');
+        if (kind && kind !== 'none' && el !== lastRestartLoader) {
+          lastRestartLoader = el;
+          restartBoundaryPending = true;
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-loader-restart'] });
+      return true;
+    };
+    if (!watchRestartBoundary()) document.addEventListener('DOMContentLoaded', watchRestartBoundary, { once: true });
 
     // 02b 号票：哨兵值复查（见 rebuild/issues/02b-flaky-clock-gate.md）——起播捕获还没装好
     // 时，旧版本返回 -Infinity。这是个陷阱：-Infinity < X 对任何有限 X 恒为真，会让

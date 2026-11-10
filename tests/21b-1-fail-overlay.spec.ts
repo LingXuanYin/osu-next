@@ -204,21 +204,29 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     expect(await blockColour(page.getByTestId('fail-retry'))).toBe(await tokenColour(page, '--dialog-button-retry'))
     expect(await blockColour(page.getByTestId('fail-quit'))).toBe('rgb(170, 27, 39)')
 
+    // 16d：重试经过过渡屏、每次新建一局，计数器是每个游玩屏实例自己的（`__owLiveFailProbe` 换成新实例的闭包）。
+    // 点之前先把第一局的探针函数留下来（它闭包着第一局的计数，旧一局卸载之后仍可读），「重试时失败音被停掉」读它。
+    await page.evaluate(() => {
+      const w = window as unknown as { __owLiveFailProbe: () => unknown; __ow21bFirstRunProbe?: () => unknown }
+      w.__ow21bFirstRunProbe = w.__owLiveFailProbe
+    })
     await page.getByTestId('fail-retry').click()
     await expect(page.getByTestId('fail-menu')).toHaveCount(0)
     await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20_000 })
-    const afterRetry = await liveFailProbe(page)
+    const afterRetry = await page.evaluate(() => (window as unknown as { __ow21bFirstRunProbe: () => LiveFailProbe }).__ow21bFirstRunProbe())
     expect(afterRetry.soundStops).toBeGreaterThan(atFailing.soundStops)
+    expect((await liveFailProbe(page)).soundStarts, '新一局的计数从 0 起（新建的游玩屏）').toBe(0)
 
     await waitForFailing(page)
     await waitForFailMenu(page)
     await expect(page.getByTestId('fail-retry-count')).toHaveText('1')
+    const atSecondFailMenu = await liveFailProbe(page)
 
     await page.getByTestId('fail-quit').click()
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('playfield-stage')).not.toBeVisible()
     expect(await localScoreCount(page)).toBe(scoresBefore)
-    expect((await liveFailProbe(page)).soundStops).toBeGreaterThan(afterRetry.soundStops)
+    expect((await liveFailProbe(page)).soundStops).toBeGreaterThan(atSecondFailMenu.soundStops)
     expect(errors).toEqual([])
   })
 

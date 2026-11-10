@@ -1345,6 +1345,7 @@ test('D-A 反面验证：seek 回退与重开之后，节拍器不会被误留�
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 10000 })
   const beforeRestartCtxTime = await page.evaluate(() => (window as unknown as { __owAudioContext: AudioContext }).__owAudioContext.currentTime)
+  // 新建一局、新的主音轨 buffer：起播捕获由 `trackTime.ts` 在带重开标记的过渡屏出现时代为重置（`trackTime.ts` K1）。
   await page.getByTestId('pause-restart').click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)

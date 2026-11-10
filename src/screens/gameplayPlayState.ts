@@ -82,13 +82,14 @@
 // 见 `src/mods/failMods.ts` 的 `restartOnFail()`），失败的那一帧不走演出：
 //   - `playing --fail(restartOnFail)--> restarting`：效果 `suppressLoops` + `restartRun`。不产出 `playFailSound`、`startFailSequence`
 //     （官方 `:991` 的 `if (!restartOnFail) failAnimationContainer.Start()`：失败样本、频率补间、画面层、物件掉落都在那一支里）。
-//     `suppressLoops` 即失败演出前半段里的"停循环音并拒绝重新起播"（`Gameplay.svelte` 的 `startFailSequence` 同一句），`restartRun` 调 `requestRestart()`。
-//   - `restarting` 只存在于 `dispatch` 把效果执行完之前：`requestRestart()` 随即把 `playState` 换成 `loading`（同步），重建完成后 `ready` 回到 `playing`。
-//     所以它不会露出任何菜单（`menuKindFor` 返回 null），也不是"游玩中"（`localPlayingState.ts` 的 `inGameplay` 不认它）。
-//   - `canRestartFrom` 放行 `restarting`：`dispatch` 先赋 `playState` 再执行效果，`requestRestart()` 的守卫看到的正是这个状态。
+//     `suppressLoops` 即失败演出前半段里的"停循环音并拒绝重新起播"（`Gameplay.svelte` 的 `startFailSequence` 同一句）。
+//   - 16d 改写：`restarting` 是终态，不是过渡态。重开不再原地重建：效果 `restartRun` / `quickRestartRun` 把声音停掉、交给 App 经过渡屏新建一局（官方 `Player.Restart`），
+//     这个组件实例此后一直停在 `restarting`（输入、暂停、再次重开都被 `canRestartFrom` 挡掉），直到 App 把它卸载。所以它不会露出任何菜单（`menuKindFor` 返回 null），
+//     也不是"游玩中"（`localPlayingState.ts` 的 `inGameplay` 不认它）。
+//   - `canRestartFrom` 不放行 `restarting`（也不放行 `loading` / `finished`）：同一个实例只重开一次。
 //   - 判定在失败那一刻停住：`restarting` 不在 `Gameplay.svelte` 的 `advance()` 分支里（只有 playing/failing 推进），与官方 `HasFailed` 闩锁一致。
 //   - 失败收尾：本仓失败的一局默认不落库、不调 `onFinish`（见 `App.svelte` 的 `handleFinish`，`!state.hasFailed`），所以没有 `ConcludeFailedScore`
-//     的对应物；只有玩家在失败层点「保存成绩」（或按 F1）才写库（21b-2，`App.svelte` 的 `handleSaveFailedScore`）。计数（`retryCount`）由 `requestRestart()` 自己加一。
+//     的对应物；只有玩家在失败层点「保存成绩」（或按 F1）才写库（21b-2，`App.svelte` 的 `handleSaveFailedScore`）。重试次数（官方 `restartCount`）16d 起由 App 在每次重开时加一，经 `restartCount` 传给新一局。
 
 export type GameplayPlayState = 'loading' | 'playing' | 'paused' | 'resumeGate' | 'replayPaused' | 'failing' | 'failed' | 'restarting' | 'resultsPending' | 'finished'
 

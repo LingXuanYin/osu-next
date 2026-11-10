@@ -321,6 +321,8 @@ test('S3 重试：新的一局画面复原——内容层恒等、背景 tint �
   await page.getByTestId('fail-retry').click()
   await expect(page.getByTestId('fail-menu')).toHaveCount(0)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20_000 })
+  // 16d：重开新建一局，背景淡入从头来一遍（同首局，见上面的 1000 ms）；落定之后再读。
+  await page.waitForTimeout(1000)
   await nextFrame(page)
 
   const reading = await page.evaluate(() => (window as unknown as { __owFailStage: () => FailStageReading }).__owFailStage())

@@ -633,6 +633,37 @@ test.describe('16d 结算页按住 quickRetry', () => {
     expect(errors).toEqual([])
   })
 
+  // 拔线：`App.beginPlay` 的重开分支不调 `closeSettings()` → 到点重开后设置抽屉还开着，红；不置 `restartToolbarHidden` → 工具栏还在，红。
+  // 浮层开着时屏幕热键不响应（`overlayGate.ts`，所以不能「先开抽屉再按」）；可达的路径是：按住途中用鼠标点工具栏开抽屉，按住到点。激活时长先调到 500 ms，留出点击的时间。
+  test('按住 quickRetry 途中打开设置抽屉：到点重开后抽屉关闭、工具栏隐藏（官方 `hideOverlays`）', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('toolbar-settings').click()
+    await page.getByTestId('settings-hold-activation-delay').evaluate((el) => {
+      const input = el as HTMLInputElement
+      input.value = '500'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await page.getByTestId('osz-file-input').setInputFiles(passerOsz())
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+    await page.getByTestId('start-difficulty').first().click()
+    await waitForGameplayPlaying(page)
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 60_000 })
+    await watchLoaders(page)
+
+    await pressBackquote(page)
+    await page.getByTestId('toolbar-settings').click()
+    await expect(page.getByTestId('settings-screen'), '前提：按住途中抽屉已经打开').toBeVisible()
+    await expect.poll(async () => (await seenLoaders(page)).includes('live/quick'), { timeout: 10_000, message: '按住到点：快速重开' }).toBe(true)
+    await releaseBackquote(page)
+    await expect(page.getByTestId('settings-screen'), '重开把已打开的浮层关掉').toHaveCount(0)
+    await expect(page.getByTestId('toolbar')).toHaveCount(0)
+    await waitForGameplayPlaying(page)
+    expect(errors).toEqual([])
+  })
+
   // 拔线：回放结算页的重试不带 `restart` → 走首次进场分支，`replay/quick` 不在记录里，红。
   test('回放的结算页：按住 quickRetry 到点，回到快速重开的过渡屏，再看一遍这份回放', async ({ page }) => {
     const errors = collectPageErrors(page)
