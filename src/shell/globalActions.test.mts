@@ -70,9 +70,37 @@ test('分发顺序：框架动作最先（FrameworkActionContainer.Prioritised�
   assert.deepEqual(categories, [...categories].sort((a, b) => a - b))
 })
 
-test('分发表不含皮肤三条（leader 裁定：本票不做，等多皮肤库）', () => {
-  const names = GLOBAL_ACTION_RULES.map((r) => r.action)
-  for (const skin of ['randomSkin', 'previousSkin', 'nextSkin']) assert.equal(names.includes(skin), false, skin)
+test('分发表含皮肤三条（39l，官方 OsuGame.cs:1636-1657）：general 分类、在 intro 门之后、不允许按键重复', () => {
+  for (const skin of ['randomSkin', 'previousSkin', 'nextSkin']) {
+    const rule = GLOBAL_ACTION_RULES.find((r) => r.action === skin)
+    assert.ok(rule, `${skin} 在分发表里`)
+    assert.deepEqual({ category: rule.category, allowRepeat: rule.allowRepeat, needsReady: rule.needsReady }, { category: 'general', allowRepeat: false, needsReady: true }, skin)
+  }
+})
+
+test('皮肤三键：默认 Ctrl+Shift+R 随机、Ctrl+Shift+E 上一个、Ctrl+Shift+T 下一个（GlobalActionContainer.cs:107-109）；按键重复与 intro 未完成都不处理', () => {
+  const { calls, handlers } = recorder()
+  const cases: Array<[PhysicalKey, string]> = [
+    ['r', 'randomSkin'],
+    ['e', 'previousSkin'],
+    ['t', 'nextSkin'],
+  ]
+  for (const [physical, expected] of cases) {
+    calls.length = 0
+    assert.equal(dispatchGlobalKey(press(physical, ['control', 'shift', physical]), ctxWith(), handlers), true, `Ctrl+Shift+${physical}`)
+    assert.deepEqual(calls, [expected])
+    assert.equal(dispatchGlobalKey(press(physical, ['control', 'shift', physical], { repeat: true }), ctxWith(), handlers), false, '按键重复不处理')
+    assert.equal(dispatchGlobalKey(press(physical, ['control', 'shift', physical]), ctxWith({}, false), handlers), false, 'intro 未完成不处理')
+  }
+})
+
+test('皮肤三键改键：重绑下一个之后走新键，旧键不再分发（先重绑再按）', () => {
+  const overrides = { [globalOverrideKey('general', 'nextSkin')]: [chord('control', 'shift', 'n')] } as GlobalShortcutOverrides
+  const { calls, handlers } = recorder()
+  assert.equal(dispatchGlobalKey(press('t', ['control', 'shift', 't']), ctxWith(overrides), handlers), false, '旧键 Ctrl+Shift+T 不再命中')
+  assert.deepEqual(calls, [])
+  assert.equal(dispatchGlobalKey(press('n', ['control', 'shift', 'n']), ctxWith(overrides), handlers), true, '新键 Ctrl+Shift+N 命中')
+  assert.deepEqual(calls, ['nextSkin'])
 })
 
 test('默认键：Alt+↑ 调大音量，Alt+Left/Right 切条，Ctrl+F4 静音，F12 截图，Ctrl+N 通知托盘，F1/F5/F3 与媒体键切歌', () => {
