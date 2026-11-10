@@ -170,6 +170,46 @@ test('startTrackedSettingToasts 不改设置本身：读取值仍是 store 里�
 })
 
 // ---------------------------------------------------------------------------------------------
+// 39l：当前皮肤（官方 `OsuSetting.Skin` 在 CreateTrackedSettings 里，OsuConfigManager.cs:292-306）：标题「皮肤」，值是皮肤名，
+// 额外一行「随机皮肤：<随机键位>」（无论切的是哪个动作，额外行都写随机的键位，:300-305），没有灯。
+// 设置里存的是皮肤 id，名字由调用方（皮肤库）经 valueLabel 查。
+// ---------------------------------------------------------------------------------------------
+
+test('当前皮肤的提示：标题「皮肤」、值是 valueLabel 查出的名字、额外行「随机皮肤：Ctrl+Shift+R」、没有灯', () => {
+  assert.equal(SETTINGS_SCHEMA.currentSkinId.tracked, true, '官方 Skin 在追踪白名单里')
+  const names: Record<string, string> = { 'id-1': '示例皮肤 A' }
+  const toast = describeTrackedSetting(SETTINGS_SCHEMA.currentSkinId, 'id-1', NO_OVERRIDES, (def, value) => (def === SETTINGS_SCHEMA.currentSkinId ? names[String(value)] : undefined))
+  assert.deepEqual(toast, { description: '皮肤', value: '示例皮肤 A', shortcut: '随机皮肤：Control+Shift+R', lights: [] })
+})
+
+test('当前皮肤的提示：额外行读随机键位的当前绑定（改键后跟着变，不是改了哪个动作就写哪个动作）', () => {
+  const rebound = { [globalOverrideKey('general', 'randomSkin')]: [chord('control', 'shift', 'u')] } as GlobalShortcutOverrides
+  assert.equal(shortcutFor(SETTINGS_SCHEMA.currentSkinId, rebound), '随机皮肤：Control+Shift+U')
+  const unbound = { [globalOverrideKey('general', 'randomSkin')]: [null] } as GlobalShortcutOverrides
+  assert.equal(shortcutFor(SETTINGS_SCHEMA.currentSkinId, unbound), '', '随机键被清空：没有额外行')
+})
+
+test('startTrackedSettingToasts：当前皮肤变更出提示，值经 valueLabel 查名；同值再写不出；启动不出', () => {
+  resetSettingsStoreForTest()
+  const channel = createOsdChannel()
+  const handle = startTrackedSettingToasts({ channel, now: () => 7, valueLabel: (def, value) => (def === SETTINGS_SCHEMA.currentSkinId ? `名字:${String(value)}` : undefined) })
+  try {
+    assert.equal(channel.latest(), null)
+    setSetting(SETTINGS_SCHEMA.currentSkinId, 'abc')
+    assert.equal(channel.latest()?.toast.description, '皮肤')
+    assert.equal(channel.latest()?.toast.value, '名字:abc')
+    setSetting(SETTINGS_SCHEMA.currentSkinId, 'abc')
+    assert.equal(channel.latest()?.seq, 1, '同值再写不产生新提示')
+    // 其它设置不受 valueLabel 影响
+    setSetting(SETTINGS_SCHEMA.fpsMeterEnabled, true)
+    assert.equal(channel.latest()?.toast.value, '开')
+  } finally {
+    handle.detach()
+    resetSettingsStoreForTest()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------
 // 32d 2b：帧率上限的提示文字（2a 审查裁定 3）：名字与档位文字与设置页下拉一致，不泄漏原始枚举值。
 // 期望值是字面量，对照设置页下拉（`SettingsScreen.svelte` 的 `settings-frame-limit-select` 的 option 文案）。
 // ---------------------------------------------------------------------------------------------

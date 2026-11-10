@@ -24,6 +24,18 @@ test('loadOsk：正常皮肤包解析出 skin.ini 与素材，getTextureUrl/getS
   assert.deepEqual(result.skin.getComboColour(0), { r: 10, g: 20, b: 30 })
 })
 
+test('loadOsk：结果带上压缩包里的全部文件（路径 → 字节），皮肤库按它算判重的键与文件摘要（39l）', () => {
+  const zip = zipSync({
+    'skin.ini': textBytes('[General]\nName: Files\n'),
+    'sub/hitcircle.png': textBytes('circle-bytes'),
+  })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.deepEqual([...result.files.keys()].sort(), ['skin.ini', 'sub/hitcircle.png'])
+  assert.equal(new TextDecoder().decode(result.files.get('sub/hitcircle.png')), 'circle-bytes')
+})
+
 test('loadOsk：压缩包内嵌一层文件夹也能找到 skin.ini 与素材', () => {
   const zip = zipSync({
     'My Skin/skin.ini': textBytes('[General]\nName: Nested\n'),

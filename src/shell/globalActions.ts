@@ -13,7 +13,8 @@
 //     audioControl → overlays，overlay 最后）；匹配模式 Modifiers（:22）。
 //   · 文本框获焦：本仓 `src/screens/textBoxKeys.ts` 的 `focusedControlHandlesKey`（D181，框架 InputManager.cs:616-625）。
 //
-// 本表只登记壳层的全局动作。不在本表的：inGame / replay / songSelect 类（各屏自己收）、皮肤三条（39l）。
+// 本表只登记壳层的全局动作。不在本表的：inGame / replay / songSelect 类（各屏自己收）。
+// 皮肤三条（RandomSkin / NextSkin / PreviousSkin，`OsuGame.cs:1636-1657`）：39l 登记，在 intro 门之后、不允许按键重复。
 
 import { focusedControlHandlesKey, type KeyTargetLike, type TextKeyEventLike } from '../screens/textBoxKeys.ts'
 import {
@@ -46,6 +47,10 @@ export const GLOBAL_ACTION_RULES: readonly GlobalActionRule[] = [
   { action: 'toggleGameplayMouseButtons', category: 'general', allowRepeat: false, needsReady: true },
   { action: 'takeScreenshot', category: 'general', allowRepeat: false, needsReady: false },
   { action: 'toggleFpsDisplay', category: 'general', allowRepeat: false, needsReady: true },
+  // 39l：皮肤三键，同在 intro 门之后（OsuGame.cs:1636-1657）。官方编辑器开着时不处理，本仓没有皮肤编辑器。
+  { action: 'randomSkin', category: 'general', allowRepeat: false, needsReady: true },
+  { action: 'nextSkin', category: 'general', allowRepeat: false, needsReady: true },
+  { action: 'previousSkin', category: 'general', allowRepeat: false, needsReady: true },
   { action: 'increaseVolume', category: 'audioControl', allowRepeat: true, needsReady: false },
   { action: 'decreaseVolume', category: 'audioControl', allowRepeat: true, needsReady: false },
   { action: 'previousVolumeMeter', category: 'audioControl', allowRepeat: false, needsReady: true },
