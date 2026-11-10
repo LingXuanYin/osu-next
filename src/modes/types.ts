@@ -13,6 +13,7 @@ import type { HitEvent } from '../scoring/hitEvent.ts'
 import type { HitResult } from '../scoring/hitResult.ts'
 import type { JudgementResult } from '../scoring/judgementResult.ts'
 import type { ScoreRank } from '../scoring/rank.ts'
+import type { SelectedModSettings } from '../mods/modSettings.ts'
 
 /**
  * 28b-fix 号：`RulesetSoundEvent.samples` 真正认识的形状——比 `HitSample` 更宽（`HitSample`
@@ -225,6 +226,9 @@ export interface LoadBeatmapOptions {
   /** 27-2/AC：每次判定提交之后调用一次（两个 applyResult 都已跑完，同一次 advance 内、下一次提交之前），参数是该判定的规范时刻（judgementProcessedTimeMs：被动结果为 End+被动阈值，主动结果为钳位后的输入时刻）。
    *  Accuracy Challenge 的谓词在 Gameplay.svelte 里对 `getScoreState()` 求值，命中则调 `triggerAccuracyFailure`。省略即不回调。 */
   readonly onJudgementCommitted?: (processedTimeMs: number) => void
+  /** 22i：本局 mod 的设置值（`src/mods/modSettings.ts` 的 `SelectedModSettings`，缺的取默认）。分数倍率、失败类 mod、
+   *  mania 判定窗的 `SpeedChange` 读它；观看回放时是回放携带的那份（`Replay.modSettings`）。 */
+  readonly modSettings?: SelectedModSettings
 }
 
 export interface ModeRuleset {

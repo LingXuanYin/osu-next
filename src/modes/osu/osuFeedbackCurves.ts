@@ -304,7 +304,7 @@ export interface FollowCircleStateOut {
   alpha: number
 }
 
-interface TweenSegment {
+export interface TweenSegment {
   readonly startMs: number
   readonly durationMs: number
   readonly easing: number
@@ -312,7 +312,7 @@ interface TweenSegment {
 }
 
 /** 一组过渡在 `tMs` 的值：从 `from`（组开始时冻结的值）起，依次执行各段；早于某段起点时停在它之前的值。 */
-function evalSegments(from: number, segments: readonly TweenSegment[], tMs: number): number {
+export function evalSegments(from: number, segments: readonly TweenSegment[], tMs: number): number {
   let value = from
   for (const s of segments) {
     if (tMs < s.startMs) return value
@@ -323,7 +323,7 @@ function evalSegments(from: number, segments: readonly TweenSegment[], tMs: numb
 }
 
 /** 编译好的时间线的一步：这个事件处理完之后，scale、alpha 各自「从哪个值起、还剩哪些过渡」。 */
-interface FollowCircleStep {
+export interface FollowCircleStep {
   readonly atMs: number
   readonly scaleFrom: number
   readonly scaleSegments: readonly TweenSegment[]
@@ -423,7 +423,7 @@ export function followCircleTimelineMatches(timeline: FollowCircleTimeline, even
 }
 
 /** 跟随圈在 `tMs` 的缩放与透明度，写进 `out`：取最后一个时刻不晚于 `tMs` 的快照，从它的起点值与剩余过渡读出。不分配。 */
-export function followCircleInto(timeline: FollowCircleTimeline, tMs: number, out: FollowCircleStateOut): void {
+export function followCircleInto(timeline: { readonly steps: readonly FollowCircleStep[] }, tMs: number, out: FollowCircleStateOut): void {
   const steps = timeline.steps
   let i = steps.length - 1
   while (i >= 0 && steps[i]!.atMs > tMs) i--

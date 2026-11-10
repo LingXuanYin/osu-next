@@ -102,16 +102,22 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    36,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5',
+    37,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5',
   )
 })
 
-test('游玩 > HUD 的条目顺序照官方（HUDSettings.cs:23-44）：HUD 可见性、显示回放设置浮层、按键计数器', () => {
+test('游玩 > HUD 的条目顺序照官方（HUDSettings.cs:23-50）：HUD 可见性、显示回放设置浮层、按键计数器、游玩排行榜', () => {
   assert.deepEqual(
     SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-hud').map((it) => it.id),
-    ['hud-visibility', 'replay-settings-overlay', 'key-counter'],
+    ['hud-visibility', 'replay-settings-overlay', 'key-counter', 'gameplay-leaderboard'],
   )
+})
+
+test('「游玩排行榜」可以按排行榜 / leaderboard 搜到（HUDSettings.cs:45-48 `AlwaysShowGameplayLeaderboard`）', () => {
+  assert.equal(settingsItemLabel('gameplay-leaderboard'), '始终显示游玩排行榜')
+  assert.ok(itemIds(searchSettings('leaderboard').itemVisible).includes('gameplay-leaderboard'))
+  assert.ok(itemIds(searchSettings('排行榜').itemVisible).includes('gameplay-leaderboard'))
 })
 
 test('「显示回放设置浮层」可以用官方关键词 hide 搜到（HUDSettings.cs:35，字面量）', () => {

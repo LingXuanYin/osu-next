@@ -1,0 +1,140 @@
+// 39m：osu 导入旧版皮肤时，打击反馈用到的部件（判定贴图、粒子、tick / 尾命中图、跟随点帧、跟随圈帧）的解析与解码。渲染器构造时装一次（`loadLegacyFeedbackSkin`），
+// 之后逐帧同步读，不在渲染帧里现解码。
+//
+// 官方是逐层问的（`osuLegacyJudgementPlan.ts` 头注释）：每一层的转换器对同一个组件查找各答各的，先答的赢。跟随点、跟随圈同样：取皮肤链上**第一个**有 `名-0` 或 `名` 的那一层
+// （`LegacySkinExtensions.GetTextures` 的 `FindProvider`，`:66-81`），帧、`@2x`、`AnimationFramerate` 都取那一层自己的。没有哪一层答时对应字段为 null，渲染器画内置外观
+// （已知偏离：官方此时由 classic 默认层答出旧版部件；classic 的贴图不是 MIT、不可抄，内置外观是它的替身）。
+//
+// 贴图缓存：按 data URI + 裁切上限，随皮肤变更清空（同 `skinTextureBridge.ts`：皮肤纹理是共享只读缓存项，不销毁）。
+
+import type { Texture } from 'pixi.js'
+import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+import type { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
+import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
+import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
+import type { HitResult } from '../../scoring/hitResult.ts'
+import { LEGACY_SIXTY_FRAME_MS, legacyFrameLengthMs } from './osuLegacyFeedbackCurves.ts'
+import { LEGACY_JUDGEMENT_RESULTS, planLegacyJudgement, type LegacyJudgementPlan, type LegacyLayerView } from './osuLegacyJudgementPlan.ts'
+
+/** 一帧：纹理与它命中的 `@2x` 倍率（显示尺寸 = 原生像素 / 倍率，官方 `Texture.DisplayWidth`）。 */
+export interface LegacyFrame {
+  readonly texture: Texture
+  readonly scale: number
+}
+
+export interface LegacyAnimation {
+  readonly frames: readonly LegacyFrame[]
+  /** 帧长（ms）：跟随点、跟随圈读 `skin.ini` 的 `AnimationFramerate`（`applyConfigFrameRate = true`），判定贴图固定 1000 / 60（`false`）。单帧时无意义。 */
+  readonly frameLengthMs: number
+}
+
+/** 一种判定结果由旧版皮肤画：`piece` 的主体动画 + 可选粒子（有粒子是新式）；`tickHit` 的单张图；`none` 压掉。 */
+export type LegacyJudgementSkin =
+  | { readonly kind: 'piece'; readonly animation: LegacyAnimation; readonly particle: LegacyFrame | null }
+  | { readonly kind: 'tickHit'; readonly frame: LegacyFrame }
+  | { readonly kind: 'none' }
+
+export interface LegacyFeedbackSkin {
+  /** 皮肤链答的 `Version`（`currentSkin.getConfig('Version')`）；不答为 `undefined`。命中圈数字与旧式 miss 判定的位移按它走。 */
+  readonly version: number | undefined
+  /** 跟随点动画（官方 `GetAnimation("followpoint", true, true, true, startAtCurrentTime: false, maxSize: (2R, R))`）；没有哪一层答为 null。 */
+  readonly followPoint: LegacyAnimation | null
+  /** 跟随圈动画（`GetAnimation("sliderfollowcircle", true, true, true, maxSize: 3 × 128)`）；没有哪一层答为 null。 */
+  readonly followCircle: LegacyAnimation | null
+  /** 旧版皮肤画的判定，键是 `HitResult`；不在表里的结果由内置的 Argon 判定画。 */
+  readonly judgements: ReadonlyMap<HitResult, LegacyJudgementSkin>
+}
+
+/** 官方 `MAX_FOLLOW_CIRCLE_AREA_SIZE = OBJECT_DIMENSIONS × 3`（`OsuLegacySkinTransformer.cs:38`），`OBJECT_DIMENSIONS = 128`。 */
+const FOLLOW_CIRCLE_MAX = 384
+
+/** 空的皮肤：没有任何旧版部件（节点单测、未导入皮肤时的形状）。 */
+export const NO_LEGACY_FEEDBACK_SKIN: LegacyFeedbackSkin = { version: undefined, followPoint: null, followCircle: null, judgements: new Map() }
+
+const textureCache = new Map<string, Promise<Texture>>()
+onSkinChanged(() => textureCache.clear())
+
+function loadCropped(url: string, scale: number, maxWidth: number, maxHeight: number): Promise<Texture> {
+  const key = `${maxWidth}x${maxHeight}@${scale}|${url}`
+  let promise = textureCache.get(key)
+  if (promise === undefined) {
+    promise = loadImageTexture(url).then((raw) => (Number.isFinite(maxWidth) ? cropTextureToMaxDisplaySize(raw, scale, maxWidth, maxHeight) : raw))
+    textureCache.set(key, promise)
+  }
+  return promise
+}
+
+/** 皮肤层 → 规则表要问的三件事（`LegacyLayerView`）。 */
+export function legacyLayerView(layer: LegacySkinLayer): LegacyLayerView {
+  return {
+    hasAnimation: (name) => layer.getAnimationFrameUrls(name).length > 0 || layer.getTextureUrl(name) !== null,
+    hasTexture: (name) => layer.getTextureUrl(name) !== null,
+    version: () => layer.getConfig<number>('Version'),
+  }
+}
+
+async function loadFrame(layer: LegacySkinLayer, url: string, textureName: string, maxWidth: number, maxHeight: number): Promise<LegacyFrame> {
+  const scale = layer.getTextureScale(textureName) ?? 1
+  return { texture: await loadCropped(url, scale, maxWidth, maxHeight), scale }
+}
+
+/** 取这一层答的动画：有 `名-0` 起的帧序列用帧序列（连续取到第一个缺的为止），否则单张 `名`；两者都没有为 null。`maxWidth/maxHeight` 是每帧的显示尺寸上限（`WithMaximumSize`）。 */
+async function loadLayerAnimation(layer: LegacySkinLayer, name: string, maxWidth: number, maxHeight: number, readFrameRate: boolean): Promise<LegacyAnimation | null> {
+  const urls = layer.getAnimationFrameUrls(name)
+  let frames: LegacyFrame[]
+  if (urls.length > 0) {
+    frames = await Promise.all(urls.map((url, i) => loadFrame(layer, url, `${name}-${i}`, maxWidth, maxHeight)))
+  } else {
+    const url = layer.getTextureUrl(name)
+    if (url === null) return null
+    frames = [await loadFrame(layer, url, name, maxWidth, maxHeight)]
+  }
+  const frameLengthMs = readFrameRate ? legacyFrameLengthMs(frames.length, layer.getConfig<string>('AnimationFramerate')) : LEGACY_SIXTY_FRAME_MS
+  return { frames, frameLengthMs }
+}
+
+/** 皮肤链上第一个答出这个动画的层的动画。 */
+async function loadChainAnimation(layers: readonly LegacySkinLayer[], name: string, maxWidth: number, maxHeight: number): Promise<LegacyAnimation | null> {
+  for (const layer of layers) {
+    const animation = await loadLayerAnimation(layer, name, maxWidth, maxHeight, true)
+    if (animation !== null) return animation
+  }
+  return null
+}
+
+async function loadJudgement(layers: readonly LegacySkinLayer[], plan: LegacyJudgementPlan): Promise<LegacyJudgementSkin> {
+  if (plan.kind === 'none') return { kind: 'none' }
+  const layer = layers[plan.layer]!
+  if (plan.kind === 'tickHit') {
+    const url = layer.getTextureUrl(plan.texture)!
+    return { kind: 'tickHit', frame: await loadFrame(layer, url, plan.texture, Infinity, Infinity) }
+  }
+  // 判定动画：`GetAnimation(名, true, false)`，没有 `maxSize`、帧长固定 1000 / 60、不循环。
+  const animation = (await loadLayerAnimation(layer, plan.animation, Infinity, Infinity, false))!
+  let particle: LegacyFrame | null = null
+  if (plan.particle !== null) particle = await loadFrame(layer, layer.getTextureUrl(plan.particle)!, plan.particle, Infinity, Infinity)
+  return { kind: 'piece', animation, particle }
+}
+
+/**
+ * 按当前皮肤链（谱面层、玩家层）把打击反馈用到的旧版部件全部解出来。没有导入皮肤时返回的各字段都是空的（`judgements` 空表、跟随点与跟随圈为 null）。
+ * 渲染器构造时 `await` 一次；皮肤中途换了不影响已经构造的渲染器（同命中圈走哪条皮肤路径在构造时定下）。
+ */
+export async function loadLegacyFeedbackSkin(): Promise<LegacyFeedbackSkin> {
+  const layers = currentSkin.legacyLayers()
+  if (layers.length === 0) return NO_LEGACY_FEEDBACK_SKIN
+  const views = layers.map(legacyLayerView)
+  const judgements = new Map<HitResult, LegacyJudgementSkin>()
+  await Promise.all(
+    LEGACY_JUDGEMENT_RESULTS.map(async (result) => {
+      const plan = planLegacyJudgement(result, views)
+      if (plan !== null) judgements.set(result, await loadJudgement(layers, plan))
+    }),
+  )
+  const [followPoint, followCircle] = await Promise.all([
+    loadChainAnimation(layers, 'followpoint', OBJECT_RADIUS * 2, OBJECT_RADIUS),
+    loadChainAnimation(layers, 'sliderfollowcircle', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX),
+  ])
+  return { version: currentSkin.getConfig<number>('Version'), followPoint, followCircle, judgements }
+}

@@ -127,6 +127,11 @@ function boundsOf(acronym: string, rule: NumberSettingRule, draft: Draft): { min
   return { min: rule.min, max: rule.max }
 }
 
+/** 数字设置当前的域（定制区的滑块用）：`values` 里缺的键取默认。规则同上面的 `boundsOf`。 */
+export function numberSettingBounds(acronym: string, rule: NumberSettingRule, values: ModSettingValues): { min: number; max: number } {
+  return boundsOf(acronym, rule, { ...values })
+}
+
 /** 把 `raw` 转成这个设置的值：类型检查，数字走 `normalizeNumberSetting`。类型不对直接抛错（这是调用方的错，不是线上数据）。 */
 function coerce(acronym: string, rule: SettingRule, draft: Draft, raw: ModSettingValue): ModSettingValue {
   if (rule.kind === 'bool') {
@@ -265,9 +270,76 @@ export function settingsOfSelected(mode: RulesetId, selected: SelectedModSetting
   return selected[acronym] ?? defaultModSettings(mode, acronym)
 }
 
+/** 选中集合（可缺省）里某个 mod 的一个设置值；没有条目取规则表默认。该 mod 在这个模式没有这个键时抛错（调用方接错了）。 */
+export function settingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): ModSettingValue {
+  const rule = ruleByKey(settingRulesFor(mode, acronym), key)
+  if (rule === undefined) throw new Error(`${mode} 的 ${acronym} 没有设置 ${key}`)
+  return valueOrDefault(rule, selected?.[acronym] ?? {})
+}
+
+/** `settingOfSelected` 的数字版；值不是数字时抛错。 */
+export function numberSettingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): number {
+  const value = settingOfSelected(mode, selected, acronym, key)
+  if (typeof value !== 'number') throw new Error(`${acronym}.${key} 不是数字`)
+  return value
+}
+
+/** `settingOfSelected` 的布尔版；值不是布尔时抛错。 */
+export function boolSettingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): boolean {
+  const value = settingOfSelected(mode, selected, acronym, key)
+  if (typeof value !== 'boolean') throw new Error(`${acronym}.${key} 不是布尔`)
+  return value
+}
+
+/** 分数倍率（`src/scoring/scoreMultiplier.ts` 的 `ModLike`）要的 mod 形状：设置键是官方属性名（camelCase），
+ *  由本模型的 snake_case 键机械换回（官方 `ToSnakeCase` 的逆）；`usesDefaultConfiguration` 照官方 `Mod.cs:147`。 */
+export interface ModWithSettings {
+  readonly acronym: string
+  readonly settings: Readonly<Record<string, ModSettingValue>>
+  readonly usesDefaultConfiguration: boolean
+}
+
+function snakeToCamel(key: string): string {
+  return key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+}
+
+/** 选中的 mod（按给定顺序）连同它们的设置值，供分数倍率计算。没有条目的 mod 取默认值。 */
+export function modsWithSettings(mode: RulesetId, acronyms: readonly string[], selected: SelectedModSettings | undefined): ModWithSettings[] {
+  return acronyms.map((acronym) => {
+    const values = settingsOfSelected(mode, selected ?? {}, acronym)
+    const settings: Record<string, ModSettingValue> = {}
+    for (const [key, value] of Object.entries(values)) settings[snakeToCamel(key)] = value
+    return { acronym, settings, usesDefaultConfiguration: usesDefaultConfiguration(mode, acronym, values) }
+  })
+}
+
 /** 从选中集合给出某个 mod 的 ModSettingsView（Ranked 判断、面板等消费方用）。 */
 export function modSettingsViewOfSelected(mode: RulesetId, selected: SelectedModSettings, acronym: string): ModSettingsView {
   return modSettingsViewFor(mode, acronym, settingsOfSelected(mode, selected, acronym))
+}
+
+/**
+ * 换模式时的设置搬运，官方 `Mod.CopyCommonSettingsFrom`（`osu.Game/Rulesets/Mods/Mod.cs:185-215`，`OsuGameBase.cs:745-750` 调用）：
+ * 源 mod 全默认时什么都不抄（`:187-188`）；否则逐个目标设置，源里有同名、非默认（`:195-196`）、类型兼容（`:198-204`）的就照抄，
+ * 写入时按目标的域钳位、按精度取整（`BindableNumber.setValue`，即 `setModSetting`）。返回 undefined 表示目标全取默认。
+ */
+export function copyCommonSettings(fromMode: RulesetId, toMode: RulesetId, acronym: string, values: ModSettingValues): ModSettingValues | undefined {
+  const targetRules = settingRulesFor(toMode, acronym)
+  if (targetRules.length === 0 || usesDefaultConfiguration(fromMode, acronym, values)) return undefined
+  const sourceRules = settingRulesFor(fromMode, acronym)
+  let out = defaultModSettings(toMode, acronym)
+  let copied = false
+  for (const target of targetRules) {
+    const source = ruleByKey(sourceRules, target.key)
+    if (source === undefined) continue
+    const value = valueOrDefault(source, values)
+    if (isDefaultSetting(source, value)) continue
+    // 官方要求 bindable 类型互相可赋值；本表里 BindableDouble / BindableFloat / BindableInt / BindableBool / 枚举各是一种 kind。
+    if (target.kind !== source.kind) continue
+    out = setModSetting(toMode, acronym, out, target.key, value)
+    copied = true
+  }
+  return copied ? out : undefined
 }
 
 /** 改选中集合里一个 mod 的一个值，返回新的集合（不改原对象）。 */

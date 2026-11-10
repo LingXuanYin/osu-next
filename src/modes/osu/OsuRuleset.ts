@@ -66,6 +66,7 @@ import {
 import { difficultyRange } from '../../scoring/difficultyInterpolation.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
+import { modsWithSettings } from '../../mods/modSettings.ts'
 import { OsuScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { OsuHealthProcessor, PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
@@ -749,7 +750,7 @@ export class OsuRuleset implements ModeRuleset {
           drainRate: rawDifficulty.hpDrainRate,
         },
       })
-      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(mods.map((acronym) => ({ acronym }))))
+      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(modsWithSettings('osu', mods, options?.modSettings)))
     }
 
     const drainStartTime = beatmap.hitObjects.length > 0 ? beatmap.hitObjects[0]!.time : 0
@@ -769,7 +770,7 @@ export class OsuRuleset implements ModeRuleset {
       topLevelObjects,
     })
     // 27-2：回放的失败门。装在模拟之后（模拟用满分判定，不过门）；实况与 autoplay 不传，HP 保持无否决。
-    attachFailMods(this.healthProcessor, options?.mods ?? [], 'osu', { replayFailVeto: options?.failVeto })
+    attachFailMods(this.healthProcessor, options?.mods ?? [], 'osu', { replayFailVeto: options?.failVeto, modSettings: options?.modSettings })
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
 
     // Adaptive Speed：对应官方 `ModAdaptiveSpeed.ApplyToBeatmap`——只有圆圈/滑条头

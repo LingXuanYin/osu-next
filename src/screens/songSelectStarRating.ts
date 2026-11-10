@@ -22,8 +22,8 @@
 //
 // 与官方的两处**有意差异**（都写在这里，不留口头约定）：
 //   1. 官方 `BDC` 有一个 `ModSettingChangeTracker` + 100 ms 防抖（`:90-97`），因为 mod 有**可编辑
-//      设置**（rate mod 的 `speed_change`）。本仓的面板没有可编辑设置（`src/mods/catalogue.ts` 只有
-//      固定默认值），没有"设置变化但不换 mod"这条路径，因此不需要那一层。
+//      设置**（rate mod 的 `speed_change`）。22i 起本仓也有了：设置值经 `setMods(mods, settings)` 进来，设置变了与 mods 变了走同一条
+//      「取消在途、重新请求」，请求本身已经有 150 ms 的延迟（下面第 2 条之外的 `debounceMs`），所以不另加一层 100 ms。
 //   2. 官方把计算放进 `ThreadedTaskScheduler(1, …)`（`:35`，`updateScheduler`），每次请求都入队。
 //      **在线的旧 job 无法中止**，而 `BeatmapDifficultyCache.DifficultyCacheLookup` 的排队是 FIFO——
 //      快速连切 mods 时，排在队首、已经被取消的旧 job 仍然会先跑完，把当前请求推后。本模块因此
@@ -33,13 +33,14 @@
 import type { Beatmap, RulesetId } from '../beatmap/types.ts'
 import { floorToDecimalDigits } from '../scoring/formatUtils.ts'
 import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
+import { serializeSelectedModSettings, type SelectedModSettings } from '../mods/modSettings.ts'
 
 /** 官方 `SongSelect.DIFFICULTY_CALCULATION_DEBOUNCE`（`SongSelect.cs:76`）。 */
 export const DIFFICULTY_CALCULATION_DEBOUNCE_MS = 150
 
 export interface StarRatingFollowerOptions {
   /** 算一个难度的星级。默认接 `calculateDifficulty`；测试注入一个可控的假实现。 */
-  readonly calculate: (beatmap: Beatmap, mode: RulesetId, mods: readonly string[]) => Promise<number>
+  readonly calculate: (beatmap: Beatmap, mode: RulesetId, mods: readonly string[], settings: SelectedModSettings | undefined) => Promise<number>
   /** 读一个难度所属的原始谱面。`contentHash` 是"重新导入就会变"的内容身份。 */
   readonly loadBeatmap: (contentHash: string, difficultyFilename: string) => Promise<Beatmap | null>
   /** 延迟（毫秒）。默认 150；测试用假时钟把它归零，让用例确定性。 */
@@ -73,8 +74,12 @@ export interface FollowerEvent {
  *
  * 原值 → 新值：`${contentHash}|${mode}|${mods}` → `${contentHash}|${difficultyFilename}|${mode}|${mods}`。
  */
-export function starRatingCacheKey(contentHash: string, difficultyFilename: string, mode: RulesetId, mods: readonly string[]): string {
-  return `${contentHash}|${difficultyFilename}|${mode}|${[...mods].sort().join(',')}`
+export function starRatingCacheKey(contentHash: string, difficultyFilename: string, mode: RulesetId, mods: readonly string[], settings?: SelectedModSettings): string {
+  const sorted = [...mods].sort()
+  // 22i：非默认的设置值（APIMod 形状，只写非默认值，按缩写排序）接在后面；全默认时键不变。
+  const wire = settings === undefined ? {} : serializeSelectedModSettings(mode, sorted, settings)
+  const suffix = Object.keys(wire).length === 0 ? '' : `|${JSON.stringify(wire)}`
+  return `${contentHash}|${difficultyFilename}|${mode}|${sorted.join(',')}${suffix}`
 }
 
 /**
@@ -178,6 +183,8 @@ export class StarRatingFollower {
 
   /** 当前 mods。变了就取消一切在途、对所有跟随方重新请求。 */
   private currentMods: readonly string[] = []
+  /** 22i：当前 mods 的设置值。 */
+  private currentSettings: SelectedModSettings | undefined = undefined
 
   /** 诊断计数——见文件头第 2 条：这是"取消 = 从队列摘掉"的可测量证据。 */
   readonly droppedQueuedCount = { value: 0 }
@@ -232,7 +239,7 @@ export class StarRatingFollower {
     requester.value = params.initialValue
     requester.inFlight = false
     requester.generation = this.generation
-    this.emit('cancelled', starRatingCacheKey(params.contentHash, params.difficultyFilename, params.mode, this.currentMods))
+    this.emit('cancelled', starRatingCacheKey(params.contentHash, params.difficultyFilename, params.mode, this.currentMods, this.currentSettings))
     this.request(requester)
   }
 
@@ -247,7 +254,7 @@ export class StarRatingFollower {
       this.cancelScheduled(queued.handle)
       this.queued.delete(id)
       this.droppedQueuedCount.value += 1
-      this.emit('cancelled-queued', starRatingCacheKey(requester.contentHash, requester.difficultyFilename, requester.mode, this.currentMods))
+      this.emit('cancelled-queued', starRatingCacheKey(requester.contentHash, requester.difficultyFilename, requester.mode, this.currentMods, this.currentSettings))
     }
   }
 
@@ -257,10 +264,12 @@ export class StarRatingFollower {
   }
 
   /** mods 变化：取消一切在途，对**所有**跟随方按新 mods 重新请求（BDC `:209-243`）。 */
-  setMods(mods: readonly string[]): void {
+  setMods(mods: readonly string[], settings?: SelectedModSettings): void {
     const next = [...mods]
-    if (next.length === this.currentMods.length && next.every((acronym) => this.currentMods.includes(acronym))) return
+    const sameMods = next.length === this.currentMods.length && next.every((acronym) => this.currentMods.includes(acronym))
+    if (sameMods && JSON.stringify(settings ?? {}) === JSON.stringify(this.currentSettings ?? {})) return
     this.currentMods = next
+    this.currentSettings = settings
     this.generation += 1
 
     // 所有还没开始的排队条目直接摘掉（官方是纯 FIFO，被取消的旧 job 仍会先跑完再轮到新的）。
@@ -285,7 +294,7 @@ export class StarRatingFollower {
   }
 
   private request(requester: Requester): void {
-    const key = starRatingCacheKey(requester.contentHash, requester.difficultyFilename, requester.mode, this.currentMods)
+    const key = starRatingCacheKey(requester.contentHash, requester.difficultyFilename, requester.mode, this.currentMods, this.currentSettings)
     const cached = this.cache.get(key)
     if (cached !== undefined) {
       // 缓存命中：**没有延迟**，也不算一次计算（BDC `:166-196` 先查缓存）。
@@ -346,7 +355,7 @@ export class StarRatingFollower {
         this.emit('superseded', key)
         return
       }
-      value = await this.options.calculate(beatmap, requester.mode, this.currentMods)
+      value = await this.options.calculate(beatmap, requester.mode, this.currentMods, this.currentSettings)
     } catch {
       // 失败：保留原值、不写缓存（BDC `:274-275`、`:196`）。消费方看不到异常。
       this.emit('failed', key)

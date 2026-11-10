@@ -9,6 +9,7 @@ import { effectiveTotalColumnsFromCircleSize } from '../modes/mania/columns.ts'
 import { toColumnObjects } from '../modes/mania/columnObjects.ts'
 import { modeShowsOverallDifficulty, type DifficultyStats } from './songSelectMods.ts'
 import { CatchScoreMultiplierCalculator, ManiaScoreMultiplierCalculator, OsuScoreMultiplierCalculator, TaikoScoreMultiplierCalculator } from '../scoring/modScoreMultiplier.ts'
+import { modsWithSettings, type SelectedModSettings } from '../mods/modSettings.ts'
 
 export interface SongSelectDetailsSnapshot {
   source: string
@@ -199,7 +200,7 @@ export function formatScoreMultiplier(value: number): string {
  *  原始难度**（`beatmap.Value.BeatmapInfo.Difficulty`，即 `difficultyWithoutMods`）算出总分倍率。
  *  字段映射同理：官方 `IBeatmapDifficultyInfo` 的 `DrainRate` 对应本仓 `DifficultyStats.hp`
  *  （本仓 `DifficultyStats` 只有 `cs`/`ar`/`od`/`hp` 四个字段，没有 `hpDrainRate`）。 */
-export function scoreMultiplierForMods(mode: RulesetId, rawDifficulty: DifficultyStats, mods: readonly string[]): number {
+export function scoreMultiplierForMods(mode: RulesetId, rawDifficulty: DifficultyStats, mods: readonly string[], settings?: SelectedModSettings): number {
   const context = {
     difficultyWithoutMods: {
       circleSize: rawDifficulty.cs,
@@ -215,5 +216,5 @@ export function scoreMultiplierForMods(mode: RulesetId, rawDifficulty: Difficult
       : mode === 'mania'
         ? new ManiaScoreMultiplierCalculator(context)
         : new OsuScoreMultiplierCalculator(context)
-  return calculator.calculateFor(mods.map((acronym) => ({ acronym })))
+  return calculator.calculateFor(modsWithSettings(mode, mods, settings))
 }

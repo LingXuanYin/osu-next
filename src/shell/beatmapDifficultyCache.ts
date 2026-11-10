@@ -18,6 +18,7 @@
 import { calculateDifficulty } from '../difficulty/workerClient.ts'
 import { StarRatingCache } from '../screens/songSelectStarRating.ts'
 import type { Beatmap, RulesetId } from '../beatmap/types.ts'
+import type { SelectedModSettings } from '../mods/modSettings.ts'
 
 /** 全局唯一的结果缓存。 */
 export const beatmapDifficultyCache = new StarRatingCache()
@@ -26,20 +27,21 @@ export const beatmapDifficultyCache = new StarRatingCache()
 const calculationLog: string[] = []
 
 /** 真实计算：难度 worker（没有 Worker 的环境就地算），只取星级。 */
-export function calculateStarRatingReal(beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): Promise<number> {
-  return calculateDifficulty(beatmap, mode, mods).then((attributes) => attributes.starRating)
+export function calculateStarRatingReal(beatmap: Beatmap, mode: RulesetId, mods: readonly string[], settings?: SelectedModSettings): Promise<number> {
+  return calculateDifficulty(beatmap, mode, mods, settings).then((attributes) => attributes.starRating)
 }
 
-type StarCalculator = (beatmap: Beatmap, mode: RulesetId, mods: readonly string[]) => Promise<number>
+/** 22i：`settings` 是 mod 的设置值（缺的取默认），与 mods 一起进计算器。 */
+type StarCalculator = (beatmap: Beatmap, mode: RulesetId, mods: readonly string[], settings?: SelectedModSettings) => Promise<number>
 
 /**
  * 两屏共用的星级计算入口。43i 的测试覆盖钩子（`globalThis.__ow43iCalculateStarRating`）**每次调用时**读一遍，不是构造时捕获——
  * 端到端用例可以在页面加载之后随时替换 / 恢复；生产环境不挂它时走的完全是真实计算。
  */
-export const calculateStarRatingForDisplay: StarCalculator = (beatmap, mode, mods) => {
+export const calculateStarRatingForDisplay: StarCalculator = (beatmap, mode, mods, settings) => {
   calculationLog.push(`${mode}|${[...mods].sort().join(',')}`)
   const override = (globalThis as { __ow43iCalculateStarRating?: StarCalculator }).__ow43iCalculateStarRating
-  return typeof override === 'function' ? override(beatmap, mode, mods) : calculateStarRatingReal(beatmap, mode, mods)
+  return typeof override === 'function' ? override(beatmap, mode, mods, settings) : calculateStarRatingReal(beatmap, mode, mods, settings)
 }
 
 /** 供测试读的快照。 */

@@ -7,8 +7,10 @@
 // 还没接上难度计算模块就阻塞或报错。
 
 import { unzipSync } from 'fflate'
-import type { Beatmap, RulesetId } from './types.ts'
+import type { Beatmap, HitObject, RulesetId } from './types.ts'
 import { parseBeatmap } from './parser.ts'
+import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
+import { totalColumnsFromCircleSize } from '../modes/mania/columns.ts'
 
 /** 分块解压时，每一批"实际产出字节"（不是 zip 中央目录声明的字节，见下）的让出预算。
  *
@@ -52,6 +54,14 @@ export interface DifficultyMeta {
   creator: string
   version: string
   tags: string[]
+  /** 官方 `Metadata.Source`（`[Metadata]` Source 行）。34d 之前导入的旧记录没有此字段，读的一侧按空串处理（songSelectFilter.ts `sourceOf`）。 */
+  source?: string
+  /** 官方 `BeatmapInfo.BeatDivisor`（`[Editor]` BeatDivisor，默认 4）。`divisor` 关键字用。34d 之前的旧记录没有此字段。 */
+  beatDivisor?: number
+  /** mania 键数（官方 `ManiaBeatmapConverter.GetColumnCount` 无模组的值，本仓用 `totalColumnsFromCircleSize(cs)`）。非 mania 为 0。`keys` 关键字用。 */
+  keyCount?: number
+  /** mania 长条百分比（官方 `ManiaFilterCriteria.calculateLongNotePercentage`，`ManiaFilterCriteria.cs:122-128`：长条数 / max(1,总物件数) * 100）。非 mania 为 0。`ln` 关键字用。 */
+  longNotePercent?: number
   mode: RulesetId
   cs: number
   ar: number
@@ -150,13 +160,39 @@ function timingBpms(beatmap: Beatmap): number[] {
   return beatmap.timingPoints.filter((tp) => tp.beatLength > 0).map((tp) => 60000 / tp.beatLength)
 }
 
+/**
+ * 谱面长度（毫秒）：首个物件的起点到**所有**物件结束时刻的最大值。对齐官方
+ * `IBeatmap.CalculatePlayableLength` / `CalculatePlayableBounds`（`osu.Game/Beatmaps/IBeatmap.cs:189-205`）：
+ * `lastObjectTime = objects.Max(o => o.GetEndTime())`、`firstObjectTime = objects.First().StartTime`。
+ * 最后一个物件不一定是最晚结束的（滑条的结束在它的起点之后；mania 长条、转盘同理），所以不能只看它。
+ * 滑条的结束时刻用共享的 `buildSliderModel`（与 `screens/songSelectDetails.ts` 的 `objectEnd` 同一契约），不另写公式。
+ */
 function estimateLengthMs(beatmap: Beatmap): number {
   const objects = beatmap.hitObjects
   if (objects.length === 0) return 0
-  const first = objects[0]
-  const last = objects[objects.length - 1]
-  const end = last.kind === 'spinner' || last.kind === 'maniaHold' ? last.endTime : last.time
-  return Math.max(0, Math.max(first.time, end) - first.time)
+  let latestEnd = -Infinity
+  for (const object of objects) {
+    const end = objectEndTimeMs(beatmap, object)
+    if (end > latestEnd) latestEnd = end
+  }
+  return Math.max(0, latestEnd - objects[0].time)
+}
+
+function objectEndTimeMs(beatmap: Beatmap, object: HitObject): number {
+  if (object.kind === 'spinner' || object.kind === 'maniaHold') return object.endTime
+  if (object.kind === 'slider') return buildSliderModel(beatmap, object).endTime
+  return object.time
+}
+
+/**
+ * mania 长条百分比（官方 `ManiaFilterCriteria.calculateLongNotePercentage`，`ManiaFilterCriteria.cs:122-128`）：
+ * `EndTimeObjectCount / max(1, TotalObjectCount) * 100`。`EndTimeObjectCount` 即官方 `IHasDuration` 物件数
+ * （`BeatmapInfoExtensions.cs:22`），mania 谱面里只有长条（maniaHold）实现它。
+ */
+function longNotePercentOf(beatmap: Beatmap): number {
+  const holdNotes = beatmap.hitObjects.filter((object) => object.kind === 'maniaHold').length
+  const totalNotes = Math.max(1, beatmap.hitObjects.length)
+  return (holdNotes / totalNotes) * 100
 }
 
 /** 从一份已解析的 `Beatmap` 建出 `DifficultyMeta`——`loadOsz`/`loadOszNarrow` 共用的唯一一处。
@@ -192,6 +228,10 @@ async function buildDifficultyMeta(
     creator: beatmap.metadata.creator,
     version: beatmap.metadata.version,
     tags: beatmap.metadata.tags,
+    source: beatmap.metadata.source,
+    beatDivisor: beatmap.editor.beatDivisor,
+    keyCount: beatmap.general.mode === 'mania' ? totalColumnsFromCircleSize(beatmap.difficulty.circleSize) : 0,
+    longNotePercent: beatmap.general.mode === 'mania' ? longNotePercentOf(beatmap) : 0,
     mode: beatmap.general.mode,
     cs: beatmap.difficulty.circleSize,
     ar: beatmap.difficulty.approachRate,

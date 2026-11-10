@@ -21,11 +21,14 @@ import { calculateManiaDifficulty } from './mania/calculator.ts'
 import type { RulesetId } from './types.ts'
 import type { Beatmap } from '../beatmap/types.ts'
 import type { ControlPoint } from '../beatmap/controlPoints.ts'
+import type { SelectedModSettings } from '../mods/modSettings.ts'
 
 export interface DifficultyWorkerRequest {
   readonly id: number
   readonly mode: RulesetId
   readonly mods: readonly string[]
+  /** 22i：mod 的设置值（`src/mods/modSettings.ts` 的 `SelectedModSettings`）；缺省全取默认。 */
+  readonly modSettings?: SelectedModSettings
   readonly beatmap: Beatmap
   readonly controlPointSnapshot: readonly ControlPoint[]
 }
@@ -53,16 +56,16 @@ export async function handleDifficultyWorkerRequest(request: DifficultyWorkerReq
     let attributes: unknown
     switch (request.mode) {
       case 'osu':
-        attributes = await calculateOsuDifficulty(beatmap, request.mods, gate)
+        attributes = await calculateOsuDifficulty(beatmap, request.mods, gate, request.modSettings)
         break
       case 'taiko':
-        attributes = await calculateTaikoDifficulty(beatmap, request.mods, gate)
+        attributes = await calculateTaikoDifficulty(beatmap, request.mods, gate, request.modSettings)
         break
       case 'catch':
-        attributes = await calculateCatchDifficulty(beatmap, request.mods, gate)
+        attributes = await calculateCatchDifficulty(beatmap, request.mods, gate, request.modSettings)
         break
       case 'mania':
-        attributes = await calculateManiaDifficulty(beatmap, request.mods, gate)
+        attributes = await calculateManiaDifficulty(beatmap, request.mods, gate, request.modSettings)
         break
     }
 

@@ -142,3 +142,14 @@ test('score multiplier uses the mode calculator and the un-modded difficulty', (
   assert.equal(scoreMultiplierForMods('osu', stats, ['HR']), 1.09)
   assert.equal(scoreMultiplierForMods('osu', stats, []), 1)
 })
+
+// 22i：倍率读选中集合里的设置值。期望值按官方 `OsuScoreMultiplierCalculatorV2.cs` 手算：
+//   DT `(trunc(1.2×10)/10 − 1) × 0.46 + 1 − 0.01`（:134-139，速率不是 1.5 / 1.0 扣 0.01）= 1.082；
+//   HD `1.04 − 0.02`（:143-146，OnlyFadeApproachCircles）= 1.02；EZ `max(0.4, 0.8 − 0.1 × (5 − 2))`（:116）= 0.5。
+test('score multiplier reads the selected mod settings (22i)', () => {
+  const stats = { cs: 4, ar: 9, od: 5, hp: 5 }
+  assert.ok(Math.abs(scoreMultiplierForMods('osu', stats, ['DT'], { DT: { speed_change: 1.2, adjust_pitch: false } }) - 1.082) < 1e-9)
+  assert.ok(Math.abs(scoreMultiplierForMods('osu', stats, ['HD'], { HD: { only_fade_approach_circles: true } }) - 1.02) < 1e-9)
+  assert.ok(Math.abs(scoreMultiplierForMods('osu', stats, ['EZ'], { EZ: { retries: 5 } }) - 0.5) < 1e-9)
+  assert.ok(Math.abs(scoreMultiplierForMods('osu', stats, ['DT'], {}) - 1.23) < 1e-9) // 默认 1.5：(1.5 − 1) × 0.46 + 1
+})

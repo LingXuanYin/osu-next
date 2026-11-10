@@ -129,7 +129,7 @@ test('D412：旧版组件启用时音符被裁到舞台的竖直范围（0 到 7
   assert.ok(hold.tailY < clip.top, `长条尾 y=${hold.tailY} 应在裁切上沿 ${clip.top} 之上`)
 })
 
-test('D412：内置外观（没有旧版组件）不加裁切', async (t) => {
+test('D412：内置外观（没有旧版组件）没有旧版的裁切读数（内置外观自己的 [30, 738] 裁切在 __owManiaArgon 里）', async (t) => {
   const kit = installManiaStubs(t)
   t.after(() => resetSettingsStoreForTest())
   const renderer = await createManiaRenderer(CANVAS_W, CANVAS_H)
@@ -181,18 +181,18 @@ test('D409：旧版小节线到判定线后 150 ms 线性淡出，淡完不再�
   assert.equal(readScroll().barLines.find((b) => b.line === 1), undefined, '过线 150 ms：淡完，不画')
 })
 
-test('D409：内置外观的小节线同样 150 ms 淡出（大节线底色 0.5、小节线 0.22，各自乘淡出）', async (t) => {
+test('D409：内置外观的小节线同样 150 ms 淡出（官方默认小节线：大节线底色 0.5、小节线 0.2，各自乘淡出）', async (t) => {
   const kit = installManiaStubs(t)
   t.after(() => resetSettingsStoreForTest())
   const renderer = await createManiaRenderer(CANVAS_W, CANVAS_H)
   kit.onCleanup(() => renderer.dispose())
   const ruleset = rulesetOf(SCENE)
   renderer.render(ruleset, 1000)
-  // 1000 ms：@2000 的行 1 是小节线（不是每 4 条一次的大节线）：不透明度 0.22。
-  assert.ok(close(readScroll().barLines.find((b) => b.line === 1)!.alpha, 0.22, 1e-9))
-  // 过线 75 ms：0.22 × 0.5；大节线 @0（行 0）在 75 ms：0.5 × 0.5。
+  // 1000 ms：@2000 的行 1 是小节线（不是每 4 条一次的大节线）：不透明度 0.2（D408）。
+  assert.ok(close(readScroll().barLines.find((b) => b.line === 1)!.alpha, 0.2, 1e-9))
+  // 过线 75 ms：0.2 × 0.5；大节线 @0（行 0）在 75 ms：0.5 × 0.5。
   renderer.render(ruleset, 2075)
-  assert.ok(close(readScroll().barLines.find((b) => b.line === 1)!.alpha, 0.11, 1e-9))
+  assert.ok(close(readScroll().barLines.find((b) => b.line === 1)!.alpha, 0.1, 1e-9))
   renderer.render(ruleset, 75)
   assert.ok(close(readScroll().barLines.find((b) => b.line === 0)!.alpha, 0.25, 1e-9))
   renderer.render(ruleset, 2150)

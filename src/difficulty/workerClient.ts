@@ -23,6 +23,7 @@ import type { DifficultyWorkerRequest, DifficultyWorkerResponse } from './worker
 import type { Beatmap } from '../beatmap/types.ts'
 import { ControlPointInfo } from '../beatmap/controlPoints.ts'
 import type { DifficultyAttributes, RulesetId } from './types.ts'
+import type { SelectedModSettings } from '../mods/modSettings.ts'
 
 interface PendingEntry {
   resolve(attributes: DifficultyAttributes): void
@@ -32,6 +33,7 @@ interface PendingEntry {
   readonly beatmap: Beatmap
   readonly mode: RulesetId
   readonly mods: readonly string[]
+  readonly modSettings: SelectedModSettings | undefined
 }
 
 class DifficultyWorkerClient {
@@ -45,8 +47,8 @@ class DifficultyWorkerClient {
   private workerRebuildCount = 0
   private workerPermanentlyDown = false
 
-  calculate(beatmap: Beatmap, mode: RulesetId, mods: readonly string[] = []): Promise<DifficultyAttributes> {
-    return this.dispatch(beatmap, mode, mods)
+  calculate(beatmap: Beatmap, mode: RulesetId, mods: readonly string[] = [], modSettings?: SelectedModSettings): Promise<DifficultyAttributes> {
+    return this.dispatch(beatmap, mode, mods, modSettings)
   }
 
   /** 仅供测试用：`client` 是模块级单例，同一个 `node --test` 进程里多条测试共用同一个实例——
@@ -60,18 +62,18 @@ class DifficultyWorkerClient {
     this.workerPermanentlyDown = false
   }
 
-  private dispatch(beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): Promise<DifficultyAttributes> {
+  private dispatch(beatmap: Beatmap, mode: RulesetId, mods: readonly string[], modSettings: SelectedModSettings | undefined): Promise<DifficultyAttributes> {
     if (typeof Worker === 'undefined' || this.workerPermanentlyDown) {
-      return DifficultyWorkerClient.fallbackCompute(beatmap, mode, mods)
+      return DifficultyWorkerClient.fallbackCompute(beatmap, mode, mods, modSettings)
     }
-    return this.dispatchToWorker(beatmap, mode, mods)
+    return this.dispatchToWorker(beatmap, mode, mods, modSettings)
   }
 
   /** 与"没有 Worker"环境同一条主线程回退路径——`error`/`messageerror` 之后重算在途请求、
    *  以及 `workerPermanentlyDown` 之后的所有后续请求，都经这里，保证得到与走 worker 时相同的
    *  正确结果，而不是把"worker 坏了"泄漏成调用方看到的 reject。 */
-  private static fallbackCompute(beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): Promise<DifficultyAttributes> {
-    return getDifficultyCalculator(mode).calculate(beatmap, mods) as Promise<DifficultyAttributes>
+  private static fallbackCompute(beatmap: Beatmap, mode: RulesetId, mods: readonly string[], modSettings: SelectedModSettings | undefined): Promise<DifficultyAttributes> {
+    return getDifficultyCalculator(mode).calculate(beatmap, mods, modSettings) as Promise<DifficultyAttributes>
   }
 
   /** 34b 第二修复轮：`error`/`messageerror` 共用同一套处理——丢弃坏 worker、把所有在途请求转去
@@ -85,7 +87,7 @@ class DifficultyWorkerClient {
     const entries = [...this.pending.values()]
     this.pending.clear()
     for (const entry of entries) {
-      DifficultyWorkerClient.fallbackCompute(entry.beatmap, entry.mode, entry.mods).then(entry.resolve, entry.reject)
+      DifficultyWorkerClient.fallbackCompute(entry.beatmap, entry.mode, entry.mods, entry.modSettings).then(entry.resolve, entry.reject)
     }
 
     if (this.workerRebuildCount >= 1) this.workerPermanentlyDown = true
@@ -119,13 +121,13 @@ class DifficultyWorkerClient {
     return this.worker as InstanceType<typeof Worker>
   }
 
-  private dispatchToWorker(beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): Promise<DifficultyAttributes> {
+  private dispatchToWorker(beatmap: Beatmap, mode: RulesetId, mods: readonly string[], modSettings: SelectedModSettings | undefined): Promise<DifficultyAttributes> {
     const worker = this.ensureWorker()
     const id = this.nextRequestId++
-    const request = buildWorkerRequest(id, beatmap, mode, mods)
+    const request = buildWorkerRequest(id, beatmap, mode, mods, modSettings)
 
     return new Promise<DifficultyAttributes>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, beatmap, mode, mods })
+      this.pending.set(id, { resolve, reject, beatmap, mode, mods, modSettings })
       worker.postMessage(request)
     })
   }
@@ -151,11 +153,13 @@ class DifficultyWorkerClient {
 // `workerClient.test.mts` 用 Node 内建的 `structuredClone()` 直接跑这份消息体，不需要真的起一个
 // Worker/浏览器，就能在 `npm run check` 这一层挡住"以后又有别的字段无法结构化克隆"的同类回归——
 // 包括把 `controlPoints` 占位改回原始 `beatmap.controlPoints` 这种回退（这条正是修复前的真实故障）。
-export function buildWorkerRequest(id: number, beatmap: Beatmap, mode: RulesetId, mods: readonly string[]): DifficultyWorkerRequest {
+export function buildWorkerRequest(id: number, beatmap: Beatmap, mode: RulesetId, mods: readonly string[], modSettings?: SelectedModSettings): DifficultyWorkerRequest {
   return {
     id,
     mode,
     mods: [...mods],
+    // 22i：逐层展开成原生对象——调用方可能传进 Svelte `$state` 的深代理（`App.svelte` 的 `screen`），Proxy 不能被结构化克隆（同上面 `mods` 的展开）。
+    ...(modSettings === undefined ? {} : { modSettings: Object.fromEntries(Object.entries(modSettings).map(([acronym, values]) => [acronym, { ...values }])) }),
     beatmap: { ...beatmap, controlPoints: new ControlPointInfo() },
     controlPointSnapshot: snapshotControlPoints(beatmap),
   }
@@ -169,8 +173,8 @@ const client = new DifficultyWorkerClient()
  * 34b 第二修复轮：不再做结果缓存/去重（理由见文件头），每次调用都会发起一次真实计算——
  * 调用方若需要避免重复调用，自己按需保存返回的 Promise。
  */
-export function calculateDifficulty(beatmap: Beatmap, mode: RulesetId, mods: readonly string[] = []): Promise<DifficultyAttributes> {
-  return client.calculate(beatmap, mode, mods)
+export function calculateDifficulty(beatmap: Beatmap, mode: RulesetId, mods: readonly string[] = [], modSettings?: SelectedModSettings): Promise<DifficultyAttributes> {
+  return client.calculate(beatmap, mode, mods, modSettings)
 }
 
 /** 仅供测试用——见 `DifficultyWorkerClient.resetForTest` 头注释。 */

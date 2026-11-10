@@ -50,6 +50,7 @@ import { applyManiaConversionMods, toPlayableHitObjects } from './holdConversion
 import { odToManiaHitWindows, resultForMania, canBeHitMania, type ManiaHitWindowsMs } from './hitWindows.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
+import { modsWithSettings } from '../../mods/modSettings.ts'
 import { ManiaScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ManiaHealthProcessor, type LegacyDrainObject } from '../../scoring/healthProcessor.ts'
 import { PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
@@ -228,7 +229,7 @@ export class ManiaRuleset implements ModeRuleset {
     // 让真实时间里的判定窗不随速率变。两个乘数对 tap、头、尾同样生效（官方对三者各设一遍）。
     const overallDifficulty = beatmap.difficulty.overallDifficulty
     const difficultyMultiplier = maniaHitWindowDifficultyMultiplierForMods(mods)
-    const speedMultiplier = maniaHitWindowSpeedMultiplierForMods(mods)
+    const speedMultiplier = maniaHitWindowSpeedMultiplierForMods(mods, options?.modSettings)
     this.windows = odToManiaHitWindows(overallDifficulty, difficultyMultiplier, speedMultiplier)
     this.tailWindows = odToManiaHitWindows(overallDifficulty, difficultyMultiplier, speedMultiplier)
 
@@ -292,7 +293,7 @@ export class ManiaRuleset implements ModeRuleset {
           drainRate: rawDifficulty.hpDrainRate,
         },
       })
-      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(mods.map((acronym) => ({ acronym }))))
+      this.scoreProcessor.setScoreMultiplier(calculator.calculateFor(modsWithSettings('mania', mods, options?.modSettings)))
     }
 
     // drainStartTime = 第一个物件的开始时间，对照官方 Player.cs（与 OsuRuleset 同一条注释）。
@@ -307,7 +308,7 @@ export class ManiaRuleset implements ModeRuleset {
       topLevelObjects: this.buildLegacyDrainObjects(objects),
     })
     // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
-    attachFailMods(this.healthProcessor, options?.mods ?? [], 'mania', { replayFailVeto: options?.failVeto })
+    attachFailMods(this.healthProcessor, options?.mods ?? [], 'mania', { replayFailVeto: options?.failVeto, modSettings: options?.modSettings })
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
 
     // Adaptive Speed：tap/长条头/长条尾都参与（见 `adaptivePrecedingEndTimes` 字段注释）。

@@ -75,13 +75,13 @@ test.describe('38b 到期律（官方 NotificationOverlayToastTray.cs:114-133）
     test.setTimeout(90_000)
     const errors = collectPageErrors(page)
     await openClean(page)
-    await importSkinCard(page, '38b-plain.osk')
-    const t0 = await cardAddedAt(page, '38b-plain.osk')
-    const card = page.getByTestId('notification-item').filter({ hasText: '38b-plain.osk' })
+    await importSkinCard(page, '38b-plain')
+    const t0 = await cardAddedAt(page, '38b-plain')
+    const card = page.getByTestId('notification-item').filter({ hasText: '38b-plain' })
 
     await waitUntilRel(page, t0, TOAST_PERIOD_MS - 1500)
     await expect(card, '第一个检查点（12 秒）之前卡片还在').toHaveCount(1)
-    await expectRemovalAt(page, '38b-plain.osk', t0, '不悬停')
+    await expectRemovalAt(page, '38b-plain', t0, '不悬停')
     expect(errors).toEqual([])
   })
 
@@ -89,8 +89,8 @@ test.describe('38b 到期律（官方 NotificationOverlayToastTray.cs:114-133）
     test.setTimeout(90_000)
     const errors = collectPageErrors(page)
     await openClean(page)
-    await importSkinCard(page, '38b-swipe.osk')
-    const t0 = await cardAddedAt(page, '38b-swipe.osk')
+    await importSkinCard(page, '38b-swipe')
+    const t0 = await cardAddedAt(page, '38b-swipe')
 
     for (const [enterAt, leaveAt] of [
       [2000, 4000],
@@ -98,14 +98,14 @@ test.describe('38b 到期律（官方 NotificationOverlayToastTray.cs:114-133）
       [8000, 10_000],
     ]) {
       await waitUntilRel(page, t0, enterAt)
-      await movePointerOver(page, '38b-swipe.osk')
+      await movePointerOver(page, '38b-swipe')
       await waitUntilRel(page, t0, leaveAt)
       await movePointerAway(page)
     }
     const log = await readToastLog(page)
-    expect(hoverIntervals(log, '38b-swipe.osk').length, '前提：三次划过都被页面录到了 enter / leave').toBe(3)
+    expect(hoverIntervals(log, '38b-swipe').length, '前提：三次划过都被页面录到了 enter / leave').toBe(3)
 
-    await expectRemovalAt(page, '38b-swipe.osk', t0, '三次划过')
+    await expectRemovalAt(page, '38b-swipe', t0, '三次划过')
     expect(errors).toEqual([])
   })
 
@@ -113,12 +113,12 @@ test.describe('38b 到期律（官方 NotificationOverlayToastTray.cs:114-133）
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     await openClean(page)
-    await importSkinCard(page, '38b-hold.osk')
-    const t0 = await cardAddedAt(page, '38b-hold.osk')
-    const cards = page.getByTestId('notification-item').filter({ hasText: '38b-hold.osk' })
+    await importSkinCard(page, '38b-hold')
+    const t0 = await cardAddedAt(page, '38b-hold')
+    const cards = page.getByTestId('notification-item').filter({ hasText: '38b-hold' })
 
     await waitUntilRel(page, t0, 10_000)
-    await movePointerOver(page, '38b-hold.osk')
+    await movePointerOver(page, '38b-hold')
     await waitUntilRel(page, t0, 13_500)
     await expect(cards, '12 秒检查点那一刻在悬停：不消失').toHaveCount(1)
     await waitUntilRel(page, t0, 19_000)
@@ -126,7 +126,7 @@ test.describe('38b 到期律（官方 NotificationOverlayToastTray.cs:114-133）
     await waitUntilRel(page, t0, 23_000)
     await expect(cards, '离开（19 秒）不触发消失，也不重排：下一个检查点是 24 秒').toHaveCount(1)
 
-    await expectRemovalAt(page, '38b-hold.osk', t0, '检查点悬停')
+    await expectRemovalAt(page, '38b-hold', t0, '检查点悬停')
     expect(errors).toEqual([])
   })
 
@@ -134,12 +134,12 @@ test.describe('38b 到期律（官方 NotificationOverlayToastTray.cs:114-133）
     test.setTimeout(90_000)
     const errors = collectPageErrors(page)
     await openClean(page)
-    await importSkinCard(page, '38b-unmount.osk')
-    const t0 = await cardAddedAt(page, '38b-unmount.osk')
+    await importSkinCard(page, '38b-unmount')
+    const t0 = await cardAddedAt(page, '38b-unmount')
     const toggle = page.getByTestId('toolbar-notifications')
 
     await waitUntilRel(page, t0, 1500)
-    await movePointerOver(page, '38b-unmount.osk')
+    await movePointerOver(page, '38b-unmount')
     await waitUntilRel(page, t0, 4000)
     // 指针不动，用键盘收起托盘：卡片在指针之下被拆掉，浏览器不会补发 pointerleave。
     await toggle.focus()
@@ -149,9 +149,9 @@ test.describe('38b 到期律（官方 NotificationOverlayToastTray.cs:114-133）
     await waitUntilRel(page, t0, 6000)
     await toggle.focus()
     await page.keyboard.press('Enter')
-    await expect(page.getByTestId('notification-item').filter({ hasText: '38b-unmount.osk' }), '展开后卡片回来了（计时器没停）').toHaveCount(1)
+    await expect(page.getByTestId('notification-item').filter({ hasText: '38b-unmount' }), '展开后卡片回来了（计时器没停）').toHaveCount(1)
 
-    await expectRemovalAt(page, '38b-unmount.osk', t0, '拆卡片时悬停中')
+    await expectRemovalAt(page, '38b-unmount', t0, '拆卡片时悬停中')
     expect(errors).toEqual([])
   })
 })
@@ -161,9 +161,9 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
     test.setTimeout(60_000)
     const errors = collectPageErrors(page)
     await openClean(page)
-    await importSkinCard(page, '38b-click.osk')
-    const t0 = await cardAddedAt(page, '38b-click.osk')
-    const card = page.getByTestId('notification-item').filter({ hasText: '38b-click.osk' })
+    await importSkinCard(page, '38b-click')
+    const t0 = await cardAddedAt(page, '38b-click')
+    const card = page.getByTestId('notification-item').filter({ hasText: '38b-click' })
 
     const body = await cardBodyPoint(card)
     const dismissBox = (await card.getByTestId('notification-dismiss').boundingBox())!
@@ -172,7 +172,7 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
 
     await page.mouse.click(body.x, body.y)
     await expect(card).toHaveCount(0, { timeout: 2000 })
-    const removed = await cardRemovedAt(page, '38b-click.osk', 3000)
+    const removed = await cardRemovedAt(page, '38b-click', 3000)
     expect(removed - t0, '关闭发生在 12 秒检查点之前很久').toBeLessThan(TOAST_PERIOD_MS / 2)
     expect(errors).toEqual([])
   })
@@ -181,11 +181,11 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
     test.setTimeout(60_000)
     const errors = collectPageErrors(page)
     await openClean(page)
-    await importSkinCards(page, ['38b-x-a.osk', '38b-x-b.osk'])
+    await importSkinCards(page, ['38b-x-a', '38b-x-b'])
     await expect(page.getByTestId('notification-item')).toHaveCount(2)
-    await page.getByTestId('notification-item').filter({ hasText: '38b-x-a.osk' }).getByTestId('notification-dismiss').click()
+    await page.getByTestId('notification-item').filter({ hasText: '38b-x-a' }).getByTestId('notification-dismiss').click()
     await expect(page.getByTestId('notification-item')).toHaveCount(1)
-    await expect(page.getByTestId('notification-item').first()).toContainText('38b-x-b.osk')
+    await expect(page.getByTestId('notification-item').first()).toContainText('38b-x-b')
     expect(errors).toEqual([])
   })
 
@@ -193,18 +193,18 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
     test.setTimeout(60_000)
     const errors = collectPageErrors(page)
     await openClean(page)
-    await importSkinCards(page, ['38b-key-a.osk', '38b-key-b.osk'])
+    await importSkinCards(page, ['38b-key-a', '38b-key-b'])
     const cards = page.getByTestId('notification-item')
     await expect(cards).toHaveCount(2)
 
-    const a = cards.filter({ hasText: '38b-key-a.osk' })
+    const a = cards.filter({ hasText: '38b-key-a' })
     await a.focus()
     await expect(a).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(a, 'Enter 关掉聚焦的这一张').toHaveCount(0)
     await expect(cards).toHaveCount(1)
 
-    const b = cards.filter({ hasText: '38b-key-b.osk' })
+    const b = cards.filter({ hasText: '38b-key-b' })
     await b.focus()
     await page.keyboard.press('Space')
     await expect(b, 'Space 关掉聚焦的这一张').toHaveCount(0)
@@ -215,9 +215,9 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
     test.setTimeout(60_000)
     const errors = collectPageErrors(page)
     await openClean(page)
-    await importSkinCards(page, ['38b-right.osk', '38b-middle.osk'])
-    const right = page.getByTestId('notification-item').filter({ hasText: '38b-right.osk' })
-    const middle = page.getByTestId('notification-item').filter({ hasText: '38b-middle.osk' })
+    await importSkinCards(page, ['38b-right', '38b-middle'])
+    const right = page.getByTestId('notification-item').filter({ hasText: '38b-right' })
+    const middle = page.getByTestId('notification-item').filter({ hasText: '38b-middle' })
 
     const pr = await cardBodyPoint(right)
     await page.mouse.click(pr.x, pr.y, { button: 'right' })
