@@ -6,7 +6,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { screenUnits, screenUnitCssVars } from './screenUnits.ts'
+import { installScreenUnitWriter, screenUnits, screenUnitCssVars } from './screenUnits.ts'
 import { officialChain } from '../screens/songSelectLayout.ts'
 
 const TOL = 1e-9
@@ -81,4 +81,34 @@ test('screenUnitCssVars：键是 --s1、--u，值是 <数>px，与 screenUnits �
     assert.equal(parseFloat(c['--s1']), s1)
     assert.equal(parseFloat(c['--u']), u)
   }
+})
+
+// 段 B：全局写入方。接缝是它对外的两件事：装上时把两个单位写到给定的样式上；视口 resize 之后按新尺寸重写。
+// 期望值是手算的字面量（1280×720：s1 = 720/768，u = (720 − 40·0.9375)/768；1920×1080 同上），不经 `screenUnits` 再算一遍。
+test('installScreenUnitWriter：装上即写 --s1 / --u；resize 之后按新视口重写', () => {
+  const resizeListeners: Array<() => void> = []
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    addEventListener(type: 'resize', listener: () => void): void {
+      if (type === 'resize') resizeListeners.push(listener)
+    },
+  }
+  const written = new Map<string, string>()
+  installScreenUnitWriter(win, { setProperty: (name: string, value: string) => void written.set(name, value) })
+
+  assert.equal(written.get('--s1'), '0.9375px')
+  assert.equal(written.get('--u'), `${682.5 / 768}px`)
+
+  win.innerWidth = 1920
+  win.innerHeight = 1080
+  for (const listener of resizeListeners) listener()
+  assert.equal(written.get('--s1'), '1.40625px')
+  assert.equal(written.get('--u'), '1.3330078125px')
+
+  win.innerWidth = 900 // 宽度受限：u = s1 = 900/1024
+  win.innerHeight = 1000
+  for (const listener of resizeListeners) listener()
+  assert.equal(written.get('--s1'), '0.87890625px')
+  assert.equal(written.get('--u'), '0.87890625px')
 })

@@ -18,7 +18,7 @@
   //   这样在带子外松开也能让模型收到 `pointerUp`（官方 `MouseUp` 发给按下队列，不看当前位置）。只转发主键（button 0）；侧键走全局快捷键（宿主）。
   // · 键盘：宿主的全局键盘入口命中 `skipCutscene` 之后调 `requestSkip()`，与点击同一条模型路径（闪白、缩放 1.2；裁定 B）。
   //
-  // ── 版式（官方 `:74-102, 314-393`，1:1 像素，尺寸走 `--skip-u`）──────────────────────────────
+  // ── 版式（官方 `:74-102, 314-393`，尺寸走 `--skip-u` = 全局 `--s1`，见样式里的注释）──────────────────────────────
   // 带子：宽 = 视口，高 100，中心 y = 70%。背景黑，alpha 0.2 ↔ 0.4。方块 60×60（`Height = 0.6`）、圆角 15，居中；方块里：底色 Orange3 ↔ 悬停色 ↔ 白（线性 RGB 混合，
   // 见模型头注释的还原公式，用 CSS `color-mix(in srgb-linear, …)` 表达）、三个 chevron（15×15，中心 y = 24，间距 0 ↔ 5）、「SKIP」（12 px Bold，中心 y = 42）。
   // 剩余时间条：高 5 的圆角条，贴带子底边、水平居中，宽 = `barWidth` × 带子宽（不是方块的一部分），颜色 Orange3，不随悬停变色。
@@ -204,7 +204,9 @@
 
 <style>
   .skip-overlay {
-    --skip-u: 1px; /* 官方按屏幕像素 1:1（参照 1366×768），本仓游玩 HUD 同样是裸 px；将来要缩放只改这一处 */
+    /* 一个官方单位的像素（46c）：`SkipOverlay` 在游玩屏的屏幕层里（`Player` 的子节点，`SkipOverlay.cs:77-78` 相对尺寸），
+       游玩期间工具栏隐藏（`Player.cs:71` `HideOverlaysOnEnter`），屏幕层扣掉的工具栏偏移为 0（`OsuGame.cs:183`、`:1722`），单位等于外层 s1。 */
+    --skip-u: var(--s1);
     --skip-orange: #cca633; /* 官方 `OsuColour.Orange3`（`OsuColour.cs:442`），值写在 osu.Game 的 C# 源码里，可抄 */
     --skip-orange-hover: #f5c73d; /* `Orange3.Lighten(0.2)`：RGB 各乘 1.2 并在 1 处截断（`Color4Extensions.cs:121-131`） */
     position: absolute;

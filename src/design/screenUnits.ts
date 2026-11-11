@@ -31,3 +31,23 @@ export function screenUnitCssVars(viewportW: number, viewportH: number): { '--s1
   const { s1, u } = screenUnits(viewportW, viewportH)
   return { '--s1': `${s1}px`, '--u': `${u}px` }
 }
+
+/**
+ * 全局写入方（46c 段 B，`main.ts` 在挂载之前装一次）：装上时把 `--s1`、`--u` 写到 `style`（`document.documentElement.style`）上，
+ * 之后每次窗口 `resize` 按新的内宽 / 内高重写。输入与选歌页的 `songSelectMetrics` 相同（`innerWidth` / `innerHeight`），所以同一视口下
+ * `--u` 与选歌页的 `--ss-u` 逐位相同。
+ *
+ * `--u` 是工具栏显示时的屏幕层单位；工具栏隐藏的屏（游玩期间的暂停层、失败层、跳过按钮，经重开回到的过渡屏）用 `--s1`，
+ * 因为官方屏幕层扣掉的 `toolbarOffset` 跟着工具栏的实际位置走（`OsuGame.cs:183`、`:1722`），隐藏时为 0，屏幕层单位等于外层单位。
+ * resize 不做节流：只写两个自定义属性，样式重算本来就合并到下一帧。
+ */
+export function installScreenUnitWriter(
+  win: { readonly innerWidth: number; readonly innerHeight: number; addEventListener(type: 'resize', listener: () => void): void },
+  style: { setProperty(name: string, value: string): void },
+): void {
+  const write = (): void => {
+    for (const [name, value] of Object.entries(screenUnitCssVars(win.innerWidth, win.innerHeight))) style.setProperty(name, value)
+  }
+  write()
+  win.addEventListener('resize', write)
+}
