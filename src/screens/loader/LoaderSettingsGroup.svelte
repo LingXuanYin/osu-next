@@ -10,6 +10,8 @@
   // `.loader-settings-group` 的 `:hover`（悬停闸与预览）。图标是自绘的三条杠（官方用 FontAwesome 的字形，资源名不抄）。
   import type { Snippet } from 'svelte'
   import { groupTargets } from './loaderSettingsRules.ts'
+  import { t } from '../../i18n/index.ts'
+  import { LoaderStrings } from '../../i18n/strings/loader.ts'
 
   interface Props {
     id: string
@@ -59,7 +61,7 @@
       class="lsg-toggle"
       style:opacity={targets.buttonAlpha}
       aria-expanded={expanded}
-      aria-label={`${expanded ? '折叠' : '展开'}${title}`}
+      aria-label={t(expanded ? LoaderStrings.groupCollapse : LoaderStrings.groupExpand, { title })}
       data-testid={`${scope}-settings-toggle-${id}`}
       onclick={() => (expanded = !expanded)}
     >

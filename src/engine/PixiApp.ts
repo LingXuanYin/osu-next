@@ -8,6 +8,8 @@
 // 表征像时序坏了、其实是渲染坏了。
 
 import { Application, RendererType } from 'pixi.js'
+import { t } from '../i18n/index.ts'
+import { ModesStrings } from '../i18n/strings/modes.ts'
 
 export interface PixiAppHandle {
   readonly app: Application
@@ -39,7 +41,8 @@ export interface CreatePixiAppOptions {
 /** 本项目的滤镜（`OfficialBlurFilter`）只有 WebGL 实现；其它后端拿不到模糊，所以不静默接受。 */
 export class WebGLUnavailableError extends Error {
   constructor(actual: number) {
-    super(`游玩画面需要 WebGL 渲染器，但 Pixi 初始化后得到的渲染器类型是 ${actual}（RendererType: WEBGL=${RendererType.WEBGL}, WEBGPU=${RendererType.WEBGPU}, CANVAS=${RendererType.CANVAS}）`)
+    // 这条消息经游玩屏的错误条到达界面（`Gameplay.svelte` 的 `gameplay-error`），所以走文案表。
+    super(t(ModesStrings.webglUnavailable, { actual, webgl: RendererType.WEBGL, webgpu: RendererType.WEBGPU, canvas: RendererType.CANVAS }))
     this.name = 'WebGLUnavailableError'
   }
 }

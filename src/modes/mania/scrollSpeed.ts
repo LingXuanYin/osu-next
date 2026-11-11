@@ -18,6 +18,9 @@
 //   - 热键：同文件 :139 `AdjustScrollSpeed(int amount) => configScrollSpeed.Value += amount`，步长 ±1。
 //     写回的是设置值，经 setter 走夹取与落值。
 
+import { t } from '../../i18n/index.ts'
+import { ModesStrings } from '../../i18n/strings/modes.ts'
+
 /** 官方 `DrawableManiaRuleset.MAX_TIME_RANGE`（DrawableManiaRuleset.cs:43）。 */
 export const MAX_TIME_RANGE_MS = 11485
 
@@ -102,5 +105,5 @@ export function adjustScrollSpeed(current: number, amount: number): number {
  * （英文 "{0}ms (speed {1:N1})"，`ManiaSettingsSubsection.cs:44`、`ManiaRulesetConfigManager.cs:50`）。毫秒是 `(int)` 截断。
  */
 export function scrollSpeedLabel(speed: number): string {
-  return `${Math.trunc(targetTimeRangeMs(speed))}ms（速度 ${speed.toFixed(1)}）`
+  return t(ModesStrings.scrollSpeedLabel, { ms: Math.trunc(targetTimeRangeMs(speed)), speed: speed.toFixed(1) })
 }
