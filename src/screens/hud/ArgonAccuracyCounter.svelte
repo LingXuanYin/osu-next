@@ -56,10 +56,12 @@
     white-space: nowrap;
   }
 
+  /* 三段数字行的外壳；同 `ArgonCounterText` 的 `.numbers`：官方数字行没有阴影（`ArgonCounterTextComponent.cs:147`），显式盖过全站默认阴影。 */
   .flow {
     position: relative;
     display: inline-flex;
     align-items: flex-start;
+    text-shadow: none;
   }
 
   .sr {

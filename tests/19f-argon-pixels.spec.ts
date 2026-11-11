@@ -20,7 +20,7 @@
 //   * 香蕉光晕帧的选法（19h-a 重选，离线用 oracle 算过；原值 → 新值 + 理由见 `measureFlare` 上方的「帧 A / 帧 B」注释）：
 //     光晕窗口的基准从 `min(S, 600)` 改成存活起点（L = T + 100·T/440），窗口在屏上的位置变成与 AR 无关的 playfield Y ∈ [−38, 232]；
 //     窗口值 = 1 只在 Y ≤ −38（画布顶边之外）成立，所以不再有「窗口 = 1 且避开 HUD」的帧；帧 A 取窗口起点之后 16 ms（窗口 ≈ 0.80，Y ≈ −26），
-//     帧 B 取 47.5 ms（窗口 ≈ 0.50，Y ≈ −3），采样行另外排除 HUD 的矩形（页面里读真实矩形）。
+//     帧 B 取 47.5 ms（窗口 ≈ 0.50，Y ≈ −3），HUD 在读像素前整块不画（07b 起用 `hideHudForPixels`；此前是读 HUD 的真实矩形、把落在里面的采样行排除）。
 
 import { test, expect } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
@@ -29,6 +29,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { ALLKINDS, LOOK, buildFixtureCatch19fAllKindsOsz, buildFixtureCatch19fLookOsz } from './helpers/catch19f-fixtures'
 import { clipAround, getStageBox, importOszAndStart, pauseOnce, readJudged, readObjects, saveJson, seekPaused, shoot, showOnlyLayers, type CatchObjectsSnapshot, type Image, type StageBox } from './helpers/catch19f-page'
+import { hideHudForPixels } from './helpers/pauseMenu'
 import { bananaFlareWindow, blobCoverage, blobLayersOf, csScale, FIXTURE_AR9, lifetimeStart, linearFit, pickPlateauSamples, predictBlobDelta, rgb, scaleFactor, type BlobLayerState } from './helpers/catch19f-argon'
 
 test.use({ deviceScaleFactor: 2 })
@@ -175,6 +176,7 @@ test('果实像素：四个台阶的淡出校准（斜率 ≈ 1）+ 四枚不同
   await gotoSongSelect(page)
   await importOszAndStart(page, buildFixtureCatch19fLookOsz(-19728), 'fixture-catch19f-look')
   await pauseOnce(page)
+  await hideHudForPixels(page) // 07b：官方 HUD 盖在玩法区之上，量像素时不画它（取代原先按 `hud-*` 矩形排除采样行的做法）
   const stage = await getStageBox(page)
   const results: FruitMeasure[] = []
 
@@ -256,21 +258,8 @@ interface FlareMeasure {
   consistent: boolean
 }
 
-/** `preferValid`：选候选时优先有效采样行 ≥ 6 的（19h-a：HUD 排除后留一点余量）；断言仍只要求 `minValid`。 */
+/** `preferValid`：选候选时优先有效采样行 ≥ 6 的（19h-a：当时 HUD 排除后留一点余量；07b 起 HUD 不画，不再排除）；断言仍只要求 `minValid`。 */
 const FLARE_TOL = { residual: 8, minValid: 4, preferValid: 6, discrimination: 8 } as const
-
-/** 19h-a：HUD 的页面坐标矩形（页面 CSS px）。暂停态的 HUD 在背景帧与前景帧之间不变、差分基本抵消，但血量条的宽度过渡与文字抗锯齿边缘会减淡差分
- *  （19f 第一版就在血条行上被污染过）。`[data-testid^="hud-"]` 只取子元素：外层 `[data-testid="hud"]` `inset:0` 覆盖整个舞台，不能当排除区。 */
-async function readHudRects(page: Parameters<typeof readObjects>[0]): Promise<{ x0: number; y0: number; x1: number; y1: number; id: string }[]> {
-  return page.evaluate(() =>
-    [...document.querySelectorAll('[data-testid^="hud-"]')].map((el) => {
-      const r = (el as HTMLElement).getBoundingClientRect()
-      return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom, id: el.getAttribute('data-testid') ?? '' }
-    }),
-  )
-}
-/** HUD 矩形外扩（CSS px）。 */
-const HUD_MARGIN = 6
 
 async function measureFlare(page: Parameters<typeof readObjects>[0], testInfo: Parameters<typeof shoot>[1], stage: StageBox, tag: string, T: number): Promise<FlareMeasure> {
   const snap = (await readObjects(page))!
@@ -279,7 +268,6 @@ async function measureFlare(page: Parameters<typeof readObjects>[0], testInfo: P
   const cx = stage.left + b.canvasX
   const cy = stage.top + b.canvasY
   const win = bananaFlareWindow(T, snap.trackTimeMs, FIXTURE_AR9.L)
-  const hud = await readHudRects(page)
   // 香蕉的中心不在舞台里（还没进场 / 已出场）：截图区域会是空的，直接记 0 个有效点（候选筛选时会被跳过）。
   const inStage = cy > stage.top + 24 && cy < stage.top + stage.height - 24 && cx > stage.left + 24 && cx < stage.left + stage.width - 24
   if (!inStage) return { tag, T, trackMs: snap.trackTimeMs, window: win, scalerScale: b.scalerScale, sx: 0, valid: 0, excluded: ['out-of-stage'], maxResidual: 0, wrongScaleOver: 0, rows: [], consistent: true }
@@ -319,16 +307,6 @@ async function measureFlare(page: Parameters<typeof readObjects>[0], testInfo: P
         }
         if (o.kind === 'banana' && Math.abs(yCss - oy) < 12 && Math.abs(s.xCss - ox) < 215 * os * 1.6) {
           why.push(`${s.side}${s.xLocal}:flare(${o.timeMs})`)
-          return false
-        }
-      }
-    }
-    // 19h-a：落在 HUD 矩形（外扩 HUD_MARGIN）里的采样行不要
-    for (const h of hud) {
-      for (const jj of [s.j, s.jUp, s.jDn]) {
-        const yCss = clip.y + (jj + 0.5) / DPR
-        if (s.xCss >= h.x0 - HUD_MARGIN && s.xCss <= h.x1 + HUD_MARGIN && yCss >= h.y0 - HUD_MARGIN && yCss <= h.y1 + HUD_MARGIN) {
-          why.push(`${s.side}${s.xLocal}:${h.id}`)
           return false
         }
       }
@@ -373,9 +351,10 @@ test('香蕉光晕线：在屏幕上水平（光晕组反向旋转）、长度�
   await gotoSongSelect(page)
   await importOszAndStart(page, buildFixtureCatch19fAllKindsOsz(-19729, FLARE_CS), 'fixture-catch19f-allkinds')
   await pauseOnce(page)
+  await hideHudForPixels(page) // 07b：官方 HUD 盖在玩法区之上，量像素时不画它（取代原先按 `hud-*` 矩形排除采样行的做法）
   // 19h-a 第二段：导入完成的通知条（`notification-tray`，页面右上、不会自己消失）是 DOM 元素，截图里有、画布读回里没有。
   //   新的帧 A / B 的光晕线落在页面顶部（y ≈ 33 / 67），右侧采样行会被它盖住：第二段首跑（`regress-final.log.txt`）帧 A 右侧四行实测 0（预测 27.8–75.6）、
-  //   帧 B 右侧三行偏低（34.3 对 47.3），两帧「截图与页内读回一致」都是 false。HUD 矩形排除不含它（它不是 `hud-*`）。
+  //   帧 B 右侧三行偏低（34.3 对 47.3），两帧「截图与页内读回一致」都是 false。HUD 不画（`hideHudForPixels`）也不含它（它不是 HUD）。
   //   这里只隐藏通知条（visibility，不改布局、不改应用状态），不碰画布。
   await page.addStyleTag({ content: '[data-testid="notification-tray"] { visibility: hidden !important; }' })
   const stage = await getStageBox(page)
@@ -389,7 +368,7 @@ test('香蕉光晕线：在屏幕上水平（光晕组反向旋转）、长度�
   //   新值：帧 A = 窗口起点之后 A_AFTER_START_MS = 16 ms（窗口 = (1 − 16/368.18)^5 ≈ 0.802，Y ≈ −26.3，页面 y ≈ 32.6，满足 measureFlare 的 inStage：中心离舞台顶 > 24，余量 8.6 px；
   //   取 12 ms 时余量只有 4 px，所以取 16）；
   //   帧 B = 47.5 ms（窗口 ≈ 0.501，Y ≈ −3.2，页面 y ≈ 67.3，落在 (0.25, 0.8) 内）。两帧的窗口值相差 ≈ 0.30（0.802 对 0.501），亮度预测比 ≈ 0.62，明显不同。
-  //   HUD：这两个 y 都在 HUD 的血条 / 分数 / 准确率行里，所以 measureFlare 另外排除落在 HUD 矩形里的采样行，候选里优先有效行 ≥ 6 的。
+  //   HUD：这两个 y 都在 HUD 的血条 / 分数 / 准确率行里，所以当时 measureFlare 另外排除落在 HUD 矩形里的采样行（07b 起改为读像素前不画 HUD），候选里优先有效行 ≥ 6 的。
   //   离线核过（`.scratch/rebuild/lane-reports-2026-10-01/19h-evidence/19h-a/flare-frames-sim.script.txt`，输出在同目录 `flare-frames-sim-*.log.txt`；stage 按 1280×720，
   //   复刻 measureFlare 的排除逻辑；同一份模拟器对旧帧的复算 = 旧 evidence 里的有效行数：帧 A 7、帧 B 8，且排除原因都吻合）：候选 S = 6200 / 6575 / 6650 / 6800 的有效行数
   //   5 / 8 / 4 / 4；选 S = 6575，帧 B 有效 6。stage 的真实尺寸与 HUD 的真实矩形没有在浏览器里量过——第二段首次运行要核对。
