@@ -3,6 +3,7 @@
 // 读数钩子：`window.__owManiaScroll()`（渲染器里的只读钩子，字段见 `ManiaScrollReading`）。
 // 设置一律走设置页（真实入口）：选歌页工具栏「设置」→ 「规则集 → osu!mania」小节的三个控件。
 
+import { selectOption } from './dropdown'
 import { expect, type Page } from '@playwright/test'
 import type { ManiaScrollReading } from '../../src/modes/mania/ManiaPlayfieldRenderer.ts'
 import { disableBreakLighten } from './catch19f-page'
@@ -47,7 +48,7 @@ export async function setScrollSpeed(page: Page, speed: number): Promise<void> {
 }
 
 export async function setScrollDirection(page: Page, direction: 'down' | 'up'): Promise<void> {
-  await page.getByTestId('settings-mania-scroll-direction').selectOption(direction)
+  await selectOption(page.getByTestId('settings-mania-scroll-direction'), direction)
 }
 
 export async function setTimingColouring(page: Page, on: boolean): Promise<void> {

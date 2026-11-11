@@ -19,6 +19,7 @@
 // 不在本文件里写任何设置键的名字：`schema.ts` 是全仓唯一允许出现设置键字符串的地方，
 // `noBareStringKeys.test.mts` 会机械核对。落盘检查因此只看 `kv` 仓里的值，递归收集其中出现过的物理键。
 
+import { selectOption } from './helpers/dropdown'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
@@ -99,9 +100,9 @@ test('全局快捷键：连续改两个键，两次都落盘，刷新后都在�
   await openKeybinds(page, 'global')
 
   const category = page.getByTestId('keybinds-global-category-select')
-  await category.selectOption('general')
+  await selectOption(category, 'general')
   await rebindSlot(page, 'selectNext', 'F8', 'F8')
-  await category.selectOption('songSelect')
+  await selectOption(category, 'songSelect')
   await rebindSlot(page, 'toggleModSelection', 'F9', 'F9')
 
   expect
@@ -110,9 +111,9 @@ test('全局快捷键：连续改两个键，两次都落盘，刷新后都在�
 
   await reloadToSongSelect(page)
   await openKeybinds(page, 'global')
-  await category.selectOption('general')
+  await selectOption(category, 'general')
   await expect.soft(slotLocator(page, 'selectNext')).toHaveText('F8')
-  await category.selectOption('songSelect')
+  await selectOption(category, 'songSelect')
   await expect.soft(slotLocator(page, 'toggleModSelection')).toHaveText('F9')
 
   expect(errors, '全程不应有页面错误（DataCloneError 会以 pageerror 出现）').toEqual([])

@@ -1,6 +1,7 @@
 // 32b 号票：设置真正作用到游戏——票面四条验收条件的端到端最小集，每条从真实入口出发。
 // 夹具策略与 24b 号票同一套（自绘 osz，见 `buildOsz`/`buildOsu`）。
 
+import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
@@ -215,7 +216,7 @@ test('HUD 可见性：设为 never 后游玩 HUD 不可见；设回 always 后�
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   await openSettings(page)
-  await page.getByTestId('settings-hud-visibility-mode').selectOption('never')
+  await selectOption(page.getByTestId('settings-hud-visibility-mode'), 'never')
   await closeSettings(page)
 
   const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 800 }]
@@ -624,7 +625,7 @@ test('分数读数：break 区间内弹出通知时，分数仍可读（不被�
 test('设置变更提示：hudVisibilityMode 的 toast 文案是本地化中文，不是原始枚举值', async ({ page }) => {
   await gotoSongSelect(page)
   await openSettings(page)
-  await page.getByTestId('settings-hud-visibility-mode').selectOption('hideDuringGameplay')
+  await selectOption(page.getByTestId('settings-hud-visibility-mode'), 'hideDuringGameplay')
   // 38f 改：同上，读屏幕提示条 `osd-toast`（原来读通知托盘第一条）。
   const toast = page.getByTestId('osd-toast')
   await expect(toast).toBeVisible({ timeout: 5000 })
@@ -644,7 +645,7 @@ test('HUD 可见性：hideDuringGameplay 在判定中隐藏、break 中重新出
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   await openSettings(page)
-  await page.getByTestId('settings-hud-visibility-mode').selectOption('hideDuringGameplay')
+  await selectOption(page.getByTestId('settings-hud-visibility-mode'), 'hideDuringGameplay')
   await closeSettings(page)
 
   // break: [1000, 3000)（duration 2000 >= 650，HasEffect，有效窗口 [1000, 2675)）——与 P1 用例同套。

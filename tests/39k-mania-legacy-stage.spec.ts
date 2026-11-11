@@ -11,6 +11,7 @@
 //
 // 按键驱动的列光与键位区按下态走 25e 的入口（`Gameplay.svelte` 把 ruleset 的输入通知转给渲染器的 `onRulesetInput`），用真实键盘按 d。
 
+import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -74,7 +75,7 @@ async function startWithSkin(page: Page, osk: Buffer | null, osz: Buffer, direct
   await gotoSongSelect(page)
   await openSettings(page)
   if (osk) await importOsk(page, osk)
-  if (direction === 'up') await page.getByTestId('settings-mania-scroll-direction').selectOption('up')
+  if (direction === 'up') await selectOption(page.getByTestId('settings-mania-scroll-direction'), 'up')
   await closeSettings(page)
   await importOszAndStart(page, osz)
 }

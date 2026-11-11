@@ -12,6 +12,7 @@
 //
 // 每条用例末尾的「拔线」注释写明：改掉哪一处，哪一句断言会红。
 
+import { selectOption } from './helpers/dropdown'
 import { readFileSync } from 'node:fs'
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -63,7 +64,7 @@ async function rebindGlobal(page: Page, category: string, action: string, key: s
   await expect(page.getByTestId('settings-screen')).toBeVisible()
   await openKeybindsSubPanel(page)
   await page.getByTestId('keybinds-tab-global').click()
-  await page.getByTestId('keybinds-global-category-select').selectOption(category)
+  await selectOption(page.getByTestId('keybinds-global-category-select'), category)
   const slot = page.locator(`[data-testid="keybinds-slot"][data-action="${action}"][data-slot-index="0"]`)
   await slot.click()
   await page.keyboard.press(key)

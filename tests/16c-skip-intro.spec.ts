@@ -23,6 +23,7 @@
 //
 // `readLandingMs`：从主音轨最近一次 `start(when, offset)` 的捕获还原（不经过产品里任何落点变量），容差见 `LANDING_TOLERANCE_MS`。读数写进 annotations（`skip-landing`）。
 
+import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -439,7 +440,7 @@ test('7 改键：真实设置面板把 skipCutscene 的第一个槽改成 F8 之
   await expect(page.getByTestId('settings-screen')).toBeVisible()
   await openKeybindsSubPanel(page)
   await page.getByTestId('keybinds-tab-global').click()
-  await page.getByTestId('keybinds-global-category-select').selectOption('inGame')
+  await selectOption(page.getByTestId('keybinds-global-category-select'), 'inGame')
   const slot = page.locator('[data-testid="keybinds-slot"][data-action="skipCutscene"][data-slot-index="0"]')
   await slot.click()
   await page.keyboard.press('F8')

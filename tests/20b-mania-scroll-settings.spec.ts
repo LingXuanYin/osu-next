@@ -54,7 +54,7 @@ test('滚动速度：设置页默认 8、标签 1435ms；游玩读数的时间�
   await openSettings(page)
   await expect(page.getByTestId('settings-mania-scroll-speed')).toHaveValue('8')
   await expect(page.getByTestId('settings-mania-scroll-speed-value')).toHaveText('1435ms（速度 8.0）')
-  await expect(page.getByTestId('settings-mania-scroll-direction')).toHaveValue('down')
+  await expect(page.getByTestId('settings-mania-scroll-direction')).toHaveAttribute('data-value', 'down')
   await expect(page.getByTestId('settings-mania-timing-colouring-toggle')).not.toBeChecked()
   await closeSettings(page)
 
@@ -459,7 +459,7 @@ test('持久化：设置页改成 速度 12.5 / 上行 / 时值染色开，刷�
   await reloadToSongSelect(page)
   await openSettings(page)
   await expect(page.getByTestId('settings-mania-scroll-speed')).toHaveValue('12.5')
-  await expect(page.getByTestId('settings-mania-scroll-direction')).toHaveValue('up')
+  await expect(page.getByTestId('settings-mania-scroll-direction')).toHaveAttribute('data-value', 'up')
   await expect(page.getByTestId('settings-mania-timing-colouring-toggle')).toBeChecked()
   await closeSettings(page)
   await importOszAndStart(page, buildOsz20b('fixture-20b-persist'))

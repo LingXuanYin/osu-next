@@ -12,6 +12,7 @@
 //
 // 暂停态 seek 是确定性的（同步重放，不吃真实时间），截图前关掉暂停菜单的半透明壳（只影响它自己的绘制）。
 
+import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { deflateSync } from 'node:zlib'
@@ -158,7 +159,7 @@ async function importSkinViaSettings(page: Page, osk: Buffer, options: { beatmap
     await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
   }
   if (options.beatmapSkins === false) await page.getByTestId('settings-beatmap-skins-toggle').uncheck()
-  if (options.hudMode) await page.getByTestId('settings-hud-visibility-mode').selectOption(options.hudMode)
+  if (options.hudMode) await selectOption(page.getByTestId('settings-hud-visibility-mode'), options.hudMode)
   const closeButton = page.getByTestId('settings-close')
   if (await closeButton.count()) await closeButton.click()
   else await page.keyboard.press('Escape')

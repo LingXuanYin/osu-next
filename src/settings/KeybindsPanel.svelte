@@ -39,6 +39,7 @@
   // 32f：每行的「恢复默认」是设置条目同一个按钮组件（官方 `KeyBindingRow` 的 `SettingsRevertToDefaultButton`，`KeyBindingRow.cs:122-128`），整行等于缺省时隐藏；
   // 分类末尾的「全部恢复」照官方 `KeyBindingsSubsection.cs:62-85`。判定与恢复怎么落在 `revertToDefault.ts`。
   import RevertToDefaultButton from './RevertToDefaultButton.svelte'
+  import Dropdown from '../shell/Dropdown.svelte'
   import { categoryResetEnabled, planRowRestore, slotsAtDefault } from './revertToDefault.ts'
 
   interface Props {
@@ -53,6 +54,15 @@
   let ruleset = $state<RulesetName>('osu')
   let maniaVariant = $state(4)
   let globalCategory = $state<GlobalCategory>('general')
+  // 46i：三个下拉的选项表（顺序与文案沿用原生 <select> 的 <option>）。
+  const RULESET_OPTIONS: readonly { value: RulesetName; label: string }[] = [
+    { value: 'osu', label: 'osu!' },
+    { value: 'taiko', label: 'taiko' },
+    { value: 'catch', label: 'catch' },
+    { value: 'mania', label: 'mania' },
+  ]
+  const MANIA_VARIANT_OPTIONS: readonly { value: number; label: string }[] = Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: `${i + 1}K` }))
+  const GLOBAL_CATEGORY_OPTIONS: readonly { value: GlobalCategory; label: string }[] = GLOBAL_CATEGORIES.map((category) => ({ value: category, label: category }))
 
   // 覆盖表与冲突弹窗必须是 `$state.raw`（32e 追加票，`.scratch/rebuild/issues/32e-keybind-override-clone-error.md`）：
   // 它们只整体替换、从不原地修改；`$state` 会把其中的数组与槽位对象深代理，代理被 `{ ...overrides, [key]: slots }`
@@ -327,36 +337,20 @@
 
   {#if tab === 'ruleset'}
     <div class="scope-select">
-      <!-- 46a：三个 `<select>` 补 `aria-label`（WCAG 4.1.2 / 3.3.2）。读屏此前只念选项文字「osu!」「5K」，分不出它们是规则集、键数还是分类；不加可见文字、不改版式。 -->
+      <!-- 46a：三个下拉的触发器补可读名称（WCAG 4.1.2 / 3.3.2）。读屏此前只念选项文字「osu!」「5K」，分不出它们是规则集、键数还是分类；不加可见文字、不改版式。 -->
       <span class="select-field">
-        <select bind:value={ruleset} aria-label="规则集" data-testid="keybinds-ruleset-select">
-          <option value="osu">osu!</option>
-          <option value="taiko">taiko</option>
-          <option value="catch">catch</option>
-          <option value="mania">mania</option>
-        </select>
-        <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+        <Dropdown variant="form" label="规则集" testid="keybinds-ruleset-select" value={ruleset} options={RULESET_OPTIONS} onchange={(next) => (ruleset = next)} />
       </span>
       {#if ruleset === 'mania'}
         <span class="select-field">
-          <select bind:value={maniaVariant} aria-label="mania 键数" data-testid="keybinds-mania-variant-select">
-            {#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
-              <option value={n}>{n}K</option>
-            {/each}
-          </select>
-          <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+          <Dropdown variant="form" label="mania 键数" testid="keybinds-mania-variant-select" value={maniaVariant} options={MANIA_VARIANT_OPTIONS} onchange={(next) => (maniaVariant = next)} />
         </span>
       {/if}
     </div>
   {:else}
     <div class="scope-select">
       <span class="select-field">
-        <select bind:value={globalCategory} aria-label="全局快捷键分类" data-testid="keybinds-global-category-select">
-          {#each GLOBAL_CATEGORIES as category (category)}
-            <option value={category}>{category}</option>
-          {/each}
-        </select>
-        <svg class="select-chevron" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" /></svg>
+        <Dropdown variant="form" label="全局快捷键分类" testid="keybinds-global-category-select" value={globalCategory} options={GLOBAL_CATEGORY_OPTIONS} onchange={(next) => (globalCategory = next)} />
       </span>
     </div>
   {/if}

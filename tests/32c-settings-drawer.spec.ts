@@ -36,6 +36,7 @@
 //
 // 入口说明：工具栏「设置」按钮（A–K、S、I8）与 Ctrl+O（O1–O3，第一阶段补上）。主菜单的设置入口由 `MainMenu.svelte` 的 `onSettings` 触发，没有稳定的 testid，这里不覆盖。
 
+import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
@@ -358,7 +359,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('settings-screen')).toBeVisible()
     await openKeybindsSubPanel(page)
     await page.getByTestId('keybinds-tab-global').click()
-    await page.getByTestId('keybinds-global-category-select').selectOption('overlays')
+    await selectOption(page.getByTestId('keybinds-global-category-select'), 'overlays')
     const slot = page.locator('[data-testid="keybinds-slot"][data-action="toggleSettings"][data-slot-index="0"]')
     await slot.click()
     await page.keyboard.press('F8')

@@ -66,6 +66,8 @@ export function classifyKeyTarget(target: KeyTargetLike | null | undefined): Key
   const tag = (target.tagName ?? '').toUpperCase()
   if (tag === 'TEXTAREA') return 'text'
   if (tag === 'SELECT') return 'widget'
+  // 46i：共用下拉（`src/shell/Dropdown.svelte`）的触发器是 `<button role="combobox">`，方向键、字母由它自己处理，等同原生下拉。
+  if (target.dataset?.keyWidget !== undefined) return 'widget'
   if (tag === 'INPUT') {
     const type = (target.type ?? 'text').toLowerCase()
     return TEXT_INPUT_TYPES.has(type) ? 'text' : 'widget'

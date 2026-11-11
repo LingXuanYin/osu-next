@@ -15,6 +15,7 @@
 //     与第一局的随机种子对不上，RD 回放用例红；`requestRestart` 不重抽 `randomSeedRoll` ⇒ 重试用例里位置不变，红。
 
 // 38h：清通知的循环改点 `dismissibleButtons(page)`。进行中的进度卡现在也有关闭钮（点它是取消导入）；原来进行中的卡没有关闭钮，循环从不碰它，改后语义不变（只点已结束与非进度的卡）。
+import { selectOption } from './helpers/dropdown'
 import { dismissibleButtons } from './helpers/toast38b'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -62,7 +63,7 @@ async function applySetting(page: Page, s: SettingInput): Promise<void> {
   if (typeof s.value === 'boolean') await el.setChecked(s.value)
   else if (typeof s.value === 'string') {
     // 种子框：文本；官方 `CommitOnFocusLost`，失焦提交。下拉：选成员。
-    if ((await el.evaluate((node) => node.tagName)) === 'SELECT') await el.selectOption(s.value)
+    if ((await el.getAttribute('role')) === 'combobox') await selectOption(el, s.value)
     else {
       await el.fill(s.value)
       await el.blur()
