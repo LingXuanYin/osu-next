@@ -94,10 +94,13 @@ async function stageBoxAndClient(page: Page): Promise<{ width: number; height: n
 /** 39d 修复：暂停后再 seek 是确定性的（`tests/39c-catch-gameplay.spec.ts` `seekToTrackTimeForScreenshot`
  *  头注释「暂停后 seek 天然确定」，advisor 核实过前提）——`performSeek()` 在暂停态下是纯同步的状态机
  *  重放，不像播放态下 seek 落地之后游戏会继续按真实时间流逝（会漂移到判定窗口关闭、甚至 miss）。
- *  暂停菜单遮罩会给截图整体叠一层半透明黑，用 `visibility:hidden` 关掉它自己的绘制（不影响
- *  `.stage` 画布，两者是兄弟节点）。 */
+ *  暂停菜单遮罩会给截图整体叠一层半透明黑，用 `opacity:0` 关掉它自己的绘制（不影响
+ *  `.stage` 画布，两者是兄弟节点）。不用 `visibility:hidden`（2026-11-11 门禁修复，17e 之后）：它同时让遮罩退出命中测试，
+ *  `document.elementFromPoint` 落回游玩区、游玩光标判成「指针悬停在游玩区上」而不收起——产品里暂停菜单盖着游玩区、
+ *  指针悬停的是叠层，游玩光标收起（官方 `GlobalCursorDisplay.cs:76-91`、`OsuCursorContainer.PopOut`、
+ *  `GameplayMenuOverlay.cs:44` 的叠层吃满整屏的悬停）。`opacity:0` 保留遮罩的命中，用例里的游玩光标于是照产品行为淡出。 */
 async function pauseGameplay(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
+  await page.addStyleTag({ content: '[data-testid="pause-menu"] { opacity: 0 !important; }' })
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
   await waitForNextRenderFrame(page)
