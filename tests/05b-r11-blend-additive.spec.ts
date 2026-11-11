@@ -358,7 +358,7 @@ test('修复轮 12：选歌页小 logo 频谱条在定半径 R+34 上逐根满�
   const osz = buildMenuTestOsz({ 'fixture.osu': osuText }, toneWav(8))
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${version}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
-  await expect(page.locator('[data-testid="song-select-logo"] .logo-visualiser')).toHaveCount(1)
+  await expect(page.locator('[data-testid="shared-logo"] .logo-visualiser')).toHaveCount(1)
 
   await freezeAndNeutralize(page)
   // 辉光是画在条之上的前景层，关掉它 25.5k 才是精确预测（见文件头）。
@@ -367,7 +367,7 @@ test('修复轮 12：选歌页小 logo 频谱条在定半径 R+34 上逐根满�
   // 探针缺席时 `?.()` 会静默跳过 ⇒ 所有 Δ 恒为 0；先确认它在。
   expect(await page.evaluate(() => typeof window.__owVisualiserProbeBars), '探针 __owVisualiserProbeBars 不在').toBe('function')
 
-  const sel = '[data-testid="song-select-logo"] [data-testid="menu-logo"]'
+  const sel = '[data-testid="shared-logo"] [data-testid="menu-logo"]'
   const ball = await page.evaluate((s) => {
     const el = document.querySelector(s)
     if (!el) return null
@@ -468,7 +468,7 @@ test('修复轮 11 item 3（对照组）：主菜单大 logo 频谱条同样对�
   await expect(page.getByTestId('main-menu')).toBeVisible()
 
   await freezeAndNeutralize(page)
-  const rows = await measureLadder(page, '[data-testid="main-menu"] [data-testid="menu-logo"]', GEOMETRY.menu)
+  const rows = await measureLadder(page, '[data-testid="shared-logo"] [data-testid="menu-logo"]', GEOMETRY.menu)
   assertLadder(rows, '主菜单')
   expect(errors).toEqual([])
 })

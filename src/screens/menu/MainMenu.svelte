@@ -50,10 +50,6 @@
     computeBeatIndex,
     analyserPeakAmplitude,
     SIDE_FLASH_BOX_FADE_IN_MS,
-    LOGO_VISUALISER_DEFAULT_ALPHA,
-    logoVisualiserAmplitudeAdjust,
-    logoVisualiserAlphaPulseTarget,
-    logoVisualiserAlphaPulse,
     INITIAL_FOUNTAIN_TRIGGER_STATE,
     stepFountainTrigger,
     pickFountainDirection,
@@ -62,15 +58,27 @@
     type FountainTriggerState,
     type FountainDirection,
   } from './menuKiai.ts'
-  import MenuLogo, { MAIN_MENU_LOGO_DIAMETER } from './MenuLogo.svelte'
   import MainMenuButton from './MainMenuButton.svelte'
   import StarFountain from './StarFountain.svelte'
   import MenuTipDisplay from './MenuTipDisplay.svelte'
   import { ignoreReportedStorageFailure } from '../../storage/kvStore.ts'
+  // 05e：logo 是全站唯一的共享层（`../sharedLogo/SharedLogo.svelte`），本屏只登记占位（按钮行里的 `LogoFacade`）并接收它每帧的尺寸。
+  import { claimSharedLogo, focusSharedLogo } from '../sharedLogo/logoLayerHost.ts'
+  import { handoffNow } from '../sharedLogo/handoffClock.ts'
+  import type { LogoFrame } from '../sharedLogo/logoHandoff.ts'
+  import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
+  import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
+  import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
+  // 官方 `Easing.In`（序号 2）：Initial → TopLevel 展开时 logo 的缩放与跟踪都是 `In`（`ButtonSystem.cs:493、:496`）。
+  import { EASING_IN } from '../../audio/musicDuck.ts'
 
-  /** 主菜单 logo 直径（px）。logo 本体与按钮行里的 `LogoFacade` 占位共用这一个数，见模板注释；
-   *  数值定义在 `MenuLogo.svelte`（外发光按它换算比例）。 */
-  const MENU_LOGO_DIAMETER = MAIN_MENU_LOGO_DIAMETER
+  /** Initial → TopLevel 的展开时长（`ButtonSystem.cs:493`：`logo.ScaleTo(0.5, 200, In)`，`:496` 同为 200 ms）。 */
+  const LOGO_EXPAND_MS = 200
+  /** 展开态 logo 的缩放（`ButtonSystem.cs:493`）。 */
+  const LOGO_TOP_LEVEL_SCALE = 0.5
+  /** TopLevel → Initial 收起：`logo.MoveTo(0.5, 800, OutExpo)`、`ScaleTo(1, 800, OutExpo)`（`ButtonSystem.cs:467-473`）。OutExpo 序号 19。 */
+  const LOGO_COLLAPSE_MS = 800
+  const EASING_OUT_EXPO = 19
 
   interface Props {
     onPlay: () => void
@@ -102,13 +110,31 @@
      * 卡片这类渲染在舞台外、但本身不是抢占式浮层的元素）。
      */
     overlayOpen?: boolean
+    /**
+     * 05e（D319）：离开主菜单进选歌页的退场（官方 `MainMenu.OnSuspending`，`MainMenu.cs:361-380`）。为真时本屏不再接收输入，
+     * 按 `menuExitTimeline.ts` 的逐帧值退场（整屏淡出、按钮行左移、按钮收起、侧翼与底部元素淡出），走完（`MENU_EXIT_MS`）后调 `onExited`，
+     * 由 `App.svelte` 卸载。logo 不在本屏里（共享层），它跟着按钮行里的占位一起被带着走。
+     */
+    exiting?: boolean
+    onExited?: () => void
   }
-  let { onPlay, onSettings, overlayOpen = false }: Props = $props()
+  let { onPlay, onSettings, overlayOpen = false, exiting = false, onExited }: Props = $props()
 
   let menuState = $state<MenuStateMachine>(INITIAL_MENU_STATE)
   let expanded = $derived(menuState.stage === 'topLevel')
 
-  let logoRef: { impact: () => void; focus: () => void } | null = null
+  /** 按钮行里 logo 的占位（官方 `LogoFacade`）：宽度每帧跟着共享 logo 的当前尺寸（D308），见 `claimSharedLogo` 那一段。 */
+  let facadeEl: HTMLDivElement | null = null
+  /** 退场的逐帧值；没在退场时是 null。非响应式：按钮在自己的每帧循环里读它（`MainMenuButton` 的 `getExit`）。 */
+  let exitFrame: MenuExitFrame | null = null
+  let exitStartMs: number | null = null
+  let exitNotified = false
+  let exitRaf = 0
+  let sideFlashExit = $state(1)
+  let stageOpacity = $state(1)
+  let areaOffsetX = $state(0)
+  let bottomScale = $state(1)
+  let bottomAlpha = $state(1)
   // [settings, play]——键盘方向键在这两个索引之间移动焦点（`nextButtonIndex`）。
   let buttonEls: (HTMLButtonElement | null)[] = [null, null]
   // 修复轮 4（leader 裁定 2026-09-24 item 1，核实方核实第 3 轮 N1 生产缺陷）：`.menu-stage` 根节点
@@ -120,18 +146,8 @@
   let leftFlashAlpha = $state(0)
   let rightFlashAlpha = $state(0)
   let isKiai = $state(false)
-  // 修复轮 5 item 5（核实第 4 轮一·5/五·2）：logo 频谱环 kiai 拍 alpha 脉冲——与
-  // leftFlashAlpha/rightFlashAlpha 同一惯例（触发时刻快照 + 每帧用包络函数连续求值），见
-  // kiaiTick() 内的写入点与 `menuKiai.ts` 的 `logoVisualiserAlphaPulse` 头注释。
-  let visualiserAlpha = $state(LOGO_VISUALISER_DEFAULT_ALPHA)
-  let visualiserAlphaTriggerMs = -Infinity
-  let visualiserAlphaTarget = LOGO_VISUALISER_DEFAULT_ALPHA
-  let visualiserAlphaBeatLength = 0
-  // 修复轮 6 item 3（核实第 5 轮一·5/二·3）：攻击阶段起点——官方 `ClearTransforms()` 不改当前
-  // `Alpha`，`FadeTo(peak, ...)` 从触发那一刻的当前值起跳，不是每次都从基准 0.5 重新起跳
-  // （`menuKiai.ts` `logoVisualiserAlphaPulse` 头注释）。触发时把上一帧已经算出的 `visualiserAlpha`
-  // 存进来，供下一次调用当 `startAlpha`。
-  let visualiserAlphaStart = LOGO_VISUALISER_DEFAULT_ALPHA
+  // 05e：logo 频谱环的 kiai 脉冲、闪光层、ripple 随 logo 一起搬进共享层（官方这些是 `OsuLogo` 自己的，全局唯一，`OsuLogo.cs:291-348`，
+  // 选歌页与过渡屏上也有），见 `../sharedLogo/logoBeat.ts`；本屏只留侧翼闪光与喷泉。
 
   let tickerVisible = $state(false)
   let tickerTitle = $state('')
@@ -162,7 +178,7 @@
     // （`OsuFocusedOverlayContainer.cs:26`）——非全局的键盘输入到不了背后的 `ButtonSystem`。
     // 在这个唯一入口挡住，`handleActivatePlay()`/`handleActivateSettings()` 也一并防到
     // （见各自函数头注释）。
-    if (overlayOpen) return
+    if (overlayOpen || exiting) return
     if (menuState.stage === 'topLevel') {
       // 修复轮 1（leader 裁定 2026-09-23 item 1，撤回此前"再点 logo 收起"的裁剪）：官方
       // `onOsuLogo()` 的 TopLevel 分支是 `buttonsTopLevel.First().TriggerClick()`——本项目
@@ -173,12 +189,11 @@
       handleActivatePlay()
       return
     }
-    // Initial → TopLevel：官方 `updateLogoState()` 展开转场触发 `Impact()`（本项目两态模型没有
-    // 官方那个"缩放 > 0.6 才触发"的中间判断，简化成"每次展开都触发一次"，票面未要求区分），
+    // Initial → TopLevel：官方 `updateLogoState()` 展开转场 200 ms 后触发 `Impact()`，且只在 logo 缩放大于 0.6 时（`ButtonSystem.cs:488-505`）。
+    // 05e：这条规则在共享层（`logoLayer.ts` 看到主菜单的状态键从 Initial 变成 TopLevel 时安排 Impact，`logoBeat.ts` 画），本屏只改状态。
     // 并主动把键盘焦点送到「开始游玩」（本项目唯一的真正目的地），与鼠标后续点击到达同一个目标
     // （验收条件 3）。
     menuState = activateLogo(menuState, now())
-    logoRef?.impact()
     focusedIndex = 1
     buttonEls[1]?.focus()
   }
@@ -192,13 +207,13 @@
     // 修复轮 6 item 4：防御性同款判断——见 `handleActivateLogo()` 头注释。`MainMenuButton` 是
     // 原生 `<button>`，Enter/Space 走浏览器合成 click，已经被 `Toolbar.svelte` 的捕获阶段
     // 监听器挡住，这里是双保险，不依赖那一层不出岔子。
-    if (overlayOpen) return
+    if (overlayOpen || exiting) return
     // 05f 号票：官方 `trigger()`（`MainMenuButton.cs:284-294`）在点击与热键时都会闪一下，所以触发计数在这里 +1。
     settingsTriggers += 1
     onSettings()
   }
   function handleActivatePlay(): void {
-    if (overlayOpen) return
+    if (overlayOpen || exiting) return
     playTriggers += 1
     onPlay()
   }
@@ -224,7 +239,7 @@
    *  的路径。收起之后把焦点主动送回恒可见/恒可交互的 logo 按钮（`MenuLogo.svelte` 新增的
    *  `focus()` 导出）。 */
   function returnFocusToLogo(): void {
-    logoRef?.focus()
+    focusSharedLogo()
   }
 
   /**
@@ -303,6 +318,8 @@
   function handleStageKeydown(e: KeyboardEvent): void {
     // 32c 第一阶段（D109）：浮层（设置抽屉、点唱机、通知）打开时，主菜单自己的热键不响应（`overlayGate.ts`）。
     if (!screenHotkeysEnabled()) return
+    // 05e：退场期间（D319）本屏不再接收输入（官方 `MainMenu.OnSuspending` 之后屏幕已不是当前屏）。
+    if (exiting) return
     // 修复轮 4 item 1：事件目标不属于本组件的作用域（舞台外，工具栏按钮的 Enter、空格除外）——一律不处理，见上面
     // `isWithinMenuStage` 与 `isKeyInMenuScope` 的头注释。这条检查在 `overlayOpen` 之前，因为它本身就与"有没有浮层打开"
     // 无关：舞台外的按钮任何时候按键都不该被主菜单截走。
@@ -479,7 +496,7 @@
       // 静置超过阈值）里浮层刚打开、DOM 焦点可能还没落到任何具体控件上（例如只是点了工具栏的
       // 设置按钮，没有紧接着点/Tab 进浮层内部），`hasFocusedControl()` 那条防线单独不够，
       // `overlayOpen` 是这里的主防线。
-      if (overlayOpen) return
+      if (overlayOpen || exiting) return
       const next = checkIdleCollapse(menuState, now(), hasFocusedControl())
       const justCollapsed = next !== menuState && next.stage === 'initial'
       menuState = next
@@ -541,20 +558,8 @@
             rightFlashTriggerMs = nowMs
             rightFlashBeatLength = flashTimingPoint.beatLength
           }
-          // 修复轮 5 item 5：官方 `OsuLogo.OnNewBeat()` 在 `effectPoint.KiaiMode` 为真时让频谱环
-          // 脉冲一次（`menuKiai.ts` 的 `logoVisualiserAlphaPulse` 头注释）——复用这里已经算好的
-          // "新拍"判定与 `flashKiai`，不单独再开一份基于 `early_activation=60` 的独立拍点判定
-          // （两个常量数值接近，见该常量头注释）。
-          if (flashKiai) {
-            const amplitudeAdjust = logoVisualiserAmplitudeAdjust(readLeftAmplitude(), readRightAmplitude())
-            // 修复轮 6 item 3：先存"这一刻之前"的 visualiserAlpha（上一帧算出的值）当攻击起点，
-            // 再覆盖 target/triggerMs——顺序很重要，覆盖之后再读 visualiserAlpha 会读到这一帧
-            // 还没重新求值的旧值，语义一样，但先读更直白，不依赖"这一帧的求值还没跑到"这个事实。
-            visualiserAlphaStart = visualiserAlpha
-            visualiserAlphaTarget = logoVisualiserAlphaPulseTarget(amplitudeAdjust)
-            visualiserAlphaTriggerMs = nowMs
-            visualiserAlphaBeatLength = flashTimingPoint.beatLength
-          }
+          // 05e：官方 `OsuLogo.OnNewBeat()` 在 kiai 拍上让频谱环与闪光层脉冲（`OsuLogo.cs:331-342`）。它们是 logo 自己的演出，
+          // 随 logo 搬进了共享层（`../sharedLogo/logoBeat.ts`，用 logo 自己的 60 ms early_activation 判拍），不再在这里算。
         }
         const trigger = stepFountainTrigger(fountainState, fountainKiai, source.trackTimeMs, fountainEffectPoint.time)
         fountainState = trigger.state
@@ -597,7 +602,6 @@
       // 每帧都用包络函数连续求值——不再只在触发那一刻算一次静态目标值，这是 item 1 的核心修复点。
       leftFlashAlpha = sideFlashEnvelopeAlpha(leftFlashTarget, nowMs - leftFlashTriggerMs, leftFlashBeatLength)
       rightFlashAlpha = sideFlashEnvelopeAlpha(rightFlashTarget, nowMs - rightFlashTriggerMs, rightFlashBeatLength)
-      visualiserAlpha = logoVisualiserAlphaPulse(visualiserAlphaStart, visualiserAlphaTarget, nowMs - visualiserAlphaTriggerMs, visualiserAlphaBeatLength)
       kiaiRafHandle = requestAnimationFrame(kiaiTick)
     }
     kiaiRafHandle = requestAnimationFrame(kiaiTick)
@@ -666,6 +670,74 @@
       delete (window as unknown as { __owMenuSeekTrackMs?: unknown }).__owMenuSeekTrackMs
     }
   })
+
+  // ---- 05e：登记共享 logo 的占位 ----
+  // 官方 `ButtonSystem.updateLogoState`（`ButtonSystem.cs:455-525`）：Initial 时 logo 在屏心、scale 1；TopLevel 时 scale 0.5 并追踪 `LogoFacade`
+  // （按钮行里的占位）。本屏只报告这两处几何与状态键；Initial ↔ TopLevel 的补间（展开 200 ms In、收起 800 ms OutExpo）、Impact、
+  // 与上一屏 / 下一屏的交接都在共享层（`../sharedLogo/logoLayer.ts`）。坐标是视口坐标，层自己换算。
+  function rectCentre(el: Element | null): { cx: number; cy: number } | null {
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }
+  }
+
+  onMount(() => {
+    const slot: LogoSlot = {
+      owner: 'menu',
+      input: 'click',
+      get disabled() {
+        return exiting
+      },
+      ariaLabel: 'osu! logo，点击展开或收起菜单',
+      geometry() {
+        const centre = expanded ? rectCentre(facadeEl) : rectCentre(stageEl)
+        if (!centre) return null
+        const restScale = expanded ? LOGO_TOP_LEVEL_SCALE : 1
+        return { ...centre, restScale, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * restScale }
+      },
+      stateKey: () => (menuState.stage === 'topLevel' ? 'TopLevel' : 'Initial'),
+      // 状态键变的这一刻 `expanded` 已经是新状态，所以读到的是「刚进入的那个状态」的补间。
+      get stateTween() {
+        return expanded ? { ms: LOGO_EXPAND_MS, easing: EASING_IN } : { ms: LOGO_COLLAPSE_MS, easing: EASING_OUT_EXPO }
+      },
+      onActivate: handleActivateLogo,
+      // D308：占位宽度每帧跟着 logo 当前的球径（`LogoTrackingContainer.cs:94`）。
+      onFrame(frame: LogoFrame) {
+        if (facadeEl) facadeEl.style.width = `${facadeWidthFor(frame.diameter)}px`
+      },
+    }
+    const claim = claimSharedLogo(slot)
+    return () => claim.release()
+  })
+
+  // ---- 05e：D319 退场 ----
+  // `exiting` 变真时开始：逐帧写 `menuExitAt` 的各个量（整屏 alpha、按钮行位移、按钮宽与 alpha、侧翼、底部元素组），走满 `MENU_EXIT_MS` 后通知 App 卸载。
+  // 时钟是可注入的 `handoffNow()`（与共享 logo 同一个），所以端到端能把任意一帧定格。
+  $effect(() => {
+    if (!exiting) return
+    exitStartMs = handoffNow()
+    exitNotified = false
+    const step = (): void => {
+      const t = handoffNow() - (exitStartMs ?? 0)
+      const f = menuExitAt(t)
+      exitFrame = f
+      stageOpacity = f.screenAlpha
+      areaOffsetX = f.buttonRowX
+      sideFlashExit = f.sideFlashAlpha
+      bottomScale = f.bottomElementsScale
+      bottomAlpha = f.bottomElementsAlpha
+      if (t >= MENU_EXIT_MS) {
+        if (!exitNotified) {
+          exitNotified = true
+          onExited?.()
+        }
+        return
+      }
+      exitRaf = requestAnimationFrame(step)
+    }
+    step()
+    return () => cancelAnimationFrame(exitRaf)
+  })
 </script>
 
 <!-- 键盘处理挂在 `svelte:window` 而不是舞台 div 的 `onkeydown`——与 `App.svelte` 的全局键盘
@@ -681,7 +753,13 @@
   data-testid="main-menu"
   data-stage={menuState.stage}
   data-kiai={isKiai}
+  data-exiting={exiting}
   bind:this={stageEl}
+  inert={exiting}
+  style:--mm-row-offset="{rowOffsetX()}px"
+  style:opacity={exiting ? stageOpacity : undefined}
+  style:--mm-bottom-scale={exiting ? bottomScale : undefined}
+  style:--mm-bottom-alpha={exiting ? bottomAlpha : undefined}
 >
   {#if skinMenuBackgroundUrl}
     <div
@@ -709,7 +787,7 @@
        搁板（`ButtonAreaBackground`）与按钮流（`Flow`）都在它里面，`State` 的 setter 对这一个容器 `FadeTo(…, 300)`
        （`:75-86`，`:83`）。`.mm-area` 是它的对应物：整块一起淡入淡出，搁板自己的 `opacity: 0.85` 与按钮不动。
        它自己不画任何东西、不改版面（`inset: 0` 与原来两个兄弟节点共用的包含块同尺寸）。 -->
-  <div class="mm-area">
+  <div class="mm-area" style:transform={exiting ? `translateX(${areaOffsetX}px)` : undefined}>
     <div class="mm-band" aria-hidden="true"></div>
 
     <div class="mm-row">
@@ -721,11 +799,19 @@
         bindEl={bindButtonEl(0)}
         triggerCount={settingsTriggers}
         getBeatSyncSource={() => jukebox.beatSyncSource()}
+        getExit={() => exitFrame}
       />
 
-      <!-- 官方 `LogoFacade` 的对应物：只占位、不画任何东西，宽度 = 下面 logo 的 `diameter`（布局宽；
-           展开态的 0.5 缩放是 `transform`，不改布局宽，与此前 logo 直接排在这里时的按钮位置逐像素相同）。 -->
-      <div class="mm-logo-facade" style:width="{MENU_LOGO_DIAMETER}px" aria-hidden="true"></div>
+      <!-- 官方 `LogoFacade` 的对应物：只占位、不画任何东西。D308：宽度每帧跟着共享 logo 当前的尺寸（`LogoTrackingContainer.cs:94`
+           `facade.SetSize(SizeForFlow * Logo.Scale.X)`，再乘 `ButtonSystem.cs:134` 的 0.74），由本屏登记占位时的 `onFrame` 写进来
+           （`facadeWidthFor`，`menuLogoLayout.ts`）。展开态按钮的内端因此藏在 logo 底下，不再露出色带。 -->
+      <div
+        class="mm-logo-facade"
+        bind:this={facadeEl}
+        style:width="{facadeWidthFor(MAIN_MENU_LOGO_DIAMETER)}px"
+        aria-hidden="true"
+        data-testid="menu-logo-facade"
+      ></div>
 
       <MainMenuButton
         role="play"
@@ -735,21 +821,23 @@
         bindEl={bindButtonEl(1)}
         triggerCount={playTriggers}
         getBeatSyncSource={() => jukebox.beatSyncSource()}
+        getExit={() => exitFrame}
       />
     </div>
   </div>
 
+  <!-- D319：侧翼闪光在退场时 64 ms OutQuint 淡出（`MainMenu.cs:370`），`sideFlashExit` 是那一段的乘数（平时 1）。 -->
   <div
     class="mm-flash mm-flash-left"
     aria-hidden="true"
     data-testid="menu-flash-left"
-    style:--flash-alpha={leftFlashAlpha}
+    style:--flash-alpha={leftFlashAlpha * sideFlashExit}
   ></div>
   <div
     class="mm-flash mm-flash-right"
     aria-hidden="true"
     data-testid="menu-flash-right"
-    style:--flash-alpha={rightFlashAlpha}
+    style:--flash-alpha={rightFlashAlpha * sideFlashExit}
   ></div>
 
   <div class="mm-ticker" class:is-visible={tickerVisible} data-testid="menu-ticker">
@@ -771,20 +859,8 @@
   </div>
 
   <MenuTipDisplay />
-
-  <!-- 官方 `OsuGame.cs:1117` `logoContainer`：最上层。0×0 的锚点放在舞台正中，logo 以 flex 居中溢出
-       ——锚点本身没有命中面积，不会像一个 200×200 的包装盒那样在展开态盖住两侧按钮咬进来的 20px
-       （`margin: -20px`，见 `MainMenuButton.svelte`）。 -->
-  <div class="mm-logo-layer">
-    <MenuLogo
-      diameter={MENU_LOGO_DIAMETER}
-      expanded={expanded}
-      bind:this={logoRef}
-      onActivate={handleActivateLogo}
-      getBeatSyncSource={() => jukebox.beatSyncSource()}
-      visualiserAlpha={visualiserAlpha}
-    />
-  </div>
+  <!-- 05e：osu! logo 不在本屏里。官方 logo 画在屏幕栈之上的 `logoContainer`（`OsuGame.cs:1117`），本仓是 `App.svelte` 里的共享层
+       （`../sharedLogo/SharedLogo.svelte`），在所有屏幕之后，所以仍然盖过整个主菜单。本屏只在按钮行里留 `LogoFacade`（见上面）。 -->
 </div>
 
 <style>
@@ -810,7 +886,10 @@
     --mm-expand-delay: 150ms;
     position: relative;
     isolation: isolate;
-    overflow: hidden;
+    /* 05e：`clip` 而不是 `hidden`。侧翼闪光向两侧各伸出 200 px，`hidden` 会让舞台成为可编程滚动的容器（scrollWidth 1480）；
+     * 退场的一秒里本屏仍在文档里，任何把焦点或点击目标「滚进视野」的动作（实测：自动化点击「开始游玩」）都会把整屏平移 200 px。
+     * `clip` 裁得一样，但不是滚动容器。 */
+    overflow: clip;
     width: 100%;
     height: 100vh;
     background:
@@ -889,21 +968,12 @@
     display: grid;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
+    /* 05e（D308）：整行左移 `WEDGE_WIDTH × 2 − (BUTTON_WIDTH + SizeForFlow / 4)`（`ButtonSystem.cs:72`），数值由 `menuLogoLayout.ts` 的 `rowOffsetX()` 算、
+     * 写在 `.menu-stage` 的 `--mm-row-offset` 上。占位在行心，所以展开态 logo 也跟着落在屏心偏左一点。 */
+    transform: translateX(var(--mm-row-offset, 0px));
   }
   .mm-logo-facade {
     flex: none;
-  }
-
-  /* 不设 `z-index`、不设 `transform`/`opacity`——不能成为层叠上下文（隔离组），理由见模板注释。 */
-  .mm-logo-layer {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 0;
-    height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
 
   /* 官方 `MenuSideFlashes`：box_width=200 * Intensity=2 = 400px。

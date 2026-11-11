@@ -5,7 +5,8 @@
 // 里 Autopilot 直接返回 0、`calculateAdjustedDifficulty` 里 Magnetised 按吸附强度打折、
 // `calculateTotalValue` 里 TouchDevice 与 Relax 各自调整曲线）。**Autopilot 已接（22c 号票，D114）**：
 // AP 在本仓 mod 面板上（`src/mods/challengeCatalogue.ts`），`Aim.cs:54-55` 在衰减之前直接返回 0，
-// 由 `difficulty/oracle.test.mts` 对照官方 oracle 验收。Magnetised/TouchDevice/Relax 不在本仓 mod 面板上，
+// 由 `difficulty/oracle.test.mts` 对照官方 oracle 验收。**Relax 已接（22g 号票）**：`Aim.cs:111-115`
+// 在 `calculateTotalValue` 里折减 snap 与 flow，同样由 oracle 验收。Magnetised/TouchDevice 不在本仓 mod 面板上，
 // 仍未实现（等价于"未选中时的默认路径"）。
 
 import { lerp, logistic, norm, pow } from '../../mathUtils.ts'
@@ -75,10 +76,16 @@ export class Aim extends VariableLengthStrainSkill<OsuDifficultyHitObject> {
   }
 
   private calculateTotalValue(snapDifficulty: number, agilityDifficulty: number, flowDifficulty: number): number {
-    const combinedSnapDifficulty = norm(COMBINED_SNAP_NORM_EXPONENT, snapDifficulty, agilityDifficulty)
+    let combinedSnapDifficulty = norm(COMBINED_SNAP_NORM_EXPONENT, snapDifficulty, agilityDifficulty)
 
     const pSnap = calculateSnapFlowProbability(flowDifficulty / combinedSnapDifficulty)
     const pFlow = 1 - pSnap
+
+    // `Aim.cs:111-115`：RX 在 pSnap 算完之后才折减（概率按折减前的比值），位置在合成之前。
+    if (this.hasMod('RX')) {
+      combinedSnapDifficulty *= 0.75
+      flowDifficulty *= 0.6
+    }
 
     const totalDifficulty = combinedSnapDifficulty * pSnap + flowDifficulty * pFlow
 

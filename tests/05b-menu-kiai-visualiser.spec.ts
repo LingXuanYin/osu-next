@@ -13,6 +13,7 @@ import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { clickUnlessSelected } from './helpers/songSelect43o'
+import { waitForLogoSettled } from './helpers/sharedLogo05e'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, stereoToneWav, broadbandNoiseWav } from './helpers/menu05b'
 import { SIDE_FLASH_BOX_FADE_IN_MS } from '../src/screens/menu/menuKiai.ts'
 
@@ -90,11 +91,11 @@ test('logo 频谱环在选歌页与主菜单都渲染满官方 5 轮（1000 根�
   await uploadAndSelect(page, osuText, 8)
 
   // 选歌页挂件：`visualiser_rounds=5` × `bars_per_visualiser=200`。
-  await expect(page.locator('[data-testid="song-select-logo"] .logo-visualiser-bar')).toHaveCount(1000)
+  await expect(page.locator('[data-testid="shared-logo"] .logo-visualiser-bar')).toHaveCount(1000)
 
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
-  await expect(page.locator('[data-testid="main-menu"] .logo-visualiser-bar')).toHaveCount(1000)
+  await expect(page.locator('[data-testid="shared-logo"] .logo-visualiser-bar')).toHaveCount(1000)
 
   expect(errors).toEqual([])
 })
@@ -233,7 +234,7 @@ test('修复轮 2（item 3）：宽带音频下频谱环各条形长度明显起
 
   const readHeights = (): Promise<number[]> =>
     page.evaluate(() => {
-      const bars = document.querySelectorAll('[data-testid="main-menu"] .logo-visualiser-bar')
+      const bars = document.querySelectorAll('[data-testid="shared-logo"] .logo-visualiser-bar')
       return Array.from(bars)
         .slice(0, 200) // 只取第一圈（200 根），5 圈是同一份 amplitudes 的重复，取一圈即可看出起伏
         .map((el) => Number(el.getAttribute('height') ?? '0'))
@@ -377,7 +378,7 @@ test('修复轮 8 item 2：非 kiai 段响亮音频下，条形根部落在球�
 
   let best: { ballRadiusPx: number; rootDistPx: number; tipDistPx: number } | null = null
   for (let attempt = 0; attempt < 15; attempt++) {
-    const m = await measureVisualiserGeometryPx(page, '[data-testid="main-menu"]')
+    const m = await measureVisualiserGeometryPx(page, '[data-testid="shared-logo"]')
     if (m && (!best || m.tipDistPx - m.ballRadiusPx > best.tipDistPx - best.ballRadiusPx)) best = m
     if (best && best.tipDistPx - best.ballRadiusPx > 40) break
     await page.waitForTimeout(100)
@@ -439,7 +440,7 @@ test('修复轮 8 item 2：kiai 段响亮音频下，条形尖端在真实屏幕
     await expect
       .poll(
         async () => {
-          const m = await measureVisualiserGeometryPx(page, '[data-testid="main-menu"]')
+          const m = await measureVisualiserGeometryPx(page, '[data-testid="shared-logo"]')
           lastMeasurement = m
           return m ? m.tipDistPx - m.ballRadiusPx : Number.NEGATIVE_INFINITY
         },
@@ -696,7 +697,7 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
   )
 
   // ② 逐帧观测 2.5s（≈50 次引擎更新）。
-  const obs = await observeMaxBar(page, '[data-testid="main-menu"]', 2500)
+  const obs = await observeMaxBar(page, '[data-testid="shared-logo"]', 2500)
   expect(obs, '主菜单下取不到 logo 或频谱条').not.toBeNull()
   const o = obs!
 
@@ -778,8 +779,10 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
   await gotoSongSelect(page)
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
+  // 05e：logo 是共享层里全站唯一的那一个，从选歌页回到主菜单要走一段交接（H4），直径在途中；等它停稳再量。
+  await waitForLogoSettled(page)
 
-  const widthPx = await measureBarWidthPx(page, '[data-testid="main-menu"]')
+  const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
   const expected = 200 * BAR_WIDTH_FACTOR
   expect(widthPx, '主菜单 logo-visualiser-bar 未找到或 getScreenCTM 取不到').not.toBeNull()
   expect(
@@ -814,7 +817,8 @@ test('修复轮 9：选歌页 logo 条形宽度同样按公式随直径缩放（
   const viewport = page.viewportSize()
   expect(viewport, '取不到视口尺寸').not.toBeNull()
   const diameter = officialSongSelectLogoDiameterPx(viewport!)
-  const widthPx = await measureBarWidthPx(page, '[data-testid="song-select-logo"]')
+  await waitForLogoSettled(page)
+  const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
   const expected = diameter * BAR_WIDTH_FACTOR
   expect(widthPx, '选歌页 logo 的 logo-visualiser-bar 未找到或 getScreenCTM 取不到').not.toBeNull()
   expect(
@@ -1188,6 +1192,11 @@ test('修复轮 6 item 2：非 kiai 拍不脉冲——响亮音频但不在 kiai
       return el ? Number(getComputedStyle(el).opacity) : null
     })
 
+  // 05e：选歌页 → 主菜单是 logo 的返回交接（H4，约 320 ms），期间 logo 的整体透明度在爬升，环的透明度 = 脉冲基准 0.5 × 当前 alpha；
+  // 等交接走完（alpha 到 1）再采样，才是在测「非 kiai 拍不脉冲」。
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __owLogoFrame?: () => { alpha: number } | null }).__owLogoFrame?.()?.alpha ?? 0), { timeout: 5000 })
+    .toBe(1) // OutQuint 的尾巴到不了 1 就差 1e-5，环的读数是 0.5 × alpha，所以要等到交接计划走完（alpha 恰为 1）
   // 采样若干帧、跨过几个拍点（beatLength 默认 1000ms），全程应恒为基准——没有 kiai 就不该脉冲。
   for (let i = 0; i < 8; i++) {
     const v = await readOpacity()

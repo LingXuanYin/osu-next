@@ -18,6 +18,8 @@
   import { onMount, onDestroy } from 'svelte'
   import { introFrameAt, INTRO_TOTAL_MS, type IntroFrame } from './introTimeline.ts'
   import RulesetIcon from '../RulesetIcon.svelte'
+  import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
+  import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
 
   interface Props {
     onComplete: () => void
@@ -28,6 +30,25 @@
   let rafHandle: number | null = null
   let startMs: number | null = null
   let completed = false
+  let stageEl: HTMLDivElement | null = null
+
+  /**
+   * 05e：片头结束时在屏心认领共享 logo（官方 `IntroTriangles.cs:246-258`：`logo_2` 处 `logo.FadeIn()`，然后 `LoadMenu()`）。
+   * 认领的是「片头」这个持有者，紧接着 `onComplete()` 让主菜单挂载并认领，交接起点就是这里的静止帧（屏心、scale 1、alpha 1）。
+   * 几何在认领时取一次快照：片头屏随即卸载，不能让后面的交接再去量一个已脱离文档的节点。
+   */
+  function claimIntroLogo(): void {
+    if (!stageEl) return
+    const r = stageEl.getBoundingClientRect()
+    const cx = r.left + r.width / 2
+    const cy = r.top + r.height / 2
+    claimSharedLogo({
+      owner: 'intro',
+      input: 'click',
+      disabled: true,
+      geometry: () => ({ cx, cy, restScale: 1, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER }),
+    })
+  }
 
   function tick(nowMs: number): void {
     if (startMs === null) startMs = nowMs
@@ -36,6 +57,7 @@
     if (next.complete) {
       if (!completed) {
         completed = true
+        claimIntroLogo()
         onComplete()
       }
       return // 已完成，停止排下一帧（父组件即将卸载本组件）
@@ -60,7 +82,7 @@
   })
 </script>
 
-<div class="intro-stage" data-testid="intro-screen" data-complete={frame.complete}>
+<div class="intro-stage" data-testid="intro-screen" data-complete={frame.complete} bind:this={stageEl}>
   <!-- 官方 GlitchingTriangles：随机三角形闪现故障层。素材自绘（纯 CSS 三角形，非官方贴图）。 -->
   <div class="intro-triangles" class:is-visible={frame.trianglesVisible} aria-hidden="true">
     <span class="intro-triangle t1"></span>
