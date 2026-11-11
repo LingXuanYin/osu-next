@@ -119,15 +119,15 @@ async function shotAround(page: Page, play: Play17c, cx: number, cy: number, siz
 /** 逐帧标记的半环只有 0.8 个 osu 像素宽，抗锯齿后到不了纯黄；改按色相判「偏黄」（红绿都明显高于蓝，灰与粉都不满足）。 */
 const yellowish = (p: readonly number[]): boolean => p[0]! - p[2]! > 50 && p[1]! - p[2]! > 40
 
-/** 区域里黄色像素（官方 `Yellow`）在中线左 / 右各有几个（中线两侧各留 3 像素，避开两半环之间的缝）。 */
-function yellowSides(shot: Awaited<ReturnType<typeof shotAround>>, isYellow: (p: readonly number[]) => boolean = (p) => near(p, YELLOW, 24)): { left: number; right: number } {
+/** 区域里黄色像素（官方 `Yellow`）在中线左 / 右各有几个（中线两侧各留 `gap` 像素，避开两半环之间的缝；逐帧标记整个只有 ~5 像素宽，半环就在中线两侧 1–3 像素里，所以那里留 0）。 */
+function yellowSides(shot: Awaited<ReturnType<typeof shotAround>>, isYellow: (p: readonly number[]) => boolean = (p) => near(p, YELLOW, 24), gap = 3): { left: number; right: number } {
   let left = 0
   let right = 0
   for (let y = 0; y < shot.size; y++) {
     for (let x = 0; x < shot.size; x++) {
       if (!isYellow(shot.at(x, y))) continue
-      if (x < shot.half - 3) left += 1
-      else if (x > shot.half + 3) right += 1
+      if (x < shot.half - gap) left += 1
+      else if (x > shot.half + gap) right += 1
     }
   }
   return { left, right }
@@ -247,7 +247,7 @@ test('2 逐帧标记：每一帧一个采样点，按住的帧画深灰圆加对
   expect(last.discRadiusPx).toBeCloseTo(2 * play.scale, 6)
   const heldShot = await shotAround(page, play, last.x, last.y, 24)
   expect(near(heldShot.at(heldShot.half, heldShot.half), GRAY4, 24), `按住的采样点圆心像素 ${heldShot.at(heldShot.half, heldShot.half)}`).toBe(true)
-  const heldYellow = yellowSides(heldShot, yellowish)
+  const heldYellow = yellowSides(heldShot, yellowish, 0)
   expect(heldYellow.left, '左键按住：左半环有黄色').toBeGreaterThan(0)
   expect(heldYellow.right, '左键按住：右半没有黄色').toBe(0)
 
