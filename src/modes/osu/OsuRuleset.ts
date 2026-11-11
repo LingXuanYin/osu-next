@@ -436,6 +436,8 @@ export class OsuRuleset implements ModeRuleset {
   private circles: OsuCircleState[] = [] // 普通圆圈 + 滑条头，按时间升序（note lock 的判定范围）
   private sliders: OsuSliderState[] = []
   private spinners: OsuSpinnerState[] = []
+  /** 22g：Spun Out（`OsuModSpunOut.cs`）——转盘不吃玩家输入、转盘时间窗内自己转，见 `advanceSpinner`。`loadBeatmap` 按 mods 写入。 */
+  private spunOut = false
   private judgedCount = 0
   private totalJudgeableCount = 0
   private cursor = new CursorTrack()
@@ -753,6 +755,7 @@ export class OsuRuleset implements ModeRuleset {
     this.judgedCount = 0
     this.totalJudgeableCount = descriptors.length
     this.cursor = new CursorTrack()
+    this.spunOut = options?.mods?.includes('SO') === true
 
     this.scoreProcessor = new OsuScoreProcessor()
     this.scoreProcessor.applyBeatmap(descriptors)
@@ -1755,7 +1758,15 @@ export class OsuRuleset implements ModeRuleset {
       // 那样会漏掉"时间没往前走、但期间又落了新采样"这一格（回放通路每一帧都是这种形状）。
       const samples = this.cursor.samplesAfterSeq(spinner.consumedCursorSeq, spinner.startTime, upTo)
       if (samples.length > 0 || upTo > spinner.processedUntilMs) {
-        for (const s of samples) {
+        // 22g：SO 不吃玩家输入（`OsuModSpunOut.cs:30` `HandleUserInput = false`），旋转量只由时间决定——
+        // 每个谱面毫秒转 1.01 × SpinsRequired × 360° / Duration（`:50-52`；官方按墙钟时间算、`AddRotation` 再乘游玩速率，
+        // 对谱面时间就是这个式子，所以整段累计恒为 1.01 × SpinsRequired 圈，与 DT / HT 无关）。采样照常消费（只是不计旋转）。
+        const synthetic = this.spunOut ? this.spunOutDeltaDeg(spinner, upTo) : 0
+        if (synthetic !== 0) {
+          this.reportSpinnerDelta(spinner, synthetic, trackTimeMs, upTo)
+          spinner.currentRotationDeg += synthetic
+        }
+        for (const s of this.spunOut ? [] : samples) {
           const angleDeg = -Math.atan2(s.x - spinner.x, s.y - spinner.y) * (180 / Math.PI)
           if (spinner.lastAngleDeg !== null) {
             let delta = angleDeg - spinner.lastAngleDeg
@@ -1772,6 +1783,7 @@ export class OsuRuleset implements ModeRuleset {
           spinner.lastAngleDeg = angleDeg
           spinner.consumedCursorSeq = s.seq
         }
+        if (this.spunOut && samples.length > 0) spinner.consumedCursorSeq = samples[samples.length - 1]!.seq
         spinner.processedUntilMs = Math.max(spinner.processedUntilMs, upTo)
         spinner.rpm = this.computeSpinnerRpm(spinner, upTo)
       }
@@ -1786,7 +1798,7 @@ export class OsuRuleset implements ModeRuleset {
       !spinner.judged &&
       trackTimeMs >= spinner.startTime &&
       trackTimeMs < spinner.endTime &&
-      this.cursor.isDownAt(trackTimeMs)
+      (this.spunOut || this.cursor.isDownAt(trackTimeMs))
     ) {
       spinner.timeStartedMs = trackTimeMs
     }
@@ -1831,6 +1843,14 @@ export class OsuRuleset implements ModeRuleset {
     else if (progress > 0.75) result = HitResult.Meh
     else result = defaultMinResultFor(HitResult.Great)
     this.judgeSpinner(spinner, result, trackTimeMs - spinner.endTime, 0)
+  }
+
+  /** 22g：SO 在 `(processedUntilMs, upTo]` 这一段该转的角度（`OsuModSpunOut.cs:50-52`）；转盘开始之前、零时长都是 0。 */
+  private spunOutDeltaDeg(spinner: OsuSpinnerState, upTo: number): number {
+    const duration = spinner.endTime - spinner.startTime
+    const from = Math.max(spinner.processedUntilMs, spinner.startTime)
+    if (duration <= 0 || upTo <= from) return 0
+    return (1.01 * spinner.spinsRequired * 360 * (upTo - from)) / duration
   }
 
   /** 官方 `SpinnerSpinHistory.ReportDelta`：累积绝对旋转量，每凑满 360° 记一整圈（方向由这一整
