@@ -150,6 +150,14 @@ export function legacyFrameLengthMs(frameCount: number, raw: string | undefined)
 }
 
 /**
+ * 滑条球逐帧动画的帧长（`LegacySliderBall.cs:118-120`）：`max(0.15 / 滑条速度 × SIXTY_FRAME_TIME, SIXTY_FRAME_TIME)`。速度是 `HitObject.Velocity`（osu 像素 / ms）；
+ * 与 `AnimationFramerate` 无关（球的帧是 `AddFrame(texture, frameDelay)` 逐帧给的时长，不走 `getFrameLength`）。
+ */
+export function legacySliderBallFrameLengthMs(velocityPxPerMs: number): number {
+  return Math.max((0.15 / velocityPxPerMs) * LEGACY_SIXTY_FRAME_MS, LEGACY_SIXTY_FRAME_MS)
+}
+
+/**
  * 帧动画在 `tMs` 显示第几帧（0 起）。官方 `PlaybackPosition`（`AnimationClockComposite.cs:84-99`）：循环时 `位置 % 总长`，再夹进 `[0, 总长]`；
  * 帧由 `位置` 落在哪一帧的 `[起, 止)` 里定（`Animation.cs:132-155`），帧等长时就是 `floor(位置 / 帧长)`，不循环时停在最后一帧。
  * `startMs`：动画的起点（位置 0 的谱面时刻）。

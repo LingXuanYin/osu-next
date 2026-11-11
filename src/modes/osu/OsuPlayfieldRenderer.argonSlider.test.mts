@@ -263,7 +263,7 @@ test('滑条体（内置）：淡入 / 淡出时整体透明度交给滤镜（�
   near(r.bodyFadeFilterAlpha!, 0.5, 1e-9, '淡出时滤镜 alpha = bodyAlpha')
 })
 
-test('导入皮肤的滑条体：淡入时不挂滤镜（旧的单笔描边，alpha 直接乘进描边）', async (t) => {
+test('导入皮肤的滑条体：多带描边（阴影 / 边框 / 主体）用替换混合叠画，整体 alpha 走滤镜（39g；官方是一根管、整体乘 alpha，不是每带各自混合）', async (t) => {
   const skin = {
     'hitcircle.png': pngOfSize(128, 128),
     'hitcircleoverlay.png': pngOfSize(128, 128),
@@ -272,7 +272,7 @@ test('导入皮肤的滑条体：淡入时不挂滤镜（旧的单笔描边，al
   const s = ruleset.sliderStates[0]!
   const r = sliderAt(renderer, ruleset, s.startTime - s.preemptMs + s.fadeInMs / 2)
   near(r.bodyAlpha, 0.5, 1e-9, '淡入一半的 bodyAlpha')
-  assert.equal(r.bodyFadeFilterAlpha, null)
+  near(r.bodyFadeFilterAlpha!, 0.5, 1e-9, '旧版滑条体恒挂滤镜，滤镜 alpha = bodyAlpha')
 })
 
 test('导入皮肤的折返箭头：贴图精灵，朝向与内置同一条规则', async (t) => {
