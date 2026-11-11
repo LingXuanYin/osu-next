@@ -33,6 +33,7 @@ function writeVisualPng(name: string, png: Buffer): void {
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 import { computeTaikoLayout } from '../src/modes/taiko/layout.ts'
 import { buildSolidColorPng, buildFramedSquarePng, buildConcentricRingsPng, decodePng, scanHorizontalRun, scanHorizontalSpan, scanVerticalRun, buildTaikoSkinOsk, buildTaikoSkinOskFiles, buildTaikoFixtureOsz, TAIKO_HIT, buildTaikoDrumRollFixtureOsz, TAIKO_DRUMROLL, buildTaikoSwellFixtureOsz, TAIKO_SWELL_SAMPLE_MS } from './helpers/skin39d'
 
@@ -85,10 +86,9 @@ async function stageBox(page: Page): Promise<{ width: number; height: number; le
  *  确定性的，播放态下 seek 到物件自己的时刻后游戏会继续按真实时间流逝，容易漂过判定窗口变成
  *  MISS（云端实测过：taiko 鼓点会在截图前已经判定失败并开始淡出，见 `.tmp/39d-fix-r1.md`）。 */
 async function pauseGameplay(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await hidePauseMenuForPixels(page)
 }
 
 test('taiko 鼓点：非标准尺寸贴图按自身显示尺寸参与计算（独立手算的官方公式，含 DrawHeight/128 缩放系数）', async ({ page }) => {
