@@ -60,15 +60,17 @@
 
 <style>
   .fps-meter {
-  /* 32b 修复轮 5：官方 `osu.Game/OsuGame.cs` 的 `FPSCounter` 用 `Anchor.BottomRight` /
-   * `Origin.BottomRight` / `Margin(5)`，且挂进 `topMostOverlayContent`（整个应用最顶层，
-   * 盖过设置浮层/暂停菜单/通知托盘）。本组件同样改成右下角；`bottom: 4rem` 是特意抬高，
-   * 垂直避开同样贴右下角、`z-index: 30` 的 `KeyCounter.svelte`（`bottom: 0.5rem; right: 0.5rem`），
-   * 两者叠加显示时不重叠。`z-index: 70` 高于 `.settings-overlay` 的 40 与 `NotificationTray`
-   * 的 60，保证设置面板打开时 FPS 表仍然可见、可读数字仍在跳动。 */
+  /* 官方 `osu.Game/OsuGame.cs:1161-1166` 的 `FPSCounter`：`Anchor.BottomRight` / `Origin.BottomRight` / `Margin(5)`，
+   * 挂进 `topMostOverlayContent`（整个应用最顶层，盖过设置浮层/暂停菜单/通知托盘）。
+   * 边距 5 是官方单位：`topMostOverlayContent` 与工具栏（`OsuGame.cs:1184-1193`）同挂在这一层，在 `CreateScalingContainer()` 的
+   * `ScalingContainer(ScalingMode.Everything)` 之内（`OsuGame.cs:942`、`OsuGameBase.cs:409`、`OsuGame.cs:1151`），单位是外层的 `--s1`
+   * （46c 写在根上），所以右、下边距各 5·s1，贴右下角。
+   * 门禁修复 FPS 表：32b 修复轮 5 曾把 `bottom` 抬到 4rem，只为避开当时贴底（`bottom: 0.5rem`）的按键计数器；07b 把计数器挪到官方位置
+   * （`ArgonSkin.cs:239-241`，离底边 66 单位、离右边 36 单位）之后，这个抬高反而与计数器相交，回到官方位置，两者自然错开。
+   * `z-index: 70` 高于 `.settings-overlay` 的 40 与 `NotificationTray` 的 60，保证设置面板打开时 FPS 表仍然可见、可读数字仍在跳动。 */
     position: fixed;
-    bottom: 4rem;
-    right: 0.5rem;
+    bottom: calc(var(--s1) * 5);
+    right: calc(var(--s1) * 5);
     z-index: 70;
     display: flex;
     gap: 0.5rem;
