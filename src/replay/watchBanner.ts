@@ -4,8 +4,37 @@
 // 缓动用本仓现有的实现：src/storyboard/easing.ts 的 applyEasing(13, t)。13 是 OutQuint，见 osu-framework Easing.cs:24 的声明序号。
 import { applyEasing } from '../storyboard/easing.ts'
 import { pickRomanisable } from '../i18n/romanisable.ts'
+import { t } from '../i18n/index.ts'
+import { ReplayStrings } from '../i18n/strings/replay.ts'
 
 export const BANNER_FADE_IN_MS = 2000
+
+/** 横幅文字的一段：`strong` 为真的三处（玩家名、谱面名、日期）半粗（官方 `ReplayPlayer.cs:112-120`）。 */
+export interface BannerPart {
+  readonly text: string
+  readonly strong: boolean
+}
+
+const PLAYER_MARK = '\u0001'
+const TITLE_MARK = '\u0002'
+const DATE_MARK = '\u0003'
+
+/**
+ * 把整句译文（`replay.banner.text`，三个占位符的位置各语言不同）拆成「普通文字 / 半粗的值」交错的几段。
+ * 先用三个控制字符占位取词，再按它们切开，最后才把真实的名字填进去：名字里带什么字符都不会影响切分。
+ */
+export function bannerParts(playerName: string, beatmapTitle: string, dateText: string): BannerPart[] {
+  const sentence = t(ReplayStrings.bannerText, { player: PLAYER_MARK, title: TITLE_MARK, date: DATE_MARK })
+  const parts: BannerPart[] = []
+  for (const piece of sentence.split(/([\u0001\u0002\u0003])/)) {
+    if (piece === '') continue
+    if (piece === PLAYER_MARK) parts.push({ text: playerName, strong: true })
+    else if (piece === TITLE_MARK) parts.push({ text: beatmapTitle, strong: true })
+    else if (piece === DATE_MARK) parts.push({ text: dateText, strong: true })
+    else parts.push({ text: piece, strong: false })
+  }
+  return parts
+}
 const EASING_OUT_QUINT = 13
 /** :34 `ElapsedFrameTime × 0.05f`：0.05f 是 float 字面量。 */
 const SCROLL_PX_PER_MS = Math.fround(0.05)

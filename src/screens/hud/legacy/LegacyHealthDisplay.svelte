@@ -3,6 +3,8 @@
   // 新式（背景所在那一层有 `scorebar-marker`）与旧式（`ki` / `kidanger` / `kidanger2`）的差别、填充条位置、标记着色全在 `legacyHealthModel.ts`；
   // 默认位置 (0, 0) 左上（`LegacySkin.cs:459-468` 没给位置）；布局 JSON 给时用它的。动画是 `legacyHealthModel.ts` 的状态机，时间由这里的 rAF 给。
   import { onMount, untrack } from 'svelte'
+  import { t } from '../../../i18n/index.ts'
+  import { GameplayStrings } from '../../../i18n/strings/gameplay.ts'
   import { legacyAnimationFrameIndex } from '../../../modes/osu/osuLegacyFeedbackCurves.ts'
   import { placementStyle, type Placement } from '../hudLayout.ts'
   import type { LegacyHealthKit } from '../legacyHudKit.ts'
@@ -61,7 +63,7 @@
   data-family="legacy"
   data-health={health.toFixed(3)}
   role="progressbar"
-  aria-label="血量"
+  aria-label={t(GameplayStrings.hudHealth)}
   aria-valuemin={0}
   aria-valuemax={100}
   aria-valuenow={Math.round(health * 100)}
