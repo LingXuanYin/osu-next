@@ -77,10 +77,10 @@
 // 误差，与是否重排无关，因为 SamplePlayer 一旦建了 source，用的就是建它那一刻的 contextTimeSec，
 // 后续帧的重复调用只会被 has(beatKey) 挡掉，不会更新已经建好的排定）：
 //
-// W 是多少？`msUntilNextBoundary <= lookaheadMs + outputLatencyMs` 是触发阈值（听到的时间轴），
-// 真正排定的目标 `contextTimeAtTrackTime()` 算的是到达时间轴——本文件"直接相加、不乘 rate"一节
-// 已经证明两条时间轴的差正好是 `outputLatencyMs/rate`，代入阈值可得触发那一刻的真实物理提前量
-// = `(msUntilNextBoundary − outputLatencyMs)/rate = lookaheadMs/rate`——**outputLatencyMs 在这一步
+// W 是多少？`msUntilNextBoundary <= lookaheadMs + outputLatencyMs × rate` 是触发阈值（听到的时间轴，谱面 ms），
+// 真正排定的目标 `contextTimeAtTrackTime()` 算的是到达时间轴——下面「前瞻」一节的推导（D352）
+// 证明两条时间轴的差正好是 `outputLatencyMs` 个真实毫秒（不随速率变），代入阈值可得触发那一刻的真实物理提前量
+// = `msUntilNextBoundary/rate − outputLatencyMs = lookaheadMs/rate`——**outputLatencyMs 在这一步
 // 代数消掉了**，它只是"听到时间→到达时间"的换算量，不会让排定到发声之间的真实时间变长。所以
 // W ≈ lookaheadMs/rate ≈ 2 × 一帧真实耗时 ≈ **33ms**（60fps，16.7ms/帧），不是"典型两帧窗口
 // 65ms"——核实方 P-late 实测排定提前量中位数 19-28ms，与 33ms 量级吻合，不是 65ms。单次掉帧
@@ -142,7 +142,7 @@
 // 排进 Web Audio（`start(when)` 由音频线程准点执行，主线程停多久都不影响）——给前瞻窗口一个下限。
 //
 // **下限的判据**。设相邻两次调用的墙钟间隔为 g，谱面速率为 r（谱面 ms / 真实 ms），窗口
-// W = 前瞻 + `outputLatencyMs`（下面前瞻分支的触发阈值）。夹在两次调用之间、边界在第 1 次调用时
+// W = 前瞻 + `outputLatencyMs × rate`（下面前瞻分支的触发阈值，谱面 ms）。夹在两次调用之间、边界在第 1 次调用时
 // 距离为 d（听到的时间轴上的谱面 ms）的一拍：
 //   - 第 1 次调用把它排进去 ⇔ d ≤ W；
 //   - 否则两次调用之间谱面时间前进 r·g，第 2 次调用时它已经过去 r·g − d；反应式分支只接受 < 16ms。
@@ -197,13 +197,21 @@ const LOOKAHEAD_FRAME_MULTIPLIER = 2
 export const DESIGN_FRAME_GAP_MS = 130
 
 /** 24f：前瞻窗口下限（谱面 ms）= `rate × DESIGN_FRAME_GAP_MS − MISTIMED_ALLOWANCE_MS`（判据见文件头）。
- *  `rate` 是此刻的播放速率（谱面 ms / 真实 ms）。`outputLatencyMs` 另在触发阈值里加（`W = 前瞻 + outputLatencyMs`），
+ *  `rate` 是此刻的播放速率（谱面 ms / 真实 ms）。`outputLatencyMs × rate` 另在触发阈值里加（`W = 前瞻 + outputLatencyMs × rate`），
  *  所以这里按 0 算，偏保守。速率不是有限正数（不应出现：`AudioClock.play/setRate` 都要求调用方给出）时没有
  *  可信的换算，返回 0——退回到只靠观测步长的窗口，而不是返回 NaN/Infinity 让每一帧都触发。
  *  导出供单测与端到端按同一个公式推几何，不要在别处再抄一份。 */
 export function lookaheadFloorMs(rate: number): number {
   if (!(Number.isFinite(rate) && rate > 0)) return 0
   return Math.max(0, rate * DESIGN_FRAME_GAP_MS - MISTIMED_ALLOWANCE_MS)
+}
+
+/** 触发阈值里输出延迟的那一项（谱面 ms）：`outputLatencyMs`（真实 ms）× 此刻的速率（D352，推导见 `advanceMetronome` 的「前瞻」一节）。
+ *  速率不是有限正数时没有可信的换算，按 0 算（偏保守，与 `lookaheadFloorMs` 一致）：不让 NaN 进比较——`msUntilNextBoundary > NaN` 恒为假，
+ *  会让每一帧都排。 */
+function outputLatencyWindowMs(outputLatencyMs: number, rate: number): number {
+  if (!(Number.isFinite(rate) && rate > 0)) return 0
+  return outputLatencyMs * rate
 }
 
 export interface MetronomeState {
@@ -358,30 +366,28 @@ export function advanceMetronome(
   // `outputLatencyMs`），而真正排定的目标 `contextTimeAtTrackTime()`（`AudioClock.ts`）算的是
   // **到达 DAC 的时间**（只加 `userOffsetMs`，不加 `outputLatencyMs`，见该方法文档"刻意不对称"）——
   // 到达时刻天然比听到时刻早 `outputLatencyMs`。不补偿的后果：`lookaheadMs`（本票修复轮 1 设计
-  // 的原意是"提前这么久去排"）在**到达时间轴**上实际只剩 `lookaheadMs − outputLatencyMs`——headless
-  // 环境 `lookaheadMs≈33ms`、`outputLatencyMs≈32ms`，实际提前量只剩约 1ms，再刨掉 decode 的
+  // 的原意是"提前这么久去排"）在**到达时间轴**上实际只剩 `lookaheadMs/rate − outputLatencyMs`（真实 ms）——
+  // headless 环境、rate = 1 时 `lookaheadMs≈33ms`、`outputLatencyMs≈32ms`，实际提前量只剩约 1ms，再刨掉 decode 的
   // 1.4-4.6ms 异步耗时，几乎全部排定请求落地时 `contextTimeSec` 已经过去，退化成"立即播放"而不是
   // 精确排定——核实方 P-late 实测：排进未来的 start 只剩 1/29、0/29、0/28，实际迟到 0.5-22ms；
   // 冻结 outputLatency=0 的对照组（M7）29/29 精确排进未来、迟到 0，证实问题出在这条不对称本身，
   // 不是插值或别的什么。
-  // 修法：把 `outputLatencyMs` 直接加进比较阈值——效果等价于"提前 lookaheadMs（到达时间轴）+
-  // outputLatencyMs（补偿两个时间基准的落差）"，换算回听到时间轴上看到的窗口自然变宽了
-  // `outputLatencyMs`，但这不是"故意排得更早"，是把两条时间轴重新对齐回同一个基准。
+  // 修法：把 `outputLatencyMs × rate` 加进比较阈值——效果等价于"提前 lookaheadMs（到达时间轴）+
+  // outputLatencyMs × rate（补偿两个时间基准的落差）"，换算回听到时间轴上看到的窗口自然变宽了
+  // `outputLatencyMs × rate` 个谱面 ms，但这不是"故意排得更早"，是把两条时间轴重新对齐回同一个基准。
   //
-  // **直接相加、不乘 `rate`，两条时间轴的定义决定了这里必须不乘**（`AudioClock.ts` `totalOffsetMs`
-  // getter：`outputLatencyMs + userOffsetMsValue`；`rawSourceTimeMs()`：`raw - totalOffsetMs`；
-  // `contextTimeAtTrackTime()`：`raw = trackTimeMs + userOffsetMs`，**不加** `outputLatencyMs`）。
-  // 设某一刻 `ctx.currentTime = T`、此刻 `getCurrentTimeMs() = timeMs`，代入两个方法互相消元可得
-  // `contextTimeAtTrackTime(timeMs) = T − outputLatencyMs/rate`（秒）；`contextTimeAtTrackTime` 对
-  // `trackTimeMs` 是斜率 `1/rate`（ms/ms）的线性函数，代入 `boundaryTrackTimeMs = timeMs +
-  // msUntilNextBoundary` 得目标物理时刻相对现在的真实提前量
-  // `= (msUntilNextBoundary − outputLatencyMs) / rate`——`rate` 在这一步已经把
-  // `msUntilNextBoundary`（谱面 ms）折算回真实 ms，`outputLatencyMs` 本身已经是真实 ms，两者相减
-  // 后再除 `rate` 一次即可，不需要先把 `outputLatencyMs` 乘 `rate` 换算成谱面 ms 再减。要让这个
-  // 真实提前量等于 `lookaheadMs/rate`（`lookaheadMs` 由观测到的谱面步长求得，本身已隐含 `rate`，
-  // 见 `estimatedLookaheadMs` 文档，`/rate` 换回真实 ms 后就是"最近 2 个真实帧"这个不随速率变化的
-  // 目标提前量），解得触发阈值 `msUntilNextBoundary = lookaheadMs + outputLatencyMs`——`rate` 在
-  // 等式两边同时约掉，这正是这里不需要（也不能）再乘一次 `rate` 的代数原因，不是巧合。
+  // **阈值里的 `outputLatencyMs` 要乘 `rate`（D352）**：偏移是真实毫秒，读数是
+  // `R(t) = track(t) − (outputLatencyMs + userOffsetMs) × r`（`AudioClock.ts` 文件头），
+  // `contextTimeAtTrackTime(x)` 解的是「只含用户偏移的读数等于 x」：`track(t) − userOffsetMs × r = x`，**不含** `outputLatencyMs`。
+  // 两式相减：读数等于 `timeMs` 的那一刻记 `t₀`（恒速），读数每走 1 谱面 ms 要 `1/rate` 真实 ms，所以
+  //     `contextTimeAtTrackTime(x) = t₀ + (x − timeMs)/(1000·rate) − outputLatencyMs/1000`（秒）；
+  // 即 `contextTimeAtTrackTime(timeMs) = t₀ − outputLatencyMs/1000`：到达比听到早 `outputLatencyMs` 个**真实**毫秒，不除以 `rate`。
+  // 代入 `x = boundaryTrackTimeMs = timeMs + msUntilNextBoundary`，目标物理时刻相对现在的真实提前量
+  //     `= msUntilNextBoundary/rate − outputLatencyMs`（真实 ms）。
+  // 要让它等于 `lookaheadMs/rate`（`lookaheadMs` 由观测到的谱面步长求得，本身已隐含 `rate`，见 `estimatedLookaheadMs` 文档，
+  // `/rate` 换回真实 ms 后就是"最近 2 个真实帧"这个不随速率变化的目标提前量），解得触发阈值
+  //     `msUntilNextBoundary = lookaheadMs + outputLatencyMs × rate`——`outputLatencyMs` 是真实 ms，换成谱面 ms 要乘 `rate`；
+  // 乘 `rate` 之后真实提前量里的 `outputLatencyMs` 刚好消掉，`W = lookaheadMs/rate` 不随 `outputLatencyMs` 变，不是巧合。
   const msUntilNextBoundary = timingPoint.beatLength - sinceLastBeat
   const nextBeatIndex = beatIndex + 1
   const nextKey = `${timingPoint.time}:${nextBeatIndex}`
@@ -406,7 +412,7 @@ export function advanceMetronome(
   // 表项建好为止）——`has(beatKey)` 这条检查在调用当场就同步短路，不会真的重复发起解码/创建
   // source（唯一的例外是"表项还没建好、上一次的解码还在飞"这个短暂窗口，两次解码同时在飞，
   // `playMetronomeClick` 的 post-decode 二次检查负责收尾，见该方法文档），成本可以忽略。
-  if (msUntilNextBoundary > lookaheadMs + outputLatencyMs) return null
+  if (msUntilNextBoundary > lookaheadMs + outputLatencyWindowMs(outputLatencyMs, rate)) return null
 
   const nextPitch: 1 | 0.5 = nextBeatIndex % timeSignature === 0 ? 1 : 0.5
 
