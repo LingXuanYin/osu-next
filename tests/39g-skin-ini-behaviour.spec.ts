@@ -375,6 +375,8 @@ interface ObjectsRun {
   /** 三个时刻的球读数与球心像素。 */
   readonly balls: ReadonlyArray<{ readonly slider: OsuFeedbackSnapshot['sliders'][number]; readonly pixel: Rgb }>
   readonly body: { readonly border: readonly [Rgb, Rgb]; readonly centre: Rgb; readonly bg: Rgb }
+  /** 淡出中：整体 alpha 滤镜的读数（稳态为 null）、边框带像素（上）与背景。 */
+  readonly fade: { readonly alpha: number | null; readonly border: Rgb; readonly bg: Rgb }
 }
 
 /** 暂停后读：2900 的圈心（字形），5408 / 5425 / 5442 的球（动画起点 5000 − 1200，帧长 1000 / 60：这三刻落在帧 0 / 1 / 2 的中段），5425 的滑条体。 */
@@ -409,7 +411,18 @@ async function objectsProbe(page: Page, ini: Record<string, string | number>, fr
       }
     }
   }
-  return { play, glyphPixels: glyph?.count ?? 0, circleCentre: meanRgbAt(overlayShot, circle.x, circle.y), balls, body: bodyRead! }
+  // 淡出（结束 5714.3 之后 240 ms 线性）：5834 是一半左右。整体 alpha 走滤镜（旧版滑条体恒挂它），读钩子给的滤镜 alpha 与边框带像素。
+  const fadeSnap = await seekPausedAt(page, 5834)
+  const fadeImg = await shot(page, `${name}-fadeout`)
+  const cy = play.toClient(OBJECTS_MAP.slider.x, OBJECTS_MAP.slider.y).y
+  const x = play.toClient(360, OBJECTS_MAP.slider.y).x
+  const r = CIRCLE_RADIUS_OSU * play.k
+  const fade = {
+    alpha: fadeSnap.sliders[0]!.bodyFadeFilterAlpha,
+    border: meanRgbAt(fadeImg, x, cy - 0.87 * r),
+    bg: [0, 1, 2].map((i) => (meanRgbAt(fadeImg, x, cy - 1.8 * r)[i]! + meanRgbAt(fadeImg, x, cy + 1.8 * r)[i]!) / 2) as unknown as Rgb,
+  }
+  return { play, glyphPixels: glyph?.count ?? 0, circleCentre: meanRgbAt(overlayShot, circle.x, circle.y), balls, body: bodyRead!, fade }
 }
 
 function expectBody(run: ObjectsRun, border: Rgb, accent: Rgb, label: string): void {
@@ -426,7 +439,11 @@ test('滑条球 / 滑条体 / 命中圈：没声明任何键（逐帧球）—�
   for (const [i, b] of run.balls.entries()) expectRgb(b.pixel, [BALL_GREYS[i]!, BALL_GREYS[i]!, BALL_GREYS[i]!], 8, `逐帧：${i} 号帧的球心`)
   // SliderBall / AllowSliderBallTint 没声明：白（`LegacySliderBall.cs:47`）。
   for (const b of run.balls) expect(b.slider.ballTint).toBe(0xffffff)
-  expectBody(run, [255, 255, 255], COMBO, 'default')
+  // 体色没声明 SliderTrackOverride：取连击色（经 0.2 的归一化提亮，见下一条用例的说明）；钩子读到的体色离声明的 Combo1 不远，体心像素按它算。
+  const bodyTint = run.balls[1]!.slider.bodyTint
+  const accent: Rgb = [(bodyTint >> 16) & 255, (bodyTint >> 8) & 255, bodyTint & 255]
+  expectRgb(accent, COMBO, 16, '没声明 SliderTrackOverride：体色取连击色')
+  expectBody(run, [255, 255, 255], accent, 'default')
   // HitCircleOverlayAboveNumber 没声明：官方缺省 true，overlay 压住数字，圈心读到的全是 overlay 的颜色。
   expect(run.glyphPixels, 'overlay 压在数字之上：看不到字形').toBe(0)
   expectRgb(run.circleCentre, OVERLAY_RGB, 8, '圈心是 overlay 颜色')
@@ -449,7 +466,15 @@ test('滑条球 / 滑条体 / 命中圈：声明 SliderBall、SliderBorder、Sli
   // 单张 sliderb：没有帧序列，三个时刻同一帧（逐帧的「关」）。
   expect(run.balls.map((b) => b.slider.ballFrame)).toEqual([0, 0, 0])
   // SliderBorder / SliderTrackOverride：边框带是声明的洋红，体心是声明的主体色。
+  expect(run.balls[1]!.slider.bodyTint, 'SliderTrackOverride 进了体色（取代连击色，不经归一化）').toBe(0xc86432)
   expectBody(run, [255, 0, 255], [200, 100, 50], 'declared')
+  // 淡出一半左右：整体 alpha 作用在整根「管」上，边框带的像素 = 背景 + alpha × (边框色 − 背景)（各带用替换混合叠画，不会让里层透出外层）。
+  const a = run.fade.alpha
+  expect(a, '淡出中旧版滑条体走整体 alpha 滤镜').not.toBeNull()
+  expect(a!, '淡出读数在 0 与 1 之间').toBeGreaterThan(0.2)
+  expect(a!).toBeLessThan(0.8)
+  const want = [0, 1, 2].map((i) => run.fade.bg[i]! + a! * ([255, 0, 255][i]! - run.fade.bg[i]!)) as unknown as Rgb
+  expectRgb(run.fade.border, want, 14, `淡出（滤镜 alpha ${a!.toFixed(2)}）：边框带像素`)
   // HitCircleOverlayAboveNumber: 0：数字画在 overlay 之上，圈心看得到白色字形。
   expect(run.glyphPixels, '数字在 overlay 之上：圈心有字形像素').toBeGreaterThan(10)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
@@ -459,8 +484,11 @@ test('滑条球 / 滑条体 / 命中圈：AllowSliderBallTint: 1 → 球吃连�
   const errors = collectPageErrors(page)
   const run = await objectsProbe(page, { ...DECLARED.general, AllowSliderBallTint: 1 }, false, DECLARED.colours, 'objects-allowtint')
   for (const b of run.balls) {
-    expect(b.slider.ballTint, 'AllowSliderBallTint 开：球的 tint = 连击色').toBe((COMBO[0] << 16) | (COMBO[1] << 8) | COMBO[2])
-    expectRgb(b.pixel, COMBO, 8, 'AllowSliderBallTint：球心像素是连击色')
+    // 球吃的是滑条的强调色 = 皮肤连击色经 `ComboColourNormalisationAmount`（官方缺省 0.2，对最终连击色无条件做，`DrawableHitObject` 渲染层）提亮之后的值：
+    // 离声明的 Combo1 (12,140,36) 不远（实测 (13,152,39)），离声明的 SliderBall 橙色 (255,128,0) 很远；屏幕上球心像素就是钩子读到的 tint。
+    const tint: Rgb = [(b.slider.ballTint >> 16) & 255, (b.slider.ballTint >> 8) & 255, b.slider.ballTint & 255]
+    expectRgb(tint, COMBO, 16, 'AllowSliderBallTint 开：球的 tint 取连击色（不是 SliderBall 的橙色）')
+    expectRgb(b.pixel, tint, 8, 'AllowSliderBallTint：球心像素 = 球的 tint')
   }
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
