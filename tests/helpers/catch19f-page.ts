@@ -11,6 +11,7 @@ import { expect, type Page, type TestInfo } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './gameplayReady'
+import { hidePauseMenuForPixels } from './pauseMenu'
 import { decodePng, at, type Image } from './catch19e-analysis'
 import { DEFAULT_DIM_LEVEL } from '../../src/screens/background/backgroundVisuals.ts'
 import type { CatchObjectsSnapshot } from '../../src/modes/catch/CatchPlayfieldRenderer.ts'
@@ -62,9 +63,9 @@ export async function importSkinViaSettings(page: Page, osk: Buffer, fileName = 
 /** 开局立刻暂停（一局只能暂停一次）、隐藏暂停菜单遮罩、等背景 dim 走到默认值（见 19e spec `pauseOnceAndHideOverlays` 的说明）。
  *  前提：开局之前已 `disableBreakLighten`（各开局入口自己调）；否则首个物件晚的夹具在开场之前算间奏，dim 停在 0.4，这里等不到 0.7。 */
 export async function pauseOnce(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
+  await hidePauseMenuForPixels(page)
   await expect
     .poll(async () => page.evaluate(() => (window as unknown as { __owBackdropState?: () => { dim: number } }).__owBackdropState?.().dim ?? Number.NaN), {
       timeout: 10000,

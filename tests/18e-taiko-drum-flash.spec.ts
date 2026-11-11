@@ -27,6 +27,7 @@ import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d
 import { buildOsz } from './helpers/visibility22h'
 import { decodePng } from './helpers/skin39d'
 import { getStageBox, saveJson, seekPaused } from './helpers/catch19f-page'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 夹具（自造，非社区谱面）：一行红线 120 BPM；唯一的物件在 30000，按键发生在开局后几秒内，离它很远（不会判到它）。
@@ -257,8 +258,6 @@ test('18e（D250）：按键之后立即暂停——闪光冻结（alpha 与 tra
   await gotoSongSelect(page)
   await startWithMods(page, -18562, [])
 
-  // 先把暂停菜单遮罩藏起来（`pauseOnce` 里也会做；这里要在按键之后第一时间暂停，所以先做）。
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('f') // 左咚 centreLeft
   // 第二段（2026-10-21）修刺激里的竞态：Playwright 两次 `keyboard.press` 之间只隔几毫秒，比一帧（本机 `--gpu` 下约 31 ms）短，暂停常常落在按键之后、下一次渲染之前。
   // 渲染器只在 `render(…, trackTimeMs)` 里推进闪光，而暂停把游玩时钟冻在上一次渲染的时刻，这时按键的时刻（`correctedTrackTimeMs`）比冻结时刻还晚——「回退到按下之前就丢弃」
@@ -267,6 +266,7 @@ test('18e（D250）：按键之后立即暂停——闪光冻结（alpha 与 tra
   await page.waitForFunction(() => ((window as unknown as TraceWindow).__owVisibility?.()?.drum.alpha.centreLeft ?? 0) > 0, null, { polling: 'raf', timeout: 5000 })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
+  await hidePauseMenuForPixels(page)
 
   const read = async (): Promise<{ track: number; alpha: Quadrants }> =>
     page.evaluate(() => {
@@ -318,11 +318,11 @@ test('18e（D250）：发光剖面——冻结的闪光帧减同状态的无闪�
   const rimR = 90 * unit
   const glowR = 50 * unit
 
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('d') // rimLeft
   await page.waitForFunction(() => ((window as unknown as TraceWindow).__owVisibility?.()?.drum.alpha.rimLeft ?? 0) >= 0.4, null, { polling: 'raf', timeout: 5000 })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
+  await hidePauseMenuForPixels(page)
   await page.waitForTimeout(1500) // 背景 dim 过渡；闪光已冻结，不随时间变
   const frozen = await page.evaluate(() => {
     const snap = (window as unknown as TraceWindow).__owVisibility?.()
