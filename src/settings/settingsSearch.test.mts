@@ -449,7 +449,8 @@ test('17e：用户界面 > 通用的旋转与大小两项（GeneralSettings.cs:2
   assert.deepEqual(itemIds(searchSettings('菜单光标').itemVisible), ['menu-cursor-size'])
   assert.deepEqual(itemIds(searchSettings('旋转').itemVisible), ['cursor-rotation'])
   // 小节标题「通用」吃掉词时小节里的项都留着（原值只有旋转与大小两项，见上）。
-  assert.deepEqual(itemIds(searchSettings('通用').itemVisible), ['cursor-rotation', 'menu-cursor-size', 'hold-to-confirm-delay'])
+  // 05c 起「游玩」分区里也有一个「通用」小节（GameplaySection.cs:24-25，里面是星幕喷泉），官方两个分区各有一个 General，所以这个词两边的项都留着。
+  assert.deepEqual(itemIds(searchSettings('通用').itemVisible), ['cursor-rotation', 'menu-cursor-size', 'hold-to-confirm-delay', 'star-fountains'])
 })
 
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {

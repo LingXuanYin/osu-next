@@ -3,6 +3,8 @@
 // 夹具全是脚本生成的（谱面文本、纯色 PNG、合成 WAV），不含任何第三方素材，可提交。像素证据一律读 `page.screenshot()`
 // （Chromium 合成器的真实输出）。粒子是随机的，所以每个判据都是「多张截图累加」，并带一个「对照区」证明喷泉确实在那一带喷过。
 
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { synthSoundDataUri } from '../../src/skin/audio/wavSynth.ts'
@@ -165,8 +167,19 @@ export async function waitTrackAtLeast(page: Page, ms: number, timeout = 15000):
 
 export interface Shot {
   readonly png: Decoded
+  /** 截图的 PNG 原字节（`OW_05C_SHOTS` 设了目录时落盘给人看）。 */
+  readonly raw: Buffer
   /** 截图前一刻的谱面时间（毫秒）。 */
   readonly trackMs: number
+}
+
+/** 视觉验证用：`OW_05C_SHOTS` 指向目录时，把这批截图里均匀抽出的几张写进去（文件名带谱面时间）；没设就什么也不做。 */
+export function saveShotsForReview(shots: readonly Shot[], prefix: string, maxFiles = 6): void {
+  const dir = process.env.OW_05C_SHOTS
+  if (!dir) return
+  mkdirSync(dir, { recursive: true })
+  const step = Math.max(1, Math.floor(shots.length / maxFiles))
+  for (let i = 0; i < shots.length; i += step) writeFileSync(join(dir, `${prefix}-${String(Math.round(shots[i]!.trackMs)).padStart(5, '0')}.png`), shots[i]!.raw)
 }
 
 /** 谱面时间在 `[fromMs, toMs]` 之内连续截图，最多 `maxShots` 张。 */
@@ -176,7 +189,8 @@ export async function burstShots(page: Page, fromMs: number, toMs: number, maxSh
   while (shots.length < maxShots) {
     const trackMs = await trackTimeMs(page)
     if (trackMs > toMs) break
-    shots.push({ png: decodePng(await page.screenshot()), trackMs })
+    const raw = await page.screenshot()
+    shots.push({ png: decodePng(raw), raw, trackMs })
   }
   return shots
 }
@@ -187,8 +201,11 @@ export async function burstShots(page: Page, fromMs: number, toMs: number, maxSh
 
 export type ColourTest = (r: number, g: number, b: number) => boolean
 
-/** 自绘粒子（强调色紫，加法混合）叠在中性灰上的样子：蓝 > 绿、红 > 绿。深灰底上最淡的边缘不计。 */
-export const isViolet: ColourTest = (r, g, b) => b - g >= 25 && r - g >= 10
+/**
+ * 自绘粒子（强调色 hsl(268, 85%, 72%) = (180, 123, 244)，加法混合）叠在中性灰上的样子：蓝 > 红 > 绿，三个差值与透明度成正比（满不透明时 64 / 121 / 57）。
+ * 蓝 > 红这一条把判定字「MISS」的粉红（红 > 蓝）排除在外；深灰底上最淡的边缘不计。
+ */
+export const isViolet: ColourTest = (r, g, b) => b - r >= 10 && b - g >= 20 && r - g >= 8
 /** 纯绿 `star2` 叠在中性灰上。 */
 export const isGreen: ColourTest = (r, g, b) => g - r >= 100 && g - b >= 100
 /** 纯红 `star2` 叠在中性灰上。 */

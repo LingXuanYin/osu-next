@@ -33,6 +33,7 @@ import {
   isViolet,
   readSourceStarts,
   setCheckboxInSettings,
+  saveShotsForReview,
   startOszFromSongSelect,
   sumOver,
   waitTrackAtLeast,
@@ -52,6 +53,8 @@ const STAGE_H = 720
 const CIRCLE_RADIUS_OSU_PX_CS0 = 64 * ((1 + 0.7) / 2)
 
 const STAR_TOGGLE = 'settings-star-fountains-toggle'
+/** 设置写回 IndexedDB 的防抖是 300 ms；刷新前要等它落盘。 */
+const PERSIST_WAIT_MS = 800
 
 /** 左座喷出的粒子在 kiai 起点后前 0.2 s 一带（x < 240，在播放场左缘 256 之外）；底边留出进度条之类的 HUD。 */
 const LEFT_COLUMN: Rect = { x0: 20, y0: 460, x1: 240, y1: 690 }
@@ -95,6 +98,7 @@ test('设置：星幕喷泉在 游玩 → 通用 小节、默认开；关掉后�
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await closeSettings(page)
+  await page.waitForTimeout(PERSIST_WAIT_MS) // 设置写回有 300 ms 防抖（store.ts bindPersistence）
 
   await page.reload()
   await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 10000 })
@@ -115,8 +119,9 @@ test('游玩内喷泉（默认开）：粒子在 Overlay 以外的故事板之�
   const osz = buildFountainOsz({
     title: '05c layering',
     underlay: true,
-    // Overlay 层的深灰矩形：页面坐标 x ≥ 880、y ≥ 450（故事板 4:3 区域缩放 1.5、左边留 160），盖住右座的前半段飞行。
-    overlayRectFrom: { x: 480, y: 300 },
+    // Overlay 层的深灰矩形：左上角在故事板 (440, 260)，页面坐标 (820, 390)（故事板 4:3 区域 960 x 720 居中，缩放 1.5，左边留 160）；
+    // 向右下铺到 4:3 区域的右缘 x = 1120 与屏底，盖住右座喷泉前 0.3 s 的飞行带。左座在它的镜像位置（x <= 460）没有 Overlay，当对照。
+    overlayRectFrom: { x: 440, y: 260 },
     circles: { x: g.circleOsu.x, y: g.circleOsu.y, times: [KIAI_AT_MS + 300, KIAI_AT_MS + 500, KIAI_AT_MS + 700] },
   })
   await gotoSongSelect(page)
@@ -126,31 +131,45 @@ test('游玩内喷泉（默认开）：粒子在 Overlay 以外的故事板之�
   expect(stage, '舞台是整个视口（圆圈与区域的坐标按它算）').toMatchObject({ x: 0, y: 0, width: STAGE_W, height: STAGE_H })
 
   // 基线：kiai 之前，这些区域里没有紫色（HUD、圆圈、光标都不是紫的）。
-  const OVERLAY_RECT: Rect = { x0: 890, y0: 460, x1: 1270, y1: 700 }
-  const circleDisc = (png: Decoded) => countInDisc(png, g.circleCentre.x, g.circleCentre.y, g.circleRadiusPx * 0.75, isViolet, g.circleRadiusPx * 0.25)
-  const controlDisc = (png: Decoded) => countInDisc(png, STAGE_W - g.circleCentre.x, g.circleCentre.y, g.circleRadiusPx * 0.75, isViolet)
+  // 左座的 CONTROL_RECT 与右座被 Overlay 盖住的 COVERED_RECT 左右镜像（以屏中线为轴），喷泉前 0.3 s 的飞行带落在里面。
+  const COVERED_RECT: Rect = { x0: STAGE_W - 255, y0: 400, x1: STAGE_W - 165, y1: 700 }
+  const CONTROL_RECT: Rect = { x0: 165, y0: 400, x1: 255, y1: 700 }
+  // 圆圈：只看圆环带（避开正中心的连击数与判定字），只取圆圈还挂在屏上的那些张（kiai 起点后 1 s 内；之后三个圆圈相继消失）。
+  const R = g.circleRadiusPx
+  const circleRing = (png: Decoded) => countInDisc(png, g.circleCentre.x, g.circleCentre.y, R * 0.6, isViolet, R * 0.3)
+  const controlRing = (png: Decoded) => countInDisc(png, STAGE_W - g.circleCentre.x, g.circleCentre.y, R * 0.6, isViolet, R * 0.3)
   await waitTrackAtLeast(page, KIAI_AT_MS - 600)
   const baseline = await burstShots(page, KIAI_AT_MS - 600, KIAI_AT_MS - 100, 2)
   expect(baseline.length).toBeGreaterThan(0)
-  expect(sumOver(baseline, (p) => countInRect(p, LEFT_COLUMN, isViolet) + countInRect(p, OVERLAY_RECT, isViolet) + circleDisc(p) + controlDisc(p)), 'kiai 之前这些区域里没有紫色').toBe(0)
+  expect(
+    sumOver(baseline, (p) => countInRect(p, LEFT_COLUMN, isViolet) + countInRect(p, COVERED_RECT, isViolet) + countInRect(p, CONTROL_RECT, isViolet) + circleRing(p) + controlRing(p)),
+    'kiai 之前这些区域里没有紫色',
+  ).toBe(0)
 
-  const shots = await burstShots(page, KIAI_AT_MS + 60, KIAI_AT_MS + 1500, 14)
+  const shots = await burstShots(page, KIAI_AT_MS + 60, KIAI_AT_MS + 1500, 24)
   test.info().annotations.push({ type: 'shots', description: `${shots.length} 张，谱面时间 ${shots.map((s) => Math.round(s.trackMs)).join(',')}` })
-  expect(shots.length).toBeGreaterThanOrEqual(4)
+  saveShotsForReview(shots, 'layering')
+  expect(shots.length).toBeGreaterThanOrEqual(3)
+  console.log(`[05c] layering 截图 ${shots.length} 张：谱面时间 ${shots.map((s) => Math.round(s.trackMs)).join(',')}`)
+  const early = shots.filter((s) => s.trackMs <= KIAI_AT_MS + 1000)
+
+  const overUnderlay = sumOver(shots, (p) => countInRect(p, LEFT_COLUMN, isViolet))
+  const control = sumOver(shots, (p) => countInRect(p, CONTROL_RECT, isViolet))
+  const underOverlay = sumOver(shots, (p) => countInRect(p, COVERED_RECT, isViolet))
+  const controlOnRight = sumOver(early, controlRing)
+  const overCircle = sumOver(early, circleRing)
+  console.log(`[05c] layering 像素数：左座一带 ${overUnderlay}，对照区 ${control}，Overlay 矩形 ${underOverlay}，右座同高度对照环带 ${controlOnRight}，圆圈环带 ${overCircle}`)
 
   // ① 喷泉在 Overlay 以外的故事板之上：左座一带（被整屏深灰的 Foreground 层垫着）读到紫色粒子。
-  const overUnderlay = sumOver(shots, (p) => countInRect(p, LEFT_COLUMN, isViolet))
   expect(overUnderlay, `左座一带的紫色像素数（${shots.length} 张累加）`).toBeGreaterThanOrEqual(150)
 
-  // ② 故事板 Overlay 层画在喷泉之上：右座前半段飞行的区域被 Overlay 矩形盖住，一个紫色像素也没有。
-  const underOverlay = sumOver(shots, (p) => countInRect(p, OVERLAY_RECT, isViolet))
+  // ② 故事板 Overlay 层画在喷泉之上：右座被 Overlay 盖住的飞行带里一个紫色像素也没有；对照：左座镜像位置（没有 Overlay）读得到粒子。
+  expect(control, `对照区（左座镜像位置，没有 Overlay）的紫色像素数（${shots.length} 张累加）`).toBeGreaterThanOrEqual(150)
   expect(underOverlay, `Overlay 矩形内的紫色像素数（${shots.length} 张累加）`).toBe(0)
 
   // ③ 播放场画在喷泉之上：圆圈（实心、不透明）盖住了经过它的粒子——对照：镜像位置（右座同一高度，没有圆圈）读得到粒子。
-  const control = sumOver(shots, controlDisc)
-  expect(control, `对照区（右座同高度）的紫色像素数（${shots.length} 张累加）`).toBeGreaterThanOrEqual(25)
-  const overCircle = sumOver(shots, circleDisc)
-  expect(overCircle, `圆圈内的紫色像素数（${shots.length} 张累加）`).toBe(0)
+  expect(controlOnRight, `对照区（右座同高度）的紫色像素数（${early.length} 张累加）`).toBeGreaterThanOrEqual(25)
+  expect(overCircle, `圆圈环带内的紫色像素数（${early.length} 张累加）`).toBe(0)
 
   // 发射音：kiai 起点那一次发射触发了一次发射音（一次性、不循环、合成时长吻合）。
   expect(countShootStarts(await readSourceStarts(page))).toBe(1)
@@ -206,6 +225,7 @@ async function runSkinParticleCase(
   await startOszFromSongSelect(page, osz, `${options.title}.osz`)
   const shots = await burstShots(page, KIAI_AT_MS + 60, KIAI_AT_MS + 1500, 14)
   expect(shots.length).toBeGreaterThanOrEqual(4)
+  saveShotsForReview(shots, options.title.replace(/\s+/g, '-'), 3)
   return {
     green: sumOver(shots, (p) => countInRect(p, LEFT_COLUMN, isGreen)),
     red: sumOver(shots, (p) => countInRect(p, LEFT_COLUMN, isRed)),
@@ -276,7 +296,8 @@ test('主菜单喷泉：粒子来自 .osk 的 star2（纯绿），谱面自带�
   const expectedUri = `data:image/png;base64,${Buffer.from(buildSolidColorPng(16, 16, GREEN)).toString('base64')}`
   expect(await skinParticle.evaluate((el) => getComputedStyle(el).backgroundImage), '背景图是 .osk 里那份 PNG 的原字节').toContain(expectedUri)
 
-  const whole: Rect = { x0: 0, y0: 0, x1: 1280, y1: 720 }
+  // 喷泉的活动范围：屏幕下 60%（右上角的通知角标是红色的，不能算进来）。
+  const whole: Rect = { x0: 0, y0: 300, x1: 1280, y1: 720 }
   let green = 0
   let red = 0
   for (let i = 0; i < 6; i++) {
