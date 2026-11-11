@@ -277,7 +277,7 @@ export function newStyleHealth(): SkinFiles {
 
 /** taiko：两个红点（don）。 */
 export function taikoMap(setId: number): Buffer {
-  return buildOsz(header(1, setId, 4) + ['256,192,3000,1,0,0:0:0:0:', '256,192,5000,1,0,0:0:0:0:'].join('\n') + '\n', 15_000)
+  return buildOsz(header(1, setId, 4) + ['256,192,3000,1,0,0:0:0:0:', '256,192,5000,1,0,0:0:0:0:', '256,192,38000,1,0,0:0:0:0:'].join('\n') + '\n', 42_000)
 }
 
 /** catch：三个接住的果实（x = 256 = 接盘初始位置）。 */
@@ -288,5 +288,6 @@ export function catchMap(setId: number): Buffer {
 /** mania 4K：四列各一个键（x = 64 / 192 / 320 / 448）。 */
 export function maniaMap(setId: number): Buffer {
   const lines = [64, 192, 320, 448].map((x, i) => `${x},192,${3000 + i * 500},1,0,0:0:0:0:`)
-  return buildOsz(header(3, setId, 4) + lines.join('\n') + '\n', 15_000)
+  lines.push('64,192,38000,1,0,0:0:0:0:') // 很远的一个，撑住曲目：测试期间不会结束（结束了页面就是结算屏）
+  return buildOsz(header(3, setId, 4) + lines.join('\n') + '\n', 42_000)
 }

@@ -22,15 +22,16 @@
   const ROLLING_MS = 375
 
   let shown = $state(untrack(() => value))
-  $effect(() => {
-    const to = value
-    return startRolling(
+  // 滚动目标包一层 `$derived`：帧循环每帧换一份分数对象，`value` 每帧都会通知；数值相等时 `$derived` 不通知，滚动才不会被每帧重启（见 `counterRolling.ts`）。
+  const rollTarget = $derived(value)
+  $effect(() =>
+    startRolling(
       untrack(() => shown),
-      to,
+      rollTarget,
       (v) => (shown = v),
       ROLLING_MS,
-    )
-  })
+    ),
+  )
 
   const defaultPlacement = $derived(legacyAccuracyPlacement(layoutLegacyKitText(kit, formatLegacyScore(0), true).height))
   const margin = LEGACY_ACCURACY.margin

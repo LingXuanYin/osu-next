@@ -185,6 +185,23 @@ test('没有导入皮肤：五件都是内置外观，没有旧版件，两块�
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
+test('没有导入皮肤：打中之后内置分数 / 连击的数字格滚到终值，不停在 0（读渲染出的数字格，不读读屏文字）', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await startWith(page, { osz: osuMap(39003) })
+  const cells = (id: string): Promise<string> =>
+    page.evaluate((testid) => Array.from(document.querySelectorAll(`[data-testid="${testid}"] svg.cell`)).map((c) => c.getAttribute('data-char') ?? '').join(''), id)
+
+  await hitCircle(page, OSU_CIRCLES[0]!)
+  await expect(page.getByTestId('hud-combo')).toHaveText('1x') // 读屏文字是终值：数值已经变了
+  const finalScore = (await page.getByTestId('hud-score').textContent())!
+  expect(finalScore, '打中之后分数大于 0').not.toBe('0')
+  // 数字格是滚动动画逐帧画出来的；帧循环每帧换一份分数对象，动画不能被它重启（重启 = 永远不动）
+  await expect.poll(() => cells('hud-score'), { timeout: 5_000, message: '分数数字格应滚到终值' }).toBe(finalScore)
+  await expect.poll(() => cells('hud-combo'), { timeout: 5_000, message: '连击数字格应滚到 1x' }).toBe('1x')
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 2. 完整皮肤（osu）：血条、分数、准确率、连击、按键计数器五件都换成皮肤位图
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -237,6 +254,24 @@ test('完整皮肤（osu）：五件都换成皮肤位图，位置、缩放、�
   expectRect('连击字形 x', comboGlyphs[1]!.rect, { x: (10 + SIZE.comboDigit.w) * 1.28 * u, y: H - 64 * u, width: SIZE.comboX.w * 1.28 * u, height: SIZE.comboX.h * 1.28 * u })
   expectPixel(png1, '连击字形 1', comboGlyphs[0]!.rect, DIGIT_RGB_ALT[1]!)
   expectPixel(png1, '连击字形 x', comboGlyphs[1]!.rect, COLOUR.comboX)
+
+  // ---- 分数滚动（1000 ms OutQuad）走完后：六个字形的颜色就是终值的六位数字（读渲染出的像素；读屏文字永远是终值，证明不了动画走到了） ----
+  const finalScore = (await page.getByTestId('hud-score').textContent())!
+  expect(finalScore, '打中之后分数大于 0').not.toBe('000000')
+  await expect
+    .poll(
+      async () => {
+        const png = await shot(page)
+        const glyphs = await spritesIn(page, byId('hud-score'))
+        return glyphs.map((g, i) => {
+          const want = DIGIT_RGB[Number(finalScore[i])]!
+          const p = png.getPixel(...centreOf(g.rect))
+          return Math.abs(p[0] - want[0]) <= 8 && Math.abs(p[1] - want[1]) <= 8 && Math.abs(p[2] - want[2]) <= 8 ? 'ok' : `字形 ${i} 期望数字 ${finalScore[i]} 得到 ${JSON.stringify(p)}`
+        })
+      },
+      { timeout: 8_000, message: `分数字形应滚到 ${finalScore}` },
+    )
+    .toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
 
   // ---- 血条（旧式：有 ki，没有 marker）：背景在 (0, 0)，填充条在 (4.8, 16)，宽 = 血量 × 292（开局涨血走完、不再有被动掉血之外的变化后追上），标记贴在填充条右端的上边 ----
   // 游玩里血量会被动下降，所以不断言「满宽」，断言填充宽与同一刻读到的血量成正比。
