@@ -113,6 +113,44 @@ test('坐标：入场到缩放 0.7 之后，失败内容层（缩放 0.85、旋�
   scene.dispose()
 })
 
+/** 压暗层的不透明度（舞台上 label 为 `loader-background-dim` 的那块黑）。 */
+function dimAlpha(stage: Container): number {
+  return childByLabel(stage, 'loader-background-dim').alpha
+}
+
+test('压暗层的亮度（16e）：缺省 0.8 即不透明度 0.2；放行前由调用方逐帧写入（悬停预览撤掉压暗），放行后从最后写入的值起 250 ms 线性回到 1', () => {
+  const { stage, scene } = makeScene()
+  const entry = new PlayerEntryLayers(stage, scene, 640, 480)
+  assert.ok(Math.abs(dimAlpha(stage) - 0.2) < 1e-12, '缺省亮度 0.8')
+
+  assert.equal(entry.setPreReleaseBrightness(1), true, '值变了：返回 true，调用方要补渲染')
+  assert.equal(dimAlpha(stage), 0, '预览中压暗层撤掉')
+  assert.equal(entry.setPreReleaseBrightness(1), false, '值没变：返回 false')
+  entry.apply(-1)
+  assert.equal(dimAlpha(stage), 0, '放行前的 apply 不把它改回 0.8')
+
+  // 放行时亮度是 1：之后一直是 1（官方 `Player.OnEntering` 的 FadeColour(White) 从 1 走到 1）。
+  entry.apply(100)
+  assert.equal(dimAlpha(stage), 0)
+
+  entry.setPreReleaseBrightness(0.9)
+  entry.apply(125)
+  assert.ok(Math.abs(dimAlpha(stage) - 0.05) < 1e-12, '从 0.9 起 125 ms：亮度 0.95，不透明度 0.05')
+  entry.apply(250)
+  assert.equal(dimAlpha(stage), 0)
+
+  entry.dispose()
+  scene.dispose()
+})
+
+test('压暗层的初值可由构造参数给（快速重开：一开始就是预览，亮度 1）', () => {
+  const { stage, scene } = makeScene()
+  const entry = new PlayerEntryLayers(stage, scene, 640, 480, 1)
+  assert.equal(dimAlpha(stage), 0)
+  entry.dispose()
+  scene.dispose()
+})
+
 test('销毁：scene.dispose() 之后 entry.dispose() 不抛错，舞台清空，再次调用也不抛错', () => {
   const { stage, scene } = makeScene()
   const entry = new PlayerEntryLayers(stage, scene, 640, 480)

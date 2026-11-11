@@ -14,6 +14,8 @@
 //   `mod-customisation`（`data-expanded`）、`mod-customisation-header`（不可用时 `aria-disabled="true"`）、`mod-customisation-content`、
 //   `mod-customisation-section-<缩写小写>`、`mod-setting-<缩写小写>-<设置键>`（控件本身）、`mod-setting-<缩写小写>-<设置键>-value`（数值文字）。
 
+// 38h：清通知的循环改点 `dismissibleButtons(page)`。进行中的进度卡现在也有关闭钮（点它是取消导入）；原来进行中的卡没有关闭钮，循环从不碰它，改后语义不变（只点已结束与非进度的卡）。
+import { dismissibleButtons } from './helpers/toast38b'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
@@ -166,14 +168,15 @@ test('定制区：只对选中且可调的 mod 可用；DT 一组只露出速率
   await expect(root).toHaveAttribute('data-expanded', 'false')
   await expect(page.getByTestId('mod-customisation-content')).toHaveCount(0)
 
-  // 选上 DT：可用；展开后只有 DT 一组，组里只有速率一项（`adjust_pitch` 不露出：变速不变调本仓未实现）。
+  // 选上 DT：可用；展开后只有 DT 一组，组里是速率与 Adjust pitch 两项（官方 ModDoubleTime.cs:24 Speed increase、:32 Adjust pitch；23c 实现变速不变调后露出）。
   await page.getByTestId('mod-chip-dt').click()
   await expect(header).not.toHaveAttribute('aria-disabled', 'true')
   await expandCustomisation(page)
   const content = page.getByTestId('mod-customisation-content')
   await expect(content.locator('section')).toHaveCount(1)
   await expect(page.getByTestId('mod-customisation-section-dt')).toContainText('Double Time')
-  await expect(content.locator('input, select')).toHaveCount(1)
+  await expect(content.locator('input, select')).toHaveCount(2)
+  await expect(page.getByTestId('mod-setting-dt-adjust_pitch')).toHaveCount(1)
   await expect(settingValue(page, 'DT', 'speed_change')).toHaveText('1.5x')
 
   const ranking = page.getByTestId('mod-ranking-status')
@@ -238,7 +241,7 @@ test('DT 速率 1.2：局内实际速率是 1.2；回到选歌页把 DT 改成 1
   await closeSongSelectMods(page)
 
   // 排行榜里只有刚打的这一局；点它看回放。
-  for (let i = 0; i < 20 && (await page.getByTestId('notification-dismiss').count()) > 0; i++) await page.getByTestId('notification-dismiss').first().click()
+  for (let i = 0; i < 20 && (await dismissibleButtons(page).count()) > 0; i++) await dismissibleButtons(page).first().click()
   await page.getByTestId('ranking-tab').click()
   await expect(page.getByTestId('score-row')).toHaveCount(1, { timeout: 20000 })
   // 跨局边界：起播捕获换到下一局的主音轨（`helpers/trackTime.ts`）。

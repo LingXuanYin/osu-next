@@ -23,9 +23,12 @@ export interface NotificationItem {
   readonly message: string
   /** 仅 `kind === 'progress'` 时有意义。 */
   readonly progress?: ProgressDetail
-  /** `progress` 通知的「已完成」态——完成后不立即消失，短暂展示这句话再自动移除
-   *  （draft §2.5「完成后自动移除或短暂显示"已完成"态再消失」）。 */
+  /** `progress` 通知已经结束：完成（有成功），或以取消态外观结束（零成功的取消、全部失败）。结束后不再进行中，
+   *  12 s 后自动从队列移除（裁定 R4；完成态的「已完成」尾巴同理）。 */
   readonly done?: boolean
+  /** `progress` 通知的取消态外观（官方 `ProgressNotificationState.Cancelled`，`ProgressNotification.cs:133-155`）。
+   *  请求取消被接受后即为真（导入可能还在收尾，此时卡片已不算进行中）；结束为零成功的取消或全部失败时仍为真。 */
+  readonly cancelled?: boolean
 }
 
 /** 左键点击一张通知时执行的动作，对应官方 `Notification.Activated`（`Notification.cs:52-55`）。
@@ -68,12 +71,10 @@ const autoDismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
 // 没有延迟）；`setNotificationsProcessing(true)` 复刻 250ms 的 `AddDelayed`，到时把整段队列按入队
 // 顺序依次执行一遍。
 //
-// **没有实现的那一半（官方 `FlushAllToasts()`）**：进入 Disabled 时，官方会把**已经在 toast 区
-// 展示中**的通知立刻强制转发/关闭。本模块不单独实现这一半——`App.svelte` 把 `<NotificationTray>`
-// 整个从 DOM 卸载来对应"游玩判定中不展示"这一半可见效果，卸载期间已存在的通知的自动消失计时器
-// 仍在背景走（不像官方那样被强制清空/转发到持久列表），这是一处已知的、比官方更宽松的近似——
-// 官方那条路径最终去向是一个本项目没有的持久历史列表（Q25 裁定不做），"直接消失"与"转发到一个
-// 不存在的地方"在用户可见结果上没有实质差别，因此没有为它专门搭一套"暂停/恢复计时器"机制。 */
+// **关闸收走（官方 `FlushAllToasts()`，D251）**：关闸的同时把正在显示的卡里除进行中的进度卡以外的全部移出
+// （`flushToasts`）。官方 `NotificationOverlay.cs:143-144` 关闸即 `FlushAllToasts()`，非关键的 toast 转进持久列表
+// （`NotificationOverlayToastTray.cs:91-99`）；本模块没有那个列表（Q25 不做历史），转走就是移出。进行中的进度卡留下
+// （裁定 R1）：官方它转进 RunningTasks 分区，暂停时仍看得到、仍能取消，本仓的托盘就是它的替身。
 let processingEnabled = true
 let processingEnablerTimer: ReturnType<typeof setTimeout> | undefined
 const pendingPosts: Array<() => void> = []
@@ -90,8 +91,8 @@ function post(action: () => void): void {
 }
 
 /** 对应官方 `updateProcessingMode()`——由 `App.svelte` 按 `OverlayActivationMode` 的等价判据
- *  （`playState === 'playing' && !replay` 时为 `Disabled`）调用。关闸立即生效；开闸有 250ms
- *  延迟后才补跑排队中的动作（头注释已解释为什么本项目里这个延迟恒为 250，不是 0）。 */
+ *  （`playState === 'playing' && !replay` 时为 `Disabled`）调用。关闸立即生效，并收走正在显示的卡（见
+ *  `flushToasts`）；开闸有 250ms 延迟后才补跑排队中的动作（头注释已解释为什么本项目里这个延迟恒为 250，不是 0）。 */
 export function setNotificationsProcessing(enabled: boolean): void {
   if (processingEnablerTimer !== undefined) {
     clearTimeout(processingEnablerTimer)
@@ -107,8 +108,24 @@ export function setNotificationsProcessing(enabled: boolean): void {
     }, PROCESSING_ENABLE_DELAY_MS)
   } else {
     processingEnabled = false
+    flushToasts()
   }
 }
+
+/** 关闸时收走正在显示的卡（D251）：除进行中的进度卡以外的全部移出，只 `emit` 一次。 */
+function flushToasts(): void {
+  const flushed = getAll().filter((item) => !isOngoingProgress(item))
+  if (flushed.length === 0) return
+  for (const item of flushed) {
+    clearAutoDismiss(item.id)
+    hoveredIds.delete(item.id)
+    activationActions.delete(item.id)
+    cancelHandlers.delete(item.id)
+    items.delete(item.id)
+  }
+  emit()
+}
+
 /** 指针此刻停在哪些通知卡上——只在「到期检查」那一刻被读（见 `scheduleAutoDismiss`），不参与计时。
  *  键是通知 `id`；`setHovered` 写，`dismiss` 与 `resetNotificationsForTest` 清。 */
 const hoveredIds = new Set<string>()
@@ -116,6 +133,14 @@ const hoveredIds = new Set<string>()
 /** 通知被左键点击（或键盘 Enter/Space）时要执行的动作，键是通知 `id`——官方 `Notification.Activated`
  *  （`Notification.cs:55`）。不放进 `NotificationItem` 快照：函数不该随订阅推给 UI。`dismiss` 清。 */
 const activationActions = new Map<string, ActivationAction>()
+
+/** 进度通知「请求取消」时的回调，键是通知 `id`——官方 `ProgressNotification.CancelRequested`（`ProgressNotification.cs:28`）。
+ *  返回 `false` ⇒ 不取消；其它（含没有返回值）⇒ 取消（官方 `CancelRequested?.Invoke() != false`，`:277`）。
+ *  同 `activationActions`，不放进快照。`pushProgress` 省略回调时保留它，给了就替换：导入过程只改 Text 与 Progress
+ *  （官方 `RealmArchiveModelImporter.cs:137-140`），不碰 `CancelRequested`。`dismiss`、关闸收走、`completeProgress`、
+ *  `endCancelledProgress` 与测试重置时清。 */
+export type CancelHandler = () => boolean | void
+const cancelHandlers = new Map<string, CancelHandler>()
 
 function setActivationAction(id: string, action: ActivationAction | undefined): void {
   if (action) activationActions.set(id, action)
@@ -159,6 +184,7 @@ export function resetNotificationsForTest(): void {
   autoDismissTimers.clear()
   hoveredIds.clear()
   activationActions.clear()
+  cancelHandlers.clear()
   if (processingEnablerTimer !== undefined) {
     clearTimeout(processingEnablerTimer)
     processingEnablerTimer = undefined
@@ -292,26 +318,51 @@ export function subscribe(listener: Listener): () => void {
 }
 
 /** 开始/更新一条进度通知。`id` 由调用方指定（例如「本次批量导入」的操作 id）——同一个 `id` 重复
- *  调用是更新同一条通知，不会在队列里堆出第二条。 */
-export function pushProgress(id: string, message: string, progress?: ProgressDetail): void {
+ *  调用是更新同一条通知，不会在队列里堆出第二条。`onCancel`：请求取消时调用，返回 `false` 表示不取消；卡上没有回调时，
+ *  请求取消直接取消（官方 `CancelRequested`，见 `CancelHandler`）。省略 `onCancel` 时保留卡上已有的回调，
+ *  进度更新只改文字；给了就替换。取消被接受之后的进度更新照常改文字，卡片保持取消态，直到结束。 */
+export function pushProgress(id: string, message: string, progress?: ProgressDetail, onCancel?: CancelHandler): void {
   post(() => {
     clearAutoDismiss(id)
     activationActions.delete(id)
-    items.set(id, { id, kind: 'progress', message, progress, done: false })
+    const prev = items.get(id)
+    // 取消一旦被接受就持续到卡片结束：取消中的卡收到进度文字，不会变回进行中。
+    const cancelling = prev?.kind === 'progress' && prev.cancelled === true && prev.done !== true
+    items.set(id, { id, kind: 'progress', message, progress, done: false, ...(cancelling ? { cancelled: true } : {}) })
+    // 省略 onCancel 时不动卡上已有的回调（进度更新不碰它）；清理点见 CancelHandler。
+    if (onCancel) cancelHandlers.set(id, onCancel)
     emit()
   })
 }
 
-/** 把一条进行中的进度通知标记为完成——展示 `message`（通常是"已完成"一类的收尾文案），
- *  `DEFAULT_AUTO_DISMISS_MS`（12000ms）后自动从队列移除，见上面常量头注释的核实方证伪第二轮
- *  #6：完成态对应官方另开的 `ProgressCompletionNotification`，默认 `IsImportant=true`。
- *  对不存在的 `id` 调用是安全的空操作（防守调用方的竞态：操作在通知还没来得及创建前就已经
- *  结束）。 */
+/** 把一条进度通知标记为完成——展示 `message`（通常是"已完成"一类的收尾文案），`DEFAULT_AUTO_DISMISS_MS`（12000ms）
+ *  后自动从队列移除，见上面常量头注释的核实方证伪第二轮 #6：完成态对应官方另开的 `ProgressCompletionNotification`，
+ *  默认 `IsImportant=true`。有成功的取消也走这里（裁定 R6）：取消中的卡在这里变回完成态的外观。
+ *
+ *  进度卡已经不在（取消后被关掉，或关闸时被收走）也照样出现完成通知：官方完成时调用 `CompletionTarget` 发一张新的
+ *  完成通知（`ProgressNotification.cs:169-185`），与进度卡在不在无关。`post()` 按调用顺序执行，调用方先
+ *  `pushProgress` 再 `completeProgress` 时卡一定先建好，所以这里不再拿「卡不在」当作空操作。 */
 export function completeProgress(id: string, message: string, options: { onActivate?: ActivationAction } = {}): void {
   post(() => {
-    if (!items.has(id)) return
     items.set(id, { id, kind: 'progress', message, done: true })
+    cancelHandlers.delete(id)
     setActivationAction(id, options.onActivate)
+    emit()
+    scheduleAutoDismiss(id, DEFAULT_AUTO_DISMISS_MS)
+  })
+}
+
+/** 以取消态外观结束一条进度通知（官方 `ProgressNotification` 的 `Cancelled` 状态，`ProgressNotification.cs:133-155`）。
+ *  两种结束共用这一条：零成功的取消（`message` 缺省，保留最后的进度文字；官方 `RealmArchiveModelImporter.cs:162-165`
+ *  不改文案）、全部失败（`message` 传「导入失败」；官方 `:166-170`）。寿命 `DEFAULT_AUTO_DISMISS_MS`（裁定 R4）。
+ *  对不存在的 `id`、以及不是进度通知的，是安全的空操作。 */
+export function endCancelledProgress(id: string, message?: string): void {
+  post(() => {
+    const prev = items.get(id)
+    if (!prev || prev.kind !== 'progress') return
+    items.set(id, { id, kind: 'progress', message: message ?? prev.message, progress: prev.progress, done: true, cancelled: true })
+    cancelHandlers.delete(id)
+    activationActions.delete(id)
     emit()
     scheduleAutoDismiss(id, DEFAULT_AUTO_DISMISS_MS)
   })
@@ -350,30 +401,56 @@ export function dismiss(id: string): void {
   clearAutoDismiss(id)
   hoveredIds.delete(id)
   activationActions.delete(id)
+  cancelHandlers.delete(id)
   if (!items.has(id)) return
   items.delete(id)
   emit()
 }
 
-/** 一条进度通知是否还在进行中（没有 `done`）。进行中的进度卡左键点不关（`ProgressNotification.cs:231`
+/** 一条进度通知是否还在进行中：没有结束（`done`），也没有取消态（`cancelled`）。官方 `ProgressNotification.Ongoing`
+ *  （`ProgressNotification.cs:33`）：Completed 与 Cancelled 都不算进行中。进行中的进度卡左键点不关（`:231`
  *  `Activated = () => false`），非左键对它是「请求取消」（`:266-281`）。 */
 export function isOngoingProgress(item: NotificationItem): boolean {
-  return item.kind === 'progress' && !item.done
+  return item.kind === 'progress' && !item.done && !item.cancelled
 }
 
 /** 左键点击（键盘 Enter/Space 等价）——官方 `Notification.OnClick`（`Notification.cs:247-255`）：
- *  先执行点击动作，返回 `false` ⇒ 点击被消费、不关；否则关闭。进行中的进度卡什么也不做，动作也不执行
- *  （官方构造函数里就把 `Activated` 换成了 `() => false`，`ProgressNotification.cs:231`；点击动作属于
- *  完成态那条新通知，见 `completeProgress` 的 `onActivate`）。对不存在的 `id` 是安全的空操作。 */
+ *  先执行点击动作，返回 `false` ⇒ 点击被消费、不关；否则关闭。进度卡在进行中与取消态都什么也不做，动作也不执行
+ *  （官方构造函数里就把 `Activated` 换成了 `() => false`，`ProgressNotification.cs:231`，取消态是同一个对象）；
+ *  完成态的点击动作属于完成态那条卡，见 `completeProgress` 的 `onActivate`。对不存在的 `id` 是安全的空操作。 */
 export function activate(id: string): void {
   const item = items.get(id)
   if (!item || isOngoingProgress(item)) return
+  if (item.kind === 'progress' && item.cancelled) return
   if (activationActions.get(id)?.() === false) return
   dismiss(id)
 }
 
+/** 非左键按下——官方 `Notification.OnMouseDown`（`Notification.cs:235-245`）：直接 `Close(true)`，
+ *  **不**执行点击动作（`:249`「dismiss but not perform the activation action」）。
+ *
+ *  进行中的进度卡：官方 `ProgressNotification.Close()`（`:266-281`）把它当成「请求取消这项操作」：
+ *  `CancelRequested` 不返回 `false` 时进入取消态（`:277-278`），`CancellationToken` 随之触发（`:134`）。
+ *  本项目：有回调且返回 `false` 就不取消；没有回调即取消——卡片进入取消态外观并留着，等导入收尾后由
+ *  `completeProgress` / `endCancelledProgress` 结束它。取消态的卡（官方 `Cancelled`，`Close` 走 `base.Close`，
+ *  `:270-272`）再次非左键就移出。对不存在的 `id` 是安全的空操作。 */
 export function requestClose(id: string): void {
   const item = items.get(id)
-  if (!item || isOngoingProgress(item)) return
+  if (!item) return
+  if (isOngoingProgress(item)) {
+    const onCancel = cancelHandlers.get(id)
+    if (onCancel && onCancel() === false) return
+    markCancelled(id)
+    return
+  }
   dismiss(id)
+}
+
+/** 请求取消被接受：卡片进入取消态外观，但不结束（导入还在收尾），不排自动消失——结束时由 `completeProgress` /
+ *  `endCancelledProgress` 决定。 */
+function markCancelled(id: string): void {
+  const item = items.get(id)
+  if (!item) return
+  items.set(id, { ...item, cancelled: true })
+  emit()
 }

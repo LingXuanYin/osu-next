@@ -15,6 +15,14 @@ test('背景亮度：放行前与放行那一刻是 0.8，250 ms 线性回到 1�
   assert.equal(playerEntryBackgroundBrightness(5000), 1)
 })
 
+test('背景亮度回升从放行那一刻的值起（16e：悬停预览时放行，亮度已经是 1，不能先掉回 0.8）', () => {
+  assert.equal(playerEntryBackgroundBrightness(0, 1), 1)
+  assert.equal(playerEntryBackgroundBrightness(100, 1), 1)
+  assert.equal(playerEntryBackgroundBrightness(-5, 0.9), 0.9)
+  near(playerEntryBackgroundBrightness(PLAYER_ENTRY_BACKGROUND_MS / 2, 0.9), 0.95, '从 0.9 起的中点')
+  assert.equal(playerEntryBackgroundBrightness(PLAYER_ENTRY_BACKGROUND_MS, 0.9), 1)
+})
+
 test('入场前（t < 0）：整屏不可见、缩放 0.7、背景压暗；入场未完成', () => {
   const frame = playerEntryFrameAt(-1)
   assert.equal(frame.alpha, 0)

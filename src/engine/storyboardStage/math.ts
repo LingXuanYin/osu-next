@@ -3,6 +3,7 @@
 // 参照点：ppy/osu @ b11b274d（tag `pinned-b11b274d`）、ppy/osu-framework @ 2026.629.0（tag `pinned-framework-2026.629.0`）。
 
 import { framePath, type Canvas } from '../../storyboard/layout.ts'
+import { spriteFrameKeys } from '../../storyboard/spriteFrames.ts'
 import type { StoryboardLayer, StoryboardOrigin, StoryboardSprite, Vec2 } from '../../storyboard/types.ts'
 
 // ---------------------------------------------------------------------------
@@ -107,13 +108,15 @@ export function colourToTint(r: number, g: number, b: number): number {
  * 当前帧下标。搬自旧 `StoryboardView.svelte` 的同名私有函数（逻辑一字未改）：
  * 官方 `DrawableStoryboardAnimation` 的 `PlaybackPosition = clock − EarliestTransformTime`，
  * `Loop = (LoopType == LoopForever)`（`DrawableStoryboardAnimation.cs:85,139`）。
+ * `frameCount`（37c）是实际能画的帧数：`UseSkinSprites` 取皮肤的帧时，官方按皮肤里连续有几张算、忽略 `FrameCount`（`DrawableStoryboardAnimation.cs:146-153`），
+ * 调用方给 `StoryboardFramePlan.framesOf(sprite).length`；缺省取精灵自己的 `FrameCount`。
  */
-export function animationFrameIndex(sprite: StoryboardSprite, t: number, earliestTransformTime: number): number {
-  if (sprite.kind !== 'animation' || sprite.frameCount <= 1 || sprite.frameDelayMs <= 0) return 0
+export function animationFrameIndex(sprite: StoryboardSprite, t: number, earliestTransformTime: number, frameCount: number = sprite.frameCount): number {
+  if (sprite.kind !== 'animation' || frameCount <= 1 || sprite.frameDelayMs <= 0) return 0
   const elapsed = Math.max(0, t - earliestTransformTime)
-  const cycleLength = sprite.frameCount * sprite.frameDelayMs
+  const cycleLength = frameCount * sprite.frameDelayMs
   if (sprite.loopType === 'LoopOnce') {
-    if (elapsed >= cycleLength) return sprite.frameCount - 1
+    if (elapsed >= cycleLength) return frameCount - 1
     return Math.floor(elapsed / sprite.frameDelayMs)
   }
   const wrapped = cycleLength <= 0 ? 0 : elapsed % cycleLength
@@ -174,11 +177,7 @@ export function spriteFramePath(sprite: StoryboardSprite, frameIndex: number): s
   return framePath(sprite.path, sprite.kind === 'animation', frameIndex)
 }
 
-/** 一个精灵可能用到的全部帧路径（普通精灵一个，动画 `frameCount` 个）。用于预载。 */
-export function spriteFramePaths(sprite: StoryboardSprite): string[] {
-  if (sprite.kind !== 'animation') return [spriteFramePath(sprite, 0)]
-  const n = Math.max(1, sprite.frameCount)
-  const out: string[] = []
-  for (let i = 0; i < n; i++) out.push(spriteFramePath(sprite, i))
-  return out
+/** 一个精灵用故事板自己的文件时的全部帧路径（普通精灵一个，动画 `frameCount` 个；帧数 ≤ 0 的动画没有帧，D374）。皮肤优先的帧计划见 `StoryboardFramePlan`。 */
+export function spriteFramePaths(sprite: StoryboardSprite): readonly string[] {
+  return spriteFrameKeys(sprite, null)
 }

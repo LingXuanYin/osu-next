@@ -128,6 +128,19 @@ export class StoryboardSamplePlayer {
     return promise
   }
 
+  /**
+   * 37c（D177）：加载期把这批采样的每个不同路径都解码好（进 `#bufferCache`），之后 `trigger()` 命中缓存、下一个微任务就起播。
+   * 官方采样随故事板一起加载（`StoryboardSample.cs`、`DrawableStoryboardSample.cs` 在 BDL 里取样），第一次 `Play()` 不等解码。
+   * 从不拒绝：损坏 / 缺失的文件跳过，结束时留一条汇总告警（与 19c 的 `warmRunHitSamples` 同一约定），游玩照常开始。
+   */
+  async warm(triggers: readonly StoryboardSampleTrigger[]): Promise<void> {
+    if (!this.#archive) return
+    const paths = [...new Set(triggers.map((t) => t.path))]
+    const buffers = await Promise.all(paths.map((p) => this.#decode(p)))
+    const failed = paths.filter((_, i) => buffers[i] === null)
+    if (failed.length > 0) console.warn(`[StoryboardSamplePlayer] 故事板采样预解码有 ${failed.length} 个没有成功，跳过: ${failed.join(', ')}`)
+  }
+
   /** 触发一批采样（通常是 `getStoryboardSamplesInRange` 的结果）——异步解码,不阻塞调用方的
    *  主循环；解码失败/文件缺失静默跳过。 */
   trigger(triggers: readonly StoryboardSampleTrigger[]): void {
