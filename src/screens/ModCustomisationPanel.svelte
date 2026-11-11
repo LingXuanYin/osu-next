@@ -113,6 +113,16 @@
     maxHeight = Math.max(0, boundary.getBoundingClientRect().bottom - root.getBoundingClientRect().top - gap)
   }
 
+  /**
+   * 点在本面板某个下拉的菜单里（46i：菜单挂在 `body` 下，不在 `root` 的 DOM 子树里）。官方里菜单是下拉的子节点，点选项由子节点接住，
+   * 不落到面板的 `OnClick` 上（`ModCustomisationPanel.cs:136-140` 只收没人接的点击），所以这一下不收起。
+   * 归属用 ARIA 的约定认：菜单里的 listbox 的 id 就是它的触发器的 `aria-controls`。
+   */
+  function inOwnMenu(target: Node): boolean {
+    const listbox = target instanceof Element ? target.closest('[role="listbox"]') : null
+    return listbox !== null && listbox.id !== '' && root?.querySelector(`[aria-controls="${CSS.escape(listbox.id)}"]`) != null
+  }
+
   // 收起的三条指针规则只在展开时挂。
   $effect(() => {
     if (!expanded) return
@@ -136,6 +146,7 @@
     const onClick = (event: MouseEvent): void => {
       if (!(event.target instanceof Node)) return
       if (root && root.contains(event.target)) return
+      if (inOwnMenu(event.target)) return
       if (boundary && boundary.contains(event.target)) {
         event.preventDefault()
         event.stopPropagation()

@@ -91,6 +91,8 @@ test('下行：舞台边、判定线 hint、舞台前景、键位区（贴舞台
   const errors = collectPageErrors(page)
   await startWithSkin(page, fullOsk(), buildOsz([TAP_COL0_AT_4000]))
   await seekToApproach(page)
+  // 小节线读数随谱面时间走（见下面「小节线」一段），所以趁 seek 刚落定先读；截图与逐像素读取在 Node 一侧要花几百毫秒，谱面时间在页面里照走。
+  const scroll = await readScroll(page)
   const shot = await stageShot(page)
 
   // 舞台边：两侧各一张，纵向铺满舞台高（0 到 768）。
@@ -116,8 +118,9 @@ test('下行：舞台边、判定线 hint、舞台前景、键位区（贴舞台
   expect.soft(legacy.keyArea?.layer).toBe('above')
   expect.soft(legacy.keyArea?.strips[0]?.anchorY).toBe(1)
   expect.soft(legacy.stage?.hitTarget[0]?.hint.visible).toBe(true)
-  // 小节线：皮肤的 ColourBarline。
-  const scroll = await readScroll(page)
+  // 小节线：皮肤的 ColourBarline。读数在上面 seek 之后立刻取的：夹具每 2000 ms 一条线（时间点 0,500,4/4），seek 到 3600，音符线在 4000，
+  // 过线后 150 ms 淡出（D409），下一条（6000）在谱面时间约 4570 才进入滚动窗口——约 4150 到 4570 之间读数里一条线也没有。
+  // 谱面时间在页面里照走，截图加逐像素读取之后再读就可能落进这段空窗（本机 CPU 限速 3 倍时读在 4421，0 条；远端门禁 S18 红在这里）。
   expect.soft(scroll.barLines.length).toBeGreaterThan(0)
   for (const bar of scroll.barLines) expect.soft(bar.tint, '旧版小节线颜色取 ColourBarline').toBe(0x00ff00)
   expect(errors).toEqual([])
