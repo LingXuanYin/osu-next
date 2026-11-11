@@ -31,6 +31,8 @@
     align-items: flex-start;
     line-height: 0;
     color: inherit;
+    /* 官方数字行的文字没有阴影（`ArgonCounterSpriteText` 构造里 `Shadow = false`，`ArgonCounterTextComponent.cs:147`）；显式写，盖过全站 `:where(*)` 的默认阴影（`app.css`，官方 `OsuSpriteText` 缺省 `Shadow = true`）。 */
+    text-shadow: none;
   }
 
   .sr {
