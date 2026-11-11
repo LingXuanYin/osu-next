@@ -31,7 +31,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { reloadAndSelectFirst, startReplayFromRanking } from './helpers/loader16b'
 import { sampleFailClock, trackAt, firstWallWhere } from './helpers/failClock'
-import { FAIL_FILTER_CUTOFF_HZ, REPLAY_LOWPASS_TOLERANCE_HZ } from '../src/screens/gameplayFailSequence.ts'
+import { FAIL_FILTER_CUTOFF_HZ, REPLAY_LOWPASS_TOLERANCE_HZ, REPLAY_SWEEP_DURATION_MS } from '../src/screens/gameplayFailSequence.ts'
 
 const FIRST_MS = 1000
 const SPACING_MS = 200
@@ -346,7 +346,11 @@ test('回放失败后游戏时钟按墙钟指数衰减：墙钟 1 s、3 s 后前
   expect(errors).toEqual([])
 })
 
-test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次调用读低通与播放速率，截止频率逐点等于 300 + (S − 300)·m³（= OutCubic(1 − m)），容差 = 一个渲染量子的斜率 + REPLAY_LOWPASS_TOLERANCE_HZ；m 的对数斜率 = −基准速率', async ({ page }) => {
+// m 的衰减率 k（09b 门禁修复订正）：D352 之后读数 R = track − T·r(t)，T = 输出延迟 + 用户偏移（真实毫秒），r(t) 含扫频乘数
+// （`AudioClock.ts` 文件头；官方 `OffsetCorrectionClock.cs:39-43` 的 Offset × Rate）。官方两条补间都读这个 R（`ReplayFailIndicator.cs:48`、
+// `:137`、`:140`）：m = 1 − (R − T_fail)/D 代回得 m′ = −k·m，k = r·D/(D − T·r)（每秒）。T = 0 时 k = r，即 27 票面「m(t) = m₀·e^(−r·t/1000)」；
+// 订正前本条按 k = r 断言对数斜率、算容差里的斜率，T 由页面钩子 `__owGameplayClockOffsets` 读。
+test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次调用读低通与播放速率，截止频率逐点等于 300 + (S − 300)·m³（= OutCubic(1 − m)），容差 = 一个渲染量子的斜率 + REPLAY_LOWPASS_TOLERANCE_HZ；m 的对数斜率 = −k，k = r·D/(D − T·r)（D352）', async ({ page }) => {
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await openSeededWatch(page, 271007, 'f', FRAMES.A)
@@ -365,6 +369,12 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
     }
     return out
   })
+  const offsets = await page.evaluate(
+    () => (window as unknown as { __owGameplayClockOffsets?: () => { totalOffsetMs: number } | null }).__owGameplayClockOffsets?.() ?? null,
+  )
+  expect(offsets, '游玩屏应该暴露时钟偏移钩子').not.toBeNull()
+  const totalOffsetMs = offsets!.totalOffsetMs
+  const decayPerSec = (r: number): number => (r * REPLAY_SWEEP_DURATION_MS) / (REPLAY_SWEEP_DURATION_MS - totalOffsetMs * r)
   const swept = samples.filter((s) => s.playbackRate !== null && s.baseRate !== null && (s.baseRate as number) > 0 && s.lowpassHz !== null)
   expect(swept.length, '采样里要有扫频期间的读数').toBeGreaterThan(100)
   const quantum = 128 / (swept[0]!.sampleRate as number) // 一个渲染量子（128 帧）的秒数
@@ -376,8 +386,8 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
     const r = s.baseRate as number
     const m = (s.playbackRate as number) / r
     const expected = FAIL_FILTER_CUTOFF_HZ + (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3
-    // 斜率：d/dt [300 + (S − 300)·m³]，m' = −r·m（每秒，span = 1 s），即 3·r·(S − 300)·m³ Hz/s。
-    const slope = Math.abs(3 * r * (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3)
+    // 斜率：d/dt [300 + (S − 300)·m³]，m' = −k·m（每秒，k 见本条上方），即 3·k·(S − 300)·m³ Hz/s。
+    const slope = Math.abs(3 * decayPerSec(r) * (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3)
     const tol = slope * quantum + REPLAY_LOWPASS_TOLERANCE_HZ
     const res = Math.abs((s.lowpassHz as number) - expected)
     worstRatio = Math.max(worstRatio, res / tol)
@@ -392,14 +402,15 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
   const my = ys.reduce((a, b) => a + b, 0) / ys.length
   const slopeLog = xs.reduce((a, x, i) => a + (x - mx) * (ys[i]! - my), 0) / xs.reduce((a, x) => a + (x - mx) ** 2, 0)
   const baseRate = swept[0]!.baseRate as number
+  const k = decayPerSec(baseRate)
   const last = swept.at(-1)!
   const mEnd = (last.playbackRate as number) / (last.baseRate as number)
   test.info().annotations.push({
     type: 'reading',
-    description: `低通：${swept.length} 个扫频读数；最大偏差 ${maxRes.toFixed(2)} Hz，最大容差 ${maxTol.toFixed(2)} Hz（= 斜率 × 一个渲染量子 ${(quantum * 1000).toFixed(3)} ms + ${REPLAY_LOWPASS_TOLERANCE_HZ} Hz）；最坏比值 ${worstRatio.toFixed(3)}；音轨对数斜率 ${slopeLog.toFixed(4)} /s（基准速率 ${baseRate}）；末读数 m = ${mEnd.toFixed(4)}，低通 ${(last.lowpassHz as number).toFixed(2)} Hz`,
+    description: `低通：${swept.length} 个扫频读数；最大偏差 ${maxRes.toFixed(2)} Hz，最大容差 ${maxTol.toFixed(2)} Hz（= 斜率 × 一个渲染量子 ${(quantum * 1000).toFixed(3)} ms + ${REPLAY_LOWPASS_TOLERANCE_HZ} Hz）；最坏比值 ${worstRatio.toFixed(3)}；音轨对数斜率 ${slopeLog.toFixed(4)} /s（基准速率 ${baseRate}，T = ${totalOffsetMs} ms，k = ${k.toFixed(4)} /s）；末读数 m = ${mEnd.toFixed(4)}，低通 ${(last.lowpassHz as number).toFixed(2)} Hz`,
   })
   expect(worstRatio, '每个读数都在容差之内（最坏比值 ≤ 1）').toBeLessThanOrEqual(1)
-  expect(Math.abs(slopeLog + baseRate), `音轨对数斜率 ${slopeLog.toFixed(4)} 应约为 −基准速率 ${-baseRate}`).toBeLessThan(0.02 * baseRate)
+  expect(Math.abs(slopeLog + k), `音轨对数斜率 ${slopeLog.toFixed(4)} 应约为 −k = ${(-k).toFixed(4)}（基准速率 ${baseRate}，T = ${totalOffsetMs} ms）`).toBeLessThan(0.02 * k)
   expect(mEnd, '音轨频率被拉向 0').toBeLessThan(0.1)
   expect(errors).toEqual([])
 })

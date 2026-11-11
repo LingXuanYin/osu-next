@@ -197,7 +197,10 @@ export interface ReplayLowpassParam extends FailAudioParam {
 
 /** 回放用的 `AudioClock` 最小子集（`AudioClock` 本身满足）。 */
 export interface ReplayAudioClock extends FailAudioClock {
-  rampFrequencyByGameTime(spanMs: number, fromRate?: number): void
+  /** `fromRate` 给成函数时，在锚点那一刻、换斜坡之前的读数上求值（见 `AudioClock.rampFrequencyByGameTime`）。 */
+  rampFrequencyByGameTime(spanMs: number, fromRate?: number | ((readingMs: number) => number)): void
+  /** 输出延迟 + 用户偏移（真实毫秒），读数里减去的是它 × 有效速率（D352）。 */
+  readonly totalOffsetMs: number
   /**
    * 读数（`getCurrentTimeMs()` 的源时钟值，游戏时间的语言）→ `AudioContext` 时刻：`AudioClock.contextTimeAtReading()`，
    * 读数 R(t) = track(t) − (L + U)·r(t) 的精确逆（D352）。扫频期间有效速率 r(t) 随斜坡乘数变，所以这里不能用
@@ -215,6 +218,28 @@ export interface ReplayAudioClock extends FailAudioClock {
 export function replaySweepMultiplier(nowMs: number, failTimeMs: number, durationMs = REPLAY_SWEEP_DURATION_MS): number {
   const progress = (nowMs - failTimeMs) / durationMs
   return Math.min(1, Math.max(0, 1 - progress))
+}
+
+/**
+ * 排回放扫频（`Gameplay.svelte` 的 `rampFrequency` 动作）：在 `clock` 上装谱面斜坡，让可听速率的乘数 m 与低通曲线
+ * （`buildReplayLowpassWallCurve` + `contextTimeAtReading`）在任一时刻同一个进度上，即 m = 1 − (R − T_fail)/D，R 为读数。
+ *
+ * 为什么跨度不是 `durationMs`：官方的两条补间——`trackFreq` 1 → 0（`ReplayFailIndicator.cs:137`）与低通 OutCubic（`:140`）——都挂在游戏时钟上
+ * （`:48` `Clock = gameplayClockContainer`），读同一个读数 R，进度 q = (R − T_fail)/D，所以任一时刻乘数 m = 1 − q、低通 = 300 + (S − 300)·m³。
+ * D352 之后读数 R = track − T·r（T = `totalOffsetMs`，真实毫秒；r = 有效速率 = 基准速率 r₀ × m；官方 `OffsetCorrectionClock.cs:39-43` 的 Offset × Rate），
+ * 而 `rampFrequencyByGameTime` 的斜率按谱面位置 track 走：跨度取 D 的话 m = 1 − Δtrack/D，与低通用的 q = ΔR/D 之间差 T·r₀·(1 − m)/D
+ * （低通比音高早，m 在 0.3–0.7 时差 T 的几倍墙钟）。令 m = 1 − (R − R_f)/D 代回 R = track − T·r₀·m、R_f = track_f − T·r₀，
+ * 解得 m = 1 − (track − track_f)/(D − T·r₀)：斜坡跨度取 D − T·r₀（谱面位置毫秒），起点乘数 m₀ = 1 − (R₀ − R_f)/(D − T·r₀)，
+ * R₀ 是装斜坡之前的读数（此刻 r = r₀）。这样 R 走完 D 的那一刻乘数恰好到 0，任一时刻 q = 1 − m 严格成立；墙钟上 m 的衰减率是
+ * k = r₀·D/(D − T·r₀)（每秒），T = 0 时退回 r₀。
+ *
+ * R₀ 由 `clock` 在锚点那一刻自己读（`fromRate` 给成读数的函数）：这里先读 `currentTime` 再换算的话，与锚点之间音频时钟可能已经走过
+ * 一次回调，起点乘数对应的是锚点之前 Δ 毫秒，此后低通一直比音高超前 c = r₀·Δ/D 的乘数（门禁修复 09b 本机一次实测 Δ = 8.71 ms，
+ * 27-2 端到端「低通与音轨频率按墙钟排程」最坏比值 7.4）。
+ */
+export function startReplaySweep(clock: ReplayAudioClock, failTimeMs: number, baseRate: number, durationMs = REPLAY_SWEEP_DURATION_MS): void {
+  const spanMs = durationMs - clock.totalOffsetMs * baseRate
+  clock.rampFrequencyByGameTime(spanMs, (readingMs) => baseRate * replaySweepMultiplier(readingMs, failTimeMs, spanMs))
 }
 
 /** 墙钟曲线的一个点：AudioContext 时刻（秒）与截止频率（Hz）。 */
