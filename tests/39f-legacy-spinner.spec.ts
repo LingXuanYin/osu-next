@@ -23,6 +23,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { hideHudForPixels } from './helpers/pauseMenu'
 import { decodePng } from './helpers/skin39d'
 import { driveSpinner, readFeedback, startSampler, stopSampler, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
 import { COLOUR, COMMON_PARTS, NEW_STYLE, OLD_STYLE, SPIN_39F, buildSkinOsk39f, discPng, newStyleFiles, oldStyleFiles, ringPng, solidPng, spinnerOsz39f } from './helpers/skin39f'
@@ -91,6 +92,8 @@ async function startPlay(page: Page, osk: Buffer | null): Promise<Play> {
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
+  // 量的是转盘各层的像素：左右两侧中部的判定误差条、左上楔形都在转盘的扫描行上（glow 直径量到 1250 对 468.75；旧式 metre 贴窗口左缘）。
+  await hideHudForPixels(page)
   await waitForGameplayPlaying(page)
   // `ResizeObserver` 对画布尺寸的追加纠正是异步的（同 39d `importOszAndStart` 的说明）：等它落定再量舞台矩形。
   await page.waitForTimeout(400)

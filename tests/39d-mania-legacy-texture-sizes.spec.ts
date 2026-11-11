@@ -29,7 +29,7 @@ function writeVisualPng(name: string, png: Buffer): void {
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
-import { hidePauseMenuForPixels } from './helpers/pauseMenu'
+import { hideHudForPixels, hidePauseMenuForPixels } from './helpers/pauseMenu'
 import {
   buildSolidColorPng,
   decodePng,
@@ -84,6 +84,7 @@ async function pauseGameplay(page: Page): Promise<void> {
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
   await hidePauseMenuForPixels(page)
+  await hideHudForPixels(page) // 底部居中的歌曲进度（时间行 + 条）压在键区 / hold 头的扫描列上
 }
 
 // 版式几何推导——**不是**「没有导入皮肤」的本仓默认（90 等宽）。本文件的夹具皮肤*导入了*
@@ -190,6 +191,8 @@ test('mania key 图：高度取贴图自身原生显示高度，不是写死的 
 
   // key strip 是时间无关的静态元素（不随谱面时间滚动），不需要 seek——与
   // `tests/39c-mania-skin.spec.ts` 同一前提，等 `waitForGameplayPlaying` 之后直接截图。
+  // 不暂停，所以不经 `pauseGameplay`：自己让 HUD 不画（底部居中的歌曲进度压在 key 图的扫描列上，游程被截成 26 px）。
+  await hideHudForPixels(page)
   await waitForNextRenderFrame(page)
   const png = await page.screenshot()
   writeVisualPng('mania-key', png)
