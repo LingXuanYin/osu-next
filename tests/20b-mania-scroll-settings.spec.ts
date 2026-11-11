@@ -275,7 +275,7 @@ for (const direction of ['down', 'up'] as const) {
     await seekPaused(page, 1000)
     let r = await readScroll(page)
     expect(r.timingColouring).toBe(true)
-    // 列 0 的单点在 1125（1/4 拍 → 除数 4，蓝），列 1 的单点在 1250（1/2 拍 → 除数 2，红）；色值是本仓自选（beatSnapColour.ts），分组照官方。
+    // 列 0 的单点在 1125（1/4 拍 → 除数 4，蓝），列 1 的单点在 1250（1/2 拍 → 除数 2，红）；色值是本仓自选（beatDivisorColour.ts），分组照官方。
     const tap0 = r.taps.find((t) => t.index === 0)!
     const tap1 = r.taps.find((t) => t.index === 1)!
     expect(tap0.tint).toBe(0x4d8cff)

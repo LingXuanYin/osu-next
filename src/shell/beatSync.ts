@@ -40,7 +40,7 @@ export interface BeatSyncFrame {
 
 /**
  * 纯函数：给定「谱面时间轴上的某一毫秒」与该时刻生效的一拍时长，算出这一刻在当前拍内的相位。
- * 逐字对应 `src/modes/mania/beatSnapColour.ts` 已有的 `(time - timingPoint.time) / beatLength`
+ * 逐字对应 `src/modes/shared/beatDivisorColour.ts` 已有的 `(time - timingPoint.time) / beatLength`
  * 取模写法，去掉了那边的「吸附到最近拍」这一步，只要连续相位。
  *
  * `beatLength <= 0`（病态数据）时退回相位 0，不产出 NaN/Infinity。

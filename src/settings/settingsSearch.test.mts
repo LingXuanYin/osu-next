@@ -62,7 +62,7 @@ function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string
   )
 }
 
-test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background 无条目，不建；17c 起 Input 有条目，排在 HUD 之后、模组之前，GameplaySection.cs:24-30；osu! 排在规则集的最前，RulesetSection.cs:29-32）', () => {
+test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General 排在第一位（05c 起有星幕喷泉条目，GameplaySection.cs:24-25）；17c 起 Input 有条目，排在 HUD 之后、模组之前，GameplaySection.cs:24-30；osu! 排在规则集的最前，RulesetSection.cs:29-32）', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
     ['skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
@@ -75,6 +75,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'interface-general',
       'interface-main-menu',
       'interface-song-select',
+      'gameplay-general',
       'gameplay-audio',
       'gameplay-beatmap',
       'gameplay-background',
@@ -105,8 +106,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    48,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3',
+    49,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1',
   )
 })
 
@@ -459,7 +460,8 @@ test('17e：用户界面 > 通用的旋转与大小两项（GeneralSettings.cs:2
   assert.deepEqual(itemIds(searchSettings('菜单光标').itemVisible), ['menu-cursor-size'])
   assert.deepEqual(itemIds(searchSettings('旋转').itemVisible), ['cursor-rotation'])
   // 小节标题「通用」吃掉词时小节里的项都留着（原值只有旋转与大小两项，见上）。
-  assert.deepEqual(itemIds(searchSettings('通用').itemVisible), ['cursor-rotation', 'menu-cursor-size', 'hold-to-confirm-delay'])
+  // 05c 起「游玩」分区里也有一个「通用」小节（GameplaySection.cs:24-25，里面是星幕喷泉），官方两个分区各有一个 General，所以这个词两边的项都留着。
+  assert.deepEqual(itemIds(searchSettings('通用').itemVisible), ['cursor-rotation', 'menu-cursor-size', 'hold-to-confirm-delay', 'star-fountains'])
 })
 
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
@@ -490,4 +492,15 @@ test('音频 > 偏移调整（09b；官方 `OffsetSettings.cs:17-19`）：排在
   for (const term of ['universal', 'latency', 'wizard', '校准']) {
     assert.deepEqual(subsectionIds(searchSettings(term).subsectionVisible), ['audio-offset'], term)
   }
+})
+
+test('05c：游玩 > 通用 里的「星幕喷泉」可被搜到（官方 GeneralSettings.cs:38-42），中英文关键词都行', () => {
+  for (const q of ['星幕喷泉', '喷泉', 'fountain', 'star fountains', 'kiai']) {
+    const r = searchSettings(q)
+    assert.ok(itemIds(r.itemVisible).includes('star-fountains'), q)
+    assert.equal(r.subsectionVisible['gameplay-general'], true, q)
+    assert.equal(r.sectionVisible.gameplay, true, q)
+  }
+  // 一个无关的词不命中它。
+  assert.equal(searchSettings('声像').itemVisible['star-fountains'], false)
 })

@@ -55,6 +55,7 @@ import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStac
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
 import { catchHardRockOffsetsForMods } from '../../mods/catchHardRockOffset.ts'
 import { mirrorCatchObjects } from './catchMirror.ts'
+import { catchSynesthesiaTint } from '../shared/synesthesia.ts'
 import { BASE_WALK_SPEED, BASE_DASH_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX, hyperDashFractionAt } from './geometry.ts'
 import { catchFallModel, type CatchFallModel } from './catchFall.ts'
 
@@ -91,6 +92,10 @@ export interface CatchObjectState extends CatchGameplayObject {
    *  `tallExplosion` 竖条高度按 `clamp(ComboAtJudgement / 200, 0.35, 1.125)` 缩放
    *  （`ArgonHitExplosion.cs:102`）。`null` 表示尚未判定；判定撤销（seek 回退）时随 `judged` 一起清回 `null`。 */
   comboAtJudgement: number | null
+  /** 22l：Synesthesia（SY）开着时这个物件的强调色（0xRRGGBB）：果实按开始时刻的节拍分数、水滴与小水滴固定 LightGreen（`CatchModSynesthesia.cs:40-49`），
+   *  载入谱面时算好。`null` = 沿用物件自己的取色：不开 SY，或者香蕉（SY 不染香蕉）。官方 SY 每帧把 `AccentColour` 覆盖成它（`:52-57`），
+   *  所有读 `AccentColour` 的部件（果实、水滴、打击发光、盘上堆叠、连击数）都跟着它。 */
+  accentTint: number | null
 }
 
 export class CatchRuleset implements ModeRuleset {
@@ -213,7 +218,8 @@ export class CatchRuleset implements ModeRuleset {
     const { legacyDrainObjects } = converted
     // 22f：MR 是 `IApplicableToBeatmap`（`CatchModMirror.cs:20-29`），在 HR 偏移（PostProcess）之后镜像；掉血用的顶层起止时间只有时刻，不随位置变。
     const objects = mods.includes('MR') ? mirrorCatchObjects(converted.objects) : converted.objects
-    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, catchAtMs: null, comboAtJudgement: null }))
+    const syControlPoints = mods.includes('SY') ? beatmap.controlPoints : null
+    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, catchAtMs: null, comboAtJudgement: null, accentTint: syControlPoints ? catchSynesthesiaTint(o.kind, o.time, syControlPoints) : null }))
     this.judgedCount = 0
     this.judgementStack = new JudgementStack()
 
