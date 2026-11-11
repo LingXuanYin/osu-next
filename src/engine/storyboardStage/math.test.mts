@@ -160,6 +160,20 @@ test('animationFrameIndex：LoopForever 按帧延迟循环；LoopOnce 停在最�
   assert.equal(animationFrameIndex(fakeMulti, 150, 0), 0)
 })
 
+test('animationFrameIndex：实际帧数可以由调用方给（37c：UseSkinSprites 的帧数取皮肤里连续有几张，不是 FrameCount）；循环周期按实际帧数算', () => {
+  const loop = makeSprite({ kind: 'animation', frameCount: 9, frameDelayMs: 100, loopType: 'LoopForever' })
+  assert.equal(animationFrameIndex(loop, 1100, 1000, 2), 1)
+  assert.equal(animationFrameIndex(loop, 1200, 1000, 2), 0, '2 帧一圈，不是 9 帧')
+  const once = makeSprite({ kind: 'animation', frameCount: 9, frameDelayMs: 100, loopType: 'LoopOnce' })
+  assert.equal(animationFrameIndex(once, 5000, 1000, 2), 1, '停在实际的最后一帧')
+  assert.equal(animationFrameIndex(loop, 5000, 1000, 1), 0)
+})
+
+test('spriteFramePaths（D374）：帧数 ≤ 0 的动画没有帧（不再保底预载一帧）', () => {
+  assert.deepEqual(spriteFramePaths(makeSprite({ kind: 'animation', path: 'sb/boom.png', frameCount: 0 })), [])
+  assert.deepEqual(spriteFramePaths(makeSprite({ kind: 'animation', path: 'sb/boom.png', frameCount: -2 })), [])
+})
+
 test('spriteFramePath：动画每帧都在扩展名前插入序号（含第 0 帧），普通精灵原样', () => {
   const anim = makeSprite({ kind: 'animation', path: 'sb/boom.png', frameCount: 3, frameDelayMs: 50 })
   assert.equal(spriteFramePath(anim, 0), 'sb/boom0.png')

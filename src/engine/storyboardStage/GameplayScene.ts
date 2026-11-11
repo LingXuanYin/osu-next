@@ -27,7 +27,8 @@ import { resourceCounts, trackResource } from '../backdrop/resourceCounts.ts'
 import { compiledSpritesFor } from '../../storyboard/evaluate.ts'
 import type { Storyboard } from '../../storyboard/types.ts'
 import { registerStoryboardHook } from './hooks.ts'
-import { spriteFramePaths } from './math.ts'
+import { StoryboardFramePlan } from '../../storyboard/spriteFrames.ts'
+import type { SkinSpriteSource } from '../../storyboard/skinSpriteSource.ts'
 import { StoryboardStage, type StoryboardStageOptions } from './StoryboardStage.ts'
 import type { StoryboardPlayback } from './storyboardVideoEntity.ts'
 import { StoryboardTextureCache } from './textureCache.ts'
@@ -51,6 +52,8 @@ export interface GameplaySceneOptions {
   storyboard: Storyboard | null
   /** 按归档内路径取字节（与旧 `StoryboardView` 的 `resolveAsset` 同义）。 */
   resolveAsset?: (name: string) => Uint8Array | undefined
+  /** 37c：游玩的皮肤链（`UseSkinSprites`，`spriteFrames.ts` 规则表）。故事板声明了 `UseSkinSprites` 才会问它；没给就没有皮肤可问。 */
+  skin?: SkinSpriteSource
   /** 字节 → 纹理。默认是浏览器的 `decodeImageTexture`；单测注入假实现。 */
   decode?: (bytes: Uint8Array, mime: string) => Promise<ImageTextureHandle>
   /** 兜底渐变纹理工厂；默认是浏览器的 canvas 实现。 */
@@ -100,6 +103,8 @@ export class GameplayScene {
   readonly textures: StoryboardTextureCache | null
 
   readonly #storyboard: Storyboard | null
+  /** 37c：每个精灵画哪些帧（皮肤优先时取皮肤的）；预载与两个故事板共用同一份。 */
+  readonly #frames: StoryboardFramePlan
   #backgroundHandle: ImageTextureHandle | null = null
   #backgroundToken = 0
   #override: BackdropVisualOverride | null = null
@@ -132,12 +137,14 @@ export class GameplayScene {
     this.#centerContent(options.width, options.height)
 
     const sb = options.storyboard
+    this.#frames = new StoryboardFramePlan(sb?.useSkinSprites && options.skin ? options.skin : null)
     if (sb && options.resolveAsset) {
-      this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture })
+      this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture, skin: options.skin })
       this.under = new StoryboardStage({
         storyboard: sb,
         scope: 'underlay',
         cache: this.textures,
+        frames: this.#frames,
         width: options.width,
         height: options.height,
         layerRenderGroups: options.layerRenderGroups,
@@ -155,6 +162,7 @@ export class GameplayScene {
         storyboard: sb,
         scope: 'overlay',
         cache: this.textures,
+        frames: this.#frames,
         width: options.width,
         height: options.height,
         layerRenderGroups: options.layerRenderGroups,
@@ -206,7 +214,7 @@ export class GameplayScene {
     if (!sb || !cache) return
     const entries = [...compiledSpritesFor(sb.layers).values()].flat().sort((a, b) => a.lifetimeStart - b.lifetimeStart)
     const paths: string[] = []
-    for (const e of entries) for (const p of spriteFramePaths(e.sprite)) paths.push(p)
+    for (const e of entries) for (const p of this.#frames.framesOf(e.sprite)) paths.push(p)
     await cache.prefetch(paths)
   }
 

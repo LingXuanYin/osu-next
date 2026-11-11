@@ -52,8 +52,8 @@
 //     所以 `requestPause` 事件现在带 `source: 'key' | 'focus'`——`resultsPending` 状态下
 //     `source==='key'` 才立即结算，`source==='focus'` 是 NO_OP。其余状态两种来源行为一致
 //     （沿用 21 号票原有的"三者共用一个暂停请求"决策，只在 resultsPending 这一格拆开）。
-//   - 本仓 `Gameplay.svelte` 未接入 storyboard/skip（`progressToResults(false)`，`Player.cs:516`
-//     的 skip 分支），所以本模块没有对应"跳过不延迟"的事件——留给接入 storyboard 的后续票。
+//   - 37c：尾声跳过按钮接入后，`complete` 事件带 `withDelay: false` 就是官方 `Player.cs:516` 的 skip 分支
+//     `progressToResults(false)`（不排延迟，直接 `finished`）。
 
 // 21b-1 号票（失败层与失败后的流程）：失败演出结束不再进结算，改进 `failed`——失败层（官方 `FailOverlay`，
 // 与暂停层共用 `GameplayMenuOverlay`）露出，时钟停住（`onFailComplete`，`Player.cs:1020-1025`：`Stop()`、
@@ -101,8 +101,9 @@ export type GameplayPlayEvent =
   | { type: 'ready' }
   /** `ModeRuleset.getScoreState().hasFailed` 本帧从 false 翻到 true。 */
   | { type: 'fail' }
-  /** `ModeRuleset.isComplete()` 本帧为 true（且未处于失败流程）。 */
-  | { type: 'complete' }
+  /** `ModeRuleset.isComplete()` 本帧为 true（且未处于失败流程）。`withDelay`（37c）缺省为真，对应官方 `progressToResults(true)`（`Player.cs:849`）；
+   *  为假是尾声跳过按钮的 `RequestSkip = () => progressToResults(false)`（`Player.cs:516`、`:868`）：不排 `RESULTS_DISPLAY_DELAY_MS`，直接结算。 */
+  | { type: 'complete'; withDelay?: boolean }
   /** Esc / 窗口失焦 / 文档不可见——三者共用同一个事件，`Gameplay.svelte` 里对应三个触发源。
    *  `source`（21c 核实修复新增）：`'key'` 是 Esc；`'focus'` 是窗口失焦/文档不可见。两者在
    *  `resultsPending` 状态下行为不同，见文件头注释——其余状态行为相同。 */
@@ -209,6 +210,8 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       // 调 `progressToResults(true)`（`Player.cs:849`），带 `RESULTS_DISPLAY_DELAY_MS` 延迟；
       // 时钟不停（只有失败路径的 `onFailComplete` 才 `Stop()`），所以这里不产出 `pauseClock`。
       if (state !== 'playing') return NO_OP(state)
+      // 37c：尾声跳过（`progressToResults(false)`，`Player.cs:516`）：延迟为 0，不经 `resultsPending`。
+      if (event.withDelay === false) return { state: 'finished', effects: ['finishRun'] }
       return { state: 'resultsPending', effects: ['scheduleResults'] }
 
     case 'resultsDelayElapsed':

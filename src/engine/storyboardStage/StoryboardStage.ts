@@ -31,6 +31,7 @@ import type { Storyboard, StoryboardLayer, StoryboardVideo } from '../../storybo
 import { Tween, dimToTint } from '../backdrop/dimTransition.ts'
 import { trackResource } from '../backdrop/resourceCounts.ts'
 import type { StoryboardTextureCache } from './textureCache.ts'
+import { StoryboardFramePlan } from '../../storyboard/spriteFrames.ts'
 import { storyboardCanvasAspect } from './storyboardVideo.ts'
 import { DEFAULT_PLAYBACK, StoryboardVideoEntity, type StoryboardPlayback, type StoryboardVideoOptions, type StoryboardVideoState } from './storyboardVideoEntity.ts'
 import {
@@ -43,7 +44,6 @@ import {
   officialAlpha,
   orderedLayers,
   originAnchor,
-  spriteFramePath,
   type LayerScope,
   type MaskRect,
 } from './math.ts'
@@ -52,6 +52,8 @@ export interface StoryboardStageOptions {
   storyboard: Storyboard
   scope: LayerScope
   cache: StoryboardTextureCache
+  /** 37c：每个精灵画哪些帧、从哪取（`UseSkinSprites` 与帧数 ≤ 0，`spriteFrames.ts`）。缺省 = 只用故事板自己的文件。 */
+  frames?: StoryboardFramePlan
   /** 视口（舞台）尺寸，CSS 像素。 */
   width: number
   height: number
@@ -153,6 +155,7 @@ export class StoryboardStage {
   readonly scope: LayerScope
 
   readonly #cache: StoryboardTextureCache
+  readonly #frames: StoryboardFramePlan
   readonly #aspect: number
   readonly #dim = new Tween(0)
   /** 官方 `UserDimContainer.ShowDimContent` 的 `FadeTo(show ? 1 : 0)`（`UserDimContainer.cs:101-106`）。 */
@@ -180,6 +183,7 @@ export class StoryboardStage {
   constructor(options: StoryboardStageOptions) {
     this.scope = options.scope
     this.#cache = options.cache
+    this.#frames = options.frames ?? new StoryboardFramePlan(null)
     this.#width = options.width
     this.#height = options.height
     this.#aspect = storyboardCanvasAspect({ widescreen: options.storyboard.widescreenStoryboard, onlyVideo: storyboardOnlyHasVideo(options.storyboard) })
@@ -446,7 +450,13 @@ export class StoryboardStage {
         this.#release(view, i)
         continue
       }
-      const path = spriteFramePath(entry.sprite, animationFrameIndex(entry.sprite, t, entry.earliestTransformTime))
+      // 37c：帧列表来自帧计划（`UseSkinSprites` 取皮肤的帧时帧数以皮肤为准；帧数 ≤ 0 的动画没有帧，官方没有贴图、不画，D374）。
+      const frames = this.#frames.framesOf(entry.sprite)
+      if (frames.length === 0) {
+        this.#release(view, i)
+        continue
+      }
+      const path = frames[animationFrameIndex(entry.sprite, t, entry.earliestTransformTime, frames.length)]
       const texture = this.#cache.get(path)
       if (!texture) {
         this.#cache.request(path)
@@ -458,7 +468,9 @@ export class StoryboardStage {
       const sp = shell.sprite
       if (sp.texture !== texture) sp.texture = texture
       sp.position.set(buf.x, buf.y)
-      sp.scale.set(sx, sy)
+      // 官方 `Size = Texture.DisplayWidth/Height`：皮肤里 `@2x` 的图（ScaleAdjust = 2）显示成像素尺寸的一半。
+      const adjust = this.#cache.scaleAdjust(path)
+      sp.scale.set(sx / adjust, sy / adjust)
       sp.angle = buf.rotation
       const anchor = originAnchor(adjustOrigin(entry.sprite.origin, buf.vectorScale, buf.flipH, buf.flipV))
       sp.anchor.set(anchor[0], anchor[1])
