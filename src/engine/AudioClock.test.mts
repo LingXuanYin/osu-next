@@ -1323,6 +1323,39 @@ test('21d-1b：从中途起扫（fromRate = 0.5，m0 = 0.5）：渐近线是起�
   assert.ok(Math.abs(clock.getCurrentTimeMs() - 500) < 1e-3, `渐近线应为起点之后 500 ms，实际 ${clock.getCurrentTimeMs()}`)
 })
 
+// 门禁修复 09b：回放扫频的起点要按「装斜坡那一刻的读数」算。`currentTime` 在同一个任务里也会变（本机实测走过一次回调 8.71 ms），
+// 所以读数必须与锚点出自同一次 `currentTime`：这里让每读一次 `currentTime` 就走 1 ms，函数收到的读数要恰好是锚点处、换斜坡之前的读数。
+test('门禁修复 09b：fromRate 给成读数的函数时，只在锚点那一刻、换斜坡之前的读数上求值一次（T = 50 ms；play(0, 1) 于 ctx 0，读数 = 1000·t，谱面位置 = 1000·t + 50）', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0.05
+  const clock = makeClock(ctx)
+  await loaded(clock)
+
+  clock.play(0, 1)
+  let t = 2
+  Object.defineProperty(ctx, 'currentTime', {
+    configurable: true,
+    get: () => {
+      const v = t
+      t += 0.001
+      return v
+    },
+  })
+  const seen: number[] = []
+  clock.rampFrequencyByGameTime(1000, (readingMs) => {
+    seen.push(readingMs)
+    return 0.5
+  })
+  const [set, target] = ctx.lastBufferSource!.playbackRate.calls.slice(-2)
+  assert.equal(set!.method, 'setValueAtTime')
+  assert.equal(target!.method, 'setTargetAtTime')
+  const anchorSec = set!.args[1]!
+  assert.equal(seen.length, 1, `函数只求值一次，实际 ${seen.length} 次`)
+  assert.ok(Math.abs(seen[0]! - 1000 * anchorSec) < 1e-9, `锚点 ${anchorSec} s 处的读数应为 ${1000 * anchorSec}（不是谱面位置 ${1000 * anchorSec + 50}），函数收到 ${seen[0]}`)
+  assert.equal(set!.args[0], 0.5)
+  assert.deepEqual(target!.args, [0, anchorSec, 1])
+})
+
 test('21d-1b：斜坡进行中暂停：读数定格在积分值 632.12 ms，墙钟再走不动；暂停中调用是 no-op；恢复后按基准速率前进', async () => {
   const ctx = new FakeAudioContext()
   ctx.outputLatency = 0

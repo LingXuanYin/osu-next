@@ -698,32 +698,37 @@ export class AudioClock {
    *   - 可听速率：`setValueAtTime(r·m₀, now)` 之后接 `setTargetAtTime(0, now, D′/r)`，与 m(τ) 精确相等。
    *
    * 起点 m₀：缺省取此刻的有效乘数；给 `fromRate`（绝对速率）时按它换算（m₀ = fromRate / 基准速率），与 `rampFrequencyTo()`
-   * 同一口径。`spanMs` 非正（或非数）时退化成 `rampFrequencyTo(0, 0, fromRate)`：乘数立即为 0，谱面停住。
+   * 同一口径。`fromRate` 也可以是读数的函数：在锚点那一刻、换斜坡之前的读数（`getCurrentTimeMs()` 的源时钟值）上求值一次。
+   * 起点要按「此刻的读数」算的调用方（回放扫频）用它：`currentTime` 在同一个任务里也会变，调用方先读 `currentTime` 再换算的话，
+   * 与这里读的锚点之间音频时钟可能已经走过一次回调，起点乘数就对应了锚点之前的时刻（门禁修复 09b 本机一次实测：早 8.71 ms，
+   * 即 `currentTime` 的一步 384 帧）。
+   * `spanMs` 非正（或非数）时退化成 `rampFrequencyTo(0, 0, fromRate)`：乘数立即为 0，谱面停住。
    *
    * 四种操作：暂停定格积分并作废斜坡；`seek`、`play` 作废斜坡（与 21d-1 相同）；暂停中调用是 no-op；`setRate()` 在当前积分上
    * 重锚，乘数原样带过去，时间常数改成 D′/r_new（斜率按谱面时间定，与 r 无关）。无正在播放的 source 时 no-op。
    *
    * 谱面时刻超过渐近线之后，`contextTimeAtTrackTime()` 返回 `NEVER_CONTEXT_TIME_SEC`（逆运算见 `gameElapsedForOffsetTarget()`）。
    */
-  rampFrequencyByGameTime(spanMs: number, fromRate?: number): void {
+  rampFrequencyByGameTime(spanMs: number, fromRate?: number | ((readingMs: number) => number)): void {
     if (!this.playing || !this.source) return
+    const now = this.context.currentTime
+    const startRate = typeof fromRate === 'function' ? fromRate(this.rawSourceTimeMs(now)) : fromRate
     const spanSec = spanMs / 1000
     if (!(spanSec > 0)) {
-      this.rampFrequencyTo(0, 0, fromRate)
+      this.rampFrequencyTo(0, 0, startRate)
       return
     }
-    const now = this.context.currentTime
     const elapsedSec = now - this.anchorContextTimeSec
     // 与 rampFrequencyTo() 同一顺序与同一约定（D352）：旧斜坡的积分先固化进锚点（存 track，不存读数），起点乘数在换斜坡之前按旧斜坡算。
     const trackPositionMs = this.sourceTrackPositionMs(now)
-    const fromMul = fromRate === undefined ? this.frequencyMultiplierAt(elapsedSec) : this.toMultiplier(fromRate)
+    const fromMul = startRate === undefined ? this.frequencyMultiplierAt(elapsedSec) : this.toMultiplier(startRate)
     this.anchorContextTimeSec = now
     this.anchorRawTrackTimeMs = trackPositionMs
     this.freqRamp = { kind: 'game', fromMul, spanSec }
     // 可听速率：起点口径同 rampFrequencyTo()（缺省取此刻的有效速率）。基准速率非正时谱面与乘数都不走，不排衰减。
     const param = this.source.playbackRate
     param.cancelScheduledValues(now)
-    param.setValueAtTime((fromRate ?? this.rate * fromMul) / this.tempo, now)
+    param.setValueAtTime((startRate ?? this.rate * fromMul) / this.tempo, now)
     if (this.rate > 0) param.setTargetAtTime(0, now, spanSec / this.rate)
   }
 
