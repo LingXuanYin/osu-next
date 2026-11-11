@@ -42,6 +42,14 @@ import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d
 import { clickUnlessSelected, useFlatCarousel } from './helpers/songSelect43o'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 
+// 用例时长预算（门禁修复 43i）：本文件的用例经 `toggleMod` 走真实的 Mods 浮层，每次「开 → 点 chip → 关」都要等两段官方动效落定：
+// 进场 400 ms + 每列 30 ms（`ModSelectOverlay.cs:481`、`:497`，产品在其后写 `data-motion="open"`）、出场 500 ms 后卸载（`:541`），
+// 再加 Playwright expect 轮询的取整（隔 100 / 250 / 500 / 1000 ms 查一次，600 ms 落定的状态要到约 850 ms 才读到）与每次十来个页面往返。
+// 「开 HR / DT / EZ / HR+DT」与 D119（osu）各要 10 次往返：43u（53db66bb）给浮层加上动效等待之后，D119（osu）从 7.7 s 涨到 24–28 s，
+// 贴着默认的 30 s；门禁机整体慢约 10% 之后每次都在第 9–10 次往返时超时（停在哪一步不固定，浮层每次都按时到 `open`）。
+// 30 s 只是防卡死的总闸，单步卡住仍由各步自己的超时（浮层状态 5 s、星级 20 s）报出来。
+test.setTimeout(90_000)
+
 type Ruleset = 'osu' | 'taiko' | 'catch' | 'mania'
 
 /** 每个 ruleset 的原生夹具（ppy 自造、MIT，oracle 里有 `difficulty.json` 与 `playable-<ruleset>.json` 条目）。 */
