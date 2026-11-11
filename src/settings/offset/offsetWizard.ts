@@ -46,7 +46,7 @@ export type WizardOutcome =
     }
 
 /** 最近的一拍的下标（拍按时间升序）；没有拍就是 -1。距离相等时取较早的那一拍。 */
-function nearestBeatIndex(beats: readonly number[], tapMs: number): number {
+export function nearestBeatIndex(beats: readonly number[], tapMs: number): number {
   let best = -1
   let bestDistance = Infinity
   for (let i = 0; i < beats.length; i++) {

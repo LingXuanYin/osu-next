@@ -85,6 +85,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'ruleset-taiko',
       'ruleset-mania',
       'audio-volume',
+      'audio-offset',
       'graphics-renderer',
     ],
   )
@@ -104,8 +105,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    45,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2',
+    48,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3',
   )
 })
 
@@ -238,8 +239,18 @@ test('小节标题命中全部词：该小节所有条目都留着，同分区�
 test('标题同时命中的两层：「音频」既是分区名（音频）也是游玩里的小节名，两处都要留着（字面量）', () => {
   const r = searchSettings('音频')
   assert.deepEqual(sectionIds(r.sectionVisible), ['gameplay', 'audio'])
-  assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-audio', 'audio-volume'])
-  assert.deepEqual(itemIds(r.itemVisible), ['hitsound-positional-level', 'always-first-combo-break', 'volume-master', 'volume-inactive', 'volume-effect', 'volume-music'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-audio', 'audio-volume', 'audio-offset'])
+  assert.deepEqual(itemIds(r.itemVisible), [
+    'hitsound-positional-level',
+    'always-first-combo-break',
+    'volume-master',
+    'volume-inactive',
+    'volume-effect',
+    'volume-music',
+    'audio-offset',
+    'audio-offset-apply',
+    'audio-offset-wizard',
+  ])
 })
 
 test('分区 / 小节标题与条目关键词同时命中（「皮肤」）：皮肤分区的条目（当前皮肤、导入）与谱面皮肤条目都留着；皮肤分区没有小节（字面量）', () => {
@@ -460,4 +471,23 @@ test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（�
   assert.deepEqual(subsectionIds(both.subsectionVisible), ['ruleset-taiko'])
   const rate = searchSettings('倍速')
   assert.deepEqual(itemIds(rate.itemVisible), ['taiko-rate-adjusted-hit-animation'])
+})
+
+test('音频 > 偏移调整（09b；官方 `OffsetSettings.cs:17-19`）：排在音量之后，三个条目顺序是滑条、应用建议、向导；官方 FilterTerms 的 universal / uo / timing / delay / latency / wizard 都能搜到这一节', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'audio-offset').map((it) => it.id),
+    ['audio-offset', 'audio-offset-apply', 'audio-offset-wizard'],
+  )
+  const ids = SETTINGS_SUBSECTIONS.map((s) => s.id)
+  assert.equal(ids.indexOf('audio-offset'), ids.indexOf('audio-volume') + 1)
+  // 官方的六个搜索词：整节可见（小节 FilterTerms 吃掉全部词，`SearchContainer.cs:147`），三个条目都留着；有些词别的小节也带（timing、delay），所以只断言「包含」。
+  for (const term of ['universal', 'uo', 'timing', 'delay', 'latency', 'wizard', 'offset adjustment', '偏移', '延迟', '校准', '向导']) {
+    const r = searchSettings(term)
+    assert.ok(subsectionIds(r.subsectionVisible).includes('audio-offset'), term)
+    for (const id of ['audio-offset', 'audio-offset-apply', 'audio-offset-wizard']) assert.ok(itemIds(r.itemVisible).includes(id), `${term} → ${id}`)
+  }
+  // 这几个词只有这一节带：结果恰好是这一节。
+  for (const term of ['universal', 'latency', 'wizard', '校准']) {
+    assert.deepEqual(subsectionIds(searchSettings(term).subsectionVisible), ['audio-offset'], term)
+  }
 })
