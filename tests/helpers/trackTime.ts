@@ -24,6 +24,10 @@ import type { Page } from '@playwright/test'
 //      字段旁边（已记入 09 号票）。
 // 09 号票落地后，大概率要把这里换成直接读时钟自己暴露的测试访问器（如果它提供的话），而不是
 // 像现在这样在测试侧重新逼近 totalOffsetMs。
+//
+// D352（09b，门禁修复 09b 补到本文件）：`totalOffsetMs` 是真实毫秒，时钟读数是「buffer 位置 − totalOffsetMs × 此刻速率」
+// （`src/engine/AudioClock.ts` 文件头；官方 `OffsetCorrectionClock.cs:39-43` 的 `Offset * Rate`）。所以下面的延迟项要乘速率，
+// 见 `trackTimeMsFromCapture`；rate = 1 时与 D352 之前逐字相同。
 
 /**
  * 分段速率锚点——23 号票《追加》一节授权的修正：`AudioClock` 支持播放中途 `setRate()` 重锚
@@ -52,7 +56,7 @@ export interface TrackTimeCapture {
   /** `start(when, offset)` 里的 `when`（真正开始出声的 context 时刻），秒。
    *
    * **这是 2026-09-09 修正新增的字段，也是还原公式实际锚定的时刻**——不是 `contextTimeAtStartSec`
-   * （见下方公式注释里的推导）。非延迟起播（`trackTimeMs`+`totalOffsetMs` >= 0）时
+   * （见下方公式注释里的推导）。非延迟起播（`trackTimeMs` + `totalOffsetMs` × 速率 >= 0）时
    * `whenSec === contextTimeAtStartSec`；负数前奏起播时 `whenSec > contextTimeAtStartSec`
    * （`AudioClock.play()` 把出声推迟到虚拟位置到达 0 buffer 偏移的那一刻）。 */
   whenSec: number
@@ -85,7 +89,8 @@ export interface TrackTimeCapture {
  *
  * 推导：`AudioClock.getCurrentTimeMs()` 的真实实现锚定「`play()` 调用时刻」+「该时刻的目标 raw
  * 值（可以是负数，不经钳位）」外推：
- *   trackTimeMs = rawTrackTimeMs_target + (now - nowSec) * 1000 * rate - totalOffsetMs
+ *   trackTimeMs = rawTrackTimeMs_target + (now - nowSec) * 1000 * rate - totalOffsetMs * rate
+ * （D352：偏移项乘速率，见文件头；这一节写于 D352 之前，下面的化简在 rate = 1 时成立，与这一项无关）
  * 而 `play()` 内部 `whenSec = nowSec + (-rawTrackTimeMs_target/1000) / rate`（仅当 raw 为负时），
  * 代入消去 `nowSec` 后（rate=1 时）化简得到一个不再需要区分「是否延迟」的统一形式：
  *   trackTimeMs = trackOffsetMs + (currentContextTimeSec - whenSec) * 1000 - latencyMs
@@ -104,13 +109,34 @@ export interface TrackTimeCapture {
  * 上面推导出的旧形式，字节级等价（`whenSec` 对应锚点的 `anchorContextTimeSec`，`trackOffsetMs`
  * 对应锚点的 `anchorRawTrackTimeMs`，`× 1000 × rate` 的 `rate=1` 时就是原来的 `× 1000`）。
  *
+ * ── 门禁修复 09b（2026-11-11）：延迟项乘速率（D352）──
+ *
+ * 上面减的是常数 `latencyMs`，那是 D352 之前时钟的口径。D352 之后时钟读数 = buffer 位置 − totalOffsetMs × 此刻速率，
+ * 常数口径在 rate ≠ 1 时差 `latencyMs × (rate − 1)`（DT、延迟 64 ms 时 32 ms；门禁 S17a 上 16c 的 DT 用例因此红）。
+ * 速率取 `offsetRateFromAnchors`：此刻所在那一段的速率；暂停追加的 `rate: 0` 段取它之前最后一个非 0 速率（时钟暂停时
+ * 定格的是暂停那一刻的读数，偏移项按那时的速率算，不是 0）。
+ *
  * 仍然只在一个前提下与 `AudioClock.getCurrentTimeMs()` 数学等价（未解除，未核实是否需要）：
  *   userOffsetMs === 0（没有校准 UI 参与）
  * 前提「rate === 1」与「trackOffsetMs 是否非负」都已经在这两次修正里解除，不再需要。
+ * 拦不到的速率变化（失败演出的 `linearRampToValueAtTime` 斜坡）期间仍按斜坡前的速率外推，这一条与 D352 无关、照旧。
  */
 export function trackTimeMsFromCapture(capture: TrackTimeCapture, currentContextTimeSec: number): number {
   const latencyMs = (capture.outputLatencySec ?? capture.baseLatencySec) * 1000
-  return rawTrackTimeMsFromAnchors(capture.rateAnchors, currentContextTimeSec) - latencyMs
+  return rawTrackTimeMsFromAnchors(capture.rateAnchors, currentContextTimeSec) - latencyMs * offsetRateFromAnchors(capture.rateAnchors, currentContextTimeSec)
+}
+
+/**
+ * 时钟此刻换算偏移用的速率（D352）：与 `rawTrackTimeMsFromAnchors` 找同一段锚点（早于第一个锚点时用第一个），取该段的 `rate`；
+ * 该段是暂停追加的 `rate: 0` 段时，往前取最后一个非 0 速率。
+ */
+export function offsetRateFromAnchors(anchors: readonly RateAnchor[], currentContextTimeSec: number): number {
+  let rate = anchors[0]!.rate
+  for (const candidate of anchors) {
+    if (candidate.anchorContextTimeSec > currentContextTimeSec) break
+    if (candidate.rate !== 0) rate = candidate.rate
+  }
+  return rate
 }
 
 /**
@@ -193,6 +219,7 @@ function initScriptSource(): string {
   return `(function () {
     var rawTrackTimeMsFromAnchors = ${rawTrackTimeMsFromAnchors.toString()};
     window.__owRawTrackTimeMsFromAnchors = rawTrackTimeMsFromAnchors;
+    var offsetRateFromAnchors = ${offsetRateFromAnchors.toString()};
     var trackTimeMsFromCapture = ${trackTimeMsFromCapture.toString()};
     window.__owTrackTimeMsFromCapture = trackTimeMsFromCapture;
 

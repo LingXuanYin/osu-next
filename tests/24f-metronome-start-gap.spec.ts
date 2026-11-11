@@ -459,6 +459,7 @@ async function runMidBeatCase(page: import('@playwright/test').Page, rate: numbe
       hiFloorMs: lookaheadFloorMs(rate),
       loMarginMs: MID_LO_MARGIN_MS,
       hiMarginMs: MID_HI_MARGIN_MS,
+      rate,
     },
     FIRST_CIRCLE_MS,
     undefined,
@@ -483,7 +484,8 @@ async function runMidBeatCase(page: import('@playwright/test').Page, rate: numbe
   const outputLatencyMs = stall.latchedOutputLatencyMs!
   console.log('[24F-MID-GEOMETRY] ' + JSON.stringify({ t: stall.trackMs, ahead: stall.aheadMs, oldWindowMs: stall.oldWindowMs, newWindowMs: stall.newWindowMs, boundaryMs, tNext: next!.track, stallMs: stall.perfEnd - stall.perfStart, latchedL: stall.latchedOutputLatencyMs, liveL: stall.liveOutputLatencyMs }))
   expect(Math.abs(boundaryRawMs - boundaryMs), '算出的边界必须落在拍点网格上').toBeLessThan(1e-6)
-  expect(stall.aheadMs!, '到达时刻必须还在未来（距离大于 outputLatency），否则只能迟到播放').toBeGreaterThan(outputLatencyMs + 5)
+  // 到达时刻 = 现在 + aheadMs / rate − L（真实 ms，D352：L 是真实 ms）。在未来且留 5 个真实 ms ⇔ aheadMs > (L + 5) × rate；rate = 1 时同 D352 之前。
+  expect(stall.aheadMs!, '到达时刻必须还在未来（距离大于 outputLatency × 速率），否则只能迟到播放').toBeGreaterThan((outputLatencyMs + 5) * rate)
   expect(next!.track - boundaryMs, '忙等之后的下一次调用时这一拍必须已经过去 > 16ms——旧代码在这里丢拍').toBeGreaterThan(20)
 
   // ---- 被测性质 ----

@@ -6,7 +6,8 @@
 // ## 两条互相独立的证据
 //
 // 1. 捕获还原：`tests/helpers/trackTime.ts` 的 `window.__owTrackTimeCapture` 记下主音轨 `AudioBufferSourceNode.start(when, offset)`。
-//    `AudioClock.play(t, rate)` 在 `t + totalOffsetMs < 0` 时把出声推迟到 `whenSec = nowSec + (-(t + totalOffsetMs) / 1000) / rate`（`AudioClock.ts` `play`），
+//    `AudioClock.play(t, rate)` 送给 buffer 的位置是 `t + totalOffsetMs × rate`（D352：偏移是真实毫秒，按起播速率换成谱面毫秒），
+//    在它 < 0 时把出声推迟到 `whenSec = nowSec + (-(t + totalOffsetMs × rate) / 1000) / rate`（`AudioClock.ts` `play`），
 //    所以在 `start()` 被调用的那一刻（`capture.contextTimeAtStartSec`）对捕获求值，`trackTimeMsFromCapture` 给出的就是 `t` 本身。这条证据不经过产品里任何一个
 //    「起播值」变量，只看真正送给音频线程的东西，head（16c 之前，没有钩子）上也读得出来。
 // 2. 钩子：`window.__owGameplayStartTimeMs`（S2 加；数值，`clock.play` 同步调用之后才有），产品这一局传给 `clock.play` 的值。
@@ -28,8 +29,13 @@
 // 然后 `source.start()`，其间再没有这两个属性的读取；`AudioClock.ts` 里其余读取点是构造、`statechange` 与 `getCurrentTimeMs`，都不在这一段）。
 // 「最后一项确实是拦截器的」用相等核对：日志最后一项必须与捕获里存的 `outputLatencySec`、`contextTimeAtStartSec` 逐位相同；不相同或没记到就退回拦截器的读数，
 // 并在读数记录里标 `latencySource` / `timeSource` 为 `capture-fallback`（不静默）。倒数第三项延迟 <= 0 时 `AudioClock` 沿用上一次的值，同样退回。（第二段第三次完整跑里 m7 拔线的一条读数暴露过只留末两项的写法错了：钩子 -1700、拦截器的两次读数都是 0.056、还原得 -1708，说明时钟读到的是另一个值。）
-// 还原式：延迟起播（捕获的 `trackOffsetMs` 为 0，真正的负值编码在 `whenSec` 里）在 `nowSec` 求值，`t = (nowSec - whenSec) × 1000 × rate - 延迟`；
-// 立即起播（`trackOffsetMs > 0`）时 `offset` 就是 `AudioClock` 的 raw，`t = offset - 延迟`，与读 `currentTime` 的时刻无关。
+// 还原式：延迟起播（捕获的 `trackOffsetMs` 为 0，真正的负值编码在 `whenSec` 里）在 `nowSec` 求值，`t = (nowSec - whenSec) × 1000 × rate - (延迟 + 用户偏移) × rate`；
+// 立即起播（`trackOffsetMs > 0`）时 `offset` 就是 `AudioClock` 的 raw，`t = offset - (延迟 + 用户偏移) × rate`，与读 `currentTime` 的时刻无关。
+// 偏移项乘 rate 对应官方：开局 `GameplayClockContainer.Reset()` → `Seek(StartTime)`（`GameplayClockContainer.cs:106-110`、`:145-157`）→
+// `FramedBeatmapClock.Seek()` 把音轨挪到 `position - TotalAppliedOffset`（`FramedBeatmapClock.cs:213-222`），后者是各层 `OffsetCorrectionClock` 的
+// `RateAdjustedOffset = Offset × Rate`（`FramedBeatmapClock.cs:174-185`、`OffsetCorrectionClock.cs:26`、`:39-43`）。D352 之前本仓按谱面毫秒直接减偏移，
+// 这里也只减 `延迟`，只在 rate = 1 时与产品一致；1.5x 下差 `延迟 × 0.5`（门禁 S17a：延迟 32 ms，还原得 -984）。
+// 用户偏移从游玩屏钩子 `__owGameplayClockOffsets().userOffsetMs` 读（夹具里是 0，读出来而不是假设）；延迟仍用上面时钟自己读到的那一次。
 //
 // ## 容差（谱面时间 ms）——数值没有放宽
 //
@@ -247,7 +253,7 @@ const CASES: readonly StartCase[] = [
     mods: ['dt'],
     rate: 1.5,
     // 起播值、GameplayStartTime、AudioLeadIn 全是谱面时间；DT 只改播放速率（`MasterGameplayClockContainer.cs:202-213`）：-1000。
-    // 墙钟前奏 = |起播值| / 速率；捕获还原式里的 `rate` 项就是它，所以这条用例同时核对了还原式在 1.5x 下的口径。
+    // 墙钟前奏 = |起播值| / 速率 − 偏移（偏移是真实毫秒）；捕获还原式里的两个 `rate` 项就是它，所以这条用例同时核对了还原式在 1.5x 下的口径。
     expectedMs: 1000 - LEAD,
     oldMs: Math.min(0, 1000 - 600),
   },
@@ -429,6 +435,7 @@ async function readStartEvidence(page: Page): Promise<StartEvidence> {
       __owTrackTimeCaptureLastError?: string
       __owClockReadLogInstalled?: boolean
       __owMainStartClockReads?: { latency: number[]; time: number[] }
+      __owGameplayClockOffsets?: () => { userOffsetMs: number; outputLatencyMs: number; totalOffsetMs: number } | null
     }
     return {
       capture: w.__owTrackTimeCapture ?? null,
@@ -443,6 +450,7 @@ async function readStartEvidence(page: Page): Promise<StartEvidence> {
       captureError: w.__owTrackTimeCaptureLastError,
       clockReadLogInstalled: w.__owClockReadLogInstalled === true,
       mainStartClockReads: w.__owMainStartClockReads ?? null,
+      clockOffsets: w.__owGameplayClockOffsets?.() ?? null,
     }
   })
   expect(raw.capture, `主音轨的起播捕获应该已经就绪（捕获器的诊断：${raw.captureError ?? '无'}）`).not.toBeNull()
@@ -459,18 +467,27 @@ async function readStartEvidence(page: Page): Promise<StartEvidence> {
   const latencySource = clockLatencySec !== null ? 'clock-read' : 'capture-fallback'
   const timeSource = clockNowSec !== null ? 'clock-read' : 'capture-fallback'
   const latencyUsedSec = clockLatencySec ?? captureLatencySec
+  expect(raw.clockOffsets, '游玩屏应该暴露时钟偏移钩子 `__owGameplayClockOffsets`（还原要用这一局的用户偏移）').not.toBeNull()
+  const userOffsetMs = raw.clockOffsets!.userOffsetMs
   // 立即起播（offset > 0）：offset 就是 `AudioClock` 的 raw，在锚点 `whenSec` 求值；延迟起播（offset 为 0）：在时钟读 `currentTime` 的那一刻 `nowSec` 求值，
   // 读不到 `nowSec` 时退回拦截器读的 `contextTimeAtStartSec`。
   const evalAtSec = capture.trackOffsetMs > 0 ? capture.whenSec : (clockNowSec ?? capture.contextTimeAtStartSec)
-  const restoredMs = rawTrackTimeMsFromAnchors(capture.rateAnchors, evalAtSec) - latencyUsedSec * 1000
+  // 偏移（延迟 + 用户偏移，真实毫秒）乘起播速率才是谱面毫秒（头注释「还原式」，D352）。
+  const rawAtEvalMs = rawTrackTimeMsFromAnchors(capture.rateAnchors, evalAtSec)
+  const restoredMs = rawAtEvalMs - (latencyUsedSec * 1000 + userOffsetMs) * rate
   // 对照：拦截器自己的两个读数（`trackTimeMsFromCapture` 的口径），只进读数记录，不进断言。
-  const restoredNaiveMs = rawTrackTimeMsFromAnchors(capture.rateAnchors, capture.trackOffsetMs > 0 ? capture.whenSec : capture.contextTimeAtStartSec) - captureLatencySec * 1000
+  const restoredNaiveMs = rawTrackTimeMsFromAnchors(capture.rateAnchors, capture.trackOffsetMs > 0 ? capture.whenSec : capture.contextTimeAtStartSec) - (captureLatencySec * 1000 + userOffsetMs) * rate
+  // 对照：D352 之前的还原式（偏移不乘速率），只进读数记录；rate ≠ 1 时它与 `restoredMs` 差 (延迟 + 用户偏移) × (rate − 1)。
+  const restoredPreD352Ms = rawAtEvalMs - (latencyUsedSec * 1000 + userOffsetMs)
   // 读数记录：每条用例的两路读数与现场延迟、时钟读数，进 Playwright JSON 的 annotations（通过时也留下，不靠失败信息才看得到）。
   test.info().annotations.push({
     type: 'start-time-readout',
     description: JSON.stringify({
       restoredMs,
       restoredNaiveMs,
+      restoredPreD352Ms,
+      clockOffsets: raw.clockOffsets,
+      latencyUsedMs: latencyUsedSec * 1000,
       latencySource,
       timeSource,
       clockReadLogInstalled: raw.clockReadLogInstalled,

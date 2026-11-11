@@ -34,13 +34,16 @@ export interface LoopStallProbeConfig {
    *  `window.__owGameplayClockOutputLatencyMs()` 读到的 `clock.outputLatencyMs`（构造/`play()`/确认过的 statechange 时锁存），
    *  不是 `AudioContext.outputLatency` 的实时读数（浏览器里实时读数会在 40~72ms 之间跳，用它算窗口会让探针停在产品
    *  根本不会排的距离上：24f 复跑的那条红）；钩子读不到时才退回实时读数，并在记录里把 `latchedOutputLatencyMs` 留成 null（spec 会因此失败）。
-   *  `oldWindow` = 2 × 最近 3 个主循环步长的最大值 + L（24f 之前的前瞻窗口，24d 的 `LOOKAHEAD_FRAME_MULTIPLIER`），
-   *  新窗口 = `hiFloorMs` + L（24f 的下限窗口，`hiFloorMs` 传 `lookaheadFloorMs(1)`）。只在
-   *  `oldWindow + loMarginMs < ahead <= hiFloorMs + L - hiMarginMs` 时触发——即「旧窗口接不住、新窗口接得住」那一段，
-   *  且旧窗口取的是这一帧自己看到的值（偶发的大步长会把它抬高，那时就不触发），所以触发时旧代码必然排不上。 */
+   *  `oldWindow` = 2 × 最近 3 个主循环步长的最大值 + L × rate（24f 之前的前瞻窗口，24d 的 `LOOKAHEAD_FRAME_MULTIPLIER`），
+   *  新窗口 = `hiFloorMs` + L × rate（24f 的下限窗口，`hiFloorMs` 传 `lookaheadFloorMs(rate)`）。只在
+   *  `oldWindow + loMarginMs < ahead <= hiFloorMs + L × rate - hiMarginMs` 时触发——即「旧窗口接不住、新窗口接得住」那一段，
+   *  且旧窗口取的是这一帧自己看到的值（偶发的大步长会把它抬高，那时就不触发），所以触发时旧代码必然排不上。
+   *  L 乘 rate：两个窗口都在谱面 ms 的时间轴上，L 是真实 ms（D352；产品阈值 `lookahead + outputLatencyMs × rate`，`src/mods/metronome.ts` `outputLatencyWindowMs`）。 */
   hiFloorMs?: number
   loMarginMs?: number
   hiMarginMs?: number
+  /** 这一局的播放速率（谱面 ms / 真实 ms），只用来把 L 换成谱面 ms；缺省 1。 */
+  rate?: number
 }
 
 export interface LoopStallProbeFrame {
@@ -121,8 +124,9 @@ export async function installLoopStallProbe(page: Page, cfg: LoopStallProbeConfi
               var step = frames[k].track - frames[k - 1].track;
               if (step > maxStep) maxStep = step;
             }
-            oldWindow = 2 * maxStep + latencyMs;
-            newWindow = CFG.hiFloorMs + latencyMs;
+            var latencyWindowMs = latencyMs * (CFG.rate || 1);
+            oldWindow = 2 * maxStep + latencyWindowMs;
+            newWindow = CFG.hiFloorMs + latencyWindowMs;
             doStall = ahead > oldWindow + (CFG.loMarginMs || 0) && ahead <= newWindow - (CFG.hiMarginMs || 0);
           }
         } else {

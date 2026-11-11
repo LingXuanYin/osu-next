@@ -10,11 +10,11 @@ import { collectPageErrors } from './pageErrors'
 import { installTrackTimeCapture, trackTimeMsFromCapture, type TrackTimeCapture } from './trackTime'
 
 /**
- * AudioClock.getCurrentTimeMs() 替身：见文件头注释，只还原「buffer 位置 - totalOffsetMs」这一条
- * 已经钉死的契约，不是真实现的行为等价物。
+ * AudioClock.getCurrentTimeMs() 替身：见文件头注释，只还原「buffer 位置 - totalOffsetMs × 此刻速率」这一条
+ * 已经钉死的契约（D352：偏移是真实毫秒，`src/engine/AudioClock.ts` 文件头），不是真实现的行为等价物。
  */
-function stubClockCurrentTimeMs(bufferPositionMs: number, totalOffsetMs: number): number {
-  return bufferPositionMs - totalOffsetMs
+function stubClockCurrentTimeMs(bufferPositionMs: number, totalOffsetMs: number, rate = 1): number {
+  return bufferPositionMs - totalOffsetMs * rate
 }
 
 test('trackTimeMsFromCapture 还原值等于替身时钟对外的读数', () => {
@@ -104,11 +104,51 @@ test('rate ≠ 1（DT/NC 这类恒定变速 mod）：还原值必须乘上速率
 
   const restored = trackTimeMsFromCapture(capture, 2) // 墙钟过了 2 秒
 
-  // 真时钟：rawTrackTimeMs = 0 + 2*1000*1.5 = 3000，再减 totalOffsetMs(64) = 2936。
+  // 真时钟：rawTrackTimeMs = 0 + 2*1000*1.5 = 3000，再减 totalOffsetMs(64) × 1.5 = 2904（D352：偏移是真实毫秒，乘速率）。
   // 旧公式（没有 rate 项）会算成 trackOffsetMs + (2-0)*1000 - 64 = 1936——整整差了 1000ms，
   // 恰好是"墙钟 2 秒 × 缺失的 0.5 倍速率差"，不是舍入误差量级的偏差。
-  expect(restored).toBeCloseTo(2936, 9)
+  // D352 之前的口径（偏移不乘速率）给 3000 - 64 = 2936，差 64 × 0.5 = 32 ms（门禁修复 09b：16c 的 DT 用例就红在这一项上）。
+  expect(restored).toBeCloseTo(stubClockCurrentTimeMs(3000, 64, 1.5), 9)
+  expect(restored).toBeCloseTo(2904, 9)
   expect(restored).not.toBeCloseTo(1936, 0)
+  expect(restored).not.toBeCloseTo(2936, 0)
+})
+
+test('D352：setRate() 1 → 1.5 之后偏移项按新速率算（延迟 64 ms）', () => {
+  // play(0, 1) 在 nowSec=0 起播，buffer 位置 0 + 64×1 = 64；nowSec=2 时 setRate(1.5)：track 连续，重锚的 raw = 64 + 2000 = 2064。
+  // 再过 2 秒（nowSec=4）：buffer 位置 2064 + 3000 = 5064，读数 = 5064 − 64 × 1.5 = 4968。重锚前一刻读数 2064 − 64 = 2000，之后台阶 −32（T × (r旧 − r新)）。
+  const capture: TrackTimeCapture = {
+    contextTimeAtStartSec: 0,
+    whenSec: 0,
+    trackOffsetMs: 64,
+    outputLatencySec: 0.064,
+    baseLatencySec: 0.01,
+    rateAnchors: [
+      { anchorContextTimeSec: 0, anchorRawTrackTimeMs: 64, rate: 1 },
+      { anchorContextTimeSec: 2, anchorRawTrackTimeMs: 2064, rate: 1.5 },
+    ],
+  }
+  expect(trackTimeMsFromCapture(capture, 1.999)).toBeCloseTo(stubClockCurrentTimeMs(2063, 64, 1), 9)
+  expect(trackTimeMsFromCapture(capture, 4)).toBeCloseTo(stubClockCurrentTimeMs(5064, 64, 1.5), 9)
+  expect(trackTimeMsFromCapture(capture, 4)).toBeCloseTo(4968, 9)
+})
+
+test('D352：1.5x 下暂停，定格读数的偏移项仍按暂停前的速率算（rate: 0 锚点不把偏移项清零）', () => {
+  // play(0, 1.5) 在 nowSec=0 起播，buffer 位置 96；nowSec=2 时 pause()：stop() 拦截追加 { raw: 96 + 3000, rate: 0 }。
+  // AudioClock 暂停定格的读数 = 3096 − 64 × 1.5 = 3000；之后任何时刻读都是它。按 rate 0 算偏移项会给 3096。
+  const capture: TrackTimeCapture = {
+    contextTimeAtStartSec: 0,
+    whenSec: 0,
+    trackOffsetMs: 96,
+    outputLatencySec: 0.064,
+    baseLatencySec: 0.01,
+    rateAnchors: [
+      { anchorContextTimeSec: 0, anchorRawTrackTimeMs: 96, rate: 1.5 },
+      { anchorContextTimeSec: 2, anchorRawTrackTimeMs: 3096, rate: 0 },
+    ],
+  }
+  expect(trackTimeMsFromCapture(capture, 2)).toBeCloseTo(3000, 9)
+  expect(trackTimeMsFromCapture(capture, 7)).toBeCloseTo(3000, 9)
 })
 
 test('播放中途 setRate() 重锚（Wind Up/Down、Adaptive Speed）：分段速率，锚点处连续不跳变', () => {
