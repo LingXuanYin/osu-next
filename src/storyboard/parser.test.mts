@@ -403,3 +403,30 @@ test('video offset: 与 int.Parse（NumberStyles.Integer）加 Parsing.cs:46-47 
     assert.equal(warnings.length, 1, line)
   }
 })
+
+// 37c：`UseSkinSprites`（官方 `LegacyStoryboardDecoder.handleGeneral`，`LegacyStoryboardDecoder.cs:80-86`）：`.osu` 与独立的 `.osb` 两份文本都走同一个解码器、
+// 都读 `[General]`；值恰为 "1" 才为真；两份里后读到的行覆盖先读到的（`storyboard.UseSkinSprites = pair.Value == "1"`，逐行赋值）。
+function osuWithGeneral(generalBody: string): string {
+  return `osu file format v14\n\n[General]\nAudioFilename: a.mp3\n${generalBody}\n\n[Events]\nSprite,Foreground,Centre,"a.png",320,240\n F,0,0,1000,0,1\n`
+}
+
+test('UseSkinSprites: 声明在 .osu 的 [General] 里也生效（此前只读 .osb，.osu 里声明的故事板拿不到皮肤优先）', () => {
+  assert.equal(parseStoryboard(osuWithGeneral('UseSkinSprites: 1'), null).useSkinSprites, true)
+  assert.equal(parseStoryboard(osuWithGeneral('UseSkinSprites:1'), null).useSkinSprites, true)
+  assert.equal(parseStoryboard(osuWithGeneral('UseSkinSprites: 0'), null).useSkinSprites, false)
+  assert.equal(parseStoryboard(osuWithGeneral('UseSkinSprites: true'), null).useSkinSprites, false)
+  assert.equal(parseStoryboard(osuWithGeneral(''), null).useSkinSprites, false)
+})
+
+test('UseSkinSprites: 声明在 .osb 里生效；两份文本里后读到的（.osb）覆盖先读到的（.osu）', () => {
+  const osb1 = 'osu file format v14\n\n[General]\nUseSkinSprites: 1\n\n[Events]\n'
+  const osb0 = 'osu file format v14\n\n[General]\nUseSkinSprites: 0\n\n[Events]\n'
+  assert.equal(parseStoryboard(osuWithGeneral(''), osb1).useSkinSprites, true)
+  assert.equal(parseStoryboard(osuWithGeneral('UseSkinSprites: 1'), osb0).useSkinSprites, false)
+  assert.equal(parseStoryboard(osuWithGeneral('UseSkinSprites: 0'), osb1).useSkinSprites, true)
+})
+
+test('UseSkinSprites: 只认 [General] 段里的行（[Events] 里碰巧以这个词开头的行不算）', () => {
+  const text = `osu file format v14\n\n[General]\nAudioFilename: a.mp3\n\n[Events]\n//UseSkinSprites: 1\nSprite,Foreground,Centre,"a.png",320,240\n F,0,0,1000,0,1\n\n[Metadata]\nUseSkinSprites: 1\n`
+  assert.equal(parseStoryboard(text, null).useSkinSprites, false)
+})

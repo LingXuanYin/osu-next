@@ -163,6 +163,26 @@ function parseVideoOffset(token: string | undefined): number {
   return value === 0 ? 0 : value // "-0" 归一成 0，官方 int 没有负零
 }
 
+/**
+ * 官方 `LegacyStoryboardDecoder.handleGeneral`（`LegacyStoryboardDecoder.cs:80-86`）：只读 `[General]` 段里的 `UseSkinSprites` 行，值恰为 `1` 才为真。
+ * 同一份文本里出现多行取最后一行；没有这一行返回 `null`（交给调用方保留先前读到的值）。
+ */
+function readUseSkinSprites(text: string): boolean | null {
+  let inGeneral = false
+  let result: boolean | null = null
+  for (const rawLine of splitLines(text)) {
+    const line = rawLine.trim()
+    if (line.startsWith('[') && line.endsWith(']')) {
+      inGeneral = line.slice(1, -1) === 'General'
+      continue
+    }
+    if (!inGeneral) continue
+    const idx = line.indexOf(':')
+    if (idx >= 0 && line.slice(0, idx).trim() === 'UseSkinSprites') result = line.slice(idx + 1).trim() === '1'
+  }
+  return result
+}
+
 // ---------------------------------------------------------------------------
 // 分节提取：只从原始文本里拿出 [Events] 段与 [Variables] 段的**原始行**（行首空白原样保留）。
 // ---------------------------------------------------------------------------
@@ -516,7 +536,8 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
   // 对齐官方 `Storyboard()` 构造函数：Video/Background/Fail/Pass/Foreground/Overlay 六个图层
   // 无论有没有元素落在里面都要存在（下游渲染器按图层枚举、不是按"有没有东西"枚举）。
   for (const name of ['Video', 'Background', 'Fail', 'Pass', 'Foreground', 'Overlay']) layers.get(name)
-  let useSkinSprites = false
+  // 37c：`.osu` 先、`.osb` 后，后读到的 `UseSkinSprites` 行覆盖先读到的（官方逐行 `storyboard.UseSkinSprites = pair.Value == "1"`）。
+  let useSkinSprites = readUseSkinSprites(osuText) ?? false
   let widescreenStoryboard = false
 
   const osuSections = extractSections(osuText)
@@ -526,12 +547,9 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
 
   if (osbText) {
     const osbSections = extractSections(osbText)
+    useSkinSprites = readUseSkinSprites(osbText) ?? useSkinSprites
     for (const rawLine of splitLines(osbText)) {
       const trimmed = rawLine.trim()
-      if (trimmed.startsWith('UseSkinSprites')) {
-        const idx = trimmed.indexOf(':')
-        if (idx >= 0 && trimmed.slice(idx + 1).trim() === '1') useSkinSprites = true
-      }
       if (trimmed.startsWith('WidescreenStoryboard')) {
         const idx = trimmed.indexOf(':')
         if (idx >= 0 && trimmed.slice(idx + 1).trim() === '1') widescreenStoryboard = true
