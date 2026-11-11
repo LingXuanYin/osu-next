@@ -1,6 +1,6 @@
 # 16e：过渡屏右侧的游玩前设置组（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：**16b**（过渡屏由它建；16b 的推进规则已经把「指针停在拦悬停的窗格上」做成输入，本票往里接设置组）。设置键若还没有，先查 32 系列票有没有在做，**不另起一套设置存储**。
 **性质**：功能 parity + 观感 parity。**起因**：DEBTS **D213**（2026-10-18 leader 审 16b 第一阶段时登记，见 16b 票面「裁定（审第一阶段报告后）」R10）。
@@ -166,3 +166,5 @@
 - 重开的路径与快速重开的黑层、按住确认（16d）。
 
 承接 DEBTS：D213；D400（仅在回放设置面板已并入时由本票核销，否则由 27-3b 核销）
+
+- 2026-11-11 leader 关票：并入集成分支 `ec936e88`。impl/16e <pruned>；leader 在合并树上 npm run check 8121/8121。实现方：16e spec 16/16（--gpu）；视觉三轮（进场、悬停预览、窄视口）看图后无改动；impeccable detect --json 八个 .svelte 均 []。先红：规则表、亮度交接、皮肤挂起在单测接缝上取得；PlayerLoader / App / Gameplay 接线只由端到端覆盖。leader 裁定：游玩屏挂着时改谱面皮肤 / 颜色挂起到离开游玩屏（currentSkin pendingSwitches，修 followpoint 未预载 pageerror）作为已知偏离接受，官方 BeatmapSkinProvidingContainer.cs:44-46 即时生效，另开 needs-triage。D379 的恢复默认钮留槽给 32f。

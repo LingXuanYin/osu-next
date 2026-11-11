@@ -5,6 +5,7 @@
 //     检查那一刻 `IsHovered || IsDragged`（:125）⇒ 再排一次完整延时，否则 forward。计时从插入起不停，指针离开不重排。
 //   - 左键 `Notification.OnClick`（`Notification.cs:247-255`）；非左键 `OnMouseDown`（`:235-245`）直接 Close。
 //   - 进度卡 `ProgressNotification.cs:231`（`Activated = () => false`）、`:266-281`（进行中的 Close = 请求取消）。
+//   （38h：进行中的进度卡的非左键与关闭钮现在是取消，见本文件最后两条与 `38h-import-progress.spec.ts`。）
 //
 // 卡片都从真实入口造：设置页导入 `.osk`（info 卡，12000ms）、选歌页导入 `.osz`（进度卡 → 完成态）。
 // 进行中的进度卡靠 `holdLibraryMeta` 撑住（IndexedDB 读写事务排在导入的只读事务前面），不改产品代码。
@@ -236,7 +237,14 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
     expect(errors).toEqual([])
   })
 
-  test('进行中的进度卡：左键、右键、中键都不关（右键对应官方「请求取消」，这条操作没有取消通道）；完成后左键即关', async ({ page }) => {
+  // 38h 改（原值 → 新值 + 理由）：本条原来断言「进行中的进度卡左键、右键、中键都不关、不响应（这条操作没有取消通道，不能谎称取消）」。38h 建了取消通道，
+  // 官方 `ProgressNotification.Close`（`ProgressNotification.cs:266-281`）对进行中的卡就是请求取消，`Notification.OnMouseDown`（`Notification.cs:235-245`）对非左键（右键、中键）一律 `Close(true)`，
+  // 关闭钮也是 `Close(true)`（`:192-197`）。所以拆成两条：
+  //   · 进行中：左键不响应（`ProgressNotification.cs:231` 没变）；右键 = 请求取消 ⇒ 取消态（原「仍是进行中」→「取消态」；原「没有 ×」→「有 ×，图标 times」）；消息原样（官方取消不改文案，原断言保留）；
+  //     原生菜单照旧不弹（原断言保留）；撑住的导入放行后零成功 ⇒ 卡留在取消态、不变完成态（原「放行后同一张卡变完成态」→ 取消与完成互斥）；取消态再按一次非左键（中键）移出（原「中键不响应」→「移出」，`ProgressNotification.cs:270-272`）。
+  //   · 完成：不取消、撑住放行，同一张卡变完成态、有 ×、左键即关（原断言原样保留，挪到第二条）。
+  // 其余取消的断言（三种入口、第 k 个文件之后取消）在 `38h-import-progress.spec.ts`。
+  test('进行中的进度卡：左键不关；右键 = 请求取消（取消态、消息原样、原生菜单不弹）；取消态再按一次非左键移出', async ({ page }) => {
     test.setTimeout(90_000)
     const errors = collectPageErrors(page)
     await openClean(page)
@@ -246,7 +254,8 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
       const card = page.locator('[data-testid="notification-item"][data-kind="progress"]')
       await expect(card).toHaveCount(1, { timeout: 10_000 })
       await expect(card.getByRole('progressbar'), '前提：这是进行中的进度卡（有进度条）').toBeVisible()
-      await expect(card.getByTestId('notification-dismiss'), '前提：进行中的进度卡没有 ×').toHaveCount(0)
+      await expect(card, '前提：进行中').toHaveAttribute('data-state', 'ongoing')
+      await expect(card.getByTestId('notification-dismiss').locator('svg[data-icon="times"]'), '进行中的进度卡有 ×，图标是 times（46f 交接、ProgressNotification.cs:78）').toHaveCount(1)
       expect(await card.evaluate((el) => getComputedStyle(el).cursor), '点了不会关的卡不给手形光标').not.toBe('pointer')
       const message = await card.locator('.message').textContent()
 
@@ -254,16 +263,37 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
       await page.mouse.click(p.x, p.y)
       await page.waitForTimeout(500)
       await expect(card, '左键点不关（官方 ProgressNotification.cs:231）').toHaveCount(1)
+      await expect(card, '左键也不取消').toHaveAttribute('data-state', 'ongoing')
       await page.mouse.click(p.x, p.y, { button: 'right' })
-      await page.waitForTimeout(500)
-      await expect(card, '右键不响应（没有取消通道，不能谎称取消）').toHaveCount(1)
-      await page.mouse.click(p.x, p.y, { button: 'middle' })
-      await page.waitForTimeout(500)
-      await expect(card, '中键不响应').toHaveCount(1)
+      await expect(card, '右键 = 请求取消（官方 Notification.cs:238 → ProgressNotification.cs:277-278）：取消态').toHaveAttribute('data-state', 'cancelled', { timeout: 3000 })
+      await expect(card, '卡还在').toHaveCount(1)
       expect(await card.locator('.message').textContent(), '也没有被改成「已取消」之类：消息原样').toBe(message)
-      await expect(card.getByRole('progressbar'), '仍是进行中').toBeVisible()
       const ctx = (await readToastLog(page)).filter((e) => e.ev === 'contextmenu')
       expect(ctx.length > 0 && ctx.every((e) => e.prevented), '进行中的卡上右键，原生菜单同样不弹').toBe(true)
+    } finally {
+      await releaseLibraryMeta(page)
+    }
+
+    const card = page.locator('[data-testid="notification-item"][data-kind="progress"]')
+    await page.waitForTimeout(1500)
+    await expect(card, '放行后零成功的取消：卡留在取消态，不变完成态').toHaveAttribute('data-state', 'cancelled')
+    await expect(card.locator('.message')).not.toHaveText('导入完成')
+    const q = await cardBodyPoint(card)
+    await page.mouse.click(q.x, q.y, { button: 'middle' })
+    await expect(card, '取消态再按一次非左键：移出（ProgressNotification.cs:270-272）').toHaveCount(0, { timeout: 2000 })
+    expect(errors).toEqual([])
+  })
+
+  test('进行中的进度卡不取消：放行后同一张卡变完成态（check ×），左键即关', async ({ page }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    await openClean(page)
+    await holdLibraryMeta(page)
+    try {
+      await importOszProgressCard(page, '38b toast fixture')
+      const card = page.locator('[data-testid="notification-item"][data-kind="progress"]')
+      await expect(card).toHaveCount(1, { timeout: 10_000 })
+      await expect(card.getByRole('progressbar'), '前提：这是进行中的进度卡（有进度条）').toBeVisible()
     } finally {
       await releaseLibraryMeta(page)
     }
@@ -275,7 +305,7 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
     expect(await done.evaluate((el) => getComputedStyle(el).cursor), '系统指针不可见').toBe('none')
     const q = await cardBodyPoint(done)
     await page.mouse.click(q.x, q.y)
-    await expect(done, '完成态是普通卡：左键即关').toHaveCount(0, { timeout: 2000 })
+    await expect(done, '完成态的完成动作（选中导入的谱面集）执行完卡就关：左键即关').toHaveCount(0, { timeout: 2000 })
     expect(errors).toEqual([])
   })
 })

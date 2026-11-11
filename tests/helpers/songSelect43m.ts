@@ -723,6 +723,8 @@ export async function takeWheels(page: Page): Promise<WheelRecord[]> {
 export interface ContextMenuRecord {
   defaultPrevented: boolean
   trusted: boolean
+  /** 事件目标在带 `data-has-context-menu` 的元素里（43r 的菜单宿主：轮播面板——官方 `Panel` 是 `IHasContextMenu`，`Panel.cs:29`）。 */
+  onMenuHost: boolean
 }
 
 /** 窗口冒泡阶段的 `contextmenu` 记录：`defaultPrevented` 为假 ⇒ 原生菜单会出现。 */
@@ -730,7 +732,16 @@ export async function recordContextMenus(page: Page): Promise<void> {
   await page.evaluate(() => {
     const g = globalThis as { __ow43mbCtx?: ContextMenuRecord[] }
     g.__ow43mbCtx = []
-    window.addEventListener('contextmenu', (e) => g.__ow43mbCtx!.push({ defaultPrevented: e.defaultPrevented, trusted: e.isTrusted }), { passive: true })
+    window.addEventListener(
+      'contextmenu',
+      (e) =>
+        g.__ow43mbCtx!.push({
+          defaultPrevented: e.defaultPrevented,
+          trusted: e.isTrusted,
+          onMenuHost: e.target instanceof Element && e.target.closest('[data-has-context-menu]') !== null,
+        }),
+      { passive: true },
+    )
   })
 }
 

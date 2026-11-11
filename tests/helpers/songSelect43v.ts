@@ -1,6 +1,8 @@
 // 43v：轮播面板右键菜单 / 「仅看这一集」/ 面板上本地成绩等级的端到端入口。
 // 夹具借 43m 的合成谱面（Ash 3 个难度、Birch 2 个、Cedar 1 个；星级各不相同，显示顺序 = 星级升序）；成绩直接写进 IndexedDB，
 // 形状与 `src/scores/scoreStore.ts` 一致（做法同 `songSelect43m.ts` 的 `seedScore`，这里一次写多条、且可指定分数 / 评级 / mods / 时间）。
+// 38h：清通知的循环改点 `dismissibleButtons(page)`。进行中的进度卡现在也有关闭钮（点它是取消导入）；原来进行中的卡没有关闭钮，循环从不碰它，改后语义不变（只点已结束与非进度的卡）。
+import { dismissibleButtons } from './toast38b'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { globalSettled, openLibrary, oszOf, setByKey, type SetDef } from './songSelect43m'
 import type { SeedScore } from './songSelect43r'
@@ -20,7 +22,7 @@ export async function openPanelLibrary(page: Page): Promise<void> {
 
 /** 导入留下的通知托盘盖在右上角，会拦截后面对筛选栏的点击。 */
 export async function dismissNotifications(page: Page): Promise<void> {
-  for (let i = 0; i < 20 && (await page.getByTestId('notification-dismiss').count()) > 0; i++) await page.getByTestId('notification-dismiss').first().click()
+  for (let i = 0; i < 20 && (await dismissibleButtons(page).count()) > 0; i++) await dismissibleButtons(page).first().click()
 }
 
 /**

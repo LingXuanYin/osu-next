@@ -1,0 +1,189 @@
+<script lang="ts">
+  // 16e：过渡屏右栏里的一个设置组（官方 `SettingsToolboxGroup`，`osu.Game/Overlays/SettingsToolboxGroup.cs`；`PlayerSettingsGroup` 在它之上只多了「悬停时把焦点从过渡屏拿走」，`PlayerSettingsGroup.cs:17-22`）。
+  //
+  // 组头与折叠（`:95-131`、`:162-203`）：大写粗体标题 + 右侧展开 / 折叠钮（平时看不见）；缺省展开；点钮切换。
+  // 指针在组的范围内（含组头）时，背景透明度 0.1 → 1、钮透明度 0 → 1（500 ms OutQuint）；折叠状态下指针在组内、或正在拖组内的滑条时内容自动展开，移开、松手后收回
+  // （内容高度 250 ms OutQuint）；标题灰度只跟折叠状态走（折叠 0.7，200 ms OutQuint），悬停展开时标题仍是灰的。
+  // 取值规则在 `loaderSettingsRules.ts` 的 `groupTargets`（单测），这里只管把它画出来。
+  //
+  // 给过渡屏的读数都在 DOM 上：`data-dragging`（拖滑条中，过渡屏据此不放行，官方 `PlayerLoader.ReadyForGameplay` 的 `DraggedDrawable` 一项，`:141`）、
+  // `.loader-settings-group` 的 `:hover`（悬停闸与预览）。图标是自绘的三条杠（官方用 FontAwesome 的字形，资源名不抄）。
+  import type { Snippet } from 'svelte'
+  import { groupTargets } from './loaderSettingsRules.ts'
+
+  interface Props {
+    id: string
+    title: string
+    children: Snippet
+    /** 测试号前缀：过渡屏右栏是 `loader`，回放设置面板里是 `replay`（两处可能同时在 DOM 里）。 */
+    scope?: string
+  }
+
+  let { id, title, children, scope = 'loader' }: Props = $props()
+
+  let expanded = $state(true)
+  let mouseInBounds = $state(false)
+  let draggingChild = $state(false)
+  const targets = $derived(groupTargets({ expanded, mouseInBounds, draggingChild }))
+
+  /** 拖的是组内的滑条才算（官方 `inputManager.DraggedDrawable.IsRootedAt(this)`，`:173`）。 */
+  function onPointerDown(e: PointerEvent): void {
+    if (e.target instanceof HTMLInputElement && e.target.type === 'range') draggingChild = true
+  }
+
+  function endDrag(): void {
+    draggingChild = false
+  }
+</script>
+
+<svelte:window onpointerup={endDrag} onpointercancel={endDrag} onblur={endDrag} />
+
+<section
+  class="loader-settings-group lsg"
+  data-testid={`${scope}-settings-group-${id}`}
+  data-group={id}
+  data-expanded={expanded ? 'true' : 'false'}
+  data-content-open={targets.contentOpen ? 'true' : 'false'}
+  data-pointer-in={mouseInBounds ? 'true' : 'false'}
+  data-dragging={draggingChild ? 'true' : 'false'}
+  aria-label={title}
+  onpointerenter={() => (mouseInBounds = true)}
+  onpointerleave={() => (mouseInBounds = false)}
+  onpointerdown={onPointerDown}
+>
+  <div class="lsg-bg" style:opacity={targets.backgroundAlpha} aria-hidden="true"></div>
+  <header class="lsg-header" style:--lsg-gray={targets.titleGray}>
+    <span class="lsg-title" data-testid={`${scope}-settings-title-${id}`}>{title}</span>
+    <button
+      type="button"
+      class="lsg-toggle"
+      style:opacity={targets.buttonAlpha}
+      aria-expanded={expanded}
+      aria-label={`${expanded ? '折叠' : '展开'}${title}`}
+      data-testid={`${scope}-settings-toggle-${id}`}
+      onclick={() => (expanded = !expanded)}
+    >
+      <svg viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path d="M2 4h14M2 9h14M2 14h14" /></svg>
+    </button>
+  </header>
+  <div class="lsg-content" data-testid={`${scope}-settings-content-${id}`}>
+    <div class="lsg-content-clip">
+      <div class="lsg-content-inner">
+        {@render children()}
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  /* 宽 270、圆角 5、标题栏高 30、内容内边距 水平 10 / 上 5 / 下 10、条目间距 15、过渡时长：`SettingsToolboxGroup.cs:26-30`、`:42-43`、`:108`，数值在 `loaderSettingsRules.ts`。 */
+  .lsg {
+    position: relative;
+    width: 270px;
+    flex: none;
+    border-radius: 5px;
+    overflow: hidden;
+    pointer-events: auto;
+    color: var(--text-primary);
+  }
+
+  .lsg-bg {
+    position: absolute;
+    inset: 0;
+    background: var(--surface-2);
+    transition: opacity 500ms var(--ease-out-quint);
+  }
+
+  .lsg-header {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: 30px;
+    /* 标题与展开钮一起变灰：官方对整个 `headerContent` 做 `FadeColour(Gray(0.7))`，是颜色相乘，这里用亮度滤镜。 */
+    filter: brightness(var(--lsg-gray, 1));
+    transition: filter 200ms var(--ease-out-quint);
+  }
+
+  .lsg-title {
+    flex: 1;
+    min-width: 0;
+    padding: 0 30px 0 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 17px;
+    font-weight: var(--font-weight-bold, 700);
+    text-transform: uppercase;
+  }
+
+  /* 钮：官方 `IconButton` 30 × 30、整体缩放 0.75、中心在组头右缘向左 15（`:119-127`）；图标 18（`IconButton.cs`）。 */
+  .lsg-toggle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transform: scale(0.75);
+    transition:
+      opacity 500ms var(--ease-out-quint),
+      background-color 100ms linear;
+  }
+
+  .lsg-toggle:hover {
+    background: hsl(0 0% 100% / 0.12);
+  }
+
+  .lsg-toggle:focus-visible {
+    opacity: 1 !important;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  .lsg-toggle svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+
+  /* 展开 / 折叠：内容高度 250 ms OutQuint（官方 `AutoSizeDuration` 与 `ResizeHeightTo(0, 250, OutQuint)`）。
+     `grid-template-rows` 0fr ↔ 1fr 让自然高度也能过渡；收起后再把内容标成不可见，键盘就不会 Tab 进看不见的控件。 */
+  .lsg-content {
+    position: relative;
+    display: grid;
+    grid-template-rows: 1fr;
+    transition:
+      grid-template-rows 250ms var(--ease-out-quint),
+      visibility 0s linear 0s;
+  }
+
+  .lsg[data-content-open='false'] .lsg-content {
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition:
+      grid-template-rows 250ms var(--ease-out-quint),
+      visibility 0s linear 250ms;
+  }
+
+  .lsg-content-clip {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .lsg-content-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    padding: 5px 10px 10px;
+  }
+</style>

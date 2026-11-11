@@ -14,6 +14,8 @@
 //   · `Gameplay.svelte` 的 `effectiveModSettings` 不写入解析出来的种子（或 `createReplayRecorder` 没收到它）⇒ 回放里种子缺失，`loadBeatmap` 退到回退种子 0，
 //     与第一局的随机种子对不上，RD 回放用例红；`requestRestart` 不重抽 `randomSeedRoll` ⇒ 重试用例里位置不变，红。
 
+// 38h：清通知的循环改点 `dismissibleButtons(page)`。进行中的进度卡现在也有关闭钮（点它是取消导入）；原来进行中的卡没有关闭钮，循环从不碰它，改后语义不变（只点已结束与非进度的卡）。
+import { dismissibleButtons } from './helpers/toast38b'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
@@ -188,7 +190,7 @@ test.describe('22f 难度变换类 mod（端到端）', () => {
     await page.getByTestId('results-back').click()
     await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20000 })
 
-    for (let i = 0; i < 20 && (await page.getByTestId('notification-dismiss').count()) > 0; i++) await page.getByTestId('notification-dismiss').first().click()
+    for (let i = 0; i < 20 && (await dismissibleButtons(page).count()) > 0; i++) await dismissibleButtons(page).first().click()
     await page.getByTestId('ranking-tab').click()
     await expect(page.getByTestId('score-row')).toHaveCount(1, { timeout: 20000 })
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
