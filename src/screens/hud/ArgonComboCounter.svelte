@@ -7,26 +7,29 @@
   import { untrack } from 'svelte'
   import { startRolling } from './counterRolling.ts'
   import { comboTemplate } from './hudGlyphs.ts'
-  import { comboPlacement, placementStyle, type HudMode, type ScrollDirection } from './hudLayout.ts'
+  import { comboPlacement, placementStyle, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
   import ArgonCounterText from './ArgonCounterText.svelte'
 
   interface Props {
     value: number
     mode: HudMode
     scrollDirection: ScrollDirection
+    /** 皮肤布局 JSON 给的位置（39i）；省略用官方 Argon 默认位置。 */
+    placement?: Placement | null
   }
-  let { value, mode, scrollDirection }: Props = $props()
+  let { value, mode, scrollDirection, placement = null }: Props = $props()
 
   const isMania = $derived(mode === 'mania')
   let shown = $state(untrack(() => value))
-  $effect(() => {
-    const to = value
-    return startRolling(
+  // 滚动目标包一层 `$derived`：帧循环每帧换一份分数对象，`value` 每帧都会通知；数值相等时 `$derived` 不通知，滚动才不会被每帧重启（见 `counterRolling.ts`）。
+  const rollTarget = $derived(value)
+  $effect(() =>
+    startRolling(
       untrack(() => shown),
-      to,
+      rollTarget,
       (v) => (shown = v),
-    )
-  })
+    ),
+  )
 
   const displayed = $derived(Math.round(shown))
   const suffix = $derived(isMania ? '' : 'x')
@@ -57,7 +60,7 @@
   })
 </script>
 
-<div class="combo" data-testid="hud-combo-box" data-mode={mode} style={placementStyle(comboPlacement(mode, scrollDirection))}>
+<div class="combo" data-testid="hud-combo-box" data-mode={mode} style={placementStyle(placement ?? comboPlacement(mode, scrollDirection))}>
   {#if !isMania}<span class="label">连击</span>{/if}
   <span class="number" bind:this={numberEl}>
     <ArgonCounterText testid="hud-combo" text={`${displayed}${suffix}`} srText={`${value}${suffix}`} template={comboTemplate(displayed, !isMania)} />

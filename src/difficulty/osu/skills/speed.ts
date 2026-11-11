@@ -1,7 +1,7 @@
 // 对照 `osu.Game.Rulesets.Osu.Difficulty.Skills.Speed`
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Osu/Difficulty/Skills/Speed.cs`）。
 //
-// **范围裁剪**：官方 Relax（直接返回 0 难度）分支未实现——Relax 不在本仓 mod 面板上。
+// **Relax（直接返回 0 难度，`Speed.cs:41-42`）已接（22g 号票）**，由 `difficulty/oracle.test.mts` 验收。
 // **Autopilot（×0.5，`Speed.cs:59-66` 的 `calculateAdjustedDifficulty`）已接（22c 号票，D114）**。
 // 另：官方 `RelevantObjectCount`/`CountTopWeightedSliders` 只喂 `OsuDifficultyAttributes` 里
 // pp 专用的 `SpeedNoteCount`/`SpeedTopWeightedSliderFactor`，14 号票草稿 §2.1 与 19 号票 Q5=ii
@@ -26,6 +26,9 @@ export class Speed extends HarmonicSkill<OsuDifficultyHitObject> {
 
   protected objectDifficultyOf(current: OsuDifficultyHitObject): number {
     const skill_multiplier = 1.16
+
+    // `Speed.cs:41-42`：RX 直接返回 0，不更新 currentStrain（点击由 mod 出，没有速度难度）。
+    if (this.hasMod('RX')) return 0
 
     const decay = this.strainDecay(current.adjustedDeltaTime)
 

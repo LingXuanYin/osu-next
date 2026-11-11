@@ -170,6 +170,44 @@ async function pressRimLeftAndTrace(page: Page): Promise<Sample[]> {
   return stopTrace(page)
 }
 
+/**
+ * G4 用：按 D，并在页内同一个 rAF 回调里读到 rimLeft ≥ 0.4 就派发 Esc（keydown + keyup，派到焦点元素上、冒泡到 window，与真按键同一条监听路径）。
+ * 升段 40 ms 之后闪光按 0.5 × (1 − x)⁵ 往下走，≥ 0.40 的窗口只有峰值帧加一帧（本机 `--gpu` 下 rAF 约 31 ms，两帧约 62 ms，门禁实测 `atLeast04` 为 1–2）。
+ * 原来的写法是页内等到 ≥ 0.4，再回到 Playwright 发 Esc、等 `data-play-state === 'paused'`：这一来一回本机 18–108 ms 不等（暂停定格读到 0.30 / 0.36，对「冻结的闪光应在 [0.40, 0.50]」红）。
+ * 暂停是 keydown 里同步的（`Gameplay.svelte` `onGlobalKeydown` → `requestPause` → `pauseClock`），暂停之后渲染循环不再推进，容器 alpha 就停在回调里读到的那一帧，所以定格值 ≥ 0.4 由构造保证，不靠时间碰巧。
+ * 监视先于按键装好（`evaluate` 先发、`press` 后发，按键前 alpha 恒为 0 不会误触）。5 s 内没读到 ≥ 0.4 就拒绝，消息里带这段时间读到的最大 alpha 与帧数，区分「按键没送到」（最大 0，再看 data-play-state 是不是已经不在 playing）和「帧太稀漏过窗口」（最大 > 0）。
+ * 返回触发暂停那一帧读到的 alpha。
+ */
+async function pressRimLeftAndPauseAtPeak(page: Page): Promise<number> {
+  const armed = page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const w = window as unknown as TraceWindow
+        const deadline = performance.now() + 5000
+        let maxAlpha = 0
+        let frames = 0
+        const tick = (): void => {
+          const alpha = w.__owVisibility?.()?.drum.alpha.rimLeft ?? 0
+          frames++
+          maxAlpha = Math.max(maxAlpha, alpha)
+          if (alpha >= 0.4) {
+            const target = document.activeElement ?? document.body
+            for (const type of ['keydown', 'keyup']) target.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+            resolve(alpha)
+          } else if (performance.now() > deadline) {
+            const playState = document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state')
+            reject(new Error(`5 s 内 rimLeft 没读到 ≥ 0.4：最大 ${maxAlpha}，共 ${frames} 帧，data-play-state = ${playState}`))
+          } else {
+            requestAnimationFrame(tick)
+          }
+        }
+        requestAnimationFrame(tick)
+      }),
+  )
+  const [pausedAt] = await Promise.all([armed, page.keyboard.press('d')])
+  return pausedAt
+}
+
 function expectIsolation(samples: readonly Sample[], lit: keyof Quadrants): void {
   for (const other of ['rimLeft', 'centreLeft', 'centreRight', 'rimRight'] as const) {
     if (other === lit) continue
@@ -318,9 +356,7 @@ test('18e（D250）：发光剖面——冻结的闪光帧减同状态的无闪�
   const rimR = 90 * unit
   const glowR = 50 * unit
 
-  await page.keyboard.press('d') // rimLeft
-  await page.waitForFunction(() => ((window as unknown as TraceWindow).__owVisibility?.()?.drum.alpha.rimLeft ?? 0) >= 0.4, null, { polling: 'raf', timeout: 5000 })
-  await page.keyboard.press('Escape')
+  const pausedAt = await pressRimLeftAndPauseAtPeak(page)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
   await hidePauseMenuForPixels(page)
   await page.waitForTimeout(1500) // 背景 dim 过渡；闪光已冻结，不随时间变
@@ -337,7 +373,7 @@ test('18e（D250）：发光剖面——冻结的闪光帧减同状态的无闪�
   const ref = decodePng(await page.screenshot())
 
   const alpha = frozen!.alpha.rimLeft
-  const rec: Record<string, unknown> = { frozen, centreX, centreY, rimR, glowR }
+  const rec: Record<string, unknown> = { pausedAt, frozen, centreX, centreY, rimR, glowR }
   currentRec = rec
   expect(alpha, '前置：冻结的闪光应在 [0.40, 0.50]（升段刚完成）').toBeGreaterThanOrEqual(0.4)
   expect(frozen!.alpha.centreLeft + frozen!.alpha.centreRight + frozen!.alpha.rimRight, '前置：其余三个象限为 0').toBe(0)

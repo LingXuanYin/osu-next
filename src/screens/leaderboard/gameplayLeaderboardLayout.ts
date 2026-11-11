@@ -60,11 +60,12 @@ export function panelGeometry(input: { expanded: boolean; extended: boolean }): 
 }
 
 /** `DrawableGameplayLeaderboard.Update`（`:142-185`）：内容高 > 列表高才滚动，滚动目标让本局那行居中；顶部渐隐在没滚到头时才有，底部同理。 */
-export function leaderboardScroll(input: { rowCount: number; trackedIndex: number }): { requiresScroll: boolean; scrollY: number; fadeTop: boolean; fadeBottom: boolean } {
+export function leaderboardScroll(input: { rowCount: number; trackedIndex: number; /** 39i：旧版 taiko 容器把高度改成 170（`TaikoLegacySkinTransformer.cs:72`）；省略 = 300。 */ height?: number }): { requiresScroll: boolean; scrollY: number; fadeTop: boolean; fadeBottom: boolean } {
+  const height = input.height ?? LEADERBOARD_HEIGHT
   const flowHeight = input.rowCount * PANEL_HEIGHT + Math.max(0, input.rowCount - 1) * ROW_SPACING
-  if (flowHeight <= LEADERBOARD_HEIGHT) return { requiresScroll: false, scrollY: 0, fadeTop: false, fadeBottom: false }
-  const maxScroll = flowHeight - LEADERBOARD_HEIGHT
-  const target = input.trackedIndex * (PANEL_HEIGHT + ROW_SPACING) + PANEL_HEIGHT / 2 - LEADERBOARD_HEIGHT / 2
+  if (flowHeight <= height) return { requiresScroll: false, scrollY: 0, fadeTop: false, fadeBottom: false }
+  const maxScroll = flowHeight - height
+  const target = input.trackedIndex * (PANEL_HEIGHT + ROW_SPACING) + PANEL_HEIGHT / 2 - height / 2
   const scrollY = Math.min(Math.max(target, 0), maxScroll)
   return { requiresScroll: true, scrollY: r(scrollY), fadeTop: scrollY > 0, fadeBottom: scrollY < maxScroll }
 }

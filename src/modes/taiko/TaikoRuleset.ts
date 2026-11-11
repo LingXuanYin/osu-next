@@ -223,8 +223,10 @@ export class TaikoRuleset implements ModeRuleset {
   triggerAccuracyFailure(processedAtMs: number): void {
     this.healthProcessor.triggerFailure(processedAtMs)
   }
-  /** 供未来 Relax mod 消费的开关位（2.9 节）：本票没有 mod 接线，恒为 true。 */
+  /** 摇铃是否要求咚咔交替（官方 `DrawableSwell.MustAlternate`，默认 true）。22g：`loadBeatmap` 在开着 RX 时置 false（`TaikoModRelax.cs:31-33`）。 */
   swellMustAlternate = true
+  /** 22g：Relax（`TaikoModRelax.cs:27-29`）——任何键都能打咚与咔，`loadBeatmap` 按 mods 写入。不自动击打，时机仍由玩家掌握。 */
+  private anyKeyHits = false
   /** 23b 号票：`setGameplayRate` 推入的当前速率，见 `OsuRuleset.ts` 同名字段注释。 */
   private externalGameplayRate = 1
   private adaptiveSpeedState: AdaptiveSpeedState | null = null
@@ -267,6 +269,8 @@ export class TaikoRuleset implements ModeRuleset {
     this.windows = odToTaikoHitWindows(beatmap.difficulty.overallDifficulty)
     // 22k：CS 是纯显示（`TaikoModConstantSpeed.cs:23-27`），转谱时把全谱滚速定成一个值；SW 是转谱之后的物件变换（`TaikoModSwap.cs:26-35`）。
     const mods = options?.mods ?? []
+    this.anyKeyHits = mods.includes('RX')
+    this.swellMustAlternate = !this.anyKeyHits
     const converted = convertTaikoBeatmap(beatmap, { rawDifficulty: options?.rawDifficulty ?? beatmap.difficulty, constantSpeed: mods.includes('CS') })
     // 22f：RD 与 SW 同相位（P9，`WorkingBeatmap.cs:345-349`）、互斥（`TaikoModRandom.cs:18`）：对转谱出来的顶层 Hit 各抽一次 `Next(2)`（`TaikoModRandom.cs:27-31`）。
     const convertedObjects = mods.includes('SW')
@@ -567,7 +571,7 @@ export class TaikoRuleset implements ModeRuleset {
     for (const obj of this.objects) {
       if (obj.kind !== 'hit' || !obj.isStrong || obj.strongJudged) continue
       if (obj.heldAction === null || obj.firstHitTimeMs === null) continue
-      if (isCentre !== (obj.hitType === 'centre')) continue
+      if (!this.anyKeyHits && isCentre !== (obj.hitType === 'centre')) continue
       if (Math.abs(timeMs - obj.firstHitTimeMs) > SECOND_HIT_WINDOW_MS) continue
       this.resolveStrong(obj, true, timeMs)
       return
@@ -603,7 +607,7 @@ export class TaikoRuleset implements ModeRuleset {
     if (!target) return
 
     const timeOffsetMs = timeMs - target.time
-    const validType = (target.hitType === 'centre') === isCentre
+    const validType = this.anyKeyHits || (target.hitType === 'centre') === isCentre
     // 敲错类型：官方在命中窗口内先算出非 None 的 ResultFor，再因 `validActionPressed===false`
     // 强制 ApplyMinResult（=Miss）——不是"什么都不发生"，见类头注释。
     const result = validType ? resultFor(timeOffsetMs, this.windows) : HitResult.Miss

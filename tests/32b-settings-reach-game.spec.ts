@@ -545,6 +545,7 @@ test('FPS 表：设置面板打开时仍然可见（不被浮层压住），且�
 // -------------------------------------------------------------------------------------------
 // 修复轮 5（核实方推翻项 #3）：FPS 表锚点应为右下角（官方 `OsuGame.cs` `FPSCounter`
 // `Anchor.BottomRight`），且与同样贴右下角的按键计数器不重叠。
+// 门禁修复 FPS 表：锚点与边距改按官方断言（右、下各 5·s1），不重叠仍保留——在官方位置上它与 07b 的计数器自然不相交。
 // -------------------------------------------------------------------------------------------
 test('FPS 表：锚定右下角，与按键计数器同屏时不重叠', async ({ page }) => {
   await installTrackTimeCapture(page)
@@ -565,8 +566,13 @@ test('FPS 表：锚定右下角，与按键计数器同屏时不重叠', async (
 
   const viewport = page.viewportSize()
   expect(viewport).not.toBeNull()
-  // 右下角：右边缘应落在视口右侧 20% 以内。
-  expect(meterBox!.x + meterBox!.width).toBeGreaterThan(viewport!.width * 0.8)
+  // 官方位置：右下角、边距 5 单位（`OsuGame.cs:1161-1166` 的 `FPSCounter`：BottomRight / BottomRight / Margin(5)）。它挂在 `topMostOverlayContent`，
+  // 与工具栏同层，在外层 `ScalingContainer(ScalingMode.Everything)` 之内（`OsuGame.cs:942`、`OsuGameBase.cs:409`），单位是 s1 = min(W/1024, H/768)，所以右、下边距各 5·s1。
+  // 原断言只要求右缘落在视口右侧 20% 以内，产品当时是 right 0.5rem、bottom 4rem（为躲当时贴底的按键计数器抬高）；
+  // 07b 把计数器挪到官方位置（`ArgonSkin.cs:239-241`，离底 66 单位）后，抬高的位置反而与计数器相交，FPS 表回到官方位置，这里改按官方锚点与边距断言。
+  const s1 = Math.min(viewport!.width / 1024, viewport!.height / 768)
+  expect(meterBox!.x + meterBox!.width, 'FPS 表右缘 = 视口右缘 − 5·s1').toBeCloseTo(viewport!.width - 5 * s1, 0)
+  expect(meterBox!.y + meterBox!.height, 'FPS 表下缘 = 视口下缘 − 5·s1').toBeCloseTo(viewport!.height - 5 * s1, 0)
 
   const overlaps =
     meterBox!.x < counterBox!.x + counterBox!.width &&

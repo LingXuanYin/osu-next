@@ -5,15 +5,19 @@
   // 动态照官方：显示值按半衰期 50 ms 阻尼追血量；失误时「损伤段」（显示值 → 失误前的发光值）停 500 ms 变红再收回（`healthDisplayModel.ts`）。
   import { onMount } from 'svelte'
   import { createHealthDisplay, stepHealthDisplay } from './healthDisplayModel.ts'
-  import { HEALTH, HEALTH_LINE, PLACEMENTS, placementStyle } from './hudLayout.ts'
+  import { HEALTH, HEALTH_LINE, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
 
   interface Props {
     /** 0–1。 */
     health: number
     /** 自上次以来出现了新的失误（命中判定但血量减少），每次递增。 */
     missCount: number
+    /** 皮肤布局 JSON 给的位置（39i）；省略用官方 Argon 默认位置。 */
+    placement?: Placement | null
+    /** 血条线（`ArgonSkin.cs:178-184`）是血条 / 分数 / 准确率这一组的衬底，组里有旧版件时不画（39i）。 */
+    showLine?: boolean
   }
-  let { health, missCount }: Props = $props()
+  let { health, missCount, placement = null, showLine = true }: Props = $props()
 
   const R = HEALTH.radius
   const SPAN = HEALTH.width - 2 * R
@@ -55,7 +59,7 @@
   aria-valuemin={0}
   aria-valuemax={100}
   aria-valuenow={Math.round(health * 100)}
-  style={`${placementStyle(PLACEMENTS.health)};width:calc(var(--hud-u) * ${HEALTH.width});height:calc(var(--hud-u) * ${HEALTH.boxHeight})`}
+  style={`${placementStyle(placement ?? PLACEMENTS.health)};width:calc(var(--hud-u) * ${HEALTH.width});height:calc(var(--hud-u) * ${HEALTH.boxHeight})`}
 >
   <div class="track"></div>
   <!-- 损伤段：显示值到发光值（失误时变红，500 ms 后收回）。胶囊两端各一个半径：左端藏在主条下面，右端落在发光值的位置（与主条同一套「端点 ± 半径」）。 -->
@@ -64,11 +68,13 @@
   <div class="glow" class:missing style:left={`calc(var(--hud-u) * ${endX(healthBar) - 40})`} style:opacity={mainAlpha}></div>
 </div>
 <!-- 血条线（`ArgonSkin.cs:178-184`、`:266-269`）：45 × 3，原点 CentreLeft、Y = 30，圆角 0.5 × 短边。 -->
-<div
-  class="health-line"
-  data-testid="hud-health-line"
-  style={`${placementStyle(PLACEMENTS.healthLine)};width:calc(var(--hud-u) * ${HEALTH_LINE.width});height:calc(var(--hud-u) * ${HEALTH_LINE.height})`}
-></div>
+{#if showLine}
+  <div
+    class="health-line"
+    data-testid="hud-health-line"
+    style={`${placementStyle(PLACEMENTS.healthLine)};width:calc(var(--hud-u) * ${HEALTH_LINE.width});height:calc(var(--hud-u) * ${HEALTH_LINE.height})`}
+  ></div>
+{/if}
 
 <style>
   .health {
