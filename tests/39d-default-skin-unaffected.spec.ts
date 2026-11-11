@@ -26,6 +26,7 @@ function writeVisualPng(name: string, png: Buffer): void {
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 import { buildMapOsz, readVis } from './helpers/skin39j'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { csToRadius } from '../src/difficulty/difficultyRanges.ts'
@@ -87,10 +88,9 @@ function isDifferentFromBackground(p: [number, number, number, number], bg: [num
  *  确定性的，播放态下 seek 到物件自己的时刻后游戏会继续按真实时间流逝，taiko/mania 容易漂过
  *  判定/淡出窗口（云端实测过，见 `.tmp/39d-fix-r1.md`）。 */
 async function pauseGameplay(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await hidePauseMenuForPixels(page)
 }
 
 test('默认皮肤（未导入任何 .osk）：osu 命中圈直径仍是改动前的纯几何公式 2*radius*scale', async ({ page }) => {

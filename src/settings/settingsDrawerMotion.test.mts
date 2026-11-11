@@ -34,13 +34,14 @@ test('时序：滑动 600 ms；透明度 300 ms（官方 TRANSITION_LENGTH / 2�
   assert.equal(SETTINGS_DRAWER_FADE_MS, OFFICIAL_TRANSITION_MS / 2)
 })
 
-test('CSS 令牌与官方尺寸逐字一致：app.css 里的侧栏与内容宽度', () => {
+// 46c：设置面板挂在屏幕层之外（官方 `leftFloatingOverlayContent`，`OsuGame.cs:1147`、`:1227`），尺寸是外层单位，令牌写成 `calc(var(--s1) * N)`。
+test('CSS 令牌与官方尺寸逐字一致：app.css 里的侧栏与内容宽度（外层单位 --s1）', () => {
   const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8')
-  assert.match(css, /--settings-sidebar-width:\s*170px;/)
-  assert.match(css, /--settings-content-width:\s*400px;/)
+  assert.match(css, /--settings-sidebar-width:\s*calc\(var\(--s1\) \* 170\);/)
+  assert.match(css, /--settings-content-width:\s*calc\(var\(--s1\) \* 400\);/)
   assert.match(css, /--settings-drawer-width:\s*calc\(var\(--settings-sidebar-width\)\s*\+\s*var\(--settings-content-width\)\);/)
-  assert.equal(SETTINGS_SIDEBAR_WIDTH, Number(/--settings-sidebar-width:\s*(\d+)px/.exec(css)![1]))
-  assert.equal(SETTINGS_CONTENT_WIDTH, Number(/--settings-content-width:\s*(\d+)px/.exec(css)![1]))
+  assert.equal(SETTINGS_SIDEBAR_WIDTH, Number(/--settings-sidebar-width:\s*calc\(var\(--s1\) \* (\d+)\)/.exec(css)![1]))
+  assert.equal(SETTINGS_CONTENT_WIDTH, Number(/--settings-content-width:\s*calc\(var\(--s1\) \* (\d+)\)/.exec(css)![1]))
 })
 
 test('推屏目标：抽屉宽度的 5%（官方 SIDE_OVERLAY_OFFSET_RATIO × SettingsPanel.WIDTH）', () => {

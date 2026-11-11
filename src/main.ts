@@ -5,6 +5,11 @@ import { bindPersistence } from './settings/store.ts'
 import { createIdbStore } from './storage/kvStore.ts'
 import { setStorageFailureSink, STORAGE_FAILURE_COPY } from './storage/storageFailure.ts'
 import { pushError } from './shell/notifications.ts'
+import { installScreenUnitWriter } from './design/screenUnits.ts'
+
+// 两个全局缩放单位（46c）：`--s1`（外层）与 `--u`（屏幕层）写在 `:root` 上，挂载之前写好，之后随 resize 重写。
+// 公式只在 `screenUnits.ts` 一份；`app.css` 里的工具栏高、设置抽屉宽等令牌是 `calc(var(--s1) * N)`，第一帧就要有值。
+installScreenUnitWriter(window, document.documentElement.style)
 
 // 存储失败的出口（10b 号票裁定 1）：存储层只调 sink，这里接到通知队列。必须排在第一次 IDB 调用之前——
 // 下面 bindPersistence 的读就是启动期的第一次，启动期失败（隐私模式、indexedDB 不存在）也要出卡片。

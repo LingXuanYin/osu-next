@@ -13,6 +13,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { seekPaused } from './helpers/catch19f-page'
 import { seekToTrackTime } from './helpers/gameplayReady'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 import { decodePng } from './helpers/pngTools'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import {
@@ -117,9 +118,9 @@ async function atTime(page: Page, tMs: number): Promise<void> {
 /** 开局立刻暂停（一局只能暂停一次）。 */
 async function startSliderPlay(page: Page): Promise<{ box: StageBox; toClient: (x: number, y: number) => { x: number; y: number }; k: number; u: number }> {
   const play = await startPlay17b(page, sliderOsz(), '17f-slider')
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
+  await hidePauseMenuForPixels(page)
   await page.waitForTimeout(1500) // 背景 dim 走到默认值
   const k = createOsuPlayfieldTransform(play.box.width, play.box.height).scale
   return { ...play, k, u: SCALE * k }
@@ -419,13 +420,13 @@ test('E6 转盘：完成度到 1 之后环弧向 0.50 / 0.044 逐帧单调逼近
   const errors = collectPageErrors(page)
   const { toClient } = await startPlay17b(page, spinOsz(), '17f-spin')
   await startSampler(page)
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await seekToTrackTime(page, SPIN_MAP.startMs + 100)
   const centre = toClient(256, 192)
   // 1300–6900 以 420 rpm 转（7 转 / 秒）：需要圈数 ≈ 17，转够之后还有 bonus 圈。最后暂停。
   await driveSpinner(page, { cx: centre.x, cy: centre.y, r: 120, startMs: 1300, phases: [{ untilMs: 6900, rpm: 420 }], pauseAtEnd: true })
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
   const samples = (await stopSampler(page)).filter((s: OsuFeedbackSnapshot) => s.spinners[0]?.argon)
+  await hidePauseMenuForPixels(page)
   // 下面三处下限（样本 > 30、开始转之前 > 3、过渡帧 > 4）按 `--gpu` 下（RDP 会话 rAF 约 32 Hz）的实测留余量：样本 187、开始前 6、过渡 13（2026-11-10）。
   // 软件渲染下帧率掉到约 5 Hz，读不到这么多样本——这个 spec 要带 `--gpu` 跑（tools/local/README.md），不为软件渲染放宽。
   test.info().annotations.push({ type: 'e6-samples', description: `n=${samples.length} before=${samples.filter((x) => x.trackTimeMs < 1290).length}` })

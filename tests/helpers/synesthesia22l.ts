@@ -9,6 +9,7 @@ import { gotoSongSelect } from './navigation'
 import { closeSongSelectMods, openSongSelectMods } from './songSelect43d'
 import { installTrackTimeCapture } from './trackTime'
 import { waitForGameplayPlaying } from './gameplayReady'
+import { hidePauseMenuForPixels } from './pauseMenu'
 import { buildOsz17b, type StageBox } from './osu17b-fixtures'
 import { buildConcentricRingsPng, buildFramedSquarePng, buildOsuSkinOsk, buildSolidColorPng } from './skin39d'
 
@@ -165,11 +166,11 @@ export async function startPlayWithChips(page: Page, osz: Buffer, fileName: stri
   }
 }
 
-/** 开局立刻暂停（一局只能暂停一次），藏掉暂停菜单，把鼠标挪到视口角上并等光标拖尾淡完（读游玩区之前的规矩）。 */
+/** 开局立刻暂停（一局只能暂停一次），藏掉暂停菜单并等游玩光标与菜单光标淡完（读游玩区之前的规矩）。
+ *  原先靠 `mouse.move(1, 1)` 把光标挪到视口角：17e 之后光标按指针下的元素显隐，指针在暂停叠层上时光标本来就淡出，挪到角上只会在那里露出菜单光标，所以不再挪。末尾 1.5 s 的等待沿用原值。 */
 export async function pauseAndClearCursor(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  await page.mouse.move(1, 1)
+  await hidePauseMenuForPixels(page)
   await page.waitForTimeout(1500)
 }
