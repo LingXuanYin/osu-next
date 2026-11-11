@@ -1,7 +1,7 @@
 // 对照 `osu.Game.Rulesets.Osu.Difficulty.Skills.Flashlight`
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Osu/Difficulty/Skills/Flashlight.cs`）。
 //
-// **范围裁剪**：TouchDevice/Magnetised/Deflate/Relax 四个 mod 分支未实现，理由同
+// **范围裁剪**：TouchDevice/Magnetised/Deflate 三个 mod 分支未实现（Relax ×0.7 已接，22g 号票），理由同
 // `aim.ts` 头注释；本仓库要求的 golden 用例集完全不含 FL mod（该 skill 本身按官方
 // `CreateSkills` 逻辑只在选中 FL 时才会被构造，见 `calculator.ts`）。
 // **Autopilot（×0.4，`Flashlight.cs:70-71`）已接（22c 号票，D114）**。FL 不在本仓 mod 面板上，
@@ -46,6 +46,7 @@ export class Flashlight extends StrainSkill<OsuDifficultyHitObject> {
 
     this.currentStrain *= this.strainDecay(current.deltaTime)
     let difficulty = evaluateFlashlightDifficulty(current, this.modState, this.radius)
+    if (this.hasMod('RX')) difficulty *= 0.7 // Flashlight.cs:67-68（22g）
     if (this.hasMod('AP')) difficulty *= 0.4
     difficulty *= 0.985 + pow(Math.max(0, current.overallDifficulty), 2) / 4000 // Flashlight.cs:73（D116）
     this.currentStrain += difficulty * skill_multiplier

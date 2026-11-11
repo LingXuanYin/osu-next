@@ -28,8 +28,7 @@
 //   · catch 一局：4 个果子，不接，全部 miss，D。只读分级圈的分界（对照 `CATCH_ACCURACY_CUTOFFS` 与 `BASE_ACCURACY_CUTOFFS`）。
 //   · 正中桶为空（裁定 3）：40 个圆都晚按 40 ms（都是 Great），偏差 40 落进 +40 那一桶，正中那一桶没有计数，它的空点是白色（官方 `HitEventTimingDistributionGraph.cs:268`）。
 //
-// 没写的：「autoplay 进结算不播时间线，第一帧就是终态」。产品里没有开 autoplay 的入口（D211），`App.svelte` 的 `playTimeline: false` 没有端到端入口，
-// 见 D296（归 22g）。46j 撤掉了 reduce 分支之后，这条没有替代的端到端覆盖，仍记在 D296 名下。
+// 「autoplay 进结算不播时间线，第一帧就是终态」不在本文件：22g 接上 AT 入口之后，由 `tests/22g-automation-mods.spec.ts`（D296）从真实入口覆盖。
 //
 // 滚动条：`::-webkit-scrollbar*` 的计算样式。⚠️ 未在本机验证：第二阶段先确认 Chromium 对伪元素的 `getComputedStyle` 有返回值。
 // Playwright 的 headless 带 `--hide-scrollbars`，那只影响绘制；它不影响样式读数，这是推断，未实测。
