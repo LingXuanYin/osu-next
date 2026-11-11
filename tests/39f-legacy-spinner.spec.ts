@@ -108,14 +108,26 @@ async function startPlay(page: Page, osk: Buffer | null): Promise<Play> {
   return { box, transform, win, k: transform.scale }
 }
 
-const HIDE_PAUSE_MENU = '[data-testid="pause-menu"] { visibility: hidden !important; }'
+// 暂停菜单的遮罩用 `opacity:0` 关掉自己的绘制，不能用 `visibility:hidden`：后者让它退出命中测试，游玩光标（17c / 17e）会被当成悬停在舞台上而不淡出，
+// 停在转盘的某一点上盖住要量的层（远端门禁 S9b 量到 circle 高 236 而不是 281.25，正是光标停在圈上缘）。`opacity:0` 仍挡着指针，光标按官方（`GlobalCursorDisplay.cs:76-91`）淡出。同 39d 的 `pauseGameplay`。
+const HIDE_PAUSE_MENU = '[data-testid="pause-menu"] { opacity: 0 !important; }'
 
-/** 暂停（Esc）。暂停后 seek 是确定性的；暂停菜单的遮罩用 `visibility:hidden` 关掉自己的绘制（它与画布是兄弟节点）。 */
+/** 读像素前等游玩光标淡完（17e：叠层盖住舞台时整块光标 / 拖尾 / 涟漪淡出到 0.05，`POP_MAX_MS` 450 ms 之内），再等一帧渲染。 */
+async function waitCursorGone(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => ((window as unknown as { __owOsuCursorLayer?: () => { cursor: { alpha: number } } }).__owOsuCursorLayer?.().cursor.alpha ?? 0) <= 0.06,
+    undefined,
+    { timeout: 5000 },
+  )
+  await waitForNextRenderFrame(page)
+}
+
+/** 暂停（Esc）。暂停后 seek 是确定性的；暂停菜单的遮罩用 `opacity:0` 关掉自己的绘制（它与画布是兄弟节点）。 */
 async function pauseNow(page: Page): Promise<void> {
   await page.addStyleTag({ content: HIDE_PAUSE_MENU })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await waitCursorGone(page)
 }
 
 async function seekPaused(page: Page, ms: number): Promise<OsuFeedbackSnapshot> {
@@ -133,11 +145,11 @@ async function spinAndPause(page: Page, play: Play, phases: ReadonlyArray<{ unti
   await seekToTrackTime(page, 1100)
   await driveSpinner(page, { cx: centre.x, cy: centre.y, r: 120, startMs: 1300, phases, pauseAtEnd: true })
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  // 17c：游玩光标与拖尾画在转盘之上（官方 `OsuCursorContainer`），停在盘上会盖住要量的层。暂停后把鼠标挪到舞台右上角的边距里（官方 4:3 窗口之外，没有任何层），
-  // 再等拖尾淡完（`TRAIL_FADE_MS = 200` 墙钟）才读像素。同 39m 用例命中后挪开鼠标的做法。
+  // 17c：游玩光标与拖尾画在转盘之上（官方 `OsuCursorContainer`），停在盘上会盖住要量的层，而它的位置来自输入轨迹、不是真实鼠标，挪鼠标挪不走它。
+  // 暂停菜单遮罩（`opacity:0`，仍挡着指针）盖住舞台时，17e 让光标 PopOut 到 0.05；鼠标挪到舞台右上角的边距里（官方 4:3 窗口之外，没有任何层）让悬停点确定落在遮罩上，
+  // 再等光标淡完才读像素（不用固定睡眠）。
   await page.mouse.move(play.box.left + play.box.width - 30, play.box.top + 30)
-  await page.waitForTimeout(500)
-  await waitForNextRenderFrame(page)
+  await waitCursorGone(page)
   return { spinner: await readSpinner(page), snap: await readFeedback(page) }
 }
 
@@ -395,9 +407,14 @@ for (const point of [
     const background = spanAlong(img, 'x', bgRow, play.win(320, 0).x, img.width - 1, colourIs(BACKGROUND, 14))
     expect(background, 'background 着色取 SpinnerBackground').not.toBeNull()
     near(background!.end + 1, play.win(320 + (OLD_STYLE.background.w * SPRITE_SCALE) / 2, 0).x, PX_TOL, 'background 右缘')
+    const circleDiameter = OLD_STYLE.circle * SPRITE_SCALE * play.k
+    // 补充证据（不替代下面的像素）：渲染器这一帧写进 Pixi 的圆图尺寸；像素量不到（被别的层盖住）时，先靠这条把「渲染器写对了」与「画面上被盖了」分开。
+    const circleLayer = legacy.layers.find((l) => l.name === 'spinner-circle')
+    expect(circleLayer, '钩子里有 spinner-circle 层').toBeDefined()
+    near(circleLayer!.width, circleDiameter, 0.5, '钩子读到的 circle 宽（画布像素）')
+    near(circleLayer!.height, circleDiameter, 0.5, '钩子读到的 circle 高（画布像素）')
     const circleColumn = spanAlong(img, 'y', Math.round(play.win(320, 0).x), 0, img.height - 1, colourIs(COLOUR.circle))
     expect(circleColumn, 'circle 在过盘心的一列上').not.toBeNull()
-    const circleDiameter = OLD_STYLE.circle * SPRITE_SCALE * play.k
     near(circleColumn!.end - circleColumn!.start + 1, circleDiameter, PX_TOL, 'circle 高（直径）')
     near((circleColumn!.start + circleColumn!.end + 1) / 2, play.win(320, 248).y, 2, 'circle 中心 y')
     const circleRow = spanAlong(img, 'x', Math.round(play.win(320, 248).y), play.win(320, 248).x, img.width - 1, colourIs(COLOUR.circle))
