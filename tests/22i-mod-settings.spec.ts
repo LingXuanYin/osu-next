@@ -168,14 +168,15 @@ test('定制区：只对选中且可调的 mod 可用；DT 一组只露出速率
   await expect(root).toHaveAttribute('data-expanded', 'false')
   await expect(page.getByTestId('mod-customisation-content')).toHaveCount(0)
 
-  // 选上 DT：可用；展开后只有 DT 一组，组里只有速率一项（`adjust_pitch` 不露出：变速不变调本仓未实现）。
+  // 选上 DT：可用；展开后只有 DT 一组，组里是速率与 Adjust pitch 两项（官方 ModDoubleTime.cs:24 Speed increase、:32 Adjust pitch；23c 实现变速不变调后露出）。
   await page.getByTestId('mod-chip-dt').click()
   await expect(header).not.toHaveAttribute('aria-disabled', 'true')
   await expandCustomisation(page)
   const content = page.getByTestId('mod-customisation-content')
   await expect(content.locator('section')).toHaveCount(1)
   await expect(page.getByTestId('mod-customisation-section-dt')).toContainText('Double Time')
-  await expect(content.locator('input, select')).toHaveCount(1)
+  await expect(content.locator('input, select')).toHaveCount(2)
+  await expect(page.getByTestId('mod-setting-dt-adjust_pitch')).toHaveCount(1)
   await expect(settingValue(page, 'DT', 'speed_change')).toHaveText('1.5x')
 
   const ranking = page.getByTestId('mod-ranking-status')
