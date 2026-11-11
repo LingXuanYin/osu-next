@@ -14,6 +14,7 @@ import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
 import { loadImageTexture } from '../../skin/loadImageTexture.ts'
 import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
 import type { HitResult } from '../../scoring/hitResult.ts'
+import type { RgbColour } from '../../skin/types.ts'
 import { LEGACY_SIXTY_FRAME_MS, legacyFrameLengthMs } from './osuLegacyFeedbackCurves.ts'
 import { LEGACY_JUDGEMENT_RESULTS, planLegacyJudgement, type LegacyJudgementPlan, type LegacyLayerView } from './osuLegacyJudgementPlan.ts'
 
@@ -44,13 +45,31 @@ export interface LegacyFeedbackSkin {
   readonly followCircle: LegacyAnimation | null
   /** 旧版皮肤画的判定，键是 `HitResult`；不在表里的结果由内置的 Argon 判定画。 */
   readonly judgements: ReadonlyMap<HitResult, LegacyJudgementSkin>
+  /** 39g：`HitCircleOverlayAboveNumber`（`LegacyMainCirclePiece.cs:119`：皮肤链上第一个答的，没声明为 true；拼写错误的 `…Numer` 由解码器并进同一个字段）：旧版命中圈的 overlay 画在数字之上。 */
+  readonly overlayAboveNumber: boolean
+  /** 39g：旧版滑条球（`LegacySliderBall`，门 `sliderb` 或 `sliderb0`，`OsuLegacySkinTransformer.cs:173-177`）；没有哪一层答为 null，渲染器画内置的 Argon 球。 */
+  readonly sliderBall: LegacySliderBallSkin | null
+  /** 39g：旧版滑条体的边框色（`LegacySliderBody.GetBorderColour`，`ISkinSource` 皮肤链上第一个答 `[Colours] SliderBorder` 的；没声明为白，`LegacySliderBody.cs:19`）。 */
+  readonly sliderBorder: RgbColour
+  /** 39g：旧版滑条体的主体色覆盖（`SliderTrackOverride`，`LegacySliderBody.cs:23`；没声明为 null，用连击色）。 */
+  readonly sliderTrackOverride: RgbColour | null
+}
+
+/** 旧版滑条球，取自答出它的那一层自己（官方 `LegacySliderBall(this)` 的 `skin` 是该层的变换器，只读这一层）。 */
+export interface LegacySliderBallSkin {
+  /** `sliderb0`、`sliderb1`……（没有分隔符）连续取到第一个缺的为止，没有帧名时是单张 `sliderb`；每帧显示尺寸上限 384（`MAX_FOLLOW_CIRCLE_AREA_SIZE`）。帧长不在这里：按每条滑条的速度算（`legacySliderBallFrameLengthMs`）。 */
+  readonly frames: readonly LegacyFrame[]
+  /** `[Colours] SliderBall`，没声明为白（`LegacySliderBall.cs:47`）。 */
+  readonly colour: RgbColour
+  /** `AllowSliderBallTint == true`（`:91`）：球改吃滑条的连击色，覆盖上面的颜色。 */
+  readonly allowTint: boolean
 }
 
 /** 官方 `MAX_FOLLOW_CIRCLE_AREA_SIZE = OBJECT_DIMENSIONS × 3`（`OsuLegacySkinTransformer.cs:38`），`OBJECT_DIMENSIONS = 128`。 */
 const FOLLOW_CIRCLE_MAX = 384
 
 /** 空的皮肤：没有任何旧版部件（节点单测、未导入皮肤时的形状）。 */
-export const NO_LEGACY_FEEDBACK_SKIN: LegacyFeedbackSkin = { version: undefined, followPoint: null, followCircle: null, judgements: new Map() }
+export const NO_LEGACY_FEEDBACK_SKIN: LegacyFeedbackSkin = { version: undefined, followPoint: null, followCircle: null, judgements: new Map(), overlayAboveNumber: true, sliderBall: null, sliderBorder: { r: 255, g: 255, b: 255 }, sliderTrackOverride: null }
 
 const textureCache = new Map<string, Promise<Texture>>()
 onSkinChanged(() => textureCache.clear())
@@ -80,11 +99,11 @@ async function loadFrame(layer: LegacySkinLayer, url: string, textureName: strin
 }
 
 /** 取这一层答的动画：有 `名-0` 起的帧序列用帧序列（连续取到第一个缺的为止），否则单张 `名`；两者都没有为 null。`maxWidth/maxHeight` 是每帧的显示尺寸上限（`WithMaximumSize`）。 */
-async function loadLayerAnimation(layer: LegacySkinLayer, name: string, maxWidth: number, maxHeight: number, readFrameRate: boolean): Promise<LegacyAnimation | null> {
-  const urls = layer.getAnimationFrameUrls(name)
+async function loadLayerAnimation(layer: LegacySkinLayer, name: string, maxWidth: number, maxHeight: number, readFrameRate: boolean, separator = '-'): Promise<LegacyAnimation | null> {
+  const urls = layer.getAnimationFrameUrls(name, separator)
   let frames: LegacyFrame[]
   if (urls.length > 0) {
-    frames = await Promise.all(urls.map((url, i) => loadFrame(layer, url, `${name}-${i}`, maxWidth, maxHeight)))
+    frames = await Promise.all(urls.map((url, i) => loadFrame(layer, url, `${name}${separator}${i}`, maxWidth, maxHeight)))
   } else {
     const url = layer.getTextureUrl(name)
     if (url === null) return null
@@ -101,6 +120,19 @@ async function loadChainAnimation(layers: readonly LegacySkinLayer[], name: stri
     if (animation !== null) return animation
   }
   return null
+}
+
+/** 皮肤链上第一个有 `sliderb` / `sliderb0` 的层的滑条球（`OsuLegacySkinTransformer.cs:173-177` 的门，逐层问）。帧的取法是 `GetTextures("sliderb", …, animatable: true, separator: "")`（`LegacySliderBall.cs:48`）。 */
+async function loadSliderBall(layers: readonly LegacySkinLayer[]): Promise<LegacySliderBallSkin | null> {
+  const layer = layers.find((l) => l.getTextureUrl('sliderball') !== null)
+  if (layer === undefined) return null
+  const animation = await loadLayerAnimation(layer, 'sliderb', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX, false, '')
+  if (animation === null) return null
+  return {
+    frames: animation.frames,
+    colour: layer.getConfig<RgbColour>('SliderBall') ?? { r: 255, g: 255, b: 255 },
+    allowTint: layer.getConfig<boolean>('AllowSliderBallTint') === true,
+  }
 }
 
 async function loadJudgement(layers: readonly LegacySkinLayer[], plan: LegacyJudgementPlan): Promise<LegacyJudgementSkin> {
@@ -132,9 +164,19 @@ export async function loadLegacyFeedbackSkin(): Promise<LegacyFeedbackSkin> {
       if (plan !== null) judgements.set(result, await loadJudgement(layers, plan))
     }),
   )
-  const [followPoint, followCircle] = await Promise.all([
+  const [followPoint, followCircle, sliderBall] = await Promise.all([
     loadChainAnimation(layers, 'followpoint', OBJECT_RADIUS * 2, OBJECT_RADIUS),
     loadChainAnimation(layers, 'sliderfollowcircle', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX),
+    loadSliderBall(layers),
   ])
-  return { version: currentSkin.getConfig<number>('Version'), followPoint, followCircle, judgements }
+  return {
+    version: currentSkin.getConfig<number>('Version'),
+    followPoint,
+    followCircle,
+    judgements,
+    overlayAboveNumber: currentSkin.getConfig<boolean>('HitCircleOverlayAboveNumber') ?? true,
+    sliderBall,
+    sliderBorder: currentSkin.getConfig<RgbColour>('SliderBorder') ?? { r: 255, g: 255, b: 255 },
+    sliderTrackOverride: currentSkin.getConfig<RgbColour>('SliderTrackOverride') ?? null,
+  }
 }

@@ -29,7 +29,7 @@ function chunk(type: string, data: Buffer): Buffer {
 type Rgb = readonly [number, number, number]
 
 /** 逐像素生成 RGBA PNG（8 位，类型 6）。`pixel(x, y)` 返回 [r, g, b, a]。 */
-function pngOf(w: number, h: number, pixel: (x: number, y: number) => readonly [number, number, number, number]): Buffer {
+export function pngOf(w: number, h: number, pixel: (x: number, y: number) => readonly [number, number, number, number]): Buffer {
   const ihdr = Buffer.alloc(13)
   ihdr.writeUInt32BE(w, 0)
   ihdr.writeUInt32BE(h, 4)

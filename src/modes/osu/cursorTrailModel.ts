@@ -13,6 +13,7 @@
 //     出生在「现在」之后的片（倒带）不算活着；官方倒带后怎么显示同样取决于着色器，这里先不显示。
 //   - AvoidDrawingNearCursor 与 InterpolateMovements 取 Argon 的值。ArgonCursorTrail.cs 没有覆盖它们，
 //     就是基类的默认值：AvoidDrawingNearCursor = false（CursorTrail.cs:166），InterpolateMovements = true（:163）。
+//     这两个、片寿命与间距乘数是构造参数，缺省就是 Argon 的值；39g 的旧版拖尾（LegacyCursorTrail.cs:66-72）用别的值。
 import { ARGON_TRAIL_INTERVAL_MULTIPLIER, TRAIL_PART_LIFETIME_MS, trailIntervalPx } from './cursorVisuals.ts'
 import { InputResampler } from './inputResampler.ts'
 
@@ -42,10 +43,35 @@ export class CursorTrailModel {
   /** 光标缩放的 X 分量，默认 1（CursorTrail.cs:52）。只影响之后的间距。 */
   private cursorScaleX = 1
   private readonly textureDisplayWidthPx: number
+  private readonly lifetimeMs: number
+  private readonly interpolate: boolean
+  private readonly avoidDrawingNearCursor: boolean
+  private intervalMultiplier: number
 
-  /** @param options.textureDisplayWidthPx 拖尾贴图的显示宽度（osu 像素），官方 Texture.DisplayWidth（:201）。 */
-  constructor(options: { readonly textureDisplayWidthPx: number }) {
+  /**
+   * @param options.textureDisplayWidthPx 拖尾贴图的显示宽度（osu 像素），官方 Texture.DisplayWidth（:201）。
+   * @param options.lifetimeMs 片寿命，官方 FadeDuration（:129），缺省 300。
+   * @param options.interpolate 官方 InterpolateMovements（:163），缺省 true；false（旧版的分离拖尾）时每次 addPosition 只在这一点落一片（:211-215）。
+   * @param options.avoidDrawingNearCursor 官方 AvoidDrawingNearCursor（:166），缺省 false；true 时插片停在离新点一个间距之外（:202）。
+   * @param options.intervalMultiplier 官方 IntervalMultiplier（:165）的初值，缺省 Argon 的 0.4；可用 `setIntervalMultiplier` 改（旧版随光标尺寸设置变）。
+   */
+  constructor(options: {
+    readonly textureDisplayWidthPx: number
+    readonly lifetimeMs?: number
+    readonly interpolate?: boolean
+    readonly avoidDrawingNearCursor?: boolean
+    readonly intervalMultiplier?: number
+  }) {
     this.textureDisplayWidthPx = options.textureDisplayWidthPx
+    this.lifetimeMs = options.lifetimeMs ?? TRAIL_PART_LIFETIME_MS
+    this.interpolate = options.interpolate ?? true
+    this.avoidDrawingNearCursor = options.avoidDrawingNearCursor ?? false
+    this.intervalMultiplier = options.intervalMultiplier ?? ARGON_TRAIL_INTERVAL_MULTIPLIER
+  }
+
+  /** 设置间距乘数（官方 IntervalMultiplier，CursorTrail.cs:165）。 */
+  setIntervalMultiplier(multiplier: number): void {
+    this.intervalMultiplier = multiplier
   }
 
   /** 设置光标缩放的 X 分量（官方 CursorScale，CursorTrail.cs:54-62）。 */
@@ -60,6 +86,13 @@ export class CursorTrailModel {
    * 首点只作为起点，不插片（:185-190）。
    */
   addPosition(x: number, y: number, nowMs: number, partScaleX: number, partScaleY: number): void {
+    if (!this.interpolate) {
+      // :211-215 不插值：lastPosition = position，只在这一点落一片
+      this.lastX = x
+      this.lastY = y
+      this.addPart(x, y, nowMs, partScaleX, partScaleY)
+      return
+    }
     // 首点也要喂给重采样器（:188），返回值在首点时不用
     const points = this.resampler.addPosition(x, y)
     if (!this.started) {
@@ -69,7 +102,7 @@ export class CursorTrailModel {
       return
     }
 
-    const interval = trailIntervalPx(this.textureDisplayWidthPx, this.cursorScaleX, ARGON_TRAIL_INTERVAL_MULTIPLIER) // :201
+    const interval = trailIntervalPx(this.textureDisplayWidthPx, this.cursorScaleX, this.intervalMultiplier) // :201
     for (let i = 0; i < points.length; i++) {
       const p = points[i]
       if (p === undefined) continue
@@ -90,8 +123,9 @@ export class CursorTrailModel {
       const dirY = diffY / distance
 
       // :202 stopAt = distance − (AvoidDrawingNearCursor ? interval : 0)，Argon 为 false
+      const stopAt = distance - (this.avoidDrawingNearCursor ? interval : 0)
       // :204-208 沿线段从上一片起每隔 interval 插一片（相对线段起点 pos1 计算，lastPosition 随之前进）
-      for (let d = interval; d < distance; d += interval) {
+      for (let d = interval; d < stopAt; d += interval) {
         this.lastX = pos1X + dirX * d
         this.lastY = pos1Y + dirY * d
         this.addPart(this.lastX, this.lastY, nowMs, partScaleX, partScaleY)
@@ -108,7 +142,7 @@ export class CursorTrailModel {
     for (let k = 0; k < this.count; k++) {
       const i = (oldest + k) % CURSOR_TRAIL_CAPACITY
       const ageMs = nowMs - this.bornMs[i]
-      if (ageMs < 0 || ageMs >= TRAIL_PART_LIFETIME_MS) continue
+      if (ageMs < 0 || ageMs >= this.lifetimeMs) continue
       visit(this.partX[i], this.partY[i], ageMs, this.partScaleX[i], this.partScaleY[i])
     }
   }

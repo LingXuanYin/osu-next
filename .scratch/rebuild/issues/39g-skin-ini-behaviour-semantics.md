@@ -1,6 +1,6 @@
 # 39g：皮肤的 skin.ini 行为语义：光标族 / 滑条球 / 转盘 / 命中圈层级 / 逐帧动画（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**17c**（光标族要消费的「游玩里先有光标精灵」由它建；没有光标，`CursorExpand` 一类的行为没有施加对象）；**39f**（转盘的旧版皮肤渲染，`SpinnerFrequencyModulate` 一族与它同一个渲染函数）。
 **性质**：功能补漏（皮肤语义的消费层）。**起因**：45 号对账（2026-10-14）查出 spec 故事 289、290、291、293、295、299 从未开票，故事 287（光标部分）部分交付。
@@ -72,3 +72,7 @@
 ## D313 转出（2026-10-29，leader）
 
 - D313 转给 39j 第二段 2a：39j 的鼓面按 `Version` 分两支（`osu.Game.Rulesets.Taiko/Skinning/Legacy/LegacyInputDrum.cs:69`），本票阻塞于 17c、39f，排得远。上面「范围追加 D313」的要求照旧由 39j 执行，本票不再承接。见 `rebuild/issues/39j-taiko-legacy-playfield-skin.md`「第一阶段审查」第 1 条。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `3d6b35a1`。impl/39g f7a8240d；leader 在合并树上 npm run check 8207/8207。实现方：39g spec 10/10（--gpu，合并后重建）；视觉三轮 + final（每键一张，LayeredHitSounds 无画面以 AudioBufferSourceNode.start 计数）；impeccable detect --json []（无 .svelte）。先红：单测接缝取得（光标族 9 条实现前全红等）；端到端未取得拔线先红。leader 裁定：SliderBallFlip、SpinnerFadePlayfield 官方无消费方（LegacySkinEncoder.cs:36 :45、RetroSkin.cs:44 只写不读；LegacySliderBall.cs:99-108 只撤销父级旋转），照 Q8「官方没有的不做」，票面「按方向镜像」作废。已知偏离：滑条体渐变离散 11 带、旧版拖尾淡出曲线按 Argon 推断。范围外：DEFAULT_SKIN_CONFIG 的 CursorTrailRotate=false 与官方 ?? true（LegacyCursorTrail.cs:37）相反，列入待开 needs-triage。规则表 .scratch/rebuild/lane-reports-2026-10-01/39g-evidence/rules.md。

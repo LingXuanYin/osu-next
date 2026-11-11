@@ -29,6 +29,7 @@ import {
 import type { RulesetInputEvent } from '../types.ts'
 import type { OsuRuleset } from './OsuRuleset.ts'
 import type { OsuNodeFactory } from './osuFeedbackStats.ts'
+import { NO_LEGACY_CURSOR_SKIN, type LegacyCursorSkins } from './osuLegacyCursor.ts'
 import { getSkinTextureSync } from './skinTextureBridge.ts'
 import { CURSOR_TRAIL_CAPACITY, CursorTrailModel } from './cursorTrailModel.ts'
 import {
@@ -38,8 +39,15 @@ import {
   cursorPopOutAt,
   cursorRippleAt,
   cursorScaleFor,
+  LEGACY_DISJOINT_TRAIL_INTERVAL_MS,
+  LEGACY_TRAIL_SCALE_ADJUST,
+  legacyCursorContractScaleAt,
+  legacyCursorExpandScaleAt,
+  legacyCursorRotationAt,
+  legacyTrailPartAlpha,
   playfieldBorderGeometry,
   playfieldBorderTransitionAt,
+  TRAIL_PART_LIFETIME_MS,
   trailPartAlpha,
   type PlayfieldBorderGeometry,
   type PlayfieldBorderStyle,
@@ -78,6 +86,8 @@ export interface OsuCursorLayerOptions {
   readonly clock?: () => number
   /** 颜色读法；缺省读设计令牌。构造时调一次。 */
   readonly readColours?: () => OsuCursorColours
+  /** 39g：导入皮肤的旧版光标 / 拖尾部件与 `CursorExpand`；缺省没有（画内置光标与拖尾，按下放大）。渲染器按皮肤链装好传进来。 */
+  readonly legacy?: LegacyCursorSkins
 }
 
 const WHITE = 0xffffff
@@ -130,15 +140,37 @@ export interface OsuCursorReading {
     readonly glowWidthPx: number
     /** 光标、拖尾、涟漪这一整块的透明度（叠层盖住时淡出）。 */
     readonly alpha: number
+    /** 光标容器自己的透明度：回放分析的「隐藏游玩光标」把它设成 0（25d）。 */
+    readonly rootAlpha: number
     /** 用户尺寸 × mod × 自动尺寸，不含按下放大与叠层缩放（官方 `CursorScale`）。 */
     readonly cursorScale: number
     readonly expandScale: number
     readonly popScale: number
+    /** 39g：导入皮肤的旧版光标（两张精灵）这一帧的读数；画内置光标时为 null（此时上面的外环 / 内环 / 光晕 / 中心点是画出来的）。 */
+    readonly legacy: {
+      /** `cursor` 图的屏上宽（含按下放大）与 `cursormiddle` 图的屏上宽（没有为 0），画布像素。 */
+      readonly widthPx: number
+      readonly middleWidthPx: number
+      /** `cursor` 图的转角（弧度，顺时针为正）。 */
+      readonly rotationRad: number
+      /** 两张图的原点：0.5 中心，0 左上角（`CursorCentre`）。 */
+      readonly anchor: number
+    } | null
   }
   readonly trail: {
     /** 拖尾开关淡入淡出的当前值。 */
     readonly alpha: number
-    readonly parts: ReadonlyArray<{ readonly x: number; readonly y: number; readonly widthPx: number; readonly heightPx: number; readonly alpha: number; readonly ageMs: number }>
+    /** `rotationRad` / `anchor`：片的转角（弧度）与原点（0.5 中心，0 左上角），39g 旧版拖尾用。 */
+    readonly parts: ReadonlyArray<{
+      readonly x: number
+      readonly y: number
+      readonly widthPx: number
+      readonly heightPx: number
+      readonly alpha: number
+      readonly ageMs: number
+      readonly rotationRad: number
+      readonly anchor: number
+    }>
   }
   readonly ripples: ReadonlyArray<{ readonly x: number; readonly y: number; readonly widthPx: number; readonly alpha: number; readonly elapsedMs: number }>
   readonly border: {
@@ -189,6 +221,16 @@ export class OsuCursorLayer {
   private readonly lines: Sprite[] = []
   private readonly removeHook: () => void
 
+  // ---- 39g：导入皮肤的旧版光标（`LegacyCursor.cs`）。没有 `cursor` 图时 `legacy.cursor` 为 null，下面三个也是 null，画上面的内置光标 ----
+  private readonly legacy: LegacyCursorSkins
+  /** 官方 `ExpandTarget`：放大与旋转都作用在它上面（里面只有 `cursor` 图）；`cursormiddle` 图是它的兄弟，不放大不旋转。 */
+  private readonly legacyTarget: Container | null = null
+  private readonly legacyImage: Sprite | null = null
+  private readonly legacyMiddle: Sprite | null = null
+  /** `Spin` 从第一帧起算（官方在 `LoadComplete` 里启动，`LegacyCursor.cs:54-58`）。 */
+  private spinStartMs: number | null = null
+  private legacyRotation = 0
+
   // ---- 位置与尺寸 ----
   private readonly pos = { x: 0, y: 0 }
   private readonly eventPos = { x: 0, y: 0 }
@@ -218,7 +260,23 @@ export class OsuCursorLayer {
   private popScale = 1
 
   // ---- 拖尾 ----
-  private readonly trailModel = new CursorTrailModel({ textureDisplayWidthPx: CURSOR_TRAIL_DISPLAY_WIDTH })
+  private readonly trailModel: CursorTrailModel
+  /** 拖尾自己的 `Scale`（内置 0.8，旧版没有设置即 1）：位置与间距在拖尾的局部坐标里算，局部 = osu 像素 / 它。 */
+  private readonly trailDrawScale: number
+  /** 拖尾贴图的显示尺寸（局部坐标，官方 `Texture.DisplayWidth / DisplayHeight`）。 */
+  private readonly trailDisplayWidth: number
+  private readonly trailDisplayHeight: number
+  /** 片的原点（0.5 中心 / 0 左上角）与混合；旧版分离拖尾不加色（`LegacyCursorTrail.cs:52`）。 */
+  private readonly trailAnchor: number
+  private readonly trailBlend: 'add' | 'normal'
+  /** 旧版拖尾片的寿命（`FadeDuration`，`LegacyCursorTrail.cs:66`）：分离 150，否则 500。 */
+  private readonly trailLifetimeMs: number
+  /** 39g：导入皮肤的旧版拖尾；没有时画内置（Argon）拖尾。 */
+  private readonly legacyTrail: LegacyCursorSkins['trail']
+  /** 分离拖尾上一次落片的墙钟（`LegacyCursorTrail.cs:22`）。 */
+  private lastDisjointMs = Number.NEGATIVE_INFINITY
+  /** 这一帧片的转角：`CursorTrailRotate` 开时取光标图当前的转角，否则 0。 */
+  private trailRotation = 0
   private readonly trailSprites: Sprite[] = []
   private readonly trailAges = new Float64Array(CURSOR_TRAIL_CAPACITY)
   private trailShown = 0
@@ -239,12 +297,13 @@ export class OsuCursorLayer {
     const sprite = this.trailSprite(index)
     this.trailUsed = index + 1
     const k = this.visitK
-    // 位置与片宽都在拖尾的局部坐标里算（`CursorTrail.cs:321-345`：宽 = DisplayWidth × part.Scale × CursorScale），再乘拖尾自己的缩放 0.8 与画布缩放。
-    const drawScale = TRAIL_DRAW_SCALE * k
+    // 位置与片宽都在拖尾的局部坐标里算（`CursorTrail.cs:321-345`：宽 = DisplayWidth × part.Scale × CursorScale），再乘拖尾自己的缩放（内置 0.8）与画布缩放。
+    const drawScale = this.trailDrawScale * k
     sprite.position.set(this.visitOriginX + x * drawScale, this.visitOriginY + y * drawScale)
-    sprite.width = CURSOR_TRAIL_DISPLAY_WIDTH * scaleX * this.cursorScale * drawScale
-    sprite.height = CURSOR_TRAIL_DISPLAY_WIDTH * scaleY * this.cursorScale * drawScale
-    sprite.alpha = trailPartAlpha(ageMs)
+    sprite.width = this.trailDisplayWidth * scaleX * this.cursorScale * drawScale
+    sprite.height = this.trailDisplayHeight * scaleY * this.cursorScale * drawScale
+    sprite.alpha = this.legacyTrail === null ? trailPartAlpha(ageMs) : legacyTrailPartAlpha(ageMs, this.trailLifetimeMs)
+    sprite.rotation = this.trailRotation
     sprite.visible = true
     this.trailAges[index] = ageMs
   }
@@ -278,6 +337,7 @@ export class OsuCursorLayer {
   constructor(nodes: OsuNodeFactory, options?: OsuCursorLayerOptions) {
     this.nodes = nodes
     this.clock = options?.clock ?? (() => performance.now())
+    this.legacy = options?.legacy ?? NO_LEGACY_CURSOR_SKIN
     const colours = (options?.readColours ?? readCursorColoursFromTokens)()
 
     // 边框：八条白线（四角各一条横、一条竖，`PlayfieldBorder.cs:33-75`），共用一张 1×1 的白图。
@@ -332,7 +392,61 @@ export class OsuCursorLayer {
     this.cursorRoot.addChild(this.dot)
     this.cursorRoot.visible = false
 
-    this.trailTexture = getSkinTextureSync('argon-cursor-trail')
+    // 39g：皮肤带 `cursor` 图时画旧版光标（`LegacyCursor.cs:37-51`），内置那几块藏起来。两张图都以 `CursorCentre` 定的原点（中心或左上角）放在光标位置上，
+    // 大小是各自的显示尺寸（像素 / @2x 倍率，没有统一缩放）；`cursor` 图包在 `ExpandTarget` 里，由它承担放大与旋转。
+    const legacyCursor = this.legacy.cursor
+    if (legacyCursor !== null) {
+      const anchor = legacyCursor.centre ? 0.5 : 0
+      const make = (frame: { readonly texture: Texture; readonly scale: number }): Sprite => {
+        const sprite = nodes.sprite(frame.texture)
+        sprite.anchor.set(anchor)
+        sprite.width = frame.texture.width / frame.scale
+        sprite.height = frame.texture.height / frame.scale
+        return sprite
+      }
+      this.legacyTarget = nodes.container()
+      this.legacyImage = make(legacyCursor.cursor)
+      this.legacyTarget.addChild(this.legacyImage)
+      this.cursorRoot.addChild(this.legacyTarget)
+      if (legacyCursor.middle !== null) {
+        this.legacyMiddle = make(legacyCursor.middle)
+        this.cursorRoot.addChild(this.legacyMiddle)
+      }
+      this.expandTarget.visible = false
+      this.glow.visible = false
+      this.dot.visible = false
+    }
+
+    // 拖尾：皮肤带 `cursortrail` 图时画旧版拖尾（`LegacyCursorTrail.cs`），否则内置（Argon）拖尾。
+    const legacyTrail = this.legacy.trail
+    this.legacyTrail = legacyTrail
+    if (legacyTrail !== null) {
+      const { texture, scale } = legacyTrail.texture
+      // 贴图 `ScaleAdjust *= 1.6`（`:62`）：显示尺寸 = 像素 / (@2x 倍率 × 1.6)；拖尾自己没有 `Scale`。
+      this.trailTexture = texture
+      this.trailDisplayWidth = texture.width / (scale * LEGACY_TRAIL_SCALE_ADJUST)
+      this.trailDisplayHeight = texture.height / (scale * LEGACY_TRAIL_SCALE_ADJUST)
+      this.trailDrawScale = 1
+      // 分离拖尾：原点按 `CursorCentre`、不加色（`:47-53`）；否则原点是中心（基类默认）、加色。
+      this.trailAnchor = legacyTrail.disjoint && !legacyTrail.centre ? 0 : 0.5
+      this.trailBlend = legacyTrail.disjoint ? 'normal' : 'add'
+      this.trailLifetimeMs = legacyTrail.disjoint ? 150 : 500
+      this.trailModel = new CursorTrailModel({
+        textureDisplayWidthPx: this.trailDisplayWidth,
+        lifetimeMs: this.trailLifetimeMs,
+        interpolate: !legacyTrail.disjoint,
+        avoidDrawingNearCursor: !legacyTrail.disjoint,
+      })
+    } else {
+      this.trailTexture = getSkinTextureSync('argon-cursor-trail')
+      this.trailDisplayWidth = CURSOR_TRAIL_DISPLAY_WIDTH
+      this.trailDisplayHeight = CURSOR_TRAIL_DISPLAY_WIDTH
+      this.trailDrawScale = TRAIL_DRAW_SCALE
+      this.trailAnchor = 0.5
+      this.trailBlend = 'add' // `ArgonCursorTrail.cs:24`
+      this.trailLifetimeMs = TRAIL_PART_LIFETIME_MS
+      this.trailModel = new CursorTrailModel({ textureDisplayWidthPx: CURSOR_TRAIL_DISPLAY_WIDTH })
+    }
     this.rippleTexture = getSkinTextureSync('argon-cursor-ripple')
     for (let i = 0; i < TRAIL_SPRITES_INITIAL; i++) this.trailSprite(i).visible = false
     for (let i = 0; i < RIPPLE_POOL_INITIAL; i++) this.rippleFree.push(this.newRippleSprite())
@@ -347,6 +461,12 @@ export class OsuCursorLayer {
     this.popFromScale = this.popScale
     this.popStartMs = this.clock()
     this.popTargetVisible = visible
+  }
+
+  /** 25d：回放分析的「隐藏游玩光标」（官方 `Playfield.Cursor.FadeTo(enabled ? 0 : 1)`，`DrawableOsuRuleset.cs:56`）：整个光标容器（光标、拖尾、涟漪）的不透明度归零 / 复原。
+   *  写在容器自己（`root`）上，与 `fade`（叠层盖住时的淡出）互不相干，所以光标收起再显示的动画不受影响。 */
+  setHidden(hidden: boolean): void {
+    this.root.alpha = hidden ? 0 : 1
   }
 
   /** ruleset 的输入通知（`ModeRenderer.onRulesetInput`）：只记下来，`update` 里按时间顺序消化（要读按下那一刻的光标位置）。 */
@@ -381,11 +501,12 @@ export class OsuCursorLayer {
 
     this.consumePending(r, trackTimeMs, settings.ripple)
     this.expandScale = this.currentExpandScale(trackTimeMs)
+    this.updateLegacyRotation(trackTimeMs)
     this.updatePop(nowMs)
     this.hasPos = r.cursorPositionInto(trackTimeMs, this.pos)
 
     this.updateCursorSprite(k)
-    this.updateTrail(nowMs, k, settings.trail)
+    this.updateTrail(nowMs, k, settings.trail, settings.cursorSize)
     this.updateRipples(trackTimeMs, k)
     this.updateBorder(nowMs, k, settings.borderStyle, r.circleSize)
   }
@@ -396,6 +517,11 @@ export class OsuCursorLayer {
 
   private currentExpandScale(trackTimeMs: number): number {
     if (this.expandPhase === 0) return 1
+    // 旧版光标的放大 / 收回更快更小（1.3 倍、100 ms，`LegacyCursor.cs:60-69`）。
+    if (this.legacyImage !== null) {
+      if (this.expandPhase === 1) return legacyCursorExpandScaleAt(trackTimeMs - this.phaseStartMs)
+      return legacyCursorContractScaleAt(trackTimeMs - this.phaseStartMs, this.contractFromScale)
+    }
     if (this.expandPhase === 1) return cursorExpandScaleAt(trackTimeMs - this.phaseStartMs)
     return cursorContractScaleAt(trackTimeMs - this.phaseStartMs, this.contractFromScale)
   }
@@ -416,8 +542,11 @@ export class OsuCursorLayer {
       if (kind === PENDING_PRESS) {
         // `OsuCursorContainer.cs:102-105`：每次按下 downCount 加一并重新放大（`Expand()` 先 `ScaleTo(1)`）。
         this.downCount += 1
-        this.expandPhase = 1
-        this.phaseStartMs = timeMs
+        // `CursorExpand` 关（`OsuCursor.cs:121-123`）：`Expand()` 在入口返回，不放大；计数与松开时的收回照旧。
+        if (this.legacy.expand) {
+          this.expandPhase = 1
+          this.phaseStartMs = timeMs
+        }
         if (rippleEnabled && trackTimeMs - timeMs < RIPPLE_LIFETIME_MS && r.cursorPositionInto(timeMs, this.eventPos)) {
           this.spawnRipple(timeMs, this.eventPos.x, this.eventPos.y)
         }
@@ -445,7 +574,7 @@ export class OsuCursorLayer {
     // 按下状态：seek 落点那一刻键是不是按着。按着就直接是放大完成的样子（起点取得足够早）。
     const down = r.isCursorDownAt(trackTimeMs)
     this.downCount = down ? 1 : 0
-    this.expandPhase = down ? 1 : 0
+    this.expandPhase = down && this.legacy.expand ? 1 : 0
     this.phaseStartMs = Number.NEGATIVE_INFINITY
   }
 
@@ -472,7 +601,22 @@ export class OsuCursorLayer {
     if (!this.hasPos) return
     this.cursorRoot.position.set(this.originX + this.pos.x * k, this.originY + this.pos.y * k)
     this.cursorRoot.scale.set(k * this.cursorScale * this.popScale)
-    this.expandTarget.scale.set(this.expandScale)
+    if (this.legacyTarget !== null) {
+      this.legacyTarget.scale.set(this.expandScale)
+      this.legacyTarget.rotation = this.legacyRotation
+    } else {
+      this.expandTarget.scale.set(this.expandScale)
+    }
+  }
+
+  /** 旧版光标图的转角：`CursorRotate` 开时从第一帧起每 10 秒顺时针一圈（`LegacyCursor.cs:54-58`），关则 0。游玩时间的函数（光标在帧稳定容器里，同按下放大）。 */
+  private updateLegacyRotation(trackTimeMs: number): void {
+    if (this.legacy.cursor === null || !this.legacy.cursor.spin) {
+      this.legacyRotation = 0
+      return
+    }
+    this.spinStartMs ??= trackTimeMs
+    this.legacyRotation = legacyCursorRotationAt(trackTimeMs - this.spinStartMs)
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -483,14 +627,14 @@ export class OsuCursorLayer {
     const existing = this.trailSprites[index]
     if (existing) return existing
     const sprite = this.nodes.sprite(this.trailTexture)
-    sprite.anchor.set(0.5)
-    sprite.blendMode = 'add' // `ArgonCursorTrail.cs:24`
+    sprite.anchor.set(this.trailAnchor)
+    sprite.blendMode = this.trailBlend
     this.trailLayer.addChild(sprite)
     this.trailSprites.push(sprite)
     return sprite
   }
 
-  private updateTrail(nowMs: number, k: number, enabled: boolean): void {
+  private updateTrail(nowMs: number, k: number, enabled: boolean, cursorSizeSetting: number): void {
     // 开关：200 ms 线性淡入淡出（`OsuCursorContainer.cs:60`）。
     if (enabled !== this.trailTarget) {
       this.trailFadeFrom = this.trailAlpha
@@ -501,12 +645,24 @@ export class OsuCursorLayer {
     this.trailAlpha = this.trailFadeFrom + ((enabled ? 1 : 0) - this.trailFadeFrom) * fadeT
     this.trailLayer.alpha = this.trailAlpha
 
-    if (this.hasPos && (this.pos.x !== this.trailLastAddedX || this.pos.y !== this.trailLastAddedY)) {
+    const legacyTrail = this.legacyTrail
+    // 片的转角：`CursorTrailRotate` 开时取光标图当前的转角（`OsuCursorContainer.cs:94`、`CursorTrail.cs:268`），内置拖尾不转（`AllowPartRotation` 缺省 false）。
+    this.trailRotation = legacyTrail !== null && legacyTrail.rotate ? this.legacyRotation : 0
+    if (legacyTrail !== null && legacyTrail.disjoint) {
+      // 分离拖尾：每 1000 / 60 ms 在当前位置落一片，不看光标动没动（`LegacyCursorTrail.cs:74-86`）。
+      if (this.hasPos && nowMs - this.lastDisjointMs >= LEGACY_DISJOINT_TRAIL_INTERVAL_MS) {
+        this.lastDisjointMs = nowMs
+        this.trailModel.setCursorScaleX(this.cursorScale)
+        this.trailModel.addPosition(this.pos.x / this.trailDrawScale, this.pos.y / this.trailDrawScale, nowMs, this.expandScale, this.expandScale)
+      }
+    } else if (this.hasPos && (this.pos.x !== this.trailLastAddedX || this.pos.y !== this.trailLastAddedY)) {
       this.trailLastAddedX = this.pos.x
       this.trailLastAddedY = this.pos.y
       this.trailModel.setCursorScaleX(this.cursorScale)
+      // 旧版（沿路径插片的那种）间距乘数 = 1 / max(光标尺寸设置, 1)（`LegacyCursorTrail.cs:71`，读的是设置本身，不含自动尺寸与 mod）。
+      if (legacyTrail !== null) this.trailModel.setIntervalMultiplier(1 / Math.max(cursorSizeSetting, 1))
       // 新片的缩放取当前的按下放大（`OsuCursorContainer.cs:93` 的 `CurrentExpandedScale`），间距取光标尺寸（`:74` 的 `CursorScale`），两个不是同一个值。
-      this.trailModel.addPosition(this.pos.x / TRAIL_DRAW_SCALE, this.pos.y / TRAIL_DRAW_SCALE, nowMs, this.expandScale, this.expandScale)
+      this.trailModel.addPosition(this.pos.x / this.trailDrawScale, this.pos.y / this.trailDrawScale, nowMs, this.expandScale, this.expandScale)
     }
 
     this.visitK = k
@@ -637,11 +793,11 @@ export class OsuCursorLayer {
   /** 17c 测试钩子的读数：每个值都从节点上读，不是公式副本。 */
   readings(): OsuCursorReading {
     const rootScale = this.cursorRoot.scale.x
-    const expand = this.expandTarget.scale.x
-    const parts: Array<{ x: number; y: number; widthPx: number; heightPx: number; alpha: number; ageMs: number }> = []
+    const expand = (this.legacyTarget ?? this.expandTarget).scale.x
+    const parts: Array<{ x: number; y: number; widthPx: number; heightPx: number; alpha: number; ageMs: number; rotationRad: number; anchor: number }> = []
     for (let i = 0; i < this.trailShown; i++) {
       const s = this.trailSprites[i]!
-      parts.push({ x: s.position.x, y: s.position.y, widthPx: s.width, heightPx: s.height, alpha: s.alpha, ageMs: this.trailAges[i]! })
+      parts.push({ x: s.position.x, y: s.position.y, widthPx: s.width, heightPx: s.height, alpha: s.alpha, ageMs: this.trailAges[i]!, rotationRad: s.rotation, anchor: s.anchor.x })
     }
     const ripples: Array<{ x: number; y: number; widthPx: number; alpha: number; elapsedMs: number }> = []
     const last = this.lastTrackMs ?? 0
@@ -661,9 +817,19 @@ export class OsuCursorLayer {
         dotWidthPx: this.dot.width * rootScale,
         glowWidthPx: this.glow.width * rootScale,
         alpha: this.fade.alpha,
+        rootAlpha: this.root.alpha,
         cursorScale: this.cursorScale,
         expandScale: expand,
         popScale: this.popScale,
+        legacy:
+          this.legacyImage === null || this.legacyTarget === null
+            ? null
+            : {
+                widthPx: this.legacyImage.width * expand * rootScale,
+                middleWidthPx: this.legacyMiddle === null ? 0 : this.legacyMiddle.width * rootScale,
+                rotationRad: this.legacyTarget.rotation,
+                anchor: this.legacyImage.anchor.x,
+              },
       },
       trail: { alpha: this.trailLayer.alpha, parts },
       ripples,
@@ -700,6 +866,9 @@ export class OsuCursorLayer {
     this.innerRing.destroy()
     this.glow.destroy()
     this.dot.destroy()
+    this.legacyImage?.destroy()
+    this.legacyMiddle?.destroy()
+    this.legacyTarget?.destroy({ children: false })
     this.expandTarget.destroy({ children: false })
     this.cursorRoot.destroy({ children: false })
     this.rippleLayer.destroy({ children: false })
