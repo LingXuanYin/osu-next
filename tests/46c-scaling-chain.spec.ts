@@ -27,6 +27,7 @@ import {
   loaderOsz,
   loaderRoot,
   openLibraryWith,
+  setLoaderElapsed,
   startFromSelect,
 } from './helpers/loader16b'
 
@@ -378,7 +379,7 @@ test('失败层（单位 s1）：标题、间距、按钮与 70·s1；保存成�
 // 4. 过渡屏：从选歌页进来（工具栏显示，单位 u）；重开回来（工具栏隐藏，单位 s1）
 // ---------------------------------------------------------------------------------------------
 
-test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边距 25·u、间距 20·u，缩略图 300×60·u，标题 36·u（1280×720 读数是 × 0.88867 而不是 × 0.9375）；重开回来左列宽 320·s1、顶部不让工具栏', async ({ page }) => {
+test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边距 25·u、间距 20·u，缩略图 300×60·u，标题 36·u（1280×720 读数是 × 0.88867 而不是 × 0.9375），右栏（16e 设置组）宽 320·u、组宽 270·u；重开回来左列宽 320·s1、顶部不让工具栏', async ({ page }) => {
   await installLoaderClock(page)
   await installFocusStub(page)
   const errors = collectPageErrors(page)
@@ -392,6 +393,9 @@ test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边�
   const cards = page.getByTestId('loader-cards')
   const card = page.getByTestId('loader-card-epilepsy')
   await expect(card).toBeVisible()
+  // 右栏（16e）在 750 ms 起 500 ms 滑入：推到 1300 ms 它已到位，仍早于首次就绪检查（一张卡 2300 ms）。
+  await setLoaderElapsed(page, 1300)
+  const side = page.getByTestId('loader-side')
   let ref: Record<string, number> | null = null
   for (const vp of VIEWPORTS_REFERENCE_FIRST) {
     const at = `过渡屏（首次进入）${label(vp)}`
@@ -408,6 +412,12 @@ test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边�
     expectPx((await stylePx(page.getByTestId('loader-title'), ['font-size']))['font-size']!, 36, u, `${at}：标题字号`)
     expectPx((await stylePx(page.getByTestId('loader-difficulty'), ['font-size']))['font-size']!, 26, u, `${at}：难度名字号`)
     expectPx((await stylePx(card, ['padding-top']))['padding-top']!, 10, u, `${at}：提示卡内边距（PlayerLoaderDisclaimer 10）`)
+    // 右栏与左列同一层（官方 `sideContent` 与 `disclaimers` 是兄弟，`PlayerLoader.cs:227-248`）：宽 320·u、贴右、顶在工具栏下；组宽 270·u。
+    const sideRect = await rectOf(side)
+    expectPx(sideRect.width, 320, u, `${at}：右栏宽`)
+    expect(sideRect.x + sideRect.width, `${at}：右栏贴右`).toBeCloseTo(vp.width, 1)
+    expectPx(sideRect.y, 40, s1, `${at}：右栏顶在工具栏下`)
+    expectPx((await rectOf(page.getByTestId('loader-settings-group-visual'))).width, 270, u, `${at}：右栏组宽`)
 
     const thumbRect = await rectOf(page.getByTestId('loader-thumbnail'))
     const titleRect = await rectOf(page.getByTestId('loader-title'))
@@ -432,7 +442,7 @@ test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边�
       `${at}：过渡屏`,
     )
     if (ref === null) ref = inUnits
-    expectNoOverlap({ card: cardRect, logo: logoRect, title: titleRect, artist: artistRect, thumb: thumbRect, toolbar: toolbarRect }, at)
+    expectNoOverlap({ card: cardRect, logo: logoRect, title: titleRect, artist: artistRect, thumb: thumbRect, toolbar: toolbarRect, side: sideRect }, at)
     await expectNoHorizontalScroll(page, at)
   }
 
