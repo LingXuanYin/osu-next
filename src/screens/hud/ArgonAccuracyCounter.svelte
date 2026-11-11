@@ -6,14 +6,16 @@
   import { formatAccuracy } from '../../scoring/formatUtils.ts'
   import { startRolling } from './counterRolling.ts'
   import { ACCURACY_FRACTION_TEMPLATE, ACCURACY_PERCENT_TEMPLATE, ACCURACY_WHOLE_TEMPLATE, splitAccuracy } from './hudGlyphs.ts'
-  import { PLACEMENTS, placementStyle } from './hudLayout.ts'
+  import { PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
   import ArgonCounterText from './ArgonCounterText.svelte'
 
   interface Props {
     /** 0–1。 */
     value: number
+    /** 皮肤布局 JSON 给的位置（39i）；省略用官方 Argon 默认位置。 */
+    placement?: Placement | null
   }
-  let { value }: Props = $props()
+  let { value, placement = null }: Props = $props()
 
   let shown = $state(untrack(() => value))
   $effect(() => {
@@ -29,7 +31,7 @@
   const parts = $derived(splitAccuracy(formatAccuracy(shown)))
 </script>
 
-<div class="accuracy" data-testid="hud-accuracy-box" style={placementStyle(PLACEMENTS.accuracy)}>
+<div class="accuracy" data-testid="hud-accuracy-box" style={placementStyle(placement ?? PLACEMENTS.accuracy)}>
   <span class="label">准确率</span>
   <!-- 节点之间不留空白：`hud-accuracy` 的 `textContent` 就是 `100.00%`（既有 spec 读它）。 -->
   <span class="flow" data-testid="hud-accuracy"><span class="sr">{finalText}</span><ArgonCounterText text={parts.whole} template={ACCURACY_WHOLE_TEMPLATE} srText={null} /><span class="fraction"><ArgonCounterText text={parts.fraction} template={ACCURACY_FRACTION_TEMPLATE} srText={null} /></span><span class="percent"><ArgonCounterText text="%" template={ACCURACY_PERCENT_TEMPLATE} srText={null} /></span></span>

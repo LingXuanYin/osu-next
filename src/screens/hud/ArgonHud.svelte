@@ -8,11 +8,17 @@
   //
   // 判定误差条的线由这里喂：成绩快照的 `hitEvents` 是追加的序列（回退时缩短），逐个把新增的命中事件交给 `HitErrorMeterModel`；
   // 序列变短 = 回退（seek / 重算），清线、保留平均（官方 `Clear`，`BarHitErrorMeter.cs:489-494`）。
-  // 血条的「失误」（命中判定但血量减少，`ArgonHealthDisplay.cs:141-145`）同样在这里从新增的事件里数出来。
-  import { untrack } from 'svelte'
+  // 血条的「失误」（命中判定但血量减少，`ArgonHealthDisplay.cs:141-145`）同样在这里从新增的事件里数出来；旧版血条的闪光读同一串事件里的成功命中数。
+  //
+  // 39i：旧版皮肤换件。`planHudSkin` 按皮肤链此刻能提供什么，逐件（血条、分数、准确率、连击、按键计数器）定用旧版位图件还是 Argon 内置件，
+  // 皮肤的布局 JSON 给了位置就用它的；旧版件的素材在这里一次装好（`legacyHudKit.ts`），装好之前旧版那几件不画（不先闪一下 Argon），装不全的那一件回落内置件。
+  // Argon 的两块底板与血条线是血条 / 分数 / 准确率这一组的衬底，组里有旧版件时不画（官方是整容器换，`LegacySkin.cs:426-470`）。
+  import { onMount, untrack } from 'svelte'
+  import { resolveManiaSkinConfig } from '../../modes/mania/maniaSkinConfig.ts'
   import type { ModeRulesetScoreState } from '../../modes/types.ts'
   import type { KeyCounterStore } from '../../settings/keyCounterStore.ts'
   import KeyCounter from '../../settings/KeyCounter.svelte'
+  import { currentSkin } from '../../skin/currentSkin.ts'
   import { defaultHealthIncreaseFor, isHit } from '../../scoring/hitResult.ts'
   import ArgonAccuracyCounter from './ArgonAccuracyCounter.svelte'
   import ArgonComboCounter from './ArgonComboCounter.svelte'
@@ -22,6 +28,12 @@
   import HitErrorMeter from './HitErrorMeter.svelte'
   import { HitErrorMeterModel, isMeterJudgement, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { WEDGES, type HudMode, type ScrollDirection } from './hudLayout.ts'
+  import { planHudSkin } from './hudSkinPlan.ts'
+  import LegacyAccuracyCounter from './legacy/LegacyAccuracyCounter.svelte'
+  import LegacyComboCounter from './legacy/LegacyComboCounter.svelte'
+  import LegacyHealthDisplay from './legacy/LegacyHealthDisplay.svelte'
+  import LegacyScoreCounter from './legacy/LegacyScoreCounter.svelte'
+  import { loadLegacyHudKit, type LegacyHudKit } from './legacyHudKit.ts'
 
   interface ProgressProps {
     interactive: boolean
@@ -46,10 +58,60 @@
   }
   let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, songProgress }: Props = $props()
 
+  // 皮肤在一局里不会变（游玩中套用被挂起，`setSkinApplyDeferred`），挂载时定一次。
+  const plan = untrack(() => planHudSkin(currentSkin, mode))
+  const needsKit = plan.health.family === 'legacy' || plan.score.family === 'legacy' || plan.accuracy.family === 'legacy' || plan.combo.family === 'legacy' || plan.keyCounter.family === 'legacy'
+  let kit = $state<LegacyHudKit | null>(null)
+  const noKit: LegacyHudKit = { score: null, combo: null, health: null, keys: null }
+
+  onMount(() => {
+    if (!needsKit) {
+      kit = noKit
+      return
+    }
+    let alive = true
+    void loadLegacyHudKit(currentSkin, {
+      score: plan.score.family === 'legacy' || plan.accuracy.family === 'legacy',
+      combo: plan.combo.family === 'legacy',
+      health: plan.health.family === 'legacy' ? plan.healthLayer : null,
+      keys: plan.keyCounter.family === 'legacy',
+    })
+      .then((loaded) => {
+        if (alive) kit = loaded
+      })
+      .catch(() => {
+        if (alive) kit = noKit
+      })
+    return () => {
+      alive = false
+    }
+  })
+
+  // 装好之后每件的最终族：计划说旧版、素材也装全了才用旧版；装之前计划里的旧版件先不画。
+  const loaded = $derived(kit !== null)
+  const legacyHealth = $derived(plan.health.family === 'legacy' ? (kit?.health ?? null) : null)
+  const legacyScore = $derived(plan.score.family === 'legacy' ? (kit?.score ?? null) : null)
+  const legacyAccuracy = $derived(plan.accuracy.family === 'legacy' ? (kit?.score ?? null) : null)
+  const legacyCombo = $derived(plan.combo.family === 'legacy' ? (kit?.combo ?? null) : null)
+  const legacyKeys = $derived(plan.keyCounter.family === 'legacy' ? (kit?.keys ?? null) : null)
+  const arrived = (planned: boolean, legacy: unknown): 'legacy' | 'builtin' | 'waiting' => (!planned ? 'builtin' : legacy !== null ? 'legacy' : loaded ? 'builtin' : 'waiting')
+  const healthFamily = $derived(arrived(plan.health.family === 'legacy', legacyHealth))
+  const scoreFamily = $derived(arrived(plan.score.family === 'legacy', legacyScore))
+  const accuracyFamily = $derived(arrived(plan.accuracy.family === 'legacy', legacyAccuracy))
+  const comboFamily = $derived(arrived(plan.combo.family === 'legacy', legacyCombo))
+  const keysFamily = $derived(arrived(plan.keyCounter.family === 'legacy', legacyKeys))
+  /** 衬底只在三件都是内置外观时画（还在装的旧版件算旧版，免得先画后撤）。 */
+  const showDecor = $derived(healthFamily === 'builtin' && scoreFamily === 'builtin' && accuracyFamily === 'builtin')
+
+  // mania 的旧版连击：位置取皮肤 `[Mania]` 段的 `ComboPosition`、弹出副本着 `ColourBreak`（`ManiaLegacySkinTransformer.cs:105-110`、`LegacyManiaComboCounter.cs:73`）。列数 = 按键计数器的动作数。
+  const maniaSkin = untrack(() => (mode === 'mania' ? resolveManiaSkinConfig(keyCounterActionIds.length) : null))
+  const breakColour = maniaSkin?.customColours.ColourBreak
+
   const meter = new HitErrorMeterModel(untrack(() => meterWindows))
   let lines = $state<MeterLine[]>([])
   let average = $state(0)
   let missCount = $state(0)
+  let hitCount = $state(0)
   let seen = 0
 
   $effect(() => {
@@ -65,6 +127,7 @@
       for (; seen < events.length; seen++) {
         const e = events[seen]!
         if (!isHit(e.result) && defaultHealthIncreaseFor(e.result) < 0) missCount++
+        if (isHit(e.result)) hitCount++
         if (isMeterJudgement(e)) {
           meter.push(e.timeOffsetMs, e.result, now)
           changed = true
@@ -82,25 +145,59 @@
 </script>
 
 <div class="hud-root" data-testid="hud-root" data-mode={mode}>
-  {#each WEDGES as wedge, i (i)}
-    <div
-      class="wedge"
-      data-testid="hud-wedge"
-      style:left={`calc(var(--hud-u) * ${wedge.x})`}
-      style:top={`calc(var(--hud-u) * ${wedge.y})`}
-      style:width={`calc(var(--hud-u) * ${wedge.width})`}
-      style:height={`calc(var(--hud-u) * ${wedge.height})`}
-      style:transform={`matrix(1, 0, ${-wedge.shear}, 1, 0, 0)`}
-    ></div>
-  {/each}
-  <ArgonHealthDisplay health={score.health} {missCount} />
-  <ArgonScoreCounter value={score.totalScore} />
-  <ArgonAccuracyCounter value={score.accuracy} />
-  <ArgonComboCounter value={score.combo} {mode} {scrollDirection} />
+  {#if showDecor}
+    {#each WEDGES as wedge, i (i)}
+      <div
+        class="wedge"
+        data-testid="hud-wedge"
+        style:left={`calc(var(--hud-u) * ${wedge.x})`}
+        style:top={`calc(var(--hud-u) * ${wedge.y})`}
+        style:width={`calc(var(--hud-u) * ${wedge.width})`}
+        style:height={`calc(var(--hud-u) * ${wedge.height})`}
+        style:transform={`matrix(1, 0, ${-wedge.shear}, 1, 0, 0)`}
+      ></div>
+    {/each}
+  {/if}
+  {#if healthFamily === 'builtin'}
+    <ArgonHealthDisplay health={score.health} {missCount} placement={plan.health.placement} showLine={showDecor} />
+  {/if}
+  {#if scoreFamily === 'builtin'}
+    <ArgonScoreCounter value={score.totalScore} placement={plan.score.placement} />
+  {:else if legacyScore}
+    <LegacyScoreCounter value={score.totalScore} kit={legacyScore} placement={plan.score.placement} />
+  {/if}
+  {#if accuracyFamily === 'builtin'}
+    <ArgonAccuracyCounter value={score.accuracy} placement={plan.accuracy.placement} />
+  {:else if legacyAccuracy}
+    <LegacyAccuracyCounter value={score.accuracy} kit={legacyAccuracy} placement={plan.accuracy.placement} />
+  {/if}
+  {#if plan.combo.visible}
+    {#if comboFamily === 'builtin'}
+      <ArgonComboCounter value={score.combo} {mode} {scrollDirection} placement={plan.combo.placement} />
+    {:else if legacyCombo}
+      <LegacyComboCounter
+        value={score.combo}
+        kit={legacyCombo}
+        kind={mode === 'mania' ? 'mania' : 'default'}
+        {scrollDirection}
+        placement={plan.combo.placement}
+        maniaComboPosition={maniaSkin?.comboPosition}
+        breakColour={breakColour === undefined ? undefined : { r: breakColour.r, g: breakColour.g, b: breakColour.b }}
+      />
+    {/if}
+  {/if}
   <HitErrorMeter side="left" windows={meterWindows} {lines} {average} />
   <HitErrorMeter side="right" windows={meterWindows} {lines} {average} />
-  <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} />
+  {#if keysFamily === 'builtin'}
+    <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} placement={plan.keyCounter.placement} />
+  {:else if legacyKeys}
+    <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} placement={plan.keyCounter.placement} legacy={legacyKeys} />
+  {/if}
   <ArgonSongProgress {...songProgress} judged={score.judgedCount} total={score.totalCount} />
+  <!-- 官方旧版血条在最前（"to match stable, health bars are in front of everything else"，`LegacySkin.cs:466-468`）：放在最后。 -->
+  {#if legacyHealth}
+    <LegacyHealthDisplay health={score.health} kit={legacyHealth} {hitCount} placement={plan.health.placement} />
+  {/if}
 </div>
 
 <style>

@@ -6,13 +6,13 @@ export const COUNTER_ROLLING_MS = 250
  * 开始一次滚动：每个动画帧把当前值交给 `onValue`，滚完停。返回取消函数。
  * 滚动中途又有新目标时调用方先取消、再从此刻显示的值起滚（官方 `TransformTo(DisplayedCount, …)` 同样从当前值起）。
  */
-export function startRolling(from: number, to: number, onValue: (value: number) => void): () => void {
+export function startRolling(from: number, to: number, onValue: (value: number) => void, durationMs = COUNTER_ROLLING_MS): () => void {
   if (from === to) return () => {}
   const t0 = performance.now()
   let frame = 0
   const step = (now: number): void => {
-    onValue(rollOutQuad(from, to, now - t0))
-    if (now - t0 < COUNTER_ROLLING_MS) frame = requestAnimationFrame(step)
+    onValue(rollOutQuad(from, to, now - t0, durationMs))
+    if (now - t0 < durationMs) frame = requestAnimationFrame(step)
   }
   frame = requestAnimationFrame(step)
   return () => cancelAnimationFrame(frame)

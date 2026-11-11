@@ -4,14 +4,16 @@
   import { untrack } from 'svelte'
   import { startRolling } from './counterRolling.ts'
   import { scoreTemplate } from './hudGlyphs.ts'
-  import { PLACEMENTS, placementStyle } from './hudLayout.ts'
+  import { PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
   import ArgonCounterText from './ArgonCounterText.svelte'
 
   interface Props {
     /** 总分（取整后显示）。 */
     value: number
+    /** 皮肤布局 JSON 给的位置（39i）；省略用官方 Argon 默认位置。 */
+    placement?: Placement | null
   }
-  let { value }: Props = $props()
+  let { value, placement = null }: Props = $props()
 
   let shown = $state(untrack(() => value))
   $effect(() => {
@@ -27,7 +29,7 @@
   const displayed = $derived(Math.round(shown))
 </script>
 
-<div class="score" data-testid="hud-score-box" style={placementStyle(PLACEMENTS.score)}>
+<div class="score" data-testid="hud-score-box" style={placementStyle(placement ?? PLACEMENTS.score)}>
   <ArgonCounterText testid="hud-score" text={String(displayed)} srText={String(target)} template={scoreTemplate(displayed)} />
 </div>
 
