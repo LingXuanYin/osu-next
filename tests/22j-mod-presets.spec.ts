@@ -341,4 +341,25 @@ test.describe('22j mod 预设（端到端）', () => {
     await closeSongSelectMods(page)
     expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
   })
+
+  // 门禁修复（S9c / 本机）：删除用例在「取消」之后马上第二次右键，菜单有概率一直 hidden。官方每次右键都是重新 `menu.Open()`（framework `ContextMenuContainer.cs:68-91`，按下时开），
+  // 上一个菜单还在淡出也不影响；本仓 `ContextMenu.svelte` 在淡出的 370 ms 里被再次打开时，生命周期 effect 把自己写的 `closing` 当依赖、被自己的写入再触发一次，
+  // 第二次的 `placement = null` 抹掉了落点 effect 刚算好的位置，菜单卡在 `visibility: hidden`。这条用例用真实输入把「收起 → 马上再右键」连做几遍，不靠谁快谁慢碰运气。
+  test('右键菜单收起（Esc）的淡出还在播时马上再右键：菜单照样打开，不卡在 hidden', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await importFixture(page, 'preset-menu-reopen-22j')
+    await openSongSelectMods(page)
+
+    await pick(page, 'hd')
+    await savePreset(page, 'alpha')
+    for (let round = 1; round <= 4; round++) {
+      await card(page, 'alpha').click({ button: 'right' })
+      await expect(page.getByTestId('context-menu'), `第 ${round} 次右键：菜单应可见（上一次 Esc 收起后的淡出里再开）`).toBeVisible()
+      await expect(page.locator('[data-testid^="context-menu-item-"]')).toHaveCount(2)
+      await page.keyboard.press('Escape')
+    }
+    await expect(page.getByTestId('context-menu')).toHaveCount(0)
+    expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+  })
 })
