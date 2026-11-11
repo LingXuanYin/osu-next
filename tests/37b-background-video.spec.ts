@@ -57,6 +57,8 @@ interface OszSpec {
   files?: Record<string, Uint8Array>
   epilepsy?: boolean
   audioMs?: number
+  /** 第一个圈的时刻（毫秒），缺省 300；第二个圈固定在 600000，保证读数期间本局不会完成。 */
+  firstObjectMs?: number
 }
 
 function osz(spec: OszSpec): { name: string; mimeType: string; buffer: Buffer } {
@@ -92,7 +94,7 @@ SliderTickRate:1
 ${(spec.events ?? []).join('\n')}
 
 [HitObjects]
-256,192,300,5,0,0:0:0:0:
+256,192,${spec.firstObjectMs ?? 300},5,0,0:0:0:0:
 256,192,600000,5,0,0:0:0:0:
 `
   const wav = synthSoundDataUri({ durationMs: spec.audioMs ?? 20000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
@@ -202,6 +204,19 @@ async function maxHorizontalStep(page: Page): Promise<number> {
     }
   }
   return max
+}
+
+/** 失败现场：播放状态、背景与故事板层的状态、各视频实体的状态（写进断言信息）。 */
+async function sceneDiagnostics(page: Page): Promise<string> {
+  const playState = await page.getByTestId('gameplay').getAttribute('data-play-state').catch(() => null)
+  const b = await backdropState(page)
+  const sb = await storyboardState(page)
+  return JSON.stringify({
+    playState,
+    backdrop: b && { mode: b.mode, dim: b.dim, tint: b.tint, blurSigma: b.blurSigma, imageSize: b.imageSize, redrawCount: b.redrawCount },
+    underlay: sb?.underlay && { shown: sb.underlay.shown, visible: sb.underlay.visible, dim: sb.underlay.dim, tint: sb.underlay.tint },
+    videos: sb?.underlay?.videos ?? [],
+  })
 }
 
 async function centerRgb(page: Page): Promise<[number, number, number]> {
@@ -430,8 +445,15 @@ for (const f of FORMATS) {
     if (f.mustPlay) expect(result, `${f.file} 应能播`).toBe('plays')
     if (result === 'fallback') {
       await waitTrackTime(page, 1000)
-      const rgb = await centerRgb(page)
-      for (const c of rgb) near(c, DIM_070, 8, '播不了：退回压暗 0.7 的静态背景')
+      await waitBackdropSettled(page, { dim: 0.7, blurSigma: 0 })
+      // 等画面到位再读（容差不动）：读不到静态背景时把现场写进信息，并附整屏截图。
+      await expect
+        .poll(async () => (await centerRgb(page)).every((c) => Math.abs(c - DIM_070) <= 8), { timeout: 5000 })
+        .toBe(true)
+        .catch(async (e: unknown) => {
+          await test.info().attach(`fallback-${f.file}`, { body: await page.screenshot(), contentType: 'image/png' })
+          throw new Error(`播不了：退回压暗 0.7 的静态背景——读到 ${(await centerRgb(page)).map((c) => c.toFixed(1)).join(',')}，期望 ${DIM_070.toFixed(1)} ± 8；现场 ${await sceneDiagnostics(page)}\n${String(e)}`)
+        })
     }
     expect(errors).toEqual([])
   })
@@ -677,6 +699,27 @@ test('间奏减弱关掉：间奏里压暗不变', async ({ page }) => {
   const rgb = await centerRgb(page)
   for (const c of rgb) near(c, DIM_070, 8, '间奏里亮度不变')
   await shot(page, 'break-lighten-off')
+  expect(errors).toEqual([])
+})
+
+// 官方 `BreakTracker.cs:66`：`time < GameplayStartTime` 也算间奏，`GameplayStartTime` = 首个物件 − max(2000, preempt)（`DrawableRuleset.cs:64`、`DrawableOsuRuleset.cs:87`）。
+// 首个圈在 7000 ms、AR 9（preempt 600）→ GameplayStartTime = 5000：之前有效压暗 0.7 − 0.3 = 0.4（`UserDimContainer.cs:56-58`），之后回到 0.7。
+// 36c 用例 11 曾经就是这个情形的无意读数（首个圈在 600 s，整局都在开场之前）。
+// 拔线：`isBreakTimeFor` 里 `time < gameplayStartMs` 的判据去掉 → 开场之前读到 0.7，红；`gameplayStartMs` 恒为 0 → 同样红。
+test('间奏减弱：开场之前（早于首个物件 − 2000 ms）也算间奏，过了之后回到用户压暗', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await begin(page, osz({ title: '37b 开场之前', setId: 370019, firstObjectMs: 7000, events: sbSprite, files: sbFile }))
+  await waitTrackTime(page, 1500)
+  await waitBackdropSettled(page, { dim: 0.4, blurSigma: 0 })
+  expect((await storyboardState(page))!.underlay!.dim, '故事板层同样减弱').toBeCloseTo(0.4, 6)
+  const intro = await centerRgb(page)
+  for (const c of intro) near(c, BG_GRAY * 0.6, 8, '开场之前：故事板精灵亮度 = 原亮度 × (1 − 0.4)')
+  await shot(page, 'intro-lighten')
+  await waitTrackTime(page, 6200)
+  await waitBackdropSettled(page, { dim: 0.7, blurSigma: 0 })
+  expect((await storyboardState(page))!.underlay!.dim).toBeCloseTo(0.7, 6)
+  const after = await centerRgb(page)
+  for (const c of after) near(c, DIM_070, 8, '过了 GameplayStartTime：回到用户压暗 0.7')
   expect(errors).toEqual([])
 })
 
