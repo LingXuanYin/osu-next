@@ -688,14 +688,16 @@ test('音量滑块：音效音量拖到 0 后，audioManager 的 effect 增益�
 })
 
 // -------------------------------------------------------------------------------------------
-// 修复轮 6（leader 定点修复）：`.hud-score` 的官方几何——修复轮 5 只断言"不与通知托盘相交"，
+// 修复轮 6（leader 定点修复）：分数的官方几何——修复轮 5 只断言"不与通知托盘相交"，
 // 分数放在屏幕任何一个不压托盘的地方都会绿（例如 `left: 3%` 直接压住血条也照样绿），几何本身
-// 没有被任何断言钉住。官方 `osu.Game/Skinning/ArgonSkin.cs`（`pinned-b11b274d`，见
-// `Gameplay.svelte` `.hud-score` 头注释的完整推导）：score.Position.X = components_x_offset(50)
-// + 200 = 250，参考画布 1024 宽 ⇒ 250/1024 ≈ 24.4%，`score.Origin = Anchor.TopRight` ⇒ 右边缘
-// 钉死、向左生长，与 accuracy 的真右对齐同一形状。
+// 没有被任何断言钉住。官方 `osu.Game/Skinning/ArgonSkin.cs`（`pinned-b11b274d`）：score.Position.X = components_x_offset(50)
+// + 200 = 250，`score.Origin = Anchor.TopRight` ⇒ 右边缘钉死、向左生长，与 accuracy 的真右对齐同一形状。
+//
+// 07b 改写（旧断言「右边缘 ≈ 屏宽的 24.4%」把参考画布当成了 4:3 的盒子）：官方 HUD 在 `DrawSizePreservingFillContainer` 里，
+// 一个官方单位 `u = min(宽 / 1024, 高 / 768)` 个屏幕像素，容器填满屏幕——右边缘 = 250 × u 像素（1280 × 720 时 234.375 px ≈ 18.3%）。
+// 分数现在是自绘字形格（`ArgonCounterText`），「数字变长」改为往同一个行里再追加几格。
 // -------------------------------------------------------------------------------------------
-test('分数几何：右边缘钉死在官方比例（约 24.4%），且数字变长时右边缘不动', async ({ page }) => {
+test('分数几何：右边缘钉死在官方位置（250 × u 像素），且数字变长时右边缘不动', async ({ page }) => {
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   const circles: CircleFixture[] = [{ x: 200, y: 150, timeMs: 4000 }]
@@ -704,32 +706,34 @@ test('分数几何：右边缘钉死在官方比例（约 24.4%），且数字�
 
   const viewport = page.viewportSize()
   expect(viewport).not.toBeNull()
+  const u = Math.min(viewport!.width / 1024, viewport!.height / 768)
 
   const scoreBox = await page.getByTestId('hud-score').boundingBox()
   expect(scoreBox, '分数读数必须有真实渲染尺寸').not.toBeNull()
-  const rightPct = ((scoreBox!.x + scoreBox!.width) / viewport!.width) * 100
+  const shortRight = scoreBox!.x + scoreBox!.width
   expect(
-    rightPct,
-    `分数右边缘应钉在官方比例 24.4% 附近（容差 ±5pp），实测 ${rightPct.toFixed(2)}%`,
-  ).toBeGreaterThan(19.4)
-  expect(rightPct).toBeLessThan(29.4)
+    Math.abs(shortRight - 250 * u),
+    `分数右边缘应是官方的 250 × u = ${(250 * u).toFixed(2)} px，实测 ${shortRight.toFixed(2)} px`,
+  ).toBeLessThan(1.5)
 
-  // 数字变长时右边缘不该移动——克隆同一个真实 DOM 节点（保留生产 CSS class），换成 7 位数文本，
-  // 量右边缘坐标，必须与原始短文本几乎相同。`text-align:right` 那种假右对齐会让它向右漂移——
+  // 数字变长时右边缘不该移动——克隆同一个真实 DOM 节点（保留生产 CSS class），往格子行里再追加 3 格，
+  // 量右边缘坐标，必须与原始相同。`text-align:right` 那种假右对齐会让它向右漂移——
   // rv5-32b 复核已经实测过这个失败模式：左边缘不动、右边缘从 463 涨到 570。
   const longRight = await page.evaluate(() => {
-    const original = document.querySelector('[data-testid="hud-score"]') as HTMLElement
-    const clone = original.cloneNode(true) as HTMLElement
-    clone.textContent = '1,234,567'
+    const box = document.querySelector('[data-testid="hud-score-box"]') as HTMLElement
+    const clone = box.cloneNode(true) as HTMLElement
+    const numbers = clone.querySelector('[data-testid="hud-score"]') as HTMLElement
+    const cells = Array.from(numbers.querySelectorAll('svg.cell'))
+    for (let i = 0; i < 3; i++) numbers.append(cells[0]!.cloneNode(true))
     clone.removeAttribute('data-testid')
-    original.parentElement!.appendChild(clone)
-    const rect = clone.getBoundingClientRect()
+    numbers.removeAttribute('data-testid')
+    box.parentElement!.appendChild(clone)
+    const rect = numbers.getBoundingClientRect()
     clone.remove()
     return rect.x + rect.width
   })
-  const shortRight = scoreBox!.x + scoreBox!.width
   expect(
     Math.abs(longRight - shortRight),
-    `右边缘应钉死不随文本长度移动：短文本右边缘 ${shortRight}，长文本（1,234,567）右边缘 ${longRight}`,
+    `右边缘应钉死不随文本长度移动：原始右边缘 ${shortRight}，追加 3 格后右边缘 ${longRight}`,
   ).toBeLessThan(2)
 })
