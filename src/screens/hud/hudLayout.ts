@@ -36,10 +36,13 @@ export interface Placement {
   readonly position: { readonly x: number; readonly y: number }
   /** 官方 `Scale`，绕原点缩放；−1 是镜像。 */
   readonly scale: { readonly x: number; readonly y: number }
+  /** 官方 `Rotation`（度，顺时针为正），绕原点；省略 = 0。 */
+  readonly rotation?: number
 }
 
-function place(anchor: [Fraction, Fraction], origin: [Fraction, Fraction], position: [number, number], scale: [number, number] = [1, 1]): Placement {
-  return { anchor: { x: anchor[0], y: anchor[1] }, origin: { x: origin[0], y: origin[1] }, position: { x: position[0], y: position[1] }, scale: { x: scale[0], y: scale[1] } }
+function place(anchor: [Fraction, Fraction], origin: [Fraction, Fraction], position: [number, number], scale: [number, number] = [1, 1], rotation?: number): Placement {
+  const base = { anchor: { x: anchor[0], y: anchor[1] }, origin: { x: origin[0], y: origin[1] }, position: { x: position[0], y: position[1] }, scale: { x: scale[0], y: scale[1] } }
+  return rotation === undefined ? base : { ...base, rotation }
 }
 
 /** 浮点噪声在这里收掉（`60 × 1.3`）；官方是 float32，这些常量的实际精度远不到 1e-6。 */
@@ -68,6 +71,8 @@ export const PLACEMENTS = {
   keyCounter: place([1, 1], [1, 1], [-(26 + 10), -(10 * 2 + (36 + 10))]),
   /** `ArgonSongProgress.cs:47-48`：BottomCentre / BottomCentre，宽度相对（整个容器）；`ArgonSkin.cs:234-235`：Position (0, −10)、Scale (0.9, 1)。 */
   songProgress: place([0.5, 1], [0.5, 1], [0, -10], [0.9, 1]),
+  /** 旧版容器里唯一的一份误差条（39i，`LegacySkin.cs:446-453`）：BottomCentre / CentreLeft、Rotation −90。 */
+  hitErrorLegacy: place([0.5, 1], [0, 0.5], [0, 0], [1, 1], -90),
 } as const satisfies Record<string, Placement>
 
 /**
@@ -124,11 +129,12 @@ export function placementStyle(p: Placement): string {
   const parts = placementParts(p)
   const calc = (pct: number, units: number): string => `calc(${pct * 100}% + var(--hud-u) * ${units})`
   const scale = parts.scale.x === 1 && parts.scale.y === 1 ? '' : ` scale(${parts.scale.x}, ${parts.scale.y})`
+  const rotate = p.rotation === undefined || p.rotation === 0 ? '' : ` rotate(${p.rotation}deg)`
   return [
     `left:${calc(parts.left.pct, parts.left.units)}`,
     `top:${calc(parts.top.pct, parts.top.units)}`,
     `transform-origin:${parts.origin.x * 100}% ${parts.origin.y * 100}%`,
-    `transform:translate(${parts.translatePct.x * 100}%, ${parts.translatePct.y * 100}%)${scale}`,
+    `transform:translate(${parts.translatePct.x * 100}%, ${parts.translatePct.y * 100}%)${scale}${rotate}`,
   ].join(';')
 }
 

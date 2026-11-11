@@ -35,6 +35,9 @@
   import { formatAccuracy, formatRank } from '../../scoring/formatUtils.ts'
   import { formatShortRelativeTime } from '../../scores/scoreTimeLabel.ts'
   import { linearEasingCss, outElastic } from '../../design/officialEasing.ts'
+  import { hudLayoutState, type HudLayoutState } from '../hud/hudLayoutBus.ts'
+  import { placementStyle } from '../hud/hudLayout.ts'
+  import { legacyLeaderboardLayout } from '../hud/legacyHudGeometry.ts'
   import type { LocalUserPlayingState } from '../localPlayingState.ts'
 
   interface Props {
@@ -95,7 +98,17 @@
 
   const visible = $derived(leaderboardVisible({ settingOn, alwaysShown: false }))
   const expanded = $derived(leaderboardExpanded({ collapseDuringGameplay, playingState, holdingForHud }))
-  const scroll = $derived(leaderboardScroll({ rowCount: view.length, trackedIndex: view.findIndex((row) => row.tracked) }))
+  // 39i：主 HUD 换成旧版容器时，排行榜跟着换位置（旧版容器里的排行榜，`LegacySkin.cs:409-414` 与各玩法变换器）；HUD 把这份决定放在 `hudLayoutBus`。
+  // osu / taiko 的位置要连击那件的高，旧版连击的素材装好之前先不画（`comboPending`），免得先画在 Argon 的位置再跳。
+  let layoutState = $state<HudLayoutState | null>(null)
+  $effect(() => hudLayoutState.subscribe((v) => (layoutState = v)))
+  const legacyFrame = $derived(layoutState !== null && layoutState.legacyLayout && !layoutState.comboPending ? legacyLeaderboardLayout({ mode: layoutState.mode, rulesetProvided: layoutState.rulesetProvided, comboHeight: layoutState.comboHeight }) : null)
+  const awaitingCombo = $derived(layoutState !== null && layoutState.legacyLayout && layoutState.comboPending)
+  const frameHeight = $derived(legacyFrame?.height ?? g.height)
+  /** 默认 Argon：TopLeft、位置 (36, 115)（`ArgonSkin.cs:109-139`）。 */
+  const frameStyle = $derived(legacyFrame ? placementStyle(legacyFrame.placement) : `left:calc(var(--gl-u) * 36);top:calc(var(--gl-u) * 115)`)
+
+  const scroll = $derived(leaderboardScroll({ rowCount: view.length, trackedIndex: view.findIndex((row) => row.tracked), height: frameHeight }))
 
   const u = (n: number): string => `calc(var(--gl-u) * ${n})`
   const fadeMask = $derived(
@@ -110,7 +123,18 @@
 </script>
 
 <div class="gl-root">
-  <div class="gl" data-testid="gameplay-leaderboard" data-visible={visible} data-expanded={expanded} data-row-count={view.length} style:left={u(36)} style:top={u(115)} style:width={u(g.width)} style:height={u(g.height)}>
+  <div
+    class="gl"
+    data-testid="gameplay-leaderboard"
+    data-visible={visible}
+    data-expanded={expanded}
+    data-row-count={view.length}
+    data-layout={legacyFrame ? 'legacy' : 'argon'}
+    style={frameStyle}
+    style:visibility={awaitingCombo ? 'hidden' : undefined}
+    style:width={u(g.width)}
+    style:height={u(frameHeight)}
+  >
     <div class="gl-viewport" style:mask-image={fadeMask} data-fade-top={scroll.fadeTop} data-fade-bottom={scroll.fadeBottom}>
       <div class="gl-flow" class:gl-flow-hidden={!visible} style:left={u(g.flowX)} style:width={u(g.width)} data-testid="gameplay-leaderboard-flow">
         {#each view as row, index (row.id)}
@@ -164,6 +188,8 @@
     container-type: size;
     /* 一个官方单位的屏幕像素：参考画布 1024 × 768，取短边的缩放（`DrawSizePreservingFillContainer`，Minimum 策略）。 */
     --gl-u: min(calc(100cqw / 1024), calc(100cqh / 768));
+    /* 旧版容器的位置用 HUD 的 placementStyle（读 --hud-u）：同一个量。 */
+    --hud-u: var(--gl-u);
   }
 
   .gl {

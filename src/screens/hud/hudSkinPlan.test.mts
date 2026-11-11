@@ -186,10 +186,57 @@ test('布局里的玩法短名：catch 是 fruits', () => {
   assert.equal(planHudSkin(source({ layers: [layer(KEYS, hud)] }), 'osu').keyCounter.placement, null)
 })
 
-test('布局里的类型不是这五件（误差条、歌曲进度……）：不影响计划', () => {
+test('布局里的类型不是这五件（误差条、歌曲进度、底板……）：不影响这五件的计划', () => {
   const hud = layout({ global: [drawable('BarHitErrorMeter'), drawable('LegacySongProgress'), drawable('ArgonWedgePiece')] })
   const plan = planHudSkin(source({ layers: [layer([], hud)] }), 'osu')
   for (const role of ['health', 'score', 'accuracy', 'combo', 'keyCounter'] as const) assert.equal(plan[role].placement, null, role)
+})
+
+test('没有旧版件：不是旧版整套布局（Argon 进度条与左右两份误差条）；有任一旧版件（含只有按键计数器）：整套换成旧版布局', () => {
+  assert.equal(planHudSkin(source({ layers: [] }), 'osu').legacyLayout, false)
+  assert.equal(planHudSkin(source({ layers: [layer([])] }), 'osu').legacyLayout, false, '有玩家皮肤但没有任何 HUD 位图：没有旧版件，不换')
+  for (const [textures, fonts, mode] of [
+    [HEALTH, [], 'osu'],
+    [[], ['score'], 'osu'],
+    [[], ['combo'], 'taiko'],
+    [['hitcircle', ...KEYS], [], 'osu'],
+  ] as const) {
+    assert.equal(planHudSkin(source({ layers: [layer(textures)], fonts: [...fonts] }), mode).legacyLayout, true, `${mode} ${textures.join(',')} ${fonts.join(',')}`)
+  }
+})
+
+test('歌曲进度：没有布局时跟着整套布局（旧版圆圈 / Argon 条）；布局写了哪个类型就用哪个，位置照布局', () => {
+  assert.equal(planHudSkin(source({ layers: [] }), 'osu').songProgress.family, 'builtin')
+  assert.equal(planHudSkin(source({ layers: [layer(HEALTH)] }), 'osu').songProgress.family, 'legacy')
+  assert.equal(planHudSkin(source({ layers: [layer(HEALTH)] }), 'osu').songProgress.placement, null)
+  const legacyEntry = layout({ global: [drawable('LegacySongProgress', { position: { x: 7, y: 8 }, anchor: 33, origin: 34 })] })
+  const forced = planHudSkin(source({ layers: [layer([], legacyEntry)] }), 'osu').songProgress
+  assert.equal(forced.family, 'legacy', '布局写了旧版圆圈：没有任何旧版件也画圆圈（它不用位图）')
+  assert.deepEqual(forced.placement?.position, { x: 7, y: 8 })
+  const argonEntry = layout({ global: [drawable('ArgonSongProgress')] })
+  assert.equal(planHudSkin(source({ layers: [layer(HEALTH, argonEntry)] }), 'osu').songProgress.family, 'builtin', '布局写了 Argon 条：旧版皮肤下也用 Argon 条')
+})
+
+test('误差条：没有布局为 null（用这一套布局的默认）；布局里每个 BarHitErrorMeter 一份，含旋转', () => {
+  assert.equal(planHudSkin(source({ layers: [layer(HEALTH)] }), 'osu').hitErrors, null)
+  const hud = layout({ global: [drawable('BarHitErrorMeter', { rotation: -90, anchor: 20, origin: 10 }), drawable('BarHitErrorMeter', { position: { x: 5, y: 6 } })] })
+  const plan = planHudSkin(source({ layers: [layer([], hud)] }), 'osu')
+  assert.equal(plan.hitErrors?.length, 2)
+  assert.equal(plan.hitErrors?.[0]?.rotation, -90)
+  assert.deepEqual(plan.hitErrors?.[0]?.anchor, { x: 0.5, y: 1 })
+  assert.equal(plan.hitErrors?.[1]?.rotation, undefined)
+  assert.deepEqual(plan.hitErrors?.[1]?.position, { x: 5, y: 6 })
+})
+
+test('玩法的旧版容器是否被提供（排行榜位置的前提）：combo 字体，或该玩法的标志贴图（taiko 是 taikohitcircle / taiko-bar-left）', () => {
+  assert.equal(planHudSkin(source({ layers: [layer(HEALTH)] }), 'osu').rulesetProvided, false)
+  assert.equal(planHudSkin(source({ layers: [layer(['hitcircle'])] }), 'osu').rulesetProvided, true)
+  assert.equal(planHudSkin(source({ layers: [layer(['hitcircle'])] }), 'taiko').rulesetProvided, false)
+  assert.equal(planHudSkin(source({ layers: [layer(['taikohitcircle'])] }), 'taiko').rulesetProvided, true)
+  assert.equal(planHudSkin(source({ layers: [layer(['taiko-bar-left'])] }), 'taiko').rulesetProvided, true)
+  assert.equal(planHudSkin(source({ layers: [layer([])], fonts: ['combo'] }), 'mania').rulesetProvided, true)
+  assert.equal(planHudSkin(source({ layers: [layer(['mania-key1'])] }), 'mania').rulesetProvided, true)
+  assert.equal(planHudSkin(source({ layers: [layer(['mania-key1'])] }), 'osu').rulesetProvided, false)
 })
 
 test('谱面层的布局先于玩家层的（皮肤链顺序，SkinnableContainer.Reload 问整条链）', () => {

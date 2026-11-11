@@ -12,6 +12,8 @@ import {
   formatLegacyScore,
   keyCounterPlacement,
   legacyAccuracyPlacement,
+  legacyLeaderboardLayout,
+  legacySongProgressPlacement,
   maniaComboPlacement,
 } from './legacyHudGeometry.ts'
 
@@ -65,4 +67,45 @@ test('mania 连击：顶部居中锚点、中心原点、Y = ComboPosition；上
 
 test('按键计数器（osu / catch）：中右锚点、右上原点、位置 (0, −40 × 1.6)（OsuLegacySkinTransformer.cs:65-73）', () => {
   assert.deepEqual(keyCounterPlacement(), { anchor: { x: 1, y: 0.5 }, origin: { x: 1, y: 0 }, position: { x: 0, y: -64 }, scale: { x: 1, y: 1 } })
+})
+
+test('旧版歌曲进度的位置：右上锚点、右中原点，X = −准确率盒宽 − 18，Y = 准确率盒上沿 + 盒高 / 2（LegacySkin.cs:436-444）', () => {
+  // 手算：准确率盒（缩放后）宽 122.112、上沿 51.264、高 27.648 → X = −140.112，Y = 51.264 + 13.824 = 65.088
+  const placement = legacySongProgressPlacement({ top: 51.264, width: 122.112, height: 27.648 })
+  assert.deepEqual(placement.anchor, { x: 1, y: 0 })
+  assert.deepEqual(placement.origin, { x: 1, y: 0.5 })
+  near(placement.position.x, -140.112, 1e-9)
+  near(placement.position.y, 65.088, 1e-9)
+  assert.deepEqual(placement.scale, { x: 1, y: 1 })
+})
+
+test('排行榜（旧版容器）：catch / mania 是中左 X = 10，与连击高度无关（Catch…cs:69-73、Mania…cs:119-123）', () => {
+  const centreLeft = { anchor: { x: 0, y: 0.5 }, origin: { x: 0, y: 0.5 }, position: { x: 10, y: 0 }, scale: { x: 1, y: 1 } }
+  for (const mode of ['catch', 'mania'] as const) assert.deepEqual(legacyLeaderboardLayout({ mode, rulesetProvided: true, comboHeight: null }), { placement: centreLeft, height: null })
+})
+
+test('排行榜：玩法的旧版容器没被提供（`IsProvidingLegacyResources` 为假）时四个玩法的变换器都返回 null——旧版皮肤不给这个容器，调用方保留 Argon 的位置', () => {
+  for (const mode of ['osu', 'taiko', 'catch', 'mania'] as const) assert.equal(legacyLeaderboardLayout({ mode, rulesetProvided: false, comboHeight: 40 }), null)
+})
+
+test('排行榜（osu 旧版容器）：左下锚点与原点，Y = −(连击高 × 1.56 + 20) × 1.28 − 185（观众名单的 185 先加）（OsuLegacySkinTransformer.cs:90-105）', () => {
+  // 连击高 40：−(62.4 + 20) × 1.28 = −105.472，再 −185
+  const layout = legacyLeaderboardLayout({ mode: 'osu', rulesetProvided: true, comboHeight: 40 })!
+  assert.deepEqual(layout.placement.anchor, { x: 0, y: 1 })
+  assert.deepEqual(layout.placement.origin, { x: 0, y: 1 })
+  assert.equal(layout.placement.position.x, 10)
+  near(layout.placement.position.y, -290.472, 1e-9)
+  assert.equal(layout.height, null)
+})
+
+test('排行榜（taiko 旧版容器）：左下锚点，Y = −(连击高 × 1.56 + 20) × 1.28，高度改成 170（TaikoLegacySkinTransformer.cs:58-74）', () => {
+  const layout = legacyLeaderboardLayout({ mode: 'taiko', rulesetProvided: true, comboHeight: 40 })!
+  assert.equal(layout.placement.position.x, 10)
+  near(layout.placement.position.y, -105.472, 1e-9)
+  assert.equal(layout.height, 170)
+})
+
+test('排行榜：osu / taiko 的位置要连击的高；连击还是内置外观（没有高）返回 null，由调用方保留 Argon 的位置', () => {
+  assert.equal(legacyLeaderboardLayout({ mode: 'osu', rulesetProvided: true, comboHeight: null }), null)
+  assert.equal(legacyLeaderboardLayout({ mode: 'taiko', rulesetProvided: true, comboHeight: null }), null)
 })

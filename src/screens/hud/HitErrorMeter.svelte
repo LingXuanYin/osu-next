@@ -12,16 +12,24 @@
   import { judgementColourVar } from '../resultsBreakdown.ts'
   import { HitResult } from '../../scoring/hitResult.ts'
   import { colourBarSpecs, LINE_FADE_IN_MS, LINE_FADE_OUT_MS, maxWindowMs, relativePosition, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
-  import { HIT_ERROR, PLACEMENTS, placementStyle } from './hudLayout.ts'
+  import { HIT_ERROR, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
 
   interface Props {
-    side: 'left' | 'right'
+    /** `left` / `right`：Argon 的两份；`legacy`：旧版容器里唯一的一份（旋转 −90°，39i）；其余字符串（布局 JSON 的第 n 份）要同时给 `placement`。 */
+    side: string
     windows: readonly MeterWindow[]
     lines: readonly MeterLine[]
     /** 浮动平均偏差（ms）。 */
     average: number
+    /** 布局 JSON 给的位置；省略按 `side` 取官方默认位置。 */
+    placement?: Placement | null
   }
-  let { side, windows, lines, average }: Props = $props()
+  let { side, windows, lines, average, placement = null }: Props = $props()
+
+  const resolved = $derived(placement ?? (side === 'right' ? PLACEMENTS.hitErrorRight : side === 'legacy' ? PLACEMENTS.hitErrorLegacy : PLACEMENTS.hitErrorLeft))
+  /** 整体镜像 / 旋转之后，标签（官方 `UprightAspectMaintainingContainer`）要抵回去保持直立。 */
+  const mirrored = $derived(resolved.scale.x < 0)
+  const labelRotation = $derived(-(resolved.rotation ?? 0))
 
   const ELASTIC_HALF = linearEasingCss(outElasticHalf, 60)
   const FULL_MS = LINE_FADE_IN_MS + LINE_FADE_OUT_MS
@@ -35,9 +43,10 @@
   class="meter"
   data-testid={`hud-hit-error-${side}`}
   data-side={side}
+  data-mirrored={mirrored}
   data-average={average.toFixed(2)}
   data-line-count={lines.length}
-  style={`${placementStyle(side === 'left' ? PLACEMENTS.hitErrorLeft : PLACEMENTS.hitErrorRight)};width:${u(HIT_ERROR.width)};height:${u(HIT_ERROR.height)}`}
+  style={`${placementStyle(resolved)};width:${u(HIT_ERROR.width)};height:${u(HIT_ERROR.height)};--hud-label-rotate:${labelRotation}deg`}
 >
   <div class="inner" style:left={u(HIT_ERROR.margin)} style:top={u(HIT_ERROR.margin)} style:height={u(HIT_ERROR.barHeight)}>
     <!-- 色条列：x = 箭头列宽 8，宽 14。 -->
@@ -279,8 +288,13 @@
     fill: currentColor;
   }
 
-  .meter[data-side='right'] .label {
+  .meter[data-mirrored='true'] .label {
     scale: -1 1;
+  }
+
+  /* 旋转（旧版容器的 −90°）：标签转回来保持直立。 */
+  .label {
+    rotate: var(--hud-label-rotate, 0deg);
   }
 
   /* 箭头列（`:153-172`）：原点 CentreRight，出现时延迟 450 ms，250 ms 淡入、宽度由 0 绕右边展开（`:195-201`）。 */

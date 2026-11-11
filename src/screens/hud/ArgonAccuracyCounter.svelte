@@ -32,7 +32,7 @@
   const parts = $derived(splitAccuracy(formatAccuracy(shown)))
 </script>
 
-<div class="accuracy" data-testid="hud-accuracy-box" style={placementStyle(placement ?? PLACEMENTS.accuracy)}>
+<div class="accuracy" data-testid="hud-accuracy-box" data-hud-quad="accuracy" style={placementStyle(placement ?? PLACEMENTS.accuracy)}>
   <span class="label">准确率</span>
   <!-- 节点之间不留空白：`hud-accuracy` 的 `textContent` 就是 `100.00%`（既有 spec 读它）。 -->
   <span class="flow" data-testid="hud-accuracy"><span class="sr">{finalText}</span><ArgonCounterText text={parts.whole} template={ACCURACY_WHOLE_TEMPLATE} srText={null} /><span class="fraction"><ArgonCounterText text={parts.fraction} template={ACCURACY_FRACTION_TEMPLATE} srText={null} /></span><span class="percent"><ArgonCounterText text="%" template={ACCURACY_PERCENT_TEMPLATE} srText={null} /></span></span>

@@ -55,3 +55,9 @@ test('滚动：行数少到放得下就不滚；放不下时让本局那行居�
   // 20 行，本局在第 11 行（下标 10）：10 × 40.5 + 19 − 150 = 274，最大滚动 20 × 38 + 19 × 2.5 − 300 = 507.5，两头都渐隐。
   assert.deepEqual(leaderboardScroll({ rowCount: 20, trackedIndex: 10 }), { requiresScroll: true, scrollY: 274, fadeTop: true, fadeBottom: true })
 })
+
+test('滚动：旧版 taiko 容器把高度改成 170（TaikoLegacySkinTransformer.cs:72）——5 行 = 5 × 38 + 4 × 2.5 = 200 > 170 要滚', () => {
+  assert.deepEqual(leaderboardScroll({ rowCount: 4, trackedIndex: 0, height: 170 }), { requiresScroll: false, scrollY: 0, fadeTop: false, fadeBottom: false }, '4 行：4 × 38 + 3 × 2.5 = 159.5 ≤ 170')
+  // 5 行，本局在最后一行：4 × 40.5 + 19 − 85 = 96，最大滚动 200 − 170 = 30，夹到 30
+  assert.deepEqual(leaderboardScroll({ rowCount: 5, trackedIndex: 4, height: 170 }), { requiresScroll: true, scrollY: 30, fadeTop: true, fadeBottom: false })
+})

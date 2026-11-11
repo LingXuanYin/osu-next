@@ -4,8 +4,9 @@
 // 逐个读入、解析成 `SkinLayoutInfo`（`Skin.cs:133`、`:232-281`）：`DrawableInfo` 是「玩法短名（没有玩法就是 `global`，`SkinLayoutInfo.cs:20`、`:42-49`）→ 部件列表」。
 // 每个部件 = 类型名、位置、旋转、缩放、宽高、锚点、原点、设置、子部件（`SerialisedDrawableInfo.cs:30-51`）。
 //
-// 本模块只做「读成数据」：解析、命名空间迁移、版本迁移。类型怎么对应到本仓的 HUD 部件见 `hudComponentOfType`；有没有人消费由上层决定
-// （目前只有 `MainHUDComponents` 被游玩 HUD 消费，`SongSelect` / `Playfield` 里没有本仓可摆放的部件）。
+// 本模块只做「读成数据」：解析、命名空间迁移、版本迁移。类型怎么对应到本仓的 HUD 部件见 `hudComponentOfType`；有没有人消费由上层决定：
+// `MainHUDComponents` 由游玩 HUD 消费（`hudSkinPlan.ts`），`SongSelect` / `Playfield` 由 `SkinLayoutLayer.svelte` 消费（本仓可摆放的类型照锚点 / 位置 / 缩放挂上，
+// 不认识的类型忽略）。
 //
 // 已知偏离（不是官方行为）：官方在 `isValidDrawable`（`Skin.cs:271-295`）里丢掉「不是 `ISerialisableDrawable`」的类型；本仓不认识官方的全部类型，
 // 所以所有条目都留在数据里，认不得的类型由消费方（`hudComponentOfType` 返回 null）忽略。
@@ -201,7 +202,7 @@ export function layoutDrawables(layout: SkinLayoutInfo, rulesetShortName: string
   return layout.drawableInfo.get(rulesetShortName ?? GLOBAL_IDENTIFIER)
 }
 
-export type HudRole = 'health' | 'score' | 'accuracy' | 'combo' | 'keyCounter'
+export type HudRole = 'health' | 'score' | 'accuracy' | 'combo' | 'keyCounter' | 'songProgress' | 'hitError'
 /** `legacy`：旧版皮肤的位图件（官方 `Legacy*`）；`builtin`：本仓的内置外观（官方 `Argon*` 与 Triangles 的 `Default*`，本仓只有一套内置外观）。 */
 export type HudFamily = 'legacy' | 'builtin'
 
@@ -223,9 +224,14 @@ const HUD_COMPONENT_TYPES: Readonly<Record<string, { role: HudRole; family: HudF
   LegacyKeyCounterDisplay: { role: 'keyCounter', family: 'legacy' },
   ArgonKeyCounterDisplay: { role: 'keyCounter', family: 'builtin' },
   DefaultKeyCounterDisplay: { role: 'keyCounter', family: 'builtin' },
+  // 歌曲进度：旧版是圆形（`LegacySongProgress`）、其余是条（Argon / Default 都画成本仓的 Argon 条）；误差条只有 `BarHitErrorMeter` 一种，旧版与 Argon 是同一个类、位置不同。
+  LegacySongProgress: { role: 'songProgress', family: 'legacy' },
+  ArgonSongProgress: { role: 'songProgress', family: 'builtin' },
+  DefaultSongProgress: { role: 'songProgress', family: 'builtin' },
+  BarHitErrorMeter: { role: 'hitError', family: 'builtin' },
 }
 
-/** 布局里的类型名对应本仓哪一件可替换的 HUD 部件；不是这五件（误差条、歌曲进度、底板……）返回 null。 */
+/** 布局里的类型名对应本仓哪一件可替换的 HUD 部件；不是这几件（底板、其他误差条种类……）返回 null。 */
 export function hudComponentOfType(typeName: string): { role: HudRole; family: HudFamily } | null {
   return HUD_COMPONENT_TYPES[typeName] ?? null
 }

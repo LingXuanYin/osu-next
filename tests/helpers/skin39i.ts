@@ -178,21 +178,25 @@ export function healthOnlySkin(): Buffer {
 }
 
 /** 官方布局 JSON 的真实形状（`SerialisedDrawableInfo`，见 `src/skin/layout/skinLayoutInfo.test.mts`）。 */
-export function layoutJson(drawables: readonly { type: string; x: number; y: number; scale?: number; anchor: number; origin: number }[]): Uint8Array {
+export function layoutJson(
+  drawables: readonly { type: string; x: number; y: number; scale?: number; rotation?: number; anchor: number; origin: number; settings?: Record<string, unknown> }[],
+  /** `DrawableInfo` 的键：`global`（没有玩法）或玩法短名（`osu`、`taiko`、`fruits`、`mania`）。 */
+  key = 'global',
+): Uint8Array {
   const body = drawables.map((d) => ({
     Type: `osu.Game.Skinning.${d.type}, osu.Game, Version=2024.625.2.0, Culture=neutral, PublicKeyToken=null`,
     Position: { x: d.x, y: d.y },
-    Rotation: 0.0,
+    Rotation: d.rotation ?? 0.0,
     Scale: { x: d.scale ?? 1.0, y: d.scale ?? 1.0 },
     Width: null,
     Height: null,
     Anchor: d.anchor,
     Origin: d.origin,
     UsesFixedAnchor: false,
-    Settings: {},
+    Settings: d.settings ?? {},
     Children: [],
   }))
-  return new TextEncoder().encode(JSON.stringify({ Version: 1, DrawableInfo: { global: body } }))
+  return new TextEncoder().encode(JSON.stringify({ Version: 1, DrawableInfo: { [key]: body } }))
 }
 
 // ---------------------------------------------------------------------

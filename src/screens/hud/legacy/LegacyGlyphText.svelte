@@ -15,13 +15,15 @@
     additive?: boolean
     testid?: string
     extraStyle?: string
+    /** 官方 `ScreenSpaceDrawQuad` 取的就是这一行（含缩放、不含 `Margin`）：布局里要按它量尺寸的件（准确率）在这里标出，`ArgonHud` 读它。 */
+    quad?: string
   }
-  let { kit, text, fixedWidth, srText, tint = null, additive = false, testid, extraStyle = '' }: Props = $props()
+  let { kit, text, fixedWidth, srText, tint = null, additive = false, testid, extraStyle = '', quad }: Props = $props()
 
   const layout = $derived(layoutLegacyKitText(kit, text, fixedWidth))
 </script>
 
-<span class="row" data-testid={testid} data-glyphs={layout.glyphs.length} style={`width:calc(var(--hud-u) * ${layout.width});height:calc(var(--hud-u) * ${layout.height});${extraStyle}`}>{#if srText !== null}<span class="sr">{srText ?? text}</span>{/if}{#each layout.glyphs as glyph, i (i)}{@const image = kit.glyphs.get(glyph.textureName)}{#if image}<LegacySprite url={image.url} width={glyph.width} height={glyph.height} {tint} {additive} extraStyle={`left:calc(var(--hud-u) * ${glyph.x});top:0`} />{/if}{/each}</span>
+<span class="row" data-testid={testid} data-hud-quad={quad} data-glyphs={layout.glyphs.length} style={`width:calc(var(--hud-u) * ${layout.width});height:calc(var(--hud-u) * ${layout.height});${extraStyle}`}>{#if srText !== null}<span class="sr">{srText ?? text}</span>{/if}{#each layout.glyphs as glyph, i (i)}{@const image = kit.glyphs.get(glyph.textureName)}{#if image}<LegacySprite url={image.url} width={glyph.width} height={glyph.height} {tint} {additive} extraStyle={`left:calc(var(--hud-u) * ${glyph.x});top:0`} />{/if}{/each}</span>
 
 <style>
   .row {

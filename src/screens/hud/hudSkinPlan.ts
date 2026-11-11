@@ -47,6 +47,20 @@ export interface HudSkinPlan<L extends HudSkinPlanLayer = HudSkinPlanLayer> {
   readonly healthLayer: L | null
   /** Argon 的两块底板与血条线是血条 / 分数 / 准确率这一组的衬底：三件都还是内置外观才留着。 */
   readonly argonDecor: boolean
+  /**
+   * 歌曲进度：旧版是圆形（`LegacySongProgress`，不用任何位图），其余是本仓的 Argon 条。没有布局 JSON 时跟着 `legacyLayout`。
+   * 位置只在布局 JSON 给了时有值，其余由 `ArgonHud` 按官方公式（旧版取准确率的绘制盒）算。
+   */
+  readonly songProgress: HudComponentPlan
+  /** 判定误差条的位置清单（布局 JSON 里每个 `BarHitErrorMeter` 一份，含 `Rotation`）；null = 这一套布局的默认（Argon 左右两份、旧版一份旋转 −90°）。 */
+  readonly hitErrors: readonly Placement[] | null
+  /**
+   * 主 HUD 用旧版皮肤的默认容器（`LegacySkin.cs:426-470`，整套替换，不与 Argon 件混摆）：五件里至少有一件取皮肤位图。
+   * 此时歌曲进度是旧版圆圈、误差条是一份旋转 −90° 的、排行榜换到旧版的位置；Argon 的进度条与左右两份误差条不出现。
+   */
+  readonly legacyLayout: boolean
+  /** 玩法自己的旧版容器是否被提供（官方各玩法变换器的 `IsProvidingLegacyResources`）：连击字体，或该玩法的标志贴图。 */
+  readonly rulesetProvided: boolean
 }
 
 /** 玩法短名（`RulesetInfo.ShortName`，布局 JSON 的键）。 */
@@ -58,9 +72,16 @@ function hasTexture(layer: HudSkinPlanLayer, name: string): boolean {
   return layer.getTextureUrl(name) !== null
 }
 
-function toPlacement(d: SerialisedDrawable): Placement {
-  return { anchor: anchorFractions(d.anchor), origin: anchorFractions(d.origin), position: { x: d.position.x, y: d.position.y }, scale: { x: d.scale.x, y: d.scale.y } }
+export function toPlacement(d: SerialisedDrawable): Placement {
+  const base = { anchor: anchorFractions(d.anchor), origin: anchorFractions(d.origin), position: { x: d.position.x, y: d.position.y }, scale: { x: d.scale.x, y: d.scale.y } }
+  return d.rotation === 0 ? base : { ...base, rotation: d.rotation }
 }
+
+/**
+ * 玩法标志贴图：有它说明这是给该玩法做的皮肤（`OsuLegacySkinTransformer.cs:19`、`CatchLegacySkinTransformer.cs:16-18`、`TaikoLegacySkinTransformer.cs:20-25`、
+ * `ManiaLegacySkinTransformer.cs:26`、`:76-80`）。mania 官方看的是第 0 列的键图（皮肤 `KeyImage` 配置，缺省 `mania-key1`）；这里只认缺省名（登记 D17）。
+ */
+const RULESET_MARKER_TEXTURES: Readonly<Record<HudMode, readonly string[]>> = { osu: ['hitcircle'], catch: ['fruit-pear'], taiko: ['taikohitcircle', 'taiko-bar-left'], mania: ['mania-key1'] }
 
 /** 整条链里最先有 HUD 布局的那一层（`SkinnableContainer.Reload` 对整条链问 `UserSkinComponentLookup`）。 */
 function firstHudLayout(layers: readonly HudSkinPlanLayer[]): SkinLayoutInfo | null {
@@ -71,16 +92,21 @@ function firstHudLayout(layers: readonly HudSkinPlanLayer[]): SkinLayoutInfo | n
   return null
 }
 
-function layoutEntry(layout: SkinLayoutInfo | null, mode: HudMode, role: HudRole): { family: HudFamily; placement: Placement } | null {
-  if (layout === null) return null
-  // 玩法条目先于全局条目：连击迁移之后住在玩法条目里（`Skin.cs:319-324`）
+/** 布局里某一件的全部条目（玩法条目先于全局条目：连击迁移之后住在玩法条目里，`Skin.cs:319-324`）。 */
+function layoutEntries(layout: SkinLayoutInfo | null, mode: HudMode, role: HudRole): { family: HudFamily; placement: Placement }[] {
+  const found: { family: HudFamily; placement: Placement }[] = []
+  if (layout === null) return found
   for (const key of [RULESET_SHORT_NAMES[mode], null]) {
     for (const d of layoutDrawables(layout, key) ?? []) {
       const component = hudComponentOfType(d.type)
-      if (component?.role === role) return { family: component.family, placement: toPlacement(d) }
+      if (component?.role === role) found.push({ family: component.family, placement: toPlacement(d) })
     }
   }
-  return null
+  return found
+}
+
+function layoutEntry(layout: SkinLayoutInfo | null, mode: HudMode, role: HudRole): { family: HudFamily; placement: Placement } | null {
+  return layoutEntries(layout, mode, role)[0] ?? null
 }
 
 export function planHudSkin<L extends HudSkinPlanLayer>(skin: HudSkinPlanSource<L>, mode: HudMode): HudSkinPlan<L> {
@@ -112,10 +138,15 @@ export function planHudSkin<L extends HudSkinPlanLayer>(skin: HudSkinPlanSource<
   const accuracy = component('accuracy', scoreFont)
   const combo = component('combo', comboFont, !comboHidden)
   // 旧版按键计数器只在 osu、catch 的旧版容器里（`OsuLegacySkinTransformer.cs:114`、`CatchLegacySkinTransformer.cs:82`），而这个玩法容器要先被提供：
-  // `IsProvidingLegacyResources` 基类看 combo 字体（`LegacySkinTransformer.cs:19`），osu 另看 `hitcircle`（`OsuLegacySkinTransformer.cs:19`）、catch 另看 `fruit-pear`（`CatchLegacySkinTransformer.cs:16`、`:18`）。
-  const rulesetMarker = mode === 'osu' ? 'hitcircle' : mode === 'catch' ? 'fruit-pear' : null
-  const rulesetProvided = comboFont || (rulesetMarker !== null && layers.some((l) => hasTexture(l, rulesetMarker)))
+  // `IsProvidingLegacyResources` 基类看 combo 字体（`LegacySkinTransformer.cs:19`），各玩法另看自己的标志贴图（`RULESET_MARKER_TEXTURES`）。
+  const rulesetProvided = comboFont || RULESET_MARKER_TEXTURES[mode].some((name) => layers.some((l) => hasTexture(l, name)))
   const keyCounter = component('keyCounter', (mode === 'osu' || mode === 'catch') && rulesetProvided && hasKeyTextures)
+
+  const legacyLayout = [health, score, accuracy, combo, keyCounter].some((c) => c.family === 'legacy')
+  // 歌曲进度与误差条不用位图：族只看布局写了什么（写了 Legacy 类型就画圆圈），没写就跟整套布局走
+  const progressEntry = layoutEntry(layout, mode, 'songProgress')
+  const songProgress: HudComponentPlan = progressEntry === null ? { family: legacyLayout ? 'legacy' : 'builtin', visible: true, placement: null } : { family: progressEntry.family, visible: true, placement: progressEntry.placement }
+  const hitEntries = layoutEntries(layout, mode, 'hitError')
 
   return {
     health,
@@ -125,5 +156,9 @@ export function planHudSkin<L extends HudSkinPlanLayer>(skin: HudSkinPlanSource<
     keyCounter,
     healthLayer: health.family === 'legacy' ? healthLayer : null,
     argonDecor: health.family === 'builtin' && score.family === 'builtin' && accuracy.family === 'builtin',
+    songProgress,
+    hitErrors: hitEntries.length > 0 ? hitEntries.map((e) => e.placement) : null,
+    legacyLayout,
+    rulesetProvided,
   }
 }

@@ -17,7 +17,7 @@ import { waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gamepl
 import { enableKeyCounter } from './helpers/input25e'
 import { decodePng } from './helpers/pngTools'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
-import { COLOUR, DIGIT_RGB, DIGIT_RGB_ALT, OSU_CIRCLES, SIZE, buildOsk, catchMap, fullHudFiles, fullSkin, healthOnlySkin, layoutJson, maniaMap, osuMap, taikoMap, type Rgb } from './helpers/skin39i'
+import { COLOUR, DIGIT_RGB, DIGIT_RGB_ALT, OSU_CIRCLES, SIZE, buildOsk, catchMap, fullHudFiles, fullSkin, healthOnlySkin, layoutJson, maniaMap, osuMap, solidPng, taikoMap, type Rgb } from './helpers/skin39i'
 
 interface Rect {
   x: number
@@ -182,6 +182,13 @@ test('没有导入皮肤：五件都是内置外观，没有旧版件，两块�
   // 内置数字是自绘的七段字形（svg 格），不是皮肤位图
   expect(await page.locator('[data-testid="hud-score"] svg.cell').count()).toBeGreaterThan(0)
   expect(await page.locator('[data-testid="hud-root"] .sprite').count()).toBe(0)
+  // 主 HUD 是 Argon 整套：进度是条（有时间行）、误差条左右两份；排行榜在 Argon 的位置
+  await expect(page.getByTestId('hud-root')).toHaveAttribute('data-layout', 'argon')
+  await expect(page.getByTestId('hud-song-progress-info')).toHaveCount(1)
+  await expect(page.getByTestId('hud-song-progress')).not.toHaveAttribute('data-family', 'legacy')
+  for (const side of ['left', 'right']) await expect(page.getByTestId(`hud-hit-error-${side}`)).toHaveCount(1)
+  await expect(page.getByTestId('hud-hit-error-legacy')).toHaveCount(0)
+  await expect(page.getByTestId('gameplay-leaderboard')).toHaveAttribute('data-layout', 'argon')
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
@@ -213,7 +220,7 @@ test('完整皮肤（osu）：五件都换成皮肤位图，位置、缩放、�
   const u = unit(page)
   const { width: W, height: H } = page.viewportSize()!
 
-  await expect(page.locator('[data-family="legacy"]')).toHaveCount(5) // 血条、分数、准确率、连击、按键计数器
+  await expect(page.locator('[data-family="legacy"]')).toHaveCount(6) // 血条、分数、准确率、连击、按键计数器、歌曲进度（圆圈）
   await expect(page.getByTestId('hud-wedge'), '衬底是 Argon 容器的一部分：组里有旧版件时不画').toHaveCount(0)
   await expect(page.getByTestId('hud-health-line')).toHaveCount(0)
 
@@ -344,7 +351,7 @@ test('只有血条的最小皮肤：血条换成皮肤的，其余四件回落�
   await startWith(page, { skin: healthOnlySkin(), keyCounter: true, osz: osuMap(39003) })
   const u = unit(page)
 
-  await expect(page.locator('[data-family="legacy"]')).toHaveCount(1)
+  await expect(page.locator('[data-family="legacy"]')).toHaveCount(2) // 血条、歌曲进度（圆圈；整套旧版布局里它不用位图）
   await expect(page.getByTestId('hud-health')).toHaveAttribute('data-family', 'legacy')
   expectRect('血条盒', await rectOf(page, byId('hud-health')), { x: 0, y: 0, width: SIZE.healthBg.w * u, height: SIZE.healthBg.h * u })
   // 旧版血条没有 ki 图（夹具只给了背景与填充条）：标记什么也不画（官方里那张贴图是空的），不是内置的
@@ -407,6 +414,10 @@ test('mania：旧版连击在顶部居中，Y = 皮肤 [Mania] 段的 ComboPosit
   expectRect('mania 连击盒', await rectOf(page, byId('hud-combo-box')), { x: W / 2 - (SIZE.comboDigit.w / 2) * u, y: (320 - SIZE.comboDigit.h / 2) * u, width: SIZE.comboDigit.w * u, height: SIZE.comboDigit.h * u })
   await expect(page.getByTestId('hud-score-box')).toHaveAttribute('data-family', 'legacy')
   await expect(page.getByTestId('hud-health')).toHaveAttribute('data-family', 'legacy')
+  // 排行榜（mania 旧版容器，`ManiaLegacySkinTransformer.cs:119-124`）：中左、X = 10，宽 277.6、高 300
+  const { height: H } = page.viewportSize()!
+  await expect(page.getByTestId('gameplay-leaderboard')).toHaveAttribute('data-layout', 'legacy')
+  expectRect('mania 排行榜', await rectOf(page, byId('gameplay-leaderboard')), { x: 10 * u, y: H / 2 - 150 * u, width: 277.6 * u, height: 300 * u })
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
@@ -420,6 +431,9 @@ test('taiko：有连击字体时主 HUD 的连击换成旧版连击数（左下�
   await expect(page.getByTestId('hud-combo-box')).toHaveAttribute('data-family', 'legacy')
   await expect(page.getByTestId('hud-combo-box')).toHaveAttribute('data-mode', 'default')
   expectRect('taiko 连击盒', await rectOf(page, byId('hud-combo-box')), { x: 0, y: H - 60 * 1.28 * u, width: 68 * 1.28 * u, height: 60 * 1.28 * u })
+  // 排行榜（taiko 旧版容器，`TaikoLegacySkinTransformer.cs:58-74`）：BottomLeft，位置 (10, −(连击高 40 × 1.56 + 20) × 1.28)，高度改成 170
+  await expect(page.getByTestId('gameplay-leaderboard')).toHaveAttribute('data-layout', 'legacy')
+  expectRect('taiko 排行榜', await rectOf(page, byId('gameplay-leaderboard')), { x: 10 * u, y: H - 105.472 * u - 170 * u, width: 277.6 * u, height: 170 * u })
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
@@ -430,5 +444,132 @@ test('catch：有连击字体时全局 HUD 不画连击（旧版 catch 的连击
 
   await expect(page.getByTestId('hud-combo-box')).toHaveCount(0)
   await expect(page.getByTestId('hud-score-box')).toHaveAttribute('data-family', 'legacy')
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 6. 整套旧版布局：旧版皮肤下主 HUD 是官方 LegacySkin 的默认容器，不与 Argon 件混摆（`LegacySkin.cs:382-470`）
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+test('完整皮肤（osu）：歌曲进度是旧版圆圈、误差条一份旋转 −90°、排行榜在旧版位置；Argon 的进度条与左右两份误差条不出现', async ({ page }) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await startWith(page, { skin: fullSkin(), keyCounter: true, osz: osuMap(39008) })
+  const u = unit(page)
+  const { width: W, height: H } = page.viewportSize()!
+
+  await expect(page.getByTestId('hud-root')).toHaveAttribute('data-layout', 'legacy')
+  // Argon 的件不出现：进度条（时间行、条）、左右两份误差条、两块底板
+  await expect(page.getByTestId('hud-song-progress-info')).toHaveCount(0)
+  await expect(page.getByTestId('hud-hit-error-left')).toHaveCount(0)
+  await expect(page.getByTestId('hud-hit-error-right')).toHaveCount(0)
+  await expect(page.getByTestId('hud-wedge')).toHaveCount(0)
+
+  // 歌曲进度（`LegacySkin.cs:436-444`）：33 × 33 的圆；TopRight / CentreRight；X = −准确率绘制盒宽 − 18，Y = 盒上沿 + 盒高 / 2。
+  // 准确率绘制盒（缩放 0.576 后、不含边距）：宽 (5 × 32 + 12 + 40) × 0.576 = 122.112，上沿 = 分数盒下沿 46.08 + 边距 9 × 0.576，高 48 × 0.576。
+  await expect(page.getByTestId('hud-song-progress')).toHaveAttribute('data-family', 'legacy')
+  const quadWidth = 212 * 0.576
+  const quadTop = 46.08 + 9 * 0.576
+  const quadHeight = 48 * 0.576
+  expectRect('歌曲进度', await rectOf(page, byId('hud-song-progress')), { x: W - (quadWidth + 18 + 33) * u, y: (quadTop + quadHeight / 2 - 33 / 2) * u, width: 33 * u, height: 33 * u })
+  await expect(page.getByTestId('hud-progress'), '「已判 / 总数」的读屏文字仍在').toHaveText(/^\d+ \/ 3$/)
+
+  // 误差条（`:446-453`）：BottomCentre / CentreLeft / 旋转 −90°。盒 26 × 204，转后的外接矩形：横向 W/2 ± 102、纵向贴底 26。
+  await expect(page.getByTestId('hud-hit-error-legacy')).toHaveCount(1)
+  expectRect('误差条', await rectOf(page, byId('hud-hit-error-legacy')), { x: W / 2 - 102 * u, y: H - 26 * u, width: 204 * u, height: 26 * u })
+  // 误差条的「早 / 晚」标签保持直立：它们的外接框仍是 14 × 14 的方块（转了 90° 的方块外接框不变，但朝向看 CSS 的抵消）
+  const labelRotate = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="hud-hit-error-legacy"] .label.early')!).rotate)
+  expect(labelRotate, '标签抵消 −90° 的旋转').toBe('90deg')
+
+  // 排行榜（osu 旧版容器，`OsuLegacySkinTransformer.cs:75-107`）：BottomLeft，位置 (10, −(连击高 40 × 1.56 + 20) × 1.28 − 185)，宽 277.6、高 300
+  const board = page.getByTestId('gameplay-leaderboard')
+  await expect(board).toHaveAttribute('data-layout', 'legacy')
+  expectRect('排行榜', await rectOf(page, byId('gameplay-leaderboard')), { x: 10 * u, y: H - (105.472 + 185 + 300) * u, width: 277.6 * u, height: 300 * u })
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+test('只有血条的最小皮肤：主 HUD 同样是整套旧版布局（圆圈进度、一份旋转的误差条），圆圈量的是页面上实际显示的那件准确率', async ({ page }) => {
+  test.setTimeout(150_000)
+  const errors = collectPageErrors(page)
+  await startWith(page, { skin: healthOnlySkin(), osz: osuMap(39009) })
+  const u = unit(page)
+  const { width: W, height: H } = page.viewportSize()!
+
+  await expect(page.getByTestId('hud-root')).toHaveAttribute('data-layout', 'legacy')
+  await expect(page.getByTestId('hud-song-progress-info')).toHaveCount(0)
+  await expect(page.getByTestId('hud-hit-error-left')).toHaveCount(0)
+  await expect(page.getByTestId('hud-hit-error-right')).toHaveCount(0)
+  await expect(page.getByTestId('hud-song-progress')).toHaveAttribute('data-family', 'legacy')
+  // 准确率是内置的：官方公式照样取那一件的绘制盒（内置件的盒 = 渲染出来的整块）
+  const quad = await rectOf(page, '[data-hud-quad="accuracy"]')
+  expectRect('歌曲进度', await rectOf(page, byId('hud-song-progress')), { x: W - (quad.width / u + 18 + 33) * u, y: quad.y + quad.height / 2 - (33 / 2) * u, width: 33 * u, height: 33 * u })
+  expectRect('误差条', await rectOf(page, byId('hud-hit-error-legacy')), { x: W / 2 - 102 * u, y: H - 26 * u, width: 204 * u, height: 26 * u })
+  // 皮肤没有 combo 字体也没有 hitcircle：osu 的旧版容器没被提供（`OsuLegacySkinTransformer.cs:56-57`），旧版皮肤不给排行榜位置，留在 Argon 的
+  await expect(page.getByTestId('gameplay-leaderboard')).toHaveAttribute('data-layout', 'argon')
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 7. 另外两个容器的布局 JSON：`SongSelect.json`（选歌页）、`Playfield.json`（游玩场）有消费者
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+test('SongSelect.json：选歌页容器按 JSON 的锚点、位置、缩放挂上皮肤里的图（SkinnableSprite），读渲染出来的位置与像素', async ({ page }) => {
+  test.setTimeout(150_000)
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  const skin = buildOsk({
+    'fixture-banner.png': solidPng(64, 32, [255, 0, 0]),
+    // Anchor 18 = Centre；位置 (−100, 50)、缩放 2
+    'SongSelect.json': layoutJson([{ type: 'SkinnableSprite', x: -100, y: 50, scale: 2, anchor: 18, origin: 18, settings: { sprite_name: 'fixture-banner.png' } }]),
+  })
+  await importSkinViaSettings(page, skin)
+  await expect(page.getByTestId('skin-sprite')).toBeVisible({ timeout: 10_000 })
+
+  const main = await rectOf(page, byId('song-select'))
+  const ssU = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('[data-testid="song-select"]')!).getPropertyValue('--ss-u')))
+  const expected = { x: main.x + main.width / 2 - 100 * ssU - 64 * ssU, y: main.y + main.height / 2 + 50 * ssU - 32 * ssU, width: 128 * ssU, height: 64 * ssU }
+  const sprite = await rectOf(page, byId('skin-sprite'))
+  expectRect('选歌页上的精灵', sprite, expected)
+  expectPixel(await shot(page), '选歌页上的精灵（皮肤的红）', sprite, [255, 0, 0])
+
+  await expect(page.getByTestId('skin-layer-SongSelect')).toHaveCount(1)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+test('Playfield.json：游玩场容器铺在 osu 的 playfield 矩形上，按 JSON 挂上皮肤里的图与本站已有的 HUD 件（分数计数器）', async ({ page }) => {
+  test.setTimeout(150_000)
+  const errors = collectPageErrors(page)
+  const skin = buildOsk({
+    'fixture-banner.png': solidPng(64, 32, [255, 0, 0]),
+    // 玩法键 osu：Centre / Centre、位置 (20, 30) 的图；TopLeft / TopLeft、位置 (10, 12) 的内置分数计数器
+    'Playfield.json': layoutJson(
+      [
+        { type: 'SkinnableSprite', x: 20, y: 30, anchor: 18, origin: 18, settings: { sprite_name: 'fixture-banner.png' } },
+        { type: 'ArgonScoreCounter', x: 10, y: 12, anchor: 9, origin: 9 },
+      ],
+      'osu',
+    ),
+  })
+  await startWith(page, { skin, osz: osuMap(39013) })
+  const u = unit(page)
+
+  const stage = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
+    const rect = el.getBoundingClientRect()
+    return { width: el.clientWidth, height: el.clientHeight, left: rect.left, top: rect.top }
+  })
+  const transform = createOsuPlayfieldTransform(stage.width, stage.height)
+  const a = transform.toCanvas(0, 0)
+  const b = transform.toCanvas(512, 384)
+  const frame = { x: stage.left + a.x, y: stage.top + a.y, width: b.x - a.x, height: b.y - a.y }
+  await expect.poll(async () => Math.abs((await rectOf(page, byId('skin-layer-Playfield'))).width - frame.width), { timeout: 10_000, message: 'Playfield 层的宽 = osu playfield 边框的宽' }).toBeLessThan(TOLERANCE_PX)
+  expectRect('Playfield 层', await rectOf(page, byId('skin-layer-Playfield')), frame)
+
+  const sprite = await rectOf(page, `${byId('skin-layer-Playfield')} ${byId('skin-sprite')}`)
+  expectRect('Playfield 里的图', sprite, { x: frame.x + frame.width / 2 + 20 * u - 32 * u, y: frame.y + frame.height / 2 + 30 * u - 16 * u, width: 64 * u, height: 32 * u })
+  expectPixel(await shot(page), 'Playfield 里的图（皮肤的红）', sprite, [255, 0, 0])
+  const score = await rectOf(page, `${byId('skin-layer-Playfield')} ${byId('hud-score-box')}`)
+  expect(Math.abs(score.x - (frame.x + 10 * u)), 'Playfield 里的分数计数器 x').toBeLessThan(TOLERANCE_PX)
+  expect(Math.abs(score.y - (frame.y + 12 * u)), 'Playfield 里的分数计数器 y').toBeLessThan(TOLERANCE_PX)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })

@@ -43,7 +43,7 @@
   data-family="legacy"
   style={`${placementStyle(placement ?? defaultPlacement)};padding:calc(var(--hud-u) * ${margin.top}) calc(var(--hud-u) * ${margin.right}) calc(var(--hud-u) * ${margin.bottom}) calc(var(--hud-u) * ${margin.left})`}
 >
-  <LegacyGlyphText {kit} testid="hud-accuracy" fixedWidth text={formatAccuracy(shown)} srText={formatAccuracy(value)} />
+  <LegacyGlyphText {kit} testid="hud-accuracy" quad="accuracy" fixedWidth text={formatAccuracy(shown)} srText={formatAccuracy(value)} />
 </div>
 
 <style>
