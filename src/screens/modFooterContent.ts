@@ -69,7 +69,7 @@ export function isDeselectAllEnabled(activeAcronyms: readonly string[], typeOf: 
 export interface DeselectAllContext {
   readonly footerPanel: 'mods' | 'options' | null
   readonly searchBoxFocused: boolean
-  /** 本站没有定制区（`ModCustomisationPanel` 属 22i），恒为 true；22i 接上之后由它的展开状态驱动。 */
+  /** 定制区收起着（`ModSelectOverlay.cs:603`）：`SongSelect.svelte` 传 `!customisationExpanded`（22f 接上：定制区里有了种子文本框，展开着时 Backspace 是删字）。 */
   readonly customisationCollapsed: boolean
 }
 

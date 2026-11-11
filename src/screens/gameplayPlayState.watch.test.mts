@@ -65,7 +65,7 @@ test('回放暂停中按「前往结算」：进 finished', () => {
   assert.deepEqual(watch('replayPaused', { type: 'replayGoToResults' }), { state: 'finished', effects: ['finishRun'] })
 })
 
-test('回放暂停不是菜单，也不能重开', () => {
+test('回放暂停不是菜单；但能按住快速重开（官方 ReplayPlayer 的 AllowRestart 缺省为真，16d）', () => {
   assert.equal(menuKindFor('replayPaused'), null)
-  assert.equal(canRestartFrom('replayPaused'), false)
+  assert.equal(canRestartFrom('replayPaused'), true)
 })

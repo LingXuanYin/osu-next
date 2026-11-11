@@ -7,12 +7,12 @@ import {
   DEFAULT_DIM_LEVEL,
   LOADING_BLUR_AMOUNT,
   USER_BLUR_FACTOR,
-  guessVideoMimeType,
   videoTimeSecondsFor,
   videoNeedsResync,
   videoShouldPlay,
   VIDEO_DRIFT_CORRECTION_THRESHOLD_SECONDS,
 } from './backgroundVisuals.ts'
+import { guessVideoMimeType } from '../../beatmap/videoExtensions.ts'
 
 test('官方默认值：dim 0.7、blur 0', () => {
   assert.equal(DEFAULT_DIM_LEVEL, 0.7)

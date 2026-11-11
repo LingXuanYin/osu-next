@@ -7,13 +7,13 @@
 // 容差（位置、滑条控制点，osu!px）：`POSITION_TOLERANCE = 3e-3`。两边的算法逐行相同，差来自两处浮点：
 //   1. 本仓的滑条路径近似（Bézier 细分、圆弧）全程 double，官方 `SliderPath` 的路径点是 float32；
 //   2. 官方的 `MathF.Atan2/Cos/Sin` 是 C 运行时的 float 版本，这里是 `Math.fround(Math.atan2(...))`，最后一位可能不同。
-//   RD 是链式的（每个物件摆在前一个之后），差沿链累积，滑条的旋转角把它放大到控制点上（杠杆臂最长约 400 px）。实测最大偏差见
-//   报告：圆 / 滑条的位置约 7.5e-4，控制点约 1.2e-3；取 3e-3，余量约 2.5 倍。第一个物件起的一长串物件（含全部非滑条的）精确相等。
-// 例外：Catmull 滑条。官方 `Slider` 的 `SliderPath` 设了 `OptimiseCatmull = true`（Slider.cs:36、SliderPath.cs:375-428，把 Catmull 路径
-//   上相距不到 6 px 的点去掉），本仓 `src/beatmap/sliderPath.ts` 没有这一步，路径的端点差约 8e-3 px，旋转后控制点差约 2e-2。
-//   夹具里的 Catmull 滑条放在最后一个，没有物件跟在它后面，所以它的位置仍按 POSITION_TOLERANCE 判（实测 6.1e-5）；只有它自己的控制点、终点与嵌套物件
-//   （由路径算出）按 `CATMULL_TOLERANCE = 5e-2` 判（实测控制点 2.4e-2）。
-
+//   RD 是链式的（每个物件摆在前一个之后），差沿链累积，滑条的旋转角把它放大到控制点上（杠杆臂最长约 400 px）。实测最大偏差
+//   （22f 段 B，19i 与 12c 并入之后，12 个作业、1121 个物件、743 个控制点）：位置 5.2e-4，控制点 4.0e-4，Catmull 滑条的位置与控制点都精确相等；
+//   位置逐位相等的物件 1065 个（段 A2 时 919 个）。取 3e-3，余量约 6 倍。
+// Catmull 滑条（22f 段 B）：段 A2 时本仓滑条路径没有官方 `OptimiseCatmull`（Slider.cs:45、SliderPath.cs:375-428），Catmull 滑条的控制点
+//   差 2.4e-2，所以当时给它单独放宽到 5e-2。12c 并入后这一步在堆叠、难度、判定、游玩时长四处已开，但 `osuRandom.ts` 自己算路径的那一处
+//   漏开（同样的 `Slider.Path`），差没有降下来；补上之后 Catmull 滑条与其它滑条一个口径，不再有单独的容差。
+//
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -30,8 +30,6 @@ const ORACLE = new URL('../../mods/fixtures/oracle-22f/playable-osu.json', impor
 
 /** 位置与控制点的容差，原因见文件头。 */
 const POSITION_TOLERANCE = 3e-3
-/** Catmull 滑条的容差，原因见文件头。 */
-const CATMULL_TOLERANCE = 5e-2
 
 interface OracleControlPoint {
   readonly x: number
@@ -101,22 +99,20 @@ function randomSettings(job: OracleJob): { seed: number; angleSharpness: number 
 }
 
 /**
- * 官方 RD 之前的输入：应用非 RD mod 的谱面，加上官方 P8 堆叠算出的高度。堆叠高度取官方的（RD 之前的作业），不取本仓的
- * `computeStacking`：RD 不读堆叠高度，而本仓的 `computeStacking` 对「圆叠在滑条末端」的堆叠与官方不符（`src/beatmap/stacking.ts` 的
- * 滑条末端是相对路径坐标，没加滑条头的位置；见报告），不该让它混进 RD 的比对。
+ * 官方 RD 之前的输入：应用非 RD mod 的谱面，加上本仓 `computeStacking` 算出的堆叠（官方 P8 之后）。
+ * 08c（D358）修了滑条末端的堆叠之前，这里借官方作业的堆叠高度；现在 `computeStacking` 的高度与官方逐个相等，
+ * 直接用它，同时断言这一点，保证 RD 吃到的就是游玩路径上 `OsuRuleset.loadBeatmap` 吃到的东西。
  */
 function randomInput(job: OracleJob): { beatmap: Beatmap; stacked: StackedObject[] } {
   const beatmap = applyModsToBeatmap(loadRaw(job.fixture), acronyms(job).filter((a) => a !== 'RD'))
   const pre = preRandomJob(job)
   assert.equal(beatmap.hitObjects.length, pre.objects.length, '物件数')
-  return { beatmap, stacked: beatmap.hitObjects.map((object, i) => ({ object, stackHeight: pre.objects[i]!.stackHeight })) }
+  const stacked = computeStacking(beatmap)
+  assert.deepEqual(stacked.map((s) => s.stackHeight), pre.objects.map((o) => o.stackHeight), '本仓的堆叠高度等于官方 RD 之前的')
+  return { beatmap, stacked }
 }
 
 const KIND = { HitCircle: 'circle', Slider: 'slider', Spinner: 'spinner' } as const
-
-function isCatmull(o: OracleObject): boolean {
-  return o.controlPoints?.some((c) => c.type === 'Catmull') ?? false
-}
 
 /** 官方 `PathType` 与本仓 `PathType.kind` 的对应：不带阶数的 BSpline 是 Bézier。 */
 function sameType(ours: PathControlPoint['type'], theirs: OracleControlPoint): boolean {
@@ -140,7 +136,7 @@ function sliderOf(object: HitObject): Extract<HitObject, { kind: 'slider' }> {
 
 /** 滑条上进度 p 处的位置：滑条头 + 路径点（官方 `Position + Path.PositionAt(p)`）。 */
 function pathPoint(slider: Extract<HitObject, { kind: 'slider' }>, progress: number): { x: number; y: number } {
-  const p = positionAtProgress(computeSliderGeometry(slider.controlPoints, slider.expectedDistance), progress)
+  const p = positionAtProgress(computeSliderGeometry(slider.controlPoints, slider.expectedDistance, { optimiseCatmull: true }), progress)
   return { x: Math.fround(slider.x + p.x), y: Math.fround(slider.y + p.y) }
 }
 
@@ -169,8 +165,7 @@ for (const job of randomJobs) {
 
     job.objects.forEach((o, i) => {
       const u = out[i]!.object
-      const catmull = isCatmull(o)
-      const tolerance = catmull ? CATMULL_TOLERANCE : POSITION_TOLERANCE
+      const tolerance = POSITION_TOLERANCE
       assert.equal(u.kind, KIND[o.type], `#${i} 类型`)
       assert.equal(u.time, o.startTime, `#${i} 起始时间`)
       near(u.x, Math.fround(o.x), POSITION_TOLERANCE, `#${i}（${o.type}）x`)
@@ -245,7 +240,7 @@ test('I6：官方滑条的嵌套物件（头、尾、重复点、tick）跟着 R
     job.objects.forEach((o, i) => {
       if (o.type !== 'Slider') return
       const slider = sliderOf(out[i]!.object)
-      const tolerance = isCatmull(o) ? CATMULL_TOLERANCE : POSITION_TOLERANCE
+      const tolerance = POSITION_TOLERANCE
       for (const n of o.nested!) {
         const expected =
           n.type === 'SliderHeadCircle' ? { x: slider.x, y: slider.y }

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseStoryboard } from './parser.ts'
-import { storyboardHasDrawable, storyboardOnlyHasVideo, storyboardReplacesBackground } from './storyboardQueries.ts'
+import { storyboardHasDrawable, storyboardMustAlwaysBePresent, storyboardOnlyHasVideo, storyboardReplacesBackground } from './storyboardQueries.ts'
 
 function parseEvents(lines: string[]) {
   return parseStoryboard(`osu file format v14\n\n[General]\nAudioFilename: a.mp3\n\n[Events]\n${lines.join('\n')}\n`, null)
@@ -81,4 +81,23 @@ test('storyboardReplacesBackground：同名视频在 Video 层时为 false（视
 test('storyboardReplacesBackground：Background 层里没有同名元素时为 false', () => {
   const sb = parseEvents(['Sprite,Background,Centre,"other.jpg",320,240'])
   assert.equal(storyboardReplacesBackground(sb, 'bg.jpg'), false)
+})
+
+// DimmableStoryboard.cs:59：storyboardMustAlwaysBePresent = Overlay 层有任何元素 || 任一层有采样元素。
+test('storyboardMustAlwaysBePresent：空故事板为 false', () => {
+  assert.equal(storyboardMustAlwaysBePresent(parseEvents([])), false)
+})
+
+test('storyboardMustAlwaysBePresent：Overlay 层有元素（哪怕没有命令）为 true', () => {
+  assert.equal(storyboardMustAlwaysBePresent(parseEvents(['Sprite,Overlay,Centre,"a.png",0,0'])), true)
+})
+
+test('storyboardMustAlwaysBePresent：只有 Foreground 精灵为 false；任一层有采样为 true', () => {
+  const fg = ['Sprite,Foreground,Centre,"a.png",0,0', ' F,0,0,100,0,1']
+  assert.equal(storyboardMustAlwaysBePresent(parseEvents(fg)), false)
+  assert.equal(storyboardMustAlwaysBePresent(parseEvents([...fg, 'Sample,1000,Background,"s.wav"'])), true)
+})
+
+test('storyboardMustAlwaysBePresent：Video 层的视频不算', () => {
+  assert.equal(storyboardMustAlwaysBePresent(parseEvents(['Video,0,"v.mp4"'])), false)
 })

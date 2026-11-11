@@ -67,6 +67,7 @@ import { difficultyRange } from '../../scoring/difficultyInterpolation.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
 import { modsWithSettings } from '../../mods/modSettings.ts'
+import { applyOsuRandom, osuRandomOptionsOf } from './osuRandom.ts'
 import { OsuScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { OsuHealthProcessor, PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
@@ -478,12 +479,19 @@ export class OsuRuleset implements ModeRuleset {
   private inputListener: RulesetInputListener<OsuTrackedAction | undefined> | null = null
   /** 17b S1 裁定 1c：谱面控制点（`loadBeatmap` 写入，`dispose` 清空）。只读，供 kiai 与拍点（17b S2 渲染器）使用。 */
   private beatmapControlPoints: ControlPointInfo | null = null
+  /** 17c：谱面的 CS（`loadBeatmap` 写入，已烤 HR / EZ，`dispose` 清空）。光标的自动尺寸（`OsuCursor.cs:107-111`）与游玩区边框的外扩（`OsuPlayfield.cs:170-172`）读它。 */
+  private beatmapCircleSize: number | null = null
   /** 17b S1 裁定 1a：被挡回的按下（note lock / 太早）的只追加历史，`applyInput` 写入，`seekTo()` 按 `timeMs <= targetMs` 过滤。 */
   private rejectedPressLog: RejectedPress[] = []
 
   /** 17b S1 裁定 1a：被挡回的按下（只读，按 `timeMs` 非降序）。 */
   get rejectedPresses(): readonly RejectedPress[] {
     return this.rejectedPressLog
+  }
+
+  /** 17c：谱面的 CS（只读）；未加载谱面或已 `dispose()` 时为 `null`。 */
+  get circleSize(): number | null {
+    return this.beatmapCircleSize
   }
 
   /** 17b S1 裁定 1c：谱面控制点（只读）；未加载谱面或已 `dispose()` 时为 `null`。 */
@@ -519,11 +527,13 @@ export class OsuRuleset implements ModeRuleset {
     const od = beatmap.difficulty.overallDifficulty
 
     // 39e（D375、D378）：连击信息统一由官方 UpdateComboInformation 的移植给出（osu 与 catch 共用同一个函数）。
+    // 22f：连击信息按物件顺序取（下标），不按物件引用——RD 在堆叠之后换了物件，但顺序与连击标记不变。
     const comboInformation = computeComboInformation(beatmap.hitObjects)
-    const comboInformationByObject = new Map<HitObject, (typeof comboInformation)[number]>()
-    for (let i = 0; i < beatmap.hitObjects.length; i++) comboInformationByObject.set(beatmap.hitObjects[i]!, comboInformation[i]!)
 
-    const stackedAll = computeStacking(beatmap)
+    // 22f：官方相位 `WorkingBeatmap.cs:345-349`——RD 是 `IApplicableToBeatmap`，排在堆叠（PostProcess）之后，不重算堆叠高度。
+    const stackedBeforeMods = computeStacking(beatmap)
+    const random = osuRandomOptionsOf(options?.mods ?? [], options?.modSettings)
+    const stackedAll = random ? applyOsuRandom(beatmap, stackedBeforeMods, random) : stackedBeforeMods
     const circles: OsuCircleState[] = []
     const sliders: OsuSliderState[] = []
     const spinners: OsuSpinnerState[] = []
@@ -535,10 +545,10 @@ export class OsuRuleset implements ModeRuleset {
     let beatmapOrder = 0
 
     for (const { object, stackHeight } of stackedAll) {
-      const info = comboInformationByObject.get(object)
+      const order = beatmapOrder++ // 17b S2b：谱面顺序（`stackedAll` 与 `beatmap.hitObjects` 同序，`stacking.ts` 的 `resolve`；`applyOsuRandom` 也保序）
+      const info = comboInformation[order]
       const comboIndex = info?.comboIndexWithOffsets ?? 0
       const indexInCurrentCombo = info?.indexInCurrentCombo ?? 0
-      const order = beatmapOrder++ // 17b S2b：谱面顺序（`stackedAll` 与 `beatmap.hitObjects` 同序，`stacking.ts` 的 `resolve`）
 
       if (object.kind === 'circle') {
         const stackOffset = stackHeight * scale * STACK_OFFSET_MULTIPLIER
@@ -721,6 +731,7 @@ export class OsuRuleset implements ModeRuleset {
     this.spinners = spinners
     this.tickToSpinner = tickToSpinner
     this.beatmapControlPoints = beatmap.controlPoints
+    this.beatmapCircleSize = beatmap.difficulty.circleSize
     this.judgementStack = new JudgementStack()
     this.judgedCount = 0
     this.totalJudgeableCount = descriptors.length
@@ -1128,6 +1139,11 @@ export class OsuRuleset implements ModeRuleset {
     return this.cursor.positionAt(timeMs)
   }
 
+  /** 17c：`cursorPositionAt` 的不分配版本（光标层每帧读），写进 `out`，返回有没有样本。 */
+  cursorPositionInto(timeMs: number, out: { x: number; y: number }): boolean {
+    return this.cursor.positionAtInto(timeMs, out)
+  }
+
   /** 22h-2：当前连击（`ScoreProcessor.Combo`），无分配。FL 的尺寸缩放读它；`getScoreState()` 每次返回新对象，不能每帧调用。 */
   get currentCombo(): number {
     return this.scoreProcessor.combo
@@ -1296,6 +1312,7 @@ export class OsuRuleset implements ModeRuleset {
     this.judgementStack.clear()
     this.tickToSpinner = new Map()
     this.beatmapControlPoints = null
+    this.beatmapCircleSize = null
     this.rejectedPressLog = []
   }
 

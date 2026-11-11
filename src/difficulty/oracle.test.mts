@@ -119,7 +119,9 @@ test('验收覆盖面：四个 ruleset 的原生谱 × 本仓 mod 面板上的�
   for (const mode of ['osu', 'taiko', 'catch', 'mania'] as const) {
     const native = accepted.filter((e) => e.targetRuleset === mode && !isConvert(e))
     assert.ok(native.length > 0, `${mode} 没有原生谱的行`)
-    const panel = [...coreModsForRuleset(mode), ...challengeModsForRuleset(mode)].map((m) => m.acronym)
+    // 22f：RD 不在默认 oracle 里——它的 Seed 缺省为空，官方每次处理谱面都随机抽一个（`Seed.Value ??= RNG.Next()`），没有可复现的星级；RD 的行在 `--profile 22f`（每个作业都带种子）。
+    // 与 run.mjs 的 SEED_DEPENDENT 同一条。
+    const panel = [...coreModsForRuleset(mode), ...challengeModsForRuleset(mode)].map((m) => m.acronym).filter((a) => a !== 'RD')
     const required: string[][] = [[], ...panel.map((a) => [a]), ['HR', 'DT'], ['EZ', 'HT']]
     // 与 run.mjs 的 modSets 同一条件（22h-3c、22h-3d）：两者都在面板上，且不互斥。
     if (panel.includes('HD') && panel.includes('FL') && !exclusive(mode, 'HD', 'FL')) required.push(['HD', 'FL'])

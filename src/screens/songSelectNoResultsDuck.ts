@@ -10,7 +10,11 @@
 //
 // 所以「占位显示中」从假变真的那一刻压一次。占位初始隐藏，因此进场时库是空的、或第一次筛选就没有结果，都是加载完成那一刻从隐藏变成显示，压一次。
 //
-// 纯函数，不碰 Web Audio；调用方（`SongSelect.svelte`）自己记着「上一次占位显示着没有」，初值为 false。
+// 43y（D347 连带）：从游玩、结算回到选歌页时，官方是同一个实例恢复，占位保持离开前的显示 / 隐藏，所以回来时仍无结果不会再压一次。本站回来是新挂载的实例，
+// 占位状态的初值要用离开前的值（进场 = false）；而加载中（`loading`）占位不更新（对应官方第一次筛选之前 `newItemsPresented` 直接返回，`:889-890`），
+// 状态原样带着，不能被「加载中 = 不显示」盖成 false，否则读完库那一刻又会算成隐藏变显示。`stepNoResultsPlaceholder` 是这一步的唯一出处。
+//
+// 纯函数，不碰 Web Audio；调用方（`SongSelect.svelte`）自己记着「上一次占位显示着没有」，初值是离开前的值（进场为 false）。
 
 /**
  * 这一次占位是不是显示着：不在加载中，且库是空的（`setCount`，即 `sets.length`）或可见项为 0（`visibleCount`，即 `visible.length`）。
@@ -25,4 +29,19 @@ export function isNoResultsPlaceholderShown(loading: boolean, setCount: number, 
  */
 export function isNoResultsPlaceholderAppearing(wasShown: boolean, isShown: boolean): boolean {
   return !wasShown && isShown
+}
+
+/**
+ * 看到一次输入之后占位的下一个状态，以及这一次是不是该压低：加载中不动（状态原样、不压）；加载完用 `isNoResultsPlaceholderShown` 算出这一次，
+ * 与 `wasShown` 比，隐藏变显示才压。调用方把返回的 `shown` 记下来，作为下一次的 `wasShown`。
+ */
+export function stepNoResultsPlaceholder(
+  wasShown: boolean,
+  loading: boolean,
+  setCount: number,
+  visibleCount: number,
+): { shown: boolean; appearing: boolean } {
+  if (loading) return { shown: wasShown, appearing: false }
+  const shown = isNoResultsPlaceholderShown(loading, setCount, visibleCount)
+  return { shown, appearing: isNoResultsPlaceholderAppearing(wasShown, shown) }
 }

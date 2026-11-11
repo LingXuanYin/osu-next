@@ -7,7 +7,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { failBackdropFactorAt, failContentAt, failRedFlashAlphaAt } from './failVisual.ts'
+import { failBackdropFactorAt, failContentAt, failRedFlashAlphaAt, failRedFlashAlphaWhen } from './failVisual.ts'
 
 function near(actual: number, expected: number, eps = 1e-9): void {
   assert.ok(Math.abs(actual - expected) <= eps, `期望 ${expected}，实际 ${actual}`)
@@ -69,4 +69,12 @@ test('红闪透明度：0 → 1 为 1，1000 ms 线性到 0，之后恒为 0', (
   near(failRedFlashAlphaAt(1000), 0)
   near(failRedFlashAlphaAt(2500), 0)
   near(failRedFlashAlphaAt(-1), 1)
+})
+
+// 37b：红闪只在开着 `FadePlayfieldWhenHealthLow` 时出现（FailAnimationContainer.cs:135-136：`if (fadePlayfieldWhenHealthLow.Value) redFlashLayer.FadeOutFromOne(1000)`）。
+test('红闪：开关关着时恒为 0，开着时同 failRedFlashAlphaAt', () => {
+  for (const t of [0, 300, 999, 1000, 2500]) {
+    assert.equal(failRedFlashAlphaWhen(false, t), 0, `关着 ${t}`)
+    near(failRedFlashAlphaWhen(true, t), failRedFlashAlphaAt(t))
+  }
 })

@@ -9,12 +9,13 @@
 //
 // 测量（19g 仪器不变式）：
 //   * 几何读钩子 `__owVisibility().cover`（遮罩精灵的真实 y 与纵向缩放换算出的渐变上 / 下边、实心边）；预测用 `helpers/visibility22h4.ts` 与本文件自己的公式，
-//     不 import 产品里的计算函数；`hitPosition` 不写死：由钩子的 `scrollTopPx + scrollLengthPx`（判定线）按官方 1024×768 缩放反推；
+//     不 import 产品里的计算函数；`hitPosition` 取官方回落值 `Stage.HIT_TARGET_POSITION` = 110（`ManiaModHidden.cs:97`，内置外观没有皮肤的 HitPosition；判定线 = 钩子的 `scrollTopPx + scrollLengthPx`）；
 //   * 音符位置（钩子 `objects[].y`）按判定线与滚动长度换算成「距判定线占路径的比例」，用来把遮罩区与音符的真实位置对上；
-//     夹具把 4 个音符放在距判定线 `S − t = 75 / 150 / 1200 / 1350` ms 处；默认滚动窗口 20b 起读设置（速度 8，判定线位置 150）：11485 / 8 × 618 / 643.2 = 1379.378 ms，
-//     所以名义占路径 0.054 / 0.109 / 0.870 / 0.979（20b 之前窗口写死 1500 ms，是 0.05 / 0.10 / 0.80 / 0.90）；读数用钩子量到的比例、不用这几个名义值；
+//     夹具把 4 个音符放在距判定线 `S − t = 75 / 150 / 1200 / 1350` ms 处；默认滚动窗口 20b 起读设置（速度 8；内置外观 20j 起判定线位置取官方回落 110）：11485 / 8 × 658 / 643.2 = 1468.659 ms，
+//     所以名义占路径 0.051 / 0.102 / 0.817 / 0.919（20b 之前窗口写死 1500 ms，是 0.05 / 0.10 / 0.80 / 0.90）；读数用钩子量到的比例、不用这几个名义值；
 //     量到的比例与名义值差 > 0.01 时前提不成立，报出来而不是照名义值断言；
-//   * 像素（E3b）：对 WebGL 默认帧缓冲 `readPixels`，不含 DOM HUD。音符中心点的颜色对「同一行、另一列（那一列此刻在这一行没有音符）」的颜色：
+//   * 像素（E3b）：对 WebGL 默认帧缓冲 `readPixels`，不含 DOM HUD。音符视觉中心点的颜色对「同一列、离音符 126 个逻辑单位之外的一行（这一行没有音符）」的颜色：
+//     内置外观（20j，Argon）每列有自己的列背景色，所以参照取同一列的另一行，不再取另一列；音符锚在时刻所在的底边上、高 42，钩子的 y 是底边，中心 = y 往上 21 个逻辑单位。
 //     完全被遮住的音符应与参照一致（逐通道和 ≤ 12），完全在遮罩外的音符应与参照明显不同（逐通道和 ≥ 60）；渐变段内的音符不断言。
 //     可见音符与参照的差本身是读回有效的对照（读回全 0 时可见音符与参照无差，会红）；
 //   * 全部在暂停态 seek 后读，读数时刻升序。
@@ -56,12 +57,12 @@ interface Expected {
   readonly filledFraction: number
 }
 
-/** `hitPosition`（距 1024×768 画布底边，官方 `Stage.HIT_TARGET_POSITION` 的位置）：由钩子的判定线像素按官方缩放反推；只用来换算 HD / FI 的 `GetHeight`。 */
-function hitPositionLogical(stage: Stage, hitLinePx: number): number {
-  const gs = gameScale(stage)
-  const offY = (stage.height - 768 * gs) / 2
-  return 768 - (hitLinePx - offY) / gs
-}
+/**
+ * HD / FI 的 `GetHeight` 取的 `hitPosition`（官方 `ManiaModHidden.cs:97`：可用高度 = |768 − (皮肤的 HitPosition ?? `Stage.HIT_TARGET_POSITION`)|）。
+ * 内置外观（20j，Argon）没有皮肤的 HitPosition，取 `Stage.HIT_TARGET_POSITION` = 110——它量的是判定线到舞台内容框底边的距离，不是到 768 画布底边的距离
+ * （判定线在 768 − 30 − 110 = 628，20j 之前是 768 − 150 = 618，那时这个值只能由判定线像素反推出 150）。
+ */
+const HIT_TARGET_POSITION = 110
 
 /** HD / FI / CO 此刻的预测（`ManiaModHidden.cs:26-30,60-65,94-103`，`PlayfieldCoveringWrapper.cs`）。 */
 function expected(kind: Kind, combo: number, isBreak: boolean, hitPos: number): Expected {
@@ -81,8 +82,7 @@ function checkCover(bad: string[], kind: Kind, label: string, snap: VisibilitySn
   const lengthPx = c.scrollLengthPx
   const topPx = c.scrollTopPx
   const hitLinePx = topPx + lengthPx
-  const hitPos = hitPositionLogical(stage, hitLinePx)
-  const want = expected(kind, combo, isBreak, hitPos)
+  const want = expected(kind, combo, isBreak, HIT_TARGET_POSITION)
   const filledPx = want.filledFraction * lengthPx
   const gradPx = GRADIENT_FRACTION * lengthPx
   if (!c.mounted) bad.push(`${kind} ${label}：遮罩应挂在音符层上（mounted）`)
@@ -107,8 +107,20 @@ function tapAt(snap: VisibilitySnapshot, column: number, time: number) {
   return snap.objects.find((o) => o.kind === 'tap' && o.column === column && o.time === time)
 }
 
-/** 默认滚动窗口（20b 起读设置）：速度 8 → 11485 / 8，乘 (768 − 判定线位置 150) / (768 − 124.8) = 618 / 643.2（官方 `DrawableManiaRuleset.cs:168-176`、`:183`），手算写死。 */
-const DEFAULT_WINDOW_MS = (11485 / 8) * (618 / 643.2)
+/** 默认滚动窗口（20b 起读设置）：速度 8 → 11485 / 8，乘 (768 − 判定线位置 110) / (768 − 124.8) = 658 / 643.2（官方 `DrawableManiaRuleset.cs:168-176`、`:183`；内置外观判定线位置取 `Stage.HIT_TARGET_POSITION` = 110），手算写死。 */
+const DEFAULT_WINDOW_MS = (11485 / 8) * (658 / 643.2)
+
+/** 内置外观（20j，Argon）音符高 42 个逻辑单位（`ArgonNotePiece`）。 */
+const NOTE_HEIGHT_LOGICAL = 42
+
+/** 参照点的纵坐标（舞台内像素）：同一列、离音符中心 ≥ 126 个逻辑单位、落在 [60, 560]（舞台内容框之内，判定条与键区之上）里的一行——列背景纵向均匀，这一行没有音符。 */
+function refYFor(stage: Stage, centreY: number): number {
+  const gs = gameScale(stage)
+  const offY = (stage.height - 768 * gs) / 2
+  const logical = (centreY - offY) / gs
+  const pick = logical - 126 >= 60 ? logical - 126 : logical + 126
+  return offY + pick * gs
+}
 
 interface PlacedNote {
   readonly column: number
@@ -151,12 +163,11 @@ async function readPlacement(page: Page, stage: Stage, kind: Kind, bad: string[]
   }
 
   // 像素：音符中心点 vs 同一行、另一列的颜色。
-  const halfNote = (22 * gameScale(stage)) / 2 / L // 音符半高占路径的比例（产品 `TAP_HEIGHT = 22` 逻辑单位；只用来留余量，不是被测量）
+  const halfNotePx = (NOTE_HEIGHT_LOGICAL * gameScale(stage)) / 2 // 音符半高（像素）
+  const halfNote = halfNotePx / L // 音符半高占路径的比例（只用来留余量，不是被测量）
   const margin = halfNote + 0.01
-  const colX = new Map<number, number>(placed.map((p) => [p.column, p.x]))
-  const refColumn = (c: number) => (c + 2) % 4 // 另一列：夹具里每一列在别的列的行上都没有音符
   const pts: [number, number][] = []
-  for (const p of placed) pts.push([stage.left + p.x, stage.top + p.y], [stage.left + colX.get(refColumn(p.column))!, stage.top + p.y])
+  for (const p of placed) pts.push([stage.left + p.x, stage.top + p.y - halfNotePx], [stage.left + p.x, stage.top + refYFor(stage, p.y - halfNotePx)])
   const px = await readGlPixels(page, pts)
   const rows: unknown[] = []
   placed.forEach((p, i) => {
@@ -166,7 +177,7 @@ async function readPlacement(page: Page, stage: Stage, kind: Kind, bad: string[]
       bad.push(`列 ${p.column}：读不到 WebGL 像素`)
       return
     }
-    const r = rOf(p)
+    const r = rOf(p) + halfNote // 音符视觉中心距判定线占路径的比例
     const diff = Math.abs(note[0] - ref[0]) + Math.abs(note[1] - ref[1]) + Math.abs(note[2] - ref[2])
     const cls = coverClass(kind, filled.filledFraction, r, margin)
     rows.push({ column: p.column, r, cls, note, ref, diff })
@@ -208,7 +219,7 @@ for (const kind of ['co', 'hd', 'fi'] as const) {
   })
 }
 
-test('E3b mania nomod 对照：没有遮罩（cover 为 null），四个音符的像素都与同一行另一列明显不同', async ({ page }, testInfo) => {
+test('E3b mania nomod 对照：没有遮罩（cover 为 null），四个音符的像素都与同一列另一行明显不同', async ({ page }, testInfo) => {
   test.setTimeout(240_000)
   const errors = collectPageErrors(page)
   const m = maniaMap(-22455)
@@ -221,10 +232,8 @@ test('E3b mania nomod 对照：没有遮罩（cover 为 null），四个音符�
   for (const n of notes) if (!n.o) bad.push(`前提不成立：列 ${n.column} 的音符不在钩子里`)
   if (bad.length === 0) {
     const pts: [number, number][] = []
-    for (const n of notes) {
-      const refCol = notes.find((q) => q.column === (n.column + 2) % 4)!
-      pts.push([stage.left + n.o!.x, stage.top + n.o!.y], [stage.left + refCol.o!.x, stage.top + n.o!.y])
-    }
+    const halfNotePx = (NOTE_HEIGHT_LOGICAL * gameScale(stage)) / 2
+    for (const n of notes) pts.push([stage.left + n.o!.x, stage.top + n.o!.y - halfNotePx], [stage.left + n.o!.x, stage.top + refYFor(stage, n.o!.y - halfNotePx)])
     const px = await readGlPixels(page, pts)
     const rows: unknown[] = []
     notes.forEach((n, i) => {
@@ -284,8 +293,7 @@ test('E3 mania HD：覆盖量随连击从 160 增到 400（combo 100 / 200 / 260
       return
     }
     const hitLinePx = c.scrollTopPx + c.scrollLengthPx
-    const hitPos = hitPositionLogical(stage, hitLinePx)
-    const want = expected('hd', count, false, hitPos)
+    const want = expected('hd', count, false, HIT_TARGET_POSITION)
     const wantEdge = hitLinePx - want.filledFraction * c.scrollLengthPx
     if (Math.abs(c.coverage - want.coverageRel) > COVERAGE_TOL) bad.push(`连击 ${count}：覆盖量应为 ${want.coverageRel}（min(400, 160 + 0.5·${count}) / 768），实际 ${c.coverage}`)
     if (Math.abs(c.filledEdgePx - wantEdge) > GEOM_TOL_PX) bad.push(`连击 ${count}：HD 实心段边缘应在 ${wantEdge} px（占路径 ${want.filledFraction}），实际 ${c.filledEdgePx}（差 ${c.filledEdgePx - wantEdge}）`)

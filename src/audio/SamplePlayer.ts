@@ -135,6 +135,27 @@ function failSoundFallbackUrl(): string {
   return cachedFailSoundFallbackUrl
 }
 
+/** 16d：重开音效的皮肤文件名。官方 `PlayerLoader.cs:307` 的 sampleRestart 有两个查找名，其中 `pause-retry-click` 是 stable 皮肤里这个样本的文件名
+ *  （玩家导入的旧版皮肤带它就用它）；另一个 `Gameplay/restart` 带资源包路径前缀，指向 `ppy.osu.Game.Resources`，永不可抄，本仓不用。 */
+const RESTART_SOUND_SKIN_NAME = 'pause-retry-click'
+
+/** 玩家皮肤没有 `pause-retry-click` 时的本地合成兜底（原创）：短促上扬的三角波一声「咔」，180 ms。
+ *  方向与失败音（下行）、断连音（下行）相反：重开是「回到开头」，听起来该是向上的。峰值 0.6，UI 提示音，比打击音轻。 */
+export function restartSoundFallbackSpec(): SoundSpec {
+  return {
+    durationMs: 180,
+    decayRate: 5,
+    volume: 0.6,
+    layers: [{ waveform: 'triangle', freqHz: 520, sweepToHz: 840, weight: 1 }],
+  }
+}
+
+let cachedRestartSoundFallbackUrl: string | null = null
+function restartSoundFallbackUrl(): string {
+  if (cachedRestartSoundFallbackUrl === null) cachedRestartSoundFallbackUrl = synthSoundDataUri(restartSoundFallbackSpec())
+  return cachedRestartSoundFallbackUrl
+}
+
 /** 24b 号票：Muted mod 节拍器点击——自绘合成，音色与官方 `Gameplay/catch-banana` 无关（那是
  *  指向 `ppy.osu.Game.Resources` 的采样名，永不可抄，见 CLAUDE.md 素材版权判据）。设计：短促的
  *  方波"嗒"声，起音极快、衰减快，听感接近节拍器/军鼓 rimshot，不与任何一款既有打击音（三角波为主）
@@ -1033,6 +1054,26 @@ export class SamplePlayer {
     }
     source.start()
     return source
+  }
+
+  /**
+   * 16d：重开音效（官方 `PlayerLoader.cs:307` 的 sampleRestart，重开那一刻播）。音源：玩家皮肤的 `pause-retry-click` 优先，没有就用合成兜底
+   * （`restartSoundFallbackSpec()`）。是一次性的 UI 提示：不进 `#failSoundSource` 那样的单路记录，所以旧一局卸载（`setBeatmap(null)` →
+   * `#stopAllActive`）不会打断它；不看抑制（它与打击音的静音规则无关）；每次调用各起一路，互不打断。接音效总线 `effectGain`。
+   */
+  playRestartSound(): void {
+    const url = this.#skin.getSampleUrl(RESTART_SOUND_SKIN_NAME) ?? restartSoundFallbackUrl()
+    void this.#cachedDecode(url, () => this.#decodeDataUri(url, (error) => this.#decodeFailureCause.set(url, error))).then((buffer) => {
+      if (!buffer) return
+      const ctx = this.#audio.context
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      const gain = ctx.createGain()
+      gain.gain.value = effectiveSampleVolume(100)
+      source.connect(gain)
+      gain.connect(this.#audio.effectGain)
+      source.start()
+    })
   }
 
   /**

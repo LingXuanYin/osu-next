@@ -54,6 +54,7 @@ import { CatchScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier
 import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStack.ts'
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
 import { catchHardRockOffsetsForMods } from '../../mods/catchHardRockOffset.ts'
+import { mirrorCatchObjects } from './catchMirror.ts'
 import { BASE_WALK_SPEED, BASE_DASH_SPEED, PLAYFIELD_WIDTH, catchHalfWidth, clampCatcherX, hyperDashFractionAt } from './geometry.ts'
 import { catchFallModel, type CatchFallModel } from './catchFall.ts'
 
@@ -208,7 +209,10 @@ export class CatchRuleset implements ModeRuleset {
     // 置 true（`CatchModHardRock.cs:13-16`），转换链据此启用位置扰动（`convert.ts` 里已经实现，
     // 只差调用点没传这个开关）。22c 号票：判定改由 `catchHardRockOffsetsForMods` 单一出处给出，
     // 难度计算（`src/difficulty/catch/calculator.ts`）读同一个函数。
-    const { objects, legacyDrainObjects } = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: catchHardRockOffsetsForMods(mods) })
+    const converted = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: catchHardRockOffsetsForMods(mods, options?.modSettings) })
+    const { legacyDrainObjects } = converted
+    // 22f：MR 是 `IApplicableToBeatmap`（`CatchModMirror.cs:20-29`），在 HR 偏移（PostProcess）之后镜像；掉血用的顶层起止时间只有时刻，不随位置变。
+    const objects = mods.includes('MR') ? mirrorCatchObjects(converted.objects) : converted.objects
     this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, catchAtMs: null, comboAtJudgement: null }))
     this.judgedCount = 0
     this.judgementStack = new JudgementStack()

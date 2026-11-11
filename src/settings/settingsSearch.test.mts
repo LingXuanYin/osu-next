@@ -62,7 +62,7 @@ function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string
   )
 }
 
-test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background/Input 无条目，不建）', () => {
+test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background 无条目，不建；17c 起 Input 有条目，排在 HUD 之后、模组之前，GameplaySection.cs:24-30；osu! 排在规则集的最前，RulesetSection.cs:29-32）', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
     ['skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
@@ -72,12 +72,16 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
     [
       'input-binding',
       'input-mouse',
+      'interface-general',
       'interface-main-menu',
       'interface-song-select',
       'gameplay-audio',
       'gameplay-beatmap',
+      'gameplay-background',
       'gameplay-hud',
+      'gameplay-input',
       'gameplay-mods',
+      'ruleset-osu',
       'ruleset-taiko',
       'ruleset-mania',
       'audio-volume',
@@ -100,9 +104,31 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    29,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；40 的游玩排行榜 +1',
+    43,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4',
   )
+})
+
+test('游玩 > 谱面的条目顺序照官方（BeatmapSettings.cs:26-62）：谱面皮肤、谱面连击色、谱面打击音、故事板与视频、连击色归一化', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-beatmap').map((it) => it.id),
+    ['beatmap-skins', 'beatmap-colours', 'beatmap-hitsounds', 'storyboard-video', 'combo-colour-normalisation'],
+  )
+})
+
+test('游玩 > 背景（BackgroundSettings.cs:21-49）：背景压暗、背景模糊、间奏减弱、血量低时淡出 playfield，排在谱面之后、HUD 之前（GameplaySection.cs:24-30）', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-background').map((it) => it.id),
+    ['background-dim', 'background-blur', 'lighten-during-breaks', 'fade-playfield-when-health-low'],
+  )
+  const ids = SETTINGS_SUBSECTIONS.map((s) => s.id)
+  assert.equal(ids.indexOf('gameplay-background'), ids.indexOf('gameplay-beatmap') + 1)
+  assert.equal(ids.indexOf('gameplay-hud'), ids.indexOf('gameplay-background') + 1)
+})
+
+test('「故事板与视频」可以按 storyboard / video / 故事板 搜到；「间奏减弱」带官方 Keywords「dim」「level」（BackgroundSettings.cs:44）', () => {
+  for (const term of ['storyboard', 'video', '故事板']) assert.ok(itemIds(searchSettings(term).itemVisible).includes('storyboard-video'), term)
+  for (const term of ['dim', 'level']) assert.ok(itemIds(searchSettings(term).itemVisible).includes('lighten-during-breaks'), term)
 })
 
 test('游玩 > HUD 的条目顺序照官方（HUDSettings.cs:23-50）：HUD 可见性、显示回放设置浮层、按键计数器、游玩排行榜', () => {
@@ -186,11 +212,19 @@ test('多词：词不能分摊到两个不同的条目上（一条条目要全�
 })
 
 test('分区标题命中全部词：该分区所有条目都留着（SearchContainer.cs:147，「输入」）', () => {
+  // 原值 → 新值：17c 之前只有输入分区叫「输入」；17c 加了游玩 > 输入小节（官方 `GameplaySettingsStrings.InputHeader`），
+  // 「输入」同时是分区名与小节名，与下面「音频」的情形相同：两处都留着，游玩分区里只剩这个小节。
   const r = searchSettings('输入')
-  assert.deepEqual(sectionIds(r.sectionVisible), ['input'])
+  assert.deepEqual(sectionIds(r.sectionVisible), ['input', 'gameplay'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['input-binding', 'input-mouse', 'gameplay-input'])
   assert.deepEqual(
     itemIds(r.itemVisible),
-    SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id === 'input').map((it) => it.id),
+    [
+      ...SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id === 'input').map((it) => it.id),
+      'gameplay-cursor-size',
+      'auto-cursor-size',
+      'cursor-during-touch',
+    ],
   )
 })
 
@@ -326,7 +360,7 @@ test('改键入口：主面板里是一个「配置」按钮条目，不是一�
 
 test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 排在主菜单之后）：「背景模糊」开关挂在界面分区的选歌小节下（43q 交 32d 接线）', () => {
   const subs = SETTINGS_SUBSECTIONS.filter((s) => s.section === 'interface').map((s) => s.id)
-  assert.deepEqual(subs, ['interface-main-menu', 'interface-song-select'])
+  assert.deepEqual(subs, ['interface-general', 'interface-main-menu', 'interface-song-select'])
   assert.equal(settingsSubsectionTitle('interface-song-select'), '选歌')
   assert.equal(settingsItemLabel('song-select-background-blur'), '背景模糊')
   assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'song-select-background-blur')?.subsection, 'interface-song-select')
@@ -337,6 +371,20 @@ test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 �
   }
   assert.equal(searchSettings('blur').itemVisible['menu-tips'], false)
   assert.equal(searchSettings('blur').subsectionVisible['interface-main-menu'], false)
+})
+
+test('16d：「按住确认的激活时间」在界面分区的通用小节（官方 GeneralSettings.cs:40-48，UserInterfaceSection.cs:24 排在主菜单之前），官方关键词 delay 与中文别名都能搜到', () => {
+  const subs = SETTINGS_SUBSECTIONS.filter((s) => s.section === 'interface').map((s) => s.id)
+  assert.equal(subs[0], 'interface-general', '通用小节在界面分区里排第一')
+  assert.equal(settingsSubsectionTitle('interface-general'), '通用')
+  assert.equal(settingsItemLabel('hold-to-confirm-delay'), '按住确认的激活时间')
+  assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'hold-to-confirm-delay')?.subsection, 'interface-general')
+  for (const q of ['按住确认', '激活时间', 'delay', 'hold-to-confirm', '通用']) {
+    const r = searchSettings(q)
+    assert.equal(r.itemVisible['hold-to-confirm-delay'], true, q)
+    assert.equal(r.subsectionVisible['interface-general'], true, q)
+  }
+  assert.equal(searchSettings('delay').itemVisible['menu-tips'], false)
 })
 
 test('20b：mania 三项在「规则集 → osu!mania」，顺序是方向、速度、时值染色（ManiaSettingsSubsection.cs:34-53），都能搜到（字面量）', () => {
@@ -352,6 +400,34 @@ test('20b：mania 三项在「规则集 → osu!mania」，顺序是方向、速
   // 搜「mania」：小节标题吃掉全部词，三项都留着。
   assert.deepEqual(itemIds(searchSettings('mania').itemVisible), ['mania-scroll-direction', 'mania-scroll-speed', 'mania-timing-colouring'])
   assert.deepEqual(sectionIds(searchSettings('规则集').sectionVisible), ['ruleset'])
+})
+
+test('17c：游玩 > 输入三项（InputSettings.cs:24-42）与规则集 > osu! 五项（OsuSettingsSubsection.cs:30-55）的顺序、标题与搜索（字面量）', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-input').map((it) => it.id),
+    ['gameplay-cursor-size', 'auto-cursor-size', 'cursor-during-touch'],
+  )
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'ruleset-osu').map((it) => it.id),
+    ['osu-snaking-in', 'osu-snaking-out', 'osu-cursor-trail', 'osu-cursor-ripples', 'osu-playfield-border-style'],
+  )
+  assert.equal(settingsSubsectionTitle('gameplay-input'), '输入')
+  assert.equal(settingsSubsectionTitle('ruleset-osu'), 'osu!')
+  // 触屏那一行带官方的 Keywords = "touchscreen"（InputSettings.cs:41）。
+  assert.deepEqual(itemIds(searchSettings('touchscreen').itemVisible), ['cursor-during-touch'])
+  // 官方英文 Caption：Cursor ripples / Snaking out sliders / Playfield border style（RulesetSettingsStrings.cs）。
+  assert.deepEqual(itemIds(searchSettings('cursor ripples').itemVisible), ['osu-cursor-ripples'])
+  assert.deepEqual(itemIds(searchSettings('snaking out').itemVisible), ['osu-snaking-out'])
+  assert.deepEqual(itemIds(searchSettings('playfield border style').itemVisible), ['osu-playfield-border-style'])
+  // 小节标题「osu!」吃掉词时五项都留着；「规则集」分区下 osu! 小节可见。
+  assert.deepEqual(itemIds(searchSettings('osu!').itemVisible).filter((id) => id.startsWith('osu-')), [
+    'osu-snaking-in',
+    'osu-snaking-out',
+    'osu-cursor-trail',
+    'osu-cursor-ripples',
+    'osu-playfield-border-style',
+  ])
+  assert.ok(subsectionIds(searchSettings('拖尾').subsectionVisible).includes('ruleset-osu'))
 })
 
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {

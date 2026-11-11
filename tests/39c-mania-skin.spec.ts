@@ -18,18 +18,15 @@
 //     `startXLogical = (1024 - 288) / 2 = 368`；`hitLineYLogical = 768 - hitPosition = 480`。
 //   - 列 3（最宽那列，索引从 0 起）中心 `columnScreenXFromWidths(3, widths) = 32+32+32 + 192/2 = 192`，
 //     `centreXLogical = 368 + 192 = 560`。
-//   - 默认版式（没有导入皮肤；导入了旧版皮肤但缺对应段时走官方旧版默认，见第二条用例）：4 列等宽 `LOGICAL_COLUMN_WIDTH=90`，
-//     `stageWidthLogical=360`，`startXLogical=(1024-360)/2=332`，`hitLineYLogical=768-150=618`
-//     （`STAGE_BOTTOM_MARGIN(60)+HIT_LINE_FROM_BOTTOM(90)`）。列 3 中心
-//     `columnScreenX(3,4,360)=90*3+45=315`，`centreXLogical=332+315=647`。
-//   - 两种版式算出的判定线 y（480 vs 618）与列 3 中心 x（560 vs 647）都明显不同——足够在
-//     `gameScale` 任意缩放下分辨（相差均 > 60 逻辑单位，乘最小缩放比也不会被舍入抹平）。
+//   - 没有导入皮肤时是内置外观（20j，官方 Argon）：4 列各宽 60、相邻两列间隔 2，舞台 [388, 636)，判定线 768-30-110=628（`ManiaArgonSkinTransformer.cs`、
+//     `Stage.HIT_TARGET_POSITION`），它没有旧版按键图；导入了旧版皮肤但缺对应段时走官方旧版默认，见第二条用例。
+//   - 皮肤版式与内置外观的判定线 y（480 vs 628）与舞台跨度（[368, 656) vs [388, 636)）都明显不同。
 //
-// 断言用 key strip（`keyStrips[column]`，锚点 `(0.5,0)`，顶边贴在判定线，纹理来自
-// `getSkinTextureSync('mania-key')`）：夹具皮肤把 `mania-key1.png`/`mania-key1D.png` 都画成
+// 断言用 key strip（旧版按键图，纹理来自 `getSkinTextureSync('mania-key')`；39k D394 起它的底边贴列底、向上画，不再贴判定线，
+// 官方 `LegacyKeyArea.cs:53` Origin BottomCentre、`:86-87` 下行时锚在 BottomCentre，键位区是整列高的子元素 `Column.cs:98`）：夹具皮肤把 `mania-key1.png`/`mania-key1D.png` 都画成
 // `KEY_TEXTURE_COLOUR` 不透明纯色（`legacyNames.ts:79` 的 `'mania-key': ['mania-key1']` 映射），
-// 在「皮肤几何」预测点采样应为该色，在「默认几何」预测点采样不应为该色（要么落进相邻窄列、要么
-// 落在判定线上方/下方的空白）。
+// 在「皮肤几何」预测点采样应为该色。取样的 y 在列底往上 4 个逻辑单位（旧版舞台上下留白为 0，`Stage.cs:176-177`，列底 = 1024×768 游戏区底边 768；
+// 夹具的按键图高 8，取图的正中）；判定线（HitPosition）不再能由按键图的位置读出，改读渲染器写进 Pixi 的判定线位置（见第一条用例）。
 //
 // **changedExistingAssertions（39d 修复轮 3）**：原本靠 4 条 key strip 之间 0.1 倍列宽的天然间隙
 // 把它们切成 4 段独立游程，逐列比对宽度（旧：`expectedWidthsCanvasPx = SKIN_COLUMN_WIDTHS.map(w =>
@@ -88,8 +85,8 @@ async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
 // 皮肤 `[Mania]` 段解码后的 x768 空间常量（推导见头注释）。
 const SKIN_COLUMN_WIDTHS = [32, 32, 32, 192] as const
 const SKIN_HIT_POSITION = 288
-const DEFAULT_LOGICAL_COLUMN_WIDTH = 90
-const DEFAULT_HIT_LINE_FROM_TOP = 768 - (60 + 90) // 618
+/** 旧版按键图在列底往上 4 个逻辑单位处（图高 8 的正中），见文件头注释（39k D394）。 */
+const KEY_PROBE_Y_LOGICAL = 768 - 4
 
 function columnScreenXFromWidths(localColumn: number, widths: readonly number[]): number {
   let x = 0
@@ -130,30 +127,26 @@ test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判�
     y: gameOffsetY + yLogical * gameScale,
   })
 
-  // 皮肤几何预测点：列 3 中心、判定线略下方几像素（anchor (0.5,0)，顶边贴判定线）。
+  // 皮肤几何预测点：列 3 中心、列底往上 4 个逻辑单位（旧版按键图底边贴列底，见文件头注释）。
   const skinStartX = (1024 - SKIN_COLUMN_WIDTHS.reduce((a, b) => a + b, 0)) / 2
   const skinCol3CentreX = skinStartX + columnScreenXFromWidths(3, SKIN_COLUMN_WIDTHS)
   const skinHitLineY = 768 - SKIN_HIT_POSITION
-  const skinPoint = toCanvas(skinCol3CentreX, skinHitLineY + 6)
-
-  // 默认几何预测点：同一列 3 中心、默认判定线略下方——皮肤生效时这里不应该是 key strip 颜色。
-  const defaultStartX = (1024 - DEFAULT_LOGICAL_COLUMN_WIDTH * 4) / 2
-  const defaultCol3CentreX = defaultStartX + (DEFAULT_LOGICAL_COLUMN_WIDTH * 3 + DEFAULT_LOGICAL_COLUMN_WIDTH / 2)
-  const defaultHitLineY = DEFAULT_HIT_LINE_FROM_TOP
-  const defaultPoint = toCanvas(defaultCol3CentreX, defaultHitLineY + 6)
+  const skinPoint = toCanvas(skinCol3CentreX, KEY_PROBE_Y_LOGICAL)
 
   const png = await page.screenshot()
   const decoded = decodePng(png)
 
   const colourAt = (x: number, y: number) => decoded.getPixel(Math.round(x), Math.round(y))
   const skinPixel = colourAt(skinPoint.x, skinPoint.y)
-  const defaultPixel = colourAt(defaultPoint.x, defaultPoint.y)
 
   const isKeyColour = (p: [number, number, number, number]) =>
     Math.abs(p[0] - KEY_TEXTURE_COLOUR[0]) < 20 && Math.abs(p[1] - KEY_TEXTURE_COLOUR[1]) < 20 && Math.abs(p[2] - KEY_TEXTURE_COLOUR[2]) < 20 && p[3] > 200
 
   expect(isKeyColour(skinPixel), `皮肤几何预测点 (${skinPoint.x.toFixed(1)},${skinPoint.y.toFixed(1)}) 应采样到 key strip 颜色 ${KEY_TEXTURE_COLOUR}，实际 ${skinPixel}`).toBe(true)
-  expect(isKeyColour(defaultPixel), `默认几何预测点 (${defaultPoint.x.toFixed(1)},${defaultPoint.y.toFixed(1)}) 皮肤生效时不应采样到 key strip 颜色，实际 ${defaultPixel}（若为 true 说明几何仍是默认版式，皮肤配置未生效）`).toBe(false)
+  // 判定线（HitPosition 288 → 768 − 288 = 480）：旧版按键图已不贴判定线，像素读不出它，改读渲染器写进 Pixi 的判定线位置
+  // （`__owManiaColumns` 的 `lineBottomY`，画布像素，与舞台元素同坐标系）；皮肤没生效时它是内置外观的 628。
+  const hitLineY = await page.evaluate(() => (window as unknown as { __owManiaColumns: () => ReadonlyArray<{ lineBottomY: number }> }).__owManiaColumns()[0]!.lineBottomY)
+  expect(Math.abs(hitLineY - toCanvas(0, skinHitLineY).y), `判定线应在皮肤 HitPosition 算出的 y=${skinHitLineY}（画布 ${toCanvas(0, skinHitLineY).y.toFixed(1)}），实际 ${hitLineY}`).toBeLessThan(0.5)
 
   // 修复轮 1（F1）：单点采样只能分辨判定线高度，分辨不出列宽——只拔掉 `ColumnWidth`（保留
   // `HitPosition`）时默认等宽版式在列 3 的单点采样仍会命中 key strip（核实方拔线 m1 实测）。
@@ -162,7 +155,7 @@ test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判�
   // 全部同色——逐列切游程比宽度不再可能。改成量"4 条 key strip 拼起来的总跨度"的左右边界，用卡在
   // "皮肤版式跨度内、其余候选版式跨度外"的探针点分辨到底是哪种版式：
   //   - 皮肤版式（本用例）：[368, 656)，宽 288（=32+32+32+192）。
-  //   - 本仓无皮肤默认：[332, 692)，宽 360（=90*4）——比皮肤版式左右各多出 36 个逻辑单位。
+  //   - 内置外观 Argon（没导入皮肤）：[388, 636)，宽 248（=4×62）——它没有旧版按键图，这里只用来说明「落在皮肤跨度之外」的点不会出现 key 颜色。
   //   - 官方旧版默认（导入皮肤但缺 [Mania] 段）：[416, 608)，宽 192（=48*4）——比皮肤版式左右各
   //     窄 48 个逻辑单位。
   // 逐列内部数值（[32,32,32,192] 这个具体分配，而不只是总和 288）是否读对，由
@@ -172,14 +165,14 @@ test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判�
   const EDGE_MARGIN_LOGICAL = 8 // 留够抗锯齿容差，同时小到不会跨进下一个候选版式的跨度
   const probes: Array<{ label: string; xLogical: number; expectKey: boolean }> = [
     { label: '皮肤跨度左边界内侧', xLogical: skinStartX + EDGE_MARGIN_LOGICAL, expectKey: true },
-    { label: '皮肤跨度左边界外侧（落在无皮肤默认跨度内）', xLogical: skinStartX - EDGE_MARGIN_LOGICAL, expectKey: false },
+    { label: '皮肤跨度左边界外侧', xLogical: skinStartX - EDGE_MARGIN_LOGICAL, expectKey: false },
     { label: '皮肤跨度右边界内侧', xLogical: skinStartX + 288 - EDGE_MARGIN_LOGICAL, expectKey: true },
-    { label: '皮肤跨度右边界外侧（落在无皮肤默认跨度内）', xLogical: skinStartX + 288 + EDGE_MARGIN_LOGICAL, expectKey: false },
+    { label: '皮肤跨度右边界外侧', xLogical: skinStartX + 288 + EDGE_MARGIN_LOGICAL, expectKey: false },
     { label: '皮肤跨度内、旧版默认跨度左侧之外', xLogical: 400, expectKey: true },
     { label: '皮肤跨度内、旧版默认跨度右侧之外', xLogical: 620, expectKey: true },
   ]
   for (const probe of probes) {
-    const canvasPoint = toCanvas(probe.xLogical, skinHitLineY + 6)
+    const canvasPoint = toCanvas(probe.xLogical, KEY_PROBE_Y_LOGICAL)
     const actual = isKeyColourAt(decoded, canvasPoint.x, scanY, isKeyColour)
     expect(
       actual,
@@ -198,10 +191,8 @@ test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判�
 //   - 4K 单舞台，keys=4 时旧版默认 columnWidth = [48,48,48,48]，stageWidthLogical = 192，
 //     startXLogical = (1024-192)/2 = 416；hitPositionLogical = 124.8，hitLineYLogical = 768-124.8 = 643.2。
 //   - 列 3 中心 columnScreenXFromWidths(3,[48,48,48,48]) = 48*3 + 24 = 168，centreXLogical = 416+168 = 584。
-//   - 对照本仓「没有导入皮肤」默认版式（4 列等宽 90）：stageWidthLogical=360、startXLogical=332、
-//     hitLineYLogical=618，列 3 中心 647——两者列宽（48 vs 90）与判定线 y（643.2 vs 618）都不同。
-//     本用例只量列宽：扫描行在两种判定线位置下都落在 key strip（高 36）里，分辨不出 124.8 与 150。
-//     默认判定线 124.8 由 `src/skin/import/loadOsk.test.mts` 的字面值断言钉住；判定线接线由上一条用例的 HitPosition 拔线钉住。
+//   - 对照没有导入皮肤时的内置外观（Argon，4 列各宽 60、间隔 2）：舞台 [388, 636)——它没有旧版按键图，所以本用例只量旧版按键图的列宽（48 × 4）。
+//     默认判定线 124.8 由 `src/skin/import/loadOsk.test.mts` 的字面值断言钉住；判定线接线由上一条用例读判定线位置钉住。
 test('已导入的旧版皮肤没有当前键位数的 [Mania] 段时，回落官方旧版默认列宽（48）而不是本仓无皮肤默认（90）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
@@ -227,8 +218,7 @@ test('已导入的旧版皮肤没有当前键位数的 [Mania] 段时，回落�
 
   const legacyStartX = (1024 - LEGACY_DEFAULT_COLUMN_WIDTHS.reduce((a, b) => a + b, 0)) / 2
   const legacyCol3CentreX = legacyStartX + columnScreenXFromWidths(3, LEGACY_DEFAULT_COLUMN_WIDTHS)
-  const legacyHitLineY = 768 - LEGACY_DEFAULT_HIT_POSITION
-  const legacyPoint = toCanvas(legacyCol3CentreX, legacyHitLineY + 6)
+  const legacyPoint = toCanvas(legacyCol3CentreX, KEY_PROBE_Y_LOGICAL)
 
   const png = await page.screenshot()
   const decoded = decodePng(png)
@@ -249,12 +239,12 @@ test('已导入的旧版皮肤没有当前键位数的 [Mania] 段时，回落�
   const EDGE_MARGIN_LOGICAL = 8
   const legacyProbes: Array<{ label: string; xLogical: number; expectKey: boolean }> = [
     { label: '旧版默认跨度左边界内侧', xLogical: legacyStartX + EDGE_MARGIN_LOGICAL, expectKey: true },
-    { label: '旧版默认跨度左边界外侧（落在无皮肤默认跨度内）', xLogical: legacyStartX - EDGE_MARGIN_LOGICAL, expectKey: false },
+    { label: '旧版默认跨度左边界外侧', xLogical: legacyStartX - EDGE_MARGIN_LOGICAL, expectKey: false },
     { label: '旧版默认跨度右边界内侧', xLogical: legacyStartX + 192 - EDGE_MARGIN_LOGICAL, expectKey: true },
-    { label: '旧版默认跨度右边界外侧（落在无皮肤默认跨度内）', xLogical: legacyStartX + 192 + EDGE_MARGIN_LOGICAL, expectKey: false },
+    { label: '旧版默认跨度右边界外侧', xLogical: legacyStartX + 192 + EDGE_MARGIN_LOGICAL, expectKey: false },
   ]
   for (const probe of legacyProbes) {
-    const canvasPoint = toCanvas(probe.xLogical, legacyHitLineY + 6)
+    const canvasPoint = toCanvas(probe.xLogical, KEY_PROBE_Y_LOGICAL)
     const actual = isKeyColourAt(decoded, canvasPoint.x, scanY, isKeyColour)
     expect(
       actual,
