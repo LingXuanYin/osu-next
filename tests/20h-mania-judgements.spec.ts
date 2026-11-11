@@ -23,7 +23,7 @@ import { playCirclesPreciselyUntilTimedIn, waitForGameplayPlaying, type PreciseA
 import { waitForSkipOverlayClear } from './helpers/skipIntroFixtures'
 import { waitForStartClickable } from './helpers/skin39c-catch'
 import { buildSolidColorPng, decodePng } from './helpers/skin39c-mania'
-import { pauseOnce, seekPaused } from './helpers/catch19f-page'
+import { disableBreakLighten, pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { MANIA_KEY_CODES, buildOsz22h4, stageBox } from './helpers/visibility22h4'
 import { closeSettings, openSettings, setScrollDirection } from './helpers/maniaScroll20b'
 import { HitResult } from '../src/scoring/hitResult.ts'
@@ -112,6 +112,7 @@ async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
 /** 选歌页导入 `.osz` 并开局（真实入口，同 39h）。 */
 async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
   await expect(page.getByTestId('song-select')).toBeVisible()
+  await disableBreakLighten(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-20h.osz', mimeType: 'application/octet-stream', buffer: osz })
   const startButton = page.getByTestId('start-difficulty').first()
   await waitForStartClickable(page, startButton)
