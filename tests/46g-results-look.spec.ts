@@ -330,8 +330,9 @@ async function readScene(page: Page): Promise<SceneRaw> {
       fill: num(circle.getAttribute('data-fill') ?? ''),
       gradeProgress: num(circle.getAttribute('data-grade-progress') ?? ''),
       circleScale: num(circle.getAttribute('data-circle-scale') ?? ''),
-      circleW: circle.offsetWidth,
-      circleH: circle.offsetHeight,
+      // 46c：圈宽 230·u 不是整像素，取计算样式（布局尺寸、不受 transform 影响），不取取整过的 offsetWidth。
+      circleW: num(getComputedStyle(circle).width),
+      circleH: num(getComputedStyle(circle).height),
       rankText: (circle.querySelector('[data-testid="results-rank"]') as HTMLElement).textContent?.trim() ?? '',
       letter: {
         opacity: num(getComputedStyle(letter).opacity),
@@ -441,11 +442,20 @@ interface Ctx {
   danger: Rgb
   /** `var(--text-primary)` 解析出的 rgb：失败的 S 的白端（46g 修复轮 C 裁定 2：官方的白在本仓对应这个令牌）。 */
   textPrimary: Rgb
+  /** 一个官方单位的像素（46c：结算页在屏幕层、工具栏显示，u = min(W/1024, (H − 40·s1)/768)）。时间线给的位移、小牌的盒子与环都以单位计。 */
+  u: number
+}
+
+/** 46c：屏幕层单位（官方 `OsuGame.cs:940-942`、`:1108`、`:183`）。 */
+function screenU(page: Page): number {
+  const vp = page.viewportSize()!
+  const s1 = Math.min(vp.width / 1024, vp.height / 768)
+  return Math.min(vp.width / 1024, (vp.height - 40 * s1) / 768)
 }
 
 async function contextOf(page: Page): Promise<Ctx> {
   const resolved = await resolveColours(page, ['var(--danger)', 'var(--text-primary)'])
-  return { danger: resolved[0] ?? [0, 0, 0], textPrimary: resolved[1] ?? [0, 0, 0] }
+  return { danger: resolved[0] ?? [0, 0, 0], textPrimary: resolved[1] ?? [0, 0, 0], u: screenU(page) }
 }
 
 /** `resolveColours` 的结果按变量名对上号。 */
@@ -476,7 +486,7 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
   nearly(s.circleScale, exp.circleScale, TOL_SCALE, `${at}：圈的缩放`)
 
   nearly(s.letter.opacity, exp.rankText.alpha, TOL_OPACITY, `${at}：字母的不透明度`)
-  nearly(s.letter.f, exp.rankText.offsetY, TOL_PX, `${at}：字母的竖直位移`)
+  nearly(s.letter.f, exp.rankText.offsetY * ctx.u, TOL_PX, `${at}：字母的竖直位移`)
   nearly((Math.atan2(s.letter.b, s.letter.a) * 180) / Math.PI, exp.rankText.rotation, TOL_DEG, `${at}：字母的旋转`)
   nearly(s.letter.textScale, exp.rankText.scale, TOL_SCALE, `${at}：字母的缩放`)
   nearly(s.letter.flash, exp.rankText.flashAlpha, TOL_OPACITY, `${at}：闪光层的不透明度`)
@@ -489,7 +499,7 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
     throw new Error(`${at}：这一层应当在（failedS），DOM 里没有 .failed-s`)
   } else {
     nearly(f.opacity, exp.failedS.alpha, TOL_OPACITY, `${at}：失败的 S 的不透明度`)
-    nearly(f.f, exp.failedS.offsetY, TOL_PX, `${at}：失败的 S 的竖直位移`)
+    nearly(f.f, exp.failedS.offsetY * ctx.u, TOL_PX, `${at}：失败的 S 的竖直位移`)
     nearly((Math.atan2(f.b, f.a) * 180) / Math.PI, exp.failedS.rotation, TOL_DEG, `${at}：失败的 S 的旋转`)
     // color-mix(in srgb, var(--danger) P%, var(--text-primary))：P = red × 100（46g 修复轮 C：白端从 #fff 改为令牌）。
     const red = exp.failedS.red
@@ -512,15 +522,15 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
     nearly(dom.opacity, b.alpha, TOL_OPACITY, `${at}：徽章 ${label} 的不透明度`)
     nearly(dom.glow, b.overlayAlpha, TOL_OPACITY, `${at}：徽章 ${label} 的光晕`)
     if (Number.isFinite(b.appearAt)) {
-      // 盒子的实际尺寸（offsetWidth/Height，不受 transform 影响）应当是 2 × BADGE_HALF_*：常量是推断的，这里量一次（2026-10-28 补）。
-      expect(dom.w, `${at}：徽章 ${label} 的盒宽`).toBe(2 * BADGE_HALF_W)
-      expect(dom.h, `${at}：徽章 ${label} 的盒高`).toBe(2 * BADGE_HALF_H)
-      // 位置：圈心为容器的一半，徽章的环比圈大出 BADGE_RING_PAD（官方 :181）；角度按 RankBadge 的 position 转。
+      // 盒子的实际尺寸（offsetWidth/Height，不受 transform 影响，取整到整像素）应当是 2 × BADGE_HALF_* 个单位：常量是推断的，这里量一次（2026-10-28 补）。
+      nearly(dom.w, 2 * BADGE_HALF_W * ctx.u, 1, `${at}：徽章 ${label} 的盒宽`)
+      nearly(dom.h, 2 * BADGE_HALF_H * ctx.u, 1, `${at}：徽章 ${label} 的盒高`)
+      // 位置：圈心为容器的一半，徽章的环比圈大出 BADGE_RING_PAD（官方 :181）；角度按 RankBadge 的 position 转。半宽、环距都是单位数，乘 u。
       const cx = s.circleW / 2
       const cy = s.circleH / 2
       const theta = -Math.PI / 2 - (1 - b.position) * Math.PI * 2
-      nearly(dom.left + BADGE_HALF_W, cx + (cx + BADGE_RING_PAD_X) * Math.cos(theta), TOL_PX, `${at}：徽章 ${label} 的 x`)
-      nearly(dom.top + BADGE_HALF_H, cy + (cy + BADGE_RING_PAD_Y) * Math.sin(theta), TOL_PX, `${at}：徽章 ${label} 的 y`)
+      nearly(dom.left + BADGE_HALF_W * ctx.u, cx + (cx + BADGE_RING_PAD_X * ctx.u) * Math.cos(theta), TOL_PX, `${at}：徽章 ${label} 的 x`)
+      nearly(dom.top + BADGE_HALF_H * ctx.u, cy + (cy + BADGE_RING_PAD_Y * ctx.u) * Math.sin(theta), TOL_PX, `${at}：徽章 ${label} 的 y`)
     }
   }
 
@@ -711,7 +721,8 @@ test('全中一局（X）终态（修复轮 C）：成绩卡的上下顺序与�
   expectBelow(creator, stats)
   // 圈的上边距 40（官方 `ExpandedPanelMiddleContent.cs:110`，`Margin Top 40`），量从艺术家的下缘到圈的上缘。
   // 拔线：把 `.accuracy-circle` 的 margin 上边距 40 改成 0（AccuracyCircle.svelte，即 c5），本段红（读到 0，期望 40）。
-  nearly(circle.box.top - artist.box.bottom, 40, TOL_PX, '圈的上边距（艺术家下缘到圈的上缘）')
+  // 46c：40 是单位数，乘屏幕层单位 u。
+  nearly(circle.box.top - artist.box.bottom, 40 * screenU(page), TOL_PX, '圈的上边距（艺术家下缘到圈的上缘）')
 
   // 小牌的盒子（裁定 3、5）：六个都显示的那一局，盒子不与标题、艺术家、星数一行、总分相交。
   // 拔线：把 `.badge-layer` 上移 30 px（AccuracyCircle.svelte 的 top: -30px，即 c4），小牌压住艺术家，本段红。
