@@ -436,6 +436,15 @@ test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边�
     await expectNoHorizontalScroll(page, at)
   }
 
+  // 窄视口（≤ 720 宽）是 16b2 按 360 × 640 定的纵向版式，固定像素、不进缩放链（u 在这里只有 0.35）：卡片内边距仍是 10 px，缩略图 300 × 60 px。
+  {
+    await setViewport(page, { width: 360, height: 640 })
+    const cardPad = await stylePx(card, ['padding-left'])
+    expect(cardPad['padding-left'], '360×640：卡片内边距 10 px（单位钉成 1 px）').toBeCloseTo(10, 2)
+    const thumb = await stylePx(page.getByTestId('loader-thumbnail'), ['width', 'height'])
+    expect(thumb, '360×640：缩略图 300 × 60 px').toEqual({ width: expect.closeTo(300, 2), height: expect.closeTo(60, 2) })
+  }
+
   // 放行进游玩，暂停，「重试」：重开回到过渡屏（16d），工具栏隐藏，单位 s1。
   await setViewport(page, REFERENCE)
   await advanceToRelease(page, 2300) // 一张卡：停留 1800 + 1 × 500（`playerLoaderRules.ts` 的 pushDelayMs，官方 `PlayerLoader.cs:57`）
