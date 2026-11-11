@@ -38,6 +38,7 @@ import type {
 } from './types.ts'
 import { ControlPointInfo, type ControlPoint } from './controlPoints.ts'
 import { computeSliderGeometry, parseSliderPath, type PathControlPoint } from './sliderPath.ts'
+import { isVideoPath } from './videoExtensions.ts'
 import {
   MAX_COORDINATE_VALUE,
   MAX_PARSE_VALUE,
@@ -69,8 +70,6 @@ const SOUND_NORMAL = 1
 const SOUND_WHISTLE = 2
 const SOUND_FINISH = 4
 const SOUND_CLAP = 8
-
-const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.avi', '.flv', '.mpg', '.wmv', '.m4v'])
 
 export interface ParseBeatmapOptions {
   /** 对齐官方 LegacyBeatmapDecoder.ApplyOffsets：测试期常关掉，好断言未经偏移修正的原始数值。 */
@@ -474,8 +473,7 @@ function handleEvent(beatmap: Beatmap, line: string, ctx: ParseContext): void {
       // Video —— 一些老谱面把背景错标成 Video(type=1)；扩展名不是已知视频格式时按背景处理。
       if (split.length <= 2) break
       const filename = cleanFilename(split[2])
-      const ext = filename.slice(filename.lastIndexOf('.')).toLowerCase()
-      if (!VIDEO_EXTENSIONS.has(ext)) {
+      if (!isVideoPath(filename)) {
         beatmap.backgroundFile = filename
       } else {
         beatmap.videoFile = filename

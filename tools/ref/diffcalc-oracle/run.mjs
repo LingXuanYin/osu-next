@@ -151,7 +151,10 @@ const native = Object.fromEntries(RULESETS.map((r) => [r, fixturesIn(`src/diffic
 const convertSource = 'src/difficulty/osu/fixtures/diffcalc-test.osu' // ppy's synthetic osu! beatmap, converted by the target ruleset
 const catchHardRock = fixturesIn('src/mods/fixtures/catch-conversion').filter((f) => /\/hardrock-[^/]*\.osu$/.test(f))
 
-const offered = (r) => [...coreModsForRuleset(r), ...challengeModsForRuleset(r)].map((m) => m.acronym)
+// 22f: RD's Seed is null unless set, and the official mod then draws one every time it processes a beatmap (`Seed.Value ??= RNG.Next()`), so a default-job row for RD
+// would be one random sample that no calculator can reproduce. RD's rows are in `--profile 22f`, where every job carries its seed.
+const SEED_DEPENDENT = new Set(['RD'])
+const offered = (r) => [...coreModsForRuleset(r), ...challengeModsForRuleset(r)].map((m) => m.acronym).filter((a) => !SEED_DEPENDENT.has(a))
 // Mutually exclusive in this ruleset iff one of the product's group tables holds both (e.g. mania's HD/FI/CO/FL, EZ/AC outside taiko).
 const exclusive = (r, a, b) => [...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(r)].some((g) => g.includes(a) && g.includes(b))
 const modSets = (r) => {
@@ -212,6 +215,10 @@ function jobs22f() {
   add('osu', `${OSU}/diffcalc-test.osu`, ['HR'])
   add('osu', 'src/mods/fixtures/oracle-22f/ow-rd-stack.osu', [])
   add('osu', `${OSU}/ow-hidden-stack.osu`, [])
+
+  // D365 (12c): the Catmull bulb fixture without mods. The default output has the slider end only; this one carries each slider's length
+  // (Path.Distance) and every nested object's position, which is what a test needs to compare against the product's slider geometry.
+  add('osu', `${OSU}/ow-catmull-bulb.osu`, [])
 
   // osu MR: the three reflection axes (MirrorType 0 horizontal, 1 vertical, 2 both). Golden only: the comparison is segment B's.
   for (const reflection of [0, 1, 2]) {

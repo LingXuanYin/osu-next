@@ -32,8 +32,7 @@ export interface BuildCardsInput {
   /** `beatmap.general.epilepsyWarning`（本仓 `src/beatmap/parser.ts` 已经解析 `[General] EpilepsyWarning`）。 */
   epilepsyWarning: boolean
   /**
-   * 官方 `OsuSetting.ShowStoryboard`（`PlayerLoader.cs:206,345`）。本仓还没有故事板开关（故事 444 未落地），
-   * S2 传 `undefined` 即可——缺省按「故事板开着」处理，与官方默认一致。
+   * 官方 `OsuSetting.ShowStoryboard`（`PlayerLoader.cs:206,345`），本仓设置键 `showStoryboard`（37b），`PlayerLoader.svelte` 读设置传进来。缺省按「故事板开着」处理，与官方默认一致。
    */
   showStoryboard?: boolean
 }

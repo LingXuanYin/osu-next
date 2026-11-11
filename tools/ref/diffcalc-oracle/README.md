@@ -51,7 +51,7 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 1. `git -C $OW_REF_ROOT/osu archive pinned-b11b274d` 导出到 `.tmp/diffcalc-oracle/osu-b11b274d/`（已导出过且 `.exported-from` 标记的提交一致就复用）。
 2. `dotnet build --disable-build-servers -c Release tools/ref/diffcalc-oracle/DiffcalcOracle.csproj -p:OsuRoot=<导出目录>/`。
    **`--disable-build-servers` 必须带**：否则 MSBuild 节点复用与编译器服务会在构建后留成孤儿后台进程。不要跑 `dotnet build-server shutdown`（会同时停掉别的会话的构建服务）。
-3. 按产品的 mod 目录生成作业清单 `.tmp/diffcalc-oracle/jobs.json`。
+3. 按产品的 mod 目录生成作业清单 `.tmp/diffcalc-oracle/jobs.json`。RD 不在其中（`run.mjs` 的 `SEED_DEPENDENT`）：它的种子缺省为空，官方每次处理谱面都随机抽一个，没有可复现的星级；RD 的作业在 `--profile 22f`，每个都带种子。
 4. **校准**（`DiffcalcOracle.dll calibrate`）：复算官方四份 `*DifficultyCalculatorTest` 的全部向量；任何一行超出 `CHECK_PRECISION = 0.00001`（星级）或连击不等就 **退出码 2、不写任何产出**。校准不过说明 oracle 不可信，**不要改工具去迁就**，先报告。
 5. 生成（`DiffcalcOracle.dll generate`），写进 `src/difficulty/fixtures/oracle/`。有作业失败时退出码 3、不拷贝（产出留在 `.tmp/diffcalc-oracle/out/`）。
 
@@ -99,8 +99,9 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 
 - **mod 设置**：作业里的一个 mod 可以写成 `{ "acronym": "RD", "settings": { "seed": 42, "angle_sharpness": 3 } }`，键是官方 `APIMod` 的 snake_case 设置名，值是 JSON 基本类型。`Common.cs` 的 `ModFactory.Create(ruleset, acronyms, settings)` 经官方 `APIMod.ToMod` 构造 mod（游戏读回成绩里的 mod 走的就是这条路）；`ToMod` 只在设置拷贝失败时写日志，所以再逐项读回官方 bindable 的值：键不存在、值被拒绝或被精度舍掉，都让这个作业失败，不会悄悄用默认值。枚举（`reflection`）写数值即可（0 水平、1 垂直、2 两者）。数组形式的 mod（`"HR"`）仍然可用，两种写法可以混写。
 - **额外的物件字段**（只在 `--profile 22f` 时输出，见「产出字段」）。
-- **作业**（共 osu 25、taiko 7、catch 7、mania 7）：
+- **作业**（共 osu 26、taiko 7、catch 7、mania 7）：
   - osu RD：`diffcalc-test.osu`（3 个种子 × AngleSharpness 7 与 3）、`ow-rd-stack.osu`（3 组种子与 AngleSharpness，含 1 与 10 两端与负种子）、`ow-hidden-stack.osu`（AngleSharpness 7 与 3.5）、HR + RD；以及上述谱面不带 RD 的作业（RD 之前的状态：HR 之后、堆叠之后，用来核对「RD 不改堆叠高度」）。
+  - 鼓泡夹具 `ow-catmull-bulb.osu` 不带 mod 一个作业（D365）：默认产出只有滑条终点，这个作业带每根滑条的长度（`distance`）与每个嵌套物件的位置；比对在 `src/modes/osu/OsuRuleset.catmullBulbOracle.test.mts`。
   - osu MR：三种反射轴 × 两份谱面（只出 golden，比对在 22f 段 B）。
   - 四个模式的 DA：osu（CS/AR/OD/HP 各设、只设 AR、扩展域）、taiko（Scroll Speed 2 与 0.5、OD 扩展域）、catch（四项、`hard_rock_offsets`）、mania（OD/HP、扩展域 OD 14）（只出 golden）。
   - taiko RD：`diffcalc-test.osu` 3 个种子、`diffcalc-test-strong.osu`。

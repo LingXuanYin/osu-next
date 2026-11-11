@@ -56,5 +56,8 @@ export interface ModeRenderer {
    *  catch 的接盘区连击数跟着它淡入淡出（官方 `CatchComboDisplay.cs:40-44`：`FadeTo(show ? 1 : 0, HUDOverlay.FADE_DURATION, HUDOverlay.FADE_EASING)`），
    *  淡入淡出的时间走传入的游戏时间 `trackTimeMs`（官方走游玩时钟）。不实现就是不跟。 */
   setHudVisible?(visible: boolean, trackTimeMs: number): void
+  /** 可选（17c）：游玩光标现在显不显示（官方 `OsuCursorContainer.PopIn` / `PopOut`：叠层盖住游玩区、回放、触屏时收起）。游玩屏每帧在 `render()` 之前传一次，
+   *  渲染器只在状态变化时有动作；不实现就是该模式没有游玩光标层。 */
+  setCursorVisible?(visible: boolean): void
   dispose(): void
 }

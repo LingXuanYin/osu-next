@@ -26,10 +26,13 @@ import {
   isSpriteAlive,
   type CompiledSprite,
 } from '../../storyboard/evaluate.ts'
-import type { Storyboard, StoryboardLayer } from '../../storyboard/types.ts'
+import { storyboardOnlyHasVideo } from '../../storyboard/storyboardQueries.ts'
+import type { Storyboard, StoryboardLayer, StoryboardVideo } from '../../storyboard/types.ts'
 import { Tween, dimToTint } from '../backdrop/dimTransition.ts'
 import { trackResource } from '../backdrop/resourceCounts.ts'
 import type { StoryboardTextureCache } from './textureCache.ts'
+import { storyboardCanvasAspect } from './storyboardVideo.ts'
+import { DEFAULT_PLAYBACK, StoryboardVideoEntity, type StoryboardPlayback, type StoryboardVideoOptions, type StoryboardVideoState } from './storyboardVideoEntity.ts'
 import {
   adjustOrigin,
   animationFrameIndex,
@@ -54,6 +57,13 @@ export interface StoryboardStageOptions {
   height: number
   /** 每层内容容器是否独立成渲染组（默认是）。2b 的性能实测要 A/B 这个开关。 */
   layerRenderGroups?: boolean
+  /**
+   * 视频来源，按视频元素给：Video 层每个视频元素各调用一次（官方 Video 层对每个可画元素都建 drawable，不挑「主视频」），返回那一条自己路径对应的字节与 MIME；
+   * 返回空（文件缺失之类）只影响那一条。不传就不建视频实体；overlay 实例（没有 Video 层的槽）也不建。
+   */
+  resolveVideo?: (video: StoryboardVideo) => StoryboardVideoOptions | null | undefined
+  /** 整层初始是否显示（官方 `ShowDimContent`，缺省显示）。不显示时不取字节、不建 `<video>`，第一次 `setShown(true)` 才建（官方 `DimmableStoryboard.cs:96-97`：总开关关着不建故事板）。 */
+  shown?: boolean
 }
 
 interface Shell {
@@ -124,6 +134,8 @@ export interface StoryboardStageState {
   /** 在场精灵（按绘制顺序，最多 `maxSprites` 个，防止钩子在超大故事板上卡死页面）。 */
   sprites: StoryboardSpriteState[]
   texture: { ready: number; loading: number; missing: number; decodedBytes: number }
+  /** 视频实体的状态，按 Video 层里的元素顺序，每个已建出的实体一项（取不到字节的元素没有实体）；没有时为空数组。 */
+  videos: StoryboardVideoState[]
 }
 
 /** 单帧里增删的精灵超过这个数就整体重建子节点列表（见 `#syncChildren`）。 */
@@ -156,6 +168,13 @@ export class StoryboardStage {
   /** 上一次 `update` 写给根的 tint / alpha（初值 = 新建根的值），用来判断「这一帧的色调有没有变」。 */
   #lastTint = 0xffffff
   #lastAlpha = 1
+  readonly #resolveVideo: StoryboardStageOptions['resolveVideo']
+  /** Video 层里的视频元素（按出现顺序）；实体在第一次显示时才建（`#buildVideos`）。 */
+  readonly #videoElements: readonly StoryboardVideo[]
+  #videos: StoryboardVideoEntity[] = []
+  #videosBuilt = false
+  /** 整层完全隐藏后，视频已经被告知暂停（之后不再逐帧驱动它们，直到重新显示）。 */
+  #videosPausedForHidden = false
   #disposed = false
 
   constructor(options: StoryboardStageOptions) {
@@ -163,15 +182,30 @@ export class StoryboardStage {
     this.#cache = options.cache
     this.#width = options.width
     this.#height = options.height
-    this.#aspect = options.storyboard.widescreenStoryboard ? 16 / 9 : 4 / 3
+    this.#aspect = storyboardCanvasAspect({ widescreen: options.storyboard.widescreenStoryboard, onlyVideo: storyboardOnlyHasVideo(options.storyboard) })
     this.#renderGroups = options.layerRenderGroups ?? true
+    this.#resolveVideo = options.resolveVideo
+    if (options.shown === false) this.#shown.snap(0)
     this.root = new Container({ label: `storyboard-${options.scope}` })
 
     const compiled = compiledSpritesFor(options.storyboard.layers)
     for (const layer of orderedLayers(options.storyboard.layers, options.scope)) {
       this.#layers.push(this.#createLayer(layer, compiled.get(layer.name) ?? []))
     }
+    this.#videoElements = this.videoSlot ? (options.storyboard.layers.find((l) => l.name === 'Video')?.elements.filter((e): e is StoryboardVideo => e.kind === 'video') ?? []) : []
+    if (this.#shown.target === 1) this.#buildVideos()
     this.resize(this.#width, this.#height)
+  }
+
+  /** 为 Video 层的每个视频元素各建一个实体（只建一次）。取不到来源的元素跳过，不影响别的。 */
+  #buildVideos(): void {
+    const slot = this.videoSlot
+    if (this.#videosBuilt || this.#disposed || !this.#resolveVideo || !slot) return
+    this.#videosBuilt = true
+    for (const video of this.#videoElements) {
+      const options = this.#resolveVideo(video)
+      if (options) this.#videos.push(new StoryboardVideoEntity({ video, options, slot }))
+    }
   }
 
   /** Video 层的屏幕空间槽（37b 把视频放进去）。overlay 实例或没有 Video 层时为 `null`。 */
@@ -195,6 +229,7 @@ export class StoryboardStage {
     if (this.#disposed) return
     if (options.snap) this.#shown.snap(shown ? 1 : 0)
     else this.#shown.retarget(shown ? 1 : 0, nowMs, options.durationMs ?? 0)
+    if (shown) this.#buildVideos()
   }
 
   resize(width: number, height: number): void {
@@ -217,9 +252,11 @@ export class StoryboardStage {
   /**
    * 每帧调用一次（`pixiApp.render()` 之前）。`passing` 决定 Fail / Pass 层显隐（官方 `health >= 0.5`）。
    * 返回「画面的色调相对上一次调用有没有变化、或过渡还在进行」（加载期没有游玩主循环时，调用方据此决定要不要补渲染；
-   * 过渡走完的那一帧 tint / alpha 仍然会变到终值，所以那一帧也返回 true，之后才是 false）。
+   * 过渡走完的那一帧 tint / alpha 仍然会变到终值，所以那一帧也返回 true，之后才是 false）。视频在播且可见时每帧返回 true。
+   *
+   * `playback` 是音轨的播放状态（37b 段 B）：`playing` 为假时视频暂停，`rate` 是游玩速率，视频元素的播放速率跟它。缺省 {playing: true, rate: 1}。
    */
-  update(trackTimeMs: number, passing: boolean, nowMs: number): boolean {
+  update(trackTimeMs: number, passing: boolean, nowMs: number, playback: StoryboardPlayback = DEFAULT_PLAYBACK): boolean {
     if (this.#disposed) return false
     this.#passing = passing
     this.#lastDim = this.#dim.valueAt(nowMs)
@@ -227,6 +264,7 @@ export class StoryboardStage {
     this.root.tint = tint
     const shown = this.#shown.valueAt(nowMs)
     this.root.alpha = shown
+    const videoChanged = this.#updateVideos(trackTimeMs, playback, shown === 0)
     const active = this.#dim.isRunning(nowMs) || this.#shown.isRunning(nowMs) || tint !== this.#lastTint || shown !== this.#lastAlpha
     this.#lastTint = tint
     this.#lastAlpha = shown
@@ -234,7 +272,26 @@ export class StoryboardStage {
     // 完全隐藏且色调没有在变：画面上看不到，不求值（求值是时间的纯函数，重新显示的第一帧不需要追赶）。
     if (shown === 0 && !active) return false
     for (const view of this.#layers) this.#updateLayer(view, trackTimeMs, passing)
-    return active
+    return active || videoChanged
+  }
+
+  /**
+   * 驱动所有视频实体。整层完全隐藏（`hidden`）时只在转入隐藏的那一帧告知暂停，之后不再逐帧驱动（不解码、不 seek）；重新显示的第一帧实体按位置偏差（`videoNeedsResync`）
+   * 重新对齐再播。返回任何一个实体的画面这一帧有没有变化。
+   */
+  #updateVideos(trackTimeMs: number, playback: StoryboardPlayback, hidden: boolean): boolean {
+    if (this.#videos.length === 0) return false
+    if (hidden) {
+      if (this.#videosPausedForHidden) return false
+      this.#videosPausedForHidden = true
+      playback = { playing: false, rate: playback.rate }
+    } else {
+      this.#videosPausedForHidden = false
+    }
+    const canvas = this.getCanvasRect()
+    let changed = false
+    for (const video of this.#videos) if (video.update(trackTimeMs, playback, canvas)) changed = true
+    return changed
   }
 
   getState(maxSprites = 500): StoryboardStageState {
@@ -287,6 +344,7 @@ export class StoryboardStage {
       layers,
       sprites,
       texture: { ready: t.ready, loading: t.loading, missing: t.missing, decodedBytes: t.decodedBytes },
+      videos: this.#videos.map((v) => v.getState()),
     }
   }
 
@@ -294,6 +352,9 @@ export class StoryboardStage {
   dispose(): void {
     if (this.#disposed) return
     this.#disposed = true
+    // 视频实体先撤销：它的精灵在视频槽里，槽随图层一起销毁；`<video>`、blob URL、纹理由它自己的撤销顺序处理。
+    for (const video of this.#videos) video.dispose()
+    this.#videos = []
     for (const view of this.#layers) {
       view.content.removeChildren()
       for (const shell of [...view.active, ...view.pool, ...view.released]) {

@@ -55,6 +55,11 @@
 // `src/modes/taiko/convert.ts` 头注释）；catch HR 的位置偏移属于第 ④/⑦ 步的 processor，见
 // `catchHardRockOffset.ts`。
 //
+// **22f 号票：DA、MR 与 RD 的相位**（同一张表）：DA 是 `IApplicableToDifficulty`（第 ③ 步，与 HR/EZ 同一条路径，`applyModsToDifficulty`）；
+// osu 的 MR 是 `IApplicableToHitObject`（第 ⑥ 步，`OsuModMirror.cs:15`，与 HR 共用 `OsuHitObjectGenerationUtils` 的反射，这里是 `reflectHitObject`）。
+// RD（三个模式）与 catch、mania 的 MR 是 `IApplicableToBeatmap`，排在第 ⑦ 步之后（`WorkingBeatmap.cs:345-349`，osu 的 RD 在堆叠之后），不在这个文件里：
+// 它们改的是转谱之后、堆叠之后的物件，各模式的 `loadBeatmap` 与难度物件模型在那一步调用（`osuRandom.ts`、`taikoRandom.ts`、`columnTransforms.ts`、`catchMirror.ts`）。
+//
 // **22k 号票的相位**（同一张表）：mania 的 HO、IN 是 `IApplicableAfterBeatmapConversion`（`:301-305`，转谱之后、第 ③ 步之前），
 // 按 mods 列表的顺序施加，在 `ManiaRuleset.loadBeatmap` 里（`modes/mania/holdConversionMods.ts`，难度计算走同一个函数）；
 // taiko 的 SW 是 `IApplicableToBeatmap`（`:345-349`，第 ⑦ 步之后），在 `TaikoRuleset.loadBeatmap` 里（`modes/taiko/taikoSwap.ts`）。
@@ -63,6 +68,7 @@
 import type { Beatmap, DifficultySection, HitObject, RulesetId } from '../beatmap/types.ts'
 import { clockRateForMods } from '../difficulty/rateMods.ts'
 import type { SelectedModSettings } from './modSettings.ts'
+import { difficultyAdjustSettingsOf, mirrorReflectionOf, type DifficultyAdjustValues } from './modSettingsConsumers.ts'
 
 const HR_RATIO = Math.fround(1.4)
 const HR_CS_RATIO = Math.fround(1.3)
@@ -82,6 +88,7 @@ function frMul(x: number, ratio: number): number {
   return Math.fround(Math.fround(x) * ratio)
 }
 
+const PLAYFIELD_WIDTH = 512
 const PLAYFIELD_HEIGHT = 384
 
 function applyDifficultyScalars(mode: RulesetId, d: DifficultySection, hardRock: boolean, easy: boolean): DifficultySection {
@@ -128,23 +135,45 @@ function applyDifficultyScalars(mode: RulesetId, d: DifficultySection, hardRock:
   return base
 }
 
+/**
+ * 22f：DA（`ModDifficultyAdjust.ApplySettings`，`ModDifficultyAdjust.cs:122-126`，各模式子类在其上追加）：设了值的项直接覆盖（绝对值，不是比例），
+ * 空的项不动；taiko 的 Scroll Speed 是对 `SliderMultiplier` 的乘子（`TaikoModDifficultyAdjust.cs:58`）。`DifficultyBindable` 是 `float?`，赋给
+ * `BeatmapDifficulty` 的 float 字段（`SliderMultiplier` 是 double，乘的是 float 的值）。没有任何项被设时原样返回同一个引用。
+ * 本模式没有的项（mania 的 CS、AR，taiko 的 CS、AR）在 `difficultyAdjustSettingsOf` 里恒为空，这里不必再分模式。
+ */
+function applyDifficultyAdjust(d: DifficultySection, da: DifficultyAdjustValues): DifficultySection {
+  if (da.circleSize === null && da.approachRate === null && da.overallDifficulty === null && da.hpDrainRate === null && da.scrollSpeed === null) return d
+  return {
+    ...d,
+    circleSize: da.circleSize === null ? d.circleSize : Math.fround(da.circleSize),
+    approachRate: da.approachRate === null ? d.approachRate : Math.fround(da.approachRate),
+    overallDifficulty: da.overallDifficulty === null ? d.overallDifficulty : Math.fround(da.overallDifficulty),
+    hpDrainRate: da.hpDrainRate === null ? d.hpDrainRate : Math.fround(da.hpDrainRate),
+    sliderMultiplier: da.scrollSpeed === null ? d.sliderMultiplier : d.sliderMultiplier * Math.fround(da.scrollSpeed),
+  }
+}
+
 /** `ReflectVerticallyAlongPlayfield`：克隆并翻转单个物件的 y 坐标；滑条控制点是相对偏移，
  *  翻转公式与绝对坐标不同（`y' = -y`，不是 `384 - y`）。circle/spinner 没有控制点，spinner 的
  *  x/y 官方同样会被 `ApplyToHitObject` 处理（`OsuHitObject` 基类都会被翻转，spinner 严格来说
  *  位置恒为 playfield 中心、翻转是恒等操作，这里不特殊跳过、保持逐字对齐官方"对所有 OsuHitObject
  *  调用"这一行为）。 */
-function reflectHitObject(ho: HitObject): HitObject {
-  // 19i 段 A：官方 `OsuHitObjectGenerationUtils.cs:130` 的 `new Vector2(X, OsuPlayfield.BASE_SIZE.Y − osuObject.Y)`：
-  // BASE_SIZE.Y 是 float，减法在 float 上算，外层 fround。控制点的 `-y` 是精确的，不改。
-  const reflectedY = Math.fround(PLAYFIELD_HEIGHT - ho.y)
+function reflectHitObject(ho: HitObject, axis: 'x' | 'y'): HitObject {
+  // 19i 段 A：官方 `OsuHitObjectGenerationUtils.cs:114`、`:130` 的 `new Vector2(BASE_SIZE.X − X, Y)` / `new Vector2(X, BASE_SIZE.Y − Y)`：
+  // BASE_SIZE 是 float，减法在 float 上算，外层 fround。控制点的取反是精确的，不改。
+  // 22f：水平反射（`ReflectHorizontallyAlongPlayfield`，MR 的水平与两者）与垂直反射（HR、MR 的垂直与两者）是同一个函数的两个轴。
+  const moved = axis === 'x' ? { x: Math.fround(PLAYFIELD_WIDTH - ho.x) } : { y: Math.fround(PLAYFIELD_HEIGHT - ho.y) }
   if (ho.kind === 'slider') {
     return {
       ...ho,
-      y: reflectedY,
-      controlPoints: ho.controlPoints.map((cp) => ({ ...cp, position: { x: cp.position.x, y: -cp.position.y } })),
+      ...moved,
+      controlPoints: ho.controlPoints.map((cp) => ({
+        ...cp,
+        position: axis === 'x' ? { x: -cp.position.x, y: cp.position.y } : { x: cp.position.x, y: -cp.position.y },
+      })),
     }
   }
-  return { ...ho, y: reflectedY }
+  return { ...ho, ...moved }
 }
 
 export interface ApplyModsResult {
@@ -165,27 +194,41 @@ function difficultyModFlags(mods: readonly string[]): { hardRock: boolean; easy:
  * 未选 HR/EZ 时原样返回同一个引用。消费方：`applyModsToBeatmapForRuleset`（游玩）、taiko / catch
  * 难度计算器（`src/difficulty/{taiko,catch}/calculator.ts`）。
  */
-export function applyModsToDifficulty(mode: RulesetId, difficulty: DifficultySection, mods: readonly string[]): DifficultySection {
+export function applyModsToDifficulty(mode: RulesetId, difficulty: DifficultySection, mods: readonly string[], settings?: SelectedModSettings): DifficultySection {
   const { hardRock, easy } = difficultyModFlags(mods)
-  return applyDifficultyScalars(mode, difficulty, hardRock, easy)
+  const scaled = applyDifficultyScalars(mode, difficulty, hardRock, easy)
+  // 22f：DA 与 HR、EZ 互斥（面板与 `convertModsForRuleset` 守着），同在时按官方的列表顺序 DA 在后（面板顺序 EZ、HR 先于 Conversion 栏）。
+  return mods.includes('DA') ? applyDifficultyAdjust(scaled, difficultyAdjustSettingsOf(mode, settings ?? {})) : scaled
 }
 
 /**
- * 22c 号票：官方第 ⑥ 步 `IApplicableToHitObject` 里改位置的那一项——只有 `OsuModHardRock` 的
- * `ReflectVerticallyAlongPlayfield`。其余 ruleset / 未选 HR 时原样返回同一个数组引用。
+ * 22c 号票：官方第 ⑥ 步 `IApplicableToHitObject` 里改位置的那一项——`OsuModHardRock` 的 `ReflectVerticallyAlongPlayfield`。
+ * 22f：加上 `OsuModMirror`（`OsuModMirror.cs:23-42`）：水平（x → 512 − x）、垂直（同 HR）或两者（先水平后垂直）。HR 与 MR 互斥；同在时按 mods 列表的顺序逐个施加
+ * （官方对 `IApplicableToHitObject` 的 mod 逐个、对每个物件各施加一遍，物件之间互不影响，次序等价于先 mod 后物件）。
+ * 其余 ruleset / 两个都没选时原样返回同一个数组引用。
  */
-export function applyModsToHitObjects(mode: RulesetId, hitObjects: HitObject[], mods: readonly string[]): HitObject[] {
-  const { hardRock } = difficultyModFlags(mods)
-  return mode === 'osu' && hardRock ? hitObjects.map(reflectHitObject) : hitObjects
+export function applyModsToHitObjects(mode: RulesetId, hitObjects: HitObject[], mods: readonly string[], settings?: SelectedModSettings): HitObject[] {
+  if (mode !== 'osu') return hitObjects
+  let current = hitObjects
+  for (const acronym of mods) {
+    if (acronym === 'HR') {
+      current = current.map((ho) => reflectHitObject(ho, 'y'))
+    } else if (acronym === 'MR') {
+      const reflection = mirrorReflectionOf(mode, settings ?? {})
+      if (reflection !== 'vertical') current = current.map((ho) => reflectHitObject(ho, 'x'))
+      if (reflection !== 'horizontal') current = current.map((ho) => reflectHitObject(ho, 'y'))
+    }
+  }
+  return current
 }
 
 /**
  * 22c 号票：按**目标 ruleset** 施加第 ③、⑥ 两步（难度计算器用：计算器知道自己是哪个 ruleset，
  * 不看谱面自己的 `general.mode`）。未选 HR/EZ 时原样返回同一个 beatmap 引用。
  */
-export function applyModsToBeatmapForRuleset(mode: RulesetId, beatmap: Beatmap, mods: readonly string[]): Beatmap {
-  const difficulty = applyModsToDifficulty(mode, beatmap.difficulty, mods)
-  const hitObjects = applyModsToHitObjects(mode, beatmap.hitObjects, mods)
+export function applyModsToBeatmapForRuleset(mode: RulesetId, beatmap: Beatmap, mods: readonly string[], settings?: SelectedModSettings): Beatmap {
+  const difficulty = applyModsToDifficulty(mode, beatmap.difficulty, mods, settings)
+  const hitObjects = applyModsToHitObjects(mode, beatmap.hitObjects, mods, settings)
   // 22k：mania 的 IN 清空休息段（`ManiaModInvert.cs:76`）。物件的重排在 `ManiaRuleset.loadBeatmap`（`holdConversionMods.ts`），这里只让
   // Gameplay 读的这一份谱面里的休息段与它一致（HUD 显隐、HD / CO / FI 的休息段、非游玩时段都读 `playedBeatmap.breaks`）。
   const breaks = mode === 'mania' && mods.includes('IN') && beatmap.breaks.length > 0 ? [] : beatmap.breaks
@@ -194,12 +237,12 @@ export function applyModsToBeatmapForRuleset(mode: RulesetId, beatmap: Beatmap, 
 }
 
 /**
- * 主入口（游玩路径，`Gameplay.svelte` 烤唯一一次）。`mods` 里只读 `HR`/`EZ`（与 22k 的 mania `IN` 清空休息段），其余 acronym（含
+ * 主入口（游玩路径，`Gameplay.svelte` 烤唯一一次）。`mods` 里只读 `HR`/`EZ`/`DA`/`MR`（与 22k 的 mania `IN` 清空休息段），其余 acronym（含
  * DT/HT/NC/DC）原样忽略——由调用方另外把 `mods` 整份传给 `clockRateForMods`/
  * `getDifficultyCalculator(mode).calculate(beatmap, mods)`。目标 ruleset 取谱面自己的 `general.mode`。
  */
-export function applyModsToBeatmap(beatmap: Beatmap, mods: readonly string[]): Beatmap {
-  return applyModsToBeatmapForRuleset(beatmap.general.mode, beatmap, mods)
+export function applyModsToBeatmap(beatmap: Beatmap, mods: readonly string[], settings?: SelectedModSettings): Beatmap {
+  return applyModsToBeatmapForRuleset(beatmap.general.mode, beatmap, mods, settings)
 }
 
 /**

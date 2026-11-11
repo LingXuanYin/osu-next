@@ -149,6 +149,23 @@ export interface StoryboardStageLike {
   layers: Array<{ name: string; depth: number; visible: boolean; masked: boolean; maskRect: { x: number; y: number; width: number; height: number } | null; entryCount: number; aliveCount: number; poolSize: number; childCount: number; renderGroup: boolean; syncs: { incremental: number; rebuild: number } }>
   sprites: StoryboardSpriteLike[]
   texture: { ready: number; loading: number; missing: number; decodedBytes: number }
+  /** 37b：各视频实体的状态（每个已建出的视频元素一项）。 */
+  videos: StoryboardVideoStateLike[]
+}
+
+export interface StoryboardVideoStateLike {
+  path: string
+  startMs: number
+  started: boolean
+  seekCount: number
+  currentS: number
+  targetS: number
+  playbackRate: number
+  alpha: number
+  readyState: number
+  ended: boolean
+  errored: boolean
+  revoked: boolean
 }
 
 export interface ResourceCountsLike {

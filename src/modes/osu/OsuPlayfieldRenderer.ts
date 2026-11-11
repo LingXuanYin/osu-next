@@ -94,6 +94,10 @@ import {
   type SliderTickPose,
 } from './osuSliderParts.ts'
 import { ARGON_ARROW_SLOTS, ArgonBallView, ArrowSlot } from './osuSliderPartsView.ts'
+import { CURSOR_TEXTURE_NAMES, OsuCursorLayer, type OsuCursorLayerOptions, type OsuCursorSettings } from './osuCursorLayer.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+import { getSetting } from '../../settings/store.ts'
+import type { RulesetInputEvent } from '../types.ts'
 import {
   LEGACY_HIT_FADE_MS,
   compileLegacyFollowCircle,
@@ -107,12 +111,6 @@ import {
   type LegacyHitCircleState,
 } from './osuLegacyFeedbackCurves.ts'
 import { loadLegacyFeedbackSkin, type LegacyFeedbackSkin } from './osuLegacySkin.ts'
-
-/** snaking in/out 开关（17 号票验收条件"snaking in/out 可开关"）——本仓目前没有一个全局设置
- *  store 可以挂（`src/settings` 不存在，`src/` 下现有的设置面都是别的票的范围），先落在渲染器
- *  自己的模块上，导出一个可变对象供调用方直接改字段。若后续有统一设置系统落地，这里应该改成
- *  读那份设置而不是维持一份独立状态——留给接线的 leader/后续票判断。 */
-export const osuSliderSettings = { snakeIn: true, snakeOut: true }
 
 /** 判定结果消失后继续可见的时长（毫秒）——纯观感缓冲，不影响判定分辨率（判定早已由
  *  `OsuRuleset` 定型），只是给命中/miss 反馈一个不那么突兀的收尾。 */
@@ -168,6 +166,8 @@ const BORDER_FADE_BANK_NAMES: readonly string[] = Array.from({ length: ARGON_BOR
 /** 17b S2b：`create()` 的可选第五个参数。节点单测注入判定色表的读法与环爆的随机源（单测里没有 DOM、也要可复现）；产品里不传。 */
 export interface OsuFeedbackOptions {
   readonly judgement?: OsuJudgementLayerOptions
+  /** 17c：光标层的墙钟与颜色读法（节点单测注入；产品里不传）。 */
+  readonly cursor?: OsuCursorLayerOptions
 }
 
 /** 闪光图的画布边长（osu!px，`argonCircleFlash` 的 218：圆半径 32 + 发光半径 76.8 向上取整的两倍）。 */
@@ -344,6 +344,13 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 17b S2a：所有 Pixi 节点经这一个工厂建（按种类计数，供 `__owOsuFeedbackStats` 钩子与节点单测用）。 */
   private readonly nodes = new OsuNodeFactory()
+  /** 17c：光标层（游玩区边框、光标、拖尾、涟漪）。边框在舞台最底，光标容器在判定层与 FL 之间。 */
+  private readonly cursorLayer: OsuCursorLayer
+  /** 17c：光标层每帧读的设置，复用同一个对象（`render()` 开头改写）。 */
+  private readonly cursorSettings: OsuCursorSettings = { trail: true, ripple: false, borderStyle: 'none', cursorSize: 1, autoCursorSize: false }
+  /** 17c D362：滑条 snaking 开关，`render()` 开头从设置读一次。 */
+  private snakeIn = true
+  private snakeOut = true
   /** 17b S2a：跟随点层，在物件层之下（官方 `OsuPlayfield.cs:69` 的层序：`FollowPoints` 在 `HitObjectContainer` 前面）。 */
   private readonly followLayer: Container
   /** 17b S2b：判定层的两个容器。官方层序（`OsuPlayfield.cs:60-74`）：`FollowPoints`、`judgementLayer`、`HitObjectContainer`、`judgementAboveHitObjectLayer`、`approachCircles`；
@@ -464,6 +471,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.hitCircleFont = hitCircleFont
     this.visibility = visibility
     this.spinnerColours = readArgonSpinnerColoursFromTokens()
+    // 17c：边框是游玩区的第一个子节点（官方 `OsuPlayfield.cs:62-65`），所以先于所有层加进舞台。
+    this.cursorLayer = new OsuCursorLayer(this.nodes, feedback?.cursor)
+    this.stage.addChild(this.cursorLayer.border)
     this.followLayer = this.nodes.container()
     this.followLayer.label = 'osu-follow-points'
     this.stage.addChild(this.followLayer)
@@ -478,6 +488,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.stage.addChild(this.judgementAbove)
     // 17b S2b：判定色在这里读一次（读法可注入，见 `OsuJudgementLayerOptions`）。
     this.judgement = new OsuJudgementLayer(this.nodes, this.judgementBelow, this.judgementAbove, { ...feedback?.judgement, legacy })
+    // 17c：光标容器在物件与判定之上（官方 `Playfield.cs:146`），在 FL 之下（FL 在 Overlays 里，`DrawableRuleset.cs:184-188`）——FL 层在下面构造时才加进舞台。
+    this.stage.addChild(this.cursorLayer.root)
     const fl = visibility.flashlight
     if (fl) {
       this.flField = new FlashlightField(this.stage, flashlightShapeOf('osu'), flashlightSmoothness('osu'), initialWidth, initialHeight)
@@ -511,6 +523,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       getSkinTexture('followpoint'),
       // 17b S2b：内置那一路（Argon）的分层纹理、跟随圈、判定的环与圆点。
       ...ARGON_TEXTURE_NAMES.map((name) => getSkinTexture(name)),
+      // 17c：光标、拖尾、涟漪的内置纹理。
+      ...CURSOR_TEXTURE_NAMES.map((name) => getSkinTexture(name)),
       // 17b S2b-F1：边框的厚度档（第 0 档已在上面）。
       ...BORDER_BANK_NAMES.slice(1).map((name) => getSkinTexture(name)),
       ...BORDER_FADE_BANK_NAMES.slice(1).map((name) => getSkinTexture(name)),
@@ -551,6 +565,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const r = ruleset as OsuRuleset
     this.lastRuleset = r
     this.lastTrackTimeMs = trackTimeMs
+    this.snakeIn = getSetting(SETTINGS_SCHEMA.sliderSnakingIn)
+    this.snakeOut = getSetting(SETTINGS_SCHEMA.sliderSnakingOut)
     const circles = r.circleStates
     const transform = this.transform
     const stillVisible = this.stillVisibleCircles
@@ -612,7 +628,25 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.judgement.render(r, trackTimeMs, transform)
     // 21e 1b-A2：物件层（官方 `HitObjectContainer`）的淡出，游戏时钟 1250 ms 线性（`FailAnimationContainer.cs:133`）；这一层里只有物件（圆、滑条、转盘），没有别的东西。
     if (this.failBook.active) this.objectsLayer.alpha = this.failBook.layerAlpha(trackTimeMs)
+    // 17c：光标层（边框、光标、拖尾、涟漪）。位置读 `cursorPositionInto`，与 FL、AP、回放同源。
+    const cursorSettings = this.cursorSettings
+    cursorSettings.trail = getSetting(SETTINGS_SCHEMA.cursorTrailEnabled)
+    cursorSettings.ripple = getSetting(SETTINGS_SCHEMA.cursorRippleEnabled)
+    cursorSettings.borderStyle = getSetting(SETTINGS_SCHEMA.playfieldBorderStyle)
+    cursorSettings.cursorSize = getSetting(SETTINGS_SCHEMA.gameplayCursorSize)
+    cursorSettings.autoCursorSize = getSetting(SETTINGS_SCHEMA.autoCursorSize)
+    this.cursorLayer.update(r, trackTimeMs, transform, cursorSettings)
     this.updateFlashlight(r, trackTimeMs)
+  }
+
+  /** 17c：ruleset 的按下 / 松开通知（`ModeRenderer.onRulesetInput`，游玩屏转发；真实输入、回放与自动游玩同一个入口）。光标的按下放大与涟漪读它。 */
+  onRulesetInput(event: RulesetInputEvent): void {
+    this.cursorLayer.onRulesetInput(event)
+  }
+
+  /** 17c：叠层盖住游玩区（暂停、恢复确认门、失败菜单）时传 false，移开传 true；游玩光标随之淡出缩小 / 淡入（官方 `OsuCursorContainer.PopOut` / `PopIn`）。游玩屏每帧传一次。 */
+  setCursorVisible(visible: boolean): void {
+    this.cursorLayer.setVisible(visible)
   }
 
   /** 22h-2：FL 层每帧一次。中心跟随光标（`OsuRuleset.cursorPositionAt`，步进用游玩时间的帧间增量），尺寸由 `FlashlightSizeDriver` 给，
@@ -713,10 +747,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.bodyShake.position.x = sliderShake
     visual.partsShake.position.x = sliderShake
 
-    // snake-in：复用命中圈同款 fadeIn 曲线（没有官方 golden，纯观感近似，见 osuSliderSettings 头注释）。
+    // snake-in：复用命中圈同款 fadeIn 曲线（没有官方 golden，纯观感近似；开关是设置 `sliderSnakingIn` / `sliderSnakingOut`，17c D362）。
     // snake-out：命中之后从尾端向头端收缩，而不是整体瞬间消失。
-    const snakeInFraction = osuSliderSettings.snakeIn && trackTimeMs < s.startTime ? fadeInProgress : 1
-    const snakeOutFraction = osuSliderSettings.snakeOut && trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
+    const snakeInFraction = this.snakeIn && trackTimeMs < s.startTime ? fadeInProgress : 1
+    const snakeOutFraction = this.snakeOut && trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
     const visibleFraction = clamp01(Math.min(snakeInFraction, snakeOutFraction))
 
     const comboColour = currentSkin.getComboColour(s.comboIndex)
@@ -761,7 +795,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const arrowTimeline = this.arrowTimeline
     arrowTimeline.sliderPreemptMs = s.preemptMs
     arrowTimeline.spanDurationMs = s.spanDuration
-    arrowTimeline.snakingIn = osuSliderSettings.snakeIn
+    arrowTimeline.snakingIn = this.snakeIn
     let repeatIndex = 0
     for (let i = 0; i < s.nested.length; i++) {
       const n = s.nested[i]!
@@ -825,7 +859,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       const timeline = this.tailTimeline
       timeline.appearMs = sliderEndCircleAppearMs(tailIndex, tailEvent.time, s.startTime, s.preemptMs, s.spanDuration)
       timeline.fadeInMs = tailIndex > 0 ? 0 : s.fadeInMs
-      timeline.delayMs = osuSliderSettings.snakeIn && tailIndex === 0 ? s.preemptMs / 3 : 0
+      timeline.delayMs = this.snakeIn && tailIndex === 0 ? s.preemptMs / 3 : 0
       timeline.judgedAtMs = tailEvent.judged ? tailEvent.judgedAtMs : null
       timeline.hit = tailEvent.judged && tailEvent.result !== null && isHit(tailEvent.result)
       // 22h-2：HD 下尾与滑条头同一条曲线（`OsuModHidden.cs:148-151`）；非 HD 恒 1。
@@ -2121,6 +2155,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.removeFeedbackHook()
     this.removeLegacyGlyphHook()
     this.flField?.dispose()
+    this.cursorLayer.dispose()
     this.followLayer.destroy({ children: false })
     this.judgementBelow.destroy({ children: false })
     this.objectsLayer.destroy({ children: false })

@@ -1,6 +1,6 @@
 # 22f：难度变换类 mod：DA / Mirror / Random（四模式）（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**22i**（DA 的设置项走 22i 的 `SettingSource` 数据模型与面板定制区；没有定制区，DA 只能固定在一个写死的值上，那不叫「难度调节」）。Mirror / Random 不依赖 22i，但同一份 `catalogue.ts` 与 `applyModsToBeatmap.ts` 归属，一并串行。
 **性质**：功能 parity（数值 + 功能）。**起因**：45 号对账（2026-10-14）查出 spec 故事 148、153 与 125（mania 侧）从未开票；DEBTS **D117**。
@@ -93,7 +93,7 @@
 
 ## 段 A1 审查（2026-10-29，leader）
 
-**代码**：leader 按路径提交在 `lane/22f`（`961c4989`），只新建了 8 个文件，没有改已有文件。
+**代码**：leader 按路径提交在 `lane/22f`（`9d1d8830`），只新建了 8 个文件，没有改已有文件。
 - `src/mods/dotnetRandom.ts`：`DotNetRandom`。
 - `src/modes/taiko/taikoRandom.ts`：`setTaikoHitType`、`applyTaikoRandom`。
 - `src/modes/mania/columnTransforms.ts`：RD 的列置换与 MR。
@@ -133,7 +133,7 @@
 
 ## 段 A2 审查（2026-10-30，leader）
 
-**代码**：leader 按路径提交在 `lane/22f`（`428093a6`）。证据入库在 [segA2/](../lane-reports-2026-10-01/22f-evidence/segA2/)。
+**代码**：leader 按路径提交在 `lane/22f`（`b055da32`）。证据入库在 [segA2/](../lane-reports-2026-10-01/22f-evidence/segA2/)。
 - `src/modes/osu/osuRandom.ts`：`applyOsuRandom(beatmap, stacked, { seed, angleSharpness })`，照 `OsuModRandom` 与 `OsuHitObjectGenerationUtils` 移植。
   - float32 的地方套 `Math.fround`。
   - 场地对角线照官方取 `LengthFast`，值是 640.99506，不是 640。
@@ -190,7 +190,7 @@
 
 D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/22f` 已删。删之前按规程列过链接与 reparse point。证据此前已入库。
 
-分支 `lane/22f` 保留在 `428093a6`。下一段开工前，leader 用 `git worktree add .claude/worktrees/22f lane/22f` 重建，再把集成分支并进来。
+分支 `lane/22f` 保留在 `b055da32`。下一段开工前，leader 用 `git worktree add .claude/worktrees/22f lane/22f` 重建，再把集成分支并进来。
 
 ## 19i 并入之后（2026-10-30，leader）
 
@@ -200,3 +200,7 @@ D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/22f` 已删。删之
 - osu 难度的 LazyEndPosition 结合顺序。
 
 osu 堆叠后的坐标与滑条终点都会变，官方值不变，本仓应当更接近官方。下一段开工前，leader 把集成分支并进 `lane/22f`，在合并后的树上重跑 `osuRandom.test.mts` 与 22f 的 oracle 比对（[19i 票面「与 22f 的关系」](19i-float-arithmetic-in-judgement.md)）。逐位相等的条数只许升不许降；降了先停下来报。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `95110c40`。实现方 impl/22f da2fb998：npm run check 7663/7663；22f spec 6/6（--gpu，fff1c0e0，其后只并入文档与 39d spec）；视觉四轮（定制区、MR/RD/DA 游玩帧、种子框键盘、Extended Limits 与重置）；impeccable detect 两文件零发现。leader 并入后 check 7663/7663。已知偏离记 needs-triage：面板里 RD 与 DA 的顺序按平铺顺序、与官方不同；RD 种子未设时难度与星级显示用回退种子 0。

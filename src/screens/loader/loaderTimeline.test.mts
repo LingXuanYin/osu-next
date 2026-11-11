@@ -16,9 +16,11 @@ import {
   FOOTER_POP_OUT_UNITS,
   STAR_PILL_FADE_IN_MS,
   backgroundBrightnessAt,
+  contentInDelayMs,
   footerPopOutAt,
   loaderVisualAt,
   playerEntryVisualAt,
+  restartBackdropAlphaAt,
   starPillAlphaAt,
 } from './loaderTimeline.ts'
 
@@ -261,9 +263,92 @@ test('U5 超过退场终点的 t：返回端点，exited 为真', () => {
   assert.equal(v.logoAlpha, 0)
 })
 
-test('U5 快速重开参数不改变取值（S1 只留参数，黑层归 16d）', () => {
-  assert.deepEqual(loaderVisualAt(700, { quickRestart: true }), loaderVisualAt(700))
-  assert.deepEqual(loaderVisualAt(2000, { releaseAtMs: 1800, quickRestart: true }), loaderVisualAt(2000, { releaseAtMs: 1800 }))
+// ---- 重开（16d：`PlayerLoader.OnResuming` → `contentIn()`，`PlayerLoader.cs:393-409,582-642`） ----
+// 重开时过渡屏是同一个实例复位，元数据早已淡入（`:380-382` 只在 `OnEntering` 排一次），所以元数据 alpha 恒为 1。
+
+test('U5 普通重开：内容照常 500 ms 淡入、650 ms 缩放（:614-618），元数据不再等 500 ms，卡片与侧栏 0 延迟出现（:622 delayBeforeSideDisplays=0）', () => {
+  const v = loaderVisualAt(0, { restarted: true })
+  near(v.contentScale, 0.7)
+  near(v.contentAlpha, 0)
+  near(v.metadataAlpha, 1, '元数据恒为 1')
+  near(v.cardOffset, -1)
+  near(v.cardAlpha, 0)
+  const mid = loaderVisualAt(250, { restarted: true })
+  near(mid.contentAlpha, outQuint(250 / 500))
+  near(mid.contentScale, 0.7 + 0.3 * outQuint(250 / 650))
+  near(mid.metadataAlpha, 1)
+  near(mid.cardOffset, -1 + outQuint(250 / 500), '卡片横移从重开起算，不等 750 ms')
+  near(mid.cardAlpha, applyEasing(EASING_OUT, 250 / 500))
+  near(mid.sideOffset, 1 - outQuint(250 / 500))
+  const done = loaderVisualAt(650, { restarted: true })
+  near(done.contentScale, 1)
+  near(done.contentAlpha, 1)
+  near(done.cardOffset, 0)
+})
+
+test('U5 普通重开：logo 线性 350 ms 淡入（LogoArriving 的 FadeIn(350)，:470），背景亮度与首次进场相同', () => {
+  near(loaderVisualAt(0, { restarted: true }).logoAlpha, 0)
+  near(loaderVisualAt(175, { restarted: true }).logoAlpha, 0.5)
+  near(loaderVisualAt(350, { restarted: true }).logoAlpha, 1)
+  near(loaderVisualAt(100, { restarted: true }).backgroundBrightness, loaderVisualAt(100).backgroundBrightness)
+})
+
+test('U5 快速重开：内容 500 ms 之前不可见，之后 500 ms OutQuint 淡入，缩放一直是 1（:604-607）', () => {
+  const early = loaderVisualAt(499, { restarted: true, quickRestart: true })
+  near(early.contentAlpha, 0)
+  near(early.contentScale, 1)
+  near(loaderVisualAt(500, { restarted: true, quickRestart: true }).contentAlpha, 0)
+  near(loaderVisualAt(750, { restarted: true, quickRestart: true }).contentAlpha, outQuint(250 / 500))
+  near(loaderVisualAt(1000, { restarted: true, quickRestart: true }).contentAlpha, 1)
+  near(loaderVisualAt(750, { restarted: true, quickRestart: true }).contentScale, 1)
+})
+
+test('U5 快速重开：元数据已显示，侧栏与提示卡不淡入（:586-611 只有普通分支里有 sideContent / disclaimers 的淡入）', () => {
+  for (const t of [0, 300, 700, 1500]) {
+    const v = loaderVisualAt(t, { restarted: true, quickRestart: true })
+    near(v.metadataAlpha, 1, `metadata@${t}`)
+    near(v.cardOffset, -1, `cardOffset@${t}`)
+    near(v.cardAlpha, 0, `cardAlpha@${t}`)
+    near(v.sideOffset, 1, `sideOffset@${t}`)
+    near(v.sideAlpha, 0, `sideAlpha@${t}`)
+  }
+})
+
+test('U5 快速重开：logo 等 500 ms 再线性淡入 350 ms（LogoArriving 的 Delay(500).FadeIn(350)，:464-468）；背景不压暗（:516、:525）', () => {
+  near(loaderVisualAt(499, { restarted: true, quickRestart: true }).logoAlpha, 0)
+  near(loaderVisualAt(675, { restarted: true, quickRestart: true }).logoAlpha, 0.5)
+  near(loaderVisualAt(850, { restarted: true, quickRestart: true }).logoAlpha, 1)
+  for (const t of [0, 100, 400, 2000]) near(loaderVisualAt(t, { restarted: true, quickRestart: true }).backgroundBrightness, 1, `brightness@${t}`)
+})
+
+test('U5 快速重开中途放行：内容从那一刻的 alpha 起退，缩放从 1 起退，卡片仍在屏外', () => {
+  const atRelease = loaderVisualAt(700, { restarted: true, quickRestart: true })
+  const v = loaderVisualAt(700 + 150, { restarted: true, quickRestart: true, releaseAtMs: 700 })
+  near(v.contentAlpha, atRelease.contentAlpha * (1 - outQuint(150 / 300)))
+  near(v.contentScale, 1 + (0.7 - 1) * outQuint(150 / 600))
+  near(v.cardOffset, -1)
+  assert.equal(loaderVisualAt(700 + 300, { restarted: true, quickRestart: true, releaseAtMs: 700 }).exited, true)
+  assert.equal(loaderVisualAt(700 + 299, { restarted: true, quickRestart: true, releaseAtMs: 700 }).exited, false)
+})
+
+test('U5 首次进场不受重开参数影响：缺省参数与 restarted: false 逐项相同', () => {
+  assert.deepEqual(loaderVisualAt(700, { restarted: false }), loaderVisualAt(700))
+  assert.deepEqual(loaderVisualAt(2000, { releaseAtMs: 1800, restarted: false }), loaderVisualAt(2000, { releaseAtMs: 1800 }))
+})
+
+test('U5 装配 Player 的时刻：首次进场与普通重开等缩放走完（650 ms，:616-620），快速重开立即（:602 prepareNewPlayer）', () => {
+  assert.equal(contentInDelayMs({}), 650)
+  assert.equal(contentInDelayMs({ restarted: true }), 650)
+  assert.equal(contentInDelayMs({ restarted: true, quickRestart: true }), 0)
+})
+
+test('U5 重开时背景替身：普通重开 250 ms 线性盖上（旧 Player 的 FadeOut(250)，Player.cs:1286-1288），快速重开一开始就盖满（被黑层盖着）', () => {
+  near(restartBackdropAlphaAt(0, {}), 1, '首次进场不渐入')
+  near(restartBackdropAlphaAt(0, { restarted: true }), 0)
+  near(restartBackdropAlphaAt(125, { restarted: true }), 0.5)
+  near(restartBackdropAlphaAt(250, { restarted: true }), 1)
+  near(restartBackdropAlphaAt(10_000, { restarted: true }), 1)
+  near(restartBackdropAlphaAt(0, { restarted: true, quickRestart: true }), 1)
 })
 
 // ---- Player 入场（Player.cs:1113-1163） ----
