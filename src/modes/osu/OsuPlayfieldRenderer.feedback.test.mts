@@ -411,26 +411,7 @@ test('转盘读数：淡入 = Clamp((t − TimeStarted) / TimeFadeIn)，TimeFade
   assertClose(number!.alpha, 1, '之后钳在 1', 1e-9)
 })
 
-test('转盘读数：转盘贴图来自导入皮肤（spinnerdisc 有定义的缩放）时不画（门同 39d 的 getSkinTextureScale 判法）', async (t) => {
-  const { stage, renderer, ruleset } = await setup(t, MAP_SPINNER)
-  const spinner = ruleset.spinnerStates[0]!
-  spinner.timeStartedMs = 2000
-  spinner.rpm = 60
-  const { number, label } = readoutAfterFirstRender(stage, renderer, ruleset, 2200)
-  // 假装导入皮肤提供了 spinnerdisc：只改这一条的读数，不碰别的元素。
-  const skin = currentSkin as unknown as { getTextureScale?: (name: string) => number | undefined }
-  skin.getTextureScale = (name) => (name === 'spinnerdisc' ? 1 : undefined)
-  t.after(() => {
-    delete skin.getTextureScale
-  })
-  renderer.render(ruleset, 2400)
-  assert.equal(number!.visible, false, '导入皮肤的转盘：不画 RPM 数字')
-  assert.equal(label!.visible, false, '导入皮肤的转盘：不画标签')
-  delete skin.getTextureScale
-  renderer.render(ruleset, 2400)
-  assert.equal(number!.visible, true, '内置外观：画')
-  assert.equal(label!.visible, true)
-})
+// 39f：RPM 读数的门改成「画的是不是内置转盘」（见 `OsuPlayfieldRenderer.legacySpinner.test.mts` 的选择三条：选了新式 / 旧式时 `rpmVisible` 为假，只带零件时画内置转盘、读数显示）。
 
 test('池化：同一段谱面跑两轮，第二轮工厂新建数为 0，每个池的 live + free 不增长（设计 §2.4，票面验收 3）', async (t) => {
   const { renderer, ruleset } = await setup(t, MAP_POOL)
@@ -815,10 +796,10 @@ test('导入皮肤（hitcircle 来自导入）：命中圈的节点结构、纹�
   const shakeBox = container.children[0] as Container
   assert.deepEqual(
     shakeBox.children.map((c) => c.constructor.name),
-    ['Sprite', 'Sprite', 'Sprite', 'Text', 'Sprite'],
-    '[approach, body, overlay, number, kiai 闪]',
+    ['Sprite', 'Sprite', 'Text', 'Sprite', 'Sprite'],
+    '[approach, body, number, overlay, kiai 闪]：39g 起 overlay 缺省画在数字之上（`HitCircleOverlayAboveNumber` 缺省 true，`LegacyMainCirclePiece.cs:119-122`）',
   )
-  const [, body, overlay] = shakeBox.children as Sprite[]
+  const [, body, , overlay] = shakeBox.children as Sprite[]
   assert.equal(body!.texture, getSkinTextureSync('hitcircle'))
   assert.equal(overlay!.texture, getSkinTextureSync('hitcircleoverlay'))
   // 39m：命中表现换成官方的 `LegacyMainCirclePiece.updateStateTransforms`：从判定时刻起 240 ms 线性淡出、同时放大到 1.4（Out）（贴图 128 / 缩放 1 × Scale × 画布缩放 = D）。

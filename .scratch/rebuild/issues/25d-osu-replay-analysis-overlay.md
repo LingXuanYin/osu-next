@@ -1,6 +1,6 @@
 # 25d：osu 回放分析叠层（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**27**（同一屏 `src/screens/Gameplay.svelte` 的观战控制面，归属链 27 → 40）；**17c**（故事 274 的「隐藏游玩光标」要求游玩画面里**先有**光标精灵）。
 **性质**：功能 parity（功能 + 观感）。**起因**：45 号对账（2026-10-14）查出 spec 故事 31、32、33、34、272、273、274、275、513、514 从未开票。Q24 裁定要做（仅 osu!、仅观看/AT 场景）。
@@ -40,3 +40,7 @@
 - port 块：**42440**。
 - `src/screens/Gameplay.svelte` 与 16b / 37b / 40 / 05c 串行。
 - **素材边界**：标记与轨迹线全部自绘。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `c591c10d`。impl/25d da61f452（并入 82ba1c9d；与 39g 4a19a5ae 同改 osuCursorLayer / OsuPlayfieldRenderer，leader merge 无冲突）；leader 在合并树上 npm run check 8232/8232。实现方：25d spec 5/5（--gpu）；视觉三轮（1280 稀帧 / 50 Hz 密帧 / 1920）无改动；impeccable detect --json 两文件 []。先红：单测 25 条与 12 处拔线取得；Gameplay isWatching 接线与回放面板分析组只由端到端覆盖。已知差异：本仓回放帧逐输入事件（官方约 60 Hz 采样），同显示长度内标记数不同；CursorPathContainer Position = min 的怪癖未照搬；显示长度取整 Math.round（官方银行家舍入）。

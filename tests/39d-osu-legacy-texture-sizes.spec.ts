@@ -94,10 +94,13 @@ async function stageBoxAndClient(page: Page): Promise<{ width: number; height: n
 /** 39d 修复：暂停后再 seek 是确定性的（`tests/39c-catch-gameplay.spec.ts` `seekToTrackTimeForScreenshot`
  *  头注释「暂停后 seek 天然确定」，advisor 核实过前提）——`performSeek()` 在暂停态下是纯同步的状态机
  *  重放，不像播放态下 seek 落地之后游戏会继续按真实时间流逝（会漂移到判定窗口关闭、甚至 miss）。
- *  暂停菜单遮罩会给截图整体叠一层半透明黑，用 `visibility:hidden` 关掉它自己的绘制（不影响
- *  `.stage` 画布，两者是兄弟节点）。 */
+ *  暂停菜单遮罩会给截图整体叠一层半透明黑，用 `opacity:0` 关掉它自己的绘制（不影响
+ *  `.stage` 画布，两者是兄弟节点）。不用 `visibility:hidden`（2026-11-11 门禁修复，17e 之后）：它同时让遮罩退出命中测试，
+ *  `document.elementFromPoint` 落回游玩区、游玩光标判成「指针悬停在游玩区上」而不收起——产品里暂停菜单盖着游玩区、
+ *  指针悬停的是叠层，游玩光标收起（官方 `GlobalCursorDisplay.cs:76-91`、`OsuCursorContainer.PopOut`、
+ *  `GameplayMenuOverlay.cs:44` 的叠层吃满整屏的悬停）。`opacity:0` 保留遮罩的命中，用例里的游玩光标于是照产品行为淡出。 */
 async function pauseGameplay(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
+  await page.addStyleTag({ content: '[data-testid="pause-menu"] { opacity: 0 !important; }' })
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
   await waitForNextRenderFrame(page)
@@ -531,7 +534,11 @@ test('osu 跟随圈 sliderfollowcircle：官方上限 384（不是命中圈的 2
   expect(errors).toEqual([])
 })
 
-test('osu 转盘 spinnerring：官方无裁切上限，即使导入贴图原生尺寸远超命中圈的 256/跟随圈的 384 也整图使用', async ({ page }) => {
+// 39f 改写：这条用例原先只导入 `spinner-approachcircle.png`、按 `300 × scale` 断言——那是旧实现按逻辑名 `spinnerring` 取图再按写死的比例画。
+// 现在导入皮肤的转盘按官方的选择规则画：皮肤带 `spinner-top`（没有 `spinner-background`）⇒ 新式（`OsuLegacySkinTransformer.cs:267-275`），
+// approach circle 的尺寸 = 贴图显示尺寸 × `SPRITE_SCALE × (1.86 → 0.1 线性，Duration 内)`（`LegacySpinner.cs:197-198`），不乘整体缩放，
+// 官方 `Sprite` 不设 `Size` 也没有 `WithMaximumSize`：整图使用、不裁切。
+test('osu 转盘 spinner-approachcircle（新式，带 spinner-top）：按官方公式的尺寸画，原生尺寸远超命中圈的 256 / 跟随圈的 384 也整图使用、不裁切', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
@@ -540,8 +547,14 @@ test('osu 转盘 spinnerring：官方无裁切上限，即使导入贴图原生�
   const BORDER_RGB: [number, number, number] = [255, 255, 0]
   const CENTER_RGB: [number, number, number] = [0, 180, 255]
 
-  // 'spinnerring' 的唯一候选官方文件名是 'spinner-approachcircle'（`legacyNames.ts:48`）。
-  const osk = buildOsuSkinOsk({ 'spinner-approachcircle.png': buildFramedSquarePng(RING_NATIVE, BORDER_PX, BORDER_RGB, CENTER_RGB) }, [200, 200, 200])
+  // 带 `spinner-top`（用户皮肤里有它而没有 `spinner-background` ⇒ 新式）；approach circle 用「外圈 72 px 边框 + 中心色」的方块，方便看有没有被裁。
+  const osk = buildOsuSkinOsk(
+    {
+      'spinner-top.png': buildSolidColorPng(100, 100, [200, 200, 200, 255]),
+      'spinner-approachcircle.png': buildFramedSquarePng(RING_NATIVE, BORDER_PX, BORDER_RGB, CENTER_RGB),
+    },
+    [200, 200, 200],
+  )
   await importSkinViaSettings(page, osk)
   await importOszAndStart(page, buildOsuSpinnerFixtureOsz())
 
@@ -558,12 +571,10 @@ test('osu 转盘 spinnerring：官方无裁切上限，即使导入贴图原生�
   writeVisualPng('osu-spinner-nocrop', png)
   const decoded = decodePng(png)
 
-  // 转盘三层的显示尺寸也是纯几何公式（`OsuPlayfieldRenderer.ts:402,405`）：
-  // `diameterCanvasPx = 300 * transform.scale`（300 是字面常量，未导出，字面抄一份，同 DON_TINT
-  // 先例）；`sprite.width=sprite.height=diameterCanvasPx*ratio`，ring 的 ratio 是 1（disc=0.85，
-  // glow=0.7，ring 是三者里唯一 ratio=1 的，也是三层里最大的一层——addChild(glow,disc,ring) 顺序
-  // 里 ring 最后加、最靠上，且比 disc/glow 都大，屏幕上会完全盖住另外两层，不需要担心层序干扰）。
-  const expectedRingDiameter = 300 * transform.scale * 1
+  // 手算（独立于产品代码）：approach circle 的缩放 = 0.625 × (1.86 + (0.1 − 1.86) × (t − start) / (end − start))；t − start = 500、Duration = 3000（夹具转盘 1000–4000）：
+  //   0.625 × (1.86 − 1.76 × 500 / 3000) = 0.625 × 1.566667 = 0.979167；显示直径 = 400 × 0.979167 × transform.scale（窗口单位 = osu!px）。
+  const approachScale = 0.625 * (1.86 + (0.1 - 1.86) * ((OSU_SPINNER_SAFE_SCREENSHOT_TARGET_MS - OSU_SPINNER.startMs) / (OSU_SPINNER.endMs - OSU_SPINNER.startMs)))
+  const expectedRingDiameter = RING_NATIVE * approachScale * transform.scale
 
   const isBorderColour = (p: [number, number, number, number]) =>
     Math.abs(p[0] - BORDER_RGB[0]) < 12 && Math.abs(p[1] - BORDER_RGB[1]) < 12 && Math.abs(p[2] - BORDER_RGB[2]) < 12 && p[3] > 200
@@ -576,8 +587,11 @@ test('osu 转盘 spinnerring：官方无裁切上限，即使导入贴图原生�
 
   expect(
     isBorderColour(edgePixel),
-    `转盘边缘 (${edgeX},${y}) 应仍能看到边框色 ${BORDER_RGB}（官方转盘贴图无裁切上限，原生 ${RING_NATIVE} 完整使用），实际 ${edgePixel}——若不是边框色说明被误裁了（例如误用命中圈的 256 或跟随圈的 384 上限）`,
+    `转盘边缘 (${edgeX},${y}) 应仍能看到边框色 ${BORDER_RGB}（官方转盘贴图无裁切上限，原生 ${RING_NATIVE} 完整使用），实际 ${edgePixel}——若不是边框色说明被误裁了（例如误用命中圈的 256 或跟随圈的 384 上限），或尺寸公式不对`,
   ).toBe(true)
+  // 再向外 4 px 就出了圆圈：画面上不该还有边框色（尺寸不能比官方公式大）。
+  const outsidePixel = decoded.getPixel(Math.round(clientX + expectedRingDiameter / 2 + 4), y)
+  expect(isBorderColour(outsidePixel), `转盘外缘之外 4 px (${Math.round(clientX + expectedRingDiameter / 2 + 4)},${y}) 不该是边框色，实际 ${outsidePixel}`).toBe(false)
 
   const centerPixel = decoded.getPixel(Math.round(clientX), y)
   expect(isCenterColour(centerPixel), `转盘中心 (${Math.round(clientX)},${y}) 应是中心色 ${CENTER_RGB}，实际 ${centerPixel}`).toBe(true)

@@ -75,6 +75,30 @@ export function cursorContractScaleAt(elapsedMs: number, fromScale: number): num
   return transformAt(elapsedMs, fromScale, 1, 400, EASING_OUT_QUAD)
 }
 
+// ---- 旧版光标（LegacyCursor.cs，39g） ----
+
+/** 旧版光标的按下 / 松开动画（LegacyCursor.cs:16-17、:62-69）：放大到 1.3 倍、100 ms、`Easing.Out`；比内置的 1.2 倍 / 400 ms 快。 */
+const LEGACY_CURSOR_PRESSED_SCALE = 1.3
+const LEGACY_CURSOR_SCALE_MS = 100
+
+/** 旧版光标按下放大（LegacyCursor.cs:62-64）：先瞬时 ScaleTo(1)，再 ScaleTo(1.3, 100, Easing.Out)。 */
+export function legacyCursorExpandScaleAt(elapsedMs: number): number {
+  return transformAt(elapsedMs, 1, LEGACY_CURSOR_PRESSED_SCALE, LEGACY_CURSOR_SCALE_MS, EASING_OUT)
+}
+
+/** 旧版光标松开收回（LegacyCursor.cs:68）：ScaleTo(1, 100, Easing.Out)，起点是调用方传入的当前值。 */
+export function legacyCursorContractScaleAt(elapsedMs: number, fromScale: number): number {
+  return transformAt(elapsedMs, fromScale, 1, LEGACY_CURSOR_SCALE_MS, EASING_OUT)
+}
+
+/** 旧版光标 `cursor` 精灵的转速（LegacyCursor.cs:14、:57）：`Spin(REVOLUTION_DURATION = 10000, Clockwise)`，即每 10 秒顺时针一整圈。 */
+const LEGACY_CURSOR_REVOLUTION_MS = 10000
+
+/** 光标从开始转起过去 `elapsedMs` 之后的转角（弧度，顺时针为正，与 Pixi 的 `rotation` 同向）。 */
+export function legacyCursorRotationAt(elapsedMs: number): number {
+  return (2 * Math.PI * elapsedMs) / LEGACY_CURSOR_REVOLUTION_MS
+}
+
 // ---- 叠层盖住与移开（OsuCursorContainer.cs:129-139） ----
 
 /** 光标的一组可动属性：透明度与缩放。 */
@@ -153,6 +177,20 @@ export function trailPartAlpha(ageMs: number): number {
   if (t >= 1) return 0
   return TRAIL_PART_MAX_ALPHA * (1 - t) ** TRAIL_PART_FADE_EXPONENT
 }
+
+/**
+ * 旧版拖尾（LegacyCursorTrail.cs）一片的透明度：`FadeExponent = 1`（:67），即 (1 − 片龄 / 寿命)；寿命 = `FadeDuration`（分离拖尾 150，否则 500，:66）。
+ * 着色器不在参照树里，曲线形状按 Argon 那一条同样的推断（`(1 − t)^指数`），旧版没有整体 Alpha（不乘 0.8）。
+ */
+export function legacyTrailPartAlpha(ageMs: number, lifetimeMs: number): number {
+  const t = Math.max(0, ageMs) / lifetimeMs
+  return t >= 1 ? 0 : 1 - t
+}
+
+/** 旧版拖尾贴图的 `ScaleAdjust *= 1.6`（LegacyCursorTrail.cs:62）：显示宽 = 像素宽 / (@2x 倍率 × 1.6)。 */
+export const LEGACY_TRAIL_SCALE_ADJUST = 1.6
+/** 分离拖尾（皮肤没有 `cursormiddle`）两片之间的最短间隔（LegacyCursorTrail.cs:19）。 */
+export const LEGACY_DISJOINT_TRAIL_INTERVAL_MS = 1000 / 60
 
 /** Argon 拖尾的 IntervalMultiplier（ArgonCursorTrail.cs:14）。基类默认 1（CursorTrail.cs:165）。 */
 export const ARGON_TRAIL_INTERVAL_MULTIPLIER = 0.4

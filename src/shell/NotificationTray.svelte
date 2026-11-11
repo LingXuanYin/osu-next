@@ -67,11 +67,22 @@
   //   - 悬停时底色提亮一档：官方 `Notification.OnHover`（`:223-227`）`Background3 → Background2`、
   //     200ms、OutQuint。
   //
+  // **38h：进度卡的三种状态与关闭钮**（官方 `ProgressNotification.cs`、`Notification.cs`；取消与结束的规则见 `notifications.ts` 的 `requestClose`）：
+  //   - 官方每张通知都是「图标区 | 内容 | 关闭钮」三栏（`Notification.cs:152-199`，图标区宽 40）。本组件只给进度卡补图标区（`.state-cell`）：
+  //     进行中是加载指示（`ProgressNotification.cs:121,130`，`loading_spinner_size = 22`）；取消态（含全部失败，官方用同一个状态）是 ban（`:140-148`），
+  //     底色渐变转灰（`:136`）；完成是 check（官方完成时另发的 `ProgressCompletionNotification`，`Icon = Check`，本仓并进同一张卡）。
+  //     官方进度卡的光点（`Notification.NotificationLight`）在 toast 区里 `Alpha = 0`（`Notification.cs:130`，离开 toast 区才淡入，`:108-113`），所以这里不画。
+  //   - 关闭钮对进度卡的每个状态都画：进行中与取消态用 times（`ProgressNotification.cs:78`），点它与非左键按下一样走 `requestClose`——进行中 = 请求取消，
+  //     取消态与完成态 = 移出；完成态用 check（`Notification.cs:89`）。
+  //   - 取消态的进度条保留、转灰（`ProgressNotification.cs:154`，`Active = false` 淡到 `Gray(0.5)`）；官方 ban 淡入 200 ms OutQuint（`:150`）。
+  //   - 左键：进行中与取消态不响应（`Activated = () => false`，`:231`）；完成态才执行完成动作（`completeProgress` 的 `onActivate`）再关。
+  //
   // 挂载点：本组件是常驻壳层的一部分（不是"屏幕"），固定在视口角落，跨屏幕共享同一份
   // `notifications.ts` 单例状态——不需要由父组件传入任何数据，`onMount` 自己订阅。
   import { onMount } from 'svelte'
   import { subscribe, dismiss, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, type NotificationItem } from './notifications.ts'
   import Icon from './Icon.svelte'
+  import LoadingSpinner from './LoadingSpinner.svelte'
 
   interface Props {
     /** **第四修复轮修复**：官方 `OsuGame.cs:183` `toolbarOffset = Toolbar.Position.Y +
@@ -148,7 +159,7 @@
 
   /** 非左键按下——官方 `Notification.OnMouseDown`（`Notification.cs:235-245`）按下即处理并吞掉事件，
    *  不等抬起。右键要记下欠一次 `contextmenu`（见 `contextMenuOwed`）——不论这张卡最后关没关：
-   *  进行中的进度卡对非左键不响应（`requestClose` 注释），但原生菜单照样不该弹在它上面。 */
+   *  进行中的进度卡对非左键是「请求取消」，卡片还在（`requestClose` 注释），但原生菜单照样不该弹在它上面。 */
   function handlePointerDown(event: PointerEvent, id: string): void {
     if (event.button === 0) return
     if (event.button === 2) contextMenuOwed = true
@@ -179,35 +190,53 @@
      「区域创建时已有的内容」。现在 live region 是外面这一层，只要本组件挂着它就在；`visible` 只控制里面的托盘（卡片）出不出现。
      `data-testid="notification-tray"` 仍在托盘上，收起时整块摘掉（`38b-toast-parity.spec.ts` 的 `toHaveCount(0)` 断言不变）。
      这一层必须是 `position: fixed`（见样式）：`#app` 是 `display: grid`，一个在流内的零高度 div 会成为额外的隐式网格行，把主屏内容挤偏。
-     已知剩余缺口（不在本文件内）：游玩中 `App.svelte` 整个卸载本组件（官方 `FlushAllToasts` 的等价物），离开游玩后重新挂载时区域与已排队的通知同时出现。 -->
+     游玩判定中 `App.svelte` 卸载本组件；官方的 `FlushAllToasts()`（关闸即收走正在显示的 toast）由 `notifications.ts` 的 `setNotificationsProcessing(false)` 做（38h，D251），不靠这里的卸载，所以重新挂载时不会冒出进判定之前显示过的卡。 -->
 <div class="notification-live" aria-live="polite" data-testid="notification-live-region">
 {#if visible}
   <div class="notification-tray" class:toolbar-hidden={toolbarHidden} data-testid="notification-tray">
     {#each items as item (item.id)}
       {@const ongoing = isOngoingProgress(item)}
+      {@const cancelled = item.kind === 'progress' && item.cancelled === true}
+      <!-- 进度卡三种状态（38h）：`ongoing`（进行中）、`cancelled`（取消态：请求取消被接受后，或以取消态外观结束——零成功的取消、全部失败）、`done`（完成）。
+           非进度卡没有这个属性。左键点得动的只有「不在进行中、也不是取消态」的卡（官方进度卡的 `Activated = () => false`，进行中与取消态点了不关）。 -->
+      {@const progressState = item.kind !== 'progress' ? undefined : ongoing ? 'ongoing' : cancelled ? 'cancelled' : 'done'}
+      {@const actionable = !ongoing && !cancelled}
       <!-- 卡片整体可点（官方 `Notification.OnClick`）：`role="group"` 是它作为「通知」的语义，点击与键盘是
-           附加的快捷关闭；进行中的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。
+           附加的快捷关闭；进行中与取消态的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。
            46a：错误卡改用 `role="alert"`（隐含 assertive + atomic）——「导入失败」这类消息要立刻、完整地念出来，不能排在 polite 队尾（WCAG 4.1.3）。
-           `aria-label` 保留；点击/键盘行为不变。 -->
+           `aria-label` 保留；点击/键盘行为不变。取消态的卡 `aria-label` 写明已取消：它的文字原样不改（官方取消不改文案），读屏用户只能从这里知道。 -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
       <div
         class="notification-item"
         class:is-error={item.kind === 'error'}
         class:is-progress={item.kind === 'progress'}
         class:is-info={item.kind === 'info'}
-        class:is-actionable={!ongoing}
+        class:is-ongoing={ongoing}
+        class:is-cancelled={cancelled}
+        class:is-actionable={actionable}
         role={item.kind === 'error' ? 'alert' : 'group'}
-        aria-label={item.kind === 'error' ? '错误通知' : item.kind === 'progress' ? '进度通知' : '提示通知'}
-        tabindex={ongoing ? undefined : 0}
+        aria-label={item.kind === 'error' ? '错误通知' : item.kind === 'progress' ? (cancelled ? '已取消的进度通知' : '进度通知') : '提示通知'}
+        tabindex={actionable ? 0 : undefined}
         data-testid="notification-item"
         data-kind={item.kind}
+        data-state={progressState}
         use:trackHover={item.id}
         onclick={() => activate(item.id)}
         onpointerdown={(event) => handlePointerDown(event, item.id)}
         onkeydown={(event) => handleKeydown(event, item.id)}
       >
+        {#if item.kind === 'progress'}
+          <!-- 图标区（官方 `IconContent`，宽 40）。进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）。 -->
+          <span class="state-cell" data-testid="notification-state" aria-hidden="true">
+            {#if ongoing}
+              <LoadingSpinner size="22px" label="正在导入" />
+            {:else}
+              <span class="state-icon"><Icon name={cancelled ? 'ban' : 'check'} /></span>
+            {/if}
+          </span>
+        {/if}
         <p class="message">{item.message}</p>
-        {#if item.kind === 'progress' && item.progress && !item.done}
+        {#if item.kind === 'progress' && item.progress && (!item.done || cancelled)}
           {@const pct = progressPercent(item)}
           <div class="progress-track" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
             {#if pct !== null}
@@ -215,18 +244,17 @@
             {/if}
           </div>
         {/if}
-        {#if item.kind !== 'progress' || item.done}
-          <!-- 46f（D3）：关闭钮的图标按官方分状态：进行中的进度通知用 times，其余用 check。下面的 #if 只渲染「非进度」与「已完成的进度」，所以这里实际只会是 check；times 这一支要等 leader 定进行中的进度通知是否显示关闭钮（官方 ProgressNotification.cs:78 用 Times）。 -->
-          <button
-            type="button"
-            class="dismiss"
-            onclick={(event) => {
-              event.stopPropagation() // 这一下点击归按钮，不再冒泡成卡片自己的 `activate`
-              dismiss(item.id)
-            }}
-            data-testid="notification-dismiss"
-            aria-label="关闭通知"><span class="dismiss-icon"><Icon name={isOngoingProgress(item) ? 'times' : 'check'} /></span></button>
-        {/if}
+        <!-- 关闭钮每张卡都有（官方 `Notification.cs:192-197`，进度卡也有）。图标按官方分状态：进度卡进行中与取消态用 times（`ProgressNotification.cs:78`），
+             其余（完成的进度卡、error、info）用 check（`Notification.cs:89`）。点它走 `requestClose`：进行中的进度卡 = 请求取消，其余 = 移出（46f 交接、38h）。 -->
+        <button
+          type="button"
+          class="dismiss"
+          onclick={(event) => {
+            event.stopPropagation() // 这一下点击归按钮，不再冒泡成卡片自己的 `activate`
+            requestClose(item.id)
+          }}
+          data-testid="notification-dismiss"
+          aria-label={ongoing ? '取消导入' : '关闭通知'}><span class="dismiss-icon"><Icon name={ongoing || cancelled ? 'times' : 'check'} /></span></button>
       </div>
     {/each}
   </div>
@@ -315,6 +343,54 @@
     border-color: var(--judgement-miss, #ff4d6d);
   }
 
+  /* 38h：进度卡的图标区（官方 `IconContent`，宽 40，`Notification.cs:170-174`）。贴着卡片左边铺满整个高度；`overflow: hidden` 让它的直角跟着卡片的圆角走。
+   * 底色是竖直渐变（官方 `ColourInfo.GradientVertical(c, c.Lighten(0.5))`，`ProgressNotification.cs:120,129,136`）：进行中用品牌强调色（官方是蓝，色值自选，`docs/SPEC.md` §0），
+   * 取消态转灰（官方 `Color4.Gray`），完成用语义色 success（官方完成通知的 `GreenDark → GreenLight`，`ProgressCompletionNotification.cs:23`）。 */
+  .notification-item.is-progress {
+    padding-left: calc(2.5rem + var(--space-sm)); /* 图标区宽 2.5rem（= 官方 40，`Notification.cs:172`）+ 间距 */
+    overflow: hidden;
+  }
+
+  .state-cell {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2.5rem;
+    display: grid;
+    place-items: center;
+    color: var(--text-primary);
+    background: linear-gradient(to bottom, var(--success-strong), var(--success));
+  }
+
+  .is-ongoing .state-cell {
+    background: linear-gradient(to bottom, var(--accent-strong), var(--accent));
+  }
+
+  .is-cancelled .state-cell {
+    background: linear-gradient(to bottom, var(--surface-5), var(--surface-6));
+  }
+
+  /* 官方图标尺寸 22（`loading_spinner_size`，`ProgressNotification.cs:26,145`）。取消态的 ban 淡入 200 ms OutQuint（`:150`）。 */
+  .state-icon {
+    display: grid;
+    place-items: center;
+    font-size: 1.375rem;
+  }
+
+  .is-cancelled .state-icon {
+    animation: state-icon-in 200ms var(--ease-out-quint, ease-out) both;
+  }
+
+  @keyframes state-icon-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
   /* 10b-2c 裁定 4：正文只在这一处用 balance（去掉行首「——」与末行孤字）。全局 pretty（app.css:1829）对这张卡不起作用。 */
   .message {
     margin: 0;
@@ -335,6 +411,12 @@
     height: 100%;
     background: var(--text-primary);
     transition: width var(--duration-fast, 300ms) var(--ease-out-cubic, ease);
+  }
+
+  /* 取消态的进度条转灰、停在最后的进度上（官方 `progressBar.Active = false`，`ProgressNotification.cs:154`，`:312` 100 ms 淡到 `Gray(0.5)`）。 */
+  .is-cancelled .progress-fill {
+    background: var(--text-muted);
+    transition: width var(--duration-fast, 300ms) var(--ease-out-cubic, ease), background-color 100ms linear;
   }
 
   .dismiss {

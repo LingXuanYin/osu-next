@@ -10,6 +10,7 @@
 
 import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } from 'pixi.js'
 import type { ArgonSpinnerReading } from './osuArgonSpinnerView.ts'
+import type { LegacySpinnerReading } from './osuLegacySpinnerView.ts'
 import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
 
 export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container'
@@ -127,6 +128,9 @@ export interface OsuLegacyCircleReading {
   readonly overlayAlpha: number
   readonly overlayWidthPx: number
   readonly numberScale: number
+  /** 39g：overlay 与数字（皮肤字形行或内置数字文字）在圈内层里的下标；下标大的画在上面（`HitCircleOverlayAboveNumber`）。 */
+  readonly overlayChildIndex: number
+  readonly numberChildIndex: number
   /** kiai 闪的精灵；不可见时 alpha 也读真实值。 */
   readonly flash: OsuLegacyFlashReading
 }
@@ -150,6 +154,8 @@ export interface OsuSliderReading {
   readonly bodyAlpha: number
   /** 22l：本帧写进滑条身的强调色（0xRRGGBB，滑条开始时刻的颜色；球与跟随圈同取这个）。 */
   readonly bodyTint: number
+  /** 39g：旧版滑条体这一帧用的边框色（0xRRGGBB，`[Colours] SliderBorder`，没声明为白）；内置外观的滑条体没有这个概念，读到的是上一次写进去的值（缺省白）。 */
+  readonly bodyBorderTint: number
   /** 22l：导入皮肤的尾圆片 tint（尾自己的强调色：开 SY 取滑条结束时刻的时值色）；尾不显示时是上一次的值。 */
   readonly tailTint: number
   /** 17f：内置滑条体淡入 / 淡出时整体透明度滤镜的 alpha；稳态（不经滤镜）与导入皮肤为 null。 */
@@ -157,6 +163,10 @@ export interface OsuSliderReading {
   readonly ballVisible: boolean
   readonly ballX: number
   readonly ballY: number
+  /** 39g：导入皮肤的球（旧版，一张精灵）这一帧的宽（画布像素）、着色（0xRRGGBB）与帧序号（`sliderb0` 起；单张为 0；内置的 Argon 球为 -1）。 */
+  readonly ballWidthPx: number
+  readonly ballTint: number
+  readonly ballFrame: number
   readonly followVisible: boolean
   /** 跟随圈直径 / 整圈直径（`2 × 半径 × 画布缩放`）。 */
   readonly followScale: number
@@ -195,9 +205,12 @@ export interface OsuSpinnerReading {
   readonly labelText: string
   readonly rpmVisible: boolean
   readonly rpmAlpha: number
-  readonly discAlpha: number
-  /** 17f：内置转盘（Argon）的读数；导入皮肤那一路（画旧三张图）为 null。 */
+  /** 这一帧写给整个转盘的透明度（出现 / 结束淡入淡出）。 */
+  readonly alpha: number
+  /** 17f：内置转盘（Argon）的读数；画导入皮肤的旧版转盘（39f）时为 null。 */
   readonly argon: ArgonSpinnerReading | null
+  /** 39f：导入皮肤的旧版转盘（新式 / 旧式）的读数；画内置转盘时为 null。 */
+  readonly legacy: LegacySpinnerReading | null
 }
 
 export interface OsuFollowPointReading {

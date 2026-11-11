@@ -152,7 +152,7 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
 // ───────────────────────────────────────────────────────────────────────────────────────────
 test('E2 跟随点：两个连击物件之间出现 4 个点（首点 48、步长 32），新连击处没有点；出现时机 = 官方 fadeIn', async ({ page }) => {
   const errors = collectPageErrors(page)
-  const { box } = await startPlay17b(page, followOsz(), '17b-follow')
+  const { box } = await startPlay17b(page, followOsz(), '17b-follow', { breakLighten: false })
   await pauseOnce(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
   const read = (t: number): Promise<OsuFeedbackSnapshot> => readFeedbackAt(page, (ms) => seekPaused(page, ms), t)
@@ -197,7 +197,7 @@ test('E2 跟随点：两个连击物件之间出现 4 个点（首点 48、步�
 // ───────────────────────────────────────────────────────────────────────────────────────────
 test('E3 kiai：拍前 80 ms 淡入到 0.25、拍点到峰值、之后 OutSine 淡出 max(80, 拍长 − 80)；非 kiai 段为 0；暂停时冻结', async ({ page }) => {
   const errors = collectPageErrors(page)
-  await startPlay17b(page, kiaiOsz(), '17b-kiai')
+  await startPlay17b(page, kiaiOsz(), '17b-kiai', { breakLighten: false })
   await pauseOnce(page)
   const read = (t: number): Promise<OsuFeedbackSnapshot> => readFeedbackAt(page, (ms) => seekPaused(page, ms), t)
   const L = KIAI_MAP.beatLengthMs
@@ -249,7 +249,7 @@ test('E3 kiai：拍前 80 ms 淡入到 0.25、拍点到峰值、之后 OutSine �
 // ───────────────────────────────────────────────────────────────────────────────────────────
 test('E4 miss：圆与滑条头原地线性淡出 100 ms，不旋转、不缩放、不位移；内置滑条尾不画圆；滑条身体结束后线性淡出 240 ms', async ({ page }) => {
   const errors = collectPageErrors(page)
-  const { box } = await startPlay17b(page, missOsz(), '17b-miss')
+  const { box } = await startPlay17b(page, missOsz(), '17b-miss', { breakLighten: false })
   await pauseOnce(page)
   const transform = createOsuPlayfieldTransform(box.width, box.height)
   const seek = (ms: number): Promise<void> => seekPaused(page, ms)

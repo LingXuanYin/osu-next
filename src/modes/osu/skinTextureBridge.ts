@@ -27,19 +27,15 @@ import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
  *  - `sliderball`/`sliderfollowcircle`：`OsuLegacySkinTransformer.MAX_FOLLOW_CIRCLE_AREA_SIZE
  *    = OBJECT_DIMENSIONS*3=384`（`OsuLegacySkinTransformer.cs:38,167`——两者共用同一个上限常量，
  *    `LegacySliderBall.cs:39,45,48` 与 `SliderFollowCircle` case 各自调用同一个 `MAX_FOLLOW_CIRCLE_AREA_SIZE`）。
- *  - `spinnerdisc`/`spinnerring`/`spinnerglow`：**完全不裁**（`LegacyNewStyleSpinner.cs:50-89`
- *    全部是裸 `GetTexture(...)`，从未调用 `WithMaximumSize`）。 */
+ *  - `spinner-*`（旧版转盘的各层贴图，39f，按官方文件名取）：**完全不裁**（`LegacyNewStyleSpinner.cs:50-89`、`LegacyOldStyleSpinner.cs:40-79`、
+ *    `LegacySpinner.cs:73-105` 全部是裸 `GetTexture(...)`，从未调用 `WithMaximumSize`）。 */
 function maxDisplaySizeFor(elementName: string): number {
   switch (elementName) {
     case 'sliderball':
     case 'sliderfollowcircle':
       return 384
-    case 'spinnerdisc':
-    case 'spinnerring':
-    case 'spinnerglow':
-      return Infinity
     default:
-      return 256
+      return elementName.startsWith('spinner-') ? Infinity : 256
   }
 }
 
