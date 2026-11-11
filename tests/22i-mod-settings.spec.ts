@@ -219,6 +219,35 @@ test('定制区：只对选中且可调的 mod 可用；DT 一组只露出速率
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
+// 46i：下拉菜单挂在 body 下，不在定制区的 DOM 里。官方里菜单是下拉的子节点，点选项由子节点接住，不落到面板上、面板不收起
+// （`ModCustomisationPanel.cs:136-140` 的 `OnClick` 只收「没人接」的点击）。门禁 S18 的 22f:172 与 22i:450 红在这里：点选项把定制区收了。
+test('定制区的下拉：点菜单里的选项 → 值改了、定制区仍展开（菜单在 body 下，也算定制区之内的点击）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importFixture(page, buildRateFixtureOsz(RATE_CIRCLES, 'dd-panel-22i'), 'dd-panel-22i')
+  await openSongSelectMods(page)
+  await page.getByTestId('mod-chip-mr').click()
+  await expandCustomisation(page)
+
+  const trigger = settingControl(page, 'MR', 'reflection')
+  await expect(trigger).toHaveAttribute('data-value', 'horizontal')
+  await trigger.click()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  await page.getByTestId('mod-setting-mr-reflection-option-vertical').click()
+
+  await expect(trigger).toHaveAttribute('data-value', 'vertical')
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  // 等过展开 / 收起动画（400 ms）再读：收起时触发器还在 DOM 里留着淡出，读早了会误判。
+  await page.waitForTimeout(600)
+  await expect(page.getByTestId('mod-customisation')).toHaveAttribute('data-expanded', 'true')
+  await expect(trigger).toHaveAttribute('data-value', 'vertical')
+
+  // 点定制区以外（Mods 面板里的搜索框）仍然收起：规则没有被放宽。
+  await page.getByTestId('mod-panel-search').click()
+  await expect(page.getByTestId('mod-customisation')).toHaveAttribute('data-expanded', 'false')
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // 验收 3 + 4：局内速率与回放
 // ───────────────────────────────────────────────────────────────────────────────────────────
