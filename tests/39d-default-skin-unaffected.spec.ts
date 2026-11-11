@@ -26,7 +26,7 @@ function writeVisualPng(name: string, png: Buffer): void {
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
-import { hideHudForPixels, hidePauseMenuForPixels } from './helpers/pauseMenu'
+import { hideHudForPixels, hidePauseMenuForPixels, waitForBackdropSettled } from './helpers/pauseMenu'
 import { buildMapOsz, readVis } from './helpers/skin39j'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { csToRadius } from '../src/difficulty/difficultyRanges.ts'
@@ -92,6 +92,7 @@ async function pauseGameplay(page: Page): Promise<void> {
   await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
   await hidePauseMenuForPixels(page)
   await hideHudForPixels(page) // 玩法带哈希是整行宽：左右两侧中部的判定误差条落在带内
+  await waitForBackdropSettled(page) // 玩法带半透明，背景透出来：起局后背景 dim 还在缓动时哈希随截图时刻变（t=1500 本机 8 次红 4 次）
 }
 
 test('默认皮肤（未导入任何 .osk）：osu 命中圈直径仍是改动前的纯几何公式 2*radius*scale', async ({ page }) => {
