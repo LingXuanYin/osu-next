@@ -7,7 +7,7 @@
 // 点击门（官方 OsuLogo.cs:383）：HandlePositionalInput = base && Alpha > 0.2f。过渡屏的输入是悬停，不走点击开局
 // （PlayerLoader.cs:136-144，Action 为 null）。
 
-import type { LogoFrame, LogoGeometry, LogoOwner, PriorLogo } from './logoHandoff.ts'
+import type { LogoArrival, LogoFrame, LogoGeometry, LogoOwner, PriorLogo } from './logoHandoff.ts'
 
 /** OsuLogo.cs:383：Alpha > 0.2f 才接收输入。 */
 export const LOGO_POINTER_MIN_ALPHA = 0.2
@@ -22,6 +22,17 @@ export interface LogoSlot {
   readonly disabled: boolean
   onActivate?(): void
   onHoverChange?(hovered: boolean): void
+  /** 到达方式（官方 `LogoArriving` 的 `resuming`、过渡屏的 `QuickRestart`）；缺省 `enter`，主菜单由上一个持有者推断。 */
+  readonly arrival?: LogoArrival
+  /** 同一持有者内几何的「状态」（主菜单的 Initial / TopLevel）。变了就按 `stateTween` 补间，其余几何变化（页脚移动、窗口缩放）瞬时跟随。 */
+  stateKey?(): string
+  readonly stateTween?: { readonly ms: number; readonly easing: number }
+  /** 为真时 logo 淡出（选歌页 Mods 浮层打开，官方 `SongSelect.cs:393-400` 200 ms OutQuint）。 */
+  dimmed?(): boolean
+  /** 按钮的可访问名称（主菜单「展开或收起菜单」、选歌页「开始当前选中的难度」）；缺省 `osu! logo`。 */
+  readonly ariaLabel?: string
+  /** 层每帧算出 logo 帧之后回调持有者（主菜单据此让按钮行里的占位跟着 logo 的当前尺寸，D308）。 */
+  onFrame?(frame: LogoFrame): void
 }
 
 export interface LogoClaim {

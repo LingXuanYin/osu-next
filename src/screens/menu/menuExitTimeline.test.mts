@@ -4,7 +4,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { menuExitAt } from './menuExitTimeline.ts'
+import { menuExitAt, MENU_EXIT_MS } from './menuExitTimeline.ts'
 import type { MenuExitFrame } from './menuExitTimeline.ts'
 
 const inSine = (p: number) => 1 - Math.cos((p * Math.PI) / 2)
@@ -90,6 +90,15 @@ test('侧翼闪光 64 ms OutQuint：t=32 为 1 - OutQuint(0.5)', () => {
 
 test('t<0 夹到 0：与 t=0 的值相同', () => {
   assert.deepEqual(menuExitAt(-100), menuExitAt(0))
+})
+
+test('退场总时长 MENU_EXIT_MS = 1000（最长一段：底部元素组 ScaleTo(0.9, 1000)，MainMenu.cs:372）：此刻起所有量不再变化，主菜单可以卸载', () => {
+  assert.equal(MENU_EXIT_MS, 1000)
+  const end = menuExitAt(MENU_EXIT_MS)
+  const later = menuExitAt(MENU_EXIT_MS + 5000)
+  assert.deepEqual(later, end)
+  // 1000 之前还有量在变（底部缩放走满是 1000），所以不能更早卸载。
+  assert.ok(menuExitAt(MENU_EXIT_MS - 100).bottomElementsScale > end.bottomElementsScale)
 })
 
 test('单调性：整屏、按钮行、按钮宽与 alpha、侧翼、底部与支持者都不回升（0..1000 ms，每 10 ms 一个采样）', () => {

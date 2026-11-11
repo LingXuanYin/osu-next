@@ -193,12 +193,24 @@ function settledAt(sorted: readonly LogoTween[]): number {
  * loader→select（resume，H3；交接起点 alpha 不大于 0.8 时走瞬时路径）、select→menu（resume，H4）。
  * 其余组合报错：它们在官方的流程里不出现，静默给一个默认值会掩盖接线错误。
  */
-export function planLogoHandoff(prev: PriorLogo | null, next: LogoOwner, arrival: LogoArrival): HandoffPlan {
+export function planLogoHandoff(
+  prev: PriorLogo | null,
+  next: LogoOwner,
+  arrival: LogoArrival,
+  options: { readonly menuRestScale?: number } = {},
+): HandoffPlan {
   if (prev === null) {
     throw new Error(`没有这条交接的规则：没有上一个 owner（${next}，${arrival}）`)
   }
   const from = prev.last
-  const key = `${prev.owner}>${next}:${arrival}`
+  // 过渡屏的到达（enter、quickRestart）不看前一屏，只取 logo 最后一帧：官方 PlayerLoader.LogoArriving 没有读前一屏的地方。
+  // 前一个占位者是选歌页（首次开局），或过渡屏自己（重开、结算页重试：游玩屏、结算页不占位，基类 LogoArriving 已把 logo 淡到 0）。
+  const loaderEnter =
+    next === 'loader' && (arrival === 'enter' || arrival === 'quickRestart') && (prev.owner === 'select' || prev.owner === 'loader')
+  // 选歌页的恢复到达：前一个占位者是过渡屏（返回），或选歌页自己（成绩页返回，logo 已被基类淡到 0），起点 alpha 过不过 0.8 的门由 from 决定。
+  const selectResume = next === 'select' && arrival === 'resume' && (prev.owner === 'loader' || prev.owner === 'select')
+  const key = loaderEnter ? `*>loader:${arrival}` : selectResume ? '*>select:resume' : `${prev.owner}>${next}:${arrival}`
+  const menuRestScale = options.menuRestScale ?? MENU_REST_SCALE
   switch (key) {
     case 'intro>menu:enter':
       // 片头的 logo 在屏心、scale 1（logo_2 处 logo.FadeIn()）。主菜单 LogoArriving 的基类 FadeOut(300) 被随后的
@@ -232,8 +244,8 @@ export function planLogoHandoff(prev: PriorLogo | null, next: LogoOwner, arrival
         { kind: 'switch', untilMs: MENU_SUSPEND_MS, holdOn: 'outgoing' },
       )
 
-    case 'select>loader:enter':
-    case 'select>loader:quickRestart': {
+    case '*>loader:enter':
+    case '*>loader:quickRestart': {
       // H2：选歌页 LogoSuspending 只停止跟踪（SongSelect.cs:795-803），logo 留在页脚 facade。
       // 过渡屏 LogoArriving（PlayerLoader.cs:452-477）：基类 FadeOut(300, OutQuint) 与 FadeIn(350) 同起点，
       // FadeIn 取代它（alpha 恒为进入时的值）；quick restart 时 FadeIn 延后 500 ms，于是 300 ms 后 alpha 保持 0，500 ms 起线性到 1。
@@ -258,7 +270,19 @@ export function planLogoHandoff(prev: PriorLogo | null, next: LogoOwner, arrival
       )
     }
 
-    case 'loader>select:resume': {
+    case 'loader>loader:resume':
+      // 重开回到过渡屏（PlayerLoader.cs:452-477，resuming）：不 MoveTo 屏心（:460），ScaleTo(0.15, 300, OutQuint) 照常（:462），
+      // FadeIn(350) 线性取代基类 FadeOut，起点是进入时的值（游玩屏已把 logo 淡到 0，所以是可见的淡入），
+      // 跟踪占位 0 延迟、0 过渡（:472-476），即每帧瞬时贴住。
+      return build(
+        from,
+        0,
+        [tw(0, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0), tw(0, LOGO_FADE_IN_MS, EASING_NONE, 1)],
+        [tw(0, LOADER_MOVE_MS, EASING_OUT_QUINT, LOGO_SCALE)],
+        { kind: 'switch', untilMs: 0, holdOn: 'from' },
+      )
+
+    case '*>select:resume': {
       if (from.alpha > RESUME_ALPHA_GATE) {
         // H3（过渡屏 LogoExiting 释放，logo 原地不动）：选歌页恢复到达，基类 FadeOut(300) 被 FadeIn(240) 取代，
         // alpha 保持；scale 0.15→0.4 OutQuint 240（SongSelect.cs:784-785）；位置 OutQuint 400 ms 跟踪页脚（:776）。
@@ -297,13 +321,56 @@ export function planLogoHandoff(prev: PriorLogo | null, next: LogoOwner, arrival
           tw(SELECT_EXIT_MS, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0),
           tw(SELECT_EXIT_MS, MENU_FADE_IN_MS, EASING_OUT_QUINT, 1),
         ],
-        [tw(0, SELECT_EXIT_MS, EASING_OUT, 0.2), tw(SELECT_EXIT_MS, MENU_SCALE_MS, EASING_OUT_QUINT, MENU_REST_SCALE)],
+        [tw(0, SELECT_EXIT_MS, EASING_OUT, 0.2), tw(SELECT_EXIT_MS, MENU_SCALE_MS, EASING_OUT_QUINT, menuRestScale)],
         { kind: 'switch', untilMs: SELECT_EXIT_MS, holdOn: 'from' },
       )
 
     default:
       throw new Error(`没有这条交接的规则：${key}`)
   }
+}
+
+/** 过渡屏放行时 LogoSuspending 的淡出（PlayerLoader.cs:497，CONTENT_OUT_DURATION / 2）。 */
+const LOADER_SUSPEND_FADE_MS = 150
+/** 过渡屏放行时 LogoSuspending 的缩放（PlayerLoader.cs:498：logo.Scale * 0.8，600 ms OutQuint）。 */
+const LOADER_SUSPEND_SCALE_MS = 600
+const LOADER_SUSPEND_SCALE_FACTOR = 0.8
+/** 没有规则的组合：就地 FadeIn(100, OutQuint) 与 ScaleTo(200, OutQuint)，取主菜单到达的两个时长（MainMenu.cs:285、ButtonSystem.cs:514）。 */
+const FALLBACK_FADE_MS = 100
+const FALLBACK_SCALE_MS = 200
+
+/**
+ * 持有者释放而没有后继占位的收尾：位置冻结在最后一帧，不再有占位几何（调用方把接手者几何固定成最后一帧）。
+ *   - 过渡屏：LogoSuspending（PlayerLoader.cs:489-498）150 ms OutQuint 淡出，scale 乘 0.8 用 600 ms OutQuint；
+ *     之后的游玩屏走基类 LogoArriving（OsuScreen.cs:270-273），此时 alpha 已是 0，什么也不再改。
+ *   - 其它屏：后继是游玩屏或结算页，没有覆盖 LogoArriving，走基类的 FadeOut(300, OutQuint)。
+ */
+export function planLogoRelease(owner: LogoOwner, from: LogoFrame): HandoffPlan {
+  const hold: LogoPositionProgram = { kind: 'switch', untilMs: 0, holdOn: 'from' }
+  if (owner === 'loader') {
+    return build(
+      from,
+      0,
+      [tw(0, LOADER_SUSPEND_FADE_MS, EASING_OUT_QUINT, 0)],
+      [tw(0, LOADER_SUSPEND_SCALE_MS, EASING_OUT_QUINT, from.scale * LOADER_SUSPEND_SCALE_FACTOR)],
+      hold,
+    )
+  }
+  return build(from, 0, [tw(0, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0)], [], hold)
+}
+
+/**
+ * 官方流程里没有列出的交接（例如过渡屏中途点「首页」直接回主菜单）：不报错、不留空白，logo 就地贴住接手者，
+ * alpha 100 ms OutQuint 升到 1，scale 200 ms OutQuint 走到接手者的静止值。
+ */
+export function planLogoFallback(from: LogoFrame, incomingRestScale: number): HandoffPlan {
+  return build(
+    from,
+    0,
+    [tw(0, FALLBACK_FADE_MS, EASING_OUT_QUINT, 1)],
+    [tw(0, FALLBACK_SCALE_MS, EASING_OUT_QUINT, incomingRestScale)],
+    { kind: 'switch', untilMs: 0, holdOn: 'from' },
+  )
 }
 
 /** 同一属性上，给定 t 的值：取 startMs ≤ t 中（startMs, 入队序）最大的那段；它的起点是前面各段在它开始时的值。 */
@@ -356,15 +423,20 @@ export function logoFrameAt(plan: HandoffPlan, tMs: number, geometry: HandoffGeo
   const alpha = valueAt(plan.alpha, plan.from.alpha, tMs)
   const scale = valueAt(plan.scale, plan.from.scale, tMs)
   const { cx, cy } = positionAt(plan, tMs, geometry)
+  const fromPerScale = plan.from.scale > 0 ? plan.from.diameter / plan.from.scale : 0
   let perScale: number
   if (tMs < plan.releaseMs) {
-    if (geometry.outgoing !== null) {
-      perScale = diameterPerScale(geometry.outgoing)
-    } else {
-      perScale = plan.from.scale > 0 ? plan.from.diameter / plan.from.scale : 0
-    }
+    perScale = geometry.outgoing !== null ? diameterPerScale(geometry.outgoing) : fromPerScale
   } else {
-    perScale = diameterPerScale(geometry.incoming)
+    // 官方是同一个 OsuLogo，直径 = 尺寸 × scale，两屏之间没有换算。本仓各屏的「每单位 scale 的直径」不同（主菜单 200，选歌页按视口单位，
+    // 过渡屏固定 460 参照尺寸），释放之后若直接换基准，球会在可见的那一帧突然变大或变小。所以换基准跟着 scale 的进度走：
+    // 释放时的 scale 对应上一个持有者的基准，走到接手者的静止 scale 时对应接手者的基准。
+    const incomingPerScale = diameterPerScale(geometry.incoming)
+    const scaleAtRelease = valueAt(plan.scale, plan.from.scale, plan.releaseMs)
+    const span = geometry.incoming.restScale - scaleAtRelease
+    const k = fromPerScale > 0 && Math.abs(span) > 1e-9 ? clamp01((scale - scaleAtRelease) / span) : 1
+    perScale = fromPerScale + (incomingPerScale - fromPerScale) * k
+    if (!(fromPerScale > 0)) perScale = incomingPerScale
   }
   return { cx, cy, diameter: perScale * scale, scale, alpha }
 }

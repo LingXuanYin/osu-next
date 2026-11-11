@@ -11,7 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyEasing } from '../../storyboard/easing.ts'
-import { planLogoHandoff, logoFrameAt } from './logoHandoff.ts'
+import { planLogoHandoff, planLogoRelease, planLogoFallback, logoFrameAt } from './logoHandoff.ts'
 import type { HandoffGeometry, LogoFrame, LogoGeometry, PriorLogo } from './logoHandoff.ts'
 
 const inSine = (p: number) => 1 - Math.cos((p * Math.PI) / 2)
@@ -121,6 +121,30 @@ test('H2 scale：0.4 → 0.15，OutQuint 300 ms（PlayerLoader.cs:462）：t=150
   near(logoFrameAt(plan, 0, hold(loaderTitle)), { scale: 0.4 }, 'H2 scale t=0')
   near(logoFrameAt(plan, 150, hold(loaderTitle)), { scale: 0.4 - 0.25 * outQuint(0.5) }, 'H2 scale t=150')
   near(logoFrameAt(plan, 300, hold(loaderTitle)), { scale: 0.15, diameter: 120 }, 'H2 scale t=300')
+})
+
+test('H2 直径连续：两个屏的「每单位 scale 的直径」不同（选歌页 400，过渡屏 480）时，t=0 的直径仍是上一帧的直径，之后随 scale 走完比例，终点是占位的静止直径', () => {
+  // 官方是同一个 OsuLogo，直径 = 尺寸 × scale，没有换算上的跳变；本仓两屏的像素基准不同（选歌页按视口单位，过渡屏是固定 460 参照尺寸），
+  // 所以接手那一刻若直接换基准，球会在 alpha 为 1 的那一帧突然变大 / 变小。
+  const select400: PriorLogo = { owner: 'select', last: { cx: 1000, cy: 500, scale: 0.4, alpha: 1, diameter: 400 * 0.4 } }
+  const loader480: LogoGeometry = { cx: 300, cy: 120, restScale: 0.15, visualDiameterAtRest: 480 * 0.15 }
+  const plan = planLogoHandoff(select400, 'loader', 'enter')
+  near(logoFrameAt(plan, 0, hold(loader480)), { diameter: 160 }, 'H2 直径 t=0 仍是上一帧')
+  // t=150：scale 走了 OutQuint(0.5) 的比例，直径的每单位基准同比例从 400 走到 480
+  const k = outQuint(0.5)
+  const scale150 = 0.4 + (0.15 - 0.4) * k
+  near(logoFrameAt(plan, 150, hold(loader480)), { diameter: (400 + (480 - 400) * k) * scale150 }, 'H2 直径 t=150')
+  near(logoFrameAt(plan, 300, hold(loader480)), { diameter: 72 }, 'H2 直径 t=300 = 占位的静止直径')
+})
+
+test('H1 直径：主菜单（每单位 200）→ 选歌页（每单位 400）在释放之后随 scale 0.2→0.4 走完比例，t=300 仍是 200 × 0.2', () => {
+  const menu200: PriorLogo = { owner: 'menu', last: { cx: 400, cy: 300, scale: 0.5, alpha: 1, diameter: 100 } }
+  const select400: LogoGeometry = { cx: 1000, cy: 500, restScale: 0.4, visualDiameterAtRest: 160 }
+  const plan = planLogoHandoff(menu200, 'select', 'enter')
+  near(logoFrameAt(plan, 300, hold(select400)), { diameter: 40 }, 'H1 直径 t=300')
+  const k = outQuint(0.5)
+  near(logoFrameAt(plan, 420, hold(select400)), { diameter: (200 + 200 * k) * (0.2 + 0.2 * k) }, 'H1 直径 t=420')
+  near(logoFrameAt(plan, 540, hold(select400)), { diameter: 160 }, 'H1 直径 t=540')
 })
 
 test('H2 位置：t=0 在页脚 facade；t=150 按 MoveTo(屏心, 300, OutQuint)（PlayerLoader.cs:458-460）', () => {
@@ -270,4 +294,100 @@ test('没有这条交接的规则时报错：没有上一个 owner、menu→load
   assert.throws(() => planLogoHandoff(menuPrev, 'loader', 'enter'), /没有这条交接的规则/)
   assert.throws(() => planLogoHandoff({ owner: 'loader', last: frame(300, 120, 0.15, 1) }, 'select', 'enter'), /没有这条交接的规则/)
   assert.throws(() => planLogoHandoff(menuPrev, 'select', 'resume'), /没有这条交接的规则/)
+})
+
+// ---------- 05e 接线轮：前一个占位者不是选歌页的到达 ----------
+//
+// 官方：重开、结算页重试回到过渡屏时，前一屏是游玩屏或结算页，它们走基类 LogoArriving，logo 已淡到 0（OsuScreen.cs:270-273）；
+// 过渡屏 LogoArriving 不看前一屏（PlayerLoader.cs:452-477）。本仓游玩屏、结算页不占位，所以前一个占位者是过渡屏自己，帧里 alpha 已是 0。
+
+const loaderFaded: PriorLogo = { owner: 'loader', last: frame(300, 120, 0.12, 0) }
+
+test('快速重开（前一个占位者是过渡屏，alpha 0）：起点透明度取上一帧的 0，500 ms 后线性升到 1（t=675 为 0.5，t=850 为 1）', () => {
+  const plan = planLogoHandoff(loaderFaded, 'loader', 'quickRestart')
+  near(logoFrameAt(plan, 0, hold(loaderTitle)), { alpha: 0 }, 'quick(loader) t=0')
+  near(logoFrameAt(plan, 400, hold(loaderTitle)), { alpha: 0 }, 'quick(loader) t=400')
+  near(logoFrameAt(plan, 675, hold(loaderTitle)), { alpha: 0.5 }, 'quick(loader) t=675')
+  near(logoFrameAt(plan, 850, hold(loaderTitle)), { alpha: 1 }, 'quick(loader) t=850')
+})
+
+test('快速重开：前一个占位者最后一帧 alpha 为 0.6 时 t=0 就是 0.6，没有写死的起点', () => {
+  const plan = planLogoHandoff({ owner: 'loader', last: frame(300, 120, 0.12, 0.6) }, 'loader', 'quickRestart')
+  near(logoFrameAt(plan, 0, hold(loaderTitle)), { alpha: 0.6 }, 'quick(0.6) t=0')
+})
+
+test('过渡屏 resume（重开回到过渡屏）：不移到屏心；scale 0.12→0.15 OutQuint 300；位置 0 过渡直接贴住占位；alpha 0→1 线性 350', () => {
+  const plan = planLogoHandoff(loaderFaded, 'loader', 'resume')
+  near(logoFrameAt(plan, 0, hold(loaderTitle)), { cx: 300, cy: 120, scale: 0.12, alpha: 0 }, 'resume t=0')
+  near(logoFrameAt(plan, 150, hold(loaderTitle)), { cx: 300, cy: 120, scale: 0.12 + 0.03 * outQuint(0.5), alpha: 150 / 350 }, 'resume t=150')
+  near(logoFrameAt(plan, 350, hold(loaderTitle)), { cx: 300, cy: 120, scale: 0.15, alpha: 1 }, 'resume t=350')
+  // 占位被移动：下一帧就在新位置（0 过渡）。
+  near(logoFrameAt(plan, 10, hold(geo(310, 130, 0.15))), { cx: 310, cy: 130 }, 'resume 占位移动')
+})
+
+test('过渡屏的 endMs：resume 350（alpha 线性淡入最长）；quick 850；从过渡屏来的 enter 750', () => {
+  assert.equal(planLogoHandoff(loaderFaded, 'loader', 'resume').endMs, 350)
+  assert.equal(planLogoHandoff(loaderFaded, 'loader', 'quickRestart').endMs, 850)
+  assert.equal(planLogoHandoff(loaderFaded, 'loader', 'enter').endMs, 750)
+})
+
+test('结算页重试（前一个占位者是过渡屏，enter）：alpha 起点取上一帧的 0，MoveTo 屏心照常', () => {
+  const plan = planLogoHandoff(loaderFaded, 'loader', 'enter')
+  near(logoFrameAt(plan, 0, hold(loaderTitle)), { alpha: 0 }, 'enter(loader) t=0')
+  near(logoFrameAt(plan, 175, hold(loaderTitle)), { alpha: 0.5 }, 'enter(loader) t=175')
+})
+
+test('选歌页 resume：前一个占位者是选歌页自己（成绩页返回，logo 已被基类淡到 0）走同一套门槛：alpha 0 不过门，瞬时贴住再淡入', () => {
+  const plan = planLogoHandoff({ owner: 'select', last: frame(1000, 500, 0.4, 0) }, 'select', 'resume')
+  near(logoFrameAt(plan, 0, hold(selectFooter)), { cx: 1000, cy: 500, scale: 0.2, alpha: 0 }, 'select(select) t=0')
+  near(logoFrameAt(plan, 120, hold(selectFooter)), { alpha: outQuint(0.5), scale: 0.2 + 0.2 * outQuint(0.5) }, 'select(select) t=120')
+  near(logoFrameAt(plan, 240, hold(selectFooter)), { alpha: 1, scale: 0.4 }, 'select(select) t=240')
+})
+
+test('主菜单回到 Initial（scale 1）时 select→menu 的缩放终点跟随接手者的静止 scale，不写死 0.5', () => {
+  const plan = planLogoHandoff(selectPrev, 'menu', 'resume', { menuRestScale: 1 })
+  near(logoFrameAt(plan, 120 + 200, hold(geo(640, 360, 1))), { scale: 1, alpha: 1, diameter: BASE }, 'select→menu(Initial) 终点')
+  near(logoFrameAt(plan, 120 + 100, hold(geo(640, 360, 1))), { scale: 0.2 + 0.8 * outQuint(0.5) }, 'select→menu(Initial) 中点')
+})
+
+// ---------- 没有后继的释放：logo 自己收尾 ----------
+
+/** 释放之后没有接手者：位置、每单位 scale 的直径都冻结在释放那一帧。 */
+function frozenAt(last: LogoFrame): HandoffGeometry {
+  return { outgoing: null, incoming: { cx: last.cx, cy: last.cy, visualDiameterAtRest: last.diameter, restScale: last.scale }, screenCentre: CENTRE }
+}
+
+test('过渡屏放行（LogoSuspending，PlayerLoader.cs:489-498）：150 ms OutQuint 淡出，scale 乘 0.8 用 600 ms OutQuint，位置冻结', () => {
+  const last = frame(300, 120, 0.15, 1)
+  const plan = planLogoRelease('loader', last)
+  const g = frozenAt(last)
+  near(logoFrameAt(plan, 0, g), { cx: 300, cy: 120, scale: 0.15, alpha: 1 }, 'release loader t=0')
+  near(logoFrameAt(plan, 75, g), { alpha: 1 - outQuint(0.5), scale: lerp(0.15, 0.12, outQuint(75 / 600)) }, 'release loader t=75')
+  near(logoFrameAt(plan, 150, g), { alpha: 0 }, 'release loader t=150')
+  near(logoFrameAt(plan, 600, g), { scale: 0.12, alpha: 0, cx: 300, cy: 120 }, 'release loader t=600')
+  assert.equal(plan.endMs, 600)
+})
+
+test('其它屏的释放（后继是游玩屏或结算页，基类 LogoArriving，OsuScreen.cs:270-273）：300 ms OutQuint 淡到 0，scale 不变', () => {
+  const last = frame(1000, 500, 0.4, 1)
+  const plan = planLogoRelease('select', last)
+  const g = frozenAt(last)
+  near(logoFrameAt(plan, 150, g), { alpha: 1 - outQuint(0.5), scale: 0.4, cx: 1000, cy: 500 }, 'release select t=150')
+  near(logoFrameAt(plan, 300, g), { alpha: 0 }, 'release select t=300')
+  assert.equal(plan.endMs, 300)
+})
+
+test('释放从当前 alpha 起：已经是 0.5 时 t=0 就是 0.5', () => {
+  const last = frame(1000, 500, 0.4, 0.5)
+  near(logoFrameAt(planLogoRelease('select', last), 0, frozenAt(last)), { alpha: 0.5 }, 'release 0.5 t=0')
+})
+
+// ---------- 官方规则没有列出的组合：就地淡入到接手者的静止值 ----------
+
+test('没有规则的组合（例如过渡屏 → 主菜单）：位置贴住接手者，alpha 100 ms OutQuint 升到 1，scale 200 ms OutQuint 到接手者的静止 scale', () => {
+  const plan = planLogoFallback(frame(300, 120, 0.15, 1), 0.5)
+  const g = hold(geo(200, 300, 0.5))
+  near(logoFrameAt(plan, 0, g), { cx: 200, cy: 300, scale: 0.15, alpha: 1 }, 'fallback t=0')
+  near(logoFrameAt(plan, 100, g), { scale: lerp(0.15, 0.5, outQuint(0.5)), alpha: 1 }, 'fallback t=100')
+  near(logoFrameAt(plan, 200, g), { scale: 0.5, alpha: 1, diameter: BASE * 0.5 }, 'fallback t=200')
 })

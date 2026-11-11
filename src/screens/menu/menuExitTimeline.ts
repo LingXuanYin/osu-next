@@ -34,6 +34,16 @@ const BOTTOM_SCALE_TO = 0.9
 /** 底部元素组与支持者显示的淡出（MainMenu.cs:374、:376-377）。 */
 const FADE_OUT_500_MS = 500
 
+/** 退场总时长：最长的一段（底部元素组缩放 1000 ms）走完之后所有量都不再变化，主菜单这时才可以卸载。 */
+export const MENU_EXIT_MS = Math.max(
+  SCREEN_MS,
+  ROW_AND_WIDTH_MS,
+  BUTTON_ALPHA_MS,
+  SIDE_FLASH_MS,
+  BOTTOM_SCALE_MS,
+  FADE_OUT_500_MS,
+)
+
 export interface MenuExitFrame {
   /** 整屏 alpha：FadeOut(400, InSine)。 */
   readonly screenAlpha: number
