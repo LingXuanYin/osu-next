@@ -12,8 +12,10 @@
 //   · 'offsetWizard' 偏移向导（09b，`App.svelte` 的 `offsetWizardOpen`，`src/settings/OffsetWizard.svelte`）：整屏叠在当前屏幕之上，敲击用的键归向导。
 //   · 'contextMenu' 右键菜单（43r，`src/shell/ContextMenu.svelte`）。官方菜单打开时持有焦点（`Menu.RequestsFocus`，framework `Menu.cs:651`），
 //     方向键 / Enter / Esc 归菜单，不再落到下面的选歌页上；`ContextMenu.svelte` 打开时登记、关闭或卸载时撤销。
+//   · 'popover'   带文本框的弹层（22j，`src/screens/ModPresetPopover.svelte`）。官方弹层打开时持有焦点；框里的 Backspace 是删字，
+//     不能落到选歌页上变成「全部取消」，Esc 只收弹层。弹层打开时登记、关闭或卸载时撤销。
 
-export type OverlayKind = 'settings' | 'jukebox' | 'notifications' | 'contextMenu' | 'offsetWizard'
+export type OverlayKind = 'settings' | 'jukebox' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover'
 
 /** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
 export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boolean {
