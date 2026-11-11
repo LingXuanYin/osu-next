@@ -11,7 +11,9 @@
 // 中途改向时，调用方传入改向那一刻的值。同一属性上的变换怎么互相替换，见 rules.txt R36–R41。
 
 import { applyEasing } from '../storyboard/easing.ts'
-import { slotEquals, type Slot } from './keybinds.ts'
+import { findConflict, slotEquals, type Conflict, type Slot } from './keybinds.ts'
+import type { SettingDefinition } from './schema.ts'
+import { setSetting } from './store.ts'
 
 export type RevertStyle = 'settings' | 'player'
 
@@ -55,6 +57,17 @@ export function isAtDefault<T>(value: T, defaultValue: T, precision?: number): b
     return Math.abs(value - defaultValue) <= precision / 2
   }
   return value === defaultValue
+}
+
+/** 设置定义里的值等于缺省？精度读 `def.precision`（schema 里声明一处，票面裁定 5）。 */
+export function atDefaultOf<T>(value: T, def: SettingDefinition<T>): boolean {
+  return isAtDefault(value, def.default, def.precision)
+}
+
+/** 恢复一个设置：缺省值写回存储（订阅者照常收到通知），并把缺省值交给调用方（设置页拿它改本地镜像）。官方 `Bindable.SetDefault()`。 */
+export function revertSetting<T>(def: SettingDefinition<T>): T {
+  setSetting(def, def.default)
+  return def.default
 }
 
 export interface RevertButtonState {
@@ -169,6 +182,29 @@ export interface KeyRow {
  *  单个槽位的相等用 keybinds.ts 的 slotEquals（chord 内键序无关，同 KeyCombination 构造时排序，FW KeyCombination.cs:57、:196）。 */
 export function slotsAtDefault(resolved: readonly Slot[], defaults: readonly Slot[]): boolean {
   return resolved.length === defaults.length && resolved.every((slot, i) => slotEquals(slot, defaults[i]))
+}
+
+export interface RowRestorePlan {
+  /** 这个动作恢复之后的槽位（没冲突的槽位已回到缺省，有冲突的槽位保持原样）。 */
+  readonly slots: Slot[]
+  /** 第一个与别的动作冲突的槽位：调用方弹冲突对话框，用户选「应用新绑定」时再写它。没有冲突为 null。 */
+  readonly conflict: { readonly slotIndex: number; readonly newSlot: Slot; readonly conflict: Conflict } | null
+}
+
+/** 单行「恢复默认」怎么落（官方 KeyBindingRow.RestoreDefaults，KeyBindingRow.cs:264-277）：逐个槽位按缺省写回，
+ *  每个槽位走与手动改键同一条冲突检查（tryPersistKeyBinding，:561-580；缺省为空的槽位不查，:563-565）。
+ *  `restoringDefaults`（:552-555）：与同一动作自己其它槽位的重复忽略——调换了顺序的情形，其它槽位随后也会被恢复。
+ *  多个槽位同时冲突时只交出第一个：对话框一次只开一个，该行仍不等于缺省，按钮仍在，解决后可再点。 */
+export function planRowRestore(bindings: ReadonlyMap<string, readonly Slot[]>, action: string, defaults: readonly Slot[]): RowRestorePlan {
+  const others = new Map([...bindings].filter(([id]) => id !== action))
+  const slots = [...(bindings.get(action) ?? [])]
+  let conflict: RowRestorePlan['conflict'] = null
+  defaults.forEach((target, slotIndex) => {
+    const found = target ? findConflict(others, target, action, slotIndex) : null
+    if (found) conflict ??= { slotIndex, newSlot: target, conflict: found }
+    else slots[slotIndex] = target
+  })
+  return { slots, conflict }
 }
 
 /** 分类「全部恢复」可不可点。官方 KeyBindingsSubsection.cs:84：Enabled = !All(r => r.IsDefault)，即有一行不等于缺省才可点。

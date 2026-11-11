@@ -36,6 +36,10 @@
   // 32d 2b（D304）：本面板现在住在改键子面板里（`SettingsScreen.svelte`）。子面板顶部的搜索框把查询词传进来，按动作名与键位文字过滤行
   // （官方 `KeyBindingRow.cs:76` 的 FilterTerms，规则见 `keybindSubPanel.ts`）。过滤只作用于当前标签页与规则集下的行。
   import { keyBindingRowMatches, keyBindingRowTerms } from './keybindSubPanel.ts'
+  // 32f：每行的「恢复默认」是设置条目同一个按钮组件（官方 `KeyBindingRow` 的 `SettingsRevertToDefaultButton`，`KeyBindingRow.cs:122-128`），整行等于缺省时隐藏；
+  // 分类末尾的「全部恢复」照官方 `KeyBindingsSubsection.cs:62-85`。判定与恢复怎么落在 `revertToDefault.ts`。
+  import RevertToDefaultButton from './RevertToDefaultButton.svelte'
+  import { categoryResetEnabled, planRowRestore, slotsAtDefault } from './revertToDefault.ts'
 
   interface Props {
     /** 子面板搜索框里的词；空串全部显示。 */
@@ -74,6 +78,16 @@
 
   let actionIds = $derived(tab === 'ruleset' ? rulesetActionIds : globalActionIds)
   let bindings = $derived(tab === 'ruleset' ? rulesetBindings : globalBindings)
+  /** 当前分类每个动作的缺省槽位（恢复默认与「等于缺省」的判定用）。 */
+  function currentDefaults(): ReadonlyArray<{ readonly action: string; readonly slots: readonly Slot[] }> {
+    if (tab === 'global') return globalDefaults(globalCategory)
+    return ruleset === 'mania' ? maniaSingleStageDefaults(maniaVariant) : rulesetDefaults(scope)
+  }
+  let defaultSlots = $derived(new Map(currentDefaults().map((d) => [d.action, d.slots] as const)))
+  const rowAtDefault = (actionId: string): boolean => slotsAtDefault(bindings.get(actionId) ?? [], defaultSlots.get(actionId) ?? [])
+  let categoryResettable = $derived(
+    categoryResetEnabled(actionIds.map((id) => ({ resolved: bindings.get(id) ?? [], defaults: defaultSlots.get(id) ?? [] }))),
+  )
   let visibleActionIds = $derived(
     actionIds.filter((id) => keyBindingRowMatches(query, keyBindingRowTerms(actionDescription(id), bindings.get(id) ?? []))),
   )
@@ -109,6 +123,31 @@
       const key = globalOverrideKey(globalCategory, actionId)
       const next = { ...globalOverrides }
       delete next[key]
+      setSetting(SETTINGS_SCHEMA.globalShortcutOverrides, next)
+    }
+  }
+
+  /** 单行「恢复默认」（官方 `KeyBindingRow.RestoreDefaults`，`KeyBindingRow.cs:264-277`）：逐个槽位按缺省写回，与手动改键走同一条冲突检查；
+   *  缺省被别的动作占着的槽位不动，弹冲突对话框（`planRowRestore`）。恢复后整行等于缺省就直接删掉这一行的差量。 */
+  function restoreRow(actionId: string): void {
+    errorMessage = null
+    const defaults = defaultSlots.get(actionId) ?? []
+    const plan = planRowRestore(bindings, actionId, defaults)
+    if (slotsAtDefault(plan.slots, defaults)) clearOverride(actionId)
+    else writeOverride(actionId, plan.slots)
+    if (plan.conflict) conflictDialog = { actionId, ...plan.conflict }
+  }
+
+  /** 分类「全部恢复」（官方 `KeyBindingsSubsection.cs:62-76`）：整类直接按缺省写回，不逐行恢复——逐行会在中途触发冲突（`:67` 的注释）。 */
+  function resetCategory(): void {
+    errorMessage = null
+    if (tab === 'ruleset') {
+      const next = { ...rulesetOverrides }
+      for (const id of actionIds) delete next[rulesetOverrideKey(scope, id as RulesetActionId)]
+      setSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, next)
+    } else {
+      const next = { ...globalOverrides }
+      for (const id of actionIds) delete next[globalOverrideKey(globalCategory, id)]
       setSetting(SETTINGS_SCHEMA.globalShortcutOverrides, next)
     }
   }
@@ -356,9 +395,16 @@
             <button type="button" class="capture-control" onclick={() => clearCapturedSlot()} data-keybind-capture-control data-testid="keybinds-capture-clear">清除</button>
           </div>
         {/if}
-        <button type="button" class="reset" onclick={() => clearOverride(actionId)} data-testid="keybinds-reset-action">恢复默认</button>
+        <RevertToDefaultButton variant="settings" atDefault={rowAtDefault(actionId)} onRevert={() => restoreRow(actionId)} testid="keybinds-reset-action" />
       </li>
     {/each}
+    {#if visibleActionIds.length > 0}
+      <!-- 官方 `ResetButton : DangerousSettingsButtonV2`（`KeyBindingsSubsection.cs:127-142`）：整行宽、高 40、上边距 5；所有行都等于缺省时不可点。
+           只在分类里有行可见时出现（官方 FilterTerms 为空，随整个小节显隐）。 -->
+      <li class="reset-category-row">
+        <button type="button" class="reset-category" disabled={!categoryResettable} onclick={resetCategory} data-testid="keybinds-reset-category">恢复本分类全部默认</button>
+      </li>
+    {/if}
   </ul>
 
   {#if conflictDialog}
@@ -435,10 +481,12 @@
     color: var(--danger-text);
   }
 
+  /* 32f：行右缘外挂着「恢复默认」按钮（24 px 的裁剪窗，`RevertToDefaultButton.svelte`），列表是滚动容器，会把越界的部分裁掉。
+   * 右内边距 24 把窗留在列表里面，同样大的负外边距把行宽还原成原来的宽度。 */
   .action-list {
     list-style: none;
-    margin: 0;
-    padding: 0;
+    margin: 0 -24px 0 0;
+    padding: 0 24px 0 0;
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
@@ -455,6 +503,7 @@
   /* 32c 第二阶段 2b（视觉循环第 1 轮）：录入态多出「取消 / 清除」，整行放不下，原来会把「左键」「恢复默认」挤成竖排。
    * 修法：行可以换行；「恢复默认」与槽位留在第一行，录入控件单占第二行、右对齐。非录入态只有一行，版式与之前一样。 */
   .action-row {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -499,20 +548,35 @@
     color: var(--accent-text);
   }
 
-  .reset {
-    order: 1;
-    padding: 0.3rem 0.6rem;
+  /* 分类「全部恢复」：危险样式（官方 `DangerousSettingsButtonV2`），形状同设置页的「删除」皮肤按钮；高 40、整行宽、上边距 5（`KeyBindingsSubsection.cs:132-138`）。
+   * 禁用态（所有行都等于缺省）降到 0.3，与设置页其它禁用控件一致。 */
+  .reset-category-row {
+    margin-top: 5px;
+  }
+
+  .reset-category {
+    width: 100%;
+    height: 40px;
+    border: 1px solid var(--danger, #e04b4b);
     border-radius: var(--radius-sm, 0.25rem);
-    border: 1px solid transparent;
     background: transparent;
-    color: var(--text-secondary, #aaa);
+    color: var(--danger, #e04b4b);
+    font: inherit;
+    font-size: 0.875rem;
     cursor: pointer;
-    font-size: 0.75rem;
-    white-space: nowrap;
+  }
+
+  .reset-category:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger, #e04b4b) 14%, transparent);
+  }
+
+  .reset-category:disabled {
+    opacity: 0.3;
+    cursor: default;
   }
 
   /* 32c 第二阶段（D302）：录入行上的「取消 / 清除」。样式沿用槽位按钮的描边与底色（`.slot`），不新增令牌。
-   * 单占第二行、右对齐（`order: 2` 让它排在「恢复默认」之后，见上面 `.action-row` 的注释）。 */
+   * 单占第二行、右对齐。 */
   .capture-controls {
     order: 2;
     flex-basis: 100%;
