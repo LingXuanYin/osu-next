@@ -1,16 +1,18 @@
-// 时值染色（"Timing-based Note Colouring"）：按物件相对当前生效计时点的节拍分数查色，
+// 节拍分数与它的色板：mania 的「时值染色」（Timing-based Note Colouring）与 osu!、catch 的 Synesthesia（SY）共用，
+// 官方也是同一个函数：`BindableBeatDivisor.GetColourFor`（mania `DrawableNote.cs:132`、`OsuModSynesthesia.cs:44`、
+// `CatchModSynesthesia.cs:42` 都调它）。按物件相对当前生效计时点的节拍分数查色，
 // 逐字对照官方 `ControlPointInfo.GetClosestBeatDivisor`
 // （`git show pinned-b11b274d:osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs` 只读核对）。
 //
-// 色板（20b 第一阶段审查裁定 6，票面 `.scratch/rebuild/issues/20b-mania-scroll-settings.md`）：
-// 分组照官方 `BindableBeatDivisor.GetColourFor`（osu.Game/Screens/Edit/BindableBeatDivisor.cs:104-136）：
+// 色板（20b 第一阶段审查裁定 6，票面 `.scratch/rebuild/issues/20b-mania-scroll-settings.md`；22l 第一阶段审查裁定 2 确认 SY 沿用这一份）：
+// 分组照官方 `BindableBeatDivisor.GetColourFor`（osu.Game/Screens/Edit/BindableBeatDivisor.cs:104-140）：
 // 1 白、2 红、3 紫、4 蓝、6 与 12 各自一组（YellowDark 与 YellowDarker 不同组）、8 黄、16 暗紫、5/7/9 同组绿。
-// 色值按 SPEC §0 的设计规则自选。
+// 色值按 SPEC §0 的设计规则自选；设计系统将来交付节拍色板时，只改这一个文件里的表，三个模式一起换。
 //
-// 作用对象（裁定 6、票面更正 4，`DrawableNote.cs:130`、`HoldNote.cs:37`、`:52`）：单键、长条头、长条尾，
-// 长条身不上色。`beatSnapTimeFor` 给出每个部件用哪个时刻查色。
+// 这里只有节拍分数与色板，没有任何物件形状：mania 的「部件用哪个时刻查色」在 `../mania/beatSnapPart.ts`，
+// SY 的物件规则（滑条尾取结束时刻、水滴固定色、香蕉不染）在 `./synesthesia.ts`。
 
-import type { TimingControlPoint } from '../../beatmap/controlPoints.ts'
+import type { ControlPointInfo, TimingControlPoint } from '../../beatmap/controlPoints.ts'
 
 /** 官方 `BindableBeatDivisor.PREDEFINED_DIVISORS`。 */
 export const PREDEFINED_DIVISORS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16]
@@ -77,30 +79,10 @@ export function divisorTint(divisor: number): number {
   return DIVISOR_TINT.get(divisor) ?? DIVISOR_TINT_FALLBACK
 }
 
-/** 单键或长条的一个部件。长条身（`holdBody`）不上色。 */
-export type NotePart = 'tap' | 'holdHead' | 'holdBody' | 'holdTail'
-
-/** 查色所需的物件时刻：单键只有 `time`；长条有头、尾两个时刻。 */
-export type TimedNote =
-  | { readonly kind: 'tap'; readonly time: number }
-  | { readonly kind: 'hold'; readonly headTime: number; readonly tailTime: number }
-
 /**
- * 部件用哪个时刻查色；`null` 表示不上色。部件与物件类型须一致（单键配 tap，长条的三个部件配 hold）。
- *
- * - tap、holdHead：物件自己的 StartTime（DrawableNote.cs:130；长条头即 headTime）。
- * - holdTail：长条尾的 StartTime 被设为结束时刻（HoldNote.cs:37、:52），所以用 tailTime。
- * - holdBody：DrawableHoldNoteBody 没有染色代码（DrawableHoldNoteBody.cs:8 起），返回 null。
+ * 一个时刻的节拍分数色：取谱面在这个时刻生效的计时点（官方 `TimingPointAt`，早于第一个计时点时取第一个，一个都没有时取默认 1000 ms），
+ * 再按 `closestBeatDivisor` 查 `divisorTint`。mania、osu!、catch 三处都从这里取色。
  */
-export function beatSnapTimeFor(part: NotePart, note: TimedNote): number | null {
-  switch (part) {
-    case 'tap':
-      return note.kind === 'tap' ? note.time : null
-    case 'holdHead':
-      return note.kind === 'hold' ? note.headTime : null
-    case 'holdTail':
-      return note.kind === 'hold' ? note.tailTime : null
-    case 'holdBody':
-      return null
-  }
+export function beatDivisorTintAt(controlPoints: ControlPointInfo, time: number): number {
+  return divisorTint(closestBeatDivisor(controlPoints.timingPointAt(time), time))
 }

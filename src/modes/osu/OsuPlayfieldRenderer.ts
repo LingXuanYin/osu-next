@@ -14,6 +14,7 @@ import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.t
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderNestedState, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
+import type { RgbColour } from '../../skin/types.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { positionAtProgress } from '../../beatmap/sliderPath.ts'
 import { createOsuPlayfieldTransform, type PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
@@ -177,6 +178,17 @@ function rgbToPixiTint(rgb: { r: number; g: number; b: number }): number {
   return (rgb.r << 16) | (rgb.g << 8) | rgb.b
 }
 
+/** 22l：一个物件的强调色（官方 `DrawableHitObject.AccentColour`）：开 Synesthesia 时是 ruleset 载入谱面时按节拍分数算好的时值色（`OsuModSynesthesia.cs:41-53`，
+ *  官方每帧把它覆盖在组合色上），否则是皮肤的连击色。同一种时值色是同一个对象，这里只按引用读，不分配。 */
+function accentOf(accent: RgbColour | null, comboIndex: number): RgbColour {
+  return accent ?? currentSkin.getComboColour(comboIndex)
+}
+
+/** 22l：内置折返箭头的图标色 = 强调色 `Darken(4)`（`ArgonReverseArrow.cs:77`；`Darken(4)` 是各分量除以 5）。 */
+function arrowIconTint(rgb: RgbColour): number {
+  return (Math.round(rgb.r / 5) << 16) | (Math.round(rgb.g / 5) << 8) | Math.round(rgb.b / 5)
+}
+
 /** 39d 号票：命中圈 body/overlay 按官方 LegacyMainCirclePiece 规则算尺寸——贴图有从导入皮肤
  *  解析到（getSkinTextureScale 返回定义值）时按贴图自身显示尺寸（已在加载期裁到 256）乘
  *  (radius/OBJECT_RADIUS)*transform.scale；没有（走默认皮肤）时保留原有的纯几何公式
@@ -282,6 +294,8 @@ interface SliderVisual {
   tailScale: number
   /** 22h-2：本帧写进主体描边的 alpha（`Graphics` 的描边 alpha 不是 `body.alpha`，测试钩子读这个）。 */
   lastBodyAlpha: number
+  /** 22l：本帧写进主体的强调色 0xRRGGBB（描边颜色在 `Graphics` 里读不回来，测试钩子读这个）。 */
+  lastBodyTint: number
   /** 22h-2：本帧写进 tick 描边的各 alpha（原地复用，每帧 `length = 0` 重填，不分配新数组）。 */
   readonly lastTickAlphas: number[]
   /** 17f：本帧每个 tick 圈的读数（对象只增不减，`tickReadCount` 为本帧有效个数；测试钩子读）。 */
@@ -589,7 +603,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquire(argonCircles)
         this.assigned.set(c.index, visual)
-        const tint = rgbToPixiTint(currentSkin.getComboColour(c.comboIndex))
+        const accent = accentOf(c.accent, c.comboIndex)
+        const tint = rgbToPixiTint(accent)
         visual.approach.tint = tint
         // 39e（D375）：数字 = 连击内序号 + 1（`LegacyMainCirclePiece.cs:151`），同一连击从 1 数起、超过 9 不回绕；内置外观与皮肤字形两条路径同一个数。
         const numberText = String(c.indexInCurrentCombo + 1)
@@ -598,7 +613,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         if (visual.kind === 'legacy') {
           visual.body.tint = tint
           // 39m：kiai 闪的屏上颜色 = 连击色 × kiai 色（子层继承父层 `CircleSprite.Colour`，相乘）。
-          visual.flash.tint = rgbToPixiTint(legacyKiaiFlashColour(currentSkin.getComboColour(c.comboIndex)))
+          visual.flash.tint = rgbToPixiTint(legacyKiaiFlashColour(accent))
         } else {
           // 外填充、内层、kiai、闪光的颜色就是强调色（纹理已按官方的灰度系数画成无彩色，`osuTextures.ts`）；外渐变与边框的 tint 每帧由 `updateArgonCircle` 写。
           visual.accent = tint
@@ -644,7 +659,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.cursorLayer.onRulesetInput(event)
   }
 
-  /** 17c：叠层盖住游玩区（暂停、恢复确认门、失败菜单）时传 false，移开传 true；游玩光标随之淡出缩小 / 淡入（官方 `OsuCursorContainer.PopOut` / `PopIn`）。游玩屏每帧传一次。 */
+  /** 17e：osu! 的玩法区提供用户光标（官方 `Playfield.Cursor` 是 `OsuCursorContainer`，`OsuPlayfield.cs:49`）；悬停区是整块舞台（`DrawableOsuRuleset.cs:62`），所以不实现 `cursorProviderContains`。 */
+  readonly providesCursor = true
+
+  /** 17c：游玩光标现在显不显示——指针悬停在游玩区上且不是被叠层盖住时传 true，否则传 false（回放总传 true）；游玩光标随之淡入 / 淡出缩小（官方 `OsuCursorContainer.PopIn` / `PopOut`）。游玩屏每帧传一次。 */
   setCursorVisible(visible: boolean): void {
     this.cursorLayer.setVisible(visible)
   }
@@ -705,7 +723,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         // 反向箭头在导入皮肤路径下官方公式恒等于纯白（黑色分支只在贴图来自内置默认皮肤时可能触发，
         // 与本仓讨论的导入皮肤场景无关）。
         const allowSliderBallTint = currentSkin.getConfig<boolean>('AllowSliderBallTint') ?? false
-        visual.ball.tint = allowSliderBallTint ? rgbToPixiTint(currentSkin.getComboColour(s.comboIndex)) : 0xffffff
+        visual.ball.tint = allowSliderBallTint ? rgbToPixiTint(accentOf(s.head.accent, s.comboIndex)) : 0xffffff
       }
 
       this.updateSliderVisual(visual, s, trackTimeMs, transform, argonCircles)
@@ -753,8 +771,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const snakeOutFraction = this.snakeOut && trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
     const visibleFraction = clamp01(Math.min(snakeInFraction, snakeOutFraction))
 
-    const comboColour = currentSkin.getComboColour(s.comboIndex)
+    // 22l：滑条身、球、跟随圈取滑条自己的强调色（官方 `DrawableSlider.AccentColour`，开 SY 时是开始时刻的时值色，也就是头的）；
+    // tick、折返、尾各取自己的（下面分别读 `n.accent`、`tailEvent.accent`）。
+    const comboColour = accentOf(s.head.accent, s.comboIndex)
     const comboTint = rgbToPixiTint(comboColour)
+    visual.lastBodyTint = comboTint
     visual.body.clear()
     // 17f：内置滑条体淡入 / 淡出时，两笔描边恒按稳态的不透明度画，整体乘 `bodyAlpha` 交给滤镜（只在 < 1 时挂）；稳态不经滤镜。
     const fadeBody = argonCircles && bodyAlpha < 1
@@ -789,7 +810,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.tickReadCount = 0
     for (const slot of visual.arrows) slot.used = false
     const argonArrow = getSkinTextureScale('reversearrow') === undefined
-    const iconTint = argonArrow ? (Math.round(comboColour.r / 5) << 16) | (Math.round(comboColour.g / 5) << 8) | Math.round(comboColour.b / 5) : 0xffffff
+    const iconTint = argonArrow ? arrowIconTint(comboColour) : 0xffffff
     const tickPose = this.tickPose
     const arrowPose = this.arrowPose
     const arrowTimeline = this.arrowTimeline
@@ -815,7 +836,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         // 22h-2：HD 下 tick 再乘自己的淡出曲线（进场已在 `tickPose.alpha` 里，两段不重叠，见 `osuHdTick.ts`）。
         const alpha = hdSlider ? tickPose.alpha * osuHdTickAlpha(trackTimeMs, n.time, osuSliderTickPreemptMs(n.time, s.startTime, s.spanDuration, s.spanCount, s.preemptMs)) : tickPose.alpha
         tickAlphas.push(alpha)
-        if (alpha > 0) this.drawTick(visual, n, s, transform, argonCircles, unitPx, comboTint, tickPose.scale, alpha)
+        if (alpha > 0) this.drawTick(visual, n, s, transform, argonCircles, unitPx, n.accent === null ? comboTint : rgbToPixiTint(n.accent), tickPose.scale, alpha)
         continue
       }
       const index = repeatIndex++
@@ -838,7 +859,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       const angle = repeatArrowAngleRad(s.pathPoints, index) ?? 0
       const slot = visual.arrows[index % ARGON_ARROW_SLOTS]!
       if (argonArrow) {
-        slot.updateArgon(index, p.x, p.y, angle, unitPx, arrowPose.alpha, arrowPose.scale, arrowPose.mainScale, arrowPose.edgeX, iconTint)
+        slot.updateArgon(index, p.x, p.y, angle, unitPx, arrowPose.alpha, arrowPose.scale, arrowPose.mainScale, arrowPose.edgeX, n.accent === null ? iconTint : arrowIconTint(n.accent))
       } else {
         const size = legacyCircleElementSize('reversearrow', slot.legacy, s.radius, k, 2 * s.radius * k * 0.5)
         slot.updateLegacy(index, p.x, p.y, angle, size.width, size.height, arrowPose.alpha)
@@ -887,7 +908,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       // 本仓头部已是"body 染 overlay 不染"（`:176`），尾部此前一处 `.tint` 都没有 ⇒ 同一条
       // 滑条头尾不同色。这里逐帧设置（而不是放进 `acquireSlider()`）：`acquireSlider()` 拿不到
       // `s.comboIndex`，且池化复用会串色；每帧重设同一值无害。
-      visual.tail.tint = comboTint
+      // 22l：尾自己的强调色——开 SY 取滑条结束时刻的时值色（`OsuModSynesthesia.cs:41-43`，与头的色不同）；不开 SY 时头与尾都是连击色，`accent` 为 null 回落到它。
+      const tailColour = tailEvent.accent ?? comboColour
+      visual.tail.tint = rgbToPixiTint(tailColour)
       visual.tail.alpha = tailAlpha
       visual.tailOverlay.alpha = tailAlpha
       const p = transform.toCanvas(tailEvent.x, tailEvent.y)
@@ -915,7 +938,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.tailFlash.visible = tailFlashAlpha > 0
       if (tailFlashAlpha > 0) {
         setTextureIfChanged(visual.tailFlash, visual.tail.texture)
-        visual.tailFlash.tint = rgbToPixiTint(legacyKiaiFlashColour(comboColour))
+        visual.tailFlash.tint = rgbToPixiTint(legacyKiaiFlashColour(tailColour))
         visual.tailFlash.position.set(p.x, p.y)
         visual.tailFlash.width = visual.tail.width
         visual.tailFlash.height = visual.tail.height
@@ -1097,7 +1120,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     partsContainer.addChild(ball, ballArgon.root, follow) // follow 在球之上，同改前
     this.objectsLayer.addChildAt(bodyContainer, 0)
     this.objectsLayer.addChild(partsContainer)
-    return { bodyContainer, partsContainer, bodyShake, partsShake, body, bodyFade, bodyFadeFilters: [bodyFade], bodyFaded: false, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
+    return { bodyContainer, partsContainer, bodyShake, partsShake, body, bodyFade, bodyFadeFilters: [bodyFade], bodyFaded: false, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
   }
 
   private releaseSlider(visual: SliderVisual): void {
@@ -1408,6 +1431,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         const base = {
           index,
           sliderHead: c.sliderRef !== null,
+          accentTint: v.kind === 'argon' ? v.accent : (v.body.tint as number),
           x: v.container.position.x,
           y: v.container.position.y,
           shakeX: v.shakeBox.position.x,
@@ -1479,6 +1503,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           bodyShakeX: v.bodyShake.position.x,
           partsShakeX: v.partsShake.position.x,
           bodyAlpha: v.lastBodyAlpha,
+          bodyTint: v.lastBodyTint,
+          tailTint: v.tail.tint as number,
           bodyFadeFilterAlpha: v.bodyFaded ? v.bodyFade.alpha : null,
           ballVisible: v.ballArgon.root.visible || v.ball.visible,
           ballX: v.ballArgon.root.visible ? v.ballArgon.root.position.x : v.ball.position.x,

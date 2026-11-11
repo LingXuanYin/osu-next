@@ -49,7 +49,8 @@ import { judgementCentreY, judgementFrameInto, judgementLifetimeMs, judgementRin
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { cssColourToPixi } from '../../design/cssColour.ts'
 import { defaultBarLineSpec, generateBarLines, type BarLine, type DefaultBarLineSpec } from './barLines.ts'
-import { beatSnapTimeFor, closestBeatDivisor, divisorTint, type NotePart } from './beatSnapColour.ts'
+import { beatDivisorTintAt } from '../shared/beatDivisorColour.ts'
+import { beatSnapTimeFor, type NotePart } from './beatSnapPart.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
 import type { ModeRuleset, RulesetInputEvent } from '../types.ts'
 import type { Beatmap } from '../../beatmap/types.ts'
@@ -2262,7 +2263,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     if (!this.timingColouring || beatmap === null) return 0xffffff
     const time = beatSnapTimeFor(part, o)
     if (time === null) return 0xffffff
-    return divisorTint(closestBeatDivisor(beatmap.controlPoints.timingPointAt(time), time))
+    return beatDivisorTintAt(beatmap.controlPoints, time)
   }
 
   /** 竖直翻转与锚点：先定缩放的符号，再让精灵朝 `extendsDown` 的方向伸（锚点 0 = 顶边，1 = 底边；符号为负时画面绕锚点翻到另一侧，所以锚点跟着换）。 */

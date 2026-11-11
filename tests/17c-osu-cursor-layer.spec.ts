@@ -7,7 +7,7 @@
 // 预测值只用官方常数与公式（出处写在各处，`pinned-b11b274d`），不 import 产品里的曲线函数；边框的几何是手算常数（出处与算式写在用例里）。
 //
 // 拔线（先红后绿满足；在 `OsuCursorLayer.update` / `Gameplay.svelte` 里就地注释掉那一行，红了再还原，不另建副本）：
-//   u0 `Gameplay.svelte` 的 `style:cursor={…}` ⇒ 系统箭头还在 ⇒ E1a 红（其余用例不读系统箭头，仍绿）；
+//   u0 `app.css` 的 `cursor: none !important`（17e 起全站隐藏系统指针，取代原来 `Gameplay.svelte` 的 `style:cursor`）⇒ 系统箭头还在 ⇒ E1a、R1 红（其余用例不读系统箭头，仍绿）；
 //   u1 `osuCursorLayer.ts` 的 `this.updateCursorSprite(k)` ⇒ 光标精灵不画 ⇒ E1b、E5、R1 红；
 //   u2 `this.updateTrail(…)` ⇒ E2 红。
 //   u3 `this.updateRipples(…)` ⇒ E3、P1 红。
@@ -29,6 +29,7 @@ import {
   playGeometry,
   readCreatedNodes,
   readCursor,
+  readMenuCursor,
   readSystemCursor,
   startCursorSampler,
   startPlay17c,
@@ -40,9 +41,9 @@ import {
 const outQuad = (p: number): number => 1 - (1 - p) * (1 - p)
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
-// E1a 系统箭头：游玩中不可见（读 computed cursor），暂停后回来
+// E1a 系统箭头：全站不可见（读 computed cursor），游玩中与暂停后都一样；暂停后游玩光标收起、菜单光标接手
 // ───────────────────────────────────────────────────────────────────────────────────────────
-test('E1a 系统箭头：游玩中舞台与画布的 computed cursor 是 none；暂停后回来', async ({ page }) => {
+test('E1a 系统箭头：游玩中与暂停后，舞台与画布的 computed cursor 都是 none（17e 起全站隐藏）；暂停后游玩光标收起、菜单光标显示', async ({ page }) => {
   const errors = collectPageErrors(page)
   await startPlay17c(page, mapOsz17c(5, 917209, '17c E1a'), '17c-e1a')
 
@@ -51,10 +52,14 @@ test('E1a 系统箭头：游玩中舞台与画布的 computed cursor 是 none；
   expect(sys.stage, '舞台的 computed cursor').toBe('none')
   expect(sys.canvas, '画布的 computed cursor').toBe('none')
 
-  // 暂停：叠层盖住游玩区，`playing` 为假，系统箭头回来。
+  // 暂停：叠层盖住游玩区。17c 的做法是系统箭头回来；17e 起系统指针全站隐藏，由菜单光标接手（`GlobalCursorDisplay.cs:76-91`）。
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  await expect.poll(async () => (await readSystemCursor(page)).stage, { timeout: 5000, message: '暂停后舞台的系统箭头回来' }).not.toBe('none')
+  expect(await readSystemCursor(page), '暂停后系统箭头仍不可见').toEqual({ stage: 'none', canvas: 'none' })
+  // Esc 是键盘输入：游玩屏幕里菜单光标要等鼠标一动才出现（`Player.HideMenuCursorOnNonMouseInput`）。
+  await page.mouse.move(640, 360)
+  await expect.poll(async () => (await readMenuCursor(page)).alpha, { timeout: 5000, message: '暂停后菜单光标显示' }).toBeGreaterThan(0.99)
+  await expect.poll(async () => (await readCursor(page)).cursor.alpha, { timeout: 5000, message: '暂停后游玩光标收起' }).toBeLessThan(0.06)
 
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
@@ -300,9 +305,9 @@ test('P1 池化：拖尾、涟漪、边框、光标都开着，同一段操作�
 })
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
-// R1 回放：光标按回放的坐标走、按回放的按下放大，系统箭头不藏（回放时用户的指针由菜单光标表示）
+// R1 回放：光标按回放的坐标走、按回放的按下放大；系统箭头照样不可见，用户自己的指针由菜单光标表示（17e）
 // ───────────────────────────────────────────────────────────────────────────────────────────
-test('R1 回放：光标精灵走回放里的坐标、按回放的按下放大到 1.2；系统箭头不藏', async ({ page }) => {
+test('R1 回放：光标精灵走回放里的坐标、按回放的按下放大到 1.2；系统箭头不可见、菜单光标显示（回放时用户的指针由菜单光标表示）', async ({ page }) => {
   const errors = collectPageErrors(page)
   const frames: ReplayFrame25e[] = []
   // 一条直线：(100, 100) → (400, 250)，每 100 ms 一帧、共 6000 ms（1000 起）；3000 按下、5000 松开。
@@ -323,8 +328,10 @@ test('R1 回放：光标精灵走回放里的坐标、按回放的按下放大�
   await waitUntilTrackTime(page, 6500)
   const samples = await stopCursorSampler(page)
 
-  // 系统箭头：回放时不藏。
-  expect((await readSystemCursor(page)).stage, '回放时舞台的系统箭头').not.toBe('none')
+  // 系统箭头：回放时也不可见（17c 时是「回放时不藏」，17e 起全站隐藏）；用户的指针由菜单光标表示（`DrawableRuleset.cs:390`）。
+  expect((await readSystemCursor(page)).stage, '回放时舞台的系统箭头').toBe('none')
+  await page.mouse.move(40, 40)
+  await expect.poll(async () => (await readMenuCursor(page)).alpha, { timeout: 5000, message: '回放时菜单光标显示' }).toBeGreaterThan(0.99)
 
   const moving = samples.filter((s) => s.trackTimeMs >= 1500 && s.trackTimeMs <= 6400)
   expect(moving.length, '回放中应采到足够多的帧').toBeGreaterThan(20)

@@ -236,12 +236,16 @@ function initScriptSource(): string {
       // when 未显式传入时 Web Audio 规范按 0 处理（等价"立即播放"）；本仓库的 AudioClock 调用点
       // 总是显式传 when，这里的回退只是防守规范默认值这条边界。
       var whenSec = typeof when === 'number' ? Math.max(when, contextTimeAtStartSec) : contextTimeAtStartSec;
-      var trackOffsetMs = (offset || 0) * 1000;
+      // 23c：变速不变调时 AudioClock 播的是按 tempo 时间伸缩过的音轨（伸缩后位置乘 tempo 才是原始位置），起播偏移与
+      // playbackRate 都已除过 tempo；伸缩音轨上带着 __owTimeStretchTempo（src/engine/AudioClock.ts useTimeStretchedTrack），
+      // 这里乘回去，还原的仍是判定读的那个参照系。没有这个标记就是原音轨，乘 1。
+      var timeScale = source.buffer && typeof source.buffer.__owTimeStretchTempo === 'number' ? source.buffer.__owTimeStretchTempo : 1;
+      var trackOffsetMs = (offset || 0) * 1000 * timeScale;
       // source.playbackRate.value 是 AudioClock.play() 在调用 start() 之前同步设好的初始速率
       // （见 src/engine/AudioClock.ts play()：source.playbackRate.value = rate 先于
       // source.start(...)）——每次重新起锚都读它，不假设恒为 1。
       // 注意：本段处在 initScriptSource() 的模板字符串里，注释内不得出现反引号。
-      var initialRate = typeof source.playbackRate.value === 'number' ? source.playbackRate.value : 1;
+      var initialRate = (typeof source.playbackRate.value === 'number' ? source.playbackRate.value : 1) * timeScale;
       var captureObj = {
         contextTimeAtStartSec: contextTimeAtStartSec,
         whenSec: whenSec,
@@ -269,7 +273,7 @@ function initScriptSource(): string {
       var nativeSetValueAtTime = source.playbackRate.setValueAtTime.bind(source.playbackRate);
       source.playbackRate.setValueAtTime = function (value, time) {
         var rawAtTime = rawTrackTimeMsFromAnchors(captureObj.rateAnchors, time);
-        captureObj.rateAnchors.push({ anchorContextTimeSec: time, anchorRawTrackTimeMs: rawAtTime, rate: value });
+        captureObj.rateAnchors.push({ anchorContextTimeSec: time, anchorRawTrackTimeMs: rawAtTime, rate: value * timeScale });
         return nativeSetValueAtTime(value, time);
       };
     }

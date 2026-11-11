@@ -1,6 +1,6 @@
 # 17e：应用级菜单光标（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：17c（游玩光标与系统指针的交接要先定下来）。**性质**：功能 parity、观感 parity。**起因**：DEBTS **D363**（2026-10-30 leader 审 17c 第一阶段时开）。
 
@@ -44,7 +44,7 @@
 **Current behavior:**
 - 本仓全站用系统指针，没有菜单光标，也没有全局光标层；设置表没有光标旋转与菜单光标大小。
 - 组件样式里现有的 `cursor` 声明遍布全站：15 个组件、60 余处（2026-11-09 点数：`pointer` 47、`not-allowed` 7、`default` 6、`text` 1、`inherit` 1），涉及选歌页、结算页、设置页、通知、工具栏、主菜单按钮与 logo、排行榜、对话框、恢复遮罩、点歌浮层等。系统指针一旦在全站隐藏，这些元素上的声明会把系统指针重新显示出来（按钮、禁用控件、输入框都是）。
-- `lane/17c`（tip `c7f4b178`，ahead 1 / behind 213，未并入）里只有纯函数，没有调用方，其中 `systemPointerHidden({ overPlayfield, playing, replay })` 按「在游玩区上、正在游玩、不是回放」才隐藏系统指针，暂停、恢复、跳过等叠层上保留系统指针；游玩光标层本身尚未接进渲染器。
+- `lane/17c`（tip `8db0bde6`，ahead 1 / behind 213，未并入）里只有纯函数，没有调用方，其中 `systemPointerHidden({ overPlayfield, playing, replay })` 按「在游玩区上、正在游玩、不是回放」才隐藏系统指针，暂停、恢复、跳过等叠层上保留系统指针；游玩光标层本身尚未接进渲染器。
 - 17c 的这条规则是「本仓还没有菜单光标，系统指针暂代它」的权宜，官方是启动就隐藏系统指针。
 
 **Desired behavior:**
@@ -83,3 +83,5 @@
 - osu! 游玩光标层本身（光标、拖尾、涟漪、边框）：归 17c。
 
 承接 DEBTS：D363
+
+- 2026-11-11 leader 关票：并入集成分支 `a7543a48`。实现方 impl/17e 8fa4620a：npm run check 7784/7784；17e spec 12 条 + 17c spec 9 条共 21/21（--gpu）；视觉三轮（按下叠层由紫改官方 OsuColour.Pink #ff66aa，MenuCursorContainer.cs:280）；impeccable detect 六个文件 []。leader 并入后 check 7784/7784。已知偏离写在实现方回报：按下时 lastMove 置为按下点、启动屏不显示、聚焦靠事件、任意键按压、无触屏、点击音效等 44、原生滚动条上系统指针仍可见、叠层只在光标图层内加色、形状自绘。范围外记 needs-triage：设置抽屉 480 px 宽右侧开关被裁；官方「通用」的视差项未做。

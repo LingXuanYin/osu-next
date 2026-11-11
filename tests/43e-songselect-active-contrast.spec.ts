@@ -177,8 +177,12 @@ for (const viewport of [
 
       // 选中 + 悬停：CSS 里 `.ss-row.active` 排在 `.ss-row:hover` 之后、优先级相同，选中态的背景盖过悬停层；这里用真鼠标悬停到选中行上量一遍，
       // 证明两个状态叠在一起时也不低于 4.5（不靠读 CSS 推断）。
+      // 43n：选中的难度面板整块右移（`Panel.updateXOffset`，选中且不是键盘选中 = 95u 加弧形偏移），右侧超出列表的部分被裁掉（官方面板也伸出屏幕右缘）。
+      // 行宽的 90% 处在窄视口下落到列表外面（命中的是列表右侧的别的东西）：取「行内、列表内」的那一段的 90% 处。
       const activeBox = (await page.locator('.ss-row.active').boundingBox())!
-      await page.mouse.move(activeBox.x + activeBox.width * 0.9, activeBox.y + activeBox.height / 2)
+      const listBox = (await page.getByTestId('beatmap-sets').boundingBox())!
+      const visibleWidth = Math.min(activeBox.x + activeBox.width, listBox.x + listBox.width) - activeBox.x
+      await page.mouse.move(activeBox.x + visibleWidth * 0.9, activeBox.y + activeBox.height / 2)
       await expect(page.locator('.ss-row.active:hover')).toHaveCount(1)
       expectAA(await measure(page, '.ss-row.active [data-testid="row-version"]'), '选中 + 悬停：难度名')
       expectAA(await measure(page, '.ss-row.active [data-testid="row-mapper"]'), '选中 + 悬停：谱师名')
@@ -240,6 +244,11 @@ for (const viewport of [
       await page.getByTestId('search-input').focus()
       await page.keyboard.press('ArrowUp') // 光标挪到集合面板（选中行不变）⇒ 选中行没有高亮层，校准与仪器同处一个状态
       await page.mouse.move(viewport.width - 2, viewport.height - 2)
+      // 43n：面板上还有三层加色层（悬停层、选中层的脉动盒、激活闪光，`Panel.cs:136-162,171-206`）与键盘选中层（`::after`），都是加色混合——仪器只读
+      // computed style、不拼加色层，真实像素会比它算出的亮。这里校准的是「仪器对 CSS 背景的合成」，所以让加色层不参与（`display: none`）；
+      // 加色层开着时文字对**真实像素**的对比度由 43n 的对比度用例（`43n-songselect-panel-motion.spec.ts`，难度名 / 谱师名 ≥ 4.5）量。
+      // 三角纹层（`.ss-row-tri`，官方 `PanelBeatmap.cs:105-111` 的 `TrianglesV2`）同理：它是随机排布、循环移动的装饰，取点落在三角的边上会亮十几级。
+      await page.addStyleTag({ content: '[data-panel-kind] .pl-hover, [data-panel-kind] .pl-selection, [data-panel-kind] .pl-flash, [data-panel-kind] .ss-row-tri { display: none !important } [data-panel-kind]::after { display: none !important }' })
       // 落定之后再截图，避免读到过渡中间帧。
       await page.waitForTimeout(600)
 

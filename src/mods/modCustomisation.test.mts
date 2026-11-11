@@ -22,15 +22,20 @@ function numberRule(mode: 'osu' | 'mania', acronym: string, key: string): Number
   return rule
 }
 
-test('分组：按选中顺序，只给有露出设置项的 mod 一组；标题是 mod 名，组内是露出的项（adjust_pitch 不露出）', () => {
+test('分组：按选中顺序，只给有露出设置项的 mod 一组；标题是 mod 名，组内是露出的项（DT 的 adjust_pitch 自 23c 露出，WU 的不露出）', () => {
   const sections = customisationSections('osu', ['HD', 'NF', 'DT', 'FL'], PANEL)
   assert.deepEqual(
     sections.map((s) => [s.acronym, s.name, s.type, s.settings.map((r) => r.key)]),
     [
       ['HD', 'Hidden', 'DifficultyIncrease', ['only_fade_approach_circles']],
-      ['DT', 'Double Time', 'DifficultyIncrease', ['speed_change']],
+      // 声明顺序：`ModDoubleTime.cs:24-33`（SpeedChange 在前、AdjustPitch 在后）。
+      ['DT', 'Double Time', 'DifficultyIncrease', ['speed_change', 'adjust_pitch']],
       ['FL', 'Flashlight', 'DifficultyIncrease', ['follow_delay', 'size_multiplier', 'combo_based_size']],
     ],
+  )
+  assert.deepEqual(
+    customisationSections('osu', ['WU'], PANEL).map((s) => s.settings.map((r) => r.key)),
+    [['initial_rate', 'final_rate']],
   )
   assert.deepEqual(customisationSections('osu', ['NF', 'HR'], PANEL), [])
   // taiko 的 HD 没有设置项（`TaikoModHidden.cs` 没有 SettingSource）
