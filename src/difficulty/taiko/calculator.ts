@@ -2,9 +2,9 @@
 // （`git show pinned-b11b274d:osu.Game.Rulesets.Taiko/Difficulty/TaikoDifficultyCalculator.cs` 只读核对）。
 //
 // 只做 current（16 号票 Note 6：不建 classic 分支）。跨模式转谱不做（`objectModel.ts` 头注释），
-// `isConvert` 因此恒为 `false`；本仓库 mod 目录（22/23/24 号票范围）还没有 `TaikoModRelax`，
-// `isRelax` 恒为 `false`——两者都只在"关"的那一侧被 golden 用例覆盖（nomod/DT 都不是 relax，
-// 也都不是跨模式转谱）。
+// `isConvert` 因此恒为 `false`，只在"关"的那一侧被 golden 用例覆盖（nomod/DT 都不是跨模式转谱）。
+// **22g 号票：`isRelax` 按 `mods.includes('RX')`**（`TaikoDifficultyCalculator.cs:46,220,222`：colour 不计、stamina 除以 1.5），
+// 由 `difficulty/oracle.test.mts` 对照官方 oracle 验收。
 //
 // **22c 号票：mods 在本函数内部按官方顺序施加**（`DifficultyCalculator.cs:183-186` 求的是
 // `GetPlayableBeatmap(ruleset, mods)`，顺序见 `osu.Game/Beatmaps/WorkingBeatmap.cs:287-345`）：
@@ -45,9 +45,8 @@ const READING_SKILL_MULTIPLIER = 0.1 * DIFFICULTY_MULTIPLIER
 const COLOUR_SKILL_MULTIPLIER = 0.375 * DIFFICULTY_MULTIPLIER
 const STAMINA_SKILL_MULTIPLIER = 0.445 * DIFFICULTY_MULTIPLIER
 
-/** 本仓库范围内恒为 `false`，见头注释。 */
+/** 本仓库范围内恒为 `false`，见头注释。RX 不是常量：`calculateTaikoDifficulty` 按 `mods.includes('RX')` 传进 `combinePeaks`（22g）。 */
 const IS_CONVERT = false
-const IS_RELAX = false
 
 export interface TaikoDifficultyAttributes {
   readonly starRating: number
@@ -148,7 +147,8 @@ export async function calculateTaikoDifficulty(
   const patternMultiplier = pow(staminaSkill * colourSkill, 0.1)
   const strainLengthBonus = 1 + 0.15 * reverseLerp(staminaDifficultStrains, 1000, 1555)
 
-  const { difficulty: combinedRating, consistencyFactor } = combinedDifficultyValue(rhythm, reading, colour, stamina, patternMultiplier, strainLengthBonus)
+  const isRelax = mods.includes('RX')
+  const { difficulty: combinedRating, consistencyFactor } = combinedDifficultyValue(rhythm, reading, colour, stamina, patternMultiplier, strainLengthBonus, isRelax)
   const starRating = rescale(combinedRating * 1.4)
 
   const skillRating = starRating / (rhythmSkill + readingSkill + colourSkill + staminaSkill)
@@ -180,16 +180,17 @@ function combinePeaks(
   staminaPeaks: readonly number[],
   patternMultiplier: number,
   strainLengthBonus: number,
+  isRelax: boolean,
 ): number[] {
   const combinedPeaks: number[] = []
 
   for (let i = 0; i < colourPeaks.length; i++) {
     const rhythmPeak = rhythmPeaks[i] * RHYTHM_SKILL_MULTIPLIER * patternMultiplier
     const readingPeak = readingPeaks[i] * READING_SKILL_MULTIPLIER
-    const colourPeak = IS_RELAX ? 0 : colourPeaks[i] * COLOUR_SKILL_MULTIPLIER
+    const colourPeak = isRelax ? 0 : colourPeaks[i] * COLOUR_SKILL_MULTIPLIER
     let staminaPeak = staminaPeaks[i] * STAMINA_SKILL_MULTIPLIER * strainLengthBonus
     // 可用手指数按 150% 放大，转谱或 relax 都是如此。
-    staminaPeak /= IS_CONVERT || IS_RELAX ? 1.5 : 1.0
+    staminaPeak /= IS_CONVERT || isRelax ? 1.5 : 1.0
 
     const peak = norm(2, norm(1.5, colourPeak, staminaPeak), rhythmPeak, readingPeak)
 
@@ -208,8 +209,9 @@ function combinedDifficultyValue(
   stamina: Stamina,
   patternMultiplier: number,
   strainLengthBonus: number,
+  isRelax: boolean,
 ): { difficulty: number; consistencyFactor: number } {
-  const peaks = combinePeaks(rhythm.getCurrentStrainPeaks(), reading.getCurrentStrainPeaks(), colour.getCurrentStrainPeaks(), stamina.getCurrentStrainPeaks(), patternMultiplier, strainLengthBonus)
+  const peaks = combinePeaks(rhythm.getCurrentStrainPeaks(), reading.getCurrentStrainPeaks(), colour.getCurrentStrainPeaks(), stamina.getCurrentStrainPeaks(), patternMultiplier, strainLengthBonus, isRelax)
 
   if (peaks.length === 0) return { difficulty: 0, consistencyFactor: 0 }
 
@@ -227,6 +229,7 @@ function combinedDifficultyValue(
     stamina.getObjectDifficulties(),
     patternMultiplier,
     strainLengthBonus,
+    isRelax,
   )
 
   if (hitObjectStrainPeaks.length === 0) return { difficulty: 0, consistencyFactor: 0 }

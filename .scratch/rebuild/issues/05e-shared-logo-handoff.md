@@ -1,6 +1,6 @@
 # 05e：跨屏共享的 logo：主菜单 → 选歌页 → 过渡屏的交接（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：**16b**（过渡屏与它标题上方的 logo 占位由它建）。改动落在 `App.svelte`（共享 logo 层）、`src/screens/menu/`（主菜单 logo）、`SongSelect.svelte`（页脚 logo 占位，选歌页串行链共用文件）与 `src/screens/loader/PlayerLoader.svelte`，开工时与持有这些文件的票串行。
 **性质**：观感 parity。**起因**：DEBTS **D214**（2026-10-18 leader 审 16b 第一阶段时登记，见 16b 票面「裁定（审第一阶段报告后）」R10）。
@@ -256,3 +256,5 @@
 注：界面的活用 impeccable（所有者规则）
 
 承接 DEBTS：D214、D308、D309、D310、D319、D402、D403
+
+- 2026-11-11 leader 关票：并入集成分支 `57374ffa`。impl/05e b2454720；leader 在合并树上 npm run check 8409/8409。实现方：05e spec 13/13（--gpu），片头 → 主菜单原地交接端到端先红（去掉片头占位得 ["menu"]）后绿；主菜单 ↔ 选歌页 ↔ 过渡屏交接按可注入时钟逐帧对照 logoFrameAt；视觉三轮（第 3 轮 13 张）；impeccable 9 个 svelte []。leader 审查退回一次：段 B 明写的片头 → 主菜单端到端补上。快速重开起点透明度与 resuming 按段 A 审查裁定 3 由单测锁住。实现方在自己工作树里临时改 Intro.svelte 取先红后撤回（应在副本里做，已提醒）。新加测试钩子 window.__owLogoClaims。范围外列入待开 needs-triage：菜单光标拖动被原生 dragstart 打断（17e R1 远端间歇）、选歌页回主菜单落 Initial（官方 TopLevel）。logoSlot.ts 默认注册表几个导出无调用方，留给收尾 code-review。

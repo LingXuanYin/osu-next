@@ -302,6 +302,8 @@ test('从 TopLevel 收起（Esc）：按钮区与各按钮立即开始，不延�
   // 真实展开并等它落稳（含 05d 的 150 ms 延迟）：宽度到 160（原始宽，`MainMenuButton.cs:74`）。
   await page.getByTestId('menu-logo').click()
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
+  // 05e（D308）：按钮行左移后「开始游玩」会落在点击 logo 时指针停的地方，悬停放大到 240；本条量的是不悬停的 160，所以把指针移开。
+  await page.mouse.move(5, 5)
   await expect
     .poll(async () => (await page.getByTestId('menu-button-play').boundingBox())?.width ?? 0, { message: '展开没有落到 160' })
     .toBe(160)

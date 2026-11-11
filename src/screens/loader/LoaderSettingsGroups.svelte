@@ -116,12 +116,12 @@
           <input type="checkbox" checked={values[item.id] === true} onchange={(e) => writeToggle(item, e)} data-testid={`${scope}-setting-${item.id}-input`} />
         </label>
       {/if}
-      <!-- 槽高：滑条取标签行的高（官方槽高 = 标签高，`SettingsItem.cs:240-243`），开关取整行。 -->
+      <!-- 槽高：滑条取标签行的高（官方槽高 = 标签高，`SettingsItem.cs:240-243`），开关取整行。标签字号是 16·`--loader-u`（`.lsi`），槽高跟它走。 -->
       <RevertToDefaultButton
         variant="player"
         atDefault={itemAtDefault(item)}
         onRevert={() => revertItem(item)}
-        slotHeight={item.kind === 'slider' ? 'calc(1rem * var(--line-height-normal))' : undefined}
+        slotHeight={item.kind === 'slider' ? 'calc(var(--loader-u, 1px) * 16 * var(--line-height-normal))' : undefined}
         testid={`${scope}-setting-${item.id}-revert`}
       />
       </div>

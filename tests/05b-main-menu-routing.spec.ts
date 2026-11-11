@@ -66,6 +66,9 @@ test('点击 logo 展开；Esc 收起；再次点击 logo 进选歌页（官方 
 
   await page.getByTestId('menu-logo').click()
   await expect(stage).toHaveAttribute('data-stage', 'topLevel')
+  // 05e（D308）：按钮行整行左移 153 px（`ButtonSystem.cs:72`），展开后「开始游玩」落在点击 logo 时指针停的地方，悬停放大会让宽度走到 240；
+  // 本条量的是展开落地的 160，所以把指针移开（官方同样：指针留在原处时，按钮会因为落在它下面而悬停）。
+  await page.mouse.move(5, 5)
   // 02e（DEBTS D92）：`data-stage` 变成 topLevel 时，「开始游玩」按钮的 `width` 才从 0 开始过渡到终态 160（`MainMenuButton.cs:74`，05f 修复轮 1 起）
   // （`MainMenuButton.svelte` 的 `.mm-button.is-expanded` 与基础规则：`width 500ms ease-out-expo`；官方
   // `ButtonSystem.BUTTON_WIDTH = 140`、`MainMenuButton.cs:349-350` 同为 500ms OutExpo）。

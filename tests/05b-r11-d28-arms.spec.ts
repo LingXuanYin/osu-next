@@ -220,7 +220,7 @@ async function freezeAndNeutralize(page: import('@playwright/test').Page): Promi
 }
 
 /** 选歌页小 logo 的隔离组：43d 起选歌页 logo 可点，球本体是 `MenuLogo.svelte` 的 `<button data-testid="menu-logo">`（此前是 `menu-logo-facade` div，几何同为 `.menu-logo`）。 */
-const SELECT_FACADE = '[data-testid="song-select-logo"] [data-testid="menu-logo"]'
+const SELECT_FACADE = '[data-testid="shared-logo"] [data-testid="menu-logo"]'
 
 async function ballOf(page: import('@playwright/test').Page, sel: string): Promise<Ball> {
   const ball = await page.evaluate((s) => {
@@ -626,7 +626,7 @@ async function setupArmPage(
     .getByTestId('osz-file-input')
     .setInputFiles({ name: `${version}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
-  await expect(page.locator('[data-testid="song-select-logo"] .logo-visualiser')).toHaveCount(1)
+  await expect(page.locator('[data-testid="shared-logo"] .logo-visualiser')).toHaveCount(1)
   await freezeAndNeutralize(page)
 
   // 43q 之后：选歌页大背景 `.ss-background`（官方 `osu.Game/Screens/Select/SongSelect.cs:841-854` 的谱面背景，

@@ -63,6 +63,14 @@ export type CatchAction = 'moveLeft' | 'moveRight' | 'dash'
 
 /** 一次离散按键输入：`applyInput` 只认这个形状——catch 是"输入自挂"模式（见 `input.ts` 头注释），
  *  这里保留 `applyInput` 只是为了满足 `ModeRuleset` 接缝契约、并让测试能不经过真实 DOM 直接驱动。 */
+/** 22g：Relax（RX）的「用鼠标控制接盘」——鼠标横坐标换算成的接盘位置（0–512，官方 `CatchModRelax.cs:62-65` 的 `SetCatcherPosition`），
+ *  与按键事件走同一条 `applyInput` 通道（实况、录制、回放一视同仁）。 */
+export interface CatchPositionEvent {
+  action: 'position'
+  x: number
+  timeMs: number
+}
+
 export interface CatchInputEvent {
   action: CatchAction
   pressed: boolean
@@ -195,7 +203,9 @@ export class CatchRuleset implements ModeRuleset {
    *  被调用时、下一次 `advance()` 之前的那一刻"——也就是当前的 `lastTrackTimeMs`（从未 `advance()`
    *  过时取 0，等价"游戏刚开始，还没有任何一帧发生过"）。`timeMs` 仍然保留在记录里（没有别的
    *  消费方，纯粹诚实记录"这次按键真实发生在哪一刻"）。 */
-  private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction; pressed: boolean }> = []
+  private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction | 'position'; pressed: boolean; x?: number }> = []
+  /** 22g：Relax 开着（`CatchModRelax`）——接盘位置由鼠标给（`position` 事件），键盘不再动它（`input.ts` 在这个开关下不派发）。`loadBeatmap` 按 mods 写入。 */
+  private relaxMouseControl = false
 
   /** 19i 段 B：产生当前状态的那串 `advance()` 调用时刻（去重，按调用顺序）。直播是逐帧积分接盘的（float 每帧舍入，
    *  见 `moveCatcher`），重放如果只在按键与判定事件处分段，同一段按住的移动会被一次性舍入，与直播差几个 float ulp。
@@ -209,6 +219,7 @@ export class CatchRuleset implements ModeRuleset {
     this.catchWidthHalf = catchHalfWidth(this.circleSize)
     this.fall = catchFallModel(beatmap.difficulty.approachRate)
     const mods = options?.mods ?? []
+    this.relaxMouseControl = mods.includes('RX')
 
     // 22b/U9 号：`CatchModHardRock.ApplyToBeatmapProcessor` 把 `catchProcessor.HardRockOffsets`
     // 置 true（`CatchModHardRock.cs:13-16`），转换链据此启用位置扰动（`convert.ts` 里已经实现，
@@ -338,7 +349,13 @@ export class CatchRuleset implements ModeRuleset {
     this.healthProcessor.recordDrainFrame(trackTimeMs, healthBeforeFrame)
   }
 
-  applyInput(input: CatchInputEvent): void {
+  applyInput(input: CatchInputEvent | CatchPositionEvent): void {
+    if (input.action === 'position') {
+      // 22g：同样记进 `moveInputLog`（`seekTo()` 重放要用），但不是按下 / 松开，不发视觉通知。
+      this.setCatcherPosition(input.x)
+      this.moveInputLog.push({ timeMs: input.timeMs, deliveredAtMs: this.lastTrackTimeMs ?? 0, action: 'position', pressed: false, x: input.x })
+      return
+    }
     if (input.action === 'moveLeft') this.moveLeftPressed = input.pressed
     else if (input.action === 'moveRight') this.moveRightPressed = input.pressed
     else if (input.action === 'dash') this.dashPressed = input.pressed
@@ -488,7 +505,8 @@ export class CatchRuleset implements ModeRuleset {
       cur = Math.min(cur + SIXTY_FRAME_TIME_MS, targetMs)
       while (moveIdx < pendingMoves.length && pendingMoves[moveIdx]!.deliveredAtMs <= cur) {
         const entry = pendingMoves[moveIdx]!
-        if (entry.action === 'moveLeft') this.moveLeftPressed = entry.pressed
+        if (entry.action === 'position') this.setCatcherPosition(entry.x!)
+        else if (entry.action === 'moveLeft') this.moveLeftPressed = entry.pressed
         else if (entry.action === 'moveRight') this.moveRightPressed = entry.pressed
         else this.dashPressed = entry.pressed
         moveIdx++
@@ -529,6 +547,7 @@ export class CatchRuleset implements ModeRuleset {
   private resyncCatcherPosition(targetMs: number): void {
     type TimelineEvent =
       | { readonly timeMs: number; readonly kind: 'move'; readonly action: CatchAction; readonly pressed: boolean }
+      | { readonly timeMs: number; readonly kind: 'position'; readonly x: number }
       | { readonly timeMs: number; readonly kind: 'catch'; readonly object: CatchObjectState }
       | { readonly timeMs: number; readonly kind: 'frame' }
 
@@ -536,7 +555,10 @@ export class CatchRuleset implements ModeRuleset {
     // 26c 号票：这里的 `timeMs` 是重放排序/物理积分用的时间轴坐标，取 `entry.deliveredAtMs`
     // （投递键）而不是 `entry.timeMs`（原始修正时间戳）——两者在没有回溯/乱序输入时恒等，
     // 差异场景见 `moveInputLog` 字段头注释"旁路输入日志与判定栈用的时间键不一致"一条。
-    for (const entry of this.moveInputLog) events.push({ timeMs: entry.deliveredAtMs, kind: 'move', action: entry.action, pressed: entry.pressed })
+    for (const entry of this.moveInputLog) {
+      if (entry.action === 'position') events.push({ timeMs: entry.deliveredAtMs, kind: 'position', x: entry.x! })
+      else events.push({ timeMs: entry.deliveredAtMs, kind: 'move', action: entry.action, pressed: entry.pressed })
+    }
     // 19i 段 B：直播每一帧都积分一次接盘（float 每帧舍入），重放的分段点也要包括这些帧边界，否则按住一个键时
     // 整段只舍入一次，与直播差几个 float ulp（seekProperty 的网格对齐 M 就会暴露）。
     for (const t of this.frameTimesMs) if (t <= targetMs) events.push({ timeMs: t, kind: 'frame' })
@@ -625,7 +647,9 @@ export class CatchRuleset implements ModeRuleset {
       if (event.timeMs > targetMs) break
       moveSegment(event.timeMs - lastTimeMs, event.timeMs)
       lastTimeMs = event.timeMs
-      if (event.kind === 'move') {
+      if (event.kind === 'position') {
+        this.setCatcherPosition(event.x)
+      } else if (event.kind === 'move') {
         if (event.action === 'moveLeft') this.moveLeftPressed = event.pressed
         else if (event.action === 'moveRight') this.moveRightPressed = event.pressed
         else this.dashPressed = event.pressed
@@ -684,6 +708,11 @@ export class CatchRuleset implements ModeRuleset {
 
   get catcherX(): number {
     return this.catcherXState
+  }
+
+  /** 22g：Relax 开着——接盘由鼠标位置控制，键盘不起作用。`input.ts` 与渲染器的鼠标换算读它。 */
+  get relaxMouse(): boolean {
+    return this.relaxMouseControl
   }
 
   /** 39c 修复轮 6：渲染层消费——见 `catcherVisualDirectionState` 字段头注释。 */
@@ -763,6 +792,14 @@ export class CatchRuleset implements ModeRuleset {
 
   get hitWindowsMs(): Record<string, never> {
     return {}
+  }
+
+  /** 官方 `CatcherArea.SetCatcherPosition`（`CatcherArea.cs:122-133`）：夹到 [0, 512]，位置变了才改写朝向。float 舍入同 `moveCatcher`。 */
+  private setCatcherPosition(x: number): void {
+    const previous = this.catcherXState
+    this.catcherXState = Math.fround(clampCatcherX(x))
+    if (this.catcherXState > previous) this.catcherVisualDirectionState = 1
+    else if (this.catcherXState < previous) this.catcherVisualDirectionState = -1
   }
 
   private moveCatcher(dtMs: number, trackTimeMs: number): void {

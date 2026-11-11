@@ -102,6 +102,8 @@ const STACK_OFFSET_MULTIPLIER = -6.4
 
 /** 官方 `DrawableSliderBall.FOLLOW_AREA`：跟随圈半径 = 命中圈半径 × 2.4。 */
 const FOLLOW_AREA = 2.4
+/** 22g：`OsuModRelax.RELAX_LENIENCY`（`OsuModRelax.cs:31`）——Relax 在物件开始时刻之前这么多毫秒起就算「够近」。 */
+const RELAX_LENIENCY_MS = 12
 
 /** 官方 `SliderEventGenerator.TAIL_LENIENCY`：滑条尾允许在名义结束时间前这么多毫秒就被追认命中，
  *  但不能提前判 miss（miss 仍然要等到 `timeOffset >= 0`，见 `advanceSlider` 头注释）。 */
@@ -436,6 +438,8 @@ export class OsuRuleset implements ModeRuleset {
   private circles: OsuCircleState[] = [] // 普通圆圈 + 滑条头，按时间升序（note lock 的判定范围）
   private sliders: OsuSliderState[] = []
   private spinners: OsuSpinnerState[] = []
+  /** 22g：Spun Out（`OsuModSpunOut.cs`）——转盘不吃玩家输入、转盘时间窗内自己转，见 `advanceSpinner`。`loadBeatmap` 按 mods 写入。 */
+  private spunOut = false
   private judgedCount = 0
   private totalJudgeableCount = 0
   private cursor = new CursorTrack()
@@ -753,6 +757,7 @@ export class OsuRuleset implements ModeRuleset {
     this.judgedCount = 0
     this.totalJudgeableCount = descriptors.length
     this.cursor = new CursorTrack()
+    this.spunOut = options?.mods?.includes('SO') === true
 
     this.scoreProcessor = new OsuScoreProcessor()
     this.scoreProcessor.applyBeatmap(descriptors)
@@ -1553,6 +1558,46 @@ export class OsuRuleset implements ModeRuleset {
     return restricted ? this.cursor.isActionDownAt(action, timeMs) : this.cursor.isDownAt(timeMs)
   }
 
+  /**
+   * 22g：Relax 要的只读答案——这一刻、光标在 (x, y)，该不该点击、该不该按住。逐段对照 `OsuModRelax.cs:79-130`：
+   * 按开始时间升序扫存活物件，开始晚于 `timeMs + 12` 的就停（`:86-87`）；已判定或已过结束时刻的跳过（`:90-91`）；
+   * 圆圈：光标在圆内（`HitArea.IsHovered`）且 `CanBeHit(timeMs − 开始)` ⇒ 要点击（`:124-131`）；
+   * 滑条：头没判定先按圆圈处理（`:101-102`，「2B」谱面），光标在跟随圈内（已跟踪时是放大后的圈）⇒ 要按住（`:104`，`IsMouseInFollowArea`）；
+   * 转盘：`SpinsRequired > 0` ⇒ 要按住（`:108`）。滑条头在 `circles` 里也有一份，这里只经滑条处理一次。
+   * 不改任何状态；状态机（先松再按、左右轮流、50 ms）在 `osuRelax.ts`。
+   */
+  relaxProbe(timeMs: number, x: number, y: number): { requiresHit: boolean; requiresHold: boolean } {
+    let requiresHit = false
+    let requiresHold = false
+    const hitCircle = (c: OsuCircleState): void => {
+      const dx = x - c.x
+      const dy = y - c.y
+      if (dx * dx + dy * dy > c.radius * c.radius) return
+      if (canBeHit(timeMs - c.time, c.windows)) requiresHit = true
+    }
+    for (const c of this.circles) {
+      if (timeMs < c.time - RELAX_LENIENCY_MS) break
+      if (c.sliderRef || c.judged) continue
+      hitCircle(c)
+    }
+    for (const s of this.sliders) {
+      if (timeMs < s.startTime - RELAX_LENIENCY_MS) break
+      if (timeMs > s.endTime || (s.head.judged && s.nested.every((n) => n.judged))) continue
+      if (!s.head.judged) hitCircle(s.head)
+      const ball = this.ballPositionAt(s, timeMs)
+      const radius = s.tracking ? s.followRadius : s.radius
+      const dx = x - ball.x
+      const dy = y - ball.y
+      if (dx * dx + dy * dy <= radius * radius) requiresHold = true
+    }
+    for (const sp of this.spinners) {
+      if (timeMs < sp.startTime - RELAX_LENIENCY_MS) break
+      if (sp.judged || timeMs > sp.endTime) continue
+      if (sp.spinsRequired > 0) requiresHold = true
+    }
+    return { requiresHit, requiresHold }
+  }
+
   /** 官方 `SliderInputManager.IsMouseInFollowArea` + `updateTracking` 的合并简化版：是否处于
    *  按下状态、且光标落在跟随圈内。不检查头是否已判定——那是嵌套物件解析判定的独立前置条件
    *  （官方同样如此，Tracking 本身与头判定与否无关，见文件头注释）。「按下状态」24e 号票起改读
@@ -1755,7 +1800,15 @@ export class OsuRuleset implements ModeRuleset {
       // 那样会漏掉"时间没往前走、但期间又落了新采样"这一格（回放通路每一帧都是这种形状）。
       const samples = this.cursor.samplesAfterSeq(spinner.consumedCursorSeq, spinner.startTime, upTo)
       if (samples.length > 0 || upTo > spinner.processedUntilMs) {
-        for (const s of samples) {
+        // 22g：SO 不吃玩家输入（`OsuModSpunOut.cs:30` `HandleUserInput = false`），旋转量只由时间决定——
+        // 每个谱面毫秒转 1.01 × SpinsRequired × 360° / Duration（`:50-52`；官方按墙钟时间算、`AddRotation` 再乘游玩速率，
+        // 对谱面时间就是这个式子，所以整段累计恒为 1.01 × SpinsRequired 圈，与 DT / HT 无关）。采样照常消费（只是不计旋转）。
+        const synthetic = this.spunOut ? this.spunOutDeltaDeg(spinner, upTo) : 0
+        if (synthetic !== 0) {
+          this.reportSpinnerDelta(spinner, synthetic, trackTimeMs, upTo)
+          spinner.currentRotationDeg += synthetic
+        }
+        for (const s of this.spunOut ? [] : samples) {
           const angleDeg = -Math.atan2(s.x - spinner.x, s.y - spinner.y) * (180 / Math.PI)
           if (spinner.lastAngleDeg !== null) {
             let delta = angleDeg - spinner.lastAngleDeg
@@ -1772,6 +1825,7 @@ export class OsuRuleset implements ModeRuleset {
           spinner.lastAngleDeg = angleDeg
           spinner.consumedCursorSeq = s.seq
         }
+        if (this.spunOut && samples.length > 0) spinner.consumedCursorSeq = samples[samples.length - 1]!.seq
         spinner.processedUntilMs = Math.max(spinner.processedUntilMs, upTo)
         spinner.rpm = this.computeSpinnerRpm(spinner, upTo)
       }
@@ -1786,7 +1840,7 @@ export class OsuRuleset implements ModeRuleset {
       !spinner.judged &&
       trackTimeMs >= spinner.startTime &&
       trackTimeMs < spinner.endTime &&
-      this.cursor.isDownAt(trackTimeMs)
+      (this.spunOut || this.cursor.isDownAt(trackTimeMs))
     ) {
       spinner.timeStartedMs = trackTimeMs
     }
@@ -1831,6 +1885,14 @@ export class OsuRuleset implements ModeRuleset {
     else if (progress > 0.75) result = HitResult.Meh
     else result = defaultMinResultFor(HitResult.Great)
     this.judgeSpinner(spinner, result, trackTimeMs - spinner.endTime, 0)
+  }
+
+  /** 22g：SO 在 `(processedUntilMs, upTo]` 这一段该转的角度（`OsuModSpunOut.cs:50-52`）；转盘开始之前、零时长都是 0。 */
+  private spunOutDeltaDeg(spinner: OsuSpinnerState, upTo: number): number {
+    const duration = spinner.endTime - spinner.startTime
+    const from = Math.max(spinner.processedUntilMs, spinner.startTime)
+    if (duration <= 0 || upTo <= from) return 0
+    return (1.01 * spinner.spinsRequired * 360 * (upTo - from)) / duration
   }
 
   /** 官方 `SpinnerSpinHistory.ReportDelta`：累积绝对旋转量，每凑满 360° 记一整圈（方向由这一整

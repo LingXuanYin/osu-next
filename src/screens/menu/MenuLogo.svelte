@@ -1,100 +1,63 @@
-<script lang="ts" module>
-  /** 主菜单 logo 直径（px）。`MainMenu.svelte` 用它摆 logo；本组件用它把外发光换算成「对直径的比例」
-   *  （见 `.menu-logo` 的 `box-shadow` 注释）——同一个数只写这一处。 */
-  export const MAIN_MENU_LOGO_DIAMETER = 200
-</script>
-
 <script lang="ts">
-  // 05b 号票：主菜单 logo（官方 `osu.Game/Screens/Menu/OsuLogo.cs` 的结构等价物，像素自绘）。
-  // 与 `LogoVisualiser.svelte` 一起做成 MainMenu 与 SongSelect 共用的挂件（票面故事 390/391）：
-  // `interactive=false` 时渲染成纯展示的品牌标记（选歌页用法），`interactive=true`（默认，主菜单
-  // 用法）时是可点击/可聚焦的按钮，点击/Enter/Space 触发 `onActivate`。
+  // 05b 号票：logo 的外观（官方 `osu.Game/Screens/Menu/OsuLogo.cs` 的结构等价物，像素自绘）。
+  // 05e 号票：全站只有一个 logo，由 `../sharedLogo/SharedLogo.svelte` 挂在 `App.svelte` 的屏幕舞台上，位置、直径、透明度每帧由它按
+  // 交接计划算出再传进来；本组件只负责把这些值画出来，不知道自己在哪一屏。闪光、Impact、ripple 的逐帧值同样由 SharedLogo
+  // 写成 CSS 自定义属性（`--logo-flash-alpha`、`--logo-impact-*`、`--logo-ripple-*`）放在外层，本组件的样式读它们。
   //
   // **Playwright 点击稳定性护栏**（`src/shell/Toolbar.svelte` 已经踩过这个坑，见其"视觉验证第 1 轮
   // 发现的真实 bug"注释）：静息心跳是**逐帧刷新的连续动画**，绝不能加在可点击元素自身的
   // `transform` 上——那会让元素的几何包围盒永远在变，Playwright 的可点击性检查要求连续两帧几何
   // 稳定才判定"可点"，于是这个按钮会**永远点不中**。这里心跳动画只加在 `.menu-logo-pulse`
   // （按钮内部一个 `pointer-events:none` 的纯装饰子层），`<button class="menu-logo">` 本身的尺寸
-  // 恒定不变。`expanded` 触发的 `scale(0.5)` 是一次性状态转场（会在有限时间内收敛，不是逐帧动画），
-  // 加在外层 `.menu-logo-wrap` 上不受这条限制。
+  // 在没有交接时恒定不变（交接中它在动，Playwright 会等它停下来再点）。
   import { attachBeatSync, type BeatSyncHandle, type BeatSyncSource } from '../../shell/beatSync.ts'
   import LogoVisualiser from './LogoVisualiser.svelte'
+  import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
 
   interface Props {
     diameter: number
-    /** 展开态（对应官方 `logo.ScaleTo(0.5f, 200, Easing.In)`）——只影响外层视觉缩放，
-     *  不影响 `interactive=true` 时按钮本身的可点击几何（几何按 `diameter` 恒定）。 */
-    expanded?: boolean
-    /** `false` = 纯展示（选歌页挂件），不渲染成 `<button>`、不接收点击/键盘事件。 */
-    interactive?: boolean
-    /** Disables activation while a screen has no valid current action. */
+    /** 这一帧 logo 的 alpha，写在球的 `opacity` 上（不写在包裹层上，理由见 `.menu-logo-wrap` 的注释）。 */
+    alpha?: number
+    /** 频谱环的最终透明度（基准 0.5 与 kiai 脉冲再乘 logo 的 alpha），原样传给 `LogoVisualiser`。 */
+    visualiserAlpha: number
+    /** 当前持有者没有可用动作时禁用（选歌页没有选中难度）。 */
     disabled?: boolean
-    /** Screen-specific accessible name; the main menu keeps its existing default. */
     ariaLabel?: string
-    onActivate?: () => void
-    /** beatSync 节拍来源：没有相关谱面时传 `null`，本组件退回静息心跳（CLAUDE.md「界面不允许彻底
-     *  静止」）；有点唱机曲目在播时传 `jukebox.beatSyncSource()` 的返回值。 */
+    /** 能不能用 Tab 聚焦：只悬停的持有者（过渡屏）不能。 */
+    tabbable?: boolean
+    /** 点击、Enter、空格都走这里（SharedLogo 在里面做点击门，并同步起播点击闪光）。 */
+    onPress: () => void
+    /** beatSync 节拍来源：没有相关谱面时返回 `null`，本组件退回静息心跳（CLAUDE.md「界面不允许彻底静止」）。 */
     getBeatSyncSource?: () => BeatSyncSource | null
-    /** 修复轮 5 item 5：原样透传给 `LogoVisualiser` 的 `alpha` prop——kiai 拍频谱环 alpha 脉冲
-     *  只有 `MainMenu.svelte` 的 kiaiTick 在算（`SongSelect.svelte` 的小 logo 没有这条演出循环，
-     *  不传时两边都退回 `LogoVisualiser` 自己的默认基准值）。 */
-    visualiserAlpha?: number
   }
-  let { diameter, expanded = false, interactive = true, disabled = false, ariaLabel = 'osu! logo，点击展开或收起菜单', onActivate, getBeatSyncSource = () => null, visualiserAlpha }: Props = $props()
+  let { diameter, alpha = 1, visualiserAlpha, disabled = false, ariaLabel = 'osu! logo', tabbable = true, onPress, getBeatSyncSource = () => null }: Props = $props()
 
-  let flashFiring = $state(false)
-  let impactFiring = $state(false)
   let pulseEl: HTMLElement | null = $state(null)
-  let beatHandle: BeatSyncHandle | null = null
   let buttonEl: HTMLButtonElement | null = $state(null)
 
   $effect(() => {
     const el = pulseEl
     if (!el) return
-    const handle = attachBeatSync(el, getBeatSyncSource)
-    beatHandle = handle
-    return () => {
-      handle.detach()
-      if (beatHandle === handle) beatHandle = null
-    }
+    const handle: BeatSyncHandle = attachBeatSync(el, getBeatSyncSource)
+    return () => handle.detach()
   })
 
-  function fireFlash(): void {
-    flashFiring = false
-    // 强制 reflow 让重复触发的一次性动画能重新播放（同 `design/screen-main-menu.html` 的
-    // `void el.offsetWidth` 手法，这里用状态切换两次 + `requestAnimationFrame` 达到同样效果，
-    // 不直接碰 DOM——组件已经有 `flashFiring` 这个响应式状态可用）。
-    requestAnimationFrame(() => {
-      flashFiring = true
-    })
-  }
-
-  /** 供父组件（`MainMenu.svelte`）在 Initial→TopLevel 转场时调用（官方 `OsuLogo.Impact()`）。 */
-  export function impact(): void {
-    impactFiring = false
-    requestAnimationFrame(() => {
-      impactFiring = true
-    })
-  }
-
-  /** 修复轮 2（leader 裁定 2026-09-23 item 4）：供父组件在 Esc/闲置收起 TopLevel→Initial 之后调用，
-   *  把 DOM 焦点主动送回 logo——logo 在任何 stage 下都保持可交互，是唯一"恒安全"的焦点落点，
-   *  理由见 `MainMenu.svelte` 的 `returnFocusToLogo()` 头注释。`interactive=false`（选歌页挂件）
-   *  没有真实 `<button>`，此时是空操作。 */
+  /** 把 DOM 焦点送到球上（主菜单 Esc / 闲置收起后，logo 是唯一恒可交互的焦点落点，理由见 `MainMenu.svelte` 的 `returnFocusToLogo()`）。 */
   export function focus(): void {
     buttonEl?.focus()
   }
 
-  function handleActivate(): void {
-    if (disabled) return
-    fireFlash()
-    onActivate?.()
+  /** 球是否正被指针悬停（过渡屏用它判就绪，官方 `PlayerLoader.cs:139` 的 `osuLogo.IsHovered`）。 */
+  export function isHovered(): boolean {
+    return buttonEl?.matches(':hover') === true
   }
 
   function handleKeydown(e: KeyboardEvent): void {
+    // 点击、Enter、空格都走 `onPress`；Enter/空格自己处理（不等浏览器合成 click）：浮层打开时 `Toolbar.svelte` 的捕获阶段 click
+    // 拦截拦不住键盘直达路径，所以 `MainMenu.svelte` 的 `handleActivateLogo()` 自己再判一次 `overlayOpen`。
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
-      handleActivate()
+      onPress()
     }
   }
 </script>
@@ -105,45 +68,36 @@
   style:height="{diameter}px"
   style:--menu-logo-face-size="{diameter * 0.128}px"
   style:--menu-logo-glow-scale={diameter / MAIN_MENU_LOGO_DIAMETER}
-  class:is-expanded={expanded}
 >
   <LogoVisualiser {diameter} alpha={visualiserAlpha} />
 
-  {#if interactive}
-    <button
-      type="button"
-      class="menu-logo"
-      bind:this={buttonEl}
-      onclick={handleActivate}
-      onkeydown={handleKeydown}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      data-testid="menu-logo"
-    >
-      <span class="menu-logo-ripple" aria-hidden="true"></span>
-      <span class="menu-logo-pulse" bind:this={pulseEl} aria-hidden="true"></span>
-      <span class="menu-logo-flash" class:is-firing={flashFiring} aria-hidden="true"></span>
-      <span class="menu-logo-face">osu!</span>
-      <span class="menu-logo-impact" class:is-firing={impactFiring} aria-hidden="true"></span>
-    </button>
-  {:else}
-    <div class="menu-logo" data-testid="menu-logo-facade">
-      <span class="menu-logo-ripple" aria-hidden="true"></span>
-      <span class="menu-logo-pulse" bind:this={pulseEl} aria-hidden="true"></span>
-      <span class="menu-logo-face">osu!</span>
-    </div>
-  {/if}
+  <button
+    type="button"
+    class="menu-logo"
+    bind:this={buttonEl}
+    onclick={onPress}
+    onkeydown={handleKeydown}
+    aria-label={ariaLabel}
+    {disabled}
+    tabindex={tabbable ? 0 : -1}
+    style:opacity={alpha}
+    data-testid="menu-logo"
+  >
+    <span class="menu-logo-ripple" aria-hidden="true"></span>
+    <span class="menu-logo-pulse" bind:this={pulseEl} aria-hidden="true"></span>
+    <span class="menu-logo-flash" aria-hidden="true"></span>
+    <span class="menu-logo-face">osu!</span>
+    <span class="menu-logo-impact" aria-hidden="true"></span>
+  </button>
 </div>
 
 <style>
+  /* 包裹层不设 `opacity`、`transform`、`filter`：频谱环靠 `mix-blend-mode: plus-lighter` 对**页面**做加法，包裹层一旦成为层叠上下文
+   * 就成了隔离组，环只能在组内相加（`tests/43j-logo-fade-additive.spec.ts`、`05b-r11-blend-additive.spec.ts` 守这条）。
+   * 透明度因此分别写在球（`.menu-logo` 的 `opacity`）与频谱环（`LogoVisualiser` 的 `opacity`）自己身上。 */
   .menu-logo-wrap {
     position: relative;
     flex: none;
-    transition: transform var(--duration-logo-shrink, 200ms) var(--ease-in-quad, ease-in);
-  }
-  /* 官方 `logo.ScaleTo(0.5f, 200, Easing.In)`（`ButtonSystem.cs`，Initial→TopLevel 转场）。 */
-  .menu-logo-wrap.is-expanded {
-    transform: scale(0.5);
   }
 
   button.menu-logo { pointer-events: auto; }
@@ -159,21 +113,17 @@
     cursor: pointer;
     display: grid;
     place-items: center;
-    background: radial-gradient(
-      70% 70% at 35% 30%,
-      hsl(var(--accent-h, 268) 80% 68%),
-      hsl(var(--accent-h, 268) 68% 48%) 55%,
-      hsl(var(--accent-h, 268) 45% 26%)
-    );
+    /* D402：官方的球是一块竖向渐变（`OsuLogo.cs:187-192`：`ColourInfo.GradientVertical(ff66ab, cc5289)`，值写在 osu.Game 的 C# 里，可抄），
+     * 明暗烘在渐变里：上亮下暗。此前是 `--accent-h` 的三段紫色径向渐变，被渲染态检测器判为 `ai-color-palette`。
+     * 球面的明暗结构保留（上亮下暗），颜色不再跟强调色走（官方也不跟）。 */
+    background: linear-gradient(180deg, #ff66ab, #cc5289);
     /* 05b 关票修复轮 item 1b（leader 2026-10-04）：外发光半径按直径等比，不再是绝对 px。
      * 来源：几何是 05 号静态稿 `design/screen-main-menu.html:268-270`（`--mm-logo-d: 200px`，`:96`）定的 `0 0 40px` / `0 0 90px`；
      * 官方没有对应的 box-shadow，logo 的阴影烘在贴图里（`OsuLogo.cs:39-41`：「The osu! logo sprite has a shadow included in its texture」），
      * 贴图阴影随 logo 一起缩放，所以等比才是与官方同构的行为。
      * 比例取主菜单直径算：40/200 = 0.2D、90/200 = 0.45D ⇒ 主菜单（D=200）逐 px 不变；选歌页 D=48 时
-     * 变成 9.6px / 21.6px（此前固定 40/90px，相对直径强了 200/48 ≈ 4.2 倍，且 90px 的那层伸进工具栏被截断）。
-     * `--menu-logo-glow-scale = diameter / MAIN_MENU_LOGO_DIAMETER`（模板 `style:` 绑定）。
-     * 05f 号票：颜色改成黑色。官方 logo 没有彩色外发光，这两层是贴图阴影的类比，无官方数值；透明度先取 0.35（沿用原第一层的值，
-     * 两层同值），第二阶段视觉循环定。几何（40 / 90 与等比）不动。 */
+     * 变成 9.6px / 21.6px。`--menu-logo-glow-scale = diameter / MAIN_MENU_LOGO_DIAMETER`（模板 `style:` 绑定）。
+     * 05f 号票：颜色改成黑色。官方 logo 没有彩色外发光，这两层是贴图阴影的类比，无官方数值；透明度先取 0.35。 */
     box-shadow:
       var(--shadow-inset-highlight),
       0 0 calc(40px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35),
@@ -184,11 +134,7 @@
     cursor: default;
   }
 
-  div.menu-logo {
-    cursor: default;
-  }
-
-  /* 静息心跳/kiai 泛光——`attachBeatSync` 命令式写入 `beat-live`/`idle`/`kiai` 三个类名与
+  /* 静息心跳——`attachBeatSync` 命令式写入 `beat-live`/`idle`/`kiai` 三个类名与
    * `--beat-pulse` 自定义属性（见 `src/shell/beatSync.ts`），风格与 `Toolbar.svelte` 同款。
    * 只在这一层做逐帧动画，`.menu-logo` 按钮本身几何恒定，见文件头注释。 */
   .menu-logo-pulse {
@@ -206,12 +152,10 @@
      * 里的降幅量级。 */
     transform: scale(calc(1 - 0.02 * var(--beat-pulse, 0)));
   }
-  /* kiai 拍上的泛光同属我们自己的外发光，按同一个 `--menu-logo-glow-scale` 等比（主菜单逐 px 不变），见上面 `.menu-logo`。 */
-  .menu-logo-pulse:global(.kiai) {
-    box-shadow: 0 0 calc(24px * var(--menu-logo-glow-scale, 1) * var(--beat-pulse, 0))
-      calc(6px * var(--menu-logo-glow-scale, 1) * var(--beat-pulse, 0)) hsl(var(--accent-h, 268) 80% 70% / 0.8);
-  }
+  /* D309：kiai 拍上不再有强调色外发光；kiai 拍的演出是白色加法闪光层（`.menu-logo-flash`）与频谱环透明度脉冲，逐帧值由 SharedLogo 算
+   * （官方 `OsuLogo.cs:331-342`）。 */
 
+  /* ripple 只在拍上发（官方 `OsuLogo.cs:325-329`）：alpha 与缩放是 SharedLogo 每帧按 `logoPulse.ts` 写进来的自定义属性，不再是无限循环的 keyframes。 */
   .menu-logo-ripple {
     position: absolute;
     inset: 0;
@@ -219,20 +163,8 @@
     border: 2px solid hsl(0 0% 100% / 0.5);
     mix-blend-mode: plus-lighter;
     pointer-events: none;
-    animation: menu-logo-ripple var(--duration-idle-heartbeat, 1000ms) var(--ease-out-quint, ease-out) infinite;
-  }
-  @keyframes menu-logo-ripple {
-    0% {
-      transform: scale(1);
-      opacity: 0;
-    }
-    8% {
-      opacity: 0.28;
-    }
-    100% {
-      transform: scale(1.05);
-      opacity: 0;
-    }
+    opacity: var(--logo-ripple-alpha, 0);
+    transform: scale(var(--logo-ripple-scale, 1));
   }
 
   .menu-logo-face {
@@ -241,62 +173,35 @@
     font-family: var(--font-family-base);
     font-weight: var(--font-weight-black, 900);
     /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放，不再是与直径无关
-     * 的固定 `1.6rem`——固定值在主菜单 200px 的 logo 上（1.6rem/200px=0.128 的比例）看着合适，
-     * 但选歌页挂件只有 48px（`SongSelect.svelte` 的 `.ss-logo-facade`），同一个固定字号会把
-     * "osu!" 四个字顶到圆外。`--menu-logo-face-size` 由 `.menu-logo-wrap` 按同一个 0.128 比例
-     * 算出（外层容器已有的自定义属性，见上面 `<div class="menu-logo-wrap">` 的 `style:` 绑定），
-     * 200px 场景下算出来仍是 25.6px（=1.6rem），与此前视觉效果完全一致，只有更小尺寸的挂件
-     * 会跟着缩小。 */
+     * 的固定 `1.6rem`——200px 场景下算出来仍是 25.6px（=1.6rem）。`--menu-logo-face-size` 由
+     * `.menu-logo-wrap` 按同一个 0.128 比例算出（见上面 `<div class="menu-logo-wrap">` 的 `style:` 绑定）。 */
     font-size: var(--menu-logo-face-size, 1.6rem);
     color: hsl(0 0% 100% / 0.92);
     letter-spacing: -0.02em;
     user-select: none;
     pointer-events: none;
-    text-shadow: 0 2px 6px hsl(var(--accent-h, 268) 70% 20% / 0.6);
+    text-shadow: 0 2px 6px hsl(340 60% 22% / 0.55);
   }
 
-  /* 官方 `OsuLogo.OnClick()` 的 flashLayer——一次性，用 `is-firing` 类名重新触发。 */
+  /* 官方 `OsuLogo` 的 flashLayer：白色加法层。点击（同帧置 0.4，再 1500 ms OutExpo）与 kiai 拍（0.2·amp）共用，逐帧 alpha 由 SharedLogo 写进来。 */
   .menu-logo-flash {
     position: absolute;
     inset: 0;
     border-radius: 50%;
     background: white;
     mix-blend-mode: plus-lighter;
-    opacity: 0;
+    opacity: var(--logo-flash-alpha, 0);
     pointer-events: none;
   }
-  .menu-logo-flash.is-firing {
-    animation: menu-logo-flash var(--duration-logo-flash, 300ms) var(--ease-out-expo, ease-out) both;
-  }
-  @keyframes menu-logo-flash {
-    0% {
-      opacity: 0.4;
-    }
-    100% {
-      opacity: 0;
-    }
-  }
 
-  /* 官方 `OsuLogo.Impact()`——`BorderThickness=10` 逐字，Initial→TopLevel 转场时触发一次。 */
+  /* 官方 `OsuLogo.Impact()`——`BorderThickness=10` 逐字；透明度 FadeOutFromOne(250, In)、缩放 0.94 → 1.12 由 SharedLogo 按 `logoPulse.ts` 写进来。 */
   .menu-logo-impact {
     position: absolute;
     inset: 0;
     border-radius: 50%;
     border: 10px solid white;
-    opacity: 0;
     pointer-events: none;
-  }
-  .menu-logo-impact.is-firing {
-    animation: menu-logo-impact var(--duration-logo-impact, 250ms) linear both;
-  }
-  @keyframes menu-logo-impact {
-    0% {
-      transform: scale(0.94);
-      opacity: 1;
-    }
-    100% {
-      transform: scale(1.12);
-      opacity: 0;
-    }
+    opacity: var(--logo-impact-alpha, 0);
+    transform: scale(var(--logo-impact-scale, 1));
   }
 </style>
