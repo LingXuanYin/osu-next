@@ -149,9 +149,12 @@ test.describe('16e 右栏：版式与条目', () => {
     await toStable(page)
 
     const viewport = page.viewportSize()!
+    // 46c：右栏与左列同在过渡屏里，长度是官方单位数 × 本屏单位；从选歌页进来工具栏显示，单位是 u = min(W/1024, (H − 40·s1)/768)。
+    const s1 = Math.min(viewport.width / 1024, viewport.height / 768)
+    const u = Math.min(viewport.width / 1024, (viewport.height - 40 * s1) / 768)
     const side = await box(page, 'loader-side')
     const toolbar = await box(page, 'toolbar')
-    expect(side.width, '右栏宽 = 270 + 25 × 2').toBeCloseTo(320, 0)
+    expect(side.width, '右栏宽 = 270 + 25 × 2').toBeCloseTo(320 * u, 0)
     expect(side.x + side.width, '贴右').toBeCloseTo(viewport.width, 0)
     expect(side.y, '顶部让出工具栏（与左边的提示卡同一个让法）').toBeCloseTo(toolbar.y + toolbar.height, 0)
     const footerPx = songSelectMetrics(viewport.width, viewport.height).footerPx
@@ -162,17 +165,17 @@ test.describe('16e 右栏：版式与条目', () => {
     const ids = ['visual', 'audio', 'input']
     const groups = []
     for (const id of ids) groups.push(await box(page, `loader-settings-group-${id}`))
-    expect(groups[0]!.y, '内边距 25').toBeCloseTo(scroll.y + 25, 0)
-    expect(groups[0]!.x, '左内边距 25').toBeCloseTo(scroll.x + 25, 0)
-    for (const g of groups) expect(g.width, '组宽 270').toBeCloseTo(270, 0)
-    for (let i = 0; i < 2; i++) expect(groups[i + 1]!.y - (groups[i]!.y + groups[i]!.height), `第 ${i + 1}、${i + 2} 组之间间距 20`).toBeCloseTo(20, 0)
-    expect(groups[2]!.y + groups[2]!.height + 25, '内容放得下，不需要滚动').toBeLessThanOrEqual(scroll.y + scroll.height + 1)
+    expect(groups[0]!.y, '内边距 25').toBeCloseTo(scroll.y + 25 * u, 0)
+    expect(groups[0]!.x, '左内边距 25').toBeCloseTo(scroll.x + 25 * u, 0)
+    for (const g of groups) expect(g.width, '组宽 270').toBeCloseTo(270 * u, 0)
+    for (let i = 0; i < 2; i++) expect(groups[i + 1]!.y - (groups[i]!.y + groups[i]!.height), `第 ${i + 1}、${i + 2} 组之间间距 20`).toBeCloseTo(20 * u, 0)
+    expect(groups[2]!.y + groups[2]!.height + 25 * u, '内容放得下，不需要滚动').toBeLessThanOrEqual(scroll.y + scroll.height + 1)
 
     // 组头：高 30、标题大写粗体 17。
     for (const id of ids) {
-      expect(await page.getByTestId(`loader-settings-title-${id}`).evaluate((el) => (el.parentElement as HTMLElement).getBoundingClientRect().height), `${id} 组头高 30`).toBeCloseTo(30, 0)
+      expect(await page.getByTestId(`loader-settings-title-${id}`).evaluate((el) => (el.parentElement as HTMLElement).getBoundingClientRect().height), `${id} 组头高 30`).toBeCloseTo(30 * u, 0)
       expect(await computed(page, `loader-settings-title-${id}`, 'text-transform')).toBe('uppercase')
-      expect(await computed(page, `loader-settings-title-${id}`, 'font-size')).toBe('17px')
+      expect(Number.parseFloat(await computed(page, `loader-settings-title-${id}`, 'font-size')), '标题字号 17').toBeCloseTo(17 * u, 1)
       expect(Number(await computed(page, `loader-settings-title-${id}`, 'font-weight'))).toBeGreaterThanOrEqual(700)
     }
 
@@ -205,8 +208,8 @@ test.describe('16e 右栏：版式与条目', () => {
 
     // 条目：左侧 20 是「恢复默认」钮的槽，右侧留白 20（`SettingsItem.cs:189-205`）；组的内容内边距水平 10。
     const label = await page.getByTestId('loader-setting-background-dim').locator('label').boundingBox()
-    expect(label!.x - groups[0]!.x, '标签左缘 = 组内边距 10 + 槽 20').toBeCloseTo(30, 0)
-    expect((await box(page, 'loader-setting-background-dim-input')).width, '控件宽 = 270 − 10 × 2 − 20 × 2').toBeCloseTo(210, 0)
+    expect(label!.x - groups[0]!.x, '标签左缘 = 组内边距 10 + 槽 20').toBeCloseTo(30 * u, 0)
+    expect((await box(page, 'loader-setting-background-dim-input')).width, '控件宽 = 270 − 10 × 2 − 20 × 2').toBeCloseTo(210 * u, 0)
     expect(errors).toEqual([])
   })
 

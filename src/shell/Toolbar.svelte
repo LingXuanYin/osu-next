@@ -431,6 +431,10 @@
 {/if}
 
 <style>
+  /* 尺寸单位（46c）：官方工具栏挂在 `topMostOverlayContent`（`OsuGame.cs:1183-1191`），它在包住整个游戏内容的外层
+   * `ScalingContainer(Everything)` 里（`OsuGameBase.cs:409`、`OsuGame.cs:942`），所以整条工具栏按外层单位 s1 缩放：高 40·s1（`--toolbar-height`，
+   * `Toolbar.cs:26`），里面的按钮、字号、间距也一起缩放。本仓按钮是文字钮（官方是图标钮，照结构不照像素），这些尺寸没有官方常量，
+   * 取 1024×768（s1 = 1）下原来的 px 数作单位数，与 40 高的条保持同比。1 px 的描边与装饰阴影不进缩放。 */
   .toolbar {
     position: fixed;
     inset: 0 0 auto 0;
@@ -451,16 +455,16 @@
    * 左栏 `AutoSizeAxes = Axes.X` 贴左（`:90-91`）、右栏 `Anchor/Origin = TopRight` 贴右（`:147-148`）；
    * 整个 `osu.Game/Overlays/Toolbar` 目录**零处 `MaxWidth`**，官方也没有任何居中语义
    * ⇒ 工具的可用宽就是整个窗口宽，首项贴左沿。
-   * 官方工具栏还挂在未缩放的 `topMostOverlayContent`（`OsuGame.cs:1151` 建、`:1184-1193` 挂）而非
-   * `ScalingContainer` 里，所以它连 UIScale 都不受影响——本项目既然不做 UI 缩放，容器更该照全宽。
+   * 官方工具栏挂在 `topMostOverlayContent`（`OsuGame.cs:1151` 建、`:1183-1191` 挂），它不在屏幕层里，但在外层
+   * `ScalingContainer(Everything)` 里（46c 第一阶段审查：此处原先写的「未缩放」不对），宽仍是整个窗口宽。
    * 此处曾写 `max-width: 90rem`（1440px）+ `margin: 0 auto`：那是无出处的（该值在设计稿与令牌里都搜不到），
    * 1920 视口下把首项推到 x≈268 而不是贴近左沿。 */
   .toolbar-inner {
     height: 100%;
-    padding: 0 var(--space-md);
+    padding: 0 calc(var(--s1) * 16);
     display: flex;
     align-items: center;
-    gap: var(--space-xs);
+    gap: calc(var(--s1) * 8);
   }
 
   .toolbar-spacer {
@@ -470,12 +474,12 @@
   .toolbar-btn {
     appearance: none;
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
+    border-radius: calc(var(--s1) * 6);
     background: transparent;
     color: var(--text-primary);
     font-family: var(--font-family-base);
-    font-size: 0.875rem;
-    padding: var(--space-2xs) var(--space-sm);
+    font-size: calc(var(--s1) * 14); /* 字阶 Caption1（14）的外层单位数 */
+    padding: calc(var(--s1) * 4) calc(var(--s1) * 12);
     cursor: pointer;
     transition:
       background var(--duration-fast) var(--ease-out-quint),
@@ -532,7 +536,7 @@
     /* 核实方证伪第二轮 #5（第二处）：角标本来贴着按钮内边距的右上角（`top/right: 0.1rem`），
      * 与"通知"两个字的可视区域直接重叠——视觉验证 r3-02/r3-04 截图看到角标压在"知"字上。
      * 加一点右侧余量，把角标真正需要的空间从文字排版里让出来，而不是让它悬浮在文字正上方。 */
-    padding-right: calc(var(--space-sm) + 0.65rem);
+    padding-right: calc(var(--s1) * 22.4);
   }
 
   .notification-indicator[aria-expanded='false'] {
@@ -543,18 +547,18 @@
     position: absolute;
     /* 角标一半探出按钮外框——常见的"角标挂在角上"读法，不是"盖在文字上"。用负偏移让它离开
      * 文字排版区域，同时仍然贴在按钮的右上角，读作"挂件"而不是内容的一部分。 */
-    top: -0.3rem;
-    right: -0.15rem;
-    min-width: 1rem;
-    height: 1rem;
-    padding: 0 0.25rem;
+    top: calc(var(--s1) * -4.8);
+    right: calc(var(--s1) * -2.4);
+    min-width: calc(var(--s1) * 16);
+    height: calc(var(--s1) * 16);
+    padding: 0 calc(var(--s1) * 4);
     border-radius: var(--radius-pill);
     background: var(--danger);
     color: var(--gray-50);
-    font-size: 0.625rem;
-    line-height: 1rem;
+    font-size: calc(var(--s1) * 10);
+    line-height: calc(var(--s1) * 16);
     text-align: center;
-    box-shadow: 0 0 0 2px var(--surface-2);
+    box-shadow: 0 0 0 calc(var(--s1) * 2) var(--surface-2);
   }
 
 </style>

@@ -21,6 +21,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 import { buildSolidColorPng, decodePng, dataUriToBytes, waitForStartClickable } from './helpers/skin39c-catch'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { computeTransform, toCanvas, CATCHER_LINE_Y } from '../src/modes/catch/CatchPlayfieldRenderer.ts'
@@ -176,10 +177,9 @@ async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
 
 /** 暂停并把暂停菜单的半透明壳藏掉（它是 `.stage` 的兄弟节点，只影响自己的绘制）。 */
 async function pauseGameplay(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await hidePauseMenuForPixels(page)
 }
 
 async function seekPaused(page: Page, targetMs: number): Promise<void> {

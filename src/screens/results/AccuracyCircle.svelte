@@ -145,7 +145,7 @@
 
   const failed = $derived(timeline.failedS)
   const letterStyle = $derived(
-    `opacity: ${timeline.rankText.alpha}; transform: translateY(${timeline.rankText.offsetY}px) rotate(${timeline.rankText.rotation}deg);`,
+    `opacity: ${timeline.rankText.alpha}; transform: translateY(calc(var(--u) * ${timeline.rankText.offsetY})) rotate(${timeline.rankText.rotation}deg);`,
   )
   const textStyle = $derived(`letter-spacing: ${RANK_LETTER_SPACING_EM}em; transform: scale(${timeline.rankText.scale});`)
 </script>
@@ -180,15 +180,15 @@
         class="badge"
         data-testid={`results-rank-badge-${b.label}`}
         data-appear-at={b.appearAt}
-        style:left={`${b.x - BADGE_W / 2}px`}
-        style:top={`${b.y - BADGE_H / 2}px`}
+        style:left={`calc(var(--u) * ${b.x - BADGE_W / 2})`}
+        style:top={`calc(var(--u) * ${b.y - BADGE_H / 2})`}
         style:opacity={b.alpha}
       >
         <DrawableRank rank={b.rank} colourVar={b.colourVar} />
         <span
           class="badge-glow"
           style:opacity={b.overlayAlpha}
-          style:box-shadow={`0 0 10px color-mix(in srgb, var(${b.colourVar}) 20%, transparent)`}
+          style:box-shadow={`0 0 calc(var(--u) * 10) color-mix(in srgb, var(${b.colourVar}) 20%, transparent)`}
         ></span>
       </div>
     {/each}
@@ -211,19 +211,21 @@
         aria-hidden="true"
         style:opacity={failed.alpha}
         style:color={`color-mix(in srgb, var(--danger) ${failed.red * 100}%, var(--text-primary))`}
-        style:transform={`translateY(${failed.offsetY}px) rotate(${failed.rotation}deg)`}>S</span
+        style:transform={`translateY(calc(var(--u) * ${failed.offsetY})) rotate(${failed.rotation}deg)`}>S</span
       >
     {/if}
   </div>
 </div>
 
 <style>
-  /* 上边距 40、高 230：官方 `ExpandedPanelMiddleContent.cs:106-119`（容器 `Margin Top 40`、`Height 230`）。小牌的轨道伸到圈顶上方约 22，靠这 40 放下它。 */
+  /* 尺寸单位（46c）：结算页在屏幕层，一个官方单位是全局 `--u`（见 `Results.svelte` 样式头注释）。圈本身是 `viewBox` 230 的 SVG，
+     随容器缩放；小牌的位置、字母的位移（时间线给的是单位数）与下面的长度一律 `calc(var(--u) * 单位数)`。 */
+  /* 上边距 40、高 230：官方 `ExpandedPanelMiddleContent.cs:110-112`（容器 `Margin Top 40`、`Height 230`）。小牌的轨道伸到圈顶上方约 22，靠这 40 放下它。 */
   .accuracy-circle {
     position: relative;
-    width: min(100%, 230px);
+    width: min(100%, calc(var(--u) * 230));
     aspect-ratio: 1;
-    margin: 40px auto 0;
+    margin: calc(var(--u) * 40) auto 0;
   }
 
   .ring {
@@ -251,8 +253,8 @@
 
   .badge {
     position: absolute;
-    width: 28px;
-    height: 14px;
+    width: calc(var(--u) * 28);
+    height: calc(var(--u) * 14);
   }
 
   .badge-glow {
@@ -276,7 +278,7 @@
   .letter-text {
     position: relative;
     font-family: var(--font-family-rank);
-    font-size: 76px;
+    font-size: calc(var(--u) * 76);
     font-weight: var(--font-weight-bold);
     line-height: 1;
   }
@@ -310,10 +312,10 @@
 
   /* beatSync 挂载（38 号票）：`beat-live`/`idle` 由 `attachBeatSync` 写入 `<main>`，见 `Results.svelte` 原注释。 */
   :global(main.beat-live) .rank-glow {
-    filter: blur(calc(var(--rank-glow) + 10px * var(--beat-pulse, 0)));
+    filter: blur(calc(var(--rank-glow) + var(--u) * 10 * var(--beat-pulse, 0)));
   }
   :global(main.idle) .rank-glow {
-    filter: blur(calc(var(--rank-glow) + 4px * var(--beat-pulse, 0)));
+    filter: blur(calc(var(--rank-glow) + var(--u) * 4 * var(--beat-pulse, 0)));
   }
 
   /* 闪光层：官方 `RankText.cs:73-96`，模糊 35、放大 1.8、加法混合；字 `Shadow = false`（`RankText.cs:93`）。 */
@@ -322,11 +324,11 @@
     left: 50%;
     top: 50%;
     font-family: var(--font-family-rank);
-    font-size: 76px;
+    font-size: calc(var(--u) * 76);
     font-weight: var(--font-weight-bold);
     white-space: nowrap;
     transform: translate(-50%, -50%) scale(1.8);
-    filter: blur(35px);
+    filter: blur(calc(var(--u) * 35));
     mix-blend-mode: plus-lighter;
     pointer-events: none;
     text-shadow: none;
@@ -337,11 +339,11 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 150px;
-    height: 150px;
+    width: calc(var(--u) * 150);
+    height: calc(var(--u) * 150);
     background: #fff;
     transform: translate(-50%, -50%);
-    filter: blur(85px);
+    filter: blur(calc(var(--u) * 85));
     mix-blend-mode: plus-lighter;
     pointer-events: none;
   }
@@ -350,7 +352,7 @@
   .failed-s {
     position: absolute;
     font-family: var(--font-family-rank);
-    font-size: 76px;
+    font-size: calc(var(--u) * 76);
     font-weight: var(--font-weight-bold);
     line-height: 1;
     text-shadow: none;

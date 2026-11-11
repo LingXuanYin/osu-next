@@ -76,12 +76,14 @@
 </section>
 
 <style>
-  /* 宽 270、圆角 5、标题栏高 30、内容内边距 水平 10 / 上 5 / 下 10、条目间距 15、过渡时长：`SettingsToolboxGroup.cs:26-30`、`:42-43`、`:108`，数值在 `loaderSettingsRules.ts`。 */
+  /* 宽 270、圆角 5、标题栏高 30、内容内边距 水平 10 / 上 5 / 下 10、条目间距 15、过渡时长：`SettingsToolboxGroup.cs:26-30`、`:42-43`、`:108`，数值在 `loaderSettingsRules.ts`。
+     尺寸单位（46c）：长度写成 `calc(var(--loader-u, 1px) * 单位数)`。在过渡屏里 `--loader-u` 是该屏的官方单位（随窗口缩放）；回放设置面板（`WatchControls.svelte`）
+     不在过渡屏里、没有这个变量，回落 1 px，读数与原来逐位相同。1–2 px 的焦点描边与悬停光晕不进缩放。 */
   .lsg {
     position: relative;
-    width: 270px;
+    width: calc(var(--loader-u, 1px) * 270);
     flex: none;
-    border-radius: 5px;
+    border-radius: calc(var(--loader-u, 1px) * 5);
     overflow: hidden;
     pointer-events: auto;
     color: var(--text-primary);
@@ -98,7 +100,7 @@
     position: relative;
     display: flex;
     align-items: center;
-    height: 30px;
+    height: calc(var(--loader-u, 1px) * 30);
     /* 标题与展开钮一起变灰：官方对整个 `headerContent` 做 `FadeColour(Gray(0.7))`，是颜色相乘，这里用亮度滤镜。 */
     filter: brightness(var(--lsg-gray, 1));
     transition: filter 200ms var(--ease-out-quint);
@@ -107,11 +109,11 @@
   .lsg-title {
     flex: 1;
     min-width: 0;
-    padding: 0 30px 0 10px;
+    padding: 0 calc(var(--loader-u, 1px) * 30) 0 calc(var(--loader-u, 1px) * 10);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 17px;
+    font-size: calc(var(--loader-u, 1px) * 17);
     font-weight: var(--font-weight-bold, 700);
     text-transform: uppercase;
   }
@@ -123,11 +125,11 @@
     right: 0;
     display: grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
+    width: calc(var(--loader-u, 1px) * 30);
+    height: calc(var(--loader-u, 1px) * 30);
     padding: 0;
     border: 0;
-    border-radius: 5px;
+    border-radius: calc(var(--loader-u, 1px) * 5);
     background: transparent;
     color: inherit;
     cursor: pointer;
@@ -148,8 +150,8 @@
   }
 
   .lsg-toggle svg {
-    width: 18px;
-    height: 18px;
+    width: calc(var(--loader-u, 1px) * 18);
+    height: calc(var(--loader-u, 1px) * 18);
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
@@ -183,7 +185,7 @@
   .lsg-content-inner {
     display: flex;
     flex-direction: column;
-    gap: 15px;
-    padding: 5px 10px 10px;
+    gap: calc(var(--loader-u, 1px) * 15);
+    padding: calc(var(--loader-u, 1px) * 5) calc(var(--loader-u, 1px) * 10) calc(var(--loader-u, 1px) * 10);
   }
 </style>

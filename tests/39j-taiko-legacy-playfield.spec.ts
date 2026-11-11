@@ -40,6 +40,7 @@ import {
   type StageBox,
   type TaikoVis,
 } from './helpers/skin39j'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 
 const SWELL_FILES = (): Record<string, Buffer> => ({
   'spinner-circle.png': solid(120, 120, [255, 128, 0]),
@@ -149,8 +150,8 @@ test('39j 判定圈 / 鼓面 / 鼓卷 tick：有图时画贴图、尺寸与位�
     await s.page.waitForTimeout(30)
     await s.page.keyboard.press('Escape')
     await expect(s.page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-    await s.page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
     await s.page.keyboard.up('d')
+    await hidePauseMenuForPixels(s.page)
     await s.page.waitForTimeout(100)
 
     const pressed = await readVis(s.page)

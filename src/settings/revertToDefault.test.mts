@@ -5,14 +5,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chord, type Slot } from './keybinds.ts'
+import { SETTINGS_SCHEMA, type HudVisibilityMode } from './schema.ts'
+import { getSetting, resetSettingsStoreForTest, setSetting, subscribeSetting } from './store.ts'
 import {
+  atDefaultOf,
   categoryResetEnabled,
   hoverColourProgress,
   isAtDefault,
+  planRowRestore,
   playerHoverTransform,
   playerRevertAlpha,
   playerRevertIcon,
   revertButtonState,
+  revertSetting,
   settingsRevertFrame,
   slotsAtDefault,
 } from './revertToDefault.ts'
@@ -261,4 +266,69 @@ test('分类「全部恢复」：不是所有行都等于缺省才可点（空�
   assert.equal(categoryResetEnabled([row([chord('z')]), row([chord('z')])]), false) // 分类里全缺省
   assert.equal(categoryResetEnabled([row([chord('z')]), row([chord('x')])]), true) // 有一行改过
   assert.equal(categoryResetEnabled([]), false) // 空分类
+})
+
+// 单行恢复（官方 KeyBindingRow.RestoreDefaults，KeyBindingRow.cs:264-277）：逐个槽位按缺省写回，走与手动改键同一条冲突检查
+// （tryPersistKeyBinding(restoringDefaults: true)，:561-580）。restoringDefaults 时同一动作内的重复忽略（:552-555，调换顺序的情形）。
+test('单行恢复：没有冲突时每个槽位回到缺省', () => {
+  const bindings = new Map<string, Slot[]>([
+    ['left', [chord('x'), chord('c')]],
+    ['right', [chord('v'), null]],
+  ])
+  const plan = planRowRestore(bindings, 'left', [chord('z'), chord('x')])
+  assert.deepEqual(plan.slots, [chord('z'), chord('x')]) // 槽位 1 的缺省 x 原本在槽位 0：同一动作，不算冲突
+  assert.equal(plan.conflict, null)
+})
+
+test('单行恢复：缺省被别的动作占着 → 该槽位不动，把冲突交给调用方（弹对话框），其余槽位照常恢复', () => {
+  const bindings = new Map<string, Slot[]>([
+    ['left', [chord('q'), chord('w')]],
+    ['right', [chord('z'), null]], // 占着 left 槽位 0 的缺省 z
+  ])
+  const plan = planRowRestore(bindings, 'left', [chord('z'), chord('x')])
+  assert.deepEqual(plan.slots, [chord('q'), chord('x')])
+  assert.deepEqual(plan.conflict, { slotIndex: 0, newSlot: chord('z'), conflict: { action: 'right', slotIndex: 0 } })
+})
+
+test('单行恢复：同一动作内调换了顺序，恢复时不报冲突', () => {
+  const bindings = new Map<string, Slot[]>([['left', [chord('x'), chord('z')]]])
+  const plan = planRowRestore(bindings, 'left', [chord('z'), chord('x')])
+  assert.deepEqual(plan.slots, [chord('z'), chord('x')])
+  assert.equal(plan.conflict, null)
+})
+
+test('单行恢复：缺省槽位为空时直接清空，不做冲突检查', () => {
+  const bindings = new Map<string, Slot[]>([['left', [chord('z'), chord('c')]]])
+  const plan = planRowRestore(bindings, 'left', [chord('z'), null])
+  assert.deepEqual(plan.slots, [chord('z'), null])
+  assert.equal(plan.conflict, null)
+})
+
+// --- 5. 接设置定义（32f 段 B：精度读设置定义，恢复写回存储） ---
+
+// 判定读 `def.precision`（schema 里声明一处）。期望值手算：volumeMaster 缺省 0.6、精度 0.01（FW FrameworkConfigManager.cs:36）⇒ 半精度 0.005；
+// maniaScrollSpeed 缺省 8、精度 0.1（ManiaRulesetConfigManager.cs:24）⇒ 半精度 0.05；布尔与枚举严格相等。
+test('atDefaultOf：数值读定义里的精度，布尔与枚举严格相等', () => {
+  assert.equal(atDefaultOf(0.6, SETTINGS_SCHEMA.volumeMaster), true)
+  assert.equal(atDefaultOf(0.604, SETTINGS_SCHEMA.volumeMaster), true) // |Δ| = 0.004 <= 0.005
+  assert.equal(atDefaultOf(0.61, SETTINGS_SCHEMA.volumeMaster), false) // |Δ| = 0.01
+  assert.equal(atDefaultOf(8.04, SETTINGS_SCHEMA.maniaScrollSpeed), true) // |Δ| = 0.04 <= 0.05
+  assert.equal(atDefaultOf(8.1, SETTINGS_SCHEMA.maniaScrollSpeed), false)
+  assert.equal(atDefaultOf(true, SETTINGS_SCHEMA.menuTips), true)
+  assert.equal(atDefaultOf(false, SETTINGS_SCHEMA.menuTips), false)
+  assert.equal(atDefaultOf('always' as HudVisibilityMode, SETTINGS_SCHEMA.hudVisibilityMode), true)
+  assert.equal(atDefaultOf('never' as HudVisibilityMode, SETTINGS_SCHEMA.hudVisibilityMode), false)
+})
+
+// 恢复：把缺省值写回存储（订阅者收到缺省值，右栏靠它刷新），并把缺省值交还给调用方（设置页拿它改本地镜像）。
+test('revertSetting：写回缺省、通知订阅者、返回缺省值', () => {
+  resetSettingsStoreForTest()
+  const seen: number[] = []
+  const off = subscribeSetting(SETTINGS_SCHEMA.dimLevel, (v) => seen.push(v))
+  setSetting(SETTINGS_SCHEMA.dimLevel, 0.3)
+  assert.equal(revertSetting(SETTINGS_SCHEMA.dimLevel), 0.7)
+  assert.equal(getSetting(SETTINGS_SCHEMA.dimLevel), 0.7)
+  assert.deepEqual(seen, [0.3, 0.7])
+  off()
+  resetSettingsStoreForTest()
 })

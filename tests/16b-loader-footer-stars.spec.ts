@@ -191,16 +191,21 @@ test.describe('16b 修复轮 A2：星级胶囊', () => {
         valueMinWidth: value.offsetWidth,
       }
     })
-    expect(geometry.padL).toBe(8)
-    expect(geometry.padR).toBe(8)
-    expect(geometry.padT).toBe(2)
-    expect(geometry.padB).toBe(2)
+    // 46c：过渡屏从选歌页进来时单位是屏幕层的 u = min(W/1024, (H − 40·s1)/768)，上面的官方单位数都乘它。
+    const vp = page.viewportSize()!
+    const s1 = Math.min(vp.width / 1024, vp.height / 768)
+    const u = Math.min(vp.width / 1024, (vp.height - 40 * s1) / 768)
+    expect(geometry.padL).toBeCloseTo(8 * u, 1)
+    expect(geometry.padR).toBeCloseTo(8 * u, 1)
+    expect(geometry.padT).toBeCloseTo(2 * u, 1)
+    expect(geometry.padB).toBeCloseTo(2 * u, 1)
     expect(geometry.radius, '圆角胶囊（半径 ≥ 半高）').toBeGreaterThanOrEqual(geometry.height / 2)
-    expect(geometry.icon).toEqual({ w: 8, h: 8 })
-    expect(geometry.gap, '图标与数字的间距 3').toBeCloseTo(3, 1)
-    expect(geometry.fontSize).toBeCloseTo(14.4, 1)
+    expect(geometry.icon.w).toBeCloseTo(8 * u, 1)
+    expect(geometry.icon.h).toBeCloseTo(8 * u, 1)
+    expect(geometry.gap, '图标与数字的间距 3').toBeCloseTo(3 * u, 1)
+    expect(geometry.fontSize).toBeCloseTo(14.4 * u, 1)
     expect(geometry.fontWeight).toBeGreaterThanOrEqual(700)
-    expect(geometry.valueMinWidth, '数字最小宽 25').toBeGreaterThanOrEqual(25)
+    expect(geometry.valueMinWidth, '数字最小宽 25').toBeGreaterThanOrEqual(Math.floor(25 * u))
     expect(errors).toEqual([])
   })
 
