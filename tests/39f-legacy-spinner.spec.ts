@@ -22,7 +22,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame, waitUntilTrackTime } from './helpers/gameplayReady'
 import { hideHudForPixels } from './helpers/pauseMenu'
 import { decodePng } from './helpers/skin39d'
 import { driveSpinner, readFeedback, startSampler, stopSampler, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
@@ -145,6 +145,10 @@ async function seekPaused(page: Page, ms: number): Promise<OsuFeedbackSnapshot> 
 async function spinAndPause(page: Page, play: Play, phases: ReadonlyArray<{ untilMs: number; rpm: number }>): Promise<{ spinner: SpinnerBrief; snap: OsuFeedbackSnapshot }> {
   const centre = play.win(320, 248)
   await page.addStyleTag({ content: HIDE_PAUSE_MENU })
+  // 先按实况播过转盘的整组淡入（start − fadeIn 起 `FadeInFromZero`，`LegacyOldStyleSpinner.cs:92-96`）再定格，走玩家走的那条路径。
+  // 起局后直接 seek 时走哪条路径看起局快慢：seek 落在转盘出现（start − preempt = −200）之前，转盘视图在 seek 之后才建、没经过「已建好、0 格、整组 alpha 在变」的帧；
+  // 落在之后就经过了。旧式 metre 的遮罩正是在这种帧里坏掉的（门禁修复 39f metre），所以这条用例曾随起局快慢红绿摇摆（本机 seek 时刻 ≤ −202 绿、≥ −92 红）。
+  await waitUntilTrackTime(page, SPIN_39F.startMs)
   await seekToTrackTime(page, 1100)
   await driveSpinner(page, { cx: centre.x, cy: centre.y, r: 120, startMs: 1300, phases, pauseAtEnd: true })
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
