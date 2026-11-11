@@ -202,6 +202,16 @@ export class ComposedSkin implements SkinSource {
   }
 
   /**
+   * 39f 段 C：某一层自己答不答得出这张单张图（不含逐帧 `-0`）。官方旧版转盘的新式 / 旧式选择（`OsuLegacySkinTransformer.cs:267-275`）是逐层的：
+   * 每层的变换器各自 `GetTexture("spinner-background")`，裸 `GetTexture`，不查帧序列、不看别的层；所以不能用合并查询（那会把内置兜底层的同名图算进来）。
+   * 谱面层只在「谱面皮肤」开着时参与。
+   */
+  layerHasTexture(layer: 'user' | 'beatmap', name: string): boolean {
+    const source = layer === 'user' ? this.#userLayer : this.#switches.beatmapSkins ? this.#beatmapLayer : null
+    return source !== null && source.getTextureUrl(name) !== null
+  }
+
+  /**
    * 39m：参与查找的 legacy 各层，按优先级（谱面层在前、玩家层在后，谱面层只在「谱面皮肤」开着时参与）。不含内置兜底层。
    * 官方 osu 的判定、跟随点、跟随圈组件是逐层问的（每层一个 `OsuLegacySkinTransformer`，先答的赢），渲染侧拿到各层自己才能照样逐层问
    * （图、帧、`Version`、`AnimationFramerate` 都取答出这件组件的那一层自己的）。
