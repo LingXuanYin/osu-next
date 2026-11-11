@@ -13,7 +13,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
-import { waitForGameplayPlaying, seekToTrackTime } from './helpers/gameplayReady'
+import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
@@ -124,8 +124,9 @@ async function hitAllCircles(page: Page, lateMs: number): Promise<void> {
     return { clientX: box.left + p.x, clientY: box.top + p.y, timeMs: c.timeMs + lateMs }
   })
   for (const t of targets) {
-    await seekToTrackTime(page, t.timeMs)
-    await page.evaluate(({ clientX, clientY }) => {
+    // seek 与点击在同一次 evaluate 里：两次往返之间的几十毫秒会算进命中误差。
+    await page.evaluate(({ clientX, clientY, timeMs }) => {
+      ;(window as unknown as { __owRequestSeek: (targetMs: number) => void }).__owRequestSeek(timeMs)
       const stageEl = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
       const init = { clientX, clientY, button: 0, bubbles: true, cancelable: true }
       stageEl.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }))
