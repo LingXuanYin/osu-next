@@ -5,8 +5,9 @@
 //   · 验收 3：DT / HT 默认档听感不变调——客观判据是主音轨输出的基频：在出声的那条 `AudioBufferSourceNode` 上并接一个 `AnalyserNode`
 //     （32768 点 FFT、无平滑，峰值做抛物线插值），基频与 1.0x（不开 mod）时的基频相差不超过 1%；
 //   · 验收 5：勾上 Adjust pitch 后基频随速率变（DT ×1.5）；
-//   · 验收 4：DT 打一局，时间伸缩与不伸缩（Adjust pitch）两局的判定逐条相同。点击按音轨时基（`helpers/trackTime.ts`，从出声 source 的
-//     起播参数还原判定读的时间；伸缩音轨上乘回 tempo）等到每个物件的时刻、在同一帧里自旋到位再派发；
+//   · 验收 4：DT 打一局，时间伸缩与不伸缩（Adjust pitch）两局的判定结果逐条相同。点击按音轨时基（`helpers/trackTime.ts`，从出声 source 的
+//     起播参数还原可听位置；伸缩音轨上乘回 tempo）等到每个物件的时刻、在同一帧里自旋到位再派发；每次派发时判定时钟与可听位置之差
+//     不超过插值容差；
 //   · CPU 代价：在真实游玩加载里给时间伸缩的 worker 计时（3 分钟立体声），读数写进 annotations。
 //
 // 夹具音轨由本文件自己合成（恒幅正弦，16-bit PCM WAV），不用 `failFixtures.ts` 的 `silentWav`：那份带指数衰减，后半段幅度太低。
@@ -20,6 +21,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { buildRateFixtureOsu, type CircleFixture } from './helpers/failFixtures'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
+import { ALLOWABLE_ERROR_MS } from '../src/engine/clockInterpolation.ts'
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // 夹具
@@ -269,7 +271,7 @@ async function playJudgeRun(page: Page, setup: RunSetup, label: string): Promise
   return { events, overshoots }
 }
 
-test('判定：DT 时间伸缩（默认）与不伸缩（Adjust pitch）两局，按音轨时基同样点下去，判定结果逐条相同、偏移在一个渲染量子内', async ({ browser, baseURL }) => {
+test('判定：DT 时间伸缩（默认）与不伸缩（Adjust pitch）两局，按音轨时基同样点下去，判定结果逐条相同；两局里判定时钟与可听位置的差都在插值容差内', async ({ browser, baseURL }) => {
   test.setTimeout(120_000)
   const runs: Record<string, { events: HitEventLite[]; overshoots: number[] }> = {}
   const errors: string[] = []
@@ -296,12 +298,17 @@ test('判定：DT 时间伸缩（默认）与不伸缩（Adjust pitch）两局�
   expect(a.events.length).toBe(JUDGE_CIRCLES.length)
   expect(b.events.length).toBe(JUDGE_CIRCLES.length)
   expect(a.events.map((e) => [e.result, e.gameplayRate])).toEqual(b.events.map((e) => [e.result, e.gameplayRate]))
-  // 偏移：两局各自的偏移 = 派发时判定读的时间 − 物件时刻。派发由音轨时基（从出声 source 的参数还原）定时，所以偏移只差
-  // 「AudioContext.currentTime 的更新步长 × 速率」量级的派发抖动；伸缩音轨若与判定时钟对不齐（起播偏移或速率没按 tempo 换算），
-  // 差的是几百毫秒到几秒。容差取 15 ms（本机 currentTime 步长约 10 ms × 1.5）。
-  a.events.forEach((e, i) => {
-    expect(Math.abs(e.timeOffsetMs - b.events[i]!.timeOffsetMs), `第 ${i} 个物件：伸缩 ${e.timeOffsetMs.toFixed(1)} ms，不伸缩 ${b.events[i]!.timeOffsetMs.toFixed(1)} ms`).toBeLessThanOrEqual(15)
-  })
+  // 偏移 = 派发那一刻判定读的时间 − 物件时刻；派发超出 = 同一刻音轨时基（从出声 source 的参数还原的可听位置）− 物件时刻。
+  // 两者之差就是判定时钟与可听位置在这一刻的差，只应剩判定时钟的帧间插值残差，不超过官方插值容差
+  // `ALLOWABLE_ERROR_MS`（≈33.3 ms，`src/engine/clockInterpolation.ts`，`InterpolatingFramedClock.cs:22`）。伸缩音轨若与判定时钟
+  // 对不齐（起播偏移或速率没按 tempo 换算），这个差是几百毫秒到几秒，且逐物件变大。两局各自都要满足，不拿两局的偏移互相比：
+  // 插值残差每局不同（本机实测 ±13 ms 量级），与伸不伸缩无关。
+  for (const [label, r] of Object.entries(runs)) {
+    r.events.forEach((e, i) => {
+      const gap = e.timeOffsetMs - r.overshoots[i]!
+      expect(Math.abs(gap), `${label} 第 ${i} 个物件：判定时钟比可听位置 ${gap >= 0 ? '快' : '慢'} ${Math.abs(gap).toFixed(1)} ms`).toBeLessThanOrEqual(ALLOWABLE_ERROR_MS)
+    })
+  }
   expect(errors).toEqual([])
 })
 
