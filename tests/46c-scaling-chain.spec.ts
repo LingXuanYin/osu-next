@@ -73,6 +73,26 @@ async function setViewport(page: Page, vp: { width: number; height: number }): P
   return expected
 }
 
+/**
+ * 单位一变，带 CSS 过渡的长度会从旧值缓到新值（设置抽屉侧栏的 `transition: width` 是 32c 的收起动画，换视口时同样会走）。
+ * 量落定之后的版式：等 `root` 子树里正在跑的 CSS 过渡走完。只看给定的子树——游玩中的 HUD 每帧都可能重新触发过渡，全页等不完。
+ */
+async function waitTransitionsSettled(page: Page, root: string, at: string): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate((sel) => {
+          const host = document.querySelector(sel)
+          return document.getAnimations().filter((a) => {
+            const target = a instanceof CSSTransition ? (a.effect as KeyframeEffect | null)?.target : null
+            return a.playState === 'running' && target instanceof Element && host !== null && host.contains(target)
+          }).length
+        }, root),
+      { message: `${at}：${root} 里的 CSS 过渡走完` },
+    )
+    .toBe(0)
+}
+
 async function readRootUnits(page: Page): Promise<{ s1: number; u: number }> {
   return page.evaluate(() => {
     const cs = getComputedStyle(document.documentElement)
@@ -215,6 +235,7 @@ test('写入方与外层：:root 的 --s1 / --u 随 resize 重算（选歌页 --
   for (const vp of VIEWPORTS_REFERENCE_FIRST) {
     const at = `设置抽屉 ${label(vp)}`
     const { s1 } = await setViewport(page, vp)
+    await waitTransitionsSettled(page, '.settings-overlay', at)
     const box = await rectOf(drawer)
     expectPx(box.width, 570, s1, `${at}：抽屉宽`)
     expectPx(box.y, 40, s1, `${at}：抽屉顶（让开 40·s1 的工具栏）`)
