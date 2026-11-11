@@ -198,10 +198,14 @@ export interface ReplayLowpassParam extends FailAudioParam {
 /** 回放用的 `AudioClock` 最小子集（`AudioClock` 本身满足）。 */
 export interface ReplayAudioClock extends FailAudioClock {
   rampFrequencyByGameTime(spanMs: number, fromRate?: number): void
-  contextTimeAtTrackTime(trackTimeMs: number): number | null
+  /**
+   * 读数（`getCurrentTimeMs()` 的源时钟值，游戏时间的语言）→ `AudioContext` 时刻：`AudioClock.contextTimeAtReading()`，
+   * 读数 R(t) = track(t) − (L + U)·r(t) 的精确逆（D352）。扫频期间有效速率 r(t) 随斜坡乘数变，所以这里不能用
+   * 「`contextTimeAtTrackTime(g + L × 基准速率)`」那种恒速近似。
+   */
+  contextTimeAtReading(readingMs: number): number | null
   readonly currentRate: number
   readonly isPlaying: boolean
-  readonly outputLatencyMs: number
 }
 
 /**
@@ -221,8 +225,9 @@ export interface ReplayLowpassPoint {
 
 /**
  * 回放低通的墙钟曲线（27 票面「27-2 开工前的裁定」第 1 条）：在游戏时间上取样，用调用方给的 `contextTimeOfGameMs`
- * 换成墙钟时刻。调用方必须传与扫频同一个游戏时间基的映射（Gameplay 里是 `contextTimeAtTrackTime(g + outputLatencyMs)`：
- * `AudioClock.contextTimeAtTrackTime` 只加用户偏移，扫频的游戏时间则减去了 totalOffset，见 Gameplay 的 `lowpassFollow`）。
+ * 换成墙钟时刻。调用方必须传与扫频同一个游戏时间基的映射（Gameplay 里是 `AudioClock.contextTimeAtReading(g)`：
+ * 扫频的游戏时间是 `getCurrentTimeMs()` 的读数，即音轨位置减去 totalOffset × 有效速率，`contextTimeAtReading` 是这个读数的精确逆，
+ * 扫频中 r(t) 随时间变也成立，见 Gameplay 的 `lowpassFollow`）。
  *
  * 截止频率与游戏时间的关系与 `failIndicatorStateAt().lowpassHz` 逐点相同：q = (g − T_fail)/D，
  * hz = S + (300 − S)·OutCubic(q)；所以墙钟上 hz(t) = OutCubic(p(t)) 中的 p(t) = q(g(t))，p 就是
@@ -288,8 +293,8 @@ export function engageReplayFailAudio(
 }
 
 /**
- * 音频时刻 → 游戏时间的逆映射（二分）：求 g 使 `ctxOfGameMs(g)` 等于 `ctxSec`。`ctxOfGameMs` 单调递增（`AudioClock.contextTimeAtTrackTime`
- * 在播放中如此），区间两端没有夹住 `ctxSec` 时返回 `null`。用来把「此刻的音频时刻」换回与扫频同一个音频时钟映射下的游戏时间，
+ * 音频时刻 → 游戏时间的逆映射（二分）：求 g 使 `ctxOfGameMs(g)` 等于 `ctxSec`。`ctxOfGameMs` 单调递增（`AudioClock.contextTimeAtReading`
+ * 在读数单调时如此），区间两端没有夹住 `ctxSec` 时返回 `null`。用来把「此刻的音频时刻」换回与扫频同一个音频时钟映射下的游戏时间，
  * 不取视图的插值读数（那个读数与音频映射之间有偏差，见 Gameplay 的 `lowpassFollow`）。
  */
 export function gameMsAtContextTime(

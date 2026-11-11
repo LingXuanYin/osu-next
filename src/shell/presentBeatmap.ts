@@ -1,0 +1,46 @@
+// 38h（D392）：完成通知点开后「跳到导入的第一张谱面集」的信箱。
+//
+// 官方：导入完成通知可点（`RealmArchiveModelImporter.cs:181-189`），点了走 `OsuGame.PresentBeatmap`（`OsuGame.cs:704-772`）：
+// 用 `PerformFromScreen` 等到当前屏幕是选歌页或主菜单再执行（`PerformFromMenuRunner.cs:70-129`，离开游玩、结算要先退出来；
+// 主菜单在合法目标里）。到了选歌页就把全局选中换成它，到了主菜单先设选中再 `loadSongSelect`（`MainMenu.cs:455-463`）。
+//
+// 本仓的屏幕由 `App.svelte` 持有，点击发生时选歌页不一定挂着（完成通知可以在主菜单、结算页、游玩暂停时被点到）。信箱的分工：
+//   · 通知的点击只写一条请求（`requestPresentBeatmapSet`），不关心当前在哪个屏幕；
+//   · `App.svelte` 订阅它，屏幕不是选歌页就先切到选歌页（官方 `PerformFromScreen` 的退屏那一半）；
+//   · `SongSelect.svelte` 订阅它，库与选中项就绪后取走请求、选中那一集（官方 `PresentBeatmap` 的选中那一半）。
+// 请求留存到被取走：选歌页还没挂上、库还没读完时，请求不丢。后一个请求顶掉前一个（官方 `PerformFromScreen` 先 `Cancel` 上一个 runner，`OsuGame.cs:1000`）。
+// 请求里的谱面集 id 是随机生成的、删除后不会再出现，所以对一个已不存在的集合，留存的请求永远不会误选别的东西。
+
+let pendingSetId: string | null = null
+const listeners = new Set<() => void>()
+
+/** 请求跳到某个谱面集（谱面库里的集合 id）。订阅者同步收到通知。 */
+export function requestPresentBeatmapSet(setId: string): void {
+  pendingSetId = setId
+  for (const listener of [...listeners]) listener()
+}
+
+/** 看一眼当前留存的请求，不清。 */
+export function peekPresentRequest(): string | null {
+  return pendingSetId
+}
+
+/** 取走当前留存的请求（取走即清空）。没有则 `null`。 */
+export function consumePresentRequest(): string | null {
+  const setId = pendingSetId
+  pendingSetId = null
+  return setId
+}
+
+export function subscribePresentRequests(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/** 仅供测试：清掉留存的请求与全部订阅者。 */
+export function resetPresentRequestsForTest(): void {
+  pendingSetId = null
+  listeners.clear()
+}
