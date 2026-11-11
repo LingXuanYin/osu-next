@@ -86,6 +86,7 @@ import { lookaheadFloorMs } from '../src/mods/metronome.ts'
 import type { BrowserContext, Page } from '@playwright/test'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { rawTrackTimeMsFromAnchors } from './helpers/trackTime.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 test.setTimeout(60000)
 
@@ -318,6 +319,7 @@ async function startMuGameplay(
   // 变慢 / 失败只在点「开始」之前才打开，不影响选歌页自己的音效解码。
   if (slowDecode) await setSlowMetronomeDecode(page, slowDecode)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -649,6 +651,7 @@ async function measureRateModBeatError(page: Page, modChip: string, label: strin
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

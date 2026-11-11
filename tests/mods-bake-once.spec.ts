@@ -21,6 +21,7 @@ import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { parseBeatmap } from '../src/beatmap/parser.ts'
 import { applyModsToBeatmap } from '../src/mods/applyModsToBeatmap.ts'
 import { OsuRuleset } from '../src/modes/osu/OsuRuleset.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 /** 单个圆圈，远离竖直中线（y=100 → HR 后 y=284），反射一次与两次差 184px，不可能混淆。
  *  圆圈放在 2000ms：读数发生在开局瞬间，此时它还没被判定，也不会被自动 miss 掉。 */
@@ -91,6 +92,7 @@ test('HR 只烤一次：选歌页选 HR 开局，游玩屏里圆圈的位置与�
 
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
 

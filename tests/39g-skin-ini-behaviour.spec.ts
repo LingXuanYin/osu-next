@@ -35,6 +35,7 @@ import { decodePng } from './helpers/skin39d'
 import { closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { BALL_GREYS, CURSOR_COLOUR, CURSOR_DISC_PX, LAYERED_MAP, OBJECTS_MAP, OVERLAY_RGB, buildSkinOsk39f, cursorOsz, cursorSkinFiles, layeredOsz, objectsOsz, objectsSkinFiles } from './helpers/skin39g'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 test.setTimeout(120_000)
 
@@ -65,6 +66,7 @@ async function startPlay(page: Page, osk: Buffer, osz: Buffer, name: string): Pr
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

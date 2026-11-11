@@ -32,6 +32,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame, waitUntilTrackTime as waitUntilTrackTimeReal } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 function buildOsz(osuText: string, fileName: string, durationMs = 8000): Buffer {
   const wavDataUri = synthSoundDataUri({ durationMs, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
@@ -215,6 +216,7 @@ test('osu MU: 打击音总线增益随连击变化（真实点击），节拍器
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。必须在任何读
@@ -348,6 +350,7 @@ test('osu MU: 连击上升后打击音总线增益读数等于官方公式绝对
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。必须在任何读
@@ -433,6 +436,7 @@ test('osu SG: 重叠按键——被门拦下的按下不需要，随后合并发
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。必须在任何读

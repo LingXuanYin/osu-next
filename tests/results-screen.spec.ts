@@ -15,6 +15,7 @@ import { playCirclesPreciselyUntilTimedIn } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 interface CircleFixture {
   x: number
@@ -210,6 +211,7 @@ test('结算页文本从第一帧起即终值：连续两局，两次结算页�
   // 表现为"第二局一下都没打中"→ 4 个 miss 而不是预期的 2 great + 2 miss。
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await page.getByTestId('start-difficulty').click()
+  await parkPointerOffLoaderColumn(page)
   const stage = page.getByTestId('playfield-stage')
   await expect(stage).toBeVisible()
 

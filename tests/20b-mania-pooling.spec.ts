@@ -11,6 +11,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { readScroll } from './helpers/maniaScroll20b'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 test.setTimeout(120_000)
 
@@ -84,6 +85,7 @@ test('mania 多轮游玩不泄漏：canvas 数量恒有界、同屏小节线数�
 
   for (let round = 0; round < ROUNDS; round++) {
     await page.getByTestId('start-difficulty').click()
+    await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible()
     await expect(page.getByTestId('hud-health')).toBeVisible()
     await expect(page.locator('canvas')).toHaveCount(1)

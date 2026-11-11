@@ -15,6 +15,7 @@ import { expect, type Page } from '@playwright/test'
 import { synthSoundDataUri } from '../../src/skin/audio/wavSynth.ts'
 import { gotoSongSelect } from './navigation'
 import { waitForGameplayPlaying } from './gameplayReady'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 /** 滑条行所在列与按键、起止（官方 `ConvertSlider.cs:41-46`，与 `columnObjects.test.mts` 同一组数）。 */
 export const SLIDER_COLUMN = 2
@@ -79,6 +80,7 @@ export async function startManiaSlidingFixture(page: Page): Promise<void> {
   const startButton = page.getByTestId('start-difficulty').first()
   await expect(startButton).toBeVisible({ timeout: 20000 })
   await startButton.click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   // `playfield-stage` 在装配完成之前就已可见（见 `20f-mania-note-lock.spec.ts`）；不等 playing，读到的判定核心是空的。
   await waitForGameplayPlaying(page)
@@ -100,6 +102,7 @@ export async function startCs11WithKeyCounter(page: Page): Promise<void> {
   const startButton = page.getByTestId('start-difficulty').first()
   await expect(startButton).toBeVisible({ timeout: 20000 })
   await startButton.click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
 }

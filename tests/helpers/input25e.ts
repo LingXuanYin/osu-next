@@ -12,6 +12,7 @@ import { waitForGameplayPlaying } from './gameplayReady'
 import { reloadAndSelectFirst, startReplayFromRanking } from './loader16b'
 import { buildOsz } from './visibility22h'
 import { closeSongSelectMods, openSongSelectMods } from './songSelect43d'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 谱面
@@ -150,6 +151,7 @@ export async function startLive25e(page: Page, spec: { osz: Buffer; mods?: reado
   }
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
   await page.waitForTimeout(300)

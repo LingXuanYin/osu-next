@@ -30,6 +30,7 @@ import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts
 import { HitResult } from '../src/scoring/hitResult.ts'
 import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
 import { odToTaikoHitWindows } from '../src/modes/taiko/hitWindows.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 function buildOsz(osuText: string, fileName: string, durationMs = 8000): Buffer {
   const wavDataUri = synthSoundDataUri({ durationMs, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
@@ -167,6 +168,7 @@ test('osu AL: 同键连按第二下被拦（判 Miss），换键那一对放行�
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
@@ -230,6 +232,7 @@ test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
@@ -341,6 +344,7 @@ test('osu MU: 连击上升后音乐增益读数等于官方公式绝对值 1 - c
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
@@ -459,6 +463,7 @@ ${objects}
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
@@ -548,6 +553,7 @@ test('osu SG: 同键连按放行（非 Miss），换键那一下被拦（判 Mis
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。

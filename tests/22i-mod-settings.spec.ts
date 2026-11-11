@@ -41,6 +41,7 @@ import {
   stepThrough,
   type Step,
 } from './helpers/visibility22h4'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // 页面操作
@@ -101,6 +102,7 @@ async function startWithSettings(page: Page, osz: Buffer, name: string, chips: r
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

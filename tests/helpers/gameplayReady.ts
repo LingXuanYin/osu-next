@@ -1,4 +1,5 @@
 import { expect, type Page, type TestInfo } from '@playwright/test'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 // 02b 号票：门禁偶发红的地基级修法——见 `.scratch/rebuild/issues/02b-flaky-clock-gate.md` 与
 // `.scratch/DEBTS.md` D11。
@@ -233,8 +234,8 @@ export interface PreciseClickRecord {
  * 第一次 start()"的问题；那个问题已经在 `trackTime.ts` 里收口重做（`__owRequestSeek()` 触发的
  * 每一次同一条主音轨的 `start()` 现在都会正确重新起锚），继续在游玩中途调用
  * `__owResetTrackTimeCapture()` 反而不安全——它会把闩锁解除，下一次任意 buffer 的 `start()`
- * （可能是打击音/节拍器）都可能被误当成"新主音轨"（`trackTime.ts` 现在会在这种情形下抛错，
- * 见该文件头注释「新增一道防线」段，而不是本函数需要绕开的东西）。本函数只在整局重开之后调用
+ * （可能是打击音/节拍器）都可能被误当成"新主音轨"（`trackTime.ts` 现在会忽略时长不够的一次性采样、闩锁保持未认定，
+ * 见该文件头注释第 1 条，而不是本函数需要绕开的东西）。本函数只在整局重开之后调用
  * 一次 `__owResetTrackTimeCapture()`（见下方重开逻辑），循环体内部不再调用。
  *
  * ── 第 2 次终态核实（opus，2026-09-23）确认：无效时必须整局重开，不能原地回退 seek 重试 ──
@@ -355,6 +356,7 @@ export async function playCirclesPreciselyUntilTimedIn(
     // 自然起播还是紧接着的 seek）直接被正确认定为新主音轨。
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
     await page.getByTestId('start-difficulty').click()
+    await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible()
     await expect(page.getByTestId('hud-health')).toBeVisible()
     await waitForGameplayPlaying(page)

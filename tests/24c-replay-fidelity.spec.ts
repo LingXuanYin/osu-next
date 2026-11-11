@@ -34,6 +34,7 @@ import { waitForGameplayPlaying, waitUntilTrackTime } from './helpers/gameplayRe
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 function buildOsz(osuText: string, fileName: string, durationMs: number): Buffer {
   const wavDataUri = synthSoundDataUri({ durationMs, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
@@ -175,6 +176,7 @@ for (const sc of SCENARIOS) {
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
     await closeSongSelectMods(page)
     await page.getByTestId('start-difficulty').first().click()
+    await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
     await waitForGameplayPlaying(page)
 

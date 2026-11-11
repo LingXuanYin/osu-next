@@ -27,6 +27,7 @@ import { hideHudForPixels } from './helpers/pauseMenu'
 import { decodePng } from './helpers/skin39d'
 import { driveSpinner, readFeedback, startSampler, stopSampler, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
 import { COLOUR, COMMON_PARTS, NEW_STYLE, OLD_STYLE, SPIN_39F, buildSkinOsk39f, discPng, newStyleFiles, oldStyleFiles, ringPng, solidPng, spinnerOsz39f } from './helpers/skin39f'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // ---------------------------------------------------------------------------------------------
 // 官方公式（本文件自己写；出处见文件头）
@@ -90,6 +91,7 @@ async function startPlay(page: Page, osk: Buffer | null): Promise<Play> {
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 量的是转盘各层的像素：左右两侧中部的判定误差条、左上楔形都在转盘的扫描行上（glow 直径量到 1250 对 468.75；旧式 metre 贴窗口左缘）。

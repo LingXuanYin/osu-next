@@ -9,6 +9,7 @@ import { disableBreakLighten } from './catch19f-page'
 import { waitForGameplayPlaying } from './gameplayReady'
 import { waitForSkipOverlayClear } from './skipIntroFixtures'
 import { waitForStartClickable } from './skin39c-catch'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 export * from './maniaScroll20b-fixtures'
 
 export type { ManiaScrollReading }
@@ -21,6 +22,7 @@ export async function importOszAndStart(page: Page, osz: Buffer): Promise<void> 
   const startButton = page.getByTestId('start-difficulty').first()
   await waitForStartClickable(page, startButton)
   await startButton.click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
   await waitForSkipOverlayClear(page)

@@ -20,6 +20,7 @@ import { playGeometry, readCursor, type Play17c } from './helpers/osu17c-fixture
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { evenTimes, expandWatchPanel, importWatchFixture, openWatch, playState, requestSeekHook, waitCaughtUp, type FrameAction, type WatchFixture } from './helpers/watch27'
 import type { OsuReplayAnalysisReading } from '../src/modes/osu/replayAnalysisLayer.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // 官方颜色（`OsuColour.cs:331`、`:387`、`:411`）。
 const YELLOW = [0xff, 0xcc, 0x22] as const
@@ -341,6 +342,7 @@ test('4 隐藏游玩光标：光标本体消失、轨迹还在；这个开关只
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10_000 })
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
   await expect(page.getByTestId('watch-overlay')).toHaveCount(0)
@@ -356,6 +358,7 @@ test('5 实况：没有回放面板、没有分析设置，叠层钩子也不存
   await gotoSongSelect(page)
   await importWatchFixture(page, fixture(625005, '25d live'))
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
   await expect(page.getByTestId('watch-controls')).toHaveCount(0)

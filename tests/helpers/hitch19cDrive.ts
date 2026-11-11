@@ -4,6 +4,7 @@ import { installTrackTimeCapture } from './trackTime'
 import { installHitchProbe, type HitchProbeOptions } from './hitch19cProbe'
 import { createOsuPlayfieldTransform } from '../../src/engine/PlayfieldTransform.ts'
 import { HITCH_FIRST_OBJECT_MS, type HitchMode } from './hitch19cFixtures'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 // 19c 号票：进入游玩 + 用真实输入驱动到「本局第一次判定发声」为止的共用驱动。
 //
@@ -38,6 +39,7 @@ export async function gotoGameplayWithHitchFixture(
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   const tClickPageMs = await page.evaluate(() => performance.now())
   await startButton.click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   return { errors, tClickPageMs }

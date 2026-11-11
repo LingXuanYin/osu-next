@@ -253,7 +253,11 @@ test('trackTime 捕获只认主音轨：别的 buffer 的 start() 不污染读�
 // 全绿，证明那条防线本身是零回归覆盖的。下面三条分别补上抛错分支、暂停冻结（头注释第 2 条）、
 // 延迟当场重读（头注释第 3 条）各自的数值断言，三条各自在服务器上做过拔线验证（把对应的产品
 // 代码改回旧行为，本条用例必须变红），证明见 `.tmp/02b-report.md` 本轮小节。
-test('trackTime 捕获：一次性采样（时长 <1s）在还没认定主音轨时抢先 start() 会显式抛错，不会被静默当成主音轨', async ({ page }) => {
+// 门禁修复（2026-11-11）：本条原来钉「还没认定主音轨时，一次性采样抢先 start() 会显式抛错」。点开始之前页面里本来就可能响一声别的采样
+// （主菜单喷泉发射音，0.7 s，首次使用异步解码、离开主菜单之后才 start()），抛错把它变成与用例无关的 pageerror（39j :214）。
+// 新契约：时长不够的一次性采样在未认定时被忽略——不抛错、不认定、不起锚，闩锁保持未认定（读数 NaN、stale 为真），之后真正的主音轨正常认定。
+// 误调 reset 的老场景（diag-s2）仍不会读到错数：短采样从不被认定。
+test('trackTime 捕获：一次性采样（时长 <1s）在还没认定主音轨时抢先 start() 被忽略（不抛错、不认定），随后真正的主音轨正常认定', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await page.goto('about:blank')
@@ -261,42 +265,46 @@ test('trackTime 捕获：一次性采样（时长 <1s）在还没认定主音轨
   const result = await page.evaluate(async () => {
     const ctx = new AudioContext()
     await ctx.resume()
-
-    // 0.26 秒——与 SamplePlayer.ts 里最长的一次性采样（断连音 260ms）同一量级，明显短于
-    // MIN_MAIN_TRACK_DURATION_SEC=1s 的判据，也明显短于任何测试夹具的主音轨（恒 ≥4s）。这正是
-    // diag-s2 原始假阴性场景的形状：游玩中误调 __owResetTrackTimeCapture() 之后，本页第一次响的
-    // 断连音抢先触发了"还没认定主音轨"这个分支。
-    const shortBuffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.26), ctx.sampleRate)
-    const shortSource = ctx.createBufferSource()
-    shortSource.buffer = shortBuffer
-
-    let threw = false
-    let message = ''
-    try {
-      shortSource.start(ctx.currentTime, 0)
-    } catch (e) {
-      threw = true
-      message = e instanceof Error ? e.message : String(e)
+    const w = window as unknown as {
+      __owTrackTimeCaptureIsStale: () => boolean
+      __owCurrentTrackTimeMs: () => number
+      __owTrackTimeCaptureLastError?: string
     }
 
-    const w = window as unknown as { __owTrackTimeCaptureIsStale: () => boolean }
-    const staleAfterThrow = w.__owTrackTimeCaptureIsStale()
+    // 0.26 秒（SamplePlayer.ts 里最长的一次性采样，断连音）与 0.7 秒（主菜单喷泉发射音，门禁上真实撞到的那一个）：都明显短于
+    // MIN_MAIN_TRACK_DURATION_SEC=1s 的判据，也明显短于任何测试夹具的主音轨（恒 ≥4s）。
+    const threw: boolean[] = []
+    const staleAfter: boolean[] = []
+    const readingAfter: number[] = []
+    for (const seconds of [0.26, 0.7]) {
+      const shortSource = ctx.createBufferSource()
+      shortSource.buffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * seconds), ctx.sampleRate)
+      try {
+        shortSource.start(ctx.currentTime, 0)
+        threw.push(false)
+      } catch {
+        threw.push(true)
+      }
+      staleAfter.push(w.__owTrackTimeCaptureIsStale())
+      readingAfter.push(w.__owCurrentTrackTimeMs())
+    }
 
-    // 抛错之后闩锁不应该卡死在坏状态——紧接着一条真正的主音轨（≥4s，与测试夹具同量级）必须能
-    // 正常认定捕获。
-    const mainBuffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
+    // 忽略之后闩锁仍是未认定，紧接着一条真正的主音轨（≥4s，与测试夹具同量级）必须能正常认定捕获。
     const mainSource = ctx.createBufferSource()
-    mainSource.buffer = mainBuffer
+    mainSource.buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
     mainSource.start(ctx.currentTime, 0)
     const staleAfterMain = w.__owTrackTimeCaptureIsStale()
+    const readingAfterMain = w.__owCurrentTrackTimeMs()
 
-    return { threw, message, staleAfterThrow, staleAfterMain }
+    return { threw, staleAfter, readingAfter, staleAfterMain, readingAfterMain, lastError: w.__owTrackTimeCaptureLastError ?? null }
   })
 
-  expect(result.threw, 'buffer 时长 0.26s（明显是一次性采样）在还没认定主音轨时 start()，必须显式抛错，不能被静默当成主音轨捕获').toBe(true)
-  expect(result.message).toContain('时长只有')
-  expect(result.staleAfterThrow, '抛错之后不应该有任何捕获被认定——mainTrackBuffer 仍应是 null').toBe(true)
-  expect(result.staleAfterMain, '抛错之后紧接着一次真正的主音轨 start() 必须能正常认定捕获，不能被卡死在坏状态').toBe(false)
+  expect(result.threw, '一次性采样抢先 start() 不应抛错').toEqual([false, false])
+  expect(result.staleAfter, '忽略之后不应有任何捕获被认定——mainTrackBuffer 仍应是 null').toEqual([true, true])
+  expect(result.readingAfter.every((v) => Number.isNaN(v)), `未认定时读数应是 NaN，实际 ${JSON.stringify(result.readingAfter)}`).toBe(true)
+  expect(result.lastError, '忽略不是错误，不写诊断字段').toBeNull()
+  expect(result.staleAfterMain, '忽略之后紧接着一次真正的主音轨 start() 必须能正常认定捕获').toBe(false)
+  expect(Number.isFinite(result.readingAfterMain), `主音轨认定后读数应是有限数，实际 ${result.readingAfterMain}`).toBe(true)
 
   expect(errors, 'nothing may be silently ignored').toEqual([])
 })

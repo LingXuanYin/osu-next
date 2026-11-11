@@ -13,6 +13,7 @@ import { installTrackTimeCapture } from './trackTime'
 import { collectPageErrors } from './pageErrors'
 import { waitForGameplayPlaying, waitForNextRenderFrame, seekToTrackTime } from './gameplayReady'
 import { hidePauseMenuForPixels } from './pauseMenu'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 import { buildPng, buildSolidColorPng, decodePng } from './pngTools'
 
 export { buildPng, buildSolidColorPng, decodePng }
@@ -213,6 +214,7 @@ export async function startGame(page: Page, osz: Buffer): Promise<void> {
   await expect(start).toBeVisible({ timeout: 20000 })
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await start.click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
   // `ResizeObserver` 追加纠正画布尺寸是异步的（同 39d 的 `importOszAndStart`）。

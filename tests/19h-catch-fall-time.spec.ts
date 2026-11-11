@@ -29,6 +29,7 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { CATCH19H, buildFixtureCatch19hFallOsz } from './helpers/catch19h-fixtures'
 import { disableBreakLighten, getStageBox, importOszAndStart, pauseOnce, readObjects, saveJson, seekPaused, type CatchObjectsSnapshot, type StageBox } from './helpers/catch19f-page'
 import { bananaFlareWindow, fallParamsOfAr, fallY, lifetimeStart, outerModel, type FallParams } from './helpers/catch19f-argon'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 type Falling = CatchObjectsSnapshot['falling'][number]
 
@@ -61,6 +62,7 @@ async function importOszWithModsAndStart(page: Page, osz: Buffer, fixtureName: s
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

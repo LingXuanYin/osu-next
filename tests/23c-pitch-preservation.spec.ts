@@ -22,6 +22,7 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { buildRateFixtureOsu, type CircleFixture } from './helpers/failFixtures'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { ALLOWABLE_ERROR_MS } from '../src/engine/clockInterpolation.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // 夹具
@@ -120,6 +121,7 @@ async function startRun(page: Page, oszBuffer: Buffer, name: string, setup: RunS
   }
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
   await waitForGameplayPlaying(page, 30_000)
 }

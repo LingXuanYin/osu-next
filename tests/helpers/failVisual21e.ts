@@ -29,6 +29,7 @@ export async function startFromSongSelect(page: Page, osz: { name: string; mimeT
   await page.getByTestId('osz-file-input').setInputFiles(osz)
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20_000 })
 }
@@ -378,6 +379,7 @@ export function describeReading(e: number, r: FailStageReading): string {
 
 export type { FailDropSnapshot } from '../../src/modes/shared/failDropHook.ts'
 import type { FailDropSnapshot } from '../../src/modes/shared/failDropHook.ts'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 /** 物件掉落的时长（`:221-229` 的 2500 ms）。 */
 export const DROP_DURATION_MS = 2500

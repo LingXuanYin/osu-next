@@ -31,6 +31,7 @@ import {
   pageNow,
   releaseLibraryMeta,
 } from './helpers/toast38b'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const progressCards = (page: Page): Locator => page.locator('[data-testid="notification-item"][data-kind="progress"]')
 const errorCards = (page: Page): Locator => page.locator('[data-testid="notification-item"][data-kind="error"]')
@@ -376,6 +377,7 @@ test.describe('38h D251：进判定时收走正在显示的通知', () => {
       await page.getByText('38h gate set').first().click()
       await closeSongSelectMods(page)
       await page.getByTestId('start-difficulty').click()
+      await parkPointerOffLoaderColumn(page)
       await expect(page.getByTestId('playfield-stage')).toBeVisible()
       await waitForGameplayPlaying(page)
 

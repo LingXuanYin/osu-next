@@ -33,6 +33,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { clickEmptySpotOnce, saveFailureWatchAndGoToResults, waitForRankLetterRevealed } from './helpers/saveFailed21b'
 import { TITLE, VERSION, buildFailOsz, buildOsz, playSliderRound } from './helpers/results46'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const VIEWPORTS: ReadonlyArray<{ width: number; height: number }> = [
   { width: 1280, height: 720 },
@@ -142,6 +143,7 @@ for (const viewport of VIEWPORTS) {
       await importAndPickEz(page)
       await resetTrackTimeCapture(page)
       await page.getByTestId('start-difficulty').first().click()
+      await parkPointerOffLoaderColumn(page)
       await playSliderRound(page, 'hold')
 
       // 票面验收第 1 条：成绩卡的谱面信息与 mods。
@@ -211,6 +213,7 @@ test('底栏「重试」开同一张谱面、同一组 mods，并更新最近游
   await importAndPickEz(page)
   await resetTrackTimeCapture(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await playSliderRound(page, 'hold')
   await expect(page.getByTestId('results-mods')).toHaveText('EZ')
 
@@ -313,6 +316,7 @@ test('视觉取证 F：失败的一局，结算页评级字母为 F（1280×720 
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   await resetTrackTimeCapture(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await waitForGameplayPlaying(page)
   await clickEmptySpotOnce(page)
   await expect(page.getByTestId('fail-menu')).toBeVisible({ timeout: 90_000 })
@@ -361,6 +365,7 @@ test('视觉取证：1280×720 与 1920×1080 的结算页截图（全中 SS、�
   await importAndPickEz(page)
   await resetTrackTimeCapture(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await playSliderRound(page, 'hold')
   await shot('ss-1280-top')
   await scrollTo('bottom')
@@ -382,6 +387,7 @@ test('视觉取证：1280×720 与 1920×1080 的结算页截图（全中 SS、�
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   await resetTrackTimeCapture(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await playSliderRound(page, 'hold')
   await shot('ss-1920-top')
   await scrollTo('bottom')
@@ -395,6 +401,7 @@ test('tick miss 的通过局：tick 行与尾行都以「0/1」出现', async ({
   await importAndPickEz(page)
   await resetTrackTimeCapture(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await playSliderRound(page, 'tickMiss')
 
   // 头 Great，tick 与尾都没中：这一局仍然通过。
@@ -412,6 +419,7 @@ test('重看后的结算页：回放钮可用，再点一次是同一份回放�
   await importAndPickEz(page)
   await resetTrackTimeCapture(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await playSliderRound(page, 'hold')
   const liveScore = await page.getByTestId('results-score').textContent()
   expect(liveScore, '本局分数应当读得到').not.toBeNull()

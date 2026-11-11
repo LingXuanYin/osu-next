@@ -33,6 +33,7 @@ import {
 } from './helpers/framebuffer36c'
 import { installLoaderClock, installFocusStub, advanceToAssembled, advanceToRelease, loaderRoot, setLoaderElapsed, startFromSelect, openLibraryWith } from './helpers/loader16b'
 import { buildPng, buildSolidColorPng } from './helpers/pngTools'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 test.setTimeout(180_000)
 
@@ -156,6 +157,7 @@ async function begin(page: Page, file: { name: string; mimeType: string; buffer:
     await closeSongSelectMods(page)
   }
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
 }
@@ -791,6 +793,7 @@ test('失败红闪：默认开，失败演出里出现', async ({ page }) => {
   await gotoSongSelect(page)
   await importOsz(page, failerOsz())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('fail-red-flash')).toBeVisible({ timeout: 30_000 })
   expect(errors).toEqual([])
 })
@@ -803,6 +806,7 @@ test('失败红闪：「血量低时淡出 playfield」关掉后失败演出里�
   await applySettings(page, { fadeRed: false })
   await importOsz(page, failerOsz())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', /failing|failed/, { timeout: 30_000 })
   await page.waitForTimeout(900)
   await expect(page.getByTestId('fail-red-flash')).toHaveCount(0)
@@ -855,6 +859,7 @@ test('撤销顺序：负载下快速切换两份带视频的谱面 ×10，0 次 
     await other.click()
     await expect(page.locator(`[data-testid="beatmap-set"][data-set-id="${setId}"]`)).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
     await page.getByTestId('start-difficulty').first().click()
+    await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('gameplay')).toBeVisible({ timeout: 60_000 })
     // 不用 `waitForGameplayPlaying`：它的起播捕获只认页面里第一次起播的主音轨，同一页面第二局起会抛错。
     await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 60_000 })

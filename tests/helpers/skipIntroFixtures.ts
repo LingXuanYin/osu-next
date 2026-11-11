@@ -14,6 +14,7 @@ import { buildSolidColorPng } from './pngTools'
 import { gotoSongSelect } from './navigation'
 import { installTrackTimeCapture, rawTrackTimeMsFromAnchors, type TrackTimeCapture } from './trackTime'
 import { waitForGameplayPlaying, waitForNextRenderFrame } from './gameplayReady'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 export const SKIP_TRACK_SAMPLE_RATE_HZ = 8000
 /** 第二个物件比第一个晚多久：读数窗口内这一局不会结算（结算会卸载游玩屏、清掉钩子）。 */
@@ -207,6 +208,7 @@ export async function startImportedSkipFixture(page: Page): Promise<void> {
   // 跨局边界：必须在点「开始」之前重置起播捕获（选歌页的试听音也是长 buffer，见 `trackTime.ts` 的 `__owResetTrackTimeCapture`）。
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
