@@ -10,6 +10,41 @@ export interface DragEventLike {
   readonly hasFiles: boolean
 }
 
+/** 段 B 接线补的：这次拖动带不带文件（`dataTransfer.types` 含 `Files`）。`dragenter` / `dragover` 期间浏览器读不到文件内容，只能看 types。 */
+export function dragCarriesFiles(types: ArrayLike<string> | undefined | null): boolean {
+  return types != null && Array.from(types).includes('Files')
+}
+
+/** `DataTransfer` 里这里用到的那一小块（单测用假的）。 */
+export interface DropTransferLike {
+  readonly items?: ArrayLike<{
+    readonly kind: string
+    getAsFile(): File | null
+    webkitGetAsEntry?(): { readonly isDirectory: boolean } | null
+  }>
+  readonly files?: ArrayLike<File>
+}
+
+/**
+ * 段 B 接线补的：从 drop 的 `dataTransfer` 取文件，目录条目一律不要（票面裁定 7：拖入文件夹照官方忽略，整目录导入只走目录选择；
+ * 否则一个叫 `x.osz` 的文件夹会被当成归档去读、读失败后记成坏文件）。必须在 drop 事件的同步回调里调用，事件结束后 `dataTransfer` 会被清空。
+ * 没有 `items`（旧环境）时退回 `files`。
+ */
+export function filesFromDrop(dataTransfer: DropTransferLike | null | undefined): File[] {
+  if (!dataTransfer) return []
+  if (dataTransfer.items) {
+    const out: File[] = []
+    for (const item of Array.from(dataTransfer.items)) {
+      if (item.kind !== 'file') continue
+      if (item.webkitGetAsEntry?.()?.isDirectory) continue
+      const file = item.getAsFile()
+      if (file) out.push(file)
+    }
+    return out
+  }
+  return Array.from(dataTransfer.files ?? [])
+}
+
 export function nextDragDepth(depth: number, ev: DragEventLike): number {
   const d = Math.max(0, depth)
   if (ev.type === 'drop' || ev.type === 'dragend') return 0

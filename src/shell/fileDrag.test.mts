@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { nextDragDepth, type DragEventLike } from './fileDrag.ts'
+import { dragCarriesFiles, filesFromDrop, nextDragDepth, type DragEventLike } from './fileDrag.ts'
 
 function run(events: readonly DragEventLike[]): number[] {
   const depths: number[] = []
@@ -58,4 +58,38 @@ test('非文件拖动（hasFiles 为假）的 enter/leave 不改计数', () => {
 
 test('文件与文字拖动穿插：计数只跟文件的 enter/leave 走', () => {
   assert.deepEqual(run([enter, textEnter, textLeave, leave]), [1, 1, 1, 0])
+})
+
+// ---- 段 B 接线补的两个函数：dragCarriesFiles、filesFromDrop ----
+
+test('dragCarriesFiles：dataTransfer.types 含 Files 才算文件拖动；文字、链接不算；types 缺失不算', () => {
+  assert.equal(dragCarriesFiles(['Files']), true)
+  assert.equal(dragCarriesFiles(['text/plain', 'Files']), true)
+  assert.equal(dragCarriesFiles(['text/plain', 'text/uri-list']), false)
+  assert.equal(dragCarriesFiles([]), false)
+  assert.equal(dragCarriesFiles(undefined), false)
+})
+
+function fakeFile(name: string): File {
+  return { name } as unknown as File
+}
+function fileItem(file: File, isDirectory: boolean | null) {
+  return { kind: 'file', getAsFile: () => file, webkitGetAsEntry: () => (isDirectory === null ? null : { isDirectory }) }
+}
+
+test('filesFromDrop：取 items 里的文件；目录条目照官方忽略（裁定 7），文字条目不是文件', () => {
+  const a = fakeFile('a.osz')
+  const dir = fakeFile('Songs.osz') // 一个名字以 .osz 结尾的文件夹也是目录，不能当归档
+  const b = fakeFile('b.olz')
+  const got = filesFromDrop({
+    items: [fileItem(a, false), fileItem(dir, true), { kind: 'string', getAsFile: () => null }, fileItem(b, null)],
+    files: [a, dir, b],
+  })
+  assert.deepEqual(got.map((f) => f.name), ['a.osz', 'b.olz'])
+})
+
+test('filesFromDrop：没有 items 时退回 files；没有 dataTransfer 得空', () => {
+  const a = fakeFile('a.osz')
+  assert.deepEqual(filesFromDrop({ files: [a] }), [a])
+  assert.deepEqual(filesFromDrop(null), [])
 })
