@@ -1644,3 +1644,80 @@ test('27：用户倍速与谱面斜坡相乘：扫频中 setUserRate 在当前�
   ctx.currentTime = 30
   assert.ok(Math.abs(clock.getCurrentTimeMs() - 1000) < 1e-3, '渐近线仍是起点之后 1000 ms（斜率按谱面时间定，与倍速无关）')
 })
+
+// ---------------------------------------------------------------------------------------------
+// 23c：变速不变调。时钟换上按 tempo 时间伸缩过的音轨（伸缩后位置 × tempo = 原始位置）之后，判定读的时间不变。
+// 不变量（票面验收 2，先写后实现）：同一串操作下，用伸缩音轨的时钟与用原音轨的时钟——
+//   1. `getCurrentTimeMs()`、`contextTimeAtTrackTime()` 逐次相等；
+//   2. 出声的那条 source 播的是伸缩音轨，起播偏移 × tempo、每一次速率调度的值 × tempo 都等于原音轨时钟的对应值，
+//      调度时刻与 `start(when)` 相等——即可听到的原始位置 = 伸缩后位置 × tempo，始终等于判定读的谱面时间 + 总偏移；
+//   3. `durationMs` 仍是原音轨时长。
+// ---------------------------------------------------------------------------------------------
+
+test('23c：时间伸缩音轨下判定时间不变，可听位置 × tempo 与原音轨时钟逐项相等', async () => {
+  const tempo = 1.5
+  const stretchedBuffer = { duration: 120 / tempo }
+  const plainCtx = new FakeAudioContext()
+  const stretchCtx = new FakeAudioContext()
+  plainCtx.outputLatency = stretchCtx.outputLatency = 0.04
+  const plain = makeClock(plainCtx, { userOffsetMs: 15 })
+  const stretched = makeClock(stretchCtx, { userOffsetMs: 15 })
+  await loaded(plain)
+  await loaded(stretched)
+  stretched.useTimeStretchedTrack(stretchedBuffer as unknown as AudioBuffer, tempo)
+  assert.equal(stretched.durationMs, plain.durationMs, 'durationMs 仍是原音轨时长')
+
+  const both = (f: (clock: AudioClock) => void): void => {
+    f(plain)
+    f(stretched)
+  }
+  const advance = (sec: number): void => {
+    plainCtx.currentTime += sec
+    stretchCtx.currentTime += sec
+  }
+  const check = (label: string): void => {
+    assert.equal(stretched.getCurrentTimeMs(), plain.getCurrentTimeMs(), `${label}：读数`)
+    assert.equal(stretched.contextTimeAtTrackTime(5000), plain.contextTimeAtTrackTime(5000), `${label}：谱面时刻 → AudioContext 时刻`)
+    const p = plainCtx.lastBufferSource!
+    const s = stretchCtx.lastBufferSource!
+    assert.equal(s.buffer, stretchedBuffer, `${label}：出声的是伸缩音轨`)
+    assert.equal(s.startedWhenSec, p.startedWhenSec, `${label}：start(when)`)
+    assert.ok(Math.abs(s.startedOffsetSec! * tempo - p.startedOffsetSec!) < 1e-9, `${label}：起播偏移 × tempo`)
+    assert.ok(Math.abs(s.playbackRate.value * tempo - p.playbackRate.value) < 1e-9, `${label}：速率 × tempo`)
+    assert.equal(s.playbackRate.calls.length, p.playbackRate.calls.length, `${label}：速率调度条数`)
+    s.playbackRate.calls.forEach((call, i) => {
+      const ref = p.playbackRate.calls[i]!
+      assert.equal(call.method, ref.method, `${label}：第 ${i} 条调度的方法`)
+      if (call.method === 'cancelScheduledValues') assert.deepEqual(call.args, ref.args)
+      else if (call.method === 'setTargetAtTime') assert.deepEqual(call.args, ref.args, `${label}：趋近 0 的调度（时间常数按墙钟，不缩放）`)
+      else {
+        assert.ok(Math.abs(call.args[0]! * tempo - ref.args[0]!) < 1e-9, `${label}：第 ${i} 条调度的值 × tempo`)
+        assert.equal(call.args[1], ref.args[1], `${label}：第 ${i} 条调度的时刻`)
+      }
+    })
+  }
+
+  both((c) => c.play(-800, tempo)) // 前奏：负数起播，延迟出声
+  check('负数起播')
+  advance(1.2)
+  check('前奏走完之后')
+  both((c) => c.setUserRate(0.75)) // 观看倍速（频率通道，叠在 tempo 之上）
+  advance(0.5)
+  check('观看倍速')
+  both((c) => c.pause())
+  advance(3)
+  both((c) => c.resume(tempo))
+  check('暂停 → 恢复')
+  both((c) => c.seek(42_000, tempo))
+  advance(0.25)
+  check('seek')
+  both((c) => c.rampFrequencyTo(0, 2500))
+  advance(0.7)
+  check('失败演出的频率斜坡')
+  both((c) => c.setUserRate(1))
+  check('斜坡中改观看倍速')
+  both((c) => c.seek(10_000, tempo))
+  both((c) => c.rampFrequencyByGameTime(1000))
+  advance(0.4)
+  check('回放失败指示器的谱面斜坡')
+})
