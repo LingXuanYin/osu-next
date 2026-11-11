@@ -98,6 +98,8 @@ import {
 } from './osuSliderParts.ts'
 import { ARGON_ARROW_SLOTS, ArgonBallView, ArrowSlot } from './osuSliderPartsView.ts'
 import { CURSOR_TEXTURE_NAMES, OsuCursorLayer, type OsuCursorLayerOptions, type OsuCursorSettings } from './osuCursorLayer.ts'
+import { OsuReplayAnalysisLayer, type OsuReplayAnalysisSettings } from './replayAnalysisLayer.ts'
+import type { AnalysisFrameSource } from './replayAnalysis.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { getSetting } from '../../settings/store.ts'
 import type { RulesetInputEvent } from '../types.ts'
@@ -366,6 +368,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly cursorLayer: OsuCursorLayer
   /** 17c：光标层每帧读的设置，复用同一个对象（`render()` 开头改写）。 */
   private readonly cursorSettings: OsuCursorSettings = { trail: true, ripple: false, borderStyle: 'none', cursorSize: 1, autoCursorSize: false }
+  /** 25d：回放分析叠层。只有观看（回放 / autoplay）时 `setReplayAnalysis()` 才建它；实况里恒为 null，叠层的节点与钩子都不存在。 */
+  private replayAnalysis: OsuReplayAnalysisLayer | null = null
+  /** 25d：叠层每帧读的设置，复用同一个对象（`render()` 里改写）。 */
+  private readonly replayAnalysisSettings: OsuReplayAnalysisSettings = { clickMarkers: false, frameMarkers: false, cursorPath: false, displayLengthMs: 800 }
   /** 17c D362：滑条 snaking 开关，`render()` 开头从设置读一次。 */
   private snakeIn = true
   private snakeOut = true
@@ -660,6 +666,24 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     cursorSettings.autoCursorSize = getSetting(SETTINGS_SCHEMA.autoCursorSize)
     this.cursorLayer.update(r, trackTimeMs, transform, cursorSettings)
     this.updateFlashlight(r, trackTimeMs)
+    // 25d：回放分析叠层画在最上面（官方代理深度负无穷，`DrawableOsuRuleset.cs:49`）；隐藏游玩光标只在挂着叠层（= 观看）时生效（`:45-56`）。
+    const analysis = this.replayAnalysis
+    if (analysis) {
+      const analysisSettings = this.replayAnalysisSettings
+      analysisSettings.clickMarkers = getSetting(SETTINGS_SCHEMA.replayClickMarkersEnabled)
+      analysisSettings.frameMarkers = getSetting(SETTINGS_SCHEMA.replayFrameMarkersEnabled)
+      analysisSettings.cursorPath = getSetting(SETTINGS_SCHEMA.replayCursorPathEnabled)
+      analysisSettings.displayLengthMs = getSetting(SETTINGS_SCHEMA.replayAnalysisDisplayLength)
+      analysis.update(trackTimeMs, transform, analysisSettings)
+      this.cursorLayer.setHidden(getSetting(SETTINGS_SCHEMA.replayCursorHideEnabled))
+    }
+  }
+
+  /** 25d：挂上回放分析叠层（`ModeRenderer.setReplayAnalysis`）。游玩屏只在观看时调，传整份回放帧；叠层是舞台最后一个子节点，在光标层与 FL 之上。 */
+  setReplayAnalysis(frames: readonly AnalysisFrameSource[]): void {
+    this.replayAnalysis?.dispose()
+    this.replayAnalysis = new OsuReplayAnalysisLayer(this.nodes, frames)
+    this.stage.addChild(this.replayAnalysis.root)
   }
 
   /** 17c：ruleset 的按下 / 松开通知（`ModeRenderer.onRulesetInput`，游玩屏转发；真实输入、回放与自动游玩同一个入口）。光标的按下放大与涟漪读它。 */
@@ -2201,6 +2225,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.removeFeedbackHook()
     this.removeLegacyGlyphHook()
     this.flField?.dispose()
+    this.replayAnalysis?.dispose()
+    this.replayAnalysis = null
     this.cursorLayer.dispose()
     this.followLayer.destroy({ children: false })
     this.judgementBelow.destroy({ children: false })
