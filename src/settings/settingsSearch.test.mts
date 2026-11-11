@@ -62,7 +62,7 @@ function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string
   )
 }
 
-test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General/Background 无条目，不建；17c 起 Input 有条目，排在 HUD 之后、模组之前，GameplaySection.cs:24-30；osu! 排在规则集的最前，RulesetSection.cs:29-32）', () => {
+test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General 排在第一位（05c 起有星幕喷泉条目，GameplaySection.cs:24-25）；17c 起 Input 有条目，排在 HUD 之后、模组之前，GameplaySection.cs:24-30；osu! 排在规则集的最前，RulesetSection.cs:29-32）', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
     ['skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
@@ -75,6 +75,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'interface-general',
       'interface-main-menu',
       'interface-song-select',
+      'gameplay-general',
       'gameplay-audio',
       'gameplay-beatmap',
       'gameplay-background',
@@ -104,8 +105,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    43,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4',
+    44,
+    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；05c 的游玩 > 通用「星幕喷泉」+1',
   )
 })
 
@@ -439,4 +440,15 @@ test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（�
   assert.deepEqual(subsectionIds(both.subsectionVisible), ['ruleset-taiko'])
   const rate = searchSettings('倍速')
   assert.deepEqual(itemIds(rate.itemVisible), ['taiko-rate-adjusted-hit-animation'])
+})
+
+test('05c：游玩 > 通用 里的「星幕喷泉」可被搜到（官方 GeneralSettings.cs:38-42），中英文关键词都行', () => {
+  for (const q of ['星幕喷泉', '喷泉', 'fountain', 'star fountains', 'kiai']) {
+    const r = searchSettings(q)
+    assert.ok(itemIds(r.itemVisible).includes('star-fountains'), q)
+    assert.equal(r.subsectionVisible['gameplay-general'], true, q)
+    assert.equal(r.sectionVisible.gameplay, true, q)
+  }
+  // 一个无关的词不命中它。
+  assert.equal(searchSettings('声像').itemVisible['star-fountains'], false)
 })
