@@ -16,7 +16,7 @@
   //     窗口失焦（`Menu.OnFocusLost`，`:653-662`）；页面缩放 / 任何滚动（偏离：官方菜单跟着目标走，这里直接收起）。
   //   · 焦点：打开后落在菜单容器上（不画环）；方向键 / Home / End / Tab 在项之间移动，Enter / Space 走原生按钮激活。官方没有键盘焦点，这是 DOM 才有的无障碍补充。
   //     Esc 关闭时焦点交还打开前持有焦点的元素；选中一项或点菜单外关闭时不交还（接管焦点是那次动作自己的事，例如确认框）。
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { setOverlayOpen } from './overlayGate.ts'
   import { placeContextMenu, type ContextMenuEntry } from './contextMenuLayout.ts'
 
@@ -55,6 +55,8 @@
   }
 
   // 打开 / 关闭的生命周期：`open` 为真 ⇒ 挂上、量尺寸、放位置、取焦点；变假 ⇒ 淡出后卸载。
+  // 只跟踪 `open`：`mounted` / `closing` 是这里自己写的状态，不能算依赖。淡出的 370 ms 里再次右键时（`closing` 真 → 假），
+  // 本 effect 若还依赖 `closing` 会被自己的写入再触发一次，第二次的 `placement = null` 把下面落点 effect 刚算好的位置抹掉，菜单就一直 `visibility: hidden`。
   $effect(() => {
     if (open) {
       window.clearTimeout(closeTimer)
@@ -65,13 +67,15 @@
       mounted = true
       return
     }
-    if (!mounted || closing) return
-    closing = true
-    closeTimer = window.setTimeout(() => {
-      mounted = false
-      closing = false
-      placement = null
-    }, CLOSE_DELAY_MS + CLOSE_FADE_MS + 40)
+    untrack(() => {
+      if (!mounted || closing) return
+      closing = true
+      closeTimer = window.setTimeout(() => {
+        mounted = false
+        closing = false
+        placement = null
+      }, CLOSE_DELAY_MS + CLOSE_FADE_MS + 40)
+    })
   })
 
   // 落点：菜单挂上之后量一次（淡入与展开只用 clip-path 与 opacity，不改布局尺寸，所以量到的就是最终尺寸）。
