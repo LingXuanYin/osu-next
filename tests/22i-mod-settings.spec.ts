@@ -14,6 +14,8 @@
 //   `mod-customisation`（`data-expanded`）、`mod-customisation-header`（不可用时 `aria-disabled="true"`）、`mod-customisation-content`、
 //   `mod-customisation-section-<缩写小写>`、`mod-setting-<缩写小写>-<设置键>`（控件本身）、`mod-setting-<缩写小写>-<设置键>-value`（数值文字）。
 
+// 38h：清通知的循环改点 `dismissibleButtons(page)`。进行中的进度卡现在也有关闭钮（点它是取消导入）；原来进行中的卡没有关闭钮，循环从不碰它，改后语义不变（只点已结束与非进度的卡）。
+import { dismissibleButtons } from './helpers/toast38b'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
@@ -238,7 +240,7 @@ test('DT 速率 1.2：局内实际速率是 1.2；回到选歌页把 DT 改成 1
   await closeSongSelectMods(page)
 
   // 排行榜里只有刚打的这一局；点它看回放。
-  for (let i = 0; i < 20 && (await page.getByTestId('notification-dismiss').count()) > 0; i++) await page.getByTestId('notification-dismiss').first().click()
+  for (let i = 0; i < 20 && (await dismissibleButtons(page).count()) > 0; i++) await dismissibleButtons(page).first().click()
   await page.getByTestId('ranking-tab').click()
   await expect(page.getByTestId('score-row')).toHaveCount(1, { timeout: 20000 })
   // 跨局边界：起播捕获换到下一局的主音轨（`helpers/trackTime.ts`）。

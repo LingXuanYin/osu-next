@@ -346,6 +346,10 @@ test('24f 速率不是有限正数时下限退回 0（不返回 NaN/Infinity）�
   const t = tp({ time: 0, beatLength: 500, timeSignature: 4 })
   // 无历史 + 无效速率：下限为 0，窗口为 0，距边界 20ms 的拍也不预排（回到 24f 之前的行为，而不是每帧乱排）。
   assert.equal(advanceMetronome(createMetronomeState(), t, 0, 480, 0, Number.NaN), null)
+  // D352：触发阈值里输出延迟那一项是 outputLatencyMs × rate，速率无效时按 0 算——不让 NaN 进比较（NaN 比较恒为假 = 每帧都排）。
+  for (const r of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(advanceMetronome(createMetronomeState(), t, 0, 480, 32, r), null, `r=${r}：输出延迟 32ms 也不能把窗口算成 NaN`)
+  }
 })
 
 test('24f 窗口随当前速率缩放：同一个距离，高速率的窗口接得住、低速率的接不住', () => {

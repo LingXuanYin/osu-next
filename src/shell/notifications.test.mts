@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {
   pushProgress,
   completeProgress,
+  endCancelledProgress,
   pushError,
   pushInfo,
   dismiss,
@@ -66,10 +67,13 @@ test('completeProgress 标记完成态，退出 pendingCount，并在停留时�
   assert.equal(getAll().length, 0, '停留时长到了，自动移除')
 })
 
-test('completeProgress 对不存在的 id 是安全的空操作', () => {
+test('completeProgress 对不存在的 id：新建完成卡（原值 → 新值：原先空操作。官方 ProgressNotification.cs:169-185 的 CompletionTarget 不看进度卡还在不在，卡被关掉后导入照样有成功结束）', () => {
   resetNotificationsForTest()
-  assert.doesNotThrow(() => completeProgress('nonexistent', '不存在'))
-  assert.equal(getAll().length, 0)
+  completeProgress('nonexistent', '不存在')
+  assert.equal(getAll().length, 1, '完成通知照样出现')
+  assert.equal(getAll()[0]?.id, 'nonexistent')
+  assert.equal(getAll()[0]?.message, '不存在')
+  assert.equal(getAll()[0]?.done, true)
 })
 
 test('pushError 计入待处理，默认在超时后自动消失（官方 IsImportant 默认 true → 12000ms，' +
@@ -280,15 +284,233 @@ test('requestClose（非左键按下）：普通卡直接关，且不执行点�
   assert.equal(calls, 0, '非左键「dismiss but not perform the activation action」')
 })
 
-test('requestClose 对进行中的进度卡不响应（官方是「请求取消」，本项目这些操作没有取消通道，见 DEBTS）；' +
-  '完成态左右键都关；不存在的 id 空操作', () => {
+test('requestClose 对进行中的进度卡：没有回调即取消——卡片进入取消态外观并留着，不结束、不排自动消失' +
+  '（原值 → 新值：旧断言「不响应」「不能假装已取消」，38h 的取消通道已接上；官方 ProgressNotification.cs:266-281）', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   resetNotificationsForTest()
   pushProgress('import-1', '正在导入 1/共 3 个', { current: 1, total: 3 })
   requestClose('import-1')
-  assert.equal(getAll().length, 1, '没有取消通道，不能关掉一个还在跑的操作的卡片')
-  assert.equal(getAll()[0]?.done, false, '也不能假装它已取消')
-  assert.equal(getAll()[0]?.message, '正在导入 1/共 3 个')
+  assert.equal(getAll().length, 1, '取消被接受后卡片留着，等导入收尾再结束')
+  assert.equal(getAll()[0]?.cancelled, true, '进入取消态外观')
+  assert.equal(getAll()[0]?.done, false, '还没结束')
+  assert.equal(getAll()[0]?.message, '正在导入 1/共 3 个', '取消不改文字')
+  t.mock.timers.tick(60000)
+  assert.equal(getAll().length, 1, '取消中不排自动消失')
+})
 
+test('requestClose 对进行中的进度卡：回调返回 false ⇒ 不取消；返回 true 或没有返回值 ⇒ 取消' +
+  '（官方 CancelRequested?.Invoke() != false，ProgressNotification.cs:277）', () => {
+  resetNotificationsForTest()
+  let asked = 0
+  pushProgress('keep', '正在导入 1/共 3 个', undefined, () => {
+    asked++
+    return false
+  })
+  requestClose('keep')
+  assert.equal(asked, 1, '回调被问了一次')
+  assert.equal(getAll()[0]?.cancelled, undefined, '返回 false：不取消，卡片照旧')
+
+  pushProgress('yes', '正在导入 1/共 3 个', undefined, () => true)
+  requestClose('yes')
+  assert.equal(getAll().find((n) => n.id === 'yes')?.cancelled, true, '返回 true：取消')
+
+  pushProgress('void', '正在导入 1/共 3 个', undefined, () => undefined)
+  requestClose('void')
+  assert.equal(getAll().find((n) => n.id === 'void')?.cancelled, true, '没有返回值：取消')
+})
+
+test('pushProgress 省略 onCancel：保留卡上已有的取消回调，进度更新只改文字；之后请求取消照常调用它一次' +
+  '（官方 CancelRequested 由创建通知的一方设定，导入的进度更新只改 Text 与 Progress，RealmArchiveModelImporter.cs:137-140）', () => {
+  resetNotificationsForTest()
+  let cancels = 0
+  pushProgress('import-1', '正在导入 0/共 2 个', { current: 0, total: 2 }, () => {
+    cancels++
+  })
+  pushProgress('import-1', '正在导入 1/共 2 个', { current: 1, total: 2 })
+  requestClose('import-1')
+  assert.equal(cancels, 1, '回调恰好被调一次')
+  assert.equal(getAll()[0]?.cancelled, true, '回调没有返回 false：进入取消态')
+  assert.equal(getAll()[0]?.message, '正在导入 1/共 2 个', '取消不改文字')
+})
+
+test('pushProgress 带新的 onCancel：替换卡上的旧回调，请求取消只调新的', () => {
+  resetNotificationsForTest()
+  let oldCancels = 0
+  let newCancels = 0
+  pushProgress('import-1', '正在导入 0/共 2 个', { current: 0, total: 2 }, () => {
+    oldCancels++
+  })
+  pushProgress('import-1', '正在导入 1/共 2 个', { current: 1, total: 2 }, () => {
+    newCancels++
+  })
+  requestClose('import-1')
+  assert.equal(oldCancels, 0, '旧回调不再被调')
+  assert.equal(newCancels, 1, '新回调被调一次')
+})
+
+test('取消态的进度卡：左键不响应（官方同一对象 Activated = () => false，ProgressNotification.cs:231）；' +
+  '再次非左键即移出（官方 Cancelled 的 Close 走 base.Close，:270-272）；回调只被问一次', () => {
+  resetNotificationsForTest()
+  let cancels = 0
+  pushProgress('import-1', '正在导入 1/共 3 个', undefined, () => {
+    cancels++
+  })
+  requestClose('import-1')
+  activate('import-1')
+  assert.equal(getAll().length, 1, '取消态左键不关')
+  requestClose('import-1')
+  assert.equal(getAll().length, 0, '取消态非左键移出')
+  assert.equal(cancels, 1)
+})
+
+test('取消中的卡收到进度文字：仍是取消态，不会因为一句进度文字变回进行中', () => {
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 3 个', { current: 1, total: 3 }, () => undefined)
+  requestClose('import-1')
+  pushProgress('import-1', '正在导入 2/共 3 个', { current: 2, total: 3 })
+  assert.equal(getAll()[0]?.cancelled, true)
+  assert.equal(getAll()[0]?.done, false)
+  assert.equal(getAll()[0]?.message, '正在导入 2/共 3 个')
+})
+
+test('零成功的取消：以取消态外观结束，文字保留最后的进度文字，12 s 后移除（裁定 R3、R4；官方 RealmArchiveModelImporter.cs:162-165 不改文案）', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 3 个', { current: 1, total: 3 }, () => undefined)
+  requestClose('import-1')
+  endCancelledProgress('import-1')
+
+  assert.equal(getAll()[0]?.cancelled, true)
+  assert.equal(getAll()[0]?.done, true)
+  assert.equal(getAll()[0]?.message, '正在导入 1/共 3 个')
+  assert.equal(pendingCount(), 0, '结束的取消卡不算待处理')
+  t.mock.timers.tick(11999)
+  assert.equal(getAll().length, 1)
+  t.mock.timers.tick(1)
+  assert.equal(getAll().length, 0, '12 s 后移除')
+})
+
+test('全部失败：取消态外观、文案「导入失败」，12 s 后移除（裁定 R3、R4；官方 RealmArchiveModelImporter.cs:166-170）', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 0/共 2 个', { current: 0, total: 2 })
+  endCancelledProgress('import-1', '导入失败')
+
+  assert.equal(getAll()[0]?.message, '导入失败')
+  assert.equal(getAll()[0]?.cancelled, true)
+  assert.equal(getAll()[0]?.done, true)
+  t.mock.timers.tick(12000)
+  assert.equal(getAll().length, 0)
+})
+
+test('有成功的取消：完成态（裁定 R6）——取消中的卡变回完成态外观，cancelled 清掉，文案换成新的，12 s 后移除', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 3 个', { current: 1, total: 3 }, () => undefined)
+  requestClose('import-1')
+  completeProgress('import-1', '已导入 1 个（共 3 个）')
+
+  assert.equal(getAll()[0]?.cancelled, undefined)
+  assert.equal(getAll()[0]?.done, true)
+  assert.equal(getAll()[0]?.message, '已导入 1 个（共 3 个）')
+  t.mock.timers.tick(12000)
+  assert.equal(getAll().length, 0)
+})
+
+test('endCancelledProgress 对不存在的 id 与非进度通知是安全的空操作：不存在的卡不会因为结束而凭空出现（官方关掉的卡进取消态，看不见，:162-170 不新建通知）', () => {
+  resetNotificationsForTest()
+  const id = pushError('错误卡', { autoDismissMs: null })
+  assert.doesNotThrow(() => endCancelledProgress('nonexistent', '导入失败'))
+  assert.equal(getAll().length, 1, '没有新卡')
+  endCancelledProgress(id, '导入失败')
+  assert.equal(getAll()[0]?.message, '错误卡', '错误卡不被改写')
+  assert.equal(getAll()[0]?.cancelled, undefined)
+})
+
+test('取消后进度卡被右键关掉，导入随后以有成功结束：照样弹出完成通知（官方 ProgressNotification.cs:169-185，CompletionTarget 与进度卡在不在无关）', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 3 个', { current: 1, total: 3 }, () => undefined)
+  requestClose('import-1') // 请求取消：进入取消态
+  requestClose('import-1') // 取消态非左键：移出（官方 Cancelled 的 Close 走 base.Close）
+  assert.equal(getAll().length, 0, '进度卡已经关掉')
+
+  completeProgress('import-1', '导入完成')
+  assert.equal(getAll().length, 1, '完成通知照样出现')
+  assert.equal(getAll()[0]?.message, '导入完成')
+  assert.equal(getAll()[0]?.done, true)
+  t.mock.timers.tick(11999)
+  assert.equal(getAll().length, 1)
+  t.mock.timers.tick(1)
+  assert.equal(getAll().length, 0, '完成通知 12 s 后移除')
+})
+
+test('取消中的卡被关闸收走，导入随后以有成功完成：开闸 250 ms 后照样出现完成通知（关闸期间的完成照旧排队）', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 3 个', undefined, () => undefined)
+  requestClose('import-1')
+  setNotificationsProcessing(false) // 取消中的卡不算进行中，随关闸收走
+  assert.equal(getAll().length, 0)
+
+  completeProgress('import-1', '导入完成') // 关闸期间：排队
+  assert.equal(getAll().length, 0, '关闸期间不显示')
+  setNotificationsProcessing(true)
+  t.mock.timers.tick(250)
+  assert.deepEqual(
+    getAll().map((n) => [n.id, n.message]),
+    [['import-1', '导入完成']],
+    '开闸后补跑：完成通知出现',
+  )
+})
+
+test('关闸收走正在显示的卡（D251）：完成的、取消态的、错误与提示卡移出；进行中的进度卡留下（裁定 R1、R2；官方 NotificationOverlay.cs:143-144）', () => {
+  resetNotificationsForTest()
+  pushError('错误卡', { autoDismissMs: null })
+  pushInfo('提示卡', { autoDismissMs: null })
+  pushProgress('import-done', '正在导入 1/共 1 个', { current: 1, total: 1 })
+  completeProgress('import-done', '导入完成')
+  pushProgress('import-cancelled', '正在导入 0/共 2 个', undefined, () => undefined)
+  requestClose('import-cancelled')
+  pushProgress('import-running', '正在导入 1/共 3 个', { current: 1, total: 3 })
+
+  setNotificationsProcessing(false)
+  assert.deepEqual(
+    getAll().map((n) => n.id),
+    ['import-running'],
+    '只剩进行中的进度卡：它对应的操作还在跑，托盘挂回来时仍要看得到、仍能取消',
+  )
+})
+
+test('关闸期间留下的进行中进度卡：开闸后照常结束；关闸期间新发的通知照旧排队，开闸 250 ms 后才出现', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  pushProgress('import-running', '正在导入 1/共 3 个', { current: 1, total: 3 })
+  setNotificationsProcessing(false)
+  const errId = pushError('判定中发出的错误', { autoDismissMs: null })
+  completeProgress('import-running', '导入完成')
+  assert.deepEqual(
+    getAll().map((n) => n.id),
+    ['import-running'],
+    '关闸期间的错误与完成都排队，不进队列',
+  )
+
+  setNotificationsProcessing(true)
+  t.mock.timers.tick(249)
+  assert.equal(getAll()[0]?.done, false, '开闸有 250 ms 延迟，这期间完成还没生效')
+  t.mock.timers.tick(1)
+  assert.deepEqual(
+    getAll().map((n) => [n.id, n.done === true]),
+    [
+      ['import-running', true],
+      [errId, false],
+    ],
+  )
+})
+
+test('requestClose 对完成态与不存在的 id：完成态非左键即关，不存在的 id 空操作', () => {
+  resetNotificationsForTest()
+  pushProgress('import-1', '正在导入 1/共 3 个', { current: 1, total: 3 })
   completeProgress('import-1', '导入完成')
   requestClose('import-1')
   assert.equal(getAll().length, 0)
