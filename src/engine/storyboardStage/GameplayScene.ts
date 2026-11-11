@@ -28,7 +28,8 @@ import { compiledSpritesFor } from '../../storyboard/evaluate.ts'
 import type { Storyboard } from '../../storyboard/types.ts'
 import { registerStoryboardHook } from './hooks.ts'
 import { spriteFramePaths } from './math.ts'
-import { StoryboardStage } from './StoryboardStage.ts'
+import { StoryboardStage, type StoryboardStageOptions } from './StoryboardStage.ts'
+import type { StoryboardPlayback } from './storyboardVideoEntity.ts'
 import { StoryboardTextureCache } from './textureCache.ts'
 
 export { BACKDROP_SET_VISUAL_HOOK, BACKDROP_STATE_HOOK }
@@ -57,6 +58,10 @@ export interface GameplaySceneOptions {
   /** 注入的模糊滤镜（单测用）。 */
   blur?: ConstructorParameters<typeof Backdrop>[0]['blur']
   layerRenderGroups?: boolean
+  /** 视频来源，按视频元素给（37b）：游玩屏按元素自己的路径从归档取字节、按扩展名给 MIME；取不到返回空，只影响那一条。只给 underlay（Video 层在那里）。 */
+  resolveVideo?: StoryboardStageOptions['resolveVideo']
+  /** 故事板（含视频）进场时是否显示（官方 `ShowStoryboard`）。关着进来时不取字节、不建 `<video>`；缺省显示。 */
+  storyboardShown?: boolean
 }
 
 /**
@@ -129,7 +134,16 @@ export class GameplayScene {
     const sb = options.storyboard
     if (sb && options.resolveAsset) {
       this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture })
-      this.under = new StoryboardStage({ storyboard: sb, scope: 'underlay', cache: this.textures, width: options.width, height: options.height, layerRenderGroups: options.layerRenderGroups })
+      this.under = new StoryboardStage({
+        storyboard: sb,
+        scope: 'underlay',
+        cache: this.textures,
+        width: options.width,
+        height: options.height,
+        layerRenderGroups: options.layerRenderGroups,
+        resolveVideo: options.resolveVideo,
+        shown: options.storyboardShown,
+      })
       this.contentRoot.addChild(this.under.root)
     } else {
       this.textures = null
@@ -137,7 +151,15 @@ export class GameplayScene {
     }
     this.contentRoot.addChild(this.playfieldRoot)
     if (sb && this.textures) {
-      this.over = new StoryboardStage({ storyboard: sb, scope: 'overlay', cache: this.textures, width: options.width, height: options.height, layerRenderGroups: options.layerRenderGroups })
+      this.over = new StoryboardStage({
+        storyboard: sb,
+        scope: 'overlay',
+        cache: this.textures,
+        width: options.width,
+        height: options.height,
+        layerRenderGroups: options.layerRenderGroups,
+        shown: options.storyboardShown,
+      })
       this.contentRoot.addChild(this.over.root)
     } else {
       this.over = null
@@ -200,11 +222,14 @@ export class GameplayScene {
     this.#applyVisual(nowMs, { durationMs })
   }
 
-  /** 每帧调用一次（在 `pixiApp.render()` 之前）。返回画面这一帧相对上次有没有变化。 */
-  update(trackTimeMs: number, passing: boolean, nowMs: number): boolean {
+  /**
+   * 每帧调用一次（在 `pixiApp.render()` 之前）。返回画面这一帧相对上次有没有变化。
+   * `playback` 是音轨的播放状态（是否在走、游玩速率），视频跟着它暂停与变速；缺省一直播放、速率 1。
+   */
+  update(trackTimeMs: number, passing: boolean, nowMs: number, playback?: StoryboardPlayback): boolean {
     if (this.#disposed) return false
     let changed = this.backdrop.update(nowMs)
-    if (this.under?.update(trackTimeMs, passing, nowMs)) changed = true
+    if (this.under?.update(trackTimeMs, passing, nowMs, playback)) changed = true
     if (this.over?.update(trackTimeMs, passing, nowMs)) changed = true
     return changed
   }

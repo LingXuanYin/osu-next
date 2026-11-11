@@ -94,34 +94,7 @@ export function computeBackgroundVisual(
   }
 }
 
-/**
- * 谱面允许的视频扩展名 → MIME（与 `src/beatmap/parser.ts` 的 `VIDEO_EXTENSIONS` 同一个集合，
- * 该文件属于 08 号票所有，本模块不 import 它、只在注释里保持同步以避免漂移）。
- *
- * 注意：`.avi`/`.flv`/`.wmv`/`.mpg` 是官方 stable 时代遗留的谱面视频格式，Chromium **没有**内建
- * 解码器——即便 MIME 猜对了，`<video>` 仍会触发 `error` 事件。这不是本模块的 bug，是浏览器沙箱
- * 与桌面播放器能力差异的真实边界；视频接入（37b）时对 `error` 事件的兜底处理正是为这个
- * 真实存在的失败面服务的，不是防御性冗余。
- */
-const VIDEO_MIME_BY_EXT: Record<string, string> = {
-  '.mp4': 'video/mp4',
-  '.m4v': 'video/mp4',
-  '.mov': 'video/quicktime',
-  '.avi': 'video/x-msvideo',
-  '.flv': 'video/x-flv',
-  '.wmv': 'video/x-ms-wmv',
-  '.mpg': 'video/mpeg',
-}
-
-function extensionOf(filename: string): string {
-  const dot = filename.lastIndexOf('.')
-  return dot < 0 ? '' : filename.slice(dot).toLowerCase()
-}
-
-/** 已知视频扩展名 → MIME；未知返回 `null`（提示调用方"这个文件名不该走视频渲染路径"）。 */
-export function guessVideoMimeType(filename: string): string | null {
-  return VIDEO_MIME_BY_EXT[extensionOf(filename)] ?? null
-}
+// 视频扩展名与 MIME 表在 `src/beatmap/videoExtensions.ts`（37b，D369：全仓唯一一份）。
 
 /**
  * 视频背景应该显示的时间点（秒），只读谱面时钟、绝不反向影响它——16/37 号票共同的约束

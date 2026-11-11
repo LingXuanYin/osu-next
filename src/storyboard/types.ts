@@ -120,7 +120,4 @@ export interface Storyboard {
    *  一个命令都没有的精灵，官方 `StartTime` 是 `double.MaxValue`（`StoryboardCommandGroup.cs:60`），这里同取 `Number.MAX_VALUE`：
    *  `MinBy` 不会选它，除非所有元素都是这种精灵。 */
   readonly earliestEventTime: number | null
-  /** 官方 `Storyboard.PrimaryVideo`（`Storyboard.cs:57`）：`Video` 图层里第一个 `StoryboardVideo`，没有时为 `null`。
-   *  多条 `Video` 事件逐条保留（`LegacyStoryboardDecoder.cs:150`），这里只取第一条。 */
-  readonly primaryVideo: StoryboardVideo | null
 }

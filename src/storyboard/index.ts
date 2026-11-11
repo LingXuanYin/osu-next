@@ -8,7 +8,7 @@ import type { Storyboard } from './types.ts'
 
 export type { Storyboard, StoryboardLayer, StoryboardSprite, StoryboardSample, StoryboardVideo, StoryboardElement, Command, CommandGroup, LoopGroup, Vec2, Colour, StoryboardOrigin } from './types.ts'
 export { parseStoryboard } from './parser.ts'
-export { storyboardHasDrawable, storyboardOnlyHasVideo, storyboardReplacesBackground } from './storyboardQueries.ts'
+export { storyboardHasDrawable, storyboardMustAlwaysBePresent, storyboardOnlyHasVideo, storyboardReplacesBackground } from './storyboardQueries.ts'
 export { evaluateElementAt, isLayerVisible, isSpriteAlive, compiledSpritesFor, type ElementState, type CompiledSprite, type CompiledStoryboard } from './evaluate.ts'
 export { applyEasing } from './easing.ts'
 export { shouldDelayResultsForStoryboard } from './outro.ts'

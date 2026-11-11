@@ -72,3 +72,9 @@ export function failRedFlashAlphaAt(elapsedMs: number): number {
   const t = progressOf(elapsedMs, FAIL_RED_FLASH_DURATION_MS)
   return 1 - t
 }
+
+/** 红闪只在开着 `FadePlayfieldWhenHealthLow`（37b 的设置键 `fadePlayfieldWhenHealthLow`）时出现：`if (fadePlayfieldWhenHealthLow.Value) redFlashLayer.FadeOutFromOne(1000)`（`:135-136`）。
+ *  官方在失败演出开始时读一次这个开关，调用方照做（演出开始时取值，之后不随设置变）。 */
+export function failRedFlashAlphaWhen(enabled: boolean, elapsedMs: number): number {
+  return enabled ? failRedFlashAlphaAt(elapsedMs) : 0
+}
