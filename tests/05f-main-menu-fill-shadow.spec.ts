@@ -214,7 +214,10 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     expect(read.settings.image, '设置：背景是纯色，不是渐变（官方 Box）').toBe('none')
     expect(read.play.image, '开始游玩：背景是纯色，不是渐变').toBe('none')
     expect(read.settings.colour, '设置底色 = #555555（ButtonSystem.cs:112）').toBe('rgb(85, 85, 85)')
-    expect(read.play.colour, '开始游玩底色 = --accent（CreateBackground 的 accentColour）').toBe(read.accent)
+    // 05e（D403）：文字改白色后 `--accent`（rgb(154, 90, 226)）压白字只有 4.25:1，不到正文线 4.5:1；同色相、同饱和度把明度从 62% 降到 56%
+    // （`hsl(268 70% 56%)` = rgb(138, 64, 221)，白字 5.4:1，见 `tests/05e-shared-logo-handoff.spec.ts` 的 D403 一条）。仍是官方的纯色 Box，没有渐变。
+    expect(read.play.colour, '开始游玩底色 = hsl(accent-h 70% 56%)（accentColour 压暗一档，D403）').toBe('rgb(138, 64, 221)')
+    expect(read.accent, '`--accent` 本身没改（别处仍用它）').toBe('rgb(154, 90, 226)')
     expect(read.settings.shadow, '设置：黑 0.2、Radius 8、无偏移（MainMenuButton.cs:104-110）').toBe('rgba(0, 0, 0, 0.2) 0px 0px 8px 0px')
     expect(read.play.shadow, '开始游玩：黑 0.2、Radius 8、无偏移').toBe('rgba(0, 0, 0, 0.2) 0px 0px 8px 0px')
     expect(errors).toEqual([])
@@ -292,7 +295,9 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
 
     expect(settings.width).toBeCloseTo(INITIAL_WIDTH, 0)
     expect(play.width).toBeCloseTo(INITIAL_WIDTH, 0)
-    expect(facade.centre, '占位中心 = 舞台中心').toBeCloseTo(stage.centre, 0)
+    // 05e（D308）：按钮行整行左移 `WEDGE_WIDTH × 2 − (BUTTON_WIDTH + SizeForFlow / 4)`（`ButtonSystem.cs:72`，SizeForFlow = 200 / 0.94），占位仍在行的正中。
+    const rowOffset = 20 * 2 - (140 + 200 / 0.94 / 4)
+    expect(facade.centre, '占位中心 = 舞台中心 + 行偏移（行内居中）').toBeCloseTo(stage.centre + rowOffset, 0)
     expect(settings.right, '设置右缘咬进占位 20px（WEDGE_WIDTH）').toBeCloseTo(facade.left + 20, 0)
     expect(play.left, '开始游玩左缘咬进占位 20px').toBeCloseTo(facade.right - 20, 0)
     expect(errors).toEqual([])
@@ -703,8 +708,12 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     const playBox = await page.locator('[data-testid="menu-button-play"]').boundingBox()
     if (!playBox) throw new Error('no play box')
     const facade = await rectOf(page, '.mm-logo-facade')
-    const point = { x: playBox.x + 30, y: playBox.y + playBox.height / 2 }
+    // 05e（D308）：球（直径 100）比占位（100 / 0.94 × 0.74 ≈ 78.7）宽，球压在按钮内端之上并先接收悬停（官方 logo 同样在按钮之上）；
+    // 落点要越过球的右缘再留 8 px，才是按钮自己的区域。
+    const ball = await rectOf(page, '[data-testid="menu-logo"]')
+    const point = { x: Math.max(playBox.x + 30, ball.right + 8), y: playBox.y + playBox.height / 2 }
     expect(point.x, '落点应在占位之外（占位右缘之外）').toBeGreaterThan(facade.right)
+    expect(point.x, '落点应在球之外').toBeGreaterThan(ball.right)
 
     // 收起，等宽度收到 0（收起中指针不能在按钮里）。
     await page.keyboard.press('Escape')

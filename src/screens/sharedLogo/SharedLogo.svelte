@@ -1,0 +1,223 @@
+<script lang="ts">
+  // 05e 号票：全站唯一的 logo。官方是游戏里同一个 `OsuLogo` 元素，由当前屏幕通过 `LogoArriving`、`LogoSuspending`、`LogoExiting`
+  // 接管（`osu.Game/Screens/OsuScreen.cs:270-314`）；它在 `ScreenContainer` 里、画在屏幕栈之上（`OsuGame.cs:1103-1117`）。
+  // 本仓的对应：本组件挂在 `App.svelte` 的 `.screen-stage` 里，排在所有屏幕之后；各屏只用 `claimSharedLogo` 登记占位（位置与尺寸），
+  // 本组件每帧重读占位、按交接计划算出 logo 的圆心、直径、缩放、透明度（`logoLayer.ts`、`logoHandoff.ts`），再写成布局量。
+  //
+  // **层叠约束**：本层与它的祖先不得有 `transform`、`opacity < 1`、`filter`、`isolation`、定位元素上的 `z-index`——频谱环靠
+  // `mix-blend-mode: plus-lighter` 对页面做加法，祖先一旦成为层叠上下文，环只能在组内相加（D28 结案的性质，`05b-r11-blend-additive.spec.ts` 守）。
+  // 所以位置与尺寸只用 `left / top / width / height`，不用 `transform`；透明度分别写在球与频谱环自己身上（`MenuLogo.svelte`）。
+  //
+  // 动画不用 CSS transition 或 WAAPI：目标位置每帧在动（页脚隐藏、按钮行左移），要逐帧重算；时钟用可注入的 `handoffNow()`
+  // （`window.__owHandoffClock`，缺省 `performance.now()`），端到端能把任意一帧定格。
+  import { onMount } from 'svelte'
+  import MenuLogo from '../menu/MenuLogo.svelte'
+  import { analyserPeakAmplitude } from '../menu/menuKiai.ts'
+  import { jukebox } from '../../shell/jukebox.ts'
+  import { handoffNow } from './handoffClock.ts'
+  import { createLogoBeat } from './logoBeat.ts'
+  import { logoLayer, registerSharedLogoFocus } from './logoLayerHost.ts'
+  import type { LogoFrame } from './logoHandoff.ts'
+  import type { LogoSlot } from './logoSlot.ts'
+
+  /** 官方 `OsuLogo.cs:383`：Alpha 大于 0.2 才接收指针输入。 */
+  const POINTER_MIN_ALPHA = 0.2
+
+  let layerEl: HTMLDivElement | undefined = $state()
+  let logoEl: HTMLDivElement | undefined = $state()
+  let menuLogo: MenuLogo | undefined = $state()
+
+  // 每帧可能变的量。用 `$state` 只为让 Svelte 写进 DOM；更新前先比较，没变就不写。
+  let left = $state(0)
+  let top = $state(0)
+  let diameter = $state(200)
+  let alpha = $state(0)
+  let visualiserAlpha = $state(0.5)
+  let shown = $state(false)
+  let pointerOk = $state(false)
+  let buttonDisabled = $state(true)
+  let ariaLabel = $state('osu! logo')
+  let tabbable = $state(false)
+  let ownerName = $state('')
+  /** 最近一次有持有者时是不是过渡屏：过渡屏的覆盖层有自己的 `z-index`（`PlayerLoader.svelte` 的 `.player-loader`），logo 要画在它之上，见样式里的 `.over-loader`。 */
+  let overLoader = $state(false)
+
+  const beat = createLogoBeat()
+  /** 上一帧写进 DOM 的自定义属性值，没变就不写（每帧 `setProperty` 会让整棵子树重算样式）。 */
+  const writtenVars = new Map<string, string>()
+  let hovered = false
+  /** 没有持有者且 logo 已经淡到 0：不再每帧量布局。 */
+  let idle = false
+
+  function setVar(name: string, value: number): void {
+    if (!logoEl) return
+    const text = value.toFixed(4)
+    if (writtenVars.get(name) === text) return
+    writtenVars.set(name, text)
+    logoEl.style.setProperty(name, text)
+  }
+
+  /** 把闪光、Impact、ripple 写成 CSS 自定义属性（球内的样式读它们，见 `MenuLogo.svelte`）。 */
+  function writePulse(nowMs: number): void {
+    const values = beat.values(nowMs)
+    setVar('--logo-flash-alpha', values.flashAlpha)
+    setVar('--logo-impact-alpha', values.impact.alpha)
+    setVar('--logo-impact-scale', values.impact.scale)
+    setVar('--logo-ripple-alpha', values.ripple.alpha)
+    setVar('--logo-ripple-scale', values.ripple.scale)
+  }
+
+  let leftBuffer: Float32Array<ArrayBuffer> | null = null
+  let rightBuffer: Float32Array<ArrayBuffer> | null = null
+  /** 官方 `amplitudes.Maximum`（`OsuLogo.cs:299`）：左右声道时域峰值的较大者；只在新拍上读。 */
+  function readMaxAmplitude(): number {
+    const l = jukebox.getLeftAnalyser()
+    const r = jukebox.getRightAnalyser()
+    if (!leftBuffer || leftBuffer.length !== l.fftSize) leftBuffer = new Float32Array(l.fftSize)
+    if (!rightBuffer || rightBuffer.length !== r.fftSize) rightBuffer = new Float32Array(r.fftSize)
+    l.getFloatTimeDomainData(leftBuffer)
+    r.getFloatTimeDomainData(rightBuffer)
+    return Math.max(analyserPeakAmplitude(leftBuffer), analyserPeakAmplitude(rightBuffer))
+  }
+
+  function changed(a: number, b: number, eps: number): boolean {
+    return Math.abs(a - b) > eps
+  }
+
+  function render(f: LogoFrame, origin: DOMRect, slot: LogoSlot | null, nowMs: number): void {
+    const nextLeft = f.cx - origin.left - f.diameter / 2
+    const nextTop = f.cy - origin.top - f.diameter / 2
+    if (changed(left, nextLeft, 0.01)) left = nextLeft
+    if (changed(top, nextTop, 0.01)) top = nextTop
+    if (changed(diameter, f.diameter, 0.01)) diameter = f.diameter
+    // 透明度不设「变化小于多少就不写」的门槛：OutQuint 的尾巴会停在 1 之下 2.5e-4 处，门槛会把球永远留在 0.99975（环 = 0.5 × 它）。
+    // 静止时每帧值相同，`$state` 本身不会重复写 DOM。
+    if (alpha !== f.alpha) alpha = f.alpha
+    const nextVisible = f.alpha > 0.0005 && f.diameter > 0
+    if (shown !== nextVisible) shown = nextVisible
+    const vis = beat.values(nowMs).visualiserAlpha * f.alpha
+    if (visualiserAlpha !== vis) visualiserAlpha = vis
+    const nextPointer = slot !== null && f.alpha > POINTER_MIN_ALPHA
+    if (pointerOk !== nextPointer) pointerOk = nextPointer
+    const nextDisabled = slot === null || slot.disabled
+    if (buttonDisabled !== nextDisabled) buttonDisabled = nextDisabled
+    const nextLabel = slot?.ariaLabel ?? 'osu! logo'
+    if (ariaLabel !== nextLabel) ariaLabel = nextLabel
+    const nextTabbable = slot !== null && slot.input === 'click' && !slot.disabled
+    if (tabbable !== nextTabbable) tabbable = nextTabbable
+    const nextOwner = slot?.owner ?? ''
+    if (ownerName !== nextOwner) ownerName = nextOwner
+    // 没有持有者时（过渡屏放行后的淡出）保持上一个持有者的层级，免得 logo 在淡出的一半沉到过渡屏底下。
+    if (nextOwner !== '' && overLoader !== (nextOwner === 'loader')) overLoader = nextOwner === 'loader'
+    writePulse(nowMs)
+  }
+
+  function tick(): void {
+    raf = requestAnimationFrame(tick)
+    if (!layerEl || !logoEl) return
+    const slot = logoLayer.current()
+    if (slot === null && idle) return
+    const nowMs = handoffNow()
+    const origin = layerEl.getBoundingClientRect()
+    const frame = logoLayer.frame(nowMs, { cx: origin.left + origin.width / 2, cy: origin.top + origin.height / 2 })
+    if (frame === null) {
+      if (shown) shown = false
+      idle = true
+      return
+    }
+    idle = slot === null && frame.alpha <= 0.0005
+    lastFrame = frame
+    beat.step(nowMs, jukebox.beatSyncSource(), readMaxAmplitude)
+    const impactAt = logoLayer.impactStartMs()
+    if (impactAt !== null) beat.scheduleImpact(impactAt)
+    render(frame, origin, slot, nowMs)
+    slot?.onFrame?.(frame)
+
+    // 只悬停的持有者（过渡屏）：悬停每帧量一次，变了才通知（官方 `PlayerLoader.cs:139` 的 `osuLogo.IsHovered`）。
+    const nowHovered = slot !== null && slot.input === 'hover' && menuLogo?.isHovered() === true
+    if (nowHovered !== hovered) {
+      hovered = nowHovered
+      slot?.onHoverChange?.(nowHovered)
+    }
+  }
+
+  /** 点击、Enter、空格的入口：点击门（交接中、透明度不足、disabled 都不接收），闪光在这一帧同步起播（官方 `OsuLogo.cs:400-404`）。 */
+  function press(): void {
+    const nowMs = handoffNow()
+    const target = logoLayer.clickTarget(nowMs)
+    if (target === null) return
+    beat.click(nowMs)
+    writePulse(nowMs)
+    target.onActivate?.()
+  }
+
+  let raf = 0
+  /** 最近一帧交接层算出的 logo 帧（圆心、直径、缩放、透明度），端到端经 `window.__owLogoFrame` 读它：按可注入时钟定格之后逐帧对照规则表。 */
+  let lastFrame: LogoFrame | null = null
+  onMount(() => {
+    registerSharedLogoFocus(() => menuLogo?.focus())
+    ;(window as unknown as { __owLogoFrame?: () => LogoFrame | null }).__owLogoFrame = () => lastFrame
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      registerSharedLogoFocus(null)
+      delete (window as unknown as { __owLogoFrame?: unknown }).__owLogoFrame
+    }
+  })
+</script>
+
+<!-- 层（`.shared-logo-layer`）盖满 `.screen-stage`、不接收指针（球自己要）、`overflow: clip` 裁掉伸出视口的 logo 与频谱环（`clip` 不建层叠上下文，
+     也不产生滚动容器，与 `hidden` 不同）。`.shared-logo` 只有位置与尺寸（布局量），见文件头的层叠约束。 -->
+<div class="shared-logo-layer" bind:this={layerEl}>
+  <div
+    class="shared-logo"
+    class:is-hidden={!shown}
+    class:no-pointer={!pointerOk}
+    class:over-loader={overLoader}
+    data-testid="shared-logo"
+    data-logo-owner={ownerName}
+    bind:this={logoEl}
+    style:left="{left}px"
+    style:top="{top}px"
+    style:width="{diameter}px"
+    style:height="{diameter}px"
+  >
+    <MenuLogo
+      bind:this={menuLogo}
+      {diameter}
+      {alpha}
+      {visualiserAlpha}
+      disabled={buttonDisabled}
+      {ariaLabel}
+      {tabbable}
+      onPress={press}
+      getBeatSyncSource={() => jukebox.beatSyncSource()}
+    />
+  </div>
+</div>
+
+<style>
+  .shared-logo-layer {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    pointer-events: none;
+  }
+
+  .shared-logo {
+    position: absolute;
+  }
+  .shared-logo.is-hidden {
+    visibility: hidden;
+  }
+  /* 过渡屏期间（官方 logo 在整个屏幕栈之上，`OsuGame.cs:1103-1117`）：过渡屏覆盖层是 `z-index: 20`，logo 要比它高、比设置浮层（40）低。
+   * 代价（已知偏离）：`z-index` 让 `.shared-logo` 成为层叠上下文，这段时间里频谱环的 `plus-lighter` 只对球的那一组做加法，对页面退成普通透明合成；
+   * 过渡屏的底是暗的，环的观感差别很小。选歌页与主菜单上的环仍然是对页面做加法（该类只在持有者是过渡屏时加）。 */
+  .shared-logo.over-loader {
+    z-index: 21;
+  }
+  /* 透明度不足（官方 `OsuLogo.cs:383`）或没有持有者时，球不接收指针，点击穿过去落在它底下的屏幕上。 */
+  .shared-logo.no-pointer :global(.menu-logo) {
+    pointer-events: none;
+  }
+</style>
