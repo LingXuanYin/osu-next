@@ -116,18 +116,33 @@ async function shotAround(page: Page, play: Play17c, cx: number, cy: number, siz
   return { at: (x, y) => png.getPixel(x, y), half, size }
 }
 
+/** 逐帧标记的半环只有 0.8 个 osu 像素宽，抗锯齿后到不了纯黄；改按色相判「偏黄」（红绿都明显高于蓝，灰与粉都不满足）。 */
+const yellowish = (p: readonly number[]): boolean => p[0]! - p[2]! > 50 && p[1]! - p[2]! > 40
+
 /** 区域里黄色像素（官方 `Yellow`）在中线左 / 右各有几个（中线两侧各留 3 像素，避开两半环之间的缝）。 */
-function yellowSides(shot: Awaited<ReturnType<typeof shotAround>>): { left: number; right: number } {
+function yellowSides(shot: Awaited<ReturnType<typeof shotAround>>, isYellow: (p: readonly number[]) => boolean = (p) => near(p, YELLOW, 24)): { left: number; right: number } {
   let left = 0
   let right = 0
   for (let y = 0; y < shot.size; y++) {
     for (let x = 0; x < shot.size; x++) {
-      if (!near(shot.at(x, y), YELLOW, 24)) continue
+      if (!isYellow(shot.at(x, y))) continue
       if (x < shot.half - 3) left += 1
       else if (x > shot.half + 3) right += 1
     }
   }
   return { left, right }
+}
+
+/** 以 (cx, cy) 为中心的窗口里离 `colour` 最近的像素的色差（三通道最大差）；线只有两三个像素宽，抗锯齿后正中心那个像素不一定是满覆盖。 */
+function closestInWindow(shot: Awaited<ReturnType<typeof shotAround>>, colour: Rgb, radius: number): number {
+  let best = 255
+  for (let y = shot.half - radius; y <= shot.half + radius; y++) {
+    for (let x = shot.half - radius; x <= shot.half + radius; x++) {
+      const p = shot.at(x, y)
+      best = Math.min(best, Math.max(Math.abs(p[0] - colour[0]), Math.abs(p[1] - colour[1]), Math.abs(p[2] - colour[2])))
+    }
+  }
+  return best
 }
 
 function expectXY(actual: { x: number; y: number }, expected: { x: number; y: number }, label: string): void {
@@ -232,7 +247,7 @@ test('2 逐帧标记：每一帧一个采样点，按住的帧画深灰圆加对
   expect(last.discRadiusPx).toBeCloseTo(2 * play.scale, 6)
   const heldShot = await shotAround(page, play, last.x, last.y, 24)
   expect(near(heldShot.at(heldShot.half, heldShot.half), GRAY4, 24), `按住的采样点圆心像素 ${heldShot.at(heldShot.half, heldShot.half)}`).toBe(true)
-  const heldYellow = yellowSides(heldShot)
+  const heldYellow = yellowSides(heldShot, yellowish)
   expect(heldYellow.left, '左键按住：左半环有黄色').toBeGreaterThan(0)
   expect(heldYellow.right, '左键按住：右半没有黄色').toBe(0)
 
@@ -272,7 +287,7 @@ test('3 光标轨迹：折线顶点是存活帧的坐标，线上的点是粉色
   // 像素：相邻两个顶点的中点在折线中线上，是粉色（官方 `Pink2`）。
   const mid = { x: (r800.path.vertices[2]!.x + r800.path.vertices[3]!.x) / 2, y: (r800.path.vertices[2]!.y + r800.path.vertices[3]!.y) / 2 }
   const midShot = await shotAround(page, play, mid.x, mid.y, 20)
-  expect(near(midShot.at(midShot.half, midShot.half), PINK2, 40), `折线中点像素 ${midShot.at(midShot.half, midShot.half)}`).toBe(true)
+  expect(closestInWindow(midShot, PINK2, 2), `折线中点附近最接近粉色的像素色差`).toBeLessThanOrEqual(30)
 
   // 三档：同一个时刻 4000，(3800, 4000] 2 个顶点；(3200, 4000] 8 个；(2000, 4000] 20 个（每 100 ms 一帧）。
   const counts: Record<number, number> = {}
@@ -320,7 +335,7 @@ test('4 隐藏游玩光标：光标本体消失、轨迹还在；这个开关只
   const v1 = r.path.vertices[r.path.vertices.length - 3]!
   const v2 = r.path.vertices[r.path.vertices.length - 2]!
   const midShot = await shotAround(page, play, (v1.x + v2.x) / 2, (v1.y + v2.y) / 2, 20)
-  expect(near(midShot.at(midShot.half, midShot.half), PINK2, 40), `隐藏光标后折线中点像素 ${midShot.at(midShot.half, midShot.half)}`).toBe(true)
+  expect(closestInWindow(midShot, PINK2, 2), `隐藏光标后折线中点附近最接近粉色的像素色差`).toBeLessThanOrEqual(30)
 
   // 回实况：开关存在设置里，但实况里没有叠层、不隐藏光标；回放面板、钩子都不存在（故事 275）。
   await page.keyboard.press('Escape')
