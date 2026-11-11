@@ -10,6 +10,7 @@ import { closeSongSelectMods, openSongSelectMods } from './songSelect43d'
 import { installTrackTimeCapture } from './trackTime'
 import { waitForGameplayPlaying } from './gameplayReady'
 import { buildOsz17b, type StageBox } from './osu17b-fixtures'
+import { buildConcentricRingsPng, buildFramedSquarePng, buildOsuSkinOsk, buildSolidColorPng } from './skin39d'
 
 /** 时值色板（字面量）：除数 → 0xRRGGBB。 */
 export const SY_TINT = { one: 0xffffff, two: 0xe0435c, three: 0xb864e8, four: 0x4d8cff, eight: 0xf2e34d } as const
@@ -58,6 +59,7 @@ ${objects.join('\n')}
  *   4000（1 / 1，白）、4250（1 / 4，蓝）、4500（1 / 2，红）、4667（2 / 3 拍，1 / 3，紫）、5000（1 / 1，白）。
  * 一条单段滑条（96,280 → 201,280，105 px = 750 ms）：头 4250（蓝），尾 5000（白）。
  * 一条往返滑条（300,280 → 370,280，70 px 两段，一段 500 ms）：头 4000（白），折返 4500（红），尾 5000（白）。
+ * 一条头尾异色的单段滑条（100,200 → 152,200，52.5 px = 375 ms）：头 4125（1 / 8，黄），尾 4500（红）——旧版皮肤才画滑条尾，靠它读尾的取色。
  * 4200 ms 时它们都在场（AR 5，TimePreempt 1200）。
  */
 export const OSU_CIRCLES = [
@@ -69,6 +71,7 @@ export const OSU_CIRCLES = [
 ] as const
 export const OSU_SLIDER_A = { headMs: 4250, tailMs: 5000, headTint: SY_TINT.four, tailTint: SY_TINT.one } as const
 export const OSU_SLIDER_B = { headMs: 4000, repeatMs: 4500, tailMs: 5000, headTint: SY_TINT.one, repeatTint: SY_TINT.two, tailTint: SY_TINT.one } as const
+export const OSU_SLIDER_C = { headMs: 4125, tailMs: 4500, headTint: SY_TINT.eight, tailTint: SY_TINT.two } as const
 export const OSU_SEE_ALL_MS = 4200
 
 export function osuSynesthesiaOsz(): Buffer {
@@ -76,6 +79,7 @@ export function osuSynesthesiaOsz(): Buffer {
     ...OSU_CIRCLES.map((c, i) => `${c.x},${c.y},${c.timeMs},${i === 0 ? 5 : 1},0,0:0:0:0:`),
     '96,280,4250,2,0,L|201:280,1,105',
     '300,280,4000,2,0,L|370:280,2,70',
+    '100,200,4125,2,0,L|152:200,1,52.5',
   ]
   return buildOsz17b(mapText(0, '22l OSU', 922001, objects), '22l-osu.osu', 12000)
 }
@@ -96,10 +100,40 @@ export function catchSynesthesiaOsz(): Buffer {
   return buildOsz17b(mapText(2, '22l CATCH', 922002, objects), '22l-catch.osu', 12000)
 }
 
+/** 设置页导入皮肤（同 `39d-osu-legacy-texture-sizes.spec.ts`），回到选歌页。 */
+async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
+  await page.getByTestId('toolbar-settings').click()
+  await expect(page.getByTestId('settings-screen')).toBeVisible()
+  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-22l.osk', mimeType: 'application/octet-stream', buffer: osk })
+  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
+  const closeButton = page.getByTestId('settings-close')
+  if (await closeButton.count()) await closeButton.click()
+  else await page.keyboard.press('Escape')
+  await expect(page.getByTestId('song-select')).toBeVisible()
+}
+
+/**
+ * 旧版皮肤夹具：白色的圆 / 滑条球 / 滑条尾贴图（不透明方块，只为让「染色 = 强调色」肉眼可见），接近圈用透明小图藏起来，`AllowSliderBallTint: 1` 让球跟强调色。
+ * 贴图是代码里现生成的纯色 PNG，不是任何官方资源。
+ */
+export function legacySkinOsk22l(): Buffer {
+  return buildOsuSkinOsk(
+    {
+      'hitcircle.png': buildConcentricRingsPng(128, 14, [255, 255, 255], [215, 215, 215]),
+      'approachcircle.png': buildSolidColorPng(8, 8, [0, 0, 0, 0]),
+      'sliderb0.png': buildFramedSquarePng(64, 8, [255, 255, 255], [190, 190, 190]),
+      'sliderendcircle.png': buildConcentricRingsPng(128, 14, [255, 255, 255], [215, 215, 215]),
+    },
+    [200, 200, 200],
+    { AllowSliderBallTint: 1 },
+  )
+}
+
 /** 首页 → 选歌导入 `.osz` → Mods 浮层点 `chips` → 关浮层 → 开始 → 等时钟真的在走。返回舞台矩形与 osu!px → 视口坐标换算（同 `startPlay17b`）。 */
-export async function startPlayWithChips(page: Page, osz: Buffer, fileName: string, chips: readonly string[]): Promise<{ box: StageBox; toClient: (x: number, y: number) => { x: number; y: number } }> {
+export async function startPlayWithChips(page: Page, osz: Buffer, fileName: string, chips: readonly string[], osk?: Buffer): Promise<{ box: StageBox; toClient: (x: number, y: number) => { x: number; y: number } }> {
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
+  if (osk) await importSkinViaSettings(page, osk)
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${fileName}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
   if (chips.length > 0) {
