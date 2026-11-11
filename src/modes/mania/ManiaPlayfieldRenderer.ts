@@ -550,7 +550,7 @@ function readJudgementTints(): JudgementTints {
   const style = getComputedStyle(document.documentElement)
   const pick = (name: string, value: string): number => {
     const pixi = cssColourToPixi(value)
-    if (pixi === null && value.trim() !== '') console.warn(`判定字令牌 ${name} 读不出颜色（「${value}」），回落白色`)
+    if (pixi === null && value.trim() !== '') console.warn(`Judgement text token ${name} has no readable colour ("${value}"), falling back to white`)
     return pixi ?? 0xffffff
   }
   return {

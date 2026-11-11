@@ -124,7 +124,7 @@ test('worker 起不来 / 失败 ⇒ 退到分帧，结果仍与同步烘焙逐�
     { name: 'worker 回 ok:false', make: () => fakeWorker('error-response'), reason: /bake failed in worker/ },
     { name: 'worker 触发 error 事件', make: () => fakeWorker('onerror'), reason: /worker error: boom/ },
     { name: 'worker 触发 messageerror', make: () => fakeWorker('messageerror'), reason: /messageerror/ },
-    { name: 'worker 回传长度不对的缓冲', make: () => fakeWorker('short-buffer'), reason: /长度 16/ },
+    { name: 'worker 回传长度不对的缓冲', make: () => fakeWorker('short-buffer'), reason: /length 16/ },
   ]
   for (const c of cases) {
     const made = c.make()

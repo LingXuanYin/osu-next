@@ -17,7 +17,7 @@ export const USER_RATE_PRECISION = 0.01
  *   - 百分之一位上的余数：大于半格上舍，小于半格下舍，恰为半格时看偶数。
  */
 export function clampUserRate(v: number): number {
-  if (Number.isNaN(v)) throw new RangeError('clampUserRate：输入是 NaN')
+  if (Number.isNaN(v)) throw new RangeError('clampUserRate: the input is NaN')
   const c = Math.min(Math.max(v, USER_RATE_MIN), USER_RATE_MAX)
   const s = c.toPrecision(15) // 形如 "1.01500000000000"，c 在 [0.05, 2] 内，必为定点写法
   const dot = s.indexOf('.')

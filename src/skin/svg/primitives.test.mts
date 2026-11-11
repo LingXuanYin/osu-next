@@ -25,12 +25,12 @@ test('assertAscii 对纯 ASCII 文本原样放行', () => {
 })
 
 test('assertAscii 对含中文的文本抛错（防止有人往 SVG 里加中文注释/标签）', () => {
-  assert.throws(() => assertAscii('<svg><!-- 圆形 --></svg>'), /非 ASCII 字符/)
+  assert.throws(() => assertAscii('<svg><!-- 圆形 --></svg>'), /non-ASCII character/)
 })
 
 test('assertAscii 对 Latin-1 补充区字符也抛错（btoa 本身不会拒绝这些字节，但写进 data URI 后不是合法 UTF-8）', () => {
   // U+00E9 = é，属于 btoa() 会接受、但违反本项目"纯 ASCII"约束的区间。
-  assert.throws(() => assertAscii('café'), /非 ASCII 字符/)
+  assert.throws(() => assertAscii('café'), /non-ASCII character/)
 })
 
 test('svgDataUri 的输出尺寸按 RASTER_SCALE 放大，但不改变 viewBox（形状数学保持不变）', () => {

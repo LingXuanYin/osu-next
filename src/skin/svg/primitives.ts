@@ -28,7 +28,7 @@ export function assertAscii(text: string): string {
     const code = text.charCodeAt(i)
     if (code > 0x7f) {
       throw new Error(
-        `SVG 内容含非 ASCII 字符 U+${code.toString(16).padStart(4, '0')}（位置 ${i}）：` +
+        `SVG content has a non-ASCII character U+${code.toString(16).padStart(4, '0')} (position ${i}): ` +
           `${text.slice(Math.max(0, i - 16), i + 16)}`,
       )
     }

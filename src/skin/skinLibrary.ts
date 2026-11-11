@@ -376,7 +376,7 @@ export async function runMigrationPlan(plan: readonly MigrationStep[], ports: Mi
         wroteThisRun = true
       } else if (step.kind === 'readback') {
         const got = await ports.readback(step.id)
-        if (got !== step.key) throw new Error(`回读不一致：${step.id}`)
+        if (got !== step.key) throw new Error(`Read-back mismatch: ${step.id}`)
       } else if (step.kind === 'select') {
         await ports.select(step.id)
       } else {

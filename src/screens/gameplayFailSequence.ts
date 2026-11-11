@@ -120,7 +120,7 @@ export function startFailAudioSequence(
   const phaseMs = Math.max(0, options.phaseMs ?? 0)
   const base = options.base
   if (phaseMs > 0 && base === undefined) {
-    throw new Error('startFailAudioSequence：扫频从中途（phaseMs > 0）开始时必须给出 base，起点是相对基准速率的乘数')
+    throw new Error('startFailAudioSequence: base is required when the sweep starts mid-way (phaseMs > 0), the start point is a multiplier relative to the base rate')
   }
   const finished = phaseMs >= durationMs
 

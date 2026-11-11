@@ -63,7 +63,7 @@ export function buildStepFrameTimes(input: StepFrameInput): number[] {
     // 跳过不晚于 last 的事件与非重要事件。last 只增不减，所以游标只增不减。
     while (i < events.length && (events[i]!.timeMs <= last || !events[i]!.important)) i++
     const spacing = spacingAtMs(last)
-    if (!(spacing > 0)) throw new Error(`buildStepFrameTimes：spacingAtMs(${last}) 必须为正数，实际 ${spacing}`)
+    if (!(spacing > 0)) throw new Error(`buildStepFrameTimes: spacingAtMs(${last}) must be positive, got ${spacing}`)
     const grid = last + spacing
     const next = i < events.length && events[i]!.timeMs <= grid ? events[i]!.timeMs : grid
     if (next > endMs) break

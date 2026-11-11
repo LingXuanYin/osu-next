@@ -74,7 +74,7 @@ export function readArgonPalette(): ArgonPalette {
     const value = style.getPropertyValue(name)
     if (value.trim() === '') return fallback
     const pixi = cssColourToPixi(value)
-    if (pixi === null) console.warn(`Argon 令牌 ${name} 读不出颜色（「${value}」），回落默认值`)
+    if (pixi === null) console.warn(`Argon token ${name} has no readable colour ("${value}"), falling back to the default`)
     return pixi ?? fallback
   }
   const slots = {} as Record<ArgonSlot, number>

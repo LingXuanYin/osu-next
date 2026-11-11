@@ -125,7 +125,7 @@ export class ScoreProcessor {
 
   revertResult(result: JudgementResult): void {
     if (!this.trackHitEvents) {
-      throw new Error('trackHitEvents=false 时不支持 revertResult（调用方在不支持回退的实例上尝试了 seek）');
+      throw new Error('revertResult is not supported when trackHitEvents=false (the caller tried to seek on an instance that cannot revert)');
     }
 
     // 差值回退：不依赖回退顺序，直接置绝对值会依赖（同一帧内多个判定场景）。
@@ -150,7 +150,7 @@ export class ScoreProcessor {
     }
 
     if (this.hitEvents.length === 0) {
-      throw new Error('revertResult 但 hitEvents 已空——apply/revert 未配对调用');
+      throw new Error('revertResult called but hitEvents is already empty - apply/revert calls are unpaired');
     }
     this.lastHitObject = this.hitEvents[this.hitEvents.length - 1]!.lastHitObject;
     this.hitEvents.pop();

@@ -23,7 +23,7 @@ function fakeEntry(judgedAtMs: number): JudgementStackEntry {
 test('push()：新条目 judgedAtMs 早于栈顶时抛错——M9（去掉这条检查）的直接靶子', () => {
   const stack = new JudgementStack()
   stack.push(fakeEntry(100))
-  assert.throws(() => stack.push(fakeEntry(50)), /单调性被违反/)
+  assert.throws(() => stack.push(fakeEntry(50)), /monotonicity violated/)
   // 抛错不应该污染栈——失败的 push 没有把条目留在栈里。
   assert.equal(stack.length, 1)
 })
@@ -38,7 +38,7 @@ test('push()：相等的 judgedAtMs 允许入栈（同一帧内多条判定共�
 test('checkMonotonic()：纯校验，不产生副作用——校验失败不会把栈弄脏，也不需要真的调用 push 才能测', () => {
   const stack = new JudgementStack()
   stack.push(fakeEntry(100))
-  assert.throws(() => stack.checkMonotonic(50), /单调性被违反/)
+  assert.throws(() => stack.checkMonotonic(50), /monotonicity violated/)
   assert.doesNotThrow(() => stack.checkMonotonic(100))
   assert.doesNotThrow(() => stack.checkMonotonic(150))
   assert.equal(stack.length, 1, 'checkMonotonic 本身不应该改变栈')

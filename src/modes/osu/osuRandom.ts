@@ -111,7 +111,7 @@ const BORDER_DISTANCE_Y = f(BASE_SIZE.y * f(0.375))
 
 /** `Math.Clamp(float, float, float)`：min > max 时官方抛 `ArgumentException`；NaN 原样通过。 */
 function clamp(value: number, min: number, max: number): number {
-  if (min > max) throw new RangeError(`Math.Clamp: min ${min} 大于 max ${max}（官方抛 ArgumentException）`)
+  if (min > max) throw new RangeError(`Math.Clamp: min ${min} is greater than max ${max} (the official implementation throws ArgumentException)`)
   if (value < min) return min
   if (value > max) return max
   return value
@@ -544,7 +544,7 @@ function toWorkObjects(stacked: readonly StackedObject[], radius: number): WorkO
   let last: WorkObject | null = null
 
   for (const { object } of stacked) {
-    if (object.kind === 'maniaHold') throw new RangeError('osu! 的 Random 不处理 maniaHold')
+    if (object.kind === 'maniaHold') throw new RangeError('The osu! Random does not handle maniaHold')
 
     // `OsuHitObject.UpdateComboInformation`（OsuHitObject.cs:191-209），`BeatmapProcessor.PreProcess` 按物件顺序调用它。
     let indexInCurrentCombo = last === null ? 0 : last.indexInCurrentCombo + 1

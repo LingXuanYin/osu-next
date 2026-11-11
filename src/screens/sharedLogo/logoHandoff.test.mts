@@ -290,10 +290,10 @@ test('endMs：intro→menu 100（FadeOut 300 被 FadeIn 100 取代）；menu→s
 // ---------- 未定义的交接必须报错 ----------
 
 test('没有这条交接的规则时报错：没有上一个 owner、menu→loader、loader→select enter、menu→select resume', () => {
-  assert.throws(() => planLogoHandoff(null, 'menu', 'enter'), /没有这条交接的规则/)
-  assert.throws(() => planLogoHandoff(menuPrev, 'loader', 'enter'), /没有这条交接的规则/)
-  assert.throws(() => planLogoHandoff({ owner: 'loader', last: frame(300, 120, 0.15, 1) }, 'select', 'enter'), /没有这条交接的规则/)
-  assert.throws(() => planLogoHandoff(menuPrev, 'select', 'resume'), /没有这条交接的规则/)
+  assert.throws(() => planLogoHandoff(null, 'menu', 'enter'), /No rule for this handoff/)
+  assert.throws(() => planLogoHandoff(menuPrev, 'loader', 'enter'), /No rule for this handoff/)
+  assert.throws(() => planLogoHandoff({ owner: 'loader', last: frame(300, 120, 0.15, 1) }, 'select', 'enter'), /No rule for this handoff/)
+  assert.throws(() => planLogoHandoff(menuPrev, 'select', 'resume'), /No rule for this handoff/)
 })
 
 // ---------- 05e 接线轮：前一个占位者不是选歌页的到达 ----------

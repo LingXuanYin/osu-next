@@ -195,7 +195,7 @@ export class GameplayScene {
     try {
       handle = await decode(bytes, guessImageMime(filename))
     } catch (err) {
-      console.warn(`[GameplayScene] 背景图解码失败，保持渐变兜底: ${filename}`, err)
+      console.warn(`[GameplayScene] Background image failed to decode, keeping the gradient fallback: ${filename}`, err)
       return
     }
     if (this.#disposed || token !== this.#backgroundToken) {

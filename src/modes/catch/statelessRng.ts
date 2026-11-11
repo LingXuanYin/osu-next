@@ -47,7 +47,7 @@ export function nextULong(seed: number, series = 0): bigint {
 /** 官方 `NextInt(int maxValue, int seed, int series = 0)`——`[0, maxValue)` 的整数。 */
 export function nextInt(maxValue: number, seed: number, series = 0): number {
   if (!Number.isInteger(maxValue) || maxValue <= 0) {
-    throw new RangeError(`nextInt: maxValue 必须是正整数，实际 ${maxValue}`)
+    throw new RangeError(`nextInt: maxValue must be a positive integer, got ${maxValue}`)
   }
   return Number(nextULong(seed, series) % BigInt(maxValue))
 }

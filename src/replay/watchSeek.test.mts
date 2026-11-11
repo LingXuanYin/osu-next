@@ -83,7 +83,7 @@ test('buildStepFrameTimes：变速。spacingAtMs 按当前帧时刻取（100 ms 
 })
 
 test('buildStepFrameTimes：间隔不为正数时报错，不死循环', () => {
-  assert.throws(() => buildStepFrameTimes({ events: noEvents, startMs: 0, endMs: 100, spacingAtMs: () => 0 }), /必须为正数/)
+  assert.throws(() => buildStepFrameTimes({ events: noEvents, startMs: 0, endMs: 100, spacingAtMs: () => 0 }), /must be positive/)
 })
 
 const F = [0, 40, 50, 90, 100]
