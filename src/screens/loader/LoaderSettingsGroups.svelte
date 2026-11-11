@@ -135,13 +135,14 @@
     position: relative;
   }
 
-  /* 条目：右留白 20，左边 20 px 是「恢复默认」钮的槽（`SettingsItem.cs:189-205`）；标签与控件间距 5（`:210`）。 */
+  /* 条目：右留白 20，左边 20 px 是「恢复默认」钮的槽（`SettingsItem.cs:189-205`）；标签与控件间距 5（`:210`）。字号 16 = `OsuFont.DEFAULT_FONT_SIZE`。
+     尺寸单位（46c）：同 `LoaderSettingsGroup.svelte` 的注释——过渡屏里乘 `--loader-u`，回放设置面板回落 1 px。开关与滑条的 nub 用设置页共用的 `--settings-nub-*` 令牌，不在这里缩放。 */
   .lsi {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    padding: 0 20px;
-    font-size: 1rem;
+    gap: calc(var(--loader-u, 1px) * 5);
+    padding: 0 calc(var(--loader-u, 1px) * 20);
+    font-size: calc(var(--loader-u, 1px) * 16);
   }
 
   .lsi-label {
@@ -153,7 +154,7 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: calc(var(--loader-u, 1px) * 10);
     cursor: pointer;
   }
 
@@ -261,13 +262,13 @@
   /* 数值提示：悬停、拖动、键盘聚焦时浮在 nub 上方（官方 `OsuSliderBar.TooltipText`，只在悬停 / 拖动时显示）。nub 中心从半个 nub 宽走到右端减半个 nub 宽。 */
   .lsi-tip {
     position: absolute;
-    bottom: calc(100% + 4px);
+    bottom: calc(100% + var(--loader-u, 1px) * 4);
     left: calc(var(--settings-nub-width) / 2 + (100% - var(--settings-nub-width)) * var(--lsi-v, 0));
     transform: translateX(-50%);
-    padding: 1px 6px;
-    border-radius: 4px;
+    padding: calc(var(--loader-u, 1px) * 1) calc(var(--loader-u, 1px) * 6);
+    border-radius: calc(var(--loader-u, 1px) * 4);
     background: var(--surface-0);
-    font-size: 0.8125rem;
+    font-size: calc(var(--loader-u, 1px) * 13);
     line-height: 1.3;
     white-space: nowrap;
     opacity: 0;

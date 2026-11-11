@@ -49,6 +49,7 @@
 </div>
 
 <style>
+  /* 尺寸单位（46c）：结算页在屏幕层，一个官方单位是全局 `--u`（见 `Results.svelte` 样式头注释），下面的长度一律 `calc(var(--u) * 单位数)`。 */
   .stat {
     display: flex;
     flex-direction: column;
@@ -61,13 +62,13 @@
   .stat-header {
     box-sizing: border-box;
     align-self: stretch;
-    height: 12px;
+    height: calc(var(--u) * 12);
     border-radius: 999px;
     background: var(--stat-title-bg);
     color: var(--text-primary);
-    font-size: 12px;
+    font-size: calc(var(--u) * 12);
     font-weight: var(--font-weight-semibold);
-    line-height: 12px;
+    line-height: calc(var(--u) * 12);
     text-align: center;
     overflow: hidden;
     white-space: nowrap;
@@ -79,23 +80,23 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    margin-top: 2px;
+    margin-top: calc(var(--u) * 2);
     white-space: nowrap;
   }
 
-  /* 数值（官方 `StatisticCounter.cs:21-22`）：20、字距 −2（Spacing 是像素值，不随字号换算）、等宽。 */
+  /* 数值（官方 `StatisticCounter.cs:21-22`）：20、字距 −2（Spacing 是单位值，不随字号换算）、等宽。 */
   .stat-value {
-    font-size: 20px;
+    font-size: calc(var(--u) * 20);
     line-height: 1;
-    letter-spacing: -2px;
+    letter-spacing: calc(var(--u) * -2);
     font-variant-numeric: tabular-nums;
     color: var(--text-primary);
   }
 
   /* 满数（官方 `CounterStatistic.cs:56-66`）：12、等宽、字距 −2（同一个像素值，`CounterStatistic.cs:63`），底对齐（`flex-end` 与数值的底线齐）。 */
   .stat-max {
-    font-size: 12px;
-    letter-spacing: -2px;
+    font-size: calc(var(--u) * 12);
+    letter-spacing: calc(var(--u) * -2);
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
   }
@@ -103,8 +104,8 @@
   /* PERFECT（官方 `ComboStatistic.cs:59-68`）：数值右边 10，11、SemiBold，竖直渐变（颜色走令牌）。
    * impeccable `gradient-text` 提示在此保留：观感 parity 优先，官方就是渐变字（`ComboStatistic.cs:65` 的 `ColourInfo.GradientVertical`），票面明写「竖直渐变」。 */
   .stat-perfect {
-    margin-left: 10px;
-    font-size: 11px;
+    margin-left: calc(var(--u) * 10);
+    font-size: calc(var(--u) * 11);
     font-weight: var(--font-weight-semibold);
     line-height: 1;
     letter-spacing: 0;

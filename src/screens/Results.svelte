@@ -304,7 +304,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
 <svelte:window onkeydown={onWindowKeydown} onkeyup={onWindowKeyup} onblur={() => holdDriver?.releaseAll()} />
 
-<main data-testid="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
+<!-- 46c：`data-theme="results"` 让本屏的 `--ov-*` 取 SCREEN_HUES.results（`app.css` 的 `[data-theme='results']`）；此前本屏没有挂主题，落在 `:root` 的兜底色相。 -->
+<main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">结算</h1>
 
@@ -538,9 +539,16 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    *  - 卡下的统计区两侧留 30 = 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:34`），统计区不再封顶：删去了票 43 留下的
    *    `max-width: 640px`（票 46e 第一阶段审查 Q2 裁定：官方结算页没有屏幕级宽度封顶）。
    *  ⚠️ `#app` 是 `display: grid; place-items: center`（`src/app.css`）：`main` 的 `width: 100%` 与 `height: 100vh` 是让它真的占满视口的
-   *  必要声明（同 `SongSelect.svelte` 的 D54 同一处根因、同一处修法）。 */
+   *  必要声明（同 `SongSelect.svelte` 的 D54 同一处根因、同一处修法）。
+   *
+   * 尺寸单位（46c）：结算页在屏幕栈里（屏幕层），进入时工具栏显示（`OsuScreen.HideOverlaysOnEnter` 缺省为假），一个官方单位是全局 `--u`。
+   * 本页与它的两个子组件（`AccuracyCircle`、`StatisticDisplay`）里的长度一律 `calc(var(--u) * 单位数)`：有官方常量的写出处；
+   * 没有的（卡下的统计区是本仓补充，官方 `StatisticsPanel` 是另一种版式）照原来的 px 数当单位数，字号取字阶刻度的数（Body 16、Caption1 14 等），
+   * 与官方元素同比。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
+   * `font-size` 设在 `main` 上（字阶 Body 16），继承字号的文字（底栏按钮等）随之缩放。 */
   main {
-    --results-content-width: 360px;
+    --results-content-width: calc(var(--u) * 360);
+    font-size: calc(var(--u) * 16);
     box-sizing: border-box;
     width: 100%;
     height: 100vh;
@@ -557,20 +565,21 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    * 合计 −40px，与让出的 40px 抵消：判定明细的位置与第 5 轮相同。 */
   /* 46g：评级光晕的模糊半径，由 AccuracyCircle 的 .rank-glow 读取（自定义属性沿 DOM 继承）。 */
   main {
-    --rank-glow: 3px;
+    --rank-glow: calc(var(--u) * 3);
   }
 
+  /* 两侧 30 = 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:34`）；上 12、下 32 是本仓值。 */
   .results-scroll {
     min-height: 0;
     overflow-y: auto;
-    padding: 0.75rem 30px 2rem;
+    padding: calc(var(--u) * 12) calc(var(--u) * 30) calc(var(--u) * 32);
   }
 
   /* 46g（D288）：官方 `OsuScrollbar`（`OsuScrollContainer.cs:88-127`）：宽 10（`:32` SCROLL_BAR_WIDTH）、两侧各留 3 的 margin（`:23-31`）、圆角 5（`:103`）、
    * 最短 30（`:96`，SCROLL_BAR_WIDTH * 3）；平时 Gray8、悬停 GrayF、拖动时高亮。颜色取本仓令牌。
    * 16 px 轨道 = 10 + 2×3；3 px 透明边框 + content-box 裁剪，得到 10 px 宽的可见滑块。 */
   .results-scroll::-webkit-scrollbar {
-    width: 16px;
+    width: calc(var(--u) * 16);
   }
 
   .results-scroll::-webkit-scrollbar-track {
@@ -578,8 +587,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   .results-scroll::-webkit-scrollbar-thumb {
-    min-height: 30px;
-    border: 3px solid transparent;
+    min-height: calc(var(--u) * 30);
+    border: calc(var(--u) * 3) solid transparent;
     border-radius: 999px;
     background: var(--gray-400, #8a8a95) content-box;
     background-clip: content-box;
@@ -597,7 +606,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   .card {
     width: var(--results-content-width);
-    margin: 0 auto 2rem;
+    margin: 0 auto calc(var(--u) * 32);
   }
 
   .stats-area {
@@ -635,7 +644,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     white-space: nowrap;
   }
 
-  /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14 / 难度名 16 / 谱师 12，这里取相对字号）。
+  /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14（`:290`、`:298`）/ 难度名 16（`:171`）/ 谱师 12（`:174`））。
    * 46g 修复轮 C（裁定 5）：各块之间没有额外间距，照官方的 `FillFlowContainer`（无 Spacing）；标题、艺术家之下的 40 是圈的上边距，写在 `AccuracyCircle.svelte`。 */
   .card-info {
     margin: 0;
@@ -643,30 +652,35 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   .info-title {
     margin: 0;
-    font-size: 1.25rem;
+    font-size: calc(var(--u) * 20);
     font-weight: 700;
     overflow-wrap: anywhere;
   }
 
   .info-artist {
     margin: 0;
-    font-size: 0.9rem;
+    font-size: calc(var(--u) * 14);
     color: var(--text-secondary, #999);
     overflow-wrap: anywhere;
   }
 
-  .info-version,
-  .info-creator {
+  .info-version {
     margin: 0;
-    font-size: 0.85rem;
+    font-size: calc(var(--u) * 16);
   }
 
+  .info-creator {
+    margin: 0;
+    font-size: calc(var(--u) * 12);
+  }
+
+  /* 星数与 mods 一行：官方水平流的间距 5（`ExpandedPanelMiddleContent.cs:133`）；字号是本仓值，取字阶 Caption1（14）。 */
   .info-line {
     display: flex;
     justify-content: center;
-    gap: 0.75rem;
+    gap: calc(var(--u) * 5);
     margin: 0;
-    font-size: 0.85rem;
+    font-size: calc(var(--u) * 14);
   }
 
   .info-stars {
@@ -687,12 +701,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   /* 总分（官方 `TotalScoreCounter.cs:60-68`：Torus 60、Light、等宽数字（`FixedWidthText`）、字距 −5、千分位）。
    * 字族与字重用本仓令牌。位于圈下面，底外边距 5（官方 `ExpandedPanelMiddleContent.cs:121-124`）。 */
   .total-score {
-    margin: 0 0 5px;
+    margin: 0 0 calc(var(--u) * 5);
     font-family: var(--font-family-base);
-    font-size: 60px;
+    font-size: calc(var(--u) * 60);
     font-weight: var(--font-weight-light);
     line-height: 1;
-    letter-spacing: -5px;
+    letter-spacing: calc(var(--u) * -5);
     text-align: center;
   }
 
@@ -701,8 +715,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .stat-grid {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    margin: 20px auto 0.5rem;
+    gap: calc(var(--u) * 5);
+    margin: calc(var(--u) * 20) auto calc(var(--u) * 8);
   }
 
   .stat-row {
@@ -713,35 +727,35 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .stat-breakdown {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: calc(var(--u) * 5);
   }
 
   /* 游玩日期（官方 `PlayedOnText.cs:27-29`：底部居中、10、SemiBold）。位于统计网格之下。 */
   .played-on {
-    margin: 0.5rem 0 0;
-    font-size: 10px;
+    margin: calc(var(--u) * 8) 0 0;
+    font-size: calc(var(--u) * 10);
     font-weight: var(--font-weight-semibold);
     color: var(--text-secondary, #999);
   }
 
   .panel {
     text-align: left;
-    margin: 0 auto 1.5rem;
-    padding: 1rem 1.25rem;
+    margin: 0 auto calc(var(--u) * 24);
+    padding: calc(var(--u) * 16) calc(var(--u) * 20);
     border: 1px solid var(--border-default, #333);
-    border-radius: 0.75rem;
+    border-radius: calc(var(--u) * 12);
   }
 
   .panel h2 {
-    margin: 0 0 0.75rem;
-    font-size: 1rem;
+    margin: 0 0 calc(var(--u) * 12);
+    font-size: calc(var(--u) * 16);
     color: var(--text-secondary, #ccc);
   }
 
   .histogram {
     display: flex;
     align-items: flex-end;
-    height: 80px;
+    height: calc(var(--u) * 80);
     gap: 1px;
   }
 
@@ -765,32 +779,33 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .timing-numbers {
     display: flex;
     justify-content: space-around;
-    margin-top: 0.75rem;
+    margin-top: calc(var(--u) * 12);
   }
 
   .timing-item {
     display: grid;
     justify-items: center;
-    gap: 0.25rem;
+    gap: calc(var(--u) * 4);
   }
 
+  /* 字号取字阶：标题、缩写、释义 Caption2（12），读数 Heading2（18）。 */
   .timing-title {
-    font-size: 0.8rem;
+    font-size: calc(var(--u) * 12);
     color: var(--text-secondary, #999);
   }
 
   .timing-abbr {
-    margin-left: 0.35rem;
-    font-size: 0.7rem;
+    margin-left: calc(var(--u) * 6);
+    font-size: calc(var(--u) * 12);
   }
 
   .timing-gloss {
-    font-size: 0.7rem;
+    font-size: calc(var(--u) * 12);
     color: var(--text-secondary, #999);
   }
 
   .timing-value {
-    font-size: 1.1rem;
+    font-size: calc(var(--u) * 18);
   }
 
   .heatmap {
@@ -800,7 +815,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
      * **不能**当本处出处。`300px` 是这个正方形容器自身的边长限制。 */
     display: grid;
     aspect-ratio: 1;
-    max-width: 300px;
+    max-width: calc(var(--u) * 300);
     margin: 0 auto;
     border: 1px solid var(--border-default, #333);
   }
@@ -818,29 +833,31 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .empty-note {
     margin: 0;
     color: var(--text-secondary, #999);
-    font-size: 0.85rem;
+    font-size: calc(var(--u) * 14);
   }
 
   /* 底栏（官方 `ResultsScreen.cs:148-166`）：高 50 = `TwoLayerButton.SIZE_EXTENDED.Y`（`TwoLayerButton.cs:38`），底色 `#333`（`:160`），
-   * 按钮组居中（`:162-169`，间距 5）；回放与重试各 300 宽（`:201`、`:213`）。 */
+   * 按钮组居中（`:162-169`，间距 5）；回放与重试各 300 宽（`:201`、`:213`）。按钮高 40、内边距、圆角是本仓值（官方按钮高没有出处）。 */
   .bottom-bar {
     display: flex;
     justify-content: center;
     align-items: center;
-    gap: 5px;
-    height: 50px;
+    gap: calc(var(--u) * 5);
+    height: calc(var(--u) * 50);
     background: #333;
   }
 
   .bottom-button {
-    flex: 0 1 300px;
+    flex: 0 1 calc(var(--u) * 300);
     min-width: 0;
-    height: 40px;
-    padding: 0 1rem;
-    border-radius: 6px;
+    height: calc(var(--u) * 40);
+    padding: 0 calc(var(--u) * 16);
+    border-radius: calc(var(--u) * 6);
     border: 1px solid var(--border-default, #444);
     background: transparent;
     color: inherit;
+    /* 字号随 u（46c 视觉第 1 轮：原先没写，按钮落在 UA 的 13.33 px 不缩放，2560 宽下字比按钮小一半）。本仓是文字钮（官方是图标钮），取字阶 Caption1（14）的单位数，与工具栏的文字钮一致。 */
+    font-size: calc(var(--u) * 14);
     cursor: pointer;
   }
 

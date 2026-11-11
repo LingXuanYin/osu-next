@@ -194,14 +194,15 @@ test.describe('21b-2：失败层的保存成绩', () => {
     const button = page.getByTestId('fail-save-button')
     await expect(bar).toBeVisible()
     await expect(button).toBeVisible()
-    // 横栏贴着视口底部、全宽、高 50；按钮宽 300（官方 `FailOverlay.cs:29-56`）。
+    // 横栏贴着视口底部、全宽、高 50；按钮宽 300（官方 `FailOverlay.cs:29-56`）。46c：官方单位 × s1（游玩中工具栏隐藏，屏幕层单位等于外层 s1）。
     const viewport = page.viewportSize()!
+    const s1 = Math.min(viewport.width / 1024, viewport.height / 768)
     const barBox = (await bar.boundingBox())!
-    expect(barBox.height).toBeCloseTo(50, 0)
+    expect(barBox.height).toBeCloseTo(50 * s1, 0)
     expect(barBox.x).toBeCloseTo(0, 0)
     expect(barBox.width).toBeCloseTo(viewport.width, 0)
     expect(barBox.y + barBox.height).toBeCloseTo(viewport.height, 0)
-    expect((await button.boundingBox())!.width).toBeCloseTo(300, 0)
+    expect((await button.boundingBox())!.width).toBeCloseTo(300 * s1, 0)
     await expect(button).toHaveAttribute('data-state', 'unsaved')
     await expect(button).toHaveAttribute('aria-label', '保存成绩')
     await expect(button).toBeEnabled()

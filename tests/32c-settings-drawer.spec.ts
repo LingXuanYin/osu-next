@@ -125,24 +125,24 @@ SliderTickRate:1
 }
 
 test.describe('32c 设置抽屉（第一阶段结构）', () => {
-  test('A 入口与几何：贴左、宽 570、压暗屏幕、推屏 28.5 px', async ({ page }) => {
+  test('A 入口与几何：贴左、宽 570、压暗屏幕、推屏 28.5（外层单位 × s1）', async ({ page }) => {
     await gotoSongSelect(page)
     await openSettingsFromToolbar(page)
+    // 46c：设置面板在屏幕层之外，尺寸是外层单位 × s1（s1 = min(W/1024, H/768)）。
+    const viewport = page.viewportSize()!
+    const s1 = Math.min(viewport.width / 1024, viewport.height / 768)
 
     // 抽屉贴左：位移动画走完之后 x 为 0，宽为官方 570。
     await expect.poll(async () => (await drawerShell(page).boundingBox())?.x).toBe(0)
     const box = await drawerShell(page).boundingBox()
     expect(box).not.toBeNull()
-    expect(box!.width).toBe(OFFICIAL_DRAWER_WIDTH)
+    expect(box!.width).toBeCloseTo(OFFICIAL_DRAWER_WIDTH * s1, 1)
 
     await expect(page.getByTestId('screen-dim')).toBeVisible()
-    // 推屏：每帧 DampContinuously 趋近，到位后落在目标值（`App.svelte` 的 pushStep 到位即归位）。
+    // 推屏：每帧 DampContinuously 趋近，到位后落在目标值（`App.svelte` 的 pushStep 到位即归位）。屏幕外层的 `left` 读的就是它。
     await expect
-      .poll(async () => {
-        const raw = await page.locator('.screen-stage').evaluate((el) => getComputedStyle(el).getPropertyValue('--settings-push').trim())
-        return Number.parseFloat(raw)
-      })
-      .toBeCloseTo(OFFICIAL_PUSH_PX, 6)
+      .poll(async () => page.locator('.screen-stage').evaluate((el) => Number.parseFloat(getComputedStyle(el).left)))
+      .toBeCloseTo(OFFICIAL_PUSH_PX * s1, 1)
   })
 
   test('B 时序：抽屉的进场动画时长为 600 ms（官方 TRANSITION_LENGTH）', async ({ page }) => {

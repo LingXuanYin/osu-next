@@ -74,36 +74,37 @@
 </GameplayMenu>
 
 <style>
-  /* 横栏：贴着遮罩的底边，全宽，高 50，`#333`（令牌 `--fail-save-bar`）。内边距 10 把按钮挤到 30 高；按钮宽 300，水平居中。 */
+  /* 横栏：贴着遮罩的底边，全宽，高 50，`#333`（令牌 `--fail-save-bar`）。内边距 10 把按钮挤到 30 高；按钮宽 300，水平居中。
+     尺寸单位（46c）：失败层在游玩屏的屏幕层里，游玩期间工具栏隐藏，屏幕层单位等于外层单位 s1（理由见 `GameplayMenu.svelte` 样式头注释），一律 `calc(var(--s1) * 官方单位数)`。 */
   .save-bar {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
-    height: 50px;
+    height: calc(var(--s1) * 50);
     box-sizing: border-box;
-    padding: 10px;
+    padding: calc(var(--s1) * 10);
     display: flex;
     align-items: stretch;
     justify-content: center;
-    gap: 5px;
+    gap: calc(var(--s1) * 5);
     background: var(--fail-save-bar);
   }
 
   .save-button {
     position: relative;
     isolation: isolate;
-    flex: 0 0 300px;
-    width: 300px;
+    flex: 0 0 calc(var(--s1) * 300);
+    width: calc(var(--s1) * 300);
     margin: 0;
     padding: 0;
     border: 0;
-    border-radius: 10px;
+    border-radius: calc(var(--s1) * 10);
     background-color: var(--fail-save-idle);
     color: #fff;
     font: inherit;
     cursor: pointer;
-    box-shadow: 0 0 5px rgba(0, 0, 0, 0.04);
+    box-shadow: 0 0 calc(var(--s1) * 5) rgba(0, 0, 0, 0.04);
     transform: scale(1);
     /* 状态色 500 ms InOutExpo（`DownloadButton.cs:46-70`）；禁用时的乘 #999 200 ms OutQuint（`OsuAnimatedButton.cs:73`）；
        松开时回弹 1000 ms（官方 OutElastic，无法用三次贝塞尔表达，见 app.css 缓动注释，这里取 OutQuint 的同一条曲线）。 */
@@ -158,7 +159,7 @@
     align-items: center;
     justify-content: center;
     height: 100%;
-    font-size: 13px; /* 图标高 = 1em：官方 `Size = new Vector2(13)`（`GrayButton.cs:44`） */
+    font-size: calc(var(--s1) * 13); /* 图标高 = 1em：官方 `Size = new Vector2(13)`（`GrayButton.cs:44`） */
   }
 
   .save-icon {
@@ -171,16 +172,16 @@
   /* 对勾叠在中心，已保存时缩放到位并让位给下载图标：下载左移 8，对勾放在右侧 8（`DownloadButton.cs:57-69` 的 `X = 8`、`MoveToX(-8)`）。 */
   .save-icon.check {
     position: absolute;
-    transform: translateX(8px) scale(0);
+    transform: translateX(calc(var(--s1) * 8)) scale(0);
     opacity: 0;
   }
 
   .save-button[data-state='saved'] .save-icon.download {
-    transform: translateX(-8px);
+    transform: translateX(calc(var(--s1) * -8));
   }
 
   .save-button[data-state='saved'] .save-icon.check {
-    transform: translateX(8px) scale(1);
+    transform: translateX(calc(var(--s1) * 8)) scale(1);
     opacity: 1;
   }
 </style>
