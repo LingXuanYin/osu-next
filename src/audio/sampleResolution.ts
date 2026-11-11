@@ -47,6 +47,8 @@ export interface SampleLike {
    *  覆写的固定名（如 banana 的两个官方 `Gameplay/...` 查找名）本身带斜杠,不可能是谱面压缩包里
    *  的合法扁平文件名,这里显式建模而不是依赖"归档天然查不到"这个偶然结果。 */
   skinOnly?: boolean
+  /** 39g：官方 `LegacyHitSampleInfo.IsLayered`（见 `HitSample.isLayered`）。`SamplePlayer#resolve` 在皮肤这一层按 `LayeredHitSounds` 判是否静音。 */
+  isLayered?: boolean
 }
 
 /** 官方 `DrawableHitObject.MINIMUM_SAMPLE_VOLUME`——控制点/物件即使显式写 0，实际播放音量也不

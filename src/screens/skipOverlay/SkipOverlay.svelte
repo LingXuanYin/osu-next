@@ -39,7 +39,7 @@
     startTimeMs: number
     /** 官方 `displayTime`：创建那一刻的谱面时间（前缀用法 = 本局 `clock.play` 的起播值，可为负）。 */
     displayTimeMs: number
-    /** 宿主要不要显示（尾声用法由宿主在「通关且故事板未放完」时置真；前缀用法恒真）。 */
+    /** 宿主要不要显示。前奏与尾声两种用法现在都恒真：尾声按钮（37c）由宿主在「通关且故事板未放完」时才挂载实例，见 `skipOutro.ts`。 */
     shown?: boolean
     /** 官方 `AllowSkipping && AllowGameplayOverlays`；本仓恒真。 */
     enabled?: boolean

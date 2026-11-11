@@ -317,3 +317,28 @@ test('getConfig：SpinnerBackground 读 [Colours] 的自定义色，没声明为
   const none = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[General]\nName: x\n'), comboColours: null })
   assert.equal(none.getConfig('SpinnerBackground'), undefined)
 })
+
+// 39g：`OsuSkinColour` 的其余三个（`OsuSkinColour.cs:8-10`）：`SliderBall`（`LegacySliderBall.cs:47`）、`SliderBorder`（`LegacySliderBody.cs:19`）、`SliderTrackOverride`（`LegacySliderBody.cs:23`）。
+// 经 `SkinCustomColourLookup` 查 `[Colours]` 的同名键；消费侧当不透明色用，丢弃 alpha。
+for (const key of ['SliderBall', 'SliderBorder', 'SliderTrackOverride'] as const) {
+  test(`getConfig：${key} 读 [Colours] 的自定义色，没声明为 undefined`, () => {
+    const declared = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni(`[Colours]\n${key}: 40,50,60\n`), comboColours: null })
+    assert.deepEqual(declared.getConfig(key), { r: 40, g: 50, b: 60 })
+    const none = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[Colours]\nSpinnerBackground: 1,2,3\n'), comboColours: null })
+    assert.equal(none.getConfig(key), undefined)
+  })
+}
+
+// 39g：滑条球的逐帧是 `GetTextures("sliderb", …, animatable: true, animationSeparator: "")`（`LegacySliderBall.cs:48`）：帧名 `sliderb0`、`sliderb1`……没有分隔符，从 0 起连续取到第一个缺的为止
+// （`LegacySkinExtensions.cs:92-108` 的 `getFrameName` = `{componentName}{animationSeparator}{i}`）。
+test('getAnimationFrameUrls：分隔符可给，空串时取 sliderb0、sliderb1……，缺口处停', () => {
+  const files = new Map([
+    ['sliderb0.png', bytesOf('f0')],
+    ['sliderb1.png', bytesOf('f1')],
+    ['sliderb3.png', bytesOf('f3')],
+    ['sliderb-0.png', bytesOf('dash0')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.deepEqual(layer.getAnimationFrameUrls('sliderb', '').map(decodeDataUri), ['fake-bytes:f0', 'fake-bytes:f1'])
+  assert.deepEqual(layer.getAnimationFrameUrls('sliderb').map(decodeDataUri), ['fake-bytes:dash0'], '缺省分隔符仍是 -')
+})

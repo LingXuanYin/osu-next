@@ -15,6 +15,7 @@ import type { Storyboard } from '../../storyboard/types.ts'
 import { computeCanvas } from '../../storyboard/layout.ts'
 import { resourceCounts } from '../backdrop/resourceCounts.ts'
 import { spriteFramePaths } from './math.ts'
+import { StoryboardFramePlan } from '../../storyboard/spriteFrames.ts'
 
 /** 素材字节 = [宽, 高]；解码 = 按字节造一个对应尺寸的纹理。 */
 function makeCache(sizes: Record<string, [number, number]> = {}, fallback: [number, number] = [100, 50]) {
@@ -303,6 +304,78 @@ test('动画：随时钟切帧，路径带序号；LoopForever 回绕；纹理�
     ['sb/boom0.png', 10],
     ['sb/boom1.png', 20],
   ])
+})
+
+test('D374：帧数 ≤ 0 的动画不画、不请求任何素材（官方 `TextureAnimation` 没有帧、精灵没有贴图）；生命周期照常（同层别的精灵不受影响）', async () => {
+  const sb = makeStoryboard([
+    makeLayer('Foreground', [
+      makeSprite({ kind: 'animation', path: 'sb/zero.png', frameCount: 0, frameDelayMs: 100, commands: visibleFrom(0, 5000) }),
+      makeSprite({ kind: 'animation', path: 'sb/neg.png', frameCount: -3, frameDelayMs: 100, commands: visibleFrom(0, 5000) }),
+      makeSprite({ path: 'sb/plain.png', commands: visibleFrom(0, 5000) }),
+    ]),
+  ])
+  const { stage, requested } = await readyStage(sb)
+  for (const t of [0, 1000, 4999]) {
+    stage.update(t, true, 0)
+    assert.deepEqual(stage.getState().sprites.map((s) => s.path), ['sb/plain.png'], `t=${t}`)
+  }
+  assert.ok(!requested.some((p) => p.includes('zero') || p.includes('neg')), `不该为没有帧的动画请求素材：${requested.join(',')}`)
+})
+
+// 37c：`UseSkinSprites` 的帧计划与来自皮肤的纹理（官方 `DrawableStoryboardAnimation.skinSourceChanged`：帧数取皮肤里连续有几张，不看 FrameCount）。
+async function skinStage(storyboard: Storyboard, skinTextures: Record<string, { size: [number, number]; scaleAdjust?: number }>) {
+  const skin = {
+    has: (name: string) => name in skinTextures,
+    texture: (name: string) => (name in skinTextures ? { bytes: new Uint8Array(skinTextures[name].size), scaleAdjust: skinTextures[name].scaleAdjust ?? 1 } : undefined),
+  }
+  const cache = new StoryboardTextureCache({
+    resolveAsset: () => new Uint8Array([100, 50]),
+    decode: async (bytes) => {
+      const texture = makeTexture(bytes[0], bytes[1])
+      return { texture, dispose: () => texture.destroy(true) }
+    },
+    skin,
+  })
+  const frames = new StoryboardFramePlan(skin)
+  const paths = new Set<string>()
+  for (const layer of storyboard.layers) for (const e of layer.elements) if (e.kind === 'sprite' || e.kind === 'animation') for (const p of frames.framesOf(e)) paths.add(p)
+  await cache.prefetch(paths)
+  const stage = new StoryboardStage({ storyboard, scope: 'underlay', cache, frames, width: 640, height: 480 })
+  return { stage, cache }
+}
+
+test('UseSkinSprites 动画：帧数取皮肤里的（2 张），循环周期按 2 帧算而不是 FrameCount（9）；每帧的纹理取自皮肤', async () => {
+  const sb = oneSprite({ kind: 'animation', path: 'boom.png', frameCount: 9, frameDelayMs: 100, loopType: 'LoopForever', commands: visibleFrom(1000, 5000) })
+  const { stage } = await skinStage(sb, { boom0: { size: [10, 10] }, boom1: { size: [20, 20] } })
+  const seen: Array<[string, number]> = []
+  for (const t of [1000, 1100, 1200, 1300]) {
+    stage.update(t, true, 0)
+    const s = stage.getState().sprites[0]
+    seen.push([s.path, s.bounds.width])
+  }
+  assert.deepEqual(seen, [
+    ['skin:boom0', 10],
+    ['skin:boom1', 20],
+    ['skin:boom0', 10],
+    ['skin:boom1', 20],
+  ])
+})
+
+test('UseSkinSprites 动画：FrameCount 为 0 时官方照样取皮肤的帧（走皮肤那一支，不看 FrameCount）', async () => {
+  const sb = oneSprite({ kind: 'animation', path: 'boom.png', frameCount: 0, frameDelayMs: 100, commands: visibleFrom(0, 5000) })
+  const { stage } = await skinStage(sb, { boom0: { size: [10, 10] } })
+  stage.update(500, true, 0)
+  assert.deepEqual(stage.getState().sprites.map((s) => s.path), ['skin:boom0'])
+})
+
+test('皮肤里 @2x 的图（ScaleAdjust = 2）显示成一半大（官方 `Size = Texture.DisplayWidth/Height`，`DrawableStoryboardSprite.cs:129`）；故事板自己的文件不缩', async () => {
+  const sb = makeStoryboard([makeLayer('Foreground', [makeSprite({ path: 'hd.png', at: { x: 100, y: 100 }, commands: visibleFrom(0, 1000) }), makeSprite({ path: 'own.png', at: { x: 300, y: 100 }, commands: visibleFrom(0, 1000) })])])
+  const { stage } = await skinStage(sb, { hd: { size: [40, 20], scaleAdjust: 2 } })
+  stage.update(500, true, 0)
+  const byPath = Object.fromEntries(stage.getState().sprites.map((s) => [s.path, s.bounds]))
+  assert.equal(byPath['skin:hd'].width, 20)
+  assert.equal(byPath['skin:hd'].height, 10)
+  assert.equal(byPath['own.png'].width, 100)
 })
 
 test('纹理未就绪：不画、只发起请求；就绪后下一帧出现；找不到素材的永远不画', async () => {

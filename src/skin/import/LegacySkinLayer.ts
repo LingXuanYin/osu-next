@@ -52,6 +52,9 @@ const CATCH_COLOUR_CONFIG_KEYS: Readonly<Record<string, 'hyperDash' | 'hyperDash
   HyperDashAfterImage: 'hyperDashAfterImage',
 })
 
+/** 官方 `OsuSkinColour`（`OsuSkinColour.cs:8-11`）里本仓消费的几个：`getConfig` 收到这些键时查 `[Colours]` 的同名自定义色（`SkinCustomColourLookup`，`OsuLegacySkinTransformer.cs:296-297`）。 */
+const OSU_SKIN_COLOUR_KEYS: ReadonlySet<string> = new Set(['SliderTrackOverride', 'SliderBorder', 'SliderBall', 'SpinnerBackground'])
+
 export interface LegacySkinLayerOptions {
   /** 归档/皮肤包里的全部文件，相对路径 → 原始字节（`.osk` 解压结果或 `BeatmapArchive.files`
    *  可以直接传，两者形状相同）。 */
@@ -197,11 +200,12 @@ export class LegacySkinLayer {
    *  getAnimationFrameUrls` 的契约只回传 URL 数组，不回传每帧的 scale——本仓帧序列目前只用在
    *  接盘（`CatchPlayfieldRenderer.ts`），接盘的尺寸换算固定用第 0 帧的 `getTextureScale`，与官方
    *  同一套素材同一放大倍率的假设一致（没有皮肤会给同一个动画的不同帧配不同分辨率）。 */
-  getAnimationFrameUrls(elementName: string): readonly string[] {
+  getAnimationFrameUrls(elementName: string, separator = '-'): readonly string[] {
     const base = elementName.trim().toLowerCase()
     const urls: string[] = []
     for (let i = 0; ; i++) {
-      const frameKey = `${base}-${i}`
+      // 39g：分隔符是官方 `GetTextures` 的 `animationSeparator`（缺省 `-`；滑条球传空串，帧名 `sliderb0`）。
+      const frameKey = `${base}${separator}${i}`
       const cached = this.#textureCache.get(frameKey)
       if (cached !== undefined) {
         if (cached === null) break
@@ -338,9 +342,10 @@ export class LegacySkinLayer {
       return legacy === undefined ? undefined : ({ r: legacy.r, g: legacy.g, b: legacy.b } as unknown as T)
     }
     // 39f 段 C：旧式转盘背景色（`OsuSkinColour.SpinnerBackground`，经 `SkinCustomColourLookup` 查 `[Colours]` 的同名键，`LegacyOldStyleSpinner.cs:44`）。
+    // 39g：`OsuSkinColour` 的其余三个同样（`OsuSkinColour.cs:8-10`；`SliderBall` `LegacySliderBall.cs:47`、`SliderBorder` `LegacySliderBody.cs:19`、`SliderTrackOverride` `LegacySliderBody.cs:23`）。
     // 同 catch 的三个颜色键：消费侧当不透明色用，丢弃 `LegacyColour` 的 alpha。
-    if (key === 'SpinnerBackground') {
-      const colour = this.#ini.customColours.SpinnerBackground
+    if (OSU_SKIN_COLOUR_KEYS.has(key)) {
+      const colour = this.#ini.customColours[key]
       return colour === undefined ? undefined : ({ r: colour.r, g: colour.g, b: colour.b } as unknown as T)
     }
     const boolField = BOOLEAN_CONFIG_KEYS[key]
