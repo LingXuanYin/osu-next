@@ -1,6 +1,6 @@
 # 37c：故事板余项：尾声跳过按钮 + UseSkinSprites（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**37b**（同改 `src/screens/Gameplay.svelte` 与故事板渲染，必须串行）。
 **性质**：功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 436 从未开票，故事 432 部分交付。
@@ -56,3 +56,7 @@
 - 本仓画第 0 帧：`src/engine/storyboardStage/math.ts:112` 的 `animationFrameIndex`，`:180` 的 `spriteFramePaths` 至少预载一帧。
 - 36d 起解析层保留官方的帧数，不再夹到 1。渲染侧要在帧数 ≤ 0 时不建贴图、不画这个精灵；生命周期与命令照常求值（`DrawableStoryboardAnimation.cs:88-89`）。
 - 和 `UseSkinSprites` 一样改的是故事板贴图的取法，放在同一处做。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `b49a6152`。impl/37c f44fe234；leader 在合并树上 npm run check 8171/8171。实现方：37c spec 7/7（--gpu，合并后重建）；视觉三轮（按钮显示 / 悬停 / 闲置淡出、三种素材对照）无改动；impeccable detect --json 两文件 []。先红：单测接缝取得（warm 先红 player.warm is not a function）；接线与端到端未取得先红。行为变化：通关后「故事板还在放」加了 ContentDisplayed 条件（Player.cs:839），故事板关掉时不等尾声。已知偏离列入待开 needs-triage：尾声等待中 Esc 是暂停（官方 PerformExit）；皮肤层按小写 basename 匹配（官方完整相对路径）；取归档第一个 .osb。

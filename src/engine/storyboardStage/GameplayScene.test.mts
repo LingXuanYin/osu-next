@@ -79,12 +79,14 @@ function makeScene(
     resolved?: string[]
     resolveVideo?: GameplaySceneOptions['resolveVideo']
     storyboardShown?: boolean
+    skin?: GameplaySceneOptions['skin']
   } = {},
 ) {
   const stage = new Container()
   const d = options.decode ?? fakeDecode()
   const resolved = options.resolved ?? []
   const scene = new GameplayScene({
+    skin: options.skin,
     resolveVideo: options.resolveVideo,
     storyboardShown: options.storyboardShown,
     stage,
@@ -193,6 +195,35 @@ test('prefetchStoryboard：预载全部帧素材（动画的每一帧都要）�
   // 第二次预载不重复解码。
   await scene.prefetchStoryboard()
   assert.equal(resolved.length, 5)
+})
+
+// 37c：`UseSkinSprites`——故事板声明了才问皮肤；皮肤里有的预载皮肤那份（键 `skin:…`、字节取自皮肤），没有的仍是故事板自己的文件。
+test('UseSkinSprites：声明了就走皮肤优先（预载的是皮肤那份，皮肤没有的回落到归档）；没声明时皮肤即使有同名图也不看', async () => {
+  const skin = {
+    has: (name: string) => name === 'fg' || name === 'an0' || name === 'an1' || name === 'an2',
+    texture: (name: string) => (name === 'fg' ? { bytes: new Uint8Array([7, 7]), scaleAdjust: 1 } : name.startsWith('an') ? { bytes: new Uint8Array([9, 9]), scaleAdjust: 1 } : undefined),
+  }
+  const declared = { ...storyboard(), useSkinSprites: true }
+  const resolved: string[] = []
+  const d = fakeDecode()
+  const withSkin = makeScene({ storyboard: declared, resolved, decode: d, skin })
+  await withSkin.scene.prefetchStoryboard()
+  // bg / ov 皮肤里没有 → 归档；fg 与动画（皮肤里有 3 张帧，忽略 FrameCount = 2）→ 皮肤，从不去问归档。
+  assert.deepEqual(resolved, ['bg.png', 'ov.png'])
+  assert.deepEqual(
+    d.calls.map((c) => c.bytes[0]),
+    [20, 7, 20, 9, 9, 9],
+    '解码顺序 = 首次出现时间：bg（归档）、fg（皮肤）、ov（归档），动画 3 帧（皮肤）',
+  )
+  assert.equal(withSkin.scene.textures!.status('skin:fg'), 'ready')
+  assert.equal(withSkin.scene.textures!.status('skin:an2'), 'ready')
+  withSkin.scene.dispose()
+
+  const plainResolved: string[] = []
+  const plain = makeScene({ storyboard: storyboard(), resolved: plainResolved, skin })
+  await plain.scene.prefetchStoryboard()
+  assert.deepEqual(plainResolved, ['bg.png', 'fg.png', 'ov.png', 'an0.png', 'an1.png'], '没声明 UseSkinSprites：皮肤不参与')
+  plain.scene.dispose()
 })
 
 test('产品视觉与钩子覆盖：覆盖优先；设 null 回到产品值；覆盖 dim 同时作用于背景与两个故事板', () => {

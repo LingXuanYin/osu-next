@@ -106,6 +106,14 @@ test('complete：playing → resultsPending + scheduleResults（21c：通关不�
   assert.deepEqual(step('failing', { type: 'complete' }), { state: 'failing', effects: [] })
 })
 
+test('complete 带 withDelay:false（37c 尾声跳过，官方 `RequestSkip = () => progressToResults(false)`，Player.cs:516、:868）：playing → finished + finishRun，不排 1000ms 延迟；非 playing 状态仍被吃掉', () => {
+  assert.deepEqual(step('playing', { type: 'complete', withDelay: false }), { state: 'finished', effects: ['finishRun'] })
+  // 显式 withDelay:true 与缺省同形：官方 `checkScoreCompleted` 末尾的 `progressToResults(true)`。
+  assert.deepEqual(step('playing', { type: 'complete', withDelay: true }), { state: 'resultsPending', effects: ['scheduleResults'] })
+  assert.deepEqual(step('failing', { type: 'complete', withDelay: false }), { state: 'failing', effects: [] })
+  assert.deepEqual(step('resultsPending', { type: 'complete', withDelay: false }), { state: 'resultsPending', effects: [] })
+})
+
 test('resultsDelayElapsed：resultsPending → finished + finishRun（延迟到点才进结算）；非 resultsPending 状态是 no-op', () => {
   const result = step('resultsPending', { type: 'resultsDelayElapsed' })
   assert.equal(result.state, 'finished')
