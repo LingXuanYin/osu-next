@@ -409,7 +409,9 @@ test.describe('32f 过渡屏右栏', () => {
   })
 
   // 拔线：槽高 / 定位改错 → 按钮中心偏离 x = 组左 + 10 + 10 或标签行中心；`.lsi-wrap` 带了版面（padding、margin）→ 标签与控件的几何红（见 16e-loader-settings 第一条）。
-  test('版式：按钮在条目左侧 20 px 的槽里居中（滑条取标签行的中心，开关取整行的中心），不改变条目几何', async ({ page }) => {
+  // 门禁修复 46c：过渡屏从选歌页进来，整屏在屏幕层的缩放链里（工具栏显示，单位 u = min(W/1024, (H − 40·s1)/768)，官方 `OsuGame.cs:183`、`:1722`），
+  // 槽宽 20（`SettingsItem.cs:199`）、圆 14（`RevertToDefaultButton.cs:61`）、组内边距 10、标签字号 16 都是单位数，期望值一律乘 u。
+  test('版式：按钮在条目左侧 20·u 的槽里居中（滑条取标签行的中心，开关取整行的中心），不改变条目几何', async ({ page }) => {
     const { errors } = await setup(page)
     await toStable(page)
     await page.getByTestId('loader-setting-background-dim-input').evaluate((el) => {
@@ -422,21 +424,24 @@ test.describe('32f 过渡屏右栏', () => {
     await expect(loaderRevert(page, 'storyboard-video')).toHaveAttribute('data-state', 'shown')
     await page.waitForTimeout(500) // 脉冲与淡入走完（缩放 0.7 → 1 会影响盒子）
 
+    const viewport = page.viewportSize()!
+    const s1 = Math.min(viewport.width / 1024, viewport.height / 768)
+    const u = Math.min(viewport.width / 1024, (viewport.height - 40 * s1) / 768)
     const group = await box(page, 'loader-settings-group-visual')
     const dim = await box(page, 'loader-setting-background-dim-revert')
     const label = await page.getByTestId('loader-setting-background-dim').locator('label').boundingBox()
-    expect(dim.width, '圆 14').toBeCloseTo(14, 0)
-    expect(dim.height).toBeCloseTo(14, 0)
-    expect(dim.x + dim.width / 2, '槽中心 = 组左 + 内边距 10 + 槽的一半 10').toBeCloseTo(group.x + 20, 0)
-    expect(dim.y + dim.height / 2, '滑条：与标签行同高').toBeCloseTo(label!.y + 12, 0)
+    expect(dim.width, '圆 14 单位').toBeCloseTo(14 * u, 0)
+    expect(dim.height).toBeCloseTo(14 * u, 0)
+    expect(dim.x + dim.width / 2, '槽中心 = 组左 + 内边距 10 + 槽的一半 10（单位）').toBeCloseTo(group.x + 20 * u, 0)
+    expect(dim.y + dim.height / 2, '滑条：与标签行同高（标签行高 = 字号 16 × 行高 1.5 = 24 单位）').toBeCloseTo(label!.y + 12 * u, 0)
 
     const toggle = await box(page, 'loader-setting-storyboard-video')
     const storyboard = await box(page, 'loader-setting-storyboard-video-revert')
-    expect(storyboard.x + storyboard.width / 2).toBeCloseTo(group.x + 20, 0)
+    expect(storyboard.x + storyboard.width / 2).toBeCloseTo(group.x + 20 * u, 0)
     expect(storyboard.y + storyboard.height / 2, '开关：与整行同高').toBeCloseTo(toggle.y + toggle.height / 2, 0)
-    // 条目几何不变（16e 的断言）：标签左缘 = 组内边距 10 + 槽 20，控件宽 210。
-    expect(label!.x - group.x).toBeCloseTo(30, 0)
-    expect((await box(page, 'loader-setting-background-dim-input')).width).toBeCloseTo(210, 0)
+    // 条目几何不变（16e 的断言）：标签左缘 = 组内边距 10 + 槽 20，控件宽 210（单位）。
+    expect(label!.x - group.x).toBeCloseTo(30 * u, 0)
+    expect((await box(page, 'loader-setting-background-dim-input')).width).toBeCloseTo(210 * u, 0)
     expect(errors).toEqual([])
   })
 

@@ -229,10 +229,13 @@
     overflow: hidden;
   }
 
-  /* player：父元素左上角的 20 px 槽，按钮居中（`SettingsItem.cs:197-200`、`:230-231`）。槽不吃指针，按钮自己吃。 */
+  /* player：父元素左上角的 20 单位槽，按钮居中（`SettingsItem.cs:197-200`、`:230-231`）。槽不吃指针，按钮自己吃。
+     尺寸单位（门禁修复 46c）：槽、圆、图标都是官方单位（`SettingsItem.cs:199` 槽宽 = `CONTENT_MARGINS` 20；`RevertToDefaultButton.cs:61` 圆 14、`:76` 图标 8），
+     过渡屏右栏在屏幕层的缩放链里（46c），条目的左内边距与组内边距已乘 `--loader-u`，所以槽与圆也乘，按钮才在槽里居中。
+     没有 `--loader-u` 的地方（选歌页的模组定制面板、回放设置面板）回落 1 px，读数与原来逐位相同。 */
   .rtd-slot-player {
     left: 0;
-    width: 20px;
+    width: calc(var(--loader-u, 1px) * 20);
     height: 100%;
     display: flex;
     align-items: center;
@@ -268,8 +271,8 @@
 
   /* 官方圆 14、图标 8（`RevertToDefaultButton.cs:61`、`:65-77`）。 */
   .rtd-player {
-    width: 14px;
-    height: 14px;
+    width: calc(var(--loader-u, 1px) * 14);
+    height: calc(var(--loader-u, 1px) * 14);
     border-radius: 50%;
   }
 
@@ -319,10 +322,10 @@
   }
 
   .rtd-player .rtd-icon {
-    top: 3px;
-    left: 3px;
-    width: 8px;
-    height: 8px;
+    top: calc(var(--loader-u, 1px) * 3);
+    left: calc(var(--loader-u, 1px) * 3);
+    width: calc(var(--loader-u, 1px) * 8);
+    height: calc(var(--loader-u, 1px) * 8);
   }
 
   .rtd-icon-layer {
