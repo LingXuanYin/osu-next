@@ -13,12 +13,14 @@
 
 import type { LegacySkinFontsConfig } from './ini/legacySkinDecoder.ts'
 
-/** 皮肤字体的子集：命中圈数字、分数、连击（ScoreEntry 按键计数不在本票，R 系列未覆盖）。 */
-export type LegacyFontKind = 'hitCircle' | 'score' | 'combo'
+/** 皮肤字体：命中圈数字、分数、连击，以及 39i 加的按键计数数字 ScoreEntry（`LegacyKeyCounter.cs:77`）。 */
+export type LegacyFontKind = 'hitCircle' | 'score' | 'combo' | 'scoreEntry'
 
-/** 字体前缀，缺省照官方 GetFontPrefix（LegacySkinExtensions.cs:147-154）。连击缺省也是 "score"（:151，字面如此）。 */
+/** 字体前缀，缺省照官方 GetFontPrefix（LegacySkinExtensions.cs:147-154）。连击缺省也是 "score"（:151，字面如此）；ScoreEntry 恒为 "scoreentry"（:144-145）。 */
 export function legacyFontPrefix(kind: LegacyFontKind, fonts: Partial<LegacySkinFontsConfig>): string {
   switch (kind) {
+    case 'scoreEntry':
+      return 'scoreentry' // :144-145
     case 'hitCircle':
       return fonts.hitCirclePrefix ?? 'default' // :153-154
     case 'score':
@@ -31,6 +33,8 @@ export function legacyFontPrefix(kind: LegacyFontKind, fonts: Partial<LegacySkin
 /** 字距（Overlap）缺省照官方 GetFontOverlap（LegacySkinExtensions.cs:173-180）。正数拉近，负数拉开（:161-164）。 */
 export function legacyFontOverlap(kind: LegacyFontKind, fonts: Partial<LegacySkinFontsConfig>): number {
   switch (kind) {
+    case 'scoreEntry':
+      return 1 // :170-171
     case 'hitCircle':
       return fonts.hitCircleOverlap ?? -2 // :179-180
     case 'score':

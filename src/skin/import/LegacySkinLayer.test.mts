@@ -342,3 +342,37 @@ test('getAnimationFrameUrls：分隔符可给，空串时取 sliderb0、sliderb1
   assert.deepEqual(layer.getAnimationFrameUrls('sliderb', '').map(decodeDataUri), ['fake-bytes:f0', 'fake-bytes:f1'])
   assert.deepEqual(layer.getAnimationFrameUrls('sliderb').map(decodeDataUri), ['fake-bytes:dash0'], '缺省分隔符仍是 -')
 })
+
+// 39i：旧版按键计数器的文字色取 `[Colours]` 的 `InputOverlayText`（`LegacyKeyCounterDisplay.cs:58`，`SkinCustomColourLookup`）；没声明时调用方用黑色（`:58` 的 `?? Color4.Black`）。
+test('getConfig：InputOverlayText 读 [Colours] 的自定义色，没声明为 undefined', () => {
+  const declared = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[Colours]\nInputOverlayText: 200,100,50\n'), comboColours: null })
+  assert.deepEqual(declared.getConfig('InputOverlayText'), { r: 200, g: 100, b: 50 })
+  const none = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[General]\nName: x\n'), comboColours: null })
+  assert.equal(none.getConfig('InputOverlayText'), undefined)
+})
+
+// 39i：每个可换肤容器一个同名 JSON（`Skin.cs:120-143`）。这一层只读出来，文件名按 basename、不分大小写（与贴图的查找同一规则）。
+test('getLayout：读皮肤包里的 MainHUDComponents.json / SongSelect.json / Playfield.json，缺文件或读不出来是 null', () => {
+  const hud = JSON.stringify({ DrawableInfo: { global: [{ Type: 'osu.Game.Skinning.LegacyScoreCounter, osu.Game', Position: { x: 3, y: 4 }, Anchor: 33, Origin: 33 }] } })
+  const files = new Map([
+    ['Some Folder/MAINHUDCOMPONENTS.JSON', new TextEncoder().encode(hud)],
+    ['Playfield.json', new TextEncoder().encode('{ broken')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  const layout = layer.getLayout('MainHUDComponents')
+  assert.ok(layout)
+  assert.deepEqual(layout.drawableInfo.get('global')!.map((d) => d.type), ['LegacyScoreCounter'])
+  assert.deepEqual(layout.drawableInfo.get('global')![0]!.position, { x: 3, y: 4 })
+  assert.equal(layer.getLayout('SongSelect'), null)
+  assert.equal(layer.getLayout('Playfield'), null)
+  // 同一份读两次是同一个对象（只解析一次）
+  assert.equal(layer.getLayout('MainHUDComponents'), layout)
+})
+
+test('getLayout：旧格式的连击迁移到四个玩法（Skin.cs:301-328）', () => {
+  const body = JSON.stringify({ Version: 0, DrawableInfo: { global: [{ Type: 'osu.Game.Skinning.LegacyDefaultComboCounter, osu.Game' }] } })
+  const layer = new LegacySkinLayer({ files: new Map([['MainHUDComponents.json', new TextEncoder().encode(body)]]), ini: null, comboColours: null })
+  const layout = layer.getLayout('MainHUDComponents')!
+  for (const ruleset of ['osu', 'taiko', 'fruits', 'mania']) assert.deepEqual(layout.drawableInfo.get(ruleset)!.map((d) => d.type), ['LegacyDefaultComboCounter'])
+  assert.deepEqual(layout.drawableInfo.get('global'), [])
+})

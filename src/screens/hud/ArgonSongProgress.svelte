@@ -6,7 +6,8 @@
   // 时间行的字号：官方时间文字包在 `UprightAspectMaintainingContainer`（Scaling = Vertical、ScalingFactor = 0.5，`SongProgressInfo.cs:84-85`、`:127-128`），
   // 它抵消父级的变换后只留「一半的屏幕缩放」：屏幕上的字高 = 18 × (1 + (u − 1) × 0.5) 像素，横向不被 0.9 压扁。
   // `font-size: calc(18px + (var(--hud-u) − 1px) × 9)` 就是这一式（`18 × (1 + (u − 1) / 2) = 18 + 9 × (u − 1)`）。
-  import { PLACEMENTS, placementStyle } from './hudLayout.ts'
+  import { untrack } from 'svelte'
+  import { PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
   import { GRAPH_TIER_COUNT, graphSegments, infoTexts } from './songProgressModel.ts'
   import WatchProgress from '../../replay/WatchProgress.svelte'
 
@@ -26,8 +27,10 @@
     judged: number
     total: number
     onSeek: (timeMs: number) => void
+    /** 皮肤布局 JSON 给的位置（39i）；省略用官方 Argon 默认位置。 */
+    placement?: Placement | null
   }
-  let { interactive, progress, audioProgress, firstHitMs, lastHitMs, timeMs, objects, judged, total, onSeek }: Props = $props()
+  let { interactive, progress, audioProgress, firstHitMs, lastHitMs, timeMs, objects, judged, total, onSeek, placement: given = null }: Props = $props()
 
   const texts = $derived(infoTexts(timeMs, firstHitMs, lastHitMs))
   const segments = $derived(graphSegments(objects, firstHitMs, lastHitMs))
@@ -40,7 +43,7 @@
     ),
   )
   // 宽度是容器的 0.9：只取 x 的缩放，位置照 `songProgress`；不用 `transform: scale`（那会把时间文字也压扁）。
-  const placement = PLACEMENTS.songProgress
+  const placement = untrack(() => given ?? PLACEMENTS.songProgress)
   const style = `${placementStyle({ ...placement, scale: { x: 1, y: 1 } })};width:${placement.scale.x * 100}%`
 </script>
 
