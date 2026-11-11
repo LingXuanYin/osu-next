@@ -1,6 +1,6 @@
 # 37b：背景视频接进游玩（含撤销顺序、同步、总开关）（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：无硬阻塞。预计只碰 `src/screens/Gameplay.svelte`（接线）、`src/screens/background/BackgroundLayer.svelte`（撤销顺序、同步）、`src/settings/schema.ts`（第 4 条的开关）与新 spec。`Gameplay.svelte` 同时被第 6 组（16b → 42；27 → 40；30；05c）持有，开工时与正在进行的那张串行。若实现方认为必须改 `src/App.svelte` 或 `src/screens/SongSelect.svelte`，先停下说明（两者分别归第 6 组、第 3 组）。
 **性质**：功能 parity（接线缺口）+ 38c 契约的另一处。
@@ -226,7 +226,7 @@
 
 ## 段 B 审查（2026-10-30，leader）
 
-**代码**：leader 按路径提交在 `lane/37b`（`e47a3e1d`），再把集成分支并进来（`9aef1ffb`，含 36d 的故事板解析器改动）。这一段先不并入集成分支：`StoryboardStage` 的画布比例在只有视频的故事板上变成 16:9，要等段 D 在浏览器里跑过再一起并。证据入库在 [37b-evidence/segB/](../lane-reports-2026-10-01/37b-evidence/segB/)，规则表是 `rules.txt`。
+**代码**：leader 按路径提交在 `lane/37b`（`a6c67a98`），再把集成分支并进来（`83e9b512`，含 36d 的故事板解析器改动）。这一段先不并入集成分支：`StoryboardStage` 的画布比例在只有视频的故事板上变成 16:9，要等段 D 在浏览器里跑过再一起并。证据入库在 [37b-evidence/segB/](../lane-reports-2026-10-01/37b-evidence/segB/)，规则表是 `rules.txt`。
 
 **做了什么**
 - `storyboardVideo.ts`：
@@ -254,7 +254,7 @@
   - `storyboardStage/` 下 5 份：`StoryboardStage` 57、`storyboardVideo` 25、`GameplayScene` 22、`math` 12、`textureCache` 14；
   - `storyboard/` 下 9 份；
   - `screens/background/` 下 2 份。
-- 同步后（`9aef1ffb`）检查链退出 0，单测 4984/4984，svelte-check 0 错，日志在 [segB-close/check.txt](../lane-reports-2026-10-01/37b-evidence/segB-close/check.txt)。
+- 同步后（`83e9b512`）检查链退出 0，单测 4984/4984，svelte-check 0 错，日志在 [segB-close/check.txt](../lane-reports-2026-10-01/37b-evidence/segB-close/check.txt)。
 
 **实现方的读数**（没有逐条重跑）
 - 改之前红的消息在 `red/`：`storyboardVideo` 14 条、`StoryboardStage` 23 条，都是新增用例。
@@ -283,7 +283,7 @@
 
 D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/37b` 已删。删之前按规程列过链接与 reparse point。证据此前已入库。
 
-分支 `lane/37b` 保留在 `9aef1ffb`。下一段开工前，leader 用 `git worktree add .claude/worktrees/37b lane/37b` 重建，再把集成分支并进来。
+分支 `lane/37b` 保留在 `83e9b512`。下一段开工前，leader 用 `git worktree add .claude/worktrees/37b lane/37b` 重建，再把集成分支并进来。
 
 ## Comments
 
@@ -310,7 +310,7 @@ D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/37b` 已删。删之
   - `storyboardVideo`（`videoAlpha`、`storyboardCanvasAspect`）；
   - `dimLighten`（`BREAK_LIGHTEN_AMOUNT`、`effectiveDim`）、`isBreakTimeFor`。
   - 同步与撤销用的纯函数 `videoTimeSecondsFor`、`videoNeedsResync` 与扩展名到 MIME 的表也已在。
-- 分支 `lane/37b`（tip `9aef1ffb`，未并入集成分支）：
+- 分支 `lane/37b`（tip `83e9b512`，未并入集成分支）：
   - 视频实体 `storyboardVideoEntity`：`<video>` 经 Pixi `VideoSource` 画成精灵挂在视频槽下，播放位置、速率、seek 门槛（0.3 s，本仓选择）、放完不重播、失败与撤销，宿主可注入，node 单测用假 `<video>`；
   - `createVideoAlphaPlan`、`videoAlphaAt`（视频 Alpha 照官方的 transform 取舍）、`placeVideo`（位置、尺寸、翻转、旋转）；
   - `StoryboardStage` 加 `video` 选项与可选的播放参数（缺省一直播放），画布比例改用 `storyboardCanvasAspect`（只有视频时 16:9）；
@@ -380,3 +380,5 @@ D: 盘只剩 1.3 GB，闲置的工作树 `.claude/worktrees/37b` 已删。删之
 - 故事板解析器其余数值字段的严格解析（D368，归 08e）。
 
 承接 DEBTS：D99、D155、D367、D369
+
+- 2026-11-11 leader 关票：并入集成分支 `3de737d3`。实现方 impl/37b <pruned>：npm run check 7737/7737；37b spec 30/30（--gpu）；视觉三轮无改动；impeccable detect Gameplay/PlayerLoader/SettingsScreen 均 []；证据 .scratch/rebuild/lane-reports-2026-10-01/37b-evidence/segD/。leader 并入后 check 7737/7737。延后：16e 过渡屏右栏切换同一个键，16e 并入后经右栏条目再验；HUD 血量低红边归 07b（D318）。真 bug 顺修：Gameplay.svelte 背景视觉 effect 在 scene 为空时不收集依赖。
