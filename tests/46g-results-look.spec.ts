@@ -794,10 +794,16 @@ test('全中一局（X）：直方图（空桶的颜色、高度与形状；有�
     expectHistogramAt(await readScene(page), bars, t, colours, '全中')
   }
   const sb = await readScrollbar(page)
-  expect(sb.scrollbar.width, '滚动条宽 16px（轨道 = 10 + 2×3）').toBe('16px')
-  expect(sb.thumb.minHeight, '滑块最短 30px').toBe('30px')
+  // 门禁修复 46c：结算页的滚动容器在屏幕层的缩放链里（官方 `ResultsScreen.cs:534` 的 `VerticalScrollContainer : OsuScrollContainer`，整屏在 `ScreenContainer` 的 `ScalingContainer` 之内）。
+  // 官方这条纵向滚动条 `ScrollbarVisible = false`（`ResultsScreen.cs:118`），本仓的滚动条是网页替身，几何取 `OsuScrollbar` 的单位数
+  // （`SCROLL_BAR_WIDTH = 10`、两侧边距 3、最短 `SCROLL_BAR_WIDTH * 3`：`OsuScrollContainer.cs:32`、`:96`、`:110`），宽 16 / 最短 30 / 边框 3 乘 u；圆角 999 是胶囊，不缩放。
+  const u = screenU(page)
+  expect(Number.parseFloat(sb.scrollbar.width), '滚动条宽 16 单位（轨道 = 10 + 2×3）').toBeCloseTo(16 * u, 2)
+  expect(Number.parseFloat(sb.thumb.minHeight), '滑块最短 30 单位').toBeCloseTo(30 * u, 2)
   expect(sb.thumb.radius, '滑块圆角 999px').toBe('999px')
-  expect(sb.thumb.borderTop, '滑块 3px 透明边框').toBe('3px')
+  // 边框宽度 Chromium 会向下取整到整设备像素（3·u = 2.67 px 的计算值是 2px），所以期望值按设备像素取整。
+  const dpr = await page.evaluate(() => window.devicePixelRatio)
+  expect(Number.parseFloat(sb.thumb.borderTop), '滑块 3 单位透明边框（向下取整到整设备像素）').toBeCloseTo(Math.floor(3 * u * dpr) / dpr, 2)
   expect(sb.track.background, '轨道透明').toBe('rgba(0, 0, 0, 0)')
   const [gray400] = await resolveColours(page, ['var(--gray-400, #8a8a95)'])
   nearlyRgb(parseColour(sb.thumb.background), gray400 ?? [0, 0, 0], '滑块颜色（var(--gray-400)）')
