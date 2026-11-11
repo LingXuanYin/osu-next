@@ -40,6 +40,11 @@
 
   /** 按钮行的宽（`bind:clientWidth`，只在尺寸变时更新）：三角纹的数量按色块的面积算，色块闲置时宽 = 行宽的 0.8。 */
   let rowWidth = $state(0)
+  /** 按钮组的高（`bind:clientHeight`）：一个外层单位的像素数 = 组高 ÷ (70 × 按钮数)。三角纹的宽要以单位计（`Triangles` 的约定）。 */
+  let rowsHeight = $state(0)
+  /** 官方 `button_height = 70`（GameplayMenuOverlay.cs:39），外层单位。 */
+  const BUTTON_HEIGHT_UNITS = 70
+  const unitPx = $derived(rowsHeight > 0 && buttons.length > 0 ? rowsHeight / (BUTTON_HEIGHT_UNITS * buttons.length) : 1)
 
   /** 各按钮的 DOM 节点，下标与 `buttons` 相同。焦点跟随选中时用。 */
   const buttonEls: (HTMLButtonElement | undefined)[] = []
@@ -53,10 +58,19 @@
 
 <!-- 淡出期间的 inert（点不到、聚焦不到，读屏也跳过）由 Svelte 的过渡运行时设：`out()` 在淡出开始时设 `element.inert = true`，
      `in()` 复原（`node_modules/svelte/src/internal/client/dom/elements/transitions.js`）。这里不再显式绑定，见 21b 票面「b1 段审查」裁定 1。 -->
-<div class="game-menu" data-testid={rootTestId} transition:fade|global={{ duration: 200, easing: quadIn }}>
+<!-- 读屏语义（46c，D317）：对话框、模态，名字取标题。官方没有对应，这是网页无障碍的要求（46a）。暂停层与失败层不会同时挂载，
+     所以以 `rootTestId` 起头的 id 在页面上唯一。 -->
+<div
+  class="game-menu"
+  data-testid={rootTestId}
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="{rootTestId}-title"
+  transition:fade|global={{ duration: 200, easing: quadIn }}
+>
   <div class="panel">
-    <h2>{title}</h2>
-    <div class="buttons" bind:clientWidth={rowWidth}>
+    <h2 id="{rootTestId}-title">{title}</h2>
+    <div class="buttons" bind:clientWidth={rowWidth} bind:clientHeight={rowsHeight}>
       {#each buttons as button, index (button.id)}
         <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。`onclick` 任何点击都触发一次（读屏软件与程序发出的点击也算）。
              键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。 -->
@@ -75,8 +89,9 @@
             ><span class="unshear"
               ><Triangles
                 variant="v1"
-                width={rowWidth * 0.8}
-                height={70}
+                width={(rowWidth * 0.8) / unitPx}
+                height={BUTTON_HEIGHT_UNITS}
+                unit="var(--s1)"
                 seed={index + 1}
                 triangleScale={4}
                 clampAxes="y"
@@ -98,6 +113,8 @@
 </div>
 
 <style>
+  /* 尺寸单位（46c）：暂停层与失败层在游玩屏里（官方 `Player` 的子节点，屏幕层）。游玩期间工具栏隐藏（`Player.HideOverlaysOnEnter`，
+     `Player.cs:71`），屏幕层扣掉的工具栏偏移为 0（`OsuGame.cs:183`、`:1722`），屏幕层单位等于外层单位 s1，所以这里一律 `calc(var(--s1) * 官方单位数)`。 */
   .game-menu {
     position: absolute;
     inset: 0;
@@ -109,11 +126,11 @@
   }
 
   /* 一列居中、横向占满（官方外层 `FillFlowContainer` 的 `RelativeSizeAxes = Axes.X`，GameplayMenuOverlay.cs:99-106），
-     三块（标题、按钮组、信息文字）之间间距 50 px。没有卡片：不要底色、圆角、阴影，官方没有这些。 */
+     三块（标题、按钮组、信息文字）之间间距 50（`Spacing = new Vector2(0, 50)`，GameplayMenuOverlay.cs:104）。没有卡片：不要底色、圆角、阴影，官方没有这些。 */
   .panel {
     display: flex;
     flex-direction: column;
-    gap: 50px;
+    gap: calc(var(--s1) * 50);
     width: 100%;
     text-align: center;
   }
@@ -123,7 +140,7 @@
   h2 {
     margin: 0;
     color: var(--gameplay-menu-title);
-    font: 400 48px/1.1 var(--font-family-base, sans-serif);
+    font: 400 calc(var(--s1) * 48) / 1.1 var(--font-family-base, sans-serif);
   }
 
   /* 按钮组：`Masking` 与黑 0.6、半径 50 的阴影（GameplayMenuOverlay.cs:117-131）。不加 `overflow: hidden`：按钮不超出行，
@@ -132,7 +149,7 @@
     display: flex;
     flex-direction: column;
     gap: 0; /* 官方 `InternalButtons` 没有 Spacing（GameplayMenuOverlay.cs:117-131），按钮行首尾相接 */
-    box-shadow: 0 0 50px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 0 calc(var(--s1) * 50) rgba(0, 0, 0, 0.6);
   }
 
   /* 按钮 = 官方 `DialogButton`：整行灰底，高 70（GameplayMenuOverlay.cs:39 的 `button_height`）。
@@ -144,7 +161,7 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    height: 70px; /* 官方 `button_height = 70`（GameplayMenuOverlay.cs:39） */
+    height: calc(var(--s1) * 70); /* 官方 `button_height = 70`（GameplayMenuOverlay.cs:39） */
     margin: 0;
     padding: 0;
     border: 0;
@@ -189,7 +206,7 @@
     left: 50%;
     width: 80%;
     background: currentColor;
-    box-shadow: 0 0 5px rgba(0, 0, 0, 0.2);
+    box-shadow: 0 0 calc(var(--s1) * 5) rgba(0, 0, 0, 0.2);
     transform: translateX(-50%) skewX(-11.31deg);
     pointer-events: none;
     transition: width 150ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -241,7 +258,7 @@
 
   .menu-button:hover .label,
   .menu-button.selected .label {
-    letter-spacing: 1.4px; /* 官方 hoverSpacing = (1.4, 0)（DialogButton.cs:57、:283） */
+    letter-spacing: calc(var(--s1) * 1.4); /* 官方 hoverSpacing = (1.4, 0)（DialogButton.cs:57、:283） */
     transition-duration: 300ms;
   }
 
@@ -256,15 +273,16 @@
     position: relative; /* 盖在色块与渐变光之上 */
     z-index: 1;
     color: #fff; /* 白色粗体字（DialogButton.cs:163-169，`Color4.White`） */
-    font: 700 28px/1 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 28, weight: Bold)`（DialogButton.cs:161-169） */
+    font: 700 calc(var(--s1) * 28) / 1 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 28, weight: Bold)`（DialogButton.cs:161-169） */
     letter-spacing: 0;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1); /* 官方 `ShadowColour = (0, 0, 0, 0.1)` */
+    /* 官方 `ShadowColour = (0, 0, 0, 0.1)`；偏移与模糊在官方源码里没有常量（46c 设计 G8），这条近似阴影保持 px，不进缩放。 */
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
     transition: letter-spacing 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .info {
     color: #fff; /* 官方信息文字是白字（DefaultColour 即 `Color4.White`），数字加粗（GameplayMenuOverlay.cs:243-263） */
-    font: 400 18px/1.5 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 18)`，GameplayMenuOverlay.cs:132 */
+    font: 400 calc(var(--s1) * 18) / 1.5 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 18)`，GameplayMenuOverlay.cs:132 */
   }
 
   .info p {

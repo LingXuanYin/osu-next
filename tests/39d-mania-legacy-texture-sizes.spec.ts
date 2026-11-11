@@ -29,6 +29,7 @@ function writeVisualPng(name: string, png: Buffer): void {
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 import {
   buildSolidColorPng,
   decodePng,
@@ -80,10 +81,9 @@ async function stageBox(page: Page): Promise<{ width: number; height: number; le
  *  确定性的，播放态下 seek 到音符自己的时刻后游戏会继续按真实时间流逝，容易漂过判定窗口/淡出
  *  窗口导致截图时物件已经消失（云端实测过，见 `.tmp/39d-fix-r1.md`）。 */
 async function pauseGameplay(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') === 'paused', undefined, { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await hidePauseMenuForPixels(page)
 }
 
 // 版式几何推导——**不是**「没有导入皮肤」的本仓默认（90 等宽）。本文件的夹具皮肤*导入了*

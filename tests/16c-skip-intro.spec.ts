@@ -146,17 +146,20 @@ test('1 出现：夹具 A（S=9000）→ gst 7000、起播 0、可用期 [0, 600
   await expect(page.getByTestId('skip-overlay')).toHaveCount(1)
   await expect(page.getByTestId('skip-overlay')).toHaveAttribute('data-kind', 'intro')
 
-  // 版式（官方 `SkipOverlay.cs:74-80, 346-354`，1:1 像素）：带子高 100、整屏宽、中心在游玩屏高度的 70%；方块 60×60（此刻 scale = 1）。
+  // 版式（官方 `SkipOverlay.cs:74-80, 346-354`）：带子高 100、整屏宽、中心在游玩屏高度的 70%；方块 60×60（此刻 scale = 1）。
+  // 46c：官方单位 × s1（游玩中工具栏隐藏，屏幕层单位等于外层 s1 = min(W/1024, H/768)）。
+  const viewport = page.viewportSize()!
+  const s1 = Math.min(viewport.width / 1024, viewport.height / 768)
   const band = await bandCenter(page)
   const main = await page.getByTestId('gameplay').boundingBox()
   expect(main).not.toBeNull()
-  expect(band.height, '带子高 100').toBeCloseTo(100, 0)
+  expect(band.height, '带子高 100').toBeCloseTo(100 * s1, 0)
   expect(band.width, '带子宽 = 游玩屏宽').toBeCloseTo(main!.width, 0)
   expect(band.y - main!.y, '带子中心 y = 0.7 × 游玩屏高').toBeCloseTo(0.7 * main!.height, 0)
   const aspect = await page.getByTestId('skip-button').boundingBox()
   expect(aspect).not.toBeNull()
-  expect(aspect!.width, '方块 60×60').toBeCloseTo(60, 0)
-  expect(aspect!.height).toBeCloseTo(60, 0)
+  expect(aspect!.width, '方块 60×60').toBeCloseTo(60 * s1, 0)
+  expect(aspect!.height).toBeCloseTo(60 * s1, 0)
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 

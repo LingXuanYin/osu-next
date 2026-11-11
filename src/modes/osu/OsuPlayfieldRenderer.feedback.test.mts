@@ -796,10 +796,10 @@ test('导入皮肤（hitcircle 来自导入）：命中圈的节点结构、纹�
   const shakeBox = container.children[0] as Container
   assert.deepEqual(
     shakeBox.children.map((c) => c.constructor.name),
-    ['Sprite', 'Sprite', 'Sprite', 'Text', 'Sprite'],
-    '[approach, body, overlay, number, kiai 闪]',
+    ['Sprite', 'Sprite', 'Text', 'Sprite', 'Sprite'],
+    '[approach, body, number, overlay, kiai 闪]：39g 起 overlay 缺省画在数字之上（`HitCircleOverlayAboveNumber` 缺省 true，`LegacyMainCirclePiece.cs:119-122`）',
   )
-  const [, body, overlay] = shakeBox.children as Sprite[]
+  const [, body, , overlay] = shakeBox.children as Sprite[]
   assert.equal(body!.texture, getSkinTextureSync('hitcircle'))
   assert.equal(overlay!.texture, getSkinTextureSync('hitcircleoverlay'))
   // 39m：命中表现换成官方的 `LegacyMainCirclePiece.updateStateTransforms`：从判定时刻起 240 ms 线性淡出、同时放大到 1.4（Out）（贴图 128 / 缩放 1 × Scale × 画布缩放 = D）。

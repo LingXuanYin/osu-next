@@ -11,6 +11,7 @@
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 import { dispatchRealtimeInputUntilTimedIn, seekToTrackTime, waitUntilTrackTime } from './helpers/gameplayReady'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
@@ -327,7 +328,6 @@ test('E5 转盘：RPM 数字（取整）随转速变化——慢转约 60、快�
   const errors = collectPageErrors(page)
   const { toClient } = await startPlay17b(page, spinOsz(), '17b-spin')
   await startSampler(page)
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await seekToTrackTime(page, SPIN_MAP.startMs + 100)
   const centre = toClient(256, 192)
   // 阶段（轨道时刻）：1300–3300 以 60 rpm 转；–4800 以 240 rpm；–5800 光标按住不动；–6600 以 150 rpm，最后暂停。
@@ -346,6 +346,7 @@ test('E5 转盘：RPM 数字（取整）随转速变化——慢转约 60、快�
   })
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
   const samples = await stopSampler(page)
+  await hidePauseMenuForPixels(page)
   const spinner = (s: OsuFeedbackSnapshot) => s.spinners[0]
   const within = (from: number, to: number): OsuFeedbackSnapshot[] => samples.filter((s) => s.trackTimeMs >= from && s.trackTimeMs < to && spinner(s))
   const numbers = (list: OsuFeedbackSnapshot[]): number[] => list.map((s) => Number(spinner(s)!.rpmText))

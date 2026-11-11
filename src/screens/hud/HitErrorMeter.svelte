@@ -1,0 +1,328 @@
+<script lang="ts">
+  // 07b：判定误差条（官方 `BarHitErrorMeter.cs`，`pinned-b11b274d`）。Argon 的 HUD 清单里有两份：一份贴左边、一份贴右边并镜像（`ArgonSkin.cs:210-226`、`:275-276`）；内容完全相同。
+  //
+  // 盒子：外边距 2 + 内层高 200 / 宽 22（箭头列 8 + 色条列 14）= 26 × 204（`hudLayout.ts` 的 `HIT_ERROR`）。
+  // 色条：各档判定窗按「窗 ÷ 最大窗」堆叠（先大后小，小的在上），早的一半向上、晚的一半向下，宽 2；第一条（最大窗）末尾 20% 渐隐。出现时高度 0 → 1，800 ms OutQuint（`:183-184`）。
+  // 中心标记：圆（8，最高档的颜色）+ 小圆（4，该色变暗 30%），出现 500 ms 淡入 + 1000 ms OutElasticHalf 缩放（`:230-246`、`:283-286`）。
+  // 判定线：宽 14（`:50`）、粗 4（`:31`）、圆头、加法混合（`:449`）；位置 = 相对偏差；0.6 透明度、淡入 100 ms 后淡出 5000 ms，宽度同时 0 → 1 → 0（`:468-484`）。
+  // 平均箭头：移到浮动平均所在位置，800 ms OutQuint；出现时延迟 450 ms，250 ms 淡入并由宽 0 展开（`:195-202`、`:431-432`）。
+  // 标签：兔（早）在上方 10、龟（晚）在下方 10，14 × 14，不随镜像翻转（`UprightAspectMaintainingContainer`，`:137-150`、`:293-313`）；图标自绘。
+  // 镜像：右边那份整体 scale(−1, 1)（由 `placementStyle` 给出），标签与箭头上的翻转在这里抵回。
+  import { linearEasingCss, outElasticHalf } from '../../design/officialEasing.ts'
+  import { judgementColourVar } from '../resultsBreakdown.ts'
+  import { HitResult } from '../../scoring/hitResult.ts'
+  import { colourBarSpecs, LINE_FADE_IN_MS, LINE_FADE_OUT_MS, maxWindowMs, relativePosition, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
+  import { HIT_ERROR, PLACEMENTS, placementStyle } from './hudLayout.ts'
+
+  interface Props {
+    side: 'left' | 'right'
+    windows: readonly MeterWindow[]
+    lines: readonly MeterLine[]
+    /** 浮动平均偏差（ms）。 */
+    average: number
+  }
+  let { side, windows, lines, average }: Props = $props()
+
+  const ELASTIC_HALF = linearEasingCss(outElasticHalf, 60)
+  const FULL_MS = LINE_FADE_IN_MS + LINE_FADE_OUT_MS
+  const bars = $derived(colourBarSpecs(windows))
+  const markerColour = $derived(`var(${judgementColourVar(windows.at(-1)?.result ?? HitResult.Great)})`)
+  const averageY = $derived(relativePosition(average, maxWindowMs(windows)))
+  const u = (n: number): string => `calc(var(--hud-u) * ${n})`
+</script>
+
+<div
+  class="meter"
+  data-testid={`hud-hit-error-${side}`}
+  data-side={side}
+  data-average={average.toFixed(2)}
+  data-line-count={lines.length}
+  style={`${placementStyle(side === 'left' ? PLACEMENTS.hitErrorLeft : PLACEMENTS.hitErrorRight)};width:${u(HIT_ERROR.width)};height:${u(HIT_ERROR.height)}`}
+>
+  <div class="inner" style:left={u(HIT_ERROR.margin)} style:top={u(HIT_ERROR.margin)} style:height={u(HIT_ERROR.barHeight)}>
+    <!-- 色条列：x = 箭头列宽 8，宽 14。 -->
+    <div class="column" style:left={u(HIT_ERROR.chevronWidth)} style:width={u(HIT_ERROR.columnWidth)}>
+      <div class="bars early" data-testid={`hud-hit-error-${side}-bars-early`}>
+        {#each bars as bar (bar.result)}
+          <span class="bar" class:gradient={bar.gradient} style:height={`${bar.height * 100}%`} style:--hud-meter-colour={`var(${judgementColourVar(bar.result)})`}></span>
+        {/each}
+      </div>
+      <div class="bars late">
+        {#each bars as bar (bar.result)}
+          <span class="bar" class:gradient={bar.gradient} style:height={`${bar.height * 100}%`} style:--hud-meter-colour={`var(${judgementColourVar(bar.result)})`}></span>
+        {/each}
+      </div>
+      <div class="lines" data-testid={`hud-hit-error-${side}-lines`}>
+        {#each lines as line (line.id)}
+          <span
+            class="line"
+            class:quick={line.endMs - line.startMs < FULL_MS}
+            data-testid="hit-error-line"
+            data-y={line.y.toFixed(4)}
+            data-result={line.result}
+            style:top={`${line.y * 100}%`}
+            style:--hud-meter-colour={`var(${judgementColourVar(line.result)})`}
+          ></span>
+        {/each}
+      </div>
+      <span class="marker behind" style:--hud-meter-colour={markerColour} style:--hud-elastic={ELASTIC_HALF}></span>
+      <span class="marker front" style:--hud-meter-colour={markerColour} style:--hud-elastic={ELASTIC_HALF}></span>
+      <span class="label early" aria-hidden="true">
+        <svg viewBox="0 0 16 16"><ellipse cx="9" cy="10.6" rx="4.2" ry="3" /><circle cx="13" cy="10" r="1.5" /><ellipse cx="11.9" cy="5.7" rx="0.9" ry="3.2" transform="rotate(-12 11.9 5.7)" /><ellipse cx="14.1" cy="6" rx="0.9" ry="3" transform="rotate(10 14.1 6)" /><circle cx="4.6" cy="11.4" r="1.1" /></svg>
+      </span>
+      <span class="label late" aria-hidden="true">
+        <svg viewBox="0 0 16 16"><ellipse cx="8" cy="9" rx="5" ry="3.4" /><circle cx="13" cy="9.2" r="1.3" /><circle cx="4.5" cy="11.6" r="1" /><circle cx="7" cy="12.2" r="1" /><circle cx="10" cy="12.2" r="1" /><circle cx="12.2" cy="11.4" r="1" /></svg>
+      </span>
+    </div>
+    <!-- 平均箭头：箭头列，x 0–8；纵向位置是相对偏差。 -->
+    <div class="chevron-column" style:width={u(HIT_ERROR.chevronWidth)}>
+      <span class="chevron" data-testid={`hud-hit-error-${side}-average`} data-y={averageY.toFixed(4)} style:top={`${averageY * 100}%`}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2L12 8L5 14" /></svg>
+      </span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .meter {
+    position: absolute;
+  }
+
+  .inner {
+    position: absolute;
+    width: calc(var(--hud-u) * 22);
+  }
+
+  .column {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    animation: meter-grow 800ms var(--ease-out-quint) both;
+  }
+
+  @keyframes meter-grow {
+    from {
+      transform: scaleY(0);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+
+  /* 早、晚两半：各占列高的一半、宽 2、居中；色条从中心向两端长。 */
+  .bars {
+    position: absolute;
+    left: calc(50% - var(--hud-u));
+    width: calc(var(--hud-u) * 2);
+    height: 50%;
+  }
+
+  .bars.early {
+    bottom: 50%;
+  }
+
+  .bars.late {
+    top: 50%;
+  }
+
+  .bar {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    background: var(--hud-meter-colour);
+  }
+
+  .early .bar {
+    bottom: 0;
+  }
+
+  .late .bar {
+    top: 0;
+  }
+
+  /* 第一条（最大的窗）：头 80% 实色、末 20% 渐隐（`:362-386`）。 */
+  .early .bar.gradient {
+    background: linear-gradient(to top, var(--hud-meter-colour) 80%, transparent);
+  }
+
+  .late .bar.gradient {
+    background: linear-gradient(to bottom, var(--hud-meter-colour) 80%, transparent);
+  }
+
+  .lines {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  /* 判定线：宽 14、粗 4、加法混合；`translate(-50%, -50%)` 对应 Origin Centre。淡入 100 ms 后淡出 5000 ms；宽度 0 → 1（100 ms OutQuint）→ 0（5000 ms InQuint）。 */
+  .line {
+    position: absolute;
+    left: 50%;
+    width: 100%;
+    height: calc(var(--hud-u) * 4);
+    margin-top: calc(var(--hud-u) * -2);
+    margin-left: -50%;
+    border-radius: 999px;
+    background: var(--hud-meter-colour);
+    mix-blend-mode: plus-lighter;
+    opacity: 0;
+    animation:
+      line-width 5100ms linear both,
+      line-alpha 5100ms linear both;
+  }
+
+  .line.quick {
+    animation: line-quick 100ms linear both;
+  }
+
+  @keyframes line-width {
+    0% {
+      transform: scaleX(0);
+      animation-timing-function: var(--ease-out-quint);
+    }
+    1.9608% {
+      transform: scaleX(1);
+      animation-timing-function: var(--ease-in-quint);
+    }
+    100% {
+      transform: scaleX(0);
+    }
+  }
+
+  @keyframes line-alpha {
+    0% {
+      opacity: 0;
+      animation-timing-function: var(--ease-out-quint);
+    }
+    1.9608% {
+      opacity: 0.6;
+      animation-timing-function: linear;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes line-quick {
+    from {
+      opacity: 0.6;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+
+  .marker {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    border-radius: 50%;
+    translate: -50% -50%;
+    animation:
+      marker-in 500ms var(--ease-out-quint) both,
+      marker-scale 1000ms var(--hud-elastic) both;
+  }
+
+  .marker.behind {
+    width: calc(var(--hud-u) * 8);
+    height: calc(var(--hud-u) * 8);
+    background: var(--hud-meter-colour);
+  }
+
+  .marker.front {
+    width: calc(var(--hud-u) * 4);
+    height: calc(var(--hud-u) * 4);
+    background: color-mix(in srgb, var(--hud-meter-colour) 70%, black);
+  }
+
+  @keyframes marker-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes marker-scale {
+    from {
+      scale: 0;
+    }
+    to {
+      scale: 1;
+    }
+  }
+
+  .label {
+    position: absolute;
+    left: 50%;
+    width: calc(var(--hud-u) * 14);
+    height: calc(var(--hud-u) * 14);
+    translate: -50% -50%;
+    color: #fff;
+    animation: marker-in 500ms linear both;
+  }
+
+  .label.early {
+    top: calc(var(--hud-u) * -10);
+  }
+
+  .label.late {
+    top: calc(100% + var(--hud-u) * 10);
+  }
+
+  .label svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+  }
+
+  .meter[data-side='right'] .label {
+    scale: -1 1;
+  }
+
+  /* 箭头列（`:153-172`）：原点 CentreRight，出现时延迟 450 ms，250 ms 淡入、宽度由 0 绕右边展开（`:195-201`）。 */
+  .chevron-column {
+    position: absolute;
+    left: 0;
+    top: 0;
+    height: 100%;
+    transform-origin: 100% 50%;
+    animation: chevron-in 250ms var(--ease-out-quint) 450ms both;
+  }
+
+  /* 箭头本身：纵向 translate(−50%)；位置变化 800 ms OutQuint（`:430-432`）。 */
+  .chevron {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    height: calc(var(--hud-u) * 8);
+    translate: 0 -50%;
+    color: #fff;
+    transition: top 800ms var(--ease-out-quint);
+  }
+
+  @keyframes chevron-in {
+    from {
+      opacity: 0;
+      transform: scaleX(0);
+    }
+    to {
+      opacity: 1;
+      transform: scaleX(1);
+    }
+  }
+
+  .chevron svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+</style>

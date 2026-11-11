@@ -469,12 +469,14 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('pause-retry-count')).toHaveText('1')
   })
 
-  test('暂停层：菜单外观照官方（遮罩铺满视口、黑 0.75；没有卡片；三块间距 50；标题 48 px 黄色；信息文字 18 px 白字、数字加粗；按钮行与视口同宽、高 70；行底 #222222；色块读令牌，退出照官方 #aa1b27）；鼠标悬停即选中（16f，b2）', async ({ page }) => {
+  test('暂停层：菜单外观照官方（遮罩铺满视口、黑 0.75；没有卡片；三块间距 50；标题 48 黄色；信息文字 18 白字、数字加粗；按钮行与视口同宽、高 70；行底 #222222；色块读令牌，退出照官方 #aa1b27）；鼠标悬停即选中（16f，b2）', async ({ page }) => {
     await startFromSongSelect(page, failerOsz())
     await page.keyboard.press('Escape')
     const menu = page.getByTestId('pause-menu')
     await expect(menu).toBeVisible()
     const viewport = page.viewportSize()!
+    // 46c：尺寸是官方单位 × s1（游玩中工具栏隐藏，屏幕层单位等于外层 s1 = min(W/1024, H/768)）。
+    const s1 = Math.min(viewport.width / 1024, viewport.height / 768)
     // 遮罩：铺满视口，黑色，不透明度 0.75（官方 `background_alpha`，GameplayMenuOverlay.cs:40）。
     expect(await menu.boundingBox()).toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height })
     expect(await menu.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0.75)')
@@ -485,29 +487,27 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
         return { background: s.backgroundColor, radius: s.borderRadius, shadow: s.boxShadow, width: el.getBoundingClientRect().width }
       }),
     ).toEqual({ background: 'rgba(0, 0, 0, 0)', radius: '0px', shadow: 'none', width: viewport.width })
-    // 标题：48 px，黄色 #ffcc22（官方 `OsuFont.GetFont(size: 48)`、`colours.Yellow`）。
-    expect(await menu.locator('h2').evaluate((el) => ({ size: getComputedStyle(el).fontSize, color: getComputedStyle(el).color }))).toEqual({
-      size: '48px',
-      color: 'rgb(255, 204, 34)',
-    })
-    // 三块之间的间距 50 px（官方 `Spacing = new Vector2(0, 50)`）；按钮行与视口同宽。
+    // 标题：48，黄色 #ffcc22（官方 `OsuFont.GetFont(size: 48)`、`colours.Yellow`）。
+    const titleStyle = await menu.locator('h2').evaluate((el) => ({ size: parseFloat(getComputedStyle(el).fontSize), color: getComputedStyle(el).color }))
+    expect(titleStyle.size).toBeCloseTo(48 * s1, 1)
+    expect(titleStyle.color).toBe('rgb(255, 204, 34)')
+    // 三块之间的间距 50（官方 `Spacing = new Vector2(0, 50)`）；按钮行与视口同宽。
     const title = await menu.locator('h2').boundingBox()
     const buttonRow = await menu.locator('.buttons').boundingBox()
     const info = await menu.locator('.info').boundingBox()
-    expect(buttonRow!.y - (title!.y + title!.height)).toBeCloseTo(50, 1)
-    expect(info!.y - (buttonRow!.y + buttonRow!.height)).toBeCloseTo(50, 1)
+    expect(buttonRow!.y - (title!.y + title!.height)).toBeCloseTo(50 * s1, 1)
+    expect(info!.y - (buttonRow!.y + buttonRow!.height)).toBeCloseTo(50 * s1, 1)
     expect(buttonRow!.width).toBe(viewport.width)
-    // 按钮：高 70 px；整行灰底 #222222；色块读令牌，退出照官方 #aa1b27。
-    expect(await page.getByTestId('pause-resume').evaluate((el) => el.getBoundingClientRect().height)).toBe(70)
+    // 按钮：高 70；整行灰底 #222222；色块读令牌，退出照官方 #aa1b27。
+    expect(await page.getByTestId('pause-resume').evaluate((el) => el.getBoundingClientRect().height)).toBeCloseTo(70 * s1, 1)
     expect(await rowColour(page.getByTestId('pause-resume'))).toBe('rgb(34, 34, 34)')
     expect(await blockColour(page.getByTestId('pause-resume'))).toBe(await tokenColour(page, '--dialog-button-continue'))
     expect(await blockColour(page.getByTestId('pause-restart'))).toBe(await tokenColour(page, '--dialog-button-retry'))
     expect(await blockColour(page.getByTestId('pause-quit'))).toBe('rgb(170, 27, 39)')
-    // 信息文字：18 px，白字；数字加粗（官方 `OsuFont.GetFont(size: 18)`，数字 `FontWeight.Bold`，GameplayMenuOverlay.cs:243-263）。
-    expect(await menu.locator('.info p').first().evaluate((el) => ({ size: getComputedStyle(el).fontSize, color: getComputedStyle(el).color }))).toEqual({
-      size: '18px',
-      color: 'rgb(255, 255, 255)',
-    })
+    // 信息文字：18，白字；数字加粗（官方 `OsuFont.GetFont(size: 18)`，数字 `FontWeight.Bold`，GameplayMenuOverlay.cs:243-263）。
+    const infoStyle = await menu.locator('.info p').first().evaluate((el) => ({ size: parseFloat(getComputedStyle(el).fontSize), color: getComputedStyle(el).color }))
+    expect(infoStyle.size).toBeCloseTo(18 * s1, 1)
+    expect(infoStyle.color).toBe('rgb(255, 255, 255)')
     expect(await menu.locator('.info strong').first().evaluate((el) => getComputedStyle(el).fontWeight)).toBe('700')
     await page.getByTestId('pause-quit').hover()
     await expect(page.getByTestId('pause-quit')).toHaveAttribute('data-selected', 'true')

@@ -1168,6 +1168,9 @@ export class SamplePlayer {
       const archiveResolved = this.#resolveFromArchive(sample)
       if (archiveResolved) return archiveResolved
     }
+    // 39g：`LegacySkinTransformer.GetSample`（`LegacySkinTransformer.cs:31-33`）：皮肤显式声明 `LayeredHitSounds: 0`（`== false`，未声明不算）时，层叠采样（`IsLayered`）在这一层变成
+    // `SampleVirtual`：不发声，也不再往后面的层（内置默认）找。谱面自带的采样在更前面一层已答出（上面），不受它管。
+    if (sample.isLayered === true && this.#skin.getConfig<boolean>('LayeredHitSounds') === false) return null
     return this.#resolveFromSkin(sample)
   }
 

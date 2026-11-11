@@ -40,6 +40,7 @@ import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, waitUntilTrackTime, waitForNextRenderFrame, seekToTrackTime } from './helpers/gameplayReady'
+import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 import {
   buildFixtureCatch19bDashOsz,
   buildFixtureCatch19bHyperOsz,
@@ -195,12 +196,12 @@ async function reachTrackTime(page: Page, target: number): Promise<void> {
   )
 }
 
-/** 按 Escape 暂停，等到 `data-play-state` 变成 paused 且渲染循环又走了一帧。Escape 在 fruit2 判定之后落地会被当成退出（`resultsPending`，D102 第一种模式），
+/** 按 Escape 暂停，等到 `data-play-state` 变成 paused，藏掉暂停菜单并等光标淡完、渲染循环又走了一帧（`hidePauseMenuForPixels`）。Escape 在 fruit2 判定之后落地会被当成退出（`resultsPending`，D102 第一种模式），
  *  所以调用前的目标要按 `pauseTargetBefore` 留足两帧。 */
 async function pauseNow(page: Page): Promise<void> {
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await hidePauseMenuForPixels(page)
 }
 
 interface TrailShots {
@@ -641,8 +642,6 @@ async function checkHyperTrailColours(
   const run = await establishFramePreconditionRun(`hyper-colour-${options.caseName}`, async (attempt) => {
     if (attempt === 1) await gotoSongSelect(page)
     else await reloadToSongSelect(page)
-    // 暂停菜单是全屏 `rgba(0,0,0,0.65)` 遮罩（`pause-menu`），会按 0.35 把整帧压暗——`:612` 那条的先例。
-    await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
     if (options.importSkin) await importSkinViaSettings(page, buildFixtureCatch19bHyperOsk())
     await importOszAndStart(page, buildFixtureCatch19bHyperOsz(options.oszId))
     const frameMs = await sampleFrameMs(page)
@@ -796,8 +795,8 @@ test('catch hyperdash：导入声明 [CatchTheBeat] HyperDashAfterImage 的皮�
 // 本身没有问题，之前"改成比值判据、不依赖传递函数形状"的整套设计前提不成立，一并删除，改回**逐条
 // 精确值断言**（核实方探针 `.tmp/v-19b-r2-work/v19b-probe.spec.ts` 已经验证过这套手法本身能让
 // M5/M5-render/M6/M7/M10 五个变异点各自精确红，本函数照搬它的技术手法，不是重新发明）：
-//   - `gotoSongSelect` 之后立刻用 `page.addStyleTag` 把暂停菜单设成 `visibility:hidden`——39c 的
-//     `pauseGameplay` 已经是这么做的先例，画面/游戏状态不受影响，只是不再叠这层黑色半透明壳。
+//   - 暂停之后用 `hidePauseMenuForPixels`（`tests/helpers/pauseMenu.ts`）把暂停菜单设成 `opacity:0`——画面/游戏状态不受影响，只是不再叠这层黑色半透明壳；
+//     不用 `visibility:hidden`：它让叠层退出命中测试，17e 之后光标不淡出（原因见该函数头注释）。
 //   - 等 `currentTrackTimeMs>=400` 再开始按键（跳过起播瞬间的抖动窗口），冲刺只保持**谱面时间**
 //     200ms（用 `waitForFunction` 追 `currentTrackTimeMs>=t0+200`，不是墙钟 `waitForTimeout`）——
 //     `BASE_DASH_SPEED=1.0 osu!px/ms` 时最多移动 200px，从 x=256 起步不会碰到任何一侧的边界。
@@ -841,7 +840,7 @@ async function runDashingAlphaPrecisionCheck(page: Page, direction: 'right' | 'l
   await page.keyboard.up('Shift')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await hidePauseMenuForPixels(page)
   await page.keyboard.up(key)
 
   const snapshot = await readTrailsTrackTimeAndCatcherX(page)
@@ -943,8 +942,7 @@ test('19b 修复轮 3：dashing 残影像素级精确 α（向右移动，direct
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   // 核实报告第 4 节证伪修复轮 2 的归因——真正原因之一是这层暂停菜单遮罩还盖在画面上（0.65 全屏黑，
-  // 把整帧亮度乘了 0.35）。39c 的 `pauseGameplay` 已经是这么做的先例。
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
+  // 把整帧亮度乘了 0.35）。暂停之后由 `runDashingAlphaPrecisionCheck` 里的 `hidePauseMenuForPixels` 藏掉。
   await importSkinViaSettings(page, buildFixtureCatch19bNarrowCatcherOsk())
   await importOszAndStart(page, buildFixtureCatch19bDashOsz())
 
@@ -957,7 +955,6 @@ test('19b 修复轮 3：dashing 残影像素级精确 α + 朝向冻结守护（
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await importSkinViaSettings(page, buildFixtureCatch19bNarrowCatcherOsk())
   await importOszAndStart(page, buildFixtureCatch19bDashOsz())
 
@@ -1022,7 +1019,6 @@ test('19b 收尾轮：hyperdashing 残影像素级精确 α（灰贴图，R 通�
   const run = await establishFramePreconditionRun('hyper-alpha', async (attempt) => {
     if (attempt === 1) await gotoSongSelect(page)
     else await reloadToSongSelect(page)
-    await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
     await importSkinViaSettings(page, buildFixtureCatch19bGrayCatcherOsk())
     // 预热果实（t=1500）——核实报告第 8 节记录的"接住第一个果实后约 115-120ms 的 rAF 停顿"（与
     // 19b 无关的既有缺陷，NOTRAIL 对照实验证实过）只在**第一次**接果实时出现；先接一个不带
@@ -1310,7 +1306,6 @@ test('19b 收尾轮：回落矩形 afterimage 高度随 scaleMultiplier 整体�
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   // 故意不导入任何皮肤——默认皮肤没有果实/接盘贴图，残影走 `Graphics` 回落矩形分支。
   await importOszAndStart(page, buildFixtureCatch19bAfterImageHeightOsz(-19801))
 
@@ -1350,7 +1345,7 @@ test('19b 收尾轮：回落矩形 afterimage 高度随 scaleMultiplier 整体�
   )
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await hidePauseMenuForPixels(page)
 
   const snapshot = await readTrailsTrackTimeAndCatcherX(page)
   test.info().annotations.push({ type: 'afterimage-height-trails', description: `trackTimeMs=${snapshot.trackTimeMs} entries=${JSON.stringify(snapshot.trails)}` })

@@ -1,0 +1,128 @@
+// 07b：判定误差条（官方 `BarHitErrorMeter.cs`，`pinned-b11b274d`）的模型：判定窗清单、色条高度、线条的位置与寿命、浮动平均。
+// 画面在 `HitErrorMeter.svelte`；这里是纯逻辑，时间由调用方传（毫秒），不读时钟。
+
+import { odToHitWindows } from '../../difficulty/difficultyRanges.ts'
+import { odToManiaHitWindows } from '../../modes/mania/hitWindows.ts'
+import { odToTaikoHitWindows } from '../../modes/taiko/hitWindows.ts'
+import { HitResult } from '../../scoring/hitResult.ts'
+import type { HudMode } from './hudLayout.ts'
+
+export interface MeterWindow {
+  readonly result: HitResult
+  readonly lengthMs: number
+}
+
+/**
+ * 官方 `HitWindows.GetAllAvailableWindows().Where(w => w.result.IsHit())`（`BarHitErrorMeter.cs:90`）：从低到高的各个命中档与各自的单侧窗。
+ * 来源是各模式自己的判定窗函数（与各 `Ruleset.loadBeatmap` 用的同一批）：osu `odToHitWindows`、taiko `odToTaikoHitWindows`、mania `odToManiaHitWindows`（带 HR / 速率乘数）。
+ * catch 的物件没有判定窗，官方用 `EmptyHitWindows`（允许所有档、窗恒为 0，`HitWindows.cs:111-118`）⇒ 五档、窗 0。
+ */
+export function hitWindowsForMeter(mode: HudMode, overallDifficulty: number, mania?: { difficultyMultiplier: number; speedMultiplier: number }): MeterWindow[] {
+  switch (mode) {
+    case 'osu': {
+      const w = odToHitWindows(overallDifficulty)
+      return [
+        { result: HitResult.Meh, lengthMs: w.meh },
+        { result: HitResult.Ok, lengthMs: w.ok },
+        { result: HitResult.Great, lengthMs: w.great },
+      ]
+    }
+    case 'taiko': {
+      const w = odToTaikoHitWindows(overallDifficulty)
+      return [
+        { result: HitResult.Ok, lengthMs: w.ok },
+        { result: HitResult.Great, lengthMs: w.great },
+      ]
+    }
+    case 'mania': {
+      const w = odToManiaHitWindows(overallDifficulty, mania?.difficultyMultiplier ?? 1, mania?.speedMultiplier ?? 1)
+      return [
+        { result: HitResult.Meh, lengthMs: w.meh },
+        { result: HitResult.Ok, lengthMs: w.ok },
+        { result: HitResult.Good, lengthMs: w.good },
+        { result: HitResult.Great, lengthMs: w.great },
+        { result: HitResult.Perfect, lengthMs: w.perfect },
+      ]
+    }
+    case 'catch':
+      return [HitResult.Meh, HitResult.Ok, HitResult.Good, HitResult.Great, HitResult.Perfect].map((result) => ({ result, lengthMs: 0 }))
+  }
+}
+
+/** 最大窗：第一档的窗，至少 1（`BarHitErrorMeter.cs:345`，避免除零）。 */
+export function maxWindowMs(windows: readonly MeterWindow[]): number {
+  return Math.max(1, windows[0]?.lengthMs ?? 0)
+}
+
+export interface ColourBarSpec {
+  readonly result: HitResult
+  /** 相对一半色条列的高度（`:351`）。 */
+  readonly height: number
+  /** 只有第一条（最大的窗）带渐变：高度的最后 20% 渐隐（`:362-386`）。 */
+  readonly gradient: boolean
+}
+
+export function colourBarSpecs(windows: readonly MeterWindow[]): ColourBarSpec[] {
+  const max = maxWindowMs(windows)
+  return windows.map((w, i) => ({ result: w.result, height: w.lengthMs / max, gradient: i === 0 }))
+}
+
+/** `getRelativeJudgementPosition`（`:435`）：clamp((偏差 / 最大窗 + 1) / 2, 0, 1)。0 = 最早、1 = 最晚。 */
+export function relativePosition(offsetMs: number, maxWindow: number): number {
+  return Math.min(Math.max((offsetMs / Math.max(1, maxWindow) + 1) / 2, 0), 1)
+}
+
+/** `OnNewJudgement` 的过滤（`:402-406`）：命中（Meh–Perfect）且物件有判定窗；tick、bonus、miss、无判定窗的不画。 */
+export function isMeterJudgement(event: { result: HitResult; hasHitWindows: boolean }): boolean {
+  return event.hasHitWindows && event.result >= HitResult.Meh && event.result <= HitResult.Perfect
+}
+
+/** `JudgementLine.PrepareForUse`（`:472-473`）：淡入 100 ms，然后淡出 5000 ms。 */
+export const LINE_FADE_IN_MS = 100
+export const LINE_FADE_OUT_MS = 5000
+const MAX_CONCURRENT = 50
+const QUICK_FADE_MS = 100
+
+export interface MeterLine {
+  readonly id: number
+  readonly result: HitResult
+  /** 0–1，从上（早）到下（晚）。 */
+  readonly y: number
+  readonly startMs: number
+  /** 这条线结束（移除）的时刻；被挤掉的线会被改成 `现在 + 100`。 */
+  endMs: number
+}
+
+export class HitErrorMeterModel {
+  readonly maxWindow: number
+  lines: MeterLine[] = []
+  /** 浮动平均偏差（ms）：`floatingAverage × 0.9 + 偏差 × 0.1`（`:431`）。 */
+  average = 0
+  private nextId = 1
+
+  constructor(windows: readonly MeterWindow[]) {
+    this.maxWindow = maxWindowMs(windows)
+  }
+
+  push(offsetMs: number, result: HitResult, nowMs: number): MeterLine {
+    if (this.lines.length > MAX_CONCURRENT) {
+      // 「还要活 > 100 × 1.1 ms」的第一条（`:413`）：已经在快淡的不再选。
+      const old = this.lines.find((l) => l.endMs > nowMs + QUICK_FADE_MS * 1.1)
+      if (old) old.endMs = nowMs + QUICK_FADE_MS
+    }
+    this.average = this.average * 0.9 + offsetMs * 0.1
+    const line: MeterLine = { id: this.nextId++, result, y: relativePosition(offsetMs, this.maxWindow), startMs: nowMs, endMs: nowMs + LINE_FADE_IN_MS + LINE_FADE_OUT_MS }
+    this.lines.push(line)
+    return line
+  }
+
+  /** 去掉已经结束的线。 */
+  prune(nowMs: number): void {
+    this.lines = this.lines.filter((l) => l.endMs > nowMs)
+  }
+
+  /** `HitErrorMeter.Clear`（seek 时）：只清线，平均不动（`BarHitErrorMeter.cs:489-494`）。 */
+  clear(): void {
+    this.lines = []
+  }
+}

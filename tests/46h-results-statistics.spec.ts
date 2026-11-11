@@ -186,18 +186,23 @@ test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌
   // 连击不等于可达连击：PERFECT 不出现（`statisticGrid.ts:44-48`）。
   await sx(page.getByTestId('results-max-combo-perfect'), '连击不等于可达连击：PERFECT 不出现').toHaveCount(0)
 
+  // 46c：结算页在屏幕层、工具栏显示，长度是官方单位 × u（u = min(W/1024, (H − 40·s1)/768)）。
+  const vp = page.viewportSize()!
+  const s1 = Math.min(vp.width / 1024, vp.height / 768)
+  const u = Math.min(vp.width / 1024, (vp.height - 40 * s1) / 768)
+
   // 标题小牌的计算样式（`StatisticDisplay.cs:48-68`：高 12、圆角、底色走令牌、12 SemiBold、居中）。
   const header = page.locator('[data-testid="results-stats"] > .stat-row').first().locator('.stat-header').first()
   const style = await header.evaluate((el) => {
     const cs = getComputedStyle(el)
     return { height: cs.height, fontSize: cs.fontSize, fontWeight: cs.fontWeight, background: cs.backgroundColor, textAlign: cs.textAlign, radius: cs.borderTopLeftRadius }
   })
-  sx(style.height, '标题小牌高 12').toBe('12px')
-  sx(style.fontSize, '标题小牌字号 12').toBe('12px')
+  sx(Number.parseFloat(style.height), '标题小牌高 12').toBeCloseTo(12 * u, 1)
+  sx(Number.parseFloat(style.fontSize), '标题小牌字号 12').toBeCloseTo(12 * u, 1)
   sx(style.fontWeight, '标题小牌 SemiBold（令牌 --font-weight-semibold = 600）').toBe('600')
   sx(style.textAlign, '标题居中').toBe('center')
   sx(style.background, '底色不是透明（走令牌 --stat-title-bg）').not.toBe('rgba(0, 0, 0, 0)')
-  sx(Number.parseFloat(style.radius), '标题小牌是全圆角（半径不小于高的一半）').toBeGreaterThanOrEqual(6)
+  sx(Number.parseFloat(style.radius), '标题小牌是全圆角（半径不小于高的一半）').toBeGreaterThanOrEqual(6 * u)
 
   // 数值字号 20、字距 −2；满数字号 12、字距 −2（`StatisticCounter.cs:21-22`、`CounterStatistic.cs:62-63`）。
   const valueStyle = await page.getByTestId('results-max-combo').evaluate((el) => {
@@ -206,10 +211,10 @@ test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌
     const mcs = max === null ? null : getComputedStyle(max)
     return { size: cs.fontSize, spacing: cs.letterSpacing, maxSize: mcs?.fontSize ?? null, maxSpacing: mcs?.letterSpacing ?? null, maxText: max?.textContent ?? null }
   })
-  sx(valueStyle.size, '数值字号 20').toBe('20px')
-  sx(valueStyle.spacing, '数值字距 −2').toBe('-2px')
-  sx(valueStyle.maxSize, '满数字号 12').toBe('12px')
-  sx(valueStyle.maxSpacing, '满数字距 −2').toBe('-2px')
+  sx(Number.parseFloat(valueStyle.size), '数值字号 20').toBeCloseTo(20 * u, 1)
+  sx(Number.parseFloat(valueStyle.spacing), '数值字距 −2').toBeCloseTo(-2 * u, 1)
+  sx(Number.parseFloat(valueStyle.maxSize ?? 'NaN'), '满数字号 12').toBeCloseTo(12 * u, 1)
+  sx(Number.parseFloat(valueStyle.maxSpacing ?? 'NaN'), '满数字距 −2').toBeCloseTo(-2 * u, 1)
   sx(valueStyle.maxText, '满数写成「/N」，斜杠与数字之间没有空格').toMatch(/^\/\d+$/)
 
   // 数值只淡入、文本从第一帧起就是终值：未播时间线（不按键也播，但 `playTimeline` 为真）的数值不透明度终态为 1。

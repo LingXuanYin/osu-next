@@ -63,6 +63,9 @@ export interface ModeRenderer {
    *  osu!（有游玩光标）与 catch（光标是空的，`CatchCursorContainer.cs:13`）为真；taiko、mania 没有光标，不实现（缺省为假）。
    *  为真且不是回放时，指针悬停在玩法区上就由玩法区显示光标、应用级菜单光标收起（`GlobalCursorDisplay.cs:76-91`）。 */
   readonly providesCursor?: boolean
+  /** 可选（25d）：回放分析叠层（官方 `ReplayAnalysisOverlay`，只有 osu! 有）。游玩屏在观看（回放 / autoplay）装配好渲染器之后调一次，传整份回放帧；实况不调，叠层对象与它的节点因此根本不存在。
+   *  叠层读的是回放帧，与判定核心无耦合；开关与显示长度渲染器自己从设置读。 */
+  setReplayAnalysis?(frames: readonly { readonly timeMs: number; readonly action: unknown }[]): void
   /** 可选（17e）：画布坐标 (x, y) 在不在提供者的悬停区里（官方 `ReceivePositionalInputAt`）。osu! 恒真（`DrawableOsuRuleset.cs:62`，不实现即整块舞台）；
    *  catch 只看横向：落在玩法区的宽度内（`CatchPlayfield.cs:37-39`）。只在 `providesCursor` 为真时有意义。 */
   cursorProviderContains?(canvasX: number, canvasY: number): boolean

@@ -1,0 +1,80 @@
+// 39g：osu 导入旧版皮肤时，光标与拖尾用到的部件（`cursor`、`cursormiddle`、`cursortrail`）与皮肤声明的光标行为（`CursorExpand` / `CursorRotate` / `CursorCentre` / `CursorTrailRotate`）。
+// 渲染器构造时装一次（`loadLegacyCursorSkin`），光标层逐帧只读。出处 `pinned-b11b274d`。
+//
+// 皮肤链上的逐层语义（同 `osuLegacySkin.ts` 头注释）：光标与拖尾各问各的，取第一个有 `cursor` / `cursortrail` 的那一层（`OsuLegacySkinTransformer.cs:209-218`），
+// 部件的图与 `CursorCentre` / `CursorRotate` / `CursorTrailRotate` 都取那一层自己的（`LegacyCursor(this)`、`LegacyCursorTrail(this)` 里的 `skin` 是该层的变换器，只读这一层；没声明为 true）。
+// 唯一走整条皮肤链的是 `CursorExpand`（`OsuCursor.cs:116-119` 读 `ISkinSource`）。
+//
+// 分离拖尾（`LegacyCursorTrail.cs:44-45`）：找「第一个有 `cursor` 的层」，它没有 `cursormiddle`（或根本没有哪一层有 `cursor`）时，拖尾是分离的。
+//
+// 没有哪一层有 `cursor` / `cursortrail` 时对应字段为 null，光标层画内置（Argon）光标 / 拖尾（官方此时落到默认皮肤的那一支，本仓的默认皮肤是 Argon，Q38）。
+
+import { currentSkin } from '../../skin/currentSkin.ts'
+import type { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
+import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import type { LegacyFrame } from './osuLegacySkin.ts'
+
+export interface LegacyCursorSkin {
+  /** `cursor` 图：按下放大与旋转的对象（官方 `ExpandTarget`，`LegacyCursor.cs:39-44`）。 */
+  readonly cursor: LegacyFrame
+  /** `cursormiddle` 图：不放大不旋转（`:45-50`）；这一层没有为 null。 */
+  readonly middle: LegacyFrame | null
+  /** `CursorCentre`（`:34`）：两张图以中心（true）还是左上角为原点。 */
+  readonly centre: boolean
+  /** `CursorRotate`（`:35`）：`cursor` 图是否每 10 秒顺时针转一圈。 */
+  readonly spin: boolean
+}
+
+export interface LegacyCursorTrailSkin {
+  readonly texture: LegacyFrame
+  /** `CursorTrailRotate`（`LegacyCursorTrail.cs:37`）：片是否随光标图的当前转角转。 */
+  readonly rotate: boolean
+  /** 分离拖尾（见头注释）：每 1000 / 60 ms 在当前位置落一片、不插值、寿命 150 ms、不加色；否则沿路径插片、寿命 500 ms、加色。 */
+  readonly disjoint: boolean
+  /** `CursorCentre`（`:49`，只在分离拖尾里用）。 */
+  readonly centre: boolean
+}
+
+export interface LegacyCursorSkins {
+  /** `CursorExpand`（`OsuCursor.cs:118`，整条皮肤链，没声明为 true）：false 时按下不放大（内置光标也一样）。 */
+  readonly expand: boolean
+  readonly cursor: LegacyCursorSkin | null
+  readonly trail: LegacyCursorTrailSkin | null
+}
+
+/** 空的皮肤：没有任何旧版光标部件（节点单测、未导入皮肤时的形状）。 */
+export const NO_LEGACY_CURSOR_SKIN: LegacyCursorSkins = { expand: true, cursor: null, trail: null }
+
+async function loadFrameOf(layer: LegacySkinLayer, name: string): Promise<LegacyFrame | null> {
+  const url = layer.getTextureUrl(name)
+  if (url === null) return null
+  return { texture: await loadImageTexture(url), scale: layer.getTextureScale(name) ?? 1 }
+}
+
+/** 按当前皮肤链（谱面层、玩家层）把光标与拖尾的旧版部件与行为开关解出来。渲染器构造时 `await` 一次。 */
+export async function loadLegacyCursorSkin(): Promise<LegacyCursorSkins> {
+  const expand = currentSkin.getConfig<boolean>('CursorExpand') ?? true
+  const layers = currentSkin.legacyLayers()
+  const cursorLayer = layers.find((l) => l.getTextureUrl('cursor') !== null)
+  const trailLayer = layers.find((l) => l.getTextureUrl('cursortrail') !== null)
+  let cursor: LegacyCursorSkin | null = null
+  if (cursorLayer !== undefined) {
+    const [image, middle] = await Promise.all([loadFrameOf(cursorLayer, 'cursor'), loadFrameOf(cursorLayer, 'cursormiddle')])
+    cursor = {
+      cursor: image!,
+      middle,
+      centre: cursorLayer.getConfig<boolean>('CursorCentre') ?? true,
+      spin: cursorLayer.getConfig<boolean>('CursorRotate') ?? true,
+    }
+  }
+  let trail: LegacyCursorTrailSkin | null = null
+  if (trailLayer !== undefined) {
+    trail = {
+      texture: (await loadFrameOf(trailLayer, 'cursortrail'))!,
+      rotate: trailLayer.getConfig<boolean>('CursorTrailRotate') ?? true,
+      disjoint: cursor === null || cursor.middle === null,
+      centre: trailLayer.getConfig<boolean>('CursorCentre') ?? true,
+    }
+  }
+  return { expand, cursor, trail }
+}

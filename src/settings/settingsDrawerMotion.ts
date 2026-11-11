@@ -22,7 +22,7 @@ export const SETTINGS_DRAWER_FADE_MS = 300
 
 /** `OsuGame.cs:108` `SIDE_OVERLAY_OFFSET_RATIO = 0.05f`。 */
 export const SIDE_OVERLAY_OFFSET_RATIO = 0.05
-/** 推屏的目标位移（px）：`OsuGame.cs:1740` 的 `SettingsPanel.WIDTH * SIDE_OVERLAY_OFFSET_RATIO`。 */
+/** 推屏的目标位移（外层单位，46c 起写到样式上时乘 `--s1`）：`OsuGame.cs:1740` 的 `SettingsPanel.WIDTH * SIDE_OVERLAY_OFFSET_RATIO`。 */
 export const SETTINGS_PUSH_TARGET = SETTINGS_DRAWER_WIDTH * SIDE_OVERLAY_OFFSET_RATIO
 /** `OsuGame.cs:1744` 的 `DampContinuously` 半衰期（ms）。 */
 export const SETTINGS_PUSH_HALF_LIFE_MS = 100

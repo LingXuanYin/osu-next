@@ -12,6 +12,7 @@ import { gotoSongSelect } from './navigation'
 import { installTrackTimeCapture } from './trackTime'
 import { collectPageErrors } from './pageErrors'
 import { waitForGameplayPlaying, waitForNextRenderFrame, seekToTrackTime } from './gameplayReady'
+import { hidePauseMenuForPixels } from './pauseMenu'
 import { buildPng, buildSolidColorPng, decodePng } from './pngTools'
 
 export { buildPng, buildSolidColorPng, decodePng }
@@ -221,10 +222,9 @@ export async function startGame(page: Page, osz: Buffer): Promise<void> {
 
 /** 暂停（Escape）并把暂停菜单藏起来（它盖在画面上）。 */
 export async function pause(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
-  await waitForNextRenderFrame(page)
+  await hidePauseMenuForPixels(page)
 }
 
 /** 暂停态下按 Escape：先露出恢复门（taiko 是倒计时），走完回到游玩。 */
