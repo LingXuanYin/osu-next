@@ -466,23 +466,27 @@
     pointer-events: none;
   }
 
+  /* 行高比字体内容区矮，`overflow: hidden`（省略号要它）会把 g / p / y 的下伸笔画截掉：往下多留 0.25em 的裁剪区，等量负外边距把版面还原。 */
   .mp-name,
   .mp-desc {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    padding-bottom: 0.25em;
+    margin-bottom: -0.25em;
   }
 
+  /* 名字 18 + 描述 12 要挤进 30 单位的内容高（42 − 2×2 边框 − 2×4 内边距，官方 `ModSelectPanel.cs:120-121`）：行高取紧，名字的下伸笔画不压到描述。 */
   .mp-name {
     font-size: var(--ss-mod-title-size);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.15;
   }
 
   .mp-desc {
     font-size: var(--ss-mod-desc-size);
     font-weight: 400;
-    line-height: 1.3;
+    line-height: 1.1;
   }
 
   /* 「+」钮（`AddPresetButton.cs:19-64`）：和卡片同高（42）、占满列宽、字号 30；点开弹层时亮橙（`:56-58`）；选中为空时不可用。 */
@@ -516,7 +520,7 @@
     pointer-events: none;
   }
 
-  .mp-add:hover:not(:disabled)::before { background: color-mix(in srgb, var(--mp-bg0) 90%, white); }
+  .mp-add:hover:not(:disabled, .active)::before { background: color-mix(in srgb, var(--mp-bg0) 90%, white); }
 
   .mp-add.active { color: var(--surface-1); }
   .mp-add.active::before { background: var(--warning); }
