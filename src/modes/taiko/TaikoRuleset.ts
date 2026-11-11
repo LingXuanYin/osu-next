@@ -31,6 +31,9 @@
 import type { Beatmap, HitSample, HitSampleName } from '../../beatmap/types.ts'
 import { convertTaikoBeatmap, type TaikoObjectDef, type TaikoHitType, type TaikoBarLineDef } from './convert.ts'
 import { applyTaikoSwap } from './taikoSwap.ts'
+import { applyTaikoRandom } from './taikoRandom.ts'
+import { DotNetRandom } from '../../mods/dotnetRandom.ts'
+import { randomSeedOf } from '../../mods/modSettingsConsumers.ts'
 import { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import { odToTaikoHitWindows, SECOND_HIT_WINDOW_MS, type TaikoHitWindowsMs } from './hitWindows.ts'
 import { createMostValidObjectState, getMostValidObjectIndex, resetMostValidObjectState, type MostValidObjectState } from '../../audio/mostValidObject.ts'
@@ -265,7 +268,12 @@ export class TaikoRuleset implements ModeRuleset {
     // 22k：CS 是纯显示（`TaikoModConstantSpeed.cs:23-27`），转谱时把全谱滚速定成一个值；SW 是转谱之后的物件变换（`TaikoModSwap.cs:26-35`）。
     const mods = options?.mods ?? []
     const converted = convertTaikoBeatmap(beatmap, { rawDifficulty: options?.rawDifficulty ?? beatmap.difficulty, constantSpeed: mods.includes('CS') })
-    const convertedObjects = mods.includes('SW') ? applyTaikoSwap(converted.objects) : converted.objects
+    // 22f：RD 与 SW 同相位（P9，`WorkingBeatmap.cs:345-349`）、互斥（`TaikoModRandom.cs:18`）：对转谱出来的顶层 Hit 各抽一次 `Next(2)`（`TaikoModRandom.cs:27-31`）。
+    const convertedObjects = mods.includes('SW')
+      ? applyTaikoSwap(converted.objects)
+      : mods.includes('RD')
+        ? applyTaikoRandom(converted.objects, new DotNetRandom(randomSeedOf('taiko', options?.modSettings ?? {})))
+        : converted.objects
 
     const objects: TaikoObjectState[] = []
     const descriptors: JudgementDescriptor[] = []

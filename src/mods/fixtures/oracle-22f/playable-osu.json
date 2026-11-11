@@ -19,10 +19,11 @@
   },
   "fixtures": {
     "src/difficulty/osu/fixtures/diffcalc-test.osu": "fb4586ae5fda057a19a578e1f3a0949b896231f7a789e795cab6fba9a12dda49",
+    "src/difficulty/osu/fixtures/ow-catmull-bulb.osu": "0dc2ea44bdd296c744e26ed1fb644eb5b592c10e4add049baa8f468b3cda9b8e",
     "src/difficulty/osu/fixtures/ow-hidden-stack.osu": "e12e70a270bdb23472b2fd67d9b7ee13e9346b55bd1fafaeeb7aa9cda7157c34",
     "src/mods/fixtures/oracle-22f/ow-rd-stack.osu": "f6f07061e294ba4243b43f5a9f6693220c16c0f2586f404798f693ebc2926d21"
   },
-  "jobCount": 25,
+  "jobCount": 26,
   "jobs": [
     {
       "fixture": "src/difficulty/osu/fixtures/diffcalc-test.osu",
@@ -1874,6 +1875,28 @@
         {"type":"HitCircle","startTime":21425,"endTime":21425,"x":195,"y":190,"stackHeight":0,"radius":36.49495315551758,"stackedX":195,"stackedY":190,"scale":0.57023364,"timePreempt":600,"newCombo":false,"indexInCurrentCombo":46},
         {"type":"HitCircle","startTime":21550,"endTime":21550,"x":140,"y":268,"stackHeight":0,"radius":36.49495315551758,"stackedX":140,"stackedY":268,"scale":0.57023364,"timePreempt":600,"newCombo":false,"indexInCurrentCombo":47},
         {"type":"HitCircle","startTime":21675,"endTime":21675,"x":128,"y":174,"stackHeight":0,"radius":36.49495315551758,"stackedX":128,"stackedY":174,"scale":0.57023364,"timePreempt":600,"newCombo":false,"indexInCurrentCombo":48}
+      ]
+    },
+    {
+      "fixture": "src/difficulty/osu/fixtures/ow-catmull-bulb.osu",
+      "sourceRuleset": "osu",
+      "targetRuleset": "osu",
+      "mods": [],
+      "difficulty": {
+        "circleSize": 4,
+        "approachRate": 9,
+        "overallDifficulty": 7,
+        "drainRate": 5,
+        "sliderMultiplier": 1,
+        "sliderTickRate": 1
+      },
+      "objectCount": 5,
+      "objects": [
+        {"type":"Slider","startTime":1000,"endTime":1800,"x":100,"y":100,"stackHeight":0,"radius":36.49495315551758,"endX":244.49165,"endY":135.59348,"stackedX":100,"stackedY":100,"scale":0.57023364,"timePreempt":600,"newCombo":true,"indexInCurrentCombo":0,"repeatCount":0,"distance":200,"expectedDistance":200,"controlPoints":[{"x":0,"y":0,"type":"Catmull"},{"x":50,"y":-40,"type":null},{"x":50,"y":-40,"type":null},{"x":100,"y":0,"type":null}],"nested":[{"type":"SliderHeadCircle","startTime":1000,"x":100,"y":100,"stackedX":100,"stackedY":100,"stackHeight":0},{"type":"SliderTick","startTime":1400,"x":166.40485,"y":73.12388,"stackedX":166.40485,"stackedY":73.12388,"stackHeight":0,"pathProgress":0.5},{"type":"SliderTailCircle","startTime":1800,"x":244.49165,"y":135.59348,"stackedX":244.49165,"stackedY":135.59348,"stackHeight":0}]},
+        {"type":"Slider","startTime":3000,"endTime":3480,"x":300,"y":100,"stackHeight":0,"radius":36.49495315551758,"endX":390.9598,"endY":39.360146,"stackedX":300,"stackedY":100,"scale":0.57023364,"timePreempt":600,"newCombo":false,"indexInCurrentCombo":1,"repeatCount":0,"distance":120,"expectedDistance":120,"controlPoints":[{"x":0,"y":0,"type":"Catmull"},{"x":0,"y":0,"type":null},{"x":60,"y":-40,"type":null}],"nested":[{"type":"SliderHeadCircle","startTime":3000,"x":300,"y":100,"stackedX":300,"stackedY":100,"stackHeight":0},{"type":"SliderTick","startTime":3400,"x":374.3188,"y":50.454144,"stackedX":374.3188,"stackedY":50.454144,"stackHeight":0,"pathProgress":0.8333333333333334},{"type":"SliderTailCircle","startTime":3480,"x":390.9598,"y":39.360146,"stackedX":390.9598,"stackedY":39.360146,"stackHeight":0}]},
+        {"type":"Slider","startTime":5000,"endTime":5480,"x":400,"y":100,"stackHeight":0,"radius":36.49495315551758,"endX":477.2787,"endY":71.51913,"stackedX":400,"stackedY":100,"scale":0.57023364,"timePreempt":600,"newCombo":false,"indexInCurrentCombo":2,"repeatCount":0,"distance":120,"expectedDistance":120,"controlPoints":[{"x":0,"y":0,"type":"Catmull"},{"x":60,"y":-40,"type":null},{"x":60,"y":-40,"type":null},{"x":120,"y":0,"type":null},{"x":120,"y":0,"type":null}],"nested":[{"type":"SliderHeadCircle","startTime":5000,"x":400,"y":100,"stackedX":400,"stackedY":100,"stackHeight":0},{"type":"SliderTick","startTime":5400,"x":460.6377,"y":60.425117,"stackedX":460.6377,"stackedY":60.425117,"stackHeight":0,"pathProgress":0.8333333333333334},{"type":"SliderTailCircle","startTime":5480,"x":477.2787,"y":71.51913,"stackedX":477.2787,"stackedY":71.51913,"stackHeight":0}]},
+        {"type":"Slider","startTime":7000,"endTime":7480,"x":100,"y":250,"stackHeight":0,"radius":36.49495315551758,"endX":205.8587,"endY":212.852,"stackedX":100,"stackedY":250,"scale":0.57023364,"timePreempt":600,"newCombo":false,"indexInCurrentCombo":3,"repeatCount":0,"distance":120,"expectedDistance":120,"controlPoints":[{"x":0,"y":0,"type":"Catmull"},{"x":60,"y":0,"type":null},{"x":120,"y":-50,"type":null}],"nested":[{"type":"SliderHeadCircle","startTime":7000,"x":100,"y":250,"stackedX":100,"stackedY":250,"stackHeight":0},{"type":"SliderTick","startTime":7400,"x":191.46236,"y":226.73502,"stackedX":191.46236,"stackedY":226.73502,"stackHeight":0,"pathProgress":0.8333333333333334},{"type":"SliderTailCircle","startTime":7480,"x":205.8587,"y":212.852,"stackedX":205.8587,"stackedY":212.852,"stackHeight":0}]},
+        {"type":"Slider","startTime":9000,"endTime":10920,"x":100,"y":300,"stackHeight":0,"radius":36.49495315551758,"endX":100,"endY":300,"stackedX":100,"stackedY":300,"scale":0.57023364,"timePreempt":600,"newCombo":false,"indexInCurrentCombo":4,"repeatCount":1,"distance":240,"expectedDistance":240,"controlPoints":[{"x":0,"y":0,"type":"Catmull"},{"x":60,"y":0,"type":null},{"x":120,"y":-40,"type":null},{"x":180,"y":0,"type":null},{"x":240,"y":-40,"type":null}],"nested":[{"type":"SliderHeadCircle","startTime":9000,"x":100,"y":300,"stackedX":100,"stackedY":300,"stackHeight":0},{"type":"SliderTick","startTime":9400,"x":191.22571,"y":276.38174,"stackedX":191.22571,"stackedY":276.38174,"stackHeight":0,"pathProgress":0.4166666666666667},{"type":"SliderTick","startTime":9800,"x":272.71796,"y":298.3642,"stackedX":272.71796,"stackedY":298.3642,"stackHeight":0,"pathProgress":0.8333333333333334},{"type":"SliderRepeat","startTime":9960,"x":308.7203,"y":286.05423,"stackedX":308.7203,"stackedY":286.05423,"stackHeight":0,"pathProgress":1},{"type":"SliderTick","startTime":10120,"x":272.71796,"y":298.3642,"stackedX":272.71796,"stackedY":298.3642,"stackHeight":0,"pathProgress":0.8333333333333334},{"type":"SliderTick","startTime":10520,"x":191.22571,"y":276.38174,"stackedX":191.22571,"stackedY":276.38174,"stackHeight":0,"pathProgress":0.4166666666666667},{"type":"SliderTailCircle","startTime":10920,"x":100,"y":300,"stackedX":100,"stackedY":300,"stackHeight":0}]}
       ]
     },
     {

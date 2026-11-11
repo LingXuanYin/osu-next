@@ -24,10 +24,10 @@
 
 import type { ModSettingsView } from './catalogue.ts'
 import type { RulesetId } from '../beatmap/types.ts'
-import { MOD_SETTING_RULES, type NumberSettingRule, type SettingRule } from './modSettingRules.ts'
+import { MOD_SETTING_RULES, type DifficultySettingRule, type NumberSettingRule, type SettingRule } from './modSettingRules.ts'
 
-/** 一个 mod 的设置值（内部形状）：数字、布尔，或枚举成员名。缺的键取规则表的默认值。 */
-export type ModSettingValue = number | boolean | string
+/** 一个 mod 的设置值（内部形状）：数字、布尔，或枚举成员名；22f 起还有 `null`（DA 的数值项、RD 的 Seed 默认为空）。缺的键取规则表的默认值。 */
+export type ModSettingValue = number | boolean | string | null
 export type ModSettingValues = Readonly<Record<string, ModSettingValue>>
 
 /** 线上形状（APIMod 的 `settings`）：只含非默认值，枚举写官方底层整数。 */
@@ -107,10 +107,34 @@ export function normalizeNumberSetting(rule: NumberSettingRule, raw: number, min
   return clampTo(roundToPrecision(toDec(clamped, sig), toDec(rule.precision, 15)), min, max)
 }
 
-/** 官方 `IsDefault`：数字用 Precision / 2 的容差（`BindableNumber.cs:191-200`），布尔、整数、枚举相等（`Bindable.cs:78`）。 */
+/** 官方 `IsDefault`：数字用 Precision / 2 的容差（`BindableNumber.cs:191-200`），布尔、整数、枚举相等（`Bindable.cs:78`）。
+ *  22f：DA 的数值项（`DifficultyBindable`）与 RD 的 Seed 是可空的，默认空，`IsDefault` 比的是 Value 与 null。 */
 export function isDefaultSetting(rule: SettingRule, value: ModSettingValue): boolean {
+  if (rule.kind === 'difficulty' || rule.kind === 'seed') return value === null
   if (rule.kind === 'bool' || rule.kind === 'enum') return value === rule.default
   return typeof value === 'number' && Math.abs(value - rule.default) <= rule.precision / 2
+}
+
+const INT32_MIN = -2147483648
+const INT32_MAX = 2147483647
+/** Seed 的值域：官方 `Bindable<int?>` 是 int32；界面的数字框只收非负数字（`SettingsNumberBox.cs` 的 `CanAddCharacter`），线上值可以是任意 int32。 */
+function isSeedValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= INT32_MIN && value <= INT32_MAX
+}
+
+/** DA 数值项当前的域（滑块用）：Extended Limits 关时是 [min, max]，开时是扩展域；已有的值超出非扩展域时放宽到它（官方 `DifficultyBindable.Value` 对 `CurrentNumber` 的扩张，`:122-123`，最多到扩展域）。 */
+export function difficultySettingBounds(rule: DifficultySettingRule, values: ModSettingValues): { min: number; max: number } {
+  const extended = values.extended_limits === true
+  const extendedMin = rule.extendedMin ?? rule.min
+  const extendedMax = rule.extendedMax ?? rule.max
+  let min = extended ? extendedMin : rule.min
+  let max = extended ? extendedMax : rule.max
+  const value = values[rule.key]
+  if (typeof value === 'number') {
+    min = Math.min(Math.max(Math.min(min, value), extendedMin), rule.min)
+    max = Math.max(Math.min(Math.max(max, value), extendedMax), rule.max)
+  }
+  return { min, max }
 }
 
 // ---- 写入与联动 ------------------------------------------------------------------------------
@@ -142,6 +166,17 @@ function coerce(acronym: string, rule: SettingRule, draft: Draft, raw: ModSettin
     if (typeof raw !== 'string' || !rule.members.some((m) => m.value === raw)) throw new Error(`${rule.key} 不是已定义的成员：${String(raw)}`)
     return raw
   }
+  if (rule.kind === 'difficulty') {
+    // `DifficultyBindable.Value`（:114-129）：空就是空；数字先钳到扩展域（即使 Extended Limits 没开），不按精度取整。
+    if (raw === null) return null
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) throw new Error(`${rule.key} 需要数字或空`)
+    return clampTo(raw, rule.extendedMin ?? rule.min, rule.extendedMax ?? rule.max)
+  }
+  if (rule.kind === 'seed') {
+    if (raw === null) return null
+    if (!isSeedValue(raw)) throw new Error(`${rule.key} 需要 int32 整数或空：${String(raw)}`)
+    return raw
+  }
   if (typeof raw !== 'number') throw new Error(`${rule.key} 需要数字`)
   const { min, max } = boundsOf(acronym, rule, draft)
   return normalizeNumberSetting(rule, raw, min, max)
@@ -161,7 +196,7 @@ function assign(acronym: string, rules: readonly SettingRule[], draft: Draft, ke
 function propagate(acronym: string, rules: readonly SettingRule[], draft: Draft, changedKey: string): void {
   const precisionOf = (key: string): number => {
     const rule = ruleByKey(rules, key)
-    if (rule === undefined || rule.kind === 'bool' || rule.kind === 'enum') throw new Error(`${key} 不是数字设置`)
+    if (rule === undefined || !(rule.kind === 'double' || rule.kind === 'float' || rule.kind === 'int')) throw new Error(`${key} 不是数字设置`)
     return rule.precision
   }
   if (acronym === 'WU') {
@@ -182,6 +217,15 @@ function propagate(acronym: string, rules: readonly SettingRule[], draft: Draft,
     // ModWindDown.cs:46-50：FinalRate 变动后，若 ≥ InitialRate，则 InitialRate = 新 Final + InitialRate.Precision。
     if (changedKey === 'final_rate' && numberOf(draft, 'final_rate') >= numberOf(draft, 'initial_rate')) {
       assign(acronym, rules, draft, 'initial_rate', numberOf(draft, 'final_rate') + precisionOf('initial_rate'))
+    }
+  }
+  if (acronym === 'DA' && changedKey === 'extended_limits' && draft.extended_limits === false) {
+    // 关掉 Extended Limits：`updateExtents`（`DifficultyBindable.cs:132-136`）把控件的 `CurrentNumber` 收回非扩展域，
+    // 绑定着它的滑块把超出的值带回来（`DifficultyAdjustSettingsControl.cs:64-70`）。没有控件时官方不收回；设置只在控件里改，所以按控件在场处理。
+    for (const rule of rules) {
+      if (rule.kind !== 'difficulty') continue
+      const value = draft[rule.key]
+      if (typeof value === 'number') draft[rule.key] = clampTo(value, rule.min, rule.max)
     }
   }
   if (acronym === 'MU' && changedKey === 'inverse_muting') {
@@ -208,12 +252,13 @@ function toWireValue(rule: SettingRule, value: ModSettingValue): number | boolea
     return member.official
   }
   if (typeof value === 'boolean' || typeof value === 'number') return value
-  throw new Error(`${rule.key} 的值类型不对：${String(value)}`)
+  throw new Error(`${rule.key} 的值类型不对或为空（默认值不写进线上形状）：${String(value)}`)
 }
 
 /** 线上值 → 内部值。类型不对，或枚举整数不是已定义的成员，返回 undefined（调用方保持默认）。 */
 function fromWireValue(rule: SettingRule, raw: unknown): ModSettingValue | undefined {
   if (rule.kind === 'bool') return typeof raw === 'boolean' ? raw : undefined
+  if (rule.kind === 'seed') return isSeedValue(raw) ? raw : undefined
   if (rule.kind === 'enum') {
     if (typeof raw !== 'number') return undefined
     return rule.members.find((m) => m.official === raw)?.value
@@ -281,6 +326,13 @@ export function settingOfSelected(mode: RulesetId, selected: SelectedModSettings
 export function numberSettingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): number {
   const value = settingOfSelected(mode, selected, acronym, key)
   if (typeof value !== 'number') throw new Error(`${acronym}.${key} 不是数字`)
+  return value
+}
+
+/** `settingOfSelected` 的可空数字版（DA 的数值项）：空返回 null，不是数字也不是空时抛错。 */
+export function nullableNumberSettingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): number | null {
+  const value = settingOfSelected(mode, selected, acronym, key)
+  if (value !== null && typeof value !== 'number') throw new Error(`${acronym}.${key} 不是数字`)
   return value
 }
 

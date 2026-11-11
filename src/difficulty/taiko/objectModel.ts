@@ -18,6 +18,7 @@
 
 import type { Beatmap, HitObject } from '../../beatmap/types.ts'
 import { computeSliderGeometry } from '../../beatmap/sliderPath.ts'
+import { DotNetRandom } from '../../mods/dotnetRandom.ts'
 
 /** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`：官方是 `const float 1.4f`（`TaikoBeatmapConverter.cs:30`），
  *  参与 double 运算时提升成 1.39999997615814…（22c 号票 / D113，与 `src/modes/taiko/convert.ts` 同名常量
@@ -93,13 +94,17 @@ function drumRollDuration(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind
 
 /** 22c 号票：这一步对应官方的**转谱**（`TaikoBeatmapConverter`），必须喂**原谱**（未施加 HR/EZ）——
  *  鼓卷时长读的 `SliderMultiplier` 在官方是转谱时的原值，见 `calculator.ts` 的调用点。 */
-export function buildTaikoBeatmapModel(beatmap: Beatmap): TaikoBeatmapModel {
+export function buildTaikoBeatmapModel(beatmap: Beatmap, randomSeed: number | null = null): TaikoBeatmapModel {
   const objects: TaikoObject[] = []
   let maxCombo = 0
+  // 22f：RD（`TaikoModRandom.cs:27-31`，转谱之后的 IApplicableToBeatmap）：对每个顶层 Hit 各抽一次 `Next(2)`，0 咚、1 咔；鼓卷、摇铃不抽。
+  // 难度计算只读类型，不读采样，所以不经 `setTaikoHitType`（它会连带改采样，游玩路径的 `applyTaikoRandom` 用它）。
+  const rng = randomSeed === null ? null : new DotNetRandom(randomSeed)
 
   for (const object of beatmap.hitObjects) {
     if (object.kind === 'circle') {
-      objects.push({ kind: 'hit', hitType: resolveHitType(object), startTime: object.time, endTime: object.time })
+      const hitType = rng === null ? resolveHitType(object) : rng.next(2) === 0 ? 'centre' : 'rim'
+      objects.push({ kind: 'hit', hitType, startTime: object.time, endTime: object.time })
       maxCombo += 1
     } else if (object.kind === 'slider') {
       const duration = drumRollDuration(beatmap, object)

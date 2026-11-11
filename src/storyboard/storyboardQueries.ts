@@ -48,3 +48,10 @@ export function storyboardReplacesBackground(storyboard: Storyboard, backgroundF
   const background = storyboard.layers.find((layer) => layer.name === 'Background')
   return background?.elements.some((element) => element.path.toLowerCase() === wanted) ?? false
 }
+
+/** 官方 `DimmableStoryboard.storyboardMustAlwaysBePresent`（`DimmableStoryboard.cs:59`）：Overlay 层里有任何元素，或任一层里有采样元素。
+ *  压暗到 1 时这样的故事板整层不隐藏、只是被压成全黑（Overlay 元素要继续显示在玩法前面，采样要靠它在场才能播放）。 */
+export function storyboardMustAlwaysBePresent(storyboard: Storyboard): boolean {
+  const overlayHasElements = storyboard.layers.some((layer) => layer.name === 'Overlay' && layer.elements.length > 0)
+  return overlayHasElements || storyboard.layers.some((layer) => layer.elements.some((element) => element.kind === 'sample'))
+}

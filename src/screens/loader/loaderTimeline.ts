@@ -31,11 +31,17 @@
 // 不推进 `currentTime`（`osu.Framework/Graphics/Transforms/TransformSequence.cs:376,387-392`），
 // 这就是 `Player.cs:1121-1125` 里淡入从 250 ms（而不是 750 + 250）开始的原因。
 //
-// 不做：快速重开的黑层与时序（`:586-611`，归 16d）、logo 跨屏移动（05e）、游玩前设置组（16e）、
-// Player 背景的白色淡入（`Player.cs:1127-1131`，视觉循环时再定）。
+// 重开（16d）：`OnResuming`（`:393-409`）调 `contentIn()`（`:582-642`），内容、卡片、侧栏、logo 按重开的分支重新入场；元数据早已淡入
+// （`:380-382` 只在 `OnEntering` 排一次），所以重开时它恒为可见。普通重开：内容照常 500 ms 淡入 + 650 ms 缩放，卡片与侧栏 0 延迟出现
+// （`:622` 的 `delayBeforeSideDisplays` 缺省 0），logo `FadeIn(350)`（`:470`）。快速重开：内容 `Delay(500).ScaleTo(1).FadeInFromZero(500, OutQuint)`
+// （`:604-607`），卡片与侧栏不动（`:586-611` 只有普通分支里有它们的淡入），logo `Delay(500).FadeIn(350)`（`:464-468`），背景不压暗
+// （`:516`、`:525`）。黑层与返回钮的时刻在 `playerLoaderRules.ts`。
+//
+// 不做：logo 跨屏移动（05e）、游玩前设置组（16e）、Player 背景的白色淡入（`Player.cs:1127-1131`，视觉循环时再定）。
 
 import { applyEasing } from '../../storyboard/easing.ts'
 import { EASING_OUT_QUINT } from '../../engine/backdrop/dimTransition.ts'
+import { QUICK_RESTART_INITIAL_DELAY_MS, quickContentAlphaAt } from './playerLoaderRules.ts'
 
 /** `Easing.OutQuint`（`Easing.cs` 第 13 项）的序号，与 `src/engine/backdrop/dimTransition.ts:18` 同一出处。 */
 export { EASING_OUT_QUINT }
@@ -110,7 +116,9 @@ export interface LoaderVisual {
 export interface LoaderVisualOptions {
   /** 放行或 Esc 触发 `ContentOut()` 的时刻（同一个时刻，`:431-432` 与 `:668`）。`null`/缺省表示还没开始退场。 */
   releaseAtMs?: number | null
-  /** 快速重开。S1 不建模它，恒按普通分支算（黑层归 16d）；参数留给 S2 透传，取值不受影响。 */
+  /** 这是重开（官方 `OnResuming`，`:393-409`）：`tMs` 从重开那一刻起算。缺省 false = 首次进场（`OnEntering`）。 */
+  restarted?: boolean
+  /** 快速重开（`prepareForRestart` 的 `QuickRestart = …`，`:572`）。只在 `restarted` 为真时有意义。 */
   quickRestart?: boolean
 }
 
@@ -163,6 +171,82 @@ function logoAlphaIn(tMs: number): number {
 }
 
 /**
+ * 入场那一段的各个量（`tMs` 从进场或重开起算）。首次进场、普通重开、快速重开三套取值，选哪套由 `restarted` / `quickRestart` 定；
+ * 退场（`ContentOut`）从这些量在放行那一刻的值起退，所以进场的取值与退场共用同一个对象。
+ */
+interface EntryCurves {
+  contentScale(tMs: number): number
+  contentAlpha(tMs: number): number
+  metadataAlpha(tMs: number): number
+  cardOffset(tMs: number): number
+  cardAlpha(tMs: number): number
+  sideOffset(tMs: number): number
+  sideAlpha(tMs: number): number
+  logoAlpha(tMs: number): number
+  backgroundBrightness(tMs: number, releaseAtMs: number | null): number
+}
+
+const FIRST_ENTRY: EntryCurves = {
+  contentScale: contentScaleIn,
+  contentAlpha: contentAlphaIn,
+  metadataAlpha: metadataAlphaIn,
+  cardOffset: cardOffsetIn,
+  cardAlpha: cardAlphaIn,
+  sideOffset: sideOffsetIn,
+  sideAlpha: sideAlphaIn,
+  logoAlpha: logoAlphaIn,
+  backgroundBrightness: (tMs, releaseAtMs) => backgroundBrightnessAt(tMs, releaseAtMs),
+}
+
+/** 普通重开：`contentIn()` 的 else 分支（`:612-630`），`delayBeforeSideDisplays = 0`；元数据早已显示。 */
+const NORMAL_RESTART: EntryCurves = {
+  ...FIRST_ENTRY,
+  metadataAlpha: () => 1,
+  cardOffset: (tMs) => tween(-1, 0, tMs, SIDE_FADE_IN_MS, EASING_OUT_QUINT),
+  cardAlpha: (tMs) => tween(0, 1, tMs, SIDE_FADE_IN_MS, EASING_OUT),
+  sideOffset: (tMs) => tween(1, 0, tMs, SIDE_FADE_IN_MS, EASING_OUT_QUINT),
+  sideAlpha: (tMs) => tween(0, 1, tMs, SIDE_FADE_IN_MS, EASING_OUT),
+}
+
+/** 快速重开：`contentIn()` 的 if 分支（`:586-611`）；卡片与侧栏留在屏外（上一次 `ContentOut` 把它们移走了，这条分支不再带回来）。 */
+const QUICK_RESTART: EntryCurves = {
+  contentScale: () => 1,
+  contentAlpha: quickContentAlphaAt,
+  metadataAlpha: () => 1,
+  cardOffset: () => -1,
+  cardAlpha: () => 0,
+  sideOffset: () => 1,
+  sideAlpha: () => 0,
+  logoAlpha: (tMs) => tween(0, 1, tMs - QUICK_RESTART_INITIAL_DELAY_MS, LOGO_FADE_IN_MS, EASING_NONE),
+  backgroundBrightness: () => 1,
+}
+
+function curvesFor(opts: LoaderVisualOptions): EntryCurves {
+  if (opts.restarted !== true) return FIRST_ENTRY
+  return opts.quickRestart === true ? QUICK_RESTART : NORMAL_RESTART
+}
+
+/**
+ * 装配 Player 的时刻（`tMs` 从进场或重开起算）：首次进场与普通重开都是内容缩放走完才排 `prepareNewPlayer`（`:616-620`），
+ * 快速重开在 `contentIn()` 里立刻调（`:602`）。
+ */
+export function contentInDelayMs(opts: Pick<LoaderVisualOptions, 'restarted' | 'quickRestart'>): number {
+  return opts.restarted === true && opts.quickRestart === true ? 0 : CONTENT_SCALE_IN_MS
+}
+
+/** 重开时背景替身盖上的时长：旧 Player 的 `FadeOut(250)`（`Player.cs:1286-1288`，默认线性）。 */
+export const RESTART_BACKDROP_FADE_MS = 250
+
+/**
+ * 背景替身的出现度（`tMs` 从进场或重开起算）：首次进场恒为 1；普通重开 250 ms 线性盖上（旧 Player 淡出的同一段时间里，
+ * 本仓的旧游玩屏停在最后一帧，由替身盖掉它）；快速重开恒为 1（旧 Player 不淡出，`skipExitTransition`，`Player.cs:1293-1295`，黑层盖着）。
+ */
+export function restartBackdropAlphaAt(tMs: number, opts: Pick<LoaderVisualOptions, 'restarted' | 'quickRestart'>): number {
+  if (opts.restarted !== true || opts.quickRestart === true) return 1
+  return tween(0, 1, tMs, RESTART_BACKDROP_FADE_MS, EASING_NONE)
+}
+
+/**
  * 背景颜色乘数（`:123-134`，`:418`，`:442`，`:536`）：进场后 200 ms 内线性从 1 压到 0.8；
  * 放行或 Esc 之后从**那一刻的值**线性回到 1（同样 200 ms）。`releaseAtMs` 为 null 时不回升。
  */
@@ -180,19 +264,20 @@ export function backgroundBrightnessAt(tMs: number, releaseAtMs: number | null):
  */
 export function loaderVisualAt(tMs: number, opts: LoaderVisualOptions = {}): LoaderVisual {
   const releaseAtMs = opts.releaseAtMs ?? null
+  const entry = curvesFor(opts)
 
   if (releaseAtMs === null || tMs < releaseAtMs) {
     return {
-      contentScale: contentScaleIn(tMs),
-      contentAlpha: contentAlphaIn(tMs),
-      metadataAlpha: metadataAlphaIn(tMs),
-      cardOffset: cardOffsetIn(tMs),
-      cardAlpha: cardAlphaIn(tMs),
-      sideOffset: sideOffsetIn(tMs),
-      sideAlpha: sideAlphaIn(tMs),
+      contentScale: entry.contentScale(tMs),
+      contentAlpha: entry.contentAlpha(tMs),
+      metadataAlpha: entry.metadataAlpha(tMs),
+      cardOffset: entry.cardOffset(tMs),
+      cardAlpha: entry.cardAlpha(tMs),
+      sideOffset: entry.sideOffset(tMs),
+      sideAlpha: entry.sideAlpha(tMs),
       logoScale: LOGO_SCALE,
-      logoAlpha: logoAlphaIn(tMs),
-      backgroundBrightness: backgroundBrightnessAt(tMs, null),
+      logoAlpha: entry.logoAlpha(tMs),
+      backgroundBrightness: entry.backgroundBrightness(tMs, null),
       exited: false,
     }
   }
@@ -200,17 +285,17 @@ export function loaderVisualAt(tMs: number, opts: LoaderVisualOptions = {}): Loa
   // 退场：每一项都从 releaseAtMs 那一刻的当前值起步。
   const elapsed = tMs - releaseAtMs
   return {
-    contentScale: tween(contentScaleIn(releaseAtMs), CONTENT_SCALE_START, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
-    contentAlpha: tween(contentAlphaIn(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT_QUINT),
+    contentScale: tween(entry.contentScale(releaseAtMs), CONTENT_SCALE_START, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
+    contentAlpha: tween(entry.contentAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT_QUINT),
     // 元数据的过渡独立于内容层（它是 `Delay(500).FadeIn(500)` 作用在自己身上），退场不改它的自身 alpha。
-    metadataAlpha: metadataAlphaIn(tMs),
-    cardOffset: tween(cardOffsetIn(releaseAtMs), -1, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
-    cardAlpha: tween(cardAlphaIn(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT),
-    sideOffset: tween(sideOffsetIn(releaseAtMs), 1, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
-    sideAlpha: tween(sideAlphaIn(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT_QUINT),
+    metadataAlpha: entry.metadataAlpha(tMs),
+    cardOffset: tween(entry.cardOffset(releaseAtMs), -1, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
+    cardAlpha: tween(entry.cardAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT),
+    sideOffset: tween(entry.sideOffset(releaseAtMs), 1, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
+    sideAlpha: tween(entry.sideAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT_QUINT),
     logoScale: LOGO_SCALE,
-    logoAlpha: tween(logoAlphaIn(releaseAtMs), 0, elapsed, LOGO_FADE_OUT_MS, EASING_OUT_QUINT),
-    backgroundBrightness: backgroundBrightnessAt(tMs, releaseAtMs),
+    logoAlpha: tween(entry.logoAlpha(releaseAtMs), 0, elapsed, LOGO_FADE_OUT_MS, EASING_OUT_QUINT),
+    backgroundBrightness: entry.backgroundBrightness(tMs, releaseAtMs),
     exited: tMs >= releaseAtMs + CONTENT_OUT_MS,
   }
 }

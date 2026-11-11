@@ -1,6 +1,6 @@
 # 16d：重开照官方：经过渡屏、按住快速重开与快速退出（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞**：**16b**（过渡屏由它建，本票把重开接上去）；**16c**（同改 `Gameplay.svelte` 起播与重开附近，`Gameplay.svelte` 串行链上排在它后面）。
 **性质**：功能 parity + 观感 parity。**起因**：DEBTS **D215**、**D216**（2026-10-18 leader 审 16b 第一阶段时登记，见 16b 票面「裁定（审第一阶段报告后）」R4）。
@@ -106,7 +106,7 @@
 
 ## 段 2 审查（2026-10-30，leader）
 
-**代码**：leader 按路径提交在 `lane/16d`（`e635502e`）。**先不并入集成分支**：危险确认框（`ConfirmDialog.svelte`）用的同一份按住曲线，松开时照官方多停 200 ms，42 的端到端（`tests/42-confirm-dialog.spec.ts` 的模型曲线与回落段）按旧曲线写。段 3 一起改、一起跑，再并入。证据入库在 [16d-evidence/seg2/](../lane-reports-2026-10-01/16d-evidence/seg2/)，规则表是 `rules.txt`。
+**代码**：leader 按路径提交在 `lane/16d`（`992a0574`）。**先不并入集成分支**：危险确认框（`ConfirmDialog.svelte`）用的同一份按住曲线，松开时照官方多停 200 ms，42 的端到端（`tests/42-confirm-dialog.spec.ts` 的模型曲线与回落段）按旧曲线写。段 3 一起改、一起跑，再并入。证据入库在 [16d-evidence/seg2/](../lane-reports-2026-10-01/16d-evidence/seg2/)，规则表是 `rules.txt`。
 
 **做了什么**
 - `playerLoaderRules.ts`：
@@ -242,3 +242,5 @@
 - 不经游玩屏、回放屏直接打开已存成绩结算页的入口（本仓目前没有）。
 
 承接 DEBTS：D215、D216
+
+- 2026-11-11 leader 关票：并入集成分支 `ae6506c6`。实现方 impl/16d f3fbd227：npm run check 7456/7456；16d spec 14/14 及改写的既有用例共 45/45（--gpu）；视觉三轮 .tmp/16d-shots/20261110-185415、-191837、-194255；impeccable detect 6 个 .svelte 零发现。leader 并入后 check 7456/7456。「经重开回到过渡屏用 --s1」一条按票面在 46c 并入后验。范围外：结算页底栏「重试」仍走首次进场分支（官方 RetryButton 调 player.Restart()），记 needs-triage。

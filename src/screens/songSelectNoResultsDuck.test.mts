@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isNoResultsPlaceholderAppearing, isNoResultsPlaceholderShown } from './songSelectNoResultsDuck.ts'
+import { isNoResultsPlaceholderAppearing, isNoResultsPlaceholderShown, stepNoResultsPlaceholder } from './songSelectNoResultsDuck.ts'
 
 interface Input {
   loading: boolean
@@ -66,4 +66,44 @@ test('一直无：只压一次（占位已经显示着，官方也不再压）',
 
 test('无 → 有 → 无：压两次（进场即无结果压一次，变成有结果之后再变无结果压一次）', () => {
   assert.deepEqual(edgesOver([at(false, 3, 0), at(false, 3, 2), at(false, 3, 0)]), [true, false, true])
+})
+
+// 43y（D347 连带）：回到选歌页时占位是否已经显示着，决定还压不压。官方回来时实例没重建，占位保持离开前的显示 / 隐藏，只在隐藏变显示时压
+// （`SongSelect.cs:912-926`）；本站重新挂载后，第一次读完库之前（`loading`）占位状态要原样带着，不能被「加载中 = 不显示」盖成假。
+// `stepsOver` 照 `SongSelect.svelte` 的做法：初值是离开前的占位状态（进场 = 假），每次输入调 `stepNoResultsPlaceholder`，把返回的 `shown` 记下来。
+
+function stepsOver(initiallyShown: boolean, inputs: readonly Input[]): { appearing: boolean[]; shown: boolean[] } {
+  let wasShown = initiallyShown
+  const appearing: boolean[] = []
+  const shown: boolean[] = []
+  for (const { loading, sets, visible } of inputs) {
+    const step = stepNoResultsPlaceholder(wasShown, loading, sets, visible)
+    appearing.push(step.appearing)
+    shown.push(step.shown)
+    wasShown = step.shown
+  }
+  return { appearing, shown }
+}
+
+test('回来时占位已经显示着（离开前没有结果）：加载中占位状态不变，读完仍无结果也不压', () => {
+  const run = stepsOver(true, [at(true, 3, 0), at(true, 3, 0), at(false, 3, 0), at(false, 3, 0)])
+  assert.deepEqual(run.appearing, [false, false, false, false])
+  assert.deepEqual(run.shown, [true, true, true, true])
+})
+
+test('回来时占位已经显示着：读完发现有结果了，占位收起；之后再变没有结果，压一次', () => {
+  const run = stepsOver(true, [at(true, 3, 0), at(false, 3, 2), at(false, 3, 0)])
+  assert.deepEqual(run.appearing, [false, false, true])
+  assert.deepEqual(run.shown, [true, false, true])
+})
+
+test('回来时占位是隐藏的（离开前有结果）：加载中不压，读完没有结果了（比如玩过之后被筛掉）压一次', () => {
+  const run = stepsOver(false, [at(true, 3, 0), at(false, 3, 0), at(false, 3, 0)])
+  assert.deepEqual(run.appearing, [false, true, false])
+  assert.deepEqual(run.shown, [false, true, true])
+})
+
+test('从主菜单进来（初值隐藏）与原有语义一致：空库、加载完那一刻压一次', () => {
+  const run = stepsOver(false, [at(true, 0, 0), at(false, 0, 0), at(false, 0, 0)])
+  assert.deepEqual(run.appearing, [false, true, false])
 })
