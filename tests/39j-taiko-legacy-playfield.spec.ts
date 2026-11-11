@@ -538,6 +538,17 @@ test('39j 卷轴：故意漏一个音符后画面换成 taiko-slider-fail（失�
     await importSkin(s.page, buildOsk(SLIDER_FILES()))
     await startGame(s.page, buildMapOsz({ setId: -39009, hits: [{ t: 3000 }, { t: 12000 }] }))
     const box = await stageBox(s.page)
+    // 起局后头一段时间卷轴还没铺到画面上（门禁读到第 150 行全是底色），用例原来在 startGame 之后立刻截图。等读数与画面都到位再往下：
+    // 通过图的 alpha 为 1（读数），且第 150 行上有品红竖条（画面）；不靠固定的等待。通过图在 3000 ms 的音符漏掉之后才消失，所以这一等不会等到漏音之后去。
+    await expect
+      .poll(
+        async () => {
+          if ((await readVis(s.page)).scroller?.passAlpha !== 1) return 0
+          return runsOnRow(await shot(s.page), box, 150, isMagenta).length
+        },
+        { message: '起局后卷轴应铺到画面上：通过图 alpha 为 1 且第 150 行有品红竖条', timeout: 10_000 },
+      )
+      .toBeGreaterThan(0)
     const before = await readVis(s.page)
     expect(before.scroller!.passAlpha).toBe(1)
     expect(before.scroller!.failAlpha).toBe(0)
