@@ -306,6 +306,23 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的画进�
   const earlyPaths = listed(await storyboardState(page)).map((s) => s.path).sort()
   expect(earlyPaths).toEqual(['sb-fg.png', 'sb-overlay.png', 'sb-pass.png'])
 
+  // 02f（DEBTS D96）→ 36c → 37b：dim 的终态由「产品相位」与间奏信号共同决定。
+  //   - 起播（−1700）切到 `playing` 后，两个 stage 的 dim 走 800 ms OutQuint 到默认 0.7，根容器 tint = `Gray(1−0.7)` = 0x4d4d4d（Pixi 在顶点色里逐级相乘，包括加法精灵）。
+  //     开场之前算间奏的判据是 `time < GameplayStartTime`（官方 `BreakTracker.cs:66`；`GameplayStartTime` = 首个物件 − max(2000, preempt) = 300 − 2000 = −1700，
+  //     `DrawableOsuRuleset.cs:87`），起播时刻本身（−1700）不算，所以 0.7 在起播 800 ms 之后就位。
+  //   - 这张谱面只有一个圈（300 ms）。它被判 miss 后计分即完成，官方 `scoreProcessor.HasCompleted` 让 `IsBreakTime` 为真（`BreakTracker.cs:66`），
+  //     故事板与背景的有效压暗 = 0.7 − 0.3 = 0.4（`UserDimContainer.cs:56-58`，`Player.cs:1144`）。所以 0.7 只在「起播后 800 ms ～ 圈被判 miss」这段平台上：
+  //     先在这里（精灵刚在场、谱面时刻约 0）读 0.7；圈被判 miss 之后的读数（下面像素那一段）按 0.4。
+  await expect
+    .poll(async () => {
+      const s = await storyboardState(page)
+      return [s?.underlay?.dim ?? Number.NaN, s?.overlay?.dim ?? Number.NaN]
+    }, { message: `两个 stage 的 dim 应过渡到平台值 ${DEFAULT_DIM_LEVEL}（02f，DEBTS D96）` })
+    .toEqual([DEFAULT_DIM_LEVEL, DEFAULT_DIM_LEVEL])
+  const plateau = await storyboardState(page)
+  expect(plateau!.underlay!.tint, 'underlay 根 tint = Gray(1−0.7)').toBe(0x4d4d4d)
+  expect(plateau!.overlay!.tint, 'overlay 根 tint = Gray(1−0.7)').toBe(0x4d4d4d)
+
   // 核实方证伪 #1：`.osb` 的 `Sample,500,...` 事件此前零断言碰过——等真实入口越过事件时刻之后，
   // 断言它真的送进了 `StoryboardSamplePlayer.trigger()`（`window.__owStoryboardSampleTriggerCount`，
   // 见 `Gameplay.svelte`/`storyboard/audio.ts` 头注释）。
@@ -337,23 +354,22 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的画进�
   })
   await expect.poll(async () => listed(await storyboardState(page)).length, { timeout: 3000, message: '探针精灵淡入后应在场（4 个）' }).toBe(4)
 
-  // 02f（DEBTS D96）→ 36c：dim 的终态由「产品相位」决定——`backgroundPhase` 从 `'loading'` 切成 `'playing'` 后，
-  // `computeBackgroundVisual` 给出 `dimOpacity = DEFAULT_DIM_LEVEL = 0.7`，两个 stage 的 dim 都走 800 ms OutQuint 到 0.7，
-  // 根容器 tint = `Gray(1−0.7)` = 0x4d4d4d（Pixi 在顶点色里逐级相乘，包括加法精灵）。先 poll 到终态再读像素，
-  // 不依赖「≥1200 ms 一定比过渡宽」这种旁证。
+  // 圈（300 ms）被判 miss 之后计分完成 → 间奏 → 有效压暗 0.7 − 0.3 = 0.4（见上），两个 stage 的 dim 走 800 ms OutQuint 到 0.4，根 tint = Gray(0.6) = 0x999999。
+  // 先 poll 到终态再读像素，不依赖「≥1200 ms 一定比过渡宽」这种旁证。结算页要等故事板结束（3500 ms）之后，读数窗口足够。
+  const COMPLETED_DIM = DEFAULT_DIM_LEVEL - 0.3
   await expect
     .poll(async () => {
       const s = await storyboardState(page)
-      return [s?.underlay?.dim ?? Number.NaN, s?.overlay?.dim ?? Number.NaN]
-    }, { message: `两个 stage 的 dim 应过渡到终态 ${DEFAULT_DIM_LEVEL}（02f，DEBTS D96）` })
-    .toEqual([DEFAULT_DIM_LEVEL, DEFAULT_DIM_LEVEL])
+      return [s?.underlay?.dim ?? Number.NaN, s?.overlay?.dim ?? Number.NaN].every((d) => Math.abs(d - COMPLETED_DIM) < 1e-6)
+    }, { message: `计分完成后两个 stage 的 dim 应过渡到 ${COMPLETED_DIM}（BreakTracker.cs:66 的 HasCompleted 算间奏）` })
+    .toBe(true)
   const settled = await storyboardState(page)
-  expect(settled!.underlay!.tint, 'underlay 根 tint = Gray(1−0.7)').toBe(0x4d4d4d)
-  expect(settled!.overlay!.tint, 'overlay 根 tint = Gray(1−0.7)').toBe(0x4d4d4d)
+  expect(settled!.underlay!.tint, 'underlay 根 tint = Gray(1−0.4)').toBe(0x999999)
+  expect(settled!.overlay!.tint, 'overlay 根 tint = Gray(1−0.4)').toBe(0x999999)
 
   // 修复轮 2：核实方证伪 #1/#2/#3——不读任何元素的 CSS 属性数值（那正是「假形状」：只证明某个元素的属性对，不证明画面真的暗了），
-  // 读合成后的真实像素：Foreground 红 `sb-fg.png` (255,0,0) 压暗后 ≈ (77,0,0)，Overlay 青 `sb-overlay.png` (0,255,255)
-  // 压暗后 ≈ (0,77,77)——后者是对 Overlay 层此前靠 z-index 逃过 dim 这条缺陷的直接反证（tint 在根上，不区分层）。
+  // 读合成后的真实像素：Foreground 红 `sb-fg.png` (255,0,0) 压暗后（计分完成后有效压暗 0.4）≈ (153,0,0)，Overlay 青 `sb-overlay.png` (0,255,255)
+  // 压暗后 ≈ (0,153,153)——后者是对 Overlay 层此前靠 z-index 逃过 dim 这条缺陷的直接反证（tint 在根上，不区分层）。
   // 命中圈（osu 坐标 256,192，在屏幕中心）会盖住 Foreground 精灵到它被判 miss 并淡出，所以读数放在 trackTime ≥ 1200 之后
   // （上面已等过）；Foreground 精灵（4×4 故事板像素 ≈ 6 CSS px）与 Overlay 精灵（放大 25 倍，100×100 故事板像素）不重叠。
   const stage = await stageBox(page)
@@ -361,12 +377,13 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的画进�
   const ovAt = sbToPage(stage, 320, 240)
   const [fr, fg, fb] = await probeRgb(page, fgAt.x, fgAt.y, 3)
   const [or, og, ob] = await probeRgb(page, ovAt.x, ovAt.y, 8)
-  expectNear(fr, 255 * G, 6, 'Foreground 红精灵 R（压暗到 ≈77）')
+  const GC = 1 - COMPLETED_DIM
+  expectNear(fr, 255 * GC, 6, 'Foreground 红精灵 R（计分完成后压暗到 ≈153）')
   expectNear(fg, 0, 6, 'Foreground 红精灵 G')
   expectNear(fb, 0, 6, 'Foreground 红精灵 B')
   expectNear(or, 0, 6, 'Overlay 青精灵 R')
-  expectNear(og, 255 * G, 6, `Overlay 青精灵 G 应被压暗到 ≈77（此前因 z-index 逃过 dim 会读到 255）`)
-  expectNear(ob, 255 * G, 6, 'Overlay 青精灵 B')
+  expectNear(og, 255 * GC, 6, `Overlay 青精灵 G 应被压暗到 ≈153（此前因 z-index 逃过 dim 会读到 255）`)
+  expectNear(ob, 255 * GC, 6, 'Overlay 青精灵 B')
 })
 
 test('修复轮 3：核实方证伪 #1——Overlay 图层必须画在 playfield 前面,不能被挂在其后', async ({ page }) => {
