@@ -27,7 +27,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { importOszAndStart, pauseOnce, saveJson, seekPaused } from './helpers/catch19f-page'
+import { disableBreakLighten, importOszAndStart, pauseOnce, saveJson, seekPaused } from './helpers/catch19f-page'
 import { buildOsz, readVisibility, SEEK_TOL_MS, type TaikoVisibilitySnapshot } from './helpers/visibility22h'
 import { activeChips } from './helpers/visibility22h4'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
@@ -99,6 +99,7 @@ ${[hit(9000), hit(9100), hit(9200), hit(16000)].join('\n')}
  */
 async function importAndSelectChips(page: Page, osz: Buffer, fixtureName: string, chips: readonly string[], title: string): Promise<string[]> {
   await expect(page.getByTestId('song-select')).toBeVisible()
+  await disableBreakLighten(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${fixtureName}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
   await selectSetByTitle(page, title)

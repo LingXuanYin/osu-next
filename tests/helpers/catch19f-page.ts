@@ -21,8 +21,25 @@ export { at }
 export const CATCH_LAYERS = ['catch-dropped', 'catch-plateStack', 'catch-objects', 'catch-catcher', 'catch-hitExplosion', 'catch-trails'] as const
 export type CatchLayer = (typeof CATCH_LAYERS)[number]
 
+/**
+ * 选歌页 → 设置抽屉 → 关掉「间奏时减弱压暗」（官方 `LightenDuringBreaks`，真实入口，与 37b spec 的 `applySettings` 同一条路）。**开局之前**调。
+ *
+ * 为什么：官方 `BreakTracker.cs:66` 把 `time < GameplayStartTime` 也算间奏，`GameplayStartTime` = 首个物件 − max(2000, preempt)（osu!，`DrawableOsuRuleset.cs:87`）或 − 2000（其余模式，`DrawableRuleset.cs:64`），
+ * 间奏里有效压暗 = 用户压暗 − 0.3（`UserDimContainer.cs:56-58`）。首个物件晚于这个提前量的夹具，开局暂停时（轨道时刻 ≈ 0）背景 dim 是 0.4 而不是 0.7，
+ * 之后 `seekPaused` 越过 `GameplayStartTime` 又回到 0.7（800 ms 的墙钟过渡）。用这些 spec 测的都不是间奏减暗：像素与差分的基线按 0.7 算，
+ * 所以让 dim 恒为 0.7（`pauseOnce` 等的就是它），而不是把期望改成随时刻变的 0.4 / 0.7。间奏减暗本身由 37b-background-video 钉住。
+ */
+export async function disableBreakLighten(page: Page): Promise<void> {
+  await page.getByTestId('toolbar-settings').click()
+  await expect(page.getByTestId('settings-screen')).toBeVisible()
+  await page.getByTestId('settings-lighten-during-breaks-toggle').setChecked(false)
+  await page.getByTestId('settings-close').click()
+  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+}
+
 export async function importOszAndStart(page: Page, osz: Buffer, fixtureName: string): Promise<void> {
   await expect(page.getByTestId('song-select')).toBeVisible()
+  await disableBreakLighten(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${fixtureName}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   const startButton = page.getByTestId('start-difficulty').first()
   await expect(startButton).toBeVisible({ timeout: 20000 })
@@ -42,7 +59,8 @@ export async function importSkinViaSettings(page: Page, osk: Buffer, fileName = 
   else await page.keyboard.press('Escape')
 }
 
-/** 开局立刻暂停（一局只能暂停一次）、隐藏暂停菜单遮罩、等背景 dim 走到默认值（见 19e spec `pauseOnceAndHideOverlays` 的说明）。 */
+/** 开局立刻暂停（一局只能暂停一次）、隐藏暂停菜单遮罩、等背景 dim 走到默认值（见 19e spec `pauseOnceAndHideOverlays` 的说明）。
+ *  前提：开局之前已 `disableBreakLighten`（各开局入口自己调）；否则首个物件晚的夹具在开场之前算间奏，dim 停在 0.4，这里等不到 0.7。 */
 export async function pauseOnce(page: Page): Promise<void> {
   await page.addStyleTag({ content: '[data-testid="pause-menu"] { visibility: hidden !important; }' })
   await page.keyboard.press('Escape')

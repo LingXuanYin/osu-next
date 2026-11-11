@@ -250,34 +250,22 @@ export function playfieldBorderTransitionAt(
   }
 }
 
-// ---- 系统指针与游玩光标的判定（票面裁定 A） ----
+// ---- 游玩光标的判定 ----
 
 /**
- * 系统指针要不要隐藏（票面裁定 A）：在游玩区上、正在游玩、不是回放，三者同时成立才隐藏。
- * 依据：GlobalCursorDisplay.cs:60-92 只把悬停的、提供用户光标的组件当作光标来源；回放时用户的指针由菜单光标
- * 表示（DrawableRuleset.cs:390，ProvidingUserCursor 对回放为假）；游玩区判定见 DrawableRuleset.cs:384。
- */
-export function systemPointerHidden(input: {
-  readonly overPlayfield: boolean
-  readonly playing: boolean
-  readonly replay: boolean
-}): boolean {
-  return input.overPlayfield && input.playing && !input.replay
-}
-
-/**
- * 游玩光标显示与否（票面裁定 A）：回放时总显示（DrawableRuleset.cs:322-326）；否则叠层盖住时不显示
- * （GlobalCursorDisplay.cs:76-91：盖住它的组件悬停在前，游玩光标不再是提供者）；最近一次输入来自触屏、
- * 且「触屏时显示光标」关着时不显示（GlobalCursorDisplay.cs:65）。
+ * 游玩光标显示与否：回放时总显示（`DrawableRuleset.cs:322-326`，`SetReplayScore` 在没有用户光标时直接 `Playfield.Cursor.Show()`）；
+ * 否则游玩区必须是指针悬停处的光标提供者（`GlobalCursorDisplay.cs:76-91`：暂停、恢复、失败等叠层盖在上面时悬停的是叠层，游玩光标 `Hide()`）；
+ * 最近一次输入来自触屏、且「触屏时显示光标」关着时不显示（`GlobalCursorDisplay.cs:65`）。
+ * `hovered` 来自应用级光标层（`src/shell/cursorDisplay.ts` 的 `isProviderHovered`）：系统指针与菜单光标的切换在那边，17c 的「何时隐藏系统指针」已由它取代（17e）。
  */
 export function gameplayCursorVisible(input: {
   readonly replay: boolean
-  readonly covered: boolean
+  readonly hovered: boolean
   readonly lastInputTouch: boolean
   readonly showDuringTouch: boolean
 }): boolean {
   if (input.replay) return true
-  if (input.covered) return false
+  if (!input.hovered) return false
   if (input.lastInputTouch && !input.showDuringTouch) return false
   return true
 }

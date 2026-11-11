@@ -65,6 +65,15 @@ export interface SoundSpec {
 /** 生成一段声音并编码成 `data:audio/wav;base64,...`。同步、无副作用、纯函数——给定同一个
  *  `SoundSpec` 恒返回同一段字节，方便测试直接断言波形属性。 */
 export function synthSoundDataUri(spec: SoundSpec): string {
+  return pcmToWavDataUri(synthSoundSamples(spec), SAMPLE_RATE)
+}
+
+/** 合成采样率（Hz）。`synthSoundSamples` 的输出按它解释。 */
+export const SYNTH_SAMPLE_RATE = SAMPLE_RATE
+
+/** `synthSoundDataUri` 的前半段：同一份 `SoundSpec` 恒得同一段 16-bit 单声道采样（`SYNTH_SAMPLE_RATE`）。
+ *  09b 的向导要把点击摆进一条节拍轨，需要裸采样，所以单独导出（票面 D8）。 */
+export function synthSoundSamples(spec: SoundSpec): Int16Array {
   const sampleCount = Math.max(1, Math.round((spec.durationMs / 1000) * SAMPLE_RATE))
   const attackSamples = Math.min(sampleCount, Math.max(1, Math.round((SAMPLE_RATE * (spec.attackMs ?? 3)) / 1000)))
   const decayRate = spec.decayRate ?? 5
@@ -103,7 +112,7 @@ export function synthSoundDataUri(spec: SoundSpec): string {
     samples[i] = Math.round(clamped * 0x7fff)
   }
 
-  return pcmToWavDataUri(samples, SAMPLE_RATE)
+  return samples
 }
 
 function layerSample(layer: ToneLayer, t: number, progress: number, noiseState: NoiseState[], layerIndex: number): number {
@@ -135,7 +144,8 @@ function layerSample(layer: ToneLayer, t: number, progress: number, noiseState: 
   }
 }
 
-function pcmToWavDataUri(samples: Int16Array, sampleRate: number): string {
+/** 16-bit 单声道 PCM → 完整的 RIFF/WAVE 字节（`decodeAudioData` 可直接吃）。 */
+export function pcmToWavBytes(samples: Int16Array, sampleRate: number): Uint8Array {
   const blockAlign = BYTES_PER_SAMPLE // mono
   const byteRate = sampleRate * blockAlign
   const dataSize = samples.length * BYTES_PER_SAMPLE
@@ -160,7 +170,11 @@ function pcmToWavDataUri(samples: Int16Array, sampleRate: number): string {
     view.setInt16(44 + i * BYTES_PER_SAMPLE, samples[i], true)
   }
 
-  const bytes = new Uint8Array(buffer)
+  return new Uint8Array(buffer)
+}
+
+function pcmToWavDataUri(samples: Int16Array, sampleRate: number): string {
+  const bytes = pcmToWavBytes(samples, sampleRate)
   let binary = ''
   const chunkSize = 0x8000 // 避免 String.fromCharCode(...spread) 撞调用栈上限
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {

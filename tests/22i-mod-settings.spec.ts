@@ -20,7 +20,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
-import { pauseOnce } from './helpers/catch19f-page'
+import { disableBreakLighten, pauseOnce } from './helpers/catch19f-page'
 import { buildRateFixtureOsz, type CircleFixture } from './helpers/failFixtures'
 import {
   DENSE,
@@ -83,6 +83,7 @@ async function importFixture(page: Page, osz: Buffer, name: string): Promise<voi
 async function startWithSettings(page: Page, osz: Buffer, name: string, chips: readonly string[], settings: readonly SettingInput[], pause: boolean): Promise<void> {
   await installTrackTimeCapture(page) // 必须在 gotoSongSelect 之前（addInitScript）
   await gotoSongSelect(page)
+  if (pause) await disableBreakLighten(page) // `pauseOnce` 等 dim 到 0.7：首个物件晚的夹具在开场之前算间奏（0.4）
   await importFixture(page, osz, name)
   await openSongSelectMods(page)
   for (const chip of chips) {

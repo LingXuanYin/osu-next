@@ -1,6 +1,6 @@
 # 09b：音频偏移：全局值 + 建议值 + 节拍器敲击向导（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**32c**（设置页抽屉的音频分区，同改 `SettingsScreen.svelte`，必须串行）；**29 已关**（本地成绩里要有命中误差——开工时先确认它从哪来）。
 **性质**：功能补漏（功能）。**起因**：45 号对账（2026-10-14）查出 spec 故事 341、342、369、370、371、372、520 从未开票。Q9 裁定。
@@ -91,7 +91,7 @@
 
 ## 甲段审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里，证据在 `lane/09b` 工作树的 `.tmp/09b/evidence/segA/`（七根拔线的 diff 与输出、检查链、`notes-d352.txt`），关票时入库。代码由 leader 按路径提交在 `lane/09b`（`8898f158`）：`src/settings/offset/` 下三个模块与单测，`SamplePlayer.ts` 导出节拍器的合成函数。
+实现方的报告写在返回文本里，证据在 `lane/09b` 工作树的 `.tmp/09b/evidence/segA/`（七根拔线的 diff 与输出、检查链、`notes-d352.txt`），关票时入库。代码由 leader 按路径提交在 `lane/09b`（`2f8e68bc`）：`src/settings/offset/` 下三个模块与单测，`SamplePlayer.ts` 导出节拍器的合成函数。
 
 **leader 复核**
 - 直接：三份单测逐个重跑，`offsetMath` 14/14、`offsetSuggestion` 32/32、`offsetWizard` 13/13；读了 `SamplePlayer.ts` 的 diff（只加 `export`）。
@@ -106,7 +106,7 @@
 
 ## 甲段 2 审查（2026-10-29，leader）
 
-实现方的报告写在返回文本里（两轮），证据在 `lane/09b` 工作树的 `.tmp/09b/evidence/segA2/`（拔线 M-D1–M-D13 的 diff 与输出、两次检查链、`notes-e2e-todo.txt` 乙段清单、数值模拟），关票时入库。代码由 leader 按路径提交在 `lane/09b`（`560d95e1`）。
+实现方的报告写在返回文本里（两轮），证据在 `lane/09b` 工作树的 `.tmp/09b/evidence/segA2/`（拔线 M-D1–M-D13 的 diff 与输出、两次检查链、`notes-e2e-todo.txt` 乙段清单、数值模拟），关票时入库。代码由 leader 按路径提交在 `lane/09b`（`dacbc3db`）。
 
 **leader 复核**
 - 直接：八份单测逐个重跑，`AudioClock` 84、`gameplayFailSequence.wall` 9、`.replay` 19、`gameplayFailSequence` 4、`metronome` 29、`metronomeSchedule` 5、`offsetSuggestion` 32、`pitchPreservation` 3，全过；读了 `Gameplay.svelte` 的 diff，只有回放失败扫频那两处 `toCtx`。
@@ -126,3 +126,7 @@
 ## 乙 1 brief（2026-10-30，leader）
 
 - [brief](../lane-reports-2026-10-01/09b-evidence/segB1-brief.md)：只改 `tests/`，先在改动之前跑一遍拿到红的清单，对照 `notes-e2e-todo.txt` 的预言；helper 的 L 项乘此刻速率、暂停的 rate 0 锚点往前找；24d 判别量按实测样本重定线；回放失败扫频那条要抓到 M-D13；拔线四根以上；回归加 `gameplay-rate-wiring`、`32b-settings-reach-game`。端口 42520，haiku max，浏览器队列 32。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `795d512a`。impl/09b 97aa3f90；leader 在合并树上 npm run check 8058/8058。实现方：09b 端到端 E1–E4 + 32d S1 5 passed（--gpu）；视觉三轮（第 1 轮 ms 塞数字格 → 第 2 轮修，第 3 轮无改动）；impeccable detect --json 两文件 []。未取得先红：Gameplay 建时钟读偏移与局末交点、设置滑条与应用建议、App 向导开关（无单元接缝，E1–E4 覆盖）。甲段证据在 .scratch/rebuild/lane-reports-2026-10-01/09b-evidence/。范围外发现列入待开 needs-triage。

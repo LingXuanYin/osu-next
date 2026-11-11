@@ -1,0 +1,277 @@
+// 17e 段 A：全局光标层（cursorDisplay.ts）的单测：提供者切换（官方 `GlobalCursorDisplay.Update`）、菜单光标的显隐判据
+// （官方 `MenuCursorContainer.getCursorVisibility`）、空闲判定（官方 `GameIdleTracker(6000)`）、按下松开的接线。
+//
+// 驱动方式：直接调用公开的输入方法与 `frame(now)`，读 `frame` 返回的姿态；DOM 以假的节点树代替（只需要 `parentElement`）。
+// 官方出处（`pinned-b11b274d`）：`GlobalCursorDisplay.cs:53-92`、`MenuCursorContainer.cs:94-128`、`MouseInputDetector`（:263-285）、
+// `IdleTracker.cs:29-100`、`GameIdleTracker.cs:25`、`OsuGame.cs:1088`（6000 ms）、`StartupScreen.cs:17`（启动屏不显示光标）。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { CursorDisplay, type CursorDisplayHost, type HoverNode } from './cursorDisplay.ts'
+
+interface FakeNode extends HoverNode {
+  readonly name: string
+  readonly parentElement: FakeNode | null
+}
+
+function node(name: string, parent: FakeNode | null = null): FakeNode {
+  return { name, parentElement: parent }
+}
+
+/** 假宿主：`under` 是此刻指针下的节点，`inputFocused` 是文本框是否占着焦点。 */
+function fakeHost(): CursorDisplayHost & { under: FakeNode | null; inputFocusedNow: boolean } {
+  const host = {
+    under: null as FakeNode | null,
+    inputFocusedNow: false,
+    elementFromPoint: (): HoverNode | null => host.under,
+    inputFocused: (): boolean => host.inputFocusedNow,
+  }
+  return host
+}
+
+/** 让光标走完 PopIn / PopOut（再往后走一帧够用）。 */
+const SETTLE_MS = 1000
+
+/** 把指针放到 (x, y)，并走一帧。 */
+function moveTo(d: CursorDisplay, x: number, y: number, now: number): void {
+  d.pointerMove(x, y, 0, now)
+  d.frame(now)
+}
+
+test('还没有任何鼠标输入：菜单光标不显示（GlobalCursorDisplay.cs:63-69，lastMouseSource 为空时全部收起）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  const f = d.frame(100)
+  assert.equal(f.hasPointer, false)
+  assert.equal(d.frame(5000).pose.alpha, 0)
+})
+
+test('第一次鼠标移动后菜单光标淡入到 1，并跟着指针（MenuCursorContainer.PopIn）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.frame(0)
+  moveTo(d, 300, 200, 100)
+  const early = d.frame(100 + 125)
+  assert.equal(early.hasPointer, true)
+  assert.ok(early.pose.alpha > 0 && early.pose.alpha < 1, `淡入中间态 alpha=${early.pose.alpha}`)
+  const settled = d.frame(100 + SETTLE_MS)
+  assert.equal(settled.pose.alpha, 1)
+  assert.equal(settled.x, 300)
+  assert.equal(settled.y, 200)
+})
+
+test('悬停在「提供光标」的元素上：该元素是提供者，菜单光标收起；不提供时（回放）菜单光标显示（GlobalCursorDisplay.cs:76-91）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  const stage = node('stage')
+  let providing = true
+  d.registerProvider(stage, { providing: () => providing })
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 10, 10, 10)
+  assert.equal(d.isProviderHovered(stage), true, '悬停在提供者上')
+  assert.equal(d.frame(10 + SETTLE_MS).pose.alpha, 0, '提供者在时菜单光标收起')
+
+  providing = false // 回放：DrawableRuleset.ProvidingUserCursor 为假
+  d.frame(2000)
+  assert.equal(d.isProviderHovered(stage), false, '不提供时不是提供者')
+  assert.equal(d.frame(2000 + SETTLE_MS).pose.alpha, 1, '提供者不提供时菜单光标显示')
+})
+
+test('提供者的子节点也算悬停在提供者上；叠层（兄弟节点）盖住它时不算', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  const screen = node('screen')
+  const stage = node('stage', screen)
+  const canvas = node('canvas', stage)
+  const overlay = node('pause-menu', screen)
+  d.registerProvider(stage, { providing: () => true })
+  d.frame(0)
+  host.under = canvas
+  moveTo(d, 10, 10, 10)
+  assert.equal(d.isProviderHovered(stage), true, '指针下是舞台里的画布')
+  host.under = overlay // 暂停菜单盖住了舞台
+  d.frame(20)
+  assert.equal(d.isProviderHovered(stage), false, '指针下是叠层，舞台不是提供者')
+  assert.equal(d.frame(20 + SETTLE_MS).pose.alpha, 1, '叠层盖住时菜单光标显示')
+})
+
+test('提供者可以限定悬停区（contains）：区外不算悬停（官方 ReceivePositionalInputAt）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  const stage = node('stage')
+  d.registerProvider(stage, { providing: () => true, contains: (x) => x >= 100 && x <= 200 })
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 150, 10, 10)
+  assert.equal(d.isProviderHovered(stage), true, '区内')
+  moveTo(d, 50, 10, 20)
+  assert.equal(d.isProviderHovered(stage), false, '区外')
+  assert.equal(d.frame(20 + SETTLE_MS).pose.alpha, 1, '区外显示菜单光标')
+})
+
+test('注销之后元素不再是提供者', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  const stage = node('stage')
+  const unregister = d.registerProvider(stage, { providing: () => true })
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 10, 10, 10)
+  assert.equal(d.isProviderHovered(stage), true)
+  unregister()
+  d.frame(20)
+  assert.equal(d.isProviderHovered(stage), false)
+})
+
+test('屏幕不显示光标（启动屏，OsuGame.cs:1065、StartupScreen.cs:17）：菜单光标与提供者都收起；恢复后再显示', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  const stage = node('stage')
+  d.registerProvider(stage, { providing: () => true })
+  d.frame(0)
+  d.setShowCursor(false)
+  host.under = stage
+  moveTo(d, 10, 10, 10)
+  assert.equal(d.isProviderHovered(stage), false, '关着时没有提供者')
+  host.under = null
+  d.frame(100)
+  assert.equal(d.frame(100 + SETTLE_MS).pose.alpha, 0, '关着时菜单光标不显示')
+  d.setShowCursor(true)
+  d.frame(2000)
+  assert.equal(d.frame(2000 + SETTLE_MS).pose.alpha, 1, '开着时显示')
+})
+
+test('空闲：窗口聚焦、超过 6000 ms 没有输入，菜单光标淡出；再有鼠标移动时淡入（IdleTracker.cs:50-53，OsuGame.cs:1088）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.frame(0)
+  moveTo(d, 10, 10, 100) // 最近一次输入在 100 ms
+  assert.equal(d.frame(100 + SETTLE_MS).pose.alpha, 1)
+  // 恰好 6000 ms 不算（`TimeSpentIdle > timeToIdle`，严格大于）。
+  assert.equal(d.frame(100 + 6000).pose.alpha, 1, '6000 ms 整还没空闲')
+  d.frame(100 + 6001)
+  assert.equal(d.frame(100 + 6001 + SETTLE_MS).pose.alpha, 0, '超过 6000 ms 后淡出')
+  moveTo(d, 20, 20, 9000)
+  assert.equal(d.frame(9000 + SETTLE_MS).pose.alpha, 1, '鼠标一动再出现')
+})
+
+test('有文本框占着输入焦点时不进入空闲（GameIdleTracker.AllowIdle = FocusedDrawable == null）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.frame(0)
+  moveTo(d, 10, 10, 100)
+  host.inputFocusedNow = true
+  d.frame(100 + 7000)
+  assert.equal(d.frame(100 + 7000 + SETTLE_MS).pose.alpha, 1, '文本框占着焦点：不空闲')
+  host.inputFocusedNow = false
+  d.frame(100 + 8000 + SETTLE_MS)
+  assert.equal(d.frame(100 + 8000 + 2 * SETTLE_MS).pose.alpha, 0, '焦点放开之后立刻算空闲（距上次输入已超过 6000 ms）')
+})
+
+test('窗口失焦时恒显示：空闲与「最近一次输入不是鼠标」都不隐藏（MenuCursorContainer.cs:117-127）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.setHideOnNonMouseInput(true)
+  d.frame(0)
+  moveTo(d, 10, 10, 100)
+  d.windowActive(false, 200)
+  d.keyDown(false, 300) // 最近一次输入是键盘
+  d.frame(300)
+  assert.equal(d.frame(300 + 20000 + SETTLE_MS).pose.alpha, 1, '失焦：即使空闲了很久、最近输入是键盘，也显示')
+})
+
+test('窗口失焦期间的鼠标移动不刷新空闲计时（IdleTracker.cs:73-77）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.frame(0)
+  moveTo(d, 10, 10, 100)
+  d.windowActive(false, 200)
+  d.pointerMove(30, 30, 0, 7000) // 失焦：不刷新
+  d.windowActive(true, 8000)
+  d.frame(8000)
+  assert.equal(d.frame(8000 + SETTLE_MS).pose.alpha, 0, '距上次计入的输入（100 ms）已超过 6000 ms，聚焦后立刻空闲')
+})
+
+test('游玩屏幕（HideCursorOnNonMouseInput）：键盘输入后菜单光标隐藏，鼠标一动再出现；重复的按键不算（MouseInputDetector :263-285）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.setHideOnNonMouseInput(true)
+  d.frame(0)
+  moveTo(d, 10, 10, 100)
+  assert.equal(d.frame(100 + SETTLE_MS).pose.alpha, 1, '鼠标输入后显示')
+  d.keyDown(false, 2000)
+  d.frame(2000)
+  assert.equal(d.frame(2000 + SETTLE_MS).pose.alpha, 0, '键盘输入后隐藏')
+  moveTo(d, 11, 11, 4000)
+  assert.equal(d.frame(4000 + SETTLE_MS).pose.alpha, 1, '鼠标移动后再出现')
+  d.keyDown(true, 5000) // 重复键：`KeyDownEvent keyDown when !keyDown.Repeat`，不算
+  d.frame(5000)
+  assert.equal(d.frame(5000 + SETTLE_MS).pose.alpha, 1, '重复的按键不隐藏')
+})
+
+test('非游玩屏幕：键盘输入不隐藏菜单光标（HideCursorOnNonMouseInput 默认假，OsuScreen.cs:48）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.frame(0)
+  moveTo(d, 10, 10, 100)
+  d.keyDown(false, 200)
+  d.frame(200)
+  assert.equal(d.frame(200 + SETTLE_MS).pose.alpha, 1)
+})
+
+test('按下与松开驱动叠层与缩放；开旋转时拖动超过 80 转向（按下、旋转的数值见 menuCursorMotion.test.mts）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.frame(0)
+  moveTo(d, 100, 100, 100)
+  d.frame(100 + SETTLE_MS)
+  d.pointerDown(100, 100, 2000, true)
+  const held = d.frame(2000 + 800)
+  assert.equal(held.pose.scale, 0.9, '按住：缩放 0.90')
+  assert.equal(held.pose.additiveAlpha, 1, '按住：叠层 1')
+  d.pointerMove(200, 100, 1, 3000) // 拖动 100 > 80：进入旋转
+  const rotating = d.frame(3000 + 120)
+  assert.ok(Math.abs(rotating.pose.rotation - (-90 + 24.3)) < 1e-9, `旋转到 −65.7°，实际 ${rotating.pose.rotation}`)
+  d.pointerUp(200, 100, 0, 4000)
+  assert.equal(d.frame(4000 + 600).pose.additiveAlpha, 0, '松开后叠层淡出')
+  assert.equal(d.frame(4000 + 600).pose.scale, 1, '松开后缩放回到 1')
+  assert.equal(d.frame(4000 + 600).pose.rotation, 0, '松开后旋转回到 0')
+})
+
+test('开旋转为假时按下不旋转', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.frame(0)
+  moveTo(d, 100, 100, 100)
+  d.frame(100 + SETTLE_MS)
+  d.pointerDown(100, 100, 2000, false)
+  d.pointerMove(400, 300, 1, 3000)
+  assert.equal(d.frame(3000 + 500).pose.rotation, 0)
+})
+
+test('提供者在悬停时，按下不触发菜单光标的动画（MenuCursorContainer.cs:177，只在菜单光标当前显示时）', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  const stage = node('stage')
+  d.registerProvider(stage, { providing: () => true })
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 10, 10, 10)
+  d.frame(10 + SETTLE_MS)
+  d.pointerDown(10, 10, 2000, true)
+  assert.equal(d.frame(2000 + 800).pose.additiveAlpha, 0, '叠层不动')
+  assert.equal(d.frame(2000 + 800).pose.scale, 0.6, '收起状态的缩放不动')
+})
+
+test('按住期间指针移动事件显示已经没有按键（窗口外松开等）：当作松开', () => {
+  const host = fakeHost()
+  const d = new CursorDisplay(host)
+  d.frame(0)
+  moveTo(d, 100, 100, 100)
+  d.frame(100 + SETTLE_MS)
+  d.pointerDown(100, 100, 2000, false)
+  d.frame(2000 + 800)
+  d.pointerMove(110, 110, 0, 3000) // buttons === 0：松开事件丢了
+  assert.equal(d.frame(3000 + 600).pose.scale, 1, '已回弹到 1')
+  assert.equal(d.frame(3000 + 600).pose.additiveAlpha, 0, '叠层已淡出')
+})

@@ -14,6 +14,7 @@ import {
   applyReplayLowpassWallCurve,
   buildReplayLowpassWallCurve,
   engageReplayFailAudio,
+  gameMsAtContextTime,
   holdReplayLowpass,
   outCubic,
   replaySweepMultiplier,
@@ -160,7 +161,7 @@ test('墙钟低通曲线（m₀ = 1，r = 1）：任一墙钟时刻的截止频�
     nowMs: 1000,
     failTimeMs: 1000,
     startHz: START_HZ,
-    contextTimeOfGameMs: (g) => clock.contextTimeAtTrackTime(g),
+    contextTimeOfGameMs: (g) => clock.contextTimeAtReading(g),
   })
   applyReplayLowpassWallCurve(lowpass, nowSec, points)
   let worst = 0
@@ -185,7 +186,7 @@ test('墙钟低通曲线（中途接上：m₀ = 0.7，r = 1.5）：闭式对照
     nowMs: 1300,
     failTimeMs: 1000,
     startHz: START_HZ,
-    contextTimeOfGameMs: (g) => clock.contextTimeAtTrackTime(g),
+    contextTimeOfGameMs: (g) => clock.contextTimeAtReading(g),
   })
   applyReplayLowpassWallCurve(lowpass, 1, points)
   let worst = 0
@@ -212,7 +213,7 @@ test('游戏时钟读数与闭式一致（m₀ = 0.7，r = 1.5）：墙钟 τ �
   }
 })
 
-test('曲线的墙钟时刻随游戏时间单调；渐近线之外（时钟停止在 contextTimeAtTrackTime 给出 NEVER 时）截断', async () => {
+test('曲线的墙钟时刻随游戏时间单调；渐近线之外（时钟停止在 contextTimeAtReading 给出 NEVER 时）截断', async () => {
   const ctx = new FakeAudioContext()
   const clock = makeClock(ctx)
   await clock.loadTrack(new ArrayBuffer(0))
@@ -223,7 +224,7 @@ test('曲线的墙钟时刻随游戏时间单调；渐近线之外（时钟停�
     nowMs: 1000,
     failTimeMs: 1000,
     startHz: START_HZ,
-    contextTimeOfGameMs: (g) => clock.contextTimeAtTrackTime(g),
+    contextTimeOfGameMs: (g) => clock.contextTimeAtReading(g),
   })
   for (let i = 1; i < points.length; i++) assert.ok(points[i]!.ctxTimeSec >= points[i - 1]!.ctxTimeSec, `第 ${i} 个点的墙钟时刻回退`)
   assert.equal(points.length, 128, '默认 128 个采样点，全部落在渐近线之内')
@@ -231,7 +232,7 @@ test('曲线的墙钟时刻随游戏时间单调；渐近线之外（时钟停�
     nowMs: 1000,
     failTimeMs: 1000,
     startHz: START_HZ,
-    contextTimeOfGameMs: (g) => (g > 1500 ? null : clock.contextTimeAtTrackTime(g)),
+    contextTimeOfGameMs: (g) => (g > 1500 ? null : clock.contextTimeAtReading(g)),
   })
   assert.ok(truncated.length < points.length && truncated.length > 0, '返回 null 的样本直接截断，之前的点保留')
 })
@@ -267,4 +268,37 @@ test('holdReplayLowpass 撤掉曲线并定格在给定值；engageReplayFailAudi
   engageReplayFailAudio(clock, high, 0, 0.8)
   assert.equal(high.valueAt(0), FAIL_FILTER_CUTOFF_HZ)
   assert.ok(Math.abs(gain.gain.valueAt(0) - 0.8 * FAIL_VOLUME_MULTIPLIER) < 1e-12)
+})
+
+test('输出延迟 L = 64 ms 时扫频期间的墙钟低通（toCtx = contextTimeAtReading）：贴着闭式；「g + L·基准速率」的 A 式在同一条曲线上偏数百 Hz', async () => {
+  // 夹具：ctx.outputLatency = 0.064（L = 64、U = 0、T = 64），ctx = 1 时 play(1000, 1)，rampFrequencyByGameTime(1000, 1)（T_fail = 1000，m₀ = 1，r = 1，D′ = 1 s）。
+  //   buffer 起点 A = 1000 + 64·1 = 1064；谱面斜坡 m(τ) = e^(−τ)，I(τ) = 1 − e^(−τ)；track(τ) = 1064 + 1000(1 − e^(−τ))；
+  //   读数 R(τ) = track − T·m = 2064 − 1064·e^(−τ)（τ = 0 时 1000 ✓）。
+  //   低通跟的是读数：q(τ) = (R − T_fail)/D = 1.064·(1 − e^(−τ))，hz(τ) = S + (300 − S)·OutCubic(q)。
+  //   闭式不借 AudioClock 的逆运算；q ≤ 0.999 对应 τ ≤ −ln(1 − 0.999/1.064) = 2.795 s，比较到 τ = 2.7。
+  // A 式 toCtx(g) = contextTimeAtTrackTime(g + 64·1)（U = 0）：它解 track = g + 64，即 g_A(τ) = track − 64 = 2000 − 1000·e^(−τ)，
+  //   比读数 R 少 64·(1 − e^(−τ)) 个谱面毫秒（τ = 1：40.5；τ = 2：55.3），hz 差 (300 − S)·OutCubic′(q)·Δq，量级数百 Hz。
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0.064
+  const clock = makeClock(ctx)
+  await clock.loadTrack(new ArrayBuffer(0))
+  ctx.currentTime = 1
+  clock.play(1000, 1)
+  clock.rampFrequencyByGameTime(1000, 1)
+  const hzClosedForm = (tau: number): number => START_HZ + (FAIL_FILTER_CUTOFF_HZ - START_HZ) * outCubic(1.064 * (1 - Math.exp(-tau)))
+  const worstAgainstClosedForm = (toCtx: (g: number) => number | null): number => {
+    const lowpass = new FakeAudioParam(START_HZ)
+    const points = buildReplayLowpassWallCurve({ nowMs: 1000, failTimeMs: 1000, startHz: START_HZ, contextTimeOfGameMs: toCtx })
+    applyReplayLowpassWallCurve(lowpass, 1, points)
+    let worst = 0
+    for (let tau = 0; tau <= 2.7; tau += 0.002) worst = Math.max(worst, Math.abs(lowpass.valueAt(1 + tau) - hzClosedForm(tau)))
+    return worst
+  }
+  const worstB = worstAgainstClosedForm((g) => clock.contextTimeAtReading(g))
+  assert.ok(worstB <= REPLAY_LOWPASS_TOLERANCE_HZ, `B：最大偏差 ${worstB.toFixed(3)} Hz 超过容差 ${REPLAY_LOWPASS_TOLERANCE_HZ} Hz`)
+  const worstA = worstAgainstClosedForm((g) => clock.contextTimeAtTrackTime(g + clock.outputLatencyMs * clock.currentRate))
+  assert.ok(worstA > 200, `A 式应偏数百 Hz（本条的区分力），实际最大偏差 ${worstA.toFixed(1)} Hz`)
+  // 起点换算：此刻（ctx = 1.5，τ = 0.5）的游戏时间 = R(0.5) = 2064 − 1064·e^(−0.5) = 1418.651378065758。
+  const gameNow = gameMsAtContextTime(1.5, (g) => clock.contextTimeAtReading(g), 1000, 1800)
+  assert.ok(gameNow !== null && Math.abs(gameNow - 1418.651378065758) < 1e-6, `gameMsAtContextTime = ${gameNow}`)
 })

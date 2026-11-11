@@ -51,6 +51,7 @@ function makeObj(kind: CatchObjectKind, comboColourIndex: number): CatchObjectSt
     judgedAtMs: 0,
     catchAtMs: 0,
     comboAtJudgement: 0,
+    accentTint: null,
   }
 }
 

@@ -3,7 +3,7 @@
 //
 // 断言：
 //   1. 层序：stage 上是 `[backdrop.root, loader-background-dim, player-entry]`；入场层只有 `contentRoot` 一个子节点；
-//      `contentRoot` 的子节点顺序仍是 `[under.root, playfieldRoot, over.root]`。
+//      `contentRoot` 的子节点顺序仍是 `[under.root, fountainRoot, playfieldRoot, over.root]`（05c 加入 fountainRoot）。
 //   2. 坐标：入场到 t = 0（缩放 0.7）后再写失败内容层（缩放 0.85、旋转 1°），`playfieldRoot` 上一点的全局坐标等于
 //      `c + Ls·Cs·R·(p − c)`（c = 画布中心，Ls = 入场缩放，Cs = 失败缩放，R = 1° 的旋转）。期望值是字面数字，附手算式，不调被测代码。
 //   3. 销毁：`scene.dispose()` 之后 `entry.dispose()` 不抛错，stage 清空。
@@ -74,7 +74,7 @@ test('层序：stage 上是 [背景, 压暗层, 入场层]；入场层只挂 con
   assert.deepEqual(layer.children, [scene.contentRoot], '入场层的子节点只有 contentRoot')
   assert.equal(scene.contentRoot.parent, layer, 'contentRoot 挂在入场层下面')
 
-  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.playfieldRoot, scene.over!.root], 'contentRoot 的子节点顺序与构造时一致')
+  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.fountainRoot, scene.playfieldRoot, scene.over!.root], 'contentRoot 的子节点顺序与构造时一致（05c：喷泉层夹在故事板垫层与玩法根之间）')
   // 玩法根与故事板不再直接挂在舞台或入场层上。
   assert.equal(scene.playfieldRoot.parent, scene.contentRoot)
   assert.equal(scene.under!.root.parent, scene.contentRoot)

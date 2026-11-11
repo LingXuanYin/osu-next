@@ -156,7 +156,13 @@ export function measureTextContrast(arg) {
         if (!m) return fail(`unsupported background-image on ${tag}: ${img}`)
         if (!cs.backgroundOrigin.split(',').every((v) => v.trim() === 'padding-box')) return fail(`background-origin ${cs.backgroundOrigin} on ${tag}`)
         if (!cs.backgroundSize.split(',').every((v) => v.trim() === 'auto' || v.trim() === 'auto auto')) return fail(`background-size ${cs.backgroundSize} on ${tag}`)
-        if (cs.transform !== 'none') return fail(`transform on gradient element ${tag}`)
+        // 43n：选歌页每块面板都带一条纯平移的 `transform: translate(弧形偏移, 剩余距离)`（位置阻尼，官方 `Carousel.cs:996-1000`），整块状态位移走单独的 `translate` 属性
+        // （`Panel.cs:320-336`）。纯平移不改变渐变盒与元素盒的相对位置：下面的渐变盒取的是元素 `getBoundingClientRect()`（已含平移），文字矩形也是页面坐标，两者同一坐标系。
+        // 缩放 / 旋转 / 斜切会改变渐变盒的形状，仍然报错。
+        const matrixBody = /^matrix\(([^)]*)\)$/.exec(cs.transform)?.[1] ?? ''
+        const matrix = matrixBody.split(',').map(parseFloat)
+        const pureTranslation = cs.transform === 'none' || (matrix.length === 6 && matrix[0] === 1 && matrix[1] === 0 && matrix[2] === 0 && matrix[3] === 1)
+        if (!pureTranslation || cs.scale !== 'none' || cs.rotate !== 'none') return fail(`transform (not a pure translation) on gradient element ${tag}`)
         const args = splitTop(m[1])
         let angle = 180
         if (/^-?[\d.]+deg$/.test(args[0])) angle = parseFloat(/** @type {string} */ (args.shift()))
