@@ -153,7 +153,13 @@ export interface RunSample {
   sequenceStartedAtMs: number | null
 }
 
-/** 在页面里装一个采样器：每 15 ms 与每次 `data-play-state` 变化时读一次，只把变化记下来。装在游玩开始之后；`readRunSamples` 取，`stopRunSampler` 停。 */
+/**
+ * 在页面里装一个采样器：每 15 ms 与每次 `data-play-state` 变化时读一次，只把变化记下来。装在游玩开始之后；`readRunSamples` 取，`stopRunSampler` 停。
+ *
+ * 另记「哪几台 ruleset 被产品读到过 `hasFailed` 为真」（`readFailedRuns`）：采样器第一次看到某台 ruleset 时，给它的 `getScoreState` 套一层只记录、不改返回值的包装。
+ * 失败即重开（PF 的 Restart）时，产品在同一帧里读到 `hasFailed` 为真、派发重开、卸载这一局，`window.__owGameplayRuleset` 随之清掉：
+ * 15 ms 的定时采样与 DOM 变化观察都未必能落进「判定提交 → 下一帧卸载」这一小段（慢机器上稳定落空），所以不能靠采样去证明「第一局失败过」。
+ */
 export async function installRunSampler(page: Page): Promise<void> {
   await page.evaluate(() => {
     type Rs = { getScoreState(): { health: number; hasFailed: boolean; judgedCount: number } }
@@ -161,12 +167,15 @@ export async function installRunSampler(page: Page): Promise<void> {
       __owGameplayRuleset?: () => Rs | null
       __owLiveFailProbe?: () => { soundStarts: number; sequenceStartedAtMs: number | null }
       __e22Samples?: RunSample[]
+      __e22FailedRuns?: Set<number>
       __e22Stop?: () => void
     }
     const w = window as unknown as W
     w.__e22Stop?.()
     const samples: RunSample[] = []
     w.__e22Samples = samples
+    const failedRuns = new Set<number>()
+    w.__e22FailedRuns = failedRuns
     const ids = new WeakMap<object, number>()
     let nextId = 1
     let last = ''
@@ -177,7 +186,16 @@ export async function installRunSampler(page: Page): Promise<void> {
       let hasFailed: boolean | null = null
       let judged: number | null = null
       if (rs) {
-        if (!ids.has(rs)) ids.set(rs, nextId++)
+        if (!ids.has(rs)) {
+          const id = nextId++
+          ids.set(rs, id)
+          const original = rs.getScoreState
+          rs.getScoreState = function (this: Rs) {
+            const state = original.call(this)
+            if (state.hasFailed) failedRuns.add(id)
+            return state
+          }
+        }
         run = ids.get(rs)!
         const s = rs.getScoreState()
         health = s.health
@@ -214,6 +232,11 @@ export async function installRunSampler(page: Page): Promise<void> {
 
 export function readRunSamples(page: Page): Promise<RunSample[]> {
   return page.evaluate(() => (window as unknown as { __e22Samples?: RunSample[] }).__e22Samples ?? [])
+}
+
+/** 采样期间被产品读到过 `hasFailed` 为真的 ruleset 序号（与 `RunSample.run` 同一套，从 1 起）。 */
+export function readFailedRuns(page: Page): Promise<number[]> {
+  return page.evaluate(() => [...((window as unknown as { __e22FailedRuns?: Set<number> }).__e22FailedRuns ?? [])])
 }
 
 export async function stopRunSampler(page: Page): Promise<void> {

@@ -37,6 +37,7 @@ import {
   playState,
   pressFrames,
   pressKeyAt,
+  readFailedRuns,
   readReplayFail,
   readRuleset,
   readRunSamples,
@@ -179,9 +180,9 @@ test.describe('22e-3 失败条件类 mod（端到端）', () => {
     const log = await readRunSamples(page)
     const names = [...new Set(stateNames(log))].join(',')
     test.info().annotations.push({ type: '22e-e4-states', description: names })
-    // 第一台 ruleset 最后一条读数：失败发生了（hasFailed 为真），但没有走失败演出。
-    const firstRun = log.filter((s) => s.run === 1)
-    expect(firstRun.some((s) => s.hasFailed === true), '第一局确实失败过（hasFailed 为真）').toBe(true)
+    // 第一台 ruleset：失败发生了（产品读到过它的 hasFailed 为真），但没有走失败演出。
+    // 不用采样序列证明这一条：失败即重开在同一帧里读到失败、派发重开、卸载这一局（16d），定时采样落不进这一小段（见 `installRunSampler`）。
+    expect(await readFailedRuns(page), '第一局确实失败过（hasFailed 为真）').toContain(1)
     expect(log.some((s) => s.state === 'failing' || s.state === 'failed'), `不应进失败演出：${names}`).toBe(false)
     expect(log.some((s) => s.failMenu), '失败层不应出现').toBe(false)
     expect(Math.max(...log.map((s) => s.soundStarts ?? 0)), '失败音效不应起播').toBe(0)
@@ -224,8 +225,7 @@ test.describe('22e-3 失败条件类 mod（端到端）', () => {
       .toBe(true)
     await stopRunSampler(page)
     const log = await readRunSamples(page)
-    const firstRun = log.filter((s) => s.run === 1)
-    expect(firstRun.some((s) => s.hasFailed === true), '第一局确实失败过').toBe(true)
+    expect(await readFailedRuns(page), '第一局确实失败过（产品读到过它的 hasFailed 为真，理由同 E4）').toContain(1)
     expect(log.some((s) => s.state === 'failing' || s.state === 'failed'), '不应进失败演出').toBe(false)
     expect(log.some((s) => s.failMenu), '失败层不应出现').toBe(false)
     expect(Math.max(...log.map((s) => s.soundStarts ?? 0)), '失败音效不应起播').toBe(0)
