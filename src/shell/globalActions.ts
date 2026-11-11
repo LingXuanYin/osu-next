@@ -73,6 +73,9 @@ export interface GlobalKeyEvent {
   readonly repeat: boolean
   /** 当前按住的物理键，含 `physicalKey`；由调用方维护。 */
   readonly pressedKeys: ReadonlySet<PhysicalKey>
+  /** 屏幕自己的键（选歌页、游玩等，捕获阶段先跑）已经处理了这个键（`defaultPrevented`）。官方屏幕的键排在 general 之后、audioControl 之前
+   *  （`GlobalActionContainer.cs:35-45`），框架处理了一个绑定就不再找下一个（`KeyBindingContainer.cs:292-294`）：audioControl 与 overlays 不再分发。 */
+  readonly handledLocally: boolean
 }
 
 export interface GlobalKeyContext {
@@ -103,6 +106,7 @@ export function resolveDispatchBindings(overrides: GlobalShortcutOverrides): Map
  *
  * 顺序：焦点在控件里且它自己处理这个键 → 不处理（D181，`focusedControlHandlesKey`）；
  * 然后按 `GLOBAL_ACTION_RULES` 的顺序，取第一个「修饰键完全一致、按住了全部成员、含触发键」的槽位所属动作，
+ * 屏幕已处理（`handledLocally`）时跳过 audioControl 与 overlays（见该字段），
  * 过了重复键的门（`allowRepeat`）、intro 门（`needsReady`）且有处理函数的，调用处理函数；处理函数返回 false 就继续往下找。
  */
 export function dispatchGlobalKey(event: GlobalKeyEvent, ctx: GlobalKeyContext, handlers: Readonly<Record<string, GlobalActionHandler | undefined>>): boolean {
@@ -112,6 +116,7 @@ export function dispatchGlobalKey(event: GlobalKeyEvent, ctx: GlobalKeyContext, 
     const slots = ctx.bindings.get(rule.action) ?? []
     const hit = slots.some((slot) => slotMatchesExactModifiers(slot, event.pressedKeys, event.physicalKey))
     if (!hit) continue
+    if (event.handledLocally && (rule.category === 'audioControl' || rule.category === 'overlays')) continue
     if (event.repeat && !rule.allowRepeat) continue
     if (rule.needsReady && !ctx.ready) continue
     const handler = handlers[rule.action]
