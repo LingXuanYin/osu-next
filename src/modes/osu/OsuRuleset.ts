@@ -102,6 +102,8 @@ const STACK_OFFSET_MULTIPLIER = -6.4
 
 /** 官方 `DrawableSliderBall.FOLLOW_AREA`：跟随圈半径 = 命中圈半径 × 2.4。 */
 const FOLLOW_AREA = 2.4
+/** 22g：`OsuModRelax.RELAX_LENIENCY`（`OsuModRelax.cs:31`）——Relax 在物件开始时刻之前这么多毫秒起就算「够近」。 */
+const RELAX_LENIENCY_MS = 12
 
 /** 官方 `SliderEventGenerator.TAIL_LENIENCY`：滑条尾允许在名义结束时间前这么多毫秒就被追认命中，
  *  但不能提前判 miss（miss 仍然要等到 `timeOffset >= 0`，见 `advanceSlider` 头注释）。 */
@@ -1554,6 +1556,46 @@ export class OsuRuleset implements ModeRuleset {
     const unlockAt = this.cursor.earliestReleaseAt(other, slider.headHitTimeMs!)
     const restricted = unlockAt === null || timeMs <= unlockAt
     return restricted ? this.cursor.isActionDownAt(action, timeMs) : this.cursor.isDownAt(timeMs)
+  }
+
+  /**
+   * 22g：Relax 要的只读答案——这一刻、光标在 (x, y)，该不该点击、该不该按住。逐段对照 `OsuModRelax.cs:79-130`：
+   * 按开始时间升序扫存活物件，开始晚于 `timeMs + 12` 的就停（`:86-87`）；已判定或已过结束时刻的跳过（`:90-91`）；
+   * 圆圈：光标在圆内（`HitArea.IsHovered`）且 `CanBeHit(timeMs − 开始)` ⇒ 要点击（`:124-131`）；
+   * 滑条：头没判定先按圆圈处理（`:101-102`，「2B」谱面），光标在跟随圈内（已跟踪时是放大后的圈）⇒ 要按住（`:104`，`IsMouseInFollowArea`）；
+   * 转盘：`SpinsRequired > 0` ⇒ 要按住（`:108`）。滑条头在 `circles` 里也有一份，这里只经滑条处理一次。
+   * 不改任何状态；状态机（先松再按、左右轮流、50 ms）在 `osuRelax.ts`。
+   */
+  relaxProbe(timeMs: number, x: number, y: number): { requiresHit: boolean; requiresHold: boolean } {
+    let requiresHit = false
+    let requiresHold = false
+    const hitCircle = (c: OsuCircleState): void => {
+      const dx = x - c.x
+      const dy = y - c.y
+      if (dx * dx + dy * dy > c.radius * c.radius) return
+      if (canBeHit(timeMs - c.time, c.windows)) requiresHit = true
+    }
+    for (const c of this.circles) {
+      if (timeMs < c.time - RELAX_LENIENCY_MS) break
+      if (c.sliderRef || c.judged) continue
+      hitCircle(c)
+    }
+    for (const s of this.sliders) {
+      if (timeMs < s.startTime - RELAX_LENIENCY_MS) break
+      if (timeMs > s.endTime || (s.head.judged && s.nested.every((n) => n.judged))) continue
+      if (!s.head.judged) hitCircle(s.head)
+      const ball = this.ballPositionAt(s, timeMs)
+      const radius = s.tracking ? s.followRadius : s.radius
+      const dx = x - ball.x
+      const dy = y - ball.y
+      if (dx * dx + dy * dy <= radius * radius) requiresHold = true
+    }
+    for (const sp of this.spinners) {
+      if (timeMs < sp.startTime - RELAX_LENIENCY_MS) break
+      if (sp.judged || timeMs > sp.endTime) continue
+      if (sp.spinsRequired > 0) requiresHold = true
+    }
+    return { requiresHit, requiresHold }
   }
 
   /** 官方 `SliderInputManager.IsMouseInFollowArea` + `updateTracking` 的合并简化版：是否处于
