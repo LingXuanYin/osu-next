@@ -304,6 +304,25 @@ async function sampledPaths(page: Page): Promise<string[]> {
   return (s?.underlay?.sprites ?? []).map((sp) => sp.path)
 }
 
+/** 读不到预期精灵时随断言信息一起带出的现场：谱面时间、play state、纹理计数、各层在场数。 */
+async function diagnose(page: Page): Promise<string> {
+  const s = await storyboardState(page)
+  const t = await page.evaluate(() => (window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs?.() ?? null)
+  const playState = await page.getByTestId('gameplay').getAttribute('data-play-state').catch(() => null)
+  return JSON.stringify({ trackTimeMs: t, playState, texture: s?.underlay?.texture, shown: s?.underlay?.shown, layers: s?.underlay?.layers.map((l) => [l.name, l.visible, l.entryCount, l.aliveCount]) })
+}
+
+/** 两个精灵都在场，路径带 `skin:` 前缀（走了皮肤）；等不到时把现场一起报出来。 */
+async function expectSkinSprites(page: Page): Promise<void> {
+  try {
+    // 皮肤里的素材名不带扩展名（官方 `GetTexture(去掉扩展名的路径)`），所以缓存键是 `skin:sb-both` 而不是 `skin:sb-both.png`。
+    const skinKey = (path: string): string => `skin:${path.replace(/\.[^./]+$/, '')}`
+    await expect.poll(() => sampledPaths(page), { timeout: 10000 }).toEqual(expect.arrayContaining([skinKey(BOTH.path), skinKey(SKIN_ONLY.path)]))
+  } catch (err) {
+    throw new Error(`两个精灵都应在场且路径带 skin: 前缀。现场 ${await diagnose(page)}\n${(err as Error).message}`)
+  }
+}
+
 async function pixelAt(page: Page, sbX: number, sbY: number): Promise<Rgb> {
   const stage = await stageBox(page)
   const at = sbToPage(stage, sbX, sbY)
@@ -314,7 +333,7 @@ test('UseSkinSprites 1：声明了且「谱面皮肤」关着时，故事板精�
   const errors = collectPageErrors(page)
   await startWithSkin(page, skinSpriteOsz('37c Skin Sprites On', true), { beatmapSkins: false })
 
-  await expect.poll(() => sampledPaths(page), { timeout: 10000, message: '两个精灵都应在场，路径带 skin: 前缀（走了皮肤）' }).toEqual(expect.arrayContaining([`skin:${BOTH.path}`, `skin:${SKIN_ONLY.path}`]))
+  await expectSkinSprites(page)
   expect(await sampledPaths(page)).not.toContain(BOTH.path)
   expect(dominant(await pixelAt(page, BOTH.sbX, BOTH.sbY)), '皮肤的红图').toBe('r')
   expect(dominant(await pixelAt(page, SKIN_ONLY.sbX, SKIN_ONLY.sbY)), '只在皮肤里的蓝图').toBe('b')
@@ -338,7 +357,7 @@ test('UseSkinSprites 1 且「谱面皮肤」开着（默认）：皮肤链先问
   const errors = collectPageErrors(page)
   await startWithSkin(page, skinSpriteOsz('37c Skin Sprites Beatmap Layer', true), { beatmapSkins: true })
 
-  await expect.poll(() => sampledPaths(page), { timeout: 10000 }).toEqual(expect.arrayContaining([`skin:${BOTH.path}`, `skin:${SKIN_ONLY.path}`]))
+  await expectSkinSprites(page)
   expect(dominant(await pixelAt(page, BOTH.sbX, BOTH.sbY)), '谱面自带层在玩家皮肤之前：绿').toBe('g')
   expect(dominant(await pixelAt(page, SKIN_ONLY.sbX, SKIN_ONLY.sbY)), '谱面层没有，落到玩家皮肤：蓝').toBe('b')
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
