@@ -168,6 +168,16 @@ export function placeDropdownMenu(input: DropdownPlacementInput): DropdownPlacem
   return { side: 'above', top: input.triggerTop - input.gap - height, height }
 }
 
+/**
+ * 菜单打开后收到滚动事件时，要不要收起：只有触发器相对菜单排版时的位置真的动了（超过半个像素）才收起。
+ * 浏览器的 scroll 事件在下一帧才派发，点击前刚滚过的触发器（点远处的控件，浏览器先滚进视野再发鼠标事件）会让刚打开的菜单收到一个迟到的 scroll，
+ * 那时菜单没有和触发器脱节，不该关。`anchor` 为 null 表示还没排过版。
+ */
+export function triggerMoved(anchor: { readonly top: number; readonly left: number } | null, now: { readonly top: number; readonly left: number }): boolean {
+  if (anchor === null) return false
+  return Math.abs(now.top - anchor.top) > 0.5 || Math.abs(now.left - anchor.left) > 0.5
+}
+
 export type DropdownVariant = 'osu' | 'sheared' | 'form'
 
 /**
@@ -183,7 +193,11 @@ export type DropdownEvent =
   | { readonly type: 'item-hover'; readonly value: string }
   | { readonly type: 'select'; readonly value: string }
 
-/** 值真的变了时，触发器上冒出的 `dropdowncommit`（`CustomEvent`）的 `detail`；选歌页据 `source` 判断是不是鼠标选的（收回搜索框焦点，43l 的 T3）。 */
+/**
+ * 值真的变了时，触发器上冒出的 `dropdowncommit`（`CustomEvent`）的 `detail`；选歌页据 `source` 判断是不是鼠标选的（收回搜索框焦点，43l 的 T3）。
+ * `source`：点选项 = 'pointer'；展开着时按键提交（Enter / 空格）= 菜单是怎么打开的（鼠标点开 = 'pointer'，键盘展开 = 'keyboard'，
+ * 沿用原生 `<select>` 时代的契约：鼠标点开、弹层里用方向键 + Enter 选定仍算鼠标操作）；闭合触发器上 ↑ ↓ Home End 直接改选 = 'keyboard'。
+ */
 export interface DropdownCommitDetail {
   readonly source: 'pointer' | 'keyboard'
   readonly value: string

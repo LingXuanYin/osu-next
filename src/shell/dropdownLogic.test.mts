@@ -7,7 +7,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dropdownKey, placeDropdownMenu, visibleIndices, type DropdownItem, type DropdownKeyState } from './dropdownLogic.ts'
+import { dropdownKey, placeDropdownMenu, triggerMoved, visibleIndices, type DropdownItem, type DropdownKeyState } from './dropdownLogic.ts'
 
 const ITEMS: readonly DropdownItem[] = [
   { value: 'title', label: '按标题' },
@@ -216,4 +216,23 @@ test('落点：上下都放不下 ⇒ 取较宽的一侧并把高度封到可用
 test('落点：maxHeight 封顶（Form 形态默认 200）', () => {
   const placed = placeDropdownMenu({ triggerTop: 100, triggerBottom: 130, gap: 5, contentHeight: 500, maxHeight: 200, viewportHeight: VIEWPORT_H, margin: 8 })
   assert.deepEqual(placed, { side: 'below', top: 135, height: 200 })
+})
+
+// ---- 菜单打开后的滚动：触发器真的动了才收起 ----
+// 浏览器的 scroll 事件在下一帧才派发：点击前刚滚过（例如点远处的触发器，浏览器先滚进视野再发鼠标事件），菜单打开后会收到一个「迟到」的 scroll。
+// 那一刻触发器相对菜单排版时的位置没有变，菜单没有脱节，不该关。
+
+test('触发器位置与排版时一致（滚动事件迟到）⇒ 没动', () => {
+  assert.equal(triggerMoved({ top: 300, left: 268 }, { top: 300, left: 268 }), false)
+  assert.equal(triggerMoved({ top: 300, left: 268 }, { top: 300.4, left: 268.4 }), false, '不到半个像素的浮点误差不算动')
+})
+
+test('触发器上下或左右移了超过半个像素 ⇒ 动了（菜单与触发器脱节）', () => {
+  assert.equal(triggerMoved({ top: 300, left: 268 }, { top: 240, left: 268 }), true)
+  assert.equal(triggerMoved({ top: 300, left: 268 }, { top: 300, left: 269 }), true)
+  assert.equal(triggerMoved({ top: 300, left: 268 }, { top: 300.6, left: 268 }), true)
+})
+
+test('还没有排版过（锚点为 null）⇒ 不收起', () => {
+  assert.equal(triggerMoved(null, { top: 10, left: 10 }), false)
 })

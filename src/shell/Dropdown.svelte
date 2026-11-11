@@ -5,6 +5,7 @@
     DROPDOWN_COMMIT_EVENT,
     dropdownKey,
     placeDropdownMenu,
+    triggerMoved,
     visibleIndices,
     type DropdownCommitDetail,
     type DropdownEvent,
@@ -60,10 +61,14 @@
   let expanded = $state(false)
   let term = $state('')
   let preselected = $state<number | null>(null)
-  let place = $state<{ left: number; top: number; width: number; height: number; side: 'below' | 'above' } | null>(null)
+  let place = $state<{ left: number; top: number; bottom: number; width: number; height: number; side: 'below' | 'above' } | null>(null)
   let menuTheme = $state<string | null>(null)
   let menuUnit = $state('1px')
   let closeTimer = 0
+  /** 菜单排版时量到的触发器位置：滚动事件到来时拿它比对，触发器真的动了才收起（`triggerMoved`）。 */
+  let anchor: { top: number; left: number } | null = null
+  /** 这一次展开是鼠标点开的还是键盘展开的：展开期间按键提交的来源跟着它走（见 `DropdownCommitDetail`）。 */
+  let openedBy: DropdownCommitDetail['source'] = 'keyboard'
 
   const items = $derived<DropdownItem[]>(options.map((option) => ({ value: String(option.value), label: option.label })))
   const selectedIndex = $derived.by<number | null>(() => {
@@ -111,6 +116,7 @@
   function layout(): void {
     if (!triggerEl || !itemsEl || !menuEl) return
     const rect = triggerEl.getBoundingClientRect()
+    anchor = { top: rect.top, left: rect.left }
     const u = unitPx()
     const css = getComputedStyle(menuEl)
     const border = Number.parseFloat(css.borderTopWidth) + Number.parseFloat(css.borderBottomWidth)
@@ -130,6 +136,8 @@
       // 斜切菜单的 `Padding = (L −6, R 6)`（`ShearedDropdown.cs:59-63`）：内容整体左移 6，使菜单上沿对齐斜切头部下沿（头部高 30 × 斜切 0.2 = 6）。
       left: variant === 'sheared' ? rect.left - 6 * u : rect.left,
       top: variant === 'form' && placed.side === 'below' ? placed.top - gap : placed.top,
+      // 翻到上方时贴着触发器的上沿（距视口下缘的距离）：高度从 0 长出来时向上生长，不是顶边固定、下缘从远处伸过来。
+      bottom: document.documentElement.clientHeight - (rect.top - gap),
       width: rect.width,
       height: placed.height,
       side: placed.side,
@@ -148,9 +156,11 @@
 
   const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()))
 
-  async function openMenu(): Promise<void> {
+  async function openMenu(by: DropdownCommitDetail['source']): Promise<void> {
     if (open || disabled || items.length === 0 || !triggerEl) return
     window.clearTimeout(closeTimer)
+    openedBy = by
+    anchor = null
     open = true
     term = ''
     preselected = null
@@ -188,9 +198,9 @@
     }, FADE_MS + 50)
   }
 
-  function toggleMenu(): void {
+  function toggleMenu(by: DropdownCommitDetail['source']): void {
     if (open) closeMenu()
-    else void openMenu()
+    else void openMenu(by)
   }
 
   function setPreselected(index: number | null): void {
@@ -219,7 +229,7 @@
         return
       case 'commit':
         consume()
-        if (result.index !== null) commit(result.index, 'keyboard')
+        if (result.index !== null) commit(result.index, openedBy)
         closeMenu()
         return
       case 'close':
@@ -243,7 +253,7 @@
       commit(result.index, 'keyboard')
     } else if (result.kind === 'open') {
       event.preventDefault()
-      void openMenu()
+      void openMenu('keyboard')
     }
   }
 
@@ -252,9 +262,10 @@
     if (event.key === ' ') event.preventDefault()
   }
 
+  /** 键盘展开走 `onTriggerKeydown`（Enter / 空格 / Alt+↓ 已 `preventDefault`，不会再合成 click），所以到这里的 click 都是鼠标点的。 */
   function onTriggerClick(): void {
     emit({ type: 'header-click' })
-    toggleMenu()
+    toggleMenu('pointer')
   }
 
   // 打开期间的关闭条件与键盘。
@@ -265,10 +276,12 @@
       if (target instanceof Node && (menuEl?.contains(target) || triggerEl?.contains(target))) return
       closeMenu()
     }
-    // 只认「触发器的祖先在滚」：菜单是 fixed 定位，祖先一滚它就和触发器脱节；轮播之类无关区域的滚动（选歌后的滚动动画）不该把菜单收掉。
+    // 只认「触发器的祖先在滚、且触发器真的动了」：菜单是 fixed 定位，祖先一滚把触发器带走它就和触发器脱节；轮播之类无关区域的滚动（选歌后的滚动动画）不该把菜单收掉；
+    // 点击前刚滚过的触发器，scroll 事件下一帧才到，那时触发器相对排版时没动（`triggerMoved`）。
     const onScroll = (event: Event): void => {
       const target = event.target
-      if (target instanceof Node && triggerEl && target.contains(triggerEl)) closeMenu()
+      if (!(target instanceof Node) || !triggerEl || !target.contains(triggerEl)) return
+      if (triggerMoved(anchor, triggerEl.getBoundingClientRect())) closeMenu()
     }
     const dismiss = (): void => closeMenu()
     window.addEventListener('keydown', onWindowKeydown, true)
@@ -374,7 +387,8 @@
     use:toBody
     style:--dd-u={menuUnit}
     style:left={place ? `${place.left}px` : '0px'}
-    style:top={place ? `${place.top}px` : '0px'}
+    style:top={place?.side === 'above' ? 'auto' : place ? `${place.top}px` : '0px'}
+    style:bottom={place?.side === 'above' ? `${place.bottom}px` : undefined}
     style:width={place ? `${place.width}px` : undefined}
     style:height={place && expanded ? `${place.height}px` : '0px'}
     style:visibility={place ? undefined : 'hidden'}
