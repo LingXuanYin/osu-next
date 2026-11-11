@@ -3,7 +3,7 @@
   // 过渡屏右栏（`LoaderSettingsColumn.svelte`）挂全部三组；回放设置面板（`WatchControls.svelte`，官方 `ReplaySettingsOverlay.cs:56-63`）只挂视觉、音频两组：`groupIds` 选组，
   // `scope` 是测试号前缀（两处可能同时在 DOM 里：游玩屏装配时回放面板已经挂着，过渡屏还盖在上面）。
   //
-  // 条目读写的是设置页同一份存储：设置键走 `store.ts`，三个皮肤开关走 `currentSkin.ts` 的 `getSkinSwitches` / `setSkinSwitches`。写入一律经存储，值再经订阅流回来
+  // 条目读写的是设置页同一份存储：设置键走 `store.ts`，三个皮肤开关走 `currentSkin.ts` 的 `getDesiredSkinSwitches` / `setSkinSwitches`（游玩屏挂着时开关的改动挂起到离开游玩屏，`getDesired…` 读的是最后一次设的）。写入一律经存储，值再经订阅流回来
   // （设置页在过渡屏上打开时改了什么，这里也跟着变；回放面板与过渡屏右栏之间同理），所以这里没有第二份本地真值。
   //
   // 滑条与开关的外观照设置页（`SettingsScreen.svelte` 的 `.slider-row`、`.toggle-row`，官方 `RoundedSliderBar` / `OsuCheckbox` 的几何），强调色换成 `--warning`
@@ -11,7 +11,7 @@
   // （`OsuSliderBar.cs:28`、`:86`，百分比）。每个条目左侧留出的 20 px 是官方「恢复默认」钮的槽（`SettingsItem.cs:197-200`，归 32f）。
   import { getSetting, setSetting, subscribeSetting } from '../../settings/store.ts'
   import { sliderTrackFill } from '../../settings/sliderTrack.ts'
-  import { getSkinSwitches, onSkinChanged, setSkinSwitches } from '../../skin/currentSkin.ts'
+  import { getDesiredSkinSwitches, onSkinSwitchesChanged, setSkinSwitches } from '../../skin/currentSkin.ts'
   import LoaderSettingsGroup from './LoaderSettingsGroup.svelte'
   import { LOADER_SETTINGS_GROUPS, type LoaderSettingItem, type LoaderSettingsGroupSpec } from './loaderSettingsRules.ts'
 
@@ -32,7 +32,7 @@
       const stored = getSetting(binding.def)
       return binding.invert ? !stored : stored
     }
-    return getSkinSwitches()[binding.field]
+    return getDesiredSkinSwitches()[binding.field]
   }
 
   let values = $state<Record<string, number | boolean>>(Object.fromEntries(ITEMS.map((i) => [i.id, read(i)])))
@@ -47,7 +47,7 @@
       if (item.kind === 'slider') offs.push(subscribeSetting(item.def, refresh))
       else if (item.binding.type === 'setting') offs.push(subscribeSetting(item.binding.def, refresh))
     }
-    offs.push(onSkinChanged(refresh))
+    offs.push(onSkinSwitchesChanged(refresh))
     // 订阅之前设置页或皮肤恢复可能已经改过值：挂上后再读一次。
     refresh()
     return () => {

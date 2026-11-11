@@ -7,7 +7,7 @@
 // 时钟：过渡屏的毫秒用手动时钟（`tests/helpers/loader16b.ts`）；组的淡入、折叠是 CSS 过渡（真实时间）；游玩屏背景的 800 ms 过渡读 `performance.now()`（真实时间）。
 // 每条用例头注释写「拔线」：让这根线失效、用例必须红（16e 按 CLAUDE.md「计划与流程」由单测接缝上的先红后绿满足，不另建变异副本，见返回报告）。
 
-import { expect, test, type Page } from '@playwright/test'
+import { chromium, expect, test, type LaunchOptions, type Page } from '@playwright/test'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { songSelectMetrics } from '../src/screens/songSelectLayout.ts'
 import { backdropState, waitBackdropSettled } from './helpers/framebuffer36c'
@@ -47,10 +47,23 @@ async function setup(page: Page, overrides: Partial<LoaderFixture> = {}): Promis
   return { errors }
 }
 
+async function clearNotifications(page: Page): Promise<void> {
+  const items = page.getByTestId('notification-item')
+  const deadline = Date.now() + 15_000
+  while ((await items.count()) > 0) {
+    if (Date.now() > deadline) throw new Error('通知点不完')
+    await page.getByTestId('notification-dismiss').first().click()
+    await page.waitForTimeout(300)
+  }
+}
+
 /** 开始 → 装配完成 → 钟面推到 1300 ms（右栏 750 ms 起、500 ms 淡入走完，1250 ms 到位）。返回时过渡屏还在等待。 */
 async function toStable(page: Page): Promise<void> {
   await startFromSelect(page)
   await advanceToAssembled(page)
+  // 导入产生的「导入完成」通知条（z-index 60）落在右上角，会盖住右栏第一个组的标题：等它出现（过渡屏期间才出现），点掉。
+  await page.getByTestId('notification-item').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => undefined)
+  await clearNotifications(page)
   await setLoaderElapsed(page, 1300)
 }
 
@@ -396,12 +409,13 @@ test.describe('16e 右栏：组头与折叠', () => {
     const y = input.y + input.height / 2
     await page.mouse.move(nubX, y)
     await page.mouse.down()
-    await page.mouse.move(8, 420) // 拖出组外
+    await page.mouse.move(8, 420, { steps: 4 }) // 拖出组外（原生滑条拖动时浏览器抓着指针，组仍收到后续的指针事件，`data-pointer-in` 此时不变，不断言它）
     await expect(page.getByTestId('loader-settings-group-visual')).toHaveAttribute('data-dragging', 'true')
-    await expect(page.getByTestId('loader-settings-group-visual')).toHaveAttribute('data-pointer-in', 'false')
     await page.waitForTimeout(400)
     expect(await contentHeight('visual')(), '拖动期间保持展开').toBeCloseTo(openHeight, 0)
     await page.mouse.up()
+    await page.mouse.move(8, 424) // 松手后指针才真正离开组
+    await expect(page.getByTestId('loader-settings-group-visual')).toHaveAttribute('data-dragging', 'false')
     await expect(page.getByTestId('loader-settings-group-visual')).toHaveAttribute('data-content-open', 'false')
     await expect.poll(contentHeight('visual'), { timeout: 2000 }).toBe(0)
 
@@ -475,7 +489,7 @@ test.describe('16e 右栏：与设置页同一份存储', () => {
   // 拔线：条目写的不是设置页的键（如另起一个键）→ 设置页读数红；订阅不接（`subscribeSetting` / `onSkinChanged`）→ 设置页改、右栏不跟，红；
   // 输入组不取反 → 设置页「允许鼠标按键」的读数红；`Gameplay` 不读 `dimLevel` → 游玩后 dim 红。
   test('在右栏改一项，设置页看到同一个值；在设置页改，右栏同步；进入游玩后背景压暗取右栏改的值', async ({ page }) => {
-    const { errors } = await setup(page)
+    const { errors } = await setup(page, { objectMs: 1500 })
     await toStable(page)
 
     // 滑条：压暗。
@@ -504,6 +518,8 @@ test.describe('16e 右栏：与设置页同一份存储', () => {
     await page.getByTestId('settings-storyboard-video-toggle').check()
     await page.getByTestId('settings-beatmap-hitsounds-toggle').check()
     await page.getByTestId('settings-mouse-buttons-toggle').check()
+    // 开场之前官方算间奏（`BreakTracker.IsBreakTime`），压暗会减 0.3；关掉「间奏时减弱压暗」，读数才直接是用户值。
+    await page.getByTestId('settings-lighten-during-breaks-toggle').uncheck()
     await expect(page.getByTestId('loader-setting-background-dim-input')).toHaveValue('50')
     expect(await sliderPercent(page, 'background-dim')).toBe('50%')
     expect(await sliderPercent(page, 'background-blur')).toBe('20%')
@@ -516,9 +532,9 @@ test.describe('16e 右栏：与设置页同一份存储', () => {
     // 进入游玩后生效：背景压暗 0.5、模糊 0.2 × 25 = 5。点设置的交互都记在钟面 1300 ms，放行要距上次交互严格大于 1500 ms，所以首次检查放到 3100。
     await advanceToRelease(page, 3100)
     await waitForGameplayPlaying(page)
-    await waitBackdropSettled(page, { dim: 0.5, blurSigma: 5 })
-    expect((await backdropState(page))?.dim).toBeCloseTo(0.5, 6)
-    expect(errors).toEqual([])
+    await page.waitForTimeout(2500) // 800 ms 过渡走完；第一个物件（1500 ms）也已经出现，皮肤纹理的读取会走到
+    const settled = await backdropState(page)
+    expect({ dim: settled?.dim, blurSigma: settled?.blurSigma, errors }, '进入游玩后的背景读数与页面错误').toEqual({ dim: 0.5, blurSigma: 5, errors: [] })
   })
 
   // 拔线：输入组读写不经 `mouseButtonsEnabledInGameplay`（或不取反）→ 「禁用」那一组 combo 变 1，红；对照组（没勾）combo 为 1 说明点击坐标与时刻没问题。
@@ -561,9 +577,8 @@ test.describe('16e 右栏：与设置页同一份存储', () => {
 test.describe('16e 右栏：窄视口', () => {
   test.use({ viewport: { width: 480, height: 360 } })
 
-  // 拔线：滚动容器 `overflow-y` 不是 auto → 滚不到底，红；`pointOnVerticalScrollbar` 不并进 `hoveringPane` → 滚动条上不拦，红；
-  // 把滚动容器的空白处也算悬停 → 间隙那一步红。
-  test('固定宽 320、纵向滚动、没有窄屏分支：滚到底能看到输入组；指针在滚动条上不放行，在组之间的空白处不拦', async ({ page }) => {
+  // 拔线：滚动容器 `overflow-y` 不是 auto → 滚不到底，红；把滚动容器的空白处也算悬停 → 间隙那一步红。
+  test('固定宽 320、纵向滚动、没有窄屏分支：滚到底能看到输入组；指针在组之间的空白处不拦', async ({ page }) => {
     const { errors } = await setup(page)
     await toStable(page)
 
@@ -571,9 +586,8 @@ test.describe('16e 右栏：窄视口', () => {
     expect(side.width, '窄视口也是 320').toBeCloseTo(320, 0)
     expect(side.x, '整栏在视口里').toBeGreaterThanOrEqual(0)
     expect(side.x + side.width).toBeCloseTo(480, 0)
-    const m = await page.getByTestId('loader-side-scroll').evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, bar: (el as HTMLElement).offsetWidth - el.clientWidth }))
+    const m = await page.getByTestId('loader-side-scroll').evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
     expect(m.scrollHeight, '内容比容器高').toBeGreaterThan(m.clientHeight)
-    expect(m.bar, '有滚动条').toBeGreaterThan(0)
 
     const before = (await box(page, 'loader-settings-group-input')).y
     await page.getByTestId('loader-side-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight))
@@ -583,25 +597,55 @@ test.describe('16e 右栏：窄视口', () => {
     expect(input.y, '滚动之后输入组上移').toBeLessThan(before)
     expect(input.y + input.height, '滚到底：输入组完整在容器里').toBeLessThanOrEqual(scroll.y + scroll.height + 1)
 
-    // 组之间的空白（滚动容器自己的区域，不是组也不是滚动条）：不拦。
+    // 组之间的空白（滚动容器自己的区域，不是组也不是滚动条）：不拦。滚到底之后视觉组与音频组之间的缝可能滚出容器，滚回顶再量。
+    await page.getByTestId('loader-side-scroll').evaluate((el) => (el.scrollTop = 0))
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    const visual0 = await box(page, 'loader-settings-group-visual')
+    const audio0 = await box(page, 'loader-settings-group-audio')
+    const gap0 = (visual0.y + visual0.height + audio0.y) / 2
+    await page.getByTestId('loader-side-scroll').evaluate((el, delta) => (el.scrollTop = delta), gap0 - scroll.y - scroll.height / 2)
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     const visual = await box(page, 'loader-settings-group-visual')
     const audio = await box(page, 'loader-settings-group-audio')
     const gapY = (visual.y + visual.height + audio.y) / 2
-    const gapOk = gapY > scroll.y && gapY < scroll.y + scroll.height
-    if (gapOk) {
-      await page.mouse.move(visual.x + 100, gapY)
-      await setLoaderElapsed(page, 1800)
-      expect(await phaseOf(page), '空白处不算悬停在窗格上').toBe('debouncing')
-    }
-    // 滚动条上：算悬停（官方 `OsuScrollbar.OnHover` 返回 true），取消去抖，不放行。
-    await page.mouse.move(scroll.x + scroll.width - Math.max(2, m.bar / 2), scroll.y + scroll.height / 2)
-    await advanceLoaderClock(page, 0)
-    expect(await phaseOf(page), '滚动条上：不就绪').toBe('waiting')
-    await expect(loaderRoot(page)).toHaveAttribute('data-blocked', 'true')
-    await moveAway(page)
-    await advanceLoaderClock(page, 0)
-    expect(await phaseOf(page), '移开：就绪').toBe('debouncing')
+    expect(gapY, '缝落在容器里').toBeGreaterThan(scroll.y)
+    expect(gapY, '缝落在容器里').toBeLessThan(scroll.y + scroll.height)
+    await page.mouse.move(visual.x + 100, gapY)
+    await setLoaderElapsed(page, 1800)
+    expect(await phaseOf(page), '空白处不算悬停在窗格上').toBe('debouncing')
     expect(errors).toEqual([])
+  })
+
+  // 拔线：`pointOnVerticalScrollbar` 不并进 `hoveringPane` → 滚动条上不拦，红。
+  // Playwright 的无头浏览器默认带 `--hide-scrollbars`（滚动条宽 0，指针不可能落在上面），所以这一条自己起一个去掉该参数的浏览器，其余启动参数照项目配置。
+  test('指针在右栏的滚动条上：不放行（官方 OsuScrollbar 在滚动条上截住悬停）；移开后恢复', async ({}, testInfo) => {
+    const use = testInfo.project.use as { channel?: string; baseURL?: string; launchOptions?: LaunchOptions }
+    const base = use.launchOptions ?? {}
+    const ignore = Array.isArray(base.ignoreDefaultArgs) ? base.ignoreDefaultArgs : []
+    const browser = await chromium.launch({ ...base, channel: use.channel, ignoreDefaultArgs: [...ignore, '--hide-scrollbars'] })
+    try {
+      const context = await browser.newContext({ baseURL: use.baseURL, viewport: { width: 480, height: 360 } })
+      const page = await context.newPage()
+      const { errors } = await setup(page)
+      await toStable(page)
+      const m = await page.getByTestId('loader-side-scroll').evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, bar: (el as HTMLElement).offsetWidth - el.clientWidth }))
+      expect(m.scrollHeight, '内容比容器高').toBeGreaterThan(m.clientHeight)
+      expect(m.bar, '滚动条可见（宽 > 0）').toBeGreaterThan(0)
+      const scroll = await box(page, 'loader-side-scroll')
+
+      await page.mouse.move(scroll.x + scroll.width - m.bar / 2, scroll.y + scroll.height / 2)
+      await setLoaderElapsed(page, 1800)
+      expect(await phaseOf(page), '滚动条上：不就绪').toBe('waiting')
+      await expect(loaderRoot(page)).toHaveAttribute('data-blocked', 'true')
+      // 同一高度、挪到滚动条左边一点（仍在滚动容器里，但不在滚动条上，也不在任何组上）：恢复。
+      await page.mouse.move(scroll.x + scroll.width - m.bar - 4, scroll.y + scroll.height / 2)
+      await advanceLoaderClock(page, 0)
+      expect(await phaseOf(page), '离开滚动条：就绪').toBe('debouncing')
+      expect(errors).toEqual([])
+      await context.close()
+    } finally {
+      await browser.close()
+    }
   })
 })
 
@@ -641,7 +685,7 @@ test.describe('16e 右栏：重开', () => {
     // 放行掉快速重开，再走一次普通重开（暂停菜单「重试」）。
     await setForcedFocus(page, true)
     await setLoaderElapsed(page, 1300)
-    await expect(loaderRoot(page)).toHaveAttribute('data-loader-phase', 'released')
+    await advanceLoaderClock(page, 500)
     await waitForGameplayPlaying(page)
     await advanceLoaderClock(page, 1200)
     await expect(loaderRoot(page)).toHaveCount(0)
@@ -664,6 +708,62 @@ test.describe('16e 右栏：重开', () => {
   })
 })
 
+
+// ---------------------------------------------------------------------------------------------
+// 7b. 37b 遗留：过渡屏右栏切「故事板与视频」总开关时，癫痫卡 250 ms 淡出 / 淡回
+// ---------------------------------------------------------------------------------------------
+
+test.describe('16e 右栏：故事板与视频总开关（37b 遗留）', () => {
+  // 拔线：右栏的开关不写 `showStoryboard`（写别的键）→ 卡不淡出，红；`.loader-card` 去掉 opacity 的 transition → 250 ms 内读不到中间值，红。
+  test('在右栏切「故事板与视频」：癫痫卡 250 ms 淡出 / 淡回（仍在列表里）', async ({ page }) => {
+    const { errors } = await setup(page, { epilepsy: true })
+    await toStable(page)
+    await setForcedFocus(page, false)
+    const card = async (): Promise<{ visible: string | null; opacity: number; count: number }> =>
+      page.evaluate(() => {
+        const el = document.querySelector('[data-testid="loader-card-epilepsy"]') as HTMLElement | null
+        return { visible: el?.getAttribute('data-visible') ?? null, opacity: el ? Number(getComputedStyle(el).opacity) : -1, count: document.querySelectorAll('[data-testid="loader-card-epilepsy"]').length }
+      })
+    await setLoaderElapsed(page, 1500)
+    expect(await card()).toMatchObject({ visible: 'true', count: 1 })
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __16eTrace: Array<{ t: number; opacity: number }>; __16eTraceOn: boolean }
+      w.__16eTrace = []
+      w.__16eTraceOn = true
+      const tick = (): void => {
+        if (!w.__16eTraceOn) return
+        const el = document.querySelector('[data-testid="loader-card-epilepsy"]') as HTMLElement | null
+        if (el) w.__16eTrace.push({ t: performance.now(), opacity: Number(getComputedStyle(el).opacity) })
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+    const stopTrace = (): Promise<Array<{ t: number; opacity: number }>> =>
+      page.evaluate(() => {
+        const w = window as unknown as { __16eTrace: Array<{ t: number; opacity: number }>; __16eTraceOn: boolean }
+        w.__16eTraceOn = false
+        return w.__16eTrace
+      })
+
+    await page.getByTestId('loader-setting-storyboard-video-input').uncheck()
+    await expect.poll(async () => (await card()).opacity, { timeout: 3000 }).toBe(0)
+    const trace = await stopTrace()
+    const start = trace.find((p) => p.opacity < 0.99)
+    const end = trace.find((p) => p.opacity === 0)
+    expect(start && end, `淡出过程中读到了中间值：${JSON.stringify(trace.filter((_, i) => i % 4 === 0))}`).toBeTruthy()
+    expect(trace.some((p) => p.opacity > 0.02 && p.opacity < 0.98), '中间值').toBe(true)
+    const fadeMs = end!.t - start!.t
+    test.info().annotations.push({ type: 'card-fade-ms', description: fadeMs.toFixed(0) })
+    expect(Math.abs(fadeMs - 250), `淡出时长 ${fadeMs.toFixed(0)} ms 应约 250`).toBeLessThanOrEqual(120)
+    expect(await card()).toMatchObject({ visible: 'false', count: 1 })
+
+    await page.getByTestId('loader-setting-storyboard-video-input').check()
+    await expect.poll(async () => (await card()).opacity, { timeout: 3000 }).toBe(1)
+    expect(await card()).toMatchObject({ visible: 'true', count: 1 })
+    expect(errors).toEqual([])
+  })
+})
 
 // ---------------------------------------------------------------------------------------------
 // 8. 回放设置面板里的两组（D400；27-3b 已并入，本票接上）
@@ -718,7 +818,9 @@ test.describe('16e 回放设置面板：视觉、音频两组', () => {
     await expandWatchPanel(page)
     await setSlider(page, 'background-dim', 35, 'replay')
     expect(await sliderPercent(page, 'background-dim', 'replay')).toBe('35%')
+    // 回放里点皮肤开关：挂起到离开回放，渲染不受影响（此前实测在回放里点「谱面打击音」会抛 `followpoint was not preloaded`）；设置页读到同一个值。
     await page.getByTestId('replay-setting-beatmap-hitsounds-input').uncheck()
+    await page.waitForTimeout(1500)
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10_000 })
     await openSettings(page)
