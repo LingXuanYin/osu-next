@@ -226,6 +226,18 @@ async function centerRgb(page: Page): Promise<[number, number, number]> {
   return probeRgb(page, b.x + b.width / 2, b.y + b.height / 2, 12)
 }
 
+/**
+ * 读画布两侧边缘（4:3 之外）的颜色：y 取画布高度的 25%，不取中线。
+ * 中线上贴着左右两缘的是 Argon HUD 的判定误差条（官方 `ArgonSkin.cs:214-225`：两条 `HitErrorMeter`，Anchor CentreLeft / CentreRight；盒子 26 × 204，
+ * 见 `hudLayout.ts` 的 `HIT_ERROR`），x = 20 处的 12 px 方块读到的是它的色条与半透明底（左缘中线实测 85.7,75.4,116.1，背景压暗 1 时 47.2），不是背景；
+ * 25% 处（y = 180）上面是血条与排名卡（y ≤ 150）、下面是误差条（y ≥ 258），夹着的这一段只有背景（2026-11-11 本机逐 60 px 扫描：y = 90 / 150 / 210 / 510 起读数恒为压暗后的背景灰）。
+ */
+const EDGE_Y_RATIO = 0.25
+async function edgeRgb(page: Page, side: 'left' | 'right'): Promise<[number, number, number]> {
+  const b = await stageBox(page)
+  return probeRgb(page, side === 'left' ? b.x + 20 : b.x + b.width - 20, b.y + b.height * EDGE_Y_RATIO, 12)
+}
+
 /** 视觉轮的截图：设了 `OW_37B_SHOTS`（目录）就写到那里，否则不存（用例里的像素断言不依赖它）。 */
 async function shot(page: Page, name: string): Promise<void> {
   const dir = process.env.OW_37B_SHOTS
@@ -267,10 +279,9 @@ test('视频：出现、在播、与音轨同步（±0.3 s）、不重播；放�
   test.info().annotations.push({ type: 'luma-spread-video', description: spread.toFixed(2) })
   expect(spread, '视频帧画在画布上（不是均匀的静态背景）').toBeGreaterThan(4)
   // 没有顶层 Scale 命令：铺满画布——左右两侧的边缘也是视频的颜色（有色相，不是均匀灰的静态背景）。
-  const box = await stageBox(page)
-  for (const x of [box.x + 20, box.x + box.width - 20]) {
-    const rgb = await probeRgb(page, x, box.y + box.height / 2, 12)
-    expect(Math.max(...rgb) - Math.min(...rgb), `画布边缘 x=${Math.round(x)} 处是视频的颜色（有色相）：${rgb.map((c) => c.toFixed(0)).join(',')}`).toBeGreaterThan(12)
+  for (const side of ['left', 'right'] as const) {
+    const rgb = await edgeRgb(page, side)
+    expect(Math.max(...rgb) - Math.min(...rgb), `画布${side === 'left' ? '左' : '右'}缘处是视频的颜色（有色相）：${rgb.map((c) => c.toFixed(0)).join(',')}`).toBeGreaterThan(12)
   }
   await shot(page, 'video-playing')
 
@@ -358,7 +369,7 @@ test('视频命令：有顶层 Scale 命令时按视频像素大小（不铺满�
   await begin(page, osz({ title: '37b 视频命令', setId: 370016, events: [`Video,${START},"clip.mp4"`, ' S,0,0,600000,0.5'], files: { 'clip.mp4': AV1_A } }))
   await expect.poll(async () => (await videos(page))[0]?.alpha ?? 0, { timeout: 25_000 }).toBeGreaterThan(0.99)
   const box = await stageBox(page)
-  const left = await probeRgb(page, box.x + 20, box.y + box.height / 2, 12)
+  const left = await edgeRgb(page, 'left')
   for (const c of left) near(c, DIM_070, 8, 'Scale 0.5：视频只占画布中央一块，左侧仍是压暗的静态背景')
   const centre = await lumaSpread(page, { x: box.x + box.width / 2 - 100, y: box.y + box.height / 2 - 50, width: 200, height: 100 })
   expect(centre, '画布中央有视频帧').toBeGreaterThan(4)
@@ -736,8 +747,7 @@ test('同名背景：故事板 Background 层有与谱面背景同名的图（�
   const sb = (await storyboardState(page))!.underlay!
   expect(sb.dim, '故事板层不跟着取 1，吃用户压暗').toBeCloseTo(0.7, 6)
   expect(sb.shown).toBe(true)
-  const box = await stageBox(page)
-  const bar = await probeRgb(page, box.x + 20, box.y + box.height / 2, 12) // 4:3 画布之外的左侧：只有背景
+  const bar = await edgeRgb(page, 'left') // 4:3 画布之外的左侧：只有背景
   for (const c of bar) near(c, 0, 3, '背景全黑')
   const mid = await centerRgb(page)
   for (const c of mid) near(c, DIM_070, 8, '故事板里的同名图按压暗 0.7 显示，不是全黑')
@@ -751,8 +761,7 @@ test('同名背景：总开关关着时不生效，背景照常压暗', async ({
   await begin(page, osz({ title: '37b 同名背景总开关关', setId: 370015, events: SAME_NAME }), { settings: { storyboard: false } })
   await waitTrackTime(page, 1500)
   await waitBackdropSettled(page, { dim: 0.7, blurSigma: 0 })
-  const box = await stageBox(page)
-  const bar = await probeRgb(page, box.x + 20, box.y + box.height / 2, 12)
+  const bar = await edgeRgb(page, 'left')
   for (const c of bar) near(c, DIM_070, 8, '总开关关着：背景照常压暗 0.7，不取 1')
   await shot(page, 'same-name-off')
   expect(errors).toEqual([])
