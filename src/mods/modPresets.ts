@@ -30,7 +30,7 @@ export interface PresetMod {
   readonly settings?: ModSettingsWire
 }
 
-/** 官方 `ModPreset`（`ModPreset.cs:337-392`）：Ruleset、Name、Description、Mods。`id` 是本地主键（官方是 Guid）。 */
+/** 官方 `ModPreset`（`ModPreset.cs:19-74`）：Ruleset、Name、Description、Mods。`id` 是本地主键（官方是 Guid）。 */
 export interface ModPreset {
   readonly id: string
   readonly ruleset: RulesetId
@@ -45,7 +45,7 @@ export interface ModSelection {
   readonly settings: SelectedModSettings
 }
 
-/** 把一份选中存成预设的 mods。官方 `Mods = selectedMods.Where(mod => mod.Type != System)`（`AddPresetPopover.cs:201`）；本站没有 System 类 mod。 */
+/** 把一份选中存成预设的 mods。官方 `Mods = selectedMods.Where(mod => mod.Type != System)`（`AddPresetPopover.cs:133`）；本站没有 System 类 mod。 */
 export function presetModsOf(ruleset: RulesetId, selection: ModSelection): PresetMod[] {
   const wire = serializeSelectedModSettings(ruleset, selection.acronyms, selection.settings)
   return selection.acronyms.map((acronym) => {
@@ -66,7 +66,7 @@ export function newModPreset(input: NewModPresetInput): ModPreset {
   return { id: input.id, ruleset: input.ruleset, name: input.name, description: input.description, mods: presetModsOf(input.ruleset, input.selection) }
 }
 
-/** 预设里的选中集合（官方 `ModPreset.Mods` 的 getter：逐个 `APIMod.ToMod`，`ModPreset.cs:364-374`）。设置值补全默认；没有设置项的 mod 不进 `settings`。 */
+/** 预设里的选中集合（官方 `ModPreset.Mods` 的 getter：逐个 `APIMod.ToMod`，`ModPreset.cs:46-56`）。设置值补全默认；没有设置项的 mod 不进 `settings`。 */
 export function selectionOfPreset(preset: ModPreset): ModSelection {
   const wire: Record<string, ModSettingsWire> = {}
   for (const mod of preset.mods) wire[mod.acronym] = mod.settings ?? {}
@@ -84,7 +84,7 @@ export async function listModPresets(store: ModPresetStore, ruleset: RulesetId):
   return all.filter((p) => p.ruleset === ruleset).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
-/** 新建，或同一个 `id` 覆盖（编辑，`EditPresetPopover.cs:213-223`）。 */
+/** 新建，或同一个 `id` 覆盖（编辑，`EditPresetPopover.cs:195-205`）。 */
 export async function saveModPreset(store: ModPresetStore, preset: ModPreset): Promise<void> {
   await store.set(preset.id, preset)
 }
@@ -165,7 +165,7 @@ export const PRESET_MENU_ENTRIES: readonly ContextMenuEntry[] = [
 
 // ---- 名字与行 ---------------------------------------------------------------------------------
 
-/** 新建 / 保存按钮的可用条件：名字不能全是空白（官方 `!string.IsNullOrWhiteSpace`，`AddPresetPopover.cs:179`、`EditPresetPopover.cs:170`）。名字原样存，不裁空白。 */
+/** 新建 / 保存按钮的可用条件：名字不能全是空白（官方 `!string.IsNullOrWhiteSpace`，`AddPresetPopover.cs:111`、`EditPresetPopover.cs:152`）。名字原样存，不裁空白。 */
 export function isPresetNameValid(name: string): boolean {
   return name.trim() !== ''
 }
@@ -178,7 +178,7 @@ export interface PresetRowSetting {
   readonly value: string
 }
 
-/** 一行：缩写 + 名字，加上非默认设置的「标签 / 值」（官方 `ModPresetRow`，`ModPresetRow.cs:184-261`）。 */
+/** 一行：缩写 + 名字，加上非默认设置的「标签 / 值」（官方 `ModPresetRow`，`ModPresetRow.cs:34-90`）。 */
 export interface PresetRow {
   readonly acronym: string
   readonly name: string
@@ -244,11 +244,11 @@ export function unapplyPreset(preset: ModPreset): void {
 // `ModPresetRows.svelte` 各自的注释与样式规则里，这里只列行为规则。
 //
 // 一、数据
-//   OG/ModPreset.cs:337-392       预设 = Ruleset + Name + Description + Mods（`Mods` 存成 `APIMod[]` 的 JSON，`:375-379`）+ DeletePending          做：`ModPreset` = ruleset / name / description / mods（`PresetMod[]`，即 APIMod 形状）
-//   OG/ModPreset.cs:364-374       读 `Mods`：逐个 `APIMod.ToMod(ruleset)`，设置缺省取默认                                                          做：`selectionOfPreset`（`deserializeSelectedModSettings`）
+//   OG/ModPreset.cs:19-74         预设 = Ruleset + Name + Description + Mods（`Mods` 存成 `APIMod[]` 的 JSON，`:57-61`、`:67-68`）+ DeletePending          做：`ModPreset` = ruleset / name / description / mods（`PresetMod[]`，即 APIMod 形状）
+//   OG/ModPreset.cs:46-56         读 `Mods`：逐个 `APIMod.ToMod(ruleset)`，设置缺省取默认                                                          做：`selectionOfPreset`（`deserializeSelectedModSettings`）
 //   osu.Game/Online/API/APIMod.cs:36-47  写：只写非默认设置，键 = snake_case，值 = 底层值；:80 全默认不写 `settings`                                做：`presetModsOf`（`serializeSelectedModSettings`，22i）
-//   OG/ModPreset.cs:343           主键 Guid                                                                                                          差异：本地 `generateId()`（`kvStore.ts`）
-//   —                             官方存 Realm                                                                                                       差异：IndexedDB 独立库 `osu-web-mod-presets`（Q30：存储走 IndexedDB 封装，不是内存）
+//   OG/ModPreset.cs:24-25         主键 Guid                                                                                                          差异：本地 `generateId()`（`kvStore.ts`）
+//   OG/ModPreset.cs:19            官方存 Realm（`ModPreset : RealmObject`）                                                                                                       差异：IndexedDB 独立库 `osu-web-mod-presets`（Q30：存储走 IndexedDB 封装，不是内存）
 //
 // 二、列（OM/ModPresetColumn.cs）
 //   :24,39-40                     预设列是一个 `ModSelectColumn`，强调色 Orange1，列头「Personal Presets」                                            做：列头「个人预设」，强调色用本站的橙（`--warning`，色值本站自选，SPEC §0）
@@ -260,8 +260,8 @@ export function unapplyPreset(preset: ModPreset): void {
 //   :34,113-129                   主键盘 1–9、0 切换第 N 张卡；Ctrl / Alt / Super、按键重复不处理                                                    做：`presetIndexOfKey`；`SongSelect.svelte` 的 `handleModHotkey` 分发，那里已判断浮层开着、焦点不在文本框、定制区收起
 //   :42-44                        「+」钮是列里的最后一项                                                                                             做
 //   OM/ModPresetPanel.cs:123-138  过滤词：名字、描述、每个 mod 的名字 / 缩写 / 描述；`SearchContainer.cs:121-153` 词按空格拆，每个词都要被某一项包含    做：`presetMatchesSearch`（mod 描述本站目录没有，不参与）
-//   —                             官方列是斜切的平行四边形                                                                                            差异：列是矩形，卡片各自斜切（本站 Mods 浮层没有分列，见 `SongSelect.svelte` 的 43j 规则表）
-//   —                             官方列的进出场与其它列同一套（序号 0，从上方飞入）                                                                  差异：做了飞入 / 飞出，但不为它给其它列让出序号（其它列的序号与延迟是 43u 验过的，不改）
+//   OM/ModSelectColumn.cs:73      官方列是斜切的平行四边形（`Shear = OsuGame.SHEAR`）                                                                                            差异：列是矩形，卡片各自斜切（本站 Mods 浮层没有分列，见 `SongSelect.svelte` 的 43j 规则表）
+//   OM/ModSelectOverlay.cs:497-507, 563-570  官方列的进出场与其它列同一套（逐列错开 30 ms，偶数序从上方、奇数序从下方；预设列是第一列、序号 0，从上方飞入）                                                                  差异：做了飞入 / 飞出，但不为它给其它列让出序号（其它列的序号与延迟是 43u 验过的，不改）
 //
 // 三、预设面板（OM/ModPresetPanel.cs）
 //   :44-45                        标题 = 名字，说明 = 描述                                                                                           做：标题 + 单行说明（超长截断）
@@ -279,35 +279,35 @@ export function unapplyPreset(preset: ModPreset): void {
 //   AddPresetButton.cs:46         `Enabled = selectedMods.Any()`：选中为空，「+」不可用                                                               做
 //   AddPresetButton.cs:47-52      变成不可用时 `Active = false`（弹层随之收起）                                                                      做
 //   AddPresetButton.cs:54-64      `Active` ⇒ 弹出弹层、「+」亮橙；再点（或弹层收起）⇒ 收起                                                           做：「+」是切换钮
-//   AddPresetPopover.cs:122-135   两个带标签的文本框：Name、Description                                                                              做
-//   AddPresetPopover.cs:145-153   「Add preset」钮                                                                                                   做：「添加预设」
-//   AddPresetPopover.cs:175       打开时焦点在 Name 框                                                                                                做
-//   AddPresetPopover.cs:177-180   名字全是空白（`IsNullOrWhiteSpace`）⇒ 钮不可用                                                                  做：`isPresetNameValid`
-//   AddPresetPopover.cs:183-193   Select 键（Enter）触发「Add preset」                                                                                做：文本框里 Enter
-//   AddPresetPopover.cs:195-206   创建：Name / Description 原样存，`Mods = selectedMods.Where(非 System)`，Ruleset = 当前模式；然后收起弹层           做：`newModPreset` + `saveModPreset`
-//   AddPresetPopover.cs:208-213   弹层收起 ⇒ 「+」`Active = false`                                                                                  做
-//   OsuPopover.cs（弹层的开关、关闭）  点弹层以外收起；Esc 收起                                                                                      做；打开期间登记浮层门（`overlayGate.ts` 的 `'popover'`），屏幕热键不响应
-//   —                             官方弹出 / 收起：缩放 0.7 ↔ 1 + 淡入淡出，进场缩放是 OutElasticHalf                                                  差异：缩放用 OutQuint，不做弹性
+//   AddPresetPopover.cs:54-67     两个带标签的文本框：Name、Description                                                                              做
+//   AddPresetPopover.cs:77-85     「Add preset」钮                                                                                                   做：「添加预设」
+//   AddPresetPopover.cs:107       打开时焦点在 Name 框                                                                                                做
+//   AddPresetPopover.cs:109-112   名字全是空白（`IsNullOrWhiteSpace`）⇒ 钮不可用                                                                  做：`isPresetNameValid`
+//   AddPresetPopover.cs:115-125   Select 键（Enter）触发「Add preset」                                                                                做：文本框里 Enter
+//   AddPresetPopover.cs:127-138   创建：Name / Description 原样存，`Mods = selectedMods.Where(非 System)`，Ruleset = 当前模式；然后收起弹层           做：`newModPreset` + `saveModPreset`
+//   AddPresetPopover.cs:140-145   弹层收起 ⇒ 「+」`Active = false`                                                                                  做
+//   OsuPopover.cs:85-89, framework PopoverContainer.cs:187-191, Popover.cs:36-42  点弹层以外收起；Esc 收起                                                                                      做；打开期间登记浮层门（`overlayGate.ts` 的 `'popover'`），屏幕热键不响应
+//   OsuPopover.cs:59-75           官方弹出 / 收起：缩放 0.7 ↔ 1 + 淡入淡出，进场缩放是 OutElasticHalf                                                  差异：缩放用 OutQuint，不做弹性
 //
 // 五、重命名 / 编辑（OM/EditPresetPopover.cs）
-//   :83-98                        Name、Description 预填                                                                                              做
-//   :99-125,201                   一块高 100 的滚动区，列出预设里的 mod 行（`AsOrdered`）                                                             做：`presetRowsOf` + `ModPresetRows.svelte`
-//   :135-146,193-197,199-211      「Use current mods」：只在选中非空且与弹层里的 mod 列表不同时可用；点它只替换弹层里的列表，不落盘                  做：`presetModsMatchSelection`
-//   :147-158,168-171,213-223      「Save」：名字非空白才可用；写回 Name、Description、Mods；收起                                                     做
-//   :181-191                      Enter 触发 Save                                                                                                     做
-//   —                             官方「重命名」就是编辑里改 Name，没有单独的入口                                                                     做：右键 → 编辑
+//   :65-80                        Name、Description 预填                                                                                              做
+//   :81-107,183                   一块高 100 的滚动区，列出预设里的 mod 行（`AsOrdered`）                                                             做：`presetRowsOf` + `ModPresetRows.svelte`
+//   :117-128,175-179,184,187-193  「Use current mods」：只在选中非空且与弹层里的 mod 列表不同时可用；点它只替换弹层里的列表，不落盘                  做：`presetModsMatchSelection`
+//   :129-140,150-153,195-205      「Save」：名字非空白才可用；写回 Name、Description、Mods；收起                                                     做
+//   :163-173                      Enter 触发 Save                                                                                                     做
+//   :65-72,199                    官方「重命名」就是编辑里改 Name，没有单独的入口                                                                     做：右键 → 编辑
 //
 // 六、悬停提示与行（OM/ModPresetTooltip.cs、OM/ModPresetRow.cs、OG/Mod.cs、OG/ModExtensions.cs）
-//   Tooltip.cs:294-311            描述非空才显示描述；下面是预设里每个 mod 的行，`AsOrdered`                                                          做
+//   ModPresetTooltip.cs:74-85     描述非空才显示描述；下面是预设里每个 mod 的行，`AsOrdered`                                                          做
 //   OG/ModExtensions.cs:35-37     `AsOrdered` = 按 `ModType` 枚举序（OG/ModType.cs:8-13，Conversion 在 Automation 前），再按缩写                       做：`presetRowsOf`
-//   ModPresetRow.cs:202-227       一行 = 缩写小开关 + mod 名                                                                                           做：缩写代替官方图标（图标属 `ppy.osu.Game.Resources`，不可抄）
-//   ModPresetRow.cs:228-258       有非默认设置时下面列「设置名 / 值」两列                                                                              做
+//   ModPresetRow.cs:34-59         一行 = 缩写小开关 + mod 名                                                                                           做：缩写代替官方图标（图标属 `ppy.osu.Game.Resources`，不可抄）
+//   ModPresetRow.cs:60-90         有非默认设置时下面列「设置名 / 值」两列                                                                              做
 //   OG/Mod.cs:51-65               `SettingDescription`：只列非默认设置，按设置声明顺序                                                                 做：`settingDescription`（规则表顺序）
 //   OG/Mod.cs:71-81               布尔写 On / Off，其余是绑定值的 `ToString()`                                                                          做；数字取 5 位小数去尾 0；osu / catch 的 DA 把 CS、AR 写成 `N1`（`OsuModDifficultyAdjust.cs:61-75`）
 //
 // 七、删除（OM/DeleteModPresetDialog.cs、osu.Game/Overlays/Dialog/DeletionDialog.cs、DangerousActionDialog.cs）
 //   DeleteModPresetDialog.cs:12-16  确认框正文 = 预设名；确认 ⇒ `DeletePending = true`                                                               做：确认即删，从存储里直接移除。官方是软删除（设置页 `ModPresetSettings.cs:50-99` 还能「恢复最近删除的」）；Q30 的最小形态不做回收站、不做撤销（故事 185）
 //   DeletionDialog.cs:14-18       标题「Are you sure you want to delete the following:」                                                             做：「确定要删除以下内容吗？」
-//   DangerousActionDialog.cs:57-69  按钮：危险钮（按住确认）在前，取消在后                                                                            做：复用 42 号票的 `ConfirmDialog`（`dangerous`，按住确认；数字键 1 立即确认）
+//   DangerousActionDialog.cs:37-49  按钮：危险钮（按住确认）在前，取消在后                                                                            做：复用 42 号票的 `ConfirmDialog`（`dangerous`，按住确认；数字键 1 立即确认）
 //   ModPresetSettings.cs:38-45    设置页「删除全部预设」                                                                                              不做：入口按故事 533 挂在 Mods 浮层，不藏进设置页；最小形态只要单个删除
 

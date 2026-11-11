@@ -103,7 +103,7 @@
       event.stopPropagation()
       onClose()
     } else if (event.key === 'Enter' && !event.repeat && event.target instanceof HTMLInputElement) {
-      // 官方 `OnPressed(Select)` 触发提交钮（`AddPresetPopover.cs:183-193`）；焦点在按钮上时 Enter 留给按钮自己的激活。
+      // 官方 `OnPressed(Select)` 触发提交钮（`AddPresetPopover.cs:115-125`）；焦点在按钮上时 Enter 留给按钮自己的激活。
       event.preventDefault()
       submit()
     }
@@ -145,7 +145,7 @@
 </div>
 
 <style>
-  /* 官方 `OsuPopover`（`OsuPopover.cs:30-47`）：内容内边距 20、身体圆角 10、`Background4`；`AddPresetPopover.cs:163-164` 边框 3、`Orange1`；内容宽 300（`:111`）。
+  /* 官方 `OsuPopover`（`OsuPopover.cs:35-39,52`）：内容内边距 20、身体圆角 10、`Background4`；`AddPresetPopover.cs:95-96` 边框 3、`Orange1`；内容宽 300（`:43`）。
      打开：淡入 250 ms OutQuint、缩放 0.7 → 1（官方缩放 500 ms OutElasticHalf，这里用 OutQuint，不做弹性）。 */
   .mp-popover {
     position: fixed;
@@ -203,7 +203,7 @@
     outline-offset: 1px;
   }
 
-  /* 官方编辑弹层的 mod 列表：高 100、圆角 10、`Background5`，内边距 7、行距 7（`EditPresetPopover.cs:99-125`）。 */
+  /* 官方编辑弹层的 mod 列表：高 100、圆角 10、`Background5`，内边距 7、行距 7（`EditPresetPopover.cs:81-107`）。 */
   .mp-rows {
     box-sizing: border-box;
     height: calc(var(--mp-u) * 100);

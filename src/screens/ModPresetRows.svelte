@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 22j：预设里的 mod 行，照官方 `ModPresetRow.cs:184-261`（`pinned-b11b274d`）：一行 = 缩写小开关（0.6 倍）+ mod 名（16 号半粗），间距 7；
+  // 22j：预设里的 mod 行，照官方 `ModPresetRow.cs:34-90`（`pinned-b11b274d`）：一行 = 缩写小开关（0.6 倍）+ mod 名（16 号半粗），间距 7；
   // 有非默认设置的 mod 再下面一块：左边设置名（12 号半粗，次要色）、右边值（12 号半粗，主色，右对齐），左右内边距 10；行间距 5。
   // 编辑弹层的滚动区与悬停提示共用（官方也是同一个 `ModPresetRow`）。挂在 body 下的父级读不到浮层上的 `--ss-mod-u`，所以单位由父级的 `--mp-u` 给。
   import type { PresetRow } from '../mods/modPresets.ts'

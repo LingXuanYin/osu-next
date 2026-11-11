@@ -27,7 +27,7 @@ const CIRCLES: CircleFixture[] = [
   { x: 400, y: 300, timeMs: 2800 },
 ]
 
-/** 官方 `OsuHitObject.OBJECT_RADIUS = 64`（`OsuHitObject.cs:23`）；`Scale = (1 − 0.7 × (CS − 5) / 5) / 2 × 1.00041`（`LegacyRulesetExtensions.cs:56-58`）。 */
+/** 官方 `OsuHitObject.OBJECT_RADIUS = 64`（`OsuHitObject.cs:22`）；`Scale = (1 − 0.7 × (CS − 5) / 5) / 2 × 1.00041`（`LegacyRulesetExtensions.cs:56-58`）。 */
 const radiusOfCs = (cs: number): number => 64 * (((1 - (0.7 * (cs - 5)) / 5) / 2) * 1.00041)
 /** 官方 `TimePreempt = DifficultyRangeInt(AR, (1800, 1200, 450))`（`OsuHitObject.cs:174`），AR 是 float，结果截断成 int。 */
 const preemptOfAr = (ar: number): number => {

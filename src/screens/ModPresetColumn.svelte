@@ -148,7 +148,7 @@
     await reload()
   }
 
-  // ---- 悬停提示（官方 `ModPresetTooltip`，`ModPresetTooltip.cs:241-317`）----
+  // ---- 悬停提示（官方 `ModPresetTooltip`，`ModPresetTooltip.cs:16-92`）----
   let tip = $state.raw<{ preset: ModPreset; rect: DOMRect } | null>(null)
   let tipEl = $state<HTMLDivElement | null>(null)
   let tipPlacement = $state<{ left: number; top: number } | null>(null)
@@ -530,7 +530,7 @@
     opacity: 0.5;
   }
 
-  /* 提示（`ModPresetTooltip.cs:241-317`）：宽 250、圆角 7、`Background6`、内边距 10、子项间距 7；淡入淡出 200 ms OutQuint。 */
+  /* 提示（`ModPresetTooltip.cs:23,31-49,88-89`）：宽 250、圆角 7、`Background6`、内边距 10、子项间距 7；淡入淡出 200 ms OutQuint。 */
   .mp-tip {
     position: fixed;
     z-index: 76;
