@@ -31,6 +31,7 @@ import {
   grayPng,
   installSlowTrackDecode,
   officialBlurRow,
+  parkPointerOffLoaderColumn,
   probeRgb,
   quitViaPauseMenu,
   resourceCounts,
@@ -349,6 +350,7 @@ async function startFixtureWithDelay(page: Page, osz: Buffer, name: string, dela
   await expect(startButton).toBeVisible({ timeout: 20000 })
   await setSlowDecodeMs(page, delayMs)
   await startButton.click()
+  await parkPointerOffLoaderColumn(page)
 }
 
 test('用例 8b：产品自己的相位过渡（加载 σ 15 → 起播 σ 0，800 ms OutQuint）——加载稳态不重画，过渡每帧重画，到位后停', async ({ page }) => {
@@ -511,6 +513,7 @@ Sprite,Overlay,Centre,"red.png",200,100
       // 音轨时基捕获是「每局一次」的闩锁：回选歌页重开一局之前要先复位（见 `trackTime.ts` 的诊断文字，19b / 19d 同样处理）。
       await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
       await page.getByTestId('start-difficulty').first().click()
+      await parkPointerOffLoaderColumn(page)
       await expect(page.getByTestId('playfield-stage')).toBeVisible()
       await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20000 })
     }
