@@ -15,6 +15,7 @@
 //   `mod-customisation-section-<缩写小写>`、`mod-setting-<缩写小写>-<设置键>`（控件本身）、`mod-setting-<缩写小写>-<设置键>-value`（数值文字）。
 
 // 38h：清通知的循环改点 `dismissibleButtons(page)`。进行中的进度卡现在也有关闭钮（点它是取消导入）；原来进行中的卡没有关闭钮，循环从不碰它，改后语义不变（只点已结束与非进度的卡）。
+import { selectOption } from './helpers/dropdown'
 import { dismissibleButtons } from './helpers/toast38b'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -71,7 +72,7 @@ function settingValue(page: Page, acronym: string, key: string) {
 async function applySetting(page: Page, s: SettingInput): Promise<void> {
   const el = settingControl(page, s.acronym, s.key)
   if (typeof s.value === 'boolean') await el.setChecked(s.value)
-  else if (typeof s.value === 'string') await el.selectOption(s.value)
+  else if (typeof s.value === 'string') await selectOption(el, s.value)
   else await el.fill(String(s.value))
 }
 

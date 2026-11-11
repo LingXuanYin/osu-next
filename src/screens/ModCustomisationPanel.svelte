@@ -21,6 +21,7 @@
   //     （`ModPanel.cs:79-83`、`ModSelectOverlay.cs:380-405` 的 `ExpandedByMod`），这种展开不因指针离开而收起（`ModCustomisationPanel.cs:222-239` 只对 `Expanded` 计时）。
   // 分组、顺序、文字规则在 `src/mods/modCustomisation.ts`；颜色用本仓的令牌，不取官方色值。
   import { untrack } from 'svelte'
+  import Dropdown from '../shell/Dropdown.svelte'
   import { quintOut, sineOut } from 'svelte/easing'
   import type { RulesetId } from '../beatmap/types.ts'
   import {
@@ -264,18 +265,19 @@
                   />
                 </label>
               {:else if rule.kind === 'enum'}
-                <label class="ss-customise-item ss-customise-select">
-                  <span>{rule.label}</span>
-                  <select
-                    data-testid={id}
-                    value={value}
-                    onchange={(e) => onChange(section.acronym, rule.key, (e.currentTarget as HTMLSelectElement).value)}
-                  >
-                    {#each rule.members as member (member.value)}
-                      <option value={member.value}>{enumOptionLabel(member.value)}</option>
-                    {/each}
-                  </select>
-                </label>
+                <div class="ss-customise-item ss-customise-select">
+                  <span id={`${id}-label`}>{rule.label}</span>
+                  <Dropdown
+                    variant="osu"
+                    testid={id}
+                    labelledby={`${id}-label`}
+                    unit="var(--ss-cz-u)"
+                    maxHeight={200}
+                    value={String(value)}
+                    options={rule.members.map((member) => ({ value: String(member.value), label: enumOptionLabel(member.value) }))}
+                    onchange={(next) => onChange(section.acronym, rule.key, next)}
+                  />
+                </div>
               {:else if rule.kind === 'difficulty'}
                 {@const bounds = difficultySettingBounds(rule, values)}
                 {@const own = typeof value === 'number' ? value : null}
@@ -709,22 +711,7 @@
     outline-offset: 2px;
   }
 
-  .ss-customise-select select {
-    width: 100%;
-    min-width: 0;
-    height: calc(var(--ss-cz-u) * 30);
-    padding: 0 calc(var(--ss-cz-u) * 8);
-    border: 1px solid var(--border-default, #444);
-    border-radius: calc(var(--ss-cz-u) * 7);
-    background: var(--surface-3, #222);
-    color: var(--text-primary, #eee);
-    font: inherit;
-    font-size: calc(var(--ss-cz-u) * 16);
-    cursor: pointer;
-  }
-
   .ss-customise-item input:focus-visible,
-  .ss-customise-select select:focus-visible,
   .ss-customise-text input:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;

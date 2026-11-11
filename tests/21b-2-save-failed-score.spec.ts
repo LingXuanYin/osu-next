@@ -8,6 +8,7 @@
 //
 // 拔线：先红后绿（CLAUDE.md「计划与流程」），用例在接线之前就写好，接线之前整份是红的（没有保存横栏）。
 
+import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -326,7 +327,7 @@ test.describe('21b-2：失败层的保存成绩', () => {
     await expect(page.getByTestId('settings-screen')).toBeVisible()
     await openKeybindsSubPanel(page)
     await page.getByTestId('keybinds-tab-global').click()
-    await page.getByTestId('keybinds-global-category-select').selectOption('inGame')
+    await selectOption(page.getByTestId('keybinds-global-category-select'), 'inGame')
     const slot = page.locator('[data-testid="keybinds-slot"][data-action="saveReplay"][data-slot-index="0"]')
     await expect(slot).toHaveText('F1')
     await slot.click()
@@ -414,7 +415,7 @@ test.describe('21b-2：结算页上的 F1', () => {
     await expect(page.getByTestId('settings-screen')).toBeVisible()
     await openKeybindsSubPanel(page)
     await page.getByTestId('keybinds-tab-global').click()
-    await page.getByTestId('keybinds-global-category-select').selectOption('inGame')
+    await selectOption(page.getByTestId('keybinds-global-category-select'), 'inGame')
     const slot = page.locator('[data-testid="keybinds-slot"][data-action="saveReplay"][data-slot-index="0"]')
     await slot.click()
     await page.keyboard.press('F9')

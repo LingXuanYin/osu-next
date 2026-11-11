@@ -7,6 +7,7 @@
 //      **预测值只用本文件和 spec 里写的官方常数与公式**（出处写在旁边，`pinned-b11b274d`），不 import 产品里的曲线函数。
 //      产品代码只出现 `createOsuPlayfieldTransform`（osu!px ↔ 画布像素的唯一换算点）与读数的类型。
 
+import { selectOption } from './dropdown'
 import { expect, type Page } from '@playwright/test'
 import type { OsuCursorReading } from '../../src/modes/osu/osuCursorLayer.ts'
 import { createOsuPlayfieldTransform } from '../../src/engine/PlayfieldTransform.ts'
@@ -86,7 +87,7 @@ export async function applySettings17c(page: Page, s: Settings17c): Promise<void
   await expect(page.getByTestId('settings-screen')).toBeVisible()
   if (s.trail !== undefined) await page.getByTestId('settings-osu-cursor-trail-toggle').setChecked(s.trail)
   if (s.ripple !== undefined) await page.getByTestId('settings-osu-cursor-ripples-toggle').setChecked(s.ripple)
-  if (s.border !== undefined) await page.getByTestId('settings-osu-playfield-border-style').selectOption(s.border)
+  if (s.border !== undefined) await selectOption(page.getByTestId('settings-osu-playfield-border-style'), s.border)
   if (s.cursorSize !== undefined) await page.getByTestId('settings-gameplay-cursor-size').fill(String(s.cursorSize))
   if (s.autoSize !== undefined) await page.getByTestId('settings-auto-cursor-size-toggle').setChecked(s.autoSize)
   await page.getByTestId('settings-close').click()

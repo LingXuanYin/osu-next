@@ -161,6 +161,15 @@ test('classifyKeyTarget：select 与非文本 input 是 widget', () => {
   }
 })
 
+test('classifyKeyTarget：带 data-key-widget 的元素（46i 共用下拉的触发器，是 button）按 widget 算：方向键、字母由它自己处理，页面热键让路', () => {
+  const dropdown = { tagName: 'BUTTON', dataset: { keyWidget: '' } }
+  assert.equal(classifyKeyTarget(dropdown), 'widget')
+  assert.equal(focusedControlHandlesKey(dropdown, chord('Down')), true)
+  assert.equal(focusedControlHandlesKey(dropdown, chord('Ctrl+T')), false, '带 Ctrl 的组合键仍放行给全局动作')
+  assert.equal(focusedControlHandlesKey(dropdown, chord('F2')), false, '功能键仍放行（选歌页的 F1 / F2 / F3 在焦点停在下拉上时也要生效）')
+  assert.equal(classifyKeyTarget({ tagName: 'BUTTON', dataset: {} }), 'other', '普通按钮不受影响')
+})
+
 test('classifyKeyTarget：按钮、div、body、null、undefined 是 other（它们不吃热键）', () => {
   for (const target of [el('BUTTON'), el('DIV'), el('BODY'), el('MAIN'), null, undefined]) {
     assert.equal(classifyKeyTarget(target), 'other')

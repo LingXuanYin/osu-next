@@ -8,6 +8,7 @@
 // 每条用例末尾的「拔线」写明：拔掉哪一处接线、哪条断言会红。2026-11-10 起端到端不另建变异副本、不另起拔线的浏览器运行（CLAUDE.md「计划与流程」）：
 // 「先红」在单测接缝上取（第一阶段的 `mut-*-red.txt` 在 .scratch/rebuild/lane-reports-2026-10-01/34d-evidence/seg1/；第二阶段的 `red-*.txt` 在 seg2/），
 // 这些行只是接线的拔线说明，没有运行过。
+import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { openLibrary, fixtureStars, setOfVersion, selectedVersion, DIFF_TOTAL } from './helpers/songSelect43m'
 import { expandSet, difficultyRow } from './helpers/songSelect43o'
@@ -238,20 +239,20 @@ test('星级滑块的键盘：聚焦端点，方向键一格 0.1；下界与上�
 test('排序方式与分组方式记住：选「按来源」排序、「按艺术家」分组，离开选歌页再回来两项都还在，分组标题也还在（DEBTS D330，官方 OsuConfigManager.cs:52-53、FilterControl.cs:227、:430）', async ({ page }) => {
   await openLibrary(page)
   // 默认值照官方：排序 Title、分组 None。
-  await expect(page.getByTestId('sort-select')).toHaveValue('title')
-  await expect(page.getByTestId('group-select')).toHaveValue('none')
+  await expect(page.getByTestId('sort-select')).toHaveAttribute('data-value', 'title')
+  await expect(page.getByTestId('group-select')).toHaveAttribute('data-value', 'none')
   await expect(page.getByTestId('group-header')).toHaveCount(0)
 
-  await page.getByTestId('sort-select').selectOption('source')
-  await page.getByTestId('group-select').selectOption('artist')
-  await expect(page.getByTestId('sort-select')).toHaveValue('source')
+  await selectOption(page.getByTestId('sort-select'), 'source')
+  await selectOption(page.getByTestId('group-select'), 'artist')
+  await expect(page.getByTestId('sort-select')).toHaveAttribute('data-value', 'source')
   const groups = await page.getByTestId('group-header').count()
   expect(groups).toBeGreaterThan(0)
 
   await leaveAndReturn(page)
   await expect(page.getByTestId('search-match-count')).toHaveText(`${DIFF_TOTAL} 个匹配`, { timeout: 60_000 })
-  await expect(page.getByTestId('sort-select')).toHaveValue('source')
-  await expect(page.getByTestId('group-select')).toHaveValue('artist')
+  await expect(page.getByTestId('sort-select')).toHaveAttribute('data-value', 'source')
+  await expect(page.getByTestId('group-select')).toHaveAttribute('data-value', 'artist')
   await expect(page.getByTestId('group-header')).toHaveCount(groups)
 
   // 拔线 A：`SongSelect.svelte` 的 `chooseSortMode` 里 `setSetting(…songSelectSortMode…)` 删掉

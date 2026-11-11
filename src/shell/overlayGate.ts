@@ -15,7 +15,7 @@
 //   · 'popover'   带文本框的弹层（22j，`src/screens/ModPresetPopover.svelte`）。官方弹层打开时持有焦点；框里的 Backspace 是删字，
 //     不能落到选歌页上变成「全部取消」，Esc 只收弹层。弹层打开时登记、关闭或卸载时撤销。
 
-export type OverlayKind = 'settings' | 'jukebox' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover'
+export type OverlayKind = 'settings' | 'jukebox' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown'
 
 /** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
 export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boolean {

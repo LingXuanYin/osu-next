@@ -12,6 +12,7 @@
 //
 //   node tools/local/e2e.mjs 32f 42157 --gpu --trace off tests/32f-settings-revert.spec.ts
 
+import { selectOption } from './helpers/dropdown'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
@@ -164,10 +165,10 @@ test.describe('32f 设置页', () => {
 
     const hud = revert(page, 'hud-visibility')
     await expectState(hud, 'hidden')
-    await page.getByTestId('settings-hud-visibility-mode').selectOption('never')
+    await selectOption(page.getByTestId('settings-hud-visibility-mode'), 'never')
     await expectState(hud, 'shown')
     await hud.click()
-    await expect(page.getByTestId('settings-hud-visibility-mode')).toHaveValue('always')
+    await expect(page.getByTestId('settings-hud-visibility-mode')).toHaveAttribute('data-value', 'always')
     await expectState(hud, 'hidden')
 
     const offset = revert(page, 'audio-offset')
