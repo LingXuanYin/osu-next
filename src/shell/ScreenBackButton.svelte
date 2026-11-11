@@ -13,19 +13,21 @@
   // `::before` 是官方 `ReceivePositionalInputAt`（`ScreenBackButton.cs:24-33`）的命中区外扩——向左、向下各延伸一个屏幕边距，
   // 这样点屏幕最左下角的那一个像素也算点中它。
   import Icon from './Icon.svelte'
+  import { t } from '../i18n/index.ts'
+  import { CommonStrings } from '../i18n/strings/common.ts'
 
   interface Props {
     /** `data-testid`：端到端按它认两个屏幕上的这一个按钮（选歌页 `footer-back`，过渡屏 `loader-back`）。 */
     testid: string
     onclick: () => void
-    /** 文字，缺省「返回」。左侧的箭头是 chevron-left 图标（46f：原先的「‹」字符由系统字体画，改为矢量图标）。 */
+    /** 文字，缺省是当前语言的「返回」（`CommonStrings.back`）。左侧的箭头是 chevron-left 图标（46f：原先的「‹」字符由系统字体画，改为矢量图标）。 */
     label?: string
   }
 
-  let { testid, onclick, label = '返回' }: Props = $props()
+  let { testid, onclick, label }: Props = $props()
 </script>
 
-<button type="button" class="screen-back-button" data-testid={testid} {onclick}><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label}</button>
+<button type="button" class="screen-back-button" data-testid={testid} {onclick}><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label ?? t(CommonStrings.back)}</button>
 
 <style>
   .screen-back-button {

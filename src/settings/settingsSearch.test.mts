@@ -11,6 +11,7 @@ import {
   matchesFilterTerms,
   searchSettings,
   settingsItemLabel,
+  settingsSectionTitle,
   settingsSubsectionTitle,
   splitSearchTerms,
   type SettingsItemDef,
@@ -19,6 +20,8 @@ import {
   type SettingsSubsectionDef,
   type SettingsSubsectionId,
 } from './settingsSearch.ts'
+import { SETTINGS_SCHEMA } from './schema.ts'
+import { resetSettingsStoreForTest, setSetting } from './store.ts'
 
 const itemIds = (visible: Readonly<Record<string, boolean>>): string[] => SETTINGS_ITEMS.filter((it) => visible[it.id]).map((it) => it.id)
 const sectionIds = (visible: Readonly<Record<SettingsSectionId, boolean>>): SettingsSectionId[] =>
@@ -65,11 +68,13 @@ function referenceSectionVisible(sec: SettingsSectionDef, terms: readonly string
 test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay 的 General 排在第一位（05c 起有星幕喷泉条目，GameplaySection.cs:24-25）；17c 起 Input 有条目，排在 HUD 之后、模组之前，GameplaySection.cs:24-30；osu! 排在规则集的最前，RulesetSection.cs:29-32）', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
-    ['skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
+    // 33 段 A：官方 General 分区排在第一位（`SettingsOverlay.cs:37`），里面是 Language 小节（`GeneralSection.cs:25-26`）。
+    ['general', 'skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
   )
   assert.deepEqual(
     SETTINGS_SUBSECTIONS.map((s) => s.id),
     [
+      'general-language',
       'input-binding',
       'input-mouse',
       'interface-general',
@@ -106,8 +111,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    49,
-    '32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1',
+    52,
+    '33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1',
   )
 })
 
@@ -171,7 +176,8 @@ test('只属于某个非首分区条目的关键词：只剩那一项，它的�
   // 夹具推导：在某个条目的文字或关键词里出现、且只有这一个条目含有它、也不出现在任何分区或小节的标题与关键词里的词。
   const firstSection = SETTINGS_SECTIONS[0]!.id
   const headerTerms = [...SETTINGS_SECTIONS, ...SETTINGS_SUBSECTIONS].flatMap((h) => [h.title, ...h.keywords])
-  const candidate = SETTINGS_ITEMS.filter((it) => sectionOfItem(it).id !== firstSection)
+  // 33 段 A 起首分区是 General，皮肤分区的条目不再被「首分区」排除；这条断言的是「条目挂在小节下」的情形，所以只取有小节的条目（皮肤分区没有小节，另有专测）。
+  const candidate = SETTINGS_ITEMS.filter((it) => it.subsection !== undefined && sectionOfItem(it).id !== firstSection)
     .flatMap((it) => it.keywords.map((kw) => ({ kw, item: it })))
     .find(({ kw, item }) => {
       const hits = SETTINGS_ITEMS.filter((other) => hasTerm([other.label, ...other.keywords], kw))
@@ -461,7 +467,16 @@ test('17e：用户界面 > 通用的旋转与大小两项（GeneralSettings.cs:2
   assert.deepEqual(itemIds(searchSettings('旋转').itemVisible), ['cursor-rotation'])
   // 小节标题「通用」吃掉词时小节里的项都留着（原值只有旋转与大小两项，见上）。
   // 05c 起「游玩」分区里也有一个「通用」小节（GameplaySection.cs:24-25，里面是星幕喷泉），官方两个分区各有一个 General，所以这个词两边的项都留着。
-  assert.deepEqual(itemIds(searchSettings('通用').itemVisible), ['cursor-rotation', 'menu-cursor-size', 'hold-to-confirm-delay', 'star-fountains'])
+  // 33 段 A 起顶层还有官方的 General 分区（`GeneralSection.cs:15`，Header = CommonStrings.General），标题同样是「通用」，里面的语言三项也留着。
+  assert.deepEqual(itemIds(searchSettings('通用').itemVisible), [
+    'language-select',
+    'prefer-original-metadata',
+    'prefer-24-hour-time',
+    'cursor-rotation',
+    'menu-cursor-size',
+    'hold-to-confirm-delay',
+    'star-fountains',
+  ])
 })
 
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
@@ -503,4 +518,47 @@ test('05c：游玩 > 通用 里的「星幕喷泉」可被搜到（官方 Genera
   }
   // 一个无关的词不命中它。
   assert.equal(searchSettings('声像').itemVisible['star-fountains'], false)
+})
+
+test('33 段 A：通用 > 语言（官方 GeneralSection.cs:25-26、LanguageSettings.cs:24-40）：三项顺序是语言下拉、优先原始语言元数据、24 小时制；分区与小节排在最前', () => {
+  assert.equal(SETTINGS_SECTIONS[0]!.id, 'general')
+  assert.equal(SETTINGS_SUBSECTIONS[0]!.id, 'general-language')
+  assert.equal(SETTINGS_SUBSECTIONS[0]!.section, 'general')
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'general-language').map((it) => it.id),
+    ['language-select', 'prefer-original-metadata', 'prefer-24-hour-time'],
+  )
+  // 中文文案（zh 表逐字，单测预载把界面语言钉在 zh-CN）。
+  assert.equal(settingsSectionTitle('general'), '通用')
+  assert.equal(settingsSubsectionTitle('general-language'), '语言')
+  assert.equal(settingsItemLabel('language-select'), '语言')
+  assert.equal(settingsItemLabel('prefer-original-metadata'), '优先显示原始语言元数据')
+  assert.equal(settingsItemLabel('prefer-24-hour-time'), '优先使用 24 小时制显示')
+})
+
+test('33 段 A：语言三项的文案跟着界面语言走，搜索按当前语言的文案与英文关键词都能命中', () => {
+  try {
+    setSetting(SETTINGS_SCHEMA.language, 'en')
+    assert.equal(settingsSectionTitle('general'), 'General')
+    assert.equal(settingsSubsectionTitle('general-language'), 'Language')
+    assert.equal(settingsItemLabel('prefer-original-metadata'), 'Prefer metadata in original language')
+    assert.equal(settingsItemLabel('prefer-24-hour-time'), 'Prefer 24-hour time display')
+    // 英文界面下按官方 Caption 里的词搜。
+    assert.deepEqual(itemIds(searchSettings('original language').itemVisible), ['prefer-original-metadata'])
+    assert.deepEqual(itemIds(searchSettings('24-hour').itemVisible), ['prefer-24-hour-time'])
+    setSetting(SETTINGS_SCHEMA.language, 'zh')
+    // 中文界面下英文关键词与中文都能搜到同一项。
+    for (const q of ['metadata', 'unicode', '元数据', '原始语言']) {
+      assert.deepEqual(itemIds(searchSettings(q).itemVisible), ['prefer-original-metadata'], q)
+    }
+    for (const q of ['24-hour', '24 小时', '24h']) {
+      assert.deepEqual(itemIds(searchSettings(q).itemVisible), ['prefer-24-hour-time'], q)
+    }
+    assert.ok(itemIds(searchSettings('Language').itemVisible).includes('language-select'))
+    assert.ok(itemIds(searchSettings('语言').itemVisible).includes('language-select'))
+    assert.equal(searchSettings('语言').subsectionVisible['general-language'], true)
+    assert.equal(searchSettings('语言').sectionVisible.general, true)
+  } finally {
+    resetSettingsStoreForTest()
+  }
 })

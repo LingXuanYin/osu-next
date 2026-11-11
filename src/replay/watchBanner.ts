@@ -3,6 +3,7 @@
 //   - osu.Game/Screens/Play/ScrollingMessage.cs:25（淡入 2000 ms，OutQuint）、:29-37（每帧 X -= ElapsedFrameTime × 0.05f，即 50 px/s；判断在前）、:41（越过左缘后 X = DrawWidth + 10）。
 // 缓动用本仓现有的实现：src/storyboard/easing.ts 的 applyEasing(13, t)。13 是 OutQuint，见 osu-framework Easing.cs:24 的声明序号。
 import { applyEasing } from '../storyboard/easing.ts'
+import { pickRomanisable } from '../i18n/romanisable.ts'
 
 export const BANNER_FADE_IN_MS = 2000
 const EASING_OUT_QUINT = 13
@@ -34,18 +35,21 @@ export function bannerScrollStep(x: number, elapsedFrameMs: number, drawWidth: n
 }
 
 /** 横幅里的谱面名（27-3b）：官方 `GetDisplayTitleRomanisable()` 的结构「艺术家 - 标题 (作者) [难度]」
- *  （`BeatmapInfoExtensions.cs:34-44`、`:65`；`BeatmapMetadataInfoExtensions.cs:70-77`）。优先 Unicode 字段、空时回落到罗马化字段，
- *  与结算页标题同一取法（`App.svelte` 的 `beatmapInfo`）；作者、难度名为空时不带括号。 */
-export function bannerBeatmapTitle(meta: {
-  readonly artist: string
-  readonly artistUnicode: string
-  readonly title: string
-  readonly titleUnicode: string
-  readonly creator: string
-  readonly version: string
-}): string {
+ *  （`BeatmapInfoExtensions.cs:34-44`、`:65`；`BeatmapMetadataInfoExtensions.cs:70-77`）。艺术家与标题各取一版：`preferOriginal`（「优先显示原始语言元数据」，
+ *  官方 `ShowUnicode`）为真取 Unicode 字段、为假取罗马化字段，缺一项用另一项（`RomanisableString`），与结算页标题同一取法；作者、难度名为空时不带括号。 */
+export function bannerBeatmapTitle(
+  meta: {
+    readonly artist: string
+    readonly artistUnicode: string
+    readonly title: string
+    readonly titleUnicode: string
+    readonly creator: string
+    readonly version: string
+  },
+  preferOriginal: boolean,
+): string {
   const author = meta.creator ? `(${meta.creator})` : ''
   const version = meta.version ? `[${meta.version}]` : ''
-  const head = `${meta.artistUnicode || meta.artist} - ${meta.titleUnicode || meta.title} ${author}`.trim()
+  const head = `${pickRomanisable(meta.artist, meta.artistUnicode, preferOriginal)} - ${pickRomanisable(meta.title, meta.titleUnicode, preferOriginal)} ${author}`.trim()
   return `${head} ${version}`.trim()
 }

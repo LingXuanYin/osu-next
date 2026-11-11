@@ -20,6 +20,9 @@ export default defineConfig({
   reporter: [['list']],
   use: {
     baseURL: 'http://localhost:4173',
+    // 33：界面语言缺省按 navigator.languages 探测；存量 spec 读的是中文，所以全套固定在 zh-CN（`playwright.isolated.config.ts` 经 `...base.use` 继承这一处）。
+    // 33 号票自己的 spec 用 `test.use({ locale })` 切别的语言。
+    locale: 'zh-CN',
     trace: 'retain-on-failure',
   },
   webServer: {

@@ -1,0 +1,22 @@
+# 33 号票未迁移名单：设置与 mods（settings/、mods/、Mod*.svelte）。
+# 每行一个仓库相对路径；迁完一个文件就删它的行（扫描单测 src/i18n/hardcodedStrings.test.mts 两头都查）。关票时本文件不剩一行路径。
+src/mods/dotnetRandom.ts
+src/mods/modCustomisation.ts
+src/mods/modPresets.ts
+src/mods/modSettings.ts
+src/mods/modSettingsConsumers.ts
+src/mods/modSpeedHotkey.ts
+src/mods/panelItems.ts
+src/mods/pitchPreservation.ts
+src/screens/ModCustomisationPanel.svelte
+src/screens/ModPresetColumn.svelte
+src/screens/ModPresetPopover.svelte
+src/settings/KeybindsPanel.svelte
+src/settings/OffsetWizard.svelte
+src/settings/RevertToDefaultButton.svelte
+src/settings/SettingsScreen.svelte
+src/settings/actionDescriptions.ts
+src/settings/keybindEditorLogic.ts
+src/settings/offset/offsetControlView.ts
+src/settings/osd.ts
+src/settings/settingsSearch.ts

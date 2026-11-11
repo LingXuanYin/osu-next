@@ -6,6 +6,7 @@
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
   import { jukebox } from '../shell/jukebox.ts'
   import { attachBeatSync, type BeatSyncHandle } from '../shell/beatSync.ts'
+  import { metadataText, prefer24HourTime } from '../i18n/index.ts'
   import { computeRankDisplay } from './resultsRank.ts'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import AccuracyCircle from './results/AccuracyCircle.svelte'
@@ -136,7 +137,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   const comboMax = $derived(statsUnavailable ? undefined : comboMaxCount(state.maximumResultCounts))
   const comboMaxText = $derived(maxCountLabel(comboMax))
   /** 「游玩于 …」（46h 裁定 5）：`playedAt` 缺省时为 `null`，整行不显示。 */
-  const playedOnText = $derived(playedOnLabel(playedAt))
+  const playedOnText = $derived(playedOnLabel(playedAt, prefer24HourTime()))
 
   // draft 07 §2.8（已用 pinned-b11b274d 的四份 `{Osu,Taiko,Catch,Mania}Ruleset.CreateStatisticsForScore` 源码核实）：
   // 时间分布直方图 / UR / 平均偏差三项 osu!/taiko/mania 都有，只有 catch 没有（无时间判定窗）；热力图只有 osu! 有。
@@ -312,8 +313,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     <article class="card" data-testid="results-card">
       {#if beatmapInfo}
         <header class="card-info">
-          <p class="info-title" data-testid="results-title">{beatmapInfo.title}</p>
-          <p class="info-artist" data-testid="results-artist">{beatmapInfo.artist}</p>
+          <p class="info-title" data-testid="results-title">{metadataText(beatmapInfo.title, beatmapInfo.titleUnicode)}</p>
+          <p class="info-artist" data-testid="results-artist">{metadataText(beatmapInfo.artist, beatmapInfo.artistUnicode)}</p>
         </header>
       {/if}
 

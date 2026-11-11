@@ -34,6 +34,8 @@
   //
   // 时间来源：`now` prop，缺省 `performance.now()`。过渡屏传 `loaderNow`，所以注入的时钟也能定格它的转角。
   import { onMount } from 'svelte'
+  import { t } from '../i18n/index.ts'
+  import { ShellStrings } from '../i18n/strings/shell.ts'
   import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
   import {
     nextStepTarget,
@@ -58,7 +60,7 @@
     getBeat?: () => LoadingSpinnerBeat | null
   }
 
-  let { size = boxSizeCss(), visible = true, label = '加载中…', testid, now = () => performance.now(), getBeat }: Props = $props()
+  let { size = boxSizeCss(), visible = true, label, testid, now = () => performance.now(), getBeat }: Props = $props()
 
   let boxEl: HTMLDivElement | undefined = $state()
 
@@ -144,7 +146,7 @@
   class="loading-spinner"
   bind:this={boxEl}
   role="status"
-  aria-label={label}
+  aria-label={label ?? t(ShellStrings.loading)}
   data-testid={testid}
   style:--ls-size={size}
 >

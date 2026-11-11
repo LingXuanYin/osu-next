@@ -83,6 +83,8 @@
   import { subscribe, dismiss, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, type NotificationItem } from './notifications.ts'
   import Icon from './Icon.svelte'
   import LoadingSpinner from './LoadingSpinner.svelte'
+  import { t } from '../i18n/index.ts'
+  import { ShellStrings } from '../i18n/strings/shell.ts'
 
   interface Props {
     /** **第四修复轮修复**：官方 `OsuGame.cs:183` `toolbarOffset = Toolbar.Position.Y +
@@ -215,7 +217,7 @@
         class:is-cancelled={cancelled}
         class:is-actionable={actionable}
         role={item.kind === 'error' ? 'alert' : 'group'}
-        aria-label={item.kind === 'error' ? '错误通知' : item.kind === 'progress' ? (cancelled ? '已取消的进度通知' : '进度通知') : '提示通知'}
+        aria-label={t(item.kind === 'error' ? ShellStrings.notificationError : item.kind === 'progress' ? (cancelled ? ShellStrings.notificationProgressCancelled : ShellStrings.notificationProgress) : ShellStrings.notificationInfo)}
         tabindex={actionable ? 0 : undefined}
         data-testid="notification-item"
         data-kind={item.kind}
@@ -229,7 +231,7 @@
           <!-- 图标区（官方 `IconContent`，宽 40）。进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）。 -->
           <span class="state-cell" data-testid="notification-state" aria-hidden="true">
             {#if ongoing}
-              <LoadingSpinner size="22px" label="正在导入" />
+              <LoadingSpinner size="22px" label={t(ShellStrings.notificationImporting)} />
             {:else}
               <span class="state-icon"><Icon name={cancelled ? 'ban' : 'check'} /></span>
             {/if}
@@ -254,7 +256,7 @@
             requestClose(item.id)
           }}
           data-testid="notification-dismiss"
-          aria-label={ongoing ? '取消导入' : '关闭通知'}><span class="dismiss-icon"><Icon name={ongoing || cancelled ? 'times' : 'check'} /></span></button>
+          aria-label={ongoing ? t(ShellStrings.notificationCancelImport) : t(ShellStrings.notificationDismiss)}><span class="dismiss-icon"><Icon name={ongoing || cancelled ? 'times' : 'check'} /></span></button>
       </div>
     {/each}
   </div>

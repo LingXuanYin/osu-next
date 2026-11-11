@@ -88,6 +88,9 @@ export interface JukeboxTrack {
   readonly id: string
   readonly title: string
   readonly artist?: string
+  /** 原文标题 / 艺术家（`TitleUnicode` / `ArtistUnicode`，可缺）。显示时与 `title` / `artist` 一起过 `metadataText()`，由「优先显示原始语言元数据」开关决定取哪一个。 */
+  readonly titleUnicode?: string
+  readonly artistUnicode?: string
   /** **惰性**——不是 `audioBytes: Uint8Array` + `controlPoints: ControlPointInfo` 两个立即可用的
    *  字段。`setQueue()` 的源列表是"当前谱面库的可见列表"（draft §2.3），可能是几百个谱面集；
    *  `controlPoints` 只能从**完整解析**的 `Beatmap` 拿到（`beatmap/osz.ts` 的
@@ -622,7 +625,7 @@ export class JukeboxPlayer {
       // 对排查没有帮助，在 `node --test` 环境下未处理 rejection 还会直接让测试进程非正常退出。
       element.play().catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return
-        console.error('[jukebox] 循环重播的 play() 意外失败（非 AbortError 中途取消）', err)
+        console.error('[jukebox] looping replay: play() failed unexpectedly (not an AbortError cancellation)', err)
       })
     })
     this.#element = element

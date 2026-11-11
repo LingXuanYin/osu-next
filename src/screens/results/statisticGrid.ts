@@ -89,7 +89,7 @@ export function perfectMarkOpacityAt(elapsed: number, perfect: boolean): number 
  * 游玩日期的文字（官方 `PlayedOnText.cs:50` 的「Played on {0}」）。本仓写成「游玩于」接 `formatAbsoluteDateTime`（同一个格式，不另写一份）。
  * `playedAt` 缺省、不是有限正数时返回 `null`，整行不显示（官方 `score.Date != default` 的那一支，`ExpandedPanelMiddleContent.cs:235`）。
  */
-export function playedOnLabel(playedAt: number | undefined): string | null {
+export function playedOnLabel(playedAt: number | undefined, prefer24Hour = true): string | null {
   if (playedAt === undefined || !Number.isFinite(playedAt) || playedAt <= 0) return null
-  return `游玩于 ${formatAbsoluteDateTime(playedAt)}`
+  return `游玩于 ${formatAbsoluteDateTime(playedAt, prefer24Hour)}`
 }

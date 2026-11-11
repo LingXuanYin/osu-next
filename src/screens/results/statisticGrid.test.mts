@@ -178,6 +178,12 @@ test('游玩日期：有 playedAt 时是「游玩于」接 formatAbsoluteDateTim
   assert.match(label ?? '', /游玩于 \d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/)
 })
 
+test('游玩日期：「24 小时制」开关为假时是 12 小时制（33 段 A，官方 `PlayedOnText.cs:50`）', () => {
+  const at = new Date(2026, 9, 28, 15, 4, 0).getTime()
+  assert.equal(playedOnLabel(at, true), '游玩于 2026年10月28日 15:04')
+  assert.equal(playedOnLabel(at, false), '游玩于 2026年10月28日 下午3:04')
+})
+
 test('分行：空输入得到两个空行', () => {
   const { second, third } = splitStatisticRows([])
   assert.deepEqual(second, [])

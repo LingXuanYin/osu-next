@@ -28,6 +28,7 @@ import { formatSlot } from './keybindEditorLogic.ts'
 import { actionDescription } from './actionDescriptions.ts'
 import { MUSIC_TOAST_TEXT, MUSIC_TOAST_TITLE, type MusicAction, type MusicToast } from '../shell/musicHotkeys.ts'
 import { scrollSpeedLabel } from '../modes/mania/scrollSpeed.ts'
+import { t } from '../i18n/index.ts'
 
 /** 人类可读的展示名——只用于 toast 文案，不参与任何存储/逻辑判定，因此不违反
  *  「设置键一律经常量访问」（那条约束管的是访问设置*值*的字符串键，不是展示文案）。 */
@@ -151,8 +152,8 @@ export function describeTrackedSetting(def: SettingDefinition<unknown>, value: u
 /** 音乐热键成功时的提示（官方 `MusicActionToast`：标题 ToastStrings.MusicPlayback，快捷键提示 = 该动作的全部绑定，MusicKeyBindingHandler.cs:83-97）。 */
 export function describeMusicToast(action: MusicAction, result: MusicToast, overrides: GlobalShortcutOverrides): OsdToast {
   return {
-    description: MUSIC_TOAST_TITLE,
-    value: MUSIC_TOAST_TEXT[result],
+    description: t(MUSIC_TOAST_TITLE),
+    value: t(MUSIC_TOAST_TEXT[result]),
     shortcut: bindingText(overrides, 'audioControl', action),
     lights: [],
   }

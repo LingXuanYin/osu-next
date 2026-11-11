@@ -16,6 +16,9 @@
 //   · 上一首的重播分支：`#element` 存在 && currentTimeMs ≥ 5000（jukebox.ts:949）。快照没有 `#element`，
 //     这里用 `currentIndex >= 0` 近似（有当前曲目时元素就在）。
 
+import type { Message } from '../i18n/core.ts'
+import { ShellStrings } from '../i18n/strings/shell.ts'
+
 export type MusicAction = 'musicPlay' | 'musicNext' | 'musicPrev'
 
 /** 官方 `MusicController.restart_cutoff_point`（MusicController.cs:39）。与 jukebox.ts 的 RESTART_CUTOFF_MS 同值。 */
@@ -45,16 +48,16 @@ export interface MusicOutcome {
   readonly toast: MusicToast | null
 }
 
-/** 提示的值文案（中文界面，本票定）；标题是 `MUSIC_TOAST_TITLE`。 */
-export const MUSIC_TOAST_TEXT: Readonly<Record<MusicToast, string>> = {
-  play: '播放',
-  pause: '暂停',
-  next: '下一首',
-  prev: '上一首',
-  restart: '重新播放',
+/** 提示的值文案（文案条目，显示时 `t()`，随界面语言）；标题是 `MUSIC_TOAST_TITLE`。英文原文是官方 `ToastStrings` / `GlobalActionKeyBindingStrings` 的值（见 `strings/shell.ts`）。 */
+export const MUSIC_TOAST_TEXT: Readonly<Record<MusicToast, Message>> = {
+  play: ShellStrings.musicToastPlay,
+  pause: ShellStrings.musicToastPause,
+  next: ShellStrings.musicToastNext,
+  prev: ShellStrings.musicToastPrev,
+  restart: ShellStrings.musicToastRestart,
 }
 
-export const MUSIC_TOAST_TITLE = '音乐播放'
+export const MUSIC_TOAST_TITLE: Message = ShellStrings.musicToastTitle
 
 const NOT_HANDLED: MusicOutcome = { handled: false, toast: null }
 

@@ -20,13 +20,17 @@
   import { quintOut } from 'svelte/easing'
   import Icon from './Icon.svelte'
   import { VOLUME_METER_ORDER, displayText, wheelScrollDelta, type VolumeController, type VolumeMeterId } from './volumeControl.ts'
+  import type { Message } from '../i18n/core.ts'
+  import { t } from '../i18n/index.ts'
+  import { ShellStrings } from '../i18n/strings/shell.ts'
 
   let { controller }: { controller: VolumeController } = $props()
 
-  const METERS: Readonly<Record<VolumeMeterId, { name: string; size: number }>> = {
-    effect: { name: '音效', size: 125 },
-    master: { name: '主音量', size: 150 },
-    music: { name: '音乐', size: 125 },
+  /** `name` 是文案条目、不是已翻译的字符串：模块加载时语言可能还没定，渲染时再 `t()`。 */
+  const METERS: Readonly<Record<VolumeMeterId, { name: Message; size: number }>> = {
+    effect: { name: ShellStrings.volumeEffect, size: 125 },
+    master: { name: ShellStrings.volumeMaster, size: 150 },
+    music: { name: ShellStrings.volumeMusic, size: 125 },
   }
 
   /** 进度弧占整圈的比例（`progress_start_radius = 0.75`：`Progress = volume × 0.75`）。 */
@@ -159,7 +163,7 @@
   data-selected={snapshot.overlay.selected}
   data-muted={snapshot.muted ? 'true' : 'false'}
   role="group"
-  aria-label="音量"
+  aria-label={t(ShellStrings.volumeTitle)}
   inert={!visible}
 >
   <div class="vo-backdrop" aria-hidden="true"></div>
@@ -180,7 +184,7 @@
         data-selected={snapshot.overlay.selected === id ? 'true' : 'false'}
         data-value={displayText(volume)}
         role="meter"
-        aria-label={meter.name}
+        aria-label={t(meter.name)}
         aria-valuemin="0"
         aria-valuemax="100"
         aria-valuenow={Math.round(volume * 100)}
@@ -202,7 +206,7 @@
               type="button"
               class="vm-mute"
               class:vm-mute-on={snapshot.muted}
-              aria-label="静音"
+              aria-label={t(ShellStrings.volumeMute)}
               aria-pressed={snapshot.muted}
               data-testid="volume-mute-toggle"
               onclick={toggleMute}
