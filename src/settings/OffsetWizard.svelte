@@ -13,6 +13,7 @@
   import { audioManager } from '../audio/AudioManager.ts'
   import { jukebox } from '../shell/jukebox.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
+  import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
   import { getSetting, setSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
   import { settleOffsetMs, toClockUserOffsetMs } from './offset/offsetMath.ts'
@@ -20,6 +21,9 @@
   import { buildWizardBeatTrack, type WizardBeatTrack } from './offset/offsetWizardTrack.ts'
   import { WIZARD_BEAT_PERIOD_MS, WIZARD_MIN_VALID_TAPS, WIZARD_TARGET_TAPS, WIZARD_WARMUP_BEATS } from './offset/offsetWizard.ts'
   import { wizardRunState, type WizardRunState } from './offset/offsetWizardRun.ts'
+
+  /** 带 `ms` 的数值：数字定宽，单位保持自然宽（`m` 的前进宽是 `0` 的 1.64 倍，塞进数字格会和 `s` 叠在一起）。 */
+  const OFFSET_VALUE_PLAIN: readonly string[] = [...DEFAULT_NEVER_FIXED_WIDTH, 'm', 's']
 
   interface Props {
     /** 关闭向导（确认写入之后、取消、返回都走这里）；调用方负责回到设置抽屉。 */
@@ -221,7 +225,7 @@
       </p>
       <p class="wizard-last" data-testid="offset-wizard-last">
         {#if run.phase === 'running' && run.lastTap}
-          最近一次 <FixedWidthText text={`${signed(Math.round(run.lastTap.errorMs))} ms`} />{run.lastTap.counted ? '' : '（不计入）'}
+          最近一次 <FixedWidthText text={`${signed(Math.round(run.lastTap.errorMs))} ms`} exclude={OFFSET_VALUE_PLAIN} />{run.lastTap.counted ? '' : '（不计入）'}
         {:else}
           &nbsp;
         {/if}
@@ -231,7 +235,7 @@
       </div>
     {:else if phase === 'result' && run.phase === 'done'}
       <p class="wizard-lead">测完了。{biasText(run.medianErrorMs)}（中位数，{run.validTapCount} 次有效敲击）。</p>
-      <p class="wizard-result" data-testid="offset-wizard-result"><FixedWidthText text={offsetValueLabel(run.suggestedOffsetMs)} /></p>
+      <p class="wizard-result" data-testid="offset-wizard-result"><FixedWidthText text={offsetValueLabel(run.suggestedOffsetMs)} exclude={OFFSET_VALUE_PLAIN} /></p>
       <p class="wizard-note">当前偏移 {offsetValueLabel(startOffsetMs)} → 建议偏移 {offsetValueLabel(run.suggestedOffsetMs)}。点「应用」才会写进设置。</p>
       <div class="wizard-actions">
         <button type="button" class="wizard-button wizard-primary" onclick={apply} data-testid="offset-wizard-apply">应用 {offsetValueLabel(run.suggestedOffsetMs)}</button>
