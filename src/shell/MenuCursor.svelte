@@ -180,7 +180,7 @@
     paint-order: stroke;
   }
 
-  /* 加色叠层：主题色，按下时从 0 淡入到 1；加法混合，叠在本体上提亮，描边外一圈柔和的光。 */
+  /* 加色叠层：官方叠层精灵的颜色（`OsuColour.Pink`，令牌 `--menu-cursor-additive`），按下时从 0 淡入到 1；加法混合，叠在本体上提亮，描边外一圈柔和的光。 */
   .additive {
     position: absolute;
     inset: 0;
@@ -189,10 +189,10 @@
   }
 
   .additive path {
-    fill: var(--accent);
-    stroke: var(--accent);
+    fill: var(--menu-cursor-additive);
+    stroke: var(--menu-cursor-additive);
     stroke-width: 8;
     stroke-linejoin: round;
-    filter: drop-shadow(0 0 4px var(--accent));
+    filter: drop-shadow(0 0 4px var(--menu-cursor-additive));
   }
 </style>
