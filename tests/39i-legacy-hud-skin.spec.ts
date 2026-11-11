@@ -238,19 +238,29 @@ test('完整皮肤（osu）：五件都换成皮肤位图，位置、缩放、�
   expectPixel(png1, '连击字形 1', comboGlyphs[0]!.rect, DIGIT_RGB_ALT[1]!)
   expectPixel(png1, '连击字形 x', comboGlyphs[1]!.rect, COLOUR.comboX)
 
-  // ---- 血条（旧式：有 ki，没有 marker）：背景在 (0, 0)，填充条在 (4.8, 16)，宽随血量涨到满（292），标记贴在填充条右端的上边 ----
+  // ---- 血条（旧式：有 ki，没有 marker）：背景在 (0, 0)，填充条在 (4.8, 16)，宽 = 血量 × 292（开局涨血走完、不再有被动掉血之外的变化后追上），标记贴在填充条右端的上边 ----
+  // 游玩里血量会被动下降，所以不断言「满宽」，断言填充宽与同一刻读到的血量成正比。
   expectRect('血条盒', await rectOf(page, byId('hud-health')), { x: 0, y: 0, width: SIZE.healthBg.w * u, height: SIZE.healthBg.h * u })
   await expect
-    .poll(async () => (await rectOf(page, byId('hud-health-fill'))).width / u, { timeout: 15_000, message: '开局涨血动画走完后填充条满宽 292' })
-    .toBeGreaterThan(SIZE.healthColour.w - 0.5)
+    .poll(
+      async () => {
+        const health = Number(await page.getByTestId('hud-health').getAttribute('data-health'))
+        const width = (await rectOf(page, byId('hud-health-fill'))).width / u
+        return Math.abs(width - health * SIZE.healthColour.w)
+      },
+      { timeout: 15_000, message: '开局涨血动画走完后，填充宽 = 血量 × 292' },
+    )
+    .toBeLessThan(3)
   await page.waitForTimeout(500) // 最后一步涨血的闪光副本（120 ms）走完
   const png2 = await shot(page)
   const fill = await rectOf(page, byId('hud-health-fill'))
-  expectRect('填充条', fill, { x: 4.8 * u, y: 16 * u, width: SIZE.healthColour.w * u, height: SIZE.healthColour.h * u })
+  const health = Number(await page.getByTestId('hud-health').getAttribute('data-health'))
+  expect(health, '没有失误，血量在 0.5 以上（标记用 ki）').toBeGreaterThan(0.5)
+  expectRect('填充条', fill, { x: 4.8 * u, y: 16 * u, width: health * SIZE.healthColour.w * u, height: SIZE.healthColour.h * u })
   expectPixel(png2, '填充条', fill, COLOUR.healthColour)
   const marker = await rectOf(page, byId('hud-health-marker'))
   const [markerX, markerY] = [marker.x + marker.width / 2, marker.y + marker.height / 2]
-  expect(Math.abs(markerX - (4.8 + SIZE.healthColour.w) * u), '标记中心 x = 填充条右端').toBeLessThan(TOLERANCE_PX)
+  expect(Math.abs(markerX - (fill.x + fill.width)), '标记中心 x = 填充条右端').toBeLessThan(TOLERANCE_PX)
   expect(Math.abs(markerY - 16 * u), '旧式标记中心 y = 填充条上边').toBeLessThan(TOLERANCE_PX)
   expectPixel(png2, '标记（ki）', marker, COLOUR.markerKi)
   expectPixel(png2, '背景', { x: 150 * u, y: 4 * u, width: 2, height: 2 }, COLOUR.healthBg)
@@ -275,9 +285,15 @@ test('完整皮肤（osu）：五件都换成皮肤位图，位置、缩放、�
   const pressed = await spritesIn(page, '[data-testid="key-counter-row"][data-action="leftButton"]')
   expect(pressed[0]!.tinted, '按下时键图着色').toBe(true)
   expect(Math.abs(pressed[0]!.rect.width / (SIZE.key.w * u) - 0.75), '按下缩到 0.75').toBeLessThan(0.03)
-  expectPixel(png3, '按下的键着 #ffde00', pressed[0]!.rect, [255, 222, 0])
-  expect(pressed.length, '键图 + "1" 一个数字字形').toBe(2)
-  expectPixel(png3, '计数 1（scoreentry 字体，字色取 InputOverlayText）', pressed[1]!.rect, DIGIT_RGB[1]!)
+  // 键图中心被计数数字盖着：着色读键图左上角内缩 3 px 处（数字 20 × 30 在 46 × 46 的键中央，碰不到那里）
+  const keyRect = pressed[0]!.rect
+  expectPixel(png3, '按下的键着 #ffde00（前两键）', { x: keyRect.x + 2, y: keyRect.y + 2, width: 2, height: 2 }, [255, 222, 0])
+  // 前面命中圆的那次点击也算一次按键，所以计数是 2：读 DOM 里的真实计数，再核对数字字形的像素颜色
+  const count = Number(await row0.locator('.sr').textContent())
+  expect(count, '计数至少为 1（z 这一次）').toBeGreaterThanOrEqual(1)
+  expect(count, '计数是个位数（夹具只有 0-9 的数字图）').toBeLessThan(10)
+  expect(pressed.length, '键图 + 一个数字字形').toBe(2)
+  expectPixel(png3, `计数 ${count}（scoreentry 字体，字色取 InputOverlayText 白）`, pressed[1]!.rect, DIGIT_RGB[count]!)
   await page.keyboard.up('z')
   await expect(row0).toHaveAttribute('data-held', 'false')
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])

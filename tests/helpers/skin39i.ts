@@ -238,16 +238,41 @@ SliderTickRate:1
 `
 }
 
+/** 第一个圆给测试去命中（跳到它的时刻再点）；后两个圆在很远处，只为撑长曲目：测试期间不会失误、不会结束（结束了页面就是结算屏，HUD 没了）。 */
 export const OSU_CIRCLES = [
   { x: 256, y: 192, timeMs: 3000 },
-  { x: 128, y: 96, timeMs: 5000 },
-  { x: 384, y: 288, timeMs: 7000 },
+  { x: 128, y: 96, timeMs: 38_000 },
+  { x: 384, y: 288, timeMs: 39_000 },
 ] as const
 
-/** osu：三个圆（间隔 2 s，OD 0 的命中窗宽）。 */
+/** osu：三个圆（OD 0 的命中窗宽），曲目 42 s。 */
 export function osuMap(setId: number): Buffer {
   const lines = OSU_CIRCLES.map((c, i) => `${c.x},${c.y},${c.timeMs},${i === 0 ? 5 : 1},0,0:0:0:0:`)
-  return buildOsz(header(0, setId, 4) + lines.join('\n') + '\n', 15_000)
+  return buildOsz(header(0, setId, 4) + lines.join('\n') + '\n', 42_000)
+}
+
+/** 视觉轮次用：第 i 个圆（网格，每 400 ms 一个）。 */
+export function osuComboPosition(i: number): { x: number; y: number; timeMs: number } {
+  return { x: 80 + (i % 6) * 70, y: 80 + Math.floor(i / 6) * 90, timeMs: 3000 + i * 400 }
+}
+
+/** 视觉轮次用：n 个圆连成一个连击，再加一个很远的圆撑长曲目。 */
+export function osuComboMap(setId: number, count: number): Buffer {
+  const lines = Array.from({ length: count }, (_, i) => {
+    const c = osuComboPosition(i)
+    return `${c.x},${c.y},${c.timeMs},${i === 0 ? 5 : 1},0,0:0:0:0:`
+  })
+  lines.push('256,192,38000,5,0,0:0:0:0:')
+  return buildOsz(header(0, setId, 4) + lines.join('\n') + '\n', 42_000)
+}
+
+/** 新式血条：背景 + 填充条 + `scorebar-marker`（背景所在层有 marker 即新式）。 */
+export function newStyleHealth(): SkinFiles {
+  return {
+    'scorebar-bg.png': solidPng(SIZE.healthBg.w, SIZE.healthBg.h, COLOUR.healthBg),
+    'scorebar-colour.png': solidPng(SIZE.healthColour.w, SIZE.healthColour.h, [255, 255, 255]),
+    'scorebar-marker.png': solidPng(SIZE.marker.w, SIZE.marker.h, [255, 255, 255]),
+  }
 }
 
 /** taiko：两个红点（don）。 */
