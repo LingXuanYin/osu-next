@@ -95,7 +95,16 @@ export const NEVER_CONTEXT_TIME_SEC = 1e9
 
 export class AudioClock {
   private readonly context: AudioContext
+  /** 解码后的原始音轨。`durationMs` 读它。 */
   private buffer: AudioBuffer | null = null
+  /** 23c：出声用的音轨。默认就是 `buffer`；`useTimeStretchedTrack()` 换成按 `tempo` 时间伸缩过的那份。 */
+  private playBuffer: AudioBuffer | null = null
+  /**
+   * 23c：`playBuffer` 相对原始音轨的时间伸缩倍数（官方 `AdjustableProperty.Tempo`）：伸缩后的位置 × `tempo` = 原始位置。
+   * 只在把读数换算成 source 的参数那一步用：起播偏移 ÷ `tempo`、`playbackRate` ÷ `tempo`。锚点、积分、斜坡、`currentRate`
+   * 全部仍按原始位置记，所以判定读的时间与不伸缩时逐项相同（`AudioClock.test.mts`「23c」一条）。
+   */
+  private tempo = 1
   private source: AudioBufferSourceNode | null = null
   private readonly gainNode: GainNode
   private volumeValue: number
@@ -366,6 +375,29 @@ export class AudioClock {
 
   async loadTrack(encoded: ArrayBuffer): Promise<void> {
     this.buffer = await this.context.decodeAudioData(encoded)
+    this.playBuffer = this.buffer
+    this.tempo = 1
+  }
+
+  /** 23c：解码后的原始音轨（时间伸缩的输入）。`loadTrack()` 之前为 null。 */
+  get decodedTrack(): AudioBuffer | null {
+    return this.buffer
+  }
+
+  /**
+   * 23c：变速不变调。换上把原始音轨按 `tempo` 时间伸缩过的那份（时长 = 原始 / `tempo`，音高不变，`src/audio/timeStretch.ts`），
+   * 之后出声都用它，`playbackRate` 只剩 `tempo` 之外的那部分（mod 速率 ÷ `tempo`、观看倍速、失败演出的频率斜坡——官方这些都是
+   * `AdjustableProperty.Frequency`，音高随之变，`osu.Game/Rulesets/Mods/RateAdjustModHelper.cs:45-46`）。在 `play()` 之前调用。
+   *
+   * 判定时间的不变量：读数、`contextTimeAtTrackTime()`、`currentRate` 都与不伸缩时相同；可听到的原始位置 = 伸缩后位置 × `tempo`。
+   *
+   * `__owTimeStretchTempo` 是给端到端的音轨时基 helper（`tests/helpers/trackTime.ts`）看的：它从 source 的起播偏移与
+   * `playbackRate` 还原音轨时间，伸缩音轨上要乘回 `tempo` 才是判定读的那个参照系。
+   */
+  useTimeStretchedTrack(stretched: AudioBuffer, tempo: number): void {
+    ;(stretched as AudioBuffer & { __owTimeStretchTempo?: number }).__owTimeStretchTempo = tempo
+    this.playBuffer = stretched
+    this.tempo = tempo
   }
 
   get durationMs(): number {
@@ -404,8 +436,8 @@ export class AudioClock {
     this.refreshOutputLatency()
 
     const source = this.context.createBufferSource()
-    source.buffer = this.buffer
-    source.playbackRate.value = rate
+    source.buffer = this.playBuffer
+    source.playbackRate.value = rate / this.tempo
     source.connect(this.gainNode)
 
     // 把「已修正」的入参换算回 buffer 里的原始播放位置——全类唯一发生这次换算的地方。
@@ -419,7 +451,7 @@ export class AudioClock {
       whenSec = nowSec + -bufferOffsetSec / rate
       bufferOffsetSec = 0
     }
-    source.start(whenSec, bufferOffsetSec)
+    source.start(whenSec, bufferOffsetSec / this.tempo)
 
     this.source = source
     this.rate = rate
@@ -571,11 +603,11 @@ export class AudioClock {
     // 可听速率按新基准 × 乘数重排：先取消旧调度（斜坡剩余部分也一并作废），再接上此刻的值与剩余斜坡。
     const param = this.source.playbackRate
     param.cancelScheduledValues(now)
-    param.setValueAtTime(rate * multiplierNow, now)
+    param.setValueAtTime((rate * multiplierNow) / this.tempo, now)
     if (ramp.kind === 'wall') {
       const remainingSec = Math.max(0, ramp.durationSec - elapsedSec)
       this.freqRamp = { kind: 'wall', fromMul: multiplierNow, toMul: ramp.toMul, durationSec: remainingSec }
-      if (remainingSec > 0) param.linearRampToValueAtTime(rate * ramp.toMul, now + remainingSec)
+      if (remainingSec > 0) param.linearRampToValueAtTime((rate * ramp.toMul) / this.tempo, now + remainingSec)
     } else {
       // 谱面斜率与 r 无关：乘数降 1 所需的谱面时间不变，墙钟上的时间常数改成 D′/r_new（21d-1b）。
       this.freqRamp = { kind: 'game', fromMul: multiplierNow, spanSec: ramp.spanSec }
@@ -617,8 +649,8 @@ export class AudioClock {
     // （它不保证是此刻的值）。
     const param = this.source.playbackRate
     param.cancelScheduledValues(now)
-    param.setValueAtTime(fromRate ?? this.rate * fromMul, now)
-    param.linearRampToValueAtTime(targetRate, now + durationSec)
+    param.setValueAtTime((fromRate ?? this.rate * fromMul) / this.tempo, now)
+    param.linearRampToValueAtTime(targetRate / this.tempo, now + durationSec)
   }
 
   /**
@@ -659,7 +691,7 @@ export class AudioClock {
     // 可听速率：起点口径同 rampFrequencyTo()（缺省取此刻的有效速率）。基准速率非正时谱面与乘数都不走，不排衰减。
     const param = this.source.playbackRate
     param.cancelScheduledValues(now)
-    param.setValueAtTime(fromRate ?? this.rate * fromMul, now)
+    param.setValueAtTime((fromRate ?? this.rate * fromMul) / this.tempo, now)
     if (this.rate > 0) param.setTargetAtTime(0, now, spanSec / this.rate)
   }
 
@@ -864,6 +896,7 @@ export class AudioClock {
     this.playing = false
     this.gainNode.disconnect()
     this.buffer = null
+    this.playBuffer = null
   }
 }
 

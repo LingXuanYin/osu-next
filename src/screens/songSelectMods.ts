@@ -128,7 +128,7 @@ function applyManiaDisplayOd(od: number, mods: readonly string[]): number {
 export function applyDifficultyMods(mode: RulesetId, stats: DifficultyStats, mods: readonly string[] = [], settings?: SelectedModSettings): DifficultyStats {
   // 第 ③ 步的单一出处（spec 450）。`DifficultySection` 的另外两个字段（`sliderMultiplier`/
   // `sliderTickRate`）不在本模块的展示面上，原样透传输入值。
-  const after = applyModsToDifficulty(mode, { circleSize: stats.cs, approachRate: stats.ar, overallDifficulty: stats.od, hpDrainRate: stats.hp, sliderMultiplier: 0, sliderTickRate: 0 }, mods)
+  const after = applyModsToDifficulty(mode, { circleSize: stats.cs, approachRate: stats.ar, overallDifficulty: stats.od, hpDrainRate: stats.hp, sliderMultiplier: 0, sliderTickRate: 0 }, mods, settings)
   const scaled: DifficultyStats = { cs: after.circleSize, ar: after.approachRate, od: after.overallDifficulty, hp: after.hpDrainRate }
   const clockRate = clockRateForMods(mods, settings)
 

@@ -490,20 +490,59 @@ export const CENTRE_TOL = 2 / 64 + 0.5
 
 export type PanelKindName = keyof typeof PANEL_UNITS
 
+/** 一项在轮播里的样子：种类、可见、（集合面板）展开。 */
+export interface LayoutItem {
+  readonly kind: PanelKindName
+  readonly visible: boolean
+  readonly expanded?: boolean
+}
+
+/** 官方 `BeatmapCarousel.SPACING`（`BeatmapCarousel.cs:53`）。 */
+export const SPACING_UNITS = 3
+
+/**
+ * 官方 `BeatmapCarousel.GetSpacingBetweenPanels(top, bottom)`（`BeatmapCarousel.cs:66-93`）的「难度按集合聚在一起」一支（单位，负数 = 重叠），本文件独立写一遍。
+ * 本文件用到的结构都是这一支；难度各自成面板的那一支（`:84-88`，看选中项）不在这里。
+ *   恰有一个是分组标题 ⇒ 2S；下方是展开的集合面板 ⇒ 2S；上方是难度、下方是集合面板 ⇒ 2S；二者之一是难度 ⇒ S；其余 ⇒ −S。
+ */
+export function spacingUnitsSetsTogether(top: LayoutItem, bottom: LayoutItem): number {
+  const S = SPACING_UNITS
+  if ((top.kind === 'group') !== (bottom.kind === 'group')) return 2 * S
+  if (bottom.kind === 'set' && bottom.expanded === true) return 2 * S
+  if (top.kind === 'beatmap' && bottom.kind === 'set') return 2 * S
+  if (top.kind === 'beatmap' || bottom.kind === 'beatmap') return S
+  return -S
+}
+
+/**
+ * 官方 `updateYPositions`（`Carousel.cs:428-457`）：每一项的 `CarouselYPosition`（px，从 `start` 起）。
+ * 可见项之前加它与上一个可见项之间的间距（首个可见项不加），再占自己的高；不可见项高 0、不加间距，位置取当时的累计值（= 上一个可见项的底）。
+ * 高与间距各按布局单位 1/64 px 量化一次（Chromium LayoutUnit）。
+ */
+export function officialPositions(items: readonly LayoutItem[], o: Official, start = 0): number[] {
+  const positions: number[] = []
+  let y = start
+  let previous: LayoutItem | null = null
+  for (const item of items) {
+    if (item.visible && previous !== null) y += quantise(spacingUnitsSetsTogether(previous, item) * o.u)
+    positions.push(y)
+    if (item.visible) {
+      y += quantise(PANEL_UNITS[item.kind] * o.u)
+      previous = item
+    }
+  }
+  return positions
+}
+
 /**
  * 官方 `Math.Max(1, Scroll.Panels.Count / 2)`：`Scroll.Panels` 是显示窗口 `[first, last]` 里**可见**面板的个数。
- *   · 官方 y 坐标：首项 y = vhh；可见项高 = 面板高、之间不加间距（43n 才有）；不可见项高 0、位置取当时的累计值（`:436-457`）。
+ *   · 官方 y 坐标：首项 y = vhh，之后按 `officialPositions`（43n 起含面板间距，`BeatmapCarousel.cs:66-93`）。
  *   · 窗口：`visibleUpperBound = Scroll.Current − BleedTop`、`visibleBottomBound = Scroll.Current + Scroll.DrawHeight + BleedBottom`，两头各外扩 100 单位（`:1057-1063`、`BeatmapCarousel.cs:98`）；
  *     `Scroll.DrawHeight = 2·vhh − BleedTop − BleedBottom`（`:963`）。`Scroll.Current` 与本仓的 scrollTop 同一量（选中项居中时两边的滚动位置相等，见 `Carousel.cs:1017`）。
  *   · 取窗口：.NET `List.BinarySearch`（命中返回命中下标，未命中返回插入点的按位取反），两头各退一项（`:1068-1069`）。
  */
-export function pageSizeExpected(items: readonly { kind: PanelKindName; visible: boolean }[], o: Official, scrollTop: number): number {
-  const positions: number[] = []
-  let y = o.vhh
-  for (const item of items) {
-    positions.push(y)
-    if (item.visible) y += quantise(PANEL_UNITS[item.kind] * o.u)
-  }
+export function pageSizeExpected(items: readonly LayoutItem[], o: Official, scrollTop: number): number {
+  const positions = officialPositions(items, o, o.vhh)
   const drawHeight = 2 * o.vhh - o.bleedTop - o.bleedBottom
   const upper = scrollTop - o.bleedTop - 100 * o.u
   const lower = scrollTop + drawHeight + o.bleedBottom + 100 * o.u
@@ -529,6 +568,27 @@ export function pageSizeExpected(items: readonly { kind: PanelKindName; visible:
   let count = 0
   for (let i = first; i <= last; i++) if (items[i]!.visible) count++
   return Math.max(1, Math.floor(count / 2))
+}
+
+/**
+ * 等面板的绘制位置追上目标位置（43n）：官方面板的绘制位置每帧向目标做阻尼（`Carousel.cs:996-997`，半衰期 50 ms），新出现的面板从上一块面板下面「长出来」
+ * （`Carousel.cs:1100-1146`）。`settle` 只等滚动停下；量面板的绘制位置、点面板上的东西之前还要等每块面板的剩余距离归零。
+ * 读法：产品把剩余距离写成面板 `transform: translate(弧形偏移, 剩余距离)` 的第二个分量，到位后是 `0px`（`songSelectPanelDamping.ts` 文件头）。
+ */
+export async function panelsSettled(page: Page): Promise<void> {
+  await page.getByTestId('beatmap-sets').evaluate(
+    (list) =>
+      new Promise<void>((resolve, reject) => {
+        const started = performance.now()
+        const step = (): void => {
+          const moving = [...list.querySelectorAll<HTMLElement>('[data-panel-kind]')].some((el) => !/,\s*0px\)$/.test(el.style.transform))
+          if (!moving) resolve()
+          else if (performance.now() - started > 5000) reject(new Error('面板的绘制位置 5 s 内没有追上目标位置'))
+          else requestAnimationFrame(step)
+        }
+        step()
+      }),
+  )
 }
 
 // ---- 43m-b：滚轮与右键绝对滚动的读法 ------------------------------------------------------------------------------

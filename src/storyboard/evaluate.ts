@@ -224,20 +224,27 @@ function spriteLifetimeEnd(sprite: StoryboardSprite): number {
   return Number.isFinite(latest) ? latest : 0
 }
 
-function compileSprite(sprite: StoryboardSprite): CompiledSprite {
-  const loops = sprite.loops
-  const compiled: CompiledCommandGroup = {
-    x: compileProperty(sprite.commands.x, loops, (g) => g.x),
-    y: compileProperty(sprite.commands.y, loops, (g) => g.y),
-    scale: compileProperty(sprite.commands.scale, loops, (g) => g.scale),
-    vectorScale: compileProperty(sprite.commands.vectorScale, loops, (g) => g.vectorScale),
-    rotation: compileProperty(sprite.commands.rotation, loops, (g) => g.rotation),
-    colour: compileProperty(sprite.commands.colour, loops, (g) => g.colour),
-    alpha: compileProperty(sprite.commands.alpha, loops, (g) => g.alpha),
-    additive: compileProperty(sprite.commands.additive, loops, (g) => g.additive),
-    flipH: compileProperty(sprite.commands.flipH, loops, (g) => g.flipH),
-    flipV: compileProperty(sprite.commands.flipV, loops, (g) => g.flipV),
+/**
+ * 把一个命令组（顶层命令 + 循环组）编译成"每个属性一条按 startTime 升序的扁平数组"。精灵与视频共用
+ * （视频在官方也走同一个 `StoryboardSprite.ApplyTransforms`，`StoryboardVideo : StoryboardSprite`，37b 段 B）。
+ */
+export function compileCommandGroup(commands: CommandGroup, loops: readonly LoopGroup[]): CompiledCommandGroup {
+  return {
+    x: compileProperty(commands.x, loops, (g) => g.x),
+    y: compileProperty(commands.y, loops, (g) => g.y),
+    scale: compileProperty(commands.scale, loops, (g) => g.scale),
+    vectorScale: compileProperty(commands.vectorScale, loops, (g) => g.vectorScale),
+    rotation: compileProperty(commands.rotation, loops, (g) => g.rotation),
+    colour: compileProperty(commands.colour, loops, (g) => g.colour),
+    alpha: compileProperty(commands.alpha, loops, (g) => g.alpha),
+    additive: compileProperty(commands.additive, loops, (g) => g.additive),
+    flipH: compileProperty(commands.flipH, loops, (g) => g.flipH),
+    flipV: compileProperty(commands.flipV, loops, (g) => g.flipV),
   }
+}
+
+function compileSprite(sprite: StoryboardSprite): CompiledSprite {
+  const compiled = compileCommandGroup(sprite.commands, sprite.loops)
   return {
     sprite,
     compiled,

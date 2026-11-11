@@ -86,6 +86,8 @@ export interface OsuCircleReading {
   readonly index: number
   readonly kind: 'argon' | 'legacy'
   readonly sliderHead: boolean
+  /** 22l：这个圈的强调色（0xRRGGBB）：开 SY 是时值色，否则是皮肤的连击色。内置外观读外填充的 tint，旧版读圈体的 tint。 */
+  readonly accentTint: number
   /** 物件容器的位置（画布像素）：摇晃不动它（失败掉落才写它）。 */
   readonly x: number
   readonly y: number
@@ -147,6 +149,10 @@ export interface OsuSliderReading {
   readonly bodyShakeX: number
   readonly partsShakeX: number
   readonly bodyAlpha: number
+  /** 22l：本帧写进滑条身的强调色（0xRRGGBB，滑条开始时刻的颜色；球与跟随圈同取这个）。 */
+  readonly bodyTint: number
+  /** 22l：导入皮肤的尾圆片 tint（尾自己的强调色：开 SY 取滑条结束时刻的时值色）；尾不显示时是上一次的值。 */
+  readonly tailTint: number
   /** 17f：内置滑条体淡入 / 淡出时整体透明度滤镜的 alpha；稳态（不经滤镜）与导入皮肤为 null。 */
   readonly bodyFadeFilterAlpha: number | null
   readonly ballVisible: boolean

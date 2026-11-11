@@ -27,6 +27,7 @@ import type {
 } from './types.ts'
 import { spriteLifetimeStart } from './evaluate.ts'
 import { spriteHasCommands } from './storyboardQueries.ts'
+import { isVideoPath } from '../beatmap/videoExtensions.ts'
 import { MAX_COORDINATE_VALUE, officialParseDouble, officialParseEventType, officialParseFloat, officialParseInt, officialTryParseInt } from '../beatmap/legacyNumber.ts'
 
 /** 命令行挂靠的元素：精灵与视频都有 `commands` 与 `loops`（官方 `StoryboardVideo` 继承自 `StoryboardSprite`，`StoryboardVideo.cs:10`）。 */
@@ -134,17 +135,6 @@ function parseAnimationLoopType(token: string): AnimationLoopType {
 
 function cleanFilename(path: string): string {
   return path.replace(/\\\\/g, '\\').replace(/^"+|"+$/g, '').replace(/\\/g, '/')
-}
-
-/** 官方 `SupportedExtensions.VIDEO_EXTENSIONS`（`osu.Game/Utils/SupportedExtensions.cs:8`）。
- *  `src/beatmap/parser.ts:62` 有同一份，但没有导出，而且 `src/beatmap/` 不在 37b 段 A 的可改范围，所以这里各抄一份；两处改动要同步。 */
-const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['.mp4', '.mov', '.avi', '.flv', '.mpg', '.wmv', '.m4v'])
-
-/** 官方 `Path.GetExtension(path).ToLowerInvariant()`（`LegacyStoryboardDecoder.cs:147`）：文件名里最后一个点起的部分，没有点时为空串。 */
-function videoExtension(path: string): string {
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  const dot = name.lastIndexOf('.')
-  return dot < 0 ? '' : name.slice(dot).toLowerCase()
 }
 
 /** 官方 `split[i]` 的索引访问（LegacyStoryboardDecoder.cs 各处）：字段不存在就抛错，由逐行 catch 丢掉这一行（LegacyDecoder.cs:66-73）。
@@ -450,7 +440,7 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
           // 所以后面的命令行没有地方挂，照官方落空。
           const offset = parseVideoOffset(split[1])
           const path = cleanFilename(field(split, 2))
-          if (VIDEO_EXTENSIONS.has(videoExtension(path))) {
+          if (isVideoPath(path)) {
             const video: StoryboardVideo = { kind: 'video', startTime: offset, path, commands: emptyCommandGroup(), loops: [] }
             layers.get('Video').elements.push(video)
             currentElement = video
@@ -586,10 +576,9 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
     }
   }
 
-  // 官方 `Storyboard.PrimaryVideo`（`Storyboard.cs:57`）：`Video` 图层里的第一个 `StoryboardVideo`。
-  const primaryVideo = layers.get('Video').elements.find((e): e is StoryboardVideo => e.kind === 'video') ?? null
-
-  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime, earliestEventTime, primaryVideo }
+  // 官方 `Storyboard.PrimaryVideo`（`Storyboard.cs:57`）只给编辑器用；游玩里 Video 层每个可画元素都建 drawable（`DrawableStoryboardLayer.cs`），
+  // 所以这里不挑「主视频」，视频元素逐条留在 Video 层里。
+  return { layers: allLayers, useSkinSprites, widescreenStoryboard, latestEventTime, earliestEventTime }
 }
 
 /** 单个元素的"结束时刻"——采样事件用自己的触发时刻当结束时刻（对齐官方

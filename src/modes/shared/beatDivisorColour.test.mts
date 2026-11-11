@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { beatSnapTimeFor, closestBeatDivisor, divisorTint, PREDEFINED_DIVISORS } from './beatSnapColour.ts'
-import type { TimingControlPoint } from '../../beatmap/controlPoints.ts'
+import { beatDivisorTintAt, closestBeatDivisor, divisorTint, PREDEFINED_DIVISORS } from './beatDivisorColour.ts'
+import { ControlPointInfo, type TimingControlPoint } from '../../beatmap/controlPoints.ts'
 
 function timingPoint(time: number, beatLength: number): TimingControlPoint {
   return { kind: 'timing', time, beatLength, timeSignature: 4, omitFirstBarLine: false }
@@ -214,18 +214,17 @@ test('12 与 5/7/9 不同色，12 与 8 不同色', () => {
   assert.notEqual(divisorTint(12), divisorTint(8))
 })
 
-test('beatSnapTimeFor：单键用 time', () => {
-  assert.equal(beatSnapTimeFor('tap', { kind: 'tap', time: 1234 }), 1234)
+test('beatDivisorTintAt：按时刻所在的计时点查网格，换速后网格随之改变（mania、osu!、catch 共用的入口）', () => {
+  const cp = new ControlPointInfo()
+  cp.add(0, timingPoint(0, 500))
+  cp.add(2000, timingPoint(2000, 300))
+  assert.equal(beatDivisorTintAt(cp, 1250), divisorTint(2)) // 第一段：1250 = 2.5 拍
+  assert.equal(beatDivisorTintAt(cp, 2300), divisorTint(1)) // 第二段拍长 300：2000 + 300 是整拍（沿用第一段的 500 则不是）
+  assert.equal(beatDivisorTintAt(cp, 2150), divisorTint(2)) // 第二段的半拍
 })
 
-test('beatSnapTimeFor：长条头用 headTime', () => {
-  assert.equal(beatSnapTimeFor('holdHead', { kind: 'hold', headTime: 1000, tailTime: 1500 }), 1000)
-})
-
-test('beatSnapTimeFor：长条尾用结束时刻 tailTime（HoldNote.cs:37、:52）', () => {
-  assert.equal(beatSnapTimeFor('holdTail', { kind: 'hold', headTime: 1000, tailTime: 1500 }), 1500)
-})
-
-test('beatSnapTimeFor：长条身不上色，返回 null（DrawableHoldNoteBody 没有染色代码）', () => {
-  assert.equal(beatSnapTimeFor('holdBody', { kind: 'hold', headTime: 1000, tailTime: 1500 }), null)
+test('beatDivisorTintAt：没有计时点时用默认的 1000 ms 拍长（官方 TimingControlPoint.DEFAULT）', () => {
+  const cp = new ControlPointInfo()
+  assert.equal(beatDivisorTintAt(cp, 3000), divisorTint(1))
+  assert.equal(beatDivisorTintAt(cp, 3500), divisorTint(2))
 })

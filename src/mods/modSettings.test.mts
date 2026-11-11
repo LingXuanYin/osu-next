@@ -36,7 +36,7 @@ function settingOf(mode: RulesetId, acronym: string, key: string): SettingRule {
 
 function numberOf(mode: RulesetId, acronym: string, key: string): NumberSettingRule {
   const rule = settingOf(mode, acronym, key)
-  if (rule.kind === 'bool' || rule.kind === 'enum') throw new Error(`${mode}/${acronym}.${key} 不是数字设置`)
+  if (rule.kind !== 'double' && rule.kind !== 'float' && rule.kind !== 'int') throw new Error(`${mode}/${acronym}.${key} 不是数字设置`)
   return rule
 }
 
@@ -48,6 +48,8 @@ function nonDefault(rule: SettingRule): ModSettingValue {
     if (other === undefined) throw new Error(`${rule.key} 没有第二个成员`)
     return other.value
   }
+  if (rule.kind === 'seed') return 12345
+  if (rule.kind === 'difficulty') return rule.max
   return rule.max
 }
 
@@ -68,7 +70,7 @@ test('规则表：同一模式里每个 mod 只登记一次，设置键在一个
 test('规则表：数字设置的默认值在域内；域的两端与默认值都在精度格上（取值后不变）', () => {
   for (const { mode, acronym, settings } of pairs()) {
     for (const rule of settings) {
-      if (rule.kind === 'bool' || rule.kind === 'enum') continue
+      if (rule.kind !== 'double' && rule.kind !== 'float' && rule.kind !== 'int') continue
       const where = `${mode}/${acronym}.${rule.key}`
       assert.ok(rule.min <= rule.default && rule.default <= rule.max, where)
       assert.equal(normalizeNumberSetting(rule, rule.default, rule.min, rule.max), rule.default, `${where} 默认值`)
@@ -78,10 +80,11 @@ test('规则表：数字设置的默认值在域内；域的两端与默认值�
   }
 })
 
-test('规则表：只有 adjust_pitch 不露出面板（brief 中途裁定 1：23c 落地前不露出）', () => {
+test('规则表：只有 WU / WD / AS 的 adjust_pitch 不露出面板（DT / HT 的自 23c 露出）', () => {
   for (const { mode, acronym, settings } of pairs()) {
     for (const rule of settings) {
-      assert.equal(rule.panelVisible, rule.key !== 'adjust_pitch', `${mode}/${acronym}.${rule.key}`)
+      const hidden = rule.key === 'adjust_pitch' && ['WU', 'WD', 'AS'].includes(acronym)
+      assert.equal(rule.panelVisible, !hidden, `${mode}/${acronym}.${rule.key}`)
     }
   }
   assert.ok(settingOf('osu', 'DT', 'adjust_pitch').key === 'adjust_pitch')
@@ -138,7 +141,7 @@ test('每个设置项的默认值等于规则表（模型的默认值接线）',
 test('每个数字设置项的域等于规则表：低于下限钳到下限，高于上限钳到上限', () => {
   for (const { mode, acronym, settings } of pairs()) {
     for (const rule of settings) {
-      if (rule.kind === 'bool' || rule.kind === 'enum') continue
+      if (rule.kind !== 'double' && rule.kind !== 'float' && rule.kind !== 'int') continue
       const where = `${mode}/${acronym}.${rule.key}`
       if (rule.key === 'mute_combo_count') continue // 下限随 inverse_muting 变，见联动用例
       assert.equal(normalizeNumberSetting(rule, rule.min - 1000, rule.min, rule.max), rule.min, `${where} 下溢`)
