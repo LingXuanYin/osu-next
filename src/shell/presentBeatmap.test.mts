@@ -1,0 +1,40 @@
+// `presentBeatmap.ts` 的单测：完成通知点开后「要跳到哪个谱面集」的信箱。出处：官方 `OsuGame.PresentBeatmap`（`OsuGame.cs:704-772`）
+// 经 `PerformFromScreen` 等屏幕就位再执行（`PerformFromMenuRunner.cs:70-129`）——请求发出时选歌页不一定挂着，所以请求要留存到有人接。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  requestPresentBeatmapSet,
+  peekPresentRequest,
+  consumePresentRequest,
+  subscribePresentRequests,
+  resetPresentRequestsForTest,
+} from './presentBeatmap.ts'
+
+test.beforeEach(() => resetPresentRequestsForTest())
+
+test('请求在没人订阅时也留存，直到被取走；取走之后清空', () => {
+  assert.equal(peekPresentRequest(), null)
+  requestPresentBeatmapSet('set-1')
+  assert.equal(peekPresentRequest(), 'set-1', 'peek 不清')
+  assert.equal(peekPresentRequest(), 'set-1')
+  assert.equal(consumePresentRequest(), 'set-1')
+  assert.equal(peekPresentRequest(), null)
+  assert.equal(consumePresentRequest(), null, '取过之后再取是空')
+})
+
+test('后一个请求顶掉前一个（官方 PerformFromScreen 先 Cancel 上一个 runner，OsuGame.cs:1000）', () => {
+  requestPresentBeatmapSet('set-1')
+  requestPresentBeatmapSet('set-2')
+  assert.equal(consumePresentRequest(), 'set-2')
+})
+
+test('订阅者在请求发出时被通知；退订之后不再通知', () => {
+  const seen: Array<string | null> = []
+  const unsubscribe = subscribePresentRequests(() => seen.push(peekPresentRequest()))
+  requestPresentBeatmapSet('set-1')
+  assert.deepEqual(seen, ['set-1'])
+  unsubscribe()
+  requestPresentBeatmapSet('set-2')
+  assert.deepEqual(seen, ['set-1'])
+})

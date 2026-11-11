@@ -27,6 +27,22 @@ export function drawerMustCloseFor(settingsOpen: boolean, inGameplay: boolean): 
   return settingsOpen && inGameplay
 }
 
+/**
+ * 38h（D391）纯判断：通知处理门此刻该不该开。官方 `NotificationOverlay.updateProcessingMode()`（`NotificationOverlay.cs:132-146`）看当前屏幕的
+ * `OverlayActivationMode`，`Disabled` 时不处理 Post、并收走正在显示的 toast；两处是 `Disabled`：
+ *   · 启动屏——`Loader` 与 `IntroScreen` 都是 `StartupScreen`，`InitialOverlayActivationMode => Disabled`（`StartupScreen.cs:19`）；
+ *   · 判定中——`Player.cs:547-559`：只有 `playingState == Playing`，休息与暂停回到 `UserTriggered`。
+ * 过渡屏（`PlayerLoader`）期间 `inGameplay` 为假，壳层照常可用（`PlayerLoader.cs:59`）。`App.svelte` 的 `$effect` 读它调 `setNotificationsProcessing`。
+ */
+export function notificationsProcessingFor(input: {
+  screenName: string
+  inGameplay: boolean
+  playingState: 'notPlaying' | 'break' | 'playing'
+}): boolean {
+  if (input.screenName === 'intro') return false
+  return !input.inGameplay || input.playingState !== 'playing'
+}
+
 const openOverlays = new Set<OverlayKind>()
 
 export function setOverlayOpen(kind: OverlayKind, isOpen: boolean): void {

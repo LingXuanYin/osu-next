@@ -10,7 +10,7 @@
 // 「失败」= 失败的 outcome（解析失败与库读写失败都算），加读文件失败的个数（10b 裁定 2 把读失败算进失败个数；
 // 它不进 importOszFiles，没有 outcome）。因取消没处理的文件既不算成功也不算失败。
 
-import type { ImportResult } from './import.ts'
+import type { ImportOutcome, ImportResult } from './import.ts'
 
 export interface ImportSummaryInput {
   /** `importOszFiles` 的结果：outcomes、cancelled（令牌状态）、unprocessed（因取消没处理的个数）。 */
@@ -49,4 +49,15 @@ export function summarizeImport({ result, total, readFailed }: ImportSummaryInpu
     total,
     someUnprocessed: result.unprocessed > 0,
   }
+}
+
+/** 完成通知点开后要选中的谱面集：按处理顺序第一个成功的 outcome（官方 `RealmArchiveModelImporter.cs:181-189` 的
+ *  `PresentImport(imported)` → `OsuGame.cs:1072` `PresentBeatmap(items.First().Value)`；重复返回库里已有的模型，也在 `imported` 里，`:135-136`）。
+ *  没有成功的返回 `null`：官方 `imported.Count > 0` 才挂点击动作（`:181`）。 */
+export function firstImportedSetId(outcomes: readonly ImportOutcome[]): string | null {
+  for (const outcome of outcomes) {
+    if (outcome.kind === 'imported' || outcome.kind === 'replaced') return outcome.id
+    if (outcome.kind === 'duplicate') return outcome.existingId
+  }
+  return null
 }
