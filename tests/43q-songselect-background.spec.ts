@@ -238,9 +238,14 @@ test.describe('43q 按住揭示', () => {
     await idleAfter('右键')
     await page.mouse.up({ button: 'right' })
 
+    // 面板上的点要在右键之后现取：右键在中列空白处按下会开始绝对滚动（43m，`Carousel.ScrollContainer.cs:193-231`），列表被滚走（本机 scrollTop 208 → 286），
+    // `readyForReveal` 里先算好的面板中心就落进了面板之间的空隙（命中 `.ss-list`）。`pointerPoints` 取的是真实挂载的面板元素的矩形，此刻列表已静止（松开即停）。
+    // 筛选栏、页脚、左列不随列表滚动，沿用先算好的。
+    const panelPoint = (await pointerPoints(page, U)).list
+
     // 面板上、筛选栏区、页脚、左列
     for (const [label, region, point] of [
-      ['面板上', 'panel', points.list],
+      ['面板上', 'panel', panelPoint],
       ['筛选栏区', 'controls', points.controls],
       ['页脚', 'footer', points.footer],
       ['左列', 'left', points.left],
