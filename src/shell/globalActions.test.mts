@@ -19,7 +19,7 @@ function keyOf(name: string, mods: { ctrl?: boolean; alt?: boolean; shift?: bool
 }
 
 /** 按下一个键：`pressed` 是按住的全部物理键（含修饰键与触发键）。 */
-function press(physical: PhysicalKey, pressed: readonly PhysicalKey[], opts: { repeat?: boolean; target?: GlobalKeyEvent['target'] } = {}): GlobalKeyEvent {
+function press(physical: PhysicalKey, pressed: readonly PhysicalKey[], opts: { repeat?: boolean; target?: GlobalKeyEvent['target']; handledLocally?: boolean } = {}): GlobalKeyEvent {
   const mods = { ctrl: pressed.includes('control'), alt: pressed.includes('alt'), shift: pressed.includes('shift') }
   return {
     target: opts.target ?? null,
@@ -27,6 +27,7 @@ function press(physical: PhysicalKey, pressed: readonly PhysicalKey[], opts: { r
     physicalKey: physical,
     repeat: opts.repeat ?? false,
     pressedKeys: new Set(pressed),
+    handledLocally: opts.handledLocally ?? false,
   }
 }
 
@@ -206,6 +207,22 @@ test('焦点在文本框里：文本框自己处理的键不分发（D181）；�
   calls.length = 0
   assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'arrowup'], { target: SEARCH_BOX }), ctxWith(), handlers), true, '搜索框不处理 Alt+↑，照常分发')
   assert.deepEqual(calls, ['increaseVolume'])
+})
+
+test('屏幕已经处理了的键（选歌页 F1 开 Mods、F3 开 Options）：audioControl 与 overlays 不再分发；general 与框架热键照常（GlobalActionContainer.cs:35-45 排序 + 框架 KeyBindingContainer.cs:292-294 处理了就停）', () => {
+  const { calls, handlers } = recorder()
+  // 官方 songSelect 类排在 audioControl 之前：选歌页收了 F1（ToggleModSelection），MusicPrev 不再触发。
+  assert.equal(dispatchGlobalKey(press('f1', ['f1'], { handledLocally: true }), ctxWith(), handlers), false, 'F1 已被选歌页处理')
+  assert.equal(dispatchGlobalKey(press('f3', ['f3'], { handledLocally: true }), ctxWith(), handlers), false, 'F3 已被选歌页处理')
+  assert.equal(dispatchGlobalKey(press('n', ['control', 'n'], { handledLocally: true }), ctxWith(), handlers), false, 'overlays 排在最后')
+  assert.deepEqual(calls, [])
+  // general 与框架热键排在屏幕的键之前（`globalKeyBindings` 是 Concat 的第一段；框架容器 Prioritised），不受屏幕是否处理影响。
+  assert.equal(dispatchGlobalKey(press('f12', ['f12'], { handledLocally: true }), ctxWith(), handlers), true)
+  assert.equal(dispatchGlobalKey(press('f7', ['control', 'f7'], { handledLocally: true }), ctxWith(), handlers), true)
+  assert.deepEqual(calls, ['takeScreenshot', 'cycleFrameSync'])
+  calls.length = 0
+  assert.equal(dispatchGlobalKey(press('f1', ['f1']), ctxWith(), handlers), true)
+  assert.deepEqual(calls, ['musicPrev'])
 })
 
 test('处理函数返回 false 时继续往下找同一个键的动作（官方 KeyBindingContainer 逐个调用）', () => {
