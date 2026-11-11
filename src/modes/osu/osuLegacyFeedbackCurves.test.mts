@@ -20,6 +20,7 @@ import {
   legacyKiaiFlashAlphaAt,
   legacyKiaiFlashColour,
   legacyKiaiTint,
+  legacySliderBallFrameLengthMs,
   writeLegacyJudgementOld,
   writeLegacyParticle,
   writeLegacyTickHit,
@@ -413,4 +414,13 @@ test('旧版跟随圈：事件顺序不影响结果；时间线只在事件（�
   assert.equal(legacyFollowCircleTimelineMatches(timeline, [press(1001), a[1]!]), false)
   const shuffled = [a[1]!, a[0]!]
   near(legacyFollowCircleAt(shuffled, 2100).scale, 2.1)
+})
+
+// 39g：滑条球的帧长（`LegacySliderBall.cs:118-120`）：max(0.15 / 滑条速度 × SIXTY_FRAME_TIME, SIXTY_FRAME_TIME)，SIXTY_FRAME_TIME = 1000 / 60（`LegacySkinExtensions.cs:225`）；速度是 osu 像素 / ms。
+// 手算：速度 0.28（SliderMultiplier 1.4、拍长 500）：0.15 / 0.28 × 16.6667 = 8.9286 < 16.6667 → 16.6667；速度 0.1：0.15 / 0.1 × 16.6667 = 25；速度 0.05：50；0.15 恰好 1 × 16.6667。
+test('滑条球帧长：慢滑条（速度 < 0.15）拉长，快滑条夹在 1000 / 60', () => {
+  near(legacySliderBallFrameLengthMs(0.28), 1000 / 60)
+  near(legacySliderBallFrameLengthMs(0.15), 1000 / 60)
+  near(legacySliderBallFrameLengthMs(0.1), 25)
+  near(legacySliderBallFrameLengthMs(0.05), 50)
 })

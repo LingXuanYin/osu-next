@@ -176,9 +176,11 @@ function tinyWavDataUri(tag: number): string {
 class FakeSkin implements SkinSource {
   #samples: Map<string, string>
   #hasUserSkin: boolean
-  constructor(samples: Record<string, string> = {}, opts: { hasUserSkin?: boolean } = {}) {
+  #config: Record<string, unknown>
+  constructor(samples: Record<string, string> = {}, opts: { hasUserSkin?: boolean; config?: Record<string, unknown> } = {}) {
     this.#samples = new Map(Object.entries(samples))
     this.#hasUserSkin = opts.hasUserSkin ?? false
+    this.#config = opts.config ?? {}
   }
   /** 39b 号票：`ComposedSkin.hasUserSkin()` 的假实现——供 layered 采样静音那组测试驱动。 */
   hasUserSkin(): boolean {
@@ -198,8 +200,8 @@ class FakeSkin implements SkinSource {
   getComboColour(): RgbColour {
     return { r: 255, g: 255, b: 255 }
   }
-  getConfig<T>(): T | undefined {
-    return undefined
+  getConfig<T>(key: string): T | undefined {
+    return this.#config[key] as T | undefined
   }
 }
 
@@ -2818,4 +2820,70 @@ test('27 连发提示音：同一份合成只解码一次；seek 静音窗口里
       [true, 1.1375],
     ],
   )
+})
+
+// ---------------------------------------------------------------------
+// 39g：`LayeredHitSounds`（`LegacySkinTransformer.cs:31-33`）——皮肤声明 0 时层叠采样（`IsLayered`）这一层不发声，不再往后面的层找
+// ---------------------------------------------------------------------
+
+const LAYERED_NORMAL = { name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: true } as const
+const PLAIN_CLAP = { name: 'hitclap', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '', isLayered: false } as const
+
+for (const mode of ['osu', 'taiko', 'catch'] as const) {
+  test(`playHitSamples: ${mode} 模式 + 皮肤声明 LayeredHitSounds=0 → isLayered 的采样不响，非 layered 的同一批仍然响`, async () => {
+    const audio = makeAudioBus()
+    const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), 'normal-hitclap': tinyWavDataUri(2) }, { config: { LayeredHitSounds: false } })
+    const player = new SamplePlayer({ skin, audio })
+    player.setBeatmap({ archive: null, mode })
+
+    player.playHitSamples([LAYERED_NORMAL, PLAIN_CLAP])
+    await flushMicrotasks()
+
+    const ctx = audio.context as unknown as FakeAudioContext
+    assert.equal(ctx.decodedBuffers.length, 1, '只有非 layered 的 hitclap 播放')
+    assert.equal(ctx.decodedBuffers[0].firstByte, 2)
+  })
+}
+
+test('playHitSamples: LayeredHitSounds=1 与未声明 → 层叠采样照常播放（官方只在显式 false 时静音，`:32`）', async () => {
+  for (const config of [{ LayeredHitSounds: true }, {}]) {
+    const audio = makeAudioBus()
+    const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1) }, { config })
+    const player = new SamplePlayer({ skin, audio })
+    player.setBeatmap({ archive: null, mode: 'osu' })
+
+    player.playHitSamples([LAYERED_NORMAL])
+    await flushMicrotasks()
+
+    const ctx = audio.context as unknown as FakeAudioContext
+    assert.equal(ctx.decodedBuffers.length, 1, `config=${JSON.stringify(config)} 时层叠采样应该播放`)
+  }
+})
+
+test('playHitSamples: LayeredHitSounds=0 只拦皮肤这一层——谱面自带的同名层叠采样照常播放（谱面皮肤层先于玩家层答出）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal2': tinyWavDataUri(1) }, { config: { LayeredHitSounds: false } })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({ 'normal-hitnormal2.wav': bytesOf(9, 9, 9) }), mode: 'osu' })
+
+  player.playHitSamples([{ ...LAYERED_NORMAL, index: 2 }])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.equal(ctx.decodedBuffers[0].firstByte, 9, '播放的是谱面归档里的那个')
+})
+
+test('playWhiffSamples: LayeredHitSounds=0 同样拦层叠采样（按键反馈路径）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), 'normal-hitclap': tinyWavDataUri(2) }, { config: { LayeredHitSounds: false } })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: null, mode: 'taiko' })
+
+  player.playWhiffSamples([LAYERED_NORMAL, PLAIN_CLAP])
+  await flushMicrotasks()
+
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1, '层叠采样不播放')
+  assert.equal(ctx.decodedBuffers[0].firstByte, 2)
 })

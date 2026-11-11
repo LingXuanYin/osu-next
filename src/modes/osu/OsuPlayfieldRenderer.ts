@@ -108,6 +108,7 @@ import {
   legacyFollowCircleTimelineMatches,
   legacyKiaiFlashAlphaAt,
   legacyKiaiFlashColour,
+  legacySliderBallFrameLengthMs,
   writeLegacyHitCircle,
   type LegacyFollowCircleEventKind,
   type LegacyFollowCircleTimeline,
@@ -726,12 +727,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         this.sliderAssigned.set(s.index, visual)
         // 39d 修复轮 3：滑条球/反向箭头不吃连击色（`LegacySliderBall.cs:91-95`、
         // `LegacyReverseArrow.cs:71`，本仓修复轮 2 曾经把"吃连击色"当预期锁进 spec，是错的）。
-        // 滑条球只在皮肤声明 `AllowSliderBallTint: 1` 时才吃连击色，默认（含大多数导入皮肤）是
-        // 皮肤自己的 `SliderBall:` 颜色，本仓未解析该颜色键，缺省按官方同款缺省值白色处理。
+        // 滑条球只在皮肤声明 `AllowSliderBallTint: 1` 时才吃连击色，否则是皮肤自己的 `[Colours] SliderBall`，没声明为白（`LegacySliderBall.cs:47`，
+        // 39g 起读这个键；两个值都取自答出这个球的那一层，见 `osuLegacySkin.ts` 的 `LegacySliderBallSkin`）。
         // 反向箭头在导入皮肤路径下官方公式恒等于纯白（黑色分支只在贴图来自内置默认皮肤时可能触发，
         // 与本仓讨论的导入皮肤场景无关）。
-        const allowSliderBallTint = currentSkin.getConfig<boolean>('AllowSliderBallTint') ?? false
-        visual.ball.tint = allowSliderBallTint ? rgbToPixiTint(accentOf(s.head.accent, s.comboIndex)) : 0xffffff
+        const ballSkin = this.legacy.sliderBall
+        visual.ball.tint = ballSkin === null ? 0xffffff : ballSkin.allowTint ? rgbToPixiTint(accentOf(s.head.accent, s.comboIndex)) : rgbToPixiTint(ballSkin.colour)
       }
 
       this.updateSliderVisual(visual, s, trackTimeMs, transform, argonCircles)
@@ -961,7 +962,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 
     // 滑条球。内置（`sliderball` 不是导入皮肤的）画 Argon 球：开始时刻起 200 ms 淡入、结束判定后 50 ms 淡出，所以显示窗口比旧的多 50 ms；导入皮肤那一路不变。
     const showBall = trackTimeMs >= s.startTime && trackTimeMs <= s.endTime
-    const argonBall = getSkinTextureScale('sliderball') === undefined
+    const legacyBall = this.legacy.sliderBall
+    const argonBall = legacyBall === null
     const showArgonBall = argonBall && trackTimeMs >= s.startTime && trackTimeMs <= s.endTime + ARGON_BALL_FADE_OUT_MS
     // 17b S2b：跟随圈。内置那一路照 Argon 的四态（`followCircleAt`：按下、松开、tick 脉冲、结束），滑条结束之后还要走完 300 ms 的收尾。
     // 39m：导入皮肤带 `sliderfollowcircle`（单张或 `-0` 起的帧序列，`create()` 里逐层取第一个答的）时画旧版跟随圈（`LegacyFollowCircle.cs:31-57` 的四态，与 Argon 不同，
@@ -990,11 +992,15 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       } else {
         visual.ballArgon.hide()
       }
-      if (showBall && !argonBall) {
-        const ballSize = legacyCircleElementSize('sliderball', visual.ball, s.radius, k, diameterCanvasPx)
+      if (showBall && legacyBall !== null) {
+        // 39g：逐帧（`LegacySliderBall.cs:118-127`）：帧长按这条滑条的速度算（osu 像素 / ms = 路径长 / 一程时长），动画起点同其它跟着物件的动画（`DrawableHitObject.cs:472-474`：开始时刻 − 提前量），循环。
+        const velocity = s.spanDuration > 0 ? s.geometry.distance / s.spanDuration : 0
+        const frame = legacyBall.frames[legacyAnimationFrameIndex(trackTimeMs, s.startTime - s.preemptMs, legacyBall.frames.length, legacySliderBallFrameLengthMs(velocity), true)]!
+        setTextureIfChanged(visual.ball, frame.texture)
+        const factor = (s.radius / OBJECT_RADIUS) * k
         visual.ball.position.set(pos.x, pos.y)
-        visual.ball.width = ballSize.width
-        visual.ball.height = ballSize.height
+        visual.ball.width = (frame.texture.width / frame.scale) * factor
+        visual.ball.height = (frame.texture.height / frame.scale) * factor
       }
       if (showFollow) {
         visual.follow.position.set(pos.x, pos.y)
@@ -1484,6 +1490,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
               overlayAlpha: v.overlay.alpha,
               overlayWidthPx: v.overlay.width,
               numberScale: v.glyphRow ? v.glyphRow.container.scale.x / (HITCIRCLE_TEXT_SCALE * (c.radius / OBJECT_RADIUS) * k) : v.number.scale.x,
+              overlayChildIndex: v.shakeBox.children.indexOf(v.overlay),
+              numberChildIndex: v.shakeBox.children.indexOf(v.glyphRow ? v.glyphRow.container : v.number),
               flash: {
                 visible: v.flash.visible,
                 alpha: v.flash.alpha,
@@ -1530,6 +1538,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           ballVisible: v.ballArgon.root.visible || v.ball.visible,
           ballX: v.ballArgon.root.visible ? v.ballArgon.root.position.x : v.ball.position.x,
           ballY: v.ballArgon.root.visible ? v.ballArgon.root.position.y : v.ball.position.y,
+          ballWidthPx: v.ball.width,
+          ballTint: v.ball.tint as number,
+          ballFrame: this.legacy.sliderBall && v.ball.visible ? this.legacy.sliderBall.frames.findIndex((f) => f.texture === v.ball.texture) : -1,
           followVisible: v.follow.visible,
           followScale: v.follow.width / unit,
           followAlpha: v.follow.alpha,
@@ -1863,9 +1874,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     for (const s of [approach, body, overlay, number]) {
       s.anchor.set(0.5)
     }
-    shakeBox.addChild(approach, body, overlay, number)
+    // 39g：`HitCircleOverlayAboveNumber`（`LegacyMainCirclePiece.cs:119-122`，缺省 true）：overlay 画在数字之上；声明 0 时数字在 overlay 之上。
+    if (this.legacy.overlayAboveNumber) shakeBox.addChild(approach, body, number)
+    else shakeBox.addChild(approach, body, overlay, number)
     // 39e：皮肤字形行紧跟在内置数字之后（同一层级位置）；皮肤没带命中圈数字字体时不建它（`hitCircleFont` 为 null），圈的结构与 39e 之前相同。
     const glyphRow = this.createHitCircleGlyphRow(shakeBox)
+    if (this.legacy.overlayAboveNumber) shakeBox.addChild(overlay)
     // 39m：kiai 闪排在最后，盖在 overlay 与数字（含字形行）之上。
     const flash = this.nodes.sprite(getSkinTextureSync('hitcircle'))
     flash.anchor.set(0.5)
