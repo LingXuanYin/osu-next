@@ -169,18 +169,5 @@ test('转盘接线：bonus 读数——bonus 分 ≤ 0 不显示；非满额显�
   near(a.bonusScale, 2.49150390625, 1e-9, 'MAX 缩放')
 })
 
-test('转盘接线：转盘贴图来自导入皮肤时不画 Argon（读数为 null），回到内置外观再画', async (t) => {
-  const { renderer, ruleset } = await setup(t)
-  renderFrames(renderer, ruleset, 1000, 1500)
-  assert.ok(argonAt(), '内置外观：有读数')
-  const skin = currentSkin as unknown as { getTextureScale?: (name: string) => number | undefined }
-  skin.getTextureScale = (name) => (name === 'spinnerdisc' ? 1 : undefined)
-  t.after(() => {
-    delete skin.getTextureScale
-  })
-  renderer.render(ruleset, 1516)
-  assert.equal(feedback().spinners[0]!.argon, null, '导入皮肤：旧三张图，不画 Argon')
-  delete skin.getTextureScale
-  renderer.render(ruleset, 1532)
-  assert.ok(feedback().spinners[0]!.argon, '回到内置外观')
-})
+// 39f：导入皮肤时不画 Argon 的门改成「画的是不是内置转盘」（导入皮肤带 spinner-top / spinner-background 才画旧版转盘），渲染器的皮肤在 create() 里定一次，
+// 对应的用例在 `OsuPlayfieldRenderer.legacySpinner.test.mts`（选择三条）。

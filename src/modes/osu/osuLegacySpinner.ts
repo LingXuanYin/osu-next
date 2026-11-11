@@ -42,11 +42,62 @@ function outQuad(t: number): number {
 }
 
 /** 新式还是旧式：`OsuLegacySkinTransformer.cs:267-275`。输入只看用户皮肤里的文件是否存在（`SkinTransformer.cs:31-33`）。
- *  有 `spinner-background` ⇒ 旧式（不论 top）；否则有 `spinner-top` ⇒ 新式；都没有 ⇒ null（官方落到经典默认皮肤，见段 C 决定）。 */
+ *  有 `spinner-background` ⇒ 旧式（不论 top）；否则有 `spinner-top` ⇒ 新式；都没有 ⇒ null（官方落到经典默认皮肤，本仓画内置转盘当替身，票面裁定 4）。 */
 export function legacySpinnerKind(userHasTop: boolean, userHasBackground: boolean): 'new' | 'old' | null {
   if (userHasBackground) return 'old'
   if (userHasTop) return 'new'
   return null
+}
+
+/** 皮肤链上的选择：谱面层、用户层各有一个变换器各问各的（`OsuLegacySkinTransformer.cs:267-275`），离物件近的谱面层先问，先答出的算数。
+ *  `skin.layerHasTexture` 是 `ComposedSkin` 的逐层查询（单张图，不含内置兜底层）。 */
+export function legacySpinnerKindOfSkin(skin: { layerHasTexture(layer: 'user' | 'beatmap', name: string): boolean }): 'new' | 'old' | null {
+  for (const layer of ['beatmap', 'user'] as const) {
+    const kind = legacySpinnerKind(skin.layerHasTexture(layer, 'spinner-top'), skin.layerHasTexture(layer, 'spinner-background'))
+    if (kind !== null) return kind
+  }
+  return null
+}
+
+/** 旧版转盘各部件在 640×480 窗口坐标里的位置（`LegacySpinner.cs:65-105`）。锚点 TopCentre ⇒ x = 320 + 偏移；Y 常量含 SPINNER_TOP_OFFSET(29)。
+ *  - bonus 数字 :71 Y = 29 + 299；原点居中；
+ *  - SPM 底图 :78 Position (−87, 445 + 50)，原点左上（藏在 50 之下，出现时上移 50，见 `spmOffsetY`）；
+ *  - SPM 数字 :85 Position (80, 448 + 50)，原点右上，缩放 SPRITE_SCALE × 0.9（:84）；
+ *  - spin 文字 :95 Y = 29 + 335；clear 文字 :104 Y = 29 + 115；原点居中。 */
+export const LEGACY_SPINNER_LAYOUT = Object.freeze({
+  centre: { x: 320, y: LEGACY_SPINNER_Y_CENTRE },
+  bonus: { x: 320, y: LEGACY_SPINNER_TOP_OFFSET + 299 },
+  spmBackground: { x: 320 - 87, y: 445 + LEGACY_SPM_HIDE_OFFSET },
+  spmCounter: { x: 320 + 80, y: 448 + LEGACY_SPM_HIDE_OFFSET },
+  spmCounterScale: LEGACY_SPINNER_SPRITE_SCALE * 0.9,
+  spin: { x: 320, y: LEGACY_SPINNER_TOP_OFFSET + 335 },
+  clear: { x: 320, y: LEGACY_SPINNER_TOP_OFFSET + 115 },
+})
+
+/** 新式 glow 的基色（`LegacyNewStyleSpinner.cs:30` `new Color4(3, 151, 255, 255)`，值写在官方 `osu.Game.Rulesets.Osu/*.cs`，可抄；乘在用户皮肤的贴图上，是旧版皮肤的渲染语义）。 */
+export const NEW_STYLE_GLOW_RGB = Object.freeze([3, 151, 255] as const)
+/** 加成 tick 命中时 glow 闪白的时长（`LegacyNewStyleSpinner.cs:129` `FlashColour(Color4.White, 200)`）。 */
+const GLOW_FLASH_MS = 200
+/** 命中后 glow 的淡出时长（`LegacyNewStyleSpinner.cs:122` `FadeOut(300)`）。 */
+const GLOW_HIT_FADE_MS = 300
+
+/** 新式 glow 的着色（RGB 0..1）：基色；最近一次加成 tick 命中（`lastBonusTickHitMs`）后瞬时白、`GLOW_FLASH_MS` 内线性回到基色
+ *  （framework `FlashColour`：先 `FadeColour(flash)` 瞬时，再 `FadeColour(原值, duration, 缓动)`，`TransformableExtensions.cs:570-577`，缺省缓动线性）。 */
+export function newStyleGlowTint(t: number, lastBonusTickHitMs: number | null): [number, number, number] {
+  const base = NEW_STYLE_GLOW_RGB
+  const r = base[0] / 255
+  const g = base[1] / 255
+  const b = base[2] / 255
+  if (lastBonusTickHitMs === null || t < lastBonusTickHitMs) return [r, g, b]
+  const f = clamp01((t - lastBonusTickHitMs) / GLOW_FLASH_MS)
+  return [1 + (r - 1) * f, 1 + (g - 1) * f, 1 + (b - 1) * f]
+}
+
+/** 新式 glow 在结果为 Hit 时的淡出因子：从结果时刻（`HitStateUpdateTime`）起 300 ms 线性到 0（`LegacyNewStyleSpinner.cs:119-123`）。
+ *  没有结果或结果是 Miss（`hitStateMs` 传 null）不淡出（该变换只在 `state == Hit` 时挂）。乘在 `newStyleGlowAlpha` 上。 */
+export function newStyleGlowHitFade(t: number, hitStateMs: number | null): number {
+  if (hitStateMs === null) return 1
+  return 1 - clamp01((t - hitStateMs) / GLOW_HIT_FADE_MS)
 }
 
 /** 新式外层缩放：`LegacyNewStyleSpinner.cs:147` SPRITE_SCALE × (0.8 + ApplyEasing(Out, Progress) × 0.2)。 */
@@ -141,7 +192,7 @@ export function legacyGroupAlpha(
  *  - 每个加成/普通 tick 命中：`FadeOut(300)` 从该 tick 的结果时刻起、从当前值线性淡出（:206-211）。后一次命中从前一次的当前值接着淡。 */
 export function spinSpriteAlpha(
   t: number,
-  opts: { start: number; end: number; fadeIn: number; tickHitsMs?: readonly number[] },
+  opts: { start: number; end: number; fadeIn: number; tickHitsMs?: readonly number[]; tickHitCount?: number },
 ): number {
   const half = opts.fadeIn / 2
   const L = Math.min(400, opts.end - opts.start)
@@ -153,7 +204,10 @@ export function spinSpriteAlpha(
   const TICK_FADE_MS = 300
   let startValue = 0
   let fadeFrom: number | null = null
-  for (const h of opts.tickHitsMs ?? []) {
+  const hits = opts.tickHitsMs ?? []
+  const hitCount = Math.min(hits.length, opts.tickHitCount ?? hits.length)
+  for (let i = 0; i < hitCount; i++) {
+    const h = hits[i]!
     if (h > t) break
     startValue = fadeFrom === null ? base(h) : startValue * clamp01(1 - (h - fadeFrom) / TICK_FADE_MS)
     fadeFrom = h

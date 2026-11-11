@@ -1,6 +1,6 @@
 # 39f：osu 转盘的旧版皮肤渲染（LegacyNewStyleSpinner / LegacyOldStyleSpinner）（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：39d（同一渲染器 `src/modes/osu/OsuPlayfieldRenderer.ts` 与 `src/skin/**` 在 39d 手上；复用 39d 落地的「贴图显示尺寸」helper）。
 **性质**：parity 修复（观感层）+ 功能补漏。**起因**：39d 首轮实现（2026-09-26）逐元素查表时查实：本仓转盘的导入皮肤贴图
@@ -182,7 +182,7 @@
   - spec 故事 294 与「裁定措辞与官方实现不符，按官方写」里转盘一条已改好。
 - 皮肤解码已读出 `SpinnerFrequencyModulate` / `SpinnerNoBlink` / `SpinnerFadePlayfield`（`SpinnerNoBlink` 缺省 false），没有消费方。
 - `OsuPlayfieldRenderer` 的转盘仍是写死比例的三张图：按逻辑名取用户的 `spinnerdisc` / `spinnerring` / `spinnerglow`，没有新式 / 旧式分支，没有 bonus、SPM 读数。
-- 内置转盘的 Argon RPM 读数与「导入皮肤时不显示」的门（用 `getSkinTextureScale('spinnerdisc')` 判导入）在 `lane/17b`（tip `e2e20853`，ahead 4 / behind 74）上，未并入集成分支。
+- 内置转盘的 Argon RPM 读数与「导入皮肤时不显示」的门（用 `getSkinTextureScale('spinnerdisc')` 判导入）在 `lane/17b`（tip `ef4693c4`，ahead 4 / behind 74）上，未并入集成分支。
 
 **Desired behavior:**
 先把集成分支最新提交并入再动：17b 要先并入（同改转盘渲染函数，RPM 读数与读数门只在 17b 分支上），18b、39j 在制分支也改皮肤层与逻辑名表，以集成分支最新为准。
@@ -223,3 +223,5 @@
 - 把 classic 默认皮肤的官方贴图搬进来：不是 MIT，不可抄。
 
 承接 DEBTS：D24、D156、D377、D407
+
+- 2026-11-11 leader 关票：并入集成分支 `806730d1`。impl/39f 4ad50d33；leader 在合并树上 npm run check 退出 0；实现方 39f spec 10 passed（--gpu）、视觉三轮 24 张无改动。39d :442 跟随圈红归 17e 门禁修复（fix/gate-17e-w2，用例 pauseGameplay 的 visibility:hidden 让暂停菜单退出命中测试）。

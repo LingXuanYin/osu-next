@@ -27,7 +27,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { CATCH19H, buildFixtureCatch19hFallOsz } from './helpers/catch19h-fixtures'
-import { getStageBox, importOszAndStart, pauseOnce, readObjects, saveJson, seekPaused, type CatchObjectsSnapshot, type StageBox } from './helpers/catch19f-page'
+import { disableBreakLighten, getStageBox, importOszAndStart, pauseOnce, readObjects, saveJson, seekPaused, type CatchObjectsSnapshot, type StageBox } from './helpers/catch19f-page'
 import { bananaFlareWindow, fallParamsOfAr, fallY, lifetimeStart, outerModel, type FallParams } from './helpers/catch19f-argon'
 
 type Falling = CatchObjectsSnapshot['falling'][number]
@@ -49,6 +49,7 @@ function playfield(stage: StageBox): { scale: number; originY: number } {
 
 /** 与 `mods-bake-once.spec.ts` 同一套手法：导入、点选歌页的 mod 芯片、开局。 */
 async function importOszWithModsAndStart(page: Page, osz: Buffer, fixtureName: string, chips: readonly string[]): Promise<void> {
+  await disableBreakLighten(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${fixtureName}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
   for (const chip of chips) {
