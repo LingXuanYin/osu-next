@@ -16,6 +16,7 @@ import { failerOsz } from './helpers/failFixtures'
 import { startSkipGameplay } from './helpers/skipIntroFixtures'
 import { buildOsz as buildResultsOsz, playSliderRound } from './helpers/results46'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
+import { parkPointerOffLoaderColumn } from './helpers/framebuffer36c'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import {
   DEFAULT_FIXTURE,
@@ -407,6 +408,8 @@ test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边�
   await page.setViewportSize(REFERENCE)
   await openLibraryWith(page, loaderOsz({ ...DEFAULT_FIXTURE, epilepsy: true })) // 带一张癫痫提示卡：左列里有卡可量
   await startFromSelect(page)
+  // 点完「开始」指针还停在右侧：右栏（16e）滑进来会盖住它、触发悬停预览与悬停闸（`PlayerLoader.cs:514-537`），挪到左缘（16e 门禁修复）。
+  await parkPointerOffLoaderColumn(page)
   await advanceToAssembled(page) // 手动时钟停在 700 ms：进场缩放（650 ms）走完，过渡屏停在 waiting
   await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'none')
   await expect(page.getByTestId('toolbar'), '从选歌页进过渡屏：工具栏显示').toBeVisible()
