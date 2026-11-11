@@ -14,7 +14,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
-import { importSkinViaSettings, pauseOnce, seekPaused } from './helpers/catch19f-page'
+import { disableBreakLighten, importSkinViaSettings, pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { dispatchRealtimeInputUntilTimedIn, seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame, waitUntilTrackTime } from './helpers/gameplayReady'
 import { gotoSongSelect } from './helpers/navigation'
 import { closeSongSelectMods } from './helpers/songSelect43d'
@@ -153,6 +153,7 @@ interface Play {
 async function startPlay39m(page: Page, osk: Buffer, osz: Buffer, name: string): Promise<Play> {
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
+  await disableBreakLighten(page) // `pauseOnce` 等 dim 到 0.7：kiai 谱首个圆在 3000 ms，开场之前算间奏（0.4）
   await importSkinViaSettings(page, osk, `${name}.osk`)
   await expect(page.getByTestId('song-select')).toBeVisible()
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${name}.osz`, mimeType: 'application/octet-stream', buffer: osz })

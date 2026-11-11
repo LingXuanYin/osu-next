@@ -148,7 +148,7 @@ test('多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用量不单调�
 // 拔线：副本里 `osuJudgementLayer.ts` 的 `acquireText` 去掉 `this.textFree.pop()` 那一支（每次都新建），整条红。
 test('17b 池化：同一局第二遍走同一张谱面，渲染器新建节点数与各池 live + free 都不增长', async ({ page }) => {
   const errors = collectPageErrors(page)
-  await startPlay17b(page, poolOsz(), '17b-pool')
+  await startPlay17b(page, poolOsz(), '17b-pool', { breakLighten: false })
   await pauseOnce(page)
   type Stats = { created: Record<string, number>; pools: Record<string, { live: number; free: number }> }
   const stats = (): Promise<Stats> => page.evaluate(() => (window as unknown as { __owOsuFeedbackStats: () => never }).__owOsuFeedbackStats())
