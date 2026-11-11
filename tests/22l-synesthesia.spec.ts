@@ -17,7 +17,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { seekPaused } from './helpers/catch19f-page'
 import { gotoSongSelect } from './helpers/navigation'
-import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
+import { openSongSelectMods } from './helpers/songSelect43d'
 import { readFeedback, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
 import { OSU_CIRCLES, OSU_SEE_ALL_MS, OSU_SLIDER_A, OSU_SLIDER_B, OSU_SLIDER_C, SY_TINT, catchSynesthesiaOsz, legacySkinOsk22l, osuSynesthesiaOsz, pauseAndClearCursor, startPlayWithChips } from './helpers/synesthesia22l'
 
@@ -158,20 +158,17 @@ test.describe('22l Synesthesia', () => {
     await snapshotTo(page, 'v6-osu-legacy-sy-on-4400')
   })
 
-  shotTest('V7 选歌页 Mods 浮层：SY 芯片点亮（osu! 与 catch 各一张）', async (page) => {
+  // catch 一侧的芯片由 E3 证明（只导入 catch 谱面、点得亮、能起局）；这里只拍 osu! 的面板。
+  shotTest('V7 选歌页 Mods 浮层：SY 芯片点亮（osu!）', async (page) => {
     await gotoSongSelect(page)
-    for (const [mode, osz] of [['osu', osuSynesthesiaOsz()], ['catch', catchSynesthesiaOsz()]] as const) {
-      await page.getByTestId('osz-file-input').setInputFiles({ name: `22l-v7-${mode}.osz`, mimeType: 'application/octet-stream', buffer: osz })
-      await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
-      await openSongSelectMods(page)
-      const chip = page.getByTestId('mod-chip-sy')
-      await chip.scrollIntoViewIfNeeded()
-      await chip.click()
-      await expect(chip).toHaveClass(/active/)
-      await snapshotTo(page, `v7-mods-panel-${mode}`)
-      await chip.click()
-      await closeSongSelectMods(page)
-    }
+    await page.getByTestId('osz-file-input').setInputFiles({ name: '22l-v7-osu.osz', mimeType: 'application/octet-stream', buffer: osuSynesthesiaOsz() })
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
+    await openSongSelectMods(page)
+    const chip = page.getByTestId('mod-chip-sy')
+    await chip.scrollIntoViewIfNeeded()
+    await chip.click()
+    await expect(chip).toHaveClass(/active/)
+    await snapshotTo(page, 'v7-mods-panel-osu')
   })
 
   shotTest('V3 catch 开 SY（四个果实；果汁流的水滴）', async (page) => {
