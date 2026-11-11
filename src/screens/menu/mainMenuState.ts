@@ -13,9 +13,13 @@
 // 语义，因此按 `.scratch/rebuild/drafts/12-shell-navigation.md` §2.2（第 103 行：「两态状态机：
 // `Initial`（仅 logo）与 `TopLevel`（展开的目的地按钮组）……不引入官方完整状态机里与联机/编辑器
 // 相关的其余状态（`Play`/`EditRuleset` 等，本项目没有对应目的地）」）裁到只剩 `Initial`/`TopLevel`
-// 两态；`EnteringMode` 这个"动画进入子态中"的过渡态同样没有对应物——本项目只有两态、没有更深的
-// 子菜单可以钻。票面 `.scratch/rebuild/issues/05b-main-menu-screen.md`「要建什么」第 1 条与验收
+// 两态。票面 `.scratch/rebuild/issues/05b-main-menu-screen.md`「要建什么」第 1 条与验收
 // 条件 2 是这条裁剪在行为上的落点。
+//
+// `EnteringMode` 不是「钻进子菜单」的过渡态，而是**离开主菜单进入某个模式屏时的退场态**（`ButtonSystem.cs:520-523`，
+// 由 `MainMenu.OnSuspending` 在 `MainMenu.cs:365` 设置）：按钮收起（`ContractStyle = 1`）、整屏淡出、按钮行左移。
+// 这段退场是一次切屏的动画，不是两态之间的迁移，所以不在本状态机里；它的逐帧值在 `menuExitTimeline.ts`（05e，D319），
+// 由 `MainMenu.svelte` 在切屏期间驱动。
 //
 // 本文件只放**纯函数**与不可变状态快照——所有迁移函数返回新对象（或原样返回同一个引用表示
 // "没有变化"，方便调用方用 `!==` 判断），完全不碰 DOM / 计时器 / 全局时钟；`nowMs` 由调用方注入

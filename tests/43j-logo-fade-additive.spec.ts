@@ -20,6 +20,11 @@ import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, decodePng } from './helpers/menu05b'
+import { advanceHandoff, freezeHandoff, installHandoffClock } from './helpers/sharedLogo05e'
+
+// 05e：logo 是 `App.svelte` 里全站唯一的共享层（`[data-testid="shared-logo"]`），选歌页只留页脚占位；淡出不再是 CSS 过渡，
+// 而是共享层按交接时钟逐帧写在球与频谱环各自身上（`logoLayer.ts` 的 `dimmed` 补间，200 ms OutQuint）。所以「暂停在第 20 ms」改成
+// 「冻结交接时钟、点开 Mods、推进 20 ms」，判据（读数 = 稳态读数 × 环的有效不透明度之比）不变。
 
 // 必须 dpr = 4：选歌页小 logo 的条宽 < 1 个 device pixel（同 `05b-r11-blend-additive.spec.ts` 文件头）。
 test.use({ deviceScaleFactor: 4 })
@@ -97,6 +102,7 @@ test('Mods 浮层打开的 logo 淡出过渡中间帧：频谱环对背景仍是
   // dpr = 4 的整屏截图一张要数秒，本用例要拍 4 张 + 冻结等待：默认 30 s 不够（超时表现为「Target page ... closed」）。
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
+  await installHandoffClock(page)
   await gotoSongSelect(page)
 
   const version = '43jFadeAdditive'
@@ -107,9 +113,11 @@ test('Mods 浮层打开的 logo 淡出过渡中间帧：频谱环对背景仍是
     buffer: buildMenuTestOsz({ 'fixture.osu': osuText }, toneWav(8)),
   })
   await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
-  await expect(page.locator('[data-testid="song-select-logo"] .logo-visualiser')).toHaveCount(1)
+  await expect(page.locator('[data-testid="shared-logo"] .logo-visualiser')).toHaveCount(1)
 
   await freezeAnimationsKeepTransitions(page)
+  // 05e：主菜单 → 选歌页的交接与主菜单退场（约 1 s）已在上面的等待里走完，此刻冻结交接时钟，淡出的 20 ms 由用例自己推进。
+  await freezeHandoff(page)
   await page.addStyleTag({
     content: `.menu-logo { box-shadow: none !important; }
               html, body { background: rgb(${BACKDROP}, ${BACKDROP}, ${BACKDROP}) !important; }
@@ -119,7 +127,7 @@ test('Mods 浮层打开的 logo 淡出过渡中间帧：频谱环对背景仍是
   expect(await page.evaluate(() => typeof window.__owVisualiserProbeBars), '探针 __owVisualiserProbeBars 不在').toBe('function')
 
   const ball = await page.evaluate(() => {
-    const r = document.querySelector('[data-testid="song-select-logo"] [data-testid="menu-logo"]')!.getBoundingClientRect()
+    const r = document.querySelector('[data-testid="shared-logo"] [data-testid="menu-logo"]')!.getBoundingClientRect()
     return { cx: r.x + r.width / 2, cy: r.y + r.height / 2, radius: r.width / 2 }
   })
   const dpr = await page.evaluate(() => window.devicePixelRatio)
@@ -134,8 +142,8 @@ test('Mods 浮层打开的 logo 淡出过渡中间帧：频谱环对背景仍是
         return a
       }
       return {
-        ring: eff(document.querySelector('[data-testid="song-select-logo"] .logo-visualiser')),
-        ball: eff(document.querySelector('[data-testid="song-select-logo"] [data-testid="menu-logo"]')),
+        ring: eff(document.querySelector('[data-testid="shared-logo"] .logo-visualiser')),
+        ball: eff(document.querySelector('[data-testid="shared-logo"] [data-testid="menu-logo"]')),
       }
     })
 
@@ -153,23 +161,10 @@ test('Mods 浮层打开的 logo 淡出过渡中间帧：频谱环对背景仍是
     `稳态：k=${K} 的增量应 ≈ ${PER_BAR_FULL_CHANNEL * K}，实测 ${deltaClosed.toFixed(2)}（这一步不过说明尺子本身不准，后面的比较无意义）`,
   ).toBeLessThanOrEqual(3)
 
-  // ---- 过渡中间帧：真实点击打开浮层，把 opacity 过渡暂停在第 20 ms ----
+  // ---- 过渡中间帧：真实点击打开浮层（交接时钟冻结，淡出从这一刻起算），再把交接时钟推进 20 ms ----
   await page.getByTestId('footer-mods').click()
-  const paused = await page.evaluate(async () => {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    const facade = document.querySelector('[data-testid="song-select-logo"]')!
-    const transitions = document
-      .getAnimations()
-      .filter((a): a is CSSTransition => a instanceof CSSTransition && a.transitionProperty === 'opacity')
-      .filter((a) => facade.contains(((a.effect as KeyframeEffect | null)?.target ?? null) as Node | null))
-    for (const t of transitions) {
-      t.pause()
-      t.currentTime = 20
-    }
-    return transitions.length
-  })
-  expect(paused, '点开 Mods 后在 logo 内（包裹层或其子元素）应有 opacity 过渡在跑——没有说明淡出没生效').toBeGreaterThan(0)
-  await page.waitForTimeout(60)
+  await advanceHandoff(page, 0)
+  await advanceHandoff(page, 20)
 
   const midAlpha = await effectiveAlphas()
   const ringRatio = midAlpha.ring / closedAlpha.ring
