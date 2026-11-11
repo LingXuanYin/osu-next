@@ -277,3 +277,29 @@ test('资源计数：每个就绪的纹理 +1，缺失与解码失败不计；di
   await new Promise((r) => setTimeout(r, 0))
   assert.equal(resourceCounts().imageTextures - base, 0, '晚到的解码结果当场销毁，不计入')
 })
+
+// 37c：来自皮肤的帧（键以 `skin:` 开头，`spriteFrames.ts`）：字节与 ScaleAdjust 问皮肤，不问故事板自己的归档。
+test('皮肤键：字节取自皮肤、不碰归档；ScaleAdjust 随条目记下，故事板自己的文件恒为 1', async () => {
+  const decodeCalls: Uint8Array[] = []
+  const archiveCalls: string[] = []
+  const cache = new StoryboardTextureCache({
+    resolveAsset: (name) => {
+      archiveCalls.push(name)
+      return name === 'a.png' ? bytes(1) : undefined
+    },
+    decode: async (b) => {
+      decodeCalls.push(b)
+      const texture = makeTexture(32, 16)
+      return { texture, dispose: () => texture.destroy(true) }
+    },
+    skin: { texture: (name) => (name === 'hd' ? { bytes: bytes(7), scaleAdjust: 2 } : undefined) },
+  })
+  await cache.prefetch(['skin:hd', 'a.png', 'skin:none'])
+  assert.equal(cache.status('skin:hd'), 'ready')
+  assert.deepEqual(decodeCalls.map((b) => b[0]).sort(), [1, 7])
+  assert.equal(cache.scaleAdjust('skin:hd'), 2)
+  assert.equal(cache.scaleAdjust('a.png'), 1)
+  assert.equal(cache.status('skin:none'), 'missing', '皮肤里没有的键不回落到归档（回落是计划帧时就决定了的）')
+  assert.ok(!archiveCalls.some((n) => n.startsWith('skin:')), '皮肤键从不拿去问归档')
+  cache.dispose()
+})

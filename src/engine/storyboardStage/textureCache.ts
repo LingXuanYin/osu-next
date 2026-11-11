@@ -17,6 +17,8 @@
 import type { Texture } from 'pixi.js'
 import { guessImageMime, type ImageTextureHandle } from '../backdrop/imageTexture.ts'
 import { trackResource } from '../backdrop/resourceCounts.ts'
+import { SKIN_KEY_PREFIX } from '../../storyboard/spriteFrames.ts'
+import type { SkinSpriteTexture } from '../../storyboard/skinSpriteSource.ts'
 
 export const IMAGE_EXTENSION_CANDIDATES: readonly string[] = ['', '.png', '.jpg', '.jpeg']
 
@@ -29,12 +31,16 @@ export interface StoryboardTextureCacheOptions {
   decode: (bytes: Uint8Array, mime: string) => Promise<ImageTextureHandle>
   /** `prefetch` 同时在解码的数量上限。 */
   maxConcurrent?: number
+  /** 37c：来自皮肤的帧（键以 `SKIN_KEY_PREFIX` 开头）去哪取字节与 ScaleAdjust（`UseSkinSprites`，`spriteFrames.ts`）。不给就没有皮肤键可取（一律缺失）。 */
+  skin?: { texture(name: string): SkinSpriteTexture | undefined }
 }
 
 interface Entry {
   status: TextureStatus
   handle: ImageTextureHandle | null
   bytes: number
+  /** 官方 `Texture.ScaleAdjust`：皮肤里 `@2x` 的图为 2，其余为 1。显示尺寸 = 像素尺寸 / scaleAdjust。 */
+  scaleAdjust: number
   /** 解码中的承诺；`request` 先发起、`prefetch` 后到时靠它等同一次解码，而不是提前返回。 */
   pending: Promise<void> | null
 }
@@ -52,6 +58,7 @@ export class StoryboardTextureCache {
   readonly #resolveAsset: (name: string) => Uint8Array | undefined
   readonly #decode: (bytes: Uint8Array, mime: string) => Promise<ImageTextureHandle>
   readonly #maxConcurrent: number
+  readonly #skin: StoryboardTextureCacheOptions['skin']
   readonly #entries = new Map<string, Entry>()
   #decodedBytes = 0
   #decodeStarted = 0
@@ -61,11 +68,17 @@ export class StoryboardTextureCache {
     this.#resolveAsset = options.resolveAsset
     this.#decode = options.decode
     this.#maxConcurrent = Math.max(1, options.maxConcurrent ?? 4)
+    this.#skin = options.skin
   }
 
   /** 已就绪的纹理；没发起、在解码、找不到素材时都是 `null`。 */
   get(path: string): Texture | null {
     return this.#entries.get(path)?.handle?.texture ?? null // 只有就绪的条目才有 handle
+  }
+
+  /** 官方 `Texture.ScaleAdjust`（皮肤里 `@2x` 的图为 2，其余与没有这条目时都是 1）。渲染按 1 / scaleAdjust 缩小，显示尺寸才对。 */
+  scaleAdjust(path: string): number {
+    return this.#entries.get(path)?.scaleAdjust ?? 1
   }
 
   status(path: string): TextureStatus {
@@ -122,7 +135,7 @@ export class StoryboardTextureCache {
   #load(path: string): Promise<void> {
     const existing = this.#entries.get(path)
     if (existing) return existing.pending ?? Promise.resolve()
-    const entry: Entry = { status: 'loading', handle: null, bytes: 0, pending: null }
+    const entry: Entry = { status: 'loading', handle: null, bytes: 0, scaleAdjust: 1, pending: null }
     this.#entries.set(path, entry)
     entry.pending = this.#run(path, entry)
     return entry.pending
@@ -130,11 +143,20 @@ export class StoryboardTextureCache {
 
   async #run(path: string, entry: Entry): Promise<void> {
     let found: { bytes: Uint8Array; name: string } | null = null
-    for (const ext of IMAGE_EXTENSION_CANDIDATES) {
-      const bytes = this.#resolveAsset(path + ext)
-      if (bytes) {
-        found = { bytes, name: path + ext }
-        break
+    if (path.startsWith(SKIN_KEY_PREFIX)) {
+      // 37c：皮肤里的帧（`UseSkinSprites`）。皮肤的名字不带扩展名、不补扩展名猜；MIME 交给 `<img>` 嗅探（皮肤的 data URI 自己带了类型）。
+      const texture = this.#skin?.texture(path.slice(SKIN_KEY_PREFIX.length))
+      if (texture) {
+        found = { bytes: texture.bytes, name: path }
+        entry.scaleAdjust = texture.scaleAdjust
+      }
+    } else {
+      for (const ext of IMAGE_EXTENSION_CANDIDATES) {
+        const bytes = this.#resolveAsset(path + ext)
+        if (bytes) {
+          found = { bytes, name: path + ext }
+          break
+        }
       }
     }
     if (!found) {
