@@ -1,0 +1,74 @@
+// 33 段 D：结算页（`Results.svelte`、`results/statisticGrid.ts`）的文案，含两张统计图的读屏摘要。
+// 英文原文：官方有同名界面元素的照官方 `osu.Game/Localisation/*Strings.cs` 与 `Screens/Ranking/` 里的字面量（出处写在条目上），没有的自写；`zh` 逐字等于迁移前界面上的中文。
+
+import { msg, registerTranslations } from '../core.ts'
+import ja from '../locales/ja/results.ts'
+import ko from '../locales/ko/results.ts'
+import zh from '../locales/zh/results.ts'
+
+export const ResultsStrings = {
+  /** 视觉上隐藏的 `<h1>`。 */
+  heading: msg('results.heading', 'Results'),
+
+  // ---- 成绩卡 ----
+  noMods: msg('results.card.no_mods', 'No mods'),
+  /** 官方 `ExpandedPanelMiddleContent.cs:184` 的 `mapped by `，名字接在后面。 */
+  mappedBy: msg('results.card.mapped_by', 'mapped by'),
+  /** 官方 `PlayedOnText.cs:50`：`Played on {0}`。 */
+  playedOn: msg('results.card.played_on', 'Played on {date}'),
+  accuracy: msg('results.card.accuracy', 'Accuracy'),
+  /** 官方 `ComboStatistic` 的表头来自 `BeatmapsetsStrings.ShowScoreboardHeadersCombo`（`Max Combo`）。 */
+  maxCombo: msg('results.card.max_combo', 'Max Combo'),
+
+  // ---- 统计区 ----
+  statisticsHeading: msg('results.stats.heading', 'Statistics'),
+  hitDistributionHeading: msg('results.stats.hit_distribution', 'Hit distribution'),
+  /** 官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle` 的英文标题保持原样不译（页面上就是官方的英文标题），这里只有旁注与说明。 */
+  urGloss: msg('results.stats.ur_gloss', 'Standard deviation of hit timing errors x10; lower is steadier'),
+  averageErrorAbbr: msg('results.stats.average_error_abbr', 'Mean error'),
+  averageErrorGloss: msg('results.stats.average_error_gloss', 'Mean of the hit errors: negative is early, positive is late'),
+  timingEmpty: msg('results.stats.timing_empty', 'No timed judgements to count in this run.'),
+  heatmapHeading: msg('results.stats.heatmap_heading', 'Hit position heatmap'),
+  heatmapEmpty: msg('results.stats.heatmap_empty', 'No circle hit positions to count in this run.'),
+  catchNoStats: msg(
+    'results.stats.catch_no_stats',
+    'catch has no extra results charts - the official catch statistics panel only ever held the pp breakdown chart, and this project has no pp (see the project notes), so there is nothing to put here instead. See the judgement breakdown above for the fruit / droplet / miss counts.',
+  ),
+
+  // ---- 命中偏差的文字（官方 `RankingStatisticsStrings.Early` / `Late`：`{0:N2} ms early` / `{0:N2} ms late`）----
+  offsetEarly: msg('results.offset.early', '{offset} ms early'),
+  offsetLate: msg('results.offset.late', '{offset} ms late'),
+
+  // ---- 判定分布图的读屏摘要 ----
+  histogramLabel: msg('results.histogram.label', 'Hit distribution: {parts}'),
+  histogramTotal: msg('results.histogram.total', '{total} hits'),
+  histogramEarlyLate: msg('results.histogram.early_late', '{early}% early, {late}% late'),
+  histogramUr: msg('results.histogram.ur', 'UR {value}'),
+  histogramAverageError: msg('results.histogram.average_error', 'mean error {value}'),
+  /** 摘要里各项之间的分隔。 */
+  listSeparator: msg('results.list_separator', ', '),
+
+  // ---- 命中位置热力图的读屏摘要 ----
+  heatmapLabelEmpty: msg('results.heatmap.label_empty', 'Hit position heatmap: no circle hits to count'),
+  heatmapLabel: msg(
+    'results.heatmap.label',
+    'Hit position heatmap: {total} circle hits, {percent}% inside the hit zone, densest {where}',
+  ),
+  heatmapCentre: msg('results.heatmap.centre', 'in the centre'),
+  /** 竖向与横向两个方向词各占一个槽，任一为空；句式决定先后与连接（英文 `towards the top left`，中文 `偏上左`，日文 `左上寄り`）。多余的空白由调用方折叠。 */
+  heatmapOffCentre: msg('results.heatmap.off_centre', 'towards the {vertical} {horizontal}'),
+  directionTop: msg('results.direction.top', 'top'),
+  directionBottom: msg('results.direction.bottom', 'bottom'),
+  directionLeft: msg('results.direction.left', 'left'),
+  directionRight: msg('results.direction.right', 'right'),
+
+  // ---- 底栏 ----
+  replay: msg('results.bar.replay', 'Replay'),
+  replayTitle: msg('results.bar.replay_title', 'Watch the replay of this run'),
+  replayUnavailableTitle: msg('results.bar.replay_unavailable_title', 'This run has no replay to watch'),
+  retry: msg('results.bar.retry', 'Retry'),
+  retryTitle: msg('results.bar.retry_title', 'Start over with the same beatmap and the same mods'),
+  back: msg('results.bar.back', 'Back to song select'),
+}
+
+registerTranslations({ zh, ja, ko })
