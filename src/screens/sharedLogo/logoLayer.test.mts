@@ -270,7 +270,7 @@ test('点击门：交接里主菜单仍持有的 0-300 ms 不接收点击；之�
   assert.equal(layer.clickTarget(2300), null, 'alpha 0 不接收')
   layer.frame(2400, CENTRE) // alpha = OutQuint(100/240) ≈ 0.94? 先确认越过 0.2
   assert.equal(layer.clickTarget(2400), select, 'alpha > 0.2 接收，目标是选歌页')
-  select.disabled = true
+  ;(select as { disabled: boolean }).disabled = true
   assert.equal(layer.clickTarget(2400), null, 'disabled 不接收')
 
   // hover 型

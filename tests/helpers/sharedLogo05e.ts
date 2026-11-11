@@ -79,6 +79,30 @@ export async function readLogoFrame(page: Page): Promise<LogoFrameReading> {
   return frame
 }
 
+/** 等交接停稳：共享 logo 的圆心、直径连续 `frames` 帧不变（读 `__owLogoFrame`，容差 0.001 px）、透明度连续不变（容差 1e-6）。读尺寸、读像素的用例在导航之后先调它，别在交接中途量。 */
+export async function waitForLogoSettled(page: Page, frames = 8): Promise<LogoFrameReading> {
+  return page.evaluate(
+    (n) =>
+      new Promise<LogoFrameReading>((resolve, reject) => {
+        const read = (window as unknown as { __owLogoFrame?: () => LogoFrameReading | null }).__owLogoFrame
+        const started = performance.now()
+        let last: LogoFrameReading | null = null
+        let stable = 0
+        const tick = (): void => {
+          const f = read?.() ?? null
+          if (f !== null && last !== null && ['cx', 'cy', 'diameter'].every((k) => Math.abs(f[k as keyof LogoFrameReading] - last![k as keyof LogoFrameReading]) < 0.001) && Math.abs(f.alpha - last.alpha) < 1e-6) stable += 1
+          else stable = 0
+          last = f
+          if (f !== null && stable >= n) resolve(f)
+          else if (performance.now() - started > 10000) reject(new Error('共享 logo 10 s 内没有停稳'))
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      }),
+    frames,
+  )
+}
+
 export async function logoOwner(page: Page): Promise<string> {
   return (await page.getByTestId('shared-logo').getAttribute('data-logo-owner')) ?? ''
 }

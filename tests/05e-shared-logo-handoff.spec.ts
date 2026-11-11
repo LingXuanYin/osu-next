@@ -22,6 +22,7 @@ import {
   startFromSelect,
 } from './helpers/loader16b'
 import { useRealLoaderClock } from './helpers/navigation'
+import { official, pointerPoints } from './helpers/songSelect43m'
 import {
   advanceHandoff,
   centreOf,
@@ -34,6 +35,7 @@ import {
   readLogoFrame,
   settleFrames,
   thawHandoff,
+  waitForLogoSettled,
 } from './helpers/sharedLogo05e'
 
 test.setTimeout(150_000)
@@ -297,26 +299,26 @@ test.describe('05e 主菜单 → 选歌页：D319 退场与 H1 交接', () => {
   })
 })
 
-test.describe('05e 选歌页 → 过渡屏 → 回选歌页 / 放行', () => {
-  async function toSelectSettled(page: Page): Promise<void> {
-    useRealLoaderClock(page) // 不装 16b 的快进：用下面自己的手动时钟
-    await installLoaderClock(page)
-    await installFocusStub(page)
-    await installHandoffClock(page)
-    await openLibraryWith(page, loaderOsz(DEFAULT_FIXTURE))
-    await page.mouse.move(5, 5)
-    // 主菜单 → 选歌页的交接（540 ms）走完：logo 在页脚，缩放 0.4，不透明。
-    await expect
-      .poll(async () => {
-        const f = await readLogoFrame(page)
-        return f.alpha > 0.999 && Math.abs(f.scale - 0.4) < 1e-3
-      }, { timeout: 10_000 })
-      .toBe(true)
-  }
+async function toSelectSettled(page: Page): Promise<void> {
+  useRealLoaderClock(page) // 不装 16b 的快进：用下面自己的手动时钟
+  await installLoaderClock(page)
+  await installFocusStub(page)
+  await installHandoffClock(page)
+  await openLibraryWith(page, loaderOsz(DEFAULT_FIXTURE))
+  await page.mouse.move(5, 5)
+  // 主菜单 → 选歌页的交接（540 ms）走完：logo 在页脚，缩放 0.4，不透明。
+  await expect
+    .poll(async () => {
+      const f = await readLogoFrame(page)
+      return f.alpha > 0.999 && Math.abs(f.scale - 0.4) < 1e-3
+    }, { timeout: 10_000 })
+    .toBe(true)
+}
 
+test.describe('05e 选歌页 → 过渡屏 → 回选歌页 / 放行', () => {
   // 拔线：`PlayerLoader` 不认领占位 → owner 不是 loader，红；`logoHandoff.ts` 里 H2 的 MoveTo(屏心) 去掉 → t=150 的位置不在屏心方向，红；
   // 过渡屏的 `geometry()` 不读标题上方的占位 → t=750 的位置不在占位上，红。
-  test('H2：选歌页 → 过渡屏。t=0 在页脚；t=150 向屏心；t=250 到屏心；t=750 在标题上方的占位（边长 69，缩放 0.15）', async ({ page }) => {
+  test('H2：选歌页 → 过渡屏。t=0 在页脚；t=150 向屏心；t=250 到屏心；t=750 在标题上方的占位（边长 69 单位，缩放 0.15）', async ({ page }) => {
     const errors = collectPageErrors(page)
     await toSelectSettled(page)
     await freezeHandoff(page)
@@ -356,7 +358,9 @@ test.describe('05e 选歌页 → 过渡屏 → 回选歌页 / 放行', () => {
     expectNear(f750.cx, box.cx, 1.5, 'H2 t=750 cx = 占位中心')
     expectNear(f750.cy, box.cy, 1.5, 'H2 t=750 cy = 占位中心')
     expectNear(f750.scale, 0.15, 1e-3, 'H2 t=750 scale')
-    expectNear(f750.diameter, 69, 1, 'H2 t=750 直径 = 占位边长')
+    // 占位边长 = 官方 logo 参照尺寸 460 × 0.15 = 69 单位，过渡屏的单位是 `--loader-u`（46c：从选歌页进来是 u）。
+    expectNear(box.width, 69 * official(1280, 720).u, 0.5, 'H2 占位边长 = 69 单位 × u')
+    expectNear(f750.diameter, box.width, 1, 'H2 t=750 直径 = 占位边长')
     expectNear(f750.alpha, 1, 1e-3, 'H2 t=750 alpha')
     await expect(page.locator('.menu-logo')).toHaveCount(1)
     await thawHandoff(page)
@@ -435,5 +439,106 @@ test.describe('05e 选歌页 → 过渡屏 → 回选歌页 / 放行', () => {
     await advanceHandoff(page, 75)
     expectNear((await readLogoFrame(page)).alpha, 0, 0.01, 'H5 t=150 alpha')
     await thawHandoff(page)
+  })
+})
+
+test.describe('05e 选歌页：占位移动 logo 跟着走；回主菜单（H4）', () => {
+  // 拔线：`SongSelect` 的 `geometry()` 只在认领时读一次占位（不每帧重读）→ 改视口后 logo 留在旧位置，红。
+  test('视口尺寸变了，页脚占位换位置，logo 下一帧跟到新位置、新直径', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await toSelectSettled(page)
+    for (const size of [{ width: 1600, height: 900 }, { width: 1100, height: 700 }]) {
+      await page.setViewportSize(size)
+      await waitForLogoSettled(page)
+      const f = await readLogoFrame(page)
+      const facade = await centreOf(page, 'song-select-logo')
+      expectNear(f.cx, facade.cx, 1.5, `${size.width}×${size.height} cx 在页脚占位`)
+      expectNear(f.cy, facade.cy, 1.5, `${size.width}×${size.height} cy 在页脚占位`)
+      expectNear(f.diameter, facade.width, 1, `${size.width}×${size.height} 直径 = 占位边长`)
+    }
+    expect(errors).toEqual([])
+  })
+
+  // 拔线：`.ss-logo-facade` 不跟 `is-reveal-hidden`（43q 的页脚下移）→ 占位不动，「占位已经下移」那条红；共享层不每帧重读占位 → logo 不跟着下移，红。
+  test('（43q 页脚揭示）空白处按住后页脚占位下移、logo 跟着下移；松手后跟回来', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await toSelectSettled(page)
+    const unit = official(1280, 720).u
+    const points = await pointerPoints(page, unit)
+    const rest = await readLogoFrame(page)
+    const restFacade = await centreOf(page, 'song-select-logo')
+    expectNear(rest.cy, restFacade.cy, 1.5, '静止：logo 在页脚占位上')
+
+    await page.mouse.move(points.middle.x, points.middle.y)
+    await page.mouse.down()
+    await expect(page.getByTestId('song-select-logo')).toHaveClass(/is-reveal-hidden/, { timeout: 3_000 })
+    await expect
+      .poll(async () => (await centreOf(page, 'song-select-logo')).cy - restFacade.cy, { timeout: 3_000 })
+      .toBeGreaterThan(75 * unit - 2)
+    await waitForLogoSettled(page)
+    const hidden = await readLogoFrame(page)
+    const hiddenFacade = await centreOf(page, 'song-select-logo')
+    expectNear(hidden.cy, hiddenFacade.cy, 1.5, '揭示中：logo 跟着占位下移')
+    expectNear(hidden.cx, hiddenFacade.cx, 1.5, '揭示中：logo 水平不动')
+
+    await page.mouse.up()
+    await expect(page.getByTestId('song-select-logo')).not.toHaveClass(/is-reveal-hidden/, { timeout: 3_000 })
+    await expect
+      .poll(async () => Math.abs((await centreOf(page, 'song-select-logo')).cy - restFacade.cy), { timeout: 3_000 })
+      .toBeLessThan(1)
+    await waitForLogoSettled(page)
+    const back = await readLogoFrame(page)
+    expectNear(back.cy, restFacade.cy, 1.5, '松手后：logo 回到原位')
+    expect(errors).toEqual([])
+  })
+
+  // 拔线：`SongSelect` 卸载时不释放占位 / 主菜单不认领 → owner 不是 menu，红；`planLogoHandoff` 的 select→menu 分支删掉 → 起点不是选歌页最后一帧，红。
+  test('H4：工具栏首页回主菜单。选歌页 120 ms Out 淡出缩小，120 ms 起主菜单 100 ms OutQuint 淡入、200 ms OutQuint 放大到主菜单静止缩放', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await toSelectSettled(page)
+    await freezeHandoff(page)
+    const from = await readLogoFrame(page)
+    await page.getByTestId('toolbar-home').click()
+    await expect(page.getByTestId('main-menu')).toBeVisible()
+    await page.mouse.move(5, 5)
+    await settleFrames(page, 3)
+    expect(await logoOwner(page)).toBe('menu')
+
+    const outQuad = (p: number): number => 1 - (1 - p) ** 2
+    const f0 = await readLogoFrame(page)
+    expectNear(f0.cx, from.cx, 1.5, 'H4 t=0 cx 仍在页脚')
+    expectNear(f0.cy, from.cy, 1.5, 'H4 t=0 cy')
+    expectNear(f0.scale, 0.4, 1e-3, 'H4 t=0 scale')
+    expectNear(f0.alpha, 1, 1e-3, 'H4 t=0 alpha')
+
+    await advanceHandoff(page, 60)
+    const f60 = await readLogoFrame(page)
+    expectNear(f60.alpha, 1 - outQuad(0.5), 0.01, 'H4 t=60 alpha（Out 120 ms）')
+    expectNear(f60.scale, 0.4 - 0.2 * outQuad(0.5), 0.005, 'H4 t=60 scale')
+    expectNear(f60.cx, from.cx, 1.5, 'H4 t=60 cx 位置冻结在释放点')
+
+    await advanceHandoff(page, 60) // t=120
+    const f120 = await readLogoFrame(page)
+    // 主菜单回来是 Initial（05b 的既有行为，见返回单里的越界发现）：logo 在舞台中心；展开态才跟按钮行里的占位。
+    const initial = (await page.getByTestId('main-menu').getAttribute('data-stage')) === 'initial'
+    const facade = await centreOf(page, initial ? 'main-menu' : 'menu-logo-facade')
+    expectNear(f120.alpha, 0, 0.01, 'H4 t=120 alpha')
+    expectNear(f120.scale, 0.2, 0.005, 'H4 t=120 scale')
+    expectNear(f120.cx, facade.cx, 2, 'H4 t=120 cx 在主菜单占位上')
+    expectNear(f120.cy, facade.cy, 2, 'H4 t=120 cy')
+
+    await advanceHandoff(page, 50) // t=170
+    const f170 = await readLogoFrame(page)
+    expectNear(f170.alpha, outQuint(0.5), 0.02, 'H4 t=170 alpha（FadeIn 100 ms OutQuint 的一半）')
+
+    await advanceHandoff(page, 300) // t=470：全部走完
+    const end = await readLogoFrame(page)
+    expectNear(end.alpha, 1, 0.01, 'H4 终点 alpha')
+    const endFacade = await centreOf(page, initial ? 'main-menu' : 'menu-logo-facade')
+    expectNear(end.cx, endFacade.cx, 1.5, 'H4 终点 cx = 主菜单上 logo 的位置')
+    expectNear(end.diameter, 200 * end.scale, 1, 'H4 终点直径 = 200 × 主菜单静止缩放')
+    expectNear(f170.scale, 0.2 + (end.scale - 0.2) * outQuint(50 / 200), 0.01, 'H4 t=170 scale（200 ms OutQuint 从 0.2 到静止缩放）')
+    await thawHandoff(page)
+    expect(errors).toEqual([])
   })
 })

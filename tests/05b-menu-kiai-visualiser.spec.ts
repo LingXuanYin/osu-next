@@ -13,6 +13,7 @@ import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { clickUnlessSelected } from './helpers/songSelect43o'
+import { waitForLogoSettled } from './helpers/sharedLogo05e'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, stereoToneWav, broadbandNoiseWav } from './helpers/menu05b'
 import { SIDE_FLASH_BOX_FADE_IN_MS } from '../src/screens/menu/menuKiai.ts'
 
@@ -778,6 +779,8 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
   await gotoSongSelect(page)
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
+  // 05e：logo 是共享层里全站唯一的那一个，从选歌页回到主菜单要走一段交接（H4），直径在途中；等它停稳再量。
+  await waitForLogoSettled(page)
 
   const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
   const expected = 200 * BAR_WIDTH_FACTOR
@@ -814,6 +817,7 @@ test('修复轮 9：选歌页 logo 条形宽度同样按公式随直径缩放（
   const viewport = page.viewportSize()
   expect(viewport, '取不到视口尺寸').not.toBeNull()
   const diameter = officialSongSelectLogoDiameterPx(viewport!)
+  await waitForLogoSettled(page)
   const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
   const expected = diameter * BAR_WIDTH_FACTOR
   expect(widthPx, '选歌页 logo 的 logo-visualiser-bar 未找到或 getScreenCTM 取不到').not.toBeNull()
@@ -1192,7 +1196,7 @@ test('修复轮 6 item 2：非 kiai 拍不脉冲——响亮音频但不在 kiai
   // 等交接走完（alpha 到 1）再采样，才是在测「非 kiai 拍不脉冲」。
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __owLogoFrame?: () => { alpha: number } | null }).__owLogoFrame?.()?.alpha ?? 0), { timeout: 5000 })
-    .toBeGreaterThan(0.9999)
+    .toBe(1) // OutQuint 的尾巴到不了 1 就差 1e-5，环的读数是 0.5 × alpha，所以要等到交接计划走完（alpha 恰为 1）
   // 采样若干帧、跨过几个拍点（beatLength 默认 1000ms），全程应恒为基准——没有 kiai 就不该脉冲。
   for (let i = 0; i < 8; i++) {
     const v = await readOpacity()
