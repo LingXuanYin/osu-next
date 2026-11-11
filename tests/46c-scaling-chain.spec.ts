@@ -473,6 +473,9 @@ test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边�
     expectPx(col.width!, 320, s1, `${at}：左列宽（工具栏隐藏，屏幕层单位 = s1）`)
     expectPx(col['padding-left']!, 25, s1, `${at}：左列内边距`)
     expectPx(col['padding-top']!, 25, s1, `${at}：左列顶内边距（不让工具栏）`)
+    const sideRect = await rectOf(page.getByTestId('loader-side'))
+    expectPx(sideRect.width, 320, s1, `${at}：右栏宽（同一层，单位 s1）`)
+    expectPx(sideRect.y, 0, s1, `${at}：右栏顶（工具栏隐藏，不让）`)
     expect(Math.abs(col.width! - 320 * u), `${at}：重开这一支按 s1，不是 u`).toBeGreaterThan(STYLE_TOL)
   }
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
