@@ -293,3 +293,27 @@ test('getConfig：allowVersionLookups=false 时 Version 一律不答（谱面层
   const userLike = new LegacySkinLayer({ files: new Map(), ini, comboColours: null })
   assert.equal(userLike.getConfig<number>('Version'), 2.0)
 })
+
+// 39f 段 C：旧版转盘的贴图按官方文件名取（`spinner-top` 等是 `.osk` 格式约定的名字，未映射的逻辑名原样探测）；
+// 旧的内置路径逻辑名 `spinnerdisc` / `spinnerring` / `spinnerglow`（把用户的 spinner-circle / approachcircle / glow 混进内置转盘）已拿掉（票面裁定 4）。
+test('getTextureUrl：spinner-* 原样探测；旧的 spinnerdisc / spinnerring / spinnerglow 不再映射到用户的转盘图', () => {
+  const files = new Map([
+    ['spinner-top.png', bytesOf('top')],
+    ['spinner-circle.png', bytesOf('circle')],
+    ['spinner-approachcircle.png', bytesOf('approach')],
+    ['spinner-glow.png', bytesOf('glow')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('spinner-top')!), 'fake-bytes:top')
+  assert.equal(layer.getTextureUrl('spinnerdisc'), null)
+  assert.equal(layer.getTextureUrl('spinnerring'), null)
+  assert.equal(layer.getTextureUrl('spinnerglow'), null)
+})
+
+// 39f 段 C：旧式转盘背景的着色取 `[Colours]` 的 `SpinnerBackground`（`LegacyOldStyleSpinner.cs:44`，`OsuSkinColour.SpinnerBackground`），没声明为 undefined，调用方用 (100, 100, 100)。
+test('getConfig：SpinnerBackground 读 [Colours] 的自定义色，没声明为 undefined', () => {
+  const declared = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[Colours]\nSpinnerBackground: 10,20,30\n'), comboColours: null })
+  assert.deepEqual(declared.getConfig('SpinnerBackground'), { r: 10, g: 20, b: 30 })
+  const none = new LegacySkinLayer({ files: new Map(), ini: parseSkinIni('[General]\nName: x\n'), comboColours: null })
+  assert.equal(none.getConfig('SpinnerBackground'), undefined)
+})

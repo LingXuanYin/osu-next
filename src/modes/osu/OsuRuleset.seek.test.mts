@@ -976,3 +976,47 @@ test('seek：转盘的整圈变化时刻回退后清零，重新积分后与直�
   rsT.seekTo(steps[10]!.timeMs)
   assert.equal(rsT.spinnerStates[0]!.lastFullSpinChangeMs, null, '回退到第 1 圈之前：没有整圈变化，必须是 null')
 })
+
+// ---- 39f 段 C：转盘每个整圈完成的时刻列表（spin 文字按 tick 命中淡出、bonus tick 命中时 glow 闪白，LegacySpinner.cs:206-211、LegacyNewStyleSpinner.cs:127-129）----
+test('seek：转盘每个整圈完成的时刻（fullSpinTimesMs）：每过一圈追加一项，末项等于 lastFullSpinChangeMs；回退只留回退点之前的，回到第 1 圈之前为空', () => {
+  const beatmap = singleSpinnerBeatmap()
+  const probe = new OsuRuleset()
+  probe.loadBeatmap(beatmap)
+  const spinnerProbe = probe.spinnerStates[0]!
+
+  // 同上一条：2.5 圈，每步 20°、8 ms（第 1 圈约在第 18 步过界，第 2 圈约在第 36 步）
+  const stepDeg = 20
+  const radius = 50
+  const totalSteps = Math.ceil((2.5 * 360) / stepDeg)
+  const steps: Array<{ kind: 'down' | 'move'; x: number; y: number; timeMs: number }> = []
+  for (let i = 0; i <= totalSteps; i++) {
+    const angleRad = (i * stepDeg * Math.PI) / 180
+    steps.push({
+      kind: i === 0 ? 'down' : 'move',
+      x: spinnerProbe.x + radius * Math.sin(angleRad),
+      y: spinnerProbe.y - radius * Math.cos(angleRad),
+      timeMs: spinnerProbe.startTime + i * 8,
+    })
+  }
+  const midIndex = Math.floor(steps.length / 2)
+  const M = steps[midIndex]!.timeMs
+
+  const rs = new OsuRuleset()
+  rs.loadBeatmap(beatmap)
+  for (let i = 0; i < steps.length; i++) {
+    rs.applyInput(steps[i]!)
+    rs.advance(steps[i]!.timeMs)
+  }
+  const sp = rs.spinnerStates[0]!
+  assert.equal(sp.completedFullSpins, 2, '前提：转了 2 圈')
+  assert.equal(sp.fullSpinTimesMs.length, 2, '每个整圈一项')
+  assert.ok(sp.fullSpinTimesMs[0]! < sp.fullSpinTimesMs[1]!, '时刻递增')
+  assert.equal(sp.fullSpinTimesMs[1], sp.lastFullSpinChangeMs, '末项就是整圈数最近一次变化的时刻')
+  const firstSpinAt = sp.fullSpinTimesMs[0]!
+
+  rs.seekTo(M)
+  assert.deepEqual(sp.fullSpinTimesMs, [firstSpinAt], '回退到第 1 圈与第 2 圈之间：只留第 1 圈的时刻（重新积分写回同一个值）')
+
+  rs.seekTo(steps[10]!.timeMs)
+  assert.deepEqual(sp.fullSpinTimesMs, [], '回退到第 1 圈之前：空')
+})
