@@ -1,5 +1,5 @@
 // 22i：mod 设置值 → 各消费方的输入。每个消费方读设置值只经过这里一处，`modSettingsConsumers.test.mts` 据此钉住露出表：
-// 面板露出的设置项都有消费方读到，不露出的（adjust_pitch，等 23c）没有。
+// 面板露出的设置项都有消费方读到，不露出的（WU / WD / AS 的 adjust_pitch）没有。
 //
 // 速率（DT/HT/NC/DC 的 speed_change，WU/WD/AS 的 initial_rate 在选歌页与难度计算里的那一份）在 `src/difficulty/rateMods.ts`；
 // 分数倍率在 `modSettings.ts` 的 `modsWithSettings`。这两处直接读选中集合，不经过本文件。
@@ -8,7 +8,8 @@
 //   可见性 `visibilitySettingsOf` → `src/mods/visibility.ts` 的 `VisibilitySettings`（22h 留的入口），`Gameplay.svelte` 的 `visibilityConfigFor`；
 //   AC `accuracyChallengeSettingsOf` → `src/mods/accuracyChallenge.ts`；MU `mutedSettingsOf` → `src/mods/mutedVolume.ts`；
 //   失败类 `failModSettingsOf` → `src/mods/failMods.ts`（`attachFailMods`、`restartOnFail`）；
-//   WU / WD / AS `timeRampRatesOf`、`adaptiveSpeedInitialRateOf` → `Gameplay.svelte` 的 `determineRateMode` 与 `enableAdaptiveSpeed`。
+//   WU / WD / AS `timeRampRatesOf`、`adaptiveSpeedInitialRateOf` → `Gameplay.svelte` 的 `determineRateMode` 与 `enableAdaptiveSpeed`；
+//   DT / HT 的 adjust_pitch `trackTempoOf`（23c）→ `Gameplay.svelte` 装配时给 `AudioClock` 换上时间伸缩过的音轨。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import type { AccuracyChallengeSettings } from './accuracyChallenge.ts'
@@ -165,4 +166,21 @@ export function timeRampRatesOf(mode: RulesetId, selected: SelectedModSettings, 
 /** AS 的起始速率（`ModAdaptiveSpeed.InitialRate`）。catch 没有 AS，调用方不在 catch 调。 */
 export function adaptiveSpeedInitialRateOf(mode: RulesetId, selected: SelectedModSettings): number {
   return numberSettingOfSelected(mode, selected, 'AS', 'initial_rate')
+}
+
+/**
+ * 23c：这一局音轨的时间伸缩倍数（官方 `AdjustableProperty.Tempo` 的那一份；1 = 不伸缩）。
+ *
+ * 官方 `RateAdjustModHelper.cs:45-46`：`AdjustPitch` 为真时速率加在 Frequency 上（音高随速度变），为假时加在 Tempo 上（时间伸缩，音高不变）。
+ * DT / HT 带这个开关、默认为假（`ModDoubleTime.cs:32-33`、`ModHalfTime.cs:32-33`），所以默认伸缩 `speed_change` 倍；
+ * NC / DC 没有这个开关、固定走 Frequency（`ModNightcore.cs:57`、`ModDaycore.cs`）；WU / WD / AS 的开关本仓不露出、按默认（真）走 Frequency
+ * （见 `src/mods/pitchPreservation.ts`）。速率类 mod 互斥，至多一个生效。
+ */
+export function trackTempoOf(mode: RulesetId, mods: readonly string[], selected: SelectedModSettings): number {
+  for (const acronym of ['DT', 'HT']) {
+    if (!mods.includes(acronym)) continue
+    if (boolSettingOfSelected(mode, selected, acronym, 'adjust_pitch')) return 1
+    return numberSettingOfSelected(mode, selected, acronym, 'speed_change')
+  }
+  return 1
 }

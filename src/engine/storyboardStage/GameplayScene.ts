@@ -10,6 +10,7 @@
 //    └ contentRoot           「内容层」（21e）：官方 `FailAnimationContainer.Content`，失败演出的缩放、旋转、变灰作用在它上面
 //       ├ [黑块]             仅失败演出期间：最底下铺满的黑色矩形（`FailAnimationContainer.cs:140-145`）
 //       ├ under.root         故事板（除 Overlay 外的全部图层）
+//       ├ fountainRoot       游玩内 kiai 星幕喷泉的根（05c；官方 `Player.cs:438-458` 底层组的顺序：故事板、letterbox、`KiaiGameplayFountains`；letterbox 本仓还没有）
 //       ├ playfieldRoot      各模式渲染器的根（`createModeRenderer` 收的那个 Container，不再是 `app.stage`）
 //       └ over.root          故事板 Overlay 层（官方 `OverlayLayerContainer.CreateProxy()` 画在玩法之前面）
 //   遮罩：仅失败演出期间，挂在 `contentRoot` 上，跟着它的缩放与旋转一起变（`:138` `Content.Masking = true`）。
@@ -92,6 +93,8 @@ export interface ProductVisual {
 export class GameplayScene {
   /** 交给 `createModeRenderer` 的根；各模式渲染器只往里加子节点。 */
   readonly playfieldRoot: Container
+  /** 游玩内 kiai 星幕喷泉的根（05c）：在 underlay 故事板之上、玩法根之下；只放喷泉的精灵，由 `src/screens/fountain/` 管理。 */
+  readonly fountainRoot: Container
   /** 内容层（21e，官方 `FailAnimationContainer.Content`）：故事板、玩法、故事板 Overlay 都在它里面；背景不在。 */
   readonly contentRoot: Container
   readonly backdrop: Backdrop
@@ -118,6 +121,7 @@ export class GameplayScene {
     this.#height = options.height
     trackResource('scenes', 1)
     this.playfieldRoot = new Container({ label: 'playfield-root' })
+    this.fountainRoot = new Container({ label: 'kiai-fountains' })
     this.contentRoot = new Container({ label: 'fail-content' })
     this.backdrop = new Backdrop({
       renderer: options.renderer,
@@ -149,6 +153,7 @@ export class GameplayScene {
       this.textures = null
       this.under = null
     }
+    this.contentRoot.addChild(this.fountainRoot)
     this.contentRoot.addChild(this.playfieldRoot)
     if (sb && this.textures) {
       this.over = new StoryboardStage({
@@ -311,6 +316,7 @@ export class GameplayScene {
     this.backdrop.dispose()
     this.#releaseBackground()
     this.#dropFailShapes()
+    this.fountainRoot.destroy()
     this.playfieldRoot.destroy()
     this.contentRoot.destroy()
     trackResource('scenes', -1)

@@ -42,11 +42,9 @@ export const LEGACY_TEXTURE_CANDIDATES: Readonly<Record<string, readonly string[
   sliderstartcircleoverlay: ['sliderstartcircleoverlay'],
   sliderendcircle: ['sliderendcircle'],
   sliderendcircleoverlay: ['sliderendcircleoverlay'],
-  // 转盘：官方按"新式/旧式"两套贴图择一渲染（谁存在用谁），我们把两套的对应部件都列进候选，
-  // best effort——不精确复刻"整套二选一"的探测逻辑，只求单个元素级别尽量命中。
-  spinnerdisc: ['spinner-circle', 'spinner-middle2'],
-  spinnerring: ['spinner-approachcircle'],
-  spinnerglow: ['spinner-glow'],
+  // 转盘（39f）：新式 / 旧式的各层贴图（spinner-top、spinner-background、spinner-glow……）是 `.osk` 格式约定的文件名，
+  // 不登记映射，渲染器按文件名原样取（未映射的逻辑名原样探测，见上）；选新式还是旧式由 `legacySpinnerKind` 按官方判。
+  // 原先这里把内置转盘的 spinnerdisc / spinnerring / spinnerglow 映射到用户的 spinner-circle 等，官方没有这种组合，已拿掉。
 
   // 光标（osu! / catch 共用）—— LegacyCursor.cs / LegacyCursorTrail.cs。
   cursor: ['cursor'],
