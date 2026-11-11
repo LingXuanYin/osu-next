@@ -1,6 +1,6 @@
 # 22l：Synesthesia：osu! 与 catch 的时值染色（与 mania 共用色板）（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**22h**（可见性类 mod 落地 `catalogue.ts` 的挂载点与分桶；同一批 mods 目录文件）。
 **性质**：功能 parity（观感）。**起因**：45 号对账（2026-10-14）查出 spec 故事 177、499 从未开票。Q20 裁定。
@@ -64,3 +64,7 @@
 - osu! 各部件在 Argon / Legacy 下取哪个颜色、取哪个时刻、本仓怎么接、版权判定：[22l-evidence/seg2-parts.md](../lane-reports-2026-10-01/22l-evidence/seg2-parts.md)（验收 1 的规则表，逐条带官方 `file:line`）。
 - 单测接缝：`src/modes/shared/beatDivisorColour.test.mts`、`synesthesia.test.mts`、`OsuRuleset.synesthesia.test.mts`、`CatchRuleset.synesthesia.test.mts`、`OsuPlayfieldRenderer.synesthesia.test.mts`、`CatchPlayfieldRenderer.synesthesia.test.mts`；端到端：`tests/22l-synesthesia.spec.ts`。
 - SY 入了 mod 目录，跨票测试跟着改：`scoreMaxCombo.test.mts` 的目录清单 29 → 30；`src/difficulty/fixtures/oracle/difficulty.json` 用官方 oracle 生成器（校准全过）重生成，只多 19 行 SY。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `08398a68`。实现方 impl/22l <pruned>：单测 7716/7716（check 各步逐条跑）；22l spec 11/11（--gpu，E1–E4 + V1–V7）；视觉三轮记录 22l-evidence/visual-rounds.md；没改 .svelte / CSS 不跑 impeccable。leader 并入后 npm run check 7871/7871。oracle 难度夹具用官方生成器重生成只多 19 行 SY。范围外记 needs-triage：旧版 SliderTrackOverride 缺（滑条身着色简化）；osu 命中光按强调色着色缺；catch 连击数字强调色接线无独立测试。
