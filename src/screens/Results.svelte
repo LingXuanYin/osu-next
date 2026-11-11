@@ -856,6 +856,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     border: 1px solid var(--border-default, #444);
     background: transparent;
     color: inherit;
+    /* 字号随 u（46c 视觉第 1 轮：原先没写，按钮落在 UA 的 13.33 px 不缩放，2560 宽下字比按钮小一半）。本仓是文字钮（官方是图标钮），取字阶 Caption1（14）的单位数，与工具栏的文字钮一致。 */
+    font-size: calc(var(--u) * 14);
     cursor: pointer;
   }
 

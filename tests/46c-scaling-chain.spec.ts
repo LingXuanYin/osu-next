@@ -502,6 +502,8 @@ test('结算页（单位 u）：成绩卡宽 360·u、准确率圈 230·u、总�
     expectPx((await stylePx(bar, ['column-gap']))['column-gap']!, 5, u, `${at}：底栏按钮间距`)
     const back = await rectOf(page.getByTestId('results-back'))
     expectPx(back.width, 300, u, `${at}：底栏按钮宽`)
+    // 视觉第 1 轮发现：按钮没写字号时落在 UA 的 13.33 px、不缩放。文字钮取字阶 Caption1 的单位数 14。
+    expectPx((await stylePx(page.getByTestId('results-back'), ['font-size']))['font-size']!, 14, u, `${at}：底栏按钮字号`)
     expect(barRect.y + barRect.height, `${at}：底栏贴底`).toBeCloseTo(vp.height, 1)
 
     const cardRect = await rectOf(card)
