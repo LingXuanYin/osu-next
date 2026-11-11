@@ -7,10 +7,12 @@
 // 各模式自己的输入监听，均不属于本票所有权）在识别出一次判定动作时调用 `press()`——接线点见
 // 最终报告。本模块不知道 DOM/Svelte 的存在，纯计数状态机，可独立于组件测试。
 
-export type KeyCounterListener = (counts: ReadonlyMap<string, number>) => void
+/** 第二个参数是此刻按住的动作集合（07b：Argon 按键计数器的按下态）。 */
+export type KeyCounterListener = (counts: ReadonlyMap<string, number>, held: ReadonlySet<string>) => void
 
 export class KeyCounterStore {
   private readonly counts = new Map<string, number>()
+  private readonly held = new Set<string>()
   private readonly listeners = new Set<KeyCounterListener>()
 
   /** 记一次某个动作被按下。同一次判定如果被多个物理键同时命中导致 `matchActions` 返回同一个
@@ -18,7 +20,17 @@ export class KeyCounterStore {
    *  `break` 注释），这里不做二次去重。 */
   press(actionId: string): void {
     this.counts.set(actionId, (this.counts.get(actionId) ?? 0) + 1)
+    this.held.add(actionId)
     this.notify()
+  }
+
+  /** 07b：记一次某个动作被松开（官方 `KeyCounter.Deactivate`）；没按住的松开不通知。不改计数。 */
+  release(actionId: string): void {
+    if (this.held.delete(actionId)) this.notify()
+  }
+
+  getHeld(): ReadonlySet<string> {
+    return new Set(this.held)
   }
 
   getCount(actionId: string): number {
@@ -32,6 +44,7 @@ export class KeyCounterStore {
   /** 一局重开/退出时清零——按键计数器是"这一局的按键频率"，不是终身累计。 */
   reset(): void {
     this.counts.clear()
+    this.held.clear()
     this.notify()
   }
 
@@ -44,6 +57,7 @@ export class KeyCounterStore {
 
   private notify(): void {
     const snapshot = this.getCounts()
-    for (const listener of this.listeners) listener(snapshot)
+    const heldSnapshot = this.getHeld()
+    for (const listener of this.listeners) listener(snapshot, heldSnapshot)
   }
 }

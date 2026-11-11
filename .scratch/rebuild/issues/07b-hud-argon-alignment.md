@@ -1,6 +1,6 @@
 # 07b：产品 HUD 对齐官方 Argon 布局（含数字字形与误差条）（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**40**（实时排行榜 HUD 也占 HUD 区；同一文件串行）、**16b**、**37b**、**05c**（都持有 `src/screens/Gameplay.svelte`）。
 **性质**：观感 parity + 功能补漏。**起因**：45 号对账（2026-10-14）查出 spec 故事 474 从未开票，故事 473、496 部分交付。
@@ -54,3 +54,12 @@
 27-3b 会做 Argon 形态的进度条组件，带 `interactive`，只在观看时挂载。实况的 `hud-progress` 文字它不动。
 
 07b 开工时，如果 27-3b 已并入，复用这个组件，实况传 `interactive = false`（官方 `SongProgress.cs:84-89`：实况 `HasReplayLoaded` 为假），不另写一份。如果 07b 先开，先和 leader 对齐谁来写。
+
+## 实现侧记录（07b 实现方，2026-11-11）
+
+- 规则表：`.scratch/rebuild/lane-reports-2026-10-01/07b-evidence/rules-table.md`（逐行 `file:line`，含 §4 的已知偏离与 §5 的范围外发现）。
+- 设计稿与官方的冲突点（以官方为准，详见规则表 §3）：① 设计稿说误差条「catch 不含」，官方清单对所有玩法一视同仁（catch 物件无判定窗，所以不出线，部件仍在）；② 底板 220 × 46 / `skewX(−24deg)` ↔ 官方 380 × 72 / `Shear 0.8`；③ 误差条 30 × 200、标签 ∓18 ↔ 官方 26 × 204、标签 ∓10；④ 32b 的「分数右边缘 ≈ 24.4% 屏宽」把参考画布当成 4:3 盒子，官方是 250 × u 像素。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `e8d7a82a`。impl/07b 46879ac9；leader 在合并树上 npm run check 8268/8268。实现方：07b spec 13/13（--gpu，三视口像素矩形断言，常数照官方）；视觉四轮（第 3 轮兔子图标耳朵与身体分离 → 修 → 第 4 轮核对）；impeccable detect --json []。先红：hudGlyphs、hitErrorMeterModel、counterRolling、keyCounterStore、graphObjectsOf、healthDisplayModel 失误判定修正在单测接缝取得；ArgonHud 挂载、hitEvents 喂入、FailingLayer 挂载、按键 release 接线、设置订阅只由端到端覆盖；hudLayout、songProgressModel 先写实现后补单测。证据与规则表（12 条已知偏离）在 .scratch/rebuild/lane-reports-2026-10-01/07b-evidence/。范围外：taiko 排行榜官方 BottomLeft (36,-140)（TaikoArgonSkinTransformer.cs:40-42），40 号落在左上，列入待开 needs-triage。D141（HUD 位图皮肤）解锁。

@@ -8,9 +8,14 @@
   //
   // 滑条与开关的外观照设置页（`SettingsScreen.svelte` 的 `.slider-row`、`.toggle-row`，官方 `RoundedSliderBar` / `OsuCheckbox` 的几何），强调色换成 `--warning`
   // （官方游玩前设置组的控件用的是黄色，`PlayerSliderBar.cs:30-33`、`PlayerCheckbox.cs:21-23`；取我方的暖色令牌，不取官方 hex）。滑条的数值与官方一样只在悬停 / 拖动时以提示显示
-  // （`OsuSliderBar.cs:28`、`:86`，百分比）。每个条目左侧留出的 20 px 是官方「恢复默认」钮的槽（`SettingsItem.cs:197-200`，归 32f）。
+  // （`OsuSliderBar.cs:28`、`:86`，百分比）。每个条目左侧 20 px 的槽里是官方「恢复默认」钮（`SettingsItem.cs:197-200`，32f）：官方右栏的滑条与开关继承旧的 `SettingsItem`，
+  // 用的是 `RevertToDefaultButton`（圆钮，`player` 样式），判定与点击和设置页是同一份（`revertToDefault.ts`），同一个组件（`RevertToDefaultButton.svelte`）。
+  // 「等于缺省」读存储里的值（官方 `Current.IsDefault`；「禁用鼠标按键」只是显示取反，缺省仍按存储值比）。
   import { getSetting, setSetting, subscribeSetting } from '../../settings/store.ts'
   import { sliderTrackFill } from '../../settings/sliderTrack.ts'
+  import { atDefaultOf, revertSetting } from '../../settings/revertToDefault.ts'
+  import RevertToDefaultButton from '../../settings/RevertToDefaultButton.svelte'
+  import { DEFAULT_COMPOSED_SKIN_SWITCHES } from '../../skin/import/ComposedSkin.ts'
   import { getDesiredSkinSwitches, onSkinSwitchesChanged, setSkinSwitches } from '../../skin/currentSkin.ts'
   import LoaderSettingsGroup from './LoaderSettingsGroup.svelte'
   import { LOADER_SETTINGS_GROUPS, type LoaderSettingItem, type LoaderSettingsGroupSpec } from './loaderSettingsRules.ts'
@@ -65,11 +70,27 @@
     if (binding.type === 'setting') setSetting(binding.def, binding.invert ? !checked : checked)
     else setSkinSwitches({ [binding.field]: checked })
   }
+
+  /** 这个条目现在的值等于缺省吗（读 `values`，它由存储订阅刷新）。 */
+  function itemAtDefault(item: LoaderSettingItem): boolean {
+    if (item.kind === 'slider') return atDefaultOf(Number(values[item.id]), item.def)
+    const binding = item.binding
+    if (binding.type === 'setting') return atDefaultOf(binding.invert ? !values[item.id] : values[item.id], binding.def)
+    return values[item.id] === DEFAULT_COMPOSED_SKIN_SWITCHES[binding.field]
+  }
+
+  /** 点「恢复默认」：缺省写回存储，`values` 经订阅流回来（与拖滑条同一条路）。 */
+  function revertItem(item: LoaderSettingItem): void {
+    if (item.kind === 'slider') revertSetting(item.def)
+    else if (item.binding.type === 'setting') revertSetting(item.binding.def)
+    else setSkinSwitches({ [item.binding.field]: DEFAULT_COMPOSED_SKIN_SWITCHES[item.binding.field] })
+  }
 </script>
 
 {#each GROUPS as group (group.id)}
   <LoaderSettingsGroup id={group.id} title={group.title} {scope}>
     {#each group.items as item (item.id)}
+      <div class="lsi-wrap">
       {#if item.kind === 'slider'}
         {@const value = Number(values[item.id])}
         <div class="lsi lsi-slider" data-testid={`${scope}-setting-${item.id}`}>
@@ -95,11 +116,25 @@
           <input type="checkbox" checked={values[item.id] === true} onchange={(e) => writeToggle(item, e)} data-testid={`${scope}-setting-${item.id}-input`} />
         </label>
       {/if}
+      <!-- 槽高：滑条取标签行的高（官方槽高 = 标签高，`SettingsItem.cs:240-243`），开关取整行。 -->
+      <RevertToDefaultButton
+        variant="player"
+        atDefault={itemAtDefault(item)}
+        onRevert={() => revertItem(item)}
+        slotHeight={item.kind === 'slider' ? 'calc(1rem * var(--line-height-normal))' : undefined}
+        testid={`${scope}-setting-${item.id}-revert`}
+      />
+      </div>
     {/each}
   </LoaderSettingsGroup>
 {/each}
 
 <style>
+  /* 条目的包装：只给「恢复默认」钮定位用（钮挂在左边 20 px 的槽里，绝对定位，不占版面），不带任何几何。 */
+  .lsi-wrap {
+    position: relative;
+  }
+
   /* 条目：右留白 20，左边 20 px 是「恢复默认」钮的槽（`SettingsItem.cs:189-205`）；标签与控件间距 5（`:210`）。字号 16 = `OsuFont.DEFAULT_FONT_SIZE`。
      尺寸单位（46c）：同 `LoaderSettingsGroup.svelte` 的注释——过渡屏里乘 `--loader-u`，回放设置面板回落 1 px。开关与滑条的 nub 用设置页共用的 `--settings-nub-*` 令牌，不在这里缩放。 */
   .lsi {
