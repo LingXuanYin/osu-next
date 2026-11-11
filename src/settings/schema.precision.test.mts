@@ -10,6 +10,7 @@
 //   ComboColourNormalisationAmount :218                     0.01
 //   DisplayStarsMinimum / Maximum :49 / :50                 0.1
 //   ManiaRulesetSetting.ScrollSpeed  ManiaRulesetConfigManager.cs:24   0.1
+//   ReplayAnalysisDisplayLength   ReplayAnalysisSettings.cs:29-36（BindableInt，Precision = 200）   200
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -31,6 +32,7 @@ const OFFICIAL_PRECISION: Partial<Record<SettingKey, number>> = {
   songSelectStarMin: 0.1,
   songSelectStarMax: 0.1,
   maniaScrollSpeed: 0.1,
+  replayAnalysisDisplayLength: 200,
 }
 
 test('每个数值设置都声明了官方的精度', () => {
