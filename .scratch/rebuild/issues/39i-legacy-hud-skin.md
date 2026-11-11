@@ -1,6 +1,6 @@
 # 39i：旧版皮肤替换 HUD 组件与位图布局（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**07b**（产品 HUD 先要组件化、对齐 Argon 布局，才谈得上被皮肤整体替换）、**39e**（数字图集是 HUD 位图的一部分，同属皮肤读取层）。
 **性质**：功能补漏（皮肤语义的消费层）。**起因**：45 号对账（2026-10-14）查出 spec 故事 297 从未开票，故事 298、524 部分交付。Q2 裁定做到 (c)。
@@ -62,3 +62,7 @@
 - 有旧版皮肤时，全局 HUD 的连击数在 catch、mania 下显不显示，照官方读。
 - 字形排版与贴图的取法用 39e 段 1 建的字体层，不另写。
 - 来源：39e 第一阶段审查的范围订正（`rebuild/issues/39e-skin-number-fonts.md`「第一阶段审查」）。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `b72fd2e3`。impl/39i <pruned>；leader 在合并树上 npm run check 8595/8595。实现方：39i spec 12/12（--gpu，从设置导入自造 .osk → 选歌 → 游玩，读渲染像素）；拔线即红：基线副本（<pruned> 只叠本票 spec 与夹具，软断言）12 条全红、完整皮肤用例五件各有断言红；视觉五轮（leader 抽看 r5-A-default、r5-B-full：旧版整套布局无重叠，默认 HUD 数字随打中滚动）；impeccable 19 个 svelte []。leader 审查退回一次补三处：旧版默认 HUD 整套替换（LegacySongProgress、误差条 −90°、排行榜按规则集变换器换位）、SongSelect.json / Playfield.json 的消费者 SkinLayoutLayer、五件拔线红证据。顺带修 07b 计数器每帧重启滚动停在 0（改 ）。已知偏离 D1–D17 在 39i-evidence/rules-table.md（SpectatorList 无联机不做、只有血条的皮肤里圆形进度与 Argon 准确率盒留白约 2 px 相叠等）。证据 .scratch/rebuild/lane-reports-2026-10-01/39i-evidence/。

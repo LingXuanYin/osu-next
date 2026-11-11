@@ -24,6 +24,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForNextRenderFrame } from './helpers/gameplayReady'
 import { ANCHOR19H, buildFixtureCatch19hAnchorOsz } from './helpers/catch19h-fixtures'
 import { clipAround, getStageBox, importOszAndStart, pauseOnce, readObjects, saveJson, seekPaused, shoot, showOnlyLayers, type Image } from './helpers/catch19f-page'
+import { hideHudForPixels } from './helpers/pauseMenu'
 
 test.use({ deviceScaleFactor: 1 })
 
@@ -86,6 +87,7 @@ async function openAnchor(page: Page, width: number, height: number, setId: numb
   await gotoSongSelect(page)
   await importOszAndStart(page, buildFixtureCatch19hAnchorOsz(setId), 'fixture-catch19h-anchor')
   await pauseOnce(page)
+  await hideHudForPixels(page) // 截图里有、画布读回里没有的 DOM 层（底部居中的歌曲进度、两侧的误差条）会让两者对不上
   await hideNotifications(page)
   return getStageBox(page)
 }

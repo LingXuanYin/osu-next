@@ -237,3 +237,11 @@ test('R22 legacyFontMaxDisplaySize：命中圈 320 = OBJECT_DIMENSIONS×2/0.8；
   assert.equal(legacyFontMaxDisplaySize('score'), undefined)
   assert.equal(legacyFontMaxDisplaySize('combo'), undefined)
 })
+
+test('39i：ScoreEntry（按键计数的数字，LegacyKeyCounter.cs:77）前缀恒为 scoreentry、字距恒为 1，不读 [Fonts]（LegacySkinExtensions.cs:144-145、:170-171）；不设上限', () => {
+  assert.equal(legacyFontPrefix('scoreEntry', {}), 'scoreentry')
+  assert.equal(legacyFontPrefix('scoreEntry', { scorePrefix: 'num', comboPrefix: 'cmb' }), 'scoreentry')
+  assert.equal(legacyFontOverlap('scoreEntry', {}), 1)
+  assert.equal(legacyFontOverlap('scoreEntry', { scoreOverlap: 5 }), 1)
+  assert.equal(legacyFontMaxDisplaySize('scoreEntry'), undefined)
+})

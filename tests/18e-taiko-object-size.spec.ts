@@ -27,6 +27,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { getStageBox, importOszAndStart, pauseOnce, saveJson, seekPaused } from './helpers/catch19f-page'
+import { hideHudForPixels } from './helpers/pauseMenu'
 import { buildSolidColorPng, buildTaikoSkinOskFiles, decodePng, scanHorizontalRun, scanVerticalRun } from './helpers/skin39d'
 import { buildOsz, readVisibility, type TaikoVisibilitySnapshot } from './helpers/visibility22h'
 import type { CirclePieceReading, DrumRollPixelRect, TaikoDrumReading, TaikoHitTargetReading, TaikoSwellReading, VisibilityObjectReading } from '../src/modes/shared/visibilityHook.ts'
@@ -205,6 +206,7 @@ async function startFixture(page: Page, beatmapSetId: number): Promise<void> {
   // `ResizeObserver` 追加纠正画布尺寸是异步的（同 39d / 18d）：等它落定再读舞台尺寸。
   await page.waitForTimeout(400)
   await pauseOnce(page)
+  await hideHudForPixels(page) // 左侧中部的判定误差条（宽 26 单位）会被鼓面外圈的灰度扫描算进去
 }
 
 async function importSkin(page: Page, osk: Buffer, name: string): Promise<void> {

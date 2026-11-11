@@ -11,19 +11,37 @@
   //   - 键名在内容区左上、Torus 粗体 15，淡强调色（官方 Blue0；本仓不抄官方蓝，取 HUD 的 `--hud-accent-subtle`）；计数在左下、粗体 21、白，千分位（`#,0`，`:96`）。内容区顶边距 = 4.5 + 4（`:56`）。
   //   - 按下：键名 10 ms 变白、指示条 10 ms 变满不透明并下移 4（60 ms OutQuint）；松开：键名 200 ms OutQuart 回原色、指示条 250 ms OutQuart 回位并变回 0.5（`:114-139`）。
   //   键名本仓用 K1…Kn（官方用触发器的名字，随键位设置变；本仓计数按动作，不绑物理键）。
+  //
+  // 39i：旧版形态（官方 `LegacyKeyCounterDisplay.cs`、`LegacyKeyCounter.cs`，`pinned-b11b274d`），皮肤有 `inputoverlay-key` / `-background` 时由 `legacy` 传入：
+  //   - 整块锚点中右、原点右上、位置 (0, −40 × 1.6)（`OsuLegacySkinTransformer.cs:65-73`）；背景图在右上角、旋转 90°、横向 1.05 倍（`LegacyKeyCounterDisplay.cs:31-37`）；
+  //   - 一列键：右缘内缩 1.5、上缘 7、间距 1.8，每键 46 × 46（`:38-47`、`LegacyKeyCounter.cs:90`），键图居中；
+  //   - 按下：整键 160 ms OutQuad 缩到 0.75、键图着色（前两键 #ffde00，其余 #f8009e，`:18-19`、`:67`），松开回白（`LegacyKeyCounter.cs:102-131`）；
+  //   - 键名（普通字体）在第一次按下后淡出，换成 `scoreentry` 位图字体的计数，字色取 `InputOverlayText`（缺省黑，`LegacyKeyCounterDisplay.cs:58`）。
 
   import type { KeyCounterStore } from './keyCounterStore.ts'
   import { getSetting, subscribeSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
-  import { PLACEMENTS, placementStyle } from '../screens/hud/hudLayout.ts'
+  import { PLACEMENTS, placementStyle, type Placement } from '../screens/hud/hudLayout.ts'
+  import type { LegacyKeyKit } from '../screens/hud/legacyHudKit.ts'
+  import { keyCounterPlacement } from '../screens/hud/legacyHudGeometry.ts'
+  import LegacyGlyphText from '../screens/hud/legacy/LegacyGlyphText.svelte'
+  import LegacySprite from '../screens/hud/legacy/LegacySprite.svelte'
 
   interface Props {
     /** 由挂载方持有并在输入管线里调用 `.press()` / `.release()`；组件只读它。`actionIds` 决定显示哪些动作、
      *  按什么顺序——不同 ruleset 的动作集合不同，挂载方按当前 ruleset 传对应的动作 id 列表。 */
     store: KeyCounterStore
     actionIds: readonly string[]
+    /** 皮肤布局 JSON 给的位置；省略用默认位置。 */
+    placement?: Placement | null
+    /** 旧版素材；省略用 Argon 形态。 */
+    legacy?: LegacyKeyKit | null
   }
-  let { store, actionIds }: Props = $props()
+  let { store, actionIds, placement = null, legacy = null }: Props = $props()
+
+  /** `LegacyKeyCounterDisplay.cs:18-19`：前两键 #ffde00，其余 #f8009e。 */
+  const ACTIVE_TOP = { r: 255, g: 222, b: 0 }
+  const ACTIVE_BOTTOM = { r: 248, g: 0, b: 158 }
 
   let visible = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
   let counts = $state<ReadonlyMap<string, number>>(new Map())
@@ -44,8 +62,49 @@
   })
 </script>
 
-{#if visible}
-  <div class="key-counter" data-testid="key-counter" style={placementStyle(PLACEMENTS.keyCounter)}>
+{#if visible && legacy}
+  <div class="legacy-keys" data-testid="key-counter" data-family="legacy" style={`${placementStyle(placement ?? keyCounterPlacement())};width:calc(var(--hud-u) * 47.5);height:0`}>
+    {#if legacy.background}
+      <LegacySprite
+        testid="key-counter-background"
+        url={legacy.background.url}
+        width={legacy.background.width}
+        height={legacy.background.height}
+        extraStyle="left:100%;top:0;transform-origin:0 0;transform:rotate(90deg) scale(1.05, 1)"
+      />
+    {/if}
+    <div class="legacy-flow">
+      {#each actionIds as actionId, i (actionId)}
+        {@const count = counts.get(actionId) ?? 0}
+        {@const pressed = held.has(actionId)}
+        {@const activated = count > 0 || pressed}
+        {@const textColour = `rgb(${legacy.textColour.r} ${legacy.textColour.g} ${legacy.textColour.b})`}
+        <div class="legacy-key" data-testid="key-counter-row" data-action={actionId} data-held={pressed}>
+          <div class="legacy-pad" class:pressed>
+            {#if legacy.key}
+              <LegacySprite
+                testid="key-counter-key"
+                url={legacy.key.url}
+                width={legacy.key.width}
+                height={legacy.key.height}
+                tint={pressed ? (i < 2 ? ACTIVE_TOP : ACTIVE_BOTTOM) : null}
+                extraStyle={`left:calc(var(--hud-u) * ${-legacy.key.width / 2});top:calc(var(--hud-u) * ${-legacy.key.height / 2})`}
+              />
+            {/if}
+            <span class="legacy-name" class:gone={activated} style:color={textColour}>K{i + 1}</span>
+            <span class="legacy-count" class:shown={activated} style:color={textColour}>
+              {#if legacy.digits}
+                <LegacyGlyphText kit={legacy.digits} text={String(count)} fixedWidth={false} srText={null} tint={legacy.textColour} extraStyle="transform:translate(-50%, -50%);position:absolute" />
+              {/if}
+              <span class={legacy.digits ? 'sr' : 'plain'}>{count}</span>
+            </span>
+          </div>
+        </div>
+      {/each}
+    </div>
+  </div>
+{:else if visible}
+  <div class="key-counter" data-testid="key-counter" style={placementStyle(placement ?? PLACEMENTS.keyCounter)}>
     {#each actionIds as actionId, i (actionId)}
       <div class="key" class:pressed={held.has(actionId)} data-testid="key-counter-row" data-action={actionId} data-held={held.has(actionId)}>
         <span class="indicator"></span>
@@ -77,6 +136,90 @@
     font-weight: 700;
     line-height: 1;
     color: #fff;
+  }
+
+  /* 旧版：根盒宽 47.5（= 一列键 46 + 右缘内缩 1.5），贴右缘；子件都按右缘定位。 */
+  .legacy-keys {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .legacy-flow {
+    position: absolute;
+    top: calc(var(--hud-u) * 7);
+    right: calc(var(--hud-u) * 1.5);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--hud-u) * 1.8);
+  }
+
+  .legacy-key {
+    position: relative;
+    width: calc(var(--hud-u) * 46);
+    height: calc(var(--hud-u) * 46);
+  }
+
+  /* 键内容的容器（官方 `keyContainer`）：以键中心为原点，按下 160 ms OutQuad 缩到 0.75。 */
+  .legacy-pad {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    transition: transform 160ms var(--ease-out-quad);
+  }
+
+  .legacy-pad.pressed {
+    transform: scale(0.75);
+  }
+
+  .legacy-name,
+  .legacy-count {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transition: opacity 160ms var(--ease-out-quad);
+  }
+
+  /* 键名（官方 `OsuFont.GetFont(weight: SemiBold)` 默认字号 16），居中。 */
+  .legacy-name {
+    font-family: var(--font-family-base);
+    font-size: calc(var(--hud-u) * 16);
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+  }
+
+  .legacy-name.gone {
+    opacity: 0;
+  }
+
+  .legacy-count {
+    opacity: 0;
+  }
+
+  .legacy-count.shown {
+    opacity: 1;
+  }
+
+  .legacy-count .plain {
+    position: absolute;
+    font-family: var(--font-family-base);
+    font-size: calc(var(--hud-u) * 16);
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+  }
+
+  .legacy-count .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .indicator {

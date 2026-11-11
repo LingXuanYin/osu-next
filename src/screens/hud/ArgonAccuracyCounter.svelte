@@ -6,30 +6,33 @@
   import { formatAccuracy } from '../../scoring/formatUtils.ts'
   import { startRolling } from './counterRolling.ts'
   import { ACCURACY_FRACTION_TEMPLATE, ACCURACY_PERCENT_TEMPLATE, ACCURACY_WHOLE_TEMPLATE, splitAccuracy } from './hudGlyphs.ts'
-  import { PLACEMENTS, placementStyle } from './hudLayout.ts'
+  import { PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
   import ArgonCounterText from './ArgonCounterText.svelte'
 
   interface Props {
     /** 0–1。 */
     value: number
+    /** 皮肤布局 JSON 给的位置（39i）；省略用官方 Argon 默认位置。 */
+    placement?: Placement | null
   }
-  let { value }: Props = $props()
+  let { value, placement = null }: Props = $props()
 
   let shown = $state(untrack(() => value))
-  $effect(() => {
-    const to = value
-    return startRolling(
+  // 滚动目标包一层 `$derived`：帧循环每帧换一份分数对象，`value` 每帧都会通知；数值相等时 `$derived` 不通知，滚动才不会被每帧重启（见 `counterRolling.ts`）。
+  const rollTarget = $derived(value)
+  $effect(() =>
+    startRolling(
       untrack(() => shown),
-      to,
+      rollTarget,
       (v) => (shown = v),
-    )
-  })
+    ),
+  )
 
   const finalText = $derived(formatAccuracy(value))
   const parts = $derived(splitAccuracy(formatAccuracy(shown)))
 </script>
 
-<div class="accuracy" data-testid="hud-accuracy-box" style={placementStyle(PLACEMENTS.accuracy)}>
+<div class="accuracy" data-testid="hud-accuracy-box" data-hud-quad="accuracy" style={placementStyle(placement ?? PLACEMENTS.accuracy)}>
   <span class="label">准确率</span>
   <!-- 节点之间不留空白：`hud-accuracy` 的 `textContent` 就是 `100.00%`（既有 spec 读它）。 -->
   <span class="flow" data-testid="hud-accuracy"><span class="sr">{finalText}</span><ArgonCounterText text={parts.whole} template={ACCURACY_WHOLE_TEMPLATE} srText={null} /><span class="fraction"><ArgonCounterText text={parts.fraction} template={ACCURACY_FRACTION_TEMPLATE} srText={null} /></span><span class="percent"><ArgonCounterText text="%" template={ACCURACY_PERCENT_TEMPLATE} srText={null} /></span></span>
@@ -56,10 +59,12 @@
     white-space: nowrap;
   }
 
+  /* 三段数字行的外壳；同 `ArgonCounterText` 的 `.numbers`：官方数字行没有阴影（`ArgonCounterTextComponent.cs:147`），显式盖过全站默认阴影。 */
   .flow {
     position: relative;
     display: inline-flex;
     align-items: flex-start;
+    text-shadow: none;
   }
 
   .sr {

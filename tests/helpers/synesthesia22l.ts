@@ -12,6 +12,7 @@ import { waitForGameplayPlaying } from './gameplayReady'
 import { hidePauseMenuForPixels } from './pauseMenu'
 import { buildOsz17b, type StageBox } from './osu17b-fixtures'
 import { buildConcentricRingsPng, buildFramedSquarePng, buildOsuSkinOsk, buildSolidColorPng } from './skin39d'
+import { parkPointerOffLoaderColumn } from './framebuffer36c'
 
 /** 时值色板（字面量）：除数 → 0xRRGGBB。 */
 export const SY_TINT = { one: 0xffffff, two: 0xe0435c, three: 0xb864e8, four: 0x4d8cff, eight: 0xf2e34d } as const
@@ -148,6 +149,7 @@ export async function startPlayWithChips(page: Page, osz: Buffer, fileName: stri
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

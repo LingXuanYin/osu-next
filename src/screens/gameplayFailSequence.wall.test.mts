@@ -18,12 +18,13 @@ import {
   holdReplayLowpass,
   outCubic,
   replaySweepMultiplier,
+  startReplaySweep,
   REPLAY_LOWPASS_TOLERANCE_HZ,
   FAIL_FILTER_CUTOFF_HZ,
   FAIL_VOLUME_MULTIPLIER,
 } from './gameplayFailSequence.ts'
 
-type AutoEvent = { type: 'set' | 'lin' | 'target'; time: number; value: number }
+type AutoEvent = { type: 'set' | 'lin' | 'target'; time: number; value: number; timeConstant?: number }
 
 class FakeAudioParam {
   value: number
@@ -52,9 +53,23 @@ class FakeAudioParam {
     throw new Error('wall test: setValueCurveAtTime is not modelled')
   }
 
-  setTargetAtTime(value: number, time: number): void {
-    // 本文件只对照低通 / 音量的墙钟曲线，`setTargetAtTime` 不参与求值，记下即可。
-    this.push({ type: 'target', time, value })
+  setTargetAtTime(value: number, time: number, timeConstant?: number): void {
+    // `valueAt` 不求它的值（音量 / 低通用例都不读）；播放速率的斜坡用 `exponentialValueAt`。
+    this.push({ type: 'target', time, value, timeConstant })
+  }
+
+  /**
+   * 播放速率的值：最后一个 `setTargetAtTime`（`time ≤ t`）按 Web Audio 的指数趋近求值，起点取它之前最后一个 `setValueAtTime` 的值；
+   * 没有 `setTargetAtTime` 时等于 `valueAt`。只用于 `AudioClock.rampFrequencyByGameTime` 排出的那一对事件。
+   */
+  exponentialValueAt(t: number): number {
+    let target = -1
+    for (let i = 0; i < this.events.length; i++) if (this.events[i]!.type === 'target' && this.events[i]!.time <= t) target = i
+    if (target < 0) return this.valueAt(t)
+    const event = this.events[target]!
+    let start = this.value
+    for (let i = 0; i < target; i++) if (this.events[i]!.type === 'set') start = this.events[i]!.value
+    return event.value + (start - event.value) * Math.exp(-(t - event.time) / event.timeConstant!)
   }
 
   cancelScheduledValues(time: number): void {
@@ -99,8 +114,12 @@ class FakeAudioContext {
   createGain(): FakeGainNode {
     return new FakeGainNode()
   }
+  /** 建过的所有 source，最后一个是此刻出声的那条（读它的 `playbackRate` 就是读「可听的速率」）。 */
+  sources: FakeBufferSource[] = []
   createBufferSource(): FakeBufferSource {
-    return new FakeBufferSource()
+    const source = new FakeBufferSource()
+    this.sources.push(source)
+    return source
   }
   decodeAudioData(): Promise<{ duration: number }> {
     return Promise.resolve({ duration: 120 })
@@ -301,4 +320,60 @@ test('输出延迟 L = 64 ms 时扫频期间的墙钟低通（toCtx = contextTim
   // 起点换算：此刻（ctx = 1.5，τ = 0.5）的游戏时间 = R(0.5) = 2064 − 1064·e^(−0.5) = 1418.651378065758。
   const gameNow = gameMsAtContextTime(1.5, (g) => clock.contextTimeAtReading(g), 1000, 1800)
   assert.ok(gameNow !== null && Math.abs(gameNow - 1418.651378065758) < 1e-6, `gameMsAtContextTime = ${gameNow}`)
+})
+
+// 回放扫频的两条补间共用同一个进度（官方 `ReplayFailIndicator.cs:48` 的 `Clock = gameplayClockContainer`，`:137` 的 trackFreq 与 `:140` 的低通
+// 都是这个游戏时钟上的补间）：任一时刻低通 = 300 + (S − 300)·m³，m = 此刻可听的播放速率 / 基准速率。这是 27-2 端到端「低通与音轨频率按墙钟排程」
+// 读的同一条关系。读数在这里取自假的 `AudioParam`：播放速率读 source 的 `playbackRate`（`setValueAtTime` + `setTargetAtTime` 的指数求值），
+// 低通读 `valueAt`；两边不借对方：m 来自 `startReplaySweep` 让 `AudioClock` 排给 source 的事件，低通来自 `buildReplayLowpassWallCurve` + `contextTimeAtReading`。
+// 不变量是两边的比较，同乘一个错的因子时不红，所以另核 m 的绝对衰减率 k = r·D/(D − T·r)（每秒；D352 下读数含 T·r，见 `startReplaySweep`）。
+// 夹具覆盖：输出延迟（门禁机上约 27 ms，另取 64）、用户偏移、基准速率 0.75 / 1 / 1.5、从失败那一刻起与中途接上；
+// 「帧里读过时刻之后、装斜坡之前音频时钟又走过一次回调」（门禁修复 09b 本机实测 8.71 ms）的一条：起点必须按锚点那一刻的读数算。
+test('回放扫频：任一墙钟时刻低通 = 300 + (S − 300)·m³（低通与播放速率同一进度），m 按 k = r·D/(D − T·r) 衰减，读数含输出延迟与用户偏移（D352）', async () => {
+  const fixtures = [
+    { name: 'L = 27 ms，U = 0，r = 1，失败那一刻起', outputLatencySec: 0.027, userOffsetMs: 0, rate: 1, readingAtStartMs: 1000, callbackSec: 0 },
+    { name: 'L = 64 ms，U = 0，r = 1，失败那一刻起', outputLatencySec: 0.064, userOffsetMs: 0, rate: 1, readingAtStartMs: 1000, callbackSec: 0 },
+    { name: 'L = 27 ms，U = 20 ms，r = 1.5，中途接上（读数 1300）', outputLatencySec: 0.027, userOffsetMs: 20, rate: 1.5, readingAtStartMs: 1300, callbackSec: 0 },
+    { name: 'L = 27 ms，U = −15 ms，r = 0.75，中途接上（读数 1200）', outputLatencySec: 0.027, userOffsetMs: -15, rate: 0.75, readingAtStartMs: 1200, callbackSec: 0 },
+    { name: 'L = 48 ms，U = 0，r = 1，失败那一刻起，装斜坡之前音频时钟走过 8.71 ms', outputLatencySec: 0.048, userOffsetMs: 0, rate: 1, readingAtStartMs: 1000, callbackSec: 0.00871 },
+  ]
+  const failTimeMs = 1000
+  for (const f of fixtures) {
+    const ctx = new FakeAudioContext()
+    ctx.outputLatency = f.outputLatencySec
+    const clock = new AudioClock(ctx as unknown as AudioContext, { now: () => 0, userOffsetMs: f.userOffsetMs })
+    await clock.loadTrack(new ArrayBuffer(0))
+    ctx.currentTime = 1
+    clock.play(f.readingAtStartMs, f.rate)
+    const toCtx = (g: number): number | null => clock.contextTimeAtReading(g)
+    // 调用方在 ctx = 1 读过时刻之后，音频时钟可能又走过一次回调才装上斜坡（`currentTime` 在同一个任务里也会变）。
+    // 起点若按调用方读到的时刻算（09b 门禁修复之前的排法），这条夹具最大偏差 544.66 Hz。
+    ctx.currentTime = 1 + f.callbackSec
+    startReplaySweep(clock, failTimeMs, clock.currentRate)
+    // 低通曲线每帧重排（`lowpassFollow`）：取装斜坡之后的下一帧（16 ms 后）。装斜坡那一刻读数有一个台阶（速率离散跳变，读数 R 台阶 T·(r_旧 − r_新)，
+    // 见 AudioClock.ts 文件头），读数的逆在台阶里不单调，只有那一帧受影响，下一帧起读数连续、逆单调。
+    const frameSec = 1.016 + f.callbackSec
+    ctx.currentTime = frameSec
+    const after = gameMsAtContextTime(frameSec, toCtx, f.readingAtStartMs - 400, f.readingAtStartMs + 800)
+    assert.ok(after !== null, `${f.name}：下一帧读数的逆映射要落在区间里`)
+    const lowpass = new FakeAudioParam(START_HZ)
+    applyReplayLowpassWallCurve(lowpass, frameSec, buildReplayLowpassWallCurve({ nowMs: after, failTimeMs, startHz: START_HZ, contextTimeOfGameMs: toCtx }))
+    const rate = ctx.sources.at(-1)!.playbackRate
+    let worst = 0
+    let worstTau = 0
+    for (let tau = frameSec - 1; tau <= 2.7; tau += 0.002) {
+      const m = rate.exponentialValueAt(1 + tau) / f.rate
+      const want = FAIL_FILTER_CUTOFF_HZ + (START_HZ - FAIL_FILTER_CUTOFF_HZ) * m ** 3
+      const dev = Math.abs(lowpass.valueAt(1 + tau) - want)
+      if (dev > worst) {
+        worst = dev
+        worstTau = tau
+      }
+    }
+    assert.ok(worst <= REPLAY_LOWPASS_TOLERANCE_HZ, `${f.name}：低通与播放速率不在同一进度上，最大偏差 ${worst.toFixed(2)} Hz（τ = ${worstTau.toFixed(3)} s），容差 ${REPLAY_LOWPASS_TOLERANCE_HZ} Hz`)
+    const T = f.outputLatencySec * 1000 + f.userOffsetMs
+    const k = (f.rate * 1000) / (1000 - T * f.rate)
+    const kSeen = Math.log(rate.exponentialValueAt(1.2) / rate.exponentialValueAt(2.2))
+    assert.ok(Math.abs(kSeen - k) < 1e-9, `${f.name}：m 的衰减率 ${kSeen.toFixed(6)} /s，应为 k = r·D/(D − T·r) = ${k.toFixed(6)} /s`)
+  }
 })

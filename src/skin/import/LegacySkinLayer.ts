@@ -15,6 +15,7 @@ import { parseFloatStrict, type LegacyColour } from '../ini/legacyIniShared.ts'
 import type { LegacySkinConfig, LegacySkinFontsConfig, LegacySkinGeneralConfig } from '../ini/legacySkinDecoder.ts'
 import { resolveComboColours } from '../ini/legacySkinDecoder.ts'
 import { createDefaultManiaConfig, parseManiaSkinIni, type LegacyManiaSkinConfig } from '../ini/legacyManiaSkinDecoder.ts'
+import { KNOWN_RULESET_SHORT_NAMES, layoutFileName, parseSkinLayoutInfo, type SkinLayoutInfo, type SkinnableContainer } from '../layout/skinLayoutInfo.ts'
 import type { RgbColour } from '../types.ts'
 
 /** 官方 `SkinConfiguration.LegacySetting` 里可布尔化的行为开关——键名（`getConfig` 收到的字符串）
@@ -53,7 +54,7 @@ const CATCH_COLOUR_CONFIG_KEYS: Readonly<Record<string, 'hyperDash' | 'hyperDash
 })
 
 /** 官方 `OsuSkinColour`（`OsuSkinColour.cs:8-11`）里本仓消费的几个：`getConfig` 收到这些键时查 `[Colours]` 的同名自定义色（`SkinCustomColourLookup`，`OsuLegacySkinTransformer.cs:296-297`）。 */
-const OSU_SKIN_COLOUR_KEYS: ReadonlySet<string> = new Set(['SliderTrackOverride', 'SliderBorder', 'SliderBall', 'SpinnerBackground'])
+const OSU_SKIN_COLOUR_KEYS: ReadonlySet<string> = new Set(['SliderTrackOverride', 'SliderBorder', 'SliderBall', 'SpinnerBackground', 'InputOverlayText']) // 39i：`InputOverlayText`（`LegacyKeyCounterDisplay.cs:58`）同样走 `SkinCustomColourLookup`
 
 export interface LegacySkinLayerOptions {
   /** 归档/皮肤包里的全部文件，相对路径 → 原始字节（`.osk` 解压结果或 `BeatmapArchive.files`
@@ -116,6 +117,8 @@ export class LegacySkinLayer {
    *  按 `TotalColumns` 缓存"现造的默认配置"，同一个 `keys` 两次查询必须拿到同一个对象，
    *  见 `getConfig` 里的用法与 `#maniaDefaultCache` 注释。 */
   #maniaDefaultCache = new Map<number, LegacyManiaSkinConfig>()
+  /** 39i：每个容器的布局 JSON 只解析一次；读不出来的缓存成 null。 */
+  #layoutCache = new Map<SkinnableContainer, SkinLayoutInfo | null>()
 
   constructor(options: LegacySkinLayerOptions) {
     // 按小写 basename 索引（忽略路径）——社区 `.osk` 常见的"压缩包里包一层文件夹"场景下，
@@ -227,6 +230,20 @@ export class LegacySkinLayer {
       urls.push(url)
     }
     return urls
+  }
+
+  // -------------------------------------------------------------------
+  // 布局（39i）：每个可换肤容器一个同名 JSON（官方 `Skin.cs:120-143`）。这一层只读出来，谁消费由上层决定。
+  // -------------------------------------------------------------------
+
+  /** 这一层皮肤包里某个容器的布局；没有这个文件、或读不出来是 null（官方捕获异常后跳过，`Skin.cs:139-142`）。 */
+  getLayout(container: SkinnableContainer): SkinLayoutInfo | null {
+    const cached = this.#layoutCache.get(container)
+    if (cached !== undefined) return cached
+    const bytes = this.#byBasename.get(layoutFileName(container).toLowerCase())
+    const layout = bytes === undefined ? null : parseSkinLayoutInfo(new TextDecoder('utf-8').decode(bytes), container, KNOWN_RULESET_SHORT_NAMES)
+    this.#layoutCache.set(container, layout)
+    return layout
   }
 
   // -------------------------------------------------------------------
