@@ -117,6 +117,14 @@ export class ComposedSkin implements SkinSource {
     return this.#base.getTextureUrl(elementName)
   }
 
+  /** 05c：只问玩家导入的那一层（不看谱面层、不落兜底层），带命中文件的缩放（`@2x` 为 2，否则 1）。主菜单的星幕喷泉用它：官方主菜单没有谱面皮肤层，
+   *  谱面皮肤层只在 `Player`、`ReplayPlayer` 与编辑器里提供（`SkinManager.cs` 的 `AllSources`；`Player.cs` 的 `rulesetSkinProvider`）。没有玩家层或没命中返回 `null`。 */
+  getUserLayerTexture(elementName: string): { url: string; scale: number } | null {
+    const url = this.#userLayer?.getTextureUrl(elementName) ?? null
+    if (url === null) return null
+    return { url, scale: this.#userLayer?.getTextureScale(elementName) ?? 1 }
+  }
+
   getSampleUrl(sampleName: string | readonly string[]): string | null {
     // 刻意不查 `#beatmapLayer`——谱面自带打击音走另一条独立路径，见文件头注释。
     if (this.#userLayer) {

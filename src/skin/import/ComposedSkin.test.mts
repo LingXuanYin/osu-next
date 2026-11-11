@@ -283,6 +283,25 @@ test('layerHasTexture：逐层只问自己；只认单张图（逐帧 -0 不算�
   assert.equal(composed.layerHasTexture('beatmap', 'spinner-top'), false, '「谱面皮肤」关掉时谱面层不参与')
 })
 
+// 05c：主菜单的星幕喷泉只看玩家导入的 `.osk`（官方主菜单没有谱面皮肤层，谱面皮肤层只在 Player / ReplayPlayer / 编辑器里提供），不走「谱面层 → 玩家层 → 内置」那条链。
+test('getUserLayerTexture：只问玩家层——谱面层有、玩家层没有时是 null；不受「谱面皮肤」开关影响；兜底层不算；带上命中文件的缩放', () => {
+  const user = new LegacySkinLayer({ files: new Map([['star2@2x.png', textBytes('user-star-2x')]]), ini: null, comboColours: null })
+  const beatmap = new LegacySkinLayer({ files: new Map([['star2.png', textBytes('beatmap-star')], ['cursor.png', textBytes('beatmap-cursor')]]), ini: null, comboColours: null })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  assert.equal(composed.getUserLayerTexture('star2'), null, '没有玩家层')
+  composed.setBeatmapLayer(beatmap)
+  assert.equal(composed.getUserLayerTexture('star2'), null, '谱面层有 star2、玩家层没有玩家层：仍是 null')
+  composed.setUserSkin(user)
+  const hit = composed.getUserLayerTexture('star2')
+  assert.ok(hit && hit.url.startsWith('data:'), '玩家层有 star2@2x')
+  assert.equal(hit!.scale, 2, '@2x 命中时缩放为 2')
+  assert.equal(composed.getUserLayerTexture('cursor'), null, '谱面层有 cursor、玩家层没有：null')
+  // 对照：整条链（游玩区用的）此时谱面层优先。
+  assert.equal(composed.getTextureUrl('star2'), beatmap.getTextureUrl('star2'))
+  composed.setSwitches({ beatmapSkins: false })
+  assert.equal(composed.getUserLayerTexture('star2')!.url, hit!.url, '开关不影响玩家层')
+})
+
 // 39m：osu 旧版判定、跟随点、跟随圈都是逐层问的（`OsuLegacySkinTransformer` 每层一个），渲染侧要按优先级拿到各层本身。
 test('legacyLayers：按优先级（谱面层在前、玩家层在后）给出参与查找的各层；谱面层受「谱面皮肤」开关控制；兜底层不在里面', () => {
   const user = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: null })
