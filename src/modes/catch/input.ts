@@ -67,6 +67,8 @@ export function attachCatchInput(target: HTMLElement, clock: AudioClock, ruleset
   })
 
   function dispatch(action: string, pressed: boolean, timeStampMs: number): void {
+    // 22g：RX（`CatchModRelax.cs:55-60`）的 `MouseInputHelper.OnPressed` 吃掉所有 catch 动作——接盘只由鼠标位置控制（`CatchPlayfieldRenderer.toModelInput`），键盘与冲刺不派发。
+    if (ruleset.relaxMouse) return
     ruleset.applyInput({ action: action as 'moveLeft' | 'moveRight' | 'dash', pressed, timeMs: correctedTrackTimeMs(timeStampMs, clock) })
   }
 

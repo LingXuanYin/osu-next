@@ -28,8 +28,7 @@
 //   · catch 一局：4 个果子，不接，全部 miss，D。只读分级圈的分界（对照 `CATCH_ACCURACY_CUTOFFS` 与 `BASE_ACCURACY_CUTOFFS`）。
 //   · 正中桶为空（裁定 3）：40 个圆都晚按 40 ms（都是 Great），偏差 40 落进 +40 那一桶，正中那一桶没有计数，它的空点是白色（官方 `HitEventTimingDistributionGraph.cs:268`）。
 //
-// 没写的：「autoplay 进结算不播时间线，第一帧就是终态」。产品里没有开 autoplay 的入口（D211），`App.svelte` 的 `playTimeline: false` 没有端到端入口，
-// 见 D296（归 22g）。46j 撤掉了 reduce 分支之后，这条没有替代的端到端覆盖，仍记在 D296 名下。
+// 「autoplay 进结算不播时间线，第一帧就是终态」不在本文件：22g 接上 AT 入口之后，由 `tests/22g-automation-mods.spec.ts`（D296）从真实入口覆盖。
 //
 // 滚动条：`::-webkit-scrollbar*` 的计算样式。⚠️ 未在本机验证：第二阶段先确认 Chromium 对伪元素的 `getComputedStyle` 有返回值。
 // Playwright 的 headless 带 `--hide-scrollbars`，那只影响绘制；它不影响样式读数，这是推断，未实测。
@@ -794,10 +793,16 @@ test('全中一局（X）：直方图（空桶的颜色、高度与形状；有�
     expectHistogramAt(await readScene(page), bars, t, colours, '全中')
   }
   const sb = await readScrollbar(page)
-  expect(sb.scrollbar.width, '滚动条宽 16px（轨道 = 10 + 2×3）').toBe('16px')
-  expect(sb.thumb.minHeight, '滑块最短 30px').toBe('30px')
+  // 门禁修复 46c：结算页的滚动容器在屏幕层的缩放链里（官方 `ResultsScreen.cs:534` 的 `VerticalScrollContainer : OsuScrollContainer`，整屏在 `ScreenContainer` 的 `ScalingContainer` 之内）。
+  // 官方这条纵向滚动条 `ScrollbarVisible = false`（`ResultsScreen.cs:118`），本仓的滚动条是网页替身，几何取 `OsuScrollbar` 的单位数
+  // （`SCROLL_BAR_WIDTH = 10`、两侧边距 3、最短 `SCROLL_BAR_WIDTH * 3`：`OsuScrollContainer.cs:32`、`:96`、`:110`），宽 16 / 最短 30 / 边框 3 乘 u；圆角 999 是胶囊，不缩放。
+  const u = screenU(page)
+  expect(Number.parseFloat(sb.scrollbar.width), '滚动条宽 16 单位（轨道 = 10 + 2×3）').toBeCloseTo(16 * u, 2)
+  expect(Number.parseFloat(sb.thumb.minHeight), '滑块最短 30 单位').toBeCloseTo(30 * u, 2)
   expect(sb.thumb.radius, '滑块圆角 999px').toBe('999px')
-  expect(sb.thumb.borderTop, '滑块 3px 透明边框').toBe('3px')
+  // 边框宽度 Chromium 会向下取整到整设备像素（3·u = 2.67 px 的计算值是 2px），所以期望值按设备像素取整。
+  const dpr = await page.evaluate(() => window.devicePixelRatio)
+  expect(Number.parseFloat(sb.thumb.borderTop), '滑块 3 单位透明边框（向下取整到整设备像素）').toBeCloseTo(Math.floor(3 * u * dpr) / dpr, 2)
   expect(sb.track.background, '轨道透明').toBe('rgba(0, 0, 0, 0)')
   const [gray400] = await resolveColours(page, ['var(--gray-400, #8a8a95)'])
   nearlyRgb(parseColour(sb.thumb.background), gray400 ?? [0, 0, 0], '滑块颜色（var(--gray-400)）')

@@ -26,8 +26,11 @@
     /** 触发计数：父组件每走一次「触发」（点击、键盘回车/空格、logo 转发）就 +1，按钮闪一下
      *  （官方 `trigger()`，`MainMenuButton.cs:284-294`）。 */
     triggerCount?: number
+    /** 05e（D319）：离开主菜单时的逐帧值（官方 `ContractStyle = 1`，`MainMenuButton.cs:340-343`）；没在退场时返回 null。
+     *  非响应式，每帧在 `frame()` 里读：宽度从当前宽 `ResizeTo(0, 400, InSine)`、整体 `FadeOut(800)` 线性。 */
+    getExit?: () => { readonly buttonWidthFactor: number; readonly buttonAlpha: number } | null
   }
-  let { role, label, expanded, onActivate, bindEl, getBeatSyncSource = () => null, triggerCount = 0 }: Props = $props()
+  let { role, label, expanded, onActivate, bindEl, getBeatSyncSource = () => null, triggerCount = 0, getExit = () => null }: Props = $props()
 
   function refAction(node: HTMLButtonElement): { destroy(): void } {
     bindEl?.(node)
@@ -296,8 +299,27 @@
   // 每帧：宽度（JS 接管时）→ 标签透明度（官方 `Update()` `:301-305`）→ 按下层的门槛 → 悬停门槛 → 跟拍与图标。
   // ---------------------------------------------------------------------------------------------
 
+  /** 退场开始那一帧的按钮宽（`ResizeTo(0, …)` 的起点，可能正处在悬停放大的宽度上）；没在退场时是 null。 */
+  let exitStartWidth: number | null = null
+
   function frame(now: number): void {
     if (!buttonEl) return
+
+    // 05e（D319）：退场由主菜单按 `menuExitTimeline.ts` 逐帧给值，悬停与 CSS 过渡都让位（`is-resizing` 关掉过渡；退场期间整屏 `inert`）。
+    const exit = getExit()
+    if (exit) {
+      if (exitStartWidth === null) {
+        exitStartWidth = buttonEl.getBoundingClientRect().width
+        widthOwned = false
+        buttonEl.classList.add('is-resizing')
+      }
+      const exitWidth = exitStartWidth * exit.buttonWidthFactor
+      buttonEl.style.width = `${exitWidth}px`
+      buttonEl.style.opacity = String(exit.buttonAlpha)
+      if (labelEl) labelEl.style.opacity = String(clamp01((exitWidth / INITIAL_WIDTH - 0.5) / 0.3))
+      writeIcon(now)
+      return
+    }
 
     if (widthOwned) {
       const last = widthChan.segs[widthChan.segs.length - 1]
@@ -470,9 +492,12 @@
      * 填充去掉了 `border-radius`，所以填充角是直的。 */
     box-shadow: 0 0 8px hsl(0 0% 0% / 0.2);
   }
-  /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`），没有渐变、没有彩色投影。 */
+  /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`），没有渐变、没有彩色投影。
+   * 05e（D403）：文字改白色之后，`--accent`（`hsl(268 70% 62%)`）压白字只有 4.25:1（WCAG 相对亮度手算），不到正文线 4.5:1；
+   * 同色相、同饱和度把明度降到 56%，白字压上去 5.4:1。官方这一格是 `Color4(102, 68, 204)`（`ButtonSystem.cs:152`，白字 6.4:1），
+   * 本仓不照抄它的色值（本仓色值是原创选取，色相沿用主菜单的 `--accent-h`）。 */
   .mm-button[data-role='play'] .mm-button-fill {
-    background: var(--accent);
+    background: hsl(var(--accent-h) 70% 56%);
   }
   /* 设置：官方 `ButtonSystem.cs:112` 的 `Color4(85, 85, 85)`（#555555），令牌 `--menu-button-neutral`（见 app.css）。 */
   .mm-button[data-role='settings'] .mm-button-fill {
@@ -560,7 +585,8 @@
     margin: 0 0 7px -3px;
     font-size: var(--font-size-body);
     font-weight: var(--font-weight-regular);
-    color: var(--surface-1);
+    /* D403：官方没给文字设颜色（`MainMenuButton.cs:139-151`），`OsuSpriteText` 默认白色。 */
+    color: hsl(0 0% 100%);
   }
   .mm-button[data-role='settings'] .mm-button-text {
     color: var(--text-primary);
