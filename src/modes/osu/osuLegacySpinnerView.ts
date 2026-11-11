@@ -350,7 +350,9 @@ export class LegacySpinnerView {
       const win = metreWindow(bars, displayHeight)
       metre.sprite.position.set(0, LEGACY_SPINNER_TOP_OFFSET)
       metre.sprite.scale.set(k / metre.part.scaleAdjust)
-      metre.sprite.visible = win.height > 0
+      // 0 格不藏精灵，由高 0 的遮罩裁空：官方 metre 容器恒在、`Masking = true`，每帧只挪 Y（`LegacyOldStyleSpinner.cs:56-71`、`:99-113`）。
+      // 精灵藏起来的帧里遮罩不进指令集，Pixi 却照样在父节点变化（整组淡入改 alpha）时对它调 `updateRenderable`，把它「几何待建」的标记清掉而几何从没建过；
+      // 之后精灵再显示，遮罩一个三角形都不画，metre 整条被裁掉（实况里转盘都要淡入，0 格起步的 metre 因此一格都不显示）。
       this.metreMask.position.set(0, win.top)
       this.metreMask.scale.set(displayWidth * k, win.height)
     }

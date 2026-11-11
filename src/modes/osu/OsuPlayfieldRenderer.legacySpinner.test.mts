@@ -259,7 +259,11 @@ test('旧式 metre：满格（完成度 1，不闪烁 ⇒ 10 格）可见区 = �
   const { renderer, ruleset } = await setup(t, { files: OLD_FILES, ini: '[General]\nSpinnerNoBlink: 1\n' })
   renderer.render(ruleset, 2500)
   assert.equal(legacyAt().metre!.bars, 0)
-  assert.equal(layer('spinner-metre').visible, false, '0 格：不画')
+  // 0 格：精灵照常在场，可见区高 0、由遮罩裁空（官方 metre 容器恒在、只挪 Y，`LegacyOldStyleSpinner.cs:56-71`、`:99-113`）。
+  // 不能靠藏精灵：藏着的那些帧里遮罩不进指令集，淡入时它「几何待建」的标记会被渲染组清掉，之后 metre 整条画不出来（39f 门禁修复）。
+  assert.equal(layer('spinner-metre').visible, true, '0 格：精灵不藏')
+  near(legacyAt().metre!.clipTopPx, 692.25, 1e-6, '0 格：可见区顶 = 底 461.5 ⇒ 692.25')
+  near(legacyAt().metre!.clipBottomPx, 692.25, 1e-6, '0 格：可见区底 461.5 ⇒ 692.25')
   ruleset.spinnerStates[0]!.totalRotationDeg = 7 * 360
   renderer.render(ruleset, 2516)
   assert.equal(legacyAt().metre!.bars, 10)
