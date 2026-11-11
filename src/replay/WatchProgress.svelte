@@ -1,7 +1,7 @@
 <script lang="ts">
   // 27-3b：歌曲进度条，Argon 形态（官方 `ArgonSongProgressBar.cs`、`SongProgressBar.cs`；`pinned-b11b274d`）。
   //
-  // - 只做进度条本身。时间文字与难度图（`ArgonSongProgress.cs` 的 `SongProgressInfo`、`ArgonSongProgressGraph`）归 07b。
+  // - 只做进度条本身。时间文字与难度图（`ArgonSongProgress.cs` 的 `SongProgressInfo`、`ArgonSongProgressGraph`）由 07b 的 `screens/hud/ArgonSongProgress.svelte` 包在外面。
   // - `interactive` 照官方 `SongProgress.Interactive`：观看时为真（`HasReplayLoaded`，`SongProgress.cs:84-89`）；07b 给实况复用时传假。
   //   不可交互时不响应点击与拖动、悬停不变高、没有提示文字（`ArgonSongProgressBar.cs:43-44`、`:117-120`）。
   // - 两层（27-3d，`ArgonSongProgressBar.cs:131-152`）：playfield 层读 `progress`（帧稳定时刻），音轨层读 `audioProgress`（音轨时刻）。
@@ -149,28 +149,29 @@
 </div>
 
 <style>
-  /* 位置照 Argon 默认布局：底部居中、宽 0.9、离底 10（`ArgonSkin.cs:228-235`）。高 10（`ArgonSongProgress.cs:25`），圆角 5（`ArgonSongProgressBar.cs:63-64`）。
-     悬停（仅可交互）高 ×3.5、200 ms Out；离开 800 ms OutQuint（`:115-129`）。底色 Gray 0.2、透明度 0.3（`:69-75`、`:103`）；填充 Gray 0.9（`:88`）。 */
+  /* 位置与排版归 `ArgonSongProgress`（07b）：条在流内，宽度是父级给的；单位是 HUD 的 `--hud-u`（一个官方单位的屏幕像素）。
+     高 10（`ArgonSongProgress.cs:25`），圆角 5（`ArgonSongProgressBar.cs:63-64`）。
+     悬停（仅可交互）高 ×3.5、200 ms Out；离开 800 ms OutQuint（`:115-129`）。底色 Gray 0.2、透明度 0.3（`:69-75`、`:103`）；填充 Gray 0.9（`:88`）。
+     不可交互时不接指针（实况里点它不该吃掉舞台的输入，官方的只读条同样没有处理器）。 */
   .watch-progress {
-    position: absolute;
-    left: 5%;
-    right: 5%;
-    bottom: 10px;
-    height: 10px;
-    border-radius: 5px;
+    position: relative;
+    width: 100%;
+    height: calc(var(--hud-u) * 10);
+    border-radius: calc(var(--hud-u) * 5);
     background: rgb(51 51 51 / 0.3);
     isolation: isolate;
-    pointer-events: auto;
+    pointer-events: none;
     touch-action: none;
     transition: height 800ms var(--ease-out-quint);
   }
 
   .watch-progress.interactive {
+    pointer-events: auto;
     cursor: pointer;
   }
 
   .watch-progress.interactive:hover {
-    height: 35px;
+    height: calc(var(--hud-u) * 35);
     transition: height 200ms var(--ease-out-quad);
   }
 
@@ -180,7 +181,7 @@
     bottom: 0;
     z-index: 1;
     height: 100%;
-    border-radius: 5px;
+    border-radius: calc(var(--hud-u) * 5);
     background: rgb(230 230 230);
   }
 

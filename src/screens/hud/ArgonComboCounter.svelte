@@ -1,0 +1,92 @@
+<script lang="ts">
+  // 07b：连击计数器（官方 `ArgonComboCounter.cs`，`pinned-b11b274d`）。
+  //   - 位置与大小：osu / taiko / catch 在左下 × 1.3（`ArgonSkin.cs:121-145`、`TaikoArgonSkinTransformer.cs:46`）；mania 在顶部居中、Y = 200、没有标签与 'x'（`ManiaArgonSkinTransformer.cs:52-55`、`ArgonManiaComboCounter.cs:15`），
+  //     上行滚动时锚点换到底边、Y 取反（`:41-49`）。
+  //   - 数字格：线框 = 2 + 多出的位数（带 'x'；mania 没有 'x'，1 + …）（`:81-86`）；变化时 250 ms 内滚到新值（`:24`）。
+  //   - 变化的弹跳（`:44-57`）：数字容器的缩放先乘 1.1（增加）或 0.8（减少）、夹在 [0.6, 1.4]，再回到 1（500 ms OutQuint；断连 2000 ms，同时整块闪红）。
+  import { untrack } from 'svelte'
+  import { startRolling } from './counterRolling.ts'
+  import { comboTemplate } from './hudGlyphs.ts'
+  import { comboPlacement, placementStyle, type HudMode, type ScrollDirection } from './hudLayout.ts'
+  import ArgonCounterText from './ArgonCounterText.svelte'
+
+  interface Props {
+    value: number
+    mode: HudMode
+    scrollDirection: ScrollDirection
+  }
+  let { value, mode, scrollDirection }: Props = $props()
+
+  const isMania = $derived(mode === 'mania')
+  let shown = $state(untrack(() => value))
+  $effect(() => {
+    const to = value
+    return startRolling(
+      untrack(() => shown),
+      to,
+      (v) => (shown = v),
+    )
+  })
+
+  const displayed = $derived(Math.round(shown))
+  const suffix = $derived(isMania ? '' : 'x')
+
+  // 弹跳：`wasIncrease`、`wasMiss`（`:45-47`）。首次不弹（没有「之前」）。
+  const OUT_QUINT = 'cubic-bezier(0.23, 1, 0.32, 1)'
+  let numberEl: HTMLElement | undefined = $state()
+  let previous = untrack(() => value)
+  let popAnimation: Animation | null = null
+  let flashAnimation: Animation | null = null
+  $effect(() => {
+    const next = value
+    if (next === previous) return
+    const wasIncrease = next > previous
+    const wasMiss = previous > 1 && next === 0
+    previous = next
+    const el = numberEl
+    if (!el) return
+    const currentScale = new DOMMatrix(getComputedStyle(el).transform === 'none' ? undefined : getComputedStyle(el).transform).a
+    const newScale = Math.min(Math.max(currentScale * (wasIncrease ? 1.1 : 0.8), 0.6), 1.4)
+    const duration = wasMiss ? 2000 : 500
+    popAnimation?.cancel()
+    popAnimation = el.animate([{ transform: `scale(${newScale})` }, { transform: 'scale(1)' }], { duration, easing: OUT_QUINT })
+    if (wasMiss) {
+      flashAnimation?.cancel()
+      flashAnimation = el.animate([{ color: 'rgb(255 0 0)' }, { color: '#fff' }], { duration, easing: OUT_QUINT })
+    }
+  })
+</script>
+
+<div class="combo" data-testid="hud-combo-box" data-mode={mode} style={placementStyle(comboPlacement(mode, scrollDirection))}>
+  {#if !isMania}<span class="label">连击</span>{/if}
+  <span class="number" bind:this={numberEl}>
+    <ArgonCounterText testid="hud-combo" text={`${displayed}${suffix}`} srText={`${value}${suffix}`} template={comboTemplate(displayed, !isMania)} />
+  </span>
+</div>
+
+<style>
+  .combo {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    color: #fff;
+  }
+
+  .label {
+    margin-left: calc(var(--hud-u) * 2.5);
+    height: calc(var(--hud-u) * 12);
+    font-family: var(--font-family-base);
+    font-size: calc(var(--hud-u) * 12);
+    font-weight: 700;
+    line-height: calc(var(--hud-u) * 12);
+    color: var(--hud-accent-subtle);
+    white-space: nowrap;
+  }
+
+  /* `NumberContainer` 锚点 / 原点都是 TopLeft：缩放绕左上角。 */
+  .number {
+    display: inline-flex;
+    transform-origin: 0 0;
+  }
+</style>
