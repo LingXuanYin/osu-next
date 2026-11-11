@@ -51,7 +51,7 @@ interface ProbeWindow {
   __ow16dShort?: number[]
   /** 直接接到 `AudioContext.destination` 的增益节点：[0] 是总音量节点，[1] 是按住确认的压低节点（首次压低才建）。 */
   __ow16dFeeders?: GainNode[]
-  __ow16dHold?: Array<{ t: number; alpha: number; gain: number }>
+  __ow16dHold?: Array<{ t: number; alpha: number; requested: number; gain: number }>
   __ow16dHoldRaf?: number
   __ow16dKeyAt?: number | null
   __ow16dLoaderAt?: number | null
@@ -70,6 +70,13 @@ function installProbes16d(): void {
     if (duration > 0.17 && duration < 0.19) w.__ow16dShort!.push(performance.now())
     originalStart.apply(this, args)
   }
+  // 记下每个增益参数最近一次被产品要求的值：`AudioParam.value` 读到的是音频线程已经应用的值，比主线程的要求落后一个设备缓冲（慢机器、Linux 上十几毫秒），
+  // 逐帧拿它去比黑层不透明度，比的是音频后端的延迟，不是产品。所以「要求的值」与黑层同帧比，「应用的值」只在平台期比。
+  const originalSetValueAtTime = AudioParam.prototype.setValueAtTime
+  AudioParam.prototype.setValueAtTime = function (this: AudioParam, value: number, startTime: number): AudioParam {
+    ;(this as unknown as { __ow16dRequested?: number }).__ow16dRequested = value
+    return originalSetValueAtTime.call(this, value, startTime)
+  }
   const originalConnect = AudioNode.prototype.connect as unknown as (this: AudioNode, ...args: unknown[]) => unknown
   AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]): unknown {
     if (this instanceof GainNode && args[0] instanceof AudioDestinationNode) w.__ow16dFeeders!.push(this)
@@ -81,7 +88,7 @@ async function restartSoundCount(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as ProbeWindow).__ow16dShort?.length ?? -1)
 }
 
-/** 压低节点的增益（还没建过 = 1）。 */
+/** 压低节点的增益（还没建过 = 1）：音频线程已经应用的值，落后产品的要求一个设备缓冲，要读「撤掉后回到 1」这类终态时用 `expect.poll` 等它。 */
 async function readDimGain(page: Page): Promise<number> {
   return page.evaluate(() => {
     const f = (window as unknown as ProbeWindow).__ow16dFeeders ?? []
@@ -92,10 +99,13 @@ async function readDimGain(page: Page): Promise<number> {
 interface HoldSample {
   t: number
   alpha: number
+  /** 产品最近一次要求的压低增益（`setHoldDim` → `setValueAtTime` 的值；还没建过 = 1）。与黑层不透明度同帧读。 */
+  requested: number
+  /** 音频线程已经应用的增益（`AudioParam.value`）。 */
   gain: number
 }
 
-/** 逐帧记下按住黑层的不透明度与压低节点的增益。 */
+/** 逐帧记下按住黑层的不透明度与压低节点的增益（要求的值与已应用的值）。 */
 async function startHoldSampler(page: Page): Promise<void> {
   await page.evaluate(() => {
     const w = window as unknown as ProbeWindow
@@ -104,8 +114,10 @@ async function startHoldSampler(page: Page): Promise<void> {
       const el = document.querySelector('[data-testid="hold-overlay"]')
       const alpha = el ? Number(el.getAttribute('data-hold-alpha')) : 0
       const f = w.__ow16dFeeders ?? []
-      const gain = f.length >= 2 ? f[f.length - 1]!.gain.value : 1
-      w.__ow16dHold!.push({ t: performance.now(), alpha, gain })
+      const param = f.length >= 2 ? f[f.length - 1]!.gain : null
+      const requested = param ? ((param as unknown as { __ow16dRequested?: number }).__ow16dRequested ?? 1) : 1
+      const gain = param ? param.value : 1
+      w.__ow16dHold!.push({ t: performance.now(), alpha, requested, gain })
       w.__ow16dHoldRaf = requestAnimationFrame(loop)
     }
     loop()
@@ -400,11 +412,19 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
     const peak = Math.max(...samples.map((s) => s.alpha))
     expect(peak, '黑层升起过').toBeGreaterThan(0.1)
     expect(peak, '没有走满').toBeLessThan(1)
-    for (const s of samples) expect(Math.abs(s.gain - (1 - s.alpha)), `音量乘数 = 1 − 黑层不透明度（t=${s.t.toFixed(0)}：alpha ${s.alpha}，增益 ${s.gain}）`).toBeLessThanOrEqual(0.03)
+    // 留一条读数：已应用的增益落后要求的值多少（只看本机音频后端的延迟，不参与判定）。
+    test.info().annotations.push({ type: 'applied-gain-lag-max', description: Math.max(...samples.map((s) => Math.abs(s.gain - s.requested))).toFixed(3) })
+    // 产品要求的音量乘数与黑层不透明度是同一帧里同一次变化写出来的，所以每一帧都相等（黑层属性只有 3 位小数，容差 0.001）。
+    for (const s of samples) expect(Math.abs(s.requested - (1 - s.alpha)), `音量乘数 = 1 − 黑层不透明度（t=${s.t.toFixed(0)}：alpha ${s.alpha}，要求 ${s.requested}）`).toBeLessThanOrEqual(0.001)
     const atPeak = samples.filter((s) => s.alpha >= peak - 0.02)
     expect(atPeak.length, '松开后先停住约 200 ms：峰值附近至少有几帧').toBeGreaterThanOrEqual(3)
+    // 音频线程真的应用了这个值：平台期（黑层停在峰值不动）的后半段，已应用的增益 = 1 − 峰值。升降途中不比，那时音频线程的读数落后一个设备缓冲。
+    const plateau = samples.filter((s) => Math.abs(s.alpha - peak) <= 0.001)
+    const settled = plateau.filter((s) => s.t >= plateau[0]!.t + 120)
+    expect(settled.length, '平台期后半段至少有一帧').toBeGreaterThanOrEqual(1)
+    for (const s of settled) expect(Math.abs(s.gain - (1 - peak)), `平台期的已应用增益 = 1 − 峰值（t=${s.t.toFixed(0)}：增益 ${s.gain}，峰值 ${peak}）`).toBeLessThanOrEqual(0.001)
     expect(samples.at(-1)!.alpha, '回落到 0').toBe(0)
-    expect(await readDimGain(page), '压低撤掉，音量回到 1').toBe(1)
+    await expect.poll(() => readDimGain(page), { message: '压低撤掉，音量回到 1' }).toBe(1)
     expect(errors).toEqual([])
   })
 
@@ -476,7 +496,7 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
     expect(firstStart, '新一局起播').toBeGreaterThanOrEqual(0)
     expect(firstStop, '旧的先停、新的后起').toBeLessThan(firstStart)
     expect(probe.max, '同时在响的音轨不超过 1 路').toBeLessThanOrEqual(1)
-    expect(await readDimGain(page), '重开之后音量压低撤掉（旧一局的按住状态随它卸载）').toBe(1)
+    await expect.poll(() => readDimGain(page), { message: '重开之后音量压低撤掉（旧一局的按住状态随它卸载）' }).toBe(1)
     expect(errors).toEqual([])
   })
 
@@ -531,7 +551,7 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
     expect(await seenLoaders(page), '没有再开过渡屏').toEqual([])
     await expect(page.getByTestId('player-loader')).toHaveCount(0)
     await expect(page.getByTestId('toolbar')).toBeVisible()
-    expect(await readDimGain(page), '离开游玩屏：音量压低撤掉').toBe(1)
+    await expect.poll(() => readDimGain(page), { message: '离开游玩屏：音量压低撤掉' }).toBe(1)
     expect(errors).toEqual([])
   })
 
