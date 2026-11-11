@@ -95,7 +95,7 @@ function leavesOf(node: Container): Container[] {
   return node.children.flatMap((c) => leavesOf(c as Container))
 }
 
-test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条主体在最底，圆，滑条其余部件，转盘 glow / disc / ring）', async (t) => {
+test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条主体在最底，圆，滑条其余部件，转盘 Argon 根容器与 RPM 读数）', async (t) => {
   const { renderer, ruleset, layer } = await setup(t, [])
   renderer.render(ruleset, 2500)
 
@@ -109,6 +109,8 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   //       Argon 球 = [填充, 方向箭头, 边框]（`ArgonSliderBall.cs`）。理由：17f 验收「层序：滑条体 < 尾 < tick < 折返 < 滑条头 < 滑条球」。missArrow 取消（每个折返各占一个箭头槽，判定后的淡出在槽里走完）。
   //   (4) 转盘容器里内置那一路画 Argon（17f）：[glow, disc, ring（导入皮肤那一路，内置时隐藏）, Argon 根容器, RPM 两段文字]；
   //       Argon 根容器 = [盘(填充圆, 25 根刻度, 环弧, 进度弧辉光, 进度弧, 遮罩), 中心环, bonus 读数文字]。
+  //   (5) 39f：导入皮肤的转盘改画官方的新式 / 旧式（`LegacySpinnerView`，只在皮肤带 spinner-top / spinner-background 时建），旧的三张写死比例的图 glow / disc / ring 拿掉，
+  //       内置转盘的叶子就是 Argon 根容器 + RPM 两段文字（本用例没有导入皮肤）。
   // 改前（`addChildAt(body, 0)` + `addChild(ticks, tail, tailOverlay, ball, follow, arrow)` + `addChild(glow, disc, ring)`，圆是 `[approach, body, overlay, number]` 一个容器）的叶子顺序：
   //   Graphics(滑条 body)
   //   圆 A、圆 B、滑条头圈各 [Sprite, Sprite, Sprite, Text]
@@ -127,9 +129,6 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     Sprite, // Argon 球：方向箭头
     Sprite, // Argon 球：边框
     Sprite, // 跟随圈
-    Sprite, // 转盘 glow
-    Sprite, // 转盘 disc
-    Sprite, // 转盘 ring
     Sprite, // Argon 转盘：填充圆
     ...Array.from({ length: 25 }, () => Sprite), // 25 根刻度
     Graphics, // 环弧
@@ -169,7 +168,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     parts!.children.map((c) => c.constructor.name),
     ['Sprite', 'Container', 'Sprite'],
   )
-  assert.equal(spinner!.children.length, 6) // glow、disc、ring、Argon 根容器、RPM 数字、RPM 标签
+  assert.equal(spinner!.children.length, 3) // Argon 根容器、RPM 数字、RPM 标签（39f：不再有导入皮肤那三张图；本用例没有导入皮肤，也就没有旧版转盘的根容器）
   // 失败前所有逐物件容器都是恒等（不在失败里就不碰）。
   for (const c of [body!, parts!, spinner!, ...layer.children.slice(1, 4)] as Container[]) {
     assert.equal(c.rotation, 0)

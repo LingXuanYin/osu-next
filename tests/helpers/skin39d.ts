@@ -626,7 +626,7 @@ SliderTickRate:1
 // ---------------------------------------------------------------------
 
 /** `[TimingPoints]` 唯一一个未继承点：time=0，beatLength=500（120bpm）。物件时间取这个的整数倍
- *  时，`closestBeatDivisor` 恒返回 1（`beatSnapColour.ts` 的 `DIVISOR_TINT.get(1)=0xffffff`）——
+ *  时，`closestBeatDivisor` 恒返回 1（`beatDivisorColour.ts` 的 `DIVISOR_TINT.get(1)=0xffffff`）——
  *  时值染色是白色 tint（乘 255 无操作），夹具贴图颜色可以直接读，不用再叠一层 tint 换算。 */
 export const MANIA_TIMING_BEAT_LENGTH_MS = 500
 export const MANIA_TAP_TIME_MS = 4000 // 8 beats after 0

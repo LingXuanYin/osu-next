@@ -11,7 +11,7 @@
 import { expect, type Page } from '@playwright/test'
 import { openSongSelectMods, closeSongSelectMods } from './songSelect43d'
 import { waitForGameplayPlaying } from './gameplayReady'
-import { pauseOnce, seekPaused } from './catch19f-page'
+import { disableBreakLighten, pauseOnce, seekPaused } from './catch19f-page'
 import { gotoSongSelect } from './navigation'
 import { installTrackTimeCapture } from './trackTime'
 import { readVisibility, SEEK_TOL_MS, type VisibilitySnapshot, type TaikoVisibilitySnapshot } from './visibility22h'
@@ -403,6 +403,7 @@ export function reapplyChips(chips: readonly string[]): (page: Page) => Promise<
 export async function beginPlay(page: Page, osz: Buffer, fixtureName: string, chips: readonly string[], pause = true): Promise<void> {
   await installTrackTimeCapture(page) // 必须在 gotoSongSelect 之前（addInitScript）
   await gotoSongSelect(page)
+  if (pause) await disableBreakLighten(page) // `pauseOnce` 等 dim 到 0.7：首个物件晚的夹具在开场之前算间奏（0.4）
   await startWithMods(page, osz, fixtureName, chips)
   if (pause) await pauseOnce(page)
 }

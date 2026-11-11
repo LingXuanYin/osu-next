@@ -1,6 +1,6 @@
 # 05c：游玩内 kiai 喷泉与 `StarFountains` 设置（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：05b（可复用的喷泉粒子组件、"谱面 → kiai 区间"模块）、38（设置页）。
 **性质**：追加票。决策地图 kiai 那一题的裁定原话是"菜单侧的 kiai 表现（`MenuSideFlashes` / `KiaiMenuFountains`）与
@@ -110,3 +110,5 @@
 注：界面的活用 impeccable（所有者规则）
 
 承接 DEBTS：无
+
+- 2026-11-11 leader 关票：并入集成分支 `62f3406d`。实现方 impl/05c 03faf724：npm run check 7929/7929；05c spec 9 条 + 32d S1、E7 共 11/11（--gpu，合并后 tip）；视觉三轮无改动；impeccable detect 四个 svelte []。leader 并入后 check 7929/7929。搁置：「喷泉在 letterbox 之上」本仓无 letterbox 层，层位已留。范围外记 needs-triage：StarFountain.svelte 的 shoot() 清掉在飞粒子的消失计时器，粒子残留 DOM（05b 遗留）。

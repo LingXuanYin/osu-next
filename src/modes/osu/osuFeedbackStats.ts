@@ -10,6 +10,7 @@
 
 import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } from 'pixi.js'
 import type { ArgonSpinnerReading } from './osuArgonSpinnerView.ts'
+import type { LegacySpinnerReading } from './osuLegacySpinnerView.ts'
 import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
 
 export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container'
@@ -85,6 +86,8 @@ export interface OsuCircleReading {
   readonly index: number
   readonly kind: 'argon' | 'legacy'
   readonly sliderHead: boolean
+  /** 22l：这个圈的强调色（0xRRGGBB）：开 SY 是时值色，否则是皮肤的连击色。内置外观读外填充的 tint，旧版读圈体的 tint。 */
+  readonly accentTint: number
   /** 物件容器的位置（画布像素）：摇晃不动它（失败掉落才写它）。 */
   readonly x: number
   readonly y: number
@@ -146,6 +149,10 @@ export interface OsuSliderReading {
   readonly bodyShakeX: number
   readonly partsShakeX: number
   readonly bodyAlpha: number
+  /** 22l：本帧写进滑条身的强调色（0xRRGGBB，滑条开始时刻的颜色；球与跟随圈同取这个）。 */
+  readonly bodyTint: number
+  /** 22l：导入皮肤的尾圆片 tint（尾自己的强调色：开 SY 取滑条结束时刻的时值色）；尾不显示时是上一次的值。 */
+  readonly tailTint: number
   /** 17f：内置滑条体淡入 / 淡出时整体透明度滤镜的 alpha；稳态（不经滤镜）与导入皮肤为 null。 */
   readonly bodyFadeFilterAlpha: number | null
   readonly ballVisible: boolean
@@ -189,9 +196,12 @@ export interface OsuSpinnerReading {
   readonly labelText: string
   readonly rpmVisible: boolean
   readonly rpmAlpha: number
-  readonly discAlpha: number
-  /** 17f：内置转盘（Argon）的读数；导入皮肤那一路（画旧三张图）为 null。 */
+  /** 这一帧写给整个转盘的透明度（出现 / 结束淡入淡出）。 */
+  readonly alpha: number
+  /** 17f：内置转盘（Argon）的读数；画导入皮肤的旧版转盘（39f）时为 null。 */
   readonly argon: ArgonSpinnerReading | null
+  /** 39f：导入皮肤的旧版转盘（新式 / 旧式）的读数；画内置转盘时为 null。 */
+  readonly legacy: LegacySpinnerReading | null
 }
 
 export interface OsuFollowPointReading {

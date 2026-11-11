@@ -281,8 +281,20 @@ for (const dpr of [1, 2]) {
         const effMeasured = effectiveSigma(measured)
         const effReference = effectiveSigma(reference)
         lines.push(`σ=${sigma}：对官方仿真 RMS ${rms.toFixed(2)} 最大 ${max.toFixed(1)}；有效 σ 实测 ${effMeasured.toFixed(2)} 参照 ${effReference.toFixed(2)}；（对理想高斯名义 σ：RMS ${vsCss.rms.toFixed(2)}）`)
-        expect(rms, `σ=${sigma} 对官方仿真 RMS`).toBeLessThanOrEqual(3.5)
-        expect(max, `σ=${sigma} 对官方仿真 最大偏差`).toBeLessThanOrEqual(12)
+        // 失败时把现场写进信息里（容差不动）：播放状态、暂停菜单、背景状态、读到的这一行的头尾，并附整屏截图。
+        let scene = ''
+        if (rms > 3.5 || max > 12) {
+          const dom = await page.evaluate(() => ({
+            playState: document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') ?? null,
+            pauseMenu: document.querySelectorAll('[data-testid="pause-menu"]').length,
+            focus: document.hasFocus(),
+          }))
+          const b = await backdropState(page)
+          scene = `；现场 ${JSON.stringify({ ...dom, backdrop: b && { mode: b.mode, dim: b.dim, tint: b.tint, blurSigma: b.blurSigma, cacheActive: b.cacheActive, redrawCount: b.redrawCount }, head: [measured[0], measured[1], measured[measured.length - 1]] })}`
+          await test.info().attach(`blur-dpr${dpr}-sigma${sigma}-frame`, { body: await page.screenshot(), contentType: 'image/png' })
+        }
+        expect(rms, `σ=${sigma} 对官方仿真 RMS${scene}`).toBeLessThanOrEqual(3.5)
+        expect(max, `σ=${sigma} 对官方仿真 最大偏差${scene}`).toBeLessThanOrEqual(12)
         if (sigma > 0) expectNear(effMeasured, effReference, Math.max(0.6, effReference * 0.04), `σ=${sigma} 有效 σ`)
       }
       test.info().annotations.push({ type: `blur-dpr${dpr}`, description: lines.join(' | ') })
@@ -531,7 +543,11 @@ Sprite,Overlay,Centre,"red.png",200,100
 test('用例 11（对照 / 回退守卫）：加载期（主音轨解码被拖慢）每一帧都看得到背景，没有纯黑帧；起播后过渡到 dim 0.7', async ({ page }) => {
   test.setTimeout(120000)
   await installSlowTrackDecode(page)
-  const osz = buildFixtureOsz({ title: '36c loading background', background: grayPng(120), hitObjects: ['256,192,600000,5,0,0:0:0:0:'] })
+  // 谱面用默认的两个圈（300 ms 与 600000 ms）：第一个圈在开场不久，起播后 dim 才落到用户的 0.7；第二个很晚，本局读数期间不会 `isComplete()`。
+  // 37b 之前这里只放一个 600000 ms 的圈。官方 `BreakTracker.cs:66`：`time < GameplayStartTime`（= 首个物件 − 2000，`DrawableRuleset.cs:64`）也算间奏，
+  // 间奏里有效压暗 0.7 − 0.3 = 0.4（`UserDimContainer.cs:56-58`）；首个物件在 600 s 时，整局读数都在「开场之前」，读到的是 0.4 而不是 0.7，
+  // 所以夹具要让首个物件早到，本用例钉的「起播后落到 dim 0.7」才成立（开场之前的 0.4 由 37b-background-video 的「开场之前算间奏」用例钉住）。
+  const osz = buildFixtureOsz({ title: '36c loading background', background: grayPng(120) })
   await startFixtureWithDelay(page, osz, 'fixture-36c-loading.osz', 4000)
   await expect(page.getByTestId('playfield-stage')).toBeVisible()
   const stage = await stageBox(page)

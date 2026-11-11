@@ -24,6 +24,8 @@ import type { ModeRuleset } from './types.ts'
 import type { ModeRenderer } from '../engine/ModeRenderer.ts'
 import type { TaikoSingleTapGate } from '../mods/taikoSingleTapGate.ts'
 import type { RendererOptions } from './shared/visibilityWiring.ts'
+import { currentSkin } from '../skin/currentSkin.ts'
+import type { SkinSource } from '../skin/types.ts'
 
 export type { RendererOptions } from './shared/visibilityWiring.ts'
 
@@ -41,6 +43,16 @@ export function createModeRuleset(mode: RulesetId): ModeRuleset {
     default:
       throw new Error(`no ModeRuleset registered for mode "${mode}" yet`)
   }
+}
+
+/**
+ * 39f 段 C：把皮肤的声明接到刚建好的 ruleset 上（与 `createModeRuleset` 成对，在皮肤层就位之后调用）。目前只有 osu 转盘音的变调开关：
+ * 官方 `DrawableSpinner.ApplySkin`（`DrawableSpinner.cs:223-227`）`GetConfig<bool>(SpinnerFrequencyModulate)?.Value ?? true`，没声明就开。
+ * 其余模式没有要接的皮肤声明，什么也不做。
+ */
+export function applySkinToRuleset(mode: RulesetId, ruleset: ModeRuleset, skin: Pick<SkinSource, 'getConfig'> = currentSkin): void {
+  if (mode !== 'osu') return
+  ;(ruleset as OsuRuleset).spinnerFrequencyModulate = skin.getConfig<boolean>('SpinnerFrequencyModulate') ?? true
 }
 
 /** 渲染器的唯一构造点，与 `createModeRuleset` 成对——两者必须传入相同的 `mode`，游玩屏不需要
