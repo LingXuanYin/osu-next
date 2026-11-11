@@ -3,13 +3,27 @@
 
 import { createLogoLayer } from './logoLayer.ts'
 import { handoffNow } from './handoffClock.ts'
+import type { LogoFrame, LogoOwner } from './logoHandoff.ts'
 import type { LogoClaim, LogoSlot } from './logoSlot.ts'
 
 export const logoLayer = createLogoLayer({ now: handoffNow })
 
+/** 端到端读认领顺序的钩子（`window.__owLogoClaims`，同本仓 `window.__ow*` 的惯例，无条件暴露）：每次认领追加一条。 */
+export interface LogoClaimRecord {
+  readonly owner: LogoOwner
+  /** 认领时上一个持有者交来的最后一帧；没有上一个持有者为 null。 */
+  readonly from: { readonly owner: LogoOwner; readonly last: LogoFrame } | null
+}
+
 /** 认领 logo 的占位；返回的 `release()` 在屏幕卸载时调用。 */
 export function claimSharedLogo(slot: LogoSlot): LogoClaim {
-  return logoLayer.claim(slot)
+  const claim = logoLayer.claim(slot)
+  const hook = window as unknown as { __owLogoClaims?: LogoClaimRecord[] }
+  ;(hook.__owLogoClaims ??= []).push({
+    owner: claim.owner,
+    from: claim.handoffFrom === null ? null : { owner: claim.handoffFrom.owner, last: claim.handoffFrom.last },
+  })
+  return claim
 }
 
 let focusImpl: (() => void) | null = null

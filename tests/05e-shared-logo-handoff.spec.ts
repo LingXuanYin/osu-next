@@ -544,3 +544,62 @@ test.describe('05e 选歌页：占位移动 logo 跟着走；回主菜单（H4�
     expect(errors).toEqual([])
   })
 })
+
+test.describe('05e 片头 → 主菜单：原地交接', () => {
+  // 拔线：`Intro.svelte` 不调 `claimIntroLogo()`（片头不占位）→ 认领记录里没有 intro，主菜单的第一次认领 `from` 为 null，红；
+  // `claimIntroLogo` 的几何改成别处（不是屏心）→ intro 交来的最后一帧不在屏心，红；`SharedLogo` 在片头结束时换新元素（`{#key}`）→ 标记丢失，红。
+  test('片头结束：logo 以 intro 身份占位（屏心、缩放 1、alpha 1），主菜单原地接手；全程 .menu-logo 恒 1 个且是同一个元素；几帧的圆心 / 直径 / alpha 对上计划值', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await installHandoffClock(page)
+    // 交接时钟从页面一加载就冻结：片头自己走真实 rAF 时间（3 s），片头结束那一刻主菜单认领，交接的 t=0 就是冻结的这个时刻，之后按毫秒推进。
+    await page.addInitScript(() => (window as unknown as { __owHandoffFreeze: () => void }).__owHandoffFreeze())
+    await page.goto('/')
+
+    // 片头期间：已经只有一个 logo 元素（共享层恒挂载，没有持有者时隐藏）。给它打上标记，交接之后还在，就是同一个元素。
+    await expect(page.getByTestId('intro-screen')).toBeVisible()
+    await expect(page.locator('.menu-logo')).toHaveCount(1)
+    await page.evaluate(() => {
+      ;(document.querySelector('.menu-logo') as unknown as { __owMark: string }).__owMark = 'same-element'
+    })
+
+    // 片头结束：主菜单出现，认领记录里依次是 intro、menu。
+    await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
+    await page.mouse.move(5, 5)
+    await settleFrames(page, 3)
+    const claims = await page.evaluate(
+      () =>
+        (window as unknown as { __owLogoClaims?: { owner: string; from: { owner: string; last: { cx: number; cy: number; diameter: number; scale: number; alpha: number } } | null }[] }).__owLogoClaims ?? [],
+    )
+    expect(claims.map((c) => c.owner), '认领顺序：片头先占位，主菜单再接手').toEqual(['intro', 'menu'])
+    expect(claims[0]!.from, '片头是第一个持有者，没有上一个').toBeNull()
+    const handed = claims[1]!.from
+    expect(handed, '主菜单接手时拿到上一个持有者（intro）交来的最后一帧').not.toBeNull()
+    expect(handed!.owner).toBe('intro')
+    const stage = await centreOf(page, 'main-menu')
+    expectNear(handed!.last.cx, stage.cx, 1, 'intro 最后一帧 cx（屏心）')
+    expectNear(handed!.last.cy, stage.cy, 1, 'intro 最后一帧 cy（屏心）')
+    expectNear(handed!.last.scale, 1, 1e-6, 'intro 最后一帧 scale')
+    expectNear(handed!.last.alpha, 1, 1e-6, 'intro 最后一帧 alpha（官方片头结束时 logo 完全不透明）')
+    expectNear(handed!.last.diameter, 200, 0.5, 'intro 最后一帧直径')
+
+    // 交接的几帧（时钟冻结，t=0 即认领那一刻）：官方主菜单到达是原地 `FadeIn(100, OutQuint)`、不移动不缩放（`MainMenu.cs:278-289`），
+    // 同一属性上起点相同的两段取后一段（H2 同理），起点是进入时的 1，所以 alpha 恒 1、位置恒在屏心、缩放恒 1、直径恒 200。
+    expect(await logoOwner(page)).toBe('menu')
+    let elapsed = 0
+    for (const t of [0, 50, 100, 150, 400]) {
+      await advanceHandoff(page, t - elapsed)
+      elapsed = t
+      const f = await readLogoFrame(page)
+      const label = `主菜单接手后 ${t} ms`
+      expectNear(f.cx, stage.cx, 1, `${label} cx`)
+      expectNear(f.cy, stage.cy, 1, `${label} cy`)
+      expectNear(f.scale, 1, 1e-6, `${label} scale`)
+      expectNear(f.diameter, 200, 0.5, `${label} 直径`)
+      expectNear(f.alpha, 1, 1e-6, `${label} alpha`)
+      await expect(page.locator('.menu-logo'), `${label}：.menu-logo 恒 1 个`).toHaveCount(1)
+    }
+    expect(await page.evaluate(() => (document.querySelector('.menu-logo') as unknown as { __owMark?: string }).__owMark), '交接前后是同一个元素').toBe('same-element')
+    await thawHandoff(page)
+    expect(errors).toEqual([])
+  })
+})
