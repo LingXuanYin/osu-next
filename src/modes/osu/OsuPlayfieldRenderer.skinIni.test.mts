@@ -12,9 +12,11 @@ import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import { applyImportedSkin, clearImportedSkin, currentSkin } from '../../skin/currentSkin.ts'
 import { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { parseSkinIni } from '../../skin/ini/legacySkinDecoder.ts'
+import { resetSettingsStoreForTest } from '../../settings/store.ts'
 import { fakeDocument, installBrowserStubs, pngOfSize } from '../taiko/taikoRendererTestKit.mts'
 import { OsuPlayfieldRenderer } from './OsuPlayfieldRenderer.ts'
 import { OsuRuleset } from './OsuRuleset.ts'
+import type { OsuCursorReading } from './osuCursorLayer.ts'
 import type { OsuFeedbackSnapshot, OsuSliderReading } from './osuFeedbackStats.ts'
 
 function near(actual: number, expected: number, tolerance = 1e-4): void {
@@ -67,7 +69,7 @@ function layerOf(fixture: SkinFixture): LegacySkinLayer {
   })
 }
 
-async function setup(t: TestContext, mapText: string, options: { readonly skin?: SkinFixture } = {}): Promise<{ stage: Container; renderer: OsuPlayfieldRenderer; ruleset: OsuRuleset }> {
+async function setup(t: TestContext, mapText: string, options: { readonly skin?: SkinFixture; readonly cursorClock?: () => number } = {}): Promise<{ stage: Container; renderer: OsuPlayfieldRenderer; ruleset: OsuRuleset }> {
   const stubs = installBrowserStubs(t)
   const g = globalThis as unknown as Record<string, unknown>
   g.document = { createElement: fakeDocument.createElement, fonts: { load: async () => [] }, documentElement: {} }
@@ -80,7 +82,7 @@ async function setup(t: TestContext, mapText: string, options: { readonly skin?:
     stubs.onCleanup(() => clearImportedSkin())
   }
   const stage = new Container()
-  const renderer = await OsuPlayfieldRenderer.create(stage, WIDTH, HEIGHT)
+  const renderer = await OsuPlayfieldRenderer.create(stage, WIDTH, HEIGHT, undefined, options.cursorClock ? { cursor: { clock: options.cursorClock } } : undefined)
   t.after(() => renderer.dispose())
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(parseBeatmap(mapText, { onWarning: () => {} }))
@@ -223,4 +225,185 @@ test('AllowSliderBallTint: 1 → 球吃连击色（覆盖 SliderBall 色，`:91-
   assert.equal(tintOf(off), 0xff8000)
   const undeclared = await ballAt(t, MAP_SLIDER, { files: BALL_FRAMES, ini: '[Colours]\nSliderBall: 255,128,0\n' }, 1100)
   assert.equal(tintOf(undeclared), 0xff8000)
+})
+
+// ---------------------------------------------------------------------------------------------
+// 光标族：旧版光标 `LegacyCursor.cs`（`cursor` + `cursormiddle`）、旧版拖尾 `LegacyCursorTrail.cs`（`cursortrail`）；
+// `CursorExpand` 在 `OsuCursor.cs:116-126`（皮肤链，对内置光标同样生效）
+// ---------------------------------------------------------------------------------------------
+
+const K = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+/** 光标 64×64、中心点 16×16、拖尾 32×32（边长认部件；没有 @2x，显示尺寸 = 像素）。 */
+const CURSOR_FILES = { 'cursor.png': pngOfSize(64, 64), 'cursormiddle.png': pngOfSize(16, 16) }
+const TRAIL_FILES = { 'cursortrail.png': pngOfSize(32, 32) }
+
+interface CursorRig {
+  readonly renderer: OsuPlayfieldRenderer
+  readonly ruleset: OsuRuleset
+  /** 墙钟（毫秒），测试手动推进。 */
+  wall: number
+}
+
+async function cursorRig(t: TestContext, skin: SkinFixture | undefined): Promise<CursorRig> {
+  resetSettingsStoreForTest()
+  t.after(() => resetSettingsStoreForTest())
+  const rig = { wall: 10_000 } as { wall: number; renderer: OsuPlayfieldRenderer; ruleset: OsuRuleset }
+  const { renderer, ruleset } = await setup(t, MAP_CIRCLE, { skin, cursorClock: () => rig.wall })
+  return Object.assign(rig, { renderer, ruleset })
+}
+
+function cursorHook(): OsuCursorReading {
+  const read = (globalThis as unknown as { window: { __owOsuCursorLayer?: () => OsuCursorReading } }).window.__owOsuCursorLayer
+  assert.ok(read, '渲染器应当已经把 __owOsuCursorLayer 装到 window 上')
+  return read()
+}
+
+/** 光标移到 (100, 100)，在 `pressAtMs` 按下，渲染到 `readAtMs`，返回那一刻的光标读数。 */
+function pressedCursorAt(rig: CursorRig, pressAtMs: number, readAtMs: number): OsuCursorReading['cursor'] {
+  rig.ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: 900 })
+  rig.renderer.render(rig.ruleset, 900)
+  rig.renderer.onRulesetInput({ type: 'press', action: 'primary', timeMs: pressAtMs })
+  rig.renderer.render(rig.ruleset, readAtMs)
+  return cursorHook().cursor
+}
+
+const outQuad = (x: number): number => x * (2 - x)
+
+test('CursorExpand: 0 → 按下不放大（内置光标也一样：`OsuCursor.cs:121-126` 在 Expand 入口就返回）；1 与没声明 → 放大', async (t) => {
+  const off = await cursorRig(t, { files: CIRCLE_SKIN, ini: '[General]\nCursorExpand: 0\n' })
+  near(pressedCursorAt(off, 1000, 1100).expandScale, 1)
+  const on = await cursorRig(t, { files: CIRCLE_SKIN, ini: '[General]\nCursorExpand: 1\n' })
+  assert.ok(pressedCursorAt(on, 1000, 1100).expandScale > 1.2, '内置光标 100 ms 后 OutElasticHalf 已越过 1.2')
+  const undeclared = await cursorRig(t, { files: CIRCLE_SKIN, ini: '[General]\nVersion: 2.0\n' })
+  assert.ok(pressedCursorAt(undeclared, 1000, 1100).expandScale > 1.2)
+})
+
+test('旧版光标：画皮肤的 cursor 与 cursormiddle 两张图（显示尺寸 = 像素 × 光标尺寸 × 画布缩放），不画内置光标；没有 cursor.png 时 legacy 为 null', async (t) => {
+  const rig = await cursorRig(t, { files: CURSOR_FILES })
+  const c = pressedCursorAt(rig, 5000, 900)
+  assert.ok(c.legacy, '应画旧版光标')
+  near(c.legacy.widthPx, 64 * K.scale)
+  near(c.legacy.middleWidthPx, 16 * K.scale)
+  const none = await cursorRig(t, { files: CIRCLE_SKIN })
+  assert.equal(pressedCursorAt(none, 5000, 900).legacy, null)
+})
+
+test('旧版光标按下放大：从 1 起 100 ms Easing.Out 到 1.3，松开 100 ms Easing.Out 收回（`LegacyCursor.cs:16-17`、`:60-69`）', async (t) => {
+  const rig = await cursorRig(t, { files: CURSOR_FILES })
+  // 手算：按下后 50 ms：t = 0.5 → 1 + 0.3 × OutQuad(0.5) = 1 + 0.3 × 0.75 = 1.225；100 ms 到 1.3；宽度 = 64 × 1.3 × 画布缩放。
+  near(pressedCursorAt(rig, 1000, 1050).expandScale, 1.225)
+  const done = pressedCursorAt(rig, 1000, 1100)
+  near(done.expandScale, 1.3)
+  near(done.legacy!.widthPx, 64 * 1.3 * K.scale, 1e-3)
+  rig.renderer.onRulesetInput({ type: 'release', action: 'primary', timeMs: 1200 })
+  // 收回 50 ms：从 1.3 起 t = 0.5 → 1.3 + (1 − 1.3) × 0.75 = 1.075。
+  rig.renderer.render(rig.ruleset, 1250)
+  near(cursorHook().cursor.expandScale, 1.075)
+  rig.renderer.render(rig.ruleset, 1300)
+  near(cursorHook().cursor.expandScale, 1)
+})
+
+test('CursorExpand: 0 → 旧版光标按下也不放大（`OsuCursor.cs:123`）；1 → 1.3', async (t) => {
+  const off = await cursorRig(t, { files: CURSOR_FILES, ini: '[General]\nCursorExpand: 0\n' })
+  near(pressedCursorAt(off, 1000, 1100).expandScale, 1)
+  const on = await cursorRig(t, { files: CURSOR_FILES, ini: '[General]\nCursorExpand: 1\n' })
+  near(pressedCursorAt(on, 1000, 1100).expandScale, 1.3)
+})
+
+/** 先在 1000 渲染一帧（旋转从第一帧起算），再到 `atMs` 渲染一帧，读光标。 */
+function cursorRotationAt(rig: CursorRig, atMs: number): OsuCursorReading['cursor'] {
+  rig.ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: 1000 })
+  rig.renderer.render(rig.ruleset, 1000)
+  rig.renderer.render(rig.ruleset, atMs)
+  return cursorHook().cursor
+}
+
+test('CursorRotate: 没声明 / 1 → cursor 精灵顺时针每 10 秒一圈（`LegacyCursor.cs:14`、`:35`、`:54-58`）；0 → 不转', async (t) => {
+  // 手算：1000 → 3500 过 2500 ms = 1/4 圈 = π/2。
+  const undeclared = await cursorRig(t, { files: CURSOR_FILES })
+  near(cursorRotationAt(undeclared, 3500).legacy!.rotationRad, Math.PI / 2)
+  const on = await cursorRig(t, { files: CURSOR_FILES, ini: '[General]\nCursorRotate: 1\n' })
+  near(cursorRotationAt(on, 3500).legacy!.rotationRad, Math.PI / 2)
+  const off = await cursorRig(t, { files: CURSOR_FILES, ini: '[General]\nCursorRotate: 0\n' })
+  near(cursorRotationAt(off, 3500).legacy!.rotationRad, 0)
+})
+
+test('CursorCentre: 没声明 / 1 → 两张精灵以中心为原点；0 → 以左上角为原点（`LegacyCursor.cs:34`、`:43`、`:49`）', async (t) => {
+  const centred = await cursorRig(t, { files: CURSOR_FILES })
+  assert.equal(pressedCursorAt(centred, 5000, 900).legacy!.anchor, 0.5)
+  const on = await cursorRig(t, { files: CURSOR_FILES, ini: '[General]\nCursorCentre: 1\n' })
+  assert.equal(pressedCursorAt(on, 5000, 900).legacy!.anchor, 0.5)
+  const off = await cursorRig(t, { files: CURSOR_FILES, ini: '[General]\nCursorCentre: 0\n' })
+  assert.equal(pressedCursorAt(off, 5000, 900).legacy!.anchor, 0)
+})
+
+/** 沿 y = 100 从 x = 50 起每帧右移 40 osu 像素、每帧游玩时间 16 ms、墙钟 `wallStep` ms，一共 `frames` 帧。返回最后一帧的游玩时间。 */
+function sweepRight(rig: CursorRig, startMs: number, frames: number, wallStep = 16): number {
+  let t = startMs
+  for (let i = 0; i < frames; i++) {
+    rig.ruleset.applyInput({ kind: 'move', x: 50 + 40 * i, y: 100, timeMs: t })
+    rig.renderer.render(rig.ruleset, t)
+    if (i < frames - 1) {
+      t += 16
+      rig.wall += wallStep
+    }
+  }
+  return t
+}
+
+test('CursorTrailRotate: 没声明 / 1 → 旧版拖尾的片随光标转；0 → 不转（`LegacyCursorTrail.cs:37`；转角取光标当前的转角，`OsuCursorContainer.cs:94`）', async (t) => {
+  const readParts = async (ini: string | undefined): Promise<OsuCursorReading['trail']['parts']> => {
+    const rig = await cursorRig(t, { files: { ...CURSOR_FILES, ...TRAIL_FILES }, ini })
+    const end = sweepRight(rig, 1000, 6)
+    rig.wall += 50
+    rig.renderer.render(rig.ruleset, end + 900)
+    assert.ok(cursorHook().cursor.legacy!.rotationRad > 0.5, '光标已转过一段')
+    return cursorHook().trail.parts
+  }
+  // 手算：光标从 1000 起转，渲染到 1080 + 900 = 1980，过 980 ms → 2π × 0.098。
+  const turn = (2 * Math.PI * 980) / 10000
+  for (const ini of [undefined, '[General]\nCursorTrailRotate: 1\n']) {
+    const parts = await readParts(ini)
+    assert.ok(parts.length > 0, '拖尾有片')
+    for (const p of parts) near(p.rotationRad, turn)
+  }
+  const off = await readParts('[General]\nCursorTrailRotate: 0\n')
+  assert.ok(off.length > 0)
+  for (const p of off) near(p.rotationRad, 0)
+})
+
+test('旧版拖尾：有 cursormiddle → 贴图中心为原点、加色、片寿命 500 ms、线性淡出；片宽 = 像素 / 1.6 × 光标尺寸（`LegacyCursorTrail.cs:45-62`、`:66-67`）', async (t) => {
+  const rig = await cursorRig(t, { files: { ...CURSOR_FILES, ...TRAIL_FILES }, ini: '[General]\nCursorCentre: 0\n' })
+  const end = sweepRight(rig, 1000, 6)
+  const parts = cursorHook().trail.parts
+  assert.ok(parts.length > 0)
+  assert.equal(parts[0]!.anchor, 0.5, '不是分离拖尾：原点固定为中心，不看 CursorCentre')
+  // 手算：片宽 = 32 / 1.6 = 20 osu px（拖尾自己没有缩放）。
+  near(parts[0]!.widthPx, 20 * K.scale, 1e-3)
+  rig.wall += 400
+  rig.renderer.render(rig.ruleset, end)
+  const aged = cursorHook().trail.parts
+  assert.equal(aged.length, parts.length, '400 ms 后片还在（Argon 的 300 ms 已经没了）')
+  near(aged[0]!.alpha, 1 - aged[0]!.ageMs / 500, 1e-9)
+  rig.wall += 150
+  rig.renderer.render(rig.ruleset, end)
+  assert.equal(cursorHook().trail.parts.length, 0, '超过 500 ms 全部消失')
+})
+
+test('旧版拖尾：没有 cursormiddle → 分离拖尾，每 1000 / 60 ms 在当前位置落一片，原点按 CursorCentre，片寿命 150 ms（`LegacyCursorTrail.cs:44-52`、`:66`、`:78-85`）', async (t) => {
+  const readFirst = async (ini: string | undefined): Promise<{ anchor: number; count: number; lastCount: number }> => {
+    const rig = await cursorRig(t, { files: { 'cursor.png': pngOfSize(64, 64), ...TRAIL_FILES }, ini })
+    sweepRight(rig, 1000, 4, 17) // 墙钟每帧 17 ms ≥ 16.67：每帧落一片
+    const parts = cursorHook().trail.parts
+    const count = parts.length
+    rig.wall += 160
+    rig.renderer.render(rig.ruleset, 1048)
+    return { anchor: parts[0]!.anchor, count, lastCount: cursorHook().trail.parts.length }
+  }
+  const centred = await readFirst(undefined)
+  assert.equal(centred.anchor, 0.5)
+  assert.equal(centred.count, 4, '四帧各落一片（`lastTrailTime` 起始为 0，第一帧就满足间隔）')
+  assert.equal(centred.lastCount, 1, '160 ms 后前面的片都过了 150 ms，只剩这一帧新落的')
+  const topLeft = await readFirst('[General]\nCursorCentre: 0\n')
+  assert.equal(topLeft.anchor, 0)
 })

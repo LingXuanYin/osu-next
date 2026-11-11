@@ -114,6 +114,7 @@ import {
   type LegacyFollowCircleTimeline,
   type LegacyHitCircleState,
 } from './osuLegacyFeedbackCurves.ts'
+import { loadLegacyCursorSkin, type LegacyCursorSkins } from './osuLegacyCursor.ts'
 import { loadLegacyFeedbackSkin, type LegacyFeedbackSkin } from './osuLegacySkin.ts'
 import { legacySliderBodyBands } from './osuLegacySliderBody.ts'
 
@@ -492,6 +493,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     hitCircleFont: LegacyFontKit | null,
     legacySpinner: LegacySpinnerAssets | null,
     legacy: LegacyFeedbackSkin,
+    legacyCursor: LegacyCursorSkins,
     visibility: VisibilityConfig = NO_VISIBILITY,
     feedback?: OsuFeedbackOptions,
   ) {
@@ -504,7 +506,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.visibility = visibility
     this.spinnerColours = readArgonSpinnerColoursFromTokens()
     // 17c：边框是游玩区的第一个子节点（官方 `OsuPlayfield.cs:62-65`），所以先于所有层加进舞台。
-    this.cursorLayer = new OsuCursorLayer(this.nodes, feedback?.cursor)
+    this.cursorLayer = new OsuCursorLayer(this.nodes, { ...feedback?.cursor, legacy: legacyCursor })
     this.stage.addChild(this.cursorLayer.border)
     this.followLayer = this.nodes.container()
     this.followLayer.label = 'osu-follow-points'
@@ -572,7 +574,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const legacySpinner = spinnerStyle === null ? null : await loadLegacySpinnerAssets(spinnerStyle)
     // 39m：旧版判定贴图、跟随点帧、跟随圈帧、`Version`（逐层取第一个答的，没带的部件为空，画内置外观）。
     const legacy = await loadLegacyFeedbackSkin()
-    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, hitCircleFont, legacySpinner, legacy, options?.visibility, feedback)
+    // 39g：旧版光标、拖尾（`cursor` / `cursormiddle` / `cursortrail`）与 `CursorExpand` / `CursorRotate` / `CursorCentre` / `CursorTrailRotate`。
+    const legacyCursor = await loadLegacyCursorSkin()
+    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, hitCircleFont, legacySpinner, legacy, legacyCursor, options?.visibility, feedback)
   }
 
   /** 画布尺寸变化时调用——重新构造 `PlayfieldTransform`（唯一换算点，见该文件头注释），
