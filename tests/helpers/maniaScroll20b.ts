@@ -5,6 +5,7 @@
 
 import { expect, type Page } from '@playwright/test'
 import type { ManiaScrollReading } from '../../src/modes/mania/ManiaPlayfieldRenderer.ts'
+import { disableBreakLighten } from './catch19f-page'
 import { waitForGameplayPlaying } from './gameplayReady'
 import { waitForSkipOverlayClear } from './skipIntroFixtures'
 import { waitForStartClickable } from './skin39c-catch'
@@ -15,6 +16,7 @@ export type { ManiaScrollReading }
 /** 选歌页导入 `.osz` 并开局（真实入口）。 */
 export async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
   await expect(page.getByTestId('song-select')).toBeVisible()
+  await disableBreakLighten(page) // 之后的 `pauseOnce` 等 dim 到 0.7（见 `disableBreakLighten` 的说明）
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-20b.osz', mimeType: 'application/octet-stream', buffer: osz })
   const startButton = page.getByTestId('start-difficulty').first()
   await waitForStartClickable(page, startButton)

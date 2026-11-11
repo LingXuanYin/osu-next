@@ -27,7 +27,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { getStageBox, importOszAndStart, pauseOnce, saveJson, seekPaused } from './helpers/catch19f-page'
+import { disableBreakLighten, getStageBox, importOszAndStart, pauseOnce, saveJson, seekPaused } from './helpers/catch19f-page'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { buildSolidColorPng, buildTaikoSkinOskFiles, decodePng, scanHorizontalRun, scanVerticalRun } from './helpers/skin39d'
@@ -683,6 +683,7 @@ test('18d（D225）：HD 下物件出场后先保持不透明，淡出从 S − 
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
+  await disableBreakLighten(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-taiko18d-hd.osz', mimeType: 'application/octet-stream', buffer: buildFixtureTaiko18dOsz(-18440) })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
   await openSongSelectMods(page)
