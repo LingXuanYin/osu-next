@@ -1,6 +1,6 @@
 # 22j：mod 预设（追加票）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **阻塞于**：**22i**（预设要存每个 mod 的具体 setting 值；没有那个数据模型，预设只能存 acronym 集合，故事 184 明确要求「含每个 mod 的具体 setting 值，例如 DA 调好的具体数值」）。
 **性质**：功能补漏（功能）。**起因**：45 号对账（2026-10-14）查出 spec 故事 184、185、532、533 从未开票。Q30 裁定要做（F-MODS-021）。
@@ -31,3 +31,7 @@
 
 - port 块：**42250**。
 - `src/screens/SongSelect.svelte` 排在 43j 与 22i 之后串行。
+
+## Comments
+
+- 2026-11-11 leader 关票：并入集成分支 `de00957e`。impl/22j a2bfc8bb（原实现方两次 API 499，收尾方在原工作树接手）；leader 在合并树上 npm run check 8134/8134。实现方：22j spec 5/5（--gpu，合并后重建）；视觉四轮（三视口：r1 行高挤、+ 钮悬停盖色 → r2 修 → r3 下伸笔画被裁 → r4 修，无再改）；impeccable detect --json 四文件 []。先红：applyPreset 不带设置值、deleteModPreset 空操作两处在单测接缝取得；端到端首轮编辑改名真红（ 代理写不进 IndexedDB → .raw）。规则表官方行号按 pinned-b11b274d 逐条改正。已知差异：应用带 DA 的预设会自动展开定制区（ModSelectOverlay.cs:380-405）、预设列不占错峰序号（:497-507），列入待开 needs-triage。

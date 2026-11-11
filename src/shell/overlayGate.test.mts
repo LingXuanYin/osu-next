@@ -2,7 +2,7 @@
 
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { drawerMustCloseFor, hotkeysAllowedFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
+import { drawerMustCloseFor, hotkeysAllowedFor, notificationsProcessingFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
 
 const ALL_KINDS: readonly OverlayKind[] = ['settings', 'jukebox', 'notifications', 'contextMenu']
 
@@ -46,4 +46,21 @@ test('drawerMustCloseFor：只有抽屉开着且在游玩中才为真，四种�
   assert.equal(drawerMustCloseFor(true, false), false, '选歌页/菜单开着：正常，不关')
   assert.equal(drawerMustCloseFor(false, true), false, '游玩中但抽屉没开：无事')
   assert.equal(drawerMustCloseFor(false, false), false, '全关：无事')
+})
+
+// 38h（D391）：通知处理门的开关。官方 `NotificationOverlay.updateProcessingMode()`（`NotificationOverlay.cs:132-146`）看当前屏幕的 `OverlayActivationMode`：
+// `Disabled` ⇒ 不处理 Post 并收走 toast。两处会是 `Disabled`：启动屏（Loader、Intro，`StartupScreen.cs:19`）与判定中（`Player.cs:559`，只有 `Playing`，休息与暂停不算）。
+test('通知处理门：intro 期间关（StartupScreen.cs:19），主菜单、选歌页、结算页开', () => {
+  assert.equal(notificationsProcessingFor({ screenName: 'intro', inGameplay: false, playingState: 'notPlaying' }), false)
+  for (const screenName of ['menu', 'select', 'results']) {
+    assert.equal(notificationsProcessingFor({ screenName, inGameplay: false, playingState: 'notPlaying' }), true, screenName)
+  }
+})
+
+test('通知处理门：判定中关，休息、暂停、过渡屏期间开（Player.cs:547-559）', () => {
+  assert.equal(notificationsProcessingFor({ screenName: 'play', inGameplay: true, playingState: 'playing' }), false)
+  assert.equal(notificationsProcessingFor({ screenName: 'play', inGameplay: true, playingState: 'break' }), true)
+  assert.equal(notificationsProcessingFor({ screenName: 'play', inGameplay: true, playingState: 'notPlaying' }), true)
+  // 过渡屏（`phase: 'loader'`）时 `inGameplay` 为假：壳层照常可用（`PlayerLoader.cs:59`）。
+  assert.equal(notificationsProcessingFor({ screenName: 'play', inGameplay: false, playingState: 'playing' }), true)
 })

@@ -28,7 +28,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { getStageBox, importOszAndStart, pauseOnce, seekPaused } from './helpers/catch19f-page'
+import { disableBreakLighten, getStageBox, importOszAndStart, pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { waitForGameplayPlaying, waitForNextRenderFrame, waitUntilTrackTime } from './helpers/gameplayReady'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { buildOsz, readVisibility, SEEK_TOL_MS, type TaikoVisibilitySnapshot } from './helpers/visibility22h'
@@ -117,6 +117,7 @@ ${[
 async function startPlaying(page: Page, hd = false): Promise<void> {
   await gotoSongSelect(page)
   if (hd) {
+    await disableBreakLighten(page)
     await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-taiko18g.osz', mimeType: 'application/octet-stream', buffer: buildFixtureTaiko18gOsz() })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
     await openSongSelectMods(page)

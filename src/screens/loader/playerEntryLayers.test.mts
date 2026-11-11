@@ -3,7 +3,7 @@
 //
 // 断言：
 //   1. 层序：stage 上是 `[backdrop.root, loader-background-dim, player-entry]`；入场层只有 `contentRoot` 一个子节点；
-//      `contentRoot` 的子节点顺序仍是 `[under.root, playfieldRoot, over.root]`。
+//      `contentRoot` 的子节点顺序仍是 `[under.root, fountainRoot, playfieldRoot, over.root]`（05c 加入 fountainRoot）。
 //   2. 坐标：入场到 t = 0（缩放 0.7）后再写失败内容层（缩放 0.85、旋转 1°），`playfieldRoot` 上一点的全局坐标等于
 //      `c + Ls·Cs·R·(p − c)`（c = 画布中心，Ls = 入场缩放，Cs = 失败缩放，R = 1° 的旋转）。期望值是字面数字，附手算式，不调被测代码。
 //   3. 销毁：`scene.dispose()` 之后 `entry.dispose()` 不抛错，stage 清空。
@@ -74,7 +74,7 @@ test('层序：stage 上是 [背景, 压暗层, 入场层]；入场层只挂 con
   assert.deepEqual(layer.children, [scene.contentRoot], '入场层的子节点只有 contentRoot')
   assert.equal(scene.contentRoot.parent, layer, 'contentRoot 挂在入场层下面')
 
-  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.playfieldRoot, scene.over!.root], 'contentRoot 的子节点顺序与构造时一致')
+  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.fountainRoot, scene.playfieldRoot, scene.over!.root], 'contentRoot 的子节点顺序与构造时一致（05c：喷泉层夹在故事板垫层与玩法根之间）')
   // 玩法根与故事板不再直接挂在舞台或入场层上。
   assert.equal(scene.playfieldRoot.parent, scene.contentRoot)
   assert.equal(scene.under!.root.parent, scene.contentRoot)
@@ -109,6 +109,44 @@ test('坐标：入场到缩放 0.7 之后，失败内容层（缩放 0.85、旋�
   const center = scene.playfieldRoot.toGlobal({ x: 320, y: 240 })
   assert.ok(Math.abs(center.x - 320) < 1e-9 && Math.abs(center.y - 240) < 1e-9, `画布中心应不动，实际 (${center.x}, ${center.y})`)
 
+  entry.dispose()
+  scene.dispose()
+})
+
+/** 压暗层的不透明度（舞台上 label 为 `loader-background-dim` 的那块黑）。 */
+function dimAlpha(stage: Container): number {
+  return childByLabel(stage, 'loader-background-dim').alpha
+}
+
+test('压暗层的亮度（16e）：缺省 0.8 即不透明度 0.2；放行前由调用方逐帧写入（悬停预览撤掉压暗），放行后从最后写入的值起 250 ms 线性回到 1', () => {
+  const { stage, scene } = makeScene()
+  const entry = new PlayerEntryLayers(stage, scene, 640, 480)
+  assert.ok(Math.abs(dimAlpha(stage) - 0.2) < 1e-12, '缺省亮度 0.8')
+
+  assert.equal(entry.setPreReleaseBrightness(1), true, '值变了：返回 true，调用方要补渲染')
+  assert.equal(dimAlpha(stage), 0, '预览中压暗层撤掉')
+  assert.equal(entry.setPreReleaseBrightness(1), false, '值没变：返回 false')
+  entry.apply(-1)
+  assert.equal(dimAlpha(stage), 0, '放行前的 apply 不把它改回 0.8')
+
+  // 放行时亮度是 1：之后一直是 1（官方 `Player.OnEntering` 的 FadeColour(White) 从 1 走到 1）。
+  entry.apply(100)
+  assert.equal(dimAlpha(stage), 0)
+
+  entry.setPreReleaseBrightness(0.9)
+  entry.apply(125)
+  assert.ok(Math.abs(dimAlpha(stage) - 0.05) < 1e-12, '从 0.9 起 125 ms：亮度 0.95，不透明度 0.05')
+  entry.apply(250)
+  assert.equal(dimAlpha(stage), 0)
+
+  entry.dispose()
+  scene.dispose()
+})
+
+test('压暗层的初值可由构造参数给（快速重开：一开始就是预览，亮度 1）', () => {
+  const { stage, scene } = makeScene()
+  const entry = new PlayerEntryLayers(stage, scene, 640, 480, 1)
+  assert.equal(dimAlpha(stage), 0)
   entry.dispose()
   scene.dispose()
 })

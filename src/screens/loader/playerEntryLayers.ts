@@ -21,6 +21,7 @@
 import { Container, Sprite, Texture } from 'pixi.js'
 import type { GameplayScene } from '../../engine/storyboardStage/GameplayScene.ts'
 import { playerEntryFrameAt } from './playerEntry.ts'
+import { BACKGROUND_DIM_BRIGHTNESS } from './loaderTimeline.ts'
 import { loaderBackgroundDimAlpha } from '../background/backgroundVisuals.ts'
 
 export class PlayerEntryLayers {
@@ -30,12 +31,17 @@ export class PlayerEntryLayers {
   #height: number
   #done = false
   #disposed = false
+  /** 放行前背景的亮度乘数：加载页是 0.8，悬停视觉组预览时撤掉压暗是 1（16e，`PlayerLoader.cs:516-525`）。过渡屏逐帧写入，放行后从最后一个值起回到 1。 */
+  #preBrightness: number
+  #released = false
 
   /**
    * @param stage `pixiApp.app.stage`：`backdrop.root` 已经是它的第一个子节点，`scene.contentRoot` 是第二个（本对象会把它挪进入场层）。
    * @param scene 已经建好的场景；它的内容层 `contentRoot`（故事板垫层、玩法根、故事板覆盖层）被挂到入场层下面，入场层只挂这一个子节点。
+   * @param preBrightness 放行前背景亮度的初值（缺省 0.8；快速重开一开始就是预览，传 1）。
    */
-  constructor(stage: Container, scene: GameplayScene, width: number, height: number) {
+  constructor(stage: Container, scene: GameplayScene, width: number, height: number, preBrightness: number = BACKGROUND_DIM_BRIGHTNESS) {
+    this.#preBrightness = preBrightness
     this.#width = width
     this.#height = height
     this.#dim.label = 'loader-background-dim'
@@ -51,6 +57,11 @@ export class PlayerEntryLayers {
     return this.#done
   }
 
+  /** 背景压暗层此刻的不透明度（`1 − 亮度`）。测试钩子读它。 */
+  get dimAlpha(): number {
+    return this.#disposed ? 0 : this.#dim.alpha
+  }
+
   resize(width: number, height: number): void {
     if (this.#disposed) return
     this.#width = width
@@ -61,9 +72,21 @@ export class PlayerEntryLayers {
     this.#layer.position.set(width / 2, height / 2)
   }
 
+  /** 放行前逐帧写背景亮度（过渡屏的亮度跟随器给的值）。值变了返回 true，调用方要补渲染一帧。 */
+  setPreReleaseBrightness(brightness: number): boolean {
+    if (this.#disposed || brightness === this.#preBrightness) return false
+    this.#preBrightness = brightness
+    if (!this.#released) {
+      this.#dim.alpha = loaderBackgroundDimAlpha(brightness)
+      this.#dim.visible = this.#dim.alpha > 0
+    }
+    return true
+  }
+
   /** 写这一帧的入场量。返回 `HUD`（DOM）要用的缩放与 alpha。走完之后入场层回到恒等变换。 */
   apply(tMs: number): { scale: number; alpha: number; done: boolean } {
-    const frame = playerEntryFrameAt(tMs)
+    const frame = playerEntryFrameAt(tMs, this.#preBrightness)
+    if (tMs >= 0) this.#released = true
     if (this.#disposed) return { scale: frame.scale, alpha: frame.alpha, done: frame.done }
     this.#dim.alpha = loaderBackgroundDimAlpha(frame.backgroundBrightness)
     this.#dim.visible = this.#dim.alpha > 0

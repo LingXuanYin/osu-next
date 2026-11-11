@@ -14,6 +14,7 @@ import { zipSync } from 'fflate'
 import { synthSoundDataUri } from '../../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../../src/engine/PlayfieldTransform.ts'
 import type { OsuFeedbackSnapshot } from '../../src/modes/osu/osuFeedbackStats.ts'
+import { disableBreakLighten } from './catch19f-page'
 import { gotoSongSelect } from './navigation'
 import { closeSongSelectMods } from './songSelect43d'
 import { installTrackTimeCapture } from './trackTime'
@@ -352,9 +353,16 @@ export interface StageBox {
 }
 
 /** 首页 → 选歌导入 .osz → 开始 → 等到时钟真正在走。返回舞台矩形与 osu!px 换算（与产品同一份）。 */
-export async function startPlay17b(page: Page, osz: Buffer, fileName: string): Promise<{ box: StageBox; toClient: (x: number, y: number) => { x: number; y: number } }> {
+export async function startPlay17b(
+  page: Page,
+  osz: Buffer,
+  fileName: string,
+  /** `breakLighten: false`：开局前关掉「间奏时减弱压暗」（`disableBreakLighten`）。要接 `pauseOnce` 的局传它；缺省不碰设置。 */
+  opts: { breakLighten?: false } = {},
+): Promise<{ box: StageBox; toClient: (x: number, y: number) => { x: number; y: number } }> {
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
+  if (opts.breakLighten === false) await disableBreakLighten(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${fileName}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())

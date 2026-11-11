@@ -14,13 +14,15 @@
 //   `mod-customisation`（`data-expanded`）、`mod-customisation-header`（不可用时 `aria-disabled="true"`）、`mod-customisation-content`、
 //   `mod-customisation-section-<缩写小写>`、`mod-setting-<缩写小写>-<设置键>`（控件本身）、`mod-setting-<缩写小写>-<设置键>-value`（数值文字）。
 
+// 38h：清通知的循环改点 `dismissibleButtons(page)`。进行中的进度卡现在也有关闭钮（点它是取消导入）；原来进行中的卡没有关闭钮，循环从不碰它，改后语义不变（只点已结束与非进度的卡）。
+import { dismissibleButtons } from './helpers/toast38b'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
-import { pauseOnce } from './helpers/catch19f-page'
+import { disableBreakLighten, pauseOnce } from './helpers/catch19f-page'
 import { buildRateFixtureOsz, type CircleFixture } from './helpers/failFixtures'
 import {
   DENSE,
@@ -83,6 +85,7 @@ async function importFixture(page: Page, osz: Buffer, name: string): Promise<voi
 async function startWithSettings(page: Page, osz: Buffer, name: string, chips: readonly string[], settings: readonly SettingInput[], pause: boolean): Promise<void> {
   await installTrackTimeCapture(page) // 必须在 gotoSongSelect 之前（addInitScript）
   await gotoSongSelect(page)
+  if (pause) await disableBreakLighten(page) // `pauseOnce` 等 dim 到 0.7：首个物件晚的夹具在开场之前算间奏（0.4）
   await importFixture(page, osz, name)
   await openSongSelectMods(page)
   for (const chip of chips) {
@@ -237,7 +240,7 @@ test('DT 速率 1.2：局内实际速率是 1.2；回到选歌页把 DT 改成 1
   await closeSongSelectMods(page)
 
   // 排行榜里只有刚打的这一局；点它看回放。
-  for (let i = 0; i < 20 && (await page.getByTestId('notification-dismiss').count()) > 0; i++) await page.getByTestId('notification-dismiss').first().click()
+  for (let i = 0; i < 20 && (await dismissibleButtons(page).count()) > 0; i++) await dismissibleButtons(page).first().click()
   await page.getByTestId('ranking-tab').click()
   await expect(page.getByTestId('score-row')).toHaveCount(1, { timeout: 20000 })
   // 跨局边界：起播捕获换到下一局的主音轨（`helpers/trackTime.ts`）。

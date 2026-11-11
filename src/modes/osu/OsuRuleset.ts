@@ -85,6 +85,7 @@ import {
   deriveSpinningSample,
 } from '../hitSampleDerive.ts'
 import { JudgementStack, mergeRevertSteps } from '../judgementStack.ts'
+import { spinningSampleFrequency } from './osuLegacySpinner.ts'
 import {
   createAdaptiveSpeedState,
   getRelativeRateChange,
@@ -352,6 +353,10 @@ export interface OsuSpinnerState {
    *  的步进时刻：`seekTo()` 以 1000/60ms 步进重新积分（见该方法尾部），步进时刻不可复现，采样时刻逐样本一致。官方是帧时刻，
    *  与本仓采样时刻相差不超过一帧（已知偏离）。`null` = 还没转够过一圈；回退时 `resetSpinnerAccumulator` 清零。 */
   lastFullSpinChangeMs: number | null
+  /** 39f 段 C：每个整圈完成的谱面时刻（同 `lastFullSpinChangeMs` 的取法：跨过整圈边界的光标采样时刻），第 N 项是第 N 圈。
+   *  官方每圈命中一个 tick（`DrawableSpinner.updateBonusScore`，`:335-363`），旧版转盘的 spin 文字按每个 tick 命中淡出（`LegacySpinner.cs:206-211`）、
+   *  新式 glow 在加成 tick 命中时闪白（`LegacyNewStyleSpinner.cs:127-129`）。末项就是 `lastFullSpinChangeMs`；回退时清空、重新积分写回。 */
+  fullSpinTimesMs: number[]
 }
 
 /** 一次判定类输入：'down' 是点击/按键按下（默认——`{x,y,timeMs}` 不带 `kind` 时按 'down' 处理，
@@ -415,8 +420,6 @@ const SPINNER_IS_SPINNING_THRESHOLD_DEG = 10
  *  `osu.Framework/Utils/Interpolation.cs:27-33`，`pinned-framework-2026.629.0`）的 `base`——
  *  `SpinnerRotationTracker.cs:83` 恒以 `0.99` 调用。 */
 const SPINNER_ROTATION_DAMP_BASE = 0.99
-/** `DrawableSpinner.cs:47-48` 的频率调制端点——`spinning_sample_modulated_base_frequency`。 */
-const SPINNER_FREQUENCY_MODULATED_BASE = 0.5
 /** `DrawableSpinner.cs:159`：开始转动时音量淡入时长。 */
 const SPINNER_VOLUME_FADE_IN_MS = 300
 /** `DrawableSpinner.cs:71,163`：`fade_out_duration`——停止转动时音量淡出时长。 */
@@ -724,6 +727,7 @@ export class OsuRuleset implements ModeRuleset {
           timeStartedMs: null,
           completedAtMs: null,
           lastFullSpinChangeMs: null,
+          fullSpinTimesMs: [],
           newCombo: object.newCombo,
           beatmapOrder: order,
           scale,
@@ -1128,6 +1132,7 @@ export class OsuRuleset implements ModeRuleset {
     spinner.completedAtMs = null
     // 39f 段 A：整圈变化时刻是派生量，回退后由重新积分写回（同 completedAtMs）。
     spinner.lastFullSpinChangeMs = null
+    spinner.fullSpinTimesMs = []
     // 28c-A 号：`SpinnerRotationTracker.resetState`（`SpinnerRotationTracker.cs:111-119`）
     // 同一形状——`seekTo()` 要求这份状态与"从零只播放到 targetMs"逐样本一致，旋转阻尼追赶状态
     // 同样要归零，否则回退后重新积分出的 `currentRotationDeg`/`dampedRotationDeg` 会与"直接播到
@@ -1804,7 +1809,7 @@ export class OsuRuleset implements ModeRuleset {
         active: spinning,
         samples: [spinner.spinningSample],
         position: 0.5,
-        frequencyRatio: this.spinnerFrequencyModulate ? SPINNER_FREQUENCY_MODULATED_BASE + this.spinnerProgress(spinner) : 1,
+        frequencyRatio: spinningSampleFrequency(this.spinnerProgress(spinner), this.spinnerFrequencyModulate),
         fadeInMs: SPINNER_VOLUME_FADE_IN_MS,
         fadeOutMs: SPINNER_VOLUME_FADE_OUT_MS,
       })
@@ -1847,6 +1852,7 @@ export class OsuRuleset implements ModeRuleset {
       const direction = Math.sign(spinner.accumulatedRotationSinceCompletion) || 1
       spinner.completedFullSpins += 1
       spinner.lastFullSpinChangeMs = sampleTimeMs
+      spinner.fullSpinTimesMs.push(sampleTimeMs)
       spinner.accumulatedRotationSinceCompletion -= direction * 360
       spinner.maxAbsRotationSinceCompletion = Math.abs(spinner.accumulatedRotationSinceCompletion)
       this.onSpinnerSpinCompleted(spinner, trackTimeMs)

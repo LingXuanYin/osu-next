@@ -29,6 +29,10 @@
   // 只读调用 `currentSkin`（全站唯一皮肤状态，`src/skin/currentSkin.ts`），不改 `src/skin/**`
   // 任何文件——不做 `MenuBackgroundSource` 设置项、不做谱面/季节背景来源（leader 裁定范围外）。
   import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+  // 05c：喷泉发射音（官方 `KiaiMenuFountains` 持有一个 `StarFountainSounds`）与喷泉粒子贴图（玩家 `.osk` 的 `star2`，只看玩家那一层：主菜单没有谱面皮肤层）。
+  import { StarFountainSounds, playMenuFountainSound } from '../../audio/starFountainSounds.ts'
+  import { createStarFountainSoundOutput } from '../../audio/starFountainSoundOutput.ts'
+  import { FOUNTAIN_STAR_ELEMENT } from '../fountain/fountainTexture.ts'
   import {
     INITIAL_MENU_STATE,
     activateLogo,
@@ -138,6 +142,8 @@
   // 是稳定对象引用（见其头注释），`getTextureUrl` 查不到时返回 `null`，语义与官方
   // `skin.GetTexture('menu-background') ?? fallbackTexture` 一致。
   let skinMenuBackgroundUrl = $state<string | null>(currentSkin.getTextureUrl('menu-background'))
+  // 05c：喷泉粒子的皮肤贴图。主菜单没有谱面，只看玩家 .osk 那一层（`getUserLayerTexture`）；没有就是 `null`，喷泉画自绘星形。
+  let fountainParticleSkin = $state<{ url: string; scale: number } | null>(currentSkin.getUserLayerTexture(FOUNTAIN_STAR_ELEMENT))
 
   function now(): number {
     return performance.now()
@@ -487,6 +493,8 @@
     let lastBeatIndex: number | null = null
     let fountainState: FountainTriggerState = INITIAL_FOUNTAIN_TRIGGER_STATE
     let kiaiRafHandle = 0
+    // 05c：发射音，时钟用墙钟（官方挂在菜单屏的框架时钟下；主菜单没有谱面时钟）。
+    const fountainSounds = new StarFountainSounds(now, createStarFountainSoundOutput())
 
     // 修复轮 2 item 1：侧翼闪光包络状态——触发时刻快照 + 每帧用 `sideFlashEnvelopeAlpha` 连续求值
     // （不再是"触发那一刻算一次静态值"）。`-Infinity` 触发时刻意味着"从未触发过"，envelope 在
@@ -555,6 +563,9 @@
           const targets = fountainShootTargets(direction)
           leftFountainRef?.shoot(targets.left)
           rightFountainRef?.shoot(targets.right)
+          // 官方 `KiaiMenuFountains.Shoot`（:84-86）：游戏在后台（窗口没有焦点）时不放发射音，免得吵；`host.IsActive` 在浏览器里的对应物是 `document.hasFocus()`
+          // （与 `audioSettingsBridge.ts` 同一口径）。不放的这次也不记入「上一次发射」（见 `playMenuFountainSound`）。
+          playMenuFountainSound(fountainSounds, () => document.hasFocus())
         }
       } else {
         // 修复轮 2 item 9（无曲目时 60BPM 默认闪）：官方 `BeatSyncedContainer.Update()` 在
@@ -582,6 +593,7 @@
         }
         fountainState = INITIAL_FOUNTAIN_TRIGGER_STATE
       }
+      fountainSounds.update()
       // 每帧都用包络函数连续求值——不再只在触发那一刻算一次静态目标值，这是 item 1 的核心修复点。
       leftFlashAlpha = sideFlashEnvelopeAlpha(leftFlashTarget, nowMs - leftFlashTriggerMs, leftFlashBeatLength)
       rightFlashAlpha = sideFlashEnvelopeAlpha(rightFlashTarget, nowMs - rightFlashTriggerMs, rightFlashBeatLength)
@@ -613,6 +625,7 @@
     // 修复轮 1 item 5：皮肤内容变化（导入新皮肤/清空）时重新查一次 `menu-background`。
     const unsubscribeSkinChanged = onSkinChanged(() => {
       skinMenuBackgroundUrl = currentSkin.getTextureUrl('menu-background')
+      fountainParticleSkin = currentSkin.getUserLayerTexture(FOUNTAIN_STAR_ELEMENT)
     })
 
     // 测试专用钩子——同本仓一贯惯例（`App.svelte`/`Toolbar.svelte` 的 `window.__ow*`，无条件暴露）。
@@ -642,6 +655,7 @@
       window.removeEventListener('keydown', onGestureActivity)
       clearInterval(idleTimer)
       cancelAnimationFrame(kiaiRafHandle)
+      fountainSounds.dispose()
       if (tickerTimer) clearTimeout(tickerTimer)
       unsubscribeJukebox()
       unsubscribeSkinChanged()
@@ -750,10 +764,10 @@
          （`StarFountain.cs`）× `ShootDuration=800ms` ≈ 192 颗/次喷发（`perSecond * ShootDuration
          / 1000`）。组件默认值 60 是面向多个调用方的共用保守值（见 `StarFountain.svelte` 头注释），
          主菜单是官方这个数字唯一对应的场景，这里显式传官方原值。 -->
-    <StarFountain bind:this={leftFountainRef} particleCount={192} />
+    <StarFountain bind:this={leftFountainRef} particleCount={192} particleSkin={fountainParticleSkin} />
   </div>
   <div class="mm-fountain-anchor mm-fountain-anchor-right" style:right="{FOUNTAIN_X_ANCHOR}px">
-    <StarFountain bind:this={rightFountainRef} particleCount={192} />
+    <StarFountain bind:this={rightFountainRef} particleCount={192} particleSkin={fountainParticleSkin} />
   </div>
 
   <MenuTipDisplay />

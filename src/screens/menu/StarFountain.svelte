@@ -20,7 +20,10 @@
   // 就是一条平滑的抛物线弧。采样点数 `TRAJECTORY_SAMPLES` 是渲染平滑度的实现选择，不是官方数值
   // （官方是连续逐帧求值，没有"关键帧数"这个概念）。
   //
-  // 素材版权：星形用 `clip-path` 纯 CSS 描出，不使用官方 `Menu/fountain-star` 贴图名或任何二进制。
+  // 素材版权：星形用 `clip-path` 纯 CSS 描出，不使用官方资源库里的贴图名或任何二进制。
+  //
+  // 05c：玩家 `.osk` 里带 `star2`（旧版皮肤的喷泉星星元素名）时，调用方经 `particleSkin` 传进来，粒子改画这张图（官方 `StarFountain` 的粒子贴图是皮肤查找项，
+  // `StarFountain.cs:31-35`、`:63-67`）；没传就是原来的自绘星形，观感不变。游玩内喷泉不用本组件（它画在 Pixi 画布里，见 `../fountain/KiaiGameplayFountains.ts`）。
   import { onDestroy } from 'svelte'
   import {
     FOUNTAIN_SHOOT_DURATION,
@@ -49,8 +52,29 @@
     /** 注入随机源，便于视觉回归截图取到确定性构图（同 `screen-main-menu.html` demo 的"用 index
      *  生成伪随机数，画面构图逐次一致"这条理由，见该文件 script 头注释）；生产环境用 `Math.random`。 */
     rng?: () => number
+    /** 皮肤里的粒子贴图：`scale` 是 `@2x` 一类的缩放标注（官方 `Texture.ScaleAdjust`），显示尺寸 = 原生像素 / `scale`；`null` / 不传 = 自绘星形。 */
+    particleSkin?: { readonly url: string; readonly scale: number } | null
   }
-  let { particleCount = 60, rng = Math.random }: Props = $props()
+  let { particleCount = 60, rng = Math.random, particleSkin = null }: Props = $props()
+
+  /** 自绘星形的盒子边长（`.star-fountain-particle` 的 CSS 尺寸）：皮肤贴图的中心摆在与它同一个位置上。 */
+  const DEFAULT_BOX = 14
+  /** 皮肤贴图量出来的显示尺寸；贴图没解码完（或解码失败）时为 `null`，继续画自绘星形。 */
+  let skinBox = $state<{ w: number; h: number } | null>(null)
+  $effect(() => {
+    const skin = particleSkin
+    skinBox = null
+    if (!skin) return
+    let alive = true
+    const img = new Image()
+    img.onload = () => {
+      if (alive && img.naturalWidth > 0 && img.naturalHeight > 0) skinBox = { w: img.naturalWidth / skin.scale, h: img.naturalHeight / skin.scale }
+    }
+    img.src = skin.url
+    return () => {
+      alive = false
+    }
+  })
 
   /** 抛物线轨迹的采样点数（不含 progress=0 起点，共 `TRAJECTORY_SAMPLES + 1` 个关键帧）——渲染
    *  平滑度的实现选择，见头注释。 */
@@ -142,7 +166,21 @@
 
 <div class="star-fountain" data-testid="star-fountain">
   {#each particles as particle (particle.id)}
-    <div class="star-fountain-particle" data-testid="star-fountain-particle" use:animateParticle={particle}></div>
+    {#if skinBox && particleSkin}
+      <div
+        class="star-fountain-particle is-skin"
+        data-testid="star-fountain-particle"
+        data-skin-particle="true"
+        style:width="{skinBox.w}px"
+        style:height="{skinBox.h}px"
+        style:left="{(DEFAULT_BOX - skinBox.w) / 2}px"
+        style:top="{(DEFAULT_BOX - skinBox.h) / 2}px"
+        style:background-image="url({particleSkin.url})"
+        use:animateParticle={particle}
+      ></div>
+    {:else}
+      <div class="star-fountain-particle" data-testid="star-fountain-particle" use:animateParticle={particle}></div>
+    {/if}
   {/each}
 </div>
 
@@ -169,5 +207,13 @@
     clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
     mix-blend-mode: plus-lighter;
     will-change: transform, opacity;
+  }
+
+  /* 皮肤贴图：图片本身就是粒子的样子，不再叠强调色底与星形裁剪；加法混合不变。 */
+  .star-fountain-particle.is-skin {
+    background-color: transparent;
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
+    clip-path: none;
   }
 </style>

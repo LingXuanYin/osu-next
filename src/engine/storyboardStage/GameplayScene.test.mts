@@ -106,13 +106,13 @@ function makeScene(
   return { scene, stage, d, resolved }
 }
 
-test('场景树：背景在舞台上；内容层（contentRoot）里是 underlay 故事板 < 玩法根 < overlay 故事板；没有故事板时只有玩法根', () => {
+test('场景树：背景在舞台上；内容层（contentRoot）里是 underlay 故事板 < kiai 喷泉层 < 玩法根 < overlay 故事板；没有故事板时是喷泉层 < 玩法根（官方 Player.cs:438-458 的底层组顺序是故事板、letterbox、喷泉，叠层组里 Overlay 层代理在 HUD 之前）', () => {
   const { scene, stage } = makeScene()
   assert.deepEqual(stage.children, [scene.backdrop.root, scene.contentRoot])
-  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.playfieldRoot, scene.over!.root])
+  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.fountainRoot, scene.playfieldRoot, scene.over!.root])
   const bare = makeScene({ storyboard: null })
   assert.deepEqual(bare.stage.children, [bare.scene.backdrop.root, bare.scene.contentRoot])
-  assert.deepEqual(bare.scene.contentRoot.children, [bare.scene.playfieldRoot])
+  assert.deepEqual(bare.scene.contentRoot.children, [bare.scene.fountainRoot, bare.scene.playfieldRoot])
   assert.equal(bare.scene.under, null)
   assert.equal(bare.scene.over, null)
   assert.equal(bare.scene.textures, null)
@@ -124,7 +124,7 @@ test('playfieldRoot 把模式渲染器的 addChildAt(body, 0) 关在自己里面
   const other = new Sprite()
   scene.playfieldRoot.addChild(other)
   scene.playfieldRoot.addChildAt(body, 0) // OsuPlayfieldRenderer.ts:359 的写法
-  assert.equal(scene.contentRoot.children.indexOf(scene.playfieldRoot), 1)
+  assert.equal(scene.contentRoot.children.indexOf(scene.playfieldRoot), 2)
   assert.deepEqual(scene.playfieldRoot.children, [body, other])
   // 舞台根上仍然是背景在最底。
   assert.equal(stage.children[0], scene.backdrop.root)
@@ -325,7 +325,7 @@ test('失败演出：beginFail 之后黑块在内容层第 0 位、遮罩挂上�
   // Pixi 的 `mask` 读数是 `_maskEffect?.mask`：摘掉之后是 undefined（不是 null）。判据是「不再是那个遮罩」。
   assert.ok(scene.contentRoot.mask == null, '遮罩摘掉')
   assert.equal(scene.contentRoot.children.some((c) => c.label === 'fail-black' || c.label === 'fail-mask'), false, '黑块与遮罩销毁、不再在树上')
-  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.playfieldRoot, scene.over!.root])
+  assert.deepEqual(scene.contentRoot.children, [scene.under!.root, scene.fountainRoot, scene.playfieldRoot, scene.over!.root])
 })
 
 test('失败演出的旋转以弧度写进 Pixi（1° = π/180 弧度）', () => {

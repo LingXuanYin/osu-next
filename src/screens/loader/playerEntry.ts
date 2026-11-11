@@ -21,11 +21,14 @@ export const PLAYER_ENTRY_BACKGROUND_MS = 250
 /** 整个入场序列的长度：缩放与游玩内容淡入都是 750 ms（`:1123,1159`）。 */
 export const PLAYER_ENTRY_TOTAL_MS = 750
 
-/** 放行那一刻起 `tMs` 毫秒，背景的亮度乘数：加载页的 0.8 线性回到 1。`tMs <= 0` 是 0.8。 */
-export function playerEntryBackgroundBrightness(tMs: number): number {
-  if (!(tMs > 0)) return BACKGROUND_DIM_BRIGHTNESS
+/**
+ * 放行那一刻起 `tMs` 毫秒，背景的亮度乘数：从放行那一刻的值线性回到 1。`tMs <= 0` 是放行时的值。
+ * 缺省的起点是加载页的 0.8；悬停预览时放行（16e），起点是预览时的 1，新过渡从当前值起步（框架 `TransformTo` 语义）。
+ */
+export function playerEntryBackgroundBrightness(tMs: number, fromBrightness: number = BACKGROUND_DIM_BRIGHTNESS): number {
+  if (!(tMs > 0)) return fromBrightness
   if (tMs >= PLAYER_ENTRY_BACKGROUND_MS) return 1
-  return BACKGROUND_DIM_BRIGHTNESS + (1 - BACKGROUND_DIM_BRIGHTNESS) * (tMs / PLAYER_ENTRY_BACKGROUND_MS)
+  return fromBrightness + (1 - fromBrightness) * (tMs / PLAYER_ENTRY_BACKGROUND_MS)
 }
 
 /** 一帧入场量：缩放、有效 alpha（整屏 × 游玩内容）、背景亮度。 */
@@ -40,12 +43,12 @@ export interface PlayerEntryFrame {
 /**
  * `tMs`（放行那一刻为 0）这一刻的入场量。`tMs < 0` 是「还在加载页后面等放行」：整屏不可见（alpha 0）、缩放 0.7、背景是压暗的 0.8。
  */
-export function playerEntryFrameAt(tMs: number): PlayerEntryFrame {
+export function playerEntryFrameAt(tMs: number, preReleaseBrightness: number = BACKGROUND_DIM_BRIGHTNESS): PlayerEntryFrame {
   const visual: PlayerEntryVisual = playerEntryVisualAt(tMs)
   return {
     scale: visual.scale,
     alpha: visual.alpha * visual.contentAlpha,
-    backgroundBrightness: playerEntryBackgroundBrightness(tMs),
+    backgroundBrightness: playerEntryBackgroundBrightness(tMs, preReleaseBrightness),
     done: tMs >= PLAYER_ENTRY_TOTAL_MS,
   }
 }
