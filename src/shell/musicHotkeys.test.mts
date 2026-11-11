@@ -3,7 +3,10 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MUSIC_TOAST_TEXT, RESTART_CUTOFF_MS, musicOutcome, type MusicAction, type MusicLocks, type MusicSnapshot } from './musicHotkeys.ts'
+import { MUSIC_TOAST_TEXT, MUSIC_TOAST_TITLE, RESTART_CUTOFF_MS, musicOutcome, type MusicAction, type MusicLocks, type MusicSnapshot } from './musicHotkeys.ts'
+import { t } from '../i18n/index.ts'
+import { resetSettingsStoreForTest, setSetting } from '../settings/store.ts'
+import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 
 const OPEN: MusicLocks = { selectionLocked: false, trackControlAllowed: true }
 const SELECTION_LOCKED: MusicLocks = { selectionLocked: true, trackControlAllowed: true }
@@ -67,7 +70,14 @@ test('两把锁各挡一次：选中锁只挡换曲（上一首、下一首）�
   }
 })
 
-test('提示文案齐全（值文案；标题在 MUSIC_TOAST_TITLE）', () => {
+test('提示文案齐全（值文案；标题在 MUSIC_TOAST_TITLE），随界面语言取词', () => {
   assert.deepEqual(Object.keys(MUSIC_TOAST_TEXT).sort(), ['next', 'pause', 'play', 'prev', 'restart'])
-  assert.equal(MUSIC_TOAST_TEXT.restart, '重新播放')
+  resetSettingsStoreForTest()
+  setSetting(SETTINGS_SCHEMA.language, 'zh')
+  assert.equal(t(MUSIC_TOAST_TEXT.restart), '重新播放')
+  assert.equal(t(MUSIC_TOAST_TITLE), '音乐播放')
+  setSetting(SETTINGS_SCHEMA.language, 'en')
+  assert.equal(t(MUSIC_TOAST_TEXT.restart), 'Restart track') // 官方 ToastStrings.RestartTrack
+  assert.equal(t(MUSIC_TOAST_TITLE), 'Music Playback') // 官方 ToastStrings.MusicPlayback
+  resetSettingsStoreForTest()
 })

@@ -2,6 +2,7 @@ import { mount } from 'svelte'
 import './app.css'
 import App from './App.svelte'
 import { bindPersistence } from './settings/store.ts'
+import { bindDocumentLanguage } from './i18n/index.ts'
 import { createIdbStore } from './storage/kvStore.ts'
 import { setStorageFailureSink, STORAGE_FAILURE_COPY } from './storage/storageFailure.ts'
 import { pushError } from './shell/notifications.ts'
@@ -27,8 +28,10 @@ setStorageFailureSink((category) => {
 // 照样挂载，设置退回默认值，不能因为存储不可用就白屏。读失败的卡片由边界上报（见上面的出口）。
 void bindPersistence(createIdbStore<unknown>('settings', 'kv'))
   .catch((err: unknown) => {
-    console.warn('设置持久化不可用，本次会话使用默认设置：', err)
+    console.warn('Settings persistence is unavailable; this session uses the default settings:', err)
   })
   .finally(() => {
+    // 33：`<html lang>` 跟着界面语言。要排在灌入之后（读到的是已存的语言）、挂载之前（第一帧就是对的），之后随语言设置变更自己更新。
+    bindDocumentLanguage(document.documentElement)
     mount(App, { target: document.getElementById('app')! })
   })

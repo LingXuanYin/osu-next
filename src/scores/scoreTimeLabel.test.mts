@@ -83,3 +83,16 @@ test('绝对日期：官方悬停提示那一行的中文写法，24 小时制�
   assert.equal(formatAbsoluteDateTime(new Date(2026, 0, 3, 23, 59).getTime()), '2026年1月3日 23:59')
   assert.equal(formatAbsoluteDateTime(0), '-')
 })
+
+test('绝对日期：24 小时制开关（33 段 A；官方 `PlayedOnText.cs:50` `HH:mm` 与 `h:mm tt` 两个分支）', () => {
+  const at = (hour: number, minute: number): number => new Date(2026, 9, 14, hour, minute).getTime()
+  // 开关为真（缺省）：与上面一致
+  assert.equal(formatAbsoluteDateTime(at(8, 5), true), '2026年10月14日 08:05')
+  assert.equal(formatAbsoluteDateTime(at(0, 5), true), '2026年10月14日 00:05')
+  // 开关为假：12 小时制，上午 / 下午记号，小时不补零，0 点与 12 点显示 12
+  assert.equal(formatAbsoluteDateTime(at(8, 5), false), '2026年10月14日 上午8:05')
+  assert.equal(formatAbsoluteDateTime(at(23, 59), false), '2026年10月14日 下午11:59')
+  assert.equal(formatAbsoluteDateTime(at(0, 5), false), '2026年10月14日 上午12:05')
+  assert.equal(formatAbsoluteDateTime(at(12, 30), false), '2026年10月14日 下午12:30')
+  assert.equal(formatAbsoluteDateTime(0, false), '-')
+})

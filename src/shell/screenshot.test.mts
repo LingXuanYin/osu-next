@@ -5,6 +5,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { canTakeScreenshot, captureCanvasPng, createScreenshotNameBook, registerScreenshotSource, screenshotFileName, takeScreenshot } from './screenshot.ts'
+import { resetSettingsStoreForTest, setSetting } from '../settings/store.ts'
+import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 
 test('文件名：osu_yyyy-MM-dd_HH-mm-ss.png，本地时间，各段补零（ScreenshotManager.cs:148）', () => {
   assert.equal(screenshotFileName(new Date(2026, 10, 10, 7, 5, 9), new Set()), 'osu_2026-11-10_07-05-09.png')
@@ -99,4 +101,30 @@ test('takeScreenshot：取不到帧（来源给 null）时不下载，通知说�
   assert.deepEqual(downloads, [])
   assert.equal(notices.length, 1)
   assert.match(notices[0]!, /截图失败/)
+})
+
+test('takeScreenshot：通知文字随界面语言（en 下是英文，参数照常代入）', async () => {
+  resetSettingsStoreForTest()
+  setSetting(SETTINGS_SCHEMA.language, 'en')
+  const notices: string[] = []
+  const deps = {
+    now: () => new Date(2026, 10, 10, 7, 5, 9),
+    names: createScreenshotNameBook(),
+    download: () => undefined,
+    notify: (message: string) => notices.push(message),
+  }
+  const unregisterOk = registerScreenshotSource(async () => new Blob(['x'], { type: 'image/png' }))
+  try {
+    await takeScreenshot(deps)
+  } finally {
+    unregisterOk()
+  }
+  const unregisterFail = registerScreenshotSource(async () => null)
+  try {
+    await takeScreenshot(deps)
+  } finally {
+    unregisterFail()
+    resetSettingsStoreForTest()
+  }
+  assert.deepEqual(notices, ['Screenshot saved: osu_2026-11-10_07-05-09.png', 'Screenshot failed: no image available'])
 })

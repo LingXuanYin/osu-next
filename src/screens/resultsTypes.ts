@@ -34,11 +34,14 @@ export interface ResultsExtraState {
 
 /**
  * 结算页头部的谱面信息（46e，官方 `ExpandedPanelMiddleContent` 的标题、艺术家、谱师、难度名，`:289`、`:297`、`:170`）。
- * 由 `App.svelte` 从 `beatmap.metadata` 取；标题与艺术家优先 Unicode 名，与选歌页同一规则。
+ * 由 `App.svelte` 从 `beatmap.metadata` 取；标题与艺术家显示哪一版由「优先显示原始语言元数据」开关决定（33 段 A，与选歌页同一规则，官方 `RomanisableString`）。
  */
 export interface ResultsBeatmapInfo {
+  /** 拉丁版标题 / 艺术家（`Title` / `Artist`）；原文版在下面两项（可缺）。显示时一起过 `metadataText()`（「优先显示原始语言元数据」开关，33 段 A）。 */
   readonly title: string
+  readonly titleUnicode?: string
   readonly artist: string
+  readonly artistUnicode?: string
   readonly creator: string
   readonly version: string
 }

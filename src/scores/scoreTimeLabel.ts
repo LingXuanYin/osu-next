@@ -58,11 +58,14 @@ export function formatShortRelativeTime(playedAtMs: number, nowMs: number, lower
   return `${years} 年前`
 }
 
-/** 官方悬停提示里的绝对日期（`BeatmapLeaderboardScore.Tooltip.cs:230` `d MMMM yyyy HH:mm`，24 小时制分支）的
- *  中文写法，取本机时区。 */
-export function formatAbsoluteDateTime(playedAtMs: number): string {
+/** 官方悬停提示里的绝对日期（`BeatmapLeaderboardScore.Tooltip.cs:230` 与 `PlayedOnText.cs:50`：`d MMMM yyyy HH:mm`，24 小时制开关为假时是 `d MMMM yyyy h:mm tt`）的
+ *  中文写法，取本机时区。`prefer24Hour` 取「24 小时制」设置（`prefer24HourTime()`，33 段 A）：真 `HH:mm`；假 12 小时制，`上午` / `下午` 记号，小时不补零、0 点与 12 点显示 12。 */
+export function formatAbsoluteDateTime(playedAtMs: number, prefer24Hour = true): string {
   if (!Number.isFinite(playedAtMs) || playedAtMs <= 0) return '-'
   const date = new Date(playedAtMs)
   const pad = (value: number): string => String(value).padStart(2, '0')
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const day = `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+  if (prefer24Hour) return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const hour12 = date.getHours() % 12 === 0 ? 12 : date.getHours() % 12
+  return `${day} ${date.getHours() < 12 ? '上午' : '下午'}${hour12}:${pad(date.getMinutes())}`
 }

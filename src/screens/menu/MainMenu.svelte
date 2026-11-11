@@ -71,6 +71,7 @@
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
   // 官方 `Easing.In`（序号 2）：Initial → TopLevel 展开时 logo 的缩放与跟踪都是 `In`（`ButtonSystem.cs:493、:496`）。
   import { EASING_IN } from '../../audio/musicDuck.ts'
+  import { metadataText } from '../../i18n/index.ts'
 
   /** Initial → TopLevel 的展开时长（`ButtonSystem.cs:493`：`logo.ScaleTo(0.5, 200, In)`，`:496` 同为 200 ms）。 */
   const LOGO_EXPAND_MS = 200
@@ -152,6 +153,9 @@
   let tickerVisible = $state(false)
   let tickerTitle = $state('')
   let tickerArtist = $state('')
+  // 33：原文标题 / 艺术家，显示时与上面两项一起过 `metadataText()`（「优先显示原始语言元数据」开关）。
+  let tickerTitleUnicode = $state('')
+  let tickerArtistUnicode = $state('')
 
   // 修复轮 1 item 5：玩家导入的 .osk 若带 `menu-background.<ext>` 文件就用它，没有就退回本屏
   // 原有的 token 渐变兜底（`.menu-stage` 自身的 `background`，不需要额外代码）。`currentSkin`
@@ -426,6 +430,8 @@
       id: setMeta.id,
       title: diff.title,
       artist: diff.artist || undefined,
+      titleUnicode: diff.titleUnicode,
+      artistUnicode: diff.artistUnicode,
       previewTime: diff.previewTime,
       lengthMs: diff.lengthMs,
       diffKey: diff.difficultyFilename,
@@ -616,6 +622,8 @@
         lastTrackId = track.id
         tickerTitle = track.title
         tickerArtist = track.artist ?? ''
+        tickerTitleUnicode = track.titleUnicode ?? ''
+        tickerArtistUnicode = track.artistUnicode ?? ''
         if (tickerTimer) clearTimeout(tickerTimer)
         tickerVisible = true
         tickerTimer = setTimeout(() => {
@@ -841,9 +849,9 @@
   ></div>
 
   <div class="mm-ticker" class:is-visible={tickerVisible} data-testid="menu-ticker">
-    <div class="mm-ticker-title">{tickerTitle}</div>
+    <div class="mm-ticker-title">{metadataText(tickerTitle, tickerTitleUnicode)}</div>
     {#if tickerArtist}
-      <div class="mm-ticker-artist">{tickerArtist}</div>
+      <div class="mm-ticker-artist">{metadataText(tickerArtist, tickerArtistUnicode)}</div>
     {/if}
   </div>
 

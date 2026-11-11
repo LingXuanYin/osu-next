@@ -16,6 +16,8 @@
 //   · 通知：官方是 `NotificationOverlay.Post(SimpleNotification)`，这里走 `notifications.ts` 的通知托盘。
 
 import { pushInfo } from './notifications.ts'
+import { t } from '../i18n/index.ts'
+import { ShellStrings } from '../i18n/strings/shell.ts'
 
 function pad(n: number): string {
   return String(n).padStart(2, '0')
@@ -91,12 +93,12 @@ export async function takeScreenshot(deps: ScreenshotDeps): Promise<void> {
   if (!source) return
   const blob = await source()
   if (blob === null) {
-    deps.notify('截图失败：取不到画面')
+    deps.notify(t(ShellStrings.screenshotFailed))
     return
   }
   const name = deps.names.reserve(deps.now())
   deps.download(blob, name)
-  deps.notify(`截图已保存：${name}`)
+  deps.notify(t(ShellStrings.screenshotSaved, { name }))
 }
 
 const sessionNames = createScreenshotNameBook()

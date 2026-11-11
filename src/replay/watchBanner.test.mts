@@ -3,13 +3,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bannerBeatmapTitle, bannerFadeInAlpha, bannerScrollStep } from './watchBanner.ts'
 
-test('27-3b bannerBeatmapTitle：官方 GetDisplayTitleRomanisable 的结构「艺术家 - 标题 (作者) [难度]」，优先 Unicode 字段（BeatmapInfoExtensions.cs:34-44、BeatmapMetadataInfoExtensions.cs:70-77）', () => {
-  assert.equal(
-    bannerBeatmapTitle({ artist: 'Romaji', artistUnicode: '歌手', title: 'Song', titleUnicode: '歌', creator: 'mapper', version: 'Insane' }),
-    '歌手 - 歌 (mapper) [Insane]',
-  )
+test('27-3b bannerBeatmapTitle：官方 GetDisplayTitleRomanisable 的结构「艺术家 - 标题 (作者) [难度]」；「优先显示原始语言元数据」为真取 Unicode 字段，为假取拉丁版（BeatmapInfoExtensions.cs:34-44、BeatmapMetadataInfoExtensions.cs:70-77）', () => {
+  const meta = { artist: 'Romaji', artistUnicode: '歌手', title: 'Song', titleUnicode: '歌', creator: 'mapper', version: 'Insane' }
+  assert.equal(bannerBeatmapTitle(meta, true), '歌手 - 歌 (mapper) [Insane]')
+  assert.equal(bannerBeatmapTitle(meta, false), 'Romaji - Song (mapper) [Insane]')
   // Unicode 字段为空时回落到罗马化字段；作者、难度名为空时不带括号。
-  assert.equal(bannerBeatmapTitle({ artist: 'A', artistUnicode: '', title: 'T', titleUnicode: '', creator: '', version: '' }), 'A - T')
+  assert.equal(bannerBeatmapTitle({ artist: 'A', artistUnicode: '', title: 'T', titleUnicode: '', creator: '', version: '' }, true), 'A - T')
 })
 
 test('bannerFadeInAlpha：淡入端点（ScrollingMessage.cs:25，2000 ms OutQuint）', () => {

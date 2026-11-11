@@ -28,6 +28,8 @@
   import { applyMusicButtonWheel, volumeController } from './volumeShell.ts'
   import { attachBeatSync, type BeatSyncHandle } from './beatSync.ts'
   import JukeboxPopover from './JukeboxPopover.svelte'
+  import { t } from '../i18n/index.ts'
+  import { ShellStrings } from '../i18n/strings/shell.ts'
 
   interface Props {
     /** draft §2.1：进入实况游玩画面时隐藏（playfield 对边缘空间敏感，见 CLAUDE.md 12% letterbox
@@ -90,11 +92,11 @@
       jukebox.setQueue(
         Array.from({ length: n }, (_, i) => ({
           id: `test-queue-${i}`,
-          title: `测试队列曲目 ${i}`,
+          title: t(ShellStrings.toolbarTestQueueTrack, { index: i }),
           previewTime: 0,
           lengthMs: 1000,
           diffKey: `test-${i}.osu`,
-          load: () => Promise.reject(new Error('__owJukeboxFillTestQueue 生成的条目不支持真正播放')),
+          load: () => Promise.reject(new Error('Entries made by __owJukeboxFillTestQueue cannot be played')),
         })),
       )
     }
@@ -389,7 +391,7 @@
 {#if !hidden}
   <div class="toolbar" data-testid="toolbar">
     <div class="toolbar-inner">
-      <button type="button" class="toolbar-btn" onclick={onHome} data-testid="toolbar-home">主菜单</button>
+      <button type="button" class="toolbar-btn" onclick={onHome} data-testid="toolbar-home">{t(ShellStrings.toolbarHome)}</button>
 
       <div class="jukebox-anchor" bind:this={anchorEl}>
         <button
@@ -402,7 +404,7 @@
           aria-haspopup="true"
           data-testid="toolbar-jukebox-toggle"
         >
-          点唱机
+          {t(ShellStrings.toolbarJukebox)}
         </button>
         {#if jukeboxOpen}
           <JukeboxPopover onClose={closeJukebox} />
@@ -411,17 +413,17 @@
 
       <div class="toolbar-spacer"></div>
 
-      <button type="button" class="toolbar-btn" onclick={onSettings} aria-expanded={settingsOpen} data-testid="toolbar-settings">设置</button>
+      <button type="button" class="toolbar-btn" onclick={onSettings} aria-expanded={settingsOpen} data-testid="toolbar-settings">{t(ShellStrings.toolbarSettings)}</button>
 
       <button
         type="button"
         class="toolbar-btn notification-indicator"
         aria-expanded={trayVisible}
-        aria-label="通知"
+        aria-label={t(ShellStrings.toolbarNotifications)}
         onclick={(e) => onNotifications(e.currentTarget)}
         data-testid="toolbar-notifications"
       >
-        通知
+        {t(ShellStrings.toolbarNotifications)}
         {#if pending > 0}
           <span class="badge" data-testid="toolbar-notification-badge">{pending}</span>
         {/if}
