@@ -140,6 +140,8 @@ export interface OsuCursorReading {
     readonly glowWidthPx: number
     /** 光标、拖尾、涟漪这一整块的透明度（叠层盖住时淡出）。 */
     readonly alpha: number
+    /** 光标容器自己的透明度：回放分析的「隐藏游玩光标」把它设成 0（25d）。 */
+    readonly rootAlpha: number
     /** 用户尺寸 × mod × 自动尺寸，不含按下放大与叠层缩放（官方 `CursorScale`）。 */
     readonly cursorScale: number
     readonly expandScale: number
@@ -459,6 +461,12 @@ export class OsuCursorLayer {
     this.popFromScale = this.popScale
     this.popStartMs = this.clock()
     this.popTargetVisible = visible
+  }
+
+  /** 25d：回放分析的「隐藏游玩光标」（官方 `Playfield.Cursor.FadeTo(enabled ? 0 : 1)`，`DrawableOsuRuleset.cs:56`）：整个光标容器（光标、拖尾、涟漪）的不透明度归零 / 复原。
+   *  写在容器自己（`root`）上，与 `fade`（叠层盖住时的淡出）互不相干，所以光标收起再显示的动画不受影响。 */
+  setHidden(hidden: boolean): void {
+    this.root.alpha = hidden ? 0 : 1
   }
 
   /** ruleset 的输入通知（`ModeRenderer.onRulesetInput`）：只记下来，`update` 里按时间顺序消化（要读按下那一刻的光标位置）。 */
@@ -809,6 +817,7 @@ export class OsuCursorLayer {
         dotWidthPx: this.dot.width * rootScale,
         glowWidthPx: this.glow.width * rootScale,
         alpha: this.fade.alpha,
+        rootAlpha: this.root.alpha,
         cursorScale: this.cursorScale,
         expandScale: expand,
         popScale: this.popScale,
