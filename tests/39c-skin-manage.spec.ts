@@ -66,6 +66,7 @@ import {
   prepareManageFixtureStartButton,
   prepareManageFixtureColourStartButton,
 } from './helpers/skin39c-manage.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 type Px = [number, number, number, number]
 
@@ -99,7 +100,10 @@ async function playAndSample(page: Page): Promise<{ circle: Px; background: Px }
     )
     // `startManageFixtureBeatmap` 拆成它的三段（02k 段 C 打点：逐段读用时；行为与原函数逐行相同）。
     const startButton = await test.step('P2 导入谱面+等开始可点', () => prepareManageFixtureStartButton(page))
-    await test.step('P3 点开始', () => startButton.click())
+    await test.step('P3 点开始', async () => {
+      await startButton.click()
+      await parkPointerOffLoaderColumn(page)
+    })
     await test.step('P3b 游玩屏可见', () => page.getByTestId('playfield-stage').waitFor({ state: 'visible', timeout: 20000 }))
     await test.step('P4 等 playing+渲染帧', () => waitForGameplayPlaying(page))
     const sample = await test.step('P5 seek+截图取样', () => seekAndSample(page))
@@ -239,6 +243,7 @@ test('R1 回归 (a)：恢复快于 3000ms 超时——游玩第一帧就是玩�
 
   const start = await prepareManageFixtureStartButton(page)
   await start.click()
+  await parkPointerOffLoaderColumn(page)
   // 1000ms——明显在 `App.svelte` `SKIN_RESTORE_AWAIT_TIMEOUT_MS`（3000ms）之内放行，与核实方复核
   // 第 1 轮探针的「C：点开始后 1000ms 放行」同一时机，验证的是"恢复快于超时"这条主路径。
   await page.waitForTimeout(1000)
@@ -281,6 +286,7 @@ test('R1 回归 (b)：恢复慢于 3000ms 超时——游玩中全程默认皮�
 
   const start = await prepareManageFixtureStartButton(page)
   await start.click()
+  await parkPointerOffLoaderColumn(page)
   // 不放行——`App.svelte` 的 3000ms 超时兜底会自己放行进游玩，恢复本身仍然被拦住。
   await page.getByTestId('playfield-stage').waitFor({ state: 'visible', timeout: 20000 })
   await waitForGameplayPlaying(page)
@@ -364,6 +370,7 @@ test('R3 回归 (D4)：三个合成开关恢复慢于超时——游玩中途不
   const BEATMAP_COMBO1: [number, number, number] = [200, 40, 40]
   const start = await prepareManageFixtureColourStartButton(page, BEATMAP_COMBO1)
   await start.click()
+  await parkPointerOffLoaderColumn(page)
   // 不放行——`App.svelte` 的 3000ms 超时兜底会自己放行进游玩，开关恢复本身仍然被拦住。
   await page.getByTestId('playfield-stage').waitFor({ state: 'visible', timeout: 20000 })
   await waitForGameplayPlaying(page)

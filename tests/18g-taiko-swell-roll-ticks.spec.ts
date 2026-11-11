@@ -32,6 +32,7 @@ import { disableBreakLighten, getStageBox, importOszAndStart, pauseOnce, seekPau
 import { waitForGameplayPlaying, waitForNextRenderFrame, waitUntilTrackTime } from './helpers/gameplayReady'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { buildOsz, readVisibility, SEEK_TOL_MS, type TaikoVisibilitySnapshot } from './helpers/visibility22h'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const SM = 1.4
 const BEAT_MS = 500
@@ -127,6 +128,7 @@ async function startPlaying(page: Page, hd = false): Promise<void> {
     await closeSongSelectMods(page)
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
     await page.getByTestId('start-difficulty').first().click()
+    await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
     await waitForGameplayPlaying(page)
   } else {

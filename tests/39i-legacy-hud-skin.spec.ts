@@ -18,6 +18,7 @@ import { enableKeyCounter } from './helpers/input25e'
 import { decodePng } from './helpers/pngTools'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { COLOUR, DIGIT_RGB, DIGIT_RGB_ALT, OSU_CIRCLES, SIZE, buildOsk, catchMap, fullHudFiles, fullSkin, healthOnlySkin, layoutJson, maniaMap, osuMap, solidPng, taikoMap, type Rgb } from './helpers/skin39i'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 interface Rect {
   x: number
@@ -130,6 +131,7 @@ async function startOsz(page: Page, osz: Buffer): Promise<void> {
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
   await waitHudSettled(page)

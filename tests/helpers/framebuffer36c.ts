@@ -12,6 +12,7 @@ import { installTrackTimeCapture } from './trackTime'
 import { waitForGameplayPlaying } from './gameplayReady'
 import { buildPng, decodePng, meanRgb } from './pngTools'
 import { planBlur } from '../../src/engine/backdrop/officialBlur.ts'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 // ---------------------------------------------------------------------------
 // 谱面夹具
@@ -90,15 +91,8 @@ export function grayPng(gray: number, size = 8): Buffer {
 // 进入游玩
 // ---------------------------------------------------------------------------
 
-/**
- * 点完「开始」后把指针停到视口左缘，离开过渡屏右栏的视觉组。
- * 「开始」在选歌页右侧，指针留在原处，750 ms 后右栏滑进来正好盖在它下面；官方 `InputManager` 每帧重算悬停
- * （`InputManager.cs:498-504`），`PlayerLoader.cs:514-537` 见到 `HoveredDrawables.Contains(VisualSettings)` 就预览用户的 dim / 模糊
- * （背景压暗 0.7、σ 0、亮度 1），而本文件钉的是「没悬停」时的加载期（dim 0、σ 15、亮度 0.8）。16e 之前过渡屏没有右栏，不用躲。
- */
-export async function parkPointerOffLoaderColumn(page: Page): Promise<void> {
-  await page.mouse.move(8, 360)
-}
+// `parkPointerOffLoaderColumn` 挪到了 `loaderPointer.ts`（gameplayReady 等更底层的 helper 也要用，放在这里会成环）；这里照旧导出，36c / 46c / 05e 的引用不变。
+export { parkPointerOffLoaderColumn }
 
 export async function startFixture(page: Page, osz: Buffer, name: string): Promise<void> {
   await installTrackTimeCapture(page)

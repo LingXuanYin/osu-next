@@ -29,6 +29,7 @@ import { parseBeatmap } from '../src/beatmap/parser.ts'
 import { totalColumnsFromCircleSize } from '../src/modes/mania/columns.ts'
 import { LEVELS, officialMultipliers, officialWindows } from '../src/modes/mania/officialHitWindows.testkit.ts'
 import type { ManiaHitWindowsMs } from '../src/modes/mania/hitWindows.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const FIXTURE = 'src/difficulty/mania/fixtures/diffcalc-test.osu'
 
@@ -101,6 +102,7 @@ async function startManiaWith(page: Page, mods: readonly string[]): Promise<void
   }
 
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

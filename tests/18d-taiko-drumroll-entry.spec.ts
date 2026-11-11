@@ -33,6 +33,7 @@ import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d
 import { buildSolidColorPng, buildTaikoSkinOskFiles, decodePng, scanHorizontalRun, scanVerticalRun } from './helpers/skin39d'
 import { buildOsz, findFirstVisible, readPresenceAt, readTaikoScrollSpeeds, readVisibility, SEEK_TOL_MS, type FirstVisible, type TaikoVisibilitySnapshot } from './helpers/visibility22h'
 import type { DrumRollReading } from '../src/modes/shared/visibilityHook.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 /** 亚像素量化与浮点的余量（px），同 22h-2 / 18c。 */
 const EPS_PX = 0.05
@@ -693,6 +694,7 @@ test('18d（D225）：HD 下物件出场后先保持不透明，淡出从 S − 
   await closeSongSelectMods(page)
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
   await page.waitForTimeout(400)

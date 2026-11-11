@@ -15,6 +15,7 @@ import { expect, type Page } from '@playwright/test'
 import { synthSoundDataUri } from '../../src/skin/audio/wavSynth.ts'
 import { gotoSongSelect } from './navigation'
 import { waitForGameplayPlaying } from './gameplayReady'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 export { readColumnObjects, readVisibleObjects, type ColumnObjectReading, type VisibleObjectReading } from './maniaSliding20c'
 
@@ -66,6 +67,7 @@ export async function startSpinnerLinesFixture(page: Page): Promise<void> {
   const startButton = page.getByTestId('start-difficulty').first()
   await expect(startButton).toBeVisible({ timeout: 20000 })
   await startButton.click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
 }

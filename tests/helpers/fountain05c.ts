@@ -11,6 +11,7 @@ import { synthSoundDataUri } from '../../src/skin/audio/wavSynth.ts'
 import { buildSolidColorPng } from './menu05b'
 import { decodePng } from './pngTools'
 import { waitForGameplayPlaying } from './gameplayReady'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 /** 本夹具里 kiai 开始的谱面时间（毫秒）：在此之前没有喷泉，基线截图取在它之前。 */
 export const KIAI_AT_MS = 4500
@@ -150,6 +151,7 @@ export async function startOszFromSongSelect(page: Page, osz: Buffer, name: stri
   const startButton = page.getByTestId('start-difficulty').first()
   await expect(startButton).toBeVisible({ timeout: 20000 })
   await startButton.click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible()
   await waitForGameplayPlaying(page)
   // 17c 的自绘光标：读游玩画面像素之前先把鼠标移到舞台边角，等拖尾淡掉。

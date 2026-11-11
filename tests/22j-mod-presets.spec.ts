@@ -18,6 +18,7 @@ import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { buildRateFixtureOsz, type CircleFixture } from './helpers/failFixtures'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // 夹具（`buildRateFixtureOsu`）：CS 4、AR 9、OD 0、HP 5，四个圆圈。
 const CIRCLES: CircleFixture[] = [
@@ -136,6 +137,7 @@ test.describe('22j mod 预设（端到端）', () => {
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
     await closeSongSelectMods(page)
     await page.getByTestId('start-difficulty').first().click()
+    await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
     await waitForGameplayPlaying(page)
     const first = await readFirstCircle(page)

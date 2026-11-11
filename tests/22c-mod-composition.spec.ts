@@ -24,6 +24,7 @@ import { applyModsToBeatmap } from '../src/mods/applyModsToBeatmap.ts'
 import { convertTaikoBeatmap } from '../src/modes/taiko/convert.ts'
 import { TaikoRuleset } from '../src/modes/taiko/TaikoRuleset.ts'
 import { odToTaikoHitWindows, type TaikoHitWindowsMs } from '../src/modes/taiko/hitWindows.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const FIXTURE = 'src/difficulty/taiko/fixtures/diffcalc-test.osu'
 
@@ -133,6 +134,7 @@ test('taiko 开 HR：鼓卷时长、tick 数、swell 所需击打数等于 nomod
   await closeSongSelectMods(page)
 
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
 

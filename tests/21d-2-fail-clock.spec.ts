@@ -23,6 +23,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { sampleFailClock, trackAt, firstWallWhere } from './helpers/failClock'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const COUNT = 60
 const FIRST_MS = 1000
@@ -96,6 +97,7 @@ async function importAndStart(page: Page, setId: number, label: string, mods: re
     await closeSongSelectMods(page)
   }
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
 }

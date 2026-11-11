@@ -23,6 +23,7 @@ import { reloadAndSelectFirst } from './helpers/loader16b'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -92,6 +93,7 @@ async function startLive(page: Page, fixture: WatchFixture, seeds: SeedScore[]):
   if (seeds.length > 0) await seedScores(page, seeds)
   await reloadAndSelectFirst(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
 }
@@ -246,6 +248,7 @@ test('设置页「始终显示游玩排行榜」：默认开；关掉之后游�
 
   await importWatchFixture(page, FIXTURE_LIVE)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
   await expect(page.getByTestId('gameplay-leaderboard')).toHaveAttribute('data-visible', 'false')
@@ -406,6 +409,7 @@ test('实况打完一局点「重试」：刚存下的成绩已在榜上，本�
   await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
   await page.getByTestId('start-difficulty').first().waitFor({ state: 'visible' })
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible()
   await waitForGameplayPlaying(page)
 

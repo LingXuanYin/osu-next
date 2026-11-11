@@ -15,6 +15,7 @@ import { closeSongSelectMods } from './songSelect43d'
 import { installTrackTimeCapture } from './trackTime'
 import { waitForGameplayPlaying } from './gameplayReady'
 import { buildOsz17b } from './osu17b-fixtures'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 export type { OsuCursorReading }
 
@@ -113,6 +114,7 @@ export async function startPlay17c(page: Page, osz: Buffer, fileName: string, se
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

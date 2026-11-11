@@ -19,6 +19,7 @@ import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 import { measureBrightTextOnBlock, settledBox } from './helpers/renderedContrast'
 import { clickEmptySpotOnce, watchToFailureAndGoToResults } from './helpers/saveFailed21b'
 import { zipSync } from 'fflate'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 /** `ScoreRank.F`（`src/scoring/rank.ts`）。 */
 const RANK_F = -1
@@ -76,6 +77,7 @@ async function importAndStart(page: Page, osz: { name: string; mimeType: string;
   await page.getByTestId('osz-file-input').setInputFiles(osz)
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
 }
@@ -486,6 +488,7 @@ test.describe('21b-2：本地成绩里的失败成绩与其它成绩一起排', 
       await put(replaysDb, 'replays', 'seed-21b-high', { formatVersion: 1, mode: 'osu', mods: [], frames: [] })
     })
     await page.getByTestId('start-difficulty').first().click()
+    await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
     await waitForGameplayPlaying(page)
     await clickEmptySpotOnce(page)

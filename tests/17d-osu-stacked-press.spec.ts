@@ -42,6 +42,7 @@ import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const A_TIME_MS = 1000
 const B_TIME_MS = 1100
@@ -138,6 +139,7 @@ async function startPlay(page: Page): Promise<{ box: Awaited<ReturnType<typeof s
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

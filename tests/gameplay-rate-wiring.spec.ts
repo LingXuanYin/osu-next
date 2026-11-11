@@ -17,6 +17,7 @@ import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { computeUnstableRate } from '../src/scoring/unstableRate.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 /** `page.evaluate` 的返回值只取用得到的原始字段——`HitEvent.hitObject`/`lastHitObject` 是
  *  ruleset 内部状态对象的不透明引用（osu! 滑条头/滑条之间还互相循环引用），不必要地把它们带出
@@ -123,6 +124,7 @@ test('DT：hitEvents 逐条记录 1.5，结算页 UR 与按 1.0 算的结果不�
 
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
 
@@ -188,6 +190,7 @@ test('Wind Up：同一局里前后两次判定记录到的 gameplayRate 不同�
 
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
 
@@ -237,6 +240,7 @@ test('Accuracy Challenge：连续不点（全部自动 miss）触发失败演出
 
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
 
   // 不点任何圆圈——全部自动 miss。

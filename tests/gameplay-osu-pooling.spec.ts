@@ -5,6 +5,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { POOL_MAP, poolOsz, startPlay17b } from './helpers/osu17b-fixtures'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // 16 号票验收条件："稳态每帧零新分配（有一条性能测试断言内存不随轮次单调增长，留足余量）"与
 // "释放后池中闲置对象一并销毁，皮肤纹理未被销毁"。
@@ -92,6 +93,7 @@ test('多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用量不单调�
 
   for (let round = 0; round < ROUNDS; round++) {
     await page.getByTestId('start-difficulty').click()
+    await parkPointerOffLoaderColumn(page)
 
     const stage = page.getByTestId('playfield-stage')
     await expect(stage).toBeVisible()

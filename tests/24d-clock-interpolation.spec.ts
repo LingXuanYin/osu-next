@@ -75,6 +75,7 @@ import {
   type MetronomeStopRecord,
 } from './helpers/metronomeStartCapture.ts'
 import { installStallLoadFromEnv, reportStallLoad } from './helpers/stallInjection.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // 观测窗口需要真实经过约 20 秒谱面时间（1x 速率播放）+ 点击约 27 个物件的开销，超过默认 30s。
 test.setTimeout(60000)
@@ -181,6 +182,7 @@ test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点�
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   // 02b 号票地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。必须在任何读
@@ -467,6 +469,7 @@ test('osu：判定读时钟的量化实测——页面内用 performance.now() �
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -735,6 +738,7 @@ test('osu MU：节拍器真正排定的 AudioBufferSourceNode.start(when) 与这
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -890,6 +894,7 @@ test('D13 修复锁定：同一页面刷新后，第一局与第二局的"生产
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
     await closeSongSelectMods(page)
     await page.getByTestId('start-difficulty').first().click()
+    await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
     await expect(page.getByTestId('hud-health')).toBeVisible()
     await waitForGameplayPlaying(page)
@@ -989,6 +994,7 @@ test('MU 节拍器：暂停恰好撞上已排未响的一拍——恢复播放�
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -1131,6 +1137,7 @@ test('D-A 回归：暂停精确落在节拍器点击"已起播、还没被听到
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -1242,6 +1249,7 @@ test('D-A 反面验证：seek 回退与重开之后，节拍器不会被误留�
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -1475,6 +1483,7 @@ async function dbLatencyProbe(page: import('@playwright/test').Page, modChip: 'a
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -1660,6 +1669,7 @@ test('osu MU+DT：beatLength≈214（280BPM）快节奏下节拍器不丢拍（�
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -1768,6 +1778,7 @@ async function runAbsoluteCountRateModRegression(page: import('@playwright/test'
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)
@@ -1872,6 +1883,7 @@ test('MU 重开（核实第 5 轮既有缺陷的回归，16d 改写）：连击�
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

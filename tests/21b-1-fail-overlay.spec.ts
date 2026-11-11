@@ -11,6 +11,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { buildRateFixtureOsz, failerOsz } from './helpers/failFixtures'
 import { measureBrightTextOnBlock, type Rgb } from './helpers/renderedContrast'
 import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 type OszUpload = { name: string; mimeType: string; buffer: Buffer }
 
@@ -46,6 +47,7 @@ async function startFromSongSelect(page: Page, osz: OszUpload, mod?: 'ac'): Prom
     await closeSongSelectMods(page)
   }
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20_000 })
 }

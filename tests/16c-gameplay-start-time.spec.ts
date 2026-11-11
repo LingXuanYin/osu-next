@@ -46,6 +46,7 @@ import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d
 import { installTrackTimeCapture, rawTrackTimeMsFromAnchors, type TrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, waitUntilTrackTime } from './helpers/gameplayReady'
 import { buildSolidColorPng } from './helpers/pngTools'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 test.setTimeout(60000)
 
@@ -398,6 +399,7 @@ async function startGameplay(page: Page, c: StartCase, beatmapSetId: number): Pr
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   if (mods.length > 0) await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

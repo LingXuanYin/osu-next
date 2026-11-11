@@ -3,6 +3,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // 17 号票验收条件："连续游玩多局后无 GPU 资源泄漏（有回归测试覆盖滑条销毁路径）"——
 // `tests/gameplay-osu-pooling.spec.ts`（16 号票）只覆盖命中圈，这里补滑条/转盘的池化/销毁路径。
@@ -113,6 +114,7 @@ test('滑条/转盘多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用
 
   for (let round = 0; round < ROUNDS; round++) {
     await page.getByTestId('start-difficulty').click()
+    await parkPointerOffLoaderColumn(page)
 
     const stage = page.getByTestId('playfield-stage')
     await expect(stage).toBeVisible()

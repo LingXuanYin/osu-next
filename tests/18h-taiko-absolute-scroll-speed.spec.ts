@@ -32,6 +32,7 @@ import { buildOsz, readVisibility, SEEK_TOL_MS, type TaikoVisibilitySnapshot } f
 import { activeChips } from './helpers/visibility22h4'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 /** 官方 `Multiplier = SM × SV × 1000 / 拍长`（`MultiplierControlPoint.cs:24`，BaseBeatLength = 1000）。 */
 const officialMultiplier = (sliderMultiplier: number, sv: number, beatLength: number): number => (sliderMultiplier * sv * 1000) / beatLength
@@ -133,6 +134,7 @@ async function selectSetByTitle(page: Page, title: string): Promise<void> {
 async function startSelected(page: Page): Promise<void> {
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
 }

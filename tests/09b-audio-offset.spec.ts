@@ -17,6 +17,7 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 test.setTimeout(120_000)
 
@@ -78,6 +79,7 @@ async function importMap(page: Page, title: string): Promise<void> {
 
 async function startPlay(page: Page): Promise<void> {
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

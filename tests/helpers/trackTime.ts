@@ -165,7 +165,10 @@ export function rawTrackTimeMsFromAnchors(anchors: readonly RateAnchor[], curren
  *    出现的断连音）黑名单从未见过这个 buffer，拦不住，静默给错值（差 -1239.4ms）。黑名单换成
  *    **时长判据**：本仓所有一次性采样（打击音/节拍器/断连音）时长都 ≤ 0.3s（`SamplePlayer.ts`
  *    断连音 260ms 最长），测试夹具的主音轨恒 ≥ 4s——认定新主音轨那一刻，`this.buffer.duration`
- *    低于 1 秒就判定"这是一次性采样不是主音轨"、显式抛错，不看这个 buffer 是否被见过。
+ *    低于 1 秒就判定"这是一次性采样不是主音轨"，不看这个 buffer 是否被见过。
+ *    （门禁修复 2026-11-11：判定为一次性采样时原先显式抛错，现在改为忽略——不认定、不起锚、不抛错，闩锁保持未认定。
+ *    起因：点开始之前页面里可能响一声别的采样（主菜单喷泉发射音首次解码晚于离开主菜单，0.7 s），抛错把它变成与用例无关的 pageerror。
+ *    未认定时读数是 NaN、`__owTrackTimeCaptureIsStale()` 为真，误调 reset 的老场景仍然不会读到错数；它的显式报错由 gameplayReady 的 stale 守卫承担。）
  * 2. **暂停期间继续外推**：`AudioClock.pause()` 只调用 `source.stop()`，不冻结/暂停
  *    `AudioContext` 本身（`ctx.currentTime` 继续走）——旧实现只拦 `start()`，`stop()` 之后
  *    `rawTrackTimeMsFromAnchors` 仍按暂停前的速率线性外推，读数持续偏离已经冻结的真实谱面时间
@@ -293,23 +296,22 @@ function initScriptSource(): string {
     var nativeStart = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (when, offset) {
       if (mainTrackBuffer === null) {
-        // 还没认定主音轨——正常情况下这是页面/这一局的第一次 start()。用时长判据挡"这明显是一次性
-        // 采样、不是主音轨"这一类误用（典型场景：游玩中途误调了 __owResetTrackTimeCapture()，
-        // 闩锁被提前解除，下一次真正触发的 start() 其实是打击音/节拍器/断连音）——不按"这个 buffer
-        // 是否曾经见过"判断（那是被推翻的旧设计，见 initScriptSource 头注释第 1 条），只看这次的
-        // buffer 本身像不像主音轨。抛错，不静默把它当成主音轨捕获。
+        // 还没认定主音轨——正常情况下这是页面/这一局的第一次 start()。时长判据只用来认主音轨：
+        // 够长的 buffer 才认定；比主音轨短得多的一次性采样（打击音/节拍器/断连音、喷泉发射音等）
+        // 一律忽略——不认定、不起锚、不抛错，闩锁保持未认定（读数 NaN、__owTrackTimeCaptureIsStale()
+        // 为真），等真正的主音轨 start()。不按"这个 buffer 是否曾经见过"判断（那是被推翻的旧设计，
+        // 见 initScriptSource 头注释第 1 条）。
+        // 门禁修复（2026-11-11）：这里原先是抛错。但「重置之后、点开始之前」页面里本来就可能响一声别的采样——
+        // 主菜单喷泉的发射音（0.7 s，starFountainSoundOutput.ts，首次使用要先异步解码）在离开主菜单之后才解码完、
+        // 才 start()——抛错会把它变成与用例无关的 pageerror（39j :214 本机 4 次红 3 次）。忽略它不会给出错的读数
+        // （短采样从不被认定），游玩中途误调 reset 的老场景同样安全：此后读数是 NaN，且 gameplayReady 的
+        // waitUntilTrackTime 在 stale 时显式报错，下一次主音轨 start()（seek / 恢复）会重新认定。
         // 注意：本段处在 initScriptSource() 的模板字符串里，注释内不得出现反引号。
         var durationSec = this.buffer ? this.buffer.duration : 0;
-        if (durationSec < MIN_MAIN_TRACK_DURATION_SEC) {
-          throwCaptureError(
-            '认定"新主音轨"的这次 start() 对应的 buffer 时长只有 ' + durationSec.toFixed(3) + 's，' +
-              '短于 ' + MIN_MAIN_TRACK_DURATION_SEC + 's 的判据——这看起来是打击音/节拍器/断连音等' +
-              '一次性采样，不是主音轨。多半是在游玩中途误调了 __owResetTrackTimeCapture()，把闩锁' +
-              '提前解除了。它只用于换局（回选歌页重开一局）这种真正的跨局边界，游玩过程中不需要调用。',
-          );
+        if (durationSec >= MIN_MAIN_TRACK_DURATION_SEC) {
+          mainTrackBuffer = this.buffer;
+          armMainTrackCapture(this, when, offset);
         }
-        mainTrackBuffer = this.buffer;
-        armMainTrackCapture(this, when, offset);
       } else if (this.buffer === mainTrackBuffer) {
         // 同一条主音轨的 source 被重新 start()（seek / 恢复 / 变速重锚都会走到这里）——
         // 重新起锚而不是只计数：这就是本轮收口要解决的问题本身，见 initScriptSource 头注释。

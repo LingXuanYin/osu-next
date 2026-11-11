@@ -15,6 +15,7 @@ import { hidePauseMenuForPixels } from './pauseMenu'
 import { decodePng, at, type Image } from './catch19e-analysis'
 import { DEFAULT_DIM_LEVEL } from '../../src/screens/background/backgroundVisuals.ts'
 import type { CatchObjectsSnapshot } from '../../src/modes/catch/CatchPlayfieldRenderer.ts'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 export type { CatchObjectsSnapshot, Image }
 export { at }
@@ -46,6 +47,7 @@ export async function importOszAndStart(page: Page, osz: Buffer, fixtureName: st
   await expect(startButton).toBeVisible({ timeout: 20000 })
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await startButton.click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
 }

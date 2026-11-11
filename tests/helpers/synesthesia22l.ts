@@ -12,7 +12,7 @@ import { waitForGameplayPlaying } from './gameplayReady'
 import { hidePauseMenuForPixels } from './pauseMenu'
 import { buildOsz17b, type StageBox } from './osu17b-fixtures'
 import { buildConcentricRingsPng, buildFramedSquarePng, buildOsuSkinOsk, buildSolidColorPng } from './skin39d'
-import { parkPointerOffLoaderColumn } from './framebuffer36c'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 /** 时值色板（字面量）：除数 → 0xRRGGBB。 */
 export const SY_TINT = { one: 0xffffff, two: 0xe0435c, three: 0xb864e8, four: 0x4d8cff, eight: 0xf2e34d } as const

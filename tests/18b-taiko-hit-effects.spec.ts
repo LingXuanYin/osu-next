@@ -28,6 +28,7 @@ import { buildOsz } from './helpers/visibility22h'
 import { buildSolidColorPng, buildTaikoSkinOskFiles } from './helpers/skin39d'
 import type { TaikoEffectsSnapshot } from '../src/modes/taiko/effectsHook.ts'
 import type { FailDropSnapshot } from '../src/modes/shared/failDropHook.ts'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 夹具
@@ -653,6 +654,7 @@ test('18b（裁定 1）T3：DT（×1.5）下关掉「命中动画随倍速调整
   await closeSongSelectMods(page)
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
 

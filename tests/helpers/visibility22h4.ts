@@ -15,6 +15,7 @@ import { disableBreakLighten, pauseOnce, seekPaused } from './catch19f-page'
 import { gotoSongSelect } from './navigation'
 import { installTrackTimeCapture } from './trackTime'
 import { readVisibility, SEEK_TOL_MS, type VisibilitySnapshot, type TaikoVisibilitySnapshot } from './visibility22h'
+import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 export type { VisibilitySnapshot, TaikoVisibilitySnapshot }
 export { readVisibility, SEEK_TOL_MS }
@@ -44,6 +45,7 @@ export async function startWithMods(page: Page, osz: Buffer, fixtureName: string
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
   await waitForGameplayPlaying(page)

@@ -18,6 +18,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { buildOsz, playSliderRound } from './helpers/results46'
 import { catchMap, maniaMap } from './helpers/visibility22h4-fixtures'
 import { taikoSwellMap } from './helpers/results46h'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const ROUND_TIMEOUT_MS = 180_000
 
@@ -31,6 +32,7 @@ async function importAndStart(page: Page, name: string, osz: Buffer): Promise<vo
   await page.getByTestId('osz-file-input').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: osz })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
 }
 
 /** 第 `row` 行（0 = 第二行，1 = 第三行）里的判定项，按 DOM 顺序给出 slug（`results-breakdown-row-<slug>` 的 slug）。 */
