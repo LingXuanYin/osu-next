@@ -154,6 +154,8 @@ export interface OsuSliderReading {
   readonly bodyAlpha: number
   /** 22l：本帧写进滑条身的强调色（0xRRGGBB，滑条开始时刻的颜色；球与跟随圈同取这个）。 */
   readonly bodyTint: number
+  /** 39g：旧版滑条体这一帧用的边框色（0xRRGGBB，`[Colours] SliderBorder`，没声明为白）；内置外观的滑条体没有这个概念，读到的是上一次写进去的值（缺省白）。 */
+  readonly bodyBorderTint: number
   /** 22l：导入皮肤的尾圆片 tint（尾自己的强调色：开 SY 取滑条结束时刻的时值色）；尾不显示时是上一次的值。 */
   readonly tailTint: number
   /** 17f：内置滑条体淡入 / 淡出时整体透明度滤镜的 alpha；稳态（不经滤镜）与导入皮肤为 null。 */

@@ -184,6 +184,25 @@ test('滑条球逐帧：只有单张 sliderb（没有 sliderb0）→ 一帧，�
   near(b.ballWidthPx, 70 * unitOf())
 })
 
+// ---------------------------------------------------------------------------------------------
+// 滑条体（`LegacySliderBody.cs:18-23`）：边框色 `SliderBorder`（缺省白）、主体色 `SliderTrackOverride ?? 连击色`
+// ---------------------------------------------------------------------------------------------
+
+test('SliderBorder: [Colours] 声明的颜色作旧版滑条体的边框色；没声明为白（`LegacySliderBody.cs:19`）', async (t) => {
+  const declared = await ballAt(t, MAP_SLIDER, { files: BALL_FRAMES, ini: '[Colours]\nSliderBorder: 12,34,56\n' }, 1100)
+  assert.equal(declared.bodyBorderTint, 0x0c2238)
+  const none = await ballAt(t, MAP_SLIDER, { files: BALL_FRAMES, ini: '[General]\nVersion: 2.0\n' }, 1100)
+  assert.equal(none.bodyBorderTint, 0xffffff)
+})
+
+test('SliderTrackOverride: 声明时作滑条体的主体色（取代连击色）；没声明用连击色（`LegacySliderBody.cs:23`）', async (t) => {
+  const declared = await ballAt(t, MAP_SLIDER, { files: BALL_FRAMES, ini: '[Colours]\nSliderTrackOverride: 200,100,50\n' }, 1100)
+  assert.equal(declared.bodyTint, 0xc86432)
+  const combo = currentSkin.getComboColour(1)
+  const none = await ballAt(t, MAP_SLIDER, { files: BALL_FRAMES, ini: '[General]\nVersion: 2.0\n' }, 1100)
+  assert.equal(none.bodyTint, (combo.r << 16) | (combo.g << 8) | combo.b)
+})
+
 function tintOf(slider: OsuSliderReading): number {
   return slider.ballTint
 }

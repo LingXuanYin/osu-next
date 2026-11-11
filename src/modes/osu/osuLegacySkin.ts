@@ -49,6 +49,10 @@ export interface LegacyFeedbackSkin {
   readonly overlayAboveNumber: boolean
   /** 39g：旧版滑条球（`LegacySliderBall`，门 `sliderb` 或 `sliderb0`，`OsuLegacySkinTransformer.cs:173-177`）；没有哪一层答为 null，渲染器画内置的 Argon 球。 */
   readonly sliderBall: LegacySliderBallSkin | null
+  /** 39g：旧版滑条体的边框色（`LegacySliderBody.GetBorderColour`，`ISkinSource` 皮肤链上第一个答 `[Colours] SliderBorder` 的；没声明为白，`LegacySliderBody.cs:19`）。 */
+  readonly sliderBorder: RgbColour
+  /** 39g：旧版滑条体的主体色覆盖（`SliderTrackOverride`，`LegacySliderBody.cs:23`；没声明为 null，用连击色）。 */
+  readonly sliderTrackOverride: RgbColour | null
 }
 
 /** 旧版滑条球，取自答出它的那一层自己（官方 `LegacySliderBall(this)` 的 `skin` 是该层的变换器，只读这一层）。 */
@@ -65,7 +69,7 @@ export interface LegacySliderBallSkin {
 const FOLLOW_CIRCLE_MAX = 384
 
 /** 空的皮肤：没有任何旧版部件（节点单测、未导入皮肤时的形状）。 */
-export const NO_LEGACY_FEEDBACK_SKIN: LegacyFeedbackSkin = { version: undefined, followPoint: null, followCircle: null, judgements: new Map(), overlayAboveNumber: true, sliderBall: null }
+export const NO_LEGACY_FEEDBACK_SKIN: LegacyFeedbackSkin = { version: undefined, followPoint: null, followCircle: null, judgements: new Map(), overlayAboveNumber: true, sliderBall: null, sliderBorder: { r: 255, g: 255, b: 255 }, sliderTrackOverride: null }
 
 const textureCache = new Map<string, Promise<Texture>>()
 onSkinChanged(() => textureCache.clear())
@@ -165,5 +169,14 @@ export async function loadLegacyFeedbackSkin(): Promise<LegacyFeedbackSkin> {
     loadChainAnimation(layers, 'sliderfollowcircle', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX),
     loadSliderBall(layers),
   ])
-  return { version: currentSkin.getConfig<number>('Version'), followPoint, followCircle, judgements, overlayAboveNumber: currentSkin.getConfig<boolean>('HitCircleOverlayAboveNumber') ?? true, sliderBall }
+  return {
+    version: currentSkin.getConfig<number>('Version'),
+    followPoint,
+    followCircle,
+    judgements,
+    overlayAboveNumber: currentSkin.getConfig<boolean>('HitCircleOverlayAboveNumber') ?? true,
+    sliderBall,
+    sliderBorder: currentSkin.getConfig<RgbColour>('SliderBorder') ?? { r: 255, g: 255, b: 255 },
+    sliderTrackOverride: currentSkin.getConfig<RgbColour>('SliderTrackOverride') ?? null,
+  }
 }

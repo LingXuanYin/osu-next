@@ -115,6 +115,7 @@ import {
   type LegacyHitCircleState,
 } from './osuLegacyFeedbackCurves.ts'
 import { loadLegacyFeedbackSkin, type LegacyFeedbackSkin } from './osuLegacySkin.ts'
+import { legacySliderBodyBands } from './osuLegacySliderBody.ts'
 
 /** 判定结果消失后继续可见的时长（毫秒）——纯观感缓冲，不影响判定分辨率（判定早已由
  *  `OsuRuleset` 定型），只是给命中/miss 反馈一个不那么突兀的收尾。 */
@@ -297,8 +298,16 @@ interface SliderVisual {
   tailScale: number
   /** 22h-2：本帧写进主体描边的 alpha（`Graphics` 的描边 alpha 不是 `body.alpha`，测试钩子读这个）。 */
   lastBodyAlpha: number
-  /** 22l：本帧写进主体的强调色 0xRRGGBB（描边颜色在 `Graphics` 里读不回来，测试钩子读这个）。 */
+  /** 22l：本帧写进主体的强调色 0xRRGGBB（描边颜色在 `Graphics` 里读不回来，测试钩子读这个）。旧版滑条体是 `SliderTrackOverride ?? 连击色`。 */
   lastBodyTint: number
+  /** 39g：本帧写进旧版滑条体的边框色（`SliderBorder`）；内置外观没有，保持缺省白。 */
+  lastBodyBorderTint: number
+  /** 39g：旧版滑条体上一次画的几何的键（可见点数、画布变换、边框色、主体色、半径）；变了才重画。`legacyBodyCount` 为 0 表示画布上没有（或要重画）。 */
+  legacyBodyTransform: PlayfieldTransform | null
+  legacyBodyCount: number
+  legacyBodyBorder: number
+  legacyBodyAccent: number
+  legacyBodyRadius: number
   /** 22h-2：本帧写进 tick 描边的各 alpha（原地复用，每帧 `length = 0` 重填，不分配新数组）。 */
   readonly lastTickAlphas: number[]
   /** 17f：本帧每个 tick 圈的读数（对象只增不减，`tickReadCount` 为本帧有效个数；测试钩子读）。 */
@@ -784,31 +793,54 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     // tick、折返、尾各取自己的（下面分别读 `n.accent`、`tailEvent.accent`）。
     const comboColour = accentOf(s.head.accent, s.comboIndex)
     const comboTint = rgbToPixiTint(comboColour)
-    visual.lastBodyTint = comboTint
-    visual.body.clear()
+    // 39g：旧版滑条体（导入皮肤带 `hitcircle`）的主体色是 `SliderTrackOverride ?? 连击色`、边框色是 `SliderBorder`（`LegacySliderBody.cs:19-23`），见 `osuLegacySliderBody.ts`。
+    const legacyBody = !argonCircles
+    const bodyColour = legacyBody ? (this.legacy.sliderTrackOverride ?? comboColour) : comboColour
+    const bodyTint = legacyBody ? rgbToPixiTint(bodyColour) : comboTint
+    visual.lastBodyTint = bodyTint
+    if (legacyBody) visual.lastBodyBorderTint = rgbToPixiTint(this.legacy.sliderBorder)
     // 17f：内置滑条体淡入 / 淡出时，两笔描边恒按稳态的不透明度画，整体乘 `bodyAlpha` 交给滤镜（只在 < 1 时挂）；稳态不经滤镜。
-    const fadeBody = argonCircles && bodyAlpha < 1
+    // 39g：旧版滑条体的各带是「替换」叠画（`none` 混合），必须在一块独立的离屏里画完再整体乘 `bodyAlpha`，所以恒挂滤镜。
+    const fadeBody = legacyBody || bodyAlpha < 1
     if (fadeBody) visual.bodyFade.alpha = bodyAlpha
     if (fadeBody !== visual.bodyFaded) {
       visual.bodyShake.filters = fadeBody ? visual.bodyFadeFilters : null
       visual.bodyFaded = fadeBody
     }
-    if (visibleFraction > 0 && bodyAlpha > 0 && s.pathPoints.length >= 2) {
-      const visiblePointCount = Math.max(2, Math.round(s.pathPoints.length * visibleFraction))
-      if (argonCircles) {
-        // 17f：内置滑条体（`ArgonSliderBody.cs`）：路径半径 `OUTER_GRADIENT_SIZE / 2`（比命中圈外径窄），外侧 `GRADIENT_THICKNESS` 宽的一圈是连击色边框（不透明），里面是 `Darken(4)` 的连击色、不透明度 0.98。
-        // 两笔描边叠画：先整宽的边框色，再窄一圈的内部色（用修正色抵掉不透明边框透出的 2%，见 `argonSliderBodyColours`）。
-        const colours = argonSliderBodyColours(comboColour)
-        const outerWidth = ARGON_OUTER_GRADIENT_SIZE * unitPx
-        const innerWidth = (ARGON_OUTER_GRADIENT_SIZE - 2 * ARGON_GRADIENT_THICKNESS) * unitPx
-        this.traceSliderPath(visual.body, s, visiblePointCount, transform)
-        visual.body.stroke({ width: outerWidth, color: colours.border, alpha: 1, cap: 'round', join: 'round' })
-        this.traceSliderPath(visual.body, s, visiblePointCount, transform)
-        visual.body.stroke({ width: innerWidth, color: colours.inner, alpha: colours.innerAlpha, cap: 'round', join: 'round' })
-      } else {
-        this.traceSliderPath(visual.body, s, visiblePointCount, transform)
-        visual.body.stroke({ width: 2 * s.radius * k, color: comboTint, alpha: 0.85 * bodyAlpha, cap: 'round', join: 'round' })
+    const drawsBody = visibleFraction > 0 && bodyAlpha > 0 && s.pathPoints.length >= 2
+    const visiblePointCount = drawsBody ? Math.max(2, Math.round(s.pathPoints.length * visibleFraction)) : 0
+    if (legacyBody) {
+      // 旧版滑条体的几何只在这几个量变了时重画（贴着路径的 11 笔描边，逐帧重画太贵）：可见点数（snaking）、画布变换、颜色、半径。
+      if (!drawsBody) {
+        if (visual.legacyBodyCount !== 0) {
+          visual.body.clear()
+          visual.legacyBodyCount = 0
+        }
+      } else if (visual.legacyBodyTransform !== transform || visual.legacyBodyCount !== visiblePointCount || visual.legacyBodyBorder !== visual.lastBodyBorderTint || visual.legacyBodyAccent !== bodyTint || visual.legacyBodyRadius !== s.radius) {
+        visual.body.clear()
+        visual.body.blendMode = 'none'
+        const halfWidthPx = s.radius * k
+        for (const band of legacySliderBodyBands(this.legacy.sliderBorder, bodyColour)) {
+          this.traceSliderPath(visual.body, s, visiblePointCount, transform)
+          visual.body.stroke({ width: 2 * halfWidthPx * band.widthRatio, color: band.colour, alpha: band.alpha, cap: 'round', join: 'round' })
+        }
+        visual.legacyBodyTransform = transform
+        visual.legacyBodyCount = visiblePointCount
+        visual.legacyBodyBorder = visual.lastBodyBorderTint
+        visual.legacyBodyAccent = bodyTint
+        visual.legacyBodyRadius = s.radius
       }
+    } else visual.body.clear()
+    if (argonCircles && drawsBody) {
+      // 17f：内置滑条体（`ArgonSliderBody.cs`）：路径半径 `OUTER_GRADIENT_SIZE / 2`（比命中圈外径窄），外侧 `GRADIENT_THICKNESS` 宽的一圈是连击色边框（不透明），里面是 `Darken(4)` 的连击色、不透明度 0.98。
+      // 两笔描边叠画：先整宽的边框色，再窄一圈的内部色（用修正色抵掉不透明边框透出的 2%，见 `argonSliderBodyColours`）。
+      const colours = argonSliderBodyColours(comboColour)
+      const outerWidth = ARGON_OUTER_GRADIENT_SIZE * unitPx
+      const innerWidth = (ARGON_OUTER_GRADIENT_SIZE - 2 * ARGON_GRADIENT_THICKNESS) * unitPx
+      this.traceSliderPath(visual.body, s, visiblePointCount, transform)
+      visual.body.stroke({ width: outerWidth, color: colours.border, alpha: 1, cap: 'round', join: 'round' })
+      this.traceSliderPath(visual.body, s, visiblePointCount, transform)
+      visual.body.stroke({ width: innerWidth, color: colours.inner, alpha: colours.innerAlpha, cap: 'round', join: 'round' })
     }
 
     // 17f：tick、折返（箭头）按它们各自的出现时刻与命中 / 漏接过渡画（官方 `DrawableSliderTick`、`DrawableSliderRepeat`，对所有皮肤共用）。
@@ -1134,11 +1166,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     partsContainer.addChild(ball, ballArgon.root, follow) // follow 在球之上，同改前
     this.objectsLayer.addChildAt(bodyContainer, 0)
     this.objectsLayer.addChild(partsContainer)
-    return { bodyContainer, partsContainer, bodyShake, partsShake, body, bodyFade, bodyFadeFilters: [bodyFade], bodyFaded: false, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
+    return { bodyContainer, partsContainer, bodyShake, partsShake, body, bodyFade, bodyFadeFilters: [bodyFade], bodyFaded: false, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastBodyBorderTint: 0xffffff, legacyBodyTransform: null, legacyBodyCount: 0, legacyBodyBorder: 0, legacyBodyAccent: 0, legacyBodyRadius: 0, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
   }
 
   private releaseSlider(visual: SliderVisual): void {
     visual.body.clear()
+    visual.legacyBodyCount = 0 // 画布清了，旧版滑条体下次取出时必须重画
     visual.ticks.clear()
     visual.ball.visible = false
     visual.ballArgon.hide()
@@ -1533,6 +1566,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           partsShakeX: v.partsShake.position.x,
           bodyAlpha: v.lastBodyAlpha,
           bodyTint: v.lastBodyTint,
+          bodyBorderTint: v.lastBodyBorderTint,
           tailTint: v.tail.tint as number,
           bodyFadeFilterAlpha: v.bodyFaded ? v.bodyFade.alpha : null,
           ballVisible: v.ballArgon.root.visible || v.ball.visible,
