@@ -90,11 +90,13 @@
     if (changed(left, nextLeft, 0.01)) left = nextLeft
     if (changed(top, nextTop, 0.01)) top = nextTop
     if (changed(diameter, f.diameter, 0.01)) diameter = f.diameter
-    if (changed(alpha, f.alpha, 0.0005)) alpha = f.alpha
+    // 透明度不设「变化小于多少就不写」的门槛：OutQuint 的尾巴会停在 1 之下 2.5e-4 处，门槛会把球永远留在 0.99975（环 = 0.5 × 它）。
+    // 静止时每帧值相同，`$state` 本身不会重复写 DOM。
+    if (alpha !== f.alpha) alpha = f.alpha
     const nextVisible = f.alpha > 0.0005 && f.diameter > 0
     if (shown !== nextVisible) shown = nextVisible
     const vis = beat.values(nowMs).visualiserAlpha * f.alpha
-    if (changed(visualiserAlpha, vis, 0.0005)) visualiserAlpha = vis
+    if (visualiserAlpha !== vis) visualiserAlpha = vis
     const nextPointer = slot !== null && f.alpha > POINTER_MIN_ALPHA
     if (pointerOk !== nextPointer) pointerOk = nextPointer
     const nextDisabled = slot === null || slot.disabled

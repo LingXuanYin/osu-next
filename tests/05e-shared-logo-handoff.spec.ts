@@ -359,8 +359,10 @@ test.describe('05e 选歌页 → 过渡屏 → 回选歌页 / 放行', () => {
     expectNear(f750.cy, box.cy, 1.5, 'H2 t=750 cy = 占位中心')
     expectNear(f750.scale, 0.15, 1e-3, 'H2 t=750 scale')
     // 占位边长 = 官方 logo 参照尺寸 460 × 0.15 = 69 单位，过渡屏的单位是 `--loader-u`（46c：从选歌页进来是 u）。
-    expectNear(box.width, 69 * official(1280, 720).u, 0.5, 'H2 占位边长 = 69 单位 × u')
-    expectNear(f750.diameter, box.width, 1, 'H2 t=750 直径 = 占位边长')
+    // 布局边长（样式里的 width），不是屏幕矩形：内容层 0.7 → 1 的缩放（过渡屏时钟冻结时还没走完）会把占位的屏幕矩形缩小，logo 的直径不受它影响。
+    const layoutWidth = await page.getByTestId('loader-logo').evaluate((el) => Number.parseFloat(getComputedStyle(el).width))
+    expectNear(layoutWidth, 69 * official(1280, 720).u, 0.5, 'H2 占位边长 = 69 单位 × u')
+    expectNear(f750.diameter, layoutWidth, 1, 'H2 t=750 直径 = 占位布局边长')
     expectNear(f750.alpha, 1, 1e-3, 'H2 t=750 alpha')
     await expect(page.locator('.menu-logo')).toHaveCount(1)
     await thawHandoff(page)
