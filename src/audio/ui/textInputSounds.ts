@@ -166,6 +166,8 @@ export interface KeyInfo {
   readonly isComposing: boolean
   /** 多行文本框里回车是换行，不是提交。 */
   readonly multiline: boolean
+  /** 缺省真。搜索框为假：官方 `SearchTextBox` 的 `AllowCommit => false`（`SearchTextBox.cs:13`），回车不进 `Commit()`（`:51-63`）。 */
+  readonly allowCommit?: boolean
 }
 
 export type KeyAction = { readonly type: 'confirm' } | { readonly type: 'selection'; readonly trigger: SelectionTrigger } | null
@@ -173,14 +175,14 @@ export type KeyAction = { readonly type: 'confirm' } | { readonly type: 'selecti
 const MOVE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End'])
 
 /**
- * 一次 `keydown` 属于什么：回车提交（`Commit()` 要求非重复、没按 Alt，`TextBox.cs:1215-1226`；`OnTextCommitted`，`OsuTextBox.cs:144-149`）；
+ * 一次 `keydown` 属于什么：回车提交（`Commit()` 要求非重复、没按 Alt，`TextBox.cs:1215-1226`；`OnTextCommitted`，`OsuTextBox.cs:144-149`；搜索框不提交，`SearchTextBox.cs:13,51-63`）；
  * Ctrl+A 全选（`TextBox.cs:305-308`）；方向键 / Home / End：不扩选是移动，Shift 扩选，Ctrl 把字符变成词，Home / End 是「行」= All（`TextBox.cs:386-423`）。
  * 输入法组合中键盘都归输入法（`ImeCompositionActive`，`:1203-1206`）。
  */
 export function classifyKey(info: KeyInfo): KeyAction {
   if (info.isComposing) return null
   const accel = info.ctrlKey || info.metaKey
-  if (info.key === 'Enter') return info.multiline || info.repeat || info.altKey ? null : { type: 'confirm' }
+  if (info.key === 'Enter') return info.multiline || info.repeat || info.altKey || info.allowCommit === false ? null : { type: 'confirm' }
   if (accel && !info.shiftKey && info.key.toLowerCase() === 'a') return { type: 'selection', trigger: 'selectAll' }
   if (!MOVE_KEYS.has(info.key)) return null
   const line = info.key === 'Home' || info.key === 'End'
@@ -219,6 +221,8 @@ export class TextFeedback {
 export interface TextInputSoundParams {
   /** 触发日志里的来源标记；缺省取元素的 `data-testid`。 */
   tag?: string
+  /** 回车是否提交（官方 `AllowCommit`）。搜索框传假：官方 `SearchTextBox.cs:13` 置假，`:51-63` 回车只做输入法收尾，所以回车不响确认音；缺省真。 */
+  allowCommit?: boolean
 }
 
 type TextNode = HTMLInputElement | HTMLTextAreaElement
@@ -231,6 +235,7 @@ const boundsOf = (node: TextNode): SelectionBounds => ({ start: node.selectionSt
  */
 export function textInputSounds(node: TextNode, params?: TextInputSoundParams): { destroy(): void } {
   const feedback = new TextFeedback(uiSounds, params?.tag ?? node.dataset.testid ?? '')
+  const allowCommit = params?.allowCommit ?? true
   let selectionStarted = false
   let composition = ''
   let dragBase: SelectionBounds | null = null
@@ -276,9 +281,11 @@ export function textInputSounds(node: TextNode, params?: TextInputSoundParams): 
       repeat: event.repeat,
       isComposing: event.isComposing,
       multiline: node instanceof HTMLTextAreaElement,
+      allowCommit,
     })
     if (!action) return
-    if (action.type === 'confirm') later(() => fire('confirm'))
+    // 回车的确认音不延后：提交之后收起弹层会卸载本元素，`destroy()` 会清掉还没跑的延后回调；官方 `OnTextCommitted`（`OsuTextBox.cs:144-149`）在同一次按键里播。
+    if (action.type === 'confirm') fire('confirm')
     else settleSelection(action.trigger, boundsOf(node))
   }
   const onPointerDown = (event: PointerEvent): void => {

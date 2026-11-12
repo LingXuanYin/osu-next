@@ -39,10 +39,11 @@
   import { difficultySettingBounds, numberSettingBounds, settingsOfSelected, type ModSettingValue, type SelectedModSettings } from '../mods/modSettings.ts'
   // 44 段 C：界面音效。头部 = `ModCustomisationHeader : OsuClickableContainer`（缺省 `HoverClickSounds`，`Enabled` 绑头部的可用态）；复选框 = `OsuCheckbox`（`HoverSounds`，
   // 用户改值响开 / 关音，`OsuCheckbox.cs:63,110-121`）；滑条 = `RoundedSliderBar`（悬停 + 点击，刻度音）；重置钮 = `RevertToDefaultButton : OsuClickableContainer`（只在不等于缺省时在场）。
-  // 文本框（种子）的打字反馈（官方 `OsuTextBox`）归段 E 的 `textInputSounds`，该 action 并入之后再接。
+  // 文本框（种子）的打字反馈（官方 `OsuTextBox`）用段 E 的 `textInputSounds`。
   import { hoverClickSounds, hoverSounds } from '../audio/ui/uiSoundActions.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
   import { hoverClickSoundsWhen, modSliderSounds } from './modSoundActions.ts'
+  import { textInputSounds } from '../audio/ui/textInputSounds.ts'
 
   interface Props {
     mode: RulesetId
@@ -351,6 +352,7 @@
                     value={seedTextOf(value)}
                     oninput={keepDigits}
                     onchange={(e) => commitSeed(e, section.acronym, rule.key, value)}
+                    use:textInputSounds
                   />
                 </label>
               {:else}
