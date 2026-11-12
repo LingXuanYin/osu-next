@@ -33,6 +33,8 @@
   import { SETTINGS_SCHEMA } from './schema.ts'
   // 32c（D254 前半）：改键行显示动作的中文描述，不显示内部 id；描述与出处见 `actionDescriptions.ts`。
   import { actionDescription } from './actionDescriptions.ts'
+  import { t } from '../i18n/index.ts'
+  import { KeybindsPanelStrings as K } from '../i18n/strings/keybindsPanel.ts'
   // 32d 2b（D304）：本面板现在住在改键子面板里（`SettingsScreen.svelte`）。子面板顶部的搜索框把查询词传进来，按动作名与键位文字过滤行
   // （官方 `KeyBindingRow.cs:76` 的 FilterTerms，规则见 `keybindSubPanel.ts`）。过滤只作用于当前标签页与规则集下的行。
   import { keyBindingRowMatches, keyBindingRowTerms } from './keybindSubPanel.ts'
@@ -185,7 +187,7 @@
     const scopeKind = tab === 'ruleset' ? 'ruleset' : 'global'
     const outcome = evaluateBinding(scopeKind, bindings, actionId, slotIndex, newChord)
     if (outcome.kind === 'invalid') {
-      errorMessage = outcome.reason === 'wheel-banned' ? '游玩动作不能绑定鼠标滚轮' : '全局快捷键不能绑定鼠标左右键'
+      errorMessage = t(outcome.reason === 'wheel-banned' ? K.errorWheelBanned : K.errorMouseButtons)
       return
     }
     if (outcome.kind === 'unchanged') return
@@ -331,26 +333,26 @@
 
 <div class="keybinds-panel" data-testid="keybinds-panel" bind:this={panelEl}>
   <div class="tabs">
-    <button type="button" class:active={tab === 'ruleset'} onclick={() => (tab = 'ruleset')} data-testid="keybinds-tab-ruleset">游玩动作</button>
-    <button type="button" class:active={tab === 'global'} onclick={() => (tab = 'global')} data-testid="keybinds-tab-global">全局快捷键</button>
+    <button type="button" class:active={tab === 'ruleset'} onclick={() => (tab = 'ruleset')} data-testid="keybinds-tab-ruleset">{t(K.tabRuleset)}</button>
+    <button type="button" class:active={tab === 'global'} onclick={() => (tab = 'global')} data-testid="keybinds-tab-global">{t(K.tabGlobal)}</button>
   </div>
 
   {#if tab === 'ruleset'}
     <div class="scope-select">
       <!-- 46a：三个下拉的触发器补可读名称（WCAG 4.1.2 / 3.3.2）。读屏此前只念选项文字「osu!」「5K」，分不出它们是规则集、键数还是分类；不加可见文字、不改版式。 -->
       <span class="select-field">
-        <Dropdown variant="form" label="规则集" testid="keybinds-ruleset-select" value={ruleset} options={RULESET_OPTIONS} onchange={(next) => (ruleset = next)} />
+        <Dropdown variant="form" label={t(K.rulesetLabel)} testid="keybinds-ruleset-select" value={ruleset} options={RULESET_OPTIONS} onchange={(next) => (ruleset = next)} />
       </span>
       {#if ruleset === 'mania'}
         <span class="select-field">
-          <Dropdown variant="form" label="mania 键数" testid="keybinds-mania-variant-select" value={maniaVariant} options={MANIA_VARIANT_OPTIONS} onchange={(next) => (maniaVariant = next)} />
+          <Dropdown variant="form" label={t(K.maniaVariantLabel)} testid="keybinds-mania-variant-select" value={maniaVariant} options={MANIA_VARIANT_OPTIONS} onchange={(next) => (maniaVariant = next)} />
         </span>
       {/if}
     </div>
   {:else}
     <div class="scope-select">
       <span class="select-field">
-        <Dropdown variant="form" label="全局快捷键分类" testid="keybinds-global-category-select" value={globalCategory} options={GLOBAL_CATEGORY_OPTIONS} onchange={(next) => (globalCategory = next)} />
+        <Dropdown variant="form" label={t(K.globalCategoryLabel)} testid="keybinds-global-category-select" value={globalCategory} options={GLOBAL_CATEGORY_OPTIONS} onchange={(next) => (globalCategory = next)} />
       </span>
     </div>
   {/if}
@@ -360,7 +362,7 @@
   {/if}
 
   {#if visibleActionIds.length === 0}
-    <p class="empty" data-testid="settings-keybinds-subpanel-empty">没有匹配的键位</p>
+    <p class="empty" data-testid="settings-keybinds-subpanel-empty">{t(K.empty)}</p>
   {/if}
 
   <ul class="action-list">
@@ -378,15 +380,15 @@
               data-action={actionId}
               data-slot-index={slotIndex}
             >
-              {capturing?.actionId === actionId && capturing?.slotIndex === slotIndex ? '按下新键…' : formatSlot(slot)}
+              {capturing?.actionId === actionId && capturing?.slotIndex === slotIndex ? t(K.capturing) : formatSlot(slot)}
             </button>
           {/each}
         </div>
         {#if capturing?.actionId === actionId}
           <!-- 32c 第二阶段（D302）：录入行上的「取消 / 清除」，只在这一行录入时出现（官方 `KeyBindingRow.cs:216-231`，`cancelAndClearButtons` 随焦点淡入）。 -->
           <div class="capture-controls">
-            <button type="button" class="capture-control" onclick={() => cancelCapture()} data-keybind-capture-control data-testid="keybinds-capture-cancel">取消</button>
-            <button type="button" class="capture-control" onclick={() => clearCapturedSlot()} data-keybind-capture-control data-testid="keybinds-capture-clear">清除</button>
+            <button type="button" class="capture-control" onclick={() => cancelCapture()} data-keybind-capture-control data-testid="keybinds-capture-cancel">{t(K.cancel)}</button>
+            <button type="button" class="capture-control" onclick={() => clearCapturedSlot()} data-keybind-capture-control data-testid="keybinds-capture-clear">{t(K.clear)}</button>
           </div>
         {/if}
         <RevertToDefaultButton variant="settings" atDefault={rowAtDefault(actionId)} onRevert={() => restoreRow(actionId)} testid="keybinds-reset-action" />
@@ -396,7 +398,7 @@
       <!-- 官方 `ResetButton : DangerousSettingsButtonV2`（`KeyBindingsSubsection.cs:127-142`）：整行宽、高 40、上边距 5；所有行都等于缺省时不可点。
            只在分类里有行可见时出现（官方 FilterTerms 为空，随整个小节显隐）。 -->
       <li class="reset-category-row">
-        <button type="button" class="reset-category" disabled={!categoryResettable} onclick={resetCategory} data-testid="keybinds-reset-category">恢复本分类全部默认</button>
+        <button type="button" class="reset-category" disabled={!categoryResettable} onclick={resetCategory} data-testid="keybinds-reset-category">{t(K.resetCategory)}</button>
       </li>
     {/if}
   </ul>
@@ -410,18 +412,18 @@
         class="conflict-dialog"
         role="alertdialog"
         aria-modal="true"
-        aria-label="按键冲突"
+        aria-label={t(K.conflictTitle)}
         aria-describedby="keybinds-conflict-desc"
         tabindex="-1"
         use:conflictDialogFocus
         onkeydown={onConflictKeydown}
       >
         <p id="keybinds-conflict-desc">
-          {formatSlot(conflictDialog.newSlot)} 已经绑定给「{conflictDialog.conflict.action}」的第 {conflictDialog.conflict.slotIndex + 1} 槽。
+          {t(K.conflictBody, { key: formatSlot(conflictDialog.newSlot), action: conflictDialog.conflict.action, slot: conflictDialog.conflict.slotIndex + 1 })}
         </p>
         <div class="conflict-actions">
-          <button type="button" onclick={resolveConflictKeep} data-testid="keybinds-conflict-keep">保留原绑定</button>
-          <button type="button" onclick={resolveConflictApply} data-testid="keybinds-conflict-apply">应用新绑定</button>
+          <button type="button" onclick={resolveConflictKeep} data-testid="keybinds-conflict-keep">{t(K.conflictKeep)}</button>
+          <button type="button" onclick={resolveConflictApply} data-testid="keybinds-conflict-apply">{t(K.conflictApply)}</button>
         </div>
       </div>
     </div>

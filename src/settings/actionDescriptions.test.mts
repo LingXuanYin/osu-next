@@ -5,11 +5,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { allGlobalDefaults, maniaDualStageVariant, maniaSingleStageDefaults, rulesetDefaults, type RulesetScope } from './keybinds.ts'
 import { UNKNOWN_ACTION_DESCRIPTION, actionDescription } from './actionDescriptions.ts'
+import { t } from '../i18n/index.ts'
 
 function assertDescribed(id: string): void {
   const text = actionDescription(id)
   assert.notEqual(text, id, `动作 ${id} 的描述不能等于它的内部 id`)
-  assert.notEqual(text, UNKNOWN_ACTION_DESCRIPTION, `动作 ${id} 没有描述（落到了兜底文字）`)
+  assert.notEqual(text, t(UNKNOWN_ACTION_DESCRIPTION), `动作 ${id} 没有描述（落到了兜底文字）`)
   assert.ok(text.length > 0, `动作 ${id} 的描述为空`)
 }
 
@@ -49,6 +50,6 @@ test('全局快捷键：六个分类的每个默认动作都有描述，且描�
 })
 
 test('未登记的 id 落到兜底文字，不回显 id', () => {
-  assert.equal(actionDescription('no-such-action'), UNKNOWN_ACTION_DESCRIPTION)
+  assert.equal(actionDescription('no-such-action'), t(UNKNOWN_ACTION_DESCRIPTION))
   assert.notEqual(actionDescription('no-such-action'), 'no-such-action')
 })

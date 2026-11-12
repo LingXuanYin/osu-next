@@ -1,0 +1,34 @@
+// 33 段 C：改键子面板（`src/settings/KeybindsPanel.svelte`）的文案。英文原文：官方有同名界面元素的照官方（`InputSettingsStrings.cs` 的 PendingBinding / ClearBindingButton / ResetSectionButton /
+// KeepExistingBinding / ApplyNewBinding，`CommonStrings.ButtonsCancel`），官方没有的自写；`zh` 是迁移前界面上的中文，ja / ko 自译。
+// 子面板外框（页眉、返回、搜索框）在 `strings/settingsScreen.ts`，动作名在 `strings/actions.ts`。
+
+import { msg, registerTranslations } from '../core.ts'
+import ja from '../locales/ja/keybindsPanel.ts'
+import ko from '../locales/ko/keybindsPanel.ts'
+import zh from '../locales/zh/keybindsPanel.ts'
+
+export const KeybindsPanelStrings = {
+  // ---- 标签页与下拉的可读名称（本仓自写；官方没有标签页，分类标题是 `InputSettingsStrings.GlobalKeyBindingHeader` 等） ----
+  tabRuleset: msg('settings.keybinds.tab_ruleset', 'Gameplay actions'),
+  tabGlobal: msg('settings.keybinds.tab_global', 'Global shortcuts'),
+  rulesetLabel: msg('settings.keybinds.ruleset_label', 'Ruleset'),
+  maniaVariantLabel: msg('settings.keybinds.mania_variant_label', 'Mania key count'),
+  globalCategoryLabel: msg('settings.keybinds.global_category_label', 'Global shortcut category'),
+
+  // ---- 行、录入态与按钮（官方 `InputSettingsStrings.PendingBinding` / `ClearBindingButton` / `ResetSectionButton`、`CommonStrings.ButtonsCancel`） ----
+  empty: msg('settings.keybinds.empty', 'No matching key bindings'),
+  capturing: msg('settings.keybinds.capturing', 'Press a key combination to set a new binding...'),
+  cancel: msg('settings.keybinds.cancel', 'Cancel'),
+  clear: msg('settings.keybinds.clear', 'Clear binding'),
+  resetCategory: msg('settings.keybinds.reset_category', 'Reset all bindings in section'),
+
+  // ---- 错误与冲突对话框（官方 `InputSettingsStrings.KeepExistingBinding` / `ApplyNewBinding`；错误与冲突正文自写，官方的 `KeyBindingConflictDetected` 没有「第几槽」） ----
+  errorWheelBanned: msg('settings.keybinds.error_wheel_banned', 'Gameplay actions cannot be bound to the mouse wheel'),
+  errorMouseButtons: msg('settings.keybinds.error_mouse_buttons', 'Global shortcuts cannot be bound to the left or right mouse button'),
+  conflictTitle: msg('settings.keybinds.conflict_title', 'Key binding conflict'),
+  conflictBody: msg('settings.keybinds.conflict_body', '{key} is already bound to "{action}" (slot {slot}).'),
+  conflictKeep: msg('settings.keybinds.conflict_keep', 'Keep existing'),
+  conflictApply: msg('settings.keybinds.conflict_apply', 'Apply new'),
+}
+
+registerTranslations({ zh, ja, ko })
