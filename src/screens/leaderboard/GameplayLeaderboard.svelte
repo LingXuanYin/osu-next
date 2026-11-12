@@ -34,6 +34,8 @@
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   import { formatAccuracy, formatRank } from '../../scoring/formatUtils.ts'
   import { formatShortRelativeTime } from '../../scores/scoreTimeLabel.ts'
+  import { currentLanguage } from '../../i18n/index.ts'
+  import { htmlLangOf } from '../../i18n/languages.ts'
   import { linearEasingCss, outElastic } from '../../design/officialEasing.ts'
   import { hudLayoutState, type HudLayoutState } from '../hud/hudLayoutBus.ts'
   import { placementStyle } from '../hud/hudLayout.ts'
@@ -117,6 +119,9 @@
       : 'none',
   )
 
+  // 33 段 B：千分位跟界面语言走（不带区域的 `toLocaleString()` 会跟系统区域走）。
+  const numberLocale = $derived(htmlLangOf(currentLanguage()))
+
   function nameOf(row: LeaderboardRow): string {
     return row.tracked ? trackedLabel : formatShortRelativeTime(row.playedAt ?? 0, mountedAt)
   }
@@ -165,7 +170,7 @@
                     <span class="gl-small" data-testid="gameplay-leaderboard-accuracy">{formatAccuracy(row.accuracy)}</span>
                   </div>
                   <div class="gl-line gl-line-bottom">
-                    <span class="gl-score" data-testid="gameplay-leaderboard-score">{Math.round(row.totalScore).toLocaleString()}</span>
+                    <span class="gl-score" data-testid="gameplay-leaderboard-score">{Math.round(row.totalScore).toLocaleString(numberLocale)}</span>
                     <span class="gl-small" data-testid="gameplay-leaderboard-combo">{row.combo}x</span>
                   </div>
                 </div>
