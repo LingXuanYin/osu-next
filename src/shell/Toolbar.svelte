@@ -151,6 +151,14 @@
     onJukeboxOpenChange?.(jukeboxOpen)
   }
 
+  /** `ToggleNowPlaying` 热键（默认 F6）：官方它是音乐按钮的 Hotkey，等于点一下按钮（`ToolbarMusicButton.cs:30`、`ToolbarButton.cs:195-204`）。
+   *  工具栏收起（`hidden`）时按钮不在，返回 false，键不被吃掉。 */
+  export function toggleNowPlaying(): boolean {
+    if (hidden) return false
+    toggleJukebox()
+    return true
+  }
+
   // 38f（D327 ②）：音乐按钮上的滚轮调主音量（官方 `ToolbarMusicButton.OnScroll`，`ToolbarMusicButton.cs:105-110`：先选中 Master、出音量条，再 Adjust）。
   // 处理了就不再往外冒：官方这个 OnScroll 返回 true，外层的全局滚轮不重复处理。
   function handleMusicButtonWheel(e: WheelEvent): void {

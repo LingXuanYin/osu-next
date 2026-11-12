@@ -78,16 +78,18 @@ test('buildArchiveLookupPlan: index>=2 且归档只有裸 bank 名时不应命�
   assert.deepEqual(plan.probeBaseNames, ['soft-hitwhistle3', 'hitwhistle'])
 })
 
-test('buildArchiveLookupPlan: 显式文件名——原样加入 exactFilenames，不做扩展名探测', () => {
+test('buildArchiveLookupPlan: 显式文件名——原样加入 exactFilenames，其后依次是去扩展名的探测名、bank 名、跨 bank 裸名（官方 FileHitSampleInfo.LookupNames 的次序）', () => {
   const plan = buildArchiveLookupPlan(sample({ index: 1, filename: 'my-hit.wav' }))
   assert.deepEqual(plan.exactFilenames, ['my-hit.wav'])
+  // 官方：`[Filename, Path.ChangeExtension(Filename, null)]` 接 `HitSampleInfo.LookupNames`（`ConvertHitObjectParser.cs:686-697`）。
+  assert.deepEqual(plan.probeBaseNames, ['my-hit', 'normal-hitnormal', 'hitnormal'])
 })
 
 test('buildArchiveLookupPlan: 显式文件名但 index 仍是 0——官方 FileHitSampleInfo 强制 customSampleBank=1，\n  这里以"有 filename 就产出计划"覆盖，不依赖调用方先修正 index', () => {
   const plan = buildArchiveLookupPlan(sample({ index: 0, filename: 'hit_1.wav' }))
   assert.deepEqual(plan.exactFilenames, ['hit_1.wav'])
-  // index 仍是 0，不产出裸 bank 名探测——filename 与 index 是两条独立的证据来源。
-  assert.deepEqual(plan.probeBaseNames, [])
+  // index 仍是 0，不产出 bank 名探测——filename 与 index 是两条独立的证据来源；只有去扩展名的那一项跟着文件名走。
+  assert.deepEqual(plan.probeBaseNames, ['hit_1'])
 })
 
 // 28c-B 号：`lookupNames`（未标 `skinOnly`）视为「谱面文件夹自带一份皮肤」的固定文件名探测——
@@ -119,20 +121,30 @@ test('SAMPLE_EXTENSIONS: 固定顺序 wav > mp3 > ogg', () => {
 
 // ---- buildSkinCandidateNames ----
 
-test('buildSkinCandidateNames: 非 taiko 模式——只有裸 bank 名，从不带序号后缀', () => {
+test('buildSkinCandidateNames: 非 taiko 模式——bank 名之后补上无 bank 的通用名，从不带序号后缀', () => {
   const names = buildSkinCandidateNames(sample({ index: 5, normalSet: 'drum', name: 'hitwhistle' }), 'osu')
-  assert.deepEqual(names, ['drum-hitwhistle'])
+  // 官方 `LegacySkin.getLegacyLookupNames`（`LegacySkin.cs:608-632`）：`LookupNames`（`Gameplay/{Bank}-{Name}`、`Gameplay/{Name}`）
+  // 各带一个取末段的回退，末尾再无条件 `yield return hitSample.Name`。`UseCustomSampleBanks == false` 的皮肤层把带后缀的名字滤掉。
+  assert.deepEqual(names, ['drum-hitwhistle', 'hitwhistle'])
 })
 
-test('buildSkinCandidateNames: taiko 模式——taiko- 变体优先于原名（issue 28 追加段落的确切例子）', () => {
+test('buildSkinCandidateNames: taiko 模式——taiko- 插在每个候选名前，末尾是无前缀的通用名；内置层只认 bank 名，留在最后', () => {
   const names = buildSkinCandidateNames(sample({ normalSet: 'drum', name: 'hitnormal' }), 'taiko')
-  assert.deepEqual(names, ['taiko-drum-hitnormal', 'drum-hitnormal'])
+  // 官方 `LegacyTaikoSampleInfo.LookupNames`（`TaikoLegacySkinTransformer.cs:257-265`）把 `taiko-` 插进每个候选名的文件名部分之前；
+  // 末尾的 universal `hitSample.Name` 是 `LegacySkin` 自己追加的，不带前缀。
+  // 最后一项 `drum-hitnormal` 不在官方的玩家皮肤链里：内置默认外观没有带 `taiko-` 的名字，也没有无 bank 的名字，靠它才有声音。
+  assert.deepEqual(names, ['taiko-drum-hitnormal', 'taiko-hitnormal', 'hitnormal', 'drum-hitnormal'])
+})
+
+test('buildSkinCandidateNames: 自带文件名的采样——文件名与去扩展名的名字排在 bank 名之前（官方 FileHitSampleInfo.LookupNames）', () => {
+  const names = buildSkinCandidateNames(sample({ index: 1, filename: 'my.hit.wav' }), 'osu')
+  assert.deepEqual(names, ['my.hit.wav', 'my.hit', 'normal-hitnormal', 'hitnormal'])
 })
 
 for (const mode of ['catch', 'mania'] as const) {
   test(`buildSkinCandidateNames: ${mode} 模式与 osu! 一样不加前缀`, () => {
     const names = buildSkinCandidateNames(sample(), mode)
-    assert.deepEqual(names, ['normal-hitnormal'])
+    assert.deepEqual(names, ['normal-hitnormal', 'hitnormal'])
   })
 }
 

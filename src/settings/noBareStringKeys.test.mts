@@ -6,11 +6,6 @@
 // 完全同名的字符串字面量都判定为违规——正确写法永远是 `SETTINGS_SCHEMA.xxx` 属性访问，从不需要
 // 手写这串字符本身。
 //
-// 已核实的一处潜在混淆点：`src/mods/panelSettings.ts`（22 号票、本票不拥有）用的是它自己独立的
-// 存储键 `'hotkeyStyle'`/`'textSearchStartsActive'`，与本文件 `SETTINGS_SCHEMA` 里登记的镜像键
-// `modSelectHotkeyStyle`/`modSelectTextSearchStartsActive`（`schema.ts` 头注释已说明"登记同名同
-// 默认值的镜像键，但不迁移读写路径"）是两串不同的字符串，不会被这条扫描误伤，也确实互不相通——
-// 这是已知的、写在 `schema.ts` 里的跨票缺口，见本票最终报告。
 
 import test from 'node:test'
 import assert from 'node:assert/strict'

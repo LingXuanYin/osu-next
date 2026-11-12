@@ -69,14 +69,14 @@ test('对照组：若错误地把物理键序列本身当回放存储，改键�
   const decodedBefore = physicalKeySequence.flatMap((k) => matchActions(bindingsBefore, new Set([k]), k))
   assert.deepEqual(decodedBefore, ['leftButton', 'rightButton', 'leftButton'])
 
-  // 把 Z 从 leftButton 改绑给 Smoke（osu! 里 Smoke 默认只有 C 一个槽，这里覆盖它的绑定）。
+  // 把 Z 与 X 互换：Z 改绑给 rightButton、X 改绑给 leftButton。
   const overrides: RulesetKeyBindingOverrides = {
-    [rulesetOverrideKey(scope, 'smoke')]: [chord('z')],
-    [rulesetOverrideKey(scope, 'leftButton')]: [chord('mouseleft')], // 腾出 Z，避免两个动作同时占用同一个键
+    [rulesetOverrideKey(scope, 'rightButton')]: [chord('z')],
+    [rulesetOverrideKey(scope, 'leftButton')]: [chord('x')],
   }
   const bindingsAfter = resolveRulesetBindings(scope, overrides)
   const decodedAfter = physicalKeySequence.flatMap((k) => matchActions(bindingsAfter, new Set([k]), k))
 
   assert.notDeepEqual(decodedAfter, decodedBefore, '这正是"存物理键会被改键破坏"的反例——证明回放必须存 action，不能存物理键')
-  assert.deepEqual(decodedAfter, ['smoke', 'rightButton', 'smoke'])
+  assert.deepEqual(decodedAfter, ['rightButton', 'leftButton', 'rightButton'])
 })

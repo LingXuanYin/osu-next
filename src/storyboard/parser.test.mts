@@ -65,18 +65,59 @@ test('parser: L with repeatCount<=0 is clamped to a single iteration, not droppe
   assert.equal(sprite.loops[0].totalIterations, 1)
 })
 
-test('parser: trigger group (T) and everything nested under it is silently ignored, not thrown', () => {
+test('parser: trigger group (T) is parsed and kept on the sprite (name, window, group number, nested commands); no runtime meaning', () => {
   const text = osuWithEvents(
-    ['Sprite,Foreground,Centre,"a.png",0,0', ' T,HitSoundClap,100,200', '  F,0,0,50,0,1', ' F,0,0,10,1,0'].join('\n'),
+    ['Sprite,Foreground,Centre,"a.png",0,0', ' T,HitSoundClap,100,200,2', '  F,0,0,50,0,1', ' F,0,0,10,1,0'].join('\n'),
   )
   assert.doesNotThrow(() => parseStoryboard(text, null))
   const sb = parseStoryboard(text, null)
   const sprite = sb.layers.find((l) => l.name === 'Foreground')!.elements[0]
   if (sprite.kind === 'sample') throw new Error('unexpected')
-  // 触发组本身与它名下的命令行都不建模——只有紧接着的那条 depth1 F 命令(不属于触发组)落地。
+  // 官方 `LegacyStoryboardDecoder.cs:206-213` → `StoryboardSprite.AddTriggerGroup`（`StoryboardSprite.cs:17,131-134`）：
+  // 触发名、时间窗、分组号（取负，`:211`）与组内命令都留在精灵上。
   assert.equal(sprite.loops.length, 0)
+  assert.equal(sprite.triggers?.length, 1)
+  const trigger = sprite.triggers![0]
+  assert.equal(trigger.triggerName, 'HitSoundClap')
+  assert.equal(trigger.triggerStartTime, 100)
+  assert.equal(trigger.triggerEndTime, 200)
+  assert.equal(trigger.groupNumber, -2)
+  assert.deepEqual(trigger.commands.alpha, [{ easing: 0, startTime: 0, endTime: 50, startValue: 0, endValue: 1 }])
+  // 紧接着的那条 depth1 F 命令不属于触发组，仍落在精灵自己的命令表上；触发组里的命令不并进去。
   assert.equal(sprite.commands.alpha.length, 1)
   assert.equal(sprite.commands.alpha[0].endTime, 10)
+})
+
+test('parser: trigger group defaults when the optional fields are absent (-double.MaxValue .. double.MaxValue, group 0)', () => {
+  const text = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' T,Passing', '  F,0,0,50,0,1'].join('\n'))
+  const sprite = parseStoryboard(text, null).layers.find((l) => l.name === 'Foreground')!.elements[0]
+  if (sprite.kind === 'sample') throw new Error('unexpected')
+  const trigger = sprite.triggers![0]
+  assert.equal(trigger.triggerName, 'Passing')
+  // 官方 `double.MinValue` / `double.MaxValue`（`:208-209`），分组号缺省 0（`:211`，不是 -0）。
+  assert.equal(trigger.triggerStartTime, -Number.MAX_VALUE)
+  assert.equal(trigger.triggerEndTime, Number.MAX_VALUE)
+  assert.ok(Object.is(trigger.groupNumber, 0))
+  assert.equal(trigger.commands.alpha.length, 1)
+})
+
+test('parser: a group number of 0 stays +0 after the official negation', () => {
+  const text = osuWithEvents(['Sprite,Foreground,Centre,"a.png",0,0', ' T,Failing,0,10,0'].join('\n'))
+  const sprite = parseStoryboard(text, null).layers.find((l) => l.name === 'Foreground')!.elements[0]
+  if (sprite.kind === 'sample') throw new Error('unexpected')
+  assert.ok(Object.is(sprite.triggers![0].groupNumber, 0))
+})
+
+test('parser: trigger groups on a video are kept too, and their commands do not count as the sprite lifetime or HasCommands', () => {
+  const text = osuWithEvents(['Video,0,"v.mp4"', ' T,Passing,0,100', '  F,0,0,500,0,1', 'Sprite,Foreground,Centre,"a.png",0,0', ' T,Failing,0,100', '  F,0,0,500,0,1'].join('\n'))
+  const sb = parseStoryboard(text, null)
+  assert.equal(videosOf(sb)[0].triggers?.length, 1)
+  const sprite = sb.layers.find((l) => l.name === 'Foreground')!.elements[0]
+  if (sprite.kind === 'sample') throw new Error('unexpected')
+  assert.equal(sprite.triggers?.length, 1)
+  // 官方 `StoryboardSprite.HasCommands`、`EndTime` 只看 `Commands` 与 `LoopingGroups`（`StoryboardSprite.cs:100-110,129`），不看 `TriggerGroups`。
+  assert.equal(sb.latestEventTime, null)
+  assert.equal(sb.earliestEventTime, Number.MAX_VALUE)
 })
 
 test('parser: Sample events are attached to their declared layer with default volume 100', () => {

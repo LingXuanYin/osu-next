@@ -261,6 +261,39 @@ test('TestDecodeHitObjectFileSamples: 自带音效文件名覆盖音色组解析
   assert.equal(objs[3].samples[0].volume, 70)
 })
 
+test('51 R2 P3-51：自带文件名的采样照官方 FileHitSampleInfo——bank 固定 normal、音色组序号固定 1，不沿用控制点的 bank 与序号', () => {
+  // 控制点：soft bank、音色组 3。官方 `FileHitSampleInfo`（`ConvertHitObjectParser.cs:686-697`）
+  // 构造时 `base(HIT_NORMAL, SampleControlPoint.DEFAULT_BANK, customSampleBank: 1, ...)`。
+  const text = [
+    'osu file format v14',
+    '',
+    '[General]',
+    'SampleSet: Soft',
+    '',
+    '[TimingPoints]',
+    '0,500,4,2,3,60,1,0',
+    '',
+    '[HitObjects]',
+    '100,100,1000,1,0,0:0:0:0:x.wav',
+    // 同一行没有文件名：照旧沿用控制点的 bank 与序号。
+    '150,100,1500,1,0,0:0:0:0:',
+    // 文件名 + whistle：附加音（hitwhistle）仍走自己的 bank 与序号，不受 FileHitSampleInfo 影响。
+    '200,100,2000,1,2,0:0:0:0:x.wav',
+  ].join('\n')
+  const objs = parseBeatmap(text, { onWarning: () => {} }).hitObjects
+
+  const file = objs[0]!.samples[0]!
+  assert.equal(file.filename, 'x.wav')
+  assert.equal(file.normalSet, 'normal')
+  assert.equal(file.index, 1)
+
+  const plain = objs[1]!.samples[0]!
+  assert.deepEqual([plain.filename, plain.normalSet, plain.index], ['', 'soft', 3])
+
+  const whistle = objs[2]!.samples[1]!
+  assert.deepEqual([whistle.name, whistle.normalSet, whistle.index], ['hitwhistle', 'soft', 3])
+})
+
 test('TestDecodeSliderSamples: 统一音效 vs 逐节点音效，逐节点覆盖统一 clap', () => {
   const beatmap = parseFixture('slider-samples.osu', false)
   const objs = beatmap.hitObjects as Slider[]

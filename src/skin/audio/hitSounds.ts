@@ -135,8 +135,8 @@ const HIT_NAME_RE = /^(normal|soft|drum)-(hitnormal|hitwhistle|hitfinish|hitclap
 /** 单个候选采样名 → `SoundSpec`，找不到已知模式时返回 `null`（未知名字，交给调用方当"没有这个
  *  音效"处理，不是错误）。导出给测试：逐层核对声明（扫频、噪声），而不只看合成出来的字节。 */
 export function specFor(name: string): SoundSpec | null {
-  const direct = EXTRA_SPECS[name]
-  if (direct) return direct
+  // 候选名里有谱面自带的采样文件名（用户数据），`EXTRA_SPECS[name]` 不能落到 `Object.prototype` 的成员上。
+  if (Object.hasOwn(EXTRA_SPECS, name)) return EXTRA_SPECS[name]!
   const match = HIT_NAME_RE.exec(name)
   if (!match) return null
   const [, set, type] = match

@@ -6,8 +6,9 @@
 // 一次)把每个循环按 `totalIterations` 展开成对应份数的绝对时间副本、与同属性的非循环命令合并
 // 排序,再用二分查找求值——不是"运行期按迭代号做模运算",是"提前铺平成一条更长的有序时间轴"。
 // 铺平份数按 `MAX_LOOP_EXPANSIONS_PER_COMMAND` 封顶（见 `evaluate.ts` 头注释),这是显式写明的
-// 简化,不是官方行为的一部分。触发组（`T`）故意不建模——官方自己也没有语义
-// （只解析、从不触发），36 号票范围明确排除。
+// 简化,不是官方行为的一部分。触发组（`T`）只解析并保留数据（`TriggerGroup`，挂在精灵 / 视频的 `triggers` 上），
+// 不实现任何运行时语义、求值也不读它——官方自己也只解析、从不触发（`StoryboardSprite.cs:17,131-134`；51 R2 P3-54，
+// spec 故事 437 与 45 号票裁定 6 正文；36 号票的「显式忽略」只对求值成立）。
 
 export type Vec2 = { readonly x: number; readonly y: number }
 export type Colour = { readonly r: number; readonly g: number; readonly b: number }
@@ -56,6 +57,19 @@ export interface LoopGroup {
   readonly commands: CommandGroup
 }
 
+/** 对应官方 `StoryboardTriggerGroup`（`StoryboardTriggerGroup.cs`）：`T` 行的触发名、时间窗、分组号，与它名下的命令。
+ *  只保留数据，没有任何运行时语义：求值、生命周期与 `HasCommands` 都不看它（官方 `StoryboardSprite` 的 `EndTime` / `HasCommands` 也只看 `Commands` 与 `LoopingGroups`）。 */
+export interface TriggerGroup {
+  readonly triggerName: string
+  /** 缺省 `double.MinValue`（`LegacyStoryboardDecoder.cs:208`），即 `-Number.MAX_VALUE`。 */
+  readonly triggerStartTime: number
+  /** 缺省 `double.MaxValue`（`:209`）。 */
+  readonly triggerEndTime: number
+  /** 文件里的值取负（`:210-211`，照官方 stable 引用），缺省 0。 */
+  readonly groupNumber: number
+  readonly commands: CommandGroup
+}
+
 export type AnimationLoopType = 'LoopForever' | 'LoopOnce'
 
 export interface StoryboardSprite {
@@ -67,6 +81,8 @@ export interface StoryboardSprite {
   readonly initialPosition: Vec2
   readonly commands: CommandGroup
   readonly loops: LoopGroup[]
+  /** 官方 `StoryboardSprite.TriggerGroups`；解析器恒写出（可为空数组），手写夹具可省略。 */
+  readonly triggers?: TriggerGroup[]
   /** 仅 kind === 'animation' 时有意义。 */
   readonly frameCount: number
   readonly frameDelayMs: number
@@ -94,6 +110,8 @@ export interface StoryboardVideo {
   /** 挂在视频上的命令：官方 `DrawableStoryboardVideo.cs:59` 对视频应用全部故事板命令（`Video.ApplyTransforms`）。 */
   readonly commands: CommandGroup
   readonly loops: LoopGroup[]
+  /** 同 `StoryboardSprite.triggers`。 */
+  readonly triggers?: TriggerGroup[]
 }
 
 export type StoryboardElement = StoryboardSprite | StoryboardSample | StoryboardVideo

@@ -148,6 +148,8 @@ test('T 头失败：子命令同样挂回精灵自身（LegacyStoryboardDecoder.
     { easing: 0, startTime: 0, endTime: 1000, startValue: 1, endValue: 1 },
     { easing: 0, startTime: 2000, endTime: 3000, startValue: 0, endValue: 0 },
   ])
+  // 头没解析成功就没有 `AddTriggerGroup`：不留空的触发组。
+  assert.deepEqual(sprite.triggers, [])
 })
 
 test('头行失败：它的深度 1 命令行不接到上一个精灵上（LegacyStoryboardDecoder.cs:114、199）', () => {

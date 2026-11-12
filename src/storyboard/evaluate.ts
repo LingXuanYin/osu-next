@@ -1,7 +1,7 @@
 // 故事板求值：把 `Storyboard`（含循环组）编译成"每个属性一条按 startTime 升序排列的扁平命令
 // 数组"，再用二分查找对某个时刻求值——这是 36 号票两条硬约束的落地：
 //
-//   1. **求值必须是时间的纯函数、无累积状态**：`evaluateElementAt(compiled, t)` 只读
+//   1. **求值必须是时间的纯函数、无累积状态**：`evaluateElementInto(out, compiled, t)` 只读
 //      `compiled`（编译产物，构造后不再变化）与 `t`，不读也不写任何"上一帧"状态，所以
 //      seek 到任意时刻、或者重开整个播放器，结果都只取决于 `t` 本身。
 //   2. **命令时间轴按开始时间升序 + 二分查找**：`compileElement` 是唯一做"遍历/排序"这种
@@ -22,7 +22,8 @@
 
 import { binarySearchByTime } from '../beatmap/controlPoints.ts'
 import { applyEasing } from './easing.ts'
-import type { Colour, Command, CommandGroup, LoopGroup, StoryboardElement, StoryboardLayer, StoryboardSprite, Vec2 } from './types.ts'
+import { commandGroupSpan, spriteEndTime } from './storyboardQueries.ts'
+import type { Colour, Command, CommandGroup, LoopGroup, StoryboardLayer, StoryboardSprite, Vec2 } from './types.ts'
 
 // 4000 → 60000：实测部分真实谱面的循环体周期短到 50ms 量级（逐拍闪烁），5 分钟歌曲需要
 // 6000 次迭代才能铺满全曲，旧上限会在歌曲中段悄悄停止闪烁。60000 次×10 属性×每属性几个命令
@@ -35,37 +36,15 @@ function expandLoopCommands<T>(commands: readonly Command<T>[], loop: LoopGroup)
   // 循环周期 = 该循环体内所有属性、所有命令共同的时间跨度（对齐官方 `StoryboardCommandGroup.Duration`，
   // 见文件头引用的 `StoryboardLoopingCommand` 构造逻辑：`.Loop(loopingGroupDuration - Duration, iterations)`
   // 的净效果就是"每隔 `loopingGroupDuration` 重复一次"）。
-  const period = groupSpan(loop.commands)
-  if (period === null) return []
+  const span = commandGroupSpan(loop.commands)
+  if (span === null) return []
+  const period = Math.max(0, span.end - span.start)
   const out: Command<T>[] = []
   for (let i = 0; i < iterations; i++) {
     const offset = loop.loopStartTime + i * period
     for (const c of commands) out.push({ ...c, startTime: c.startTime + offset, endTime: c.endTime + offset })
   }
   return out
-}
-
-function groupSpan(group: CommandGroup): number | null {
-  let min: number | null = null
-  let max: number | null = null
-  const consider = (list: readonly Command<unknown>[]): void => {
-    for (const c of list) {
-      if (min === null || c.startTime < min) min = c.startTime
-      if (max === null || c.endTime > max) max = c.endTime
-    }
-  }
-  consider(group.x)
-  consider(group.y)
-  consider(group.scale)
-  consider(group.vectorScale)
-  consider(group.rotation)
-  consider(group.colour)
-  consider(group.alpha)
-  consider(group.additive)
-  consider(group.flipH)
-  consider(group.flipV)
-  if (min === null || max === null) return null
-  return Math.max(0, max - min)
 }
 
 function byStart<T>(a: Command<T>, b: Command<T>): number {
@@ -116,50 +95,14 @@ export interface CompiledStoryboard {
   readonly sprites: CompiledSprite[]
 }
 
-function groupEarliestStart(group: CommandGroup): number | null {
-  let min: number | null = null
-  const consider = (list: readonly Command<unknown>[]): void => {
-    for (const c of list) if (min === null || c.startTime < min) min = c.startTime
-  }
-  consider(group.x)
-  consider(group.y)
-  consider(group.scale)
-  consider(group.vectorScale)
-  consider(group.rotation)
-  consider(group.colour)
-  consider(group.alpha)
-  consider(group.additive)
-  consider(group.flipH)
-  consider(group.flipV)
-  return min
-}
-
-function groupLatestEnd(group: CommandGroup): number | null {
-  let max: number | null = null
-  const consider = (list: readonly Command<unknown>[]): void => {
-    for (const c of list) if (max === null || c.endTime > max) max = c.endTime
-  }
-  consider(group.x)
-  consider(group.y)
-  consider(group.scale)
-  consider(group.vectorScale)
-  consider(group.rotation)
-  consider(group.colour)
-  consider(group.alpha)
-  consider(group.additive)
-  consider(group.flipH)
-  consider(group.flipV)
-  return max
-}
-
 /** 对应官方 `StoryboardSprite.EarliestTransformTime`：自身命令组的最早开始时间,与每个循环组
  *  "loopStartTime + 循环体内最早的相对开始时间"取最小值。没有任何命令时退化成 0——官方这种
  *  情况下精灵 `IsDrawable=false`,根本不会构造 Drawable,这里只是给个不影响判空的兜底。 */
 function earliestTransformTime(sprite: StoryboardSprite): number {
-  let earliest = groupEarliestStart(sprite.commands)
+  let earliest = commandGroupSpan(sprite.commands)?.start ?? null
   for (const loop of sprite.loops) {
-    const relStart = groupEarliestStart(loop.commands)
-    if (relStart === null) continue
+    const relStart = commandGroupSpan(loop.commands)?.start
+    if (relStart === undefined) continue
     const abs = loop.loopStartTime + relStart
     if (earliest === null || abs < earliest) earliest = abs
   }
@@ -206,24 +149,6 @@ export function spriteLifetimeStart(sprite: StoryboardSprite): number {
   return earliestTransformTime(sprite)
 }
 
-/** 对应官方 `StoryboardSprite.EndTimeForDisplay`：自身命令组的最晚结束时间,与每个循环组
- *  "循环起点（含循环体内最早相对开始时间的偏移）+ 循环体自身跨度×总迭代数"取最大值——
- *  循环体如果不是从相对时间 0 开始（例如第一条命令在 loop 内相对 200ms 才起步）,
- *  这个偏移不能省略,否则算出的收尾时间会系统性偏晚。 */
-function spriteLifetimeEnd(sprite: StoryboardSprite): number {
-  let latest = groupLatestEnd(sprite.commands) ?? -Infinity
-  for (const loop of sprite.loops) {
-    const relStart = groupEarliestStart(loop.commands)
-    const relEnd = groupLatestEnd(loop.commands)
-    if (relStart === null || relEnd === null) continue
-    const loopStart = loop.loopStartTime + relStart
-    const duration = relEnd - relStart
-    const end = loopStart + duration * loop.totalIterations
-    if (end > latest) latest = end
-  }
-  return Number.isFinite(latest) ? latest : 0
-}
-
 /**
  * 把一个命令组（顶层命令 + 循环组）编译成"每个属性一条按 startTime 升序的扁平数组"。精灵与视频共用
  * （视频在官方也走同一个 `StoryboardSprite.ApplyTransforms`，`StoryboardVideo : StoryboardSprite`，37b 段 B）。
@@ -249,12 +174,13 @@ function compileSprite(sprite: StoryboardSprite): CompiledSprite {
     sprite,
     compiled,
     lifetimeStart: spriteLifetimeStart(sprite),
-    lifetimeEnd: spriteLifetimeEnd(sprite),
+    // 官方 `StoryboardSprite.EndTimeForDisplay`（`spriteEndTime`）；没有任何命令的精灵官方不会构造 Drawable，这里兜底成 0。
+    lifetimeEnd: spriteEndTime(sprite) ?? 0,
     earliestTransformTime: earliestTransformTime(sprite),
   }
 }
 
-/** `t` 是否落在精灵的场景树在场区间内——门在渲染层,不影响 `evaluateElementAt` 本身的纯粹性
+/** `t` 是否落在精灵的场景树在场区间内——门在渲染层,不影响 `evaluateElementInto` 本身的纯粹性
  *  （那个函数不管"该不该画",只管"这一刻属性值是多少"）。半开区间 `[lifetimeStart,lifetimeEnd)`
  *  对齐官方 `LifetimeManagementContainer` 的惯例（"以 EndTime 为界,含头不含尾"）。 */
 export function isSpriteAlive(compiledSprite: CompiledSprite, t: number): boolean {
@@ -309,30 +235,6 @@ function numberAt(list: readonly Command<number>[], t: number, fallback: number)
   return lerp(cmd.startValue, cmd.endValue, f)
 }
 
-function vec2At(list: readonly Command<Vec2>[], t: number, fallback: Vec2): Vec2 {
-  if (list.length === 0) return fallback
-  const idx = activeIndexAt(list, t)
-  if (idx < 0) return list[0].startValue
-  const cmd = list[idx]
-  if (t >= cmd.endTime) return cmd.endValue
-  if (t <= cmd.startTime) return cmd.startValue
-  const duration = cmd.endTime - cmd.startTime
-  const f = duration <= 0 ? 1 : applyEasing(cmd.easing, (t - cmd.startTime) / duration)
-  return { x: lerp(cmd.startValue.x, cmd.endValue.x, f), y: lerp(cmd.startValue.y, cmd.endValue.y, f) }
-}
-
-function colourAt(list: readonly Command<Colour>[], t: number, fallback: Colour): Colour {
-  if (list.length === 0) return fallback
-  const idx = activeIndexAt(list, t)
-  if (idx < 0) return list[0].startValue
-  const cmd = list[idx]
-  if (t >= cmd.endTime) return cmd.endValue
-  if (t <= cmd.startTime) return cmd.startValue
-  const duration = cmd.endTime - cmd.startTime
-  const f = duration <= 0 ? 1 : applyEasing(cmd.easing, (t - cmd.startTime) / duration)
-  return { r: lerp(cmd.startValue.r, cmd.endValue.r, f), g: lerp(cmd.startValue.g, cmd.endValue.g, f), b: lerp(cmd.startValue.b, cmd.endValue.b, f) }
-}
-
 function boolAt(list: readonly Command<boolean>[], t: number, fallback: boolean): boolean {
   if (list.length === 0) return fallback
   const idx = activeIndexAt(list, t)
@@ -346,55 +248,16 @@ function boolAt(list: readonly Command<boolean>[], t: number, fallback: boolean)
   return t < cmd.endTime ? cmd.startValue : cmd.endValue
 }
 
-export interface ElementState {
-  x: number
-  y: number
-  scale: number
-  vectorScale: Vec2
-  rotation: number
-  colour: Colour
-  alpha: number
-  additive: boolean
-  flipH: boolean
-  flipV: boolean
-  /** alpha<=0 时没有必要画出来——纯粹的渲染优化标记,不影响求值本身。 */
-  visible: boolean
-}
-
 const WHITE: Colour = { r: 255, g: 255, b: 255 }
 const ONE: Vec2 = { x: 1, y: 1 }
 
-/** 对某个已编译精灵在时刻 `t` 求值——纯函数：同一 `compiled` 同一 `t` 永远得到同一结果,
- *  多次调用（含乱序 seek）互不影响。 */
-export function evaluateElementAt(compiled: CompiledCommandGroup, t: number, initialPosition: Vec2): ElementState {
-  const x = numberAt(compiled.x, t, initialPosition.x)
-  const y = numberAt(compiled.y, t, initialPosition.y)
-  const scale = numberAt(compiled.scale, t, 1)
-  const vectorScale = vec2At(compiled.vectorScale, t, ONE)
-  const rotation = numberAt(compiled.rotation, t, 0)
-  const colour = colourAt(compiled.colour, t, WHITE)
-  // ⚠️ **没有任何 F（alpha）命令时的默认值是 1，不是 0。**
-  // 官方 osu-framework `Drawable.alpha` 的字段初值就是 `1.0f`
-  // （pinned-framework-2026.629.0:osu.Framework/Graphics/Drawable.cs），而
-  // `StoryboardAlphaCommand.ApplyInitialValue` **只有在该精灵确实写了 F 命令时才会跑**去覆盖它。
-  // ⇒ 只写 M/S 之类命令、不写 F 的精灵（真实故事板里非常常见）在官方是**全不透明正常显示**的。
-  // 此前这里 fallback 写成 0，配合 `StoryboardView` 的 `state.visible` 门控，
-  // 会让这类精灵在整个生命周期里**永远画不出来**。
-  const alpha = numberAt(compiled.alpha, t, 1)
-  const additive = boolAt(compiled.additive, t, false)
-  const flipH = boolAt(compiled.flipH, t, false)
-  const flipV = boolAt(compiled.flipV, t, false)
-  return { x, y, scale, vectorScale, rotation, colour, alpha, additive, flipH, flipV, visible: alpha > 0 }
-}
-
 // ---------------------------------------------------------------------------
-// 写入式求值（36c 2a）：与 `evaluateElementAt` 同一份契约，但把结果写进调用方持有的缓冲，
-// 不分配 `ElementState` / `vectorScale` / `colour` 三个临时对象。
+// 写入式求值（36c 2a）：把结果写进调用方持有的缓冲，不分配状态对象 / `vectorScale` / `colour` 三个临时对象。
 //
-// 为什么要有第二份实现：Pixi 渲染器每帧对每个在场精灵求值一次，数千个精灵 × 60 fps 会产生
-// 每秒数十 MB 的短命对象，年轻代回收的停顿会直接变成掉帧。`evaluateElementAt` 的行为一字不改
-// （既有单测继续用它，36c 删除 DOM 版 `StoryboardView` 后无生产调用方）；两份实现的一致性由 `evaluate.into.test.mts`
-// 的差分单测（随机命令 × 随机时刻，逐字段全等）看住——改任何一份的求值语义必须同步改另一份。
+// 为什么是写入式：Pixi 渲染器每帧对每个在场精灵求值一次，数千个精灵 × 60 fps 会产生
+// 每秒数十 MB 的短命对象，年轻代回收的停顿会直接变成掉帧。
+// （51 R2 T3-36：此前并排有一份分配版 `evaluateElementAt`，36c 删除 DOM 版 `StoryboardView` 后只剩单测在用，已删；
+// 求值只剩这一份实现。）
 // ---------------------------------------------------------------------------
 
 export interface MutableVec2 {
@@ -499,7 +362,8 @@ function colourAtInto(out: MutableColour, list: readonly Command<Colour>[], t: n
   out.b = lerp(cmd.startValue.b, cmd.endValue.b, f)
 }
 
-/** `evaluateElementAt` 的写入式变体，语义逐字段相同（见上方说明）。 */
+/** 对某个已编译精灵在时刻 `t` 求值，结果写进 `out`——纯函数：同一 `compiled` 同一 `t` 永远得到同一结果，
+ *  多次调用（含乱序 seek）互不影响；`out` 只是输出缓冲，不参与计算，复用时不残留上一次的值（每个字段都被覆盖）。 */
 export function evaluateElementInto(out: ElementStateBuffer, compiled: CompiledCommandGroup, t: number, initialPosition: Vec2): void {
   out.x = numberAt(compiled.x, t, initialPosition.x)
   out.y = numberAt(compiled.y, t, initialPosition.y)
@@ -507,7 +371,13 @@ export function evaluateElementInto(out: ElementStateBuffer, compiled: CompiledC
   vec2AtInto(out.vectorScale, compiled.vectorScale, t, ONE)
   out.rotation = numberAt(compiled.rotation, t, 0)
   colourAtInto(out.colour, compiled.colour, t, WHITE)
-  // 没有 F 命令时的默认值是 1，不是 0——理由见 `evaluateElementAt` 里同一处注释。
+  // ⚠️ **没有任何 F（alpha）命令时的默认值是 1，不是 0。**
+  // 官方 osu-framework `Drawable.alpha` 的字段初值就是 `1.0f`
+  // （pinned-framework-2026.629.0:osu.Framework/Graphics/Drawable.cs），而
+  // `StoryboardAlphaCommand.ApplyInitialValue` **只有在该精灵确实写了 F 命令时才会跑**去覆盖它。
+  // ⇒ 只写 M/S 之类命令、不写 F 的精灵（真实故事板里非常常见）在官方是**全不透明正常显示**的。
+  // 此前这里 fallback 写成 0，配合 `StoryboardView` 的 `state.visible` 门控，
+  // 会让这类精灵在整个生命周期里**永远画不出来**。
   out.alpha = numberAt(compiled.alpha, t, 1)
   out.additive = boolAt(compiled.additive, t, false)
   out.flipH = boolAt(compiled.flipH, t, false)

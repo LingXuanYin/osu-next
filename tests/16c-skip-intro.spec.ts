@@ -430,6 +430,23 @@ test('6b 侧键 mouseback（CDP 真实输入）：后退侧键是 Back（官方 
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
+test('6c 中键 pauseGameplay（P2-47，官方 HoldForMenuButton.cs:320-346、PauseOverlay.cs:25-33）：游玩中中键暂停；暂停层上再按中键继续（触发第一个按钮）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startSkipGameplay(page, FIX_A)
+  await waitButtonReady(page)
+  await expect(page.getByTestId('pause-menu')).toHaveCount(0)
+
+  await page.mouse.click(400, 300, { button: 'middle' })
+  await expect(page.getByTestId('pause-menu'), '中键暂停游玩：暂停层出现').toBeVisible()
+  expect((await readSkipOverlay(page))!.playState).toBe('paused')
+
+  await page.mouse.click(400, 300, { button: 'middle' })
+  await expect(page.getByTestId('pause-menu'), '暂停层上再按中键：继续，暂停层收起').toHaveCount(0)
+  expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
+  // 拔线：`Gameplay.svelte` 的 `onGlobalPointerdown` 中键分支不调 `handlePauseGameplay` → 第一次中键之后暂停层不出现，红；
+  //       `pauseGameplay.ts` 的 `pauseGameplayAction` 暂停层回 null → 第二次中键之后暂停层还在，红。
+})
+
 // ---- 用例 7：改键（裁定 G：走真实的 KeybindsPanel） ---------------------------------------------------------------------
 
 test('7 改键：真实设置面板把 skipCutscene 的第一个槽改成 F8 之后，Space 不再跳过、F8 跳过', async ({ page }) => {

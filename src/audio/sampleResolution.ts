@@ -21,10 +21,8 @@
 //     `public const int MINIMUM_SAMPLE_VOLUME = 5;`。
 //   - `osu.Game/Screens/Play/ComboEffects.cs` `onComboChange`：
 //     `combo.NewValue == 0 && (combo.OldValue > 20 || (alwaysPlayFirst.Value && firstBreakTime == null))`。
-//   - taiko `taiko-` 前缀候选：issue 28「追加」段落给出的确切契约——候选列表由**调用方**（本模块的
-//     消费者 `SamplePlayer`）组装，皮肤实现不需要知道当前是哪个模式；具体的命名空间前缀退化
-//     （`Gameplay/` 一类）属于 `LegacyTaikoSampleInfo`/`.osk` 导入皮肤那一层组合逻辑，是 39 号票
-//     的范围，这里只按 28 号票给出的候选对形状组装（`['taiko-drum-hitnormal', 'drum-hitnormal']`）。
+//   - taiko `taiko-` 前缀候选：候选列表由**调用方**（本模块的消费者 `SamplePlayer`）组装，皮肤实现不需要知道当前是哪个模式；
+//     次序与官方 `LegacyTaikoSampleInfo` 的对应关系见 `buildSkinCandidateNames` 的注释（51 R2 P3-52 起照 `LegacySkin.cs:608-632`）。
 
 import type { RulesetId, SampleBankName } from '../beatmap/types.ts'
 
@@ -95,9 +93,12 @@ export function buildArchiveLookupPlan(sample: SampleLike): ArchiveLookupPlan {
   if (sample.index < 1 && sample.filename.length === 0 && !hasBeatmapSkinLookup) return EMPTY_PLAN
 
   const exactFilenames: string[] = []
-  if (sample.filename.length > 0) exactFilenames.push(sample.filename)
-
   const probeBaseNames: string[] = []
+  if (sample.filename.length > 0) {
+    // 官方 `FileHitSampleInfo.LookupNames`：`[Filename, Path.ChangeExtension(Filename, null)]` 在前，其后才是 `HitSampleInfo.LookupNames`。
+    exactFilenames.push(sample.filename)
+    probeBaseNames.push(withoutExtension(sample.filename))
+  }
   if (sample.index >= 1) {
     const base = `${sample.normalSet}-${sample.name}`
     // 后缀只在 >=2 时附加（见头注释）。
@@ -121,15 +122,30 @@ export function buildArchiveLookupPlan(sample: SampleLike): ArchiveLookupPlan {
   return { exactFilenames, probeBaseNames }
 }
 
+/** 官方 `Path.ChangeExtension(filename, null)`：去掉最后一个路径分隔符之后的最后一个 `.xxx`。 */
+function withoutExtension(filename: string): string {
+  const dot = filename.lastIndexOf('.')
+  return dot > Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\')) ? filename.slice(0, dot) : filename
+}
+
 /**
  * 一个 `HitSample` 该向 `SkinSource.getSampleUrl` 传哪个候选列表——**永不带自定义序号后缀**
- * （见头注释 `UseCustomSampleBanks`），taiko 额外在每个候选名前插一个 `taiko-` 变体
- * （issue 28「追加」段落给出的确切候选对形状）。
+ * （见头注释 `UseCustomSampleBanks`）。次序照官方 `LegacySkin.getLegacyLookupNames`（`LegacySkin.cs:608-632`）：
+ * `HitSampleInfo.LookupNames`（bank 名、无 bank 的通用名；`Gameplay/` 前缀是 lazer 资源路径，玩家皮肤里没有，只剩取末段后的名字），
+ * 最后再无条件追加一次通用名 `Name`。
+ *
+ * - 自带文件名的采样（官方 `FileHitSampleInfo`）把文件名与去扩展名的名字放在最前。
+ * - taiko（官方 `LegacyTaikoSampleInfo`，`TaikoLegacySkinTransformer.cs:249-265`）把 `taiko-` 插进每个 `LookupNames` 名字之前，
+ *   末尾追加的通用名不带前缀。**最后一项 bank 名不在官方的玩家皮肤链里**：内置默认外观没有带 `taiko-` 的名字、也没有无 bank 的名字
+ *   （`ComposedSkin` 把同一份列表先给玩家皮肤再给内置层），没有这一项 taiko 的内置打击音就哑了。
+ *   官方里 `LegacyTaikoSampleInfo` 的构造不带 `Filename`，所以 taiko 的皮肤候选里没有文件名，这里同样不放。
  */
 export function buildSkinCandidateNames(sample: SampleLike, mode: RulesetId): string[] {
-  const base = `${sample.normalSet}-${sample.name}`
-  if (mode === 'taiko') return [`taiko-${base}`, base]
-  return [base]
+  const bankName = `${sample.normalSet}-${sample.name}`
+  if (mode === 'taiko') return [`taiko-${bankName}`, `taiko-${sample.name}`, sample.name, bankName]
+  const names = [bankName, sample.name]
+  if (sample.filename.length > 0) names.unshift(sample.filename, withoutExtension(sample.filename))
+  return names
 }
 
 /**

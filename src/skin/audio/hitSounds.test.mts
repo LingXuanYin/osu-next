@@ -76,6 +76,14 @@ test('相同名字重复解析返回同一个 data URI 字符串（内部缓存�
   assert.equal(resolveSampleUrl('does-not-exist'), null)
 })
 
+// 51 R2（P3-51）：谱面 `.osu` 里的自定义采样文件名现在也作为候选名走到这里；它是用户数据，不能撞上 `Object.prototype` 的成员。
+test('Object.prototype 上的成员名（constructor、toString、__proto__）不是采样名：解析为 null，不抛', () => {
+  for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+    assert.equal(specFor(name), null, name)
+    assert.equal(resolveSampleUrl(name), null, name)
+  }
+})
+
 // ---------------------------------------------------------------------
 // 28d：扫频的过零率读数、噪声的确定性（逐个 KNOWN_SAMPLE_NAMES 核对声明，不只看合成出来的字节）
 // ---------------------------------------------------------------------

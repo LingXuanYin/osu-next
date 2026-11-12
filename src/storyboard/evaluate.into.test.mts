@@ -1,9 +1,10 @@
-// 36c 2a：`evaluateElementInto`（写入式求值）与 `evaluateElementAt` 的差分单测。
-// 两份实现共享一份契约（见 `evaluate.ts` 里 `evaluateElementInto` 上方的说明），改任何一份的语义这里必须红。
+// 36c 2a：`evaluateElementInto`（写入式求值）的缓冲复用与边界单测。
+// 51 R2 T3-36：此前这里有一条与分配版 `evaluateElementAt` 的差分单测；分配版没有产品调用方、已删，差分随它一起删。
+// 求值语义本身由 `evaluate.test.mts` 钉住。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { compileSprite, createElementStateBuffer, evaluateElementAt, evaluateElementInto } from './evaluate.ts'
+import { compileSprite, createElementStateBuffer, evaluateElementInto } from './evaluate.ts'
 import type { Command, CommandGroup, StoryboardSprite } from './types.ts'
 
 function lcg(seed: number): () => number {
@@ -56,32 +57,6 @@ function randomSprite(rand: () => number): StoryboardSprite {
   }
 }
 
-test('evaluateElementInto 与 evaluateElementAt 逐字段全等（300 个随机精灵 × 随机时刻，含乱序与命令边界）', () => {
-  const rand = lcg(36)
-  const buf = createElementStateBuffer()
-  let checked = 0
-  for (let s = 0; s < 300; s++) {
-    const compiled = compileSprite(randomSprite(rand))
-    const times = [-100, 0, 1, 500, 999, 1000, 1500, 2500, 4000, 9000]
-    for (let k = 0; k < 10; k++) times.push(Math.floor(rand() * 6000))
-    for (const t of times) {
-      const expected = evaluateElementAt(compiled.compiled, t, compiled.sprite.initialPosition)
-      evaluateElementInto(buf, compiled.compiled, t, compiled.sprite.initialPosition)
-      assert.deepEqual(
-        {
-          x: buf.x, y: buf.y, scale: buf.scale, rotation: buf.rotation, alpha: buf.alpha,
-          additive: buf.additive, flipH: buf.flipH, flipV: buf.flipV, visible: buf.visible,
-          vectorScale: { ...buf.vectorScale }, colour: { ...buf.colour },
-        },
-        { ...expected, vectorScale: { ...expected.vectorScale }, colour: { ...expected.colour } },
-        `sprite ${s} t=${t}`,
-      )
-      checked++
-    }
-  }
-  assert.equal(checked, 300 * 20)
-})
-
 test('evaluateElementInto：没有任何命令时的默认值（alpha=1、scale=1、白色、初始位置），且同一缓冲复用不残留上一个精灵的值', () => {
   const buf = createElementStateBuffer()
   const rich = compileSprite({
@@ -107,7 +82,7 @@ test('evaluateElementInto：没有任何命令时的默认值（alpha=1、scale=
   assert.equal(buf.visible, true)
 })
 
-test('evaluateElementInto：alpha 恰为 0 时 visible=false，恰为极小正数时 visible=true（与 evaluateElementAt 相同的 `> 0` 边界）', () => {
+test('evaluateElementInto：alpha 恰为 0 时 visible=false，恰为极小正数时 visible=true（`> 0` 边界）', () => {
   const buf = createElementStateBuffer()
   for (const [alpha, visible] of [[0, false], [1e-9, true], [-1, false]] as const) {
     const c = compileSprite({
@@ -116,6 +91,5 @@ test('evaluateElementInto：alpha 恰为 0 时 visible=false，恰为极小正�
     })
     evaluateElementInto(buf, c.compiled, 5, { x: 0, y: 0 })
     assert.equal(buf.visible, visible, `alpha=${alpha}`)
-    assert.equal(evaluateElementAt(c.compiled, 5, { x: 0, y: 0 }).visible, visible)
   }
 })

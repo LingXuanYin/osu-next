@@ -283,7 +283,7 @@
 
   /* 一条音量条。圆盘在左，名字标签在右（圆盘右侧 10，垂直居中，`VolumeMeter.cs:196-224`）。 */
   .vm {
-    --vm-colour: hsl(205 78% 60%);
+    --vm-colour: var(--volume-meter-colour);
     --vm-size: 125px;
     position: relative;
     display: flex;
@@ -298,7 +298,7 @@
     transition: transform 500ms var(--ease-out-expo, cubic-bezier(0.19, 1, 0.22, 1));
   }
   .vm-master {
-    --vm-colour: hsl(335 72% 62%);
+    --vm-colour: var(--volume-meter-master-colour);
   }
   .vm-selected {
     transform: scale(1.04);
