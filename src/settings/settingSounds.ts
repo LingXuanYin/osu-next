@@ -115,8 +115,7 @@ export function settingControlSounds(root: HTMLElement): { destroy(): void } {
     if (!(e.target instanceof Element)) return
     const hit = classify(e.target, root)
     if (!hit) return
-    const from = e.relatedTarget instanceof Element ? classify(e.relatedTarget, root) : null
-    if (from?.el === hit.el) return // 在同一个控件里移动
+    if (e.relatedTarget instanceof Node && hit.el.contains(e.relatedTarget)) return // 在同一个控件里移动（含从整行里的滑条移回行内文字）
     uiSounds.playHover(hit.set, { buttonsPressed: e.buttons !== 0, enabled: hit.enabled, tag: hit.tag })
   }
   const onPointerDown = (e: PointerEvent): void => {
