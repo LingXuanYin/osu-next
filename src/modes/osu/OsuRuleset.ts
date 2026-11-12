@@ -57,11 +57,11 @@ import {
   preemptToFadeInMs,
   csToRadius,
   csToScale,
+  difficultyRange,
   odToHitWindows,
   MISS_WINDOW_MS,
   type OsuHitWindowsMs,
 } from '../../difficulty/difficultyRanges.ts'
-import { difficultyRange } from '../../scoring/difficultyInterpolation.ts'
 import { HitResult, defaultMinResultFor, isHit } from '../../scoring/hitResult.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
 import { modsWithSettings } from '../../mods/modSettings.ts'

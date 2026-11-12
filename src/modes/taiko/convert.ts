@@ -29,6 +29,7 @@ import { computeSliderGeometry } from '../../beatmap/sliderPath.ts'
 import { getLastObjectTime } from '../../beatmap/parser.ts'
 import { mostCommonBeatLengthOf } from '../../beatmap/mostCommonBeatLength.ts'
 import { generateBarLines } from '../shared/barLines.ts'
+import { difficultyRange } from '../../difficulty/difficultyRanges.ts'
 
 /** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`：taiko 全局速度倍率，滑条长度/拍长换算处处要用。
  *  22c 号票（D113）：官方声明是 `public const float VELOCITY_MULTIPLIER = 1.4f`
@@ -228,13 +229,8 @@ function computeRequiredSwellHits(durationMs: number, overallDifficulty: number)
 }
 
 function requiredSwellHitsPerSecond(overallDifficulty: number): number {
-  // DifficultyRange(OD, 3, 5, 7.5) * 1.65 —— 复用同一份插值外壳（difficultyInterpolation.ts 已被
-  // taiko HP 处理器引入到 scoring 层，本模块不重复实现插值算法本身，只喂常数）。
-  const min = 3
-  const mid = 5
-  const max = 7.5
-  const value = overallDifficulty > 5 ? mid + (max - mid) * ((overallDifficulty - 5) / 5) : mid + (mid - min) * ((overallDifficulty - 5) / 5)
-  return value * SWELL_HIT_MULTIPLIER
+  // DifficultyRange(OD, 3, 5, 7.5) * 1.65，插值外壳取唯一来源 `difficultyRanges.ts`（51 R1 / P1-41）。
+  return difficultyRange(overallDifficulty, 3, 5, 7.5) * SWELL_HIT_MULTIPLIER
 }
 
 export interface ConvertTaikoOptions {

@@ -1,6 +1,7 @@
 // 光标层的纯函数（17c 段 A）。每个导出的官方出处写在它上面：osu 部分参照 pinned-b11b274d，
 // 框架部分参照 pinned-framework-2026.629.0。不引 Pixi、不碰 DOM；段 B 的渲染器把这些数拿去设节点属性。
 import { applyEasing } from '../../storyboard/easing.ts'
+import { csToRadius } from '../../difficulty/difficultyRanges.ts'
 
 // ---- 官方 Easing 序号（osu.Framework/Graphics/Easing.cs；照 src/replay/failIndicator.ts:32-37 的写法） ----
 const EASING_OUT = 1 // Easing.Out（:12），与 OutQuad 同式（DefaultEasingFunction.cs:50-52）
@@ -228,16 +229,6 @@ function armRatioFor(style: PlayfieldBorderStyle): number {
   }
 }
 
-/**
- * 官方 LegacyRulesetExtensions.CalculateScaleFromCircleSize(cs, applyFudge: true)（LegacyRulesetExtensions.cs:46-58）：
- * (1 − 0.7 × DifficultyRange(cs)) / 2 × 1.00041，DifficultyRange(cs) = (cs − 5) / 5（IBeatmapDifficultyInfo.cs:72）。
- */
-function calculateScaleFromCircleSize(circleSize: number): number {
-  const difficultyRange = (circleSize - DEFAULT_DIFFICULTY) / 5
-  const brokenGamefieldRoundingAllowance = 1.00041 // LegacyRulesetExtensions.cs:56
-  return ((1 - 0.7 * difficultyRange) / 2) * brokenGamefieldRoundingAllowance
-}
-
 export interface PlayfieldBorderGeometry {
   /** 外扩量 r = OBJECT_RADIUS × 缩放（OsuPlayfield.cs:170-172 的 Padding = −r）。 */
   readonly outsetPx: number
@@ -258,7 +249,8 @@ export interface PlayfieldBorderGeometry {
  * 外扩、矩形、线宽与样式无关，三档都算；无档的臂长为 0。
  */
 export function playfieldBorderGeometry(style: PlayfieldBorderStyle, circleSize: number): PlayfieldBorderGeometry {
-  const outset = OBJECT_RADIUS * calculateScaleFromCircleSize(circleSize)
+  // OsuPlayfield.cs:172：OBJECT_RADIUS × CalculateScaleFromCircleSize(CS, true)，float 运算，即唯一来源的 csToRadius（51 R1 / P1-41）。
+  const outset = csToRadius(circleSize)
   const width = PLAYFIELD_WIDTH + 2 * outset
   const height = PLAYFIELD_HEIGHT + 2 * outset
   const ratio = armRatioFor(style)

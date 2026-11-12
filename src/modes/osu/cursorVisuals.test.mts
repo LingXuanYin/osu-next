@@ -237,46 +237,48 @@ test('拖尾间距：贴图显示宽 6.25、缩放 1、Argon 乘数时恰为 1�
 })
 
 // ---- 边框几何（PlayfieldBorder.cs:24-27；OsuPlayfield.cs:170-172；LegacyRulesetExtensions.cs:46-58） ----
+// 官方 `OBJECT_RADIUS * -CalculateScaleFromCircleSize(CS, true)` 全程是 float（OBJECT_RADIUS 是 const float，
+// MarginPadding 是 float）。期望值按 float32 逐步舍入手算（Python struct 'f' 独立核过）：
+//   s = f(f(f(1 − f(0.7f × f((CS − 5) / 5))) / 2) × 1.00041f)，r = f(64 × s)。
+// 51 R1 / P1-41 之前本仓按 double 算（CS 5 → 32.01312），与 float 差 < 4e-6 px。
 
 test('边框几何：CS 5 时外扩约 32.013，矩形为 [−r, 512 + r] × [−r, 384 + r]', () => {
-  // s = (1 − 0.7 × 0) / 2 × 1.00041 = 0.500205；r = 64 × s = 32.01312
+  // s = f(0.5 × 1.00041f) = 0.5002049803733826；r = f(64 × s) = 32.013118743896484
   const g = playfieldBorderGeometry('none', 5)
-  assertApprox(g.outsetPx, 32.01312, '外扩量 r')
-  assertApprox(g.rect.x, -32.01312, '矩形左')
-  assertApprox(g.rect.y, -32.01312, '矩形上')
-  assertApprox(g.rect.width, 576.02624, '矩形宽 512 + 2r')
-  assertApprox(g.rect.height, 448.02624, '矩形高 384 + 2r')
+  assertApprox(g.outsetPx, 32.013118743896484, '外扩量 r')
+  assertApprox(g.rect.x, -32.013118743896484, '矩形左')
+  assertApprox(g.rect.y, -32.013118743896484, '矩形上')
+  assertApprox(g.rect.width, 576.026237487793, '矩形宽 512 + 2r')
+  assertApprox(g.rect.height, 448.02623748779297, '矩形高 384 + 2r')
   assertApprox(g.thicknessPx, 2, '线宽（PlayfieldBorder.cs:27）')
 })
 
 test('边框几何：角落档（Corners）臂长为 0.05 × 矩形边长（PlayfieldBorder.cs:26、:105）', () => {
   const g = playfieldBorderGeometry('corners', 5)
-  assertApprox(g.armLengthHPx, 28.801312, '横臂 0.05 × 576.02624')
-  assertApprox(g.armLengthVPx, 22.401312, '竖臂 0.05 × 448.02624')
+  assertApprox(g.armLengthHPx, 28.80131187438965, '横臂 0.05 × 576.026237487793')
+  assertApprox(g.armLengthVPx, 22.40131187438965, '竖臂 0.05 × 448.02623748779297')
 })
 
 test('边框几何：完整档（Full）臂长为 0.5 × 矩形边长（PlayfieldBorder.cs:112）', () => {
   const g = playfieldBorderGeometry('full', 5)
-  assertApprox(g.armLengthHPx, 288.01312, '横臂 0.5 × 576.02624')
-  assertApprox(g.armLengthVPx, 224.01312, '竖臂 0.5 × 448.02624')
+  assertApprox(g.armLengthHPx, 288.0131187438965, '横臂 0.5 × 576.026237487793')
+  assertApprox(g.armLengthVPx, 224.01311874389648, '竖臂 0.5 × 448.02623748779297')
 })
 
 test('边框几何：无（None）档臂长为 0，外扩与矩形照算', () => {
   const g = playfieldBorderGeometry('none', 5)
   assert.equal(g.armLengthHPx, 0)
   assert.equal(g.armLengthVPx, 0)
-  assertApprox(g.rect.width, 576.02624, '无档的矩形仍按 CS 外扩')
+  assertApprox(g.rect.width, 576.026237487793, '无档的矩形仍按 CS 外扩')
 })
 
-test('边框几何：CS 4 时 r = 64 × (1.14 / 2) × 1.00041 = 36.4949568', () => {
-  // DifficultyRange(4) = (4 − 5) / 5 = −0.2；(1 − 0.7 × (−0.2)) / 2 = 0.57
-  const expected = 64 * ((1 - 0.7 * ((4 - 5) / 5)) / 2) * 1.00041
-  assertApprox(playfieldBorderGeometry('none', 4).outsetPx, expected, 'CS 4 外扩')
-  assertApprox(playfieldBorderGeometry('none', 4).outsetPx, 36.4949568, 'CS 4 外扩（手算写死）', 1e-6)
+test('边框几何：CS 4 时 r = f(64 × f(f(1.14f / 2) × 1.00041f)) = 36.49495315551758', () => {
+  // DifficultyRange(4) = (4 − 5) / 5 = −0.2；1 − 0.7f × (−0.2f) 在 float 上是 1.14f；s = 0.5702336430549622
+  assertApprox(playfieldBorderGeometry('none', 4).outsetPx, 36.49495315551758, 'CS 4 外扩（手算写死）')
 })
 
-test('边框几何：CS 10 时 r = 64 × 0.15 × 1.00041 = 9.603936', () => {
-  assertApprox(playfieldBorderGeometry('none', 10).outsetPx, 9.603936, 'CS 10 外扩', 1e-6)
+test('边框几何：CS 10 时 r = f(64 × f(0.15f × 1.00041f)) = 9.603936195373535', () => {
+  assertApprox(playfieldBorderGeometry('none', 10).outsetPx, 9.603936195373535, 'CS 10 外扩')
 })
 
 test('边框几何：外扩量随 CS 变化，不是常数 32（M2 的反例）', () => {

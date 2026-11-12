@@ -79,10 +79,8 @@ test('TestStackingEdgeCaseTwo 等价用例：反向扫描在阈值边界（差 1
   // 不堆叠、第二对堆叠"，但官方断言是"两个都不堆叠"。根源是 C# `BeatmapDifficulty.ApproachRate` 存成
   // 32 位 float：AR=9.3 实际存成 9.300000190734863，(int)DifficultyRangeInt(...) 截出的
   // TimePreempt 是 554 而不是天真算法给出的 555，threshold 因此是 110.8，112 和 111 都 > 110.8，两对
-  // 都不堆叠。这是 AR→preempt 数值精度的细节，和 stacking 算法本身的正确性无关——本仓库
-  // `beatmap.difficulty.approachRate`（types.ts）以及 stacking.ts 内联的 arToPreemptMs 全程走双精度
-  // number，且 arToPreemptMs 的头注释已经明确它是"占位内联，避免跨票引入依赖"，真正的 AR/OD/CS 精度
-  // 决策属于未来 difficultyRanges.ts 那张票，不该在这张 stacking 票里单方面塞进 float32 截断。
+  // 都不堆叠。这是 AR→preempt 数值精度的细节，和 stacking 算法本身的正确性无关（AR→preempt 现由
+  // `difficultyRanges.ts` 的 `arToPreemptMs` 按 float32 给出，51 R1 / P1-41），本用例只测堆叠算法。
   //
   // 所以这里不复现官方那 3 行坐标，改成一个不依赖任何浮点巧合、只用整数边界值的等价场景：仍然是
   // "同一位置、连续多个圆圈、反向扫描逐对独立判定阈值"，但把阈值设成整数（AR=5 → preempt 恰好等于

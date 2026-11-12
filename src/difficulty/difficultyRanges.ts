@@ -2,12 +2,8 @@
 // （osu.Game/Beatmaps/IBeatmapDifficultyInfo.cs）与 `LegacyRulesetExtensions.CalculateScaleFromCircleSize`
 // （osu.Game/Rulesets/Objects/Legacy/LegacyRulesetExtensions.cs）。
 //
-// **临时所有权声明**：CLAUDE.md 的跨文件不变量要求"AR→preempt/OD→窗口/CS→半径必须只有一个来源
-// 模块"，正式建这个模块是 16 号票的范围；12 号票（本文件）先建一个最小版本满足自己的需要，16 号票
-// 落地后应当把这个文件的内容整体迁移/合并过去，本文件的调用方（本目录下的 osu! 难度计算器）到时候
-// 只需换 import 路径。`src/beatmap/stacking.ts` 里出于"不跨票引入依赖"考虑内联了一份简化的
-// `arToPreemptMs`（未做 float32、只用于 stacking 阈值），本文件不是那份代码的替代，两者独立存在到
-// 16 号票统一为止。
+// spec 448 的唯一来源：`DifficultyRange`、AR→preempt、CS→scale 全仓只在这里实现，其余模块（堆叠阈值、
+// catch 的捕获器与物件缩放、游玩区边框、HP 拟合、taiko 判定窗与摇铃次数）都 import 这里（51 R1 / P1-41）。
 //
 // **float32 建模（16 号票《追加》一节实测核实，ticket 08 agent 确认解析器现状未做）**：官方
 // `osu.Game/Beatmaps/BeatmapDifficulty.cs` 的 DrainRate/CircleSize/OverallDifficulty/ApproachRate
@@ -67,20 +63,23 @@ export function preemptToFadeInMs(preemptMs: number): number {
 /**
  * 官方 `LegacyRulesetExtensions.CalculateScaleFromCircleSize(float circleSize, bool applyFudge)`。
  * 逐步复刻 C# 里的显式 float 转换点：`(float)(1.0f - 0.7f * DifficultyRange(cs))`，再除以 2，
- * 再乘上历史遗留的 `BROKEN_GAMEFIELD_ROUNDING_FUDGE`（osu! 专属，官方注释原文引用见下）。
+ * 再乘上历史遗留的 `BROKEN_GAMEFIELD_ROUNDING_FUDGE`（`applyFudge`，只有 osu! 传 true：`OsuHitObject.cs:182`、
+ * `OsuPlayfield.cs:172`；catch 的 `CatchHitObject.cs:155` 与 `Catcher.calculateScale` 不传，官方缺省 false）。
  * 每一步都是 C# 里真实发生 float 舍入的点，不能只在最外层套一次 fround。
+ * 本仓缺省 `applyFudge = true`（调用方以 osu! 为主），与官方缺省值相反，catch 调用处显式传 false。
  */
 const BROKEN_GAMEFIELD_ROUNDING_FUDGE = fround32(1.00041)
 
-export function csToScale(circleSize: number): number {
+export function csToScale(circleSize: number, applyFudge = true): number {
   const cs = fround32(circleSize)
   // DifficultyRange(cs) 的单参数重载：(cs - 5) / 5，用 double 精度计算（cs 的 float32 值本身已经
   // 定型，widen 到 double 无损）。
   const ratio = (cs - 5) / 5
   // 19i 段 A：官方的 `0.7f`（LegacyRulesetExtensions.cs:58）与 double 的 ratio 相乘时先提升成 double，
-  // 即 Math.fround(0.7)，不是字面量 0.7。三份 CS 换算（本文件、difficulty/catch/scale.ts、modes/catch/geometry.ts）逐行一致。
+  // 即 Math.fround(0.7)，不是字面量 0.7。
   const innerFloat = fround32(1.0 - Math.fround(0.7) * ratio)
-  return fround32((innerFloat / 2) * BROKEN_GAMEFIELD_ROUNDING_FUDGE)
+  // `/ 2` 与 `* 1` 在 float 上都不改值，不乘 fudge 时结果就是 fround32(innerFloat / 2)。
+  return fround32((innerFloat / 2) * (applyFudge ? BROKEN_GAMEFIELD_ROUNDING_FUDGE : 1))
 }
 
 /** `OsuHitObject.Radius => OBJECT_RADIUS * Scale`，两者皆 float，乘积在 C# 里以 float32 舍入。 */

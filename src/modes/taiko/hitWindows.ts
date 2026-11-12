@@ -6,13 +6,13 @@
 // `DifficultyRange(difficulty, min, mid, max)` 的三个参数是"难度 0/5/10 时的值"，与数值大小无关——
 // 这三组本身就是随难度升高而变小的方向，不是 CLAUDE.md 记录的 AR/preempt 那种"看起来反了"的坑。
 //
-// 复用 `src/scoring/difficultyInterpolation.ts` 的 `difficultyRange` 插值外壳（HP 处理器已经在用
+// 插值外壳 `difficultyRange` 取自唯一来源 `src/difficulty/difficultyRanges.ts`（spec 448，51 R1 / T2-23；HP 处理器用
 // 同一个函数，taiko 判定窗口本来就属于本模块该拥有的"难度参数换算"，不是从别的区域搬常数）。
 //
 // 纯函数、只依赖 OD，没有官方 `[TestCase(od, expectedMs)]` 这类夹具——本模块自己的
 // `TaikoRuleset.test.mts` 建自建回归锁死当前实现。
 
-import { difficultyRange } from '../../scoring/difficultyInterpolation.ts'
+import { difficultyRange } from '../../difficulty/difficultyRanges.ts'
 
 export interface TaikoHitWindowsMs {
   readonly great: number

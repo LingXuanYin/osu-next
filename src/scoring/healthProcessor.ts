@@ -12,7 +12,7 @@
 import { HitResult, isBonus, isHit, defaultHealthIncreaseFor } from './hitResult.ts';
 import type { JudgementResult, JudgementResultInit, JudgementDescriptor } from './judgementResult.ts';
 import { createJudgementResult, judgementProcessedTimeMs } from './judgementResult.ts';
-import { difficultyRange } from './difficultyInterpolation.ts';
+import { difficultyRange } from '../difficulty/difficultyRanges.ts';
 import { clamp } from './mathUtils.ts';
 
 /** 判定失败检查允许 mod 层否决（NoFail）或追加（Accuracy Challenge）——镜像官方
