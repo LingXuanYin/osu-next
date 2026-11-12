@@ -3,6 +3,8 @@
 // 真正"这次输入该怎么处理"的判断都在这里，方便脱离 DOM 单独测试。
 
 import { chordEquals, findConflict, validateBinding, type BindValidation, type Conflict, type KeyChord, type PhysicalKey, type Slot } from './keybinds.ts'
+import { t } from '../i18n/index.ts'
+import { ActionStrings } from '../i18n/strings/actions.ts'
 
 /**
  * 捕获一次组合键：从"第一个键按下"到"任意一个键释放"之间，记录**曾经同时按住过的最大物理键
@@ -40,7 +42,7 @@ export class ChordCapture {
 }
 
 export function formatSlot(slot: Slot): string {
-  if (!slot) return '(空)'
+  if (!slot) return t(ActionStrings.noKeyBinding)
   return slot.keys
     .map((k) => k.charAt(0).toUpperCase() + k.slice(1))
     .join('+')

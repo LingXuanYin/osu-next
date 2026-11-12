@@ -70,7 +70,7 @@ interface Dec {
 /** 取 `sig` 位有效数字：`Convert.ToDecimal(double)` 用 15 位，`float` 用 7 位（推断，见文件头）。 */
 function toDec(x: number, sig: number): Dec {
   const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(x.toPrecision(sig))
-  if (match === null) throw new Error(`无法转成十进制：${x}`)
+  if (match === null) throw new Error(`Cannot convert to decimal: ${x}`)
   const sign = match[1] ?? ''
   const intPart = match[2] ?? '0'
   const frac = match[3] ?? ''
@@ -101,7 +101,7 @@ function clampTo(x: number, lo: number, hi: number): number {
 /** 数字设置的取值，官方 `BindableNumber.setValue`（`BindableNumber.cs:75-90`）：钳到 [min, max]、按精度取整（银行家舍入）、
  *  再钳一次。`min`、`max` 是调用时的域（`mute_combo_count` 的下限会随 `inverse_muting` 变）。 */
 export function normalizeNumberSetting(rule: NumberSettingRule, raw: number, min: number, max: number): number {
-  if (!Number.isFinite(raw)) throw new Error(`${rule.key}：不是有限数（${raw}）`)
+  if (!Number.isFinite(raw)) throw new Error(`${rule.key}: not a finite number (${raw})`)
   const sig = rule.kind === 'float' ? 7 : 15
   const clamped = clampTo(raw, min, max)
   return clampTo(roundToPrecision(toDec(clamped, sig), toDec(rule.precision, 15)), min, max)
@@ -141,7 +141,7 @@ export function difficultySettingBounds(rule: DifficultySettingRule, values: Mod
 
 function numberOf(draft: Draft, key: string): number {
   const v = draft[key]
-  if (typeof v !== 'number') throw new Error(`${key} 不是数字`)
+  if (typeof v !== 'number') throw new Error(`${key} is not a number`)
   return v
 }
 
@@ -159,25 +159,25 @@ export function numberSettingBounds(acronym: string, rule: NumberSettingRule, va
 /** 把 `raw` 转成这个设置的值：类型检查，数字走 `normalizeNumberSetting`。类型不对直接抛错（这是调用方的错，不是线上数据）。 */
 function coerce(acronym: string, rule: SettingRule, draft: Draft, raw: ModSettingValue): ModSettingValue {
   if (rule.kind === 'bool') {
-    if (typeof raw !== 'boolean') throw new Error(`${rule.key} 需要布尔值`)
+    if (typeof raw !== 'boolean') throw new Error(`${rule.key} needs a boolean`)
     return raw
   }
   if (rule.kind === 'enum') {
-    if (typeof raw !== 'string' || !rule.members.some((m) => m.value === raw)) throw new Error(`${rule.key} 不是已定义的成员：${String(raw)}`)
+    if (typeof raw !== 'string' || !rule.members.some((m) => m.value === raw)) throw new Error(`${rule.key} is not a defined member: ${String(raw)}`)
     return raw
   }
   if (rule.kind === 'difficulty') {
     // `DifficultyBindable.Value`（:114-129）：空就是空；数字先钳到扩展域（即使 Extended Limits 没开），不按精度取整。
     if (raw === null) return null
-    if (typeof raw !== 'number' || !Number.isFinite(raw)) throw new Error(`${rule.key} 需要数字或空`)
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) throw new Error(`${rule.key} needs a number or null`)
     return clampTo(raw, rule.extendedMin ?? rule.min, rule.extendedMax ?? rule.max)
   }
   if (rule.kind === 'seed') {
     if (raw === null) return null
-    if (!isSeedValue(raw)) throw new Error(`${rule.key} 需要 int32 整数或空：${String(raw)}`)
+    if (!isSeedValue(raw)) throw new Error(`${rule.key} needs an int32 integer or null: ${String(raw)}`)
     return raw
   }
-  if (typeof raw !== 'number') throw new Error(`${rule.key} 需要数字`)
+  if (typeof raw !== 'number') throw new Error(`${rule.key} needs a number`)
   const { min, max } = boundsOf(acronym, rule, draft)
   return normalizeNumberSetting(rule, raw, min, max)
 }
@@ -185,7 +185,7 @@ function coerce(acronym: string, rule: SettingRule, draft: Draft, raw: ModSettin
 /** 写入一个设置（官方的 `Value = …`）：取值；值没变就什么也不做（`Bindable.cs:99`）；变了就跑联动。 */
 function assign(acronym: string, rules: readonly SettingRule[], draft: Draft, key: string, raw: ModSettingValue): void {
   const rule = ruleByKey(rules, key)
-  if (rule === undefined) throw new Error(`${acronym} 没有设置 ${key}`)
+  if (rule === undefined) throw new Error(`${acronym} has no setting ${key}`)
   const next = coerce(acronym, rule, draft, raw)
   if (draft[key] === next) return
   draft[key] = next
@@ -196,7 +196,7 @@ function assign(acronym: string, rules: readonly SettingRule[], draft: Draft, ke
 function propagate(acronym: string, rules: readonly SettingRule[], draft: Draft, changedKey: string): void {
   const precisionOf = (key: string): number => {
     const rule = ruleByKey(rules, key)
-    if (rule === undefined || !(rule.kind === 'double' || rule.kind === 'float' || rule.kind === 'int')) throw new Error(`${key} 不是数字设置`)
+    if (rule === undefined || !(rule.kind === 'double' || rule.kind === 'float' || rule.kind === 'int')) throw new Error(`${key} is not a numeric setting`)
     return rule.precision
   }
   if (acronym === 'WU') {
@@ -248,11 +248,11 @@ export function setModSetting(mode: RulesetId, acronym: string, values: ModSetti
 function toWireValue(rule: SettingRule, value: ModSettingValue): number | boolean {
   if (rule.kind === 'enum') {
     const member = rule.members.find((m) => m.value === value)
-    if (member === undefined) throw new Error(`${rule.key} 不是已定义的成员：${String(value)}`)
+    if (member === undefined) throw new Error(`${rule.key} is not a defined member: ${String(value)}`)
     return member.official
   }
   if (typeof value === 'boolean' || typeof value === 'number') return value
-  throw new Error(`${rule.key} 的值类型不对或为空（默认值不写进线上形状）：${String(value)}`)
+  throw new Error(`${rule.key} has a wrong value type or is empty (defaults are not written to the wire shape): ${String(value)}`)
 }
 
 /** 线上值 → 内部值。类型不对，或枚举整数不是已定义的成员，返回 undefined（调用方保持默认）。 */
@@ -318,28 +318,28 @@ export function settingsOfSelected(mode: RulesetId, selected: SelectedModSetting
 /** 选中集合（可缺省）里某个 mod 的一个设置值；没有条目取规则表默认。该 mod 在这个模式没有这个键时抛错（调用方接错了）。 */
 export function settingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): ModSettingValue {
   const rule = ruleByKey(settingRulesFor(mode, acronym), key)
-  if (rule === undefined) throw new Error(`${mode} 的 ${acronym} 没有设置 ${key}`)
+  if (rule === undefined) throw new Error(`${acronym} in ${mode} has no setting ${key}`)
   return valueOrDefault(rule, selected?.[acronym] ?? {})
 }
 
 /** `settingOfSelected` 的数字版；值不是数字时抛错。 */
 export function numberSettingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): number {
   const value = settingOfSelected(mode, selected, acronym, key)
-  if (typeof value !== 'number') throw new Error(`${acronym}.${key} 不是数字`)
+  if (typeof value !== 'number') throw new Error(`${acronym}.${key} is not a number`)
   return value
 }
 
 /** `settingOfSelected` 的可空数字版（DA 的数值项）：空返回 null，不是数字也不是空时抛错。 */
 export function nullableNumberSettingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): number | null {
   const value = settingOfSelected(mode, selected, acronym, key)
-  if (value !== null && typeof value !== 'number') throw new Error(`${acronym}.${key} 不是数字`)
+  if (value !== null && typeof value !== 'number') throw new Error(`${acronym}.${key} is not a number`)
   return value
 }
 
 /** `settingOfSelected` 的布尔版；值不是布尔时抛错。 */
 export function boolSettingOfSelected(mode: RulesetId, selected: SelectedModSettings | undefined, acronym: string, key: string): boolean {
   const value = settingOfSelected(mode, selected, acronym, key)
-  if (typeof value !== 'boolean') throw new Error(`${acronym}.${key} 不是布尔`)
+  if (typeof value !== 'boolean') throw new Error(`${acronym}.${key} is not a boolean`)
   return value
 }
 

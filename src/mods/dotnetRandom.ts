@@ -79,11 +79,11 @@ export class DotNetRandom {
     if (minOrMax === undefined) return this.internalSample()
 
     if (maxValue === undefined) {
-      if (minOrMax < 0) throw new RangeError('maxValue 必须 >= 0（Random.cs:72）')
+      if (minOrMax < 0) throw new RangeError('maxValue must be >= 0 (Random.cs:72)')
       return Math.trunc(this.sample() * minOrMax)
     }
 
-    if (minOrMax > maxValue) throw new RangeError('minValue 不能大于 maxValue（Random.cs:90-91）')
+    if (minOrMax > maxValue) throw new RangeError('minValue must not be greater than maxValue (Random.cs:90-91)')
     // Net5CompatImpl.cs:32：`(long)maxValue - minValue`，JS 的 number 能精确表示。
     const range = maxValue - minOrMax
     if (range <= INT_MAX) return (Math.trunc(this.sample() * range) + minOrMax) | 0 // :33-34

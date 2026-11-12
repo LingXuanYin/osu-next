@@ -10,6 +10,8 @@
 //   · 上一次见到的速率 mod：选中集合或设置每变一次就记一次（选中里正好一个速率 mod 时记它的副本，否则保留旧的，:33-47）。
 
 import type { RulesetId } from '../beatmap/types.ts'
+import { t } from '../i18n/index.ts'
+import { ModsStrings } from '../i18n/strings/mods.ts'
 import { defaultModSettings, numberSettingOfSelected, setModSetting, settingRulesFor, settingsOfSelected, type ModSettingValues, type SelectedModSettings } from './modSettings.ts'
 
 const RATE_ADJUST = ['DT', 'NC', 'HT', 'DC'] as const
@@ -94,13 +96,13 @@ export function changeModSpeed(input: ModSpeedChangeInput): ModSpeedChange | nul
   if (conflicts) return null
 
   const speed = values.speed_change
-  if (typeof speed !== 'number') throw new Error(`${target}.speed_change 不是数字`)
+  if (typeof speed !== 'number') throw new Error(`${target}.speed_change is not a number`)
   return { acronyms: [...others, target], settings: { ...othersSettings, [target]: values }, toastSpeed: speed }
 }
 
 /** 提示文案。官方 `SpeedChangeToast`：标题 `ModSelectOverlayStrings.ModCustomisation`（Mod Customisation），正文
  *  `ToastStrings.SpeedChangedTo`（"Speed changed to {0:N2}x"），附加文字是两个热键的绑定（`SpeedChangeToast.cs:13-22`）。
- *  本仓的提示通道（`shell/notifications.ts`）只有一行文字，三段并成一行，措辞同 `settings/osd.ts` 的「名称：值」。 */
+ *  本仓的提示通道（`shell/notifications.ts`）只有一行文字，三段并成一行，措辞同 `settings/osd.ts` 的「名称：值」。33 段 C：文案在 `strings/mods.ts`，随界面语言走。 */
 export function speedChangeToastText(speed: number, increaseKeys: string, decreaseKeys: string): string {
-  return `Mod 定制：速度改为 ${speed.toFixed(2)}x（${increaseKeys} / ${decreaseKeys}）`
+  return t(ModsStrings.speedChangedToast, { speed: speed.toFixed(2), increaseKeys, decreaseKeys })
 }

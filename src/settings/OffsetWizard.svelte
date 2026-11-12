@@ -14,6 +14,9 @@
   import { jukebox } from '../shell/jukebox.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
+  import { t } from '../i18n/index.ts'
+  import { CommonStrings } from '../i18n/strings/common.ts'
+  import { OffsetStrings as O } from '../i18n/strings/offset.ts'
   import { getSetting, setSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
   import { settleOffsetMs, toClockUserOffsetMs } from './offset/offsetMath.ts'
@@ -177,9 +180,18 @@
   /** 中位数的白话：晚为正。 */
   function biasText(medianMs: number): string {
     const rounded = Math.round(medianMs)
-    if (rounded === 0) return '几乎没有偏差'
-    return `平均偏${rounded > 0 ? '晚' : '早'} ${Math.abs(rounded)} ms`
+    if (rounded === 0) return t(O.biasNone)
+    return t(rounded > 0 ? O.biasLate : O.biasEarly, { ms: Math.abs(rounded) })
   }
+
+  /** 句子里要嵌一个组件（定宽数字）的文案：参数里放一个哨兵，按它把译文切成前后两段，组件放在中间（各语言的语序不同，位置跟着译文走）。 */
+  const HOLE = '\u0001'
+  function aroundHole(text: string): [before: string, after: string] {
+    const at = text.indexOf(HOLE)
+    return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at + HOLE.length)]
+  }
+  const progressParts = $derived(aroundHole(t(O.wizardProgress, { count: HOLE, target: WIZARD_TARGET_TAPS })))
+  const lastTapParts = $derived(aroundHole(t(run.phase === 'running' && run.lastTap && !run.lastTap.counted ? O.wizardLastTapIgnored : O.wizardLastTap, { value: HOLE })))
 
   const progressRatio = $derived(Math.min(1, run.validTapCount / WIZARD_TARGET_TAPS))
   const warmingUp = $derived(phase === 'running' && run.phase === 'running' && run.lastTap === null && run.validTapCount === 0)
@@ -187,23 +199,23 @@
 
 <div class="wizard" data-testid="offset-wizard" data-phase={phase}>
   <div class="wizard-column">
-    <h1>偏移向导</h1>
+    <h1>{t(O.wizardTitle)}</h1>
 
     {#if phase === 'intro' || phase === 'starting'}
-      <p class="wizard-lead">跟着节拍器敲击，测出你的设备延迟，得到一个建议偏移。</p>
+      <p class="wizard-lead">{t(O.wizardLead)}</p>
       <ol class="wizard-steps">
-        <li>戴上平时玩游戏用的耳机或扬声器。</li>
-        <li>点「开始」，先听 {WIZARD_WARMUP_BEATS} 拍预热。</li>
-        <li>随后跟着每一拍按任意键（或点击圆圈），共记录 {WIZARD_TARGET_TAPS} 次。</li>
+        <li>{t(O.wizardStep1)}</li>
+        <li>{t(O.wizardStep2, { count: WIZARD_WARMUP_BEATS })}</li>
+        <li>{t(O.wizardStep3, { count: WIZARD_TARGET_TAPS })}</li>
       </ol>
-      <p class="wizard-note">按当前偏移 {offsetValueLabel(startOffsetMs)} 测量，结果要你确认之后才会写进设置。</p>
+      <p class="wizard-note">{t(O.wizardNote, { offset: offsetValueLabel(startOffsetMs) })}</p>
       <div class="wizard-actions">
-        <button type="button" class="wizard-button wizard-primary" disabled={phase === 'starting'} onclick={() => void start()} data-testid="offset-wizard-start">开始</button>
-        <button type="button" class="wizard-button" onclick={onClose} data-testid="offset-wizard-cancel">返回</button>
+        <button type="button" class="wizard-button wizard-primary" disabled={phase === 'starting'} onclick={() => void start()} data-testid="offset-wizard-start">{t(O.wizardStart)}</button>
+        <button type="button" class="wizard-button" onclick={onClose} data-testid="offset-wizard-cancel">{t(CommonStrings.back)}</button>
       </div>
     {:else if phase === 'running'}
       <p class="wizard-lead" data-testid="offset-wizard-status">
-        {#if warmingUp}先听拍子，跟上之后随时开始敲{:else}跟着每一拍敲击{/if}
+        {#if warmingUp}{t(O.wizardWarmingUp)}{:else}{t(O.wizardTapping)}{/if}
       </p>
       <!-- 圆圈是敲击区：点它与按键等价。脉冲跟着听到的点击走（`frame` 里按读数与当前偏移算）。 -->
       <button
@@ -211,7 +223,7 @@
         class="wizard-pad"
         style:--pulse={pulse}
         onpointerdown={onPadPointerDown}
-        aria-label="敲击区：跟着节拍点击或按任意键"
+        aria-label={t(O.wizardPadLabel)}
         data-testid="offset-wizard-pad"
       >
         <span class="wizard-pad-ring"></span>
@@ -221,33 +233,33 @@
         <div class="wizard-progress-fill" style:width="{progressRatio * 100}%"></div>
       </div>
       <p class="wizard-count" data-testid="offset-wizard-progress">
-        已记录 <FixedWidthText text={String(run.validTapCount)} /> / {WIZARD_TARGET_TAPS} 次
+        {progressParts[0]}<FixedWidthText text={String(run.validTapCount)} />{progressParts[1]}
       </p>
       <p class="wizard-last" data-testid="offset-wizard-last">
         {#if run.phase === 'running' && run.lastTap}
-          最近一次 <FixedWidthText text={`${signed(Math.round(run.lastTap.errorMs))} ms`} exclude={OFFSET_VALUE_PLAIN} />{run.lastTap.counted ? '' : '（不计入）'}
+          {lastTapParts[0]}<FixedWidthText text={`${signed(Math.round(run.lastTap.errorMs))} ms`} exclude={OFFSET_VALUE_PLAIN} />{lastTapParts[1]}
         {:else}
           &nbsp;
         {/if}
       </p>
       <div class="wizard-actions">
-        <button type="button" class="wizard-button" onclick={onClose} data-testid="offset-wizard-cancel">取消</button>
+        <button type="button" class="wizard-button" onclick={onClose} data-testid="offset-wizard-cancel">{t(O.wizardCancel)}</button>
       </div>
     {:else if phase === 'result' && run.phase === 'done'}
-      <p class="wizard-lead">测完了。{biasText(run.medianErrorMs)}（中位数，{run.validTapCount} 次有效敲击）。</p>
+      <p class="wizard-lead">{t(O.wizardResult, { bias: biasText(run.medianErrorMs), count: run.validTapCount })}</p>
       <p class="wizard-result" data-testid="offset-wizard-result"><FixedWidthText text={offsetValueLabel(run.suggestedOffsetMs)} exclude={OFFSET_VALUE_PLAIN} /></p>
-      <p class="wizard-note">当前偏移 {offsetValueLabel(startOffsetMs)} → 建议偏移 {offsetValueLabel(run.suggestedOffsetMs)}。点「应用」才会写进设置。</p>
+      <p class="wizard-note">{t(O.wizardSuggestion, { current: offsetValueLabel(startOffsetMs), suggested: offsetValueLabel(run.suggestedOffsetMs) })}</p>
       <div class="wizard-actions">
-        <button type="button" class="wizard-button wizard-primary" onclick={apply} data-testid="offset-wizard-apply">应用 {offsetValueLabel(run.suggestedOffsetMs)}</button>
-        <button type="button" class="wizard-button" onclick={() => void start()} data-testid="offset-wizard-retry">重新测试</button>
-        <button type="button" class="wizard-button" onclick={onClose} data-testid="offset-wizard-cancel">取消</button>
+        <button type="button" class="wizard-button wizard-primary" onclick={apply} data-testid="offset-wizard-apply">{t(O.wizardApply, { offset: offsetValueLabel(run.suggestedOffsetMs) })}</button>
+        <button type="button" class="wizard-button" onclick={() => void start()} data-testid="offset-wizard-retry">{t(O.wizardRetry)}</button>
+        <button type="button" class="wizard-button" onclick={onClose} data-testid="offset-wizard-cancel">{t(O.wizardCancel)}</button>
       </div>
     {:else}
-      <p class="wizard-lead" data-testid="offset-wizard-failed">有效敲击只有 {run.validTapCount} 次，至少要 {WIZARD_MIN_VALID_TAPS} 次才能给出结果。</p>
-      <p class="wizard-note">前 {WIZARD_WARMUP_BEATS} 拍不计；跟着每一拍敲，不用急着对准。</p>
+      <p class="wizard-lead" data-testid="offset-wizard-failed">{t(O.wizardFailed, { count: run.validTapCount, min: WIZARD_MIN_VALID_TAPS })}</p>
+      <p class="wizard-note">{t(O.wizardFailedNote, { warmup: WIZARD_WARMUP_BEATS })}</p>
       <div class="wizard-actions">
-        <button type="button" class="wizard-button wizard-primary" onclick={() => void start()} data-testid="offset-wizard-retry">重新测试</button>
-        <button type="button" class="wizard-button" onclick={onClose} data-testid="offset-wizard-cancel">返回</button>
+        <button type="button" class="wizard-button wizard-primary" onclick={() => void start()} data-testid="offset-wizard-retry">{t(O.wizardRetry)}</button>
+        <button type="button" class="wizard-button" onclick={onClose} data-testid="offset-wizard-cancel">{t(CommonStrings.back)}</button>
       </div>
     {/if}
   </div>
