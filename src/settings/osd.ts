@@ -19,7 +19,7 @@
 //   · 灯：bool 一个灯、亮 = 真；enum 每个值一个灯、只亮当前值（TrackedSettingToast.cs:66-77）。
 //   · 音乐热键的提示（`MusicActionToast`，MusicKeyBindingHandler.cs:83-97）走同一个通道：`describeMusicToast`。
 //
-// 声音（`UI/osd-on`、`osd-off`、`osd-change`，TrackedSettingToast.cs:104-131）样本属于 `osu-resources`，归 44（D401），这里不播。
+// 声音（TrackedSettingToast.cs:93-131）：44 段 E 在 `osdSounds.ts`，由 `OnScreenDisplay.svelte` 在提示出现时播；音乐热键的提示（`silent`）没有声音。
 
 import { SETTINGS_SCHEMA, TRACKED_SETTING_KEYS, type SettingKey, type SettingDefinition } from './schema.ts'
 import { getSetting, subscribeSetting } from './store.ts'
@@ -139,6 +139,8 @@ export interface OsdToast {
   readonly shortcut: string
   /** 每个灯亮不亮；空数组 = 没有灯（官方 optionCount 为 0，值的文字居中）。 */
   readonly lights: readonly boolean[]
+  /** 不出声：音乐热键的提示（官方 `MusicActionToast : Toast`）没有声音，只有 `TrackedSettingToast` 有（`osdSounds.ts`）。 */
+  readonly silent?: boolean
 }
 
 /** 追踪集某个设置改成 `value` 时的提示内容（纯函数）。入参是 schema 里的定义对象。 */
@@ -160,6 +162,7 @@ export function describeMusicToast(action: MusicAction, result: MusicToast, over
     value: t(MUSIC_TOAST_TEXT[result]),
     shortcut: bindingText(overrides, 'audioControl', action),
     lights: [],
+    silent: true,
   }
 }
 

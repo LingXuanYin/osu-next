@@ -83,6 +83,9 @@
   import { subscribe, dismiss, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, type NotificationItem } from './notifications.ts'
   import Icon from './Icon.svelte'
   import LoadingSpinner from './LoadingSpinner.svelte'
+  // 44 段 E：关闭钮是官方 `Notification.CloseButton : OsuClickableContainer`（`Notification.cs:400`，缺省悬停加点击）；卡片本身没有悬停 / 点击音。
+  // 弹出 / 关闭 / 取消音在 `notifications.ts`（`notificationSounds.ts`）。
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
   import { t } from '../i18n/index.ts'
   import { ShellStrings } from '../i18n/strings/shell.ts'
 
@@ -251,6 +254,7 @@
         <button
           type="button"
           class="dismiss"
+          use:hoverClickSounds={{ set: 'default', tag: 'notification-dismiss' }}
           onclick={(event) => {
             event.stopPropagation() // 这一下点击归按钮，不再冒泡成卡片自己的 `activate`
             requestClose(item.id)
