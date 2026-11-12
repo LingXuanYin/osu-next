@@ -28,15 +28,13 @@
 // 这里的加强不构成"偏离数值 parity"，因为压根没有可比的数值 parity 基线。
 //
 // **有意的范围缩减**（延续 16 号票同款范围声明，21 号票收口）：
-//   - `osuComboGroup`/`osuIsUnhitSliderTail` 仍然不传给 `JudgementResult`——`OsuHealthProcessor`
-//     因此拿不到连击组末端奖励血量，掉血模型比官方略保守（血只会更低不会更高）。`osuSliderPart`
-//     照传（tick 用 'tick'，折返/尾用 'end'，见 `healthProcessor.ts` 的分档表）。
 //   - 失败流程由 21 号票落地：16 号票时期那行 `addFailVeto(() => false)`（等价 NoFail 的占位，
 //     用来让曳光弹阶段永不失败）**已移除**，血量归零现在会真的判定失败。
-//   - 滑条容器自身的 `OsuIgnoreJudgement`（非 classic 行为下 MaxResult=IgnoreHit）**不建模**：
-//     `IgnoreHit`/`IgnoreMiss` 都不落在 `isScorable` 的可计分区间内，`defaultHealthIncreaseFor`
-//     对它们也返回 0——对总分/准确率/血量三者的贡献恒为零，省略它不改变任何可观察指标，
-//     只是少了一条"逻辑上存在但数值上必然是 0"的判定记录。
+//   - 滑条容器自身的 `OsuIgnoreJudgement`（非 classic 行为下 MaxResult=IgnoreHit）**不建模**为一条判定：
+//     `IgnoreHit`/`IgnoreMiss` 都不落在 `isScorable` 的可计分区间内，对总分/准确率的贡献恒为零。它对血量的
+//     作用（连击组的 NewCombo 重置与 LastInCombo 奖励，`OsuHealthProcessor.cs:28-65`）挂在滑条尾的判定上
+//     （`JudgementResult.osuSliderContainer`，51 R1 / P1-38），由 `OsuHealthProcessor` 紧接在尾之后结算；
+//     与官方只差结算时刻——官方在尾判完且到达滑条结束时刻那一帧才判容器，尾命中时最多早 36 ms（`TAIL_LENIENCY_MS`）。
 //   - "晚按头之后同一按键需要保持不放才能继续跟踪"这条"打头键"规则——`SliderInputManager` 的
 //     `timeToAcceptAnyKeyAfter`/`isValidTrackingAction`（`:231-247`/`:276-290`）——**24e 号票起
 //     已建模**（DEBTS D25，见 `isValidTrackingKeyAt`/`OsuSliderState.headHitAction`
@@ -108,6 +106,10 @@ const RELAX_LENIENCY_MS = 12
 /** 官方 `SliderEventGenerator.TAIL_LENIENCY`：滑条尾允许在名义结束时间前这么多毫秒就被追认命中，
  *  但不能提前判 miss（miss 仍然要等到 `timeOffset >= 0`，见 `advanceSlider` 头注释）。 */
 const TAIL_LENIENCY_MS = -36
+
+/** 51 R1（P1-38）：嵌套物件（滑条头 / tick / 折返 / 尾、转盘 tick）也是 `OsuHitObject`，同样进连击组状态机，
+ *  但 `NewCombo` / `LastInCombo` 只在顶层物件上设（`OsuHitObject.UpdateComboInformation` 只对顶层调用，`Slider.cs:176-224` 建嵌套物件时不设）。 */
+const NESTED_COMBO_GROUP = { newCombo: false, lastInCombo: false } as const
 
 /** 转盘 RPM 窗口（`SpinnerSpmCalculator.spm_count_duration`），仅用于 HUD 显示，无判定意义。 */
 const RPM_WINDOW_MS = 595
@@ -228,8 +230,9 @@ export interface OsuSliderState {
   readonly nested: readonly OsuSliderNestedState[]
   /** 滑条曲线几何（相对头部的坐标），`ballPositionAt` 用它求任意时刻的球体位置。 */
   readonly geometry: SliderGeometry
-  /** 当前是否处于跟踪状态——每次 `advance()` 更新，供渲染器决定跟随圈是否高亮/滑条球是否显示。
-   *  纯展示用途，不驱动判定本身（判定按各嵌套物件自己到期的历史时刻单独查询，见文件头注释）。 */
+  /** 当前是否处于跟踪状态——每次 `advance()` 更新（打中头时 `postProcessHeadJudgement` 也会更新），供渲染器决定
+   *  跟随圈是否高亮/滑条球是否显示。判定按各嵌套物件自己到期的历史时刻查询光标，跟随区的半径则由它选
+   *  （迟滞，见 `isTrackingAt`）。 */
   tracking: boolean
   /** 17b S1 裁定 1d：追踪状态切换的时刻（`advanceSlider` 里 `tracking` 变化时追加 `{timeMs, tracking}`，
    *  按 `timeMs` 非降序）。`seekTo()` 删去回放起点及之后的记录，再从保留的最后一条重算 `tracking`。 */
@@ -497,6 +500,13 @@ export class OsuRuleset implements ModeRuleset {
   private beatmapCircleSize: number | null = null
   /** 17b S1 裁定 1a：被挡回的按下（note lock / 太早）的只追加历史，`applyInput` 写入，`seekTo()` 按 `timeMs <= targetMs` 过滤。 */
   private rejectedPressLog: RejectedPress[] = []
+  /** 51 R1（P1-38）：连击组的最后一个顶层物件（普通圆圈 / 滑条 / 转盘，官方 `LastInCombo`），`loadBeatmap` 写入。 */
+  private comboEnds: Set<OsuCircleState | OsuSliderState | OsuSpinnerState> = new Set()
+
+  /** 顶层物件的 `osuComboGroup`（官方 `IHasComboInformation` 的 `NewCombo` / `LastInCombo`，`OsuHealthProcessor.cs:28-51`）。 */
+  private comboGroupOf(top: OsuCircleState | OsuSliderState | OsuSpinnerState): { newCombo: boolean; lastInCombo: boolean } {
+    return { newCombo: top.newCombo, lastInCombo: this.comboEnds.has(top) }
+  }
 
   /** 17b S1 裁定 1a：被挡回的按下（只读，按 `timeMs` 非降序）。 */
   get rejectedPresses(): readonly RejectedPress[] {
@@ -543,6 +553,13 @@ export class OsuRuleset implements ModeRuleset {
     // 39e（D375、D378）：连击信息统一由官方 UpdateComboInformation 的移植给出（osu 与 catch 共用同一个函数）。
     // 22f：连击信息按物件顺序取（下标），不按物件引用——RD 在堆叠之后换了物件，但顺序与连击标记不变。
     const comboInformation = computeComboInformation(beatmap.hitObjects)
+    // 51 R1（P1-38）：官方 `OsuHitObject.UpdateComboInformation`（:196-204）在下一个物件开新连击时把本物件记成 LastInCombo；
+    // 谱面最后一个物件没有下一个，不是。开新连击的（非转盘）物件 `indexInCurrentCombo` 恰为 0。
+    const lastInComboAt = (order: number): boolean => {
+      const next = beatmap.hitObjects[order + 1]
+      return next !== undefined && next.kind !== 'spinner' && comboInformation[order + 1]?.indexInCurrentCombo === 0
+    }
+    this.comboEnds = new Set()
 
     // 22f：官方相位 `WorkingBeatmap.cs:345-349`——RD 是 `IApplicableToBeatmap`，排在堆叠（PostProcess）之后，不重算堆叠高度。
     const stackedBeforeMods = computeStacking(beatmap)
@@ -591,6 +608,7 @@ export class OsuRuleset implements ModeRuleset {
           judgedAtMs: null,
         }
         circles.push(c)
+        if (lastInComboAt(order)) this.comboEnds.add(c)
         descriptors.push({ maxResult: HitResult.Great, hasHitWindows: true, endTimeMs: c.time, gameplayRate: 1 })
       } else if (object.kind === 'slider') {
         const model = buildSliderModel(beatmap, object)
@@ -671,6 +689,7 @@ export class OsuRuleset implements ModeRuleset {
 
         circles.push(head)
         sliders.push(slider)
+        if (lastInComboAt(order)) this.comboEnds.add(slider)
         descriptors.push({ maxResult: HitResult.Great, hasHitWindows: true, endTimeMs: head.time, gameplayRate: 1 })
         for (const n of nested) {
           const maxResult = n.kind === 'tail' ? HitResult.SliderTailHit : HitResult.LargeTickHit
@@ -737,6 +756,7 @@ export class OsuRuleset implements ModeRuleset {
           scale,
         }
         spinners.push(spinner)
+        if (lastInComboAt(order)) this.comboEnds.add(spinner)
         for (const t of ticks) {
           const maxResult = t.kind === 'bonus' ? HitResult.LargeBonus : HitResult.SmallBonus
           descriptors.push({ maxResult, hasHitWindows: false, endTimeMs: t.nominalTime, gameplayRate: 1 })
@@ -1337,6 +1357,7 @@ export class OsuRuleset implements ModeRuleset {
     this.beatmapControlPoints = null
     this.beatmapCircleSize = null
     this.rejectedPressLog = []
+    this.comboEnds = new Set()
   }
 
   /** 渲染器只读消费——普通圆圈与滑条头混在一起（渲染表现相同，见 `OsuCircleState.sliderRef` 注释）。 */
@@ -1473,6 +1494,7 @@ export class OsuRuleset implements ModeRuleset {
       position: positions.cursorAtHit,
       hitObject: circle,
       hasHitWindows: true,
+      osuComboGroup: circle.sliderRef ? NESTED_COMBO_GROUP : this.comboGroupOf(circle),
     }
     const judgementResult: JudgementResult = createJudgementResult(init)
     this.applyAndTrack(
@@ -1601,8 +1623,10 @@ export class OsuRuleset implements ModeRuleset {
   /** 官方 `SliderInputManager.IsMouseInFollowArea` + `updateTracking` 的合并简化版：是否处于
    *  按下状态、且光标落在跟随圈内。不检查头是否已判定——那是嵌套物件解析判定的独立前置条件
    *  （官方同样如此，Tracking 本身与头判定与否无关，见文件头注释）。「按下状态」24e 号票起改读
-   *  `isValidTrackingKeyAt`（打头键规则），不再是单纯的 `cursor.isDownAt`。 */
-  private isTrackingAt(slider: OsuSliderState, timeMs: number): boolean {
+   *  `isValidTrackingKeyAt`（打头键规则），不再是单纯的 `cursor.isDownAt`。
+   *  `expanded` 是官方 `getFollowRadius(expanded)`（`SliderInputManager.cs:202-210`）：已在追踪时用 2.4× 的跟随区，
+   *  没在追踪时用 1× 球半径（`:75` `IsMouseInFollowArea(Tracking)`，51 R1 / P1-37）。 */
+  private isTrackingAt(slider: OsuSliderState, timeMs: number, expanded: boolean): boolean {
     if (timeMs < slider.startTime || timeMs > slider.endTime) return false
     if (!this.isValidTrackingKeyAt(slider, timeMs)) return false
     const pos = this.cursor.positionAt(timeMs)
@@ -1610,14 +1634,21 @@ export class OsuRuleset implements ModeRuleset {
     const ball = this.ballPositionAt(slider, timeMs)
     const dx = pos.x - ball.x
     const dy = pos.y - ball.y
-    return dx * dx + dy * dy <= slider.followRadius * slider.followRadius
+    const radius = expanded ? slider.followRadius : slider.radius
+    return dx * dx + dy * dy <= radius * radius
+  }
+
+  /** 17b S1 裁定 1d：只在值真的变化时记一次切换时刻（同值的重复求值不记）。 */
+  private setTracking(slider: OsuSliderState, tracking: boolean, timeMs: number): void {
+    if (tracking !== slider.tracking) slider.trackingTransitions.push({ timeMs, tracking })
+    slider.tracking = tracking
   }
 
   private advanceSlider(slider: OsuSliderState, trackTimeMs: number, exclusive = false): void {
-    // 17b S1 裁定 1d：只在值真的变化时记一次切换时刻（同值的重复求值不记）。
-    const tracking = this.isTrackingAt(slider, trackTimeMs)
-    if (tracking !== slider.tracking) slider.trackingTransitions.push({ timeMs: trackTimeMs, tracking })
-    slider.tracking = tracking
+    // 迟滞（P1-37）：本次求值（含下面到期的嵌套物件）都以上一次求值的追踪状态选半径，对应官方每帧
+    // `updateTracking(IsMouseInFollowArea(Tracking))` 读的是上一帧的 `Tracking`。
+    const wasTracking = slider.tracking
+    this.setTracking(slider, this.isTrackingAt(slider, trackTimeMs, wasTracking), trackTimeMs)
     // 28b-fix 号：`DrawableSlider.Update()` 每帧重新断言"现在该不该在响"（不是边缘触发）——
     // `soundListener` 缺席（未装配/已卸载）时不做无意义的位置计算。
     if (this.soundListener) {
@@ -1642,8 +1673,8 @@ export class OsuRuleset implements ModeRuleset {
         if (exclusive ? timeOffset <= 0 : timeOffset < 0) break // 后续条目按时间升序排列，还没到期，直接停止扫描
         if (!slider.head.judged) break // 头还没判定：等下一帧（官方同样如此）
         const evalTime = Math.min(n.time, trackTimeMs)
-        const hit = this.isTrackingAt(slider, evalTime)
-        this.judgeSliderNested(n, hit ? HitResult.LargeTickHit : HitResult.LargeTickMiss, timeOffset, 0)
+        const hit = this.isTrackingAt(slider, evalTime, wasTracking)
+        this.judgeSliderNested(slider, n, hit ? HitResult.LargeTickHit : HitResult.LargeTickMiss, timeOffset, 0)
       } else {
         // tail：允许提前 TAIL_LENIENCY_MS 命中，但不提前 miss（见 SliderEventGenerator.TAIL_LENIENCY 注释）。
         const timeOffset = trackTimeMs - n.time
@@ -1652,10 +1683,10 @@ export class OsuRuleset implements ModeRuleset {
         if (priorUnjudged) break // 前面的 tick/repeat 必须先判定，官方 TryJudgeNestedObject 同款约束
         if (!slider.head.judged) break
         const evalTime = Math.min(n.time, trackTimeMs)
-        if (this.isTrackingAt(slider, evalTime)) {
-          this.judgeSliderNested(n, HitResult.SliderTailHit, timeOffset, TAIL_LENIENCY_MS)
+        if (this.isTrackingAt(slider, evalTime, wasTracking)) {
+          this.judgeSliderNested(slider, n, HitResult.SliderTailHit, timeOffset, TAIL_LENIENCY_MS)
         } else if (timeOffset >= 0) {
-          this.judgeSliderNested(n, defaultMinResultFor(HitResult.SliderTailHit), timeOffset, 0)
+          this.judgeSliderNested(slider, n, defaultMinResultFor(HitResult.SliderTailHit), timeOffset, 0)
         }
         // 否则：仍在宽限窗内且未跟踪——本帧不判，等下一帧再试。
       }
@@ -1705,7 +1736,6 @@ export class OsuRuleset implements ModeRuleset {
     if (dxBall * dxBall + dyBall * dyBall > r2) return
 
     const due = slider.nested.filter((n) => !n.judged && n.time <= hitTimeMs)
-    if (due.length === 0) return
 
     let allInRange = true
     for (const n of due) {
@@ -1720,14 +1750,19 @@ export class OsuRuleset implements ModeRuleset {
     for (const n of due) {
       const timeOffsetMs = hitTimeMs - n.time
       if (allInRange) {
-        this.judgeSliderNested(n, n.kind === 'tail' ? HitResult.SliderTailHit : HitResult.LargeTickHit, timeOffsetMs, n.kind === 'tail' ? TAIL_LENIENCY_MS : 0)
+        this.judgeSliderNested(slider, n, n.kind === 'tail' ? HitResult.SliderTailHit : HitResult.LargeTickHit, timeOffsetMs, n.kind === 'tail' ? TAIL_LENIENCY_MS : 0)
       } else {
-        this.judgeSliderNested(n, n.kind === 'tail' ? defaultMinResultFor(HitResult.SliderTailHit) : HitResult.LargeTickMiss, timeOffsetMs, 0)
+        this.judgeSliderNested(slider, n, n.kind === 'tail' ? defaultMinResultFor(HitResult.SliderTailHit) : HitResult.LargeTickMiss, timeOffsetMs, 0)
       }
     }
+
+    // `SliderInputManager.cs:136-139` `updateTracking(allTicksInRange || IsMouseInFollowArea(false))`：到期的都在跟随区内
+    // （或没有到期的）⇒ 按 2.4× 判（上面已确认在内）；否则只有光标在 1× 球半径内才开始追踪（51 R1 / P1-37）。
+    // 切换时刻记在头的判定时刻（投递键），与判定栈同一把钥匙，`seekTo()` 按它过滤。
+    this.setTracking(slider, this.isTrackingAt(slider, hitTimeMs, allInRange), slider.head.judgedAtMs ?? hitTimeMs)
   }
 
-  private judgeSliderNested(n: OsuSliderNestedState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number): void {
+  private judgeSliderNested(slider: OsuSliderState, n: OsuSliderNestedState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number): void {
     const judgedAtMs = this.deliveryKeyMs(n.time + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
@@ -1751,6 +1786,14 @@ export class OsuRuleset implements ModeRuleset {
       hitObject: n,
       hasHitWindows: false,
       osuSliderPart: n.kind === 'tick' ? 'tick' : 'end',
+      osuComboGroup: NESTED_COMBO_GROUP,
+      // `OsuHealthProcessor.cs:47-49`：没接住的滑条尾把这一组至多降到 Good。
+      osuIsUnhitSliderTail: n.kind === 'tail' && !isHit(result),
+      // 尾判完时头与全部 tick / 折返都已判完，滑条容器的判定（任一嵌套物件命中即 IgnoreHit，`DrawableSlider.cs:317-324`）此刻已定。
+      osuSliderContainer:
+        n.kind === 'tail'
+          ? { ...this.comboGroupOf(slider), isHit: (slider.head.result !== null && isHit(slider.head.result)) || slider.nested.some((x) => x.result !== null && isHit(x.result)) }
+          : undefined,
     })
     this.applyAndTrack(
       jr,
@@ -2001,6 +2044,7 @@ export class OsuRuleset implements ModeRuleset {
       gameplayRate: this.getGameplayRate(),
       hitObject: t,
       hasHitWindows: false,
+      osuComboGroup: NESTED_COMBO_GROUP,
     })
     // 28c-A 号更正：28b-fix 号那份"官方 SpinnerTick/SpinnerBonusTick 从未被赋值 Samples"的注释
     // 与源码矛盾——官方 `Spinner.cs:92-94` 明确给 `SpinnerBonusTick`（`kind==='bonus'`）赋了
@@ -2043,6 +2087,7 @@ export class OsuRuleset implements ModeRuleset {
       gameplayRate: this.getGameplayRate(),
       hitObject: spinner,
       hasHitWindows: false,
+      osuComboGroup: this.comboGroupOf(spinner),
     })
     this.applyAndTrack(
       jr,

@@ -70,6 +70,10 @@ export interface JudgementResult {
   readonly osuComboGroup?: { readonly newCombo: boolean; readonly lastInCombo: boolean };
   /** 命中的是否是"未接住的滑条尾"——HealthProcessor 把它特判为 Good 档而非 None。 */
   readonly osuIsUnhitSliderTail?: boolean;
+  /** 只挂在滑条尾的判定上：滑条容器自己的判定（官方 `OsuIgnoreJudgement`，`DrawableSlider.cs:317-324`，任一嵌套物件命中即
+   *  IgnoreHit，否则 IgnoreMiss）对血量的全部作用——连击组状态机里的 NewCombo 重置与 LastInCombo 奖励。本仓不建模容器判定
+   *  （见 `OsuRuleset.ts` 文件头），它的血量作用由 HealthProcessor 紧接在尾之后结算。 */
+  readonly osuSliderContainer?: { readonly newCombo: boolean; readonly lastInCombo: boolean; readonly isHit: boolean };
 
   // --- taiko 专用（TaikoHealthProcessor/TaikoScoreProcessor 消费） ---
   /** 决定 HealthIncreaseFor 用哪张表：普通音符/强击附加判定/鼓点连打 tick/华丽卷/纯占位判定。 */
@@ -100,6 +104,7 @@ export interface JudgementResultInit {
   osuSliderPart?: 'tick' | 'end';
   osuComboGroup?: { newCombo: boolean; lastInCombo: boolean };
   osuIsUnhitSliderTail?: boolean;
+  osuSliderContainer?: { newCombo: boolean; lastInCombo: boolean; isHit: boolean };
   taikoObjectKind?: 'normal' | 'strong' | 'drumRollTick' | 'swell' | 'ignore';
   taikoStrongParentIsDrumRollTick?: boolean;
   catchIsBananaShower?: boolean;
@@ -130,6 +135,7 @@ export function createJudgementResult(init: JudgementResultInit): JudgementResul
     osuSliderPart: init.osuSliderPart,
     osuComboGroup: init.osuComboGroup,
     osuIsUnhitSliderTail: init.osuIsUnhitSliderTail,
+    osuSliderContainer: init.osuSliderContainer,
     taikoObjectKind: init.taikoObjectKind,
     taikoStrongParentIsDrumRollTick: init.taikoStrongParentIsDrumRollTick,
     catchIsBananaShower: init.catchIsBananaShower,
