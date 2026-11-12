@@ -29,6 +29,8 @@ const CLICK_FLASH_MS = 1500
 const EASING_OUT_EXPO = 19
 /** 没有曲目时官方 BeatSyncedContainer 退回的 TimingControlPoint.DEFAULT（1000 ms 一拍）。 */
 const IDLE_BEAT_LENGTH_MS = 1000
+/** 同一个默认计时点的拍号（`TimingControlPoint.DEFAULT` 是 4/4）。 */
+const IDLE_TIME_SIGNATURE = 4
 
 /** kiai 闪光：从触发那一刻的 alpha 起，60 ms Out 升到 0.2·amp，再用一拍（线性）淡出到 0。 */
 export function kiaiFlashAlpha(startAlpha: number, amplitude: number, elapsedMs: number, beatLengthMs: number): number {
@@ -73,9 +75,15 @@ export interface LogoBeatValues {
   readonly impact: { readonly alpha: number; readonly scale: number }
 }
 
+/** `step` 报给调用方的新拍（官方 `OnNewBeat` 的 `beatIndex` 与 `timingPoint.TimeSignature.Numerator`，悬停心跳要用，`OsuLogo.cs:303-310`）。 */
+export interface LogoNewBeat {
+  readonly beatIndex: number
+  readonly timeSignature: number
+}
+
 export interface LogoBeat {
-  /** 每帧调用：读节拍来源（null = 没有曲目，退回 60 BPM 静息拍）判断是否有新拍；readMaxAmplitude 只在新拍上才调用，返回左右声道的最大振幅。 */
-  step(nowMs: number, source: BeatSyncSource | null, readMaxAmplitude: () => number): void
+  /** 每帧调用：读节拍来源（null = 没有曲目，退回 60 BPM 静息拍）判断是否有新拍；readMaxAmplitude 只在新拍上才调用，返回左右声道的最大振幅。这一帧触发了新拍就把它返回，否则 null。 */
+  step(nowMs: number, source: BeatSyncSource | null, readMaxAmplitude: () => number): LogoNewBeat | null
   /** 点击：在输入处理里同步调用，闪光层同帧置 0.4。 */
   click(nowMs: number): void
   /** 安排一次 Impact（开始时刻，时钟 ms）；同一个开始时刻重复安排不会重播。 */
@@ -123,19 +131,25 @@ export function createLogoBeat(): LogoBeat {
       let beatIndex: number
       let beatLengthMs: number
       let kiai: boolean
+      let timeSignature: number
       if (source !== null) {
         const beat = latestTriggeredBeat(source.controlPoints, source.trackTimeMs, LOGO_EARLY_ACTIVATION_MS)
         beatIndex = beat.beatIndex
         beatLengthMs = beat.beatLengthMs
         kiai = beat.kiai
+        // 与 `latestTriggeredBeat` 同一处查计时点（时钟 + early，`BeatSyncedContainer.cs:110,112`）。
+        timeSignature = source.controlPoints.timingPointAt(source.trackTimeMs + LOGO_EARLY_ACTIVATION_MS).timeSignature
       } else {
         beatIndex = computeBeatIndex(nowMs + LOGO_EARLY_ACTIVATION_MS, 0, IDLE_BEAT_LENGTH_MS)
         beatLengthMs = IDLE_BEAT_LENGTH_MS
         kiai = false
+        timeSignature = IDLE_TIME_SIGNATURE
       }
       const previous = lastBeatIndex
       lastBeatIndex = beatIndex
-      if (previous !== null && previous !== beatIndex) onNewBeat(nowMs, beatLengthMs, kiai, readMaxAmplitude())
+      if (previous === null || previous === beatIndex) return null
+      onNewBeat(nowMs, beatLengthMs, kiai, readMaxAmplitude())
+      return { beatIndex, timeSignature }
     },
     click(nowMs) {
       flash = { kind: 'click', startMs: nowMs, startAlpha: CLICK_FLASH_ALPHA, amplitude: 1, beatLengthMs: 0 }
