@@ -13,6 +13,8 @@
   import { t } from '../i18n/index.ts'
   import { ModsStrings } from '../i18n/strings/mods.ts'
   import ModPresetRows from './ModPresetRows.svelte'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
 
   interface AnchorRect {
     readonly left: number
@@ -59,6 +61,12 @@
   $effect(() => {
     setOverlayOpen('popover', true)
     return () => setOverlayOpen('popover', false)
+  })
+
+  // 44 段 C（E22，官方 `OsuPopover.PopIn / PopOut`，`OsuPopover.cs:53-75`）：弹出一定响；收起只在打开过时响（本组件挂上就是打开了，卸载就是收起）。
+  $effect(() => {
+    uiSounds.play({ sample: 'overlayPopIn', tag: 'mod-preset-popover' })
+    return () => uiSounds.play({ sample: 'overlayPopOut', tag: 'mod-preset-popover' })
   })
 
   // 落点：先挂上量尺寸，再放；锚点下方放得下就放下方，放不下放上方；水平与锚点左缘对齐，越界就往回移。
@@ -137,11 +145,11 @@
   </label>
   {#if kind === 'edit'}
     <div class="mp-rows" data-testid="mod-preset-rows"><ModPresetRows {rows} /></div>
-    <button type="button" class="mp-button mp-button-blue" data-testid="mod-preset-use-current" disabled={!canUseCurrent} onclick={() => (savedMods = presetModsOf(ruleset, selection))}>
+    <button type="button" class="mp-button mp-button-blue" data-testid="mod-preset-use-current" disabled={!canUseCurrent} use:hoverClickSounds={{ enabled: canUseCurrent, tag: 'mod-preset-use-current' }} onclick={() => (savedMods = presetModsOf(ruleset, selection))}>
       <span>{t(ModsStrings.useCurrentMods)}</span>
     </button>
   {/if}
-  <button type="button" class="mp-button mp-button-orange" data-testid="mod-preset-submit" disabled={!nameValid} onclick={submit}>
+  <button type="button" class="mp-button mp-button-orange" data-testid="mod-preset-submit" disabled={!nameValid} use:hoverClickSounds={{ enabled: nameValid, tag: 'mod-preset-submit' }} onclick={submit}>
     <span>{t(kind === 'add' ? ModsStrings.addPreset : ModsStrings.save)}</span>
   </button>
 </div>

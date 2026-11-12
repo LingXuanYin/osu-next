@@ -15,7 +15,9 @@
   import { analyserPeakAmplitude } from '../menu/menuKiai.ts'
   import { jukebox } from '../../shell/jukebox.ts'
   import { handoffNow } from './handoffClock.ts'
-  import { createLogoBeat } from './logoBeat.ts'
+  import { createLogoBeat, type LogoNewBeat } from './logoBeat.ts'
+  import { logoHeartbeat } from './logoHeartbeat.ts'
+  import { uiSounds } from '../../audio/ui/uiSounds.ts'
   import { logoLayer, registerSharedLogoFocus } from './logoLayerHost.ts'
   import type { LogoFrame } from './logoHandoff.ts'
   import type { LogoSlot } from './logoSlot.ts'
@@ -112,6 +114,24 @@
     writePulse(nowMs)
   }
 
+  /**
+   * 44 段 C（C11，官方 `OsuLogo.OnNewBeat`，`OsuLogo.cs:303-318`）：悬停在有点击动作的 logo 上时每拍一声（拍号的第一拍是 downbeat，其余 heartbeat，60 ms 后响）。
+   * 「有动作」：官方各屏都给 logo 设了 `Action`（选歌页即使不能开始也设，`SongSelect.cs:787`），只有片头（`IntroScreen` 不设）与只悬停的过渡屏没有；
+   * 本站对应持有者登记 `input: 'click'` 且不是片头。
+   */
+  function playHeartbeat(newBeat: LogoNewBeat, slot: LogoSlot | null): void {
+    const sound = logoHeartbeat(
+      {
+        beatIndex: newBeat.beatIndex,
+        timeSignature: newBeat.timeSignature,
+        hasAction: slot !== null && slot.input === 'click' && slot.owner !== 'intro',
+        hovered: menuLogo?.isHovered() === true,
+      },
+      () => uiSounds.random(),
+    )
+    if (sound !== null) uiSounds.play({ sample: sound.sample, pitch: sound.pitch, delayMs: sound.delayMs, tag: `logo-beat:${newBeat.beatIndex}` })
+  }
+
   function tick(): void {
     raf = requestAnimationFrame(tick)
     if (!layerEl || !logoEl) return
@@ -127,7 +147,8 @@
     }
     idle = slot === null && frame.alpha <= 0.0005
     lastFrame = frame
-    beat.step(nowMs, jukebox.beatSyncSource(), readMaxAmplitude)
+    const newBeat = beat.step(nowMs, jukebox.beatSyncSource(), readMaxAmplitude)
+    if (newBeat !== null) playHeartbeat(newBeat, slot)
     const impactAt = logoLayer.impactStartMs()
     if (impactAt !== null) beat.scheduleImpact(impactAt)
     render(frame, origin, slot, nowMs)

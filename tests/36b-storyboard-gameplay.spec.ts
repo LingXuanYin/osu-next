@@ -40,6 +40,7 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
 import { buildSolidColorPng, decodePng } from './helpers/pngTools'
 import { expectNear, probeRgb, sbToPage, stageBox, storyboardState } from './helpers/framebuffer36c'
+import { hideHudForPixels } from './helpers/pauseMenu'
 
 /** 默认 DimLevel 0.7 → 根 tint 0x4d（= 77/255），像素读数的乘数。 */
 const G = 77 / 255
@@ -447,6 +448,9 @@ test('36c（取代修复轮 3 的「canvas 空白处必须透明」）：游玩�
   await page.waitForFunction(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= 1300, {
     timeout: 5000,
   })
+  // 07b 起游玩 HUD 是官方 Argon 整套，盖在画布之上：分数（`ArgonSkin.cs:191-192`，原点 TopRight、位置 (250, 50)）的末位数字与两块斜切底板
+  // 正好落在故事板 (40,40) 上（1280×720 下页面 (220,60)；带 HUD 读到 (111,105,130)，不画 HUD 读到 (77,0,77)）。这里量的是画布像素，读数前不画 HUD（同 ae0620e4）。
+  await hideHudForPixels(page)
   const stage = await stageBox(page)
   const probe = sbToPage(stage, 40, 40)
   const [pr, pg, pb] = await probeRgb(page, probe.x, probe.y, 8)
