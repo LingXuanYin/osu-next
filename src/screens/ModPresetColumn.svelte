@@ -32,6 +32,10 @@
   import { generateId, ignoreReportedStorageFailure } from '../storage/kvStore.ts'
   import ModPresetPopover from './ModPresetPopover.svelte'
   import ModPresetRows from './ModPresetRows.svelte'
+  import { untrack } from 'svelte'
+  import { hoverSounds } from '../audio/ui/uiSoundActions.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { presetStateSounds } from './modSounds.ts'
 
   interface Props {
     mode: RulesetId
@@ -51,11 +55,15 @@
   // 编辑保存时就会静默失败（22j 端到端第一次运行查出）。下面带预设对象的状态同理。
   let presets = $state.raw<ModPreset[]>([])
   let loadToken = 0
+  /** 第一次读完预设列表（之后列表重载才算官方的「重新载入面板」）。 */
+  let listed = $state(false)
 
   async function reload(): Promise<void> {
     const token = ++loadToken
-    const listed = await listModPresets(store, mode)
-    if (token === loadToken) presets = listed
+    const next = await listModPresets(store, mode)
+    if (token !== loadToken) return
+    presets = next
+    listed = true
   }
 
   $effect(() => {
@@ -68,6 +76,33 @@
   })
 
   const selection = $derived({ acronyms: $activeModsStore.acronyms, settings: $activeModsStore.settings })
+
+  // 44 段 C（官方 `ModSelectPanel.playStateChangeSamples`，`ModSelectPanel.cs:187-215`）：预设卡的 `Active` 变了响开 / 关音，与悬停音共用 30 ms 时间戳，播后更新。
+  // 第一次读完列表只记基线（官方面板在浮层还隐藏时就载好了，`samplePlaybackDisabled` 为真）；之后列表重载（新建 / 编辑 / 删除 / 换模式）官方整批重新创建面板，
+  // 每张卡的 Active 从 false 起算，所以重载时拿空表当「之前」——已亮的卡各试一次，节流之后实际只响第一声。卡不在场（被搜索词过滤掉）不响。
+  let soundsList: readonly ModPreset[] | null = null
+  let soundsActive = new Map<string, boolean>()
+  $effect(() => {
+    const list = presets
+    const current = selection
+    const q = query
+    const ready = listed
+    untrack(() => {
+      const next = new Map(list.map((preset) => [preset.id, isPresetActive(preset, current)]))
+      const first = ready && soundsList === null
+      const previous = list !== soundsList ? new Map<string, boolean>() : soundsActive
+      soundsList = ready ? list : null
+      soundsActive = next
+      if (!ready || first) return
+      const present = (id: string): boolean => {
+        const preset = list.find((p) => p.id === id)
+        return preset !== undefined && presetMatchesSearch(preset, q)
+      }
+      for (const sample of presetStateSounds(previous, next, present)) {
+        if (uiSounds.useHoverStamp(30, true)) uiSounds.play({ sample, tag: 'mod-preset-check' })
+      }
+    })
+  })
 
   function toggle(preset: ModPreset): void {
     tip = null
@@ -198,6 +233,7 @@
           data-preset-name={preset.name}
           data-preset-id={preset.id}
           data-has-context-menu
+          use:hoverSounds={{ tag: 'mod-preset-card' }}
           onclick={() => toggle(preset)}
           oncontextmenu={(event) => openMenu(event, preset)}
           onmouseenter={(event) => showTip(event, preset)}
@@ -221,6 +257,7 @@
         aria-expanded={popover?.kind === 'add'}
         data-popover-anchor
         data-testid="mod-preset-add"
+        use:hoverSounds={{ tag: 'mod-preset-add' }}
         onclick={toggleAdd}>+</button>
     </div>
   </div>
