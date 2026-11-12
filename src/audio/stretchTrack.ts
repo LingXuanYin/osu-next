@@ -1,6 +1,9 @@
 // 23c：把解码好的音轨按 `tempo` 时间伸缩成一份新的 `AudioBuffer`（时长 = 原始 / tempo，音高不变）。算法在 `timeStretch.ts`，
 // 在 `timeStretchWorker.ts` 起的 worker 里跑（每次一个，算完即停）；结果交给 `AudioClock.useTimeStretchedTrack()`。
 
+import { LocalizedError } from '../i18n/localizedError.ts'
+import { GameplayStrings } from '../i18n/strings/gameplay.ts'
+
 export interface TimeStretchRequest {
   readonly channels: Float32Array[]
   readonly sampleRate: number
@@ -25,7 +28,8 @@ export function stretchTrack(context: BaseAudioContext, track: AudioBuffer, temp
     }
     worker.onerror = (event) => {
       worker.terminate()
-      reject(new Error(`Time-stretch worker error: ${event.message}`))
+      // 这条拒绝经游玩屏的装配失败错误条到达界面，所以走文案表（`message` 仍是英文）。
+      reject(new LocalizedError(GameplayStrings.errorTimeStretchWorker, { detail: event.message }))
     }
     const request: TimeStretchRequest = { channels, sampleRate: track.sampleRate, tempo }
     worker.postMessage(request, channels.map((c) => c.buffer))
