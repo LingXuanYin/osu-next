@@ -9,6 +9,17 @@
 //   · 屏幕是否要光标 / 是否在非鼠标输入时隐藏：`OsuGame.cs:1065`、`:1727`（`CursorVisible`，启动屏为假，`StartupScreen.cs:17`）、`:1810`（`HideMenuCursorOnNonMouseInput`，只有 `Player` 为真，`Player.cs:73`）。
 // 触屏分支（`GameplayCursorDuringTouch`）与官方一样不在本期（Q1）。
 import { MenuCursorMotion, type MenuCursorPose } from './menuCursorMotion.ts'
+import { cursorTapOnDown, cursorTapOnUp, cursorTapSound, type CursorTapSound } from '../audio/ui/uiSoundRules.ts'
+
+export interface CursorDisplayOptions {
+  readonly windowActive?: boolean
+  /** 44 E12：菜单光标的按下 / 松开点击音的出口（官方 `playTapSample`，`MenuCursorContainer.cs:237-248`）；不给就不出声。 */
+  readonly playTap?: (tap: CursorTapSound) => void
+  /** 点击音音高的随机源，缺省 `Math.random`；单测钉死用。 */
+  readonly random?: () => number
+  /** 视口宽度（像素），点击音声像的分母（官方 `DrawWidth`）；缺省读 `window.innerWidth`。 */
+  readonly viewportWidth?: () => number
+}
 
 /** 指针悬停的「元素链」只需要能往上走：DOM 的 `Element` 满足。单测用假节点。 */
 export interface HoverNode {
@@ -69,10 +80,37 @@ export class CursorDisplay {
   private lastFrameMs: number | null = null
 
   private readonly host: CursorDisplayHost
+  private readonly playTap: ((tap: CursorTapSound) => void) | undefined
+  private readonly random: () => number
+  private readonly viewportWidth: () => number
 
-  constructor(host: CursorDisplayHost, options?: { readonly windowActive?: boolean }) {
+  constructor(host: CursorDisplayHost, options?: CursorDisplayOptions) {
     this.host = host
     this.windowIsActive = options?.windowActive ?? true
+    this.playTap = options?.playTap
+    this.random = options?.random ?? Math.random
+    this.viewportWidth = options?.viewportWidth ?? (() => (typeof window === 'undefined' ? 0 : window.innerWidth))
+  }
+
+  // ---- 点击音（44 E12，官方 `MenuCursorContainer.OnMouseDown` / `OnMouseUp`，`MenuCursorContainer.cs:175-216`） ----
+
+  /**
+   * 任一鼠标键按下（官方每个键各一次 `OnMouseDown`，所以接线用 DOM 的 `mousedown`，不用只在第一个键上触发的 `pointerdown`）。
+   * 只在菜单光标是当前光标时响（官方 `State.Value == Visibility.Visible`，即 `menuActive`；空闲淡出不算，那只是 PopOut，State 仍是 Visible）。不节流。
+   */
+  buttonDown(): void {
+    const base = cursorTapOnDown(this.menuActive)
+    if (base !== null) this.emitTap(base)
+  }
+
+  /** 任一鼠标键松开；`buttonsRemaining` 是松开之后仍按着的键位掩码（DOM `MouseEvent.buttons`）。所有键都松开才播。 */
+  buttonUp(buttonsRemaining: number): void {
+    const base = cursorTapOnUp(this.menuActive, buttonsRemaining !== 0)
+    if (base !== null) this.emitTap(base)
+  }
+
+  private emitTap(base: number): void {
+    this.playTap?.(cursorTapSound(base, this.x, this.viewportWidth(), this.random))
   }
 
   // ---- 屏幕与窗口的状态 ----

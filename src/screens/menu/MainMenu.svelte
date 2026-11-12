@@ -58,6 +58,8 @@
     type FountainTriggerState,
     type FountainDirection,
   } from './menuKiai.ts'
+  import { uiSounds } from '../../audio/ui/uiSounds.ts'
+  import { logoSelectSample, mainMenuEntry, menuButtonTriggerSample, stageChangeSamples } from './menuSounds.ts'
   import MainMenuButton from './MainMenuButton.svelte'
   import StarFountain from './StarFountain.svelte'
   import MenuTipDisplay from './MenuTipDisplay.svelte'
@@ -174,6 +176,11 @@
     menuState = recordInteraction(menuState, now())
   }
 
+  /** 44：TopLevel → Initial 时的声音（官方 `ButtonSystem.updateLogoState` 的 swoosh，用户按返回时再加「回到 logo」，见 `menuSounds.ts`）。 */
+  function playStageChangeSounds(byUserBack: boolean): void {
+    for (const sample of stageChangeSamples({ from: 'topLevel', to: 'initial', byUserBack })) uiSounds.play({ sample, tag: 'menu-stage' })
+  }
+
   function handleActivateLogo(): void {
     // 修复轮 6 item 4（核实第 5 轮 E3(a)）：`MenuLogo.svelte` 的 `handleKeydown` 在 Enter/Space
     // 上直接 `e.preventDefault()` 后调用 `onActivate()`（这里），不经过浏览器原生的"聚焦按钮
@@ -198,6 +205,9 @@
     // 05e：这条规则在共享层（`logoLayer.ts` 看到主菜单的状态键从 Initial 变成 TopLevel 时安排 Impact，`logoBeat.ts` 画），本屏只改状态。
     // 并主动把键盘焦点送到「开始游玩」（本项目唯一的真正目的地），与鼠标后续点击到达同一个目标
     // （验收条件 3）。
+    // 44：logo 点击音（官方 `OsuLogo.OnClick` 在 `Action` 返回真时响，Initial → TopLevel 才返回真，`OsuLogo.cs:406-411`、`ButtonSystem.cs:397-399`）。
+    const logoSample = logoSelectSample('initial')
+    if (logoSample) uiSounds.play({ sample: logoSample, tag: 'menu-logo' })
     menuState = activateLogo(menuState, now())
     focusedIndex = 1
     buttonEls[1]?.focus()
@@ -207,6 +217,7 @@
    *  与 Esc 收起同一条路径（含把焦点还给 logo，避免焦点留在刚收起的「开始游玩」上）。 */
   export function returnToOsuLogo(): void {
     if (menuState.stage !== 'topLevel') return
+    playStageChangeSounds(false)
     menuState = collapseMenu(menuState, now())
     focusedIndex = 0
     returnFocusToLogo()
@@ -224,11 +235,14 @@
     if (overlayOpen || exiting) return
     // 05f 号票：官方 `trigger()`（`MainMenuButton.cs:284-294`）在点击与热键时都会闪一下，所以触发计数在这里 +1。
     settingsTriggers += 1
+    // 44：官方 `trigger()` 先播触发样本再调 clickAction（`MainMenuButton.cs:286-289`），没有音高随机、没有节流。
+    uiSounds.play({ sample: menuButtonTriggerSample('settings'), tag: 'menu-button-settings' })
     onSettings()
   }
   function handleActivatePlay(): void {
     if (overlayOpen || exiting) return
     playTriggers += 1
+    uiSounds.play({ sample: menuButtonTriggerSample('play'), tag: 'menu-button-play' })
     onPlay()
   }
 
@@ -347,6 +361,7 @@
     if (e.key === 'Escape') {
       if (menuState.stage === 'topLevel') {
         e.preventDefault()
+        playStageChangeSounds(true)
         menuState = collapseMenu(menuState, now())
         focusedIndex = 0
         returnFocusToLogo()
@@ -487,6 +502,8 @@
   }
 
   onMount(() => {
+    // 44：主菜单重现音（官方 `MainMenu.OnResuming`，`MainMenu.cs:388`）：第一次进入（Intro 之后，`OnEntering`）不响，之后每次从别的屏回来响。
+    if (mainMenuEntry.arrive()) uiSounds.play({ sample: 'menuReappearSwoosh', tag: 'menu-reappear' })
     // 浏览器自动播放限制：`jukebox.resume()` 内部的 `element.play()` 在页面还没有任何真实用户
     // 手势时可能被浏览器拒绝（返回被拒绝的 Promise，`resume()` 已经 `.catch(() => {})` 吞掉，
     // 不会抛到这里，但也不会重试）。下面已有的 `onGestureActivity`（首次真实指针/键盘输入）
@@ -517,6 +534,7 @@
       const justCollapsed = next !== menuState && next.stage === 'initial'
       menuState = next
       if (justCollapsed) {
+        playStageChangeSounds(false)
         focusedIndex = 0
         returnFocusToLogo()
       }

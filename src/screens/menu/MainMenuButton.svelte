@@ -10,6 +10,8 @@
   import Icon from '../../shell/Icon.svelte'
   import { resolveBeatSyncFrame, type BeatSyncSource } from '../../shell/beatSync.ts'
   import { applyEasing } from '../../storyboard/easing.ts'
+  import { uiSounds } from '../../audio/ui/uiSounds.ts'
+  import { MENU_BUTTON_HOVER_SAMPLE } from './menuSounds.ts'
 
   interface Props {
     role: 'settings' | 'play'
@@ -224,6 +226,8 @@
   function startHover(now: number): void {
     hovered = true
     prevPhase = -1
+    // 44（E6）：官方 `OnHover` 里 `sampleHover?.Play()`（`:228`），在展开态与宽度门槛两个前置之后；直接播，没有音高随机、没有节流、不经通用悬停音。
+    uiSounds.play({ sample: MENU_BUTTON_HOVER_SAMPLE, tag: `menu-button-hover:${role}` })
     resizeTo(INITIAL_WIDTH * HOVER_WIDTH_RATIO, now) // `:229`
     const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
     const untilNextBeat = (1 - beat.phase) * beat.beatLength // 官方 `TimeUntilNextBeat`

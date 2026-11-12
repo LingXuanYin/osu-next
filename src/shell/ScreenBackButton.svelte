@@ -13,6 +13,7 @@
   // `::before` 是官方 `ReceivePositionalInputAt`（`ScreenBackButton.cs:24-33`）的命中区外扩——向左、向下各延伸一个屏幕边距，
   // 这样点屏幕最左下角的那一个像素也算点中它。
   import Icon from './Icon.svelte'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
   import { t } from '../i18n/index.ts'
   import { CommonStrings } from '../i18n/strings/common.ts'
 
@@ -27,7 +28,8 @@
   let { testid, onclick, label }: Props = $props()
 </script>
 
-<button type="button" class="screen-back-button" data-testid={testid} {onclick}><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label ?? t(CommonStrings.back)}</button>
+<!-- 44（H 表返回键行）：官方 `ScreenBackButton : ShearedButton`（`ScreenBackButton.cs:18`），`ShearedButton` 自己建的是 `HoverClickSounds`（`ShearedButton.cs:129`），样本集 default。 -->
+<button type="button" class="screen-back-button" data-testid={testid} {onclick} use:hoverClickSounds={{ tag: `screen-back:${testid}` }}><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label ?? t(CommonStrings.back)}</button>
 
 <style>
   .screen-back-button {

@@ -2,6 +2,7 @@
 // 这里只做两件事：把 DOM 接成 `CursorDisplayHost`，并让 App（挂光标层、按屏幕开关）与游玩屏（登记提供者）共用同一个实例。
 // 单例在模块加载时构造，但构造不碰 DOM 以外的东西；`document` 只在宿主方法里与初始的窗口聚焦状态里读。
 import { CursorDisplay, type CursorDisplayHost } from './cursorDisplay.ts'
+import { uiSounds } from '../audio/ui/uiSounds.ts'
 
 /** 会占着输入焦点的 `<input>` 类型（点在这些上面时键盘输入归它，官方 `FocusedDrawable != null` 的对应）；复选框、滑块、按钮不算。 */
 const TEXT_ENTRY_INPUT_TYPES: ReadonlySet<string> = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number'])
@@ -19,4 +20,8 @@ const domHost: CursorDisplayHost = {
   inputFocused: textEntryFocused,
 }
 
-export const cursorDisplay = new CursorDisplay(domHost, { windowActive: typeof document === 'undefined' ? true : document.hasFocus() })
+// 44 E12：菜单光标的按下 / 松开点击音（官方 `MenuCursorContainer.playTapSample`）。样本 `cursorTap`；音量与音高随基准，声像随光标横向位置，见 `cursorDisplay.ts`。
+export const cursorDisplay = new CursorDisplay(domHost, {
+  windowActive: typeof document === 'undefined' ? true : document.hasFocus(),
+  playTap: (tap) => uiSounds.play({ sample: 'cursorTap', pitch: tap.pitch, volume: tap.volume, pan: tap.pan, tag: 'cursor-tap' }),
+})
