@@ -12,6 +12,10 @@
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import { t } from '../i18n/index.ts'
   import { SongSelectStrings } from '../i18n/strings/songSelect.ts'
+  // 44 C4：官方 `ShearedSliderBar` 是 `OsuSliderBar`（用户改值时的刻度音，`OsuSliderBar.cs:52-84`）加 `HoverClickSounds`（`ShearedSliderBar.cs:114`；禁用时点击播禁用样本）。
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { hoverSounds } from '../audio/ui/uiSoundActions.ts'
+  import { createSongSelectSounds } from './songSelectSounds.ts'
   import {
     boundFraction,
     pickBound,
@@ -58,9 +62,18 @@
   const inputs: Record<StarRangeBound, HTMLInputElement | undefined> = $state({ lower: undefined, upper: undefined })
   let drag: { bound: StarRangeBound; pointerId: number; grab: number } | null = $state(null)
 
+  // 刻度音：每个端点自己的采样器（官方 `lastSampleTime` / `lastSampleValue` 是每个滑条的字段，上下界各是一个滑条）。
+  const sounds = createSongSelectSounds(uiSounds)
+  const notch = { lower: sounds.notchSampler('star-range-notch'), upper: sounds.notchSampler('star-range-notch') }
+  /** 按下的位置与按住期间走过的最远水平距离：官方拖动之后不触发点击，点击音同样只在没拖动（不到 10 px）时响。 */
+  let pressX = 0
+  let pressMoved = 0
+
   function apply(bound: StarRangeBound, value: number): void {
     const next = bound === 'lower' ? setLower(range, value) : setUpper(range, value)
-    if (next !== range) onchange(next)
+    if (next === range) return
+    notch[bound].change(next[bound], boundFraction(next, bound))
+    onchange(next)
   }
 
   /** 轨道与端点的当前屏幕几何（像素）：端点宽读自 DOM，这样不必在 JS 里重算 `calc(var(--ss-u) * …)`。 */
@@ -83,7 +96,10 @@
   }
 
   function onPointerDown(event: PointerEvent): void {
+    if (disabled && event.button === 0) uiSounds.playClick('default', { button: 0, enabled: false, tag: 'star-range-click' })
     if (disabled || event.button !== 0 || !trackEl) return
+    pressX = event.clientX
+    pressMoved = 0
     const g = geometry()
     if (!g) return
     const bound = pickBound(event.clientX, centreOf('lower', g), centreOf('upper', g))
@@ -97,7 +113,15 @@
   }
 
   function onPointerMove(event: PointerEvent): void {
-    if (drag && event.pointerId === drag.pointerId) moveDragTo(event.clientX)
+    if (!drag || event.pointerId !== drag.pointerId) return
+    pressMoved = Math.max(pressMoved, Math.abs(event.clientX - pressX))
+    moveDragTo(event.clientX)
+  }
+
+  /** 抬起：没拖动（走过的距离不到 10 px）才是一次点击，响点击音。 */
+  function onPointerUp(event: PointerEvent): void {
+    if (drag && event.pointerId === drag.pointerId && pressMoved < 10) uiSounds.playClick('default', { button: 0, enabled: true, tag: 'star-range-click' })
+    endDrag(event)
   }
 
   function endDrag(event: PointerEvent): void {
@@ -118,9 +142,10 @@
     role="presentation"
     bind:this={trackEl}
     data-testid="star-range-track"
+    use:hoverSounds={{ enabled: !disabled, tag: 'star-range' }}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
-    onpointerup={endDrag}
+    onpointerup={onPointerUp}
     onpointercancel={endDrag}
     onlostpointercapture={endDrag}
   >
