@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test'
+import { firstRunDismissedStorage } from './tests/helpers/firstRunStorage41'
 
 // Headless-browser smoke test config (SPEC.md 阶段9 集成验收的自动化替代手段). Runs against a
 // production build served by `vite preview` — the same static output `vite build` would ship —
@@ -23,6 +24,10 @@ export default defineConfig({
     // 33：界面语言缺省按 navigator.languages 探测；存量 spec 读的是中文，所以全套固定在 zh-CN（`playwright.isolated.config.ts` 经 `...base.use` 继承这一处）。
     // 33 号票自己的 spec 用 `test.use({ locale })` 切别的语言。
     locale: 'zh-CN',
+    // 41：存量 spec 从空存储开始，首次运行向导会挡住主菜单。每个浏览器上下文预置「设置库里 showFirstRunSetup = false」（玩家走完向导后的真实状态），
+    // 产品代码里没有测试专用的分支。41 号 spec 用 `test.use({ storageState: FIRST_VISIT_STORAGE })` 覆盖，走新访客入口。机制与理由：`tools/local/README.md`「首次运行向导」。
+    // `playwright.isolated.config.ts` 换了端口，要按它自己的 origin 重新给一份。
+    storageState: firstRunDismissedStorage('http://localhost:4173'),
     trace: 'retain-on-failure',
   },
   webServer: {

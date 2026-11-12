@@ -10,12 +10,14 @@
 //     是托盘「是否展开」，不是「有没有浮层盖在上面」（`App.svelte` 里的注释已写明，`mainMenuOverlayOpen` 就是因为误把它折进来才
 //     彻底停摆）。若把它计入，开局就会屏蔽全部屏幕热键。所以 `App.svelte` 不设这一项；它在这里保留，给将来真有抢焦点面板时用。
 //   · 'offsetWizard' 偏移向导（09b，`App.svelte` 的 `offsetWizardOpen`，`src/settings/OffsetWizard.svelte`）：整屏叠在当前屏幕之上，敲击用的键归向导。
+//   · 'firstRunSetup' 首次运行向导（41，`App.svelte` 的 `firstRunState.open`，`src/shell/FirstRunSetup.svelte`）：官方是 `OsuFocusedOverlayContainer`（`WizardOverlay` → `ShearedOverlayContainer.cs:62`
+//     `BlockNonPositionalInput => true`），开着时背后的屏幕收不到键；Enter、Esc 归向导。
 //   · 'contextMenu' 右键菜单（43r，`src/shell/ContextMenu.svelte`）。官方菜单打开时持有焦点（`Menu.RequestsFocus`，framework `Menu.cs:651`），
 //     方向键 / Enter / Esc 归菜单，不再落到下面的选歌页上；`ContextMenu.svelte` 打开时登记、关闭或卸载时撤销。
 //   · 'popover'   带文本框的弹层（22j，`src/screens/ModPresetPopover.svelte`）。官方弹层打开时持有焦点；框里的 Backspace 是删字，
 //     不能落到选歌页上变成「全部取消」，Esc 只收弹层。弹层打开时登记、关闭或卸载时撤销。
 
-export type OverlayKind = 'settings' | 'jukebox' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown'
+export type OverlayKind = 'settings' | 'jukebox' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup'
 
 /** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
 export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boolean {

@@ -74,6 +74,8 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
   assert.deepEqual(
     SETTINGS_SUBSECTIONS.map((s) => s.id),
     [
+      // 41：官方 `GeneralSection.cs:24` 先加 `QuickActionSettings`，再加 `LanguageSettings`（`:25`）。
+      'general-quick-actions',
       'general-language',
       'input-binding',
       'input-mouse',
@@ -111,8 +113,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    52,
-    '33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1',
+    55,
+    '41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1',
   )
 })
 
@@ -468,7 +470,11 @@ test('17e：用户界面 > 通用的旋转与大小两项（GeneralSettings.cs:2
   // 小节标题「通用」吃掉词时小节里的项都留着（原值只有旋转与大小两项，见上）。
   // 05c 起「游玩」分区里也有一个「通用」小节（GameplaySection.cs:24-25，里面是星幕喷泉），官方两个分区各有一个 General，所以这个词两边的项都留着。
   // 33 段 A 起顶层还有官方的 General 分区（`GeneralSection.cs:15`，Header = CommonStrings.General），标题同样是「通用」，里面的语言三项也留着。
+  // 41 起 General 分区里还有「快捷操作」小节，分区标题吃掉「通用」，它的三项同样留着（排在语言之前，`GeneralSection.cs:24-25`）。
   assert.deepEqual(itemIds(searchSettings('通用').itemVisible), [
+    'run-setup-wizard',
+    'learn-more',
+    'report-issue',
     'language-select',
     'prefer-original-metadata',
     'prefer-24-hour-time',
@@ -504,9 +510,11 @@ test('音频 > 偏移调整（09b；官方 `OffsetSettings.cs:17-19`）：排在
     for (const id of ['audio-offset', 'audio-offset-apply', 'audio-offset-wizard']) assert.ok(itemIds(r.itemVisible).includes(id), `${term} → ${id}`)
   }
   // 这几个词只有这一节带：结果恰好是这一节。
-  for (const term of ['universal', 'latency', 'wizard', '校准']) {
+  for (const term of ['universal', 'latency', '校准']) {
     assert.deepEqual(subsectionIds(searchSettings(term).subsectionVisible), ['audio-offset'], term)
   }
+  // 41：「wizard」官方也有两处——偏移调整小节的 FilterTerms 带它（`OffsetSettings.cs:19`），「Run setup wizard」按钮的标签里也有它（`SettingsItem.FilterTerms` 含标签，`QuickActionSettings.cs:30`）。
+  assert.deepEqual(subsectionIds(searchSettings('wizard').subsectionVisible), ['general-quick-actions', 'audio-offset'])
 })
 
 test('05c：游玩 > 通用 里的「星幕喷泉」可被搜到（官方 GeneralSettings.cs:38-42），中英文关键词都行', () => {
@@ -522,8 +530,10 @@ test('05c：游玩 > 通用 里的「星幕喷泉」可被搜到（官方 Genera
 
 test('33 段 A：通用 > 语言（官方 GeneralSection.cs:25-26、LanguageSettings.cs:24-40）：三项顺序是语言下拉、优先原始语言元数据、24 小时制；分区与小节排在最前', () => {
   assert.equal(SETTINGS_SECTIONS[0]!.id, 'general')
-  assert.equal(SETTINGS_SUBSECTIONS[0]!.id, 'general-language')
-  assert.equal(SETTINGS_SUBSECTIONS[0]!.section, 'general')
+  // 41：快捷操作排在语言之前（`GeneralSection.cs:24-25`），所以语言是第二个小节。
+  assert.equal(SETTINGS_SUBSECTIONS[0]!.id, 'general-quick-actions')
+  assert.equal(SETTINGS_SUBSECTIONS[1]!.id, 'general-language')
+  assert.equal(SETTINGS_SUBSECTIONS[1]!.section, 'general')
   assert.deepEqual(
     SETTINGS_ITEMS.filter((it) => it.subsection === 'general-language').map((it) => it.id),
     ['language-select', 'prefer-original-metadata', 'prefer-24-hour-time'],

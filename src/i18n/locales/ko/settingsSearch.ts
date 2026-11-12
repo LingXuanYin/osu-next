@@ -26,6 +26,9 @@ export default {
   'settings.search.subsection_terms.input_binding': '키|단축키|키 설정',
   'settings.search.subsection_terms.audio_offset': '오프셋|지연|보정|마법사',
 
+  'settings.search.terms.run_setup_wizard': '첫 실행|초기|시작하기|가져오기|튜토리얼|추천 비트맵|마법사',
+  'settings.search.terms.learn_more': '도움말|자주 묻는 질문|저장소|프로젝트',
+  'settings.search.terms.report_issue': '피드백|버그|문제|신고',
   'settings.search.terms.language_select': '언어|표시 언어',
   'settings.search.terms.prefer_original_metadata': '메타데이터|원어|원본|로마자|유니코드',
   'settings.search.terms.prefer_24_hour_time': '24시간|시간|시계|24h',

@@ -26,6 +26,9 @@ export default {
   'settings.search.subsection_terms.input_binding': 'キー|キーバインド|ショートカット|キー設定',
   'settings.search.subsection_terms.audio_offset': 'オフセット|遅延|キャリブレーション|ウィザード',
 
+  'settings.search.terms.run_setup_wizard': '初回|セットアップ|はじめに|インポート|チュートリアル|おすすめビートマップ|ウィザード',
+  'settings.search.terms.learn_more': 'ヘルプ|よくある質問|リポジトリ|プロジェクト',
+  'settings.search.terms.report_issue': 'フィードバック|不具合|バグ|問題',
   'settings.search.terms.language_select': '言語|表示言語',
   'settings.search.terms.prefer_original_metadata': 'メタデータ|原語|オリジナル|ローマ字|ユニコード',
   'settings.search.terms.prefer_24_hour_time': '24時間|時間|時計|24h',
