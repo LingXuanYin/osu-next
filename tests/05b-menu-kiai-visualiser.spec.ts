@@ -681,6 +681,11 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
 
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
+  // 门禁修复 05b：05e 之后 logo 是共享层里的那一颗，从选歌页回到主菜单要走一段交接（`select>menu:resume`，释放 120 ms + 缩放 200 ms OutQuint），
+  // 途中直径 = 每单位 scale 的直径（选歌页基准 → 主菜单 200）按 scale 进度混合 × scale，会先冲过 200 再落回（约 201 px）。
+  // 下面 ② 取「全程最大条高」那一帧的几何，观测窗口一旦压到这段交接上，最大值那一帧就落在 D≈200.6–201 的途中，③ 的 D = 200 前提读成红，
+  // 精确峰值又只在那一帧复现（framesAtMax = 1）。等交接停稳再观测，与同文件修复轮 9 两条一致。
+  await waitForLogoSettled(page)
 
   // ① 振幅链路自检：分析器输入端的时域峰值 = WAV 写入的 A（下界 0.97：44.1k 下 13781.25Hz 的采样相位
   //    每 16 个样本循环一遍、只有 16 个相位，采样峰值最低 A·cos(π/16)≈0.981A；48k 下 147/512 互素、
