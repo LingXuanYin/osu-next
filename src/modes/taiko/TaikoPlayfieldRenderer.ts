@@ -696,11 +696,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 24b 号票：taiko Single Tap（SG）门——`Gameplay.svelte` 在装配/重开/关闭 mod 时调用，
    *  `null` 即关闭（`attachInput()` 里读到 `null` 直接放行，等价于未装 mod）。 */
   private singleTapGate: TaikoSingleTapGate | null = null
-  private lastGateTrackTimeMs = -Infinity
 
   setSingleTapGate(gate: TaikoSingleTapGate | null): void {
     this.singleTapGate = gate
-    this.lastGateTrackTimeMs = -Infinity
   }
 
   /**
@@ -1053,12 +1051,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const taiko = ruleset as TaikoRuleset
 
     // 24b 号票：SG 门每帧推进——`render()` 是本渲染器唯一每帧必经的入口，逐字对应官方
-    // `TaikoModSingleTap.Update()` 每帧调用一次（`taikoSingleTapGate.ts` 头注释）。`isRewinding`
-    // 用本地记的上一帧时刻推导，与 `Gameplay.svelte` 的 `lastTrackTimeMsForGate` 同一手法。
-    if (this.singleTapGate) {
-      this.singleTapGate.update(trackTimeMs, trackTimeMs < this.lastGateTrackTimeMs)
-      this.lastGateTrackTimeMs = trackTimeMs
-    }
+    // `TaikoModSingleTap.Update()` 每帧调用一次（`taikoSingleTapGate.ts` 头注释）。
+    this.singleTapGate?.update(trackTimeMs)
 
     const objects = taiko.objectStates
     this.lastObjects = objects
