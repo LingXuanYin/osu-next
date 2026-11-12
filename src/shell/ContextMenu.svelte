@@ -19,6 +19,9 @@
   import { tick, untrack } from 'svelte'
   import { setOverlayOpen } from './overlayGate.ts'
   import { placeContextMenu, type ContextMenuEntry } from './contextMenuLayout.ts'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { contextMenuSoundsOnChange } from './contextMenuSounds.ts'
 
   interface Props {
     open: boolean
@@ -75,6 +78,17 @@
         closing = false
         placement = null
       }, CLOSE_DELAY_MS + CLOSE_FADE_MS + 40)
+    })
+  })
+
+  // 44 段 C（C6，官方 `OsuContextMenu.cs:40-46` + `OsuMenu.cs:68-86` + `OsuMenuSamples.cs`）：`open` 由关变开响两声（点击样本 + 打开样本），由开变关响一声（关闭样本）。
+  // 只看 `open` 的变化：开着时再右键换位置（`open` 仍为真）官方菜单 `State` 不变，不重响；淡出期间卸载不算变化。
+  let soundOpen = false
+  $effect(() => {
+    const now = open
+    untrack(() => {
+      for (const sample of contextMenuSoundsOnChange(soundOpen, now)) uiSounds.play({ sample, tag: 'context-menu' })
+      soundOpen = now
     })
   })
 
@@ -215,7 +229,7 @@
       {#if entry.kind === 'spacer'}
         <div class="cm-spacer" role="separator"><span class="cm-spacer-line"></span></div>
       {:else}
-        <button type="button" class="cm-item" role="menuitem" data-testid={`context-menu-item-${entry.id}`} data-tone={entry.tone} onclick={() => select(entry.id)}>
+        <button type="button" class="cm-item" role="menuitem" data-testid={`context-menu-item-${entry.id}`} data-tone={entry.tone} use:hoverClickSounds={{ tag: `context-menu-item-${entry.id}` }} onclick={() => select(entry.id)}>
           <span class="cm-label" data-label={entry.label}><span class="cm-normal">{entry.label}</span></span>
         </button>
       {/if}

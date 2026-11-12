@@ -37,6 +37,12 @@
     type PanelModInfo,
   } from '../mods/modCustomisation.ts'
   import { difficultySettingBounds, numberSettingBounds, settingsOfSelected, type ModSettingValue, type SelectedModSettings } from '../mods/modSettings.ts'
+  // 44 段 C：界面音效。头部 = `ModCustomisationHeader : OsuClickableContainer`（缺省 `HoverClickSounds`，`Enabled` 绑头部的可用态）；复选框 = `OsuCheckbox`（`HoverSounds`，
+  // 用户改值响开 / 关音，`OsuCheckbox.cs:63,110-121`）；滑条 = `RoundedSliderBar`（悬停 + 点击，刻度音）；重置钮 = `RevertToDefaultButton : OsuClickableContainer`（只在不等于缺省时在场）。
+  // 文本框（种子）的打字反馈（官方 `OsuTextBox`）归段 E 的 `textInputSounds`，该 action 并入之后再接。
+  import { hoverClickSounds, hoverSounds } from '../audio/ui/uiSoundActions.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { hoverClickSoundsWhen, modSliderSounds } from './modSoundActions.ts'
 
   interface Props {
     mode: RulesetId
@@ -237,6 +243,7 @@
     bind:this={header}
     onpointerenter={expand}
     onclick={expand}
+    use:hoverClickSounds={{ enabled, tag: 'mod-customisation-header' }}
   >
     {#key flashKey}<span class="ss-customise-flash" class:is-on={flashKey > 0} aria-hidden="true"></span>{/key}
     <span class="ss-customise-title">{t(ModsStrings.customise)}</span>
@@ -268,13 +275,17 @@
               {@const id = `mod-setting-${lower}-${rule.key}`}
               {@const value = values[rule.key] ?? rule.default}
               {#if rule.kind === 'bool'}
-                <label class="ss-customise-item ss-customise-check">
+                <label class="ss-customise-item ss-customise-check" use:hoverSounds={{ tag: id }}>
                   <span>{rule.label}</span>
                   <input
                     type="checkbox"
                     data-testid={id}
                     checked={value === true}
-                    onchange={(e) => onChange(section.acronym, rule.key, (e.currentTarget as HTMLInputElement).checked)}
+                    onchange={(e) => {
+                      const checked = (e.currentTarget as HTMLInputElement).checked
+                      uiSounds.play({ sample: checked ? 'checkOn' : 'checkOff', tag: id })
+                      onChange(section.acronym, rule.key, checked)
+                    }}
                   />
                 </label>
               {:else if rule.kind === 'enum'}
@@ -308,6 +319,7 @@
                         title={t(ModsStrings.followBeatmap)}
                         aria-label={t(ModsStrings.followBeatmapFor, { label: rule.label })}
                         disabled={own === null}
+                        use:hoverClickSoundsWhen={{ when: own !== null, tag: `${id}-reset` }}
                         onclick={(e) => {
                           e.preventDefault()
                           onChange(section.acronym, rule.key, null)
@@ -322,6 +334,7 @@
                     max={bounds.max}
                     step={rule.precision}
                     value={shown}
+                    use:modSliderSounds={{ tag: id }}
                     oninput={(e) => onChange(section.acronym, rule.key, Number((e.currentTarget as HTMLInputElement).value))}
                   />
                 </label>
@@ -355,6 +368,7 @@
                     max={bounds.max}
                     step={rule.precision}
                     value={numberOf(value)}
+                    use:modSliderSounds={{ tag: id }}
                     oninput={(e) => onChange(section.acronym, rule.key, Number((e.currentTarget as HTMLInputElement).value))}
                   />
                 </label>
