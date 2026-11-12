@@ -322,6 +322,10 @@ function initScriptSource(): string {
 
     var nativeStart = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (when, offset) {
+      // 44 段 D：界面音效层（src/audio/ui）的样本最长 2.2 s（结算掌声）、暂停菜单的循环 2 s，超过下面的时长判据，所以光看时长会把它们当成新一局的主音轨
+      // （结算掌声在主音轨 stop 之后响，直接抛 pageerror；暂停循环同理）。主音轨只有 AudioClock 起播（start(when, offset)，恒带两个参数），界面音与其它一次性采样
+      // 都是 start() 或 start(when)。只有带 offset 的 start() 才可能是主音轨，其余一律放行、不认定。
+      if (arguments.length < 2) return nativeStart.apply(this, arguments);
       if (mainTrackBuffer === null) {
         // 还没认定主音轨——正常情况下这是页面/这一局的第一次 start()。时长判据只用来认主音轨：
         // 够长的 buffer 才认定；比主音轨短得多的一次性采样（打击音/节拍器/断连音、喷泉发射音等）
