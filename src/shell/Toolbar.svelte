@@ -27,6 +27,7 @@
   import { jukebox } from './jukebox.ts'
   import { applyMusicButtonWheel, volumeController } from './volumeShell.ts'
   import { attachBeatSync, type BeatSyncHandle } from './beatSync.ts'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
   import JukeboxPopover from './JukeboxPopover.svelte'
   import { t } from '../i18n/index.ts'
   import { ShellStrings } from '../i18n/strings/shell.ts'
@@ -391,7 +392,9 @@
 {#if !hidden}
   <div class="toolbar" data-testid="toolbar">
     <div class="toolbar-inner">
-      <button type="button" class="toolbar-btn" onclick={onHome} data-testid="toolbar-home">{t(ShellStrings.toolbarHome)}</button>
+      <!-- 44（H 表工具栏行）：官方 `ToolbarButton : OsuClickableContainer`（`ToolbarButton.cs:24`）默认挂 `HoverClickSounds`，样本集 default（`OsuClickableContainer.cs:31,59`）。
+           本仓工具栏的四个按钮（首页 / 点唱机 / 设置 / 通知）对应官方的 ToolbarHomeButton / ToolbarMusicButton / ToolbarSettingsButton / ToolbarNotificationButton，都是它的子类。 -->
+      <button type="button" class="toolbar-btn" onclick={onHome} data-testid="toolbar-home" use:hoverClickSounds={{ tag: 'toolbar-home' }}>{t(ShellStrings.toolbarHome)}</button>
 
       <div class="jukebox-anchor" bind:this={anchorEl}>
         <button
@@ -403,6 +406,7 @@
           aria-expanded={jukeboxOpen}
           aria-haspopup="true"
           data-testid="toolbar-jukebox-toggle"
+          use:hoverClickSounds={{ tag: 'toolbar-jukebox' }}
         >
           {t(ShellStrings.toolbarJukebox)}
         </button>
@@ -413,7 +417,7 @@
 
       <div class="toolbar-spacer"></div>
 
-      <button type="button" class="toolbar-btn" onclick={onSettings} aria-expanded={settingsOpen} data-testid="toolbar-settings">{t(ShellStrings.toolbarSettings)}</button>
+      <button type="button" class="toolbar-btn" onclick={onSettings} aria-expanded={settingsOpen} data-testid="toolbar-settings" use:hoverClickSounds={{ tag: 'toolbar-settings' }}>{t(ShellStrings.toolbarSettings)}</button>
 
       <button
         type="button"
@@ -422,6 +426,7 @@
         aria-label={t(ShellStrings.toolbarNotifications)}
         onclick={(e) => onNotifications(e.currentTarget)}
         data-testid="toolbar-notifications"
+        use:hoverClickSounds={{ tag: 'toolbar-notifications' }}
       >
         {t(ShellStrings.toolbarNotifications)}
         {#if pending > 0}

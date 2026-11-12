@@ -52,6 +52,12 @@
     const onPointerUp = (e: PointerEvent): void => cursorDisplay.pointerUp(e.clientX, e.clientY, e.buttons, now())
     const onKeyDown = (e: KeyboardEvent): void => cursorDisplay.keyDown(e.repeat, now())
     const onKeyUp = (): void => cursorDisplay.keyUp(now())
+    // 44 E12 点击音：每个鼠标键各响一次（官方每个键各一次 `OnMouseDown`），所以用 `mousedown` / `mouseup`，不用只在第一个键上触发的 `pointerdown`；
+    // `pointerdown` 先于 `mousedown` 到，光标位置（声像）已更新。
+    const onMouseDown = (): void => cursorDisplay.buttonDown()
+    const onMouseUp = (e: MouseEvent): void => cursorDisplay.buttonUp(e.buttons)
+    window.addEventListener('mousedown', onMouseDown, true)
+    window.addEventListener('mouseup', onMouseUp, true)
     window.addEventListener('pointermove', onPointerMove, true)
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('pointerup', onPointerUp, true)
@@ -103,6 +109,8 @@
 
     return () => {
       cancelAnimationFrame(raf)
+      window.removeEventListener('mousedown', onMouseDown, true)
+      window.removeEventListener('mouseup', onMouseUp, true)
       window.removeEventListener('pointermove', onPointerMove, true)
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('pointerup', onPointerUp, true)

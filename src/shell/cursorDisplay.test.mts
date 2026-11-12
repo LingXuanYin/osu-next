@@ -275,3 +275,104 @@ test('按住期间指针移动事件显示已经没有按键（窗口外松开�
   assert.equal(d.frame(3000 + 600).pose.scale, 1, '已回弹到 1')
   assert.equal(d.frame(3000 + 600).pose.additiveAlpha, 0, '叠层已淡出')
 })
+
+// ---- 44 段 A：E12 菜单光标点击音（官方 `MenuCursorContainer.OnMouseDown` / `OnMouseUp` / `playTapSample`，`MenuCursorContainer.cs:175-216`、`:237-248`） ----
+
+interface TapRecord {
+  readonly pitch: number
+  readonly volume: number
+  readonly pan: number
+}
+
+/** 菜单光标已显示在 (x, 100) 的 CursorDisplay，点击音记进 `taps`；随机源与视口宽度可钉死。 */
+function tapRig(options?: { random?: () => number; x?: number }) {
+  const host = fakeHost()
+  const taps: TapRecord[] = []
+  const d = new CursorDisplay(host, { playTap: (t) => taps.push(t), random: options?.random ?? (() => 0.5), viewportWidth: () => 1000 })
+  d.frame(0)
+  moveTo(d, options?.x ?? 500, 100, 100)
+  d.frame(100 + SETTLE_MS)
+  return { host, d, taps }
+}
+
+test('E12 按下：菜单光标是当前光标时播一声，音量 1、音高落在 [0.99, 1.01)', () => {
+  const lo = tapRig({ random: () => 0 })
+  lo.d.buttonDown()
+  assert.equal(lo.taps.length, 1)
+  assert.equal(lo.taps[0]!.volume, 1)
+  assert.ok(Math.abs(lo.taps[0]!.pitch - 0.99) < 1e-12)
+  const hi = tapRig({ random: () => 0.999999 })
+  hi.d.buttonDown()
+  assert.ok(hi.taps[0]!.pitch < 1.01 && hi.taps[0]!.pitch > 1.0099)
+})
+
+test('E12 松开：所有键都松开才播，音量 0.8、音高落在 [0.79, 0.81)；仍有别的键按着时不播', () => {
+  const { d, taps } = tapRig({ random: () => 0 })
+  d.buttonDown()
+  d.buttonDown()
+  taps.length = 0
+  d.buttonUp(1) // 还有一个键按着（位掩码非 0）
+  assert.equal(taps.length, 0)
+  d.buttonUp(0)
+  assert.equal(taps.length, 1)
+  assert.equal(taps[0]!.volume, 0.8)
+  assert.ok(Math.abs(taps[0]!.pitch - 0.79) < 1e-12)
+})
+
+test('E12 声像在 ±0.6 之间随光标横向位置线性变化（OsuGameBase.SFX_STEREO_STRENGTH = 0.6）', () => {
+  const left = tapRig({ x: 0 })
+  left.d.buttonDown()
+  assert.equal(left.taps[0]!.pan, -0.6)
+  const mid = tapRig({ x: 500 })
+  mid.d.buttonDown()
+  assert.equal(mid.taps[0]!.pan, 0)
+  const right = tapRig({ x: 1000 })
+  right.d.buttonDown()
+  assert.equal(right.taps[0]!.pan, 0.6)
+  const quarter = tapRig({ x: 250 })
+  quarter.d.buttonDown()
+  assert.ok(Math.abs(quarter.taps[0]!.pan - -0.3) < 1e-12)
+})
+
+test('E12 不节流：20 ms 内的第二次按下照样触发（这里官方没有时间戳）', () => {
+  const { d, taps } = tapRig()
+  d.buttonDown()
+  d.buttonDown()
+  assert.equal(taps.length, 2)
+})
+
+test('E12 被游玩光标等提供者顶替时（菜单光标不是当前光标）：按下与松开都不触发', () => {
+  const host = fakeHost()
+  const taps: TapRecord[] = []
+  const d = new CursorDisplay(host, { playTap: (t) => taps.push(t), viewportWidth: () => 1000 })
+  const stage = node('stage')
+  d.registerProvider(stage, { providing: () => true })
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 10, 10, 10)
+  d.frame(10 + SETTLE_MS)
+  d.buttonDown()
+  d.buttonUp(0)
+  assert.equal(taps.length, 0)
+})
+
+test('E12 屏幕不要光标（启动屏）时不触发；空闲把光标淡出时照样触发（官方 State 仍是 Visible，只是 PopOut）', () => {
+  const hidden = tapRig()
+  hidden.d.setShowCursor(false)
+  hidden.d.frame(5000)
+  hidden.d.buttonDown()
+  assert.equal(hidden.taps.length, 0)
+  const idle = tapRig()
+  idle.d.frame(100 + SETTLE_MS + 7000) // 超过 6000 ms 没有输入：淡出
+  assert.equal(idle.d.frame(100 + SETTLE_MS + 7100).pose.alpha < 1, true)
+  idle.d.buttonDown()
+  assert.equal(idle.taps.length, 1)
+})
+
+test('E12 还没有任何鼠标输入：不触发', () => {
+  const taps: TapRecord[] = []
+  const d = new CursorDisplay(fakeHost(), { playTap: (t) => taps.push(t), viewportWidth: () => 1000 })
+  d.frame(0)
+  d.buttonDown()
+  assert.equal(taps.length, 0)
+})
