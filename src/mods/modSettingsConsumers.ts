@@ -90,7 +90,7 @@ export type MirrorReflection = 'horizontal' | 'vertical' | 'both'
 export function mirrorReflectionOf(mode: RulesetId, selected: SelectedModSettings): MirrorReflection {
   if (mode !== 'osu') return 'horizontal'
   const value = settingOfSelected(mode, selected, 'MR', 'reflection')
-  if (value !== 'horizontal' && value !== 'vertical' && value !== 'both') throw new Error(`MR.reflection 不是已定义的成员：${String(value)}`)
+  if (value !== 'horizontal' && value !== 'vertical' && value !== 'both') throw new Error(`MR.reflection is not a defined member: ${String(value)}`)
   return value
 }
 

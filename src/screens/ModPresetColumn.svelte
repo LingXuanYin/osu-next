@@ -10,6 +10,8 @@
   import type { RulesetId } from '../beatmap/types.ts'
   import ConfirmDialog from '../scores/ConfirmDialog.svelte'
   import ContextMenu from '../shell/ContextMenu.svelte'
+  import { t } from '../i18n/index.ts'
+  import { ModsStrings } from '../i18n/strings/mods.ts'
   import { activeModsStore } from '../mods/activeMods.ts'
   import {
     PRESET_MENU_ENTRIES,
@@ -180,8 +182,8 @@
   const tipRows = $derived(tip === null ? [] : presetRowsOf(tip.preset))
 </script>
 
-<section class="mp-col" class:is-empty={presets.length === 0} class:is-dimmed={dimmed} aria-label="个人预设" data-testid="mod-preset-column" data-count={presets.length}>
-  <header class="mp-head"><h3 class="mp-title">个人预设</h3></header>
+<section class="mp-col" class:is-empty={presets.length === 0} class:is-dimmed={dimmed} aria-label={t(ModsStrings.presetsTitle)} data-testid="mod-preset-column" data-count={presets.length}>
+  <header class="mp-head"><h3 class="mp-title">{t(ModsStrings.presetsTitle)}</h3></header>
   <div class="mp-body">
     <div class="mp-scroll">
       {#each presets as preset, i (preset.id)}
@@ -215,7 +217,7 @@
         class="mp-add"
         class:active={popover?.kind === 'add'}
         disabled={addDisabled}
-        aria-label="添加预设"
+        aria-label={t(ModsStrings.addPreset)}
         aria-expanded={popover?.kind === 'add'}
         data-popover-anchor
         data-testid="mod-preset-add"
@@ -261,7 +263,7 @@
   x={menu?.x ?? 0}
   y={menu?.y ?? 0}
   items={PRESET_MENU_ENTRIES}
-  label="预设操作"
+  label={t(ModsStrings.presetActions)}
   {unit}
   onSelect={onMenuSelect}
   onClose={() => (menu = null)}
@@ -271,9 +273,9 @@
 {#if deleteTarget}
   <ConfirmDialog
     open={true}
-    title="确定要删除以下内容吗？"
+    title={t(ModsStrings.deleteTitle)}
     message={deleteTarget.name}
-    confirmLabel="删除"
+    confirmLabel={t(ModsStrings.delete)}
     dangerous={true}
     onConfirm={() => confirmDelete().catch(ignoreReportedStorageFailure)}
     onCancel={() => (deleteTarget = null)}
