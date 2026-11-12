@@ -14,6 +14,8 @@
   //
   // 默认值外的偏离：原生 `<button>`，可以 Tab 到、回车与空格能点（官方 Clickable 不进 Tab 序）；悬停与点击音归 44（D382），这里不挂。
   import { onDestroy, untrack } from 'svelte'
+  import { t } from '../i18n/index.ts'
+  import { SettingsScreenStrings } from '../i18n/strings/settingsScreen.ts'
   import { revertButtonState } from './revertToDefault.ts'
   import {
     initialPlayerMotion,
@@ -43,7 +45,9 @@
     /** 槽的高度（CSS 长度）。settings 缺省随父元素；player 缺省随父元素，右栏滑条传标签行的高度（官方槽高 = 标签高，`SettingsItem.cs:240-243`）。 */
     slotHeight?: string
   }
-  let { variant, atDefault, disabled = false, onRevert, label = '恢复默认', testid = 'revert-to-default', slotHeight }: Props = $props()
+  let { variant, atDefault, disabled = false, onRevert, label: labelOverride, testid = 'revert-to-default', slotHeight }: Props = $props()
+  /** 缺省文字是官方 `CommonStrings.RevertToDefault`，随界面语言走。 */
+  const label = $derived(labelOverride ?? t(SettingsScreenStrings.revertToDefault))
 
   const target = $derived(revertButtonState(variant, atDefault, disabled))
 

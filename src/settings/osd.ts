@@ -29,39 +29,42 @@ import { actionDescription } from './actionDescriptions.ts'
 import { MUSIC_TOAST_TEXT, MUSIC_TOAST_TITLE, type MusicAction, type MusicToast } from '../shell/musicHotkeys.ts'
 import { scrollSpeedLabel } from '../modes/mania/scrollSpeed.ts'
 import { t } from '../i18n/index.ts'
+import type { Message } from '../i18n/core.ts'
+import { SettingsScreenStrings as S } from '../i18n/strings/settingsScreen.ts'
 
 /** 人类可读的展示名——只用于 toast 文案，不参与任何存储/逻辑判定，因此不违反
- *  「设置键一律经常量访问」（那条约束管的是访问设置*值*的字符串键，不是展示文案）。 */
-const DISPLAY_NAMES: Partial<Record<SettingKey, string>> = {
-  volumeMaster: '主音量',
-  volumeMusic: '音乐音量',
-  volumeEffect: '音效音量',
-  volumeInactive: '失焦音量',
-  fpsMeterEnabled: 'FPS 表',
-  mouseButtonsEnabledInGameplay: '游玩中鼠标按键',
-  hudVisibilityMode: 'HUD 可见性',
-  gameplayLeaderboardEnabled: '游玩排行榜',
-  maniaScrollSpeed: '滚动速度',
-  frameSync: '帧率上限',
-  currentSkinId: '皮肤', // 官方 SkinSettingsStrings.SkinSectionHeader（OsuConfigManager.cs:298 的 name）
+ *  「设置键一律经常量访问」（那条约束管的是访问设置*值*的字符串键，不是展示文案）。
+ *  33 段 C：值是 `Message`，取词在 `describeTrackedSetting` 里（随界面语言走）。 */
+const DISPLAY_NAMES: Partial<Record<SettingKey, Message>> = {
+  volumeMaster: S.osdMasterVolume,
+  volumeMusic: S.osdMusicVolume,
+  volumeEffect: S.osdEffectVolume,
+  volumeInactive: S.osdInactiveVolume,
+  fpsMeterEnabled: S.osdFps,
+  mouseButtonsEnabledInGameplay: S.osdMouseButtons,
+  hudVisibilityMode: S.osdHudVisibility,
+  gameplayLeaderboardEnabled: S.osdGameplayLeaderboard,
+  maniaScrollSpeed: S.osdManiaScrollSpeed,
+  frameSync: S.osdFrameSync,
+  currentSkinId: S.osdSkin, // 官方 SkinSettingsStrings.SkinSectionHeader（OsuConfigManager.cs:298 的 name）
 }
 
 /** 枚举型设置值的展示文案——与设置页下拉框（`SettingsScreen.svelte` 的
- *  `settings-hud-visibility-mode`）的 `<option>` 文案保持一致，避免原始英文枚举值泄漏给玩家。
+ *  `settings-hud-visibility-mode`）的 `<option>` 文案保持一致（同一批 `Message`，`strings/settingsScreen.ts`），避免原始英文枚举值泄漏给玩家。
  *  键的书写顺序就是枚举的声明顺序（灯的顺序用它）。 */
-const ENUM_VALUE_LABELS: Partial<Record<SettingKey, Record<string, string>>> = {
+const ENUM_VALUE_LABELS: Partial<Record<SettingKey, Record<string, Message>>> = {
   hudVisibilityMode: {
-    always: '总是显示',
-    hideDuringGameplay: '游玩中隐藏',
-    never: '从不显示',
+    always: S.hudAlways,
+    hideDuringGameplay: S.hudHideDuringGameplay,
+    never: S.hudNever,
   },
   // 帧率上限五档（官方 `FrameSync.cs:11-26`），与设置页 `settings-frame-limit-select` 的 option 文案一致。
   frameSync: {
-    vsync: '垂直同步',
-    limit2x: '2 倍刷新率',
-    limit4x: '4 倍刷新率',
-    limit8x: '8 倍刷新率',
-    unlimited: '基本不限制',
+    vsync: S.frameSyncVsync,
+    limit2x: S.frameSync2x,
+    limit4x: S.frameSync4x,
+    limit8x: S.frameSync8x,
+    unlimited: S.frameSyncUnlimited,
   },
 }
 
@@ -80,10 +83,10 @@ const FIXED_SHORTCUTS: Partial<Record<SettingKey, string>> = {
 function formatValue(key: SettingKey, value: unknown): string {
   // 20b：mania 滚动速度的提示条文字照官方 tracked 设置（`ManiaRulesetConfigManager.cs:44-53`）：「{ms}ms（速度 x.x）」。
   if (key === SETTINGS_SCHEMA.maniaScrollSpeed.key && typeof value === 'number') return scrollSpeedLabel(value)
-  if (typeof value === 'boolean') return value ? '开' : '关'
+  if (typeof value === 'boolean') return t(value ? S.osdOn : S.osdOff)
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : (value * 100).toFixed(0) + '%'
   const enumLabels = ENUM_VALUE_LABELS[key]
-  if (enumLabels && typeof value === 'string' && value in enumLabels) return enumLabels[value]!
+  if (enumLabels && typeof value === 'string' && value in enumLabels) return t(enumLabels[value]!)
   return String(value)
 }
 
@@ -113,14 +116,14 @@ export function shortcutFor(def: SettingDefinition<unknown>, overrides: GlobalSh
     const toggle = bindingText(overrides, 'inGame', 'toggleInGameInterface')
     const hold = bindingText(overrides, 'inGame', 'holdForHud')
     const parts: string[] = []
-    if (toggle !== '') parts.push(`切换界面：${toggle}`)
-    if (hold !== '') parts.push(`按住显示：${hold}`)
+    if (toggle !== '') parts.push(t(S.osdToggleInterface, { keys: toggle }))
+    if (hold !== '') parts.push(t(S.osdHoldToShow, { keys: hold }))
     return parts.join(' · ')
   }
   // 39l：皮肤的额外行固定写随机皮肤的键位，无论改的是哪个动作（官方 OsuConfigManager.cs:300-305 的 `{0}: {1}`）。
   if (key === SETTINGS_SCHEMA.currentSkinId.key) {
     const random = bindingText(overrides, 'general', 'randomSkin')
-    return random === '' ? '' : `${actionDescription('randomSkin')}：${random}`
+    return random === '' ? '' : t(S.osdActionWithKeys, { action: actionDescription('randomSkin'), keys: random })
   }
   const ref = SHORTCUT_ACTIONS[key]
   return ref ? bindingText(overrides, ref.category, ref.action) : ''
@@ -141,8 +144,9 @@ export interface OsdToast {
 /** 追踪集某个设置改成 `value` 时的提示内容（纯函数）。入参是 schema 里的定义对象。 */
 export function describeTrackedSetting(def: SettingDefinition<unknown>, value: unknown, overrides: GlobalShortcutOverrides, valueLabel?: SettingValueLabel): OsdToast {
   const key = def.key as SettingKey
+  const displayName = DISPLAY_NAMES[key]
   return {
-    description: DISPLAY_NAMES[key] ?? key,
+    description: displayName === undefined ? key : t(displayName),
     value: valueLabel?.(def, value) ?? formatValue(key, value),
     shortcut: shortcutFor(def, overrides),
     lights: lightsFor(key, value),

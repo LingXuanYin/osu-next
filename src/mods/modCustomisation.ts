@@ -78,7 +78,7 @@ const ENUM_LABELS: Readonly<Record<string, string>> = {
 /** 枚举成员（规则表里的内部名）在下拉框里显示的文字。 */
 export function enumOptionLabel(value: string): string {
   const label = ENUM_LABELS[value]
-  if (label === undefined) throw new Error(`没有登记枚举成员 ${value} 的文字`)
+  if (label === undefined) throw new Error(`No label registered for enum member ${value}`)
   return label
 }
 
