@@ -3,7 +3,7 @@
 //
 //   selectOption(trigger, 'artist')              按 `data-value`（= 原 `<option value>`）点选；
 //   selectOption(trigger, { label: 'Beta 39l' }) 按选项可见文字点选；
-//   selectOptionByKeyboard(trigger, 'artist')    键盘：聚焦触发器，Enter 展开，方向键预选，Enter 提交；
+//   selectOptionByKeyboard(trigger, 'artist')    键盘：指针挪到触发器上，聚焦触发器，Enter 展开，方向键预选，Enter 提交；
 //   dropdownValue(trigger)                       读当前值（`data-value`，原 `select.value`）；
 //   dropdownLabels(trigger)                      读全部选项的可见文字（原 `locator('option').allTextContents()`）；
 //   selectedLabelOf(trigger)                     当前选中项的可见文字的 locator（原 `option:checked`），`expect(...).toHaveText(...)`。
@@ -46,9 +46,16 @@ export async function selectOption(trigger: Locator, choice: OptionChoice): Prom
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
 }
 
-/** 用键盘选一项：触发器取焦点、Enter 展开、方向键把预选移到目标、Enter 提交。 */
+/**
+ * 用键盘选一项：指针挪到触发器上，触发器取焦点、Enter 展开、方向键把预选移到目标、Enter 提交。
+ * 先挪指针：Playwright 的鼠标停在上一次点过的地方（通常是上一次鼠标选中的条目），菜单在老位置重新展开时，停着不动的指针在菜单可点之后
+ * 由 Chrome 补发 `pointerenter`（20 ~ 370 ms 不等，看帧）；官方同样「悬停即预选」（`Dropdown.cs:691-694` `OnHover` → `PreselectionRequested`），
+ * 补发的悬停把预选从方向键刚移到的目标拽回指针下面的条目（门禁 46i:451：目标 c5-opt-1，指针下 c5-opt-2，5 秒内一直是 c5-opt-2）。
+ * 键盘用户的指针不在菜单上，所以这里让指针离开菜单；触发器不会被自己的菜单盖住。
+ */
 export async function selectOptionByKeyboard(trigger: Locator, choice: OptionChoice): Promise<void> {
   const page = trigger.page()
+  await trigger.hover()
   await trigger.focus()
   await page.keyboard.press('Enter')
   const listbox = await open(trigger)
