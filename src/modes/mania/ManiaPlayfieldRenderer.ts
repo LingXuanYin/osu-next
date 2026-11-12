@@ -47,7 +47,7 @@ import { judgementProcessedTimeMs } from '../../scoring/judgementResult.ts'
 import type { JudgementStackEntry } from '../judgementStack.ts'
 import { judgementCentreY, judgementFrameInto, judgementLifetimeMs, judgementRings, judgementText, legacyFrameIndex, type JudgementFamily, type JudgementFrameOut, type JudgementRing } from './judgementDisplay.ts'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
-import { cssColourToPixi } from '../../design/cssColour.ts'
+import { readJudgementTints, WHITE_JUDGEMENT_TINT, type JudgementTint } from '../shared/judgementTints.ts'
 import { defaultBarLineSpec, generateBarLines, type BarLine, type DefaultBarLineSpec } from './barLines.ts'
 import { beatDivisorTintAt } from '../shared/beatDivisorColour.ts'
 import { beatSnapTimeFor, type NotePart } from './beatSnapPart.ts'
@@ -532,54 +532,6 @@ const JUDGEMENT_SPACING_LOGICAL = 10
 /** 旧版 Miss 的随机转角区间（度，`LegacyManiaJudgementPiece.cs:86` 的 `RNG.NextSingle(-5.73f, 5.73f)`）。 */
 const LEGACY_MISS_ROTATION_HALF_DEG = 5.73
 
-/** 六档判定的 Pixi 颜色（0xRRGGBB），由 `create()` 从令牌读出（裁定 1）。 */
-interface JudgementTints {
-  readonly perfect: number
-  readonly great: number
-  readonly good: number
-  readonly ok: number
-  readonly meh: number
-  readonly miss: number
-}
-const WHITE_TINTS: JudgementTints = { perfect: 0xffffff, great: 0xffffff, good: 0xffffff, ok: 0xffffff, meh: 0xffffff, miss: 0xffffff }
-
-/** 裁定 1（修复轮 F2 取 (b)）：`create()` 用 `getPropertyValue('--judgement-…')` 字面量取令牌，交给画布归一化（`cssColour.ts`）。
- *  生产构建把 `hsl()` 压成 `#rrggbb`，只认 hsl 的写法会把六档全部回落成白色（段 4 第 1 轮）。读不出的非空令牌回落白色并记一条。 */
-function readJudgementTints(): JudgementTints {
-  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return WHITE_TINTS
-  const style = getComputedStyle(document.documentElement)
-  const pick = (name: string, value: string): number => {
-    const pixi = cssColourToPixi(value)
-    if (pixi === null && value.trim() !== '') console.warn(`Judgement text token ${name} has no readable colour ("${value}"), falling back to white`)
-    return pixi ?? 0xffffff
-  }
-  return {
-    perfect: pick('--judgement-perfect', style.getPropertyValue('--judgement-perfect')),
-    great: pick('--judgement-great', style.getPropertyValue('--judgement-great')),
-    good: pick('--judgement-good', style.getPropertyValue('--judgement-good')),
-    ok: pick('--judgement-ok', style.getPropertyValue('--judgement-ok')),
-    meh: pick('--judgement-meh', style.getPropertyValue('--judgement-meh')),
-    miss: pick('--judgement-miss', style.getPropertyValue('--judgement-miss')),
-  }
-}
-
-/** 与官方 `OsuColour.ForHitResult`（OsuColour.cs:114-145）逐档对应的令牌色。 */
-function tintOf(tints: JudgementTints, result: HitResult): number {
-  switch (result) {
-    case HitResult.Perfect:
-      return tints.perfect
-    case HitResult.Great:
-      return tints.great
-    case HitResult.Good:
-      return tints.good
-    case HitResult.Ok:
-      return tints.ok
-    case HitResult.Meh:
-      return tints.meh
-    default:
-      return tints.miss
-  }
-}
 
 /** 旧版判定贴图的 `skin.ini` 键与官方默认文件名（`ManiaLegacySkinTransformer.cs:31-55` 的两张表；Miss 是 `mania-hit0`）。 */
 function legacyHitOf(result: HitResult): { readonly key: LegacyHitKey; readonly fileName: string } {
@@ -869,7 +821,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   private readonly judgementPick: Array<JudgementStackEntry | null> = [null, null]
   /** 环的角度/距离与旧版 Miss 转角的随机源（裁定 9）。生产用 `Math.random`；单测用 `setJudgementRandomSource` 给固定序列。 */
   private judgementRandom: () => number = Math.random
-  private judgementTints: JudgementTints = WHITE_TINTS
+  /** 判定字的令牌色（裁定 1），`create()` 读一次；读法与 osu、taiko 共用 `shared/judgementTints.ts`（51 R1 / T2-25）。 */
+  private judgementTint: JudgementTint = WHITE_JUDGEMENT_TINT
   /** 上一次为它催过判定贴图解码的导入皮肤配置（同一份配置只催一次）。 */
   private judgementFramesFor: LegacyManiaSkinConfig | null = null
   /** 20b：三项 mania 设置的当前值（构造时从设置读一次，之后由下面的订阅更新；`dispose()` 取消订阅）。判定字的方向读 `scrollDirection`，不另存一份（D410）。 */
@@ -1006,7 +959,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     ])
     const renderer = new ManiaPlayfieldRenderer(stage, initialWidth, initialHeight, options?.visibility)
     // 裁定 1：判定色在 create() 里从令牌读出（之后的每个判定字只用这份数值）。
-    renderer.judgementTints = readJudgementTints()
+    renderer.judgementTint = readJudgementTints()
     // 20j：Argon 的列色槽位同样在 create() 里从令牌读一次。
     renderer.argonPalette = readArgonPalette()
     renderer.argonStage.setPalette(renderer.argonPalette)
@@ -2695,7 +2648,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     v.result = result
     v.family = family
     v.processedMs = judgementProcessedTimeMs(entry.result)
-    v.tint = tintOf(this.judgementTints, result)
+    v.tint = this.judgementTint(result)
     v.piece.visible = true
     // 旧版 Miss 的转角：每条一次，区间 ±5.73 度（LegacyManiaJudgementPiece.cs:86，RNG.NextSingle(-5.73f, 5.73f)）。
     v.missRotationDeg = family === 'legacy' && result === HitResult.Miss ? -LEGACY_MISS_ROTATION_HALF_DEG + 2 * LEGACY_MISS_ROTATION_HALF_DEG * this.judgementRandom() : 0

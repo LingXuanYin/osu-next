@@ -18,10 +18,10 @@
 
 import type { Container, Sprite, Text } from 'pixi.js'
 import { canvasFontFamily } from '../../design/canvasText.ts'
-import { cssColourToPixi } from '../../design/cssColour.ts'
 import type { PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { judgementColourVar } from '../../screens/resultsBreakdown.ts'
+import { readColourToken } from '../shared/judgementTints.ts'
 import type { OsuRuleset } from './OsuRuleset.ts'
 import {
   ARGON_RING_LARGE_SIZE,
@@ -57,32 +57,17 @@ const IGNORE_MISS_TOKEN = '--gray-500'
 
 const WHITE = 0xffffff
 
-/** 无 DOM（纯单测）时、或令牌读不出来时的兜底：白。 */
-const FALLBACK_COLOURS: OsuJudgementColours = { great: WHITE, ok: WHITE, meh: WHITE, miss: WHITE, ignoreMiss: WHITE }
-
 /**
  * 默认的颜色读法：`--judgement-*` 令牌（`src/app.css`，46a 定的，与结算页同一个出处；结果 → 令牌名复用 `judgementColourVar`）。
- * 渲染器构造时调一次。没有 DOM 回落到白；有 DOM 但某个令牌读不出来，记一条 `console.warn` 再回落到白（不静默）。
- * 令牌在 `app.css` 里写 `hsl()`，生产构建的压缩器把它改成 `#rrggbb`：不认写法，交给画布归一化（`cssColourToPixi`，mania 判定字同一做法）。
+ * 渲染器构造时调一次。读法（画布归一化、没有 DOM 或读不出回落白、非空读不出记 warn）与 mania、taiko 共用 `shared/judgementTints.ts`（51 R1 / T2-25）。
  */
 export function readOsuJudgementColoursFromTokens(): OsuJudgementColours {
-  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return FALLBACK_COLOURS
-  const style = getComputedStyle(document.documentElement)
-  const read = (token: string): number => {
-    const raw = style.getPropertyValue(token)
-    const parsed = cssColourToPixi(raw)
-    if (parsed === null) {
-      if (raw.trim() !== '') console.warn(`[osuJudgementLayer] Token ${token} has an unrecognised value (${raw.trim()}), judgement colour falls back to white`)
-      return WHITE
-    }
-    return parsed
-  }
   return {
-    great: read(judgementColourVar(HitResult.Great)),
-    ok: read(judgementColourVar(HitResult.Ok)),
-    meh: read(judgementColourVar(HitResult.Meh)),
-    miss: read(judgementColourVar(HitResult.Miss)),
-    ignoreMiss: read(IGNORE_MISS_TOKEN),
+    great: readColourToken(judgementColourVar(HitResult.Great)),
+    ok: readColourToken(judgementColourVar(HitResult.Ok)),
+    meh: readColourToken(judgementColourVar(HitResult.Meh)),
+    miss: readColourToken(judgementColourVar(HitResult.Miss)),
+    ignoreMiss: readColourToken(IGNORE_MISS_TOKEN),
   }
 }
 
