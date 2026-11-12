@@ -4,6 +4,8 @@
 // 字母色照官方 `DrawableRank.cs:89-117`：X、S 金色竖直渐变；XH、SH 白到银蓝竖直渐变；A、B、C、D 纯色；F 是官方的默认色。
 // 描边是 43v 加的（官方没有）：理由与量法见 `rankBadgeContrast.test.mts` 头注释与 `app.css` 的 `--rank-edge-*`。
 
+import { t } from '../i18n/index.ts'
+import { ScoresStrings } from '../i18n/strings/scores.ts'
 import { ScoreRank } from '../scoring/rank.ts'
 import { rankLetter } from '../screens/resultsRank.ts'
 
@@ -46,5 +48,5 @@ export const RANK_EDGE_CQH = (2.5 / 32) * 100
 /** 小牌的可读名称：评级 + 字母；银色（XH、SH）字母与普通的一样，只靠颜色区分，所以名称里写出来。 */
 export function rankAriaLabel(rank: ScoreRank): string {
   const silver = rank === ScoreRank.XH || rank === ScoreRank.SH
-  return `评级 ${rankLetter(rank)}${silver ? '（银色）' : ''}`
+  return t(silver ? ScoresStrings.rankAriaSilver : ScoresStrings.rankAria, { letter: rankLetter(rank) })
 }

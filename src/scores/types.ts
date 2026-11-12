@@ -20,6 +20,8 @@ export interface StoredScoreRecord {
   mode: RulesetId
   title: string
   artist: string
+  titleUnicode?: string
+  artistUnicode?: string
   version: string
   totalScore: number
   accuracy: number

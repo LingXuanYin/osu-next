@@ -14,6 +14,8 @@
 // 全部数值按「十分位整数」算：0.1 在二进制浮点里不精确，官方靠 `BindableNumber.Precision = 0.1` 把值取整到 0.1 的倍数，这里直接用整数十分位，
 // 再除以 10 还原（`x / 10` 取到的是离 x/10 最近的双精度数，与字面量 `10.1`、`0.1` 同值，所以和默认值的相等比较是精确的）。
 
+import { t } from '../i18n/index.ts'
+import { SongSelectStrings } from '../i18n/strings/songSelect.ts'
 import type { NumericFilter } from './songSelectFilter.ts'
 import { STAR_SPECTRUM_POSITIONS, starColour } from './songSelectStarColour.ts'
 
@@ -139,8 +141,9 @@ export function starRangeNubText(range: StarRange, bound: StarRangeBound): strin
 
 /** 读屏的当前值：官方悬停提示的同一口径（`DifficultyRangeSlider.cs:129-136` 的 `TooltipText`：上界在默认值时 `NoLimit`，其余 `Stars(value 0.##)`）。 */
 export function starRangeValueText(range: StarRange, bound: StarRangeBound): string {
-  if (bound === 'upper' && isUpperUnlimited(range)) return '无上限'
-  return `${Number(range[bound].toFixed(2))} 星`
+  if (bound === 'upper' && isUpperUnlimited(range)) return t(SongSelectStrings.starRangeNoLimit)
+  const value = Number(range[bound].toFixed(2))
+  return t(value === 1 ? SongSelectStrings.starRangeStarsOne : SongSelectStrings.starRangeStarsMany, { value })
 }
 
 // ---- 颜色（`FilterControl.DifficultyRangeSlider.cs`） ----

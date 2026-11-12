@@ -1,16 +1,2 @@
 # 33 号票未迁移名单：选歌（SongSelect、songSelect*.ts、panel*.ts、leaderboard/、StarRangeSlider、scores/）。
 # 每行一个仓库相对路径；迁完一个文件就删它的行（扫描单测 src/i18n/hardcodedStrings.test.mts 两头都查）。关票时本文件不剩一行路径。
-src/scores/ConfirmDialog.svelte
-src/scores/LeaderboardPanel.svelte
-src/scores/rankBadgeStyle.ts
-src/scores/scoreContextMenu.ts
-src/scores/scoreDetail.ts
-src/scores/scoreTimeLabel.ts
-src/screens/SongSelect.svelte
-src/screens/StarRangeSlider.svelte
-src/screens/panelStripBuilder.ts
-src/screens/songSelectDetails.ts
-src/screens/songSelectFilter.ts
-src/screens/songSelectMatchCount.ts
-src/screens/songSelectPanelMenu.ts
-src/screens/songSelectStarRange.ts

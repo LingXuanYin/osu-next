@@ -37,7 +37,9 @@ export interface SaveScoreInput {
   beatmapMd5: string
   mode: RulesetId
   title: string
+  titleUnicode?: string
   artist: string
+  artistUnicode?: string
   version: string
   totalScore: number
   accuracy: number
@@ -57,7 +59,9 @@ export async function saveScore(store: ScoreStore, input: SaveScoreInput): Promi
     beatmapMd5: input.beatmapMd5,
     mode: input.mode,
     title: input.title,
+    titleUnicode: input.titleUnicode,
     artist: input.artist,
+    artistUnicode: input.artistUnicode,
     version: input.version,
     totalScore: input.totalScore,
     accuracy: input.accuracy,
