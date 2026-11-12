@@ -10,6 +10,8 @@
   import type { RulesetId } from '../beatmap/types.ts'
   import { isPresetNameValid, presetModsMatchSelection, presetModsOf, presetRowsOf, type ModSelection, type PresetMod } from '../mods/modPresets.ts'
   import { setOverlayOpen } from '../shell/overlayGate.ts'
+  import { t } from '../i18n/index.ts'
+  import { ModsStrings } from '../i18n/strings/mods.ts'
   import ModPresetRows from './ModPresetRows.svelte'
 
   interface AnchorRect {
@@ -118,7 +120,7 @@
   style:--mp-u="{unit}px"
   role="dialog"
   tabindex="-1"
-  aria-label={kind === 'add' ? '添加预设' : '编辑预设'}
+  aria-label={t(kind === 'add' ? ModsStrings.addPreset : ModsStrings.editPreset)}
   data-testid="mod-preset-popover"
   data-kind={kind}
   bind:this={popEl}
@@ -126,21 +128,21 @@
   onkeydown={onKeydown}
 >
   <label class="mp-field">
-    <span class="mp-label">名称</span>
+    <span class="mp-label">{t(ModsStrings.name)}</span>
     <input class="mp-input" type="text" autocomplete="off" spellcheck="false" data-testid="mod-preset-name" bind:value={name} bind:this={nameEl} />
   </label>
   <label class="mp-field">
-    <span class="mp-label">描述</span>
+    <span class="mp-label">{t(ModsStrings.description)}</span>
     <input class="mp-input" type="text" autocomplete="off" spellcheck="false" data-testid="mod-preset-description" bind:value={description} />
   </label>
   {#if kind === 'edit'}
     <div class="mp-rows" data-testid="mod-preset-rows"><ModPresetRows {rows} /></div>
     <button type="button" class="mp-button mp-button-blue" data-testid="mod-preset-use-current" disabled={!canUseCurrent} onclick={() => (savedMods = presetModsOf(ruleset, selection))}>
-      <span>使用当前 mods</span>
+      <span>{t(ModsStrings.useCurrentMods)}</span>
     </button>
   {/if}
   <button type="button" class="mp-button mp-button-orange" data-testid="mod-preset-submit" disabled={!nameValid} onclick={submit}>
-    <span>{kind === 'add' ? '添加预设' : '保存'}</span>
+    <span>{t(kind === 'add' ? ModsStrings.addPreset : ModsStrings.save)}</span>
   </button>
 </div>
 

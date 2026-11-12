@@ -3,6 +3,8 @@
 
 import { get } from 'svelte/store'
 import type { RulesetId } from '../beatmap/types.ts'
+import { t } from '../i18n/index.ts'
+import { ModsStrings } from '../i18n/strings/mods.ts'
 import type { ContextMenuEntry } from '../shell/contextMenuLayout.ts'
 import { createIdbStore, type KvStore } from '../storage/kvStore.ts'
 import { activeModsStore, setActiveMods } from './activeMods.ts'
@@ -159,8 +161,23 @@ export function presetIndexOfKey(event: { readonly code: string; readonly ctrlKe
 
 /** 预设面板的右键菜单（官方 `ModPresetPanel.ContextMenuItems`，`:151-155`）：编辑（Highlighted）、删除（Destructive），没有别的项。 */
 export const PRESET_MENU_ENTRIES: readonly ContextMenuEntry[] = [
-  { kind: 'item', id: 'edit', label: '编辑', tone: 'highlighted' },
-  { kind: 'item', id: 'delete', label: '删除', tone: 'destructive' },
+  // 33 段 C：标签是 getter（模块顶层的数据，语言一变就要变）；`ContextMenu.svelte` 在模板里读 `entry.label`。
+  {
+    kind: 'item',
+    id: 'edit',
+    get label() {
+      return t(ModsStrings.edit)
+    },
+    tone: 'highlighted',
+  },
+  {
+    kind: 'item',
+    id: 'delete',
+    get label() {
+      return t(ModsStrings.delete)
+    },
+    tone: 'destructive',
+  },
 ]
 
 // ---- 名字与行 ---------------------------------------------------------------------------------
