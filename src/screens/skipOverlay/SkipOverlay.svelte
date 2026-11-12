@@ -25,12 +25,16 @@
   // 整块（背景、方块、时间条）的不透明度 = ButtonContainer 的 `buttonAlpha` × FadeContainer 的 `fadeAlpha`。
   // 三角纹（官方 `:361-365` 的 `TrianglesV2`，D227）由 43n 接上：方块里铺一层 `Triangles`（v2），竖直渐变 上端 = 底色提亮 0.2、下端 = 底色（`--skip-orange-hover` 与
   // `--skip-orange` 正是这一对）；三角纹在方块底色之上、图标与字之下，不随悬停、闪白变色（官方的渐变是 `colourNormal` 算出的定值，只有 `box` 变色）。
-  // 不做（票面 16c 裁定 C）：点击声（D228）。
+  // 点击声（16c 裁定 C 原先不做，D228）由 44 段 D 接上：确认音在 `playConfirm`（官方 `SkipOverlay.cs:428`）；按钮本体 `Button : OsuClickableContainer`
+  // （`:314`，铺满整条带子，`RelativeSizeAxes = Both`）按缺省样本集挂着悬停加点击（`OsuClickableContainer.cs:31`、`:59`），所以带子上挂 `hoverClickSounds`：
+  // 悬停音、点击音（左键，键盘激活不响）与确认音是三件事，鼠标点击时前两者与确认音一起响。
   // 素材边界：图标是内联 SVG 自画（官方用 FontAwesome 字体，属 osu-resources，不抄）；字体走 `--font-family-base`（官方 Torus 同属 osu-resources）。
 
   import { onMount, untrack } from 'svelte'
   import { createSkipOverlayModel, type SkipOverlaySnapshot } from './skipOverlayModel.ts'
   import Triangles from '../../shell/Triangles.svelte'
+  import { uiSounds } from '../../audio/ui/uiSounds.ts'
+  import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
 
   interface Props {
     /** 前奏跳过（`'intro'`）或尾声跳过（`'outro'`，37c）。只影响 `data-kind`。 */
@@ -95,8 +99,17 @@
     if (!shown || !enabled) return false
     const triggered = model.requestSkip(performance.now())
     sync()
-    if (triggered) onSkip()
+    if (triggered) {
+      playConfirm()
+      onSkip()
+    }
     return triggered
+  }
+
+  /** E9：点击确认音（官方 `Button.OnClick` 里的 `sampleConfirm.Play()`，`SkipOverlay.cs:428`）。模型只在按钮可用时才返回「触发了」（`:425-426` 的 `!Enabled` 返回 false，
+   *  不播），点击、键盘与自动跳过（`SkipWhenReady` 的 `TriggerClick`，`:176`）都走这一条。 */
+  function playConfirm(): void {
+    uiSounds.play({ sample: 'skipConfirm', tag: `skip-confirm:${kind}` })
   }
 
   /** 当前读数的副本（模型的快照会被原地改写，不要留引用）。 */
@@ -153,7 +166,10 @@
     const clicked = e.type === 'pointerup' && bandContains(e.clientX, e.clientY) && model.click(now)
     if (e.pointerType !== 'mouse') lastPointer = null
     sync()
-    if (clicked) onSkip()
+    if (clicked) {
+      playConfirm()
+      onSkip()
+    }
   }
 
   onMount(() => () => {
@@ -175,6 +191,7 @@
       class="band"
       data-testid="skip-band"
       style:pointer-events={acceptsPointer ? 'auto' : 'none'}
+      use:hoverClickSounds={{ enabled: view.inSkipPeriod, tag: `skip-band:${kind}` }}
       role="presentation"
       onpointerdown={onBandPointerDown}
     >

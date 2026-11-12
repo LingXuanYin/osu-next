@@ -42,6 +42,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   import { createHoldDriver, type HoldDriver } from './holdHotkeyDriver.ts'
   import HotkeyHoldOverlay from './HotkeyHoldOverlay.svelte'
   import { audioManager } from '../audio/AudioManager.ts'
+  // 44 段 D：结算页的界面音效——入场的弹出音（E18）与底栏三个按钮的悬停 / 点击音；入场时间线上的声音在 `results/AccuracyCircle.svelte`。
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
 
   interface Props {
     state: ResultsScoreState
@@ -283,6 +286,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   onMount(() => {
+    // E18：结算页入场播一声（官方 `ResultsScreen.OnEntering` 里 `popInSample.Play()`，`ResultsScreen.cs:407`）。不看 `playTimeline`：
+    // 成绩详情页等不播时间线的入口，官方同样走 `OnEntering`。
+    uiSounds.play({ sample: 'resultsPopIn', tag: 'results-pop-in' })
     holdDriver = createHoldDriver({
       overrides: () => getSetting(SETTINGS_SCHEMA.globalShortcutOverrides),
       actions: ['quickRetry'],
@@ -499,6 +505,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     </div>
   </div>
 
+  <!-- 底栏按钮的悬停 / 点击音（44 段 D 普查补行）：回放 = 官方 `ReplayDownloadButton` 里的 `DownloadButton`（`GrayButton` ← `OsuAnimatedButton`，`Button` 样本集，
+       `ReplayDownloadButton.cs:59`、`DownloadButton.cs:16`、`OsuAnimatedButton.cs:51`），重试 = `RetryButton : OsuAnimatedButton`（`RetryButton.cs:13`，同一样本集），
+       返回 = 旧式 `BackButton` 里的 `TwoLayerButton : OsuClickableContainer`（缺省样本集，`BackButton.cs:25`、`TwoLayerButton.cs:75`）；悬停加点击（`OsuClickableContainer.cs:31`）。
+       回放不可用时按禁用态：悬停不播、点击播禁用样本。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar">
     <button
       type="button"
@@ -506,6 +516,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       data-testid="results-replay"
       disabled={!canWatchReplay}
       title={canWatchReplay ? t(ResultsStrings.replayTitle) : t(ResultsStrings.replayUnavailableTitle)}
+      use:hoverClickSounds={{ set: 'button', enabled: canWatchReplay, tag: 'results-replay' }}
       onclick={() => onWatchReplay?.()}>{t(ResultsStrings.replay)}</button
     >
     <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
@@ -515,10 +526,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         class="bottom-button"
         data-testid="results-retry"
         title={t(ResultsStrings.retryTitle)}
+        use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
         onclick={() => onRetry()}>{t(ResultsStrings.retry)}</button
       >
     {/if}
-    <button type="button" class="bottom-button" data-testid="results-back" onclick={onBack}>{t(ResultsStrings.back)}</button>
+    <button type="button" class="bottom-button" data-testid="results-back" use:hoverClickSounds={{ tag: 'results-back' }} onclick={onBack}>{t(ResultsStrings.back)}</button>
   </footer>
 </main>
 

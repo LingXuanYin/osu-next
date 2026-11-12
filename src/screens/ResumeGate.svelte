@@ -27,6 +27,8 @@
   import { onMount } from 'svelte'
   import { t } from '../i18n/index.ts'
   import { GameplayStrings } from '../i18n/strings/gameplay.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { resumeCountdownPitch } from './resumeGateSounds.ts'
 
   /** 官方 DelayedResumeOverlay 的 countdown_time。 */
   const COUNTDOWN_MS = 2000
@@ -47,11 +49,17 @@
   // DelayedResumeOverlay 也是挂在 Drawable 的 Update 上、按墙钟推进的（暂停期间谱面时钟是停的，
   // 用谱面时钟会让倒计时永远走不完）。
   let remaining = $state(COUNTDOWN_STEPS)
+  // 提示音（44 段 D，C12；官方 `DelayedResumeOverlay.cs:184-190`）：倒数每变一档响一声，出现时的 3 算第一档，数到 0 那一声音高 0.5；只有倒数门响，点击门不响。
+  function playCountdownTick(count: number): void {
+    uiSounds.play({ sample: 'resumeCountdown', pitch: resumeCountdownPitch(count), tag: `resume-countdown:${count}` })
+  }
   onMount(() => {
     if (kind !== 'countdown') return
+    playCountdownTick(remaining)
     const stepMs = COUNTDOWN_MS / COUNTDOWN_STEPS
     const timer = setInterval(() => {
       remaining -= 1
+      playCountdownTick(Math.max(0, remaining))
       if (remaining <= 0) {
         clearInterval(timer)
         onResumeConfirmed()
