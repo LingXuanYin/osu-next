@@ -12,8 +12,11 @@
   // 这样曲线只有一份出处（`revertToDefault.ts`），打断时从当前值接着走（模型保证），端到端测试也能把动画定格到任意时刻读样。
   // 悬停换色用两层叠放：静止色在下，悬停色在上、不透明度 = 换色进度。
   //
-  // 默认值外的偏离：原生 `<button>`，可以 Tab 到、回车与空格能点（官方 Clickable 不进 Tab 序）；悬停与点击音归 44（D382），这里不挂。
+  // 默认值外的偏离：原生 `<button>`，可以 Tab 到、回车与空格能点（官方 Clickable 不进 Tab 序）。
+  // 声音（44 段 E，D382）：官方 `SettingsRevertToDefaultButton : OsuClickableContainer`，悬停加点击、缺省样本集（`SettingsRevertToDefaultButton.cs:16`）；player 样式禁用时悬停不响、点击响禁用样本。
+  // 设置页的委托 action（`settingSounds.ts`）见 `data-ui-sounds="own"` 就跳过，所以这里自己挂，设置页与右栏两处共用。
   import { onDestroy, untrack } from 'svelte'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
   import { t } from '../i18n/index.ts'
   import { SettingsScreenStrings } from '../i18n/strings/settingsScreen.ts'
   import { revertButtonState } from './revertToDefault.ts'
@@ -203,7 +206,9 @@
     aria-label={label}
     title={label}
     data-testid={testid}
+    data-ui-sounds="own"
     data-state={target.shown ? (disabled ? 'disabled' : 'shown') : 'hidden'}
+    use:hoverClickSounds={{ set: 'default', enabled: !(variant === 'player' && disabled), tag: `revert:${testid}` }}
     onpointerenter={() => setHovered(true)}
     onpointerleave={() => setHovered(false)}
     onclick={click}

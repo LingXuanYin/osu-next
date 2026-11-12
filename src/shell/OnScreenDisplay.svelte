@@ -14,10 +14,13 @@
   // 时序（`:103-123`）：第一次出现淡入 500 ms OutQuint、高度 99 → 110；最后一次 show 之后保持 500 ms，再淡出 1500 ms InQuint、高度回到 99；
   //   淡入进行中又来新的不重启淡入；淡出中来新的就回到不透明（又开一轮保持 + 淡出）。
   //
-  // 声音（`UI/osd-on`、`osd-off`、`osd-change`，`TrackedSettingToast.cs:104-131`）样本属于 `osu-resources`，归 44（D401），这里不播。
+  // 声音（`TrackedSettingToast.cs:93-131`，44 段 E）：每条提示出现时播一次，规则在 `settings/osdSounds.ts`（bool 开 / 关、枚举与其它改值；与悬停音共用全局时间戳）；
+  // 音乐热键的提示没有声音。提示条不是 `Notification`，不触发通知的弹出 / 关闭音。
   // 输入：纯展示，不接收任何指针与键盘事件（`pointer-events: none`）；读屏通过常驻的 `role="status"` 容器读到新内容。
   import { onMount } from 'svelte'
   import { OSD_FADE_MS, OSD_HOLD_MS, type OsdChannel, type OsdShown } from '../settings/osd.ts'
+  import { playOsdSound } from '../settings/osdSounds.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
 
   let { channel }: { channel: OsdChannel } = $props()
 
@@ -41,6 +44,7 @@
   onMount(() => {
     const unsubscribe = channel.subscribe(() => {
       shown = channel.latest()
+      if (shown !== null) playOsdSound(uiSounds, shown.toast)
       if (phase === 'hidden') {
         phase = 'entering'
         cancelAnimationFrame(frame)

@@ -3,6 +3,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { UiSoundHub, type ResolvedUiSound, type UiLoopVoice, type UiSoundOutput } from '../audio/ui/uiSoundHub.ts'
 import {
   pushProgress,
   completeProgress,
@@ -18,6 +19,7 @@ import {
   activate,
   requestClose,
   setNotificationsProcessing,
+  toggleTrayVisible,
 } from './notifications.ts'
 
 test('pushProgress 创建一条进行中的通知，pendingCount 计入', (t) => {
@@ -678,4 +680,152 @@ test('先关闸再原地重新开闸（同一帧内）——不应该残留一�
     [id],
     '真正开闸后应该补跑且只跑一次，不重复',
   )
+})
+
+// ---- 44 段 E：E10 通知的声音接线（规则与出处见 `notificationSounds.ts`；这里测的是 `notifications.ts` 在哪些时刻、对哪种卡触发）----
+
+function soundHub(): { hub: UiSoundHub; clock: { now: number } } {
+  const output: UiSoundOutput = {
+    canPlay: () => true,
+    play: (_req: ResolvedUiSound) => {},
+    startLoop: (): UiLoopVoice => ({ setVolume: () => undefined, stop: () => undefined }),
+  }
+  const clock = { now: 1000 }
+  return { hub: new UiSoundHub(output, () => clock.now, () => 0.5), clock }
+}
+const played = (hub: UiSoundHub): string[] => hub.events().map((e) => e.sample)
+
+test('E10 弹出：error → 错误样本，info → 默认样本，新进度卡 → 默认样本；进度更新（同 id）不再响', () => {
+  const a = soundHub()
+  resetNotificationsForTest(a.hub)
+  pushError('boom', { autoDismissMs: null })
+  assert.deepEqual(played(a.hub), ['notificationError'])
+
+  const b = soundHub()
+  resetNotificationsForTest(b.hub)
+  pushInfo('hi', { autoDismissMs: null })
+  assert.deepEqual(played(b.hub), ['notificationDefault'])
+
+  const c = soundHub()
+  resetNotificationsForTest(c.hub)
+  pushProgress('imp', '正在导入 0/共 2 个', { current: 0, total: 2 })
+  c.clock.now += 100
+  pushProgress('imp', '正在导入 1/共 2 个', { current: 1, total: 2 })
+  assert.deepEqual(played(c.hub), ['notificationDefault'], '只有第一次是「发出」，之后只是改文字')
+})
+
+test('E10 完成：completeProgress 是官方另发一张完成通知 → 完成样本；进度卡原来在不在都一样（ProgressNotification.cs:169-185）', () => {
+  const a = soundHub()
+  resetNotificationsForTest(a.hub)
+  pushProgress('imp', '正在导入', { current: 1, total: 1 })
+  a.clock.now += 100
+  completeProgress('imp', '导入完成')
+  assert.deepEqual(played(a.hub), ['notificationDefault', 'notificationDone'])
+
+  const b = soundHub()
+  resetNotificationsForTest(b.hub)
+  completeProgress('gone', '导入完成')
+  assert.deepEqual(played(b.hub), ['notificationDone'])
+})
+
+test('E10 处理门：关闸期间发出的通知到补跑那一刻才响（官方 Post 里的 playDebouncedSample 在 postScheduler 里，NotificationOverlay.cs:179-186）', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const a = soundHub()
+  resetNotificationsForTest(a.hub)
+  setNotificationsProcessing(false)
+  pushError('关闸期间', { autoDismissMs: null })
+  assert.deepEqual(played(a.hub), [])
+  setNotificationsProcessing(true)
+  t.mock.timers.tick(250)
+  assert.deepEqual(played(a.hub), ['notificationError'])
+})
+
+test('E10 取消：请求取消被接受 → 取消音一次；卡片已是取消态时以取消态结束不再响；对没取消过的卡以取消态结束（全部失败）→ 响一次', () => {
+  const a = soundHub()
+  resetNotificationsForTest(a.hub)
+  pushProgress('imp', '正在导入', { current: 0, total: 2 })
+  a.clock.now += 100
+  requestClose('imp')
+  assert.deepEqual(played(a.hub), ['notificationDefault', 'notificationCancel'])
+  a.clock.now += 100
+  endCancelledProgress('imp')
+  assert.deepEqual(played(a.hub), ['notificationDefault', 'notificationCancel'], '已经是取消态：State 没变，官方不会再播 cancelSample')
+
+  const b = soundHub()
+  resetNotificationsForTest(b.hub)
+  pushProgress('imp', '正在导入', { current: 0, total: 2 })
+  b.clock.now += 100
+  endCancelledProgress('imp', '导入失败')
+  assert.deepEqual(played(b.hub), ['notificationDefault', 'notificationCancel'], '全部失败也是官方的 Cancelled 状态')
+})
+
+test('E10 取消回调返回 false（没取消成）不响取消音', () => {
+  const a = soundHub()
+  resetNotificationsForTest(a.hub)
+  pushProgress('imp', '正在导入', { current: 0, total: 2 }, () => false)
+  a.clock.now += 100
+  requestClose('imp')
+  assert.deepEqual(played(a.hub), ['notificationDefault'])
+})
+
+test('E10 关闭：用户关一张卡（左键点、非左键 / × 钮）→ 收起样本；自动到期与手动 dismiss 是「转走」不是关闭，无声', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const a = soundHub()
+  resetNotificationsForTest(a.hub)
+  const e1 = pushError('一', { autoDismissMs: null })
+  a.clock.now += 100
+  activate(e1)
+  assert.deepEqual(played(a.hub), ['notificationError', 'overlayPopOut'])
+
+  const b = soundHub()
+  resetNotificationsForTest(b.hub)
+  const e2 = pushInfo('二', { autoDismissMs: null })
+  b.clock.now += 100
+  requestClose(e2)
+  assert.deepEqual(played(b.hub), ['notificationDefault', 'overlayPopOut'])
+
+  const c = soundHub()
+  resetNotificationsForTest(c.hub)
+  pushError('三', { autoDismissMs: 1000 })
+  c.clock.now += 100
+  t.mock.timers.tick(1000)
+  assert.equal(getAll().length, 0)
+  assert.deepEqual(played(c.hub), ['notificationError'], '到期是官方的 forwardNotification，不触发 Closed')
+
+  const d = soundHub()
+  resetNotificationsForTest(d.hub)
+  const e4 = pushError('四', { autoDismissMs: null })
+  d.clock.now += 100
+  dismiss(e4)
+  assert.deepEqual(played(d.hub), ['notificationError'])
+})
+
+test('E22 通知托盘开合（工具栏通知按钮）：收起 / 展开各响一次 overlay 样本，声像 +0.6；重置回缺省展开态（测试用）无声', () => {
+  const a = soundHub()
+  resetNotificationsForTest(a.hub)
+  toggleTrayVisible()
+  toggleTrayVisible()
+  assert.deepEqual(a.hub.events().map((e) => [e.sample, e.pan]), [['overlayPopOut', 0.6], ['overlayPopIn', 0.6]])
+  toggleTrayVisible()
+  resetNotificationsForTest(a.hub)
+  assert.equal(a.hub.events().length, 3, '重置不响')
+})
+
+test('E10 关闭：进行中的进度卡点 × / 左键什么都不关；取消态的进度卡被关时才响收起样本', () => {
+  const a = soundHub()
+  resetNotificationsForTest(a.hub)
+  pushProgress('imp', '正在导入', { current: 0, total: 2 }, () => false)
+  a.clock.now += 100
+  activate('imp')
+  requestClose('imp')
+  assert.deepEqual(played(a.hub), ['notificationDefault'])
+
+  const b = soundHub()
+  resetNotificationsForTest(b.hub)
+  pushProgress('imp', '正在导入', { current: 0, total: 2 })
+  b.clock.now += 100
+  requestClose('imp') // 取消态
+  b.clock.now += 100
+  requestClose('imp') // 取消态再关 → 移出
+  assert.deepEqual(played(b.hub), ['notificationDefault', 'notificationCancel', 'overlayPopOut'])
 })

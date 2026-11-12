@@ -1,5 +1,7 @@
 <script lang="ts" generics="T extends string | number">
   import { tick } from 'svelte'
+  import { hoverClickSounds, hoverSounds } from '../audio/ui/uiSoundActions.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
   import { setOverlayOpen } from './overlayGate.ts'
   import {
     DROPDOWN_COMMIT_EVENT,
@@ -172,6 +174,7 @@
     mounted = true
     triggerEl.focus({ preventScroll: true })
     emit({ type: 'open' })
+    uiSounds.play({ sample: 'dropdownOpen', tag: `dropdown-open:${testid ?? ''}` })
     await tick()
     if (!open || !menuEl) return
     layout()
@@ -189,6 +192,7 @@
     open = false
     shown = false
     emit({ type: 'close' })
+    uiSounds.play({ sample: 'dropdownClose', tag: `dropdown-close:${testid ?? ''}` })
     window.clearTimeout(closeTimer)
     closeTimer = window.setTimeout(() => {
       mounted = false
@@ -324,7 +328,7 @@
   $effect(() => () => window.clearTimeout(closeTimer))
 </script>
 
-<div class="dd dd--{variant}" bind:this={rootEl} style:--dd-u={unit}>
+<div class="dd dd--{variant}" data-ui-sounds="own" bind:this={rootEl} style:--dd-u={unit}>
   <span class="dd-probe" aria-hidden="true" bind:this={probeEl}></span>
   <button
     type="button"
@@ -346,6 +350,7 @@
     data-dropdown-trigger=""
     data-key-widget=""
     bind:this={triggerEl}
+    use:hoverClickSounds={{ set: 'default', buttons: variant === 'form' ? [] : undefined, tag: `dropdown-header:${testid ?? ''}` }}
     onclick={onTriggerClick}
     onkeydown={onTriggerKeydown}
     onkeyup={onTriggerKeyup}
@@ -409,6 +414,7 @@
           aria-selected={index === selectedIndex}
           data-value={item.value}
           data-testid={testid ? `${testid}-option-${item.value}` : undefined}
+          use:hoverSounds={{ set: 'default', tag: `dropdown-item:${testid ?? ''}` }}
           onpointerenter={() => {
             preselected = index
             emit({ type: 'item-hover', value: item.value })

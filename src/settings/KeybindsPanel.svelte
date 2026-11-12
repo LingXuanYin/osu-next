@@ -43,6 +43,12 @@
   import RevertToDefaultButton from './RevertToDefaultButton.svelte'
   import Dropdown from '../shell/Dropdown.svelte'
   import { categoryResetEnabled, planRowRestore, slotsAtDefault } from './revertToDefault.ts'
+  // 44 段 E：官方 `KeyBindingRow`（`pinned-b11b274d`）——按键槽 `KeyButton` 只悬停（`KeyBindingRow.KeyButton.cs:86`）；抓键时每次按下（非重复）从四个按键样本里随机播一个（`KeyBindingRow.cs:246-248,360-367`，
+  // 鼠标键与滚轮不响）；冲突提示 `KeyBindingConflictPopover` 弹出播错误样本（`:44`），收起播缺省的收起样本。设置抽屉根上的委托 action 见 `data-ui-sounds="own"` 就跳过按键槽；
+  // 其余按钮（标签页、取消 / 清除、全部恢复、冲突提示的两颗按钮）都是普通按钮，走委托的 button 集。
+  import { hoverSounds } from '../audio/ui/uiSoundActions.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { randomKeyPressSample } from '../audio/ui/textInputSounds.ts'
 
   interface Props {
     /** 子面板搜索框里的词；空串全部显示。 */
@@ -212,6 +218,7 @@
     if (!capturing) return
     e.preventDefault()
     if (e.repeat) return
+    uiSounds.play({ sample: randomKeyPressSample(() => uiSounds.random()), tag: 'keybind-capture-key' })
     const key = physicalKeyFromKeyboardEvent(e)
     if (key) capture.press(key)
   }
@@ -301,8 +308,10 @@
   function conflictDialogFocus(node: HTMLElement): { destroy(): void } {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     node.querySelector<HTMLElement>('[data-testid="keybinds-conflict-keep"]')?.focus()
+    uiSounds.play({ sample: 'error', tag: 'keybind-conflict-pop-in' })
     return {
       destroy(): void {
+        uiSounds.play({ sample: 'overlayPopOut', tag: 'keybind-conflict-pop-out' })
         const target = opener?.isConnected ? opener : (panelEl?.querySelector<HTMLElement>('[data-testid="keybinds-slot"]') ?? null)
         target?.focus()
       },
@@ -375,6 +384,8 @@
               type="button"
               class="slot"
               class:capturing={capturing?.actionId === actionId && capturing?.slotIndex === slotIndex}
+              data-ui-sounds="own"
+              use:hoverSounds={{ set: 'default', tag: 'keybind-slot' }}
               onclick={() => startCapture(actionId, slotIndex)}
               data-testid="keybinds-slot"
               data-action={actionId}
