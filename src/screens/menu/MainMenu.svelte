@@ -203,6 +203,15 @@
     buttonEls[1]?.focus()
   }
 
+  /** 41：官方 `MainMenu.ReturnToOsuLogo()`（`MainMenu.cs:252`）——首次运行向导弹出前把按钮行收回、只剩 logo（Initial 态）。已经是 Initial 就什么也不做。
+   *  与 Esc 收起同一条路径（含把焦点还给 logo，避免焦点留在刚收起的「开始游玩」上）。 */
+  export function returnToOsuLogo(): void {
+    if (menuState.stage !== 'topLevel') return
+    menuState = collapseMenu(menuState, now())
+    focusedIndex = 0
+    returnFocusToLogo()
+  }
+
   let focusedIndex = $state(0)
   // 05f 号票：两个按钮的触发计数（`MainMenuButton` 的 `triggerCount`，每次「触发」+1，按钮据此闪一下）。
   let settingsTriggers = $state(0)

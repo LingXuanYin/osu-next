@@ -4,10 +4,17 @@ import type { BrowserContext, LaunchOptions, Page, TestInfo } from '@playwright/
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { firstRunDismissedStorage } from './firstRunStorage41'
 
 /** 启动前改写 profile（在 launchPersistentContext 之前，目录已建好、还没有内容）。 */
 export interface PersistentPageOptions {
   prepareProfile?: (profileDir: string) => void
+  /**
+   * 41：缺省 true——启动后往上下文里写入「已走完首次运行向导」的存储（`firstRunDismissedStorage`），与默认上下文的 `use.storageState` 同一份内容。
+   * 持久化上下文不继承 `use.storageState`（它是 `launchPersistentContext`，不是 `browser.newContext`），不写入向导会在主菜单上弹出并挡住点击。
+   * 站点存储被拒的 profile（`siteStorageDenied`）里写不进 IndexedDB，传 false。
+   */
+  seedFirstRunDismissed?: boolean
 }
 
 /**
@@ -48,6 +55,9 @@ export async function withPersistentPage<T>(
       ignoreDefaultArgs: lo.ignoreDefaultArgs,
       baseURL: use.baseURL,
     })
+    if ((options.seedFirstRunDismissed ?? true) && use.baseURL) {
+      await context.setStorageState(firstRunDismissedStorage(new URL(use.baseURL).origin))
+    }
     const page = context.pages()[0] ?? (await context.newPage())
     return await body(page)
   } finally {

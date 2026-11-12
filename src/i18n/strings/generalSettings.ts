@@ -15,6 +15,18 @@ export const GeneralSettingsStrings = {
   preferOriginalMetadataLanguage: msg('settings.general.prefer_original', 'Prefer metadata in original language'),
   /** 复选框（`Prefer24HourTimeDisplay`，绑 `prefer24HourTime`）。 */
   prefer24HourTimeDisplay: msg('settings.general.prefer_24_hour_time_display', 'Prefer 24-hour time display'),
+
+  // ---- 41：通用 > 快捷操作（官方 `QuickActionSettings.cs:27-43`；英文照 `GeneralSettingsStrings.cs`，品牌名与「游戏」换成本站）----
+  /** 小节标题（`QuickActionsHeader`）。 */
+  quickActionsHeader: msg('settings.general.quick_actions_header', 'Quick Actions'),
+  /** 重开首次运行向导的按钮（`RunSetupWizard`）；悬停提示是向导自己的描述（`FirstRunSetupOverlayStrings.FirstRunSetupDescription`）。 */
+  runSetupWizard: msg('settings.general.run_setup_wizard', 'Run setup wizard'),
+  /** 外链（`LearnMoreAboutLazer`，官方指向 wiki）：本站指向本项目仓库。 */
+  learnMore: msg('settings.general.learn_more', 'Learn more about osu!web'),
+  learnMoreTooltip: msg('settings.general.learn_more_tooltip', 'Visit the project page on GitHub'),
+  /** 外链（`ReportIssue`，官方指向论坛）：本站指向本项目仓库。 */
+  reportIssue: msg('settings.general.report_issue', 'Report an issue'),
+  reportIssueTooltip: msg('settings.general.report_issue_tooltip', 'Report a problem with the site to the developers.'),
 }
 
 registerTranslations({ zh, ja, ko })
