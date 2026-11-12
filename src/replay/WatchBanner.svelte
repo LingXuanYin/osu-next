@@ -1,13 +1,13 @@
 <script lang="ts">
   // 27-3b：回放横幅（官方 `ReplayPlayer.cs:111-127` 的 `ScrollingMessage`）。
   //
-  // - 结构照官方「Watching <玩家> play <谱面> on <日期>」，三处半粗（`:112-120`）；中文措辞本仓自写。
+  // - 结构照官方「Watching <玩家> play <谱面> on <日期>」，三处半粗（`:112-120`）；整句是一条译文（`ReplayStrings.bannerText`），zh / ja / ko 自译。
   // - 顶部居中、Y = 96（`:122-127`）。整条横幅占满宽（`ScrollingMessage.cs:15`），文字从右缘外 10 px 起（`:41`），
   //   每帧左移 Δt × 0.05 px（`:29-37`），整段越过左缘后回到右缘外重来。挂载起淡入 2000 ms OutQuint（`:25`）。
   //   纯函数见 `watchBanner.ts`。走墙钟：官方横幅挂在 `GameplayClockContainer` 的内容层下，那一层继承墙钟，回放暂停时照样滚动。
   // - 显隐不归这里：与回放面板同一个容器，由 Ctrl+H 一起淡入淡出（`ReplayOverlay.cs:36-44`，见 `Gameplay.svelte`）。
   import { onMount } from 'svelte'
-  import { bannerFadeInAlpha, bannerScrollStep } from './watchBanner.ts'
+  import { bannerFadeInAlpha, bannerParts, bannerScrollStep } from './watchBanner.ts'
 
   interface Props {
     playerName: string
@@ -15,6 +15,9 @@
     dateText: string
   }
   let { playerName, beatmapTitle, dateText }: Props = $props()
+
+  /** 整句译文拆成「普通文字 / 半粗的值」，占位符的位置各语言不同（`bannerParts`）。 */
+  const parts = $derived(bannerParts(playerName, beatmapTitle, dateText))
 
   let hostEl: HTMLDivElement | undefined = $state()
   let textEl: HTMLParagraphElement | undefined = $state()
@@ -37,7 +40,7 @@
 
 <div class="watch-banner" data-testid="watch-banner" bind:this={hostEl}>
   <p class="message" bind:this={textEl} style:transform={`translateX(${x}px)`} style:opacity={alpha}>
-    正在观看 <strong>{playerName}</strong> 游玩 <strong>{beatmapTitle}</strong>（<strong>{dateText}</strong>）
+    {#each parts as part, i (i)}{#if part.strong}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
   </p>
 </div>
 

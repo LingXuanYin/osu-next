@@ -122,7 +122,7 @@ export function planBlur(sigmaScreen: number): BlurPlan | null {
     if (i >= radius) break
   }
   if (offsets.length > MAX_BLUR_PAIRS) {
-    throw new Error(`planBlur: ${offsets.length} 对采样超过上限 ${MAX_BLUR_PAIRS}（σ=${sigmaScreen}）`)
+    throw new Error(`planBlur: ${offsets.length} sample pairs exceed the limit ${MAX_BLUR_PAIRS} (sigma=${sigmaScreen})`)
   }
   return {
     sigmaScreen: sigma,

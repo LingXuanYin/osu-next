@@ -11,7 +11,7 @@ import { serializeSelectedModSettings, type SelectedModSettings } from '../mods/
 function timeMsOf(action: unknown): number {
   const t = (action as { timeMs?: unknown } | null)?.timeMs
   if (typeof t !== 'number' || !Number.isFinite(t)) {
-    throw new Error('ReplayRecorder.record: action 缺少有限数的 timeMs 字段——四个模式的 *InputEvent 形状都带这个字段,收到不带的说明调用点接错了')
+    throw new Error('ReplayRecorder.record: the action has no finite timeMs field - the *InputEvent shapes of all four modes carry it, so receiving one without means the call site is wired wrong')
   }
   return t
 }

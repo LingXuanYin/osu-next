@@ -25,6 +25,8 @@
   // ——不需要官方 OsuResumeOverlayInputBlocker 那种"吃掉下一次按键"的补丁。
 
   import { onMount } from 'svelte'
+  import { t } from '../i18n/index.ts'
+  import { GameplayStrings } from '../i18n/strings/gameplay.ts'
 
   /** 官方 DelayedResumeOverlay 的 countdown_time。 */
   const COUNTDOWN_MS = 2000
@@ -61,7 +63,7 @@
 
 <div class="resume-gate" data-testid="resume-gate">
   {#if kind === 'click'}
-    <p class="message">点击橙色光标以继续</p>
+    <p class="message">{t(GameplayStrings.resumeMessage)}</p>
     <button
       type="button"
       class="resume-cursor"
@@ -69,7 +71,7 @@
       style:left={`${x}px`}
       style:top={`${y}px`}
       onclick={onResumeConfirmed}
-      aria-label="点击以恢复游玩"
+      aria-label={t(GameplayStrings.resumeCursorLabel)}
     ></button>
   {:else}
     <p class="message" data-testid="resume-countdown">{remaining}</p>

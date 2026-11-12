@@ -12,6 +12,9 @@
 //
 // 卡片是**列表**不是二值：停留时长一律由 `pushDelayMs(cards.length)` 算，见 `playerLoaderRules.ts`。
 
+import { t } from '../../i18n/index.ts'
+import { LoaderStrings } from '../../i18n/strings/loader.ts'
+
 /** 一张提示卡。`visible` 区分「在列表里」与「当前可见」——两者都影响停留时长。 */
 export interface LoaderCard {
   /** 目前只有癫痫卡一类；成绩处理公告与 Loved/Qualified 需要在线服务（`PlayerLoader.cs:315-336`）。 */
@@ -21,12 +24,6 @@ export interface LoaderCard {
   /** 官方 `showStoryboards` 为假时 `FadeTo(0, 250, OutQuint)`（`PlayerLoader.cs:345`）；仍在列表里。 */
   visible: boolean
 }
-
-/** `PlayerLoaderStrings.cs:15` 原文：`This beatmap contains scenes with rapidly flashing colours`。 */
-const EPILEPSY_TITLE = '该谱面含有快速闪烁的画面'
-
-/** `PlayerLoaderStrings.cs:20` 原文：`Please take caution if you are affected by epilepsy.` */
-const EPILEPSY_BODY = '如果你对光敏感或有癫痫，请谨慎继续。'
 
 export interface BuildCardsInput {
   /** `beatmap.general.epilepsyWarning`（本仓 `src/beatmap/parser.ts` 已经解析 `[General] EpilepsyWarning`）。 */
@@ -48,8 +45,13 @@ export function buildCards(input: BuildCardsInput): LoaderCard[] {
   return [
     {
       id: 'epilepsy',
-      title: EPILEPSY_TITLE,
-      body: EPILEPSY_BODY,
+      // 原文 `PlayerLoaderStrings.cs:15,20`；getter：模板读它时才取词。
+      get title() {
+        return t(LoaderStrings.epilepsyTitle)
+      },
+      get body() {
+        return t(LoaderStrings.epilepsyBody)
+      },
       visible: input.showStoryboard !== false,
     },
   ]

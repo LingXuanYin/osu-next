@@ -62,7 +62,7 @@ export class KiaiGameplayFountains {
       onShoot: () => this.#sounds.play(),
     })
     void this.#loadParticleTexture(options.skin, options.loadTexture ?? loadImageTexture).catch((err) => {
-      console.warn('[KiaiGameplayFountains] 粒子贴图加载失败，这一局没有喷泉粒子', err)
+      console.warn('[KiaiGameplayFountains] Particle texture failed to load, this run has no fountain particles', err)
     })
   }
 
@@ -74,7 +74,7 @@ export class KiaiGameplayFountains {
     } catch (err) {
       // 皮肤里的 star2 是玩家给的文件，可能解不出来：回到自绘粒子，不让喷泉整个没有。
       if (!source.fromSkin) throw err
-      console.warn('[KiaiGameplayFountains] 皮肤里的 star2 解码失败，改用自绘粒子', err)
+      console.warn('[KiaiGameplayFountains] star2 from the skin failed to decode, using the self-drawn particle instead', err)
       source = pickFountainStarSource({ getTextureUrl: () => null })
       texture = await load(source.url)
     }

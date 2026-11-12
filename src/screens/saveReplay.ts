@@ -8,9 +8,11 @@
 //   - 点击（`:48-68`）：LocallyAvailable 观看，NotDownloaded 开始导入，Importing 什么也不做；禁用的按钮点不动。
 //   - 热键（`:117-125`、`ReplayDownloadButton.cs:114-123`）：`if (e.Repeat) return false`，`SaveReplay` 触发按钮点击；
 //     结算页的 `ReplayDownloadButton` 同一套，按钮不可用时（`:155-160` 的 `Enabled = false`）点不动。
-//   - 文案本仓自写（`CLAUDE.md` 素材版权：官方 tooltip 字符串不抄）。
+//   - 文案：英文原文照官方 tooltip（`SaveFailedScoreButton.cs:89-106`，MIT），zh / ja / ko 自译（官方译文不抄）。
 
 import { resolveGlobalBindings, slotMatchesExactModifiers, type GlobalShortcutOverrides, type PhysicalKey } from '../settings/keybinds.ts'
+import { t } from '../i18n/index.ts'
+import { GameplayStrings } from '../i18n/strings/gameplay.ts'
 
 export type SaveButtonState = 'unsaved' | 'importing' | 'saved' | 'unavailable'
 
@@ -22,13 +24,13 @@ export function initialSaveButtonState(input: { readonly canSave: boolean; reado
 export function saveButtonView(state: SaveButtonState): { readonly label: string; readonly disabled: boolean } {
   switch (state) {
     case 'unsaved':
-      return { label: '保存成绩', disabled: false }
+      return { label: t(GameplayStrings.saveScore), disabled: false }
     case 'importing':
-      return { label: '导入中', disabled: true }
+      return { label: t(GameplayStrings.saveImporting), disabled: true }
     case 'saved':
-      return { label: '观看回放', disabled: false }
+      return { label: t(GameplayStrings.saveWatchReplay), disabled: false }
     case 'unavailable':
-      return { label: '回放不可用', disabled: true }
+      return { label: t(GameplayStrings.saveUnavailable), disabled: true }
   }
 }
 

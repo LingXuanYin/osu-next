@@ -1,11 +1,14 @@
 <script lang="ts">
   // 27-2：回放失败指示器的视觉（官方 `osu.Game/Screens/Play/ReplayFailIndicator.cs` 的 `Display()` 内容部分）。
   //
-  // - 两段文字：标题与「前往结算」按钮。文案是本仓自己写的，不抄官方本地化字符串。
+  // - 两段文字：标题与「前往结算」按钮。英文原文照官方 `ReplayFailIndicatorStrings`（MIT），zh / ja / ko 自译。
   // - `alpha`、`scale` 由 `failIndicatorStateAt()` 每帧按游戏时钟读数给出（淡入 200 ms、缩放 1000 ms，都是游戏时间，
   //   与官方绝对 transform 的时长一致，`ReplayFailIndicator.cs:135-136`）。
   // - 「前往结算」的悬停动画走 CSS，即墙钟，不跟游戏时钟（官方 `ReplayFailIndicator.cs:112-118` 为此给按钮挂 `ApplyGameWideClock`）。
   // - 与暂停菜单一样是 `.stage` 的兄弟节点，点击不会穿进游玩的输入捕获。
+
+  import { t } from '../i18n/index.ts'
+  import { ReplayStrings } from '../i18n/strings/replay.ts'
 
   interface Props {
     /** 整体不透明度（`failIndicatorStateAt().textAlpha`）。 */
@@ -19,8 +22,8 @@
 
 <div class="replay-fail" data-testid="replay-fail-indicator" style:opacity={alpha}>
   <div class="panel" style:transform={`scale(${scale})`}>
-    <h2 data-testid="replay-fail-title">本局已判定失败</h2>
-    <button type="button" data-testid="replay-fail-goto-results" onclick={onGoToResults}>前往结算</button>
+    <h2 data-testid="replay-fail-title">{t(ReplayStrings.failTitle)}</h2>
+    <button type="button" data-testid="replay-fail-goto-results" onclick={onGoToResults}>{t(ReplayStrings.failGoToResults)}</button>
   </div>
 </div>
 

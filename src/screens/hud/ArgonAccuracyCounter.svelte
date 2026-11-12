@@ -3,6 +3,8 @@
   // 三段水平排：整数（线框 `###`）、小数（`.##`，Scale 0.5，顶边与整数对齐）、百分号（线框 `#`）（`:73-95`）。变化时 250 ms 内滚到新值（`:20`）；
   // 文字是 `FormatAccuracy`（向下取整两位、永不进位，`formatUtils.ts`）：滚动中取当前显示值的该格式。
   import { untrack } from 'svelte'
+  import { t } from '../../i18n/index.ts'
+  import { GameplayStrings } from '../../i18n/strings/gameplay.ts'
   import { formatAccuracy } from '../../scoring/formatUtils.ts'
   import { startRolling } from './counterRolling.ts'
   import { ACCURACY_FRACTION_TEMPLATE, ACCURACY_PERCENT_TEMPLATE, ACCURACY_WHOLE_TEMPLATE, splitAccuracy } from './hudGlyphs.ts'
@@ -33,7 +35,7 @@
 </script>
 
 <div class="accuracy" data-testid="hud-accuracy-box" data-hud-quad="accuracy" style={placementStyle(placement ?? PLACEMENTS.accuracy)}>
-  <span class="label">准确率</span>
+  <span class="label">{t(GameplayStrings.hudAccuracy)}</span>
   <!-- 节点之间不留空白：`hud-accuracy` 的 `textContent` 就是 `100.00%`（既有 spec 读它）。 -->
   <span class="flow" data-testid="hud-accuracy"><span class="sr">{finalText}</span><ArgonCounterText text={parts.whole} template={ACCURACY_WHOLE_TEMPLATE} srText={null} /><span class="fraction"><ArgonCounterText text={parts.fraction} template={ACCURACY_FRACTION_TEMPLATE} srText={null} /></span><span class="percent"><ArgonCounterText text="%" template={ACCURACY_PERCENT_TEMPLATE} srText={null} /></span></span>
 </div>

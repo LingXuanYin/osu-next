@@ -9,7 +9,7 @@ export function createFallbackGradientTexture(pixelWidth: number, pixelHeight: n
   canvas.width = Math.max(1, Math.round(pixelWidth))
   canvas.height = Math.max(1, Math.round(pixelHeight))
   const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('createFallbackGradientTexture: 2D canvas 不可用')
+  if (!ctx) throw new Error('createFallbackGradientTexture: 2D canvas is unavailable')
   const g = fallbackGradientGeometry(canvas.width, canvas.height)
   const gradient = ctx.createRadialGradient(g.cx, g.cy, 0, g.cx, g.cy, g.radius)
   gradient.addColorStop(0, `rgb(${FALLBACK_INNER_RGB.join(',')})`)

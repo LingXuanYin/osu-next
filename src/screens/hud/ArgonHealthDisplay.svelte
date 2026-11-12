@@ -4,6 +4,8 @@
   // 依据是血条线（`ArgonSkin.cs:182`）的 Y = 血条 Y + `MAIN_PATH_RADIUS`，正好接在这条中心线上；分数在它下面（`:192` 的 Y = 50）。已知偏离：盒子下半（BarHeight 的 30）官方怎样用在路径上不可知，这里留空（发光溢出用）。
   // 动态照官方：显示值按半衰期 50 ms 阻尼追血量；失误时「损伤段」（显示值 → 失误前的发光值）停 500 ms 变红再收回（`healthDisplayModel.ts`）。
   import { onMount } from 'svelte'
+  import { t } from '../../i18n/index.ts'
+  import { GameplayStrings } from '../../i18n/strings/gameplay.ts'
   import { createHealthDisplay, stepHealthDisplay } from './healthDisplayModel.ts'
   import { HEALTH, HEALTH_LINE, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
 
@@ -55,7 +57,7 @@
   data-health={health.toFixed(3)}
   data-missing={missing}
   role="progressbar"
-  aria-label="血量"
+  aria-label={t(GameplayStrings.hudHealth)}
   aria-valuemin={0}
   aria-valuemax={100}
   aria-valuenow={Math.round(health * 100)}

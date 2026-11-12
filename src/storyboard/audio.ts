@@ -138,7 +138,7 @@ export class StoryboardSamplePlayer {
     const paths = [...new Set(triggers.map((t) => t.path))]
     const buffers = await Promise.all(paths.map((p) => this.#decode(p)))
     const failed = paths.filter((_, i) => buffers[i] === null)
-    if (failed.length > 0) console.warn(`[StoryboardSamplePlayer] 故事板采样预解码有 ${failed.length} 个没有成功，跳过: ${failed.join(', ')}`)
+    if (failed.length > 0) console.warn(`[StoryboardSamplePlayer] ${failed.length} storyboard sample(s) failed to pre-decode, skipped: ${failed.join(', ')}`)
   }
 
   /** 触发一批采样（通常是 `getStoryboardSamplesInRange` 的结果）——异步解码,不阻塞调用方的

@@ -66,7 +66,7 @@ export function argonBlobRadii(): readonly number[] {
 export function argonBlobTilePx(innerRadius: number): number {
   let maxLocal = 0
   for (const kind of ['fruit', 'droplet', 'banana'] as const) for (const p of argonPieceParts(kind)) if (p.tile.kind === 'blob' && p.tile.innerRadius === innerRadius) maxLocal = Math.max(maxLocal, p.width, p.height)
-  if (maxLocal === 0) throw new RangeError(`argonBlobTilePx: 没有部件使用 innerRadius ${innerRadius}`)
+  if (maxLocal === 0) throw new RangeError(`argonBlobTilePx: no part uses innerRadius ${innerRadius}`)
   return roundUp(maxLocal * argonRefDevicePxPerLocal(), ARGON_TILE_ROUND)
 }
 
@@ -132,7 +132,7 @@ export function layoutAtlas(slots: readonly AtlasSlot[], maxWidth = ARGON_ATLAS_
   for (const s of sorted) {
     const cellW = s.w + 2 * gutter
     const cellH = s.h + 2 * gutter
-    if (cellW > maxWidth) throw new RangeError(`layoutAtlas: tile ${s.key} 宽 ${cellW} 超过最大宽度 ${maxWidth}`)
+    if (cellW > maxWidth) throw new RangeError(`layoutAtlas: tile ${s.key} width ${cellW} exceeds the maximum width ${maxWidth}`)
     if (x + cellW > maxWidth) {
       x = 0
       y += rowH
@@ -148,7 +148,7 @@ export function layoutAtlas(slots: readonly AtlasSlot[], maxWidth = ARGON_ATLAS_
 
 export function atlasUv(layout: AtlasLayout, key: ArgonTileKey): { u0: number; v0: number; u1: number; v1: number } {
   const r = layout.rects.get(key)
-  if (!r) throw new RangeError(`atlasUv: 没有 tile ${key}`)
+  if (!r) throw new RangeError(`atlasUv: no tile ${key}`)
   return { u0: r.x / layout.width, v0: r.y / layout.height, u1: (r.x + r.w) / layout.width, v1: (r.y + r.h) / layout.height }
 }
 
@@ -198,7 +198,7 @@ export function argonBakeJobs(layout: AtlasLayout, tileScale = 1): ArgonBakeJob[
   const jobs: ArgonBakeJob[] = []
   for (const slot of argonAtlasSlots(tileScale)) {
     const rect = layout.rects.get(slot.key)
-    if (!rect) throw new RangeError(`argonBakeJobs: 版面里没有 ${slot.key}`)
+    if (!rect) throw new RangeError(`argonBakeJobs: the layout has no ${slot.key}`)
     if (slot.key === ARGON_DISC_KEY) jobs.push({ key: slot.key, rect, kind: 'disc' })
     else if (slot.key === ARGON_HALO_GLOW_KEY) jobs.push({ key: slot.key, rect, kind: 'haloGlow' })
     else if (slot.key === ARGON_HALO_RING_KEY) jobs.push({ key: slot.key, rect, kind: 'haloRing' })
@@ -255,7 +255,7 @@ export function bakeArgonAtlas(tileScale = 1): { layout: AtlasLayout; data: Uint
 export function argonAtlasLayout(tileScale = 1): AtlasLayout {
   const layout = layoutAtlas(argonAtlasSlots(tileScale))
   if (layout.width > ARGON_ATLAS_MAX_SIZE || layout.height > ARGON_ATLAS_MAX_SIZE) {
-    throw new RangeError(`argonAtlasLayout: 图集 ${layout.width}×${layout.height} 超过 ${ARGON_ATLAS_MAX_SIZE}`)
+    throw new RangeError(`argonAtlasLayout: atlas ${layout.width}x${layout.height} exceeds ${ARGON_ATLAS_MAX_SIZE}`)
   }
   return layout
 }

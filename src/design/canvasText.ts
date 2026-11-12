@@ -24,7 +24,7 @@ export async function loadCanvasTextFonts(sample: string, weight: 400 | 700 = 70
   try {
     await document.fonts.load(`${weight} 20px ${canvasFontFamily()}`, sample)
   } catch (err) {
-    console.warn('[canvasText] 画布字体加载失败，本次渲染回落到系统字族', err)
+    console.warn('[canvasText] Canvas font failed to load, this render falls back to the system font family', err)
   }
 }
 

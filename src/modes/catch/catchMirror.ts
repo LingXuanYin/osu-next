@@ -46,7 +46,7 @@ export function mirrorCatchObjects(objects: readonly CatchGameplayObject[]): Cat
         return { ...object, x: mirrorCatchX(object.x), hyperDashTarget: mirrorTarget(object.hyperDashTarget) }
       default: {
         const unreachable: never = object.kind
-        throw new Error(`未知 catch 物件类型：${String(unreachable)}`)
+        throw new Error(`Unknown catch object type: ${String(unreachable)}`)
       }
     }
   })

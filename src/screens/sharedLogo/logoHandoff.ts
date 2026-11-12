@@ -200,7 +200,7 @@ export function planLogoHandoff(
   options: { readonly menuRestScale?: number } = {},
 ): HandoffPlan {
   if (prev === null) {
-    throw new Error(`没有这条交接的规则：没有上一个 owner（${next}，${arrival}）`)
+    throw new Error(`No rule for this handoff: there is no previous owner (${next}, ${arrival})`)
   }
   const from = prev.last
   // 过渡屏的到达（enter、quickRestart）不看前一屏，只取 logo 最后一帧：官方 PlayerLoader.LogoArriving 没有读前一屏的地方。
@@ -326,7 +326,7 @@ export function planLogoHandoff(
       )
 
     default:
-      throw new Error(`没有这条交接的规则：${key}`)
+      throw new Error(`No rule for this handoff: ${key}`)
   }
 }
 

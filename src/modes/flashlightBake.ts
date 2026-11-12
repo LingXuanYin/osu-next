@@ -46,10 +46,10 @@ export function flashlightRimAlpha(x: number, edgeWidth: number): number {
  */
 export function bakeFlashlightAlpha(shape: FlashlightShape, w: number, h: number, smoothness: number): Uint8Array {
   if (!Number.isInteger(w) || !Number.isInteger(h) || w < 2 || h < 2) {
-    throw new RangeError(`bakeFlashlightAlpha：纹理尺寸须为 ≥2 的整数，得到 ${w}×${h}`)
+    throw new RangeError(`bakeFlashlightAlpha: texture size must be an integer >= 2, got ${w}x${h}`)
   }
   if (!Number.isFinite(smoothness)) {
-    throw new RangeError(`bakeFlashlightAlpha：smoothness 须为有限数，得到 ${smoothness}`)
+    throw new RangeError(`bakeFlashlightAlpha: smoothness must be a finite number, got ${smoothness}`)
   }
   const edge = flashlightEdgeWidth(shape, smoothness)
   const data = new Uint8Array(w * h * 4)
