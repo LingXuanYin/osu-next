@@ -15,6 +15,7 @@
   import ModPresetRows from './ModPresetRows.svelte'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { textInputSounds } from '../audio/ui/textInputSounds.ts'
 
   interface AnchorRect {
     readonly left: number
@@ -137,11 +138,11 @@
 >
   <label class="mp-field">
     <span class="mp-label">{t(ModsStrings.name)}</span>
-    <input class="mp-input" type="text" autocomplete="off" spellcheck="false" data-testid="mod-preset-name" bind:value={name} bind:this={nameEl} />
+    <input class="mp-input" type="text" autocomplete="off" spellcheck="false" data-testid="mod-preset-name" bind:value={name} bind:this={nameEl} use:textInputSounds />
   </label>
   <label class="mp-field">
     <span class="mp-label">{t(ModsStrings.description)}</span>
-    <input class="mp-input" type="text" autocomplete="off" spellcheck="false" data-testid="mod-preset-description" bind:value={description} />
+    <input class="mp-input" type="text" autocomplete="off" spellcheck="false" data-testid="mod-preset-description" bind:value={description} use:textInputSounds />
   </label>
   {#if kind === 'edit'}
     <div class="mp-rows" data-testid="mod-preset-rows"><ModPresetRows {rows} /></div>

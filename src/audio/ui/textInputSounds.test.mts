@@ -97,6 +97,12 @@ test('回车 → 提交 confirm（OnTextCommitted OsuTextBox.cs:144-149）；重
   assert.equal(classifyKey(key('Enter', { multiline: true })), null)
 })
 
+test('搜索框回车不提交（官方 SearchTextBox.cs:13 AllowCommit => false，:51-63 回车只做输入法收尾、不进 Commit()）：allowCommit 为假时回车不响 confirm；真或缺省照常', () => {
+  assert.equal(classifyKey(key('Enter', { allowCommit: false })), null)
+  assert.deepEqual(classifyKey(key('Enter', { allowCommit: true })), { type: 'confirm' })
+  assert.deepEqual(classifyKey(key('Enter')), { type: 'confirm' })
+})
+
 test('方向键 / Home / End：不扩选 → move；Shift → 扩选字符；Ctrl+Shift+方向键 → 扩选词；Shift+Home/End → 扩选到行首尾（官方 All 类型，TextBox.cs:412-422）；Ctrl+A → 全选', () => {
   const sel = (trigger: string) => ({ type: 'selection', trigger })
   for (const k of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) assert.deepEqual(classifyKey(key(k)), sel('move'), k)
