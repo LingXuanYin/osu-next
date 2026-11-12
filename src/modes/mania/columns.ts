@@ -25,27 +25,17 @@
 // 只需要处理这个范围，不需要再防御性夹更大的值。
 
 import { fround32 } from '../../difficulty/difficultyRanges.ts'
+// C# `Math.Round(double)` 的银行家舍入（`getColumnCount` 对 CS 取整），唯一来源 `scoring/mathUtils.ts`（51 R1 / T2-27）。
+import { roundHalfToEven } from '../../scoring/mathUtils.ts'
 
 /** 官方 `ManiaRuleset.MAX_STAGE_KEYS`：单舞台最多 10 列，超过这个数就要拆双舞台。 */
 export const MAX_STAGE_KEYS = 10
-
-/**
- * 对应 C# `Math.Round(double)` 默认的 `MidpointRounding.ToEven`（银行家舍入）——`getColumnCount`
- * 对 CS 取整用的就是这个语义，JS `Math.round` 在 `.5` 处恒向 `+∞`，两者在偶数.5/奇数.5 处分叉。
- */
-function roundToEven(x: number): number {
-  const floor = Math.floor(x)
-  const diff = x - floor
-  if (diff < 0.5) return floor
-  if (diff > 0.5) return floor + 1
-  return floor % 2 === 0 ? floor : floor + 1
-}
 
 /** 官方 `ManiaBeatmapConverter.getColumnCount` 的"源谱面本就是 mania"分支：
  *  `(int)Math.Max(1, Math.Round(CS))`。CS 先过 float32（`fround32`，四个难度字段的唯一读取入口，
  *  与 `difficultyRanges.ts` 头注释同一份约定）。 */
 export function totalColumnsFromCircleSize(circleSize: number): number {
-  return Math.max(1, roundToEven(fround32(circleSize)))
+  return Math.max(1, roundHalfToEven(fround32(circleSize)))
 }
 
 /**
