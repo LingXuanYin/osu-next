@@ -36,7 +36,7 @@
 //   `aspect.ScaleTo(1, 1000, OutElastic)`），再 FadeContainer（:297-300：只 `Show()`，**不排隐藏**）。
 //   没按下就没有抬起事件（`ButtonEventManager.cs:102`）。
 // · 点击 `Click`（抬起之后，`MouseButtonEventManager.cs:123-137`）：只发给还在队列里、仍在场且仍命中的那些：Button `OnClick`
-//   （:423-434）：`!Enabled` → 返回 false（什么动效都没有）；否则 `sampleConfirm.Play()`（不做，D228）、
+//   （:423-434）：`!Enabled` → 返回 false（什么动效都没有）；否则 `sampleConfirm.Play()`（模型不碰音频：宿主在拿到 true 之后播，44 段 D）、
 //   `box.FlashColour(White, 500, OutQuint)`、`aspect.ScaleTo(1.2, 2000, OutQuint)`，返回 `base.OnClick`
 //   （`ClickableContainer.cs:28-33`：`Enabled` 则调 `Action`，返回 true）。`Action`（:149-153）= `SkipCount++` 再 `RequestSkip`。
 //   官方的 `ClickableContainer.OnClick` 不看是哪个鼠标键；转发哪些键由宿主定。
@@ -387,7 +387,7 @@ export function createSkipOverlayModel(init: SkipOverlayInit): SkipOverlayModel 
 
   /** `Button.OnClick` 在 `Enabled` 时的全部动作 + `Action`（:423-434, :149-153）。调用方已确认可用。 */
   function performClick(nowMs: number): void {
-    // :428 `sampleConfirm.Play()`：不做（DEBTS D228）。
+    // :428 `sampleConfirm.Play()`：模型不碰音频，宿主（`SkipOverlay.svelte` 的 `playConfirm`）在 `click` / `requestSkip` 返回 true 之后播（44 段 D，原 DEBTS D228）。
     // :430 `box.FlashColour(White, 500, OutQuint)`：立即变白，再 500 ms 回到「悬停中 ? 悬停色 : 常态色」。
     hoverW = 0
     whiteW = 1

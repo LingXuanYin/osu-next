@@ -5,7 +5,9 @@
   //
   // 几何（S = 230，`ExpandedPanelMiddleContent.cs:106-120` 的容器高度）：`CircularProgress.InnerRadius` 是环的粗细
   // 占外半径的比例（`CircularProgress.cs:61-63`），所以环的内半径 = 外半径 × (1 − InnerRadius)。
+  import { untrack } from 'svelte'
   import { ScoreRank } from '../../scoring/rank.ts'
+  import { uiSounds } from '../../audio/ui/uiSounds.ts'
   import FixedWidthText from '../../shell/FixedWidthText.svelte'
   import { RANK_LETTER_SPACING_EM, rankLetter, scoreRankName } from '../resultsRank.ts'
   import DrawableRank from '../../scores/DrawableRank.svelte'
@@ -19,6 +21,7 @@
     gradeSegments,
   } from '../resultsAccuracyTimeline.ts'
   import { resultsNow } from './resultsClock.ts'
+  import { cuesDue, resultsSoundCues } from './resultsSounds.ts'
 
   interface Props {
     /** 本局评级（已经过银色升级；失败为 `ScoreRank.F`）。 */
@@ -57,6 +60,9 @@
   // `data-elapsed` 把当前用的经过时间写到 DOM 上，测试在同一次 `page.evaluate` 里连同样式一起读。终态（不播、或时间线已走完）写 `Infinity`，属性值即 "Infinity"。
   let elapsed = $state(Number.POSITIVE_INFINITY)
 
+  // 入场音（44 段 D，E7；时刻表与出处在 `resultsSounds.ts`）：只在这条时间线播放时出声（`!playTimeline` 在上面已经返回，不取用时刻表），
+  // 与可视的时间线同一个时钟：每一帧把时刻已到的声音触发出来，一帧跳过多个时刻时一并补上；离开结算页（组件卸载）取消帧回调，之后的声音不再触发
+  // （官方 `PlayApplause` 只在结算页仍是当前屏时才播，`ResultsScreen.cs:265-266`）。
   $effect.pre(() => {
     if (!playTimeline) {
       elapsed = Number.POSITIVE_INFINITY
@@ -64,10 +70,15 @@
     }
     elapsed = 0
     const startMs = resultsNow()
+    const cues = untrack(() => resultsSoundCues({ rank, accuracy, silver, cutoffs }))
+    let fired = 0
     let frame = 0
     const tick = (): void => {
       const nowMs = resultsNow()
       elapsed = nowMs - startMs
+      const next = cuesDue(cues, fired, elapsed)
+      fired = next.fired
+      for (const cue of next.due) uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: `results-${cue.kind}` })
       if (elapsed < TIMELINE_END) frame = requestAnimationFrame(tick)
       else elapsed = Number.POSITIVE_INFINITY
     }

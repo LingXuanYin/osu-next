@@ -19,6 +19,9 @@
   import { getDesiredSkinSwitches, onSkinSwitchesChanged, setSkinSwitches } from '../../skin/currentSkin.ts'
   import LoaderSettingsGroup from './LoaderSettingsGroup.svelte'
   import { LOADER_SETTINGS_GROUPS, type LoaderSettingItem, type LoaderSettingsGroupSpec } from './loaderSettingsRules.ts'
+  // 44 段 D（C3 / C4）：滑条的悬停 / 点击 / 刻度音、复选框行的悬停音与用户改值的开关音（官方 `PlayerSliderBar` / `PlayerCheckbox`，规则在 `loaderControlSoundRules.ts`）。
+  import { playCheckSound, sliderSounds } from './loaderControlSounds.ts'
+  import { hoverSounds } from '../../audio/ui/uiSoundActions.ts'
 
   interface Props {
     groupIds?: readonly LoaderSettingsGroupSpec['id'][]
@@ -66,6 +69,7 @@
 
   function writeToggle(item: Extract<LoaderSettingItem, { kind: 'toggle' }>, e: Event): void {
     const checked = (e.currentTarget as HTMLInputElement).checked
+    playCheckSound(checked, `${scope}-toggle:${item.id}`)
     const binding = item.binding
     if (binding.type === 'setting') setSetting(binding.def, binding.invert ? !checked : checked)
     else setSkinSwitches({ [binding.field]: checked })
@@ -105,13 +109,14 @@
               value={Math.round(value * 100)}
               style:background-image={sliderTrackFill(value)}
               oninput={(e) => writeSlider(item, e)}
+              use:sliderSounds={{ tag: `${scope}-slider:${item.id}` }}
               data-testid={`${scope}-setting-${item.id}-input`}
             />
             <span class="lsi-tip" style:--lsi-v={value} data-testid={`${scope}-setting-${item.id}-value`}>{Math.round(value * 100)}%</span>
           </div>
         </div>
       {:else}
-        <label class="lsi lsi-toggle" data-testid={`${scope}-setting-${item.id}`}>
+        <label class="lsi lsi-toggle" data-testid={`${scope}-setting-${item.id}`} use:hoverSounds={{ tag: `${scope}-toggle:${item.id}` }}>
           <span class="lsi-label">{item.label}</span>
           <input type="checkbox" checked={values[item.id] === true} onchange={(e) => writeToggle(item, e)} data-testid={`${scope}-setting-${item.id}-input`} />
         </label>
