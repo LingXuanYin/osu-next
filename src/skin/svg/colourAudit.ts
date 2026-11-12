@@ -30,7 +30,7 @@ export function assertAchromatic(svg: string, label: string): void {
   const result = auditAchromatic(svg)
   if (!result.ok) {
     const list = result.offenders.map((o) => `${o.value} × ${o.count}`).join(', ')
-    throw new Error(`${label} 含非无彩色的 fill/stroke/stop-color：${list}`)
+    throw new Error(`${label} has non-achromatic fill/stroke/stop-color: ${list}`)
   }
 }
 

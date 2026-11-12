@@ -8,6 +8,8 @@ import { HitResult, affectsCombo } from '../../scoring/hitResult.ts'
 import { formatAbsoluteDateTime } from '../../scores/scoreTimeLabel.ts'
 import { ACCURACY_TRANSFORM_DURATION, STAT_APPEAR_AT, STAT_APPEAR_INTERVAL } from '../resultsAccuracyTimeline.ts'
 import type { DisplayStatistic } from '../resultsBreakdown.ts'
+import { t } from '../../i18n/index.ts'
+import { ResultsStrings } from '../../i18n/strings/results.ts'
 
 /**
  * 判定行按「是否不高于 Perfect」切成第二、三行（官方 `ExpandedPanelMiddleContent.cs:214` 的 `Result <= HitResult.Perfect` 与 `:224` 的 `> Perfect`）。
@@ -86,10 +88,10 @@ export function perfectMarkOpacityAt(elapsed: number, perfect: boolean): number 
 }
 
 /**
- * 游玩日期的文字（官方 `PlayedOnText.cs:50` 的「Played on {0}」）。本仓写成「游玩于」接 `formatAbsoluteDateTime`（同一个格式，不另写一份）。
+ * 游玩日期的文字（官方 `PlayedOnText.cs:50` 的「Played on {0}」）。日期部分接 `formatAbsoluteDateTime`（同一个格式，不另写一份）。
  * `playedAt` 缺省、不是有限正数时返回 `null`，整行不显示（官方 `score.Date != default` 的那一支，`ExpandedPanelMiddleContent.cs:235`）。
  */
 export function playedOnLabel(playedAt: number | undefined, prefer24Hour = true): string | null {
   if (playedAt === undefined || !Number.isFinite(playedAt) || playedAt <= 0) return null
-  return `游玩于 ${formatAbsoluteDateTime(playedAt, prefer24Hour)}`
+  return t(ResultsStrings.playedOn, { date: formatAbsoluteDateTime(playedAt, prefer24Hour) })
 }

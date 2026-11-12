@@ -72,7 +72,7 @@ export function readOsuJudgementColoursFromTokens(): OsuJudgementColours {
     const raw = style.getPropertyValue(token)
     const parsed = cssColourToPixi(raw)
     if (parsed === null) {
-      if (raw.trim() !== '') console.warn(`[osuJudgementLayer] 令牌 ${token} 的值认不出（${raw.trim()}），判定颜色回落到白`)
+      if (raw.trim() !== '') console.warn(`[osuJudgementLayer] Token ${token} has an unrecognised value (${raw.trim()}), judgement colour falls back to white`)
       return WHITE
     }
     return parsed

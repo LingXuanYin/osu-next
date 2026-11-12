@@ -18,6 +18,8 @@
 
 import { slotMatchesExactModifiers, type PhysicalKey, type Slot } from '../settings/keybinds.ts'
 import type { GameplayMenuKind } from './gameplayPlayState.ts'
+import { t } from '../i18n/index.ts'
+import { GameplayStrings } from '../i18n/strings/gameplay.ts'
 
 export type MenuButtonId = 'continue' | 'retry' | 'quit'
 
@@ -28,16 +30,16 @@ export interface MenuButtonSpec {
   readonly testid: string
 }
 
-// 文案本仓自写（`CLAUDE.md` 素材版权：官方 `GameplayMenuOverlayStrings` 的字符串不抄）。
+// 文案：英文原文照官方 `GameplayMenuOverlayStrings`（MIT），zh / ja / ko 自译（官方译文不抄）。`label` 用 getter：模板读它时才取词，语言切换后随之更新。
 const PAUSE_BUTTONS: readonly MenuButtonSpec[] = [
-  { id: 'continue', label: '继续', testid: 'pause-resume' },
-  { id: 'retry', label: '重试', testid: 'pause-restart' },
-  { id: 'quit', label: '退出', testid: 'pause-quit' },
+  { id: 'continue', get label() { return t(GameplayStrings.menuContinue) }, testid: 'pause-resume' },
+  { id: 'retry', get label() { return t(GameplayStrings.menuRetry) }, testid: 'pause-restart' },
+  { id: 'quit', get label() { return t(GameplayStrings.menuQuit) }, testid: 'pause-quit' },
 ]
 
 const FAIL_BUTTONS: readonly MenuButtonSpec[] = [
-  { id: 'retry', label: '重试', testid: 'fail-retry' },
-  { id: 'quit', label: '退出', testid: 'fail-quit' },
+  { id: 'retry', get label() { return t(GameplayStrings.menuRetry) }, testid: 'fail-retry' },
+  { id: 'quit', get label() { return t(GameplayStrings.menuQuit) }, testid: 'fail-quit' },
 ]
 
 export function menuButtonsFor(kind: GameplayMenuKind): readonly MenuButtonSpec[] {

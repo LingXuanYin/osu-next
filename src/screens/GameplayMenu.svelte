@@ -19,6 +19,8 @@
   import { quadIn } from 'svelte/easing'
   import type { MenuButtonId, MenuButtonSpec } from './gameplayMenu.ts'
   import Triangles from '../shell/Triangles.svelte'
+  import { t } from '../i18n/index.ts'
+  import { GameplayStrings } from '../i18n/strings/gameplay.ts'
 
   interface Props {
     rootTestId: string
@@ -104,9 +106,9 @@
       {/each}
     </div>
     <div class="info">
-      <p>重试次数 <strong data-testid="{infoTestPrefix}-retry-count">{retryCount}</strong></p>
-      <p>歌曲进度 <strong data-testid="{infoTestPrefix}-song-progress">{songProgressPercent}%</strong></p>
-      <p>准确率 <strong data-testid="{infoTestPrefix}-accuracy">{accuracyText}</strong></p>
+      <p>{t(GameplayStrings.menuRetryCount)} <strong data-testid="{infoTestPrefix}-retry-count">{retryCount}</strong></p>
+      <p>{t(GameplayStrings.menuSongProgress)} <strong data-testid="{infoTestPrefix}-song-progress">{songProgressPercent}%</strong></p>
+      <p>{t(GameplayStrings.menuAccuracy)} <strong data-testid="{infoTestPrefix}-accuracy">{accuracyText}</strong></p>
     </div>
   </div>
   {@render footer?.()}

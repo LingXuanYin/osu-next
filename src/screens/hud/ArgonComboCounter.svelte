@@ -5,6 +5,8 @@
   //   - 数字格：线框 = 2 + 多出的位数（带 'x'；mania 没有 'x'，1 + …）（`:81-86`）；变化时 250 ms 内滚到新值（`:24`）。
   //   - 变化的弹跳（`:44-57`）：数字容器的缩放先乘 1.1（增加）或 0.8（减少）、夹在 [0.6, 1.4]，再回到 1（500 ms OutQuint；断连 2000 ms，同时整块闪红）。
   import { untrack } from 'svelte'
+  import { t } from '../../i18n/index.ts'
+  import { GameplayStrings } from '../../i18n/strings/gameplay.ts'
   import { startRolling } from './counterRolling.ts'
   import { comboTemplate } from './hudGlyphs.ts'
   import { comboPlacement, placementStyle, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
@@ -61,7 +63,7 @@
 </script>
 
 <div class="combo" data-testid="hud-combo-box" data-mode={mode} style={placementStyle(placement ?? comboPlacement(mode, scrollDirection))}>
-  {#if !isMania}<span class="label">连击</span>{/if}
+  {#if !isMania}<span class="label">{t(GameplayStrings.hudCombo)}</span>{/if}
   <span class="number" bind:this={numberEl}>
     <ArgonCounterText testid="hud-combo" text={`${displayed}${suffix}`} srText={`${value}${suffix}`} template={comboTemplate(displayed, !isMania)} />
   </span>

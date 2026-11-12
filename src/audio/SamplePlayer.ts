@@ -623,7 +623,7 @@ export class SamplePlayer {
     return this.#decodeMetronomeClick().then((buffer) => {
       if (buffer) return
       const cause = this.#metronomeDecodeFailure
-      throw new Error('节拍器点击音解码失败：' + (cause === null ? 'decodeAudioData 返回空' : String(cause)), { cause })
+      throw new Error('Metronome click sound failed to decode: ' + (cause === null ? 'decodeAudioData returned empty' : String(cause)), { cause })
     })
   }
 
@@ -1136,7 +1136,7 @@ export class SamplePlayer {
       if (buffers[i] === null) failures.push({ sample: target.label, cause: this.#decodeFailureCause.get(key) })
     })
     if (failures.length > 0) {
-      throw new Error(`打击音采样预热失败（${failures.length}/${entries.length}）：${failures.map((f) => f.sample).join('、')}`, { cause: failures })
+      throw new Error(`Hit sample warm-up failed (${failures.length}/${entries.length}): ${failures.map((f) => f.sample).join(', ')}`, { cause: failures })
     }
   }
 
@@ -1148,7 +1148,7 @@ export class SamplePlayer {
   async warmFailSound(): Promise<void> {
     const url = this.#failSoundUrl()
     const buffer = await this.#decodeFailSound()
-    if (buffer === null) throw new Error('失败音效预热失败', { cause: this.#decodeFailureCause.get(url) })
+    if (buffer === null) throw new Error('Fail sound warm-up failed', { cause: this.#decodeFailureCause.get(url) })
   }
 
   /** 39b：mania 上、且当前生效皮肤是玩家导入的旧版皮肤时，`layered` 采样静音（`ManiaLegacySkinTransformer.cs:205`）。

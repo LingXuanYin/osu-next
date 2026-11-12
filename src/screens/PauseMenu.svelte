@@ -9,6 +9,8 @@
   // "吃掉下一次按键"的补丁组件。
 
   import GameplayMenu from './GameplayMenu.svelte'
+  import { t } from '../i18n/index.ts'
+  import { GameplayStrings } from '../i18n/strings/gameplay.ts'
   import { menuButtonsFor, type MenuButtonId } from './gameplayMenu.ts'
 
   interface Props {
@@ -25,7 +27,7 @@
 <GameplayMenu
   rootTestId="pause-menu"
   infoTestPrefix="pause"
-  title="已暂停"
+  title={t(GameplayStrings.menuPaused)}
   buttons={menuButtonsFor('pause')}
   {selectedIndex}
   {retryCount}

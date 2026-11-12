@@ -216,7 +216,7 @@ async function buildDifficultyMeta(
       // 34b 修复轮：这条 catch 与调用方（SongSelect.svelte 的 `calculateStarRating`）通常是同一次
       // 失败的两层防线——正常情况下调用方已经把错误吞成 0（不会抛到这里），这里再吞一次是防御性的
       // "调用方万一没兜住"兜底，加诊断信息的成本很低，同样不改变返回值。
-      console.warn(`[buildDifficultyMeta] calculateStarRating 抛错，回退 0（难度文件：${name}）：`, error)
+      console.warn(`[buildDifficultyMeta] calculateStarRating threw, falling back to 0 (difficulty file: ${name}):`, error)
     }
   }
   return {

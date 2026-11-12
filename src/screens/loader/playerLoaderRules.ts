@@ -19,6 +19,8 @@
 // `quickRestart` 缺省 false，普通进场不传。
 
 import { applyEasing } from '../../storyboard/easing.ts'
+import { t } from '../../i18n/index.ts'
+import { LoaderStrings } from '../../i18n/strings/loader.ts'
 
 /** `:57`：无卡片时首次就绪检查的时刻（进场后毫秒）。 */
 export const PLAYER_PUSH_DELAY_MS = 1800
@@ -297,4 +299,6 @@ export function volumesAfterMuteWarning(volumes: { volumeMaster: number; volumeM
  * 静音通知的文案（`NotificationsStrings.cs:40` 原文：*Your game volume is too low to hear anything! Click here to restore it.*）。
  * 点击动作由 S2 用 38b 的 `onActivate` 接，调用 `volumesAfterMuteWarning`。
  */
-export const MUTE_WARNING_TEXT = '游戏音量太低，什么都听不到！点击此处恢复。'
+export function muteWarningText(): string {
+  return t(LoaderStrings.muteWarning)
+}

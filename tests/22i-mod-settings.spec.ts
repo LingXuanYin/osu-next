@@ -231,9 +231,8 @@ test('定制区的下拉：点菜单里的选项 → 值改了、定制区仍展
 
   const trigger = settingControl(page, 'MR', 'reflection')
   await expect(trigger).toHaveAttribute('data-value', 'horizontal')
-  await trigger.click()
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-  await page.getByTestId('mod-setting-mr-reflection-option-vertical').click()
+  // 点开、等菜单长完、点菜单里的选项（菜单在 body 下，选项点中即「点在菜单里」）。
+  await selectOption(trigger, 'vertical')
 
   await expect(trigger).toHaveAttribute('data-value', 'vertical')
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')

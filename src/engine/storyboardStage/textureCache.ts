@@ -177,7 +177,7 @@ export class StoryboardTextureCache {
       this.#decodedBytes += entry.bytes
     } catch (err) {
       // 解码失败（损坏的图片）：记为缺失，精灵不画。不吞异常——留一条可查的告警，后续不再重试（同一份字节重试结果相同）。
-      console.warn(`[StoryboardTextureCache] 解码失败，按缺失处理: ${found.name}`, err)
+      console.warn(`[StoryboardTextureCache] Decode failed, treated as missing: ${found.name}`, err)
       entry.status = 'missing'
     }
   }

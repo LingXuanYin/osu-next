@@ -25,7 +25,7 @@ export function stretchTrack(context: BaseAudioContext, track: AudioBuffer, temp
     }
     worker.onerror = (event) => {
       worker.terminate()
-      reject(new Error(`时间伸缩的 worker 出错：${event.message}`))
+      reject(new Error(`Time-stretch worker error: ${event.message}`))
     }
     const request: TimeStretchRequest = { channels, sampleRate: track.sampleRate, tempo }
     worker.postMessage(request, channels.map((c) => c.buffer))

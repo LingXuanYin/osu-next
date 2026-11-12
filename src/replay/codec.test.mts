@@ -44,7 +44,7 @@ test('encodeReplay 拒绝非有限数字段（NaN）——JSON.stringify 会把�
     mods: [],
     frames: [{ timeMs: Number.NaN, action: { x: 1, y: 1, timeMs: Number.NaN } }],
   }
-  assert.throws(() => encodeReplay(bad), /有限数/)
+  assert.throws(() => encodeReplay(bad), /finite number/)
 })
 
 test('encodeReplay 拒绝非有限数字段（Infinity）', () => {
@@ -54,11 +54,11 @@ test('encodeReplay 拒绝非有限数字段（Infinity）', () => {
     mods: [],
     frames: [{ timeMs: 1, action: { x: Number.POSITIVE_INFINITY, timeMs: 1 } }],
   }
-  assert.throws(() => encodeReplay(bad), /有限数/)
+  assert.throws(() => encodeReplay(bad), /finite number/)
 })
 
 test('decodeReplay 拒绝损坏的 JSON', () => {
-  assert.throws(() => decodeReplay('{not json'), /不是合法 JSON/)
+  assert.throws(() => decodeReplay('{not json'), /not valid JSON/)
 })
 
 test('decodeReplay 拒绝不认识的 formatVersion（前向兼容防线，不是静默接受再出错）', () => {
@@ -81,7 +81,7 @@ test('decodeReplay 拒绝 timeMs 不是升序的 frames', () => {
       { timeMs: 100, action: {} },
     ],
   })
-  assert.throws(() => decodeReplay(text), /升序/)
+  assert.throws(() => decodeReplay(text), /ascending-order/)
 })
 
 test('decodeReplay 拒绝缺少 action 的帧', () => {
@@ -159,5 +159,5 @@ test('encodeReplay 拒绝格式 1 带 modSettings（写出去解码会被拒绝�
 
 test('encodeReplay 拒绝 modSettings 里的非有限数（与 frames 同一道防线）', () => {
   const bad: Replay = { ...sampleWithSettings(), modSettings: { DT: { speed_change: Number.NaN } } }
-  assert.throws(() => encodeReplay(bad), /有限数/)
+  assert.throws(() => encodeReplay(bad), /finite number/)
 })

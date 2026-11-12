@@ -21,7 +21,7 @@ export interface ColumnRng {
 
 function checkedColumn(column: number, totalColumns: number): number {
   if (!Number.isInteger(column) || column < 0 || column >= totalColumns) {
-    throw new RangeError(`列号 ${column} 超出 0..${totalColumns - 1}`)
+    throw new RangeError(`Column ${column} is outside 0..${totalColumns - 1}`)
   }
   return column
 }

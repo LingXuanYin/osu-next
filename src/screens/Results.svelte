@@ -6,7 +6,9 @@
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
   import { jukebox } from '../shell/jukebox.ts'
   import { attachBeatSync, type BeatSyncHandle } from '../shell/beatSync.ts'
-  import { metadataText, prefer24HourTime } from '../i18n/index.ts'
+  import { currentLanguage, metadataText, prefer24HourTime, t } from '../i18n/index.ts'
+  import { htmlLangOf } from '../i18n/languages.ts'
+  import { ResultsStrings } from '../i18n/strings/results.ts'
   import { computeRankDisplay } from './resultsRank.ts'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import AccuracyCircle from './results/AccuracyCircle.svelte'
@@ -220,8 +222,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   function formatOffset(ms: number): string {
     const rounded = Math.abs(ms).toFixed(2)
-    if (ms < 0) return `提前 ${rounded}ms`
-    if (ms > 0) return `落后 ${rounded}ms`
+    if (ms < 0) return t(ResultsStrings.offsetEarly, { offset: rounded })
+    if (ms > 0) return t(ResultsStrings.offsetLate, { offset: rounded })
     return `0.00ms`
   }
 
@@ -233,10 +235,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     const early = histogramBins.slice(0, HISTOGRAM_CENTRE_BIN_INDEX).reduce((sum, bin) => sum + bin.total, 0)
     const late = histogramBins.slice(HISTOGRAM_CENTRE_BIN_INDEX + 1).reduce((sum, bin) => sum + bin.total, 0)
     const pct = (n: number): number => Math.round((n / total) * 100)
-    const parts = [`共 ${total} 次命中`, `提前 ${pct(early)}%、落后 ${pct(late)}%`]
-    if (unstableRate !== null) parts.push(`UR ${unstableRate.toFixed(2)}`)
-    if (averageError !== null) parts.push(`平均偏差 ${formatOffset(averageError)}`)
-    return `判定分布：${parts.join('，')}`
+    const parts = [t(ResultsStrings.histogramTotal, { total }), t(ResultsStrings.histogramEarlyLate, { early: pct(early), late: pct(late) })]
+    if (unstableRate !== null) parts.push(t(ResultsStrings.histogramUr, { value: unstableRate.toFixed(2) }))
+    if (averageError !== null) parts.push(t(ResultsStrings.histogramAverageError, { value: formatOffset(averageError) }))
+    return t(ResultsStrings.histogramLabel, { parts: parts.join(t(ResultsStrings.listSeparator)) })
   })
 
   const heatmapLabel = $derived.by((): string => {
@@ -248,16 +250,19 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       if (cell.isHitZone) inZone += cell.count
       if (peak === null || cell.count > peak.count) peak = cell
     }
-    if (peak === null || total === 0) return '命中位置热力图：没有可统计的圆圈命中'
+    if (peak === null || total === 0) return t(ResultsStrings.heatmapLabelEmpty)
     // 方向按屏幕上看到的格子（行向下增、列向右增）说，不引官方的 Overshoot / Undershoot 斜轴：本页没有画那两个标注。
     const mid = (HEATMAP_GRID_SIZE - 1) / 2
     const dRow = peak.row - mid
     const dCol = peak.col - mid
+    const vertical = dRow < -1 ? t(ResultsStrings.directionTop) : dRow > 1 ? t(ResultsStrings.directionBottom) : ''
+    const horizontal = dCol < -1 ? t(ResultsStrings.directionLeft) : dCol > 1 ? t(ResultsStrings.directionRight) : ''
+    // 两个方向词的先后与连接由各语言的句式决定；某一向为空时句式里留下的空白在这里折叠。
     const where =
       Math.abs(dRow) <= 1 && Math.abs(dCol) <= 1
-        ? '位于正中'
-        : `偏${dRow < -1 ? '上' : dRow > 1 ? '下' : ''}${dCol < -1 ? '左' : dCol > 1 ? '右' : ''}`
-    return `命中位置热力图：共 ${total} 次圆圈命中，${Math.round((inZone / total) * 100)}% 落在命中区内，最密集处${where}`
+        ? t(ResultsStrings.heatmapCentre)
+        : t(ResultsStrings.heatmapOffCentre, { vertical, horizontal }).replace(/\s+/g, ' ').trim()
+    return t(ResultsStrings.heatmapLabel, { total, percent: Math.round((inZone / total) * 100), where })
   })
 
   // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。节拍源是 `controlPoints`
@@ -308,7 +313,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 <!-- 46c：`data-theme="results"` 让本屏的 `--ov-*` 取 SCREEN_HUES.results（`app.css` 的 `[data-theme='results']`）；此前本屏没有挂主题，落在 `:root` 的兜底色相。 -->
 <main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">
-    <h1 class="visually-hidden">结算</h1>
+    <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
     <article class="card" data-testid="results-card">
       {#if beatmapInfo}
@@ -329,19 +334,19 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         {cutoffs}
       />
 
-      <p class="total-score" data-testid="results-score" style:opacity={scoreOpacityAt(statElapsed)}><FixedWidthText text={Math.round(state.totalScore).toLocaleString()} /></p>
+      <p class="total-score" data-testid="results-score" style:opacity={scoreOpacityAt(statElapsed)}><FixedWidthText text={Math.round(state.totalScore).toLocaleString(htmlLangOf(currentLanguage()))} /></p>
 
       {#if beatmapInfo}
         <div class="card-meta">
           <p class="info-line">
             <span class="info-stars" data-testid="results-stars"><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
-            <span class="info-mods" data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : '无 Mod'}</span>
+            <span class="info-mods" data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : t(ResultsStrings.noMods)}</span>
           </p>
           <p class="info-version">
             <span data-testid="results-difficulty">{beatmapInfo.version}</span>
           </p>
           {#if beatmapInfo.creator}
-            <p class="info-creator">谱师 <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
+            <p class="info-creator">{t(ResultsStrings.mappedBy)} <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
           {/if}
         </div>
       {/if}
@@ -352,9 +357,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
            数值只淡入，文本从第一帧起就是终值（46g 裁定 5）。 -->
       <div class="stat-grid" data-testid="results-stats">
         <div class="stat-row">
-          <StatisticDisplay header="准确率" value={formatAccuracy(state.accuracy)} opacity={statOpacityAt(0, statElapsed)} valueTestId="results-accuracy" />
+          <StatisticDisplay header={t(ResultsStrings.accuracy)} value={formatAccuracy(state.accuracy)} opacity={statOpacityAt(0, statElapsed)} valueTestId="results-accuracy" />
           <StatisticDisplay
-            header="最大连击"
+            header={t(ResultsStrings.maxCombo)}
             value={String(state.highestCombo)}
             max={comboMaxText}
             opacity={statOpacityAt(1, statElapsed)}
@@ -409,14 +414,14 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     <div class="stats-area">
       {#if statsUnavailable}
         <section class="panel" data-testid="results-stats-unavailable">
-          <h2>统计</h2>
+          <h2>{t(ResultsStrings.statisticsHeading)}</h2>
           <p class="empty-note">{statsUnavailable}</p>
         </section>
       {/if}
 
       {#if showTimingStats}
         <section class="panel" data-testid="results-timing-stats">
-          <h2>判定分布</h2>
+          <h2>{t(ResultsStrings.hitDistributionHeading)}</h2>
           {#if histogramMax > 0}
             <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
               {#each histogramBars as bar, i (i)}
@@ -442,24 +447,24 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
             <div class="timing-numbers">
               <div class="timing-item">
                 <span class="timing-title">Unstable Rate <small class="timing-abbr">UR</small></span>
-                <span class="timing-gloss">判定时间偏差的标准差 ×10，越小越稳</span>
+                <span class="timing-gloss">{t(ResultsStrings.urGloss)}</span>
                 <span class="timing-value" data-testid="results-unstable-rate">{unstableRate === null ? '—' : unstableRate.toFixed(2)}</span>
               </div>
               <div class="timing-item">
-                <span class="timing-title">Average Hit Error <small class="timing-abbr">平均偏差</small></span>
-                <span class="timing-gloss">判定偏差的平均值：负为偏早，正为偏晚</span>
+                <span class="timing-title">Average Hit Error <small class="timing-abbr">{t(ResultsStrings.averageErrorAbbr)}</small></span>
+                <span class="timing-gloss">{t(ResultsStrings.averageErrorGloss)}</span>
                 <span class="timing-value" data-testid="results-average-error">{averageError === null ? '—' : formatOffset(averageError)}</span>
               </div>
             </div>
           {:else}
-            <p class="empty-note" data-testid="results-timing-empty">本局没有可统计的计时判定。</p>
+            <p class="empty-note" data-testid="results-timing-empty">{t(ResultsStrings.timingEmpty)}</p>
           {/if}
         </section>
       {/if}
 
       {#if showHeatmap && heatmapGrid}
         <section class="panel" data-testid="results-heatmap-panel">
-          <h2>命中位置热力图</h2>
+          <h2>{t(ResultsStrings.heatmapHeading)}</h2>
           {#if heatmapMax > 0}
             <div
               class="heatmap"
@@ -480,18 +485,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
               {/each}
             </div>
           {:else}
-            <p class="empty-note" data-testid="results-heatmap-empty">本局没有可统计的圆圈命中坐标。</p>
+            <p class="empty-note" data-testid="results-heatmap-empty">{t(ResultsStrings.heatmapEmpty)}</p>
           {/if}
         </section>
       {/if}
 
       {#if showEmptyStatsNotice}
         <section class="panel" data-testid="results-stats-empty">
-          <h2>统计</h2>
-          <p class="empty-note">
-            catch 没有额外的结算统计图表——官方 catch 结算统计面板本来就只有 pp 分项对比图这一项内容，
-            本项目不做 pp（见项目说明），所以这里没有替代内容可放。判定明细（果实/水滴/miss 计数）见上方。
-          </p>
+          <h2>{t(ResultsStrings.statisticsHeading)}</h2>
+          <p class="empty-note">{t(ResultsStrings.catchNoStats)}</p>
         </section>
       {/if}
     </div>
@@ -503,8 +505,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       class="bottom-button"
       data-testid="results-replay"
       disabled={!canWatchReplay}
-      title={canWatchReplay ? '重看这一局的回放' : '这一局没有可以重看的回放'}
-      onclick={() => onWatchReplay?.()}>回放</button
+      title={canWatchReplay ? t(ResultsStrings.replayTitle) : t(ResultsStrings.replayUnavailableTitle)}
+      onclick={() => onWatchReplay?.()}>{t(ResultsStrings.replay)}</button
     >
     <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
     {#if onRetry !== undefined}
@@ -512,11 +514,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         type="button"
         class="bottom-button"
         data-testid="results-retry"
-        title="同一张谱面、同一组 mods，重新开始"
-        onclick={() => onRetry()}>重试</button
+        title={t(ResultsStrings.retryTitle)}
+        onclick={() => onRetry()}>{t(ResultsStrings.retry)}</button
       >
     {/if}
-    <button type="button" class="bottom-button" data-testid="results-back" onclick={onBack}>返回选歌</button>
+    <button type="button" class="bottom-button" data-testid="results-back" onclick={onBack}>{t(ResultsStrings.back)}</button>
   </footer>
 </main>
 

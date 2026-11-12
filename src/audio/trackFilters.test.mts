@@ -418,13 +418,13 @@ test('U6 挂接前后逐边相同：挂接前的边集合，经过完整的进�
 
 test('U6 调用顺序：未挂接就排程抛异常；挂接两次抛异常；未挂接就放行不抛异常', () => {
   const unattached = scene().chain
-  assert.throws(() => unattached.scheduleEntry(0), /挂接/)
-  assert.throws(() => unattached.scheduleExit(0), /挂接/)
+  assert.throws(() => unattached.scheduleEntry(0), /not attached yet/)
+  assert.throws(() => unattached.scheduleExit(0), /not attached yet/)
   assert.doesNotThrow(() => unattached.detachNow())
 
   const s = scene()
   attachScene(s)
-  assert.throws(() => attachScene(s), /只能挂接一次/)
+  assert.throws(() => attachScene(s), /can only be attached once/)
 })
 
 // ---- 源码守卫：扫频不碰判定时钟 ----

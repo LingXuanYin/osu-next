@@ -534,7 +534,7 @@ test('开局·点击音解码失败：照常开局，console.warn 带上原因�
   await waitUntilTrackTime(page, 600) // 开局之后确实在往前走
   const decode = await readSlowMetronomeDecode(page)
   expect(decode.failed, '前提：点击音的解码必须真的被注入过失败').toBeGreaterThanOrEqual(1)
-  const mine = warnings.filter((w) => w.includes('节拍器点击音预热失败'))
+  const mine = warnings.filter((w) => w.includes('MU metronome click warm-up failed'))
   expect(mine.length, `必须有一条预热失败的 console.warn。全部 warning：${JSON.stringify(warnings)}`).toBe(1)
   expect(mine[0], '要带上谱面信息').toContain('24f metronome start gap')
   expect(mine[0], '要带上原因').toContain('24f injected decodeAudioData failure')

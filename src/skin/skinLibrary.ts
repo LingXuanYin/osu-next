@@ -13,15 +13,21 @@
 // 本文件只给判定（dedupeDecision），这几步由 B 段实现。
 
 import { sha256Hex } from '../storage/sha256.ts'
+import { t } from '../i18n/index.ts'
+import { ModesStrings } from '../i18n/strings/modes.ts'
 
 /** 内置皮肤的 id（裁定 7，照 Argon）：官方 `SkinInfo.ARGON_SKIN`（SkinInfo.cs:20），`ArgonSkin.CreateInfo` 用的也是它（ArgonSkin.cs:28）。 */
 export const BUILTIN_SKIN_ID = 'CFFA69DE-B3E3-4DEE-8563-3C4F425C05D0'
 /** 「随机」占位的 id：官方 `SkinInfo.RANDOM_SKIN`（SkinInfo.cs:24），列表里的位置见 SkinManager.cs:157。 */
 export const RANDOM_SKIN_ID = 'D39DFEFB-477C-4372-B1EA-2BCEA5FB8908'
-/** 内置的显示名（裁定 7 / N8）：官方名是 `osu! "argon" (2022)`（ArgonSkin.cs:29），本仓界面是中文，保留「内置默认外观」。 */
-export const BUILTIN_SKIN_NAME = '内置默认外观'
-/** 「随机」的显示名（裁定 7 / N9）：官方字面是 `<Random Skin>`（SkinManager.cs:73），本仓显示「随机皮肤」。 */
-export const RANDOM_SKIN_NAME = '随机皮肤'
+/** 内置的显示名（裁定 7 / N8）：官方名是 `osu! "argon" (2022)`（ArgonSkin.cs:29），本仓内置的是自绘的默认外观，名字走文案表（zh「内置默认外观」）。取词在读的时候，不在模块加载时。 */
+export function builtinSkinName(): string {
+  return t(ModesStrings.skinBuiltinName)
+}
+/** 「随机」的显示名（裁定 7 / N9）：官方字面是 `<Random Skin>`（SkinManager.cs:73），本仓走文案表（zh「随机皮肤」）。 */
+export function randomSkinName(): string {
+  return t(ModesStrings.skinRandomName)
+}
 
 /** 列表项的种类：内置、「随机」占位、用户皮肤（裁定 7；官方 SkinManager.cs:151-166 的三类来源）。 */
 export type SkinKind = 'builtin' | 'random' | 'user'
@@ -65,8 +71,9 @@ export function listSkins(userSkins: readonly UserSkinRef[]): SkinEntry[] {
     .sort((a, b) => compareText(foldCase(a.name), foldCase(b.name)) || compareText(a.id, b.id))
     .map((u): SkinEntry => ({ id: u.id, name: u.name, kind: 'user' }))
   return [
-    { id: BUILTIN_SKIN_ID, name: BUILTIN_SKIN_NAME, kind: 'builtin' },
-    { id: RANDOM_SKIN_ID, name: RANDOM_SKIN_NAME, kind: 'random' },
+    // `name` 用 getter：设置页的下拉在模板里读它，语言切换后随之更新。
+    { id: BUILTIN_SKIN_ID, get name() { return builtinSkinName() }, kind: 'builtin' },
+    { id: RANDOM_SKIN_ID, get name() { return randomSkinName() }, kind: 'random' },
     ...users,
   ]
 }
@@ -376,7 +383,7 @@ export async function runMigrationPlan(plan: readonly MigrationStep[], ports: Mi
         wroteThisRun = true
       } else if (step.kind === 'readback') {
         const got = await ports.readback(step.id)
-        if (got !== step.key) throw new Error(`回读不一致：${step.id}`)
+        if (got !== step.key) throw new Error(`Read-back mismatch: ${step.id}`)
       } else if (step.kind === 'select') {
         await ports.select(step.id)
       } else {

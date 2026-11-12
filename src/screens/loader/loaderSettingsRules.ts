@@ -9,6 +9,8 @@ import { SETTINGS_SCHEMA, type SettingDefinition } from '../../settings/schema.t
 import { settingsItemLabel } from '../../settings/settingsSearch.ts'
 import type { ComposedSkinSwitches } from '../../skin/import/ComposedSkin.ts'
 import { computeBackgroundVisual } from '../background/backgroundVisuals.ts'
+import { t } from '../../i18n/index.ts'
+import { LoaderStrings } from '../../i18n/strings/loader.ts'
 
 /** `:132` 加载页上背景压到的灰阶。 */
 const REDUCED_BRIGHTNESS = 0.8
@@ -102,6 +104,7 @@ export function groupTargets(input: GroupInput): GroupTargets {
 // `AudioSettings.cs:21-32`（谱面打击音；谱面偏移 `BeatmapOffsetControl` 不做，Q9）；`InputSettings.cs:14-31`（桌面：游玩中禁用鼠标按键；触屏条目不做，故事 347）。
 // 条目读写的是设置页同一份存储：设置键走 `store.ts`，三个皮肤开关走 `currentSkin.ts` 的 `getSkinSwitches` / `setSkinSwitches`（设置页同款，不另起键）。
 // 范围与步进：`OsuConfigManager.cs:142-143`（压暗、模糊 0–1，0.01）、`:218`（连击色归一化 0–1，0.01）。标签与设置页同一份文案（`settingsItemLabel`）。
+// 标题与标签都是 getter：模板读它时才取词，语言切换后随之更新（模块加载时只定了结构）。
 
 export type LoaderToggleBinding =
   | { type: 'setting'; def: SettingDefinition<boolean>; invert: boolean }
@@ -118,21 +121,23 @@ export interface LoaderSettingsGroupSpec {
 }
 
 function slider(id: string, def: SettingDefinition<number>): LoaderSettingItem {
-  return { kind: 'slider', id, label: settingsItemLabel(id), def, min: 0, max: 1, step: 0.01 }
+  return { kind: 'slider', id, get label() { return settingsItemLabel(id) }, def, min: 0, max: 1, step: 0.01 }
 }
 
 function settingToggle(id: string, def: SettingDefinition<boolean>): LoaderSettingItem {
-  return { kind: 'toggle', id, label: settingsItemLabel(id), binding: { type: 'setting', def, invert: false } }
+  return { kind: 'toggle', id, get label() { return settingsItemLabel(id) }, binding: { type: 'setting', def, invert: false } }
 }
 
 function skinToggle(id: string, field: keyof ComposedSkinSwitches): LoaderSettingItem {
-  return { kind: 'toggle', id, label: settingsItemLabel(id), binding: { type: 'skinSwitch', field } }
+  return { kind: 'toggle', id, get label() { return settingsItemLabel(id) }, binding: { type: 'skinSwitch', field } }
 }
 
 export const LOADER_SETTINGS_GROUPS: readonly LoaderSettingsGroupSpec[] = [
   {
     id: 'visual',
-    title: '视觉设置',
+    get title() {
+      return t(LoaderStrings.visualSettings)
+    },
     items: [
       slider('background-dim', SETTINGS_SCHEMA.dimLevel),
       slider('background-blur', SETTINGS_SCHEMA.blurLevel),
@@ -142,13 +147,21 @@ export const LOADER_SETTINGS_GROUPS: readonly LoaderSettingsGroupSpec[] = [
       slider('combo-colour-normalisation', SETTINGS_SCHEMA.comboColourNormalisation),
     ],
   },
-  { id: 'audio', title: '音频设置', items: [skinToggle('beatmap-hitsounds', 'beatmapHitsounds')] },
+  {
+    id: 'audio',
+    get title() {
+      return t(LoaderStrings.audioSettings)
+    },
+    items: [skinToggle('beatmap-hitsounds', 'beatmapHitsounds')],
+  },
   {
     id: 'input',
-    title: '输入设置',
+    get title() {
+      return t(LoaderStrings.inputSettings)
+    },
     items: [
       // 官方勾上 = 禁用（`MouseDisableButtons`，`InputSettings.cs:24-28`）；本仓存的是反义的「允许」（`schema.ts`），读写时取反。
-      { kind: 'toggle', id: 'mouse-buttons-disabled', label: '游玩中禁用鼠标按键', binding: { type: 'setting', def: SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, invert: true } },
+      { kind: 'toggle', id: 'mouse-buttons-disabled', get label() { return t(LoaderStrings.mouseButtonsDisabled) }, binding: { type: 'setting', def: SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, invert: true } },
     ],
   },
 ]

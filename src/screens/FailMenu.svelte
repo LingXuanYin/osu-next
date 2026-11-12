@@ -16,6 +16,8 @@
   // 导入中与不可用的按钮是禁用的，WCAG 对禁用控件不要求对比度，照官方的黄与乘 #999。
 
   import GameplayMenu from './GameplayMenu.svelte'
+  import { t } from '../i18n/index.ts'
+  import { GameplayStrings } from '../i18n/strings/gameplay.ts'
   import Icon from '../shell/Icon.svelte'
   import { menuButtonsFor, type MenuButtonId } from './gameplayMenu.ts'
   import { saveButtonView, type SaveButtonState } from './saveReplay.ts'
@@ -42,7 +44,7 @@
 <GameplayMenu
   rootTestId="fail-menu"
   infoTestPrefix="fail"
-  title="失败"
+  title={t(GameplayStrings.menuFailed)}
   buttons={menuButtonsFor('fail')}
   {selectedIndex}
   {retryCount}

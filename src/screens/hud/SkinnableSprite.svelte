@@ -26,7 +26,7 @@
       })
       .catch((error: unknown) => {
         // 皮肤里的图解不开：这一件不画（官方是 `SpriteNotFound` 占位），页面不受影响。
-        console.warn(`SkinnableSprite：${name} 解不开`, error)
+        console.warn(`SkinnableSprite: ${name} could not be decoded`, error)
       })
     return () => {
       alive = false

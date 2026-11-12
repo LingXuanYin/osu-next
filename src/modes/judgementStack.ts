@@ -86,8 +86,8 @@ export class JudgementStack {
     const top = this.items[this.items.length - 1]
     if (top && judgedAtMs < top.judgedAtMs) {
       throw new Error(
-        `JudgementStack 单调性被违反：新入栈条目 judgedAtMs=${judgedAtMs} 早于栈顶 judgedAtMs=${top.judgedAtMs}——` +
-          `说明某个判定路径把 judgedAtMs 戳成了物件名义时刻而不是真实判定发生时刻，见本文件头注释与 26b/26b-fix 号票报告。`,
+        `JudgementStack monotonicity violated: the new entry's judgedAtMs=${judgedAtMs} is earlier than the top's judgedAtMs=${top.judgedAtMs} - ` +
+          `some judgement path stamped judgedAtMs with the object's nominal time instead of the time the judgement actually happened; see the header comment of this file and the 26b/26b-fix ticket reports.`,
       )
     }
   }

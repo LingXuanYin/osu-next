@@ -16,7 +16,7 @@ const LEGACY_FORMAT_VERSION = 1
  *  `JSON.stringify` 静默改写成 `null`，必须在编码前就地拦截。 */
 function assertAllFinite(value: unknown, path: string): void {
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error(`encodeReplay: 字段 ${path} 不是有限数（${String(value)}），JSON 序列化会静默丢失它`)
+    if (!Number.isFinite(value)) throw new Error(`encodeReplay: field ${path} is not a finite number (${String(value)}), JSON serialisation would silently lose it`)
     return
   }
   if (Array.isArray(value)) {
@@ -32,7 +32,7 @@ function assertAllFinite(value: unknown, path: string): void {
 export function encodeReplay(replay: Replay): string {
   // 格式 1 没有 modSettings；写出去解码时会被拒绝，所以在这里就不让它产生。
   if (replay.formatVersion === LEGACY_FORMAT_VERSION && replay.modSettings !== undefined) {
-    throw new Error('encodeReplay: 格式 1 没有 modSettings 字段，写入后解码会被拒绝')
+    throw new Error('encodeReplay: format 1 has no modSettings field, decoding would reject what is written')
   }
   assertAllFinite(replay, 'replay')
   return JSON.stringify(replay)
@@ -70,37 +70,37 @@ export function decodeReplay(text: string): Replay {
   try {
     parsed = JSON.parse(text)
   } catch (err) {
-    throw new ReplayDecodeError(`decodeReplay: 不是合法 JSON（${err instanceof Error ? err.message : String(err)}）`)
+    throw new ReplayDecodeError(`decodeReplay: not valid JSON (${err instanceof Error ? err.message : String(err)})`)
   }
-  if (parsed === null || typeof parsed !== 'object') throw new ReplayDecodeError('decodeReplay: 顶层不是对象')
+  if (parsed === null || typeof parsed !== 'object') throw new ReplayDecodeError('decodeReplay: the top level is not an object')
   const obj = parsed as Record<string, unknown>
 
   if (obj.formatVersion !== LEGACY_FORMAT_VERSION && obj.formatVersion !== REPLAY_FORMAT_VERSION) {
-    throw new ReplayDecodeError(`decodeReplay: 不认识的 formatVersion ${String(obj.formatVersion)}（本模块只认 ${LEGACY_FORMAT_VERSION} 与 ${REPLAY_FORMAT_VERSION}）`)
+    throw new ReplayDecodeError(`decodeReplay: unknown formatVersion ${String(obj.formatVersion)} (this module only accepts ${LEGACY_FORMAT_VERSION} and ${REPLAY_FORMAT_VERSION})`)
   }
   if (obj.mode !== 'osu' && obj.mode !== 'taiko' && obj.mode !== 'catch' && obj.mode !== 'mania') {
-    throw new ReplayDecodeError(`decodeReplay: mode 字段非法（${String(obj.mode)}）`)
+    throw new ReplayDecodeError(`decodeReplay: invalid mode field (${String(obj.mode)})`)
   }
   if (!Array.isArray(obj.mods) || !obj.mods.every((m) => typeof m === 'string')) {
-    throw new ReplayDecodeError('decodeReplay: mods 必须是字符串数组')
+    throw new ReplayDecodeError('decodeReplay: mods must be an array of strings')
   }
   let modSettings: ReplayModSettings | undefined
   if (obj.modSettings !== undefined) {
     if (obj.formatVersion === LEGACY_FORMAT_VERSION) {
-      throw new ReplayDecodeError('decodeReplay: 格式 1 没有 modSettings 字段，出现了说明这份回放被改过')
+      throw new ReplayDecodeError('decodeReplay: format 1 has no modSettings field, its presence means this replay was modified')
     }
     if (!isModSettings(obj.modSettings)) {
-      throw new ReplayDecodeError('decodeReplay: modSettings 必须是 { 缩写: { 键: 数字或布尔 } }')
+      throw new ReplayDecodeError('decodeReplay: modSettings must be { acronym: { key: number or boolean } }')
     }
     modSettings = obj.modSettings
   }
   if (!Array.isArray(obj.frames) || !obj.frames.every(isFrame)) {
-    throw new ReplayDecodeError('decodeReplay: frames 必须是 { timeMs:number, action } 数组')
+    throw new ReplayDecodeError('decodeReplay: frames must be an array of { timeMs:number, action }')
   }
   for (let i = 1; i < obj.frames.length; i++) {
     const prev = (obj.frames[i - 1] as ReplayFrame).timeMs
     const cur = (obj.frames[i] as ReplayFrame).timeMs
-    if (cur < prev) throw new ReplayDecodeError(`decodeReplay: frames[${i}].timeMs 早于前一帧，不满足升序前提`)
+    if (cur < prev) throw new ReplayDecodeError(`decodeReplay: frames[${i}].timeMs is earlier than the previous frame, the ascending-order precondition does not hold`)
   }
 
   return {

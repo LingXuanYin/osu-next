@@ -7,7 +7,7 @@ import {
   CARD_STEP_MS,
   IDLE_MS,
   MUTE_RESTORE_MIN_VOLUME,
-  MUTE_WARNING_TEXT,
+  muteWarningText,
   PLAYER_PUSH_DELAY_MS,
   PUSH_DEBOUNCE_MS,
   QUICK_RESTART_BLACK_EXIT_FADE_MS,
@@ -318,7 +318,7 @@ test('静音恢复：两档各恢复到至少 0.5，已经更高的不压低（�
 })
 
 test('静音文案非空（原文 NotificationsStrings.cs:40 的中文译文）', () => {
-  assert.ok(MUTE_WARNING_TEXT.length > 0)
+  assert.ok(muteWarningText().length > 0)
 })
 
 // ---- 快速重开的画面（16d 段 2；官方 `PlayerLoader.cs:586-611`，常量 `:121`、`:598-600`、`:607`） ----

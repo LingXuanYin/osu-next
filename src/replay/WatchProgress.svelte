@@ -12,6 +12,8 @@
   //   拖动之后不再发点击（框架 `DragBlocksClick`）。
   // - 长度每帧向进度逼近：`lerp(长度, 进度, clamp(Δt / 40, 0, 1))`（`ArgonSongProgressBar.cs:131-134`）。
   import { onMount } from 'svelte'
+  import { t } from '../i18n/index.ts'
+  import { ReplayStrings } from '../i18n/strings/replay.ts'
   import { catchUpLayer, isHorizontalDrag, progressToTimeMs, progressTooltip } from './watchProgress.ts'
 
   interface Props {
@@ -121,7 +123,7 @@
   data-testid="watch-progress"
   data-interactive={interactive}
   role="slider"
-  aria-label="歌曲进度"
+  aria-label={t(ReplayStrings.progressLabel)}
   aria-valuemin={0}
   aria-valuemax={100}
   aria-valuenow={Math.round(Math.min(Math.max(progress, 0), 1) * 100)}

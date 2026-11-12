@@ -221,7 +221,7 @@ class TrackFilterChain implements FilterChain {
   }
 
   attach(ctx: BaseAudioContext, source: AudioNode, destination: AudioNode): void {
-    if (this.#state !== 'unattached') throw new Error('滤镜链只能挂接一次')
+    if (this.#state !== 'unattached') throw new Error('The filter chain can only be attached once')
 
     const low = ctx.createBiquadFilter()
     low.type = 'lowpass'
@@ -314,7 +314,7 @@ class TrackFilterChain implements FilterChain {
 
   /** 挂接后的三种状态里，只有 `live` 有可用的节点。`unattached` 是调用顺序错误，直接抛。 */
   #liveParts(): { route: Route; low: FilterSlot; high: FilterSlot } | null {
-    if (this.#state === 'unattached') throw new Error('滤镜链还没有挂接（先调用 attach）')
+    if (this.#state === 'unattached') throw new Error('The filter chain is not attached yet (call attach first)')
     if (this.#state === 'released') return null
     if (this.#route === null || this.#low === null || this.#high === null) return null
     return { route: this.#route, low: this.#low, high: this.#high }

@@ -71,7 +71,8 @@
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
   // 官方 `Easing.In`（序号 2）：Initial → TopLevel 展开时 logo 的缩放与跟踪都是 `In`（`ButtonSystem.cs:493、:496`）。
   import { EASING_IN } from '../../audio/musicDuck.ts'
-  import { metadataText } from '../../i18n/index.ts'
+  import { metadataText, t } from '../../i18n/index.ts'
+  import { MenuStrings } from '../../i18n/strings/menu.ts'
 
   /** Initial → TopLevel 的展开时长（`ButtonSystem.cs:493`：`logo.ScaleTo(0.5, 200, In)`，`:496` 同为 200 ms）。 */
   const LOGO_EXPAND_MS = 200
@@ -437,13 +438,13 @@
       diffKey: diff.difficultyFilename,
       load: async () => {
         const raw = await library.raw.get(setMeta.id)
-        if (!raw) throw new Error(`找不到谱面集 ${setMeta.id} 的原始数据`)
+        if (!raw) throw new Error(`Raw data of beatmap set ${setMeta.id} not found`)
         const archive = await loadOsz(raw.data)
         const audioBytes = getArchiveFile(archive, diff.audioFilename)
-        if (!audioBytes) throw new Error(`谱面集 ${setMeta.id} 缺少音频文件 ${diff.audioFilename}`)
+        if (!audioBytes) throw new Error(`Beatmap set ${setMeta.id} is missing the audio file ${diff.audioFilename}`)
         const handle = archive.difficulties.get(diff.difficultyFilename)
         const beatmap = handle ? await handle.load() : null
-        if (!beatmap) throw new Error(`谱面集 ${setMeta.id} 的难度 ${diff.difficultyFilename} 解析失败`)
+        if (!beatmap) throw new Error(`Failed to parse difficulty ${diff.difficultyFilename} of beatmap set ${setMeta.id}`)
         return { audioBytes, controlPoints: beatmap.controlPoints }
       },
     }
@@ -696,7 +697,9 @@
       get disabled() {
         return exiting
       },
-      ariaLabel: 'osu! logo，点击展开或收起菜单',
+      get ariaLabel() {
+        return t(MenuStrings.logoLabel)
+      },
       geometry() {
         const centre = expanded ? rectCentre(facadeEl) : rectCentre(stageEl)
         if (!centre) return null
@@ -801,7 +804,7 @@
     <div class="mm-row">
       <MainMenuButton
         role="settings"
-        label="设置"
+        label={t(MenuStrings.settings)}
         expanded={expanded}
         onActivate={handleActivateSettings}
         bindEl={bindButtonEl(0)}
@@ -823,7 +826,7 @@
 
       <MainMenuButton
         role="play"
-        label="开始游玩"
+        label={t(MenuStrings.play)}
         expanded={expanded}
         onActivate={handleActivatePlay}
         bindEl={bindButtonEl(1)}
