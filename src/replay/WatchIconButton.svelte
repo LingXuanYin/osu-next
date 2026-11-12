@@ -8,12 +8,16 @@
   // - `repeating`：官方 `SeekButton` 挂 `RepeatingButtonBehaviour`（`PlaybackSettings.cs:179-183`）。它吃掉按下，所以这类按钮没有按下缩放；
   //   按下的瞬间点一次，按住期间按 `holdRepeat.ts` 连发，只在悬停时点，松开即停；松开本身不再点（框架只把抬起交给吃掉按下的那一层）。
   //   每次连发点击出一声提示音（`onRepeatTick`）。
+  // - 悬停 / 点击音（44 段 D，C14）：`IconButton` ← `OsuAnimatedButton`，`Button` 样本集，悬停加点击（`OsuAnimatedButton.cs:51`、`OsuClickableContainer.cs:31`）。`use:hoverClickSounds` 在
+  //   DOM 的 `click` 上认点击音：普通按钮点击发生在松开时；连发按钮（`repeating`）官方的点击音也在松开时响（框架只把抬起交给吃掉按下的 `RepeatingButtonBehaviour` 和排在它前面的
+  //   `HoverClickSounds`，后者在松开时收到 `ClickEvent`，`MouseButtonEventManager.cs:150-160`），与每次连发点击出的刻度音（`onRepeatTick`，已有）是两件事；键盘（`detail === 0`）不响。
   // - 鼠标按下不抢焦点：Space 是回放的暂停键，焦点留在按钮上会让 Space 去点按钮。键盘（Tab + Enter）照常能点。
   import { onDestroy } from 'svelte'
   import Icon from '../shell/Icon.svelte'
   import type { IconName } from '../shell/icons.ts'
   import { createHoldRepeat } from './holdRepeat.ts'
   import { applyEasing } from '../storyboard/easing.ts'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
 
   interface Props {
     icon: IconName
@@ -94,6 +98,7 @@
   title={label}
   style:width={`${BUTTON_SIZE_PX * scale}px`}
   style:height={`${BUTTON_SIZE_PX * scale}px`}
+  use:hoverClickSounds={{ set: 'button', tag: `watch-button:${testid}` }}
   onmousedown={(e) => e.preventDefault()}
   onpointerdown={onPointerDown}
   onpointerup={() => (pressed = false)}

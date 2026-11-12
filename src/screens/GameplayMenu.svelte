@@ -14,11 +14,14 @@
   //
   // 焦点（裁定 g）：按钮可以 Tab 聚焦，焦点环用全局 `:focus-visible`（46a 的约定，`app.css`）。选中与焦点只有一个值：
   // 方向键、悬停改了选中，焦点跟过去（`$effect`）；Tab 进入某个按钮，选中改成它（`onfocus`）。
-  import type { Snippet } from 'svelte'
+  import { onMount, untrack, type Snippet } from 'svelte'
   import { fade } from 'svelte/transition'
   import { quadIn } from 'svelte/easing'
   import type { MenuButtonId, MenuButtonSpec } from './gameplayMenu.ts'
   import Triangles from '../shell/Triangles.svelte'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
+  import { PauseLoopController } from './gameplayMenuLoop.ts'
   import { t } from '../i18n/index.ts'
   import { GameplayStrings } from '../i18n/strings/gameplay.ts'
 
@@ -56,7 +59,45 @@
     const el = buttonEls[selectedIndex]
     if (el && document.activeElement !== el) el.focus({ preventScroll: true })
   })
+
+  // 循环底噪（44 段 D，E8；规则与出处在 `gameplayMenuLoop.ts`）：菜单出现时开始循环，消失的淡出开始时收声，窗口焦点变化时按 1000 ms 渐变。
+  // 本组件在淡出的 200 ms 里还挂着（`transition:fade|global`），所以消失用 `onoutrostart`，不用卸载；卸载只做兜底的立即停止。
+  // 渐变用定时器推进而不是 rAF：标签页在后台时 rAF 整个停掉，循环会停在失焦那一刻的音量上一直响。
+  const pauseLoop = new PauseLoopController(uiSounds, untrack(() => `${rootTestId}-loop`))
+  let loopTimer: ReturnType<typeof setInterval> | null = null
+
+  function driveLoop(): void {
+    if (loopTimer !== null) return
+    loopTimer = setInterval(() => {
+      if (pauseLoop.step()) return
+      if (loopTimer !== null) clearInterval(loopTimer)
+      loopTimer = null
+    }, 16)
+  }
+
+  function onWindowFocusChange(): void {
+    pauseLoop.setWindowActive(document.hasFocus())
+    driveLoop()
+  }
+
+  function onOutroStart(): void {
+    pauseLoop.hide()
+    driveLoop()
+  }
+
+  onMount(() => {
+    pauseLoop.show(document.hasFocus())
+    driveLoop()
+    return () => {
+      if (loopTimer !== null) clearInterval(loopTimer)
+      loopTimer = null
+      pauseLoop.dispose()
+    }
+  })
 </script>
+
+<svelte:window onfocus={onWindowFocusChange} onblur={onWindowFocusChange} />
+<svelte:document onvisibilitychange={onWindowFocusChange} />
 
 <!-- 淡出期间的 inert（点不到、聚焦不到，读屏也跳过）由 Svelte 的过渡运行时设：`out()` 在淡出开始时设 `element.inert = true`，
      `in()` 复原（`node_modules/svelte/src/internal/client/dom/elements/transitions.js`）。这里不再显式绑定，见 21b 票面「b1 段审查」裁定 1。 -->
@@ -69,13 +110,16 @@
   aria-modal="true"
   aria-labelledby="{rootTestId}-title"
   transition:fade|global={{ duration: 200, easing: quadIn }}
+  onoutrostart={onOutroStart}
 >
   <div class="panel">
     <h2 id="{rootTestId}-title">{title}</h2>
     <div class="buttons" bind:clientWidth={rowWidth} bind:clientHeight={rowsHeight}>
       {#each buttons as button, index (button.id)}
         <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。`onclick` 任何点击都触发一次（读屏软件与程序发出的点击也算）。
-             键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。 -->
+             键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。
+             悬停 / 点击音（44 段 D 普查补行）：官方按钮是 `DialogButton`（`GameplayMenuOverlay.cs:280`）← `OsuClickableContainer`，`Button` 样本集、悬停加点击
+             （`DialogButton.cs:23`、`:59`，`OsuClickableContainer.cs:31`）；键盘激活（`click` 的 `detail === 0`）不响，与官方 `TriggerClick` 一致。 -->
         <button
           bind:this={buttonEls[index]}
           type="button"
@@ -86,6 +130,7 @@
           onfocus={() => onSelect(index)}
           onmousedown={(event) => event.preventDefault()}
           onmousemove={() => onSelect(index)}
+          use:hoverClickSounds={{ set: 'button', tag: `gameplay-menu:${button.id}` }}
           onclick={() => onActivate(button.id)}
           ><span class="tri-block" aria-hidden="true"
             ><span class="unshear"

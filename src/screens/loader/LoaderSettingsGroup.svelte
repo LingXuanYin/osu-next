@@ -6,12 +6,15 @@
   // （内容高度 250 ms OutQuint）；标题灰度只跟折叠状态走（折叠 0.7，200 ms OutQuint），悬停展开时标题仍是灰的。
   // 取值规则在 `loaderSettingsRules.ts` 的 `groupTargets`（单测），这里只管把它画出来。
   //
+  // 展开 / 折叠钮是官方 `IconButton`（`SettingsToolboxGroup.cs:119`）← `OsuAnimatedButton`，`Button` 样本集，悬停加点击（44 段 D 普查补行，`OsuAnimatedButton.cs:51`、`OsuClickableContainer.cs:31`）。
+  //
   // 给过渡屏的读数都在 DOM 上：`data-dragging`（拖滑条中，过渡屏据此不放行，官方 `PlayerLoader.ReadyForGameplay` 的 `DraggedDrawable` 一项，`:141`）、
   // `.loader-settings-group` 的 `:hover`（悬停闸与预览）。图标是自绘的三条杠（官方用 FontAwesome 的字形，资源名不抄）。
   import type { Snippet } from 'svelte'
   import { groupTargets } from './loaderSettingsRules.ts'
   import { t } from '../../i18n/index.ts'
   import { LoaderStrings } from '../../i18n/strings/loader.ts'
+  import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
 
   interface Props {
     id: string
@@ -63,6 +66,7 @@
       aria-expanded={expanded}
       aria-label={t(expanded ? LoaderStrings.groupCollapse : LoaderStrings.groupExpand, { title })}
       data-testid={`${scope}-settings-toggle-${id}`}
+      use:hoverClickSounds={{ set: 'button', tag: `${scope}-group-toggle:${id}` }}
       onclick={() => (expanded = !expanded)}
     >
       <svg viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path d="M2 4h14M2 9h14M2 14h14" /></svg>

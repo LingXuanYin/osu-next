@@ -9,6 +9,8 @@
 
   import { t } from '../i18n/index.ts'
   import { ReplayStrings } from '../i18n/strings/replay.ts'
+  // 44 段 D（C14 普查补行）：「前往结算」是官方 `RoundedButton`（`ReplayFailIndicator.cs:101-107`）← `OsuButton`，`Button` 样本集，悬停加点击。
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
 
   interface Props {
     /** 整体不透明度（`failIndicatorStateAt().textAlpha`）。 */
@@ -23,7 +25,12 @@
 <div class="replay-fail" data-testid="replay-fail-indicator" style:opacity={alpha}>
   <div class="panel" style:transform={`scale(${scale})`}>
     <h2 data-testid="replay-fail-title">{t(ReplayStrings.failTitle)}</h2>
-    <button type="button" data-testid="replay-fail-goto-results" onclick={onGoToResults}>{t(ReplayStrings.failGoToResults)}</button>
+    <button
+      type="button"
+      data-testid="replay-fail-goto-results"
+      use:hoverClickSounds={{ set: 'button', tag: 'replay-fail-goto-results' }}
+      onclick={onGoToResults}>{t(ReplayStrings.failGoToResults)}</button
+    >
   </div>
 </div>
 
