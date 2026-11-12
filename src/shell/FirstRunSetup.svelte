@@ -375,10 +375,10 @@
   /* 官方 `IconButton`（默认 30 见方）缩放 0.6，悬停时图标变 `Highlight1`（`ShearedOverlayHeader.cs:111-119`、`:152`）。 */
   .frs-close {
     position: absolute;
-    top: calc(var(--s1) * 14);
+    top: calc(var(--s1) * 34);
     right: calc(var(--s1) * 15);
     width: calc(var(--s1) * 30);
-    height: calc(var(--s1) * 70);
+    height: calc(var(--s1) * 30);
     display: flex;
     align-items: center;
     justify-content: center;
