@@ -10,6 +10,10 @@
 // 不用 Svelte store 包装——`.ts` 文件里保持零框架依赖，`.svelte` 消费方自己用 `$state` + `onMount`
 // 订阅（见 `NotificationTray.svelte`）。
 
+import { uiSounds } from '../audio/ui/uiSounds.ts'
+import type { UiSoundHub } from '../audio/ui/uiSoundHub.ts'
+import { NotificationSounds } from './notificationSounds.ts'
+
 export type NotificationKind = 'progress' | 'error' | 'info'
 
 export interface ProgressDetail {
@@ -45,6 +49,8 @@ type Listener = (items: readonly NotificationItem[]) => void
 
 const items = new Map<string, NotificationItem>()
 const listeners = new Set<Listener>()
+/** 44 段 E（E10）：通知的弹出 / 关闭 / 取消音。弹出与关闭共用一个节流时间戳，所以整个通道一个实例。规则与官方出处见 `notificationSounds.ts`。 */
+let sounds = new NotificationSounds(uiSounds)
 const autoDismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 // -----------------------------------------------------------------------------------------------
@@ -177,7 +183,8 @@ const DEFAULT_AUTO_DISMISS_MS = 12000
 
 let nextId = 0
 /** 供测试注入可控 id 生成器；生产环境用自增计数器即可（同一个 tab 内单调递增，够用）。 */
-export function resetNotificationsForTest(): void {
+export function resetNotificationsForTest(soundHub: UiSoundHub = uiSounds): void {
+  sounds = new NotificationSounds(soundHub)
   items.clear()
   listeners.clear()
   for (const timer of autoDismissTimers.values()) clearTimeout(timer)
@@ -283,6 +290,7 @@ export function isTrayVisible(): boolean {
 
 export function toggleTrayVisible(): void {
   trayVisible = !trayVisible
+  sounds.trayToggled(trayVisible)
   for (const l of trayVisibilityListeners) l(trayVisible)
 }
 
@@ -326,6 +334,8 @@ export function pushProgress(id: string, message: string, progress?: ProgressDet
     clearAutoDismiss(id)
     activationActions.delete(id)
     const prev = items.get(id)
+    // 官方只在 `Post` 时播一次弹出音；之后的进度更新只改文字。
+    if (!prev) sounds.popIn('progress')
     // 取消一旦被接受就持续到卡片结束：取消中的卡收到进度文字，不会变回进行中。
     const cancelling = prev?.kind === 'progress' && prev.cancelled === true && prev.done !== true
     items.set(id, { id, kind: 'progress', message, progress, done: false, ...(cancelling ? { cancelled: true } : {}) })
@@ -344,6 +354,8 @@ export function pushProgress(id: string, message: string, progress?: ProgressDet
  *  `pushProgress` 再 `completeProgress` 时卡一定先建好，所以这里不再拿「卡不在」当作空操作。 */
 export function completeProgress(id: string, message: string, options: { onActivate?: ActivationAction } = {}): void {
   post(() => {
+    // 官方完成时另发一张 `ProgressCompletionNotification`（完成样本），进度卡自己的 `Close` 没有收起样本（`ProgressNotification.cs:37`）。
+    sounds.popIn('done')
     items.set(id, { id, kind: 'progress', message, done: true })
     cancelHandlers.delete(id)
     setActivationAction(id, options.onActivate)
@@ -360,6 +372,8 @@ export function endCancelledProgress(id: string, message?: string): void {
   post(() => {
     const prev = items.get(id)
     if (!prev || prev.kind !== 'progress') return
+    // 进入取消态才响取消音；请求取消时已经响过的，官方 `State` 没变不再响（`ProgressNotification.cs:93-95`）。
+    if (!prev.cancelled) sounds.cancel()
     items.set(id, { id, kind: 'progress', message: message ?? prev.message, progress: prev.progress, done: true, cancelled: true })
     cancelHandlers.delete(id)
     activationActions.delete(id)
@@ -374,6 +388,7 @@ export function pushError(message: string, options: PushOptions = {}): string {
   const id = options.id ?? `notif-error-${nextId++}`
   const ms = options.autoDismissMs === undefined ? DEFAULT_AUTO_DISMISS_MS : options.autoDismissMs
   post(() => {
+    sounds.popIn('error')
     items.set(id, { id, kind: 'error', message })
     setActivationAction(id, options.onActivate)
     emit()
@@ -388,6 +403,7 @@ export function pushInfo(message: string, options: PushOptions = {}): string {
   const id = options.id ?? `notif-info-${nextId++}`
   const ms = options.autoDismissMs === undefined ? DEFAULT_AUTO_DISMISS_MS : options.autoDismissMs
   post(() => {
+    sounds.popIn('info')
     items.set(id, { id, kind: 'info', message })
     setActivationAction(id, options.onActivate)
     emit()
@@ -423,6 +439,13 @@ export function activate(id: string): void {
   if (!item || isOngoingProgress(item)) return
   if (item.kind === 'progress' && item.cancelled) return
   if (activationActions.get(id)?.() === false) return
+  close(id)
+}
+
+/** 用户关掉一张卡（官方 `Close` → `Closed` → 收起音，`NotificationOverlay.cs:250-257`）。自动到期、关闸收走是「转走」不是关闭，不走这里。 */
+function close(id: string): void {
+  const item = items.get(id)
+  if (item) sounds.popOut(item)
   dismiss(id)
 }
 
@@ -443,7 +466,7 @@ export function requestClose(id: string): void {
     markCancelled(id)
     return
   }
-  dismiss(id)
+  close(id)
 }
 
 /** 请求取消被接受：卡片进入取消态外观，但不结束（导入还在收尾），不排自动消失——结束时由 `completeProgress` /
@@ -451,6 +474,7 @@ export function requestClose(id: string): void {
 function markCancelled(id: string): void {
   const item = items.get(id)
   if (!item) return
+  sounds.cancel()
   items.set(id, { ...item, cancelled: true })
   emit()
 }

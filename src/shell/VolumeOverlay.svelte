@@ -13,13 +13,16 @@
   //   · 出现 / 收起各淡 100 ms（`VolumeOverlay.cs:156-167`）；1000 ms 后自动收起，悬停在条上时不收（:188-198）。
   // 交互：条上滚轮调这一条（:388-392）；条上拖动调这一条（:339-355）。
   //
-  // 声音（刻度音 `UI/notch-tick`、悬停音）样本属于 `osu-resources`，归 44（D401），这里不播。
+  // 声音（44 段 E，规则与官方出处在 `volumeSounds.ts`）：刻度音在补间每帧显示整数变化时试响（30 ms 严格节流、音高随音量、0 与 100 再降 0.5）；
+  // 悬停音在条变成选中时播（button 集的悬停样本）。
   // 输入的穿透：根元素 `pointer-events: none`，只有三条音量条接收鼠标——官方浮层的渐变底不处理点击（只有 `OnHover` 返回 true 吃掉悬停），
   // 本仓让渐变底完全穿透，不挡住下面的屏幕。
   import { onMount } from 'svelte'
   import { quintOut } from 'svelte/easing'
   import Icon from './Icon.svelte'
   import { VOLUME_METER_ORDER, displayText, wheelScrollDelta, type VolumeController, type VolumeMeterId } from './volumeControl.ts'
+  import { VolumeMeterSounds, shouldPlayVolumeHover } from './volumeSounds.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
   import type { Message } from '../i18n/core.ts'
   import { t } from '../i18n/index.ts'
   import { ShellStrings } from '../i18n/strings/shell.ts'
@@ -57,6 +60,14 @@
   const tweens: Partial<Record<VolumeMeterId, { from: number; to: number; start: number }>> = {}
   let tweenFrame = 0
 
+  // 44 段 E：每条各自的刻度音状态（官方每个 `VolumeMeter` 各有自己的时间戳）；上一次被选中的条（`null` = 还没有条被选中过，官方初始全是未选中）。
+  const meterSounds: Record<VolumeMeterId, VolumeMeterSounds> = {
+    effect: new VolumeMeterSounds(uiSounds, shown.effect),
+    master: new VolumeMeterSounds(uiSounds, shown.master),
+    music: new VolumeMeterSounds(uiSounds, shown.music),
+  }
+  let lastSelected: VolumeMeterId | null = null
+
   function stepTweens(now: number): void {
     let active = false
     for (const id of VOLUME_METER_ORDER) {
@@ -64,6 +75,7 @@
       if (!tween) continue
       const t = Math.min(1, (now - tween.start) / TWEEN_MS)
       shown[id] = tween.from + (tween.to - tween.from) * quintOut(t)
+      meterSounds[id].onDisplay(shown[id])
       if (t < 1) active = true
       else delete tweens[id]
     }
@@ -85,6 +97,11 @@
     const unsubscribe = controller.subscribe(() => {
       snapshot = read()
       retarget()
+      // 官方 `VolumeMeter.State` 变成 Selected 才响（鼠标悬停、键盘切换、浮层出现时选中主音量都算）；隐藏期间选中状态保持，不重复响。
+      if (snapshot.overlay.visible && shouldPlayVolumeHover(lastSelected, snapshot.overlay.selected)) {
+        lastSelected = snapshot.overlay.selected
+        meterSounds[lastSelected].hover()
+      }
     })
     return () => {
       unsubscribe()

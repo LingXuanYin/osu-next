@@ -33,6 +33,12 @@
   import { library } from '../storage/library.ts'
   import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
   import { FIRST_RUN_STEPS, isLastFirstRunStep, type FirstRunState } from './firstRunSetup.ts'
+  // 44 段 E：官方 `FirstRunSetupOverlay : WizardOverlay : ShearedOverlayContainer : OsuFocusedOverlayContainer`，没有覆写弹出 / 收起样本，所以开合各响一次缺省样本、声像 0
+  // （`WizardOverlay.cs:26`，`OsuFocusedOverlayContainer.cs:46-51,138-151`，只在可见状态真的变了才播）。控件的声音由根元素上的委托 action 处理（`settingSounds.ts`）：
+  // 复选框（`SettingsCheckbox`）整行悬停加开 / 关音；头部关闭钮（`IconButton`）、导入按钮（`OsuButton`）是 button 集；语言按钮（`OsuClickableContainer`，`ScreenWelcome.cs:105`）
+  // 与「下一步」（`ShearedButton`）是缺省集（`data-ui-sounds="default"`）；返回钮自带声音（`ScreenBackButton.svelte`），外层标 `own` 让委托跳过。
+  import { settingControlSounds } from '../settings/settingSounds.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
 
   interface Props {
     wizard: FirstRunState
@@ -134,6 +140,15 @@
     if (wizard.open && rootEl) rootEl.focus({ preventScroll: true })
   })
 
+  // 开合各响一次：只在 `open` 真的变了的那一刻（挂载时已经关着不响）。
+  let soundedOpen = false
+  $effect(() => {
+    const open = wizard.open
+    if (open === soundedOpen) return
+    soundedOpen = open
+    uiSounds.play({ sample: open ? 'overlayPopIn' : 'overlayPopOut', tag: open ? 'first-run-pop-in' : 'first-run-pop-out' })
+  })
+
   // ---- 进出场 ----
   const POP_IN_MS = 400
   const POP_OUT_MS = 500
@@ -197,6 +212,7 @@
     aria-labelledby="frs-title"
     tabindex="-1"
     bind:this={rootEl}
+    use:settingControlSounds
     in:fadeIn
     out:fadeOut
   >
@@ -238,6 +254,7 @@
                       <button
                         type="button"
                         class="frs-language"
+                        data-ui-sounds="default"
                         lang={htmlLangOf(code)}
                         data-testid="first-run-language-{code}"
                         data-language={code}
@@ -281,10 +298,10 @@
     </div>
 
     <footer class="frs-footer" in:footerIn out:footerOut>
-      <div class="frs-back" data-enter-native>
+      <div class="frs-back" data-enter-native data-ui-sounds="own">
         <ScreenBackButton testid="first-run-back" onclick={onBack} />
       </div>
-      <button type="button" class="frs-next" data-testid="first-run-next" onclick={onNext}>
+      <button type="button" class="frs-next" data-ui-sounds="default" data-testid="first-run-next" onclick={onNext}>
         <span class="frs-next-shape"></span>
         <span class="frs-next-text">{isLast ? t(FirstRunStrings.finish) : t(FirstRunStrings.getStarted)}</span>
       </button>
