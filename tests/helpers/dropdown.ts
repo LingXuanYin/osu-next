@@ -28,9 +28,20 @@ function optionOf(listbox: Locator, choice: OptionChoice): Locator {
   return typeof choice === 'string' ? listbox.locator(`[role="option"][data-value="${choice}"]`) : listbox.getByRole('option', { name: choice.label, exact: true })
 }
 
-/** 用鼠标选一项：点开触发器，点选项；菜单随后收起。 */
+/**
+ * 用鼠标选一项：点开触发器，等菜单长完，点选项；菜单随后收起。
+ * 等长完再点：菜单展开是 300 ms 的高度 / 透明度过渡，过渡起点它高 0、`pointer-events: none`，选项虽然「可见、可用、稳定」，
+ * 点位上命中的是菜单后面的元素（门禁 S19a：22f:172、22i:224 报 `<span class="ss-mod-chip-name">` intercepts pointer events）；
+ * Playwright 此时的重试会轮换 `scrollIntoView(end / center / start)`，把还在长高的菜单滚来滚去，选项矩形跟着动（本机追踪到 314 → 279）。
+ * 先等过渡走完（同 46i-dropdown 的 `openSettled`），第一次尝试就命中，不进重试。
+ */
 export async function selectOption(trigger: Locator, choice: OptionChoice): Promise<void> {
   const listbox = await open(trigger)
+  const listId = await trigger.getAttribute('aria-controls')
+  await trigger.page().waitForFunction((id) => {
+    const menu = document.getElementById(id!)?.closest('.dd-menu')
+    return menu != null && menu.getAnimations().length === 0 && getComputedStyle(menu).opacity === '1'
+  }, listId)
   await optionOf(listbox, choice).click()
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
 }
