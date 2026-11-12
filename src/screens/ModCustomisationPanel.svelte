@@ -22,6 +22,8 @@
   // 分组、顺序、文字规则在 `src/mods/modCustomisation.ts`；颜色用本仓的令牌，不取官方色值。
   import { untrack } from 'svelte'
   import Dropdown from '../shell/Dropdown.svelte'
+  import { t } from '../i18n/index.ts'
+  import { ModsStrings } from '../i18n/strings/mods.ts'
   import { quintOut, sineOut } from 'svelte/easing'
   import type { RulesetId } from '../beatmap/types.ts'
   import {
@@ -174,7 +176,7 @@
     const from = headerHeight()
     return {
       duration: 400,
-      css: (t) => `height: ${from + (full - from) * quintOut(t)}px; opacity: ${quintOut(Math.min(1, (t * 400) / 120))}; overflow: hidden;`,
+      css: (progress) => `height: ${from + (full - from) * quintOut(progress)}px; opacity: ${quintOut(Math.min(1, (progress * 400) / 120))}; overflow: hidden;`,
     }
   }
 
@@ -184,15 +186,15 @@
     const to = headerHeight()
     return {
       duration: 400,
-      css: (t) => {
-        const elapsed = 1 - t
+      css: (progress) => {
+        const elapsed = 1 - progress
         return `height: ${full - (full - to) * quintOut(elapsed)}px; opacity: ${1 - sineOut(elapsed)}; overflow: hidden;`
       },
     }
   }
 
   function numberOf(value: ModSettingValue): number {
-    if (typeof value !== 'number') throw new Error(`不是数字：${String(value)}`)
+    if (typeof value !== 'number') throw new Error(`Not a number: ${String(value)}`)
     return value
   }
 
@@ -231,13 +233,13 @@
     aria-disabled={enabled ? undefined : 'true'}
     aria-expanded={expanded}
     aria-controls={expanded ? 'mod-customisation-content' : undefined}
-    title={enabled ? undefined : '没有选中可以定制的 mod。'}
+    title={enabled ? undefined : t(ModsStrings.customiseDisabled)}
     bind:this={header}
     onpointerenter={expand}
     onclick={expand}
   >
     {#key flashKey}<span class="ss-customise-flash" class:is-on={flashKey > 0} aria-hidden="true"></span>{/key}
-    <span class="ss-customise-title">Customise</span>
+    <span class="ss-customise-title">{t(ModsStrings.customise)}</span>
     <svg class="ss-customise-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <path d="M2.5 5.5 8 11l5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
     </svg>
@@ -303,14 +305,14 @@
                         type="button"
                         class="ss-customise-reset"
                         data-testid={`${id}-reset`}
-                        title="沿用谱面的值"
-                        aria-label={`${rule.label}：沿用谱面的值`}
+                        title={t(ModsStrings.followBeatmap)}
+                        aria-label={t(ModsStrings.followBeatmapFor, { label: rule.label })}
                         disabled={own === null}
                         onclick={(e) => {
                           e.preventDefault()
                           onChange(section.acronym, rule.key, null)
                         }}
-                      >重置</button>
+                      >{t(ModsStrings.reset)}</button>
                     </span>
                   </span>
                   <input
@@ -331,7 +333,7 @@
                     inputmode="numeric"
                     autocomplete="off"
                     spellcheck="false"
-                    placeholder="随机"
+                    placeholder={t(ModsStrings.seedRandom)}
                     data-testid={id}
                     value={seedTextOf(value)}
                     oninput={keepDigits}
