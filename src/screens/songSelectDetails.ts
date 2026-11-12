@@ -2,6 +2,9 @@
 // BeatmapTitleWedge.cs:265-284 (length/BPM), Beatmap.cs:80-115 (most common beat length),
 // IBeatmap.cs:157-162,179,189-207 (playable bounds/drain), Ruleset.cs:427-435 and mode overrides.
 import type { Beatmap, HitObject, RulesetId } from '../beatmap/types.ts'
+import type { Message } from '../i18n/core.ts'
+import { t } from '../i18n/index.ts'
+import { SongSelectStrings } from '../i18n/strings/songSelect.ts'
 import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
 import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
 import { convertTaikoBeatmap } from '../modes/taiko/convert.ts'
@@ -68,7 +71,7 @@ export function formatSongBpm(snapshot: SongSelectDetailsSnapshot, rate = 1): st
   const low = roundDisplayValue(snapshot.bpmMin * rate)
   const high = roundDisplayValue(snapshot.bpmMax * rate)
   const common = roundDisplayValue(snapshot.bpmCommon * rate)
-  return low === high ? `${low}` : `${low}–${high}（主要 ${common}）`
+  return low === high ? `${low}` : t(SongSelectStrings.bpmMostly, { low, high, common })
 }
 
 function objectEnd(beatmap: Beatmap, object: HitObject): number {
@@ -78,6 +81,16 @@ function objectEnd(beatmap: Beatmap, object: HitObject): number {
   // implements the native osu/catch legacy slider timing (`LegacyRulesetExtensions`
   // precision-adjusted beat length), and catch juice streams use that same duration.
   return buildSliderModel(beatmap, object).endTime
+}
+
+/** 物件统计的一项。`label` 是 getter：快照在选中难度时建好、之后一直缓存，界面语言中途切换时读到的标签也要跟着变。 */
+function objectStat(message: Message, value: number): { readonly label: string; readonly value: number } {
+  return {
+    get label() {
+      return t(message)
+    },
+    value,
+  }
 }
 
 export function buildSongSelectDetails(beatmap: Beatmap): SongSelectDetailsSnapshot {
@@ -91,23 +104,23 @@ export function buildSongSelectDetails(beatmap: Beatmap): SongSelectDetailsSnaps
     starts = converted.map((object) => object.time)
     ends = converted.map((object) => object.kind === 'hit' ? object.time : object.endTime)
     statistics = [
-      { label: '打击', value: converted.filter((object) => object.kind === 'hit').length },
-      { label: '鼓卷', value: converted.filter((object) => object.kind === 'drumroll').length },
-      { label: '摇铃', value: converted.filter((object) => object.kind === 'swell').length },
+      objectStat(SongSelectStrings.statHits, converted.filter((object) => object.kind === 'hit').length),
+      objectStat(SongSelectStrings.statDrumrolls, converted.filter((object) => object.kind === 'drumroll').length),
+      objectStat(SongSelectStrings.statSwells, converted.filter((object) => object.kind === 'swell').length),
     ]
   } else if (mode === 'mania') {
     // 官方 `ManiaBeatmap.cs:38-39` 数的是转谱后的 Note 与 HoldNote：音符 = 单点，长条 = 长条（原生谱面里写成滑条的行也算）。转盘行按官方转成长条或单点（时长 ≥ 100 ms 为长条，见 `columnObjects.ts`）。
     // 两项用同一次转谱（`toColumnObjects`，与游玩、难度共用）；列数只决定列号、不影响个数，取 CS 的有效列数（`effectiveTotalColumnsFromCircleSize`）。
     const converted = toColumnObjects(beatmap, effectiveTotalColumnsFromCircleSize(beatmap.difficulty.circleSize))
     statistics = [
-      { label: '音符', value: converted.filter((object) => object.kind === 'tap').length },
-      { label: '长条', value: converted.filter((object) => object.kind === 'hold').length },
+      objectStat(SongSelectStrings.statNotes, converted.filter((object) => object.kind === 'tap').length),
+      objectStat(SongSelectStrings.statHoldNotes, converted.filter((object) => object.kind === 'hold').length),
     ]
   } else if (mode === 'catch') {
     // Official CatchBeatmap.GetStatistics counts top-level Fruit/JuiceStream/BananaShower.
-    statistics = [{ label: '水果', value: count('circle') }, { label: '果汁流', value: count('slider') }, { label: '香蕉雨', value: count('spinner') }]
+    statistics = [objectStat(SongSelectStrings.statFruits, count('circle')), objectStat(SongSelectStrings.statJuiceStreams, count('slider')), objectStat(SongSelectStrings.statBananaShowers, count('spinner'))]
   } else {
-    statistics = [{ label: '圆圈', value: count('circle') }, { label: '滑条', value: count('slider') }, { label: '转盘', value: count('spinner') }]
+    statistics = [objectStat(SongSelectStrings.statCircles, count('circle')), objectStat(SongSelectStrings.statSliders, count('slider')), objectStat(SongSelectStrings.statSpinners, count('spinner'))]
   }
   const lastTime = ends.reduce((maximum, time) => Math.max(maximum, time), starts[0] ?? 0)
   const lengthMs = Math.max(0, lastTime - (starts[0] ?? 0))
