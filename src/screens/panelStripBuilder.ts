@@ -21,7 +21,7 @@ export async function buildStrip(bytes: Uint8Array): Promise<StripImage> {
     try {
       const canvas = new OffscreenCanvas(width, height)
       const ctx = canvas.getContext('2d')
-      if (!ctx) throw new Error('OffscreenCanvas 没有 2d 上下文')
+      if (!ctx) throw new Error('OffscreenCanvas has no 2d context')
       ctx.drawImage(strip, 0, 0)
       const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: STRIP_JPEG_QUALITY })
       return { url: URL.createObjectURL(blob), width, height }
