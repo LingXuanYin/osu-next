@@ -10,6 +10,8 @@
   // 视觉上透明、不接指针。选歌页的键盘路由（`textBoxKeys.ts` 的 `classifyKeyTarget`）把 `<input type="range">` 归为原生部件，方向键让路，不会同时去翻轮播。
   // 与官方的差异：官方两个端点 `AcceptsFocus => false`（`ShearedRangeSlider.cs:195`），键盘只在悬停时可用；DOM 里需要 Tab 能到，所以每个端点可聚焦。
   import FixedWidthText from '../shell/FixedWidthText.svelte'
+  import { t } from '../i18n/index.ts'
+  import { SongSelectStrings } from '../i18n/strings/songSelect.ts'
   import {
     boundFraction,
     pickBound,
@@ -31,7 +33,15 @@
   let { range, disabled = false, onchange }: { range: StarRange; disabled?: boolean; onchange: (next: StarRange) => void } = $props()
 
   const BOUNDS: readonly StarRangeBound[] = ['lower', 'upper']
-  const LABELS: Readonly<Record<StarRangeBound, string>> = { lower: '星级下限', upper: '星级上限' }
+  // 33 段 B：读屏名称随界面语言（getter：模板里每次读都按当前语言）。
+  const LABELS: Readonly<Record<StarRangeBound, string>> = {
+    get lower() {
+      return t(SongSelectStrings.starRangeLower)
+    },
+    get upper() {
+      return t(SongSelectStrings.starRangeUpper)
+    },
+  }
   const MAXIMA: Readonly<Record<StarRangeBound, number>> = { lower: STAR_RANGE_MAX_LOWER, upper: STAR_RANGE_MAX_UPPER }
   const SPECTRUM = starRangeSpectrumCss()
 
@@ -99,8 +109,8 @@
   }
 </script>
 
-<div class="ss-star-range" class:is-disabled={disabled} role="group" aria-label="星级范围" data-testid="star-range">
-  <span class="ss-star-range-label">星级</span>
+<div class="ss-star-range" class:is-disabled={disabled} role="group" aria-label={t(SongSelectStrings.starRangeGroup)} data-testid="star-range">
+  <span class="ss-star-range-label">{t(SongSelectStrings.starRangeLabel)}</span>
   <!-- 轨道只代指针收事件（拖动、点按）；能聚焦、能读的控件是下面的原生 range，所以这里是 presentation。 -->
   <div
     class="ss-star-range-track"

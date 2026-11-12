@@ -13,7 +13,7 @@ export interface FailedScoreSource {
   readonly beatmapMd5: string
   readonly beatmap: {
     readonly general: { readonly mode: RulesetId }
-    readonly metadata: { readonly title: string; readonly artist: string; readonly version: string }
+    readonly metadata: { readonly title: string; readonly titleUnicode?: string; readonly artist: string; readonly artistUnicode?: string; readonly version: string }
   }
   readonly mods: readonly string[]
   /** 失败那一刻的成绩快照（`ModeRulesetScoreState` 的这三项，HP 闩锁之后不再变）。 */
@@ -27,7 +27,9 @@ export function failedScoreInput(source: FailedScoreSource): SaveScoreInput {
     beatmapMd5: source.beatmapMd5,
     mode: source.beatmap.general.mode,
     title: source.beatmap.metadata.title,
+    titleUnicode: source.beatmap.metadata.titleUnicode,
     artist: source.beatmap.metadata.artist,
+    artistUnicode: source.beatmap.metadata.artistUnicode,
     version: source.beatmap.metadata.version,
     totalScore: source.state.totalScore,
     accuracy: source.state.accuracy,
