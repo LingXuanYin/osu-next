@@ -17,8 +17,9 @@
   //   · 控件（`SettingSourceAttribute.cs:137-206`）：数字 → 滑块（键盘步长 = 精度），布尔 → 复选框，枚举 → 下拉。数值文字官方在滑块的提示里，
   //     本仓常显在标签右边（浏览器拖动时没有提示）。
   //   · 22f：DA 的项是 `DifficultyBindable`（空 = 沿用谱面，控件显示谱面自己的值，动一下才写入；右边的「重置」把它放回空，官方每个设置项的
-  //     `RevertToDefaultButton`），RD 的 Seed 是只收数字的框（`SettingsNumberBox`，失焦或回车提交）。选中 DA 时定制区自动展开成「由 mod 展开」
-  //     （`ModPanel.cs:79-83`、`ModSelectOverlay.cs:380-405` 的 `ExpandedByMod`），这种展开不因指针离开而收起（`ModCustomisationPanel.cs:222-239` 只对 `Expanded` 计时）。
+  //     `RevertToDefaultButton`），RD 的 Seed 是只收数字的框（`SettingsNumberBox`，失焦或回车提交）。用户在卡上点选 DA 时定制区自动展开成「由 mod 展开」
+  //     （`ModPanel.cs:79-83`、`ModSelectOverlay.cs:380-405` 的 `ExpandedByMod`），这种展开不因指针离开而收起（`ModCustomisationPanel.cs:222-239` 只对 `Expanded` 计时）；
+  //     应用预设带入的 DA 不展开（49c，预设走 `ModPresetPanel.cs:91-101`，不置待配置）。
   // 分组、顺序、文字规则在 `src/mods/modCustomisation.ts`；颜色用本仓的令牌，不取官方色值。
   import { untrack } from 'svelte'
   import Dropdown from '../shell/Dropdown.svelte'
@@ -90,15 +91,26 @@
     })
   })
 
-  // 选中的 mod 一变就收起（`ModCustomisationPanel.cs:170-173`）；新选中了要配置的 mod（DA）再展开成「由 mod 展开」——官方先收起（`updateMods`）、后展开
+  /**
+   * 用户点选过的 mod，等下一次选中集合变化时用掉（官方 `ModState.PendingConfiguration`，`ModPanel.Select()` 置位、`Deselect()` 清位：`ModPanel.cs:79-90`）。
+   * 点卡 / 热键时由选歌页登记；预设、清空、换模式等别的来源改选中集合不登记，所以应用带 DA 的预设不展开（`ModPresetPanel.cs:91-101`）。
+   * 普通变量，不进响应式：它只在下面的选中集合 effect 里读。
+   */
+  const pickedMods = new Set<string>()
+  export function notePickedMod(acronym: string): void {
+    pickedMods.add(acronym)
+  }
+
+  // 选中的 mod 一变就收起（`ModCustomisationPanel.cs:170-173`）；用户点选了要配置的 mod（DA）再展开成「由 mod 展开」——官方先收起（`updateMods`）、后展开
   // （`ModSelectOverlay.updateCustomisation`），顺序同这里。
   let previousSelected = untrack(() => selected)
   $effect(() => {
     const now = selected
     untrack(() => {
       if (expanded) onExpandedChange(false)
-      const pending = addedModsRequiringConfiguration(previousSelected, now)
+      const pending = addedModsRequiringConfiguration(previousSelected, now, pickedMods)
       previousSelected = now
+      pickedMods.clear()
       if (pending && sections.length > 0) {
         measure()
         expandedByMod = true
