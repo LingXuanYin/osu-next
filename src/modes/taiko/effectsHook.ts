@@ -44,6 +44,10 @@ export interface TaikoEffectsExplosionReading {
   readonly diameterPx: number
   /** 旧版：当前显示的是强击图（`k`）；Argon 为 false。 */
   readonly showsStrongSprite: boolean
+  /** 48e：普通图当前显示的是第几帧（0 起，读精灵上真实的贴图在帧表里的位置）；单张与 Argon 为 0。 */
+  readonly frameIndex: number
+  /** 48e：强击图当前的帧序号；没有强击图（含 Argon）为 null。 */
+  readonly strongFrameIndex: number | null
   /** 容器所在的层名。 */
   readonly layer: string | null
   /** 判定时刻（谱面毫秒）。 */
@@ -79,11 +83,15 @@ export interface TaikoEffectsDrumRollReading {
   readonly headKiaiAlpha: number | null
   /** 容器 alpha（判定后 `FadeOut(100)`）。 */
   readonly alpha: number
+  /** 48e：内置胶囊的 Argon 闪层 alpha（kiai 拍上的白闪，已乘鼓卷自身的 alpha）；画旧版主体时没有这一层，为 null。 */
+  readonly flashAlpha: number | null
 }
 
 export interface TaikoEffectsSwellReading {
   readonly index: number
   readonly layer: string | null
+  /** 48e：内置摇铃中心圆的 Argon 闪层 alpha（kiai 拍上的白闪，已乘摇铃自身的 alpha）；旧版摇铃没有这一层，为 null。 */
+  readonly flashAlpha: number | null
 }
 
 export interface TaikoEffectsSnapshot {

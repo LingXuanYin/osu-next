@@ -98,8 +98,9 @@ async function loadFrame(layer: LegacySkinLayer, url: string, textureName: strin
   return { texture: await loadCropped(url, scale, maxWidth, maxHeight), scale }
 }
 
-/** 取这一层答的动画：有 `名-0` 起的帧序列用帧序列（连续取到第一个缺的为止），否则单张 `名`；两者都没有为 null。`maxWidth/maxHeight` 是每帧的显示尺寸上限（`WithMaximumSize`）。 */
-async function loadLayerAnimation(layer: LegacySkinLayer, name: string, maxWidth: number, maxHeight: number, readFrameRate: boolean, separator = '-'): Promise<LegacyAnimation | null> {
+/** 取这一层答的动画：有 `名-0` 起的帧序列用帧序列（连续取到第一个缺的为止），否则单张 `名`；两者都没有为 null。`maxWidth/maxHeight` 是每帧的显示尺寸上限（`WithMaximumSize`）。
+ *  48e：taiko 的旧版命中爆炸也用它（`TaikoPlayfieldRenderer.ts`，普通图与强击图取自同一层）。 */
+export async function loadLayerAnimation(layer: LegacySkinLayer, name: string, maxWidth: number, maxHeight: number, readFrameRate: boolean, separator = '-'): Promise<LegacyAnimation | null> {
   const urls = layer.getAnimationFrameUrls(name, separator)
   let frames: LegacyFrame[]
   if (urls.length > 0) {

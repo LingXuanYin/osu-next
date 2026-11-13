@@ -762,6 +762,8 @@ test('18b（D334 / D335）T5：导入皮肤带 taiko-barline 与 taiko-hit300—
     const scale = tau < 96 ? 0.6 + (0.5 * tau) / 96 : tau < 144 ? 1.1 - (0.2 * (tau - 96)) / 48 : tau < 168 ? 0.9 + (0.1 * (tau - 144)) / 24 : 1
     expectClose(e.alpha, envelope, 3e-3, `旧版爆炸包络（τ=${tau.toFixed(1)}）`)
     expectClose(e.containerScale, scale, 3e-3, `旧版爆炸缩放（τ=${tau.toFixed(1)}）`)
+    // 48e：只有单张时帧序号恒 0（`GetAnimation` 取不到 `-0` 时退回单张，`LegacySkinExtensions.cs:58-109`）。
+    expect(e.frameIndex, `单张的帧序号（τ=${tau.toFixed(1)}）`).toBe(0)
   }
   const texts = frames.flatMap((f) => f.fail?.judgementTexts ?? [])
   expect(texts, '有 taiko-hit300：判定文字整个藏起来').toEqual([])
