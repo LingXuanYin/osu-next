@@ -451,7 +451,7 @@
     font-family: var(--font-family-base, inherit);
     font-size: calc(var(--dd-u) * 16);
     line-height: 1.25;
-    color: var(--text-primary, #eee);
+    color: var(--text-primary);
   }
 
   /* 官方单位的宽度探针（`unitPx()` 读它，宽 = 64 个单位，见 `PROBE_UNITS`）。 */
@@ -490,7 +490,7 @@
   }
 
   .dd-trigger.is-placeholder .dd-value {
-    color: var(--text-muted, #aaa);
+    color: var(--text-muted);
   }
 
   /* 值文字格：当前值与全部选项的宽度占位叠在同一格里。 */
@@ -586,7 +586,7 @@
 
   /* 1px 细描边：与选歌页其余斜切控件同（43f：保留 px，不随单位）。 */
   .dd--sheared .dd-trigger::before {
-    border: 1px solid var(--border-default, #444);
+    border: 1px solid var(--border-default);
   }
 
   .dd--sheared .dd-trigger:hover:not(:disabled)::before {
@@ -726,10 +726,10 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    scrollbar-color: var(--surface-6, #555) transparent;
+    scrollbar-color: var(--surface-6) transparent;
     border-radius: calc(var(--dd-u) * 5);
     background: var(--dropdown-menu-bg);
-    color: var(--text-primary, #eee);
+    color: var(--text-primary);
     font-family: var(--font-family-base, inherit);
     font-size: calc(var(--dd-u) * 16);
     line-height: 1.25;

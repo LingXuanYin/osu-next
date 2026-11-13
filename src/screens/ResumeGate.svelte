@@ -99,7 +99,7 @@
     left: 50%;
     transform: translateX(-50%);
     margin: 0;
-    color: var(--warning, #f0a02e);
+    color: var(--warning);
     font-family: var(--font-family-base, sans-serif);
     font-size: 1.1rem;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
@@ -111,13 +111,13 @@
     height: 28px;
     margin: -14px 0 0 -14px; /* 让 left/top 定位到光标中心而不是左上角 */
     border-radius: var(--radius-pill, 999px);
-    border: 3px solid var(--warning, #f0a02e);
+    border: 3px solid var(--warning);
     background: transparent;
     padding: 0;
     cursor: pointer;
   }
 
   .resume-cursor:hover {
-    background: var(--warning, #f0a02e);
+    background: var(--warning);
   }
 </style>

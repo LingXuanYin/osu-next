@@ -415,8 +415,8 @@
     overflow: hidden;
     border: 0;
     border-radius: var(--ss-cz-radius);
-    background: var(--surface-4, #333);
-    color: var(--text-primary, #eee);
+    background: var(--surface-4);
+    color: var(--text-primary);
     font: inherit;
     cursor: pointer;
     transition: background-color 500ms var(--ease-out-quint, ease-out);  /* ModCustomisationHeader.cs:123-134 */
@@ -424,7 +424,7 @@
 
   .ss-customise-header[aria-disabled='true'] { cursor: default; }
 
-  .ss-customise.is-expanded .ss-customise-header { background: var(--accent-strong, #6a3fd0); }
+  .ss-customise.is-expanded .ss-customise-header { background: var(--accent-strong); }
 
   /* 悬停：叠一层亮色（官方 Gray(50) 加色混合到 0.4，200ms OutQuint，`ModCustomisationHeader.cs:51-56,136-145`）。 */
   .ss-customise-header::after {
@@ -488,9 +488,9 @@
     flex-direction: column;
     box-sizing: border-box;
     padding-top: calc(var(--ss-cz-header-h) + var(--ss-cz-border));  /* ModCustomisationPanel.cs:92-96 */
-    border: var(--ss-cz-border) solid var(--surface-4, #333);
+    border: var(--ss-cz-border) solid var(--surface-4);
     border-radius: var(--ss-cz-radius);
-    background: var(--surface-1, #111);
+    background: var(--surface-1);
     box-shadow: 0 calc(var(--ss-cz-u) * 5) calc(var(--ss-cz-u) * 20) rgb(0 0 0 / 0.25);  /* ModCustomisationPanel.cs:76-83 */
   }
 
@@ -500,7 +500,7 @@
     overflow-y: auto;
     padding: calc(var(--ss-cz-u) * 20) 0 calc(var(--ss-cz-u) * 25);  /* ModCustomisationPanel.cs:103-107 */
     scrollbar-width: thin;
-    scrollbar-color: var(--surface-6, #555) transparent;
+    scrollbar-color: var(--surface-6) transparent;
   }
 
   .ss-customise-section {
@@ -526,26 +526,26 @@
     font-size: calc(var(--ss-cz-u) * 20);           /* :57 */
     font-weight: 600;
     line-height: 1.2;
-    color: var(--text-primary, #eee);
+    color: var(--text-primary);
   }
 
   /* 缩写小开关（官方 `ModSwitchTiny` 0.5 倍）：选中态，底色是 mod 类型色（同面板卡片的类型色）。 */
   .ss-customise-switch {
-    --ss-cz-type: var(--accent, #8c78ff);
+    --ss-cz-type: var(--accent);
     flex: none;
     padding: calc(var(--ss-cz-u) * 2) calc(var(--ss-cz-u) * 8);
     border-radius: 999px;
     background: var(--ss-cz-type);
-    color: var(--surface-1, #111);
+    color: var(--surface-1);
     font-size: calc(var(--ss-cz-u) * 12);
     font-weight: 700;
     line-height: 1.2;
   }
 
-  .ss-customise-switch[data-type='DifficultyReduction'] { --ss-cz-type: var(--success, #2a9d8f); }
-  .ss-customise-switch[data-type='DifficultyIncrease'] { --ss-cz-type: var(--danger, #e04b4b); }
-  .ss-customise-switch[data-type='Automation'] { --ss-cz-type: var(--accent, #8c78ff); }
-  .ss-customise-switch[data-type='Conversion'] { --ss-cz-type: var(--warning, #f0a030); }
+  .ss-customise-switch[data-type='DifficultyReduction'] { --ss-cz-type: var(--success); }
+  .ss-customise-switch[data-type='DifficultyIncrease'] { --ss-cz-type: var(--danger); }
+  .ss-customise-switch[data-type='Automation'] { --ss-cz-type: var(--accent); }
+  .ss-customise-switch[data-type='Conversion'] { --ss-cz-type: var(--warning); }
   .ss-customise-switch[data-type='Fun'] { --ss-cz-type: hsl(310 55% 62%); }
 
   .ss-customise-item {
@@ -553,7 +553,7 @@
     box-sizing: border-box;
     padding: 0 calc(var(--ss-cz-u) * 27) 0 calc(var(--ss-cz-u) * 20);
     font-size: calc(var(--ss-cz-u) * 16);
-    color: var(--text-secondary, #ccc);
+    color: var(--text-secondary);
   }
 
   .ss-customise-slider {
@@ -569,7 +569,7 @@
   }
 
   .ss-customise-value {
-    color: var(--text-primary, #eee);
+    color: var(--text-primary);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -589,13 +589,13 @@
   .ss-customise-slider input::-webkit-slider-runnable-track {
     height: calc(var(--ss-cz-u) * 5);
     border-radius: calc(var(--ss-cz-u) * 5);
-    background: linear-gradient(to right, var(--accent, #8c78ff) var(--ss-cz-stop), var(--surface-4, #333) var(--ss-cz-stop));
+    background: linear-gradient(to right, var(--accent) var(--ss-cz-stop), var(--surface-4) var(--ss-cz-stop));
   }
 
   .ss-customise-slider input::-moz-range-track {
     height: calc(var(--ss-cz-u) * 5);
     border-radius: calc(var(--ss-cz-u) * 5);
-    background: linear-gradient(to right, var(--accent, #8c78ff) var(--ss-cz-stop), var(--surface-4, #333) var(--ss-cz-stop));
+    background: linear-gradient(to right, var(--accent) var(--ss-cz-stop), var(--surface-4) var(--ss-cz-stop));
   }
 
   .ss-customise-slider input::-webkit-slider-thumb {
@@ -605,7 +605,7 @@
     margin-top: calc(var(--ss-cz-u) * -5);
     border: none;
     border-radius: calc(var(--ss-cz-u) * 7.5);
-    background: var(--accent, #8c78ff);
+    background: var(--accent);
     transition: background-color 800ms var(--ease-out-quint, ease-out), box-shadow 800ms var(--ease-out-quint, ease-out);  /* Nub.cs:95-102 */
   }
 
@@ -614,7 +614,7 @@
     height: calc(var(--ss-cz-u) * 15);
     border: none;
     border-radius: calc(var(--ss-cz-u) * 7.5);
-    background: var(--accent, #8c78ff);
+    background: var(--accent);
     transition: background-color 800ms var(--ease-out-quint, ease-out), box-shadow 800ms var(--ease-out-quint, ease-out);
   }
 
@@ -622,18 +622,18 @@
   /* 发光时 Nub 本体也提亮（GlowingAccentColour = Highlight1.Lighten(0.2)，Nub.cs:61, 91-93）。 */
   .ss-customise-slider input:hover::-webkit-slider-thumb,
   .ss-customise-slider input:active::-webkit-slider-thumb {
-    background: color-mix(in oklab, var(--accent, #8c78ff) 75%, white);
-    box-shadow: 0 0 calc(var(--ss-cz-u) * 8) var(--accent, #8c78ff);
+    background: color-mix(in oklab, var(--accent) 75%, white);
+    box-shadow: 0 0 calc(var(--ss-cz-u) * 8) var(--accent);
   }
 
   .ss-customise-slider input:hover::-moz-range-thumb,
   .ss-customise-slider input:active::-moz-range-thumb {
-    background: color-mix(in oklab, var(--accent, #8c78ff) 75%, white);
-    box-shadow: 0 0 calc(var(--ss-cz-u) * 8) var(--accent, #8c78ff);
+    background: color-mix(in oklab, var(--accent) 75%, white);
+    box-shadow: 0 0 calc(var(--ss-cz-u) * 8) var(--accent);
   }
 
   .ss-customise-slider input:focus-visible {
-    outline: 2px solid var(--focus-ring, #fff);
+    outline: 2px solid var(--focus-ring);
     outline-offset: calc(var(--ss-cz-u) * 3);
     border-radius: calc(var(--ss-cz-u) * 7.5);
   }
@@ -654,7 +654,7 @@
     width: calc(var(--ss-cz-u) * 37.5);
     height: calc(var(--ss-cz-u) * 15);
     margin: 0 calc(var(--ss-cz-u) * 6.25);
-    border: calc(var(--ss-cz-u) * 3) solid var(--accent, #8c78ff);
+    border: calc(var(--ss-cz-u) * 3) solid var(--accent);
     border-radius: calc(var(--ss-cz-u) * 7.5);
     background: transparent;
     transition:
@@ -667,11 +667,11 @@
   .ss-customise-check input:checked {
     width: calc(var(--ss-cz-u) * 50);
     margin: 0;
-    background: var(--accent, #8c78ff);
+    background: var(--accent);
   }
 
   .ss-customise-check input:focus-visible {
-    outline: 2px solid var(--focus-ring, #fff);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 
@@ -693,16 +693,16 @@
     height: calc(var(--ss-cz-u) * 30);
     padding: 0 calc(var(--ss-cz-u) * 8);
     box-sizing: border-box;
-    border: 1px solid var(--border-default, #444);
+    border: 1px solid var(--border-default);
     border-radius: calc(var(--ss-cz-u) * 7);
-    background: var(--surface-3, #222);
-    color: var(--text-primary, #eee);
+    background: var(--surface-3);
+    color: var(--text-primary);
     font: inherit;
     font-size: calc(var(--ss-cz-u) * 16);
     font-variant-numeric: tabular-nums;
   }
 
-  .ss-customise-text input::placeholder { color: var(--text-placeholder, #888); }
+  .ss-customise-text input::placeholder { color: var(--text-placeholder); }
 
   /* DA 的项：值右边的「重置」，设置为空（沿用谱面）时不可用；空时数值与滑块调暗，表示显示的是谱面自己的值。 */
   .ss-customise-value-group {
@@ -711,24 +711,24 @@
     gap: calc(var(--ss-cz-u) * 10);
   }
 
-  .ss-customise-slider.is-following .ss-customise-value { color: var(--text-secondary, #ccc); }
+  .ss-customise-slider.is-following .ss-customise-value { color: var(--text-secondary); }
 
   .ss-customise-slider.is-following input { opacity: 0.6; }
 
   .ss-customise-reset {
     margin: 0;
     padding: calc(var(--ss-cz-u) * 1) calc(var(--ss-cz-u) * 8);
-    border: 1px solid var(--border-default, #444);
+    border: 1px solid var(--border-default);
     border-radius: 999px;
     background: transparent;
-    color: var(--text-secondary, #ccc);
+    color: var(--text-secondary);
     font: inherit;
     font-size: calc(var(--ss-cz-u) * 13);
     cursor: pointer;
     transition: background-color 200ms var(--ease-out-quint, ease-out), opacity 200ms var(--ease-out-quint, ease-out);
   }
 
-  .ss-customise-reset:hover:not(:disabled) { background: var(--surface-4, #333); }
+  .ss-customise-reset:hover:not(:disabled) { background: var(--surface-4); }
 
   .ss-customise-reset:disabled {
     opacity: 0.35;
@@ -736,7 +736,7 @@
   }
 
   .ss-customise-reset:focus-visible {
-    outline: 2px solid var(--focus-ring, #fff);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 

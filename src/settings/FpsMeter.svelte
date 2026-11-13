@@ -77,7 +77,7 @@
     padding: 0.25rem 0.5rem;
     border-radius: var(--radius-sm, 0.25rem);
     background: rgba(0, 0, 0, 0.6);
-    color: var(--text-primary, #fff);
+    color: var(--text-primary);
     font-family: var(--font-family-mono, monospace);
     pointer-events: none;
   }

@@ -605,17 +605,17 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     min-height: calc(var(--u) * 30);
     border: calc(var(--u) * 3) solid transparent;
     border-radius: 999px;
-    background: var(--gray-400, #8a8a95) content-box;
+    background: var(--gray-400) content-box;
     background-clip: content-box;
   }
 
   .results-scroll::-webkit-scrollbar-thumb:hover {
-    background: var(--gray-50, #f4f4f8) content-box;
+    background: var(--gray-50) content-box;
     background-clip: content-box;
   }
 
   .results-scroll::-webkit-scrollbar-thumb:active {
-    background: var(--hud-accent, #4dd0c4) content-box;
+    background: var(--hud-accent) content-box;
     background-clip: content-box;
   }
 
@@ -675,7 +675,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .info-artist {
     margin: 0;
     font-size: calc(var(--u) * 14);
-    color: var(--text-secondary, #999);
+    color: var(--text-secondary);
     overflow-wrap: anywhere;
   }
 
@@ -710,7 +710,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   .info-mods {
-    color: var(--text-secondary, #999);
+    color: var(--text-secondary);
   }
 
   /* 总分（官方 `TotalScoreCounter.cs:60-68`：Torus 60、Light、等宽数字（`FixedWidthText`）、字距 −5、千分位）。
@@ -750,21 +750,21 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     margin: calc(var(--u) * 8) 0 0;
     font-size: calc(var(--u) * 10);
     font-weight: var(--font-weight-semibold);
-    color: var(--text-secondary, #999);
+    color: var(--text-secondary);
   }
 
   .panel {
     text-align: left;
     margin: 0 auto calc(var(--u) * 24);
     padding: calc(var(--u) * 16) calc(var(--u) * 20);
-    border: 1px solid var(--border-default, #333);
+    border: 1px solid var(--border-default);
     border-radius: calc(var(--u) * 12);
   }
 
   .panel h2 {
     margin: 0 0 calc(var(--u) * 12);
     font-size: calc(var(--u) * 16);
-    color: var(--text-secondary, #ccc);
+    color: var(--text-secondary);
   }
 
   .histogram {
@@ -806,7 +806,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   /* 字号取字阶：标题、缩写、释义 Caption2（12），读数 Heading2（18）。 */
   .timing-title {
     font-size: calc(var(--u) * 12);
-    color: var(--text-secondary, #999);
+    color: var(--text-secondary);
   }
 
   .timing-abbr {
@@ -816,7 +816,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   .timing-gloss {
     font-size: calc(var(--u) * 12);
-    color: var(--text-secondary, #999);
+    color: var(--text-secondary);
   }
 
   .timing-value {
@@ -832,7 +832,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     aspect-ratio: 1;
     max-width: calc(var(--u) * 300);
     margin: 0 auto;
-    border: 1px solid var(--border-default, #333);
+    border: 1px solid var(--border-default);
   }
 
   .heatmap-cell {
@@ -847,7 +847,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   .empty-note {
     margin: 0;
-    color: var(--text-secondary, #999);
+    color: var(--text-secondary);
     font-size: calc(var(--u) * 14);
   }
 
@@ -868,7 +868,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     height: calc(var(--u) * 40);
     padding: 0 calc(var(--u) * 16);
     border-radius: calc(var(--u) * 6);
-    border: 1px solid var(--border-default, #444);
+    border: 1px solid var(--border-default);
     background: transparent;
     color: inherit;
     /* 字号随 u（46c 视觉第 1 轮：原先没写，按钮落在 UA 的 13.33 px 不缩放，2560 宽下字比按钮小一半）。本仓是文字钮（官方是图标钮），取字阶 Caption1（14）的单位数，与工具栏的文字钮一致。 */

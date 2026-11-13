@@ -274,7 +274,7 @@
     display: grid;
     place-items: center;
     padding: var(--space-xl, 2rem);
-    background: var(--surface-0, #08080a);
+    background: var(--surface-0);
     color: var(--text-primary);
     overflow-y: auto;
   }

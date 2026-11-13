@@ -449,7 +449,7 @@
     flex: 1;
     min-height: 0;
     gap: 0.75rem;
-    color: var(--text-primary, #fff);
+    color: var(--text-primary);
     font-family: var(--font-family-base, sans-serif);
   }
 
@@ -461,8 +461,8 @@
   .tabs button {
     padding: 0.4rem 0.9rem;
     border-radius: var(--radius-md, 0.5rem);
-    border: 1px solid var(--surface-4, #444);
-    background: var(--surface-2, #1a1a1f);
+    border: 1px solid var(--surface-4);
+    background: var(--surface-2);
     color: inherit;
     cursor: pointer;
   }
@@ -504,7 +504,7 @@
 
   .empty {
     margin: 0;
-    color: var(--text-muted, #999);
+    color: var(--text-muted);
   }
 
   /* 32c 第二阶段 2b（视觉循环第 1 轮）：录入态多出「取消 / 清除」，整行放不下，原来会把「左键」「恢复默认」挤成竖排。
@@ -517,7 +517,7 @@
     gap: 0.75rem;
     padding: 0.35rem 0.5rem;
     border-radius: var(--radius-sm, 0.25rem);
-    background: var(--surface-1, #121216);
+    background: var(--surface-1);
   }
 
   /* 46d 2b：改键面板的动作名与按键名用基础字族，不用等宽（官方 `KeyBindingRow.cs:214`，`OsuFont.Style.Caption1` 默认字族）。 */
@@ -538,8 +538,8 @@
     min-width: 6.5rem;
     padding: 0.3rem 0.5rem;
     border-radius: var(--radius-sm, 0.25rem);
-    border: 1px solid var(--surface-4, #444);
-    background: var(--surface-3, #232329);
+    border: 1px solid var(--surface-4);
+    background: var(--surface-3);
     color: inherit;
     cursor: pointer;
     font-family: var(--font-family-base, sans-serif);
@@ -551,7 +551,7 @@
    * 新值 `--accent-text`（#c497f7，手算 6.59:1）。描边保留 `--accent`：那是非文字，3:1 已够（对 surface-3 为 3.57:1）。
    * 玩家要读清楚「现在在等哪个键」，正是这个状态。 */
   .slot.capturing {
-    border-color: var(--accent, #ff6fa5);
+    border-color: var(--accent);
     color: var(--accent-text);
   }
 
@@ -564,17 +564,17 @@
   .reset-category {
     width: 100%;
     height: 40px;
-    border: 1px solid var(--danger, #e04b4b);
+    border: 1px solid var(--danger);
     border-radius: var(--radius-sm, 0.25rem);
     background: transparent;
-    color: var(--danger, #e04b4b);
+    color: var(--danger);
     font: inherit;
     font-size: 0.875rem;
     cursor: pointer;
   }
 
   .reset-category:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--danger, #e04b4b) 14%, transparent);
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
   }
 
   .reset-category:disabled {
@@ -595,8 +595,8 @@
   .capture-control {
     padding: 0.3rem 0.6rem;
     border-radius: var(--radius-sm, 0.25rem);
-    border: 1px solid var(--surface-4, #444);
-    background: var(--surface-3, #232329);
+    border: 1px solid var(--surface-4);
+    background: var(--surface-3);
     color: inherit;
     cursor: pointer;
     font-family: var(--font-family-base, sans-serif);
@@ -621,7 +621,7 @@
     padding: 1.25rem;
     min-width: 260px;
     border-radius: var(--radius-lg, 1rem);
-    background: var(--surface-2, #1a1a1f);
+    background: var(--surface-2);
   }
 
   /* 46a：容器只是 `tabindex="-1"` 的焦点后备（`conflictDialogFocus` 把焦点放在「保留原绑定」上），不是控件，不画全局焦点环。 */
@@ -638,8 +638,8 @@
   .conflict-actions button {
     padding: 0.4rem 0.8rem;
     border-radius: var(--radius-md, 0.5rem);
-    border: 1px solid var(--surface-4, #444);
-    background: var(--surface-3, #232329);
+    border: 1px solid var(--surface-4);
+    background: var(--surface-3);
     color: inherit;
     cursor: pointer;
   }

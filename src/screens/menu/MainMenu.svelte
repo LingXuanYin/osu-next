@@ -916,8 +916,8 @@
     width: 100%;
     height: 100vh;
     background:
-      radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue, 268) 22% 16%), transparent 60%),
-      linear-gradient(175deg, var(--ov-background4, #100f16), var(--ov-background6, #08080a) 70%);
+      radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue) 22% 16%), transparent 60%),
+      linear-gradient(175deg, var(--ov-background4), var(--ov-background6) 70%);
   }
   .menu-stage.is-kiai {
     --mm-kiai: 1;

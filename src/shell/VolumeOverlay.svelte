@@ -310,7 +310,7 @@
     width: var(--vm-size);
     height: var(--vm-size);
     border-radius: 50%;
-    background: var(--gray-800, hsl(245 9% 16%));
+    background: var(--gray-800);
     transition: box-shadow 500ms var(--ease-out-expo, cubic-bezier(0.19, 1, 0.22, 1));
   }
   /* 选中的发光：`meterColour` 0.1 不透明度、半径 10（`VolumeMeter.cs:164-176`）。 */
@@ -334,7 +334,7 @@
     stroke-linecap: butt;
   }
   .vm-track {
-    stroke: var(--gray-700, hsl(245 8% 24%));
+    stroke: var(--gray-700);
   }
   .vm-fill {
     stroke: var(--vm-colour);
@@ -352,7 +352,7 @@
     font-size: calc(var(--vm-size) * 0.16);
     font-weight: var(--font-weight-semibold, 600);
     font-variant-numeric: tabular-nums;
-    color: var(--text-primary, hsl(245 24% 96%));
+    color: var(--text-primary);
     pointer-events: none;
   }
   .vm-value-max {
@@ -373,14 +373,14 @@
     font-size: var(--font-size-caption1, 0.875rem);
     font-weight: var(--font-weight-bold, 700);
     line-height: 1;
-    color: var(--text-primary, hsl(245 24% 96%));
-    background: var(--gray-800, hsl(245 9% 16%));
+    color: var(--text-primary);
+    background: var(--gray-800);
   }
 
   /* 静音按钮：圆盘中心水平居中、垂直偏下 0.23 × 直径（`MasterVolumeMeter.cs:44-45`）。30 × 30 的深色圆（`MuteButton.cs:35-36`、:56 `BackgroundColour = Gray1`），
    * 3 px 描边平时与底同色、悬停 500 ms OutQuint 变成浅粉（`:58-59`、:86-95）；图标 16、静音时换成「静音」图标并缩到 12、右留 2（`:86-92`），不变色。 */
   .vm-mute {
-    --vm-mute-bg: var(--surface-2, hsl(245 10% 10%));
+    --vm-mute-bg: var(--surface-2);
     position: absolute;
     left: 50%;
     top: calc(50% + var(--vm-size) * 0.23);
@@ -394,7 +394,7 @@
     border: 3px solid var(--vm-mute-bg);
     border-radius: 50%;
     background: var(--vm-mute-bg);
-    color: var(--text-primary, hsl(245 24% 96%));
+    color: var(--text-primary);
     font-size: 16px;
     cursor: pointer;
     transition: border-color 500ms var(--ease-out-quint, cubic-bezier(0.23, 1, 0.32, 1));

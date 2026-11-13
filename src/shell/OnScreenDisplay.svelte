@@ -108,10 +108,10 @@
     height: 110px;
     min-width: 240px;
     border-radius: var(--radius-lg, 20px);
-    background: linear-gradient(165deg, var(--surface-4, hsl(245 8% 24%)), var(--surface-2, hsl(245 10% 10%)));
-    border: 1px solid var(--border-strong, hsl(245 6% 46%));
-    box-shadow: var(--shadow-inset-highlight, none), var(--shadow-lg, 0 0 20px hsl(0 0% 0% / 0.2));
-    color: var(--text-primary, hsl(245 24% 96%));
+    background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-inset-highlight, none), var(--shadow-lg);
+    color: var(--text-primary);
     /* 第一次出现：淡入 500 ms OutQuint，同时高度 99 → 110（用纵向缩放近似，设计稿同一做法）。 */
     opacity: 1;
     transform: translate(-50%, -50%) scaleY(1);
@@ -149,7 +149,7 @@
     font-weight: var(--font-weight-bold, 700);
     letter-spacing: 0.07em;
     text-transform: uppercase;
-    color: var(--text-secondary, hsl(245 16% 82%));
+    color: var(--text-secondary);
     white-space: nowrap;
   }
 
@@ -186,7 +186,7 @@
   }
   .osd-light.lit {
     background: hsl(0 0% 100%);
-    box-shadow: 0 0 8px hsl(var(--accent-h, 268) 80% 70% / 0.4);
+    box-shadow: 0 0 8px hsl(var(--accent-h) 80% 70% / 0.4);
   }
 
   /* 快捷键提示：12 粗体、大写、不透明度 0.3（`Toast.cs:80-90`）。没有提示时仍占一行高度，版式不随有无跳动。 */
@@ -196,7 +196,7 @@
     font-weight: var(--font-weight-bold, 700);
     line-height: 1;
     text-transform: uppercase;
-    color: var(--text-muted, hsl(245 8% 58%));
+    color: var(--text-muted);
     white-space: nowrap;
   }
 </style>
