@@ -1232,7 +1232,8 @@ export class OsuRuleset implements ModeRuleset {
     if (input.action) this.cursor.recordActionDown(input.action, timeMs, deliveredAtMs)
     // 25e 段 0：按下已施加到按住状态（上面两行），heldOnly 的也算（它只是不进判定，按住状态照记），所以在
     // heldOnly 早退之前发通知。计数器与按下态要靠它；未指明动作的按下（自动挡、旧回放）以 undefined 发出。
-    this.inputListener?.({ type: 'press', action: input.action, timeMs })
+    // 51 R3（P1-43）：heldOnly 就是被 AL/SG 门拦下的那一下，带上 `blocked`，光标据此闪红（`InputBlockingMod.cs:84`）。
+    this.inputListener?.({ type: 'press', action: input.action, timeMs, ...(input.heldOnly ? { blocked: true as const } : {}) })
     // 24c 号票：AL/SG 门拦下的按下——只登记按住状态，不进入 circle 命中/note lock，见
     // `OsuInputEvent.heldOnly` 头注释的官方出处。
     if (input.heldOnly) return

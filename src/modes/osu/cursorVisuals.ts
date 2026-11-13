@@ -2,6 +2,7 @@
 // 框架部分参照 pinned-framework-2026.629.0。不引 Pixi、不碰 DOM；段 B 的渲染器把这些数拿去设节点属性。
 import { applyEasing } from '../../storyboard/easing.ts'
 import { csToRadius } from '../../difficulty/difficultyRanges.ts'
+import { lerpColourLinear } from '../catch/catchHyperTint.ts'
 
 // ---- 官方 Easing 序号（osu.Framework/Graphics/Easing.cs；照 src/replay/failIndicator.ts:32-37 的写法） ----
 const EASING_OUT = 1 // Easing.Out（:12），与 OutQuad 同式（DefaultEasingFunction.cs:50-52）
@@ -128,6 +129,25 @@ export function cursorPopOutAt(elapsedMs: number, from: CursorPose): CursorPose 
     alpha: transformAt(elapsedMs, from.alpha, 0.05, 450, EASING_OUT_QUINT),
     scale: transformAt(elapsedMs, from.scale, 0.8, 450, EASING_OUT_QUINT),
   }
+}
+
+// ---- 输入拦截的闪红（InputBlockingMod.cs） ----
+
+/** 闪红的时长（`InputBlockingMod.cs:25` `flash_duration = 1000`）。 */
+export const CURSOR_BLOCKED_FLASH_MS = 1000
+const FLASH_RED = 0xff0000
+const FLASH_NONE = 0xffffff
+
+/**
+ * 被 Single Tap / Alternate 拦下一次按下之后，整个光标容器（光标、拖尾、涟漪）的着色（`InputBlockingMod.cs:84`：
+ * `ruleset.Cursor.FlashColour(Colour4.Red, flash_duration, Easing.OutQuint)`）。`FlashColour`（`TransformableExtensions.cs:572-578`）
+ * 先瞬时染成红，再 1000 ms OutQuint 回到原来的颜色（白，即无着色）；颜色在线性空间插值（`Interpolation.cs:281-298`），
+ * 所以红通道恒为 255、绿蓝通道从 0 起。返回 0xRRGGBB，直接可作 Pixi 的 `tint`。
+ */
+export function cursorBlockedFlashTintAt(elapsedMs: number): number {
+  if (elapsedMs >= CURSOR_BLOCKED_FLASH_MS) return FLASH_NONE
+  const progress = elapsedMs <= 0 ? 0 : elapsedMs / CURSOR_BLOCKED_FLASH_MS
+  return lerpColourLinear(FLASH_RED, FLASH_NONE, applyEasing(EASING_OUT_QUINT, progress))
 }
 
 // ---- 涟漪（CursorRippleVisualiser.cs） ----

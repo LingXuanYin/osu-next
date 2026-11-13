@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import {
   ARGON_TRAIL_INTERVAL_MULTIPLIER,
   TRAIL_PART_LIFETIME_MS,
+  cursorBlockedFlashTintAt,
   cursorContractScaleAt,
   cursorExpandScaleAt,
   cursorPopInAt,
@@ -341,4 +342,29 @@ test('游玩光标显示：最近一次输入来自触屏且「触屏时显示�
 
 test('游玩光标显示：鼠标输入、游玩区是悬停的提供者时显示（触屏开关不影响鼠标）', () => {
   assert.equal(gameplayCursorVisible({ replay: false, hovered: true, lastInputTouch: false, showDuringTouch: false }), true)
+})
+
+// ---- 输入拦截的闪红（InputBlockingMod.cs:25、:84；Interpolation.cs:281-298 的颜色在线性空间插值） ----
+
+/** 官方 `Colour4.ToSRGB` 的单通道（GAMMA 2.4），测试内独立抄写。 */
+const linearToSrgb01 = (c: number): number => (c === 1 ? 1 : c < 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)
+
+test('拦截闪红：t = 0 为纯红 0xff0000，t >= 1000 ms 回到白（无着色）0xffffff；t 为负仍是红', () => {
+  assert.equal(cursorBlockedFlashTintAt(0), 0xff0000)
+  assert.equal(cursorBlockedFlashTintAt(-5), 0xff0000)
+  assert.equal(cursorBlockedFlashTintAt(1000), 0xffffff)
+  assert.equal(cursorBlockedFlashTintAt(5000), 0xffffff)
+})
+
+test('拦截闪红：红通道恒为 255，绿蓝通道 = ToSRGB(OutQuint(t / 1000))（线性空间插值；手算 100 ms：OutQuint(0.1) = 1 − 0.9^5 = 0.40951 → 171）', () => {
+  const tint = cursorBlockedFlashTintAt(100)
+  const eased = outQuint(100 / 1000)
+  assertApprox(eased, 0.40951, 'OutQuint(0.1)', 1e-9)
+  const expected = Math.round(linearToSrgb01(eased) * 255)
+  assert.equal(expected, 171, '手算值')
+  assert.equal((tint >> 16) & 0xff, 255, '红通道')
+  assert.equal((tint >> 8) & 0xff, expected, '绿通道')
+  assert.equal(tint & 0xff, expected, '蓝通道')
+  const half = cursorBlockedFlashTintAt(500)
+  assert.equal((half >> 8) & 0xff, Math.round(linearToSrgb01(0.96875) * 255), '500 ms：OutQuint(0.5) = 0.96875')
 })
