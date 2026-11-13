@@ -14,6 +14,7 @@
 import { selectOption } from './helpers/dropdown'
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
+import zhShell from '../src/i18n/locales/zh/shell.ts'
 import { gotoSongSelect } from './helpers/navigation'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -139,10 +140,10 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
     await page.keyboard.press('Alt+ArrowUp')
     await expectOverlay(page, true)
     await expect(overlay(page)).toHaveAttribute('data-selected', 'master')
-    // 51 R3：三个仪表下方的标签是文字（曾经渲染成 `[object Object]`，`{meter.name}` 漏了 `t()`）。官方顺序 Effect → Master → Music，英文文案。
-    await expect(page.getByTestId('volume-meter-label-effect')).toHaveText('Effect')
-    await expect(page.getByTestId('volume-meter-label-master')).toHaveText('Master')
-    await expect(page.getByTestId('volume-meter-label-music')).toHaveText('Music')
+    // 51 R3：三个仪表下方的标签是文字（曾经渲染成 `[object Object]`，`{meter.name}` 漏了 `t()`）。配置的 locale 是 zh-CN，期望取中文表里的值。
+    await expect(page.getByTestId('volume-meter-label-effect')).toHaveText(zhShell['shell.volume.effect'])
+    await expect(page.getByTestId('volume-meter-label-master')).toHaveText(zhShell['shell.volume.master'])
+    await expect(page.getByTestId('volume-meter-label-music')).toHaveText(zhShell['shell.volume.music'])
     await page.keyboard.press('Alt+ArrowRight')
     await expect(overlay(page), '官方顺序 Effect → Master → Music：Master 的下一个是 Music').toHaveAttribute('data-selected', 'music')
     await page.keyboard.press('Alt+ArrowUp')
