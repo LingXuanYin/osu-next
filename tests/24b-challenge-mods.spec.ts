@@ -483,14 +483,14 @@ ${objects}
   //    改成 `ok - 15` = 104.5，与 osu 侧 AP 用例同一手法（半窗取"绝不会被判定阶梯本身判 Miss"的
   //    边界再减安全余量，不是取"绝不会被拦下"与"绝不会被判 Miss"这两件不同事情里更宽的那个）。
   // 2. 重试不许回退 seek：`dispatchRealtimeInputUntilTimedIn` 无效时回退 seek 到目标前
-  //    150ms 重试——`TaikoPlayfieldRenderer.ts:369`/`taikoSingleTapGate.ts:82` 检测到时钟回拨就
-  //    清空两把键道锁（本仓 seek 扩展，非官方行为），回退 seek 会真的改变被测的门禁状态，不只是
-  //    "重新等一次机会"：核实方用一个只让物件 2 第一次派发晚 250ms 的构造证明了这会产生假红
+  //    150ms 重试——回退 seek 会真的改变被测的门禁状态，不只是"重新等一次机会"：门禁状态
+  //    （两把键道锁）不随 seek 复位，重试会带着上一次尝试留下的锁（51 R1 / P1-42 删掉了本仓
+  //    原先的倒放清锁，官方 `TaikoModSingleTap` 没有；删之前的写法是回拨时清锁，同样改变状态）。
+  //    核实方用一个只让物件 2 第一次派发晚 250ms 的构造证明了这会产生假红
   //    （`.tmp/v-02bf2/constructs/mR.log`）。改用 `playCirclesPreciselyUntilTimedIn()`——
   //    forward-only 的 `__owRequestSeek()` 定位加整局重开（不回退 seek，见该函数头注释）——taiko
   //    SG 的门禁状态只由 `checkAction()`（按键那一刻同步调用，不依赖 render() 帧）与
-  //    `update()`（每帧按"这一帧时刻是否比上一帧时刻早"清锁）驱动，前进式 seek 单调不减，
-  //    不会触发 `isRewinding`，门禁状态不受干扰。
+  //    `update()`（每帧，进入非游玩时段才清锁）驱动，前进式 seek 不回退，门禁状态不受干扰。
   const keys: { code: string; key: string }[] = [
     { code: 'KeyF', key: 'f' },
     { code: 'KeyJ', key: 'j' },
