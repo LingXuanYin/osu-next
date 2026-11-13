@@ -1,6 +1,6 @@
 # 50b：设置页恢复默认钮：25d 回放分析组未挂；原生 button 可 Tab
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：设置
 **来源**：收尾批量开票 2026-11-13，leader roster。
@@ -58,3 +58,5 @@
 - 回放面板缩放（50a）。
 
 在 50a 之后做（同改观看控件面板）。
+
+- 2026-11-14 leader 关票：并入集成分支 `7aedff42`。impl/c-watch 1965f363：分析组补恢复默认钮。并入后 check 9091/9091。回放面板组头与官方 SettingsToolboxGroup 不符，开成 62。
