@@ -611,7 +611,9 @@ function handleTimingPoint(beatmap: Beatmap, line: string, ctx: ParseContext): v
 
   if (timingChange) {
     if (Number.isNaN(beatLength)) throw new Error('beat length cannot be NaN in a timing control point')
-    addPendingControlPoint(beatmap, ctx, time, { kind: 'timing', time, beatLength, timeSignature, omitFirstBarLine }, true)
+    // 51 R3：官方 `controlPoint.BeatLength = beatLength` 经 `BeatLengthBindable`（`MinValue = 6`、`MaxValue = 60000`，`TimingControlPoint.cs:65-68`）夹紧；
+    // 下面滑条速度那条路径读的是未夹的原始值（`speedMultiplier`，上面已算好），与官方一致。
+    addPendingControlPoint(beatmap, ctx, time, { kind: 'timing', time, beatLength: clamp(beatLength, 6, 60000), timeSignature, omitFirstBarLine }, true)
   }
 
   // difficulty 点的 SV 在写入处夹到 [0.1, 10]：原值 → clamp(原值, 0.1, 10)。官方
