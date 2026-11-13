@@ -30,6 +30,7 @@ import type {
 import { spriteLifetimeStart } from './evaluate.ts'
 import { spriteEndTime, spriteHasCommands } from './storyboardQueries.ts'
 import { isVideoPath } from '../beatmap/videoExtensions.ts'
+import { roundHalfToEven } from '../scoring/mathUtils.ts'
 import { MAX_COORDINATE_VALUE, officialParseDouble, officialParseEventType, officialParseFloat, officialParseInt, officialTryParseInt } from '../beatmap/legacyNumber.ts'
 
 /** 命令行挂靠的元素：精灵与视频都有 `commands` 与 `loops`（官方 `StoryboardVideo` 继承自 `StoryboardSprite`，`StoryboardVideo.cs:10`）。 */
@@ -75,15 +76,6 @@ const LEGACY_ORIGIN_NAMES: readonly (StoryboardOrigin | 'Custom')[] = [
 
 /** 官方 `LegacyDecoder.LATEST_VERSION`（LegacyDecoder.cs:21）：没有头行的 .osu 与 .osb 解码器取它（LegacyStoryboardDecoder.cs:37-38）。 */
 const LATEST_FORMAT_VERSION = 14
-
-/** .NET `Math.Round(double)` 的默认舍入：MidpointRounding.ToEven（中点舍入到偶数）。JS 的 Math.round 在中点上向 +∞ 舍入，两者不同。 */
-function roundHalfToEven(value: number): number {
-  const floor = Math.floor(value)
-  const fraction = value - floor
-  if (fraction < 0.5) return floor
-  if (fraction > 0.5) return floor + 1
-  return floor % 2 === 0 ? floor : floor + 1
-}
 
 /** `Enum.Parse` 的首尾空白（Learn Enum.Parse Remarks：名字、数字与逗号前后可以有空白）。字符集与 legacyNumber.ts 的数字空白一致；Learn 没有列字符集，这一点未核源码。 */
 const ENUM_EDGE_WHITESPACE = /^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g
