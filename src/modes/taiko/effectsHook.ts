@@ -102,10 +102,12 @@ export interface TaikoEffectsSnapshot {
   readonly layerAlpha: { readonly objects: number; readonly proxy: number }
   /** 这一帧用来算 kiai 闪的最近一拍（非 kiai 为 null）。 */
   readonly kiaiBeat: { readonly timeMs: number; readonly beatLengthMs: number } | null
-  /** 39j：导入皮肤的 kiai 光。`barGlowAlpha`：右条的 `taiko-bar-right-glow`（缺图或没有旧版右条为 null）；`glow`：`LegacyKiaiGlow`（缺 `taiko-glow` 为 null，宽与圆心取世界包围盒，像素）。 */
+  /** 39j：导入皮肤的 kiai 光。`barGlowAlpha`：右条的 `taiko-bar-right-glow`（缺图或没有旧版右条为 null）；`glow`：`LegacyKiaiGlow`（缺 `taiko-glow` 为 null，宽与圆心取世界包围盒，像素）。
+   *  47m：`glow.scaleHitMs` 是最近一次 render 算缩放时用的「kiai 中最近一次命中」时刻（没有或已过 80 ms 为 null）。它与 `widthPx`、`trackTimeMs` 出自同一次 render；
+   *  `hits[].judgedAtMs` 读的是 ruleset 的实况状态（按键同步判定），可能比这次 render 新，比宽度时要用这个字段，不用 `judgedAtMs`。 */
   readonly legacyKiai: {
     readonly barGlowAlpha: number | null
-    readonly glow: { readonly alpha: number; readonly tint: number; readonly widthPx: number; readonly x: number; readonly y: number } | null
+    readonly glow: { readonly alpha: number; readonly tint: number; readonly widthPx: number; readonly x: number; readonly y: number; readonly scaleHitMs: number | null } | null
   }
 }
 
