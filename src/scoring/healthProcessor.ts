@@ -12,7 +12,7 @@
 import { HitResult, isBonus, isHit, defaultHealthIncreaseFor } from './hitResult.ts';
 import type { JudgementResult, JudgementResultInit, JudgementDescriptor } from './judgementResult.ts';
 import { createJudgementResult, judgementProcessedTimeMs } from './judgementResult.ts';
-import { difficultyRange } from './difficultyInterpolation.ts';
+import { difficultyRange } from '../difficulty/difficultyRanges.ts';
 import { clamp } from './mathUtils.ts';
 
 /** 判定失败检查允许 mod 层否决（NoFail）或追加（Accuracy Challenge）——镜像官方
@@ -457,9 +457,20 @@ export class OsuHealthProcessor extends DrainingHealthProcessor {
     const combo = result.osuComboGroup;
     if (!combo) return this.rawHealthIncreaseFor(result);
 
+    const increase = this.comboGroupIncreaseFor(combo, result.type, result.osuIsUnhitSliderTail === true, this.rawHealthIncreaseFor(result));
+    // 滑条容器自己的判定紧接在尾之后（见 `JudgementResult.osuSliderContainer`）：IgnoreHit / IgnoreMiss 本档血量为 0
+    // （`defaultHealthIncreaseFor`），不降档，只剩 NewCombo 重置与 LastInCombo 奖励。两笔增量都不为负，合成一笔与
+    // 官方逐笔加再各自截到 [0,1] 结果相同。
+    const container = result.osuSliderContainer;
+    if (!container) return increase;
+    return increase + this.comboGroupIncreaseFor(container, container.isHit ? HitResult.IgnoreHit : HitResult.IgnoreMiss, false, 0);
+  }
+
+  /** 官方 `OsuHealthProcessor.GetHealthIncreaseFor`（`OsuHealthProcessor.cs:28-66`）在 `IsSimulating` 与非连击物件分支之后的部分。 */
+  private comboGroupIncreaseFor(combo: { readonly newCombo: boolean; readonly lastInCombo: boolean }, type: HitResult, unhitSliderTail: boolean, raw: number): number {
     if (combo.newCombo) this.currentComboResult = ComboResultRank.Perfect;
 
-    switch (result.type) {
+    switch (type) {
       case HitResult.LargeTickMiss:
       case HitResult.Ok:
         this.currentComboResult = Math.min(this.currentComboResult, ComboResultRank.Good) as ComboResultRank;
@@ -473,22 +484,22 @@ export class OsuHealthProcessor extends DrainingHealthProcessor {
     }
 
     // 滑条尾有一份不能用上面通用规则准确描述的特殊判定：未接住也只降到 Good。
-    if (result.osuIsUnhitSliderTail) {
+    if (unhitSliderTail) {
       this.currentComboResult = Math.min(this.currentComboResult, ComboResultRank.Good) as ComboResultRank;
     }
 
-    if (combo.lastInCombo && isHit(result.type)) {
+    if (combo.lastInCombo && isHit(type)) {
       switch (this.currentComboResult) {
         case ComboResultRank.Perfect:
-          return this.rawHealthIncreaseFor(result) + 0.07;
+          return raw + 0.07;
         case ComboResultRank.Good:
-          return this.rawHealthIncreaseFor(result) + 0.05;
+          return raw + 0.05;
         default:
-          return this.rawHealthIncreaseFor(result) + 0.03;
+          return raw + 0.03;
       }
     }
 
-    return this.rawHealthIncreaseFor(result);
+    return raw;
   }
 
   private rawHealthIncreaseFor(result: JudgementResult): number {

@@ -16,6 +16,8 @@
 import type { Beatmap, DifficultySection, HitObject, HitSample, Slider, Spinner } from '../../beatmap/types.ts'
 import { sliderDurationMs } from '../../beatmap/parser.ts'
 import { fround32 } from '../../difficulty/difficultyRanges.ts'
+// `MathF.Round` 的银行家舍入，唯一来源 `scoring/mathUtils.ts`（51 R1 / T2-27）。
+import { roundHalfToEven } from '../../scoring/mathUtils.ts'
 import { LegacyRandom } from '../catch/legacyRandom.ts'
 import { columnFromX } from './columns.ts'
 
@@ -100,18 +102,6 @@ function sliderRowEndTime(beatmap: Beatmap, slider: Slider): number {
 
 /** 转谱种子要读的四个难度字段（转谱前的原谱值）。 */
 export type SeedDifficulty = Pick<DifficultySection, 'hpDrainRate' | 'circleSize' | 'overallDifficulty' | 'approachRate'>
-
-/**
- * 对应 C# `Math.Round(double)` / `MathF.Round` 默认的 `MidpointRounding.ToEven`（银行家舍入）。与 `columns.ts` 的同名函数逐字相同；
- * 那一份没有导出，本文件单独放一份，两份都只在这里与 `columns.ts` 对照。
- */
-function roundHalfToEven(x: number): number {
-  const floor = Math.floor(x)
-  const diff = x - floor
-  if (diff < 0.5) return floor
-  if (diff > 0.5) return floor + 1
-  return floor % 2 === 0 ? floor : floor + 1
-}
 
 /**
  * 转谱的随机种子（官方 `ManiaBeatmapConverter.cs:64`）：

@@ -369,9 +369,12 @@ test('倒带（回放 seek）：拖尾与涟漪清空，按下状态按落点那
   assertClose(cursorHook().cursor.expandScale, 1, '落点那一刻没按着：不放大')
 })
 
-/** 官方 `CalculateScaleFromCircleSize(cs, applyFudge: true)`（`LegacyRulesetExtensions.cs:46-58`）× `OBJECT_RADIUS` 64 = 边框外扩量（`OsuPlayfield.cs:170-172`），测试内抄写。 */
+/** 官方 `CalculateScaleFromCircleSize(cs, applyFudge: true)`（`LegacyRulesetExtensions.cs:46-58`）× `OBJECT_RADIUS` 64 = 边框外扩量（`OsuPlayfield.cs:170-172`），测试内抄写。
+ *  官方全程是 float（`OBJECT_RADIUS` 是 const float，`MarginPadding` 是 float），所以逐步 fround（51 R1 / P1-41）。 */
 function officialBorderOutset(cs: number): number {
-  return 64 * (((1 - 0.7 * ((cs - 5) / 5)) / 2) * 1.00041)
+  const f = Math.fround
+  const inner = f(1 - f(f(0.7) * f((f(cs) - 5) / 5)))
+  return f(64 * f(f(inner / 2) * f(1.00041)))
 }
 
 test('边框：默认无；角落档 500 ms OutQuint 长出四个角（臂长 0.05 × 边框宽 / 高，线宽 2）；完整档臂长 0.5；回到无档收起', async (t) => {
@@ -391,9 +394,9 @@ test('边框：默认无；角落档 500 ms OutQuint 长出四个角（臂长 0.
   rig.wall += 250
   renderer.render(ruleset, 1000)
 
-  // CS 5：外扩量 r = 64 × 0.500205 = 32.01312；边框 = [−r, 512 + r] × [−r, 384 + r]，宽 576.02624、高 448.02624。
+  // CS 5：外扩量 r = f(64 × f(0.5 × 1.00041f)) = 32.013118743896484；边框 = [−r, 512 + r] × [−r, 384 + r]，宽 576.026237487793、高 448.02623748779297。
   const r = officialBorderOutset(5)
-  assertClose(r, 32.01312, '前提：CS 5 的外扩量', 1e-9)
+  assertClose(r, 32.013118743896484, '前提：CS 5 的外扩量', 1e-9)
   const left = -r
   const top = -r
   const right = 512 + r
@@ -427,16 +430,16 @@ test('边框：默认无；角落档 500 ms OutQuint 长出四个角（臂长 0.
     })
   }
   check(0.05, '角落档')
-  // 手算：臂长 = 0.05 × 576.02624 = 28.801312（横）、0.05 × 448.02624 = 22.401312（竖）。
-  assertClose(cursorHook().border.lines[0]!.width, 28.801312 * k, '横臂 28.8 osu px', 1e-6)
-  assertClose(cursorHook().border.lines[4]!.height, 22.401312 * k, '竖臂 22.4 osu px', 1e-6)
+  // 手算：臂长 = 0.05 × 576.026237487793 = 28.80131187438965（横）、0.05 × 448.02623748779297 = 22.40131187438965（竖）。
+  assertClose(cursorHook().border.lines[0]!.width, 28.80131187438965 * k, '横臂 28.8 osu px', 1e-6)
+  assertClose(cursorHook().border.lines[4]!.height, 22.40131187438965 * k, '竖臂 22.4 osu px', 1e-6)
 
   setSetting(SETTINGS_SCHEMA.playfieldBorderStyle, 'full')
   renderer.render(ruleset, 1000)
   rig.wall += 500
   renderer.render(ruleset, 1000)
   check(0.5, '完整档')
-  assertClose(cursorHook().border.lines[0]!.width, 288.01312 * k, '完整档横臂 = 半条边', 1e-6)
+  assertClose(cursorHook().border.lines[0]!.width, 288.0131187438965 * k, '完整档横臂 = 半条边', 1e-6)
 
   setSetting(SETTINGS_SCHEMA.playfieldBorderStyle, 'none')
   renderer.render(ruleset, 1000)

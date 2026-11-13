@@ -28,6 +28,8 @@ import type { Beatmap, DifficultySection, HitObject, HitSample } from '../../bea
 import { computeSliderGeometry } from '../../beatmap/sliderPath.ts'
 import { getLastObjectTime } from '../../beatmap/parser.ts'
 import { mostCommonBeatLengthOf } from '../../beatmap/mostCommonBeatLength.ts'
+import { generateBarLines } from '../shared/barLines.ts'
+import { difficultyRange } from '../../difficulty/difficultyRanges.ts'
 
 /** `TaikoBeatmapConverter.VELOCITY_MULTIPLIER`：taiko 全局速度倍率，滑条长度/拍长换算处处要用。
  *  22c 号票（D113）：官方声明是 `public const float VELOCITY_MULTIPLIER = 1.4f`
@@ -227,39 +229,8 @@ function computeRequiredSwellHits(durationMs: number, overallDifficulty: number)
 }
 
 function requiredSwellHitsPerSecond(overallDifficulty: number): number {
-  // DifficultyRange(OD, 3, 5, 7.5) * 1.65 —— 复用同一份插值外壳（difficultyInterpolation.ts 已被
-  // taiko HP 处理器引入到 scoring 层，本模块不重复实现插值算法本身，只喂常数）。
-  const min = 3
-  const mid = 5
-  const max = 7.5
-  const value = overallDifficulty > 5 ? mid + (max - mid) * ((overallDifficulty - 5) / 5) : mid + (mid - min) * ((overallDifficulty - 5) / 5)
-  return value * SWELL_HIT_MULTIPLIER
-}
-
-/**
- * 小节线：逐字对照 `BarLineGenerator.cs` 的公开行为——每个非继承（uninherited）时间点开始一段，
- * `barLength = beatLength * meter`，`major = (段内小节序号 % meter) === 0`，`omitFirstBarLine`
- * 跳过该段第一条但不打乱后续计数。归档已核实与官方一致，这里按同一算法重写（不同的输出形状：
- * 渲染层需要的是 `TaikoBarLineDef`，不是归档的 `pxPerMs` 命名）。
- */
-function generateBarLines(beatmap: Beatmap, endTime: number, constantPxPerMs: number | null): TaikoBarLineDef[] {
-  const lines: TaikoBarLineDef[] = []
-  const uninherited = beatmap.timingPoints
-  for (let i = 0; i < uninherited.length; i++) {
-    const tp = uninherited[i]!
-    const sectionEnd = i + 1 < uninherited.length ? uninherited[i + 1]!.time : endTime
-    const meter = Math.max(1, Math.floor(tp.timeSignature) || 4)
-    const barLength = tp.beatLength * meter
-    if (barLength <= 0) continue
-    let barIndex = 0
-    for (let t = tp.time; t < sectionEnd; t += barLength) {
-      if (!(barIndex === 0 && tp.omitFirstBarLine)) {
-        lines.push({ time: t, major: barIndex % meter === 0, scrollPxPerMs: scrollPxPerMsAt(beatmap, t, constantPxPerMs) })
-      }
-      barIndex++
-    }
-  }
-  return lines
+  // DifficultyRange(OD, 3, 5, 7.5) * 1.65，插值外壳取唯一来源 `difficultyRanges.ts`（51 R1 / P1-41）。
+  return difficultyRange(overallDifficulty, 3, 5, 7.5) * SWELL_HIT_MULTIPLIER
 }
 
 export interface ConvertTaikoOptions {
@@ -276,7 +247,7 @@ export function convertTaikoBeatmap(beatmap: Beatmap, options?: ConvertTaikoOpti
   const playableDifficulty = beatmap.difficulty
   const objects: TaikoObjectDef[] = []
   let hitNoteCount = 0
-  let maxEndTime = 0
+  let maxEndTime = Number.NEGATIVE_INFINITY
 
   // 防御性上限（2.1 节末尾）：病态谱面（极端滑条长度/tick 率组合）不应该在转换阶段产生数量级
   // 失控的 tick 序列拖死标签页——与 catch/mania 谱面转换同款的工程纪律，非官方行为的一部分。
@@ -313,7 +284,12 @@ export function convertTaikoBeatmap(beatmap: Beatmap, options?: ConvertTaikoOpti
     // maniaHold 不会出现在 taiko 谱面（parser 按 general.mode 分支产出物件类型）。
   }
 
-  const barLines = generateBarLines(beatmap, maxEndTime, constantSpeed)
+  // 小节线（51 R1 / P1-39）：官方 `DrawableTaikoRuleset.cs:59` 对转换后的谱面跑 `BarLineGenerator`——第一个物件与
+  // 末物件结束时刻都取转换后的 taiko 物件。生成算法与 mania 共用 `../shared/barLines.ts`。
+  const barLines: TaikoBarLineDef[] =
+    objects.length === 0
+      ? []
+      : generateBarLines(beatmap.timingPoints, objects[0]!.time, maxEndTime).map((b) => ({ ...b, scrollPxPerMs: scrollPxPerMsAt(beatmap, b.time, constantSpeed) }))
 
   return { objects, hitNoteCount, barLines }
 }

@@ -484,6 +484,25 @@ test('18e（D250）：Single Tap 拦下的按键不闪（官方拦截器排在�
   )
 })
 
+test('51 R1（P1-42）：Single Tap 的键道锁不因时钟回拨而清空——官方 TaikoModSingleTap.Update 只在非游玩时段清锁，没有倒放分支', async (t) => {
+  const { renderer, notified, press, release, setClock } = await withInput(t)
+  renderer.setSingleTapGate(createTaikoSingleTapGate([]))
+  setClock(7000)
+  renderer.render(rulesetOf([]), 6999)
+  press('KeyF') // 咚道锁在 centreLeft
+  release('KeyF')
+  renderer.render(rulesetOf([]), 7040)
+  renderer.render(rulesetOf([]), 6500) // 时钟回拨
+  press('KeyJ')
+  assert.deepEqual(
+    notified.filter((e) => e.type === 'press').map((e) => [e.action, e.blocked === true]),
+    [
+      ['centreLeft', false],
+      ['centreRight', true],
+    ],
+  )
+})
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 25e：闪光只由 ruleset 的输入通知驱动（`renderer.onRulesetInput`）——真实键盘、回放与自动游玩同一个入口，各只闪一次
 // ---------------------------------------------------------------------------------------------------------------------------------

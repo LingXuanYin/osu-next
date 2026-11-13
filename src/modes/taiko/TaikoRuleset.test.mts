@@ -200,6 +200,37 @@ test('大音符：主音符本身 Miss（自动判定）⇒ 强击机会立即�
   assert.equal(hit.strongResult, HitResult.IgnoreMiss)
 })
 
+// --- 同一帧的第二次按下（51 R1 / P1-40） ---
+// 官方 `DrawableHit.OnPressed`（`DrawableHit.cs:130-148`）：处理过一次按下的音符在同一帧（同一个 `Time.Current`）里把之后的
+// 按下全部吞掉，「双手同时敲一个非大音符，不会落到下一个音符上」；`DrawableSwell.OnPressed`（`DrawableSwell.cs:198-225`）同款，放在交替校验之后。
+
+test('同一时刻两次按下：第一下打中音符 A，第二下被 A 吞掉，不落到下一个音符 B；晚 1 ms 的按下照常打 B', () => {
+  const sameFrame = new TaikoRuleset()
+  sameFrame.loadBeatmap(taikoBeatmap([circle(1000, DON), circle(1050, DON)].join('\n')))
+  sameFrame.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  sameFrame.applyInput({ type: 'press', action: 'centreRight', timeMs: 1000 })
+  const [a, b] = sameFrame.objectStates as [import('./TaikoRuleset.ts').TaikoHitState, import('./TaikoRuleset.ts').TaikoHitState]
+  assert.equal(a.result, HitResult.Great)
+  assert.equal(b.judged, false, '同一时刻的第二下不该判到 B')
+
+  const nextFrame = new TaikoRuleset()
+  nextFrame.loadBeatmap(taikoBeatmap([circle(1000, DON), circle(1050, DON)].join('\n')))
+  nextFrame.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1000 })
+  nextFrame.applyInput({ type: 'press', action: 'centreRight', timeMs: 1001 })
+  assert.equal((nextFrame.objectStates[1] as import('./TaikoRuleset.ts').TaikoHitState).judged, true, '不同时刻的第二下照常判到 B')
+})
+
+test('同一时刻两次按下：摇铃（RX 不要求交替）只记一下', () => {
+  const ruleset = new TaikoRuleset()
+  ruleset.loadBeatmap(taikoBeatmap(`256,192,1000,12,0,1600,0:0:0:0:`), { mods: ['RX'] })
+  const swell = ruleset.objectStates[0] as import('./TaikoRuleset.ts').TaikoSwellState
+  ruleset.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1100 })
+  ruleset.applyInput({ type: 'press', action: 'rimLeft', timeMs: 1100 })
+  assert.equal(swell.hitsSoFar, 1)
+  ruleset.applyInput({ type: 'press', action: 'rimLeft', timeMs: 1110 })
+  assert.equal(swell.hitsSoFar, 2)
+})
+
 // --- 鼓卷（DrumRoll） ---
 
 function slider(time: number, hitSound = 0): string {

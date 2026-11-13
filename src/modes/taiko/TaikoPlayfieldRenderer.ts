@@ -31,6 +31,7 @@
 
 import { BufferImageSource, Container, FillGradient, Graphics, GraphicsPath, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
+import { readJudgementTints, WHITE_JUDGEMENT_TINT, type JudgementTint } from '../shared/judgementTints.ts'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, getSkinVersion, loadSkinScoreFont } from './skinTextureBridge.ts'
 import { applyEasing } from '../../storyboard/easing.ts'
@@ -662,6 +663,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly swellAssigned = new Map<number, SwellVisual>()
   private readonly floatingTextPool: FloatingTextVisual[] = []
   private readonly floatingTextActive: { visual: FloatingTextVisual; spawnedAtMs: number; baseY: number }[] = []
+  /** 判定飘字的颜色：`create()` 从 `--judgement-*` 令牌读一次（51 R1 / T2-17，与 osu、mania 同一出处）。 */
+  private judgementTint: JudgementTint = WHITE_JUDGEMENT_TINT
   private readonly spawnedFloatingText = new Set<string>()
 
   /** D208：每帧复用的「本帧仍可见」集合（`render()` 开头 `.clear()`），不再每帧 `new Set`。 */
@@ -696,11 +699,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 24b 号票：taiko Single Tap（SG）门——`Gameplay.svelte` 在装配/重开/关闭 mod 时调用，
    *  `null` 即关闭（`attachInput()` 里读到 `null` 直接放行，等价于未装 mod）。 */
   private singleTapGate: TaikoSingleTapGate | null = null
-  private lastGateTrackTimeMs = -Infinity
 
   setSingleTapGate(gate: TaikoSingleTapGate | null): void {
     this.singleTapGate = gate
-    this.lastGateTrackTimeMs = -Infinity
   }
 
   /**
@@ -891,7 +892,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const scoreFont = swellGate ? await loadSkinScoreFont() : null
     // 卷轴只在谱面故事板里非 Overlay 层、按贴图路径去重的精灵 < 10 个时挂（`DrawableTaikoRuleset.cs:55-66`）；没有故事板按 0 个算。
     const scrollerMounts = scrollerShouldMount(countStoryboardSpritePaths(options?.storyboard ?? null))
-    return new TaikoPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, scoreFont, scrollerMounts, options?.visibility)
+    const renderer = new TaikoPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, scoreFont, scrollerMounts, options?.visibility)
+    renderer.judgementTint = readJudgementTints()
+    return renderer
   }
 
   resize(width: number, height: number): void {
@@ -1053,12 +1056,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const taiko = ruleset as TaikoRuleset
 
     // 24b 号票：SG 门每帧推进——`render()` 是本渲染器唯一每帧必经的入口，逐字对应官方
-    // `TaikoModSingleTap.Update()` 每帧调用一次（`taikoSingleTapGate.ts` 头注释）。`isRewinding`
-    // 用本地记的上一帧时刻推导，与 `Gameplay.svelte` 的 `lastTrackTimeMsForGate` 同一手法。
-    if (this.singleTapGate) {
-      this.singleTapGate.update(trackTimeMs, trackTimeMs < this.lastGateTrackTimeMs)
-      this.lastGateTrackTimeMs = trackTimeMs
-    }
+    // `TaikoModSingleTap.Update()` 每帧调用一次（`taikoSingleTapGate.ts` 头注释）。
+    this.singleTapGate?.update(trackTimeMs)
 
     const objects = taiko.objectStates
     this.lastObjects = objects
@@ -2605,11 +2604,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   private maybeSpawnFloatingText(key: string, judged: boolean, result: HitResult | null, x: number, y: number, trackTimeMs: number, anchorTimeMs: number): void {
-    if (!judged || this.spawnedFloatingText.has(key)) return
+    if (!judged || result === null || this.spawnedFloatingText.has(key)) return
     this.spawnedFloatingText.add(key)
     const visual = this.acquireFloatingText()
     visual.text.text = judgementLabel(result)
-    visual.text.tint = result === HitResult.Miss ? 0xff6b6b : result === HitResult.Ok ? 0xffe066 : 0x6be07a
+    visual.text.tint = this.judgementTint(result)
     visual.text.position.set(x, y)
     this.floatingTextActive.push({ visual, spawnedAtMs: anchorTimeMs, baseY: y })
   }

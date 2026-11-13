@@ -34,6 +34,8 @@ import type { Beatmap, HitObject } from '../../beatmap/types.ts'
 import type { StackedObject } from '../../beatmap/stacking.ts'
 import { computeSliderGeometry, type PathControlPoint } from '../../beatmap/sliderPath.ts'
 import { csToRadius } from '../../difficulty/difficultyRanges.ts'
+// float32 的 osuTK `Vector2` 运算（构造、加减、乘标量、`Length`）取 `vec2f.ts`（51 R1 / T2-26）。本文件的乘标量调用处都已先 fround 标量，`mulF` 再 fround 一次不改值。
+import { vec2f as v, ZERO, addF as add, subF as sub, mulF as mul, lengthF as length, type Vec2f as V } from '../../difficulty/osu/vec2f.ts'
 import { DotNetRandom } from '../../mods/dotnetRandom.ts'
 import type { SelectedModSettings } from '../../mods/modSettings.ts'
 import { randomSeedOf, randomSettingsOf } from '../../mods/modSettingsConsumers.ts'
@@ -42,38 +44,9 @@ const f = Math.fround
 
 // ---------------------------------------------------------------------------------------------------------------- 向量（float32）
 
-interface V {
-  readonly x: number
-  readonly y: number
-}
-
-function v(x: number, y: number): V {
-  return { x: f(x), y: f(y) }
-}
-
-const ZERO: V = { x: 0, y: 0 }
-
-function add(a: V, b: V): V {
-  return v(a.x + b.x, a.y + b.y)
-}
-
-function sub(a: V, b: V): V {
-  return v(a.x - b.x, a.y - b.y)
-}
-
-/** `Vector2 * float`（标量先是 float32 值）。 */
-function mul(a: V, s: number): V {
-  return v(a.x * s, a.y * s)
-}
-
 /** osuTK `Vector2 / float`：乘倒数，`float mult = 1.0f / scale; vec.X *= mult`。 */
 function div(a: V, scale: number): V {
   return mul(a, f(1 / scale))
-}
-
-/** `Vector2.Length`：`(float)Math.Sqrt(X * X + Y * Y)`，平方与求和都是 float。 */
-function length(a: V): number {
-  return f(Math.sqrt(f(f(a.x * a.x) + f(a.y * a.y))))
 }
 
 // 官方的 float 常量。

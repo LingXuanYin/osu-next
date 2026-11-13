@@ -234,6 +234,113 @@ ${lines.join('\n')}
   assert.equal(state.combo, 0)
 })
 
+// 51 R1（P1-38）：连击组末端奖励血量，官方 `OsuHealthProcessor.cs:23-69`。连击组的最后一个物件（下一个物件开新连击，
+// `OsuHitObject.UpdateComboInformation` :196-204；谱面最后一个物件不是）命中时，在本档血量之外再加
+// 全程无瑕 +0.07 / 出过 Ok 或 LargeTickMiss +0.05 / 出过 Meh 或 Miss +0.03；新连击的物件先把这一档重置为无瑕。
+// HP 5：Miss −0.125，Great +0.03（`OsuHealthProcessor.cs:87-88,115-116`）。
+function healthDeltaOfHit(ruleset: OsuRuleset, x: number, y: number, timeMs: number): number {
+  ruleset.advance(timeMs)
+  const before = ruleset.getScoreState().health
+  ruleset.applyInput({ x, y, timeMs })
+  return ruleset.getScoreState().health - before
+}
+
+test('连击组末端奖励血量：组内出过 Miss ⇒ 末端 Great 再加 0.03；全 Great 的组 ⇒ 末端再加 0.07；谱面最后一个物件不加', () => {
+  const beatmap = parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[HitObjects]
+100,100,1000,5,0,0:0:0:0:
+200,100,1300,1,0,0:0:0:0:
+300,100,1600,1,0,0:0:0:0:
+100,300,2000,5,0,0:0:0:0:
+300,300,2400,5,0,0:0:0:0:
+`,
+    { onWarning: () => {} },
+  )
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  // 前两个物件不点，被动 Miss，把血量压到 1 以下，后面的增量不会被 1 截掉。
+  const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 1e-9, `${what}：期望 ${expected}，实际 ${actual}`)
+  near(healthDeltaOfHit(ruleset, 300, 100, 1600), 0.03 + 0.03, '第一组末端（组内两个 Miss）')
+  near(healthDeltaOfHit(ruleset, 100, 300, 2000), 0.03 + 0.07, '第二组（只有一个 Great）末端')
+  near(healthDeltaOfHit(ruleset, 300, 300, 2400), 0.03, '谱面最后一个物件不是 LastInCombo')
+})
+
+/** 两个 Miss 压血量，接一条 30 px 的短滑条（没有 tick，只有尾，`L|330:100,1,30`），再接一个圆。
+ *  `sliderType` 2 = 滑条、6 = 滑条 + 新连击；`lastType` 5 = 新连击（滑条因此是 LastInCombo）、1 = 不开新连击。 */
+function comboEndSliderBeatmap(sliderType: 2 | 6, lastType: 1 | 5, od = 5) {
+  return parseBeatmap(
+    `osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:${od}
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+100,100,1000,5,0,0:0:0:0:
+200,100,1300,1,0,0:0:0:0:
+300,100,1600,${sliderType},0,L|330:100,1,30
+100,300,2400,${lastType},0,0:0:0:0:
+`,
+    { onWarning: () => {} },
+  )
+}
+
+test('连击组末端奖励血量：滑条收尾的组由滑条自己的判定发奖励（官方 OsuIgnoreJudgement，任一嵌套物件命中即 IgnoreHit）——尾没接住、头点中也照发', () => {
+  // 同样的输入喂给两张只差末尾圆圈新连击位的谱面：掉血拟合不含奖励（IsSimulating），两边掉血相同，血量差就是奖励。
+  // 组内两个 Miss ⇒ None ⇒ +0.03（`OsuHealthProcessor.cs:61-62`）。尾没接住只把这一档降到 Good，None 不变。
+  const play = (lastType: 1 | 5): number => {
+    const r = new OsuRuleset()
+    r.loadBeatmap(comboEndSliderBeatmap(2, lastType))
+    r.advance(1599)
+    r.applyInput({ kind: 'down', x: 300, y: 100, timeMs: 1600 })
+    r.applyInput({ kind: 'up', x: 300, y: 100, timeMs: 1601 })
+    r.advance(2000)
+    assert.equal(r.sliderStates[0]!.head.result, HitResult.Great)
+    assert.equal(r.sliderStates[0]!.nested[0]!.result, HitResult.IgnoreMiss, '前提：尾没接住')
+    return r.getScoreState().health
+  }
+  const diff = play(5) - play(1)
+  assert.ok(Math.abs(diff - 0.03) < 1e-9, `滑条是 LastInCombo 时多 0.03，实际 ${diff}`)
+})
+
+test('连击组末端奖励血量：开新连击的滑条在滑条自己的判定（滑条结束）才重置这一档，头 Meh 不影响奖励 +0.07', () => {
+  // OD 0：meh 窗 199.5 ms。1750 点头（迟 150 ms ⇒ Meh），尾（1600 + 30/0.28 − 36 ≈ 1671）已到期，在同一次输入里批量追认命中。
+  // 头 Meh +0.002（档降到 None），尾 +0.02，滑条判定：NewCombo ⇒ 重置为无瑕，LastInCombo ⇒ +0.07。
+  const r = new OsuRuleset()
+  r.loadBeatmap(comboEndSliderBeatmap(6, 5, 0))
+  r.advance(1750)
+  const before = r.getScoreState().health
+  r.applyInput({ x: 300, y: 100, timeMs: 1750 })
+  const slider = r.sliderStates[0]!
+  assert.equal(slider.head.result, HitResult.Meh)
+  assert.equal(slider.nested[0]!.result, HitResult.SliderTailHit)
+  const delta = r.getScoreState().health - before
+  assert.ok(Math.abs(delta - (0.002 + 0.02 + 0.07)) < 1e-9, `期望 0.092，实际 ${delta}`)
+})
+
 test('dispose() 清空内部状态', () => {
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(threeCircleBeatmap())
@@ -349,6 +456,66 @@ test('滑条：头未被点击（自动 miss）也不阻止 tick/尾按跟踪状
   }
 
   assert.equal(slider.nested[0]!.result, HitResult.LargeTickHit, '头 miss 不影响 tick 按跟踪状态命中')
+  assert.equal(slider.nested[1]!.result, HitResult.SliderTailHit)
+})
+
+// 51 R1（P1-37）：跟随区的迟滞，官方 `SliderInputManager.cs:75` `updateTracking(IsMouseInFollowArea(Tracking))`
+// 与 `getFollowRadius(expanded)`（:202-210）——没在追踪时要进 1× 球半径才开始追踪，追踪中才放宽到 2.4×（FOLLOW_AREA）。
+// singleSliderBeatmap：CS 4 ⇒ 球半径 64 × 0.57 × 1.00041 ≈ 36.5 px，跟随区 ≈ 87.6 px；球 (100,100)→(300,100)，0.28 px/ms。
+// 光标始终在球正下方 60 px（1× 之外、2.4× 之内）。
+const BALL_OFFSET_PX = 60
+
+function followBallWithOffset(ruleset: OsuRuleset, fromMs: number, toMs: number, offsetX: number, offsetY: number, stepMs = 16): void {
+  for (let t = fromMs; t <= toMs; t += stepMs) {
+    const ballX = 100 + 0.28 * Math.min(Math.max(t - 1000, 0), 200 / 0.28)
+    ruleset.applyInput({ kind: 'move', x: ballX + offsetX, y: 100 + offsetY, timeMs: t })
+    ruleset.advance(t)
+  }
+}
+
+test('滑条跟随迟滞：没在追踪时光标停在 1× 球半径外（2.4× 内）⇒ 不开始追踪，tick miss、尾 IgnoreMiss', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(singleSliderBeatmap())
+  const slider = ruleset.sliderStates[0]!
+  // 滑条开始前就按住，按在头外（不点头，头会被动 miss）；之后一直跟在球下方 60 px。
+  ruleset.applyInput({ kind: 'down', x: 100, y: 100 + BALL_OFFSET_PX, timeMs: 900 })
+  followBallWithOffset(ruleset, 900, slider.endTime + 100, 0, BALL_OFFSET_PX)
+
+  assert.equal(slider.head.result, HitResult.Miss)
+  assert.equal(slider.nested[0]!.result, HitResult.LargeTickMiss, '从未进过 1× 球半径，官方不会开始追踪')
+  assert.equal(slider.nested[1]!.result, HitResult.IgnoreMiss)
+  assert.deepEqual(slider.trackingTransitions, [])
+})
+
+test('滑条跟随迟滞：进过 1× 球半径开始追踪之后，退到 1× 外、2.4× 内仍然追踪，tick 与尾命中', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(singleSliderBeatmap())
+  const slider = ruleset.sliderStates[0]!
+  ruleset.applyInput({ kind: 'down', x: 100, y: 100, timeMs: 1000 })
+  followBallWithOffset(ruleset, 1000, 1100, 0, 0)
+  followBallWithOffset(ruleset, 1116, slider.endTime + 100, 0, BALL_OFFSET_PX)
+
+  assert.equal(slider.nested[0]!.result, HitResult.LargeTickHit)
+  assert.equal(slider.nested[1]!.result, HitResult.SliderTailHit)
+  assert.deepEqual(slider.trackingTransitions[0], { timeMs: 1000, tracking: true })
+})
+
+test('滑条跟随迟滞：晚按头时光标在 1× 外、2.4× 内且没有到期的 tick ⇒ 打头那一刻就进入追踪（SliderInputManager.cs:139），之后 2.4× 内跟住 tick 命中', () => {
+  // OD 0 ⇒ meh 窗 199.5 ms。1180 点在头 (100,100) 上：球已走到 x = 100 + 0.28 × 180 = 150.4，离光标 50.4 px。
+  // tick 在 1500，尚未到期 ⇒ allTicksInRange 为真 ⇒ updateTracking(true)。之后光标一直落后球 50.4 px。
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(singleSliderBeatmap(0))
+  const slider = ruleset.sliderStates[0]!
+  for (let t = 900; t <= 1164; t += 16) {
+    ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: t })
+    ruleset.advance(t)
+  }
+  ruleset.applyInput({ kind: 'down', x: 100, y: 100, timeMs: 1180 })
+  assert.equal(slider.head.result, HitResult.Meh)
+  assert.deepEqual(slider.trackingTransitions, [{ timeMs: 1180, tracking: true }])
+  followBallWithOffset(ruleset, 1180, slider.endTime + 100, -50.4, 0)
+
+  assert.equal(slider.nested[0]!.result, HitResult.LargeTickHit)
   assert.equal(slider.nested[1]!.result, HitResult.SliderTailHit)
 })
 

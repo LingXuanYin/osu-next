@@ -12,6 +12,8 @@
 
 import type { Beatmap } from '../../beatmap/types.ts'
 import { legacySort } from './legacySortHelper.ts'
+// `CreateDifficultyHitObjects` 排序键对 StartTime 的 `Math.Round`（银行家舍入），唯一来源 `scoring/mathUtils.ts`（51 R1 / T2-27）。
+import { roundHalfToEven } from '../../scoring/mathUtils.ts'
 import { toColumnObjects, type ColumnObject } from '../../modes/mania/columnObjects.ts'
 import { effectiveTotalColumnsFromCircleSize } from '../../modes/mania/columns.ts'
 import { applyManiaConversionMods } from '../../modes/mania/holdConversionMods.ts'
@@ -31,19 +33,6 @@ export interface ManiaBeatmapModel {
   readonly maxCombo: number
 }
 
-/**
- * 对应 C# `Math.Round(double)` 默认的 `MidpointRounding.ToEven`（银行家舍入）：JS `Math.round`
- * 在 `.5` 处恒向 `+∞` 舍入，两者在偶数.5/奇数.5 处分叉。官方两处都显式依赖这个语义：
- * `getColumnCount` 对 CS 取整、`CreateDifficultyHitObjects` 排序键对 StartTime 取整。
- */
-function roundToEven(x: number): number {
-  const floor = Math.floor(x)
-  const diff = x - floor
-  if (diff < 0.5) return floor
-  if (diff > 0.5) return floor + 1
-  return floor % 2 === 0 ? floor : floor + 1
-}
-
 /** `ManiaDifficultyCalculator.maxComboForObject`：用**原始**（未按 clockRate 缩放）的物件时长。 */
 function maxComboForObject(object: ColumnObject): number {
   if (object.kind === 'hold') return 1 + Math.trunc((object.tailTime - object.headTime) / 100)
@@ -55,13 +44,13 @@ export function buildManiaBeatmapModel(beatmap: Beatmap, mods: readonly string[]
 
   // 20c 号票：与游玩同一个转谱函数（`modes/mania/columnObjects.ts`）。滑条行是长条，止 = 起 + 滑条时长（官方
   // `PassThroughPatternGenerator.cs:33-47` 对带时长物件都生成 `HoldNote`）。转谱输出与 `beatmap.hitObjects` 一一对应，
-  // `legacySort` 按原始序排序后再取值，排序键与之前一致（物件起点，`roundToEven`）。
+  // `legacySort` 按原始序排序后再取值，排序键与之前一致（物件起点，`roundHalfToEven`）。
   // 22k：HO、IN 是转谱之后的物件变换（官方 `GetPlayableBeatmap` 里 `IApplicableAfterBeatmapConversion`，难度计算也走它），与游玩共用
   // `applyManiaConversionMods`。`legacySort` 不稳定，所以变换后的物件序要与官方一致（那里的函数按官方 LINQ 的顺序语义写）。
   const converted = applyManiaConversionMods(toColumnObjects(beatmap, totalColumns), beatmap.controlPoints, mods).objects
   const startOf = (object: ColumnObject): number => (object.kind === 'hold' ? object.headTime : object.time)
   const sorted = [...converted]
-  legacySort(sorted, (a, b) => roundToEven(startOf(a)) - roundToEven(startOf(b)))
+  legacySort(sorted, (a, b) => roundHalfToEven(startOf(a)) - roundHalfToEven(startOf(b)))
 
   const objects: ManiaObject[] = sorted.map((object) =>
     object.kind === 'hold'

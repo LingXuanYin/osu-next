@@ -597,6 +597,13 @@ export class TaikoRuleset implements ModeRuleset {
     }
 
     // 4) 普通咚/咔：取最早一个仍未判定、|timeOffset|<=miss 窗口的 Hit。
+    // 同一帧的第二次按下（51 R1 / P1-40）：官方 `DrawableHit.OnPressed` 的 `lastPressHandleTime == Time.Current`（`DrawableHit.cs:132-133`）
+    // 排在 `Judged` 检查之前，处理过这一时刻的按下的音符把同一时刻之后的按下吞掉（`:144-146`），不落到下一个音符。
+    // 窗口内的按下必然判出结果（至少 Miss），所以「这一时刻处理过按下」就是「被这一时刻的按下判定」：`judgedAtMs`
+    // （主动命中 = 按下时刻；被动漏判夹在 time + miss，严格早于检测时刻）。
+    for (const obj of this.objects) {
+      if (obj.kind === 'hit' && obj.judged && obj.judgedAtMs === timeMs) return
+    }
     let target: TaikoHitState | null = null
     for (const obj of this.objects) {
       if (obj.kind !== 'hit' || obj.judged) continue
@@ -895,6 +902,8 @@ export class TaikoRuleset implements ModeRuleset {
 
   private handleSwellPress(obj: TaikoSwellState, isCentre: boolean, timeMs: number, deliveredAtMs: number): void {
     if (obj.lastWasCentre !== null && obj.lastWasCentre === isCentre && this.swellMustAlternate) return
+    // 同一帧的第二次按下（51 R1 / P1-40）：官方 `DrawableSwell.cs:213-217`，刻意放在交替校验之后。`pressLog` 末条就是上一次被收下的按下。
+    if (obj.pressLog[obj.pressLog.length - 1]?.timeMs === timeMs) return
     obj.lastWasCentre = isCentre
     obj.hitsSoFar++
     // 26c 号票：`deliveredAtMs`（投递键）而不是 `timeMs`——修"旁路输入日志与判定栈用的时间键

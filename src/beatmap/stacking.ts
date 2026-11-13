@@ -13,6 +13,7 @@
 
 import type { Beatmap, HitObject } from './types.ts'
 import { computeSliderGeometry, positionAtProgress, type Vec2 } from './sliderPath.ts'
+import { arToPreemptMs } from '../difficulty/difficultyRanges.ts'
 
 const STACK_DISTANCE = 3 // osu!pixels
 
@@ -82,24 +83,15 @@ function dist(a: Vec2, b: Vec2): number {
   return Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))))
 }
 
-/** AR→preempt 的换算独立于本票范围（属于 osu! 渲染/难度层），这里内联官方公式，避免跨票引入依赖。 */
-function arToPreemptMs(ar: number): number {
-  if (ar <= 5) return 1800 - ar * 120
-  return 1200 - (ar - 5) * 150
-}
-
 /**
  * 官方 `calculateStackThreshold`（OsuBeatmapProcessor.cs:280-281）：`(int)TimePreempt * StackLeniency`。两路共用。
  * 官方逐个外层 i 现算；AR 是谱面级单值，这里在外层算一次，数值恒等。
- * 19i 段 A：`(int)` 的整数与 `StackLeniency`（float，parser 已存 float32）相乘，结果是 C# float，所以套一次 fround。
- * 取整写 `Math.floor`、不写官方的 `(int)` 截断：生产路径的 AR 恒在 [0,10]（解析器夹过，HR 封顶 10，EZ 减半），
- * preempt 在 [450,1800] 恒正，两者相同。AR→preempt 的整数部分与官方 `DifficultyRangeInt`（IBeatmapDifficultyInfo.cs:57-64,120-121）
- * 以 float 输入逐格核过：0.00–10.00 步长 0.01 共 1001 格，0 个不同（`.tmp/19i/evidence/segA/preempt-grid.txt`）。
- * AR 超过 10 时两式会分叉（如 10.5：官方 374、本仓 375），生产路径进不了那个域。
+ * `TimePreempt` 就是 `OsuHitObject.ApplyDefaultsToSelf` 的 `DifficultyRangeInt(AR, PREEMPT_RANGE)`（OsuHitObject.cs:174），
+ * 取唯一来源 `difficultyRanges.ts` 的 `arToPreemptMs`（AR 先 fround，`(int)` 向零截断，51 R1 / P1-41）；它已是整数，外层的 `(int)` 不改值。
+ * 19i 段 A：整数与 `StackLeniency`（float，parser 已存 float32）相乘，结果是 C# float，所以套一次 fround。
  */
 function calculateStackThreshold(beatmap: Beatmap): number {
-  const preempt = arToPreemptMs(beatmap.difficulty.approachRate)
-  return Math.fround(Math.floor(preempt) * beatmap.general.stackLeniency)
+  return Math.fround(arToPreemptMs(beatmap.difficulty.approachRate) * beatmap.general.stackLeniency)
 }
 
 
