@@ -165,9 +165,36 @@ test('DT / HT：不勾 Adjust pitch 时音轨按速率时间伸缩，勾上则�
   assert.equal(trackTempoOf('mania', ['DT', 'HD'], withSelectedModSetting('mania', {}, 'DT', 'speed_change', 1.3)), 1.3)
   assert.equal(trackTempoOf('osu', ['DT'], withSelectedModSetting('osu', {}, 'DT', 'adjust_pitch', true)), 1)
   assert.equal(trackTempoOf('catch', ['HT'], withSelectedModSetting('catch', {}, 'HT', 'adjust_pitch', true)), 1)
+  // 默认速度的 NC / DC（Tempo = 速度 ÷ 默认速率 = 1）与 WU / WD / AS（开关不露出、按默认变调）不伸缩。
   for (const acronym of ['NC', 'DC', 'WU', 'WD', 'AS']) assert.equal(trackTempoOf('osu', [acronym], {}), 1, acronym)
   // 设置值留在选中集合里、mod 本身没选：不伸缩。
   assert.equal(trackTempoOf('osu', ['HR'], withSelectedModSetting('osu', {}, 'DT', 'speed_change', 1.8)), 1)
+})
+
+// 49d：NC / DC 的 Frequency 钉在默认速率（1.5 / 0.75），Tempo = 速度 ÷ 默认速率（`ModNightcore.cs:41-58`、`ModDaycore.cs:31-48`）。
+// 期望值是手算的：1.2 ÷ 1.5 = 0.8、2 ÷ 1.5 = 4/3、0.6 ÷ 0.75 = 0.8。
+test('NC / DC：速度不等于默认值时，音轨伸缩 速度 ÷ 默认速率，等于默认值时不伸缩', () => {
+  const near = (actual: number, expected: number, label: string): void => assert.ok(Math.abs(actual - expected) < 1e-12, `${label}：${actual} ≠ ${expected}`)
+  const nc = (speed: number) => withSelectedModSetting('osu', {}, 'NC', 'speed_change', speed)
+  const dc = (speed: number) => withSelectedModSetting('osu', {}, 'DC', 'speed_change', speed)
+  near(trackTempoOf('osu', ['NC'], nc(1.5)), 1, 'NC 1.5')
+  near(trackTempoOf('osu', ['NC'], nc(1.2)), 0.8, 'NC 1.2')
+  near(trackTempoOf('osu', ['NC'], nc(2)), 4 / 3, 'NC 2.0')
+  near(trackTempoOf('osu', ['DC'], dc(0.75)), 1, 'DC 0.75')
+  near(trackTempoOf('osu', ['DC'], dc(0.6)), 0.8, 'DC 0.6')
+  // 四个模式的 NC / DC 都一样；别的 mod 同选时不受影响。
+  for (const mode of ['osu', 'taiko', 'catch', 'mania'] as const) {
+    near(trackTempoOf(mode, ['HD', 'NC'], withSelectedModSetting(mode, {}, 'NC', 'speed_change', 1.2)), 0.8, `${mode} NC 1.2`)
+    near(trackTempoOf(mode, ['DC', 'HR'], withSelectedModSetting(mode, {}, 'DC', 'speed_change', 0.6)), 0.8, `${mode} DC 0.6`)
+  }
+  // 设置值留在选中集合里、mod 本身没选：不伸缩。
+  assert.equal(trackTempoOf('osu', [], nc(1.2)), 1)
+  // DT / HT / WU / WD / AS 的结果不变（DT / HT 仍是速率本身；WU / WD / AS 恒 1，哪怕设置里留着别的值）。
+  assert.equal(trackTempoOf('osu', ['DT'], withSelectedModSetting('osu', {}, 'DT', 'speed_change', 1.2)), 1.2)
+  assert.equal(trackTempoOf('osu', ['HT'], withSelectedModSetting('osu', {}, 'HT', 'speed_change', 0.6)), 0.6)
+  assert.equal(trackTempoOf('osu', ['WU'], withSelectedModSetting('osu', {}, 'WU', 'final_rate', 1.8)), 1)
+  assert.equal(trackTempoOf('osu', ['WD'], withSelectedModSetting('osu', {}, 'WD', 'final_rate', 0.6)), 1)
+  assert.equal(trackTempoOf('osu', ['AS'], withSelectedModSetting('osu', {}, 'AS', 'initial_rate', 1.3)), 1)
 })
 
 test('DA：各模式的设置映射到 DifficultyAdjustValues（空的项为 null；taiko 的 Scroll Speed、catch 的 Spicy Patterns）', () => {
