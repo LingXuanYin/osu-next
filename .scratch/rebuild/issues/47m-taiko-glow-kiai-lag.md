@@ -1,6 +1,6 @@
 # 47m：taiko kiai 光晕判定后读到宽 150（应约 178），疑晚一帧
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：（门禁）39j :600 kiai：判定后 0.1–0.9 ms 读到 taiko-glow 宽 150（应约 178，0.95 缩放没生效），本机 repeat 4 红 1、远端 S16 红；疑录制读到的游玩时间比渲染用的晚一帧，未读渲染器验证。／39j :600 kiai glow 晚一帧本机 repeat 4 红 1、远端 S16 红：既有间歇。／39j :600 kiai glow 晚一帧（待开票）（收尾批量开票 2026-11-13，leader roster）
@@ -58,3 +58,5 @@ unknown：只读代码判断不了。钩子读数与渲染用的是同一份 ren
 - 产品端 kiai 光圈的逻辑和常数
 - 39j 的其它断言（右条光、旧版音符圈闪）
 - 远端门禁上其它用例的间歇红
+
+- 2026-11-14 leader 关票：并入集成分支 `ab51a746`。impl/c-taiko fd914a98：39j kiai 光圈判据改用 render 自己算缩放用的命中时刻（钩子字段 scaleHitMs）；39j ×10 10/10。并入后 check 9057/9057。报告 ../lane-reports-2026-10-01/close-2026-11-14/c-taiko.md。远端回归随收尾批次一起跑。

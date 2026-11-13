@@ -1,6 +1,6 @@
 # 48e：taiko 缺 Argon 鼓卷 / 摇铃 kiai 闪，旧版爆炸只有第 0 帧
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement · **区域**：游玩
 **来源**：18b：Argon 鼓卷与摇铃 kiai 闪未做；旧版爆炸只有第 0 帧；收尾批量开票 2026-11-13，leader roster
@@ -61,3 +61,5 @@ present：两项都仍缺。
 - 旧版皮肤的 kiai 闪（D342，归 39j）。
 - 音符圆已有的 kiai 闪与命中闪。
 - 内置外观的爆炸。
+
+- 2026-11-14 leader 关票：并入集成分支 `ab51a746`。impl/c-taiko 9923dc71：内置鼓卷与摇铃补 kiai 拍闪；旧版皮肤命中爆炸按 -0.. 帧序列播、帧数 > 1 时不缩放；判定文字隐藏只看单张 taiko-hit300。并入后 check 9057/9057。报告 ../lane-reports-2026-10-01/close-2026-11-14/c-taiko.md。
