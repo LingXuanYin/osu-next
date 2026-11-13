@@ -278,7 +278,7 @@ export function unapplyPreset(preset: ModPreset): void {
 //   :42-44                        「+」钮是列里的最后一项                                                                                             做
 //   OM/ModPresetPanel.cs:123-138  过滤词：名字、描述、每个 mod 的名字 / 缩写 / 描述；`SearchContainer.cs:121-153` 词按空格拆，每个词都要被某一项包含    做：`presetMatchesSearch`（mod 描述本站目录没有，不参与）
 //   OM/ModSelectColumn.cs:73      官方列是斜切的平行四边形（`Shear = OsuGame.SHEAR`）                                                                                            差异：列是矩形，卡片各自斜切（本站 Mods 浮层没有分列，见 `SongSelect.svelte` 的 43j 规则表）
-//   OM/ModSelectOverlay.cs:497-507, 563-570  官方列的进出场与其它列同一套（逐列错开 30 ms，偶数序从上方、奇数序从下方；预设列是第一列、序号 0，从上方飞入）                                                                  差异：做了飞入 / 飞出，但不为它给其它列让出序号（其它列的序号与延迟是 43u 验过的，不改）
+//   OM/ModSelectOverlay.cs:497-507, 563-570  官方列的进出场与其它列同一套（逐列错开 30 ms，偶数序从上方、奇数序从下方；预设列是第一列、序号 0，从上方飞入）                                                                  做（49c）：预设列占序号 0（`modOverlayMotion.ts` 的 `planModColumns`），类型列从序号 1 起，延迟 30·n ms、方向交替；列出现音同序号
 //
 // 三、预设面板（OM/ModPresetPanel.cs）
 //   :44-45                        标题 = 名字，说明 = 描述                                                                                           做：标题 + 单行说明（超长截断）
@@ -288,7 +288,7 @@ export function unapplyPreset(preset: ModPreset): void {
 //   :83-89,91-101                 点击：未选中 ⇒ `Select`，已选中 ⇒ `Deselect`                                                                        做
 //   :96-100                       `Select`：`selectedMods = Preset.Mods + 当前选中里的 System 类 mod（与预设不冲突的）` —— 覆盖，不是合并             做：`applyPreset` 整份覆盖，设置值一起写进选中 store；System 类 mod 本站没有
 //   :103-106                      `Deselect`：`selectedMods.Except(Preset.Mods)`（`Mod.Equals`：同类型、同设置值才算同一个）                           做：`unapplyPreset` / `removePresetMods`
-//   OM/ModSelectOverlay.cs:380-405  定制区「由 mod 展开」只在 `ModPanel.Select()` 置 `PendingConfiguration` 时触发（预设的 `Select` 不走它）          差异：22i 的定制区按选中集合变化判断（`addedModsRequiringConfiguration`，不分来源），应用带 DA 的预设时它会展开成「由 mod 展开」；值不受影响
+//   OM/ModSelectOverlay.cs:380-405  定制区「由 mod 展开」只在 `ModPanel.Select()` 置 `PendingConfiguration` 时触发（预设的 `Select` 不走它）          做（49c）：定制区只在用户点卡 / 按热键选上 DA 时展开（`addedModsRequiringConfiguration` 带 `picked`，选歌页在点选时登记 `notePickedMod`），应用带 DA 的预设不展开
 //   :151-155                      右键菜单：编辑（Highlighted）、删除（Destructive）                                                                  做：`PRESET_MENU_ENTRIES`，复用 43r 的 `ContextMenu.svelte`
 //   :142-147                      悬停提示 = `ModPresetTooltip`                                                                                      做：见第六节
 //
