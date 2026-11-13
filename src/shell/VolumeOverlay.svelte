@@ -232,7 +232,7 @@
             </button>
           {/if}
         </div>
-        <div class="vm-label">{meter.name}</div>
+        <div class="vm-label" data-testid="volume-meter-label-{id}">{t(meter.name)}</div>
       </div>
     {/each}
   </div>

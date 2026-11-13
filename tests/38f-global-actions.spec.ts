@@ -139,6 +139,10 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
     await page.keyboard.press('Alt+ArrowUp')
     await expectOverlay(page, true)
     await expect(overlay(page)).toHaveAttribute('data-selected', 'master')
+    // 51 R3：三个仪表下方的标签是文字（曾经渲染成 `[object Object]`，`{meter.name}` 漏了 `t()`）。官方顺序 Effect → Master → Music，英文文案。
+    await expect(page.getByTestId('volume-meter-label-effect')).toHaveText('Effect')
+    await expect(page.getByTestId('volume-meter-label-master')).toHaveText('Master')
+    await expect(page.getByTestId('volume-meter-label-music')).toHaveText('Music')
     await page.keyboard.press('Alt+ArrowRight')
     await expect(overlay(page), '官方顺序 Effect → Master → Music：Master 的下一个是 Music').toHaveAttribute('data-selected', 'music')
     await page.keyboard.press('Alt+ArrowUp')
