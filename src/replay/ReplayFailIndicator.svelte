@@ -53,14 +53,14 @@
     min-width: 220px;
     padding: 1.5rem 2rem;
     border-radius: var(--radius-lg, 1.25rem);
-    background: var(--surface-2, #1a1a1f);
-    box-shadow: var(--shadow-lg, 0 0 20px rgba(0, 0, 0, 0.4));
+    background: var(--surface-2);
+    box-shadow: var(--shadow-lg);
     pointer-events: auto;
   }
 
   h2 {
     margin: 0;
-    color: var(--text-primary, #fff);
+    color: var(--text-primary);
     font-family: var(--font-family-base, sans-serif);
     font-size: 1.25rem;
   }
@@ -68,9 +68,9 @@
   button {
     padding: 0.6rem 1.4rem;
     border-radius: var(--radius-md, 0.625rem);
-    border: 1px solid var(--surface-4, #444);
-    background: var(--surface-3, #2a2a30);
-    color: var(--text-primary, #fff);
+    border: 1px solid var(--surface-4);
+    background: var(--surface-3);
+    color: var(--text-primary);
     font-family: var(--font-family-base, sans-serif);
     font-size: 1rem;
     cursor: pointer;
@@ -78,6 +78,6 @@
   }
 
   button:hover {
-    background: var(--surface-4, #3a3a42);
+    background: var(--surface-4);
   }
 </style>

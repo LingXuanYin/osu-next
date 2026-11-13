@@ -21,14 +21,8 @@
 // 不做：`ripple` 与 `pulse` 来自 `OsuLogo`，不是 `LoadingSpinner`；`prefers-reduced-motion` 不做（决策地图）；
 // 盒内 `TrianglesV2` 碎块（S2 决定）。
 
-import { applyEasing } from '../storyboard/easing.ts'
-import { EASING_OUT_QUINT } from '../engine/backdrop/dimTransition.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
-
-/** `Easing.None`（线性）。 */
-const EASING_NONE = 0
-/** `Easing.InOutQuart`（`Easing.cs` 第 11 项）。 */
-const EASING_IN_OUT_QUART = 11
 
 /** `LoadingSpinner.cs:42`。 */
 export const SPIN_DURATION_MS = 3150
@@ -51,7 +45,7 @@ const POP_IN_PAUSE_MS = 50
 const POP_OUT_SCALE = 0.6
 
 /** 从 `from` 到 `to`，`elapsedMs` 从过渡开始算。与 `loaderTimeline.ts` 的同名函数语义一致（起点在前、终点精确）。 */
-function tween(from: number, to: number, elapsedMs: number, durationMs: number, easing: number): number {
+function tween(from: number, to: number, elapsedMs: number, durationMs: number, easing: Easing): number {
   if (elapsedMs <= 0) return from
   if (durationMs <= 0 || elapsedMs >= durationMs) return to
   const progress = elapsedMs / durationMs
@@ -122,7 +116,7 @@ export function nextStepTarget(currentTargetDeg: number): number {
  * 从 `fromDeg` 起步，即上一次的目标角度。
  */
 export function stepRotationAt(elapsedSinceStepMs: number, stepLengthMs: number, fromDeg: number, toDeg: number): number {
-  return tween(fromDeg, toDeg, elapsedSinceStepMs, stepLengthMs, EASING_IN_OUT_QUART)
+  return tween(fromDeg, toDeg, elapsedSinceStepMs, stepLengthMs, Easing.InOutQuart)
 }
 
 /**
@@ -147,9 +141,9 @@ export interface PopValues {
  */
 export function popInAt(tMs: number, fromAlpha: number, fromScale: number): PopValues {
   const alpha = tMs < POP_IN_PAUSE_MS
-    ? tween(fromAlpha, POP_IN_PAUSE_ALPHA, tMs, POP_IN_PAUSE_MS, EASING_NONE)
-    : tween(POP_IN_PAUSE_ALPHA, 1, tMs - POP_IN_PAUSE_MS, TRANSITION_DURATION_MS, EASING_OUT_QUINT)
-  const scale = tween(fromScale, 1, tMs, TRANSITION_DURATION_MS, EASING_OUT_QUINT)
+    ? tween(fromAlpha, POP_IN_PAUSE_ALPHA, tMs, POP_IN_PAUSE_MS, Easing.None)
+    : tween(POP_IN_PAUSE_ALPHA, 1, tMs - POP_IN_PAUSE_MS, TRANSITION_DURATION_MS, Easing.OutQuint)
+  const scale = tween(fromScale, 1, tMs, TRANSITION_DURATION_MS, Easing.OutQuint)
   return { alpha, scale }
 }
 
@@ -158,7 +152,7 @@ export function popInAt(tMs: number, fromAlpha: number, fromScale: number): PopV
  * 两个量的时长不同，所以中途 alpha 可能已经是 0 而缩放还没到 0.6。
  */
 export function popOutAt(tMs: number, fromAlpha: number, fromScale: number): PopValues {
-  const scale = tween(fromScale, POP_OUT_SCALE, tMs, TRANSITION_DURATION_MS, EASING_OUT_QUINT)
-  const alpha = tween(fromAlpha, 0, tMs, TRANSITION_DURATION_MS / 2, EASING_OUT_QUINT)
+  const scale = tween(fromScale, POP_OUT_SCALE, tMs, TRANSITION_DURATION_MS, Easing.OutQuint)
+  const alpha = tween(fromAlpha, 0, tMs, TRANSITION_DURATION_MS / 2, Easing.OutQuint)
   return { alpha, scale }
 }

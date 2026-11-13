@@ -244,8 +244,8 @@
    *   分隔线：整项缩到 0.6 倍高、里面 2 高、宽 0.9（`OsuMenu.cs:132-150`）。
    * 色值本仓自选（SPEC §0）：底 / 悬停取站内 `--surface-*`；Highlighted 黄、Destructive 红的语气保留（`DrawableOsuMenuItem.cs:94-104`）。 */
   .cm {
-    --cm-bg: var(--surface-3, #2a2a31);
-    --cm-hover: var(--surface-1, #101014);
+    --cm-bg: var(--surface-3);
+    --cm-hover: var(--surface-1);
     position: fixed;
     z-index: 80;
     box-sizing: border-box;
@@ -258,7 +258,7 @@
     border-radius: calc(var(--cm-u) * 5);
     box-shadow: 0 0 calc(var(--cm-u) * 4) hsl(0 0% 0% / 0.1);
     font-family: var(--font-family-base, inherit);
-    color: var(--text-primary, #eee);
+    color: var(--text-primary);
     /* 官方 `AnimateOpen`：淡入 280 ms OutQuint；`UpdateSize` 高度 300 ms OutQuint 从 0 长到内容高（顶边不动）。 */
     animation: cm-open 300ms var(--ease-out-quint, ease-out) backwards;
   }
@@ -299,7 +299,7 @@
     border: none;
     border-radius: 0;
     background: transparent;
-    color: var(--text-primary, #eee);
+    color: var(--text-primary);
     font: inherit;
     font-size: calc(var(--cm-u) * 17);
     line-height: 1.2;
@@ -314,7 +314,7 @@
   }
 
   .cm-item[data-tone='destructive'] {
-    color: var(--danger-text, #f08080);
+    color: var(--danger-text);
   }
 
   /* 悬停（官方 `BackgroundColourHover`，`DrawableOsuMenuItem.cs:40`）与键盘焦点同一个底；键盘焦点另画站内焦点环（46a，`--focus-ring`）。 */
@@ -328,7 +328,7 @@
   }
 
   .cm-item:focus-visible {
-    outline: 2px solid var(--focus-ring, #8c78ff);
+    outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
 

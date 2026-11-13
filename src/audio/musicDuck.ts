@@ -25,16 +25,9 @@
 //   - 截止频率是 int：官方 `TransformTo` 对 int 做线性插值后四舍五入（`osu.Framework/Utils/Interpolation.cs:316-317`）。
 //     这里保留连续值（与 `trackFilters.ts` 相同），「直通」的判定阈值用同一个整数口径。
 
-import { applyEasing } from '../storyboard/easing.ts'
-import { EASING_OUT_QUINT } from '../engine/backdrop/dimTransition.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { MAX_LOWPASS_CUTOFF, WEB_AUDIO_FILTER_Q_DB, sampleCurve } from './trackFilters.ts'
 import { replaceParamCurve } from './paramCurve.ts'
-
-/** framework `Easing` 的序号（`osu.Framework/Graphics/Easing.cs`：None 0、Out 1、In 2），与 `src/storyboard/easing.ts`
- *  的数组下标一致。本文件的默认值只用 Out 与 In；官方的 OutQuint（13）等由调用方经 `Partial<DuckParameters>` 传入。 */
-export const EASING_NONE = 0
-export const EASING_OUT = 1
-export const EASING_IN = 2
 
 /** 官方 `DuckParameters`（`MusicController.cs:594-631`）。时长单位毫秒，截止频率单位 Hz，音量 0..1。 */
 export interface DuckParameters {
@@ -45,11 +38,11 @@ export interface DuckParameters {
   /** `DuckCutoffTo`：压低到的低通截止频率（`:612`，缺省 300）。 */
   duckCutoffTo: number
   /** `DuckEasing`（`:618`，缺省 Out）。 */
-  duckEasing: number
+  duckEasing: Easing
   /** `RestoreDuration`：恢复过渡的时长（`:624`，缺省 500）。 */
   restoreDuration: number
   /** `RestoreEasing`（`:630`，缺省 In）。 */
-  restoreEasing: number
+  restoreEasing: Easing
 }
 
 /** 用官方缺省值补全一份部分参数（C# 的对象初始化器加字段缺省）。显式传入的 `undefined` 也按缺省处理。 */
@@ -58,16 +51,16 @@ export function resolveDuckParameters(partial: Partial<DuckParameters> = {}): Du
     duckDuration: partial.duckDuration ?? 100,
     duckVolumeTo: partial.duckVolumeTo ?? 0.25,
     duckCutoffTo: partial.duckCutoffTo ?? 300,
-    duckEasing: partial.duckEasing ?? EASING_OUT,
+    duckEasing: partial.duckEasing ?? Easing.Out,
     restoreDuration: partial.restoreDuration ?? 500,
-    restoreEasing: partial.restoreEasing ?? EASING_IN,
+    restoreEasing: partial.restoreEasing ?? Easing.In,
   }
 }
 
 /** 纯状态发出的指令：把对应的目标参数从「当前值」过渡到 `to`。`durationMs <= 0` 时瞬时到位。 */
 export interface DuckOutput {
-  volumeTo(to: number, durationMs: number, easing: number): void
-  cutoffTo(to: number, durationMs: number, easing: number): void
+  volumeTo(to: number, durationMs: number, easing: Easing): void
+  cutoffTo(to: number, durationMs: number, easing: Easing): void
 }
 
 /** `duck()` 返回的句柄：`dispose()` 释放这一次增加的操作（对应官方 `Duck` 返回的 `IDisposable`）。幂等。 */
@@ -170,7 +163,7 @@ interface Transition {
   readonly durationSec: number
   readonly from: number
   readonly to: number
-  readonly easing: number
+  readonly easing: Easing
 }
 
 function clamp01(value: number): number {
@@ -313,7 +306,7 @@ export const SONG_SELECT_ARRIVAL_DUCK: Readonly<Partial<DuckParameters>> = Objec
   duckDuration: 0,
   duckVolumeTo: 0,
   restoreDuration: 800,
-  restoreEasing: EASING_OUT_QUINT,
+  restoreEasing: Easing.OutQuint,
 })
 
 /**

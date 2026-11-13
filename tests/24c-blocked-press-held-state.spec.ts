@@ -110,6 +110,20 @@ function readCursorDown(page: import('@playwright/test').Page): Promise<boolean>
   return page.evaluate(() => (window as unknown as { __owOsuCursorIsDownAt: () => boolean }).__owOsuCursorIsDownAt())
 }
 
+/** 51 R3（P1-43）：页内每 16 ms 记一次光标容器的着色（`__owOsuCursorLayer().cursor.flashTint`），整段闪红都落在记录里，不靠抢在 1 秒窗口内轮询。 */
+function startCursorTintLog(page: import('@playwright/test').Page): Promise<void> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __owOsuCursorLayer: () => { cursor: { flashTint: number } }; __owTintLog?: number[] }
+    const log: number[] = []
+    w.__owTintLog = log
+    setInterval(() => log.push(w.__owOsuCursorLayer().cursor.flashTint), 16)
+  })
+}
+
+function readCursorTintLog(page: import('@playwright/test').Page): Promise<number[]> {
+  return page.evaluate(() => [...((window as unknown as { __owTintLog?: number[] }).__owTintLog ?? [])])
+}
+
 /** `scoreResultCounts` 是 `ReadonlyMap`——不直接跨 `page.evaluate` 边界返回 Map，在页内先转成
  *  普通对象（数字键），断言仍然在 Node 侧用 `HitResult.*` 常量比对（与 `HitResult` 是否跨边界
  *  序列化无关，这个常量对象整个只在 Node 侧使用）。 */
@@ -174,6 +188,7 @@ for (const scenario of [
 
     // 打头：第一次按键，AL/SG 都无条件放行（`lastAcceptedAction` 初始为 null）。这两条 poll 在
     // 修复前后都应该立刻为真——显式给短超时，不依赖"游玩会不会在超时之前跑完"（见文件头注释）。
+    await startCursorTintLog(page)
     await seekToTrackTime(page, HEAD_TIME_MS)
     await page.keyboard.down(scenario.firstKey)
     await expect.poll(() => readCursorDown(page), { message: '打头按下之后光标应处于按下状态', timeout: 3000 }).toBe(true)
@@ -184,12 +199,34 @@ for (const scenario of [
     // 这种间接观察。
     const blockedBefore = await readGateBlockedCount(page)
     await seekToTrackTime(page, BLOCKED_PRESS_TIME_MS)
+    const tintLogBeforeBlocked = (await readCursorTintLog(page)).length
     await page.keyboard.down(scenario.blockedKey)
     const blockedAfter = await readGateBlockedCount(page)
     expect(
       blockedAfter,
       `${scenario.gateAcronym} 门应该拦下这次按键（键=${scenario.blockedKey}），拦截计数应该 +1；拦截前=${blockedBefore}，拦截后=${blockedAfter}`,
     ).toBe(blockedBefore + 1)
+
+    // 51 R3（P1-43，`InputBlockingMod.cs:25`、`:84`）：被拦下的按下让光标闪红，1000 ms OutQuint 回到白；放行的打头按下不闪。
+    // 红的那一段（红通道 255、绿蓝 < 255）整段记在页内日志里；绿蓝只增不减（OutQuint 单调），最后回到 0xffffff。
+    await expect
+      .poll(async () => (await readCursorTintLog(page)).slice(tintLogBeforeBlocked).some((tint) => (tint >> 16) & 0xff && (tint & 0xff) < 0xff), {
+        message: `${scenario.gateAcronym} 门拦下按下之后光标应闪红`,
+        timeout: 3000,
+      })
+      .toBe(true)
+    await expect
+      .poll(async () => (await readCursorTintLog(page)).at(-1), { message: '闪红 1000 ms 后回到白（无着色）', timeout: 4000 })
+      .toBe(0xffffff)
+    const tintLog = await readCursorTintLog(page)
+    expect(
+      tintLog.slice(0, tintLogBeforeBlocked).every((tint) => tint === 0xffffff),
+      `${scenario.gateAcronym}：被拦下的按下之前（含放行的打头按下）光标不应闪红`,
+    ).toBe(true)
+    const flashed = tintLog.slice(tintLogBeforeBlocked).filter((tint) => tint !== 0xffffff)
+    expect(flashed.every((tint) => ((tint >> 16) & 0xff) === 0xff), '闪红期间红通道恒为 255').toBe(true)
+    const greens = flashed.map((tint) => (tint >> 8) & 0xff)
+    expect(greens, '绿通道 OutQuint 只增不减').toEqual([...greens].sort((a, b) => a - b))
 
     // 24c 号票要修的行为：门拦下的按下仍应计入按住状态——不是靠"applyInput 被调用过"这种间接
     // 观察，直接读光标按下状态（与 24bc「孤儿 up」用例同一个只读钩子）。这是修复前必红的那次

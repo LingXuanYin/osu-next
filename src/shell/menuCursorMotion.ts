@@ -3,13 +3,7 @@
 // 出处：osu `pinned-b11b274d` 的 `osu.Game/Graphics/Cursor/MenuCursorContainer.cs`（行号写在各方法上）；
 // 缓动与插值参照 `pinned-framework-2026.629.0`（`Easing.cs`、`Interpolation.cs`、`TransformableExtensions.cs`）。
 // 不碰 DOM、不读时钟：时间全由调用方传入（毫秒，同一时基）。显隐的判据、提供者的切换、DOM 事件的翻译在 `cursorDisplay.ts`。
-import { applyEasing } from '../storyboard/easing.ts'
-
-// 官方 Easing 序号（osu.Framework/Graphics/Easing.cs:11-44，从 0 起数；同 `src/modes/osu/cursorVisuals.ts` 的写法）。
-const EASING_IN = 2
-const EASING_OUT_QUINT = 13
-const EASING_OUT_ELASTIC = 25
-const EASING_OUT_ELASTIC_QUARTER = 27
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 
 /** 一个可动属性。官方的变换语义（`Transform` / `TransformableExtensions`）：新变换以「此刻的值」为起点，同一属性上后发的变换覆盖先发的；瞬时赋值取消进行中的变换。 */
 class Property {
@@ -18,7 +12,7 @@ class Property {
   private target = 0
   private startMs = 0
   private durationMs = 0
-  private easing = 0
+  private easing: Easing = Easing.None
   private animating = false
 
   constructor(initial: number) {
@@ -40,7 +34,7 @@ class Property {
   }
 
   /** 变换到 `target`：起点是此刻的值。 */
-  to(target: number, durationMs: number, easing: number, nowMs: number): void {
+  to(target: number, durationMs: number, easing: Easing, nowMs: number): void {
     this.from = this.get(nowMs)
     this.target = target
     this.startMs = nowMs
@@ -93,16 +87,16 @@ export class MenuCursorMotion {
 
   /** `PopIn`（`:219-226`）：250 ms OutQuint 淡到 1，400 ms OutQuint 缩放回 1；没在拖动时旋转 400 ms OutQuint 回 0。 */
   popIn(nowMs: number): void {
-    this.alpha.to(1, 250, EASING_OUT_QUINT, nowMs)
-    this.scale.to(1, 400, EASING_OUT_QUINT, nowMs)
-    if (this.dragState === 'notDragging') this.rotation.to(0, 400, EASING_OUT_QUINT, nowMs)
+    this.alpha.to(1, 250, Easing.OutQuint, nowMs)
+    this.scale.to(1, 400, Easing.OutQuint, nowMs)
+    if (this.dragState === 'notDragging') this.rotation.to(0, 400, Easing.OutQuint, nowMs)
   }
 
   /** `PopOut`（`:228-235`）：250 ms OutQuint 淡到 0，250 ms In 缩到 0.6；没在拖动时旋转同 PopIn。 */
   popOut(nowMs: number): void {
-    this.alpha.to(0, 250, EASING_OUT_QUINT, nowMs)
-    this.scale.to(0.6, 250, EASING_IN, nowMs)
-    if (this.dragState === 'notDragging') this.rotation.to(0, 400, EASING_OUT_QUINT, nowMs)
+    this.alpha.to(0, 250, Easing.OutQuint, nowMs)
+    this.scale.to(0.6, 250, Easing.In, nowMs)
+    if (this.dragState === 'notDragging') this.rotation.to(0, 400, Easing.OutQuint, nowMs)
   }
 
   /**
@@ -112,9 +106,9 @@ export class MenuCursorMotion {
    */
   mouseDown(x: number, y: number, nowMs: number, rotateEnabled: boolean): void {
     this.scale.set(1)
-    this.scale.to(0.9, 800, EASING_OUT_QUINT, nowMs)
+    this.scale.to(0.9, 800, Easing.OutQuint, nowMs)
     this.additiveAlpha.set(0)
-    this.additiveAlpha.to(1, 800, EASING_OUT_QUINT, nowMs)
+    this.additiveAlpha.to(1, 800, Easing.OutQuint, nowMs)
     if (rotateEnabled && this.dragState !== 'rotating') {
       this.dragState = 'dragStarted'
       this.pivotX = x
@@ -145,7 +139,7 @@ export class MenuCursorMotion {
       if (diff < -180) diff += 360
       if (diff > 180) diff -= 360
       degrees = current + diff
-      this.rotation.to(degrees, 120, EASING_OUT_QUINT, nowMs)
+      this.rotation.to(degrees, 120, Easing.OutQuint, nowMs)
     }
   }
 
@@ -156,10 +150,10 @@ export class MenuCursorMotion {
   mouseUp(anyButtonStillPressed: boolean, nowMs: number): void {
     if (anyButtonStillPressed) return
     this.additiveAlpha.set(1)
-    this.additiveAlpha.to(0, 500, EASING_OUT_QUINT, nowMs)
-    this.scale.to(1, 500, EASING_OUT_ELASTIC, nowMs)
+    this.additiveAlpha.to(0, 500, Easing.OutQuint, nowMs)
+    this.scale.to(1, 500, Easing.OutElastic, nowMs)
     if (this.dragState !== 'notDragging') {
-      this.rotation.to(0, 400 * (0.5 + Math.abs(this.rotation.get(nowMs) / 960)), EASING_OUT_ELASTIC_QUARTER, nowMs)
+      this.rotation.to(0, 400 * (0.5 + Math.abs(this.rotation.get(nowMs) / 960)), Easing.OutElasticQuarter, nowMs)
       this.dragState = 'notDragging'
     }
   }

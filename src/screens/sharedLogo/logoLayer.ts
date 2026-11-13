@@ -12,8 +12,7 @@
 //
 // 坐标都是视口坐标（CSS px），层不关心原点；DOM 层自己换成容器内坐标。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-import { EASING_OUT_QUINT } from '../../engine/backdrop/dimTransition.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import {
   logoFrameAt,
   planLogoFallback,
@@ -27,6 +26,7 @@ import {
 } from './logoHandoff.ts'
 import { acceptsLogoClick, createLogoRegistry, type LogoClaim, type LogoSlot } from './logoSlot.ts'
 import { impactTriggerAt } from './logoPulse.ts'
+import { clamp01 } from '../../scoring/mathUtils.ts'
 
 /** Mods 浮层的淡出时长（SongSelect.cs:398 FadeTo(…, 200, OutQuint)）。 */
 const DIM_MS = 200
@@ -55,7 +55,7 @@ interface Tween {
   readonly fromCy: number
   readonly fromScale: number
   readonly ms: number
-  readonly easing: number
+  readonly easing: Easing
 }
 
 interface Active {
@@ -78,10 +78,6 @@ interface Detached {
   readonly frozen: LogoGeometry
 }
 
-function clamp01(x: number): number {
-  return Math.min(1, Math.max(0, x))
-}
-
 function perScaleOf(g: LogoGeometry): number {
   return g.restScale > 0 ? g.visualDiameterAtRest / g.restScale : 0
 }
@@ -100,7 +96,7 @@ export function createLogoLayer(deps: { now(): number }): LogoLayer {
 
   function dimFactor(a: Active, nowMs: number): number {
     const to = a.dimTarget ? 0 : 1
-    return a.dimFrom + (to - a.dimFrom) * applyEasing(EASING_OUT_QUINT, clamp01((nowMs - a.dimStartMs) / DIM_MS))
+    return a.dimFrom + (to - a.dimFrom) * applyEasing(Easing.OutQuint, clamp01((nowMs - a.dimStartMs) / DIM_MS))
   }
 
   function arrivalOf(slot: LogoSlot, prevOwner: LogoOwner): LogoArrival {

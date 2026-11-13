@@ -9,21 +9,9 @@
 // `TargetGroupingTransformTracker` 的替换规则处理（新过渡到来时，旧过渡在那一刻冻结，新过渡从冻结值读起点）。
 
 import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { HitResult, isHit, isMiss, isTick } from '../../scoring/hitResult.ts'
 import { latestTriggeredBeat } from '../../shell/beatSync.ts'
-
-// framework `osu.Framework/Graphics/Easing.cs` 的枚举序号（逐字核过，见 easing.ts 头注释）
-const EASE_NONE = 0
-const EASE_OUT = 1 // Easing.Out：二次缓出（DefaultEasingFunction.cs:50-52）
-const EASE_IN = 2 // Easing.In：二次缓入
-const EASE_OUT_QUAD = 4
-const EASE_IN_QUINT = 12
-const EASE_OUT_QUINT = 13
-const EASE_IN_SINE = 15
-const EASE_OUT_SINE = 16
-const EASE_IN_OUT_SINE = 17
-const EASE_OUT_ELASTIC_HALF = 26
 
 /** `Precision.DOUBLE_EPSILON`（osu.Framework/Utils/Precision.cs:23，= 1e-7），`Precision.AlmostEquals` 的默认容差。 */
 const PRECISION_EPS = 1e-7
@@ -32,7 +20,7 @@ const PRECISION_EPS = 1e-7
  * 一条过渡在 `tMs` 的值：早于起点取 `from`，到终点及以后取 `to`，中间按缓动插值。`durationMs <= 0` 即瞬时。
  * framework 的 `Transform.Apply` 语义（`Transform.cs` 的 `Apply` 与 `DefaultEasingFunction`）。
  */
-export function tweenValue(from: number, to: number, startMs: number, durationMs: number, easing: number, tMs: number): number {
+export function tweenValue(from: number, to: number, startMs: number, durationMs: number, easing: Easing, tMs: number): number {
   if (tMs < startMs) return from
   if (!(durationMs > 0) || tMs >= startMs + durationMs) return to
   return from + (to - from) * applyEasing(easing, (tMs - startMs) / durationMs)
@@ -60,11 +48,11 @@ export const SHAKE_MAGNITUDE_PX = 8
 function shakeChainValue(startX: number, dtMs: number, duration: number, magnitude: number): number {
   const half = duration / 2
   const segments = [
-    { offsetMs: 0, durationMs: half, easing: EASE_OUT_SINE, target: magnitude },
-    { offsetMs: half, durationMs: duration, easing: EASE_IN_OUT_SINE, target: -magnitude },
-    { offsetMs: half + duration, durationMs: duration, easing: EASE_IN_OUT_SINE, target: magnitude },
-    { offsetMs: half + 2 * duration, durationMs: duration, easing: EASE_IN_OUT_SINE, target: -magnitude },
-    { offsetMs: half + 3 * duration, durationMs: half, easing: EASE_IN_SINE, target: 0 },
+    { offsetMs: 0, durationMs: half, easing: Easing.OutSine, target: magnitude },
+    { offsetMs: half, durationMs: duration, easing: Easing.InOutSine, target: -magnitude },
+    { offsetMs: half + duration, durationMs: duration, easing: Easing.InOutSine, target: magnitude },
+    { offsetMs: half + 2 * duration, durationMs: duration, easing: Easing.InOutSine, target: -magnitude },
+    { offsetMs: half + 3 * duration, durationMs: half, easing: Easing.InSine, target: 0 },
   ]
   let from = startX
   for (const s of segments) {
@@ -202,13 +190,13 @@ export function followPointsBetween(start: FollowPointStart, end: FollowPointEnd
  */
 export function followPointStateAt(p: FollowPoint, tMs: number): { x: number; y: number; alpha: number; scale: number } | null {
   if (tMs < p.fadeInMs || tMs >= p.fadeOutMs + p.timeFadeInMs) return null
-  const x = tweenValue(p.startX, p.endX, p.fadeInMs, p.timeFadeInMs, EASE_OUT, tMs)
-  const y = tweenValue(p.startY, p.endY, p.fadeInMs, p.timeFadeInMs, EASE_OUT, tMs)
-  const scale = tweenValue(1.5 * p.endScale, p.endScale, p.fadeInMs, p.timeFadeInMs, EASE_OUT, tMs)
+  const x = tweenValue(p.startX, p.endX, p.fadeInMs, p.timeFadeInMs, Easing.Out, tMs)
+  const y = tweenValue(p.startY, p.endY, p.fadeInMs, p.timeFadeInMs, Easing.Out, tMs)
+  const scale = tweenValue(1.5 * p.endScale, p.endScale, p.fadeInMs, p.timeFadeInMs, Easing.Out, tMs)
   const alpha =
     tMs < p.fadeOutMs
-      ? tweenValue(0, 1, p.fadeInMs, p.timeFadeInMs, EASE_NONE, tMs)
-      : tweenValue(1, 0, p.fadeOutMs, p.timeFadeInMs, EASE_NONE, tMs)
+      ? tweenValue(0, 1, p.fadeInMs, p.timeFadeInMs, Easing.None, tMs)
+      : tweenValue(1, 0, p.fadeOutMs, p.timeFadeInMs, Easing.None, tMs)
   return { x, y, alpha, scale }
 }
 
@@ -234,7 +222,7 @@ export interface KiaiBeat {
 function kiaiFallOpacity(beat: KiaiBeat, tMs: number): number {
   if (tMs < beat.timeMs) return 0
   const span = Math.max(KIAI_FADE_MS, beat.beatLengthMs - KIAI_FADE_MS)
-  return tweenValue(KIAI_FLASH_OPACITY, 0, beat.timeMs, span, EASE_OUT_SINE, tMs)
+  return tweenValue(KIAI_FLASH_OPACITY, 0, beat.timeMs, span, Easing.OutSine, tMs)
 }
 
 /**
@@ -253,7 +241,7 @@ export function kiaiFlashAlpha(tMs: number, latest: KiaiBeat, previous: KiaiBeat
   const previousAt = (t: number): number => (previous !== null && previous.kiai ? kiaiFallOpacity(previous, t) : 0)
   const riseStart = latest.timeMs - KIAI_EARLY_MS
   if (latest.kiai && tMs >= riseStart && tMs < latest.timeMs) {
-    return tweenValue(previousAt(riseStart), KIAI_FLASH_OPACITY, riseStart, KIAI_EARLY_MS, EASE_OUT_QUINT, tMs)
+    return tweenValue(previousAt(riseStart), KIAI_FLASH_OPACITY, riseStart, KIAI_EARLY_MS, Easing.OutQuint, tMs)
   }
   if (latest.kiai && tMs >= latest.timeMs) return kiaiFallOpacity(latest, tMs)
   return previousAt(tMs)
@@ -307,7 +295,7 @@ export interface FollowCircleStateOut {
 export interface TweenSegment {
   readonly startMs: number
   readonly durationMs: number
-  readonly easing: number
+  readonly easing: Easing
   readonly to: number
 }
 
@@ -387,23 +375,23 @@ export function compileFollowCircle(events: readonly FollowCircleEvent[]): Follo
     }
     switch (ev.kind) {
       case 'press':
-        if (Math.abs(alphaNow) <= PRECISION_EPS) scaleSegments.push({ startMs: t, durationMs: 0, easing: EASE_NONE, to: 1 })
-        scaleSegments.push({ startMs: t, durationMs: 300, easing: EASE_OUT_QUINT, to: FOLLOW_CIRCLE_AREA })
-        alphaSegments.push({ startMs: t, durationMs: 300, easing: EASE_OUT_QUINT, to: 1 })
+        if (Math.abs(alphaNow) <= PRECISION_EPS) scaleSegments.push({ startMs: t, durationMs: 0, easing: Easing.None, to: 1 })
+        scaleSegments.push({ startMs: t, durationMs: 300, easing: Easing.OutQuint, to: FOLLOW_CIRCLE_AREA })
+        alphaSegments.push({ startMs: t, durationMs: 300, easing: Easing.OutQuint, to: 1 })
         break
       case 'release':
-        scaleSegments.push({ startMs: t, durationMs: 150, easing: EASE_OUT_QUINT, to: FOLLOW_CIRCLE_AREA * 1.2 })
-        alphaSegments.push({ startMs: t, durationMs: 150, easing: EASE_OUT_QUINT, to: 0 })
+        scaleSegments.push({ startMs: t, durationMs: 150, easing: Easing.OutQuint, to: FOLLOW_CIRCLE_AREA * 1.2 })
+        alphaSegments.push({ startMs: t, durationMs: 150, easing: Easing.OutQuint, to: 0 })
         break
       case 'end':
-        scaleSegments.push({ startMs: t, durationMs: 300, easing: EASE_OUT_QUINT, to: 1 })
-        alphaSegments.push({ startMs: t, durationMs: 150, easing: EASE_OUT_QUINT, to: 0 })
+        scaleSegments.push({ startMs: t, durationMs: 300, easing: Easing.OutQuint, to: 1 })
+        alphaSegments.push({ startMs: t, durationMs: 150, easing: Easing.OutQuint, to: 0 })
         ended = true
         break
       case 'tick':
         if (pulses) {
-          scaleSegments.push({ startMs: t, durationMs: 40, easing: EASE_OUT_QUINT, to: FOLLOW_CIRCLE_AREA * 1.08 })
-          scaleSegments.push({ startMs: t + 40, durationMs: 200, easing: EASE_OUT_QUINT, to: FOLLOW_CIRCLE_AREA })
+          scaleSegments.push({ startMs: t, durationMs: 40, easing: Easing.OutQuint, to: FOLLOW_CIRCLE_AREA * 1.08 })
+          scaleSegments.push({ startMs: t + 40, durationMs: 200, easing: Easing.OutQuint, to: FOLLOW_CIRCLE_AREA })
         }
         break
     }
@@ -513,11 +501,11 @@ export function writeJudgementText(out: MutableJudgementTextState, variant: Judg
   const text = judgementTextFor(variant, result)
   if (text === null || tMs < hitMs) return false
   out.text = text
-  out.pieceAlpha = tweenValue(1, 0, hitMs, 800, EASE_NONE, tMs)
+  out.pieceAlpha = tweenValue(1, 0, hitMs, 800, Easing.None, tMs)
   if (isMiss(result)) {
-    out.pieceScale = tweenValue(1.6, 1, hitMs, 100, EASE_IN, tMs)
-    out.pieceOffsetY = tweenValue(0, 100, hitMs, 800, EASE_IN_QUINT, tMs)
-    out.pieceRotationDeg = tweenValue(0, 40, hitMs, 800, EASE_IN_QUINT, tMs)
+    out.pieceScale = tweenValue(1.6, 1, hitMs, 100, Easing.In, tMs)
+    out.pieceOffsetY = tweenValue(0, 100, hitMs, 800, Easing.InQuint, tMs)
+    out.pieceRotationDeg = tweenValue(0, 40, hitMs, 800, Easing.InQuint, tMs)
     out.textAlpha = 1
     out.textScaleX = variant === 'argon' ? 1 : 0.85
     out.textScaleY = 1
@@ -527,14 +515,14 @@ export function writeJudgementText(out: MutableJudgementTextState, variant: Judg
   out.pieceOffsetY = 0
   out.pieceRotationDeg = 0
   if (variant === 'argon') {
-    const textScale = tweenValue(1, 1.2, hitMs, 1800, EASE_OUT_QUINT, tMs)
-    out.textAlpha = tweenValue(0, 1, hitMs, 300, EASE_OUT_QUINT, tMs)
+    const textScale = tweenValue(1, 1.2, hitMs, 1800, Easing.OutQuint, tMs)
+    out.textAlpha = tweenValue(0, 1, hitMs, 300, Easing.OutQuint, tMs)
     out.textScaleX = textScale
     out.textScaleY = textScale
     return true
   }
   out.textAlpha = 1
-  out.textScaleX = tweenValue(0.8, 1.2, hitMs, 1800, EASE_OUT_QUINT, tMs)
+  out.textScaleX = tweenValue(0.8, 1.2, hitMs, 1800, Easing.OutQuint, tMs)
   out.textScaleY = 1
   return true
 }
@@ -563,15 +551,15 @@ export type MissPart = 'circle' | 'sliderBody' | 'sliderTail' | 'sliderRepeat' |
 export function missAlphaAt(part: MissPart, missMs: number, tMs: number, spanDurationMs = Infinity): number {
   switch (part) {
     case 'circle':
-      return tweenValue(1, 0, missMs, 100, EASE_NONE, tMs)
+      return tweenValue(1, 0, missMs, 100, Easing.None, tMs)
     case 'sliderBody':
-      return tweenValue(1, 0, missMs, 240, EASE_NONE, tMs)
+      return tweenValue(1, 0, missMs, 240, Easing.None, tMs)
     case 'sliderTail':
-      return tweenValue(1, 0, missMs, 100, EASE_NONE, tMs)
+      return tweenValue(1, 0, missMs, 100, Easing.None, tMs)
     case 'sliderRepeat':
-      return tweenValue(1, 0, missMs, Math.min(300, spanDurationMs), EASE_NONE, tMs)
+      return tweenValue(1, 0, missMs, Math.min(300, spanDurationMs), Easing.None, tMs)
     case 'sliderTick':
-      return tweenValue(1, 0, missMs, 150, EASE_OUT_QUINT, tMs)
+      return tweenValue(1, 0, missMs, 150, Easing.OutQuint, tMs)
   }
 }
 
@@ -593,7 +581,7 @@ export interface ArgonTickMissState {
 
 /**
  * Argon 的 tick miss 圆点在 `tMs` 的状态（`ArgonJudgementPieceSliderTickMiss.cs:41-47` 的 `PlayAnimation`）。
- *   - `ScaleTo(1.4f)` 瞬时，`ScaleTo(1f, 150, Easing.Out)`：`tweenValue(1.4, 1, missMs, 150, EASE_OUT, tMs)`。
+ *   - `ScaleTo(1.4f)` 瞬时，`ScaleTo(1f, 150, Easing.Out)`：`tweenValue(1.4, 1, missMs, 150, Easing.Out, tMs)`。
  *   - `FadeOutFromOne(600)`：默认缓动 `Easing.None`（`TransformableExtensions.cs:315`），线性。
  *   - 圆点颜色是 `colours.ForHitResult(result)`（`:36`），由渲染层按判定结果取色，这里不写色值；混合方式见 `ARGON_TICK_MISS_BLENDING`。
  *   - 只对 LargeTickMiss、IgnoreMiss 成立（`OsuArgonSkinTransformer.cs:36-38` 的路由），其他判定返回 null。
@@ -602,8 +590,8 @@ export interface ArgonTickMissState {
 export function writeArgonTickMiss(out: { scale: number; alpha: number }, result: HitResult, missMs: number, tMs: number): boolean {
   if (result !== HitResult.LargeTickMiss && result !== HitResult.IgnoreMiss) return false
   if (tMs < missMs) return false
-  out.scale = tweenValue(1.4, 1, missMs, 150, EASE_OUT, tMs)
-  out.alpha = tweenValue(1, 0, missMs, 600, EASE_NONE, tMs)
+  out.scale = tweenValue(1.4, 1, missMs, 150, Easing.Out, tMs)
+  out.alpha = tweenValue(1, 0, missMs, 600, Easing.None, tMs)
   return true
 }
 
@@ -645,19 +633,19 @@ export function writeArgonHitCircle(out: MutableArgonHitCircleState, hitMs: numb
   const shrink = 0.8 // :170 shrink_size
   const outerDelay = 150 / 12 // :204 BeginDelayedSequence(flash_in_duration / 12)
   out.flashAlpha = hitLighting
-    ? tweenValue(0, 1, hitMs, 150, EASE_OUT_QUINT, tMs) // :216-217
+    ? tweenValue(0, 1, hitMs, 150, Easing.OutQuint, tMs) // :216-217
     : tMs < hitMs + 150
-      ? tweenValue(0, 1, hitMs, 150, EASE_OUT_QUINT, tMs) // :224
-      : tweenValue(1, 0, hitMs + 150, 150, EASE_OUT_QUINT, tMs) // :225-226
-  out.numberAlpha = tweenValue(1, 0, hitMs, 75, EASE_NONE, tMs)
-  out.fillAlpha = tweenValue(1, 0, hitMs, 150, EASE_OUT_QUINT, tMs)
-  out.borderSizeRatio = tweenValue(1, shrink, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs)
-  out.kiaiSizeRatio = tweenValue(1, shrink, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs)
-  out.kiaiAlpha = tweenValue(1, 0, hitMs, 150, EASE_OUT_QUINT, tMs)
-  out.outerGradientSizeRatio = tweenValue(1, shrink, hitMs + outerDelay, 400, EASE_OUT_ELASTIC_HALF, tMs)
-  out.outerGradientWhite = tweenValue(0, 1, hitMs + outerDelay, 80, EASE_NONE, tMs)
-  out.outerGradientAlpha = tweenValue(1, 0, hitMs + outerDelay + 80, 150, EASE_NONE, tMs)
-  out.wholeAlpha = tweenValue(1, 0, hitMs, hitLighting ? 800 : 640, EASE_OUT_QUAD, tMs)
+      ? tweenValue(0, 1, hitMs, 150, Easing.OutQuint, tMs) // :224
+      : tweenValue(1, 0, hitMs + 150, 150, Easing.OutQuint, tMs) // :225-226
+  out.numberAlpha = tweenValue(1, 0, hitMs, 75, Easing.None, tMs)
+  out.fillAlpha = tweenValue(1, 0, hitMs, 150, Easing.OutQuint, tMs)
+  out.borderSizeRatio = tweenValue(1, shrink, hitMs, 400, Easing.OutElasticHalf, tMs)
+  out.kiaiSizeRatio = tweenValue(1, shrink, hitMs, 400, Easing.OutElasticHalf, tMs)
+  out.kiaiAlpha = tweenValue(1, 0, hitMs, 150, Easing.OutQuint, tMs)
+  out.outerGradientSizeRatio = tweenValue(1, shrink, hitMs + outerDelay, 400, Easing.OutElasticHalf, tMs)
+  out.outerGradientWhite = tweenValue(0, 1, hitMs + outerDelay, 80, Easing.None, tMs)
+  out.outerGradientAlpha = tweenValue(1, 0, hitMs + outerDelay + 80, 150, Easing.None, tMs)
+  out.wholeAlpha = tweenValue(1, 0, hitMs, hitLighting ? 800 : 640, Easing.OutQuad, tMs)
 }
 
 /** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `writeArgonHitCircle`，不分配。 */
@@ -707,7 +695,7 @@ export interface ArgonBorderColourState {
  * `tMs < hitMs` 时 p = 0（纯白、alpha 1）。
  */
 export function writeArgonBorderColour(out: { colourMix: number; topAlpha: number; bottomAlpha: number }, hitMs: number, tMs: number): void {
-  const p = tweenValue(0, 1, hitMs, ARGON_BORDER_FADE_MS, EASE_NONE, tMs)
+  const p = tweenValue(0, 1, hitMs, ARGON_BORDER_FADE_MS, Easing.None, tMs)
   out.colourMix = p
   out.topAlpha = 1 - 0.5 * p
   out.bottomAlpha = 1 - p
@@ -749,7 +737,7 @@ export function splitVerticalAlpha(topAlpha: number, bottomAlpha: number): { fla
  * `argonHitCircleAt().borderSizeRatio` 是同一条缓动、终点 0.8 的比例，不含厚度，渲染层用这个函数。
  */
 export function argonBorderSizeAt(hitMs: number, tMs: number): number {
-  return tweenValue(ARGON_CIRCLE_SIZE, ARGON_CIRCLE_SIZE * 0.8 + ARGON_BORDER_THICKNESS, hitMs, 400, EASE_OUT_ELASTIC_HALF, tMs)
+  return tweenValue(ARGON_CIRCLE_SIZE, ARGON_CIRCLE_SIZE * 0.8 + ARGON_BORDER_THICKNESS, hitMs, 400, Easing.OutElasticHalf, tMs)
 }
 
 /** `Color4Extensions.cs:18-24`：sRGB 编码 → 线性（GAMMA = 2.4）。 */
@@ -844,8 +832,8 @@ const ARGON_RING_START_RATIO = 0.3
 export function writeArgonRingPosition(out: { x: number; y: number }, directionRad: number, distance: number, hitMs: number, tMs: number): void {
   const endX = Math.cos(directionRad) * distance
   const endY = Math.sin(directionRad) * distance
-  out.x = tweenValue(endX * ARGON_RING_START_RATIO, endX, hitMs, 600, EASE_OUT_QUINT, tMs)
-  out.y = tweenValue(endY * ARGON_RING_START_RATIO, endY, hitMs, 600, EASE_OUT_QUINT, tMs)
+  out.x = tweenValue(endX * ARGON_RING_START_RATIO, endX, hitMs, 600, Easing.OutQuint, tMs)
+  out.y = tweenValue(endY * ARGON_RING_START_RATIO, endY, hitMs, 600, Easing.OutQuint, tMs)
 }
 
 /** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `writeArgonRingPosition`，不分配。 */
@@ -857,7 +845,7 @@ export function argonRingPositionAt(directionRad: number, distance: number, hitM
 
 /** 环爆整体的透明度（`:167` `FadeOutFromOne(1000, OutQuint)`）；还要乘判定本体的淡出（`judgementTextAt().pieceAlpha`，`:88`）。 */
 export function argonRingExplosionAlphaAt(hitMs: number, tMs: number): number {
-  return tweenValue(1, 0, hitMs, 1000, EASE_OUT_QUINT, tMs)
+  return tweenValue(1, 0, hitMs, 1000, Easing.OutQuint, tMs)
 }
 
 // ---------------------------------------------------------------------------------------------

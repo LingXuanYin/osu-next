@@ -4,13 +4,10 @@
 // kiai 状态与拍点：官方三者都是 `BeatSyncedContainer`（提前量 0，`BeatSyncedContainer.cs`），由调用方用 `beatSync.ts` 的 `latestTriggeredBeat(controlPoints, 时刻, 0)` 给出最近一拍。
 // 出处（pinned-b11b274d）：`LegacyKiaiGlow.cs`（下称 KG）、`osu.Game/Skinning/LegacyKiaiFlashingDrawable.cs`（下称 KF）、`LegacyCirclePiece.cs:64`（音符圈底层用它）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { isHit } from '../../scoring/hitResult.ts'
 import type { KiaiBeat } from './kiaiFlash.ts'
 import type { TaikoObjectState } from './TaikoRuleset.ts'
-
-const EASING_OUT_QUAD = 4
-const EASING_OUT_SINE = 16
 
 /** `TaikoLegacyHitTarget.SCALE`（`TaikoLegacyHitTarget.cs:19`）：`taiko-glow` 的静止缩放。 */
 export const KIAI_GLOW_SCALE = 0.8
@@ -37,7 +34,7 @@ export function kiaiGlowScaleAt(nowMs: number, latestKiaiHitMs: number | null): 
   if (latestKiaiHitMs === null || nowMs < latestKiaiHitMs) return KIAI_GLOW_SCALE
   const p = (nowMs - latestKiaiHitMs) / KIAI_GLOW_HIT_RETURN_MS
   if (p >= 1) return KIAI_GLOW_SCALE
-  return KIAI_GLOW_SCALE + KIAI_GLOW_HIT_SCALE_BUMP * (1 - applyEasing(EASING_OUT_QUAD, p))
+  return KIAI_GLOW_SCALE + KIAI_GLOW_HIT_SCALE_BUMP * (1 - applyEasing(Easing.OutQuad, p))
 }
 
 /** 把一个判定时刻并进「最近一次 kiai 中的命中」：只看 [现在 − 80 ms, 现在]（更早的放大早已收回），且那一刻在 kiai 中。 */
@@ -100,5 +97,5 @@ export function legacyKiaiFlashAlpha(input: LegacyKiaiFlashInput): number {
   if (tau < 0) return 0
   const fadeMs = legacyKiaiFlashFadeMs(beat.beatLengthMs)
   if (tau >= fadeMs) return 0
-  return LEGACY_KIAI_FLASH_OPACITY * (1 - applyEasing(EASING_OUT_SINE, tau / fadeMs))
+  return LEGACY_KIAI_FLASH_OPACITY * (1 - applyEasing(Easing.OutSine, tau / fadeMs))
 }

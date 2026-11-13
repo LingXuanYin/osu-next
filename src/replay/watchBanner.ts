@@ -1,8 +1,8 @@
 // 27-3a-1：回放横幅（「Watching …」）的纯函数。
 // 官方出处（pinned-b11b274d，回源读过）：
 //   - osu.Game/Screens/Play/ScrollingMessage.cs:25（淡入 2000 ms，OutQuint）、:29-37（每帧 X -= ElapsedFrameTime × 0.05f，即 50 px/s；判断在前）、:41（越过左缘后 X = DrawWidth + 10）。
-// 缓动用本仓现有的实现：src/storyboard/easing.ts 的 applyEasing(13, t)。13 是 OutQuint，见 osu-framework Easing.cs:24 的声明序号。
-import { applyEasing } from '../storyboard/easing.ts'
+// 缓动用本仓现有的实现：src/storyboard/easing.ts 的 applyEasing(Easing.OutQuint, t)。
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { pickRomanisable } from '../i18n/romanisable.ts'
 import { t } from '../i18n/index.ts'
 import { ReplayStrings } from '../i18n/strings/replay.ts'
@@ -35,7 +35,6 @@ export function bannerParts(playerName: string, beatmapTitle: string, dateText: 
   }
   return parts
 }
-const EASING_OUT_QUINT = 13
 /** :34 `ElapsedFrameTime × 0.05f`：0.05f 是 float 字面量。 */
 const SCROLL_PX_PER_MS = Math.fround(0.05)
 
@@ -45,7 +44,7 @@ const SCROLL_PX_PER_MS = Math.fround(0.05)
  */
 export function bannerFadeInAlpha(elapsedMs: number): number {
   const t = Math.min(Math.max(elapsedMs / BANNER_FADE_IN_MS, 0), 1)
-  return applyEasing(EASING_OUT_QUINT, t)
+  return applyEasing(Easing.OutQuint, t)
 }
 
 /**

@@ -9,12 +9,7 @@
 // 阻尼用 `clockInterpolation.ts` 的 `dampContinuously`（逐字对应 `Interpolation.DampContinuously`，framework `Interpolation.cs:47-51`），不另写一份。
 
 import { dampContinuously } from '../../engine/clockInterpolation.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** 缓动序号（`storyboard/easing.ts` 数组下标，与 framework `Easing` 枚举一致）：None = 0、OutQuad = 4、OutQuint = 13。 */
-const EASING_NONE = 0
-const EASING_OUT_QUAD = 4
-const EASING_OUT_QUINT = 13
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** `DefaultSwell.cs:25` `target_ring_scale`。 */
 export const SWELL_TARGET_RING_SCALE = 5
@@ -80,7 +75,7 @@ export function advanceSwellExpanding(state: SwellExpandingState, completion: nu
  */
 export function swellTargetRingScale(elapsedMs: number): number {
   const p = clamp01((elapsedMs - SWELL_TARGET_RING_DELAY_MS) / SWELL_TARGET_RING_DURATION_MS)
-  return 1 + (SWELL_TARGET_RING_SCALE - 1) * applyEasing(EASING_OUT_QUINT, p)
+  return 1 + (SWELL_TARGET_RING_SCALE - 1) * applyEasing(Easing.OutQuint, p)
 }
 
 /**
@@ -90,8 +85,8 @@ export function swellTargetRingScale(elapsedMs: number): number {
 export function swellBodyJudgementFade(elapsedMs: number): { readonly alpha: number; readonly scale: number } {
   const p = clamp01(elapsedMs / SWELL_BODY_FADE_MS)
   return {
-    alpha: 1 - applyEasing(EASING_OUT_QUAD, p),
-    scale: 1 + (SWELL_BODY_FADE_SCALE - 1) * applyEasing(EASING_NONE, p),
+    alpha: 1 - applyEasing(Easing.OutQuad, p),
+    scale: 1 + (SWELL_BODY_FADE_SCALE - 1) * applyEasing(Easing.None, p),
   }
 }
 

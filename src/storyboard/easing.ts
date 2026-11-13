@@ -6,6 +6,52 @@
 // 输入 `time` 与输出都是 [0,1] 归一化后的进度（调用方负责把 `(now-start)/duration` 传进来）；
 // 越界输入（time<0 或 >1）沿用官方公式本身的外推行为，不做额外 clamp——命令求值层
 // （`evaluate.ts`）已经保证只在 `[startTime,endTime]` 区间内才会算出 (0,1) 内的 time。
+//
+// 全仓用缓动都从这里取 `Easing.<官方名字>`，不再各自声明序号常量：序号写错一位会静默换成另一条曲线，
+// 具名之后写错名字是编译错误。`applyEasing` 的参数类型就是 `Easing`；故事板文件里的裸整数在解析处
+// 过一遍 `toEasing`（系统边界）。
+
+/** osu-framework `Easing` 枚举（`osu.Framework/Graphics/Easing.cs`）：名字与序号逐字照抄，序号就是故事板命令里那个整数字段的取值。 */
+export const Easing = {
+  None: 0,
+  Out: 1,
+  In: 2,
+  InQuad: 3,
+  OutQuad: 4,
+  InOutQuad: 5,
+  InCubic: 6,
+  OutCubic: 7,
+  InOutCubic: 8,
+  InQuart: 9,
+  OutQuart: 10,
+  InOutQuart: 11,
+  InQuint: 12,
+  OutQuint: 13,
+  InOutQuint: 14,
+  InSine: 15,
+  OutSine: 16,
+  InOutSine: 17,
+  InExpo: 18,
+  OutExpo: 19,
+  InOutExpo: 20,
+  InCirc: 21,
+  OutCirc: 22,
+  InOutCirc: 23,
+  InElastic: 24,
+  OutElastic: 25,
+  OutElasticHalf: 26,
+  OutElasticQuarter: 27,
+  InOutElastic: 28,
+  InBack: 29,
+  OutBack: 30,
+  InOutBack: 31,
+  InBounce: 32,
+  OutBounce: 33,
+  InOutBounce: 34,
+  OutPow10: 35,
+} as const
+
+export type Easing = (typeof Easing)[keyof typeof Easing]
 
 const ELASTIC_CONST = (2 * Math.PI) / 0.3
 const ELASTIC_CONST2 = 0.3 / 4
@@ -34,7 +80,7 @@ function outBounce(time: number): number {
 }
 
 /** 逐字对应 `Easing` 枚举的声明顺序（`osu.Framework/Graphics/Easing.cs`）。数组下标就是
- *  故事板命令里那个整数字段的合法取值范围（0..34）。 */
+ *  故事板命令里那个整数字段的合法取值范围（0..35），与上面的 `Easing` 常量同一份序号（单测逐项对照官方声明顺序）。 */
 const EASING_FUNCTIONS: ReadonlyArray<(t: number) => number> = [
   // 0 None
   (t) => t,
@@ -160,9 +206,15 @@ const EASING_FUNCTIONS: ReadonlyArray<(t: number) => number> = [
   },
 ]
 
-/** 归一化进度 `time`（一般来自 `(now-start)/duration`，未 clamp）套上 easing 序号对应的曲线。
- *  未知/越界序号退化成 `None`（线性）——总函数原则，不因为一个非法 easing 整行报废求值。 */
-export function applyEasing(easing: number, time: number): number {
-  const fn = EASING_FUNCTIONS[easing]
-  return fn ? fn(time) : time
+/** 归一化进度 `time`（一般来自 `(now-start)/duration`，未 clamp）套上 easing 对应的曲线。 */
+export function applyEasing(easing: Easing, time: number): number {
+  return EASING_FUNCTIONS[easing]!(time)
+}
+
+/**
+ * 故事板文件里的裸整数收成 `Easing`：未知 / 越界 / 非整数一律是 `None`（线性）——官方 `DefaultEasingFunction.ApplyEasing`
+ * 的 `default` 分支返回 `time`，不因为一个非法 easing 整行报废求值。只在解析处（系统边界）用。
+ */
+export function toEasing(value: number): Easing {
+  return Number.isInteger(value) && value >= 0 && value < EASING_FUNCTIONS.length ? (value as Easing) : Easing.None
 }

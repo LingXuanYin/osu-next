@@ -20,6 +20,12 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+/** 夹到 [0, 1]，NaN 当 0。界面动画的进度、透明度共用这一份。 */
+export function clamp01(value: number): number {
+  if (!(value > 0)) return 0;
+  return value > 1 ? 1 : value;
+}
+
 /** 以 4 为底的对数，四模式连击分公式共用（`Math.Log(x, 4)`）。 */
 export function log4(value: number): number {
   return Math.log(value) / Math.log(4);

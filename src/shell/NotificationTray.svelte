@@ -346,7 +346,7 @@
   }
 
   .is-error {
-    border-color: var(--judgement-miss, #ff4d6d);
+    border-color: var(--judgement-miss);
   }
 
   /* 38h：进度卡的图标区（官方 `IconContent`，宽 40，`Notification.cs:170-174`）。贴着卡片左边铺满整个高度；`overflow: hidden` 让它的直角跟着卡片的圆角走。

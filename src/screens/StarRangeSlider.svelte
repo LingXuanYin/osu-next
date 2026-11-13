@@ -352,13 +352,4 @@
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
-
-  @media (prefers-reduced-motion: reduce) {
-    .ss-star-range-dim,
-    .ss-star-range-frame,
-    .ss-star-range-nub,
-    .ss-star-range-nub-shape {
-      transition: none;
-    }
-  }
 </style>

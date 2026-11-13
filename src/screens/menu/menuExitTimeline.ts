@@ -13,10 +13,7 @@
 // 没有整组缩放与淡出；supporterDisplay 没有对应元素（全仓 grep 无 supporter）。这些量照算，接线时再决定用不用。
 // 静止值：整屏 1、按钮宽 1、按钮 alpha 1、侧翼 1、底部缩放 1、底部与支持者 alpha 1，按钮行 0。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-import { EASING_NONE } from '../loader/loaderTimeline.ts'
-import { EASING_OUT_QUINT } from '../../engine/backdrop/dimTransition.ts'
-import { EASING_IN_SINE } from '../sharedLogo/logoHandoff.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** 整屏 400 ms（MainMenu.cs:367 的 FADE_OUT_DURATION 在 :54）。 */
 const SCREEN_MS = 400
@@ -71,15 +68,15 @@ function progress(tMs: number, durationMs: number): number {
 
 /** D319 的主菜单退场在 tMs（自退场开始起的毫秒数）的各个量。tMs 小于 0 按 0 算。 */
 export function menuExitAt(tMs: number): MenuExitFrame {
-  const rowAndWidth = applyEasing(EASING_IN_SINE, progress(tMs, ROW_AND_WIDTH_MS))
+  const rowAndWidth = applyEasing(Easing.InSine, progress(tMs, ROW_AND_WIDTH_MS))
   return {
-    screenAlpha: 1 - applyEasing(EASING_IN_SINE, progress(tMs, SCREEN_MS)),
+    screenAlpha: 1 - applyEasing(Easing.InSine, progress(tMs, SCREEN_MS)),
     buttonRowX: ROW_TRAVEL_X * rowAndWidth,
     buttonWidthFactor: 1 - rowAndWidth,
-    buttonAlpha: 1 - applyEasing(EASING_NONE, progress(tMs, BUTTON_ALPHA_MS)),
-    sideFlashAlpha: 1 - applyEasing(EASING_OUT_QUINT, progress(tMs, SIDE_FLASH_MS)),
-    bottomElementsScale: 1 + (BOTTOM_SCALE_TO - 1) * applyEasing(EASING_OUT_QUINT, progress(tMs, BOTTOM_SCALE_MS)),
-    bottomElementsAlpha: 1 - applyEasing(EASING_OUT_QUINT, progress(tMs, FADE_OUT_500_MS)),
-    supporterAlpha: 1 - applyEasing(EASING_OUT_QUINT, progress(tMs, FADE_OUT_500_MS)),
+    buttonAlpha: 1 - applyEasing(Easing.None, progress(tMs, BUTTON_ALPHA_MS)),
+    sideFlashAlpha: 1 - applyEasing(Easing.OutQuint, progress(tMs, SIDE_FLASH_MS)),
+    bottomElementsScale: 1 + (BOTTOM_SCALE_TO - 1) * applyEasing(Easing.OutQuint, progress(tMs, BOTTOM_SCALE_MS)),
+    bottomElementsAlpha: 1 - applyEasing(Easing.OutQuint, progress(tMs, FADE_OUT_500_MS)),
+    supporterAlpha: 1 - applyEasing(Easing.OutQuint, progress(tMs, FADE_OUT_500_MS)),
   }
 }

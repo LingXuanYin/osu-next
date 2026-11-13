@@ -4,8 +4,9 @@
 import { BufferImageSource, Texture } from 'pixi.js'
 import type { Command, CommandGroup, Storyboard, StoryboardElement, StoryboardLayer, StoryboardOrigin, StoryboardSprite, StoryboardVideo, Vec2, Colour } from '../../storyboard/types.ts'
 import type { StoryboardVideoHost, VideoElementLike } from './storyboardVideoEntity.ts'
+import { Easing } from '../../storyboard/easing.ts'
 
-export function cmd<T>(startTime: number, endTime: number, startValue: T, endValue: T, easing = 0): Command<T> {
+export function cmd<T>(startTime: number, endTime: number, startValue: T, endValue: T, easing: Easing = Easing.None): Command<T> {
   return { easing, startTime, endTime, startValue, endValue }
 }
 

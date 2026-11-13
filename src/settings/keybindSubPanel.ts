@@ -10,9 +10,6 @@ import { formatSlot } from './keybindEditorLogic.ts'
 import type { KeyChord, Slot } from './keybinds.ts'
 import { matchesFilterTerms } from './settingsSearch.ts'
 
-/** 官方 `Easing.OutQuint`（`SettingsOverlay.cs:113` 等处的缓动名）。 */
-export const EASING_OUT_QUINT = 'OutQuint' as const
-
 /** 侧栏收起宽度（`SettingsSidebar.cs:22` CONTRACTED_WIDTH = 70）。 */
 export const SIDEBAR_COLLAPSED_WIDTH = 70
 /** 侧栏展开宽度（`SettingsSidebar.cs:23` EXPANDED_WIDTH = 170）。 */

@@ -2,14 +2,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EASING_OUT_QUINT, Tween, dimToTint } from './dimTransition.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
-
-test('EASING_OUT_QUINT 指向 easing.ts 里的 OutQuint（序号 13：1-(1-t)^5）', () => {
-  // 独立推导：OutQuint(0.5) = 1 - 0.5^5 = 0.96875；OutQuint(0.2) = 1 - 0.8^5 = 0.67232。
-  assert.ok(Math.abs(applyEasing(EASING_OUT_QUINT, 0.5) - 0.96875) < 1e-12)
-  assert.ok(Math.abs(applyEasing(EASING_OUT_QUINT, 0.2) - 0.67232) < 1e-12)
-})
+import { Tween, dimToTint } from './dimTransition.ts'
 
 test('Tween：初值、snap、到位后恰好等于目标（可直接比相等）', () => {
   const t = new Tween(3)

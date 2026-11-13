@@ -14,6 +14,7 @@
 import { selectOption } from './helpers/dropdown'
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
+import zhShell from '../src/i18n/locales/zh/shell.ts'
 import { gotoSongSelect } from './helpers/navigation'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -148,6 +149,16 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
     await expect(overlay(page)).toHaveAttribute('data-selected', 'master')
     // 拔线：`handleAction` 的 nextVolumeMeter / previousVolumeMeter 去掉 `if (!visible) return false` → 第一句「隐藏时 Alt+→ 不出浮层」红；
     //       `cycle` 的顺序改成 master → effect → music → 「Master 的下一个是 Music」红。
+  })
+
+  // 51 R3（R2 交回 1）：三个仪表下方的标签是文字（曾渲染成 `[object Object]`：`VolumeOverlay.svelte` 的 `{meter.name}` 漏了 `t()`）。
+  // 标签一直在 DOM 里，与浮层是否可见无关，所以不按键、一次读完——浮层约 1 秒后收起，本机每个往返 200 ms 左右，放进 T3 的按键序列里会被收起掐断。
+  // 配置的 locale 是 zh-CN，期望取中文表里的值。
+  test('T3b 三个仪表下方的标签是文字：音效 / 主音量 / 音乐，不是 [object Object]', async ({ page }) => {
+    await gotoSongSelect(page)
+    const labels = await page.evaluate(() => ['effect', 'master', 'music'].map((id) => document.querySelector(`[data-testid="volume-meter-label-${id}"]`)?.textContent ?? null))
+    expect(labels).toEqual([zhShell['shell.volume.effect'], zhShell['shell.volume.master'], zhShell['shell.volume.music']])
+    // 拔线：`VolumeOverlay.svelte` 的 `{t(meter.name)}` 改回 `{meter.name}` → 读到 [object Object]，红。
   })
 
   test('T4 静音（Ctrl+F4）：出浮层、总线主音量为 0；设置里的主音量不变；再按恢复；刷新后不静音（运行时状态，不落盘）', async ({ page }) => {

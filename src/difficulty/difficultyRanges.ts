@@ -30,6 +30,15 @@ export function difficultyRange(difficulty: number, min: number, mid: number, ma
 }
 
 /**
+ * 官方 `IBeatmapDifficultyInfo.InverseDifficultyRange(double difficultyValue, double diff0, double diff5, double diff10)`
+ * （`IBeatmapDifficultyInfo.cs:132-137`）：`difficultyRange` 的反函数，把范围里的值映射回产生它的难度。选歌页的显示难度（变速后的 AR / OD）用它。
+ */
+export function inverseDifficultyRange(mappedValue: number, min: number, mid: number, max: number): number {
+  const sameSign = Math.sign(mappedValue - mid) === Math.sign(max - mid)
+  return sameSign ? ((mappedValue - mid) / (max - mid)) * 5 + 5 : ((mappedValue - mid) / (mid - min)) * 5 + 5
+}
+
+/**
  * 官方 `IBeatmapDifficultyInfo.DifficultyRangeInt`：同上，但 `(int)` 截断（C# int 转换向零截断，
  * 用 `Math.trunc` 而非 `Math.floor`——对 preempt 这类恒正值两者等价，但极端 mod 组合可能让 AR 超出
  * [0,10] 甚至让 preempt 落到 0 或负数，这时向零截断与向下取整会分叉）。

@@ -49,26 +49,8 @@ export function previewPlan(input: PreviewInput): PreviewPlan {
   }
 }
 
-// ---- 版式与时序（`SettingsToolboxGroup.cs`、`PlayerLoader.cs:208`、`:239-278`）-------------------------------------------
-// 右栏：宽 = 组宽 + 内边距 × 2（`PlayerLoader.cs:244`），底部让出页脚（`:246-248`，调用方用页脚高度），滚动容器里组间距 20、内边距 25（`:265-270`）。
-// 组：宽 270（`SettingsToolboxGroup.cs:26`）、圆角 5（`:30`）、标题栏高 30（`:29`）、内容内边距水平 10 / 上 5 / 下 10 与条目间距 15（`:42-43`）。
-// 条目：左侧 20 px 是官方「恢复默认」按钮的槽（`SettingsItem.cs:197-200`），右侧留白 20（`:193`）；槽本身归 32f，这里只留出位置。
-
-export const SIDE_COLUMN_PADDING = 25
-export const GROUP_WIDTH = 270
-export const SIDE_COLUMN_WIDTH = GROUP_WIDTH + SIDE_COLUMN_PADDING * 2
-export const GROUP_SPACING = 20
-export const GROUP_HEADER_HEIGHT = 30
-export const GROUP_CORNER_RADIUS = 5
-export const GROUP_CONTENT_PADDING = { horizontal: 10, top: 5, bottom: 10 } as const
-export const GROUP_ITEM_SPACING = 15
-export const ITEM_GUTTER = 20
-/** 展开 / 折叠时内容高度的过渡（`:28`，OutQuint，`:184-186`、`:190-191`）。 */
-export const GROUP_EXPAND_MS = 250
-/** 标题变灰与变白的过渡（`:194`，OutQuint）。 */
-export const GROUP_TITLE_FADE_MS = 200
-/** 组背景与展开钮随指针进出的淡入淡出（`:199`，OutQuint）。 */
-export const GROUP_FADE_MS = 500
+// ---- 组的展开 / 折叠与悬停状态（`SettingsToolboxGroup.cs`）----------------------------------------------------------
+// 版式与时序（宽 270、圆角 5、标题栏 30、间距、过渡时长）只写在 `LoaderSettingsGroup` / `LoaderSettingsColumn` / `LoaderSettingsGroups` 三个组件的样式里，这里不留第二份。
 
 export interface GroupInput {
   /** 官方 `Expanded`（缺省 true，`:46`），展开钮切换它。 */

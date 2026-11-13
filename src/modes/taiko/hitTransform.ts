@@ -13,20 +13,9 @@
 //     FadeTo(0.9).FadeOut(500, OutQuint)，起点 HitStateUpdateTime。它是 Argon 的子层，旧版皮肤不画（调用方决定）。
 //   - rate：:184 `Math.Abs(GetTrueGameplayRate() ?? Clock.Rate)`，由调用方传入。
 //
-// 缓动用本仓 `src/storyboard/easing.ts` 的 `applyEasing`（逐字移植，序号见下面的常量）。
+// 缓动用本仓 `src/storyboard/easing.ts` 的 `applyEasing`（逐字移植）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** 框架 `Easing` 枚举的序号（`osu.Framework/Graphics/Easing.cs` 声明顺序，与 easing.ts 的数组下标一致）。 */
-const EASE_NONE = 0
-/** `Easing.Out`：t(2−t)，即 OutQuad 形式（easing.ts 下标 1）。 */
-const EASE_OUT = 1
-/** `Easing.In`：t²，即 InQuad 形式（easing.ts 下标 2）。 */
-const EASE_IN = 2
-/** `Easing.OutQuad`（easing.ts 下标 4）。 */
-const EASE_OUT_QUAD = 4
-/** `Easing.OutQuint`（easing.ts 下标 13）。 */
-const EASE_OUT_QUINT = 13
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** 漏判淡出时长：命中动画开着时（DrawableHit.cs:170 pinned；fetched-fc819e0:172 三元式的开的一支）。 */
 const MISS_FADE_MS = 100
@@ -114,12 +103,12 @@ export function hitTransformAt(input: HitTransformInput): HitTransform {
   }
 
   const length = GRAVITY_TIME_MS * (input.rateAdjusted ? 1 : input.rate)
-  const scale = 1 + (HIT_SCALE_TARGET - 1) * applyEasing(EASE_OUT_QUAD, clamp01(tau / (2 * length)))
+  const scale = 1 + (HIT_SCALE_TARGET - 1) * applyEasing(Easing.OutQuad, clamp01(tau / (2 * length)))
   const offsetUnits =
     tau <= length
-      ? -GRAVITY_TRAVEL_UNITS * applyEasing(EASE_OUT, tau / length)
-      : -GRAVITY_TRAVEL_UNITS + (FALL_TARGET_UNITS + GRAVITY_TRAVEL_UNITS) * applyEasing(EASE_IN, clamp01((tau - length) / (2 * length)))
-  const whiteFlashAlpha = WHITE_FLASH_ALPHA * (1 - applyEasing(EASE_OUT_QUINT, clamp01(tau / WHITE_FLASH_FADE_MS)))
+      ? -GRAVITY_TRAVEL_UNITS * applyEasing(Easing.Out, tau / length)
+      : -GRAVITY_TRAVEL_UNITS + (FALL_TARGET_UNITS + GRAVITY_TRAVEL_UNITS) * applyEasing(Easing.In, clamp01((tau - length) / (2 * length)))
+  const whiteFlashAlpha = WHITE_FLASH_ALPHA * (1 - applyEasing(Easing.OutQuint, clamp01(tau / WHITE_FLASH_FADE_MS)))
 
   return {
     alpha: 1 - clamp01(tau / HIT_FADE_MS),

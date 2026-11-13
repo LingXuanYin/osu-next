@@ -23,7 +23,8 @@
   // 修复轮 3 item 2 / 05b 关票修复轮 item 3：从曲库垫底（整库入队、随机起播一首）——只读 storage 层，
   // 不依赖 `SongSelect.svelte` 的 UI 状态，见 `bootstrapJukeboxFromLibrary()` 头注释。
   import { library, type StoredBeatmapSetMeta } from '../../storage/library.ts'
-  import { loadOsz, getArchiveFile } from '../../beatmap/osz.ts'
+  import { loadOsz, type BeatmapArchive } from '../../beatmap/osz.ts'
+  import { jukeboxTrackFor } from '../jukeboxTrack.ts'
   // 修复轮 1 item 5（leader 裁定 2026-09-23）：官方默认 `MenuBackgroundSource = Skin`
   // （`OsuConfigManager.cs:195`），`SkinBackground.cs:22` 的 `skin.GetTexture('menu-background')`。
   // 只读调用 `currentSkin`（全站唯一皮肤状态，`src/skin/currentSkin.ts`），不改 `src/skin/**`
@@ -71,10 +72,9 @@
   import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
   import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
-  // 官方 `Easing.In`（序号 2）：Initial → TopLevel 展开时 logo 的缩放与跟踪都是 `In`（`ButtonSystem.cs:493、:496`）。
-  import { EASING_IN } from '../../audio/musicDuck.ts'
   import { metadataText, t } from '../../i18n/index.ts'
   import { MenuStrings } from '../../i18n/strings/menu.ts'
+  import { Easing } from '../../storyboard/easing.ts'
 
   /** Initial → TopLevel 的展开时长（`ButtonSystem.cs:493`：`logo.ScaleTo(0.5, 200, In)`，`:496` 同为 200 ms）。 */
   const LOGO_EXPAND_MS = 200
@@ -82,7 +82,6 @@
   const LOGO_TOP_LEVEL_SCALE = 0.5
   /** TopLevel → Initial 收起：`logo.MoveTo(0.5, 800, OutExpo)`、`ScaleTo(1, 800, OutExpo)`（`ButtonSystem.cs:467-473`）。OutExpo 序号 19。 */
   const LOGO_COLLAPSE_MS = 800
-  const EASING_OUT_EXPO = 19
 
   interface Props {
     onPlay: () => void
@@ -451,27 +450,13 @@
   function trackFor(setMeta: StoredBeatmapSetMeta): JukeboxTrack | null {
     const diff = setMeta.sets[0] // 官方 `Beatmaps.FirstOrDefault()`（`MusicController.cs:363`）。
     if (!diff) return null
-    return {
-      id: setMeta.id,
-      title: diff.title,
-      artist: diff.artist || undefined,
-      titleUnicode: diff.titleUnicode,
-      artistUnicode: diff.artistUnicode,
-      previewTime: diff.previewTime,
-      lengthMs: diff.lengthMs,
-      diffKey: diff.difficultyFilename,
-      load: async () => {
-        const raw = await library.raw.get(setMeta.id)
-        if (!raw) throw new Error(`Raw data of beatmap set ${setMeta.id} not found`)
-        const archive = await loadOsz(raw.data)
-        const audioBytes = getArchiveFile(archive, diff.audioFilename)
-        if (!audioBytes) throw new Error(`Beatmap set ${setMeta.id} is missing the audio file ${diff.audioFilename}`)
-        const handle = archive.difficulties.get(diff.difficultyFilename)
-        const beatmap = handle ? await handle.load() : null
-        if (!beatmap) throw new Error(`Failed to parse difficulty ${diff.difficultyFilename} of beatmap set ${setMeta.id}`)
-        return { audioBytes, controlPoints: beatmap.controlPoints }
-      },
-    }
+    // 字段搬运与惰性 `load` 体与选歌页共用（`jukeboxTrack.ts`）；每首只放一次，归档不缓存。
+    return jukeboxTrackFor(setMeta.id, diff, loadArchiveUncached)
+  }
+
+  async function loadArchiveUncached(setId: string): Promise<BeatmapArchive | null> {
+    const raw = await library.raw.get(setId)
+    return raw ? loadOsz(raw.data) : null
   }
 
   async function bootstrapJukeboxFromLibrary(): Promise<void> {
@@ -736,7 +721,7 @@
       stateKey: () => (menuState.stage === 'topLevel' ? 'TopLevel' : 'Initial'),
       // 状态键变的这一刻 `expanded` 已经是新状态，所以读到的是「刚进入的那个状态」的补间。
       get stateTween() {
-        return expanded ? { ms: LOGO_EXPAND_MS, easing: EASING_IN } : { ms: LOGO_COLLAPSE_MS, easing: EASING_OUT_EXPO }
+        return expanded ? { ms: LOGO_EXPAND_MS, easing: Easing.In } : { ms: LOGO_COLLAPSE_MS, easing: Easing.OutExpo }
       },
       onActivate: handleActivateLogo,
       // D308：占位宽度每帧跟着 logo 当前的球径（`LogoTrackingContainer.cs:94`）。
@@ -931,8 +916,8 @@
     width: 100%;
     height: 100vh;
     background:
-      radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue, 268) 22% 16%), transparent 60%),
-      linear-gradient(175deg, var(--ov-background4, #100f16), var(--ov-background6, #08080a) 70%);
+      radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue) 22% 16%), transparent 60%),
+      linear-gradient(175deg, var(--ov-background4), var(--ov-background6) 70%);
   }
   .menu-stage.is-kiai {
     --mm-kiai: 1;

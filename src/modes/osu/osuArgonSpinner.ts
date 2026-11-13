@@ -11,13 +11,7 @@
 // 「帧时间」取相邻两次 `step` 的谱面时间差的绝对值（官方的 `Time.Elapsed` 在游戏时钟下也是这个量；暂停时为 0，回退时官方取 `Math.Abs`）。
 
 import { lerpColourViaLinearRgb, tweenValue } from './osuFeedbackCurves.ts'
-
-// framework `Easing` 枚举序号（`storyboard/easing.ts` 头注释）
-const EASE_NONE = 0
-const EASE_OUT = 1
-const EASE_IN = 2
-const EASE_OUT_QUINT = 13
-const EASE_OUT_EXPO = 19
+import { Easing } from '../../storyboard/easing.ts'
 
 /** 盘的直径（osu!px）：`DrawableSpinner` 里的 `AspectContainer`（`RelativeSizeAxes = Y`）取游玩区的高 384，`ArgonSpinnerDisc` 是它的 Both 相对尺寸。 */
 export const ARGON_SPINNER_SIZE = 384
@@ -132,8 +126,8 @@ export class ArgonSpinnerAnimator {
       const u = Math.max(0, nowMs - this.flashStartMs)
       this.fillAlpha =
         u < FLASH_RISE_MS
-          ? tweenValue(this.flashFromAlpha, FLASH_PEAK_ALPHA, 0, FLASH_RISE_MS, EASE_OUT_EXPO, u)
-          : tweenValue(FLASH_PEAK_ALPHA, TRACKING_ALPHA, FLASH_RISE_MS, FLASH_FALL_MS, EASE_OUT_QUINT, u)
+          ? tweenValue(this.flashFromAlpha, FLASH_PEAK_ALPHA, 0, FLASH_RISE_MS, Easing.OutExpo, u)
+          : tweenValue(FLASH_PEAK_ALPHA, TRACKING_ALPHA, FLASH_RISE_MS, FLASH_FALL_MS, Easing.OutQuint, u)
     } else {
       this.fillAlpha = this.fillBase
     }
@@ -162,8 +156,8 @@ const END_ANIMATION_MS = 320
 function discScaleBase(t: number, times: ArgonSpinnerTimes): number {
   const t0 = times.startMs - times.preemptMs
   const p = times.preemptMs
-  if (t >= t0 + p) return tweenValue(0.2, 1, t0 + p, p / 2, EASE_OUT_QUINT, t)
-  return tweenValue(0, 0.2, t0 + p / 2, p / 4, EASE_OUT_QUINT, t)
+  if (t >= t0 + p) return tweenValue(0.2, 1, t0 + p, p / 2, Easing.OutQuint, t)
+  return tweenValue(0, 0.2, t0 + p / 2, p / 4, Easing.OutQuint, t)
 }
 
 /** 盘（`disc`）的缩放。出现：`t0 + P/2` 起 P/4 内到 0.2，`t0 + P`（转盘开始）起 P/2 内到 1（都是 OutQuint）。结束（取转盘结束时刻为判定时刻）：Hit 320 ms `Out` 到 1.2，Miss 320 ms `In` 到 0.8，起点是那一刻的当前值。 */
@@ -171,30 +165,30 @@ export function argonDiscScaleAt(t: number, times: ArgonSpinnerTimes, end: Argon
   if (end === 'idle' || t < times.endMs) return discScaleBase(t, times)
   const from = discScaleBase(times.endMs, times)
   return end === 'hit'
-    ? tweenValue(from, 1.2, times.endMs, END_ANIMATION_MS, EASE_OUT, t)
-    : tweenValue(from, 0.8, times.endMs, END_ANIMATION_MS, EASE_IN, t)
+    ? tweenValue(from, 1.2, times.endMs, END_ANIMATION_MS, Easing.Out, t)
+    : tweenValue(from, 0.8, times.endMs, END_ANIMATION_MS, Easing.In, t)
 }
 
 /** 中心环（`centre`）的缩放：`t0 + P/2` 起 P/4 内到 0.3，`t0 + P` 起 P/2 内到 0.8（OutQuint）。 */
 export function argonCentreScaleAt(t: number, times: ArgonSpinnerTimes): number {
   const t0 = times.startMs - times.preemptMs
   const p = times.preemptMs
-  if (t >= t0 + p) return tweenValue(0.3, 0.8, t0 + p, p / 2, EASE_OUT_QUINT, t)
-  return tweenValue(0, 0.3, t0 + p / 2, p / 4, EASE_OUT_QUINT, t)
+  if (t >= t0 + p) return tweenValue(0.3, 0.8, t0 + p, p / 2, Easing.OutQuint, t)
+  return tweenValue(0, 0.3, t0 + p / 2, p / 4, Easing.OutQuint, t)
 }
 
 /** 刻度容器的环境旋转（度）：`t0 + P/2` 起 `P + 持续时间` 内线性（无缓动）转到 `25 × 持续时间 / 2000`（`:230`）。 */
 function ticksAmbientDeg(t: number, times: ArgonSpinnerTimes): number {
   const t0 = times.startMs - times.preemptMs
   const duration = times.endMs - times.startMs
-  return tweenValue(0, (25 * duration) / 2000, t0 + times.preemptMs / 2, times.preemptMs + duration, EASE_NONE, t)
+  return tweenValue(0, (25 * duration) / 2000, t0 + times.preemptMs / 2, times.preemptMs + duration, Easing.None, t)
 }
 
 /** 刻度容器（`ticksContainer`）的旋转角（度）。Hit 时从结束时刻的角度起再转 180°（320 ms 线性，取代继续的环境旋转，`:252`）。不含「随转盘旋转量转」的那一份（`ticks.Rotation = RotationTracker.Rotation`），两者相加。 */
 export function argonTicksRotationDeg(t: number, times: ArgonSpinnerTimes, end: ArgonSpinnerEnd): number {
   if (end !== 'hit' || t < times.endMs) return ticksAmbientDeg(t, times)
   const from = ticksAmbientDeg(times.endMs, times)
-  return tweenValue(from, from + 180, times.endMs, END_ANIMATION_MS, EASE_NONE, t)
+  return tweenValue(from, from + 180, times.endMs, END_ANIMATION_MS, Easing.None, t)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -257,13 +251,13 @@ export function writeArgonBonusCounter(out: MutableArgonBonusCounter, t: number,
   const u = t - changeMs
   if (bonusScore === maxBonusScore) {
     out.text = 'MAX'
-    out.scale = tweenValue(1.5, 2.8, 0, 1000, EASE_OUT_QUINT, u)
-    out.alpha = tweenValue(1, 0, 0, 500, EASE_NONE, u)
+    out.scale = tweenValue(1.5, 2.8, 0, 1000, Easing.OutQuint, u)
+    out.alpha = tweenValue(1, 0, 0, 500, Easing.None, u)
     out.colour = u >= 400 ? WHITE : lerpColourViaLinearRgb(BONUS_MAX_FLASH_COLOUR, WHITE, u / 400)
     return
   }
   out.text = String(bonusScore)
-  out.scale = tweenValue(1.5, 1, 0, 1000, EASE_OUT_QUINT, u)
-  out.alpha = tweenValue(1, 0, 0, 1500, EASE_NONE, u)
+  out.scale = tweenValue(1.5, 1, 0, 1000, Easing.OutQuint, u)
+  out.alpha = tweenValue(1, 0, 0, 1500, Easing.None, u)
   out.colour = WHITE
 }

@@ -33,6 +33,7 @@ import { NO_LEGACY_CURSOR_SKIN, type LegacyCursorSkins } from './osuLegacyCursor
 import { getSkinTextureSync } from './skinTextureBridge.ts'
 import { CURSOR_TRAIL_CAPACITY, CursorTrailModel } from './cursorTrailModel.ts'
 import {
+  cursorBlockedFlashTintAt,
   cursorContractScaleAt,
   cursorExpandScaleAt,
   cursorPopInAt,
@@ -122,6 +123,8 @@ const RIPPLE_LIFETIME_MS = 700
 const PENDING_PRESS = 1
 const PENDING_RELEASE = 2
 const PENDING_RELEASE_ALL = 3
+/** 被 Single Tap / Alternate 拦下的那一下（`blocked` 的按下同时还排一个 `PENDING_PRESS`）。 */
+const PENDING_BLOCKED = 4
 
 /** 钩子 `window.__owOsuCursorLayer()` 读到的：这一帧真正写进 Pixi 节点的值（画布像素）。调用时才分配，逐帧路径不碰。 */
 export interface OsuCursorReading {
@@ -142,6 +145,8 @@ export interface OsuCursorReading {
     readonly alpha: number
     /** 光标容器自己的透明度：回放分析的「隐藏游玩光标」把它设成 0（25d）。 */
     readonly rootAlpha: number
+    /** 光标容器的着色（0xRRGGBB）：Single Tap / Alternate 拦下按键后的闪红，平时 0xffffff（51 R3 / P1-43）。 */
+    readonly flashTint: number
     /** 用户尺寸 × mod × 自动尺寸，不含按下放大与叠层缩放（官方 `CursorScale`）。 */
     readonly cursorScale: number
     readonly expandScale: number
@@ -246,6 +251,9 @@ export class OsuCursorLayer {
   private expandPhase: 0 | 1 | 2 = 0
   private phaseStartMs = 0
   private contractFromScale = 1
+
+  // ---- 输入拦截的闪红（`InputBlockingMod.cs:84`）：最近一次被拦下的游玩时间，-∞ = 没有（同按下放大，走游玩时间）----
+  private flashStartMs = Number.NEGATIVE_INFINITY
 
   // ---- 待处理的按下 / 松开（`onRulesetInput` 里记，`update` 里按时间顺序消化）----
   private readonly pendingKind: number[] = []
@@ -471,8 +479,10 @@ export class OsuCursorLayer {
 
   /** ruleset 的输入通知（`ModeRenderer.onRulesetInput`）：只记下来，`update` 里按时间顺序消化（要读按下那一刻的光标位置）。 */
   onRulesetInput(event: RulesetInputEvent): void {
-    if (event.type === 'press') this.queue(PENDING_PRESS, event.timeMs)
-    else this.queue(event.action === undefined ? PENDING_RELEASE_ALL : PENDING_RELEASE, event.timeMs)
+    if (event.type === 'press') {
+      this.queue(PENDING_PRESS, event.timeMs)
+      if (event.blocked) this.queue(PENDING_BLOCKED, event.timeMs)
+    } else this.queue(event.action === undefined ? PENDING_RELEASE_ALL : PENDING_RELEASE, event.timeMs)
   }
 
   private queue(kind: number, timeMs: number): void {
@@ -503,6 +513,8 @@ export class OsuCursorLayer {
     this.expandScale = this.currentExpandScale(trackTimeMs)
     this.updateLegacyRotation(trackTimeMs)
     this.updatePop(nowMs)
+    // 整个光标容器（光标、拖尾、涟漪）一起着色：官方的 `FlashColour` 作用在 `ruleset.Cursor`（`OsuCursorContainer`）上。
+    this.root.tint = cursorBlockedFlashTintAt(trackTimeMs - this.flashStartMs)
     this.hasPos = r.cursorPositionInto(trackTimeMs, this.pos)
 
     this.updateCursorSprite(k)
@@ -550,6 +562,9 @@ export class OsuCursorLayer {
         if (rippleEnabled && trackTimeMs - timeMs < RIPPLE_LIFETIME_MS && r.cursorPositionInto(timeMs, this.eventPos)) {
           this.spawnRipple(timeMs, this.eventPos.x, this.eventPos.y)
         }
+      } else if (kind === PENDING_BLOCKED) {
+        // `InputBlockingMod.cs:84`：每被拦一次，`FlashColour` 从红重来（后一次的 transform 盖掉前一次）。
+        this.flashStartMs = timeMs
       } else if (kind === PENDING_RELEASE) {
         // `:116-123`：downCount 减一（不低于 0），归零才收回。
         this.downCount = Math.max(0, this.downCount - 1)
@@ -571,6 +586,7 @@ export class OsuCursorLayer {
     while (this.rippleSprites.length > 0) this.releaseRipple(this.rippleSprites.length - 1)
     this.pendingKind.length = 0
     this.pendingMs.length = 0
+    this.flashStartMs = Number.NEGATIVE_INFINITY
     // 按下状态：seek 落点那一刻键是不是按着。按着就直接是放大完成的样子（起点取得足够早）。
     const down = r.isCursorDownAt(trackTimeMs)
     this.downCount = down ? 1 : 0
@@ -818,6 +834,7 @@ export class OsuCursorLayer {
         glowWidthPx: this.glow.width * rootScale,
         alpha: this.fade.alpha,
         rootAlpha: this.root.alpha,
+        flashTint: this.root.tint,
         cursorScale: this.cursorScale,
         expandScale: expand,
         popScale: this.popScale,

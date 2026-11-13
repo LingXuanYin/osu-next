@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import {
   startAudioSettingsBridge,
   computeEffectiveMaster,
-  outQuint,
   focusFadeValueAt,
   FOCUS_LOST_FADE_MS,
   FOCUS_GAIN_FADE_MS,
@@ -63,14 +62,6 @@ test('music/effect 设置变更即时转发给 audioManager', () => {
 test('常量：失焦淡出 4000ms、回焦淡回 400ms（官方 updateActiveState 硬编码值）', () => {
   assert.equal(FOCUS_LOST_FADE_MS, 4000)
   assert.equal(FOCUS_GAIN_FADE_MS, 400)
-})
-
-test('outQuint：t=0 恒 0、t=1 恒 1，且是先快后慢（凸函数，中点已经过半以上）', () => {
-  assert.equal(outQuint(0), 0)
-  assert.equal(outQuint(1), 1)
-  const mid = outQuint(0.5)
-  assert.ok(mid > 0.5, `OutQuint 中点应该已经超过线性中点 0.5，实际 ${mid}`)
-  assert.ok(mid < 1, `OutQuint 中点不该提前到 1，实际 ${mid}`)
 })
 
 test('focusFadeValueAt：起点/终点钳位，未到时长前不能提前到达目标值', () => {

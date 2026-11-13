@@ -10,6 +10,7 @@ import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
 import { convertTaikoBeatmap } from '../modes/taiko/convert.ts'
 import { effectiveTotalColumnsFromCircleSize } from '../modes/mania/columns.ts'
 import { toColumnObjects } from '../modes/mania/columnObjects.ts'
+import { roundHalfToEven } from '../scoring/mathUtils.ts'
 import { modeShowsOverallDifficulty, type DifficultyStats } from './songSelectMods.ts'
 import { CatchScoreMultiplierCalculator, ManiaScoreMultiplierCalculator, OsuScoreMultiplierCalculator, TaikoScoreMultiplierCalculator } from '../scoring/modScoreMultiplier.ts'
 import { modsWithSettings, type SelectedModSettings } from '../mods/modSettings.ts'
@@ -34,21 +35,12 @@ export function formatStatValue(value: number): string {
   return `${Number(value.toFixed(2))}`
 }
 
-/** C# Math.Round(double), including midpoint-to-even. */
-export function roundDisplayValue(value: number): number {
-  const floor = Math.floor(value)
-  const remainder = value - floor
-  if (remainder < 0.5) return floor
-  if (remainder > 0.5) return floor + 1
-  return floor % 2 === 0 ? floor : floor + 1
-}
-
 /** Official `BeatmapTitleWedge.cs:271-280`: the milliseconds are rounded first (C# midpoint-to-even,
- *  same as `roundDisplayValue`), then handed to `TimeDisplayExtensions.ToFormattedDuration`
+ *  `roundHalfToEven`), then handed to `TimeDisplayExtensions.ToFormattedDuration`
  *  (`TimeDisplayExtensions.cs:43-52`): whole seconds are truncated, and hours/days are omitted while
  *  zero, each displayed part zero-padded to two digits. */
 export function formatSongLength(milliseconds: number, rate = 1): string {
-  const ms = Math.max(0, roundDisplayValue(milliseconds / rate))
+  const ms = Math.max(0, roundHalfToEven(milliseconds / rate))
   const total = Math.floor(ms / 1000)
   const seconds = total % 60
   const minutes = Math.floor(total / 60) % 60
@@ -68,9 +60,9 @@ export function formatSongBpm(snapshot: SongSelectDetailsSnapshot, rate = 1): st
   // `TimingControlPoint.DEFAULT_BEAT_LENGTH`（`Beatmap.cs:80-115`）。因此没有正拍长计时线的谱面
   // 显示的是 60，不是「—」。三个字段仍然可能都是 null（快照尚未构建出来），那一支保持「—」。
   if (snapshot.bpmMin === null || snapshot.bpmMax === null || snapshot.bpmCommon === null) return '—'
-  const low = roundDisplayValue(snapshot.bpmMin * rate)
-  const high = roundDisplayValue(snapshot.bpmMax * rate)
-  const common = roundDisplayValue(snapshot.bpmCommon * rate)
+  const low = roundHalfToEven(snapshot.bpmMin * rate)
+  const high = roundHalfToEven(snapshot.bpmMax * rate)
+  const common = roundHalfToEven(snapshot.bpmCommon * rate)
   return low === high ? `${low}` : t(SongSelectStrings.bpmMostly, { low, high, common })
 }
 
@@ -130,7 +122,7 @@ export function buildSongSelectDetails(beatmap: Beatmap): SongSelectDetailsSnaps
   const durations = new Map<number, number>()
   for (let i = 0; i < timings.length; i++) {
     const point = timings[i]
-    const key = roundDisplayValue(point.beatLength * 1000) / 1000
+    const key = roundHalfToEven(point.beatLength * 1000) / 1000
     const start = i === 0 ? 0 : point.time
     const end = timings[i + 1]?.time ?? lastPlayableTime
     const duration = point.time > lastPlayableTime ? 0 : end - start
@@ -192,12 +184,7 @@ export function songSelectDisplayAttributes(mode: RulesetId, raw: DifficultyStat
  *  浮点里是 `1.1872000000000001`，四舍五入到四位仍是 `1.1872`，再 `Math.ceil(118.72)/100` 才是
  *  `1.19`；少了这个前置舍入，`Math.ceil` 会把浮点尾巴放大成多一分钱）。 */
 function roundTo4(value: number): number {
-  const scaled = value * 10000
-  const floor = Math.floor(scaled)
-  const remainder = scaled - floor
-  if (remainder < 0.5) return floor / 10000
-  if (remainder > 0.5) return (floor + 1) / 10000
-  return (floor % 2 === 0 ? floor : floor + 1) / 10000
+  return roundHalfToEven(value * 10000) / 10000
 }
 
 /** 官方 `ModUtils.cs:272-281` `FormatScoreMultiplier`：先按"是否大于 1"决定取整方向

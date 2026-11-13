@@ -4,19 +4,12 @@
 // 时间零点 = 官方 `AccuracyCircle.LoadComplete`（组件挂载）。注释里的 `:行号` 指
 // `osu.Game/Screens/Ranking/Expanded/Accuracy/` 下的文件（pinned-b11b274d）。
 // 截断准确率不在这里写死：调用方按该局模式把 `AccuracyCutoffs` 传进来（46g 裁定 2，catch 与基类各一份）。
-// 缓动一律走 `src/storyboard/easing.ts`，数组下标即官方 `Easing` 序号（下面的 EASE_* 常量）。
+// 缓动一律走 `src/storyboard/easing.ts`，名字照官方 `Easing` 枚举（`Easing.OutQuint` 等）。
 
-import { applyEasing } from '../storyboard/easing.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import type { AccuracyCutoffs } from '../scoring/scoreProcessor.ts'
-
-/** 官方 `Easing` 序号（`osu.Framework/Graphics/Easing.cs`）。 */
-const EASE_LINEAR = 0
-const EASE_OUT = 1
-const EASE_IN = 2
-const EASE_OUT_QUINT = 13
-const EASE_OUT_BOUNCE = 33
-const EASE_OUT_POW10 = 35
+import { clamp01 } from '../scoring/mathUtils.ts'
 
 // ---- AccuracyCircle.cs 常数 ----
 
@@ -90,12 +83,8 @@ export function accuracyCutoff(cutoffs: AccuracyCutoffs, rank: ScoreRank): numbe
   }
 }
 
-function clamp01(x: number): number {
-  return Math.min(1, Math.max(0, x))
-}
-
 /** `applyEasing(easing, (elapsed - start) / duration)`，越界钳到 [0, 1]。 */
-function easeAt(easing: number, elapsed: number, start: number, duration: number): number {
+function easeAt(easing: Easing, elapsed: number, start: number, duration: number): number {
   return applyEasing(easing, clamp01((elapsed - start) / duration))
 }
 
@@ -104,7 +93,7 @@ function easeAt(easing: number, elapsed: number, start: number, duration: number
  * 与官方逐行一致；多出一道迭代上限，只为防止 `targetValue` 超出缓动值域时死循环（正常输入到不了）。
  * `targetValue` 为 NaN 时循环一次都不进，返回 0（和官方一样）。
  */
-export function inverseEasing(easing: number, targetValue: number): number {
+export function inverseEasing(easing: Easing, targetValue: number): number {
   let test = 0
   let result = 0
   let count = 2
@@ -209,17 +198,17 @@ export function gradeRevealFraction(segment: GradeSegment, progress: number): nu
 
 /** 整个圈的缩放（`AccuracyCircle.cs:216`：0 → 1，200 ms，OutQuint）。 */
 export function circleScaleAt(elapsed: number): number {
-  return elapsed <= 0 ? 0 : easeAt(EASE_OUT_QUINT, elapsed, 0, APPEAR_DURATION)
+  return elapsed <= 0 ? 0 : easeAt(Easing.OutQuint, elapsed, 0, APPEAR_DURATION)
 }
 
 /** 准确率圈的填充（0..1）。`failedS` 时在评级字母出现那一刻改拉回到 S 线下方（`:353-354`）。 */
 export function accuracyFillAt(elapsed: number, target: number, failedS: boolean, cutoffs: AccuracyCutoffs): number {
   const base = (e: number): number =>
-    target * easeAt(EASE_OUT_POW10, e, ACCURACY_TRANSFORM_DELAY, ACCURACY_TRANSFORM_DURATION)
+    target * easeAt(Easing.OutPow10, e, ACCURACY_TRANSFORM_DELAY, ACCURACY_TRANSFORM_DURATION)
   if (!failedS || elapsed < TEXT_APPEAR_AT) return base(elapsed)
   const from = base(TEXT_APPEAR_AT)
   const to = cutoffs.s - GRADE_SPACING_PERCENTAGE / 2 - VISUAL_ALIGNMENT_OFFSET
-  return from + (to - from) * easeAt(EASE_OUT_QUINT, elapsed, TEXT_APPEAR_AT, FAILED_S_PULL_BACK_DURATION)
+  return from + (to - from) * easeAt(Easing.OutQuint, elapsed, TEXT_APPEAR_AT, FAILED_S_PULL_BACK_DURATION)
 }
 
 export interface BadgeState {
@@ -252,10 +241,10 @@ export function badgeStates(
     }
     const appearAt =
       ACCURACY_TRANSFORM_DELAY +
-      inverseEasing(EASE_OUT_POW10, Math.min(cutoffs.x - VIRTUAL_SS_PERCENTAGE, badge.accuracy) / target) *
+      inverseEasing(Easing.OutPow10, Math.min(cutoffs.x - VIRTUAL_SS_PERCENTAGE, badge.accuracy) / target) *
         ACCURACY_TRANSFORM_DURATION
     const alpha = elapsed < appearAt ? 0 : clamp01((elapsed - appearAt) / BADGE_FADE_IN)
-    const overlayAlpha = elapsed < appearAt ? 1 : 1 - easeAt(EASE_IN, elapsed, appearAt, BADGE_OVERLAY_FADE_OUT)
+    const overlayAlpha = elapsed < appearAt ? 1 : 1 - easeAt(Easing.In, elapsed, appearAt, BADGE_OVERLAY_FADE_OUT)
     return { rank: badge.rank, position: badge.position, alpha, overlayAlpha, appearAt }
   })
 }
@@ -287,11 +276,11 @@ export function rankTextAt(rank: ScoreRank, elapsed: number): RankTextState {
   if (r < 0) return { alpha: 0, offsetY: 0, rotation: 0, scale: 1, flashAlpha: 0, superFlashAlpha: 0 }
 
   if (rank < ScoreRank.A) {
-    const bounce = -20 + 20 * applyEasing(EASE_OUT_BOUNCE, clamp01(r / RANK_TEXT_BOUNCE_DURATION))
+    const bounce = -20 + 20 * applyEasing(Easing.OutBounce, clamp01(r / RANK_TEXT_BOUNCE_DURATION))
     const tilted = rank <= ScoreRank.D
-    const tilt = tilted ? easeAt(EASE_IN, r, RANK_TEXT_TILT_DELAY, RANK_TEXT_TILT_DURATION) : 0
+    const tilt = tilted ? easeAt(Easing.In, r, RANK_TEXT_TILT_DELAY, RANK_TEXT_TILT_DURATION) : 0
     return {
-      alpha: applyEasing(EASE_OUT_QUINT, clamp01(r / 200)),
+      alpha: applyEasing(Easing.OutQuint, clamp01(r / 200)),
       offsetY: bounce + 3 * tilt,
       rotation: 5 * tilt,
       scale: 1,
@@ -300,12 +289,12 @@ export function rankTextAt(rank: ScoreRank, elapsed: number): RankTextState {
     }
   }
 
-  const scale = rank >= ScoreRank.S ? 1.05 - 0.05 * easeAt(EASE_OUT_QUINT, r, 0, RANK_TEXT_SCALE_DURATION) : 1
+  const scale = rank >= ScoreRank.S ? 1.05 - 0.05 * easeAt(Easing.OutQuint, r, 0, RANK_TEXT_SCALE_DURATION) : 1
   const isX = rank >= ScoreRank.X
   const flashAlpha = isX
     ? 1 - clamp01(r / FLASH_DURATION_X)
-    : 1 - easeAt(EASE_OUT_QUINT, r, 0, FLASH_DURATION_OTHER)
-  const superFlashAlpha = isX ? 1 - easeAt(EASE_OUT_QUINT, r, 0, SUPER_FLASH_DURATION) : 0
+    : 1 - easeAt(Easing.OutQuint, r, 0, FLASH_DURATION_OTHER)
+  const superFlashAlpha = isX ? 1 - easeAt(Easing.OutQuint, r, 0, SUPER_FLASH_DURATION) : 0
   return { alpha: 1, offsetY: 0, rotation: 0, scale, flashAlpha, superFlashAlpha }
 }
 
@@ -327,12 +316,12 @@ export interface FailedSState {
 export function failedSAt(elapsed: number): FailedSState {
   const inStart = TEXT_APPEAR_AT - FAILED_S_ADJUST_DURATION
   const alphaIn = clamp01((elapsed - inStart) / FAILED_S_ADJUST_DURATION)
-  const fall = (e: number): number => easeAt(EASE_OUT, e, TEXT_APPEAR_AT, 1000)
+  const fall = (e: number): number => easeAt(Easing.Out, e, TEXT_APPEAR_AT, 1000)
   return {
-    alpha: alphaIn * (1 - easeAt(EASE_OUT, elapsed, TEXT_APPEAR_AT, 800)),
-    red: easeAt(EASE_OUT, elapsed, TEXT_APPEAR_AT, 800),
+    alpha: alphaIn * (1 - easeAt(Easing.Out, elapsed, TEXT_APPEAR_AT, 800)),
+    red: easeAt(Easing.Out, elapsed, TEXT_APPEAR_AT, 800),
     rotation: 10 * fall(elapsed),
-    offsetY: 100 * easeAt(EASE_IN, elapsed, TEXT_APPEAR_AT, 1000),
+    offsetY: 100 * easeAt(Easing.In, elapsed, TEXT_APPEAR_AT, 1000),
   }
 }
 
@@ -369,7 +358,7 @@ export function accuracyTimelineAt(input: AccuracyTimelineInput, elapsed: number
   const failedS = rank === ScoreRank.A && accuracy >= cutoffs.s
   return {
     circleScale: circleScaleAt(elapsed),
-    gradeProgress: easeAt(EASE_OUT_POW10, elapsed, RANK_CIRCLE_TRANSFORM_DELAY, RANK_CIRCLE_TRANSFORM_DURATION),
+    gradeProgress: easeAt(Easing.OutPow10, elapsed, RANK_CIRCLE_TRANSFORM_DELAY, RANK_CIRCLE_TRANSFORM_DURATION),
     fill: accuracyFillAt(elapsed, target, failedS, cutoffs),
     badges: badgeStates(rank, accuracy, silver, elapsed, cutoffs),
     rankText: rankTextAt(rank, elapsed),

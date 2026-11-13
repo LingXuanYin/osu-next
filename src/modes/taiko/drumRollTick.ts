@@ -7,10 +7,7 @@
 //   - 命中变换：`DrawableDrumRollTick.cs:81-83` `ScaleTo(1.4f, 200, OutQuint)` + `FadeOut(200, OutQuint)`，只在 `ArmedState.Hit` 时有（`:77-86`），`Miss` 没有分支；
 //     变换以 `HitStateUpdateTime` 为起点（`DrawableHitObject.cs:482-483`）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** 缓动序号（`storyboard/easing.ts`）：OutQuint = 13。 */
-const EASING_OUT_QUINT = 13
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** `ArgonCirclePiece.cs:20` `ICON_SIZE = 20 / 70f`。 */
 export const ARGON_ICON_SIZE = 20 / 70
@@ -32,6 +29,6 @@ export function argonTickPieceDiameter(tickDiameterPx: number, defaultSize: numb
  */
 export function tickHitTransform(elapsedMs: number): { readonly scale: number; readonly alpha: number } {
   const p = Math.min(1, Math.max(0, elapsedMs / TICK_HIT_DURATION_MS))
-  const eased = applyEasing(EASING_OUT_QUINT, p)
+  const eased = applyEasing(Easing.OutQuint, p)
   return { scale: 1 + (TICK_HIT_SCALE - 1) * eased, alpha: 1 - eased }
 }

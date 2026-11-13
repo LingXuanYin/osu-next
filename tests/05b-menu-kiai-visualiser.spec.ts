@@ -866,7 +866,7 @@ test('从 kiai 区间中段起播（距效果点远超 500ms）：不发射星�
 // 独立、精确的端到端断言。下面四条各自只覆盖一处，任何一处被改回去都应该只让对应这一条变红。
 // -------------------------------------------------------------------------------------------
 
-test('修复轮 3 item 3a：喷泉粒子数对齐官方 192（同屏峰值明显高于组件默认值 60 才会达到的量级）', async ({ page }) => {
+test('修复轮 3 item 3a：喷泉粒子数对齐官方 192（同屏峰值明显高于 60 颗一次喷发才会达到的量级）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
@@ -883,8 +883,8 @@ test('修复轮 3 item 3a：喷泉粒子数对齐官方 192（同屏峰值明显
   await expect(page.getByTestId('main-menu')).toBeVisible()
   await page.locator('[data-testid="main-menu"] .star-fountain-particle').first().waitFor({ state: 'visible', timeout: 12000 })
 
-  // 官方 240/s × 800ms ≈ 192 颗/次喷发，左右两座喷泉同时喷发；组件默认 particleCount=60 时
-  // （未传 192 覆盖）同屏峰值明显更低。持续采样 1.5 秒找同屏峰值。
+  // 官方 240/s × 800ms ≈ 192 颗/次喷发，左右两座喷泉同时喷发；particleCount 传得比 192 小时
+  // 同屏峰值明显更低（51 R3 起 StarFountain 没有默认值，必须传）。持续采样 1.5 秒找同屏峰值。
   let peak = 0
   const deadline = Date.now() + 1500
   while (Date.now() < deadline) {

@@ -28,6 +28,7 @@
 import { audioManager } from './AudioManager.ts'
 import { getSetting, subscribeSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+import { outQuint } from '../design/officialEasing.ts'
 
 export interface AudioSettingsBridgeHandle {
   detach(): void
@@ -57,12 +58,6 @@ export function setOutputMuted(muted: boolean): void {
   if (outputMuted === muted) return
   outputMuted = muted
   for (const listener of muteListeners) listener()
-}
-
-/** 官方 `Easing.OutQuint`（framework，`1 - (1-t)^5`）——`TransformBindableTo` 用的缓动函数。 */
-export function outQuint(t: number): number {
-  const clamped = t < 0 ? 0 : t > 1 ? 1 : t
-  return 1 - Math.pow(1 - clamped, 5)
 }
 
 /** 失焦淡出/回焦淡回：`osu.Game/OsuGame.cs` `updateActiveState` 的官方时长——见本文件头注释。 */

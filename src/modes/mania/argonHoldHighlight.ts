@@ -20,7 +20,7 @@
 //
 // 缓动：`applyEasing`（src/storyboard/easing.ts）的序号 OutSine = 16、InSine = 15（与官方 osu.Framework/Graphics/Easing.cs 枚举序号一致）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** 同步栅格：一段 80 ms，一个周期 160 ms（ArgonHoldNoteHittingLayer.cs:35、:42）。 */
 export const ARGON_HOLD_HIT_SEGMENT_MS = 80
@@ -73,10 +73,10 @@ export function argonHoldHitAlpha(input: ArgonHoldHitInput): number {
   if (segment % 2 === 0) {
     // 升段：OutSine 从起点升到 1（OutSine 序号 16）。第 0 段起点是按下时的 Alpha，之后起点是 0.5。
     const from = segment === 0 ? pressAlpha : LOOP_TROUGH_ALPHA
-    return from + (1 - from) * applyEasing(16, progress)
+    return from + (1 - from) * applyEasing(Easing.OutSine, progress)
   }
   // 降段：InSine 从 1 降到 0.5（InSine 序号 15）。
-  return 1 + (LOOP_TROUGH_ALPHA - 1) * applyEasing(15, progress)
+  return 1 + (LOOP_TROUGH_ALPHA - 1) * applyEasing(Easing.InSine, progress)
 }
 
 /**

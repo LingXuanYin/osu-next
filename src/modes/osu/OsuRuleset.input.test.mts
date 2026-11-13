@@ -107,14 +107,14 @@ test('合并松开 kind:up：通知是一次不指明动作的 release', () => {
   assert.deepEqual(events, [{ type: 'release', action: undefined, timeMs: 1200 }])
 })
 
-test('heldOnly 的按下（AL/SG 门拦下）：只记按住状态，但这次按下已施加，通知照发', () => {
+test('heldOnly 的按下（AL/SG 门拦下）：只记按住状态，但这次按下已施加，通知照发，并带 blocked（光标据此闪红，InputBlockingMod.cs:84）', () => {
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(beatmapWith(CIRCLE_AT_1000))
   const events = recordInputs(ruleset)
 
   ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000, action: 'secondary', heldOnly: true })
 
-  assert.deepEqual(events, [{ type: 'press', action: 'secondary', timeMs: 1000 }])
+  assert.deepEqual(events, [{ type: 'press', action: 'secondary', timeMs: 1000, blocked: true }])
 })
 
 test('U3 观战：attachPlaybackPatch 生效时，从外面调 applyInput（模拟用户自己按）不产生通知', () => {

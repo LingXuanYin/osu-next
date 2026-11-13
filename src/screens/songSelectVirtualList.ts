@@ -15,9 +15,8 @@
 // 没有任何项与视口相交（`scrollTop` 超出内容，DOM 事件滞后于筛选时会出现）：范围落在末尾的 overscan 项上，
 // `start ≤ end ≤ count` 恒成立（旧式在这种情形下给出空范围 `{count, count}`）。
 //
-// 无 GPU 开发机做不了帧率/滚动流畅度的真实验证（CLAUDE.md 记录的既有事实）：这里能验证、也应该
-// 验证的只是"机制是否存在、边界是否算对"——渲染节点数是否真的随之收窄需要在有 GPU 的机器上截图/
-// 用 Performance 面板确认，不在本文件的职责内。
+// 本文件只验证"机制是否存在、边界是否算对"；渲染节点数是否真的随之收窄、滚动是否流畅，要在浏览器里截图 / 用 Performance 面板确认
+// （本机有 GPU，但 `--gpu` 下 rAF 只有约 32 fps，引用帧率先读 `tools/local/README.md`），不在本文件的职责内。
 
 import type { CarouselLayout } from './songSelectLayout.ts'
 

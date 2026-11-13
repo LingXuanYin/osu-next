@@ -9,9 +9,10 @@
   import { untrack } from 'svelte'
   import Icon from '../../shell/Icon.svelte'
   import { resolveBeatSyncFrame, type BeatSyncSource } from '../../shell/beatSync.ts'
-  import { applyEasing } from '../../storyboard/easing.ts'
+  import { Easing, applyEasing } from '../../storyboard/easing.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
   import { MENU_BUTTON_HOVER_SAMPLE } from './menuSounds.ts'
+  import { clamp01 } from '../../scoring/mathUtils.ts'
 
   interface Props {
     role: 'settings' | 'play'
@@ -44,8 +45,8 @@
   }
 
   // ---------------------------------------------------------------------------------------------
-  // 官方数值（逐条的出处写在用处旁边）。缓动序号是 `src/storyboard/easing.ts` 逐字照抄的数组下标，
-  // 即 osu-framework `Easing` 枚举的序号（`applyEasing(序号, 归一化进度)`）。
+  // 官方数值（逐条的出处写在用处旁边）。缓动用 `src/storyboard/easing.ts` 的 `Easing.<官方名字>`
+  // （osu-framework `Easing` 枚举）与 `applyEasing(缓动, 归一化进度)`。
   // ---------------------------------------------------------------------------------------------
 
   /** 官方 `ButtonSystem.BUTTON_WIDTH`（`ButtonSystem.cs:38`）= 140。 */
@@ -80,15 +81,6 @@
   const ICON_RESET_MS = 500
   const ICON_SCALE_RESET_MS = 200
 
-  /** osu-framework `Easing.Out`（序号 1，即 OutQuad）。 */
-  const EASE_OUT = 1
-  /** osu-framework `Easing.In`（序号 2，即 InQuad）。 */
-  const EASE_IN = 2
-  /** `Easing.InOutSine`（序号 17）。 */
-  const EASE_IN_OUT_SINE = 17
-  /** `Easing.OutElastic`（序号 25）。 */
-  const EASE_OUT_ELASTIC = 25
-
   // ---------------------------------------------------------------------------------------------
   // 变换队列：每个可动属性一条 `Chan`，语义照官方 `Transformable`——一段变换是 `[t0, t1)` 内
   // 从 `from` 按缓动走到 `to`；`settle()` 相当于 `ClearTransforms()`（停在当前值）。时间轴是
@@ -100,7 +92,7 @@
     readonly t1: number
     readonly from: number
     readonly to: number
-    readonly ease: number
+    readonly ease: Easing
   }
   interface Chan {
     /** 没有活动段时的值。 */
@@ -125,12 +117,12 @@
     c.segs = []
   }
   /** 官方 `TransformTo(to, duration, easing)`：先 settle，再加一段。 */
-  function tweenTo(c: Chan, now: number, to: number, duration: number, ease: number): void {
+  function tweenTo(c: Chan, now: number, to: number, duration: number, ease: Easing): void {
     settle(c, now)
     c.segs.push({ t0: now, t1: now + duration, from: c.base, to, ease })
   }
   /** 官方 `Animate(a).Then(b)`：先 settle，再连两段（各 `duration`，第二段紧接第一段结束）。 */
-  function tweenThen(c: Chan, now: number, duration: number, mid: number, end: number, easeA: number, easeB: number): void {
+  function tweenThen(c: Chan, now: number, duration: number, mid: number, end: number, easeA: Easing, easeB: Easing): void {
     settle(c, now)
     c.segs.push({ t0: now, t1: now + duration, from: c.base, to: mid, ease: easeA })
     c.segs.push({ t0: now + duration, t1: now + 2 * duration, from: mid, to: end, ease: easeB })
@@ -160,10 +152,6 @@
   /** 当前这次触发闪光的 Web Animation；新的触发先取消它（官方 `ClearTransforms()`，`:291`）。 */
   let flashAnim: Animation | null = null
 
-  function clamp01(v: number): number {
-    return Math.min(1, Math.max(0, v))
-  }
-
   /** 把计算样式里的时间值（`800ms` 或 `0.8s`）换成毫秒数；取不到就是 0，动画立即结束。 */
   function cssMs(value: string): number {
     const v = value.trim()
@@ -188,7 +176,7 @@
     buttonEl.style.width = `${current}px`
     buttonEl.classList.add('is-resizing')
     widthChan.base = current
-    widthChan.segs = [{ t0: now, t1: now + RESIZE_MS, from: current, to: target, ease: EASE_OUT_ELASTIC }]
+    widthChan.segs = [{ t0: now, t1: now + RESIZE_MS, from: current, to: target, ease: Easing.OutElastic }]
   }
 
   function releaseWidth(): void {
@@ -232,9 +220,9 @@
     const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
     const untilNextBeat = (1 - beat.phase) * beat.beatLength // 官方 `TimeUntilNextBeat`
     clearIcon(now) // `:224` ClearTransforms
-    tweenTo(iconRotation, now, rightward ? -BOUNCE_ROTATION : BOUNCE_ROTATION, untilNextBeat, EASE_IN_OUT_SINE) // `:225`
-    tweenTo(iconScaleX, now, HOVER_SCALE, untilNextBeat, EASE_OUT) // `:226`
-    tweenTo(iconScaleY, now, HOVER_SCALE * BOUNCE_COMPRESSION, untilNextBeat, EASE_OUT)
+    tweenTo(iconRotation, now, rightward ? -BOUNCE_ROTATION : BOUNCE_ROTATION, untilNextBeat, Easing.InOutSine) // `:225`
+    tweenTo(iconScaleX, now, HOVER_SCALE, untilNextBeat, Easing.Out) // `:226`
+    tweenTo(iconScaleY, now, HOVER_SCALE * BOUNCE_COMPRESSION, untilNextBeat, Easing.Out)
   }
 
   /**
@@ -245,10 +233,10 @@
     hovered = false
     prevPhase = -1
     clearIcon(now) // `:236` ClearTransforms
-    tweenTo(iconRotation, now, 0, ICON_RESET_MS, EASE_OUT) // `:237`
-    tweenTo(iconLift, now, 0, ICON_RESET_MS, EASE_OUT) // `:238` MoveTo(Zero, 500, Out)
-    tweenTo(iconScaleX, now, 1, ICON_SCALE_RESET_MS, EASE_OUT) // `:239` ScaleTo(One, 200, Out)
-    tweenTo(iconScaleY, now, 1, ICON_SCALE_RESET_MS, EASE_OUT)
+    tweenTo(iconRotation, now, 0, ICON_RESET_MS, Easing.Out) // `:237`
+    tweenTo(iconLift, now, 0, ICON_RESET_MS, Easing.Out) // `:238` MoveTo(Zero, 500, Out)
+    tweenTo(iconScaleX, now, 1, ICON_SCALE_RESET_MS, Easing.Out) // `:239` ScaleTo(One, 200, Out)
+    tweenTo(iconScaleY, now, 1, ICON_SCALE_RESET_MS, Easing.Out)
     if (expanded) resizeTo(INITIAL_WIDTH, now) // `:241-242`
   }
 
@@ -284,11 +272,11 @@
   /** 官方 `OnNewBeat`（`:197-216`）：悬停时每拍一次。`rightward` 每拍翻转（`:215`）。 */
   function startBeat(now: number, beatLength: number): void {
     const d = beatLength / 2 // 官方 `duration = timingPoint.BeatLength / 2`（`:203`）
-    tweenTo(iconRotation, now, rightward ? BOUNCE_ROTATION : -BOUNCE_ROTATION, d * 2, EASE_IN_OUT_SINE) // `:205`
+    tweenTo(iconRotation, now, rightward ? BOUNCE_ROTATION : -BOUNCE_ROTATION, d * 2, Easing.InOutSine) // `:205`
     // `:207-213`：先上移 10、放大到 1.2（Out），再回落、压到 (1.2, 1.08)（In）。
-    tweenThen(iconLift, now, d, BOUNCE_LIFT, 0, EASE_OUT, EASE_IN)
-    tweenThen(iconScaleX, now, d, HOVER_SCALE, HOVER_SCALE, EASE_OUT, EASE_IN)
-    tweenThen(iconScaleY, now, d, HOVER_SCALE, HOVER_SCALE * BOUNCE_COMPRESSION, EASE_OUT, EASE_IN)
+    tweenThen(iconLift, now, d, BOUNCE_LIFT, 0, Easing.Out, Easing.In)
+    tweenThen(iconScaleX, now, d, HOVER_SCALE, HOVER_SCALE, Easing.Out, Easing.In)
+    tweenThen(iconScaleY, now, d, HOVER_SCALE, HOVER_SCALE * BOUNCE_COMPRESSION, Easing.Out, Easing.In)
     rightward = !rightward // `:215`
   }
 

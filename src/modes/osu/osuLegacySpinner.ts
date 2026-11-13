@@ -5,13 +5,11 @@
 //
 // 单位：时间毫秒（谱面时间）；坐标是官方 640×480 窗口坐标（`LegacySpinner.cs:24-25`），
 // `windowToPlayfield` 换到游玩区 512×384；透明度 0..1；缩放为倍数。
-// 缓动：`Easing.Out` 经 `applyEasing(1, t)` = OutQuad（`storyboard/easing.ts` 序号 1，即
+// 缓动：`Easing.Out` 经 `applyEasing(Easing.Out, t)` = OutQuad（即
 // `DefaultEasingFunction.cs:50-52` 的 t×(2−t)）；`Easing.None` 即线性。
 // 过渡语义照 framework：`ScaleTo`/`FadeOut`/`FadeInFromZero`/`MoveToOffset` 的缺省缓动都是 `Easing.None`。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-const EASE_OUT = 1
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** `LegacySpinner.cs:21` SPRITE_SCALE。 */
 export const LEGACY_SPINNER_SPRITE_SCALE = 0.625
@@ -38,7 +36,7 @@ function clamp01(v: number): number {
 }
 
 function outQuad(t: number): number {
-  return applyEasing(EASE_OUT, clamp01(t))
+  return applyEasing(Easing.Out, clamp01(t))
 }
 
 /** 新式还是旧式：`OsuLegacySkinTransformer.cs:267-275`。输入只看用户皮肤里的文件是否存在（`SkinTransformer.cs:31-33`）。

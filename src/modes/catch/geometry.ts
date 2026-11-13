@@ -8,7 +8,7 @@
 
 import { calculateCatchWidth, catcherScale, ALLOWED_CATCH_RANGE, BASE_SIZE } from '../../difficulty/catch/scale.ts'
 import { csToScale } from '../../difficulty/difficultyRanges.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** `LegacyCatcher.cs:22`：`Scale = new Vector2(0.5f * 0.7f)`——stable 接盘贴图固定叠的两层缩放
  *  （0.5x 取自 lazer playfield 尺寸换算、0.7x 是接盘贴图构造时的固定常量，注释原文见该文件）。
@@ -78,6 +78,6 @@ export function clampCatcherX(x: number): number {
 export function hyperDashFractionAt(startFraction: number, targetFraction: number, startMs: number, trackTimeMs: number, durationMs: number = HYPER_DASH_TRANSITION_DURATION_MS): number {
   if (trackTimeMs <= startMs) return startFraction
   const t = Math.max(0, Math.min(1, (trackTimeMs - startMs) / durationMs))
-  const eased = applyEasing(13, t)
+  const eased = applyEasing(Easing.OutQuint, t)
   return startFraction + (targetFraction - startFraction) * eased
 }

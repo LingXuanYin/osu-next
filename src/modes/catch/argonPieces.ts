@@ -22,7 +22,7 @@
 // 差值 = α·ΔC（`normal` 部件只有 α=1 的白点与香蕉 α0.1 的描边，故淡出阶段差 ≤ 0.1 个通道值量级；稳态不透明部分逐像素相同）。
 
 import { nextInt, nextSingle } from './statelessRng.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** 物件盒子边长（局部单位）。 */
 export const ARGON_BOX = 128
@@ -206,7 +206,7 @@ export function argonPartAlpha(p: ArgonPart, s: ArgonPartAlphaState): number {
 
 /** 官方 `Interpolation.ValueAt(time, v1, v2, t1, t2, easing)`（double 版，`Interpolation.cs:334-349`）：
  *  `v1 == v2 → v1`；`current == 0 → v1`；`duration == 0 → v2`；缓动输入**不夹**。 */
-export function interpolationValueAt(time: number, v1: number, v2: number, t1: number, t2: number, easing: number): number {
+export function interpolationValueAt(time: number, v1: number, v2: number, t1: number, t2: number, easing: Easing): number {
   if (v1 === v2) return v1
   const current = time - t1
   const duration = t2 - t1
@@ -218,14 +218,12 @@ export function interpolationValueAt(time: number, v1: number, v2: number, t1: n
 /** `ArgonBananaPiece.cs:103-104`：光晕窗口在「在屏时间」的 30% – 80%。 */
 export const BANANA_FLARE_START = 0.3
 export const BANANA_FLARE_END = 0.8
-/** `Easing.OutQuint` 的序号（`storyboard/easing.ts`）。 */
-const EASING_OUT_QUINT = 13
 
 /** 香蕉光晕整体 alpha（`ArgonBananaPiece.cs:112-120`）。`lifetimeLeadMs` = 官方 `StartTime − DisplayStartTime`，而 `DisplayStartTime` 是存活起点
  *  （`DrawablePalpableCatchHitObject.cs:20`），所以传 `catchFallModel(AR).lifetimeLeadMs`（L = T + 100·T/440，见 `catchFall.ts`），不是 T 也不是 P（19h 裁定 3）。 */
 export function bananaFlareAlpha(objectTimeMs: number, trackTimeMs: number, lifetimeLeadMs: number): number {
   const start = objectTimeMs - lifetimeLeadMs
-  const v = interpolationValueAt(trackTimeMs, 1, 0, start + lifetimeLeadMs * BANANA_FLARE_START, start + lifetimeLeadMs * BANANA_FLARE_END, EASING_OUT_QUINT)
+  const v = interpolationValueAt(trackTimeMs, 1, 0, start + lifetimeLeadMs * BANANA_FLARE_START, start + lifetimeLeadMs * BANANA_FLARE_END, Easing.OutQuint)
   return Math.min(1, Math.max(0, v))
 }
 

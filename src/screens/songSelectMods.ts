@@ -22,10 +22,11 @@
 //   - `osu.Game.Rulesets.Mania/ManiaRuleset.cs:427-451`：mania 的 HR / EZ 乘在 perfect 窗口时长上，
 //     再反推回 OD（源文件注释解释了为什么乘窗口与乘 OD 不等价）。
 //   - `osu.Game/Beatmaps/IBeatmapDifficultyInfo.cs`：`DifficultyRange`/`InverseDifficultyRange`
-//     互为反函数，本模块 `linearDifficultyRange`/`inverseLinearDifficultyRange` 是它们的直接移植。
+//     互为反函数，全仓只在 `difficulty/difficultyRanges.ts` 实现一份（51 R3 / R1 交回 1），本模块 import。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import { clockRateForMods } from '../difficulty/rateMods.ts'
+import { PREEMPT_MAX, PREEMPT_MID, PREEMPT_MIN, difficultyRange, inverseDifficultyRange } from '../difficulty/difficultyRanges.ts'
 import type { SelectedModSettings } from '../mods/modSettings.ts'
 import { applyModsToDifficulty } from '../mods/applyModsToBeatmap.ts'
 
@@ -40,33 +41,11 @@ function hasAcronym(mods: readonly string[], acronym: string): boolean {
   return mods.includes(acronym)
 }
 
-/**
- * 官方 `IBeatmapDifficultyInfo.DifficultyRange(value, min, mid, max)`：以 5 为中点的分段线性映射，
- * `min`/`mid`/`max` 分别是难度 0/5/10 时的值（按**声明位置**而非数值大小排序，见 `difficultyRanges.ts`
- * 里同一份公式的移植对这一点的详细注释——本模块独立移植一份而不是 import 那个文件，因为那个文件属于
- * `src/difficulty/`，本票不允许跨越那条文件所有权边界，即使只是读一个纯函数）。
- */
-function linearDifficultyRange(value: number, min: number, mid: number, max: number): number {
-  if (value > 5) return mid + (max - mid) * ((value - 5) / 5)
-  if (value < 5) return mid + (mid - min) * ((value - 5) / 5)
-  return mid
-}
-
-/** 官方 `IBeatmapDifficultyInfo.InverseDifficultyRange`：上面那个函数的反函数。 */
-function inverseLinearDifficultyRange(mappedValue: number, min: number, mid: number, max: number): number {
-  const sameSign = Math.sign(mappedValue - mid) === Math.sign(max - mid)
-  return sameSign ? ((mappedValue - mid) / (max - mid)) * 5 + 5 : ((mappedValue - mid) / (mid - min)) * 5 + 5
-}
-
-const PREEMPT_MIN = 450
-const PREEMPT_MID = 1200
-const PREEMPT_MAX = 1800
-
 /** osu!/catch 共用——两个模式的 `HitObject.PREEMPT_{MIN,MID,MAX}` 数值完全相同
  *  （`CatchHitObject.cs`/`OsuHitObject`，见头注释引用）。 */
 function applyRateToApproachRate(ar: number, clockRate: number): number {
-  const preemptMs = linearDifficultyRange(ar, PREEMPT_MAX, PREEMPT_MID, PREEMPT_MIN) / clockRate
-  return inverseLinearDifficultyRange(preemptMs, PREEMPT_MAX, PREEMPT_MID, PREEMPT_MIN)
+  const preemptMs = difficultyRange(ar, PREEMPT_MAX, PREEMPT_MID, PREEMPT_MIN) / clockRate
+  return inverseDifficultyRange(preemptMs, PREEMPT_MAX, PREEMPT_MID, PREEMPT_MIN)
 }
 
 /** great 判定窗（未 floor、未减 0.5 的原始线性值——`odToHitWindows`/`OsuHitWindows.SetDifficulty`
@@ -94,8 +73,8 @@ function applyRateToHitWindowDifficulty(od: number, clockRate: number, mode: Rul
   const range = GREAT_WINDOW_RANGE_BY_MODE[mode]
   if (!range) return od
   const [min, mid, max] = range
-  const windowMs = linearDifficultyRange(od, min, mid, max) / clockRate
-  return inverseLinearDifficultyRange(windowMs, min, mid, max)
+  const windowMs = difficultyRange(od, min, mid, max) / clockRate
+  return inverseDifficultyRange(windowMs, min, mid, max)
 }
 
 /**
@@ -111,13 +90,13 @@ const MANIA_PERFECT_WINDOW_RANGE: readonly [number, number, number] = [22.4, 19.
  *  判定窗与速率无关），因此本函数只读 HR / EZ，不读 DT/HT/NC/DC（22d 的 D115 那条规则属游玩路径，
  *  显示路径不适用，见 `ManiaRuleset.cs:431` 的注释）。 */
 function applyManiaDisplayOd(od: number, mods: readonly string[]): number {
-  const perfectWindow = linearDifficultyRange(od, ...MANIA_PERFECT_WINDOW_RANGE)
+  const perfectWindow = difficultyRange(od, ...MANIA_PERFECT_WINDOW_RANGE)
   const adjusted = hasAcronym(mods, 'HR')
     ? perfectWindow / 1.4
     : hasAcronym(mods, 'EZ')
       ? perfectWindow * 1.4
       : perfectWindow
-  return inverseLinearDifficultyRange(adjusted, ...MANIA_PERFECT_WINDOW_RANGE)
+  return inverseDifficultyRange(adjusted, ...MANIA_PERFECT_WINDOW_RANGE)
 }
 
 /**

@@ -1,13 +1,8 @@
 // 光标层的纯函数（17c 段 A）。每个导出的官方出处写在它上面：osu 部分参照 pinned-b11b274d，
 // 框架部分参照 pinned-framework-2026.629.0。不引 Pixi、不碰 DOM；段 B 的渲染器把这些数拿去设节点属性。
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { csToRadius } from '../../difficulty/difficultyRanges.ts'
-
-// ---- 官方 Easing 序号（osu.Framework/Graphics/Easing.cs；照 src/replay/failIndicator.ts:32-37 的写法） ----
-const EASING_OUT = 1 // Easing.Out（:12），与 OutQuad 同式（DefaultEasingFunction.cs:50-52）
-const EASING_OUT_QUAD = 4 // :15
-const EASING_OUT_QUINT = 13 // :24
-const EASING_OUT_ELASTIC_HALF = 26 // :37
+import { lerpColourLinear } from '../catch/catchHyperTint.ts'
 
 /** 官方 BeatmapDifficulty.DEFAULT_DIFFICULTY（BeatmapDifficulty.cs:14）。 */
 const DEFAULT_DIFFICULTY = 5
@@ -25,7 +20,7 @@ const PLAYFIELD_HEIGHT = 384
  * 与 failIndicator.ts 里的 transformAt 同一语义（TransformBindable.cs:26-29、TransformCustom.cs:176-179）；
  * 那一份是模块私有的，这里不改它，另写一份。
  */
-function transformAt(elapsedMs: number, from: number, to: number, durationMs: number, easing: number | null): number {
+function transformAt(elapsedMs: number, from: number, to: number, durationMs: number, easing: Easing | null): number {
   if (elapsedMs < 0) return from
   if (elapsedMs >= durationMs) return to
   const progress = elapsedMs / durationMs
@@ -65,7 +60,7 @@ export function cursorScaleFor(input: {
  * OutElasticHalf 会越过 1.2，这是官方行为（用例里有一条写明）。
  */
 export function cursorExpandScaleAt(elapsedMs: number): number {
-  return transformAt(elapsedMs, 1, 1.2, 400, EASING_OUT_ELASTIC_HALF)
+  return transformAt(elapsedMs, 1, 1.2, 400, Easing.OutElasticHalf)
 }
 
 /**
@@ -73,7 +68,7 @@ export function cursorExpandScaleAt(elapsedMs: number): number {
  * 官方从 ExpandTarget 的当前 Scale 出发。
  */
 export function cursorContractScaleAt(elapsedMs: number, fromScale: number): number {
-  return transformAt(elapsedMs, fromScale, 1, 400, EASING_OUT_QUAD)
+  return transformAt(elapsedMs, fromScale, 1, 400, Easing.OutQuad)
 }
 
 // ---- 旧版光标（LegacyCursor.cs，39g） ----
@@ -84,12 +79,12 @@ const LEGACY_CURSOR_SCALE_MS = 100
 
 /** 旧版光标按下放大（LegacyCursor.cs:62-64）：先瞬时 ScaleTo(1)，再 ScaleTo(1.3, 100, Easing.Out)。 */
 export function legacyCursorExpandScaleAt(elapsedMs: number): number {
-  return transformAt(elapsedMs, 1, LEGACY_CURSOR_PRESSED_SCALE, LEGACY_CURSOR_SCALE_MS, EASING_OUT)
+  return transformAt(elapsedMs, 1, LEGACY_CURSOR_PRESSED_SCALE, LEGACY_CURSOR_SCALE_MS, Easing.Out)
 }
 
 /** 旧版光标松开收回（LegacyCursor.cs:68）：ScaleTo(1, 100, Easing.Out)，起点是调用方传入的当前值。 */
 export function legacyCursorContractScaleAt(elapsedMs: number, fromScale: number): number {
-  return transformAt(elapsedMs, fromScale, 1, LEGACY_CURSOR_SCALE_MS, EASING_OUT)
+  return transformAt(elapsedMs, fromScale, 1, LEGACY_CURSOR_SCALE_MS, Easing.Out)
 }
 
 /** 旧版光标 `cursor` 精灵的转速（LegacyCursor.cs:14、:57）：`Spin(REVOLUTION_DURATION = 10000, Clockwise)`，即每 10 秒顺时针一整圈。 */
@@ -117,17 +112,36 @@ export interface CursorPose {
  */
 export function cursorPopInAt(elapsedMs: number, from: CursorPose): CursorPose {
   return {
-    alpha: transformAt(elapsedMs, from.alpha, 1, 300, EASING_OUT_QUINT),
-    scale: transformAt(elapsedMs, from.scale, 1, 400, EASING_OUT_QUINT),
+    alpha: transformAt(elapsedMs, from.alpha, 1, 300, Easing.OutQuint),
+    scale: transformAt(elapsedMs, from.scale, 1, 400, Easing.OutQuint),
   }
 }
 
 /** 淡出（OsuCursorContainer.cs:135-139）：FadeTo(0.05, 450, OutQuint)，ScaleTo(0.8, 450, OutQuint)。起点由调用方传入。 */
 export function cursorPopOutAt(elapsedMs: number, from: CursorPose): CursorPose {
   return {
-    alpha: transformAt(elapsedMs, from.alpha, 0.05, 450, EASING_OUT_QUINT),
-    scale: transformAt(elapsedMs, from.scale, 0.8, 450, EASING_OUT_QUINT),
+    alpha: transformAt(elapsedMs, from.alpha, 0.05, 450, Easing.OutQuint),
+    scale: transformAt(elapsedMs, from.scale, 0.8, 450, Easing.OutQuint),
   }
+}
+
+// ---- 输入拦截的闪红（InputBlockingMod.cs） ----
+
+/** 闪红的时长（`InputBlockingMod.cs:25` `flash_duration = 1000`）。 */
+export const CURSOR_BLOCKED_FLASH_MS = 1000
+const FLASH_RED = 0xff0000
+const FLASH_NONE = 0xffffff
+
+/**
+ * 被 Single Tap / Alternate 拦下一次按下之后，整个光标容器（光标、拖尾、涟漪）的着色（`InputBlockingMod.cs:84`：
+ * `ruleset.Cursor.FlashColour(Colour4.Red, flash_duration, Easing.OutQuint)`）。`FlashColour`（`TransformableExtensions.cs:572-578`）
+ * 先瞬时染成红，再 1000 ms OutQuint 回到原来的颜色（白，即无着色）；颜色在线性空间插值（`Interpolation.cs:281-298`），
+ * 所以红通道恒为 255、绿蓝通道从 0 起。返回 0xRRGGBB，直接可作 Pixi 的 `tint`。
+ */
+export function cursorBlockedFlashTintAt(elapsedMs: number): number {
+  if (elapsedMs >= CURSOR_BLOCKED_FLASH_MS) return FLASH_NONE
+  const progress = elapsedMs <= 0 ? 0 : elapsedMs / CURSOR_BLOCKED_FLASH_MS
+  return lerpColourLinear(FLASH_RED, FLASH_NONE, applyEasing(Easing.OutQuint, progress))
 }
 
 // ---- 涟漪（CursorRippleVisualiser.cs） ----
@@ -151,7 +165,7 @@ export function cursorRippleAt(
   cursorScale: number,
 ): { readonly diameterPx: number; readonly alpha: number } | null {
   if (elapsedMs >= RIPPLE_LIFETIME_MS) return null
-  const scale = transformAt(elapsedMs, 0.1, 1, RIPPLE_LIFETIME_MS, EASING_OUT)
+  const scale = transformAt(elapsedMs, 0.1, 1, RIPPLE_LIFETIME_MS, Easing.Out)
   const fade = transformAt(elapsedMs, 1, 0, RIPPLE_LIFETIME_MS, null)
   return {
     diameterPx: OBJECT_DIMENSIONS * cursorScale * scale,
@@ -275,8 +289,8 @@ export function playfieldBorderTransitionAt(
 ): { readonly alpha: number; readonly armRatio: number } {
   const targetAlpha = style === 'none' ? 0 : 1
   return {
-    alpha: transformAt(elapsedMs, from.alpha, targetAlpha, BORDER_FADE_MS, EASING_OUT_QUINT),
-    armRatio: transformAt(elapsedMs, from.armRatio, armRatioFor(style), BORDER_FADE_MS, EASING_OUT_QUINT),
+    alpha: transformAt(elapsedMs, from.alpha, targetAlpha, BORDER_FADE_MS, Easing.OutQuint),
+    armRatio: transformAt(elapsedMs, from.armRatio, armRatioFor(style), BORDER_FADE_MS, Easing.OutQuint),
   }
 }
 

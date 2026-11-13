@@ -7,12 +7,14 @@
 // 已知偏离：官方里一条已经在走的 transform 走完时还会把终值再写一次（例如 mania 断连时 `displayed.FadeTo(0.5, 300)` 在 300 ms 后把透明度写回 0.5，
 // 即使中间显示值变化已经把它设成了 1）；本仓的轨被后来的命令替换后不再回写。
 
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
+
 export type ComboKind = 'default' | 'mania'
 
 type Ease = (t: number) => number
 const linear: Ease = (t) => t
-const easeOut: Ease = (t) => t * (2 - t) // `Easing.Out` = OutQuad（`DefaultEasingFunction.cs:50-52`）
-const easeIn: Ease = (t) => t * t // `Easing.In` = InQuad（`:46-48`）
+const easeOut: Ease = (t) => applyEasing(Easing.Out, t) // `Easing.Out` = OutQuad（`DefaultEasingFunction.cs:50-52`）
+const easeIn: Ease = (t) => applyEasing(Easing.In, t) // `Easing.In` = InQuad（`:46-48`）
 
 interface Step {
   readonly to: number

@@ -369,6 +369,41 @@ test('倒带（回放 seek）：拖尾与涟漪清空，按下状态按落点那
   assertClose(cursorHook().cursor.expandScale, 1, '落点那一刻没按着：不放大')
 })
 
+test('输入拦截闪红（P1-43，`InputBlockingMod.cs:25`、`:84`）：被拦下的按下（blocked）让整个光标容器染红，1000 ms OutQuint 回到白；走游玩时间；再被拦一次从红重来；倒带清掉', async (t) => {
+  const rig = await setup(t)
+  const { renderer, ruleset } = rig
+  ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: 900 })
+  renderer.render(ruleset, 900)
+  assert.equal(cursorHook().cursor.flashTint, 0xffffff, '没被拦过：无着色')
+  // 没被拦下的按下不闪。
+  renderer.onRulesetInput({ type: 'press', action: 'primary', timeMs: 1000 })
+  renderer.render(ruleset, 1000)
+  assert.equal(cursorHook().cursor.flashTint, 0xffffff, '正常按下不闪红')
+  // 被拦下的按下：这一帧就是纯红。
+  renderer.onRulesetInput({ type: 'press', action: 'secondary', timeMs: 1500, blocked: true })
+  renderer.render(ruleset, 1500)
+  assert.equal(cursorHook().cursor.flashTint, 0xff0000, '拦下那一刻纯红')
+  // 手算：100 ms → OutQuint(0.1) = 0.40951，线性空间 G = B = 0.40951 → sRGB 0.6722 → 171。
+  renderer.render(ruleset, 1600)
+  assert.equal(cursorHook().cursor.flashTint, 0xffabab, '100 ms 后')
+  // 暂停（游玩时间不动）：墙钟再走也不褪（光标在帧稳定容器里）。
+  rig.wall += 5000
+  renderer.render(ruleset, 1600)
+  assert.equal(cursorHook().cursor.flashTint, 0xffabab, '游玩时间不动，颜色不动')
+  // 再拦一次：从红重来。
+  renderer.onRulesetInput({ type: 'press', action: 'primary', timeMs: 1700, blocked: true })
+  renderer.render(ruleset, 1700)
+  assert.equal(cursorHook().cursor.flashTint, 0xff0000, '第二次被拦：重新染红')
+  renderer.render(ruleset, 2700)
+  assert.equal(cursorHook().cursor.flashTint, 0xffffff, '1000 ms 后回白')
+  // 倒带：清掉。
+  renderer.onRulesetInput({ type: 'press', action: 'primary', timeMs: 2800, blocked: true })
+  renderer.render(ruleset, 2800)
+  assert.equal(cursorHook().cursor.flashTint, 0xff0000)
+  renderer.render(ruleset, 1000)
+  assert.equal(cursorHook().cursor.flashTint, 0xffffff, '倒带后清掉')
+})
+
 /** 官方 `CalculateScaleFromCircleSize(cs, applyFudge: true)`（`LegacyRulesetExtensions.cs:46-58`）× `OBJECT_RADIUS` 64 = 边框外扩量（`OsuPlayfield.cs:170-172`），测试内抄写。
  *  官方全程是 float（`OBJECT_RADIUS` 是 const float，`MarginPadding` 是 float），所以逐步 fround（51 R1 / P1-41）。 */
 function officialBorderOutset(cs: number): number {

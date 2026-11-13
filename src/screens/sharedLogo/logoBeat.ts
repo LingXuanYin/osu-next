@@ -8,8 +8,7 @@
 //   - Impact（:429-434）由 ButtonSystem 在展开时安排，规则在 logoPulse.ts。
 // 缺省的拍点判定、amplitudeAdjust、ripple 与 Impact 的帧都复用已有的纯函数，本文件只放闪光层与状态拼装。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-import { EASING_OUT } from '../loader/loaderTimeline.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { latestTriggeredBeat, type BeatSyncSource } from '../../shell/beatSync.ts'
 import { computeBeatIndex, LOGO_VISUALISER_DEFAULT_ALPHA, logoVisualiserAlphaPulse, logoVisualiserAlphaPulseTarget } from '../menu/menuKiai.ts'
 import { amplitudeAdjust, impactFrameAt, nextRipple, rippleFrameAt, type RippleBeat } from './logoPulse.ts'
@@ -25,8 +24,6 @@ const KIAI_FLASH_ATTACK_MS = 60
 /** OsuLogo.cs:402-404：点击时闪光层同帧置 0.4，再 1500 ms OutExpo 淡出。 */
 const CLICK_FLASH_ALPHA = 0.4
 const CLICK_FLASH_MS = 1500
-/** framework Easing 序号 19 = OutExpo（easing.ts 的数组下标）。 */
-const EASING_OUT_EXPO = 19
 /** 没有曲目时官方 BeatSyncedContainer 退回的 TimingControlPoint.DEFAULT（1000 ms 一拍）。 */
 const IDLE_BEAT_LENGTH_MS = 1000
 /** 同一个默认计时点的拍号（`TimingControlPoint.DEFAULT` 是 4/4）。 */
@@ -37,7 +34,7 @@ export function kiaiFlashAlpha(startAlpha: number, amplitude: number, elapsedMs:
   const peak = KIAI_FLASH_PEAK * amplitude
   if (elapsedMs <= 0) return startAlpha
   if (elapsedMs <= KIAI_FLASH_ATTACK_MS) {
-    return startAlpha + (peak - startAlpha) * applyEasing(EASING_OUT, elapsedMs / KIAI_FLASH_ATTACK_MS)
+    return startAlpha + (peak - startAlpha) * applyEasing(Easing.Out, elapsedMs / KIAI_FLASH_ATTACK_MS)
   }
   const decay = elapsedMs - KIAI_FLASH_ATTACK_MS
   if (!(beatLengthMs > 0) || decay >= beatLengthMs) return 0
@@ -48,7 +45,7 @@ export function kiaiFlashAlpha(startAlpha: number, amplitude: number, elapsedMs:
 export function clickFlashAlpha(elapsedMs: number): number {
   if (elapsedMs <= 0) return CLICK_FLASH_ALPHA
   const p = Math.min(1, elapsedMs / CLICK_FLASH_MS)
-  return CLICK_FLASH_ALPHA * (1 - applyEasing(EASING_OUT_EXPO, p))
+  return CLICK_FLASH_ALPHA * (1 - applyEasing(Easing.OutExpo, p))
 }
 
 interface FlashSegment {

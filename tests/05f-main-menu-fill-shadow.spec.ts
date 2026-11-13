@@ -28,11 +28,8 @@ import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { decodePng } from './helpers/pngTools'
 import { readBothPreferences, readMenuHover } from './helpers/reducedMotion46j'
-import { applyEasing } from '../src/storyboard/easing.ts'
+import { Easing, applyEasing } from '../src/storyboard/easing.ts'
 
-/** `src/storyboard/easing.ts` 的数组下标，逐字对应 osu-framework `Easing`：25 = OutElastic，1 = Out（OutQuad 形）。 */
-const EASE_OUT_ELASTIC = 25
-const EASE_OUT = 1
 /** `MainMenuButton.cs:229`、`:241-242`。 */
 const RESIZE_MS = 500
 /** 原始（展开）宽 = 官方 `initialSize` = `BUTTON_WIDTH` 140 + `WEDGE_WIDTH` 20（`MainMenuButton.cs:74`、`ButtonSystem.cs:38-39`）。 */
@@ -153,7 +150,7 @@ async function rectOf(page: Page, selector: string): Promise<{ left: number; rig
 /** 官方宽度动画（经本仓的 `applyEasing`，不另写一份）：宽度从 `from` 到 `to`，`elapsed` 毫秒后的值。 */
 function expectedWidth(elapsed: number, from: number, to: number): number {
   if (elapsed >= RESIZE_MS) return to
-  return from + (to - from) * applyEasing(EASE_OUT_ELASTIC, Math.max(0, elapsed) / RESIZE_MS)
+  return from + (to - from) * applyEasing(Easing.OutElastic, Math.max(0, elapsed) / RESIZE_MS)
 }
 
 /** 容差：采样读数可能落后 `LAG_MS`，所以允许的偏差是「此刻」与「落后两帧」两个期望值之差，再加 2px 的取整。 */
@@ -306,7 +303,7 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
   test('U5 悬停放大：只朝远离占位的方向长到 240，OutElastic 500 ms；占位不动', async ({ page }) => {
     // 拔线 A：MainMenu.svelte 的 `.mm-row` 改回 flex + justify-content: center → 应红（占位随宽度移动）。
     // 拔线 B：MainMenuButton.svelte 的 HOVER_WIDTH_RATIO 改 1.3 → 应红。
-    // 拔线 C：expectedWidth 的缓动换成 EASE_OUT（OutQuad）后、实现不变 → 仪器自检或曲线检查应红（两种曲线被分开）。
+    // 拔线 C：expectedWidth 的缓动换成 Easing.Out（OutQuad）后、实现不变 → 仪器自检或曲线检查应红（两种曲线被分开）。
     const errors = collectPageErrors(page)
     await enterMenu(page)
     await expandMenu(page)
@@ -329,7 +326,7 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
       const exact = expectedWidth(e, INITIAL_WIDTH, HOVER_WIDTH)
       const tol = widthTolerance(e, INITIAL_WIDTH, HOVER_WIDTH)
       expect(Math.abs(f.w - exact), `t=${e.toFixed(0)} ms 宽度 ${f.w.toFixed(1)}，官方 ${exact.toFixed(1)}`).toBeLessThanOrEqual(tol)
-      const quad = INITIAL_WIDTH + (HOVER_WIDTH - INITIAL_WIDTH) * applyEasing(EASE_OUT, Math.min(1, e / RESIZE_MS))
+      const quad = INITIAL_WIDTH + (HOVER_WIDTH - INITIAL_WIDTH) * applyEasing(Easing.Out, Math.min(1, e / RESIZE_MS))
       if (Math.abs(exact - quad) > tol) discriminating += 1
     }
     expect(discriminating, '仪器自检：这些采样能把 OutElastic 与 OutQuad 分开（否则换了缓动也会过）').toBeGreaterThanOrEqual(3)

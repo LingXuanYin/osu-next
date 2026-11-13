@@ -8,6 +8,7 @@
 // （PlayerLoader.cs:136-144，Action 为 null）。
 
 import type { LogoArrival, LogoFrame, LogoGeometry, LogoOwner, PriorLogo } from './logoHandoff.ts'
+import type { Easing } from '../../storyboard/easing.ts'
 
 /** OsuLogo.cs:383：Alpha > 0.2f 才接收输入。 */
 export const LOGO_POINTER_MIN_ALPHA = 0.2
@@ -26,7 +27,7 @@ export interface LogoSlot {
   readonly arrival?: LogoArrival
   /** 同一持有者内几何的「状态」（主菜单的 Initial / TopLevel）。变了就按 `stateTween` 补间，其余几何变化（页脚移动、窗口缩放）瞬时跟随。 */
   stateKey?(): string
-  readonly stateTween?: { readonly ms: number; readonly easing: number }
+  readonly stateTween?: { readonly ms: number; readonly easing: Easing }
   /** 为真时 logo 淡出（选歌页 Mods 浮层打开，官方 `SongSelect.cs:393-400` 200 ms OutQuint）。 */
   dimmed?(): boolean
   /** 按钮的可访问名称（主菜单「展开或收起菜单」、选歌页「开始当前选中的难度」）；缺省 `osu! logo`。 */
@@ -77,23 +78,6 @@ export function createLogoRegistry(): LogoRegistry {
       return current?.slot.owner ?? null
     },
   }
-}
-
-const defaultRegistry = createLogoRegistry()
-
-/** 认领 logo 的占位（默认登记）。 */
-export function claimLogo(slot: LogoSlot): LogoClaim {
-  return defaultRegistry.claim(slot)
-}
-
-/** 交接层报告本帧的 logo（默认登记）。 */
-export function reportLogoFrame(frame: LogoFrame): void {
-  defaultRegistry.report(frame)
-}
-
-/** 当前 owner（默认登记）。 */
-export function currentLogoOwner(): LogoOwner | null {
-  return defaultRegistry.owner()
 }
 
 /** 点击门：只有点击输入、未禁用、且 logo 透明度大于 0.2 时才算点击开局（OsuLogo.cs:383）。 */

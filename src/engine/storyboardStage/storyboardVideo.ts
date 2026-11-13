@@ -19,7 +19,7 @@
 //     Graphics/Transforms/Transform.cs:70-86  按 (StartTime, TransformID) 排序
 //     Graphics/Drawable.cs:905-931  ApplyRelativeAxes：FillMode.Fill 的算式
 
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import type { Command } from '../../storyboard/types.ts'
 import type { MaskRect } from './math.ts'
 
@@ -34,7 +34,7 @@ const FADE_MS = 500
 interface AlphaItem {
   readonly start: number
   readonly end: number
-  readonly easing: number
+  readonly easing: Easing
   readonly endValue: number
   readonly own: boolean
   startValue: number

@@ -18,6 +18,8 @@
 // -------------------------------------------------------------------------------------------
 
 /** 官方 `amplitude_dead_zone = 0.25f`（MenuSideFlashes.cs:36）：通道振幅低于此值不产生额外亮度。 */
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
+
 export const SIDE_FLASH_AMPLITUDE_DEAD_ZONE = 0.25
 /** 官方 `alpha_multiplier = (1 - amplitude_dead_zone) / 0.55f`（MenuSideFlashes.cs:37）。 */
 export const SIDE_FLASH_ALPHA_MULTIPLIER = (1 - SIDE_FLASH_AMPLITUDE_DEAD_ZONE) / 0.55
@@ -206,7 +208,7 @@ export function logoVisualiserAlphaPulse(startAlpha: number, peak: number, elaps
   if (elapsedMs <= 0) return startAlpha
   if (elapsedMs <= LOGO_VISUALISER_ALPHA_PULSE_ATTACK_MS) {
     const p = elapsedMs / LOGO_VISUALISER_ALPHA_PULSE_ATTACK_MS
-    const eased = p * (2 - p)
+    const eased = applyEasing(Easing.OutQuad, p)
     return startAlpha + (peak - startAlpha) * eased
   }
   const decayElapsed = elapsedMs - LOGO_VISUALISER_ALPHA_PULSE_ATTACK_MS
@@ -342,6 +344,16 @@ export const FOUNTAIN_Y_VELOCITY_RANDOM_VARIANCE = 100
 /** 官方 `getRandomVariance()` 同款注入 rng 的纵向初速（StarFountain.cs:74/103）。 */
 export function fountainParticleVelocityY(rng: () => number = Math.random): number {
   return FOUNTAIN_Y_VELOCITY_BASE + (rng() * 2 * FOUNTAIN_Y_VELOCITY_RANDOM_VARIANCE - FOUNTAIN_Y_VELOCITY_RANDOM_VARIANCE)
+}
+
+/** 官方 `Duration = RNG.NextSingle(particle_duration_min, particle_duration_max)`（StarFountain.cs:74）：一颗粒子的寿命，取一次 `rng`。主菜单（DOM）与游玩内（Pixi）两座喷泉共用。 */
+export function fountainParticleDurationMs(rng: () => number): number {
+  return FOUNTAIN_PARTICLE_DURATION_MIN + rng() * (FOUNTAIN_PARTICLE_DURATION_MAX - FOUNTAIN_PARTICLE_DURATION_MIN)
+}
+
+/** 官方 `EndScale = 2.2f + getRandomVariance(0.4f)`（StarFountain.cs:77）：取一次 `rng`。主菜单与游玩内两座喷泉共用。 */
+export function fountainParticleEndScale(rng: () => number): number {
+  return 2.2 + (rng() * 2 * 0.4 - 0.4)
 }
 
 /**

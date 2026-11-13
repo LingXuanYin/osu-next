@@ -98,10 +98,10 @@ function hueToChannel(p: number, q: number, t: number): number {
 /**
  * 标准 HSL→RGB 换算：`hue360` 是 0-360 度（会先归一化到 [0,1)），`saturation`/`lightness` 在 [0,1]。
  * 这是 CSS Color 4 `hsl()` 与图形库里通用的经典算法（Smith, 1978 的分段公式）。
- * 未核实：`osu.Framework`（`Colour4.FromHSL` 的实际实现）不在本地只读参照树
- * `$OW_REF_ROOT/osu` 里（那是 `ppy/osu` 而不是 `ppy/osu-framework`），没有读过它的源码，
- * 不能断言这里的算法与它逐位一致——只能确认这是 HSL→RGB 的标准算法，且本模块的输出
- * 自洽（单测锁定的是"这个实现不漂移"，不是"与官方输出比特级相同"）。
+ * 官方 `Colour4.FromHSL`（`pinned-framework-2026.629.0` 的 `osu.Framework/Graphics/Colour4.cs:457-505`）是色度 c / x / m 的分段式，
+ * 与这里的 p / q 分段式是同一个 HSL→RGB 变换的两种写法。51 R3 把官方那一份按 float 运算抄出来，对 27720 组输入
+ * （色相 0–359 度、饱和度 7 档、明度 11 档）取整到 0–255 比较：最大差 1（官方是 float、这里是 double，落在 .5 边界上的通道差 1），没有更大的差；
+ * 单测锁定的是"这个实现不漂移"，不是"与官方输出比特级相同"。
  * 输出通道为 0-255 的整数（四舍五入），与 `rgbToHex` 配对使用。
  */
 export function hslToRgb(hue360: number, saturation: number, lightness: number): RgbColour {

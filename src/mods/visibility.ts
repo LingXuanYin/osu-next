@@ -14,6 +14,7 @@
 
 import type { RulesetId } from '../beatmap/types.ts'
 import { isBreakTimeAt } from '../screens/localPlayingState.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 
 /** 把 `x` 夹到 [0, 1]。 */
 function clamp01(x: number): number {
@@ -335,11 +336,6 @@ export class FlashlightSizeTween {
 /** osu! FL 跟随延迟的默认值（`OsuModFlashlight.cs:24`）。范围 [120, 1200]，精度 120（`:26-32`）。 */
 export const OSU_FLASHLIGHT_DEFAULT_FOLLOW_DELAY_MS = 120
 
-/** `Easing.Out`（`DefaultEasingFunction.cs:50-52`）：`t(2 − t)`。 */
-export function outQuad(t: number): number {
-  return t * (2 - t)
-}
-
 /**
  * osu! 光斑跟随光标的单轴步进（`OsuModFlashlight.cs:79-80`）：
  * `pos += (dest − pos)·Out(min(|dt|, delay)/delay)`。`elapsedFrameMs` 由调用方注入（游玩时间的帧间增量，见 `osuFlashlightElapsedFrameMs`），本函数不读时钟。
@@ -347,7 +343,7 @@ export function outQuad(t: number): number {
 export function osuFlashlightFollowStep(pos: number, dest: number, elapsedFrameMs: number, followDelayMs: number): number {
   if (followDelayMs <= 0) return dest
   const p = clamp01(Math.min(Math.abs(elapsedFrameMs), followDelayMs) / followDelayMs)
-  return pos + (dest - pos) * outQuad(p)
+  return pos + (dest - pos) * applyEasing(Easing.Out, p)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

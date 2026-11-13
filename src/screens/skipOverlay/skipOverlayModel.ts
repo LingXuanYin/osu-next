@@ -83,14 +83,8 @@
 // 每帧零分配：`snapshot()` 恒返回同一个对象，字段原地更新；调用方要留历史就自己复制。
 
 import { dampContinuously } from '../../engine/clockInterpolation.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { MINIMUM_SKIP_TIME_MS } from './skipIntroTarget.ts'
-
-// `osu.Framework/Graphics/Easing.cs:11-47` 的枚举序号（`storyboard/easing.ts` 的数组下标）。
-const EASING_NONE = 0
-const EASING_OUT_QUINT = 13
-const EASING_OUT_EXPO = 19
-const EASING_OUT_ELASTIC = 25
 
 /** `SkipOverlay.cs:119` `fade_time`：ButtonContainer 的 PopIn / PopOut，`Easing.None`（线性）。 */
 export const SKIP_BUTTON_FADE_MS = 300
@@ -207,13 +201,13 @@ interface Tween {
   to: number
   startMs: number
   durationMs: number
-  easing: number
+  easing: Easing
   /** 颜色变换的缓动因子夹到 [0, 1]（`Interpolation.cs:272`）；其余不夹（`:347`）。 */
   clamp: boolean
 }
 
 function makeTween(value: number, clamp: boolean): Tween {
-  return { from: value, to: value, startMs: 0, durationMs: 0, easing: EASING_NONE, clamp }
+  return { from: value, to: value, startMs: 0, durationMs: 0, easing: Easing.None, clamp }
 }
 
 /** `TransformCustom.valueAt`（:174-180）+ `Interpolation.ValueAt`（:334-349）。 */
@@ -229,7 +223,7 @@ function tweenAt(tw: Tween, nowMs: number): number {
 }
 
 /** 新开一段：起点 = 旧变换此刻的值，旧变换作废（`TargetGroupingTransformTracker.cs:128-157`）。 */
-function startTween(tw: Tween, nowMs: number, to: number, durationMs: number, easing: number): void {
+function startTween(tw: Tween, nowMs: number, to: number, durationMs: number, easing: Easing): void {
   tw.from = tweenAt(tw, nowMs)
   tw.to = to
   tw.startMs = nowMs
@@ -238,7 +232,7 @@ function startTween(tw: Tween, nowMs: number, to: number, durationMs: number, ea
 }
 
 /** 起点显式给定的一段（`FlashColour` 的第二段从白色起）。 */
-function startTweenFrom(tw: Tween, nowMs: number, from: number, to: number, durationMs: number, easing: number): void {
+function startTweenFrom(tw: Tween, nowMs: number, from: number, to: number, durationMs: number, easing: Easing): void {
   tw.from = from
   tw.to = to
   tw.startMs = nowMs
@@ -342,14 +336,14 @@ export function createSkipOverlayModel(init: SkipOverlayInit): SkipOverlayModel 
   function fadeShow(nowMs: number): void {
     if (fadeState === 'visible') return
     fadeState = 'visible'
-    startTween(fadeAlphaTween, nowMs, 1, SKIP_FADE_IN_MS, EASING_OUT_EXPO)
+    startTween(fadeAlphaTween, nowMs, 1, SKIP_FADE_IN_MS, Easing.OutExpo)
   }
 
   /** `FadeContainer.Hide()`（:302）；已经是 Hidden 就什么都不做。 */
   function fadeHide(nowMs: number): void {
     if (fadeState === 'hidden') return
     fadeState = 'hidden'
-    startTween(fadeAlphaTween, nowMs, 0, SKIP_FADE_OUT_MS, EASING_OUT_EXPO)
+    startTween(fadeAlphaTween, nowMs, 0, SKIP_FADE_OUT_MS, Easing.OutExpo)
   }
 
   /** `FadeContainer.TriggerShow()`（:238-246）。`IsHovered` / `IsDragged` 恒为 false（见头注释），所以恒排隐藏。 */
@@ -369,10 +363,10 @@ export function createSkipOverlayModel(init: SkipOverlayInit): SkipOverlayModel 
     if (hovered === buttonHovered) return
     buttonHovered = hovered
     // `OnHover`（:395-401）/ `OnHoverLost`（:403-409）：三条 500 ms OutQuint。
-    startTween(chevronSpacingTween, nowMs, hovered ? SKIP_CHEVRON_SPACING_HOVER : 0, SKIP_HOVER_MS, EASING_OUT_QUINT)
-    startTween(hoverWTween, nowMs, hovered ? 1 : 0, SKIP_HOVER_MS, EASING_OUT_QUINT)
-    startTween(whiteWTween, nowMs, 0, SKIP_HOVER_MS, EASING_OUT_QUINT)
-    startTween(backgroundAlphaTween, nowMs, hovered ? SKIP_BACKGROUND_ALPHA_HOVER : SKIP_BACKGROUND_ALPHA_IDLE, SKIP_HOVER_MS, EASING_OUT_QUINT)
+    startTween(chevronSpacingTween, nowMs, hovered ? SKIP_CHEVRON_SPACING_HOVER : 0, SKIP_HOVER_MS, Easing.OutQuint)
+    startTween(hoverWTween, nowMs, hovered ? 1 : 0, SKIP_HOVER_MS, Easing.OutQuint)
+    startTween(whiteWTween, nowMs, 0, SKIP_HOVER_MS, Easing.OutQuint)
+    startTween(backgroundAlphaTween, nowMs, hovered ? SKIP_BACKGROUND_ALPHA_HOVER : SKIP_BACKGROUND_ALPHA_IDLE, SKIP_HOVER_MS, Easing.OutQuint)
   }
 
   /** 子树（FadeContainer + Button）的一次更新：把各变换在 `nowMs` 的值写出来（`UpdateTransforms`）。 */
@@ -391,10 +385,10 @@ export function createSkipOverlayModel(init: SkipOverlayInit): SkipOverlayModel 
     // :430 `box.FlashColour(White, 500, OutQuint)`：立即变白，再 500 ms 回到「悬停中 ? 悬停色 : 常态色」。
     hoverW = 0
     whiteW = 1
-    startTweenFrom(hoverWTween, nowMs, 0, restHover(), SKIP_FLASH_MS, EASING_OUT_QUINT)
-    startTweenFrom(whiteWTween, nowMs, 1, 0, SKIP_FLASH_MS, EASING_OUT_QUINT)
+    startTweenFrom(hoverWTween, nowMs, 0, restHover(), SKIP_FLASH_MS, Easing.OutQuint)
+    startTweenFrom(whiteWTween, nowMs, 1, 0, SKIP_FLASH_MS, Easing.OutQuint)
     // :431 `aspect.ScaleTo(1.2, 2000, OutQuint)`。
-    startTween(scaleTween, nowMs, SKIP_CLICK_SCALE, SKIP_CLICK_MS, EASING_OUT_QUINT)
+    startTween(scaleTween, nowMs, SKIP_CLICK_SCALE, SKIP_CLICK_MS, Easing.OutQuint)
     // :151 `SkipCount++`；`RequestSkip` 由宿主在拿到 true 之后做。
     skipCount++
   }
@@ -418,7 +412,7 @@ export function createSkipOverlayModel(init: SkipOverlayInit): SkipOverlayModel 
       if (buttonState !== wanted) {
         buttonState = wanted
         // `PopIn` / `PopOut`（:309-311）：`FadeIn(300)` / `FadeOut(300)`，线性。
-        startTween(buttonAlphaTween, nowMs, inSkipPeriod ? 1 : 0, SKIP_BUTTON_FADE_MS, EASING_NONE)
+        startTween(buttonAlphaTween, nowMs, inSkipPeriod ? 1 : 0, SKIP_BUTTON_FADE_MS, Easing.None)
       }
 
       // ButtonContainer 自己的变换总会更新；它在场，子树才更新。
@@ -459,7 +453,7 @@ export function createSkipOverlayModel(init: SkipOverlayInit): SkipOverlayModel 
       if (expired) return false
       if (!buttonInInputQueue()) return false
       // Button.OnMouseDown（:411-415）先，返回 false；FadeContainer.OnMouseDown（:290-295）后，返回 true。
-      startTween(scaleTween, nowMs, SKIP_PRESS_SCALE, SKIP_PRESS_MS, EASING_OUT_QUINT)
+      startTween(scaleTween, nowMs, SKIP_PRESS_SCALE, SKIP_PRESS_MS, Easing.OutQuint)
       fadeShow(nowMs)
       nextHideMs = null
       pressTracked = true
@@ -472,7 +466,7 @@ export function createSkipOverlayModel(init: SkipOverlayInit): SkipOverlayModel 
       if (!pressTracked) return
       pressTracked = false
       // 先 Button（:417-421），后 FadeContainer（:297-300，只 Show，不排隐藏）。
-      startTween(scaleTween, nowMs, 1, SKIP_RELEASE_MS, EASING_OUT_ELASTIC)
+      startTween(scaleTween, nowMs, 1, SKIP_RELEASE_MS, Easing.OutElastic)
       fadeShow(nowMs)
       publish()
     },

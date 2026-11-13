@@ -9,18 +9,12 @@
 //   滑条球（Argon）`Skinning/Argon/ArgonSliderBall.cs:77-95`、方向 `Objects/Drawables/DrawableSliderBall.cs:58-76`
 // 近似（写进报告）：`HitStateUpdateTime` 官方是 `Result.TimeAbsolute`（判定时刻），滑条球的结束用滑条 `endTime`。
 
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { tweenValue } from './osuFeedbackCurves.ts'
 import { osuSliderTickPreemptMs } from './osuHdTick.ts'
 
-// framework `Easing` 枚举序号（`storyboard/easing.ts` 头注释）。
-const EASE_NONE = 0
-const EASE_OUT = 1
-const EASE_OUT_QUINT = 13
-const EASE_OUT_ELASTIC_HALF = 26
-
 /** `Interpolation.ValueAt(time, start, end, startTime, endTime, easing)`：不夹取（缓动本身对越界输入外推）。 */
-function valueAt(time: number, from: number, to: number, startMs: number, endMs: number, easing: number): number {
+function valueAt(time: number, from: number, to: number, startMs: number, endMs: number, easing: Easing): number {
   if (startMs === endMs) return to
   return from + (to - from) * applyEasing(easing, (time - startMs) / (endMs - startMs))
 }
@@ -56,17 +50,17 @@ export function sliderTickPoseInto(out: SliderTickPose, tMs: number, appearMs: n
     out.scale = 0.5
     return
   }
-  const alphaAt = (at: number): number => tweenValue(0, 1, appearMs, TICK_FADE_IN_MS, EASE_NONE, at)
-  const scaleAt = (at: number): number => tweenValue(0.5, 1, appearMs, TICK_POP_MS, EASE_OUT_ELASTIC_HALF, at)
+  const alphaAt = (at: number): number => tweenValue(0, 1, appearMs, TICK_FADE_IN_MS, Easing.None, at)
+  const scaleAt = (at: number): number => tweenValue(0.5, 1, appearMs, TICK_POP_MS, Easing.OutElasticHalf, at)
   if (judgedAtMs === null || tMs < judgedAtMs) {
     out.alpha = alphaAt(tMs)
     out.scale = scaleAt(tMs)
     return
   }
-  out.alpha = tweenValue(alphaAt(judgedAtMs), 0, judgedAtMs, TICK_HIT_MS, EASE_OUT_QUINT, tMs)
+  out.alpha = tweenValue(alphaAt(judgedAtMs), 0, judgedAtMs, TICK_HIT_MS, Easing.OutQuint, tMs)
   if (hit) {
     const s0 = scaleAt(judgedAtMs)
-    out.scale = tweenValue(s0, s0 * 1.5, judgedAtMs, TICK_HIT_MS, EASE_OUT, tMs)
+    out.scale = tweenValue(s0, s0 * 1.5, judgedAtMs, TICK_HIT_MS, Easing.Out, tMs)
   } else {
     out.scale = scaleAt(tMs)
   }
@@ -121,22 +115,22 @@ const LOOP_SCALE = 1.3
 export function repeatArrowPoseInto(out: RepeatArrowPose, tMs: number, o: RepeatArrowTimeline): void {
   const fadeMs = o.repeatIndex > 0 ? Math.min(o.spanDurationMs, ARROW_FADE_IN_MS) : ARROW_FADE_IN_MS
   const delayMs = o.snakingIn && o.repeatIndex === 0 ? o.sliderPreemptMs / 3 : 0
-  let alpha = tweenValue(0, 1, o.appearMs + delayMs, fadeMs, EASE_NONE, tMs)
+  let alpha = tweenValue(0, 1, o.appearMs + delayMs, fadeMs, Easing.None, tMs)
   const animMs = Math.min(ARROW_HIT_MAX_MS, o.spanDurationMs)
   const judged = o.judgedAtMs
   const hitNow = o.hit && judged !== null && tMs >= judged
-  if (judged !== null && tMs >= judged) alpha *= tweenValue(1, 0, judged, animMs, o.hit ? EASE_OUT : EASE_NONE, tMs)
+  if (judged !== null && tMs >= judged) alpha *= tweenValue(1, 0, judged, animMs, o.hit ? Easing.Out : Easing.None, tMs)
   out.alpha = alpha
   // 命中之后不再循环（官方「When hit, don't animate further」）：循环量停在命中那一刻。
   const phase = (((hitNow ? judged! : tMs) - o.appearMs) % LOOP_TOTAL_MS)
   if (phase < LOOP_OUT_MS) {
-    out.mainScale = valueAt(phase, 1, LOOP_SCALE, 0, LOOP_OUT_MS, EASE_OUT)
-    out.edgeX = valueAt(phase, 0, LOOP_MOVE_DISTANCE, 0, LOOP_OUT_MS, EASE_OUT)
+    out.mainScale = valueAt(phase, 1, LOOP_SCALE, 0, LOOP_OUT_MS, Easing.Out)
+    out.edgeX = valueAt(phase, 0, LOOP_MOVE_DISTANCE, 0, LOOP_OUT_MS, Easing.Out)
   } else {
-    out.mainScale = valueAt(phase, LOOP_SCALE, 1, LOOP_OUT_MS, LOOP_OUT_MS + LOOP_IN_MS, EASE_OUT)
-    out.edgeX = valueAt(phase, LOOP_MOVE_DISTANCE, 0, LOOP_OUT_MS, LOOP_OUT_MS + LOOP_IN_MS, EASE_OUT)
+    out.mainScale = valueAt(phase, LOOP_SCALE, 1, LOOP_OUT_MS, LOOP_OUT_MS + LOOP_IN_MS, Easing.Out)
+    out.edgeX = valueAt(phase, LOOP_MOVE_DISTANCE, 0, LOOP_OUT_MS, LOOP_OUT_MS + LOOP_IN_MS, Easing.Out)
   }
-  out.scale = hitNow ? valueAt(tMs, 1, 1.5, judged!, judged! + animMs, EASE_OUT) : 1
+  out.scale = hitNow ? valueAt(tMs, 1, 1.5, judged!, judged! + animMs, Easing.Out) : 1
 }
 
 export interface SliderTailPieceTimeline {
@@ -154,10 +148,10 @@ export interface SliderTailPieceTimeline {
  * 漏接 `FadeOut(100)`（线性）/ 命中 `Delay(800).FadeOut()`（800 ms 后瞬间消失）。
  */
 export function sliderTailPieceAlpha(tMs: number, o: SliderTailPieceTimeline): number {
-  const fadeIn = tweenValue(0, 1, o.appearMs + o.delayMs, o.fadeInMs, EASE_NONE, tMs)
+  const fadeIn = tweenValue(0, 1, o.appearMs + o.delayMs, o.fadeInMs, Easing.None, tMs)
   const judged = o.judgedAtMs
   if (judged === null || tMs < judged) return fadeIn
-  return fadeIn * (o.hit ? tweenValue(1, 0, judged + 800, 0, EASE_NONE, tMs) : tweenValue(1, 0, judged, 100, EASE_NONE, tMs))
+  return fadeIn * (o.hit ? tweenValue(1, 0, judged + 800, 0, Easing.None, tMs) : tweenValue(1, 0, judged, 100, Easing.None, tMs))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -209,16 +203,16 @@ const BALL_ARROW_END_SCALE = 0.9
 
 /** 球的透明度：滑条起点起 `FadeInFromZero(200, OutQuint)`；结束时刻起 `FadeOut(50, OutQuint)`（自当时的值）。 */
 export function argonBallAlphaAt(tMs: number, startMs: number, endMs: number): number {
-  const alphaAt = (at: number): number => tweenValue(0, 1, startMs, BALL_FADE_IN_MS, EASE_OUT_QUINT, at)
+  const alphaAt = (at: number): number => tweenValue(0, 1, startMs, BALL_FADE_IN_MS, Easing.OutQuint, at)
   if (tMs < endMs) return alphaAt(tMs)
-  return tweenValue(alphaAt(endMs), 0, endMs, ARGON_BALL_FADE_OUT_MS, EASE_OUT_QUINT, tMs)
+  return tweenValue(alphaAt(endMs), 0, endMs, ARGON_BALL_FADE_OUT_MS, Easing.OutQuint, tMs)
 }
 
 /** 球上方向箭头的缩放（相对默认缩放）：起点起 `ScaleTo(0)` 再 200 ms `OutElasticHalf` 到 1；结束时刻起 200 ms `OutQuint` 缩到 0.9。 */
 export function argonBallArrowScaleAt(tMs: number, startMs: number, endMs: number): number {
-  const scaleAt = (at: number): number => tweenValue(0, 1, startMs, BALL_FADE_IN_MS, EASE_OUT_ELASTIC_HALF, at)
+  const scaleAt = (at: number): number => tweenValue(0, 1, startMs, BALL_FADE_IN_MS, Easing.OutElasticHalf, at)
   if (tMs < endMs) return scaleAt(tMs)
-  return tweenValue(scaleAt(endMs), BALL_ARROW_END_SCALE, endMs, BALL_ARROW_OUT_MS, EASE_OUT_QUINT, tMs)
+  return tweenValue(scaleAt(endMs), BALL_ARROW_END_SCALE, endMs, BALL_ARROW_OUT_MS, Easing.OutQuint, tMs)
 }
 
 /**

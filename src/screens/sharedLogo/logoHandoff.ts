@@ -23,14 +23,9 @@
 //
 // 本文件只放片头与五段交接的数值；按钮行偏移、D308 的占位尺寸、D310 的点击闪光不在这里（属于段 B 的接线）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-import { EASING_NONE, EASING_OUT, LOGO_FADE_IN_MS, LOGO_SCALE } from '../loader/loaderTimeline.ts'
-import { EASING_OUT_QUINT } from '../../engine/backdrop/dimTransition.ts'
-
-/** 序号 15 = InSine（`osu.Framework/Graphics/Easing.cs` 声明顺序；DefaultEasingFunction.cs:92-93）。仓里没有现成导出，新定义于此。 */
-export const EASING_IN_SINE = 15
-/** 序号 20 = InOutExpo（framework Easing.cs 声明顺序；PlayerLoader.cs:475 的跟踪缓动）。 */
-const EASING_IN_OUT_EXPO = 20
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
+import { LOGO_FADE_IN_MS, LOGO_SCALE } from '../loader/loaderTimeline.ts'
+import { clamp01 } from '../../scoring/mathUtils.ts'
 
 /** 主菜单 TopLevel 的静止 scale（ButtonSystem.cs:493、:514 的 ScaleTo(0.5)）。 */
 const MENU_REST_SCALE = 0.5
@@ -100,7 +95,7 @@ export interface HandoffGeometry {
 export interface LogoTween {
   readonly startMs: number
   readonly durationMs: number
-  readonly easing: number
+  readonly easing: Easing
   readonly to: number
 }
 
@@ -111,13 +106,13 @@ export type LogoPositionProgram =
   | {
       readonly kind: 'move-then-track'
       readonly moveMs: number
-      readonly moveEasing: number
+      readonly moveEasing: Easing
       readonly trackStartMs: number
       readonly trackMs: number
-      readonly trackEasing: number
+      readonly trackEasing: Easing
     }
   /** 从起点按 trackMs 的缓动跟踪接手者。 */
-  | { readonly kind: 'track'; readonly trackMs: number; readonly trackEasing: number }
+  | { readonly kind: 'track'; readonly trackMs: number; readonly trackEasing: Easing }
 
 export interface HandoffPlan {
   /** 交接起点：上一个 owner 最后一帧。 */
@@ -132,9 +127,7 @@ export interface HandoffPlan {
   readonly position: LogoPositionProgram
 }
 
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
-
-function tw(startMs: number, durationMs: number, easing: number, to: number): LogoTween {
+function tw(startMs: number, durationMs: number, easing: Easing, to: number): LogoTween {
   return { startMs, durationMs, easing, to }
 }
 
@@ -219,7 +212,7 @@ export function planLogoHandoff(
       return build(
         from,
         0,
-        [tw(0, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0), tw(0, MENU_FADE_IN_MS, EASING_OUT_QUINT, 1)],
+        [tw(0, BASE_FADE_OUT_MS, Easing.OutQuint, 0), tw(0, MENU_FADE_IN_MS, Easing.OutQuint, 1)],
         [],
         { kind: 'switch', untilMs: 0, holdOn: 'from' },
       )
@@ -232,14 +225,14 @@ export function planLogoHandoff(
         from,
         MENU_SUSPEND_MS,
         [
-          tw(0, MENU_SUSPEND_MS, EASING_IN_SINE, 0),
-          tw(MENU_SUSPEND_MS, 0, EASING_NONE, 0),
-          tw(MENU_SUSPEND_MS, SELECT_ARRIVE_MS, EASING_OUT_QUINT, 1),
+          tw(0, MENU_SUSPEND_MS, Easing.InSine, 0),
+          tw(MENU_SUSPEND_MS, 0, Easing.None, 0),
+          tw(MENU_SUSPEND_MS, SELECT_ARRIVE_MS, Easing.OutQuint, 1),
         ],
         [
-          tw(0, MENU_SUSPEND_MS, EASING_IN_SINE, 0.2),
-          tw(MENU_SUSPEND_MS, 0, EASING_NONE, 0.2),
-          tw(MENU_SUSPEND_MS, SELECT_ARRIVE_MS, EASING_OUT_QUINT, SELECT_REST_SCALE),
+          tw(0, MENU_SUSPEND_MS, Easing.InSine, 0.2),
+          tw(MENU_SUSPEND_MS, 0, Easing.None, 0.2),
+          tw(MENU_SUSPEND_MS, SELECT_ARRIVE_MS, Easing.OutQuint, SELECT_REST_SCALE),
         ],
         { kind: 'switch', untilMs: MENU_SUSPEND_MS, holdOn: 'outgoing' },
       )
@@ -255,17 +248,17 @@ export function planLogoHandoff(
         from,
         0,
         [
-          tw(0, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0),
-          tw(quick ? QUICK_RESTART_DELAY_MS : 0, LOGO_FADE_IN_MS, EASING_NONE, 1),
+          tw(0, BASE_FADE_OUT_MS, Easing.OutQuint, 0),
+          tw(quick ? QUICK_RESTART_DELAY_MS : 0, LOGO_FADE_IN_MS, Easing.None, 1),
         ],
-        [tw(0, LOADER_MOVE_MS, EASING_OUT_QUINT, LOGO_SCALE)],
+        [tw(0, LOADER_MOVE_MS, Easing.OutQuint, LOGO_SCALE)],
         {
           kind: 'move-then-track',
           moveMs: LOADER_MOVE_MS,
-          moveEasing: EASING_OUT_QUINT,
+          moveEasing: Easing.OutQuint,
           trackStartMs: LOADER_TRACK_DELAY_MS,
           trackMs: LOADER_TRACK_MS,
-          trackEasing: EASING_IN_OUT_EXPO,
+          trackEasing: Easing.InOutExpo,
         },
       )
     }
@@ -277,8 +270,8 @@ export function planLogoHandoff(
       return build(
         from,
         0,
-        [tw(0, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0), tw(0, LOGO_FADE_IN_MS, EASING_NONE, 1)],
-        [tw(0, LOADER_MOVE_MS, EASING_OUT_QUINT, LOGO_SCALE)],
+        [tw(0, BASE_FADE_OUT_MS, Easing.OutQuint, 0), tw(0, LOGO_FADE_IN_MS, Easing.None, 1)],
+        [tw(0, LOADER_MOVE_MS, Easing.OutQuint, LOGO_SCALE)],
         { kind: 'switch', untilMs: 0, holdOn: 'from' },
       )
 
@@ -289,9 +282,9 @@ export function planLogoHandoff(
         return build(
           from,
           0,
-          [tw(0, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0), tw(0, SELECT_ARRIVE_MS, EASING_OUT_QUINT, 1)],
-          [tw(0, SELECT_ARRIVE_MS, EASING_OUT_QUINT, SELECT_REST_SCALE)],
-          { kind: 'track', trackMs: SELECT_TRACK_MS, trackEasing: EASING_OUT_QUINT },
+          [tw(0, BASE_FADE_OUT_MS, Easing.OutQuint, 0), tw(0, SELECT_ARRIVE_MS, Easing.OutQuint, 1)],
+          [tw(0, SELECT_ARRIVE_MS, Easing.OutQuint, SELECT_REST_SCALE)],
+          { kind: 'track', trackMs: SELECT_TRACK_MS, trackEasing: Easing.OutQuint },
         )
       }
       // 门槛不过（alpha ≤ 0.8）：Hide() 瞬时隐藏、ScaleTo(0.2) 瞬时、StartTrackingLogo 瞬时贴住（SongSelect.cs:777-782），
@@ -300,11 +293,11 @@ export function planLogoHandoff(
         from,
         0,
         [
-          tw(0, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0),
-          tw(0, 0, EASING_NONE, 0),
-          tw(0, SELECT_ARRIVE_MS, EASING_OUT_QUINT, 1),
+          tw(0, BASE_FADE_OUT_MS, Easing.OutQuint, 0),
+          tw(0, 0, Easing.None, 0),
+          tw(0, SELECT_ARRIVE_MS, Easing.OutQuint, 1),
         ],
-        [tw(0, 0, EASING_NONE, 0.2), tw(0, SELECT_ARRIVE_MS, EASING_OUT_QUINT, SELECT_REST_SCALE)],
+        [tw(0, 0, Easing.None, 0.2), tw(0, SELECT_ARRIVE_MS, Easing.OutQuint, SELECT_REST_SCALE)],
         { kind: 'switch', untilMs: 0, holdOn: 'from' },
       )
     }
@@ -317,11 +310,11 @@ export function planLogoHandoff(
         from,
         SELECT_EXIT_MS,
         [
-          tw(0, SELECT_EXIT_MS, EASING_OUT, 0),
-          tw(SELECT_EXIT_MS, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0),
-          tw(SELECT_EXIT_MS, MENU_FADE_IN_MS, EASING_OUT_QUINT, 1),
+          tw(0, SELECT_EXIT_MS, Easing.Out, 0),
+          tw(SELECT_EXIT_MS, BASE_FADE_OUT_MS, Easing.OutQuint, 0),
+          tw(SELECT_EXIT_MS, MENU_FADE_IN_MS, Easing.OutQuint, 1),
         ],
-        [tw(0, SELECT_EXIT_MS, EASING_OUT, 0.2), tw(SELECT_EXIT_MS, MENU_SCALE_MS, EASING_OUT_QUINT, menuRestScale)],
+        [tw(0, SELECT_EXIT_MS, Easing.Out, 0.2), tw(SELECT_EXIT_MS, MENU_SCALE_MS, Easing.OutQuint, menuRestScale)],
         { kind: 'switch', untilMs: SELECT_EXIT_MS, holdOn: 'from' },
       )
 
@@ -351,12 +344,12 @@ export function planLogoRelease(owner: LogoOwner, from: LogoFrame): HandoffPlan 
     return build(
       from,
       0,
-      [tw(0, LOADER_SUSPEND_FADE_MS, EASING_OUT_QUINT, 0)],
-      [tw(0, LOADER_SUSPEND_SCALE_MS, EASING_OUT_QUINT, from.scale * LOADER_SUSPEND_SCALE_FACTOR)],
+      [tw(0, LOADER_SUSPEND_FADE_MS, Easing.OutQuint, 0)],
+      [tw(0, LOADER_SUSPEND_SCALE_MS, Easing.OutQuint, from.scale * LOADER_SUSPEND_SCALE_FACTOR)],
       hold,
     )
   }
-  return build(from, 0, [tw(0, BASE_FADE_OUT_MS, EASING_OUT_QUINT, 0)], [], hold)
+  return build(from, 0, [tw(0, BASE_FADE_OUT_MS, Easing.OutQuint, 0)], [], hold)
 }
 
 /**
@@ -367,8 +360,8 @@ export function planLogoFallback(from: LogoFrame, incomingRestScale: number): Ha
   return build(
     from,
     0,
-    [tw(0, FALLBACK_FADE_MS, EASING_OUT_QUINT, 1)],
-    [tw(0, FALLBACK_SCALE_MS, EASING_OUT_QUINT, incomingRestScale)],
+    [tw(0, FALLBACK_FADE_MS, Easing.OutQuint, 1)],
+    [tw(0, FALLBACK_SCALE_MS, Easing.OutQuint, incomingRestScale)],
     { kind: 'switch', untilMs: 0, holdOn: 'from' },
   )
 }

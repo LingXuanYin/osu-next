@@ -16,7 +16,7 @@
   import Icon from '../shell/Icon.svelte'
   import type { IconName } from '../shell/icons.ts'
   import { createHoldRepeat } from './holdRepeat.ts'
-  import { applyEasing } from '../storyboard/easing.ts'
+  import { Easing, applyEasing } from '../storyboard/easing.ts'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
 
   interface Props {
@@ -33,8 +33,7 @@
 
   const BUTTON_SIZE_PX = 30
   const ICON_SIZE_PX = 18
-  const EASING_OUT_ELASTIC = 25
-  const OUT_ELASTIC_LINEAR = `linear(${Array.from({ length: 61 }, (_, i) => applyEasing(EASING_OUT_ELASTIC, i / 60).toFixed(4)).join(', ')})`
+  const OUT_ELASTIC_LINEAR = `linear(${Array.from({ length: 61 }, (_, i) => applyEasing(Easing.OutElastic, i / 60).toFixed(4)).join(', ')})`
   /** 松开回弹（OutElastic，1000 ms）。按下时由 `.content.pressed` 的 CSS 过渡接管，所以只在没按着时写内联。 */
   const RELEASE_TRANSITION = `transform var(--duration-release-bounce) ${OUT_ELASTIC_LINEAR}`
 

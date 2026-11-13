@@ -17,11 +17,7 @@
 //   旧版 Miss 的贴图是 taiko-hit0（Skinning/Legacy/TaikoLegacySkinTransformer.cs:172 与 :228-229 的 getHitName）：
 //     官方会画；本文件只给数值，是否画由调用方决定（票面 D-4 写的是「照 Argon，不画」，两者的差异写在报告里）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** 框架 `Easing` 序号（与 easing.ts 数组下标一致，见 hitTransform.ts 的同名注释）。 */
-const EASE_IN = 2
-const EASE_OUT_QUINT = 13
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** 大音符第二击：STRONG_SCALE = 1 / 0.65（TaikoStrongableHitObject.cs:20）。 */
 export const ARGON_STRONG_SCALE = 1 / 0.65
@@ -67,11 +63,11 @@ export type ExplosionResult = 'great' | 'ok' | 'miss'
 export function argonExplosionAlpha(result: ExplosionResult, tauMs: number): number {
   if (tauMs < 0 || result === 'miss') return 0
   if (result === 'great') {
-    if (tauMs < GREAT_FADE_IN_MS) return applyEasing(EASE_IN, tauMs / GREAT_FADE_IN_MS)
-    return 1 - applyEasing(EASE_OUT_QUINT, clamp01((tauMs - GREAT_FADE_IN_MS) / GREAT_FADE_OUT_MS))
+    if (tauMs < GREAT_FADE_IN_MS) return applyEasing(Easing.In, tauMs / GREAT_FADE_IN_MS)
+    return 1 - applyEasing(Easing.OutQuint, clamp01((tauMs - GREAT_FADE_IN_MS) / GREAT_FADE_OUT_MS))
   }
-  if (tauMs < OK_FADE_IN_MS) return OK_PEAK_ALPHA * applyEasing(EASE_IN, tauMs / OK_FADE_IN_MS)
-  return OK_PEAK_ALPHA * (1 - applyEasing(EASE_OUT_QUINT, clamp01((tauMs - OK_FADE_IN_MS) / OK_FADE_OUT_MS)))
+  if (tauMs < OK_FADE_IN_MS) return OK_PEAK_ALPHA * applyEasing(Easing.In, tauMs / OK_FADE_IN_MS)
+  return OK_PEAK_ALPHA * (1 - applyEasing(Easing.OutQuint, clamp01((tauMs - OK_FADE_IN_MS) / OK_FADE_OUT_MS)))
 }
 
 /** Argon 爆炸的存活时长：Great 480、Ok 230；Miss 为 0（不画）。 */
@@ -87,7 +83,7 @@ export function argonExplosionDurationMs(result: ExplosionResult): number {
  */
 export function argonStrongRingScale(tau2Ms: number | null): number {
   if (tau2Ms === null || tau2Ms < 0) return 1
-  return 1 + (ARGON_STRONG_SCALE - 1) * applyEasing(EASE_OUT_QUINT, clamp01(tau2Ms / SECOND_HIT_RING_MS))
+  return 1 + (ARGON_STRONG_SCALE - 1) * applyEasing(Easing.OutQuint, clamp01(tau2Ms / SECOND_HIT_RING_MS))
 }
 
 /**
@@ -126,7 +122,7 @@ export function legacySecondHitSprites(tau2Ms: number | null, hasStrongSprite: b
   }
   const p = clamp01(tau2Ms / LEGACY_SECOND_HIT_MS)
   return {
-    normalAlpha: 1 - applyEasing(EASE_OUT_QUINT, p),
-    strongAlpha: applyEasing(EASE_OUT_QUINT, p),
+    normalAlpha: 1 - applyEasing(Easing.OutQuint, p),
+    strongAlpha: applyEasing(Easing.OutQuint, p),
   }
 }

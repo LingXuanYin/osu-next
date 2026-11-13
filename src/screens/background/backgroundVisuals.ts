@@ -38,6 +38,8 @@
 //   - playing（对应 `Player.OnEntering`）：`IgnoreUserSettings = false`、`BlurAmount = 0`，
 //     dim = 用户 dim 值，blur = `0 + userBlurLevel * USER_BLUR_FACTOR(25)`。
 
+import { clamp01 } from '../../scoring/mathUtils.ts'
+
 export const DEFAULT_DIM_LEVEL = 0.7
 export const DEFAULT_BLUR_LEVEL = 0
 export const USER_BLUR_FACTOR = 25
@@ -68,11 +70,6 @@ export interface BackgroundVisual {
   dimOpacity: number
   /** `filter: blur(<blurPx>px)` 的参数，恒 >= 0。 */
   blurPx: number
-}
-
-function clamp01(value: number): number {
-  if (Number.isNaN(value)) return 0
-  return Math.min(1, Math.max(0, value))
 }
 
 /**

@@ -10,18 +10,13 @@
 // 本模块不碰 DOM、不碰 Web Audio：音量交给界面音效 hub 的循环句柄（`uiSounds.startLoop`）；时钟取 hub 的时钟，单测可以钉死。
 // 渐变由调用方按一个短周期调 `step()`；`step()` 按此刻的时钟算音量，所以周期被节流（后台标签页）时最终值照样正确。
 
-import { applyEasing } from '../storyboard/easing.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import type { UiLoopHandle, UiSoundHub } from '../audio/ui/uiSoundHub.ts'
 
 /** 菜单出现 / 消失的渐变时长（`GameplayMenuOverlay.cs:37` 的 `TRANSITION_DURATION`）。 */
 export const MENU_FADE_MS = 200
 /** 窗口焦点变化的渐变时长（`:321`）。 */
 export const WINDOW_FADE_MS = 1000
-
-/** 框架 `Easing` 枚举的序号（`osu.Framework/Graphics/Easing.cs`，与 `storyboard/easing.ts` 的下标同一份）：Out = 1、OutQuad = 4、InQuint = 12。 */
-const EASING_OUT = 1
-const EASING_OUT_QUAD = 4
-const EASING_IN_QUINT = 12
 
 /** 官方 `targetVolume`（`:314`）。 */
 export function pauseLoopTarget(windowActive: boolean, menuVisible: boolean): number {
@@ -33,7 +28,7 @@ interface Fade {
   readonly from: number
   readonly to: number
   readonly durationMs: number
-  readonly easing: number
+  readonly easing: Easing
 }
 
 function fadeVolumeAt(fade: Fade, nowMs: number): number {
@@ -58,7 +53,7 @@ export class PauseLoopController {
     this.#tag = tag
   }
 
-  #fadeTo(durationMs: number, easing: number): void {
+  #fadeTo(durationMs: number, easing: Easing): void {
     const now = this.#hub.now()
     this.#fade = { startMs: now, from: this.#volume, to: pauseLoopTarget(this.#windowActive, this.#visible), durationMs, easing }
   }
@@ -70,14 +65,14 @@ export class PauseLoopController {
     this.#stopAtMs = null
     this.#volume = 0
     this.#handle ??= this.#hub.startLoop('pauseLoop', { volume: 0, tag: this.#tag })
-    this.#fadeTo(MENU_FADE_MS, EASING_IN_QUINT)
+    this.#fadeTo(MENU_FADE_MS, Easing.InQuint)
   }
 
   /** 菜单消失（`PopOut`）：200 ms OutQuad 渐变到 0，走完停止。 */
   hide(): void {
     if (!this.#handle) return
     this.#visible = false
-    this.#fadeTo(MENU_FADE_MS, EASING_OUT_QUAD)
+    this.#fadeTo(MENU_FADE_MS, Easing.OutQuad)
     this.#stopAtMs = this.#hub.now() + MENU_FADE_MS
   }
 
@@ -85,7 +80,7 @@ export class PauseLoopController {
   setWindowActive(active: boolean): void {
     this.#windowActive = active
     if (!this.#handle) return
-    this.#fadeTo(WINDOW_FADE_MS, EASING_OUT)
+    this.#fadeTo(WINDOW_FADE_MS, Easing.Out)
   }
 
   /** 推进到此刻，把音量交给循环句柄。返回还要不要继续调（还有渐变在进行，或还没到停止的时刻）。 */
@@ -108,11 +103,15 @@ export class PauseLoopController {
     return this.#fade !== null || this.#stopAtMs !== null
   }
 
-  /** 立即停止（组件被整个卸载、没有走消失渐变时）。 */
+  /**
+   * 立即停止（组件被整个卸载时）。消失渐变还没走完就被卸载（Svelte 的 200 ms 出场过渡与 `step()` 的轮询周期错开，
+   * 组件会比渐变终点早几毫秒销毁），渐变的终点是 0：停止之前先落到终点，不让循环停在渐变的中间值（门禁 44d E8）。
+   */
   dispose(): void {
+    const handle = this.#handle
+    if (handle && this.#stopAtMs !== null) handle.setVolume(0)
     this.#fade = null
     this.#stopAtMs = null
-    const handle = this.#handle
     this.#handle = null
     handle?.stop()
   }

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseBeatmap } from '../beatmap/parser.ts'
-import { buildSongSelectDetails, formatScoreMultiplier, formatSongLength, formatSongBpm, formatStatValue, roundDisplayValue, scoreMultiplierForMods, songSelectDisplayAttributes } from './songSelectDetails.ts'
+import { buildSongSelectDetails, formatScoreMultiplier, formatSongLength, formatSongBpm, formatStatValue, scoreMultiplierForMods, songSelectDisplayAttributes } from './songSelectDetails.ts'
+import { roundHalfToEven } from '../scoring/mathUtils.ts'
 
 function map(mode: number, objects: string, timings = '0,500,4,2,0,50,1,0', events = '') {
   return parseBeatmap(`osu file format v14
@@ -93,7 +94,7 @@ test('D81：没有正拍长计时线时 BPM 回落到 60（官方 TimingControlP
 })
 
 test('duration/BPM rounding preserves C# midpoint-to-even', () => {
-  assert.deepEqual([roundDisplayValue(2.5), roundDisplayValue(3.5), roundDisplayValue(-2.5)], [2, 4, -2])
+  assert.deepEqual([roundHalfToEven(2.5), roundHalfToEven(3.5), roundHalfToEven(-2.5)], [2, 4, -2])
   assert.equal(formatSongLength(2500), '00:02')
   assert.equal(formatSongLength(2999), '00:02')
   assert.equal(formatSongLength(5000, 2), '00:02')

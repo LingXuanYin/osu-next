@@ -5,6 +5,9 @@
 //   - 新式：标记 `marker`，着填充色，血量 ≥ 0.5 用加色混合（`:151-157`），填充条在 (7.5, 7.8) × 1.6（`:196`）并也着填充色（`:202`），标记在填充条右端的竖直中点（`:79`）。
 
 /** 官方 `epic_cutoff`（`LegacyHealthDisplay.cs:23`）。 */
+import { outQuint } from '../../design/officialEasing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
+
 export const EPIC_CUTOFF = 0.5
 
 export interface Rgb {
@@ -52,9 +55,6 @@ export const FILL_OFFSET = { old: { x: 4.8, y: 16 }, new: { x: 12, y: 12.48 } } 
 export function markerPosition(style: LegacyHealthStyle, fillPosition: { x: number; y: number }, fillWidth: number, fillHeight: number): { x: number; y: number } {
   return { x: fillPosition.x + fillWidth, y: fillPosition.y + (style === 'new' ? fillHeight / 2 : 0) }
 }
-
-const outQuint = (t: number): number => 1 - Math.pow(1 - t, 5)
-const outQuad = (t: number): number => t * (2 - t)
 
 /** `:75-77`：`Interpolation.ValueAt(clamp(帧间隔, 0, 200), 当前宽, 目标宽, 0, 200, OutQuint)`。 */
 export function fillWidthStep(current: number, target: number, dtMs: number): number {
@@ -183,7 +183,7 @@ export function legacyHealthView(s: LegacyHealthState, nowMs: number): LegacyHea
   if (s.flashAtMs !== null) {
     const elapsed = nowMs - s.flashAtMs
     if (elapsed >= 0 && elapsed <= FLASH_MS) {
-      const e = outQuad(elapsed / FLASH_MS)
+      const e = applyEasing(Easing.OutQuad, elapsed / FLASH_MS)
       explode = { scale: 1 + ((s.flashEpic ? 2 : 1.6) - 1) * e, alpha: 1 - e, epic: s.flashEpic }
     }
   }

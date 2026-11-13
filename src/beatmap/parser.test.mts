@@ -418,6 +418,35 @@ test('TestApproachRateDefinedAfterOverallDifficulty', () => {
   assert.equal(beatmap.difficulty.overallDifficulty, 1)
 })
 
+test('51 R3 / R1 交回 3：红线拍长夹到 [6, 60000]（TimingControlPoint.cs:65-68 BeatLengthBindable 的 MinValue / MaxValue），边界值不动，滑条速度仍取原值', () => {
+  const text = [
+    'osu file format v14',
+    '',
+    '[TimingPoints]',
+    '0,3,4,1,0,100,1,0', // 太短 → 6
+    '1000,120000,4,1,0,100,1,0', // 太长 → 60000
+    '2000,6,4,1,0,100,1,0', // 下界本身
+    '3000,60000,4,1,0,100,1,0', // 上界本身
+    '4000,-100,4,1,0,100,1,0', // 红线写成负数：官方 BeatLength setter 同样夹到下界 6
+    '5000,500,4,1,0,100,1,0', // 普通值不动
+    '',
+  ].join('\n')
+  const cp = parseBeatmap(text, { onWarning: () => {} }).controlPoints
+  assert.deepEqual(
+    cp.timingPoints.map((p) => [p.time, p.beatLength]),
+    [
+      [0, 6],
+      [1000, 60000],
+      [2000, 6],
+      [3000, 60000],
+      [4000, 6],
+      [5000, 500],
+    ],
+  )
+  // 滑条速度那条路径读的是未夹的原始拍长（官方 `speedMultiplier = beatLength < 0 ? 100 / -beatLength : 1`，LegacyBeatmapDecoder.cs），不受这次夹紧影响：-100 → 1。
+  assert.equal(cp.difficultyPointAt(4000).sliderVelocity, 1)
+})
+
 test('TestNaNControlPoints: NaN 计时点被拒绝、NaN 滑条速度被接受但不生成 tick', () => {
   const beatmap = parseFixture('nan-control-points.osu', false)
   const cp = beatmap.controlPoints

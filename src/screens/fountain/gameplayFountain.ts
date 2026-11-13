@@ -14,13 +14,14 @@
 import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import {
   FOUNTAIN_PARTICLE_DURATION_MAX,
-  FOUNTAIN_PARTICLE_DURATION_MIN,
   FOUNTAIN_START_POSITION_X,
   FOUNTAIN_START_POSITION_Y,
   INITIAL_FOUNTAIN_TRIGGER_STATE,
   fountainParticleAlphaAtProgress,
   fountainParticleAngleAtProgressRad,
+  fountainParticleDurationMs,
   fountainParticleEndAngleRad,
+  fountainParticleEndScale,
   fountainParticlePositionAtProgress,
   fountainParticleScaleAtProgress,
   fountainParticleStartAngleRad,
@@ -123,10 +124,10 @@ export class GameplayFountainSpewer {
   /** 官方 `StarFountainSpewer.CreateParticle`（`StarFountain.cs:69-80`），字段取值顺序与官方对象初始化器一致。 */
   #spawn(): void {
     const rng = this.#rng
-    const durationMs = FOUNTAIN_PARTICLE_DURATION_MIN + rng() * (FOUNTAIN_PARTICLE_DURATION_MAX - FOUNTAIN_PARTICLE_DURATION_MIN)
+    const durationMs = fountainParticleDurationMs(rng)
     const startAngleRad = fountainParticleStartAngleRad(rng)
     const endAngleRad = fountainParticleEndAngleRad(rng)
-    const endScale = 2.2 + (rng() * 2 * 0.4 - 0.4)
+    const endScale = fountainParticleEndScale(rng)
     const velocityX = this.#lastShootDirection * (GAMEPLAY_FOUNTAIN_X_VELOCITY_MIN + rng() * (GAMEPLAY_FOUNTAIN_X_VELOCITY_MAX - GAMEPLAY_FOUNTAIN_X_VELOCITY_MIN))
     const velocityY = fountainParticleVelocityY(rng)
     this.#particles[this.#index] = {

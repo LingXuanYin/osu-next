@@ -10,6 +10,7 @@ import { ACCURACY_TRANSFORM_DURATION, STAT_APPEAR_AT, STAT_APPEAR_INTERVAL } fro
 import type { DisplayStatistic } from '../resultsBreakdown.ts'
 import { t } from '../../i18n/index.ts'
 import { ResultsStrings } from '../../i18n/strings/results.ts'
+import { clamp01 } from '../../scoring/mathUtils.ts'
 
 /**
  * 判定行按「是否不高于 Perfect」切成第二、三行（官方 `ExpandedPanelMiddleContent.cs:214` 的 `Result <= HitResult.Perfect` 与 `:224` 的 `> Perfect`）。
@@ -73,10 +74,6 @@ const COMBO_STAT_INDEX = 1
 export const PERFECT_MARK_DELAY = ACCURACY_TRANSFORM_DURATION / 2
 export const PERFECT_MARK_FADE_IN = 50
 export const PERFECT_MARK_AT = STAT_APPEAR_AT + STAT_APPEAR_INTERVAL * COMBO_STAT_INDEX + PERFECT_MARK_DELAY
-
-function clamp01(x: number): number {
-  return x < 0 ? 0 : x > 1 ? 1 : x
-}
 
 /**
  * PERFECT 标记的不透明度。不是 PERFECT 时恒为 0；是时从 `PERFECT_MARK_AT` 起 `PERFECT_MARK_FADE_IN` 内淡入。

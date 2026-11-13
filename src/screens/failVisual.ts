@@ -5,7 +5,7 @@
 // 不随 21d 的时钟减速变化（官方根时钟是实时的，见票面「第一阶段审查」裁定 1）。
 // 物件层（掉落、淡出）挂在游戏时钟上，不在这个文件里，那是 1b-A2 的事。
 
-import { applyEasing } from '../storyboard/easing.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { FAIL_ANIMATION_DURATION_MS } from './gameplayFailSequence.ts'
 
 /** 官方 `const float duration = 2500`（`FailAnimationContainer.cs:50`）。与 `gameplayFailSequence.ts` 的同名常量是同一个值，这里复用它，不另起一份。 */
@@ -23,9 +23,6 @@ export const FAIL_BACKDROP_END_FACTOR = 0.3
 export const FAIL_BACKDROP_DURATION_MS = 60
 /** 官方红闪 `redFlashLayer.FadeOutFromOne(1000)`（`:135-136`，开着 `FadePlayfieldWhenHealthLow` 时），线性。 */
 export const FAIL_RED_FLASH_DURATION_MS = 1000
-
-/** `applyEasing` 的序号：`Easing.OutQuart`（`src/storyboard/easing.ts` 的表里第 10 项）。 */
-const EASING_OUT_QUART = 10
 
 /** 夹到 [0, duration] 的归一化进度。 */
 function progressOf(elapsedMs: number, durationMs: number): number {
@@ -48,7 +45,7 @@ export interface FailContentValue {
  */
 export function failContentAt(elapsedMs: number): FailContentValue {
   const t = progressOf(elapsedMs, FAIL_VISUAL_DURATION_MS)
-  const eased = applyEasing(EASING_OUT_QUART, t)
+  const eased = applyEasing(Easing.OutQuart, t)
   return {
     scale: 1 + (FAIL_CONTENT_END_SCALE - 1) * eased,
     rotationDeg: FAIL_CONTENT_END_ROTATION_DEG * eased,

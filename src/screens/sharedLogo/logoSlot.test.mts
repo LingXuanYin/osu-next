@@ -1,19 +1,11 @@
-// 共享 logo 占位登记的 seam：`claimLogo`（默认登记）与 `createLogoRegistry`（同一套逻辑，测试用独立实例）、
-// `acceptsLogoClick`（点击门）。
+// 共享 logo 占位登记的 seam：`createLogoRegistry`（产品的登记在 `logoLayer.ts`，各自建一个实例）、`acceptsLogoClick`（点击门）。
 //
 // 规则：owner 切换时交接起点取上一个 owner 最后一次报告的帧；release 只清掉自己（当前 owner 仍是自己时才清），
 // 所以新屏认领与旧屏释放的先后无关；点击门照 OsuLogo.cs:383（Alpha > 0.2），过渡屏只悬停、不点击。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  LOGO_POINTER_MIN_ALPHA,
-  acceptsLogoClick,
-  claimLogo,
-  createLogoRegistry,
-  currentLogoOwner,
-  reportLogoFrame,
-} from './logoSlot.ts'
+import { LOGO_POINTER_MIN_ALPHA, acceptsLogoClick, createLogoRegistry } from './logoSlot.ts'
 import type { LogoSlot } from './logoSlot.ts'
 import type { LogoFrame } from './logoHandoff.ts'
 
@@ -74,24 +66,6 @@ test('上一个 owner 从未报告过帧时，交接起点为 null', () => {
   reg.claim(slot('menu'))
   const select = reg.claim(slot('select'))
   assert.equal(select.handoffFrom, null)
-})
-
-test('默认登记（claimLogo / reportLogoFrame / currentLogoOwner）与独立实例行为一致', () => {
-  const c = claimLogo(slot('loader'))
-  try {
-    assert.equal(currentLogoOwner(), 'loader')
-    reportLogoFrame(frame(300))
-    const s = claimLogo(slot('select'))
-    try {
-      assert.deepEqual(s.handoffFrom, { owner: 'loader', last: frame(300) })
-      assert.equal(currentLogoOwner(), 'select')
-    } finally {
-      s.release()
-    }
-    assert.equal(currentLogoOwner(), null)
-  } finally {
-    c.release()
-  }
 })
 
 test('点击门：alpha 正好 0.2 不接收，0.21 接收（OsuLogo.cs:383，Alpha > 0.2）', () => {

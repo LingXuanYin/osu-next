@@ -241,9 +241,9 @@ export interface PreciseClickRecord {
  * ── 第 2 次终态核实（opus，2026-09-23）确认：无效时必须整局重开，不能原地回退 seek 重试 ──
  *
  * 产品的 seek 回滚本身实测正确（诊断已证实），但**某些被测状态会把回退 seek 本身当成一次有语义
- * 的事件**：`taiko SG` 的 `TaikoPlayfieldRenderer.ts:369`/`taikoSingleTapGate.ts:82` 检测到时钟
- * 回拨就清空两把键道锁（"已记录的『上一个被接受的键』属于被撤销掉的未来"，本仓 seek 扩展，非官方
- * 行为）——回退 seek 会真的改变被测的门禁状态，不只是"重新等一次机会"，核实方用一个只让物件 2
+ * 的事件**：`taiko SG` 的两把键道锁不随 seek 复位（51 R1 / P1-42 删掉了本仓原先的倒放清锁，官方
+ * `TaikoModSingleTap` 没有），原地回退 seek 重试会带着上一次尝试留下的锁——
+ * 回退 seek 会真的改变被测的门禁状态，不只是"重新等一次机会"，核实方用一个只让物件 2
  * 第一次派发晚 250ms 的构造证明了这会产生假红（`.tmp/v-02bf2/constructs/mR.log`）。整局重开则不
  * 会有这个问题：全新挂载的 `Gameplay.svelte` 从零重建所有门禁状态，与自然重打一局等价。另外
  * `Gameplay.svelte` 的暂停冷却 `PAUSE_COOLDOWN_MS`（1000ms）按谱面时刻比较、`requestRestart()`
