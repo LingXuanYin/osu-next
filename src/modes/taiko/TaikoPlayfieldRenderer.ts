@@ -112,7 +112,7 @@ import { latestKiaiHitMs, legacyKiaiFlashAlpha } from './legacyKiai.ts'
 import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import { swellLifetimeEndMs } from './legacySwell.ts'
 import { countStoryboardSpritePaths, LatestComboJudgement, scrollerBandHeight, scrollerShouldMount } from './legacyScroller.ts'
-import { installTaikoEffectsHook, type TaikoEffectsBarLineReading, type TaikoEffectsExplosionReading, type TaikoEffectsHitReading, type TaikoEffectsSnapshot } from './effectsHook.ts'
+import { installTaikoEffectsHook, type TaikoEffectsBarLineReading, type TaikoEffectsClipReading, type TaikoEffectsExplosionReading, type TaikoEffectsHitReading, type TaikoEffectsSnapshot } from './effectsHook.ts'
 // 48e：旧版帧动画的取法与帧序号，复用 osu 的跟随圈 / 滑条球已在用的那一份（`LegacySkinExtensions.GetAnimation` 与 `Animation` 的播放位置）。
 import { loadLayerAnimation, type LegacyAnimation, type LegacyFrame } from '../osu/osuLegacySkin.ts'
 import { legacyAnimationFrameIndex } from '../osu/osuLegacyFeedbackCurves.ts'
@@ -587,6 +587,13 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 22h-2：所有池化物件（音符、鼓卷、摇铃）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。21e 1b-B1：失败时整层淡出。 */
   private readonly objectsLayer: Container
+  /**
+   * 48f：物件层的裁切（官方 `TaikoPlayfield.cs:134-141` 的 `Masked hit objects content`，`Masking = true`）。裁切矩形是那个容器自己的整块
+   * （framework `CompositeDrawable.DrawNode.cs:95` `MaskingRect = Source.DrawRectangle`，它的左内边距 76 只挪子物件的原点、不缩小裁切）：
+   * 它铺满 `Right area`（`:91-95`，左内边距 `INPUT_DRUM_WIDTH`），所以 x 从输入鼓区域右缘（180 单位 = `layout.drumWidth`）到播放场右缘，y 是条带上下缘。
+   * 只裁没代理的物件：代理层（`:168-171`）、飞出的小音符（`:173`）、判定文字、爆炸与小节线都不在这个容器里。挂在物件层自己名下（同鼓面两半的遮罩），`layoutStatic()` 随布局重画。
+   */
+  private readonly objectsMask: Graphics
   /** 21e 1b-B1：判定文字（飘字）层。官方判定文字在 `judgementContainer`（`TaikoPlayfield.cs:157`），画在所有物件之上、不随物件层淡出，所以挂在物件层之后。 */
   private readonly judgementLayer: Container
   /** 18b：命中爆炸层。官方 `hitExplosionContainer` 在判定圈之下（`TaikoPlayfield.cs:98-117` 的 `"Elements behind hit objects"`：爆炸容器在前、`HitTarget` 在后），不在 `HitObjectContainer` 里，所以不随失败淡出、不掉落。 */
@@ -881,6 +888,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     this.objectsLayer = new Container()
     this.objectsLayer.label = 'taiko-objects'
+    this.objectsMask = new Graphics()
+    this.objectsMask.label = 'taiko-objects-mask'
+    this.objectsLayer.addChild(this.objectsMask)
+    this.objectsLayer.mask = this.objectsMask
     this.judgementLayer = new Container()
     this.judgementLayer.label = 'taiko-judgement'
     this.explosionLayer = new Container()
@@ -1327,6 +1338,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.removeEffectsHook()
     this.failPivots.clear()
     this.flField?.dispose()
+    this.objectsLayer.mask = null
+    this.objectsMask.destroy() // 自烘几何，必须销毁（它是物件层名下唯一剩下的子节点）
     this.objectsLayer.destroy({ children: false })
     this.judgementLayer.destroy({ children: false })
     this.explosionLayer.destroy({ children: false })
@@ -1492,6 +1505,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.legacyBar?.layout({ x: 0, y: barTop, width: Math.max(width, 1), height: barHeight })
     // 卷轴带：画布顶边到播放场顶边再往下 1/20 播放场高（`DrawableTaikoRuleset.UpdateAfterChildren`），宽铺满。
     this.legacyScroller?.layout(Math.max(width, 1), scrollerBandHeight(barTop, barHeight))
+    // 48f：物件层的裁切矩形（见 `objectsMask` 字段注释）：输入鼓区域右缘到画布右缘，条带上下缘。
+    this.objectsMask.clear().rect(drumWidth, barTop, Math.max(width - drumWidth, 0), barHeight).fill(0xffffff)
 
     // 判定圈的圆心只有一个来源：`layout.hitTargetX`（物件摆放、闪光灯洞心、钩子读的都是它）。
     // 18e（D230）：此前这里是一根 4 px 宽、通高、alpha 0.6 的竖线，没有「圈」；改成官方 Argon 判定圈（`ArgonHitTarget.cs`，
@@ -2400,7 +2415,19 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       layerAlpha: { objects: this.objectsLayer.alpha, proxy: this.proxyLayer.alpha },
       kiaiBeat: this.latestKiaiBeat ? { timeMs: this.latestKiaiBeat.timeMs, beatLengthMs: this.latestKiaiBeat.beatLengthMs } : null,
       legacyKiai: { barGlowAlpha: this.legacyBar?.glow ? this.legacyBar.glow.alpha : null, glow: this.legacyKiaiGlow ? this.legacyKiaiGlow.reading() : null },
+      objectsClip: this.objectsClipReading(),
+      maskedLayers: this.stage.children.filter((c) => c.mask != null).map((c) => c.label ?? ''),
     }
+  }
+
+  /** 48f：物件层上真实挂着的遮罩图形的画布矩形（遮罩的几何包围盒经它自己的世界变换换到画布坐标；遮罩不参与 `getBounds()`，所以不用 `worldRect`）。没有遮罩为 null。 */
+  private objectsClipReading(): TaikoEffectsClipReading | null {
+    const mask = this.objectsLayer.mask
+    if (!(mask instanceof Graphics)) return null
+    const b = mask.bounds
+    const topLeft = mask.toGlobal({ x: b.minX, y: b.minY })
+    const bottomRight = mask.toGlobal({ x: b.maxX, y: b.maxY })
+    return { left: topLeft.x, top: topLeft.y, right: bottomRight.x, bottom: bottomRight.y }
   }
 
   /** 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；`containers` 读真实的 Pixi 容器。 */

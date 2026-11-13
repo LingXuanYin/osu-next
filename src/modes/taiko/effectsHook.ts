@@ -117,6 +117,18 @@ export interface TaikoEffectsSnapshot {
     readonly barGlowAlpha: number | null
     readonly glow: { readonly alpha: number; readonly tint: number; readonly widthPx: number; readonly x: number; readonly y: number; readonly scaleHitMs: number | null } | null
   }
+  /** 48f：没代理的物件层的裁切矩形（画布像素，读自物件层上真实挂着的遮罩图形）；没有遮罩为 null。官方 `Masked hit objects content`：左缘 = 输入鼓区域右缘，上下 = 条带上下缘，右缘 = 播放场右缘。 */
+  readonly objectsClip: TaikoEffectsClipReading | null
+  /** 48f：舞台直接子层里挂着遮罩的层名（自下而上）；官方只有物件层被裁。 */
+  readonly maskedLayers: readonly string[]
+}
+
+/** 48f：一个画布矩形（像素）。 */
+export interface TaikoEffectsClipReading {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
 }
 
 type HookWindow = { __owTaikoEffects?: () => TaikoEffectsSnapshot }
