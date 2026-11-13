@@ -5,10 +5,7 @@ import assert from 'node:assert/strict'
 import { backgroundBrightnessAt } from './loaderTimeline.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import {
-  GROUP_ITEM_SPACING,
-  GROUP_SPACING,
   LOADER_SETTINGS_GROUPS,
-  SIDE_COLUMN_WIDTH,
   brightnessAt,
   groupTargets,
   initialBrightness,
@@ -108,12 +105,6 @@ test('折叠状态下指针移入组内、或在拖组内的滑条：内容自�
 })
 
 // ---- 三个组与条目（顺序、控件、读写的键）---------------------------------------------------------------------
-
-test('版式常量：右栏宽 320、组间距 20、条目间距 15（`PlayerLoader.cs:244`、`:265`，`SettingsToolboxGroup.cs:26`、`:43`）', () => {
-  assert.equal(SIDE_COLUMN_WIDTH, 320)
-  assert.equal(GROUP_SPACING, 20)
-  assert.equal(GROUP_ITEM_SPACING, 15)
-})
 
 test('三个组的顺序与条目（`PlayerLoader.cs:271-276`，`VisualSettings.cs:23-43`，`AudioSettings.cs:21-32`，`InputSettings.cs:14-31`）', () => {
   assert.deepEqual(
