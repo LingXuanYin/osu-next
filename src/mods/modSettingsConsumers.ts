@@ -9,7 +9,7 @@
 //   AC `accuracyChallengeSettingsOf` → `src/mods/accuracyChallenge.ts`；MU `mutedSettingsOf` → `src/mods/mutedVolume.ts`；
 //   失败类 `failModSettingsOf` → `src/mods/failMods.ts`（`attachFailMods`、`restartOnFail`）；
 //   WU / WD / AS `timeRampRatesOf`、`adaptiveSpeedInitialRateOf` → `Gameplay.svelte` 的 `determineRateMode` 与 `enableAdaptiveSpeed`；
-//   DT / HT 的 adjust_pitch `trackTempoOf`（23c）→ `Gameplay.svelte` 装配时给 `AudioClock` 换上时间伸缩过的音轨。
+//   DT / HT 的 adjust_pitch、NC / DC 的 speed_change（49d）`trackTempoOf`（23c）→ `Gameplay.svelte` 装配时给 `AudioClock` 换上时间伸缩过的音轨。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import type { AccuracyChallengeSettings } from './accuracyChallenge.ts'
@@ -173,8 +173,9 @@ export function adaptiveSpeedInitialRateOf(mode: RulesetId, selected: SelectedMo
  *
  * 官方 `RateAdjustModHelper.cs:45-46`：`AdjustPitch` 为真时速率加在 Frequency 上（音高随速度变），为假时加在 Tempo 上（时间伸缩，音高不变）。
  * DT / HT 带这个开关、默认为假（`ModDoubleTime.cs:32-33`、`ModHalfTime.cs:32-33`），所以默认伸缩 `speed_change` 倍；
- * NC / DC 没有这个开关、固定走 Frequency（`ModNightcore.cs:57`、`ModDaycore.cs`）；WU / WD / AS 的开关本仓不露出、按默认（真）走 Frequency
- * （见 `src/mods/pitchPreservation.ts`）。速率类 mod 互斥，至多一个生效。
+ * 49d：NC / DC 没有这个开关，Frequency 钉在默认速率（1.5 / 0.75）、Tempo = 速度 ÷ 默认速率（`ModNightcore.cs:41-58`、`ModDaycore.cs:31-48`：
+ * `freqAdjust = SpeedChange.Default`、`tempoAdjust = val.NewValue / SpeedChange.Default`），所以速度等于默认值时不伸缩，不等于时伸缩差额，音高恒为默认速率的音高，游戏时钟的总速率仍 = 速度（Frequency × Tempo）；
+ * WU / WD / AS 的开关本仓不露出、按默认（真）走 Frequency（见 `src/mods/pitchPreservation.ts`）。速率类 mod 互斥，至多一个生效。
  */
 export function trackTempoOf(mode: RulesetId, mods: readonly string[], selected: SelectedModSettings): number {
   for (const acronym of ['DT', 'HT']) {
@@ -182,5 +183,16 @@ export function trackTempoOf(mode: RulesetId, mods: readonly string[], selected:
     if (boolSettingOfSelected(mode, selected, acronym, 'adjust_pitch')) return 1
     return numberSettingOfSelected(mode, selected, acronym, 'speed_change')
   }
+  for (const acronym of ['NC', 'DC']) {
+    if (!mods.includes(acronym)) continue
+    return numberSettingOfSelected(mode, selected, acronym, 'speed_change') / defaultSpeedChangeOf(mode, acronym)
+  }
   return 1
+}
+
+/** 官方 `SpeedChange.Default`：NC 1.5、DC 0.75（`ModNightcore.cs:33-39`、`ModDaycore.cs:23-29`），取自设置规则表里的默认值，不另抄一份常量。 */
+function defaultSpeedChangeOf(mode: RulesetId, acronym: string): number {
+  const rule = settingRulesFor(mode, acronym).find((r) => r.key === 'speed_change')
+  if (rule === undefined || typeof rule.default !== 'number') throw new Error(`${acronym} has no speed_change rule in ${mode}`)
+  return rule.default
 }

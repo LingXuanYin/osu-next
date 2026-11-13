@@ -1,6 +1,6 @@
 # 49a：Mod 面板里 RD 与 DA 的顺序按平铺顺序、与官方不同
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：mods
 **来源**：（22f）Mod 面板里 RD 与 DA 的顺序按平铺顺序、与官方不同（收尾批量开票 2026-11-13，leader roster）
@@ -59,3 +59,5 @@
 **Out of scope:**
 - 官方有而本仓没有的 mod（DS、CL、TP 等）。
 - 热键表、互斥规则。
+
+- 2026-11-14 leader 关票：并入集成分支 `5e7b5ec7`。impl/c-ss1：卡片次序照官方 GetModsFor（panelOrder.test.mts 逐模式逐栏先红）；本机 49a 回归 60/60。并入后 check 9091/9091。报告 ../lane-reports-2026-10-01/close-2026-11-14/c-ss1.md。

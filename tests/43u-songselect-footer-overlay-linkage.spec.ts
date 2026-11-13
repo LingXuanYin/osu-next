@@ -738,7 +738,7 @@ test.describe('43u COLUMNS：Mods 浮层逐列进出场', () => {
   const ORDER = ['DifficultyReduction', 'DifficultyIncrease', 'Automation', 'Conversion', 'Fun'] as const
   const presentTypes = (recs: readonly TransitionRecord[]) => ORDER.filter((type) => recs.some((r) => r.type === type && r.property === 'transform' && r.id.startsWith('mod-chip-')))
 
-  test('COLUMNS-ENTER：每个有可见卡的类型一列：延迟 = 序号 × 30 ms、偶数列从上方 −700u、奇数列从下方 +700u、400 ms OutQuint 进入；上方内容 400 ms OutQuint 淡入', async ({ page }) => {
+  test('COLUMNS-ENTER：预设列是第 0 列（延迟 0、从上方 −700u）；每个有可见卡的类型一列从序号 1 起：延迟 = 序号 × 30 ms、偶数列从上方 −700u、奇数列从下方 +700u、400 ms OutQuint 进入；上方内容 400 ms OutQuint 淡入', async ({ page }) => {
     const errors = collectPageErrors(page)
     await songSelectWith(page, 'osu')
     const u = await readU(page)
@@ -747,7 +747,16 @@ test.describe('43u COLUMNS：Mods 浮层逐列进出场', () => {
     const entered = await records(page)
     const present = presentTypes(entered)
     expect(present.length, `osu 谱面至少应有 3 个类型（读到 ${present.join(', ')}）`).toBeGreaterThanOrEqual(3)
-    for (const [rank, type] of present.entries()) {
+    // 49c：`ModSelectOverlay.PopIn` 遍历 `columnFlow` 的全部列（`:489-506`），预设列不是 `ModColumn`、不会 `allFiltered`，占序号 0；类型列从序号 1 起。
+    const presetMove = pick(entered, 'mod-preset-column', 'transform')
+    expect(presetMove.delay, '预设列序号 0：延迟 0').toBe(0)
+    expect(presetMove.duration, '预设列进入 400 ms').toBe(400)
+    expect(presetMove.easing, '预设列进入 OutQuint').toBe(OUT_QUINT)
+    expect(Math.abs(matrixOf(presetMove.from).ty + 700 * u), `预设列起点 −700u = ${(-700 * u).toFixed(1)}px；读到 ${matrixOf(presetMove.from).ty}`).toBeLessThanOrEqual(TOL * 4)
+    expect(matrixOf(presetMove.to).ty, '预设列终点 0').toBe(0)
+    expect(pick(entered, 'mod-preset-column', 'opacity').delay, '预设列淡入延迟 0').toBe(0)
+    for (const [index, type] of present.entries()) {
+      const rank = index + 1
       const chips = entered.filter((r) => r.type === type && r.property === 'transform' && r.id.startsWith('mod-chip-'))
       expect(chips.length, `${type} 有卡`).toBeGreaterThan(0)
       const startY = (rank % 2 === 0 ? -700 : 700) * u
@@ -781,7 +790,14 @@ test.describe('43u COLUMNS：Mods 浮层逐列进出场', () => {
     const present = presentTypes(await records(page))
     await closeModsRecorded(page)
     const left = await records(page)
-    for (const [rank, type] of present.entries()) {
+    // 49c：预设列占序号 0（`ModSelectOverlay.PopOut` `:549-573`）：500 ms OutQuint、无延迟、飞向上方 −700u；类型列的方向从序号 1 起交替。
+    const presetOut = pick(left, 'mod-preset-column', 'transform')
+    expect(presetOut.delay, '预设列退出不错开').toBe(0)
+    expect(presetOut.duration, '预设列退出 500 ms').toBe(500)
+    expect(presetOut.easing, '预设列退出 OutQuint').toBe(OUT_QUINT)
+    expect(Math.abs(matrixOf(presetOut.to).ty + 700 * u), `预设列退出终点 −700u = ${(-700 * u).toFixed(1)}px；读到 ${matrixOf(presetOut.to).ty}`).toBeLessThanOrEqual(TOL * 4)
+    for (const [index, type] of present.entries()) {
+      const rank = index + 1
       const endY = (rank % 2 === 0 ? -700 : 700) * u
       for (const chip of left.filter((r) => r.type === type && r.property === 'transform' && r.id.startsWith('mod-chip-'))) {
         expect(chip.delay, `${chip.id} 退出不错开`).toBe(0)
@@ -798,14 +814,18 @@ test.describe('43u COLUMNS：Mods 浮层逐列进出场', () => {
     expect(errors).toEqual([])
   })
 
-  test('COLUMNS-MID：进场中段取样——第 0 列的卡在 100 ms 时位移已离开 −700u、尚未到 0', async ({ page }) => {
+  test('COLUMNS-MID：进场中段取样——预设列（序号 0，从上方）在 100 ms 时已离开 −700u、尚未到 0；EZ 所在的第一个类型列（序号 1，延迟 30 ms，从下方）在 100 ms 时位移在 0 与 +700u 之间', async ({ page }) => {
     const errors = collectPageErrors(page)
     await songSelectWith(page, 'osu')
     const u = await readU(page)
     await page.getByTestId('footer-mods').click()
+    const [preset] = await sampleTransition(page, 'mod-preset-column', 'transform', [100])
+    expect(preset!.ty, `预设列（序号 0，从上方进入）100 ms 处应在 −700u 与 0 之间；读到 ${preset!.ty}`).toBeGreaterThan(-700 * u)
+    expect(preset!.ty).toBeLessThan(-1)
+    // `currentTime` 含 30 ms 的延迟，所以 100 ms 处这条过渡已走了 70 / 400。
     const [sample] = await sampleTransition(page, 'mod-chip-ez', 'transform', [100])
-    expect(sample!.ty, `EZ（第 0 列，从上方进入）100 ms 处应在 −700u 与 0 之间；读到 ${sample!.ty}`).toBeGreaterThan(-700 * u)
-    expect(sample!.ty).toBeLessThan(-1)
+    expect(sample!.ty, `EZ（序号 1，从下方进入）100 ms 处应在 0 与 +700u 之间；读到 ${sample!.ty}`).toBeLessThan(700 * u)
+    expect(sample!.ty).toBeGreaterThan(1)
     await modsSettled(page)
     expect(errors).toEqual([])
   })

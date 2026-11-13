@@ -115,9 +115,12 @@ export function parseSeedText(text: string): number | null | undefined {
 const REQUIRES_CONFIGURATION: ReadonlySet<string> = new Set(['DA'])
 
 /**
- * 官方 `ModPanel.Select()` 把 `PendingConfiguration` 置成该 mod 的 `RequiresConfiguration`（`ModPanel.cs:79-83`），`ModSelectOverlay.updateCustomisation`
- * （`ModSelectOverlay.cs:380-405`）见到有待配置的 mod 就把定制区展开成 `ExpandedByMod`。这里：`next` 里有 `previous` 没有的、要配置的 mod。
+ * 官方 `ModPanel.Select()`（用户点 mod 卡）把 `PendingConfiguration` 置成该 mod 的 `RequiresConfiguration`（`ModPanel.cs:79-83`），`Deselect()` 清掉（`:86-90`）；
+ * `ModSelectOverlay.updateCustomisation`（`ModSelectOverlay.cs:380-405`）见到有待配置的 mod 就把定制区展开成 `ExpandedByMod`。预设走 `ModPresetPanel.Select()`
+ * （`ModPresetPanel.cs:91-101`）直接改 `SelectedMods`，不置待配置，所以应用带 DA 的预设不展开。
+ *
+ * 这里：`picked` 是用户点选过的 mod（点卡、热键），`next` 里有 `previous` 没有、点选过、且要配置的 mod ⇒ 展开。点掉的（`next` 里没有）与预设带入的（不在 `picked` 里）都不算。
  */
-export function addedModsRequiringConfiguration(previous: readonly string[], next: readonly string[]): boolean {
-  return next.some((acronym) => REQUIRES_CONFIGURATION.has(acronym) && !previous.includes(acronym))
+export function addedModsRequiringConfiguration(previous: readonly string[], next: readonly string[], picked: ReadonlySet<string>): boolean {
+  return next.some((acronym) => REQUIRES_CONFIGURATION.has(acronym) && picked.has(acronym) && !previous.includes(acronym))
 }

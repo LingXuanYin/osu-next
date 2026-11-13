@@ -112,7 +112,11 @@ import { latestKiaiHitMs, legacyKiaiFlashAlpha } from './legacyKiai.ts'
 import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import { swellLifetimeEndMs } from './legacySwell.ts'
 import { countStoryboardSpritePaths, LatestComboJudgement, scrollerBandHeight, scrollerShouldMount } from './legacyScroller.ts'
-import { installTaikoEffectsHook, type TaikoEffectsBarLineReading, type TaikoEffectsExplosionReading, type TaikoEffectsHitReading, type TaikoEffectsSnapshot } from './effectsHook.ts'
+import { installTaikoEffectsHook, type TaikoEffectsBarLineReading, type TaikoEffectsClipReading, type TaikoEffectsExplosionReading, type TaikoEffectsHitReading, type TaikoEffectsSnapshot } from './effectsHook.ts'
+// 48e：旧版帧动画的取法与帧序号，复用 osu 的跟随圈 / 滑条球已在用的那一份（`LegacySkinExtensions.GetAnimation` 与 `Animation` 的播放位置）。
+import { loadLayerAnimation, type LegacyAnimation, type LegacyFrame } from '../osu/osuLegacySkin.ts'
+import { legacyAnimationFrameIndex } from '../osu/osuLegacyFeedbackCurves.ts'
+import { currentSkin } from '../../skin/currentSkin.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 18e（D230）：物件尺寸的唯一出处。官方全部以 playfield 高（200 个局部单位，= 本仓的 `barHeight`）的比例定尺寸：
@@ -315,6 +319,9 @@ interface ExplosionVisual {
   isRim: boolean
   isLegacy: boolean
   judgedAtMs: number
+  /** 48e：这一帧旧版普通图 / 强击图用的帧表（钩子按精灵上的真实贴图在表里的位置报帧序号）；Argon 或没有强击图为 null。 */
+  legacyFrames: readonly LegacyFrame[] | null
+  legacyStrongFrames: readonly LegacyFrame[] | null
 }
 
 /** 18b：一条小节线（官方 `DrawableBarLine`，`Objects/Drawables/DrawableBarLine.cs`）：Argon 是主线 + 上下两个加色渐变锚；旧版是 `taiko-barline` 精灵。 */
@@ -328,12 +335,43 @@ interface BarLineVisual {
   drawnWidth: number
 }
 
-/** 旧版爆炸每档的贴图（门：对应的 `taiko-hit*` 来自导入皮肤，`getSkinTextureScale` 有定义值）。 */
+/**
+ * 旧版爆炸每档的动画（48e）：官方 `GetAnimation(名字, animatable: true, looping: false)`（`TaikoLegacySkinTransformer.cs:171-190`）——皮肤链上第一个有 `名字-0` 或 `名字` 的层答，
+ * 有帧序列取 `-0`、`-1`… 到第一张缺的为止，否则单张（`LegacySkinExtensions.cs:58-109`）；帧长 1000 / 60（`applyConfigFrameRate` 为假，`:225-240`）。
+ * 强击图 `名字k` 取自同一层（转换器的 `this.GetAnimation`）。门：这一档帧序列或单张有一个存在。
+ */
 interface LegacyExplosionTextures {
-  readonly normal: Texture
-  readonly normalScale: number
-  readonly strong: Texture | null
-  readonly strongScale: number
+  readonly normal: LegacyAnimation
+  readonly strong: LegacyAnimation | null
+}
+
+/** 帧表里 `t` 时刻显示的那一帧：爆炸开始（判定时刻）时 `GotoFrame(0)`（`LegacyHitExplosion.cs:65-66`），不循环，停在最后一帧。 */
+function legacyExplosionFrame(animation: LegacyAnimation, judgedAtMs: number, trackTimeMs: number): LegacyFrame {
+  return animation.frames[legacyAnimationFrameIndex(trackTimeMs, judgedAtMs, animation.frames.length, animation.frameLengthMs, false)]!
+}
+
+/** 精灵上的贴图在帧表里的位置（钩子读数：读真实 Pixi 状态，不重算公式）。找不到记 0。 */
+function frameIndexOf(frames: readonly LegacyFrame[], sprite: Sprite): number {
+  return Math.max(0, frames.findIndex((f) => f.texture === sprite.texture))
+}
+
+/** 48e：皮肤链（谱面层在前、玩家层在后）上逐层问三档旧版爆炸。没有导入皮肤时三档都是 null。 */
+async function loadLegacyExplosions(): Promise<Record<ExplosionResult, LegacyExplosionTextures | null>> {
+  const layers = currentSkin.legacyLayers()
+  const load = async (result: ExplosionResult): Promise<LegacyExplosionTextures | null> => {
+    const name = LEGACY_HIT_NAME[result]
+    for (const layer of layers) {
+      // 爆炸贴图不传 `maxSize`（不裁切），帧长不读 `AnimationFramerate`。
+      const normal = await loadLayerAnimation(layer, name, Infinity, Infinity, false)
+      if (normal === null) continue
+      // 强击图只有 Great / Ok 才取（`:181-185`）；Miss 没有强击图。
+      const strong = result === 'miss' ? null : await loadLayerAnimation(layer, `${name}k`, Infinity, Infinity, false)
+      return { normal, strong }
+    }
+    return null
+  }
+  const [great, ok, miss] = await Promise.all([load('great'), load('ok'), load('miss')])
+  return { great, ok, miss }
 }
 
 /**
@@ -356,6 +394,11 @@ interface DrumRollVisual {
   /** 39j（D342）：头圆的 kiai 闪（`LegacyCirclePiece` 底层的加色副本，同音符圈）；只有画头圆时才有，否则为 null。 */
   readonly headKiai: Sprite | null
   readonly headOverlay: Sprite
+  /** 48e：内置胶囊的 Argon 闪层（`ArgonElongatedCirclePiece` 继承 `ArgonCirclePiece` 的 `flash`：白色、加色混合、铺满整条胶囊），只有 kiai 拍上的闪；旧版主体不画。 */
+  readonly flash: Graphics
+  /** 闪层上一次画出来的胶囊宽、高（px）；变了才重画。 */
+  flashWidth: number
+  flashHeight: number
   /** 18g（D246）：tick 的图层（官方 `tickContainer`，`Depth = -1`：画在主体之上、头圆之下）与这一鼓卷自己的 tick 图形池（与鼓卷同生命周期）。 */
   readonly ticksLayer: Container
   readonly ticks: TickVisual[]
@@ -476,6 +519,8 @@ interface SwellVisual {
   readonly centreBase: Graphics
   readonly centreRingOuter: Graphics
   readonly centreRingInner: Graphics
+  /** 48e：中心圆的 Argon 闪层（`ArgonSwellCirclePiece` 继承 `ArgonCirclePiece` 的 `flash`：白色、加色混合的圆，在两个环之后、星号之前），只有 kiai 拍上的闪。 */
+  readonly centreFlash: Graphics
   readonly centreStar: Graphics
   centreRotationDeg: number
   /** 39j：导入皮肤的旧版摇铃（`LegacySwell`，门 `spinner-circle`）；内置皮肤为 null（画 Argon 的扩张环、目标环与中心圆）。有它时容器里只挂它，扩张环 / 目标环 / 中心圆不挂。 */
@@ -542,6 +587,13 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 22h-2：所有池化物件（音符、鼓卷、摇铃）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。21e 1b-B1：失败时整层淡出。 */
   private readonly objectsLayer: Container
+  /**
+   * 48f：物件层的裁切（官方 `TaikoPlayfield.cs:134-141` 的 `Masked hit objects content`，`Masking = true`）。裁切矩形是那个容器自己的整块
+   * （framework `CompositeDrawable.DrawNode.cs:95` `MaskingRect = Source.DrawRectangle`，它的左内边距 76 只挪子物件的原点、不缩小裁切）：
+   * 它铺满 `Right area`（`:91-95`，左内边距 `INPUT_DRUM_WIDTH`），所以 x 从输入鼓区域右缘（180 单位 = `layout.drumWidth`）到播放场右缘，y 是条带上下缘。
+   * 只裁没代理的物件：代理层（`:168-171`）、飞出的小音符（`:173`）、判定文字、爆炸与小节线都不在这个容器里。挂在物件层自己名下（同鼓面两半的遮罩），`layoutStatic()` 随布局重画。
+   */
+  private readonly objectsMask: Graphics
   /** 21e 1b-B1：判定文字（飘字）层。官方判定文字在 `judgementContainer`（`TaikoPlayfield.cs:157`），画在所有物件之上、不随物件层淡出，所以挂在物件层之后。 */
   private readonly judgementLayer: Container
   /** 18b：命中爆炸层。官方 `hitExplosionContainer` 在判定圈之下（`TaikoPlayfield.cs:98-117` 的 `"Elements behind hit objects"`：爆炸容器在前、`HitTarget` 在后），不在 `HitObjectContainer` 里，所以不随失败淡出、不掉落。 */
@@ -723,7 +775,16 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.failBook.set(state, this.failBook.active ? undefined : this.presentFailKeys())
   }
 
-  private constructor(stage: Container, initialWidth: number, initialHeight: number, optionalTextures: Map<string, Texture | null>, scoreFont: LegacySwellFont | null, scrollerMounts: boolean, visibility: VisibilityConfig = NO_VISIBILITY) {
+  private constructor(
+    stage: Container,
+    initialWidth: number,
+    initialHeight: number,
+    optionalTextures: Map<string, Texture | null>,
+    scoreFont: LegacySwellFont | null,
+    scrollerMounts: boolean,
+    legacyExplosions: Readonly<Record<ExplosionResult, LegacyExplosionTextures | null>>,
+    visibility: VisibilityConfig = NO_VISIBILITY,
+  ) {
     this.stage = stage
     this.canvasWidth = initialWidth
     this.layout = computeTaikoLayout(initialWidth, initialHeight)
@@ -737,20 +798,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const barLineScale = getSkinTextureScale('taiko-barline')
     this.legacyBarLineTexture = barLineScale === undefined ? null : optionalTextures.get('taiko-barline') ?? null
     this.legacyBarLineScale = barLineScale ?? 1
-    // 18b（D335）：命中爆炸门（逐档，`:171-190`）与判定文字隐藏门（有 `taiko-hit300`，`:30、:96-103`）。
-    const legacyExplosionOf = (result: ExplosionResult): LegacyExplosionTextures | null => {
-      const name = LEGACY_HIT_NAME[result]
-      const scale = getSkinTextureScale(name)
-      const normal = scale === undefined ? null : optionalTextures.get(name) ?? null
-      if (normal === null || scale === undefined) return null
-      // 强击图只有 Great / Ok 才取（`:181-185`）；Miss 没有强击图。
-      const strongName = `${name}k`
-      const strongScale = result === 'miss' ? undefined : getSkinTextureScale(strongName)
-      const strong = strongScale === undefined ? null : optionalTextures.get(strongName) ?? null
-      return { normal, normalScale: scale, strong, strongScale: strongScale ?? 1 }
-    }
-    this.legacyExplosions = { great: legacyExplosionOf('great'), ok: legacyExplosionOf('ok'), miss: legacyExplosionOf('miss') }
-    this.hideJudgementText = this.legacyExplosions.great !== null
+    // 18b（D335）、48e：命中爆炸门（逐档，帧序列或单张有一个就算，`:171-190`，`create()` 里取好）与判定文字隐藏门。
+    // 隐藏门只看单张 `taiko-hit300`（`:30` 的 `GetTexture`，不查帧序列；`:96-103`）：只有帧序列的皮肤照常显示判定文字。
+    this.legacyExplosions = legacyExplosions
+    this.hideJudgementText = getSkinTextureScale('taiko-hit300') !== undefined
     // 39j：旧版判定圈的门 `taikobigcircle`（`TaikoLegacySkinTransformer.cs:146-148`）。门不满足时整个组件画内置外观；门满足而 `approachcircle` 缺时，那一张回落内置外圈、
     // 内置内圈（对应 `taikobigcircle`，这张在）与上下短条（旧版没有对应零件）不画。官方此处不回落、取 classic 层的贴图，本仓用内置外观当 classic 的替身（票面 Agent Brief 的已知偏离）。
     const legacyTexture = (name: string): LegacyTexture | null => {
@@ -837,6 +888,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     this.objectsLayer = new Container()
     this.objectsLayer.label = 'taiko-objects'
+    this.objectsMask = new Graphics()
+    this.objectsMask.label = 'taiko-objects-mask'
+    this.objectsLayer.addChild(this.objectsMask)
+    this.objectsLayer.mask = this.objectsMask
     this.judgementLayer = new Container()
     this.judgementLayer.label = 'taiko-judgement'
     this.explosionLayer = new Container()
@@ -876,21 +931,22 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       getSkinTexture('taiko-rollbody'),
     ])
     // `taiko-roll-end`：导入皮肤的鼓卷尾盖（`LegacyDrumRoll.cs:54`），内置皮肤没有这张图——解析不到就是 `null`。
-    // 18b（D334、D335）：小节线与各档命中爆炸的旧版图（内置皮肤没有，解析不到就是 `null`）。
+    // 18b（D334）：小节线的旧版图（内置皮肤没有，解析不到就是 `null`）。各档命中爆炸（48e：可以是帧序列）另由 `loadLegacyExplosions` 逐层取。
     // 39j：旧版组件的贴图（判定圈、鼓面、轨道条、鼓卷 tick、摇铃的 `spinner-*` 一组），同样是可选的：门不满足就解析不到。
-    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay', 'taiko-roll-end', 'taiko-barline', 'taiko-hit0', 'taiko-hit100', 'taiko-hit300', 'taiko-hit100k', 'taiko-hit300k', 'taiko-hit-target', 'taiko-approach', 'taiko-bar-right', 'taiko-bar-left', 'taiko-drum-outer', 'taiko-drum-inner', 'taiko-roll-tick', 'taiko-swell-warning', 'taiko-swell-circle', 'taiko-swell-approach', 'taiko-swell', 'taiko-slider', 'taiko-slider-fail', 'taiko-bar-right-glow', 'taiko-glow']
+    const optionalNames = ['taiko-hit-overlay', 'taiko-big', 'taiko-big-overlay', 'taiko-roll-end', 'taiko-barline', 'taiko-hit-target', 'taiko-approach', 'taiko-bar-right', 'taiko-bar-left', 'taiko-drum-outer', 'taiko-drum-inner', 'taiko-roll-tick', 'taiko-swell-warning', 'taiko-swell-circle', 'taiko-swell-approach', 'taiko-swell', 'taiko-slider', 'taiko-slider-fail', 'taiko-bar-right-glow', 'taiko-glow']
     const optionalTextures = new Map<string, Texture | null>()
-    await Promise.all(
-      optionalNames.map(async (name) => {
+    const [legacyExplosions] = await Promise.all([
+      loadLegacyExplosions(),
+      ...optionalNames.map(async (name) => {
         optionalTextures.set(name, await tryLoadOptionalTexture(name))
       }),
-    )
+    ])
     // 摇铃的剩余次数用皮肤的分数字体：只在摇铃的门满足时才去取字形，内置皮肤不碰。
     const swellGate = getSkinTextureScale('taiko-swell-circle') !== undefined && optionalTextures.get('taiko-swell-circle') != null
     const scoreFont = swellGate ? await loadSkinScoreFont() : null
     // 卷轴只在谱面故事板里非 Overlay 层、按贴图路径去重的精灵 < 10 个时挂（`DrawableTaikoRuleset.cs:55-66`）；没有故事板按 0 个算。
     const scrollerMounts = scrollerShouldMount(countStoryboardSpritePaths(options?.storyboard ?? null))
-    const renderer = new TaikoPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, scoreFont, scrollerMounts, options?.visibility)
+    const renderer = new TaikoPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, scoreFont, scrollerMounts, legacyExplosions, options?.visibility)
     renderer.judgementTint = readJudgementTints()
     return renderer
   }
@@ -1228,6 +1284,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       v.legacyTail.destroy()
       v.headSprite.destroy()
       v.headOverlay.destroy()
+      v.flash.destroy() // 自烘几何，必须销毁
       v.ticksLayer.destroy({ children: false })
       for (const t of v.ticks) t.graphics.destroy({ children: true }) // 自烘几何（外层与子字形），必须销毁
     }
@@ -1243,6 +1300,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       v.centreBase.destroy() // 同上：中心圆的各件
       v.centreRingOuter.destroy()
       v.centreRingInner.destroy()
+      v.centreFlash.destroy()
       v.centreStar.destroy()
       v.legacy?.container.destroy({ children: true }) // 贴图是共享的，`destroy({ children: true })` 缺省不销毁纹理
     }
@@ -1280,6 +1338,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.removeEffectsHook()
     this.failPivots.clear()
     this.flField?.dispose()
+    this.objectsLayer.mask = null
+    this.objectsMask.destroy() // 自烘几何，必须销毁（它是物件层名下唯一剩下的子节点）
     this.objectsLayer.destroy({ children: false })
     this.judgementLayer.destroy({ children: false })
     this.explosionLayer.destroy({ children: false })
@@ -1445,6 +1505,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.legacyBar?.layout({ x: 0, y: barTop, width: Math.max(width, 1), height: barHeight })
     // 卷轴带：画布顶边到播放场顶边再往下 1/20 播放场高（`DrawableTaikoRuleset.UpdateAfterChildren`），宽铺满。
     this.legacyScroller?.layout(Math.max(width, 1), scrollerBandHeight(barTop, barHeight))
+    // 48f：物件层的裁切矩形（见 `objectsMask` 字段注释）：输入鼓区域右缘到画布右缘，条带上下缘。
+    this.objectsMask.clear().rect(drumWidth, barTop, Math.max(width - drumWidth, 0), barHeight).fill(0xffffff)
 
     // 判定圈的圆心只有一个来源：`layout.hitTargetX`（物件摆放、闪光灯洞心、钩子读的都是它）。
     // 18e（D230）：此前这里是一根 4 px 宽、通高、alpha 0.6 的竖线，没有「圈」；改成官方 Argon 判定圈（`ArgonHitTarget.cs`，
@@ -1752,23 +1814,30 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     if (legacy !== null) {
       visual.outerRim.visible = visual.outerCentre.visible = visual.glow.visible = visual.inner.visible = false
       const sprites = legacySecondHitSprites(tau2, legacy.strong !== null)
+      // 48e：普通图与强击图各自从判定时刻起按帧播（`GotoFrame(0)`，`LegacyHitExplosion.cs:65-66`）；每一帧按它自己的显示尺寸摆（`TextureAnimation` 随帧取尺寸）。
+      const frame = legacyExplosionFrame(legacy.normal, judgedAt, trackTimeMs)
+      visual.legacyFrames = legacy.normal.frames
       visual.legacySprite.visible = true
-      visual.legacySprite.texture = legacy.normal
-      visual.legacySprite.width = (legacy.normal.width / legacy.normalScale) * unit
-      visual.legacySprite.height = (legacy.normal.height / legacy.normalScale) * unit
+      visual.legacySprite.texture = frame.texture
+      visual.legacySprite.width = (frame.texture.width / frame.scale) * unit
+      visual.legacySprite.height = (frame.texture.height / frame.scale) * unit
       visual.legacySprite.alpha = sprites.normalAlpha
       visual.legacyStrongSprite.visible = legacy.strong !== null
+      visual.legacyStrongFrames = legacy.strong?.frames ?? null
       if (legacy.strong !== null) {
-        visual.legacyStrongSprite.texture = legacy.strong
-        visual.legacyStrongSprite.width = (legacy.strong.width / legacy.strongScale) * unit
-        visual.legacyStrongSprite.height = (legacy.strong.height / legacy.strongScale) * unit
+        const strongFrame = legacyExplosionFrame(legacy.strong, judgedAt, trackTimeMs)
+        visual.legacyStrongSprite.texture = strongFrame.texture
+        visual.legacyStrongSprite.width = (strongFrame.texture.width / strongFrame.scale) * unit
+        visual.legacyStrongSprite.height = (strongFrame.texture.height / strongFrame.scale) * unit
         visual.legacyStrongSprite.alpha = sprites.strongAlpha
       }
       visual.container.alpha = legacyExplosionEnvelope(tau)
-      visual.container.scale.set(legacyExplosionScale(tau, false))
+      // 帧数 > 1 时不做 0.6 → 1.1 → 0.9 → 1 的缩放（`:71-72`，看的是普通图）。
+      visual.container.scale.set(legacyExplosionScale(tau, legacy.normal.frames.length > 1))
       return
     }
 
+    visual.legacyFrames = visual.legacyStrongFrames = null
     visual.legacySprite.visible = visual.legacyStrongSprite.visible = false
     const isRim = obj.hitType === 'rim'
     const diameter = this.layout.barHeight * TAIKO_DEFAULT_SIZE
@@ -1932,6 +2001,15 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       capsule.scale.set(k)
       capsule.position.x = -shape.radius
       capsule.width = shape.capsuleWidth / Math.max(1e-6, k)
+      // 48e：Argon 闪层盖住整条胶囊（官方 `flash` 是 `RelativeSizeAxes = Both` 的 `Circle`，圆角 = 半高）。头尾 x 每帧各自减当前时刻，宽度有浮点抖动：差过 1e-3 px 才重画。
+      const flash = visual.flash
+      if (Math.abs(visual.flashWidth - shape.capsuleWidth) > 1e-3 || Math.abs(visual.flashHeight - height) > 1e-3) {
+        flash.clear().roundRect(-shape.radius, -shape.radius, shape.capsuleWidth, height, shape.radius).fill(0xffffff)
+        visual.flashWidth = shape.capsuleWidth
+        visual.flashHeight = height
+      }
+      // kiai 拍上的闪（`ArgonCirclePiece.cs:103-115`），判定时刻取容器的判定时刻；命中后的 0.9 白闪只给打击音符（`:88`），这里没有。
+      flash.alpha = kiaiFlashAlpha({ trackTimeMs, appearAtMs: appearAt, judgedAtMs: obj.containerJudged ? (obj.containerJudgedAtMs ?? obj.endTime) : null, latestBeat: this.latestKiaiBeat })
     }
 
     if (this.legacyHead) {
@@ -2153,6 +2231,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         .clear()
         .circle(0, 0, radius - (ARGON_RING_INNER_RELATIVE * d) / 2)
         .stroke({ width: ARGON_RING_INNER_RELATIVE * d, fill: this.swellAccentFill })
+      // 48e：闪层是铺满本体的白圆（加色混合）。
+      visual.centreFlash.clear().circle(0, 0, radius).fill(0xffffff)
       // 星号（`ArgonSwellCirclePiece.cs:23-31`：`SpriteIcon` 大小 `ICON_SIZE`，缩放 (0.8, 1)）。墨迹框按 `SpriteIcon` 的规则等比适配进方框，见 `drawGlyphFitted`。
       drawGlyphFitted(visual.centreStar, ICONS.asterisk.path, d * ARGON_ICON_SIZE, ARGON_ICON_SCALE_X, SWELL_CENTRE_STAR_COLOUR)
       visual.drawnRadius = radius
@@ -2172,6 +2252,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       visual.centreRotationDeg = advanceSwellCentreRotation(visual.centreRotationDeg, completion, durationMs, dampDeltaMs)
     }
     visual.centre.rotation = (visual.centreRotationDeg * Math.PI) / 180
+    // 48e：中心圆的 kiai 拍闪（`ArgonCirclePiece.cs:103-115`，摇铃判定之前才闪；判定时刻取摇铃的判定时刻），没有命中白闪（`:88` 只给 `Hit`）。
+    visual.centreFlash.alpha = kiaiFlashAlpha({ trackTimeMs, appearAtMs: appearAt, judgedAtMs: judgedAt, latestBeat: this.latestKiaiBeat })
 
     // 18g（D245）：判定后本体 300 ms 内淡出、放大到 1.4，以判定时刻起算（`DefaultSwell.cs:169-175`）。本体（中心圆）与两环同在 container 里，一起淡出。
     if (judgedAt === null) {
@@ -2284,6 +2366,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         containerScale: v.container.scale.x,
         diameterPx: worldRect(target).right - worldRect(target).left,
         showsStrongSprite: v.isLegacy && v.legacyStrongSprite.visible && v.legacyStrongSprite.alpha > v.legacySprite.alpha,
+        frameIndex: v.isLegacy && v.legacyFrames ? frameIndexOf(v.legacyFrames, v.legacySprite) : 0,
+        strongFrameIndex: v.isLegacy && v.legacyStrongFrames && v.legacyStrongSprite.visible ? frameIndexOf(v.legacyStrongFrames, v.legacyStrongSprite) : null,
         layer: v.container.parent?.label ?? null,
         judgedAtMs: v.judgedAtMs,
       })
@@ -2308,8 +2392,16 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
         layer: v.container.parent?.label ?? null,
       })
     }
-    const drumRolls = [...this.drumRollAssigned].map(([index, v]) => ({ index, colour: v.capsule.tint, headColour: v.headSprite.visible ? v.headSprite.tint : null, headKiaiAlpha: v.headKiai ? v.headKiai.alpha : null, alpha: v.container.alpha }))
-    const swells = [...this.swellAssigned].map(([index, v]) => ({ index, layer: v.container.parent?.label ?? null }))
+    // 48e：闪层的 alpha 乘物件自己的 alpha（鼓卷、摇铃的透明度在容器上，闪层是它的子节点）。
+    const drumRolls = [...this.drumRollAssigned].map(([index, v]) => ({
+      index,
+      colour: v.capsule.tint,
+      headColour: v.headSprite.visible ? v.headSprite.tint : null,
+      headKiaiAlpha: v.headKiai ? v.headKiai.alpha : null,
+      alpha: v.container.alpha,
+      flashAlpha: v.flash.visible ? v.flash.alpha * v.container.alpha : null,
+    }))
+    const swells = [...this.swellAssigned].map(([index, v]) => ({ index, layer: v.container.parent?.label ?? null, flashAlpha: v.legacy === null ? v.centreFlash.alpha * v.centre.alpha * v.container.alpha : null }))
     return {
       trackTimeMs: this.lastTrackTimeMs,
       settings: { hitAnimations: this.hitAnimationsNow, rateAdjusted: this.rateAdjustedNow, rate: this.rateNow },
@@ -2323,7 +2415,19 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       layerAlpha: { objects: this.objectsLayer.alpha, proxy: this.proxyLayer.alpha },
       kiaiBeat: this.latestKiaiBeat ? { timeMs: this.latestKiaiBeat.timeMs, beatLengthMs: this.latestKiaiBeat.beatLengthMs } : null,
       legacyKiai: { barGlowAlpha: this.legacyBar?.glow ? this.legacyBar.glow.alpha : null, glow: this.legacyKiaiGlow ? this.legacyKiaiGlow.reading() : null },
+      objectsClip: this.objectsClipReading(),
+      maskedLayers: this.stage.children.filter((c) => c.mask != null).map((c) => c.label ?? ''),
     }
+  }
+
+  /** 48f：物件层上真实挂着的遮罩图形的画布矩形（遮罩的几何包围盒经它自己的世界变换换到画布坐标；遮罩不参与 `getBounds()`，所以不用 `worldRect`）。没有遮罩为 null。 */
+  private objectsClipReading(): TaikoEffectsClipReading | null {
+    const mask = this.objectsLayer.mask
+    if (!(mask instanceof Graphics)) return null
+    const b = mask.bounds
+    const topLeft = mask.toGlobal({ x: b.minX, y: b.minY })
+    const bottomRight = mask.toGlobal({ x: b.maxX, y: b.maxY })
+    return { left: topLeft.x, top: topLeft.y, right: bottomRight.x, bottom: bottomRight.y }
   }
 
   /** 测试钩子 `window.__owFailObjects()` 的读数（见 `failDropHook.ts`）：每个有记录的顶层物件一条；`containers` 读真实的 Pixi 容器。 */
@@ -2429,7 +2533,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // 层序（官方 `ArgonHitExplosion`）：外圈 → 内圈的发光 → 内圈；旧版精灵与 Argon 互斥。
     container.addChild(outerRim, outerCentre, glow, inner, legacySprite, legacyStrongSprite)
     this.explosionLayer.addChild(container)
-    return { container, outerRim, outerCentre, glow, inner, legacySprite, legacyStrongSprite, drawnDiameter: -1, result: 'great', isRim: false, isLegacy: false, judgedAtMs: 0 }
+    return { container, outerRim, outerCentre, glow, inner, legacySprite, legacyStrongSprite, drawnDiameter: -1, result: 'great', isRim: false, isLegacy: false, judgedAtMs: 0, legacyFrames: null, legacyStrongFrames: null }
   }
 
   private releaseExplosion(visual: ExplosionVisual): void {
@@ -2505,16 +2609,22 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const headOverlay = new Sprite(texture)
     headOverlay.anchor.set(0.5)
     headOverlay.visible = false
+    // 48e：内置胶囊的 Argon 闪层（白、加色混合），属于主体（`ArgonElongatedCirclePiece` 的最后一层），在 tick 与头圆之下；几何由 `renderDrumRoll` 按胶囊画。
+    const flash = new Graphics()
+    flash.blendMode = 'add'
+    flash.alpha = 0
+    flash.visible = !this.legacyRoll
     // 18g（D246）：tick 图层夹在尾盖与头圆之间（官方 `tickContainer` 的 `Depth = -1`：画在主体之上，头圆 `Depth = -2` 之下）。
     const ticksLayer = new Container()
-    container.addChild(capsule, legacyBody, legacyTail, ticksLayer, headSprite, ...(headKiai ? [headKiai] : []), headOverlay)
+    container.addChild(capsule, flash, legacyBody, legacyTail, ticksLayer, headSprite, ...(headKiai ? [headKiai] : []), headOverlay)
     this.objectsLayer.addChild(container)
-    return { container, capsule, legacyBody, legacyTail, headSprite, headKiai, headOverlay, ticksLayer, ticks: [] }
+    return { container, capsule, legacyBody, legacyTail, headSprite, headKiai, headOverlay, flash, flashWidth: -1, flashHeight: -1, ticksLayer, ticks: [] }
   }
 
   private releaseDrumRoll(visual: DrumRollVisual): void {
     visual.container.visible = false
     visual.container.alpha = 1
+    visual.flash.alpha = 0
     resetFailDropTarget(visual.container)
     this.drumRollPool.push(visual)
   }
@@ -2536,8 +2646,12 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const centreBase = new Graphics()
     const centreRingOuter = new Graphics()
     const centreRingInner = new Graphics()
+    // 48e：闪层（`ArgonCirclePiece.cs:66-74`）在两个环之后；星号是 `ArgonSwellCirclePiece` 之后才 `AddInternal` 的，在闪层之上。
+    const centreFlash = new Graphics()
+    centreFlash.blendMode = 'add'
+    centreFlash.alpha = 0
     const centreStar = new Graphics()
-    centre.addChild(centreBase, centreRingOuter, centreRingInner, centreStar)
+    centre.addChild(centreBase, centreRingOuter, centreRingInner, centreFlash, centreStar)
     // 39j：导入皮肤的旧版摇铃（门满足）整个换成 `LegacySwellVisual`，容器里只挂它；内置皮肤挂扩张环、目标环与中心圆。上面那几件无论如何都建出来（回收与销毁一套逻辑），只是不挂。
     let legacy: LegacySwellVisual | null = null
     if (this.legacySwellTextures !== null) {
@@ -2559,6 +2673,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       centreBase,
       centreRingOuter,
       centreRingInner,
+      centreFlash,
       centreStar,
       centreRotationDeg: 0,
       legacy,
@@ -2577,6 +2692,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     visual.centreBase.clear()
     visual.centreRingOuter.clear()
     visual.centreRingInner.clear()
+    visual.centreFlash.clear()
+    visual.centreFlash.alpha = 0
     visual.centreStar.clear()
     visual.expandingRing.clear()
     visual.targetRing.clear()
