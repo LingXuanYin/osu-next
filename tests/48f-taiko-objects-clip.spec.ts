@@ -55,8 +55,9 @@ async function checkRollClipped(page: Page, label: string): Promise<void> {
   // 鼓卷主体高 = 0.475 × 条带高（≈ ±44 px），取中线与上下 30 px 三行。
   const rows = [L.laneY - 30, L.laneY, L.laneY + 30]
   const onDrum: string[] = []
+  // 画布左缘 0–24 px 有一根 HUD 竖条（绿到紫的渐变线和圆点，盖在整个播放场之上，不归物件层管），从 30 px 起扫。
   for (const y of rows) {
-    for (let x = 2; x <= drumRight - 2; x += 2) {
+    for (let x = 30; x <= drumRight - 2; x += 2) {
       const p = pixelAt(img, box, x, y)
       if (chroma(p) >= 40) onDrum.push(`(${x}, ${y.toFixed(1)}) = ${p.join(',')}`)
     }
