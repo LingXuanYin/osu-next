@@ -1852,6 +1852,11 @@ export class OsuRuleset implements ModeRuleset {
           this.reportSpinnerDelta(spinner, synthetic, trackTimeMs, upTo)
           spinner.currentRotationDeg += synthetic
         }
+        // 47v：`SpinnerRotationTracker.AddRotation`（`:106-107`）把归一化后的增量乘 |GetTrueGameplayRate()| 再进两个累加器。
+        // 真实游玩速率是 mod 的频率 × 节奏（`GameplayClockExtensions.cs:14-23`），不含用户回放倍速——就是 `getGameplayRate()`
+        // （`HitEvent.gameplayRate` 的同一来源；用户倍速只进 `AudioClock.setUserRate`）。本仓的 ruleset 不倒着跑（回退是重新积分），
+        // 方向符号恒为正。一帧内消费的采样共用这一帧的速率，与官方每帧一次 `Update` 同粒度。
+        const rate = Math.abs(this.getGameplayRate())
         for (const s of this.spunOut ? [] : samples) {
           const angleDeg = -Math.atan2(s.x - spinner.x, s.y - spinner.y) * (180 / Math.PI)
           if (spinner.lastAngleDeg !== null) {
@@ -1859,9 +1864,10 @@ export class OsuRuleset implements ModeRuleset {
             if (delta > 180) delta -= 360
             if (delta < -180) delta += 360
             if (this.cursor.isDownAt(s.timeMs)) {
+              delta *= rate
               this.reportSpinnerDelta(spinner, delta, trackTimeMs, s.timeMs)
               // 28c-A 号：`SpinnerRotationTracker.currentRotation`——与 `reportSpinnerDelta` 累积的
-              // `totalRotationDeg`（判定/进度用,按 360° 折叠）是两套独立累加器,共用同一个原始
+              // `totalRotationDeg`（判定/进度用,按 360° 折叠）是两套独立累加器,共用同一个（已乘速率的）
               // `delta`,互不影响。
               spinner.currentRotationDeg += delta
             }
