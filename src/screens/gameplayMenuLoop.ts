@@ -108,11 +108,15 @@ export class PauseLoopController {
     return this.#fade !== null || this.#stopAtMs !== null
   }
 
-  /** 立即停止（组件被整个卸载、没有走消失渐变时）。 */
+  /**
+   * 立即停止（组件被整个卸载时）。消失渐变还没走完就被卸载（Svelte 的 200 ms 出场过渡与 `step()` 的轮询周期错开，
+   * 组件会比渐变终点早几毫秒销毁），渐变的终点是 0：停止之前先落到终点，不让循环停在渐变的中间值（门禁 44d E8）。
+   */
   dispose(): void {
+    const handle = this.#handle
+    if (handle && this.#stopAtMs !== null) handle.setVolume(0)
     this.#fade = null
     this.#stopAtMs = null
-    const handle = this.#handle
     this.#handle = null
     handle?.stop()
   }

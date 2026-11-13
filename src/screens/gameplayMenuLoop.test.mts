@@ -135,6 +135,18 @@ test('dispose：立即停止（组件被整个卸载而没有走消失渐变时�
   assert.equal(loop().stopped, true)
 })
 
+test('dispose 落在消失渐变中途（Svelte 的 200 ms 出场过渡与 16 ms 轮询错开，组件先于渐变终点卸载）：停止之前把音量落到 0，不停在渐变的中间值', () => {
+  const { controller, loop, last, advance } = setup()
+  controller.show(true)
+  advance(200)
+  controller.hide()
+  advance(197.5)
+  assert.ok(last() > 0 && last() < 0.001, `渐变还没走完：${last()}`)
+  controller.dispose()
+  assert.equal(last(), 0)
+  assert.equal(loop().stopped, true)
+})
+
 test('触发日志：loopStart（音量 0）→ loopGain … → loopStop，都带同一个来源标记', () => {
   const output = new FakeOutput()
   const clock = { now: 0 }
