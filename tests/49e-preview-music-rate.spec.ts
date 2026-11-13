@@ -9,11 +9,11 @@
 //     容差 ±1%（同 23c）。DT / HT 默认档基频不变，勾 Adjust pitch 后 × 速率，NC × 速率。
 // 期望值手写（速率 = 设置值；变调 = 速率），不 import 产品里的速率函数。
 //
-// 不在本文件里的：WU / WD 的预览速率。票面写「保持 1.0」，官方 `ModTimeRamp.cs:56-60` 的构造函数在选歌页预览时按终止速率施加，两者不一致，见 c-ss1 报告；
-// 那一处的取舍记在 `src/mods/previewTrackAdjustment.ts`，单测在 `previewTrackAdjustment.test.mts`。
+// WU / WD：票面原写「保持 1.0」，官方 `ModTimeRamp.cs:63-66` 的构造函数在选歌页预览时按终止速率施加（`FinalRate.BindValueChanged(_ => applyRateAdjustment(double.PositiveInfinity), true)`），
+// 协调方裁定照官方：预览取终止速率（默认 WU 1.5、WD 0.75）、Adjust pitch 缺省真 ⇒ 变调（第三条用例）。核对过程见 c-ss1 报告。
 //
 // 拔线（按代码推出，没有另建变异副本；先红后绿由单测与 `src/shell/jukebox.test.mts` 承担）：
-//   · `SongSelect.svelte` 不调 `jukebox.setTrackAdjustment`，或调了但不在 `onDestroy` 里复位 ⇒ 第一条 / 第三条的速率与基频读数红；
+//   · `SongSelect.svelte` 不调 `jukebox.setTrackAdjustment`，或调了但不在 `onDestroy` 里复位 ⇒ 第一条 / 第四条的速率与基频读数红；
 //   · `jukebox.ts` 的 `#startTrack` 不给新元素套 `#adjustment` ⇒ 换曲后的新元素读数红（单测「换曲后新元素同样带调整」同条）。
 
 import { test, expect, type Page, type Locator } from '@playwright/test'
@@ -196,6 +196,32 @@ test.describe('49e 选歌页预览音乐跟随速度 mod', () => {
     await page.getByTestId('mod-setting-as-initial_rate').fill('1.3')
     await expectRate(page, 1.3, false, 'AS 初始速率 1.3（`ModAdaptiveSpeed.cs:134-137`；Adjust pitch 缺省真，`:50`）')
     await expectPitch(page, 1.3, 'AS 初始速率 1.3')
+    expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+  })
+
+  test('WU / WD：预览取终止速率（WU 默认 1.5x、WD 默认 0.75x，变调；InitialRate 不参与），改终止速率立即生效（`ModTimeRamp.cs:65-66`、`:80-98`）', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await startPreview(page)
+    await openSongSelectMods(page)
+
+    await toggleChip(page, 'wu', true)
+    await expectRate(page, 1.5, false, 'WU 默认终止速率 1.5')
+    await expectPitch(page, 1.5, 'WU 默认（Adjust pitch 缺省真 ⇒ 变调，`ModWindUp.cs:34`）')
+    await expandCustomisation(page)
+    await page.getByTestId('mod-setting-wu-initial_rate').fill('1.2')
+    await expectRate(page, 1.5, false, 'WU 改 InitialRate 1.2：预览仍是终止速率 1.5')
+    await page.getByTestId('mod-setting-wu-final_rate').fill('1.8')
+    await expectRate(page, 1.8, false, 'WU 终止速率 1.8')
+    await expectPitch(page, 1.8, 'WU 终止速率 1.8')
+    await collapseCustomisation(page)
+
+    // WD 与 WU 互斥：点 WD 把 WU 换掉。
+    await toggleChip(page, 'wd', true)
+    await expectRate(page, 0.75, false, 'WD 默认终止速率 0.75')
+    await expectPitch(page, 0.75, 'WD 默认')
+    await toggleChip(page, 'wd', false)
+    await expectRate(page, 1, true, '取消 WD')
+    await expectPitch(page, 1, '取消 WD')
     expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
   })
 

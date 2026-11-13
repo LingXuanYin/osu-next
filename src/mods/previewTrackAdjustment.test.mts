@@ -30,8 +30,21 @@ test('选歌页预览：NC / DC 变速且变调（速率 = 速度设置）；AS 
   assert.deepEqual(previewTrackAdjustmentOf('osu', ['AS'], {}), { rate: 1, preservePitch: true }, 'AS 缺省初始速率 1：不变速')
 })
 
-test('选歌页预览：WU / WD 不变速（本仓当前的取法；官方预览取终止速率，见 previewTrackAdjustmentOf 注释），设置值不漏进速率', () => {
-  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WU'], {}), { rate: 1, preservePitch: true })
-  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WD'], {}), { rate: 1, preservePitch: true })
-  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WU'], withSelectedModSetting('osu', {}, 'WU', 'initial_rate', 1.4)), { rate: 1, preservePitch: true })
+// 官方 `ModTimeRamp` 的构造函数里 `FinalRate.BindValueChanged(_ => applyRateAdjustment(double.PositiveInfinity), true)`（`ModTimeRamp.cs:65-66`，注释 "for preview purpose at song select"），
+// `ApplyToTrack` 再 `FinalRate.TriggerChange()`（`:69-73`）：选歌页没跑 `ApplyToBeatmap`，`beginRampTime = finalRateTime = 0`，时刻 +∞ 时 amount 夹到 1、ramp = FinalRate，
+// `SpeedChange = Round(FinalRate, 2)`（`:80-98`）。所以预览取**终止速率**（默认 WU 1.5、WD 0.75），InitialRate 不参与；Adjust pitch 缺省真（`ModWindUp.cs:34`、`ModWindDown.cs:34`）⇒ 变调，
+// 终止速率恰为 1 时 Frequency 为 1、不变调。期望值手写。
+test('选歌页预览：WU / WD 取终止速率（默认 1.5 / 0.75）、变调；InitialRate 不参与；终止速率设成 1 就是原速不变调', () => {
+  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WU'], {}), { rate: 1.5, preservePitch: false })
+  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WD'], {}), { rate: 0.75, preservePitch: false })
+  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WU'], withSelectedModSetting('osu', {}, 'WU', 'final_rate', 1.8)), { rate: 1.8, preservePitch: false })
+  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WD'], withSelectedModSetting('osu', {}, 'WD', 'final_rate', 0.6)), { rate: 0.6, preservePitch: false })
+  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WU'], withSelectedModSetting('osu', {}, 'WU', 'initial_rate', 1.4)), { rate: 1.5, preservePitch: false }, 'InitialRate 不进预览速率')
+  assert.deepEqual(previewTrackAdjustmentOf('osu', ['WD'], withSelectedModSetting('osu', {}, 'WD', 'final_rate', 1)), { rate: 1, preservePitch: true })
+  // 四个模式的 WU / WD 一样；别的 mod 同选时不受影响；设置值留在选中集合里而 mod 没选，不生效。
+  for (const mode of ['taiko', 'catch', 'mania'] as const) {
+    assert.deepEqual(previewTrackAdjustmentOf(mode, ['HD', 'WU'], {}), { rate: 1.5, preservePitch: false }, mode)
+    assert.deepEqual(previewTrackAdjustmentOf(mode, ['WD', 'HR'], {}), { rate: 0.75, preservePitch: false }, mode)
+  }
+  assert.deepEqual(previewTrackAdjustmentOf('osu', ['HR'], withSelectedModSetting('osu', {}, 'WU', 'final_rate', 1.8)), { rate: 1, preservePitch: true })
 })

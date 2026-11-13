@@ -38,16 +38,16 @@
 
 **核实**：选歌页预览确实由点唱机（`HTMLAudioElement`）承载，`songSelectPreview.ts` 已不在播放路径上；官方 `SongSelect.cs:132` `ApplyModTrackAdjustments => true`、`MusicController.cs:555-591`、`OsuScreen.cs:200-230` 如票面。
 
-**与票面不符、没有照票面做的一项（WU / WD）**：票面写「WU / WD：保持 1.0（`ModTimeRamp.cs:53`，选歌页不运行速率曲线）」。官方 `ModTimeRamp.cs:56-60` 的构造函数里 `FinalRate.BindValueChanged(_ => applyRateAdjustment(double.PositiveInfinity), true)`，注释就写着 "for preview purpose at song select"：时刻取 +∞，夹到速率曲线终点，所以官方选歌页预览取的是**终止速率**（默认 WU 1.5、WD 0.75；Adjust pitch 缺省真 ⇒ 变调）。`:53` 说的是 `SpeedChange` 的默认值 1，确实，但它在构造时就被这一行改写。按工单规则不强行改：本仓 WU / WD 预览仍保持 1.0，`src/mods/previewTrackAdjustment.ts` 注释写明差异与改法（对 WU / WD 取 `final_rate`、`preservePitch` 为假），单测 `previewTrackAdjustment.test.mts` 第 3 条钉住当前取法。要改成官方取法是一处两行的改动，等裁定。
+**WU / WD：照官方（协调方裁定，2026-11-14，改动在 `d48fca34` 之后的提交）**：票面写「WU / WD：保持 1.0（`ModTimeRamp.cs:53`，选歌页不运行速率曲线）」，与官方不符。官方 `ModTimeRamp.cs:63-66` 的构造函数里 `rateAdjustHelper.HandleAudioAdjustments(AdjustPitch)`，接着 `FinalRate.BindValueChanged(_ => applyRateAdjustment(double.PositiveInfinity), true)`，注释就写着 "for preview purpose at song select"；`ApplyToTrack` 再 `FinalRate.TriggerChange()`（`:69-73`）。选歌页不跑 `ApplyToBeatmap`，`beginRampTime = finalRateTime = 0`，时刻 +∞ 时 `amount` 夹到 1、`ramp = FinalRate`，`SpeedChange = Math.Round(ramp, 2)`（`:80-98`），所以官方选歌页预览取的是**终止速率**（默认 WU 1.5、WD 0.75，InitialRate 不参与），Adjust pitch 缺省真（`ModWindUp.cs:34`、`ModWindDown.cs:34`）⇒ 变调。`:53` 说的是 `SpeedChange` 的默认值 1，确实，但它在构造时就被 `:66` 这一行改写。`previewTrackAdjustmentOf` 现在对 WU / WD 取 `timeRampRatesOf(...).finalRate`（设置值写入时已按 0.01 精度取整，等于官方的 `Math.Round(·, 2)`），`preservePitch` 仍由「速率 ÷ 时间伸缩 ≈ 1」得出（终止速率恰为 1 时不变调）。红：`49e/red-wuwd-official.txt`（单测新版 WU / WD 用例）；绿：`49e/green-wuwd-official.txt`；端到端 `tests/49e-preview-music-rate.spec.ts` 加一条 WU / WD（WU 1.5x 基频 × 1.5、改 InitialRate 不影响、终止速率 1.8 → 1.8x、WD 0.75x）。（早先版本的报告写的行号 `:56-60` 偏了，正确是 `:63-66`。）
 
 **做法**：
 - 点唱机 `src/shell/jukebox.ts`：`setTrackAdjustment({ rate, preservePitch } | null)`，对当前元素立即生效，对之后每个新元素（换曲、上一首、暂停后恢复、循环重播）在建元素时套上；元素接口加 `playbackRate` / `preservesPitch`。
-- `src/mods/previewTrackAdjustment.ts`：`previewTrackAdjustmentOf(mode, mods, selected)`，速率 = `clockRateForMods`（游玩侧同一个函数），时间伸缩 = `trackTempoOf`（49d 的结果），`preservePitch` = 速率 ÷ 伸缩 ≈ 1；不另写 mod → 速率对照。
+- `src/mods/previewTrackAdjustment.ts`：`previewTrackAdjustmentOf(mode, mods, selected)`，速率 = `clockRateForMods`（游玩侧同一个函数；WU / WD 取终止速率），时间伸缩 = `trackTempoOf`（49d 的结果），`preservePitch` = 速率 ÷ 伸缩 ≈ 1；不另写 mod → 速率对照。
 - `SongSelect.svelte`：一个 effect 在 mod / 设置变化时调用，`onDestroy` 清除（离开选歌页回到 1.0x 原调，再进来按当前 mod 重新施加）。官方 mod 是全局的、不看选中哪张谱面，没有选中难度时按 osu! 取。
 - NC / DC：`HTMLMediaElement` 只有「`playbackRate` 带不带音高」一个开关，没有 Frequency 与 Tempo 各一路，所以非默认速度的 NC / DC 预览音高跟着速度走（默认速度时与游玩一致）。这是 49d 之后预览与游玩剩下的一处差异，票面 Out of scope 已写「NC / DC 非默认速度下官方 tempo 与 frequency 分开调」，注释里也记了。
 
 **红**：`49e/red-jukebox.txt`（点唱机 4 条）、`49e/red-consumers.txt`（速率函数）。
-**后**：`49e/green-unit.txt`；端到端 `tests/49e-preview-music-rate.spec.ts` 3 条：DT（默认 1.5x 不变调、勾 Adjust pitch 后基频 × 1.5、速度改 1.2、取消回 1.0）、HT 0.75 / NC 1.5 变调 / AS 初始速率 1.3 → 1.3x、带 DT 回主菜单 1.0x 再进选歌页恢复 1.5x 且同一个元素（不重开曲目）。速率三层读数：元素 `playbackRate` / `preservesPitch` 精确值，`currentTime` 相对墙钟 2 s 窗口的推进速率（容差 6%，写明来由），元素输出基频（正弦夹具，± 1%，同 23c）。
+**后**：`49e/green-unit.txt`；端到端 `tests/49e-preview-music-rate.spec.ts` 4 条（WU / WD 补改之后重跑 4 / 4 过，`49e/e2e-49e-wuwd.txt`；`npm run check` 退出 0、9077 / 9077，`check-last20.txt` 已更新）：DT（默认 1.5x 不变调、勾 Adjust pitch 后基频 × 1.5、速度改 1.2、取消回 1.0）、HT 0.75 / NC 1.5 变调 / AS 初始速率 1.3 → 1.3x、WU / WD 终止速率、带 DT 回主菜单 1.0x 再进选歌页恢复 1.5x 且同一个元素（不重开曲目）。速率三层读数：元素 `playbackRate` / `preservesPitch` 精确值，`currentTime` 相对墙钟 2 s 窗口的推进速率（容差 6%，写明来由），元素输出基频（正弦夹具，± 1%，同 23c）。
 **回归**：38c、38g、43s、gameplay-rate-wiring、22i（见下）。
 
 ## 49c 应用预设不自动展开定制区；预设列占进出场错峰序号 0
@@ -75,6 +75,6 @@
 
 ## 范围外发现（给派活方）
 
-1. 49e 票面 WU / WD「保持 1.0」与官方 `ModTimeRamp.cs:56-60` 不符（官方预览取终止速率），上文已述；要按官方改，改 `previewTrackAdjustment.ts` 两行并改单测一条，需要裁定是否照官方。
+1. 49e 票面 WU / WD「保持 1.0」与官方 `ModTimeRamp.cs:63-66` 不符（官方预览取终止速率）：已按协调方裁定改成照官方，见 49e 一节。
 2. `tests/22i-mod-settings.spec.ts:224` 在集成分支基线上就是 3 / 4 红（上文），需要有人查 Dropdown 为什么在这条用例里点开即收（`Dropdown.svelte:303-314`），它会一直污染 Mods 浮层相关的门禁。我没有查原因（超出本段）。
 3. 49c 之外顺带见到的一个小不一致已一并修掉、不再是遗留：列出现音的延迟此前与列进场动画的延迟错位一档（见 49c 核实）。
