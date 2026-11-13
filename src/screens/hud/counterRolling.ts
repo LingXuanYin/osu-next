@@ -1,5 +1,7 @@
 // 07b：Argon 计数器的滚动值。出处见 `counterRolling.test.mts` 头注释。
 
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
+
 export const COUNTER_ROLLING_MS = 250
 
 /**
@@ -25,5 +27,5 @@ export function rollOutQuad(from: number, to: number, elapsedMs: number, duratio
   if (elapsedMs <= 0) return from
   if (elapsedMs >= durationMs) return to
   const t = elapsedMs / durationMs
-  return from + (to - from) * (t * (2 - t))
+  return from + (to - from) * applyEasing(Easing.OutQuad, t)
 }

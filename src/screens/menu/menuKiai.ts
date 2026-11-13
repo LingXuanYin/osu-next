@@ -18,6 +18,8 @@
 // -------------------------------------------------------------------------------------------
 
 /** 官方 `amplitude_dead_zone = 0.25f`（MenuSideFlashes.cs:36）：通道振幅低于此值不产生额外亮度。 */
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
+
 export const SIDE_FLASH_AMPLITUDE_DEAD_ZONE = 0.25
 /** 官方 `alpha_multiplier = (1 - amplitude_dead_zone) / 0.55f`（MenuSideFlashes.cs:37）。 */
 export const SIDE_FLASH_ALPHA_MULTIPLIER = (1 - SIDE_FLASH_AMPLITUDE_DEAD_ZONE) / 0.55
@@ -206,7 +208,7 @@ export function logoVisualiserAlphaPulse(startAlpha: number, peak: number, elaps
   if (elapsedMs <= 0) return startAlpha
   if (elapsedMs <= LOGO_VISUALISER_ALPHA_PULSE_ATTACK_MS) {
     const p = elapsedMs / LOGO_VISUALISER_ALPHA_PULSE_ATTACK_MS
-    const eased = p * (2 - p)
+    const eased = applyEasing(Easing.OutQuad, p)
     return startAlpha + (peak - startAlpha) * eased
   }
   const decayElapsed = elapsedMs - LOGO_VISUALISER_ALPHA_PULSE_ATTACK_MS

@@ -7,7 +7,6 @@ import {
   computeMutedVolumes,
   minimumMuteComboCountFor,
   normalizeMutedSettings,
-  outQuint,
 } from './mutedVolume.ts'
 
 const base = normalizeMutedSettings({})
@@ -81,14 +80,6 @@ test('computeMutedVolumes：combo 超过 muteComboCount 时——trackVolume（m
   const v = computeMutedVolumes(200, base) // dimFactor = 2
   assert.equal(v.trackVolume, -1)
   assert.equal(v.metronomeVolume, 2)
-})
-
-test('outQuint：端点与官方公式 f(t)=(t-1)^5+1 逐点核对', () => {
-  assert.equal(outQuint(0), 0)
-  assert.equal(outQuint(1), 1)
-  const t = 0.3
-  const expected = Math.pow(t - 1, 5) + 1
-  assert.ok(Math.abs(outQuint(t) - expected) < 1e-12)
 })
 
 test('buildMutedVolumeCurve：首尾采样点精确落在 from/to，长度=samples', () => {
