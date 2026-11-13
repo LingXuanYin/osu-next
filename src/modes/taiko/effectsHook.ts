@@ -44,6 +44,10 @@ export interface TaikoEffectsExplosionReading {
   readonly diameterPx: number
   /** 旧版：当前显示的是强击图（`k`）；Argon 为 false。 */
   readonly showsStrongSprite: boolean
+  /** 48e：普通图当前显示的是第几帧（0 起，读精灵上真实的贴图在帧表里的位置）；单张与 Argon 为 0。 */
+  readonly frameIndex: number
+  /** 48e：强击图当前的帧序号；没有强击图（含 Argon）为 null。 */
+  readonly strongFrameIndex: number | null
   /** 容器所在的层名。 */
   readonly layer: string | null
   /** 判定时刻（谱面毫秒）。 */
@@ -79,11 +83,15 @@ export interface TaikoEffectsDrumRollReading {
   readonly headKiaiAlpha: number | null
   /** 容器 alpha（判定后 `FadeOut(100)`）。 */
   readonly alpha: number
+  /** 48e：内置胶囊的 Argon 闪层 alpha（kiai 拍上的白闪，已乘鼓卷自身的 alpha）；画旧版主体时没有这一层，为 null。 */
+  readonly flashAlpha: number | null
 }
 
 export interface TaikoEffectsSwellReading {
   readonly index: number
   readonly layer: string | null
+  /** 48e：内置摇铃中心圆的 Argon 闪层 alpha（kiai 拍上的白闪，已乘摇铃自身的 alpha）；旧版摇铃没有这一层，为 null。 */
+  readonly flashAlpha: number | null
 }
 
 export interface TaikoEffectsSnapshot {
@@ -102,11 +110,25 @@ export interface TaikoEffectsSnapshot {
   readonly layerAlpha: { readonly objects: number; readonly proxy: number }
   /** 这一帧用来算 kiai 闪的最近一拍（非 kiai 为 null）。 */
   readonly kiaiBeat: { readonly timeMs: number; readonly beatLengthMs: number } | null
-  /** 39j：导入皮肤的 kiai 光。`barGlowAlpha`：右条的 `taiko-bar-right-glow`（缺图或没有旧版右条为 null）；`glow`：`LegacyKiaiGlow`（缺 `taiko-glow` 为 null，宽与圆心取世界包围盒，像素）。 */
+  /** 39j：导入皮肤的 kiai 光。`barGlowAlpha`：右条的 `taiko-bar-right-glow`（缺图或没有旧版右条为 null）；`glow`：`LegacyKiaiGlow`（缺 `taiko-glow` 为 null，宽与圆心取世界包围盒，像素）。
+   *  47m：`glow.scaleHitMs` 是最近一次 render 算缩放时用的「kiai 中最近一次命中」时刻（没有或已过 80 ms 为 null）。它与 `widthPx`、`trackTimeMs` 出自同一次 render；
+   *  `hits[].judgedAtMs` 读的是 ruleset 的实况状态（按键同步判定），可能比这次 render 新，比宽度时要用这个字段，不用 `judgedAtMs`。 */
   readonly legacyKiai: {
     readonly barGlowAlpha: number | null
-    readonly glow: { readonly alpha: number; readonly tint: number; readonly widthPx: number; readonly x: number; readonly y: number } | null
+    readonly glow: { readonly alpha: number; readonly tint: number; readonly widthPx: number; readonly x: number; readonly y: number; readonly scaleHitMs: number | null } | null
   }
+  /** 48f：没代理的物件层的裁切矩形（画布像素，读自物件层上真实挂着的遮罩图形）；没有遮罩为 null。官方 `Masked hit objects content`：左缘 = 输入鼓区域右缘，上下 = 条带上下缘，右缘 = 播放场右缘。 */
+  readonly objectsClip: TaikoEffectsClipReading | null
+  /** 48f：舞台直接子层里挂着遮罩的层名（自下而上）；官方只有物件层被裁。 */
+  readonly maskedLayers: readonly string[]
+}
+
+/** 48f：一个画布矩形（像素）。 */
+export interface TaikoEffectsClipReading {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
 }
 
 type HookWindow = { __owTaikoEffects?: () => TaikoEffectsSnapshot }
