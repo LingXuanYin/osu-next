@@ -20,10 +20,7 @@
 //     本文件只接收最近一拍，旧拍的曲线因此自动不再出现；单测锁死这一点。
 //   - 判定之后：白闪（hitTransform.ts）接管同一个 flash 层，它的 BeginAbsoluteSequence(HitStateUpdateTime) 替换掉拍闪的尾巴（:93-97）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** 框架 `Easing.OutSine` 序号（easing.ts 下标 16）。 */
-const EASE_OUT_SINE = 16
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** 拍提前量（ArgonCirclePiece.cs:22、:55）。 */
 export const KIAI_BEAT_EARLY_MS = 80
@@ -75,5 +72,5 @@ export function kiaiFlashAlpha(input: KiaiFlashInput): number {
   if (tau < 0) return 0
   const fadeMs = KIAI_FLASH_FADE_BEATS * beat.beatLengthMs
   if (tau >= fadeMs) return 0
-  return KIAI_FLASH_OPACITY * (1 - applyEasing(EASE_OUT_SINE, tau / fadeMs))
+  return KIAI_FLASH_OPACITY * (1 - applyEasing(Easing.OutSine, tau / fadeMs))
 }

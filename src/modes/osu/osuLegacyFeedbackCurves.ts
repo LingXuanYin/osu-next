@@ -16,11 +16,7 @@ import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
 import { HitResult, isMiss } from '../../scoring/hitResult.ts'
 import { latestTriggeredBeat } from '../../shell/beatSync.ts'
 import { evalSegments, tweenValue, type FollowCircleEventKind, type FollowCircleStep, type KiaiBeat, type TweenSegment } from './osuFeedbackCurves.ts'
-
-const EASE_NONE = 0
-const EASE_OUT = 1
-const EASE_IN = 2
-const EASE_OUT_SINE = 16
+import { Easing } from '../../storyboard/easing.ts'
 
 const clamp01 = (v: number): number => (v <= 0 ? 0 : v >= 1 ? 1 : v)
 
@@ -49,10 +45,10 @@ export interface LegacyHitCircleState {
  * 大于 1.0 只淡出 60 ms，不缩放；否则与圆一起 240 ms 淡出并放大到 1.4（`:183-186`）。
  */
 export function writeLegacyHitCircle(out: LegacyHitCircleState, hitMs: number, version: number | undefined, tMs: number): void {
-  out.bodyAlpha = tweenValue(1, 0, hitMs, LEGACY_HIT_FADE_MS, EASE_NONE, tMs)
-  out.bodyScale = tweenValue(1, LEGACY_HIT_SCALE, hitMs, LEGACY_HIT_FADE_MS, EASE_OUT, tMs)
+  out.bodyAlpha = tweenValue(1, 0, hitMs, LEGACY_HIT_FADE_MS, Easing.None, tMs)
+  out.bodyScale = tweenValue(1, LEGACY_HIT_SCALE, hitMs, LEGACY_HIT_FADE_MS, Easing.Out, tMs)
   if (version !== undefined && version > 1.0) {
-    out.numberAlpha = tweenValue(1, 0, hitMs, LEGACY_NUMBER_SHORT_FADE_MS, EASE_NONE, tMs)
+    out.numberAlpha = tweenValue(1, 0, hitMs, LEGACY_NUMBER_SHORT_FADE_MS, Easing.None, tMs)
     out.numberScale = 1
   } else {
     out.numberAlpha = out.bodyAlpha
@@ -79,7 +75,7 @@ export const LEGACY_KIAI_MIN_FADE_MS = 80
 function legacyKiaiFall(beat: KiaiBeat, tMs: number): number {
   if (tMs < beat.timeMs) return 0
   const span = Math.max(LEGACY_KIAI_MIN_FADE_MS, beat.beatLengthMs - LEGACY_KIAI_MIN_FADE_MS)
-  return tweenValue(LEGACY_KIAI_FLASH_OPACITY, 0, beat.timeMs, span, EASE_OUT_SINE, tMs)
+  return tweenValue(LEGACY_KIAI_FLASH_OPACITY, 0, beat.timeMs, span, Easing.OutSine, tMs)
 }
 
 /**
@@ -214,16 +210,16 @@ export interface LegacyJudgementOldParams {
 /** 淡入 120 ms（`FadeInFromZero`，`:48`）+ 淡出 600 ms（`Delay(500).FadeOut(600)`，`:49`；漏接 tick / 尾提前到 250 ms 起，`:65`）。`dt` = 距判定的毫秒数。 */
 export function legacyJudgementAlpha(dt: number, missedTick: boolean): number {
   const fadeOutStart = missedTick ? MISSED_TICK_FADE_OUT_DELAY_MS : FADE_OUT_DELAY_MS
-  if (dt < fadeOutStart) return tweenValue(0, 1, 0, FADE_IN_MS, EASE_NONE, dt)
-  return tweenValue(1, 0, fadeOutStart, FADE_OUT_MS, EASE_NONE, dt)
+  if (dt < fadeOutStart) return tweenValue(0, 1, 0, FADE_IN_MS, Easing.None, dt)
+  return tweenValue(1, 0, fadeOutStart, FADE_OUT_MS, Easing.None, dt)
 }
 
 /** 非 miss 的缩放时间线（`:87-95`）：0.6 →（96 ms）1.1，停到 120，→（24 ms）0.9，跳到 0.95，→（24 ms）最终缩放；t = 0.8、1.0、1.2、1.4 个 120 ms。 */
 function legacyOldHitScale(dt: number, finalScale: number): number {
-  if (dt < FADE_IN_MS * 0.8) return tweenValue(0.6, 1.1, 0, FADE_IN_MS * 0.8, EASE_NONE, dt)
+  if (dt < FADE_IN_MS * 0.8) return tweenValue(0.6, 1.1, 0, FADE_IN_MS * 0.8, Easing.None, dt)
   if (dt < FADE_IN_MS) return 1.1
-  if (dt < FADE_IN_MS * 1.2) return tweenValue(1.1, 0.9, FADE_IN_MS, FADE_IN_MS * 0.2, EASE_NONE, dt)
-  return tweenValue(0.95, finalScale, FADE_IN_MS * 1.2, FADE_IN_MS * 0.2, EASE_NONE, dt)
+  if (dt < FADE_IN_MS * 1.2) return tweenValue(1.1, 0.9, FADE_IN_MS, FADE_IN_MS * 0.2, Easing.None, dt)
+  return tweenValue(0.95, finalScale, FADE_IN_MS * 1.2, FADE_IN_MS * 0.2, Easing.None, dt)
 }
 
 /**
@@ -242,13 +238,13 @@ export function writeLegacyJudgementOld(out: LegacyJudgementPieceState, p: Legac
   if (p.multiFrame && !p.forceTransforms) return
   if (isMiss(p.result)) {
     if (missedTick) {
-      out.scale = tweenValue(1.2, 1, 0, 100, EASE_IN, dt)
+      out.scale = tweenValue(1.2, 1, 0, 100, Easing.In, dt)
       return
     }
-    out.scale = tweenValue(1.6, 1, 0, 100, EASE_IN, dt)
-    if (p.version !== undefined && p.version > 1.0) out.offsetY = tweenValue(-5, 75, 0, FADE_OUT_DELAY_MS + FADE_OUT_MS, EASE_IN, dt)
+    out.scale = tweenValue(1.6, 1, 0, 100, Easing.In, dt)
+    if (p.version !== undefined && p.version > 1.0) out.offsetY = tweenValue(-5, 75, 0, FADE_OUT_DELAY_MS + FADE_OUT_MS, Easing.In, dt)
     const r = p.rotationDeg
-    out.rotationDeg = dt < FADE_IN_MS ? tweenValue(0, r, 0, FADE_IN_MS, EASE_NONE, dt) : tweenValue(r, r * 2, FADE_IN_MS, FADE_OUT_DELAY_MS + FADE_OUT_MS - FADE_IN_MS, EASE_IN, dt)
+    out.rotationDeg = dt < FADE_IN_MS ? tweenValue(0, r, 0, FADE_IN_MS, Easing.None, dt) : tweenValue(r, r * 2, FADE_IN_MS, FADE_OUT_DELAY_MS + FADE_OUT_MS - FADE_IN_MS, Easing.In, dt)
     return
   }
   out.scale = legacyOldHitScale(dt, p.finalScale)
@@ -257,7 +253,7 @@ export function writeLegacyJudgementOld(out: LegacyJudgementPieceState, p: Legac
 /** 新式判定主体的缩放（`LegacyJudgementPieceNew.PlayAnimation` `:100-106`）：0.9 → 1.05 历时 500 + 600 = 1100 ms（线性，所有结果同一条）；多帧动画不播（`:97`）。 */
 export function legacyJudgementNewMainScale(dt: number, multiFrame: boolean): number {
   if (multiFrame) return 1
-  return tweenValue(0.9, 1.05, 0, FADE_OUT_DELAY_MS + FADE_OUT_MS, EASE_NONE, dt)
+  return tweenValue(0.9, 1.05, 0, FADE_OUT_DELAY_MS + FADE_OUT_MS, Easing.None, dt)
 }
 
 /** 新式判定整体的透明度（`:82-83`）：同旧式，淡入 120、500 ms 后 600 ms 淡出。 */
@@ -274,8 +270,8 @@ export const LEGACY_JUDGEMENT_OVERLAY_FINAL_SCALE = 1.05
  * 屏上还要乘新式判定整体的透明度（父层）。
  */
 export function legacyJudgementOverlayAlpha(dt: number): number {
-  if (dt < 40) return tweenValue(0, 0.5, -16, 56, EASE_OUT, dt)
-  return tweenValue(0.5, 0, 40, 300, EASE_NONE, dt)
+  if (dt < 40) return tweenValue(0, 0.5, -16, 56, Easing.Out, dt)
+  return tweenValue(0.5, 0, 40, 300, Easing.None, dt)
 }
 
 /** 叠层的缩放：就是旧式非 miss 的时间线，最终缩放 1.05（`forceTransforms` 为真，多帧动画下也播，`:97` 之前已调用）。 */
@@ -332,8 +328,8 @@ export function writeLegacyParticle(out: { x: number; y: number; alpha: number }
 export const LEGACY_TICK_HIT_LIFETIME_MS = 360
 
 export function writeLegacyTickHit(out: { alpha: number; offsetY: number }, dt: number): void {
-  out.offsetY = -10 * tweenValue(0, 1, 0, 300, EASE_OUT, dt)
-  out.alpha = tweenValue(1, 0, 300, 60, EASE_NONE, dt)
+  out.offsetY = -10 * tweenValue(0, 1, 0, 300, Easing.Out, dt)
+  out.alpha = tweenValue(1, 0, 300, 60, Easing.None, dt)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -412,25 +408,25 @@ export function compileLegacyFollowCircle(events: readonly LegacyFollowCircleEve
     }
     switch (ev.kind) {
       case 'press':
-        scaleSegments.push({ startMs: t, durationMs: 0, easing: EASE_NONE, to: 1 })
-        scaleSegments.push({ startMs: t, durationMs: Math.min(180, ev.remainingMs), easing: EASE_OUT, to: 2 })
-        alphaSegments.push({ startMs: t, durationMs: 0, easing: EASE_NONE, to: 0 })
-        alphaSegments.push({ startMs: t, durationMs: Math.min(60, ev.remainingMs), easing: EASE_NONE, to: 1 })
+        scaleSegments.push({ startMs: t, durationMs: 0, easing: Easing.None, to: 1 })
+        scaleSegments.push({ startMs: t, durationMs: Math.min(180, ev.remainingMs), easing: Easing.Out, to: 2 })
+        alphaSegments.push({ startMs: t, durationMs: 0, easing: Easing.None, to: 0 })
+        alphaSegments.push({ startMs: t, durationMs: Math.min(60, ev.remainingMs), easing: Easing.None, to: 1 })
         break
       case 'end':
-        scaleSegments.push({ startMs: t, durationMs: 200, easing: EASE_OUT, to: 1.6 })
-        alphaSegments.push({ startMs: t, durationMs: 200, easing: EASE_IN, to: 0 })
+        scaleSegments.push({ startMs: t, durationMs: 200, easing: Easing.Out, to: 1.6 })
+        alphaSegments.push({ startMs: t, durationMs: 200, easing: Easing.In, to: 0 })
         ended = true
         break
       case 'tick':
         if (pulses) {
-          scaleSegments.push({ startMs: t, durationMs: 0, easing: EASE_NONE, to: 2.2 })
-          scaleSegments.push({ startMs: t, durationMs: 200, easing: EASE_NONE, to: 2 })
+          scaleSegments.push({ startMs: t, durationMs: 0, easing: Easing.None, to: 2.2 })
+          scaleSegments.push({ startMs: t, durationMs: 200, easing: Easing.None, to: 2 })
         }
         break
       case 'break':
-        scaleSegments.push({ startMs: t, durationMs: 100, easing: EASE_NONE, to: 4 })
-        alphaSegments.push({ startMs: t, durationMs: 100, easing: EASE_NONE, to: 0 })
+        scaleSegments.push({ startMs: t, durationMs: 100, easing: Easing.None, to: 4 })
+        alphaSegments.push({ startMs: t, durationMs: 100, easing: Easing.None, to: 0 })
         break
       case 'release':
         break

@@ -15,9 +15,9 @@ import {
   BACKGROUND_SWAP_FADE_OUT_MS,
   type BackgroundEasing,
 } from './backgroundVisuals.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
-const EASING_INDEX: Record<BackgroundEasing, number> = { linear: 0, outQuint: 13 }
+const EASING_INDEX: Record<BackgroundEasing, Easing> = { linear: Easing.None, outQuint: Easing.OutQuint }
 
 function progress(elapsedMs: number, durationMs: number): number {
   return Math.min(1, Math.max(0, elapsedMs / durationMs))

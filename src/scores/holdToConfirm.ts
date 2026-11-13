@@ -20,7 +20,7 @@
 //
 // 「按着移出按钮中止、移回继续」不在这里：组件在按钮的 pointerleave 里调 `abort`，在 pointerenter 里调 `begin`。
 
-import { applyEasing } from '../storyboard/easing.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 
 /** 危险按钮的按住激活延迟（毫秒）：`HoldToConfirmContainer.cs:27`。 */
 export const DANGEROUS_HOLD_ACTIVATION_DELAY = 500
@@ -32,10 +32,6 @@ export const HOLD_FADEOUT_DELAY = 200
 export const HOLD_RELEASE_PAUSE_MS = 200
 /** `HoldToConfirmOverlay.cs:31` 的 `finalFillAlpha` 缺省。`HotkeyRetryOverlay`、`HotkeyExitOverlay` 都不传参，取 1。 */
 export const HOLD_OVERLAY_FINAL_FILL_ALPHA = 1
-
-/** `Easing` 枚举的序号，对应 `src/storyboard/easing.ts` 的数组下标（序号逐字取自 `osu.Framework/Graphics/Easing.cs`）。 */
-const EASING_OUT = 1
-const EASING_IN_SINE = 15
 
 export interface HoldToConfirmOptions {
   /**
@@ -71,10 +67,10 @@ interface Tween {
   /** 开始移动之前先停住的时长（毫秒）：松开为 `HOLD_RELEASE_PAUSE_MS`，按下为 0。 */
   readonly hold: number
   readonly duration: number
-  readonly easing: number
+  readonly easing: Easing
 }
 
-const IDLE: Tween = { from: 0, to: 0, start: 0, hold: 0, duration: 0, easing: EASING_OUT }
+const IDLE: Tween = { from: 0, to: 0, start: 0, hold: 0, duration: 0, easing: Easing.Out }
 
 export function createHoldToConfirm(options: HoldToConfirmOptions = {}): HoldToConfirm {
   const activationDelay = options.activationDelayMs ?? DANGEROUS_HOLD_ACTIVATION_DELAY
@@ -102,7 +98,7 @@ export function createHoldToConfirm(options: HoldToConfirmOptions = {}): HoldToC
     begin(now: number): void {
       if (tween.to === 1 || fired) return
       const p0 = progressAt(now)
-      tween = { from: p0, to: 1, start: now, hold: 0, duration: activationDelayMs() * (1 - p0), easing: EASING_OUT }
+      tween = { from: p0, to: 1, start: now, hold: 0, duration: activationDelayMs() * (1 - p0), easing: Easing.Out }
     },
     abort(now: number): void {
       if (tween.to === 0) return
@@ -110,7 +106,7 @@ export function createHoldToConfirm(options: HoldToConfirmOptions = {}): HoldToC
       // 已经触发，或者进度已经到 1、还没被取走（官方在补间完成时就 Confirm 了）：进度停在 1，不回落。
       if (fired || firePending) return
       const p0 = progressAt(now)
-      tween = { from: p0, to: 0, start: now, hold: HOLD_RELEASE_PAUSE_MS, duration: HOLD_FADEOUT_DELAY, easing: EASING_IN_SINE }
+      tween = { from: p0, to: 0, start: now, hold: HOLD_RELEASE_PAUSE_MS, duration: HOLD_FADEOUT_DELAY, easing: Easing.InSine }
     },
     progressAt,
     takeFire(now: number): boolean {

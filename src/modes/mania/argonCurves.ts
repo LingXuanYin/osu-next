@@ -18,12 +18,7 @@
 //
 // 常数（每个都注官方 file:line；R/ = osu.Game.Rulesets.Mania/Skinning/Argon/，pinned-b11b274d）：
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** 框架 Easing.Out（Easing.cs:12）。 */
-const EASE_OUT = 1
-/** 框架 Easing.OutQuint（Easing.cs:24）。 */
-const EASE_OUT_QUINT = 13
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 // 键区按下：R/ArgonKeyArea.cs
 /** 按下的渐入时长，同时是灰线、下图标、上图标的时长（:188 lighting_fade_in_duration；:193、:197、:205、:213）。 */
@@ -77,7 +72,7 @@ function progress(elapsedMs: number, durationMs: number): number {
 }
 
 function outQuint(p: number): number {
-  return applyEasing(EASE_OUT_QUINT, p)
+  return applyEasing(Easing.OutQuint, p)
 }
 
 /**
@@ -198,7 +193,7 @@ export function columnReleaseOverlayAlpha(elapsedMs: number, fromAlpha: number):
  * `alpha = 1 − Out(t / 200)`，200 ms 之后为 0（ArgonHitExplosion.cs:97 FadeOutFromOne(DURATION, Easing.Out)；生命周期见 PoolableHitExplosion.cs:16）。
  */
 export function explosionAlpha(elapsedMs: number): number {
-  return 1 - applyEasing(EASE_OUT, progress(elapsedMs, EXPLOSION_MS))
+  return 1 - applyEasing(Easing.Out, progress(elapsedMs, EXPLOSION_MS))
 }
 
 // 光晕（A2）。官方 ArgonKeyArea.cs 的 EdgeEffect（Glow）：

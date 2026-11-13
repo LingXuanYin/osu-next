@@ -10,17 +10,12 @@
 // 都从属性当前值走到目标；framework 在新变换激活时读取当前值作起点（TargetGroupingTransformTracker.cs:153-157）。
 // 中途改向时，调用方传入改向那一刻的值。同一属性上的变换怎么互相替换，见 rules.txt R36–R41。
 
-import { applyEasing } from '../storyboard/easing.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { findConflict, slotEquals, type Conflict, type Slot } from './keybinds.ts'
 import type { SettingDefinition } from './schema.ts'
 import { setSetting } from './store.ts'
 
 export type RevertStyle = 'settings' | 'player'
-
-/** `Easing` 枚举序号：OutQuint = 13（Easing.cs:24）、OutExpo = 19（:30）、OutElasticQuarter = 27（:38）。 */
-const EASE_OUT_QUINT = 13
-const EASE_OUT_EXPO = 19
-const EASE_OUT_ELASTIC_QUARTER = 27
 
 /** 设置页按钮：WIDTH = 28（SettingsRevertToDefaultButton.cs:18），显示时 X 到 WIDTH − 10（:84）。 */
 const SETTINGS_SHOWN_X = 28 - 10
@@ -44,7 +39,7 @@ const PLAYER_HOVER_OUT_MS = 100 // :153、:155、:157
 
 /** 一段过渡：从 from 到 to，时长 durationMs，缓动序号 easing；elapsedMs 超出两端时钳住。
  *  时长为 0 的瞬时设置（官方的 FadeIn()、RotateTo(150) 这类）直接到 to。 */
-function tween(from: number, to: number, elapsedMs: number, durationMs: number, easing: number): number {
+function tween(from: number, to: number, elapsedMs: number, durationMs: number, easing: Easing): number {
   const t = durationMs <= 0 ? 1 : Math.min(1, Math.max(0, elapsedMs / durationMs))
   return from + (to - from) * applyEasing(easing, t)
 }
@@ -105,10 +100,10 @@ export type SettingsRevertTarget = 'shown' | 'hidden'
  *  隐藏：X 到 0，120 ms OutExpo（:89）；动画走完后 FadeOut() 瞬时，120 ms 之前不透明度仍为 1，与起点无关。 */
 export function settingsRevertFrame(target: SettingsRevertTarget, elapsedMs: number, fromX: number): { x: number; opacity: number } {
   if (target === 'shown') {
-    return { x: tween(fromX, SETTINGS_SHOWN_X, elapsedMs, SETTINGS_SHOW_MS, EASE_OUT_ELASTIC_QUARTER), opacity: 1 }
+    return { x: tween(fromX, SETTINGS_SHOWN_X, elapsedMs, SETTINGS_SHOW_MS, Easing.OutElasticQuarter), opacity: 1 }
   }
   return {
-    x: tween(fromX, 0, elapsedMs, SETTINGS_HIDE_MS, EASE_OUT_EXPO),
+    x: tween(fromX, 0, elapsedMs, SETTINGS_HIDE_MS, Easing.OutExpo),
     opacity: elapsedMs >= SETTINGS_HIDE_MS ? 0 : 1,
   }
 }
@@ -116,7 +111,7 @@ export function settingsRevertFrame(target: SettingsRevertTarget, elapsedMs: num
 /** 右栏的淡入淡出：从 fromAlpha 到 toAlpha，200 ms OutQuint（RevertToDefaultButton.cs:129、:131、:137）。
  *  toAlpha 取 revertButtonState('player', …).opacity。 */
 export function playerRevertAlpha(fromAlpha: number, toAlpha: number, elapsedMs: number): number {
-  return tween(fromAlpha, toAlpha, elapsedMs, PLAYER_FADE_MS, EASE_OUT_QUINT)
+  return tween(fromAlpha, toAlpha, elapsedMs, PLAYER_FADE_MS, Easing.OutQuint)
 }
 
 /** 右栏图标的脉冲（RevertToDefaultButton.cs:134-135）：进入「显示且启用」那一刻，RotateTo(150) 与 ScaleTo(0.7) 瞬时，
@@ -136,8 +131,8 @@ export function playerRevertAlpha(fromAlpha: number, toAlpha: number, elapsedMs:
  *  注意：脉冲本函数不接受起点（rotation 从 150 瞬时跳起，官方 RotateTo(150) 也是瞬时，与 icon 之前的值无关）。 */
 export function playerRevertIcon(elapsedMs: number): { rotation: number; scale: number } {
   return {
-    rotation: tween(150, 0, elapsedMs, PLAYER_ICON_MS, EASE_OUT_QUINT),
-    scale: tween(0.7, 1, elapsedMs, PLAYER_ICON_MS, EASE_OUT_QUINT),
+    rotation: tween(150, 0, elapsedMs, PLAYER_ICON_MS, Easing.OutQuint),
+    scale: tween(0.7, 1, elapsedMs, PLAYER_ICON_MS, Easing.OutQuint),
   }
 }
 
@@ -153,13 +148,13 @@ export interface PlayerHoverTransform {
 export function playerHoverTransform(from: PlayerHoverTransform, hovered: boolean, disabled: boolean, elapsedMs: number): PlayerHoverTransform {
   if (hovered && !disabled) {
     return {
-      rotation: tween(from.rotation, PLAYER_HOVER_ROTATION, elapsedMs, PLAYER_HOVER_ROTATION_MS, EASE_OUT_QUINT),
-      scale: tween(from.scale, PLAYER_HOVER_SCALE, elapsedMs, PLAYER_HOVER_SCALE_MS, EASE_OUT_QUINT),
+      rotation: tween(from.rotation, PLAYER_HOVER_ROTATION, elapsedMs, PLAYER_HOVER_ROTATION_MS, Easing.OutQuint),
+      scale: tween(from.scale, PLAYER_HOVER_SCALE, elapsedMs, PLAYER_HOVER_SCALE_MS, Easing.OutQuint),
     }
   }
   return {
-    rotation: tween(from.rotation, 0, elapsedMs, PLAYER_HOVER_OUT_MS, EASE_OUT_QUINT),
-    scale: tween(from.scale, 1, elapsedMs, PLAYER_HOVER_OUT_MS, EASE_OUT_QUINT),
+    rotation: tween(from.rotation, 0, elapsedMs, PLAYER_HOVER_OUT_MS, Easing.OutQuint),
+    scale: tween(from.scale, 1, elapsedMs, PLAYER_HOVER_OUT_MS, Easing.OutQuint),
   }
 }
 
@@ -167,9 +162,9 @@ export function playerHoverTransform(from: PlayerHoverTransform, hovered: boolea
  *  settings：进入与离开都 300 ms（SettingsRevertToDefaultButton.cs:94-95）。
  *  player：只在没禁用时悬停才生效（RevertToDefaultButton.cs:143，IsHovered && Enabled）；进入 300 ms（:147-148），离开 100 ms（:155-156）。 */
 export function hoverColourProgress(style: RevertStyle, hovered: boolean, disabled: boolean, fromProgress: number, elapsedMs: number): number {
-  if (style === 'settings') return tween(fromProgress, hovered ? 1 : 0, elapsedMs, SETTINGS_HOVER_MS, EASE_OUT_QUINT)
+  if (style === 'settings') return tween(fromProgress, hovered ? 1 : 0, elapsedMs, SETTINGS_HOVER_MS, Easing.OutQuint)
   const entering = hovered && !disabled
-  return tween(fromProgress, entering ? 1 : 0, elapsedMs, entering ? PLAYER_HOVER_IN_MS : PLAYER_HOVER_OUT_MS, EASE_OUT_QUINT)
+  return tween(fromProgress, entering ? 1 : 0, elapsedMs, entering ? PLAYER_HOVER_IN_MS : PLAYER_HOVER_OUT_MS, Easing.OutQuint)
 }
 
 /** 一行改键的两组槽位：当前生效的与默认的（段 D 用）。 */

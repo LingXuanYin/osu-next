@@ -12,12 +12,7 @@
 // 范围：官方变换系统里本组件用到的那一部分（成员各自一条变换表、无回放倒带、无循环）。
 // 时钟：调用方传入毫秒时间（本仓是曲目时间；官方是游玩时钟）。`update(t)` 之间时间只增不减，跳转用 `reset`。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-// osu-framework Easing 枚举的序号（storyboard/easing.ts 的数组下标）：None = 0，Out（= OutQuad）= 1，OutQuint = 13。
-const EASING_NONE = 0
-const EASING_OUT = 1
-const EASING_OUT_QUINT = 13
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** HUDOverlay.FADE_DURATION / FADE_EASING（CatchComboDisplay.cs:43 用它们淡入淡出整个连击显示）。 */
 const HUD_FADE_MS = 300
@@ -27,7 +22,7 @@ interface Transform {
   readonly start: number
   readonly end: number
   readonly target: number
-  readonly easing: number
+  readonly easing: Easing
   id: number
   startValue: number
   hasStartValue: boolean
@@ -196,7 +191,7 @@ class Sequence {
     this.#currentTime = this.#lastEndTime = engine.time
   }
 
-  to(prop: Prop, target: number, duration: number, easing: number): this {
+  to(prop: Prop, target: number, duration: number, easing: Easing): this {
     const start = this.#currentTime
     const t: Transform = {
       prop,
@@ -275,7 +270,7 @@ class RollingCounter {
     if (value === this.current) return
     this.current = value
     const duration = Math.abs(value - this.displayed.value) * 75
-    new Sequence(this.#engine).to(this.displayed, value, duration, EASING_OUT)
+    new Sequence(this.#engine).to(this.displayed, value, duration, Easing.Out)
   }
 
   setCountWithoutRolling(count: number): void {
@@ -356,47 +351,47 @@ export class LegacyCatchComboCounterModel {
     const engine = this.#engine
     if (rewinding) {
       // Hide() = FadeOut()
-      new Sequence(engine).to(this.#rootAlpha, 0, 0, EASING_NONE)
+      new Sequence(engine).to(this.#rootAlpha, 0, 0, Easing.None)
       return
     }
 
     if (combo === 0) {
       this.#counter.setCurrent(0)
       this.#explosion.setCurrent(0)
-      new Sequence(engine).to(this.#rootAlpha, 0, 400, EASING_OUT)
+      new Sequence(engine).to(this.#rootAlpha, 0, 400, Easing.Out)
       return
     }
 
     // this.FadeInFromZero().Then().Delay(1000).FadeOut(300)
     new Sequence(engine)
-      .to(this.#rootAlpha, 0, 0, EASING_NONE)
-      .to(this.#rootAlpha, 1, 0, EASING_NONE)
+      .to(this.#rootAlpha, 0, 0, Easing.None)
+      .to(this.#rootAlpha, 1, 0, Easing.None)
       .andThen()
       .delay(1000)
-      .to(this.#rootAlpha, 0, 300, EASING_NONE)
+      .to(this.#rootAlpha, 0, 300, Easing.None)
 
     // counter.ScaleTo(1.5f).ScaleTo(0.8f, 250, Easing.Out).OnComplete(c => c.SetCountWithoutRolling(combo))
     new Sequence(engine)
-      .to(this.#counterScale, 1.5, 0, EASING_NONE)
-      .to(this.#counterScale, 0.8, 250, EASING_OUT)
+      .to(this.#counterScale, 1.5, 0, Easing.None)
+      .to(this.#counterScale, 0.8, 250, Easing.Out)
       .onComplete(() => this.#counter.setCountWithoutRolling(combo))
 
     // counter.Delay(250).ScaleTo(1f).ScaleTo(1.1f, 60).Then().ScaleTo(1f, 30)
     new Sequence(engine)
       .delay(250)
-      .to(this.#counterScale, 1, 0, EASING_NONE)
-      .to(this.#counterScale, 1.1, 60, EASING_NONE)
+      .to(this.#counterScale, 1, 0, Easing.None)
+      .to(this.#counterScale, 1.1, 60, Easing.None)
       .andThen()
-      .to(this.#counterScale, 1, 30, EASING_NONE)
+      .to(this.#counterScale, 1, 30, Easing.None)
 
     this.#explosionColour = hitColour
     this.#explosion.setCountWithoutRolling(combo)
     // explosion.ScaleTo(1.5f).ScaleTo(1.9f, 400, Easing.Out).FadeOutFromOne(400)
     new Sequence(engine)
-      .to(this.#explosionScale, 1.5, 0, EASING_NONE)
-      .to(this.#explosionScale, 1.9, 400, EASING_OUT)
-      .to(this.#explosionAlpha, 1, 0, EASING_NONE)
-      .to(this.#explosionAlpha, 0, 400, EASING_NONE)
+      .to(this.#explosionScale, 1.5, 0, Easing.None)
+      .to(this.#explosionScale, 1.9, 400, Easing.Out)
+      .to(this.#explosionAlpha, 1, 0, Easing.None)
+      .to(this.#explosionAlpha, 0, 400, Easing.None)
   }
 
   /** 官方 `showCombo.BindValueChanged`：HUD 显示状态变了才从当前 alpha 起 300ms OutQuint 淡向 1 / 0。 */
@@ -404,7 +399,7 @@ export class LegacyCatchComboCounterModel {
     if (visible === this.#hudVisible) return
     this.#hudVisible = visible
     this.update(timeMs)
-    new Sequence(this.#engine).to(this.#hudAlpha, visible ? 1 : 0, HUD_FADE_MS, EASING_OUT_QUINT)
+    new Sequence(this.#engine).to(this.#hudAlpha, visible ? 1 : 0, HUD_FADE_MS, Easing.OutQuint)
   }
 
   /** 跳转之后重新对齐：隐藏、清掉全部变换，计数定到 `combo`（本仓的需要，官方没有对应物）。 */

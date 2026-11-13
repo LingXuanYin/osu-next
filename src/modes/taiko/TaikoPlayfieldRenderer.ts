@@ -34,7 +34,7 @@ import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.t
 import { readJudgementTints, WHITE_JUDGEMENT_TINT, type JudgementTint } from '../shared/judgementTints.ts'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, getSkinVersion, loadSkinScoreFont } from './skinTextureBridge.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
 import { bakeDrumGlow, DRUM_GLOW_TEXELS } from './drumGlowBake.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
@@ -196,8 +196,6 @@ const DRUM_HALF_EXTENT_UNITS = 180
 const DRUM_FLASH_ALPHA_STEP = 0.5
 const DRUM_FLASH_DOWN_MS = 40
 const DRUM_FLASH_UP_MS = 750
-/** `storyboard/easing.ts` `EASING_FUNCTIONS` 的数组下标（逐字对应 `Easing` 枚举序号）：13 = OutQuint。 */
-const EASING_OUT_QUINT = 13
 
 /** 把一个平台比例烘成发光纹理（预乘白 RGBA8；与 `flashlightField.ts` / `coverMask.ts` 同一个 `BufferImageSource` + `'premultiplied-alpha'` 写法）。 */
 function bakeGlowTexture(plateau: number): Texture {
@@ -232,10 +230,10 @@ interface DrumHalf {
 function drumFlashAlpha(startMs: number, fromAlpha: number, peakAlpha: number, nowMs: number): number {
   const elapsed = nowMs - startMs
   if (elapsed < 0) return 0
-  if (elapsed < DRUM_FLASH_DOWN_MS) return fromAlpha + (peakAlpha - fromAlpha) * applyEasing(EASING_OUT_QUINT, elapsed / DRUM_FLASH_DOWN_MS)
+  if (elapsed < DRUM_FLASH_DOWN_MS) return fromAlpha + (peakAlpha - fromAlpha) * applyEasing(Easing.OutQuint, elapsed / DRUM_FLASH_DOWN_MS)
   const fade = elapsed - DRUM_FLASH_DOWN_MS
   if (fade >= DRUM_FLASH_UP_MS) return 0
-  return peakAlpha * (1 - applyEasing(EASING_OUT_QUINT, fade / DRUM_FLASH_UP_MS))
+  return peakAlpha * (1 - applyEasing(Easing.OutQuint, fade / DRUM_FLASH_UP_MS))
 }
 
 /** 18g（D245）：中心圆的星号颜色。`ArgonSwellCirclePiece.cs:23-31` 的 `SpriteIcon` 没设 `Colour`，取缺省的白色。 */

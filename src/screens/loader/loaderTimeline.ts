@@ -4,8 +4,7 @@
 //
 // 缓动统一走 `src/storyboard/easing.ts` 的 `applyEasing`（逐字移植自
 // `osu.Framework/Graphics/Transforms/DefaultEasingFunction.cs`），序号是
-// `osu.Framework/Graphics/Easing.cs` 的声明顺序（0 None、1 Out、13 OutQuint，`EASING_OUT_QUINT` 与
-// `src/engine/backdrop/dimTransition.ts:18` 共用）。
+// `osu.Framework/Graphics/Easing.cs` 的声明顺序，用 `Easing.<官方名字>` 取（`src/storyboard/easing.ts`）。
 //
 // 官方出处（`pinned-b11b274d`，除另注外都是 `osu.Game/Screens/Play/PlayerLoader.cs`）：
 //   - 内容 alpha：`:614` `content.FadeInFromZero(500, Easing.OutQuint)`，t=0 起。
@@ -39,17 +38,9 @@
 //
 // 不做：logo 跨屏移动（05e）、游玩前设置组（16e）、Player 背景的白色淡入（`Player.cs:1127-1131`，视觉循环时再定）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-import { EASING_OUT_QUINT } from '../../engine/backdrop/dimTransition.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { QUICK_RESTART_INITIAL_DELAY_MS, quickContentAlphaAt } from './playerLoaderRules.ts'
-
-/** `Easing.OutQuint`（`Easing.cs` 第 13 项）的序号，与 `src/engine/backdrop/dimTransition.ts:18` 同一出处。 */
-export { EASING_OUT_QUINT }
-
-/** `Easing.None`（线性）。 */
-export const EASING_NONE = 0
-/** `Easing.Out`（`Easing.cs` 第 1 项）。 */
-export const EASING_OUT = 1
+import { clamp01 } from '../../scoring/mathUtils.ts'
 
 /** `:614` 内容淡入时长。 */
 export const CONTENT_FADE_IN_MS = 500
@@ -122,52 +113,47 @@ export interface LoaderVisualOptions {
   quickRestart?: boolean
 }
 
-function clamp01(value: number): number {
-  if (!(value > 0)) return 0
-  return value > 1 ? 1 : value
-}
-
 /**
  * 从 `from` 过渡到 `to`：`elapsedMs` 是从过渡开始算起的毫秒数，`durationMs` 是总时长，`easing` 作用在归一化进度上。
  * 与框架 `Interpolation.ValueAt` 同构（`osu.Framework/Utils/Interpolation.cs:334-348`）：未开始返回起点，结束后
  * 返回终点的**精确值**（不做 `from + (to-from)*1` 的浮点往返），过渡时长为 0 时立即到位。
  */
-function tween(from: number, to: number, elapsedMs: number, durationMs: number, easing: number): number {
+function tween(from: number, to: number, elapsedMs: number, durationMs: number, easing: Easing): number {
   if (elapsedMs <= 0) return from
   if (durationMs <= 0 || elapsedMs >= durationMs) return to
   return from + (to - from) * applyEasing(easing, clamp01(elapsedMs / durationMs))
 }
 
 function contentScaleIn(tMs: number): number {
-  return tween(CONTENT_SCALE_START, 1, tMs, CONTENT_SCALE_IN_MS, EASING_OUT_QUINT)
+  return tween(CONTENT_SCALE_START, 1, tMs, CONTENT_SCALE_IN_MS, Easing.OutQuint)
 }
 
 function contentAlphaIn(tMs: number): number {
-  return tween(0, 1, tMs, CONTENT_FADE_IN_MS, EASING_OUT_QUINT)
+  return tween(0, 1, tMs, CONTENT_FADE_IN_MS, Easing.OutQuint)
 }
 
 function metadataAlphaIn(tMs: number): number {
-  return tween(0, 1, tMs - METADATA_DELAY_MS, METADATA_FADE_IN_MS, EASING_OUT_QUINT)
+  return tween(0, 1, tMs - METADATA_DELAY_MS, METADATA_FADE_IN_MS, Easing.OutQuint)
 }
 
 function cardOffsetIn(tMs: number): number {
-  return tween(-1, 0, tMs - SIDE_DISPLAY_DELAY_MS, SIDE_FADE_IN_MS, EASING_OUT_QUINT)
+  return tween(-1, 0, tMs - SIDE_DISPLAY_DELAY_MS, SIDE_FADE_IN_MS, Easing.OutQuint)
 }
 
 function cardAlphaIn(tMs: number): number {
-  return tween(0, 1, tMs - SIDE_DISPLAY_DELAY_MS, SIDE_FADE_IN_MS, EASING_OUT)
+  return tween(0, 1, tMs - SIDE_DISPLAY_DELAY_MS, SIDE_FADE_IN_MS, Easing.Out)
 }
 
 function sideOffsetIn(tMs: number): number {
-  return tween(1, 0, tMs - SIDE_DISPLAY_DELAY_MS, SIDE_FADE_IN_MS, EASING_OUT_QUINT)
+  return tween(1, 0, tMs - SIDE_DISPLAY_DELAY_MS, SIDE_FADE_IN_MS, Easing.OutQuint)
 }
 
 function sideAlphaIn(tMs: number): number {
-  return tween(0, 1, tMs - SIDE_DISPLAY_DELAY_MS, SIDE_FADE_IN_MS, EASING_OUT)
+  return tween(0, 1, tMs - SIDE_DISPLAY_DELAY_MS, SIDE_FADE_IN_MS, Easing.Out)
 }
 
 function logoAlphaIn(tMs: number): number {
-  return tween(0, 1, tMs, LOGO_FADE_IN_MS, EASING_NONE)
+  return tween(0, 1, tMs, LOGO_FADE_IN_MS, Easing.None)
 }
 
 /**
@@ -202,10 +188,10 @@ const FIRST_ENTRY: EntryCurves = {
 const NORMAL_RESTART: EntryCurves = {
   ...FIRST_ENTRY,
   metadataAlpha: () => 1,
-  cardOffset: (tMs) => tween(-1, 0, tMs, SIDE_FADE_IN_MS, EASING_OUT_QUINT),
-  cardAlpha: (tMs) => tween(0, 1, tMs, SIDE_FADE_IN_MS, EASING_OUT),
-  sideOffset: (tMs) => tween(1, 0, tMs, SIDE_FADE_IN_MS, EASING_OUT_QUINT),
-  sideAlpha: (tMs) => tween(0, 1, tMs, SIDE_FADE_IN_MS, EASING_OUT),
+  cardOffset: (tMs) => tween(-1, 0, tMs, SIDE_FADE_IN_MS, Easing.OutQuint),
+  cardAlpha: (tMs) => tween(0, 1, tMs, SIDE_FADE_IN_MS, Easing.Out),
+  sideOffset: (tMs) => tween(1, 0, tMs, SIDE_FADE_IN_MS, Easing.OutQuint),
+  sideAlpha: (tMs) => tween(0, 1, tMs, SIDE_FADE_IN_MS, Easing.Out),
 }
 
 /** 快速重开：`contentIn()` 的 if 分支（`:586-611`）；卡片与侧栏留在屏外（上一次 `ContentOut` 把它们移走了，这条分支不再带回来）。 */
@@ -217,7 +203,7 @@ const QUICK_RESTART: EntryCurves = {
   cardAlpha: () => 0,
   sideOffset: () => 1,
   sideAlpha: () => 0,
-  logoAlpha: (tMs) => tween(0, 1, tMs - QUICK_RESTART_INITIAL_DELAY_MS, LOGO_FADE_IN_MS, EASING_NONE),
+  logoAlpha: (tMs) => tween(0, 1, tMs - QUICK_RESTART_INITIAL_DELAY_MS, LOGO_FADE_IN_MS, Easing.None),
   backgroundBrightness: () => 1,
 }
 
@@ -243,7 +229,7 @@ export const RESTART_BACKDROP_FADE_MS = 250
  */
 export function restartBackdropAlphaAt(tMs: number, opts: Pick<LoaderVisualOptions, 'restarted' | 'quickRestart'>): number {
   if (opts.restarted !== true || opts.quickRestart === true) return 1
-  return tween(0, 1, tMs, RESTART_BACKDROP_FADE_MS, EASING_NONE)
+  return tween(0, 1, tMs, RESTART_BACKDROP_FADE_MS, Easing.None)
 }
 
 /**
@@ -252,10 +238,10 @@ export function restartBackdropAlphaAt(tMs: number, opts: Pick<LoaderVisualOptio
  */
 export function backgroundBrightnessAt(tMs: number, releaseAtMs: number | null): number {
   if (releaseAtMs === null || tMs < releaseAtMs) {
-    return tween(1, BACKGROUND_DIM_BRIGHTNESS, tMs, BACKGROUND_FADE_MS, EASING_NONE)
+    return tween(1, BACKGROUND_DIM_BRIGHTNESS, tMs, BACKGROUND_FADE_MS, Easing.None)
   }
-  const atRelease = tween(1, BACKGROUND_DIM_BRIGHTNESS, releaseAtMs, BACKGROUND_FADE_MS, EASING_NONE)
-  return tween(atRelease, 1, tMs - releaseAtMs, BACKGROUND_FADE_MS, EASING_NONE)
+  const atRelease = tween(1, BACKGROUND_DIM_BRIGHTNESS, releaseAtMs, BACKGROUND_FADE_MS, Easing.None)
+  return tween(atRelease, 1, tMs - releaseAtMs, BACKGROUND_FADE_MS, Easing.None)
 }
 
 /**
@@ -285,16 +271,16 @@ export function loaderVisualAt(tMs: number, opts: LoaderVisualOptions = {}): Loa
   // 退场：每一项都从 releaseAtMs 那一刻的当前值起步。
   const elapsed = tMs - releaseAtMs
   return {
-    contentScale: tween(entry.contentScale(releaseAtMs), CONTENT_SCALE_START, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
-    contentAlpha: tween(entry.contentAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT_QUINT),
+    contentScale: tween(entry.contentScale(releaseAtMs), CONTENT_SCALE_START, elapsed, CONTENT_OUT_SCALE_MS, Easing.OutQuint),
+    contentAlpha: tween(entry.contentAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, Easing.OutQuint),
     // 元数据的过渡独立于内容层（它是 `Delay(500).FadeIn(500)` 作用在自己身上），退场不改它的自身 alpha。
     metadataAlpha: entry.metadataAlpha(tMs),
-    cardOffset: tween(entry.cardOffset(releaseAtMs), -1, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
-    cardAlpha: tween(entry.cardAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT),
-    sideOffset: tween(entry.sideOffset(releaseAtMs), 1, elapsed, CONTENT_OUT_SCALE_MS, EASING_OUT_QUINT),
-    sideAlpha: tween(entry.sideAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, EASING_OUT_QUINT),
+    cardOffset: tween(entry.cardOffset(releaseAtMs), -1, elapsed, CONTENT_OUT_SCALE_MS, Easing.OutQuint),
+    cardAlpha: tween(entry.cardAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, Easing.Out),
+    sideOffset: tween(entry.sideOffset(releaseAtMs), 1, elapsed, CONTENT_OUT_SCALE_MS, Easing.OutQuint),
+    sideAlpha: tween(entry.sideAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, Easing.OutQuint),
     logoScale: LOGO_SCALE,
-    logoAlpha: tween(entry.logoAlpha(releaseAtMs), 0, elapsed, LOGO_FADE_OUT_MS, EASING_OUT_QUINT),
+    logoAlpha: tween(entry.logoAlpha(releaseAtMs), 0, elapsed, LOGO_FADE_OUT_MS, Easing.OutQuint),
     backgroundBrightness: entry.backgroundBrightness(tMs, releaseAtMs),
     exited: tMs >= releaseAtMs + CONTENT_OUT_MS,
   }
@@ -312,16 +298,13 @@ export interface PlayerEntryVisual {
 
 export function playerEntryVisualAt(tMs: number): PlayerEntryVisual {
   return {
-    scale: tween(CONTENT_SCALE_START, 1, tMs, PLAYER_ENTRY_SCALE_MS, EASING_OUT_QUINT),
-    alpha: tween(0, 1, tMs - PLAYER_ENTRY_ALPHA_DELAY_MS, PLAYER_ENTRY_ALPHA_MS, EASING_NONE),
-    contentAlpha: tween(0, 1, tMs, PLAYER_ENTRY_CONTENT_MS, EASING_OUT_QUINT),
+    scale: tween(CONTENT_SCALE_START, 1, tMs, PLAYER_ENTRY_SCALE_MS, Easing.OutQuint),
+    alpha: tween(0, 1, tMs - PLAYER_ENTRY_ALPHA_DELAY_MS, PLAYER_ENTRY_ALPHA_MS, Easing.None),
+    contentAlpha: tween(0, 1, tMs, PLAYER_ENTRY_CONTENT_MS, Easing.OutQuint),
   }
 }
 
 // ---- 16b 修复轮：星级胶囊淡入、全局页脚的退场 --------------------------------------------------------------------
-
-/** `Easing.InQuint`（`Easing.cs` 第 12 项）；`applyEasing` 里的 `// 12 InQuint`（`src/storyboard/easing.ts`）。 */
-export const EASING_IN_QUINT = 12
 
 /** 星级胶囊淡入时长（`BeatmapMetadataDisplay.cs:253-258`：`starRatingDisplay.FadeIn(300, Easing.InQuint)`）。 */
 export const STAR_PILL_FADE_IN_MS = 300
@@ -333,7 +316,7 @@ export const STAR_PILL_FADE_IN_MS = 300
  * 没有值之前（`elapsedMs` 取负）为 0。
  */
 export function starPillAlphaAt(elapsedMs: number): number {
-  return tween(0, 1, elapsedMs, STAR_PILL_FADE_IN_MS, EASING_IN_QUINT)
+  return tween(0, 1, elapsedMs, STAR_PILL_FADE_IN_MS, Easing.InQuint)
 }
 
 /** 全局页脚弹出（`ScreenFooter.PopOut`，`ScreenFooter.cs:178-186`）的位移时长（`:43` `transition_duration = 500`）。 */
@@ -350,5 +333,5 @@ export const FOOTER_POP_OUT_UNITS = 75
  * Esc 退回选歌页时页脚不动（选歌页自己也显示页脚），所以这个函数只用于放行那一支。
  */
 export function footerPopOutAt(elapsedMs: number): number {
-  return tween(0, 1, elapsedMs, FOOTER_POP_OUT_MS, EASING_OUT_QUINT)
+  return tween(0, 1, elapsedMs, FOOTER_POP_OUT_MS, Easing.OutQuint)
 }

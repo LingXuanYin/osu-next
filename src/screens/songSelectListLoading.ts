@@ -25,8 +25,7 @@
 //     从游玩回来有 ⇒ 250 ms 之后仍没读完才显示；
 //   - 读完 ⇒ 第 3 步那一段。
 
-import { applyEasing } from '../storyboard/easing.ts'
-import { EASING_OUT_QUINT } from '../engine/backdrop/dimTransition.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 
 /** `BeatmapCarousel.cs:793`、`SongSelect.cs:870`：显示加载层前的等待。 */
 export const LOADING_LAYER_DEBOUNCE_MS = 250
@@ -44,7 +43,7 @@ export const LIST_DIM_OUT_MS = 500
  */
 export function listDimBrightnessAt(elapsedMs: number): number {
   const t = Math.min(1, Math.max(0, elapsedMs / LIST_DIM_IN_MS))
-  return 1 + (LIST_DIM_BRIGHTNESS - 1) * applyEasing(EASING_OUT_QUINT, t)
+  return 1 + (LIST_DIM_BRIGHTNESS - 1) * applyEasing(Easing.OutQuint, t)
 }
 
 /** 第 1–2 步：显示加载层前要等多久。`selectionValid` 为假（没有可恢复的选中）= 立即（延迟 0）。 */

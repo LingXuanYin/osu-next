@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   CONTENT_SLIDE_MS,
-  EASING_OUT_QUINT,
   PANEL_FADE_MS,
   PANEL_TRANSITION_MS,
   PANEL_WIDTH,
@@ -36,10 +35,9 @@ test('动效常数：主内容左移 400、500（SettingsPanel.cs:44；SettingsO
   assert.equal(CONTENT_SLIDE_MS, 500)
 })
 
-test('动效常数：面板进出场 600、整体淡入淡出 300（SettingsPanel.cs:37、:177、:188、:201、:204）；缓动 OutQuint', () => {
+test('动效常数：面板进出场 600、整体淡入淡出 300（SettingsPanel.cs:37、:177、:188、:201、:204）', () => {
   assert.equal(PANEL_TRANSITION_MS, 600)
   assert.equal(PANEL_FADE_MS, 300)
-  assert.equal(EASING_OUT_QUINT, 'OutQuint')
 })
 
 // 子面板的行：动作描述 + 键位可读文字（官方 KeyBindingRow.cs:76）。

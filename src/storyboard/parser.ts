@@ -32,6 +32,7 @@ import { spriteEndTime, spriteHasCommands } from './storyboardQueries.ts'
 import { isVideoPath } from '../beatmap/videoExtensions.ts'
 import { roundHalfToEven } from '../scoring/mathUtils.ts'
 import { MAX_COORDINATE_VALUE, officialParseDouble, officialParseEventType, officialParseFloat, officialParseInt, officialTryParseInt } from '../beatmap/legacyNumber.ts'
+import { toEasing, type Easing } from './easing.ts'
 
 /** 命令行挂靠的元素：精灵与视频都有 `commands` 与 `loops`（官方 `StoryboardVideo` 继承自 `StoryboardSprite`，`StoryboardVideo.cs:10`）。 */
 type CommandHost = StoryboardSprite | StoryboardVideo
@@ -264,7 +265,7 @@ class LayerRegistry {
 // 命令解析（depth >= 1 的行）
 // ---------------------------------------------------------------------------
 
-function addNumberCommand(list: Command<number>[], easing: number, startTime: number, endTime: number, startValue: number, endValue: number): void {
+function addNumberCommand(list: Command<number>[], easing: Easing, startTime: number, endTime: number, startValue: number, endValue: number): void {
   list.push({ easing, startTime, endTime: Math.max(startTime, endTime), startValue, endValue })
 }
 
@@ -277,7 +278,7 @@ function applyCommandLine(group: CommandGroup | null, split: string[]): void {
   if (!group) return
 
   // 官方 :227 `if (string.IsNullOrEmpty(split[3])) split[3] = split[2];`：split[3] 不存在是索引越界（抛错），空串退化成开始时间。
-  const easing = officialParseInt(field(split, 1))
+  const easing = toEasing(officialParseInt(field(split, 1)))
   const startTime = officialParseDouble(field(split, 2))
   const endTime = split[3] === '' ? startTime : officialParseDouble(field(split, 3))
 

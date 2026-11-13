@@ -11,8 +11,7 @@
 // 循环：每圈 1300 ms = 淡入 300 ms（Easing.Out，从当前值到 1）+ 1000 ms（Easing.In，1 → 0.6）。
 // 第一圈淡入的起点是 0（层原本不可见），之后每圈淡入的起点是上一圈的终点 0.6。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-import { EASING_OUT } from './loaderTimeline.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** `:73` 被挡住之后先等这么久才出现。 */
 export const BLOCKED_DELAY_MS = 500
@@ -22,8 +21,6 @@ export const BLOCKED_FADE_IN_MS = 300
 export const BLOCKED_PULSE_MS = 1000
 /** `:75` 脉动的低点。 */
 export const BLOCKED_PULSE_LOW = 0.6
-/** `Easing.In`（`Easing.cs` 第 2 项）。 */
-const EASING_IN = 2
 
 const CYCLE_MS = BLOCKED_FADE_IN_MS + BLOCKED_PULSE_MS
 
@@ -36,8 +33,8 @@ export function blockedLayerAlphaAt(sinceMs: number): number {
   // 本圈淡入的起点：第一圈从 0，之后从上一圈的终点（脉动低点）起。
   const from = cycle === 0 ? 0 : BLOCKED_PULSE_LOW
   if (within < BLOCKED_FADE_IN_MS) {
-    return from + (1 - from) * applyEasing(EASING_OUT, within / BLOCKED_FADE_IN_MS)
+    return from + (1 - from) * applyEasing(Easing.Out, within / BLOCKED_FADE_IN_MS)
   }
   const pulse = (within - BLOCKED_FADE_IN_MS) / BLOCKED_PULSE_MS
-  return 1 + (BLOCKED_PULSE_LOW - 1) * applyEasing(EASING_IN, pulse)
+  return 1 + (BLOCKED_PULSE_LOW - 1) * applyEasing(Easing.In, pulse)
 }

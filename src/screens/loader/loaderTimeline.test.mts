@@ -6,12 +6,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import {
-  EASING_IN_QUINT,
-  EASING_NONE,
-  EASING_OUT,
-  EASING_OUT_QUINT,
   FOOTER_POP_OUT_MS,
   FOOTER_POP_OUT_UNITS,
   STAR_PILL_FADE_IN_MS,
@@ -34,22 +30,18 @@ function outQuint(t: number): number {
   return 1 - Math.pow(1 - t, 5)
 }
 
-// ---- 缓动序号：与框架 Easing 枚举的声明顺序对齐（Easing.cs） ----
+// ---- 缓动曲线：`Easing.<官方名字>` 经 applyEasing 给出官方公式的值 ----
 
-test('U5 缓动序号：None=0、Out=1、OutQuint=13，且 applyEasing 按这些序号给出正确曲线', () => {
-  assert.equal(EASING_NONE, 0)
-  assert.equal(EASING_OUT, 1)
-  assert.equal(EASING_OUT_QUINT, 13)
-
-  near(applyEasing(EASING_OUT_QUINT, 0), 0)
-  near(applyEasing(EASING_OUT_QUINT, 0.5), 0.96875)
-  near(applyEasing(EASING_OUT_QUINT, 1), 1)
+test('U5 缓动曲线：OutQuint、Out、None、InOutQuart 各给出正确的值', () => {
+  near(applyEasing(Easing.OutQuint, 0), 0)
+  near(applyEasing(Easing.OutQuint, 0.5), 0.96875)
+  near(applyEasing(Easing.OutQuint, 1), 1)
 
   // Out（序号 1）是二次的 t·(2-t)，不是线性；None（0）才是线性。
-  near(applyEasing(EASING_OUT, 0.5), 0.75)
-  near(applyEasing(EASING_NONE, 0.3), 0.3)
+  near(applyEasing(Easing.Out, 0.5), 0.75)
+  near(applyEasing(Easing.None, 0.3), 0.3)
   // InOutQuart（序号 11）在 0.25 处是 8·t⁴。
-  near(applyEasing(11, 0.25), 0.03125)
+  near(applyEasing(Easing.InOutQuart, 0.25), 0.03125)
 })
 
 // ---- 进场（t 从 0 起算，没有放行） ----
@@ -278,7 +270,7 @@ test('U5 普通重开：内容照常 500 ms 淡入、650 ms 缩放（:614-618）
   near(mid.contentScale, 0.7 + 0.3 * outQuint(250 / 650))
   near(mid.metadataAlpha, 1)
   near(mid.cardOffset, -1 + outQuint(250 / 500), '卡片横移从重开起算，不等 750 ms')
-  near(mid.cardAlpha, applyEasing(EASING_OUT, 250 / 500))
+  near(mid.cardAlpha, applyEasing(Easing.Out, 250 / 500))
   near(mid.sideOffset, 1 - outQuint(250 / 500))
   const done = loaderVisualAt(650, { restarted: true })
   near(done.contentScale, 1)
@@ -382,9 +374,8 @@ test('U5 Player 入场：负的 t 与超过终点的 t 都返回端点，不抛�
 // ---- 16b 修复轮：星级胶囊淡入、页脚下沉 ----
 
 test('U5 星级胶囊：从第一次有值起 300 ms InQuint 淡入（0.5 处 = 0.5^5），之前为 0，之后为 1', () => {
-  assert.equal(EASING_IN_QUINT, 12)
   assert.equal(STAR_PILL_FADE_IN_MS, 300)
-  near(applyEasing(EASING_IN_QUINT, 0.5), 0.03125, 'InQuint 序号 12 是 t^5')
+  near(applyEasing(Easing.InQuint, 0.5), 0.03125, 'InQuint 是 t^5')
   near(starPillAlphaAt(-1), 0)
   near(starPillAlphaAt(0), 0)
   near(starPillAlphaAt(150), Math.pow(0.5, 5), '150 ms 处 = 0.5^5')

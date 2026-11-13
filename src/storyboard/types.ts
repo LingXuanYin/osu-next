@@ -10,6 +10,8 @@
 // 不实现任何运行时语义、求值也不读它——官方自己也只解析、从不触发（`StoryboardSprite.cs:17,131-134`；51 R2 P3-54，
 // spec 故事 437 与 45 号票裁定 6 正文；36 号票的「显式忽略」只对求值成立）。
 
+import type { Easing } from './easing.ts'
+
 export type Vec2 = { readonly x: number; readonly y: number }
 export type Colour = { readonly r: number; readonly g: number; readonly b: number }
 
@@ -26,7 +28,7 @@ export type StoryboardOrigin =
   | 'BottomRight'
 
 export interface Command<T> {
-  readonly easing: number
+  readonly easing: Easing
   readonly startTime: number
   readonly endTime: number
   readonly startValue: T

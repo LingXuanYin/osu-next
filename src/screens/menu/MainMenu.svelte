@@ -72,10 +72,9 @@
   import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
   import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
-  // 官方 `Easing.In`（序号 2）：Initial → TopLevel 展开时 logo 的缩放与跟踪都是 `In`（`ButtonSystem.cs:493、:496`）。
-  import { EASING_IN } from '../../audio/musicDuck.ts'
   import { metadataText, t } from '../../i18n/index.ts'
   import { MenuStrings } from '../../i18n/strings/menu.ts'
+  import { Easing } from '../../storyboard/easing.ts'
 
   /** Initial → TopLevel 的展开时长（`ButtonSystem.cs:493`：`logo.ScaleTo(0.5, 200, In)`，`:496` 同为 200 ms）。 */
   const LOGO_EXPAND_MS = 200
@@ -83,7 +82,6 @@
   const LOGO_TOP_LEVEL_SCALE = 0.5
   /** TopLevel → Initial 收起：`logo.MoveTo(0.5, 800, OutExpo)`、`ScaleTo(1, 800, OutExpo)`（`ButtonSystem.cs:467-473`）。OutExpo 序号 19。 */
   const LOGO_COLLAPSE_MS = 800
-  const EASING_OUT_EXPO = 19
 
   interface Props {
     onPlay: () => void
@@ -723,7 +721,7 @@
       stateKey: () => (menuState.stage === 'topLevel' ? 'TopLevel' : 'Initial'),
       // 状态键变的这一刻 `expanded` 已经是新状态，所以读到的是「刚进入的那个状态」的补间。
       get stateTween() {
-        return expanded ? { ms: LOGO_EXPAND_MS, easing: EASING_IN } : { ms: LOGO_COLLAPSE_MS, easing: EASING_OUT_EXPO }
+        return expanded ? { ms: LOGO_EXPAND_MS, easing: Easing.In } : { ms: LOGO_COLLAPSE_MS, easing: Easing.OutExpo }
       },
       onActivate: handleActivateLogo,
       // D308：占位宽度每帧跟着 logo 当前的球径（`LogoTrackingContainer.cs:94`）。

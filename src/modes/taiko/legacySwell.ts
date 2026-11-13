@@ -6,11 +6,7 @@
 // 坐标单位：官方播放场局部单位（1 单位 = barHeight / 200 像素）；原点：`warning` 在摇铃中心，其余在「偏移容器」里，偏移容器中心 = 摇铃中心 + (250, 100)（LS:24、:59-64）。
 
 import { dampContinuously } from '../../engine/clockInterpolation.ts'
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** 框架 `Easing` 序号（`storyboard/easing.ts` 数组下标）：None 0、Out 1、OutQuad 4。 */
-const EASING_OUT = 1
-const EASING_OUT_QUAD = 4
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** `swell_display_position`（LS:24）：偏移容器中心相对摇铃中心的偏移（单位）。 */
 export const SWELL_DISPLAY_POSITION = { x: 250, y: 100 } as const
@@ -61,7 +57,7 @@ export function warningPoseAt(timeMs: number, startMs: number): WarningPose {
   return {
     x: SWELL_DISPLAY_POSITION.x * p,
     y: SWELL_DISPLAY_POSITION.y * p,
-    scale: 1 + (3 - 1) * applyEasing(EASING_OUT, p),
+    scale: 1 + (3 - 1) * applyEasing(Easing.Out, p),
     alpha: 1 - p,
   }
 }
@@ -76,7 +72,7 @@ export function bodyAlphaAt(timeMs: number, startMs: number, judgedAtMs: number 
   const fadeIn = (t: number): number => clamp01((t - startMs) / SWELL_BODY_TRANSITION_MS)
   if (judgedAtMs === null || timeMs < judgedAtMs) return fadeIn(timeMs)
   const from = fadeIn(judgedAtMs)
-  return from * (1 - applyEasing(EASING_OUT_QUAD, clamp01((timeMs - judgedAtMs) / SWELL_CLEAR_TRANSITION_MS)))
+  return from * (1 - applyEasing(Easing.OutQuad, clamp01((timeMs - judgedAtMs) / SWELL_CLEAR_TRANSITION_MS)))
 }
 
 /**
@@ -150,7 +146,7 @@ export class LegacySwellMotion {
     if (judgedAtMs !== null && timeMs >= judgedAtMs) {
       if (this.clearBase === null) this.clearBase = this.circleScale
       const p = clamp01((timeMs - judgedAtMs) / SWELL_CLEAR_TRANSITION_MS)
-      scaleBeforeDamp = this.clearBase + CIRCLE_CLEAR_GROWTH * applyEasing(EASING_OUT_QUAD, p)
+      scaleBeforeDamp = this.clearBase + CIRCLE_CLEAR_GROWTH * applyEasing(Easing.OutQuad, p)
     } else {
       this.clearBase = null
     }
@@ -176,7 +172,7 @@ export interface ClearPose {
 export function clearPoseAt(timeMs: number, judgedAtMs: number | null, hit: boolean): ClearPose {
   if (judgedAtMs === null || !hit || timeMs < judgedAtMs) return { y: SWELL_CLEAR_START_Y, scale: 1, alpha: 0 }
   const tau = timeMs - judgedAtMs
-  const move = applyEasing(EASING_OUT, clamp01(tau / (CLEAR_FADE_IN_MS * 2)))
+  const move = applyEasing(Easing.Out, clamp01(tau / (CLEAR_FADE_IN_MS * 2)))
   const fade = clamp01((tau - CLEAR_FADE_IN_MS * 3) / (CLEAR_FADE_IN_MS * 2.5))
   return { y: SWELL_CLEAR_START_Y - SWELL_CLEAR_RISE * move, scale: 0.4 + (1 - 0.4) * move, alpha: 1 - fade }
 }

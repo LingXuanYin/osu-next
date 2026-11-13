@@ -8,8 +8,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  EASING_IN,
-  EASING_OUT,
   MusicDuckState,
   createMusicDuck,
   resolveDuckParameters,
@@ -17,10 +15,8 @@ import {
   type DuckParameters,
 } from './musicDuck.ts'
 import { MAX_LOWPASS_CUTOFF, WEB_AUDIO_FILTER_Q_DB } from './trackFilters.ts'
+import { Easing } from '../storyboard/easing.ts'
 
-/** framework `Easing` 序号：OutQuint 13、InQuint 12（`src/storyboard/easing.ts`）。 */
-const OUT_QUINT = 13
-const IN_QUINT = 12
 /** 打断曲线的那个 API 的名字，由拼接得到：守卫不许它字面出现在 src/ 里。拔线副本里的代码会调它。 */
 const HOLD_API = ['cancel', 'AndHoldAtTime'].join('')
 
@@ -74,9 +70,9 @@ test('DuckParameters 缺省照官方：时长 100、音量 0.25、截止 300 Hz�
     duckDuration: 100,
     duckVolumeTo: 0.25,
     duckCutoffTo: 300,
-    duckEasing: EASING_OUT,
+    duckEasing: Easing.Out,
     restoreDuration: 500,
-    restoreEasing: EASING_IN,
+    restoreEasing: Easing.In,
   }
   assert.deepEqual(resolveDuckParameters(), expected)
   // 显式传入的 undefined 也按缺省处理，不把 undefined 写进参数里。
@@ -89,42 +85,42 @@ test('DuckParameters 缺省照官方：时长 100、音量 0.25、截止 300 Hz�
 
 test('单个操作：压低按它自己的 Duck* 参数；释放后回到音量 1、截止上限，过渡按它的 Restore* 参数', () => {
   const { output, state } = makeState()
-  const handle = state.duck({ restoreDuration: 1500, restoreEasing: IN_QUINT })
+  const handle = state.duck({ restoreDuration: 1500, restoreEasing: Easing.InQuint })
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: 300, durationMs: 100, easing: EASING_OUT },
-    { kind: 'volume', to: 0.25, durationMs: 100, easing: EASING_OUT },
+    { kind: 'cutoff', to: 300, durationMs: 100, easing: Easing.Out },
+    { kind: 'volume', to: 0.25, durationMs: 100, easing: Easing.Out },
   ])
   handle.dispose()
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: MAX_LOWPASS_CUTOFF, durationMs: 1500, easing: IN_QUINT },
-    { kind: 'volume', to: 1, durationMs: 1500, easing: IN_QUINT },
+    { kind: 'cutoff', to: MAX_LOWPASS_CUTOFF, durationMs: 1500, easing: Easing.InQuint },
+    { kind: 'volume', to: 1, durationMs: 1500, easing: Easing.InQuint },
   ])
   assert.equal(state.activeCount, 0)
 })
 
 test('叠加：两个操作同时生效，音量与截止各取最小；先释放小的、再释放大的，各一次', () => {
   const { output, state } = makeState()
-  const big = state.duck({ duckVolumeTo: 0.5, duckCutoffTo: 600, duckDuration: 200, restoreDuration: 800, restoreEasing: IN_QUINT })
+  const big = state.duck({ duckVolumeTo: 0.5, duckCutoffTo: 600, duckDuration: 200, restoreDuration: 800, restoreEasing: Easing.InQuint })
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: 600, durationMs: 200, easing: EASING_OUT },
-    { kind: 'volume', to: 0.5, durationMs: 200, easing: EASING_OUT },
+    { kind: 'cutoff', to: 600, durationMs: 200, easing: Easing.Out },
+    { kind: 'volume', to: 0.5, durationMs: 200, easing: Easing.Out },
   ])
-  const small = state.duck({ duckVolumeTo: 0.25, duckCutoffTo: 300, duckDuration: 100, restoreDuration: 500, restoreEasing: EASING_IN })
+  const small = state.duck({ duckVolumeTo: 0.25, duckCutoffTo: 300, duckDuration: 100, restoreDuration: 500, restoreEasing: Easing.In })
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: 300, durationMs: 100, easing: EASING_OUT },
-    { kind: 'volume', to: 0.25, durationMs: 100, easing: EASING_OUT },
+    { kind: 'cutoff', to: 300, durationMs: 100, easing: Easing.Out },
+    { kind: 'volume', to: 0.25, durationMs: 100, easing: Easing.Out },
   ])
   // 先释放小的：剩下 big（0.5 / 600），过渡按被释放的 small 的 Restore* 参数。
   small.dispose()
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: 600, durationMs: 500, easing: EASING_IN },
-    { kind: 'volume', to: 0.5, durationMs: 500, easing: EASING_IN },
+    { kind: 'cutoff', to: 600, durationMs: 500, easing: Easing.In },
+    { kind: 'volume', to: 0.5, durationMs: 500, easing: Easing.In },
   ])
   // 再释放大的：没有剩下的，回到缺省（音量 1、截止上限），过渡按 big 的 Restore* 参数。
   big.dispose()
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: MAX_LOWPASS_CUTOFF, durationMs: 800, easing: IN_QUINT },
-    { kind: 'volume', to: 1, durationMs: 800, easing: IN_QUINT },
+    { kind: 'cutoff', to: MAX_LOWPASS_CUTOFF, durationMs: 800, easing: Easing.InQuint },
+    { kind: 'volume', to: 1, durationMs: 800, easing: Easing.InQuint },
   ])
   assert.equal(state.activeCount, 0)
 })
@@ -135,20 +131,20 @@ test('取最小的是先加入的那个时，后加入的更大值不改变目�
   output.take()
   state.duck({ duckVolumeTo: 0.5, duckCutoffTo: 600, duckDuration: 200 })
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: 300, durationMs: 100, easing: EASING_OUT },
-    { kind: 'volume', to: 0.25, durationMs: 100, easing: EASING_OUT },
+    { kind: 'cutoff', to: 300, durationMs: 100, easing: Easing.Out },
+    { kind: 'volume', to: 0.25, durationMs: 100, easing: Easing.Out },
   ])
 })
 
 test('加入时每一轴的过渡参数取那一轴最小者的（MusicController.cs:306-310），不是新加入的那个操作的', () => {
   const { output, state } = makeState()
-  state.duck({ duckVolumeTo: 0.25, duckCutoffTo: 300, duckDuration: 100, duckEasing: EASING_OUT })
+  state.duck({ duckVolumeTo: 0.25, duckCutoffTo: 300, duckDuration: 100, duckEasing: Easing.Out })
   output.take()
   // 新操作在两个轴上都不是最小者：时长 0、缓动 OutQuint 都不应该出现在指令里。
-  state.duck({ duckVolumeTo: 0.5, duckCutoffTo: 600, duckDuration: 0, duckEasing: OUT_QUINT })
+  state.duck({ duckVolumeTo: 0.5, duckCutoffTo: 600, duckDuration: 0, duckEasing: Easing.OutQuint })
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: 300, durationMs: 100, easing: EASING_OUT },
-    { kind: 'volume', to: 0.25, durationMs: 100, easing: EASING_OUT },
+    { kind: 'cutoff', to: 300, durationMs: 100, easing: Easing.Out },
+    { kind: 'volume', to: 0.25, durationMs: 100, easing: Easing.Out },
   ])
 })
 
@@ -159,8 +155,8 @@ test('释放后剩下的操作重算：释放最小的那个时，目标回到�
   output.take()
   a.dispose()
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: 900, durationMs: 500, easing: EASING_IN },
-    { kind: 'volume', to: 0.6, durationMs: 500, easing: EASING_IN },
+    { kind: 'cutoff', to: 900, durationMs: 500, easing: Easing.In },
+    { kind: 'volume', to: 0.6, durationMs: 500, easing: Easing.In },
   ])
 })
 
@@ -210,10 +206,10 @@ test('duckMomentarily：先压低，到点自动释放，过渡按 Restore* 参�
   const timers: Timer[] = []
   const { output, state } = makeState({ timers })
   // 与 SongSelect.cs:725-731 的 D170 同形：时长 0 瞬时压到 0，800 ms OutQuint 渐回。
-  state.duckMomentarily(800, { duckDuration: 0, duckVolumeTo: 0, restoreDuration: 800, restoreEasing: OUT_QUINT })
+  state.duckMomentarily(800, { duckDuration: 0, duckVolumeTo: 0, restoreDuration: 800, restoreEasing: Easing.OutQuint })
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: 300, durationMs: 0, easing: EASING_OUT },
-    { kind: 'volume', to: 0, durationMs: 0, easing: EASING_OUT },
+    { kind: 'cutoff', to: 300, durationMs: 0, easing: Easing.Out },
+    { kind: 'volume', to: 0, durationMs: 0, easing: Easing.Out },
   ])
   assert.equal(timers.length, 1)
   assert.equal(timers[0]!.delayMs, 800)
@@ -222,8 +218,8 @@ test('duckMomentarily：先压低，到点自动释放，过渡按 Restore* 参�
   assert.deepEqual(output.take(), [])
   timers[0]!.fn()
   assert.deepEqual(output.take(), [
-    { kind: 'cutoff', to: MAX_LOWPASS_CUTOFF, durationMs: 800, easing: OUT_QUINT },
-    { kind: 'volume', to: 1, durationMs: 800, easing: OUT_QUINT },
+    { kind: 'cutoff', to: MAX_LOWPASS_CUTOFF, durationMs: 800, easing: Easing.OutQuint },
+    { kind: 'volume', to: 1, durationMs: 800, easing: Easing.OutQuint },
   ])
   assert.equal(state.activeCount, 0)
 })
@@ -349,7 +345,7 @@ test('适配层：初始入口直连出口（低通不在链上），第一次�
 test('适配层：过渡到上限并直通后，detachSettled 才摘掉低通（回到入口直连出口）；过渡未完成前不摘', () => {
   const { ctx, duck, input, output, lowpass } = makeAdapter()
   // t=0 压低（截止 22049 → 300，100 ms）。
-  const handle = duck.state.duck({ restoreDuration: 500, restoreEasing: EASING_IN })
+  const handle = duck.state.duck({ restoreDuration: 500, restoreEasing: Easing.In })
   // t=0.2 释放：截止从 300 回到上限，500 ms In，结束于 t=0.7。
   ctx.currentTime = 0.2
   handle.dispose()

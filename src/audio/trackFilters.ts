@@ -36,8 +36,7 @@
 //     本实现对「已摘掉的滤镜」不再排退场曲线，与此等价；只有进场没走完时 Esc 才会让高通真的动起来。
 //   - `BiquadFilterNode.frequency` 的默认值是 350 Hz（MDN 已核），所以挂接时必须显式设成直通值，否则整首曲子会被闷掉。
 
-import { applyEasing } from '../storyboard/easing.ts'
-import { EASING_OUT_QUINT } from '../engine/backdrop/dimTransition.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { replaceParamCurve } from './paramCurve.ts'
 
 /** `AudioFilter.cs:16`。 */
@@ -95,7 +94,7 @@ function lerp(from: number, to: number, progress: number): number {
 export function lowPassCutoffAt(elapsedMs: number): number {
   if (!(elapsedMs > 0)) return MAX_LOWPASS_CUTOFF
   const progress = clamp01(elapsedMs / LOWPASS_ENTRY_MS)
-  return lerp(MAX_LOWPASS_CUTOFF, LOWPASS_ENTRY_HZ, applyEasing(EASING_OUT_QUINT, progress))
+  return lerp(MAX_LOWPASS_CUTOFF, LOWPASS_ENTRY_HZ, applyEasing(Easing.OutQuint, progress))
 }
 
 /**

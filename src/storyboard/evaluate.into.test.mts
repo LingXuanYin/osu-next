@@ -5,6 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { compileSprite, createElementStateBuffer, evaluateElementInto } from './evaluate.ts'
+import { toEasing } from './easing.ts'
 import type { Command, CommandGroup, StoryboardSprite } from './types.ts'
 
 function lcg(seed: number): () => number {
@@ -23,7 +24,7 @@ function randCommands<T>(rand: () => number, make: () => T, canBe: boolean): Com
   for (let i = 0; i < n; i++) {
     const start = t + Math.floor(rand() * 500)
     const end = rand() < 0.2 ? start : start + 1 + Math.floor(rand() * 1500)
-    out.push({ easing: Math.floor(rand() * 35), startTime: start, endTime: end, startValue: make(), endValue: make() })
+    out.push({ easing: toEasing(Math.floor(rand() * 35)), startTime: start, endTime: end, startValue: make(), endValue: make() })
     t = end
   }
   return out

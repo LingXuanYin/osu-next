@@ -14,7 +14,7 @@
 
 import { HitResult, isBasic, isHit } from '../scoring/hitResult.ts'
 import type { HitEvent } from '../scoring/hitEvent.ts'
-import { applyEasing } from '../storyboard/easing.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { judgementColourVar } from './resultsBreakdown.ts'
 
 /** 官方 `timing_distribution_bins`：轴每一侧的格数。 */
@@ -176,13 +176,11 @@ export function histogramSegments(bin: HistogramBin, maxValue: number, isCentre:
 
 /** 载入时各段从 0 长到终值的时长（官方 `Bar` 的 `duration`，`HitEventTimingDistributionGraph.cs:226`、`:279`、`:329-330`）。 */
 export const HISTOGRAM_LOAD_DURATION = 300
-/** 官方 `Easing.OutQuint` 序号（与 `resultsAccuracyTimeline.ts` 的 `EASE_OUT_QUINT` 同值）。 */
-const EASE_OUT_QUINT = 13
 
 /**
  * 载入动画的进度（0..1，已缓动）。`elapsed` 是挂载后的毫秒数，`Infinity` 为终态。
  * 柱段的高与上移量都从 0 变到终值，乘上这个进度即可。
  */
 export function histogramGrowthAt(elapsed: number): number {
-  return applyEasing(EASE_OUT_QUINT, Math.min(1, Math.max(0, elapsed / HISTOGRAM_LOAD_DURATION)))
+  return applyEasing(Easing.OutQuint, Math.min(1, Math.max(0, elapsed / HISTOGRAM_LOAD_DURATION)))
 }

@@ -18,7 +18,7 @@
 // 快速重开（16d 段 2）：去抖按「内容还没开始淡入」取 0（`:734`）；黑层、内容、返回钮的时刻函数见文件后半。
 // `quickRestart` 缺省 false，普通进场不传。
 
-import { applyEasing } from '../../storyboard/easing.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { t } from '../../i18n/index.ts'
 import { LoaderStrings } from '../../i18n/strings/loader.ts'
 
@@ -184,9 +184,6 @@ export const QUICK_RESTART_BLACK_FADE_MS = 5000
 /** `:607`：内容 `FadeInFromZero(500, Easing.OutQuint)`。 */
 export const QUICK_RESTART_CONTENT_FADE_MS = 500
 
-/** `Easing.OutQuint` 的序号（`osu.Framework/Graphics/Easing.cs`，`storyboard/easing.ts` 数组下标 13）。 */
-const EASING_OUT_QUINT = 13
-
 /**
  * 黑层不透明度（`:591-600`）：`new Box` 初始 alpha 1，`Delay(50).FadeOut(5000, OutQuint)`。
  * 取值 `1 − OutQuint((t − 50) / 5000)`，即 `(1 − p)^5`。`sinceRestartMs` 以重开为 0。
@@ -194,7 +191,7 @@ const EASING_OUT_QUINT = 13
 export function quickBlackAlphaAt(sinceRestartMs: number): number {
   const t = sinceRestartMs - QUICK_RESTART_BLACK_HOLD_MS
   if (!(t > 0)) return 1
-  return 1 - applyEasing(EASING_OUT_QUINT, Math.min(1, t / QUICK_RESTART_BLACK_FADE_MS))
+  return 1 - applyEasing(Easing.OutQuint, Math.min(1, t / QUICK_RESTART_BLACK_FADE_MS))
 }
 
 /** `:415`：放行时（`OnSuspending`）黑层 `FadeOut(500, OutQuint)`。 */
@@ -213,7 +210,7 @@ export function quickBlackAlphaAfterReleaseAt(
 ): number {
   const atRelease = quickBlackAlphaAt(releaseSinceRestartMs)
   if (!(sinceReleaseMs > 0)) return atRelease
-  return atRelease * (1 - applyEasing(EASING_OUT_QUINT, Math.min(1, sinceReleaseMs / fadeMs)))
+  return atRelease * (1 - applyEasing(Easing.OutQuint, Math.min(1, sinceReleaseMs / fadeMs)))
 }
 
 /**
@@ -223,7 +220,7 @@ export function quickBlackAlphaAfterReleaseAt(
 export function quickContentAlphaAt(sinceRestartMs: number): number {
   const t = sinceRestartMs - QUICK_RESTART_INITIAL_DELAY_MS
   if (!(t > 0)) return 0
-  return applyEasing(EASING_OUT_QUINT, Math.min(1, t / QUICK_RESTART_CONTENT_FADE_MS))
+  return applyEasing(Easing.OutQuint, Math.min(1, t / QUICK_RESTART_CONTENT_FADE_MS))
 }
 
 /** 快速重开的返回钮（`:588` 先藏，`:609-610` 在 500 ms 后恢复）。 */

@@ -5,10 +5,8 @@
 //   - osu.Game/Screens/Play/HUD/ArgonSongProgressBar.cs:40-55（提示文字）。
 // 27-3d：第二层（音轨层）——SongProgressBar.cs:19-24（AudioProgress）、ArgonSongProgressBar.cs:131-152（叠放次序与追帧色）。
 
-import { applyEasing } from '../storyboard/easing.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 
-/** `Easing.OutQuint` 在 `easing.ts` 里的序号。 */
-const EASING_OUT_QUINT = 13
 /** `colour_transition_threshold`（ArgonSongProgressBar.cs:145）：两层相差这么多毫秒时音轨层全是追帧色。 */
 const CATCH_UP_COLOUR_THRESHOLD_MS = 20000
 
@@ -95,5 +93,5 @@ export function catchUpLayer(progress: number, audioProgress: number, firstHitMs
   const trackTime = length * progress
   const audioTime = length * audioProgress
   const delta = Math.min(Math.abs(audioTime - trackTime), CATCH_UP_COLOUR_THRESHOLD_MS)
-  return { audioOnTop: trackTime > audioTime, catchUpMix: applyEasing(EASING_OUT_QUINT, delta / CATCH_UP_COLOUR_THRESHOLD_MS) }
+  return { audioOnTop: trackTime > audioTime, catchUpMix: applyEasing(Easing.OutQuint, delta / CATCH_UP_COLOUR_THRESHOLD_MS) }
 }

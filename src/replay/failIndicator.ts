@@ -18,7 +18,7 @@
 // 不靠任何闩锁：本模块的输出只由「当前时刻」与「T_fail」决定，倒放与再前进得到同一结果。
 // 音效的播放 / 停止不能用可倒带的 transform 表达，照 `Update()`（`:146-163`）单独做成一步判定。
 
-import { applyEasing } from '../storyboard/easing.ts'
+import { Easing, applyEasing } from '../storyboard/easing.ts'
 
 /** 绝对序列的时长与终值（`ReplayFailIndicator.cs:133-140`）。 */
 export const FAIL_INDICATOR_SWEEP_MS = 1000
@@ -28,12 +28,6 @@ export const FAIL_INDICATOR_VOLUME_MULTIPLIER = 0.5
 export const FAIL_INDICATOR_FILTER_HZ = 300
 /** 高通初值：`AudioFilter.cs:73`，`HighPass` 的 `getInitialCutoff` 返回 1（≤1 时整个滤波器不挂载，`:98-103`）。 */
 export const FAIL_INDICATOR_HIGHPASS_REST_HZ = 1
-
-/** 缓动序号（`osu.Framework/Graphics/Easing.cs`：OutCubic `:18` = 7，OutQuint `:24` = 13，OutElasticHalf `:37` = 26），
- *  取值复用 `src/storyboard/easing.ts` 的 `applyEasing`（逐字对应 `DefaultEasingFunction.cs`）。 */
-const EASING_OUT_CUBIC = 7
-const EASING_OUT_QUINT = 13
-const EASING_OUT_ELASTIC_HALF = 26
 
 export interface FailIndicatorState {
   /** 指示器是否已在演出：`T_fail` 已设，且当前时刻 ≥ `T_fail`。 */
@@ -59,7 +53,7 @@ export interface FailIndicatorState {
  *   - `elapsed >= duration`（`time >= EndTime`）：终点值，包括瞬时 transform（`duration = 0`）；
  *   - 其余：`from + (to - from) × easing(elapsed / duration)`，`easing === null` 为线性。
  */
-function transformAt(elapsedMs: number, from: number, to: number, durationMs: number, easing: number | null): number {
+function transformAt(elapsedMs: number, from: number, to: number, durationMs: number, easing: Easing | null): number {
   if (elapsedMs < 0) return from
   if (elapsedMs >= durationMs) return to
   const progress = elapsedMs / durationMs
@@ -80,12 +74,12 @@ export function failIndicatorStateAt(input: {
   const elapsed = input.failTimeMs === null ? Number.NEGATIVE_INFINITY : input.nowMs - input.failTimeMs
   return {
     visible: elapsed >= 0,
-    textAlpha: transformAt(elapsed, 0, 1, FAIL_INDICATOR_TEXT_FADE_MS, EASING_OUT_QUINT),
-    scale: transformAt(elapsed, 1, FAIL_INDICATOR_SCALE_TARGET, FAIL_INDICATOR_SWEEP_MS, EASING_OUT_ELASTIC_HALF),
+    textAlpha: transformAt(elapsed, 0, 1, FAIL_INDICATOR_TEXT_FADE_MS, Easing.OutQuint),
+    scale: transformAt(elapsed, 1, FAIL_INDICATOR_SCALE_TARGET, FAIL_INDICATOR_SWEEP_MS, Easing.OutElasticHalf),
     trackFrequencyMultiplier: transformAt(elapsed, 1, 0, FAIL_INDICATOR_SWEEP_MS, null),
     volumeMultiplier: transformAt(elapsed, 1, FAIL_INDICATOR_VOLUME_MULTIPLIER, 0, null),
     highpassHz: transformAt(elapsed, FAIL_INDICATOR_HIGHPASS_REST_HZ, FAIL_INDICATOR_FILTER_HZ, 0, null),
-    lowpassHz: transformAt(elapsed, input.lowpassStartHz, FAIL_INDICATOR_FILTER_HZ, FAIL_INDICATOR_SWEEP_MS, EASING_OUT_CUBIC),
+    lowpassHz: transformAt(elapsed, input.lowpassStartHz, FAIL_INDICATOR_FILTER_HZ, FAIL_INDICATOR_SWEEP_MS, Easing.OutCubic),
   }
 }
 

@@ -6,10 +6,7 @@
 // （`osu.Framework/Graphics/...`）。`Easing.Out` 复用 `src/storyboard/easing.ts` 的 `applyEasing`，序号 1
 // （框架 `DefaultEasingFunction.cs:50-52`，`t × (2 − t)`）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** 框架 `Easing` 的声明顺序：None 0、Out 1（`osu.Framework/Graphics/Easing.cs`）。 */
-const EASING_OUT = 1
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 // ── 鼓面 LegacyInputDrum（门 `taiko-bar-left`，TaikoLegacySkinTransformer.cs:121-123）─────────────
 
@@ -103,7 +100,7 @@ function alphaWithinPress(epoch: PressEpoch, timeMs: number): number {
   const fadeInMs = KEY_DOWN_MS * (1 - epoch.startAlpha)
   const elapsed = timeMs - epoch.pressMs
   if (elapsed < fadeInMs) {
-    return epoch.startAlpha + (1 - epoch.startAlpha) * applyEasing(EASING_OUT, elapsed / fadeInMs)
+    return epoch.startAlpha + (1 - epoch.startAlpha) * applyEasing(Easing.Out, elapsed / fadeInMs)
   }
   if (elapsed < KEY_HOLD_MS) return 1
   if (elapsed < KEY_HOLD_MS + KEY_UP_MS) return 1 - (elapsed - KEY_HOLD_MS) / KEY_UP_MS

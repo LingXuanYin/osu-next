@@ -7,9 +7,7 @@
 //     缩放用默认的线性缓动）。FadeOutFromOne = FadeTo(1).FadeOut(…)（TransformableExtensions.cs:546-549）。
 //   - ripple 只在拍上发：OsuLogo.cs:291-329（OnNewBeat 里 ripple.ClearTransforms 后重新开始，振幅 amplitudeAdjust = min(1, 0.4 + 最大振幅)，:299）。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-import { EASING_OUT_QUINT } from '../../engine/backdrop/dimTransition.ts'
-import { EASING_IN } from '../../audio/musicDuck.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** 官方 ButtonSystem 的状态名（ButtonSystem.cs:528-537）。 */
 export type ButtonStateName = 'Exit' | 'Initial' | 'TopLevel' | 'Play' | 'Multi' | 'Edit' | 'EnteringMode'
@@ -49,7 +47,7 @@ export function impactFrameAt(startMs: number | null, tMs: number): { alpha: num
   if (startMs === null || tMs < startMs) return { alpha: 0, scale: 1 }
   const p = Math.min(1, (tMs - startMs) / IMPACT_DURATION_MS)
   return {
-    alpha: 1 - applyEasing(EASING_IN, p),
+    alpha: 1 - applyEasing(Easing.In, p),
     scale: IMPACT_SCALE_FROM + (IMPACT_SCALE_TO - IMPACT_SCALE_FROM) * p,
   }
 }
@@ -83,7 +81,7 @@ export function nextRipple(current: RippleBeat | null, event: RippleEvent): Ripp
 export function rippleFrameAt(beat: RippleBeat | null, tMs: number, baseScale: number): { alpha: number; scale: number } {
   if (beat === null || tMs < beat.atMs) return { alpha: 0, scale: baseScale }
   const p = beat.beatLengthMs > 0 ? Math.min(1, (tMs - beat.atMs) / beat.beatLengthMs) : 1
-  const k = applyEasing(EASING_OUT_QUINT, p)
+  const k = applyEasing(Easing.OutQuint, p)
   return {
     alpha: 0.15 * beat.amplitude * (1 - k),
     scale: baseScale * (1 + 0.04 * beat.amplitude * k),

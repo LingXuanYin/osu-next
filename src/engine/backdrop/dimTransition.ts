@@ -7,15 +7,12 @@
 //   - `osu.Game/Screens/Backgrounds/BackgroundScreenBeatmap.cs:202`
 //       `Background?.BlurTo(blurTarget, BACKGROUND_FADE_DURATION, Easing.OutQuint)`
 //   - 缓动是 osu-framework 的 `Easing.OutQuint`，本仓 `src/storyboard/easing.ts` 已逐字移植（序号 13），
-//     这里复用 `applyEasing(13, t)`，不再写第二份。
+//     这里复用 `applyEasing(Easing.OutQuint, t)`，不再写第二份。
 //   - 新的过渡从**当前值**起步（官方 `TransformTo` 的起点是该成员在新过渡开始那一刻的值）。
 //
 // 时间轴只由调用方传入的 `nowMs` 决定，本文件不读任何时钟。
 
-import { applyEasing } from '../../storyboard/easing.ts'
-
-/** `Easing.OutQuint` 在 `easing.ts` 里的序号（`osu.Framework/Graphics/Easing.cs` 声明顺序）。 */
-export const EASING_OUT_QUINT = 13
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
 
 /** 一个会按官方 OutQuint 过渡的标量。 */
 export class Tween {
@@ -40,7 +37,7 @@ export class Tween {
     const t = (nowMs - this.#startMs) / this.#durationMs
     if (t >= 1) return this.#to
     if (t <= 0) return this.#from
-    return this.#from + (this.#to - this.#from) * applyEasing(EASING_OUT_QUINT, t)
+    return this.#from + (this.#to - this.#from) * applyEasing(Easing.OutQuint, t)
   }
 
   /** 这一刻过渡是否还没走完。 */
