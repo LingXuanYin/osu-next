@@ -619,7 +619,7 @@ test('39j kiai：右条光 ±|dt|/200、taiko-glow 淡入 |dt|/100 / 淡出 |dt|
       const w = window as unknown as {
         __owTaikoEffects: () => {
           trackTimeMs: number
-          legacyKiai: { barGlowAlpha: number | null; glow: { alpha: number; widthPx: number } | null }
+          legacyKiai: { barGlowAlpha: number | null; glow: { alpha: number; widthPx: number; scaleHitMs: number | null } | null }
           hits: { legacyKiaiAlpha: number | null; judgedAtMs: number | null }[]
         }
         __rec: unknown[]
@@ -629,7 +629,15 @@ test('39j kiai：右条光 ±|dt|/200、taiko-glow 淡入 |dt|/100 / 淡出 |dt|
       w.__recStop = false
       const loop = (): void => {
         const fx = w.__owTaikoEffects()
-        w.__rec.push({ t: fx.trackTimeMs, bar: fx.legacyKiai.barGlowAlpha, glow: fx.legacyKiai.glow?.alpha ?? null, width: fx.legacyKiai.glow?.widthPx ?? null, flash: fx.hits[0]?.legacyKiaiAlpha ?? null, judged: fx.hits[0]?.judgedAtMs ?? null })
+        w.__rec.push({
+          t: fx.trackTimeMs,
+          bar: fx.legacyKiai.barGlowAlpha,
+          glow: fx.legacyKiai.glow?.alpha ?? null,
+          width: fx.legacyKiai.glow?.widthPx ?? null,
+          glowHit: fx.legacyKiai.glow?.scaleHitMs ?? null,
+          flash: fx.hits[0]?.legacyKiaiAlpha ?? null,
+          judged: fx.hits[0]?.judgedAtMs ?? null,
+        })
         if (!w.__recStop) requestAnimationFrame(loop)
       }
       requestAnimationFrame(loop)
@@ -642,6 +650,7 @@ test('39j kiai：右条光 ±|dt|/200、taiko-glow 淡入 |dt|/100 / 淡出 |dt|
       bar: number | null
       glow: number | null
       width: number | null
+      glowHit: number | null
       flash: number | null
       judged: number | null
     }
@@ -682,15 +691,29 @@ test('39j kiai：右条光 ±|dt|/200、taiko-glow 淡入 |dt|/100 / 淡出 |dt|
     expect(glowFalling).toBeGreaterThan(0)
 
     // kiai 中命中：判定那一刻放大到 0.95，80 ms OutQuad 收回到 0.8（`taiko-glow` 200 px 原生 × 缩放 × 单位）。
-    const judged = frames.find((f) => f.judged !== null)?.judged
-    expect(judged, '2200 的音符应被命中判定').toBeTruthy()
+    // 47m：一条读数里 `t` 与 `width` 出自最近一次 render，`judged` 却是 ruleset 的实况状态（渲染器自挂的按键监听同步判定，判定时刻取按键事件的时刻）。
+    // 按键落在一次 render 之后、读数之前时，这一条会把新判定和那次 render 的静止宽度凑在一起。所以宽度只按「这次 render 实际用来算缩放的命中时刻」比
+    // （钩子 `legacyKiai.glow.scaleHitMs`，录成 `glowHit`），期望值仍由这里手写的官方曲线给出。
+    // 产品延迟另由下面一条约束：判定第一次出现在读数里之后，从第二条录到的帧起（τ < 80 ms 时）render 必须已经按这次判定放大，晚超过一帧就红。
+    const firstJudged = frames.findIndex((f) => f.judged !== null)
+    expect(firstJudged, '2200 的音符应被命中判定').toBeGreaterThanOrEqual(0)
+    const judged = frames[firstJudged]!.judged!
+    const first = frames[firstJudged]!
+    test.info().annotations.push({ type: '47m 判定首帧', description: JSON.stringify({ tau: +(first.t - judged).toFixed(2), renderSawHit: first.glowHit === judged, width: first.width }) })
     let pulsed = 0
-    for (const f of frames) {
-      const tau = f.t - judged!
-      const scale = tau >= 0 && tau < 80 ? 0.8 + 0.15 * (1 - outQuad(tau / 80)) : 0.8
-      expect(Math.abs(f.width! - 200 * scale * L.unit), `t = ${f.t.toFixed(1)}（判定后 ${tau.toFixed(1)} ms）：taiko-glow 宽 ${f.width}，应为 ${200 * scale * L.unit}`).toBeLessThan(1.5)
-      if (tau >= 0 && tau < 80 && scale > 0.8) pulsed++
-    }
+    frames.forEach((f, i) => {
+      const tau = f.t - judged
+      // kiai 中只有这一个命中：render 用到的命中时刻要么没有，要么就是它，且不会早于读数里出现这次判定。
+      if (i < firstJudged) expect(f.glowHit, `t = ${f.t.toFixed(1)}：判定还没出现在读数里，render 不应已有 kiai 命中（读到 ${f.glowHit}）`).toBeNull()
+      else expect(f.glowHit === null || f.glowHit === judged, `t = ${f.t.toFixed(1)}：render 用来算缩放的命中时刻 ${f.glowHit}，应为 null 或判定时刻 ${judged}`).toBe(true)
+      if (i > firstJudged && tau >= 0 && tau < 80) {
+        expect(f.glowHit, `t = ${f.t.toFixed(1)}（判定后 ${tau.toFixed(1)} ms，判定出现在读数里之后第 ${i - firstJudged + 1} 条帧）：render 还没按这次判定放大，晚了超过一帧`).toBe(judged)
+      }
+      const hitTau = f.glowHit === null ? null : f.t - f.glowHit
+      const scale = hitTau !== null && hitTau >= 0 && hitTau < 80 ? 0.8 + 0.15 * (1 - outQuad(hitTau / 80)) : 0.8
+      expect(Math.abs(f.width! - 200 * scale * L.unit), `t = ${f.t.toFixed(1)}（判定后 ${tau.toFixed(1)} ms，render 用的命中 ${f.glowHit}）：taiko-glow 宽 ${f.width}，应为 ${200 * scale * L.unit}`).toBeLessThan(1.5)
+      if (scale > 0.8) pulsed++
+    })
     expect(pulsed, '命中后的 80 ms 内至少录到一帧放大').toBeGreaterThan(0)
 
     // 旧版音符圈的 kiai 闪：kiai 拍（提前量 0）上 0.3，接 `FadeOut(max(80, 拍长 − 80) = 420 ms, OutSine)`；非 kiai 的拍不闪。

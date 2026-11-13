@@ -95,6 +95,8 @@ interface RunSetup {
   readonly chips: readonly string[]
   /** 要勾上 Adjust pitch 的 mod（大写缩写）。 */
   readonly adjustPitch?: string
+  /** 49d：要改的数值设置（大写缩写、设置键、值），在定制区里填。 */
+  readonly settings?: readonly { readonly acronym: string; readonly key: string; readonly value: number }[]
 }
 
 /** 首页 → 选歌页 → 导入 → Mods 浮层点芯片（→ 展开定制区勾 Adjust pitch）→ 开局 → 等起播。 */
@@ -109,13 +111,18 @@ async function startRun(page: Page, oszBuffer: Buffer, name: string, setup: RunS
       await el.click()
       await expect(el).toHaveClass(/active/)
     }
-    if (setup.adjustPitch) {
+    if (setup.adjustPitch || (setup.settings?.length ?? 0) > 0) {
       // 先点芯片再展开：选中集合一变定制区就收起（官方 `ModCustomisationPanel.cs:170-173`）。展开方式同 22i：鼠标移到头部上。
       await page.getByTestId('mod-customisation-header').hover()
       await expect(page.getByTestId('mod-customisation')).toHaveAttribute('data-expanded', 'true')
+    }
+    if (setup.adjustPitch) {
       const toggle = page.getByTestId(`mod-setting-${setup.adjustPitch.toLowerCase()}-adjust_pitch`)
       await expect(toggle).not.toBeChecked() // 官方默认不变调（`ModDoubleTime.cs:32-33`、`ModHalfTime.cs:32-33`）
       await toggle.setChecked(true)
+    }
+    for (const s of setup.settings ?? []) {
+      await page.getByTestId(`mod-setting-${s.acronym.toLowerCase()}-${s.key}`).fill(String(s.value))
     }
     await closeSongSelectMods(page)
   }
@@ -195,6 +202,12 @@ const PITCH_CASES: ReadonlyArray<{ title: string; setup: RunSetup; expectedRatio
   { title: 'DT + Adjust pitch（变调）', setup: { chips: ['dt'], adjustPitch: 'DT' }, expectedRatio: 1.5, tempo: 1 },
   { title: 'HT 默认（不变调）', setup: { chips: ['ht'] }, expectedRatio: 1, tempo: 0.75 },
   { title: 'HT + Adjust pitch（变调）', setup: { chips: ['ht'], adjustPitch: 'HT' }, expectedRatio: 0.75, tempo: 1 },
+  // 49d：NC / DC 的 Frequency 钉在默认速率（1.5 / 0.75），Tempo = 速度 ÷ 默认速率（`ModNightcore.cs:41-58`、`ModDaycore.cs:31-48`）：
+  // 默认速度时就是 Frequency 1.5 / 0.75、不伸缩（与 49d 之前相同）；速度改了，音高仍是默认速率的音高，差额由时间伸缩补。
+  { title: 'NC 默认（速度 1.5：Frequency 1.5、不伸缩）', setup: { chips: ['nc'] }, expectedRatio: 1.5, tempo: 1 },
+  { title: 'NC 速度 1.2（Frequency 钉 1.5、Tempo 0.8）', setup: { chips: ['nc'], settings: [{ acronym: 'NC', key: 'speed_change', value: 1.2 }] }, expectedRatio: 1.5, tempo: 0.8 },
+  { title: 'DC 默认（速度 0.75：Frequency 0.75、不伸缩）', setup: { chips: ['dc'] }, expectedRatio: 0.75, tempo: 1 },
+  { title: 'DC 速度 0.6（Frequency 钉 0.75、Tempo 0.8）', setup: { chips: ['dc'], settings: [{ acronym: 'DC', key: 'speed_change', value: 0.6 }] }, expectedRatio: 0.75, tempo: 0.8 },
 ]
 
 for (const c of PITCH_CASES) {
@@ -311,6 +324,30 @@ test('判定：DT 时间伸缩（默认）与不伸缩（Adjust pitch）两局�
       expect(Math.abs(gap), `${label} 第 ${i} 个物件：判定时钟比可听位置 ${gap >= 0 ? '快' : '慢'} ${Math.abs(gap).toFixed(1)} ms`).toBeLessThanOrEqual(ALLOWABLE_ERROR_MS)
     })
   }
+  expect(errors).toEqual([])
+})
+
+// 49d：NC 速度 1.2（Frequency 1.5 × Tempo 0.8，总速率 1.2）。判定时钟的读数仍按总速率 1.2 前进，可听位置（出声 source 的起播参数还原、伸缩音轨上乘回 tempo）与它的差
+// 同样只剩帧间插值残差；每条判定记着的 `gameplayRate` 是 1.2。
+test('判定：NC 速度 1.2（Frequency 1.5、Tempo 0.8）按音轨时基点下去，每条 gameplayRate = 1.2，判定时钟与可听位置的差在插值容差内', async ({ browser, baseURL }) => {
+  test.setTimeout(120_000)
+  const errors: string[] = []
+  const context = await browser.newContext({ baseURL: baseURL ?? undefined })
+  const page = await context.newPage()
+  errors.push(...collectPageErrors(page))
+  await installTrackTimeCapture(page)
+  const r = await playJudgeRun(page, { chips: ['nc'], settings: [{ acronym: 'NC', key: 'speed_change', value: 1.2 }] }, 'nc-1.2')
+  await context.close()
+  test.info().annotations.push({
+    type: 'reading',
+    description: `NC 1.2：偏移 [${r.events.map((e) => e.timeOffsetMs.toFixed(1)).join(', ')}]；派发超出 [${r.overshoots.map((o) => o.toFixed(1)).join(', ')}]`,
+  })
+  expect(r.events.length).toBe(JUDGE_CIRCLES.length)
+  for (const e of r.events) expect(e.gameplayRate).toBeCloseTo(1.2, 9)
+  r.events.forEach((e, i) => {
+    const gap = e.timeOffsetMs - r.overshoots[i]!
+    expect(Math.abs(gap), `NC 1.2 第 ${i} 个物件：判定时钟比可听位置 ${gap >= 0 ? '快' : '慢'} ${Math.abs(gap).toFixed(1)} ms`).toBeLessThanOrEqual(ALLOWABLE_ERROR_MS)
+  })
   expect(errors).toEqual([])
 })
 

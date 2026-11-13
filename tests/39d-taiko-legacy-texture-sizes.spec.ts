@@ -314,19 +314,22 @@ test('taiko 大鼓：taiko-big 贴图存在时优先使用它自己的显示尺�
 
   const centreX = Math.round(box.left + layout.hitTargetX)
   const centreY = Math.round(box.top + layout.barTop + layout.barHeight / 2)
+  // 48f：量竖直游程，不量横向。没代理的物件层在输入鼓区域右缘（180 单位）被裁（官方 `TaikoPlayfield.cs:134-141` 的 `Masking = true`）。
+  // 这颗大鼓在命中点（256 单位）上直径约 171 单位，左缘落在约 170 单位，左边约 10 单位被裁掉（官方同样裁），横向游程因此不再是直径。
+  // 竖直方向：条带高 200 单位，鼓点上下都在条带之内，不受裁切。
   const scanMargin = Math.max(60, expectedDiameter)
-  const xStart = Math.max(0, Math.round(centreX - scanMargin))
-  const xEnd = Math.min(decoded.width - 1, Math.round(centreX + scanMargin))
-  const run = scanHorizontalRun(decoded, centreY, xStart, xEnd, isDrumColour)
+  const yStart = Math.max(0, Math.round(centreY - scanMargin))
+  const yEnd = Math.min(decoded.height - 1, Math.round(centreY + scanMargin))
+  const run = scanVerticalRun(decoded, centreX, yStart, yEnd, isDrumColour)
 
-  expect(run, `y=${centreY} 应扫到鼓点颜色 ${expectedRgb} 的连续游程，实际没扫到`).not.toBeNull()
+  expect(run, `x=${centreX} 应扫到鼓点颜色 ${expectedRgb} 的竖直连续游程，实际没扫到`).not.toBeNull()
 
   const actualDiameter = run!.end - run!.start + 1
   const tolerancePx = Math.max(4, 4)
   const normalSizeFallbackDiameter = diameter // 若误判成没有 taiko-big、走默认皮肤几何回落
   expect(
     Math.abs(actualDiameter - expectedDiameter) <= tolerancePx,
-    `大鼓真实渲染直径应 ≈ ${expectedDiameter.toFixed(1)}px（taiko-big 贴图原生 ${BIG_NATIVE} × diameter(${diameter.toFixed(1)})/128，diameter 已含 STRONG_SCALE），实际 ${actualDiameter}px（游程 ${run!.start}-${run!.end}）——若 ≈ ${normalSizeFallbackDiameter.toFixed(1)}px 说明没有找到/没有使用 taiko-big 贴图`,
+    `大鼓真实渲染直径应 ≈ ${expectedDiameter.toFixed(1)}px（taiko-big 贴图原生 ${BIG_NATIVE} × diameter(${diameter.toFixed(1)})/128，diameter 已含 STRONG_SCALE），实际 ${actualDiameter}px（竖直游程 ${run!.start}-${run!.end}）——若 ≈ ${normalSizeFallbackDiameter.toFixed(1)}px 说明没有找到/没有使用 taiko-big 贴图`,
   ).toBe(true)
 
   expect(errors).toEqual([])

@@ -135,6 +135,22 @@ export interface JukeboxSnapshot {
 
 type Listener = (snapshot: JukeboxSnapshot) => void
 
+/**
+ * 49e：点唱机当前曲目的调整——官方 `MusicController` 打开 `ApplyModTrackAdjustments` 时对当前曲目套的那一份（`MusicController.cs:555-591`）：
+ * 速率（DT / HT / NC / DC 的速度、AS 的初始速率）与速率是加在 Frequency（音高随速度变）还是 Tempo（变速不变调）上。
+ * 点唱机自己不知道 mod；谁在显示选歌页（`SongSelect.svelte`）谁按已选 mod 求出这一份（`modSettingsConsumers.ts` 的 `previewTrackAdjustmentOf`），
+ * 离开屏幕时用 `null` 还原。
+ */
+export interface JukeboxTrackAdjustment {
+  /** 播放速率；1 = 原速。 */
+  readonly rate: number
+  /** 变速时保持音高：真 = 变速不变调（Tempo），假 = 音高随速率变（Frequency）。 */
+  readonly preservePitch: boolean
+}
+
+/** 没有调整：原速、保持音高（`HTMLMediaElement.preservesPitch` 的缺省，1 倍时与是否保持无差别）。 */
+const NO_ADJUSTMENT: JukeboxTrackAdjustment = { rate: 1, preservePitch: true }
+
 /** `HTMLAudioElement` 播放所需的最小接口，供测试注入假实现——node 环境没有真实 `Audio`/
  *  `URL.createObjectURL`。生产环境用真实全局对象。 */
 export interface JukeboxAudioHost {
@@ -147,6 +163,10 @@ export interface JukeboxAudioHost {
      *  是 `previewTime`（`Track.RestartPoint`），不是曲目起点 0，`HTMLAudioElement.loop` 原生只会
      *  循环回 0，因此手动监听 `ended` 自己 seek 回预览起点再重新 `play()`。 */
     addEventListener(type: 'ended', listener: () => void): void
+    /** 49e：播放速率（1 = 原速）。`HTMLMediaElement.playbackRate`；当前曲目调整（`setTrackAdjustment`）经它生效。 */
+    playbackRate: number
+    /** 49e：变速时保持音高（真 = 变速不变调；假 = 音高随速率变）。`HTMLMediaElement.preservesPitch`。 */
+    preservesPitch: boolean
     /** 38c（DEBTS D88）：`#teardownElement()` 释放元素时摘掉 `src`，见那里的注释。 */
     removeAttribute(name: 'src'): void
     /** 38c（DEBTS D88）：摘掉 `src` 之后调用，中止仍在进行的取流、把元素复位（见 `#teardownElement()`）。 */
@@ -292,6 +312,8 @@ export class JukeboxPlayer {
   #selectionLocked = false
   /** 38g（DEBTS D178）：官方 `MusicController.AllowTrackControl`。默认真；只有壳层经 `setTrackControlAllowed()` 置值。 */
   #trackControlAllowed = true
+  /** 49e：当前曲目调整，见 `JukeboxTrackAdjustment`。对正在播 / 暂停中的元素与之后每首新曲目都生效，不随换曲清掉。 */
+  #adjustment: JukeboxTrackAdjustment = NO_ADJUSTMENT
 
   private readonly listeners = new Set<Listener>()
 
@@ -352,6 +374,24 @@ export class JukeboxPlayer {
     if (this.#trackControlAllowed === allowed) return
     this.#trackControlAllowed = allowed
     this.#emit()
+  }
+
+  /** 49e：置 / 清当前曲目的调整（`null` = 原速、保持音高）。立即作用于正在播或暂停中的元素（`playbackRate` 改了不会重新开播、不动位置），之后每首新曲目建好元素时同样带上。
+   *  官方出处：`SongSelect.cs:132` `ApplyModTrackAdjustments => true`；`MusicController.cs:555-591` 打开时对当前曲目套所有 `IApplicableToTrack` mod；
+   *  `OsuScreen.cs:200-230` 进出屏幕各自恢复——离开选歌页的那一端清除，由调用方（`SongSelect.svelte`）负责。 */
+  setTrackAdjustment(adjustment: JukeboxTrackAdjustment | null): void {
+    this.#adjustment = adjustment ?? NO_ADJUSTMENT
+    if (this.#element) this.#applyAdjustment(this.#element)
+  }
+
+  get trackAdjustment(): JukeboxTrackAdjustment {
+    return this.#adjustment
+  }
+
+  /** 把当前调整写到元素上。`preservesPitch` 先于 `playbackRate` 写：改速率时浏览器按当时的 `preservesPitch` 决定变不变调。 */
+  #applyAdjustment(element: JukeboxElement): void {
+    element.preservesPitch = this.#adjustment.preservePitch
+    element.playbackRate = this.#adjustment.rate
   }
 
   /** 官方 `beatmap.Disabled || !AllowTrackControl`（`MusicController.cs:244`、`:348`）：换曲类入口的统一前置条件。 */
@@ -605,6 +645,7 @@ export class JukeboxPlayer {
     this.#currentStartSeconds = startSeconds
     const element = this.#host.createElement(url)
     element.currentTime = startSeconds
+    this.#applyAdjustment(element) // 49e：新曲目带当前调整（选歌页按已选 mod 设的速率与变调方式）
     element.addEventListener('ended', () => {
       if (myGeneration !== this.#generation) return // 已被更晚一次调用取代，不要复活一个过期的循环
       element.currentTime = startSeconds
