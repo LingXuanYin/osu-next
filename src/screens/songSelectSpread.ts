@@ -141,10 +141,11 @@ export interface StandaloneSpread {
 }
 
 /**
- * .NET `List<double>.BinarySearch(value)`（`Array.BinarySearch` 的非泛型比较路径）：找不到返回 `~应插入位置`；有重复值时返回的是
- * 二分过程中**先碰到**的那一个，不一定是第一个——`Math.Clamp(… − 5)` 之后差别通常抹平，但单测按这个精确语义写。
+ * .NET `List<double>.BinarySearch(value)`（`Array.BinarySearch` 的非泛型比较路径；选歌列表按 `CarouselYPosition` 找起止下标用的是同一个，`Carousel.cs:1057-1065`）：
+ * 找不到返回 `~应插入位置`；有重复值时返回的是二分过程中**先碰到**的那一个，不一定是第一个——逐行照 `ArraySortHelper` 的写法来，
+ * 免得边界恰好等于某个顶时差一项；单测按这个精确语义写。`songSelectTraversal.ts` 也用它。
  */
-export function dotnetBinarySearch(sorted: readonly number[], value: number): number {
+export function dotnetBinarySearch(sorted: ArrayLike<number>, value: number): number {
   let lo = 0
   let hi = sorted.length - 1
   while (lo <= hi) {

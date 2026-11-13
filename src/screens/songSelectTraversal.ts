@@ -30,6 +30,7 @@
 import { scrollFocusIndex } from './songSelectCarousel.ts'
 import type { CarouselItem, CarouselModel, Expansion, ScrollFocus, SelectionState } from './songSelectCarousel.ts'
 import type { CarouselGeometry, CarouselLayout } from './songSelectLayout.ts'
+import { dotnetBinarySearch } from './songSelectSpread.ts'
 
 export type TraversalDir = -1 | 1
 
@@ -306,23 +307,6 @@ function itemTops(model: CarouselModel, visible: readonly number[], layout: Pick
   return out
 }
 
-/**
- * .NET `List<T>.BinarySearch(item)`（`Carousel.cs:1057-1065`，按 `CarouselYPosition` 比较）：命中返回命中的下标，未命中返回插入点的按位取反。
- * 命中重复值时返回哪一个由二分的路径决定，所以逐行照 `ArraySortHelper` 的写法来，免得边界恰好等于某个顶时差一项。
- */
-function binarySearch(sorted: Float64Array, value: number): number {
-  let lo = 0
-  let hi = sorted.length - 1
-  while (lo <= hi) {
-    const i = lo + ((hi - lo) >> 1)
-    const order = sorted[i]! < value ? -1 : sorted[i]! > value ? 1 : 0
-    if (order === 0) return i
-    if (order < 0) lo = i + 1
-    else hi = i - 1
-  }
-  return ~lo
-}
-
 /** 官方 `DistanceOffscreenToPreload = 100`（`BeatmapCarousel.cs:98`），单位同面板高度（选歌页单位）；调用方传 `CAROUSEL_PRELOAD_UNITS × u` 作 `preloadPx`。 */
 export const CAROUSEL_PRELOAD_UNITS = 100
 
@@ -354,9 +338,9 @@ export function displayRange(input: DisplayRangeInput): DisplayRange {
   const upperBound = scrollTop - bleedTop - geometry.vhh - preloadPx
   const bottomBound = scrollTop - bleedTop + geometry.vhh + preloadPx
   const tops = itemTops(model, visible, layout)
-  let firstIndex = binarySearch(tops, upperBound)
+  let firstIndex = dotnetBinarySearch(tops, upperBound)
   if (firstIndex < 0) firstIndex = ~firstIndex
-  let lastIndex = binarySearch(tops, bottomBound)
+  let lastIndex = dotnetBinarySearch(tops, bottomBound)
   if (lastIndex < 0) lastIndex = ~lastIndex
   return { first: Math.max(0, firstIndex - 1), last: Math.max(0, lastIndex - 1) }
 }
