@@ -1,6 +1,6 @@
 # 49d：NC / DC 非默认速度时 tempo 与 frequency 没分开调；WU / WD / AS 保持音高路径未做
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement · **区域**：mods
 **来源**：（23c）NC / DC 非默认速度时官方 tempo 与 frequency 分开调（ModNightcore.cs:41-58）；WU / WD / AS 的保持音高路径未做；收尾批量开票 2026-11-13，leader roster
@@ -57,3 +57,5 @@ NC / DC 不论速度设为多少，整个速率都加在音轨的 Frequency（�
 **Out of scope:**
 - WU / WD / AS 关掉 `AdjustPitch` 的时间伸缩（已知偏离：预渲染只能按一个固定倍数伸缩，WU / WD 的速率随时间变，AS 的速率取决于实时命中；实时伸缩路线 23c 已因判定时钟对齐否决，记在变速不变调的技术记录里）。
 - 选歌页预览音乐的 mod 速率。
+
+- 2026-11-14 leader 关票：并入集成分支 `5e7b5ec7`。impl/c-ss1：NC / DC 的 Tempo = 速度 ÷ 默认速率（modSettingsConsumers.test.mts、AudioClock.test.mts 先红）；23c 13/13。并入后 check 9091/9091。

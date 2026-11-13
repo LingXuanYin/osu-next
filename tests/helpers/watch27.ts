@@ -345,13 +345,14 @@ export async function progressPointFor(page: Page, timeMs: number, firstMs: numb
   return { x: box.x + rel * box.width, y: box.y + box.height / 2 }
 }
 
-/** 把指针移到右缘，等回放面板展开到 290 px（`ReplaySettingsOverlay.cs:120-128`）。 */
+/** 把指针移到右缘，等回放面板展开到 290 个官方单位宽（`ReplaySettingsOverlay.cs:24-28`、`:120-128`；50a：单位 = min(宽 / 1024, 高 / 768) 个屏幕像素，与 HUD 同一个量）。 */
 export async function expandWatchPanel(page: Page): Promise<void> {
   const viewport = page.viewportSize()
   if (!viewport) throw new Error('没有视口尺寸')
   await page.mouse.move(viewport.width - 4, viewport.height / 2)
   await expect(page.getByTestId('watch-controls')).toHaveAttribute('data-expanded', 'true')
-  await expect.poll(async () => (await page.getByTestId('watch-controls').boundingBox())?.width ?? 0).toBeCloseTo(290, 0)
+  const unit = Math.min(viewport.width / 1024, viewport.height / 768)
+  await expect.poll(async () => (await page.getByTestId('watch-controls').boundingBox())?.width ?? 0).toBeCloseTo(290 * unit, 0)
 }
 
 /** 经滑块的 `input` 事件设倍速（`<input type="range">` 不能 `fill`）。 */
