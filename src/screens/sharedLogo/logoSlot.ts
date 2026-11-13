@@ -79,23 +79,6 @@ export function createLogoRegistry(): LogoRegistry {
   }
 }
 
-const defaultRegistry = createLogoRegistry()
-
-/** 认领 logo 的占位（默认登记）。 */
-export function claimLogo(slot: LogoSlot): LogoClaim {
-  return defaultRegistry.claim(slot)
-}
-
-/** 交接层报告本帧的 logo（默认登记）。 */
-export function reportLogoFrame(frame: LogoFrame): void {
-  defaultRegistry.report(frame)
-}
-
-/** 当前 owner（默认登记）。 */
-export function currentLogoOwner(): LogoOwner | null {
-  return defaultRegistry.owner()
-}
-
 /** 点击门：只有点击输入、未禁用、且 logo 透明度大于 0.2 时才算点击开局（OsuLogo.cs:383）。 */
 export function acceptsLogoClick(slot: Pick<LogoSlot, 'input' | 'disabled'>, alpha: number): boolean {
   return slot.input === 'click' && !slot.disabled && alpha > LOGO_POINTER_MIN_ALPHA
