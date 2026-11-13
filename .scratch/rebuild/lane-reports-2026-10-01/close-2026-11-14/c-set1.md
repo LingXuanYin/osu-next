@@ -52,11 +52,12 @@
   - `46a-a11y` :393（选歌页焦点环，不经过设置抽屉）、:975（成绩卡焦点环）：见下。
 - 第 2 轮（`c-set1/49y-regression-2.txt`，49y + 46a + 32e，29 条）：26 过、3 红（49y 子面板 2560×1440 三个带 1 px 描边的锚点差 1.75 px → 改成量去掉边框的高；46a :393、:975）。
 - 末轮：49y 2/2 过（`c-set1/49y-after-final.txt`）。
+- 末轮补跑（行高改动之后的最终构建；`c-set1/49y-regression-final.txt`）：32c、32d、32f、46c、46i、39c-skin-manage 共 75 条，74 过、1 红：32c B「抽屉进场动画时长 600 ms」读到空的动画列表（`expect.poll` 第一次取样时 600 ms 的进场已经走完）。这条在第 1 轮回归里过；本票没碰进场过渡（`App.svelte` 的 `settingsDrawerIn` 与 `.settings-overlay` 未改）。同一构建单跑 ×3 全过（`c-set1/49y-32c-B-x3.txt`）⇒ 判为负载下的取样时序间歇。
 - 46a 两条的定性（基线 = `tools/local/mut-copy.mjs` 建的副本，五个改过的源文件换回 9fd43737）：
   - :975（成绩卡焦点环）：基线副本上同样红过一次（`c-set1/49y-baseline-46a.txt`，`page.screenshot` 30 s 超时），另一次整份 46a 在基线上 24/24 过（`c-set1/49y-baseline-46a-full.txt`）⇒ 两边都是间歇。
   - :393（选歌页焦点环）：本分支单跑 ×3 是 2 过 1 红（`c-set1/49y-46a-393-branch-x3.txt`），基线 2/2 过。红的那次 trace：48 次 Tab 共 5.6 s，之后对 `sort-direction` 的 `evaluate` 挂了 20 多 s 直到超时，而失败现场的页面快照里「升序」按钮在（`error-context.md`）⇒ 是页面主线程卡住，不是元素没了。这条用例全程在选歌页、不打开设置抽屉；本票改的三个组件只在抽屉里挂载，`app.css` 与 `Dropdown.svelte` 只改了注释，选歌页的 DOM 与样式与基线逐字节相同。判为间歇（与本票无关），样本小，请远端全量时留意这条。
 
-32c、32d、32f、46c、46i、09b、20b、32b、32e、33a、33c、38f、39c-skin-manage、44a、44e、46d2b、05b-overlay-gating 全过。
+32c（B 见上）、32d、32f、46c、46i、09b、20b、32b、32e、33a、33c、38f、39c-skin-manage、44a、44e、46d2b、05b-overlay-gating 全过。`npm run check` 退出 0（9043/9043，末 20 行 `c-set1/check-tail20.txt`，提交后的树上又跑一遍同样退出 0）。
 
 ### impeccable
 
