@@ -787,9 +787,11 @@ test.describe('16e 回放设置面板：视觉、音频两组', () => {
     const visual = await box(page, 'replay-settings-group-visual')
     const audio = await box(page, 'replay-settings-group-audio')
     expect(visual.x, '与「播放」组左缘对齐').toBeCloseTo(playback.x, 0)
-    expect(visual.width, '组宽 270').toBeCloseTo(270, 0)
-    expect(visual.y - (playback.y + playback.height), '组间距 20').toBeCloseTo(20, 0)
-    expect(audio.y - (visual.y + visual.height), '组间距 20').toBeCloseTo(20, 0)
+    // 50a：回放面板的单位是 HUD 单位 u = min(宽 / 1024, 高 / 768)（默认视口 1280 × 720 下是 0.9375），长度 = 官方单位数 × u。
+    const u = Math.min(1280 / 1024, 720 / 768)
+    expect(visual.width, '组宽 270·u').toBeCloseTo(270 * u, 0)
+    expect(visual.y - (playback.y + playback.height), '组间距 20·u').toBeCloseTo(20 * u, 0)
+    expect(audio.y - (visual.y + visual.height), '组间距 20·u').toBeCloseTo(20 * u, 0)
     const itemIds = async (id: string): Promise<(string | null)[]> =>
       page.locator(`[data-testid="replay-settings-group-${id}"] .lsi`).evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
     expect(await itemIds('visual')).toEqual([
@@ -806,7 +808,7 @@ test.describe('16e 回放设置面板：视觉、音频两组', () => {
     // 拖视觉组里的滑条，指针拖出面板：面板保持展开（`ExpandingContainer` 拖着滑块不收）；松手后收起。
     await page.getByTestId('replay-setting-background-dim-input').scrollIntoViewIfNeeded()
     const input = await box(page, 'replay-setting-background-dim-input')
-    const nubX = input.x + 25 + (input.width - 50) * 0.7
+    const nubX = input.x + 25 * u + (input.width - 50 * u) * 0.7 // 50a：nub 宽 50·u
     const y = input.y + input.height / 2
     await page.mouse.move(nubX, y)
     await page.mouse.down()
