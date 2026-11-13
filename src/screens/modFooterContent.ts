@@ -8,7 +8,7 @@
 //   · `Overlays/Mods/ModSelectOverlay.cs:262-280`        预选：缩写或名称与搜索词完全相等（不分大小写）者优先，否则第一个可见 mod；搜索词为空则没有预选。
 //   · `Overlays/Mods/ModSelectOverlay.cs:601-610`        DeselectAllMods：搜索框没有焦点、定制区收起时才触发页脚的「全部取消」。
 
-import { roundDisplayValue } from './songSelectDetails.ts'
+import { roundHalfToEven } from '../scoring/mathUtils.ts'
 import { slotMatches } from './songSelectKeys.ts'
 import type { GlobalActionId, PhysicalKey, Slot } from '../settings/keybinds.ts'
 
@@ -40,7 +40,7 @@ export function formatAttributeValue(value: number): string {
 
 /** `FormatUtils.RoundBPM`：`(int)Math.Round(baseBpm * rate)`（C# 默认舍入，中点向偶数）。 */
 export function roundBpm(baseBpm: number, rate: number): number {
-  return roundDisplayValue(baseBpm * rate)
+  return roundHalfToEven(baseBpm * rate)
 }
 
 /** `count.ToLocalisableString("0 BPM")`。 */
