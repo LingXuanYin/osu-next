@@ -5,8 +5,9 @@
 //     volume.Adjust(action)，允许按键重复（:1592-1594），也在 intro 门之前；其余动作 `e.Repeat` 不处理（:1597-1599）；
 //     `introScreen == null` 不处理（:1602）——门之后的是 ToggleMute / NextVolumeMeter / PreviousVolumeMeter（:1606-1609）、
 //     ToggleFPSDisplay（:1611）、ToggleGameplayMouseButtons（:1624）。
-//   · 不在 OsuGame.OnPressed 里的几个由各自的处理器收，没有 intro 门：截图 `ScreenshotManager.cs:64-78`（Repeat 不处理）、
-//     工具栏按钮的热键 `ToolbarButton.cs:195-204`（`!e.Repeat` 才 TriggerClick，ToggleNotifications / ToggleSettings 是按钮的 Hotkey）、
+//   · 不在 OsuGame.OnPressed 里的几个由各自的处理器收，没有 intro 门：
+//     工具栏按钮的热键 `ToolbarButton.cs:195-204`（`!e.Repeat` 才 TriggerClick，ToggleNotifications / ToggleSettings 是按钮的 Hotkey，
+//     ToggleNowPlaying 是音乐按钮的 Hotkey，`ToolbarMusicButton.cs:30`）、
 //     工具栏自己的 ToggleToolbar `Toolbar.cs:301-315`、音乐热键 `MusicKeyBindingHandler.cs:34-68`、
 //     框架热键 Ctrl+F7 `osu.Framework/Input/FrameworkActionContainer.cs`（Prioritised、Exact 匹配、写死不可改键）与 `Game.cs:398-405`。
 //   · `osu.Game/Input/Bindings/GlobalActionContainer.cs`：默认键 :101-237；分类优先级 :35-45（general →
@@ -45,7 +46,6 @@ export const GLOBAL_ACTION_RULES: readonly GlobalActionRule[] = [
   { action: 'cycleFrameSync', category: 'framework', allowRepeat: false, needsReady: false },
   { action: 'toggleToolbar', category: 'general', allowRepeat: true, needsReady: false },
   { action: 'toggleGameplayMouseButtons', category: 'general', allowRepeat: false, needsReady: true },
-  { action: 'takeScreenshot', category: 'general', allowRepeat: false, needsReady: false },
   { action: 'toggleFpsDisplay', category: 'general', allowRepeat: false, needsReady: true },
   // 39l：皮肤三键，同在 intro 门之后（OsuGame.cs:1636-1657）。官方编辑器开着时不处理，本仓没有皮肤编辑器。
   { action: 'randomSkin', category: 'general', allowRepeat: false, needsReady: true },
@@ -59,6 +59,7 @@ export const GLOBAL_ACTION_RULES: readonly GlobalActionRule[] = [
   { action: 'musicPrev', category: 'audioControl', allowRepeat: false, needsReady: false },
   { action: 'musicNext', category: 'audioControl', allowRepeat: false, needsReady: false },
   { action: 'musicPlay', category: 'audioControl', allowRepeat: false, needsReady: false },
+  { action: 'toggleNowPlaying', category: 'overlays', allowRepeat: false, needsReady: false },
   { action: 'toggleSettings', category: 'overlays', allowRepeat: false, needsReady: false },
   { action: 'toggleNotifications', category: 'overlays', allowRepeat: false, needsReady: false },
 ]

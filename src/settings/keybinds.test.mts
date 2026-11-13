@@ -31,12 +31,12 @@ import {
 // 默认绑定表：osu!/taiko/catch（逐条核对官方源码，出处见 keybinds.ts 文件头注释）
 // ---------------------------------------------------------------------------------------------
 
-test('osu! 默认绑定：LeftButton=Z/鼠标左键，RightButton=X/鼠标右键，Smoke=C（仅 1 槽）', () => {
+test('osu! 默认绑定：LeftButton=Z/鼠标左键，RightButton=X/鼠标右键；没有 Smoke（spec Out of Scope，Q35）', () => {
   const defaults = rulesetDefaults({ ruleset: 'osu', variant: 1 })
   const byAction = new Map(defaults.map((d) => [d.action, d.slots]))
   assert.deepEqual(byAction.get('leftButton'), [chord('z'), chord('mouseleft')])
   assert.deepEqual(byAction.get('rightButton'), [chord('x'), chord('mouseright')])
-  assert.deepEqual(byAction.get('smoke'), [chord('c')])
+  assert.deepEqual([...byAction.keys()], ['leftButton', 'rightButton'], '只有这两个动作，没有 Smoke')
 })
 
 test('taiko 默认绑定：边/中各两槽，第二槽只有部分动作有值', () => {

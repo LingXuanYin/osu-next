@@ -2,10 +2,41 @@
 // 只读 `types.ts` 的数据，不碰渲染与时钟。段 C 的 `Gameplay.svelte` 用它们判定：故事板要不要建、
 // 画布是几比几、静态背景要不要让位给故事板里的同名图。
 
-import type { CommandGroup, Storyboard, StoryboardElement, StoryboardSprite } from './types.ts'
+import type { Command, CommandGroup, Storyboard, StoryboardElement, StoryboardSprite } from './types.ts'
 
 function groupHasCommands(group: CommandGroup): boolean {
   return (Object.values(group) as readonly (readonly unknown[])[]).some((list) => list.length > 0)
+}
+
+/** 命令组里所有通道的命令跨度：最早的开始与最晚的结束；一条命令都没有时为 `null`。求值（循环周期、生命周期）与解析（`latestEventTime`）共用这一份。 */
+export function commandGroupSpan(group: CommandGroup): { start: number; end: number } | null {
+  let span: { start: number; end: number } | null = null
+  for (const list of Object.values(group) as readonly (readonly Command<unknown>[])[]) {
+    for (const c of list) {
+      if (span === null) span = { start: c.startTime, end: c.endTime }
+      else {
+        if (c.startTime < span.start) span.start = c.startTime
+        if (c.endTime > span.end) span.end = c.endTime
+      }
+    }
+  }
+  return span
+}
+
+/** 官方 `StoryboardSprite.EndTimeForDisplay`：自身命令组的最晚结束时间，与每个循环组
+ *  "循环起点（含循环体内最早相对开始时间的偏移）+ 循环体自身跨度×总迭代数"取最大值——
+ *  循环体如果不是从相对时间 0 开始（例如第一条命令在 loop 内相对 200ms 才起步），
+ *  这个偏移不能省略，否则算出的收尾时间会系统性偏晚。没有任何命令时为 `null`。
+ *  精灵与视频共用（都有 `commands` 与 `loops`）；触发组不算（官方只看 `Commands` 与 `LoopingGroups`）。 */
+export function spriteEndTime(host: Pick<StoryboardSprite, 'commands' | 'loops'>): number | null {
+  let latest = commandGroupSpan(host.commands)?.end ?? null
+  for (const loop of host.loops) {
+    const span = commandGroupSpan(loop.commands)
+    if (span === null) continue
+    const end = loop.loopStartTime + span.start + (span.end - span.start) * loop.totalIterations
+    if (latest === null || end > latest) latest = end
+  }
+  return latest
 }
 
 /** 官方 `StoryboardSprite.HasCommands`（`StoryboardSprite.cs:112`）：自身或任一循环组里有命令。

@@ -1,9 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseStoryboard } from './parser.ts'
-import { evaluateElementAt, compiledSpritesFor, isLayerVisible, isSpriteAlive } from './evaluate.ts'
+import { compiledSpritesFor, createElementStateBuffer, evaluateElementInto, isLayerVisible, isSpriteAlive, type CompiledCommandGroup } from './evaluate.ts'
 import { applyEasing } from './easing.ts'
-import type { Command, StoryboardSprite } from './types.ts'
+import type { Command, StoryboardSprite, Vec2 } from './types.ts'
+
+/** 单次求值：每次一个新缓冲（51 R2 T3-36 删掉了分配版 `evaluateElementAt`，求值只剩写入式一份实现）。 */
+function evaluateElementAt(compiled: CompiledCommandGroup, t: number, initialPosition: Vec2) {
+  const buffer = createElementStateBuffer()
+  evaluateElementInto(buffer, compiled, t, initialPosition)
+  return buffer
+}
 
 function osuWithEvents(eventsBody: string): string {
   return `osu file format v14\n\n[Events]\n${eventsBody}\n`

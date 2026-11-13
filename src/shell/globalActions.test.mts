@@ -95,6 +95,17 @@ test('皮肤三键：默认 Ctrl+Shift+R 随机、Ctrl+Shift+E 上一个、Ctrl+
   }
 })
 
+test('点唱机热键 toggleNowPlaying（P2-47，官方 ToolbarMusicButton.cs:30 的 Hotkey）：overlays 分类、默认 F6、不过 intro 门、不允许按键重复、可改键', () => {
+  const rule = GLOBAL_ACTION_RULES.find((r) => r.action === 'toggleNowPlaying')
+  assert.ok(rule, 'toggleNowPlaying 在分发表里')
+  assert.deepEqual({ category: rule.category, allowRepeat: rule.allowRepeat, needsReady: rule.needsReady }, { category: 'overlays', allowRepeat: false, needsReady: false })
+  const overrides = { [globalOverrideKey('overlays', 'toggleNowPlaying')]: [chord('control', 'p')] } as GlobalShortcutOverrides
+  const { calls, handlers } = recorder()
+  assert.equal(dispatchGlobalKey(press('f6', ['f6']), ctxWith(overrides), handlers), false, '旧键 F6 不再命中')
+  assert.equal(dispatchGlobalKey(press('p', ['control', 'p']), ctxWith(overrides), handlers), true, '新键 Ctrl+P 命中')
+  assert.deepEqual(calls, ['toggleNowPlaying'])
+})
+
 test('皮肤三键改键：重绑下一个之后走新键，旧键不再分发（先重绑再按）', () => {
   const overrides = { [globalOverrideKey('general', 'nextSkin')]: [chord('control', 'shift', 'n')] } as GlobalShortcutOverrides
   const { calls, handlers } = recorder()
@@ -104,7 +115,7 @@ test('皮肤三键改键：重绑下一个之后走新键，旧键不再分发�
   assert.deepEqual(calls, ['nextSkin'])
 })
 
-test('默认键：Alt+↑ 调大音量，Alt+Left/Right 切条，Ctrl+F4 静音，F12 截图，Ctrl+N 通知托盘，F1/F5/F3 与媒体键切歌', () => {
+test('默认键：Alt+↑ 调大音量，Alt+Left/Right 切条，Ctrl+F4 静音，F6 点唱机，Ctrl+N 通知托盘，F1/F5/F3 与媒体键切歌', () => {
   const { calls, handlers } = recorder()
   const cases: Array<[PhysicalKey, PhysicalKey[], string]> = [
     ['arrowup', ['alt', 'arrowup'], 'increaseVolume'],
@@ -112,7 +123,7 @@ test('默认键：Alt+↑ 调大音量，Alt+Left/Right 切条，Ctrl+F4 静音�
     ['arrowleft', ['alt', 'arrowleft'], 'previousVolumeMeter'],
     ['arrowright', ['alt', 'arrowright'], 'nextVolumeMeter'],
     ['f4', ['control', 'f4'], 'toggleMute'],
-    ['f12', ['f12'], 'takeScreenshot'],
+    ['f6', ['f6'], 'toggleNowPlaying'],
     ['t', ['control', 't'], 'toggleToolbar'],
     ['o', ['control', 'o'], 'toggleSettings'],
     ['f10', ['f10'], 'toggleGameplayMouseButtons'],
@@ -146,13 +157,13 @@ test('修饰键必须完全一致：多按一个 Shift 不命中（KeyCombinatio
   assert.deepEqual(calls, [])
 })
 
-test('按键重复：音量增减照常分发；静音、切条、切歌、截图、通知一律不处理（OsuGame.cs:1592-1599）', () => {
+test('按键重复：音量增减照常分发；静音、切条、切歌、点唱机、通知一律不处理（OsuGame.cs:1592-1599）', () => {
   const { calls, handlers } = recorder()
   assert.equal(dispatchGlobalKey(press('arrowup', ['alt', 'arrowup'], { repeat: true }), ctxWith(), handlers), true)
   assert.equal(dispatchGlobalKey(press('f4', ['control', 'f4'], { repeat: true }), ctxWith(), handlers), false)
   assert.equal(dispatchGlobalKey(press('arrowright', ['alt', 'arrowright'], { repeat: true }), ctxWith(), handlers), false)
   assert.equal(dispatchGlobalKey(press('f5', ['f5'], { repeat: true }), ctxWith(), handlers), false)
-  assert.equal(dispatchGlobalKey(press('f12', ['f12'], { repeat: true }), ctxWith(), handlers), false)
+  assert.equal(dispatchGlobalKey(press('f6', ['f6'], { repeat: true }), ctxWith(), handlers), false)
   assert.deepEqual(calls, ['increaseVolume'])
 })
 
@@ -173,21 +184,21 @@ test('未就绪（intro 未完成）：只挡 OsuGame.OnPressed 里 `introScreen
   assert.deepEqual(calls, [])
 })
 
-test('未就绪时：工具栏按钮的热键、截图、音乐热键、框架热键不归 OsuGame.OnPressed 的 intro 门管（它们在别的处理器里）', () => {
+test('未就绪时：工具栏按钮的热键（含 F6 点唱机）、音乐热键、框架热键不归 OsuGame.OnPressed 的 intro 门管（它们在别的处理器里）', () => {
   const { calls, handlers } = recorder()
   for (const [physical, pressed] of [
-    ['f12', ['f12']],
+    ['f6', ['f6']],
     ['f5', ['f5']],
     ['f7', ['control', 'f7']],
   ] as Array<[PhysicalKey, PhysicalKey[]]>) {
     assert.equal(dispatchGlobalKey(press(physical, pressed), ctxWith({}, false), handlers), true, pressed.join('+'))
   }
-  assert.deepEqual(calls, ['takeScreenshot', 'musicNext', 'cycleFrameSync'])
+  assert.deepEqual(calls, ['toggleNowPlaying', 'musicNext', 'cycleFrameSync'])
 })
 
 test('Ctrl+F7（框架 CycleFrameSync）键写死：改键表里的覆盖碰不到它；Ctrl+Alt+F7（CycleExecutionMode）不命中', () => {
   const { calls, handlers } = recorder()
-  const overrides = { [globalOverrideKey('general', 'takeScreenshot')]: [chord('control', 'f7')] } as GlobalShortcutOverrides
+  const overrides = { [globalOverrideKey('general', 'toggleToolbar')]: [chord('control', 'f7')] } as GlobalShortcutOverrides
   assert.equal(dispatchGlobalKey(press('f7', ['control', 'f7']), ctxWith(overrides), handlers), true)
   assert.deepEqual(calls, ['cycleFrameSync'], '框架动作先于改键表里的动作，处理了就不再往下')
   calls.length = 0
@@ -217,23 +228,23 @@ test('屏幕已经处理了的键（选歌页 F1 开 Mods、F3 开 Options）：
   assert.equal(dispatchGlobalKey(press('n', ['control', 'n'], { handledLocally: true }), ctxWith(), handlers), false, 'overlays 排在最后')
   assert.deepEqual(calls, [])
   // general 与框架热键排在屏幕的键之前（`globalKeyBindings` 是 Concat 的第一段；框架容器 Prioritised），不受屏幕是否处理影响。
-  assert.equal(dispatchGlobalKey(press('f12', ['f12'], { handledLocally: true }), ctxWith(), handlers), true)
+  assert.equal(dispatchGlobalKey(press('t', ['control', 't'], { handledLocally: true }), ctxWith(), handlers), true)
   assert.equal(dispatchGlobalKey(press('f7', ['control', 'f7'], { handledLocally: true }), ctxWith(), handlers), true)
-  assert.deepEqual(calls, ['takeScreenshot', 'cycleFrameSync'])
+  assert.deepEqual(calls, ['toggleToolbar', 'cycleFrameSync'])
   calls.length = 0
   assert.equal(dispatchGlobalKey(press('f1', ['f1']), ctxWith(), handlers), true)
   assert.deepEqual(calls, ['musicPrev'])
 })
 
 test('处理函数返回 false 时继续往下找同一个键的动作（官方 KeyBindingContainer 逐个调用）', () => {
-  const overrides = { [globalOverrideKey('general', 'takeScreenshot')]: [chord('control', 'n')] } as GlobalShortcutOverrides
-  const { calls, handlers } = recorder((action) => action !== 'takeScreenshot')
+  const overrides = { [globalOverrideKey('general', 'toggleToolbar')]: [chord('control', 'n')] } as GlobalShortcutOverrides
+  const { calls, handlers } = recorder((action) => action !== 'toggleToolbar')
   assert.equal(dispatchGlobalKey(press('n', ['control', 'n']), ctxWith(overrides), handlers), true)
-  assert.deepEqual(calls, ['takeScreenshot', 'toggleNotifications'], 'general 先于 overlays')
+  assert.deepEqual(calls, ['toggleToolbar', 'toggleNotifications'], 'general 先于 overlays')
 })
 
 test('没有处理函数的动作不处理，也不阻断后面的动作', () => {
-  const overrides = { [globalOverrideKey('general', 'takeScreenshot')]: [chord('control', 'n')] } as GlobalShortcutOverrides
+  const overrides = { [globalOverrideKey('general', 'toggleToolbar')]: [chord('control', 'n')] } as GlobalShortcutOverrides
   const calls: string[] = []
   const handlers: Record<string, GlobalActionHandler> = {
     toggleNotifications: (action) => {

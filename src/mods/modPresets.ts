@@ -77,7 +77,7 @@ export function selectionOfPreset(preset: ModPreset): ModSelection {
 
 export type ModPresetStore = KvStore<ModPreset>
 
-/** 生产实现：独立的 IndexedDB 库（与 `panelSettings.ts` 的 `modPanelSettingsStore` 同一套约定）。键是预设的 `id`。 */
+/** 生产实现：独立的 IndexedDB 库（与其余本地数据仓同一套约定）。键是预设的 `id`。 */
 export const modPresetStore: ModPresetStore = createIdbStore<ModPreset>('osu-web-mod-presets', 'presets')
 
 /** 某个模式的全部预设，按名字升序（官方 `Filter(Ruleset.ShortName == $0 && DeletePending == false).OrderBy(Name)`，`ModPresetColumn.cs:61-65`）。 */

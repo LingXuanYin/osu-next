@@ -272,14 +272,14 @@ test.describe('32f 改键', () => {
     await gotoSongSelect(page)
     await openSettings(page)
     await openKeybindsSubPanel(page)
-    const button = rowButton(page, 'smoke')
+    const button = rowButton(page, 'leftButton')
     await expectState(button, 'hidden')
 
-    await rebind(page, 'smoke', 'F7')
-    await expect(slot(page, 'smoke')).toHaveText('F7')
+    await rebind(page, 'leftButton', 'F7')
+    await expect(slot(page, 'leftButton')).toHaveText('F7')
     await expectState(button, 'shown')
     await button.click()
-    await expect(slot(page, 'smoke')).toHaveText('C')
+    await expect(slot(page, 'leftButton')).toHaveText('Z')
     await expectState(button, 'hidden')
     expect(errors).toEqual([])
   })
@@ -291,13 +291,13 @@ test.describe('32f 改键', () => {
     await openSettings(page)
     await openKeybindsSubPanel(page)
 
-    await rebind(page, 'smoke', 'KeyX') // smoke 抢了 rightButton 的缺省 X → 冲突对话框
+    await rebind(page, 'leftButton', 'KeyX') // leftButton 抢了 rightButton 的缺省 X → 冲突对话框
     await expect(page.getByTestId('keybinds-conflict-dialog')).toBeVisible()
     await page.getByTestId('keybinds-conflict-apply').click() // 应用：rightButton 的槽位 0 被清空
-    await expect(slot(page, 'smoke')).toHaveText('X')
+    await expect(slot(page, 'leftButton')).toHaveText('X')
     await expect(slot(page, 'rightButton')).toHaveText('(空)')
 
-    await rowButton(page, 'rightButton').click() // 恢复 rightButton：缺省 X 被 smoke 占着
+    await rowButton(page, 'rightButton').click() // 恢复 rightButton：缺省 X 被 leftButton 占着
     await expect(page.getByTestId('keybinds-conflict-dialog')).toBeVisible()
     await page.getByTestId('keybinds-conflict-keep').click()
     await expect(slot(page, 'rightButton')).toHaveText('(空)') // 保留原绑定：槽位 0 不动
@@ -305,9 +305,9 @@ test.describe('32f 改键', () => {
     await expectState(rowButton(page, 'rightButton'), 'shown') // 仍不等于缺省，按钮还在
 
     await rowButton(page, 'rightButton').click()
-    await page.getByTestId('keybinds-conflict-apply').click() // 应用：smoke 让出 X
+    await page.getByTestId('keybinds-conflict-apply').click() // 应用：leftButton 让出 X
     await expect(slot(page, 'rightButton')).toHaveText('X')
-    await expect(slot(page, 'smoke')).toHaveText('(空)')
+    await expect(slot(page, 'leftButton')).toHaveText('(空)')
     expect(errors).toEqual([])
   })
 
@@ -320,8 +320,8 @@ test.describe('32f 改键', () => {
     const all = page.getByTestId('keybinds-reset-category')
     await expect(all).toBeDisabled()
 
-    await rebind(page, 'smoke', 'KeyX')
-    await page.getByTestId('keybinds-conflict-apply').click() // rightButton 槽位 0 清空、smoke = X：两行都不等于缺省
+    await rebind(page, 'leftButton', 'KeyX')
+    await page.getByTestId('keybinds-conflict-apply').click() // rightButton 槽位 0 清空、leftButton = X：两行都不等于缺省
     await rebind(page, 'leftButton', 'F8')
     await expect(slot(page, 'leftButton')).toHaveText('F8')
     await expect(all).toBeEnabled()
@@ -330,9 +330,8 @@ test.describe('32f 改键', () => {
     await expect(page.getByTestId('keybinds-conflict-dialog')).toHaveCount(0)
     await expect(slot(page, 'leftButton')).toHaveText('Z')
     await expect(slot(page, 'rightButton')).toHaveText('X')
-    await expect(slot(page, 'smoke')).toHaveText('C')
     await expect(all).toBeDisabled()
-    for (const action of ['leftButton', 'rightButton', 'smoke']) await expectState(rowButton(page, action), 'hidden')
+    for (const action of ['leftButton', 'rightButton']) await expectState(rowButton(page, action), 'hidden')
     expect(errors).toEqual([])
   })
 })

@@ -384,7 +384,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     const names = await page.locator('[data-testid="keybinds-action-row"] .action-name').allTextContents()
     expect(names.length).toBeGreaterThan(0)
     expect(names).toContain('左键')
-    for (const id of ['leftButton', 'rightButton', 'smoke']) {
+    for (const id of ['leftButton', 'rightButton']) {
       expect(names.join('\n')).not.toContain(id)
     }
   })

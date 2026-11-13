@@ -563,7 +563,7 @@
     color: #ff6666;
   }
 
-  /* 官方 `RoundedButton`：400 × 50、圆角 5（`ScreenBeatmaps.cs:31`、`RoundedButton.cs:52`）；底色取自下载按钮的两个：`Pink3` `cc3378`、`Blue3` `3399cc`（`ScreenBeatmaps.cs:70`、`:84`）。 */
+  /* 官方 `RoundedButton`：400 × 50、圆角 5（`ScreenBeatmaps.cs:31`、`RoundedButton.cs:52`）；底色取自下载按钮的两个：`Pink3` `cc3378`（`ScreenBeatmaps.cs:70`）、`Blue3`（`:84`，本仓不抄官方蓝，用令牌 `--first-run-import-folder`）。 */
   .frs-import {
     align-self: center;
     box-sizing: border-box;
@@ -589,7 +589,7 @@
   }
 
   .frs-import-folder {
-    background: #3399cc;
+    background: var(--first-run-import-folder);
   }
 
   .frs-background {

@@ -825,9 +825,11 @@ function buildHitSamples(soundType: number, bank: RawSampleBankInfo, controlPoin
   // 39b 号票：逐字对应官方 `isLayered = type != LegacyHitSoundType.None && !type.HasFlag(Normal)`——
   // 只在没有自带文件名的分支才可能成立（见 `HitSample.isLayered` 字段注释）。
   const isLayered = soundType !== 0 && (soundType & SOUND_NORMAL) === 0
+  // 51 R2 P3-51：官方 `FileHitSampleInfo`（`ConvertHitObjectParser.cs:686-697`）构造时固定 `bank = DEFAULT_BANK`（normal）、
+  // `customSampleBank: 1`，不沿用物件或控制点的 bank 与序号；`With(...)` 也只换音量。
   const samples: HitSample[] =
     filename.length > 0
-      ? [{ name: 'hitnormal', normalSet, additionSet, index, volume, filename }]
+      ? [{ name: 'hitnormal', normalSet: 'normal', additionSet, index: 1, volume, filename }]
       : [{ name: 'hitnormal', normalSet, additionSet, index, volume, filename: '', isLayered }]
 
   if ((soundType & SOUND_FINISH) !== 0) samples.push({ name: 'hitfinish', normalSet: additionSet, additionSet, index, volume, filename: '' })

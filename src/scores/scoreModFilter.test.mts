@@ -2,13 +2,7 @@
 // （`LeaderboardManager.cs:178-193`、`BeatmapDetailsArea.Header.cs:75-84,109`、`OsuConfigManager.cs:46`）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  DEFAULT_SELECTED_MODS_FILTER,
-  filterScoresBySelectedMods,
-  loadSelectedModsFilter,
-  setSelectedModsFilter,
-  type SelectedModsFilterStore,
-} from './scoreModFilter.ts'
+import { filterScoresBySelectedMods } from './scoreModFilter.ts'
 import type { StoredScoreRecord } from './types.ts'
 import { ScoreRank } from '../scoring/rank.ts'
 
@@ -59,32 +53,4 @@ test('不改入参、保持原有顺序（排序由消费方在过滤之后做�
   const out = filterScoresBySelectedMods(input, ['HR', 'DT'])
   assert.deepEqual(ids(input), snapshot)
   assert.deepEqual(ids(out), ['hrdt', 'dthr'])
-})
-
-function memoryStore(): SelectedModsFilterStore & { readonly writes: Array<[string, boolean]> } {
-  const map = new Map<string, boolean>()
-  const writes: Array<[string, boolean]> = []
-  return {
-    writes,
-    get: async (key) => map.get(key),
-    set: async (key, value) => { map.set(key, value); writes.push([key, value]) },
-    del: async (key) => { map.delete(key) },
-    keys: async () => [...map.keys()],
-    values: async () => [...map.values()],
-  }
-}
-
-test('开关默认关（OsuConfigManager.cs:46），落盘后能读回；非布尔的脏值回落到默认', async () => {
-  assert.equal(DEFAULT_SELECTED_MODS_FILTER, false)
-  const store = memoryStore()
-  assert.equal(await loadSelectedModsFilter(store), false, '空库 ⇒ 默认关')
-  await setSelectedModsFilter(store, true)
-  assert.equal(await loadSelectedModsFilter(store), true, '开着落盘后读回 true')
-  await setSelectedModsFilter(store, false)
-  assert.equal(await loadSelectedModsFilter(store), false, '关掉后读回 false（不能只证明"开得了"）')
-  assert.equal(store.writes.length, 2)
-
-  const dirty = memoryStore()
-  await dirty.set('selectedModsFilter', 'yes' as unknown as boolean)
-  assert.equal(await loadSelectedModsFilter(dirty), false, '库里是脏值 ⇒ 回落默认，不当成 true')
 })

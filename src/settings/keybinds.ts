@@ -22,7 +22,8 @@
 // `EditorTestPlay`）；即便在保留的 6 类里，也裁掉了本项目根本不存在对应功能的动作——
 // `ToggleChat`/`ToggleSocial`/`ToggleProfile`/`ToggleBeatmapListing`（无聊天/好友/个人资料/
 // 谱面浏览大厅——CLAUDE.md「无后端、无账号、无联机」）、`ToggleSkinEditor`（无皮肤编辑器）、
-// `ToggleChatFocus`（无聊天框）。保留集合内的动作"全部可重绑"，满足票面验收条 2；
+// `ToggleChatFocus`（无聊天框）、`TakeScreenshot`（Q34 一键截图不做）、`ResetInputSettings`（桌面遗留输入设置）、
+// `ExportReplay`（spec Out of Scope：导出）、`IncreaseOffset`/`DecreaseOffset`（谱面级偏移，Q9）、`Smoke`（Q35）。保留集合内的动作"全部可重绑"，满足票面验收条 2；
 // 裁掉的动作本来就没有对应功能，不存在"应该能重绑却不能"的缺口。
 
 import type { TaikoAction } from '../modes/taiko/TaikoRuleset.ts'
@@ -117,7 +118,7 @@ export function scopeId(s: Scope): string {
 // 不重新发明——两个模块的类型已经是「消费方」的真值来源，这里只读 import）
 // ---------------------------------------------------------------------------------------------
 
-export type OsuAction = 'leftButton' | 'rightButton' | 'smoke'
+export type OsuAction = 'leftButton' | 'rightButton'
 /** mania 动作 id 按列号铸造，与 `ManiaInputEvent.column`（`ManiaRuleset.ts`）同一整数空间，
  *  相差只是"字符串 vs 数字"这层包装，方便复用同一套 `(scope, action, slot)` 存储结构。 */
 export type ManiaAction = `key${number}`
@@ -129,11 +130,10 @@ interface RulesetDefaultAction {
   readonly slots: readonly Slot[]
 }
 
-// --- osu! ---（`OsuRuleset.cs.GetDefaultKeyBindings`：Z/MouseLeft→LeftButton, X/MouseRight→RightButton, C→Smoke）
+// --- osu! ---（`OsuRuleset.cs.GetDefaultKeyBindings`：Z/MouseLeft→LeftButton, X/MouseRight→RightButton；官方的 C→Smoke 不搬，spec Out of Scope：Smoke（Q35））
 const OSU_DEFAULTS: readonly RulesetDefaultAction[] = [
   { action: 'leftButton', slots: [chord('z'), chord('mouseleft')] },
   { action: 'rightButton', slots: [chord('x'), chord('mouseright')] },
-  { action: 'smoke', slots: [chord('c')] },
 ]
 
 // --- taiko ---（`TaikoRuleset.cs.GetDefaultKeyBindings`）
@@ -293,12 +293,10 @@ const GLOBAL_DEFAULTS: readonly GlobalDefaultAction[] = [
   { action: 'back', category: 'general', slots: [chord('escape'), chord('mouseback')] },
   { action: 'home', category: 'general', slots: [chord('alt', 'home')] },
   { action: 'toggleToolbar', category: 'general', slots: [chord('control', 't')] },
-  { action: 'resetKeyBindings', category: 'general', slots: [chord('control', 'alt', 'r')] },
   { action: 'randomSkin', category: 'general', slots: [chord('control', 'shift', 'r')] },
   { action: 'previousSkin', category: 'general', slots: [chord('control', 'shift', 'e')] },
   { action: 'nextSkin', category: 'general', slots: [chord('control', 'shift', 't')] },
   { action: 'toggleGameplayMouseButtons', category: 'general', slots: [chord('f10')] },
-  { action: 'takeScreenshot', category: 'general', slots: [chord('f12')] },
   { action: 'toggleFpsDisplay', category: 'general', slots: [null] },
 
   // overlays（源 overlayKeyBindings，裁掉 ToggleChat/ToggleSocial/ToggleBeatmapListing/ToggleProfile——无对应功能）
@@ -317,9 +315,6 @@ const GLOBAL_DEFAULTS: readonly GlobalDefaultAction[] = [
   { action: 'pauseGameplay', category: 'inGame', slots: [chord('mousemiddle')] },
   { action: 'holdForHud', category: 'inGame', slots: [chord('control')] },
   { action: 'saveReplay', category: 'inGame', slots: [chord('f1')] },
-  { action: 'exportReplay', category: 'inGame', slots: [chord('f2')] },
-  { action: 'increaseOffset', category: 'inGame', slots: [chord('equal')] },
-  { action: 'decreaseOffset', category: 'inGame', slots: [chord('minus')] },
 
   // replay（源 replayKeyBindings，全保留）
   { action: 'togglePauseReplay', category: 'replay', slots: [chord('space'), chord('mousemiddle')] },

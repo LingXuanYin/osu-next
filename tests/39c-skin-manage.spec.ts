@@ -28,7 +28,7 @@
 // 开关一旦在游玩中途生效，同一个物件立刻换一套颜色来源（不需要任何 `notifySkinChanged()` 就能
 // 看见）。补一条 D4 回归用例（手法复刻自 `.tmp/v-39cs-verify/v39cs-r2.spec.ts` 的 D4）：关掉「谱面
 // 连击色」、打一份带自己 `[Colours]` 的谱面、扣住 `'switches'` store 的读取，在同一张截图里读多个
-// 点（避免真实播放时钟跨相位），比较放行前后是否变色。
+// 点（避免真实播放时钟跨相位），比较放行前后是否变色。（51 R2：开关改存设置单例后没有 `'switches'` store，R3 / R4 改扣皮肤库，见用例前注释。）
 //
 // 修复轮 5（leader 裁定 2026-09-23，02b 提交进 HEAD 3295295 之后复跑发现的偶发红，非生产缺陷）：
 // D4 用例的"放行前"/"放行后"两次采样各自可能撞上"命中圈那一刻其实还没画出来"的渲染落后窗口——
@@ -346,7 +346,9 @@ test('R1 回归 (b)：恢复慢于 3000ms 超时——游玩中全程默认皮�
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('R3 回归 (D4)：三个合成开关恢复慢于超时——游玩中途不该换连击色来源', async ({ page }) => {
+// 51 R2（P2-44）：三个合成开关不再是皮肤库自己的 IndexedDB 库（`osu-web-skin-switches`），而是设置单例里的键，随设置在挂载前灌入，没有「开关恢复慢于超时」这个窗口。
+// 本条与下面的 R4 因此不再扣 `'switches'`，改扣皮肤库的读取（`'imported'`、`'skins'`，默认值）：开关已经按持久化的值生效，皮肤那一半的迟到恢复不能在游玩中途换连击色来源。
+test('R3 回归 (D4)：三个合成开关随设置持久化，皮肤库恢复慢于超时——游玩中途不该换连击色来源', async ({ page }) => {
   test.setTimeout(90000)
   const errors = collectPageErrors(page)
   await installSkinRestoreHold(page)
@@ -359,11 +361,10 @@ test('R3 回归 (D4)：三个合成开关恢复慢于超时——游玩中途不
   await page.getByTestId('settings-beatmap-colours-toggle').click()
   await expect(page.getByTestId('settings-beatmap-colours-toggle')).not.toBeChecked()
   await closeSettings(page)
-  // `setSkinSwitches` 写 IndexedDB 是 fire-and-forget（生产代码本来就不等它）——这里等一下只是
-  // 确保接下来 `armSkinRestoreHold` 之前这次写入已经落盘，不是在测试里新增什么等待逻辑。
+  // 设置单例的写入有 300 ms 去抖再落 IndexedDB——这里等一下只是确保接下来刷新之前这次写入已经落盘，不是在测试里新增什么等待逻辑。
   await page.waitForTimeout(500)
 
-  await armSkinRestoreHold(page, ['switches'])
+  await armSkinRestoreHold(page)
   await reloadToSongSelect(page)
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20000 })
 
@@ -392,11 +393,11 @@ test('R3 回归 (D4)：三个合成开关恢复慢于超时——游玩中途不
 
   const beforeState = await skinRestoreHoldState(page)
   const ringBefore = await ringAtSamePhase()
-  expect(beforeState.intercepted, "'switches' store 没被拦到——本条用例没测到东西").toBeGreaterThan(0)
-  expect(beforeState.restored, '超时兜底应该已经放行进游玩,但开关恢复本身还没完成').toBe(false)
+  expect(beforeState.intercepted, '皮肤库的读取没被拦到——本条用例没测到东西').toBeGreaterThan(0)
+  expect(beforeState.restored, '超时兜底应该已经放行进游玩,但皮肤库恢复本身还没完成').toBe(false)
 
-  // 模拟"迟到的 IndexedDB 终于返回"——挂起开关生效的话，这次恢复不会在游玩中套用/通知,
-  // 同一个圈应该继续显示谱面自己的颜色（放行前的状态），不会突然换成默认/玩家皮肤的颜色。
+  // 模拟"迟到的 IndexedDB 终于返回"——挂起生效的话，这次恢复不会在游玩中套用/通知，
+  // 同一个圈颜色来源保持放行前的状态（「谱面连击色」关着，已按持久化的值生效），不会突然换一套。
   await releaseSkinRestoreHold(page)
   await page.waitForFunction(() => (window as unknown as { __owSkinRestored: () => boolean }).__owSkinRestored(), undefined, { timeout: 10000 })
   for (let i = 0; i < 5; i++) await waitForNextRenderFrame(page)
@@ -422,7 +423,8 @@ test('R3 回归 (D4)：三个合成开关恢复慢于超时——游玩中途不
 // 挂载时读一次——如果设置页在恢复完成**之前**就已经打开，看到的是挂载时的旧值，恢复完成后也不会
 // 自动刷新。跟这条本身与「游玩中挂起」无关（不进游玩，不碰修复轮 2/3 的挂起逻辑），只测"恢复比
 // 设置页打开慢"这一种时序。
-test('R4 回归：三个合成开关恢复慢于设置页打开——勾选框应该自动刷新成持久化的值', async ({ page }) => {
+// 51 R2（P2-44）：开关来自设置单例，设置页挂载时读到的就是持久化的值，不会有「先看到默认值、恢复后才刷新」的时序；本条改成：皮肤库恢复被扣住时，设置页第一眼就是持久化的值。
+test('R4 回归：三个合成开关随设置持久化——皮肤库恢复被扣住时，设置页勾选框第一眼就是持久化的值', async ({ page }) => {
   test.setTimeout(60000)
   const errors = collectPageErrors(page)
   await installSkinRestoreHold(page)
@@ -436,22 +438,21 @@ test('R4 回归：三个合成开关恢复慢于设置页打开——勾选框�
   await closeSettings(page)
   await page.waitForTimeout(500)
 
-  await armSkinRestoreHold(page, ['switches'])
+  await armSkinRestoreHold(page)
   await reloadToSongSelect(page)
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20000 })
 
-  // 恢复被拦住——这时候打开设置页，应该看到 `ComposedSkin` 构造时的默认值（true），不是持久化的
-  // false（还没读到）。
+  // 皮肤库恢复被拦住——这时候打开设置页，勾选框第一眼就是持久化的 false（开关在设置单例里，挂载前已灌入）。
   await openSettings(page)
   const holdState = await skinRestoreHoldState(page)
-  expect(holdState.intercepted, "'switches' store 没被拦到——本条用例没测到东西").toBeGreaterThan(0)
+  expect(holdState.intercepted, '皮肤库的读取没被拦到——本条用例没测到东西').toBeGreaterThan(0)
   expect(holdState.restored, '此刻恢复应该还没完成').toBe(false)
-  await expect(page.getByTestId('settings-beatmap-colours-toggle')).toBeChecked()
+  await expect(page.getByTestId('settings-beatmap-colours-toggle')).not.toBeChecked()
 
-  // 放行——不关闭设置页，勾选框应该自动刷新成持久化的 false，不需要用户手动刷新整个页面。
+  // 放行之后仍然是 false，不闪回。
   await releaseSkinRestoreHold(page)
   await page.waitForFunction(() => (window as unknown as { __owSkinRestored: () => boolean }).__owSkinRestored(), undefined, { timeout: 10000 })
-  await expect(page.getByTestId('settings-beatmap-colours-toggle')).not.toBeChecked({ timeout: 10000 })
+  await expect(page.getByTestId('settings-beatmap-colours-toggle')).not.toBeChecked()
 
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
   await closeSettings(page)

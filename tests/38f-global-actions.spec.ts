@@ -1,19 +1,17 @@
 // 38f：全局动作、音量浮层、设置变更提示条（屏幕提示条）的端到端。合同是票面文末的 agent brief 与 seg2-brief。
 //
-// 官方出处见 `src/shell/volumeControl.ts`、`globalActions.ts`、`globalHandlers.ts`、`screenshot.ts`、`src/settings/osd.ts` 的文件头。
-// 本文件只跑真实浏览器里才能证明的事：接线（App 把键与滚轮交给分发表与控制器）、浮层与提示条的 DOM、总线读数、下载。
-// 规则本身（步长、加速、静音的层次、分发顺序、键位归属）在单测里：`volumeControl` / `globalActions` / `globalHandlers` / `gameplayKeyOwnership` / `screenshot` / `osd` 各自的 `*.test.mts`。
+// 官方出处见 `src/shell/volumeControl.ts`、`globalActions.ts`、`globalHandlers.ts`、`src/settings/osd.ts` 的文件头。
+// 本文件只跑真实浏览器里才能证明的事：接线（App 把键与滚轮交给分发表与控制器）、浮层与提示条的 DOM、总线读数。
+// 规则本身（步长、加速、静音的层次、分发顺序、键位归属）在单测里：`volumeControl` / `globalActions` / `globalHandlers` / `gameplayKeyOwnership` / `osd` 各自的 `*.test.mts`。
 //
 // 与旧版（第一阶段写好、未跑）的差别：
 //   · T2：官方隐藏时第一次音量键只出浮层、不改音量（`VolumeOverlay.cs:100-112`），第二次起才改——按官方写，票面裁定 1 确认；
 //   · T4：设置变更提示不进通知托盘，读屏幕提示条 `osd-toast`（裁定 5）；
-//   · T5：截图落法裁定为「只在有游戏画布的屏幕、只含画布、PNG 下载」，不再 fixme；
 //   · 新增：静音、元素切换只在浮层可见时有效（R13）、游玩中音量键不让位、F10、Ctrl+F7、FPS 表热键、音乐按钮滚轮、主菜单与结算页滚轮、滚轮 `deltaY` / `deltaMode` 实测。
 //
 // 每条用例末尾的「拔线」注释写明：改掉哪一处，哪一句断言会红。
 
 import { selectOption } from './helpers/dropdown'
-import { readFileSync } from 'node:fs'
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
@@ -21,7 +19,7 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { installLoaderClock, loaderRoot } from './helpers/loader16b'
 import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
-import { clickStart, clickStartButton, goToMenu, importSets, leaveGameplay, openJukeboxPopover, playSingleCircleToResults, rowOf, type TestSet } from './helpers/jukeboxFlow'
+import { clickStart, clickStartButton, goToMenu, importSets, openJukeboxPopover, playSingleCircleToResults, rowOf, type TestSet } from './helpers/jukeboxFlow'
 
 const SET_R: TestSet = { setId: 843931, title: '38f 结算 甲', audioSeconds: 40, lastObjectMs: 1_500 }
 const SET_X: TestSet = { setId: 843932, title: '38f 乙', audioSeconds: 50, lastObjectMs: 30_000 }
@@ -402,48 +400,25 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
     //       `schema.ts` 的 `gameplayScrollLocksVolume` 默认改回 true → 纯滚轮不调，红。
   })
 
-  test('T16 截图 F12：游玩屏下载一张 PNG（文件名 osu_日期_时间.png、画面非纯色），并弹「截图已保存」；选歌页没有画布，F12 不处理（D303）', async ({ page }) => {
+  test('T16 点唱机 F6（P2-47，官方 ToolbarMusicButton.cs:30 的 Hotkey）：选歌页按 F6 开点唱机弹层、再按 F6 收起；游玩中工具栏收起，F6 不处理', async ({ page }) => {
     test.setTimeout(180_000)
-    const downloads: string[] = []
-    page.on('download', (d) => downloads.push(d.suggestedFilename()))
     await gotoSongSelect(page)
     const rows = await importSets(page, [SET_X])
-    await page.keyboard.press('F12')
-    await page.waitForTimeout(800)
-    expect(downloads, '选歌页没有游戏画布，不截图').toEqual([])
+    const popover = page.getByTestId('jukebox-popover')
+    await expect(popover).toHaveCount(0)
+    await page.keyboard.press('F6')
+    await expect(popover, 'F6 打开点唱机弹层').toBeVisible()
+    await expect(page.getByTestId('toolbar-jukebox-toggle')).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('F6')
+    await expect(popover, '再按 F6 收起').toBeHidden()
 
     await clickStart(page, rows, SET_X)
     await waitForGameplayPlaying(page)
-    const downloadPromise = page.waitForEvent('download', { timeout: 15_000 })
-    await page.keyboard.press('F12')
-    const file = await downloadPromise
-    expect(file.suggestedFilename()).toMatch(/^osu_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.png$/)
-    const bytes = readFileSync(await file.path())
-    expect([...bytes.subarray(0, 8)], 'PNG 文件头').toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-
-    const stats = await page.evaluate(async (base64) => {
-      const blob = new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type: 'image/png' })
-      const bitmap = await createImageBitmap(blob)
-      const probe = document.createElement('canvas')
-      probe.width = bitmap.width
-      probe.height = bitmap.height
-      const ctx = probe.getContext('2d')!
-      ctx.drawImage(bitmap, 0, 0)
-      const data = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data
-      const colors = new Set<number>()
-      for (let i = 0; i < data.length; i += 4 * 97) colors.add((data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!)
-      return { width: bitmap.width, height: bitmap.height, colors: colors.size }
-    }, bytes.toString('base64'))
-    expect(stats.width).toBeGreaterThan(100)
-    expect(stats.height).toBeGreaterThan(100)
-    expect(stats.colors, '画面不是纯色（取帧时画布没被清空）').toBeGreaterThan(3)
-
-    expect(downloads.length, '一次 F12 一份下载').toBe(1)
-
-    // 游玩中工具栏与通知托盘是收起的（官方 `FlushAllToasts` 的等价物），通知先排着，回到选歌页就看得到。
-    await leaveGameplay(page)
-    await expect(page.getByTestId('notification-item').filter({ hasText: `截图已保存：${file.suggestedFilename()}` })).toHaveCount(1)
-    // 拔线：`takeScreenshot` 处理函数不接 → 没有下载事件，红；`captureCanvasPng` 不先 `renderNow` 就 `toBlob` → 位图是空白，「不是纯色」红；
-    //       `Gameplay.svelte` 不登记取帧来源 → 游玩中 F12 不处理，红；`canTakeScreenshot` 恒真 → 选歌页误下载，第一段红。
+    await page.keyboard.press('F6')
+    await page.waitForTimeout(500)
+    await expect(popover, '游玩中工具栏收起，F6 不处理（Toolbar.cs:301-303 OverlayActivation.Disabled）').toHaveCount(0)
+    await expect(page.getByTestId('gameplay'), '游玩没被打断').toHaveAttribute('data-playing-state', /playing|break/)
+    // 拔线：`globalActions.ts` 不登记 `toggleNowPlaying`（或 `App.svelte` 不接 `toggleNowPlaying` 依赖）→ F6 不开弹层，第一段红；
+    //       `globalHandlers.ts` 的 `toggleNowPlaying` 去掉 `toolbarShortcutsEnabled()` 判断 → 游玩中 F6 把弹层挂出来，末段红。
   })
 })

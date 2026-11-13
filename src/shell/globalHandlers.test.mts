@@ -56,8 +56,8 @@ function harness(over: Partial<GlobalHandlerDeps> = {}) {
     toggleToolbar: () => void calls.push('toggleToolbar'),
     toggleSettings: () => void calls.push('toggleSettings'),
     toggleNotifications: () => void calls.push('toggleNotifications'),
-    screenshot: () => {
-      calls.push('screenshot')
+    toggleNowPlaying: () => {
+      calls.push('toggleNowPlaying')
       return true
     },
     skins: {
@@ -139,25 +139,23 @@ test('cycleFrameSync：把帧率上限设置写成下一档', () => {
   resetSettingsStoreForTest()
 })
 
-test('工具栏三个热键（ToggleToolbar、ToggleSettings、ToggleNotifications）：壳层可用时各调各的；游玩中（工具栏收起）一律不处理', () => {
+test('工具栏四个热键（ToggleToolbar、ToggleSettings、ToggleNotifications、ToggleNowPlaying）：壳层可用时各调各的；游玩中（工具栏收起）一律不处理', () => {
   const h = harness()
-  for (const action of ['toggleToolbar', 'toggleSettings', 'toggleNotifications']) {
+  for (const action of ['toggleToolbar', 'toggleSettings', 'toggleNotifications', 'toggleNowPlaying']) {
     assert.equal(h.handlers[action]!(action), true, action)
   }
-  assert.deepEqual(h.calls, ['toggleToolbar', 'toggleSettings', 'toggleNotifications'])
+  assert.deepEqual(h.calls, ['toggleToolbar', 'toggleSettings', 'toggleNotifications', 'toggleNowPlaying'])
 
   const off = harness({ toolbarShortcutsEnabled: () => false })
-  for (const action of ['toggleToolbar', 'toggleSettings', 'toggleNotifications']) {
+  for (const action of ['toggleToolbar', 'toggleSettings', 'toggleNotifications', 'toggleNowPlaying']) {
     assert.equal(off.handlers[action]!(action), false, `${action} 游玩中不处理（Toolbar.cs:301-303 OverlayActivation.Disabled）`)
   }
   assert.deepEqual(off.calls, [])
 })
 
-test('takeScreenshot：返回截图函数的结果（没有游戏画布时是 false，键不被吃掉）', () => {
-  assert.equal(harness({ screenshot: () => false }).handlers.takeScreenshot!('takeScreenshot'), false)
-  const h = harness()
-  assert.equal(h.handlers.takeScreenshot!('takeScreenshot'), true)
-  assert.deepEqual(h.calls, ['screenshot'])
+test('toggleNowPlaying：工具栏按钮不在（被 Ctrl+T 收起等）时 deps 回 false，键不被吃掉', () => {
+  const h = harness({ toggleNowPlaying: () => false })
+  assert.equal(h.handlers.toggleNowPlaying!('toggleNowPlaying'), false)
 })
 
 test('音乐热键：下一首成功 → 点唱机 next、OSD 弹「音乐播放 / 下一首」带当前快捷键提示', () => {

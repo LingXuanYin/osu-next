@@ -41,6 +41,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { clickUnlessSelected, useFlatCarousel } from './helpers/songSelect43o'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
+import { SETTINGS_SCHEMA } from '../src/settings/schema.ts'
 
 // 用例时长预算（门禁修复 43i）：本文件的用例经 `toggleMod` 走真实的 Mods 浮层，每次「开 → 点 chip → 关」都要等两段官方动效落定：
 // 进场 400 ms + 每列 30 ms（`ModSelectOverlay.cs:481`、`:497`，产品在其后写 `data-motion="open"`）、出场 500 ms 后卸载（`:541`），
@@ -561,29 +562,28 @@ async function seedModScores(page: Page): Promise<void> {
   }, { meta })
 }
 
-/** 直接读产品写下去的那份开关状态（库名/键名抄自 `src/scores/scoreModFilter.ts` 的
- *  `selectedModsFilterStore` / `SELECTED_MODS_FILTER_KEY`）。用来把"DOM 已经翻过来了"与"落盘完成了"
- *  分开——刷新会把未提交的事务一起丢掉，只有库里有值才能证明持久化真的发生过。 */
+/** 直接读产品写下去的那份开关状态：设置键 `selectedModsFilter`（`SETTINGS_SCHEMA`，51 R2 起不再有独立库），`src/main.ts` 的 `bindPersistence()` 防抖写回 `settings` 库的 `kv` 仓库。
+ *  用来把"DOM 已经翻过来了"与"落盘完成了"分开——刷新会把未提交的事务一起丢掉，只有库里有值才能证明持久化真的发生过。 */
 async function readPersistedSelectedModsFilter(page: Page): Promise<boolean | undefined> {
-  return page.evaluate(async () => {
-    const request = indexedDB.open('osu-web-leaderboard-settings')
+  return page.evaluate(async (key) => {
+    const request = indexedDB.open('settings')
     const db = await new Promise<IDBDatabase | null>((resolve) => {
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => resolve(null)
     })
-    if (!db || !db.objectStoreNames.contains('settings')) {
+    if (!db || !db.objectStoreNames.contains('kv')) {
       db?.close()
       return undefined
     }
     const value = await new Promise<unknown>((resolve, reject) => {
-      const tx = db.transaction('settings', 'readonly')
-      const read = tx.objectStore('settings').get('selectedModsFilter')
+      const tx = db.transaction('kv', 'readonly')
+      const read = tx.objectStore('kv').get(key)
       read.onsuccess = () => resolve(read.result)
       read.onerror = () => reject(read.error)
     })
     db.close()
     return typeof value === 'boolean' ? value : undefined
-  })
+  }, SETTINGS_SCHEMA.selectedModsFilter.key)
 }
 
 test('Selected Mods 过滤：关着显示两条；开着无 mod 只留无 mod；开着 HR 只留 HR；DT 一条不匹配', async ({ page }) => {
@@ -634,7 +634,7 @@ test('Selected Mods 开关跨刷新保持（持久化），默认关', async ({ 
   await page.getByTestId('selected-mods-filter').click()
   await expect(page.getByTestId('selected-mods-filter')).toHaveAttribute('aria-checked', 'true')
   // 刷新前先确认**落盘已经完成**：`toggleSelectedModsFilter` 是 `selectedModsFilter = !…`（同步、立刻
-  // 改 DOM）后 `await setSelectedModsFilter(...)`（异步写 IndexedDB），`page.reload()` 会把整个文档
+  // 改 DOM）后 `setSetting(...)`（设置单例防抖 300 ms 才异步写 IndexedDB），`page.reload()` 会把整个文档
   // 连同未提交的事务一起丢掉，读 DOM 不足以证明写完了。直接读那份 IndexedDB 记录。
   await expect.poll(() => readPersistedSelectedModsFilter(page), { timeout: 5_000 }).toBe(true)
 

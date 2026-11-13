@@ -7,8 +7,9 @@
 // 精灵上的命令，2 层 = 挂在 L/T 分组里的命令）——所以这里的分节提取专门写一份，逐行只做
 // "剥注释、剥行尾空白、丢空行"，**绝不剥行首空白**。
 //
-// **触发组（`T`）故意不建模**：只消费掉它和它名下的命令行（不报错、不写进任何数据结构），
-// 36 号票范围明确排除——官方自己也只解析不触发。
+// **触发组（`T`）只解析并保留数据，不实现运行时语义**：触发名、时间窗、分组号与组内命令挂在精灵 / 视频的 `triggers` 上
+// （官方 `LegacyStoryboardDecoder.cs:206-213`、`StoryboardSprite.cs:17,131-134`），求值与生命周期都不读它——官方自己也只解析不触发。
+// 36 号票的「显式忽略」只对求值成立；保留数据以 spec 故事 437 与 45 号票裁定 6 正文为准（51 R2 P3-54）。
 
 import type {
   AnimationLoopType,
@@ -23,10 +24,11 @@ import type {
   StoryboardSample,
   StoryboardSprite,
   StoryboardVideo,
+  TriggerGroup,
   Vec2,
 } from './types.ts'
 import { spriteLifetimeStart } from './evaluate.ts'
-import { spriteHasCommands } from './storyboardQueries.ts'
+import { spriteEndTime, spriteHasCommands } from './storyboardQueries.ts'
 import { isVideoPath } from '../beatmap/videoExtensions.ts'
 import { MAX_COORDINATE_VALUE, officialParseDouble, officialParseEventType, officialParseFloat, officialParseInt, officialTryParseInt } from '../beatmap/legacyNumber.ts'
 
@@ -421,6 +423,7 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
             initialPosition: { x, y },
             commands: emptyCommandGroup(),
             loops: [],
+            triggers: [],
             frameCount: 1,
             frameDelayMs: 0,
             loopType: 'LoopForever',
@@ -447,6 +450,7 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
             initialPosition: { x, y },
             commands: emptyCommandGroup(),
             loops: [],
+            triggers: [],
             frameCount,
             frameDelayMs,
             loopType,
@@ -461,7 +465,7 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
           const offset = parseVideoOffset(split[1])
           const path = cleanFilename(field(split, 2))
           if (isVideoPath(path)) {
-            const video: StoryboardVideo = { kind: 'video', startTime: offset, path, commands: emptyCommandGroup(), loops: [] }
+            const video: StoryboardVideo = { kind: 'video', startTime: offset, path, commands: emptyCommandGroup(), loops: [], triggers: [] }
             layers.get('Video').elements.push(video)
             currentElement = video
           }
@@ -495,14 +499,17 @@ function parseEventLinesInto(lines: readonly string[], variables: ReadonlyMap<st
         currentElement?.loops.push(loop)
         currentGroup = loop.commands
       } else if (commandType === 'T') {
-        // 触发组：官方 :207-212 的字段解析照做（split[1] 必需，split[2..4] 存在时按数解析，不合格抛错）。
-        // 合法的触发组：显式忽略——消费掉这一行与它名下的嵌套命令行，不建模（文件头说明）。
+        // 触发组：官方 :206-213。split[1] 必需，split[2..4] 存在时按数解析，缺省 `double.MinValue` / `double.MaxValue` / 0；
+        // 分组号取负（:210-211；写成 `0 - x` 而不是 `-x`：C# 的 `-0` 是 0，JS 的会变成 -0）。解析成功才建组并挂在元素上，
+        // 之后的嵌套命令行写进它的命令表；只保留数据，没有运行时语义（文件头说明）。
         // 不合格的触发组抛错，currentGroup 保持为元素自身（官方 :199，子命令挂回精灵）。
         if (split.length < 2) throw new Error('storyboard: trigger line without a name')
-        if (split.length > 2) officialParseDouble(split[2])
-        if (split.length > 3) officialParseDouble(split[3])
-        if (split.length > 4) officialParseInt(split[4])
-        currentGroup = null
+        const triggerStartTime = split.length > 2 ? officialParseDouble(split[2]) : -Number.MAX_VALUE
+        const triggerEndTime = split.length > 3 ? officialParseDouble(split[3]) : Number.MAX_VALUE
+        const groupNumber = split.length > 4 ? 0 - officialParseInt(split[4]) : 0
+        const trigger: TriggerGroup = { triggerName: split[1], triggerStartTime, triggerEndTime, groupNumber, commands: emptyCommandGroup() }
+        currentElement?.triggers?.push(trigger)
+        currentGroup = trigger.commands
       } else {
         applyCommandLine(currentGroup, split)
       }
@@ -564,6 +571,7 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
       if (element.kind !== 'sample') {
         sortCommandGroup(element.commands)
         for (const loop of element.loops) sortCommandGroup(loop.commands)
+        for (const trigger of element.triggers ?? []) sortCommandGroup(trigger.commands)
       }
     }
   }
@@ -600,76 +608,8 @@ export function parseStoryboard(osuText: string, osbText: string | null, options
 }
 
 /** 单个元素的"结束时刻"——采样事件用自己的触发时刻当结束时刻（对齐官方
- *  `Storyboard.LatestEventTime` 文档："Sample events use their start time as end time"）。 */
+ *  `Storyboard.LatestEventTime` 文档："Sample events use their start time as end time"）。
+ *  精灵与视频的结束时刻是官方 `StoryboardSprite.EndTimeForDisplay`（`spriteEndTime`，与求值共用一份）。 */
 function elementEndTime(element: StoryboardElement): number | null {
-  if (element.kind === 'sample') return element.time
-  let latest = element.commands.x.length === 0 ? null : Math.max(...element.commands.x.map((c) => c.endTime))
-  const consider = (values: number[]): void => {
-    if (values.length === 0) return
-    const m = Math.max(...values)
-    if (latest === null || m > latest) latest = m
-  }
-  consider(element.commands.y.map((c) => c.endTime))
-  consider(element.commands.scale.map((c) => c.endTime))
-  consider(element.commands.vectorScale.map((c) => c.endTime))
-  consider(element.commands.rotation.map((c) => c.endTime))
-  consider(element.commands.colour.map((c) => c.endTime))
-  consider(element.commands.alpha.map((c) => c.endTime))
-  consider(element.commands.additive.map((c) => c.endTime))
-  consider(element.commands.flipH.map((c) => c.endTime))
-  consider(element.commands.flipV.map((c) => c.endTime))
-  for (const loop of element.loops) {
-    // 对齐官方 `StoryboardSprite.EndTimeForDisplay`：`l.StartTime + l.Duration * l.TotalIterations`，
-    // 其中 `l.StartTime = loopStartTime + 循环体内最早的相对开始时间`（不是单纯的 `loopStartTime`）、
-    // `l.Duration = 循环体内最晚相对结束时间 - 最早相对开始时间`。循环体第一条命令不是从相对时间 0
-    // 开始时（比如淡入延迟 200ms 才起步的循环），省略这个偏移会让算出的收尾时间系统性偏晚。
-    const loopLocalStart = groupLocalStart(loop.commands)
-    const loopLocalEnd = groupLocalEnd(loop.commands)
-    if (loopLocalStart === null || loopLocalEnd === null) continue
-    const loopStart = loop.loopStartTime + loopLocalStart
-    const duration = loopLocalEnd - loopLocalStart
-    const end = loopStart + duration * loop.totalIterations
-    if (latest === null || end > latest) latest = end
-  }
-  return latest
-}
-
-function groupLocalStart(group: CommandGroup): number | null {
-  let earliest: number | null = null
-  const consider = (values: number[]): void => {
-    if (values.length === 0) return
-    const m = Math.min(...values)
-    if (earliest === null || m < earliest) earliest = m
-  }
-  consider(group.x.map((c) => c.startTime))
-  consider(group.y.map((c) => c.startTime))
-  consider(group.scale.map((c) => c.startTime))
-  consider(group.vectorScale.map((c) => c.startTime))
-  consider(group.rotation.map((c) => c.startTime))
-  consider(group.colour.map((c) => c.startTime))
-  consider(group.alpha.map((c) => c.startTime))
-  consider(group.additive.map((c) => c.startTime))
-  consider(group.flipH.map((c) => c.startTime))
-  consider(group.flipV.map((c) => c.startTime))
-  return earliest
-}
-
-function groupLocalEnd(group: CommandGroup): number | null {
-  let latest: number | null = null
-  const consider = (values: number[]): void => {
-    if (values.length === 0) return
-    const m = Math.max(...values)
-    if (latest === null || m > latest) latest = m
-  }
-  consider(group.x.map((c) => c.endTime))
-  consider(group.y.map((c) => c.endTime))
-  consider(group.scale.map((c) => c.endTime))
-  consider(group.vectorScale.map((c) => c.endTime))
-  consider(group.rotation.map((c) => c.endTime))
-  consider(group.colour.map((c) => c.endTime))
-  consider(group.alpha.map((c) => c.endTime))
-  consider(group.additive.map((c) => c.endTime))
-  consider(group.flipH.map((c) => c.endTime))
-  consider(group.flipV.map((c) => c.endTime))
-  return latest
+  return element.kind === 'sample' ? element.time : spriteEndTime(element)
 }

@@ -19,7 +19,6 @@ const RULESET_ACTION_DESCRIPTIONS: Readonly<Record<string, Message>> = {
   // osu!：`OsuInputManager.cs:110,113,116` → `Localisation/Osu/ActionStrings.cs:15,20,25`
   leftButton: A.leftButton, // "Left button"
   rightButton: A.rightButton, // "Right button"
-  smoke: A.smoke, // "Smoke"
   // taiko：`TaikoInputManager.cs:24,27,30,33` → `Localisation/Taiko/ActionStrings.cs:15,20,25,30`
   rimLeft: A.rimLeft, // "Left (rim)"（官方 LeftRim）
   centreLeft: A.centreLeft, // "Left (centre)"（官方 LeftCentre）
@@ -33,7 +32,7 @@ const RULESET_ACTION_DESCRIPTIONS: Readonly<Record<string, Message>> = {
 
 /**
  * 全局快捷键：`GlobalActionContainer.cs` 的 `GlobalAction` 枚举成员行号 → `GlobalActionKeyBindingStrings.cs` 行号 → 英文原文。
- * 我方的动作 id 与官方枚举名大小写不同或有别名的，逐行注明（`resetKeyBindings` ↔ `ResetInputSettings`，`toggleFpsDisplay` ↔ `ToggleFPSDisplay`）。
+ * 我方的动作 id 与官方枚举名大小写不同或有别名的，逐行注明（`toggleFpsDisplay` ↔ `ToggleFPSDisplay`）。
  */
 const GLOBAL_ACTION_DESCRIPTIONS: Readonly<Record<string, Message>> = {
   // general
@@ -43,12 +42,10 @@ const GLOBAL_ACTION_DESCRIPTIONS: Readonly<Record<string, Message>> = {
   back: CommonStrings.back, // GlobalActionContainer.cs:287 → GlobalActionKeyBindingStrings.cs:80 "back"
   home: A.home, // GlobalActionContainer.cs:320 → GlobalActionKeyBindingStrings.cs:160 "home"
   toggleToolbar: A.toggleToolbar, // GlobalActionContainer.cs:257 → GlobalActionKeyBindingStrings.cs:30 "toggle_toolbar"
-  resetKeyBindings: A.resetKeyBindings, // GlobalActionContainer.cs:254 (ResetInputSettings) → GlobalActionKeyBindingStrings.cs:25 "reset_input_settings"
   randomSkin: A.randomSkin, // GlobalActionContainer.cs:344 → GlobalActionKeyBindingStrings.cs:230 "random_skin"
   previousSkin: A.previousSkin, // GlobalActionContainer.cs:530 → GlobalActionKeyBindingStrings.cs:235 "previous_skin"
   nextSkin: A.nextSkin, // GlobalActionContainer.cs:533 → GlobalActionKeyBindingStrings.cs:240 "next_skin"
   toggleGameplayMouseButtons: A.toggleGameplayMouseButtons, // GlobalActionContainer.cs:284 → GlobalActionKeyBindingStrings.cs:75 "toggle_gameplay_mouse_buttons"
-  takeScreenshot: A.takeScreenshot, // GlobalActionContainer.cs:281 → GlobalActionKeyBindingStrings.cs:70 "take_screenshot"
   toggleFpsDisplay: A.toggleFpsDisplay, // GlobalActionContainer.cs:422 (ToggleFPSDisplay) → GlobalActionKeyBindingStrings.cs:335 "toggle_fps_counter"
   // overlays
   toggleNowPlaying: A.toggleNowPlaying, // GlobalActionContainer.cs:311 → GlobalActionKeyBindingStrings.cs:120 "toggle_now_playing"
@@ -65,9 +62,6 @@ const GLOBAL_ACTION_DESCRIPTIONS: Readonly<Record<string, Message>> = {
   pauseGameplay: A.pauseGameplay, // GlobalActionContainer.cs:326 → GlobalActionKeyBindingStrings.cs:175 "pause_gameplay"
   holdForHud: A.holdForHud, // GlobalActionContainer.cs:341 (HoldForHUD) → GlobalActionKeyBindingStrings.cs:225 "hold_for_hud"
   saveReplay: A.saveReplay, // GlobalActionContainer.cs:437 → GlobalActionKeyBindingStrings.cs:385 "save_replay"
-  exportReplay: A.exportReplay, // GlobalActionContainer.cs:440 → GlobalActionKeyBindingStrings.cs:390 "export_replay"
-  increaseOffset: A.increaseOffset, // GlobalActionContainer.cs:452 → GlobalActionKeyBindingStrings.cs:395 "increase_offset"
-  decreaseOffset: A.decreaseOffset, // GlobalActionContainer.cs:455 → GlobalActionKeyBindingStrings.cs:400 "decrease_offset"
   // replay
   togglePauseReplay: A.togglePauseReplay, // GlobalActionContainer.cs:347 → GlobalActionKeyBindingStrings.cs:245 "toggle_pause_replay"
   fastForwardReplay: A.fastForwardReplay, // GlobalActionContainer.cs:542 → GlobalActionKeyBindingStrings.cs:370 "fast_forward_replay"
