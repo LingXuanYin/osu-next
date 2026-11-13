@@ -81,7 +81,7 @@ test('18g（D245）：星号的显示高 = ICON_SIZE × 本体直径（ArgonSwel
   assert.ok(Math.abs(r.ringRadius - body / 2) < 1e-6, `黑底半径 ${r.ringRadius}，应为本体半径 ${body / 2}`)
 })
 
-test('18g（D245）：摇铃本体的图元：三层（扩张环、目标环、中心圆）；中心圆里是黑底、外圈、内圈、星号，没有进度弧（去掉自绘的进度弧）', async (t) => {
+test('18g（D245）、48e：摇铃本体的图元：三层（扩张环、目标环、中心圆）；中心圆里是黑底、外圈、内圈、闪层、星号，没有进度弧（去掉自绘的进度弧）', async (t) => {
   installBrowserStubs(t)
   const renderer = await createRenderer(W, H)
   t.after(() => renderer.dispose())
@@ -92,5 +92,6 @@ test('18g（D245）：摇铃本体的图元：三层（扩张环、目标环、�
   const visual = visuals.get(0)
   assert.ok(visual, '摇铃应当有一份图形')
   assert.equal(visual.container.children.length, 3, '本体三层：扩张环、目标环、中心圆（去掉了原来的进度环与图标精灵）')
-  assert.equal(visual.centre.children.length, 4, '中心圆四件：黑底、外圈、内圈、星号')
+  // 48e：`ArgonSwellCirclePiece` 继承 `ArgonCirclePiece` 的闪层（`ArgonCirclePiece.cs:66-74`，在两个环之后），星号是子类之后才加的（`ArgonSwellCirclePiece.cs:23-31`），在闪层之上。
+  assert.equal(visual.centre.children.length, 5, '中心圆五件：黑底、外圈、内圈、闪层、星号')
 })

@@ -179,6 +179,8 @@ export class LegacyKiaiGlowVisual {
   private readonly sprite: Sprite
   private readonly tex: LegacyTexture
   private alpha = 0
+  /** 47m：最近一次 `update()` 用来算缩放的「kiai 中最近一次命中」时刻（只供钩子读：宽度与它同出一次 render）。 */
+  private scaleHitMs: number | null = null
 
   constructor(tex: LegacyTexture) {
     this.tex = tex
@@ -201,12 +203,13 @@ export class LegacyKiaiGlowVisual {
   update(kiaiActive: boolean, dtMs: number, nowMs: number, latestKiaiHitMs: number | null): void {
     this.alpha = kiaiGlowSpriteAlphaAfterFrame(this.alpha, kiaiActive, dtMs)
     this.sprite.alpha = this.alpha
+    this.scaleHitMs = latestKiaiHitMs
     scaleSprite(this.sprite, this.tex, kiaiGlowScaleAt(nowMs, latestKiaiHitMs))
   }
 
-  reading(): { alpha: number; tint: number; widthPx: number; x: number; y: number } {
+  reading(): { alpha: number; tint: number; widthPx: number; x: number; y: number; scaleHitMs: number | null } {
     const b = this.sprite.getBounds()
-    return { alpha: this.sprite.alpha, tint: this.sprite.tint, widthPx: b.maxX - b.minX, x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }
+    return { alpha: this.sprite.alpha, tint: this.sprite.tint, widthPx: b.maxX - b.minX, x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, scaleHitMs: this.scaleHitMs }
   }
 }
 

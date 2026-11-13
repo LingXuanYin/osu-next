@@ -116,11 +116,17 @@ test('39j taiko-glow：kiai 中命中瞬间放大到 0.95，80 ms OutQuad 收回
   const unit = 0.9375
   const hit = hitState(1900, 0, 0.1, { judged: true, result: HitResult.Great, judgedAtMs: 2000 })
   const ruleset = rulesetOf([hit], { controlPoints: kiaiControlPoints() })
-  renderAt(s, ruleset, 1990)
-  assert.ok(near(renderAt(s, ruleset, 2000).legacyKiai.glow!.widthPx, 200 * 0.95 * unit, 1e-4), '判定那一刻 0.95')
+  // 47m：读数带上这次 render 用来算缩放的命中时刻（判定之前没有，80 ms 之后也没有）。
+  assert.equal(renderAt(s, ruleset, 1990).legacyKiai.glow!.scaleHitMs, null, '判定之前：render 没有 kiai 命中')
+  const at = renderAt(s, ruleset, 2000).legacyKiai.glow!
+  assert.ok(near(at.widthPx, 200 * 0.95 * unit, 1e-4), '判定那一刻 0.95')
+  assert.equal(at.scaleHitMs, 2000, '判定那一刻：render 用的命中时刻 = 判定时刻')
   // 40 ms：p = 0.5，OutQuad = 0.75 ⇒ 0.8 + 0.15 × 0.25
   assert.ok(near(renderAt(s, ruleset, 2040).legacyKiai.glow!.widthPx, 200 * (0.8 + 0.15 * 0.25) * unit, 1e-4))
-  assert.ok(near(renderAt(s, ruleset, 2080).legacyKiai.glow!.widthPx, 200 * 0.8 * unit, 1e-4))
+  const after = renderAt(s, ruleset, 2080).legacyKiai.glow!
+  assert.ok(near(after.widthPx, 200 * 0.8 * unit, 1e-4))
+  assert.equal(after.scaleHitMs, 2000, '80 ms 那一刻仍在窗内（p = 1，已收回）')
+  assert.equal(renderAt(s, ruleset, 2081).legacyKiai.glow!.scaleHitMs, null, '过了 80 ms：不再记这次命中')
   const outside = hitState(400, 1, 0.1, { judged: true, result: HitResult.Great, judgedAtMs: 500 })
   const miss = hitState(1900, 2, 0.1, { judged: true, result: HitResult.Miss, judgedAtMs: 2000 })
   const quiet = rulesetOf([outside, miss], { controlPoints: kiaiControlPoints() })
