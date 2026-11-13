@@ -2043,7 +2043,28 @@ test('D352：负偏移加陡斜坡，读数不单调：contextTimeAtTrackTime、
 // ---------------------------------------------------------------------------------------------
 
 test('23c：时间伸缩音轨下判定时间不变，可听位置 × tempo 与原音轨时钟逐项相等', async () => {
-  const tempo = 1.5
+  await checkTimeStretchInvariant(1.5, 1.5)
+})
+
+// 49d：NC / DC 的 Frequency 钉在默认速率、Tempo = 速度 ÷ 默认速率（`ModNightcore.cs:41-58`）。NC 速度 1.2：游戏时钟的总速率 1.2 = Frequency 1.5 × Tempo 0.8，
+// 所以出声 source 的 `playbackRate` 是 1.5（= 1.2 ÷ 0.8）、伸缩倍数 0.8，`getCurrentTimeMs()` 仍按 1.2 倍推进；上面那条判定时间的不变量用例对它同样成立。
+test('49d：NC 速度 1.2（Tempo 0.8）：出声 source 的 playbackRate = 1.5，读数按 1.2 倍推进，判定时间不变量成立', async () => {
+  const modRate = 1.2
+  const tempo = modRate / 1.5
+  await checkTimeStretchInvariant(modRate, tempo)
+
+  const ctx = new FakeAudioContext()
+  const clock = makeClock(ctx, { userOffsetMs: 0 })
+  await loaded(clock)
+  clock.useTimeStretchedTrack({ duration: 120 / tempo } as unknown as AudioBuffer, tempo)
+  clock.play(0, modRate)
+  assert.ok(Math.abs(ctx.lastBufferSource!.playbackRate.value - 1.5) < 1e-12, '出声 source 的 playbackRate = 1.5（Frequency）')
+  const before = clock.getCurrentTimeMs()
+  ctx.currentTime += 1
+  assert.ok(Math.abs(clock.getCurrentTimeMs() - before - 1200) < 1e-6, '读数 1 s 前进 1200 ms（总速率 1.2）')
+})
+
+async function checkTimeStretchInvariant(modRate: number, tempo: number): Promise<void> {
   const stretchedBuffer = { duration: 120 / tempo }
   const plainCtx = new FakeAudioContext()
   const stretchCtx = new FakeAudioContext()
@@ -2085,7 +2106,7 @@ test('23c：时间伸缩音轨下判定时间不变，可听位置 × tempo 与�
     })
   }
 
-  both((c) => c.play(-800, tempo)) // 前奏：负数起播，延迟出声
+  both((c) => c.play(-800, modRate)) // 前奏：负数起播，延迟出声
   check('负数起播')
   advance(1.2)
   check('前奏走完之后')
@@ -2094,9 +2115,9 @@ test('23c：时间伸缩音轨下判定时间不变，可听位置 × tempo 与�
   check('观看倍速')
   both((c) => c.pause())
   advance(3)
-  both((c) => c.resume(tempo))
+  both((c) => c.resume(modRate))
   check('暂停 → 恢复')
-  both((c) => c.seek(42_000, tempo))
+  both((c) => c.seek(42_000, modRate))
   advance(0.25)
   check('seek')
   both((c) => c.rampFrequencyTo(0, 2500))
@@ -2104,8 +2125,8 @@ test('23c：时间伸缩音轨下判定时间不变，可听位置 × tempo 与�
   check('失败演出的频率斜坡')
   both((c) => c.setUserRate(1))
   check('斜坡中改观看倍速')
-  both((c) => c.seek(10_000, tempo))
+  both((c) => c.seek(10_000, modRate))
   both((c) => c.rampFrequencyByGameTime(1000))
   advance(0.4)
   check('回放失败指示器的谱面斜坡')
-})
+}

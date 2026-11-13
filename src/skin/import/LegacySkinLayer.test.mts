@@ -51,22 +51,26 @@ test('getTextureUrl：未映射的逻辑名回退到原样文件名探测', () =
   assert.equal(decodeDataUri(url!), 'fake-bytes:custom')
 })
 
-test('getTextureUrl：旧版 taiko 命中精灵先取帧序列第 0 帧 `name-0`，找不到才退到裸名（TaikoLegacySkinTransformer.cs:181；LegacySkinExtensions.cs:66-84）', () => {
+// 48e：旧版 taiko 命中精灵的单张只认裸名，帧序列 `name-0`、`-1`… 由 `getAnimationFrameUrls` 取（渲染器按官方 `GetAnimation(…, animatable: true)` 先看帧序列再退单张）。
+// 裸名不再兼作第 0 帧：判定文字隐藏的门只看单张 `taiko-hit300`（`TaikoLegacySkinTransformer.cs:30`）。
+test('getTextureUrl：旧版 taiko 命中精灵的单张只认裸名；帧序列由 getAnimationFrameUrls 逐帧取（TaikoLegacySkinTransformer.cs:30、:181；LegacySkinExtensions.cs:58-109）', () => {
   const both = new Map([
     ['taiko-hit100-0.png', bytesOf('frame0')],
+    ['taiko-hit100-1.png', bytesOf('frame1')],
     ['taiko-hit100.png', bytesOf('bare')],
   ])
-  const frameFirst = new LegacySkinLayer({ files: both, ini: null, comboColours: null })
-  assert.equal(decodeDataUri(frameFirst.getTextureUrl('taiko-hit100')!), 'fake-bytes:frame0')
+  const layer = new LegacySkinLayer({ files: both, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('taiko-hit100')!), 'fake-bytes:bare')
+  assert.deepEqual(layer.getAnimationFrameUrls('taiko-hit100').map(decodeDataUri), ['fake-bytes:frame0', 'fake-bytes:frame1'])
 
-  const bareOnly = new Map([['taiko-hit100.png', bytesOf('bare')]])
-  const bareFallback = new LegacySkinLayer({ files: bareOnly, ini: null, comboColours: null })
-  assert.equal(decodeDataUri(bareFallback.getTextureUrl('taiko-hit100')!), 'fake-bytes:bare')
+  const framesOnly = new LegacySkinLayer({ files: new Map([['taiko-hit100-0.png', bytesOf('frame0')]]), ini: null, comboColours: null })
+  assert.equal(framesOnly.getTextureUrl('taiko-hit100'), null, '只有帧序列：单张不存在')
+  assert.equal(framesOnly.getAnimationFrameUrls('taiko-hit100').length, 1)
 })
 
 test('getTextureUrl：强击 taiko-hit300k 与漏判 taiko-hit0 各自按官方文件名解析；缺的强击图不回落到别的档（TaikoLegacySkinTransformer.cs:172、:185）', () => {
   const files = new Map([
-    ['taiko-hit300k-0.png', bytesOf('strong300')],
+    ['taiko-hit300k.png', bytesOf('strong300')],
     ['taiko-hit0.png', bytesOf('miss')],
   ])
   const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })

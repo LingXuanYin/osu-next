@@ -122,11 +122,24 @@ test('种子框（SettingsNumberBox.cs:36-52）：空是空；纯数字且在 in
   assert.equal(parseSeedText(' 5'), undefined)
 })
 
-test('RequiresConfiguration（ModDifficultyAdjust.cs:28）：新选中 DA 时定制区自动展开；已经选着、只取消、别的 mod 都不触发', () => {
-  assert.equal(addedModsRequiringConfiguration(['HD'], ['HD', 'DA']), true)
-  assert.equal(addedModsRequiringConfiguration([], ['DA']), true)
-  assert.equal(addedModsRequiringConfiguration(['DA'], ['DA', 'HD']), false)
-  assert.equal(addedModsRequiringConfiguration(['DA', 'HD'], ['HD']), false)
-  assert.equal(addedModsRequiringConfiguration(['EZ'], ['HR']), false)
-  assert.equal(addedModsRequiringConfiguration(['AC'], ['AC', 'HD']), false, 'AC 官方明写 RequiresConfiguration => false（ModAccuracyChallenge.cs:35）')
+// 49c：官方只有用户点 mod 卡（`ModPanel.Select()`）才置 `PendingConfiguration = Mod.RequiresConfiguration`（`ModPanel.cs:79-83`）；预设走 `ModPresetPanel.Select()`
+// 直接改 `SelectedMods`（`ModPresetPanel.cs:91-101`），不置，所以应用带 DA 的预设不展开（`ModSelectOverlay.updateCustomisation`，`:380-405`）。`picked` = 用户点选过的 mod。
+test('RequiresConfiguration（ModDifficultyAdjust.cs:28）：用户点选了 DA 才展开；已经选着、只取消、别的 mod 都不触发', () => {
+  assert.equal(addedModsRequiringConfiguration(['HD'], ['HD', 'DA'], picked('DA')), true)
+  assert.equal(addedModsRequiringConfiguration([], ['DA'], picked('DA')), true)
+  assert.equal(addedModsRequiringConfiguration(['DA'], ['DA', 'HD'], picked('HD')), false)
+  assert.equal(addedModsRequiringConfiguration(['DA', 'HD'], ['HD'], picked('DA')), false, '点的是取消：DA 不在新的选中集合里')
+  assert.equal(addedModsRequiringConfiguration(['EZ'], ['HR'], picked('HR')), false)
+  assert.equal(addedModsRequiringConfiguration(['AC'], ['AC', 'HD'], picked('AC', 'HD')), false, 'AC 官方明写 RequiresConfiguration => false（ModAccuracyChallenge.cs:35）')
 })
+
+test('预设 / 外部改选中带入 DA（没有用户点选）：不展开（ModPresetPanel.cs:91-101 不置 PendingConfiguration）', () => {
+  assert.equal(addedModsRequiringConfiguration([], ['HD', 'DA'], picked()), false)
+  assert.equal(addedModsRequiringConfiguration(['EZ'], ['HD', 'DA'], picked()), false)
+  // 点的是别的卡、同时选中集合里多了 DA（来源不是点 DA 本身）：也不展开。
+  assert.equal(addedModsRequiringConfiguration(['EZ'], ['HD', 'DA'], picked('HD')), false)
+})
+
+function picked(...acronyms: string[]): ReadonlySet<string> {
+  return new Set(acronyms)
+}

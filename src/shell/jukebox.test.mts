@@ -89,6 +89,9 @@ class FakeAudioContext {
 class FakeElement {
   loop = false
   currentTime = 0
+  /** 49e：`HTMLMediaElement.playbackRate` / `preservesPitch` 的缺省（1 倍、变速不变调）。 */
+  playbackRate = 1
+  preservesPitch = true
   playCalls = 0
   pauseCalls = 0
   /** 38c：元素当前的 `src`——`createElement(url)` 时设为 url，`removeAttribute('src')` 清空。撤销 URL 的
@@ -1825,4 +1828,86 @@ test('D170：音乐没在播时进选歌页，开播前总线瞬时压到 0、�
   } finally {
     stub.restore()
   }
+})
+
+// -------------------------------------------------------------------------------------------
+// 49e：当前曲目调整（速率 + 是否保持音高）。官方选歌页 `SongSelect.cs:132` `ApplyModTrackAdjustments => true`：打开时对当前曲目套所有 `IApplicableToTrack` mod，
+// 进出屏幕各自恢复（`OsuScreen.cs:200-230`）。点唱机只承载「现在要不要变速、变不变调」，求值在 mod 侧（`modSettingsConsumers.ts` 的 `previewTrackAdjustmentOf`）。
+// -------------------------------------------------------------------------------------------
+
+test('49e：setTrackAdjustment 对正在播的元素立即生效，清除后回到 1 倍、保持音高', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.play('a')
+  await flush()
+  const el = host.elements.at(-1)!
+  assert.equal(el.playbackRate, 1)
+  assert.equal(el.preservesPitch, true)
+
+  jb.setTrackAdjustment({ rate: 1.5, preservePitch: true })
+  assert.equal(el.playbackRate, 1.5, 'DT 默认：1.5 倍')
+  assert.equal(el.preservesPitch, true, 'DT 默认：变速不变调')
+
+  jb.setTrackAdjustment({ rate: 1.2, preservePitch: false })
+  assert.equal(el.playbackRate, 1.2, '改速度立即生效，不需要换曲')
+  assert.equal(el.preservesPitch, false, '勾 Adjust pitch：变速变调')
+
+  jb.setTrackAdjustment(null)
+  assert.equal(el.playbackRate, 1, '清除：回到 1 倍')
+  assert.equal(el.preservesPitch, true, '清除：回到原调（默认保持音高，1 倍时无差别）')
+  assert.equal(el.playCalls, 1, '调整不重新开播')
+})
+
+test('49e：换曲之后新曲目同样带当前调整（下一首 / 点选另一首 / 上一首）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b'), track('c')])
+  jb.play('a')
+  await flush()
+  jb.setTrackAdjustment({ rate: 0.75, preservePitch: true })
+
+  jb.next()
+  await flush()
+  const second = host.elements.at(-1)!
+  assert.notEqual(second, host.elements[0], '换了元素')
+  assert.equal(second.playbackRate, 0.75, '下一首')
+  assert.equal(second.preservesPitch, true)
+
+  jb.play('c')
+  await flush()
+  assert.equal(host.elements.at(-1)!.playbackRate, 0.75, '点选另一首')
+
+  jb.prev()
+  await flush()
+  assert.equal(host.elements.at(-1)!.playbackRate, 0.75, '上一首')
+})
+
+test('49e：先设调整、后开播：第一首就带着它；曲目循环（ended）回预览起点之后速率仍在', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([{ ...track('a'), previewTime: 40000, lengthMs: 120000 }])
+  jb.setTrackAdjustment({ rate: 1.3, preservePitch: false })
+  jb.play('a')
+  await flush()
+  const el = host.elements.at(-1)!
+  assert.equal(el.playbackRate, 1.3)
+  assert.equal(el.preservesPitch, false)
+  el.fireEnded()
+  await flush()
+  assert.equal(el.playbackRate, 1.3, '循环重播不丢速率')
+})
+
+test('49e：暂停中的元素也跟着调整（恢复播放时就是新速率）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await flush()
+  jb.pause()
+  jb.setTrackAdjustment({ rate: 1.5, preservePitch: true })
+  assert.equal(host.elements.at(-1)!.playbackRate, 1.5)
+  jb.resume()
+  await flush()
+  assert.equal(host.elements.at(-1)!.playbackRate, 1.5)
 })
