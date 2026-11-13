@@ -78,7 +78,8 @@ async function openDrawer(page: Page): Promise<void> {
 }
 
 /** 一组锚点：键是锚点名，值是 [选择器, 读什么]。读数是 px。
- *  `client-height` 是去掉边框的高（`clientHeight`）：1 px 描边按票面不缩，带 1 px 描边、高度由内容撑开的元素，2560×1440 下整盒高会差 2 × 0.875 px。 */
+ *  `client-height` 是去掉上下边框的高（包围盒高 − 计算样式的上下边框宽；不用取整到整数的 `clientHeight`）：1 px 描边按票面不缩，
+ *  带 1 px 描边、高度由内容撑开的元素，2560×1440 下整盒高会差 2 × 0.875 px。 */
 type Anchor = readonly [selector: string, read: 'font-size' | 'width' | 'height' | 'client-height']
 
 const MAIN_ANCHORS: Record<string, Anchor> = {
@@ -102,12 +103,12 @@ const SUBPANEL_ANCHORS: Record<string, Anchor> = {
   子面板标题字号: ['[data-testid="settings-keybinds-subpanel"] h2', 'font-size'],
   返回钮高: ['[data-testid="settings-keybinds-subpanel-back"]', 'height'],
   标签页字号: ['[data-testid="keybinds-tab-ruleset"]', 'font-size'],
-  标签页高: ['[data-testid="keybinds-tab-ruleset"]', 'height'],
+  标签页高: ['[data-testid="keybinds-tab-ruleset"]', 'client-height'],
   规则集下拉高: ['[data-testid="keybinds-ruleset-select"]', 'height'],
   键位槽字号: ['[data-testid="keybinds-slot"]', 'font-size'],
   键位槽宽: ['[data-testid="keybinds-slot"]', 'width'],
-  键位槽高: ['[data-testid="keybinds-slot"]', 'height'],
-  动作行高: ['[data-testid="keybinds-action-row"]', 'height'],
+  键位槽高: ['[data-testid="keybinds-slot"]', 'client-height'],
+  动作名字号: ['[data-testid="keybinds-action-row"] .action-name', 'font-size'],
   行恢复钮宽: ['[data-testid="keybinds-reset-action"]', 'width'],
   全部恢复按钮高: ['[data-testid="keybinds-reset-category"]', 'height'],
 }
@@ -119,7 +120,10 @@ async function readAnchors(page: Page, anchors: Record<string, Anchor>): Promise
       const el = document.querySelector(selector)
       if (!el) throw new Error(`锚点 ${name}：找不到 ${selector}`)
       if (read === 'font-size') out[name] = parseFloat(getComputedStyle(el).fontSize)
-      else if (read === 'client-height') out[name] = el.clientHeight
+      else if (read === 'client-height') {
+        const cs = getComputedStyle(el)
+        out[name] = el.getBoundingClientRect().height - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth)
+      }
       else out[name] = el.getBoundingClientRect()[read]
     }
     return out
