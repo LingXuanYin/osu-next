@@ -344,6 +344,16 @@ export function fountainParticleVelocityY(rng: () => number = Math.random): numb
   return FOUNTAIN_Y_VELOCITY_BASE + (rng() * 2 * FOUNTAIN_Y_VELOCITY_RANDOM_VARIANCE - FOUNTAIN_Y_VELOCITY_RANDOM_VARIANCE)
 }
 
+/** 官方 `Duration = RNG.NextSingle(particle_duration_min, particle_duration_max)`（StarFountain.cs:74）：一颗粒子的寿命，取一次 `rng`。主菜单（DOM）与游玩内（Pixi）两座喷泉共用。 */
+export function fountainParticleDurationMs(rng: () => number): number {
+  return FOUNTAIN_PARTICLE_DURATION_MIN + rng() * (FOUNTAIN_PARTICLE_DURATION_MAX - FOUNTAIN_PARTICLE_DURATION_MIN)
+}
+
+/** 官方 `EndScale = 2.2f + getRandomVariance(0.4f)`（StarFountain.cs:77）：取一次 `rng`。主菜单与游玩内两座喷泉共用。 */
+export function fountainParticleEndScale(rng: () => number): number {
+  return 2.2 + (rng() * 2 * 0.4 - 0.4)
+}
+
 /**
  * 修复轮 2（leader 裁定 2026-09-23 item 7，撤回"官方是标准抛体运动"的错误说法）：官方
  * `ParticleSpewer.FallingParticle.PositionAtTime()`（`osu.Game/Graphics/ParticleSpewer.cs:236-242`）：

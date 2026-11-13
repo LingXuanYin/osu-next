@@ -1,14 +1,12 @@
 <script lang="ts">
   // 05b 号票：星幕喷泉粒子（官方 `osu.Game/Screens/Menu/StarFountain.cs` 的
-  // `StarFountainSpewer`）。做成**可复用组件**——05b 主菜单与 05c 游玩内 `KiaiGameplayFountains`
-  // 会各自实例化这个组件、传不同的 `particleCount`/`rng`，几何位置（左台/右台/锚点）由调用方
+  // `StarFountainSpewer`），主菜单的左右两座各实例化一次；几何位置（左台/右台/锚点）由调用方
   // 通过外层容器的定位样式决定，本组件自己只在 `(0,0)` 原点喷发，不含任何"我在左边还是右边"的知识。
   //
   // 物理量全部来自 `./menuKiai.ts` 的纯函数（横向/纵向初速 + 逐点位移/缩放/透明度换算），本组件
   // 只负责"按官方 `ShootDuration=800ms` 的时间窗均匀撒粒子、每颗粒子按自己的随机寿命沿真实抛物线
   // 轨迹播完一次性动画再销毁"这层命令式外壳——纯几何/数值部分已经在 `menuKiai.test.mts` 里离线
-  // 核实过，这里不重复断言数值，只保证机制存在（CLAUDE.md「无 GPU 开发机」条款：本机只验证机制，
-  // 不对流畅度下结论）。
+  // 核实过，这里不重复断言数值，只保证机制存在。
   //
   // 修复轮 3（leader 裁定 2026-09-23 item 7）：此前用单段 CSS `@keyframes`（只有起点/终点两个
   // 关键帧）+ 一条共享缓动曲线驱动 `translate`，X/Y 两个分量被迫用同一条时间曲线插值，画出来的
@@ -20,17 +18,17 @@
   // 就是一条平滑的抛物线弧。采样点数 `TRAJECTORY_SAMPLES` 是渲染平滑度的实现选择，不是官方数值
   // （官方是连续逐帧求值，没有"关键帧数"这个概念）。
   //
-  // 素材版权：星形用 `clip-path` 纯 CSS 描出，不使用官方资源库里的贴图名或任何二进制。
+  // 素材版权：星形用 `clip-path` 纯 CSS 描出（轮廓与底色见 `../fountain/fountainTexture.ts`，游玩内喷泉的自绘粒子共用），不使用官方资源库里的贴图名或任何二进制。
   //
   // 05c：玩家 `.osk` 里带 `star2`（旧版皮肤的喷泉星星元素名）时，调用方经 `particleSkin` 传进来，粒子改画这张图（官方 `StarFountain` 的粒子贴图是皮肤查找项，
-  // `StarFountain.cs:31-35`、`:63-67`）；没传就是原来的自绘星形，观感不变。游玩内喷泉不用本组件（它画在 Pixi 画布里，见 `../fountain/KiaiGameplayFountains.ts`）。
+  // `StarFountain.cs:31-35`、`:63-67`）；没传就是原来的自绘星形，观感不变。游玩内喷泉不用本组件（它画在 Pixi 画布里，见 `../fountain/KiaiGameplayFountains.ts`），与本组件共用 `menuKiai.ts` 的粒子出生参数。
   import { onDestroy } from 'svelte'
   import {
     FOUNTAIN_SHOOT_DURATION,
-    FOUNTAIN_PARTICLE_DURATION_MIN,
-    FOUNTAIN_PARTICLE_DURATION_MAX,
     FOUNTAIN_START_POSITION_X,
     FOUNTAIN_START_POSITION_Y,
+    fountainParticleDurationMs,
+    fountainParticleEndScale,
     fountainParticleVelocityX,
     fountainParticleVelocityY,
     fountainParticlePositionAtProgress,
@@ -41,21 +39,18 @@
     fountainParticleAngleAtProgressRad,
     type FountainDirection,
   } from './menuKiai.ts'
+  import { FOUNTAIN_STAR_CLIP_PATH, FOUNTAIN_STAR_FILL } from '../fountain/fountainTexture.ts'
 
   interface Props {
-    /** 官方 `StarFountainSpewer(240)`：240 颗/秒 × `ShootDuration`(0.8s) ≈ 192 颗一次喷发。
-     *  默认值降到 60——**不是因为本机软件渲染卡顿而削减**（CLAUDE.md 明令禁止那条理由），
-     *  而是本组件面向两个调用方共用：05c 游玩内喷泉一局里会被反复触发很多次，默认给一个两处都
-     *  能接受的密度，05b/05c 各自若认为需要更接近官方密度，按自己的性能预算传 `particleCount`
-     *  覆盖（构造性可调，不是写死的性能妥协）。 */
-    particleCount?: number
+    /** 官方 `StarFountainSpewer(240)`：240 颗/秒 × `ShootDuration`(0.8s) ≈ 192 颗一次喷发。必须由调用方给（主菜单传 192）。 */
+    particleCount: number
     /** 注入随机源，便于视觉回归截图取到确定性构图（同 `screen-main-menu.html` demo 的"用 index
      *  生成伪随机数，画面构图逐次一致"这条理由，见该文件 script 头注释）；生产环境用 `Math.random`。 */
     rng?: () => number
     /** 皮肤里的粒子贴图：`scale` 是 `@2x` 一类的缩放标注（官方 `Texture.ScaleAdjust`），显示尺寸 = 原生像素 / `scale`；`null` / 不传 = 自绘星形。 */
     particleSkin?: { readonly url: string; readonly scale: number } | null
   }
-  let { particleCount = 60, rng = Math.random, particleSkin = null }: Props = $props()
+  let { particleCount, rng = Math.random, particleSkin = null }: Props = $props()
 
   /** 自绘星形的盒子边长（`.star-fountain-particle` 的 CSS 尺寸）：皮肤贴图的中心摆在与它同一个位置上。 */
   const DEFAULT_BOX = 14
@@ -111,10 +106,8 @@
       const spawnHandle = setTimeout(() => {
         const velocityX = fountainParticleVelocityX(direction, spawnDelayMs, rng)
         const velocityY = fountainParticleVelocityY(rng)
-        const durationMs =
-          FOUNTAIN_PARTICLE_DURATION_MIN + rng() * (FOUNTAIN_PARTICLE_DURATION_MAX - FOUNTAIN_PARTICLE_DURATION_MIN)
-        // 官方 `EndScale = 2.2f + getRandomVariance(0.4f)`（StarFountain.cs:76）。
-        const endScale = 2.2 + (rng() * 2 * 0.4 - 0.4)
+        const durationMs = fountainParticleDurationMs(rng)
+        const endScale = fountainParticleEndScale(rng)
         // 官方 `StartAngle = getRandomVariance(4)`/`EndAngle = getRandomVariance(2)`
         // （StarFountain.cs:72/73，弧度制，见 `menuKiai.ts` 头注释）。
         const startAngleRad = fountainParticleStartAngleRad(rng)
@@ -179,7 +172,13 @@
         use:animateParticle={particle}
       ></div>
     {:else}
-      <div class="star-fountain-particle" data-testid="star-fountain-particle" use:animateParticle={particle}></div>
+      <div
+        class="star-fountain-particle"
+        data-testid="star-fountain-particle"
+        style:background={FOUNTAIN_STAR_FILL}
+        style:clip-path={FOUNTAIN_STAR_CLIP_PATH}
+        use:animateParticle={particle}
+      ></div>
     {/if}
   {/each}
 </div>
@@ -202,18 +201,15 @@
     width: 14px;
     height: 14px;
     /* Additive 混合近似（官方 `Blending.Additive`）；无彩色不适用——星星本身就是强调色，
-     * 不会被任何 `.tint` 皮肤规则批处理，故直接用主题色相而非无彩色底图。 */
-    background: hsl(var(--accent-h, 268) 85% 72%);
-    clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+     * 不会被任何 `.tint` 皮肤规则批处理，故直接用主题色相而非无彩色底图。底色与星形轮廓在模板里按
+     * `fountainTexture.ts` 的常量内联（自绘星形那一支），这里不留第二份。 */
     mix-blend-mode: plus-lighter;
     will-change: transform, opacity;
   }
 
   /* 皮肤贴图：图片本身就是粒子的样子，不再叠强调色底与星形裁剪；加法混合不变。 */
   .star-fountain-particle.is-skin {
-    background-color: transparent;
     background-size: 100% 100%;
     background-repeat: no-repeat;
-    clip-path: none;
   }
 </style>

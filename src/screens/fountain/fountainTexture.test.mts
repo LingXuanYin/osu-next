@@ -6,7 +6,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { FOUNTAIN_STAR_ELEMENT, FOUNTAIN_STAR_DISPLAY_SIZE, pickFountainStarSource, selfDrawnFountainStarUri } from './fountainTexture.ts'
+import {
+  FOUNTAIN_STAR_CLIP_PATH,
+  FOUNTAIN_STAR_DISPLAY_SIZE,
+  FOUNTAIN_STAR_ELEMENT,
+  FOUNTAIN_STAR_FILL,
+  pickFountainStarSource,
+  selfDrawnFountainStarUri,
+} from './fountainTexture.ts'
 
 function lookup(textures: Record<string, { url: string; scale?: number }>) {
   const asked: string[] = []
@@ -52,6 +59,30 @@ test('自绘粒子是纯 ASCII 的 SVG data URI（svgDataUri 用 btoa，非 ASCI
   const points = /<polygon[^>]*points="([^"]+)"/.exec(svg)?.[1]
   assert.ok(points, '有一个 polygon')
   assert.equal(points!.trim().split(/\s+/).length, 10, '五角星：十个顶点')
+})
+
+test('51 R3 / T1-15：主菜单喷泉的 clip-path 与自绘粒子的 SVG 共用同一份轮廓，旧的十个顶点一个没变', () => {
+  assert.equal(FOUNTAIN_STAR_CLIP_PATH, 'polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%)')
+  assert.equal(FOUNTAIN_STAR_FILL, 'hsl(var(--accent-h, 268) 85% 72%)')
+})
+
+test('51 R3 / T1-15：自绘粒子的色相读 --accent-h 令牌（与主菜单喷泉同一个来源），读不到回落 268', () => {
+  const g = globalThis as unknown as Record<string, unknown>
+  const fillOf = (): string => {
+    const uri = selfDrawnFountainStarUri()
+    const svg = Buffer.from(uri.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8')
+    return /fill="([^"]+)"/.exec(svg)![1]!
+  }
+  assert.equal(fillOf(), 'hsl(268,85%,72%)', '没有 DOM：缺省 268')
+  g.document = { documentElement: {} }
+  g.getComputedStyle = (): { getPropertyValue(name: string): string } => ({ getPropertyValue: (name) => (name === '--accent-h' ? ' 200' : '') })
+  try {
+    assert.equal(fillOf(), 'hsl(200,85%,72%)', '令牌改了，自绘粒子跟着改（不会停在缓存的旧色相上）')
+  } finally {
+    delete g.document
+    delete g.getComputedStyle
+  }
+  assert.equal(fillOf(), 'hsl(268,85%,72%)')
 })
 
 test('版权：本票新增与改动的源码里不出现官方资源库的贴图名与样本名（它们属于 ppy.osu.Game.Resources，永不可抄）', () => {
