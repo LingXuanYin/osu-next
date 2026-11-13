@@ -211,20 +211,23 @@ test.describe('32f 设置页', () => {
     await openSettings(page)
     const button = revert(page, 'volume-master')
 
+    // 49y：设置抽屉在外层缩放里，位移是官方单位 × s1（s1 = min(W/1024, H/768)），读到的平移是 px。
+    const viewport = page.viewportSize()!
+    const s1 = Math.min(viewport.width / 1024, viewport.height / 768)
     await setRange(page, 'settings-volume-master', 40)
     await expectState(button, 'shown')
     const shown = await sampleAt(button, [0, 100, 200])
     expect(shown[0]!.x).toBeCloseTo(0, 2)
-    expect(shown[1]!.x, '显示 100 ms：18 × OutElasticQuarter(0.5)').toBeCloseTo(18 * outElasticQuarter(0.5), 2)
-    expect(shown[2]!.x).toBeCloseTo(18, 2)
+    expect(shown[1]!.x, '显示 100 ms：18 × OutElasticQuarter(0.5) 单位').toBeCloseTo(18 * outElasticQuarter(0.5) * s1, 2)
+    expect(shown[2]!.x).toBeCloseTo(18 * s1, 2)
     for (const s of shown) expect(s.opacity, '显示时立即不透明').toBe(1)
 
     await page.waitForTimeout(500) // 让真实时间越过显示动画，隐藏从 X = 18 起算
     await button.click()
     await expectState(button, 'hidden')
     const hidden = await sampleAt(button, [0, 60, 116, 120])
-    expect(hidden[0]!.x).toBeCloseTo(18, 2)
-    expect(hidden[1]!.x, '隐藏 60 ms：18 × (1 − OutExpo(0.5))').toBeCloseTo(18 * (1 - outExpo(0.5)), 2)
+    expect(hidden[0]!.x).toBeCloseTo(18 * s1, 2)
+    expect(hidden[1]!.x, '隐藏 60 ms：18 × (1 − OutExpo(0.5)) 单位').toBeCloseTo(18 * (1 - outExpo(0.5)) * s1, 2)
     expect(hidden[1]!.opacity).toBe(1)
     expect(hidden[2]!.opacity, '走完之前仍不透明（116 ms 是取样点，之后 4 ms 内到 0）').toBe(1)
     expect(hidden[3]!.x).toBeCloseTo(0, 2)

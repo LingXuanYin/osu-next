@@ -5,8 +5,10 @@
   //               滑出（X 到 WIDTH − 10，200 ms OutElasticQuarter），隐藏时 120 ms OutExpo 缩回再消失；悬停只换色（300 ms OutQuint）。
   //   player   —— 官方 `RevertToDefaultButton`（`SettingsItem.cs:197-200`）：条目左侧 20 px 槽里的 14 px 圆；等于缺省淡到 0、禁用淡到 0.2、其余淡到 1，
   //               显示时图标从 150° / 0.7 转回、放大回来；悬停放大 1.2、图标转 −40°。
-  // 定位由父元素给：父元素要 `position: relative`；设置页样式的按钮挂在父元素右缘外（`left: 100%` 起的 24 px 裁剪窗里，按钮在窗里从 −28 起算：
-  // 官方控件是不透明的、按钮的 10 px 藏在它后面，本仓的行没有底色，所以用裁剪窗代替遮挡）；右栏样式挂在父元素左上角的 20 px 槽里。
+  // 定位由父元素给：父元素要 `position: relative`；设置页样式的按钮挂在父元素右缘外（`left: 100%` 起的 22 单位裁剪窗里，按钮在窗里从 −28 起算：
+  // 官方控件是不透明的、按钮的 10 单位藏在它后面，本仓的行没有底色，所以用裁剪窗代替遮挡）；右栏样式挂在父元素左上角的 20 单位槽里。
+  // 尺寸单位（49y）：settings 样式只用在设置抽屉里（官方设置面板在外层缩放里，`OsuGame.cs:1147`、`:1227`），几何与位移一律乘 `--s1`；
+  // player 样式乘 `--loader-u`（过渡屏），没有它的地方回落 1 px。
   //
   // 运动：模型在 `revertMotion.ts`，这里在状态变化的那一刻把它按 4 ms 取样成 Web Animations 关键帧（线性插值）写进 DOM，只动 transform 与 opacity。
   // 这样曲线只有一份出处（`revertToDefault.ts`），打断时从当前值接着走（模型保证），端到端测试也能把动画定格到任意时刻读样。
@@ -81,13 +83,13 @@
   // ---- 把模型的读数写进 DOM（先写走完之后的静止值，再起动画；动画被取消时元素停在静止值上） ----
 
   function settingsStyle(x: number, opacity: number): Keyframe {
-    return { transform: `translateX(${x}px)`, opacity }
+    return { transform: `translateX(calc(var(--s1) * ${x}))`, opacity }
   }
 
   function paintSettings(): void {
     if (!buttonEl || !hoverBgEl || !hoverIconEl || !settingsMotion) return
     const rest = settingsMotionAt(settingsMotion, Infinity)
-    buttonEl.style.transform = `translateX(${rest.x}px)`
+    buttonEl.style.transform = `translateX(calc(var(--s1) * ${rest.x}))`
     buttonEl.style.opacity = String(rest.opacity)
     const progress = settingsHoverAt(settingsHover, Infinity)
     hoverBgEl.style.opacity = String(progress)
@@ -228,13 +230,13 @@
     top: 0;
   }
 
-  /* settings：裁剪窗从父元素右缘起，24 px 宽（按钮最远到 18 加弹性过冲，留出余量；也不超出内容列右内边距，免得撑出横向滚动条）。
-     46c：内容列右内边距是官方 `CONTENT_PADDING.Right = 22`（`SettingsPanel.cs:35`，注释写明就是给这个按钮留的地方），现在按外层单位 `--s1` 缩放；
-     s1 < 1.09 时 22·s1 比 24 px 窄（1280×720 窄 3.4 px），窗会越出内容列、撑出横向滚动条，所以窗宽封顶在这条内边距上。 */
+  /* settings：裁剪窗从父元素右缘起，宽 = 内容列右内边距，官方 `CONTENT_PADDING.Right = 22`（`SettingsPanel.cs:35`，注释写明就是给这个按钮留的地方）。
+     49y：窗与按钮一起按 s1 缩放，不封顶。按钮最远到 X = 18 加弹性过冲（OutElasticQuarter 峰值 1.0322 ⇒ 18.58 单位）< 22，过冲不被裁；
+     窗也不越出内容列，不撑出横向滚动条。（46c 时按钮不缩、窗封顶在 min(24 px, 22·s1)，s1 < 0.845 时窗比 18.58 px 窄、裁掉过冲。） */
   .rtd-slot-settings {
     bottom: 0;
     left: 100%;
-    width: min(24px, calc(var(--s1, 1px) * 22));
+    width: calc(var(--s1) * 22);
     overflow: hidden;
   }
 
@@ -271,10 +273,10 @@
   .rtd-settings {
     position: absolute;
     top: 0;
-    left: -28px;
-    width: 28px;
+    left: calc(var(--s1) * -28);
+    width: calc(var(--s1) * 28);
     height: 100%;
-    border-radius: 5px;
+    border-radius: calc(var(--s1) * 5);
     overflow: hidden;
   }
 
@@ -286,7 +288,8 @@
   }
 
   /* 焦点环画在 ::after 上：按钮里的绝对定位层（底色、图标）会盖住按钮自己的内嵌 outline（`app.css` 的全站焦点环注释记过同一件事，成绩卡也是这样改的）。
-     settings 样式被 24 px 的裁剪窗裁着，外环会被切掉，环画在按钮里面；player 样式是 14 px 的小圆，环画在圆外一圈（槽 20 px，放得下）。 */
+     settings 样式被裁剪窗裁着，外环会被切掉，环画在按钮里面；player 样式是 14 单位的小圆，环画在圆外一圈（槽 20 单位，放得下）。
+     环宽 2 px 不随单位缩放（焦点环与 1 px 描边一样不缩，窄视口下仍看得清）。 */
   .rtd:focus-visible {
     outline: none;
   }
@@ -324,10 +327,10 @@
   /* settings：图标 10，左边距 12、右边距 5（`SettingsRevertToDefaultButton.cs:50-58`）⇒ 在 28 宽里占 12.5–22.5，垂直居中。 */
   .rtd-settings .rtd-icon {
     top: 50%;
-    left: 12.5px;
-    width: 10px;
-    height: 10px;
-    margin-top: -5px;
+    left: calc(var(--s1) * 12.5);
+    width: calc(var(--s1) * 10);
+    height: calc(var(--s1) * 10);
+    margin-top: calc(var(--s1) * -5);
   }
 
   .rtd-player .rtd-icon {
