@@ -23,7 +23,8 @@
   // 修复轮 3 item 2 / 05b 关票修复轮 item 3：从曲库垫底（整库入队、随机起播一首）——只读 storage 层，
   // 不依赖 `SongSelect.svelte` 的 UI 状态，见 `bootstrapJukeboxFromLibrary()` 头注释。
   import { library, type StoredBeatmapSetMeta } from '../../storage/library.ts'
-  import { loadOsz, getArchiveFile } from '../../beatmap/osz.ts'
+  import { loadOsz, type BeatmapArchive } from '../../beatmap/osz.ts'
+  import { jukeboxTrackFor } from '../jukeboxTrack.ts'
   // 修复轮 1 item 5（leader 裁定 2026-09-23）：官方默认 `MenuBackgroundSource = Skin`
   // （`OsuConfigManager.cs:195`），`SkinBackground.cs:22` 的 `skin.GetTexture('menu-background')`。
   // 只读调用 `currentSkin`（全站唯一皮肤状态，`src/skin/currentSkin.ts`），不改 `src/skin/**`
@@ -451,27 +452,13 @@
   function trackFor(setMeta: StoredBeatmapSetMeta): JukeboxTrack | null {
     const diff = setMeta.sets[0] // 官方 `Beatmaps.FirstOrDefault()`（`MusicController.cs:363`）。
     if (!diff) return null
-    return {
-      id: setMeta.id,
-      title: diff.title,
-      artist: diff.artist || undefined,
-      titleUnicode: diff.titleUnicode,
-      artistUnicode: diff.artistUnicode,
-      previewTime: diff.previewTime,
-      lengthMs: diff.lengthMs,
-      diffKey: diff.difficultyFilename,
-      load: async () => {
-        const raw = await library.raw.get(setMeta.id)
-        if (!raw) throw new Error(`Raw data of beatmap set ${setMeta.id} not found`)
-        const archive = await loadOsz(raw.data)
-        const audioBytes = getArchiveFile(archive, diff.audioFilename)
-        if (!audioBytes) throw new Error(`Beatmap set ${setMeta.id} is missing the audio file ${diff.audioFilename}`)
-        const handle = archive.difficulties.get(diff.difficultyFilename)
-        const beatmap = handle ? await handle.load() : null
-        if (!beatmap) throw new Error(`Failed to parse difficulty ${diff.difficultyFilename} of beatmap set ${setMeta.id}`)
-        return { audioBytes, controlPoints: beatmap.controlPoints }
-      },
-    }
+    // 字段搬运与惰性 `load` 体与选歌页共用（`jukeboxTrack.ts`）；每首只放一次，归档不缓存。
+    return jukeboxTrackFor(setMeta.id, diff, loadArchiveUncached)
+  }
+
+  async function loadArchiveUncached(setId: string): Promise<BeatmapArchive | null> {
+    const raw = await library.raw.get(setId)
+    return raw ? loadOsz(raw.data) : null
   }
 
   async function bootstrapJukeboxFromLibrary(): Promise<void> {
