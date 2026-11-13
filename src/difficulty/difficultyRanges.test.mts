@@ -9,7 +9,7 @@
 // 也全部转为精确匹配（见 `osu/calculator.test.mts`）。下面的边界值断言就是防止这个方向的错误再次发生。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fround32, difficultyRange, difficultyRangeInt, arToPreemptMs, preemptToFadeInMs, csToScale, csToRadius, odToHitWindows, PREEMPT_MIN, PREEMPT_MAX, OBJECT_RADIUS } from './difficultyRanges.ts'
+import { fround32, difficultyRange, difficultyRangeInt, inverseDifficultyRange, arToPreemptMs, preemptToFadeInMs, csToScale, csToRadius, odToHitWindows, PREEMPT_MIN, PREEMPT_MAX, OBJECT_RADIUS } from './difficultyRanges.ts'
 
 test('fround32 是 Math.fround 的直接别名', () => {
   assert.equal(fround32(9.3), Math.fround(9.3))
@@ -20,6 +20,23 @@ test('difficultyRange 在 difficulty=0/5/10 精确取 min/mid/max，5 为中点'
   assert.equal(difficultyRange(0, 1800, 1200, 450), 1800)
   assert.equal(difficultyRange(5, 1800, 1200, 450), 1200)
   assert.equal(difficultyRange(10, 1800, 1200, 450), 450)
+})
+
+test('inverseDifficultyRange 是 difficultyRange 的反函数（IBeatmapDifficultyInfo.cs:132-137）：preempt 与命中窗口这类随难度减小的范围也对', () => {
+  // 难度 0..10 每 0.5 一档，经 difficultyRange 映射再反推，应回到原难度（两个方向的范围：preempt 1800/1200/450 递减，mania 式 0/5/10 递增）。
+  for (const [min, mid, max] of [
+    [1800, 1200, 450],
+    [80, 50, 20],
+    [10, 20, 40],
+  ] as const) {
+    for (let d = 0; d <= 10; d += 0.5) {
+      const mapped = difficultyRange(d, min, mid, max)
+      assert.ok(Math.abs(inverseDifficultyRange(mapped, min, mid, max) - d) < 1e-9, `范围 ${min}/${mid}/${max}，难度 ${d}`)
+    }
+  }
+  // 手算：preempt 600（比中点 1200 低、与 max - mid = −750 同号）→ (600 − 1200) / (450 − 1200) × 5 + 5 = 9；preempt 1500（异号）→ (1500 − 1200) / (1200 − 1800) × 5 + 5 = 2.5。
+  assert.equal(inverseDifficultyRange(600, 1800, 1200, 450), 9)
+  assert.equal(inverseDifficultyRange(1500, 1800, 1200, 450), 2.5)
 })
 
 test('difficultyRangeInt 向零截断（Math.trunc），不是向下取整', () => {
