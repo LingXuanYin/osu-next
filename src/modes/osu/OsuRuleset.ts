@@ -1626,9 +1626,13 @@ export class OsuRuleset implements ModeRuleset {
    *  （官方同样如此，Tracking 本身与头判定与否无关，见文件头注释）。「按下状态」24e 号票起改读
    *  `isValidTrackingKeyAt`（打头键规则），不再是单纯的 `cursor.isDownAt`。
    *  `expanded` 是官方 `getFollowRadius(expanded)`（`SliderInputManager.cs:202-210`）：已在追踪时用 2.4× 的跟随区，
-   *  没在追踪时用 1× 球半径（`:75` `IsMouseInFollowArea(Tracking)`，51 R1 / P1-37）。 */
+   *  没在追踪时用 1× 球半径（`:75` `IsMouseInFollowArea(Tracking)`，51 R1 / P1-37）。
+   *  54：下界是滑条出现的时刻 StartTime − TimePreempt（`DrawableOsuHitObject.cs:124` 的 InitialLifetimeOffset；出现以后
+   *  `SliderInputManager.Update` 每帧都更新，`:72-76`），不是开始时刻——跟随点的进度夹到 0（`:191`），开始之前就是头；`Tracking`
+   *  的条件（`:263-270`）里没有开始时刻门。开始前的追踪只在两个消费方另加时间门：滑动循环音（`advanceSlider`，`DrawableSlider.cs:245`）
+   *  与跟随圈动画的起点（渲染器取 max(切换时刻, StartTime)，`FollowCircle.cs:39`）。上界（结束之后 `!AllJudged` 的延续）不在 54 的范围。 */
   private isTrackingAt(slider: OsuSliderState, timeMs: number, expanded: boolean): boolean {
-    if (timeMs < slider.startTime || timeMs > slider.endTime) return false
+    if (timeMs < slider.startTime - slider.preemptMs || timeMs > slider.endTime) return false
     if (!this.isValidTrackingKeyAt(slider, timeMs)) return false
     const pos = this.cursor.positionAt(timeMs)
     if (!pos) return false
@@ -1652,12 +1656,14 @@ export class OsuRuleset implements ModeRuleset {
     this.setTracking(slider, this.isTrackingAt(slider, trackTimeMs, wasTracking), trackTimeMs)
     // 28b-fix 号：`DrawableSlider.Update()` 每帧重新断言"现在该不该在响"（不是边缘触发）——
     // `soundListener` 缺席（未装配/已卸载）时不做无意义的位置计算。
+    // 54：开始之前也可能在追踪（见 `isTrackingAt`），循环音另有开始时刻门（`DrawableSlider.cs:245`
+    // `Tracking.Value && Time.Current >= HitObject.StartTime`）。
     if (this.soundListener) {
       const ball = this.ballPositionAt(slider, trackTimeMs)
       this.soundListener({
         kind: 'loop',
         loopId: `slider-${slider.index}`,
-        active: slider.tracking,
+        active: slider.tracking && trackTimeMs >= slider.startTime,
         samples: slider.slidingSamples,
         position: clamp01(ball.x / 512),
       })
