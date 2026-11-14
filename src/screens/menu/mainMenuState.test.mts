@@ -9,10 +9,25 @@ import {
   collapseMenu,
   IDLE_COLLAPSE_MS,
   INITIAL_MENU_STATE,
+  initialMenuState,
   nextButtonIndex,
   recordInteraction,
   type MenuStateMachine,
 } from './mainMenuState.ts'
+
+// 49x：官方 `MainMenu.LogoArriving(logo, resuming)`（`MainMenu.cs:289-291`）：`resuming` 时 `Buttons.State = TopLevel`；第一次到达（Intro 之后，`OnEntering`）不是 resuming，按钮系统停在 Initial。
+test('initialMenuState：第一次到达是 INITIAL_MENU_STATE（同一个引用）；返回（resuming）是 topLevel，闲置计时从到达这一刻起算', () => {
+  assert.equal(initialMenuState(false, 999), INITIAL_MENU_STATE)
+  const resumed = initialMenuState(true, 1234)
+  assert.equal(resumed.stage, 'topLevel')
+  assert.equal(resumed.lastInteractionMs, 1234)
+})
+
+test('initialMenuState：返回后的 topLevel 照常 6000 ms 闲置收起（到达 + 5999 不收，+ 6000 收）', () => {
+  const resumed = initialMenuState(true, 1000)
+  assert.equal(checkIdleCollapse(resumed, 1000 + IDLE_COLLAPSE_MS - 1, false), resumed)
+  assert.equal(checkIdleCollapse(resumed, 1000 + IDLE_COLLAPSE_MS, false).stage, 'initial')
+})
 
 test('activateLogo：initial 调用一次展开为 topLevel 并更新 lastInteractionMs', () => {
   const expanded = activateLogo(INITIAL_MENU_STATE, 1234)

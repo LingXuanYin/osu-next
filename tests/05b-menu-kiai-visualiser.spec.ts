@@ -11,7 +11,7 @@
 // （负例，机制没有"逢kiai就喷"这种更粗暴的误实现）。
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
+import { collapseMainMenu, gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { clickUnlessSelected } from './helpers/songSelect43o'
 import { waitForLogoSettled } from './helpers/sharedLogo05e'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, stereoToneWav, broadbandNoiseWav } from './helpers/menu05b'
@@ -375,6 +375,9 @@ test('修复轮 8 item 2：非 kiai 段响亮音频下，条形根部落在球�
 
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
+  // 49x：返回的主菜单是 TopLevel，logo 缩在展开位（D=100）；本条按 Initial 的大 logo（D=200）量，先 Esc 收起、等 logo 停稳。
+  await collapseMainMenu(page)
+  await waitForLogoSettled(page)
 
   let best: { ballRadiusPx: number; rootDistPx: number; tipDistPx: number } | null = null
   for (let attempt = 0; attempt < 15; attempt++) {
@@ -681,6 +684,7 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
 
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
+  await collapseMainMenu(page) // 49x：返回的主菜单是 TopLevel（logo D=100），本条按 Initial 的 D=200 量，先 Esc 收起
   // 门禁修复 05b：05e 之后 logo 是共享层里的那一颗，从选歌页回到主菜单要走一段交接（`select>menu:resume`，释放 120 ms + 缩放 200 ms OutQuint），
   // 途中直径 = 每单位 scale 的直径（选歌页基准 → 主菜单 200）按 scale 进度混合 × scale，会先冲过 200 再落回（约 201 px）。
   // 下面 ② 取「全程最大条高」那一帧的几何，观测窗口一旦压到这段交接上，最大值那一帧就落在 D≈200.6–201 的途中，③ 的 D = 200 前提读成红，
@@ -784,6 +788,7 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
   await gotoSongSelect(page)
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
+  await collapseMainMenu(page) // 49x：返回的主菜单是 TopLevel（logo D=100），本条量的是 Initial 的大 logo（D=200），先 Esc 收起
   // 05e：logo 是共享层里全站唯一的那一个，从选歌页回到主菜单要走一段交接（H4），直径在途中；等它停稳再量。
   await waitForLogoSettled(page)
 

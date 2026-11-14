@@ -13,17 +13,23 @@ import { StarFountainSounds, playMenuFountainSound, type StarFountainSoundOutput
 function harness() {
   let now = 0
   const log: string[] = []
+  let disposals = 0
   const output: StarFountainSoundOutput = {
     playShoot: () => log.push('shoot'),
     startLoop: () => log.push('loop+'),
     stopLoop: () => log.push('loop-'),
     setLoopVolume: (v) => log.push(`vol=${v}`),
     setLoopPaused: (p) => log.push(p ? 'pause' : 'resume'),
+    dispose: () => {
+      disposals += 1
+    },
   }
   const sounds = new StarFountainSounds(() => now, output)
   return {
     sounds,
     log,
+    /** 输出端被通知释放的次数（49v）。 */
+    disposals: () => disposals,
     at(ms: number) {
       now = ms
     },
@@ -190,6 +196,14 @@ test('dispose：停掉循环音，之后 update / play 无输出', () => {
   h.sounds.update()
   h.sounds.play()
   assert.deepEqual(h.take(), [])
+})
+
+test('49v dispose 通知输出端释放（让还在解码的发射音不再起）：只通知一次，重复 dispose 不再通知', () => {
+  const h = harness()
+  assert.equal(h.disposals(), 0)
+  h.sounds.dispose()
+  h.sounds.dispose()
+  assert.equal(h.disposals(), 1)
 })
 
 // 主菜单（官方 `KiaiMenuFountains.Shoot`，`:84-86`）：`if (host.IsActive.Value) sounds.Play()`——游戏在后台时不放发射音，所以「上一次发射」的时刻也不更新。
