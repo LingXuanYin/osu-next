@@ -16,6 +16,8 @@ import { Container } from 'pixi.js'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
 import { currentSkin, setBeatmapSkinLayer } from '../../skin/currentSkin.ts'
 import { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { fakeDocument, installBrowserStubs, pngOfSize, withImportedSkin } from '../taiko/taikoRendererTestKit.mts'
@@ -73,6 +75,7 @@ interface SetupOptions {
   readonly skin?: Record<string, Uint8Array>
   readonly beatmapSkin?: Record<string, Uint8Array>
   readonly mods?: readonly string[]
+  /** 设置「命中光效」（69）；不给就是缺省（开）。走真实的设置存储，渲染器读它的路径与产品一致。 */
   readonly hitLighting?: boolean
 }
 
@@ -89,9 +92,11 @@ async function setup(t: TestContext, mapText: string, options: SetupOptions = {}
     setBeatmapSkinLayer(new LegacySkinLayer({ files: new Map(Object.entries(options.beatmapSkin)), ini: null, comboColours: null }))
     stubs.onCleanup(() => setBeatmapSkinLayer(null))
   }
+  resetSettingsStoreForTest()
+  t.after(() => resetSettingsStoreForTest())
+  if (options.hitLighting !== undefined) setSetting(SETTINGS_SCHEMA.hitLighting, options.hitLighting)
   const stage = new Container()
-  const feedback = options.hitLighting === undefined ? undefined : { judgement: { hitLighting: options.hitLighting } }
-  const renderer = await OsuPlayfieldRenderer.create(stage, WIDTH, HEIGHT, undefined, feedback)
+  const renderer = await OsuPlayfieldRenderer.create(stage, WIDTH, HEIGHT)
   t.after(() => renderer.dispose())
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(parseBeatmap(mapText, { onWarning: () => {} }), { mods: options.mods ?? [] })
@@ -248,15 +253,64 @@ test('光的寿命 1400 ms：1300 ms 时还在（透明度 0.1），1400 ms 起�
   assert.deepEqual(stats().pools.judgementLighting, { live: 0, free: 1 })
 })
 
-test('「命中光效」设置关（判定层选项 hitLighting: false）：不出光，也不建光的节点', async (t) => {
+/** 光的层里的精灵数（层本身只是容器；没有光时它是空的）。 */
+function lightingSpriteCount(stage: Container): number {
+  const layer = lightingBelowLayer(stage)!.children.find((c) => c.label === 'osu-judgement-lighting') as Container | undefined
+  return layer === undefined ? 0 : layer.children.length
+}
+
+test('设置「命中光效」关：不出光，也不建光的精灵（官方 `DrawableOsuJudgement.cs:75-79`：关时 `Lighting.Alpha = 0`，不播过渡）', async (t) => {
   const { renderer, ruleset, stage } = await setup(t, MAP_CIRCLES, { skin: LIGHTING_64, hitLighting: false })
   hit(ruleset, 100, 100, 1000)
+  assert.equal(ruleset.circleStates[0]!.result, HitResult.Great, '前提：判成 Great')
   renderer.render(ruleset, 1100)
   assert.equal(feedback().lightings.length, 0)
   assert.deepEqual(stats().pools.judgementLighting, { live: 0, free: 0 })
-  assert.equal(
-    lightingBelowLayer(stage)!.children.some((c) => c.label === 'osu-judgement-lighting'),
-    false,
+  assert.equal(lightingSpriteCount(stage), 0)
+})
+
+test('设置「命中光效」开（缺省）：同样的命中出光——与关的那条成对，证明区别只在设置', async (t) => {
+  const { renderer, ruleset, stage } = await setup(t, MAP_CIRCLES, { skin: LIGHTING_64, hitLighting: true })
+  hit(ruleset, 100, 100, 1000)
+  renderer.render(ruleset, 1100)
+  assert.equal(feedback().lightings.length, 1)
+  assert.equal(lightingSpriteCount(stage), 1)
+})
+
+test('设置按判定读：开着时出生的光，中途关掉也放完；关着时出生的判定，中途打开也不补光；之后新出生的判定按当时的设置', async (t) => {
+  const { renderer, ruleset } = await setup(t, MAP_CIRCLES, { skin: LIGHTING_64 })
+  hit(ruleset, 100, 100, 1000) // 开着：出光
+  renderer.render(ruleset, 1100)
+  assert.deepEqual(
+    feedback().lightings.map((l) => l.hitMs),
+    [1000],
+  )
+
+  setSetting(SETTINGS_SCHEMA.hitLighting, false)
+  hit(ruleset, 100, 200, 1250) // 关着出生：不出光
+  renderer.render(ruleset, 1300)
+  assert.deepEqual(
+    feedback().lightings.map((l) => l.hitMs),
+    [1000],
+    '1000 那条是开着时出生的，关了设置也放完；1250 的没有光',
+  )
+
+  setSetting(SETTINGS_SCHEMA.hitLighting, true)
+  renderer.render(ruleset, 1350)
+  assert.deepEqual(
+    feedback().lightings.map((l) => l.hitMs),
+    [1000],
+    '1250 是关着时出生的，打开设置也不给它补光（官方 `ApplyHitAnimations` 只在判定那一刻读）',
+  )
+
+  hit(ruleset, 100, 300, 1333) // 打开后出生：出光
+  renderer.render(ruleset, 1400)
+  assert.deepEqual(
+    feedback()
+      .lightings.map((l) => l.hitMs)
+      .sort((a, b) => a - b),
+    [1000, 1333],
+    '之后新出生的判定按当时的设置（开）出光',
   )
 })
 

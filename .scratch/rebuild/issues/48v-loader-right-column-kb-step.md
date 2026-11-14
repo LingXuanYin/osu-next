@@ -1,6 +1,6 @@
 # 48v：过渡屏右栏键盘 5% 步进未做
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement · **区域**：过渡屏
 **来源**：（16e）右栏键盘 5% 步进未做（设置页也是 1%）。（收尾批量开票 2026-11-13，leader roster）
@@ -59,3 +59,5 @@
 - 悬停但未聚焦时接方向键（官方 `SliderBar.cs:190` 的 `IsHovered` 分支）：本仓滑条只在聚焦时接键盘，改输入路由另议。
 - ↑/↓、PageUp/PageDown、Home/End 的行为。
 - 其它滑条的步长核对。
+
+- 2026-11-15 leader 关票：并入集成分支 `856dc9f3`。过渡屏右栏三条百分比滑条与设置页连击色归一化键盘 ←/→ 每次 5%（SliderBar.cs:193，(Max−Min)/20），1% 精度存；背景压暗 / 模糊照官方 0.01 不挂（BackgroundSettings.cs:26,33）。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-set2.md`。
