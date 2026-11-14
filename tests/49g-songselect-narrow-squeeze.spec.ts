@@ -36,6 +36,9 @@ interface SortReading {
   toggle: { left: number; right: number }
   controls: { left: number; right: number }
   tabs: { right: number }
+  /** 头部所在的左列：可见右缘（盒左缘 + clientWidth，不含滚动条）与横向溢出量（scrollWidth − clientWidth）。 */
+  column: { visibleRight: number; overflow: number }
+  header: { right: number }
   u: number
 }
 
@@ -73,6 +76,11 @@ function readSort(page: Page): Promise<SortReading> {
       toggle: x(q('[data-testid="selected-mods-filter"]')),
       controls: x(q('.ss-ranking-controls')),
       tabs: x(q('.ss-tabs')),
+      column: (() => {
+        const col = q<HTMLElement>('.ss-col-left')
+        return { visibleRight: col.getBoundingClientRect().left + col.clientWidth, overflow: col.scrollWidth - col.clientWidth }
+      })(),
+      header: x(q('.ss-details-header')),
       u: Number.parseFloat(getComputedStyle(q('[data-testid="score-wedge"]')).getPropertyValue('--ss-u')),
     }
   })
@@ -112,6 +120,11 @@ function rowProblems(r: SortReading, tag: string): string[] {
   if (r.toggle.right > r.controls.right + eps) problems.push(`${tag} Selected Mods 溢出控件行右缘`)
   if (r.sort.left < r.controls.left - eps) problems.push(`${tag} 排序溢出控件行左缘（${r.sort.left.toFixed(1)} < ${r.controls.left.toFixed(1)}）`)
   if (r.sort.left < r.tabs.right - eps) problems.push(`${tag} 排序压到标签页签（${r.sort.left.toFixed(1)} < ${r.tabs.right.toFixed(1)}）`)
+  // 排序下拉不收缩之后，行里放不下的部分必须由范围标签吃掉（`.ss-ranking-scope` 可收缩到 0）；头部不能反过来把所在的左列撑宽，
+  // 否则最右边的 Selected Mods 被列边裁掉（49g 第 1 轮截图发现；改前 1024×768 en 头部右缘 529.9 px、ja 560.5 px，列的可见右缘 512 px，左列横向溢出 18 / 49 px）。
+  if (r.header.right > r.column.visibleRight + eps) problems.push(`${tag} 头部右缘 ${r.header.right.toFixed(1)} 越出左列可见右缘 ${r.column.visibleRight.toFixed(1)}`)
+  if (r.toggle.right > r.column.visibleRight + eps) problems.push(`${tag} Selected Mods 右缘 ${r.toggle.right.toFixed(1)} 被左列右缘 ${r.column.visibleRight.toFixed(1)} 裁掉`)
+  if (r.column.overflow > 1) problems.push(`${tag} 左列出现横向溢出 ${r.column.overflow} px`)
   return problems
 }
 
