@@ -92,7 +92,8 @@ async function startOsuPlay(page: Page, hitLighting: boolean): Promise<Play17c> 
   await gotoSongSelect(page)
   await disableBreakLighten(page) // 开场之前算间奏，背景会提亮；与 48w 同款，画面前后一致
   await setCheckboxInSettings(page, TOGGLE, hitLighting) // 真实入口：设置页的复选框
-  await importSkinViaSettings(page, buildSkinOsk39f(lightingSkinFiles()), '69-osu.osk')
+  // 皮肤只带 `lighting`、不带 hitcircle：判定光出得来，而圆走内置 Argon（Argon 闪光是被测的另一支；带 hitcircle 的皮肤会让圆走旧版，没有 Argon 闪光）。
+  await importSkinViaSettings(page, buildSkinOsk39f({ 'lighting.png': lightingSkinFiles()['lighting.png']! }), '69-osu.osk')
   await expect(page.getByTestId('song-select')).toBeVisible()
   await page.getByTestId('osz-file-input').setInputFiles({ name: '69-osu.osz', mimeType: 'application/octet-stream', buffer: lightingOsz() })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
