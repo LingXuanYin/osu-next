@@ -286,14 +286,25 @@ test('会话：begin 之后 active；end 返回结束之前是否在进行中', 
   assert.equal(s.active, false)
 })
 
-test('会话：进行中的 contextmenu 吞（Linux 顺序），且不动「欠一次」', () => {
+test('会话：进行中的 contextmenu 吞（Linux 顺序），松开后不再欠一次（47p：原生 contextmenu 已在按下时来过）', () => {
   const s = createAbsoluteScrollSession()
   s.begin()
   assert.equal(s.contextMenu(), true)
   assert.equal(s.contextMenu(), true) // 进行中每次都吞
   assert.equal(s.end('right-release'), true)
-  assert.equal(s.contextMenu(), true) // 松开后欠的那一次
-  assert.equal(s.contextMenu(), false) // 一次就清
+  assert.equal(s.contextMenu(), false) // 本次手势里已吞过，松开不欠；之后的 contextmenu 放行
+})
+
+test('会话：上一次手势吞过 contextmenu 不影响下一次——下一次是 Windows 顺序，松开后照样欠一次（欠的标记按手势算）', () => {
+  const s = createAbsoluteScrollSession()
+  s.begin()
+  assert.equal(s.contextMenu(), true) // 上一次手势：Linux 顺序
+  assert.equal(s.end('right-release'), true)
+  s.pointerDown()
+  s.begin()
+  assert.equal(s.end('right-release'), true) // 本次手势：Windows 顺序，松开时 contextmenu 还没来
+  assert.equal(s.contextMenu(), true)
+  assert.equal(s.contextMenu(), false)
 })
 
 test('会话：Windows 顺序——右键松开后欠一次 contextmenu，吞一次、恰好一次，之后放行', () => {
