@@ -1,6 +1,6 @@
 // 27-3a-1：回放横幅（「Watching …」）的纯函数。
 // 官方出处（pinned-b11b274d，回源读过）：
-//   - osu.Game/Screens/Play/ScrollingMessage.cs:25（淡入 2000 ms，OutQuint）、:29-37（每帧 X -= ElapsedFrameTime × 0.05f，即 50 px/s；判断在前）、:41（越过左缘后 X = DrawWidth + 10）。
+//   - osu.Game/Screens/Play/ScrollingMessage.cs:25（淡入 2000 ms，OutQuint）、:29-37（每帧 X -= ElapsedFrameTime × 0.05f，即每秒 50 个屏幕层单位；判断在前）、:41（越过左缘后 X = DrawWidth + 10）。
 // 缓动用本仓现有的实现：src/storyboard/easing.ts 的 applyEasing(Easing.OutQuint, t)。
 import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { pickRomanisable } from '../i18n/romanisable.ts'
@@ -36,7 +36,7 @@ export function bannerParts(playerName: string, beatmapTitle: string, dateText: 
   return parts
 }
 /** :34 `ElapsedFrameTime × 0.05f`：0.05f 是 float 字面量；单位是官方屏幕层单位 / ms（61：`bannerFrame` 把它换成屏幕像素）。 */
-const SCROLL_PX_PER_MS = Math.fround(0.05)
+const SCROLL_UNITS_PER_MS = Math.fround(0.05)
 
 /**
  * 淡入透明度（ScrollingMessage.cs:25 的 FadeInFromZero(2000, OutQuint)）。
@@ -57,7 +57,7 @@ export function bannerFadeInAlpha(elapsedMs: number): number {
  */
 export function bannerScrollStep(x: number, elapsedFrameMs: number, drawWidth: number, textWidth: number): number {
   if (Math.fround(x + textWidth) > 0) {
-    const step = Math.fround(Math.fround(elapsedFrameMs) * SCROLL_PX_PER_MS)
+    const step = Math.fround(Math.fround(elapsedFrameMs) * SCROLL_UNITS_PER_MS)
     return Math.fround(x - step)
   }
   return Math.fround(drawWidth + 10)
