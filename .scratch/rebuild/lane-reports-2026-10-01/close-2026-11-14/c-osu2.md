@@ -1,6 +1,6 @@
 # c-osu2 收尾批次段报告
 
-分支 `impl/c-osu2`（基于集成分支 `5880645f`，收尾时集成分支仍是这个提交，没有新提交，不需要再并）。两张票各一个产品提交，后面三个只改测试：
+分支 `impl/c-osu2`（基于集成分支 `5880645f`；收尾时集成分支前进到 `<pruned>`（c-res 的 47a / 48m / 56 / 48o，只碰 `src/scores`、`src/audio/ui`、`src/screens/Results*`、`App.svelte`，与本段文件没有重叠），已并入，合并提交 `2a7e03b8`，无冲突）。两张票各一个产品提交，后面三个只改测试：
 
 | 票 | 提交 | 内容 |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 48w | `dd4e94fd` | 端到端 spec 多留一张命中后 900 ms 的淡出截图（不断言）：只改测试 |
 
 证据目录：`c-osu2/<票号>/`（先红、后绿、端到端、截图 `shots/`），`c-osu2/regress/`（远端回归），`c-osu2/check-last20.txt`（`npm run check` 末 20 行）。
-门禁：`npm run check` 在最终提交 `dd4e94fd` 的工作树上退出 0（9157 / 9157，0 失败）。
+门禁：`npm run check` 在并入后的 `2a7e03b8` 工作树上退出 0（9185 / 9185，0 失败；并入前在 `dd4e94fd` 上也是 0，9157 / 9157）。`check-last20.txt` 是并入后那一次的末 20 行。
 
 ## 48r 旧版皮肤 cursor-ripple 与 star2 光标粒子
 
@@ -54,9 +54,10 @@
 命令（本机，独显）：`node tools/local/e2e.mjs c-osu2 42650 --gpu tests/48r-cursor-ripple-particles.spec.ts tests/48w-judgement-lighting.spec.ts`（拿浏览器锁排队，退出码 75 时 45 秒后重跑）。
 
 - **48r**：4 / 4 过（`48r/local-e2e-48r.txt`）。
-- **48w**：最终 spec 本地 3 / 3 过（`48w/local-e2e-48w.txt`）。三条断言读两类东西：钩子 `__owOsuFeedback().lightings`（位置、尺寸、透明度、着色、加色、所在层，期望值是 spec 里手写的官方公式，不 import 产品曲线），以及真实画布截图里光斑那一帧减光过期之后的差值（差值 = 强调色 × 一个公共系数）。三条：连击色、开 SY（蓝 0x4d8cff）、皮肤没带 `lighting`（没有节点，池 live 0 / free 0）。
+- **并入集成分支最新提交之后**（合并提交 `2a7e03b8`）：本地 `--gpu` 把 48r + 48w 一起再跑，**7 / 7 过，无新红**（`local-e2e-merged-48r-48w.txt`）。这是交付前的最终本地读数。
+- **48w**：最终 spec 本地 3 / 3 过（`48w/local-e2e-48w.txt`，并入前）。三条断言读两类东西：钩子 `__owOsuFeedback().lightings`（位置、尺寸、透明度、着色、加色、所在层，期望值是 spec 里手写的官方公式，不 import 产品曲线），以及真实画布截图里光斑那一帧减光过期之后的差值（差值 = 强调色 × 一个公共系数）。三条：连击色、开 SY（蓝 0x4d8cff）、皮肤没带 `lighting`（没有节点，池 live 0 / free 0）。
 - 过程里 48w 红过两轮，**红因都在 spec 自己，不是产品**：Autoplay 局里 Esc 是退出游玩不是暂停（换成真实按键命中，页内到点按 Z）；暂停那一刻画布停在「最后一次渲染」的帧，可能是命中之前或命中后十几毫秒（光的透明度约 0.05），读数里没有光（改成暂停后用暂停态 seek 重画命中后 150 ms 的帧再读数、截图）。
-- **远端**（4090 D，Linux + NVIDIA，4 槽）：最终提交 `214c0a24` 上 48r + 48w 7 / 7 过（`48w/remote-new-2-summary.txt`、`remote-new-2-detail.txt`）。**与本地读数没有分歧**；若以后分歧，以本地 `--gpu` 为准。
+- **远端**（4090 D，Linux + NVIDIA，4 槽）：提交 `214c0a24` 上 48r + 48w 7 / 7 过（`48w/remote-new-2-summary.txt`、`remote-new-2-detail.txt`），合并提交 `2a7e03b8` 上再 9 个 spec 文件 56 过（见「回归」）。**与本地读数没有分歧**；若以后分歧，以本地 `--gpu` 为准。
 
 ## 视觉验证（三轮，PNG 在 `48r/shots/`、`48w/shots/`，每轮都用读图模型看过）
 
@@ -69,6 +70,8 @@
 ## 回归（受影响的 spec 面）
 
 远端 `c-osu2-reg-1`（提交 `23aae4db`，8 个 spec 文件，`regress/remote-reg-1-*.txt`）：**51 过 / 0 红 / 7 跳过**（跳过的是 22l 的 V1–V7 视觉取证用例，该文件自己写的 `test.skip(!process.env.OW_22L_SHOTS)`，不是本段造成的）。覆盖：17b（判定层与池化）、17c（光标层、涟漪、拖尾，含 P1 池化）、22l（Synesthesia 取色）、24c-blocked、25d（回放分析）、39g（皮肤 ini：光标族与滑条）、39m（旧版判定 / 跟随圈 / 命中圈）、gameplay-osu-pooling。之后只改了测试文件，产品代码没有变。受影响的面还有 48r、48w 自己的两个 spec。
+
+并入集成分支最新提交之后，在合并提交 `2a7e03b8` 上再跑一遍（远端 `c-osu2-merged-1`，9 个 spec 文件，`regress/remote-merged-1-*.txt`）：**56 过 / 0 红 / 7 跳过**（同上，22l 的 V1–V7）：48r、48w、17b、17c、22l、39g、39m、gameplay-osu-pooling、25d。这一轮没有再带 24c-blocked（远端清单一次最多 9 行；它只管按下被门拦下之后的按住状态，与 c-res 并进来的 `src/scores`、`src/audio/ui`、结算页无关，并入前一轮已 2 / 2 过）。
 
 ## 接线交代
 
