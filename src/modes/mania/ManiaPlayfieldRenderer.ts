@@ -661,7 +661,8 @@ export interface ManiaScrollReading {
     /** 内置外观：头身、尾的精灵颜色（槽位色经 Lighten / 原色，再乘各自的节拍色）；导入皮肤的路径与 `headTint` / `tailTint` 同值。 */
     readonly headBodyTint: number
     readonly tailBodyTint: number
-    /** 48h：渲染器这一帧放开长条头所依据的状态——开始之后第一次结束按住的时刻（`ManiaHoldState.droppedHoldAtMs`）；没有为 `null`。 */
+    /** 48h：渲染器这一帧钉住 / 放开长条头所依据的状态——头是否已命中，与开始之后第一次结束按住的时刻（`ManiaHoldState.droppedHoldAtMs`，没有为 `null`）。 */
+    readonly headHit: boolean
     readonly droppedAtMs: number | null
     /** 长条身：顶边 y、高度（画布像素）、竖直缩放符号、颜色。 */
     readonly bodyTopY: number
@@ -2893,6 +2894,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         tailTint: argon ? v.tailBeatTint : v.tail.tint,
         headBodyTint: v.head.tint,
         tailBodyTint: v.tail.tint,
+        headHit: o.headResult !== null && isHit(o.headResult),
         droppedAtMs: o.droppedHoldAtMs,
         bodyTopY: v.body.position.y,
         bodyHeight: v.body.height,

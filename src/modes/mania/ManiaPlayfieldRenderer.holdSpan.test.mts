@@ -101,6 +101,8 @@ for (const path of [ARGON, LEGACY]) {
       near(h.headY, yAt(path, HEAD, now), `t=${now} 头`)
       near(h.tailY, yAt(path, TAIL, now), `t=${now} 尾`)
       assert.ok(h.headY > path.hitLine + 10, `t=${now} 头在判定线之下（${h.headY}）`)
+      assert.equal(h.headHit, false, `t=${now} 读数：头没命中`)
+      assert.equal(h.droppedAtMs, null, `t=${now} 读数：没松过手`)
     }
     near(samples[2]!.h.bodyHeight, samples[0]!.h.bodyHeight, '身长不变')
   })
@@ -109,7 +111,12 @@ for (const path of [ARGON, LEGACY]) {
     const { ruleset, frame } = await setup(t, path)
     frame(2240)
     ruleset.applyInput({ column: 1, action: 'press', timeMs: HEAD })
-    for (const now of [2300, 2450]) near(frame(now).headY, path.hitLine, `t=${now} 头在判定线`)
+    for (const now of [2300, 2450]) {
+      const h = frame(now)
+      near(h.headY, path.hitLine, `t=${now} 头在判定线`)
+      assert.equal(h.headHit, true, `t=${now} 读数：头已命中`)
+      assert.equal(h.droppedAtMs, null, `t=${now} 读数：没松过手`)
+    }
     near(frame(2450).tailY, yAt(path, TAIL, 2450), '尾照常滚')
   })
 

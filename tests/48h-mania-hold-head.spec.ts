@@ -92,6 +92,7 @@ interface Sample {
   readonly hitLineY: number
   readonly headY: number | null
   readonly tailY: number | null
+  readonly headHit: boolean
   readonly droppedAtMs: number | null
 }
 
@@ -100,7 +101,7 @@ async function startSampler(page: Page, index: number): Promise<void> {
   await page.evaluate((i) => {
     const w = window as unknown as {
       __h48: { running: boolean; samples: unknown[] }
-      __owManiaScroll: () => { trackTimeMs: number; hitLineY: number; holds: Array<{ index: number; headY: number; tailY: number; droppedAtMs: number | null }> }
+      __owManiaScroll: () => { trackTimeMs: number; hitLineY: number; holds: Array<{ index: number; headY: number; tailY: number; headHit: boolean; droppedAtMs: number | null }> }
     }
     w.__h48 = { running: true, samples: [] }
     let last = Number.NaN
@@ -110,7 +111,7 @@ async function startSampler(page: Page, index: number): Promise<void> {
       if (r.trackTimeMs !== last) {
         last = r.trackTimeMs
         const h = r.holds.find((x) => x.index === i)
-        w.__h48.samples.push({ t: r.trackTimeMs, hitLineY: r.hitLineY, headY: h?.headY ?? null, tailY: h?.tailY ?? null, droppedAtMs: h?.droppedAtMs ?? null })
+        w.__h48.samples.push({ t: r.trackTimeMs, hitLineY: r.hitLineY, headY: h?.headY ?? null, tailY: h?.tailY ?? null, headHit: h?.headHit ?? false, droppedAtMs: h?.droppedAtMs ?? null })
       }
       requestAnimationFrame(tick)
     }
@@ -175,9 +176,14 @@ for (const path of [ARGON, LEGACY]) {
     expect(release, '松手在头之后、尾之前').toBeGreaterThan(path.headMs + 500)
     expect(release).toBeLessThan(path.tailMs)
 
-    // 一直按住（头时刻之后、松手之前）：头停在判定线上（回归）。
-    const held = samples.filter((s) => s.headY !== null && s.droppedAtMs === null && s.t >= path.headMs && s.t < release)
-    expect(held.length, `按住期间至少采到 10 帧（共 ${samples.length} 帧）`).toBeGreaterThan(10)
+    // 真实键盘的按下何时到达游戏由浏览器调度，可能晚于头时刻（仍在判定窗内）。头时刻之后、头还没判的帧：头照官方继续滚
+    // （`DrawableHoldNote.cs:255-271` 只在 Head.IsHit 时钉住），位置 = 按头时刻算的滚动位置。
+    const yOf = (objectMs: number, nowMs: number): number => g.yOf(path.hitLine - ((objectMs - nowMs) / path.timeRangeMs) * path.scrollLength)
+    const beforeHit = samples.filter((s) => s.headY !== null && !s.headHit && s.t >= path.headMs)
+    for (const s of beforeHit) close(s.headY!, yOf(path.headMs, s.t), 0.05, `头时刻之后、头还没判 t=${s.t.toFixed(1)} 头 y（照常滚动）`)
+    // 一直按住（头已命中、松手之前）：头停在判定线上（回归）。
+    const held = samples.filter((s) => s.headY !== null && s.headHit && s.droppedAtMs === null && s.t >= path.headMs && s.t < release)
+    expect(held.length, `按住期间至少采到 10 帧（共 ${samples.length} 帧；头时刻之后、头还没判的有 ${beforeHit.length} 帧）`).toBeGreaterThan(10)
     for (const s of held) close(s.headY!, hitLineY, 0.01, `按住中 t=${s.t.toFixed(1)} 头 y`)
 
     // 松手之后：头 = 判定线 + (t − 松手) / 时间跨度 × 滚动长度，逐帧变大（Down 往下走）。
