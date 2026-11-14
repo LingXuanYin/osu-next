@@ -15,6 +15,15 @@ export const KeybindsPanelStrings = {
   maniaVariantLabel: msg('settings.keybinds.mania_variant_label', 'Mania key count'),
   globalCategoryLabel: msg('settings.keybinds.global_category_label', 'Global shortcut category'),
 
+  // ---- 全局快捷键分类下拉的选项名（50d）。官方是逐小节平铺：Overlays / Audio / Song Select / In Game / Replay 的标题在 `InputSettingsStrings.cs:30-50`（`GlobalKeyBindingsSection.cs:27-34`），
+  //      General 小节标题是 `string.Empty`（`:27`），下拉需要一个名字，取 `CommonStrings.General`（已知偏离：本仓用下拉，官方平铺）。 ----
+  categoryGeneral: msg('settings.keybinds.category_general', 'General'),
+  categoryOverlays: msg('settings.keybinds.category_overlays', 'Overlays'),
+  categoryInGame: msg('settings.keybinds.category_in_game', 'In Game'),
+  categoryReplay: msg('settings.keybinds.category_replay', 'Replay'),
+  categorySongSelect: msg('settings.keybinds.category_song_select', 'Song Select'),
+  categoryAudio: msg('settings.keybinds.category_audio', 'Audio'),
+
   // ---- 行、录入态与按钮（官方 `InputSettingsStrings.PendingBinding` / `ClearBindingButton` / `ResetSectionButton`、`CommonStrings.ButtonsCancel`） ----
   empty: msg('settings.keybinds.empty', 'No matching key bindings'),
   capturing: msg('settings.keybinds.capturing', 'Press a key combination to set a new binding...'),
