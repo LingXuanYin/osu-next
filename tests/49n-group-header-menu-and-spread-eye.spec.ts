@@ -26,6 +26,17 @@ async function menuItemIds(page: Page): Promise<string[]> {
     .evaluateAll((items) => items.map((item) => item.getAttribute('data-testid')!.replace('context-menu-item-', '')))
 }
 
+/**
+ * 右键某个分组标题。A 组展开后，B 组标题在列表可视区之外（1280×720 下 y≈925，列表只到 y≈671）：直接交给 `clickAtRest` 会落到 Playwright 自己的 `click`，
+ * 它先「滚动到可见」、马上按下右键，而滚动事件在下一帧才派发——正好落在 `pointerup` 之后，把刚弹出的菜单当成「列表在滚」关掉（`ContextMenu.svelte` 对窗口 `scroll` 的关闭条件，
+ * 官方右键菜单同样随滚动收起，43r）。远端 8 次里 6 次这样红（诊断记录里 `fits=false`，`pointerup` 后紧跟两个 `scroll`），所以先自己滚到可见，再由 `clickAtRest` 等列表静止、
+ * 用真实鼠标点已知坐标，与真实用户「先滚过去再右键」一致。
+ */
+async function rightClickGroupHeader(page: Page, key: string): Promise<void> {
+  await groupHeader(page, key).scrollIntoViewIfNeeded()
+  await clickAtRest(page, groupHeader(page, key), 'right')
+}
+
 async function groupByArtist(page: Page): Promise<void> {
   await selectOption(page.getByTestId('group-select'), 'artist')
   await expect(page.getByTestId('group-header').first()).toBeVisible()
@@ -46,7 +57,7 @@ test('右键分组标题：收起的分组只有一项「展开」，原生菜�
   await expect(groupHeader(page, 'B')).toHaveAttribute('aria-expanded', 'false')
   await expect(groupHeader(page, 'B')).toHaveAttribute('data-has-context-menu', '')
 
-  await clickAtRest(page, groupHeader(page, 'B'), 'right')
+  await rightClickGroupHeader(page, 'B')
   await expect(menuOf(page)).toBeVisible()
   expect(await menuItemIds(page), '收起的分组：只有「展开」一项').toEqual(['expand'])
   await expect(menuOf(page).locator('[role="separator"]')).toHaveCount(0)
@@ -63,7 +74,7 @@ test('右键分组标题：收起的分组只有一项「展开」，原生菜�
   await expect(groupHeader(page, 'A'), '同一时刻只有一个分组展开：A 组收起').toHaveAttribute('aria-expanded', 'false')
 
   // 已展开的 B 组：只有「收起」，点它收起（选中项不动）。
-  await clickAtRest(page, groupHeader(page, 'B'), 'right')
+  await rightClickGroupHeader(page, 'B')
   await expect(menuOf(page)).toBeVisible()
   expect(await menuItemIds(page), '展开的分组：只有「收起」一项').toEqual(['collapse'])
   await expect(page.getByTestId('context-menu-item-collapse')).toHaveText('收起')
