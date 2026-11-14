@@ -51,16 +51,7 @@ import {
   buildOsuSliderHeadTailFixtureOsz,
   OSU_SLIDER_HEADTAIL,
 } from './helpers/skin39d'
-
-async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39d-osu.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
-}
+import { importSkinViaSettings } from './helpers/skinImport'
 
 async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
   await expect(page.getByTestId('song-select')).toBeVisible()

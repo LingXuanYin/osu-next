@@ -41,6 +41,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying, waitUntilTrackTime, waitForNextRenderFrame, seekToTrackTime } from './helpers/gameplayReady'
 import { hidePauseMenuForPixels } from './helpers/pauseMenu'
+import { importSkinViaSettings } from './helpers/skinImport'
 import {
   buildFixtureCatch19bDashOsz,
   buildFixtureCatch19bHyperOsz,
@@ -555,16 +556,6 @@ async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
   await startButton.click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await waitForGameplayPlaying(page)
-}
-
-async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-19b-catch.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
 }
 
 async function getStageBox(page: Page): Promise<{ width: number; height: number; left: number; top: number }> {

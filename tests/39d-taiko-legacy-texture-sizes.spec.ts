@@ -36,6 +36,7 @@ import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from 
 import { hidePauseMenuForPixels } from './helpers/pauseMenu'
 import { computeTaikoLayout } from '../src/modes/taiko/layout.ts'
 import { buildSolidColorPng, buildFramedSquarePng, buildConcentricRingsPng, decodePng, scanHorizontalRun, scanHorizontalSpan, scanVerticalRun, buildTaikoSkinOsk, buildTaikoSkinOskFiles, buildTaikoFixtureOsz, TAIKO_HIT, buildTaikoDrumRollFixtureOsz, TAIKO_DRUMROLL, buildTaikoSwellFixtureOsz, TAIKO_SWELL_SAMPLE_MS } from './helpers/skin39d'
+import { importSkinViaSettings } from './helpers/skinImport'
 
 /** `TaikoPlayfieldRenderer.ts:84`——非皮肤配置的固定染色常量，字面值抄一份，见文件头注释。 */
 const DON_TINT: [number, number, number] = [0xe0, 0x33, 0x4d]
@@ -48,16 +49,6 @@ function greyOf(rgb: [number, number, number]): [number, number, number] {
 
 function multiplyTint(base: [number, number, number], tint: [number, number, number]): [number, number, number] {
   return [Math.floor((base[0] * tint[0]) / 255), Math.floor((base[1] * tint[1]) / 255), Math.floor((base[2] * tint[2]) / 255)]
-}
-
-async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39d-taiko.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
 }
 
 async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
