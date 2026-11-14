@@ -173,7 +173,8 @@ test('star2：皮肤带这张图时，开局之前（break）动光标出粒子�
   while (Date.now() - t0 < 1500) {
     const a = (step++ / 12) * Math.PI * 2
     await page.mouse.move(centre.x + 90 * Math.cos(a), centre.y + 60 * Math.sin(a))
-    if (step === 40) img = await shot(page, 'particles-break')
+    // 每一步（移动 + 读钩子）的往返几十毫秒，按步数定时刻不可靠；过了 700 ms 截一次（此时光标已动了一阵，break 路的粒子在场）。
+    if (img === null && Date.now() - t0 > 700) img = await shot(page, 'particles-break')
     const r = await readCursor(page)
     if (best === null || r.particles.parts.length > best.particles.parts.length) best = r
   }

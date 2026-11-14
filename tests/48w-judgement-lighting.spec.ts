@@ -1,4 +1,4 @@
-// 48w：osu! 判定光（旧版皮肤的 `lighting`）经真实入口的端到端：首页 → 设置页导入自造 `.osk` → 选歌页导入自造 `.osz`、点 Mods 芯片 → 开始（Autoplay，命中时刻确定）→ 游玩 → 命中后暂停定格。
+// 48w：osu! 判定光（旧版皮肤的 `lighting`）经真实入口的端到端：首页 → 设置页导入自造 `.osk` → 选歌页导入自造 `.osz`、点 Mods 芯片 → 开始 → 游玩 → 页内到点按 Z 命中 → 暂停定格。
 //
 // 断言读两类东西，都不是公式副本：
 //   - 钩子 `__owOsuFeedback().lightings`（渲染器这一帧真正写进 Pixi 节点的值）：位置、尺寸、透明度、着色、混合、所在层；
@@ -12,16 +12,16 @@
 // 拔线：先红后绿由节点单测满足（`src/modes/osu/OsuPlayfieldRenderer.judgementLighting.test.mts`、`osuJudgementLighting.test.mts`）；这里的端到端只证明接线（设置页 → 导入皮肤 → 游玩）与像素。
 // 截图：设了环境变量 `OW_48W_SHOTS` 时把 PNG 写进那个目录（视觉验证用）。
 
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type TestInfo } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { OsuFeedbackStatsSnapshot } from '../src/modes/osu/osuFeedbackStats.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
 import { collectPageErrors } from './helpers/pageErrors'
-import { importSkinViaSettings, seekPaused } from './helpers/catch19f-page'
+import { disableBreakLighten, importSkinViaSettings, seekPaused } from './helpers/catch19f-page'
 import { waitForGameplayPlaying, waitUntilTrackTime } from './helpers/gameplayReady'
 import { gotoSongSelect } from './helpers/navigation'
-import { hitObjectScale, outQuad, readFeedback, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
+import { hitObjectScale, outQuad, pressKeyInPageAt, readFeedback, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
 import { playGeometry, type Play17c } from './helpers/osu17c-fixtures'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { decodePng } from './helpers/skin39d'
@@ -41,6 +41,7 @@ const WHITE = 0xffffff
 async function startPlay(page: Page, files: Record<string, Buffer>, name: string, chips: readonly string[]): Promise<Play17c> {
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
+  await disableBreakLighten(page) // 开场之前算间奏，背景会提亮；关掉，前后两张截图的背景才一样
   await importSkinViaSettings(page, buildSkinOsk39f(files), `${name}.osk`)
   await expect(page.getByTestId('song-select')).toBeVisible()
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${name}.osz`, mimeType: 'application/octet-stream', buffer: lightingOsz() })
@@ -106,13 +107,18 @@ function ringDelta(a: Img, b: Img, cx: number, cy: number, radius: number): [num
   return [median(perChannel[0]!), median(perChannel[1]!), median(perChannel[2]!)]
 }
 
-/** 命中一次、定格在命中后不久：返回命中前读到的圆的强调色、定格那一帧的读数、光那一帧（A）与光过期之后（B）两张截图。 */
-async function hitAndFreeze(page: Page, play: Play17c, name: string): Promise<{ circleTint: number; snap: OsuFeedbackSnapshot; a: Img; b: Img }> {
+/**
+ * 真实按键命中一次（光标放在圆心，页内到点按 Z，同 39m 的命中变换用例；Autoplay 局里 Esc 是退出游玩而不是暂停，所以不用 Autoplay）、定格在命中后不久：
+ * 返回命中前读到的圆的强调色、定格那一帧的读数、光那一帧（A）与光过期之后（B）两张截图。
+ */
+async function hitAndFreeze(page: Page, info: TestInfo, play: Play17c, name: string): Promise<{ circleTint: number; snap: OsuFeedbackSnapshot; a: Img; b: Img }> {
+  const at = play.toClient(HIT_X, HIT_Y)
+  await page.mouse.move(at.x, at.y)
   await waitUntilTrackTime(page, HIT_MS - 250)
   const before = await readFeedback(page)
   const circle = before.circles.find((c) => c.index === 0)
   expect(circle, '命中前圆在场').toBeDefined()
-  await waitUntilTrackTime(page, HIT_MS + 70)
+  await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: HIT_MS, maxOvershootMs: 40, maxRetries: 6 })
   await pauseAndClearCursor(page)
   const snap = await readFeedback(page)
   const a = await shot(page, `${name}-light`)
@@ -129,7 +135,7 @@ async function expectLightingMatchesReading(page: Page, play: Play17c, snap: Osu
   note('light', `dt ${dt.toFixed(0)} ms，宽 ${light.widthPx.toFixed(1)} px，alpha ${light.alpha.toFixed(2)}，tint ${light.tint.toString(16)}`)
   expect(dt, '定格在命中之后不久').toBeGreaterThan(0)
   expect(dt).toBeLessThan(1000)
-  expect(Math.abs(light.hitMs - HIT_MS), 'Autoplay 在圆的时刻命中').toBeLessThanOrEqual(40)
+  expect(Math.abs(light.hitMs - HIT_MS), '按键落在圆的时刻上').toBeLessThanOrEqual(40)
   expect(light.result).toBe(HitResult.Great)
 
   const centre = play.toCanvas(HIT_X, HIT_Y)
@@ -158,29 +164,29 @@ async function expectLightingMatchesReading(page: Page, play: Play17c, snap: Osu
   expect(page.isClosed()).toBe(false)
 }
 
-test('判定光：皮肤带 lighting，Autoplay 命中后在圆心出光——读数（位置、尺寸、透明度、加色、物件层之下）符合官方曲线，着色 = 圆自己的强调色（连击色），画布像素亮出这个颜色', async ({ page }) => {
+test('判定光：皮肤带 lighting，命中后在圆心出光——读数（位置、尺寸、透明度、加色、物件层之下）符合官方曲线，着色 = 圆自己的强调色（连击色），画布像素亮出这个颜色', async ({ page }, info) => {
   const errors = collectPageErrors(page)
-  const play = await startPlay(page, lightingSkinFiles(), '48w-combo', ['at'])
-  const { circleTint, snap, a, b } = await hitAndFreeze(page, play, 'combo')
+  const play = await startPlay(page, lightingSkinFiles(), '48w-combo', [])
+  const { circleTint, snap, a, b } = await hitAndFreeze(page, info, play, 'combo')
   expect(circleTint, '前提：连击色不是白（否则分不出「取了强调色」与「没着色」）').not.toBe(WHITE)
   expect(circleTint, '前提：连击色不是 SY 的蓝').not.toBe(SY_BLUE)
   await expectLightingMatchesReading(page, play, snap, a, b, circleTint)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('判定光（开 SY）：着色是该圆的时值色（3250 = 1/4 拍，蓝 0x4d8cff），不是连击色', async ({ page }) => {
+test('判定光（开 SY）：着色是该圆的时值色（3250 = 1/4 拍，蓝 0x4d8cff），不是连击色', async ({ page }, info) => {
   const errors = collectPageErrors(page)
-  const play = await startPlay(page, lightingSkinFiles(), '48w-sy', ['at', 'sy'])
-  const { circleTint, snap, a, b } = await hitAndFreeze(page, play, 'sy')
+  const play = await startPlay(page, lightingSkinFiles(), '48w-sy', ['sy'])
+  const { circleTint, snap, a, b } = await hitAndFreeze(page, info, play, 'sy')
   expect(circleTint, '圆自己读到的强调色就是时值色').toBe(SY_BLUE)
   await expectLightingMatchesReading(page, play, snap, a, b, SY_BLUE)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('皮肤没带 lighting：命中照常（出了判定文字），但渲染器里没有判定光节点', async ({ page }) => {
+test('皮肤没带 lighting：命中照常（出了判定文字），但渲染器里没有判定光节点', async ({ page }, info) => {
   const errors = collectPageErrors(page)
-  const play = await startPlay(page, noLightingSkinFiles(), '48w-none', ['at'])
-  const { snap, a } = await hitAndFreeze(page, play, 'none')
+  const play = await startPlay(page, noLightingSkinFiles(), '48w-none', [])
+  const { snap, a } = await hitAndFreeze(page, info, play, 'none')
   expect(a.width).toBeGreaterThan(0)
   expect(snap.judgements.some((j) => j.result === HitResult.Great), '前提：真的命中过').toBe(true)
   expect(snap.lightings).toEqual([])
