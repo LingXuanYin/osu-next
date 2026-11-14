@@ -60,7 +60,7 @@ export interface LegacySkinLayerOptions {
   /** 归档/皮肤包里的全部文件，相对路径 → 原始字节（`.osk` 解压结果或 `BeatmapArchive.files`
    *  可以直接传，两者形状相同）。 */
   files: ReadonlyMap<string, Uint8Array>
-  /** 解析出的 `skin.ini`（`.osk` 导入必有；谱面自带层通常没有单独的 skin.ini，传 `null`）。 */
+  /** 解析出的皮肤配置：`.osk` 导入层是它的 `skin.ini`；谱面自带层是本局所玩难度的 `.osu` 本身按皮肤配置解码的结果（58，官方 `LegacyBeatmapSkin.cs:36-37`），找不到 `.osu` 字节时传 `null`。 */
   ini: LegacySkinConfig | null
   /** 这一层最终要用的连击色——已经按官方 `AllowDefaultComboColoursFallback` 语义解析完毕
    *  （`null` = 这一层没有连击色可给，调用方应该问下一层；非 `null` 数组 = 这一层的确定答案，
