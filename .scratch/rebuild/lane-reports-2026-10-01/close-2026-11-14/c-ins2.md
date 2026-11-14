@@ -1,6 +1,6 @@
 # c-ins2 段报告：47c / 47f / 47g / 47h（测试仪器票）
 
-分支 `impl/c-ins2`，基于集成分支 9bfaa0bb，已并入 aa3cf019。只改了测试与测试 helper，没动 `src/`。
+分支 `impl/c-ins2`，基于集成分支 9bfaa0bb，已并入 74757b15。只改了测试与测试 helper，没动 `src/`。
 证据在 `c-ins2/`（`47c/ 47f/ 47g/ 47h/ final/ check/ tools/`），每个子目录里是运行日志（`*.txt`）与逐次 Playwright JSON（`*.json.txt`）；`47f/remote/` 是远端对照的汇总，`tools/mutations.txt` 记所有拔线与探针的改法。
 
 提交（按顺序）：
@@ -84,6 +84,7 @@ brief 的验收（窗口、作废重来、阈值 400 红）仍成立且改前的
 ## 合并集成分支之后的整份回归
 
 合并 aa3cf019 之后（`46f41305`），本机 `--gpu` 无负载把 44b、42、38b 三份整份加 47h 的一次性检查各跑一遍：87 条全过（`final/final.txt`）。
+集成分支随后又前进到 74757b15，再合并一次（`aaff455b`；这次合并没碰我这四个文件），本机 `--gpu` 无负载把本段改过的 7 条用例（44b 三条 swish、42 三条按住、38b 进行中进度卡一条）各跑一遍：7/7 全过（`final/final2.txt`）。`npm run check` 在这次合并之后重跑：退出 0，单测 9246/9246。
 
 ## 受影响面
 
@@ -93,7 +94,7 @@ brief 的验收（窗口、作废重来、阈值 400 红）仍成立且改前的
 
 ## 门禁
 
-`npm run check`（合并 aa3cf019 之后）：退出 0，svelte-check 0 错误，单测 9199/9199。末 20 行在 `check/check-tail20.txt`。
+`npm run check`（第二次合并 74757b15 之后，`aaff455b`）：退出 0，svelte-check 0 错误，单测 9246/9246（第一次合并 aa3cf019 之后是 9199/9199）。末 20 行在 `check/check-tail20.txt`。
 改动里没有 `.svelte` / CSS，没跑 impeccable。
 
 ## 范围外发现
