@@ -42,7 +42,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { waitForGameplayPlaying, seekToTrackTime } from './helpers/gameplayReady'
+import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
@@ -199,6 +199,9 @@ for (const scenario of [
     // 这种间接观察。
     const blockedBefore = await readGateBlockedCount(page)
     await seekToTrackTime(page, BLOCKED_PRESS_TIME_MS)
+    // seek 是同步搬时间，光标层要到下一帧才看到这次跳变，并在那一帧清掉还没画出来的闪红（`osuCursorLayer.ts` 的 `resetAfterSeek`）。
+    // 先等一帧再按，闪红才不会被这次 seek 吞掉；不等的话本机 32 Hz 帧下时常读不到闪红（c-osu1 段报告「范围外发现」第 2 条）。
+    await waitForNextRenderFrame(page)
     const tintLogBeforeBlocked = (await readCursorTintLog(page)).length
     await page.keyboard.down(scenario.blockedKey)
     const blockedAfter = await readGateBlockedCount(page)
