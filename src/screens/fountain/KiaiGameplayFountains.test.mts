@@ -98,7 +98,7 @@ test('画布大小每帧现取：窗口变了喷泉原点跟着变', async () =>
     isEnabled: () => true,
     skin: { getTextureUrl: () => null },
     loadTexture: async () => makeTexture(42, 42),
-    soundOutput: { playShoot() {}, startLoop() {}, stopLoop() {}, setLoopVolume() {}, setLoopPaused() {} },
+    soundOutput: { playShoot() {}, startLoop() {}, stopLoop() {}, setLoopVolume() {}, setLoopPaused() {}, dispose() {} },
     rng: () => 0.5,
   })
   await settle()
