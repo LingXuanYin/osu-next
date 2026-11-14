@@ -18,7 +18,7 @@ import { audioManager } from '../AudioManager.ts'
 import { SYNTH_SAMPLE_RATE } from '../../skin/audio/wavSynth.ts'
 import { uiSampleSamples, type UiSampleId } from './uiSamples.ts'
 import { uiSoundsAudible } from './uiSoundRules.ts'
-import { UiSoundHub, type ResolvedUiSound, type UiLoopVoice, type UiSoundEvent, type UiSoundOutput } from './uiSoundHub.ts'
+import { UiSoundHub, type ResolvedUiSound, type UiLoopVoice, type UiOneShotVoice, type UiSoundEvent, type UiSoundOutput } from './uiSoundHub.ts'
 
 class WebAudioUiOutput implements UiSoundOutput {
   readonly #buffers = new Map<UiSampleId, AudioBuffer>()
@@ -39,7 +39,7 @@ class WebAudioUiOutput implements UiSoundOutput {
     return buffer
   }
 
-  play(request: ResolvedUiSound): void {
+  play(request: ResolvedUiSound): UiOneShotVoice {
     const ctx = audioManager.context
     const source = ctx.createBufferSource()
     source.buffer = this.#buffer(ctx, request.sample)
@@ -62,6 +62,18 @@ class WebAudioUiOutput implements UiSoundOutput {
       panner?.disconnect()
     }
     source.start(request.delayMs > 0 ? ctx.currentTime + request.delayMs / 1000 : 0)
+    let stopped = false
+    return {
+      // 立即停（`stop()` 不带时刻）；还没到起播时刻的延迟音也一并取消。已经自然播完的音再停是空操作（`onended` 已经断开了节点）。
+      stop: () => {
+        if (stopped) return
+        stopped = true
+        source.stop()
+        source.disconnect()
+        gain.disconnect()
+        panner?.disconnect()
+      },
+    }
   }
 
   startLoop(sample: UiSampleId, volume: number): UiLoopVoice {

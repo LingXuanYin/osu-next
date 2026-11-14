@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { UiSoundHub, type ResolvedUiSound, type UiLoopVoice, type UiSoundOutput } from './uiSoundHub.ts'
+import { UiSoundHub, type ResolvedUiSound, type UiLoopVoice, type UiOneShotVoice, type UiSoundOutput } from './uiSoundHub.ts'
 import { HoverBehavior } from './hoverBehavior.ts'
 
 class FakeOutput implements UiSoundOutput {
@@ -15,8 +15,17 @@ class FakeOutput implements UiSoundOutput {
     return this.audible
   }
 
-  play(req: ResolvedUiSound): void {
+  /** 每次 `play` 起的一次性音：`stops` 记它们各被停了几次（按起播的先后）。 */
+  stops: number[] = []
+
+  play(req: ResolvedUiSound): UiOneShotVoice {
     this.played.push(req)
+    const at = this.stops.push(0) - 1
+    return {
+      stop: () => {
+        this.stops[at]! += 1
+      },
+    }
   }
 
   startLoop(sample: string, volume: number): UiLoopVoice {
@@ -194,4 +203,46 @@ test('startLoop：输出端不可播时记录 audible=false，不创建循环音
   loop.stop()
   assert.equal(output.loops.length, 0)
   assert.ok(hub.events().every((e) => e.audible === false))
+})
+
+// 47a：一次性音返回可停的句柄（官方 `ResultsScreen.OnExiting` 的 `rankApplauseSound?.Stop()`）。
+test('play 的句柄：stop 转给输出端并记一条 playStop（带起播时的来源标记与样本），只停这一次起播的音', () => {
+  const { hub, output } = makeHub()
+  hub.play({ sample: 'resultsSwooshUp', tag: 'other' })
+  const voice = hub.play({ sample: 'resultsApplauseS', volume: 0.8, tag: 'results-applause' })
+  voice.stop()
+  assert.deepEqual(output.stops, [0, 1], '只停了第二次起播的那个')
+  const stop = hub.events().at(-1)!
+  assert.deepEqual([stop.kind, stop.sample, stop.tag, stop.audible], ['playStop', 'resultsApplauseS', 'results-applause', true])
+  assert.equal(hub.events().filter((e) => e.kind === 'playStop').length, 1)
+})
+
+test('play 的句柄：重复 stop 只停一次、只记一条', () => {
+  const { hub, output } = makeHub()
+  const voice = hub.play({ sample: 'resultsApplauseS', tag: 'results-applause' })
+  voice.stop()
+  voice.stop()
+  assert.deepEqual(output.stops, [1])
+  assert.equal(hub.events().filter((e) => e.kind === 'playStop').length, 1)
+})
+
+test('play 的句柄：输出端不可播（effect 为 0 / 上下文没起来）时 stop 是空操作、不抛错，日志仍记 audible=false', () => {
+  const { hub, output } = makeHub()
+  output.audible = false
+  const voice = hub.play({ sample: 'resultsApplauseS', tag: 'results-applause' })
+  assert.doesNotThrow(() => voice.stop())
+  assert.deepEqual(output.stops, [])
+  const stop = hub.events().at(-1)!
+  assert.deepEqual([stop.kind, stop.tag, stop.audible], ['playStop', 'results-applause', false])
+})
+
+test('play 的句柄：输出端的 play 没返回句柄（旧式输出端）时 stop 也不抛错', () => {
+  const output: UiSoundOutput = {
+    canPlay: () => true,
+    play: () => undefined,
+    startLoop: (): UiLoopVoice => ({ setVolume: () => undefined, stop: () => undefined }),
+  }
+  const hub = new UiSoundHub(output, () => 0, () => 0.5)
+  const voice = hub.play({ sample: 'error' })
+  assert.doesNotThrow(() => voice.stop())
 })

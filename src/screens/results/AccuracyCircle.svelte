@@ -8,6 +8,7 @@
   import { untrack } from 'svelte'
   import { ScoreRank } from '../../scoring/rank.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
+  import type { UiOneShotHandle } from '../../audio/ui/uiSoundHub.ts'
   import FixedWidthText from '../../shell/FixedWidthText.svelte'
   import { RANK_LETTER_SPACING_EM, rankLetter, scoreRankName } from '../resultsRank.ts'
   import DrawableRank from '../../scores/DrawableRank.svelte'
@@ -63,6 +64,8 @@
   // 入场音（44 段 D，E7；时刻表与出处在 `resultsSounds.ts`）：只在这条时间线播放时出声（`!playTimeline` 在上面已经返回，不取用时刻表），
   // 与可视的时间线同一个时钟：每一帧把时刻已到的声音触发出来，一帧跳过多个时刻时一并补上；离开结算页（组件卸载）取消帧回调，之后的声音不再触发
   // （官方 `PlayApplause` 只在结算页仍是当前屏时才播，`ResultsScreen.cs:265-266`）。
+  // 47a：已经起播的掌声也在离开时停（官方 `ResultsScreen.OnExiting` 的 `rankApplauseSound?.Stop()`，`:423`）。只停掌声，swoosh / dink / impact 照响完
+  // （官方只停掌声）。官方从结算页进回放时结算页是挂起而不是退出，掌声不停；本仓没有挂起的屏幕，结算页离开就卸载，一律卸载即停（票面写明的已知偏离）。
   $effect.pre(() => {
     if (!playTimeline) {
       elapsed = Number.POSITIVE_INFINITY
@@ -73,17 +76,24 @@
     const cues = untrack(() => resultsSoundCues({ rank, accuracy, silver, cutoffs }))
     let fired = 0
     let frame = 0
+    let applause: UiOneShotHandle | null = null
     const tick = (): void => {
       const nowMs = resultsNow()
       elapsed = nowMs - startMs
       const next = cuesDue(cues, fired, elapsed)
       fired = next.fired
-      for (const cue of next.due) uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: `results-${cue.kind}` })
+      for (const cue of next.due) {
+        const voice = uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: `results-${cue.kind}` })
+        if (cue.kind === 'applause') applause = voice
+      }
       if (elapsed < TIMELINE_END) frame = requestAnimationFrame(tick)
       else elapsed = Number.POSITIVE_INFINITY
     }
     frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(frame)
+      applause?.stop()
+    }
   })
 
   const timeline = $derived(accuracyTimelineAt({ rank, accuracy, silver, cutoffs }, elapsed))
