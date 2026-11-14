@@ -91,7 +91,7 @@ export interface CancellableTimer {
 }
 
 export interface BindPersistenceOptions {
-  /** 防抖窗口，默认 100ms：官方 `ConfigManager.QueueBackgroundSave` 的 `Task.Delay(100)`（`ConfigManager.cs:354-361`，50g）。
+  /** 防抖窗口，默认 100ms：官方 `ConfigManager.QueueBackgroundSave` 的 `Task.Delay(100)`（`ConfigManager.cs:354-362`，50g）。
    *  测试通过注入 `schedule` 绕开真实计时器，这个值本身在测试里无所谓。 */
   readonly debounceMs?: number
   /** 可注入的定时器实现，默认包 `setTimeout`。测试传一个同步/手动推进的假实现，
@@ -127,7 +127,7 @@ function defaultSubscribePageHide(onHide: () => void): () => void {
  *   1. 开机把 KV 里已存的值灌入单例（KV 没有的键保留编译期默认值）——这一步不触发任何写回。
  *   2. 订阅单例后续的每一次变更，按键分别防抖后写回 KV。
  *   3. 页面转为隐藏时，待写的键立即全部写出、取消它们的计时器（官方 `ConfigManager.Dispose` 同步 `Save`，
- *      `ConfigManager.cs:385-391`）：300 ms 之内刷新或关页，改动不再丢。
+ *      `ConfigManager.cs:385-392`）：100 ms 之内刷新或关页，改动不再丢。
  * 返回「解除这条桥接」的函数（正常运行不需要调用，测试用来清理）。
  */
 export async function bindPersistence(kv: SettingsKvStore, options: BindPersistenceOptions = {}): Promise<() => void> {
