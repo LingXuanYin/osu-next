@@ -62,6 +62,51 @@ test('press() 把动作记为按住；release() 去掉；松开不改计数；�
   assert.deepEqual(seen, ['1:leftButton', '1:leftButton,rightButton', '1:rightButton'])
 })
 
+// 48l：回放往回 seek（官方 `InputTrigger.cs:52-68`：倒着经过一次按下就 −1）。按下与松开带谱面时刻记下；退回到 T 之后，计数 = 时刻 ≤ T 的按下次数，
+// 按住集合 = 到 T 为止最后一次是按下的动作。只通知一次。
+test('rewindTo(T)：撤掉 T 之后的按下与松开，计数与按住集合回到 T 那一刻；只通知一次', () => {
+  const store = new KeyCounterStore()
+  store.press('centreLeft', 1000)
+  store.release('centreLeft', 1050)
+  store.press('rimRight', 1500)
+  store.release('rimRight', 1550)
+  store.press('centreLeft', 2000)
+  store.press('rimRight', 2200)
+  store.release('centreLeft', 2600)
+  store.release('rimRight', 2650)
+  store.press('centreLeft', 3000)
+  store.release('centreLeft', 3050)
+  const seen: string[] = []
+  store.subscribe((counts, held) => seen.push(`${counts.get('centreLeft') ?? 0}/${counts.get('rimRight') ?? 0}:${[...held].sort().join(',')}`))
+  store.rewindTo(2300)
+  assert.equal(store.getCount('centreLeft'), 2)
+  assert.equal(store.getCount('rimRight'), 2)
+  assert.deepEqual([...store.getHeld()].sort(), ['centreLeft', 'rimRight'])
+  assert.deepEqual(seen, ['2/2:centreLeft,rimRight'])
+  // 落在一次按下的同一刻：那次按下算在内（回放游标 `ReplayPlayer.seekTo` 也把时刻 ≤ T 的帧当成已经喂过）。
+  store.rewindTo(1500)
+  assert.equal(store.getCount('rimRight'), 1)
+  assert.deepEqual([...store.getHeld()], ['rimRight'])
+  // 再往前播：照常累加，不会把撤掉的那些再算一遍。
+  store.release('rimRight', 1550)
+  store.press('centreLeft', 2000)
+  assert.equal(store.getCount('centreLeft'), 2)
+  assert.equal(store.getCount('rimRight'), 1)
+})
+
+test('rewindTo(T) 退到所有输入之前：计数清零、没有按住的；T 之后本来就没有输入时不通知', () => {
+  const store = new KeyCounterStore()
+  store.press('key0', 500)
+  let notified = 0
+  store.subscribe(() => notified++)
+  store.rewindTo(800)
+  assert.equal(notified, 0)
+  store.rewindTo(100)
+  assert.equal(store.getCount('key0'), 0)
+  assert.equal(store.getHeld().size, 0)
+  assert.equal(notified, 1)
+})
+
 test('reset() 同时清掉按住状态', () => {
   const store = new KeyCounterStore()
   store.press('leftButton')
