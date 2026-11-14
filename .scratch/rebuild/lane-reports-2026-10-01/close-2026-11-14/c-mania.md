@@ -1,6 +1,6 @@
 # 收尾批次 c-mania：48h → 48i
 
-分支 `impl/c-mania`，基于集成分支 `53260b82`，最后并入集成分支 `aa3cf019`（合并提交 `b65bb621`）。证据在同名子目录 `c-mania/<票号>/`；跨票的门禁与回归在 `c-mania/` 顶层。
+分支 `impl/c-mania`，基于集成分支 `53260b82`，最后并入集成分支 `3bcd8816`（合并提交 `834441f3`）。证据在同名子目录 `c-mania/<票号>/`；跨票的门禁与回归在 `c-mania/` 顶层。
 两张都只改 `src/modes/mania/**` 与 mania spec（外加 `tests/helpers/skin39k.ts` 一个辅助函数）；没有改 `.svelte` / CSS，impeccable 不适用（见文末）。
 
 | 票 | 处置 | 提交 | 先红 |
@@ -183,6 +183,9 @@ brief 的「依赖内容框尺寸的消费方跟着内容框走」逐个查过�
 - 48h 提交时 `npm run check`（pipefail）退出 0，9108/9108（`48h/check-tail20.txt`）；48i 提交前退出 0，9119/9119（`48i/check-tail20.txt`）。
 - 并入集成分支 `5880645f`（合并提交 `759173d2`，无冲突；带进来的 `src/modes/shared/barLines.ts` 容差改动 mania 小节线也用）之后再跑：退出 0，9132/9132（`check-merged-tail20.txt`）。
 - (a) 细线提交 `d621e42c` 之后，再并入集成分支最新的 `aa3cf019`（合并提交 `b65bb621`，无冲突；带进来的是 osu! 光标 / 判定光效、成绩、界面音效、设置，没有碰 `src/modes/mania`）：退出 0，9229/9229（`check-final-tail20.txt`）。
+- 交付前又并入集成分支 `3bcd8816`（合并提交 `834441f3`，无冲突；带进来的只有选歌页 49g/h/k/l，没有碰 mania，也没有碰 mania 用到的共用模块）：
+  - `npm run check` 退出 0，9230/9230（`check-e898037f-tail20.txt`）；
+  - 远端 4090 跑本段 spec（48h、48i、39k、20j）23/23（`remote-seg-e898037f.txt`）。
 - 本地 e2e 都在合并之后的工作树上跑，见下节。
 - 远端结果与本机不一致的只有帽条细线：远端 4090 在 HEAD 上就不复现，以本机 `--gpu` 为准（见 48i (a)）。
 
