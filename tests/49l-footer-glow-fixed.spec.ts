@@ -91,6 +91,8 @@ test('49l：Mods 浮层打开 / 关闭全程，页脚按钮发光层的颜色不
   expect(open400.glow.mods, '打开后 400 ms：Mods 按钮发光层与打开前相同').toBe(closedBefore.glow.mods)
   expect(closedAfter.glow.mods, '关闭后 500 ms：Mods 按钮发光层与打开前相同').toBe(closedBefore.glow.mods)
   expect(closedBefore.glow.mods, '读到的是一个渐变背景，不是空值').toMatch(/linear-gradient/)
+  // 59：三个按钮各有自己的强调色，发光层读它 ⇒ 三个发光层的颜色两两不同（打开前后都不变，下面几条已断言）。
+  expect(new Set([closedBefore.glow.mods, closedBefore.glow.random, closedBefore.glow.options]).size, '三个按钮的发光层颜色两两不同').toBe(3)
   expect(open400.glow.random).toBe(closedBefore.glow.random)
   expect(open400.glow.options).toBe(closedBefore.glow.options)
   expect(closedAfter.glow.random).toBe(closedBefore.glow.random)
