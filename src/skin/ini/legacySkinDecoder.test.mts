@@ -125,3 +125,34 @@ test('已识别但无专门分支的段落（如 [Fonts]）不触发 Name/Author
   assert.equal(config.general.config.Version, 'should-not-parse-as-skin-version') // 原样落进平铺表。
   assert.equal(config.fonts.scorePrefix, 'score-alt')
 })
+
+// 58：把 `.osu` 当皮肤配置解码时整段跳过 [Events]、[TimingPoints]、[HitObjects]——行不存键、不取注释，段头照常识别，下一个段头起恢复解析。
+test('skipSections：被跳过的段里的行不进平铺表；段头仍识别，夹在被跳过段之间的 [Colours] 照常读到；不传时行为不变', () => {
+  const text = [
+    '[General]',
+    'AudioFilename: audio.mp3',
+    '[Events]',
+    '0,0,"bg.jpg",0,0',
+    '[TimingPoints]',
+    '0,500,4,1,0,100,1,0',
+    '[Colours]',
+    'SliderBorder: 12,34,56',
+    '[HitObjects]',
+    '256,192,1000,1,0,0:0:0:0:',
+    '[Metadata // 不是合法段头，在被跳过的段里照样被略过',
+    '[Mania]',
+    'Keys: 4',
+  ].join('\n')
+  const skip = new Set(['Events', 'TimingPoints', 'HitObjects'])
+
+  const skipped = parseSkinIni(text, { onWarning: () => {}, skipSections: skip })
+  assert.deepEqual(skipped.customColours.SliderBorder, { r: 12, g: 34, b: 56, a: 255 })
+  assert.equal(skipped.general.config.AudioFilename, 'audio.mp3', '[General] 照常读')
+  assert.equal(skipped.general.config.Keys, '4', '被跳过的段之后的 [Mania] 照常读（段头恢复解析）')
+  assert.equal('0,0,"bg.jpg",0,0' in skipped.general.config, false)
+  assert.equal('0,500,4,1,0,100,1,0' in skipped.general.config, false)
+  assert.equal('256,192,1000,1,0,0' in skipped.general.config, false)
+
+  const full = parseSkinIni(text, { onWarning: () => {} })
+  assert.equal('256,192,1000,1,0,0' in full.general.config, true, '不传 skipSections 时这些行照旧落进平铺表')
+})

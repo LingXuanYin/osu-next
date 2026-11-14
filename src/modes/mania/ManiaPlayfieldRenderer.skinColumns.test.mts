@@ -187,6 +187,34 @@ test('逐列贴图：NoteImageN 声明了但文件缺失，该列画官方的空
   assert.equal(cols[2]!.note, 'mania-note2')
 })
 
+// 48s：图名来自用户的 skin.ini，和 `Object.prototype` 成员同名（`constructor` 等）只是普通的缺图名：皮肤里没有这个文件，装配不抛，该列按「声明了但文件缺失」画官方的空。
+// 官方按名查文件存储（`LegacySkin.cs:545-582`），没有任何名字是特殊的。
+test('逐列贴图：NoteImage0 写 constructor（皮肤里没有这个文件）：渲染器装配与渲染不抛，该列按缺图回落（声明了但缺失，画空），其余列不受影响（48s）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(
+    onCleanup,
+    pngs(...BASE),
+    '[Mania]\nKeys: 4\nNoteImage0: constructor\nNoteImage1: __proto__\nKeyImage2: toString\n',
+  )
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  assert.equal(cols[0]!.note, null, 'NoteImage0 声明了 constructor 但皮肤里没有这个文件：画空，不回落')
+  assert.equal(cols[1]!.note, null, 'NoteImage1: __proto__ 同理')
+  assert.equal(cols[2]!.note, 'mania-note2', '没声明的列照常取回落名')
+  assert.equal(cols[2]!.keyUp, null, 'KeyImage2: toString 声明了但缺失：画空')
+  assert.equal(cols[3]!.note, 'mania-note1')
+})
+
+test('逐列贴图：NoteImage0 写 constructor 且皮肤里真有 constructor.png：该列取它（48s）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(onCleanup, pngs(...BASE, 'constructor'), '[Mania]\nKeys: 4\nNoteImage0: constructor\n')
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  assert.equal(cols[0]!.note, 'constructor')
+})
+
 test('逐列贴图：长条头、尾、身按官方回落链取图（LegacyHoldNoteHeadPiece.cs:46-50，LegacyHoldNoteTailPiece.cs:55-60，LegacyBodyPiece.cs:45-46）；链上全缺时用内置图', async (t) => {
   const { onCleanup } = installManiaStubs(t)
   await withManiaSkin(onCleanup, pngs('mania-note1H', 'mania-note2', 'mania-note1L', 'mania-key1', 'mania-key2'), '[Mania]\nKeys: 4\n')

@@ -24,7 +24,8 @@ export class DefaultSkin implements SkinSource {
     const cached = this.#textureCache.get(key)
     if (cached !== undefined) return cached
 
-    const entry = TEXTURE_CATALOGUE[key]
+    // 48s：名字来自用户文件，只认目录自有的键；`constructor` / `__proto__` 这类与 `Object.prototype` 成员同名的名字是普通的缺图名。
+    const entry = Object.hasOwn(TEXTURE_CATALOGUE, key) ? TEXTURE_CATALOGUE[key] : undefined
     const url = entry ? entry.build() : null
     this.#textureCache.set(key, url)
     return url
