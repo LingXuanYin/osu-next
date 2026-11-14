@@ -7,6 +7,7 @@ import type { KvStore } from '../storage/kvStore.ts'
 import type { StoredScoreRecord } from './types.ts'
 import type { Replay } from '../replay/types.ts'
 import { ScoreRank } from '../scoring/rank.ts'
+import { HitResult } from '../scoring/hitResult.ts'
 import { failedScoreInput } from './failedScoreInput.ts'
 
 function makeMemoryStore<T>(): KvStore<T> {
@@ -47,6 +48,24 @@ test('失败局入库的输入：等级恒为 F，即使 state.rank 按准确率
   assert.deepEqual(input.mods, ['DT'])
   assert.equal(input.replay, REPLAY)
   assert.equal(input.now?.(), 1_700_000_000_000)
+})
+
+// 48o：失败局保存下来的成绩也带判定计数（与通过局的入库口径相同）。
+test('失败局入库的输入带判定计数与满数；state 里没有时不带（旧形状）', () => {
+  const base = {
+    beatmapMd5: 'm',
+    beatmap: { general: { mode: 'osu' as const }, metadata: { title: 't', artist: 'a', version: 'v' } },
+    mods: [],
+    replay: REPLAY,
+    playedAt: 1,
+  }
+  const counts = new Map([[HitResult.Great, 4], [HitResult.Miss, 3]])
+  const maximum = new Map([[HitResult.Great, 12]])
+  const withCounts = failedScoreInput({ ...base, state: { totalScore: 1, accuracy: 0.5, highestCombo: 2, rank: ScoreRank.D, scoreResultCounts: counts, maximumResultCounts: maximum } })
+  assert.equal(withCounts.scoreResultCounts, counts)
+  assert.equal(withCounts.maximumResultCounts, maximum)
+  const without = failedScoreInput({ ...base, state: { totalScore: 1, accuracy: 0.5, highestCombo: 2, rank: ScoreRank.D } })
+  assert.equal(without.scoreResultCounts, undefined)
 })
 
 test('mods 是原生数组的副本（`$state` 的 Proxy 数组进 IndexedDB 会 DataCloneError，同 App.svelte 的 handleFinish）', () => {

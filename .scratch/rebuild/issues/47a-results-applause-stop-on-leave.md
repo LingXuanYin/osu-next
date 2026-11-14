@@ -1,6 +1,6 @@
 # 47a：结算掌声在离开结算页后仍会响完
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：结算
 **来源**：44 段 D 报：结算掌声离开结算页后仍会响完（hub.play 不返回句柄）→ needs-triage；44：结算掌声在离开结算页后仍会响完（uiSounds.play 不返回句柄，官方离开屏幕即停）（段 D 报）；收尾批量开票 2026-11-13，leader roster
@@ -58,3 +58,5 @@ present：仍存在。掌声是 `play` 的一次性音，卸载路径只取消�
 - 其他屏幕的一次性音要不要停
 - 掌声样本本身
 - 分数滚动打点音（Q31 不做）
+
+- 2026-11-14 leader 关票：并入集成分支 `c78eddd3`。impl/c-res 2238a693：uiSounds.play 返回可停句柄，离开结算页时停掉掌声（uiSoundHub.test.mts 4 条先红；44d 端到端停止记录先红）。并入后 check 9132/9132；远端 44d ×3 全过。报告 ../lane-reports-2026-10-01/close-2026-11-14/c-res.md。
