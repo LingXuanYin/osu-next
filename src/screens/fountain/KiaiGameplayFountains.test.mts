@@ -42,6 +42,7 @@ function setup(
     stopLoop: () => soundLog.push('loop-'),
     setLoopVolume: (v) => soundLog.push(`vol=${v}`),
     setLoopPaused: (p) => soundLog.push(p ? 'pause' : 'resume'),
+    dispose: () => {},
   }
   const loaded: string[] = []
   const loader =
