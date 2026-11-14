@@ -1356,6 +1356,87 @@ test('门禁修复 09b：fromRate 给成读数的函数时，只在锚点那一�
   assert.deepEqual(target!.args, [0, anchorSec, 1])
 })
 
+// 72：回放失败的低通与音高排在同一个锚点上，锚点只有 `AudioClock` 在排事件那一刻读的那次 `currentTime`；返回值把它连同起点乘数、时间常数交出去。
+test('72：rampFrequencyByGameTime 返回排给 source 的那一对事件的锚点、起点乘数与时间常数；不在播放时返回 null', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+  assert.equal(clock.rampFrequencyByGameTime(1000, 0.5), null, '没在播放：不排，返回 null')
+
+  clock.play(0, 1.5)
+  let t = 2
+  Object.defineProperty(ctx, 'currentTime', {
+    configurable: true,
+    get: () => {
+      const v = t
+      t += 0.001
+      return v
+    },
+  })
+  const anchor = clock.rampFrequencyByGameTime(1000, 1.5 * 0.5)
+  const [set, target] = ctx.lastBufferSource!.playbackRate.calls.slice(-2)
+  assert.deepEqual(anchor, { anchorSec: set!.args[1], startMultiplier: 0.5, timeConstantSec: 1 / 1.5 })
+  assert.equal(target!.args[1], anchor!.anchorSec, '返回的锚点就是 setTargetAtTime 的起点')
+  assert.equal(target!.args[2], anchor!.timeConstantSec)
+})
+
+test('72：spanMs 非正（乘数立即为 0）时返回起点乘数 0、无时间常数', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+  clock.play(0, 1)
+  ctx.currentTime = 3
+  assert.deepEqual(clock.rampFrequencyByGameTime(0, 0.5), { anchorSec: 3, startMultiplier: 0, timeConstantSec: null })
+})
+
+test('72：谱面斜坡进行中 setRate / setUserRate 重锚时调用 onGameRampReanchor，参数是重锚之后的那一对事件；没有谱面斜坡、墙钟斜坡、暂停中都不调用', async () => {
+  const seen: Array<{ anchorSec: number; startMultiplier: number; timeConstantSec: number | null }> = []
+  const wire = (clock: AudioClock): void => {
+    clock.onGameRampReanchor = (a) => seen.push(a)
+  }
+
+  // 谱面斜坡：基准 1 → 2（用户倍速），τ = 0.5 s 处重锚，此刻乘数 e^(−0.5)，新时间常数 D′/r_new = 0.5 s。
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  wire(clock)
+  await loaded(clock)
+  clock.play(0, 1)
+  clock.rampFrequencyByGameTime(1000)
+  assert.equal(seen.length, 0, 'rampFrequencyByGameTime 自己的锚点走返回值，不走监听')
+  ctx.currentTime = 0.5
+  clock.setUserRate(2)
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0]!.anchorSec, 0.5)
+  assert.ok(Math.abs(seen[0]!.startMultiplier - Math.exp(-0.5)) < 1e-12, `起点乘数 ${seen[0]!.startMultiplier}`)
+  assert.equal(seen[0]!.timeConstantSec, 0.5)
+  const calls = ctx.lastBufferSource!.playbackRate.calls
+  assert.deepEqual(calls[calls.length - 1], { method: 'setTargetAtTime', args: [0, 0.5, 0.5] }, '通知的锚点与时间常数就是排给 source 的')
+  ctx.currentTime = 0.75
+  clock.setRate(1.5)
+  assert.equal(seen.length, 2, 'setRate 同样通知')
+  assert.equal(seen[1]!.anchorSec, 0.75)
+
+  // 暂停中改速率：不重锚，不通知。
+  clock.pause()
+  clock.setUserRate(1)
+  assert.equal(seen.length, 2)
+
+  // 没有斜坡 / 墙钟斜坡：不通知。
+  const ctx2 = new FakeAudioContext()
+  ctx2.outputLatency = 0
+  const plain = makeClock(ctx2)
+  wire(plain)
+  await loaded(plain)
+  plain.play(0, 1)
+  plain.setRate(1.5)
+  plain.rampFrequencyTo(0, 1000)
+  plain.setRate(1)
+  assert.equal(seen.length, 2, '没有谱面斜坡、或斜坡是墙钟线性的：不通知')
+})
+
 test('21d-1b：斜坡进行中暂停：读数定格在积分值 632.12 ms，墙钟再走不动；暂停中调用是 no-op；恢复后按基准速率前进', async () => {
   const ctx = new FakeAudioContext()
   ctx.outputLatency = 0

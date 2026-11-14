@@ -113,6 +113,23 @@ const NO_FREQUENCY_RAMP: FrequencyRamp = { kind: 'wall', fromMul: 1, toMul: 1, d
  */
 export const NEVER_CONTEXT_TIME_SEC = 1e9
 
+/**
+ * 谱面斜坡（`rampFrequencyByGameTime`）排给 source 的那一对事件的参数：`setValueAtTime(r·m₀, anchorSec)` 与
+ * `setTargetAtTime(0, anchorSec, timeConstantSec)`，即 m(τ) = m₀·e^(−τ/timeConstantSec)，τ 为 `anchorSec` 起算的墙钟秒数。
+ *
+ * 72：回放失败的低通与音高必须挂在**同一个锚点**上。锚点是 `AudioClock` 在排斜坡那一刻自己读的 `context.currentTime`，调用方
+ * 再去读一次会读到更晚的值（音频时钟在两次读数之间走过回调），所以由这里把它交出去。浏览器把「起点已落在过去」的新事件挪到当前渲染量子
+ * （Chromium `ClampNewEventsToCurrentTime`），同一个锚点上的两条参数被挪的幅度一样，音高与低通因此始终在同一个进度上。
+ */
+export interface GameRampAnchor {
+  /** 事件的起点（`AudioContext` 秒）：锚点。 */
+  readonly anchorSec: number
+  /** 锚点处的乘数 m₀（可听速率 / 基准速率）。 */
+  readonly startMultiplier: number
+  /** 乘数的墙钟时间常数（秒）= 谱面斜坡跨度 D′ / 基准速率。基准速率不为正时乘数不衰减，为 `null`。 */
+  readonly timeConstantSec: number | null
+}
+
 export class AudioClock {
   private readonly context: AudioContext
   /** 解码后的原始音轨。`durationMs` 读它。 */
@@ -128,6 +145,13 @@ export class AudioClock {
   private source: AudioBufferSourceNode | null = null
   private readonly gainNode: GainNode
   private volumeValue: number
+
+  /**
+   * 72：播放中途改速率（`setRate()` / `setUserRate()`）把进行中的谱面斜坡重锚时调用，参数是重锚之后的那一对事件。
+   * 跟着斜坡走的别的参数（回放失败的低通）靠它在同一个锚点上重排。没有谱面斜坡在走（或不在播放）时不调用；
+   * `rampFrequencyByGameTime()` 自己的锚点走返回值，不走这里。
+   */
+  onGameRampReanchor: ((anchor: GameRampAnchor) => void) | null = null
 
   /** 锚点：`play()`、`setRate()`、`rampFrequencyTo()` 被调用那一刻的 `context.currentTime`（秒）。 */
   private anchorContextTimeSec = 0
@@ -641,7 +665,9 @@ export class AudioClock {
     } else {
       // 谱面斜率与 r 无关：乘数降 1 所需的谱面时间不变，墙钟上的时间常数改成 D′/r_new（21d-1b）。
       this.freqRamp = { kind: 'game', fromMul: multiplierNow, spanSec: ramp.spanSec }
-      if (rate > 0) param.setTargetAtTime(0, now, ramp.spanSec / rate)
+      const timeConstantSec = rate > 0 ? ramp.spanSec / rate : null
+      if (timeConstantSec !== null) param.setTargetAtTime(0, now, timeConstantSec)
+      this.onGameRampReanchor?.({ anchorSec: now, startMultiplier: multiplierNow, timeConstantSec })
     }
   }
 
@@ -707,16 +733,20 @@ export class AudioClock {
    * 四种操作：暂停定格积分并作废斜坡；`seek`、`play` 作废斜坡（与 21d-1 相同）；暂停中调用是 no-op；`setRate()` 在当前积分上
    * 重锚，乘数原样带过去，时间常数改成 D′/r_new（斜率按谱面时间定，与 r 无关）。无正在播放的 source 时 no-op。
    *
+   * 返回值（72）：排给 source 的那一对事件的锚点、起点乘数与时间常数（见 `GameRampAnchor`），no-op 时为 `null`。与这条斜坡
+   * 同进度的别的参数（回放失败的低通）用它在同一个锚点上排程，不要再自己读 `context.currentTime`。退化情形（`spanMs` 非正）
+   * 乘数立即为 0：起点乘数 0、无时间常数。
+   *
    * 谱面时刻超过渐近线之后，`contextTimeAtTrackTime()` 返回 `NEVER_CONTEXT_TIME_SEC`（逆运算见 `gameElapsedForOffsetTarget()`）。
    */
-  rampFrequencyByGameTime(spanMs: number, fromRate?: number | ((readingMs: number) => number)): void {
-    if (!this.playing || !this.source) return
+  rampFrequencyByGameTime(spanMs: number, fromRate?: number | ((readingMs: number) => number)): GameRampAnchor | null {
+    if (!this.playing || !this.source) return null
     const now = this.context.currentTime
     const startRate = typeof fromRate === 'function' ? fromRate(this.rawSourceTimeMs(now)) : fromRate
     const spanSec = spanMs / 1000
     if (!(spanSec > 0)) {
       this.rampFrequencyTo(0, 0, startRate)
-      return
+      return { anchorSec: now, startMultiplier: 0, timeConstantSec: null }
     }
     const elapsedSec = now - this.anchorContextTimeSec
     // 与 rampFrequencyTo() 同一顺序与同一约定（D352）：旧斜坡的积分先固化进锚点（存 track，不存读数），起点乘数在换斜坡之前按旧斜坡算。
@@ -729,7 +759,9 @@ export class AudioClock {
     const param = this.source.playbackRate
     param.cancelScheduledValues(now)
     param.setValueAtTime((startRate ?? this.rate * fromMul) / this.tempo, now)
-    if (this.rate > 0) param.setTargetAtTime(0, now, spanSec / this.rate)
+    const timeConstantSec = this.rate > 0 ? spanSec / this.rate : null
+    if (timeConstantSec !== null) param.setTargetAtTime(0, now, timeConstantSec)
+    return { anchorSec: now, startMultiplier: fromMul, timeConstantSec }
   }
 
   private stopSource(): void {

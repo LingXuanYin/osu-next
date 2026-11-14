@@ -359,9 +359,12 @@ test('回放失败后游戏时钟按墙钟指数衰减：墙钟 1 s、3 s 后前
 //   ② 锁冲突沿用一个量子。产品每帧 `cancelScheduledValues` + 128 次 `linearRampToValueAtTime`、音高 `cancelScheduledValues` + `setValueAtTime` + `setTargetAtTime`，
 //      每次调用各取一次时间线的 `events_lock_`；音频线程只能 `AutoTryLock`，拿不到时把这个量子的值整段填成 `default_value`（`ValuesForFrameRange`
 //      :1279-1284；k-rate 的 `ValueForContextTime` :1250-1254 同样返回 `default_value`），而调用方传进去的 `default_value` 就是 `IntrinsicValue()`（:347、:422），
-//      即上一个量子的值：这个量子沿用旧值，晚一个量子。
+//      即上一个量子的值：这个量子沿用旧值，晚一个量子。（72：低通不再每帧重排，只在扫频起点与中途改速率时与音高一起排一次，这一条里低通那一半的每帧锁竞争没有了。）
 //   ③ setTargetAtTime（音高）晚起一个量子。起点已经落在过去的新事件，下一次渲染时由 `ValuesForFrameRangeImpl`（:1322-1324）调
 //      `ClampNewEventsToCurrentTime`（:1567-1584）把时间挪到当前量子起点（`event->SetTime(current_time)`），指数衰减从那个量子起算，不按原起点补算。
+//      （72 的推断，未单独复现：主线程读到的 `currentTime` 落后音频线程的 `current_time` 不止一个量子时，音高被挪得比这里说的多，而原先低通的折线是绝对时刻的线性斜坡、
+//      不被挪，于是低通超前音高 11–14 ms（4–5 个量子，47n 的超限现场）。72 之后低通与音高用同一个锚点、同一种事件（`scheduleReplayLowpass`），被挪的幅度一样，
+//      这一项在两者之间抵消；证据是 72 之后 27-2 :370 的重复跑，不是对 Chromium 行为的直接观测。）
 // 三个效应各自至多一个量子，叠加 K ≤ 3。读数的最坏偏差在 annotation（`worst-quanta`）里按「相当于几个量子」逐次记下：
 //   worstQuanta = max((|低通 − 期望| − REPLAY_LOWPASS_TOLERANCE_HZ) / (斜率 × 一个量子))，≤ K 即通过。
 // 硬上限：K 不再放宽。重复跑时若出现超过 K 个量子的读数，不要改 K，把断言消息里附的前后序列（ctx 时刻、低通、播放速率、基准速率）交回，另开 needs-triage 票。
