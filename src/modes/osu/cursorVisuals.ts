@@ -173,6 +173,23 @@ export function cursorRippleAt(
   }
 }
 
+/**
+ * 48r：皮肤带 `cursor-ripple` 时的涟漪位姿（`OsuLegacySkinTransformer.cs:221-241`）。时序与内置的相同（缩放 0.1 → 1 用 700 ms `Easing.Out`，整体
+ * `FadeOutFromOne(700)` 线性，`CursorRippleVisualiser.cs:84-89`）；尺寸是皮肤图的显示尺寸（像素 / @2x 倍率，调用方传入）× 光标缩放（`:51`）× 比例；
+ * 透明度不乘 0.1：那是内置 `RingPiece` 自己的 `Alpha`（`:105`），皮肤图没有。stable 的 50% 缩放 / 20% 透明在官方是注释掉的（`:226-237`），不加。到 700 ms 为 null。
+ */
+export function legacyCursorRippleAt(
+  elapsedMs: number,
+  cursorScale: number,
+  displayWidthPx: number,
+  displayHeightPx: number,
+): { readonly widthPx: number; readonly heightPx: number; readonly alpha: number } | null {
+  if (elapsedMs >= RIPPLE_LIFETIME_MS) return null
+  const scale = transformAt(elapsedMs, 0.1, 1, RIPPLE_LIFETIME_MS, Easing.Out)
+  const fade = transformAt(elapsedMs, 1, 0, RIPPLE_LIFETIME_MS, null)
+  return { widthPx: displayWidthPx * cursorScale * scale, heightPx: displayHeightPx * cursorScale * scale, alpha: fade }
+}
+
 // ---- 拖尾（CursorTrail.cs、ArgonCursorTrail.cs） ----
 
 /** 拖尾一片的寿命 = FadeDuration（CursorTrail.cs:129）。超过它，透明度为 0。 */
