@@ -125,8 +125,22 @@ async function animationsDone(page: Page): Promise<void> {
   await page.getByTestId('star-range').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined))))
 }
 
+/**
+ * 导入完成的通知卡停在右上角、工具栏下方；49u 之后托盘宽 320·s1（官方 `NotificationOverlay.cs:38`，原来 300），卡片盖住了星级滑块上界端点所在的右端，
+ * 按在端点上的指针落到卡上，端点不动。官方的通知同样盖住它下面的控件，所以改的是用例：真实指针拖端点之前，先把卡一张张点掉。
+ */
+async function dismissNotifications(page: Page): Promise<void> {
+  const cards = page.getByTestId('notification-item')
+  for (let left = await cards.count(); left > 0; left = await cards.count()) {
+    // 卡自己到点收走的瞬间点不到按钮：忽略这次点击，下一轮重新数。
+    await page.getByTestId('notification-dismiss').first().click({ timeout: 3000 }).catch(() => undefined)
+    await expect.poll(() => cards.count()).toBeLessThan(left)
+  }
+}
+
 /** 真实指针：按在端点中心、拖到「该端点行程的 `fraction`」处再松开（行程 = 轨道宽 − 一个端点宽，与官方 `RangePadding` 同一口径；超出 0–1 的部分指针还在继续动，值被夹住）。 */
 async function dragNub(page: Page, bound: 'lower' | 'upper', fraction: number): Promise<void> {
+  await dismissNotifications(page)
   await animationsDone(page)
   const track = await page.getByTestId('star-range-track').boundingBox()
   const nub = await nubOf(page, bound).boundingBox()
