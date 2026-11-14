@@ -148,7 +148,7 @@
 
 ## 门禁与受影响面
 
-- `npm run check` 退出 0（合并集成分支 b1258d8d 之后的 9cc37abb，单测 9146/9146），末尾 20 行在 `c-ins3/check-tail.txt`。
+- `npm run check` 退出 0（合并集成分支 39653798 之后的 2b9ebcee，单测 9199/9199），末尾 20 行在 `c-ins3/check-tail.txt`。
 - 本段只改了测试文件与文档，没有改 `src/` 下的产品代码；没有 `.svelte` / CSS 改动，所以没有跑 impeccable、也没有截图（没有用户可见的改动）。
 - 受影响面：
   - 47i：`src/screens/songSelectRowContrast.test.mts`（单测，已随 check 跑过）；`src/designTokenUsage.test.mts` 只改了一句注释；`tests/43i-songselect-mod-star-rating.spec.ts` 只改了一句注释（行为不变，没有单独跑）；`43p-evidence/official-rules.md` 文档。
