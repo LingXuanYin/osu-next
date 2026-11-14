@@ -209,13 +209,13 @@ export type AbsoluteScrollEnd = 'right-release' | 'key-release' | 'blur' | 'tear
  * 绝对滚动的会话状态（官方 `AbsoluteScrolling` 一个布尔，右键与键共用：`Carousel.ScrollContainer.cs:132,225-231`）加「欠一次 `contextmenu`」的一次性标记。
  * 标记的写法沿用 `Toolbar.svelte`（38d / D89）与 `NotificationTray.svelte`：
  *   · Windows 上 Chromium 的顺序是 `pointerdown → pointerup → auxclick → contextmenu`：松开时会话已结束，`contextmenu` 才到，所以松开右键要记下「欠一次」；
- *   · Linux / macOS 的顺序是 `pointerdown → contextmenu → pointerup`：`contextmenu` 到来时会话还开着，照样吞，但不动「欠一次」；
- *   · 下一次 `pointerdown` 无条件清掉标记（Linux 顺序下标记设上却没等到配对的 `contextmenu`，任由它活过一次手势会误吞下一次）。
+ *   · Linux / macOS 的顺序是 `pointerdown → contextmenu → pointerup`：`contextmenu` 在按下时就到了、会话还开着，照样吞；本次手势（自 `begin` 起）里吞过的，松开时不再记「欠一次」（47p：原先一律记，欠的那次落空，之后第一个 `contextmenu` 会被误吞）；
+ *   · 下一次 `pointerdown` 无条件清掉标记。
  */
 export interface AbsoluteScrollSession {
   readonly active: boolean
   begin(): void
-  /** 结束；返回结束之前是否在进行中。只有在进行中被 `right-release` 结束才留下「欠一次」。 */
+  /** 结束；返回结束之前是否在进行中。只有在进行中被 `right-release` 结束、且本次手势里没有在进行中吞过 `contextmenu`，才留下「欠一次」。 */
   end(cause: AbsoluteScrollEnd): boolean
   /** 下一次手势的 `pointerdown`（任何键、落在哪儿都算）：清「欠一次」。 */
   pointerDown(): void
@@ -226,24 +226,30 @@ export interface AbsoluteScrollSession {
 export function createAbsoluteScrollSession(): AbsoluteScrollSession {
   let active = false
   let owed = false
+  // 本次手势（自 begin 起）里是否已在进行中吞过 contextmenu（47p）：吞过，说明原生 contextmenu 已经来过，松开后不再欠。
+  let swallowedInGesture = false
   return {
     get active(): boolean {
       return active
     },
     begin(): void {
       active = true
+      swallowedInGesture = false
     },
     end(cause: AbsoluteScrollEnd): boolean {
       const was = active
       active = false
-      if (was && cause === 'right-release') owed = true
+      if (was && cause === 'right-release' && !swallowedInGesture) owed = true
       return was
     },
     pointerDown(): void {
       owed = false
     },
     contextMenu(): boolean {
-      if (active) return true
+      if (active) {
+        swallowedInGesture = true
+        return true
+      }
       if (owed) {
         owed = false
         return true
