@@ -1,6 +1,6 @@
 # 48l：回放 seek 后按键计数重复累计、不回退
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：25e：回放 seek 后按键计数重复累计、不回退（官方 InputTrigger 有 forwardPlayback 方向，待核）（收尾批量开票 2026-11-13，leader roster）
@@ -56,3 +56,5 @@
 
 **Out of scope:**
 - 按键计数器的外观与动画。
+
+- 2026-11-15 leader 关票：并入集成分支 `2a950e1c`。回放 seek 后按键计数按谱面时刻记录、往回 seek 时撤销落点之后的按键（与 brief「直接设成给定值」不同，按官方 InputTrigger.cs:52-68 倒着撤销）；同根两处一并修：观看中暂停时往前 seek 的追帧不计数，osu 两键松开后按下态不再常亮。报告同 c-play2.md。

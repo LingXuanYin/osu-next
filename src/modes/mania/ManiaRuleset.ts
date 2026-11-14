@@ -106,6 +106,12 @@ export interface ManiaHoldState {
   bodyBroken: boolean
   /** 供渲染层读取的可视状态：这一列此刻是否处于"正在按住"。 */
   isHolding: boolean
+  /**
+   * 48h：开始时刻（`headTime`）之后第一次结束按住的时刻（松手，或判定落定时结束按住）；没有为 `null`。
+   * 官方 `HoldNoteJudgementResult.DroppedHoldAfter(StartTime)`（`HoldNoteJudgementResult.cs:30-39`）为真的那一刻：开始之前的松手不算，
+   * 之后再按住也不撤销。渲染器据它把长条头从判定线放开（`holdNoteSpan.ts`，`DrawableHoldNote.cs:263`）。倒回由 `seekTo` 按 `holdInputLog` 重新推导。
+   */
+  droppedHoldAtMs: number | null
   /** 28b 号票：同 `ManiaTapState.samples`——长条自己的采样组（按键反馈的"整个长条"候选用它）。 */
   readonly samples: readonly HitSample[]
   /** 20c 号票：头判定播放的采样（`HoldNote.GetNodeSamples(0)`，`HoldNote.cs:108`）。类型 128 与它的 `samples` 相同。 */
@@ -117,6 +123,11 @@ export interface ManiaHoldState {
 }
 
 export type ManiaColumnObject = ManiaTapState | ManiaHoldState
+
+/** 48h：一次结束按住（时刻 `atMs`）；开始时刻之后的第一次记进 `droppedHoldAtMs`（官方 `DroppedHoldAfter` 的判据 `state.time >= time`）。 */
+function noteHoldDropped(hold: ManiaHoldState, atMs: number): void {
+  if (hold.droppedHoldAtMs === null && atMs >= hold.headTime) hold.droppedHoldAtMs = atMs
+}
 
 /** 20c 号票：一条滑行音长条（`playSlidingSamples` 为真），`loadBeatmap` 里列好；`samples` 是 `deriveSlidingSamples(hold.samples)`，每条只算一次。 */
 export interface SlidingHoldEntry {
@@ -396,6 +407,7 @@ export class ManiaRuleset implements ModeRuleset {
         bodyJudged: false,
         bodyBroken: false,
         isHolding: false,
+        droppedHoldAtMs: null,
         samples: converted.samples,
         headSamples: converted.headSamples,
         tailSamples: converted.tailSamples,
@@ -651,6 +663,7 @@ export class ManiaRuleset implements ModeRuleset {
     if (current.kind !== 'hold' || !current.isHolding) return
     current.isHolding = false
     this.holdInputLog.push({ index: current.index, timeMs, deliveredAtMs, holding: false })
+    noteHoldDropped(current, timeMs)
 
     const rawOffset = timeMs - current.tailTime
     const scaledOffset = rawOffset / RELEASE_WINDOW_LENIENCE
@@ -901,6 +914,7 @@ export class ManiaRuleset implements ModeRuleset {
     if (!hold.isHolding) return
     hold.isHolding = false
     this.holdInputLog.push({ index: hold.index, timeMs: atTimeMs, deliveredAtMs: judgedAtMs, holding: false })
+    noteHoldDropped(hold, atTimeMs)
   }
 
   private isHitResult(result: HitResult): boolean {
@@ -1093,13 +1107,19 @@ export class ManiaRuleset implements ModeRuleset {
    *  是双重保险（同 `TaikoRuleset.recomputeSwellProgress` 同款注释），不依赖它才能得到正确结果。 */
   private recomputeHoldingState(targetMs: number): void {
     const lastHoldingByIndex = new Map<number, boolean>()
+    // 48h：同一段前缀里，开始时刻之后第一次结束按住的时刻（`droppedHoldAtMs`，与 `noteHoldDropped` 同一判据）。
+    const firstDropByIndex = new Map<number, number>()
     for (const entry of this.holdInputLog) {
       if (entry.deliveredAtMs > targetMs) break
       lastHoldingByIndex.set(entry.index, entry.holding)
+      if (entry.holding || firstDropByIndex.has(entry.index)) continue
+      const o = this.objects[entry.index]
+      if (o?.kind === 'hold' && entry.timeMs >= o.headTime) firstDropByIndex.set(entry.index, entry.timeMs)
     }
     for (const o of this.objects) {
       if (o.kind !== 'hold') continue
       o.isHolding = lastHoldingByIndex.get(o.index) ?? false
+      o.droppedHoldAtMs = firstDropByIndex.get(o.index) ?? null
     }
   }
 
