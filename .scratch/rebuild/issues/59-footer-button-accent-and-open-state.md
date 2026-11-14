@@ -84,3 +84,8 @@ leader 排程：与 49l 改同一组页脚 CSS 规则，49l 所在的段交回�
 - 发光层改为按钮强调色这一步本身（49l），但按上面的接线约定执行。
 - 页脚按钮的 Shear、Random 的文字与回退动效、Mods 摘要条和 Unranked 徽标的配色。
 - 浮层和弹层的出场时长、inert 处理。
+
+### leader 追加（2026-11-15）
+
+- 49l 已并入（28df0aaa）：发光层「固定用按钮自己的强调色」已落地，本票在它上面做，先读 `tests/49l-footer-glow-fixed.spec.ts` 与 c-ss2 报告。
+- 顺带一处（c-ss2 报回）：zh 的「Selected Mods」没翻译，`src/i18n/locales/zh/songSelect.ts:114` 的值还是英文，ja、ko 都翻了。照 ja / ko 的处理补上 zh 译文。

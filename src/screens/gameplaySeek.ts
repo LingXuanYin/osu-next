@@ -73,6 +73,8 @@ export interface RequestSeekDeps {
   /** seek 发生前 playfield 所在的谱面时刻（`ruleset` 已推进到哪）——用来判断这次调用是前跳还是倒放。
    *  27-3d 起它与音轨时刻（`trackTimeMs`）可以不同：前跳之后、追帧追上之前，playfield 落在音轨后面。 */
   currentPlayfieldTimeMs: number
+  /** 48l：按键计数器。挂着回放往回 seek 时退回落点（`KeyCounterStore.rewindTo`），见 `performSeek` 步骤 2/3。缺省不碰计数器。 */
+  keyCounter?: { rewindTo(timeMs: number): void } | null
 }
 
 export interface RequestSeekResult {
@@ -121,6 +123,9 @@ export function performSeek(deps: RequestSeekDeps, targetMs: number): RequestSee
     if (!catchesUpLater) {
       ruleset.seekTo(targetMs)
       replayPlayer?.seekTo(targetMs)
+      // 48l：回放游标退回落点，计数器同步退回（官方 `InputTrigger.cs:52-68`：倒着经过的按下 −1）；落点之后的帧接着会被重新喂，按下照常 +1。
+      // 往前 seek 的追帧逐帧喂真实帧，每个按下 +1 一次，不在这里动。没挂回放（实况）不碰：计数器只记真实按键。
+      if (replayPlayer) deps.keyCounter?.rewindTo(targetMs)
     }
     const rate = ruleset.getGameplayRate()
     clock.seek(targetMs, rate)
