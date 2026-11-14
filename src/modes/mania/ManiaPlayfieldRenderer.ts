@@ -1,5 +1,5 @@
 // mania playfield 的 Pixi 渲染器：把 `ManiaRuleset.columnObjects` 的只读快照画成下落音符/长条，
-// 双舞台并排渲染（20 号票正文"双舞台渲染能力必做"），判定线收敛成官方的静态形态（不做归档那种
+// 双舞台渲染（20 号票正文"双舞台渲染能力必做"；48i 起照官方把内容框宽两等分、各自居中），判定线收敛成官方的静态形态（不做归档那种
 // 呼吸效果），叠加小节线与时值染色（20b：设置里的「时值染色」打开时才上色，默认关）。
 // **20b B 段：滚动速度、滚动方向、时值染色三项设置**由渲染器自己订阅（构造时读一次，之后订阅；游玩中 F3/F4 改速度即时生效）：
 // 时间跨度按 `scrollSpeed.ts` 的官方换算每帧写给定位器；方向决定判定线（键条）、音符、长条、小节线的纵向位置与旧版贴图的翻转；
@@ -68,10 +68,9 @@ import { installFailDropHook, readFailDropContainer, type FailDropObjectReading,
  *  但 mania 自己的舞台盒子——这是本模块"从零写"的版式（`columns.ts` 头注释同一条理由：
  *  07 号票的 HUD 稿显式把 playfield 列布局排除在外）。 */
 const LOGICAL_COLUMN_WIDTH = 90
-const STAGE_GAP = 60
 const STAGE_TOP_MARGIN = 60
 const STAGE_BOTTOM_MARGIN = 60
-/** 39k B2（D412）：官方 `Stage.cs:97-105` 的 Barlines mask 宽度（只在竖直方向裁，所以比舞台宽得多）。 */
+/** 39k B2（D412）：官方 `Stage.cs:97-105` 的 Barlines mask 宽度（每个舞台一张、以舞台为中心；只在竖直方向裁，所以比舞台宽得多）。 */
 const NOTE_CLIP_WIDTH = 1366
 /** 导入皮肤但旧版组件不启用时（逐元素回落）的小节线高度（画布像素，本仓自己的设计，见 `acquireBarLine`）。内置外观走官方默认小节线（`barLines.ts` 的 `defaultBarLineSpec`）。 */
 const BAR_LINE_BUILTIN_HEIGHT = 2
@@ -244,7 +243,7 @@ interface Layout {
   readonly gameScale: number
   readonly gameOffsetX: number
   readonly gameOffsetY: number
-  /** 逻辑框的宽、高（逻辑单位）：1024×768；竖屏单舞台（D397）时是画布 / 缩放。 */
+  /** 内容框的宽、高（逻辑单位）= 画布 / 缩放（`playfieldFit.ts`；Minimum 时至少 1024×768，竖屏单舞台 D397 是 Maximum）。 */
   readonly frameWidth: number
   readonly frameHeight: number
   /** 内置外观（Argon）：没导入皮肤。 */
@@ -252,14 +251,14 @@ interface Layout {
   readonly stages: readonly StageBox[]
   /** 滚动方向（20b）。Down：物件从上往下落，判定线在下；Up：从下往上升，判定线在上。 */
   readonly direction: ScrollDirection
-  /** 判定线的纵坐标（逻辑单位）：Down = 768 − 判定线位置；Up = 它关于舞台中线的镜像（`scrollDirection.ts` 的 `hitLineYFor`）。 */
+  /** 判定线的纵坐标（逻辑单位）：Down = 内容框高 − 判定线位置（内置外观从舞台下沿算）；Up = 它关于舞台中线的镜像（`scrollDirection.ts` 的 `hitLineYFor`）。 */
   readonly hitLineYLogical: number
-  /** 判定线位置本身（距 768 画布的下沿，官方 `HitPosition`，皮肤给或缺省 150）。时间跨度换算与 HD 遮罩用它，与方向无关。 */
+  /** 判定线位置本身（距内容框下沿，官方 `HitPosition`，皮肤给或缺省 150）。时间跨度换算与 HD 遮罩用它，与方向无关。 */
   readonly hitPositionLogical: number
   readonly scrollLengthLogical: number
-  /** 舞台上沿（逻辑单位）：音符路径的远端、HD/FL 遮罩的顶；旧版组件启用时 0，否则 `STAGE_TOP_MARGIN`。 */
+  /** 舞台上沿（逻辑单位）：音符路径的远端、HD/FL 遮罩的顶；旧版组件启用时 0，内置外观 30，否则 `STAGE_TOP_MARGIN`。 */
   readonly stageTopLogical: number
-  /** 舞台下沿（逻辑单位）：按键区贴它向上画；旧版组件启用时 768，否则 `768 − STAGE_BOTTOM_MARGIN`。 */
+  /** 舞台下沿（逻辑单位）：按键区贴它向上画；旧版组件启用时 = 内容框高，内置外观 = 内容框高 − 30，否则 `内容框高 − STAGE_BOTTOM_MARGIN`。 */
   readonly stageBottomLogical: number
   /** Down 为 +1、Up 为 −1：物件 y = 判定线 y − scrollSign × 相对位置 × 滚动长度（相对位置 > 0 表示还没到判定线）。 */
   readonly scrollSign: 1 | -1
@@ -309,17 +308,19 @@ function createLayout(
 
   const stage0WidthLogical = stageWidthWithMargins(stage0Widths, stageMargins)
   const stage1WidthLogical = stageWidthWithMargins(stage1Widths, stageMargins)
-  const totalWidthLogical = stageCount === 2 ? stage0WidthLogical + stage1WidthLogical + STAGE_GAP : stage0WidthLogical
-  // D397：竖屏单舞台照官方改用 Maximum 缩放（框跟着画布走）；其它情形是 1024×768 的框居中（`playfieldFit.ts`）。
+  // 内容框（`playfieldFit.ts`）：竖屏单舞台照官方用 Maximum（D397），其它情形 Minimum；两支都填满画布（48i）。
   const fit = maniaPlayfieldFit({ canvasWidth, canvasHeight, stageCount, stageWidth: stage0WidthLogical })
   const gameScale = fit.scale
   const gameOffsetX = fit.offsetX
   const gameOffsetY = fit.offsetY
-  const startXLogical = (fit.frameWidth - totalWidthLogical) / 2
+  // 48i：官方 `ManiaPlayfield.cs:63-80` 用一行的 GridContainer 把内容框宽等分成舞台数那么多格，每个 `Stage` 在自己那格里居中
+  // （`Stage.cs:70-73`：Anchor = Origin = Centre，宽度自适应）。第 i 个舞台的中心 = (i + 0.5) × 内容框宽 / 舞台数。
+  const cellWidthLogical = fit.frameWidth / stageCount
+  const stageLeftLogical = (index: 0 | 1, widthLogical: number): number => (index + 0.5) * cellWidthLogical - widthLogical / 2
 
   const stages: StageBox[] = [
     {
-      leftLogical: startXLogical,
+      leftLogical: stageLeftLogical(0, stage0WidthLogical),
       widthLogical: stage0WidthLogical,
       columns: perStageColumns,
       stageIndex: 0,
@@ -329,7 +330,7 @@ function createLayout(
   ]
   if (stageCount === 2) {
     stages.push({
-      leftLogical: startXLogical + stage0WidthLogical + STAGE_GAP,
+      leftLogical: stageLeftLogical(1, stage1WidthLogical),
       widthLogical: stage1WidthLogical,
       columns: perStageColumns,
       stageIndex: 1,
@@ -342,6 +343,7 @@ function createLayout(
   // "距 1024×768 画布底边的距离"（`columns.ts` 同一节头注释）。没有皮肤声明时用改动前的默认值
   // （`STAGE_BOTTOM_MARGIN + HIT_LINE_FROM_BOTTOM`），像素级不变。
   // 内置外观（Argon）：判定线回落官方的 `Stage.HIT_TARGET_POSITION = 110`，距舞台内容框的下沿（舞台上下各留 30）算：768 − 30 − 110 = 628（`argonStage.ts`）。
+  // 48i：舞台竖向跟着内容框走（内容框高 = 画布高 / 缩放，比 4:3 高的画布上大于 768），上下内边距与判定线位置不变。
   const frameHeight = fit.frameHeight
   const band: StageBand = argonGeometry
     ? { top: ARGON_STAGE_PADDING, bottom: frameHeight - ARGON_STAGE_PADDING }
@@ -837,11 +839,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   /** 最近一次写给定位器的时间跨度（毫秒），读数钩子读它。 */
   private timeRangeMs = 0
   /** 件中心 y 的参数：每帧原地写它再交给 `judgementCentreY`（不分配；与 `judgementPick`、`judgementFrameInto` 的 out 同理）。 */
-  private readonly judgementCentreArgs: { direction: ScrollDirection; family: JudgementFamily; hitLineY: number; scorePosition: number } = {
+  private readonly judgementCentreArgs: { direction: ScrollDirection; family: JudgementFamily; hitLineY: number; scorePosition: number; frameHeight: number; hitPosition: number } = {
     direction: 'down',
     family: 'argon',
     hitLineY: 0,
     scorePosition: 0,
+    frameHeight: 768,
+    hitPosition: 0,
   }
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number, visibility: VisibilityConfig = NO_VISIBILITY) {
@@ -1259,12 +1263,21 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.placeClip(barClip)
   }
 
-  /** 遮罩矩形（一张 1×1 的白色矩形，每帧只改位置与缩放）：横向宽 1366 居中，纵向 = 舞台内容框。 */
+  /**
+   * 遮罩矩形（一张 1×1 的白色矩形，每帧只改位置与缩放）：纵向 = 舞台内容框；横向是各舞台遮罩的并集。
+   * 官方每个舞台各有一张宽 1366、以舞台为中心的遮罩（`Stage.cs:97-105`）。物件只画在舞台的列里，所以从第一个舞台中心 − 683
+   * 到最后一个舞台中心 + 683 的一张矩形与官方逐像素等效（两张遮罩之间若有空隙，那里本来就没有物件）。48i 起双舞台各在内容框的半格里居中，
+   * 宽屏时两舞台相距可以超过 1366，所以不能再用一张以内容框中心为中心的矩形。
+   */
   private placeClip(clip: Graphics): void {
     const layout = this.layout
     const gs = layout.gameScale
-    clip.position.set(layout.gameOffsetX + (layout.frameWidth / 2 - NOTE_CLIP_WIDTH / 2) * gs, layout.gameOffsetY + layout.stageTopLogical * gs)
-    clip.scale.set(NOTE_CLIP_WIDTH * gs, (layout.stageBottomLogical - layout.stageTopLogical) * gs)
+    const first = layout.stages[0]!
+    const last = layout.stages[layout.stages.length - 1]!
+    const left = first.leftLogical + first.widthLogical / 2 - NOTE_CLIP_WIDTH / 2
+    const right = last.leftLogical + last.widthLogical / 2 + NOTE_CLIP_WIDTH / 2
+    clip.position.set(layout.gameOffsetX + left * gs, layout.gameOffsetY + layout.stageTopLogical * gs)
+    clip.scale.set((right - left) * gs, (layout.stageBottomLogical - layout.stageTopLogical) * gs)
   }
 
   /** `render()` 没有独立的"画布尺寸变化"回调（`resize()` 是唯一入口，但它在谱面加载前可能拿不到
@@ -2754,6 +2767,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     centreArgs.family = v.family
     centreArgs.hitLineY = layout.hitLineYLogical
     centreArgs.scorePosition = this.currentSkinConfig?.scorePosition ?? 0
+    // 48i：旧版判定字的锚点跟着内容框走（内容框照官方填满画布，高度可以不是 768，见 `judgementCentreY`）。
+    centreArgs.frameHeight = layout.frameHeight
+    centreArgs.hitPosition = this.currentSkinConfig?.hitPosition ?? 0
     const centreY = judgementCentreY(centreArgs)
     const pos = toCanvas(layout, xLogical, centreY + f.offsetY)
     v.piece.position.set(pos.x, pos.y)

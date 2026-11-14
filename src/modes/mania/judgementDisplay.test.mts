@@ -242,11 +242,24 @@ test('judgementCentreY argon：Down = hitLineY − 180（本仓 618 → 438）�
   near(judgementCentreY({ direction: 'up', family: 'argon', hitLineY: 150 }), 330, 'argon Up：150 + 180')
 })
 
-test('judgementCentreY legacy：Down = scorePosition，Up = 768 − scorePosition（hitLineY 不参与，传入值无关）', () => {
-  near(judgementCentreY({ direction: 'down', family: 'legacy', hitLineY: 618, scorePosition: 480 }), 480, 'legacy Down，scorePosition 480')
-  near(judgementCentreY({ direction: 'up', family: 'legacy', hitLineY: 150, scorePosition: 480 }), 288, 'legacy Up：768 − 480')
-  near(judgementCentreY({ direction: 'down', family: 'legacy', hitLineY: 618, scorePosition: 300 }), 300, 'legacy Down，scorePosition 300')
-  near(judgementCentreY({ direction: 'up', family: 'legacy', hitLineY: 150, scorePosition: 300 }), 468, 'legacy Up：768 − 300')
+test('judgementCentreY legacy，内容框高 768：Down = scorePosition，Up = 768 − scorePosition（hitLineY 不参与，传入值无关）', () => {
+  const base = { family: 'legacy', frameHeight: 768, hitPosition: 124.8 } as const
+  near(judgementCentreY({ ...base, direction: 'down', hitLineY: 618, scorePosition: 480 }), 480, 'legacy Down，scorePosition 480')
+  near(judgementCentreY({ ...base, direction: 'up', hitLineY: 150, scorePosition: 480 }), 288, 'legacy Up：768 − 480')
+  near(judgementCentreY({ ...base, direction: 'down', hitLineY: 618, scorePosition: 300 }), 300, 'legacy Down，scorePosition 300')
+  near(judgementCentreY({ ...base, direction: 'up', hitLineY: 150, scorePosition: 300 }), 468, 'legacy Up：768 − 300')
+})
+
+test('judgementCentreY legacy，内容框高不是 768（48i：Minimum 填满画布，如 1280×1024 → 819.2）：两支各按自己的锚点跟着内容框走', () => {
+  // 官方 `LegacyManiaJudgementPiece.cs:50-66`：hitPositionFromTop = 480 × 1.6 − hitPosition = 768 − 124.8 = 643.2，半值 321.6。父容器是 `HitPositionPaddedContainer`
+  // （Down 底部、Up 顶部内边距 = hitPosition，`HitPositionPaddedContainer.cs:39-41`），铺满舞台（旧版舞台留白 0）= 内容框 [0, 819.2]。
+  const base = { family: 'legacy', frameHeight: 819.2, hitPosition: 124.8 } as const
+  // scorePosition 480 > 321.6：Down 锚在底（819.2 − 124.8），Y = 480 − 643.2 → 819.2 − 124.8 + 480 − 643.2 = 531.2；Up 锚在顶（124.8），Y = 643.2 − 480 → 288。
+  near(judgementCentreY({ ...base, direction: 'down', hitLineY: 694.4, scorePosition: 480 }), 531.2, 'Down，scorePosition 480：随内容框下沿走')
+  near(judgementCentreY({ ...base, direction: 'up', hitLineY: 124.8, scorePosition: 480 }), 288, 'Up，scorePosition 480：锚在顶，不变')
+  // scorePosition 300 ≤ 321.6：Down 锚在顶，Y = 300 → 300；Up 锚在底，Y = −300 → 819.2 − 300 = 519.2。
+  near(judgementCentreY({ ...base, direction: 'down', hitLineY: 694.4, scorePosition: 300 }), 300, 'Down，scorePosition 300：锚在顶，不变')
+  near(judgementCentreY({ ...base, direction: 'up', hitLineY: 124.8, scorePosition: 300 }), 519.2, 'Up，scorePosition 300：随内容框下沿走')
 })
 
 // —— 环（检查点 (h)；随机源是固定序列：每个环先取角度、再取距离） ——
