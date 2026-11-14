@@ -5,7 +5,7 @@
 //   - osu.Game/Graphics/Containers/ExpandingContainer.cs:17（TRANSITION_DURATION = 500）。
 //   - osu.Game/Screens/Play/HUD/ReplayOverlay.cs:19（fade_duration = 200），:54-60（显隐用 OutQuint）。
 
-/** 展开后的宽度（像素）：270 + 10 × 2。ReplaySettingsOverlay.cs:24-28。 */
+/** 展开后的宽度（官方单位）：270 + 10 × 2。ReplaySettingsOverlay.cs:24-28。名字里的 PX 是历史遗留；50a 起这是官方单位数，乘 HUD 单位（`hudLayout.ts` 的 `hudUnit`，CSS 的 `--hud-u`）才是屏幕像素。 */
 export const EXPANDED_WIDTH_PX = 290
 /** 展开、收起的过渡时长（毫秒）。ExpandingContainer.cs:17。 */
 export const EXPAND_DURATION_MS = 500
