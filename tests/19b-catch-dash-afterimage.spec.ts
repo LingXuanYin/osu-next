@@ -200,6 +200,11 @@ async function reachTrackTime(page: Page, target: number): Promise<void> {
  *  所以调用前的目标要按 `pauseTargetBefore` 留足两帧。 */
 async function pauseNow(page: Page): Promise<void> {
   await page.keyboard.press('Escape')
+  await awaitPausedAndHideMenu(page)
+}
+
+/** 等 `data-play-state` 变成 paused，藏掉暂停菜单并等光标淡完、渲染循环又走了一帧。Escape 已经由调用方派发（`pauseNow` 里是真实键盘，`reachTrackTimeAndPause` 里是页内事件）。 */
+async function awaitPausedAndHideMenu(page: Page): Promise<void> {
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
   await hidePauseMenuForPixels(page)
 }
@@ -320,19 +325,43 @@ interface FrameCheckpoint {
   readAtPageMs: number
 }
 
-/** 同一次 `evaluate()` 里读出 probe（先 `takeRecords()` 冲刷长任务/长动画帧队列）、残影条目的生成时刻、谱面时刻与页内时钟。 */
+/** 页内读检查点：probe（先 `takeRecords()` 冲刷长任务/长动画帧队列）、残影条目的生成时刻、谱面时刻与页内时钟，同一次同步读出。
+ *  **必须自包含**（只引用页面全局）：`readFrameCheckpoint` 直接交给 `page.evaluate`，`reachTrackTimeAndPause` 用 `.toString()` 把同一份源码拼进「到点派发 Escape」的同一个页内任务里。 */
+const frameCheckpointInPage = (): FrameCheckpoint => {
+  const w = window as unknown as {
+    __ow02gFrameProbe: FrameProbeData
+    __ow02gFrameProbeFlush?: () => void
+    __owCatchTrails?: () => CatchTrailEntrySnapshot[]
+    __owGameplayRuleset?: () => { currentTrackTimeMs: number | null } | null
+  }
+  w.__ow02gFrameProbeFlush?.()
+  const spawnTimes = (w.__owCatchTrails?.() ?? []).filter((e) => e.animation === 'hyperdashing' || e.animation === 'afterimage').map((e) => e.spawnTimeMs)
+  return { probe: w.__ow02gFrameProbe, spawnTimes, trackTimeMs: w.__owGameplayRuleset?.()?.currentTrackTimeMs ?? null, readAtPageMs: performance.now() }
+}
+
 async function readFrameCheckpoint(page: Page): Promise<FrameCheckpoint> {
-  return page.evaluate(() => {
-    const w = window as unknown as {
-      __ow02gFrameProbe: FrameProbeData
-      __ow02gFrameProbeFlush?: () => void
-      __owCatchTrails?: () => CatchTrailEntrySnapshot[]
-      __owGameplayRuleset?: () => { currentTrackTimeMs: number | null } | null
-    }
-    w.__ow02gFrameProbeFlush?.()
-    const spawnTimes = (w.__owCatchTrails?.() ?? []).filter((e) => e.animation === 'hyperdashing' || e.animation === 'afterimage').map((e) => e.spawnTimeMs)
-    return { probe: w.__ow02gFrameProbe, spawnTimes, trackTimeMs: w.__owGameplayRuleset?.()?.currentTrackTimeMs ?? null, readAtPageMs: performance.now() }
-  })
+  return page.evaluate(frameCheckpointInPage)
+}
+
+/** 55 号票（a）：等到玩法核心的 `currentTrackTimeMs` ≥ `target`（rAF 轮询），**在看到这一帧的同一个页内任务里**读检查点并派发 Escape（`keydown`，`window` 上，同 `driveSpinner` 的 `pauseAtEnd`），
+ *  检查点存在 `window.__ow55Checkpoint`，由 `takeCheckpointAtPause` 取回。此前是 `reachTrackTime`（返回 Node）→ `readFrameCheckpoint`（一次往返）→ `page.keyboard.press('Escape')`（又一次往返）：
+ *  两次协议往返在负载下各要几十毫秒，目标只比 fruit2 的判定早 max(30, 2 帧)，本机 16 个忙等进程下三次整段重来全部撞在 C4（检查点已经越过上界），远端则是 Escape 晚到判定之后被当成退出。
+ *  到点那一刻就派发，这两段延迟都不在了；剩下的不确定性只有 rAF 轮询本身，由暂停之后的谱面时刻判（`checkHyperTrailColours`）。 */
+async function reachTrackTimeAndPause(page: Page, target: number): Promise<void> {
+  const body = `(() => {
+    const w = window;
+    const rs = w.__owGameplayRuleset ? w.__owGameplayRuleset() : null;
+    const cur = rs && rs.currentTrackTimeMs !== null && rs.currentTrackTimeMs !== undefined ? rs.currentTrackTimeMs : -1;
+    if (cur < ${JSON.stringify(target)}) return false;
+    w.__ow55Checkpoint = (${frameCheckpointInPage.toString()})();
+    w.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })); /* 55a-dispatch */
+    return true;
+  })()`
+  await page.waitForFunction(body, undefined, { polling: 'raf', timeout: 20000 })
+}
+
+async function takeCheckpointAtPause(page: Page): Promise<FrameCheckpoint> {
+  return page.evaluate(() => (window as unknown as { __ow55Checkpoint: FrameCheckpoint }).__ow55Checkpoint)
 }
 
 /** 本次运行能不能用的判定结果。 */
@@ -341,7 +370,7 @@ interface FramePrecondition {
   /** 判为作废、且 verdict 是 `app-main-thread-stall`（帧间隔与长任务/长动画帧重叠）：应用主线程卡顿，不重试、不放宽（见 `establishFramePreconditionRun`）。
    *  `app-loop-skipped` 只是 annotation 里的归因标签，照常重试（leader 的规则只把长任务重叠那一类排除在重试之外）。 */
   appStall: boolean
-  verdict: 'app-main-thread-stall' | 'app-loop-skipped' | 'frame-gap-no-long-task' | 'cdp-latency' | 'none'
+  verdict: 'app-main-thread-stall' | 'app-loop-skipped' | 'frame-gap-no-long-task' | 'cdp-latency' | 'pause-landed-late' | 'none'
   reasons: string[]
   /** 一行 annotation 文本。 */
   text: string
@@ -647,8 +676,8 @@ async function checkHyperTrailColours(
     const frameMs = await sampleFrameMs(page)
     const target = pauseTargetBefore(HYPER_COLOUR_RESET_MS, frameMs)
     await installFrameProbe(page)
-    await reachTrackTime(page, target)
-    const checkpoint = await readFrameCheckpoint(page)
+    await reachTrackTimeAndPause(page, target) // 到点的同一个页内任务里读检查点并派发 Escape
+    const checkpoint = await takeCheckpointAtPause(page)
     const pre = evaluateFramePrecondition(
       checkpoint.probe,
       {},
@@ -661,10 +690,25 @@ async function checkHyperTrailColours(
         latestCheckpointTrackMs: HYPER_COLOUR_RESET_MS - 0.5 * frameMs,
       },
     )
+    if (!pre.ok) return { frameMs, target, pre, abandon: async () => {} }
+    // 55 号票（a）：暂停是否真的落在 (fruit1, fruit2) 之间，要在暂停**之后**判。Escape 在到点的那一刻已经由页内派发，到它真正被消费之间还隔着渲染循环的调度，负载下可以任意长；
+    // 此前只在 Escape 之前判了「离判定还有 max(30, 2 帧)」，Escape 晚到 fruit2 之后就被当成退出（夹具里 fruit2 是最后一个物件，`resultsPending`），页面离开游玩屏，
+    // 红在「找不到 gameplay」。夹具现在在 fruit2 之后很久（5000，同一 x）还有一个物件，晚到的 Escape 照常暂停，这里读暂停时的谱面时刻：
+    // 不在 (3000, 3150) 里就判本次运行作废，走既有的整段重来（`reloadToSongSelect`），断言一个字不放宽。
+    await awaitPausedAndHideMenu(page)
+    const paused = await readTrailsTrackTimeAndCatcherX(page)
+    if (paused.trackTimeMs === null || paused.trackTimeMs >= HYPER_COLOUR_RESET_MS) {
+      const reason = `P1 暂停落在 fruit2 判定（${HYPER_COLOUR_RESET_MS}）之后：暂停时谱面时刻 ${paused.trackTimeMs === null ? 'n/a' : paused.trackTimeMs.toFixed(1)}（目标 ${target.toFixed(1)}，检查点 ${pre.text.match(/checkpointTrack=[^ ]+/)?.[0] ?? 'n/a'}）`
+      return {
+        frameMs,
+        target,
+        pre: { ok: false, appStall: false, verdict: 'pause-landed-late' as const, reasons: [reason], text: `${pre.text} | ok=false reasons=[${reason}] | verdict=pause-landed-late` },
+        abandon: async () => {},
+      }
+    }
     return { frameMs, target, pre, abandon: async () => {} }
   })
   const { frameMs, target } = run
-  await pauseNow(page)
   // 只记账：从判定前后到暂停之间的帧间隔窗口（`:612` 同款），万一暂停落点异常，能区分「暂停前卡了一下」与别的原因。
   const postPause = await readFrameCheckpoint(page)
   test.info().annotations.push({

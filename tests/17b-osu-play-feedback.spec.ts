@@ -12,7 +12,7 @@ import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { hidePauseMenuForPixels } from './helpers/pauseMenu'
-import { dispatchRealtimeInputUntilTimedIn, seekToTrackTime, waitUntilTrackTime } from './helpers/gameplayReady'
+import { seekToTrackTime, waitUntilTrackTime } from './helpers/gameplayReady'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
 import {
@@ -33,6 +33,7 @@ import {
   TICK_MISS_DOT_SIZE_OSU,
   driveSlider,
   driveSpinner,
+  dropUndoneSamples,
   followCircleOsz,
   followOsz,
   hitObjectScale,
@@ -48,7 +49,7 @@ import {
   officialShakeUnit,
   officialTickMissDot,
   outQuint,
-  pressZAt,
+  pressKeyInPageAt,
   readFeedback,
   readFeedbackAt,
   readRuleset,
@@ -57,7 +58,9 @@ import {
   startPlay17b,
   startSampler,
   stopSampler,
+  stopSamplerWithBrief,
   type OsuFeedbackSnapshot,
+  type SampleWithRejected,
 } from './helpers/osu17b-fixtures'
 
 const SCALE_CS5 = hitObjectScale(5)
@@ -69,29 +72,33 @@ const SCALE_CS5 = hitObjectScale(5)
 test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 ms 内走官方四段（振幅 8 × Scale）；滑条头被拒时滑条身体一起摇', async ({ page }, info) => {
   const errors = collectPageErrors(page)
   const { toClient } = await startPlay17b(page, shakeOsz(), '17b-shake')
-  await startSampler(page)
+  await startSampler(page, { recordRejected: true }) // 55（c）：每个样本带「这一帧开始时哪些按下已被 ruleset 记下」
   const moveTo = async (x: number, y: number): Promise<void> => {
     const p = toClient(x, y)
     await page.mouse.move(p.x, p.y)
   }
 
-  // 1) 900 按 B（1500）：A（1000）没判且更早，note lock 挡回。
+  // 按键在页内到点派发（`pressKeyInPageAt`，超出量在派发的同一个任务里读）：旧写法 `pressZAt` 的「等时刻 → keyboard.press → 读时刻」要过三次协议往返，远端 / 16 个忙等进程下第一下（900）
+  // 晚到 A 的 miss 窗（1149.5）之后，A 已判、B 不再被 note lock 挡，第一条记录变成 `tooEarly`，前提断言红（本机负载配方 5 次里 1 次）。超出量上限 100：三下各自的窗口都容得下（见下）。
+  const pressAt = (atMs: number): Promise<void> => pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: atMs, maxOvershootMs: 100 })
+  // 1) 900 按 B（1500）：A（1000）没判且更早，note lock 挡回（A 在 1149.5 之前一直没判，超出量 ≤ 100 时按下落在 900–1000）。
   await seekToTrackTime(page, SHAKE_MAP.pressB.atMs - 150)
   await moveTo(SHAKE_MAP.pressB.x, SHAKE_MAP.pressB.y)
-  await pressZAt(page, SHAKE_MAP.pressB.atMs)
+  await pressAt(SHAKE_MAP.pressB.atMs)
   await waitUntilTrackTime(page, SHAKE_MAP.pressB.atMs + 330)
-  // 2) 3000 按 C（4000）：太早（result None）。
+  // 2) 3000 按 C（4000）：太早（result None；C 的 Meh 窗从 3850 起）。
   await seekToTrackTime(page, SHAKE_MAP.pressC.atMs - 150)
   await moveTo(SHAKE_MAP.pressC.x, SHAKE_MAP.pressC.y)
-  await pressZAt(page, SHAKE_MAP.pressC.atMs)
+  await pressAt(SHAKE_MAP.pressC.atMs)
   await waitUntilTrackTime(page, SHAKE_MAP.pressC.atMs + 330)
-  // 3) 5600 按滑条头（6400）：D（6000）没判且更早，note lock 挡回；头被拒，身体一起摇。
+  // 3) 5600 按滑条头（6400）：D（6000）没判且更早，note lock 挡回（D 在 6149.5 之前一直没判）；头被拒，身体一起摇。
   await seekToTrackTime(page, SHAKE_MAP.pressHead.atMs - 150)
   await moveTo(SHAKE_MAP.pressHead.x, SHAKE_MAP.pressHead.y)
-  await pressZAt(page, SHAKE_MAP.pressHead.atMs)
+  await pressAt(SHAKE_MAP.pressHead.atMs)
   await waitUntilTrackTime(page, SHAKE_MAP.pressHead.atMs + 330)
 
-  const samples = await stopSampler(page)
+  // 页内派发超时会倒回重按（`ruleset.seekTo` 把被撤销那一次的 `rejectedPresses` 一并滤掉）：倒回之前的样本属于被撤销的按下，丢掉；没有倒回时原样。
+  const samples = dropUndoneSamples((await stopSampler(page)) as SampleWithRejected[])
   const brief = await readRuleset(page)
   expect(
     brief.rejected.map((p) => [p.kind, p.circleIndex, p.sliderHead]),
@@ -117,9 +124,17 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
   for (const press of brief.rejected) {
     let moving = 0
     let sliderMoving = 0
+    // 55（c）：按下之后、但这一帧开始时 ruleset 还没记下这次按下的样本，画的是「还没有这次按下」的一帧：按键事件的时间戳比帧时刻早 2 ms 左右，事件却在这一帧的渲染之后才被处理
+    // （远端负载下派发延迟，「圆 4」按下后 dt 2–6 ms 的样本读到位移 0，与曲线差约 1.2 px，约等于官方第一段 OutSine(2/15) × 振幅）。这样的帧不拿去和曲线比，只记账；
+    // 已被记下之后的样本照旧逐个和官方曲线比，容差 0.03 px 不变——渲染器没把已记下的按下画出来（拔线）仍然红。
+    const beforeProcessed: number[] = []
     for (const s of samples) {
       const dt = s.trackTimeMs - press.timeMs
       if (dt < -200 || dt > SHAKE_TOTAL_MS + 200) continue
+      if (dt > 0 && !s.rejectedTimesMs.includes(press.timeMs)) {
+        beforeProcessed.push(Math.round(dt))
+        continue
+      }
       const unit = officialShakeUnit(dt)
       const target = s.circles.find((c) => c.index === press.circleIndex)
       if (!target) continue
@@ -135,6 +150,7 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
         if (press.sliderHead && Math.abs(sl.bodyShakeX) > 0.02 * sliderAmp) sliderMoving += 1
       }
     }
+    info.annotations.push({ type: `e1-before-processed-press-${press.timeMs.toFixed(0)}`, description: `skipped=${beforeProcessed.length} dt=${JSON.stringify(beforeProcessed)}` })
     // 帧间隔本机 RDP 会话下约 32 ms，120 ms 窗口里只有 3–4 个样本，采样相位随机：单次按下不一定正负两个方向都采到，
     // 所以每次按下只要求至少 2 个样本偏离 0，正负两个方向放到整段样本上查（下面）；曲线形状由上面的逐样本比对保证。
     expect(moving, `按下 ${press.timeMs.toFixed(1)} 之后的 120 ms 里至少 2 个帧样本读到了位移`).toBeGreaterThanOrEqual(2)
@@ -400,14 +416,15 @@ async function playJudgeRun(
     await waitUntilTrackTime(page, p.targetMs - 250) // 真实时间推进到目标之前：不 seek，不然前一个判定的文字（寿命 800 ms）会被一帧跳过
     const c = toClient(p.pos.x, p.pos.y)
     await page.mouse.move(c.x, c.y)
-    await dispatchRealtimeInputUntilTimedIn(page, p.targetMs, () => page.keyboard.press('z'), info, { maxOvershootMs: p.maxOvershootMs, maxRetries: 6 })
+    // 47l 验收：页内到点按键（超出量在派发的同一个任务里读，不含协议往返；负载配方下旧写法的 35 次尝试全部超出 128–271 ms），见 `pressKeyInPageAt`。
+    await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: p.targetMs, maxOvershootMs: p.maxOvershootMs, maxRetries: 6 })
   }
   await waitUntilTrackTime(page, untilMs)
 }
 
 test('E6 判定层：GREAT / OK / MEH / MISS 的文字、位置、字号、alpha、环爆；miss 漂移与旋转；tick miss 圆点；每帧读数与官方公式逐帧吻合', async ({ page }, info) => {
   const errors = collectPageErrors(page)
-  const { toClient } = await startPlay17b(page, judgeOsz(), '17b-judge')
+  const { box: stageBox, toClient } = await startPlay17b(page, judgeOsz(), '17b-judge')
   await startSampler(page)
   await playJudgeRun(
     page,
@@ -423,18 +440,19 @@ test('E6 判定层：GREAT / OK / MEH / MISS 的文字、位置、字号、alpha
     // 滑条尾在 ≈5714 判完，最后一个物件判完后 RESULTS_DISPLAY_DELAY_MS（1 s）游玩屏就结算、钩子消失：停在 6000，留足读 ruleset 的余量（5.9 min 复跑里 +1500 有一遍读不到）。
     JUDGE_MAP.slider.t + 1000,
   )
-  const samples = await stopSampler(page)
-  const brief = await readRuleset(page)
+  // 47l：停采样与读摘要在同一个页内任务里完成（两次协议往返在远端负载下会超过上面那点余量）。
+  const { samples: allSamples, brief } = await stopSamplerWithBrief(page)
+  // 派发超时会倒回重按（`pressKeyInPageAt`，`ruleset.seekTo` 撤销第一次的判定）：倒回之前的样本属于被撤销的那次，它们里的判定时刻（hitMs）与最终摘要里的
+  // judgedAtMs 差 1–2 ms，下面「文字判定的来源圆」就找不到（本机慢时一遍复跑里 3 次有 1 次红在这里）。E8 同一个原因已经这样处理过，这里只取没被撤销的时间线。
+  const samples = dropUndoneSamples(allSamples)
+  info.annotations.push({ type: 'e6-undone-samples-dropped', description: `${allSamples.length - samples.length} of ${allSamples.length}` })
   const results = brief.circles.filter((c) => !c.sliderHead).map((c) => c.result)
   expect(results, '前提：四个圆的结果 = Great、Ok、Meh、Miss').toEqual([HitResult.Great, HitResult.Ok, HitResult.Meh, HitResult.Miss])
 
   const canvasScale = samples[0]!.canvasScale
   const k = hitObjectScale(5) * canvasScale
-  const box = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-    return { w: el.clientWidth, h: el.clientHeight }
-  })
-  const toCanvas = createOsuPlayfieldTransform(box.w, box.h).toCanvas
+  // 舞台尺寸用开局时量好的那份（`startPlay17b` 返回的 box，`toClient` 用的也是它）：停采样之后游玩屏随时可能结算卸载，那时 `playfield-stage` 已经不在（47l）。
+  const toCanvas = createOsuPlayfieldTransform(stageBox.width, stageBox.height).toCanvas
   const words: Record<number, string> = { [HitResult.Great]: 'GREAT', [HitResult.Ok]: 'OK', [HitResult.Meh]: 'MEH', [HitResult.Miss]: 'MISS' }
   // 判定色：页面里的 --judgement-* 令牌（生产构建里是 #rrggbb），由 2D 画布归一化成 0xRRGGBB。
   // 17b S3 视觉循环发现：渲染器只认 hsl() 写法时，生产构建里每个字都是白的；节点测试注入了颜色表，抓不到，只有真浏览器读得到。
@@ -530,7 +548,7 @@ test('E8 内置命中圈：命中后边框外径照官方 OutElasticHalf 缩小�
   const hitMs = hit.judgedAtMs!
   const unit = hitObjectScale(5) * samples[0]!.canvasScale
 
-  // 派发超时会重试：`dispatchRealtimeInputUntilTimedIn` 把时间倒回 150 ms 前重按（`ruleset.seekTo` 撤销第一次的判定）。倒回之前的样本属于被撤销的那次判定，
+  // 派发超时会重试：`pressKeyInPageAt` 把时间倒回 150 ms 前重按（`ruleset.seekTo` 撤销第一次的判定）。倒回之前的样本属于被撤销的那次判定，
   // 它的 judgedAtMs 与最终的 `hit.judgedAtMs` 差 1–2 ms，拿最终值去比，dt=2 处的边框外径（斜率约 0.33 px/ms）就差 0.49 px、超出 0.08 的容差
   // （门禁后复跑里 attempt=0 超时 49 ms、attempt=1 成功的那一遍红过一次）。只取最后一次倒回之后的样本。
   let lastRewind = 0
@@ -594,8 +612,8 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
   await driveSlider(page, { headX: head1.x, headY: head1.y, boxLeft: box.left, boxTop: box.top, sliderIndex: 0, pressAtMs: s1.t, releaseAtMs: s1.t + 800, untilMs: s1.t + 1500 })
   await seekToTrackTime(page, s2.t - 300)
   await driveSlider(page, { headX: head2.x, headY: head2.y, boxLeft: box.left, boxTop: box.top, sliderIndex: 1, pressAtMs: s2.t, releaseAtMs: null, untilMs: s2.t + 1600 })
-  const samples = await stopSampler(page)
-  const brief = await readRuleset(page)
+  // 47l：S2 在 ≈5393 结束、游玩屏 ≈6393 结算；`untilMs` 离它只有几百毫秒，停采样与读摘要在同一个页内任务里完成。
+  const { samples, brief } = await stopSamplerWithBrief(page)
   const [r1, r2] = brief.sliders as [(typeof brief.sliders)[number], (typeof brief.sliders)[number]]
   info.annotations.push({ type: 'e7-transitions', description: JSON.stringify({ s1: r1.transitions, s2: r2.transitions }) })
 
@@ -621,8 +639,12 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
     if (t < s1.t - 5) {
       expect(f.visible, `t=${t.toFixed(0)}：滑条还没开始，跟随圈不画`).toBe(false)
     } else if (t < press1 - 1) {
-      expect(f.alpha, `t=${t.toFixed(0)}：还没抓取（按下之前），alpha 0`).toBeLessThanOrEqual(0.001)
-      phases.before += 1
+      // 跟随圈只在 `t >= 滑条开始时刻` 才画（`OsuPlayfieldRenderer.ts` 的 `showFollow`，`visible = showFollow`）；t 落在 [s1.t - 5, s1.t) 的帧里它没画，精灵的 alpha 是初值 1，
+      // 不是状态机的值（暂停态读 s1.t - 1 得 visible=false、alpha=1，见 `47l` 报告）。没画的帧没有「alpha 0」可断言；画出来的帧（≥ s1.t、还没按下）照旧要求 alpha 0。
+      if (f.visible) {
+        expect(f.alpha, `t=${t.toFixed(0)}：还没抓取（按下之前），alpha 0`).toBeLessThanOrEqual(0.001)
+        phases.before += 1
+      }
     } else if (t - press1 < 300 && t < tickT - 5) {
       const dt = Math.max(0, t - press1)
       expect(Math.abs(f.alpha - outQuint(dt / 300)), `按下后 dt=${dt.toFixed(0)}：alpha = OutQuint(dt/300)`).toBeLessThanOrEqual(0.03)

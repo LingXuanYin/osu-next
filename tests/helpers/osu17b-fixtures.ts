@@ -18,7 +18,7 @@ import { disableBreakLighten } from './catch19f-page'
 import { gotoSongSelect } from './navigation'
 import { closeSongSelectMods } from './songSelect43d'
 import { installTrackTimeCapture } from './trackTime'
-import { waitForGameplayPlaying, waitUntilTrackTime } from './gameplayReady'
+import { seekToTrackTime, waitForGameplayPlaying, waitUntilTrackTime } from './gameplayReady'
 import { parkPointerOffLoaderColumn } from './loaderPointer'
 
 export type { OsuFeedbackSnapshot }
@@ -419,11 +419,29 @@ export interface RulesetBrief {
   readonly rejected: ReadonlyArray<{ timeMs: number; kind: string; circleIndex: number; sliderHead: boolean }>
 }
 
-export async function readRuleset(page: Page): Promise<RulesetBrief> {
-  return page.evaluate(() => {
-    const r = (window as unknown as { __owGameplayRuleset?: () => any }).__owGameplayRuleset?.()
-    if (!r) throw new Error('没有 __owGameplayRuleset')
-    return {
+/** 页内取摘要的结果：钩子在场时 `brief` 有值；钩子已经撤了（游玩屏已结算卸载，或根本没开局）时 `gone` 记下当时所在的屏幕。 */
+interface RulesetReading {
+  readonly brief: RulesetBrief | null
+  readonly gone: { readonly playState: string | null; readonly screens: readonly string[] } | null
+}
+
+/**
+ * 页内取 ruleset 摘要。**必须自包含**：只引用页面全局，不引用本文件里的任何名字——`readRuleset` 把它直接交给 `page.evaluate`，
+ * `stopSamplerWithBrief` 用 `.toString()` 把同一份源码拼进「停止采样」的同一个页内任务里（`helpers/trackTime.ts` 同款手法），两处读到的永远是同一个形状。
+ *
+ * 为什么要有第二种用法（47l）：`__owGameplayRuleset` 由游玩屏装、卸载时摘（`Gameplay.svelte` 的 `registerHook`），游玩屏在最后一个物件判完后
+ * `RESULTS_DISPLAY_DELAY_MS`（1 s）就结算卸载；谱面跑到 `untilMs` 之后「停采样」「读摘要」是两次独立的协议往返，远端负载下两次往返超过余量就读不到。
+ */
+const rulesetReadingInPage = (): RulesetReading => {
+  const r = (window as unknown as { __owGameplayRuleset?: () => any }).__owGameplayRuleset?.()
+  if (!r) {
+    const play = document.querySelector('[data-testid="gameplay"]')
+    const screens = ['results', 'song-select', 'main-menu'].filter((id) => document.querySelector(`[data-testid="${id}"]`) !== null)
+    return { brief: null, gone: { playState: play ? play.getAttribute('data-play-state') : null, screens } }
+  }
+  return {
+    gone: null,
+    brief: {
       circles: r.circleStates.map((c: any) => ({ index: c.index, time: c.time, x: c.x, y: c.y, radius: c.radius, judged: c.judged, result: c.result, judgedAtMs: c.judgedAtMs, sliderHead: c.sliderRef !== null })),
       sliders: r.sliderStates.map((s: any) => ({
         index: s.index,
@@ -435,14 +453,43 @@ export async function readRuleset(page: Page): Promise<RulesetBrief> {
       })),
       spinners: r.spinnerStates.map((s: any) => ({ index: s.index, startTime: s.startTime, endTime: s.endTime, rpm: s.rpm, timeStartedMs: s.timeStartedMs, totalRotationDeg: s.totalRotationDeg })),
       rejected: r.rejectedPresses.map((p: any) => ({ timeMs: p.timeMs, kind: p.kind, circleIndex: p.circleIndex, sliderHead: p.sliderHead })),
-    }
-  })
+    },
+  }
 }
 
-/** 页内 rAF 逐帧采样：每帧把 `__owOsuFeedback()` 的读数收进数组（读数里自带渲染器收到的 trackTimeMs）。 */
-export async function startSampler(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __ow17bSamples?: unknown[]; __ow17bStop?: () => void; __owOsuFeedback?: () => unknown }
+/** 钩子不在时的报错：带上当时 `gameplay` 的 `data-play-state`（没有 `gameplay` 时是当前所在的屏幕）与最后一个样本的谱面时刻，区分「已结算」和「没开局」。 */
+function rulesetGoneError(gone: NonNullable<RulesetReading['gone']>, lastSampleTrackTimeMs: number | null): Error {
+  const where = gone.playState !== null ? `游玩屏 data-play-state=${gone.playState}` : `游玩屏已不在（当前屏幕：${gone.screens.length > 0 ? gone.screens.join('、') : '未识别'}）`
+  const last = lastSampleTrackTimeMs === null ? '' : `；最后一个样本 trackTimeMs=${lastSampleTrackTimeMs.toFixed(1)}`
+  return new Error(`没有 __owGameplayRuleset：${where}${last}`)
+}
+
+export async function readRuleset(page: Page): Promise<RulesetBrief> {
+  const reading = await page.evaluate(rulesetReadingInPage)
+  if (reading.brief === null) throw rulesetGoneError(reading.gone!, null)
+  return reading.brief
+}
+
+/** `startSampler(page, { recordRejected: true })` 的样本：读数加上「采样这一帧开始时，ruleset 的 `rejectedPresses` 里已有的按下的谱面时刻」。 */
+export type SampleWithRejected = OsuFeedbackSnapshot & { readonly rejectedTimesMs: readonly number[] }
+
+/**
+ * 页内 rAF 逐帧采样：每帧把 `__owOsuFeedback()` 的读数收进数组（读数里自带渲染器收到的 trackTimeMs）。
+ *
+ * `recordRejected`（55 号票 c）：每个样本再记下「这一帧开始时 ruleset 的 `rejectedPresses` 里已有哪些按下」（它们的 `timeMs`，字段 `rejectedTimesMs`）。
+ * 渲染器每帧开头按同一份 `rejectedPresses` 建索引（`OsuPlayfieldRenderer.indexRejectedPresses`）再画摇晃，所以「这一帧开始时已在记录里」= 这一帧画的是处理过这次按下之后的样子；
+ * 反过来，按下的时间戳比帧时刻早、但事件在这一帧的渲染之后才被处理时，样本的 `trackTimeMs` 已经晚于按下、画面却还没有它——只比已处理之后的样本，这样的帧就不会被拿去和曲线比。
+ * 记录在 rAF 回调里读（此刻 ruleset 与同一帧的渲染读到的是同一份，rAF 回调之间不会插进输入事件），读数留到随后的宏任务里取：
+ * 无论采样回调排在游戏渲染回调之前还是之后，此时 `__owOsuFeedback()` 读到的都是这一帧的渲染结果，不会出现「记录比画面新」。
+ */
+export async function startSampler(page: Page, opts: { readonly recordRejected?: boolean } = {}): Promise<void> {
+  await page.evaluate((recordRejected) => {
+    const w = window as unknown as {
+      __ow17bSamples?: unknown[]
+      __ow17bStop?: () => void
+      __owOsuFeedback?: () => unknown
+      __owGameplayRuleset?: () => { rejectedPresses: ReadonlyArray<{ timeMs: number }> } | null
+    }
     w.__ow17bSamples = []
     let stop = false
     w.__ow17bStop = () => {
@@ -450,12 +497,23 @@ export async function startSampler(page: Page): Promise<void> {
     }
     const tick = (): void => {
       if (stop) return
-      const snap = w.__owOsuFeedback?.()
-      if (snap) w.__ow17bSamples!.push(snap)
+      if (recordRejected) {
+        const rejected = w.__owGameplayRuleset?.()?.rejectedPresses.map((p) => p.timeMs) ?? []
+        setTimeout(() => {
+          const snap = w.__owOsuFeedback?.() as Record<string, unknown> | undefined
+          if (snap) {
+            snap.rejectedTimesMs = rejected
+            w.__ow17bSamples!.push(snap)
+          }
+        }, 0)
+      } else {
+        const snap = w.__owOsuFeedback?.()
+        if (snap) w.__ow17bSamples!.push(snap)
+      }
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
-  })
+  }, opts.recordRejected === true)
 }
 
 export async function stopSampler(page: Page): Promise<OsuFeedbackSnapshot[]> {
@@ -466,9 +524,80 @@ export async function stopSampler(page: Page): Promise<OsuFeedbackSnapshot[]> {
   })
 }
 
+/**
+ * 把样本整理成一条没有被撤销部分的时间线。`dispatchRealtimeInputUntilTimedIn` 派发超时会把时间倒回去重按（`ruleset.seekTo` 撤销第一次的判定）：
+ * 倒回之前收到的样本属于被撤销的那一次，里面的判定时刻与最终摘要里的 `judgedAtMs` 差 1–2 ms，对不上。发现倒回（谱面时间比上一个留下的样本早 50 ms 以上）时，
+ * 把已留下的、谱面时间不早于倒回点的样本丢掉。没有倒回时原样返回。
+ */
+export function dropUndoneSamples<T extends { readonly trackTimeMs: number }>(samples: readonly T[]): T[] {
+  const kept: T[] = []
+  for (const s of samples) {
+    const last = kept[kept.length - 1]
+    if (last !== undefined && s.trackTimeMs < last.trackTimeMs - 50) {
+      while (kept.length > 0 && kept[kept.length - 1]!.trackTimeMs >= s.trackTimeMs) kept.pop()
+    }
+    kept.push(s)
+  }
+  return kept
+}
+
+/**
+ * 停止采样，并在**同一个页内任务**里取 ruleset 摘要（47l）。摘要先取，反映的是全部判定完成之后、游玩屏结算卸载之前的状态；
+ * 样本数组随后才被序列化回传（样本多，回传慢，不能排在取摘要的前面）。要在谱面尾部（离结算只剩几百毫秒）读摘要的用例用它，不要再接 `stopSampler` + `readRuleset`。
+ * 钩子在那一刻已经不在，报错里带 `data-play-state` 与最后一个样本的谱面时刻（`rulesetGoneError`）。
+ */
+export async function stopSamplerWithBrief(page: Page): Promise<{ samples: OsuFeedbackSnapshot[]; brief: RulesetBrief }> {
+  const out = (await page.evaluate(`(() => {
+    const reading = (${rulesetReadingInPage.toString()})();
+    const w = window;
+    if (w.__ow17bStop) w.__ow17bStop();
+    return { samples: w.__ow17bSamples || [], reading: reading };
+  })()`)) as { samples: OsuFeedbackSnapshot[]; reading: RulesetReading }
+  if (out.reading.brief === null) {
+    const last = out.samples.length > 0 ? out.samples[out.samples.length - 1]!.trackTimeMs : null
+    throw rulesetGoneError(out.reading.gone!, last)
+  }
+  return { samples: out.samples, brief: out.reading.brief }
+}
+
 /** 轨道时刻（`__owCurrentTrackTimeMs`，同步读）。 */
 export async function trackNow(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs())
+}
+
+/**
+ * 到点按键（页内，47l 验收）：在页内用 2 ms 计时器等到轨道时刻 ≥ `targetMs`，**在读到这一刻的同一个任务里**派发 keydown 与 keyup，返回这一刻读到的轨道时刻与 `targetMs` 之差（超出量）。
+ * 超出量超过 `maxOvershootMs` 就倒回 `seekBackMs`（`seekToTrackTime`，`ruleset.seekTo` 撤销这一次的判定）再来，最多 `maxRetries` 次，用尽抛错；每次尝试写一条 annotation。
+ *
+ * 为什么不用 `dispatchRealtimeInputUntilTimedIn(…, () => page.keyboard.press('z'))`：那条路径先 `waitUntilTrackTime`（rAF 轮询，一次往返）再 `keyboard.press`（又一次往返）再读时刻（第三次往返），
+ * 超出量里含两次协议往返。02k 段 B 负载配方（16 个忙等进程）下往返各要几十到上百毫秒，E6 的第一下（目标 1000，允许 40）35 次尝试的超出量全在 128–271 ms，6 次重试用尽。
+ * 页内派发的超出量只剩计时器轮询的步长（加上页面自己的主线程卡顿，那一份在同一个任务里读得到、算在超出量里，不会被藏起来）。
+ * 输入路径本身（真实键盘事件进 `InputCapture`）由 `gameplay-real-input` 等用例管；这里的用例要的是「在给定谱面时刻按下 Z」，`driveSlider` / `driveSpinner` 也是页内派发。
+ */
+export async function pressKeyInPageAt(
+  page: Page,
+  info: TestInfo,
+  cfg: { readonly key: string; readonly code: string; readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number },
+): Promise<void> {
+  const { maxRetries = 6, seekBackMs = 150 } = cfg
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const overshootMs = await page.evaluate(async (c) => {
+      const w = window as unknown as { __owCurrentTrackTimeMs: () => number }
+      await new Promise<void>((resolve) => {
+        const poll = (): void => (w.__owCurrentTrackTimeMs() >= c.targetMs ? resolve() : void setTimeout(poll, 2))
+        poll()
+      })
+      const at = w.__owCurrentTrackTimeMs()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: c.key, code: c.code, bubbles: true, cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: c.key, code: c.code, bubbles: true, cancelable: true }))
+      return at - c.targetMs
+    }, cfg)
+    const ok = overshootMs <= cfg.maxOvershootMs
+    info.annotations.push({ type: ok ? 'realtime-input-ok' : 'realtime-input-invalid', description: `attempt=${attempt}/${maxRetries} threshold=${cfg.maxOvershootMs.toFixed(1)}ms inPage target=${cfg.targetMs} overshoot=${overshootMs.toFixed(1)}` })
+    if (ok) return
+    if (attempt === maxRetries) throw new Error(`pressKeyInPageAt：目标 ${cfg.targetMs}ms，用尽 ${maxRetries} 次重试仍未能让页内派发落在阈值 ${cfg.maxOvershootMs.toFixed(1)}ms 内。最后一次超出 ${overshootMs.toFixed(1)}ms`)
+    await seekToTrackTime(page, cfg.targetMs - seekBackMs)
+  }
 }
 
 /** 等到轨道时刻 ≥ `ms`，在光标所在处按一下 Z（真实键盘）。返回按下那一刻读到的轨道时刻。 */

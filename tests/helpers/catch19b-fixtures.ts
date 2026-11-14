@@ -96,7 +96,13 @@ SliderTickRate:1
  *  接住 fruit1 的那一刻 `CatchRuleset.judge()` 会自动把 `isHyperDashing` 置真（不需要任何移动
  *  按键——`hyperDashModifier`/`Direction`/`TargetPosition` 是判定驱动的离散状态，玩家不动的话
  *  接盘会一直停在 hyperdash 态，直到真的移动跨过目标位置才会用越界吸附退出，见
- *  `CatchRuleset.moveCatcher` 头注释）。 */
+ *  `CatchRuleset.moveCatcher` 头注释）。
+ *
+ *  55 号票（a）：fruit2 之后很久（5000，音频 6000 ms 之内）、**同一 x（505）** 再放一个物件。原先 fruit2 是最后一个物件，它一判完 `isComplete()` 就为真、游玩屏进入
+ *  `resultsPending`；测试的 Escape 要经过协议往返，远端负载下晚到 fruit2 之后，就被当成退出（D102 第一种模式），页面离开游玩屏。有了这个物件，晚到的 Escape 照常暂停，
+ *  暂停落在哪、是不是在 (fruit1, fruit2) 之间，由暂停之后读到的谱面时刻判（19b 的 `checkHyperTrailColours`）。
+ *  不改 fruit1 → fruit2 的 `hyperDashTarget`：`computeHyperDashTargets` 的第 i 项只看 i 与 i+1（`convert.ts`），fruit1 的那一项没变；fruit2 → 新物件 x 相同、
+ *  距离 0、时间 1850 ms，`distanceToHyper > 0`，fruit2 不挂目标。 */
 export function buildFixtureCatch19bHyperOsz(beatmapSetId: number): Buffer {
   const osuText = `osu file format v14
 
@@ -126,6 +132,7 @@ SliderTickRate:1
 [HitObjects]
 256,192,3000,5,0,0:0:0:0:
 505,192,3150,5,0,0:0:0:0:
+505,192,5000,5,0,0:0:0:0:
 `
   const audioBytes = dataUriToBytes(synthSoundDataUri({ durationMs: 6000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 }))
   return Buffer.from(zipSync({ 'fixture-catch19b-hyper.osu': new TextEncoder().encode(osuText), 'audio.wav': audioBytes }))
