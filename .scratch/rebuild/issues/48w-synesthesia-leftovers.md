@@ -1,6 +1,6 @@
 # 48w：Synesthesia 余项：旧版滑条身着色简化、osu 命中光未按强调色、catch 连击数字强调色无独立测试
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement · **区域**：mods
 **来源**：（22l）旧版 SliderTrackOverride 未做（旧版滑条身着色简化）；osu 命中光按强调色着色缺；catch 连击数字强调色接线无独立测试；收尾批量开票 2026-11-13，leader roster
@@ -60,3 +60,5 @@ osu! 没有判定光元素：导入皮肤或谱面自带的 `lighting` 从不显
 - taiko / catch / mania 的命中光。
 - 旧版皮肤版本差异的动画（官方 `:81` 的 todo，官方未实现）。
 - 22l 记的另两点：旧版滑条体 `SliderTrackOverride` 已在 39g 实现；catch 连击数字强调色接线已存在，不补单测。
+
+- 2026-11-14 leader 关票：并入集成分支 `32e3ee17`。皮肤带 lighting 时命中判定在物件处出加色光，着色取物件强调色；不带 lighting 的皮肤没有光节点。滑条只有头出光，与官方一致（DrawableSlider.cs:58 DisplayResult => ClassicSliderBehaviour；尾与 tick 的结果类型不在 OsuHitWindows 允许的判定池里，OsuPlayfield.cs:194-200）。产品里还没有「命中光效」设置项，开成 69 号票。报告同 c-osu2.md。
