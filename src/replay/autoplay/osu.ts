@@ -115,8 +115,8 @@ function spinnerPositionAt(spinner: OsuSpinnerState, angleRad: number): { x: num
 }
 
 /**
- * 角速度按墙钟算：每一步的角度增量 = 谱面时间差 ÷ 上一步时刻的 mod 速率 × 角速度，照官方 `OsuAutoGenerator.cs:361-373`（`:357-370` 的循环，单精度累加：
- * `angle += (float)t * radsPerMillisecond`）的 `ApplyModsToTimeDelta(previousFrame, nextFrame)`（`OsuAutoGeneratorBase.cs:58-66`）。ruleset 计入时再乘回速率（47v，
+ * 角速度按墙钟算：每一步的角度增量 = 谱面时间差 ÷ 上一步时刻的 mod 速率 × 角速度，照官方 `OsuAutoGenerator.cs:361-377` 的循环（单精度累加：
+ * `angle += (float)t * radsPerMillisecond`，`t` 是 `ApplyModsToTimeDelta(previousFrame, nextFrame)`，`OsuAutoGeneratorBase.cs:58-66`）。ruleset 计入时再乘回速率（47v，
  * `SpinnerRotationTracker.cs:106-107`），所以计入量恒为每谱面 ms `SPINNER_RADS_PER_MS`（0.05 rad/ms），与速率无关。
  */
 function framesForSpinner(spinner: OsuSpinnerState, rateAt: (trackTimeMs: number) => number): ReplayFrame[] {

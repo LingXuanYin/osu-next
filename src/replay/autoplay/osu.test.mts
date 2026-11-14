@@ -122,7 +122,7 @@ test('osu! autoplay：滑条还按着左键时，落在它里面的圆圈换右�
 })
 
 // 47v 的后续：ruleset 把手转增量乘上游玩速率（`SpinnerRotationTracker.cs:106-107`），autoplay 的转盘帧就要照官方先除以速率：
-// `OsuAutoGenerator.cs:361-373` 每帧的角度增量是 `ApplyModsToTimeDelta(上一帧, 这一帧)`（`OsuAutoGeneratorBase.cs:58-66`：谱面时间差 ÷ 上一帧时刻的 mod 速率）
+// `OsuAutoGenerator.cs:361-377` 每帧的角度增量是 `ApplyModsToTimeDelta(上一帧, 这一帧)`（`OsuAutoGeneratorBase.cs:58-66`：谱面时间差 ÷ 上一帧时刻的 mod 速率）
 // 乘角速度。两边一乘一除，计入的旋转量与速率无关，慢速 mod 下也吃满 bonus。
 // 夹具是 OD 10、3 秒的转盘，按官方 `Spinner.cs:66-77`：SpinsRequired = trunc(225 / 60 × 3) = 11，
 // MaximumBonusSpins = trunc(430 / 60 × 3) − 11 − 2 = 8。
