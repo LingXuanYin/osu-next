@@ -112,6 +112,8 @@ export interface OsuCircleReading {
   readonly outerGradientTint: number
   readonly numberAlpha: number
   readonly flashAlpha: number
+  /** 69：Argon 闪光精灵的边长（画布像素，不可见时也读真实值）；设置「命中光效」开 = 218 / 128 × `diameterPx`，关 = 142 / 128 × `diameterPx`（发光半径 1.2 / 0.6 倍）。旧版为 0。 */
+  readonly flashWidthPx: number
   readonly approachVisible: boolean
   readonly approachWidthPx: number
   /** 物件容器、摇晃内层、（Argon 的）圈体容器三层的旋转之和与缩放之积：miss 不旋转不缩放（官方只有淡出），这里读到 0 与 1 才算数。 */

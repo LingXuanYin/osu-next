@@ -20,6 +20,8 @@ import { parseBeatmap } from '../../beatmap/parser.ts'
 import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
 import { fakeDocument, installBrowserStubs, pngOfSize, withImportedSkin } from '../taiko/taikoRendererTestKit.mts'
 import { OsuPlayfieldRenderer, type OsuFeedbackOptions } from './OsuPlayfieldRenderer.ts'
 import { readOsuJudgementColoursFromTokens } from './osuJudgementLayer.ts'
@@ -609,8 +611,9 @@ function borderOnScreenThickness(sprite: Sprite, base: string): number {
   return (bankStrokeWidth(base, bank) * sprite.width) / 128
 }
 
-/** 内置命中圈的节点：`container > shakeBox > [approach, piece > [outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]]`（官方层序 `ArgonMainCirclePiece.cs:62-111`），并核每层的纹理名。 */
-function argonLayersOf(container: Container): ArgonLayers {
+/** 内置命中圈的节点：`container > shakeBox > [approach, piece > [outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]]`（官方层序 `ArgonMainCirclePiece.cs:62-111`），并核每层的纹理名。
+ *  `flashName`：闪光层此刻该用的纹理（设置「命中光效」开 = 发光半径 1.2 倍的 `argon-circle-flash`，关 = 0.6 倍的 `argon-circle-flash-dim`，`:271`）。 */
+function argonLayersOf(container: Container, flashName = 'argon-circle-flash'): ArgonLayers {
   const shakeBox = container.children[0] as Container
   assert.equal(shakeBox.children.length, 2, 'shakeBox = [approach, piece]')
   const [approach, piece] = shakeBox.children as [Sprite, Container]
@@ -625,7 +628,7 @@ function argonLayersOf(container: Container): ArgonLayers {
     [outerGradient, 'argon-circle-outergradient'],
     [inner, 'argon-circle-inner'],
     [kiai, 'argon-circle-kiai'],
-    [flash, 'argon-circle-flash'],
+    [flash, flashName],
   ]
   for (const [sprite, name] of names) assert.equal(sprite.texture, getSkinTextureSync(name), `纹理应是 ${name}`)
   // 边框与它的竖向 alpha 渐变层：厚度档的纹理，两层同一档。
@@ -667,7 +670,7 @@ test('Argon 命中圈：命中后 0、12.5、80、150、200、400、800 ms 各�
     assertClose(l.outerFill.width, D, `${tag} outerFill 尺寸`, 1e-4)
     // 数字：75 ms 线性淡出。
     assertClose(l.number.alpha, Math.max(0, 1 - dt / 75), `${tag} number.alpha`, 1e-6)
-    // 闪光：OutQuint 150 ms 淡入（开击中光效，本仓没有这个设置，官方默认开）；命中前不可见。
+    // 闪光：OutQuint 150 ms 淡入（设置「命中光效」缺省开，`OsuConfigManager.cs:146`；关的那一支见下一条）；命中前不可见。
     assertClose(l.flash.alpha, outQuint(dt / 150), `${tag} flash.alpha`, 1e-6)
     assert.equal(l.flash.visible, dt > 0, `${tag} flash.visible`)
     assertClose(l.flash.width, 218 * unit, `${tag} flash 尺寸（画布 218）`, 1e-4)
@@ -719,6 +722,78 @@ test('Argon 命中圈：命中后 0、12.5、80、150、200、400、800 ms 各�
     0,
     '命中 800 ms 之后圈不再显示',
   )
+})
+
+/** 69：命中后某个 dt 的闪光与整圈读数（单圆谱面 `MAP_ARGON_HIT`，圆在 (256, 192)、1000 ms）。 */
+function argonHitReadout(
+  stage: Container,
+  renderer: OsuPlayfieldRenderer,
+  ruleset: OsuRuleset,
+  dt: number,
+  flashName: string,
+): { flash: Sprite; piece: Container; unit: number } {
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  renderer.render(ruleset, 1000 + dt)
+  const l = argonLayersOf(circleContainerAt(layerNamed(stage, 'osu-objects'), transform.toCanvas(256, 192)), flashName)
+  return { flash: l.flash, piece: l.piece, unit: circleDiameter(transform.scale) / 128 }
+}
+
+test('Argon 命中圈（设置「命中光效」关）：闪光 150 ms 淡入再 150 ms 淡出、发光半径 0.6 倍（画布 142）；整圈 640 ms 淡出（ArgonMainCirclePiece.cs:221-229、:271）', async (t) => {
+  resetSettingsStoreForTest()
+  t.after(() => resetSettingsStoreForTest())
+  setSetting(SETTINGS_SCHEMA.hitLighting, false)
+  const { stage, renderer, ruleset } = await setup(t, MAP_ARGON_HIT)
+  ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 })
+  assert.equal(ruleset.circleStates[0]!.judgedAtMs, 1000, '前置：按在 1000 ms 判成命中')
+  for (const dt of [0, 75, 150, 225, 300, 320, 639]) {
+    const { flash, piece, unit } = argonHitReadout(stage, renderer, ruleset, dt, 'argon-circle-flash-dim')
+    const tag = `命中后 ${dt} ms`
+    // 闪光：FadeTo(1, 150, OutQuint) 之后 FadeOut(150, OutQuint)（`:224-226`）：dt = 75 时 OutQuint(0.5) = 0.96875；dt = 225 时 1 − 0.96875 = 0.03125。
+    assertClose(flash.alpha, dt <= 150 ? outQuint(dt / 150) : 1 - outQuint((dt - 150) / 150), `${tag} flash.alpha`, 1e-6)
+    assertClose(flash.width, 142 * unit, `${tag} 闪光尺寸（画布 142）`, 1e-4)
+    // 整圈：FadeOut(800 × 0.8 = 640, OutQuad)（`:228`）：dt = 320 时 1 − OutQuad(0.5) = 0.25。
+    assertClose(piece.alpha, 1 - outQuad(dt / 640), `${tag} piece.alpha`, 1e-6)
+  }
+  assertClose(argonHitReadout(stage, renderer, ruleset, 225, 'argon-circle-flash-dim').flash.alpha, 0.03125, '字面值：dt = 225 的闪光', 1e-9)
+  assertClose(argonHitReadout(stage, renderer, ruleset, 320, 'argon-circle-flash-dim').piece.alpha, 0.25, '字面值：dt = 320 的整圈', 1e-9)
+  // 640 ms 整圈已经全透明，之后（官方的 800 ms 窗口里）也不再显示。
+  assertClose(argonHitReadout(stage, renderer, ruleset, 700, 'argon-circle-flash-dim').piece.alpha, 0, '640 ms 之后整圈全透明', 1e-9)
+})
+
+test('Argon 命中圈（设置「命中光效」开，缺省）：闪光停在 1、发光半径 1.2 倍（画布 218）；整圈 800 ms 淡出——与关的那条成对，证明区别只在设置', async (t) => {
+  resetSettingsStoreForTest()
+  t.after(() => resetSettingsStoreForTest())
+  const { stage, renderer, ruleset } = await setup(t, MAP_ARGON_HIT)
+  ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 })
+  const at300 = argonHitReadout(stage, renderer, ruleset, 300, 'argon-circle-flash')
+  assertClose(at300.flash.alpha, 1, 'dt = 300 的闪光（开：不再淡出）', 1e-9)
+  assertClose(at300.flash.width, 218 * at300.unit, 'dt = 300 的闪光尺寸（画布 218）', 1e-4)
+  assertClose(at300.piece.alpha, 1 - outQuad(300 / 800), 'dt = 300 的整圈（800 ms 淡出）', 1e-6)
+})
+
+test('Argon 命中圈：设置在命中那一刻读（官方 `updateStateTransforms` 只在 Hit 时读一次）——开着命中的，中途关掉照旧', async (t) => {
+  resetSettingsStoreForTest()
+  t.after(() => resetSettingsStoreForTest())
+  const { stage, renderer, ruleset } = await setup(t, MAP_ARGON_HIT)
+  ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 }) // 开着命中
+  argonHitReadout(stage, renderer, ruleset, 100, 'argon-circle-flash')
+  setSetting(SETTINGS_SCHEMA.hitLighting, false)
+  const stillOn = argonHitReadout(stage, renderer, ruleset, 300, 'argon-circle-flash')
+  assertClose(stillOn.flash.alpha, 1, '开着命中：中途关了设置，闪光仍停在 1', 1e-9)
+  assertClose(stillOn.piece.alpha, 1 - outQuad(300 / 800), '开着命中：整圈仍按 800 ms 淡出', 1e-6)
+})
+
+test('Argon 命中圈：设置在命中那一刻读——关着命中的，中途打开照旧', async (t) => {
+  resetSettingsStoreForTest()
+  t.after(() => resetSettingsStoreForTest())
+  setSetting(SETTINGS_SCHEMA.hitLighting, false)
+  const { stage, renderer, ruleset } = await setup(t, MAP_ARGON_HIT)
+  ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 }) // 关着命中
+  argonHitReadout(stage, renderer, ruleset, 100, 'argon-circle-flash-dim')
+  setSetting(SETTINGS_SCHEMA.hitLighting, true)
+  const stillOff = argonHitReadout(stage, renderer, ruleset, 300, 'argon-circle-flash-dim')
+  assertClose(stillOff.flash.alpha, 1 - outQuint(150 / 150), '关着命中：中途打开设置，闪光仍按关的曲线淡出（dt = 300 已为 0）', 1e-9)
+  assertClose(stillOff.piece.alpha, 1 - outQuad(300 / 640), '关着命中：整圈仍按 640 ms 淡出', 1e-6)
 })
 
 test('Argon 命中圈：边框粗细在整个缩放窗口（命中后 0–400 ms，每 5 ms 一读）都等于 BORDER_THICKNESS × 缩放（偏差 ≤ 2.5%）；换档不新建节点，也不改外径', async (t) => {

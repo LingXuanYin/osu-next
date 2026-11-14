@@ -70,6 +70,8 @@ export default {
   'settings.search.terms.storyboard_video': 'ストーリーボード|動画|ビデオ',
   'settings.search.item.combo_colour_normalisation': 'コンボカラーの正規化',
   'settings.search.terms.combo_colour_normalisation': 'コンボ|カラー|正規化|明るさ',
+  'settings.search.item.hit_lighting': 'ヒットライティング',
+  'settings.search.terms.hit_lighting': 'ヒット|ライティング|発光|光',
   'settings.search.item.star_fountains': 'スターファウンテン',
   'settings.search.terms.star_fountains': '噴水|星|キアイ',
   'settings.search.item.background_dim': '背景の暗さ',

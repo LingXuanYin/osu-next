@@ -225,17 +225,19 @@ export function argonCircleBorderFade(bank = 0): string {
   return svgDataUri(DIAMETER, DIAMETER, defs(g.defs) + ring(c, c, DIAMETER / 2 - thickness / 2, g.ref, thickness))
 }
 
-/** 闪光（`FlashPiece`，`:243-271`）：直径 `OBJECT_RADIUS`（64）的圆，`EdgeEffect` 是半径 `OBJECT_RADIUS × 1.2` 的发光（光效开，`:262-266`）。 */
+/** 闪光（`FlashPiece`，`:243-274`）：直径 `OBJECT_RADIUS`（64）的圆，`EdgeEffect` 是发光，半径 `OBJECT_RADIUS × (HitLighting ? 1.2 : 0.6)`（`:271`；设置「命中光效」开 / 关）。 */
 const FLASH_SHAPE_RADIUS = OBJECT_RADIUS / 2
 const FLASH_GLOW_RADIUS = OBJECT_RADIUS * 1.2
-const FLASH_CANVAS = 218 // 2 × ceil(圆半径 32 + 发光半径 76.8 = 108.8)
+const FLASH_GLOW_RADIUS_DIM = OBJECT_RADIUS * 0.6
 
 /**
  * 闪光的发光图：圆内 alpha 1，圆外沿半径线性取 (1 − d / R)，再平方（framework 的发光边缘：`CompositeDrawable.DrawNode.cs:134-137` 把 `BlendRange` 设成发光半径来出线性渐变，
  * `AlphaExponent = 2`，`sh_Masking.h:110` 的 `pow(alphaFactor, g_AlphaExponent)`）。用 8 段折线逼近这条二次曲线。白色，渲染层乘强调色、加色混合。
+ * 画布边长 = 2 × ceil(圆半径 32 + 发光半径)：开 → 218（发光半径 76.8），关 → 142（发光半径 38.4）。
  */
-export function argonCircleFlash(): string {
-  const c = FLASH_CANVAS / 2
+function flashGlow(glowRadius: number): string {
+  const canvas = 2 * Math.ceil(FLASH_SHAPE_RADIUS + glowRadius)
+  const c = canvas / 2
   const stops: Array<{ offset: number; colour: string; opacity: number }> = [
     { offset: 0, colour: NEUTRAL_WHITE, opacity: 1 },
     { offset: round4(FLASH_SHAPE_RADIUS / c), colour: NEUTRAL_WHITE, opacity: 1 },
@@ -243,10 +245,20 @@ export function argonCircleFlash(): string {
   const steps = 8
   for (let i = 1; i <= steps; i++) {
     const u = i / steps // 发光带里走过的比例
-    stops.push({ offset: round4((FLASH_SHAPE_RADIUS + FLASH_GLOW_RADIUS * u) / c), colour: NEUTRAL_WHITE, opacity: round4((1 - u) * (1 - u)) })
+    stops.push({ offset: round4((FLASH_SHAPE_RADIUS + glowRadius * u) / c), colour: NEUTRAL_WHITE, opacity: round4((1 - u) * (1 - u)) })
   }
   const g = radialGradient('fl', stops)
-  return svgDataUri(FLASH_CANVAS, FLASH_CANVAS, defs(g.defs) + circle(c, c, c, { fill: g.ref }))
+  return svgDataUri(canvas, canvas, defs(g.defs) + circle(c, c, c, { fill: g.ref }))
+}
+
+/** 设置「命中光效」开（缺省）时的闪光：发光半径 1.2 倍，画布 218。 */
+export function argonCircleFlash(): string {
+  return flashGlow(FLASH_GLOW_RADIUS)
+}
+
+/** 设置「命中光效」关时的闪光：发光半径 0.6 倍，画布 142（`ArgonMainCirclePiece.cs:271`）。 */
+export function argonCircleFlashDim(): string {
+  return flashGlow(FLASH_GLOW_RADIUS_DIM)
 }
 
 function round4(v: number): number {
