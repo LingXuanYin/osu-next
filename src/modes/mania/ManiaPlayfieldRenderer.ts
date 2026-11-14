@@ -44,6 +44,7 @@ import { getSetting, setSetting, subscribeSetting } from '../../settings/store.t
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { holdNoteSpan } from './holdNoteSpan.ts'
+import { maniaHitAlpha } from './maniaHitState.ts'
 import { judgementProcessedTimeMs } from '../../scoring/judgementResult.ts'
 import type { JudgementStackEntry } from '../judgementStack.ts'
 import { judgementCentreY, judgementFrameInto, judgementLifetimeMs, judgementRings, judgementText, legacyFrameIndex, type JudgementFamily, type JudgementFrameOut, type JudgementRing } from './judgementDisplay.ts'
@@ -80,8 +81,6 @@ const HIT_LINE_FROM_BOTTOM = 90
 const TAP_HEIGHT = 22
 const HOLD_MIN_HEIGHT = 6
 const KEY_STRIP_HEIGHT = 36
-/** 判定结果消失后继续可见的时长——纯观感缓冲，对齐 `OsuPlayfieldRenderer.FADE_OUT_MS` 同一条理由。 */
-const FADE_OUT_MS = 200
 /** 内置外观（Argon）：物件在内容框上沿之上多远（逻辑单位）创建（`ScrollingHitObjectContainer.cs` 的 `offset = 100`，推导见 20j 第一阶段笔记 C1）。 */
 const ARGON_APPEAR_MARGIN = 100
 
@@ -613,11 +612,13 @@ export interface ManiaCapReading {
   readonly top: number
   readonly right: number
   readonly bottom: number
+  /** 帽精灵写进 Pixi 的不透明度（77：与音符身 / 头身同值）。 */
+  readonly alpha: number
 }
 
 function capReading(cap: Sprite, body: Sprite): ManiaCapReading {
   const b = cap.getBounds()
-  return { flipX: Math.sign(cap.scale.x) !== Math.sign(body.scale.x), left: b.minX, top: b.minY, right: b.maxX, bottom: b.maxY }
+  return { flipX: Math.sign(cap.scale.x) !== Math.sign(body.scale.x), left: b.minX, top: b.minY, right: b.maxX, bottom: b.maxY, alpha: cap.alpha }
 }
 
 /** 测试钩子 `window.__owManiaScroll` 的读数（20b）：渲染器此刻用的滚动速度、方向、时值染色、时间跨度与写进 Pixi 的位置、符号、颜色。全部是实际写进 Pixi 的值。 */
@@ -659,6 +660,8 @@ export interface ManiaScrollReading {
     readonly x: number
     readonly width: number
     readonly height: number
+    /** 77：精灵写进 Pixi 的不透明度（判定之后的淡出，`maniaHitState.ts`）。 */
+    readonly alpha: number
     /** 内置外观的帽（48i (a)）：x 缩放是否与音符身反号，与它占的矩形（画布像素，精灵的世界包围盒）；导入皮肤的路径没有帽，为 `null`。 */
     readonly cap: ManiaCapReading | null
   }>
@@ -689,7 +692,11 @@ export interface ManiaScrollReading {
     readonly bodyHeight: number
     readonly bodyScaleSign: 1 | -1
     readonly bodyTint: number
-    /** 按住高光：写在精灵上的不透明度（= 0.3 × 层 alpha）、颜色、可见性。 */
+    /** 77：头、身、尾精灵写进 Pixi 的不透明度（判定之后整条一起淡出，`maniaHitState.ts`；三者同值）。 */
+    readonly headAlpha: number
+    readonly bodyAlpha: number
+    readonly tailAlpha: number
+    /** 按住高光：写在精灵上的不透明度（= 0.3 × 层 alpha × 长条自己的不透明度）、颜色、可见性。 */
     readonly highlight: {
       readonly alpha: number
       readonly layerAlpha: number
@@ -1174,18 +1181,31 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     for (const index of this.assignedHolds.keys()) {
       const o = objects[index]
       if (o === undefined || o.kind !== 'hold') continue
-      let slot = frame.holdLights[holds]
-      if (slot === undefined) {
-        slot = { index: 0, column: 0, holding: false }
-        frame.holdLights[holds] = slot
-      }
-      slot.index = index
-      slot.column = o.column
-      slot.holding = o.isHolding
-      holds++
+      holds = this.writeHoldLightSlot(frame, holds, index, o.column, o.isHolding)
+    }
+    // 77：长条判定之后整条当即离场（命中）或 150 ms 内淡出（Miss），但长条光不是长条的子件——官方挂在列的顶层容器上，自己 `FadeOut(120)`
+    // 再移除（`LegacyBodyPiece.cs:132-137`）。已离场、光还没淡完的长条继续喂它的按住状态（判定落定时已结束按住，所以是「松开」沿），让光走完这 120 ms。
+    for (const index of this.legacyStage.holdLightIndices()) {
+      if (this.assignedHolds.has(index)) continue
+      const o = objects[index]
+      if (o === undefined || o.kind !== 'hold') continue
+      holds = this.writeHoldLightSlot(frame, holds, index, o.column, o.isHolding)
     }
     frame.holdLightCount = holds
     this.legacyStage.updateEffects(frame)
+  }
+
+  /** 把一条长条的按住状态写进 `frame.holdLights[slotIndex]`（原地复用），返回下一个空位。 */
+  private writeHoldLightSlot(frame: LegacyStageFrame, slotIndex: number, index: number, column: number, holding: boolean): number {
+    let slot = frame.holdLights[slotIndex]
+    if (slot === undefined) {
+      slot = { index: 0, column: 0, holding: false }
+      frame.holdLights[slotIndex] = slot
+    }
+    slot.index = index
+    slot.column = column
+    slot.holding = holding
+    return slotIndex + 1
   }
 
   /**
@@ -1937,11 +1957,16 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       if (o.kind === 'tap') {
         if (!positioner) continue
         const relative = positioner.positionAt(o.time, trackTimeMs)
-        const disappear = o.judged && trackTimeMs > o.time + FADE_OUT_MS
+        // 77：判定之后照官方处理——命中从判定时刻起不再画，Miss 在判定时刻起 150 ms 内按 Easing.In 淡出（`maniaHitState.ts`）。
+        const hitAlpha = maniaHitAlpha(o.resultTimeMs, o.result !== null && isHit(o.result), trackTimeMs)
+        const disappear = hitAlpha <= 0
         // 21e 1b-B2：失败掉落中已经套过掉落的音符不按滚动位置剔除。它已冻在套用那一帧的位置上、在下落；按滚动剔除会在半路把它拿掉
         // （失败进行中滚动仍在走，1250 ms 游戏时间里滚过 465 px）。`disappear` 是游戏时间上的生命期，照旧。
         const dropping = failing && this.failPivots.has(`note:${o.index}`)
-        if (disappear || (!dropping && (relative > appearRel || relative < -belowRel))) continue
+        // 77：Miss 淡出期间位置照常随滚动走，不按下端位置剔除（官方生命期由变换结束定，`DrawableHitObject.cs:487-488`；
+        // 导入皮肤的剔除线 −0.15 在 Miss 判下来（Meh 窗之后）约 80 ms 就到，会在不透明度还有七成时把音符拿掉）。
+        const fadingAfterJudged = o.resultTimeMs !== null
+        if (disappear || (!dropping && (relative > appearRel || (relative < -belowRel && !fadingAfterJudged)))) continue
         stillTaps.add(o.index)
         let visual = this.assignedTaps.get(o.index)
         if (!visual) {
@@ -1950,7 +1975,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         }
         if (argon) {
           this.placeArgonTap(visual, o, centreXLogical, columnWidthLogical, relative, beatmap, perStageColumns)
-          visual.sprite.alpha = o.judged ? Math.max(0, 1 - (trackTimeMs - o.time) / FADE_OUT_MS) : 1
+          visual.sprite.alpha = hitAlpha
           if (failing) this.applyFailDropSprite('note', `note:${o.index}`, visual.sprite, trackTimeMs, true)
           this.syncTapCap(visual)
           continue
@@ -1976,11 +2001,14 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         // 20b：旧版贴图按官方方向翻转（`LegacyNotePiece.cs:68-78`），内置图整体镜像；单点的锚点在中心，只改缩放的符号。
         visual.sprite.scale.y = Math.abs(visual.sprite.scale.y) * verticalSignFor('note', tapScale !== undefined, direction)
         visual.sprite.tint = this.partTint(beatmap, 'tap', o)
-        visual.sprite.alpha = o.judged ? Math.max(0, 1 - (trackTimeMs - o.time) / FADE_OUT_MS) : 1
+        visual.sprite.alpha = hitAlpha
         if (failing) this.applyFailDropSprite('note', `note:${o.index}`, visual.sprite, trackTimeMs)
       } else {
         if (!positioner) continue
-        const disappear = o.tailJudged && trackTimeMs > o.tailTime + FADE_OUT_MS
+        // 77：整条跟长条本身的结果走（`DrawableHoldNote.cs:278-293`：尾命中则长条命中，否则强制 Miss）：命中从判定时刻起整条不再画，
+        // Miss 整条在判定时刻起 150 ms 内按 Easing.In 淡出；判定之前恒为 1，与是否按住无关（官方长条判定前没有任何不透明度变化）。
+        const holdAlpha = maniaHitAlpha(o.resultTimeMs, o.tailResult !== null && isHit(o.tailResult), trackTimeMs)
+        const disappear = holdAlpha <= 0
         const relativeHead = positioner.positionAt(o.headTime, trackTimeMs)
         const relativeTail = positioner.positionAt(o.tailTime, trackTimeMs)
         // 剔除判据必须按"整个物件都在屏幕外"界定，不是任一端点：head 的 relative 值恒小于等于
@@ -1991,7 +2019,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         // 越过判定线很久后才刚出现在画面顶端，要么在尾还在被按住时就提前从画面消失。
         // 21e 1b-B2：同音符，失败掉落中已套过掉落的长条不按滚动位置剔除（理由见上面的 tap 分支）。
         const dropping = failing && this.failPivots.has(`hold:${o.index}`)
-        if (disappear || (!dropping && (relativeHead > appearRel || relativeTail < -belowRel))) continue
+        // 77：Miss 淡出期间位置照常随滚动走，不按下端位置剔除（理由同上面的单点）。
+        const fadingAfterJudged = o.resultTimeMs !== null
+        if (disappear || (!dropping && (relativeHead > appearRel || (relativeTail < -belowRel && !fadingAfterJudged)))) continue
         stillHolds.add(o.index)
         let visual = this.assignedHolds.get(o.index)
         if (!visual) {
@@ -2008,7 +2038,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           droppedAtMs: o.droppedHoldAtMs,
         })
         if (argon) {
-          this.placeArgonHold(visual, o, centreXLogical, columnWidthLogical, span.head, span.tail, trackTimeMs, beatmap, perStageColumns)
+          this.placeArgonHold(visual, o, centreXLogical, columnWidthLogical, span.head, span.tail, trackTimeMs, holdAlpha, beatmap, perStageColumns)
           if (failing) this.applyFailDropHold(`hold:${o.index}`, visual, trackTimeMs)
           continue
         }
@@ -2053,14 +2083,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         visual.body.height = bodyHeight
         // 长条身总是从上端往下铺（`min(headY, tailY)` 起），翻转只改贴图朝向；锚点随符号换，免得翻转把它翻到上端外面。
         this.orientVertical(visual.body, verticalSignFor('holdBody', bodyScale !== undefined, direction), true)
-        const alpha = o.tailJudged ? Math.max(0, 1 - (trackTimeMs - o.tailTime) / FADE_OUT_MS) : o.isHolding ? 1 : 0.85
         // 20b：时值染色只作用于头与尾，长条身不上色（`DrawableHoldNoteBody` 没有染色代码），尾按尾自己的时刻查色（`HoldNote.cs:37`、`:52`）。
         const headTint = this.partTint(beatmap, 'holdHead', o)
         visual.head.tint = headTint
         visual.tail.tint = this.partTint(beatmap, 'holdTail', o)
         visual.body.tint = 0xffffff
-        visual.head.alpha = visual.body.alpha = visual.tail.alpha = alpha
-        this.updateHoldHighlight(visual, o.isHolding, trackTimeMs, headPos.x, Math.min(headPos.y, tailPos.y), visual.body.width, bodyHeight, headTint)
+        visual.head.alpha = visual.body.alpha = visual.tail.alpha = holdAlpha
+        this.updateHoldHighlight(visual, o.isHolding, trackTimeMs, headPos.x, Math.min(headPos.y, tailPos.y), visual.body.width, bodyHeight, headTint, holdAlpha)
         if (failing) this.applyFailDropHold(`hold:${o.index}`, visual, trackTimeMs)
       }
     }
@@ -2088,7 +2117,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
    * 颜色取列的槽位色 Lighten(0.2)，不随时值着色变（官方 hittingLayer 绑的是 holdNote.AccentColour）。
    * 游玩时刻回退（seek）时把状态清掉重来。
    */
-  private updateHoldHighlight(visual: HoldVisual, holding: boolean, trackTimeMs: number, x: number, top: number, width: number, height: number, accent: number): void {
+  private updateHoldHighlight(visual: HoldVisual, holding: boolean, trackTimeMs: number, x: number, top: number, width: number, height: number, accent: number, holdAlpha: number): void {
     const hl = visual.hl
     const sprite = visual.highlight
     if (!this.layout.argon) {
@@ -2115,7 +2144,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     hl.alpha = layerAlpha
     hl.tint = lightenedTint(accent)
     sprite.tint = hl.tint
-    sprite.alpha = ARGON_HOLD_HIT_COLOUR_ALPHA * layerAlpha
+    // 77：高光与尾灯是长条的子件（`ArgonHoldBodyPiece`、`ArgonHoldNoteTailPiece`），长条判定之后的淡出乘在它们上面；层 alpha（`hl.alpha`）仍是层自己的。
+    sprite.alpha = ARGON_HOLD_HIT_COLOUR_ALPHA * layerAlpha * holdAlpha
     sprite.visible = layerAlpha > 0
     sprite.position.set(x, top)
     sprite.width = width
@@ -2180,6 +2210,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
    * 头件和单点同一套（身 + 帽，帽上的图标是圆头横条）；尾件是另一张图（阴影 + 暗底 + 渐变，全部烘在一张图里）；身体是一块纯色矩形（槽位色 `Darken(0.6)`），不乘节拍色（官方身体没有时值着色，`ArgonHoldBodyPiece.cs`）。
    * 按住高光画在身体上与尾件里（同相位）。头、尾各自按自己的时刻查节拍色。
    * `relativeHead` / `relativeTail` 是这一帧要画的位置（`holdNoteSpan` 已处理头钉在判定线与松手后放开，48h），这里不再钳位。
+   * `alpha` 是长条判定之后的不透明度（77，`maniaHitState.ts`），头、头帽、身、尾与按住高光、尾灯一起乘上。
    */
   private placeArgonHold(
     visual: HoldVisual,
@@ -2189,6 +2220,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     relativeHead: number,
     relativeTail: number,
     trackTimeMs: number,
+    alpha: number,
     beatmap: Beatmap | null,
     perStageColumns: number,
   ): void {
@@ -2252,11 +2284,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     body.scale.y = Math.abs(body.scale.y)
     body.tint = argonDarken(accent, 0.6)
 
-    const alpha = o.tailJudged ? Math.max(0, 1 - (trackTimeMs - o.tailTime) / FADE_OUT_MS) : o.isHolding ? 1 : 0.85
     head.alpha = headCap.alpha = body.alpha = tail.alpha = alpha
     visual.headBeatTint = headBeat
     visual.tailBeatTint = tailBeat
-    this.updateHoldHighlight(visual, o.isHolding, trackTimeMs, headPos.x, bodyTop, w, bodyHeight, accent)
+    this.updateHoldHighlight(visual, o.isHolding, trackTimeMs, headPos.x, bodyTop, w, bodyHeight, accent, alpha)
   }
 
   /**
@@ -2914,6 +2945,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         x: v.sprite.position.x,
         width: v.sprite.width,
         height: v.sprite.height,
+        alpha: v.sprite.alpha,
         cap: argon && v.cap.visible ? capReading(v.cap, v.sprite) : null,
       })
     }
@@ -2942,6 +2974,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         bodyHeight: v.body.height,
         bodyScaleSign: sign(v.body),
         bodyTint: v.body.tint,
+        headAlpha: v.head.alpha,
+        bodyAlpha: v.body.alpha,
+        tailAlpha: v.tail.alpha,
         highlight: { alpha: v.highlight.alpha, layerAlpha: v.hl.alpha, tint: v.highlight.tint, visible: v.highlight.visible, pressTime: v.hl.pressTime, releaseTime: v.hl.releaseTime },
       })
     }
