@@ -24,6 +24,11 @@ export interface StarFountainSoundOutput {
   setLoopVolume(volume: number): void
   /** 循环音随游玩暂停（官方 `PausableSkinnableSound`）：暂停时不出声，继续时接着播。 */
   setLoopPaused(paused: boolean): void
+  /**
+   * 所属的 `StarFountainSounds` 已释放（49v）。此后所有还没开始的音都不再开始——包括首次异步解码慢、解码完成时才要起的发射音与循环音；
+   * 已经开始的发射音照常播完（官方一次性样本一旦起播就不受组件销毁影响），在播的循环音停掉。幂等。
+   */
+  dispose(): void
 }
 
 export class StarFountainSounds {
@@ -100,6 +105,8 @@ export class StarFountainSounds {
     this.#loopRequested = false
     this.#fadeStartAt = null
     this.#disposed = true
+    // 49v：让输出端也知道——还在解码的发射音不要在宿主（主菜单）已经卸载之后才起。
+    this.#output.dispose()
   }
 
   #setVolume(volume: number, force = false): void {

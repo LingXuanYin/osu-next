@@ -13,6 +13,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { openLibrary, fixtureStars, setOfVersion, selectedVersion, DIFF_TOTAL } from './helpers/songSelect43m'
 import { expandSet, difficultyRow } from './helpers/songSelect43o'
 import { buildOsz34d, starsOf34d, type Set34d } from './helpers/search34d'
+import { playFromMainMenu } from './helpers/navigation'
 
 async function search(page: Page, query: string): Promise<void> {
   await page.getByTestId('search-input').fill(query)
@@ -98,7 +99,7 @@ test('star>2 star<4：两个条件合成区间 (2, 4)，两端都开；区间外
 
 // ---- 第二阶段：星级范围滑块、排序方式与分组方式的记忆（DEBTS D330）------------------------------------------------------------------------
 // 真实入口：首页 → 选歌页，用鼠标拖滑块的端点、用键盘在端点上按方向键、用下拉框选排序与分组；读的是列表里真的剩下哪些难度（数量与内容），不读筛选的内部状态。
-// 「离开选歌页再回来」= 点工具栏「主菜单」、再点 logo → 开始游玩（选歌页组件整个卸载重挂）。
+// 「离开选歌页再回来」= 点工具栏「主菜单」、再点「开始游玩」（选歌页组件整个卸载重挂；49x 之后返回的主菜单已经展开，不用再点 logo）。
 
 /** 四个难度的星级拉得开：两份在 4 星以下，一份在 4 与 10.1 之间，一份在 10.1 以上（官方上界 10.1 就是「不限」，所以它必须留得住）。 */
 const STAR_SET: Set34d = {
@@ -124,8 +125,22 @@ async function animationsDone(page: Page): Promise<void> {
   await page.getByTestId('star-range').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined))))
 }
 
+/**
+ * 导入完成的通知卡停在右上角、工具栏下方；49u 之后托盘宽 320·s1（官方 `NotificationOverlay.cs:38`，原来 300），卡片盖住了星级滑块上界端点所在的右端，
+ * 按在端点上的指针落到卡上，端点不动。官方的通知同样盖住它下面的控件，所以改的是用例：真实指针拖端点之前，先把卡一张张点掉。
+ */
+async function dismissNotifications(page: Page): Promise<void> {
+  const cards = page.getByTestId('notification-item')
+  for (let left = await cards.count(); left > 0; left = await cards.count()) {
+    // 卡自己到点收走的瞬间点不到按钮：忽略这次点击，下一轮重新数。
+    await page.getByTestId('notification-dismiss').first().click({ timeout: 3000 }).catch(() => undefined)
+    await expect.poll(() => cards.count()).toBeLessThan(left)
+  }
+}
+
 /** 真实指针：按在端点中心、拖到「该端点行程的 `fraction`」处再松开（行程 = 轨道宽 − 一个端点宽，与官方 `RangePadding` 同一口径；超出 0–1 的部分指针还在继续动，值被夹住）。 */
 async function dragNub(page: Page, bound: 'lower' | 'upper', fraction: number): Promise<void> {
+  await dismissNotifications(page)
   await animationsDone(page)
   const track = await page.getByTestId('star-range-track').boundingBox()
   const nub = await nubOf(page, bound).boundingBox()
@@ -141,9 +156,8 @@ async function leaveAndReturn(page: Page): Promise<void> {
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
   await expect(page.getByTestId('song-select')).toHaveCount(0)
-  await page.getByTestId('menu-logo').click()
-  await page.getByTestId('menu-button-play').click()
-  await expect(page.getByTestId('song-select')).toBeVisible()
+  // 49x：从选歌页返回的主菜单直接是 TopLevel，再点 logo 就是触发「开始游玩」；按 data-stage 决定要不要点 logo。
+  await playFromMainMenu(page)
 }
 
 /** 列表里应当剩下的版本名：星级在 [lower, upper] 之内（滑块区间两端闭，官方 `FilterCriteria.cs:40-44`；上界 10.1 是不限）。 */
