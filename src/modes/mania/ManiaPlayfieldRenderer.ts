@@ -606,6 +606,20 @@ export interface ManiaJudgementReading {
   readonly rings: ReadonlyArray<{ readonly x: number; readonly y: number; readonly alpha: number }>
 }
 
+/** 内置外观音符帽 / 长条头帽的读数（48i (a)）：`flipX` = 帽的 x 缩放与底下那张音符身反号；矩形是帽精灵的世界包围盒（画布像素）。 */
+export interface ManiaCapReading {
+  readonly flipX: boolean
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
+function capReading(cap: Sprite, body: Sprite): ManiaCapReading {
+  const b = cap.getBounds()
+  return { flipX: Math.sign(cap.scale.x) !== Math.sign(body.scale.x), left: b.minX, top: b.minY, right: b.maxX, bottom: b.maxY }
+}
+
 /** 测试钩子 `window.__owManiaScroll` 的读数（20b）：渲染器此刻用的滚动速度、方向、时值染色、时间跨度与写进 Pixi 的位置、符号、颜色。全部是实际写进 Pixi 的值。 */
 export interface ManiaScrollReading {
   readonly speed: number
@@ -645,6 +659,8 @@ export interface ManiaScrollReading {
     readonly x: number
     readonly width: number
     readonly height: number
+    /** 内置外观的帽（48i (a)）：x 缩放是否与音符身反号，与它占的矩形（画布像素，精灵的世界包围盒）；导入皮肤的路径没有帽，为 `null`。 */
+    readonly cap: ManiaCapReading | null
   }>
   readonly holds: ReadonlyArray<{
     readonly index: number
@@ -665,6 +681,8 @@ export interface ManiaScrollReading {
     readonly tailBodyTint: number
     /** 48h：渲染器这一帧钉住 / 放开长条头所依据的状态——头是否已命中，与开始之后第一次结束按住的时刻（`ManiaHoldState.droppedHoldAtMs`，没有为 `null`）。 */
     readonly headHit: boolean
+    /** 内置外观的头帽（同 `taps[].cap`，相对头身）；导入皮肤的路径为 `null`。 */
+    readonly headCap: ManiaCapReading | null
     readonly droppedAtMs: number | null
     /** 长条身：顶边 y、高度（画布像素）、竖直缩放符号、颜色。 */
     readonly bodyTopY: number
@@ -2140,15 +2158,19 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     visual.beatTint = beat
   }
 
-  /** 帽与身体用同一个变换（位置、锚点、枢轴、旋转、缩放、不透明度）：失败掉落只动 `sprite`，帽每帧照抄。 */
+  /**
+   * 帽与身体用同一个变换（位置、锚点、枢轴、旋转、缩放、不透明度）：失败掉落只动 `sprite`，帽每帧照抄。
+   * 只有一处不同：帽水平镜像（x 缩放与枢轴 x 取反）。帽图左右对称，画面不变；两张四边形的三角剖分对角线由重合变成交叉——
+   * 重合时，600×900、DPR 2 下帽在那条对角线上丢掉约 1/4 的采样点，露出一条音符身颜色的细线（48i (a)）。
+   */
   private syncTapCap(visual: TapVisual): void {
     const s = visual.sprite
     const c = visual.cap
     c.anchor.copyFrom(s.anchor)
     c.position.copyFrom(s.position)
-    c.pivot.copyFrom(s.pivot)
+    c.pivot.set(-s.pivot.x, s.pivot.y)
     c.rotation = s.rotation
-    c.scale.copyFrom(s.scale)
+    c.scale.set(-s.scale.x, s.scale.y)
     c.alpha = s.alpha
   }
 
@@ -2198,6 +2220,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     headCap.width = w
     headCap.height = noteH
     headCap.scale.y = Math.abs(headCap.scale.y) * sign
+    // 头帽同单点的帽一样水平镜像（图左右对称，画面不变；与头身的三角剖分对角线交叉，48i (a)，见 `syncTapCap`）。
+    headCap.scale.x = -Math.abs(headCap.scale.x)
     headCap.tint = headBeat
     headCap.visible = true
 
@@ -2890,6 +2914,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         x: v.sprite.position.x,
         width: v.sprite.width,
         height: v.sprite.height,
+        cap: argon && v.cap.visible ? capReading(v.cap, v.sprite) : null,
       })
     }
     const holds: Array<ManiaScrollReading['holds'][number]> = []
@@ -2912,6 +2937,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         tailBodyTint: v.tail.tint,
         headHit: o.headResult !== null && isHit(o.headResult),
         droppedAtMs: o.droppedHoldAtMs,
+        headCap: argon && v.headCap.visible ? capReading(v.headCap, v.head) : null,
         bodyTopY: v.body.position.y,
         bodyHeight: v.body.height,
         bodyScaleSign: sign(v.body),

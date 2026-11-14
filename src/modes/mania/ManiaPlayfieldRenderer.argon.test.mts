@@ -298,6 +298,43 @@ test('长条按住：头钉在判定线上（628），高光颜色 = 槽位色 L
   assert.equal(h.highlight.tint, 0xff983e)
 })
 
+// ---- 音符帽与音符身的四边形（48i (a)） ----
+// 帽与音符身是两张同尺寸的图叠在同一个矩形上。两张四边形若按同一条对角线剖成三角形、在同一批里先后画出，600×900、DPR 2（本机 --gpu）下
+// 帽在那条对角线上丢掉约 1/4 的采样点，露出一条音符身颜色的细线；帽水平镜像后两条对角线交叉、不再重合，线消失（证据见 48i 报告）。
+// 帽图左右对称，镜像不改画面：帽占的矩形必须与音符身完全相同。
+
+function sameRect(cap: { left: number; top: number; right: number; bottom: number }, x: number, width: number, top: number, bottom: number, label: string): void {
+  near(cap.left, x - width / 2, `${label}左`, 1e-6)
+  near(cap.right, x + width / 2, `${label}右`, 1e-6)
+  near(cap.top, top, `${label}上`, 1e-6)
+  near(cap.bottom, bottom, `${label}下`, 1e-6)
+}
+
+test('音符帽（Down / Up）：水平镜像（三角剖分的对角线与音符身交叉），占的矩形与音符身相同', async (t) => {
+  const { renderer } = await setup(t)
+  const ruleset = rulesetOf(TAP_COL0_AT_4000)
+  renderer.render(ruleset, 3000)
+  const down = readScroll().taps[0]!
+  assert.ok(down.cap, '内置外观的单点有帽')
+  assert.equal(down.cap.flipX, true, '帽的 x 缩放与音符身反号')
+  sameRect(down.cap, down.x, down.width, down.y - down.height, down.y, 'Down 帽')
+  setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
+  renderer.render(ruleset, 3000)
+  const up = readScroll().taps[0]!
+  assert.equal(up.cap!.flipX, true)
+  sameRect(up.cap!, up.x, up.width, up.y, up.y + up.height, 'Up 帽')
+})
+
+test('长条头帽：同样水平镜像，占的矩形与头相同', async (t) => {
+  const { renderer } = await setup(t)
+  const ruleset = rulesetOf('192,192,2250,128,0,2625:0:0:0:0:')
+  renderer.render(ruleset, 1500)
+  const h = readScroll().holds[0]!
+  assert.ok(h.headCap, '内置外观的长条头有帽')
+  assert.equal(h.headCap.flipX, true, '头帽的 x 缩放与头反号')
+  sameRect(h.headCap, h.x, h.width, h.headY - h.headHeight, h.headY, '头帽')
+})
+
 // ---- 小节线 ----
 
 test('小节线（D408）：照官方默认小节线——大节线高 1.7、不透明度 0.5，小节线高 1.2、0.2；大节线两端各一段宽 10 的锚条，不透明度 0.15（= 0.5 的 0.3）；线心在时刻位置上方 0.5；层带 [30, 738] 的遮罩', async (t) => {

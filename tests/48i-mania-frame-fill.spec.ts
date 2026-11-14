@@ -14,7 +14,8 @@ import type { ManiaArgonReading, ManiaColumnReading } from '../src/modes/mania/M
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { gotoSongSelect } from './helpers/navigation'
-import { pauseOnce } from './helpers/catch19f-page'
+import { pauseOnce, seekPaused } from './helpers/catch19f-page'
+import { decodePng } from './helpers/skin39c-mania'
 import { buildOsz22h4 } from './helpers/visibility22h4-fixtures'
 import { buildOsz20b, importOszAndStart } from './helpers/maniaScroll20b'
 
@@ -159,3 +160,51 @@ for (const viewport of [
     expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
   })
 }
+
+// ---- 音符帽：600×900、二倍像素下帽条上没有对角细线（像素） ----
+
+interface TapReading {
+  readonly index: number
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+test.describe('二倍像素', () => {
+  test.use({ viewport: { width: 600, height: 900 }, deviceScaleFactor: 2 })
+
+  test('600×900、DPR 2（内置外观）：单点的帽条内部全是帽色（白），没有音符身透上来的对角细线', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await startAt(page, { width: 600, height: 900 }, buildOsz20b('fixture-48i-600x900'))
+    await seekPaused(page, 900)
+    const taps = await page.evaluate(
+      () => (window as unknown as { __owManiaScroll?: () => { taps: TapReading[] } }).__owManiaScroll?.().taps ?? [],
+    )
+    expect(taps.length, '900 ms 时画面里至少有一个单点').toBeGreaterThan(0)
+    const stage = page.getByTestId('playfield-stage')
+    const png = decodePng(await stage.screenshot())
+    const box = await stageBox(page)
+    const sx = png.width / box.width
+    const sy = png.height / box.height
+    expect(sx, '截图是二倍像素').toBeCloseTo(2, 5)
+    // 帽条（`ArgonNotePiece.cs`）：音符底边往上 6.8 单位高、整宽、圆头半径 3.4，颜色 = 白 × 节拍色（时值着色关 → 白）。
+    // 只看条的内部：上下各让 1.2 单位、左右各让 3.4 + 1.2 单位（避开抗锯齿的边和圆头）。改前这块里有一条约 14 设备像素长的对角线（音符身的色透上来）。
+    const offenders: string[] = []
+    for (const tap of taps) {
+      const gs = tap.width / 60
+      const top = tap.y - (6.8 - 1.2) * gs
+      const bottom = tap.y - 1.2 * gs
+      const left = tap.x - (30 - 4.6) * gs
+      const right = tap.x + (30 - 4.6) * gs
+      for (let py = Math.ceil(top * sy); py < Math.floor(bottom * sy); py++) {
+        for (let px = Math.ceil(left * sx); px < Math.floor(right * sx); px++) {
+          const [r, g, b] = png.getPixel(px, py)
+          if (Math.min(r, g, b) < 252) offenders.push(`单点 ${tap.index} 设备像素 (${px}, ${py}) = ${r},${g},${b}`)
+        }
+      }
+    }
+    expect(offenders, `帽条内部不是白色的设备像素：\n${offenders.slice(0, 20).join('\n')}`).toEqual([])
+    expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+  })
+})
